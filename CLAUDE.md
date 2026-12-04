@@ -245,6 +245,7 @@
   이제 쓰지 않는 방식(로컬 7B 주 작성·③ 1차 검토·Cloudflare 계획·화면 "run" 표기)은 지우지 않고 "이전 방식"으로 표시한다.
 - 후속: 검토 채점은 별도 critique_draft 없이 Argon 검토에 합침(P5), 예산표·차별성 매트릭스는 양식 밖(화면·API 표만),
   MCP streamable-http 는 미구현, 외부 공개는 Tailscale Funnel 로 운영 중(ADR 0047, Cloudflare 는 이전 계획), reranker·골든셋 피드백 루프는 이슈(P7).
+- **자료 적재 방침**(2026-12-04, ADR 0066): 야간 적재(`com.rra.ingest`)는 알리오·사내 inbox 네 가지만(외부 호출 없음). 논문·특허·국가 과제(OpenAlex·ScienceON·NTIS·KIPRIS)는 미리 받지 않고 실시간 검색으로만 들어온다. 정책 근거 자료(국토부·정부 R&D 공고·공사 홈페이지)는 손으로 한 번 넣는다(예약 없음). 사내 과제 엑셀·NTIS IP 승인 전에는 ② 차단 후보가 없다.
 
 ## MCP
 - `.mcp.json`(프로젝트 루트, stdio, `.venv/bin/python -m rra.entrypoints.mcp.server`). 등록·보안은 docs/mcp.md.

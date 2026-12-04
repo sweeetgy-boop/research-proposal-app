@@ -1,6 +1,7 @@
 # [4] 실시간 자료 검색 (ADR 0031) — 입력 확인(POST /v1/precheck) 직후 ScienceON·NTIS·OpenAlex 동시 검색.
 # 결과는 DB 에 visibility=public, raw.live=true 로 저장되고 ② 유사과제·관련 연구, 선행연구 브리핑,
-# ③ 섹션 검색이 평소 검색으로 함께 본다. 야간 적재(com.rra.ingest)는 그대로.
+# ③ 섹션 검색이 평소 검색으로 함께 본다. 2026-12-04 부터 야간 적재(com.rra.ingest)는 이 자료원들을 받지 않는다 —
+# 논문·특허·국가 과제는 여기(실시간 검색)로만 들어온다(ADR 0066).
 # 외부 호출 도메인은 security.yaml allowed_domains 의 기존 세 곳뿐(apigateway.kisti.re.kr·www.ntis.go.kr·
 # api.openalex.org). 키·토큰은 .env(Settings SecretStr) — 여기에는 비밀이 없다.
 enabled: true                      # 시범 운영 기본 켬. false 면 종전 동작(DB 만)
