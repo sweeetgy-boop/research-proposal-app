@@ -379,3 +379,16 @@ async def test_explore_reports_counts_dates_and_kinds(tmp_path):
 def test_menu_spec_rejects_unknown_kind():
     with pytest.raises(ValueError):
         MenuSpec.from_config({"id": "x", "key": "1", "kind": "rss"})
+
+
+def test_shipped_config_skips_press_releases():
+    """config/korail_web.yaml — 보도자료(korail_news) 메뉴는 받지 않는다 (2026-12-04 적재 방침)."""
+    import yaml
+
+    raw = yaml.safe_load(
+        (Path(__file__).parents[3] / "config" / "korail_web.yaml").read_text(encoding="utf-8")
+    )
+    config = CrawlConfig.from_config(raw)
+    assert config.menus and all(m.doc_type != "korail_news" for m in config.menus)
+    assert "press" not in {m.id for m in config.menus}
+    assert {"mgmt_goal", "brochure"} <= {m.id for m in config.menus}  # 나머지 메뉴는 그대로
