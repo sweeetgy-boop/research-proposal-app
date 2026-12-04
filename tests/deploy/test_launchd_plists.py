@@ -50,12 +50,13 @@ def test_backup_rotates_seven_copies_daily_after_ingest():
     assert ingest["StartCalendarInterval"] == {"Hour": 2, "Minute": 30}  # 백업보다 먼저
 
 
-def test_nightly_ingest_covers_all_sources_and_skips_missing_keys():
+def test_nightly_ingest_reads_local_inboxes_only():
+    """야간 적재는 로컬 inbox 자료원만 — 논문·특허·국가 과제는 실시간 검색에 맡긴다 (ADR 0066)."""
     args = load("com.rra.ingest")["ProgramArguments"]
     assert args[1] == "ingest" and "--skip-unavailable" in args
     sources = args[args.index("--source") + 1].split(",")
-    assert sources[0] == "openalex" and {"scienceon", "ntis", "kipris"} <= set(sources)
-    assert {"alio", "alio_summary", "own_projects", "own_docs"} <= set(sources)
+    assert sources == ["alio", "alio_summary", "own_projects", "own_docs"]
+    assert not {"openalex", "scienceon", "ntis", "kipris"} & set(sources)
 
 
 async def test_backup_keep_seven_leaves_exactly_seven(tmp_path):

@@ -2,8 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
   rra 야간 적재 — launchd 사용자 에이전트 (매일 02:30).
-  OpenAlex(키 불필요)·알리오 inbox·사내 inbox·키가 있는 자료원(ScienceON·NTIS·KIPRIS)을 순서대로 적재한다.
-  skip-unavailable 옵션: .env 에 키가 없는 자료원은 건너뛰고(변수 이름만 로그), 한 자료원이 실패해도 다른 자료원은 계속한다
+  알리오 inbox·사내 inbox(data/inbox/…)만 순서대로 적재한다 — 로컬 폴더만 읽고 외부 호출은 없다.
+  논문·특허·국가 과제(OpenAlex·ScienceON·NTIS·KIPRIS)는 미리 받지 않고 실시간 검색(config/live_search.yaml)에 맡긴다
+  (2026-12-04, ADR 0066). 한 번 받아 두려면 손으로 rra ingest 를 자료원을 지정해 돌린다(XML 주석이라 옵션 표기는 생략).
+  skip-unavailable 옵션: 쓸 수 없는 자료원은 건너뛰고(변수 이름만 로그), 한 자료원이 실패해도 다른 자료원은 계속한다
   (IngestSources 가 소스별로 격리). 비밀은 여기 적지 않는다 — WorkingDirectory 의 .env(권한 600)를 settings 가 읽는다.
   설치: cp deploy/launchd/com.rra.ingest.plist ~/Library/LaunchAgents/ && launchctl load -w ~/Library/LaunchAgents/com.rra.ingest.plist
   해제: launchctl unload -w ~/Library/LaunchAgents/com.rra.ingest.plist
@@ -18,7 +20,7 @@
     <string>/Users/chan/projects/research-proposal-app/.venv/bin/rra</string>
     <string>ingest</string>
     <string>--source</string>
-    <string>openalex,alio,alio_summary,own_projects,own_docs,scienceon,ntis,kipris</string>
+    <string>alio,alio_summary,own_projects,own_docs</string>
     <string>--skip-unavailable</string>
     <string>--limit</string>
     <string>5000</string>
