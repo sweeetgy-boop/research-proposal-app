@@ -10,7 +10,7 @@ max_file_mb: 50
 max_pages_per_board: 700
 attachment_types: [pdf, hwp, hwpx, xlsx, xls, docx, pptx]   # zip 은 받지 않는다 (보안 B)
 # kind: contents(단일 페이지) | board(게시판 selectBbsNttList) | preinfo(사전정보공표)
-# doc_type: policy(경영·전략·ESG·정책·현황) | korail_news(보도자료)
+# doc_type: policy(경영·전략·ESG·정책·현황) | korail_news(보도자료 — 2026-12-04 부터 메뉴에서 뺌, 맨 아래 주석)
 # since: 그 날짜 이전 게시글은 받지 않는다. attachment_images: false 면 사진 첨부는 이름만 기록 (자동 판단 (1)).
 menus:
   # 경영목표·전략·비전
@@ -70,5 +70,7 @@ menus:
   - {id: biz_maint_elec, kind: contents, key: 899,  path: "주요사업 > 유지보수 > 전기유지보수", doc_type: policy}
   # 홍보센터
   - {id: brochure,      kind: board, bbs_no: 427,  key: 913,  path: "홍보센터 > 홍보 > 기업브로슈어", doc_type: policy}
-  - {id: press,         kind: board, bbs_no: 199,  key: 911,  path: "홍보센터 > 홍보 > 보도자료", doc_type: korail_news,
-     since: "2021-10-27", attachment_images: false}
+  # 보도자료는 받지 않는다 (2026-12-04 소유자 결정, ADR 0066 적재 방침 — 정책 근거에 쓰는 자료만 최소한으로).
+  # 5년 치 약 1,350건·2~3시간이고 정책 근거(doc_category.is_policy_basis)에도 들지 않는다. 다시 받으려면 아래 두 줄을 푼다.
+  # - {id: press,         kind: board, bbs_no: 199,  key: 911,  path: "홍보센터 > 홍보 > 보도자료", doc_type: korail_news,
+  #    since: "2021-10-27", attachment_images: false}
