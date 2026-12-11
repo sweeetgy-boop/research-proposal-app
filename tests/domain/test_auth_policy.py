@@ -84,7 +84,63 @@ def test_failure_reports_the_moment_a_lock_starts_and_its_scope():
     assert g.lock_scope("guest:team", "1.1.1.1", now=105) == "account"
     assert g.failure("guest:team", "1.1.1.1", now=105).started == ()  # 이미 잠김 — 다시 알리지 않음
     assert g.lock_scope("guest:other", "1.1.1.1", now=105) is None
-    assert g.lock_scope("guest:team", "1.1.1.1", now=105 + 601) is None  # 마지막 실패 뒤 10분
+    assert g.lock_scope("guest:team", "1.1.1.1", now=105 + 601) == "account"  # 공용 계정은 30분
+    assert g.lock_scope("guest:team", "1.1.1.1", now=105 + 1801) is None  # 마지막 실패 뒤 30분
+
+
+def test_guest_lock_is_longer_and_doubles_when_it_repeats():
+    """공용 계정: 30분 → 풀린 뒤 또 잠기면 1시간 → 2시간 → 상한 4시간. 사번 계정은 10분 그대로."""
+    policy = LockoutPolicy()
+    assert policy.lock_seconds("staff:a") == 600 and policy.lock_seconds("staff:a", 3) == 600
+    assert [policy.lock_seconds("guest:team", n) for n in range(5)] == [
+        1800,
+        3600,
+        7200,
+        14400,
+        14400,
+    ]
+    assert policy.lock_seconds(None) == 600
+    g = LoginGuard(policy)
+    t = 1000.0
+    lengths = []
+    for _round in range(3):
+        outcome = None
+        for i in range(5):
+            outcome = g.failure("guest:team", None, now=t + i)
+        assert outcome is not None and outcome.started == ("account",)
+        lengths.append((outcome.lock_sec, outcome.repeat))
+        last = t + 4
+        assert g.lock_scope("guest:team", None, now=last + outcome.lock_sec - 1) == "account"
+        assert g.lock_scope("guest:team", None, now=last + outcome.lock_sec) is None
+        t = last + outcome.lock_sec + 1  # 풀린 직후 다시 틀리기 시작
+    assert lengths == [(1800, 0), (3600, 1), (7200, 2)]
+    # 사번 계정은 반복돼도 길이가 같다
+    s = LoginGuard(policy)
+    for i in range(5):
+        first = s.failure("staff:a", None, now=10 + i)
+    for i in range(5):
+        again = s.failure("staff:a", None, now=700 + i)
+    assert first.lock_sec == 600 and again.lock_sec == 600
+    assert s.lock_scope("staff:a", None, now=704 + 601) is None
+
+
+def test_guest_repeat_is_forgotten_after_a_quiet_day_or_a_success():
+    g = LoginGuard()
+    for i in range(5):
+        g.failure("guest:team", None, now=i)
+    for i in range(5):
+        second = g.failure("guest:team", None, now=2000 + i)
+    assert second.lock_sec == 3600 and second.repeat == 1
+    for i in range(5):  # 하루 넘게 조용했으면 처음 길이로
+        later = g.failure("guest:team", None, now=2004 + 86400 + i)
+    assert later.lock_sec == 1800 and later.repeat == 0
+    g2 = LoginGuard()
+    for i in range(5):
+        g2.failure("guest:team", None, now=i)
+    g2.success("guest:team")  # 맞는 로그인은 기록을 지운다
+    for i in range(5):
+        fresh = g2.failure("guest:team", None, now=5000 + i)
+    assert fresh.lock_sec == 1800 and fresh.repeat == 0
 
 
 def test_ip_lock_start_scope_and_release_after_window():
@@ -127,3 +183,46 @@ def test_lock_log_lines_carry_kind_scope_ip_only():
         "api.login.blocked kind=token scope=ip ip=-",
     )
     assert ap.lock_log_lines("staff", "1.1.1.1", blocked=None, outcome=quiet, policy=policy) == ()
+    repeated = ap.FailureOutcome(started=("account",), failures=9, lock_sec=3600, repeat=1)
+    assert ap.lock_log_lines("guest", None, blocked=None, outcome=repeated, policy=policy) == (
+        "api.login.locked kind=guest scope=account ip=- seconds=3600 repeat=1",
+    )
+
+
+def test_guest_failures_from_one_ip_block_guest_login_from_that_ip_longer():
+    """한 IP 에서 공용 계정 로그인이 10번 틀리면(아이디를 바꿔 가며 틀려도) 그 IP 의 공용 계정
+    로그인만 1시간 막는다. 사번·관리 토큰 로그인과 다른 IP 는 그대로다."""
+    g = LoginGuard()
+    outcome = None
+    for i in range(10):  # 아이디를 바꿔 계정 잠금(5회)을 피해도 IP 로 걸린다
+        assert g.lock_scope(f"guest:id{i}", "7.7.7.7", now=100 + i) is None
+        outcome = g.failure(f"guest:id{i}", "7.7.7.7", now=100 + i)
+    assert outcome is not None and outcome.started == ("ip",) and outcome.ip_lock_sec == 3600
+    assert g.lock_scope("guest:team", "7.7.7.7", now=110) == "ip"
+    assert g.lock_scope("staff:a", "7.7.7.7", now=110) is None  # 사번 로그인은 종전 규칙
+    assert g.lock_scope(None, "7.7.7.7", now=110) is None  # 관리 토큰도
+    assert g.lock_scope("guest:team", "8.8.8.8", now=110) is None
+    assert (
+        g.failure("guest:team", "7.7.7.7", now=111).started == ()
+    )  # 차단 중 시도는 다시 알리지 않음
+    assert g.lock_scope("guest:team", "7.7.7.7", now=109 + 3599) == "ip"
+    assert g.lock_scope("guest:team", "7.7.7.7", now=109 + 3600) is None  # 끝 시각은 밀리지 않는다
+    lines = ap.lock_log_lines("guest", "7.7.7.7", blocked=None, outcome=outcome, policy=g.policy)
+    assert lines == ("api.login.locked kind=guest scope=ip ip=7.7.7.7 seconds=3600",)
+
+
+def test_guest_ip_block_doubles_when_it_repeats_and_ignores_unknown_ip():
+    g = LoginGuard()
+    t = 0.0
+    seen = []
+    for _round in range(3):
+        outcome = None
+        for i in range(10):
+            outcome = g.failure(f"guest:r{i}", "7.7.7.7", now=t + i)
+        assert outcome is not None
+        seen.append(outcome.ip_lock_sec)
+        t = t + 9 + outcome.ip_lock_sec + 1
+    assert seen == [3600, 7200, 14400]
+    quiet = LoginGuard()
+    for i in range(30):  # 접속자를 모르면(루프백) IP 차단 없음
+        assert quiet.failure(f"guest:q{i}", None, now=i).ip_lock_sec == 0

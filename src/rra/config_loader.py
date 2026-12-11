@@ -80,6 +80,8 @@ def auth_config(settings: Settings) -> dict[str, Any]:
         "limits": {
             "guest_runs_per_day": int(limits.get("guest_runs_per_day", 10)),
             "staff_runs_per_day": int(limits.get("staff_runs_per_day", 20)),
+            # 공용 계정의 하루 AI 호출 상한 (ADR 0069). 0·없음 = 상한 없음
+            "guest_ai_calls_per_day": max(0, int(limits.get("guest_ai_calls_per_day", 0) or 0)),
         },
         "lockout": {k: v for k, v in lockout.items() if isinstance(v, int | float)},
         "trust_cf_connecting_ip": api_config(settings)["trust_cf_connecting_ip"],
@@ -348,6 +350,8 @@ _DATA_LOCATIONS: dict[str, tuple[Callable[[Settings], Mapping[str, Any]], str, s
         "availability_file",
         "data/cache/source_availability.json",
     ),
+    # 공용 계정 하루 AI 호출 카운터 {"date","count"} (ADR 0069)
+    "guest_ai_calls": (lambda s: {}, "", "data/cache/guest_ai_calls.json"),
     # 배포 버전 파일 (tools/deploy.sh 가 쓰고 /healthz·화면 하단이 읽는다)
     "deploy_version": (lambda s: {}, "", "data/deploy/version.json"),
     # [G] 그림: Nano Banana 일일 상한 카운터·같은 명세 캐시

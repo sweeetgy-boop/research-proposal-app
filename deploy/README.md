@@ -31,6 +31,7 @@ uv venv --python 3.12 && uv pip install -e ".[dev,adapters]"   # adapters = 임�
 # 4) .env — 권한 600 이 아니면 기동을 거부한다
 cp .env.example .env && chmod 600 .env
 #    RRA_API_TOKEN=<긴 무작위 문자열>  (openssl rand -hex 32)
+#    RRA_DATA_DIR 는 주석 그대로 둔다(기본 = 이 저장소의 data/). 다른 곳에 둘 때만 절대 경로로
 #    RRA_GEMINI_API_KEY=…            (검토·차별화 제안. 없으면 검토 건너뜀·차별화는 로컬 모델)
 #    RRA_SCIENCEON_*·RRA_NTIS_KEY·RRA_KIPRIS_KEY (있는 것만. docs/external-apis.md)
 

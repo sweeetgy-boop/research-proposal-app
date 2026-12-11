@@ -176,7 +176,7 @@
   교정 재요청, 섹션 [자료] 상한(청크 500자·10청크), 로컬 2회 실패 섹션만 Gemini 대체 작성(`llm.yaml compose.fallback: gemini`, manifest
   `fallback_sections`, 웹 "대체 작성" 배지). **유사과제 판정**(ADR 0028, #56) — 후보는 `config/overlap.yaml candidates` 의 과제형 자료원만
   (`domain/rules/overlap_candidates.py`, `find_similar(sources=)`), 논문·보고서·특허는 `related_research`(웹 ② 관련 연구). 공용 계정 비밀번호
-  최소 길이는 `auth.yaml guest.min_password_length`(시범 한정 4, #54).
+  최소 길이는 `auth.yaml guest.min_password_length`(#54 — 2026-12-11 소유자 결정으로 낮추고 대신 공용 계정 잠금 강화: 5회 → 30분·반복 시 배로, IP 별 공용 계정 차단, `/healthz login.guest`, ADR 0068). 공용 계정 하루 AI 호출 상한 `auth.yaml limits.guest_ai_calls_per_day`(`domain/rules/guest_cap` 가 세는 경로 표 — 새 POST 경로는 `AI_POST`·`PLAIN_POST` 중 한 곳에, `adapters/security GuestAiCapMiddleware`, `/healthz guest_ai`, ADR 0069).
 - **시범 오류·개선 17건**(2026-10-28 저녁, #81~#84): ② 판정 = reranker ≥ 0.5 + 핵심 키워드 ≥ 1, 상위 10건 Argon 같음 판정(→로컬→규칙),
   행별 [유사함]/[관련 없음](`ProposalRequest.similar_choices`, 선택 기록 JSONL) — 비교표·활용 제안·과제안·본문 차별성은 [유사함] 행만(ADR 0036).
   정책적 중요도 작성안 4개(`RunIn.policy_choice`, 원문 재대조, 없음 → `policy_basis_needed`), 보강 질문 켬, AI 다시 쓰기·보완 질문 Argon 먼저,

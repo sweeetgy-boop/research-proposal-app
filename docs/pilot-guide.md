@@ -216,7 +216,11 @@ grep "api.access\|api.login.fail\|api.auth.reject" ~/Library/Logs/rra-api.err.lo
 
 ### 6.2 공용 계정
 
-`rra auth guest set --id korail`(비밀번호 두 번, 8자 이상 — 2026-11-10 복원) / 끄기 `rra auth guest disable`.
+`rra auth guest set --id <아이디>`(비밀번호 두 번 — 최소 길이는 `config/auth.yaml guest.min_password_length`) / 끄기 `rra auth guest disable`.
+
+공용 계정은 여럿이 한 비밀번호를 쓰므로 잠금이 사번보다 엄격합니다(ADR 0068): 연속 5회 실패면 30분 잠금, 풀린 뒤 또 잠기면 1시간 → 2시간 → 4시간(상한). 한 접속 주소에서 공용 계정 로그인이 10분 안에 10번 틀리면 그 주소의 공용 계정 로그인만 1시간(반복되면 배로, 상한 24시간) 막습니다. 잠겨 있는지는 `/healthz` 의 `login.guest`(`ok`·`locked`)와 `rra-api.err.log` 의 `api.login.locked` 줄로 봅니다. 급하게 풀어야 하면 API 를 다시 시작합니다(잠금 기록은 메모리에만 있습니다).
+
+공용 계정에는 하루 AI 호출 상한도 있습니다(ADR 0069, `config/auth.yaml limits.guest_ai_calls_per_day`). 유사과제 확인·과제안·초안 생성·검토·그림처럼 외부 AI 나 실시간 검색을 부르는 요청을 세고, 상한에 닿으면 그날은 공용 계정의 그런 요청만 "오늘 AI 사용 한도에 닿았습니다" 로 거절합니다. 사번 계정은 그대로 쓰고, 공용 계정도 이미 만든 제안서를 열고 내려받을 수 있습니다. 닿았는지는 `/healthz` 의 `guest_ai`(`ok`·`capped`)와 `rra-api.err.log` 의 `api.guest.ai_cap` 줄로 봅니다. 자정이 지나면 다시 0 부터 셉니다.
 
 ### 6.3 배포 (시범 기간 규칙, 2026-10-28)
 

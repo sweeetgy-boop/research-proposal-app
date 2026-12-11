@@ -5,6 +5,7 @@
 - BodyLimitMiddleware: 본문 크기 상한 (Content-Length 없는 본문은 411, 초과는 413).
 - SecurityHeadersMiddleware: CSP(API 는 default-src 'none', SPA 는 'self' 만·인라인 없음)·
   X-Frame-Options·Referrer-Policy·nosniff·no-store.
+- GuestAiCapMiddleware: 공용 계정의 하루 AI 호출 상한(ADR 0069) — 넘으면 그 계정의 AI 요청만 429.
 - 오류 응답은 전부 application/problem+json (problem()).
 - client_ip / access_user_hash: 역프록시(Cloudflare Tunnel) 뒤 접속자 IP(CF-Connecting-IP 는
   trust_cf 이고 peer 가 127.0.0.1 일 때만)·Access 사용자 이메일 해시(앞 12자, 원문 없음).
@@ -21,6 +22,7 @@ from rra.adapters.security.middleware import (
     SPA_CSP,
     AccessLogMiddleware,
     BodyLimitMiddleware,
+    GuestAiCapMiddleware,
     SecurityHeadersMiddleware,
     TokenAuthMiddleware,
     origin_allowed,
@@ -38,6 +40,7 @@ __all__ = [
     "SPA_CSP",
     "AccessLogMiddleware",
     "BodyLimitMiddleware",
+    "GuestAiCapMiddleware",
     "SecurityHeadersMiddleware",
     "Session",
     "SessionStore",
