@@ -32,6 +32,10 @@ logger = logging.getLogger("rra.sources.scienceon")
 
 XML_TYPES = frozenset({"text/xml", "application/xml", "text/html", "text/plain"})
 TOKEN_EXPIRED = frozenset({"E4103"})
+# 토큰이 무효 — 같은 client_id 로 다른 곳(다른 프로세스·인스턴스)이 새 토큰을 받으면 앞 토큰은
+# 401 이 된다(2026-12-11 실호출: 발급 A → 발급 B → A 로 조회 = 401, B 는 정상).
+# 새로 발급받아 한 번 다시 한다.
+TOKEN_REPLACED = frozenset({"401"})
 # 본문으로 한도 초과를 알리는 코드. 가이드에 없으므로 첫 실응답·장애 때 확인해 채운다.
 RATE_LIMIT_CODES: frozenset[str] = frozenset()
 MAX_QUERY_CHARS = 200
@@ -169,6 +173,10 @@ class ScienceOnSource:
             if code and code not in {"0", "200", "00", "SUCCESS"}:
                 if code in TOKEN_EXPIRED and attempt == 0:
                     self.tokens.invalidate()
+                    continue
+                if code in TOKEN_REPLACED and attempt == 0:
+                    logger.info("scienceon.token_replaced target=%s", target)
+                    self.tokens.invalidate(reissue=True)
                     continue
                 if code in RATE_LIMIT_CODES:
                     raise RateLimited(f"ScienceON 한도 초과 (code={code[:20]})")

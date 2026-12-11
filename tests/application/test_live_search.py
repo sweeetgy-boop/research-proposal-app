@@ -140,6 +140,20 @@ async def test_per_source_timeout_skips_only_that_source():
     assert "ntis:P1" not in summary.doc_ids
 
 
+async def test_session_log_carries_seconds_per_source(caplog):
+    """어느 자료원이 느려서 빠지는지 로그로 볼 수 있게 — 자료원=상태:건수:초 (2026-12-11)."""
+    import logging
+    import re
+
+    slow = FakeSource("ntis", "ko", [_doc("ntis:P1")], delay=0.5)
+    live = _live(_three(ntis=slow), cfg=_cfg(per_source_timeout_seconds=0.05))
+    with caplog.at_level(logging.INFO, logger="rra.live_search"):
+        await live.prepare("u1", _req())
+    line = next(r.getMessage() for r in caplog.records if "live.session_done" in r.getMessage())
+    assert re.search(r"ntis=timeout:0:\d+\.\ds", line)
+    assert re.search(r"scienceon=ok:1:\d+\.\ds", line)
+
+
 async def test_overall_timeout():
     slow = FakeSource("openalex", "en", [_doc("openalex:W1")], delay=0.5)
     live = _live(
