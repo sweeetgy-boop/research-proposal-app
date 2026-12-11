@@ -22,7 +22,6 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
-from datetime import date
 from typing import Any
 
 from rra.application.ports import DocumentRepository
@@ -40,6 +39,7 @@ from rra.domain.rules.policy_cards import (
     policy_passage,
     validate_sentences,
 )
+from rra.domain.rules.policy_phrases import publication_year
 from rra.domain.rules.trust import wrap_untrusted
 
 POLICY_CARDS_SYSTEM = (
@@ -95,13 +95,6 @@ class PolishResult:
     record: dict[str, Any] = field(default_factory=dict)
 
 
-def _year(doc: Document) -> int | None:
-    if isinstance(doc.pub_date, date):
-        return doc.pub_date.year
-    snap = doc.raw.get("crawl_snapshot")
-    return int(str(snap)[:4]) if isinstance(snap, str) and str(snap)[:4].isdigit() else None
-
-
 @dataclass
 class PolicyCards:
     repo: DocumentRepository
@@ -153,7 +146,7 @@ class PolicyCards:
             source=doc.source,
             source_label=CARD_SOURCE_LABELS.get(doc.source, doc.source),
             title=doc.title[:300],
-            year=_year(doc),
+            year=publication_year(doc),
             page=page[:120] if page else None,
             quote=quote,
             url=doc.url,

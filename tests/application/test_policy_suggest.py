@@ -198,3 +198,22 @@ def test_overlap_candidates_keep_research_service_and_drop_new_types():
     assert [d.doc_id for d, _ in mix.overlap_candidates(hits, lambda d: d.doc_type)] == [
         "korail_web:r"
     ]
+
+
+async def test_year_is_the_posting_year_or_blank_never_the_crawl_year():
+    """게시일이 없는 문서는 연도를 비운다 — 수집한 날짜의 연도나 제목의 숫자로 채우지 않는다
+    (2026-12-11: 2015·2023년 보고서가 "2026" 으로 표시되던 것)."""
+    from rra.domain.rules.policy_phrases import policy_basis_text, publication_year
+
+    title = "2023 지속가능경영보고서(국문)"
+    undated = POLICY.model_copy(
+        update={"doc_id": "korail_web:p9", "title": title, "pub_date": None}
+    )
+    assert undated.raw["crawl_snapshot"] == "2026-10-27"
+    assert publication_year(undated) is None and publication_year(POLICY) == 2026
+    repo = InMemoryRepository()
+    chunk = CHUNKS[0].model_copy(update={"chunk_id": "korail_web:p9#0", "doc_id": "korail_web:p9"})
+    repo.seed([undated], [chunk])
+    (s,) = await PolicySuggest(repo)(REQ)
+    assert s.year is None
+    assert "2026" not in policy_basis_text(s) and title in policy_basis_text(s)
