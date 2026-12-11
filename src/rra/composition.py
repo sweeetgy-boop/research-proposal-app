@@ -1854,6 +1854,7 @@ def build_policy_suggest(settings: Settings | None = None, repo=None, scorer=Non
         keywords=keyword_rule(settings).with_extra_generic(cfg["generic_terms"]),
         scorer=scorer,
         relevance=RelevanceRule(**cfg["relevance"]),
+        min_per_direction=cfg["min_per_direction"],
         **({"search_multiplier": max(1, pool // MAX_SUGGESTIONS)} if pool else {}),
     )
 

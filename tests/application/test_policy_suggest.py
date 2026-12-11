@@ -71,10 +71,15 @@ async def test_suggests_only_policy_documents_from_korail_web():
     assert s.year == 2026 and s.page == "표 전략과제" and s.url.endswith("key=1900")
     assert s.quote == "차량·철도시설 상태기반의 유지보수체계 확립." and "유지보수" in s.keywords
     assert s.menu_path.startswith("ESG경영")
-    call = next(c for c in repo.calls if c[0] == "hybrid_search")
+    calls = [c[1] for c in repo.calls if c[0] == "hybrid_search"]
     # 정책적 중요도 작성안과 같은 자료원 범위 (ADR 0040)
-    assert call[1]["sources"] == ["molit", "rnd_notice", "korail_web", "bai", "mofe"]
-    assert call[1]["k"] == 30
+    # 갈래별로 따로 찾는다 — 조각이 많은 자료원이 후보를 다 차지하지 않게 (2026-12-11)
+    assert [c["sources"] for c in calls] == [
+        ["molit", "rnd_notice"],
+        ["korail_web"],
+        ["bai", "mofe"],
+    ]
+    assert all(c["k"] == 30 for c in calls)
 
 
 async def test_exclude_docs_skips_already_seen_documents():
@@ -272,3 +277,37 @@ async def test_scorer_failure_falls_back_to_old_ranking():
     out = await PolicySuggest(repo, scorer=Broken())(REQ)
     assert [s.doc_id for s in out] == ["korail_web:p1"]
     assert out[0].strength == "related" and out[0].relevance is None and not out[0].preselect
+
+
+def _docs(source: str, n: int, stem: str):
+    """문서 n 건 — 문서마다 문구가 조금씩 다르다(같은 문구는 한 번만 나오므로)."""
+    docs, chunks = [], []
+    for i in range(n):
+        doc_id, text = f"{source}:d{i}", f"{stem} {i + 1}단계 계획."
+        docs.append(
+            POLICY.model_copy(
+                update={"doc_id": doc_id, "source": source, "title": f"{source} {i}", "body": text}
+            )
+        )
+        chunks.append(
+            Chunk(chunk_id=f"{doc_id}#0", doc_id=doc_id, ordinal=0, text=text, similarity=0.85)
+        )
+    return docs, chunks
+
+
+async def test_government_plan_keeps_a_seat_when_company_passages_fill_the_list():
+    """공사 문구 8건이 모두 더 높은 점수여도, 추천 기준을 넘는 정부 계획 문구는 목록에 남는다
+    (갈래별 최소 보장). 보장이 없으면 공사 문구만 5건. 순서는 점수대로."""
+    company = _docs("korail_web", 8, "영업열차 검측시스템으로 궤도 유지보수를 고도화하는")
+    gov = _docs("molit", 3, "궤도 구조의 안정성과 유지보수 효율화를 추진하는")
+    repo = InMemoryRepository()
+    repo.seed(company[0] + gov[0], company[1] + gov[1])
+    table = {"영업열차": 0.9, "안정성": 0.28}
+    without = await PolicySuggest(repo, scorer=_Scorer(table))(REQ)
+    assert [s.doc_id.split(":")[0] for s in without] == ["korail_web"] * 5
+    kept = await PolicySuggest(
+        repo, scorer=_Scorer(table), min_per_direction={"government": 2, "company": 1}
+    )(REQ)
+    sources = [s.doc_id.split(":")[0] for s in kept]
+    assert sources == ["korail_web"] * 3 + ["molit"] * 2
+    assert kept[0].preselect and [s.strength for s in kept[3:]] == ["related", "related"]

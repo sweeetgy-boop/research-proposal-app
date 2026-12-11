@@ -832,17 +832,20 @@ def test_shipped_policy_suggest_config_and_scorer_wiring(tmp_path, monkeypatch):
     settings = project_settings(data_dir=tmp_path)
     cfg = policy_suggest_config(settings)
     assert cfg["relevance"] == {
-        "show_min": 0.05,
+        "show_min": 0.08,
         "confident_min": 0.30,
         "strong_min_chars": 20,
         "fragment_min_chars": 30,
         "weak_min_keywords": 2,
         "max_weak": 3,
+        "guarantee_min": 0.015,
     }
+    assert cfg["min_per_direction"] == {"government": 2, "company": 1, "audit": 1}
     assert {"있어", "수도권"} <= set(cfg["generic_terms"]) and cfg["search_pool"] == 60
     fake = build_policy_suggest(project_settings(data_dir=tmp_path, fake_llm=True), repo=object())
     assert isinstance(fake.scorer, ScriptedTextScorer)
     assert fake.relevance.confident_min == 0.30 and fake.search_multiplier == 12
+    assert fake.min_per_direction == {"government": 2, "company": 1, "audit": 1}
     assert "수도권" in fake.keywords.generic_terms
     monkeypatch.setattr("rra.composition.build_reranker", lambda s=None: None)
     plain = build_policy_suggest(settings, repo=object())

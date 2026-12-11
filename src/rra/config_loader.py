@@ -198,7 +198,11 @@ def policy_suggest_config(settings: Settings) -> dict[str, Any]:
         raise ValueError("policy_suggest.yaml generic_terms 는 목록이어야 합니다.")
     return {
         "relevance": {
-            k: (float(rel[k]) if k in ("show_min", "confident_min") else int(rel[k]))
+            k: (
+                float(rel[k])
+                if k in ("show_min", "confident_min", "guarantee_min")
+                else int(rel[k])
+            )
             for k in (
                 "show_min",
                 "confident_min",
@@ -206,11 +210,17 @@ def policy_suggest_config(settings: Settings) -> dict[str, Any]:
                 "fragment_min_chars",
                 "weak_min_keywords",
                 "max_weak",
+                "guarantee_min",
             )
             if isinstance(rel.get(k), int | float)
         },
         "generic_terms": [str(t) for t in terms],
         "search_pool": max(0, int(raw.get("search_pool") or 0)),
+        "min_per_direction": {
+            str(k): max(0, int(v))
+            for k, v in (raw.get("min_per_direction") or {}).items()
+            if isinstance(v, int)
+        },
     }
 
 
