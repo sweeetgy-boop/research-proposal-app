@@ -88,6 +88,45 @@ def test_env_variable_feeds_settings(monkeypatch, tmp_path):
     assert Settings(_env_file=None).data_dir is None
 
 
+@pytest.mark.parametrize("blank", ["", "   ", "\t"])
+def test_blank_env_variable_means_unset(monkeypatch, blank):
+    """`RRA_DATA_DIR=`(빈 값·공백)은 없음 — Path('.') 가 되어 cwd 로 풀리면 안 된다."""
+    monkeypatch.setenv("RRA_DATA_DIR", blank)
+    assert Settings(_env_file=None).data_dir is None
+
+
+def test_blank_line_in_env_file_resolves_to_repo_data(repo_and_worktree, monkeypatch):
+    """`.env` 에 `RRA_DATA_DIR=` 줄이 값 없이(주석만 달려) 있어도 데이터 폴더는 원 저장소/data,
+    DB 도 그 아래 — 저장소 뿌리에 rra.sqlite·auth·cache 를 만들지 않는다(2026-11-18 재설치 사고)."""
+    repo, _wt = repo_and_worktree
+    monkeypatch.delenv("RRA_DATA_DIR", raising=False)
+    monkeypatch.delenv("RRA_DB_PATH", raising=False)
+    monkeypatch.chdir(repo)
+    for line in ("RRA_DATA_DIR=", "RRA_DATA_DIR=      # 비우면 기본값"):
+        env = repo / ".env"
+        env.write_text(f"{line}\nRRA_DB_PATH=data/rra.sqlite\n", encoding="utf-8")
+        settings = Settings(_env_file=env)
+        assert settings.data_dir is None, line
+        assert resolve_data_dir(settings) == repo / "data"
+        assert cl.data_location(settings, "db") == repo / "data" / "rra.sqlite"
+        assert cl.data_location(settings, "auth") == repo / "data" / "auth"
+
+
+def test_env_example_copied_as_is_keeps_data_under_data_dir(repo_and_worktree, monkeypatch):
+    """`cp .env.example .env` 그대로여도 모든 데이터 경로가 원 저장소/data 아래다."""
+    repo, _wt = repo_and_worktree
+    monkeypatch.delenv("RRA_DATA_DIR", raising=False)
+    monkeypatch.delenv("RRA_DB_PATH", raising=False)
+    monkeypatch.setenv("RRA_CONFIG_DIR", str(ROOT_CONFIG))
+    monkeypatch.chdir(repo)
+    env = repo / ".env"
+    env.write_text((ROOT / ".env.example").read_text(encoding="utf-8"), encoding="utf-8")
+    settings = Settings(_env_file=env)
+    assert settings.data_dir is None
+    for key, path in data_locations(settings).items():
+        assert path.is_relative_to(repo / "data"), (key, path)
+
+
 def test_main_checkout_resolves_to_its_own_data(repo_and_worktree, monkeypatch):
     repo, _wt = repo_and_worktree
     monkeypatch.chdir(repo)
