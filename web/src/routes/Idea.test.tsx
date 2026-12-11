@@ -97,13 +97,53 @@ describe("① 정책 근거 추천 팝업", () => {
     renderIdea();
     await fillByQuick();
     const d = await screen.findByRole("dialog", { name: "정책 근거 추천" });
-    expect(await within(d).findByText(/해당 없음/)).toBeInTheDocument();
+    expect(await within(d).findByText(/맞는 정책 근거를 찾지 못했습니다/)).toBeInTheDocument();
     expect(within(d).queryAllByRole("checkbox")).toHaveLength(0);
     expect(within(d).queryByRole("button", { name: /^적용/ })).toBeNull();
     expect(within(d).getByRole("button", { name: "나중에 넣기" })).toBeInTheDocument();
     await userEvent.type(within(d).getByLabelText("직접 입력 (선택)"), "철도안전법 제5조 종합계획");
     await userEvent.click(within(d).getByRole("button", { name: /^적용/ }));
     expect(getIdea().request.policy_basis).toBe("철도안전법 제5조 종합계획");
+  });
+
+  it("확실히 맞는 문구가 없으면 아무것도 미리 체크하지 않고 '찾지 못했습니다' — 참고 문구는 접어 둔다", async () => {
+    const graded = {
+      notice: "비신뢰",
+      suggestions: [
+        { ...row(1, "korail_web:a", "지속가능경영보고서", "오염원 배출량이 허용기준을 넘지 않게 노력함."), strength: "related", preselect: false },
+        { ...row(2, "korail_web:b", "안전관리등급심사 결과보고서", "점검·유지보수 개선이 특징적임."), strength: "weak", preselect: false },
+      ],
+    };
+    mockFetch({ "/v1/ideas/structure": FULL, "/v1/ideas/policy-suggestions": graded });
+    renderIdea();
+    await fillByQuick();
+    const d = await screen.findByRole("dialog", { name: "정책 근거 추천" });
+    expect(await within(d).findByTestId("policy-not-found")).toHaveTextContent("맞는 정책 근거를 찾지 못했습니다.");
+    const boxes = within(d).getAllByRole("checkbox", { hidden: true });
+    expect(boxes).toHaveLength(2);
+    boxes.forEach((b) => expect(b).not.toBeChecked());
+    expect(within(d).queryByText("기본 추천")).toBeNull();
+    expect(within(d).getByTestId("policy-weak")).toHaveTextContent("참고 문구 1건 (관련 낮음)");
+    expect(within(d).getByRole("button", { name: /^적용/ })).toBeDisabled();
+  });
+
+  it("서버가 preselect 로 고른 한 건만 미리 체크한다 — 점수 1순위가 아니어도", async () => {
+    const graded = {
+      notice: "비신뢰",
+      suggestions: [
+        { ...row(1, "korail_web:a", "부서별 주요 계획", "(상시 점검) 영업열차 검측시스템 확대"), strength: "strong", preselect: false },
+        { ...row(2, "korail_web:b", "지속가능경영보고서", "선로와 전차선 같은 시설물 유지관리에도 만전을 기하고 있습니다."), strength: "strong", preselect: true },
+      ],
+    };
+    mockFetch({ "/v1/ideas/structure": FULL, "/v1/ideas/policy-suggestions": graded });
+    renderIdea();
+    await fillByQuick();
+    const d = await screen.findByRole("dialog", { name: "정책 근거 추천" });
+    const boxes = await within(d).findAllByRole("checkbox");
+    expect(boxes[0]).not.toBeChecked();
+    expect(boxes[1]).toBeChecked();
+    expect(within(d).getAllByText("기본 추천")).toHaveLength(1);
+    expect(within(d).queryByTestId("policy-not-found")).toBeNull();
   });
 
   it("정책 자료가 없으면(503) 안내 + 직접 입력만", async () => {

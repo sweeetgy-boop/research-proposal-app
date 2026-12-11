@@ -37,6 +37,14 @@ class DocumentScorerPort(Protocol):
     ) -> list[float]: ...
 
 
+@runtime_checkable
+class TextScorerPort(Protocol):
+    """질의와 짧은 글(문장·문구) 사이의 관련도 점수(0~1), 입력 순서대로. ① 정책 근거 추천이 문구가
+    아이디어와 맞는지 가릴 때 쓴다(2026-12-11). RerankerPort 어댑터가 함께 구현한다."""
+
+    async def score_texts(self, query: str, texts: list[str]) -> list[float]: ...
+
+
 def rerank_stats(reranker: Any) -> dict[str, float | int]:
     """어댑터의 집계 속성(calls·seconds·max_batch)이 있으면 읽는다 — 지연 측정용(Q9)."""
     return {

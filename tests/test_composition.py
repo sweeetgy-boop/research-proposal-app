@@ -820,3 +820,30 @@ def test_shipped_guest_ai_cap_is_on_and_off_in_fake_mode(tmp_path):
     assert build_guest_ai_budget(project_settings(data_dir=tmp_path, fake_llm=True)) is None
     stack = [cls for cls, _ in api_middlewares(settings, "t" * 32, guest_ai_budget=budget)]
     assert stack[0] is GuestAiCapMiddleware and stack[1] is TokenAuthMiddleware
+
+
+def test_shipped_policy_suggest_config_and_scorer_wiring(tmp_path, monkeypatch):
+    """배포 설정(2026-12-11 실측): 관련도 기준·일반어·후보 수. 가짜 모드는 재순위 모델을 올리지 않고
+    가짜 점수를 쓴다(첫 문구가 '확실한 추천' 기준을 넘는다)."""
+    from rra.adapters.fake import ScriptedTextScorer
+    from rra.composition import build_policy_suggest
+    from rra.config_loader import policy_suggest_config
+
+    settings = project_settings(data_dir=tmp_path)
+    cfg = policy_suggest_config(settings)
+    assert cfg["relevance"] == {
+        "show_min": 0.05,
+        "confident_min": 0.30,
+        "strong_min_chars": 20,
+        "fragment_min_chars": 30,
+        "weak_min_keywords": 2,
+        "max_weak": 3,
+    }
+    assert {"있어", "수도권"} <= set(cfg["generic_terms"]) and cfg["search_pool"] == 60
+    fake = build_policy_suggest(project_settings(data_dir=tmp_path, fake_llm=True), repo=object())
+    assert isinstance(fake.scorer, ScriptedTextScorer)
+    assert fake.relevance.confident_min == 0.30 and fake.search_multiplier == 12
+    assert "수도권" in fake.keywords.generic_terms
+    monkeypatch.setattr("rra.composition.build_reranker", lambda s=None: None)
+    plain = build_policy_suggest(settings, repo=object())
+    assert plain.scorer is None  # 모델이 없으면 등급 없이 종전 순위

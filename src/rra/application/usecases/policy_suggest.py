@@ -12,13 +12,23 @@ ADR 0040): 국토부 계획·공사 경영목표·전략·감사 지적·정부 
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
 
 from rra.application.ports import DocumentRepository
+from rra.application.ports.reranker import TextScorerPort
 from rra.domain.models import MAX_SUGGESTIONS, Chunk, Document, PolicySuggestion, ProposalRequest
 from rra.domain.rules.keywords import KeywordRule
 from rra.domain.rules.policy_cards import CARD_SOURCES, policy_passage
-from rra.domain.rules.policy_phrases import Passage, publication_year, rank
+from rra.domain.rules.policy_phrases import (
+    Passage,
+    RelevanceRule,
+    grade,
+    publication_year,
+    score_query,
+)
+
+logger = logging.getLogger("rra.policy_suggest")
 
 POLICY_SOURCES = list(CARD_SOURCES)  # 작성안과 같은 자료원 (rnd_notice: 공고문도 후보, P2-7)
 
@@ -31,16 +41,24 @@ class PolicySuggest:
         k: int = MAX_SUGGESTIONS,
         search_multiplier: int = 6,
         keywords: KeywordRule | None = None,
+        scorer: TextScorerPort | None = None,
+        relevance: RelevanceRule | None = None,
     ):
         self.repo = repo
         self.k = k
         self.search_multiplier = search_multiplier
         self.keywords = keywords or KeywordRule()
+        # 문구 관련도 점수(재순위 모델). 없으면 등급 없이 종전 순위 — 화면은 미리 체크하지 않는다
+        self.scorer = scorer
+        self.relevance = relevance or RelevanceRule()
 
     async def __call__(
         self, req: ProposalRequest, *, exclude_docs: Sequence[str] = ()
     ) -> list[PolicySuggestion]:
-        """exclude_docs: 팝업 [다시 받기] 때 이미 본 문서 — 그 문서는 다시 내지 않는다."""
+        """exclude_docs: 팝업 [다시 받기] 때 이미 본 문서 — 그 문서는 다시 내지 않는다.
+
+        돌려주는 목록: 관련 있는 문구(strong·related, 최대 k) 뒤에 참고 문구(weak). 맞는 문구가
+        없으면 strong·related 가 하나도 없다 — 화면은 "맞는 정책 근거를 찾지 못했습니다"."""
         skip = set(exclude_docs)
         query = " ".join(p for p in (req.search_text(), req.policy_basis) if p)
         chunks = await self.repo.hybrid_search(
@@ -58,8 +76,20 @@ class PolicySuggest:
             if passage is None or doc is None:
                 continue
             found.append(self._suggestion(doc, chunk, passage))
-        # 온전한 문장 먼저 — 넓혀도 불완전한 인용은 뒤로 (ADR 0061)
-        return rank(found)[: self.k]
+        return grade(found, await self._scores(req, found), self.relevance, k=self.k)
+
+    async def _scores(
+        self, req: ProposalRequest, found: list[PolicySuggestion]
+    ) -> list[float] | None:
+        """문구마다 관련도 점수. 모델이 없거나 실패하면 None(종전 순위로 돌아간다)."""
+        if self.scorer is None or not found:
+            return None
+        try:
+            scores = await self.scorer.score_texts(score_query(req), [s.quote for s in found])
+        except Exception as exc:  # 모델 적재·추론 실패가 추천 전체를 막지 않는다
+            logger.warning("policy_suggest.score_failed err=%s", type(exc).__name__)
+            return None
+        return list(scores) if len(scores) == len(found) else None
 
     def _suggestion(self, doc: Document, chunk: Chunk, passage: Passage) -> PolicySuggestion:
         page = chunk.heading or (

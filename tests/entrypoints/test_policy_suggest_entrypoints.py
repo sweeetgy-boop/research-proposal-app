@@ -55,6 +55,9 @@ async def test_rest_policy_suggestions(monkeypatch):
         )
         assert suggest.calls[0].goal == SLOTS["goal"]
         assert row["rank"] == 1 and suggest.excluded == []
+        # 관련도 등급 칸(2026-12-11) — 등급을 매기지 않은 유스케이스 결과는 related·미리 체크 없음
+        assert row["strength"] == "related" and row["preselect"] is False
+        assert row["relevance"] is None
         # 팝업 [다시 받기] — 이미 본 문서는 유스케이스에 넘겨 뺀다
         r = await c.post(
             "/v1/ideas/policy-suggestions",

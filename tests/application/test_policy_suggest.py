@@ -217,3 +217,58 @@ async def test_year_is_the_posting_year_or_blank_never_the_crawl_year():
     (s,) = await PolicySuggest(repo)(REQ)
     assert s.year is None
     assert "2026" not in policy_basis_text(s) and title in policy_basis_text(s)
+
+
+class _Scorer:
+    """문구에 든 낱말로 점수를 정하는 가짜 TextScorerPort."""
+
+    def __init__(self, table):
+        self.table, self.calls = table, []
+
+    async def score_texts(self, query, texts):
+        self.calls.append((query, list(texts)))
+        return [next((v for k, v in self.table.items() if k in t), 0.0) for t in texts]
+
+
+async def test_scorer_grades_passages_and_preselects_the_clear_one():
+    """재순위 점수로 등급을 매긴다 — 질의는 현재 상황 + 해결 목표, 글은 인용 문구. 확실한 문구가
+    있으면 그 한 건만 preselect."""
+    other = POLICY.model_copy(update={"doc_id": "korail_web:p2", "title": "업무보고", "body": "y"})
+    chunk2 = Chunk(
+        chunk_id="korail_web:p2#0",
+        doc_id="korail_web:p2",
+        ordinal=0,
+        text="노후 궤도 유지보수 인력을 재배치한다.",
+        similarity=0.82,
+    )
+    repo = InMemoryRepository()
+    repo.seed([POLICY, other], [CHUNKS[0], chunk2])
+    scorer = _Scorer({"상태기반": 0.9, "재배치": 0.1})
+    out = await PolicySuggest(repo, scorer=scorer)(REQ)
+    assert [(s.doc_id, s.strength, s.preselect) for s in out] == [
+        ("korail_web:p1", "strong", True),
+        ("korail_web:p2", "related", False),
+    ]
+    query, texts = scorer.calls[0]
+    assert REQ.current_state in query and REQ.goal in query and REQ.root_cause not in query
+    assert "차량·철도시설 상태기반의 유지보수체계 확립." in texts
+
+
+async def test_nothing_clearly_relevant_means_no_preselect_and_weak_or_dropped():
+    repo = InMemoryRepository()
+    repo.seed([POLICY], [CHUNKS[0]])
+    out = await PolicySuggest(repo, scorer=_Scorer({}))(REQ)  # 전부 0 점
+    assert all(s.strength == "weak" and not s.preselect for s in out)  # 키워드 2개 이상만 참고로
+    assert len(out) <= 1
+
+
+async def test_scorer_failure_falls_back_to_old_ranking():
+    class Broken:
+        async def score_texts(self, query, texts):
+            raise RuntimeError("model")
+
+    repo = InMemoryRepository()
+    repo.seed([POLICY, NEWS, PAPER], CHUNKS)
+    out = await PolicySuggest(repo, scorer=Broken())(REQ)
+    assert [s.doc_id for s in out] == ["korail_web:p1"]
+    assert out[0].strength == "related" and out[0].relevance is None and not out[0].preselect

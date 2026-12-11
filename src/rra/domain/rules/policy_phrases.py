@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date
 
@@ -222,6 +223,112 @@ def rank(suggestions: list[PolicySuggestion]) -> list[PolicySuggestion]:
         if len(out) >= MAX_SUGGESTIONS:
             break
     return out
+
+
+@dataclass(frozen=True)
+class RelevanceRule:
+    """문구가 아이디어와 맞는가 — 재순위 모델 점수(질의 = 현재 상황 + 해결 목표, 글 = 인용 문구)로
+    등급을 나눈다. 값은 config/policy_suggest.yaml(2026-12-11 표본 4개 실측).
+
+    - strong: 점수 ≥ confident_min — 확실히 맞는 문구. 이 가운데 온전한 문장이고
+      strong_min_chars 자 이상인 1순위 한 건만 화면이 미리 체크한다(`preselect`).
+    - related: 점수 ≥ show_min — 추천 목록에 보이지만 미리 체크하지 않는다.
+    - weak: 그 아래라도 겹친 키워드가 weak_min_keywords 개 이상 — 접어 두는 참고 문구.
+    - 나머지는 버린다 (구호·무관한 문장).
+
+    순서는 점수가 먼저다 — 계획 문서의 개조식 문구("… 검측시스템 확대")는 마침표가 없어
+    '온전한 문장'이 아니지만 가장 맞는 근거일 때가 많다(2026-12-11 궤도 사례 0.97)."""
+
+    show_min: float = 0.05
+    confident_min: float = 0.30
+    strong_min_chars: int = 20
+    # 끊긴 문구(온전한 문장이 아님)가 이보다 짧으면 제목 조각으로 보고 같은 등급의 맨 뒤로 보낸다 —
+    # 같은 문서에 온전한 문장이 있으면 그것이 대신 나온다. 긴 개조식 계획 문구는 그대로 둔다.
+    fragment_min_chars: int = 30
+    weak_min_keywords: int = 2
+    max_weak: int = 3
+
+
+_STRENGTH_ORDER = {"strong": 0, "related": 1, "weak": 2}
+
+
+def _strength(s: PolicySuggestion, score: float, rule: RelevanceRule) -> str | None:
+    if score >= rule.confident_min:
+        return "strong"
+    if score >= rule.show_min:
+        return "related"
+    return "weak" if len(s.keywords) >= rule.weak_min_keywords else None
+
+
+def _thin(s: PolicySuggestion, rule: RelevanceRule) -> bool:
+    """알맹이가 적은 문구 — 아주 짧은 문장("전력을 생산하고 있습니다.")이나 짧게 끊긴 제목 조각
+    ("한국철도공사는 탄소중립을 선도하고 지역균형"). 점수가 높아도 같은 등급의 뒤로 간다."""
+    size = len(s.quote.strip())
+    return size < rule.strong_min_chars or (not s.complete and size < rule.fragment_min_chars)
+
+
+def grade(
+    suggestions: Sequence[PolicySuggestion],
+    scores: Sequence[float] | None,
+    rule: RelevanceRule | None = None,
+    *,
+    k: int = MAX_SUGGESTIONS,
+) -> list[PolicySuggestion]:
+    """후보 문구에 관련도 등급을 매겨 고른다. strong·related 는 합쳐 최대 k 건, weak 는 그 뒤에
+    최대 rule.max_weak 건. 같은 문서·같은 문구는 한 번. 순서: 등급 → 알맹이 있는 문구 먼저
+    (`_thin`) → 점수 → 온전한 문장 → 키워드 겹침 → 유사도. strong 가운데 온전하고 충분히 긴
+    1순위 한 건에 preselect 를 단다.
+
+    scores 가 None(재순위 모델 없음)이면 종전 순위(`rank`) 그대로이고 모두 related — strong 이
+    없으므로 화면은 아무것도 미리 체크하지 않는다."""
+    if scores is None:
+        return rank(list(suggestions))[:k]
+    rule = rule or RelevanceRule()
+    graded: list[PolicySuggestion] = []
+    for s, score in zip(suggestions, scores, strict=True):
+        strength = _strength(s, float(score), rule)
+        if strength is None:
+            continue
+        graded.append(
+            s.model_copy(update={"relevance": round(float(score), 4), "strength": strength})
+        )
+    graded.sort(
+        key=lambda s: (
+            _STRENGTH_ORDER[s.strength],
+            _thin(s, rule),
+            -(s.relevance or 0.0),
+            not s.complete,
+            -len(s.keywords),
+            -(s.similarity or 0.0),
+            s.doc_id,
+        )
+    )
+    seen_docs: set[str] = set()
+    seen_quotes: set[str] = set()
+    shown: list[PolicySuggestion] = []
+    weak: list[PolicySuggestion] = []
+    for s in graded:
+        quote = _ws(s.quote)
+        if s.doc_id in seen_docs or quote in seen_quotes:
+            continue
+        bucket, cap = (weak, rule.max_weak) if s.strength == "weak" else (shown, k)
+        if len(bucket) >= cap:
+            continue
+        bucket.append(s)
+        seen_docs.add(s.doc_id)
+        seen_quotes.add(quote)
+    for i, s in enumerate(shown):
+        whole = s.complete and len(s.quote.strip()) >= rule.strong_min_chars
+        if s.strength == "strong" and whole:
+            shown[i] = s.model_copy(update={"preselect": True})
+            break
+    return shown + weak
+
+
+def score_query(req: ProposalRequest) -> str:
+    """관련도 점수의 질의 — 현재 상황 + 해결 목표. 네 칸을 다 넣으면 원인·한계의 일반적인 말이
+    점수를 흐린다(2026-12-11 실측: 다 넣으면 맞는 문구 0.02~0.42, 두 칸이면 0.09~0.99)."""
+    return " ".join(p.strip() for p in (req.current_state, req.goal) if p and p.strip())
 
 
 def publication_year(doc: Document) -> int | None:

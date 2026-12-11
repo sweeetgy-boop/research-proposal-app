@@ -90,6 +90,12 @@ class CrossEncoderReranker:
         out = [docs[i] for i in order]
         return out[:k] if k else out
 
+    async def score_texts(self, query: str, texts: list[str]) -> list[float]:
+        """질의-글 관련도 점수(sigmoid 0~1), 입력 순서대로 — 정책 근거 추천의 문구 관련도."""
+        if not texts or not query.strip():
+            return [0.0 for _ in texts]
+        return await asyncio.to_thread(self._scores, query, list(texts))
+
     async def score_documents(self, query: str, docs: list[tuple[Document, float]]) -> list[float]:
         """precheck 판정용 — 문서마다 cross-encoder 점수(bge-reranker-v2-m3 는 sigmoid 0~1).
         순서는 입력 그대로. 2026-10-28 레인 A: 차단 판단의 주 점수."""
