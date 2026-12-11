@@ -683,13 +683,26 @@ def test_build_extract_facts_and_term_candidates_with_given_repo(tmp_path):
 
 
 # ── 자료원 IP 확인 (레인 I) ───────────────────────────────
-def test_ntis_ip_policy_is_read_from_sources_yaml_and_wired_into_check():
+def test_shipped_sources_yaml_holds_no_registered_ips():
+    """공개 저장소의 sources.yaml 에는 서버 IP 를 적지 않는다(ADR 0067) — 값은 .env 에서만."""
+    from rra.config_loader import source_ip_policy
+
+    blank = source_ip_policy(project_settings(), "ntis", label="NTIS")
+    assert blank.restricted and blank.registered_ips == ()
+    import re
+
+    text = (ROOT_CONFIG / "sources.yaml").read_text(encoding="utf-8")
+    assert "registered_ips: []" in text.split("\nntis:\n", 1)[1]
+    assert not re.search(r"registered_ips:.*\d+\.\d+\.\d+\.\d+", text)
+
+
+def test_ntis_ip_policy_reads_registered_ips_from_env_and_is_wired_into_check():
     from rra.composition import build_sources_check
     from rra.config_loader import source_ip_policy
 
-    settings = project_settings()
+    settings = project_settings(ntis_registered_ips="198.51.100.10, 198.51.100.11")
     ntis = source_ip_policy(settings, "ntis", label="NTIS")
-    assert ntis.restricted and ntis.registered_ips == ("59.0.166.199", "59.0.251.250")
+    assert ntis.restricted and ntis.registered_ips == ("198.51.100.10", "198.51.100.11")
     assert ntis.source_label == "NTIS"
     assert not source_ip_policy(settings, "scienceon").restricted
     assert not source_ip_policy(settings, "kipris").restricted
@@ -700,8 +713,8 @@ def test_ntis_ip_policy_is_read_from_sources_yaml_and_wired_into_check():
     insights_target = [t for t in check.targets if t.name == "ntis_insights"][0]
     assert insights_target.credentials == {"RRA_NTIS_KEY": False} and not insights_target.ready
     assert policies["ntis"].restricted and policies["ntis_reports"].registered_ips == (
-        "59.0.166.199",
-        "59.0.251.250",
+        "198.51.100.10",
+        "198.51.100.11",
     )
     assert policies["ntis"].source_label == "NTIS 국가R&D 과제"
     assert policies["scienceon"].restricted is False

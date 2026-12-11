@@ -74,6 +74,17 @@ def normalize_ip(text: str) -> str:
         return ""
 
 
+def split_ips(text: str | None) -> list[str]:
+    """`"a, b c"` 처럼 쉼표·공백·세미콜론으로 적은 IP 목록 → 정규형 목록 (.env 한 줄에서 읽을 때).
+    IP 가 아닌 조각·중복은 뺀다."""
+    out: list[str] = []
+    for part in (text or "").replace(",", " ").replace(";", " ").split()[:MAX_REGISTERED]:
+        ip = normalize_ip(part)
+        if ip and ip not in out:
+            out.append(ip)
+    return out
+
+
 def is_ip_error(message: str | None) -> bool:
     """API 오류 문구가 IP 거부인가."""
     if not message:
@@ -83,9 +94,14 @@ def is_ip_error(message: str | None) -> bool:
 
 
 def ip_registered(ip: str | None, policy: IpPolicy) -> bool | None:
-    """현재 IP 가 등록 목록에 있는가. 제한 없는 자료원은 True, IP 를 모르면 None."""
+    """현재 IP 가 등록 목록에 있는가. 제한 없는 자료원은 True, IP 를 모르면 None.
+
+    등록 목록이 비어 있으면(설정에 적지 않음) 대조할 것이 없으므로 None — "없다"고 하지 않는다.
+    """
     if not policy.restricted:
         return True
+    if not policy.registered_ips:
+        return None
     normalized = normalize_ip(ip or "")
     if not normalized:
         return None
@@ -102,7 +118,7 @@ def unregistered_notice(ip: str | None, source: str) -> str:
 def ip_notice(ip: str | None, policy: IpPolicy, *, blocked: bool = False) -> str | None:
     """안내가 필요하면 문구, 아니면 None.
 
-    - 제한 자료원인데 현재 IP 가 등록 목록에 없다 → 안내.
+    - 제한 자료원인데 현재 IP 가 등록 목록에 없다 → 안내. 목록이 비어 있으면 대조하지 않는다.
     - API 가 IP 거부를 돌려줬다(blocked) → 등록 여부와 무관하게 안내 (등록 반영 전·IP 변동).
     - IP 조회에 실패했고 거부도 없었다 → None (진단만 남기고 계속).
     """

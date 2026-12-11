@@ -109,7 +109,7 @@ async def test_failure_reports_class_name_and_continues():
 # ── 자료원 IP 확인 (레인 I) ───────────────────────────────
 from rra.domain.rules.source_ip import IpPolicy, SourceIpBlocked  # noqa: E402
 
-NTIS_POLICY = IpPolicy(True, ("59.0.166.199", "59.0.251.250"), "NTIS 국가R&D 과제")
+NTIS_POLICY = IpPolicy(True, ("198.51.100.10", "198.51.100.11"), "NTIS 국가R&D 과제")
 NTIS_NOTICE = "현재 IP 203.0.113.9 가 NTIS 국가R&D 과제 등록 IP 에 없습니다. 활용신청에 추가하세요"
 
 
@@ -159,11 +159,47 @@ async def test_unregistered_ip_is_reported_with_the_exact_notice():
     )()
     ntis, sci = rows
     assert ntis["roundtrip"] == "ok" and ntis["current_ip"] == "203.0.113.9"
-    assert ntis["registered_ips"] == ["59.0.166.199", "59.0.251.250"]
+    assert ntis["registered_ips"] == ["198.51.100.10", "198.51.100.11"]
     assert ntis["ip_registered"] is False and ntis["ip_notice"] == NTIS_NOTICE
     assert sci["ip_restricted"] is False and sci["ip_notice"] is None and sci["current_ip"] is None
     assert ip.calls == 1 and ip.closed
-    assert store.data == {"ntis": NTIS_NOTICE}
+    # 왕복이 ok 면 목록 불일치 안내는 화면(row)에만 — 가용 상태 파일에 적으면 실시간 검색이
+    # 받는 자료원을 60분 건너뛴다 (ADR 0067)
+    assert store.data == {}
+
+
+async def test_ok_roundtrip_clears_stale_block_even_when_list_mismatches():
+    src = FakeProbingSource("ntis", {"total": 3})
+    store = DictAvailability()
+    store.record("ntis", "옛 안내")
+    rows = await CheckSources(
+        [SourceTarget("ntis", "h", True, {"K": True}, lambda: src, NTIS_POLICY)],
+        public_ip=FakePublicIp("203.0.113.9"),
+        availability=store,
+    )()
+    assert rows[0]["roundtrip"] == "ok" and rows[0]["ip_notice"] == NTIS_NOTICE
+    assert store.data == {}
+
+
+async def test_empty_registered_list_is_not_compared():
+    """등록 IP 목록을 설정에 적지 않았으면(.env 미설정) 대조하지 않는다 — 거부 응답일 때만 안내."""
+    policy = IpPolicy(True, (), "NTIS 국가R&D 과제")
+    ok = FakeProbingSource("ntis", {"total": 3})
+    store = DictAvailability()
+    rows = await CheckSources(
+        [SourceTarget("ntis", "h", True, {"K": True}, lambda: ok, policy)],
+        public_ip=FakePublicIp("203.0.113.9"),
+        availability=store,
+    )()
+    assert rows[0]["registered_ips"] == [] and rows[0]["ip_registered"] is None
+    assert rows[0]["ip_notice"] is None and store.data == {}
+    bad = FakeProbingSource("ntis", error=SourceIpBlocked("NTIS 오류: 접근 허용 IP가 아닙니다."))
+    rows = await CheckSources(
+        [SourceTarget("ntis", "h", True, {"K": True}, lambda: bad, policy)],
+        public_ip=FakePublicIp("203.0.113.9"),
+        availability=store,
+    )()
+    assert rows[0]["ip_notice"] == NTIS_NOTICE and store.data == {"ntis": NTIS_NOTICE}
 
 
 async def test_registered_ip_clears_notice_and_lookup_failure_is_diagnostic_only():
@@ -172,7 +208,7 @@ async def test_registered_ip_clears_notice_and_lookup_failure_is_diagnostic_only
     store.record("ntis", "옛 안내")
     rows = await CheckSources(
         [SourceTarget("ntis", "h", True, {"K": True}, lambda: src, NTIS_POLICY)],
-        public_ip=FakePublicIp("59.0.251.250"),
+        public_ip=FakePublicIp("198.51.100.11"),
         availability=store,
     )()
     assert rows[0]["ip_registered"] is True and rows[0]["ip_notice"] is None
@@ -191,12 +227,12 @@ async def test_ip_blocked_roundtrip_always_notifies_even_if_registered():
     store = DictAvailability()
     rows = await CheckSources(
         [SourceTarget("ntis", "h", True, {"K": True}, lambda: bad, NTIS_POLICY)],
-        public_ip=FakePublicIp("59.0.166.199"),
+        public_ip=FakePublicIp("198.51.100.10"),
         availability=store,
     )()
     assert rows[0]["roundtrip"] == "SourceIpBlocked" and rows[0]["ip_registered"] is True
     assert rows[0]["ip_notice"] == (
-        "현재 IP 59.0.166.199 가 NTIS 국가R&D 과제 등록 IP 에 없습니다. 활용신청에 추가하세요"
+        "현재 IP 198.51.100.10 가 NTIS 국가R&D 과제 등록 IP 에 없습니다. 활용신청에 추가하세요"
     )
     assert store.data["ntis"] == rows[0]["ip_notice"]
 

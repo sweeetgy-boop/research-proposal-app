@@ -1396,7 +1396,7 @@ def test_sources_check_prints_registered_ips_and_notice(monkeypatch, capsys):
                 "roundtrip": "NtisIpBlocked",
                 "error": "NTIS 오류: 접근 허용 IP가 아닙니다.",
                 "ip_restricted": True,
-                "registered_ips": ["59.0.166.199", "59.0.251.250"],
+                "registered_ips": ["198.51.100.10", "198.51.100.11"],
                 "current_ip": "203.0.113.9",
                 "ip_registered": False,
                 "ip_notice": IP_NOTICE,
@@ -1420,7 +1420,7 @@ def test_sources_check_prints_registered_ips_and_notice(monkeypatch, capsys):
     monkeypatch.setattr("rra.composition.build_sources_check", lambda settings, names: fake_run)
     assert cli.main(["sources", "check"]) == cli.EXIT_ERROR
     out = capsys.readouterr().out
-    assert "등록 IP: 59.0.166.199, 59.0.251.250 / 현재 공인 IP: 203.0.113.9" in out
+    assert "등록 IP: 198.51.100.10, 198.51.100.11 / 현재 공인 IP: 203.0.113.9" in out
     assert f"[안내] {IP_NOTICE}" in out
     assert "IP 제한 없음" in out
 
@@ -1436,7 +1436,7 @@ def test_sources_check_prints_lookup_failure_as_diagnostic(monkeypatch, capsys):
                 "roundtrip": "ok",
                 "result": {"total": 1},
                 "ip_restricted": True,
-                "registered_ips": ["59.0.166.199"],
+                "registered_ips": ["198.51.100.10"],
                 "current_ip": None,
                 "ip_lookup_error": "FetchError",
                 "ip_registered": None,
@@ -1464,10 +1464,10 @@ def test_sources_check_explains_rejection_despite_registration(monkeypatch, caps
                 "roundtrip": "NtisIpBlocked",
                 "error": "NTIS 오류: 접근 허용 IP가 아닙니다.",
                 "ip_restricted": True,
-                "registered_ips": ["59.0.166.199", "59.0.251.250"],
-                "current_ip": "59.0.251.250",
+                "registered_ips": ["198.51.100.10", "198.51.100.11"],
+                "current_ip": "198.51.100.11",
                 "ip_registered": True,
-                "ip_notice": "현재 IP 59.0.251.250 가 NTIS 국가R&D 과제 등록 IP 에 없습니다. "
+                "ip_notice": "현재 IP 198.51.100.11 가 NTIS 국가R&D 과제 등록 IP 에 없습니다. "
                 "활용신청에 추가하세요",
             }
         ]
@@ -1476,7 +1476,7 @@ def test_sources_check_explains_rejection_despite_registration(monkeypatch, caps
     monkeypatch.setattr("rra.composition.build_sources_check", lambda settings, names: fake_run)
     assert cli.main(["sources", "check"]) == cli.EXIT_ERROR
     out = capsys.readouterr().out
-    assert "[안내] 현재 IP 59.0.251.250 가 NTIS 국가R&D 과제 등록 IP 에 없습니다" in out
+    assert "[안내] 현재 IP 198.51.100.11 가 NTIS 국가R&D 과제 등록 IP 에 없습니다" in out
     assert "등록 목록에는 있으나 API 가 거부했습니다" in out
 
 
