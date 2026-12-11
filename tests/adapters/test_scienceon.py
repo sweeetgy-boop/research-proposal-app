@@ -342,6 +342,46 @@ async def test_expired_token_code_refreshes_once_and_retries():
     assert q["token"] == ["ACCESS-R"]
 
 
+async def test_401_means_token_was_replaced_reissues_once_and_retries():
+    """같은 client_id 로 다른 곳이 새 토큰을 받으면 앞 토큰은 401 — refresh 가 아니라 새로 발급받아
+    한 번 다시 한다 (2026-12-11 실호출로 확인한 동작)."""
+    gw = Gateway([page(0, 0, code="401"), page(1, 1)])
+    src = source_for(gw)
+    raws = await src.search(None, 10)
+    assert len(raws) == 1 and src.tokens.issued == 2 and src.tokens.refreshed == 0
+    q = parse_qs(urlsplit(str(gw.requests[-1].url)).query)
+    assert q["token"] == ["ACCESS-2"]
+
+
+async def test_401_twice_fails_instead_of_looping():
+    gw = Gateway([page(0, 0, code="401"), page(0, 0, code="401")])
+    src = source_for(gw, targets=("ARTI",))
+    with pytest.raises(ScienceOnError, match="401"):
+        await src.search(None, 10)
+    assert src.tokens.issued == 2  # 새로 받은 것은 한 번뿐
+
+
+async def test_token_managers_sharing_a_store_issue_once():
+    """한 프로세스의 인스턴스들이 store 를 나누면 토큰을 한 번만 받는다(서로의 토큰을 지우지 않음)."""
+    gw = Gateway()
+    store: dict = {}
+    kw = dict(
+        client_id=SecretStr("CLIENT-XYZ"),
+        auth_key=SecretStr(KEY),
+        mac=SecretStr(MAC),
+        clock=Clock(),
+        now=lambda: datetime(2026, 9, 18, 14, 0, 0),
+    )
+    a = TokenManager(client_for(gw), BASE, store=store, **kw)
+    b = TokenManager(client_for(gw), BASE, store=store, **kw)
+    assert await a.token() == "ACCESS-1" and await b.token() == "ACCESS-1"
+    assert gw.n_issue == 1
+    b.invalidate(reissue=True)  # 한쪽이 무효를 알면 둘 다 새 토큰을 쓴다
+    assert await a.token() == "ACCESS-2" and await b.token() == "ACCESS-2"
+    alone = tokens_for(client_for(gw))  # store 를 안 주면 따로
+    assert await alone.token() == "ACCESS-3"
+
+
 async def test_other_error_code_fails_with_code_only():
     gw = Gateway([page(0, 0, code="E4006")])
     with pytest.raises(ScienceOnError, match="E4006"):

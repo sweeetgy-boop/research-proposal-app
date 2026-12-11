@@ -130,7 +130,12 @@ class TokenManager:
         mac: SecretStr,
         clock: Callable[[], float] = time.time,
         now: Callable[[], datetime] = datetime.now,
+        store: dict[str, _Token] | None = None,
     ):
+        # store: 같은 프로세스의 TokenManager 들이 토큰을 나눠 쓰는 곳(조립이 하나를 넘긴다).
+        # 게이트웨이는 같은 client_id 로 새 토큰을 내주면 앞 토큰을 무효(401)로 만든다 — 인스턴스마다
+        # 따로 받으면 서로의 토큰을 지운다(2026-12-11 실호출로 확인). None 이면 이 인스턴스만의 토큰.
+        self._store = store if store is not None else {}
         self._client = client
         self._url = f"{base_url.rstrip('/')}/tokenrequest.do"
         self._client_id = client_id
@@ -138,7 +143,6 @@ class TokenManager:
         self._mac = mac
         self._clock = clock
         self._now = now
-        self._token: _Token | None = None
         self.issued = 0  # 테스트·진단용 (발급 횟수)
         self.refreshed = 0
 
@@ -148,6 +152,17 @@ class TokenManager:
     @property
     def client_id(self) -> str:
         return self._client_id.get_secret_value()
+
+    @property
+    def _token(self) -> _Token | None:
+        return self._store.get(self._url)
+
+    @_token.setter
+    def _token(self, value: _Token | None) -> None:
+        if value is None:
+            self._store.pop(self._url, None)
+        else:
+            self._store[self._url] = value
 
     async def token(self) -> str:
         t, now = self._token, self._clock()
@@ -160,9 +175,14 @@ class TokenManager:
                 pass  # refresh 가 거부되면 새로 발급
         return await self._issue()
 
-    def invalidate(self) -> None:
-        """서버가 토큰 만료(E4103)를 알렸을 때. 다음 token() 은 refresh → 재발급 순으로 시도."""
-        if self._token:
+    def invalidate(self, *, reissue: bool = False) -> None:
+        """서버가 토큰 만료(E4103)를 알렸을 때. 다음 token() 은 refresh → 재발급 순으로 시도.
+
+        reissue=True: 토큰이 다른 발급으로 무효가 됐을 때(401) — refresh 토큰도 함께 버리고 다음
+        token() 이 새로 발급받는다."""
+        if reissue:
+            self._token = None
+        elif self._token:
             self._token.access_until = 0.0
 
     async def _issue(self) -> str:

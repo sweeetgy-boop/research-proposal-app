@@ -322,7 +322,11 @@ class LiveSearch:
                 session.hash,
                 session.summary().status,
                 len(session.doc_ids),
-                " ".join(f"{r.source}={r.status}:{r.count}" for r in session.results.values()),
+                # 자료원=상태:건수:걸린 초 — 어느 자료원이 느려서 빠지는지 보려고 시간을 남긴다
+                " ".join(
+                    f"{r.source}={r.status}:{r.count}:{(r.seconds or 0.0):.1f}s"
+                    for r in session.results.values()
+                ),
             )
 
     async def _search_all(self, session: LiveSession) -> dict[str, list[Document]]:
