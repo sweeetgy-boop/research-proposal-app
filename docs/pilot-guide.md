@@ -216,7 +216,9 @@ grep "api.access\|api.login.fail\|api.auth.reject" ~/Library/Logs/rra-api.err.lo
 
 ### 6.2 공용 계정
 
-`rra auth guest set --id korail`(비밀번호 두 번, 8자 이상 — 2026-11-10 복원) / 끄기 `rra auth guest disable`.
+`rra auth guest set --id <아이디>`(비밀번호 두 번 — 최소 길이는 `config/auth.yaml guest.min_password_length`) / 끄기 `rra auth guest disable`.
+
+공용 계정은 여럿이 한 비밀번호를 쓰므로 잠금이 사번보다 엄격합니다(ADR 0068): 연속 5회 실패면 30분 잠금, 풀린 뒤 또 잠기면 1시간 → 2시간 → 4시간(상한). 한 접속 주소에서 공용 계정 로그인이 10분 안에 10번 틀리면 그 주소의 공용 계정 로그인만 1시간(반복되면 배로, 상한 24시간) 막습니다. 잠겨 있는지는 `/healthz` 의 `login.guest`(`ok`·`locked`)와 `rra-api.err.log` 의 `api.login.locked` 줄로 봅니다. 급하게 풀어야 하면 API 를 다시 시작합니다(잠금 기록은 메모리에만 있습니다).
 
 ### 6.3 배포 (시범 기간 규칙, 2026-10-28)
 

@@ -126,6 +126,16 @@ class Login:
         )
         return LoginFailed(delay_sec=delay, blocked=blocked, outcome=outcome, log_lines=lines)
 
+    def lock_state(self) -> dict[str, str]:
+        """`/healthz login` 칸 — 공용 계정이 지금 잠겨 있는가(`ok`|`locked`). 열거값만: 아이디·횟수·
+        남은 시간·IP 는 내지 않는다. 공용 계정이 없으면 `ok`."""
+        guest_id = self.store.guest_id()
+        if not guest_id:
+            return {"guest": "ok"}
+        account = f"{auth_policy.GUEST_PREFIX}{guest_id}"
+        locked = self.guard.lock_scope(account, None, self._clock()) == "account"
+        return {"guest": "locked" if locked else "ok"}
+
     def status(self) -> dict[str, bool]:
         """화면용: 어떤 로그인 방식이 열려 있는가 (값 없음)."""
         return {

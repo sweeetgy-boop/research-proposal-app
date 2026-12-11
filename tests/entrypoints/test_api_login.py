@@ -167,11 +167,14 @@ async def test_unregistered_staff_and_wrong_guest_share_one_message_and_legacy_t
 async def test_guest_login_and_account_lockout_after_five_failures():
     app, _, _ = build()
     async with client_for(app) as c:
+        assert (await c.get("/healthz")).json()["login"] == {"guest": "ok"}
         for _ in range(5):
             r = await c.post("/v1/session", json={"kind": "guest", "id": "team", "password": "x"})
             assert r.status_code == 401
         r = await c.post("/v1/session", json={"kind": "guest", "id": "team", "password": GUEST[1]})
         assert r.status_code == 401 and r.json()["detail"] == LOGIN_FAILED_MESSAGE  # 잠금
+        # 인증 없는 /healthz 에는 열거값만 — 아이디·횟수·남은 시간 없음 (ADR 0068)
+        assert (await c.get("/healthz")).json()["login"] == {"guest": "locked"}
     app, _, _ = build()
     async with client_for(app) as c:
         csrf = await login(c, kind="guest", id="team", password=GUEST[1])
@@ -407,7 +410,7 @@ async def test_guest_lockout_logs_locked_once_then_blocked(caplog):
                 assert r.status_code == 401 and r.json()["detail"] == LOGIN_FAILED_MESSAGE
     lines = _lock_lines(caplog)
     assert [m for m in lines if "api.login.locked" in m] == [
-        "WARNING api.login.locked kind=guest scope=account ip=198.51.100.40 seconds=600"
+        "WARNING api.login.locked kind=guest scope=account ip=198.51.100.40 seconds=1800"
     ]
     assert [m for m in lines if "api.login.blocked" in m] == [
         "WARNING api.login.blocked kind=guest scope=account ip=198.51.100.40"

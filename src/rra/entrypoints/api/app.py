@@ -504,13 +504,17 @@ def create_app(
     async def healthz() -> dict[str, Any]:
         """인증 없이. `version` 은 배포된 커밋·시각(공개 저장소 해시, 비밀 없음) — 화면 하단
         표시용. `llm` 은 Argon 연결 상태 {gemini: ok|key_invalid|quota|unavailable|unknown, since}
-        — 열거값·시각만(주소·모델명·오류 문구·건수 없음, ADR 0055). 화면 위 알림 띠가 읽는다."""
+        — 열거값·시각만(주소·모델명·오류 문구·건수 없음, ADR 0055). 화면 위 알림 띠가 읽는다.
+        `login` 은 공용 계정 잠금 여부 {guest: ok|locked} — 열거값만(아이디·횟수·남은 시간 없음,
+        ADR 0068)."""
         out: dict[str, Any] = {"status": "ok"}
         if version is not None:
             out["version"] = version
         if llm_health is not None:
             out["llm"] = llm_health()
         with_ops(out, ops_status)  # tunnel·llm.local (계약 healthz-status.md, 상태 파일만 읽는다)
+        if login is not None and hasattr(login, "lock_state"):
+            out["login"] = login.lock_state()
         return out
 
     # ── 세션 ────────────────────────────────────────────

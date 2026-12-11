@@ -128,11 +128,40 @@ def daily_limit_reached(created_at: list[str], today: str, limit: int | None) ->
 class LockoutPolicy:
     account_failures: int = 5  # 계정별 연속 실패 → 잠금
     account_lock_sec: int = 600
+    # 공용 계정(guest:)은 여럿이 한 비밀번호를 쓰므로 더 오래 잠근다. 풀린 뒤 또 잠기면 배로
+    # 늘리고(상한까지), 하루 동안 실패가 없으면 처음 길이로 돌아간다 (ADR 0068).
+    guest_lock_sec: int = 1800
+    guest_lock_factor: float = 2.0
+    guest_lock_max_sec: int = 14400
+    guest_repeat_forget_sec: int = 86400
+    # 한 접속자 IP 에서 공용 계정 로그인(아이디 무관)이 창 안에 이만큼 틀리면 그 IP 의 공용 계정
+    # 로그인만 따로 오래 막는다 — 사번·관리 토큰 로그인은 아래 ip_* 규칙 그대로다.
+    guest_ip_failures: int = 10
+    guest_ip_window_sec: int = 600
+    guest_ip_lock_sec: int = 3600
+    guest_ip_lock_factor: float = 2.0
+    guest_ip_lock_max_sec: int = 86400
     ip_failures: int = 20  # 접속자 IP 별 창 안 실패 → 잠금
     ip_window_sec: int = 600
     global_failures: int = 50  # 전체 실패가 창 안에 이를 넘으면 응답 지연
     global_window_sec: int = 600
     global_delay_sec: float = 2.0
+
+    def lock_seconds(self, account: str | None, repeat: int = 0) -> int:
+        """계정 잠금 길이(초). 공용 계정은 `guest_lock_sec` × factor^repeat(상한
+        `guest_lock_max_sec`), 그 밖의 계정(사번)은 `account_lock_sec` 그대로."""
+        if account is None or not account.startswith(GUEST_PREFIX):
+            return self.account_lock_sec
+        factor = max(float(self.guest_lock_factor), 1.0)
+        seconds = self.guest_lock_sec * factor ** min(max(repeat, 0), 32)
+        return int(min(seconds, max(self.guest_lock_max_sec, self.guest_lock_sec)))
+
+    def guest_ip_lock_seconds(self, repeat: int = 0) -> int:
+        """공용 계정 로그인을 그 IP 에서 막는 길이(초) — `guest_ip_lock_sec` × factor^repeat,
+        상한 `guest_ip_lock_max_sec` 까지."""
+        factor = max(float(self.guest_ip_lock_factor), 1.0)
+        seconds = self.guest_ip_lock_sec * factor ** min(max(repeat, 0), 32)
+        return int(min(seconds, max(self.guest_ip_lock_max_sec, self.guest_ip_lock_sec)))
 
 
 LockScope = Literal["account", "ip"]
@@ -145,6 +174,9 @@ class FailureOutcome:
     started: tuple[LockScope, ...] = ()  # 이 실패로 새로 걸린 잠금 범위
     slowdown_started: bool = False  # 이 실패로 전체 지연이 걸리기 시작했다
     failures: int = 0  # 창 안 전체 실패 수(이 실패 포함)
+    lock_sec: int = 0  # 이 실패로 계정 잠금이 시작됐으면 그 길이(초)
+    repeat: int = 0  # 그 계정이 앞서 잠겼다 풀린 횟수(공용 계정은 이만큼 길어진다)
+    ip_lock_sec: int = 0  # 이 실패로 그 IP 의 공용 계정 로그인 차단이 시작됐으면 그 길이(초)
 
 
 @dataclass
@@ -153,15 +185,20 @@ class LoginGuard:
     ID·IP 문자열 — 사번·비밀번호 원문은 받지 않는다."""
 
     policy: LockoutPolicy = field(default_factory=LockoutPolicy)
-    _account: dict[str, tuple[int, float]] = field(default_factory=dict)  # 키 → (연속 실패, 마지막)
+    # 키 → (연속 실패, 마지막 실패 시각, 잠겼다 풀린 횟수)
+    _account: dict[str, tuple[int, float, int]] = field(default_factory=dict)
     _ip: dict[str, deque[float]] = field(default_factory=dict)
     _all: deque[float] = field(default_factory=deque)
+    _guest_ip: dict[str, deque[float]] = field(default_factory=dict)  # IP → 공용 계정 실패 시각
+    _guest_ip_block: dict[str, tuple[float, int]] = field(default_factory=dict)  # IP → (끝, 반복)
 
     def _account_locked(self, account: str | None, now: float) -> bool:
         if account is None:
             return False
-        count, last = self._account.get(account, (0, 0.0))
-        return count >= self.policy.account_failures and now - last < self.policy.account_lock_sec
+        count, last, repeat = self._account.get(account, (0, 0.0, 0))
+        if count < self.policy.account_failures:
+            return False
+        return now - last < self.policy.lock_seconds(account, repeat)
 
     def _ip_locked(self, ip: str | None, now: float) -> bool:
         window = self._ip.get(ip) if ip is not None else None
@@ -170,11 +207,18 @@ class LoginGuard:
         self._trim(window, now - self.policy.ip_window_sec)
         return len(window) >= self.policy.ip_failures
 
+    def _guest_ip_blocked(self, account: str | None, ip: str | None, now: float) -> bool:
+        """공용 계정 로그인이고 그 IP 가 공용 계정 차단 중인가."""
+        if ip is None or account is None or not account.startswith(GUEST_PREFIX):
+            return False
+        until, _repeat = self._guest_ip_block.get(ip, (0.0, 0))
+        return now < until
+
     def lock_scope(self, account: str | None, ip: str | None, now: float) -> LockScope | None:
         """지금 잠겨 있으면 그 범위(계정 먼저), 아니면 None."""
         if self._account_locked(account, now):
             return "account"
-        if self._ip_locked(ip, now):
+        if self._ip_locked(ip, now) or self._guest_ip_blocked(account, ip, now):
             return "ip"
         return None
 
@@ -189,32 +233,64 @@ class LoginGuard:
     def failure(self, account: str | None, ip: str | None, now: float) -> FailureOutcome:
         """실패 한 건을 센다. 돌려주는 값은 "방금 무엇이 시작됐는가"(잠금 범위·전체 지연)."""
         was_account = self._account_locked(account, now)
-        was_ip = self._ip_locked(ip, now)
+        was_ip = self._ip_locked(ip, now) or self._guest_ip_blocked(account, ip, now)
         was_slow = self.delay(now) > 0
+        repeat = 0
         if account is not None:
-            count, last = self._account.get(account, (0, 0.0))
-            if now - last >= self.policy.account_lock_sec:
+            count, last, repeat = self._account.get(account, (0, 0.0, 0))
+            if now - last >= self.policy.lock_seconds(account, repeat):
+                if count >= self.policy.account_failures:
+                    repeat += 1  # 잠겼다 풀린 뒤 또 틀렸다 — 다음 잠금은 더 길게(공용 계정)
                 count = 0  # 잠금 시간이 지났으면 새로 센다
-            self._account[account] = (count + 1, now)
+            if now - last >= self.policy.guest_repeat_forget_sec:
+                repeat = 0
+            self._account[account] = (count + 1, now, repeat)
         if ip is not None:
             window = self._ip.setdefault(ip, deque())
             window.append(now)
             self._trim(window, now - self.policy.ip_window_sec)
         self._all.append(now)
         self._trim(self._all, now - self.policy.global_window_sec)
+        ip_lock_sec = self._guest_ip_failure(account, ip, now)
         started: list[LockScope] = []
+        lock_sec = 0
         if not was_account and self._account_locked(account, now):
             started.append("account")
-        if not was_ip and self._ip_locked(ip, now):
+            lock_sec = self.policy.lock_seconds(account, repeat)
+        if not was_ip and (self._ip_locked(ip, now) or ip_lock_sec):
             started.append("ip")
         outcome = FailureOutcome(
             started=tuple(started),
             slowdown_started=not was_slow and self.delay(now) > 0,
             failures=len(self._all),
+            lock_sec=lock_sec,
+            repeat=repeat if lock_sec else 0,
+            ip_lock_sec=ip_lock_sec,
         )
-        if len(self._ip) > 10_000:  # 메모리 상한 — 오래된 IP 부터 버린다
-            self._ip.pop(next(iter(self._ip)))
+        for table in (self._ip, self._guest_ip, self._guest_ip_block):
+            if len(table) > 10_000:  # 메모리 상한 — 오래된 IP 부터 버린다
+                table.pop(next(iter(table)))
         return outcome
+
+    def _guest_ip_failure(self, account: str | None, ip: str | None, now: float) -> int:
+        """공용 계정 로그인 실패를 IP 별로 센다. 이 실패로 그 IP 의 공용 계정 차단이 시작되면 그
+        길이(초), 아니면 0. 차단 중인 시도는 세지 않는다(끝 시각을 밀지 않는다)."""
+        if ip is None or account is None or not account.startswith(GUEST_PREFIX):
+            return 0
+        until, repeat = self._guest_ip_block.get(ip, (0.0, -1))
+        if now < until:
+            return 0
+        window = self._guest_ip.setdefault(ip, deque())
+        window.append(now)
+        self._trim(window, now - self.policy.guest_ip_window_sec)
+        if len(window) < self.policy.guest_ip_failures:
+            return 0
+        # 풀린 뒤 하루 안에 또 걸리면 배로 길게, 그보다 조용했으면 처음 길이로
+        again = repeat + 1 if now - until < self.policy.guest_repeat_forget_sec else 0
+        seconds = self.policy.guest_ip_lock_seconds(again)
+        self._guest_ip_block[ip] = (now + seconds, again)
+        window.clear()
+        return seconds
 
     def success(self, account: str | None) -> None:
         if account is not None:
@@ -238,7 +314,8 @@ def lock_log_lines(
     토큰 값은 인자로도 받지 않는다. `ip` 는 `lockout_ip` 를 거친 값(모르면 `-`).
 
     - 잠긴 상태에서 또 온 시도: `api.login.blocked kind=… scope=… ip=…`
-    - 이 실패로 잠금 시작: `api.login.locked kind=… scope=… ip=… seconds=…`
+    - 이 실패로 잠금 시작: `api.login.locked kind=… scope=… ip=… seconds=…` — 계정 잠금의 초는
+      실제 길이(공용 계정은 반복될수록 길다), 앞서 잠긴 적이 있으면 끝에 ` repeat=n`
     - 이 실패로 전체 지연 시작: `api.login.slowdown failures=… delay=…`
     """
     where = ip or "-"
@@ -246,8 +323,16 @@ def lock_log_lines(
     if blocked is not None:
         lines.append(f"api.login.blocked kind={kind} scope={blocked} ip={where}")
     for scope in outcome.started if outcome else ():
-        seconds = policy.account_lock_sec if scope == "account" else policy.ip_window_sec
-        lines.append(f"api.login.locked kind={kind} scope={scope} ip={where} seconds={seconds}")
+        if scope == "account":
+            seconds = (outcome.lock_sec if outcome else 0) or policy.account_lock_sec
+        else:
+            seconds = (outcome.ip_lock_sec if outcome else 0) or policy.ip_window_sec
+        again = ""
+        if outcome and scope == "account" and outcome.repeat:
+            again = f" repeat={outcome.repeat}"
+        lines.append(
+            f"api.login.locked kind={kind} scope={scope} ip={where} seconds={seconds}{again}"
+        )
     if outcome is not None and outcome.slowdown_started:
         lines.append(
             f"api.login.slowdown failures={outcome.failures} delay={policy.global_delay_sec:g}"

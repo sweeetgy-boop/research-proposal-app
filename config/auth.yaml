@@ -4,7 +4,8 @@ store_dir: data/auth          # secret(HMAC 키)·staff.json(HMAC 목록)·guest
 
 guest:
   include_internal: false     # false: 공용 계정의 검색·근거·추천·유사과제에서 visibility=internal 제외
-  min_password_length: 8      # 2026-11-10 8자로 복원(저장소 공개 전 점검). `rra auth guest set` 때 검사 — 기존 비밀번호는 다시 설정해야 바뀐다
+  min_password_length: 4      # 2026-12-11 소유자 결정(ADR 0068) — 대신 공용 계정 잠금을 길게(아래 lockout guest_*), 하루 AI 호출 상한을 둔다.
+                              # `rra auth guest set` 때 검사 — 기존 비밀번호는 다시 설정해야 바뀐다
 
 limits:                       # 사용자별 일일 생성 상한 (관리자는 없음). 대기·실행 상한은 security.yaml max_queued_runs
   guest_runs_per_day: 10
@@ -12,7 +13,14 @@ limits:                       # 사용자별 일일 생성 상한 (관리자는 
 
 lockout:                      # 무차별 대입 방지 (프로세스 메모리, 재시작이면 초기화)
   account_failures: 5         # 계정별 연속 실패 → 잠금
-  account_lock_sec: 600
+  account_lock_sec: 600       # 사번 계정 잠금 길이
+  guest_lock_sec: 1800        # 공용 계정 잠금 길이 — 여럿이 한 비밀번호를 쓰므로 더 길게 (ADR 0068)
+  guest_lock_factor: 2        # 풀린 뒤 또 잠기면 배로: 30분 → 1시간 → 2시간 → 4시간
+  guest_lock_max_sec: 14400   # 상한 4시간. 하루 동안 실패가 없으면 처음 길이로 (guest_repeat_forget_sec 기본 86400)
+  guest_ip_failures: 10       # 한 접속자 IP 의 공용 계정 로그인 실패(아이디 무관)가 창 안에 이만큼 → 그 IP 의 공용 계정 로그인만 차단
+  guest_ip_window_sec: 600
+  guest_ip_lock_sec: 3600     # 1시간, 풀린 뒤 하루 안에 또 걸리면 배로(guest_ip_lock_factor 기본 2), 상한 24시간
+  guest_ip_lock_max_sec: 86400
   ip_failures: 20             # 접속자 IP 별 창 안 실패 → 잠금. 사번·공용 계정·관리 토큰(세션 로그인 + 헤더 토큰) 실패를 함께 센다
   ip_window_sec: 600
   global_failures: 50         # 전체 실패가 창 안에 이를 넘으면 응답 지연
@@ -20,5 +28,6 @@ lockout:                      # 무차별 대입 방지 (프로세스 메모리,
   global_delay_sec: 2
   # 관리 토큰은 계정 키로 세지 않는다(IP 창·전체 지연만) — 남이 관리자를 잠글 수 없게. 접속자 IP 를 모르는 요청
   # (127.0.0.1 직접 접속)은 IP 잠금 없음. 잠금 로그: api.login.locked / blocked / slowdown (rra-api.err.log, 값 없음)
+  # 공용 계정이 잠겨 있으면 `/healthz` 의 `login.guest` 가 locked. 잠금은 API 재시작이나 맞는 로그인(풀린 뒤)으로 초기화.
 
 # 접속자 IP: config/api.yaml trust_cf_connecting_ip (레인 W) 가 true 이고 peer 가 127.0.0.1 일 때만 CF-Connecting-IP
