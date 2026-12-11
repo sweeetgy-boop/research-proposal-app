@@ -13,13 +13,13 @@ ADR 0040): 국토부 계획·공사 경영목표·전략·감사 지적·정부 
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 from rra.application.ports import DocumentRepository
 from rra.application.ports.reranker import TextScorerPort
 from rra.domain.models import MAX_SUGGESTIONS, Chunk, Document, PolicySuggestion, ProposalRequest
 from rra.domain.rules.keywords import KeywordRule
-from rra.domain.rules.policy_cards import CARD_SOURCES, policy_passage
+from rra.domain.rules.policy_cards import CARD_SOURCES, SOURCE_DIRECTION, policy_passage
 from rra.domain.rules.policy_phrases import (
     Passage,
     RelevanceRule,
@@ -31,6 +31,15 @@ from rra.domain.rules.policy_phrases import (
 logger = logging.getLogger("rra.policy_suggest")
 
 POLICY_SOURCES = list(CARD_SOURCES)  # 작성안과 같은 자료원 (rnd_notice: 공고문도 후보, P2-7)
+# 갈래 → 자료원 (정부 계획: 국토부·정부 R&D 공고 / 공사 전략: 공사 홈페이지 / 감사: 감사원·기재부)
+DIRECTION_SOURCES: dict[str, list[str]] = {}
+for _source in POLICY_SOURCES:
+    DIRECTION_SOURCES.setdefault(SOURCE_DIRECTION.get(_source, "company"), []).append(_source)
+
+
+def direction_of(s: PolicySuggestion) -> str:
+    """문구가 속한 갈래 — doc_id 앞의 자료원 이름으로."""
+    return SOURCE_DIRECTION.get(s.doc_id.split(":", 1)[0], "company")
 
 
 class PolicySuggest:
@@ -43,6 +52,7 @@ class PolicySuggest:
         keywords: KeywordRule | None = None,
         scorer: TextScorerPort | None = None,
         relevance: RelevanceRule | None = None,
+        min_per_direction: Mapping[str, int] | None = None,
     ):
         self.repo = repo
         self.k = k
@@ -51,6 +61,8 @@ class PolicySuggest:
         # 문구 관련도 점수(재순위 모델). 없으면 등급 없이 종전 순위 — 화면은 미리 체크하지 않는다
         self.scorer = scorer
         self.relevance = relevance or RelevanceRule()
+        # 갈래(정부 계획·공사 전략·감사)별 최소 보장 건수 (config/policy_suggest.yaml)
+        self.min_per_direction = dict(min_per_direction or {})
 
     async def __call__(
         self, req: ProposalRequest, *, exclude_docs: Sequence[str] = ()
@@ -61,22 +73,31 @@ class PolicySuggest:
         없으면 strong·related 가 하나도 없다 — 화면은 "맞는 정책 근거를 찾지 못했습니다"."""
         skip = set(exclude_docs)
         query = " ".join(p for p in (req.search_text(), req.policy_basis) if p)
-        chunks = await self.repo.hybrid_search(
-            [query], k=self.k * self.search_multiplier, sources=POLICY_SOURCES
-        )
         docs: dict[str, Document | None] = {}
         found: list[PolicySuggestion] = []
-        for chunk in chunks:
-            if chunk.doc_id in skip:
-                continue
-            if chunk.doc_id not in docs:
-                docs[chunk.doc_id] = await self.repo.get_document(chunk.doc_id)
-            doc = docs[chunk.doc_id]
-            passage = policy_passage(doc, chunk.text, chunk.similarity, query, self.keywords)
-            if passage is None or doc is None:
-                continue
-            found.append(self._suggestion(doc, chunk, passage))
-        return grade(found, await self._scores(req, found), self.relevance, k=self.k)
+        # 갈래마다 따로 찾는다 — 한 번에 찾으면 조각이 많은 자료원이 후보를 다 차지한다
+        for sources in DIRECTION_SOURCES.values():
+            chunks = await self.repo.hybrid_search(
+                [query], k=self.k * self.search_multiplier, sources=sources
+            )
+            for chunk in chunks:
+                if chunk.doc_id in skip:
+                    continue
+                if chunk.doc_id not in docs:
+                    docs[chunk.doc_id] = await self.repo.get_document(chunk.doc_id)
+                doc = docs[chunk.doc_id]
+                passage = policy_passage(doc, chunk.text, chunk.similarity, query, self.keywords)
+                if passage is None or doc is None:
+                    continue
+                found.append(self._suggestion(doc, chunk, passage))
+        return grade(
+            found,
+            await self._scores(req, found),
+            self.relevance,
+            k=self.k,
+            direction=direction_of,
+            minimum=self.min_per_direction,
+        )
 
     async def _scores(
         self, req: ProposalRequest, found: list[PolicySuggestion]

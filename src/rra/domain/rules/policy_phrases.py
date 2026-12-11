@@ -19,7 +19,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 
@@ -239,11 +239,13 @@ class RelevanceRule:
     순서는 점수가 먼저다 — 계획 문서의 개조식 문구("… 검측시스템 확대")는 마침표가 없어
     '온전한 문장'이 아니지만 가장 맞는 근거일 때가 많다(2026-12-11 궤도 사례 0.97)."""
 
-    show_min: float = 0.05
+    show_min: float = 0.08
     confident_min: float = 0.30
     strong_min_chars: int = 20
     weak_min_keywords: int = 2
     max_weak: int = 3
+    # 갈래별 최소 보장으로 참고 문구에 넣을 때의 점수 바닥 — 이보다 낮으면 그 갈래는 비워 둔다
+    guarantee_min: float = 0.015
 
 
 _STRENGTH_ORDER = {"strong": 0, "related": 1, "weak": 2}
@@ -263,54 +265,105 @@ def grade(
     rule: RelevanceRule | None = None,
     *,
     k: int = MAX_SUGGESTIONS,
+    direction: Callable[[PolicySuggestion], str] | None = None,
+    minimum: Mapping[str, int] | None = None,
 ) -> list[PolicySuggestion]:
     """후보 문구에 관련도 등급을 매겨 고른다. strong·related 는 합쳐 최대 k 건, weak 는 그 뒤에
     최대 rule.max_weak 건. 같은 문서·같은 문구는 한 번. 순서: 등급 → 점수 → 온전한 문장 →
     키워드 겹침 → 유사도. strong 가운데 온전하고 충분히 긴 1순위 한 건에 preselect 를 단다.
+
+    갈래별 최소 보장(`direction`·`minimum`): 갈래(정부 계획·공사 전략·감사)마다 minimum[갈래] 건의
+    자리를 먼저 잡는다 — 그 갈래에 strong·related 문구가 있으면 추천 목록에, 없으면 점수가
+    rule.guarantee_min 이상이고 겹친 키워드가 있는 문구를 참고 문구(weak)에 넣는다. 없으면 비워 둔다
+    (억지로 채우지 않는다). 조각 수가 많은 자료원이 목록을 다 차지해 국가 계획이 하나도 보이지
+    않던 것을 막는다(2026-12-11: 공사 정책 조각 1,415 대 국토부 37).
 
     scores 가 None(재순위 모델 없음)이면 종전 순위(`rank`) 그대로이고 모두 related — strong 이
     없으므로 화면은 아무것도 미리 체크하지 않는다."""
     if scores is None:
         return rank(list(suggestions))[:k]
     rule = rule or RelevanceRule()
+    minimum = {name: int(n) for name, n in (minimum or {}).items() if int(n) > 0}
+    where = direction or (lambda s: "")
     graded: list[PolicySuggestion] = []
     for s, score in zip(suggestions, scores, strict=True):
         strength = _strength(s, float(score), rule)
         if strength is None:
-            continue
+            # 보장 갈래의 문구는 겹친 키워드가 하나뿐이어도 점수가 바닥(guarantee_min)을 넘으면
+            # 참고 후보로 둔다. 겹친 키워드가 없는 문구(출처 각주 등)는 넣지 않는다.
+            floor = float(score) >= rule.guarantee_min and len(s.keywords) >= 1
+            if where(s) not in minimum or not floor:
+                continue
+            strength = "weak"
         graded.append(
             s.model_copy(update={"relevance": round(float(score), 4), "strength": strength})
         )
-    graded.sort(
-        key=lambda s: (
-            _STRENGTH_ORDER[s.strength],
-            -(s.relevance or 0.0),
-            not s.complete,
-            -len(s.keywords),
-            -(s.similarity or 0.0),
-            s.doc_id,
-        )
-    )
+    graded.sort(key=_grade_key)
+
     seen_docs: set[str] = set()
     seen_quotes: set[str] = set()
-    shown: list[PolicySuggestion] = []
-    weak: list[PolicySuggestion] = []
-    for s in graded:
-        quote = _ws(s.quote)
-        if s.doc_id in seen_docs or quote in seen_quotes:
-            continue
-        bucket, cap = (weak, rule.max_weak) if s.strength == "weak" else (shown, k)
-        if len(bucket) >= cap:
-            continue
+
+    def take(s: PolicySuggestion, bucket: list[PolicySuggestion]) -> None:
         bucket.append(s)
         seen_docs.add(s.doc_id)
-        seen_quotes.add(quote)
+        seen_quotes.add(_ws(s.quote))
+
+    def fresh(s: PolicySuggestion) -> bool:
+        return s.doc_id not in seen_docs and _ws(s.quote) not in seen_quotes
+
+    shown: list[PolicySuggestion] = []
+    weak: list[PolicySuggestion] = []
+    main = [s for s in graded if s.strength != "weak"]
+    rest = [s for s in graded if s.strength == "weak"]
+    # 1) 갈래별 자리 먼저 — 추천 목록(strong·related)에서
+    for name, need in minimum.items():
+        for s in main:
+            if need <= 0 or len(shown) >= k:
+                break
+            if where(s) == name and fresh(s):
+                take(s, shown)
+                need -= 1
+    # 2) 남은 자리는 순위대로
+    for s in main:
+        if len(shown) >= k:
+            break
+        if fresh(s):
+            take(s, shown)
+    shown.sort(key=_grade_key)
+    # 3) 추천 목록에서 못 채운 갈래는 참고 문구로 — 그 갈래 몫은 max_weak 와 별도
+    for name, need in minimum.items():
+        need -= sum(1 for s in shown if where(s) == name)
+        for s in rest:
+            if need <= 0:
+                break
+            if where(s) == name and fresh(s):
+                take(s, weak)
+                need -= 1
+    reserved = len(weak)
+    for s in rest:
+        if len(weak) - reserved >= rule.max_weak:
+            break
+        # 보장 몫이 아닌 참고 문구는 종전 조건(키워드 겹침) 그대로
+        if fresh(s) and len(s.keywords) >= rule.weak_min_keywords:
+            take(s, weak)
+    weak.sort(key=_grade_key)
     for i, s in enumerate(shown):
         whole = s.complete and len(s.quote.strip()) >= rule.strong_min_chars
         if s.strength == "strong" and whole:
             shown[i] = s.model_copy(update={"preselect": True})
             break
     return shown + weak
+
+
+def _grade_key(s: PolicySuggestion) -> tuple[int, float, bool, int, float, str]:
+    return (
+        _STRENGTH_ORDER[s.strength],
+        -(s.relevance or 0.0),
+        not s.complete,
+        -len(s.keywords),
+        -(s.similarity or 0.0),
+        s.doc_id,
+    )
 
 
 def score_query(req: ProposalRequest) -> str:

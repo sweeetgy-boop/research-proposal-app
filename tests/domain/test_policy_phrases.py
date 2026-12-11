@@ -228,3 +228,55 @@ def test_score_query_uses_current_state_and_goal_only():
         goal="지능형 접근 경보 체계를 만든다",
     )
     assert score_query(req) == "철도 안전사고가 반복된다 지능형 접근 경보 체계를 만든다"
+
+
+# ── 갈래별 최소 보장 (2026-12-11) ───────────────────────────
+def _where(s):
+    return "government" if s.doc_id.startswith("molit") else "company"
+
+
+def test_guaranteed_direction_below_the_bar_goes_to_references_or_stays_out():
+    """정부 계획 문구가 추천 기준에 못 미치면 참고 문구로 — 겹친 키워드가 있고 점수가 바닥
+    (guarantee_min)을 넘을 때만. 그만한 문구가 없으면 그 갈래는 비워 둔다(억지로 채우지 않는다).
+    2026-12-11 표본 실측값: 철도안전종합계획 0.027(키워드 1), 출처 각주 0.022(키워드 0)."""
+    from rra.domain.rules.policy_phrases import grade
+
+    items = [
+        _q(
+            "korail_web:1",
+            "영업열차 검측시스템을 확대하여 선로 상시 점검을 추진한다.",
+            ["선로", "점검"],
+        ),
+        _q("molit:1", "철도안전시설의 확충ㆍ개량 및 점검 등에 관한 사항", ["점검"], False),
+        _q("molit:2", "자료 : 2019년 KTDB, 전국 여객 O/D 보완 갱신, 68쪽", [], False),
+        _q("molit:3", "선로 직선화 및 시설개량 등을 통하여 기존선 고속화", ["선로"], False),
+    ]
+    scores = [0.9, 0.027, 0.022, 0.004]
+    out = grade(items, scores, direction=_where, minimum={"government": 2})
+    assert [(s.doc_id, s.strength) for s in out] == [
+        ("korail_web:1", "strong"),
+        ("molit:1", "weak"),
+    ]
+    plain = grade(items, scores)  # 보장이 없으면 키워드 1개짜리는 참고에도 없다
+    assert [s.doc_id for s in plain] == ["korail_web:1"]
+
+
+def test_guaranteed_references_do_not_count_against_the_weak_cap():
+    from rra.domain.rules.policy_phrases import RelevanceRule, grade
+
+    items = [
+        _q("molit:1", "철도안전시설의 확충 및 점검 등에 관한 사항", ["점검"]),
+        *[
+            _q(f"korail_web:{i}", f"참고 문구 {i} 선로 상시 점검", ["선로", "상시"])
+            for i in range(4)
+        ],
+    ]
+    out = grade(
+        items,
+        [0.03, 0.04, 0.04, 0.04, 0.04],
+        RelevanceRule(max_weak=2),
+        direction=_where,
+        minimum={"government": 1},
+    )
+    assert sorted(s.doc_id.split(":")[0] for s in out) == ["korail_web", "korail_web", "molit"]
+    assert all(s.strength == "weak" and not s.preselect for s in out)
