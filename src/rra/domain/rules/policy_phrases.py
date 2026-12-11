@@ -242,6 +242,9 @@ class RelevanceRule:
     show_min: float = 0.05
     confident_min: float = 0.30
     strong_min_chars: int = 20
+    # 끊긴 문구(온전한 문장이 아님)가 이보다 짧으면 제목 조각으로 보고 같은 등급의 맨 뒤로 보낸다 —
+    # 같은 문서에 온전한 문장이 있으면 그것이 대신 나온다. 긴 개조식 계획 문구는 그대로 둔다.
+    fragment_min_chars: int = 30
     weak_min_keywords: int = 2
     max_weak: int = 3
 
@@ -257,6 +260,13 @@ def _strength(s: PolicySuggestion, score: float, rule: RelevanceRule) -> str | N
     return "weak" if len(s.keywords) >= rule.weak_min_keywords else None
 
 
+def _thin(s: PolicySuggestion, rule: RelevanceRule) -> bool:
+    """알맹이가 적은 문구 — 아주 짧은 문장("전력을 생산하고 있습니다.")이나 짧게 끊긴 제목 조각
+    ("한국철도공사는 탄소중립을 선도하고 지역균형"). 점수가 높아도 같은 등급의 뒤로 간다."""
+    size = len(s.quote.strip())
+    return size < rule.strong_min_chars or (not s.complete and size < rule.fragment_min_chars)
+
+
 def grade(
     suggestions: Sequence[PolicySuggestion],
     scores: Sequence[float] | None,
@@ -265,8 +275,9 @@ def grade(
     k: int = MAX_SUGGESTIONS,
 ) -> list[PolicySuggestion]:
     """후보 문구에 관련도 등급을 매겨 고른다. strong·related 는 합쳐 최대 k 건, weak 는 그 뒤에
-    최대 rule.max_weak 건. 같은 문서·같은 문구는 한 번. 순서: 등급 → 점수 → 온전한 문장 →
-    키워드 겹침 → 유사도. strong 가운데 온전하고 충분히 긴 1순위 한 건에 preselect 를 단다.
+    최대 rule.max_weak 건. 같은 문서·같은 문구는 한 번. 순서: 등급 → 알맹이 있는 문구 먼저
+    (`_thin`) → 점수 → 온전한 문장 → 키워드 겹침 → 유사도. strong 가운데 온전하고 충분히 긴
+    1순위 한 건에 preselect 를 단다.
 
     scores 가 None(재순위 모델 없음)이면 종전 순위(`rank`) 그대로이고 모두 related — strong 이
     없으므로 화면은 아무것도 미리 체크하지 않는다."""
@@ -284,6 +295,7 @@ def grade(
     graded.sort(
         key=lambda s: (
             _STRENGTH_ORDER[s.strength],
+            _thin(s, rule),
             -(s.relevance or 0.0),
             not s.complete,
             -len(s.keywords),
