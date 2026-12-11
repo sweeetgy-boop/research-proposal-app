@@ -20,8 +20,9 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from datetime import date
 
-from rra.domain.models import MAX_SUGGESTIONS, PolicySuggestion, ProposalRequest
+from rra.domain.models import MAX_SUGGESTIONS, Document, PolicySuggestion, ProposalRequest
 from rra.domain.models.policy import MAX_QUOTE
 from rra.domain.rules.keywords import KeywordRule, keyword_overlap
 
@@ -221,6 +222,13 @@ def rank(suggestions: list[PolicySuggestion]) -> list[PolicySuggestion]:
         if len(out) >= MAX_SUGGESTIONS:
             break
     return out
+
+
+def publication_year(doc: Document) -> int | None:
+    """문서의 발행(게시) 연도 — 게시일(`pub_date`)이 있을 때만. 모르면 None 이고 화면·본문에는
+    연도를 적지 않는다. 수집한 날짜나 제목의 숫자로 짐작하지 않는다(2026-12-11: 2015·2023년 보고서가
+    수집 연도 2026 으로 표시되던 것을 고침)."""
+    return doc.pub_date.year if isinstance(doc.pub_date, date) else None
 
 
 def policy_basis_text(s: PolicySuggestion) -> str:

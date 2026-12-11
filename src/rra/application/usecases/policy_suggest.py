@@ -13,13 +13,12 @@ ADR 0040): 국토부 계획·공사 경영목표·전략·감사 지적·정부 
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import date
 
 from rra.application.ports import DocumentRepository
 from rra.domain.models import MAX_SUGGESTIONS, Chunk, Document, PolicySuggestion, ProposalRequest
 from rra.domain.rules.keywords import KeywordRule
 from rra.domain.rules.policy_cards import CARD_SOURCES, policy_passage
-from rra.domain.rules.policy_phrases import Passage, rank
+from rra.domain.rules.policy_phrases import Passage, publication_year, rank
 
 POLICY_SOURCES = list(CARD_SOURCES)  # 작성안과 같은 자료원 (rnd_notice: 공고문도 후보, P2-7)
 
@@ -69,7 +68,7 @@ class PolicySuggest:
         return PolicySuggestion(
             doc_id=doc.doc_id,
             title=doc.title,
-            year=_year(doc),
+            year=publication_year(doc),
             page=page[:120] if page else None,
             quote=passage.quote,
             url=doc.url,
@@ -78,10 +77,3 @@ class PolicySuggest:
             similarity=chunk.similarity,
             complete=passage.complete,
         )
-
-
-def _year(doc: Document) -> int | None:
-    if isinstance(doc.pub_date, date):
-        return doc.pub_date.year
-    snap = doc.raw.get("crawl_snapshot")
-    return int(str(snap)[:4]) if isinstance(snap, str) and str(snap)[:4].isdigit() else None
