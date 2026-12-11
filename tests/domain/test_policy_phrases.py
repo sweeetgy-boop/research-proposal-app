@@ -188,9 +188,9 @@ def test_grade_orders_by_score_but_preselects_only_a_whole_sentence():
         _q("k:3", "전력을 생산하고 있습니다.", ["전력"]),
     ]
     out = grade(items, [0.528, 0.965, 0.6])
-    assert [s.doc_id for s in out] == ["k:2", "k:3", "k:1"]
+    assert [s.doc_id for s in out] == ["k:2", "k:1", "k:3"]  # 아주 짧은 문장(k:3)은 등급의 맨 뒤
     assert all(s.strength == "strong" for s in out)
-    assert [s.preselect for s in out] == [False, False, True]
+    assert [s.preselect for s in out] == [False, True, False]
 
 
 def test_grade_dedupes_documents_and_identical_quotes_and_caps_weak():
@@ -280,3 +280,29 @@ def test_guaranteed_references_do_not_count_against_the_weak_cap():
     )
     assert sorted(s.doc_id.split(":")[0] for s in out) == ["korail_web", "korail_web", "molit"]
     assert all(s.strength == "weak" and not s.preselect for s in out)
+
+
+def test_short_fragments_yield_to_a_whole_sentence_from_the_same_document():
+    """짧게 끊긴 제목 조각은 점수가 더 높아도 같은 등급의 뒤로 간다 — 같은 문서에 온전한 문장이
+    있으면 그것이 나온다. 긴 개조식 계획 문구는 그대로 맨 위(2026-12-11 에너지·궤도 사례)."""
+    from rra.domain.rules.policy_phrases import grade
+
+    whole = "국가 탄소중립 정책에 부응하여 ‘2050 탄소중립 로드맵’을 수립하고 이행하고 있습니다."
+    items = [
+        _q("k:2025", "철도의 친환경적 역할로 내실있는 탄소중립", ["탄소중립"], False),  # 22자 조각
+        _q("k:2025", whole, ["탄소중립"]),
+        _q("k:2015", "전력을 생산하고 있습니다.", ["전력"]),  # 온전하지만 아주 짧다
+        _q(
+            "k:plan",
+            "(점검 자동화) 선로․신호 등을 자동 검측하는 영업열차 검측시스템을 확대",
+            ["선로"],
+            False,
+        ),
+    ]
+    out = grade(items, [0.879, 0.738, 0.531, 0.895])
+    assert [(s.doc_id, s.quote[:6]) for s in out] == [
+        ("k:plan", "(점검 자동"),  # 긴 개조식 문구는 점수대로 맨 위
+        ("k:2025", "국가 탄소중"),  # 같은 문서의 조각(0.879) 대신 온전한 문장(0.738)
+        ("k:2015", "전력을 생산"),  # 아주 짧은 문장은 등급의 맨 뒤
+    ]
+    assert [s.preselect for s in out] == [False, True, False]

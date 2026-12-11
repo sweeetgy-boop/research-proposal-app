@@ -242,6 +242,9 @@ class RelevanceRule:
     show_min: float = 0.08
     confident_min: float = 0.30
     strong_min_chars: int = 20
+    # 끊긴 문구(온전한 문장이 아님)가 이보다 짧으면 제목 조각으로 보고 같은 등급의 맨 뒤로 보낸다 —
+    # 같은 문서에 온전한 문장이 있으면 그것이 대신 나온다. 긴 개조식 계획 문구는 그대로 둔다.
+    fragment_min_chars: int = 30
     weak_min_keywords: int = 2
     max_weak: int = 3
     # 갈래별 최소 보장으로 참고 문구에 넣을 때의 점수 바닥 — 이보다 낮으면 그 갈래는 비워 둔다
@@ -259,6 +262,13 @@ def _strength(s: PolicySuggestion, score: float, rule: RelevanceRule) -> str | N
     return "weak" if len(s.keywords) >= rule.weak_min_keywords else None
 
 
+def _thin(s: PolicySuggestion, rule: RelevanceRule) -> bool:
+    """알맹이가 적은 문구 — 아주 짧은 문장("전력을 생산하고 있습니다.")이나 짧게 끊긴 제목 조각
+    ("한국철도공사는 탄소중립을 선도하고 지역균형"). 점수가 높아도 같은 등급의 뒤로 간다."""
+    size = len(s.quote.strip())
+    return size < rule.strong_min_chars or (not s.complete and size < rule.fragment_min_chars)
+
+
 def grade(
     suggestions: Sequence[PolicySuggestion],
     scores: Sequence[float] | None,
@@ -269,8 +279,9 @@ def grade(
     minimum: Mapping[str, int] | None = None,
 ) -> list[PolicySuggestion]:
     """후보 문구에 관련도 등급을 매겨 고른다. strong·related 는 합쳐 최대 k 건, weak 는 그 뒤에
-    최대 rule.max_weak 건. 같은 문서·같은 문구는 한 번. 순서: 등급 → 점수 → 온전한 문장 →
-    키워드 겹침 → 유사도. strong 가운데 온전하고 충분히 긴 1순위 한 건에 preselect 를 단다.
+    최대 rule.max_weak 건. 같은 문서·같은 문구는 한 번. 순서: 등급 → 알맹이 있는 문구 먼저
+    (`_thin`) → 점수 → 온전한 문장 → 키워드 겹침 → 유사도. strong 가운데 온전하고 충분히 긴
+    1순위 한 건에 preselect 를 단다.
 
     갈래별 최소 보장(`direction`·`minimum`): 갈래(정부 계획·공사 전략·감사)마다 minimum[갈래] 건의
     자리를 먼저 잡는다 — 그 갈래에 strong·related 문구가 있으면 추천 목록에, 없으면 점수가
@@ -298,7 +309,11 @@ def grade(
         graded.append(
             s.model_copy(update={"relevance": round(float(score), 4), "strength": strength})
         )
-    graded.sort(key=_grade_key)
+
+    def key(s: PolicySuggestion) -> tuple[int, bool, float, bool, int, float, str]:
+        return _grade_key(s, rule)
+
+    graded.sort(key=key)
 
     seen_docs: set[str] = set()
     seen_quotes: set[str] = set()
@@ -329,7 +344,7 @@ def grade(
             break
         if fresh(s):
             take(s, shown)
-    shown.sort(key=_grade_key)
+    shown.sort(key=key)
     # 3) 추천 목록에서 못 채운 갈래는 참고 문구로 — 그 갈래 몫은 max_weak 와 별도
     for name, need in minimum.items():
         need -= sum(1 for s in shown if where(s) == name)
@@ -346,7 +361,7 @@ def grade(
         # 보장 몫이 아닌 참고 문구는 종전 조건(키워드 겹침) 그대로
         if fresh(s) and len(s.keywords) >= rule.weak_min_keywords:
             take(s, weak)
-    weak.sort(key=_grade_key)
+    weak.sort(key=key)
     for i, s in enumerate(shown):
         whole = s.complete and len(s.quote.strip()) >= rule.strong_min_chars
         if s.strength == "strong" and whole:
@@ -355,9 +370,12 @@ def grade(
     return shown + weak
 
 
-def _grade_key(s: PolicySuggestion) -> tuple[int, float, bool, int, float, str]:
+def _grade_key(
+    s: PolicySuggestion, rule: RelevanceRule
+) -> tuple[int, bool, float, bool, int, float, str]:
     return (
         _STRENGTH_ORDER[s.strength],
+        _thin(s, rule),
         -(s.relevance or 0.0),
         not s.complete,
         -len(s.keywords),

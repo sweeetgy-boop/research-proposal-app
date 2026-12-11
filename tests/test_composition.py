@@ -835,6 +835,7 @@ def test_shipped_policy_suggest_config_and_scorer_wiring(tmp_path, monkeypatch):
         "show_min": 0.08,
         "confident_min": 0.30,
         "strong_min_chars": 20,
+        "fragment_min_chars": 30,
         "weak_min_keywords": 2,
         "max_weak": 3,
         "guarantee_min": 0.015,

@@ -207,6 +207,7 @@ def policy_suggest_config(settings: Settings) -> dict[str, Any]:
                 "show_min",
                 "confident_min",
                 "strong_min_chars",
+                "fragment_min_chars",
                 "weak_min_keywords",
                 "max_weak",
                 "guarantee_min",
