@@ -1140,6 +1140,11 @@ def build_alio_summary_source(settings: Settings | None = None):
     )
 
 
+# ScienceON 토큰 — 한 프로세스의 자료원 인스턴스(야간 적재·실시간 검색·새로움 확인)가 나눠 쓴다.
+# 인스턴스마다 따로 받으면 뒤에 받은 토큰이 앞 토큰을 무효(401)로 만든다 (2026-12-11).
+_SCIENCEON_TOKENS: dict[str, Any] = {}
+
+
 def build_scienceon_source(settings: Settings | None = None, *, transport=None, resolver=None):
     """ScienceONSource. 키 3종(.env) 없으면 MissingCredential. 레이트리밋은 sources.yaml."""
     from rra.adapters.sources.scienceon import ScienceOnSource, TokenManager
@@ -1155,6 +1160,8 @@ def build_scienceon_source(settings: Settings | None = None, *, transport=None, 
         client_id=settings.scienceon_client_id,
         auth_key=settings.scienceon_key,
         mac=settings.scienceon_mac,
+        # 시험(가짜 transport)은 서로 섞이지 않게 따로 둔다
+        store=_SCIENCEON_TOKENS if transport is None else None,
     )
     return ScienceOnSource(
         client,
