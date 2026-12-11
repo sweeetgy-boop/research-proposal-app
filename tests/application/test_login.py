@@ -114,7 +114,12 @@ def test_account_lockout_blocks_even_the_right_password_and_ip_lockout():
             login.guest("team", "nope", ip="5.5.5.5")
     with pytest.raises(LoginFailed):  # 잠금 — 맞는 비밀번호도 거부
         login.guest("team", "pw-secret-1", ip="5.5.5.5")
+    assert login.lock_state() == {"guest": "locked"}
     now[0] += 601
+    with pytest.raises(LoginFailed):  # 공용 계정 잠금은 30분 — 10분 뒤에도 잠겨 있다
+        login.guest("team", "pw-secret-1", ip="5.5.5.5")
+    now[0] += 1801
+    assert login.lock_state() == {"guest": "ok"}
     assert login.guest("team", "pw-secret-1", ip="5.5.5.5").principal.kind == "guest"
     login2 = Login(FakeAuthStore(staff={"K-1"}), clock=lambda: 50.0)
     for i in range(20):
@@ -212,10 +217,25 @@ def test_account_lock_failure_carries_scope_without_account_identity():
         with pytest.raises(LoginFailed) as exc:
             login.guest("team", "nope", ip="5.5.5.5")
     assert exc.value.log_lines == (
-        "api.login.locked kind=guest scope=account ip=5.5.5.5 seconds=600",
+        "api.login.locked kind=guest scope=account ip=5.5.5.5 seconds=1800",
     )
     with pytest.raises(LoginFailed) as exc:
         login.guest("team", "pw-secret-1", ip="5.5.5.5")
     assert exc.value.blocked == "account"
     assert exc.value.log_lines == ("api.login.blocked kind=guest scope=account ip=5.5.5.5",)
     assert "team" not in "".join(exc.value.log_lines)
+
+
+def test_lock_state_reports_only_the_real_guest_account_as_an_enum():
+    """`/healthz login` — 등록된 공용 계정이 잠겼을 때만 locked. 없는 아이디 잠금은 ok 그대로."""
+    assert Login(FakeAuthStore(staff={"K-1"})).lock_state() == {"guest": "ok"}  # 공용 계정 없음
+    login = Login(FakeAuthStore(guest=("team", "pw-secret-1")), clock=lambda: 10.0)
+    for _ in range(5):
+        with pytest.raises(LoginFailed):
+            login.guest("ghost", "nope")
+    assert login.lock_state() == {"guest": "ok"}
+    for _ in range(5):
+        with pytest.raises(LoginFailed):
+            login.guest("team", "nope")
+    assert login.lock_state() == {"guest": "locked"}
+    assert set(login.lock_state()) == {"guest"}  # 아이디·횟수·시간 없음

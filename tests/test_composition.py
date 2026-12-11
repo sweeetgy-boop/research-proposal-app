@@ -771,3 +771,21 @@ def test_source_availability_path_follows_data_dir():
     store = build_source_availability(settings)
     assert store.path == data_location(settings, "source_availability")
     assert store.path.name == "source_availability.json"
+
+
+def test_shipped_auth_config_guest_password_floor_and_longer_guest_lock():
+    """배포 설정(ADR 0068): 공용 계정 비밀번호 최소 길이는 설정값, 대신 공용 계정 잠금이 사번보다
+    길고 반복되면 늘어난다. 사번 계정 잠금·IP 창은 그대로."""
+    from rra.composition import build_login
+    from rra.config_loader import auth_config
+
+    settings = project_settings()
+    assert auth_config(settings)["min_password_length"] == 4
+    policy = build_login(settings, store=object()).guard.policy
+    assert policy.account_failures == 5 and policy.account_lock_sec == 600
+    assert policy.ip_failures == 20 and policy.ip_window_sec == 600
+    assert policy.guest_lock_sec == 1800 and policy.guest_lock_max_sec == 14400
+    assert policy.lock_seconds("guest:x") > policy.lock_seconds("staff:x")
+    assert policy.lock_seconds("guest:x", 1) == 2 * policy.lock_seconds("guest:x")
+    assert policy.guest_ip_failures == 10 and policy.guest_ip_lock_seconds() == 3600
+    assert policy.guest_ip_lock_seconds(1) == 7200 and policy.guest_ip_lock_seconds(9) == 86400
