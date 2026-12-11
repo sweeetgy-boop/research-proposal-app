@@ -10,7 +10,7 @@ import os
 import stat
 from pathlib import Path
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -57,6 +57,16 @@ class Settings(BaseSettings):
     # e2e·스키마 추출용 가짜 모드 (RRA_FAKE_LLM=1): 가짜 LLM(작성·검토)·메모리 저장소. 운영 금지
     fake_llm: bool = False
     static_dir: Path = Path("web/dist")  # 프론트엔드 빌드 산출물. 없으면 "/" 는 404
+
+    @field_validator("data_dir", mode="before")
+    @classmethod
+    def _blank_data_dir_is_unset(cls, value: object) -> object:
+        """`RRA_DATA_DIR=`(빈 값·공백)은 "없음"이다. 그대로 두면 빈 문자열이 Path('.') 가 되어
+        데이터 폴더가 cwd(저장소 뿌리)로 풀리고 DB·계정·캐시가 `data/` 밖에 생긴다
+        (2026-11-18 Mac mini 재설치 때 `.env.example` 을 그대로 복사해 생긴 일)."""
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
 
 
 def _check_env_permissions(path: Path = Path(".env")) -> None:
