@@ -133,8 +133,9 @@ class TokenManager:
         store: dict[str, _Token] | None = None,
     ):
         # store: 같은 프로세스의 TokenManager 들이 토큰을 나눠 쓰는 곳(조립이 하나를 넘긴다).
-        # 게이트웨이는 같은 client_id 로 새 토큰을 내주면 앞 토큰을 무효(401)로 만든다 — 인스턴스마다
-        # 따로 받으면 서로의 토큰을 지운다(2026-12-11 실호출로 확인). None 이면 이 인스턴스만의 토큰.
+        # 게이트웨이는 같은 client_id 로 새 토큰을 내주면 앞 토큰을 무효(401)로 만든다.
+        # 인스턴스마다 따로 받으면 서로의 토큰을 지운다(2026-12-11 실호출로 확인).
+        # None 이면 이 인스턴스만의 토큰.
         self._store = store if store is not None else {}
         self._client = client
         self._url = f"{base_url.rstrip('/')}/tokenrequest.do"

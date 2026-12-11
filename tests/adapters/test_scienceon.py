@@ -362,7 +362,7 @@ async def test_401_twice_fails_instead_of_looping():
 
 
 async def test_token_managers_sharing_a_store_issue_once():
-    """한 프로세스의 인스턴스들이 store 를 나누면 토큰을 한 번만 받는다(서로의 토큰을 지우지 않음)."""
+    """한 프로세스의 인스턴스들이 store 를 나누면 토큰을 한 번만 받는다."""
     gw = Gateway()
     store: dict = {}
     kw = dict(
