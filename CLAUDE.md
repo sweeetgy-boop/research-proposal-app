@@ -149,7 +149,7 @@
   (`adapters/llm/daily_budget.py`), `rra auth staff|guest|status`(getpass). 사번 일괄 등록(2026-10-28 A2): `rra auth staff import --file
   <xlsx|csv> [--sheet] [--column] [--pad N] [--replace] [--dry-run]` — 샌드박스 자식(`adapters/auth/_roster_worker`)이 "사번" 열만 반환,
   규칙 `domain/rules/staff_roster`(공백·하이픈 제거·숫자 셀·0 채움, 로그인도 같은 정규화), 포트 `RosterReaderPort`·`AuthStorePort.import_staff`,
-  출력은 개수만·원본 미복사·API 재시작 불필요. **자료원 IP**(#46, ADR 0025): `sources.yaml registered_ips`,
+  출력은 개수만·원본 미복사·API 재시작 불필요. **자료원 IP**(#46, ADR 0025): 등록 IP 목록은 `.env RRA_NTIS_REGISTERED_IPS`(공개 저장소에 IP 를 적지 않는다 — `sources.yaml registered_ips` 는 빈 자리표시, ADR 0067),
   `domain/rules/source_ip.py`, IP 거부 응답은 그 자료원만 건너뜀 + `cache/source_availability.json` 안내.
 - **제안서 그림 [G]**(2026-10-28, ADR 0029, architecture §4.20): 명세(JSON, `domain/models/figure.py` 6종, `rules/figures.validate_spec` — 본문·입력·근거·
   table_facts 글자만) → 밑그림(`adapters/figures` SVG→PNG, 번들 Pretendard, `config/figures.yaml` 팔레트) → Nano Banana Pro(`adapters/llm/image_gen.py`,

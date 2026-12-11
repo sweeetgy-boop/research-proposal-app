@@ -43,6 +43,9 @@ class Settings(BaseSettings):
     )
     openalex_api_key: SecretStr | None = None  # 선택 — 없어도 page 페이징으로 수집된다
     ntis_key: SecretStr | None = None  # NTIS rndopen apprvKey (과제검색 활용신청)
+    # NTIS 활용신청에 등록한 서버 공인 IP(쉼표·공백으로 여러 개). 저장소가 공개라 sources.yaml 에
+    # 적지 않고 여기(.env)에서만 읽는다(ADR 0067). 비면 목록 대조를 하지 않는다.
+    ntis_registered_ips: str = ""
     # 공공데이터포털 일반 인증키(서비스별 활용신청, 같은 키) — 나라장터 입찰공고 API (g2b, P2-6).
     # 파일데이터는
     # 키

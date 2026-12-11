@@ -131,10 +131,11 @@ ntis:
   # 연구보고서 검색·연관콘텐츠 추천. 형식은 2026-10-27 실응답으로 확정(tests/fixtures/ntis/README.md) — 공개 매뉴얼과 같다.
   # 응답은 Accept json 때문에 JSON 문자열로 감싸여 온다(어댑터가 푼다). 과제 "철도 궤도" 1,087건·"전차선" 193건, 보고서 202건.
   # 호출 IP 제한: 활용신청에 등록한 서버 IP 에서만 받는다(다르면 HTTP 200 + "접근 허용 IP가 아닙니다").
-  # 등록 IP 목록(2026-10-27). 바뀌면 여기와 활용신청 둘 다 고친다 — `rra sources check --source ntis` 가 대조한다.
+  # 등록 IP 목록은 여기 적지 않는다(공개 저장소, ADR 0067) — `.env` 의 `RRA_NTIS_REGISTERED_IPS=<IP>[,<IP>]` 에 적는다.
+  # 바뀌면 .env 와 활용신청 둘 다 고친다 — `rra sources check --source ntis` 가 대조한다. 비어 있으면 대조하지 않는다.
   base_url: https://www.ntis.go.kr
   ip_restricted: true
-  registered_ips: ["59.0.166.199", "59.0.251.250"]
+  registered_ips: []                               # 자리표시 — 값은 .env
   project_path: /rndopen/openApi/public_project     # 과제검색 (매뉴얼 p.6). SRWR·searchFd·startPosition·displayCnt
   report_path: /rndopen/openApi/rresearchpdf/       # 연구보고서 검색 (매뉴얼 p.6). query·searchField·displayCount·returnType
   outcome_path: /rndopen/openApi/public_result      # 성과검색 (공개 구현 기준 — 실호출로 확정). collection rpaper|rpatent

@@ -23,7 +23,7 @@ from rra.domain.rules.lint import LintRules
 from rra.domain.rules.overlap import OwnUnit
 from rra.domain.rules.overlap_switches import OverlapSwitches
 from rra.domain.rules.relevance import RelevanceFloor
-from rra.domain.rules.source_ip import IpPolicy
+from rra.domain.rules.source_ip import IpPolicy, split_ips
 from rra.domain.rules.synonyms import SynonymConfig
 from rra.domain.rules.writer import on_off, parse_writer
 from rra.settings import Settings
@@ -171,10 +171,22 @@ def public_ip_config(settings: Settings) -> dict[str, Any]:
     return read_config("sources.yaml", settings).get("public_ip") or {}
 
 
+# 등록 IP 목록을 저장소 밖(.env)에서 읽는 자료원 → Settings 필드 이름 (ADR 0067).
+REGISTERED_IPS_SETTING: dict[str, str] = {"ntis": "ntis_registered_ips"}
+
+
 def source_ip_policy(settings: Settings, name: str, *, label: str = "") -> IpPolicy:
-    """자료원의 IP 제한 (sources.yaml `<source>.ip_restricted`·`registered_ips`). 항목이 없으면 제한
-    없음."""
-    return IpPolicy.from_mapping(source_config(settings, name) or {}, label=label or name)
+    """자료원의 IP 제한 (sources.yaml `<source>.ip_restricted`). 항목이 없으면 제한 없음.
+
+    등록 IP 목록은 `.env`(`RRA_NTIS_REGISTERED_IPS`)가 있으면 그것만 쓴다 — 서버 공인 IP 를
+    공개 저장소에 적지 않는다(ADR 0067). 없으면 sources.yaml `registered_ips`(배포본은 빈 목록).
+    """
+    raw = dict(source_config(settings, name) or {})
+    field = REGISTERED_IPS_SETTING.get(name)
+    private = split_ips(getattr(settings, field, "") or "") if field else []
+    if private:
+        raw["registered_ips"] = private
+    return IpPolicy.from_mapping(raw, label=label or name)
 
 
 def molit_config(settings: Settings) -> dict[str, Any]:

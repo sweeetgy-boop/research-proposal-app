@@ -24,9 +24,9 @@ def probe(body, *, status=200, allowed=("api.ipify.org",)):
 
 
 async def test_probe_returns_normalized_ip_and_closes():
-    p = probe(b"  59.0.251.250\n")
+    p = probe(b"  198.51.100.11\n")
     assert isinstance(p, PublicIpPort)
-    assert await p.current_ip() == "59.0.251.250"
+    assert await p.current_ip() == "198.51.100.11"
     await p.aclose()
 
 

@@ -159,6 +159,11 @@ class CheckSources:
         row["ip_registered"] = ip_registered(ip, policy) if policy.restricted else None
         notice = ip_notice(ip, policy, blocked=blocked)
         row["ip_notice"] = notice
-        if self.availability is not None and (notice or row["roundtrip"] == "ok"):
-            self.availability.record(target.name, notice)
+        # 왕복이 ok 면 가용 상태 파일의 안내를 지운다. 목록 불일치 안내(row["ip_notice"])는
+        # 화면에만 보인다 — 받는 자료원에 "차단" 을 적으면 실시간 검색이 건너뛴다(ADR 0067).
+        if self.availability is not None:
+            if row["roundtrip"] == "ok":
+                self.availability.record(target.name, None)
+            elif notice:
+                self.availability.record(target.name, notice)
         return row
