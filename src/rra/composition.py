@@ -40,6 +40,7 @@ from rra.config_loader import (
     overlap_candidates,
     own_unit,
     pipeline_config,
+    policy_suggest_config,
     public_ip_config,
     read_config,
     recommend_policy,
@@ -1821,14 +1822,33 @@ def build_notice_match(settings: Settings | None = None, repo=None):
     return NoticeMatcher(repo)
 
 
-def build_policy_suggest(settings: Settings | None = None, repo=None):
+def build_policy_suggest(settings: Settings | None = None, repo=None, scorer=None):
     """PolicySuggest 유스케이스 — korail_web policy 문서에서 정책 문구 3~5개 (LLM 없음)."""
     from rra.application.usecases.policy_suggest import PolicySuggest
 
     settings = settings or load_settings()
     if repo is None:
         repo = build_repository(build_embedding(settings), settings)
-    return PolicySuggest(repo, keywords=keyword_rule(settings))
+    from rra.domain.models import MAX_SUGGESTIONS
+    from rra.domain.rules.policy_phrases import RelevanceRule
+
+    cfg = policy_suggest_config(settings)
+    pool = cfg["search_pool"]
+    if scorer is None:
+        # 재순위 모델(없으면 None — 등급 없이 종전 순위). 가짜 모드는 모델을 올리지 않고 가짜 점수
+        if settings.fake_llm:
+            from rra.adapters.fake import ScriptedTextScorer
+
+            scorer = ScriptedTextScorer()
+        else:
+            scorer = build_reranker(settings)
+    return PolicySuggest(
+        repo,
+        keywords=keyword_rule(settings).with_extra_generic(cfg["generic_terms"]),
+        scorer=scorer,
+        relevance=RelevanceRule(**cfg["relevance"]),
+        **({"search_multiplier": max(1, pool // MAX_SUGGESTIONS)} if pool else {}),
+    )
 
 
 def build_generate(

@@ -189,6 +189,30 @@ def source_ip_policy(settings: Settings, name: str, *, label: str = "") -> IpPol
     return IpPolicy.from_mapping(raw, label=label or name)
 
 
+def policy_suggest_config(settings: Settings) -> dict[str, Any]:
+    """① 정책 근거 추천 설정 (config/policy_suggest.yaml). 없으면 도메인 기본값."""
+    raw = read_config("policy_suggest.yaml", settings)
+    rel = raw.get("relevance") or {}
+    terms = raw.get("generic_terms") or []
+    if not isinstance(terms, list):
+        raise ValueError("policy_suggest.yaml generic_terms 는 목록이어야 합니다.")
+    return {
+        "relevance": {
+            k: (float(rel[k]) if k in ("show_min", "confident_min") else int(rel[k]))
+            for k in (
+                "show_min",
+                "confident_min",
+                "strong_min_chars",
+                "weak_min_keywords",
+                "max_weak",
+            )
+            if isinstance(rel.get(k), int | float)
+        },
+        "generic_terms": [str(t) for t in terms],
+        "search_pool": max(0, int(raw.get("search_pool") or 0)),
+    }
+
+
 def molit_config(settings: Settings) -> dict[str, Any]:
     """국토교통부 정책자료 수집 설정 (config/molit.yaml)."""
     return read_config("molit.yaml", settings)

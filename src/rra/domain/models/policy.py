@@ -28,6 +28,13 @@ class PolicySuggestion(BaseModel):
     # 인용 문장이 온전한가(문장 경계까지 넓힌 뒤에도 앞이 조사·소문자로 시작하거나 끝이 없으면
     # False) — 순위를 내릴 뿐 버리지 않는다 (2026-11-09 레인 B, ADR 0061)
     complete: bool = True
+    # 아이디어와의 관련도(재순위 모델 점수 0~1, 없으면 None)와 그 등급 (2026-12-11):
+    # strong = 미리 체크해도 되는 문구, related = 추천 목록에 보이는 문구,
+    # weak = 접어 두는 참고 문구
+    relevance: float | None = None
+    strength: Literal["strong", "related", "weak"] = "related"
+    # 화면이 미리 체크해 둘 한 건(strong 가운데 온전한 문장 1순위). 없으면 아무것도 체크하지 않는다
+    preselect: bool = False
 
 
 # ── 정책적 중요도 작성안 (보강 질문 단계, 2026-10-28 레인 B) ─────────────────

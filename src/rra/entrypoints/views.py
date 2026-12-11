@@ -767,6 +767,10 @@ def policy_suggestions_payload(
             "menu_path": clean(s.menu_path) if s.menu_path else None,
             "keywords": list(s.keywords),
             "similarity": s.similarity,
+            # 관련도 등급(2026-12-11): strong 인 1순위만 화면이 미리 체크, weak 는 접어 둔 참고 문구
+            "relevance": getattr(s, "relevance", None),
+            "strength": getattr(s, "strength", "related"),
+            "preselect": bool(getattr(s, "preselect", False)),
             "policy_basis_text": clean(policy_basis_text(s)),
         }
         for i, s in enumerate(suggestions, start=1)
