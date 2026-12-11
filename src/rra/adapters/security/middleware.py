@@ -5,12 +5,14 @@ import secrets
 import time
 from collections.abc import Callable, Iterable
 from http.cookies import SimpleCookie
+from typing import Any
 
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from rra.adapters.security.client_ip import access_user_hash, client_ip
 from rra.adapters.security.sessions import COOKIE_NAME, CSRF_HEADER, SessionStore
+from rra.domain.rules import guest_cap
 from rra.domain.rules.auth_policy import LoginGuard, admin_principal, lock_log_lines, lockout_ip
 
 log = logging.getLogger("rra.api.auth")
@@ -342,6 +344,39 @@ class BodyLimitMiddleware:
 
 
 access_log = logging.getLogger("rra.api.access")
+
+
+class GuestAiCapMiddleware:
+    """공용 계정의 하루 AI 호출 상한 (ADR 0069). 인증 미들웨어 안쪽에 둔다 — `rra_principal` 이
+    공용 계정이고 요청이 AI 호출(`domain/rules/guest_cap`)일 때만 카운터를 하나 쓴다. 상한이면 429
+    (problem+json). 사번·관리자 요청과 공용 계정의 읽기·저장 요청은 그대로 지나간다.
+
+    `budget` 은 `try_spend()`·`limit` 을 가진 하루 카운터(FileDailyBudget). None 이면 상한 없음.
+    상한에 닿은 사실은 하루에 한 번만 WARNING 으로 남긴다(아이디·접속 주소 없음)."""
+
+    def __init__(self, app: ASGIApp, budget: Any | None = None, today: Any | None = None):
+        self.app = app
+        self.budget = budget
+        self._today = today or (lambda: time.strftime("%Y-%m-%d"))
+        self._logged = ""
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or self.budget is None:
+            await self.app(scope, receive, send)
+            return
+        who = (scope.get("state") or {}).get("rra_principal")
+        kind = getattr(who, "kind", None)
+        if not guest_cap.counts(kind, scope.get("method", "GET"), scope.get("path", "") or ""):
+            await self.app(scope, receive, send)
+            return
+        if self.budget.try_spend():
+            await self.app(scope, receive, send)
+            return
+        day = self._today()
+        if self._logged != day:
+            self._logged = day
+            log.warning("%s", guest_cap.cap_log_line(getattr(self.budget, "limit", 0)))
+        await problem(429, guest_cap.CAP_MESSAGE)(scope, receive, send)
 
 
 class AccessLogMiddleware:

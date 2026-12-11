@@ -327,6 +327,8 @@ def create_app(
     version: dict[str, Any] | None = None,
     llm_health: Callable[[], dict[str, Any]] | None = None,
     ops_status: Any | None = None,  # OpsStatusPort (build_ops_status) — tunnel·llm.local
+    guest_ai_budget: Any
+    | None = None,  # 공용 계정 하루 AI 호출 카운터 (ADR 0069) — /healthz 표시용
     availability_notices: Callable[[], dict[str, str]] | None = None,
     live_search: Any | None = None,
     polish: Any | None = None,
@@ -506,7 +508,7 @@ def create_app(
         표시용. `llm` 은 Argon 연결 상태 {gemini: ok|key_invalid|quota|unavailable|unknown, since}
         — 열거값·시각만(주소·모델명·오류 문구·건수 없음, ADR 0055). 화면 위 알림 띠가 읽는다.
         `login` 은 공용 계정 잠금 여부 {guest: ok|locked} — 열거값만(아이디·횟수·남은 시간 없음,
-        ADR 0068)."""
+        ADR 0068). `guest_ai` 는 공용 계정의 하루 AI 호출 상한 도달 여부 ok|capped (ADR 0069)."""
         out: dict[str, Any] = {"status": "ok"}
         if version is not None:
             out["version"] = version
@@ -515,6 +517,8 @@ def create_app(
         with_ops(out, ops_status)  # tunnel·llm.local (계약 healthz-status.md, 상태 파일만 읽는다)
         if login is not None and hasattr(login, "lock_state"):
             out["login"] = login.lock_state()
+        if guest_ai_budget is not None:
+            out["guest_ai"] = "capped" if guest_ai_budget.exhausted() else "ok"
         return out
 
     # ── 세션 ────────────────────────────────────────────
