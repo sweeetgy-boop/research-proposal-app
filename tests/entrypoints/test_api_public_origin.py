@@ -191,7 +191,8 @@ def test_repo_api_yaml_sets_public_origin_and_middleware_gets_it():
     cfg = api_config(settings)
     assert cfg["public_origin"] == "https://rra.taile5afcf.ts.net"  # 시범 Tailscale
     assert cfg["trust_cf_connecting_ip"] is False  # 터널 기동 전 기본값
-    (_, auth_kw), *_ = api_middlewares(settings, TOKEN)
+    # 가장 안쪽은 공용 계정 AI 상한(ADR 0069), 그 바깥이 인증
+    auth_kw = next(kw for cls, kw in api_middlewares(settings, TOKEN) if "public_origin" in kw)
     assert auth_kw["public_origin"] == cfg["public_origin"]
     assert auth_kw["trust_cf"] is False
     assert cfg["trust_forwarded_from_loopback"] is True  # Funnel 뒤 접속자 구분 (2026-10-28)

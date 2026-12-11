@@ -64,7 +64,7 @@ class FakeBudget:
         return 0 if self._exhausted else 100
 
 
-def build(*, limits=None, budget=None, store=None):
+def build(*, limits=None, budget=None, store=None, guest_ai_budget=None):
     a = make_assistant()
     a.repo.seed([INTERNAL_DOC], [INTERNAL_CHUNK])
     public_repo = PublicOnlyRepository(a.repo)
@@ -85,8 +85,14 @@ def build(*, limits=None, budget=None, store=None):
         user=a.user,
         # 운영 조립(build_api)처럼 로그인과 헤더 토큰 검사가 같은 잠금 기록을 쓴다
         middlewares=api_middlewares(
-            settings, TOKEN, sessions=sessions, guard=login_uc.guard, clock=lambda: 1000.0
+            settings,
+            TOKEN,
+            sessions=sessions,
+            guard=login_uc.guard,
+            clock=lambda: 1000.0,
+            guest_ai_budget=guest_ai_budget,
         ),
+        guest_ai_budget=guest_ai_budget,
         session_auth=SessionAuth(TOKEN, sessions),
         login=login_uc,
         auth_limits=limits or {"guest_runs_per_day": 10, "staff_runs_per_day": 20},

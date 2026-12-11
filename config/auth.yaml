@@ -9,6 +9,9 @@ guest:
 
 limits:                       # 사용자별 일일 생성 상한 (관리자는 없음). 대기·실행 상한은 security.yaml max_queued_runs
   guest_runs_per_day: 10
+  # 공용 계정의 하루 AI 호출 상한(ADR 0069) — 외부 LLM·그림·실시간 검색(KIPRIS 등)을 부르는 요청 수. 닿으면 공용 계정의
+  # 그런 요청만 429, 사번·관리자는 그대로. 0 이면 상한 없음. 카운터 data/cache/guest_ai_calls.json, `/healthz guest_ai`
+  guest_ai_calls_per_day: 100
   staff_runs_per_day: 20
 
 lockout:                      # 무차별 대입 방지 (프로세스 메모리, 재시작이면 초기화)

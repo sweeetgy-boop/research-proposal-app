@@ -2305,10 +2305,29 @@ def build_sessions(settings: Settings | None = None):
     return SessionStore()
 
 
+_GUEST_AI_BUDGETS: dict[tuple[str, int], Any] = {}
+
+
+def build_guest_ai_budget(settings: Settings | None = None):
+    """공용 계정 하루 AI 호출 카운터(FileDailyBudget, ADR 0069). 상한이 0 이거나 가짜 모드면 None.
+    같은 경로·상한은 프로세스 안에서 하나를 나눠 쓴다(미들웨어가 쓰고 /healthz 가 읽는다)."""
+    from rra.adapters.llm.daily_budget import FileDailyBudget
+
+    settings = settings or load_settings()
+    limit = auth_config(settings)["limits"]["guest_ai_calls_per_day"]
+    if limit <= 0 or settings.fake_llm:
+        return None
+    path = data_location(settings, "guest_ai_calls")
+    key = (str(path), limit)
+    if key not in _GUEST_AI_BUDGETS:
+        _GUEST_AI_BUDGETS[key] = FileDailyBudget(path, limit)
+    return _GUEST_AI_BUDGETS[key]
+
+
 def api_middlewares(
-    settings: Settings, token: str, *, sessions=None, guard=None, clock=None
+    settings: Settings, token: str, *, sessions=None, guard=None, clock=None, guest_ai_budget=None
 ) -> list[tuple[type, dict[str, Any]]]:
-    """등록 순서(안쪽부터): 인증 → 본문 상한 → 헤더 → 접근 로그(4xx·5xx 만).
+    """등록 순서(안쪽부터): 공용 계정 AI 상한 → 인증 → 본문 상한 → 헤더 → 접근 로그(4xx·5xx 만).
 
     `guard` 는 로그인 유스케이스의 LoginGuard — 틀린 헤더 토큰도 같은 접속자 IP 창에 센다.
     `clock` 은 그 판정에 쓸 시계(시험용, 기본 time.time — 로그인 유스케이스와 같아야 한다).
@@ -2319,6 +2338,7 @@ def api_middlewares(
     from rra.adapters.security import (
         AccessLogMiddleware,
         BodyLimitMiddleware,
+        GuestAiCapMiddleware,
         SecurityHeadersMiddleware,
         TokenAuthMiddleware,
     )
@@ -2347,6 +2367,8 @@ def api_middlewares(
                 **({"clock": clock} if clock is not None else {}),
             },
         ),
+        # 인증이 채운 주체(rra_principal)를 읽어야 하므로 인증보다 안쪽 (ADR 0069)
+        (GuestAiCapMiddleware, {"budget": guest_ai_budget}),
     ]
     return list(reversed(outer_to_inner))
 
@@ -2616,6 +2638,7 @@ def build_api(
     sessions = build_sessions(settings)
     # 로그인과 헤더 토큰 검사(미들웨어)가 같은 잠금 기록(LoginGuard)을 쓴다
     login = build_login(settings, store=fake["auth"] if fake else None)
+    guest_ai_budget = build_guest_ai_budget(settings)  # 가짜 모드·상한 0 이면 None
     static = static_dir if static_dir is not None else Path(settings.static_dir)
     slot = getattr(manager.generate, "local_slot", None)  # 로컬 모델 — 생성과 같은 슬롯
     # ② 판정(레인 A): AI 같음 판정 + 핵심 키워드(실시간 검색과 같은 LiveKeywordMaker)
@@ -2690,7 +2713,10 @@ def build_api(
         client_ip=client_ip,
         guest_services=guest_services,
         user=LOCAL_USER,
-        middlewares=api_middlewares(settings, token, sessions=sessions, guard=login.guard),
+        middlewares=api_middlewares(
+            settings, token, sessions=sessions, guard=login.guard, guest_ai_budget=guest_ai_budget
+        ),
+        guest_ai_budget=guest_ai_budget,
         query_max_chars=int(input_limits(settings).get("query_max_chars", 500)),
         on_shutdown=manager.generate.llm.aclose,
         session_auth=SessionAuth(token, sessions),
