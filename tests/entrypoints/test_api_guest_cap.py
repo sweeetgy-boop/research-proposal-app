@@ -72,3 +72,44 @@ async def test_healthz_reports_guest_ai_as_enum(tmp_path, limit, expected):
     app, _, _ = build(guest_ai_budget=budget)
     async with client_for(app) as c:
         assert (await c.get("/healthz")).json()["guest_ai"] == expected
+
+
+async def test_count_only_counter_never_refuses_and_logs_usage(tmp_path, caplog, monkeypatch):
+    """상한 0(ADR 0070): 공용 계정의 AI 요청을 막지 않고 세기만 한다 — /healthz 는 늘 ok,
+    정한 횟수마다 사용량 로그 한 줄(숫자만)."""
+    monkeypatch.setattr(guest_cap, "USAGE_LOG_EVERY", 2)
+    budget = FileDailyBudget(tmp_path / "guest_ai_calls.json", 0, count_only=True)
+    app, _, _ = build(guest_ai_budget=budget)
+    with caplog.at_level(logging.INFO, logger="rra.api.auth"):
+        async with client_for(app) as c:
+            csrf = await login(c, kind="guest", id=GUEST[0], password=GUEST[1])
+            for _ in range(5):
+                assert (await c.post("/v1/precheck", json=SLOTS, headers=csrf)).status_code == 200
+            assert (await c.get("/healthz")).json()["guest_ai"] == "ok"
+        async with client_for(app) as c:  # 사번 호출은 세지 않는다
+            csrf = await login(c, kind="staff", staff_no=STAFF_A)
+            assert (await c.post("/v1/precheck", json=SLOTS, headers=csrf)).status_code == 200
+    assert budget.used() == 5 and not budget.exhausted()
+    lines = [r.getMessage() for r in caplog.records if "api.guest.ai_usage" in r.getMessage()]
+    assert lines == ["api.guest.ai_usage count=2", "api.guest.ai_usage count=4"]
+    assert not [r for r in caplog.records if "api.guest.ai_cap" in r.getMessage()]
+
+
+async def test_healthz_usage_is_numbers_only_and_optional(tmp_path):
+    app, _, _ = build()
+    async with client_for(app) as c:
+        assert "usage" not in (await c.get("/healthz")).json()  # 읽는 함수가 없으면 칸도 없다
+    app, _, _ = build(usage=lambda: {"guest_ai_calls": 7, "gemini_calls": 31})
+    async with client_for(app) as c:
+        assert (await c.get("/healthz")).json()["usage"] == {
+            "guest_ai_calls": 7,
+            "gemini_calls": 31,
+        }
+
+    def broken():
+        raise OSError("disk")
+
+    app, _, _ = build(usage=broken)
+    async with client_for(app) as c:
+        body = (await c.get("/healthz")).json()
+        assert body["status"] == "ok" and "usage" not in body

@@ -70,3 +70,17 @@ def counts(principal_kind: str | None, method: str, path: str) -> bool:
 def cap_log_line(limit: int) -> str:
     """상한에 닿았을 때 남기는 로그 한 줄 (아이디·접속 주소 없음)."""
     return f"api.guest.ai_cap reached limit={int(limit)}"
+
+
+USAGE_LOG_EVERY = 50  # 상한 없이 세기만 할 때 이만큼마다 로그 한 줄 (ADR 0070)
+
+
+def usage_log_due(count: int, every: int | None = None) -> bool:
+    """오늘 공용 계정 AI 호출 수가 로그를 남길 차례인가 (every 의 배수, 기본 USAGE_LOG_EVERY)."""
+    step = USAGE_LOG_EVERY if every is None else every
+    return step > 0 and count > 0 and count % step == 0
+
+
+def usage_log_line(count: int) -> str:
+    """세기만 하는 방식의 사용량 로그 한 줄 (아이디·접속 주소 없음)."""
+    return f"api.guest.ai_usage count={int(count)}"

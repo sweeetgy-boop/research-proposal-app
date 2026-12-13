@@ -55,3 +55,10 @@ def test_saving_and_reading_requests_are_not_counted(path):
 def test_message_and_log_line_carry_no_identity():
     assert "사번" in guest_cap.CAP_MESSAGE and "한도" in guest_cap.CAP_MESSAGE
     assert guest_cap.cap_log_line(100) == "api.guest.ai_cap reached limit=100"
+
+
+def test_usage_log_is_due_every_fifty_calls_and_carries_no_identity():
+    """상한 없이 세기만 할 때(ADR 0070): 50 의 배수마다 한 줄, 숫자만."""
+    assert [n for n in range(0, 151) if guest_cap.usage_log_due(n)] == [50, 100, 150]
+    assert not guest_cap.usage_log_due(50, every=0)
+    assert guest_cap.usage_log_line(100) == "api.guest.ai_usage count=100"

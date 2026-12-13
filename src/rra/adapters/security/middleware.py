@@ -352,7 +352,9 @@ class GuestAiCapMiddleware:
     (problem+json). 사번·관리자 요청과 공용 계정의 읽기·저장 요청은 그대로 지나간다.
 
     `budget` 은 `try_spend()`·`limit` 을 가진 하루 카운터(FileDailyBudget). None 이면 상한 없음.
-    상한에 닿은 사실은 하루에 한 번만 WARNING 으로 남긴다(아이디·접속 주소 없음)."""
+    상한에 닿은 사실은 하루에 한 번만 WARNING 으로 남긴다(아이디·접속 주소 없음).
+    카운터가 세기만 하는 방식(`count_only`, 상한 0 — ADR 0070)이면 막지 않고, 오늘 호출 수가
+    `guest_cap.USAGE_LOG_EVERY` 의 배수가 될 때마다 INFO 한 줄을 남긴다."""
 
     def __init__(self, app: ASGIApp, budget: Any | None = None, today: Any | None = None):
         self.app = app
@@ -370,6 +372,10 @@ class GuestAiCapMiddleware:
             await self.app(scope, receive, send)
             return
         if self.budget.try_spend():
+            if getattr(self.budget, "count_only", False):
+                used = self.budget.used()
+                if guest_cap.usage_log_due(used):
+                    log.info("%s", guest_cap.usage_log_line(used))
             await self.app(scope, receive, send)
             return
         day = self._today()

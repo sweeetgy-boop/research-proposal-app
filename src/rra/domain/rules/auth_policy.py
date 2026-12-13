@@ -107,13 +107,15 @@ class DailyLimits:
 
 
 def daily_run_limit(principal: Principal, limits: DailyLimits | None = None) -> int | None:
-    """None 이면 상한 없음(관리자)."""
+    """None 이면 상한 없음 — 관리자, 그리고 설정값이 0 이하인 계정 종류(ADR 0070)."""
     limits = limits or DailyLimits()
     if principal.kind == "guest":
-        return limits.guest_runs_per_day
-    if principal.kind == "staff":
-        return limits.staff_runs_per_day
-    return None
+        value = limits.guest_runs_per_day
+    elif principal.kind == "staff":
+        value = limits.staff_runs_per_day
+    else:
+        return None
+    return value if value > 0 else None
 
 
 def daily_limit_reached(created_at: list[str], today: str, limit: int | None) -> bool:

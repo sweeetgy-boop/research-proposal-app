@@ -329,6 +329,7 @@ def create_app(
     ops_status: Any | None = None,  # OpsStatusPort (build_ops_status) — tunnel·llm.local
     guest_ai_budget: Any
     | None = None,  # 공용 계정 하루 AI 호출 카운터 (ADR 0069) — /healthz 표시용
+    usage: Callable[[], dict[str, int]] | None = None,  # 오늘 사용량(숫자만, ADR 0070)
     availability_notices: Callable[[], dict[str, str]] | None = None,
     live_search: Any | None = None,
     polish: Any | None = None,
@@ -508,7 +509,9 @@ def create_app(
         표시용. `llm` 은 Argon 연결 상태 {gemini: ok|key_invalid|quota|unavailable|unknown, since}
         — 열거값·시각만(주소·모델명·오류 문구·건수 없음, ADR 0055). 화면 위 알림 띠가 읽는다.
         `login` 은 공용 계정 잠금 여부 {guest: ok|locked} — 열거값만(아이디·횟수·남은 시간 없음,
-        ADR 0068). `guest_ai` 는 공용 계정의 하루 AI 호출 상한 도달 여부 ok|capped (ADR 0069)."""
+        ADR 0068). `guest_ai` 는 공용 계정의 하루 AI 호출 상한 도달 여부 ok|capped (ADR 0069,
+        상한을 0 으로 두면 늘 ok). `usage` 는 오늘 센 호출 수 {guest_ai_calls, gemini_calls,
+        figure_images, kipris_calls} — 숫자만(아이디·접속 주소·내용 없음, ADR 0070)."""
         out: dict[str, Any] = {"status": "ok"}
         if version is not None:
             out["version"] = version
@@ -519,6 +522,11 @@ def create_app(
             out["login"] = login.lock_state()
         if guest_ai_budget is not None:
             out["guest_ai"] = "capped" if guest_ai_budget.exhausted() else "ok"
+        if usage is not None:
+            try:
+                out["usage"] = {str(k): int(v) for k, v in usage().items()}
+            except (OSError, ValueError, TypeError):  # 사용량 칸 때문에 상태 확인이 죽지 않게
+                pass
         return out
 
     # ── 세션 ────────────────────────────────────────────
