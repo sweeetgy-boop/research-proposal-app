@@ -7,11 +7,14 @@ guest:
   min_password_length: 4      # 2026-12-11 소유자 결정(ADR 0068) — 대신 공용 계정 잠금을 길게(아래 lockout guest_*), 하루 AI 호출 상한을 둔다.
                               # `rra auth guest set` 때 검사 — 기존 비밀번호는 다시 설정해야 바뀐다
 
-limits:                       # 사용자별 일일 생성 상한 (관리자는 없음). 대기·실행 상한은 security.yaml max_queued_runs
-  guest_runs_per_day: 10
-  # 공용 계정의 하루 AI 호출 상한(ADR 0069) — 외부 LLM·그림·실시간 검색(KIPRIS 등)을 부르는 요청 수. 닿으면 공용 계정의
-  # 그런 요청만 429, 사번·관리자는 그대로. 0 이면 상한 없음. 카운터 data/cache/guest_ai_calls.json, `/healthz guest_ai`
-  guest_ai_calls_per_day: 100
+limits:                       # 사용자별 일일 생성 상한 (관리자는 없음, 0 = 상한 없음). 대기·실행 상한은 security.yaml max_queued_runs
+  # 2026-12-14 소유자 결정(ADR 0070): 공용 계정은 여럿이 함께 쓰므로 하루 생성 건수·AI 호출 상한을 두지 않는다(둘 다 0).
+  # 막지 않고 세기만 한다 — 카운터 data/cache/guest_ai_calls.json, `/healthz usage`, 로그 `api.guest.ai_usage count=n`(50회마다).
+  # 비용 안전선은 llm.yaml budget(Gemini 하루 전체)·figures.yaml daily_image_cap 이 맡는다. 로그인 실패 잠금(아래 lockout)은 그대로.
+  guest_runs_per_day: 0
+  # 공용 계정의 하루 AI 호출 상한(ADR 0069) — 외부 LLM·그림·실시간 검색(KIPRIS 등)을 부르는 요청 수. 값을 주면 닿았을 때
+  # 공용 계정의 그런 요청만 429, 사번·관리자는 그대로(`/healthz guest_ai: capped`). 0 이면 상한 없이 세기만.
+  guest_ai_calls_per_day: 0
   staff_runs_per_day: 20
 
 lockout:                      # 무차별 대입 방지 (프로세스 메모리, 재시작이면 초기화)

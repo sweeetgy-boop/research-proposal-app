@@ -64,7 +64,7 @@ class FakeBudget:
         return 0 if self._exhausted else 100
 
 
-def build(*, limits=None, budget=None, store=None, guest_ai_budget=None):
+def build(*, limits=None, budget=None, store=None, guest_ai_budget=None, usage=None):
     a = make_assistant()
     a.repo.seed([INTERNAL_DOC], [INTERNAL_CHUNK])
     public_repo = PublicOnlyRepository(a.repo)
@@ -93,6 +93,7 @@ def build(*, limits=None, budget=None, store=None, guest_ai_budget=None):
             guest_ai_budget=guest_ai_budget,
         ),
         guest_ai_budget=guest_ai_budget,
+        usage=usage,
         session_auth=SessionAuth(TOKEN, sessions),
         login=login_uc,
         auth_limits=limits or {"guest_runs_per_day": 10, "staff_runs_per_day": 20},
@@ -316,6 +317,17 @@ async def test_daily_run_limit_per_user_returns_429():
         await wait_drafted(guest, r.json()["run_id"], {})
         r = await guest.post("/v1/runs", json=SLOTS, headers=h)
         assert r.status_code == 429 and "오늘 생성 상한" in r.json()["detail"]
+
+
+async def test_guest_daily_run_limit_zero_means_no_limit():
+    """ADR 0070: guest_runs_per_day 0 = 공용 계정 하루 생성 건수 상한 없음."""
+    app, _, _ = build(limits={"guest_runs_per_day": 0, "staff_runs_per_day": 20})
+    async with client_for(app) as guest:
+        h = await login(guest, kind="guest", id="team", password=GUEST[1])
+        for _ in range(3):
+            r = await guest.post("/v1/runs", json=SLOTS, headers=h)
+            assert r.status_code == 202
+            await wait_drafted(guest, r.json()["run_id"], {})
 
 
 async def test_exhausted_review_budget_skips_review_and_tells_the_screen():

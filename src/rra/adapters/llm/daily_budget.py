@@ -2,6 +2,8 @@
 
 - FileDailyBudget: `<path>` JSON {"date": "YYYY-MM-DD", "count": n}. 날짜가 바뀌면 0 부터.
   프로세스 간(API·CLI·MCP) 같은 파일을 보며, 쓰기는 스레드 락 + 원자적 교체.
+  `count_only=True` 면 막지 않고 세기만 한다(try_spend 는 늘 True, exhausted 는 늘 False,
+  ADR 0070). `used()` 는 오늘 센 수.
 - BudgetedLLM: LLMPort 를 감싸 호출마다 try_spend(). 상한이면 BudgetExhausted — 호출하지 않는다.
   호출마다 응답 시간을 카운터 옆 `<카운터 이름>.latency.jsonl` 에 한 줄씩 남긴다
   (2026-10-28 밤, Argon 응답 시간 분포용) — 시각·단계·초·성공 여부·오류 종류(클래스명)·실패 분류
@@ -28,9 +30,17 @@ def _today() -> str:
 
 
 class FileDailyBudget:
-    def __init__(self, path: Path, limit: int, *, today: Callable[[], str] = _today):
+    def __init__(
+        self,
+        path: Path,
+        limit: int,
+        *,
+        today: Callable[[], str] = _today,
+        count_only: bool = False,
+    ):
         self.path = Path(path)
         self.limit = max(0, int(limit))
+        self.count_only = bool(count_only)
         self._today = today
         self._lock = threading.Lock()
 
@@ -53,19 +63,26 @@ class FileDailyBudget:
     def try_spend(self, n: int = 1) -> bool:
         with self._lock:
             count = self._count()
-            if count + n > self.limit:
+            if not self.count_only and count + n > self.limit:
                 return False
             ensure_dir(self.path.parent)
             write_json(self.path, {"date": self._today(), "count": count + n})
             return True
 
     def exhausted(self) -> bool:
+        if self.count_only:
+            return False
         with self._lock:
             return self._count() >= self.limit
 
     def remaining(self) -> int:
         with self._lock:
             return max(0, self.limit - self._count())
+
+    def used(self) -> int:
+        """오늘 센 수 (날짜가 바뀌었으면 0)."""
+        with self._lock:
+            return self._count()
 
 
 _LATENCY_LOCK = threading.Lock()

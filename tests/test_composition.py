@@ -308,7 +308,7 @@ def test_run_manager_wiring_does_not_load_the_model(tmp_path, monkeypatch):
     assert isinstance(mgr.generate.llm, LLMPort)
     assert isinstance(mgr.generate.repo.embedding, EmbeddingPort)
     assert not mgr.generate.repo.embedding.loaded
-    assert mgr.max_queued == 6  # config/security.yaml max_queued_runs (시범 운영 6)
+    assert mgr.max_queued == 30  # config/security.yaml max_queued_runs (ADR 0070)
     # manifest 에는 선언된 실제 모델명, 요청은 default_model
     assert mgr.model == "mlx-community/Qwen2.5-7B-Instruct-4bit"
     assert comp.llm_config(settings, "compose")["model"] == "default_model"
@@ -804,18 +804,33 @@ def test_shipped_auth_config_guest_password_floor_and_longer_guest_lock():
     assert policy.guest_ip_lock_seconds(1) == 7200 and policy.guest_ip_lock_seconds(9) == 86400
 
 
-def test_shipped_guest_ai_cap_is_on_and_off_in_fake_mode(tmp_path):
-    """배포 설정(ADR 0069): 공용 계정 하루 AI 호출 상한이 켜져 있고 카운터는 데이터 폴더 cache/
-    아래. 가짜 모드(e2e)에는 상한을 두지 않는다. 미들웨어는 인증보다 안쪽(목록의 첫 항목)이다."""
+def test_shipped_guest_ai_counter_counts_without_a_cap_and_is_off_in_fake_mode(tmp_path):
+    """배포 설정(ADR 0070, 2026-12-14 소유자 결정): 공용 계정의 하루 AI 호출·생성 건수 상한이 없다
+    (둘 다 0). 카운터는 막지 않고 세기만 하며 데이터 폴더 cache/ 아래. 가짜 모드(e2e)에는 카운터가
+    없다. 미들웨어는 인증보다 안쪽(목록의 첫 항목)이다."""
     from rra.adapters.security import GuestAiCapMiddleware, TokenAuthMiddleware
-    from rra.composition import api_middlewares, build_guest_ai_budget
+    from rra.composition import api_middlewares, build_guest_ai_budget, build_usage_reader
     from rra.config_loader import auth_config
 
     settings = project_settings(data_dir=tmp_path)
-    assert auth_config(settings)["limits"]["guest_ai_calls_per_day"] == 100
+    limits = auth_config(settings)["limits"]
+    assert limits["guest_ai_calls_per_day"] == 0 and limits["guest_runs_per_day"] == 0
+    assert limits["staff_runs_per_day"] == 20
     budget = build_guest_ai_budget(settings)
-    assert budget is not None and budget.limit == 100
+    assert budget is not None and budget.count_only
+    for _ in range(3):
+        assert budget.try_spend()
+    assert budget.used() == 3 and not budget.exhausted()
     assert budget.path == tmp_path / "cache" / "guest_ai_calls.json"
+    # /healthz usage: 하루 카운터 파일의 오늘 값(숫자만). 파일이 없으면 0
+    usage = build_usage_reader(settings)
+    assert usage() == {
+        "guest_ai_calls": 3,
+        "gemini_calls": 0,
+        "figure_images": 0,
+        "kipris_calls": 0,
+    }
+    assert build_usage_reader(project_settings(data_dir=tmp_path, fake_llm=True)) is None
     assert build_guest_ai_budget(settings) is budget  # 미들웨어와 /healthz 가 같은 카운터
     assert build_guest_ai_budget(project_settings(data_dir=tmp_path, fake_llm=True)) is None
     stack = [cls for cls, _ in api_middlewares(settings, "t" * 32, guest_ai_budget=budget)]

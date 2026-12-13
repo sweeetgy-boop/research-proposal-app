@@ -16,7 +16,8 @@ max_techniques: 2
 techniques: figures/techniques.yaml   # config 폴더 기준
 spec_stage: figures           # llm.yaml stages.figures (로컬 모델이 명세 JSON 작성). 교정 재요청 1회 뒤 compose.fallback 규칙
 # Nano Banana Pro(그림 생성·말로 고치기) — provider gemini, 모델은 llm.yaml providers.gemini.image_model. 호출은 공용 제한기 경유.
-daily_image_cap: 150          # 그림 호출 일일 상한(생성·말로 고치기·다시 만들기 포함). 넘으면 기본 그림 + 화면 알림. 0 = 없음
+# 2026-12-14 150 → 600: 한 건에 3장(다시 그리면 더) → 150 은 약 50건이라 여럿이 쓰는 날 닿는다 (ADR 0070)
+daily_image_cap: 600          # 그림 호출 일일 상한(생성·말로 고치기·다시 만들기 포함). 넘으면 기본 그림 + 화면 알림. 0 = 없음
 budget_counter: data/cache/figure_budget.json   # {"date","count"} — API·CLI 가 같은 파일을 본다
 cache_dir: data/cache/figures # 같은 명세·같은 밑그림(해시)이면 다시 부르지 않는다
 concurrency: 3                # 초안 1건당 그림 동시 생성 수

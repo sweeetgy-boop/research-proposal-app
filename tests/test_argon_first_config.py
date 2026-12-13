@@ -39,8 +39,8 @@ def test_shipped_config_writes_with_argon_and_turns_off_the_self_review():
         "local_check": True,  # L2 로컬 2차 검토 켬 (ADR 0040)
     }
     assert review_policy(s)["first_pass"] is False
-    assert runs_config(s) == {"max_concurrent": 3}
-    assert llm_budget(s)["limit"] == 600
+    assert runs_config(s) == {"max_concurrent": 6}
+    assert llm_budget(s)["limit"] == 3000
 
 
 def test_missing_keys_keep_the_old_behaviour(tmp_path):
@@ -98,7 +98,7 @@ def test_run_manager_uses_a_run_pool_only_when_argon_writes(tmp_path):
 
     keyed = shipped(gemini_api_key=FAKE_GEMINI, runs_dir=tmp_path / "runs")
     mgr = build_run_manager(keyed, repo=InMemoryRepository(), llm=FakeLLM())
-    assert isinstance(mgr.run_slot, FlockPool) and mgr.run_slot.size == 3
+    assert isinstance(mgr.run_slot, FlockPool) and mgr.run_slot.size == 6
     assert isinstance(mgr.slot, FlockSlot) and mgr.generate.local_slot is mgr.slot
     assert (
         mgr.figures is not None and mgr.figures.local_slot is mgr.slot

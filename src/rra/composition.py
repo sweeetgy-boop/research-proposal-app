@@ -2337,19 +2337,48 @@ _GUEST_AI_BUDGETS: dict[tuple[str, int], Any] = {}
 
 
 def build_guest_ai_budget(settings: Settings | None = None):
-    """공용 계정 하루 AI 호출 카운터(FileDailyBudget, ADR 0069). 상한이 0 이거나 가짜 모드면 None.
+    """공용 계정 하루 AI 호출 카운터(FileDailyBudget, ADR 0069). 가짜 모드면 None.
+    상한이 0 이면 막지 않고 세기만 하는 카운터(count_only, ADR 0070) — 기록은 계속 남는다.
     같은 경로·상한은 프로세스 안에서 하나를 나눠 쓴다(미들웨어가 쓰고 /healthz 가 읽는다)."""
     from rra.adapters.llm.daily_budget import FileDailyBudget
 
     settings = settings or load_settings()
     limit = auth_config(settings)["limits"]["guest_ai_calls_per_day"]
-    if limit <= 0 or settings.fake_llm:
+    if settings.fake_llm:
         return None
     path = data_location(settings, "guest_ai_calls")
     key = (str(path), limit)
     if key not in _GUEST_AI_BUDGETS:
-        _GUEST_AI_BUDGETS[key] = FileDailyBudget(path, limit)
+        _GUEST_AI_BUDGETS[key] = FileDailyBudget(path, limit, count_only=limit <= 0)
     return _GUEST_AI_BUDGETS[key]
+
+
+USAGE_COUNTERS = {  # /healthz usage 칸 이름 → 하루 카운터 파일(data_location 키)
+    "guest_ai_calls": "guest_ai_calls",
+    "gemini_calls": "llm_budget",
+    "figure_images": "figure_budget",
+    "kipris_calls": "kipris_calls",
+}
+
+
+def build_usage_reader(settings: Settings | None = None):
+    """오늘 사용량을 읽는 함수 → {"guest_ai_calls": n, "gemini_calls": n, "figure_images": n,
+    "kipris_calls": n} (ADR 0070). 하루 카운터 파일({"date","count"})의 오늘 값만 읽는다 — 숫자뿐,
+    아이디·접속 주소·내용 없음. 파일이 없으면 0. 가짜 모드면 None(칸을 내지 않는다)."""
+    from rra.adapters.llm.daily_budget import FileDailyBudget
+
+    settings = settings or load_settings()
+    if settings.fake_llm:
+        return None
+    readers = {
+        name: FileDailyBudget(data_location(settings, key), 0, count_only=True)
+        for name, key in USAGE_COUNTERS.items()
+    }
+
+    def usage() -> dict[str, int]:
+        return {name: reader.used() for name, reader in readers.items()}
+
+    return usage
 
 
 def api_middlewares(
@@ -2666,7 +2695,7 @@ def build_api(
     sessions = build_sessions(settings)
     # 로그인과 헤더 토큰 검사(미들웨어)가 같은 잠금 기록(LoginGuard)을 쓴다
     login = build_login(settings, store=fake["auth"] if fake else None)
-    guest_ai_budget = build_guest_ai_budget(settings)  # 가짜 모드·상한 0 이면 None
+    guest_ai_budget = build_guest_ai_budget(settings)  # 가짜 모드면 None, 상한 0 이면 세기만
     static = static_dir if static_dir is not None else Path(settings.static_dir)
     slot = getattr(manager.generate, "local_slot", None)  # 로컬 모델 — 생성과 같은 슬롯
     # ② 판정(레인 A): AI 같음 판정 + 핵심 키워드(실시간 검색과 같은 LiveKeywordMaker)
@@ -2745,6 +2774,7 @@ def build_api(
             settings, token, sessions=sessions, guard=login.guard, guest_ai_budget=guest_ai_budget
         ),
         guest_ai_budget=guest_ai_budget,
+        usage=build_usage_reader(settings),
         query_max_chars=int(input_limits(settings).get("query_max_chars", 500)),
         on_shutdown=manager.generate.llm.aclose,
         session_auth=SessionAuth(token, sessions),

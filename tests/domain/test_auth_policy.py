@@ -31,6 +31,10 @@ def test_daily_limits_by_kind_and_day():
     assert ap.daily_run_limit(Principal(kind="guest", id="guest:g")) == 10
     assert ap.daily_run_limit(Principal(kind="staff", id="staff:ab12cd34ef56")) == 20
     assert ap.daily_run_limit(ap.admin_principal()) is None
+    # 0 이하 = 그 계정 종류는 상한 없음 (ADR 0070 — 공용 계정)
+    open_guest = ap.DailyLimits(guest_runs_per_day=0, staff_runs_per_day=20)
+    assert ap.daily_run_limit(Principal(kind="guest", id="guest:g"), open_guest) is None
+    assert ap.daily_run_limit(Principal(kind="staff", id="staff:ab12cd34ef56"), open_guest) == 20
     created = ["2026-10-27T01:00:00+00:00"] * 3 + ["2026-10-26T23:00:00+00:00"] * 5
     assert ap.daily_limit_reached(created, "2026-10-27", 3)
     assert not ap.daily_limit_reached(created, "2026-10-27", 4)

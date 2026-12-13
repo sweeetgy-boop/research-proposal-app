@@ -146,8 +146,8 @@ grep "api.access\|api.login.fail\|api.auth.reject" ~/Library/Logs/rra-api.err.lo
 - ① 정책 근거 추천은 수집 문서에서 문장을 골라 보여 주므로, PDF 추출 때문에 문장 중간이 잘린 인용이 나올 수 있습니다(2026-10-29 운영 확인 1건).
   그런 문구는 체크를 풀거나, [적용] 뒤 정책 근거 칸에서 직접 고치십시오. 팝업 추천은 LLM 을 쓰지 않아 보통 몇 초 안에 나옵니다(운영 확인 4건 1.8초).
 - AI 다시 쓰기·보완 질문은 한 번에 보통 5~20초입니다. Argon 응답이 늦으면 몇 분 걸릴 때가 있습니다(기다리기 싫으면 창을 닫고 [다시 시도]).
-- 일일 생성 상한: 직원 1인 20건, 공용 계정 10건. Argon(Gemini) 일일 상한은 전체 600회(초안 1건 약 15회)이고, 넘으면 섹션을 로컬 모델이 대신 씁니다
-  ("로컬 작성" 배지, 조금 느림). 그림은 하루 150장까지이고 넘으면 기본 그림이 들어갑니다.
+- 일일 생성 상한: 직원 1인 20건, 공용 계정은 상한 없음(2026-12-14, ADR 0070). Argon(Gemini) 일일 상한은 전체 3,000회(한 건 약 25~30회)이고, 넘으면 섹션을 로컬 모델이 대신 씁니다
+  ("로컬 작성" 배지, 조금 느림). 그림은 하루 600장까지이고 넘으면 기본 그림이 들어갑니다.
 - 공용 계정(아이디·비밀번호)은 사내 비공개 자료(internal)를 검색·근거·추천에서 뺍니다. 직원 로그인은 전부 봅니다.
 - NTIS(국가R&D) 자료는 서버 IP 등록 문제로 빠질 수 있습니다(2026-10-29 09:4x 배포 뒤 확인에서도 실시간 검색 NTIS 는 "IP 차단", 실시간 검색 상태 `partial`). 미리 적재된 NTIS 3,316건은 그대로 쓰입니다. 빠지면 유사과제 화면 자료원별 상태에 안내가 뜹니다.
 - 실시간 검색으로 찾은 논문·보고서·과제는 공개 자료로 저장되어 다음 사람의 검색에도 쓰입니다(개인 이름은 빼고 저장).
@@ -220,7 +220,7 @@ grep "api.access\|api.login.fail\|api.auth.reject" ~/Library/Logs/rra-api.err.lo
 
 공용 계정은 여럿이 한 비밀번호를 쓰므로 잠금이 사번보다 엄격합니다(ADR 0068): 연속 5회 실패면 30분 잠금, 풀린 뒤 또 잠기면 1시간 → 2시간 → 4시간(상한). 한 접속 주소에서 공용 계정 로그인이 10분 안에 10번 틀리면 그 주소의 공용 계정 로그인만 1시간(반복되면 배로, 상한 24시간) 막습니다. 잠겨 있는지는 `/healthz` 의 `login.guest`(`ok`·`locked`)와 `rra-api.err.log` 의 `api.login.locked` 줄로 봅니다. 급하게 풀어야 하면 API 를 다시 시작합니다(잠금 기록은 메모리에만 있습니다).
 
-공용 계정에는 하루 AI 호출 상한도 있습니다(ADR 0069, `config/auth.yaml limits.guest_ai_calls_per_day`). 유사과제 확인·과제안·초안 생성·검토·그림처럼 외부 AI 나 실시간 검색을 부르는 요청을 세고, 상한에 닿으면 그날은 공용 계정의 그런 요청만 "오늘 AI 사용 한도에 닿았습니다" 로 거절합니다. 사번 계정은 그대로 쓰고, 공용 계정도 이미 만든 제안서를 열고 내려받을 수 있습니다. 닿았는지는 `/healthz` 의 `guest_ai`(`ok`·`capped`)와 `rra-api.err.log` 의 `api.guest.ai_cap` 줄로 봅니다. 자정이 지나면 다시 0 부터 셉니다.
+공용 계정의 하루 AI 호출·생성 건수는 2026-12-14 부터 막지 않고 세기만 합니다(ADR 0070, `config/auth.yaml limits.guest_ai_calls_per_day`·`guest_runs_per_day` 둘 다 0). 유사과제 확인·과제안·초안 생성·검토·그림처럼 외부 AI 나 실시간 검색을 부르는 요청을 세어 `/healthz` 의 `usage`(오늘 `guest_ai_calls`·`gemini_calls`·`figure_images`·`kipris_calls`, 숫자만)와 로그의 `api.guest.ai_usage count=n`(50회마다)으로 보입니다. 자정이 지나면 다시 0 부터 셉니다. 다시 막으려면 `guest_ai_calls_per_day` 에 값을 줍니다 — 그러면 닿은 날은 공용 계정의 그런 요청만 "오늘 AI 사용 한도에 닿았습니다" 로 거절하고(ADR 0069) `/healthz guest_ai` 가 `capped` 가 됩니다. 로그인 실패 잠금은 그대로입니다.
 
 ### 6.3 배포 (시범 기간 규칙, 2026-10-28)
 
@@ -281,7 +281,7 @@ curl -s http://127.0.0.1:8000/healthz                      # {"status":"ok", ...
 - 이 방법은 추적 파일(`config/figures.yaml`)을 고친 상태라 `tools/deploy.sh` 가 "추적 파일에 변경이 있습니다"로 멈춥니다. 정식으로 바꾸려면
   `enabled` 변경을 PR 로 합친 뒤 `tools/deploy.sh` 로 배포하고, 긴급 변경은 `git checkout config/figures.yaml` 로 되돌린 뒤 배포합니다.
 - 꺼 둔 동안 만든 run 에는 그림이 없고, 이미 만든 그림은 버전에 남아 있습니다(켜면 다시 보임). 그림 호출 수는 `.venv/bin/rra runs figures <run_id>`.
-- 하루 그림 호출 상한은 같은 파일의 `daily_image_cap`(150), 오늘 쓴 수는 `data/cache/figure_budget.json` 의 `count`.
+- 하루 그림 호출 상한은 같은 파일의 `daily_image_cap`(600), 오늘 쓴 수는 `data/cache/figure_budget.json` 의 `count`.
 
 ### 6.5 작성 방식·실시간 검색 켜고 끄기 (2026-10-28)
 
@@ -293,5 +293,5 @@ curl -s http://127.0.0.1:8000/healthz                      # {"status":"ok", ...
 | 로컬 2차 검토(L2) 끄기 | `config/llm.yaml` `compose.local_check: off`(2026-10-28 밤부터 기본 on, 시간 상한 없음, ADR 0040 — 예전 "섹션당 20초 상한"은 이전 방식) |
 | 동시 생성 수 | `config/runs.yaml` `max_concurrent`(기본 3. Argon 작성일 때만 적용) |
 | 실시간 검색 끄기 / 자료원별 끄기 | `config/live_search.yaml` `enabled: false` / `sources.<이름>.enabled: false` |
-| Argon 일일 상한 | `config/llm.yaml` `budget.gemini_daily_calls`(600), 오늘 쓴 수 `data/cache/llm_budget.json` |
+| Argon 일일 상한 | `config/llm.yaml` `budget.gemini_daily_calls`(3000), 오늘 쓴 수 `data/cache/llm_budget.json`·`/healthz usage.gemini_calls` |
 
