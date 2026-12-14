@@ -34,7 +34,7 @@ export default function Sources() {
         <Eyebrow>Sources</Eyebrow>
         <h1 className="text-2xl font-bold tracking-tight">자료 현황</h1>
         <p className="text-sm text-muted-foreground">
-          자료원별 적재 건수와 마지막 적재일입니다. 야간 배치(02:30)가 갱신합니다. 자료는{" "}
+          자료원별 적재 건수와 마지막 적재일입니다. 사내 자료는 관리자가 넣을 때 적재합니다. 자료는{" "}
           <Link to="/search" className="text-primary underline-offset-2 hover:underline">
             자료 검색
           </Link>

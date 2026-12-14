@@ -215,7 +215,10 @@ def test_own_unit_from_sources_yaml_reaches_precheck_and_ingest(tmp_path):
     assert own.org == "korail" and own.departments == {"경영연구처", "기술연구처"}
     repo = InMemoryRepository()
     assert build_precheck(settings, repo=repo).own == own
-    assert build_ingest(settings, sources=[], repo=repo).own == own
+    ingest = build_ingest(settings, sources=[], repo=repo)
+    assert ingest.own == own
+    assert ingest.limit == 5000  # 기본 상한 — 200 이면 사내 과제 기록이 잘린다 (ADR 0073)
+    assert build_ingest(settings, sources=[], repo=repo, limit=7).limit == 7
 
 
 async def test_alio_catalog_fetcher_goes_through_guarded_client(alio_config):
