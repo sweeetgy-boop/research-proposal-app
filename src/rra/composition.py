@@ -1709,9 +1709,10 @@ def build_list_missing(settings: Settings | None = None, repo=None):
     return ListMissing(build_alio_catalog(settings), repo)
 
 
-def build_ingest(settings: Settings | None = None, *, sources, repo=None, limit: int = 200):
-    """IngestSources 유스케이스. repo 를 주면 그대로 쓴다(테스트용)."""
-    from rra.application.usecases.ingest_sources import IngestSources
+def build_ingest(settings: Settings | None = None, *, sources, repo=None, limit: int | None = None):
+    """IngestSources 유스케이스. repo 를 주면 그대로 쓴다(테스트용). limit 을 안 주면 유스케이스
+    기본값(소스당 5000, ADR 0073)."""
+    from rra.application.usecases.ingest_sources import DEFAULT_LIMIT, IngestSources
 
     settings = settings or load_settings()
     if repo is None:
@@ -1719,7 +1720,7 @@ def build_ingest(settings: Settings | None = None, *, sources, repo=None, limit:
     return IngestSources(
         sources,
         repo,
-        limit=limit,
+        limit=DEFAULT_LIMIT if limit is None else limit,
         own=own_unit(settings),
         public_ip=build_public_ip_probe(settings),
         availability=build_source_availability(settings),

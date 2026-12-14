@@ -630,6 +630,8 @@ precheck 결과에 차단 또는 기준 근접(유사도 ≥ 티어 임계치 ×
 
 ### 4.12 운영 준비 (2026-10-26, P6)
 
+- **2026-12-14 부터 예약 적재는 없다(ADR 0073)** — 자료를 넣은 사람이 `rra ingest` 를 손으로 돌린다(기본 소스당 5000). 아래 두 항목의
+  ingest plist 는 이전 방식이다.
 - launchd 4종(`deploy/launchd/`): mlx(상시)·api(상시)·backup(03:30, `--keep 7`)·**ingest(02:30, 신규)**. 야간 적재는
   `rra ingest --source openalex,alio,alio_summary,own_projects,own_docs,scienceon,ntis,kipris --skip-unavailable` —
   `composition.build_available_sources` 가 키 없는 자료원(MissingCredential)을 건너뛰고(변수 이름만 stderr), 한 자료원이

@@ -86,7 +86,7 @@
   reopen, runs/…/versions·reviews 파일, 양식 파일은 finalize 로만), [6] REST 세션·CSRF·SSE·problem+json·정적 SPA·
   RRA_FAKE_LLM 가짜 모드(adapters/fake)·`rra api schema`, [7] Streamlit [최종 마무리 및 다운로드]. 설계 architecture §4.5·§4.6·§9.2.
 - Gemini 키는 .env 에 있고 Argon 왕복 확인됨. 대기(사람 입력): 연구과제 공고문(data/inbox/notice/).
-- 운영(P6, architecture §4.12): launchd 4종(mlx·api·backup 03:30·ingest 02:30 `--skip-unavailable`), `deploy/README.md` 설치
+- 운영(P6, architecture §4.12): launchd(mlx·api·backup 03:30·opscheck 5분·awake — 야간 적재 ingest 02:30 은 2026-12-14 에 없앰, ADR 0073), `deploy/README.md` 설치
   순서, 공개 방식은 `docs/deploy-exposure.md` 비교만(결정 전). plist 는 `tests/deploy` 가 검사한다.
 - 검토 채점(P5, architecture §4.11): Argon 검토가 필요성·차별성·실현가능성·기대효과 1~5점(`ReviewRound.scores`)을 함께 내고,
   2점 이하는 `score_comments` 로 문장·섹션 의견에 붙는다(자동 재생성 없음). 수치는 막지 않고 알림 유지 + 검토 프롬프트
@@ -245,7 +245,7 @@
   이제 쓰지 않는 방식(로컬 7B 주 작성·③ 1차 검토·Cloudflare 계획·화면 "run" 표기)은 지우지 않고 "이전 방식"으로 표시한다.
 - 후속: 검토 채점은 별도 critique_draft 없이 Argon 검토에 합침(P5), 예산표·차별성 매트릭스는 양식 밖(화면·API 표만),
   MCP streamable-http 는 미구현, 외부 공개는 Tailscale Funnel 로 운영 중(ADR 0047, Cloudflare 는 이전 계획), reranker·골든셋 피드백 루프는 이슈(P7).
-- **자료 적재 방침**(2026-12-04, ADR 0066): 야간 적재(`com.rra.ingest`)는 알리오·사내 inbox 네 가지만(외부 호출 없음). 논문·특허·국가 과제(OpenAlex·ScienceON·NTIS·KIPRIS)는 미리 받지 않고 실시간 검색으로만 들어온다. 정책 근거 자료(국토부·정부 R&D 공고·공사 홈페이지)는 손으로 한 번 넣는다(예약 없음). 사내 과제 엑셀·NTIS IP 승인 전에는 ② 차단 후보가 없다.
+- **자료 적재 방침**(2026-12-04, ADR 0066 · 2026-12-14, ADR 0073): 예약 적재는 없다 — 알리오·사내 inbox 네 가지는 자료를 넣을 때 손으로 `rra ingest --source alio,alio_summary,own_projects,own_docs --skip-unavailable`(기본 소스당 5000, 외부 호출 없음). 논문·특허·국가 과제(OpenAlex·ScienceON·NTIS·KIPRIS)는 미리 받지 않고 실시간 검색으로만 들어온다. 정책 근거 자료(국토부·정부 R&D 공고·공사 홈페이지)는 손으로 한 번 넣는다(예약 없음). 사내 과제 엑셀·NTIS IP 승인 전에는 ② 차단 후보가 없다.
 
 ## MCP
 - `.mcp.json`(프로젝트 루트, stdio, `.venv/bin/python -m rra.entrypoints.mcp.server`). 등록·보안은 docs/mcp.md.

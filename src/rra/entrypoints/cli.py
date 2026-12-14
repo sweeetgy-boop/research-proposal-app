@@ -2872,7 +2872,7 @@ def build_parser() -> argparse.ArgumentParser:
         dest="skip_unavailable",
         help="키가 없거나 API 가 호출 IP 를 거부한 소스는 건너뛰고 나머지를 적재 (야간 적재용)",
     )
-    ingest.add_argument("--limit", type=int, default=200, help="소스당 최대 건수")
+    ingest.add_argument("--limit", type=int, default=None, help="소스당 최대 건수 (기본 5000)")
     ingest.add_argument("--json", action="store_true", help="JSON 으로 출력")
     ingest.set_defaults(handler=cmd_ingest)
 

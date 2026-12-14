@@ -1,4 +1,5 @@
-"""deploy/launchd plist 5종 — 라벨·바인딩·비밀 없음·일정·백업 7벌·야간 적재·터널 (파일만)."""
+"""deploy/launchd plist — 라벨·바인딩·비밀 없음·일정·백업 7벌·터널 (파일만). 야간 적재 plist 는
+2026-12-14 에 없앴다(ADR 0073)."""
 
 import plistlib
 from pathlib import Path
@@ -11,7 +12,6 @@ PLISTS = {
     "com.rra.api": ROOT / "deploy/launchd/com.rra.api.plist",
     "com.rra.mlx": ROOT / "deploy/launchd/com.rra.mlx.plist",
     "com.rra.backup": ROOT / "deploy/launchd/com.rra.backup.plist",
-    "com.rra.ingest": ROOT / "deploy/launchd/com.rra.ingest.plist",
     "com.rra.tunnel": ROOT / "deploy/launchd/com.rra.tunnel.plist",
     "com.rra.awake": ROOT / "deploy/launchd/com.rra.awake.plist",
     "com.rra.opscheck": ROOT / "deploy/launchd/com.rra.opscheck.plist",
@@ -42,21 +42,21 @@ def test_api_and_mlx_bind_loopback_only():
         assert load(name)["KeepAlive"] == {"SuccessfulExit": False}
 
 
-def test_backup_rotates_seven_copies_daily_after_ingest():
-    backup, ingest = load("com.rra.backup"), load("com.rra.ingest")
+def test_backup_rotates_seven_copies_daily():
+    backup = load("com.rra.backup")
     args = backup["ProgramArguments"]
     assert args[1:3] == ["db", "backup"] and args[args.index("--keep") + 1] == "7"
     assert backup["StartCalendarInterval"] == {"Hour": 3, "Minute": 30}
-    assert ingest["StartCalendarInterval"] == {"Hour": 2, "Minute": 30}  # 백업보다 먼저
 
 
-def test_nightly_ingest_reads_local_inboxes_only():
-    """야간 적재는 로컬 inbox 자료원만 — 논문·특허·국가 과제는 실시간 검색에 맡긴다 (ADR 0066)."""
-    args = load("com.rra.ingest")["ProgramArguments"]
-    assert args[1] == "ingest" and "--skip-unavailable" in args
-    sources = args[args.index("--source") + 1].split(",")
-    assert sources == ["alio", "alio_summary", "own_projects", "own_docs"]
-    assert not {"openalex", "scienceon", "ntis", "kipris"} & set(sources)
+def test_no_scheduled_ingest_job():
+    """예약 적재는 없다 — 자료를 넣을 때 손으로 `rra ingest` 를 돌린다 (ADR 0073). 예약 작업
+    가운데 `rra ingest` 를 부르는 것이 없어야 한다."""
+    assert not (ROOT / "deploy/launchd/com.rra.ingest.plist").exists()
+    for path in sorted((ROOT / "deploy/launchd").glob("*.plist")):
+        with path.open("rb") as f:
+            args = plistlib.load(f)["ProgramArguments"]
+        assert "ingest" not in args[1:3], path.name
 
 
 async def test_backup_keep_seven_leaves_exactly_seven(tmp_path):

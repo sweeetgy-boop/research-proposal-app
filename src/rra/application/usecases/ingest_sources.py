@@ -69,13 +69,18 @@ class IngestReport:
     chunks: int = 0
 
 
+# 소스당 기본 상한. 200 이던 때는 손으로 돌린 적재가 사내 과제 기록(1,119건)을 말없이 200건에서
+# 잘랐다(2026-12-14). 예약 적재가 쓰던 값(5000)을 기본으로 삼는다 (ADR 0073)
+DEFAULT_LIMIT = 5000
+
+
 class IngestSources:
     def __init__(
         self,
         sources: list[SourcePort],
         repo: DocumentRepository,
         *,
-        limit: int = 200,
+        limit: int = DEFAULT_LIMIT,
         chunk_max_chars: int = 1500,
         own: OwnUnit | None = None,
         public_ip: PublicIpPort | None = None,

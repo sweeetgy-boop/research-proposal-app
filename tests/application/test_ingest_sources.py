@@ -51,7 +51,7 @@ async def test_passes_query_and_limit_to_every_source(docs):
 async def test_incremental_run_passes_none(docs):
     src = FakeSource("openalex", [as_raw(docs[1])])
     await IngestSources([src], InMemoryRepository())()
-    assert src.calls == [(None, 200)]
+    assert src.calls == [(None, 5000)]  # 기본 상한 — 사내 과제 기록이 잘리지 않게 (ADR 0073)
 
 
 async def test_broken_record_is_skipped_not_fatal(docs):

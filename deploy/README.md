@@ -46,25 +46,32 @@ plist 의 경로는 `/Users/chan/projects/research-proposal-app` 로 채워져 �
 `ProgramArguments`·`WorkingDirectory`·`EnvironmentVariables`·로그 경로를 함께 바꾼다
 (`sed -i '' 's#/Users/chan#/Users/<계정>#g' deploy/launchd/*.plist`).
 
-## 2. launchd 등록 (3 + 1종, 공개할 때 + 터널 1종)
+## 2. launchd 등록 (3종, 공개할 때 + 터널 1종)
 
 | 파일 | 역할 | 일정 | 바인딩 |
 |---|---|---|---|
 | `com.rra.mlx.plist` | 로컬 LLM (`mlx_lm.server`, Qwen2.5-7B-Instruct-4bit) — 2026-10-28 부터 주 작성은 Argon, 로컬은 오류 섹션 대체·L2 로컬 2차 검토 | 상시 (KeepAlive) | 127.0.0.1:8080 |
 | `com.rra.api.plist` | REST API (`rra api`) | 상시 (KeepAlive) | 127.0.0.1:8000 |
 | `com.rra.backup.plist` | DB 사본 (`rra db backup --keep 7`, VACUUM INTO, 600) | 매일 03:30 | — |
-| `com.rra.ingest.plist` | 야간 적재 (`rra ingest --skip-unavailable`: 알리오·사내 inbox 만 — 논문·특허·국가 과제는 실시간 검색, ADR 0066) | 매일 02:30 | — |
 | `com.rra.tunnel.plist` | *(이전 계획, 등록 안 함)* Cloudflare Tunnel (`cloudflared tunnel --config ~/.cloudflared/config.yml run rra`) — rra.ai-edu-lab.co.kr → 127.0.0.1:8000 | 상시 (KeepAlive), **Access 확인 뒤에만** | 아웃바운드만 (포트 열지 않음) |
 
 ```bash
-cp deploy/launchd/com.rra.{mlx,api,backup,ingest}.plist ~/Library/LaunchAgents/
-for s in mlx api backup ingest; do launchctl load -w ~/Library/LaunchAgents/com.rra.$s.plist; done
-launchctl list | grep com.rra            # 4개가 보이면 등록됨 (PID 가 있으면 실행 중)
+cp deploy/launchd/com.rra.{mlx,api,backup}.plist ~/Library/LaunchAgents/
+for s in mlx api backup; do launchctl load -w ~/Library/LaunchAgents/com.rra.$s.plist; done
+launchctl list | grep com.rra            # 3개가 보이면 등록됨 (PID 가 있으면 실행 중)
 # 공개(시범)까지 했을 때만 — cloudflared 설치·login·create·route dns·Access 설정이 끝난 뒤 (docs/deploy-exposure.md §5.3·5.4)
 cp deploy/launchd/com.rra.tunnel.plist ~/Library/LaunchAgents/ && launchctl load -w ~/Library/LaunchAgents/com.rra.tunnel.plist
 ```
 
 순서: mlx → api (api 는 mlx 없이도 뜨지만 생성은 실패한다). 해제는 `launchctl unload -w …`.
+
+**자료 적재는 예약하지 않는다 (2026-12-14, ADR 0073)** — 야간 적재(`com.rra.ingest`, 02:30)는 없앴다. `data/inbox/` 에 자료를
+넣은 사람이 그때 한 번 돌린다(실행 중인 생성이 없을 때). 논문·특허·국가 과제는 실시간 검색으로 들어온다(ADR 0066).
+```bash
+cd ~/projects/research-proposal-app && .venv/bin/rra ingest --source alio,alio_summary,own_projects,own_docs --skip-unavailable --limit 5000
+```
+`--limit` 을 빼도 소스당 5000 이다(종전 기본 200 은 사내 과제 기록을 200건에서 잘랐다). 예전에 등록해 둔 서버에서는
+`launchctl bootout gui/$(id -u)/com.rra.ingest && rm ~/Library/LaunchAgents/com.rra.ingest.plist` 로 지운다.
 
 **맥 항상 켜짐 (`com.rra.awake.plist`, 시범 2026-10-28)** — `/usr/bin/caffeinate -dimsu` 를 상시 실행(RunAtLoad·KeepAlive)해
 화면·유휴·디스크·시스템 잠자기를 막는다. 덮개를 닫으면(외부 모니터 없이) 그래도 잠들 수 있으니 덮개는 열어 둔다.
@@ -115,10 +122,10 @@ curl -s -H "X-RRA-Token: $RRA_API_TOKEN" -H 'content-type: application/json' \
      -d '{"current_state":"…","root_cause":"…","limitation":"…","goal":"…"}' \
      http://127.0.0.1:8000/v1/precheck                      # 유사과제 알림
 .venv/bin/rra sources check                                  # ScienceON·NTIS·KIPRIS 키 유무(값 없음)·왕복·record_tag 진단
-.venv/bin/rra ingest --source openalex --skip-unavailable --limit 20   # 적재 1회 수동 실행
+.venv/bin/rra ingest --source own_projects,own_docs --skip-unavailable   # 적재는 손으로 (예약 없음, 기본 소스당 5000)
 .venv/bin/rra db backup --out data/backups --keep 7          # 사본 1회 수동 실행 → data/backups 에 7벌까지
 .venv/bin/rra runs purge --dry-run                            # 만료 run (security.yaml retention_days, 180일)
-tail -n 50 ~/Library/Logs/rra-{mlx,api,backup,ingest,tunnel}.err.log
+tail -n 50 ~/Library/Logs/rra-{mlx,api,backup}.err.log
 /Applications/Tailscale.app/Contents/MacOS/Tailscale funnel status   # 443 에 "(Funnel on)" — 공개 경로 확인은 이 맥 밖에서(pilot-guide §1.5)
 # (이전 계획) curl -sI https://rra.ai-edu-lab.co.kr | head -3   # Cloudflare 터널 기동 뒤: 302 → cloudflareaccess.com
 ```
