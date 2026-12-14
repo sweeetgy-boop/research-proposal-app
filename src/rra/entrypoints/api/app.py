@@ -878,13 +878,25 @@ def create_app(
         view["widened"] = [_clean(q) for q in view["widened"]]
         return view
 
+    async def _auto_keywords(request: Request, base: ProposalRequest) -> Any | None:
+        """ "처음 검색어" — 제안자가 ② 에서 처음 본 자동 검색어. 같은 입력의 실시간 검색 세션이
+        있으면 그 세션이 실제로 쓴 검색어다(모델이 늦어 규칙 검색어로 내려간 경우에도 화면에 보인
+        것과 같아야 한다). 세션이 없을 때만 다시 만든다."""
+        if live_search is None:
+            return None
+        session = live_search.find(_owner_key(request), base)
+        found = getattr(session, "keywords", None)
+        if found is not None and (found.ko or found.en):
+            return found
+        return await live_search.keywords_for(base)
+
     async def _precheck_with_terms(
         request: Request, req: ProposalRequest, svc: Any, live: Any | None, live_ids: list[str]
     ) -> dict[str, Any]:
         """제안자가 고친 검색어로 다시 본 ② (ADR 0082). 차단·AI 판정은 제안 내용만으로 본 결과
         (메모, 없으면 새로)를 그대로 쓰고, 고친 검색어로는 표시용 행과 실시간 검색만 바꾼다."""
         base = req.without_search_terms()
-        auto = await live_search.keywords_for(base) if live_search is not None else None
+        auto = await _auto_keywords(request, base)
         content = svc.memo(base)
         if content is None:
             core = list(auto.ko) if auto is not None and auto.ko else None

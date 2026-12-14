@@ -155,3 +155,65 @@ async def test_confirmed_request_with_terms_is_generated_and_keeps_the_terms(cli
     got = await client.get(f"/v1/runs/{rid}/request", headers=AUTH)
     assert got.status_code == 200, got.text
     assert got.json()["request"]["search_terms"] == terms  # 생성 요청에 고친 검색어가 실려 간다
+
+
+async def test_original_terms_are_the_ones_the_first_view_actually_used():
+    """모델이 늦어 규칙 검색어로 내려간 세션에서도 "처음 검색어" 는 화면에 보인 그 검색어다 —
+    남겨 둔 자동 검색어가 '직접 추가' 로 바뀌어 보이지 않는다 (2026-12-14 격리 인스턴스 확인)."""
+    from rra.adapters.runs import AsyncioTaskRunner
+    from rra.adapters.security import SessionStore
+    from rra.application.usecases.live_search import LiveKeywordMaker, LiveSearch
+    from rra.application.usecases.precheck_overlap import PrecheckOverlap
+    from rra.composition import api_middlewares
+    from rra.domain.models.live_search import LiveSearchConfig, LiveSourceConfig
+    from rra.domain.rules.keywords import KeywordRule
+    from rra.entrypoints.api.app import SessionAuth, create_app
+    from tests.entrypoints.ui.fake_app import make_assistant
+    from tests.fakes import FakeLLM, InMemoryRepository
+
+    class Empty:
+        source, lang = "ntis", "ko"
+
+        async def fetch(self, queries, limit):
+            return []
+
+    # 첫 호출은 실패(→ 규칙 검색어), 다음 호출부터는 다른 검색어를 내는 모델
+    llm = FakeLLM(["not json", '{"ko": ["전혀 다른 자동 검색어"], "en": ["other"]}'])
+    names = ("scienceon", "ntis", "openalex", "kipris_kr")
+    live = LiveSearch(
+        LiveSearchConfig(
+            enabled=True,
+            cache_hours=0,
+            sources={n: LiveSourceConfig(enabled=n == "ntis") for n in names},
+        ),
+        InMemoryRepository(),
+        AsyncioTaskRunner(),
+        sources={"ntis": Empty()},
+        keywords=LiveKeywordMaker(primary=llm),
+        user_terms=True,
+    )
+    a = make_assistant()
+    sessions = SessionStore()
+    app = create_app(
+        manager=a.manager,
+        precheck=PrecheckOverlap(a.repo, keywords=KeywordRule()),
+        repo=a.repo,
+        user=a.user,
+        middlewares=api_middlewares(Settings(_env_file=None), TOKEN, sessions=sessions),
+        query_max_chars=500,
+        session_auth=SessionAuth(TOKEN, sessions),
+        live_search=live,
+        sse_poll_sec=0.01,
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8000"
+    ) as c:
+        first = await rule(c, PLAIN)
+        shown = [chip["text"] for chip in first["search_terms"]["ko"]]
+        assert shown and first["search_terms"]["edited"] is False
+        assert "전혀 다른 자동 검색어" not in shown  # 규칙 검색어로 내려갔다
+        body = {**PLAIN, "search_terms": {"ko": [*shown[:2], "직접 넣은 검색어"], "en": []}}
+        again = await rule(c, body)
+        view = again["search_terms"]
+        assert view["auto"]["ko"] == shown  # 처음 본 검색어 그대로 (모델을 다시 부른 결과가 아니다)
+        assert [chip["origin"] for chip in view["ko"]] == ["auto", "auto", "user"]
