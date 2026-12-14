@@ -119,7 +119,15 @@ export function useFinalReview(id: string, enabled = true) {
 }
 
 export function useOutline(id: string, enabled = true) {
-  return useQuery({ queryKey: keys.outline(id), queryFn: optional(() => api.getOutline(id)), enabled });
+  // 설계도가 없으면 서버는 200 + outline null 을 준다(옛 서버는 404) — 둘 다 null 로 본다
+  return useQuery({
+    queryKey: keys.outline(id),
+    queryFn: optional(async () => {
+      const out = await api.getOutline(id);
+      return out.outline ? out : null;
+    }),
+    enabled,
+  });
 }
 
 export function useVersions(id: string) {
@@ -135,7 +143,15 @@ export function useDiff(id: string, from: number | null, to: number | null) {
 }
 
 export function useWorking(id: string, enabled = true) {
-  return useQuery({ queryKey: keys.working(id), queryFn: optional(() => api.getWorking(id)), enabled });
+  // 임시 저장이 없으면 서버는 200 + working null 을 준다(옛 서버는 404) — 둘 다 null 로 본다
+  return useQuery({
+    queryKey: keys.working(id),
+    queryFn: optional(async () => {
+      const out = await api.getWorking(id);
+      return out.working ? out : null;
+    }),
+    enabled,
+  });
 }
 
 export function useRenderCheck(id: string, enabled = true) {

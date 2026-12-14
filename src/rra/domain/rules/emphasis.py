@@ -13,6 +13,8 @@
   남긴다(모델이 문장마다 두 곳씩 표시해 온통 굵어지는 것을 막는다).
 - 제목·과제유형(선택 칸)은 굵게 하지 않는다. 앱이 만든 확정 문장(origin app)도 제외.
 - 짝이 안 맞는 `**` 는 지운다(일반 글씨). 구절이 글 안에 없으면(편집으로 사라짐) 굵게 하지 않는다.
+- 문서 전체에서 같은 구절은 처음 한 번만 굵게 한다(`shown_all`) — 같은 목표 수치가 항목마다 굵게
+  되풀이되지 않게. "같은 구절" = 공백을 뺀 글이 같거나 한쪽이 다른 쪽을 품는 것(4자 이상일 때).
 """
 
 from __future__ import annotations
@@ -110,9 +112,45 @@ def shown(key: str, sentences: Sequence[Sentence]) -> list[list[str]]:
     return per
 
 
-def settle_section(section: Section) -> Section:
-    """저장용 — 섹션의 `bold` 를 `shown` 결과로 맞춘다. 글은 건드리지 않는다."""
-    per = shown(section.key, section.sentences)
+REPEAT_MIN_CHARS = 4  # 이보다 짧은 구절은 글이 똑같을 때만 "같은 구절" 로 본다
+
+
+def _norm(phrase: str) -> str:
+    return re.sub(r"\s+", "", phrase)
+
+
+def _repeated(phrase: str, seen: list[str]) -> bool:
+    """앞에서 이미 굵게 한 구절과 같은가 — 공백을 뺀 글이 같거나, 4자 이상이고 한쪽이 다른 쪽을
+    품는다("정확도 95% 이상" 과 "95% 이상")."""
+    key = _norm(phrase)
+    for old in seen:
+        if key == old:
+            return True
+        if min(len(key), len(old)) >= REPEAT_MIN_CHARS and (key in old or old in key):
+            return True
+    return False
+
+
+def shown_all(sections: Sequence[Section]) -> dict[str, list[list[str]]]:
+    """문서 전체에서 실제로 굵게 보일 구절 — 섹션 키 → 문장별 구절. 섹션마다 `shown` 규칙을 건 뒤,
+    문서 순서로 같은 구절은 처음 한 번만 남긴다. 화면(초안·버전)과 HWPX 가 이 값을 쓴다."""
+    seen: list[str] = []
+    out: dict[str, list[list[str]]] = {}
+    for sec in sections:
+        per: list[list[str]] = []
+        for phrases in shown(sec.key, sec.sentences):
+            kept: list[str] = []
+            for phrase in phrases:
+                if _repeated(phrase, seen):
+                    continue
+                kept.append(phrase)
+                seen.append(_norm(phrase))
+            per.append(kept)
+        out[sec.key] = per
+    return out
+
+
+def _with_bold(section: Section, per: list[list[str]]) -> Section:
     if all(list(getattr(s, "bold", [])) == p for s, p in zip(section.sentences, per, strict=True)):
         return section
     sentences = [
@@ -121,8 +159,17 @@ def settle_section(section: Section) -> Section:
     return section.model_copy(update={"sentences": sentences})
 
 
+def settle_section(section: Section) -> Section:
+    """저장용 — 섹션 하나의 `bold` 를 `shown` 결과로 맞춘다(다시 쓰기 후보처럼 섹션만 있을 때).
+    글은 건드리지 않는다."""
+    return _with_bold(section, shown(section.key, section.sentences))
+
+
 def settle(sections: Iterable[Section]) -> list[Section]:
-    return [settle_section(sec) for sec in sections]
+    """저장용 — 문서 전체의 `bold` 를 `shown_all` 결과로 맞춘다(같은 구절은 처음 한 번만)."""
+    listed = list(sections)
+    per = shown_all(listed)
+    return [_with_bold(sec, per[sec.key]) for sec in listed]
 
 
 def clear_section(section: Section) -> Section:
@@ -168,10 +215,10 @@ def segments(text: str, phrases: Iterable[str]) -> list[tuple[str, bool]]:
 def count(sections: Iterable[Section]) -> dict[str, int]:
     """항목별 굵게 보일 곳 수 (0 인 항목은 뺀다) — 기록·보고용, 본문 없음."""
     out: dict[str, int] = {}
-    for sec in sections:
-        n = sum(len(p) for p in shown(sec.key, sec.sentences))
+    for key, per in shown_all(list(sections)).items():
+        n = sum(len(p) for p in per)
         if n:
-            out[sec.key] = n
+            out[key] = n
     return out
 
 

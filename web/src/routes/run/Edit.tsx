@@ -103,14 +103,29 @@ export default function Edit() {
     const t = window.setTimeout(async () => {
       setAutosave({ kind: "saving" });
       try {
-        await putWorking(id, toWorking(sections, state, current, revisions));
-        setAutosave({ kind: "saved", at: new Date().toISOString() });
+        const out = await putWorking(id, toWorking(sections, state, current, revisions));
+        // saved false = 지금 버전과 같은 글(편집 칸만 열었다) — 서버가 사본을 두지 않는다
+        setAutosave(out.saved ? { kind: "saved", at: new Date().toISOString() } : { kind: "idle" });
+        qc.invalidateQueries({ queryKey: keys.run(id) }); // ⑤·⑥ 의 "임시 편집 있음" 표시가 바로 맞게
       } catch (error) {
         setAutosave({ kind: "error", error });
       }
     }, 1500);
     return () => window.clearTimeout(t);
   }, [state, dirty, editable, id, current, sections, revisions]);
+
+  // 고쳤다가 되돌려 바뀐 것이 없어지면 서버에 남긴 사본도 지운다 — 안 그러면 ⑤ 최종 검토가 "저장하지 않은
+  // 임시 편집" 으로 막힌다 (2026-12-14)
+  React.useEffect(() => {
+    if (dirty || autosave.kind !== "saved") return;
+    setAutosave({ kind: "idle" });
+    void deleteWorking(id)
+      .catch(() => undefined)
+      .then(() => {
+        qc.invalidateQueries({ queryKey: keys.working(id) });
+        qc.invalidateQueries({ queryKey: keys.run(id) });
+      });
+  }, [dirty, autosave.kind, id, qc]);
 
   const applyWorking = () => {
     if (working.data) setState(fromWorking(working.data.working, sections));

@@ -289,7 +289,7 @@ async def test_full_flow_precheck_runs_sse_review_edits_finalize(client):
 
     # ④ 임시 저장(버전 아님) → 저장(새 버전) → 임시 사본 삭제
     r = await client.get(f"/v1/runs/{run_id}/draft/working", headers=AUTH)
-    assert r.status_code == 404
+    assert r.status_code == 200 and r.json()["working"] is None  # 없는 것은 오류가 아니다
     r = await client.put(
         f"/v1/runs/{run_id}/draft/working",
         json={"sections": [{"key": "method", "text": "임시로 고친 문장."}]},
@@ -320,7 +320,8 @@ async def test_full_flow_precheck_runs_sse_review_edits_finalize(client):
         method["sentences"][0]["origin"] == "proposer_edit"
         and method["sentences"][0]["text"] == "직접 고친 방법 문장."
     )
-    assert (await client.get(f"/v1/runs/{run_id}/draft/working", headers=AUTH)).status_code == 404
+    r = await client.get(f"/v1/runs/{run_id}/draft/working", headers=AUTH)
+    assert r.status_code == 200 and r.json()["working"] is None  # 저장하면 임시 사본은 지워진다
     # 동시 편집 보호: 기준 버전이 다르면 409
     r = await client.post(
         f"/v1/runs/{run_id}/versions",
@@ -356,8 +357,12 @@ async def test_full_flow_precheck_runs_sse_review_edits_finalize(client):
     assert (
         await client.get(f"/v1/runs/{run_id}/draft", params={"version": 9}, headers=AUTH)
     ).status_code == 404
-    r = await client.put(f"/v1/runs/{run_id}/draft/working", json={"sections": []}, headers=AUTH)
-    assert r.status_code == 200
+    r = await client.put(
+        f"/v1/runs/{run_id}/draft/working",
+        json={"sections": [{"section": "method", "texts": ["아직 저장하지 않은 문장."]}]},
+        headers=AUTH,
+    )
+    assert r.status_code == 200 and r.json()["saved"] is True
     r = await client.post(f"/v1/runs/{run_id}/final-review", headers=AUTH)  # 임시 편집 있음 → 409
     assert r.status_code == 409 and "임시" in r.json()["detail"]
     r = await client.request("DELETE", f"/v1/runs/{run_id}/draft/working", headers=AUTH)

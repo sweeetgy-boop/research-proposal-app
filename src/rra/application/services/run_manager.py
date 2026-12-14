@@ -144,6 +144,7 @@ from rra.domain.rules.versions import (
     same_content,
     section_from_texts,
     split_sentences,
+    working_changes_nothing,
 )
 from rra.domain.rules.writer import (
     SELF_REVIEW,
@@ -1498,12 +1499,28 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
             await self.get_version(user, run_id, a), await self.get_version(user, run_id, b)
         )
 
-    async def save_working(self, user: str, run_id: str, data: dict[str, Any]) -> None:
-        """④ 임시 저장(autosave) — 서버 작업 사본. 편집 가능한 상태에서만."""
+    async def save_working(self, user: str, run_id: str, data: dict[str, Any]) -> bool:
+        """④ 임시 저장(autosave) — 서버 작업 사본. 편집 가능한 상태에서만. 저장했으면 True.
+
+        지금 버전과 같은 글이면(편집 칸을 열었다 닫음·고쳤다 되돌림) 사본을 두지 않고, 있던 사본도
+        지운다 — "저장하지 않은 임시 편집" 으로 ⑤ 최종 검토·⑥ 마무리를 막지 않는다."""
         state = await self.status(user, run_id)
         if not review_flow.can_edit(state.status):
             raise WorkingRejected(review_flow.hint(state.status, "edit"))
+        if self._working_is_noop(user, run_id, state, data):
+            self.store.clear_working(user, run_id)
+            return False
         self.store.save_working(user, run_id, {**data, "saved_at": self._clock()})
+        return True
+
+    def _working_is_noop(
+        self, user: str, run_id: str, state: RunState, data: dict[str, Any]
+    ) -> bool:
+        try:
+            current = self._current_version(user, run_id, state)
+        except Exception:  # noqa: BLE001 — 버전을 못 읽으면 판단하지 않고 그대로 저장한다
+            return False
+        return working_changes_nothing(current.sections, data.get("sections") or [])
 
     async def load_working(self, user: str, run_id: str) -> dict[str, Any] | None:
         await self.status(user, run_id)

@@ -61,6 +61,28 @@ def section_from_texts(
     return section.model_copy(update={"sentences": out})
 
 
+def working_changes_nothing(sections: Iterable[Section], working: Iterable[dict]) -> bool:
+    """임시 저장(작업 사본)이 지금 버전과 같은 글인가 — 같으면 "저장하지 않은 편집" 이 아니다.
+
+    작업 사본의 섹션마다(`section`/`key` + `texts` 또는 통문 `text`) 정리한 문장 목록이 그 섹션의
+    지금 문장과 같으면 바뀐 것이 없다. 모르는 섹션이 있거나 한 섹션이라도 다르면 실제 편집이다.
+    ④ 에서 편집 칸을 열었다 닫기만 해도 사본이 남아 ⑤ 최종 검토가 막히던 것을 막는다 (2026-12-14).
+    """
+    current = {s.key: [_match_key(x.text) for x in s.sentences] for s in sections}
+    for entry in working:
+        if not isinstance(entry, dict):
+            return False
+        key = entry.get("section") or entry.get("key")
+        if key not in current:
+            return False
+        texts = entry.get("texts")
+        if not texts:
+            texts = split_sentences(str(entry.get("text") or ""))
+        if [_match_key(str(t)) for t in texts if clean_sentence(str(t))] != current[key]:
+            return False
+    return True
+
+
 def reorder(section: Section, order: list[str]) -> Section:
     """문장 id 목록 순서로 재배열. 빠진 문장은 뒤에 원래 순서로 붙인다. 모르는 id 는 ValueError."""
     ids = [sentence_id(section.key, i) for i in range(len(section.sentences))]
