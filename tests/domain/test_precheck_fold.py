@@ -152,3 +152,18 @@ def test_why_line_says_what_was_shared_or_that_nothing_was():
         "문장.",
         True,
     )
+
+
+def test_rows_with_nothing_shared_that_ai_calls_different_are_folded_too():
+    """점수는 표시 하한을 넘지만 겹친 핵심어가 없고 AI 도 "다르다" 로 본 행 — 관련도 '낮음' 이면
+    접는다."""
+    row = OverlapAlert(doc_id="a:1", title="t", tier="external", similarity=0.8, blocking=False)
+    row = row.model_copy(update={"rerank_score": 0.4, "judgment": "different"})
+    assert folded(row) is True
+    assert folded(row.model_copy(update={"keywords": ["전력"]})) is False  # 겹친 핵심어가 있다
+    assert folded(row.model_copy(update={"judgment": None})) is False  # AI 판정 전
+    assert folded(row.model_copy(update={"judgment": "partial"})) is False
+    assert folded(row.model_copy(update={"rerank_score": 0.6})) is False  # 관련도 '보통' 이상
+    assert folded(row.model_copy(update={"rerank_score": None})) is False  # 재순위 모델 없음
+    assert folded(row.model_copy(update={"choice": "similar"})) is False
+    assert folded(row.model_copy(update={"blocking": True})) is False

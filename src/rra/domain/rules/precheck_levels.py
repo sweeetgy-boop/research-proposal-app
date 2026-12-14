@@ -75,16 +75,27 @@ def basis_alerts(alerts: Sequence[OverlapAlert], choices: Mapping[str, str]) -> 
 
 
 def folded(alert: OverlapAlert) -> bool:
-    """기본 목록에서 접는 행인가 (ADR 0081) — 표시만 바꾼다. 관련도 점수와 겹친 핵심어가 모두 표시
-    하한에 못 미치는 행(`weak`)이라도, 차단 행·AI 가 같다/일부 겹침으로 본 행·제안자가 [유사함] 으로
-    고른 행은 접지 않는다."""
-    if not getattr(alert, "weak", False):
-        return False
+    """기본 목록에서 접는 행인가 (ADR 0081) — 표시만 바꾼다. 접는 행: ① 관련도 점수와 겹친 핵심어가
+    모두 표시 하한에 못 미치는 행(`weak`) ② AI 가 "다르다" 로 봤고 겹친 핵심어가 없고 관련도가
+    '낮음' 인 행. 차단 행·AI 가 같다/일부 겹침으로 본 행·제안자가 [유사함] 으로 고른 행은 접지
+    않는다."""
     if alert.blocking or getattr(alert, "rule_blocking", None):
         return False
-    if getattr(alert, "judgment", None) in ("same", "partial"):
+    verdict = getattr(alert, "judgment", None)
+    if verdict in ("same", "partial") or getattr(alert, "choice", None) == "similar":
         return False
-    return getattr(alert, "choice", None) != "similar"
+    if getattr(alert, "weak", False):
+        return True
+    # 점수는 표시 하한을 넘지만 근거가 없는 행: AI 가 "다르다" 로 봤고, 겹친 핵심어가 하나도 없고,
+    # 관련도가 '낮음'(보통 미만)이다 — 세 신호가 모두 낮은 관련을 가리킨다 (2026-12-14 운영 확인:
+    # 무관한 행이 점수 0.22~0.49 로 남았다). 재순위 점수가 없으면(모델 없음) 접지 않는다
+    score = getattr(alert, "rerank_score", None)
+    return (
+        verdict == "different"
+        and not getattr(alert, "keywords", None)
+        and score is not None
+        and score < RELEVANCE_MID
+    )
 
 
 WHY_NO_KEYWORDS = "겹친 핵심어 없음 — 글 전체의 뜻이 비슷하다고 계산되어 나온 자료입니다"
