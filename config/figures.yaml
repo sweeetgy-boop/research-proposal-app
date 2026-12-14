@@ -47,6 +47,15 @@ fit:
   max_image_redraws: 1        # OCR 로 잰 그림 글자가 작을 때 칸 글자를 다시 써서 Nano Banana 다시 부르기 (그림 호출 +1씩, 2026-10-29 2 → 1)
   ocr: true                   # macOS Vision OCR 로 그림 글자 크기 어림 (없으면 밑그림 값)
   ocr_box_em: 1.2             # OCR 줄 상자 높이 ÷ 글자 크기 — 밑그림으로 잰 값 (docs/eval-2026-10-28-figures-wide.md)
+# HWPX 쪽 채우기 (ADR 0079) — 양식 원본을 채울 때, 그림 앞까지 쪽에 남는 높이를 계산해 그림 크기를 정한다.
+# 화면 미리보기의 그림 크기와는 무관하다(HWPX 에만). 예전 제안서도 다시 내려받으면 새 크기로 나온다.
+page_fill:
+  enabled: true
+  max_height_share: 0.45     # 쪽 본문 높이(245mm) 대비 그림 최대 높이(110mm) — 공간이 남으면 본문 폭 한도까지 키우되 이 높이를 넘지 않는다
+  min_text_pt: 6.0           # 줄였을 때 그림 안 가장 작은 글자 하한 — 이보다 작아져야 들어가면 줄이지 않고 다음 쪽으로 넘겨 크게 넣는다 (운영 그림 21장은 본문 폭에서 6.9~10.1pt)
+  min_width_share: 0.8       # 그림 안 글자 크기를 모를 때의 최소 폭(본문 폭 대비)
+  floor_width_share: 0.6     # 글자가 커도 본문 폭의 이 비율 아래로는 줄이지 않는다(그림 자체가 너무 작아진다)
+  tolerance_share: 0.03      # 계산 오차 여유 — 남은 높이에서 쪽 본문 높이의 3%(7.4mm, 본문 1.6줄)를 빼고 맞춘다
 hwpx:
   placement: inline           # inline(섹션 칸 안, 본문 뒤) | appendix(문서 끝 "별첨 그림"). render-check 가 깨지면 appendix 로 자동 전환
   max_width_hwp: 43606        # [23] 양식을 못 읽을 때의 그림 폭 (HWPUNIT = 본문 안쪽 153.8mm). 읽으면 그 값

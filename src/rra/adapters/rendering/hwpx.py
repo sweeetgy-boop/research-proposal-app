@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import Any
 from xml.sax.saxutils import escape
 
-from rra.adapters.rendering import hwpx_bold
+from rra.adapters.rendering import hwpx_bold, hwpx_layout
 from rra.adapters.rendering.hwpx_format import format_hwpx
 from rra.adapters.rendering.hwpx_geometry import body_width
 from rra.application.ports.renderer import RenderRejected
@@ -380,6 +380,7 @@ class HwpxRenderer:
         figure_height_share: float = 1 / 3,
         figure_min_text_pt: float = 9.0,
         keep_form: bool | None = None,
+        page_fill: Mapping[str, Any] | None = None,
     ):
         self.slots = slots
         # 항목 12 서식 점검(단계별 단락 모양·글자 크기·앞 공백·표 칸·캡션) — 만들 때마다 고치고
@@ -403,6 +404,10 @@ class HwpxRenderer:
         # 모드면 그대로 둔다(2026-12-14 소유자 결정, ADR 0077). False 면 종전처럼 단계별 서식으로
         # 모두 맞춘다
         self.keep_form = keep_form
+        # 쪽 채우기(ADR 0079): 양식 원본을 채울 때 그림 앞까지 쪽에 남는 높이를 계산해 그림 크기를
+        # 정한다 (config/figures.yaml page_fill). None 이면 종전대로 본문 폭 + 쪽 1/3 높이 상한
+        self.page_fill = dict(page_fill) if page_fill else None
+        self.last_layout: hwpx_layout.LayoutReport | None = None  # 마지막 렌더의 쪽 배치 어림
 
     def __repr__(self) -> str:
         mode = "template" if self.template_path else "generate"
@@ -503,7 +508,8 @@ class HwpxRenderer:
             )
         else:
             data = self._generate(values, confirmation)
-        data, placements = self._insert_figures(data, numbered)
+        plans = self._plan_figures(data, numbered)
+        data, placements = self._insert_figures(data, numbered, plans)
         captions = [self._caption(n, fig) for n, fig, _d, _m in numbered]
         captions += [x for _n, fig, _d, _m in numbered for x in _caption_lines(fig)]
         captions.append(f"별첨 {self.figure_caption_prefix}")
@@ -511,11 +517,78 @@ class HwpxRenderer:
         verify_hwpx(data)
         return data, placements
 
+    def _plan_figures(
+        self, data: bytes, figures: list[tuple[int, Figure, bytes, str]]
+    ) -> dict[str, hwpx_layout.FigurePlan]:
+        """쪽 채우기 — 그림마다 그 앞까지 쪽에 남는 높이를 어림해 크기를 정한다 (ADR 0079).
+
+        양식 원본을 채우는 방식(템플릿 모드)에서 본문 자리에 넣는 그림만. 서식 점검을 거친 사본으로
+        잰다(본문 단락의 내어쓰기가 줄 수를 바꾼다). 계산을 못 하면 빈 결과 — 종전 크기로 넣는다."""
+        self.last_layout = None
+        if not (self.page_fill and self.mode == "template" and self.figure_placement == "inline"):
+            return {}
+        from rra.adapters.figures import image_size
+
+        try:
+            measured = self._format(data)
+            section, header = hwpx_layout.read_parts(measured)
+            requests = []
+            for _n, fig, png, _mime in figures:
+                marker = figure_marker(fig.id)
+                if marker not in section:
+                    continue
+                w_px, h_px = image_size(png)
+                geo = body_width(data, marker)
+                requests.append(
+                    hwpx_layout.FigureRequest(
+                        marker=marker,
+                        ratio=h_px / max(w_px, 1),
+                        caption_lines=1 + len(_caption_lines(fig)),
+                        max_width=geo[0] if geo else None,
+                        min_width_share=self._min_width_share(fig, geo[0] if geo else None),
+                    )
+                )
+            page_h = (body_width(data) or (0, 84189))[1]
+            report = hwpx_layout.plan_figures(
+                section,
+                header,
+                requests,
+                hwpx_layout.FillRules(
+                    min_width_share=float(self.page_fill["min_width_share"]),
+                    max_height_share=float(self.page_fill["max_height_share"]),
+                    tolerance_share=float(self.page_fill["tolerance_share"]),
+                ),
+                marker_prefix=_MARKER_PREFIX,
+                default_height_cap=int(page_h * self.figure_height_share),
+            )
+        except (ValueError, KeyError, zipfile.BadZipFile, UnicodeDecodeError):
+            return {}
+        if report is None:
+            return {}
+        self.last_layout = report
+        return {plan.marker: plan for plan in report.plans}
+
+    def _min_width_share(self, fig: Figure, limit: int | None) -> float:
+        """이 그림을 본문 폭의 몇 배까지 줄여도 되나 — 그림 안 가장 작은 글씨가 하한(min_text_pt)
+        아래로 내려가지 않는 폭. 글씨 크기를 모르면 설정의 min_width_share, 글씨가 커도
+        floor_width_share 아래로는 줄이지 않는다. 이미 하한보다 작은 그림은 줄이지 않는다(1.0)."""
+        fill = self.page_fill or {}
+        share = float(fill.get("min_width_share", 0.8))
+        planned = fig.fit
+        if planned is not None and planned.min_text_pt and planned.width_mm > 0 and limit:
+            # planned.width_mm 로 넣었을 때 planned.min_text_pt → 폭 w 에서는 비례
+            at_limit = planned.min_text_pt * (limit / fit_rules.HWPUNIT_PER_MM) / planned.width_mm
+            share = float(fill.get("min_text_pt", 6.0)) / at_limit
+        return min(1.0, max(share, float(fill.get("floor_width_share", 0.6))))
+
     def _caption(self, n: int, fig: Figure) -> str:
         return f"{self.figure_caption_prefix} {n}. {sanitize(fig.caption)}".strip()
 
     def _insert_figures(
-        self, data: bytes, figures: list[tuple[int, Figure, bytes, str]]
+        self,
+        data: bytes,
+        figures: list[tuple[int, Figure, bytes, str]],
+        plans: Mapping[str, hwpx_layout.FigurePlan] | None = None,
     ) -> tuple[bytes, list[FigurePlacement]]:
         from hwpx.document import HwpxDocument
 
@@ -543,7 +616,19 @@ class HwpxRenderer:
                 width, page_h = whole if whole else (self.figure_max_width, 84189)
                 if cell is not None and getattr(cell, "width", None):
                     width = min(width, max(int(cell.width) - 2000, 8000))
-            width, height, fit = self._fit_size(fig, width, page_h, w_px, h_px)
+            plan = (plans or {}).get(figure_marker(fig.id)) if inline else None
+            if plan is not None:  # 쪽 채우기 — 그 쪽에 남는 높이에 맞춘 크기 (ADR 0079)
+                width, height, fit = self._fit_size(
+                    fig,
+                    plan.width,
+                    page_h,
+                    w_px,
+                    h_px,
+                    height=plan.height,
+                    min_text_pt=float((self.page_fill or {}).get("min_text_pt", 0)) or None,
+                )
+            else:
+                width, height, fit = self._fit_size(fig, width, page_h, w_px, h_px)
             caption = self._caption(n, fig)
             extra = _caption_lines(fig)
             if inline and cell_para is not None:
@@ -581,17 +666,28 @@ class HwpxRenderer:
         return doc.to_bytes(), placements
 
     def _fit_size(
-        self, fig: Figure, width: int, page_h: int, w_px: int, h_px: int
+        self,
+        fig: Figure,
+        width: int,
+        page_h: int,
+        w_px: int,
+        h_px: int,
+        *,
+        height: int | None = None,
+        min_text_pt: float | None = None,
     ) -> tuple[int, int, FigureFit]:
         """[23] 그림 폭·높이(HWPUNIT)와 맞춤 기록. 높이가 쪽 × share 를 넘으면(옛 비율 그림) 높이에
         맞춰
         줄이고 fits=False — 새 그림은 그림 단계가 넓은 비율로 다시 그려 여기서 넘지 않는다."""
-        height = max(1, round(width * h_px / max(w_px, 1)))
-        cap = int(page_h * self.figure_height_share)
-        fits = height <= cap
-        if not fits:
-            width = max(1, round(width * cap / height))
-            height = cap
+        if height is not None:  # 쪽 채우기가 정한 크기 — 그대로 쓴다 (쪽에 맞춰 이미 계산했다)
+            fits = True
+        else:
+            height = max(1, round(width * h_px / max(w_px, 1)))
+            cap = int(page_h * self.figure_height_share)
+            fits = height <= cap
+            if not fits:
+                width = max(1, round(width * cap / height))
+                height = cap
         width_mm = width / fit_rules.HWPUNIT_PER_MM
         planned = fig.fit
         min_pt = None
@@ -606,7 +702,7 @@ class HwpxRenderer:
             frame,
             planned.ratio if planned else f"{w_px}:{h_px}",
             min_pt=min_pt,
-            min_text_pt=self.figure_min_text_pt,
+            min_text_pt=min_text_pt or self.figure_min_text_pt,
             pixels=(w_px, h_px),
             method=method,
             redraws=planned.redraws if planned else 0,

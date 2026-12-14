@@ -1473,3 +1473,21 @@ DocumentTables=DB 본문) → `usecases/extract_facts.ExtractTableFacts` → `Ta
   → `hwpx_bold.apply_bold`(표식이 든 run 을 나눠 "같은 글자 모양 + `<hh:bold/>`") → 표식이 남으면 거부 → defusedxml 재파싱.
   보안 F: 글자를 새로 넣지 않는다(run 나누기·charPrIDRef 변경·글자 모양 복제만). 건수는 `state.hwpx_format.bold`.
 - 생성 모드의 그림 표식은 본문과 다른 단락에 둔다(같은 단락이면 그림으로 바꿀 때 본문이 지워진다).
+
+### 4.27 HWPX 쪽 채우기 — 그림 크기는 그 쪽에 남는 높이로 (2026-12-14, ADR 0079)
+
+- **왜**: 그림 줄은 쪽 사이에서 쪼개지지 않는다. 늘 본문 폭으로 넣으면 남은 높이가 조금 모자랄 때 그림이 다음 쪽으로 넘어가고
+  앞 쪽 아래가 빈다.
+- **쪽 배치 어림** `adapters/rendering/hwpx_layout.py`: 용지·여백 → 쪽 본문 높이, 단락·글자 모양 → 줄 수(어절 단위 줄바꿈,
+  한글 1·영문/숫자 0.5·공백 0.4 × 글자 크기 × 장평·자간)·줄 높이(글자 크기 × 줄 간격), 표는 가로줄 높이. 위에서부터 쌓는다.
+- **흐름** (`HwpxRenderer.render_with_figures`): 양식 채우기 → `_plan_figures`(서식 점검을 거친 사본으로 재서 `plan_figures`) →
+  `_insert_figures`(정한 폭·높이로 그림) → 서식 점검(그림 단락·설명 줄에 "다음 단락과 함께") → 굵은 글씨.
+- **판정** `plan_figures`: 남은 높이 − 허용 오차에 ① 본문 폭 한도 크기가 들어가면 그 크기(`full`), ② 최소 폭 이상으로 줄여
+  들어가면 줄임(`shrunk`), ③ 아니면 줄이지 않고 다음 쪽 맨 위에(`next_page` — 쪽 나눔은 적지 않는다, 한/글이 넘긴다). 그림
+  6장까지는 줄일지·넘길지 조합을 다 쌓아 보고 빈 높이 합이 가장 작은 것을 고른다. 그림별 최소 폭은 그림 안 가장 작은 글자가
+  `min_text_pt` 가 되는 폭(`HwpxRenderer._min_width_share`).
+- **설정** `config/figures.yaml page_fill`: `enabled`·`max_height_share` 0.45·`min_text_pt` 6.0·`min_width_share` 0.8·
+  `floor_width_share` 0.6·`tolerance_share` 0.03. 템플릿 모드·본문 자리 그림만. 화면 미리보기와 `Figure.fit` 은 그대로.
+- **확인 도구** `tools/hwpx_layout_check.py <한/글이 저장한 hwpx 또는 폴더>` — 한/글의 줄 배치 기록(lineseg)과 어림을 견준다
+  (숫자만 출력). 양식이 바뀌면 이 도구로 오차를 다시 잰다. 마지막 렌더의 어림은 `HwpxRenderer.last_layout`(쪽 수·쪽별 남는 높이·
+  그림별 판정 — 기록에는 남기지 않는다).

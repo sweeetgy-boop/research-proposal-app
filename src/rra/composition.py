@@ -1690,6 +1690,7 @@ def build_renderer(settings: Settings | None = None):
         figure_caption_prefix=fig["caption_prefix"],
         figure_height_share=cfg["fit"]["height_share"],
         figure_min_text_pt=cfg["fit"]["min_text_pt"],
+        page_fill=cfg["page_fill"] if cfg["page_fill"]["enabled"] else None,
     )
 
 

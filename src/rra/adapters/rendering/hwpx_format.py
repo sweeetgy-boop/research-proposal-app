@@ -204,6 +204,7 @@ class Header:
         intent: int,
         align: str | None = None,
         spacing: int | None = LINE_SPACING,
+        keep_next: bool = False,
     ) -> str:
         """base 단락 모양에서 왼쪽 여백·들여쓰기·정렬·줄 간격만 바꾼 모양의 id.
         spacing None 이면 base 의 줄 간격 그대로 (표 칸)."""
@@ -220,6 +221,8 @@ class Header:
                 rf'\g<1>PERCENT\g<2>{spacing}"',
                 xml,
             )
+        if keep_next:  # 다음 단락과 같은 쪽에 — 그림과 그림 설명이 갈라지지 않게 (ADR 0079)
+            xml = xml.replace('keepWithNext="0"', 'keepWithNext="1"', 1)
         return self._find_or_add(xml, self.paras, self._para_index, self._new_paras)
 
     def char(self, base_id: str, *, height: int | None = None, bold: bool | None = None) -> str:
@@ -440,6 +443,10 @@ class _Planner:
         self.base_para: str | None = None
         self.body_char: str | None = None
 
+    def _caption_follows(self, text: str, para: Para) -> bool:
+        """그림 바로 아래에 붙는 줄인가 (캡션·출처·안내 줄) — 다음 그림은 아니다."""
+        return not para.pic and self.is_caption(text, para)
+
     def is_caption(self, text: str, para: Para) -> bool:
         t = text.strip(_WS)
         return para.pic or (bool(t) and (t in self.captions or bool(_CAPTION.match(t))))
@@ -474,10 +481,14 @@ class _Planner:
         )
         plans: dict[int, Plan] = {}
         started, parent = False, "chapter"
-        for p in top:
+        for i, p in enumerate(top):
             text = texts[p.start]
             if self.is_caption(text, p):
-                plans[p.start] = self._caption(xml, p, body)
+                # 그림과 그 아래 줄들(캡션·출처)은 한 덩어리 — 마지막 줄만 빼고 "다음 단락과 함께"
+                follows = i + 1 < len(top) and self._caption_follows(
+                    texts[top[i + 1].start], top[i + 1]
+                )
+                plans[p.start] = self._caption(xml, p, body, keep_next=follows)
                 continue
             kind = classify(text, self.bullet)
             if kind == "chapter" and not _APPENDIX.match(text.strip(_WS)):
@@ -523,11 +534,13 @@ class _Planner:
                 char_map[cid] = self.h.char(cid, height=style.height)
         return Plan(level, target, char_map)
 
-    def _caption(self, xml: str, p: Para, body: str | None) -> Plan:
+    def _caption(self, xml: str, p: Para, body: str | None, *, keep_next: bool = False) -> Plan:
         para_xml = xml[p.start : p.end]
         base = self.base_para or _para_id(para_xml)
         spacing = None if self.keep_form else LINE_SPACING
-        target = self.h.para(base, left=0, intent=0, align="CENTER", spacing=spacing)
+        target = self.h.para(
+            base, left=0, intent=0, align="CENTER", spacing=spacing, keep_next=keep_next
+        )
         height = self.h.height(body) if self.keep_form and body is not None else CAPTION_HEIGHT
         char_map: dict[str, str] = {}
         for cid in set(_runs(para_xml)):

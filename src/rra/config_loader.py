@@ -700,6 +700,7 @@ def figures_config(settings: Settings) -> dict[str, Any]:
     raw = read_config("figures.yaml", settings)
     hwpx = raw.get("hwpx") or {}
     fit = raw.get("fit") or {}
+    fill = raw.get("page_fill") or {}
     kinds = [str(k) for k in (raw.get("kinds") or FIGURE_KINDS_DEFAULT)]
     aspects = {str(k): str(v) for k, v in (raw.get("aspect") or {}).items()}
     template_dir = _figure_asset_dir(
@@ -739,6 +740,15 @@ def figures_config(settings: Settings) -> dict[str, Any]:
             "max_image_redraws": int(fit.get("max_image_redraws", 1)),
             "ocr": bool(fit.get("ocr", True)),
             "ocr_box_em": float(fit.get("ocr_box_em", 1.2)),
+        },
+        # HWPX 쪽 채우기 (ADR 0079) — 그림 앞까지 쪽에 남는 높이로 그림 크기를 정한다
+        "page_fill": {
+            "enabled": bool(fill.get("enabled", True)),
+            "max_height_share": float(fill.get("max_height_share", 0.45)),
+            "min_width_share": float(fill.get("min_width_share", 0.8)),
+            "floor_width_share": float(fill.get("floor_width_share", 0.6)),
+            "min_text_pt": float(fill.get("min_text_pt", 6.0)),
+            "tolerance_share": float(fill.get("tolerance_share", 0.03)),
         },
         "hwpx": {
             "placement": str(hwpx.get("placement", "inline")),
