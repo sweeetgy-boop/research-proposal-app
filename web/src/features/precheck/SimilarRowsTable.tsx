@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { ShieldCheck } from "lucide-react";
 import type { PrecheckAlert, SimilarChoiceValue } from "@/api/types";
 import { Badge } from "@/components/ui/badge";
@@ -7,7 +8,7 @@ import { UntrustedText } from "@/components/UntrustedText";
 import { LiveBadge } from "@/features/live/LiveBadge";
 import { tierLabel } from "@/lib/tiers";
 import { cn } from "@/lib/utils";
-import { choiceOf, levelOf, seriesSources, type ChoiceMap } from "./model";
+import { choiceOf, isFolded, levelOf, seriesSources, type ChoiceMap } from "./model";
 import { SeriesTitle } from "./SeriesTitle";
 
 const VERDICT_VARIANT: Record<string, "destructive" | "warning" | "secondary"> = {
@@ -36,11 +37,43 @@ export function SimilarRowsTable({
   /** AI 판정을 기다리는 중 */
   judging?: boolean;
 }) {
+  const [showLow, setShowLow] = useState(false);
   if (alerts.length === 0) {
     return <EmptyState icon={ShieldCheck} title="유사과제가 없습니다" description="관련도·핵심 키워드 기준을 넘는 기존 과제가 없습니다." />;
   }
+  const low = alerts.filter((a) => isFolded(a, choices));
+  const main = alerts.filter((a) => !isFolded(a, choices));
+  const shown = showLow ? [...main, ...low] : main;
+  const lowIds = new Set(low.map((a) => a.doc_id));
+  const toggle = low.length > 0 && (
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      aria-expanded={showLow}
+      aria-controls="similar-rows-table"
+      onClick={() => setShowLow((v) => !v)}
+      data-testid="low-toggle"
+    >
+      {showLow ? `관련 낮은 자료 ${low.length}건 접기` : `관련 낮은 자료 ${low.length}건 더 보기`}
+    </Button>
+  );
+  if (shown.length === 0) {
+    // 자료가 부족하면 억지로 채우지 않는다 — 관련이 낮은 자료는 지우지 않고 접어 둔다
+    return (
+      <div className="space-y-2" data-testid="no-similar">
+        <EmptyState
+          icon={ShieldCheck}
+          title="유사과제 없음"
+          description={`관련도·핵심어 기준을 넘는 기존 과제가 없습니다. 관련이 낮은 자료 ${low.length}건은 접어 두었습니다.`}
+        />
+        {toggle}
+      </div>
+    );
+  }
   return (
-    <div className="relative overflow-x-auto rounded-lg border">
+    <div className="space-y-2">
+    <div className="relative overflow-x-auto rounded-lg border" id="similar-rows-table">
       <table className="w-full min-w-[52rem] text-sm">
         <caption className="sr-only">유사과제 목록 — 행마다 유사함·관련 없음 선택</caption>
         <thead className="bg-muted text-left text-xs text-muted-foreground">
@@ -54,7 +87,7 @@ export function SimilarRowsTable({
           </tr>
         </thead>
         <tbody>
-          {alerts.map((a) => {
+          {shown.map((a) => {
             const choice = choiceOf(a, choices);
             const merged = a.merged_ids?.length ?? 0;
             const lv = levelOf(a);
@@ -67,8 +100,9 @@ export function SimilarRowsTable({
             return (
               <tr
                 key={a.doc_id}
-                className={cn("border-t align-top", choice === "similar" && "bg-primary/5")}
+                className={cn("border-t align-top", choice === "similar" && "bg-primary/5", lowIds.has(a.doc_id) && "bg-muted/30")}
                 data-testid="similar-row"
+                data-low={lowIds.has(a.doc_id) ? "true" : undefined}
                 data-series={series ? "true" : undefined}
               >
                 <td className="whitespace-nowrap px-3 py-2">{tierLabel(a)}</td>
@@ -76,9 +110,26 @@ export function SimilarRowsTable({
                   {series ? <SeriesTitle series={series} id={a.doc_id.replace(/[^A-Za-z0-9_-]/g, "-")} /> : <UntrustedText text={a.title} className="font-medium" />}
                   {a.live && <LiveBadge className="ml-2 align-middle" />}
                   {meta.length > 0 && <p className="text-xs text-muted-foreground">{meta.join(" · ")}</p>}
-                  {a.keywords.length > 0 && (
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      겹친 핵심 키워드: <UntrustedText text={a.keywords.join(", ")} />
+                  {a.widened && (
+                    <Badge variant="outline" className="ml-2 align-middle">
+                      넓힌 검색어로 찾음
+                    </Badge>
+                  )}
+                  {/* 왜 나왔는지 한 줄 (ADR 0081) — 겹친 핵심어, 없으면 유사도 계산만으로 나왔다는 사실 */}
+                  {a.why ? (
+                    <p className="mt-1 text-xs text-muted-foreground" data-testid="why">
+                      <UntrustedText text={a.why} />
+                    </p>
+                  ) : (
+                    a.keywords.length > 0 && (
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        겹친 핵심 키워드: <UntrustedText text={a.keywords.join(", ")} />
+                      </p>
+                    )
+                  )}
+                  {a.match && (
+                    <p className="mt-0.5 text-xs text-muted-foreground" data-testid="match">
+                      겹친 문장: &ldquo;<UntrustedText text={a.match} />&rdquo;
                     </p>
                   )}
                 </td>
@@ -127,6 +178,8 @@ export function SimilarRowsTable({
           })}
         </tbody>
       </table>
+    </div>
+    {toggle}
     </div>
   );
 }

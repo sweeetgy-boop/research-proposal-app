@@ -310,3 +310,9 @@ export function toggleReference(ids: readonly string[], docId: string, on: boole
   if (ids.includes(docId) || ids.length >= MAX_REFERENCES) return [...ids];
   return [...ids, docId];
 }
+
+/** 기본 목록에서 접는 행 (ADR 0081) — 서버가 정한다(관련도 점수·겹친 핵심어가 모두 낮은 행). 차단·AI 같음/일부 겹침 행은
+ *  서버가 접지 않고, 제안자가 화면에서 [유사함] 으로 고른 행은 여기서 다시 꺼낸다. */
+export function isFolded(a: PrecheckAlert, choices: ChoiceMap): boolean {
+  return a.fold === true && choiceOf(a, choices) !== "similar";
+}

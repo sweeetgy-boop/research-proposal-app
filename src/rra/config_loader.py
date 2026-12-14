@@ -956,7 +956,8 @@ def rerank_rule(settings: Settings):
     cfg = read_config("overlap.yaml", settings).get("rerank") or {}
     if not isinstance(cfg, dict):
         raise ValueError("overlap.yaml rerank 는 매핑이어야 합니다.")
-    return RerankRule.model_validate({k: cfg[k] for k in ("threshold", "near_ratio") if k in cfg})
+    keys = ("threshold", "near_ratio", "show_min_score", "show_min_keywords")
+    return RerankRule.model_validate({k: cfg[k] for k in keys if k in cfg})
 
 
 def series_rule(settings: Settings):

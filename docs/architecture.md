@@ -1505,3 +1505,12 @@ DocumentTables=DB 본문) → `usecases/extract_facts.ExtractTableFacts` → `Ta
 - **표시**: `LiveSourceResult.widened`·`widened_dropped`·`widened_queries` → REST `live_search.sources[]` → 웹 `LiveSearchPanel`
   ("넓힌 검색어로 찾음 n건" + 쓴 검색어·뺀 건수). run 기록에는 건수(`widened`)만.
 - **설정** `config/live_search.yaml widen`, 자료원별 `widen_queries`(ScienceON 2 — 초당 1회·질의당 3회). 전체 제한·기다리는 상한 25초.
+
+### 4.29 ② 유사과제 표 — 표시 범위 (2026-12-14, ADR 0081)
+
+- 표는 후보 풀을 재순위 점수 순으로 10행 채운다. **보이는 범위만** 조정한다: `domain/rules/overlap.judge` 가 행마다 `weak`
+  (점수 < `rerank.show_min_score` 이고 겹친 핵심어 < `show_min_keywords`, 제목뿐인 기록은 1)·`match`(겹친 핵심어가 가장 많이 든 문장)·
+  `thin`·`widened` 를 채우고, `precheck_levels.level_view` 가 응답에 `fold`·`why`·`match`·`widened` 를 낸다.
+- `folded` 는 차단 행·AI 같음/일부 겹침 행·제안자 [유사함] 행을 접지 않는다. 웹 `SimilarRowsTable` 은 접힌 행을 "관련 낮은 자료 n건 더 보기"
+  뒤에 두고, 남는 행이 없으면 "유사과제 없음" 을 보인다.
+- 차단 판정·후보 검색·생성 게이트·비교표·과제안은 이 칸들을 쓰지 않는다.

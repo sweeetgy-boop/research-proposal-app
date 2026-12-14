@@ -254,6 +254,17 @@ def build(case: dict[str, Any], docs: list[Document], **extra) -> tuple[Precheck
     return pre, repo, llm
 
 
+# 스냅샷 뒤에 더해진 표시 전용 칸(ADR 0081: 접기·이유 한 줄·겹친 문장·넓힌 검색어 표시).
+# 스냅샷은 그 전의 칸(표 순서·blocking·keywords·판정…)이 바이트 단위로 같은지를 본다 — 새 칸은
+# 따로 시험한다(tests/domain/test_precheck_fold.py)
+DISPLAY_ONLY = ("fold", "why", "match", "widened")
+
+
+def _without_display(payload: dict[str, Any]) -> dict[str, Any]:
+    rows = [{k: v for k, v in row.items() if k not in DISPLAY_ONLY} for row in payload["alerts"]]
+    return {**payload, "alerts": rows}
+
+
 async def run_case(name: str, case: dict[str, Any], **extra) -> dict[str, Any]:
     docs = corpus(name, case)
     pre, repo, llm = build(case, docs, **extra)
@@ -264,8 +275,8 @@ async def run_case(name: str, case: dict[str, Any], **extra) -> dict[str, Any]:
     return {
         "name": name,
         "repo_calls": [[kind, args] for kind, args in repo.calls],
-        "rule": alerts_payload(rule.alerts),
-        "judged": alerts_payload(judged.alerts),
+        "rule": _without_display(alerts_payload(rule.alerts)),
+        "judged": _without_display(alerts_payload(judged.alerts)),
         "follow_up_blocking": [a.doc_id for a in follow if a.blocking],
         "related_research": related_research_payload(judged.related_research),
         "core_keywords": list(judged.core_keywords),

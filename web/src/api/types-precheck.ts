@@ -53,6 +53,14 @@ export interface PrecheckAlert extends OverlapAlert {
   /** 관련도 — reranker 점수의 쉬운 말(높음·보통·낮음). 없으면 null */
   relevance?: "high" | "mid" | "low" | null;
   relevance_label?: string | null;
+  /** 표시 범위 (ADR 0081) — 관련도 점수·겹친 핵심어가 모두 낮아 기본 목록에서 접는 행. 차단·판정과 무관 */
+  fold?: boolean;
+  /** 이 행이 왜 나왔는지 한 줄 (겹친 핵심어 또는 "겹친 핵심어 없음 — …") — 텍스트로만 그린다 */
+  why?: string;
+  /** 겹친 핵심어가 든 문서 문장 (수집 문서 글 — 비신뢰) */
+  match?: string;
+  /** 실시간 검색의 넓힌 검색어로 들어온 자료 (ADR 0080) */
+  widened?: boolean;
   /** 자료원 이름 (사내 과제 현황·알리오 공시 연구보고서 …) */
   source_label?: string;
   /** 같은 연작 묶음 (ADR 0043) — 제목이 연도·차수만 다른 과제를 한 줄로. 판이 하나면 null */
