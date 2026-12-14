@@ -79,6 +79,13 @@ class OverlapAlert(BaseModel):
     # 일
     # 때만). None 이면 REST 행에 내보내지 않는다(종전 응답과 같음). 차단에는 쓰지 않는다.
     facet_overlap: FacetOverlap | None = None
+    # ── ② 표시 범위 (ADR 0081) — 차단·판정에는 쓰지 않는다 ──
+    # weak: 관련도 점수와 겹친 핵심어가 모두 표시 하한에 못 미친다 → 기본 목록에서 접는다
+    # (차단·AI 같음/일부 겹침·제안자 [유사함] 행은 접지 않는다 — precheck_levels.folded)
+    weak: bool = False
+    match: str = ""  # 겹친 핵심어가 가장 많이 든 문서 문장 (비신뢰 — 수집 문서 글)
+    widened: bool = False  # 실시간 검색의 넓힌 검색어로 들어온 자료 (ADR 0080)
+    thin: bool = False  # 제목과 몇 줄뿐인 기록 (본문·요약이 짧다)
 
 
 class RelatedResearch(BaseModel):

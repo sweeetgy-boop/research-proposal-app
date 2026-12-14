@@ -147,6 +147,35 @@ class RerankRule(BaseModel):
 
     threshold: float = 0.5
     near_ratio: float = 0.6  # 근접(참고) 표시 하한 = threshold × near_ratio
+    # ② 표시 범위 (ADR 0081) — 차단 기준이 아니다. 점수가 show_min_score 미만이고 겹친 핵심어가
+    # show_min_keywords 개 미만인 행은 기본 목록에서 접는다("관련 낮은 자료 n건 더 보기")
+    show_min_score: float = 0.1
+    show_min_keywords: int = 2
+
+
+THIN_TEXT_CHARS = 200  # 제목을 뺀 글(요약·본문)이 이보다 짧으면 "제목과 몇 줄뿐인 기록"
+MATCH_CHARS = 110
+_SENTENCE_END = re.compile(r"(?<=[.!?。])\s+|\n+")
+
+
+def match_sentence(doc: Document, terms: Sequence[str]) -> str:
+    """문서의 요약·본문에서 겹친 핵심어가 가장 많이 든 문장 (없으면 빈 문자열). 화면의 "왜 나왔는지"
+    한 줄에 쓴다 — 비신뢰 글이라 그대로 보이기만 한다. 길면 MATCH_CHARS 에서 자른다."""
+    if not terms:
+        return ""
+    body = "\n".join(p for p in (doc.abstract, doc.body) if p)
+    best, best_hits = "", 0
+    for sentence in _SENTENCE_END.split(body):
+        sentence = " ".join(sentence.split())
+        if len(sentence) < 8:
+            continue
+        found = tokens(sentence)
+        hits = sum(1 for t in terms if any(f.startswith(t) for f in found))
+        if hits > best_hits:
+            best, best_hits = sentence, hits
+    if len(best) > MATCH_CHARS:
+        best = best[: MATCH_CHARS - 1].rstrip() + "…"
+    return best
 
 
 def judge(
@@ -203,6 +232,16 @@ def judge(
             has_terms = enough(shared, keywords, core=bool(core_keywords))
         blocking = over and has_terms
         status = doc.raw.get("status")
+        # 표시 범위(ADR 0081): 점수도 낮고 겹친 핵심어도 적은 행 — 차단 판정과는 별개다.
+        # 제목과 몇 줄뿐인 기록(사내 과제 목록)은 글이 짧아 점수가 낮게 나온다 — 핵심어 하나만
+        # 겹쳐도 남긴다
+        thin = len((doc.abstract or "") + (doc.body or "")) < THIN_TEXT_CHARS
+        weak = (
+            score is not None
+            and rerank is not None
+            and score < rerank.show_min_score
+            and len(shared) < (1 if thin else rerank.show_min_keywords)
+        )
         alerts.append(
             OverlapAlert(
                 doc_id=doc.doc_id,
@@ -216,6 +255,10 @@ def judge(
                 own_detail=own_detail_of(doc, own),
                 rerank_score=round(score, 4) if score is not None else None,
                 rule_blocking=blocking,
+                weak=weak,
+                match=match_sentence(doc, shared),
+                widened=bool(doc.raw.get("live_widened")),
+                thin=thin,
             )
         )
     # 차단 먼저, 그 안에서는 입력 순서(저장소 유사도 순 또는 reranker 순) 유지 — reranker 가 고른

@@ -859,6 +859,9 @@ def alerts_payload(
                 # 규칙 기준)·관련도(reranker 높음/보통/낮음)·자료원 이름.
                 # 화면은 유사도·내부 번호를 보이지 않는다
                 **level_view(a),
+                # 왜 나왔는지 한 줄·겹친 문장 (ADR 0081) — 문서·모델에서 온 글이라 정리해서 내보낸다
+                "why": clean(level_view(a)["why"]),
+                "match": clean(getattr(a, "match", "") or ""),
                 "source_label": source_label_of(a.doc_id),
                 # 같은 연작 묶음 (ADR 0043) — "광역철도 수송수요 예측(연작 7건)" + 연도별 목록
                 "series": series_payload(getattr(a, "series", None), clean=clean),

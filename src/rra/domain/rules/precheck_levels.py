@@ -74,11 +74,42 @@ def basis_alerts(alerts: Sequence[OverlapAlert], choices: Mapping[str, str]) -> 
     return [a for a in alerts if effective_choice(a, choices) != UNRELATED]
 
 
+def folded(alert: OverlapAlert) -> bool:
+    """기본 목록에서 접는 행인가 (ADR 0081) — 표시만 바꾼다. 관련도 점수와 겹친 핵심어가 모두 표시
+    하한에 못 미치는 행(`weak`)이라도, 차단 행·AI 가 같다/일부 겹침으로 본 행·제안자가 [유사함] 으로
+    고른 행은 접지 않는다."""
+    if not getattr(alert, "weak", False):
+        return False
+    if alert.blocking or getattr(alert, "rule_blocking", None):
+        return False
+    if getattr(alert, "judgment", None) in ("same", "partial"):
+        return False
+    return getattr(alert, "choice", None) != "similar"
+
+
+WHY_NO_KEYWORDS = "겹친 핵심어 없음 — 글 전체의 뜻이 비슷하다고 계산되어 나온 자료입니다"
+WHY_THIN = "제목과 몇 줄뿐인 기록이라 판단 근거가 적습니다"
+
+
+def why_line(alert: OverlapAlert) -> str:
+    """이 행이 왜 목록에 나왔는지 한 줄 (ADR 0081). 겹친 핵심어가 있으면 그것을, 없으면 유사도
+    계산만으로 나왔다는 사실을 그대로 적는다. 핵심어는 모델·제안자가 만든 글(비신뢰)."""
+    words = list(getattr(alert, "keywords", []) or [])
+    parts = [f"겹친 핵심어: {', '.join(words)}" if words else WHY_NO_KEYWORDS]
+    if getattr(alert, "thin", False):
+        parts.append(WHY_THIN)
+    return " · ".join(parts)
+
+
 def level_view(alert: OverlapAlert) -> dict[str, Any]:
     """화면용 판정·관련도 칸 (views.alerts_payload 가 붙인다)."""
     level, basis = judgment_level(alert)
     rel = relevance_level(getattr(alert, "rerank_score", None))
     return {
+        "fold": folded(alert),
+        "why": why_line(alert),
+        "match": getattr(alert, "match", "") or "",
+        "widened": bool(getattr(alert, "widened", False)),
         "level": level,
         "level_label": LEVEL_LABELS[level],
         "level_basis": basis,
