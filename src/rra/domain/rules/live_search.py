@@ -113,6 +113,39 @@ def keywords_from_llm(data: Mapping[str, Any] | None, origin: KeywordOrigin) -> 
     return LiveKeywords(ko=ko, en=en, origin=origin)
 
 
+def user_keywords(req: ProposalRequest) -> LiveKeywords | None:
+    """제안자가 ② 에서 고친 검색어 (ADR 0082) — 자동 검색어와 같은 정리(clean_keyword: 길이·특수
+    문자·검색 연산자·개인정보)를 거친다. 고치지 않았거나 정리하고 남는 것이 없으면 None(자동)."""
+    terms = req.search_terms
+    if terms is None:
+        return None
+    ko = clean_list(list(terms.ko), "ko")
+    en = clean_list(list(terms.en), "en")
+    if not ko and not en:
+        return None
+    return LiveKeywords(ko=ko, en=en, origin="user")
+
+
+def term_language(value: str) -> str | None:
+    """검색어 하나의 언어 — 한글이 있으면 ko, 라틴 글자만 있으면 en, 정리하고 남는 것이 없으면
+    None."""
+    if clean_keyword(value, "ko") is not None:
+        return "ko"
+    if clean_keyword(value, "en") is not None:
+        return "en"
+    return None
+
+
+def terms_signature(req: ProposalRequest) -> str:
+    """고친 검색어의 지문 — 세션·캐시 키에 붙인다. 고치지 않았으면 빈 문자열(종전 키와 같다)."""
+    found = user_keywords(req)
+    if found is None:
+        return ""
+    return "terms:" + "|".join(
+        [*map(normalize_query, found.ko), "/", *map(normalize_query, found.en)]
+    )
+
+
 def rule_keywords(req: ProposalRequest, rule: KeywordRule | None = None) -> LiveKeywords:
     """규칙 기반 — 가제·목표·현황의 고유 키워드(일반어 제외, keywords.query_keywords) 앞에서부터.
     영문은 입력에 있는 라틴 글자 토큰(예: AI·IoT·LiDAR)만 — 번역은 하지 않는다."""
@@ -240,9 +273,12 @@ def keyword_cache_key(req: ProposalRequest) -> str:
 
 
 def session_key(owner: str, req: ProposalRequest) -> str:
-    """소유자 + 입력 검색 글(+정책 근거)의 sha256. 같은 입력이면 같은 세션."""
-    body = "\n".join([owner, normalize_query(req.search_text()), normalize_query(req.policy_basis)])
-    return hashlib.sha256(body.encode("utf-8")).hexdigest()
+    """소유자 + 입력 검색 글(+정책 근거, + 고친 검색어)의 sha256. 같은 입력이면 같은 세션."""
+    parts = [owner, normalize_query(req.search_text()), normalize_query(req.policy_basis)]
+    signature = terms_signature(req)
+    if signature:  # 검색어를 고쳤으면 다른 세션 (ADR 0082) — 고치지 않은 요청의 키는 종전 그대로
+        parts.append(signature)
+    return hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()
 
 
 def session_hash(key: str) -> str:

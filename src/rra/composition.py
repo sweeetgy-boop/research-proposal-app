@@ -3513,6 +3513,7 @@ def build_live_search(
         keywords=keywords,
         cache=cache,
         scorer=scorer,
+        user_terms=True,  # ② 에서 고친 검색어 (ADR 0082)
         availability=None if settings.fake_llm else build_source_availability(settings),
         public_ip=None if settings.fake_llm else build_public_ip_probe(settings),
     )

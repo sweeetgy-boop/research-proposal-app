@@ -174,12 +174,18 @@ class PrecheckOverlap:
         keywords: bool = True,
         research: bool = True,
         remember: bool = False,
+        display: bool = False,
     ) -> PrecheckResult:
         """규칙 판정까지(AI 판정 전). keywords=True 이고 핵심어가 없으면 keyword_source(Argon
         키워드)를 부른다. research=False 면 관련 연구 검색을 건너뛴다(과제안 겹침 확인).
         remember=True 면 "판정 전" 메모로 남겨 뒤의 `judgment` 가 검색을 다시 하지
-        않는다(표 먼저, ADR 0039)."""
-        query = req.search_text()
+        않는다(표 먼저, ADR 0039).
+
+        display=True (ADR 0082): 제안자가 고친 검색어로 보는 **표시용** 목록. 검색 글에 그 검색어를
+        더해 찾고 메모하지 않는다. 차단·생성 게이트는 늘 display=False 의 결과로 본다."""
+        query = req.retrieval_text() if display else req.search_text()
+        if display:
+            remember = False
         if keywords and core_keywords is None and self.keyword_source is not None:
             found = await self._keywords(req)
             if found is not None:

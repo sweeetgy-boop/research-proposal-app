@@ -257,7 +257,7 @@ def build(case: dict[str, Any], docs: list[Document], **extra) -> tuple[Precheck
 # 스냅샷 뒤에 더해진 표시 전용 칸(ADR 0081: 접기·이유 한 줄·겹친 문장·넓힌 검색어 표시).
 # 스냅샷은 그 전의 칸(표 순서·blocking·keywords·판정…)이 바이트 단위로 같은지를 본다 — 새 칸은
 # 따로 시험한다(tests/domain/test_precheck_fold.py)
-DISPLAY_ONLY = ("fold", "why", "match", "widened")
+DISPLAY_ONLY = ("fold", "why", "match", "widened", "pinned")
 
 
 def _without_display(payload: dict[str, Any]) -> dict[str, Any]:

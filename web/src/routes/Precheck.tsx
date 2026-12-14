@@ -3,14 +3,16 @@ import { Navigate, useLocation, useNavigate } from "react-router";
 import { ShieldAlert, ShieldCheck } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { applyRecommendation, ntisOutcomes } from "@/api/endpoints";
-import { applyChoices as recordApply, checkGate, comparisonFlow, differentiateFlow, judgePrecheck, recommendFlow, recommendMore } from "@/api/endpoints-precheck";
+import { applyChoices as recordApply, checkGate, comparisonFlow, differentiateFlow, judgePrecheck, precheckFast, recommendFlow, recommendMore } from "@/api/endpoints-precheck";
 import type { PlanField, PlanRecommendation, PrecheckAlert, PrecheckFlowOut, PrecheckOut, PrecheckRequest, SimilarChoiceValue } from "@/api/types";
+import type { SearchTermsInput } from "@/api/types-precheck";
 import { getIdea, updateIdea, useIdea, withoutCard } from "@/features/idea/store";
 import { RelatedResearchList } from "@/features/idea/RelatedResearchList";
 import { focusRelatedResearch } from "@/features/idea/relatedResearchFocus";
 import { DifferentiationPanel } from "@/features/idea/DifferentiationPanel";
 import { NtisInsights } from "@/features/idea/NtisInsights";
 import { LiveSearchPanel } from "@/features/live/LiveSearchPanel";
+import { SearchTermsBar } from "@/features/precheck/SearchTermsBar";
 import { SimilarRowsTable } from "@/features/precheck/SimilarRowsTable";
 import { JudgmentNotice } from "@/features/precheck/JudgmentNotice";
 import { ComparisonView } from "@/features/precheck/ComparisonView";
@@ -123,6 +125,32 @@ export default function Precheck() {
       });
     }
   }, [pre, idea.originalPlan, idea.request, choices, refs]);
+
+  // ── 검색어 고치기 (ADR 0082) — [다시 검색] 은 유사과제 목록과 실시간 검색을 다시 돌린다. 겹치는 과제 확인(차단)은 서버가
+  //    검색어와 무관하게 제안 내용으로 판정한다. 고친 검색어는 입력(request.search_terms)에 넣어 두어 단계를 오가거나 새로 고쳐도
+  //    남고, 선행연구 브리핑·보강 질문·초안 생성 요청에도 실린다 ──
+  const research = useAiCall((r: PrecheckRequest, signal: AbortSignal) => precheckFast(r, signal));
+  const searchWith = async (terms: SearchTermsInput | null) => {
+    const before = getIdea().request as PrecheckRequest;
+    const nextRequest = { ...before } as PrecheckRequest;
+    if (terms) nextRequest.search_terms = terms;
+    else delete nextRequest.search_terms;
+    const plainNext = withoutCard(nextRequest);
+    const out = await research.run({
+      ...plainNext,
+      title_hint: plainNext.title_hint || getIdea().quickTitle || "",
+      similar_choices: choiceList(getIdea().similarChoices, getIdea().choiceSources),
+      reference_ids: getIdea().referenceIds,
+    });
+    const cur = currentPre();
+    if (!out?.alerts || !cur) return; // 실패·취소 — 화면과 검색어는 그대로
+    // 표·관련 연구·실시간 검색만 바꾼다. 받아 둔 과제안·활용 제안은 그대로 (근거가 달라졌으면 [과제안 다시 만들기])
+    setPre(
+      { ...cur, ...out, recommendations: cur.recommendations, differentiation: cur.differentiation },
+      { request: nextRequest as typeof before, comparison: null, brief: null },
+    );
+    toast(terms ? "고친 검색어로 다시 검색했습니다." : "처음 검색어로 되돌렸습니다.", "success");
+  };
 
   // ── AI 같음 판정 (표 먼저 뒤) ──
   const judge = useAiCall((args: { r: PrecheckRequest; retry: boolean }, signal: AbortSignal) => judgePrecheck(args.r, args.retry, signal));
@@ -502,6 +530,20 @@ export default function Precheck() {
           <AlertDescription>{RELEASED_NOTE}</AlertDescription>
         </Alert>
       )}
+
+      {pre.search_terms && (pre.search_terms.edited || pre.search_terms.ko.length + pre.search_terms.en.length > 0) ? (
+        <div className="space-y-2">
+          <SearchTermsBar
+            view={pre.search_terms}
+            pending={research.pending}
+            elapsed={research.elapsed}
+            onCancel={research.cancel}
+            onSearch={(terms) => void searchWith(terms)}
+            onReset={() => void searchWith(null)}
+          />
+          <ProblemBanner error={research.error} />
+        </div>
+      ) : null}
 
       <section className="space-y-3">
         <h2 className="text-lg font-semibold">

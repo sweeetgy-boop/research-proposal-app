@@ -1514,3 +1514,13 @@ DocumentTables=DB 본문) → `usecases/extract_facts.ExtractTableFacts` → `Ta
 - `folded` 는 차단 행·AI 같음/일부 겹침 행·제안자 [유사함] 행을 접지 않는다. 웹 `SimilarRowsTable` 은 접힌 행을 "관련 낮은 자료 n건 더 보기"
   뒤에 두고, 남는 행이 없으면 "유사과제 없음" 을 보인다.
 - 차단 판정·후보 검색·생성 게이트·비교표·과제안은 이 칸들을 쓰지 않는다.
+
+### 4.30 ② 검색어 고치기 (2026-12-14, ADR 0082)
+
+- **값** `ProposalRequest.search_terms {ko, en}` — `search_text()`·`prompt_view()` 밖(FORM_ONLY). 판정 메모·생성 게이트의 키는 그대로.
+- **흐름** (REST `POST /v1/precheck`, `_precheck_with_terms`): ① 검색어를 뗀 요청으로 제안 내용 판정(메모, 없으면 새로) + AI 판정
+  ② 고친 검색어로 실시간 검색(새 세션)·표시용 목록(`rule_stage(display=True)`) ③ `merge_display` 로 합쳐 응답. 다른 경로(판정·선택 적용·
+  게이트 확인)도 `_choice_view` 가 같은 합치기를 한다.
+- **차단** 은 ① 의 결과만 쓴다. 고친 검색어 목록에 없는 차단 행은 `pinned` 로 맨 위에 남고, 고친 검색어로만 나온 행은 차단이 아니다.
+- **정리** `user_keywords` = 자동 검색어와 같은 `clean_keyword`. 모두 지우면 422. 상한 `MAX_SEARCH_TERMS` 5·`SEARCH_TERM_MAX_CHARS` 40.
+- **웹** `features/precheck/SearchTermsBar`·`searchTerms.ts`, 값은 `idea.request.search_terms`.

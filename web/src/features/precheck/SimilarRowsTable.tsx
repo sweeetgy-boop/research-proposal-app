@@ -110,6 +110,11 @@ export function SimilarRowsTable({
                   {series ? <SeriesTitle series={series} id={a.doc_id.replace(/[^A-Za-z0-9_-]/g, "-")} /> : <UntrustedText text={a.title} className="font-medium" />}
                   {a.live && <LiveBadge className="ml-2 align-middle" />}
                   {meta.length > 0 && <p className="text-xs text-muted-foreground">{meta.join(" · ")}</p>}
+                  {a.pinned && (
+                    <Badge variant="warning" className="ml-2 align-middle" data-testid="pinned">
+                      검색어와 무관하게 확인이 필요한 과제
+                    </Badge>
+                  )}
                   {a.widened && (
                     <Badge variant="outline" className="ml-2 align-middle">
                       넓힌 검색어로 찾음

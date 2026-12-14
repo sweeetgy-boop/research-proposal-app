@@ -110,6 +110,7 @@ def level_view(alert: OverlapAlert) -> dict[str, Any]:
         "why": why_line(alert),
         "match": getattr(alert, "match", "") or "",
         "widened": bool(getattr(alert, "widened", False)),
+        "pinned": bool(getattr(alert, "pinned", False)),
         "level": level,
         "level_label": LEVEL_LABELS[level],
         "level_basis": basis,

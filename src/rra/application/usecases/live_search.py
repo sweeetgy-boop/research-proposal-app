@@ -72,6 +72,7 @@ from rra.domain.rules.live_search import (
     session_key,
     source_queries,
     top_up,
+    user_keywords,
     widened_queries,
 )
 from rra.domain.rules.llm_output import parse_object
@@ -205,6 +206,7 @@ class LiveSearch:
         public_ip: PublicIpPort | None = None,
         chunk_max_chars: int = 1500,
         keyword_cache: bool = True,
+        user_terms: bool = False,
         scorer: TextScorerPort | None = None,
         clock: Callable[[], float] = time.monotonic,
         wall_clock: Callable[[], float] = time.time,
@@ -222,6 +224,9 @@ class LiveSearch:
         # False 면 같은 입력의 키워드 캐시를 읽지도 쓰지도 않는다 — 키워드를 따로 만드는 인스턴스
         # (유추 검색의 '문제' 축 키워드, ADR 0057)가 평소 키워드를 가져다 쓰지 않게
         self.keyword_cache = keyword_cache
+        # True 면 제안자가 ② 에서 고친 검색어(req.search_terms, ADR 0082)를 자동 검색어 대신 쓴다.
+        # 검색어를 따로 만드는 인스턴스(새로움 확인·유추 검색)는 끈 채로 둔다
+        self.user_terms = user_terms
         # 넓힌 검색어(ADR 0080) 결과를 거르는 재순위 모델 — 없으면 넓히지 않는다(거를 수 없는 자료를
         # 들이지 않는다)
         self.scorer = scorer
@@ -307,10 +312,7 @@ class LiveSearch:
     # ── 실행 ───────────────────────────────────────────────
     async def _run(self, session: LiveSession, req: ProposalRequest) -> None:
         try:
-            cached = self._cached_keywords(req)
-            session.keywords = cached or await self.keywords(req)
-            if cached is None:
-                self._cache_keywords(req, session.keywords)
+            session.keywords = await self.keywords_for(req)
             session.class_queries = self._class_queries(req)
             session.query_text = relevance_query(req)
             fetched = await self._search_all(session)
@@ -613,6 +615,10 @@ class LiveSearch:
     async def keywords_for(self, req: ProposalRequest) -> LiveKeywords:
         """같은 입력의 키워드 — 캐시(24시간)에 있으면 그것, 없으면 만들어 캐시에 넣는다. 세션을 열지
         않는다(검색 없음). 유추 검색(ADR 0057)이 같은 키워드를 Argon 을 다시 부르지 않고 쓴다."""
+        if self.user_terms:
+            mine = user_keywords(req)
+            if mine is not None:  # 제안자가 고친 검색어 — 모델을 부르지 않고 캐시에도 넣지 않는다
+                return mine
         cached = self._cached_keywords(req)
         if cached is not None:
             return cached
