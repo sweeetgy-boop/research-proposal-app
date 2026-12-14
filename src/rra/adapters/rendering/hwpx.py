@@ -8,7 +8,7 @@
   slots.yaml `paragraphs` 에 적힌 섹션은 자리표시자가 든 단락(<hp:p>)을 통째로 복제해 문장마다
   "○ " 머리표가 붙은 단락 하나씩으로 넣는다 (서식 paraPr·charPr 은 원본 단락 그대로).
   나머지 슬롯(연구과제명·예산·전략방향·전략과제·제안자 칸)은 같은 run 안에서 인라인 치환만 한다.
-- 생성 모드: 템플릿이 없으면 양식 구조(1 과제 개요 / 2 가·나·다 / 3 기대효과 / 4 활용계획 /
+- 생성 모드: 템플릿이 없으면 양식 구조(1 연구개요 / 2 가·나·다 / 3 기대효과 / 4 활용계획 /
   5 특이사항)를 표로 직접 만든다. 체크 표시는 ■/□.
 
 보안 F:
@@ -156,6 +156,8 @@ class SlotMap:
     checked: str = CHECKED  # 템플릿 모드 체크 표시
     unchecked: str = UNCHECKED
     line_limits: dict[str, int] = field(default_factory=dict)  # 한 줄 칸 글자 수 (render_check)
+    # 값이 비었을 때 넣는 원본 양식의 빈칸(경로 → 글자). 가짜 값으로 채우지 않는다
+    blanks: dict[str, str] = field(default_factory=dict)
 
     @classmethod
     def from_config(cls, data: Mapping[str, Any]) -> SlotMap:
@@ -176,6 +178,10 @@ class SlotMap:
         checked = _mark(marks.get("checked", CHECKED))
         unchecked = _mark(marks.get("unchecked", UNCHECKED))
         limits = {str(k): int(v) for k, v in (data.get("line_limits") or {}).items()}
+        blanks = {str(k): _blank(v) for k, v in (data.get("blanks") or {}).items()}
+        known = set(flat("input")) | set(flat("render_only"))
+        if set(blanks) - known:
+            raise ValueError(f"slots.yaml blanks 에 모르는 칸: {sorted(set(blanks) - known)}")
         return cls(
             text=text,
             choice=choice,
@@ -186,6 +192,7 @@ class SlotMap:
             checked=checked,
             unchecked=unchecked,
             line_limits=limits,
+            blanks=blanks,
         )
 
     def placeholders(self) -> frozenset[str]:
@@ -200,6 +207,36 @@ def _placeholder(value: Any) -> str:
     if not _PLACEHOLDER.fullmatch(text):
         raise ValueError(f"slots.yaml 자리표시자 형식이 올바르지 않습니다: {text!r}")
     return text
+
+
+def _blank(value: Any) -> str:
+    text = sanitize(value)
+    # 원본 양식의 빈칸 글자만: 공백·괄호·줄표·점, 그리고 제안일자 칸에 인쇄된 "20" 한 번
+    if text.replace("20", "", 1).strip(" \u3000()-.") or len(text) > 40:
+        raise ValueError(
+            "slots.yaml blanks 는 공백·괄호·줄표·점으로 된 40자 이하 빈칸이어야 합니다."
+        )
+    return text
+
+
+def _width(text: str) -> int:
+    """화면 폭 어림 — 한글·전각은 2, 나머지는 1."""
+    return sum(2 if ord(ch) > 0x2E7F else 1 for ch in text)
+
+
+def fill_blank(value: str, blank: str, *, center: bool = False) -> str:
+    """빈 값이면 원본의 빈칸 그대로. 값이 있으면, 공백뿐인 빈칸(밑줄 칸·성명 앞 여백)은 그 폭만큼
+    뒤를 공백으로 채워 밑줄·"(인)" 자리를 지킨다. 빈칸 선언이 없으면 값 그대로."""
+    if not blank:
+        return value
+    if not value.strip():
+        return blank
+    if blank.strip(" \u3000"):  # 괄호·점이 든 빈칸(연락처·제안일자)은 값으로 통째로 바꾼다
+        return value
+    room = max(0, _width(blank) - _width(value))
+    if center:  # 성명 칸 — "(인)" 앞 여백 가운데에 이름을 둔다
+        return " " * (room // 2) + value + " " * (room - room // 2)
+    return value + " " * room
 
 
 def _mark(value: Any) -> str:
@@ -220,12 +257,16 @@ def slot_values(
     required_choices: tuple[str, ...] = ("task_type", "utilization"),
     extra: Mapping[str, str] | None = None,
     today: Callable[[], date] = date.today,
+    fill_blanks: bool = False,
 ) -> dict[str, str]:
     """{{자리표시자}} → 치환 문자열. 체크 칸은 확정값으로만, 개인정보는 proposer 인자로만.
 
     여러 문장 섹션은 문장을 개행으로 이어 둔다 — 템플릿 모드가 개행 단위로 단락을 만든다.
     근거 id·출처는 넣지 않는다.
     """
+    # 원본 양식을 채울 때만(템플릿 모드) 빈 값 자리에 원본의 빈칸을 둔다 — 생성 모드는 자체 배치라
+    # 쓰지 않는다
+    blanks = slots.blanks if fill_blanks else {}
     confirmed = dict(confirmation.choices) if confirmation else {}
     missing = [k for k in required_choices if k in slots.choice and not confirmed.get(k)]
     if missing:
@@ -266,10 +307,17 @@ def slot_values(
     for path, ph in slots.input.items():
         if path not in inputs:
             raise UnknownSlot(f"input 슬롯을 채울 수 없습니다: {path}")
-        values[ph] = _plain(inputs[path])
+        values[ph] = fill_blank(_plain(inputs[path]), blanks.get(path, ""))
 
+    # 제안일자: 원본 양식을 채울 때 적지 않았으면 비워 둔다(양식의 "20  .  .  ." 그대로) — 내려받은
+    # 날짜를 대신 넣지 않는다. 생성 모드는 종전대로 렌더 날짜
+    proposed_on = (
+        ""
+        if fill_blanks and not (person.proposed_on or "").strip()
+        else format_proposed_on(person.proposed_on, today)
+    )
     render_only = {
-        "proposed_on": format_proposed_on(person.proposed_on, today),
+        "proposed_on": proposed_on,
         "proposer.rank": person.proposer.rank,
         "proposer.name": person.proposer.name,
         "proposer.phone": person.proposer.phone,
@@ -280,7 +328,9 @@ def slot_values(
     for path, ph in slots.render_only.items():
         if path not in render_only:
             raise UnknownSlot(f"render_only 슬롯을 채울 수 없습니다: {path}")
-        values[ph] = _plain(render_only[path])
+        values[ph] = fill_blank(
+            _plain(render_only[path]), blanks.get(path, ""), center=path.endswith(".name")
+        )
 
     declared = slots.placeholders()
     for ph, value in (extra or {}).items():
@@ -330,6 +380,7 @@ class HwpxRenderer:
         format_check: bool = True,
         figure_height_share: float = 1 / 3,
         figure_min_text_pt: float = 9.0,
+        keep_form: bool | None = None,
     ):
         self.slots = slots
         # 항목 12 서식 점검(단계별 단락 모양·글자 크기·앞 공백·표 칸·캡션) — 만들 때마다 고치고
@@ -349,6 +400,10 @@ class HwpxRenderer:
         # 쪽 × share
         self.figure_height_share = float(figure_height_share)
         self.figure_min_text_pt = float(figure_min_text_pt)
+        # 양식 파일을 채울 때 양식 자체의 단락(제목·여백·안내 문구)을 그대로 둘지. None = 템플릿
+        # 모드면 그대로 둔다(2026-12-14 소유자 결정, ADR 0077). False 면 종전처럼 단계별 서식으로
+        # 모두 맞춘다
+        self.keep_form = keep_form
 
     def __repr__(self) -> str:
         mode = "template" if self.template_path else "generate"
@@ -375,6 +430,7 @@ class HwpxRenderer:
             required_choices=self.required_choices,
             extra=extra,
             today=self.clock,
+            fill_blanks=self.mode == "template",
         )
         if self.mode == "template":
             data = self._fill_template(self.template_path.read_bytes(), values)  # type: ignore[union-attr]
@@ -399,7 +455,11 @@ class HwpxRenderer:
         if not self.format_check:
             self.last_format = None
             return data
-        data, report = format_hwpx(data, captions=captions, bullet=self.slots.bullet)
+        # 원본 양식을 채운 파일(템플릿 모드)은 양식의 제목·여백·문구를 그대로 둔다 (ADR 0077)
+        keep = self.mode == "template" if self.keep_form is None else self.keep_form
+        data, report = format_hwpx(
+            data, captions=captions, bullet=self.slots.bullet, keep_form=keep
+        )
         self.last_format = {"mode": self.mode, **report.payload()}
         return data
 
@@ -425,6 +485,7 @@ class HwpxRenderer:
                 strategy=self.strategy,
                 required_choices=self.required_choices,
                 today=self.clock,
+                fill_blanks=self.mode == "template",
             )
         )
         numbered: list[tuple[int, Figure, bytes, str]] = []
@@ -613,7 +674,7 @@ class HwpxRenderer:
         )
         self._table(
             doc,
-            "1. 과제 개요",
+            "1. 연구개요",
             [
                 ("가. 연구과제명", v.text("title")),
                 ("나. 소요예산(추정액)", budget),
@@ -630,12 +691,12 @@ class HwpxRenderer:
         )
         self._table(
             doc,
-            "2. 제안 배경 및 목적",
+            "2. 연구배경 및 목적(제안사유)",
             [
-                ("가. 필요성 (1) 정책적 중요도", v.text("policy_importance")),
+                ("가. 연구배경 및 필요성 (1) 정책적 중요도", v.text("policy_importance")),
                 ("(2) 기술적 중요도", v.text("tech_importance")),
                 (
-                    "(3) 공사 경영전략과의 정합성",
+                    "(3) 공사 경영전략과의 정합성 등",
                     "\n".join(x for x in (strategy_line, v.text("strategy_alignment")) if x),
                 ),
                 ("나. 연구목적", v.text("objective")),

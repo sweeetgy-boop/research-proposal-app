@@ -35,20 +35,17 @@ SECTION = "Contents/section0.xml"
 _PLACEHOLDER = re.compile(r"\{\{[^{}]{1,40}\}\}")
 P_OPEN, P_CLOSE = "<hp:p ", "</hp:p>"
 
-# 양식의 표 id (원본 section0.xml). 활용계획 표 / 제안자 표
-TBL_UTILIZATION = "1230389247"
-TBL_PROPOSER = "1230389248"
+# 양식의 표는 둘 — 순서대로 활용계획 표 / 제안자 표. 표 id 는 파일을 저장할 때마다 달라질 수 있어
+# 순서로 찾는다 (2026-12-14: 다시 받은 원본은 id 가 달랐다)
+TBL_UTILIZATION = 0
+TBL_PROPOSER = 1
 
 # ── 1) 인라인 치환: (앵커 <hp:t> 문구, 바꿀 문구). 앵커는 원본에 정확히 한 번 ──
 INLINE: list[tuple[str, str]] = [
     ("<hp:t> 가. 연구과제명 : </hp:t>", "<hp:t> 가. 연구과제명 : {{title}}</hp:t>"),
+    # 값이 비면 렌더러가 slots.yaml blanks 의 빈칸을 넣어 원본 문구 그대로가 된다 (가짜 값 없음)
     ("<hp:t>예산과목                </hp:t>", "<hp:t>예산과목 {{budget.account}}</hp:t>"),
-    ("<hp:t>금액  :         천원</hp:t>", "<hp:t>금액 : {{budget.amount}} 천원</hp:t>"),
-    (
-        "기초연구(   ), 응용연구(   ), 개발연구(   )",
-        "기초연구( {{task_type:basic}} ), 응용연구( {{task_type:applied}} ), "
-        "개발연구( {{task_type:development}} )",
-    ),
+    ("<hp:t>금액  :         천원</hp:t>", "<hp:t>금액  : {{budget.amount}} 천원</hp:t>"),
     (
         "<hp:t>   - 전략방향 : </hp:t>",
         "<hp:t>   - 전략방향 : {{strategy_alignment:direction}}</hp:t>",
@@ -56,7 +53,16 @@ INLINE: list[tuple[str, str]] = [
     ("<hp:t>   - 전략과제 : </hp:t>", "<hp:t>   - 전략과제 : {{strategy_alignment:task}}</hp:t>"),
 ]
 
-# 4. 활용계획 가~차 — 라벨 문구(원본 그대로) → 선택지 id. "(       )" 7칸을 "(   {{…}}   )" 로
+# 과제유형 괄호 — 괄호 안 빈칸 수는 원본마다 조금 다르다(3칸·4칸). 괄호는 두고 안쪽만 표시 자리로 바꾼다.
+# 표시 문자(slots.yaml marks)가 괄호 안 전체다: 선택 " ○ " / 미선택 "    " → 미선택은 원본 그대로
+TASK_TYPES: list[tuple[str, str]] = [
+    ("기초연구", "basic"),
+    ("응용연구", "applied"),
+    ("개발연구", "development"),
+]
+
+# 4. 활용계획 가~차 — 라벨 문구(원본 그대로) → 선택지 id. "(       )" 7칸을 "(  {{…}} )" 로
+# (미선택 표시 4칸 + 앞 2칸 + 뒤 1칸 = 원본 7칸)
 UTILIZATION_LABELS: list[tuple[str, str]] = [
     ("가. 중장기 전략 및 주요업무계획 반영", "strategy_plan"),
     ("나. 제도(규정 및 업무처리 기준 등) 제・개정", "regulation"),
@@ -86,14 +92,14 @@ BODY_AFTER_HEADING: list[tuple[str, str, str]] = [
 
 # ── 3) 제안자 표 셀: (row, col) → 셀 안 <hp:t> 를 통째로 바꿀 문구 (None 이면 빈 run 에 넣는다) ──
 PROPOSER_CELLS: list[tuple[int, int, str | None, str]] = [
-    (0, 1, "  20    .        .        .", "{{proposed_on}}"),
+    (0, 1, "  20    .        .        .", "  {{proposed_on}}"),
     (1, 1, None, "{{department}}"),
-    (3, 1, " ☏ (    )      - 　  　", "☏ {{proposer.phone}}"),
-    (3, 2, " ☏ (    )      - 　  　", "☏ {{head.phone}}"),
+    (3, 1, " ☏ (    )      - 　  　", " ☏ {{proposer.phone}}"),
+    (3, 2, " ☏ (    )      - 　  　", " ☏ {{head.phone}}"),
     (4, 1, None, "{{proposer.rank}}"),
     (4, 2, None, "{{head.rank}}"),
-    (5, 1, "          　　　(인)", "{{proposer.name}}  (인)"),
-    (5, 2, "          　　　(인)", "{{head.name}}  (인)"),
+    (5, 1, "          　　　(인)", "{{proposer.name}}(인)"),
+    (5, 2, "          　　　(인)", "{{head.name}}(인)"),
 ]
 UTILIZATION_BODY = ("실용화 계획 : 구체적으로 작성(필요시 별지 추가)", "{{utilization}}", "  ")
 
@@ -139,8 +145,12 @@ def _insert_body_after(xml: str, heading: str, placeholder: str, indent: str) ->
     return xml[:end] + body + xml[end:]
 
 
-def _table_bounds(xml: str, tbl_id: str) -> tuple[int, int]:
-    start = _once(xml, f'<hp:tbl id="{tbl_id}"')
+def _table_bounds(xml: str, index: int) -> tuple[int, int]:
+    """섹션의 index 번째(0부터) 표 범위. 양식의 표는 둘(활용계획·제안자)이어야 한다."""
+    starts = [m.start() for m in re.finditer(r"<hp:tbl ", xml)]
+    if len(starts) != 2:
+        raise FormChanged(f"표가 {len(starts)}개입니다 (활용계획·제안자 2개여야 함).")
+    start = starts[index]
     depth, i = 0, start
     while True:
         nxt_open = xml.find("<hp:tbl ", i)
@@ -155,9 +165,9 @@ def _table_bounds(xml: str, tbl_id: str) -> tuple[int, int]:
                 return start, i
 
 
-def _cell_bounds(xml: str, tbl_id: str, row: int, col: int) -> tuple[int, int]:
+def _cell_bounds(xml: str, tbl: int, row: int, col: int) -> tuple[int, int]:
     """표의 (row, col) 셀 subList 범위. cellAddr 는 subList 뒤에 온다."""
-    t0, t1 = _table_bounds(xml, tbl_id)
+    t0, t1 = _table_bounds(xml, tbl)
     table = xml[t0:t1]
     addr = f'<hp:cellAddr colAddr="{col}" rowAddr="{row}"/>'
     a = _once(table, addr)
@@ -168,8 +178,8 @@ def _cell_bounds(xml: str, tbl_id: str, row: int, col: int) -> tuple[int, int]:
     return t0 + sub_start, t0 + sub_end
 
 
-def _replace_in_cell(xml: str, tbl_id: str, row: int, col: int, old: str | None, new: str) -> str:
-    s, e = _cell_bounds(xml, tbl_id, row, col)
+def _replace_in_cell(xml: str, tbl: int, row: int, col: int, old: str | None, new: str) -> str:
+    s, e = _cell_bounds(xml, tbl, row, col)
     cell = xml[s:e]
     if old is None:  # 빈 셀: 자기 닫힘 run 하나 → 그 charPr 로 텍스트 run
         empties = re.findall(r'<hp:run charPrIDRef="\d+"/>', cell)
@@ -191,15 +201,25 @@ def build_section(xml: str) -> str:
     for anchor, new in INLINE:
         _once(xml, anchor)
         xml = xml.replace(anchor, new)
+    # 과제유형 — "기초연구(    )" 의 괄호 안을 표시 자리로 (빈칸 수는 원본 그대로가 아니어도 된다)
+    for label, option in TASK_TYPES:
+        found = re.findall(re.escape(label) + r"\( *\)", xml)
+        if len(found) != 1:
+            raise FormChanged(f"과제유형 괄호가 {len(found)}번 나옵니다 (1번이어야 함): {label!r}")
+        xml = xml.replace(found[0], f"{label}({{{{task_type:{option}}}}})")
     # 4. 활용계획 체크 칸 — 각 라벨 바로 뒤의 "(       )" (라벨과 같은 run 이거나 바로 다음 run)
     for label, option in UTILIZATION_LABELS:
         same_run = f"<hp:t>{label}(       )</hp:t>"
-        next_run = f'<hp:t>{label}</hp:t></hp:run><hp:run charPrIDRef="22"><hp:t>(       )</hp:t>'
-        mark = f"(   {{{{utilization:{option}}}}}   )"
+        next_run = re.compile(
+            "<hp:t>" + re.escape(label) + r'</hp:t></hp:run><hp:run charPrIDRef="\d+"><hp:t>'
+            r"\(       \)</hp:t>"
+        )
+        mark = f"(  {{{{utilization:{option}}}}} )"
+        split = next_run.findall(xml)
         if xml.count(same_run) == 1:
             xml = xml.replace(same_run, f"<hp:t>{label}{mark}</hp:t>")
-        elif xml.count(next_run) == 1:
-            xml = xml.replace(next_run, next_run.replace("(       )", mark))
+        elif len(split) == 1:
+            xml = xml.replace(split[0], split[0].replace("(       )", mark))
         else:
             raise FormChanged(f"활용계획 체크 칸을 찾을 수 없습니다: {label!r}")
     # 2) 제목 아래 본문 단락

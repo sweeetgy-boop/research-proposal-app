@@ -140,9 +140,10 @@ def test_slot_values_fill_text_choice_input_and_render_only(slots, strategy):
         full_draft(), slots, confirmation=CONFIRMED, proposer=PROPOSER, strategy=strategy
     )
     assert values["{{title}}"] == sanitize(HOSTILE)  # escape 는 넣는 자리에서
-    assert values["{{task_type:applied}}"] == "○" and values["{{task_type:basic}}"] == " "
-    assert values["{{utilization:software}}"] == "○"
-    assert values["{{utilization:strategy_plan}}"] == " "
+    # 표시는 괄호 안 전체 — 선택 " ○ ", 미선택은 원본의 빈 괄호 그대로("    ")
+    assert values["{{task_type:applied}}"] == " ○ " and values["{{task_type:basic}}"] == "    "
+    assert values["{{utilization:software}}"] == " ○ "
+    assert values["{{utilization:strategy_plan}}"] == "    "
     assert values["{{proposed_on}}"] == "2026. 10. 23."  # ISO 입력도 양식 표기로
     assert values["{{strategy_alignment:direction}}"] == "안전"
     assert values["{{strategy_alignment:task}}"] == "예방정비"
@@ -161,7 +162,8 @@ def test_choices_come_only_from_confirmation_not_from_llm_proposal(slots, strate
         proposer=None,
         strategy=strategy,
     )
-    assert values["{{task_type:basic}}"] == "○" and values["{{task_type:development}}"] == " "
+    assert values["{{task_type:basic}}"] == " ○ "
+    assert values["{{task_type:development}}"] == "    "
 
 
 def test_missing_confirmation_is_refused(slots, strategy):
@@ -226,11 +228,12 @@ def test_generate_mode_empty_draft_renders_every_form_section(slots, strategy):
     assert verify_hwpx(data) == ["Contents/section0.xml"]
     text = plain_text(data)
     for label in (
-        "1. 과제 개요",
+        "1. 연구개요",
         "가. 연구과제명",
         "나. 소요예산(추정액)",
         "다. 과제유형",
-        "2. 제안 배경 및 목적",
+        "2. 연구배경 및 목적(제안사유)",
+        "가. 연구배경 및 필요성",
         "(1) 정책적 중요도",
         "(2) 기술적 중요도",
         "(3) 공사 경영전략과의 정합성",
@@ -378,7 +381,7 @@ def test_verify_rejects_entity_expansion(slots):
 
 # ── 실물 양식 반영 (2026-10-26): 문장별 단락·○ 체크·제안일자·예산 ────────────────
 def test_slot_map_reads_marks_paragraphs_and_line_limits(slots):
-    assert slots.checked == "○" and slots.unchecked == " " and slots.bullet == "○ "
+    assert slots.checked == " ○ " and slots.unchecked == "    " and slots.bullet == "○ "
     assert "method" in slots.paragraphs and "title" not in slots.paragraphs  # 연구과제명은 인라인
     assert "title" not in slots.line_limits and slots.line_limits["proposer.name"] > 0
     with pytest.raises(ValueError, match="paragraphs"):
@@ -422,10 +425,60 @@ def test_render_date_comes_from_clock_when_proposer_is_empty(slots, strategy):
     )
     assert values["{{proposed_on}}"] == "2026. 10. 26."
     assert values["{{proposer.name}}"] == "" and values["{{budget.account}}"] == "연구개발비"
+    # 양식 파일이 없는 생성 모드만 렌더 날짜를 넣는다
+    generated = HwpxRenderer(slots, strategy=strategy, clock=lambda: date(2026, 10, 26))
+    assert "2026. 10. 26." in plain_text(generated.render(full_draft(), confirmation=CONFIRMED))
+
+
+def test_template_mode_leaves_unknown_values_as_the_forms_own_blanks(slots, strategy):
+    """원본 양식을 채울 때 모르는 값은 가짜 값·내려받은 날짜로 채우지 않는다 — 양식의 빈칸 그대로
+    (제안일자 "20  .  .  .", 연락처 "(    )      -", 성명 앞 여백). 값이 있으면 그 값."""
+    from datetime import date
+
+    empty = slot_values(
+        draft([]),
+        slots,
+        confirmation=CONFIRMED,
+        proposer=None,
+        strategy=strategy,
+        today=lambda: date(2026, 10, 26),
+        fill_blanks=True,
+    )
+    assert empty["{{proposed_on}}"] == "20    .        .        ."  # 오늘 날짜를 넣지 않는다
+    assert empty["{{budget.account}}"].strip() == "" and len(empty["{{budget.account}}"]) == 15
+    assert empty["{{budget.amount}}"].strip() == "" and len(empty["{{budget.amount}}"]) == 7
+    assert empty["{{proposer.phone}}"].startswith("(    )      -")
+    assert empty["{{head.name}}"].strip(" \u3000") == "" and empty["{{head.name}}"]
+    assert empty["{{department}}"] == "" and empty["{{proposer.rank}}"] == ""
+    assert not any("0000" in v for v in empty.values())
+    filled = slot_values(
+        full_draft(),
+        slots,
+        confirmation=CONFIRMED,
+        proposer=PROPOSER,
+        strategy=strategy,
+        fill_blanks=True,
+    )
+    assert filled["{{proposed_on}}"] == "2026. 10. 23."
+    assert filled["{{budget.account}}"].rstrip() == "연구개발비"
+    assert filled["{{proposer.name}}"].strip() == "홍길동"  # 앞뒤 공백은 "(인)" 자리를 지킨다
+    assert len(filled["{{proposer.name}}"]) > len("홍길동")
     r = HwpxRenderer(
         slots, strategy=strategy, template_path=TEMPLATE, clock=lambda: date(2026, 10, 26)
     )
-    assert "2026. 10. 26." in plain_text(r.render(full_draft(), confirmation=CONFIRMED))
+    text = plain_text(r.render(full_draft(), confirmation=CONFIRMED))
+    assert "2026. 10. 26." not in text and "20    .        .        ." in text
+
+
+def test_blanks_accept_only_blank_characters(slots):
+    data = yaml.safe_load(
+        (ROOT / "config" / "templates" / "proposal_korail.slots.yaml").read_text(encoding="utf-8")
+    )
+    for bad in ("0000", "미정", "042-000-0000"):
+        with pytest.raises(ValueError, match="blanks"):
+            SlotMap.from_config({**data, "blanks": {"proposer.phone": bad}})
+    with pytest.raises(ValueError, match="blanks"):
+        SlotMap.from_config({**data, "blanks": {"no.such.slot": "   "}})
 
 
 def test_expand_paragraphs_clones_format_and_escapes_before_building():

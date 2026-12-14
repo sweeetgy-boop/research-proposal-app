@@ -32,10 +32,11 @@ paragraphs:
 paragraph_bullet: "○ "
 
 # 체크 칸 — 사용자가 확정한 값(confirmed.json)으로만 채운다. 확정 전이면 렌더를 거부한다.
-# 양식의 "(   )" 괄호는 그대로 두고 괄호 안에 자리표시자가 들어간다 → ( ○ ) / (   ).
+# 양식의 괄호는 그대로 두고 괄호 안 전체가 표시 자리다 → 선택 "( ○ )" / 미선택 "(    )" (원본의 빈 괄호 그대로).
+# 활용계획 괄호(원본 7칸)는 템플릿이 표시 앞에 2칸·뒤에 1칸을 둔다 (tools/build_form_template.py).
 marks:
-  checked: "○"
-  unchecked: " "
+  checked: " ○ "
+  unchecked: "    "
 choice:
   task_type:
     basic: "{{task_type:basic}}"
@@ -63,7 +64,7 @@ input:
   department: "{{department}}"
 
 # 렌더할 때만 받는 개인정보 (ProposerInfo). run 폴더·manifest 에 저장하지 않는다. 없으면 빈칸.
-# proposed_on 만 예외: 비면 렌더 시점의 날짜를 "2026. 10. 26." 형식으로 넣는다.
+# proposed_on: 원본 양식을 채울 때는 비면 빈칸 그대로(blanks). 양식 파일이 없는 생성 모드만 렌더 날짜를 넣는다.
 render_only:
   proposed_on: "{{proposed_on}}"
   proposer.rank: "{{proposer.rank}}"
@@ -72,6 +73,18 @@ render_only:
   head.rank: "{{head.rank}}"
   head.name: "{{head.name}}"
   head.phone: "{{head.phone}}"
+
+# 값이 비었을 때 칸에 넣는 것 — 원본 양식의 빈칸 그대로(밑줄 칸·괄호·"(인)" 앞 여백). 모르는 값을 가짜 값으로 채우지
+# 않는다. 값이 있으면 이 폭만큼은 뒤를 공백으로 채워 밑줄·"(인)" 자리가 원본과 같게 남는다.
+# 자리표시자 앞뒤의 고정 글자("예산과목 ", " ☏ ", "(인)")는 템플릿에 있다 — 합치면 원본 문구와 같다.
+blanks:
+  proposed_on: "20    .        .        ."       # 제안일자를 적지 않으면 원본의 "20  .  .  ." 그대로 (내려받은 날짜로 채우지 않는다)
+  budget.account: "               "            # "예산과목" 뒤 밑줄 칸 (원본 16칸 = 템플릿 1칸 + 15칸)
+  budget.amount_thousand_krw: "       "        # "금액  :" 과 "천원" 사이 (원본 9칸 = 1 + 7 + 1)
+  proposer.phone: "(    )      - \u3000  \u3000"
+  head.phone: "(    )      - \u3000  \u3000"
+  proposer.name: "          \u3000\u3000\u3000"
+  head.name: "          \u3000\u3000\u3000"
 
 # 한 줄 칸의 글자 수 상한(한글 기준 어림). 넘어도 자르지 않고 렌더 전 알림 목록에 올린다
 # (application/usecases/render_check.py). 본문 단락은 페이지가 늘어나므로 rules.yaml max_chars 만 본다.

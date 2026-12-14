@@ -424,9 +424,17 @@ def _cell_has_markers(texts: Iterable[str], bullet: str) -> bool:
     return any(classify(t, bullet) in ("item", "bullet", "sub", "dash") for t in texts)
 
 
+GENERATED_KINDS = ("bullet_chapter", "bullet_item", "bullet_sub", "caption")
+
+
 class _Planner:
-    def __init__(self, header: Header, captions: Collection[str], bullet: str):
+    def __init__(
+        self, header: Header, captions: Collection[str], bullet: str, *, keep_form: bool = False
+    ):
         self.h = header
+        # keep_form: 원본 양식을 채우는 방식 — 양식 자체의 단락(제목·안내 문구·표 칸 라벨)은 그대로
+        # 두고 앱이 넣은 단락(본문 "○ " 문장·그림·캡션)만 맞춘다 (2026-12-14 소유자 결정, ADR 0077)
+        self.keep_form = keep_form
         self.captions = {c.strip(_WS) for c in captions if c and c.strip(_WS)}
         self.bullet = bullet.strip() or "○"
         self.base_para: str | None = None
@@ -457,8 +465,10 @@ class _Planner:
                 if runs:
                     self.body_char = runs[0]
                     break
+        # 본문 글자 — 원본 양식을 채울 때는 양식의 항목 글자(크기 그대로, 굵게만 뺌),
+        # 아니면 12pt 보통
         body = (
-            self.h.char(self.body_char, height=BODY_HEIGHT, bold=False)
+            self.h.char(self.body_char, height=None if self.keep_form else BODY_HEIGHT, bold=False)
             if self.body_char is not None
             else None
         )
@@ -477,6 +487,8 @@ class _Planner:
             if kind in ("chapter", "item", "sub"):
                 parent = kind
             level = f"bullet_{parent}" if kind == "bullet" else kind
+            if self.keep_form and level not in GENERATED_KINDS:
+                continue  # 양식의 제목·안내 문구 단락 — 원본 그대로
             plans[p.start] = self._level(xml, p, level, body)
         # 표 칸 — 머리표 줄이 있는 칸만 (제안자 표 같은 칸은 그대로)
         cells: dict[tuple[int, int], list[Para]] = {}
@@ -491,6 +503,8 @@ class _Planner:
             if not rest or not _cell_has_markers((texts[p.start] for p in rest), self.bullet):
                 continue
             for start, plan in self._cell(xml, rest, texts).items():
+                if self.keep_form and classify(texts[start], self.bullet) != "bullet":
+                    continue  # 칸 안의 양식 라벨(가~차 항목·"실용화 계획 :") — 원본 그대로
                 plans[start] = plan
         return plans
 
@@ -498,7 +512,9 @@ class _Planner:
         style = LEVELS[level]
         para_xml = xml[p.start : p.end]
         base = self.base_para or _para_id(para_xml)
-        target = self.h.para(base, left=style.left, intent=-style.hang)
+        # 원본 양식을 채울 때는 줄 간격도 양식 그대로 (왼쪽 여백·내어쓰기만 준다)
+        spacing = None if self.keep_form else LINE_SPACING
+        target = self.h.para(base, left=style.left, intent=-style.hang, spacing=spacing)
         char_map: dict[str, str] = {}
         for cid in set(_runs(para_xml)):
             if style.body_char and body is not None:
@@ -510,11 +526,13 @@ class _Planner:
     def _caption(self, xml: str, p: Para, body: str | None) -> Plan:
         para_xml = xml[p.start : p.end]
         base = self.base_para or _para_id(para_xml)
-        target = self.h.para(base, left=0, intent=0, align="CENTER")
+        spacing = None if self.keep_form else LINE_SPACING
+        target = self.h.para(base, left=0, intent=0, align="CENTER", spacing=spacing)
+        height = self.h.height(body) if self.keep_form and body is not None else CAPTION_HEIGHT
         char_map: dict[str, str] = {}
         for cid in set(_runs(para_xml)):
-            if body is not None and (self.h.height(cid) != CAPTION_HEIGHT or self.h.bold(cid)):
-                char_map[cid] = self.h.char(body, height=CAPTION_HEIGHT, bold=False)
+            if body is not None and (self.h.height(cid) != height or self.h.bold(cid)):
+                char_map[cid] = self.h.char(body, height=height, bold=False)
         return Plan("caption", target, char_map)
 
     def _cell(self, xml: str, members: list[Para], texts: dict[int, str]) -> dict[int, Plan]:
@@ -614,11 +632,16 @@ def _apply(para_xml: str, plan: Plan) -> str:
 
 
 def format_section(
-    xml: str, header: Header, *, captions: Collection[str] = (), bullet: str = "○"
+    xml: str,
+    header: Header,
+    *,
+    captions: Collection[str] = (),
+    bullet: str = "○",
+    keep_form: bool = False,
 ) -> tuple[str, dict[str, int], dict[str, int], int]:
     """섹션 하나 — (고친 XML, 고친 단락 수(종류별), 단계별 단락 수, 점검 단락 수)."""
     paras = scan(xml)
-    plans = _Planner(header, captions, bullet).plan(xml, paras)
+    plans = _Planner(header, captions, bullet, keep_form=keep_form).plan(xml, paras)
     fixed = dict.fromkeys(ISSUE_KINDS, 0)
     levels: dict[str, int] = {}
     for start in sorted(plans, reverse=True):
@@ -635,11 +658,16 @@ def format_section(
 
 
 def check_section(
-    xml: str, header: Header, *, captions: Collection[str] = (), bullet: str = "○"
+    xml: str,
+    header: Header,
+    *,
+    captions: Collection[str] = (),
+    bullet: str = "○",
+    keep_form: bool = False,
 ) -> dict[str, int]:
     """고치지 않고 불일치만 센다 (종류별 단락 수)."""
     paras = scan(xml)
-    plans = _Planner(header, captions, bullet).plan(xml, paras)
+    plans = _Planner(header, captions, bullet, keep_form=keep_form).plan(xml, paras)
     counts = dict.fromkeys(ISSUE_KINDS, 0)
     for p in paras:
         plan = plans.get(p.start)
@@ -669,9 +697,11 @@ def _write(infos: list[zipfile.ZipInfo], parts: dict[str, bytes]) -> bytes:
 
 
 def format_hwpx(
-    data: bytes, *, captions: Collection[str] = (), bullet: str = "○"
+    data: bytes, *, captions: Collection[str] = (), bullet: str = "○", keep_form: bool = False
 ) -> tuple[bytes, FormatReport]:
-    """HWPX 서식 점검 + 고침. 고친 뒤 다시 점검해 남은 불일치를 remaining 에 센다."""
+    """HWPX 서식 점검 + 고침. 고친 뒤 다시 점검해 남은 불일치를 remaining 에 센다.
+    keep_form=True(원본 양식을 채운 파일)면 양식 자체의 단락은 그대로 두고 앱이 넣은 단락(본문
+    "○ " 문장·그림·캡션)만 맞춘다 — 글자 크기·줄 간격도 양식의 것을 쓴다."""
     infos, parts = _read(data)
     if HEADER_PATH not in parts:
         return data, FormatReport()
@@ -681,7 +711,9 @@ def format_hwpx(
     changed = False
     for name in sections:
         xml = parts[name].decode("utf-8")
-        new_xml, fixed, levels, n = format_section(xml, header, captions=captions, bullet=bullet)
+        new_xml, fixed, levels, n = format_section(
+            xml, header, captions=captions, bullet=bullet, keep_form=keep_form
+        )
         report.paragraphs += n
         for k, v in fixed.items():
             report.fixed[k] += v
@@ -695,14 +727,20 @@ def format_hwpx(
         parts[HEADER_PATH] = header.render().encode("utf-8")
         changed = True
     for name in sections:  # 다시 점검 — 같은 계획으로 0 이어야 한다
-        again = check_section(parts[name].decode("utf-8"), header, captions=captions, bullet=bullet)
+        again = check_section(
+            parts[name].decode("utf-8"),
+            header,
+            captions=captions,
+            bullet=bullet,
+            keep_form=keep_form,
+        )
         for k, v in again.items():
             report.remaining[k] += v
     return (_write(infos, parts) if changed else data), report
 
 
 def inspect_hwpx(
-    data: bytes, *, bullet: str = "○", captions: Collection[str] = ()
+    data: bytes, *, bullet: str = "○", captions: Collection[str] = (), keep_form: bool = False
 ) -> list[dict[str, Any]]:
     """단락별 서식 표 (측정 문서용) — 단계·정렬·왼쪽 여백·내어쓰기·줄 간격·글자 크기·앞 공백.
     본문은 넣지 않고 머리표만 (예: "가.", "○")."""
@@ -714,7 +752,7 @@ def inspect_hwpx(
             continue
         xml = parts[info.filename].decode("utf-8")
         paras = scan(xml)
-        plans = _Planner(header, captions, bullet).plan(xml, paras)
+        plans = _Planner(header, captions, bullet, keep_form=keep_form).plan(xml, paras)
         for p in paras:
             if p.container and not p.pic:
                 continue

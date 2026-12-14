@@ -52,6 +52,9 @@ def slots() -> SlotMap:
 
 
 def renderer(template: Path = FORM_LIKE, **kw) -> HwpxRenderer:
+    # 이 파일의 시험은 단계별 서식을 모두 맞추는 방식(keep_form=False, ADR 0034)을 본다. 원본 양식을
+    # 채우는 기본 방식(양식 단락은 그대로, ADR 0077)은 아래 "양식 그대로" 시험과 test_form_template.
+    kw.setdefault("keep_form", False)
     return HwpxRenderer(slots(), template_path=template, **kw)
 
 
@@ -328,10 +331,60 @@ def test_figure_caption_and_source_line_are_12pt_centered():
     assert r.last_format["ok"] is True and r.last_format["levels"]["caption"] >= 3
 
 
+# ── 양식 그대로 (ADR 0077): 원본 양식을 채울 때는 양식 자체의 단락을 건드리지 않는다 ──
+def _form_paragraphs(data: bytes) -> list[tuple[str, str, tuple[str, ...]]]:
+    """표를 품지 않은 단락의 (글, 단락 모양, 글자 모양들)."""
+    xml = zipfile.ZipFile(io.BytesIO(data)).read("Contents/section0.xml").decode("utf-8")
+    out = []
+    for m in re.finditer(r"<hp:p\s[^>]*>(?:(?!<hp:p\s).)*?</hp:p>", xml, re.S):
+        para = m.group(0)
+        if "<hp:tbl" in para:
+            continue
+        text = "".join(re.findall(r"<hp:t>([^<]*)</hp:t>", para))
+        para_id = re.search(r'paraPrIDRef="(\d+)"', para).group(1)
+        out.append((text, para_id, tuple(re.findall(r'<hp:run charPrIDRef="(\d+)"', para))))
+    return out
+
+
+def test_keep_form_leaves_the_forms_own_paragraphs_untouched():
+    """양식의 제목·안내 문구·표 칸 라벨은 글자(앞 공백 포함)·단락 모양·글자 모양이 템플릿 그대로다.
+    앱이 넣은 본문("○ ") 단락만 내어쓰기를 받는다."""
+    r = HwpxRenderer(slots(), template_path=FORM_LIKE)  # 기본: 템플릿 모드면 양식 그대로
+    data = r.render(make_draft(), confirmation=CONF)
+    template = {t: (p, c) for t, p, c in _form_paragraphs(FORM_LIKE.read_bytes()) if "{{" not in t}
+    rendered = _form_paragraphs(data)
+    kept = [(t, p, c) for t, p, c in rendered if t in template and t.strip()]
+    assert len(kept) >= 10
+    for text, para_id, chars in kept:
+        assert template[text] == (para_id, chars), text
+    assert any(t.startswith(" ") for t, _p, _c in kept)  # 앞 공백 들여쓰기도 그대로
+    bullets = [(t, p) for t, p, _c in rendered if t.startswith("○ ")]
+    assert bullets and all(p not in {tp for tp, _ in template.values()} for _t, p in bullets)
+    assert r.last_format["ok"] is True
+    assert set(r.last_format["levels"]) <= {"bullet_chapter", "bullet_item", "bullet_sub", "cell"}
+    assert r.last_format["fixed"]["leading_spaces"] == 0
+
+
+def _line_spacings(data: bytes) -> set[str]:
+    header = zipfile.ZipFile(io.BytesIO(data)).read("Contents/header.xml").decode("utf-8")
+    return set(re.findall(r'<hh:lineSpacing type="[A-Z_]+" value="(\d+)"', header))
+
+
+def test_keep_form_body_uses_the_forms_own_line_spacing():
+    kept = HwpxRenderer(slots(), template_path=FORM_LIKE).render(make_draft(), confirmation=CONF)
+    full = renderer().render(make_draft(), confirmation=CONF)  # 종전 방식: 줄 간격 160%
+    original = _line_spacings(FORM_LIKE.read_bytes())
+    assert _line_spacings(kept) == original  # 양식에 없는 줄 간격을 만들지 않는다
+    assert "160" in _line_spacings(full) or "160" in original
+
+
 # ── 실물 양식 (있을 때만) ───────────────────────────────────
 @pytest.mark.skipif(not REAL_TEMPLATE.is_file(), reason="실물 템플릿 없음 (config/templates)")
 def test_real_form_template_passes_the_format_check():
-    r = renderer(REAL_TEMPLATE)
+    r = renderer(REAL_TEMPLATE)  # 단계별 서식을 모두 맞추는 방식
     r.render(make_draft(), confirmation=CONF)
     assert r.last_format["ok"] is True
     assert r.last_format["levels"]["chapter"] == 5
+    kept = HwpxRenderer(slots(), template_path=REAL_TEMPLATE)  # 기본: 양식 그대로
+    kept.render(make_draft(), confirmation=CONF)
+    assert kept.last_format["ok"] is True and "chapter" not in kept.last_format["levels"]

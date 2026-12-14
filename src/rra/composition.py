@@ -202,7 +202,8 @@ def build_db_maintenance(settings: Settings | None = None, *, repo=None):
     if repo is None:
         repo = build_repository(build_embedding(settings), settings)
     return ReindexDocuments(repo), BackupDatabase(
-        repo, extra_files=_korail_web_backup_files(settings)
+        repo,
+        extra_files=[*_korail_web_backup_files(settings), *_form_template_backup_files(settings)],
     )
 
 
@@ -214,6 +215,14 @@ def build_reclassify(settings: Settings | None = None, *, repo=None):
     if repo is None:
         repo = build_repository(build_embedding(settings), settings)
     return ReclassifyDocuments(repo)
+
+
+def _form_template_backup_files(settings: Settings) -> list[Path]:
+    """`rra db backup` 이 DB 사본 옆에 함께 두는 양식 원본(`data/templates/*.hwpx`) — 저장소에 없는
+    파일이라 잃으면 양식 채움 방식으로 내보낼 수 없다(2026-11 재설치 때 그랬다). 사본 이름은
+    `<DB 사본 stem>.templates.<파일명>` 이고 DB 사본과 함께 보관·정리된다."""
+    root = data_location(settings, "form_templates")
+    return sorted(p for p in root.glob("*.hwpx") if p.is_file()) if root.is_dir() else []
 
 
 def _korail_web_backup_files(settings: Settings) -> list[Path]:
