@@ -57,6 +57,7 @@ MANIFEST_KEYS = frozenset(
 TIMING_KEYS = frozenset({"draft_visible_seconds", "figures_done_seconds", "figures_status"})
 HWPX_FORMAT_KEYS = frozenset(
     {
+        "bold",  # 굵게 만든 구절 수 (ADR 0074, 건수만)
         "mode",
         "ok",
         "paragraphs",
@@ -307,6 +308,8 @@ def check_manifest(manifest: Mapping[str, Any]) -> None:
     for key in ("fixed", "remaining", "levels"):
         if any(not isinstance(v, int) for v in (fmt.get(key) or {}).values()):
             raise ValueError("manifest hwpx_format 은 건수만 남긴다.")
+    if not isinstance(fmt.get("bold", 0), int):
+        raise ValueError("manifest hwpx_format.bold 는 건수만 남긴다.")
     for value in _strings(manifest):
         if len(value) > MAX_TEXT_CHARS:
             raise ValueError("manifest 에 긴 문자열이 있습니다 — 원문이 섞였을 수 있습니다.")
