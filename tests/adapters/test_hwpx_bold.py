@@ -179,3 +179,17 @@ def test_header_char_bold_inserts_before_underline_and_reuses_the_same_shape():
     assert '<hh:offset hangul="0"/><hh:bold/><hh:underline' in header.chars["1"]
     assert header.char("1", bold=True) == "1"  # 이미 굵으면 그대로
     assert 'itemCnt="2"' in header.render()
+
+
+def test_format_report_with_bold_count_passes_the_manifest_allowlist(slots):
+    """렌더러가 남기는 서식 점검 결과(굵게 만든 곳 수 포함)가 run 기록 허용목록을 통과한다 —
+    2026-12-14 배포에서 `bold` 키가 허용목록에 없어 최종 마무리가 실패했다."""
+    from rra.adapters.logging.file_run_log import HWPX_FORMAT_KEYS, check_manifest
+
+    for template in (None, TEMPLATE):
+        r = HwpxRenderer(slots, strategy=StrategyCatalog(), template_path=template)
+        r.render(make_draft(*BODY), confirmation=CONF)
+        assert set(r.last_format) <= HWPX_FORMAT_KEYS
+        check_manifest({"hwpx_format": dict(r.last_format)})
+    with pytest.raises(ValueError):
+        check_manifest({"hwpx_format": {"bold": "구절 글"}})
