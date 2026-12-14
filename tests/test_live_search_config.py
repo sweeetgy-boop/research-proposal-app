@@ -13,11 +13,25 @@ def test_repo_config_is_on_with_four_sources():
     cfg = live_search_config(Settings(_env_file=None))
     assert cfg.enabled is True and cfg.fake_mode is False
     assert cfg.enabled_sources() == ["scienceon", "ntis", "openalex", "kipris_kr"]
-    assert cfg.per_source_timeout_seconds == 10 and cfg.overall_timeout_seconds == 15
-    assert cfg.wait_seconds == 15 and cfg.cache_hours == 24
+    # 2026-12-14 전체 제한·기다리는 상한 15 → 25: 넓힌 검색어로 다시 찾는 시간 (ADR 0080)
+    assert cfg.per_source_timeout_seconds == 10 and cfg.overall_timeout_seconds == 25
+    assert cfg.wait_seconds == 25 and cfg.cache_hours == 24
     assert all(cfg.source(n).top_n == 30 for n in ("scienceon", "ntis", "openalex"))
     assert cfg.source("kipris_kr").top_n == 20 and cfg.source("kipris_kr").max_requests == 3
     assert cfg.keywords.stage == "review"
+
+
+def test_repo_config_widens_sparse_sources_and_composition_gives_a_scorer_only_when_real():
+    """넓힌 검색어(ADR 0080) — 설정은 켜져 있고, 거를 재순위 모델이 없는 가짜 모드는 넓히지
+    않는다."""
+    from rra.composition import build_live_search
+
+    w = live_search_config(Settings(_env_file=None)).widen
+    assert w.enabled is True and (w.min_results, w.max_queries, w.per_query) == (10, 4, 10)
+    assert (w.weak_ratio, w.min_score) == (0.1, 0.02) and "역사" in w.skip_terms
+    assert live_search_config(Settings(_env_file=None)).source("scienceon").widen_queries == 2
+    fake = build_live_search(Settings(_env_file=None, fake_llm=True))
+    assert fake.scorer is None and fake._widen_on() is False
 
 
 def test_missing_file_is_off_and_unknown_key_rejected(tmp_path):

@@ -36,6 +36,31 @@ class LiveSourceConfig(BaseModel):
     # 하루 호출 상한(요청 수). 넘기 직전이면 그 자료원만 rate_limited 로 건너뛴다. None 이면 없음
     # (KIPRIS, 2026-11-09)
     daily_cap: int | None = Field(default=None, ge=1)
+    # 넓힌 검색어(ADR 0080)를 이 자료원에 몇 개까지 보낼지 — None 이면 widen.max_queries.
+    # ScienceON 은 초당 1회·질의당 3회(논문·보고서·특허)라 2
+    widen_queries: int | None = Field(default=None, ge=0, le=6)
+
+
+class LiveWidenConfig(BaseModel):
+    """긴 구 검색어로 결과가 적을 때 핵심어 1~2개로 넓혀 다시 찾는다 (ADR 0080).
+
+    ScienceON·NTIS 는 검색어의 낱말을 모두 포함한 자료만 돌려준다(AND). 3~4 낱말 구는 0건이 되기
+    쉽다. 넓힌 결과는 재순위 점수로 걸러 관련 없는 자료를 뺀다 — 재순위 모델이 없으면 넓히지
+    않는다."""
+
+    model_config = ConfigDict(frozen=True)
+
+    enabled: bool = False
+    min_results: int = Field(default=10, ge=1, le=100)  # 이보다 적게 받았을 때만 넓힌다
+    max_queries: int = Field(default=4, ge=1, le=6)  # 자료원 하나에 보낼 넓힌 검색어 수
+    per_query: int = Field(default=10, ge=1, le=50)  # 넓힌 검색어 하나에서 받을 후보 수
+    # 거르기: 재순위 점수가 그 자료원 1위의 weak_ratio 미만이거나 min_score 미만이면 뺀다
+    weak_ratio: float = Field(default=0.1, ge=0, le=1)
+    min_score: float = Field(default=0.02, ge=0, le=1)
+    # 이 자료원이 여기까지 쓴 시간이 이 값을 넘었으면 넓히지 않는다(전체 제한 시간 보호)
+    start_before_seconds: float = Field(default=12.0, gt=0, le=120)
+    # 혼자서는 검색어가 되지 못하는 넓은 낱말 — 이 낱말(로 시작하는 낱말)은 핵심어로 고르지 않는다
+    skip_terms: tuple[str, ...] = ()
 
 
 class LiveKeywordConfig(BaseModel):
@@ -66,6 +91,7 @@ class LiveSearchConfig(BaseModel):
     # 자료원마다 보낼 질의(키워드) 수 상한 — 기본 3(종전). 새로움 확인(ADR 0057,
     # config/novelty.yaml)이 넓힌다
     max_queries: int = Field(default=3, ge=1, le=MAX_KEYWORDS)
+    widen: LiveWidenConfig = Field(default_factory=LiveWidenConfig)
     keywords: LiveKeywordConfig = Field(default_factory=LiveKeywordConfig)
     sources: dict[str, LiveSourceConfig] = Field(
         # 기본값: 종전 세 자료원 켬, kipris_kr 은 설정 파일이 켤 때만(키 투입 뒤) — 옛 설정과 호환
@@ -97,6 +123,12 @@ class LiveSourceResult(BaseModel):
     seconds: float = 0.0
     notice: str | None = None  # IP 거부 안내 등 사람에게 보일 짧은 문구 (비밀 없음)
     cached: bool = False  # 24 시간 캐시에서 왔다
+    # 넓힌 검색어(ADR 0080): 긴 구로는 결과가 적어 핵심어 1~2개로 다시 찾았다.
+    # widened = count 가운데 넓힌 검색어로 찾아 남긴 건수, widened_dropped = 관련도가 낮아 뺀
+    # 건수(캐시에서 오면 모른다 = None)
+    widened: int = 0
+    widened_dropped: int | None = None
+    widened_queries: list[str] = Field(default_factory=list)
 
 
 class LiveSearchSummary(BaseModel):
@@ -120,6 +152,9 @@ class LiveSearchSummary(BaseModel):
                     "seconds": round(s.seconds, 2),
                     "notice": s.notice,
                     "cached": s.cached,
+                    "widened": s.widened,
+                    "widened_dropped": s.widened_dropped,
+                    "widened_queries": list(s.widened_queries),
                 }
                 for s in self.sources
             ],
@@ -140,6 +175,7 @@ class LiveSearchSummary(BaseModel):
                     "new": s.new,
                     "seconds": round(s.seconds, 2),
                     "cached": s.cached,
+                    "widened": s.widened,  # 건수만 (검색어는 싣지 않는다)
                 }
                 for s in self.sources
             ],

@@ -30,7 +30,7 @@ from .public_ip import PublicIpPort, SourceAvailabilityPort
 from .recommend_metrics import RecommendMetricsPort
 from .renderer import RendererPort
 from .repository import DocumentRepository
-from .reranker import DocumentScorerPort, RerankerPort, rerank_stats
+from .reranker import DocumentScorerPort, RerankerPort, TextScorerPort, rerank_stats
 from .run_log import RunLogPort
 from .run_store import RunBusy, RunClaim, RunNotFound, RunStorePort
 from .source import AcknowledgingSource, InboxSource, ProbingSource, SourcePort, WarningSource
@@ -93,5 +93,6 @@ __all__ = [
     "TableFactRepository",
     "TableSourcePort",
     "TaskRunner",
+    "TextScorerPort",
     "WarningSource",
 ]

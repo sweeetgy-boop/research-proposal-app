@@ -159,14 +159,73 @@ def source_queries(keywords: Sequence[str], *, limit: int = MAX_QUERIES) -> list
     return unique[:limit]
 
 
+WIDENED_MARK = "live_widened"  # Document.raw 표시 — 넓힌 검색어로 찾은 자료 (ADR 0080)
+
+
+def widened_queries(
+    keywords: Sequence[str],
+    rule: KeywordRule | None = None,
+    *,
+    skip: Iterable[str] = (),
+    limit: int = 4,
+) -> list[str]:
+    """긴 구 검색어를 핵심어 1~2개로 좁힌 질의 (ADR 0080).
+
+    ScienceON·NTIS 는 검색어의 낱말을 모두 포함한 자료만 돌려줘 3~4 낱말 구는 0건이 되기 쉽다.
+    키워드마다(앞의 것이 가장 구체적이다) 일반어(`KeywordRule.generic_terms`)와 넓은 낱말(skip —
+    그 낱말로 시작하는 것 포함)을 뺀 낱말에서 ① 앞의 둘을 묶은 것 ② 첫 낱말 하나를 차례로 낸다.
+    넓은 낱말을 빼고 둘이 안 남으면 뺀 낱말도 써서 둘을 채운다(하나짜리 질의에는 쓰지 않는다).
+    원래 키워드와 같은 것·이미 낸 것은 다시 내지 않는다."""
+    rule = rule or KeywordRule()
+    broad = tuple(s for s in (w.strip().lower() for w in skip) if s)
+    sent = {normalize_query(k) for k in keywords if k}
+    out: list[str] = []
+    for phrase in keywords:
+        tokens = query_keywords(phrase or "", rule)
+        sharp = [t for t in tokens if not t.startswith(broad)] if broad else list(tokens)
+        if not sharp:
+            continue
+        pair = sharp[:2]
+        if len(pair) < 2:  # 넓은 낱말을 빼니 하나뿐 — 뺀 낱말 하나를 붙여 둘을 채운다(원래 순서)
+            other = next((t for t in tokens if t != sharp[0]), None)
+            pair = [t for t in tokens if t in (sharp[0], other)]
+        for q in (" ".join(pair) if len(pair) == 2 else "", sharp[0]):
+            if q and normalize_query(q) not in sent and q not in out:
+                out.append(q)
+            if len(out) >= limit:
+                return out
+    return out
+
+
+def relevance_query(req: ProposalRequest) -> str:
+    """넓힌 검색어 결과를 거를 때 재순위 모델에 주는 질의 — 가제 + 목표(무엇에 관한 과제인가).
+    다섯 칸을 모두 이은 긴 글보다 관련 자료와 무관 자료가 잘 갈린다(2026-12-14 비둘기 실측: 조류
+    퇴치기 과제 0.001 → 0.084, 무관한 시 연구 0.035 → 0.014). 둘 다 비면 검색 글 전체."""
+    text = " ".join(p.strip() for p in (req.title_hint, req.goal) if p and p.strip())
+    return strip_personal(text or req.search_text()).text
+
+
+def keep_widened(
+    scores: Sequence[float], best: float, *, weak_ratio: float, min_score: float
+) -> list[bool]:
+    """넓힌 검색어로 찾은 자료 가운데 남길 것 — 재순위 점수가 그 자료원 1위(best)의 weak_ratio 이상
+    이고 min_score 이상. 눈금이 사례마다 달라 1위 대비로 보되(유추 검색의 약한 자료 제외와 같은
+    방식), 모두 무관한 경우에 대비해 바닥값도 둔다."""
+    floor = max(float(min_score), float(best) * float(weak_ratio))
+    return [float(s) >= floor for s in scores]
+
+
 def normalize_query(text: str) -> str:
     return _SPACES.sub(" ", unicodedata.normalize("NFKC", text).casefold()).strip()
 
 
-def cache_key(source: str, queries: Iterable[str], limit: int) -> str:
-    """자료원 + 정규화한 질의 + 건수의 sha256. 키·토큰은 들어가지 않는다 (보안 C)."""
-    body = "\n".join([CACHE_VERSION, source, str(int(limit)), *map(normalize_query, queries)])
-    return hashlib.sha256(body.encode("utf-8")).hexdigest()
+def cache_key(source: str, queries: Iterable[str], limit: int, *, variant: str = "") -> str:
+    """자료원 + 정규화한 질의 + 건수의 sha256. 키·토큰은 들어가지 않는다 (보안 C). variant 는
+    결과를 만드는 방식이 다를 때 붙인다(넓힌 검색어를 쓰는 인스턴스 — 종전 캐시와 섞이지 않게)."""
+    parts = [CACHE_VERSION, source, str(int(limit)), *map(normalize_query, queries)]
+    if variant:
+        parts.append(f"variant:{variant}")
+    return hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()
 
 
 def keyword_cache_key(req: ProposalRequest) -> str:

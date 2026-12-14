@@ -75,4 +75,34 @@ describe("실시간 검색 패널", () => {
     renderWithProviders(<LiveSearchPanel live={{ status: "off", keywords: { ko: [], en: [] }, sources: [] }} />);
     expect(within(screen.getByRole("region", { name: /실시간 검색/ })).getByRole("status")).toHaveTextContent("실시간 검색이 꺼져 있어");
   });
+
+  it("넓힌 검색어로 찾은 자료원은 그렇게 찾았다고 표시한다 — 건수·검색어·뺀 건수 (axe 0)", async () => {
+    const { container } = renderWithProviders(
+      <LiveSearchPanel
+        live={{
+          status: "done",
+          keywords: { ko: ["비둘기 유입 감지"], en: [] },
+          sources: [
+            { source: "scienceon", status: "ok", count: 4, seconds: 14, notice: null, widened: 4, widened_dropped: 14, widened_queries: ["비둘기 유입", "<i>비둘기</i>"] },
+            { source: "ntis", status: "ok", count: 2, seconds: 3, notice: null, widened: 0, widened_dropped: 9, widened_queries: ["비둘기 유입"] },
+            { source: "openalex", status: "ok", count: 30, seconds: 1.5, notice: null, widened: 0, widened_dropped: null, widened_queries: [] },
+            { source: "kipris_kr", status: "ok", count: 7, seconds: 1, notice: null, widened: 5, widened_dropped: null, widened_queries: ["조류 퇴치"] },
+          ],
+        }}
+      />,
+    );
+    expect(screen.getByTestId("widened-scienceon")).toHaveTextContent("(넓힌 검색어로 찾음 4건)");
+    expect(screen.getByTestId("widened-ntis")).toHaveTextContent("(넓힌 검색어로도 찾지 못함)");
+    expect(screen.queryByTestId("widened-openalex")).toBeNull();
+    const notes = within(screen.getByRole("list", { name: "넓힌 검색어 안내" })).getAllByRole("listitem");
+    expect(notes).toHaveLength(3);
+    expect(notes[0]).toHaveTextContent("ScienceON: 처음 검색어로는 0건뿐이어서 넓힌 검색어 ‘비둘기 유입’ · ‘<i>비둘기</i>’ (으)로 다시 찾았습니다. 관련도 점수로 걸러 4건을 더했습니다. 관련이 낮은 14건은 뺐습니다.");
+    expect(notes[1]).toHaveTextContent("NTIS: 처음 검색어로는 2건뿐이어서 넓힌 검색어 ‘비둘기 유입’ (으)로 다시 찾았습니다. 관련도 점수를 넘는 자료가 없어 더하지 않았습니다. 관련이 낮은 9건은 뺐습니다.");
+    // 저장된 결과를 다시 쓴 경우 뺀 건수는 모른다 — 적지 않는다
+    expect(notes[2]).toHaveTextContent("KIPRIS 국내 특허: 처음 검색어로는 2건뿐이어서 넓힌 검색어 ‘조류 퇴치’ (으)로 다시 찾았습니다. 관련도 점수로 걸러 5건을 더했습니다.");
+    expect(notes[2]).not.toHaveTextContent("뺐습니다");
+    expect(container.querySelector("i")).toBeNull(); // 검색어는 HTML 로 해석하지 않는다
+    expect(screen.getByText(/더 짧은 검색어로 다시 찾았습니다/)).toBeInTheDocument();
+    await expectNoA11yViolations(container);
+  });
 });

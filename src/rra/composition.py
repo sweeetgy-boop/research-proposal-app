@@ -3500,6 +3500,11 @@ def build_live_search(
         keywords = LiveKeywordMaker(primary=FakeKeywordLLM(), rule=keyword_rule(settings))
     else:
         keywords = build_live_keywords(settings, llm=llm)
+    # 넓힌 검색어(ADR 0080)의 결과를 거르는 재순위 모델 — 없으면(모델 폴더 없음·가짜 모드)
+    # 넓히지 않는다
+    scorer = None
+    if cfg.enabled and cfg.widen.enabled and not settings.fake_llm:
+        scorer = build_reranker(settings) if pipeline_config(settings).reranker else None
     return LiveSearch(
         cfg,
         repo,
@@ -3507,6 +3512,7 @@ def build_live_search(
         sources=sources,
         keywords=keywords,
         cache=cache,
+        scorer=scorer,
         availability=None if settings.fake_llm else build_source_availability(settings),
         public_ip=None if settings.fake_llm else build_public_ip_probe(settings),
     )

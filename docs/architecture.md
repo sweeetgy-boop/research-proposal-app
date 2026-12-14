@@ -1491,3 +1491,17 @@ DocumentTables=DB 본문) → `usecases/extract_facts.ExtractTableFacts` → `Ta
 - **확인 도구** `tools/hwpx_layout_check.py <한/글이 저장한 hwpx 또는 폴더>` — 한/글의 줄 배치 기록(lineseg)과 어림을 견준다
   (숫자만 출력). 양식이 바뀌면 이 도구로 오차를 다시 잰다. 마지막 렌더의 어림은 `HwpxRenderer.last_layout`(쪽 수·쪽별 남는 높이·
   그림별 판정 — 기록에는 남기지 않는다).
+
+### 4.28 실시간 검색 — 넓힌 검색어 (2026-12-14, ADR 0080)
+
+- **왜**: ScienceON·NTIS 는 검색어의 낱말을 모두 포함한 자료만 돌려준다. Argon 이 만든 검색어는 2~4 낱말 구라 "비둘기 유입 감지" 는
+  0건, "비둘기" 는 27~30건이었다. OpenAlex·KIPRIS 는 긴 구에도 상한을 채운다(같은 문제 없음).
+- **흐름** (`usecases/live_search.LiveSearch._one` → `_widen`): 긴 구로 받은 것이 `widen.min_results` 미만 → 넓힌 검색어
+  (`domain/rules/live_search.widened_queries`)를 하나씩 따로 보내 후보를 모음(`per_query` 건씩) → 재순위 모델(`TextScorerPort`)에
+  가제 + 목표(`relevance_query`)를 질의로, 후보의 제목 + 초록 앞 400자를 글로 점수 → 그 자료원 1위의 `weak_ratio` 미만·`min_score`
+  미만은 버림(`keep_widened`) → 남은 것을 점수 순으로 상한까지 더함(`raw.live_widened`).
+- **보호**: 재순위 모델이 없으면 넓히지 않는다. 넓히기는 전체 제한 시간 안에서만(넘기면 접고 긴 구 결과만), 점수 매기기·넓힌 질의가
+  실패해도 긴 구 결과는 남는다. 결과 캐시 키에 `variant:widen1` — 넓히지 않는 인스턴스(새로움 확인·유추 검색)와 섞이지 않는다.
+- **표시**: `LiveSourceResult.widened`·`widened_dropped`·`widened_queries` → REST `live_search.sources[]` → 웹 `LiveSearchPanel`
+  ("넓힌 검색어로 찾음 n건" + 쓴 검색어·뺀 건수). run 기록에는 건수(`widened`)만.
+- **설정** `config/live_search.yaml widen`, 자료원별 `widen_queries`(ScienceON 2 — 초당 1회·질의당 3회). 전체 제한·기다리는 상한 25초.
