@@ -1,6 +1,12 @@
 import pytest
 
-from rra.domain.rules.overlap import department_listed, judge, tier_of, unlisted_department
+from rra.domain.rules.overlap import (
+    department_listed,
+    judge,
+    own_detail_of,
+    tier_of,
+    unlisted_department,
+)
 
 
 def test_own_tier_blocks_at_lower_threshold(docs, own):
@@ -177,3 +183,26 @@ def test_judge_keeps_input_order_within_blocking_groups(docs, own):
     alerts = judge([(low, 0.81), (high, 0.95), (docs[1], 0.50)], own=own)
     assert [a.doc_id for a in alerts] == ["alio:low", "alio:1", "openalex:W1"]
     assert [a.blocking for a in alerts] == [True, True, False]
+
+
+@pytest.mark.parametrize("department", [None, "가나사업처", "8개월"])
+def test_own_disclosure_summaries_are_own_regardless_of_department(own, department):
+    """공시완료 폴더의 공시 요약문 — 부서 줄이 없거나 목록 밖 값이어도 own·철도연구원, 경고 없음."""
+    doc = _korail(department).model_copy(update={"raw": {"origin": "own_docs"}})
+    assert tier_of(doc, own) == "own"
+    assert tier_of(doc) == "own"  # own 설정 없이 부르는 곳(비교표)도 같다
+    assert own_detail_of(doc, own) == "institute"
+    assert unlisted_department(doc, own) is None
+    (alert,) = judge([(doc, 0.82)], own=own)
+    assert alert.tier == "own" and alert.own_detail == "institute" and alert.blocking
+
+
+def test_other_korail_documents_without_listed_department_stay_domestic_rail(own):
+    plain = _korail(None)
+    assert tier_of(plain, own) == "domestic_rail"
+    other_origin = plain.model_copy(update={"raw": {"origin": "catalog"}})
+    assert tier_of(other_origin, own) == "domestic_rail"
+    procurement = plain.model_copy(
+        update={"doc_type": "procurement", "raw": {"origin": "own_docs"}}
+    )
+    assert tier_of(procurement, own) == "procurement"

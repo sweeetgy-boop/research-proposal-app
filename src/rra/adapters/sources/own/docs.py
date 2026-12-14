@@ -7,7 +7,8 @@
 파일 처리는 알리오 filedrop 과 같다: filecheck → 샌드박스(hwp·hwpx·pdf) → 재검증.
 본문 라벨 해석·정규화는 알리오 공개 요약 경로(`alio.summary`)를 그대로 쓴다 — 공시용 요약문은
 알리오 상세 페이지 요약의 원본 파일이라 같은 doc_id 로 합쳐진다(본문이 긴 쪽이 남는다).
-연구자 이름은 저장하지 않는다(authors 비움, 연구책임자는 부서만).
+저자 칸은 비운다. 요약문 원문에 적힌 연구책임자 표기(본문 머리 줄·과제유형 줄)는 그대로 둔다
+(2026-12-14 소유자 결정, ADR 0071).
 공시용 요약문은 공개 자료(visibility public). 공시용이 없어 일반 요약문을 쓴 과제만 internal
 (2026-10-26 결정).
 
@@ -214,7 +215,7 @@ def normalize_own_summary(
     default_org: str | None = "korail",
 ) -> Document:
     """순수 함수. 라벨 해석은 alio.summary 와 같고, 라벨이 없는 파일은 폴더 제목 + 본문으로
-    적재한다. 이름(연구자·저자)은 남기지 않는다."""
+    적재한다. 저자 칸은 비운다(원문의 연구책임자 표기는 그대로 — ADR 0071)."""
     lines = [nfc(line) for line in raw["lines"]]
     folder = str(raw.get("folder_title") or "")
     variant = str(raw.get("variant") or "")
