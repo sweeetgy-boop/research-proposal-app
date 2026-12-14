@@ -48,6 +48,10 @@ STATUS_LABELS: dict[str, str] = {
 NATIONAL_RND_SOURCES: frozenset[str] = frozenset({"ntis"})
 # 사내 과제 기록(엑셀 4개) 출처 — 부서와 관계없이 own 티어. 알림은 철도연구원/공사 부서를 구분한다
 OWN_RECORD_SOURCES: frozenset[str] = frozenset({"own"})
+# 공시완료 폴더에서 적재한 공시 요약문(`raw.origin`, adapters/sources/own/docs.py) — 철도연구원이
+# 수행한 과제의 공시본이다. 요약문에 부서 줄이 없거나 과제를 요청한 부서가 적혀 있어도 own 티어·
+# 철도연구원으로 본다 (ADR 0072)
+OWN_DOC_ORIGINS: frozenset[str] = frozenset({"own_docs"})
 DOMESTIC_RAIL_ORGS = ("korail", "kr")
 _TOKEN_SEP = re.compile(r"[\s,/·()（）]+")
 
@@ -79,11 +83,17 @@ def department_listed(department: str | None, own: OwnUnit) -> bool:
     return any(tok in listed for tok in _TOKEN_SEP.split(department) if tok)
 
 
+def is_own_disclosure(doc: Document) -> bool:
+    """공시완료 폴더에서 적재한 공시 요약문인가 (source 는 alio, 출처 표시는 raw.origin)."""
+    return doc.raw.get("origin") in OWN_DOC_ORIGINS
+
+
 def unlisted_department(doc: Document, own: OwnUnit) -> str | None:
     """own 기관 문서인데 부서가 목록에 없으면 그 부서명 (목록 보완이 필요한지 경고용).
 
-    사내 과제 기록(source own)은 공사 전 부서의 제안·수행 기록이라 경고하지 않는다."""
-    if doc.source in OWN_RECORD_SOURCES:
+    사내 과제 기록(source own)은 공사 전 부서의 제안·수행 기록이라 경고하지 않는다. 공시완료 폴더의
+    공시 요약문도 부서 칸과 관계없이 own 이라 경고하지 않는다."""
+    if doc.source in OWN_RECORD_SOURCES or is_own_disclosure(doc):
         return None
     if own.org in doc.orgs and doc.department and not department_listed(doc.department, own):
         return doc.department
@@ -91,11 +101,12 @@ def unlisted_department(doc: Document, own: OwnUnit) -> str | None:
 
 
 def tier_of(doc: Document, own: OwnUnit | None = None) -> Tier:
-    """사내 과제 기록(source own)은 부서와 관계없이 own. 발주 용역 공고(doc_type procurement)는
-    기관과 관계없이 procurement. 그 밖은 기관 태그 + own 부서 목록으로."""
+    """사내 과제 기록(source own)과 공시완료 폴더의 공시 요약문은 부서와 관계없이 own. 발주 용역
+    공고(doc_type procurement)는 기관과 관계없이 procurement. 그 밖은 기관 태그 + own 부서
+    목록으로."""
     if doc.doc_type == "procurement":
         return "procurement"
-    if doc.source in OWN_RECORD_SOURCES:
+    if doc.source in OWN_RECORD_SOURCES or is_own_disclosure(doc):
         return "own"
     if own is not None and own.org in doc.orgs and department_listed(doc.department, own):
         return "own"

@@ -46,7 +46,7 @@
   6항목 반영 — docs/architecture.md §4.3·§4.4·§10. `.gitignore` 는 `/runs/`·`/data/`(루트만).
 - Step 5 (알리오) 완료 — catalog·filedrop·샌드박스 파싱 + 원문 비공개 보고서의 공개 요약 경로
   (`alio/summary.py`, `Document.text_basis`, `<doc basis=…>`, migration 002, 설계 docs/architecture.md §0.1).
-  own 티어는 `sources.yaml own_unit` 부서 목록 기준. 요약 파서는 실물 fixture(korail_2026_asset.txt)로 확정.
+  own 티어는 `sources.yaml own_unit` 부서 목록 기준. 공시완료 폴더의 공시 요약문(`raw.origin own_docs`)은 부서와 관계없이 own(ADR 0072). 공시 요약문의 연구책임자 표기는 지우지 않고 공용 계정에도 사내 자료를 보인다(2026-12-14 소유자 결정, ADR 0071 — 전화번호·이메일 미저장·엑셀 이름 열 미사용은 그대로). 요약 파서는 실물 fixture(korail_2026_asset.txt)로 확정.
 - Step 7 (ScienceON·NTIS 과제검색) 코드 완료 — 토큰 인증·레이트리밋·요청 예산, 기관 태그(_orgs),
   `rra sources check`, fixture 녹화 도구(tests/tools/record_fixture.py).
 - 대기 (skip 4건):
