@@ -55,11 +55,43 @@ def validation_message(
 # 차별화·과제안 구획으로만 간다. problem_card(문제 정의 카드, ADR 0065)는 유추 검색·새 과제안
 # 구획·보완 질문이 직접 꺼내 쓰고, 그 밖의 프롬프트·판정·차단·캐시 키에는 들어가지 않는다.
 FORM_ONLY_FIELDS = frozenset(
-    {"budget", "department", "similar_choices", "policy_choice", "reference_ids", "problem_card"}
+    {
+        "budget",
+        "department",
+        "similar_choices",
+        "policy_choice",
+        "reference_ids",
+        "problem_card",
+        "search_terms",
+    }
 )
+MAX_SEARCH_TERMS = 5  # 언어별 검색어 수 상한 — 자동으로 뽑는 검색어 상한과 같다 (ADR 0082)
+SEARCH_TERM_MAX_CHARS = 40
 MAX_SIMILAR_CHOICES = 30
 MAX_REFERENCE_IDS = 5
 DOC_ID_MAX = 200
+
+
+class SearchTerms(BaseModel):
+    """② 에서 제안자가 고친 검색어 (ADR 0082) — 국문은 ScienceON·NTIS·KIPRIS, 영문은 OpenAlex 로
+    보내고, 국문은 겹친 핵심어를 셀 때도 쓴다. 없으면(None) 앱이 입력에서 뽑은 검색어를 쓴다.
+
+    제안자 입력값이다: 개수·길이만 여기서 막고, 특수문자·검색 연산자·개인정보 정리는 쓰는 곳
+    (`domain/rules/live_search.user_keywords`)이 자동 검색어와 같은 함수로 한다. 중복 차단은 이
+    값과 무관하게 제안 내용으로 판정한다."""
+
+    ko: list[str] = Field(default_factory=list, max_length=MAX_SEARCH_TERMS)
+    en: list[str] = Field(default_factory=list, max_length=MAX_SEARCH_TERMS)
+
+    @field_validator("ko", "en")
+    @classmethod
+    def _short(cls, value: list[str]) -> list[str]:
+        for term in value:
+            if not isinstance(term, str) or len(term) > SEARCH_TERM_MAX_CHARS:
+                raise PydanticCustomError(
+                    "search_term", "검색어는 {limit}자까지입니다.", {"limit": SEARCH_TERM_MAX_CHARS}
+                )
+        return value
 
 
 class SimilarChoice(BaseModel):
@@ -150,6 +182,12 @@ class ProposalRequest(BaseModel):
         default=None,
         description="문제 정의 카드 (① 진단 결과 + 제안자 수정, 판정·차단에 쓰지 않음)",
     )
+    # ADR 0082 — ② 에서 제안자가 고친 검색어. search_text·prompt_view 에 들어가지 않는다 —
+    # 유사과제 판정 메모·생성 게이트의 키는 그대로이고 차단은 이 값과 무관하다.
+    search_terms: SearchTerms | None = Field(
+        default=None,
+        description="② 에서 고친 검색어 (국문·영문 각 5개까지, 차단 판정에 쓰지 않음)",
+    )
     department: str = Field(default="", description="제안부서 (양식 칸에만 쓴다)")
     budget: Budget | None = None
     # 보강 질문 단계에서 제안자가 고른 정책적 중요도 작성안(또는 "정책 근거 없음") — 2026-10-28
@@ -231,6 +269,17 @@ class ProposalRequest(BaseModel):
     def search_text(self) -> str:
         parts = [self.title_hint, self.current_state, self.root_cause, self.limitation, self.goal]
         return " ".join(p for p in parts if p)
+
+    def retrieval_text(self) -> str:
+        """자료 검색에 쓰는 글 — 검색 글 + 제안자가 고친 국문 검색어 (ADR 0082). 검색어를 고치지
+        않았으면 `search_text()` 와 같다. 판정 메모·세션의 키에는 쓰지 않는다."""
+        terms = self.search_terms.ko if self.search_terms is not None else []
+        extra = " ".join(t.strip() for t in terms if t and t.strip())
+        return f"{self.search_text()} {extra}".strip() if extra else self.search_text()
+
+    def without_search_terms(self) -> ProposalRequest:
+        """검색어를 고치기 전의 요청 — 차단 판정은 늘 이것으로 한다."""
+        return self if self.search_terms is None else self.model_copy(update={"search_terms": None})
 
     def prompt_view(self) -> dict[str, Any]:
         """LLM 에 보내는 입력. 양식 전용 값(예산·부서)과 빈 칸은 뺀다."""

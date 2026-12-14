@@ -389,7 +389,9 @@ class GenerateProposal:
         return ids
 
     async def _retrieve(self, req: ProposalRequest) -> RetrievalSnapshot:
-        query = req.search_text()
+        # 제안자가 ② 에서 검색어를 고쳤으면 그 검색어도 함께 찾는다 (ADR 0082) — 고치지 않았으면
+        # 종전과 같은 글
+        query = req.retrieval_text()
         wide = self.k * (self.relevance.search_multiplier if self.relevance else 1)
         chunks = list(await self.repo.hybrid_search([query], k=wide))
         dropped: dict[str, str] = {}

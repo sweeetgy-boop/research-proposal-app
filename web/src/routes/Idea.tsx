@@ -12,6 +12,8 @@ import { mergePolicyBasis } from "@/api/policySuggestions";
 import { useMutation } from "@tanstack/react-query";
 import { precheckFast } from "@/api/endpoints-precheck";
 import type { PrecheckOut } from "@/api/types";
+import type { PrecheckRequest } from "@/api/types-precheck";
+import { gateSignature } from "@/features/precheck/model";
 import { ProblemBanner } from "@/components/ProblemBanner";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -44,7 +46,11 @@ export default function Idea() {
       const budget = req.budget && (req.budget.account || req.budget.amount_thousand_krw !== null) ? req.budget : null;
       // 카드는 ② 판정에 쓰이지 않는다 — 유사과제 확인 요청에는 싣지 않고, 진단이 아직이면 끊고 카드 없이 간다
       diagnosis.cancel();
-      const clean = { ...withoutCard(req), budget };
+      // ② 에서 고친 검색어 (ADR 0082) 는 같은 입력으로 다시 확인할 때만 이어 쓴다 — 입력을 고쳤으면 처음 검색어로
+      const prev = getIdea();
+      const kept = (prev.request as PrecheckRequest).search_terms;
+      const sameInput = gateSignature(prev.request, prev.quickTitle) === gateSignature(req, prev.quickTitle);
+      const clean: PrecheckRequest = { ...withoutCard(req), budget, ...(kept && sameInput ? { search_terms: kept } : {}) };
       const out = await precheck.mutateAsync(clean);
       // 지금 네 칸으로 진단을 마친 카드가 있으면 이후 요청(과제안·보강 질문·초안 생성)에 실어 보낸다
       const card = usableCard({ ...getIdea(), request: clean });

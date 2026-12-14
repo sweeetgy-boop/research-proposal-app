@@ -25,6 +25,25 @@ export interface IdeaVersion {
 }
 
 /** ② 이후 들고 다니는 입력 — 서버는 ProposalRequest·RunIn 으로 읽는다(모르는 칸은 무시). */
+/** ② 에서 제안자가 고친 검색어 (ADR 0082) — 국문·영문 각 5개까지. 없으면 앱이 뽑은 검색어 */
+export interface SearchTermsInput {
+  ko: string[];
+  en: string[];
+}
+
+/** ② 검색어 칩 — 지금 쓰인 검색어와 출처(auto 앱이 뽑음 · user 직접 넣음), 앱이 덧붙인 넓힌 검색어 */
+export interface SearchTermsView {
+  edited: boolean;
+  ko: { text: string; origin: "auto" | "user" | string }[];
+  en: { text: string; origin: "auto" | "user" | string }[];
+  auto: SearchTermsInput;
+  widened: string[];
+  limit: number;
+  max_chars: number;
+  /** 외부 자료원에 보내는 검색어 수(앞에서부터) */
+  sent: number;
+}
+
 export type PrecheckRequest = ProposalRequest & {
   method?: string;
   scope?: string;
@@ -61,6 +80,8 @@ export interface PrecheckAlert extends OverlapAlert {
   match?: string;
   /** 실시간 검색의 넓힌 검색어로 들어온 자료 (ADR 0080) */
   widened?: boolean;
+  /** 고친 검색어 목록에는 없지만 확인이 필요해 남긴 행 (ADR 0082) — 차단은 검색어와 무관하다 */
+  pinned?: boolean;
   /** 자료원 이름 (사내 과제 현황·알리오 공시 연구보고서 …) */
   source_label?: string;
   /** 같은 연작 묶음 (ADR 0043) — 제목이 연도·차수만 다른 과제를 한 줄로. 판이 하나면 null */
@@ -171,6 +192,8 @@ export interface PrecheckFlowOut extends Omit<PrecheckOut, "alerts" | "recommend
   judgment?: JudgmentInfo;
   core_keywords?: string[];
   keyword_origin?: string;
+  /** ② 검색어 칩 (ADR 0082) */
+  search_terms?: SearchTermsView;
   released?: boolean;
   released_note?: string | null;
   gate_reason?: string | null;

@@ -16,6 +16,10 @@ export interface paths {
          * @description 인증 없이. `version` 은 배포된 커밋·시각(공개 저장소 해시, 비밀 없음) — 화면 하단
          *     표시용. `llm` 은 Argon 연결 상태 {gemini: ok|key_invalid|quota|unavailable|unknown, since}
          *     — 열거값·시각만(주소·모델명·오류 문구·건수 없음, ADR 0055). 화면 위 알림 띠가 읽는다.
+         *     `login` 은 공용 계정 잠금 여부 {guest: ok|locked} — 열거값만(아이디·횟수·남은 시간 없음,
+         *     ADR 0068). `guest_ai` 는 공용 계정의 하루 AI 호출 상한 도달 여부 ok|capped (ADR 0069,
+         *     상한을 0 으로 두면 늘 ok). `usage` 는 오늘 센 호출 수 {guest_ai_calls, gemini_calls,
+         *     figure_images, kipris_calls} — 숫자만(아이디·접속 주소·내용 없음, ADR 0070).
          */
         get: operations["healthz_healthz_get"];
         put?: never;
@@ -709,7 +713,8 @@ export interface paths {
         };
         /**
          * Outline Route
-         * @description ③ 섹션 설계도(Q2, pipeline.outline). 없으면 404.
+         * @description ③ 섹션 설계도(Q2, pipeline.outline). 설계도가 없는 것(단계가 꺼져 있거나 아직 전)은
+         *     오류가 아니다 — 200 + outline null.
          */
         get: operations["outline_route_v1_runs__run_id__outline_get"];
         put?: never;
@@ -2071,6 +2076,8 @@ export interface components {
             reference_ids?: string[];
             /** @description 문제 정의 카드 (① 진단 결과 + 제안자 수정, 판정·차단에 쓰지 않음) */
             problem_card?: components["schemas"]["ProblemCard"] | null;
+            /** @description ② 에서 고친 검색어 (국문·영문 각 5개까지, 차단 판정에 쓰지 않음) */
+            search_terms?: components["schemas"]["SearchTerms"] | null;
             /**
              * Department
              * @description 제안부서 (양식 칸에만 쓴다)
@@ -2206,6 +2213,8 @@ export interface components {
             reference_ids?: string[];
             /** @description 문제 정의 카드 (① 진단 결과 + 제안자 수정, 판정·차단에 쓰지 않음) */
             problem_card?: components["schemas"]["ProblemCard"] | null;
+            /** @description ② 에서 고친 검색어 (국문·영문 각 5개까지, 차단 판정에 쓰지 않음) */
+            search_terms?: components["schemas"]["SearchTerms"] | null;
             /**
              * Department
              * @description 제안부서 (양식 칸에만 쓴다)
@@ -2349,6 +2358,8 @@ export interface components {
             reference_ids?: string[];
             /** @description 문제 정의 카드 (① 진단 결과 + 제안자 수정, 판정·차단에 쓰지 않음) */
             problem_card?: components["schemas"]["ProblemCard"] | null;
+            /** @description ② 에서 고친 검색어 (국문·영문 각 5개까지, 차단 판정에 쓰지 않음) */
+            search_terms?: components["schemas"]["SearchTerms"] | null;
             /**
              * Department
              * @description 제안부서 (양식 칸에만 쓴다)
@@ -2533,6 +2544,8 @@ export interface components {
             reference_ids?: string[];
             /** @description 문제 정의 카드 (① 진단 결과 + 제안자 수정, 판정·차단에 쓰지 않음) */
             problem_card?: components["schemas"]["ProblemCard"] | null;
+            /** @description ② 에서 고친 검색어 (국문·영문 각 5개까지, 차단 판정에 쓰지 않음) */
+            search_terms?: components["schemas"]["SearchTerms"] | null;
             /**
              * Department
              * @description 제안부서 (양식 칸에만 쓴다)
@@ -2705,6 +2718,8 @@ export interface components {
             reference_ids?: string[];
             /** @description 문제 정의 카드 (① 진단 결과 + 제안자 수정, 판정·차단에 쓰지 않음) */
             problem_card?: components["schemas"]["ProblemCard"] | null;
+            /** @description ② 에서 고친 검색어 (국문·영문 각 5개까지, 차단 판정에 쓰지 않음) */
+            search_terms?: components["schemas"]["SearchTerms"] | null;
             /**
              * Department
              * @description 제안부서 (양식 칸에만 쓴다)
@@ -2750,6 +2765,21 @@ export interface components {
             k?: number;
             /** Orgs */
             orgs?: string[] | null;
+        };
+        /**
+         * SearchTerms
+         * @description ② 에서 제안자가 고친 검색어 (ADR 0082) — 국문은 ScienceON·NTIS·KIPRIS, 영문은 OpenAlex 로
+         *     보내고, 국문은 겹친 핵심어를 셀 때도 쓴다. 없으면(None) 앱이 입력에서 뽑은 검색어를 쓴다.
+         *
+         *     제안자 입력값이다: 개수·길이만 여기서 막고, 특수문자·검색 연산자·개인정보 정리는 쓰는 곳
+         *     (`domain/rules/live_search.user_keywords`)이 자동 검색어와 같은 함수로 한다. 중복 차단은 이
+         *     값과 무관하게 제안 내용으로 판정한다.
+         */
+        SearchTerms: {
+            /** Ko */
+            ko?: string[];
+            /** En */
+            en?: string[];
         };
         /**
          * SectionAnswersIn

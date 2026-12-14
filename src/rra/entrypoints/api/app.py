@@ -15,9 +15,11 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import secrets
+from collections import OrderedDict
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -50,13 +52,15 @@ from rra.application.services.run_manager import (
 from rra.application.usecases.login import LoginFailed
 from rra.application.usecases.similar_rows import default_choice_list, similar_count
 from rra.domain.models import PrecheckResult, Principal, ProposalRequest, ProposerInfo
+from rra.domain.models.live_search import LiveKeywords
 from rra.domain.models.proposer import Person
 from rra.domain.models.recommendation import MAX_TOTAL_RECOMMENDATIONS, ProjectRecommendation
-from rra.domain.models.request import validation_message
+from rra.domain.models.request import MAX_SEARCH_TERMS, validation_message
 from rra.domain.models.review import EditRequest, EvidenceDecisionRequest
 from rra.domain.models.run import ACTIVE, is_valid_run_id
 from rra.domain.rules import agent_policy as policy
 from rra.domain.rules import auth_policy
+from rra.domain.rules.live_search import terms_signature, user_keywords
 from rra.domain.rules.overlap import ALL_SOURCES, SOURCE_LABELS
 from rra.domain.rules.precheck_view import GATE_BLOCKING, PENDING_JUDGMENT, RELEASED_NOTE
 from rra.domain.rules.recommendation import (
@@ -67,6 +71,7 @@ from rra.domain.rules.recommendation import (
 )
 from rra.domain.rules.review_flow import InvalidTransition
 from rra.domain.rules.run_title import ascii_filename, hwpx_filename
+from rra.domain.rules.search_terms import EMPTY_TERMS, merge_display, terms_view
 from rra.domain.rules.similar_choice import (
     EVENT_APPLY,
     EVENT_GENERATE,
@@ -158,6 +163,7 @@ API_VERSION = "v1"
 DEFAULT_K = 5
 MAX_K = 20
 MAX_ORGS = 10
+USER_ROWS_MAX = 200  # 고친 검색어로 본 표시용 행 메모 수 (ADR 0082)
 HWPX_MEDIA_TYPE = "application/hwp+zip"
 PROBLEM_JSON = "application/problem+json"
 SSE_MAX_SEC = 30 * 60
@@ -741,8 +747,31 @@ def create_app(
             return None
         return await live_search.prepare(_owner_key(request), req)
 
+    # ② 검색어 고치기 (ADR 0082): (제안 내용 + 고친 검색어) → 그 검색어로 본 표시용 행. 차단 판정의
+    # 행(제안 내용만)과 `merge_display` 로 합쳐 보인다 — 프로세스 안 메모, 없으면 내용 판정의 행만
+    user_rows: OrderedDict[str, list[Any]] = OrderedDict()
+
+    def _terms_key(req: ProposalRequest) -> str:
+        body = f"{req.search_text()}\n{terms_signature(req)}"
+        return hashlib.sha256(body.encode("utf-8")).hexdigest()
+
+    def _remember_user_rows(req: ProposalRequest, rows: list[Any]) -> None:
+        key = _terms_key(req)
+        user_rows[key] = rows
+        user_rows.move_to_end(key)
+        while len(user_rows) > USER_ROWS_MAX:
+            user_rows.popitem(last=False)
+
+    def _display_rows(req: ProposalRequest, alerts: list[Any]) -> list[Any]:
+        """고친 검색어가 있으면 그 검색어로 본 행을 합친다. 차단 여부는 alerts(제안 내용만)의 것."""
+        if req.search_terms is None or user_keywords(req) is None:
+            return alerts
+        rows = user_rows.get(_terms_key(req))
+        return alerts if rows is None else merge_display(alerts, rows)
+
     def _choice_view(req: ProposalRequest, alerts: list[Any]) -> dict[str, Any]:
         """② 제안자 선택을 반영한 행·차단 여부·차단 해제·다음 버튼이 막힌 이유 (레인 A)."""
+        alerts = _display_rows(req, alerts)
         choices = req.choice_map()
         shown, released = apply_choices(alerts, choices)
         blocking = effective_blocking(alerts, choices)
@@ -825,6 +854,66 @@ def create_app(
             "live_search": live_search_payload(live),
         }
 
+    def _terms_payload(
+        live: Any | None, auto: Any | None, result: Any = None, *, mine: Any | None = None
+    ) -> dict[str, Any]:
+        """화면의 검색어 칩 (ADR 0082) — 지금 쓰인 검색어·출처·자동으로 넓힌 검색어. 실시간 검색이
+        꺼져 있으면 판정에 쓴 핵심어(result.core_keywords)를 보인다."""
+        used = getattr(live, "keywords", None) if live is not None else None
+        if mine is not None:  # 제안자가 고친 검색어 — 실시간 검색이 꺼져 있어도 그대로 보인다
+            used = mine
+        if (used is None or not (used.ko or used.en)) and result is not None:
+            origin = getattr(result, "keyword_origin", None) or "rule"
+            used = LiveKeywords(
+                ko=list(getattr(result, "core_keywords", None) or [])[:MAX_SEARCH_TERMS],
+                origin=origin if origin in ("argon", "local", "rule", "user") else "rule",
+            )
+        widened = [
+            q for s in (getattr(live, "sources", None) or []) for q in (s.widened_queries or [])
+        ]
+        sent = getattr(getattr(live_search, "config", None), "max_queries", 3)
+        view = terms_view(used, auto, widened=widened, sent=sent)
+        for lang in ("ko", "en"):
+            view[lang] = [{**c, "text": _clean(c["text"])} for c in view[lang]]
+        view["widened"] = [_clean(q) for q in view["widened"]]
+        return view
+
+    async def _precheck_with_terms(
+        request: Request, req: ProposalRequest, svc: Any, live: Any | None, live_ids: list[str]
+    ) -> dict[str, Any]:
+        """제안자가 고친 검색어로 다시 본 ② (ADR 0082). 차단·AI 판정은 제안 내용만으로 본 결과
+        (메모, 없으면 새로)를 그대로 쓰고, 고친 검색어로는 표시용 행과 실시간 검색만 바꾼다."""
+        base = req.without_search_terms()
+        auto = await live_search.keywords_for(base) if live_search is not None else None
+        content = svc.memo(base)
+        if content is None:
+            core = list(auto.ko) if auto is not None and auto.ko else None
+            content = await svc.rule_stage(
+                base,
+                core_keywords=core,
+                keyword_origin=str(auto.origin) if core else None,
+                remember=True,
+            )
+        judged = await cancel_on_disconnect(request, svc.current(base)) or content
+        if auto is None or not (auto.ko or auto.en):
+            # 실시간 검색이 없으면 제안 내용 판정에 쓴 핵심어가 "처음 검색어" 다
+            auto = LiveKeywords(ko=list(judged.core_keywords)[:MAX_SEARCH_TERMS], origin="rule")
+        mine = user_keywords(req)
+        shown = await svc.rule_stage(
+            req, core_keywords=list(mine.ko) or None, keyword_origin="user", display=True
+        )
+        _remember_user_rows(req, list(shown.alerts))
+        result = judged.model_copy(
+            update={
+                "related_research": shown.related_research,
+                "core_keywords": list(shown.core_keywords),
+                "keyword_origin": "user",
+            }
+        )
+        out = _precheck_body(req, result, live_ids, live)
+        out["search_terms"] = _terms_payload(live, auto, result, mine=mine)
+        return out
+
     @app.post(f"/{API_VERSION}/precheck")
     async def precheck_route(
         request: Request,
@@ -838,6 +927,9 @@ def create_app(
         판정한다. reranker 점수·핵심 키워드(실시간 검색의 Argon 키워드) 규칙 판정 → 상위
         10건 AI 같음 판정(Argon → 로컬 → 규칙). 과제 추천 LLM 이 있고 recommend.auto 면
         차별화 과제안을 AI 판정과 동시에 1회 붙인다. 활용·차별화 제안은 [유사함] 을 고른 뒤에만."""
+        if req.search_terms is not None and user_keywords(req) is None:
+            # 검색어를 모두 지웠다(또는 정리하고 남는 것이 없다) — 다시 검색하지 않는다 (ADR 0082)
+            raise HTTPException(422, EMPTY_TERMS)
         live = await _live(request, req)
         live_ids = list(live.doc_ids) if live is not None else []
         core = None
@@ -848,12 +940,16 @@ def create_app(
         svc = _svc(request, "precheck")
         rec_out: dict[str, Any] | None = None
         budget_hit = False
+        if req.search_terms is not None and hasattr(svc, "rule_stage") and hasattr(svc, "memo"):
+            return await _precheck_with_terms(request, req, svc, live, live_ids)
         if stage == "rule" and hasattr(svc, "rule_stage"):
             rule = await svc.rule_stage(
                 req, core_keywords=core, keyword_origin=origin, remember=True
             )
             pending = getattr(svc, "same_judge", None) is not None and bool(rule.alerts)
-            return _precheck_body(req, rule, live_ids, live, pending=pending)
+            out = _precheck_body(req, rule, live_ids, live, pending=pending)
+            out["search_terms"] = _terms_payload(live, None, rule)
+            return out
         if hasattr(svc, "rule_stage"):
             rule = await svc.rule_stage(
                 req, core_keywords=core, keyword_origin=origin, remember=True

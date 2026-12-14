@@ -22,7 +22,8 @@ LiveSourceState = Literal["ok", "timeout", "ip_blocked", "error", "off", "rate_l
 # done=모든 자료원 ok(또는 off), partial=끝났지만 일부 자료원 실패, pending=아직 도는 중, off=기능
 # 꺼짐
 LiveStatus = Literal["done", "partial", "pending", "off"]
-KeywordOrigin = Literal["argon", "local", "rule", "none"]
+# user = 제안자가 ② 에서 고친 검색어 (ADR 0082)
+KeywordOrigin = Literal["argon", "local", "rule", "none", "user"]
 MAX_KEYWORDS = 5
 MIN_KEYWORDS = 3
 

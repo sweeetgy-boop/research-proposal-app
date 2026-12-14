@@ -86,6 +86,9 @@ class OverlapAlert(BaseModel):
     match: str = ""  # 겹친 핵심어가 가장 많이 든 문서 문장 (비신뢰 — 수집 문서 글)
     widened: bool = False  # 실시간 검색의 넓힌 검색어로 들어온 자료 (ADR 0080)
     thin: bool = False  # 제목과 몇 줄뿐인 기록 (본문·요약이 짧다)
+    # 제안자가 고친 검색어 목록에는 없지만 확인이 필요해 남긴 행 (ADR 0082) — 차단은 검색어와
+    # 무관하다
+    pinned: bool = False
 
 
 class RelatedResearch(BaseModel):
