@@ -112,6 +112,7 @@ from rra.domain.rules.recommendation import (
     DISCARD_DUPLICATE,
     DISCARD_SELF_OVERLAP,
     NEW_AREA_HINT,
+    all_overlap_text,
     near_duplicate,
     no_recommendation_text,
     overlaps_similar,
@@ -648,12 +649,20 @@ class RecommendProjects:
                 if again_local:
                     base = {**base, "fallback_local": True}
         kept: list[ProjectRecommendation] = []
+        overlapped: list[dict[str, str]] = []  # 다시 받아도 기존 과제와 같아 뺀 안
         overlap_regenerated = overlap_found = 0
         if self.card_check is not None and items:  # ② 판정과 같은 기준의 카드 겹침 재판정
             before = getattr(self.card_check, "calls", 0)
-            kept, overlap_found, overlap_regenerated, more_calls = await self._check_cards(
+            (
+                kept,
+                overlap_found,
+                overlap_regenerated,
+                more_calls,
+                overlapped,
+            ) = await self._check_cards(
                 req, prompt, docs, sent_chunks, items, similar, core_keywords, shown, refs
             )
+            discarded = [*discarded, *overlapped]
             transfer["calls"] = (
                 int(transfer["calls"])
                 + more_calls
@@ -671,9 +680,13 @@ class RecommendProjects:
         reason = None
         model_reason = data.get("no_recommendation_reason")
         if not kept:
-            reason = no_recommendation_text(
-                model_reason if isinstance(model_reason, str) else None, len(discarded)
-            )
+            if overlapped and len(overlapped) == len(items):
+                # 만든 안이 모두 기존 과제와 겹쳤다 — 억지로 채우지 않는다 (2026-12-14, ADR 0076)
+                reason = all_overlap_text(len(overlapped))
+            else:
+                reason = no_recommendation_text(
+                    model_reason if isinstance(model_reason, str) else None, len(discarded)
+                )
         return _finish(
             req,
             RecommendationResult(
@@ -701,9 +714,11 @@ class RecommendProjects:
         core_keywords: list[str] | None,
         shown: Any,
         refs: list[Document] | None = None,
-    ) -> tuple[list[ProjectRecommendation], int, int, int]:
-        """카드 겹침 재판정 → "같다" 카드만 한 번 다시 받기 → 다시 판정 → 경고 칸·가까움 순 정렬.
-        (카드, 처음 겹친 수, 다시 받은 수, 다시 받기 외부 호출 수)."""
+    ) -> tuple[list[ProjectRecommendation], int, int, int, list[dict[str, str]]]:
+        """카드 겹침 재판정 → "같다" 카드만 한 번 다시 받기 → 다시 판정 → 그래도 AI 가 "같다" 로
+        본 카드는 추천에서 뺀다(앱이 추천한 안이 스스로 차단되는 모순을 없앤다, ADR 0076) → 경고
+        칸·가까움 순 정렬. AI 확인이 실패한 카드(규칙 기준)는 빼지 않고 경고만 붙인다.
+        (카드, 처음 겹친 수, 다시 받은 수, 다시 받기 외부 호출 수, 뺀 안의 제외 기록)."""
         items = list(items)
         checks = await self.card_check(req, items, core_keywords)
         redo = [i for i, ch in enumerate(checks) if ch.ai_overlap]
@@ -739,11 +754,15 @@ class RecommendProjects:
             for i, ch in zip(order, rechecked, strict=True):
                 items[i] = replaced[i].model_copy(update={"regenerated": True})
                 checks[i] = ch
-        out = [
-            rec.model_copy(update=warning_fields(ch)) for rec, ch in zip(items, checks, strict=True)
-        ]
+        out: list[ProjectRecommendation] = []
+        overlapped: list[dict[str, str]] = []
+        for rec, ch in zip(items, checks, strict=True):
+            if ch.ai_overlap:
+                overlapped.append({"title": rec.title[:80], "reason": DISCARD_SELF_OVERLAP})
+            else:
+                out.append(rec.model_copy(update=warning_fields(ch)))
         out.sort(key=lambda r: r.closeness if r.closeness is not None else 0.0)
-        return out, len(redo), len(replaced), calls
+        return out, len(redo), len(replaced), calls, overlapped
 
     async def _with_refs(
         self,

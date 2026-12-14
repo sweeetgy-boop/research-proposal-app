@@ -246,6 +246,31 @@ def self_overlaps(original: Iterable[Any], probe: Iterable[Any], margin: float =
     return bool(self_overlap_docs(original, probe, margin))
 
 
+ALL_OVERLAP_TEXT = "추천할 과제 없음 — 만든 과제안 {n}건이 모두 기존 과제와 겹쳐 뺐습니다."
+MAX_GATE_TITLES = 2
+
+
+def all_overlap_text(overlapped: int) -> str:
+    """남은 안이 없고, 만든 안이 모두 기존 과제와 겹쳐서(AI '같다') 빠졌을 때 — 억지로 채우지
+    않는다."""
+    return ALL_OVERLAP_TEXT.format(n=overlapped)
+
+
+def card_request(req: ProposalRequest, rec: ProjectRecommendation) -> ProposalRequest:
+    """제안자가 이 안을 고르면([이 안으로 진행]) 다음 단계로 가는 입력 — 웹
+    `features/precheck/model.cardFields` 와 같은 칸(가제·목표·방법·범위·차별화 방향). 추천을
+    보여 주기 전에 이 입력으로 생성 게이트와 같은 판정을 미리 돌린다 (ADR 0076)."""
+    return req.model_copy(
+        update={
+            "title_hint": rec.title,
+            "goal": rec.goal or req.goal,
+            "method": rec.method or "",
+            "scope": rec.scope or "",
+            "differentiation": rec.differentiation,
+        }
+    )
+
+
 def no_recommendation_text(model_reason: str | None, excluded: int) -> str:
     """추천 0건일 때 보여 줄 사유 — 모델 사유 + 검증 제외 건수."""
     reason = _text(model_reason) or "추천할 만한 차별화 방향이 없음"

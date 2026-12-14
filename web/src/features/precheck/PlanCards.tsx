@@ -150,7 +150,7 @@ export function PlanCards({
         {novel && <NovelContext rec={novel} onAddReference={onFindReferences} />}
         <EmptyState
           icon={Lightbulb}
-          title={rec ? "추천 0건" : "과제안 없음"}
+          title={rec ? "추천할 과제 없음" : "과제안 없음"}
           description={reason}
           action={
             <div className="space-y-3" data-testid="plan-empty-actions">
@@ -244,6 +244,7 @@ function PlanCard({ card: c, chosen, onPick }: { card: PlanRecommendation; chose
   const shown = open ? refs : refs.slice(0, REFS_SHOWN);
   const overlapTitles = c.overlap_titles ?? [];
   const warn = overlapTitles.length > 0 || c.overlap_warning.length > 0;
+  const gateTitles = c.gate_titles ?? [];
   return (
     <Card className={chosen ? "border-primary" : undefined} data-testid="plan-card">
       <CardHeader>
@@ -294,6 +295,19 @@ function PlanCard({ card: c, chosen, onPick }: { card: PlanRecommendation; chose
         </dl>
         {c.regenerated && (
           <p className="mt-2 text-xs text-muted-foreground">기존 과제와 겹쳐 겹치는 부분을 피해 한 번 다시 만든 안입니다.</p>
+        )}
+        {gateTitles.length > 0 && (
+          <div role="status" className="mt-2 rounded-md border border-warning/30 bg-apricot p-2 text-sm" data-testid="gate-overlap">
+            <p>
+              기존 과제와 일부 겹침:{" "}
+              {gateTitles.map((t, i) => (
+                <React.Fragment key={i}>
+                  {i > 0 ? ", " : ""}「<UntrustedText text={t} />」
+                </React.Fragment>
+              ))}
+            </p>
+            <p className="mt-1 text-xs text-muted-foreground">이 안으로 진행하면 다음 단계로 넘어갈 때 겹치는 과제를 확인해야 합니다.</p>
+          </div>
         )}
         {warn && (
           <div role="status" className="mt-2 rounded-md border border-warning/30 bg-apricot p-2 text-sm" data-testid="overlap-warning">

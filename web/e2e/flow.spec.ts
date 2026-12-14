@@ -71,7 +71,7 @@ test.describe("전체 흐름 ①→⑥", () => {
     await login(page);
     await fillIdea(page, " (추천 없음)");
     await goPrecheck(page);
-    await expect(page.getByText("추천 0건")).toBeVisible();
+    await expect(page.getByText("추천할 과제 없음").first()).toBeVisible();
     await page.getByRole("button", { name: "원래 아이디어로 진행" }).click();
     await expect(page).toHaveURL(/\/new\/brief$/);
     await page.getByRole("button", { name: /다음: 보강 질문/ }).click();

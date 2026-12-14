@@ -69,6 +69,9 @@ export interface IdeaState {
   ackIds?: string[];
   /** ③ 보강 질문에 적던 답(질문 글 → 답) — ② 를 다녀오거나 새로 고쳐도 남는다 */
   clarifyDraft?: Record<string, string>;
+  /** ③ 에서 받은 보강 질문(입력 서명과 함께) — 새로 고쳐도 같은 질문이 보여 적던 답이 제자리에 남는다(모델을 다시 부르지 않는다).
+   *  입력이 바뀌면 서명이 달라 다시 받는다 */
+  clarifyCache?: { sig: string; data: unknown } | null;
 }
 
 /** 진단에 쓰는 네 칸의 서명 — 한 칸이라도 비면 null(진단하지 않는다). 앞뒤 공백은 무시 */
@@ -116,6 +119,7 @@ function initial(): IdeaState {
     gateAlerts: null,
     ackIds: [],
     clarifyDraft: {},
+    clarifyCache: null,
   };
 }
 

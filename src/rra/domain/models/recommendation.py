@@ -65,6 +65,10 @@ class ProjectRecommendation(BaseModel):
         None  # argon | local | rule(AI 확인 실패 — 규칙 기준) | None(확인 안 함)
     )
     regenerated: bool = False  # 겹쳐서 겹치는 부분을 피하라는 지시로 한 번 다시 받은 안
+    # 이 안을 고른 입력으로 생성 요청을 하면 확인이 필요한 기존 과제(생성 게이트와 같은 판정,
+    # ADR 0076) 제목 1~2건 (비신뢰). 비어 있으면 그런 과제가 없다 — 화면은 "기존 ○○ 과제와 일부
+    # 겹침" 으로 보인다
+    gate_titles: list[str] = Field(default_factory=list)
     closeness: float | None = None  # 가장 가까운 기존 과제와의 가까움(정렬용, 낮을수록 다름)
     difference: str | None = None  # 차별성 판단: high | mid | low (판단 — 화면에 "판단" 표시)
     refs: list[RecommendationRef] = Field(default_factory=list)  # 근거 과제·자료 (제목·자료원)

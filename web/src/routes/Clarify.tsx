@@ -49,11 +49,19 @@ export default function Clarify() {
   const [showPolicy, setShowPolicy] = React.useState(false);
   const started = React.useRef(false); // 생성 요청 뒤 입력을 비울 때 /new 로 되돌아가지 않도록
 
+  // 받은 질문은 입력 서명과 함께 화면 상태에 둔다 — 새로 고쳐도 같은 질문이 보이고(모델을 다시 부르지 않는다) 적던 답이 남는다
+  const sig = React.useMemo(() => JSON.stringify(idea.request), [idea.request]);
+  const cached = idea.clarifyCache?.sig === sig ? (idea.clarifyCache.data as ClarifyOutV2) : undefined;
   const q = useQuery({
     queryKey: ["clarify", idea.request],
-    queryFn: () => clarifyV2(idea.request),
+    queryFn: async () => {
+      const out = await clarifyV2(idea.request);
+      if (out.status !== "failed") updateIdea({ clarifyCache: { sig, data: out } });
+      return out;
+    },
     enabled: !!idea.precheck,
     staleTime: Infinity,
+    initialData: cached,
   });
   const data = q.data;
   const questions = (data?.questions ?? []).filter((x) => x.topic !== "policy");

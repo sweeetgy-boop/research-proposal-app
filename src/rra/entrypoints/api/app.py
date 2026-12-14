@@ -51,7 +51,7 @@ from rra.application.usecases.login import LoginFailed
 from rra.application.usecases.similar_rows import default_choice_list, similar_count
 from rra.domain.models import PrecheckResult, Principal, ProposalRequest, ProposerInfo
 from rra.domain.models.proposer import Person
-from rra.domain.models.recommendation import MAX_TOTAL_RECOMMENDATIONS
+from rra.domain.models.recommendation import MAX_TOTAL_RECOMMENDATIONS, ProjectRecommendation
 from rra.domain.models.request import validation_message
 from rra.domain.models.review import EditRequest, EvidenceDecisionRequest
 from rra.domain.models.run import ACTIVE, is_valid_run_id
@@ -59,7 +59,12 @@ from rra.domain.rules import agent_policy as policy
 from rra.domain.rules import auth_policy
 from rra.domain.rules.overlap import ALL_SOURCES, SOURCE_LABELS
 from rra.domain.rules.precheck_view import GATE_BLOCKING, PENDING_JUDGMENT, RELEASED_NOTE
-from rra.domain.rules.recommendation import apply_recommendation, recommendation_hint
+from rra.domain.rules.recommendation import (
+    MAX_GATE_TITLES,
+    apply_recommendation,
+    card_request,
+    recommendation_hint,
+)
 from rra.domain.rules.review_flow import InvalidTransition
 from rra.domain.rules.run_title import ascii_filename, hwpx_filename
 from rra.domain.rules.similar_choice import (
@@ -680,6 +685,7 @@ def create_app(
             result = await svc(req, alerts, similar_only=True, **extra, **mark)
         else:
             result = await svc(req, alerts, **mark)
+        result = await _with_gate_titles(request, req, result)
         rec_id = recommendation_sessions.put(req, result)
         out = {
             "id": rec_id,
@@ -689,6 +695,34 @@ def create_app(
         # 응답 최상위 alerts 에 합치는 것은 부른 쪽(_with_novelty_rows) — 여기는 행만 넘긴다
         out[_NOVELTY_ROWS] = list(getattr(result, "novelty_alerts", []) or [])
         return out
+
+    async def _gate_rows(request: Request, req: ProposalRequest) -> list[Any]:
+        """생성 게이트 — 이 입력으로 생성하면 확인(acknowledged)이 필요한 과제. 판정 기록이 있으면
+        그 결과, 없으면 규칙 판정(LLM 없음). [관련 없음] 으로 고른 행은 뺀다."""
+        alerts = list(await _svc(request, "precheck")(req))
+        shown, _ = apply_choices(alerts, req.choice_map())
+        return [a for a in shown if a.blocking]
+
+    async def _with_gate_titles(request: Request, req: ProposalRequest, result: Any) -> Any:
+        """추천 과제안마다 "이 안을 고르면 생성 때 확인이 필요한 과제" 를 미리 본다 (ADR 0076).
+        제안자가 고른 뒤의 입력(`card_request`)으로 생성 게이트와 같은 판정 — 걸리면 그 과제 제목을
+        카드에 싣는다(빼지는 않는다 — AI 가 '같다' 로 본 안은 유스케이스가 이미 뺐다). novel 갈래는
+        과제명만 바꾸므로 여기서 보지 않는다(② [다음] 이 본다)."""
+        recs = list(getattr(result, "recommendations", None) or [])
+        if not recs or getattr(result, "mode", "differentiate") == "novel":
+            return result
+        out = []
+        for rec in recs:
+            if not isinstance(rec, ProjectRecommendation):
+                return result
+            try:
+                rows = await _gate_rows(request, card_request(req, rec))
+            except Exception:  # noqa: BLE001 — 미리 보기 실패는 추천을 막지 않는다 (② [다음] 이 다시 본다)
+                logger.warning("api.recommend.gate_check_failed")
+                rows = []
+            titles = [a.title for a in rows[:MAX_GATE_TITLES]]
+            out.append(rec.model_copy(update={"gate_titles": titles}))
+        return result.model_copy(update={"recommendations": out})
 
     def _with_novelty_rows(
         rec: dict[str, Any] | None, alerts: list[Any]
@@ -1072,6 +1106,7 @@ def create_app(
             )
         except BudgetExhausted as exc:
             raise HTTPException(409, "오늘 외부 AI 호출 한도에 이르렀습니다.") from exc
+        more = await _with_gate_titles(request, req, more)
         added = [r.model_copy(update={"added": True}) for r in more.recommendations[:room]]
         cards = [*shown, *added]
         merged = before.model_copy(
@@ -1259,6 +1294,7 @@ def create_app(
             alerts = list(await _svc(request, "precheck")(req))
         if not body.acknowledged:  # 차단 경보는 담당자가 확인해야 생성한다 (may_generate)
             # [관련 없음] 으로 고른 차단 행은 빠진다 — 차단 행을 모두 고르면 차단 해제 (레인 A)
+            # (같은 판정: _gate_rows — ② [다음] 의 확인과 추천 과제안 미리 보기가 쓴다)
             shown, _ = apply_choices(alerts or [], choices)
             if not policy.may_generate(shown, acknowledged=False):
                 # 화면은 code=overlap_unconfirmed 로 "유사과제 확인 단계로" 버튼을 보인다

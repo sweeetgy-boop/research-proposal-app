@@ -294,23 +294,41 @@ async def test_overlapping_card_is_regenerated_once_before_shown_and_sorted():
     assert out.recommendations[0].refs[0].title == "연도별 수송수요 예측"  # 근거는 제목으로
 
 
-async def test_still_overlapping_card_shows_titles_and_judge_reason():
+async def test_card_still_judged_same_after_one_retry_is_dropped_not_padded():
+    """다시 받아도 AI 가 '같다' 로 본 안은 추천에서 뺀다 — 앱이 추천한 안이 스스로 차단되는 모순을
+    없앤다(ADR 0076). 남는 안이 없으면 억지로 채우지 않고 '추천할 과제 없음'."""
     weather = _card("기상 변수 반영 수송수요 예측", "기상 변수를 넣어 수송수요를 예측함")
     weather2 = _card("기상 예보 연계 수송수요 예측", "기상 예보를 넣어 수송수요를 예측함")
     uc, llm, judge, _, alerts = _recommender(
         [_reply(weather), _reply(weather2)],
         [
             _card_verdicts(("c1", "own:weather", "same", "둘 다 기상 변수를 넣은 수요 예측 모형")),
-            _card_verdicts(("c1", "own:weather", "same", "")),  # 이유 없음 → 제목만
+            _card_verdicts(("c1", "own:weather", "same", "")),
         ],
     )
     out = await uc(REQ, alerts, similar_only=True)
-    (card,) = out.recommendations
-    assert card.regenerated and card.title == "기상 예보 연계 수송수요 예측"
-    assert card.overlap_warning == ["own:weather"]
-    assert card.overlap_titles == ["기상 반영 수송수요 예측"]
-    assert card.overlap_reason == ""  # 판정이 이유를 주지 않으면 지어내지 않는다
-    assert card.difference == "low" and card.overlap_by == "argon"
+    assert out.recommendations == []
+    assert out.discarded[-1] == {"title": "기상 예보 연계 수송수요 예측", "reason": "self_overlap"}
+    assert out.no_recommendation_reason.startswith("추천할 과제 없음")
+    assert out.overlap_found == 1 and out.overlap_regenerated == 1
+    assert len(llm.calls) == 2  # 다시 받기는 한 번뿐 — 더 받아 채우지 않는다
+
+
+async def test_only_the_overlapping_card_is_dropped_and_others_stay():
+    weather = _card("기상 변수 반영 수송수요 예측", "기상 변수를 넣어 수송수요를 예측함")
+    opening = _card("신설역 개통 초기 월별 수요 보정", "신설역 개통 초기 월별 수요를 보정함")
+    weather2 = _card("기상 예보 연계 수송수요 예측", "기상 예보를 넣어 수송수요를 예측함")
+    uc, _llm, _judge, _, alerts = _recommender(
+        [_reply(weather, opening), _reply(weather2)],
+        [
+            _card_verdicts(("c1", "own:weather", "same", "둘 다 기상 변수를 넣은 수요 예측 모형")),
+            _card_verdicts(("c1", "own:weather", "same", "")),
+        ],
+    )
+    out = await uc(REQ, alerts, similar_only=True)
+    assert [c.title for c in out.recommendations] == ["신설역 개통 초기 월별 수요 보정"]
+    assert {"title": "기상 예보 연계 수송수요 예측", "reason": "self_overlap"} in out.discarded
+    assert out.no_recommendation_reason is None
 
 
 def test_warning_fields_use_judge_reason_and_rule_fallback_has_no_reason():
