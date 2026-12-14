@@ -99,7 +99,7 @@ def enforce_section_evidence(
         if evidence_required and not ev and s.origin != "app":
             dropped.append(f"{section.key}: 근거 없음 → 폐기: {s.text[:40]}")
             continue
-        kept.append(Sentence(text=s.text, evidence=ev, origin=s.origin))
+        kept.append(s.model_copy(update={"evidence": ev}))
     return Section(key=section.key, sentences=kept, choices=list(section.choices)), dropped
 
 

@@ -340,3 +340,80 @@ async def test_snapshot_carries_table_facts_and_numbers_lint_uses_them(req, repo
     finally:
         mod.MAX_FACTS_PER_DOC = old
     assert len(capped.facts["alio:1"]) == 5 and all(f.year == 2026 for f in capped.facts["alio:1"])
+
+
+# ── 본문 강조(굵은 글씨, ADR 0074) ─────────────────────────
+MARKED = json.dumps(
+    [
+        {"text": "정확도를 **95% 이상**으로 높이는 것을 **목표로 함.", "evidence": ["alio:1#0"]},
+        {"text": "최종 결과물은 **구간별 예측 모형**임.", "evidence": ["alio:1#0"]},
+    ],
+    ensure_ascii=False,
+)
+
+
+async def test_emphasis_marks_become_bold_phrases_and_text_stays_plain(req, repo, rules):
+    from rra.domain.rules import emphasis
+
+    llm = FakeLLM([MARKED])
+    uc = make(llm, repo, rules)
+    uc.emphasis = True
+    composed = await uc.compose_section("prior_work", req, await uc.retrieve(req))
+    texts = [s.text for s in composed.section.sentences]
+    assert texts == [
+        "정확도를 95% 이상으로 높이는 것을 목표로 함.",
+        "최종 결과물은 구간별 예측 모형임.",
+    ]
+    # 근거 검증(Sentence 를 다시 만드는 단계)을 지나도 구절이 남는다. 짝 없는 표시는 일반 글씨
+    assert [s.bold for s in composed.section.sentences] == [["95% 이상"], ["구간별 예측 모형"]]
+    assert emphasis.INSTRUCTION in llm.calls[0]  # 작성 지시에 표시 규칙이 들어간다
+    assert composed.section.text == " ".join(texts) and "*" not in composed.section.text
+
+
+async def test_emphasis_off_sends_no_instruction_and_drops_marks(req, repo, rules):
+    from rra.domain.rules import emphasis
+
+    llm = FakeLLM([MARKED])
+    uc = make(llm, repo, rules)  # 기본값: 끔
+    composed = await uc.compose_section("prior_work", req, await uc.retrieve(req))
+    assert emphasis.INSTRUCTION not in llm.calls[0]
+    assert [s.bold for s in composed.section.sentences] == [[], []]
+    assert all("*" not in s.text for s in composed.section.sentences)  # 기호는 그래도 뗀다
+
+
+async def test_title_gets_no_emphasis_instruction_and_no_bold(req, repo):
+    from rra.domain.rules import emphasis
+
+    rules = LintRules(required_sections=["title"])
+    llm = FakeLLM([json.dumps([{"text": "**궤도 틀림** 예측 방법 개발", "evidence": []}])])
+    uc = GenerateProposal(llm, repo, FakePromptLibrary(), rules, ["title"], emphasis=True)
+    composed = await uc.compose_section("title", req, await uc.retrieve(req))
+    assert emphasis.INSTRUCTION not in llm.calls[0]
+    (s,) = composed.section.sentences
+    assert s.text == "궤도 틀림 예측 방법 개발" and s.bold == []
+
+
+async def test_finalize_cuts_emphasis_down_to_the_rules(req, repo, rules):
+    from rra.domain.models import Section, Sentence
+
+    uc = make(FakeLLM([]), repo, rules)
+    uc.emphasis = True
+    snap = await uc.retrieve(req)
+    long = "정확도를 95% 이상으로 높이고 보수 주기를 줄이며 비용도 낮추는 것을 목표로 함."
+    sections = [
+        Section(key="problem", sentences=[Sentence(text="문제 서술임.", bold=["문제 서술임."])]),
+        Section(
+            key="prior_work",
+            sentences=[
+                Sentence(
+                    text=long,
+                    evidence=["alio:1#0"],
+                    bold=["95% 이상", "보수 주기", "비용도 낮추는"],
+                )
+            ],
+        ),
+    ]
+    draft, _problems = uc.finalize("r1", req, snap, sections)
+    assert draft.section("problem").sentences[0].bold == []  # 문장 전체는 굵게 하지 않는다
+    assert draft.section("prior_work").sentences[0].bold == ["95% 이상", "보수 주기"]  # 문단당 2곳
+    assert draft.section("prior_work").sentences[0].text == long

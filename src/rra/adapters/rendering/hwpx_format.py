@@ -234,6 +234,14 @@ class Header:
             )
         if bold is False:
             xml = xml.replace("<hh:bold/>", "")
+        elif bold is True and "<hh:bold/>" not in xml:
+            # OWPML 순서: … offset, italic, bold, underline, strikeout … — underline 앞에 넣는다
+            at = xml.find("<hh:underline")
+            if at < 0:
+                at = xml.rfind("</hh:charPr>")
+            if at < 0:
+                return base_id
+            xml = xml[:at] + "<hh:bold/>" + xml[at:]
         return self._find_or_add(xml, self.chars, self._char_index, self._new_chars)
 
     def _find_or_add(

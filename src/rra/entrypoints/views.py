@@ -15,6 +15,7 @@ from typing import Any
 
 from rra.domain.models import STRATEGY_DRAFT_LABEL
 from rra.domain.models.review import ORIGIN_LABEL
+from rra.domain.rules import emphasis
 from rra.domain.rules.card_overlap import DIFFERENCE_LABELS
 from rra.domain.rules.doc_category import CATEGORY_LABELS, RESEARCH_SERVICE
 from rra.domain.rules.doc_refs import UNTITLED, source_name, source_of
@@ -47,6 +48,12 @@ from rra.entrypoints.views_series import series_payload
 
 def _same(text: str) -> str:
     return text
+
+
+def _with_bold(sec: Any) -> list[tuple[Any, list[str]]]:
+    """(문장, 굵게 보일 구절) — 규칙(문단당 2곳·한 구절·제외 항목)을 나가는 쪽에서 한 번 더 건다."""
+    sentences = list(sec.sentences)
+    return list(zip(sentences, emphasis.shown(sec.key, sentences), strict=True))
 
 
 def _source(sent: Any) -> str:
@@ -105,8 +112,9 @@ def draft_payload(view: Any, *, clean: Callable[[str], str] = _same) -> dict[str
                         "evidence": sent.evidence,
                         "source": _source(sent),
                         "origin": sent.origin,  # 로컬 작성 / Argon 보완 / Argon 추가 / 제안자 수정
+                        "bold": bold,  # 굵게 보일 구절 (text 는 기호 없는 글, ADR 0074)
                     }
-                    for i, sent in enumerate(sec.sentences)
+                    for i, (sent, bold) in enumerate(_with_bold(sec))
                 ],
                 "choices": _choices(sec, view),
             }
@@ -592,8 +600,9 @@ def version_payload(
                         "evidence": list(sent.evidence),
                         "origin": sent.origin,
                         "source": _source(sent),
+                        "bold": bold,
                     }
-                    for i, sent in enumerate(sec.sentences)
+                    for i, (sent, bold) in enumerate(_with_bold(sec))
                 ],
                 "choices": list(sec.choices),
             }
@@ -1413,8 +1422,9 @@ def rewrite_payload(view: Any, *, clean: Callable[[str], str] = _same) -> dict[s
                 "evidence": list(s.evidence),
                 "origin": s.origin,
                 "source": _source(s),
+                "bold": bold,
             }
-            for i, s in enumerate(view.candidate.sentences)
+            for i, (s, bold) in enumerate(_with_bold(view.candidate))
         ],
         "choices": list(view.candidate.choices),
         # 2026-10-28 레인 B: 새 문장 수·사유(0 이면 화면이 사유 + [다시 시도])·새로 쓰기 여부·작성자

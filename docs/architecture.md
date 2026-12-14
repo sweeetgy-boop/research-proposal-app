@@ -1458,3 +1458,18 @@ DocumentTables=DB 본문) → `usecases/extract_facts.ExtractTableFacts` → `Ta
 | 로그인·공개 | 직원 사번(HMAC)·공용 계정(scrypt)·관리 토큰, 공용 계정 internal 제외, Tailscale Funnel | 0026·0047 |
 | 화면 | Research Studio — 디자인 토큰 한 곳, 화면 안 로그인(주소 유지), 왼쪽 사이드바·위쪽 경로, 연구 작업실 홈, ⌘K 통합 검색(`GET /v1/search/docs`), 작성 가이드(`features/guide/content.tsx` = pilot-guide §2~§5.5), 접근 이름은 보이는 글자를 담는다(WCAG 2.5.3) | 0048~0051·0052 |
 | 배포 | 합쳐도 자동 재시작 없음, `tools/deploy.sh`, 보안·접속 오류는 즉시. 배포 기록의 "반영 PR" 은 병합 커밋 제목에서만 모으므로 squash 로 합친 PR 은 손으로 보탠다 | `docs/pilot-guide.md` §6.3 |
+
+### 4.26 본문 강조 — 중요한 구절 굵게 (2026-12-14, ADR 0074)
+
+- **흐름**: 작성 지시(`domain/rules/emphasis.INSTRUCTION`, `pipeline.yaml emphasis`) → 모델이 `**구절**` 표시 → 파싱
+  (`llm_output.marked_sentence`)이 기호를 떼어 `Sentence.text`(기호 없는 글) + `Sentence.bold`(구절 목록) → 생성 마무리
+  (`GenerateProposal.finalize`)가 규칙으로 맞춤 → 응답 `sections[].sentences[].bold` → 웹 `UntrustedText`(`<strong>`) ·
+  HWPX(`adapters/rendering/hwpx_bold`).
+- **규칙 한 곳** `domain/rules/emphasis.shown`: 문단(= 문장, 화면·HWPX 의 "○" 단락)당 2곳, 한 구절 2~40자·문장의 60% 이하,
+  항목 전체는 문단 수 이하(넘으면 문단마다 첫 구절), `title`·`task_type`·origin `app` 제외. 응답과 렌더러가 내보낼 때 다시 부른다.
+- **기호**: `clean_sentence` 가 `**` 를 지운다 — 글자 수 상한·문체·중복·근거·수치 검증·검토·그림 명세는 기호 없는 글을 본다.
+  짝이 안 맞는 표시는 일반 글씨. 글이 바뀌면(직접 수정·검토 수정안) 새 글에 남은 구절만 이어받는다(`emphasis.carry`).
+- **HWPX**: 슬롯 값의 구절 앞뒤에 표식 문자(U+E000·U+E001) → 양식 채우기 → 서식 점검(`hwpx_format`, 본문 글자를 보통으로 맞춤)
+  → `hwpx_bold.apply_bold`(표식이 든 run 을 나눠 "같은 글자 모양 + `<hh:bold/>`") → 표식이 남으면 거부 → defusedxml 재파싱.
+  보안 F: 글자를 새로 넣지 않는다(run 나누기·charPrIDRef 변경·글자 모양 복제만). 건수는 `state.hwpx_format.bold`.
+- 생성 모드의 그림 표식은 본문과 다른 단락에 둔다(같은 단락이면 그림으로 바꿀 때 본문이 지워진다).

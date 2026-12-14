@@ -32,6 +32,9 @@ class Sentence(BaseModel):
     text: str
     evidence: list[str] = Field(default_factory=list)  # doc_id 또는 chunk_id
     origin: SentenceOrigin = "llm"
+    # 굵게 보일 구절(모델이 `**구절**` 로 표시한 것 — 기호는 떼고 구절만). text 는 늘 기호 없는 글.
+    # 내보낼 때 domain/rules/emphasis.shown 이 규칙(문단당 2곳 등)으로 한 번 더 거른다 (ADR 0074)
+    bold: list[str] = Field(default_factory=list)
 
 
 class Section(BaseModel):

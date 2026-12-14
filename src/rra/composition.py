@@ -1911,6 +1911,7 @@ def build_generate(
         section_search=pipeline.section_search,
         exemplars=pipeline.exemplars,
         rule_check=pipeline.rule_check,
+        emphasis=pipeline.emphasis,
         mix=retrieval_mix(settings),
         schedule_metrics=usability_config(settings).schedule_metrics,
         chunk_max_chars=pipeline.chunk_max_chars,

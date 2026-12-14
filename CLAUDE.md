@@ -241,6 +241,7 @@
   재사용·고정(계약 4.4절, `reuse: {enabled, cache_days}`): `diagnose` = 고정한 카드 → 공용 캐시 → AI(`usecases/card_reuse`, `rules/card_reuse` — 키는 입력 글 + 지시문 지문 + 모델,
   응답 `reused`, 요청 `refresh` = 웹 [다시 정리]). 확인한 카드(카드를 실은 과제안·생성 요청, `diagnose/edit`)는 사용자별 고정 — 공용 계정 제외. 저장 `data/cache/problem_cards`
   (고정은 `pinned/`, 700/600, 카드만). 카드 방식만 0건이면 `analogy_report.card_hint`("카드를 확인해 주세요", `AnalogyReport.legacy_count` — 추가 호출 없음).
+- **본문 강조(굵은 글씨)**(2026-12-14, ADR 0074, architecture §4.26, 스위치 `config/pipeline.yaml emphasis`): 작성 모델이 `**구절**` 로 표시 → 파싱(`llm_output.marked_sentence`)이 기호를 떼어 `Sentence.text` 는 늘 기호 없는 글, 굵게 할 구절은 `Sentence.bold`. 규칙은 `domain/rules/emphasis.shown` 한 곳(문단 = 문장당 2곳·한 구절 2~40자·항목 전체는 문단 수 이하·`title`·`task_type`·origin app 제외) — 생성 마무리와 응답(`views`)·HWPX(`adapters/rendering/hwpx_bold`, 서식 점검 뒤 굵은 글자 모양 run)가 같은 함수를 쓴다. `clean_sentence` 가 `**` 를 지운다(문장을 새로 만드는 코드는 `model_copy` 나 `emphasis.carry` 로 `bold` 를 이어받을 것). HWPX 생성 모드의 그림 표식은 본문과 다른 단락.
 - **문서 최신화 [D]**(2026-10-29, docs/final-docs): 문서 목록·분류 `docs/final-docs-inventory.md`, 최종보고서 재료 `docs/final-report-materials.md`.
   이제 쓰지 않는 방식(로컬 7B 주 작성·③ 1차 검토·Cloudflare 계획·화면 "run" 표기)은 지우지 않고 "이전 방식"으로 표시한다.
 - 후속: 검토 채점은 별도 critique_draft 없이 Argon 검토에 합침(P5), 예산표·차별성 매트릭스는 양식 밖(화면·API 표만),

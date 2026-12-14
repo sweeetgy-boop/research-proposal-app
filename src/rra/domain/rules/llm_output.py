@@ -34,6 +34,7 @@ from typing import Any, Literal
 from pydantic import ValidationError
 
 from rra.domain.models import Sentence
+from rra.domain.rules import emphasis
 
 ParseStatus = Literal["ok", "fence", "json", "schema", "choices_only"]
 
@@ -62,14 +63,29 @@ def strip_doc_fragments(body: str) -> tuple[str, int]:
 _SPACES = re.compile(r"[ \t]{2,}")
 
 
+def _tidy(text: str) -> str:
+    cleaned, _ = strip_doc_fragments(text or "")
+    return _SPACES.sub(" ", cleaned).strip()
+
+
 def clean_sentence(text: str) -> str:
-    """저장·조회·렌더 공용 문장 정리: 자료 태그·(文档ID: …) 출처 조각 제거 + 겹친 공백 정리.
+    """저장·조회·렌더 공용 문장 정리: 자료 태그·(文档ID: …) 출처 조각 제거 + 겹친 공백 정리 +
+    강조 기호(`**`) 제거 — 어떤 화면·파일에도 기호가 그대로 나가지 않게 한다 (ADR 0074).
 
     문장 자체는 자르지 않는다. 섹션 저장 때(parse) 적용하고, 예전 run 을 읽을 때(get_draft)도
     같은 정리를 거쳐 화면·검토 입력에 조각이 가지 않게 한다.
     """
-    cleaned, _ = strip_doc_fragments(text or "")
-    return _SPACES.sub(" ", cleaned).strip()
+    text = text or ""
+    if emphasis.MARK in text:
+        text, _ = emphasis.extract(text)
+    return _tidy(text)
+
+
+def marked_sentence(text: str) -> tuple[str, list[str]]:
+    """모델이 쓴 문장 → (기호 없는 글, 굵게 할 구절). 구절은 글 안에 그대로 있는 것만."""
+    plain, phrases = emphasis.extract(_tidy(text))
+    plain = _tidy(plain)
+    return plain, [p for p in phrases if p in plain]
 
 
 @dataclass(frozen=True)
@@ -162,7 +178,11 @@ def _sentences(data: object, *, unwrap: bool = False) -> tuple[list[Sentence] | 
         parsed = [Sentence.model_validate(x) for x in data]
     except ValidationError:
         return None, lenient
-    return [Sentence(text=clean_sentence(s.text), evidence=s.evidence) for s in parsed], lenient
+    out: list[Sentence] = []
+    for s in parsed:  # bold 는 모델이 준 값을 쓰지 않고 text 의 `**…**` 표시에서만 만든다
+        text, bold = marked_sentence(s.text)
+        out.append(Sentence(text=text, evidence=s.evidence, bold=bold))
+    return out, lenient
 
 
 def parse_sentences(raw: str) -> ParseResult:
