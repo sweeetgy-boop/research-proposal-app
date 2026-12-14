@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 
-from rra.domain.models import Section, Sentence
+from rra.domain.models import Section
 from rra.domain.models.review import (
     SUPPORT_MISMATCH,
     SUPPORT_VALUES,
@@ -129,7 +129,7 @@ def apply_decisions(
             evidence = [new_id if e == d.evidence_id else e for e in sentence.evidence]
             evidence = list(dict.fromkeys(evidence))
             sentences = list(sec.sentences)
-            sentences[idx] = Sentence(text=sentence.text, evidence=evidence, origin=sentence.origin)
+            sentences[idx] = sentence.model_copy(update={"evidence": evidence})
             by_key[key] = sec.model_copy(update={"sentences": sentences})
             merged.pop((d.sentence_id, d.evidence_id), None)
             merged[(d.sentence_id, new_id)] = EvidenceDecision(

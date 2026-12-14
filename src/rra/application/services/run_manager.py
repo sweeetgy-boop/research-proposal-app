@@ -99,7 +99,7 @@ from rra.domain.models.run import (
     plan_steps,
     section_step,
 )
-from rra.domain.rules import draft_failures, review_flow
+from rra.domain.rules import draft_failures, emphasis, review_flow
 from rra.domain.rules import figure_job as figure_job_rules
 from rra.domain.rules import figures as figure_rules
 from rra.domain.rules.auth_policy import daily_limit_reached
@@ -1306,10 +1306,12 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
             if original.origin == "app":
                 continue  # 앱 확정 문장은 손대지 않는다
             sentences = list(sec.sentences)
+            revised = c.revised_text or original.text
             sentences[c.sentence] = Sentence(
-                text=c.revised_text or original.text,
+                text=revised,
                 evidence=list(c.evidence or original.evidence),
                 origin="argon",
+                bold=emphasis.carry(original.bold, revised),  # 남은 강조 구절만 이어받는다
             )
             by_key[c.section] = sec.model_copy(update={"sentences": sentences})
             applied.append(c.id)
@@ -3342,7 +3344,10 @@ def apply_edit_request(
             if not text:
                 raise EditRejected(f"{edit.sentence_id}: 직접 수정 문장이 비어 있습니다.")
             sentences[idx] = Sentence(
-                text=text, evidence=list(original.evidence), origin="proposer_edit"
+                text=text,
+                evidence=list(original.evidence),
+                origin="proposer_edit",
+                bold=emphasis.carry(original.bold, text),  # 고친 글에 남은 강조 구절만
             )
         else:  # use_revision
             comment = _pick_revision(review, key, idx, edit.comment_id)
@@ -3350,10 +3355,12 @@ def apply_edit_request(
                 raise EditRejected(
                     f"{edit.sentence_id}: 사용할 수 있는 수정안이 없습니다 (검증 통과분만)."
                 )
+            revised = comment.revised_text or original.text
             sentences[idx] = Sentence(
-                text=comment.revised_text or original.text,
+                text=revised,
                 evidence=list(comment.evidence or original.evidence),
                 origin="reviewed",
+                bold=emphasis.carry(original.bold, revised),
             )
             used.add(comment.id)
         by_key[key] = sec.model_copy(update={"sentences": sentences})

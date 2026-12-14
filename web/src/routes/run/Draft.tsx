@@ -34,14 +34,14 @@ import { SkipEditButton } from "@/features/versions/SkipEditButton";
 
 type Row =
   | { kind: "header"; key: string; section: DraftSection | VersionSection }
-  | { kind: "sentence"; key: string; section: string; index: number; text: string; origin: string; evidence: string[]; source: string };
+  | { kind: "sentence"; key: string; section: string; index: number; text: string; origin: string; evidence: string[]; source: string; bold?: string[] };
 
 function toRows(sections: (DraftSection | VersionSection)[]): Row[] {
   const rows: Row[] = [];
   for (const sec of sections) {
     rows.push({ kind: "header", key: `h:${sec.key}`, section: sec });
     sec.sentences.forEach((s, i) =>
-      rows.push({ kind: "sentence", key: `s:${sec.key}:${i}`, section: sec.key, index: i, text: s.text, origin: s.origin, evidence: s.evidence, source: s.source }),
+      rows.push({ kind: "sentence", key: `s:${sec.key}:${i}`, section: sec.key, index: i, text: s.text, origin: s.origin, evidence: s.evidence, source: s.source, bold: s.bold }),
     );
   }
   return rows;
@@ -143,9 +143,9 @@ function SentenceLine({
       </span>
       <div className="min-w-0 flex-1">
         {onOpen ? (
-          <UntrustedText as="p" text={row.text} className="cursor-pointer rounded hover:bg-accent/60" onClick={() => onOpen(row.key)} />
+          <UntrustedText as="p" text={row.text} bold={row.bold} className="cursor-pointer rounded hover:bg-accent/60" onClick={() => onOpen(row.key)} />
         ) : (
-          <UntrustedText as="p" text={row.text} />
+          <UntrustedText as="p" text={row.text} bold={row.bold} />
         )}
         <div className="mt-1 flex flex-wrap items-center gap-1">
           <OriginBadge origin={row.origin} />

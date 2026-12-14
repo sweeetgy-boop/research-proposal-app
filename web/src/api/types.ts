@@ -341,6 +341,8 @@ export interface DraftSentence {
   evidence: string[];
   source: SentenceSource;
   origin: SentenceOrigin;
+  /** 굵게 보일 구절 (text 는 기호 없는 글) — 새로 생성한 초안부터 (ADR 0074) */
+  bold?: string[];
 }
 
 export interface ChoiceOption {
@@ -574,6 +576,7 @@ export interface VersionSentence {
   evidence: string[];
   origin: SentenceOrigin;
   source: SentenceSource;
+  bold?: string[];
 }
 
 export interface VersionSection {

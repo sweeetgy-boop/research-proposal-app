@@ -212,3 +212,20 @@ def test_real_form_puts_figure_right_after_the_section_body(png):
         < xml.index("출처: 시험 문서")
     )
     assert xml.index("출처: 시험 문서") < xml.index("method 문장 하나") and "별첨" not in xml
+
+
+def test_generate_mode_keeps_the_section_body_next_to_an_inline_figure(png):
+    """양식 원본이 없을 때(생성 모드) 그림이 든 항목의 본문이 그대로 남는다 — 표식이 본문과 같은
+    단락에 있으면 그림으로 바꿀 때 그 칸의 글까지 지워졌다 (2026-12-14 발견)."""
+    slots = SlotMap.from_config(yaml.safe_load(SLOTS.read_text(encoding="utf-8")))
+    r = HwpxRenderer(slots)  # 템플릿 없음 → 생성 모드
+    assert r.mode == "generate"
+    data, placements = r.render_with_figures(
+        make_draft(), confirmation=CONF, figures=[(figure(), png, "image/png")]
+    )
+    _zf, xml = section_xml(data)
+    assert "방법 문장 하나." in xml and "방법 문장 둘." in xml  # 본문이 남아 있다
+    assert figure_marker("f:method:1") not in xml
+    after = xml.split("방법 문장 둘.")[1]
+    assert "<hp:pic" in after[:6000] and "그림 1. 연구 개념도" in after[:8000]
+    assert placements[0].placement == "inline"

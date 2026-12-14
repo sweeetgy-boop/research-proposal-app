@@ -565,6 +565,7 @@ def test_generate_interrupted_then_resume(run_env, capsys):
         "evidence": ["alio:1#0"],
         "source": "retrieved",
         "origin": "llm",
+        "bold": [],
     }
 
 

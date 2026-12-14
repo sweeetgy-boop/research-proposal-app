@@ -101,7 +101,7 @@ function SentenceEditor({
           {idx}
         </span>
         <div className="min-w-0 flex-1">
-          <UntrustedText as="p" text={sentence.text} className={cn(st.action === "delete" && "line-through")} />
+          <UntrustedText as="p" text={sentence.text} bold={sentence.bold} className={cn(st.action === "delete" && "line-through")} />
           <div className="mt-1 flex flex-wrap items-center gap-1">
             <OriginBadge origin={sentence.origin} />
             {badges}

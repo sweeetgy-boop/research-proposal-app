@@ -201,6 +201,7 @@ async def test_generate_then_poll_draft_over_mcp(write_server):
         "evidence": ["alio:1#0"],
         "origin": "llm",
         "source": "retrieved",
+        "bold": [],
     }
     assert body["citations"] == [
         {

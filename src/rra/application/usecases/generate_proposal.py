@@ -33,6 +33,7 @@ writer_include_internal, 공용 계정 run 은 internal 제외), 호출 실패(e
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import hashlib
 import json
 import logging
@@ -67,6 +68,7 @@ from rra.domain.models.selection import (
     UTILIZATION,
     UTILIZATION_SOURCE,
 )
+from rra.domain.rules import emphasis as emphasis_rules
 from rra.domain.rules import style
 from rra.domain.rules.exemplars import pick_exemplars
 from rra.domain.rules.grounding import ungrounded
@@ -323,6 +325,9 @@ class GenerateProposal:
     rewrite_llm: LLMPort | None = None
     rewrite_provider: str = ""
     rewrite_model: str = ""
+    # 본문 강조(굵은 글씨, ADR 0074, pipeline.yaml emphasis): 켜면 작성 지시에 `**구절**` 표시
+    # 규칙을 넣고 표시를 `Sentence.bold` 로 옮긴다. 끄면 지시도 없고 모델이 표시해도 구절을 비운다
+    emphasis: bool = False
 
     @property
     def template(self) -> str | None:
@@ -1158,8 +1163,17 @@ class GenerateProposal:
         self, key: str, raw: str, spec: ChoiceSpec | None, options: dict[str, dict[str, str]]
     ) -> ParseResult:
         if spec is not None:
-            return parse_choice_section(raw, options.get(key, {}), min_n=spec.min, max_n=spec.max)
-        return parse_sentences(raw)
+            parsed = parse_choice_section(raw, options.get(key, {}), min_n=spec.min, max_n=spec.max)
+        else:
+            parsed = parse_sentences(raw)
+        if not self._emphasized(key) and any(s.bold for s in parsed.sentences):
+            # 강조를 껐거나 굵게 하지 않는 항목(제목·과제유형) — 표시는 이미 글에서 떼어졌다
+            plain = [s.model_copy(update={"bold": []}) for s in parsed.sentences]
+            parsed = dataclasses.replace(parsed, sentences=plain)
+        return parsed
+
+    def _emphasized(self, key: str) -> bool:
+        return self.emphasis and key not in emphasis_rules.EXCLUDED_SECTIONS
 
     def _prompt(
         self,
@@ -1246,6 +1260,8 @@ class GenerateProposal:
                 for a in snapshot.overlap
             )
             parts.append(f"[유사과제 판정 — 앱 계산]\n{rows}")
+        if self._emphasized(key) and not compact:  # 형식 교정 재요청에는 넣지 않는다
+            parts.append(emphasis_rules.INSTRUCTION)
         if key in self.rules.evidence_forbidden:
             # 자료 인용 금지 섹션에 자료를 주면 약한 모델은 그래도 인용한다 → 아예 주지 않는다.
             parts.append(
@@ -1365,6 +1381,8 @@ class GenerateProposal:
                 LintProblem(section=f.section, code=f.code, message=f.message, severity="warning")
                 for f in cuts
             ]
+        # 강조 구절을 규칙 안으로(문단당 2곳·한 구절·제외 항목) — 글은 건드리지 않는다 (ADR 0074)
+        sections = emphasis_rules.settle(sections)
         draft = Draft(
             run_id=run_id,
             request=req,

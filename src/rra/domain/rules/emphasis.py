@@ -1,0 +1,184 @@
+"""본문 강조(굵은 글씨) — 모델이 `**구절**` 로 표시한 중요한 구절의 순수 규칙 (ADR 0074).
+
+흐름: 모델 출력의 `**…**` → 파싱 때 기호를 떼고(`extract`) 문장 글(`Sentence.text`)은 기호 없는
+글로, 굵게 할 구절은 `Sentence.bold`(구절 문자열 목록)로 따로 둔다. 그래서 글자 수 상한·중복·
+근거·수치 검증·검토·복사는 전부 기호 없는 글로 돈다. 화면과 HWPX 는 내보낼 때 `shown` 이 돌려준
+구절만 굵게 한다 — 저장된 값이 규칙을 넘어도 나가는 쪽에서 한 번 더 잘라 낸다.
+
+규칙(상수):
+- 한 곳은 한 구절: 2~40자, 문장 길이의 60% 이하, 줄바꿈 없음, 글자·숫자가 있어야 한다.
+  문장 전체는 안 된다.
+- 문단(화면·HWPX 에서 문장 하나가 "○" 단락 하나)당 최대 2곳.
+- 한 항목(섹션) 전체로는 문단 수(문단이 하나면 2곳)를 넘지 않는다 — 넘으면 문단마다 첫 구절만
+  남긴다(모델이 문장마다 두 곳씩 표시해 온통 굵어지는 것을 막는다).
+- 제목·과제유형(선택 칸)은 굵게 하지 않는다. 앱이 만든 확정 문장(origin app)도 제외.
+- 짝이 안 맞는 `**` 는 지운다(일반 글씨). 구절이 글 안에 없으면(편집으로 사라짐) 굵게 하지 않는다.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Sequence
+
+from rra.domain.models import Section, Sentence
+
+MARK = "**"
+MAX_PER_PARAGRAPH = 2
+MIN_PHRASE_CHARS = 2
+MAX_PHRASE_CHARS = 40
+MAX_SHARE = 0.6  # 구절 길이 / 문장 길이 상한 (문장 전체 금지)
+# 굵게 하지 않는 항목 — 연구과제명(제목)·과제유형(선택 칸 설명, 양식에 들어가지 않는다)
+EXCLUDED_SECTIONS: frozenset[str] = frozenset({"title", "task_type"})
+
+_PAIR = re.compile(r"\*{2,}([^\n*][^\n]*?)\*{2,}")
+_STARS = re.compile(r"\*{2,}")
+_SPACES = re.compile(r"[ \t]{2,}")
+_SPACE_BEFORE_PUNCT = re.compile(r"\s+([,.;:!?)\]])")
+_WORDY = re.compile(r"[0-9A-Za-z가-힣]")
+
+
+def strip_marks(text: str) -> str:
+    """강조 기호(`**`, 별표 둘 이상)를 지운 글. 안의 글자는 남긴다."""
+    return _STARS.sub("", text or "")
+
+
+def extract(text: str) -> tuple[str, list[str]]:
+    """`**구절**` 표시가 든 글 → (기호 없는 글, 구절 목록). 짝이 안 맞는 기호는 지운다.
+
+    구절은 앞뒤 공백·남은 별표를 떼고, 기호 없는 글 안에 그대로 있는 것만 돌려준다(순서 유지,
+    같은 구절은 한 번). 길이·개수 규칙은 `valid_phrases`·`shown` 이 본다.
+    """
+    raw = text or ""
+    if MARK not in raw:
+        return raw, []
+    found: list[str] = []
+
+    def unwrap(m: re.Match[str]) -> str:
+        inner = m.group(1)
+        found.append(inner.strip(" \t*"))
+        return inner
+
+    plain = strip_marks(_PAIR.sub(unwrap, raw))
+    plain = _SPACE_BEFORE_PUNCT.sub(r"\1", _SPACES.sub(" ", plain)).strip()
+    phrases: list[str] = []
+    for phrase in found:
+        phrase = _SPACES.sub(" ", strip_marks(phrase)).strip()
+        if phrase and phrase in plain and phrase not in phrases:
+            phrases.append(phrase)
+    return plain, phrases
+
+
+def _phrase_ok(text: str, phrase: str) -> bool:
+    if not MIN_PHRASE_CHARS <= len(phrase) <= MAX_PHRASE_CHARS:
+        return False
+    if "\n" in phrase or not _WORDY.search(phrase) or phrase not in text:
+        return False
+    body = text.strip().rstrip(".。 ")
+    return len(phrase) <= len(body) * MAX_SHARE
+
+
+def valid_phrases(text: str, phrases: Iterable[str]) -> list[str]:
+    """문장 하나에서 굵게 해도 되는 구절 — 한 구절 규칙을 지키고 서로 겹치지 않는 앞쪽
+    MAX_PER_PARAGRAPH 개. 규칙을 넘는 표시는 버린다(일반 글씨)."""
+    kept: list[str] = []
+    taken: list[tuple[int, int]] = []
+    for phrase in phrases:
+        if not isinstance(phrase, str) or phrase in kept or not _phrase_ok(text, phrase):
+            continue
+        start = text.find(phrase)
+        end = start + len(phrase)
+        if any(start < b and a < end for a, b in taken):
+            continue
+        kept.append(phrase)
+        taken.append((start, end))
+        if len(kept) >= MAX_PER_PARAGRAPH:
+            break
+    return kept
+
+
+def shown(key: str, sentences: Sequence[Sentence]) -> list[list[str]]:
+    """섹션 하나에서 실제로 굵게 보일 구절 — 문장 순서대로. 화면·HWPX 가 이 값만 쓴다."""
+    if key in EXCLUDED_SECTIONS:
+        return [[] for _ in sentences]
+    per = [
+        [] if s.origin == "app" else valid_phrases(s.text, getattr(s, "bold", None) or [])
+        for s in sentences
+    ]
+    # 항목 전체로는 문단 수(문단이 하나면 2곳)를 넘지 않는다 — 넘으면 문단마다 첫 구절만
+    if sum(len(p) for p in per) > max(len(sentences), MAX_PER_PARAGRAPH):
+        per = [p[:1] for p in per]
+    return per
+
+
+def settle_section(section: Section) -> Section:
+    """저장용 — 섹션의 `bold` 를 `shown` 결과로 맞춘다. 글은 건드리지 않는다."""
+    per = shown(section.key, section.sentences)
+    if all(list(getattr(s, "bold", [])) == p for s, p in zip(section.sentences, per, strict=True)):
+        return section
+    sentences = [
+        s.model_copy(update={"bold": p}) for s, p in zip(section.sentences, per, strict=True)
+    ]
+    return section.model_copy(update={"sentences": sentences})
+
+
+def settle(sections: Iterable[Section]) -> list[Section]:
+    return [settle_section(sec) for sec in sections]
+
+
+def clear_section(section: Section) -> Section:
+    """강조를 끈 설정 — 모델이 표시했어도 구절을 비운다."""
+    if not any(getattr(s, "bold", None) for s in section.sentences):
+        return section
+    return section.model_copy(
+        update={"sentences": [s.model_copy(update={"bold": []}) for s in section.sentences]}
+    )
+
+
+def carry(phrases: Iterable[str], new_text: str) -> list[str]:
+    """문장 글이 바뀔 때(직접 수정·검토 수정안) 이어받을 구절 — 새 글에 그대로 남은 것만."""
+    return valid_phrases(new_text, phrases)
+
+
+def segments(text: str, phrases: Iterable[str]) -> list[tuple[str, bool]]:
+    """글을 (조각, 굵게 여부) 로 나눈다 — 구절마다 첫 번째 나온 자리, 겹치면 앞의 것만.
+    이어 붙이면 원래 글과 같다."""
+    spans: list[tuple[int, int]] = []
+    for phrase in phrases:
+        if not phrase:
+            continue
+        start = text.find(phrase)
+        if start < 0:
+            continue
+        end = start + len(phrase)
+        if any(start < b and a < end for a, b in spans):
+            continue
+        spans.append((start, end))
+    out: list[tuple[str, bool]] = []
+    pos = 0
+    for start, end in sorted(spans):
+        if start > pos:
+            out.append((text[pos:start], False))
+        out.append((text[start:end], True))
+        pos = end
+    if pos < len(text) or not out:
+        out.append((text[pos:], False))
+    return out
+
+
+def count(sections: Iterable[Section]) -> dict[str, int]:
+    """항목별 굵게 보일 곳 수 (0 인 항목은 뺀다) — 기록·보고용, 본문 없음."""
+    out: dict[str, int] = {}
+    for sec in sections:
+        n = sum(len(p) for p in shown(sec.key, sec.sentences))
+        if n:
+            out[sec.key] = n
+    return out
+
+
+INSTRUCTION = (
+    "[강조 표시] 이 항목에서 심사자가 꼭 봐야 할 구절만 **구절** 처럼 별표 두 개로 감싼다. "
+    "대상: 핵심 수치·목표값, 기존 과제와의 차별점, 최종 결과물, 기대효과의 결론. "
+    "규칙: 한 문장에 최대 2곳, 항목 전체로 1~3곳 정도. 한 곳은 2~40자의 짧은 구절 하나 "
+    "(문장 전체·절반 넘는 길이는 안 됨). 표시할 것이 없으면 표시하지 않는다. "
+    "과제명·기관명·자료 제목은 표시하지 않는다. 별표는 text 안에서만 쓰고 반드시 짝을 맞춘다."
+)

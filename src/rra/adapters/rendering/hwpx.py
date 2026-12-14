@@ -37,12 +37,14 @@ from pathlib import Path
 from typing import Any
 from xml.sax.saxutils import escape
 
+from rra.adapters.rendering import hwpx_bold
 from rra.adapters.rendering.hwpx_format import format_hwpx
 from rra.adapters.rendering.hwpx_geometry import body_width
 from rra.application.ports.renderer import RenderRejected
 from rra.domain.models import Confirmation, Draft, ProposerInfo, StrategyCatalog
 from rra.domain.models.figure import Figure, FigureFit, FigurePlacement
 from rra.domain.models.selection import TASK_TYPES, UTILIZATION
+from rra.domain.rules import emphasis
 from rra.domain.rules import figure_fit as fit_rules
 from rra.domain.rules.llm_output import clean_sentence
 
@@ -112,8 +114,26 @@ def format_proposed_on(value: str, today: Callable[[], date] = date.today) -> st
 
 
 def _scrub(sentence: str) -> str:
-    """문장 속 자료 태그·(文档ID: …) 조각 제거 + 공백 정리 (domain 규칙). 문장은 자르지 않는다."""
-    return clean_sentence(sentence)
+    """문장 속 자료 태그·(文档ID: …) 조각·강조 기호(`**`) 제거 + 공백 정리 (domain 규칙).
+    문장은 자르지 않는다. 굵은 글씨 표식 문자(hwpx_bold)가 글에 섞여 있으면 그것도 지운다."""
+    return hwpx_bold.strip_marks(clean_sentence(sentence))
+
+
+def _plain(value: object) -> str:
+    """본문 문장이 아닌 칸(입력·제안자·전략 이름) — sanitize + 굵은 글씨 표식 문자 제거."""
+    return hwpx_bold.strip_marks(sanitize(value))
+
+
+def _section_lines(section: Any) -> list[str]:
+    """섹션 문장 → 칸에 넣을 줄. 굵게 할 구절(emphasis.shown — 규칙을 거친 것만) 앞뒤에 표식을
+    넣는다. 표식은 렌더 끝에 굵은 글자 모양으로 바뀌고 지워진다 (ADR 0074)."""
+    lines: list[str] = []
+    for sent, bold in zip(
+        section.sentences, emphasis.shown(section.key, section.sentences), strict=True
+    ):
+        text = _scrub(sent.text)
+        lines.append(hwpx_bold.mark(emphasis.segments(text, bold)) if bold else text)
+    return lines
 
 
 def format_budget_amount(amount_thousand_krw: int | None) -> str:
@@ -217,9 +237,9 @@ def slot_values(
         section = draft.section(key)
         sep = "\n" if key in slots.paragraphs else " "  # 한 줄 칸(연구과제명)은 띄어쓰기로 잇는다
         # 양식 본문에 근거 id·출처 조각을 넣지 않는다 — 저장된 문장에 남아 있어도 여기서 지운다
-        text = sep.join(_scrub(s.text) for s in section.sentences) if section else ""
-        if key == "overlap_review" and req.remarks:
-            text = f"{text}\n{req.remarks}".strip()
+        text = sep.join(_section_lines(section)) if section else ""
+        if key == "overlap_review" and req.remarks:  # 사용자 입력 — 굵은 글씨 표식 문자는 지운다
+            text = f"{text}\n{hwpx_bold.strip_marks(req.remarks)}".strip()
         values[ph] = sanitize(text)
 
     for key, options in slots.choice.items():
@@ -246,7 +266,7 @@ def slot_values(
     for path, ph in slots.input.items():
         if path not in inputs:
             raise UnknownSlot(f"input 슬롯을 채울 수 없습니다: {path}")
-        values[ph] = sanitize(inputs[path])
+        values[ph] = _plain(inputs[path])
 
     render_only = {
         "proposed_on": format_proposed_on(person.proposed_on, today),
@@ -260,13 +280,13 @@ def slot_values(
     for path, ph in slots.render_only.items():
         if path not in render_only:
             raise UnknownSlot(f"render_only 슬롯을 채울 수 없습니다: {path}")
-        values[ph] = sanitize(render_only[path])
+        values[ph] = _plain(render_only[path])
 
     declared = slots.placeholders()
     for ph, value in (extra or {}).items():
         if ph not in declared:
             raise UnknownSlot(f"slots.yaml 에 선언되지 않은 자리표시자: {ph}")
-        values[ph] = sanitize(value)
+        values[ph] = _plain(value)
     return values
 
 
@@ -285,9 +305,9 @@ def _strategy_values(
     out: dict[str, str] = {}
     for key, ph in options.items():
         if key == "direction":
-            out[ph] = sanitize(", ".join(directions))
+            out[ph] = _plain(", ".join(directions))
         elif key == "task":
-            out[ph] = sanitize(", ".join(tasks))
+            out[ph] = _plain(", ".join(tasks))
         else:
             raise UnknownSlot(f"strategy_alignment 슬롯은 direction·task 만 가능: {key}")
     return out
@@ -360,8 +380,18 @@ class HwpxRenderer:
             data = self._fill_template(self.template_path.read_bytes(), values)  # type: ignore[union-attr]
         else:
             data = self._generate(values, confirmation)
-        data = self._format(data)
+        data = self._bold(self._format(data))
         verify_hwpx(data)
+        return data
+
+    def _bold(self, data: bytes) -> bytes:
+        """강조 구절을 굵은 글자 모양으로 (서식 점검 뒤 — 점검은 본문 글자를 보통으로 맞춘다).
+        표식이 남으면 출력을 거부한다."""
+        data, made = hwpx_bold.apply_bold(data)
+        if self.last_format is not None:
+            self.last_format = {**self.last_format, "bold": made}
+        if hwpx_bold.has_marks(data):
+            raise RenderedXmlInvalid("강조 표식이 남았습니다 — 출력을 거부합니다.")
         return data
 
     def _format(self, data: bytes, captions: Sequence[str] = ()) -> bytes:
@@ -417,7 +447,7 @@ class HwpxRenderer:
         captions = [self._caption(n, fig) for n, fig, _d, _m in numbered]
         captions += [x for _n, fig, _d, _m in numbered for x in _caption_lines(fig)]
         captions.append(f"별첨 {self.figure_caption_prefix}")
-        data = self._format(data, captions)
+        data = self._bold(self._format(data, captions))
         verify_hwpx(data)
         return data, placements
 
@@ -660,7 +690,13 @@ class HwpxRenderer:
         table.set_cell_text(0, 0, caption)
         for i, (label, text) in enumerate(rows, start=1):
             table.set_cell_text(i, 0, label)
-            table.set_cell_text(i, 1, text)
+            # 그림 표식 줄은 본문과 다른 단락에 둔다 — 같은 단락이면 그림으로 바꿀 때 그 칸의
+            # 본문 글까지 지워진다 (2026-12-14 발견: 생성 모드에서 그림이 든 항목의 본문이 빠짐)
+            lines = text.split("\n")
+            markers = [ln for ln in lines if ln.startswith(_MARKER_PREFIX)]
+            table.set_cell_text(i, 1, "\n".join(ln for ln in lines if ln not in markers))
+            for marker in markers:
+                table.cell(i, 1).add_paragraph(marker)
         table.set_column_widths([1, 3])
         doc.add_paragraph("")
 
