@@ -124,13 +124,11 @@ def _plain(value: object) -> str:
     return hwpx_bold.strip_marks(sanitize(value))
 
 
-def _section_lines(section: Any) -> list[str]:
-    """섹션 문장 → 칸에 넣을 줄. 굵게 할 구절(emphasis.shown — 규칙을 거친 것만) 앞뒤에 표식을
-    넣는다. 표식은 렌더 끝에 굵은 글자 모양으로 바뀌고 지워진다 (ADR 0074)."""
+def _section_lines(section: Any, per: list[list[str]]) -> list[str]:
+    """섹션 문장 → 칸에 넣을 줄. 굵게 할 구절(emphasis.shown_all — 규칙을 거치고 문서에서 처음 나온
+    것만) 앞뒤에 표식을 넣는다. 표식은 렌더 끝에 굵은 글자 모양으로 바뀌고 지워진다 (ADR 0074)."""
     lines: list[str] = []
-    for sent, bold in zip(
-        section.sentences, emphasis.shown(section.key, section.sentences), strict=True
-    ):
+    for sent, bold in zip(section.sentences, per, strict=True):
         text = _scrub(sent.text)
         lines.append(hwpx_bold.mark(emphasis.segments(text, bold)) if bold else text)
     return lines
@@ -274,11 +272,12 @@ def slot_values(
 
     values: dict[str, str] = {}
     req = draft.request
+    bold_all = emphasis.shown_all(list(draft.sections))  # 같은 구절은 문서에서 처음 한 번만 굵게
     for key, ph in slots.text.items():
         section = draft.section(key)
         sep = "\n" if key in slots.paragraphs else " "  # 한 줄 칸(연구과제명)은 띄어쓰기로 잇는다
         # 양식 본문에 근거 id·출처 조각을 넣지 않는다 — 저장된 문장에 남아 있어도 여기서 지운다
-        text = sep.join(_section_lines(section)) if section else ""
+        text = sep.join(_section_lines(section, bold_all[key])) if section else ""
         if key == "overlap_review" and req.remarks:  # 사용자 입력 — 굵은 글씨 표식 문자는 지운다
             text = f"{text}\n{hwpx_bold.strip_marks(req.remarks)}".strip()
         values[ph] = sanitize(text)

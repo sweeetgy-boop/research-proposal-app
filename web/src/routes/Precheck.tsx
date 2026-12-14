@@ -25,6 +25,8 @@ import {
   RELEASED_NOTE,
   ackCovers,
   addVersion,
+  currentGate,
+  gateSignature,
   cardFields,
   choiceCounts,
   choiceList,
@@ -273,7 +275,6 @@ export default function Precheck() {
         recommendationIndex: card.index,
         planSource: "card",
         similarChoices: choices,
-        gateAlerts: null, // 입력이 바뀌었다 — 겹치는 과제는 [다음] 때 다시 확인한다
       });
       setEditing(false);
       toast(`과제안 ${card.index + 1}번을 입력에 반영했습니다. 비교표의 제안 과제 칸도 바뀝니다.`, "success");
@@ -316,17 +317,17 @@ export default function Precheck() {
       planSource: "edited",
       recommendationIndex: null,
       similarChoices: now.similarChoices,
-      gateAlerts: null,
     });
     toast("과제명을 가제 칸에 넣었습니다 — 고칠 수 있습니다.", "success");
   };
   const editNovelTitle = (title: string) => {
     const now = getIdea();
-    updateIdea({ request: { ...now.request, title_hint: title }, similarChoices: now.similarChoices, gateAlerts: null });
+    updateIdea({ request: { ...now.request, title_hint: title }, similarChoices: now.similarChoices });
   };
 
-  // 확인이 필요한 과제 = 표의 차단 행 + [다음] 때 서버가 알려 준 과제(과제안을 골라 입력이 바뀐 뒤 걸리는 과제 포함)
-  const gateRows = overlapRows(pre.alerts, choices, idea.gateAlerts);
+  // 확인이 필요한 과제 = 표의 차단 행 + [다음] 때 서버가 알려 준 과제(과제안을 골라 입력이 바뀐 뒤 걸리는 과제 포함).
+  // 서버 확인 결과는 그 입력의 것일 때만 쓴다 — 입력을 바꾸면 숨고, 같은 입력으로 돌아오면 다시 보인다
+  const gateRows = overlapRows(pre.alerts, choices, currentGate(idea));
   const blocking = gateRows.length > 0;
   const released = isReleased(pre.alerts, choices) && !blocking;
   const acked = ackCovers(idea.ackIds, gateRows);
@@ -384,7 +385,6 @@ export default function Precheck() {
       recommendationIndex: null,
       planSource: "original",
       similarChoices: choices,
-      gateAlerts: null,
     });
     setEditing(false);
     toast("원래 아이디어로 진행합니다.", "success");
@@ -397,7 +397,6 @@ export default function Precheck() {
       recommendationIndex: null,
       planSource: "edited",
       similarChoices: choices,
-      gateAlerts: null,
     });
     setEditing(false);
     toast("고친 과제안을 입력에 반영했습니다.", "success");
@@ -416,11 +415,12 @@ export default function Precheck() {
   }
 
   async function askGate(): Promise<PrecheckAlert[]> {
-    let rows: PrecheckAlert[] | null = getIdea().gateAlerts ?? null;
+    let rows: PrecheckAlert[] | null = currentGate(getIdea());
     try {
-      const out = await gate.mutateAsync(liveReq());
+      const r = liveReq();
+      const out = await gate.mutateAsync(r);
       rows = (out.alerts ?? []).filter((a) => a.blocking);
-      updateIdea({ gateAlerts: rows, similarChoices: getIdea().similarChoices });
+      updateIdea({ gateAlerts: rows, gateSig: gateSignature(r), similarChoices: getIdea().similarChoices });
     } catch {
       /* 확인하지 못했다 — 생성 요청 때 서버가 다시 보고, 막히면 ③ 이 이 단계로 돌려보낸다 */
     }
@@ -468,14 +468,16 @@ export default function Precheck() {
 
       {blocking && (
         <div ref={gateBox} data-testid="overlap-gate">
-          <Alert variant="destructive" role="alert">
-            <ShieldAlert aria-hidden="true" />
+          {/* 확인 전: 경고(넘어갈 수 없음) / 확인 뒤: 확인 완료 상태로 계속 보인다 — 어떤 과제를 확인했는지 남는다 */}
+          <Alert variant={acked ? "info" : "destructive"} role={acked ? "status" : "alert"} data-state={acked ? "confirmed" : "pending"}>
+            {acked ? <ShieldCheck aria-hidden="true" /> : <ShieldAlert aria-hidden="true" />}
             <div className="flex-1 space-y-3">
               <div>
-                <AlertTitle>겹치는 기존 과제가 있습니다 — 확인이 필요합니다</AlertTitle>
+                <AlertTitle>{acked ? `겹치는 기존 과제 ${gateRows.length}건 — 확인했습니다` : "겹치는 기존 과제가 있습니다 — 확인이 필요합니다"}</AlertTitle>
                 <AlertDescription>
-                  아래 과제와 대상·문제·방법이 겹칩니다. 그대로 제출하면 심사에서 중복으로 걸릴 수 있습니다. 실제로 관련 없는 과제면 표의 그 행에서
-                  [관련 없음] 을 고르십시오. 겹치는 점을 알고 차별화해서 진행하려면 확인란에 표시하십시오 — 표시해야 다음 단계로 넘어갑니다.
+                  {acked
+                    ? "아래 과제와 겹치는 점을 확인했고, 차별화해서 진행합니다. 표시를 풀면 다시 확인해야 다음 단계로 넘어갑니다."
+                    : "아래 과제와 대상·문제·방법이 겹칩니다. 그대로 제출하면 심사에서 중복으로 걸릴 수 있습니다. 실제로 관련 없는 과제면 표의 그 행에서 [관련 없음] 을 고르십시오. 겹치는 점을 알고 차별화해서 진행하려면 확인란에 표시하십시오 — 표시해야 다음 단계로 넘어갑니다."}
                 </AlertDescription>
               </div>
               <ul className="list-disc space-y-1 pl-5 text-sm" aria-label="겹치는 기존 과제">

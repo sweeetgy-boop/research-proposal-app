@@ -1350,11 +1350,20 @@ def create_app(
     @app.get(f"/{API_VERSION}/runs/{{run_id}}")
     async def status_route(request: Request, run_id: str) -> dict[str, Any]:
         try:
-            state = await manager.status(*await _own(request, run_id))
+            own = await _own(request, run_id)
+            state = await manager.status(*own)
+            # 저장하지 않은 임시 편집이 있는지 — 화면의 ⑤·⑥ 이 안내와 [저장하고…]·[버리고…] 단추를
+            # 보인다. 종전에는 이 응답이 늘 false 라 화면은 모르고 요청만 409 로 막혔다 (2026-12-14)
+            loader = getattr(manager, "load_working", None)
+            working = await loader(*own) if loader is not None else None
         except RunNotFound as exc:
             raise HTTPException(404, "제안서를 찾을 수 없습니다.") from exc
         return run_state_payload(
-            state, legacy=manager.is_legacy(state), title=_title(state), task_type=_task_type(state)
+            state,
+            legacy=manager.is_legacy(state),
+            title=_title(state),
+            task_type=_task_type(state),
+            has_working=working is not None,
         )
 
     @app.get(f"/{API_VERSION}/runs/{{run_id}}/events")
@@ -1511,20 +1520,20 @@ def create_app(
             working = await manager.load_working(*await _own(request, run_id))
         except RunNotFound as exc:
             raise HTTPException(404, "제안서를 찾을 수 없습니다.") from exc
-        if working is None:
-            raise HTTPException(404, "임시 저장이 없습니다.")
+        # 임시 저장이 없는 것은 오류가 아니다 — 200 + working null (화면이 열 때마다 묻는다)
         return {"run_id": run_id, "notice": UNTRUSTED_NOTICE, "working": working}
 
     @app.put(f"/{API_VERSION}/runs/{{run_id}}/draft/working")
     async def working_put_route(request: Request, run_id: str, body: WorkingIn) -> dict[str, Any]:
         """④ 임시 저장(autosave) — 서버 작업 사본. 버전이 아니다. 편집 가능한 상태에서만."""
         try:
-            await manager.save_working(*await _own(request, run_id), body.model_dump())
+            saved = await manager.save_working(*await _own(request, run_id), body.model_dump())
         except RunNotFound as exc:
             raise HTTPException(404, "제안서를 찾을 수 없습니다.") from exc
         except WorkingRejected as exc:
             raise HTTPException(409, str(exc)) from exc
-        return {"run_id": run_id, "saved": True}
+        # saved false = 지금 버전과 같은 글이라 사본을 두지 않았다(있던 사본은 지움)
+        return {"run_id": run_id, "saved": saved is not False}
 
     @app.delete(f"/{API_VERSION}/runs/{{run_id}}/draft/working", status_code=204)
     async def working_delete_route(request: Request, run_id: str) -> Response:
@@ -1575,7 +1584,8 @@ def create_app(
 
     @app.get(f"/{API_VERSION}/runs/{{run_id}}/outline")
     async def outline_route(request: Request, run_id: str) -> dict[str, Any]:
-        """③ 섹션 설계도(Q2, pipeline.outline). 없으면 404."""
+        """③ 섹션 설계도(Q2, pipeline.outline). 설계도가 없는 것(단계가 꺼져 있거나 아직 전)은
+        오류가 아니다 — 200 + outline null."""
         rid = _run_id(run_id)
         try:
             await manager.status(*await _own(request, rid))
@@ -1583,9 +1593,7 @@ def create_app(
             raise HTTPException(404, "제안서를 찾을 수 없습니다.") from exc
         loader = getattr(manager, "load_outline", None)
         data = await loader(*await _own(request, rid)) if loader is not None else None
-        if not data:
-            raise HTTPException(404, "설계도가 없습니다 (pipeline.outline 이 꺼져 있거나 아직 전).")
-        return {"run_id": rid, "notice": UNTRUSTED_NOTICE, "outline": data}
+        return {"run_id": rid, "notice": UNTRUSTED_NOTICE, "outline": data or None}
 
     @app.get(f"/{API_VERSION}/runs/{{run_id}}/draft-review")
     async def draft_review_route(request: Request, run_id: str) -> dict[str, Any]:

@@ -401,10 +401,16 @@ class FakeFigureRenderer:
 
 
 class FakeRunLog:
+    """run 기록 대역 — 실제 기록과 같은 허용목록 검사를 지난다(검사를 건너뛰면 기록에 새 키를 더하고
+    허용목록을 빠뜨린 것을 시험이 못 잡는다)."""
+
     def __init__(self):
         self.records: list[tuple[str, dict[str, Any]]] = []
 
     def record(self, run_id, manifest):
+        from rra.adapters.logging.file_run_log import check_manifest
+
+        check_manifest(manifest)
         self.records.append((run_id, manifest))
 
 

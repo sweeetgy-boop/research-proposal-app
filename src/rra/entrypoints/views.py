@@ -10,7 +10,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Mapping
 from typing import Any
 
 from rra.domain.models import STRATEGY_DRAFT_LABEL
@@ -50,10 +50,16 @@ def _same(text: str) -> str:
     return text
 
 
-def _with_bold(sec: Any) -> list[tuple[Any, list[str]]]:
-    """(문장, 굵게 보일 구절) — 규칙(문단당 2곳·한 구절·제외 항목)을 나가는 쪽에서 한 번 더 건다."""
+def _with_bold(
+    sec: Any, per: Mapping[str, list[list[str]]] | None = None
+) -> list[tuple[Any, list[str]]]:
+    """(문장, 굵게 보일 구절) — 규칙(문단당 2곳·한 구절·제외 항목)을 나가는 쪽에서 한 번 더 건다.
+    per(문서 전체 결과, `emphasis.shown_all`)를 주면 같은 구절은 문서에서 처음 한 번만 굵다."""
     sentences = list(sec.sentences)
-    return list(zip(sentences, emphasis.shown(sec.key, sentences), strict=True))
+    phrases = per[sec.key] if per is not None and sec.key in per else None
+    if phrases is None or len(phrases) != len(sentences):
+        phrases = emphasis.shown(sec.key, sentences)
+    return list(zip(sentences, phrases, strict=True))
 
 
 def _source(sent: Any) -> str:
@@ -83,6 +89,7 @@ def draft_payload(view: Any, *, clean: Callable[[str], str] = _same) -> dict[str
     state = view.state
     live_ids = set(getattr(state, "live_doc_ids", None) or [])
     titles = titles_from(view.citations)
+    bold_all = emphasis.shown_all(list(view.sections))  # 같은 구절은 문서에서 처음 한 번만 굵게
     return {
         "run_id": state.run_id,
         "status": state.status,
@@ -114,7 +121,7 @@ def draft_payload(view: Any, *, clean: Callable[[str], str] = _same) -> dict[str
                         "origin": sent.origin,  # 로컬 작성 / Argon 보완 / Argon 추가 / 제안자 수정
                         "bold": bold,  # 굵게 보일 구절 (text 는 기호 없는 글, ADR 0074)
                     }
-                    for i, (sent, bold) in enumerate(_with_bold(sec))
+                    for i, (sent, bold) in enumerate(_with_bold(sec, bold_all))
                 ],
                 "choices": _choices(sec, view),
             }
@@ -560,6 +567,7 @@ def review_payload(
 def version_payload(
     version: Any, *, clean: Callable[[str], str] = _same, run_id: str = ""
 ) -> dict[str, Any]:
+    bold_all = emphasis.shown_all(list(version.sections))
     return {
         "version": version.version,
         "figures": figures_payload(getattr(version, "figures", []) or [], run_id, clean=clean),
@@ -602,7 +610,7 @@ def version_payload(
                         "source": _source(sent),
                         "bold": bold,
                     }
-                    for i, (sent, bold) in enumerate(_with_bold(sec))
+                    for i, (sent, bold) in enumerate(_with_bold(sec, bold_all))
                 ],
                 "choices": list(sec.choices),
             }
@@ -1643,6 +1651,7 @@ def run_state_payload(
     legacy: bool = False,
     title: str | None = None,
     task_type: str | None = None,
+    has_working: bool = False,
 ) -> dict[str, Any]:
     """RunState → 상태 조회 응답 (초안 본문 없음). title: 연구과제명(항목 2, 비신뢰 문장).
     task_type: 과제유형 이름(기초연구·응용연구·개발연구, 앱 목록 값) — 목록·홈 표용, 없으면 null."""
@@ -1659,7 +1668,9 @@ def run_state_payload(
         "updated_at": state.updated_at,
         "steps": [{"name": s.name, "status": s.status, "error": s.error} for s in state.steps],
         "draft_version": state.draft_version,
-        "flow": flow_summary(state),
+        # has_working: 저장하지 않은 임시 편집이 있다 — 한 건 조회(GET /v1/runs/{id})만 채운다.
+        # 화면의 ⑤·⑥ 이 이 값으로 [저장하고 검토 요청]·[버리고 검토 요청] 안내를 보인다
+        "flow": flow_summary(state, has_working),
         "failed_sections": failed_sections_payload(state),
         "fallback_sections": fallback_sections_payload(state),
         "writer": getattr(state, "writer", "local"),  # [3] gemini | local

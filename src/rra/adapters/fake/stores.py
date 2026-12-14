@@ -323,8 +323,16 @@ class InMemoryRunStore:
 
 
 class NoopRunLog:
+    """가짜 모드의 run 기록 — 파일에 쓰지 않고 메모리에만 둔다. 다만 실제 기록(FileRunLog)과 같은
+    허용목록 검사(`check_manifest`)는 지난다: 기록에 새 키를 더하고 허용목록을 빠뜨리면 가짜 모드
+    시험·e2e 가 운영과 같은 자리에서 실패한다(2026-12-14 — 이 검사를 지나지 않아 최종 마무리 500 을
+    CI 가 잡지 못했다)."""
+
     def __init__(self) -> None:
         self.records: list[tuple[str, dict[str, Any]]] = []
 
     def record(self, run_id, manifest):
+        from rra.adapters.logging.file_run_log import check_manifest
+
+        check_manifest(manifest)
         self.records.append((run_id, manifest))

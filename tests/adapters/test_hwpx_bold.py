@@ -193,3 +193,17 @@ def test_format_report_with_bold_count_passes_the_manifest_allowlist(slots):
         check_manifest({"hwpx_format": dict(r.last_format)})
     with pytest.raises(ValueError):
         check_manifest({"hwpx_format": {"bold": "구절 글"}})
+
+
+def test_repeated_phrase_is_bold_once_in_the_file(slots):
+    again = "또한 정확도 95% 이상을 달성하여 현장 신뢰성을 높이는 효과가 기대됨."
+    sections = [
+        Section(key="objective", sentences=[Sentence(text=GOAL, bold=["95% 이상"])]),
+        Section(key="method", sentences=[Sentence(text=again, bold=["95% 이상"])]),
+        Section(key="expected_management", sentences=[Sentence(text=again, bold=["95% 이상"])]),
+    ]
+    for template in (None, TEMPLATE):
+        r = HwpxRenderer(slots, strategy=StrategyCatalog(), template_path=template)
+        data = r.render(make_draft(*sections), confirmation=CONF)
+        assert bold_texts(data) == ["95% 이상"]
+        assert visible_text(data).count("95% 이상") == 3  # 글은 그대로, 굵은 것만 한 번

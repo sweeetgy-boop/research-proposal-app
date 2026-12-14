@@ -2,8 +2,10 @@ import * as React from "react";
 import { ClipboardCheck, RefreshCw } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRunContext } from "./useRunContext";
-import { isActive, keys, useFinalReview, useStartFinalReview } from "@/api/hooks";
+import { isActive, keys, useFinalReview, useStartFinalReview, useWorking } from "@/api/hooks";
+import { deleteWorking, saveVersion } from "@/api/endpoints";
 import { cancelFinalReview } from "@/api/endpoints-versions";
+import type { EditRequest } from "@/api/types";
 import { AiCancelledNote, AiWaiting } from "@/components/AiWaiting";
 import { useElapsed } from "@/lib/useAiCall";
 import { Button } from "@/components/ui/button";
@@ -25,6 +27,10 @@ export default function FinalReview() {
   const start = useStartFinalReview(id);
   const reviewing = run.status === "final_reviewing";
   const blockedByWorking = run.flow.has_working;
+  // 저장하지 않은 편집이 있을 때 — 여기서 바로 [저장하고 검토 요청]·[버리고 검토 요청] (2026-12-14)
+  const working = useWorking(id, blockedByWorking);
+  const [workingBusy, setWorkingBusy] = React.useState<"save" | "discard" | null>(null);
+  const [workingError, setWorkingError] = React.useState<unknown>(null);
   // ADR 0045 — 검토는 그림까지 본다: 그림을 그리는 동안은 기다린다
   const figuresPending = drawingFigures(run);
   const canStart = CAN_START.has(run.status) && !blockedByWorking && !run.legacy && !figuresPending;
@@ -49,6 +55,58 @@ export default function FinalReview() {
       void qc.invalidateQueries({ queryKey: keys.run(id) });
     }
   };
+
+  // ⑤ 에 들어올 때 상태를 한 번 다시 읽는다 — 저장하지 않은 편집이 있는지(has_working)가 바로 맞게
+  React.useEffect(() => {
+    void qc.invalidateQueries({ queryKey: keys.run(id) });
+  }, [id, qc]);
+
+  const refreshAfterWorking = async () => {
+    await Promise.all([qc.invalidateQueries({ queryKey: keys.working(id) }), qc.invalidateQueries({ queryKey: keys.run(id) })]);
+  };
+  /** 임시 편집을 새 버전으로 저장한 뒤 최종 검토를 요청한다 — 저장이 거부되면(다른 곳에서 버전이 바뀜 등) 요청하지 않는다 */
+  const saveThenStart = async () => {
+    const w = working.data?.working;
+    if (!w) return;
+    setWorkingBusy("save");
+    setWorkingError(null);
+    try {
+      const body: EditRequest = {
+        sentences: [],
+        sections: w.sections.map((x) => {
+          const sec = x as { section?: string; key?: string; texts?: string[]; text?: string };
+          return { section: sec.section ?? sec.key ?? "", text: sec.text ?? "", texts: sec.texts ?? [], order: null };
+        }),
+        note: w.note || "임시 편집 저장",
+        base_version: w.base_version ?? run.draft_version,
+        done_annotations: [],
+      };
+      await saveVersion(id, body);
+      await refreshAfterWorking();
+      setCancelled(false);
+      start.mutate();
+    } catch (e) {
+      setWorkingError(e);
+    } finally {
+      setWorkingBusy(null);
+    }
+  };
+  /** 임시 편집을 버리고(되돌릴 수 없다) 지금 저장된 버전으로 최종 검토를 요청한다 */
+  const discardThenStart = async () => {
+    setWorkingBusy("discard");
+    setWorkingError(null);
+    try {
+      await deleteWorking(id);
+      await refreshAfterWorking();
+      setCancelled(false);
+      start.mutate();
+    } catch (e) {
+      setWorkingError(e);
+    } finally {
+      setWorkingBusy(null);
+    }
+  };
+  const canActOnWorking = CAN_START.has(run.status) && !run.legacy && !figuresPending && !start.isPending && workingBusy === null;
 
   return (
     <div className="space-y-5">
@@ -95,14 +153,24 @@ export default function FinalReview() {
         </Alert>
       )}
       {blockedByWorking && (
-        <Alert variant="info">
+        <Alert variant="info" data-testid="working-notice">
           <ClipboardCheck aria-hidden="true" />
-          <div>
-            <AlertTitle>임시 저장이 남아 있습니다</AlertTitle>
+          <div className="flex-1">
+            <AlertTitle>저장하지 않은 편집이 있습니다</AlertTitle>
             <AlertDescription>
-              저장하지 않은 편집이 있으면 최종 검토를 요청할 수 없습니다.{" "}
-              <Link to={`/runs/${id}/edit`} className="underline">직접 수정</Link>에서 저장하거나 버리십시오.
+              직접 수정에서 고치던 내용이 임시로 남아 있습니다. 최종 검토는 저장된 버전을 봅니다 — 임시 편집을 새 버전으로 저장하고 검토를 받거나,
+              버리고 지금 버전(v{run.draft_version})으로 검토를 받으십시오. 내용을 먼저 보려면{" "}
+              <Link to={`/runs/${id}/edit`} className="underline">직접 수정</Link>에서 [불러오기] 를 누르십시오.
             </AlertDescription>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <Button size="sm" onClick={() => void saveThenStart()} disabled={!canActOnWorking || !working.data}>
+                {workingBusy === "save" ? "저장하는 중…" : "저장하고 검토 요청"}
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => void discardThenStart()} disabled={!canActOnWorking}>
+                {workingBusy === "discard" ? "버리는 중…" : "버리고 검토 요청"}
+              </Button>
+            </div>
+            {figuresPending && <p className="mt-2 text-xs text-muted-foreground">그림 준비가 끝나면 누를 수 있습니다.</p>}
           </div>
         </Alert>
       )}
@@ -115,7 +183,7 @@ export default function FinalReview() {
           </div>
         </Alert>
       )}
-      <ProblemBanner error={start.error ?? cancelError} />
+      <ProblemBanner error={workingError ?? start.error ?? cancelError} />
       <AiCancelledNote show={cancelled && !reviewing} />
 
       {reviewing ? (

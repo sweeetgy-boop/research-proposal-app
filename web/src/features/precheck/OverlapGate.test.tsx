@@ -13,7 +13,7 @@ import Clarify from "@/routes/Clarify";
 import { ProblemBanner } from "@/components/ProblemBanner";
 import { ApiError } from "@/api/client";
 import type { ClarifyOutV2, PrecheckAlert, PrecheckFlowOut, PrecheckOut } from "@/api/types";
-import { OVERLAP_UNCONFIRMED, ackCovers, ackState, isOverlapUnconfirmed, overlapRows } from "./model";
+import { OVERLAP_UNCONFIRMED, ackCovers, ackState, gateSignature, isOverlapUnconfirmed, overlapRows } from "./model";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -68,9 +68,15 @@ describe("확인이 필요한 과제 규칙", () => {
     expect(ackCovers(["alio:new"], [NEW_ROW])).toBe(true);
     expect(ackCovers(["alio:new"], [NEW_ROW, alert({ doc_id: "b", blocking: true })])).toBe(false);
     expect(ackCovers(["a2"], [alert({ doc_id: "a", blocking: true, merged_ids: ["a2"] })])).toBe(true); // 묶음 구성원
-    expect(ackState({ precheck: PRE, similarChoices: {}, gateAlerts: null, ackIds: ["old"] })).toEqual({ rows: [], ok: true, send: false }); // 옛 확인은 실리지 않는다
-    expect(ackState({ precheck: PRE, similarChoices: {}, gateAlerts: [NEW_ROW], ackIds: [] })).toMatchObject({ ok: false, send: false });
-    expect(ackState({ precheck: PRE, similarChoices: {}, gateAlerts: [NEW_ROW], ackIds: ["alio:new"] })).toMatchObject({ ok: true, send: true });
+    const base = { precheck: PRE, similarChoices: {}, request };
+    const sig = gateSignature(request);
+    expect(ackState({ ...base, gateAlerts: null, ackIds: ["old"] })).toEqual({ rows: [], ok: true, send: false }); // 옛 확인은 실리지 않는다
+    expect(ackState({ ...base, gateAlerts: [NEW_ROW], gateSig: sig, ackIds: [] })).toMatchObject({ ok: false, send: false });
+    expect(ackState({ ...base, gateAlerts: [NEW_ROW], gateSig: sig, ackIds: ["alio:new"] })).toMatchObject({ ok: true, send: true });
+    // 서버 확인은 그 입력의 것일 때만 — 입력(과제명·목표)이 바뀌면 쓰지 않고, 같은 입력으로 돌아오면 다시 쓴다
+    const changed = { ...base, request: { ...request, goal: "다른 목표" } };
+    expect(ackState({ ...changed, gateAlerts: [NEW_ROW], gateSig: sig, ackIds: ["alio:new"] })).toEqual({ rows: [], ok: true, send: false });
+    expect(gateSignature({ ...request, title_hint: "" }, "간편 가제")).toBe(gateSignature({ ...request, title_hint: "간편 가제" }));
   });
 });
 
@@ -101,6 +107,9 @@ describe("② [다음] — 서버에 물어 겹치는 과제를 보이고 확인
     const stored = JSON.parse(sessionStorage.getItem("rra-idea")!);
     expect(stored.ackIds).toEqual(["alio:new"]);
     expect(stored.gateAlerts[0].doc_id).toBe("alio:new");
+    expect(stored.gateSig).toBe(gateSignature(request));
+    // 확인 뒤에는 경고가 아니라 확인 완료 상태
+    expect(within(screen.getByTestId("overlap-gate")).getByRole("status")).toHaveTextContent("확인했습니다");
   });
 
   it("겹치는 과제가 없으면 확인 절차 없이 바로 넘어간다", async () => {
@@ -116,10 +125,14 @@ describe("② [다음] — 서버에 물어 겹치는 과제를 보이고 확인
 
   it("이미 확인한 과제면 다시 묻지 않는다 (이전 단계로 갔다 와도 유지)", async () => {
     mockFetch({ "/v1/precheck/comparison": COMPARISON, "/v1/precheck/choices": gateReply([NEW_ROW]) });
-    updateIdea({ precheck: PRE as unknown as PrecheckOut, request, gateAlerts: [NEW_ROW], ackIds: ["alio:new"], acknowledged: true });
+    updateIdea({ precheck: PRE as unknown as PrecheckOut, request, gateAlerts: [NEW_ROW], gateSig: gateSignature(request), ackIds: ["alio:new"], acknowledged: true });
     renderWithProviders(<Precheck />, { route: "/new/precheck" });
+    // ② 로 돌아오면 확인한 과제 상자가 "확인 완료" 상태로 계속 보인다 (사라지지 않는다)
     const box = screen.getByTestId("overlap-gate");
     expect(within(box).getByRole("checkbox")).toBeChecked();
+    expect(within(box).getByRole("status")).toHaveTextContent("겹치는 기존 과제 1건 — 확인했습니다");
+    expect(within(box).getByText("표에 없던 기존 과제")).toBeInTheDocument();
+    expect(within(box).queryByRole("alert")).toBeNull();
     const next = screen.getByRole("button", { name: /다음: 선행연구 브리핑/ });
     expect(next).toBeEnabled();
     await userEvent.click(next);
@@ -147,7 +160,7 @@ describe("③ 생성 요청 — 확인 값이 실리고, 409 는 안내 + 버튼
 
   it("② 에서 확인했으면 acknowledged=true 로 생성을 요청한다", async () => {
     const { calls } = mockFetch({ "/v1/precheck/clarify": clarify, "/v1/runs": { run_id: "20260101000000-aaaaaaaa", status: "queued" } });
-    updateIdea({ precheck: { ...PRE, blocking: true } as unknown as PrecheckOut, request: { ...request, policy_basis: "근거" }, gateAlerts: [NEW_ROW], ackIds: ["alio:new"], acknowledged: true });
+    updateIdea({ precheck: { ...PRE, blocking: true } as unknown as PrecheckOut, request: { ...request, policy_basis: "근거" }, gateAlerts: [NEW_ROW], gateSig: gateSignature(request), ackIds: ["alio:new"], acknowledged: true });
     renderWithProviders(<Clarify />);
     await userEvent.click(await screen.findByRole("button", { name: "건너뛰고 생성" }));
     await waitFor(() => expect(calls.some((c) => c.url === "/v1/runs")).toBe(true));

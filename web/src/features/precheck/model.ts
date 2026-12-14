@@ -68,16 +68,31 @@ export function ackCovers(ackIds: readonly string[] | null | undefined, rows: Pr
   return rows.every((r) => [r.doc_id, ...(r.merged_ids ?? [])].some((id) => acked.has(id)));
 }
 
+/** 서버 확인을 받은 입력의 서명 — 차단 판정이 보는 글(과제명 + 네 칸). 입력이 바뀌면 그 확인 결과는 쓰지 않고,
+ *  같은 입력으로 돌아오면 다시 쓴다(② 를 다시 열어도 확인한 과제 상자가 남는다). */
+export function gateSignature(req: { title_hint?: string | null; current_state?: string; root_cause?: string; limitation?: string; goal?: string }, quickTitle = ""): string {
+  return JSON.stringify([req.title_hint || quickTitle || "", req.current_state ?? "", req.root_cause ?? "", req.limitation ?? "", req.goal ?? ""]);
+}
+
+/** 지금 입력에 해당하는 서버 확인 결과(없거나 다른 입력의 것이면 null) */
+export function currentGate(idea: { request: Parameters<typeof gateSignature>[0]; quickTitle?: string; gateAlerts?: PrecheckAlert[] | null; gateSig?: string | null }): PrecheckAlert[] | null {
+  if (!idea.gateAlerts || idea.gateSig !== gateSignature(idea.request, idea.quickTitle)) return null;
+  return idea.gateAlerts;
+}
+
 /** ①~③ 이 함께 쓰는 확인 상태 — rows(확인이 필요한 과제)·ok(없거나 모두 확인함)·send(생성 요청의 acknowledged).
  *  send 는 확인이 필요한 과제가 있고 그 과제를 모두 확인했을 때만 true — 옛 확인이 다른 과제에 실려 가지 않는다. */
 export function ackState(idea: {
   precheck: unknown;
   similarChoices: ChoiceMap;
+  request: Parameters<typeof gateSignature>[0];
+  quickTitle?: string;
   gateAlerts?: PrecheckAlert[] | null;
+  gateSig?: string | null;
   ackIds?: string[];
 }): { rows: PrecheckAlert[]; ok: boolean; send: boolean } {
   const alerts = ((idea.precheck as { alerts?: PrecheckAlert[] } | null)?.alerts ?? []) as PrecheckAlert[];
-  const rows = overlapRows(alerts, idea.similarChoices ?? {}, idea.gateAlerts);
+  const rows = overlapRows(alerts, idea.similarChoices ?? {}, currentGate(idea));
   const covered = ackCovers(idea.ackIds, rows);
   return { rows, ok: rows.length === 0 || covered, send: rows.length > 0 && covered };
 }

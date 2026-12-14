@@ -64,6 +64,8 @@ export interface IdeaState {
   plansStale?: boolean;
   /** ② [다음] 때 서버에 물어 받은 "생성 때 막힐 과제"(지금 입력 기준) — 표에 없는 과제도 여기로 온다. 입력이 바뀌면 비운다 */
   gateAlerts?: PrecheckAlert[] | null;
+  /** gateAlerts 를 받은 입력의 서명(features/precheck/model.gateSignature) — 지금 입력과 같을 때만 그 결과를 보인다 */
+  gateSig?: string | null;
   /** 제안자가 "확인했고 차별화해서 진행" 한 과제 doc_id — 단계 이동·새로 고침에도 남는다. 지금 확인이 필요한 과제를
    *  모두 덮을 때만 생성 요청에 acknowledged 가 실린다 (features/precheck/model.ackState) */
   ackIds?: string[];
@@ -117,6 +119,7 @@ function initial(): IdeaState {
     appliedReferenceIds: null,
     planRefSig: null,
     gateAlerts: null,
+    gateSig: null,
     ackIds: [],
     clarifyDraft: {},
     clarifyCache: null,
@@ -171,7 +174,6 @@ export function updateIdea(patch: Partial<IdeaState>): void {
         appliedReferenceIds: null,
         planRefSig: null,
         plansStale: false,
-        gateAlerts: null,
         ...patch,
       }
     : { ...state, ...patch };

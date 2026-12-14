@@ -175,3 +175,55 @@ def test_evidence_validation_keeps_bold_phrases():
     out, dropped = enforce_section_evidence(sec, {"a:1#0"}, evidence_required=True)
     assert not dropped and out.sentences[0].bold == ["95% 이상"]
     assert out.sentences[0].evidence == ["a:1#0"]
+
+
+def test_a_phrase_repeated_across_the_document_is_bold_only_the_first_time():
+    """같은 목표 수치가 항목마다 굵게 되풀이되지 않는다 — 문서 순서로 처음 한 번만 (2026-12-14)."""
+    again = "또한 정확도 95% 이상을 달성하여 현장 신뢰성을 높이는 효과가 기대됨."
+    sections = [
+        Section(key="objective", sentences=[Sentence(text=LONG, bold=["95% 이상", "20% 줄이는"])]),
+        Section(
+            key="method",
+            sentences=[
+                Sentence(text=again, bold=["정확도 95% 이상"]),  # 앞 구절을 품는다 → 같은 구절
+                Sentence(text="최종 결과물은 구간별 예측 모형임.", bold=["예측 모형"]),
+            ],
+        ),
+        Section(
+            key="expected_management",
+            sentences=[
+                Sentence(text=again, bold=["95%  이상"]),  # 공백만 다르다 — 글에 없어 어차피 빠진다
+                Sentence(text="보수 주기를 20% 줄이는 효과로 비용이 절감됨.", bold=["20% 줄이는"]),
+                Sentence(text="예측 모형을 현장에 보급함.", bold=["예측 모형", "현장에 보급"]),
+            ],
+        ),
+    ]
+    per = emphasis.shown_all(sections)
+    assert per["objective"] == [["95% 이상", "20% 줄이는"]]
+    assert per["method"] == [[], ["예측 모형"]]
+    assert per["expected_management"] == [[], [], ["현장에 보급"]]
+    settled = emphasis.settle(sections)
+    assert [s.bold for s in settled[2].sentences] == [[], [], ["현장에 보급"]]
+    assert emphasis.count(sections) == {"objective": 2, "method": 1, "expected_management": 1}
+    # 섹션 하나만 볼 때(다시 쓰기 후보)는 그 섹션 안의 규칙만 건다
+    assert emphasis.shown("method", sections[1].sentences) == [["정확도 95% 이상"], ["예측 모형"]]
+
+
+def test_short_phrases_count_as_repeats_only_when_identical():
+    sections = [
+        Section(
+            key="objective",
+            sentences=[Sentence(text="정확도를 5% 높이는 것을 목표로 함.", bold=["5%"])],
+        ),
+        Section(
+            key="method",
+            sentences=[Sentence(text="비용은 15% 줄이는 방법을 검토하여 적용함.", bold=["15%"])],
+        ),
+        Section(
+            key="utilization",
+            sentences=[Sentence(text="정확도 5% 향상 결과를 현장에 반영함.", bold=["5%"])],
+        ),
+    ]
+    per = emphasis.shown_all(sections)
+    assert per["method"] == [["15%"]]  # "5%" 를 품지만 짧은 구절은 글이 같을 때만 같은 구절
+    assert per["utilization"] == [[]]
