@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from rra.domain.models import OverlapAlert
@@ -54,6 +54,37 @@ def merge_display(
     return out
 
 
+def known_doc_ids(rows: Sequence[OverlapAlert]) -> set[str]:
+    """행과 그 행에 묶인 판(같은 제목·연작)의 doc_id."""
+    out: set[str] = set()
+    for a in rows:
+        out.add(a.doc_id)
+        out.update(getattr(a, "merged_ids", None) or [])
+    return out
+
+
+def chosen_user_rows(
+    content_rows: Sequence[OverlapAlert],
+    shown: Sequence[OverlapAlert],
+    choices: Mapping[str, str],
+) -> list[OverlapAlert]:
+    """고친 검색어로만 나온 행(shown 에는 있고 내용 판정 content_rows 에는 없는 행) 가운데 제안자가
+    [유사함] 으로 고른 것 (ADR 0083). 비교표·과제안·활용 제안의 [유사함] 행에 더한다.
+
+    **차단으로 치지 않는다** — 고친 검색어로 본 규칙 판정이 차단이었더라도 blocking·rule_blocking
+    을 끈다(차단은 제안 내용으로만 본다). AI 판정이 없는 행이므로 제안자의 명시적 선택만 따른다."""
+    known = known_doc_ids(content_rows)
+    out: list[OverlapAlert] = []
+    for row in shown:
+        if row.doc_id in known or choices.get(row.doc_id) != "similar":
+            continue
+        known.add(row.doc_id)
+        out.append(
+            row.model_copy(update={"blocking": False, "rule_blocking": False, "choice": "similar"})
+        )
+    return out
+
+
 def terms_view(
     used: LiveKeywords | None,
     auto: LiveKeywords | None,
@@ -83,6 +114,9 @@ def terms_view(
             seen.append(q)
     return {
         "edited": edited,
+        # 모델(Argon·로컬)이 제때 답하지 못해 규칙으로 뽑은 낱말 하나짜리 검색어다 (ADR 0083) —
+        # 화면이 "자동 검색어가 단순하게 만들어졌습니다" 로 알린다. 고친 뒤에는 알리지 않는다
+        "simple": not edited and used.origin == "rule" and bool(used.ko or used.en),
         "ko": chips(used.ko, auto.ko),
         "en": chips(used.en, auto.en),
         "auto": {"ko": list(auto.ko), "en": list(auto.en)},

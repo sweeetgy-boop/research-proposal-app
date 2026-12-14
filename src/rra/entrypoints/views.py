@@ -23,7 +23,7 @@ from rra.domain.rules.draft_failures import reason_label
 from rra.domain.rules.local_review import review_view
 from rra.domain.rules.novel_recommendation import coverage_status_label, novel_discard_label
 from rra.domain.rules.overlap import SOURCE_LABELS, STATUS_LABELS, tier_label
-from rra.domain.rules.precheck_levels import level_view
+from rra.domain.rules.precheck_levels import level_view, research_view
 from rra.domain.rules.precheck_view import (
     JUDGED_BY_LABELS,
     differentiation_skip_label,
@@ -905,14 +905,27 @@ def judgment_payload(info: Any) -> dict[str, Any]:
 
 
 def related_research_payload(
-    items: list[Any], *, clean: Callable[[str], str] = _same, live_ids: Collection[str] = ()
+    items: list[Any],
+    *,
+    clean: Callable[[str], str] = _same,
+    live_ids: Collection[str] = (),
+    picked: Collection[str] = (),
 ) -> list[dict[str, Any]]:
     """② 관련 연구(참고) 목록 → 출력용 (REST). 판정이 아니다 — 제목은 비신뢰 텍스트(ADR 0028).
+    유사과제 표와 같은 표시 범위·행별 이유를 붙인다(ADR 0083): fold(기본 목록에서 접는 행 —
+    picked = [차별화에 참고] 로 고른 doc_id 는 접지 않는다)·why·match·widened·relevance.
 
     프론트엔드 영향: ② 유사과제 확인의 "관련 연구" 목록(related_research[], 배지 "참고")."""
     live = set(live_ids)
+    chosen = set(picked)
+
+    def marks(r: Any) -> dict[str, Any]:
+        view = research_view(r, picked=r.doc_id in chosen)
+        return {**view, "why": clean(view["why"]), "match": clean(view["match"])}
+
     return [
         {
+            **marks(r),
             "doc_id": r.doc_id,
             "title": clean(r.title),
             "source": r.source,

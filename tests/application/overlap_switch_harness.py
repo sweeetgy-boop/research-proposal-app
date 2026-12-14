@@ -260,6 +260,15 @@ def build(case: dict[str, Any], docs: list[Document], **extra) -> tuple[Precheck
 DISPLAY_ONLY = ("fold", "why", "match", "widened", "pinned")
 
 
+# 관련 연구 행에 더해진 표시 전용 칸(ADR 0083: 유사과제 표와 같은 접기·이유). 종전 칸(순서·제목·
+# 유사도…)이 같은지를 본다 — 새 칸은 tests/domain/test_research_fold.py 가 본다
+RESEARCH_DISPLAY_ONLY = ("fold", "why", "match", "widened", "relevance", "relevance_label")
+
+
+def _research_without_display(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [{k: v for k, v in row.items() if k not in RESEARCH_DISPLAY_ONLY} for row in rows]
+
+
 def _without_display(payload: dict[str, Any]) -> dict[str, Any]:
     rows = [{k: v for k, v in row.items() if k not in DISPLAY_ONLY} for row in payload["alerts"]]
     return {**payload, "alerts": rows}
@@ -278,7 +287,9 @@ async def run_case(name: str, case: dict[str, Any], **extra) -> dict[str, Any]:
         "rule": _without_display(alerts_payload(rule.alerts)),
         "judged": _without_display(alerts_payload(judged.alerts)),
         "follow_up_blocking": [a.doc_id for a in follow if a.blocking],
-        "related_research": related_research_payload(judged.related_research),
+        "related_research": _research_without_display(
+            related_research_payload(judged.related_research)
+        ),
         "core_keywords": list(judged.core_keywords),
         "keyword_origin": judged.keyword_origin,
         "judgment": judgment_payload(judged.judgment),

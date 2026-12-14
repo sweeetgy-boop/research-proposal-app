@@ -71,7 +71,13 @@ from rra.domain.rules.recommendation import (
 )
 from rra.domain.rules.review_flow import InvalidTransition
 from rra.domain.rules.run_title import ascii_filename, hwpx_filename
-from rra.domain.rules.search_terms import EMPTY_TERMS, merge_display, terms_view
+from rra.domain.rules.search_terms import (
+    EMPTY_TERMS,
+    chosen_user_rows,
+    known_doc_ids,
+    merge_display,
+    terms_view,
+)
 from rra.domain.rules.similar_choice import (
     EVENT_APPLY,
     EVENT_GENERATE,
@@ -751,27 +757,68 @@ def create_app(
     # 행(제안 내용만)과 `merge_display` 로 합쳐 보인다 — 프로세스 안 메모, 없으면 내용 판정의 행만
     user_rows: OrderedDict[str, list[Any]] = OrderedDict()
 
-    def _terms_key(req: ProposalRequest) -> str:
-        body = f"{req.search_text()}\n{terms_signature(req)}"
+    def _terms_key(request: Request, req: ProposalRequest) -> str:
+        # 공용 계정이 internal 을 뺀 저장소를 쓰는 설정이면 메모도 따로 둔다 — 사번 계정이 본 행이
+        # 같은 글·같은 검색어의 공용 계정 화면에 섞이지 않게
+        scope = "guest" if guest_services is not None and _who(request).kind == "guest" else ""
+        body = f"{scope}\n{req.search_text()}\n{terms_signature(req)}"
         return hashlib.sha256(body.encode("utf-8")).hexdigest()
 
-    def _remember_user_rows(req: ProposalRequest, rows: list[Any]) -> None:
-        key = _terms_key(req)
+    def _remember_user_rows(request: Request, req: ProposalRequest, rows: list[Any]) -> None:
+        key = _terms_key(request, req)
         user_rows[key] = rows
         user_rows.move_to_end(key)
         while len(user_rows) > USER_ROWS_MAX:
             user_rows.popitem(last=False)
 
-    def _display_rows(req: ProposalRequest, alerts: list[Any]) -> list[Any]:
+    def _display_rows(request: Request, req: ProposalRequest, alerts: list[Any]) -> list[Any]:
         """고친 검색어가 있으면 그 검색어로 본 행을 합친다. 차단 여부는 alerts(제안 내용만)의 것."""
         if req.search_terms is None or user_keywords(req) is None:
             return alerts
-        rows = user_rows.get(_terms_key(req))
+        rows = user_rows.get(_terms_key(request, req))
         return alerts if rows is None else merge_display(alerts, rows)
 
-    def _choice_view(req: ProposalRequest, alerts: list[Any]) -> dict[str, Any]:
+    async def _user_term_rows(request: Request, req: ProposalRequest) -> list[Any] | None:
+        """고친 검색어로 본 표시용 행 — 메모에 없으면(프로세스 재시작·밀려남) 같은 검색어로 다시
+        만든다(모델 호출 없음). 고친 검색어가 없으면 None."""
+        mine = user_keywords(req) if req.search_terms is not None else None
+        if mine is None:
+            return None
+        rows = user_rows.get(_terms_key(request, req))
+        if rows is not None:
+            return rows
+        svc = _svc(request, "precheck")
+        if not hasattr(svc, "rule_stage"):
+            return None
+        shown = await svc.rule_stage(
+            req,
+            core_keywords=list(mine.ko) or None,
+            keyword_origin="user",
+            research=False,
+            display=True,
+        )
+        _remember_user_rows(request, req, list(shown.alerts))
+        return list(shown.alerts)
+
+    async def _with_chosen_user_rows(
+        request: Request, req: ProposalRequest, alerts: list[Any]
+    ) -> list[Any]:
+        """제안자가 [유사함] 으로 고른 "고친 검색어로만 나온 행" 을 근거 행 뒤에 더한다 (ADR 0083) —
+        비교표·과제안·활용 제안이 [유사함] 행으로 쓴다. **차단으로는 치지 않는다**: 차단·생성
+        게이트는 제안 내용만으로 본 행(alerts)으로 정하고, 더한 행은 blocking 을 끈 채 붙는다.
+        지금 검색어의 목록에 실제로 나온 행만 더한다(남아 있는 옛 선택은 무시)."""
+        wanted = {d for d, c in req.choice_map().items() if c == "similar"}
+        wanted -= known_doc_ids(alerts)
+        if not wanted:
+            return alerts
+        rows = await _user_term_rows(request, req)
+        if not rows:
+            return alerts
+        return [*alerts, *chosen_user_rows(alerts, rows, req.choice_map())]
+
+    def _choice_view(request: Request, req: ProposalRequest, alerts: list[Any]) -> dict[str, Any]:
         """② 제안자 선택을 반영한 행·차단 여부·차단 해제·다음 버튼이 막힌 이유 (레인 A)."""
-        alerts = _display_rows(req, alerts)
+        alerts = _display_rows(request, req, alerts)
         choices = req.choice_map()
         shown, released = apply_choices(alerts, choices)
         blocking = effective_blocking(alerts, choices)
@@ -822,6 +869,7 @@ def create_app(
         choice_dedupe.remember(key, signature)
 
     def _precheck_body(
+        request: Request,
         req: ProposalRequest,
         result: Any,
         live_ids: list[str],
@@ -829,7 +877,7 @@ def create_app(
         *,
         pending: bool = False,
     ) -> dict[str, Any]:
-        view = _choice_view(req, list(result.alerts))
+        view = _choice_view(request, req, list(result.alerts))
         judgment = judgment_payload(result.judgment)
         if pending:  # 표 먼저 — AI 같음 판정은 POST /v1/precheck/judgment 가 이어서 (ADR 0039)
             judgment = {**judgment, "status": "pending", "message": PENDING_JUDGMENT}
@@ -849,7 +897,10 @@ def create_app(
             "keyword_origin": result.keyword_origin,
             # 관련 연구(논문·보고서·특허)는 판정이 아니다 — 화면은 "참고" 로 따로 보인다 (ADR 0028)
             "related_research": related_research_payload(
-                result.related_research, clean=_clean, live_ids=live_ids
+                result.related_research,
+                clean=_clean,
+                live_ids=live_ids,
+                picked=req.reference_ids,
             ),
             "live_search": live_search_payload(live),
         }
@@ -914,7 +965,7 @@ def create_app(
         shown = await svc.rule_stage(
             req, core_keywords=list(mine.ko) or None, keyword_origin="user", display=True
         )
-        _remember_user_rows(req, list(shown.alerts))
+        _remember_user_rows(request, req, list(shown.alerts))
         result = judged.model_copy(
             update={
                 "related_research": shown.related_research,
@@ -922,7 +973,7 @@ def create_app(
                 "keyword_origin": "user",
             }
         )
-        out = _precheck_body(req, result, live_ids, live)
+        out = _precheck_body(request, req, result, live_ids, live)
         out["search_terms"] = _terms_payload(live, auto, result, mine=mine)
         return out
 
@@ -959,7 +1010,7 @@ def create_app(
                 req, core_keywords=core, keyword_origin=origin, remember=True
             )
             pending = getattr(svc, "same_judge", None) is not None and bool(rule.alerts)
-            out = _precheck_body(req, rule, live_ids, live, pending=pending)
+            out = _precheck_body(request, req, rule, live_ids, live, pending=pending)
             out["search_terms"] = _terms_payload(live, None, rule)
             return out
         if hasattr(svc, "rule_stage"):
@@ -994,7 +1045,7 @@ def create_app(
         rec_out, merged = _with_novelty_rows(rec_out, list(result.alerts))
         if len(merged) != len(result.alerts):  # 새로움 확인에서 새로 걸린 행 (ADR 0057)
             result = result.model_copy(update={"alerts": merged})
-        out = _precheck_body(req, result, live_ids, live)
+        out = _precheck_body(request, req, result, live_ids, live)
         if rec_out is not None:
             out["recommendations"] = rec_out
         try:
@@ -1031,7 +1082,7 @@ def create_app(
             raise HTTPException(
                 409, "오늘 외부 AI 호출 한도에 이르렀습니다 — 규칙 기준으로 진행하십시오."
             ) from exc
-        return _precheck_body(req, result, [], None)
+        return _precheck_body(request, req, result, [], None)
 
     @app.post(f"/{API_VERSION}/precheck/choices")
     async def choices_route(
@@ -1049,7 +1100,7 @@ def create_app(
         choices = req.choice_map()
         if apply and choices and choice_log is not None:
             _record_choices(request, req, list(alerts), choices, event=EVENT_APPLY)
-        view = _choice_view(req, list(alerts))
+        view = _choice_view(request, req, list(alerts))
         return {
             "notice": UNTRUSTED_NOTICE,
             **alerts_payload(view["shown"], clean=_clean),
@@ -1159,7 +1210,7 @@ def create_app(
         rec, alerts = _with_novelty_rows(rec, list(alerts))
         return {
             "notice": UNTRUSTED_NOTICE,
-            **alerts_payload(_choice_view(req, list(alerts))["shown"], clean=_clean),
+            **alerts_payload(_choice_view(request, req, list(alerts))["shown"], clean=_clean),
             # [과제안 다시 만들기] — [유사함] 으로 고른 과제와 겹치지 않는 안 (레인 A)
             "recommendations": rec,
         }
@@ -1174,14 +1225,16 @@ def create_app(
         request: Request, req: ProposalRequest
     ) -> tuple[list[Any], list[str] | None]:
         """과제안 근거 — 지금 AI 판정(진행 중이면 기다림, ADR 0039)과 아이디어 핵심어. 메모가
-        없으면 규칙 판정."""
+        없으면 규칙 판정. 제안자가 [유사함] 으로 고른 "고친 검색어로만 나온 행" 도 근거에 든다
+        (차단 아님, ADR 0083)."""
         svc = _svc(request, "precheck")
         current = None
         if hasattr(svc, "current"):
             current = await cancel_on_disconnect(request, svc.current(req))
         if current is None:
-            return list(await svc(req)), None
-        return list(current.alerts), list(current.core_keywords) or None
+            return await _with_chosen_user_rows(request, req, list(await svc(req))), None
+        alerts = await _with_chosen_user_rows(request, req, list(current.alerts))
+        return alerts, list(current.core_keywords) or None
 
     @app.post(f"/{API_VERSION}/precheck/recommendations/more")
     async def recommend_more_route(request: Request, body: RecommendMoreIn) -> dict[str, Any]:
@@ -1281,7 +1334,7 @@ def create_app(
             raise HTTPException(409, "오늘 외부 AI 호출 한도에 이르렀습니다.") from exc
         return {
             "notice": UNTRUSTED_NOTICE,
-            **alerts_payload(_choice_view(req, list(alerts))["shown"], clean=_clean),
+            **alerts_payload(_choice_view(request, req, list(alerts))["shown"], clean=_clean),
             "differentiation": differentiation_payload(proposal, clean=_clean),
         }
 
@@ -1298,7 +1351,7 @@ def create_app(
         table = await cancel_on_disconnect(request, svc(req, alerts, similar_only=True))
         return {
             "notice": UNTRUSTED_NOTICE,
-            **alerts_payload(_choice_view(req, list(alerts))["shown"], clean=_clean),
+            **alerts_payload(_choice_view(request, req, list(alerts))["shown"], clean=_clean),
             "comparison": comparison_payload(table, clean=_clean),
         }
 
@@ -1315,7 +1368,9 @@ def create_app(
             view = await manager.get_draft(owner, rid)
         except RunNotFound as exc:
             raise HTTPException(404, "제안서를 찾을 수 없습니다.") from exc
-        alerts = await _svc(request, "precheck")(req)
+        alerts = await _with_chosen_user_rows(
+            request, req, list(await _svc(request, "precheck")(req))
+        )
         table = await svc(req, alerts, similar_only=True, draft=view.sections)
         return {
             "notice": UNTRUSTED_NOTICE,

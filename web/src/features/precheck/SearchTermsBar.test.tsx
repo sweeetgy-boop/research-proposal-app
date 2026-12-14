@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { vi } from "vitest";
 import { expectNoA11yViolations, renderWithProviders } from "@/test/utils";
 import type { SearchTermsView } from "@/api/types-precheck";
-import { EMPTY_TERMS_NOTE, SearchTermsBar } from "./SearchTermsBar";
+import { EMPTY_TERMS_NOTE, SIMPLE_TERMS_NOTE, SearchTermsBar } from "./SearchTermsBar";
 import { addTerm, cleanTerm, sameTerms, termLang } from "./searchTerms";
 
 const VIEW: SearchTermsView = {
@@ -112,5 +112,21 @@ describe("② 검색어 칩", () => {
     const { container } = setup({ ...VIEW, ko: [{ text: "<b>굵게</b>", origin: "user" }], edited: true });
     expect(container.querySelector("b")).toBeNull();
     expect(screen.getByText("<b>굵게</b>")).toBeInTheDocument();
+  });
+});
+
+describe("자동 검색어가 단순하게 만들어졌을 때 (ADR 0083)", () => {
+  it("안내를 보이고, 검색어를 고치기 시작하면 감춘다 (axe 0)", async () => {
+    const { container } = setup({ ...VIEW, simple: true, widened: [] });
+    expect(screen.getByTestId("search-terms-simple")).toHaveTextContent(SIMPLE_TERMS_NOTE);
+    expect(SIMPLE_TERMS_NOTE).toBe("자동 검색어가 단순하게 만들어졌습니다. 고쳐서 다시 검색해 보세요.");
+    await expectNoA11yViolations(container);
+    await userEvent.click(screen.getByRole("button", { name: "검색어 ‘조류 퇴치 설비’ 삭제" }));
+    expect(screen.queryByTestId("search-terms-simple")).toBeNull();
+  });
+
+  it("모델이 만든 검색어나 제안자가 고친 검색어에는 안내가 없다", () => {
+    setup(VIEW);
+    expect(screen.queryByTestId("search-terms-simple")).toBeNull();
   });
 });

@@ -266,6 +266,14 @@ export interface RelatedResearch {
   url: string | null;
   /** [4] 실시간 검색에서 찾은 자료 */
   live?: boolean;
+  /** 표시 범위·행별 이유 (ADR 0083) — 유사과제 표와 같은 규칙. fold = 기본 목록에서 접는 행 */
+  fold?: boolean;
+  why?: string;
+  match?: string;
+  /** 넓힌 검색어로 들어온 자료 (ADR 0080) */
+  widened?: boolean;
+  relevance?: string | null;
+  relevance_label?: string | null;
 }
 
 export interface PrecheckOut {

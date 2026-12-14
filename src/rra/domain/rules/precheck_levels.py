@@ -102,7 +102,7 @@ WHY_NO_KEYWORDS = "겹친 핵심어 없음 — 글 전체의 뜻이 비슷하다
 WHY_THIN = "제목과 몇 줄뿐인 기록이라 판단 근거가 적습니다"
 
 
-def why_line(alert: OverlapAlert) -> str:
+def why_line(alert: Any) -> str:
     """이 행이 왜 목록에 나왔는지 한 줄 (ADR 0081). 겹친 핵심어가 있으면 그것을, 없으면 유사도
     계산만으로 나왔다는 사실을 그대로 적는다. 핵심어는 모델·제안자가 만든 글(비신뢰)."""
     words = list(getattr(alert, "keywords", []) or [])
@@ -110,6 +110,21 @@ def why_line(alert: OverlapAlert) -> str:
     if getattr(alert, "thin", False):
         parts.append(WHY_THIN)
     return " · ".join(parts)
+
+
+def research_view(row: Any, *, picked: bool = False) -> dict[str, Any]:
+    """② 관련 연구 행의 표시 범위·이유 (ADR 0083) — 유사과제 표와 같은 규칙이다. 관련 연구에는 차단·
+    AI 판정이 없으므로 접는 조건은 `weak`(재순위 점수와 겹친 핵심어가 모두 표시 하한 미만) 하나이고,
+    제안자가 [차별화에 참고] 로 고른 행(picked)은 접지 않는다. 순서·건수는 바꾸지 않는다."""
+    rel = relevance_level(getattr(row, "rerank_score", None))
+    return {
+        "fold": bool(getattr(row, "weak", False)) and not picked,
+        "why": why_line(row),
+        "match": getattr(row, "match", "") or "",
+        "widened": bool(getattr(row, "widened", False)),
+        "relevance": rel,
+        "relevance_label": RELEVANCE_LABELS.get(rel or "", None),
+    }
 
 
 def level_view(alert: OverlapAlert) -> dict[str, Any]:

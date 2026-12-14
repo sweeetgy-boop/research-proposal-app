@@ -138,3 +138,44 @@ def test_terms_view_marks_where_each_term_came_from():
     ]
     assert view["auto"] == {"ko": ["조류 유입 감지", "퇴치 설비"], "en": ["bird deterrent"]}
     assert (view["limit"], view["max_chars"], view["sent"]) == (5, 40, 3)
+
+
+# ── 고친 검색어로만 나온 행을 [유사함] 으로 고르면 (ADR 0083) ──────────────
+def test_chosen_rows_from_added_terms_join_the_basis_but_never_block():
+    from rra.domain.rules.search_terms import chosen_user_rows, known_doc_ids
+
+    content = [
+        alert("a:1", blocking=True, rule_blocking=True, judgment="same"),
+        alert("a:2", judgment="different", merged_ids=["a:2", "a:2b"]),
+    ]
+    shown = [
+        alert("a:2b", keywords=["퇴치"]),  # 내용 판정의 연작에 묶인 판 — 이미 있는 행이다
+        alert("a:8", blocking=True, rule_blocking=True, keywords=["퇴치", "스파이크"]),
+        alert("a:9", keywords=["조류"]),
+        alert("a:8", keywords=["퇴치"]),  # 같은 행은 한 번
+    ]
+    choices = {"a:2b": "similar", "a:8": "similar", "a:9": "unrelated", "a:7": "similar"}
+    assert known_doc_ids(content) == {"a:1", "a:2", "a:2b"}
+    (row,) = chosen_user_rows(content, shown, choices)
+    assert row.doc_id == "a:8" and row.keywords == ["퇴치", "스파이크"]
+    # 고친 검색어로 본 규칙 판정이 차단이었어도 차단으로 치지 않는다
+    assert (row.blocking, row.rule_blocking, row.choice) == (False, False, "similar")
+    assert chosen_user_rows(content, shown, {}) == []  # 고르지 않은 행은 더하지 않는다
+    assert chosen_user_rows(content, [], choices) == []  # 지금 목록에 없는 옛 선택은 무시
+
+
+# ── 자동 검색어가 단순하게 만들어졌을 때 (ADR 0083) ───────────────────────
+def test_terms_view_says_when_the_automatic_terms_are_rule_words():
+    from rra.domain.models.live_search import LiveKeywords
+    from rra.domain.rules.search_terms import terms_view
+
+    rule = LiveKeywords(ko=["역사", "유입"], origin="rule")
+    assert terms_view(rule, None)["simple"] is True
+    assert (
+        terms_view(LiveKeywords(ko=["비둘기 유입 감지"], origin="argon"), None)["simple"] is False
+    )
+    assert terms_view(LiveKeywords(ko=["비둘기 유입"], origin="local"), None)["simple"] is False
+    # 제안자가 고친 뒤에는 알리지 않는다 (처음 검색어가 규칙 검색어였어도)
+    mine = LiveKeywords(ko=["역사", "비둘기 퇴치"], origin="user")
+    assert terms_view(mine, rule)["simple"] is False
+    assert terms_view(LiveKeywords(origin="rule"), None)["simple"] is False  # 검색어가 없으면
