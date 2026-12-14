@@ -25,7 +25,7 @@ test("17건 전체 경로: ② 선택 → 과제안 → 정책 작성안 → 생
   await expect(page).toHaveURL(/\/new\/precheck$/);
   const next = page.getByRole("button", { name: /다음: 선행연구 브리핑/ });
   await expect(next).toBeDisabled();
-  await expect(page.getByText(/차단 경보를 확인해 주세요/)).toBeVisible();
+  await expect(page.getByText(/겹치는 기존 과제를 확인해 주세요/)).toBeVisible();
   const rows = page.getByRole("table", { name: /유사과제 목록/ }).locator("tbody tr");
   await rows.filter({ has: page.getByText("차단", { exact: true }) }).first().getByRole("button", { name: "관련 없음" }).click();
   await expect(next).toBeEnabled();

@@ -51,7 +51,8 @@ export default function Idea() {
       updateIdea({
         request: card ? { ...clean, problem_card: card } : clean,
         precheck: out,
-        acknowledged: false,
+        acknowledged: false, // 확인한 과제(ackIds)는 남긴다 — 같은 과제가 다시 걸리면 확인이 이어진다
+        gateAlerts: null,
         recommendationId: out.recommendations?.id ?? null,
         recommendationIndex: null,
         differentiationTransfer: null,

@@ -6,6 +6,7 @@ import { brief } from "@/api/endpoints";
 import { isApiError } from "@/api/client";
 import { updateIdea, useIdea } from "@/features/idea/store";
 import { BriefView } from "@/features/brief/BriefView";
+import { ackState } from "@/features/precheck/model";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { SkeletonBlock } from "@/components/ui/skeleton";
@@ -41,7 +42,7 @@ export default function Brief() {
   };
 
   if (!idea.precheck) return <Navigate to="/new" replace />;
-  if (idea.precheck.blocking && !idea.acknowledged) return <Navigate to="/new/precheck" replace />;
+  if (!ackState(idea).ok) return <Navigate to="/new/precheck" replace />; // 겹치는 과제 확인 전에는 ② 로
 
   const unavailable = isApiError(q.error) && q.error.status === 503;
   const skipped = q.data?.skipped_reason ?? null;

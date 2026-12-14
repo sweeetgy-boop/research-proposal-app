@@ -56,8 +56,8 @@ test("(b) 차단 행이 있는 차별화 화면에서 모두 [관련 없음] →
   await fillIdea(page, " (중복)");
   await goPrecheck(page);
 
-  // '같다'(차단) 행 — 기본 선택은 [유사함], 차단 경보와 차별화 과제안
-  await expect(page.getByRole("alert").filter({ hasText: "차단 경보" })).toBeVisible();
+  // '같다'(차단) 행 — 기본 선택은 [유사함], 겹치는 과제 안내와 차별화 과제안
+  await expect(page.getByRole("alert").filter({ hasText: "겹치는 기존 과제가 있습니다" })).toBeVisible();
   await expect(page.getByText(/'같다'·'일부 겹침' 으로 본 1건은 \[유사함\] 으로 미리 골랐습니다/)).toBeVisible();
   await waitDifferentiateCards(page);
 

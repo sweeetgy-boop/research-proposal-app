@@ -78,7 +78,7 @@ async def test_precheck_flow_choices_comparison_cards_polish_and_run(parts):
         )
         assert first["judgment_reason"] and first["judged_by"] == "argon"
         assert all(not a["blocking"] for a in pre["alerts"][1:])
-        assert pre["blocking"] and pre["gate_reason"].startswith("차단 경보를 확인해 주세요")
+        assert pre["blocking"] and pre["gate_reason"].startswith("겹치는 기존 과제를 확인해 주세요")
         # ADR 0054: 고르지 않은 '같다' 행은 기본 선택이 [유사함] — 그 행으로 활용 제안이 붙는다
         assert pre["similar_count"] == 1
         assert {"doc_id": first["doc_id"], "choice": "similar"} in pre["default_choices"]

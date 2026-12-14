@@ -1,11 +1,12 @@
 import * as React from "react";
 import { Navigate, useNavigate } from "react-router";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { MessageCircleQuestion } from "lucide-react";
+import { MessageCircleQuestion, ShieldAlert } from "lucide-react";
 import { clarifyV2, ideaPolicyCards, ideaPolicyPolish } from "@/api/editai";
 import { useSubmitRun } from "@/api/hooks";
 import { resetIdea, updateIdea, useIdea } from "@/features/idea/store";
 import { PolicyCards } from "@/features/policy/PolicyCards";
+import { OVERLAP_UNCONFIRMED, ackState, isOverlapUnconfirmed } from "@/features/precheck/model";
 import { setPolicyChoice, usePolicyChoice } from "@/features/policy/store";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -41,7 +42,10 @@ export default function Clarify() {
   const policyChoice = usePolicyChoice();
   const navigate = useNavigate();
   const submitRun = useSubmitRun();
-  const [answers, setAnswers] = React.useState<Record<string, string>>({});
+  // 적던 답은 질문 글을 열쇠로 화면 상태(sessionStorage)에 둔다 — ② 를 다녀오거나 새로 고쳐도 남는다
+  const answers = idea.clarifyDraft ?? {};
+  const setAnswer = (question: string, value: string) => updateIdea({ clarifyDraft: { ...(idea.clarifyDraft ?? {}), [question]: value } });
+  const ack = ackState(idea);
   const [showPolicy, setShowPolicy] = React.useState(false);
   const started = React.useRef(false); // 생성 요청 뒤 입력을 비울 때 /new 로 되돌아가지 않도록
 
@@ -60,7 +64,7 @@ export default function Clarify() {
 
   const start = useMutation({
     mutationFn: async (withAnswers: boolean) => {
-      const pairs = withAnswers ? questions.map((x) => ({ question: x.question, answer: answers[x.id] ?? "" })) : [];
+      const pairs = withAnswers ? questions.map((x) => ({ question: x.question, answer: answers[x.question] ?? "" })) : [];
       const supplement = [idea.request.supplement ?? "", supplementFromAnswers(pairs)].filter(Boolean).join("\n");
       updateIdea({ clarifyAnswers: pairs });
       const body: RunInEditAI = {
@@ -69,7 +73,7 @@ export default function Clarify() {
         differentiation_transfer: idea.differentiationTransfer,
         recommendation_id: idea.recommendationIndex !== null ? idea.recommendationId : null,
         recommendation_index: idea.recommendationIndex,
-        acknowledged: idea.acknowledged, // 차단 경보 확인 — 서버도 같은 게이트(409)를 둔다
+        acknowledged: ack.send, // ② 에서 겹치는 과제를 확인했을 때만 — 서버도 같은 게이트(409)를 둔다
         priority_evidence: idea.priorityEvidence.length ? idea.priorityEvidence : null,
         policy_choice: policyChoice,
         reference_ids: idea.referenceIds, // ② 관련 연구에서 고른 참고 논문 (ADR 0053)
@@ -86,7 +90,7 @@ export default function Clarify() {
 
   if (!started.current) {
     if (!idea.precheck) return <Navigate to="/new" replace />;
-    if (idea.precheck.blocking && !idea.acknowledged) return <Navigate to="/new/precheck" replace />;
+    if (!ack.ok) return <Navigate to="/new/precheck" replace />; // 겹치는 과제 확인 전에는 ② 로
   }
 
   const total = questions.length + (policyQuestion ? 1 : 0);
@@ -101,7 +105,20 @@ export default function Clarify() {
         </p>
       </div>
       <ProblemBanner error={q.error} onRetry={() => q.refetch()} />
-      <ProblemBanner error={start.error} />
+      {isOverlapUnconfirmed(start.error) ? (
+        <Alert variant="destructive" role="alert" data-testid="overlap-unconfirmed">
+          <ShieldAlert aria-hidden="true" />
+          <div className="flex-1">
+            <AlertTitle>{OVERLAP_UNCONFIRMED}</AlertTitle>
+            <AlertDescription>어떤 과제와 겹치는지 확인한 뒤 다시 오면 됩니다. 여기 적은 답은 그대로 남아 있습니다.</AlertDescription>
+            <Button variant="outline" size="sm" className="mt-3" onClick={() => navigate("/new/precheck", { state: { recheck: true } })}>
+              유사과제 확인 단계로
+            </Button>
+          </div>
+        </Alert>
+      ) : (
+        <ProblemBanner error={start.error} />
+      )}
       <Card>
         <CardHeader>
           <CardTitle className="flex flex-wrap items-center gap-2 text-base">
@@ -148,7 +165,7 @@ export default function Clarify() {
                       {x.question}
                     </Label>
                     {x.hint && <p className="text-xs text-muted-foreground">{x.hint}</p>}
-                    <Textarea id={`a-${x.id}`} rows={2} value={answers[x.id] ?? ""} onChange={(e) => setAnswers((s) => ({ ...s, [x.id]: e.target.value }))} />
+                    <Textarea id={`a-${x.id}`} rows={2} value={answers[x.question] ?? ""} onChange={(e) => setAnswer(x.question, e.target.value)} />
                   </div>
                 ))}
               </form>

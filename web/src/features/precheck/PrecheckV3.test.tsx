@@ -260,7 +260,7 @@ describe("② v3 화면 전체", () => {
     expect(screen.getByText(/'다르다' 로 본 1건은 \[관련 없음\]/)).toBeInTheDocument();
     expect(screen.getByTestId("precheck-summary-bar")).toHaveTextContent(/유사함 2건 · 관련 없음 1건/);
     // 미리 고른 [유사함] 은 차단을 풀지 않는다 — 게이트 그대로
-    expect(screen.getByRole("alert")).toHaveTextContent(/차단 경보/);
+    expect(screen.getByRole("alert")).toHaveTextContent(/겹치는 기존 과제가 있습니다/);
     const part = within(screen.getByRole("group", { name: "일부 겹치는 과제 선택" }));
     expect(part.getByRole("button", { name: "유사함" })).toHaveAttribute("aria-pressed", "true");
     // 눌린 [유사함] 을 다시 눌러 지워도 AI 기본 선택으로 돌아간다 (서버도 선택 없는 행은 기본 선택으로 센다)

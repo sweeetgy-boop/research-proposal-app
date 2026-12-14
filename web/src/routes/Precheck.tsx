@@ -1,10 +1,10 @@
 import * as React from "react";
-import { Navigate, useNavigate } from "react-router";
+import { Navigate, useLocation, useNavigate } from "react-router";
 import { ShieldAlert, ShieldCheck } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { applyRecommendation, ntisOutcomes } from "@/api/endpoints";
-import { applyChoices as recordApply, comparisonFlow, differentiateFlow, judgePrecheck, recommendFlow, recommendMore } from "@/api/endpoints-precheck";
-import type { PlanField, PlanRecommendation, PrecheckFlowOut, PrecheckOut, PrecheckRequest, SimilarChoiceValue } from "@/api/types";
+import { applyChoices as recordApply, checkGate, comparisonFlow, differentiateFlow, judgePrecheck, recommendFlow, recommendMore } from "@/api/endpoints-precheck";
+import type { PlanField, PlanRecommendation, PrecheckAlert, PrecheckFlowOut, PrecheckOut, PrecheckRequest, SimilarChoiceValue } from "@/api/types";
 import { getIdea, updateIdea, useIdea, withoutCard } from "@/features/idea/store";
 import { RelatedResearchList } from "@/features/idea/RelatedResearchList";
 import { focusRelatedResearch } from "@/features/idea/relatedResearchFocus";
@@ -20,8 +20,10 @@ import { PlanEditor } from "@/features/precheck/PlanEditor";
 import { SummaryBar } from "@/features/precheck/SummaryBar";
 import { StepNavBar } from "@/components/StepNavBar";
 import {
+  ACK_LABEL,
   GATE_REASON,
   RELEASED_NOTE,
+  ackCovers,
   addVersion,
   cardFields,
   choiceCounts,
@@ -32,6 +34,7 @@ import {
   fullSignature,
   isModeChanged,
   modeMismatch,
+  overlapRows,
   planFields,
   planKey,
   referenceSignature,
@@ -48,6 +51,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { ProblemBanner } from "@/components/ProblemBanner";
+import { UntrustedText } from "@/components/UntrustedText";
 import { useToast } from "@/components/ui/toast";
 import { Eyebrow } from "@/components/ui/eyebrow";
 import { Button } from "@/components/ui/button";
@@ -66,6 +70,7 @@ const setPre = (next: PrecheckFlowOut, patch: Parameters<typeof updateIdea>[0] =
 export default function Precheck() {
   const idea = useIdea();
   const navigate = useNavigate();
+  const location = useLocation();
   const qc = useQueryClient();
   const { toast } = useToast();
   const pre = idea.precheck as PrecheckFlowOut | null;
@@ -268,11 +273,32 @@ export default function Precheck() {
         recommendationIndex: card.index,
         planSource: "card",
         similarChoices: choices,
+        gateAlerts: null, // 입력이 바뀌었다 — 겹치는 과제는 [다음] 때 다시 확인한다
       });
       setEditing(false);
       toast(`과제안 ${card.index + 1}번을 입력에 반영했습니다. 비교표의 제안 과제 칸도 바뀝니다.`, "success");
     },
   });
+
+  // 서버에 "이 입력으로 생성하면 막히는 과제가 있는가" 를 묻는다 — 생성 요청(POST /v1/runs)과 같은 판정, LLM 없음.
+  // 과제안을 골라 입력이 바뀌었거나 판정을 받은 지 오래됐으면 표와 다를 수 있다
+  const gate = useMutation({ mutationFn: (r: PrecheckRequest) => checkGate(r) });
+  const gateBox = React.useRef<HTMLDivElement>(null);
+  function showGateBox() {
+    window.requestAnimationFrame(() => {
+      gateBox.current?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+      document.getElementById("ack")?.focus?.();
+    });
+  }
+  // ③ 에서 "겹치는 기존 과제가 있습니다" 로 돌아왔을 때 — 들어오자마자 다시 확인해 어떤 과제인지 보인다
+  const rechecked = React.useRef(false);
+  React.useEffect(() => {
+    if (!pre || rechecked.current || !(location.state as { recheck?: boolean } | null)?.recheck) return;
+    rechecked.current = true;
+    void askGate().then((rows) => {
+      if (rows.length > 0) showGateBox();
+    });
+  }, []);
 
   if (!pre) return <Navigate to="/new" replace />;
 
@@ -290,17 +316,21 @@ export default function Precheck() {
       planSource: "edited",
       recommendationIndex: null,
       similarChoices: now.similarChoices,
+      gateAlerts: null,
     });
     toast("과제명을 가제 칸에 넣었습니다 — 고칠 수 있습니다.", "success");
   };
   const editNovelTitle = (title: string) => {
     const now = getIdea();
-    updateIdea({ request: { ...now.request, title_hint: title }, similarChoices: now.similarChoices });
+    updateIdea({ request: { ...now.request, title_hint: title }, similarChoices: now.similarChoices, gateAlerts: null });
   };
 
-  const blocking = effectiveBlocking(pre.alerts, choices);
-  const released = isReleased(pre.alerts, choices);
-  const gateOk = !blocking || idea.acknowledged;
+  // 확인이 필요한 과제 = 표의 차단 행 + [다음] 때 서버가 알려 준 과제(과제안을 골라 입력이 바뀐 뒤 걸리는 과제 포함)
+  const gateRows = overlapRows(pre.alerts, choices, idea.gateAlerts);
+  const blocking = gateRows.length > 0;
+  const released = isReleased(pre.alerts, choices) && !blocking;
+  const acked = ackCovers(idea.ackIds, gateRows);
+  const gateOk = !blocking || acked;
   const counts = choiceCounts(pre.alerts, choices);
   // [선택 적용] 전에는 서버가 선택 없는 행에 AI 기본 선택을 쓴다 (ADR 0054) — 활용 제안 버튼도 같은 건수로
   const appliedCounts = choiceCounts(pre.alerts, idea.appliedChoices ?? withDefaults({}, pre.default_choices, pre.alerts).map);
@@ -354,10 +384,11 @@ export default function Precheck() {
       recommendationIndex: null,
       planSource: "original",
       similarChoices: choices,
+      gateAlerts: null,
     });
     setEditing(false);
     toast("원래 아이디어로 진행합니다.", "success");
-    if (gateOk) next();
+    void goNext();
   };
 
   const confirmEdit = (fields: Record<PlanField, string>) => {
@@ -366,21 +397,62 @@ export default function Precheck() {
       recommendationIndex: null,
       planSource: "edited",
       similarChoices: choices,
+      gateAlerts: null,
     });
     setEditing(false);
     toast("고친 과제안을 입력에 반영했습니다.", "success");
   };
 
-  function next() {
+  // 다음 단계로 가져갈 입력 — 지금 저장된 상태에서 만든다(과제안을 방금 바꿨어도 그 값으로)
+  function liveReq(): PrecheckRequest {
+    const now = getIdea();
+    const plainNow = withoutCard(now.request);
+    return {
+      ...plainNow,
+      title_hint: plainNow.title_hint || now.quickTitle || "",
+      similar_choices: choiceList(now.similarChoices, now.choiceSources),
+      reference_ids: now.referenceIds,
+    };
+  }
+
+  async function askGate(): Promise<PrecheckAlert[]> {
+    let rows: PrecheckAlert[] | null = getIdea().gateAlerts ?? null;
+    try {
+      const out = await gate.mutateAsync(liveReq());
+      rows = (out.alerts ?? []).filter((a) => a.blocking);
+      updateIdea({ gateAlerts: rows, similarChoices: getIdea().similarChoices });
+    } catch {
+      /* 확인하지 못했다 — 생성 요청 때 서버가 다시 보고, 막히면 ③ 이 이 단계로 돌려보낸다 */
+    }
+    const now = getIdea();
+    return overlapRows(pre!.alerts, now.similarChoices, rows);
+  }
+
+  async function goNext() {
+    const rows = await askGate();
+    if (rows.length > 0 && !ackCovers(getIdea().ackIds, rows)) {
+      toast("겹치는 기존 과제가 있습니다 — 어떤 과제인지 확인하고 확인란에 표시해 주세요.", "info");
+      showGateBox();
+      return;
+    }
     // 차단 해제(모든 차단 행 [관련 없음])면 ③ 화면 게이트도 풀리게 precheck.blocking 을 맞춘다
-    // req 는 카드를 뗀 입력이라 여기서 다시 싣는다 — 보강 질문·초안 생성이 카드를 받는다
+    // liveReq 는 카드를 뗀 입력이라 여기서 다시 싣는다 — 보강 질문·초안 생성이 카드를 받는다
+    const r = liveReq();
+    const card = getIdea().request.problem_card;
     updateIdea({
-      precheck: { ...pre!, blocking } as unknown as PrecheckOut,
-      similarChoices: choices,
-      request: problemCard ? { ...req, problem_card: problemCard } : req,
+      precheck: { ...pre!, blocking: rows.length > 0 } as unknown as PrecheckOut,
+      similarChoices: getIdea().similarChoices,
+      acknowledged: rows.length > 0,
+      request: card ? { ...r, problem_card: card } : r,
     });
     navigate("/new/brief");
   }
+
+  const toggleAck = (on: boolean) => {
+    const ids = gateRows.flatMap((a) => [a.doc_id, ...(a.merged_ids ?? [])]);
+    const kept = (idea.ackIds ?? []).filter((id) => !ids.includes(id));
+    updateIdea({ ackIds: on ? [...kept, ...ids] : kept, acknowledged: on, similarChoices: choices });
+  };
 
   return (
     <div className="space-y-8">
@@ -395,21 +467,32 @@ export default function Precheck() {
       </div>
 
       {blocking && (
-        <Alert variant="destructive" role="alert">
-          <ShieldAlert aria-hidden="true" />
-          <div className="flex-1 space-y-3">
-            <div>
-              <AlertTitle>차단 경보 — 대상·문제·방법이 같은 과제가 있습니다</AlertTitle>
-              <AlertDescription>
-                그대로 제출하면 심사에서 중복으로 걸릴 수 있습니다. 실제로 관련 없는 과제면 그 행에서 [관련 없음] 을 고르십시오(모두 고르면 차단이 풀립니다). 알고도 진행하려면 확인란에 표시하십시오.
-              </AlertDescription>
+        <div ref={gateBox} data-testid="overlap-gate">
+          <Alert variant="destructive" role="alert">
+            <ShieldAlert aria-hidden="true" />
+            <div className="flex-1 space-y-3">
+              <div>
+                <AlertTitle>겹치는 기존 과제가 있습니다 — 확인이 필요합니다</AlertTitle>
+                <AlertDescription>
+                  아래 과제와 대상·문제·방법이 겹칩니다. 그대로 제출하면 심사에서 중복으로 걸릴 수 있습니다. 실제로 관련 없는 과제면 표의 그 행에서
+                  [관련 없음] 을 고르십시오. 겹치는 점을 알고 차별화해서 진행하려면 확인란에 표시하십시오 — 표시해야 다음 단계로 넘어갑니다.
+                </AlertDescription>
+              </div>
+              <ul className="list-disc space-y-1 pl-5 text-sm" aria-label="겹치는 기존 과제">
+                {gateRows.map((a) => (
+                  <li key={a.doc_id}>
+                    <UntrustedText text={a.title} />
+                    {(a.tier_label || a.source_label) && <span className="ml-1 text-muted-foreground">· {a.tier_label ?? a.source_label}</span>}
+                  </li>
+                ))}
+              </ul>
+              <div className="flex items-center gap-2">
+                <Checkbox id="ack" checked={acked} onChange={(e) => toggleAck(e.target.checked)} />
+                <Label htmlFor="ack">{ACK_LABEL}</Label>
+              </div>
             </div>
-            <div className="flex items-center gap-2">
-              <Checkbox id="ack" checked={idea.acknowledged} onChange={(e) => updateIdea({ acknowledged: e.target.checked, similarChoices: choices })} />
-              <Label htmlFor="ack">차단 경보를 확인했고 그래도 진행합니다</Label>
-            </div>
-          </div>
-        </Alert>
+          </Alert>
+        </div>
       )}
       {released && (
         <Alert role="status">
@@ -509,7 +592,7 @@ export default function Precheck() {
       {/* 레인 D 항목 22: 아래 이동 막대 — ② 게이트(차단 행을 고르기 전에는 다음으로 못 간다)를 막대에 넣는다 */}
       <StepNavBar
         prev={{ label: "이전 단계: 아이디어 입력", to: "/new" }}
-        next={{ label: "다음: 선행연구 브리핑", onClick: next, reason: gateOk ? null : GATE_REASON }}
+        next={{ label: "다음: 선행연구 브리핑", onClick: () => void goNext(), busy: gate.isPending, reason: gateOk ? null : GATE_REASON }}
       />
     </div>
   );
