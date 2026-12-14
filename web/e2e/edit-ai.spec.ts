@@ -18,6 +18,8 @@ test("보강 질문 정책 작성안 → 생성 → AI 다시 쓰기·보완 질
   await fillIdea(page, " (정책 작성안)");
   await goPrecheck(page);
   await page.getByRole("button", { name: /다음: 선행연구 브리핑|원래 아이디어로 진행/ }).first().click();
+  // [다음] 은 서버에 겹치는 과제를 한 번 묻고 넘어간다 (ADR 0075) — 넘어갈 때까지 기다린 뒤, 그대로면 한 번 더
+  await page.waitForURL(/\/new\/brief$/, { timeout: 10_000 }).catch(() => undefined);
   if (page.url().endsWith("/new/precheck")) await page.getByRole("button", { name: /다음: 선행연구 브리핑/ }).click();
   await page.getByRole("button", { name: /다음: 보강 질문/ }).click();
   await expect(page).toHaveURL(/\/new\/clarify$/);
