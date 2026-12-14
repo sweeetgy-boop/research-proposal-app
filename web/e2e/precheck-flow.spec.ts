@@ -11,7 +11,7 @@ test("② 유사함·관련 없음 선택 → 비교표 → 과제안 고르기�
   const next = page.getByRole("button", { name: /다음: 선행연구 브리핑/ });
   await expect(page.getByText("같다").first()).toBeVisible();
   await expect(next).toBeDisabled();
-  await expect(page.getByText(/차단 경보를 확인해 주세요/)).toBeVisible();
+  await expect(page.getByText(/겹치는 기존 과제를 확인해 주세요/)).toBeVisible();
 
   const table = page.getByRole("table", { name: /유사과제 목록/ });
   const rows = table.locator("tbody tr");

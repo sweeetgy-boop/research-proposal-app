@@ -202,12 +202,12 @@ describe("② 화면 전체", () => {
     const { container } = renderWithProviders(<Precheck />, { route: "/new/precheck" });
     const next = screen.getByRole("button", { name: /다음: 선행연구 브리핑/ });
     expect(next).toBeDisabled();
-    expect(screen.getByText(/차단 경보를 확인해 주세요/)).toBeInTheDocument();
+    expect(screen.getByText(/겹치는 기존 과제를 확인해 주세요/)).toBeInTheDocument();
     const row = screen.getByRole("group", { name: "해외 철도차량 조달정책 분석 선택" });
     await userEvent.click(within(row).getByRole("button", { name: "관련 없음" }));
     expect(next).toBeEnabled();
     expect(screen.getByText(/차단 경보를 풀었습니다/)).toBeInTheDocument();
-    expect(screen.queryByText(/차단 경보를 확인해 주세요/)).toBeNull();
+    expect(screen.queryByText(/겹치는 기존 과제를 확인해 주세요/)).toBeNull();
     await userEvent.click(screen.getAllByRole("button", { name: "이 안으로 진행" })[0]!);
     expect((await screen.findAllByText(/과제안 1번을 입력에 반영했습니다/)).length).toBeGreaterThan(0);
     const state = getIdea();

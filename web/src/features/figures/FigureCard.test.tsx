@@ -192,7 +192,9 @@ describe("FigureCard", () => {
     const { onApplied } = mount(concept);
     await userEvent.click(screen.getByRole("button", { name: "연구 개념도 확인함" }));
     expect(await screen.findByText("그림을 고치지 못했습니다 (budget)")).toBeInTheDocument();
-    expect(screen.getByRole("alert")).toHaveTextContent("(409)");
+    // 화면에는 상태 번호·내부 말 대신 한국어 머리말만 (2026-12-14)
+    expect(screen.getByRole("alert")).toHaveTextContent("지금은 진행할 수 없습니다");
+    expect(screen.getByRole("alert")).not.toHaveTextContent("(409)");
     expect(onApplied).not.toHaveBeenCalled();
   });
 });

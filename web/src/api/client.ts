@@ -25,7 +25,7 @@ async function toProblem(res: Response): Promise<Problem> {
     type: "about:blank",
     title: res.status >= 500 ? "서버 오류" : "요청 실패",
     status: res.status,
-    detail: `서버가 ${res.status} 로 응답했습니다.`,
+    detail: res.status >= 500 ? "서버가 요청을 처리하지 못했습니다. 잠시 뒤 다시 시도해 주세요." : "요청을 처리하지 못했습니다.",
   };
   try {
     const ct = res.headers.get("content-type") ?? "";

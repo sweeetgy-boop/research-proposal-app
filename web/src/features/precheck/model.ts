@@ -19,7 +19,15 @@ export type ChoiceMap = Record<string, SimilarChoiceValue>;
 /** doc_id → 선택의 출처 (ADR 0056). ChoiceMap 과 같은 키 */
 export type SourceMap = Record<string, ChoiceSource>;
 
-export const GATE_REASON = "차단 경보를 확인해 주세요 — 차단 행에서 [유사함]·[관련 없음] 을 고르거나 확인란에 표시하십시오.";
+export const GATE_REASON = "겹치는 기존 과제를 확인해 주세요 — 확인란에 표시하거나, 실제로 관련 없는 과제는 그 행에서 [관련 없음] 을 고르십시오.";
+/** 생성 요청이 겹치는 과제 확인 없이 왔을 때의 서버 응답(409) code — 화면은 ② 로 가는 버튼을 보인다 */
+export const OVERLAP_UNCONFIRMED_CODE = "overlap_unconfirmed";
+export const OVERLAP_UNCONFIRMED = "겹치는 기존 과제가 있습니다. 유사과제 확인 단계에서 확인해 주세요.";
+export const ACK_LABEL = "겹치는 과제를 확인했고, 차별화해서 진행합니다";
+
+export function isOverlapUnconfirmed(err: unknown): boolean {
+  return !!err && typeof err === "object" && (err as { problem?: { code?: string } }).problem?.code === OVERLAP_UNCONFIRMED_CODE;
+}
 export const RELEASED_NOTE = "차단 과제를 모두 [관련 없음] 으로 골라 차단 경보를 풀었습니다.";
 export const MAX_VERSIONS = 10;
 
@@ -36,6 +44,42 @@ export function choiceOf(alert: PrecheckAlert, map: ChoiceMap): SimilarChoiceVal
 /** 차단 행 중 [관련 없음] 이 아닌 것이 있으면 차단 */
 export function effectiveBlocking(alerts: PrecheckAlert[], map: ChoiceMap): boolean {
   return alerts.some((a) => a.blocking && choiceOf(a, map) !== "unrelated");
+}
+
+/** 확인이 필요한 과제 — 표의 차단 행([관련 없음] 으로 고른 행 제외) + 서버 확인([다음] 때)에서 온 차단 행.
+ *  같은 문서(묶음 구성원 포함)는 한 번만. 서버 확인 행이 표에도 있으면 표의 선택을 따른다. */
+export function overlapRows(alerts: PrecheckAlert[], map: ChoiceMap, gate: PrecheckAlert[] | null | undefined): PrecheckAlert[] {
+  const out = alerts.filter((a) => a.blocking && choiceOf(a, map) !== "unrelated");
+  const seen = new Set(out.flatMap((a) => [a.doc_id, ...(a.merged_ids ?? [])]));
+  const inTable = new Map(alerts.flatMap((a) => [a.doc_id, ...(a.merged_ids ?? [])].map((id) => [id, a] as const)));
+  for (const g of gate ?? []) {
+    if (!g.blocking || seen.has(g.doc_id)) continue;
+    const row = inTable.get(g.doc_id);
+    if (row && choiceOf(row, map) === "unrelated") continue;
+    seen.add(g.doc_id);
+    out.push(g);
+  }
+  return out;
+}
+
+/** 확인한 과제(ackIds)가 지금 확인이 필요한 과제를 모두 덮는가 — 새 과제가 끼면 다시 확인을 받는다 */
+export function ackCovers(ackIds: readonly string[] | null | undefined, rows: PrecheckAlert[]): boolean {
+  const acked = new Set(ackIds ?? []);
+  return rows.every((r) => [r.doc_id, ...(r.merged_ids ?? [])].some((id) => acked.has(id)));
+}
+
+/** ①~③ 이 함께 쓰는 확인 상태 — rows(확인이 필요한 과제)·ok(없거나 모두 확인함)·send(생성 요청의 acknowledged).
+ *  send 는 확인이 필요한 과제가 있고 그 과제를 모두 확인했을 때만 true — 옛 확인이 다른 과제에 실려 가지 않는다. */
+export function ackState(idea: {
+  precheck: unknown;
+  similarChoices: ChoiceMap;
+  gateAlerts?: PrecheckAlert[] | null;
+  ackIds?: string[];
+}): { rows: PrecheckAlert[]; ok: boolean; send: boolean } {
+  const alerts = ((idea.precheck as { alerts?: PrecheckAlert[] } | null)?.alerts ?? []) as PrecheckAlert[];
+  const rows = overlapRows(alerts, idea.similarChoices ?? {}, idea.gateAlerts);
+  const covered = ackCovers(idea.ackIds, rows);
+  return { rows, ok: rows.length === 0 || covered, send: rows.length > 0 && covered };
 }
 
 export function released(alerts: PrecheckAlert[], map: ChoiceMap): boolean {

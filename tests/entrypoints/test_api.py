@@ -423,7 +423,9 @@ async def test_full_flow_precheck_runs_sse_review_edits_finalize(client):
     assert r.status_code == 200 and r.json()["status"] == "editing"
     r = await client.post(f"/v1/runs/{run_id}/reopen", headers=AUTH)
     assert r.status_code == 409 and r.headers["content-type"].startswith("application/problem+json")
-    assert r.json()["title"] == "상태 충돌" and "finalized" in r.json()["detail"]
+    detail = r.json()["detail"]  # 상태 이름(finalized·editing)은 한국어 표기로 나간다
+    assert r.json()["title"] == "상태 충돌" and "마무리 완료" in detail
+    assert "finalized" not in detail and "editing" not in detail and "reopen" not in detail
     # 다시 마무리 → 새 파일 (본문 없이도 된다: 제안값·기존 확정값). 버전을 골라 마무리할 수도 있다
     r = await client.post(f"/v1/runs/{run_id}/finalize", json={"version": 2}, headers=AUTH)
     assert r.status_code == 200 and r.headers["x-rra-version"] == "2"
@@ -754,7 +756,10 @@ async def test_precheck_route_attaches_differentiation_when_blocking_and_run_rec
             },
         }
         r = await c.post("/v1/runs", json=payload, headers=AUTH)
-        assert r.status_code == 409 and "acknowledged" in r.json()["detail"]  # 서버도 게이트
+        body = r.json()  # 서버도 게이트 — 화면용 code + 내부 말 없는 문구
+        assert r.status_code == 409 and body["code"] == "overlap_unconfirmed"
+        assert body["detail"].startswith("겹치는 기존 과제가 있습니다")
+        assert "acknowledged" not in r.text
         r = await c.post("/v1/runs", json={**payload, "acknowledged": True}, headers=AUTH)
         assert r.status_code == 202, r.text
         run_id = r.json()["run_id"]

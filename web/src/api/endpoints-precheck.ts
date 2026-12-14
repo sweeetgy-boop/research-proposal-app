@@ -34,6 +34,10 @@ export const differentiateFlow = (req: PrecheckRequest, signal?: AbortSignal) =>
  *  같은 선택을 잇따라 적용하면 서버가 한 번만 기록한다. 화면 동작은 이 응답을 쓰지 않는다. */
 export const applyChoices = (req: PrecheckRequest, signal?: AbortSignal) =>
   request<PrecheckFlowOut>(`${V}/precheck/choices?apply=true`, { method: "POST", body: req, signal });
+/** ② [다음] 전 확인 — 지금 입력(과제안을 골랐으면 고른 뒤의 입력)으로 서버가 생성 때 막을 과제가 있는지 묻는다.
+ *  POST /v1/runs 의 차단 판정과 같은 경로(LLM 없음). 응답 alerts 중 blocking 인 행이 확인이 필요한 과제다. */
+export const checkGate = (req: PrecheckRequest, signal?: AbortSignal) =>
+  request<PrecheckFlowOut>(`${V}/precheck/choices`, { method: "POST", body: req, signal });
 /** 과제안 한 칸 [AI로 다듬기] */
 export const polishField = (req: PrecheckRequest, field: PlanField, text: string, signal?: AbortSignal) =>
   request<PolishOut>(`${V}/precheck/plan/polish`, { method: "POST", body: { request: req, field, text }, signal });

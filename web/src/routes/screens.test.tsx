@@ -119,14 +119,14 @@ describe("유사과제 확인", () => {
     await expectNoA11yViolations(container);
   });
 
-  it("차단 경보는 확인란을 표시해야 다음으로 갈 수 있다", async () => {
+  it("겹치는 과제가 있으면 확인란을 표시해야 다음으로 갈 수 있다", async () => {
     mockFetch({});
     const pre = { ...(precheckFx as PrecheckOut), blocking: true, alerts: (precheckFx as PrecheckOut).alerts.map((a) => ({ ...a, blocking: true })) };
     updateIdea({ precheck: pre, request: { ...emptyRequest(), current_state: "a", root_cause: "b", limitation: "c", goal: "d" } });
     renderWithProviders(<Precheck />, { route: "/new/precheck" });
     const next = screen.getByRole("button", { name: /다음: 선행연구 브리핑/ });
     expect(next).toBeDisabled();
-    await userEvent.click(screen.getByLabelText(/차단 경보를 확인했고/));
+    await userEvent.click(screen.getByLabelText(/겹치는 과제를 확인했고/));
     expect(next).toBeEnabled();
   });
 });

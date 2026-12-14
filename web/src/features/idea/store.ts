@@ -1,7 +1,7 @@
 /** ①~③ 사이에 들고 다니는 제안자 입력. 새로고침에 견디도록 sessionStorage 에 둔다
  *  (아이디어 본문뿐 — 개인정보·토큰 없음). */
 import { useSyncExternalStore } from "react";
-import type { BriefOut, ChoiceSource, ComparisonOut, DifferentiationTransferIn, PlanField, PrecheckOut, PrecheckRequest, SimilarChoice, SimilarChoiceValue } from "@/api/types";
+import type { BriefOut, ChoiceSource, ComparisonOut, DifferentiationTransferIn, PlanField, PrecheckAlert, PrecheckOut, PrecheckRequest, SimilarChoice, SimilarChoiceValue } from "@/api/types";
 import type { CardLines, DiagnoseOut, ProblemCard } from "@/api/types-problem-card";
 import { inferSources } from "@/features/precheck/model";
 import { emptyRequest } from "@/lib/validation";
@@ -62,6 +62,13 @@ export interface IdeaState {
   cardReused?: DiagnoseOut["reused"];
   /** 카드를 고쳐 이미 받은 과제안이 옛 문제 정의 기준이다 → ② 에 [과제안 다시 만들기] 한 줄(자동 실행 없음) */
   plansStale?: boolean;
+  /** ② [다음] 때 서버에 물어 받은 "생성 때 막힐 과제"(지금 입력 기준) — 표에 없는 과제도 여기로 온다. 입력이 바뀌면 비운다 */
+  gateAlerts?: PrecheckAlert[] | null;
+  /** 제안자가 "확인했고 차별화해서 진행" 한 과제 doc_id — 단계 이동·새로 고침에도 남는다. 지금 확인이 필요한 과제를
+   *  모두 덮을 때만 생성 요청에 acknowledged 가 실린다 (features/precheck/model.ackState) */
+  ackIds?: string[];
+  /** ③ 보강 질문에 적던 답(질문 글 → 답) — ② 를 다녀오거나 새로 고쳐도 남는다 */
+  clarifyDraft?: Record<string, string>;
 }
 
 /** 진단에 쓰는 네 칸의 서명 — 한 칸이라도 비면 null(진단하지 않는다). 앞뒤 공백은 무시 */
@@ -106,6 +113,9 @@ function initial(): IdeaState {
     referenceIds: [],
     appliedReferenceIds: null,
     planRefSig: null,
+    gateAlerts: null,
+    ackIds: [],
+    clarifyDraft: {},
   };
 }
 
@@ -157,6 +167,7 @@ export function updateIdea(patch: Partial<IdeaState>): void {
         appliedReferenceIds: null,
         planRefSig: null,
         plansStale: false,
+        gateAlerts: null,
         ...patch,
       }
     : { ...state, ...patch };

@@ -79,6 +79,11 @@ from rra.entrypoints.api.edit_ai_routes import register as register_edit_ai_rout
 from rra.entrypoints.api.health_view import with_ops
 from rra.entrypoints.api.local_review_routes import register as register_local_review_routes
 from rra.entrypoints.api.problem_card_routes import register as register_problem_card_routes
+from rra.entrypoints.api.problem_text import (
+    OverlapUnconfirmed,
+    overlap_unconfirmed_response,
+    plain_detail,
+)
 from rra.entrypoints.api.progress_routes import register as register_progress_routes
 from rra.entrypoints.api.progress_routes import register_recommend_stream
 from rra.entrypoints.api.recommend_switch import (
@@ -181,7 +186,7 @@ def problem_response(
             "type": "about:blank",
             "title": _TITLES.get(status, "오류"),
             "status": status,
-            "detail": detail,
+            "detail": plain_detail(detail),  # 상태 이름·설정 파일 이름 같은 내부 문구를 걸러 낸다
         },
         status_code=status,
         headers=headers,
@@ -413,6 +418,10 @@ def create_app(
     async def _mode_changed(_req: Request, exc: ModeChanged) -> JSONResponse:
         # ② 선택이 바뀌어 과제안 갈래가 달라짐 (레인 B, ADR 0061) — 409 + code=mode_changed
         return mode_changed_response(exc)
+
+    @app.exception_handler(OverlapUnconfirmed)
+    async def _overlap_unconfirmed(_req: Request, exc: OverlapUnconfirmed) -> JSONResponse:
+        return overlap_unconfirmed_response(exc)
 
     @app.exception_handler(ClientCancelled)
     async def _cancelled(_req: Request, _exc: ClientCancelled) -> JSONResponse:
@@ -1252,7 +1261,8 @@ def create_app(
             # [관련 없음] 으로 고른 차단 행은 빠진다 — 차단 행을 모두 고르면 차단 해제 (레인 A)
             shown, _ = apply_choices(alerts or [], choices)
             if not policy.may_generate(shown, acknowledged=False):
-                raise HTTPException(409, "차단 유사과제 있음 — acknowledged=true 확인 뒤 생성.")
+                # 화면은 code=overlap_unconfirmed 로 "유사과제 확인 단계로" 버튼을 보인다
+                raise OverlapUnconfirmed()
         if choices and choice_log is not None and alerts is not None:
             _record_choices(request, req, alerts, choices, event=EVENT_GENERATE)
         recommendations = None
