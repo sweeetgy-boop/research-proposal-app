@@ -82,23 +82,30 @@ def check_file(path: Path) -> dict | None:
         if not segs:
             continue
         pos = segs[0]["vertpos"]
-        if pos < last_pos:  # 세로 위치가 줄었다 = 새 쪽
+        # 세로 위치가 줄었다 = 새 쪽. 쪽 나눔이 적힌 단락은 위치가 줄지 않아도 새 쪽이다
+        # (앞 쪽이 한 줄뿐이면 0 → 0)
+        if pos < last_pos or (block.page_break and last_pos >= 0 and pos <= last_pos):
             real_page += 1
-        last_pos = segs[-1]["vertpos"]
+        start_page = real_page
+        last_pos = pos
+        for seg in segs[1:]:  # 단락이 쪽을 넘어가면 그 안에서 세로 위치가 다시 줄어든다
+            if seg["vertpos"] < last_pos:
+                real_page += 1
+            last_pos = seg["vertpos"]
         if block.kind == "text":
             out["lines_total"] += 1
             out["lines_same"] += len(segs) == len(block.lines)
             out["line_diff"][len(block.lines) - len(segs)] += 1
         out["page_total"] += 1
-        out["page_same"] += real_page == est_page
-        if real_page == est_page:
+        out["page_same"] += start_page == est_page
+        if start_page == est_page:
             out["y_errors"].append(est_y - pos)
         if block.kind != "text":
             plain = False
         if plain:
             out["plain_total"] += 1
-            out["plain_same"] += real_page == est_page
-            if real_page == est_page:
+            out["plain_same"] += start_page == est_page
+            if start_page == est_page:
                 out["plain_y"].append(est_y - pos)
     out["pages_real"] = real_page
     return out

@@ -539,19 +539,13 @@ class HwpxRenderer:
                     continue
                 w_px, h_px = image_size(png)
                 geo = body_width(data, marker)
-                planned = fig.fit
-                share = float(self.page_fill["min_width_share"])
-                if planned is not None and planned.min_text_pt:
-                    # 그림 안 글씨 하한 — 본문 폭에서 planned.min_text_pt 인 그림을 얼마까지
-                    # 줄여도 되나
-                    share = max(share, float(self.page_fill["min_text_pt"]) / planned.min_text_pt)
                 requests.append(
                     hwpx_layout.FigureRequest(
                         marker=marker,
                         ratio=h_px / max(w_px, 1),
                         caption_lines=1 + len(_caption_lines(fig)),
                         max_width=geo[0] if geo else None,
-                        min_width_share=min(share, 1.0),
+                        min_width_share=self._min_width_share(fig, geo[0] if geo else None),
                     )
                 )
             page_h = (body_width(data) or (0, 84189))[1]
@@ -567,12 +561,25 @@ class HwpxRenderer:
                 marker_prefix=_MARKER_PREFIX,
                 default_height_cap=int(page_h * self.figure_height_share),
             )
-        except (ValueError, KeyError, zipfile.BadZipFile):
+        except (ValueError, KeyError, zipfile.BadZipFile, UnicodeDecodeError):
             return {}
         if report is None:
             return {}
         self.last_layout = report
         return {plan.marker: plan for plan in report.plans}
+
+    def _min_width_share(self, fig: Figure, limit: int | None) -> float:
+        """이 그림을 본문 폭의 몇 배까지 줄여도 되나 — 그림 안 가장 작은 글씨가 하한(min_text_pt)
+        아래로 내려가지 않는 폭. 글씨 크기를 모르면 설정의 min_width_share, 글씨가 커도
+        floor_width_share 아래로는 줄이지 않는다. 이미 하한보다 작은 그림은 줄이지 않는다(1.0)."""
+        fill = self.page_fill or {}
+        share = float(fill.get("min_width_share", 0.8))
+        planned = fig.fit
+        if planned is not None and planned.min_text_pt and planned.width_mm > 0 and limit:
+            # planned.width_mm 로 넣었을 때 planned.min_text_pt → 폭 w 에서는 비례
+            at_limit = planned.min_text_pt * (limit / fit_rules.HWPUNIT_PER_MM) / planned.width_mm
+            share = float(fill.get("min_text_pt", 6.0)) / at_limit
+        return min(1.0, max(share, float(fill.get("floor_width_share", 0.6))))
 
     def _caption(self, n: int, fig: Figure) -> str:
         return f"{self.figure_caption_prefix} {n}. {sanitize(fig.caption)}".strip()
@@ -612,7 +619,13 @@ class HwpxRenderer:
             plan = (plans or {}).get(figure_marker(fig.id)) if inline else None
             if plan is not None:  # 쪽 채우기 — 그 쪽에 남는 높이에 맞춘 크기 (ADR 0079)
                 width, height, fit = self._fit_size(
-                    fig, plan.width, page_h, w_px, h_px, height=plan.height
+                    fig,
+                    plan.width,
+                    page_h,
+                    w_px,
+                    h_px,
+                    height=plan.height,
+                    min_text_pt=float((self.page_fill or {}).get("min_text_pt", 0)) or None,
                 )
             else:
                 width, height, fit = self._fit_size(fig, width, page_h, w_px, h_px)
@@ -622,9 +635,6 @@ class HwpxRenderer:
                 para = cell_para[1]
                 _clear_paragraph(para)
                 para.add_picture(item_id, width=width, height=height)
-                if plan is not None and plan.page_break:
-                    # 그 쪽에는 읽을 수 있는 크기로 들어가지 않는다 — 다음 쪽 맨 위에 크게
-                    para.element.set("pageBreak", "1")
                 if cell is not None:  # 표 칸 안 — 칸 끝에 캡션 단락
                     for text in (caption, *extra):
                         cell.add_paragraph(text)
@@ -664,6 +674,7 @@ class HwpxRenderer:
         h_px: int,
         *,
         height: int | None = None,
+        min_text_pt: float | None = None,
     ) -> tuple[int, int, FigureFit]:
         """[23] 그림 폭·높이(HWPUNIT)와 맞춤 기록. 높이가 쪽 × share 를 넘으면(옛 비율 그림) 높이에
         맞춰
@@ -691,7 +702,7 @@ class HwpxRenderer:
             frame,
             planned.ratio if planned else f"{w_px}:{h_px}",
             min_pt=min_pt,
-            min_text_pt=self.figure_min_text_pt,
+            min_text_pt=min_text_pt or self.figure_min_text_pt,
             pixels=(w_px, h_px),
             method=method,
             redraws=planned.redraws if planned else 0,

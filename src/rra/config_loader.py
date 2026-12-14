@@ -745,8 +745,9 @@ def figures_config(settings: Settings) -> dict[str, Any]:
         "page_fill": {
             "enabled": bool(fill.get("enabled", True)),
             "max_height_share": float(fill.get("max_height_share", 0.45)),
-            "min_width_share": float(fill.get("min_width_share", 0.78)),
-            "min_text_pt": float(fill.get("min_text_pt", 7.0)),
+            "min_width_share": float(fill.get("min_width_share", 0.8)),
+            "floor_width_share": float(fill.get("floor_width_share", 0.6)),
+            "min_text_pt": float(fill.get("min_text_pt", 6.0)),
             "tolerance_share": float(fill.get("tolerance_share", 0.03)),
         },
         "hwpx": {

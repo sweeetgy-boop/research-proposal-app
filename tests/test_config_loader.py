@@ -541,3 +541,32 @@ def test_figure_fonts_are_found_from_a_config_copy(tmp_path):
     # 사본에 글꼴 폴더가 없어도 저장소의 번들 글꼴로
     shutil.rmtree(copy / "templates" / "figures" / "fonts")
     assert sorted(Path(figures_config(s)["fonts_dir"]).glob("*.otf"))
+
+
+def test_figures_config_has_page_fill_rules_with_defaults(tmp_path):
+    """HWPX 쪽 채우기(ADR 0079) — 최소·최대 크기와 허용 오차는 설정이다. 구획이 없으면 기본값."""
+    import shutil
+    from pathlib import Path
+
+    import yaml
+
+    from rra.config_loader import figures_config
+    from rra.settings import Settings
+
+    repo_config = Path(__file__).resolve().parents[1] / "config"
+    fill = figures_config(Settings(_env_file=None, data_dir=tmp_path / "data"))["page_fill"]
+    assert fill == {
+        "enabled": True,
+        "max_height_share": 0.45,
+        "min_width_share": 0.8,
+        "floor_width_share": 0.6,
+        "min_text_pt": 6.0,
+        "tolerance_share": 0.03,
+    }
+    copy = tmp_path / "cfg"
+    shutil.copytree(repo_config, copy)
+    raw = yaml.safe_load((copy / "figures.yaml").read_text(encoding="utf-8"))
+    del raw["page_fill"]
+    (copy / "figures.yaml").write_text(yaml.safe_dump(raw, allow_unicode=True), encoding="utf-8")
+    s = Settings(_env_file=None, config_dir=copy, data_dir=tmp_path / "data")
+    assert figures_config(s)["page_fill"] == fill

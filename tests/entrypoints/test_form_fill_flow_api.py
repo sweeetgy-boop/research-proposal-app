@@ -120,3 +120,34 @@ async def test_form_fill_mode_runs_to_a_finished_hwpx(client):
         assert phrase in bold
     assert len([n for n in zf.namelist() if n.startswith("BinData/")]) >= 1
     assert xml.index("<hp:pic") > xml.index("  (2) 기술적 중요도")
+    # 쪽 채우기(ADR 0079): 그림은 본문 폭 한도 안, 가로세로 비율 그대로, 그림 설명과 한 쪽에
+    sizes = [
+        (int(w), int(h)) for w, h in re.findall(r'<hp:curSz width="(\d+)" height="(\d+)"', xml)
+    ]
+    org = [(int(w), int(h)) for w, h in re.findall(r'<hp:orgSz width="(\d+)" height="(\d+)"', xml)]
+    assert sizes and len(sizes) == len(org)
+    for (w, h), (ow, oh) in zip(sizes, org, strict=True):
+        assert 0 < w <= 45356 and h / w == pytest.approx(oh / ow, rel=0.02)
+    keep = set(
+        re.findall(
+            r'<hh:paraPr id="(\d+)"(?:(?!</hh:paraPr>).)*?keepWithNext="1"',
+            zf.read("Contents/header.xml").decode("utf-8"),
+            re.S,
+        )
+    )
+    pics = re.findall(r'<hp:p\s[^>]*paraPrIDRef="(\d+)"[^>]*>(?:(?!<hp:p\s).)*?<hp:pic', xml, re.S)
+    assert pics and all(p in keep for p in pics)
+
+    # 이미 마무리한 제안서를 다시 내려받아도 같은 계산을 거친다 (저장해 둔 파일을 주지 않는다)
+    again = await client.post(
+        f"/v1/runs/{rid}/finalize",
+        json={"task_type": "applied", "utilization": ["software"]},
+        headers=AUTH,
+    )
+    assert again.status_code == 200, again.text
+    xml2 = zipfile.ZipFile(io.BytesIO(again.content)).read("Contents/section0.xml").decode("utf-8")
+    assert [
+        (int(w), int(h)) for w, h in re.findall(r'<hp:curSz width="(\d+)" height="(\d+)"', xml2)
+    ] == sizes
+    figs = (await client.get(f"/v1/runs/{rid}", headers=AUTH)).json().get("figures") or []
+    assert all("page" not in (f.get("figure_fit") or {}) for f in figs)  # 기록에 새 키 없음

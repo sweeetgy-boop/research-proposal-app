@@ -896,3 +896,21 @@ def test_db_backup_takes_the_form_original_along(tmp_path):
     copies = [p for p in report.extras if p.name.endswith(".templates.proposal_form_original.hwpx")]
     assert len(copies) == 1 and copies[0].read_bytes() == b"PK-form"
     assert not any(p.name.endswith("notes.txt") for p in report.extras)  # hwpx 만
+
+
+def test_renderer_gets_page_fill_rules_and_the_switch_turns_them_off(tmp_path):
+    """HWPX 쪽 채우기(ADR 0079) — 설정이 렌더러까지 간다. `enabled: false` 면 종전 크기."""
+    import shutil
+    from pathlib import Path
+
+    from rra.composition import build_renderer
+    from rra.settings import Settings
+
+    assert build_renderer(Settings(_env_file=None)).page_fill["tolerance_share"] == 0.03
+    copy = tmp_path / "cfg"
+    shutil.copytree(Path(__file__).resolve().parents[1] / "config", copy)
+    path = copy / "figures.yaml"
+    text = path.read_text(encoding="utf-8")
+    assert "page_fill:\n  enabled: true" in text
+    path.write_text(text.replace("page_fill:\n  enabled: true", "page_fill:\n  enabled: false"))
+    assert build_renderer(Settings(_env_file=None, config_dir=copy)).page_fill is None
