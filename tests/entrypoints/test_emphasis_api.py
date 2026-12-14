@@ -150,8 +150,10 @@ async def test_finalized_hwpx_has_bold_runs_and_no_marks(client):
     xml = zf.read("Contents/section0.xml").decode("utf-8")
     header = Header(zf.read("Contents/header.xml").decode("utf-8"))
     runs = _RUN.findall(xml)
-    bold = [text for cid, text in runs if header.bold(cid)]
-    assert bold == [p for phrases in EXPECTED.values() for p in phrases]
+    expected = [p for phrases in EXPECTED.values() for p in phrases]
+    # 양식 파일이 있는 환경(템플릿 모드)에서는 양식 자체의 굵은 제목도 있다 — 본문 구절만 본다
+    bold = [text for cid, text in runs if header.bold(cid) and text in expected]
+    assert bold == expected
     text = "".join(t for _cid, t in runs)
     assert "**" not in xml and "" not in xml and "" not in xml
     # 그림이 든 항목(기술적 중요도·연구목적·경영혁신)의 본문도 파일에 그대로 있다

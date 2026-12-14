@@ -26,7 +26,7 @@ titles:
   task_type: "1-다 과제유형"
   policy_importance: "2-가-(1) 정책적 중요도"
   tech_importance: "2-가-(2) 기술적 중요도"
-  strategy_alignment: "2-가-(3) 공사 경영전략과의 정합성"
+  strategy_alignment: "2-가-(3) 공사 경영전략과의 정합성 등"
   objective: "2-나 연구목적"
   method: "2-다 연구 방법 및 주요내용"
   expected_management: "3-가 기대효과 (경영혁신 측면)"

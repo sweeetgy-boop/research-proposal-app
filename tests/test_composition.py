@@ -868,3 +868,31 @@ def test_shipped_policy_suggest_config_and_scorer_wiring(tmp_path, monkeypatch):
     monkeypatch.setattr("rra.composition.build_reranker", lambda s=None: None)
     plain = build_policy_suggest(settings, repo=object())
     assert plain.scorer is None  # 모델이 없으면 등급 없이 종전 순위
+
+
+def test_db_backup_takes_the_form_original_along(tmp_path):
+    """양식 원본(data/templates/*.hwpx)은 저장소에 없다 — 백업이 DB 사본 옆에 함께 둔다
+    (ADR 0077)."""
+    import asyncio
+
+    from rra.composition import build_db_maintenance
+
+    data = tmp_path / "data"
+    (data / "templates").mkdir(parents=True)
+    form = data / "templates" / "proposal_form_original.hwpx"
+    form.write_bytes(b"PK-form")
+    (data / "templates" / "notes.txt").write_text("x")
+
+    class Repo:
+        async def backup(self, target):
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(b"db")
+            return target
+
+    settings = Settings(_env_file=None, data_dir=data)
+    _, backup = build_db_maintenance(settings, repo=Repo())
+    assert form in backup.extra_files
+    report = asyncio.run(backup(tmp_path / "backups", keep=7))
+    copies = [p for p in report.extras if p.name.endswith(".templates.proposal_form_original.hwpx")]
+    assert len(copies) == 1 and copies[0].read_bytes() == b"PK-form"
+    assert not any(p.name.endswith("notes.txt") for p in report.extras)  # hwpx 만

@@ -36,7 +36,11 @@ cp .env.example .env && chmod 600 .env
 #    RRA_SCIENCEON_*·RRA_NTIS_KEY·RRA_KIPRIS_KEY (있는 것만. docs/external-apis.md)
 
 # 5) 자료 반입 (선택): 개발기 DB 사본과 inbox 폴더를 복사
-#    data/rra.sqlite, data/inbox/own/*.xls(x), data/inbox/own_docs/<연도>/…, config/templates/proposal_korail.hwpx(실물 양식)
+#    data/rra.sqlite, data/inbox/own/*.xls(x), data/inbox/own_docs/<연도>/…
+#    양식 원본(별지 제2호서식 HWPX, 저장소에 없음): data/templates/proposal_form_original.hwpx 에 두고
+#      .venv/bin/python tools/build_form_template.py      # → config/templates/proposal_korail.hwpx (미커밋)
+#    원본이 없으면 내려받는 파일은 앱이 표를 직접 만든 모양(생성 모드)이다 — 원본 서식이 아니다.
+#    원본·변환 도구가 바뀌면 다시 돌리고 API 를 다시 띄운다. 원본은 `rra db backup` 이 DB 사본 옆에 함께 둔다(ADR 0077).
 
 # 6) 검사
 .venv/bin/pytest -q && .venv/bin/lint-imports && .venv/bin/ruff check src tests

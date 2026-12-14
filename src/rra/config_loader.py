@@ -415,6 +415,9 @@ _DATA_LOCATIONS: dict[str, tuple[Callable[[Settings], Mapping[str, Any]], str, s
     "eval_sealed": (lambda s: {}, "", "data/eval/sealed"),
     "eval_practice": (lambda s: {}, "", "data/eval/practice"),
     "eval_llm_budget": (lambda s: {}, "", "data/cache/eval_llm_budget.json"),
+    # 양식 원본(별지 제2호서식 HWPX, 미커밋) — tools/build_form_template.py 의 입력,
+    # `rra db backup` 이 DB 사본 옆에 함께 둔다 (2026-12-14)
+    "form_templates": (lambda s: {}, "", "data/templates"),
 }
 DATA_LOCATION_KEYS = ("db", *_DATA_LOCATIONS)
 

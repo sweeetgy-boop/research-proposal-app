@@ -134,14 +134,19 @@ def test_builder_inserts_every_declared_placeholder_once_and_keeps_other_parts(t
         xml = b.read("Contents/section0.xml").decode("utf-8")
     found = re.findall(r"\{\{[^}]+\}\}", xml)
     assert sorted(found) == sorted(declared)
-    # 체크 칸은 괄호 안, 한 run 안
-    assert "기초연구( {{task_type:basic}} ), 응용연구( {{task_type:applied}} )" in xml
-    other = '</hp:run><hp:run charPrIDRef="22"><hp:t>(   {{utilization:other}}   )'
-    assert "<hp:t>자. 기타</hp:t>" + other in xml
+    # 체크 칸은 괄호 안 전체가 표시 자리, 한 run 안 (표시 문자가 빈 괄호의 빈칸까지 채운다)
+    assert "기초연구({{task_type:basic}}), 응용연구({{task_type:applied}})" in xml
+    assert re.search(
+        r'<hp:t>자\. 기타</hp:t></hp:run><hp:run charPrIDRef="\d+"><hp:t>'
+        r"\(  \{\{utilization:other\}\} \)",
+        xml,
+    )
     # 본문 단락은 제목 단락과 같은 paraPr·charPr
-    assert '<hp:run charPrIDRef="25"><hp:t>    {{policy_importance}}</hp:t>' in xml
-    assert "<hp:t>☏ {{proposer.phone}}</hp:t>" in xml
-    assert "<hp:t>{{proposer.name}}  (인)</hp:t>" in xml
+    assert re.search(r'<hp:run charPrIDRef="\d+"><hp:t>    \{\{policy_importance\}\}</hp:t>', xml)
+    # 자리표시자 앞뒤의 고정 글자는 원본 그대로 — 빈칸(slots.yaml blanks)을 넣으면 원본 문구가 된다
+    assert "<hp:t> ☏ {{proposer.phone}}</hp:t>" in xml
+    assert "<hp:t>{{proposer.name}}(인)</hp:t>" in xml
+    assert "<hp:t>예산과목 {{budget.account}}</hp:t>" in xml
     # 원본 안내문·수신처는 그대로
     assert "※ " in xml and "한국철도공사 철도연구원장 귀하" in xml
     assert "실용화 계획 : 구체적으로 작성(필요시 별지 추가)" in xml
@@ -176,16 +181,74 @@ def test_real_template_renders_without_leftover_placeholders_in_form_order():
     for label in FORM_ORDER:  # 앞 항목 뒤에서 차례로 찾는다 (※ 안내문 속 "제안부서" 등과 구분)
         cursor = text.index(label, cursor) + len(label)
     # 체크: 확정값만 ○
-    assert "응용연구( ○ )" in text and "기초연구(   )" in text and "개발연구(   )" in text
-    assert "운영방법 개선(   ○   )" in text and "개발 및 제공(   ○   )" in text
-    assert "실용화계획 있음(   ○   )" in text and "매뉴얼 작성 및 배포(       )" in text
+    assert "응용연구( ○ )" in text and "기초연구(    )" in text and "개발연구(    )" in text
+    assert "운영방법 개선(   ○  )" in text and "개발 및 제공(   ○  )" in text
+    assert "실용화계획 있음(   ○  )" in text and "매뉴얼 작성 및 배포(       )" in text
     # 문장별 단락, 한 줄 칸 인라인, 제안자 표
     # 줄맞춤은 공백이 아니라 단락 모양(왼쪽 여백·내어쓰기)이 한다 (항목 12)
     assert "\n○ method 문장 하나.\n○ method 문장 둘." in text
     assert "\n○ policy_importance 문장 하나." in text
-    assert "\n가. 연구과제명 : title 문장 하나. title 문장 둘." in text
-    assert "예산과목 연구개발비  금액 : 150,000 천원" in text
-    assert "\n- 전략방향 : \n" in text  # 전략 목록이 비어 있으면 빈칸
-    assert "☏ 042-000-0000" in text and "홍길동  (인)" in text and "김철도  (인)" in text
+    assert "\n 가. 연구과제명 : title 문장 하나. title 문장 둘." in text  # 양식의 앞 공백 그대로
+    assert "예산과목 연구개발비" in text and "금액  : 150,000 천원" in text
+    assert "\n   - 전략방향 : \n" in text  # 전략 목록이 비어 있으면 빈칸
+    assert "☏ 042-000-0000" in text
+    assert re.search(r" +홍길동 +\(인\)", text) and re.search(r" +김철도 +\(인\)", text)
     assert "2026. 10. 26." in text and "철도연구원 기술연구처" in text
     assert "○ 비고 <특이>" in text and "&lt;" not in text
+
+
+def _paragraphs(data: bytes) -> list[tuple[str, str, tuple[str, ...]]]:
+    """표를 품지 않은 단락의 (글, 단락 모양, 글자 모양들) — 문서 순서."""
+    xml = zipfile.ZipFile(io.BytesIO(data)).read("Contents/section0.xml").decode("utf-8")
+    out = []
+    for m in re.finditer(r"<hp:p\s[^>]*>(?:(?!<hp:p\s).)*?</hp:p>", xml, re.S):
+        para = m.group(0)
+        if "<hp:tbl" in para:
+            continue
+        text = "".join(re.findall(r"<hp:t>([^<]*)</hp:t>", para))
+        para_id = re.search(r'paraPrIDRef="(\d+)"', para).group(1)
+        out.append((text, para_id, tuple(re.findall(r'<hp:run charPrIDRef="(\d+)"', para))))
+    return out
+
+
+@pytest.mark.skipif(
+    not (TEMPLATE.is_file() and ORIGINAL.is_file()), reason="실물 양식 없음 (data/templates)"
+)
+def test_unfilled_render_keeps_every_paragraph_of_the_original_form():
+    """값을 하나도 주지 않고 만들면(확정한 체크만) 원본 양식의 모든 단락이 글자·단락 모양·글자 모양
+    그대로 차례대로 남는다 — 맨 위 서식 번호, 제목 문구, ※ 안내 문구, 가~차 10개 항목, 서명란,
+    "귀하". 달라지는 것은 체크한 괄호뿐이고, 모르는 값은 빈칸이다 (ADR 0077)."""
+    req = ProposalRequest(current_state="현황", root_cause="원인", limitation="한계", goal="목표")
+    draft = Draft(run_id="20260101000000-deadbeef", request=req, sections=[])
+    renderer = HwpxRenderer(_slots(), strategy=StrategyCatalog(), template_path=TEMPLATE)
+    data = renderer.render(draft, confirmation=CONFIRMED)
+    original = _paragraphs(ORIGINAL.read_bytes())
+    rendered = _paragraphs(data)
+    checked = ("응용연구", "운영방법 개선", "프로그램의 개발 및 제공", "실용화계획 있음")
+    cursor = 0
+    for text, para_id, chars in original:
+        if any(mark in text for mark in checked):
+            continue  # 체크한 괄호가 든 단락 — 아래에서 따로 본다
+        found = next(
+            (i for i in range(cursor, len(rendered)) if rendered[i] == (text, para_id, chars)),
+            None,
+        )
+        assert found is not None, f"원본 단락이 바뀌었다: {text!r}"
+        cursor = found + 1
+    plain = "\n".join(t for t, _p, _c in rendered)
+    assert "기초연구(    ), 응용연구( ○ ), 개발연구(    )" in plain
+    assert (
+        "가. 중장기 전략 및 주요업무계획 반영(       )" in plain
+    )  # 고르지 않은 항목은 원본 그대로
+    assert "※ " in plain and "한국철도공사 철도연구원장 귀하" in plain
+    assert (
+        "  20    .        .        ." in plain
+    )  # 제안일자를 적지 않으면 내려받은 날짜를 넣지 않는다
+    assert "0000" not in plain
+    # header.xml 의 원래 글자·단락 모양은 그대로다 (새 모양은 뒤에 더할 뿐)
+    before = zipfile.ZipFile(ORIGINAL).read("Contents/header.xml").decode("utf-8")
+    after = zipfile.ZipFile(io.BytesIO(data)).read("Contents/header.xml").decode("utf-8")
+    for shape in re.findall(
+        r'<hh:(?:charPr|paraPr) id="\d+".*?</hh:(?:charPr|paraPr)>', before, re.S
+    ):
+        assert shape in after
