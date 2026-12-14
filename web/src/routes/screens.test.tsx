@@ -89,7 +89,7 @@ describe("유사과제 확인", () => {
     updateIdea({ precheck: precheckFx as PrecheckOut, request: { ...emptyRequest(), current_state: "a", root_cause: "b", limitation: "c", goal: "d" } });
     const { container } = renderWithProviders(<Precheck />, { route: "/new/precheck" });
     expect(screen.getByRole("heading", { name: /유사과제 1건/ })).toBeInTheDocument();
-    expect(screen.getByText("추천 0건")).toBeInTheDocument();
+    expect(screen.getByText("추천할 과제 없음")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /다음: 선행연구 브리핑/ })).toBeEnabled();
     await expectNoA11yViolations(container);
   });

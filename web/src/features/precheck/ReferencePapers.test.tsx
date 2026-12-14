@@ -325,7 +325,7 @@ describe("비교표·과제안 조각", () => {
         onFindReferences={vi.fn()}
       />,
     );
-    expect(screen.getByText("추천 0건")).toBeInTheDocument();
+    expect(screen.getByText("추천할 과제 없음")).toBeInTheDocument();
     expect(screen.getByTestId("plan-reference-hint")).toHaveTextContent("지금 고른 참고 논문 2건");
     const actions = screen.getByTestId("plan-empty-actions");
     await userEvent.click(within(actions).getByRole("button", { name: "과제안 다시 만들기" }));

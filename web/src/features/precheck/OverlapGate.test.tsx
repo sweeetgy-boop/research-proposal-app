@@ -183,3 +183,46 @@ describe("오류 안내 — 상태 번호·내부 말 없이", () => {
     expect(isOverlapUnconfirmed(err)).toBe(false);
   });
 });
+
+describe("추천 과제안 사전 판정 (ADR 0076)", () => {
+  const card = (over: Record<string, unknown> = {}) => ({
+    index: 0,
+    title: "진행 속도 추정 과제",
+    summary: "요약",
+    goal: "구간별 진행 속도 추정",
+    method: "검측 이력 분석",
+    scope: "일반철도",
+    differentiation: "기존 과제는 감지에 그침",
+    reasons: [],
+    build_on: "",
+    risks: "",
+    compared_with: [],
+    evidence: [],
+    overlap_warning: [],
+    ...over,
+  });
+  const recs = (cards: unknown[], reason: string | null = null) =>
+    ({ id: "rec-1", skipped_reason: null, no_recommendation_reason: reason, provider: "gemini", model: "argon", fallback_local: false, transfer: { public_doc_ids: [], internal_doc_ids: [], excluded_doc_ids: [], calls: 1 }, regenerated: false, recommendations: cards, discarded: [] });
+
+  it("고르면 확인이 필요한 안은 카드에 '기존 과제와 일부 겹침: 「…」' 을 보인다 — 겹치지 않는 안에는 없다", () => {
+    mockFetch({ "/v1/precheck/comparison": COMPARISON });
+    const pre = { ...PRE, recommendations: recs([card({ gate_titles: ["역사 시설 관리 기준 연구 (가짜)"] }), card({ index: 1, title: "다른 과제", gate_titles: [] })]) };
+    updateIdea({ precheck: pre as unknown as PrecheckOut, request });
+    renderWithProviders(<Precheck />, { route: "/new/precheck" });
+    const cards = screen.getAllByTestId("plan-card");
+    const mark = within(cards[0]!).getByTestId("gate-overlap");
+    expect(mark).toHaveTextContent("기존 과제와 일부 겹침: 「역사 시설 관리 기준 연구 (가짜)」");
+    expect(mark).toHaveTextContent("이 안으로 진행하면 다음 단계로 넘어갈 때 겹치는 과제를 확인해야 합니다.");
+    expect(within(cards[1]!).queryByTestId("gate-overlap")).toBeNull();
+  });
+
+  it("남는 안이 없으면 억지로 채우지 않고 '추천할 과제 없음' 과 사유를 보인다", () => {
+    mockFetch({ "/v1/precheck/comparison": COMPARISON });
+    const reason = "추천할 과제 없음 — 만든 과제안 2건이 모두 기존 과제와 겹쳐 뺐습니다.";
+    updateIdea({ precheck: { ...PRE, recommendations: recs([], reason) } as unknown as PrecheckOut, request });
+    renderWithProviders(<Precheck />, { route: "/new/precheck" });
+    expect(screen.getAllByText("추천할 과제 없음").length).toBeGreaterThan(0);
+    expect(screen.getByText(reason)).toBeInTheDocument();
+    expect(screen.queryAllByTestId("plan-card")).toHaveLength(0);
+  });
+});

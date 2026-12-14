@@ -1328,6 +1328,10 @@ def _differentiate_payload(result: Any, *, clean: Callable[[str], str] = _same) 
                     clean(display_title(t)) for t in getattr(r, "overlap_titles", []) or []
                 ],
                 "overlap_reason": clean(getattr(r, "overlap_reason", "") or ""),
+                # 이 안을 고르면 생성 때 확인이 필요한 기존 과제 제목 — "기존 ○○ 과제와 일부 겹침"
+                "gate_titles": [
+                    clean(display_title(t)) for t in getattr(r, "gate_titles", []) or []
+                ],
                 "overlap_by": getattr(r, "overlap_by", None),
                 "overlap_by_label": OVERLAP_BY_LABELS.get(
                     getattr(r, "overlap_by", None) or "", None

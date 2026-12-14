@@ -119,6 +119,8 @@ export interface PlanRecommendation extends Recommendation {
   refs?: PlanRecommendationRef[];
   /** 카드 겹침 재판정 (ADR 0039) — "같다" 로 판정된 가까운 과제 제목 1~2건과 한 줄 겹치는 점 */
   overlap_titles?: string[];
+  /** 이 안을 고르면 생성 때 확인이 필요한 기존 과제 제목 1~2건(서버가 생성 게이트와 같은 판정으로 미리 본다, ADR 0076). 비면 없음 */
+  gate_titles?: string[];
   overlap_reason?: string;
   overlap_by?: "argon" | "local" | "rule" | null;
   overlap_by_label?: string | null;
