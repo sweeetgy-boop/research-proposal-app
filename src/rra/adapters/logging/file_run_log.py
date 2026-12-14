@@ -93,7 +93,17 @@ LOCAL_CHECK_KEYS = frozenset(
 )
 GEMINI_CALL_KEYS = frozenset({"compose", "review", "figures", "total"})
 LIVE_SEARCH_KEYS = frozenset({"status", "keywords", "sources", "documents"})
-LIVE_SOURCE_KEYS = frozenset({"source", "status", "count", "new", "seconds", "cached"})
+LIVE_SOURCE_KEYS = frozenset(
+    {
+        "source",
+        "status",
+        "count",
+        "new",
+        "seconds",
+        "cached",
+        "widened",
+    }  # widened = 건수 (ADR 0080)
+)
 FIGURE_FIT_KEYS = frozenset(
     {
         "width_mm",

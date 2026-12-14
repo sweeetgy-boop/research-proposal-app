@@ -5,22 +5,40 @@
 # 외부 호출 도메인은 security.yaml allowed_domains 의 기존 세 곳뿐(apigateway.kisti.re.kr·www.ntis.go.kr·
 # api.openalex.org). 키·토큰은 .env(Settings SecretStr) — 여기에는 비밀이 없다.
 enabled: true                      # 시범 운영 기본 켬. false 면 종전 동작(DB 만)
-per_source_timeout_seconds: 10     # 자료원 하나의 제한 시간 — 넘기면 그 자료원만 timeout 으로 건너뜀
-overall_timeout_seconds: 15        # 세 자료원 전체 검색 제한 시간
-wait_seconds: 15                   # 결과가 필요한 곳(②·브리핑·③)이 기다리는 상한. 넘으면 DB 만으로 계속
+per_source_timeout_seconds: 10     # 자료원 호출 한 번의 제한 시간 — 넘기면 그 자료원만 timeout 으로 건너뜀
+# 2026-12-14 15 → 25 (ADR 0080): 긴 구로 결과가 적으면 넓힌 검색어로 다시 찾는다. ScienceON 은 초당 1회라 긴 구 7초 + 넓힌 검색어 6초 +
+# 거르기 2~3초가 든다. 결과가 충분한 평소 검색은 종전대로 2~7초에 끝난다 — 기다리는 상한만 늘었다.
+overall_timeout_seconds: 25        # 자료원 전체 검색 제한 시간
+wait_seconds: 25                   # 결과가 필요한 곳(②·브리핑·③)이 기다리는 상한. 넘으면 DB 만으로 계속
 cache_hours: 24                    # 같은 자료원·같은 질의는 이 시간 동안 캐시(data/cache/live_search). 0 = 캐시 없음
 cache_dir: data/cache/live_search  # 데이터 폴더 기준. 값은 정규화된 문서(사람 이름 제거)만, 비밀 없음
 ip_block_recheck_minutes: 60       # NTIS IP 거부가 기록된 뒤 이 시간 안에는 호출하지 않고 ip_blocked 로 표시
 session_ttl_minutes: 180           # (소유자, 입력) 세션 보관 시간 — 같은 입력으로 run 을 만들면 이어 쓴다
 max_sessions: 200
 fake_mode: false                   # 가짜 모드(RRA_FAKE_LLM=1)에서도 가짜 자료원으로 켤지 (기본 끔 — 가짜 e2e 고정 결과 유지)
+# 넓힌 검색어 (2026-12-14, ADR 0080): ScienceON·NTIS 는 검색어의 낱말을 모두 포함한 자료만 돌려준다 — "비둘기 유입 감지" 같은
+# 3~4 낱말 구는 0건, "비둘기" 는 27~30건이었다. 긴 구로 받은 것이 min_results 보다 적으면 그 자료원만 핵심어 1~2개로 다시 찾고,
+# 재순위 점수(llm.yaml reranker)로 걸러 남긴 것만 더한다. 화면 "실시간 검색" 표에 "넓힌 검색어로 찾음" 으로 표시한다.
+# OpenAlex·KIPRIS 는 긴 구에도 상한(30건)을 채워 걸리지 않는다(2026-12-14 실측). 재순위 모델이 없으면 넓히지 않는다.
+widen:
+  enabled: true
+  min_results: 10                  # 자료원 상한(30건)의 1/3 미만일 때만 — 0건·아주 적을 때
+  max_queries: 4                   # 넓힌 검색어 수: 키워드마다 "앞의 두 낱말", "첫 낱말" 순 (NTIS — 질의당 요청 2회·0.5초)
+  per_query: 10                    # 넓힌 검색어 하나에서 받을 후보 수 (후보가 많으면 거르기가 느려진다 — 40건에 4~7초)
+  # 거르기: 재순위 모델에 "가제 + 목표" 를 질의로 주고 후보의 제목 + 초록 앞 400자를 점수 매긴다.
+  weak_ratio: 0.1                  # 점수가 그 자료원 1위의 10% 미만이면 뺀다 (눈금이 사례마다 달라 1위 대비 — 유추 검색의 약한 자료 제외와 같은 방식)
+  min_score: 0.02                  # 그리고 0.02 미만이면 뺀다 — 모두 무관할 때의 바닥. 비둘기 실측(NTIS 후보 47건): 관련 자료 ≥ 0.020, 무관 자료 ≤ 0.019
+  start_before_seconds: 12         # 그 자료원이 이미 이만큼 썼으면 넓히지 않는다 (전체 제한 시간 보호)
+  # 혼자서는 검색어가 되지 못하는 넓은 낱말 — 핵심어로 고르지 않는다(그 낱말로 시작하는 것 포함: 설비별·역사적)
+  skip_terms: [역사, 설비, 시설, 장치, 기술, 방법, 분석, 평가, 기준, 관리, 시스템, 통합, 개발, 구축, 운영, 활용]
 keywords:
   stage: review                    # Argon(gemini, llm.yaml stages.review). 일일 예산·공유 호출 제한기 적용
   local_stage: clarify             # Argon 실패 시 로컬 모델. "" 이면 로컬 생략 → 규칙 기반
   timeout_seconds: 6
   local_timeout_seconds: 6
 sources:
-  scienceon: {enabled: true, top_n: 30, max_requests: 8}   # 논문·보고서·특허 target 마다 10건, 질의 2개까지
+  # widen_queries 2: ScienceON 은 초당 1회·질의당 3회(논문·보고서·특허) — 넓힌 검색어 2개 = 6초
+  scienceon: {enabled: true, top_n: 30, max_requests: 8, widen_queries: 2}   # 논문·보고서·특허 target 마다 10건, 질의 2개까지
   ntis:      {enabled: true, top_n: 30, max_requests: 6}   # 과제 15 + 연구보고서 15. IP 거부면 그 세션은 건너뜀
   openalex:  {enabled: true, top_n: 30, max_requests: 3}   # 영문 키워드, 초록 있는 것만
   # KIPRIS Plus 특허·실용신안 자유검색(국문 키워드), 2026-11-09 키 투입 뒤 추가. daily_cap = 하루 요청 상한(세션 3 × 하루 ≈150세션

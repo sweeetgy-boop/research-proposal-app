@@ -42,6 +42,7 @@ from rra.application.ports import (
     PublicIpPort,
     SourceAvailabilityPort,
     TaskRunner,
+    TextScorerPort,
     TimedAvailabilityPort,
 )
 from rra.domain.models import Document, ProposalRequest
@@ -56,18 +57,22 @@ from rra.domain.models.live_search import (
 )
 from rra.domain.rules.keywords import KeywordRule
 from rra.domain.rules.live_search import (
+    WIDENED_MARK,
     cache_key,
     dedup_live,
+    keep_widened,
     keyword_cache_key,
     keyword_input,
     keywords_from_llm,
     overall_status,
     prepare_live,
+    relevance_query,
     rule_keywords,
     session_hash,
     session_key,
     source_queries,
     top_up,
+    widened_queries,
 )
 from rra.domain.rules.llm_output import parse_object
 from rra.domain.rules.overlap import SOURCE_LABELS
@@ -93,6 +98,9 @@ NOTICE_TIMEOUT = "제한 시간 {sec:.0f}초를 넘어 건너뜀"
 # 중복이면 앞 자료원(과제·국내 기록)을 남긴다
 SOURCE_ORDER = ("ntis", "scienceon", "kipris_kr", "openalex")
 MAX_CLASS_QUERIES = 3  # 카드의 IPC 는 최대 3 (problem_card.MAX_IPC)
+WIDEN_VARIANT = "widen1"  # 넓힌 검색어를 쓰는 인스턴스의 결과 캐시 표시 (ADR 0080)
+WIDEN_TEXT_CHARS = 400  # 재순위에 넘기는 글 = 제목 + 초록 앞부분
+WIDEN_MARGIN_SECONDS = 1.0  # 전체 제한 시간보다 이만큼 일찍 넓히기를 접는다(긴 구 결과를 잃지 않게)
 
 
 # ── 키워드 ─────────────────────────────────────────────────
@@ -159,6 +167,9 @@ class LiveSession:
     # 분류 코드 검색 질의("ipc:" 표식, ADR 0065) — 키워드를 만드는 쪽이 `class_queries(req)` 를
     # 갖고 있을 때만 찬다(유추 검색의 카드). 분류 검색을 하는 자료원(`class_search`)만 받는다
     class_queries: list[str] = field(default_factory=list)
+    # 넓힌 검색어 결과를 거를 때 재순위의 질의(가제 + 목표) — 밖으로 나가지 않는다
+    query_text: str = ""
+    search_started: float | None = None  # 자료원 검색을 시작한 시각 (전체 제한 시간 계산)
     finished: bool = False
     done: asyncio.Event = field(default_factory=asyncio.Event)
 
@@ -194,6 +205,7 @@ class LiveSearch:
         public_ip: PublicIpPort | None = None,
         chunk_max_chars: int = 1500,
         keyword_cache: bool = True,
+        scorer: TextScorerPort | None = None,
         clock: Callable[[], float] = time.monotonic,
         wall_clock: Callable[[], float] = time.time,
     ):
@@ -210,6 +222,10 @@ class LiveSearch:
         # False 면 같은 입력의 키워드 캐시를 읽지도 쓰지도 않는다 — 키워드를 따로 만드는 인스턴스
         # (유추 검색의 '문제' 축 키워드, ADR 0057)가 평소 키워드를 가져다 쓰지 않게
         self.keyword_cache = keyword_cache
+        # 넓힌 검색어(ADR 0080) 결과를 거르는 재순위 모델 — 없으면 넓히지 않는다(거를 수 없는 자료를
+        # 들이지 않는다)
+        self.scorer = scorer
+        self._score_lock = asyncio.Lock()
         self._clock = clock
         self._wall = wall_clock
         self._sessions: dict[str, LiveSession] = {}
@@ -296,6 +312,7 @@ class LiveSearch:
             if cached is None:
                 self._cache_keywords(req, session.keywords)
             session.class_queries = self._class_queries(req)
+            session.query_text = relevance_query(req)
             fetched = await self._search_all(session)
             async with self._store_lock:
                 await self._store(session, fetched)
@@ -333,6 +350,7 @@ class LiveSearch:
         names = self.config.enabled_sources()
         tasks = {name: asyncio.create_task(self._one(session, name)) for name in names}
         started = self._clock()
+        session.search_started = started
         if tasks:
             await asyncio.wait(list(tasks.values()), timeout=self.config.overall_timeout_seconds)
         out: dict[str, list[Document]] = {}
@@ -378,10 +396,15 @@ class LiveSearch:
         blocked = self._recent_block(name)
         if blocked is not None:
             return result("ip_blocked", notice=blocked), []
-        key = cache_key(name, queries, cfg.top_n)
+        widen = self._widen_on()
+        key = cache_key(name, queries, cfg.top_n, variant=WIDEN_VARIANT if widen else "")
         cached = self._cache_get(key)
         if cached is not None:
-            return result("ok", count=len(cached), cached=True), cached
+            wide = sum(1 for d in cached if d.raw.get(WIDENED_MARK))
+            again = self._widened_queries(name, words) if wide else []
+            return result(
+                "ok", count=len(cached), cached=True, widened=wide, widened_queries=again
+            ), cached
         try:
             docs = await asyncio.wait_for(
                 port.fetch(queries, cfg.top_n), self.config.per_source_timeout_seconds
@@ -404,8 +427,107 @@ class LiveSearch:
             return result("error", notice=None), []
         self._record(name, None)
         docs = [prepare_live(d, session.hash) for d in docs[: cfg.top_n]]
+        info: dict[str, Any] = {}
+        w = self.config.widen
+        if (
+            widen
+            and len(docs) < min(w.min_results, cfg.top_n)
+            and self._clock() - started <= w.start_before_seconds
+        ):
+            # 전체 제한 시간 안에서만 — 넘기면 넓히기를 접고 긴 구 결과만으로 계속한다
+            # (거르지 못한 자료는 들이지 않는다)
+            since = session.search_started if session.search_started is not None else started
+            left = self.config.overall_timeout_seconds - (self._clock() - since)
+            try:
+                docs, info = await asyncio.wait_for(
+                    self._widen(session, name, port, words, docs),
+                    max(0.1, left - WIDEN_MARGIN_SECONDS),
+                )
+            except Exception as exc:
+                logger.warning("live.widen_failed source=%s err=%s", name, type(exc).__name__)
         self._cache_set(key, docs)
-        return result("ok", count=len(docs)), docs
+        return result("ok", count=len(docs), **info), docs
+
+    # ── 넓힌 검색어 (ADR 0080) ─────────────────────────────
+    def _widen_on(self) -> bool:
+        return self.config.widen.enabled and self.scorer is not None
+
+    def _widened_queries(self, name: str, words: list[str]) -> list[str]:
+        w = self.config.widen
+        per_source = self.config.source(name).widen_queries
+        return widened_queries(
+            source_queries(words, limit=self.config.max_queries),
+            getattr(self.keywords, "rule", None),
+            skip=w.skip_terms,
+            limit=w.max_queries if per_source is None else per_source,
+        )
+
+    async def _widen(
+        self,
+        session: LiveSession,
+        name: str,
+        port: LiveSourcePort,
+        words: list[str],
+        docs: list[Document],
+    ) -> tuple[list[Document], dict[str, Any]]:
+        """긴 구로 받은 것이 적다 — 핵심어 1~2개로 다시 찾고, 재순위 점수로 걸러 남긴 것만 더한다.
+
+        넓힌 검색어마다 따로 받아(per_query 건) 후보를 모은 뒤, 긴 구 결과와 함께 입력 글에 대한
+        재순위 점수를 매긴다. 그 자료원 1위의 weak_ratio 미만·min_score 미만인 후보는 버린다."""
+        w = self.config.widen
+        cfg = self.config.source(name)
+        scorer = self.scorer
+        if scorer is None:
+            return docs, {}
+        have = {d.doc_id for d in docs}
+        pool: dict[str, Document] = {}
+        used: list[str] = []
+        for q in self._widened_queries(name, words):
+            try:
+                found = await asyncio.wait_for(
+                    port.fetch([q], w.per_query), self.config.per_source_timeout_seconds
+                )
+            except Exception as exc:  # 한도·시간 초과 — 받은 후보만으로 계속
+                logger.info("live.widen_query_failed source=%s err=%s", name, type(exc).__name__)
+                break
+            used.append(q)
+            for d in found:
+                if d.doc_id not in have:
+                    pool.setdefault(d.doc_id, d)
+        candidates = [prepare_live(d, session.hash) for d in pool.values()]
+        if not used:
+            return docs, {}
+        info: dict[str, Any] = {"widened": 0, "widened_dropped": 0, "widened_queries": used}
+        if not candidates:
+            return docs, info
+        texts = [
+            f"{d.title}\n{(d.abstract or d.body or '')[:WIDEN_TEXT_CHARS]}"
+            for d in [*docs, *candidates]
+        ]
+        async with self._score_lock:
+            scores = await scorer.score_texts(session.query_text, texts)
+        own = scores[len(docs) :]
+        keep = keep_widened(
+            own, max(scores, default=0.0), weak_ratio=w.weak_ratio, min_score=w.min_score
+        )
+        ranked = sorted(
+            (pair for pair, ok in zip(zip(own, candidates, strict=True), keep, strict=True) if ok),
+            key=lambda pair: -pair[0],
+        )
+        kept = [
+            d.model_copy(update={"raw": {**d.raw, WIDENED_MARK: True}})
+            for _score, d in ranked[: max(0, cfg.top_n - len(docs))]
+        ]
+        info["widened"] = len(kept)
+        info["widened_dropped"] = len(candidates) - len(kept)
+        logger.info(
+            "live.widened source=%s queries=%d candidates=%d kept=%d",
+            name,
+            len(used),
+            len(candidates),
+            len(kept),
+        )
+        return [*docs, *kept], info
 
     async def _store(self, session: LiveSession, fetched: dict[str, list[Document]]) -> None:
         ordered = [d for name in SOURCE_ORDER for d in fetched.get(name, [])]

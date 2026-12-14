@@ -143,6 +143,12 @@ export interface LiveSearchSource {
   seconds: number;
   /** 자료원 안내(NTIS IP 미등록 등) — 비신뢰 텍스트로 그린다 */
   notice: string | null;
+  /** 넓힌 검색어(ADR 0080): 긴 검색어로 결과가 적어 핵심어 1~2개로 다시 찾았다. count 가운데 그렇게 찾아 남긴 건수 */
+  widened?: number;
+  /** 넓힌 검색어로 찾았지만 관련도가 낮아 뺀 건수 (저장된 결과를 다시 쓴 경우 null) */
+  widened_dropped?: number | null;
+  /** 다시 찾을 때 쓴 넓힌 검색어 — 모델이 만든 검색어에서 나온 글이라 텍스트로만 그린다 */
+  widened_queries?: string[];
 }
 
 export interface LiveSearch {
