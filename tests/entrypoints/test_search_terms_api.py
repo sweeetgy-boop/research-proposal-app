@@ -57,7 +57,7 @@ async def judged(c, body):
 async def test_first_view_shows_the_automatic_terms_as_chips(client):
     out = await rule(client, PLAIN)
     view = out["search_terms"]
-    assert view["edited"] is False
+    assert view["edited"] is False and view["simple"] is False  # 모델이 만든 검색어
     assert [c["text"] for c in view["ko"]] == AUTO_KO
     assert {c["origin"] for c in view["ko"]} == {"auto"}
     assert (view["limit"], view["max_chars"]) == (5, 40)
@@ -212,8 +212,10 @@ async def test_original_terms_are_the_ones_the_first_view_actually_used():
         shown = [chip["text"] for chip in first["search_terms"]["ko"]]
         assert shown and first["search_terms"]["edited"] is False
         assert "전혀 다른 자동 검색어" not in shown  # 규칙 검색어로 내려갔다
+        assert first["search_terms"]["simple"] is True  # 화면이 "단순하게 만들어졌습니다" 로 알린다
         body = {**PLAIN, "search_terms": {"ko": [*shown[:2], "직접 넣은 검색어"], "en": []}}
         again = await rule(c, body)
         view = again["search_terms"]
         assert view["auto"]["ko"] == shown  # 처음 본 검색어 그대로 (모델을 다시 부른 결과가 아니다)
         assert [chip["origin"] for chip in view["ko"]] == ["auto", "auto", "user"]
+        assert view["simple"] is False  # 고친 뒤에는 알리지 않는다

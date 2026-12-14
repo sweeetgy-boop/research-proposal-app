@@ -9,6 +9,7 @@ import { UntrustedText } from "@/components/UntrustedText";
 import { addTerm, autoTerms, originOf, removeTerm, sameTerms, termCount, viewTerms, type TermLang } from "./searchTerms";
 
 const ORIGIN_LABEL: Record<string, string> = { auto: "자동", user: "직접 추가" };
+export const SIMPLE_TERMS_NOTE = "자동 검색어가 단순하게 만들어졌습니다. 고쳐서 다시 검색해 보세요.";
 export const EMPTY_TERMS_NOTE = "검색어가 없습니다 — 검색어를 하나 이상 넣거나 [처음 검색어로 되돌리기] 를 눌러 주세요.";
 
 /** ② 검색어 (ADR 0082) — 지금 쓰인 검색어를 칩으로 보이고, × 로 지우고 입력 칸으로 더한 뒤 [다시 검색].
@@ -101,6 +102,11 @@ export function SearchTermsBar({
           지우거나 더한 뒤 [다시 검색] 을 누르세요. 겹치는 과제 확인은 검색어와 무관하게 제안 내용으로 판정합니다 — 검색어를 지워도 확인은 그대로 받습니다.
         </p>
       </div>
+      {view.simple && !changed && (
+        <p role="status" className="rounded-md border border-warning/30 bg-apricot px-3 py-2 text-sm text-apricot-foreground" data-testid="search-terms-simple">
+          {SIMPLE_TERMS_NOTE}
+        </p>
+      )}
       <dl className="space-y-1.5">
         {row("ko", "국문")}
         {row("en", "영문")}

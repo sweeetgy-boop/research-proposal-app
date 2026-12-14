@@ -55,7 +55,7 @@ from rra.domain.rules.facets import facet_queries
 from rra.domain.rules.fusion import reciprocal_rank_fusion
 from rra.domain.rules.idf import IdfWeightingRule, IdfWeights
 from rra.domain.rules.keywords import KeywordRule
-from rra.domain.rules.overlap import OwnUnit, RerankRule, judge
+from rra.domain.rules.overlap import OwnUnit, RerankRule, judge, mark_research
 from rra.domain.rules.overlap_candidates import OverlapCandidateRule
 from rra.domain.rules.overlap_switches import OFF, OverlapSwitches
 from rra.domain.rules.retrieval_scope import overlap_candidates
@@ -203,11 +203,12 @@ class PrecheckOverlap:
             if self.reranker is not None:
                 # 관련 연구 검색은 reranker(스레드) 와 겹쳐 돌린다 — 지연 상한 2초
                 (hits, scores), related = await asyncio.gather(
-                    self._rerank(query, hits), self._research(query) if research else _nothing()
+                    self._rerank(query, hits),
+                    self._research(query, core_keywords, marks=True) if research else _nothing(),
                 )
             else:
                 hits = sorted(hits, key=lambda ds: -ds[1])[: self.k]
-                related = await self._research(query) if research else []
+                related = await self._research(query, core_keywords, marks=True) if research else []
             # judge 는 입력 순서(유사도 순 또는 reranker 순)를 차단 여부 안에서 유지한다
             alerts = self._judge(hits, query, scores, core_keywords)
             rows = merge_same_titles(alerts)
@@ -400,14 +401,14 @@ class PrecheckOverlap:
             ranked = pick_for_rerank(groups, rule.rerank_per_series, limit)
             (hits, scores), related = await asyncio.gather(
                 self._rerank(query, ranked, keep=len(ranked)),
-                self._research(query) if research else _nothing(),
+                self._research(query, core_keywords, marks=True) if research else _nothing(),
             )
         else:
             hits = sorted(
                 pick_for_rerank(groups, rule.rerank_per_series, len(pool)), key=lambda ds: -ds[1]
             )
             scores = None
-            related = await self._research(query) if research else []
+            related = await self._research(query, core_keywords, marks=True) if research else []
         alerts = self._judge(hits, query, scores, core_keywords)
         return alerts, related, pool
 
@@ -484,14 +485,45 @@ class PrecheckOverlap:
             hits = self.candidates.project_hits(hits)
         return hits
 
-    async def _research(self, query: str):
+    async def _research(
+        self, query: str, core_keywords: list[str] | None = None, *, marks: bool = False
+    ):
+        """관련 연구(참고) 상위 research_k 건 — 유사도 순 그대로. marks=True(② 화면)면 유사과제 표와
+        같은 표시 범위·행별 이유(재순위 점수·겹친 핵심어·겹친 문장)를 붙인다 (ADR 0083). 판정이
+        아니다 — 순서·건수·차단에는 쓰지 않는다."""
         rule = self.candidates
         if rule is None or not rule.research or rule.research_k <= 0:
             return []
         hits = await self.repo.find_similar(
             query, k=rule.research_k * 2, sources=rule.research_sources()
         )
-        return rule.related_research(hits)
+        rows = rule.related_research(hits)
+        if not marks or not rows:
+            return rows
+        docs = {d.doc_id: d for d, _ in hits}
+        scores = await self._research_scores(query, [(docs[r.doc_id], r.similarity) for r in rows])
+        return mark_research(
+            rows,
+            docs,
+            query=query,
+            keywords=self.keywords,
+            core_keywords=core_keywords,
+            scores=scores,
+            rerank=self.rerank if scores is not None else None,
+        )
+
+    async def _research_scores(self, query: str, picked) -> dict[str, float] | None:
+        """관련 연구 행의 재순위 점수. 점수를 주는 모델이 없거나 실패하면 None — 그러면 접지 않는다
+        (표시 범위는 ② 를 막지 않는다)."""
+        scorer = getattr(self.reranker, "score_documents", None)
+        if scorer is None or self.rerank is None:
+            return None
+        try:
+            values = list(await scorer(query, picked))
+        except Exception as exc:
+            logger.warning("precheck.research_scores_failed err=%s", type(exc).__name__)
+            return None
+        return {d.doc_id: float(v) for (d, _), v in zip(picked, values, strict=True)}
 
 
 async def _nothing() -> list:

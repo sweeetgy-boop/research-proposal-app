@@ -34,6 +34,8 @@ export interface SearchTermsInput {
 /** ② 검색어 칩 — 지금 쓰인 검색어와 출처(auto 앱이 뽑음 · user 직접 넣음), 앱이 덧붙인 넓힌 검색어 */
 export interface SearchTermsView {
   edited: boolean;
+  /** 모델이 제때 답하지 못해 규칙으로 뽑은 단순한 검색어다 (ADR 0083) — 화면이 고쳐 보라고 알린다 */
+  simple?: boolean;
   ko: { text: string; origin: "auto" | "user" | string }[];
   en: { text: string; origin: "auto" | "user" | string }[];
   auto: SearchTermsInput;

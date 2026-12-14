@@ -28,7 +28,13 @@ test("논문은 유사과제 판정이 아니라 '관련 연구' 참고 목록�
   // 제목은 행 본문 + [차별화에 참고] 체크의 화면 읽기 이름(sr-only)에 두 번 있다 (ADR 0053) — 보이는 것은 첫째
   await expect(section.getByText("궤도 틀림 진행 속도 추정 논문 (가짜)").first()).toBeVisible();
   await expect(section.getByText("참고", { exact: true })).toBeVisible();
-  await expect(section.getByText("ScienceON 국내 논문·보고서 · 논문 · 2024", { exact: true })).toBeVisible(); // 유사도·내부 번호 없음 (ADR 0039)
+  // 유사도 숫자·내부 번호 없음 (ADR 0039). 관련도는 유사과제 표와 같은 말(높음·보통·낮음)로만 붙는다 (ADR 0083) —
+  // 재순위 모델이 없는 환경(CI)에서는 점수가 없어 붙지 않는다
+  await expect(section.getByText(/^ScienceON 국내 논문·보고서 · 논문 · 2024( · 관련도 (높음|보통|낮음))?$/)).toBeVisible();
+  // 행마다 왜 나왔는지 한 줄과 겹친 문장 (ADR 0083) — 접을 행이 없으면 [더 보기] 도 없다
+  await expect(section.getByTestId("research-why")).toContainText("겹친 핵심어: 궤도, 틀림, 검측");
+  await expect(section.getByTestId("research-match")).toContainText("궤도 틀림 진행 속도를 추정하는");
+  await expect(section.getByTestId("research-low-toggle")).toHaveCount(0);
   await expect(section.getByText("차단", { exact: true })).toHaveCount(0);
   const link = section.getByRole("link", { name: /원문/ });
   await expect(link).toHaveAttribute("href", "https://scienceon.kisti.re.kr/fake-1");

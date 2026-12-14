@@ -69,8 +69,9 @@ class LiveKeywordConfig(BaseModel):
 
     stage: str = "review"  # Argon(gemini) — llm.yaml stages
     local_stage: str = "clarify"  # Argon 실패 시 로컬 모델. 빈 문자열이면 로컬 생략
-    timeout_seconds: float = Field(default=6.0, gt=0, le=60)
-    local_timeout_seconds: float = Field(default=6.0, gt=0, le=60)
+    # 2026-12-14 6 → 15·10 (ADR 0083): Argon 검색어 호출이 4.5~8.0초(12회 중 8회가 6초 초과)였다
+    timeout_seconds: float = Field(default=15.0, gt=0, le=60)
+    local_timeout_seconds: float = Field(default=10.0, gt=0, le=60)
 
 
 class LiveSearchConfig(BaseModel):

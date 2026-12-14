@@ -102,6 +102,13 @@ class RelatedResearch(BaseModel):
     year: int | None = None
     similarity: float
     url: str | None = None
+    # 표시 범위·행별 이유 (ADR 0083) — 유사과제 표와 같은 규칙(ADR 0081). 판정이 아니다.
+    rerank_score: float | None = None  # 재순위 점수 (모델이 없으면 None — 접지 않는다)
+    keywords: list[str] = Field(default_factory=list)  # 겹친 핵심어
+    weak: bool = False  # 점수와 겹친 핵심어가 모두 표시 하한 미만 → 기본 목록에서 접는다
+    match: str = ""  # 겹친 핵심어가 든 문장 (비신뢰 글)
+    thin: bool = False  # 제목과 몇 줄뿐인 기록
+    widened: bool = False  # 넓힌 검색어로 들어온 자료 (ADR 0080)
 
 
 JudgmentStatus = Literal["ai", "rule_fallback", "off", "no_candidates"]

@@ -1524,3 +1524,12 @@ DocumentTables=DB 본문) → `usecases/extract_facts.ExtractTableFacts` → `Ta
 - **차단** 은 ① 의 결과만 쓴다. 고친 검색어 목록에 없는 차단 행은 `pinned` 로 맨 위에 남고, 고친 검색어로만 나온 행은 차단이 아니다.
 - **정리** `user_keywords` = 자동 검색어와 같은 `clean_keyword`. 모두 지우면 422. 상한 `MAX_SEARCH_TERMS` 5·`SEARCH_TERM_MAX_CHARS` 40.
 - **웹** `features/precheck/SearchTermsBar`·`searchTerms.ts`, 값은 `idea.request.search_terms`.
+
+### 4.31 ② 후속 — 검색어 대기·관련 연구 접기·고친 검색어의 [유사함] 행 (2026-12-14, ADR 0083)
+
+- **검색어 대기** `live_search.yaml keywords` Argon 15초·로컬 10초(종전 6·6). `LiveSearch.wait` 는 검색어가 정해질 때까지(두 제한 시간 + 1초)
+  기다린 뒤 자료원 검색을 `wait_seconds` 만큼 기다린다. 규칙 검색어로 내려가면 응답 `search_terms.simple` → 화면 안내.
+- **관련 연구** `mark_research`(재순위 점수·겹친 핵심어·겹친 문장, 접는 조건은 표와 같은 `is_weak`) → `research_view` →
+  `related_research[].fold·why·match·widened·relevance`. 순서·건수는 그대로, 재순위는 판정 후보와 따로 부른다.
+- **[유사함] 행** 고친 검색어로만 나온 행을 제안자가 [유사함] 으로 고르면 `_with_chosen_user_rows` 가 과제안·활용 제안·비교표의 근거 행에
+  더한다(`chosen_user_rows` — blocking 을 끈다). 차단 표시·생성 게이트는 제안 내용만으로 본 행 그대로.

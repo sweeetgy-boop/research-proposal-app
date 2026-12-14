@@ -13,7 +13,7 @@ from typing import get_args
 from pydantic import BaseModel, ConfigDict
 
 from rra.domain.models import Document, OverlapAlert, SourceType, Tier
-from rra.domain.models.gap import OwnDetail
+from rra.domain.models.gap import OwnDetail, RelatedResearch
 from rra.domain.rules.idf import IdfWeightingRule, IdfWeights, enough_weighted, weighted_overlap
 from rra.domain.rules.keywords import (
     KeywordRule,
@@ -178,6 +178,65 @@ def match_sentence(doc: Document, terms: Sequence[str]) -> str:
     return best
 
 
+def is_thin(doc: Document) -> bool:
+    """제목을 뺀 글(요약·본문)이 THIN_TEXT_CHARS 보다 짧은 기록인가."""
+    return len((doc.abstract or "") + (doc.body or "")) < THIN_TEXT_CHARS
+
+
+def is_weak(score: float | None, shared: int, thin: bool, rerank: RerankRule | None) -> bool:
+    """표시 범위(ADR 0081) — 재순위 점수도 낮고 겹친 핵심어도 적은 행인가. 차단 판정과는 별개다.
+    점수나 규칙이 없으면(재순위 모델 없음) 접지 않는다. 유사과제 표와 관련 연구가 같이 쓴다."""
+    return (
+        score is not None
+        and rerank is not None
+        and score < rerank.show_min_score
+        and shared < (1 if thin else rerank.show_min_keywords)
+    )
+
+
+def mark_research(
+    rows: Sequence[RelatedResearch],
+    docs: Mapping[str, Document],
+    *,
+    query: str,
+    keywords: KeywordRule | None = None,
+    core_keywords: Sequence[str] | None = None,
+    scores: Mapping[str, float] | None = None,
+    rerank: RerankRule | None = None,
+) -> list[RelatedResearch]:
+    """② 관련 연구 행에 유사과제 표와 같은 표시 범위·행별 이유를 붙인다 (ADR 0083). 순서·건수는
+    그대로다 — 겹친 핵심어(핵심어가 있으면 그것, 없으면 질의 키워드), 재순위 점수, 접을 행(`weak`),
+    겹친 문장, 넓힌 검색어 표시만 더한다. 문서를 못 찾은 행은 그대로 둔다."""
+    out: list[RelatedResearch] = []
+    for row in rows:
+        doc = docs.get(row.doc_id)
+        if doc is None:
+            out.append(row)
+            continue
+        text = document_text(doc)
+        if keywords is None:
+            shared: list[str] = []
+        elif core_keywords:
+            shared = core_keyword_overlap(query, list(core_keywords), text, keywords)
+        else:
+            shared = keyword_overlap(query, text, keywords)
+        score = scores.get(row.doc_id) if scores is not None else None
+        thin = is_thin(doc)
+        out.append(
+            row.model_copy(
+                update={
+                    "rerank_score": round(score, 4) if score is not None else None,
+                    "keywords": shared,
+                    "weak": is_weak(score, len(shared), thin, rerank),
+                    "match": match_sentence(doc, shared),
+                    "thin": thin,
+                    "widened": bool(doc.raw.get("live_widened")),
+                }
+            )
+        )
+    return out
+
+
 def judge(
     hits: list[tuple[Document, float]],
     thresholds: dict[Tier, float] | None = None,
@@ -235,13 +294,8 @@ def judge(
         # 표시 범위(ADR 0081): 점수도 낮고 겹친 핵심어도 적은 행 — 차단 판정과는 별개다.
         # 제목과 몇 줄뿐인 기록(사내 과제 목록)은 글이 짧아 점수가 낮게 나온다 — 핵심어 하나만
         # 겹쳐도 남긴다
-        thin = len((doc.abstract or "") + (doc.body or "")) < THIN_TEXT_CHARS
-        weak = (
-            score is not None
-            and rerank is not None
-            and score < rerank.show_min_score
-            and len(shared) < (1 if thin else rerank.show_min_keywords)
-        )
+        thin = is_thin(doc)
+        weak = is_weak(score, len(shared), thin, rerank)
         alerts.append(
             OverlapAlert(
                 doc_id=doc.doc_id,

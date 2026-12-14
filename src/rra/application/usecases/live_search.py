@@ -3,6 +3,8 @@
 흐름 (ADR 0031):
 1. 키워드 — Argon(gemini, 일일 예산·공유 호출 제한기는 조립이 붙인다) 1회 → 실패하면 로컬 모델 →
    실패하면 규칙 기반(keywords.py 토큰). 입력은 개인정보를 지우고 보낸다. 국문 3~5·영문 3~5.
+   제한 시간은 Argon 15초·로컬 10초(ADR 0083). 기다리는 쪽(`wait`)은 검색어가 정해질 때까지와
+   자료원 검색을 따로 센다 — 검색어가 늦어도 검색 결과를 wait_seconds 만큼 기다린다.
 2. 검색 — 자료원마다 제한 시간(기본 10초), 전체 15초. 넘긴 자료원은 timeout 으로 건너뛴다. OpenAlex
 는
    영문, ScienceON(논문·보고서·특허)·NTIS(과제+연구보고서) 는 국문. 자료원당 상위 30.
@@ -111,8 +113,8 @@ class LiveKeywordMaker:
 
     primary: LLMPort | None = None
     local: LLMPort | None = None
-    timeout: float = 6.0
-    local_timeout: float = 6.0
+    timeout: float = 15.0
+    local_timeout: float = 10.0
     rule: KeywordRule = field(default_factory=KeywordRule)
     max_tokens: int = 400
 
@@ -172,6 +174,8 @@ class LiveSession:
     query_text: str = ""
     search_started: float | None = None  # 자료원 검색을 시작한 시각 (전체 제한 시간 계산)
     finished: bool = False
+    # 검색어가 정해져 자료원 검색이 시작됐다 — 기다리는 쪽이 검색어 만들기에 쓴 시간을 따로 센다
+    searching: asyncio.Event = field(default_factory=asyncio.Event)
     done: asyncio.Event = field(default_factory=asyncio.Event)
 
     @property
@@ -287,12 +291,31 @@ class LiveSearch:
         if session is None:
             return off_summary()
         limit = self.config.wait_seconds if timeout is None else timeout
+        if timeout is None and not session.finished and limit > 0:
+            # 검색어 만들기(모델이 늦으면 Argon → 로컬 → 규칙)에 쓴 시간은 기다리는 상한에서 뺀다 —
+            # 검색어가 늦게 나와도 자료원 검색 결과를 wait_seconds 만큼은 기다린다 (ADR 0083)
+            ahead = self._keyword_seconds()
+            if ahead > 0 and not session.searching.is_set():
+                try:
+                    await asyncio.wait_for(asyncio.shield(session.searching.wait()), ahead)
+                except TimeoutError:
+                    logger.info("live.wait_keywords_timeout session=%s", session.hash)
         if not session.finished and limit > 0:
             try:
                 await asyncio.wait_for(asyncio.shield(session.done.wait()), limit)
             except TimeoutError:
                 logger.info("live.wait_timeout session=%s", session.hash)
         return session.summary()
+
+    def _keyword_seconds(self) -> float:
+        """검색어 만들기가 쓸 수 있는 가장 긴 시간(Argon + 로컬 제한 시간) + 여유 1초. 모델을 쓰지
+        않는 검색어 만들기면 0."""
+        maker = self.keywords
+        total = 0.0
+        for llm, seconds in (("primary", "timeout"), ("local", "local_timeout")):
+            if getattr(maker, llm, None) is not None:
+                total += float(getattr(maker, seconds, 0.0) or 0.0)
+        return total + 1.0 if total > 0 else 0.0
 
     async def prepare(self, owner: str, req: ProposalRequest) -> LiveSearchSummary:
         """시작(또는 이어 쓰기) + 기다리기. 꺼져 있으면 off."""
@@ -313,6 +336,7 @@ class LiveSearch:
     async def _run(self, session: LiveSession, req: ProposalRequest) -> None:
         try:
             session.keywords = await self.keywords_for(req)
+            session.searching.set()
             session.class_queries = self._class_queries(req)
             session.query_text = relevance_query(req)
             fetched = await self._search_all(session)
@@ -335,6 +359,7 @@ class LiveSearch:
                 if name not in session.results:
                     session.results[name] = LiveSourceResult(source=name, status="off")  # type: ignore[arg-type]
             session.finished = True
+            session.searching.set()
             session.done.set()
             logger.info(
                 "live.session_done session=%s status=%s docs=%d %s",
