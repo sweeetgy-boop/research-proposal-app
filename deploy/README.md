@@ -59,7 +59,7 @@ plist 의 경로는 `/Users/chan/projects/research-proposal-app` 로 채워져 �
 |---|---|---|---|
 | `com.rra.mlx.plist` | 로컬 LLM (`mlx_lm.server`, Qwen2.5-7B-Instruct-4bit) — 2026-10-28 부터 주 작성은 Argon, 로컬은 오류 섹션 대체·L2 로컬 2차 검토 | 상시 (KeepAlive) | 127.0.0.1:8080 |
 | `com.rra.api.plist` | REST API (`rra api`) | 상시 (KeepAlive) | 127.0.0.1:8000 |
-| `com.rra.backup.plist` | DB 사본 (`rra db backup --keep 7`, VACUUM INTO, 600) | 매일 03:30 | — |
+| `com.rra.backup.plist` | DB 사본 (`rra db backup --keep 7`, VACUUM INTO, 600) + 사진·run 폴더 묶음 (ADR 0087) | 매일 03:30 | — |
 | `com.rra.tunnel.plist` | *(이전 계획, 등록 안 함)* Cloudflare Tunnel (`cloudflared tunnel --config ~/.cloudflared/config.yml run rra`) — rra.ai-edu-lab.co.kr → 127.0.0.1:8000 | 상시 (KeepAlive), **Access 확인 뒤에만** | 아웃바운드만 (포트 열지 않음) |
 
 ```bash
@@ -190,7 +190,13 @@ cd ~/projects/research-proposal-app && uv pip install -e ".[server]" && tools/de
 
 - `rra runs purge` 는 만료 run 을 지운다(주 1회 launchd 로 돌려도 된다 — 아직 plist 없음).
 - `rra db backup --out data/backups --keep 7` 은 `rra-YYYYMMDD-HHMMSS.sqlite` 사본을 만들고 7벌만 남긴다
-  (`tests/deploy/test_launchd_plists.py` 가 plist 의 `--keep 7` 과 회전을 함께 검사한다).
+  (`tests/deploy/test_launchd_plists.py` 가 plist 의 `--keep 7` 과 회전을 함께 검사한다). 사본 옆에 같은 이름으로
+  양식 원본·사진 목록(`.photos.json`, 사진은 창고 `photos/`)·run 폴더 묶음(`.runs.tar.gz`, ADR 0087 — 락·임시 파일 제외)이 붙고 사본과 함께 지워진다.
+- 되살리기(ADR 0087): `rra db restore --from data/backups/rra-YYYYMMDD-HHMMSS.sqlite --to <빈 폴더>` — 운영 데이터는 건드리지 않고
+  `<빈 폴더>/data/rra.sqlite`·`data/photos/`·`runs/`·`extras/`(양식 원본 등)로 푼다. 출력의 표·행 수, run 폴더·파일 수, 사진 장수를 확인하고
+  (사진이 창고에 없으면 종료 코드 1), `RRA_DATA_DIR=<빈 폴더>/data RRA_RUNS_DIR=<빈 폴더>/runs` 로 띄워 본다. 운영으로 되돌릴 때는 API 를
+  멈추고(`launchctl unload`) 기존 `data/rra.sqlite`·`runs/`·`data/photos/` 를 옆으로 옮긴 뒤 복원본을 그 자리로 옮기고, `extras/` 의
+  양식 원본은 `data/templates/` 로 옮긴다.
 - 임베딩 모델을 바꾸면 기동 때 `db.embedding_model_mismatch` 경고 → `rra reindex`.
 
 ## 6. 외부 공개

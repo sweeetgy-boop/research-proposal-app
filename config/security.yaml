@@ -26,6 +26,11 @@ file_limits:
   max_output_mb: 32         # 파서 자식 프로세스 stdout 상한
   max_zip_entries: 2000     # HWPX 엔트리 수 상한
 
+# B. 백업 복원 상한 (rra db restore, ADR 0087) — run 폴더 묶음을 풀 때 전체 크기·항목 수
+backup_limits:
+  restore_max_mb: 4096
+  restore_max_files: 200000
+
 # G. 입력 상한
 input_limits:
   slot_max_chars: 2000
