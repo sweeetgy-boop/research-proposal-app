@@ -133,6 +133,8 @@ def draft_payload(view: Any, *, clean: Callable[[str], str] = _same) -> dict[str
         "citations": [
             citation_ref(c, clean=clean, live=c.doc_id in live_ids) for c in view.citations
         ],
+        # 현황 사진 묶음 (ADR 0086) — 보고 있는 버전의 것, 문서 순서. 사진이 없으면 빈 목록
+        "photos": _view_photos(view, clean=clean),
         "problems": [
             {
                 "section": p["section"],
@@ -564,13 +566,28 @@ def review_payload(
     }
 
 
+def _view_photos(view: Any, *, clean: Callable[[str], str]) -> list[dict[str, Any]]:
+    from rra.entrypoints.views_photos import groups_payload
+
+    groups = list(getattr(view, "photos", []) or [])
+    if not groups:
+        return []
+    order = [s.key for s in view.sections]
+    order += [g.section for g in groups if g.section and g.section not in order]
+    return groups_payload(groups, view.sections, order, run_id=view.state.run_id, clean=clean)
+
+
 def version_payload(
     version: Any, *, clean: Callable[[str], str] = _same, run_id: str = ""
 ) -> dict[str, Any]:
+    from rra.entrypoints.views_photos import version_photos
+
     bold_all = emphasis.shown_all(list(version.sections))
     return {
         "version": version.version,
         "figures": figures_payload(getattr(version, "figures", []) or [], run_id, clean=clean),
+        # 현황 사진 묶음 (ADR 0086) — 사진이 없으면 빈 목록
+        "photos": version_photos(version, run_id=run_id, clean=clean),
         "origin": version.origin,
         "origin_label": ORIGIN_LABEL.get(version.origin, version.origin),
         "created_at": version.created_at,
@@ -647,6 +664,7 @@ def versions_payload(versions: list[Any], rows: list[Any] | None = None) -> list
             "alerts": getattr(v, "alerts", 0),
             "open_annotations": getattr(v, "open_annotations", 0),
             "figures": len(getattr(v, "figures", []) or []),
+            "photos": len(getattr(v, "photos", []) or []),  # 현황 사진 묶음 수 (ADR 0086)
         }
         if row is not None:
             item.update(row.dump())
@@ -667,6 +685,7 @@ def diff_payload(from_v: Any, to_v: Any, diff: list[dict], *, clean: Callable[[s
 
     from rra.domain.rules.figures import figure_diff
     from rra.domain.rules.version_history import figure_name
+    from rra.entrypoints.views_photos import photos_diff
 
     old_figs = getattr(from_v, "figures", []) or []
     new_figs = getattr(to_v, "figures", []) or []
@@ -677,6 +696,10 @@ def diff_payload(from_v: Any, to_v: Any, diff: list[dict], *, clean: Callable[[s
         "figures_changed": [
             {**row, "name": names.get(row["figure_id"], "")}
             for row in figure_diff(old_figs, new_figs)
+        ],
+        # 현황 사진 묶음 변경 (ADR 0086) — {number, change: added|removed|changed|moved, caption}
+        "photos_changed": [
+            {**row, "caption": clean(str(row["caption"]))} for row in photos_diff(from_v, to_v)
         ],
         "sections": [
             {

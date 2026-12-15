@@ -62,6 +62,7 @@ from rra.domain.rules import agent_policy as policy
 from rra.domain.rules import auth_policy
 from rra.domain.rules.live_search import terms_signature, user_keywords
 from rra.domain.rules.overlap import ALL_SOURCES, SOURCE_LABELS
+from rra.domain.rules.photo_intake import PhotoSettings
 from rra.domain.rules.precheck_view import GATE_BLOCKING, PENDING_JUDGMENT, RELEASED_NOTE
 from rra.domain.rules.recommendation import (
     MAX_GATE_TITLES,
@@ -94,6 +95,7 @@ from rra.entrypoints.api.choice_dedupe import ChoiceDedupe
 from rra.entrypoints.api.edit_ai_routes import register as register_edit_ai_routes
 from rra.entrypoints.api.health_view import with_ops
 from rra.entrypoints.api.local_review_routes import register as register_local_review_routes
+from rra.entrypoints.api.photo_routes import register as register_photo_routes
 from rra.entrypoints.api.problem_card_routes import register as register_problem_card_routes
 from rra.entrypoints.api.problem_text import (
     OverlapUnconfirmed,
@@ -359,6 +361,7 @@ def create_app(
     problem_diagnosis: Any | None = None,  # ADR 0065 문제 정의 카드 진단
     card_editor: Any | None = None,
     card_pin: Any | None = None,  # 확인한 문제 정의 카드 고정(계약 problem-card.md 4.4절)
+    photo_staging: Any | None = None,  # 현황 사진 보관함 올리기 (ADR 0086, usecases.photos)
 ) -> FastAPI:
     """조립된 서비스로 앱을 만든다. 기본 조립은 composition.build_api().
 
@@ -1451,6 +1454,9 @@ def create_app(
     async def submit_route(request: Request, body: RunIn) -> dict[str, Any]:
         req = body.request()
         _pin_card(request, req)
+        if req.photos and hasattr(manager, "check_request_photos"):
+            # 현황 사진 — 설명·파일이 빠졌으면 판정(AI) 전에 바로 422 (ADR 0086)
+            req = manager.check_request_photos(_owner_key(request), req)
         choices = req.choice_map()
         alerts = None
         if not body.acknowledged or choices:
@@ -2005,6 +2011,17 @@ def create_app(
         who=_who,
         clean=_clean,
         pin=card_pin,
+    )
+    register_photo_routes(  # ADR 0086 현황 사진 — 보관함·제안서의 사진 묶음
+        app,
+        api_version=API_VERSION,
+        staging=photo_staging,
+        manager=manager,
+        settings=getattr(manager, "photo_settings", None) or PhotoSettings(enabled=False),
+        owner_key=_owner_key,
+        own=_own,
+        titles=_titles,
+        clean=_clean,
     )
     register_progress_routes(  # ADR 0045 작성 중 섹션 먼저 보기
         app, api_version=API_VERSION, manager=manager, own=_own, clean=_clean
