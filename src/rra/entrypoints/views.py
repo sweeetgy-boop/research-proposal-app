@@ -1027,7 +1027,7 @@ def differentiation_payload(
 
 
 OVERLAP_BY_LABELS: dict[str, str] = {
-    "argon": "Argon 판정",
+    "argon": "AI 판정",
     "local": "로컬 모델 판정",
     "rule": "규칙 기준(AI 확인 실패)",
 }
@@ -1476,7 +1476,7 @@ def _writer_label(writer: dict | None) -> dict[str, Any] | None:
         "provider": writer.get("provider"),
         "model": writer.get("model"),
         "local_fallback": bool(writer.get("local_fallback")),
-        "label": "로컬 모델" if local else "Argon",
+        "label": "로컬 모델" if local else "AI",
     }
 
 
@@ -1885,7 +1885,7 @@ EVAL_STEP_LABELS = {
     "rule_check": "Q6 규칙 검사",
     "two_candidates": "Q7 두 후보",
     "reranker": "Q8 reranker",
-    "draft_review": "Argon 1차 검토",
+    "draft_review": "AI 1차 검토",
 }
 
 

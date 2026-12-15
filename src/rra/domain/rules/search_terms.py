@@ -85,6 +85,10 @@ def chosen_user_rows(
     return out
 
 
+# LiveKeywords.origin → 화면의 자동 검색어 출처. 저장된 세션·캐시의 값 이름(argon)은 바꾸지 않는다
+AUTO_SOURCES = {"argon": "ai", "local": "local", "rule": "rule"}
+
+
 def terms_view(
     used: LiveKeywords | None,
     auto: LiveKeywords | None,
@@ -117,6 +121,9 @@ def terms_view(
         # 모델(Argon·로컬)이 제때 답하지 못해 규칙으로 뽑은 낱말 하나짜리 검색어다 (ADR 0083) —
         # 화면이 "자동 검색어가 단순하게 만들어졌습니다" 로 알린다. 고친 뒤에는 알리지 않는다
         "simple": not edited and used.origin == "rule" and bool(used.ko or used.en),
+        # 자동 검색어를 누가 만들었나 (ADR 0085) — ai(외부 모델) | local(로컬 모델) | rule(규칙).
+        # 화면이 로컬·규칙일 때 칩에 표시한다. 모르는 값(옛 세션·검색어 없음)은 ai 로 본다
+        "source": AUTO_SOURCES.get(str(auto.origin), "ai"),
         "ko": chips(used.ko, auto.ko),
         "en": chips(used.en, auto.en),
         "auto": {"ko": list(auto.ko), "en": list(auto.en)},

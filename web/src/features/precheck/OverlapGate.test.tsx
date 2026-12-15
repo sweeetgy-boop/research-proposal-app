@@ -48,7 +48,7 @@ const PRE = {
   notice: "",
   blocking: false,
   alerts: [TABLE_ROW],
-  judgment: { status: "ai", judged_by: "argon", judged_by_label: "Argon", message: "", retry_available: false, candidates: 1, provider: "gemini", model: "argon", calls: 1 },
+  judgment: { status: "ai", judged_by: "argon", judged_by_label: "AI", message: "", retry_available: false, candidates: 1, provider: "gemini", model: "argon", calls: 1 },
   core_keywords: ["궤도"],
   recommendations: { id: "rec-1", skipped_reason: null, no_recommendation_reason: null, provider: "gemini", model: "argon", fallback_local: false, transfer: { public_doc_ids: [], internal_doc_ids: [], excluded_doc_ids: [], calls: 1 }, regenerated: false, recommendations: [], discarded: [] },
 } as unknown as PrecheckFlowOut;

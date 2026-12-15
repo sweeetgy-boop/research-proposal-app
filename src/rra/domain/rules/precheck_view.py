@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-JUDGED_BY_LABELS: dict[str, str] = {"argon": "Argon", "local": "로컬 모델", "rule": "규칙"}
+JUDGED_BY_LABELS: dict[str, str] = {"argon": "AI", "local": "로컬 모델", "rule": "규칙"}
 
 _JUDGMENT_MESSAGES: dict[str, str] = {
-    "ai:argon": "Argon 이 대상·문제·방법이 실제로 같은지 판정했습니다 — '같다' 만 차단합니다.",
-    "ai:local": "Argon 판정에 실패해 로컬 모델이 판정했습니다 — '같다' 만 차단합니다.",
+    "ai:argon": "AI가 대상·문제·방법이 실제로 같은지 판정했습니다 — '같다' 만 차단합니다.",
+    "ai:local": "AI 판정에 실패해 로컬 모델이 판정했습니다 — '같다' 만 차단합니다.",
     "rule_fallback": "AI 판정 실패 — 규칙 기준",
     "off": "AI 판정 꺼짐 — 규칙 기준(점수·핵심 키워드)",
     "no_candidates": "판정할 유사과제 후보가 없습니다.",

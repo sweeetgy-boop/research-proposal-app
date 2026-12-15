@@ -27,7 +27,7 @@ test("모든 화면 캡처", async ({ page }) => {
   await page.getByRole("button", { name: /다음: 선행연구 브리핑/ }).click();
   await expect(page).toHaveURL(/brief/);
   await page.getByRole("button", { name: /다음: 보강 질문/ }).click();
-  await expect(page.getByText(/질문 \d개/)).toBeVisible(); // 보강 질문 켬(Argon 먼저) — 정책 작성안 포함
+  await expect(page.getByText(/질문 \d개/)).toBeVisible(); // 보강 질문 켬(AI 먼저) — 정책 작성안 포함
   await expect(page.getByText("정책적 중요도 작성안").first()).toBeVisible();
   await shot(page, 4, "clarify");
   await page.getByRole("button", { name: "답하고 생성 시작" }).click();
@@ -51,7 +51,7 @@ test("모든 화면 캡처", async ({ page }) => {
   await shot(page, 8, "versions");
   await subnav(page, "최종 검토").click();
   await page.getByRole("button", { name: "최종 검토 요청" }).click();
-  await expect(page.getByRole("heading", { name: /Argon 최종 검토/ })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("heading", { name: /AI 최종 검토/ })).toBeVisible({ timeout: 30_000 });
   await shot(page, 9, "final-review");
   await subnav(page, "최종 마무리").click();
   await expect(page.getByRole("radio", { name: "응용연구" })).toBeChecked();

@@ -1,4 +1,4 @@
-"""작성·편집 AI (레인 B, 2026-10-28) — Argon 먼저 호출 순서·정책적 중요도 작성안·보강 질문·보완
+"""작성·편집 AI (레인 B, 2026-10-28) — AI 먼저 호출 순서·정책적 중요도 작성안·보강 질문·보완
 질문·
 변경 세기. LLM 은 FakeLLM (외부 호출 없음)."""
 
@@ -381,7 +381,7 @@ async def test_section_questions_argon_then_checklist_fallback():
 
 
 async def test_section_questions_never_zero_when_checklist_is_covered():
-    """Argon 이 "빠진 것 없음"(빈 목록)이고 체크리스트 요소도 본문에 다 있으면 — 0개로 끝내지 않고
+    """AI가 "빠진 것 없음"(빈 목록)이고 체크리스트 요소도 본문에 다 있으면 — 0개로 끝내지 않고
     체크리스트 질문을 "더 보강할 점"으로 묻는다 (2026-10-28 측정: 05 과제유형 0개)."""
     sec = Section(key="tech_importance", sentences=[Sentence(text="국외 동향을 정리함.")])
     argon = FakeLLM([json.dumps({"questions": []})])

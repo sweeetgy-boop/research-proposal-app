@@ -31,7 +31,7 @@ from rra.domain.rules.writer import text_hash
 
 INTERNAL_ONLY = "internal_only"
 REASON_LABELS: dict[str, str] = {
-    INTERNAL_ONLY: "근거가 사내 전용 자료라 Argon 에 보내지 않음",
+    INTERNAL_ONLY: "근거가 사내 전용 자료라 AI에 보내지 않음",
 }
 
 

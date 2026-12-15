@@ -1359,7 +1359,7 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
             sections=sections,
             created_at=self._clock(),
             based_on_review=review.round,
-            note="Argon 1차 검토 반영",
+            note="AI 1차 검토 반영",
             changed_sections=changed_sections(v1.sections, sections),
             annotations=annotations,
             figures=list(v1.figures),

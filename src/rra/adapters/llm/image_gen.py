@@ -53,7 +53,6 @@ from rra.domain.rules import llm_status
 
 logger = logging.getLogger("rra.llm.image")
 
-DEFAULT_MODEL = "gemini-3-pro-image"
 ALLOWED_MIME = frozenset({"image/png", "image/jpeg", "image/webp"})
 MAX_REFERENCE_BYTES = 6 * 1024 * 1024
 MAX_PROMPT_CHARS = 6000
@@ -79,7 +78,7 @@ class GeminiImageGenerator:
         *,
         base_url: str,
         api_key: str,
-        model: str = DEFAULT_MODEL,
+        model: str,  # config/llm.yaml providers.gemini.image_model — 코드에 모델 이름을 두지 않는다
         allowed_hosts: Iterable[str] | None = None,
         timeout_sec: float = 180.0,
         attempts: int = 3,

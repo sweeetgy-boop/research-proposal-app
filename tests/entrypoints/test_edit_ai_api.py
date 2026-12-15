@@ -190,7 +190,7 @@ async def test_rewrite_and_section_questions_use_argon_with_reasons(client):
     r = await client.post(f"/v1/runs/{run_id}/sections/method/rewrite", headers=AUTH)
     body = r.json()
     assert r.status_code == 200 and body["new_count"] >= 1 and body["reason"] is None
-    assert body["writer"]["label"] == "Argon" and body["mode"] == "rewrite"
+    assert body["writer"]["label"] == "AI" and body["mode"] == "rewrite"
     # 정책 근거 없는 2-가-(1) — 후보 0 이면 사유(작성안으로 연결)
     r = await client.post(f"/v1/runs/{run_id}/sections/policy_importance/rewrite", headers=AUTH)
     body = r.json()

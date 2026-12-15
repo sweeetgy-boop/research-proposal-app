@@ -78,6 +78,7 @@ def make(rec, status=None, attempts=3):
     return GeminiImageGenerator(
         base_url=BASE,
         api_key=FAKE_KEY,
+        model="gemini-3-pro-image",
         allowed_hosts=HOSTS,
         transport=httpx.MockTransport(rec),
         backoff_sec=0.0,

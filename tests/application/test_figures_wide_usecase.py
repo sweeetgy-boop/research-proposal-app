@@ -256,7 +256,7 @@ def _is_whole_words_of(new: str, old: str) -> bool:
 
 
 async def test_small_baseline_text_is_rewritten_by_argon_not_cut():
-    """밑그림 글자가 작으면 칸 글자를 잘라 줄이지 않고 Argon 에게 상한 −25% 안의 완결 구절로 다시
+    """밑그림 글자가 작으면 칸 글자를 잘라 줄이지 않고 AI 에게 상한 −25% 안의 완결 구절로 다시
     쓰게 한 뒤 밑그림부터 다시 그린다. 이름표(해결 방안·기대효과)는 두 글자로."""
     llm = RoutingLLM()
     renderer = SizedRenderer(limit=15)
@@ -281,7 +281,7 @@ async def test_small_baseline_text_is_rewritten_by_argon_not_cut():
 
 
 async def test_ocr_small_text_rewrites_box_text_and_redraws_once():
-    """그림 글자가 9pt 밑이면 Argon 이 다시 쓴 글자로 밑그림부터 다시 그리고 "글자를 더 크게" —
+    """그림 글자가 9pt 밑이면 AI가 다시 쓴 글자로 밑그림부터 다시 그리고 "글자를 더 크게" —
     다시 그리기는 기본 1회(max_image_redraws 2 → 1)."""
     answer = {
         "texts": [
@@ -331,7 +331,7 @@ async def test_rewrite_that_cuts_a_phrase_is_corrected_then_kept_whole():
 
 
 async def test_short_texts_are_not_sent_for_rewrite():
-    """이미 다시 쓰기 상한 안이면 Argon 을 부르지 않는다(글자가 커지지 않는다) — "글자를 더
+    """이미 다시 쓰기 상한 안이면 AI를 부르지 않는다(글자가 커지지 않는다) — "글자를 더
     크게" 만."""
     llm = RoutingLLM()
     images = FakeImageGenerator()

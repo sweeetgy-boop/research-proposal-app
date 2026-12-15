@@ -39,7 +39,7 @@ async def test_bulk_approve_is_a_mark_listed_in_versions_and_changes(client):
     assert last["confirmations"] >= 1 and all(m == "근거 승인" for m in last["marks"])
     assert last["status_only"] is False and "description" in last
     first = after[0]
-    assert first["origin_label"] in ("로컬 작성", "Argon 작성", "Argon 작성(일부 로컬)")
+    assert first["origin_label"] in ("로컬 작성", "AI 작성", "AI 작성(일부 로컬)")
     changes = (await client.get(f"/v1/runs/{rid}/changes", headers=AUTH)).json()
     assert changes["total"] == 0 and changes["confirmations"] >= 1
     assert {i["type"] for i in changes["confirm_items"]} == {"evidence_approve"}

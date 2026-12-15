@@ -18,7 +18,7 @@ def test_repo_config_is_on_with_four_sources():
     assert cfg.wait_seconds == 25 and cfg.cache_hours == 24
     assert all(cfg.source(n).top_n == 30 for n in ("scienceon", "ntis", "openalex"))
     assert cfg.source("kipris_kr").top_n == 20 and cfg.source("kipris_kr").max_requests == 3
-    assert cfg.keywords.stage == "review"
+    assert cfg.keywords.stage == "keywords"  # llm.yaml stages.keywords (ADR 0084)
 
 
 def test_repo_config_widens_sparse_sources_and_composition_gives_a_scorer_only_when_real():

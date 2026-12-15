@@ -1,4 +1,4 @@
-"""Argon 판독 어댑터 — 이미지 data URL 파트, JSON 모드, 상한·형식 거부. MockTransport."""
+"""AI 판독 어댑터 — 이미지 data URL 파트, JSON 모드, 상한·형식 거부. MockTransport."""
 
 import base64
 import json

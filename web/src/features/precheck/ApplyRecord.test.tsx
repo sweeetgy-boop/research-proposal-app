@@ -46,7 +46,7 @@ const DEFAULTS: SimilarChoice[] = [
   { doc_id: "own:part", choice: "similar" },
   { doc_id: "own:diff", choice: "unrelated" },
 ];
-const JUDGED = { status: "ai" as const, judged_by: "argon", judged_by_label: "Argon", message: "판정", retry_available: false, candidates: 3, provider: "gemini", model: "argon", calls: 1 };
+const JUDGED = { status: "ai" as const, judged_by: "argon", judged_by_label: "AI", message: "판정", retry_available: false, candidates: 3, provider: "gemini", model: "argon", calls: 1 };
 const COMPARISON = {
   notice: "",
   comparison: {

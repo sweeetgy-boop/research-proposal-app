@@ -263,8 +263,9 @@ def test_shipped_llm_yaml_routes_review_to_gemini_and_compose_to_mlx():
     compose, review = llm_config(s, "compose"), llm_config(s, "review")
     assert compose["provider"] == "mlx" and compose["base_url"] == "http://127.0.0.1:8080/v1"
     assert compose["served_model"] == "mlx-community/Qwen2.5-7B-Instruct-4bit"
-    assert review["provider"] == "gemini" and review["model"] == "gemini-4-argon"
-    assert review["served_model"] == "gemini-4-argon" and review["reasoning_effort"] == "low"
+    # 외부 모델 이름은 이름표(providers.gemini.models)에서 — test_llm_model_tiers.py 가 본다
+    assert review["provider"] == "gemini" and review["tier"] == "main"
+    assert review["served_model"] == review["model"] and review["reasoning_effort"] == "low"
     assert review["json_mode"] == "auto"
     assert "generativelanguage.googleapis.com" in allowed_domains(s)
     assert review_policy(s) == {"auto": True, "first_pass": False, "include_internal": True}

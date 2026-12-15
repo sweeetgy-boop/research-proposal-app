@@ -35,8 +35,8 @@ def _model_id(name: str) -> str:
 def served_model_listed(candidates: Iterable[str], listed: Iterable[str]) -> bool:
     """/v1/models 목록에 선언한 모델 이름이 있는지. 오타·엉뚱한 이름만 거른다 (정확 일치).
 
-    양쪽 모두 "models/" 접두어를 떼고 비교한다 — llm.yaml 의 served_model "gemini-4-argon" 과
-    Gemini 목록의 "models/gemini-4-argon" 은 같은 모델이다.
+    양쪽 모두 "models/" 접두어를 떼고 비교한다 — llm.yaml 의 모델 이름 "<모델>" 과
+    Gemini 목록의 "models/<모델>" 은 같은 모델이다.
     """
     wanted = {name for c in candidates if (name := _model_id(c))}
     return bool(wanted & {name for m in listed if (name := _model_id(m))})

@@ -82,8 +82,8 @@ export function SectionRewrite({ runId, sectionKey, baseVersion, dirty, onClose,
       title={`${isNew ? "AI 새로 쓰기" : "AI 다시 쓰기"} — ${sectionKey ? sectionTitle(sectionKey) : ""}`}
       description={
         isNew
-          ? "빈 섹션입니다. Argon 이 이 섹션의 근거와 작성 규칙으로 새로 씁니다(오류가 나면 로컬 모델). 선택값은 바뀌지 않습니다."
-          : "Argon 이 같은 지시·근거로 다시 씁니다(오류가 나면 로컬 모델). 제안자가 고친 문장은 보존되고 선택값은 바뀌지 않습니다."
+          ? "빈 섹션입니다. AI가 이 섹션의 근거와 작성 규칙으로 새로 씁니다(오류가 나면 로컬 모델). 선택값은 바뀌지 않습니다."
+          : "AI가 같은 지시·근거로 다시 씁니다(오류가 나면 로컬 모델). 제안자가 고친 문장은 보존되고 선택값은 바뀌지 않습니다."
       }
       className="w-[min(96vw,56rem)]"
       footer={
@@ -121,8 +121,8 @@ export function SectionRewrite({ runId, sectionKey, baseVersion, dirty, onClose,
       )}
       {rewrite.pending ? (
         <div aria-busy="true" className="space-y-2">
-          <p className="text-sm text-muted-foreground">후보를 쓰는 중입니다… (Argon, 오류가 나면 로컬 모델)</p>
-          <AiWaiting pending={rewrite.pending} elapsed={rewrite.elapsed} onCancel={rewrite.cancel} what="Argon 다시 쓰기" />
+          <p className="text-sm text-muted-foreground">후보를 쓰는 중입니다… (AI, 오류가 나면 로컬 모델)</p>
+          <AiWaiting pending={rewrite.pending} elapsed={rewrite.elapsed} onCancel={rewrite.cancel} what="AI 다시 쓰기" />
           <SkeletonBlock lines={5} />
         </div>
       ) : rewrite.cancelled && !out ? (

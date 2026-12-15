@@ -98,7 +98,7 @@ function EvidenceCard({
             </Link>
           </>
         )}
-        {item.support && <Badge variant={SUPPORT_VARIANT[item.support] ?? "outline"}>Argon {item.support}</Badge>}
+        {item.support && <Badge variant={SUPPORT_VARIANT[item.support] ?? "outline"}>AI {item.support}</Badge>}
         {item.decision && <Badge variant="success">{DECISION_LABEL[item.decision] ?? item.decision}</Badge>}
         {!item.in_snapshot && <Badge variant="destructive">검색 집합 밖</Badge>}
       </div>
@@ -202,7 +202,7 @@ export function EvidencePanel({ runId, sentenceId, sentenceText, citations, prob
       {alerts.map((p, i) => (
         <Alert key={i} variant="warning" className="mb-3">
           <div>
-            <AlertTitle>{p.code === "evidence_mismatch" ? "Argon 판정: 근거가 문장을 뒷받침하지 않음" : "근거가 모두 제외됨"}</AlertTitle>
+            <AlertTitle>{p.code === "evidence_mismatch" ? "AI 판정: 근거가 문장을 뒷받침하지 않음" : "근거가 모두 제외됨"}</AlertTitle>
             <AlertDescription>
               <UntrustedText text={replaceDocIds(p.message, citations, sectionTitle)} />
             </AlertDescription>

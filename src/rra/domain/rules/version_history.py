@@ -98,7 +98,7 @@ def writer_label(writer: str | None, local_sections: int = 0) -> str | None:
     """v1 배지 — 실제 작성자. Argon 이 쓰고 일부 섹션이 로컬로 넘어갔으면 "Argon 작성(일부
     로컬)"."""
     if writer == "gemini":
-        return "Argon 작성(일부 로컬)" if local_sections > 0 else "Argon 작성"
+        return "AI 작성(일부 로컬)" if local_sections > 0 else "AI 작성"
     if writer == "local":
         return "로컬 작성"
     return None

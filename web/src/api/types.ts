@@ -54,7 +54,8 @@ export type TunnelState = "ok" | "down" | "unknown";
 export interface HealthOut {
   status: string;
   version?: { commit: string; short: string; deployed_at: string; prs?: string[]; source?: string };
-  llm?: { gemini: ArgonState; since: string | null; local?: LocalLlmState };
+  /** models = 화면에 보일 외부 AI 모델 이름(서버 설정의 이름표 — main: 초안·검토, fast: 짧은 작업). 없으면 표시하지 않는다 */
+  llm?: { gemini: ArgonState; since: string | null; local?: LocalLlmState; models?: Record<string, string> };
   tunnel?: TunnelState;
 }
 

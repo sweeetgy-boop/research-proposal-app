@@ -22,7 +22,7 @@ from tests.fakes import FakeLLM, FakePromptLibrary, InMemoryRepository
 
 
 class SlowLLM:
-    """첫 호출을 gate 가 열릴 때까지 붙잡는다 — 느린 Argon. cancelled 는 취소됐는지."""
+    """첫 호출을 gate 가 열릴 때까지 붙잡는다 — 느린 AI. cancelled 는 취소됐는지."""
 
     def __init__(self, answer: str):
         self.answer = answer
@@ -88,7 +88,7 @@ async def test_judgment_and_current_share_one_inflight_call():
 
 
 async def test_slow_argon_is_awaited_not_replaced_by_local():
-    """제한 시간 없음 — 느린 Argon 은 오류가 아니다(로컬로 넘어가지 않는다)."""
+    """제한 시간 없음 — 느린 AI는 오류가 아니다(로컬로 넘어가지 않는다)."""
     slow = SlowLLM(ANSWER)
     local = FakeLLM([verdicts(("own:station", "partial", "로컬"))])
     pre = _precheck(_repo(), SameJudge(primary=slow, local=local, repo=_repo()))

@@ -53,7 +53,7 @@ MAX_REASON_CHARS = 300
 VersionOrigin = Literal["local", "argon", "edit", "final_review", "revert", "regenerate"]
 ORIGIN_LABEL: dict[str, str] = {
     "local": "로컬 생성",
-    "argon": "Argon 보완",
+    "argon": "AI 보완",
     "edit": "제안자 편집",
     "final_review": "최종 검토 반영",
     "revert": "복원",

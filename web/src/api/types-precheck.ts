@@ -36,6 +36,8 @@ export interface SearchTermsView {
   edited: boolean;
   /** 모델이 제때 답하지 못해 규칙으로 뽑은 단순한 검색어다 (ADR 0083) — 화면이 고쳐 보라고 알린다 */
   simple?: boolean;
+  /** 자동 검색어를 만든 쪽 (ADR 0085) — ai(외부 모델) · local(외부 모델이 늦거나 실패해 로컬 모델) · rule(둘 다 실패해 규칙). 옛 서버는 없음 = ai */
+  source?: "ai" | "local" | "rule" | string;
   ko: { text: string; origin: "auto" | "user" | string }[];
   en: { text: string; origin: "auto" | "user" | string }[];
   auto: SearchTermsInput;

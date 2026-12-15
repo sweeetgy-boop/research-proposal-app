@@ -65,12 +65,17 @@ def cfg(wait: float) -> LiveSearchConfig:
     return LiveSearchConfig(enabled=True, cache_hours=0, wait_seconds=wait, sources=sources)
 
 
-def test_default_keyword_timeouts_cover_the_measured_argon_latency():
-    # 2026-12-14 운영 실측: Argon 검색어 호출 4.5~8.0초 — 6초 제한은 12회 중 8회를 놓쳤다
+def test_default_keyword_timeouts_follow_the_parallel_plan():
+    # ADR 0085: 외부 모델을 기다리는 시간(timeout)은 짧게, 로컬은 시작부터 local_timeout 까지,
+    # 로컬을 쓸 수 없을 때만 외부 모델을 hard_timeout 까지 더 기다린다
     k = LiveKeywordConfig()
-    assert k.timeout_seconds == 15 and k.local_timeout_seconds == 10
+    assert k.timeout_seconds < k.local_timeout_seconds <= k.hard_timeout_seconds
     maker = LiveKeywordMaker()
-    assert maker.timeout == 15 and maker.local_timeout == 10
+    assert maker.timeout < maker.local_timeout <= maker.hard_timeout
+    assert maker.max_seconds() == 0  # 모델이 없으면 기다릴 것이 없다
+    both = LiveKeywordMaker(primary=SlowLLM(0), local=SlowLLM(0), timeout=3, local_timeout=5)
+    assert both.max_seconds() == both.hard_timeout
+    assert LiveKeywordMaker(local=SlowLLM(0), local_timeout=5).max_seconds() == 5
 
 
 async def test_a_model_slower_than_the_old_limit_still_gives_model_keywords():
@@ -82,7 +87,11 @@ async def test_a_model_slower_than_the_old_limit_still_gives_model_keywords():
 
 async def test_keywords_fall_back_to_rule_words_only_after_both_models_time_out():
     maker = LiveKeywordMaker(
-        primary=SlowLLM(0.3), local=SlowLLM(0.3), timeout=0.05, local_timeout=0.05
+        primary=SlowLLM(0.3),
+        local=SlowLLM(0.3),
+        timeout=0.05,
+        local_timeout=0.05,
+        hard_timeout=0.05,
     )
     found = await maker(req())
     assert found.origin == "rule" and found.ko

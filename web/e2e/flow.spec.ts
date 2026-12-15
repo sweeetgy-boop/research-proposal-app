@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { createRun, detailMode, fillIdea, login, subnav, mainNav, openSourceSearch, goPrecheck, waitFiguresDone } from "./helpers";
 
 test.describe("전체 흐름 ①→⑥", () => {
-  test("아이디어 → 유사과제(추천 0건) → 보강 질문(Argon) → 생성 → 초안 → 수정 → 버전 비교 → 최종 검토 → HWPX 내려받기 → 다시 열기", async ({ page }) => {
+  test("아이디어 → 유사과제(추천 0건) → 보강 질문(AI) → 생성 → 초안 → 수정 → 버전 비교 → 최종 검토 → HWPX 내려받기 → 다시 열기", async ({ page }) => {
     await login(page);
 
     // ① 입력 검증: 빈 제출 (상세 입력)
@@ -13,8 +13,8 @@ test.describe("전체 흐름 ①→⑥", () => {
     // ①→②→③
     const id = await createRun(page);
     await expect(page.getByRole("heading", { name: "2-다 연구 방법 및 주요내용" })).toBeVisible();
-    await expect(page.getByText("Argon 보완").first()).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Argon 1차 검토" })).toBeVisible();
+    await expect(page.getByText("AI 보완").first()).toBeVisible();
+    await expect(page.getByRole("heading", { name: "AI 1차 검토" })).toBeVisible();
 
     // ④ 직접 수정: 수정안 사용은 1차 검토에서 이미 반영되어 없음 → 직접 수정 + 메모 + 저장.
     // 그림 작업(v2 그림)이 끝난 뒤에 들어가야 저장 버전이 늘 v3 이고 ⑤ 가 "그림 준비 중" 으로 기다리지 않는다
@@ -42,7 +42,7 @@ test.describe("전체 흐름 ①→⑥", () => {
     // ⑤ 최종 검토
     await subnav(page, "최종 검토").click();
     await page.getByRole("button", { name: "최종 검토 요청" }).click();
-    await expect(page.getByRole("heading", { name: /Argon 최종 검토/ })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole("heading", { name: /AI 최종 검토/ })).toBeVisible({ timeout: 30_000 });
 
     // ⑥ 최종 마무리: 선택형·제안자 정보 → 파일
     await subnav(page, "최종 마무리").click();
