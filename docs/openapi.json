@@ -3089,6 +3089,543 @@
         }
       }
     },
+    "/v1/photos": {
+      "post": {
+        "summary": "Photo Upload Route",
+        "description": "사진 한 장 올리기. 몸통 = 파일 바이트(Content-Length 필수, 한 장 상한까지).\n형식은 내용으로 판별하고(JPG·PNG·HEIC), 격리 자식 프로세스가 회전 반영 → 크기 줄임 →\n다시 인코딩(촬영 정보 제거)한 것만 저장한다. 오류: 411·413·415·422·429·507·409.",
+        "operationId": "photo_upload_route_v1_photos_post",
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhotoUploadOut"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "summary": "Photo List Route",
+        "description": "알고 있는 사진 id 들이 보관함에 남아 있는지. 보관함 전체를 훑는 목록은 없다.",
+        "operationId": "photo_list_route_v1_photos_get",
+        "parameters": [
+          {
+            "name": "ids",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 528,
+              "pattern": "^[0-9a-f]{32}(,[0-9a-f]{32})*$",
+              "title": "Ids"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhotoListOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/photos/config": {
+      "get": {
+        "summary": "Photo Config Route",
+        "operationId": "photo_config_route_v1_photos_config_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhotoLimitsOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/photos/{photo_id}/image": {
+      "get": {
+        "summary": "Photo Staged Image Route",
+        "operationId": "photo_staged_image_route_v1_photos__photo_id__image_get",
+        "parameters": [
+          {
+            "name": "photo_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Photo Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/photos/{photo_id}": {
+      "delete": {
+        "summary": "Photo Delete Route",
+        "operationId": "photo_delete_route_v1_photos__photo_id__delete",
+        "parameters": [
+          {
+            "name": "photo_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Photo Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/runs/{run_id}/photos": {
+      "get": {
+        "summary": "Run Photos Route",
+        "operationId": "run_photos_route_v1_runs__run_id__photos_get",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 10000,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Version"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunPhotosOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Run Photo Add Route",
+        "operationId": "run_photo_add_route_v1_runs__run_id__photos_post",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PhotoGroupAddIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhotoChangeOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/runs/{run_id}/photos/order": {
+      "post": {
+        "summary": "Run Photo Order Route",
+        "operationId": "run_photo_order_route_v1_runs__run_id__photos_order_post",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PhotoOrderIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhotoChangeOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/runs/{run_id}/photos/{group_id}": {
+      "put": {
+        "summary": "Run Photo Put Route",
+        "operationId": "run_photo_put_route_v1_runs__run_id__photos__group_id__put",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          },
+          {
+            "name": "group_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Group Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PhotoGroupPutIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhotoChangeOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Run Photo Delete Route",
+        "operationId": "run_photo_delete_route_v1_runs__run_id__photos__group_id__delete",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          },
+          {
+            "name": "group_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Group Id"
+            }
+          },
+          {
+            "name": "base_version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 10000,
+              "minimum": 1,
+              "title": "Base Version"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhotoChangeOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/runs/{run_id}/photos/{group_id}/ref": {
+      "post": {
+        "summary": "Run Photo Ref Route",
+        "operationId": "run_photo_ref_route_v1_runs__run_id__photos__group_id__ref_post",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          },
+          {
+            "name": "group_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Group Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PhotoRefIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhotoChangeOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/runs/{run_id}/photos/{photo_id}/image": {
+      "get": {
+        "summary": "Run Photo Image Route",
+        "description": "제안서 폴더에 있는 사진만 (그 제안서의 어느 버전이든 — 복원을 위해 남긴 파일 포함).",
+        "operationId": "run_photo_image_route_v1_runs__run_id__photos__photo_id__image_get",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          },
+          {
+            "name": "photo_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Photo Id"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 10000,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Version"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/runs/{run_id}/sections-progress": {
       "get": {
         "summary": "Sections Progress Route",
@@ -4763,6 +5300,103 @@
         "title": "FinalizeIn",
         "description": "POST /v1/runs/{id}/finalize — 선택형(넘긴 것만 덮어씀, 나머지 제안값) + 제안자 정보."
       },
+      "GridOut": {
+        "properties": {
+          "rows": {
+            "items": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "type": "array",
+            "title": "Rows"
+          },
+          "per_row": {
+            "type": "integer",
+            "title": "Per Row"
+          },
+          "columns": {
+            "items": {
+              "prefixItems": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "photo",
+                    "gap",
+                    "arrow"
+                  ]
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array",
+              "maxItems": 2,
+              "minItems": 2
+            },
+            "type": "array",
+            "title": "Columns"
+          },
+          "cells": {
+            "items": {
+              "items": {
+                "prefixItems": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "photo",
+                      "gap",
+                      "arrow",
+                      "empty"
+                    ]
+                  },
+                  {
+                    "anyOf": [
+                      {
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                ],
+                "type": "array",
+                "maxItems": 2,
+                "minItems": 2
+              },
+              "type": "array"
+            },
+            "type": "array",
+            "title": "Cells"
+          },
+          "block_share": {
+            "type": "number",
+            "title": "Block Share"
+          },
+          "photo_share": {
+            "type": "number",
+            "title": "Photo Share"
+          },
+          "aspect": {
+            "type": "number",
+            "title": "Aspect"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rows",
+          "per_row",
+          "columns",
+          "cells",
+          "block_share",
+          "photo_share",
+          "aspect"
+        ],
+        "title": "GridOut",
+        "description": "묶음의 격자 (domain/rules/photos.GroupLayout) — 폭은 본문 폭 대비 비율."
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -4987,6 +5621,765 @@
         "type": "object",
         "title": "PersonIn"
       },
+      "Photo": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "서버가 만든 사진 식별자 (올리기 응답의 photo_id)"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "description": "이름표 글 — 나란히: 이름, 순서: 단계 이름",
+            "default": ""
+          },
+          "note": {
+            "type": "string",
+            "title": "Note",
+            "description": "순서형의 짧은 덧붙임 (시간·인원 등)",
+            "default": ""
+          },
+          "focus_x": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Focus X",
+            "description": "자르기 가로 위치 (0 왼쪽~1)",
+            "default": 0.5
+          },
+          "focus_y": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Focus Y",
+            "description": "자르기 세로 위치 (0 위~1)",
+            "default": 0.5
+          },
+          "width": {
+            "type": "integer",
+            "maximum": 20000.0,
+            "minimum": 0.0,
+            "title": "Width",
+            "default": 0
+          },
+          "height": {
+            "type": "integer",
+            "maximum": 20000.0,
+            "minimum": 0.0,
+            "title": "Height",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "Photo",
+        "description": "사진 한 장. 파일은 저장소에 있고 여기는 식별자·이름표·자르기 위치뿐이다."
+      },
+      "PhotoChangeOut": {
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "title": "Run Id"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "created": {
+            "type": "boolean",
+            "title": "Created"
+          },
+          "photos": {
+            "$ref": "#/components/schemas/RunPhotosOut"
+          },
+          "ref": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PhotoRefOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "run_id",
+          "status",
+          "version",
+          "created",
+          "photos"
+        ],
+        "title": "PhotoChangeOut",
+        "description": "사진을 바꾸는 요청(추가·바꾸기·삭제·순서·표시)의 응답.\n\ncreated 가 False 면 바뀐 것이 없어 새 버전을 만들지 않았다. 본문·버전 목록은 화면이 다시\n읽는다."
+      },
+      "PhotoGroup": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "묶음 식별자 (제안서 안에서 유일, pg + 영소문자·숫자)"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "side",
+              "sequence"
+            ],
+            "title": "Kind",
+            "default": "side"
+          },
+          "caption": {
+            "type": "string",
+            "title": "Caption",
+            "description": "묶음 설명 — \"사진 n. \" 뒤에 붙는 글",
+            "default": ""
+          },
+          "section": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section"
+          },
+          "after": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 200.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After"
+          },
+          "photos": {
+            "items": {
+              "$ref": "#/components/schemas/Photo"
+            },
+            "type": "array",
+            "maxItems": 6,
+            "minItems": 1,
+            "title": "Photos"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "photos"
+        ],
+        "title": "PhotoGroup",
+        "description": "사진 묶음 = 제안서의 \"사진 n\" 하나. 설명은 묶음에 하나."
+      },
+      "PhotoGroupAddIn": {
+        "properties": {
+          "base_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Base Version"
+          },
+          "group": {
+            "$ref": "#/components/schemas/PhotoGroupIn"
+          },
+          "insert_ref": {
+            "type": "boolean",
+            "title": "Insert Ref"
+          },
+          "ref_sentence_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ref Sentence Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "base_version",
+          "group",
+          "insert_ref"
+        ],
+        "title": "PhotoGroupAddIn",
+        "description": "POST /v1/runs/{id}/photos — 초안 뒤에 묶음 추가.\n\ninsert_ref: 본문에 \"(사진 n)\" 표시를 넣을지 — 화면이 제안자에게 물은 답(필수).\nref_sentence_id: 표시를 붙일 문장(없으면 묶음 바로 앞 문장)."
+      },
+      "PhotoGroupIn": {
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 20
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "side",
+              "sequence"
+            ],
+            "title": "Kind",
+            "default": "side"
+          },
+          "caption": {
+            "type": "string",
+            "maxLength": 240,
+            "title": "Caption",
+            "default": ""
+          },
+          "section": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section"
+          },
+          "after": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 200.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After"
+          },
+          "photos": {
+            "items": {
+              "$ref": "#/components/schemas/PhotoIn"
+            },
+            "type": "array",
+            "maxItems": 6,
+            "minItems": 1,
+            "title": "Photos"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "photos"
+        ],
+        "title": "PhotoGroupIn",
+        "description": "묶음 전체 — 추가·바꾸기 모두 묶음을 통째로 보낸다(유형·순서·이름표·자르기·설명·위치).\n\nid 를 비우면(추가할 때) 서버가 만든다. photos 의 순서가 이름표 순서다."
+      },
+      "PhotoGroupOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "number": {
+            "type": "integer",
+            "title": "Number"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "side",
+              "sequence"
+            ],
+            "title": "Kind"
+          },
+          "kind_label": {
+            "type": "string",
+            "title": "Kind Label"
+          },
+          "caption": {
+            "type": "string",
+            "title": "Caption"
+          },
+          "caption_line": {
+            "type": "string",
+            "title": "Caption Line"
+          },
+          "section": {
+            "type": "string",
+            "title": "Section"
+          },
+          "section_title": {
+            "type": "string",
+            "title": "Section Title"
+          },
+          "after": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After"
+          },
+          "referenced": {
+            "type": "boolean",
+            "title": "Referenced"
+          },
+          "grid": {
+            "$ref": "#/components/schemas/GridOut"
+          },
+          "photos": {
+            "items": {
+              "$ref": "#/components/schemas/PhotoOut"
+            },
+            "type": "array",
+            "title": "Photos"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "number",
+          "kind",
+          "kind_label",
+          "caption",
+          "caption_line",
+          "section",
+          "section_title",
+          "after",
+          "referenced",
+          "grid",
+          "photos"
+        ],
+        "title": "PhotoGroupOut"
+      },
+      "PhotoGroupPutIn": {
+        "properties": {
+          "base_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Base Version"
+          },
+          "group": {
+            "$ref": "#/components/schemas/PhotoGroupIn"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "base_version",
+          "group"
+        ],
+        "title": "PhotoGroupPutIn",
+        "description": "PUT /v1/runs/{id}/photos/{group_id} — 묶음 바꾸기(사진 교체·추가·삭제, 유형, 순서, 위치,\n설명, 이름표, 자르기). 바뀐 것이 없으면 새 버전을 만들지 않는다."
+      },
+      "PhotoIn": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 32,
+            "minLength": 32,
+            "title": "Id"
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 40,
+            "title": "Label",
+            "default": ""
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 30,
+            "title": "Note",
+            "default": ""
+          },
+          "focus_x": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Focus X",
+            "default": 0.5
+          },
+          "focus_y": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Focus Y",
+            "default": 0.5
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "PhotoIn",
+        "description": "묶음 안의 사진 한 장 — 올리기 응답의 id + 이름표·자르기 위치."
+      },
+      "PhotoLimitsOut": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "formats": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Formats"
+          },
+          "accept": {
+            "type": "string",
+            "title": "Accept"
+          },
+          "max_upload_mb": {
+            "type": "number",
+            "title": "Max Upload Mb"
+          },
+          "max_side_px": {
+            "type": "integer",
+            "title": "Max Side Px"
+          },
+          "max_total": {
+            "type": "integer",
+            "title": "Max Total",
+            "default": 8
+          },
+          "max_side": {
+            "type": "integer",
+            "title": "Max Side",
+            "default": 4
+          },
+          "max_sequence": {
+            "type": "integer",
+            "title": "Max Sequence",
+            "default": 6
+          },
+          "max_caption": {
+            "type": "integer",
+            "title": "Max Caption",
+            "default": 120
+          },
+          "max_label": {
+            "type": "integer",
+            "title": "Max Label",
+            "default": 20
+          },
+          "max_note": {
+            "type": "integer",
+            "title": "Max Note",
+            "default": 15
+          },
+          "staging_hours": {
+            "type": "integer",
+            "title": "Staging Hours"
+          },
+          "sections": {
+            "items": {
+              "$ref": "#/components/schemas/SectionRefOut"
+            },
+            "type": "array",
+            "title": "Sections"
+          },
+          "default_section": {
+            "type": "string",
+            "title": "Default Section"
+          },
+          "privacy_notice": {
+            "type": "string",
+            "title": "Privacy Notice"
+          }
+        },
+        "type": "object",
+        "required": [
+          "enabled",
+          "formats",
+          "accept",
+          "max_upload_mb",
+          "max_side_px",
+          "staging_hours",
+          "sections",
+          "default_section",
+          "privacy_notice"
+        ],
+        "title": "PhotoLimitsOut",
+        "description": "GET /v1/photos/config 응답 — 화면이 안내·검사에 쓰는 값."
+      },
+      "PhotoListOut": {
+        "properties": {
+          "photos": {
+            "items": {
+              "$ref": "#/components/schemas/PhotoMetaOut"
+            },
+            "type": "array",
+            "title": "Photos"
+          },
+          "missing": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Missing"
+          }
+        },
+        "type": "object",
+        "required": [
+          "photos",
+          "missing"
+        ],
+        "title": "PhotoListOut",
+        "description": "GET /v1/photos?ids= 응답 — 보관함에 남아 있는 것과 없어진 것."
+      },
+      "PhotoMetaOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "width": {
+            "type": "integer",
+            "title": "Width"
+          },
+          "height": {
+            "type": "integer",
+            "title": "Height"
+          },
+          "bytes": {
+            "type": "integer",
+            "title": "Bytes"
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "jpeg",
+              "png"
+            ],
+            "title": "Format"
+          },
+          "source_format": {
+            "type": "string",
+            "enum": [
+              "jpeg",
+              "png",
+              "heic"
+            ],
+            "title": "Source Format"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "width",
+          "height",
+          "bytes",
+          "format",
+          "source_format",
+          "url"
+        ],
+        "title": "PhotoMetaOut",
+        "description": "저장된 사진 한 장의 기록 (파일 경로·원래 파일 이름·촬영 정보 없음)."
+      },
+      "PhotoOrderIn": {
+        "properties": {
+          "base_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Base Version"
+          },
+          "order": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 8,
+            "minItems": 1,
+            "title": "Order"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "base_version",
+          "order"
+        ],
+        "title": "PhotoOrderIn",
+        "description": "POST /v1/runs/{id}/photos/order — 같은 자리에 놓인 묶음들의 앞뒤(묶음 id 전체 목록)."
+      },
+      "PhotoOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note"
+          },
+          "label_text": {
+            "type": "string",
+            "title": "Label Text"
+          },
+          "focus_x": {
+            "type": "number",
+            "title": "Focus X"
+          },
+          "focus_y": {
+            "type": "number",
+            "title": "Focus Y"
+          },
+          "width": {
+            "type": "integer",
+            "title": "Width"
+          },
+          "height": {
+            "type": "integer",
+            "title": "Height"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "note",
+          "label_text",
+          "focus_x",
+          "focus_y",
+          "width",
+          "height",
+          "url"
+        ],
+        "title": "PhotoOut"
+      },
+      "PhotoRefIn": {
+        "properties": {
+          "base_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Base Version"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "insert",
+              "remove"
+            ],
+            "title": "Action"
+          },
+          "sentence_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sentence Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "base_version",
+          "action"
+        ],
+        "title": "PhotoRefIn",
+        "description": "POST /v1/runs/{id}/photos/{group_id}/ref — 본문의 \"(사진 n)\" 표시 넣기·빼기."
+      },
+      "PhotoRefOut": {
+        "properties": {
+          "number": {
+            "type": "integer",
+            "title": "Number"
+          },
+          "inserted": {
+            "type": "boolean",
+            "title": "Inserted"
+          },
+          "sentence_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sentence Id"
+          },
+          "removed": {
+            "type": "integer",
+            "title": "Removed",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "number",
+          "inserted"
+        ],
+        "title": "PhotoRefOut"
+      },
+      "PhotoUploadOut": {
+        "properties": {
+          "photo": {
+            "$ref": "#/components/schemas/PhotoMetaOut"
+          }
+        },
+        "type": "object",
+        "required": [
+          "photo"
+        ],
+        "title": "PhotoUploadOut",
+        "description": "POST /v1/photos 응답 (201)."
+      },
       "PolicyCardsIn": {
         "properties": {
           "current_state": {
@@ -5102,6 +6495,15 @@
               }
             ],
             "description": "② 에서 고친 검색어 (국문·영문 각 5개까지, 차단 판정에 쓰지 않음)"
+          },
+          "photos": {
+            "items": {
+              "$ref": "#/components/schemas/PhotoGroup"
+            },
+            "type": "array",
+            "maxItems": 8,
+            "title": "Photos",
+            "description": "현황 사진 묶음 (전체 8장까지, 설명 글만 프롬프트에 쓰고 판정·차단에 안 씀)"
           },
           "department": {
             "type": "string",
@@ -5335,6 +6737,15 @@
               }
             ],
             "description": "② 에서 고친 검색어 (국문·영문 각 5개까지, 차단 판정에 쓰지 않음)"
+          },
+          "photos": {
+            "items": {
+              "$ref": "#/components/schemas/PhotoGroup"
+            },
+            "type": "array",
+            "maxItems": 8,
+            "title": "Photos",
+            "description": "현황 사진 묶음 (전체 8장까지, 설명 글만 프롬프트에 쓰고 판정·차단에 안 씀)"
           },
           "department": {
             "type": "string",
@@ -5601,6 +7012,15 @@
               }
             ],
             "description": "② 에서 고친 검색어 (국문·영문 각 5개까지, 차단 판정에 쓰지 않음)"
+          },
+          "photos": {
+            "items": {
+              "$ref": "#/components/schemas/PhotoGroup"
+            },
+            "type": "array",
+            "maxItems": 8,
+            "title": "Photos",
+            "description": "현황 사진 묶음 (전체 8장까지, 설명 글만 프롬프트에 쓰고 판정·차단에 안 씀)"
           },
           "department": {
             "type": "string",
@@ -5942,6 +7362,15 @@
             ],
             "description": "② 에서 고친 검색어 (국문·영문 각 5개까지, 차단 판정에 쓰지 않음)"
           },
+          "photos": {
+            "items": {
+              "$ref": "#/components/schemas/PhotoGroup"
+            },
+            "type": "array",
+            "maxItems": 8,
+            "title": "Photos",
+            "description": "현황 사진 묶음 (전체 8장까지, 설명 글만 프롬프트에 쓰고 판정·차단에 안 씀)"
+          },
           "department": {
             "type": "string",
             "title": "Department",
@@ -6280,6 +7709,15 @@
             ],
             "description": "② 에서 고친 검색어 (국문·영문 각 5개까지, 차단 판정에 쓰지 않음)"
           },
+          "photos": {
+            "items": {
+              "$ref": "#/components/schemas/PhotoGroup"
+            },
+            "type": "array",
+            "maxItems": 8,
+            "title": "Photos",
+            "description": "현황 사진 묶음 (전체 8장까지, 설명 글만 프롬프트에 쓰고 판정·차단에 안 씀)"
+          },
           "department": {
             "type": "string",
             "title": "Department",
@@ -6387,6 +7825,43 @@
         ],
         "title": "RunIn",
         "description": "생성 요청 = ProposalRequest + (선택) 차별화 제안 전송 기록 + (선택) 과제 추천 세션 id·번호\n+ (선택) U5 우선 근거 id.\n\nrecommendation_id 가 있으면 서버가 그 세션의 추천 결과 전체를 run 의 recommendations.json 에\n복사하고 manifest 에 전송 기록·chosen 을 남긴다. 모르는 id 는 404.\npriority_evidence 는 브리핑에서 고른 doc_id·chunk_id — 검색 집합 안의 것만\nsnapshot.priority_ids 로."
+      },
+      "RunPhotosOut": {
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "title": "Run Id"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "editable": {
+            "type": "boolean",
+            "title": "Editable"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/PhotoGroupOut"
+            },
+            "type": "array",
+            "title": "Groups"
+          }
+        },
+        "type": "object",
+        "required": [
+          "run_id",
+          "version",
+          "editable",
+          "total",
+          "groups"
+        ],
+        "title": "RunPhotosOut",
+        "description": "GET /v1/runs/{id}/photos 응답 — 그 버전의 묶음(문서 순서)."
       },
       "RunPolicyCardsIn": {
         "properties": {
@@ -6546,6 +8021,24 @@
         ],
         "title": "SectionEdit",
         "description": "섹션 전체 편집 — 문장 목록(texts) 또는 통문(text, 문장으로 나눈다)으로 바꾼다.\n같은 문장은 근거·출처를 이어받고, 새 문장은 proposer_input(근거 없음)."
+      },
+      "SectionRefOut": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "title"
+        ],
+        "title": "SectionRefOut"
       },
       "SentenceEdit": {
         "properties": {

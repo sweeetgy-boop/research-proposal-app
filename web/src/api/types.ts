@@ -5,8 +5,8 @@ import type { DocRefOut, LocalReviewView } from "./types-laneB";
 import type { PhotoChangedOut, PhotoGroup, PhotoGroupOut, RunPhotosOut } from "./types-photos";
 
 /** main 의 ProposalRequest 에는 아직 `supplement`(보강 질문 답)가 없다(feat/draft-quality 에만). 서버는 모르는 칸을 무시한다. */
-/** photos(현황 사진 묶음, ADR 0086)는 schema.d.ts 를 다시 만들기 전까지 여기서 더한다(FORM_ONLY — 판정·검색에 안 쓰임). */
-export type ProposalRequest = components["schemas"]["ProposalRequest"] & { supplement?: string; photos?: PhotoGroup[] };
+/** photos(현황 사진 묶음, ADR 0086)는 화면 쪽 모양(기본값이 채워진 PhotoGroup)으로 바꿔 쓴다(FORM_ONLY — 판정·검색에 안 쓰임). */
+export type ProposalRequest = Omit<components["schemas"]["ProposalRequest"], "photos"> & { supplement?: string; photos?: PhotoGroup[] };
 export type RunIn = components["schemas"]["RunIn"] & { supplement?: string };
 export type EditRequest = components["schemas"]["EditRequest"];
 export type SentenceEdit = components["schemas"]["SentenceEdit"];
