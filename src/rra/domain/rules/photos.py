@@ -777,3 +777,105 @@ def fit_scale(
             return scale
         scale -= 0.001
     return None
+
+
+# ── 알림·비교 (2단계, ADR 0086) ───────────────────────────
+@dataclass(frozen=True)
+class RefAlert:
+    """본문 표시 알림 하나 — 코드·항목·문장 순번·사진 번호 (글 없음)."""
+
+    code: str  # photo_unreferenced | photo_ref_unknown | photo_ref_form | photo_claim
+    section: str
+    sentence: int | None
+    number: int
+
+
+def ref_alerts(
+    sections: Sequence[Section],
+    groups: Sequence[PhotoGroup],
+    section_order: Sequence[str],
+    *,
+    input_texts: Iterable[str] = (),
+    evidence_texts: Callable[[Sentence], Iterable[str]] = _no_evidence,
+) -> list[RefAlert]:
+    """지금 본문의 표시 상태를 알림으로 — 글을 바꾸지 않는다(④ 직접 수정 저장·알림 다시 계산).
+
+    문장마다: 괄호 꼴이 정식이 아니거나 문장 성분으로 썼으면 photo_ref_form, 없는 번호면
+    photo_ref_unknown, 허용 글에 없는 수치·장소면 photo_claim. 묶음마다: 제 항목의 본문이
+    가리키지 않으면 photo_unreferenced. 사진이 없으면 빈 목록(표시가 있으면 photo_ref_unknown)."""
+    numbers = numbering(groups, section_order)
+    by_number = {numbers[g.id]: g for g in groups}
+    inputs = [t for t in input_texts if t]
+    out: list[RefAlert] = []
+    for section in sections:
+        for i, sentence in enumerate(section.sentences):
+            text = sentence.text
+            canonical = normalize_refs(text)
+            bare = bare_refs(text)
+            if bare or (canonical != text and find_refs(text)):
+                out.append(RefAlert("photo_ref_form", section.key, i, (bare or find_refs(text))[0]))
+            for n in find_refs(canonical):
+                if n not in by_number:
+                    out.append(RefAlert("photo_ref_unknown", section.key, i, n))
+                    continue
+                allowed = [*group_texts(by_number[n]), *inputs, *evidence_texts(sentence)]
+                if unsupported_claims(canonical, allowed):
+                    out.append(RefAlert("photo_claim", section.key, i, n))
+    body = {s.key: s for s in sections}
+    for g in groups:
+        n = numbers[g.id]
+        sec = body.get(g.section or DEFAULT_SECTION)
+        if sec is None or not any(n in find_refs(s.text) for s in sec.sentences):
+            out.append(RefAlert("photo_unreferenced", g.section or DEFAULT_SECTION, None, n))
+    return out
+
+
+def referenced(sections: Sequence[Section], group: PhotoGroup, number: int) -> bool:
+    """제 항목의 본문이 "(사진 n)" 으로 가리키는가."""
+    sec = next((s for s in sections if s.key == (group.section or DEFAULT_SECTION)), None)
+    return sec is not None and any(number in find_refs(s.text) for s in sec.sentences)
+
+
+def photo_diff(
+    old: Sequence[PhotoGroup], new: Sequence[PhotoGroup], section_order: Sequence[str]
+) -> list[dict[str, object]]:
+    """두 버전의 묶음 차이 — {number, change: added|removed|changed|moved, caption}. 번호는 새 버전
+    기준(지운 묶음은 옛 버전 번호). 순서만 바뀐 묶음은 moved."""
+    old_n = numbering(old, section_order)
+    new_n = numbering(new, section_order)
+    before = {g.id: g for g in old}
+    after = {g.id: g for g in new}
+    out: list[dict[str, object]] = []
+    for g in ordered(new, section_order):
+        prev = before.get(g.id)
+        if prev is None:
+            change = "added"
+        elif prev.model_dump() != g.model_dump():
+            change = "changed"
+        elif old_n[g.id] != new_n[g.id]:
+            change = "moved"
+        else:
+            continue
+        out.append({"number": new_n[g.id], "change": change, "caption": g.caption})
+    for g in ordered(old, section_order):
+        if g.id not in after:
+            out.append({"number": old_n[g.id], "change": "removed", "caption": g.caption})
+    return out
+
+
+def carry_positions(
+    before: Sequence[Section], after: Sequence[Section], groups: Sequence[PhotoGroup]
+) -> list[PhotoGroup]:
+    """문장이 바뀐 새 버전으로 묶음을 이어받을 때 위치(after)가 그 문단을 따라가게 한다."""
+    old = {s.key: s for s in before}
+    new = {s.key: s for s in after}
+    out: list[PhotoGroup] = []
+    for g in groups:
+        key = g.section or DEFAULT_SECTION
+        if g.after is None or key not in old or key not in new or old[key] == new[key]:
+            out.append(g)
+            continue
+        pos = reanchor(old[key], new[key], g.after)
+        pos = None if pos is None else min(pos, len(new[key].sentences))
+        out.append(g if pos == g.after else g.model_copy(update={"after": pos}))
+    return out

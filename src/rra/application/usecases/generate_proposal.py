@@ -60,6 +60,7 @@ from rra.domain.models import (
     StrategyCatalog,
 )
 from rra.domain.models.outline import Outline
+from rra.domain.models.photo import PhotoGroup
 from rra.domain.models.review import SUPPORT_MISMATCH, sentence_id
 from rra.domain.models.selection import (
     STRATEGY_SOURCE,
@@ -69,6 +70,7 @@ from rra.domain.models.selection import (
     UTILIZATION_SOURCE,
 )
 from rra.domain.rules import emphasis as emphasis_rules
+from rra.domain.rules import photos as photo_rules
 from rra.domain.rules import style
 from rra.domain.rules.exemplars import pick_exemplars
 from rra.domain.rules.grounding import ungrounded
@@ -78,9 +80,12 @@ from rra.domain.rules.lint import (
     ChoiceSpec,
     LintProblem,
     LintRules,
+    cited_texts,
     evidence_skipped_sections,
     has_errors,
     lint,
+    photo_input_texts,
+    photo_problems,
     skipped_sections,
 )
 from rra.domain.rules.llm_output import (
@@ -328,6 +333,12 @@ class GenerateProposal:
     # 본문 강조(굵은 글씨, ADR 0074, pipeline.yaml emphasis): 켜면 작성 지시에 `**구절**` 표시
     # 규칙을 넣고 표시를 `Sentence.bold` 로 옮긴다. 끄면 지시도 없고 모델이 표시해도 구절을 비운다
     emphasis: bool = False
+    # 현황 사진(ADR 0086, config/photos.yaml): 넣을 수 있는 항목·기본 항목·켜기. 프롬프트에는 그
+    # 항목에
+    # 넣는 묶음의 설명 글만 간다(사진 파일은 이 유스케이스에 오지 않는다)
+    photo_sections: tuple[str, ...] = photo_rules.PHOTO_SECTIONS
+    photo_default: str = photo_rules.DEFAULT_SECTION
+    photos_enabled: bool = True
 
     @property
     def template(self) -> str | None:
@@ -1222,6 +1233,9 @@ class GenerateProposal:
                 "근거 우선으로 쓰고, A 의 문장을 되풀이하지 않는다. 같은 형식으로 출력한다.\n"
                 f"후보 A:\n{listed}"
             )
+        photo_block = self.photo_block(key, req) if prose else ""
+        if photo_block:  # 현황 사진 설명(ADR 0086) — 이 항목에 넣는 묶음만, 표시 규칙과 함께
+            parts.append(photo_block)
         if notes:  # U3 보완 질문에 대한 제안자 답 — 제안자 입력과 같은 신뢰 수준
             parts.append(
                 "[제안자 보완 메모 — 제안자가 보완 질문에 답한 내용. 반영한다]\n"
@@ -1394,9 +1408,44 @@ class GenerateProposal:
         )
         return draft, [*self.lint_draft(draft, snapshot), *trimmed]
 
+    # ── 현황 사진 (ADR 0086) ─────────────────────────────
+    def photo_groups(self, groups: Sequence[PhotoGroup]) -> list[PhotoGroup]:
+        """넣을 항목을 정한 묶음 (비었거나 넣을 수 없는 항목 → 기본 항목)."""
+        return photo_rules.resolve(groups, allowed=self.photo_sections, default=self.photo_default)
+
+    def photo_block(self, key: str, req: ProposalRequest) -> str:
+        """섹션 프롬프트의 [현황 사진 설명] 구획 — 이 항목에 넣는 묶음만, cite=True. 없으면 빈
+        글."""
+        if not self.photos_enabled or not req.photos:
+            return ""
+        return photo_rules.prompt_block(
+            self.photo_groups(req.photos), self.section_keys, section=key, cite=True
+        )
+
+    def settle_photos(
+        self,
+        req: ProposalRequest,
+        snapshot: RetrievalSnapshot | None,
+        sections: Sequence[Section],
+        groups: Sequence[PhotoGroup],
+        *,
+        attach: bool = True,
+    ) -> tuple[list[Section], list[PhotoGroup], photo_rules.RefReport]:
+        """본문의 "(사진 n)" 표시를 규칙에 맞춘다 (생성 마무리·AI 다시 쓰기 뒤)."""
+        chunk_texts = {c.chunk_id: c.text for c in snapshot.chunks} if snapshot else {}
+        return photo_rules.settle(
+            sections,
+            self.photo_groups(groups),
+            self.section_keys,
+            input_texts=photo_input_texts(req),
+            evidence_texts=lambda s: cited_texts(s, chunk_texts),
+            attach=attach,
+        )
+
     def lint_draft(self, draft: Draft, snapshot: RetrievalSnapshot | None) -> list[LintProblem]:
         """규칙 검사 전부 — lint(rules.yaml) + Q6 문체·길이·연차 경고 + U6 일정 초과 경고.
-        생성(finalize)과 버전 저장이 같은 판정을 쓴다."""
+        생성(finalize)과 버전 저장이 같은 판정을 쓴다. 현황 사진이 있으면 본문 표시 알림도
+        (draft.request.photos = 그 버전의 묶음)."""
         chunk_texts = {c.chunk_id: c.text for c in snapshot.chunks} if snapshot else {}
         problems = lint(
             draft,
@@ -1410,6 +1459,16 @@ class GenerateProposal:
         problems.extend(self.style_problems(draft.request, draft.sections))
         if self.schedule_metrics:
             problems.extend(schedule_problems(draft))
+        if self.photos_enabled and draft.request.photos:
+            problems.extend(
+                photo_problems(
+                    draft.sections,
+                    self.photo_groups(draft.request.photos),
+                    self.section_keys,
+                    input_texts=photo_input_texts(draft.request),
+                    chunk_texts=chunk_texts,
+                )
+            )
         return problems
 
     async def __call__(self, req: ProposalRequest) -> Draft:

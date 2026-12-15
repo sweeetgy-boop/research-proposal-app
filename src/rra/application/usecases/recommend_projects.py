@@ -103,6 +103,7 @@ from rra.domain.models import (
 from rra.domain.models.novel import MODE_NOVEL, NoveltyCoverage
 from rra.domain.models.problem_card import ProblemCardConfig
 from rra.domain.models.recommendation import RecommendationRef
+from rra.domain.rules import photos as photo_rules
 from rra.domain.rules.card_overlap import overlap_hint, shown_hint, warning_fields
 from rra.domain.rules.differentiation import candidate_text
 from rra.domain.rules.llm_output import parse_object
@@ -891,6 +892,9 @@ class RecommendProjects:
         ]
         if refs:  # 제안자가 고른 참고 논문 (ADR 0053) — 고르지 않았으면 구획 없음
             parts.append(reference_section(refs, self.max_doc_chars))
+        photos = photo_rules.prompt_block(req.photos, list(photo_rules.PHOTO_SECTIONS))
+        if photos:  # 현황 사진 설명(ADR 0086) — 현황 이해용, 번호 인용 없음
+            parts.append(photos)
         parts.append(
             "[출력] JSON 객체 하나: recommendations(0~5개, 각각 title·summary·goal·method·scope·"
             "differentiation·reasons·build_on·risks·compared_with·evidence)와 "

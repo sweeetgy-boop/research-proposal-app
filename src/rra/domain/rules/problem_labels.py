@@ -34,6 +34,11 @@ PROBLEM_LABELS: dict[str, str] = {
     "figure_schedule_exceeds_period": "그림 일정이 연구 기간을 넘음",
     # ② 과제안 갈래 전환 — problem+json code (레인 B, 2026-11-09)
     "mode_changed": "선택이 바뀌어 과제안을 다시 받습니다",
+    # 현황 사진 본문 표시 (ADR 0086) — web/src/lib/labels.ts 에 같은 줄
+    "photo_unreferenced": "본문이 가리키지 않는 사진",
+    "photo_ref_unknown": "없는 사진 번호를 가리킴",
+    "photo_ref_form": "사진 표시는 문장 끝 괄호로",
+    "photo_claim": "사진 문장에 설명·입력에 없는 수치·장소",
 }
 UNKNOWN_PROBLEM = "확인이 필요한 알림"
 
