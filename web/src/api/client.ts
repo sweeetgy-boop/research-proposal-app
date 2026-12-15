@@ -51,12 +51,15 @@ export interface RequestOptions {
   signal?: AbortSignal;
   /** 401 이어도 세션을 지우지 않는다 (로그인 시도 자체) */
   keepSessionOn401?: boolean;
+  /** 몸통을 JSON 으로 바꾸지 않고 그대로 보낸다 (사진 올리기 — 계약 site-photos 5절, application/octet-stream) */
+  rawBody?: Blob;
 }
 
 export async function rawRequest(path: string, opts: RequestOptions = {}): Promise<Response> {
   const method = (opts.method ?? "GET").toUpperCase();
   const headers: Record<string, string> = { accept: "application/json, application/problem+json" };
-  if (opts.body !== undefined) headers["content-type"] = "application/json";
+  if (opts.rawBody !== undefined) headers["content-type"] = "application/octet-stream";
+  else if (opts.body !== undefined) headers["content-type"] = "application/json";
   if (MUTATING.has(method)) {
     const csrf = getCsrf();
     if (csrf) headers["x-rra-csrf"] = csrf;
@@ -64,7 +67,7 @@ export async function rawRequest(path: string, opts: RequestOptions = {}): Promi
   const res = await fetch(path, {
     method,
     headers,
-    body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+    body: opts.rawBody !== undefined ? opts.rawBody : opts.body === undefined ? undefined : JSON.stringify(opts.body),
     credentials: "same-origin",
     signal: opts.signal ?? null,
   });

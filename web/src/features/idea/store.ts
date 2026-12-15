@@ -3,6 +3,7 @@
 import { useSyncExternalStore } from "react";
 import type { BriefOut, ChoiceSource, ComparisonOut, DifferentiationTransferIn, PlanField, PrecheckAlert, PrecheckOut, PrecheckRequest, SimilarChoice, SimilarChoiceValue } from "@/api/types";
 import type { CardLines, DiagnoseOut, ProblemCard } from "@/api/types-problem-card";
+import type { PhotoGroup } from "@/api/types-photos";
 import { inferSources } from "@/features/precheck/model";
 import { emptyRequest } from "@/lib/validation";
 
@@ -74,6 +75,9 @@ export interface IdeaState {
   /** ③ 에서 받은 보강 질문(입력 서명과 함께) — 새로 고쳐도 같은 질문이 보여 적던 답이 제자리에 남는다(모델을 다시 부르지 않는다).
    *  입력이 바뀌면 서명이 달라 다시 받는다 */
   clarifyCache?: { sig: string; data: unknown } | null;
+  /** 현황 사진 묶음 전체(사진이 아직 없는 새 묶음 포함, 화면 순서) — 요청(request.photos)에는 사진이 있는 묶음만 실린다
+   *  (도메인 묶음은 사진 1장 이상). features/photos/usePhotoStaging 이 두 칸을 함께 고친다 (ADR 0086) */
+  photoGroups?: PhotoGroup[] | null;
 }
 
 /** 진단에 쓰는 네 칸의 서명 — 한 칸이라도 비면 null(진단하지 않는다). 앞뒤 공백은 무시 */
@@ -123,6 +127,7 @@ function initial(): IdeaState {
     ackIds: [],
     clarifyDraft: {},
     clarifyCache: null,
+    photoGroups: null,
   };
 }
 

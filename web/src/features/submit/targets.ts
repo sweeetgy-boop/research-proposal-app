@@ -7,7 +7,7 @@ export function targetPath(runId: string, target: CheckTarget): string | null {
   if (target.startsWith("section:")) return `${base}/draft#sec-${target.slice("section:".length)}`;
   if (target.startsWith("sentence:")) return `${base}/draft?evidence=${encodeURIComponent(target.slice("sentence:".length))}`;
   const hint = target.slice("route:".length);
-  const ROUTES: Record<string, string> = { evidence: "draft", draft: "draft", edit: "edit", "final-review": "final-review", final_review: "final-review", finalize: "finalize", versions: "versions" };
+  const ROUTES: Record<string, string> = { evidence: "draft", draft: "draft", edit: "edit", "final-review": "final-review", final_review: "final-review", finalize: "finalize", versions: "versions", photos: "edit" };
   return `${base}/${ROUTES[hint] ?? hint}`;
 }
 

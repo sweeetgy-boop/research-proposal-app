@@ -31,18 +31,31 @@ import type { LocalVerdict } from "@/api/types";
 import { replaceDocIds } from "@/lib/docRefs";
 import { LOCAL_EVIDENCE_MISMATCH, LOCAL_EVIDENCE_MISMATCH_LABEL } from "@/lib/writer";
 import { SkipEditButton } from "@/features/versions/SkipEditButton";
+import type { PhotoGroupOut } from "@/api/types-photos";
+import { photoGroupsOf } from "@/features/photos/api";
+import { groupsAt } from "@/features/photos/RunPhotos";
+import { PhotoGroupView, viewFromServer } from "@/features/photos/PhotoGroupView";
 
 type Row =
   | { kind: "header"; key: string; section: DraftSection | VersionSection }
+  | { kind: "photos"; key: string; groups: PhotoGroupOut[] }
   | { kind: "sentence"; key: string; section: string; index: number; text: string; origin: string; evidence: string[]; source: string; bold?: string[] };
 
-function toRows(sections: (DraftSection | VersionSection)[]): Row[] {
+function toRows(sections: (DraftSection | VersionSection)[], photos: PhotoGroupOut[] = []): Row[] {
   const rows: Row[] = [];
+  // 현황 사진 묶음 (ADR 0086) — 항목 본문의 제자리(문단 사이)에 같은 배치로
+  const slot = (key: string, position: number, n: number) => {
+    const here = groupsAt(photos, key, position, n);
+    if (here.length) rows.push({ kind: "photos", key: `p:${key}:${position}`, groups: here });
+  };
   for (const sec of sections) {
     rows.push({ kind: "header", key: `h:${sec.key}`, section: sec });
-    sec.sentences.forEach((s, i) =>
-      rows.push({ kind: "sentence", key: `s:${sec.key}:${i}`, section: sec.key, index: i, text: s.text, origin: s.origin, evidence: s.evidence, source: s.source, bold: s.bold }),
-    );
+    const n = sec.sentences.length;
+    sec.sentences.forEach((s, i) => {
+      slot(sec.key, i, n);
+      rows.push({ kind: "sentence", key: `s:${sec.key}:${i}`, section: sec.key, index: i, text: s.text, origin: s.origin, evidence: s.evidence, source: s.source, bold: s.bold });
+    });
+    slot(sec.key, n, n);
   }
   return rows;
 }
@@ -224,7 +237,7 @@ export default function Draft() {
   const localMismatches = Math.max(d.local_check?.mismatches ?? 0, localMismatchProblems);
   const sections: (DraftSection | VersionSection)[] = selected === null ? d.sections : (version.data?.sections ?? []);
   const figures = selected === null ? (d.figures ?? []) : (version.data?.figures ?? []);
-  const rows = toRows(sections);
+  const rows = toRows(sections, photoGroupsOf(selected === null ? d.photos : version.data?.photos));
   const problemBySentence = new Map<string, string>();
   const problemsBySentence = new Map<string, Problem_[]>();
   const sectionProblems = d.problems.filter((p) => p.sentence === null);
@@ -244,7 +257,13 @@ export default function Draft() {
   };
 
   const renderRow = (row: Row) =>
-    row.kind === "header" ? (
+    row.kind === "photos" ? (
+      <div className="py-1" data-testid="draft-photo-slot">
+        {row.groups.map((g) => (
+          <PhotoGroupView key={g.id} view={viewFromServer(g)} />
+        ))}
+      </div>
+    ) : row.kind === "header" ? (
       <>
         <SectionHeader section={row.section} failed={selected === null ? failedByKey.get(row.section.key) : undefined} onRegenerate={selected === null ? setRegenerateKey : undefined} fallback={fallbackByKey.get(row.section.key)} local={localKeys.has(row.section.key)} writer={writers[row.section.key]} />
         {row.section.key !== "title" && (

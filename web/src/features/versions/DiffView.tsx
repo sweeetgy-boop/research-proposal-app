@@ -61,9 +61,32 @@ function FiguresChanged({ items }: { items: NonNullable<DiffOut["figures_changed
   );
 }
 
+const PHOTO_CHANGE: Record<string, string> = { added: "추가", removed: "삭제", changed: "변경", moved: "위치 변경" };
+
+/** 현황 사진 변경 줄 (ADR 0086) — 묶음 추가·삭제·변경 */
+function PhotosChanged({ items }: { items: NonNullable<DiffOut["photos_changed"]> }) {
+  return (
+    <section aria-labelledby="diff-photos" className="rounded-lg border bg-card p-3" data-testid="diff-photos">
+      <h3 id="diff-photos" className="mb-2 text-base font-semibold">
+        사진 변경 <span className="text-xs font-normal text-muted-foreground">{items.length}건</span>
+      </h3>
+      <ul className="space-y-1 text-sm">
+        {items.map((p, i) => (
+          <li key={i} className="flex flex-wrap items-center gap-1.5">
+            <span className="font-medium">{p.number ? `사진 ${p.number}` : "사진 묶음"}</span>
+            {p.caption && <span className="min-w-0 break-words text-xs text-muted-foreground">{p.caption}</span>}
+            <Badge variant={p.change === "removed" ? "outline" : "info"}>{p.change_label || PHOTO_CHANGE[p.change ?? ""] || "변경"}</Badge>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 export function DiffView({ diff }: { diff: DiffOut }) {
   const figures = diff.figures_changed ?? [];
-  if (diff.sections.length === 0 && figures.length === 0) {
+  const photos = diff.photos_changed ?? [];
+  if (diff.sections.length === 0 && figures.length === 0 && photos.length === 0) {
     return (
       <p className="text-sm text-muted-foreground">
         v{diff.from} 와 v{diff.to} 의 본문이 같습니다.
@@ -74,19 +97,22 @@ export function DiffView({ diff }: { diff: DiffOut }) {
     return (
       <div className="space-y-5">
         <p className="text-sm text-muted-foreground">
-          v{diff.from} → v{diff.to}: 본문은 같고 그림만 바뀌었습니다.
+          v{diff.from} → v{diff.to}: 본문은 같고 {figures.length && photos.length ? "그림·사진" : figures.length ? "그림" : "사진"}만 바뀌었습니다.
         </p>
-        <FiguresChanged items={figures} />
+        {figures.length > 0 && <FiguresChanged items={figures} />}
+        {photos.length > 0 && <PhotosChanged items={photos} />}
       </div>
     );
   }
   return (
     <div className="space-y-5">
       <p className="text-sm text-muted-foreground">
-        v{diff.from} → v{diff.to}: 바뀐 섹션 {diff.sections.length}개{figures.length > 0 ? ` · 그림 변경 ${figures.length}건` : ""}.{" "}
+        v{diff.from} → v{diff.to}: 바뀐 섹션 {diff.sections.length}개{figures.length > 0 ? ` · 그림 변경 ${figures.length}건` : ""}
+        {photos.length > 0 ? ` · 사진 변경 ${photos.length}건` : ""}.{" "}
         <ins className="diff-ins">추가</ins> · <del className="diff-del">삭제</del>
       </p>
       {figures.length > 0 && <FiguresChanged items={figures} />}
+      {photos.length > 0 && <PhotosChanged items={photos} />}
       {diff.sections.map((s) => (
         <section key={s.section} aria-labelledby={`diff-${s.section}`} className="rounded-lg border bg-card p-3">
           <h3 id={`diff-${s.section}`} className="mb-2 flex flex-wrap items-center gap-2 text-base font-semibold">

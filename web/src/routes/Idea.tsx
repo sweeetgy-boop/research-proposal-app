@@ -22,6 +22,7 @@ import type { ProposalRequest } from "@/api/types";
 import { cn } from "@/lib/utils";
 import { StepNavBar } from "@/components/StepNavBar";
 import { Eyebrow } from "@/components/ui/eyebrow";
+import { PhotoSection } from "@/features/photos/PhotoSection";
 
 const MODES = [
   { id: "quick", label: "간편 입력" },
@@ -191,6 +192,9 @@ export default function Idea() {
         ) : diagnosis.pending ? (
           <ProblemCardPending />
         ) : null)}
+
+      {/* 현황 사진 (선택, ADR 0086) — 접힌 칸. 사진 없이도 종전대로 진행 */}
+      <PhotoSection />
 
       <PolicyPickDialog open={policyOpen} request={idea.request} gate={gated !== null} onApply={applyPolicy} onLater={deferPolicy} onClose={closePolicy} />
       <StepNavBar
