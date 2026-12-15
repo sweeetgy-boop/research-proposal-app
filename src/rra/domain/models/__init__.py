@@ -20,6 +20,7 @@ from .gap import (
 from .marks import MARK_LABELS, FigureMark, StatusMark, VersionMarks
 from .notice import MAX_NOTICE_MATCHES, NoticeMatch
 from .outline import Outline, SectionPlan
+from .photo import Photo, PhotoGroup
 from .pipeline import PipelineConfig
 from .policy import (
     MAX_POLICY_CARDS,
@@ -98,6 +99,8 @@ __all__ = [
     "Budget",
     "Confirmation",
     "Annotation",
+    "Photo",
+    "PhotoGroup",
     "Outline",
     "SectionPlan",
     "MAX_SUGGESTIONS",

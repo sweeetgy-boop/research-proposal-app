@@ -6,6 +6,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 
+from .photo import MAX_PHOTOS_TOTAL, PhotoGroup, check_groups
 from .policy import PolicyChoice
 from .problem_card import ProblemCard
 
@@ -54,6 +55,8 @@ def validation_message(
 # reference_ids(② 관련 연구에서 고른 참고 논문, ADR 0053)는 판정·차단에 쓰지 않고
 # 차별화·과제안 구획으로만 간다. problem_card(문제 정의 카드, ADR 0065)는 유추 검색·새 과제안
 # 구획·보완 질문이 직접 꺼내 쓰고, 그 밖의 프롬프트·판정·차단·캐시 키에는 들어가지 않는다.
+# photos(현황 사진 묶음, ADR 0086)는 사진 파일을 가리키는 식별자와 설명 글이다 — 판정·차단·캐시
+# 키·검색 글에 들어가지 않고, 설명 글만 `rules/photos.prompt_block` 구획으로 프롬프트에 간다.
 FORM_ONLY_FIELDS = frozenset(
     {
         "budget",
@@ -63,6 +66,7 @@ FORM_ONLY_FIELDS = frozenset(
         "reference_ids",
         "problem_card",
         "search_terms",
+        "photos",
     }
 )
 MAX_SEARCH_TERMS = 5  # 언어별 검색어 수 상한 — 자동으로 뽑는 검색어 상한과 같다 (ADR 0082)
@@ -188,6 +192,14 @@ class ProposalRequest(BaseModel):
         default=None,
         description="② 에서 고친 검색어 (국문·영문 각 5개까지, 차단 판정에 쓰지 않음)",
     )
+    # ADR 0086 — 제안자가 직접 찍은 현황 사진 묶음(선택). 없으면 모든 단계가 종전과 같다.
+    # search_text·prompt_view 에 들어가지 않는다 — ② 에서 과제안을 골라 입력이 바뀌어도 그대로 남고,
+    # 판정 메모·생성 게이트·캐시 키는 사진과 무관하다. 사진 파일은 어떤 모델에도 보내지 않는다.
+    photos: list[PhotoGroup] = Field(
+        default_factory=list,
+        max_length=MAX_PHOTOS_TOTAL,
+        description="현황 사진 묶음 (전체 8장까지, 설명 글만 프롬프트에 쓰고 판정·차단에 안 씀)",
+    )
     department: str = Field(default="", description="제안부서 (양식 칸에만 쓴다)")
     budget: Budget | None = None
     # 보강 질문 단계에서 제안자가 고른 정책적 중요도 작성안(또는 "정책 근거 없음") — 2026-10-28
@@ -257,6 +269,11 @@ class ProposalRequest(BaseModel):
             if doc_id not in out:
                 out.append(doc_id)
         return out
+
+    @field_validator("photos")
+    @classmethod
+    def _check_photos(cls, v: list[PhotoGroup]) -> list[PhotoGroup]:
+        return check_groups(v)
 
     def choice_map(self) -> dict[str, str]:
         """doc_id → similar | unrelated."""
