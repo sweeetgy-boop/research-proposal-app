@@ -170,8 +170,9 @@ function SentenceLine({
           )}
           {row.source === "proposer_input" && row.evidence.length === 0 && row.section !== "title" && <Badge variant="outline">근거 없음</Badge>}
           {problem && (
-            <Badge variant="warning">
-              <AlertTriangle className="mr-1 size-3" aria-hidden="true" />
+            // 알림 글이 길다(수치 목록·문장 앞부분) — 줄을 바꿔 좁은 화면에서 페이지가 가로로 넘치지 않게
+            <Badge variant="warning" className="max-w-full items-start whitespace-normal break-words">
+              <AlertTriangle className="mr-1 mt-0.5 size-3 shrink-0" aria-hidden="true" />
               {problem}
             </Badge>
           )}
