@@ -20,6 +20,9 @@ import { StepNavBar } from "@/components/StepNavBar";
 import { supplementFromAnswers } from "@/lib/validation";
 import type { ClarifyOutV2, RunIn, RunInEditAI } from "@/api/types";
 import { Eyebrow } from "@/components/ui/eyebrow";
+import { PhotoSection, photoGateProblem, type PhotoFocus } from "@/features/photos/PhotoSection";
+import { usePhotoStaging } from "@/features/photos/usePhotoStaging";
+import { withoutPhotos } from "@/features/photos/model";
 
 const SOURCE_LABEL: Record<ClarifyOutV2["source"], string> = {
   argon: "Argon 이 물음",
@@ -48,12 +51,17 @@ export default function Clarify() {
   const ack = ackState(idea);
   const [showPolicy, setShowPolicy] = React.useState(false);
   const started = React.useRef(false); // 생성 요청 뒤 입력을 비울 때 /new 로 되돌아가지 않도록
+  // 현황 사진 (ADR 0086) — [초안 생성] 때 설명이 빈 묶음·지워진 사진이 있으면 그 묶음으로 초점을 옮긴다
+  const photos = usePhotoStaging();
+  const [photoFocus, setPhotoFocus] = React.useState<PhotoFocus | null>(null);
 
   // 받은 질문은 입력 서명과 함께 화면 상태에 둔다 — 새로 고쳐도 같은 질문이 보이고(모델을 다시 부르지 않는다) 적던 답이 남는다
-  const sig = React.useMemo(() => JSON.stringify(idea.request), [idea.request]);
+  // 현황 사진은 보강 질문과 무관하다(FORM_ONLY) — 사진을 고쳐도 모델을 다시 부르지 않게 서명·키에서 뺀다
+  const questionInput = React.useMemo(() => withoutPhotos(idea.request), [idea.request]);
+  const sig = React.useMemo(() => JSON.stringify(questionInput), [questionInput]);
   const cached = idea.clarifyCache?.sig === sig ? (idea.clarifyCache.data as ClarifyOutV2) : undefined;
   const q = useQuery({
-    queryKey: ["clarify", idea.request],
+    queryKey: ["clarify", questionInput],
     queryFn: async () => {
       const out = await clarifyV2(idea.request);
       if (out.status !== "failed") updateIdea({ clarifyCache: { sig, data: out } });
@@ -95,6 +103,14 @@ export default function Clarify() {
       setPolicyChoice(null);
     },
   });
+
+  /** 생성 요청 — 사진 묶음 점검을 먼저 (서버도 같은 검사를 한다: 422 photo_caption·photo_missing) */
+  const go = (withAnswers: boolean) => {
+    const problem = photoGateProblem(photos.groups, photos.missing);
+    setPhotoFocus(problem);
+    if (problem) return;
+    start.mutate(withAnswers);
+  };
 
   if (!started.current) {
     if (!idea.precheck) return <Navigate to="/new" replace />;
@@ -163,7 +179,7 @@ export default function Clarify() {
                 className="space-y-5"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  start.mutate(true);
+                  go(true);
                 }}
               >
                 {questions.map((x) => (
@@ -198,7 +214,7 @@ export default function Clarify() {
               )}
               <div className="flex flex-wrap justify-end gap-2">
                 {questions.length > 0 && (
-                  <Button type="button" variant="secondary" onClick={() => start.mutate(false)} disabled={start.isPending}>
+                  <Button type="button" variant="secondary" onClick={() => go(false)} disabled={start.isPending}>
                     건너뛰고 생성
                   </Button>
                 )}
@@ -210,6 +226,12 @@ export default function Clarify() {
           )}
         </CardContent>
       </Card>
+      <PhotoSection focus={photoFocus} />
+      {photoFocus && (
+        <p role="alert" className="text-sm text-destructive" data-testid="photo-gate">
+          {photoFocus.message}
+        </p>
+      )}
       <StepNavBar
         prev={{ label: "이전 단계: 선행연구 브리핑", to: "/new/brief", reason: start.isPending ? "생성 요청 중입니다" : null }}
         next={{
