@@ -21,8 +21,7 @@ export function localWriterNote(writer: SectionWriter | undefined): string {
 export const LOCAL_EVIDENCE_MISMATCH = "local_evidence_mismatch";
 export const LOCAL_EVIDENCE_MISMATCH_LABEL = "근거 대조(로컬) 불일치";
 
-/** ⑤ 최종 검토가 대기 상한을 넘겨 멈췄는가 (서버 review.error = LLMStalled | ReviewStalled, ADR 0089) */
-export const REVIEW_STALLED = new Set(["LLMStalled", "ReviewStalled"]);
-export const reviewStalled = (error: string | null | undefined, reviewing: boolean): boolean => !reviewing && REVIEW_STALLED.has(error ?? "");
+/** ⑤ 최종 검토가 대기 상한을 넘겨 멈췄는가 (서버 flow.review_stalled, ADR 0089) */
+export const reviewStalled = (stalled: boolean | undefined, reviewing: boolean): boolean => !reviewing && stalled === true;
 export const REVIEW_STALL_NOTE =
   "AI가 정해진 시간 안에 답하지 않아 한 번 다시 보냈지만 이번에도 답이 없었습니다. [다시 받기]를 누르거나, 검토 없이 ⑥ 마무리로 가셔도 됩니다.";

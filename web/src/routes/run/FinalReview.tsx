@@ -184,7 +184,7 @@ export default function FinalReview() {
           </div>
         </Alert>
       )}
-      {reviewStalled(run.review.error, reviewing) && (
+      {reviewStalled(run.flow.review_stalled, reviewing) && (
         <Alert variant="warning" role="alert" data-testid="review-stalled">
           <RefreshCw aria-hidden="true" />
           <div className="flex-1">

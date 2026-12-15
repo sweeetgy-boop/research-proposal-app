@@ -132,3 +132,18 @@ async def test_transport_timeout_inside_the_deadline_is_not_a_stall():
     with pytest.raises(TimeoutError) as info:
         await r._complete("p", time.monotonic())
     assert not isinstance(info.value, ReviewStalled)
+
+
+def test_flow_says_final_review_stalled_only_after_it_stopped():
+    from types import SimpleNamespace
+
+    from rra.entrypoints.views import flow_summary
+
+    def state(error, status):
+        return SimpleNamespace(review_error=error, status=status)
+
+    assert flow_summary(state("LLMStalled", "editing"), False)["review_stalled"] is True
+    assert flow_summary(state("ReviewStalled", "drafted"), False)["review_stalled"] is True
+    assert flow_summary(state("LLMStalled", "final_reviewing"), False)["review_stalled"] is False
+    assert flow_summary(state("ReviewParseFailed", "editing"), False)["review_stalled"] is False
+    assert flow_summary(state(None, "editing"), False)["review_stalled"] is False

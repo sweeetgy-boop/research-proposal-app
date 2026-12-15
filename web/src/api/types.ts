@@ -97,6 +97,8 @@ export interface FlowSummary {
   stale_edits: number;
   stale: boolean;
   has_working: boolean;
+  /** ⑤ 최종 검토가 AI 대기 상한을 넘겨 멈췄다 (ADR 0089) */
+  review_stalled?: boolean;
 }
 
 /** 빈 초안 금지(ADR 0027): 로컬 작성이 실패해 빈칸으로 둔 섹션 — "이 섹션 다시 생성" 으로 채운다 */

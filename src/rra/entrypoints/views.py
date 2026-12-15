@@ -457,6 +457,10 @@ def local_check_payload(state: Any, sections: Any = None) -> dict[str, Any] | No
     return review_view(lc, list(sections))
 
 
+# 대기 상한 초과로 멈춘 검토의 예외 이름 (어댑터·검토 전체 상한·포트)
+REVIEW_STALL_ERRORS = frozenset({"LLMStalled", "ReviewStalled", "Stalled"})
+
+
 def flow_summary(state: Any, has_working: bool = False) -> dict[str, Any]:
     """전체 흐름 ③~⑥ 의 현재 위치 — 화면 stepper·배너용."""
     return {
@@ -470,6 +474,9 @@ def flow_summary(state: Any, has_working: bool = False) -> dict[str, Any]:
         "stale_edits": getattr(state, "stale_edits", 0),
         "stale": bool(getattr(state, "stale", False)),
         "has_working": has_working,
+        # ⑤ 최종 검토가 AI 대기 상한을 넘겨 멈췄다(ADR 0089) — 화면 안내·[검토 없이 마무리로]
+        "review_stalled": getattr(state, "review_error", None) in REVIEW_STALL_ERRORS
+        and state.status != "final_reviewing",
     }
 
 
