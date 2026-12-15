@@ -8,6 +8,12 @@ class RateLimited(RuntimeError):
     유스케이스는 원인을 rate_limit 으로 기록한다 (메시지에 본문·키 없음)."""
 
 
+class Stalled(RuntimeError):
+    """원격 LLM 이 단계별 대기 상한(llm.yaml stages.<단계>.wait) 안에 답하지 않았다 — 한 번 다시
+    보낸 뒤에도. 유스케이스는 원인을 timeout 으로 기록하고 대체 경로(로컬·검토 없이 마무리)로
+    넘어간다 (ADR 0089)."""
+
+
 @runtime_checkable
 class LLMPort(Protocol):
     async def complete(

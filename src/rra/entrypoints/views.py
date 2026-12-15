@@ -29,6 +29,7 @@ from rra.domain.rules.precheck_view import (
     differentiation_skip_label,
     extraction_label,
     judgment_message,
+    judgment_stalled,
     recommendation_skip_label,
 )
 from rra.domain.rules.problem_labels import (
@@ -456,6 +457,10 @@ def local_check_payload(state: Any, sections: Any = None) -> dict[str, Any] | No
     return review_view(lc, list(sections))
 
 
+# 대기 상한 초과로 멈춘 검토의 예외 이름 (어댑터·검토 전체 상한·포트)
+REVIEW_STALL_ERRORS = frozenset({"LLMStalled", "ReviewStalled", "Stalled"})
+
+
 def flow_summary(state: Any, has_working: bool = False) -> dict[str, Any]:
     """전체 흐름 ③~⑥ 의 현재 위치 — 화면 stepper·배너용."""
     return {
@@ -469,6 +474,9 @@ def flow_summary(state: Any, has_working: bool = False) -> dict[str, Any]:
         "stale_edits": getattr(state, "stale_edits", 0),
         "stale": bool(getattr(state, "stale", False)),
         "has_working": has_working,
+        # ⑤ 최종 검토가 AI 대기 상한을 넘겨 멈췄다(ADR 0089) — 화면 안내·[검토 없이 마무리로]
+        "review_stalled": getattr(state, "review_error", None) in REVIEW_STALL_ERRORS
+        and state.status != "final_reviewing",
     }
 
 
@@ -914,11 +922,14 @@ def judgment_payload(info: Any) -> dict[str, Any]:
     """② AI 같음 판정 요약 → 화면 안내. 실패면 "AI 판정 실패 — 규칙 기준" + retry_available."""
     status = getattr(info, "status", "off")
     judged_by = getattr(info, "judged_by", None)
+    stalled = judgment_stalled(getattr(info, "errors", None))
     return {
         "status": status,
         "judged_by": judged_by,
         "judged_by_label": JUDGED_BY_LABELS.get(judged_by or "", None),
-        "message": judgment_message(status, judged_by),
+        "message": judgment_message(status, judged_by, stalled=stalled),
+        # AI 대기 상한 초과로 로컬·규칙이 판정했을 때만 싣는다 (ADR 0089 — 종전 응답 모양은 그대로)
+        **({"stalled": True} if stalled else {}),
         "retry_available": status == "rule_fallback",
         "candidates": getattr(info, "candidates", 0),
         "provider": getattr(info, "provider", None),

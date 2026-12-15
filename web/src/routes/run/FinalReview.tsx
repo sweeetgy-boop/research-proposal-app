@@ -17,6 +17,7 @@ import { EmptyState } from "@/components/EmptyState";
 import { Link } from "react-router";
 import { buttonVariants } from "@/components/ui/button";
 import { drawingFigures } from "@/lib/runSteps";
+import { REVIEW_STALL_NOTE, reviewStalled } from "@/lib/writer";
 
 const CAN_START = new Set(["drafted", "editing", "final_reviewed"]);
 
@@ -180,6 +181,20 @@ export default function FinalReview() {
           <div>
             <AlertTitle>검토 모델 키가 없습니다</AlertTitle>
             <AlertDescription>1차 검토가 건너뛰어졌습니다. 최종 검토 없이 바로 마무리할 수 있습니다.</AlertDescription>
+          </div>
+        </Alert>
+      )}
+      {reviewStalled(run.flow.review_stalled, reviewing) && (
+        <Alert variant="warning" role="alert" data-testid="review-stalled">
+          <RefreshCw aria-hidden="true" />
+          <div className="flex-1">
+            <AlertTitle>AI 응답이 늦어 최종 검토를 멈췄습니다</AlertTitle>
+            <AlertDescription>{REVIEW_STALL_NOTE}</AlertDescription>
+            <div className="mt-3">
+              <Link to={`/runs/${id}/finalize`} className={buttonVariants({ size: "sm", variant: "outline" })}>
+                검토 없이 마무리로
+              </Link>
+            </div>
           </div>
         </Alert>
       )}

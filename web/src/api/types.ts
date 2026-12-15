@@ -97,6 +97,8 @@ export interface FlowSummary {
   stale_edits: number;
   stale: boolean;
   has_working: boolean;
+  /** ⑤ 최종 검토가 AI 대기 상한을 넘겨 멈췄다 (ADR 0089) */
+  review_stalled?: boolean;
 }
 
 /** 빈 초안 금지(ADR 0027): 로컬 작성이 실패해 빈칸으로 둔 섹션 — "이 섹션 다시 생성" 으로 채운다 */
@@ -117,7 +119,7 @@ export interface FallbackSection {
 // ── [3] Argon 우선 작성 — 섹션마다 누가 썼는지. 옛 응답에는 없다(전부 선택). ─────────
 export type WriterProvider = "gemini" | "mlx";
 /** Argon(Gemini) 작성이 실패해 로컬 모델로 넘어간 사유 */
-export type WriterReason = "error" | "rate_limit" | "budget" | "invalid";
+export type WriterReason = "error" | "rate_limit" | "budget" | "invalid" | "timeout";
 
 export interface SectionWriter {
   provider: WriterProvider | string;

@@ -8,7 +8,7 @@
 
 from __future__ import annotations
 
-from rra.application.ports.llm import RateLimited
+from rra.application.ports.llm import RateLimited, Stalled
 
 
 class LLMError(RuntimeError):
@@ -37,6 +37,13 @@ class LLMTimeout(LLMError):
     """타임아웃. 재시도 소진 후 올라온다."""
 
     code = "timeout"
+
+
+class LLMStalled(LLMTimeout, Stalled):
+    """단계별 대기 상한(llm.yaml stages.<단계>.wait.seconds)을 넘겼고, 정한 횟수만큼 다시 보내도
+    마찬가지였다. 연결은 살아 있을 수 있다(드문 긴 지연) — 연결 상태는 바꾸지 않는다 (ADR 0089)."""
+
+    code = "stall"
 
 
 class LLMResponseInvalid(LLMError):

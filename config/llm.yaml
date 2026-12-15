@@ -77,12 +77,17 @@ temperature: 0.2
 
 timeout:                 # 초
   connect: 5
+  # 2026-12-15(ADR 0089): 판정·작성·검토는 단계별 대기 상한(stages.<단계>.wait)을 따로 둔다 — 아래 read 는 그대로 안전선.
   # 2026-10-28 밤(ADR 0038): 응답 시간 제한을 두지 않는다 — 앱이 정한 제한(판정 40초·로컬 검토 20초·버튼 180초)은
   # 없앴고, 이 값은 "통신이 10분 동안 한 바이트도 오지 않음 = 연결 오류" 를 가리는 안전선이다(그때만 오류 → 재시도·로컬).
   # 화면은 기다리는 동안 경과 초와 [취소]를 보인다(취소 = 브라우저가 요청을 끊음 → 서버 작업도 멈춤)
   read: 600
   write: 10
   pool: 5
+
+# 사용자가 한 화면에서 기다리는 전체 상한(초, ADR 0089) — 판정(AI 2번 + 로컬)·최종 검토(나눠 보낸 호출 합)가
+# 이 안에 끝나지 않으면 규칙 판정·검토 없이 마무리로 넘어간다. 3분(180초)보다 짧게 둔다
+wait_total_seconds: 150
 
 retries:                 # 429·5xx·타임아웃만 재시도. 401/403 은 재시도 없이 사용자 메시지.
   attempts: 3
@@ -108,12 +113,17 @@ stages:
   # 대신 쓴다(ADR 0027, 시범 기본 켬). 키가 없으면 자동 끔. 전송 범위는 external_llm.include_internal,
   # 일일 예산(budget.gemini_daily_calls) 카운터를 거친다. manifest fallback_sections 에 키·사유·전송 doc_id 기록
   # writer: gemini 일 때는 이 단계 설정(max_tokens)으로 provider 만 gemini 로 바꿔 부른다 — 위 compose 정책 참고
-  compose:   {max_tokens: 2000, fallback: gemini}
+  # wait(ADR 0089): 원격(gemini) 호출 한 번의 대기 상한 — 넘으면 끊고 retries 번 바로 다시 보낸다. 그래도 답이
+  # 없으면 대체 경로(작성 = 그 섹션만 로컬, 판정 = 로컬 → 규칙, 최종 검토 = 검토 없이 마무리 가능)로 넘어가고
+  # 화면에 "응답 지연" 을 보인다. 로컬(mlx) 호출에는 쓰지 않는다. 값은 2026-12-15 carbon 측정 최대의 약 2배
+  # (docs/model-refresh-2026-12-15.md — 섹션 최대 20.8초·판정 28.4초·최종 검토 24.9초, 드문 긴 지연 200~270초).
+  # 사용자가 기다리는 최대 = seconds × (1 + retries) + 대체 경로 시간 (3분 안 — ADR 0089 표).
+  compose:   {max_tokens: 2000, fallback: gemini, wait: {seconds: 45, retries: 1}}
   critique:  {max_tokens: 800}
-  review:    {provider: gemini, max_tokens: 6000}     # 검토 = 이름표 main (키 없으면 review_skipped)
+  review:    {provider: gemini, max_tokens: 6000, wait: {seconds: 60, retries: 1}}     # 검토 = 이름표 main (키 없으면 review_skipped)
   # 짧은 작업 — 이름표 fast. 검색어 만들기(live_search.yaml keywords.stage)·유사과제 같음 판정(overlap.yaml judgment.stage)
   keywords:  {provider: gemini, tier: fast, max_tokens: 400}
-  judge:     {provider: gemini, tier: fast, max_tokens: 1500}
+  judge:     {provider: gemini, tier: fast, max_tokens: 1500, wait: {seconds: 40, retries: 1}}
   # 기능 2 유사과제 활용·차별화 제안 = 검토와 같은 Gemini. 키가 없으면 조립이 compose(로컬) 모델로 대신한다
   differentiate: {provider: gemini, max_tokens: 2000}
   # 차별화 과제 추천(ADR 0012) = 검토와 같은 Gemini. 키가 없으면 조립이 compose(로컬) 모델로 대신한다

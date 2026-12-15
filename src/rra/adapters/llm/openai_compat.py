@@ -31,6 +31,7 @@ from rra.adapters.llm.errors import (
     LLMQuotaExceeded,
     LLMRateLimited,
     LLMResponseInvalid,
+    LLMStalled,
     LLMTimeout,
 )
 from rra.adapters.llm.rate_limiter import RateLimiter, parse_retry_after
@@ -71,6 +72,10 @@ class _ResponseFormatUnsupported(Exception):
     """내부 신호. 밖으로 나가지 않는다."""
 
 
+class _Stall(Exception):
+    """내부 신호 — 대기 상한 초과 1회. 밖으로는 LLMStalled 로 나간다."""
+
+
 class OpenAICompatLLM:
     def __init__(
         self,
@@ -97,6 +102,8 @@ class OpenAICompatLLM:
         stage: str = "",
         status: LLMStatusPort | None = None,
         first_request_timeout: float | None = None,
+        stall_seconds: float | None = None,
+        stall_retries: int = 1,
     ):
         if json_mode not in ("auto", "native", "prompt"):
             raise ValueError(f"json_mode 는 auto|native|prompt 중 하나입니다: {json_mode}")
@@ -135,6 +142,17 @@ class OpenAICompatLLM:
         self._sleep = sleep
         self._native_json_supported: bool | None = None
         self._client = httpx.AsyncClient(timeout=timeout, transport=transport)
+        # 단계별 대기 상한(llm.yaml stages.<단계>.wait, ADR 0089) — 원격 provider 만.
+        # 한 번 보낸 요청이 이 초 안에 끝나지 않으면 끊고 stall_retries 번 다시 보낸다.
+        # 그래도 안 되면 LLMStalled (유스케이스가 로컬·검토 없이 마무리로 넘어간다).
+        # 429·5xx 재시도는 종전 retries 그대로
+        self.stall_seconds = (
+            float(stall_seconds)
+            if stall_seconds and provider.lower() not in _endpoint.LOCAL_PROVIDERS
+            else None
+        )
+        self.stall_retries = max(0, int(stall_retries))
+        self.stalls = 0  # 대기 상한으로 끊은 횟수 (진단용)
         # 로컬 서버의 첫 요청(모델 적재)은 읽기 제한을 이 값 이상으로 — llm.yaml
         # timeout.first_request (healthz-status.md §3). 원격 provider 는 쓰지 않는다. 첫 전송에만
         self._first_request_timeout = (
@@ -295,9 +313,23 @@ class OpenAICompatLLM:
             extra["timeout"] = timeout
         self._sent += 1
         if self.limiter is None:
-            return await self._client.post(self._url, json=payload, headers=self._headers, **extra)
+            return await self._timed(
+                self._client.post(self._url, json=payload, headers=self._headers, **extra)
+            )
         async with self.limiter:  # 동시성·분당 상한·429 대기 (provider 공유)
-            return await self._client.post(self._url, json=payload, headers=self._headers, **extra)
+            # 대기 상한은 제한기 줄을 선 뒤 실제 전송부터 센다
+            return await self._timed(
+                self._client.post(self._url, json=payload, headers=self._headers, **extra)
+            )
+
+    async def _timed(self, call: Awaitable[httpx.Response]) -> httpx.Response:
+        if self.stall_seconds is None:
+            return await call
+        try:
+            return await asyncio.wait_for(call, self.stall_seconds)
+        except TimeoutError as exc:
+            self.stalls += 1
+            raise _Stall from exc
 
     async def _request(self, payload: dict[str, Any]) -> Any:
         """요청 1건(재시도 포함). 끝나면 연결 상태를 기록하고, 실패면 경고 한 줄을 남긴다
@@ -327,10 +359,25 @@ class OpenAICompatLLM:
         native = "response_format" in payload
         last: LLMError | None = None
         extra_delay = 0.0
-        for attempt in range(1, self.retry.attempts + 1):
+        stalls = 0
+        attempt = 0
+        while attempt < self.retry.attempts:
+            attempt += 1
             extra_delay = 0.0
             try:
                 resp = await self._post(payload)
+            except _Stall:
+                # 대기 상한: 종전 재시도 횟수와 따로 센다 — 처음 1번 + stall_retries 번만 보내고
+                # 기다림 없이 바로 다시 보낸다
+                # (사용자가 기다리는 전체 시간을 상한 × (1+재시도)로 묶는다)
+                stalls += 1
+                if stalls > self.stall_retries:
+                    raise LLMStalled(
+                        f"LLM 응답 지연 — {self.stall_seconds:.0f}초 안에 답이 없어 "
+                        f"{stalls}번 보낸 뒤 멈췄습니다 (provider={self.provider})"
+                    ) from None
+                attempt -= 1  # 대기 상한 재시도는 일반 재시도 횟수를 쓰지 않는다
+                continue
             except httpx.TimeoutException as exc:
                 last = LLMTimeout(f"LLM 응답 시간 초과 ({type(exc).__name__})")
             except httpx.TransportError as exc:

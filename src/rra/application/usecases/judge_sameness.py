@@ -15,14 +15,16 @@ Argon(llm.yaml stages.review provider — gemini 면 일일 예산·공유 호�
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import logging
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
 from rra.application.ports import BudgetExhausted, DocumentRepository, LLMPort
-from rra.application.ports.llm import RateLimited
+from rra.application.ports.llm import RateLimited, Stalled
 from rra.domain.models import Document, OverlapAlert, ProposalRequest
 from rra.domain.models.gap import JudgmentInfo
 from rra.domain.rules.llm_output import parse_object
@@ -79,6 +81,9 @@ class SameJudge:
     max_tokens: int = 1500
     local_slot: Any | None = None  # GenerationSlot — 로컬 모델 호출은 생성과 같은 슬롯 안에서
     facets: bool = False  # ADR 0059 — 켜면 프롬프트에 facet_overlap 을 요구하고 행에 붙인다
+    # 판정 한 번 전체 상한(초, ADR 0089) — AI(대기 상한·다시 보내기 포함) 뒤 로컬 판정
+    # (슬롯 대기 포함)이 남은 시간 안에 끝나지 않으면 규칙 판정으로. None 이면 상한 없음
+    deadline_seconds: float | None = None
     calls: int = field(default=0, init=False)
     _facets: dict[str, Any] | None = field(default=None, init=False, repr=False)
 
@@ -93,6 +98,7 @@ class SameJudge:
             return list(alerts), JudgmentInfo(status="no_candidates")
         if not self.enabled:
             return rule_fallback(alerts), JudgmentInfo(status="off", judged_by="rule")
+        started = time.monotonic()
         ids = pick_for_judgment(alerts, self.max_candidates)
         docs = await self._docs(ids)
         by_id = {a.doc_id: a for a in alerts}
@@ -123,13 +129,7 @@ class SameJudge:
                         excluded_doc_ids=excluded,
                     )
         if self.local is not None:
-            gate = (
-                self.local_slot.acquire()
-                if self.local_slot is not None
-                else contextlib.nullcontext()
-            )
-            async with gate:
-                verdicts = await self._ask(self.local, req, ids, by_id, docs, "local", errors)
+            verdicts = await self._ask_local(req, ids, by_id, docs, errors, started)
             if verdicts is not None:
                 judged = apply_verdicts(alerts, verdicts, ids, "local", self._facets)
                 return judged, JudgmentInfo(
@@ -150,6 +150,38 @@ class SameJudge:
             errors=errors,
             excluded_doc_ids=excluded,
         )
+
+    async def _ask_local(
+        self,
+        req: ProposalRequest,
+        ids: list[str],
+        by_id: dict[str, OverlapAlert],
+        docs: dict[str, Document | None],
+        errors: list[str],
+        started: float,
+    ) -> dict[str, tuple[str, str]] | None:
+        """로컬 판정(생성과 같은 슬롯 안) — 전체 상한의 남은 시간 안에서만. 넘으면 local:stall."""
+        gate = (
+            self.local_slot.acquire() if self.local_slot is not None else contextlib.nullcontext()
+        )
+        left = (
+            None
+            if self.deadline_seconds is None
+            else self.deadline_seconds - (time.monotonic() - started)
+        )
+        if left is not None and left <= 0:
+            errors.append("local:stall")
+            return None
+        limit = asyncio.timeout(left)
+        try:
+            async with limit:
+                async with gate:
+                    return await self._ask(self.local, req, ids, by_id, docs, "local", errors)
+        except TimeoutError:
+            if not limit.expired():
+                raise
+            errors.append("local:stall")
+            return None
 
     async def _docs(self, ids: list[str]) -> dict[str, Document | None]:
         out: dict[str, Document | None] = {}
@@ -217,6 +249,9 @@ class SameJudge:
             return None
         except RateLimited:
             errors.append(f"{origin}:rate_limit")
+            return None
+        except Stalled:  # 대기 상한(stages.judge.wait)을 다시 보낸 뒤에도 넘김 — 로컬로 (ADR 0089)
+            errors.append(f"{origin}:stall")
             return None
         except TimeoutError:  # 전송 계층의 연결 오류(무응답 감시) — 앱 제한 시간이 아니다
             errors.append(f"{origin}:timeout")

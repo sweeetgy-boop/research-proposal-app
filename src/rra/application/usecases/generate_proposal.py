@@ -45,7 +45,7 @@ from typing import Any, Literal
 
 from rra.application.ports import DocumentRepository, GenerationSlot, LLMPort, PromptLibraryPort
 from rra.application.ports.auth import BudgetExhausted
-from rra.application.ports.llm import RateLimited
+from rra.application.ports.llm import RateLimited, Stalled
 from rra.application.ports.table_facts import TableFactRepository
 from rra.domain.models import (
     Chunk,
@@ -266,6 +266,8 @@ def remote_failure_reason(exc: BaseException) -> str:
         return "budget"
     if isinstance(exc, RateLimited):
         return "rate_limit"
+    if isinstance(exc, Stalled):
+        return "timeout"
     return "error"
 
 

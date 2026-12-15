@@ -31,6 +31,7 @@ _CODE_STATES: dict[str, str | None] = {
     "quota": QUOTA,
     "rate_limit": QUOTA,
     "timeout": UNAVAILABLE,
+    "stall": None,  # 대기 상한 초과(드문 긴 지연) — 다른 호출은 정상일 수 있어 띠를 띄우지 않는다
     "connection": UNAVAILABLE,
     "server": UNAVAILABLE,
     "http": UNAVAILABLE,
@@ -46,6 +47,7 @@ FAILURE_LABELS: dict[str, str] = {
     "quota": "사용 한도 초과(할당량 소진)",
     "rate_limit": "호출 한도 초과(잠시 뒤 다시)",
     "timeout": "응답 없음(시간 초과)",
+    "stall": "응답 지연(대기 상한 초과)",
     "connection": "응답 없음(연결 실패)",
     "server": "응답 없음(서버 오류)",
 }
