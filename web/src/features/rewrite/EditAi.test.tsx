@@ -9,13 +9,13 @@ import rewriteFx from "@/test/fixtures/rewrite.json";
 afterEach(() => vi.unstubAllGlobals());
 const id = "20260101000000-00000002";
 
-describe("AI 다시 쓰기 (Argon)", () => {
+describe("AI 다시 쓰기 (AI)", () => {
   it("문구·작성자 배지·새 후보 수", async () => {
-    mockFetch({ [`/v1/runs/${id}/sections/method/rewrite`]: { ...rewriteFx, new_count: 1, reason: null, mode: "rewrite", writer: { provider: "gemini", model: "argon", local_fallback: false, label: "Argon" } } });
+    mockFetch({ [`/v1/runs/${id}/sections/method/rewrite`]: { ...rewriteFx, new_count: 1, reason: null, mode: "rewrite", writer: { provider: "gemini", model: "argon", local_fallback: false, label: "AI" } } });
     renderWithProviders(<SectionRewrite runId={id} sectionKey="method" baseVersion={3} onClose={() => undefined} onApplied={() => undefined} />);
     expect(await screen.findByText(/새 후보 1문장/)).toBeInTheDocument();
-    expect(screen.getByText("Argon")).toBeInTheDocument();
-    expect(screen.getByText(/Argon 이 같은 지시·근거로 다시 씁니다/)).toBeInTheDocument();
+    expect(screen.getByText("AI")).toBeInTheDocument();
+    expect(screen.getByText(/AI가 같은 지시·근거로 다시 씁니다/)).toBeInTheDocument();
   });
 
   it("후보 0 → 사유 + [다시 시도] (반영 버튼 없음), axe 0", async () => {
@@ -53,7 +53,7 @@ describe("AI 다시 쓰기 (Argon)", () => {
   });
 });
 
-describe("보완 질문 (Argon)", () => {
+describe("보완 질문 (AI)", () => {
   const out = {
     run_id: id,
     section: "tech_importance",
@@ -61,7 +61,7 @@ describe("보완 질문 (Argon)", () => {
     coverage: 0.5,
     answers: {},
     source: "argon",
-    source_label: "Argon 이 본문을 읽고 물음",
+    source_label: "AI가 본문을 읽고 물음",
     reason: null,
     reason_label: null,
     cached: false,
@@ -74,7 +74,7 @@ describe("보완 질문 (Argon)", () => {
     });
     const onRewrite = vi.fn();
     const { container } = renderWithProviders(<SectionQuestions runId={id} sectionKey="tech_importance" onClose={() => undefined} onRewrite={onRewrite} />);
-    expect(await screen.findByText("Argon 이 본문을 읽고 물음")).toBeInTheDocument();
+    expect(await screen.findByText("AI가 본문을 읽고 물음")).toBeInTheDocument();
     await expectNoA11yViolations(container);
     await userEvent.type(screen.getByLabelText(/국외 선행연구는/), "독일 DB");
     await userEvent.click(screen.getByRole("button", { name: /답 반영해 다시 쓰기/ }));

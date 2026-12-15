@@ -25,7 +25,7 @@ from rra.domain.rules.review_flow import (
 
 TABLE = [
     ("running", "draft_written", "drafted"),  # 검토 LLM 없음
-    ("draft_reviewing", "finish_draft_review", "drafted"),  # v2 (Argon 보완)
+    ("draft_reviewing", "finish_draft_review", "drafted"),  # v2 (AI 보완)
     ("draft_reviewing", "fail_draft_review", "drafted"),  # v1 유지
     ("drafted", "edit", "editing"),
     ("editing", "edit", "editing"),

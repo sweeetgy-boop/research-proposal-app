@@ -92,7 +92,7 @@ test.describe("U9 사용성 흐름", () => {
     await subnav(page, "직접 수정").click();
     await page.getByRole("button", { name: "2-다 연구 방법 및 주요내용 보완 질문" }).click();
     await expect(dialog.getByText(/체크리스트 충족/)).toBeVisible();
-    await expect(dialog.getByText("Argon 이 본문을 읽고 물음")).toBeVisible(); // 보완 질문은 Argon (레인 B)
+    await expect(dialog.getByText("AI가 본문을 읽고 물음")).toBeVisible(); // 보완 질문은 AI (레인 B)
     await dialog.getByRole("textbox").first().fill("1차년도 분석 보고서");
     await dialog.getByRole("button", { name: "답 저장" }).click();
     await expect(page.getByText(/답을 저장했습니다/).first()).toBeVisible();
@@ -107,7 +107,7 @@ test.describe("U9 사용성 흐름", () => {
     // ⑤ 최종 검토 → 제출 전 점검
     await subnav(page, "최종 검토").click();
     await page.getByRole("button", { name: "최종 검토 요청" }).click();
-    await expect(page.getByRole("heading", { name: /Argon 최종 검토/ })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole("heading", { name: /AI 최종 검토/ })).toBeVisible({ timeout: 30_000 });
     await page.getByRole("link", { name: "제출 전 점검 →" }).click();
     await expect(page).toHaveURL(new RegExp(`/runs/${id}/submit-check$`));
     await expect(page.getByRole("heading", { name: "제출 전 점검" })).toBeVisible();

@@ -54,11 +54,11 @@ export default function Progress() {
         </div>
         <p className="text-sm text-muted-foreground" aria-live="polite">
           {generating
-            ? `${done}/${total} 단계 완료 — ${run.writer === "gemini" ? "Argon 이" : "로컬 모델이"} 섹션을 쓰는 중입니다. 다 쓴 섹션은 아래에 먼저 보입니다.`
+            ? `${done}/${total} 단계 완료 — ${run.writer === "gemini" ? "AI 가" : "로컬 모델이"} 섹션을 쓰는 중입니다. 다 쓴 섹션은 아래에 먼저 보입니다.`
             : run.status === "draft_reviewing"
-              ? "Argon 1차 검토 중 — 통과한 수정안만 v2 에 자동 반영됩니다."
+              ? "AI 1차 검토 중 — 통과한 수정안만 v2 에 자동 반영됩니다."
               : run.status === "final_reviewing"
-                ? "Argon 최종 검토 중입니다."
+                ? "AI 최종 검토 중입니다."
                 : `${done}/${total} 단계`}
         </p>
       </section>

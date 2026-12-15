@@ -67,7 +67,7 @@ test("그림 확인함 3회 뒤에도 버전 수 그대로 · 확인 n건 · 버
   await expectNoRunWord(page);
   await subnav(page, "버전·비교").click();
   await expect(page.getByRole("heading", { name: new RegExp(`버전 ${before}개`) })).toBeVisible();
-  await expect(page.getByText("Argon 작성").or(page.getByText("로컬 작성")).first()).toBeVisible();
+  await expect(page.getByText("AI 작성").or(page.getByText("로컬 작성")).first()).toBeVisible();
   await expect(page.getByText(/^확인 3건$/)).toBeVisible();
   await expect(page.getByText(/그림 confirm/)).toHaveCount(0);
   await shot(page, "versions");
@@ -93,7 +93,7 @@ test("초안 보기 → [수정 없이 최종 검토로] → 아래 막대로 �
   // ⑤ 에서 ⑥ 은 아직 막힘(이유), 최종 검토를 받으면 열린다
   await expect(bar(page).getByRole("button", { name: "다음: 최종 마무리" })).toBeDisabled();
   await page.getByRole("button", { name: "최종 검토 요청" }).click();
-  await expect(page.getByRole("heading", { name: /Argon 최종 검토/ })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("heading", { name: /AI 최종 검토/ })).toBeVisible({ timeout: 30_000 });
   await expect(bar(page).getByRole("button", { name: "다음: 최종 마무리" })).toBeEnabled();
   await next(page).click();
   await expect(page).toHaveURL(new RegExp(`/runs/${id}/finalize$`));

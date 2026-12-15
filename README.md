@@ -1,7 +1,8 @@
 # 연구제안서 작성 앱 (research-proposal-app)
 
 한국철도공사 철도연구원 양식(별지 제2호서식, 2024.02.19.) 연구과제 제안서 초안을 근거 기반으로 만드는 앱.
-초안은 Argon(Gemini)이 먼저 쓰고 오류 섹션만 로컬 LLM(Qwen2.5-7B, mlx)이 대신 쓴다(2026-10-28, ADR 0032 — 그 전에는 로컬 작성이 기본이었다).
+초안은 외부 AI 모델(Gemini)이 먼저 쓰고 오류 섹션만 로컬 LLM(Qwen2.5-7B, mlx)이 대신 쓴다(2026-10-28, ADR 0032 — 그 전에는 로컬 작성이 기본이었다).
+외부 모델 이름은 `config/llm.yaml` 의 모델 이름표 한 곳에서 정한다(2026-12-15, ADR 0084: 지금은 모든 작업 = Gemini 4 Carbon, 작업별로 main·fast 칸을 따로 바꿀 수 있다). 아래 글과 옛 문서의 "Argon" 은 2026-12-15 에 종료된 이전 모델(gemini-4-argon)의 이름으로, "외부 AI 모델" 로 읽는다.
 헥사고날 구조(domain → application(ports·usecases) → adapters, 진입점 웹(REST + `web/` SPA)·CLI·MCP·Streamlit 은 같은
 application 을 호출), 보안코딩 A~J 반영. 설계는 `docs/architecture.md`, 개발 현황·남은 일은 `docs/status.md`, 동료 안내는
 `docs/pilot-guide.md`, MCP 는 `docs/mcp.md`, 배포는 `deploy/README.md`, 최종보고서 재료는 `docs/final-report-materials.md`.
@@ -56,7 +57,7 @@ rra api [--port 8000]      # REST, 127.0.0.1, RRA_API_TOKEN 필요 (deploy/READM
 rra mcp [--enable-generate]  # MCP stdio — 읽기 2개 / 쓰기 포함 11개 (docs/mcp.md)
 ```
 
-Argon(Gemini, `config/llm.yaml providers.gemini`, `RRA_GEMINI_API_KEY`)이 초안 작성·판정·최종 검토를, Nano Banana Pro 가 그림을 맡는다.
+외부 AI 모델(Gemini, `config/llm.yaml providers.gemini.models` 이름표 — main: 초안 작성·검토, fast: 검색어·문제 정의 카드·유사과제 판정, `RRA_GEMINI_API_KEY`)이 초안 작성·판정·최종 검토를, Nano Banana Pro(`image_model`)가 그림을 맡는다.
 로컬 LLM 은 `mlx_lm.server --host 127.0.0.1 --port 8080` (OpenAI 호환, launchd `deploy/launchd/com.rra.mlx.plist`) — Argon 오류 대체·L2 로컬 2차 검토.
 로컬 모델은 `llm.yaml model_profiles`(qwen·midm·ax_light: served_model·json_mode·system_role·stop)로 고르고
 `RRA_LLM_PROFILE` 로 바꿀 수 있다. 2026-10-26 비교(`rra llm-bench`, `docs/llm-bench-2026-10-26.md`)에서 Mi:dm 2.0 Base·

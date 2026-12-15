@@ -2357,7 +2357,7 @@ def _vision_plan_lines(summary: dict) -> list[str]:
         f"({reasons or '없음'})",
         f"판독 계획: 대상 {p['planned']}건, 캐시 {p['cached']}건, "
         f"예상 호출 {p['expected_calls']}건 (상한 {p['cap']}), OCR 만 {p['ocr_only']}건, "
-        f"사진(OCR 판정, Argon 제외) {p.get('photos', 0)}건",
+        f"사진(OCR 판정, AI 제외) {p.get('photos', 0)}건",
         "순서 그룹: " + ", ".join(f"{k} {v}" for k, v in p["groups"].items()),
     ]
     return lines
@@ -2756,7 +2756,7 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument("--pipeline", choices=["none", "all", "default"], default="default")
     ev.add_argument("--on", help="켤 단계 (쉼표 구분)")
     ev.add_argument("--off", help="끌 단계 (쉼표 구분)")
-    ev.add_argument("--no-review", action="store_true", help="Argon 1차 검토 없이 (Gemini 0회)")
+    ev.add_argument("--no-review", action="store_true", help="AI 1차 검토 없이 (Gemini 0회)")
     ev.add_argument("--golden", default="tests/golden", help="아이디어 yaml 폴더")
     ev.add_argument("--only", help="골든셋 이름 접두어 (쉼표 구분, 예: 01,02)")
     ev.add_argument("--runs-dir", help="run 저장 폴더 (기본 data/eval/runs/<label>)")
@@ -2865,7 +2865,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--timeout",
         type=float,
         default=None,
-        help="응답 읽기 제한(초). 없으면 로컬 120, Argon 은 llm.yaml timeout.read. 재시도 없음",
+        help="응답 읽기 제한(초). 없으면 로컬 120, AI는 llm.yaml timeout.read. 재시도 없음",
     )
     check.set_defaults(handler=cmd_llm_check)
 
@@ -2981,7 +2981,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sp.set_defaults(handler=cmd_strategy_promote)
 
-    vis = sub.add_parser("vision", help="웹 이미지 판독 (P3): OCR 대조 + Argon, 캐시·상한")
+    vis = sub.add_parser("vision", help="웹 이미지 판독 (P3): OCR 대조 + AI, 캐시·상한")
     vis_sub = vis.add_subparsers(dest="vision_cmd", required=True)
     ve = vis_sub.add_parser(
         "extract", help="첨부 속 내장 이미지 추출 → attachment_images.jsonl (판독 전)"
@@ -2994,21 +2994,19 @@ def build_parser() -> argparse.ArgumentParser:
     vr.add_argument("--snapshot", help="data/korail_web/snapshots/<date> (기본: 최신)")
     vr.add_argument("--dry-run", action="store_true", help="거르기·순서·예상 호출 수만 출력")
     vr.add_argument("--limit", type=int, help="처리 이미지 수 상한 (시험용)")
-    vr.add_argument("--cap", type=int, help="Argon 호출 상한 (기본 vision.yaml cap)")
-    vr.add_argument("--ocr-only", action="store_true", help="Argon 없이 OCR 만")
+    vr.add_argument("--cap", type=int, help="AI 호출 상한 (기본 vision.yaml cap)")
+    vr.add_argument("--ocr-only", action="store_true", help="AI 없이 OCR 만")
     vr.add_argument("--json", action="store_true")
     vr.set_defaults(handler=cmd_vision_read)
-    vs = vis_sub.add_parser("sample", help="측정 표본: 종류별 원본·OCR·Argon 나란히 + 요약표")
+    vs = vis_sub.add_parser("sample", help="측정 표본: 종류별 원본·OCR·AI 나란히 + 요약표")
     vs.add_argument("--snapshot")
     vs.add_argument("--out", help="출력 폴더 (기본 vision.yaml paths.sample = docs/ocr-sample)")
     vs.add_argument("--limit", type=int)
     vs.add_argument("--per-type", type=int, help="종류별 표본 수 (기본 30)")
-    vs.add_argument(
-        "--cached-only", action="store_true", help="Argon 호출 없이 캐시·OCR 결과만으로"
-    )
+    vs.add_argument("--cached-only", action="store_true", help="AI 호출 없이 캐시·OCR 결과만으로")
     vs.set_defaults(handler=cmd_vision_sample)
     vi = vis_sub.add_parser(
-        "ingest", help="판독 캐시(OCR·Argon) → DB 적재 (호출 없음, basis=image_vision)"
+        "ingest", help="판독 캐시(OCR·AI) → DB 적재 (호출 없음, basis=image_vision)"
     )
     vi.add_argument("--snapshot")
     vi.add_argument("--dry-run", action="store_true", help="적재하지 않고 문서·청크 수만")
@@ -3138,7 +3136,7 @@ def build_parser() -> argparse.ArgumentParser:
             )
     rr.set_defaults(handler=cmd_runs_finalize)
     rv = runs_sub.add_parser(
-        "review", help="③ Argon 1차 검토(draft_review) 시작 — 보통 자동, 키 없으면 건너뜀 기록"
+        "review", help="③ AI 1차 검토(draft_review) 시작 — 보통 자동, 키 없으면 건너뜀 기록"
     )
     rv.add_argument("run_id")
     rv.add_argument("--wait", action="store_true", help="검토가 끝날 때까지 기다린다")
@@ -3160,7 +3158,7 @@ def build_parser() -> argparse.ArgumentParser:
     rst.add_argument("--to", required=True, help="예: v2")
     rst.set_defaults(handler=cmd_runs_revert)
     rfr = runs_sub.add_parser(
-        "final-review", help="⑤ Argon 최종 검토 — 최신 저장 버전으로 1회 (다시 받기는 같은 명령)"
+        "final-review", help="⑤ AI 최종 검토 — 최신 저장 버전으로 1회 (다시 받기는 같은 명령)"
     )
     rfr.add_argument("run_id")
     rfr.add_argument("--wait", action="store_true", help="검토가 끝날 때까지 기다린다")

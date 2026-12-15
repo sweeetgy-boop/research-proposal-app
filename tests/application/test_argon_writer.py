@@ -1,4 +1,4 @@
-"""[3] Argon 먼저 작성 (ADR 0032) — FakeLLM 만.
+"""[3] AI 먼저 작성 (ADR 0032) — FakeLLM 만.
 
 - compose.writer=gemini: 섹션은 원격(Argon)이 먼저 쓰고 로컬은 건드리지 않는다
 - 원격 실패(error·rate_limit·budget)·교정 재요청 뒤 무효(invalid) → 그 섹션만 로컬이
@@ -503,7 +503,7 @@ async def test_concurrent_runs_overlap_while_local_steps_run_one_at_a_time(req, 
     assert all(f.status == "drafted" for f in finals)
     assert all(f.writers["method"]["local_fallback"] for f in finals)
     assert pool.max_active == pool_size  # run 이 실제로 겹쳤다 (칸 수만큼)
-    assert remote.max_active > 1  # 섹션·run 이 동시에 Argon 을 불렀다
+    assert remote.max_active > 1  # 섹션·run 이 동시에 AI를 불렀다
     assert local.max_active == 1 and len(local.calls) == 3  # 로컬은 한 번에 하나
 
 

@@ -476,7 +476,10 @@ def llm_config(
     base_url = table.get("base_url") or cfg.get("base_url")
     if chosen == default_provider and not stage_cfg.get("provider") and provider is None:
         base_url = env_first(settings, "llm_base_url", base_url)
-    effort = table.get("reasoning_effort")
+    tier_name, tier = _model_tier(chosen, table, stage_cfg)
+    effort = stage_cfg.get("reasoning_effort") or tier.get("reasoning_effort")
+    if effort is None:
+        effort = table.get("reasoning_effort")
     if effort is not None and str(effort) not in REASONING_EFFORTS:
         raise ValueError(
             f"providers.{chosen}.reasoning_effort 는 {'|'.join(REASONING_EFFORTS)} 중 하나입니다 "
@@ -497,9 +500,23 @@ def llm_config(
         "stop": stop,
         "context_length": int(table["context_length"]) if table.get("context_length") else None,
         "base_url": str(base_url),
-        "model": stage_cfg.get("model") or table.get("model") or cfg.get("model") or "local",
-        "served_model": str(table.get("served_model") or cfg.get("served_model") or "").strip()
+        "model": stage_cfg.get("model")
+        or tier.get("model")
+        or table.get("model")
+        or cfg.get("model")
+        or "local",
+        # 모델 이름표(models)를 쓰는 provider 는 요청 이름이 곧 실제 모델 이름이다 —
+        # 단계마다 다를 수 있으므로 provider 표의 served_model 한 값으로 덮지 않는다
+        "served_model": str(
+            (stage_cfg.get("model") or tier.get("model") if tier else None)
+            or table.get("served_model")
+            or cfg.get("served_model")
+            or ""
+        ).strip()
         or None,
+        # 이 단계가 쓰는 모델 이름표의 칸(main|fast…)과 화면에 보일 이름. 이름표가 없으면 None
+        "tier": tier_name,
+        "label": str(tier.get("label") or "").strip() or None,
         "api_key_field": LLM_KEY_FIELDS.get(chosen),
         "reasoning_effort": str(effort) if effort is not None else None,
         "max_tokens": int(stage_cfg.get("max_tokens", 1024)),
@@ -523,6 +540,46 @@ def llm_config(
         # 원격 provider 의 공유 호출 제한기 설정. None 이면 제한기 없음 (로컬 mlx)
         "rate": rate,
     }
+
+
+DEFAULT_TIER = "main"
+
+
+def _model_tier(
+    provider: str, table: dict[str, Any], stage_cfg: dict[str, Any]
+) -> tuple[str | None, dict[str, Any]]:
+    """provider 표의 모델 이름표 `models: {main: {model, label, reasoning_effort}, fast: {…}}` 에서
+    이 단계가 쓸 칸. 단계의 `tier`(없으면 main)로 고른다. 이름표가 없는 provider(로컬 mlx 등)는
+    빈 값 — 종전처럼 provider 표의 model 을 쓴다. 외부 모델 이름은 이 표 한 곳에서만 바꾼다
+    (ADR 0084)."""
+    tiers = table.get("models")
+    if not isinstance(tiers, dict) or not tiers:
+        return None, {}
+    name = str(stage_cfg.get("tier") or DEFAULT_TIER)
+    if name not in tiers:
+        raise KeyError(
+            f"llm.yaml providers.{provider}.models 에 {name!r} 칸이 없습니다: {sorted(tiers)}"
+        )
+    tier = dict(tiers[name] or {})
+    if not str(tier.get("model") or "").strip():
+        raise ValueError(f"providers.{provider}.models.{name}.model 이 비어 있습니다.")
+    return name, tier
+
+
+def model_labels(settings: Settings, provider: str = "gemini") -> dict[str, str]:
+    """화면에 보일 외부 모델 이름 — 이름표 칸마다 {칸: label}. label 이 없으면 모델 이름.
+    이름표가 없으면 빈 값(화면은 모델 이름 없이 "AI" 로만 쓴다)."""
+    table = (read_config("llm.yaml", settings).get("providers") or {}).get(provider) or {}
+    tiers = table.get("models")
+    if not isinstance(tiers, dict):
+        return {}
+    out: dict[str, str] = {}
+    for name, tier in tiers.items():
+        tier = tier or {}
+        label = str(tier.get("label") or tier.get("model") or "").strip()
+        if label:
+            out[str(name)] = label
+    return out
 
 
 RATE_DEFAULT_PROVIDERS = ("gemini", "openai")

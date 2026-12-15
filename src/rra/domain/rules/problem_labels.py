@@ -60,7 +60,7 @@ STEP_LABELS: dict[str, str] = {
     "sections": "섹션 작성",
     "sections_sum": "섹션별 작성 시간 합계",
     "finalize": "규칙 검사·첫 버전 저장",
-    "draft_review": "Argon 1차 검토",
+    "draft_review": "AI 1차 검토",
     "figures": "그림 만들기",
     "clarify": "입력 보강",
     "live_search": "실시간 자료 검색",

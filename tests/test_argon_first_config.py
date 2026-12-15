@@ -1,4 +1,4 @@
-"""[3] Argon 먼저 작성 (ADR 0032) — 설정 읽기·조립.
+"""[3] AI 먼저 작성 (ADR 0032) — 설정 읽기·조립.
 
 네트워크·모델 없음 (키는 가짜 값, 호출하지 않는다).
 """
@@ -8,7 +8,7 @@ from __future__ import annotations
 import pytest
 from pydantic import SecretStr
 
-from rra.config_loader import compose_policy, llm_budget, review_policy, runs_config
+from rra.config_loader import compose_policy, llm_budget, llm_config, review_policy, runs_config
 from rra.domain.rules.writer import on_off, parse_writer
 from rra.settings import Settings
 from tests.fakes import FakeLLM, InMemoryRepository
@@ -69,7 +69,9 @@ def test_writer_needs_the_key_and_falls_back_to_local_without_it(tmp_path):
     assert not gen.writes_remotely and gen.fallback_llm is None
     keyed = shipped(gemini_api_key=FAKE_GEMINI)
     writer = build_compose_writer(keyed)
-    assert writer["provider"] == "gemini" and writer["model"] == "gemini-4-argon"
+    assert (
+        writer["provider"] == "gemini" and writer["model"] == llm_config(keyed, "review")["model"]
+    )
     gen = build_generate(keyed, repo=repo, llm=llm, reranker=object())
     assert gen.writes_remotely and gen.writer_include_internal is True
     assert gen.fallback_llm is None  # 역할이 뒤집혀 ADR 0027 대체 작성은 쓰지 않는다

@@ -11,16 +11,25 @@ providers:
     # 로컬 작성 모델은 model_profiles 중 하나로 고른다 (served_model·model·json_mode·system_role·stop 은
     # 프로필에서 온다). 환경변수 RRA_LLM_PROFILE 이 있으면 그쪽이 이긴다 (벤치·되돌리기용).
     model_profile: qwen
-  gemini:                # Gemini 4 Argon — OpenAI 호환 엔드포인트 (검토 단계)
+  gemini:                # Gemini 4 — OpenAI 호환 엔드포인트 (초안 작성·검토·짧은 작업)
     base_url: https://generativelanguage.googleapis.com/v1beta/openai/
-    model: gemini-4-argon
-    served_model: gemini-4-argon
+    # ── 외부 모델 이름표 (ADR 0084) — 외부 모델 이름은 **여기 한 곳에서만** 바꾼다. 코드에는 모델 이름이 없다.
+    #   main: 초안 작성·검토처럼 품질이 먼저인 작업.  fast: 검색어·문제 정의 카드·유사과제 판정처럼 짧은 작업.
+    #   어느 작업이 어느 칸을 쓰는지는 아래 stages 의 `tier`(없으면 main). 한 작업만 바꾸려면 그 stage 의 tier 를 바꾼다.
+    #   label: 화면에 보이는 이름(/healthz llm.models → 웹). reasoning_effort: low|medium|high (none 금지 —
+    #   Gemini 4 는 추론을 끌 수 없다. minimal 은 지원하지 않는다. thinking_level 과 함께 보내지 않는다).
+    #   되돌리기: 문제가 있으면 model 이름만 바꾸고 API 를 다시 시작한다(예: fast 를 gemini-4-carbon 으로).
+    #   2026-12-15: gemini-4-argon 종료(요청은 gemini-4-carbon 으로 자동 연결) — 자동 연결에 맡기지 않고 직접 지정한다.
+    #   2026-12-15 측정(docs/model-refresh-2026-12-15.md): 짧은 작업도 Carbon 이 가장 빠르고 판정이 Argon 과 가장 같았다.
+    #   Neon 은 모든 짧은 작업에서 Carbon 보다 느리고(검색어 8.2초 vs 3.4초) 추론 토큰 때문에 더 비싸 쓰지 않는다.
+    #   Neon·Hydrogen 으로 바꿀 때는 추론 토큰이 max_tokens 안에 함께 세어지므로 그 단계 max_tokens 를 4배 이상으로 늘린다.
+    models:
+      main: {model: gemini-4-carbon, label: Gemini 4 Carbon, reasoning_effort: low}
+      fast: {model: gemini-4-carbon, label: Gemini 4 Carbon, reasoning_effort: low}
     # 그림 생성(Nano Banana Pro, config/figures.yaml) — generateContent 이미지 출력. base_url 의 /openai/ 를 뗀 네이티브 경로를 쓴다
     image_model: gemini-3-pro-image
     # auto: response_format(json_object) 먼저, 거부(오류)하면 프롬프트 폴백. 실응답 확인 전 기본값.
     json_mode: auto
-    # 추론 노력 low|medium|high (none 금지). thinking_level 과 동시 전송 금지 — 어댑터가 거부한다.
-    reasoning_effort: low
     # 프로세스 내 공유 호출 제한기 (adapters/llm/rate_limiter): 같은 provider 의 모든 단계(검토·차별화·추천·판독)가
     # 하나를 쓴다. 동시 요청 수·분당 시작 수·429 지수 백오프(Retry-After 우선). 프로세스 간 제한은 통합 세션 큐.
     # 2026-12-14 4·60 → 8·120: 여럿이 동시에 쓸 때 한 건의 섹션 작성(동시 4)이 다른 사람의 호출에 밀리지 않게 (ADR 0070)
@@ -101,7 +110,10 @@ stages:
   # writer: gemini 일 때는 이 단계 설정(max_tokens)으로 provider 만 gemini 로 바꿔 부른다 — 위 compose 정책 참고
   compose:   {max_tokens: 2000, fallback: gemini}
   critique:  {max_tokens: 800}
-  review:    {provider: gemini, max_tokens: 6000}     # 검토 = gemini-4-argon (키 없으면 review_skipped)
+  review:    {provider: gemini, max_tokens: 6000}     # 검토 = 이름표 main (키 없으면 review_skipped)
+  # 짧은 작업 — 이름표 fast. 검색어 만들기(live_search.yaml keywords.stage)·유사과제 같음 판정(overlap.yaml judgment.stage)
+  keywords:  {provider: gemini, tier: fast, max_tokens: 400}
+  judge:     {provider: gemini, tier: fast, max_tokens: 1500}
   # 기능 2 유사과제 활용·차별화 제안 = 검토와 같은 Gemini. 키가 없으면 조립이 compose(로컬) 모델로 대신한다
   differentiate: {provider: gemini, max_tokens: 2000}
   # 차별화 과제 추천(ADR 0012) = 검토와 같은 Gemini. 키가 없으면 조립이 compose(로컬) 모델로 대신한다
@@ -113,7 +125,7 @@ stages:
   # U5 선행연구 브리핑 = 검토와 같은 Gemini. 키가 없으면 조립이 compose(로컬) 모델로 대신한다
   brief: {provider: gemini, max_tokens: 2500}
   # 문제 정의 카드 진단(ADR 0065, config/problem_card.yaml) = Gemini 1회. 실패하면 clarify(로컬) 가 대신한다
-  diagnose: {provider: gemini, max_tokens: 1500}
+  diagnose: {provider: gemini, tier: fast, max_tokens: 1500}
   # [G] 그림 명세(JSON) 작성 = 로컬 모델. 교정 재요청 1회 뒤에도 실패하면 compose.fallback 과 같은 provider 가 대신 쓴다
   figures: {max_tokens: 1500}
 

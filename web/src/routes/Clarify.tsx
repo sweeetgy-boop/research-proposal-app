@@ -25,7 +25,7 @@ import { usePhotoStaging } from "@/features/photos/usePhotoStaging";
 import { withoutPhotos } from "@/features/photos/model";
 
 const SOURCE_LABEL: Record<ClarifyOutV2["source"], string> = {
-  argon: "Argon 이 물음",
+  argon: "AI가 물음",
   local: "로컬 모델이 대신 물음",
   rule: "앱 점검 질문",
   none: "",
@@ -125,7 +125,7 @@ export default function Clarify() {
         <Eyebrow className="mb-1">Step 03 · Questions</Eyebrow>
         <h1 className="text-2xl font-bold tracking-tight">③ 보강 질문</h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          초안을 쓰기 전에 모자란 정보를 묻습니다(Argon 먼저, 실패하면 로컬 모델). 답은 입력의 "보충 정보"에 "질문: 답" 줄로 들어갑니다. 건너뛸 수 있습니다.
+          초안을 쓰기 전에 모자란 정보를 묻습니다(AI 먼저, 실패하면 로컬 모델). 답은 입력의 "보충 정보"에 "질문: 답" 줄로 들어갑니다. 건너뛸 수 있습니다.
         </p>
       </div>
       <ProblemBanner error={q.error} onRetry={() => q.refetch()} />

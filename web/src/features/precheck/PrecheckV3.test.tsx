@@ -58,7 +58,7 @@ const DEFAULTS = [
   { doc_id: "own:part", choice: "similar" as const },
   { doc_id: "own:diff", choice: "unrelated" as const },
 ];
-const JUDGED = { status: "ai" as const, judged_by: "argon", judged_by_label: "Argon", message: "Argon 이 판정했습니다 — '같다' 만 차단합니다.", retry_available: false, candidates: 3, provider: "gemini", model: "argon", calls: 1 };
+const JUDGED = { status: "ai" as const, judged_by: "argon", judged_by_label: "AI", message: "AI가 판정했습니다 — '같다' 만 차단합니다.", retry_available: false, candidates: 3, provider: "gemini", model: "argon", calls: 1 };
 
 const card = (index: number, over: Record<string, unknown> = {}) => ({
   index,
@@ -194,7 +194,7 @@ describe("② v3 화면 조각", () => {
           overlap_titles: ["기상 반영 수요 예측"],
           overlap_reason: "둘 다 기상 변수를 넣은 수요 예측 모형",
           overlap_by: "argon",
-          overlap_by_label: "Argon 판정",
+          overlap_by_label: "AI 판정",
           regenerated: true,
         }),
       ],

@@ -401,10 +401,10 @@ export default function Draft() {
           {review.isPending ? (
             <SkeletonBlock lines={4} />
           ) : review.data ? (
-            <ReviewPanel review={review.data} title="Argon 1차 검토" citations={d.citations} />
+            <ReviewPanel review={review.data} title="AI 1차 검토" citations={d.citations} />
           ) : (
             <section>
-              <h2 className="text-base font-semibold">Argon 1차 검토</h2>
+              <h2 className="text-base font-semibold">AI 1차 검토</h2>
               <p className="mt-1 text-sm text-muted-foreground">
                 {d.review.skipped ? "검토 모델 키가 없어 1차 검토를 건너뛰었습니다. v1 로 바로 수정 단계로 갑니다." : "1차 검토 결과가 아직 없습니다."}
               </p>

@@ -26,7 +26,7 @@ test("보강 질문 정책 작성안 → 생성 → AI 다시 쓰기·보완 질
 
   // ③ 보강 질문 — Argon 질문 + 정책 근거 질문 자리에 작성안 (방향별, 근거 겹침 없음)
   await expect(page.getByText(/질문 \d개/)).toBeVisible();
-  await expect(page.getByText("Argon 이 물음")).toBeVisible();
+  await expect(page.getByText("AI가 물음")).toBeVisible();
   const list = page.getByRole("list", { name: "정책적 중요도 작성안 목록" });
   await expect(list.getByText("정부 계획", { exact: true })).toBeVisible();
   await expect(list.getByText("공사 전략", { exact: true })).toBeVisible();
@@ -53,7 +53,7 @@ test("보강 질문 정책 작성안 → 생성 → AI 다시 쓰기·보완 질
   const before = Number(/(\d+)/.exec((await count.textContent()) ?? "")![1]);
   await page.getByRole("button", { name: "2-다 연구 방법 및 주요내용 AI 다시 쓰기" }).click();
   const rw = page.getByRole("dialog", { name: /AI 다시 쓰기 — 2-다/ });
-  await expect(rw.getByText(/Argon 이 같은 지시·근거로 다시 씁니다/)).toBeVisible();
+  await expect(rw.getByText(/AI가 같은 지시·근거로 다시 씁니다/)).toBeVisible();
   await expect(rw.getByText(/새 후보 \d+문장/)).toBeVisible();
   await shot(page, 2, "rewrite-argon");
   await rw.getByRole("button", { name: "닫기", exact: true }).last().click();
@@ -61,7 +61,7 @@ test("보강 질문 정책 작성안 → 생성 → AI 다시 쓰기·보완 질
   // 보완 질문 (Argon) → [답 반영해 다시 쓰기]
   await page.getByRole("button", { name: "2-가-(2) 기술적 중요도 보완 질문" }).click();
   const qd = page.getByRole("dialog", { name: /보완 질문 — 2-가-\(2\)/ });
-  await expect(qd.getByText("Argon 이 본문을 읽고 물음")).toBeVisible();
+  await expect(qd.getByText("AI가 본문을 읽고 물음")).toBeVisible();
   await expect(qd.getByText("[국외 동향]")).toBeVisible();
   await qd.getByLabel(/국외 선행연구는/).fill("독일 DB 가 예측 정비를 도입함");
   await shot(page, 3, "section-questions-argon");

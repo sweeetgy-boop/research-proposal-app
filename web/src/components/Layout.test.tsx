@@ -28,6 +28,21 @@ describe("배포 버전 표시", () => {
     expect(screen.queryByTestId("deploy-version")).toBeNull();
   });
 
+  it("서버 설정의 AI 모델 이름을 하단에 보여 준다 — 이름표가 없으면 표시하지 않는다", async () => {
+    mockFetch({
+      "/healthz": { status: "ok", llm: { gemini: "ok", since: null, models: { main: "모델 가", fast: "모델 나" } } },
+    });
+    renderWithProviders(<Layout />, { route: "/login" });
+    expect((await screen.findByTestId("ai-models")).textContent).toBe("AI 모델 모델 가 · 짧은 작업 모델 나");
+  });
+
+  it("AI 모델 이름표가 없는 서버면 그 줄이 없다", async () => {
+    mockFetch({ "/healthz": { status: "ok", llm: { gemini: "ok", since: null } } });
+    renderWithProviders(<Layout />, { route: "/login" });
+    await waitFor(() => expect(screen.getByText(/제안자가 확인한 뒤에만/)).toBeInTheDocument());
+    expect(screen.queryByTestId("ai-models")).toBeNull();
+  });
+
   it("formatDeployedAt 은 월-일 시:분, 잘못된 값은 그대로", () => {
     expect(formatDeployedAt("2026-10-28T09:34:00+09:00")).toMatch(/^\d{2}-\d{2} \d{2}:\d{2}$/);
     expect(formatDeployedAt("x")).toBe("x");

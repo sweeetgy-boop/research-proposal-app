@@ -56,7 +56,7 @@ test("실제 편집이 임시로 남아 있으면 ⑤ 에서 [버리고 검토 �
   await expect(notice).toContainText("저장하지 않은 편집이 있습니다");
   await expect(notice.getByRole("button", { name: "저장하고 검토 요청" })).toBeEnabled();
   await notice.getByRole("button", { name: "버리고 검토 요청" }).click();
-  await expect(page.getByRole("heading", { name: /Argon 최종 검토/ })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("heading", { name: /AI 최종 검토/ })).toBeVisible({ timeout: 30_000 });
   expect(await hasWorking(page, id)).toBe(false);
   await expect(page.getByTestId("working-notice")).toHaveCount(0);
 });

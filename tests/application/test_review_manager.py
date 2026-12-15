@@ -314,7 +314,7 @@ async def test_edits_make_versions_use_only_validated_revisions_and_keep_manual_
     )
     assert v3.version == 3 and v3.origin == "edit" and v3.note == "1차 반영"
     method = v3.section("method")
-    assert method.sentences[0].origin == "argon"  # v2 의 Argon 보완 문장 유지
+    assert method.sentences[0].origin == "argon"  # v2 의 AI 보완 문장 유지
     assert method.sentences[1].origin == "proposer_edit" and method.sentences[1].text.startswith(
         "제안자가"
     )

@@ -121,7 +121,7 @@ describe("변경·확인 세기와 버전 목록", () => {
   const V = (n: number, extra: Partial<VersionRowMeta> = {}): VersionRowMeta => ({
     version: n,
     origin: n === 1 ? "local" : "edit",
-    origin_label: n === 1 ? "Argon 작성(일부 로컬)" : "제안자 편집",
+    origin_label: n === 1 ? "AI 작성(일부 로컬)" : "제안자 편집",
     created_at: "2026-10-28T01:00:00+00:00",
     based_on_review: null,
     reverted_from: null,
@@ -145,7 +145,7 @@ describe("변경·확인 세기와 버전 목록", () => {
       [`/v1/runs/${id}/versions`]: { run_id: id, versions },
       [`/v1/runs/${id}/versions/diff`]: { run_id: id, from: 3, to: 4, sections: [], figures_changed: [] },
     });
-    expect(await screen.findByText("Argon 작성(일부 로컬)")).toBeInTheDocument();
+    expect(await screen.findByText("AI 작성(일부 로컬)")).toBeInTheDocument();
     const fold = screen.getByTestId("status-fold");
     expect(fold).toHaveTextContent("확인 기록 v2~v3 · 2건");
     expect(screen.queryByText("그림 confirm")).not.toBeInTheDocument();

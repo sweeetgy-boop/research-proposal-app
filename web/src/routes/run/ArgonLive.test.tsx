@@ -77,8 +77,8 @@ describe("[3] 로컬 작성 배지", () => {
     for (const [name, reason] of cases) {
       const h = heading(name);
       const badge = within(h).getByText("로컬 작성");
-      expect(badge).toHaveAttribute("title", `이 섹션은 로컬 모델이 작성 (Argon 작성 실패: ${reason})`);
-      expect(h).toHaveTextContent(`(이 섹션은 로컬 모델이 작성 (Argon 작성 실패: ${reason}))`); // sr-only — 배지만으로 뜻을 전하지 않는다
+      expect(badge).toHaveAttribute("title", `이 섹션은 로컬 모델이 작성 (AI 작성 실패: ${reason})`);
+      expect(h).toHaveTextContent(`(이 섹션은 로컬 모델이 작성 (AI 작성 실패: ${reason}))`); // sr-only — 배지만으로 뜻을 전하지 않는다
     }
     expect(within(heading(/^1-가 연구과제명/)).queryByText("로컬 작성")).toBeNull();
     expect(within(heading(/^2-가-\(2\) 기술적 중요도/)).getByText("대체 작성")).toHaveAttribute("title", expect.stringContaining("gemini/gemini-4-argon"));
@@ -88,7 +88,7 @@ describe("[3] 로컬 작성 배지", () => {
     expect(screen.getByRole("heading", { name: /알림 2건/ })).toBeInTheDocument();
     expect(screen.getAllByText("근거 대조(로컬) 불일치")).toHaveLength(1);
     // run 머리 칩 (작게)
-    expect(screen.getByText("Argon 작성(일부 로컬)")).toBeInTheDocument();
+    expect(screen.getByText("AI 작성(일부 로컬)")).toBeInTheDocument();
     // [4] 인용 문서: live 인용에만 배지
     const cites = within(screen.getByRole("region", { name: /인용 문서 2건/ })).getAllByRole("listitem");
     expect(within(cites[0]!).queryByText("실시간 검색")).toBeNull();
@@ -116,7 +116,7 @@ describe("[3] 로컬 작성 배지", () => {
     expect(screen.getAllByText("AI 작성").length).toBeGreaterThan(0);
     expect(screen.queryByText("로컬 작성")).toBeNull();
     for (const h of screen.getAllByRole("heading", { level: 3 })) expect(within(h).queryByText("로컬 작성")).toBeNull();
-    expect(within(screen.getByRole("heading", { level: 1 }).parentElement!).queryByText(/로컬 작성|Argon 작성/)).toBeNull();
+    expect(within(screen.getByRole("heading", { level: 1 }).parentElement!).queryByText(/로컬 작성|AI 작성/)).toBeNull();
     expect(screen.queryByTestId("local-check")).toBeNull();
     expect(screen.queryByText("실시간 검색")).toBeNull();
   });

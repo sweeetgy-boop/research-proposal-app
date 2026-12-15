@@ -188,6 +188,12 @@ RECOMMENDATION_KEYS = frozenset(
         "skipped_reason",
         "chosen",
         "regenerated",  # 2026-10-28 레인 A: 2건 미만이라 제외 사유를 주고 한 번 다시 받음
+        # 새 과제 추천 갈래(ADR 0057) — RecommendationResult.transfer() 가 novel·되돌림일 때 더하는
+        # 칸(건수·갈래 이름만). 빠져 있어 새 과제안을 고른 생성이 500 이었다(2026-12-15)
+        "mode",
+        "analogies",
+        "novel",
+        "novelty_reverted",
     }
 )
 REVIEW_KEYS = frozenset(

@@ -64,7 +64,7 @@ WIDE_ASPECTS: dict[str, tuple[str, ...]] = {
     "schedule": _LONG,
     "roadmap": _LONG,
 }
-# Nano Banana(gemini-3-pro-image) imageConfig.aspectRatio 가 받는 값
+# 그림 생성 모델(Nano Banana — llm.yaml image_model) imageConfig.aspectRatio 가 받는 값
 API_ASPECTS: frozenset[str] = frozenset(
     {"1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"}
 )

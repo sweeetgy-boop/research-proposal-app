@@ -58,9 +58,9 @@ from rra.entrypoints.views import (
 STEPS = [
     "① 아이디어 입력",
     "② 유사과제 확인·과제 추천",
-    "③ 초안 생성 (로컬 작성 → Argon 1차 검토)",
+    "③ 초안 생성 (로컬 작성 → AI 1차 검토)",
     "④ 직접 수정·보완",
-    "⑤ Argon 최종 검토",
+    "⑤ AI 최종 검토",
     "⑥ 최종 마무리 및 다운로드",
 ]
 
@@ -69,7 +69,7 @@ STEP_LABEL = {
     "retrieve": "근거 찾기",
     "outline": "설계도 만들기",
     "finalize": "규칙 검사·정리 → v1",
-    "draft_review": "Argon 1차 검토·보완 → v2",
+    "draft_review": "AI 1차 검토·보완 → v2",
 }
 
 
@@ -473,10 +473,10 @@ def flow_banner(view) -> None:
             )
         else:
             st.info(
-                "수정을 마치면 [Argon 최종 검토 요청]을 누르십시오. 외부 LLM 은 그때만 호출됩니다."
+                "수정을 마치면 [AI 최종 검토 요청]을 누르십시오. 외부 LLM 은 그때만 호출됩니다."
             )
     elif state.status == "final_reviewing":
-        st.info("Argon 최종 검토 진행 중 — 편집은 잠깁니다.")
+        st.info("AI 최종 검토 진행 중 — 편집은 잠깁니다.")
     elif state.status == "final_reviewed":
         st.success(
             "최종 검토 완료 — 의견을 보고 문장별로 반영한 뒤 저장하거나, 바로 최종 마무리하십시오."
@@ -606,7 +606,7 @@ def final_review_panel(view, run_id: str) -> None:
         and state.draft_review_skipped == "no_review_llm"
     ):
         return
-    label = "Argon 최종 검토 다시 받기" if state.final_reviews else "Argon 최종 검토 요청"
+    label = "AI 최종 검토 다시 받기" if state.final_reviews else "AI 최종 검토 요청"
     if st.button(label, key=f"final_review_btn_{run_id}"):
         try:
             worker.call(assistant.manager.final_review(assistant.user, run_id))
@@ -627,7 +627,7 @@ def review_panel(view) -> None:
         if summary.status == "reviewing":
             st.caption("검토 진행 중…")
         return
-    kind = "최종 검토" if view.review.kind == "final" else "Argon 1차 검토 (초안 생성의 일부)"
+    kind = "최종 검토" if view.review.kind == "final" else "AI 1차 검토 (초안 생성의 일부)"
     title = f"{kind} 결과" + (
         f" — 최종 검토 {view.review.final_round}차" if view.review.kind == "final" else ""
     )
@@ -637,7 +637,7 @@ def review_panel(view) -> None:
             st.caption(
                 f"검증 통과 수정안 {len(payload['applied_ids'])}건을 "
                 f"v{payload['applied_version']} 에 "
-                "자동 반영했습니다 (Argon 보완). 나머지 의견은 문장 메모로 남았습니다."
+                "자동 반영했습니다 (AI 보완). 나머지 의견은 문장 메모로 남았습니다."
             )
         if payload["candidate_choices"]:  # Q7
             for key, pick in payload["candidate_choices"].items():

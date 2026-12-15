@@ -1,4 +1,4 @@
-"""실제 Gemini 4 Argon 왕복 — RRA_GEMINI_API_KEY 가 환경에 있을 때만 (CI 에서는 skip).
+"""실제 Gemini 4 AI 왕복 — RRA_GEMINI_API_KEY 가 환경에 있을 때만 (CI 에서는 skip).
 
 json_mode=auto 가 어떻게 끝나는지(response_format 수용 여부)를 확인해 llm.yaml 의
 providers.gemini.json_mode 기본값을 정한다. 키·응답 본문은 출력하지 않는다.

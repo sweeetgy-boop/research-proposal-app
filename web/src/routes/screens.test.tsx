@@ -154,8 +154,8 @@ describe("run 화면", () => {
     );
     expect(await screen.findByRole("heading", { name: "초안 본문" })).toBeInTheDocument();
     expect(await screen.findByText("2-다 연구 방법 및 주요내용")).toBeInTheDocument();
-    expect(screen.getAllByText("Argon 보완").length).toBeGreaterThan(0);
-    expect(await screen.findByRole("heading", { name: "Argon 1차 검토" })).toBeInTheDocument();
+    expect(screen.getAllByText("AI 보완").length).toBeGreaterThan(0);
+    expect(await screen.findByRole("heading", { name: "AI 1차 검토" })).toBeInTheDocument();
     expect(screen.getByText(/v2 에 1건 자동 반영/)).toBeInTheDocument();
     await expectNoA11yViolations(container);
   });

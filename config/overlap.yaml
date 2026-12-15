@@ -160,7 +160,7 @@ rerank:
 # same 만 차단. Argon 실패면 로컬 모델(local_stage, 로컬 슬롯 안), 둘 다 실패면 규칙 판정 + 화면 "AI 판정 실패 — 규칙 기준".
 judgment:
   enabled: true
-  stage: review
+  stage: judge            # llm.yaml stages.judge — 어느 모델인지는 llm.yaml 이름표(models)와 그 단계의 tier 가 정한다
   local_stage: clarify
   max_candidates: 10
   # 제한 시간 없음 (2026-10-28 밤 레인 A, ADR 0039): 느린 Argon 은 오류가 아니다 — 화면이 경과 초와 [취소] 를 보인다.

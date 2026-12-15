@@ -19,7 +19,7 @@ const ACK = "겹치는 과제를 확인했고, 차별화해서 진행합니다";
 
 test("겹치는 과제가 있으면 ② 에서 어떤 과제인지 보이고, 확인이 ③ 까지 남아 초안이 생성된다", async ({ page }) => {
   await login(page);
-  await fillIdea(page, " (중복)"); // 가짜 Argon 이 첫 후보를 '같다' 로 판정 → 겹치는 과제
+  await fillIdea(page, " (중복)"); // 가짜 AI가 첫 후보를 '같다' 로 판정 → 겹치는 과제
   await goPrecheck(page);
   const next = page.getByRole("button", { name: /다음: 선행연구 브리핑/ });
   const gate = page.getByTestId("overlap-gate");

@@ -7,7 +7,7 @@ function Harness({ fn }: { fn: (a: string, s: AbortSignal) => Promise<string> })
   return (
     <div>
       <button onClick={() => void call.run("x")}>시작</button>
-      <AiWaiting pending={call.pending} elapsed={call.elapsed} onCancel={call.cancel} what="Argon" />
+      <AiWaiting pending={call.pending} elapsed={call.elapsed} onCancel={call.cancel} what="AI" />
       <p data-testid="data">{call.data ?? "없음"}</p>
       <p data-testid="state">{call.cancelled ? "취소됨" : call.error ? "오류" : "정상"}</p>
     </div>
@@ -22,7 +22,7 @@ describe("useAiCall", () => {
     let resolve!: (v: string) => void;
     render(<Harness fn={() => new Promise<string>((r) => (resolve = r))} />);
     fireEvent.click(screen.getByText("시작"));
-    expect(screen.getByRole("status")).toHaveTextContent("Argon — 응답 기다리는 중 · 경과 0초");
+    expect(screen.getByRole("status")).toHaveTextContent("AI — 응답 기다리는 중 · 경과 0초");
     await act(async () => {
       vi.advanceTimersByTime(305_000); // 5분이 지나도 기다린다
     });

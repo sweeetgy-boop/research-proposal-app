@@ -22,7 +22,7 @@ def test_repo_config_sets_reranker_threshold_judgment_and_pilot_generic_terms(tm
     s = _settings(tmp_path)
     assert rerank_rule(s).threshold == 0.5
     cfg = same_judgment_config(s)
-    assert cfg["enabled"] and cfg["stage"] == "review" and cfg["max_candidates"] == 10
+    assert cfg["enabled"] and cfg["stage"] == "judge" and cfg["max_candidates"] == 10
     rule = keyword_rule(s)
     assert rule.core_min_hits == 1 and rule.min_hits == 2
     for term in ("부족", "정책", "상황", "인식", "필요한", "응용연구"):

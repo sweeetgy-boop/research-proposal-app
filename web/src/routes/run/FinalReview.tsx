@@ -113,7 +113,7 @@ export default function FinalReview() {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-lg font-semibold">⑤ 최종 검토</h2>
-          <p className="text-sm text-muted-foreground">최신 저장 버전(v{run.draft_version})을 Argon 이 최종 점검 관점으로 한 번 검토합니다. 이후 수정은 "최종 검토 이후 수정 n건"으로 표시됩니다.</p>
+          <p className="text-sm text-muted-foreground">최신 저장 버전(v{run.draft_version})을 AI가 최종 점검 관점으로 한 번 검토합니다. 이후 수정은 "최종 검토 이후 수정 n건"으로 표시됩니다.</p>
         </div>
         <Button
           onClick={() => {
@@ -188,7 +188,7 @@ export default function FinalReview() {
 
       {reviewing ? (
         <div aria-busy="true" className="space-y-2">
-          <AiWaiting pending={!cancelling} elapsed={elapsed} onCancel={cancel} what="Argon 최종 검토" />
+          <AiWaiting pending={!cancelling} elapsed={elapsed} onCancel={cancel} what="AI 최종 검토" />
           <SkeletonBlock lines={6} />
         </div>
       ) : run.flow.final_reviews === 0 ? (
@@ -199,7 +199,7 @@ export default function FinalReview() {
         <ProblemBanner error={review.error} onRetry={() => review.refetch()} />
       ) : review.data ? (
         <div className="rounded-lg border bg-card p-3">
-          <ReviewPanel review={review.data} title={`Argon 최종 검토 ${review.data.final_round ?? ""}차 (v${review.data.draft_version})`} />
+          <ReviewPanel review={review.data} title={`AI 최종 검토 ${review.data.final_round ?? ""}차 (v${review.data.draft_version})`} />
           <div className="mt-4 flex flex-wrap gap-2">
             <Link to={`/runs/${id}/edit`} className={buttonVariants({ variant: "outline" })}>의견 반영하러 가기</Link>
             <Link to={`/runs/${id}/submit-check`} className={buttonVariants()}>제출 전 점검 →</Link>

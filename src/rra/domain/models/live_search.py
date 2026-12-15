@@ -67,11 +67,16 @@ class LiveWidenConfig(BaseModel):
 class LiveKeywordConfig(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    stage: str = "review"  # Argon(gemini) — llm.yaml stages
-    local_stage: str = "clarify"  # Argon 실패 시 로컬 모델. 빈 문자열이면 로컬 생략
-    # 2026-12-14 6 → 15·10 (ADR 0083): Argon 검색어 호출이 4.5~8.0초(12회 중 8회가 6초 초과)였다
-    timeout_seconds: float = Field(default=15.0, gt=0, le=60)
+    # 외부 모델 단계(llm.yaml stages). 저장소 설정은 keywords(이름표 fast) — 그 단계가 없는 옛 설정
+    # 사본도 돌도록 기본값은 review 로 둔다
+    stage: str = "review"
+    local_stage: str = "clarify"  # 동시에 묻는 로컬 모델. 빈 문자열이면 로컬 생략
+    # 2026-12-15 (ADR 0085): 외부 모델과 로컬 모델에 동시에 묻는다. timeout_seconds 안에 외부 모델이
+    # 답하면 그 결과, 늦으면 로컬 결과. local_timeout_seconds 는 로컬을 기다리는 상한(시작부터),
+    # hard_timeout_seconds 는 로컬을 쓸 수 없을 때 외부 모델을 더 기다리는 상한 — 그 뒤가 규칙.
+    timeout_seconds: float = Field(default=8.0, gt=0, le=60)
     local_timeout_seconds: float = Field(default=10.0, gt=0, le=60)
+    hard_timeout_seconds: float = Field(default=15.0, gt=0, le=60)
 
 
 class LiveSearchConfig(BaseModel):

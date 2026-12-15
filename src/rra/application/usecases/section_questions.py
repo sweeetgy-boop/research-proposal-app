@@ -68,7 +68,7 @@ class SectionQuestionsResult:
 
 
 SOURCE_LABELS = {
-    "argon": "Argon 이 본문을 읽고 물음",
+    "argon": "AI가 본문을 읽고 물음",
     "local": "로컬 모델이 대신 물음",
     "checklist": "체크리스트로 물음",
     "strengthen": "빠진 요소는 없습니다 — 더 보강할 점을 묻습니다",
