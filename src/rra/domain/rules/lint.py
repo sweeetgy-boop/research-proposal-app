@@ -317,6 +317,7 @@ def photo_input_texts(req: ProposalRequest) -> list[str]:
     data = req.model_dump(exclude={"photos"})
     return [v for v in data.values() if isinstance(v, str) and v.strip()]
 
+
 PHOTO_ALERT_MESSAGES: dict[str, str] = {
     "photo_unreferenced": "본문이 사진 {n} 을(를) 가리키지 않습니다.",
     "photo_ref_unknown": "없는 사진 번호(사진 {n})를 가리킵니다.",
