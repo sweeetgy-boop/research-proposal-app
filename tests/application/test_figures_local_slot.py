@@ -60,7 +60,7 @@ SPECS = {"concept": CONCEPT, "process": PROCESS, "as_is_to_be": AS_IS}
 
 
 class Tracking:
-    """동시 실행 수를 재는 LLM fake. fail 이면 지연 뒤 ConnectionError (Argon 장애 자리)."""
+    """동시 실행 수를 재는 LLM fake. fail 이면 지연 뒤 ConnectionError (AI 장애 자리)."""
 
     def __init__(self, *, delay=0.02, fail=False):
         self.delay, self.fail = delay, fail
@@ -192,10 +192,10 @@ async def test_three_concurrent_runs_serialize_only_the_local_figure_fallback():
     for f in finals:
         v1 = mgr.store.load_version(USER, f.run_id, 1)
         assert sorted(x.kind for x in v1.figures) == ["as_is_to_be"]  # v2 기본 (연구기간 없음)
-        assert {x.spec_model for x in v1.figures} == {"local"}  # Argon 실패 → 로컬 대체
+        assert {x.spec_model for x in v1.figures} == {"local"}  # AI 실패 → 로컬 대체
     assert len(fig_local.calls) == 3  # run 3 × 그림 1
     assert fig_local.max_active == 1  # 로컬 대체는 한 번에 하나 (슬롯 안)
-    assert fig_argon.max_active > 1  # Argon 명세 호출은 run 끼리 겹친다 (슬롯 밖)
+    assert fig_argon.max_active > 1  # AI 명세 호출은 run 끼리 겹친다 (슬롯 밖)
     assert images.max_active > 1  # Nano Banana 도 겹친다
     assert slot.max_active == 1
 

@@ -13,7 +13,7 @@ const citations = [
 ];
 
 describe("근거 패널", () => {
-  it("발췌·배지(세부 확인 필요·이미지 판독·Argon 적합성)·판단 저장(POST evidence-decisions), axe 통과", async () => {
+  it("발췌·배지(세부 확인 필요·이미지 판독·AI 적합성)·판단 저장(POST evidence-decisions), axe 통과", async () => {
     const { calls } = mockFetch({
       [`/v1/runs/${id}/sentences/s%3Atech_importance%3A0/evidence`]: evidenceFx,
       [`/v1/runs/${id}/evidence-decisions`]: { run_id: id, status: "editing", ...version1, version: 3 },
@@ -26,11 +26,11 @@ describe("근거 패널", () => {
     expect(screen.getAllByText("세부 확인 필요")).toHaveLength(2);
     expect(screen.getByText("이미지 판독")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /원본 보기/ })).toHaveAttribute("href", "/search?q=openalex%3Afake-1");
-    expect(screen.getByText("Argon 부분")).toBeInTheDocument();
-    expect(screen.getByText("Argon 불일치")).toBeInTheDocument();
+    expect(screen.getByText("AI 부분")).toBeInTheDocument();
+    expect(screen.getByText("AI 불일치")).toBeInTheDocument();
     expect(screen.getByText("승인됨")).toBeInTheDocument();
     expect(screen.getByText("전략체계 초안(확인 전)")).toBeInTheDocument();
-    expect(screen.getByText(/Argon 판정: 근거가 문장을 뒷받침하지 않음/)).toBeInTheDocument();
+    expect(screen.getByText(/AI 판정: 근거가 문장을 뒷받침하지 않음/)).toBeInTheDocument();
     expect(screen.getByText("알리오 공시 연구보고서")).toBeInTheDocument();
     await expectNoA11yViolations(container);
 

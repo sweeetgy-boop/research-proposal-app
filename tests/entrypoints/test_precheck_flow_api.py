@@ -70,7 +70,7 @@ async def test_precheck_flow_choices_comparison_cards_polish_and_run(parts):
     ) as c:
         pre = (await c.post("/v1/precheck", json=IDEA, headers=AUTH)).json()
         # AI 같음 판정: 가짜 Argon 이 첫 후보를 same → 차단, 나머지는 차단 아님
-        assert pre["judgment"]["status"] == "ai" and pre["judgment"]["judged_by_label"] == "Argon"
+        assert pre["judgment"]["status"] == "ai" and pre["judgment"]["judged_by_label"] == "AI"
         assert pre["judgment"]["retry_available"] is False
         first = pre["alerts"][0]
         assert (

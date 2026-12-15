@@ -10,7 +10,7 @@ test.afterEach(async ({ page }) => {
   await page.unrouteAll({ behavior: "ignoreErrors" });
 });
 
-const TITLE = "AI(Argon) 연결 오류 — 로컬 모델로 대체 중";
+const TITLE = "AI 연결 오류 — 로컬 모델로 대체 중";
 
 async function argonDown(page: Page, gemini = "key_invalid") {
   await page.route("**/healthz", async (route) => {
@@ -22,7 +22,7 @@ async function argonDown(page: Page, gemini = "key_invalid") {
 
 const banner = (page: Page) => page.getByTestId("argon-status-banner");
 
-test("Argon 키 무효: 로그인 전 띠 없음 → 직원은 제목만, 관리자는 사유 줄까지", async ({ page }) => {
+test("AI 키 무효: 로그인 전 띠 없음 → 직원은 제목만, 관리자는 사유 줄까지", async ({ page }) => {
   await argonDown(page);
   await page.goto("/");
   await expect(page.getByRole("group", { name: "로그인 전" })).toBeVisible();

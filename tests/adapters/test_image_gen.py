@@ -35,6 +35,7 @@ def ok_response(data: bytes = b"JPEGDATA", mime: str = "image/jpeg"):
 
 def make(handler, **kw):
     kw.setdefault("limiter", RateLimiter(concurrency=2, per_minute=0))
+    kw.setdefault("model", "image-model-x")
     return GeminiImageGenerator(
         base_url=BASE,
         api_key="secret-key-123",
@@ -50,10 +51,10 @@ def test_native_base_url_and_endpoint_guard():
     assert isinstance(make(lambda r: httpx.Response(200)), ImageGeneratorPort)
     with pytest.raises(InsecureLLMEndpoint):
         GeminiImageGenerator(
-            base_url="https://evil.example/v1beta", api_key="k", allowed_hosts=HOSTS
+            base_url="https://evil.example/v1beta", api_key="k", model="m", allowed_hosts=HOSTS
         )
     with pytest.raises(LLMError):
-        GeminiImageGenerator(base_url=BASE, api_key=" ", allowed_hosts=HOSTS)
+        GeminiImageGenerator(base_url=BASE, api_key=" ", model="m", allowed_hosts=HOSTS)
 
 
 async def test_request_shape_key_header_and_response_parsing():

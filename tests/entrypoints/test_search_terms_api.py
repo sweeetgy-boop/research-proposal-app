@@ -14,7 +14,7 @@ from rra.settings import Settings
 from tests.entrypoints.test_api import AUTH, TOKEN
 
 IDEA = {
-    "title_hint": "궤도 틀림 예측 (중복)",  # 가짜 Argon 이 첫 후보를 '같다' 로 본다 → 겹치는 과제
+    "title_hint": "궤도 틀림 예측 (중복)",  # 가짜 AI가 첫 후보를 '같다' 로 본다 → 겹치는 과제
     "current_state": "궤도 틀림이 반복 발생함",
     "root_cause": "다짐 효과가 오래 가지 않음",
     "limitation": "주기적 보수로는 진행 속도를 반영하지 못함",

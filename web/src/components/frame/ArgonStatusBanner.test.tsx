@@ -6,7 +6,7 @@ import { expectNoA11yViolations, mockFetch, renderWithProviders } from "@/test/u
 import { Layout } from "@/components/Layout";
 import { ARGON_POLL_MS } from "@/api/hooks";
 
-const TITLE = "AI(Argon) 연결 오류 — 로컬 모델로 대체 중";
+const TITLE = "AI 연결 오류 — 로컬 모델로 대체 중";
 const health = (gemini: string | null) => ({
   status: "ok",
   ...(gemini === null ? {} : { llm: { gemini, since: "2026-11-03T16:14:49+09:00" } }),
@@ -18,7 +18,7 @@ afterEach(() => {
   clearSession();
 });
 
-describe("Argon 연결 오류 알림 띠", () => {
+describe("AI 연결 오류 알림 띠", () => {
   it("로그인 전에는 키 무효여도 띠가 없다", async () => {
     const { calls } = mockFetch({ "/healthz": health("key_invalid") });
     renderWithProviders(<Layout />, { route: "/" });
@@ -62,7 +62,7 @@ describe("Argon 연결 오류 알림 띠", () => {
     expect(screen.queryByTestId("argon-status-banner")).toBeNull();
   });
 
-  it("관리자: Argon 띠 + 운영 상태 줄(터널 내려감·로컬 모델 응답 없음)이 함께 보인다", async () => {
+  it("관리자: AI 띠 + 운영 상태 줄(터널 내려감·로컬 모델 응답 없음)이 함께 보인다", async () => {
     setSession("c5", "admin", "관리자");
     mockFetch({
       "/healthz": { ...health("unavailable"), tunnel: "down", llm: { gemini: "unavailable", since: null, local: "unavailable" } },
@@ -81,7 +81,7 @@ describe("Argon 연결 오류 알림 띠", () => {
   it.each([
     ["tunnel down", { tunnel: "down", local: "ok" }, "외부 접속 경로(Funnel) 내려감"],
     ["llm.local unavailable", { tunnel: "ok", local: "unavailable" }, "로컬 모델 응답 없음"],
-  ])("관리자: Argon 은 ok 여도 %s 이면 운영 상태 줄만 보인다", async (_name, ops, line) => {
+  ])("관리자: AI는 ok 여도 %s 이면 운영 상태 줄만 보인다", async (_name, ops, line) => {
     setSession("c6", "admin", "관리자");
     mockFetch({
       "/healthz": { status: "ok", tunnel: ops.tunnel, llm: { gemini: "ok", since: null, local: ops.local } },
@@ -96,7 +96,7 @@ describe("Argon 연결 오류 알림 띠", () => {
   });
 
   it.each([["staff", "직원"], ["guest", "공용 계정"]])(
-    "%s: 터널 내려감·로컬 모델 응답 없음은 보이지 않는다 (관리자 전용, Argon ok 면 띠 없음)",
+    "%s: 터널 내려감·로컬 모델 응답 없음은 보이지 않는다 (관리자 전용, AI ok 면 띠 없음)",
     async (kind, label) => {
       setSession("c7", kind, label);
       const { calls } = mockFetch({

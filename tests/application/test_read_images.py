@@ -174,7 +174,7 @@ def make_variant(n: int) -> bytes:
 
 
 async def test_photo_by_ocr_cache_skips_argon_and_logs_meta_only():
-    """OCR 캐시가 '글자 거의 없음·숫자 없음' 이면 사진 — Argon 호출 0, status photo, 로그는 메타만.
+    """OCR 캐시가 '글자 거의 없음·숫자 없음' 이면 사진 — AI 호출 0, status photo, 로그는 메타만.
     캐시가 없는 첫 실행에서는 사진으로 보지 않는다(OCR 뒤 판정)."""
     from rra.domain.rules.photo_filter import PhotoRule
 

@@ -35,7 +35,7 @@ test("정책 근거 추천에 연구용역(사내 발주) 문서가 나오지 �
   await panel.getByRole("button", { name: "닫기" }).last().click();
 });
 
-test("로컬 검토 불일치 문장의 Argon 제안 — [무시]는 버전 그대로, [반영]은 새 버전", async ({ page }) => {
+test("로컬 검토 불일치 문장의 AI 제안 — [무시]는 버전 그대로, [반영]은 새 버전", async ({ page }) => {
   await login(page);
   const first = await createRun(page);
   // 초안 화면: 문장 옆 "로컬 검토: …", 불일치 문장 아래 제안 카드 (자동 반영 없음)

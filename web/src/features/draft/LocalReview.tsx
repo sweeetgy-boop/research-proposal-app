@@ -85,7 +85,7 @@ export function LocalSuggestionCard({
   return (
     <div className="mt-1 space-y-1.5 rounded-md border border-warning/30 bg-apricot p-2 text-sm" data-testid="local-suggestion" aria-label="로컬 검토 제안">
       <div className="flex flex-wrap items-center gap-1.5">
-        <Badge variant="outline">Argon 제안</Badge>
+        <Badge variant="outline">AI 제안</Badge>
         {suggestion.action_label && <span className="font-medium">{suggestion.action_label}</span>}
         {status !== "open" && <Badge variant={status === "applied" ? "success" : status === "dismissed" ? "secondary" : "destructive"}>{suggestion.status_label}</Badge>}
         {suggestion.filtered && <span className="text-xs text-muted-foreground">(다시 쓴 문장이 근거 밖 내용이라 걸러져 빼기로 제안)</span>}
@@ -129,7 +129,7 @@ export function LocalSuggestionCard({
           </Button>
         </div>
       )}
-      <AiWaiting pending={retry.pending} elapsed={retry.elapsed} onCancel={retry.cancel} what="Argon 제안" />
+      <AiWaiting pending={retry.pending} elapsed={retry.elapsed} onCancel={retry.cancel} what="AI 제안" />
       <AiCancelledNote show={retry.cancelled} />
       <ProblemBanner error={error ?? retry.error} />
     </div>

@@ -136,7 +136,7 @@ export function PolicyCards({ load, polish, value, onChoose, busy, manual = true
         </div>
       </div>
       <p className="text-xs text-muted-foreground">
-        수집한 국토부 계획·공사 중장기 전략·감사 지적·정부 R&amp;D 공고에서 아이디어와 관련된 구간을 찾아, 인용한 구간 안에서만 쓴 안입니다(Argon, 실패하면 로컬 모델). 안마다 근거 문서가 겹치지 않습니다. 고른 안만 제안서 2-가-(1)에 들어갑니다.
+        수집한 국토부 계획·공사 중장기 전략·감사 지적·정부 R&amp;D 공고에서 아이디어와 관련된 구간을 찾아, 인용한 구간 안에서만 쓴 안입니다(AI, 실패하면 로컬 모델). 안마다 근거 문서가 겹치지 않습니다. 고른 안만 제안서 2-가-(1)에 들어갑니다.
       </p>
 
       {value && (

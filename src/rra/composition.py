@@ -323,10 +323,22 @@ def build_llm_status(settings: Settings | None = None):
 def build_llm_health(settings: Settings | None = None):
     """/healthz `llm` 값을 만드는 함수 — {gemini: ok|key_invalid|quota|unavailable|unknown, since}.
     열거값·시각만(인증 없는 공개 경로, domain/rules/llm_status.public_view)."""
+    from rra.config_loader import model_labels
     from rra.domain.rules.llm_status import public_view
 
+    settings = settings or load_settings()
     status = build_llm_status(settings)
-    return lambda: public_view(status.snapshot("gemini"))
+    # 화면이 보일 외부 모델 이름(llm.yaml providers.gemini.models 의 label) — 모델이 바뀌어도 화면
+    # 문구를 고치지 않게 여기서 내려 준다 (ADR 0084). 이름표가 없으면 칸을 싣지 않는다
+    labels = model_labels(settings)
+
+    def health() -> dict[str, Any]:
+        out = dict(public_view(status.snapshot("gemini")))
+        if labels:
+            out["models"] = dict(labels)
+        return out
+
+    return health
 
 
 def build_llm_check_client(
@@ -2111,6 +2123,13 @@ def build_image_generator(settings: Settings | None = None):
     key = settings.gemini_api_key.get_secret_value() if settings.gemini_api_key else ""
     providers = read_config("llm.yaml", settings).get("providers") or {}
     gemini = providers.get("gemini") or {}
+    image_model = str(gemini.get("image_model") or "").strip()
+    if not image_model:  # 모델 이름은 설정에만 둔다 (ADR 0084) — 없으면 기본 그림만
+        logging.getLogger("rra.composition").warning(
+            "figures.image_model_missing — llm.yaml providers.gemini.image_model 이 비어 있어 "
+            "그림 생성 모델 없이 기본 그림만 씁니다."
+        )
+        return None
     budget = None
     if cfg["daily_image_cap"] > 0:
         bkey = (str(cfg["budget_counter"]), cfg["daily_image_cap"])
@@ -2121,7 +2140,7 @@ def build_image_generator(settings: Settings | None = None):
     return GeminiImageGenerator(
         base_url=llm_cfg["base_url"],
         api_key=key,
-        model=str(gemini.get("image_model") or "gemini-3-pro-image"),
+        model=image_model,
         allowed_hosts=allowed_domains(settings),
         timeout_sec=float(llm_cfg["timeout"]["read"]),
         attempts=int(llm_cfg["retry"]["attempts"]),
@@ -3456,6 +3475,7 @@ def build_live_keywords(settings: Settings | None = None, *, llm=None, local_llm
         local=local,
         timeout=kcfg.timeout_seconds,
         local_timeout=kcfg.local_timeout_seconds,
+        hard_timeout=kcfg.hard_timeout_seconds,
         rule=keyword_rule(settings),
     )
 

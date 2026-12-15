@@ -74,14 +74,14 @@ test("17건 전체 경로: ② 선택 → 과제안 → 정책 작성안 → 생
   // AI 다시 쓰기 (Argon) — 후보 1개 이상
   await page.getByRole("button", { name: "2-다 연구 방법 및 주요내용 AI 다시 쓰기" }).click();
   const rw = page.getByRole("dialog", { name: /AI 다시 쓰기 — 2-다/ });
-  await expect(rw.getByText(/Argon 이 같은 지시·근거로 다시 씁니다/)).toBeVisible();
+  await expect(rw.getByText(/AI가 같은 지시·근거로 다시 씁니다/)).toBeVisible();
   await expect(rw.getByText(/새 후보 [1-9]\d*문장/)).toBeVisible();
   await rw.getByRole("button", { name: "닫기", exact: true }).last().click();
 
   // 보완 질문 (Argon) → 답 반영해 다시 쓰기
   await page.getByRole("button", { name: "2-가-(2) 기술적 중요도 보완 질문" }).click();
   const qd = page.getByRole("dialog", { name: /보완 질문 — 2-가-\(2\)/ });
-  await expect(qd.getByText("Argon 이 본문을 읽고 물음")).toBeVisible();
+  await expect(qd.getByText("AI가 본문을 읽고 물음")).toBeVisible();
   await qd.getByLabel(/국외 선행연구는/).fill("독일 DB 가 예측 정비를 도입함");
   await qd.getByRole("button", { name: /답 반영해 다시 쓰기/ }).click();
   const rw2 = page.getByRole("dialog", { name: /AI 다시 쓰기 — 2-가-\(2\)/ });
@@ -116,7 +116,7 @@ test("17건 전체 경로: ② 선택 → 과제안 → 정책 작성안 → 생
 
   // ⑤ 최종 검토 → 제출 전 점검 (한국어 설명·일괄 승인·제안값 확정)
   await page.getByRole("button", { name: "최종 검토 요청" }).click();
-  await expect(page.getByRole("heading", { name: /Argon 최종 검토/ })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("heading", { name: /AI 최종 검토/ })).toBeVisible({ timeout: 30_000 });
   await clean(page);
   await subnav(page, "제출 전 점검").click();
   await expect(page.getByRole("heading", { name: "제출 전 점검" })).toBeVisible();

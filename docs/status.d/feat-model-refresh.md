@@ -1,0 +1,1 @@
+- 2026-12-15 모델 최신화(ADR 0084·0085): `config/llm.yaml providers.gemini.models` 이름표(main·fast — 지금 둘 다 gemini-4-carbon), 단계 `keywords`·`judge`·`diagnose` 는 fast. 검색어는 외부·로컬 동시 요청. 측정 `docs/model-refresh-2026-12-15.md`.

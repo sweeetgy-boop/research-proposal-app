@@ -50,7 +50,7 @@ export const STEP_LABELS: Record<string, string> = {
   sections: "섹션 작성",
   sections_sum: "섹션별 작성 시간 합계",
   finalize: "규칙 검사·첫 버전 저장",
-  draft_review: "Argon 1차 검토",
+  draft_review: "AI 1차 검토",
   figures: "그림 만들기",
   clarify: "입력 보강",
   live_search: "실시간 자료 검색",
@@ -122,7 +122,7 @@ export function referenceRankLabel(rank: number | null | undefined, total: numbe
 
 /** Argon(Gemini) 연결 상태 알림 띠 (ADR 0055) — /healthz `llm.gemini` 열거값 → 화면 문구.
  *  ok·unknown(기록 없음)·모르는 값이면 띠를 내지 않는다. 사유 줄은 관리자에게만. 코드는 화면에 내지 않는다. */
-export const ARGON_DOWN_TITLE = "AI(Argon) 연결 오류 — 로컬 모델로 대체 중";
+export const ARGON_DOWN_TITLE = "AI 연결 오류 — 로컬 모델로 대체 중";
 export const ARGON_REASON_LABELS: Record<string, string> = {
   key_invalid: "API 키 확인 필요",
   quota: "사용 한도 초과",
@@ -147,7 +147,7 @@ export function opsAlertLines(ops: { tunnel?: string | null; local?: string | nu
 
 /** provider 이름 → 화면 이름 */
 export function providerLabel(provider: string | null | undefined): string {
-  if (provider === "gemini") return "Argon";
+  if (provider === "gemini") return "AI";
   if (provider === "mlx" || provider === "local") return "로컬 모델";
   return "외부 모델";
 }

@@ -1,4 +1,4 @@
-"""[G] MakeFigures — 명세(Argon → 로컬, 교정 1회)·검사·밑그림·Nano Banana 1회·실패면 기본 그림·
+"""[G] MakeFigures — 명세(AI → 로컬, 교정 1회)·검사·밑그림·Nano Banana 1회·실패면 기본 그림·
 말로 고치기(명세 변경 → 밑그림 → 새로 그림, 편집 호출 없음)·동시 생성."""
 
 import json
@@ -190,7 +190,7 @@ def _baseline(spec, caption=""):
 
 
 async def test_words_text_change_becomes_spec_change_then_redraw_from_new_baseline():
-    """[2] 글자 변경 요청 → Argon 명세 변경 → 검사 → 새 밑그림 → generate(밑그림 참고).
+    """[2] 글자 변경 요청 → AI 명세 변경 → 검사 → 새 밑그림 → generate(밑그림 참고).
     이미지 편집(edit) 호출은 쓰지 않는다."""
     new = _changed_concept("이상 구간 조기 발견")
     argon = FakeLLM(
@@ -309,7 +309,7 @@ async def test_words_invalid_spec_change_is_rejected_with_reason_and_no_image_ca
         await uc.edit_by_words(
             _fig(), "해결 방안을 바꿔", sections=SECTIONS, request=REQ, snapshot=SNAP
         )
-    assert str(err.value) == "figure_box_empty"  # 먼저 답한 Argon 의 사유
+    assert str(err.value) == "figure_box_empty"  # 먼저 답한 AI의 사유
     assert len(argon.calls) == 2 and "[형식 교정" in argon.calls[1]  # 교정 재요청 1회
     assert "인공지능 로봇 도입" in argon.calls[1]  # 무엇이 근거 밖인지 알려 준다
     assert len(local.calls) == 2 and images.calls == []

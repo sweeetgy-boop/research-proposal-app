@@ -77,7 +77,7 @@ export function SectionQuestions({
       open={sectionKey !== null}
       onClose={onClose}
       title={`보완 질문 — ${sectionKey ? sectionTitle(sectionKey) : ""}`}
-      description="Argon 이 본문·근거·양식 작성 지침을 읽고 빠지거나 약한 부분을 묻습니다. 답은 초안을 바꾸지 않고 저장되며, AI 다시 쓰기 때 [제안자 보완 메모]로 들어갑니다."
+      description="AI가 본문·근거·양식 작성 지침을 읽고 빠지거나 약한 부분을 묻습니다. 답은 초안을 바꾸지 않고 저장되며, AI 다시 쓰기 때 [제안자 보완 메모]로 들어갑니다."
       footer={
         data ? (
           <>
@@ -97,7 +97,7 @@ export function SectionQuestions({
         ) : undefined
       }
     >
-      {waiting && <AiWaiting pending elapsed={elapsed} onCancel={cancel} what="Argon 보완 질문" className="mb-3" />}
+      {waiting && <AiWaiting pending elapsed={elapsed} onCancel={cancel} what="AI 보완 질문" className="mb-3" />}
       {cancelled ? (
         <div className="space-y-2">
           <AiCancelledNote show />

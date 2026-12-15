@@ -9,6 +9,7 @@ import { useLoggedIn } from "@/auth/useSession";
 import { LoginDialogProvider } from "@/features/auth/LoginDialog";
 import { useDeployVersion } from "@/api/hooks";
 import { formatDeployedAt } from "@/lib/deployVersion";
+import { aiModelsLine, aiModelsOf } from "@/lib/aiModels";
 import { runStepFromSub } from "@/lib/runSteps";
 import { GlobalSearch } from "@/features/globalsearch/GlobalSearch";
 
@@ -37,7 +38,9 @@ export function Layout() {
  *  아래 이동 막대(StepNavBar)는 사이드바 오른쪽에 붙고 높이(--stepnav-h)만큼 본문을 띄운다. */
 function Frame() {
   const loggedIn = useLoggedIn();
-  const version = useDeployVersion().data?.version;
+  const health = useDeployVersion().data;
+  const version = health?.version;
+  const aiLine = aiModelsLine(aiModelsOf(health));
   const { pathname } = useLocation();
   const [menuOpen, setMenuOpen] = React.useState(false);
   const closeMenu = React.useCallback(() => setMenuOpen(false), []);
@@ -68,6 +71,11 @@ function Frame() {
           {version?.short && (
             <p className="mt-1 font-mono" data-testid="deploy-version" aria-label="배포 버전">
               버전 {version.short} · 배포 {formatDeployedAt(version.deployed_at)}
+            </p>
+          )}
+          {aiLine && (
+            <p className="mt-1" data-testid="ai-models" aria-label="사용 중인 AI 모델">
+              {aiLine}
             </p>
           )}
         </footer>

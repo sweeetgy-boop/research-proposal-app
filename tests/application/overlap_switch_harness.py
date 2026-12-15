@@ -204,7 +204,7 @@ def verdict_answer(case: dict[str, Any], ids: list[str]) -> str:
 
 
 class CaseLLM(FakeLLM):
-    """프롬프트의 <doc id="…"> 순서대로 판정을 돌려주는 가짜 Argon."""
+    """프롬프트의 <doc id="…"> 순서대로 판정을 돌려주는 가짜 AI."""
 
     def __init__(self, case: dict[str, Any]):
         super().__init__([])

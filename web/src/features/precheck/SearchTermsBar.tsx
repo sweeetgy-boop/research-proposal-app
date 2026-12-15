@@ -9,6 +9,14 @@ import { UntrustedText } from "@/components/UntrustedText";
 import { addTerm, autoTerms, originOf, removeTerm, sameTerms, termCount, viewTerms, type TermLang } from "./searchTerms";
 
 const ORIGIN_LABEL: Record<string, string> = { auto: "자동", user: "직접 추가" };
+/** 자동 검색어를 외부 AI 가 아닌 쪽이 만들었을 때 칩에 붙이는 표시 (ADR 0085) */
+const AUTO_SOURCE_LABEL: Record<string, string> = { local: "자동 · 로컬 모델", rule: "자동 · 단순" };
+export const LOCAL_TERMS_NOTE = "AI 응답이 늦어 로컬 모델이 만든 검색어입니다. 필요하면 고쳐서 다시 검색해 보세요.";
+/** 칩의 출처 글 — 직접 추가 · 자동(외부 AI) · 자동 · 로컬 모델 · 자동 · 단순(규칙) */
+export function chipLabel(origin: "auto" | "user", source: string | null | undefined): string {
+  if (origin === "auto" && source && AUTO_SOURCE_LABEL[source]) return AUTO_SOURCE_LABEL[source];
+  return ORIGIN_LABEL[origin] ?? "자동";
+}
 export const SIMPLE_TERMS_NOTE = "자동 검색어가 단순하게 만들어졌습니다. 고쳐서 다시 검색해 보세요.";
 export const EMPTY_TERMS_NOTE = "검색어가 없습니다 — 검색어를 하나 이상 넣거나 [처음 검색어로 되돌리기] 를 눌러 주세요.";
 
@@ -70,9 +78,9 @@ export function SearchTermsBar({
           draft[lang].map((term) => {
             const origin = originOf(view, lang, term);
             return (
-              <Badge key={term} variant={origin === "user" ? "default" : "outline"} className="gap-1 whitespace-normal py-1" data-testid="term-chip" data-origin={origin}>
+              <Badge key={term} variant={origin === "user" ? "default" : "outline"} className="gap-1 whitespace-normal py-1" data-testid="term-chip" data-origin={origin} data-source={origin === "auto" ? (view.source ?? "ai") : undefined}>
                 <UntrustedText text={term} />
-                <span className="text-[0.65rem] opacity-70">{ORIGIN_LABEL[origin]}</span>
+                <span className="text-[0.65rem] opacity-70">{chipLabel(origin, view.source)}</span>
                 <button
                   type="button"
                   className="-mr-1 rounded-full p-0.5 hover:bg-foreground/10 focus-visible:outline focus-visible:outline-2"
@@ -105,6 +113,11 @@ export function SearchTermsBar({
       {view.simple && !changed && (
         <p role="status" className="rounded-md border border-warning/30 bg-apricot px-3 py-2 text-sm text-apricot-foreground" data-testid="search-terms-simple">
           {SIMPLE_TERMS_NOTE}
+        </p>
+      )}
+      {view.source === "local" && !view.edited && !changed && (
+        <p role="status" className="text-xs text-muted-foreground" data-testid="search-terms-local">
+          {LOCAL_TERMS_NOTE}
         </p>
       )}
       <dl className="space-y-1.5">

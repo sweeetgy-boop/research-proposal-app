@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { vi } from "vitest";
 import { expectNoA11yViolations, renderWithProviders } from "@/test/utils";
 import type { SearchTermsView } from "@/api/types-precheck";
-import { EMPTY_TERMS_NOTE, SIMPLE_TERMS_NOTE, SearchTermsBar } from "./SearchTermsBar";
+import { EMPTY_TERMS_NOTE, LOCAL_TERMS_NOTE, SIMPLE_TERMS_NOTE, SearchTermsBar, chipLabel } from "./SearchTermsBar";
 import { addTerm, cleanTerm, sameTerms, termLang } from "./searchTerms";
 
 const VIEW: SearchTermsView = {
@@ -128,5 +128,35 @@ describe("자동 검색어가 단순하게 만들어졌을 때 (ADR 0083)", () =
   it("모델이 만든 검색어나 제안자가 고친 검색어에는 안내가 없다", () => {
     setup(VIEW);
     expect(screen.queryByTestId("search-terms-simple")).toBeNull();
+  });
+});
+
+describe("② 자동 검색어를 만든 쪽 표시 (ADR 0085)", () => {
+  it("외부 AI 가 만든 검색어(source ai·값 없음)는 종전처럼 '자동' 만 보인다", () => {
+    setup({ ...VIEW, source: "ai" });
+    expect(screen.getAllByTestId("term-chip")[0]).toHaveAttribute("data-source", "ai");
+    expect(chips()[0]).toBe("auto:비둘기 유입 감지자동");
+    expect(screen.queryByTestId("search-terms-local")).toBeNull();
+  });
+
+  it("로컬 모델이 만든 검색어는 칩에 '자동 · 로컬 모델' 과 안내 한 줄", () => {
+    setup({ ...VIEW, source: "local" });
+    expect(chips().slice(0, 3)).toEqual(["auto:비둘기 유입 감지자동 · 로컬 모델", "auto:조류 퇴치 설비자동 · 로컬 모델", "auto:pigeon deterrent자동 · 로컬 모델"]);
+    expect(screen.getAllByTestId("term-chip")[0]).toHaveAttribute("data-source", "local");
+    expect(screen.getByTestId("search-terms-local")).toHaveTextContent(LOCAL_TERMS_NOTE);
+    expect(screen.queryByTestId("search-terms-simple")).toBeNull();
+  });
+
+  it("규칙 검색어는 칩에 '자동 · 단순' 과 고쳐 보라는 안내", () => {
+    setup({ ...VIEW, source: "rule", simple: true });
+    expect(chips()[0]).toBe("auto:비둘기 유입 감지자동 · 단순");
+    expect(screen.getByTestId("search-terms-simple")).toHaveTextContent(SIMPLE_TERMS_NOTE);
+    expect(screen.queryByTestId("search-terms-local")).toBeNull();
+  });
+
+  it("직접 추가한 칩에는 출처 표시를 붙이지 않는다", () => {
+    expect(chipLabel("user", "local")).toBe("직접 추가");
+    expect(chipLabel("auto", "local")).toBe("자동 · 로컬 모델");
+    expect(chipLabel("auto", undefined)).toBe("자동");
   });
 });

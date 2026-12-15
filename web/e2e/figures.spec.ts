@@ -75,7 +75,7 @@ test.describe("[G] 그림 카드", () => {
     // ⑤ 최종 검토 (마무리 조건)
     await subnav(page, "최종 검토").click();
     await page.getByRole("button", { name: "최종 검토 요청" }).click();
-    await expect(page.getByRole("heading", { name: /Argon 최종 검토/ })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole("heading", { name: /AI 최종 검토/ })).toBeVisible({ timeout: 30_000 });
 
     // ⑥ 최종 마무리: 확인 전 그림 알림 + 마무리 전 확인 대화상자 → 취소
     await subnav(page, "최종 마무리").click();

@@ -92,7 +92,7 @@ RECOMMEND_DESCRIPTION = (
     "rra_generate 에 넘긴다."
 )
 FINAL_REVIEW_DESCRIPTION = (
-    "⑤ Argon 최종 검토를 최신 저장 버전으로 1회 요청한다 (다시 받기도 이 도구, 횟수 기록). "
+    "⑤ AI 최종 검토를 최신 저장 버전으로 1회 요청한다 (다시 받기도 이 도구, 횟수 기록). "
     "임시 편집이 있으면 먼저 저장. 결과는 rra_get_final_review 로. 1차 검토(rra_review)는 "
     "초안 생성의 일부로 자동."
 )
@@ -100,7 +100,7 @@ GET_FINAL_REVIEW_DESCRIPTION = (
     "최종 검토 결과(점수·1차 대비 변화·의견·수정안). round_no 는 최종 검토 차수."
 )
 VERSIONS_DESCRIPTION = (
-    "초안 버전 목록 — 번호·시각·만든 경로(로컬 생성/Argon 보완/제안자 편집/최종 검토 반영/복원)."
+    "초안 버전 목록 — 번호·시각·만든 경로(로컬 생성/AI 보완/제안자 편집/최종 검토 반영/복원)."
 )
 DIFF_DESCRIPTION = "두 버전의 섹션·문장 단위 차이."
 RESTORE_DESCRIPTION = "이전 버전 내용으로 새 버전을 만든다 (기존 버전은 남는다)."

@@ -141,7 +141,8 @@ async def test_fake_mode_healthz_llm_is_unknown_unless_simulated(
     assert body["status"] == "ok" and "version" in body
     assert body["llm"]["gemini"] == expected
     # tunnel·llm.local 은 상태 파일(없음) 기준 unknown — 가짜 모드도 칸은 있다 (healthz-status.md)
-    assert set(body["llm"]) == {"gemini", "since", "local"}
+    # models = 화면에 보일 AI 모델 이름(설정의 이름표, ADR 0084)
+    assert set(body["llm"]) == {"gemini", "since", "local", "models"}
     assert body["llm"]["local"] == "unknown" and body["tunnel"] == "unknown"
     assert (body["llm"]["since"] is None) == (env is None)
 
@@ -571,7 +572,7 @@ def test_cli_api_refuses_without_token(monkeypatch, capsys):
 
 # ── 가짜 모드 (RRA_FAKE_LLM=1) — composition 이 가짜 LLM(작성·검토)·메모리 저장소를 끼운다 ──
 async def test_fake_mode_runs_the_whole_flow_deterministically_without_db_or_model(tmp_path):
-    """가짜 모드: 가짜 Argon 이 섹션을 쓰고(writer=gemini, ADR 0032), e2e 화면을 위해 1차 검토는
+    """가짜 모드: 가짜 AI가 섹션을 쓰고(writer=gemini, ADR 0032), e2e 화면을 위해 1차 검토는
     켠 채로(build_api) v2 자동 반영 → 편집 → 최종 검토 → 마무리."""
     from pydantic import SecretStr
 
@@ -629,7 +630,7 @@ async def test_fake_mode_runs_the_whole_flow_deterministically_without_db_or_mod
         method = next(s for s in draft["sections"] if s["key"] == "method")
         assert method["sentences"][0]["origin"] == "argon"
         v2 = (await c.get(f"/v1/runs/{run_id}/draft", params={"version": 2}, headers=AUTH)).json()
-        assert v2["origin"] == "argon" and v2["origin_label"] == "Argon 보완"
+        assert v2["origin"] == "argon" and v2["origin_label"] == "AI 보완"
         assert any(a["kind"] == "section" for a in v2["annotations"])  # 섹션 의견은 메모로
         # ④ 저장 → ⑤ 최종 검토(가짜 Argon) → final_reviewed
         r = await c.post(

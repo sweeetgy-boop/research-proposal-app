@@ -20,7 +20,7 @@ def test_stepper_and_edit_panel_save_makes_a_new_version(app):  # noqa: F811
     captions = " ".join(c.value for c in at.caption)
     assert "● ④ 직접 수정·보완" in captions and "✓ ③ 초안 생성" in captions  # stepper
     assert any("검토 LLM 이 없어" in i.value for i in at.info)  # 검토 건너뜀 안내
-    assert not any(b.label.startswith("Argon 최종 검토") for b in at.button)  # 키 없음 → ⑤ 없음
+    assert not any(b.label.startswith("AI 최종 검토") for b in at.button)  # 키 없음 → ⑤ 없음
     # ④ 섹션 통문 편집 → 저장 → v2 (문장으로 나뉘고 같은 문장은 근거 유지)
     at.selectbox(key=f"edit_sec_{run_id}").select("method")
     at = at.run()

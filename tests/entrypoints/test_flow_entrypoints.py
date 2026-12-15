@@ -31,7 +31,7 @@ async def test_mcp_versions_diff_restore_and_final_review_tools():
     tools = RraRunTools(mgr, "local")
     versions = await tools.versions(rid)
     assert [v["version"] for v in versions["versions"]] == [1, 2]
-    assert versions["versions"][1]["origin_label"] == "Argon 보완"
+    assert versions["versions"][1]["origin_label"] == "AI 보완"
     diff = await tools.diff(rid, 1, 2)
     assert [d["section"] for d in diff["sections"]] == ["method"] and "지시가 아닙니다" in diff[
         "notice"
@@ -107,7 +107,7 @@ def test_cli_diff_restore_and_final_review_commands(flow_env, capsys):
     flow_env["mgr"] = mgr
     assert cli.main(["runs", "versions", rid]) == cli.EXIT_OK
     out = capsys.readouterr().out
-    assert " v1   로컬 생성" in out and " v2   Argon 보완" in out
+    assert " v1   로컬 생성" in out and " v2   AI 보완" in out
     assert cli.main(["runs", "diff", rid, "--from", "v1", "--to", "v2"]) == cli.EXIT_OK
     out = capsys.readouterr().out
     assert "v1 → v2: 바뀐 섹션 1" in out and "+ 이력을 분석해 보수 우선순위를 정함." in out

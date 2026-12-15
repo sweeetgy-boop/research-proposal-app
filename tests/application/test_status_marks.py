@@ -92,7 +92,7 @@ def test_status_only_legacy_versions_fold_and_descriptions_use_real_diff():
     edited = [Section(key="objective", sentences=[Sentence(text="고친 문장임.")])]
     v3 = _v(3, figures=c1, sections=edited, note="수정")
     rows = version_rows([v1, v2, v3], writer="gemini", local_sections=2)
-    assert rows[0].origin_label == "Argon 작성(일부 로컬)" and rows[0].description == "초안 작성"
+    assert rows[0].origin_label == "AI 작성(일부 로컬)" and rows[0].description == "초안 작성"
     assert rows[1].status_only and rows[1].changed_sections == []
     assert rows[1].marks == ["그림 확인 — 연구 개념도"]
     assert rows[1].description == "그림 확인 — 연구 개념도"  # "그림 confirm" 이 아니라
@@ -101,7 +101,7 @@ def test_status_only_legacy_versions_fold_and_descriptions_use_real_diff():
     assert note_label("그림 words", ["추진 체계도"]) == "그림 말로 고치기 — 추진 체계도"
     assert note_label("내 메모") == "내 메모"
     assert figure_name(_fig()) == "연구 개념도"
-    assert writer_label("gemini") == "Argon 작성" and writer_label("local") == "로컬 작성"
+    assert writer_label("gemini") == "AI 작성" and writer_label("local") == "로컬 작성"
 
 
 def test_change_count_splits_changes_and_confirmations():
@@ -188,7 +188,7 @@ async def test_dismiss_mark_reaches_finalize(repo):
 
 
 class _BlockingLLM:
-    """최종 검토가 끝나지 않는 Argon — [취소] 시험용."""
+    """최종 검토가 끝나지 않는 AI — [취소] 시험용."""
 
     def __init__(self):
         import asyncio

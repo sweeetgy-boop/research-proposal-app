@@ -88,7 +88,7 @@ const PRE: PrecheckFlowOut = {
   notice: "참고 자료",
   blocking: true,
   alerts: ALERTS,
-  judgment: { status: "ai", judged_by: "argon", judged_by_label: "Argon", message: "Argon 이 판정했습니다 — '같다' 만 차단합니다.", retry_available: false, candidates: 2, provider: "gemini", model: "argon", calls: 1 },
+  judgment: { status: "ai", judged_by: "argon", judged_by_label: "AI", message: "AI가 판정했습니다 — '같다' 만 차단합니다.", retry_available: false, candidates: 2, provider: "gemini", model: "argon", calls: 1 },
   core_keywords: ["궤도 틀림"],
   recommendations: CARDS,
 };
@@ -103,7 +103,7 @@ const TABLE: ComparisonFlow = {
   proposal: { doc_id: null, title: "원래 가제", tier: null, similarity: null, blocking: false, basis: null, title_only: false, cells: { objective: "원래 목표", method: "검측 이력 분석", scope: "정보 없음", outcome: "정보 없음", differentiation: "기간을 봄" } },
   projects: [{ doc_id: "own:2", title: "궤도 틀림 진행 예측", tier: "own", similarity: 0.86, blocking: false, basis: "summary", title_only: false, cells: { objective: "진행 속도를 예측함.", method: "정보 없음", scope: "정보 없음", outcome: "정보 없음", differentiation: "—" } }],
   extraction: "ai",
-  extraction_label: "기존 과제 칸은 Argon 가 요약·초록 원문에서 뽑은 문장입니다(원문 밖 내용 없음).",
+  extraction_label: "기존 과제 칸은 AI 가 요약·초록 원문에서 뽑은 문장입니다(원문 밖 내용 없음).",
 };
 
 describe("② 행별 선택 규칙", () => {
@@ -176,7 +176,7 @@ describe("② 화면 조각", () => {
 
   it("직접 고치기 — 칸 하나만 [AI로 다듬기], 원래 아이디어와 비교 (axe 0)", async () => {
     const { calls } = mockFetch({
-      "/v1/precheck/plan/polish": { notice: "", field: "goal", text: "다듬은 목표임", changed: true, by: "argon", by_label: "Argon", reason: null },
+      "/v1/precheck/plan/polish": { notice: "", field: "goal", text: "다듬은 목표임", changed: true, by: "argon", by_label: "AI", reason: null },
     });
     const onConfirm = vi.fn();
     const fields = { title_hint: "원래 가제", goal: "원래 목표", method: "", scope: "", differentiation: "" };
@@ -184,7 +184,7 @@ describe("② 화면 조각", () => {
     await userEvent.click(screen.getByRole("button", { name: "연구목표 AI로 다듬기" }));
     expect(await screen.findByDisplayValue("다듬은 목표임")).toBeInTheDocument();
     expect(JSON.parse(String(calls[0]!.init!.body)).field).toBe("goal");
-    expect(screen.getByText("Argon 가 다듬었습니다.")).toBeInTheDocument();
+    expect(screen.getByText("AI 가 다듬었습니다.")).toBeInTheDocument();
     expect(screen.getByText("원래 아이디어와 다른 칸 1개")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "이 내용으로 확정" }));
     expect(onConfirm.mock.calls[0]![0].goal).toBe("다듬은 목표임");

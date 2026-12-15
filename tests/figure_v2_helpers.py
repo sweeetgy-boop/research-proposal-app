@@ -157,7 +157,7 @@ def rewrite_rows(prompt: str) -> list[dict[str, Any]]:
 
 
 def shorter_phrases(prompt: str) -> dict[str, Any]:
-    """가짜 Argon 의 다시 쓰기 — 칸마다 현재 글자에서 상한 안의 뒤쪽 온전한 낱말 묶음(끝 낱말의
+    """가짜 AI의 다시 쓰기 — 칸마다 현재 글자에서 상한 안의 뒤쪽 온전한 낱말 묶음(끝 낱말의
     조사는 던다). 실제 모델처럼 '뜻이 완결된 짧은 구절' 을 돌려준다."""
     from rra.domain.rules.figure_phrases import complete_window
 

@@ -59,7 +59,7 @@ test("단계 표시 이동 → 입력 변경 다시 쓰기 → 제출 전 점검
   await steps(page).getByRole("link", { name: /최종 검토/ }).click();
   await expect(page).toHaveURL(new RegExp(`/runs/${id}/final-review$`));
   await page.getByRole("button", { name: "최종 검토 요청" }).click();
-  await expect(page.getByRole("heading", { name: /Argon 최종 검토/ })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("heading", { name: /AI 최종 검토/ })).toBeVisible({ timeout: 30_000 });
 
   // 제출 전 점검 — 코드 대신 한국어, 근거 일괄 승인·제안값 확정
   await subnav(page, "제출 전 점검").click();

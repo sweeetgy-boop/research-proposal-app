@@ -186,7 +186,7 @@ async def test_chosen_direction_is_injected_into_objective_method_and_overlap_pr
 
 
 async def test_argon_failure_logs_kind_and_fallback_without_message(caplog):
-    """ADR 0055 덧붙임 — Argon 실패를 로그 없이 삼키지 않는다: 사유 열거값·대체 대상만."""
+    """ADR 0055 덧붙임 — AI 실패를 로그 없이 삼키지 않는다: 사유 열거값·대체 대상만."""
     import logging
 
     caplog.set_level(logging.WARNING, logger="rra.differentiate")

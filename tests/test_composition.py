@@ -450,6 +450,7 @@ providers:
   gemini:
     base_url: https://generativelanguage.googleapis.com/v1beta/openai/
     model: gemini-4-argon
+    image_model: image-model-x
     json_mode: auto
     reasoning_effort: low
 stages:
@@ -509,6 +510,33 @@ def test_gemini_llm_records_argon_status_in_the_data_dir_and_mlx_does_not(gemini
     status.record("gemini", "key_invalid")
     view = health()
     assert view["gemini"] == "key_invalid" and set(view) == {"gemini", "since"}
+
+
+def test_healthz_llm_carries_the_model_names_from_the_table(tmp_path):
+    """ADR 0084 — 화면이 보일 외부 모델 이름은 설정의 이름표(label)에서 온다. 저장소 설정에는
+    이름표가 있고, 이름표가 없는 설정이면 models 칸 자체가 없다."""
+    from rra.composition import build_llm_health
+    from rra.settings import Settings
+
+    shipped = Settings(_env_file=None, data_dir=tmp_path / "d")
+    view = build_llm_health(shipped)()
+    assert set(view) == {"gemini", "since", "models"}
+    assert set(view["models"]) == {"main", "fast"} and all(view["models"].values())
+
+
+def test_image_generator_is_off_when_the_config_names_no_image_model(gemini_dir, tmp_path, caplog):
+    """그림 모델 이름은 설정에만 둔다 — 비어 있으면 생성기 없이(기본 그림만) 경고 한 줄."""
+    import yaml
+
+    from rra.composition import build_image_generator
+
+    cfg = yaml.safe_load((gemini_dir / "llm.yaml").read_text(encoding="utf-8"))
+    cfg["providers"]["gemini"].pop("image_model", None)
+    (gemini_dir / "llm.yaml").write_text(yaml.safe_dump(cfg, allow_unicode=True), encoding="utf-8")
+    s = settings_for(gemini_dir, gemini_api_key="gk-test-not-real", data_dir=tmp_path / "d")
+    with caplog.at_level("WARNING"):
+        assert build_image_generator(s) is None
+    assert any("figures.image_model_missing" in r.getMessage() for r in caplog.records)
 
 
 def test_image_generator_and_recommend_stage_share_the_argon_status_file(gemini_dir, tmp_path):

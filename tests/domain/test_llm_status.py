@@ -1,4 +1,4 @@
-"""Argon 연결 상태 규칙 (ADR 0055) — 실패 종류 → 상태, since 유지, 공개 표시는 열거값·시각만."""
+"""AI 연결 상태 규칙 (ADR 0055) — 실패 종류 → 상태, since 유지, 공개 표시는 열거값·시각만."""
 
 from __future__ import annotations
 

@@ -4,8 +4,8 @@ import { cn } from "@/lib/utils";
 
 const COLOR: Record<string, string> = {
   "AI 작성": "border-origin-local text-origin-local",
-  "Argon 보완": "border-origin-argon text-origin-argon",
-  "Argon 추가": "border-origin-added text-origin-added",
+  "AI 보완": "border-origin-argon text-origin-argon",
+  "AI 추가": "border-origin-added text-origin-added",
   "제안자 수정": "border-origin-edit text-origin-edit",
   "제안자 입력": "border-origin-edit text-origin-edit",
   "앱 규칙": "border-origin-local text-origin-local",

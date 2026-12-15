@@ -489,7 +489,7 @@ const ALERT: PrecheckAlert = {
   judged_by: "argon",
   merged_ids: [],
 };
-const JUDGED = { status: "ai" as const, judged_by: "argon", judged_by_label: "Argon", message: "Argon 이 판정했습니다.", retry_available: false, candidates: 1, provider: "gemini", model: "argon", calls: 1 };
+const JUDGED = { status: "ai" as const, judged_by: "argon", judged_by_label: "AI", message: "AI가 판정했습니다.", retry_available: false, candidates: 1, provider: "gemini", model: "argon", calls: 1 };
 const COMPARISON = {
   notice: "",
   comparison: {
