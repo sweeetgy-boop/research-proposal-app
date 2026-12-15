@@ -380,13 +380,28 @@ export default function Edit() {
         }}
       />
 
-      <div className="sticky bottom-[var(--stepnav-h)] z-20 -mx-4 flex flex-wrap items-end gap-3 border-t bg-background/95 px-4 py-3 backdrop-blur">
-        <div className="min-w-0 flex-1 space-y-1">
-          <Label htmlFor="note">저장 메모 (선택, 200자)</Label>
-          <Input id="note" value={state.note} maxLength={200} onChange={(e) => setState({ ...state, note: e.target.value })} disabled={!editable} />
+      {/* 좁은 화면(< sm): 메모 칸이 한 줄을 다 쓰고(이름표는 화면 읽기용, 보이는 안내는 칸 안 글자) 변경 수·저장 단추는 다음 줄 —
+          막대를 낮게(≤ 110px) 둔다. 넓은 화면은 종전 한 줄 배치. */}
+      <div
+        data-testid="save-bar"
+        className="sticky bottom-[var(--stepnav-h)] z-20 -mx-4 flex flex-wrap items-center gap-x-3 gap-y-2 border-t bg-background/95 px-4 py-2 backdrop-blur sm:items-end sm:gap-3 sm:py-3"
+      >
+        <div className="min-w-0 flex-1 space-y-1 max-sm:basis-full max-sm:space-y-0">
+          <Label htmlFor="note" className="max-sm:sr-only">
+            저장 메모 (선택, 200자)
+          </Label>
+          <Input
+            id="note"
+            value={state.note}
+            maxLength={200}
+            placeholder="저장 메모 (선택, 200자)"
+            className="sm:placeholder:text-transparent"
+            onChange={(e) => setState({ ...state, note: e.target.value })}
+            disabled={!editable}
+          />
         </div>
         <ChangeCount local={countChanges(state)} server={changes.data} />
-        <Button onClick={doSave} disabled={!editable || save.isPending}>
+        <Button className="max-sm:ml-auto" onClick={doSave} disabled={!editable || save.isPending}>
           <Save aria-hidden="true" />
           {save.isPending ? "저장 중…" : "새 버전으로 저장"}
         </Button>

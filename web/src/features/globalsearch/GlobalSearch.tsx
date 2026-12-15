@@ -243,6 +243,8 @@ export function GlobalSearch({ className }: { className?: string }) {
         className={cn(
           "z-50 mt-2 overflow-hidden rounded-xl border bg-card text-card-foreground shadow-pop",
           "absolute inset-x-0 sm:left-auto sm:right-0 sm:w-[min(92vw,34rem)]",
+          // 좁은 화면(< sm): 검색칸이 100px 남짓이라 칸 폭을 따르면 제목이 한 글자로 잘린다 — 위쪽 막대(h-14) 아래에 화면 폭으로
+          "max-sm:fixed max-sm:inset-x-2 max-sm:top-14",
           !open && "hidden",
         )}
         hidden={!open}

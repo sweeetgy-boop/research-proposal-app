@@ -23,6 +23,7 @@ import { Eyebrow } from "@/components/ui/eyebrow";
 import { PhotoSection, photoGateProblem, type PhotoFocus } from "@/features/photos/PhotoSection";
 import { usePhotoStaging } from "@/features/photos/usePhotoStaging";
 import { withoutPhotos } from "@/features/photos/model";
+import { useRevealOnError } from "@/lib/useRevealOnError";
 
 const SOURCE_LABEL: Record<ClarifyOutV2["source"], string> = {
   argon: "AI가 물음",
@@ -104,6 +105,8 @@ export default function Clarify() {
     },
   });
 
+  const startErrorRef = useRevealOnError(start.error);
+
   /** 생성 요청 — 사진 묶음 점검을 먼저 (서버도 같은 검사를 한다: 422 photo_caption·photo_missing) */
   const go = (withAnswers: boolean) => {
     const problem = photoGateProblem(photos.groups, photos.missing);
@@ -129,20 +132,23 @@ export default function Clarify() {
         </p>
       </div>
       <ProblemBanner error={q.error} onRetry={() => q.refetch()} />
-      {isOverlapUnconfirmed(start.error) ? (
-        <Alert variant="destructive" role="alert" data-testid="overlap-unconfirmed">
-          <ShieldAlert aria-hidden="true" />
-          <div className="flex-1">
-            <AlertTitle>{OVERLAP_UNCONFIRMED}</AlertTitle>
-            <AlertDescription>어떤 과제와 겹치는지 확인한 뒤 다시 오면 됩니다. 여기 적은 답은 그대로 남아 있습니다.</AlertDescription>
-            <Button variant="outline" size="sm" className="mt-3" onClick={() => navigate("/new/precheck", { state: { recheck: true } })}>
-              유사과제 확인 단계로
-            </Button>
-          </div>
-        </Alert>
-      ) : (
-        <ProblemBanner error={start.error} />
-      )}
+      {/* 생성 시작 오류 — 아래 막대에서 눌러도 보이게 이 자리로 스크롤·포커스(위쪽 막대에 가리지 않게 scroll-mt) */}
+      <div ref={startErrorRef} tabIndex={-1} className="scroll-mt-20 outline-none empty:hidden">
+        {isOverlapUnconfirmed(start.error) ? (
+          <Alert variant="destructive" role="alert" data-testid="overlap-unconfirmed">
+            <ShieldAlert aria-hidden="true" />
+            <div className="flex-1">
+              <AlertTitle>{OVERLAP_UNCONFIRMED}</AlertTitle>
+              <AlertDescription>어떤 과제와 겹치는지 확인한 뒤 다시 오면 됩니다. 여기 적은 답은 그대로 남아 있습니다.</AlertDescription>
+              <Button variant="outline" size="sm" className="mt-3" onClick={() => navigate("/new/precheck", { state: { recheck: true } })}>
+                유사과제 확인 단계로
+              </Button>
+            </div>
+          </Alert>
+        ) : (
+          <ProblemBanner error={start.error} />
+        )}
+      </div>
       <Card>
         <CardHeader>
           <CardTitle className="flex flex-wrap items-center gap-2 text-base">
