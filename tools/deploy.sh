@@ -5,6 +5,7 @@
 #
 # 순서:
 #   1. main 최신 확인 — 브랜치 main, 추적 파일 변경 없음, origin/main 과 같은 커밋 (아니면 중단)
+#   1b. 운영 의존성 점검 — pyproject server 묶음이 .venv 에 다 있는지(tools/check_deps.py). 빠지면 중단·설치 명령 안내
 #   2. web/ 이 지난 배포 이후 바뀌었으면(또는 web/dist 가 없으면) `npm run build`
 #   3. 대기·실행 중인 생성 run 확인 (`rra runs active --json`) — 있으면 --wait 는 끝날 때까지 기다리고,
 #      --force 는 무시하고, 둘 다 없으면 중단
@@ -82,6 +83,13 @@ fi
 PENDING_LINES=""
 if [ -f "$PENDING" ]; then
   PENDING_LINES="$(grep -E '^- ' "$PENDING" || true)"
+fi
+
+# ── 1b. 운영 의존성 점검 ──────────────────────────────────
+# 이 스크립트는 패키지를 설치하지 않는다. 새 의존성이 든 PR 이면 재시작 전에 멈추고 설치 명령을 알린다
+# (pyproject 의 server 묶음, tools/check_deps.py — 2026-12-15 pillow-heif 를 손으로 깐 뒤 더함)
+if ! "$PY" "$ROOT/tools/check_deps.py" server; then
+  fail "운영 가상환경에 빠진 패키지가 있습니다. 위 설치 명령(uv pip install -e \".[server]\")을 실행한 뒤 다시."
 fi
 
 # ── 2. web 빌드 ───────────────────────────────────────────

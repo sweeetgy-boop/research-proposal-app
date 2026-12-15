@@ -1796,6 +1796,25 @@ render = [
     { name = "python-hwpx" },
     { name = "resvg-py" },
 ]
+server = [
+    { name = "cryptography" },
+    { name = "defusedxml" },
+    { name = "fastapi" },
+    { name = "httpx" },
+    { name = "mcp" },
+    { name = "olefile" },
+    { name = "openpyxl" },
+    { name = "pillow" },
+    { name = "pillow-heif" },
+    { name = "pymupdf" },
+    { name = "python-hwpx" },
+    { name = "resvg-py" },
+    { name = "sentence-transformers" },
+    { name = "sqlite-vec" },
+    { name = "streamlit" },
+    { name = "uvicorn" },
+    { name = "xlrd" },
+]
 sources = [
     { name = "cryptography" },
     { name = "defusedxml" },
@@ -1843,6 +1862,7 @@ requires-dist = [
     { name = "pytest-xdist", marker = "extra == 'dev'", specifier = ">=3.5" },
     { name = "python-hwpx", marker = "extra == 'render'", specifier = ">=6.8" },
     { name = "pyyaml", specifier = ">=6.0" },
+    { name = "research-proposal-app", extras = ["adapters", "api", "render", "photos", "mcp", "ui"], marker = "extra == 'server'" },
     { name = "research-proposal-app", extras = ["persistence", "embedding", "sources", "llm"], marker = "extra == 'adapters'" },
     { name = "research-proposal-app", extras = ["persistence", "llm", "mcp", "sources", "ui", "render", "api", "photos"], marker = "extra == 'dev'" },
     { name = "resvg-py", marker = "extra == 'render'", specifier = ">=0.5" },
@@ -1853,7 +1873,7 @@ requires-dist = [
     { name = "uvicorn", marker = "extra == 'api'", specifier = ">=0.30" },
     { name = "xlrd", marker = "extra == 'sources'", specifier = ">=2.0" },
 ]
-provides-extras = ["persistence", "embedding", "sources", "llm", "mcp", "render", "adapters", "api", "vision", "photos", "history", "dev", "ui"]
+provides-extras = ["persistence", "embedding", "sources", "llm", "mcp", "render", "adapters", "api", "vision", "photos", "server", "history", "dev", "ui"]
 
 [[package]]
 name = "resvg-py"

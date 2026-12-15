@@ -1,0 +1,1 @@
+| 2026-12-15 | 운영 설치 목록 `server` 묶음(pyproject) + `tools/check_deps.py` — `tools/deploy.sh` 가 재시작 전에 운영 `.venv` 에 빠진 패키지가 있으면 멈추고 설치 명령을 알린다. pillow-heif(HEIC, 휠 GPLv2) 사용·라이선스·배포하지 않음을 `docs/third-party-licenses.md` 에 기록 | 현황 사진 배포 때 배포 스크립트가 패키지를 깔지 않아 pillow-heif 를 손으로 설치했다 — 새로 설치할 때 빠지지 않게. 라이선스는 소유자 결정(그대로 사용) | | 시험 +5 (check_deps 4·deploy.sh 단계 1) |
