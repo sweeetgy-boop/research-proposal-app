@@ -90,9 +90,11 @@ class PhotoStorePort(Protocol):
 
     def delete_run(self, user: str, run_id: str) -> None: ...
 
-    def sweep(self, now: datetime, *, alive: Callable[[str, str], bool]) -> SweepReport:
+    def sweep(
+        self, now: datetime, *, alive: Callable[[str, str], bool], dry_run: bool = False
+    ) -> SweepReport:
         """모든 소유자의 보관함에서 기간이 지난 사진, 제안서가 없어진 runs/<id> 폴더를 지운다.
-        alive(소유자, run_id) 가 False 면 그 제안서 폴더를 지운다."""
+        alive(소유자, run_id) 가 False 면 그 제안서 폴더를 지운다. dry_run 이면 세기만 한다."""
         ...
 
     def backup_files(self) -> list[tuple[str, Path]]:
@@ -109,3 +111,14 @@ class PhotoIntakePort(Protocol):
         """fd(이름 없는 임시 파일)를 격리 자식이 읽어 다시 인코딩한다.
         실패는 PhotoRejected(code)."""
         ...
+
+
+@runtime_checkable
+class PhotoUploadLogPort(Protocol):
+    """소유자별 올리기 시각 (횟수 제한용 — 가명 키·시각뿐). 실패한 올리기도 적는다."""
+
+    def recent(self, user: str, now: datetime) -> list[datetime]:
+        """오늘(그리고 짧은 창 안)의 올리기 시각들."""
+        ...
+
+    def record(self, user: str, now: datetime) -> None: ...

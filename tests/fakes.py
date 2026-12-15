@@ -860,12 +860,13 @@ class FakePhotoStore:
     def delete_run(self, user, run_id):
         self.runs.pop((user, run_id), None)
 
-    def sweep(self, now, *, alive):
+    def sweep(self, now, *, alive, dry_run=False):
         from rra.application.ports.photos import SweepReport
 
         report = SweepReport()
         for key in [k for k in self.runs if not alive(*k)]:
-            del self.runs[key]
+            if not dry_run:
+                del self.runs[key]
             report.runs_removed += 1
         return report
 
