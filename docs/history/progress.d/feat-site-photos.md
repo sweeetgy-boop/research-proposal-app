@@ -17,3 +17,27 @@
   - `uv sync` 가 `uv.lock` 을 고쳐 써서 되돌렸다(잠금 파일이 pyproject 보다 뒤처져 있다 — 사진과 무관).
   - architecture 절 번호: 지시는 §4.29 였으나 §4.29~§4.31 이 이미 있다 → 통합 때 정한다(1단계에서는 architecture.md 를 고치지 않음).
 - 다음: 계약 검토 → 0단계(포트·설정·웹 타입) → (가) 백엔드 · (나) HWPX · (다) 웹 병렬.
+- 2026-12-15 2단계 백엔드(가)·HWPX(나) — 같은 worktree, 브랜치 `feat/site-photos`.
+  - 0단계: `application/ports/photos.py`(PhotoStorePort·PhotoIntakePort·PhotoUploadLogPort·StoredPhoto·ProcessedPhoto·PhotoRejected·SweepReport),
+    `ports/renderer.py` `PhotoGroupFiles`·`render_with_figures(…, photos=)` 3개 반환, `config/photos.yaml`·`config_loader.photos_config`·위치 표
+    `photos`·`photo_uploads`, `tests/fakes.py` `FakePhotoStore`(forbid_load)·`FakePhotoIntake`, 선택 의존성 `photos`(pillow>=13·pillow-heif, dev 에 포함 —
+    CI 는 `.[dev]` 를 깔므로 그대로 들어간다). Pillow 12.3 → 13.0, streamlit 1.65 → 1.68(uv lock 이 함께 올림). 그림 시험 60건 통과.
+  - 포트 모양 차이(계약 3.1 대비): `backup_files()` 는 `(상대 경로, 절대 경로)` 목록, `sweep(…, dry_run=)` 추가, 올리기 횟수 기록 포트
+    `PhotoUploadLogPort` 추가(`data/cache/photo_uploads.json`).
+  - (가) 사진 파일이 나가지 않음: import-linter 계약 2건 추가(adapters.photos ↛ adapters.llm·httpx, adapters.llm ↛ adapters.photos) → 10 kept.
+  - (나) HWPX 는 포크 에이전트가 같은 worktree 에서(ee0cdea·0839d97). 조립 한 줄(`build_renderer photo_hwpx=`)은 (가) 가 넣음.
+  - **웹 영향** (웹 갈래가 맞출 것 / 리드 확인):
+    - 알림 문구는 웹 갈래(4362020) 문구로 맞췄다: photo_unreferenced "본문이 가리키지 않는 사진", photo_ref_unknown "없는 사진 번호를 가리킴",
+      photo_ref_form "사진 표시는 문장 끝 괄호로", photo_claim "사진 문장에 설명·입력에 없는 수치·장소".
+    - 초안(`GET /v1/runs/{id}/draft`)·버전 응답의 `photos` 는 `PhotoGroupOut[]`(문서 순서). `GET /v1/runs/{id}/photos` 는 `RunPhotosOut`.
+    - 버전 비교 `photos_changed[]` = `{number, change: added|removed|changed|moved, change_label: 추가|삭제|변경|순서 변경, caption}`.
+    - 버전 목록 항목에 `photos`(묶음 수) 추가.
+    - 사진 거절 problem+json 은 `code` 를 싣는다: photo_type·photo_too_large·photo_unreadable·photo_heic_unavailable·photo_rate·photo_disk·
+      photo_staging_full·photo_run_full·photo_missing·photo_caption·photo_unsaved_edits·photos_off 와 새 코드 둘 — `photo_limit`(422, 묶음 상한·
+      중복; detail 은 도메인 문구), `photo_order`(422, 순서 목록이 지금 묶음과 다름). 411·404(남의 것·없는 것)·409(상태·기준 버전 —
+      VersionConflict 기존 문구)는 `code` 없음.
+    - 몸통 상한 413(`/v1/photos` 경로)은 미들웨어가 `code: photo_too_large` 로 준다.
+    - 이미지 응답의 `cache-control` 은 보안 헤더 미들웨어가 `no-store` 를 덧붙인다(그림 파일과 같음 — 브라우저 캐시 없음).
+    - `PUT …/photos/{group_id}` 몸통의 `group.id` 는 비우거나 경로와 같아야 한다(다르면 422). 넣을 항목을 바꾸고 `after` 를 그대로 보내면
+      항목 끝(null)으로 돌린다.
+    - `POST /v1/runs` 는 사진 설명·파일 확인을 판정(AI) 전에 한다 → 422 `photo_caption`(detail "사진 설명을 적어 주세요 (사진 n).")·`photo_missing`.
