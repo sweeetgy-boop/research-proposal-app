@@ -17,6 +17,9 @@ HWPX 를 만들 때마다 돈다 (`HwpxRenderer.render`·`render_with_figures`).
 양식에서 그 칸이 가진 모양(가장 많이 쓴 것, 생성 문장이 있으면 그 칸 첫 단락 모양에
 내어쓰기)을 쓴다.
 그림: 그림 단락·캡션("그림 n. …")·출처 줄은 가운데 정렬, 12pt 보통.
+현황 사진(ADR 0086): 설명 줄("사진 n. …")은 그림 캡션과 같은 취급 + "다음 단락과 함께". 사진 묶음 표
+(`PHOTO_TABLE_ID_BASE` 범위의 표 id)와 그 안의 단락(이름표·화살표·사진 칸)은 점검하지 않는다 —
+`hwpx_photos.finish` 가 모양을 정한다.
 
 보안 F: 글자를 새로 넣지 않는다 — 앞 공백 제거와 paraPrIDRef·charPrIDRef 변경, header.xml 에 같은
 모양의 단락·글자 모양(복제)을 더하는 것뿐이다. 결과는 렌더러가 defusedxml 로 다시 파싱한다
@@ -94,7 +97,36 @@ _DASH = re.compile(r"^-\s")
 _NOTE = re.compile(r"^※")
 _APPENDIX = re.compile(r"^별첨 \S+$")  # "별첨 그림" 머리 (그림 별첨)
 _FIG_NOTE = re.compile(r"^\(별첨 .{1,20} 참조\)$")  # 본문 자리의 "(별첨 그림 n 참조)"
-_CAPTION = re.compile(r"^그림 \d{1,3}\. ")
+_CAPTION = re.compile(r"^(?:그림 \d{1,3}|사진 \d{1,2})\. ")
+_PHOTO_CAPTION = re.compile(r"^사진 \d{1,2}\. ")
+
+# 현황 사진 묶음 표의 id 범위 (hwpx_photos 가 "BASE + 사진 번호" 로 붙인다).
+# 서식 점검·쪽 배치 어림이 이 표를 알아본다 — 안의 단락은 점검하지 않고,
+# 쪽 배치에서는 쪼개지지 않는 한 덩어리다
+PHOTO_TABLE_ID_BASE = 1_886_086_000
+PHOTO_TABLE_ID_SPAN = 1000
+_TBL_ID = re.compile(r'<hp:tbl\b[^>]*?\bid="(\d+)"')
+
+
+def is_photo_table_id(value: str | int) -> bool:
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return False
+    return PHOTO_TABLE_ID_BASE <= n < PHOTO_TABLE_ID_BASE + PHOTO_TABLE_ID_SPAN
+
+
+def photo_table_spans(xml: str) -> list[tuple[int, int]]:
+    """사진 묶음 표의 (시작, 끝) 위치 — 사진 표는 표를 품지 않으므로 다음 </hp:tbl> 이 끝이다."""
+    out: list[tuple[int, int]] = []
+    for m in _TBL_ID.finditer(xml):
+        if not is_photo_table_id(m.group(1)):
+            continue
+        end = xml.find("</hp:tbl>", m.start())
+        if end > 0:
+            out.append((m.start(), end + len("</hp:tbl>")))
+    return out
+
 
 _TAGS = re.compile(
     r"<hp:p\s[^>]*>|</hp:p>|<hp:tc\b[^>]*>|</hp:tc>|<hp:tbl\b|<hp:pic\b|<hp:container\b"
@@ -452,7 +484,12 @@ class _Planner:
         return para.pic or (bool(t) and (t in self.captions or bool(_CAPTION.match(t))))
 
     def plan(self, xml: str, paras: list[Para]) -> dict[int, Plan]:
-        leaf = [p for p in paras if not p.container or p.pic]
+        spans = photo_table_spans(xml)
+        leaf = [
+            p
+            for p in paras
+            if (not p.container or p.pic) and not any(a <= p.start < b for a, b in spans)
+        ]
         texts = {p.start: para_text(xml[p.start : p.end]) for p in leaf}
         top = [p for p in leaf if p.depth == 0 and p.cell is None]
         # 기준 모양: 첫 장 제목 단락(양식 본문 단락 모양)과 첫 항목 run(본문 글자)
@@ -488,6 +525,8 @@ class _Planner:
                 follows = i + 1 < len(top) and self._caption_follows(
                     texts[top[i + 1].start], top[i + 1]
                 )
+                # 사진 설명 줄은 다음 단락과 함께 (계약 8.2 — 표·설명 줄·뒤 본문이 갈라지지 않게)
+                follows = follows or bool(_PHOTO_CAPTION.match(text.strip(_WS)))
                 plans[p.start] = self._caption(xml, p, body, keep_next=follows)
                 continue
             kind = classify(text, self.bullet)
@@ -803,6 +842,8 @@ def _marker(text: str, bullet: str) -> str:
         return bullet
     if _NOTE.match(t):
         return "※"
+    if _PHOTO_CAPTION.match(t):
+        return "사진 n."
     if _CAPTION.match(t):
         return "그림 n."
     return "" if not t.strip() else "…"
