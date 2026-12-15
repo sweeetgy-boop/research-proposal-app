@@ -14,7 +14,7 @@ from .feedback_reader import FeedbackReaderPort, JsonlRows
 from .figures import FigureRendererPort, ImageBudgetExhausted, ImageGeneratorPort, ImageResult
 from .generation_slot import GenerationSlot
 from .live_search import IdentityLookupPort, LiveSourcePort, TimedAvailabilityPort
-from .llm import LLMPort, ModelListingPort, RateLimited
+from .llm import LLMPort, ModelListingPort, RateLimited, Stalled
 from .llm_status import LLMStatusPort
 from .maintenance import DatabaseMaintenancePort
 from .ntis import CachePort, ProjectOutcomePort, RelatedProjectPort
@@ -69,6 +69,7 @@ __all__ = [
     "TunnelProbePort",
     "ModelListingPort",
     "RateLimited",
+    "Stalled",
     "ProbingSource",
     "ProjectOutcomePort",
     "RelatedProjectPort",

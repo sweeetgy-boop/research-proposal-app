@@ -11,6 +11,11 @@ _JUDGMENT_MESSAGES: dict[str, str] = {
     "off": "AI 판정 꺼짐 — 규칙 기준(점수·핵심 키워드)",
     "no_candidates": "판정할 유사과제 후보가 없습니다.",
 }
+# AI 가 대기 상한 안에 답하지 않았을 때(ADR 0089) — 기다린 까닭을 알린다
+_STALL_MESSAGES: dict[str, str] = {
+    "ai:local": "AI 응답이 늦어(대기 상한 초과) 로컬 모델이 판정했습니다 — '같다' 만 차단합니다.",
+    "rule_fallback": "AI 응답이 늦어(대기 상한 초과) 규칙 기준으로 보였습니다",
+}
 
 _DIFF_SKIPS: dict[str, str] = {
     "no_similar_selected": (
@@ -30,9 +35,16 @@ _REC_SKIPS: dict[str, str] = {
 }
 
 
-def judgment_message(status: str, judged_by: str | None) -> str:
+def judgment_message(status: str, judged_by: str | None, *, stalled: bool = False) -> str:
     key = f"{status}:{judged_by}" if status == "ai" else status
+    if stalled and key in _STALL_MESSAGES:
+        return _STALL_MESSAGES[key]
     return _JUDGMENT_MESSAGES.get(key, _JUDGMENT_MESSAGES["off"])
+
+
+def judgment_stalled(errors: object) -> bool:
+    """JudgmentInfo.errors 에 AI 대기 상한 초과(argon:stall)가 있는가."""
+    return any(str(e) == "argon:stall" for e in (errors or []))  # type: ignore[union-attr]
 
 
 def differentiation_skip_label(reason: str | None) -> str | None:

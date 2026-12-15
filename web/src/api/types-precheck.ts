@@ -131,6 +131,8 @@ export interface JudgmentInfo {
   judged_by: string | null;
   judged_by_label: string | null;
   message: string;
+  /** AI 가 대기 상한 안에 답하지 않아 로컬·규칙으로 넘어갔다 (ADR 0089) */
+  stalled?: boolean;
   retry_available: boolean;
   candidates: number;
   provider: string | null;

@@ -539,7 +539,37 @@ def llm_config(
         },
         # 원격 provider 의 공유 호출 제한기 설정. None 이면 제한기 없음 (로컬 mlx)
         "rate": rate,
+        # 단계별 대기 상한(ADR 0089) — {seconds, retries}. seconds 가 없으면 상한 없음
+        # (종전 read 안전선만)
+        "wait": _stage_wait(stage, stage_cfg.get("wait")),
     }
+
+
+def wait_total_seconds(settings: Settings) -> float | None:
+    """llm.yaml wait_total_seconds — 판정·최종 검토 한 번의 전체 대기 상한(ADR 0089).
+    없으면 None."""
+    raw = read_config("llm.yaml", settings).get("wait_total_seconds")
+    if raw is None:
+        return None
+    value = float(raw)
+    if value <= 0:
+        raise ValueError(f"llm.yaml wait_total_seconds 는 0 보다 커야 합니다: {raw!r}")
+    return value
+
+
+def _stage_wait(stage: str, raw: Any) -> dict[str, Any]:
+    """stages.<단계>.wait: {seconds: 45, retries: 1} → 검증한 값. 원격 provider 만 어댑터가 쓴다."""
+    if raw is None:
+        return {"seconds": None, "retries": 1}
+    if not isinstance(raw, dict):
+        raise ValueError(f"stages.{stage}.wait 는 {{seconds, retries}} 표여야 합니다: {raw!r}")
+    seconds = raw.get("seconds")
+    retries = int(raw.get("retries", 1))
+    if seconds is not None and float(seconds) <= 0:
+        raise ValueError(f"stages.{stage}.wait.seconds 는 0 보다 커야 합니다: {seconds!r}")
+    if retries < 0:
+        raise ValueError(f"stages.{stage}.wait.retries 는 0 이상이어야 합니다: {retries!r}")
+    return {"seconds": float(seconds) if seconds is not None else None, "retries": retries}
 
 
 DEFAULT_TIER = "main"

@@ -38,6 +38,7 @@ from rra.application.ports import (
     RunLogPort,
     RunNotFound,
     RunStorePort,
+    Stalled,
     TaskRunner,
 )
 from rra.application.ports.auth import BudgetExhausted, DailyBudgetPort
@@ -1291,6 +1292,9 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
             raise
         except Exception as exc:  # 검토 실패 — 검토 전 상태로 (초안은 그대로)
             over_budget = isinstance(exc, BudgetExhausted)
+            # AI 가 대기 상한(stages.review.wait)을 다시 보낸 뒤에도 넘김 — 최종 검토는 로컬
+            # 대체가 없어 검토 없이 마무리할 수 있게 열어 두고 화면이 까닭을 알린다 (ADR 0089)
+            stalled = isinstance(exc, Stalled)
             if kind == "draft":
                 state.status = review_flow.transition("draft_reviewing", "fail_draft_review")
                 self._skip_review(user, run_id, state, "budget" if over_budget else "failed")
@@ -1298,7 +1302,7 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
                 state.status = review_flow.transition(
                     "final_reviewing", "fail_final_review", previous=state.review_from
                 )
-                if over_budget:
+                if over_budget or stalled:
                     state.review_skipped = True
             state.review_error = type(exc).__name__
             state.review_from = None

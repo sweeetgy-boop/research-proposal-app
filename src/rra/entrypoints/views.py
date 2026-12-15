@@ -29,6 +29,7 @@ from rra.domain.rules.precheck_view import (
     differentiation_skip_label,
     extraction_label,
     judgment_message,
+    judgment_stalled,
     recommendation_skip_label,
 )
 from rra.domain.rules.problem_labels import (
@@ -914,11 +915,14 @@ def judgment_payload(info: Any) -> dict[str, Any]:
     """② AI 같음 판정 요약 → 화면 안내. 실패면 "AI 판정 실패 — 규칙 기준" + retry_available."""
     status = getattr(info, "status", "off")
     judged_by = getattr(info, "judged_by", None)
+    stalled = judgment_stalled(getattr(info, "errors", None))
     return {
         "status": status,
         "judged_by": judged_by,
         "judged_by_label": JUDGED_BY_LABELS.get(judged_by or "", None),
-        "message": judgment_message(status, judged_by),
+        "message": judgment_message(status, judged_by, stalled=stalled),
+        # AI 대기 상한 초과로 로컬·규칙이 판정했을 때만 싣는다 (ADR 0089 — 종전 응답 모양은 그대로)
+        **({"stalled": True} if stalled else {}),
         "retry_available": status == "rule_fallback",
         "candidates": getattr(info, "candidates", 0),
         "provider": getattr(info, "provider", None),

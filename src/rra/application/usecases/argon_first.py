@@ -25,7 +25,7 @@ from typing import Any, Generic, TypeVar
 
 from rra.application.ports import LLMPort
 from rra.application.ports.auth import BudgetExhausted
-from rra.application.ports.llm import RateLimited
+from rra.application.ports.llm import RateLimited, Stalled
 
 logger = logging.getLogger("rra.argon_first")
 
@@ -37,12 +37,13 @@ REASON_LABELS: dict[str, str] = {
     "rate_limit": "호출 실패 (호출 한도 — 잠시 뒤 다시 시도)",
     "budget": "호출 실패 (오늘 외부 호출 상한)",
     "invalid": "호출 실패 (응답 형식 오류)",
+    "timeout": "응답 지연 (대기 상한 초과)",
     "filtered": "규칙에 걸러짐 (근거·정책명·수치 검사)",
     "empty": "해당 없음",
     "off": "꺼져 있음",
     "no_llm": "호출 실패 (쓸 수 있는 모델 없음)",
 }
-FAILURE_REASONS = frozenset({"error", "rate_limit", "budget", "invalid", "no_llm"})
+FAILURE_REASONS = frozenset({"error", "rate_limit", "budget", "invalid", "no_llm", "timeout"})
 
 
 def reason_label(code: str | None) -> str | None:
@@ -54,6 +55,8 @@ def call_failure(exc: BaseException) -> str:
         return "budget"
     if isinstance(exc, RateLimited):
         return "rate_limit"
+    if isinstance(exc, Stalled):
+        return "timeout"
     return "error"
 
 

@@ -28,8 +28,9 @@ from rra.domain.rules.trust import wrap_untrusted
 
 Writer = Literal["gemini", "local"]
 WRITERS: tuple[str, ...] = ("gemini", "local")
-FallbackReason = Literal["error", "rate_limit", "budget", "invalid"]
-REASONS: tuple[str, ...] = ("error", "rate_limit", "budget", "invalid")
+# timeout = 대기 상한(llm.yaml stages.compose.wait)을 한 번 다시 보낸 뒤에도 넘김 (ADR 0089)
+FallbackReason = Literal["error", "rate_limit", "budget", "invalid", "timeout"]
+REASONS: tuple[str, ...] = ("error", "rate_limit", "budget", "invalid", "timeout")
 LOCAL_EVIDENCE_MISMATCH = "local_evidence_mismatch"
 SELF_REVIEW = (
     "self_review"  # review.first_pass off — Argon 이 쓴 초안을 Argon 이 1차 검토하지 않는다

@@ -67,6 +67,7 @@ from rra.config_loader import (
     technique_catalog,
     usability_config,
     vision_config,
+    wait_total_seconds,
 )
 from rra.settings import Settings, load_settings
 
@@ -551,6 +552,9 @@ def _build_openai_compat(
         status=status,
         # 로컬 첫 요청(모델 적재) 읽기 제한 — 어댑터가 로컬 provider 일 때만 쓴다
         first_request_timeout=cfg.get("first_request_timeout"),
+        # 단계별 대기 상한 — 원격 provider 만 (어댑터가 로컬이면 무시한다, ADR 0089)
+        stall_seconds=(cfg.get("wait") or {}).get("seconds"),
+        stall_retries=int((cfg.get("wait") or {}).get("retries", 1)),
         **extra,
     )
 
@@ -865,6 +869,8 @@ def build_reviewer(settings: Settings | None = None, *, llm=None, pipeline=None)
         support=usability_config(settings).evidence_support,
         checklists=section_checklists(settings),
         additions=pipeline.additions,
+        # 검토 한 번 전체의 상한(llm.yaml wait_total_seconds, ADR 0089) — 나눠 보내도 합쳐서
+        deadline_seconds=wait_total_seconds(settings),
     )
 
 
@@ -1846,6 +1852,8 @@ def build_same_judge(
         local_model=local_model,
         max_candidates=cfg["max_candidates"],
         local_slot=local_slot,
+        # AI 2번 + 로컬 판정 전체 상한(llm.yaml wait_total_seconds, ADR 0089) — 넘으면 규칙 판정
+        deadline_seconds=wait_total_seconds(settings),
     )
 
 

@@ -552,3 +552,36 @@ def test_changed_sentence_ids_and_apply_edit_request():
         apply_edit_request(
             old.sections, EditRequest(sentences=[SentenceEdit(sentence_id="bad")]), None
         )
+
+
+class _StallAfter:
+    """앞의 응답을 다 쓰면 대기 상한 초과(Stalled)를 던진다 (ADR 0089)."""
+
+    def __init__(self, answers):
+        self.answers = list(answers)
+        self.calls: list[str] = []
+
+    async def complete(self, prompt, *, system=None, max_tokens=None, json_mode=False):
+        from rra.application.ports import Stalled
+
+        self.calls.append(prompt)
+        if not self.answers:
+            raise Stalled("대기 상한 초과")
+        return self.answers.pop(0)
+
+
+async def test_final_review_stall_lets_the_proposer_finalize_without_review():
+    reviewer = ReviewDraft(
+        _StallAfter([review_reply()]), FakePromptLibrary(), _rules(), provider="gemini", model="m"
+    )
+    mgr, _, _ = build(reviewer=reviewer)
+    st = await run(mgr)
+    rid = st.run_id
+    with pytest.raises(FinalizeRejected, match="최종 검토"):
+        await mgr.finalize("local", rid, proposer=PROPOSER)
+    await mgr.final_review("local", rid)
+    st = await mgr.wait("local", rid)
+    assert st.status == "drafted" and st.review_error == "Stalled"
+    assert st.review_skipped is True  # 검토 없이 마무리할 수 있다 — 화면이 까닭을 알린다
+    done = await mgr.finalize("local", rid, proposer=PROPOSER)
+    assert done.state.status == "finalized"

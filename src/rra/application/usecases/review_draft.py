@@ -26,12 +26,14 @@ LLM 출력은 비신뢰 텍스트 — 구획 태그 무력화·길이 상한·id
 
 from __future__ import annotations
 
+import asyncio
 import json
+import time
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from rra.application.ports import LLMPort, PromptLibraryPort
+from rra.application.ports import LLMPort, PromptLibraryPort, Stalled
 from rra.domain.models import (
     Chunk,
     Confirmation,
@@ -86,6 +88,10 @@ class ReviewParseFailed(RuntimeError):
     """검토 응답이 JSON 객체가 아니다. (원문은 담지 않는다)"""
 
 
+class ReviewStalled(Stalled):
+    """검토 한 번 전체가 deadline_seconds 안에 끝나지 않았다 (ADR 0089)."""
+
+
 @dataclass(frozen=True)
 class ReviewInput:
     """한 번의 LLM 호출에 보내는 것. 보낸 범위는 manifest 에 남는다 (본문은 남기지 않는다)."""
@@ -132,6 +138,10 @@ class ReviewDraft:
     additions: bool = False  # Q5 빠진 요소 추가 문장 제안을 받을지 (1차 검토만)
     # U1 근거 적합성 — 1차 검토 때 문장마다 support(지지·부분·불일치)를 함께 요청 (추가 호출 없음)
     support: bool = True
+    # 검토 한 번 전체의 대기 상한(초, ADR 0089). 초안이 커서 섹션별로 나눠 보내도 합쳐서
+    # 이 안에 끝나야 한다 — 넘으면 ReviewStalled(최종 검토는 검토 없이 마무리로).
+    # None 이면 상한 없음
+    deadline_seconds: float | None = None
 
     # ── 진입 ─────────────────────────────────────────────
     async def __call__(self, ctx: ReviewContext) -> ReviewRound:
@@ -148,10 +158,9 @@ class ReviewDraft:
         candidate_raw: dict = {}
         support_items: list = []
         figure_items: list[dict] = []
+        started = time.monotonic()
         for item in inputs:
-            data = parse_object(
-                await self.llm.complete(item.prompt, system=self.prompts.review(), json_mode=True)
-            )
+            data = parse_object(await self._complete(item.prompt, started))
             if data is None:
                 raise ReviewParseFailed("검토 응답이 JSON 객체가 아닙니다.")
             raw_items.extend(x for x in _as_list(data.get("sentences")) if isinstance(x, dict))
@@ -224,6 +233,23 @@ class ReviewDraft:
                 if any(_doc_of(e) in internal_docs for e in s.evidence):
                     out.add(sentence_id(sec.key, i))
         return out
+
+    async def _complete(self, prompt: str, started: float) -> str:
+        if self.deadline_seconds is None:
+            return await self.llm.complete(prompt, system=self.prompts.review(), json_mode=True)
+        left = self.deadline_seconds - (time.monotonic() - started)
+        if left <= 0:
+            raise ReviewStalled(f"검토가 {self.deadline_seconds:.0f}초 안에 끝나지 않았습니다.")
+        limit = asyncio.timeout(left)
+        try:
+            async with limit:
+                return await self.llm.complete(prompt, system=self.prompts.review(), json_mode=True)
+        except TimeoutError as exc:
+            if not limit.expired():
+                raise  # 전송 계층의 시간 초과 — 이 상한과 무관
+            raise ReviewStalled(
+                f"검토가 {self.deadline_seconds:.0f}초 안에 끝나지 않았습니다."
+            ) from exc
 
     def build_inputs(
         self,
