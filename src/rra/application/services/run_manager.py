@@ -41,10 +41,12 @@ from rra.application.ports import (
     TaskRunner,
 )
 from rra.application.ports.auth import BudgetExhausted, DailyBudgetPort
+from rra.application.ports.photos import PhotoStorePort
 from rra.application.ports.renderer import RenderRejected
 from rra.application.services.edit_ai import EditAIMixin
 from rra.application.services.figure_job import FigureJobMixin, figure_key
 from rra.application.services.local_review import LocalReviewMixin
+from rra.application.services.photo_mixin import PhotoMixin
 from rra.application.services.status_marks_mixin import StatusMarksMixin
 from rra.application.usecases.figures import FigureBuild, MakeFigures, SpecRejected
 from rra.application.usecases.generate_proposal import CORE_SECTIONS, GenerateProposal
@@ -102,6 +104,7 @@ from rra.domain.models.run import (
 from rra.domain.rules import draft_failures, emphasis, review_flow
 from rra.domain.rules import figure_job as figure_job_rules
 from rra.domain.rules import figures as figure_rules
+from rra.domain.rules import photos as photo_rules
 from rra.domain.rules.auth_policy import daily_limit_reached
 from rra.domain.rules.evidence import (
     DecisionRejected,
@@ -120,6 +123,7 @@ from rra.domain.rules.lint import has_errors
 from rra.domain.rules.llm_output import clean_sentence
 from rra.domain.rules.local_review import request_texts, unresolved_sentence_ids
 from rra.domain.rules.overlap import SOURCE_LABELS
+from rra.domain.rules.photo_intake import PhotoSettings
 from rra.domain.rules.policy_cards import apply_policy_choice
 from rra.domain.rules.request_change import (
     FIELD_LABELS,
@@ -324,6 +328,7 @@ class DraftView:
     has_working: bool = False  # 저장하지 않은 임시 편집(draft_working.json)이 있다
     strategy_status: str = "confirmed"  # draft 면 화면·API 에 "전략체계 초안(확인 전)" 표시
     figures: list[Figure] = field(default_factory=list)  # [G] 보고 있는 버전의 그림 목록
+    photos: list[Any] = field(default_factory=list)  # 현황 사진 묶음 (ADR 0086, PhotoGroup)
 
 
 def _utcnow() -> str:
@@ -341,7 +346,7 @@ def _cleaned(section: Section) -> Section:
     )
 
 
-class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin):
+class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin, PhotoMixin):
     def __init__(
         self,
         generate: GenerateProposal,
@@ -367,7 +372,12 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
         run_slot: GenerationSlot | None = None,
         first_pass: bool = True,
         live_search: Any | None = None,
+        photo_store: PhotoStorePort | None = None,
+        photo_settings: PhotoSettings | None = None,
     ):
+        # 현황 사진(ADR 0086) — None 이면 사진 없이 (요청의 photos 는 빈 목록으로 다룬다)
+        self.photo_store = photo_store
+        self.photo_settings = photo_settings or PhotoSettings()
         # [4] 실시간 자료 검색(LiveSearch, ADR 0031) — None 이면 종전 동작(DB 만)
         self.live_search = live_search
         self.usability = usability or UsabilityConfig()  # U1~U8 켜기/끄기
@@ -439,7 +449,13 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
             raise DailyLimitReached(f"오늘 생성 상한 {daily_limit}건에 이르렀습니다.")
         # 고른 정책적 중요도 작성안 → policy_basis 요지(비어 있을 때만). 2-가-(1) 은 작성안 그대로
         req = apply_policy_choice(req, req.policy_choice)
+        # 현황 사진: 설명·보관함 파일 확인(없으면 PhotoProblemError — 제안서를 만들기 전에)
+        req = self._photo_request(user, req)
         state = self.store.create(user, req, self._plan(), self._clock())
+        if req.photos:  # 보관함 → 제안서 폴더 연결, 픽셀 크기는 저장소 기록으로
+            adopted = self._adopt_request_photos(user, state.run_id, req)
+            self.store.save_request(user, state.run_id, adopted)
+            self._note_photos(state, adopted.photos, None)
         state.scope = "public" if scope == "public" else "all"
         state.writer = "gemini" if self._generate_for(state).writes_remotely else "local"
         state.model = self.model
@@ -565,6 +581,9 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
 
                 current = self._begin(state, FINALIZE)
                 ordered = [sections[k] for k in self.generate.section_keys]
+                # 현황 사진 — 본문 "(사진 n)" 표시 정리·붙이기 (사진이 없으면 그대로)
+                ordered, photo_groups = self._first_photos(req, snapshot, ordered, state)
+                req = req.model_copy(update={"photos": photo_groups})
                 draft, problems = self.generate.finalize(run_id, req, snapshot, ordered)
                 fixed = _auto_fixed(ordered, draft.sections)  # Q6 자동 정리한 문장 수
                 if fixed:
@@ -618,6 +637,7 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
                             created_at=self._clock(),
                             changed_sections=[s.key for s in ordered],
                             alerts=len(problems),
+                            photos=photo_groups,
                         ),
                     )
                     state.draft_version = 1
@@ -1029,6 +1049,7 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
             state=state,
             sections=sections,
             figures=list(current.figures) if current else [],
+            photos=list(current.photos) if current else [],
             citations=await self._citations(sections, snapshot),
             legacy=legacy,
             confirmation=self.store.load_confirmation(user, run_id),
@@ -1180,7 +1201,10 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
                     round_no=round_no,
                     version=version,
                     snapshot=snapshot,
-                    request=self.store.load_request(user, run_id),
+                    # 현황 사진은 버전이 기준 — 검토도 그 버전의 묶음 설명을 본다 (ADR 0086)
+                    request=self.store.load_request(user, run_id).model_copy(
+                        update={"photos": list(version.photos)}
+                    ),
                     previous=previous if kind == "final" else None,
                     changed=changed if kind == "final" else frozenset(),
                     confirmation=self.store.load_confirmation(user, run_id),
@@ -1616,6 +1640,7 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
             evidence_decisions=decisions_for_sections(target.sections, target.evidence_decisions),
             # 그림도 그 버전의 것으로 (파일은 해시로 남아 있다). 같은 그림의 확인 표시는 이어받는다
             figures=carry_figure_marks(target.figures, current.figures),
+            photos=list(target.photos),  # 사진 묶음도 그 버전의 것으로 (파일은 남아 있다)
         )
         self._store_version(user, run_id, state, new_version, nxt)
         return self.store.load_version(user, run_id, new_version.version) or new_version
@@ -1628,6 +1653,7 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
             if state.draft_version
             else None
         )
+        version = self._carry_photos(user, run_id, previous, version)  # 현황 사진 이어받기
         for section in version.sections:
             self.store.save_section(user, run_id, section)
         req = self.store.load_request(user, run_id)
@@ -1649,10 +1675,14 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
         ]  # 알림만 — 상태를 invalid 로 바꾸지 않는다
         state.draft_version = version.version
         state.figures = _figure_summary(version.figures, state.figures)
+        if version.photos or state.photos:
+            self._note_photos(state, version.photos, None)
         if state.final_reviewed_version is not None and version.origin != "argon":
             base = self.store.load_version(user, run_id, state.final_reviewed_version)
             if base is not None:
-                state.stale_edits = count_changed_sentences(base.sections, version.sections)
+                state.stale_edits = count_changed_sentences(
+                    base.sections, version.sections
+                ) + photo_rules.count_changed(base.photos, version.photos)
         state.status = status
         self.store.clear_working(user, run_id)
         self._touch_usage(
@@ -1674,7 +1704,11 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
         state: RunState | None = None,
     ) -> list:
         """규칙 검사 전부 — lint·U6 일정 + U1 검토 판정 불일치·근거 전부 제외 경고 + local_check
-        불일치(ADR 0032)."""
+        불일치(ADR 0032). 현황 사진 표시 알림은 그 버전의 묶음으로."""
+        if version.photos or draft.request.photos:
+            draft = draft.model_copy(
+                update={"request": draft.request.model_copy(update={"photos": version.photos})}
+            )
         problems = self.generate.lint_draft(draft, snapshot)
         if state is not None and state.local_check:
             problems.extend(local_check_problems(draft.sections, state.local_check))
@@ -1874,9 +1908,10 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
         gate = self.slot.acquire() if not remote else contextlib.nullcontext()
         async with gate:
             try:
-                composed = await gen.rewrite_section(
-                    key, self._request_with_policy(user, run_id), snapshot, current, notes=notes
+                req = self._request_with_policy(user, run_id).model_copy(
+                    update={"photos": version.photos}  # 버전이 기준 — 그 항목에 넣는 묶음 설명만
                 )
+                composed = await gen.rewrite_section(key, req, snapshot, current, notes=notes)
             except ValueError as exc:
                 raise RewriteRejected(str(exc)) from exc
         candidate = _cleaned(composed.section)
@@ -2540,11 +2575,20 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
             template=state.template,
         )
         figure_files = self._figure_files(user, run_id, picked)
+        picked_version = self._version(user, run_id, picked)
+        photo_files = (
+            self._photo_files(user, run_id, picked_version) if picked_version is not None else []
+        )
         placements: list[FigurePlacement] = []
+        photo_placements: list[Any] = []
         try:
-            if figure_files and hasattr(self.renderer, "render_with_figures"):
-                data, placements = self.renderer.render_with_figures(
-                    draft, confirmation=confirmation, proposer=proposer, figures=figure_files
+            if (figure_files or photo_files) and hasattr(self.renderer, "render_with_figures"):
+                data, placements, photo_placements = self.renderer.render_with_figures(
+                    draft,
+                    confirmation=confirmation,
+                    proposer=proposer,
+                    figures=figure_files,
+                    photos=photo_files,
                 )
             else:
                 data = self.renderer.render(draft, confirmation=confirmation, proposer=proposer)
@@ -2575,6 +2619,7 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
                 else row
                 for row in state.figures
             ]
+        state.photo_placements = [p.model_dump(mode="json") for p in photo_placements]
         state.status = review_flow.transition(state.status, "finalize")
         state.finalized_at = self._clock()
         self._touch_usage(user, run_id, state, hwpx_success=True)
@@ -2849,6 +2894,7 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
                 f"기준 버전 v{base_version} 과 현재 버전 v{current.version} 이 다릅니다 — "
                 "최신 버전을 불러와 다시 저장하십시오."
             )
+        req = req.model_copy(update={"photos": current.photos})  # 사진은 버전이 기준 (ADR 0086)
         preview = await self.request_change_preview(
             user, run_id, req, priority_evidence=priority_evidence
         )
@@ -3143,6 +3189,10 @@ def manifest(
         "figures": [dict(x) for x in state.figures],  # [G] 그림 요약 (본문 없음)
         "live_search": live_search_manifest(state),
         "hwpx_format": dict(state.hwpx_format) if state.hwpx_format else None,  # 건수만
+        # 현황 사진(ADR 0086) — 건수·배치 숫자만 (설명·이름표·사진 id 없음)
+        "photos": dict(state.photos) if state.photos else None,
+        "photo_refs": dict(state.photo_refs) if state.photo_refs else None,
+        "photo_placements": [dict(x) for x in state.photo_placements],
         # ADR 0045 — 제출 → 초안 글 보임, 제출 → 그림 모두 끝남 (초), 그림 작업 상태
         "timing": {
             "draft_visible_seconds": state.draft_visible_seconds,

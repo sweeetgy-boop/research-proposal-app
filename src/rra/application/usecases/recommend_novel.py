@@ -31,6 +31,7 @@ from rra.application.usecases.novel_contract import AnalogySearch
 from rra.domain.models import Document, ProposalRequest
 from rra.domain.models.novel import MAX_ANALOGIES, Analogy, NovelRecommendation, NoveltyCoverage
 from rra.domain.models.problem_card import ProblemCard
+from rra.domain.rules import photos as photo_rules
 from rra.domain.rules.novel_recommendation import (
     COVERAGE_NOTE_STORED,
     ref_ids,
@@ -171,6 +172,9 @@ def build_novel_prompt(
     """구획 네 개(`[제안 입력]`·`[참고 논문]`·`[다른 분야 사례]`·`[근거]`) + 출력 지시.
     card 가 있으면 `[제안 입력]` 뒤에 `[문제 정의]` 구획과 principles 출력 지시를 더한다."""
     parts = ["[제안 입력]\n" + json.dumps(req.prompt_view(), ensure_ascii=False)]
+    photos = photo_rules.prompt_block(req.photos, list(photo_rules.PHOTO_SECTIONS))
+    if photos:  # 현황 사진 설명(ADR 0086) — 현황 이해용, 번호 인용 없음
+        parts.append(photos)
     problem = card_section(card)
     if problem:
         parts.append(problem)

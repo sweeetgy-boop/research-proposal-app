@@ -27,6 +27,10 @@ export const PROBLEM_LABELS: Record<string, string> = {
   schedule_exceeds_period: "일정이 연구 기간을 넘음",
   figure_schedule_exceeds_period: "그림 일정이 연구 기간을 넘음",
   mode_changed: "선택이 바뀌어 과제안을 다시 받습니다",
+  photo_unreferenced: "본문이 가리키지 않는 사진",
+  photo_ref_unknown: "없는 사진 번호를 가리킴",
+  photo_ref_form: "사진 표시는 문장 끝 괄호로",
+  photo_claim: "사진 문장에 설명·입력에 없는 수치·장소",
 };
 export const UNKNOWN_PROBLEM = "확인이 필요한 알림";
 

@@ -87,7 +87,7 @@ CONF = Confirmation(choices={"task_type": ["applied"], "utilization": ["software
 
 def test_inline_figure_goes_into_the_section_cell_with_caption_and_bindata(png):
     r = renderer()
-    data, placements = r.render_with_figures(
+    data, placements, _pp = r.render_with_figures(
         make_draft(),
         confirmation=CONF,
         figures=[(figure(source="출처: 궤도 보고서, 2024년, 3쪽"), png, "image/png")],
@@ -116,7 +116,7 @@ def test_appendix_placement_puts_figures_at_the_end_with_reference_note(png):
         (figure(), png, "image/png"),
         (figure("f:objective:1", "objective", "개념"), png, "image/png"),
     ]
-    data, placements = r.render_with_figures(make_draft(), confirmation=CONF, figures=figs)
+    data, placements, _pp = r.render_with_figures(make_draft(), confirmation=CONF, figures=figs)
     zf, xml = section_xml(data)
     assert [p.placement for p in placements] == ["appendix", "appendix"]
     assert "(별첨 그림 1 참조)" in xml and "(별첨 그림 2 참조)" in xml
@@ -129,7 +129,7 @@ def test_appendix_placement_puts_figures_at_the_end_with_reference_note(png):
 
 def test_figure_without_a_paragraph_slot_section_falls_back_to_appendix(png):
     r = renderer()
-    data, placements = r.render_with_figures(
+    data, placements, _pp = r.render_with_figures(
         make_draft(), confirmation=CONF, figures=[(figure("f:title:1", "title"), png, "image/png")]
     )
     _, xml = section_xml(data)
@@ -142,7 +142,7 @@ def test_rejects_unknown_mime_and_no_figures_is_plain_render(png):
         r.render_with_figures(
             make_draft(), confirmation=CONF, figures=[(figure(), png, "image/gif")]
         )
-    data, placements = r.render_with_figures(make_draft(), confirmation=CONF, figures=[])
+    data, placements, _pp = r.render_with_figures(make_draft(), confirmation=CONF, figures=[])
     assert placements == [] and data == r.render(make_draft(), confirmation=CONF)
 
 
@@ -152,7 +152,7 @@ def test_jpeg_figure_is_registered_as_jpg(png):
     buf = io.BytesIO()
     Image.open(io.BytesIO(png)).convert("RGB").save(buf, format="JPEG", quality=70)
     jpg = buf.getvalue()
-    data, placements = renderer().render_with_figures(
+    data, placements, _pp = renderer().render_with_figures(
         make_draft(), confirmation=CONF, figures=[(figure(), jpg, "image/jpeg")]
     )
     zf, _ = section_xml(data)
@@ -199,7 +199,7 @@ def test_real_form_puts_figure_right_after_the_section_body(png):
         template="korail_rnd_proposal_v2024",
     )
     fig = figure("f:objective:1", "objective", "연구 개념도", source="출처: 시험 문서, 2024년, 3쪽")
-    data, placements = r.render_with_figures(
+    data, placements, _pp = r.render_with_figures(
         draft, confirmation=CONF, figures=[(fig, png, "image/png")]
     )
     _, xml = section_xml(data)
@@ -220,7 +220,7 @@ def test_generate_mode_keeps_the_section_body_next_to_an_inline_figure(png):
     slots = SlotMap.from_config(yaml.safe_load(SLOTS.read_text(encoding="utf-8")))
     r = HwpxRenderer(slots)  # 템플릿 없음 → 생성 모드
     assert r.mode == "generate"
-    data, placements = r.render_with_figures(
+    data, placements, _pp = r.render_with_figures(
         make_draft(), confirmation=CONF, figures=[(figure(), png, "image/png")]
     )
     _zf, xml = section_xml(data)

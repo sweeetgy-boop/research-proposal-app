@@ -175,6 +175,11 @@ class RunState(BaseModel):
     # 항목 12 HWPX 서식 점검 — 마지막 마무리 때 고친 단락 수(종류별)·남은 불일치·단계별 단락 수.
     # 건수만 (본문 없음). manifest 에 그대로 간다
     hwpx_format: dict[str, Any] | None = None
+    # 현황 사진(ADR 0086) — 요약만: {"groups", "photos"} 건수, 본문 표시 정리 건수,
+    # HWPX 배치(PhotoPlacement.model_dump — 번호·유형·장수·mm·배율). 설명·사진 id 없음
+    photos: dict[str, int] | None = None
+    photo_refs: dict[str, int] | None = None
+    photo_placements: list[dict[str, Any]] = Field(default_factory=list)
     # 그림 백그라운드 작업(ADR 0045) — 읽을 때 작업 파일(figures_job.json)에서 채운다
     # (저장값은 참고).
     # None = 그림 단계 없음·예전 run. figure_slots 는 카드 자리(FigureSlot.model_dump, 본문 없음)

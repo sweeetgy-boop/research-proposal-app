@@ -39,6 +39,7 @@ from rra.config_loader import (
     molit_config,
     overlap_candidates,
     own_unit,
+    photos_config,
     pipeline_config,
     policy_suggest_config,
     public_ip_config,
@@ -201,9 +202,13 @@ def build_db_maintenance(settings: Settings | None = None, *, repo=None):
     settings = settings or load_settings()
     if repo is None:
         repo = build_repository(build_embedding(settings), settings)
+    photos = build_photo_store(settings)
+    sweep = build_photo_sweep(settings, store=photos)
     return ReindexDocuments(repo), BackupDatabase(
         repo,
         extra_files=[*_korail_web_backup_files(settings), *_form_template_backup_files(settings)],
+        photos=photos,  # 현황 사진(ADR 0086): 창고 photos/ + 사본별 목록
+        before=sweep,  # 백업 전에 보관함 72시간 정리
     )
 
 
@@ -1703,6 +1708,7 @@ def build_renderer(settings: Settings | None = None):
         figure_height_share=cfg["fit"]["height_share"],
         figure_min_text_pt=cfg["fit"]["min_text_pt"],
         page_fill=cfg["page_fill"] if cfg["page_fill"]["enabled"] else None,
+        photo_hwpx=photos_config(settings).hwpx,  # 현황 사진 묶음 (ADR 0086)
     )
 
 
@@ -1934,6 +1940,7 @@ def build_generate(
         exemplars=pipeline.exemplars,
         rule_check=pipeline.rule_check,
         emphasis=pipeline.emphasis,
+        **_photo_generate_kwargs(settings),
         mix=retrieval_mix(settings),
         schedule_metrics=usability_config(settings).schedule_metrics,
         chunk_max_chars=pipeline.chunk_max_chars,
@@ -2262,6 +2269,7 @@ def build_run_manager(
     figures=None,
     first_pass: bool | None = None,
     live_search=None,
+    photo_store=None,
 ):
     """RunManager — 파일 저장소(runs/), 프로세스 간 슬롯, manifest 로그, 실행기, HWPX 렌더러,
     검토 유스케이스(review 단계 키가 있을 때만; 없으면 None → review_skipped).
@@ -2331,6 +2339,9 @@ def build_run_manager(
         run_slot=run_slot,
         first_pass=review_policy(settings)["first_pass"] if first_pass is None else first_pass,
         live_search=live_search,  # [4] build_api 가 REST 와 같은 인스턴스(세션 공유)를 준다
+        # 현황 사진(ADR 0086) — data/photos (가짜 모드는 메모리)
+        photo_store=photo_store if photo_store is not None else build_photo_store(settings),
+        photo_settings=photos_config(settings),
     )
     # 2026-10-28 레인 B — ④ 편집의 AI 버튼(보완 질문·빈 2-가-(1) 작성안). Argon 먼저, 로컬은 slot
     # 안에서
@@ -2442,7 +2453,13 @@ def api_middlewares(
             },
         ),
         (SecurityHeadersMiddleware, {}),
-        (BodyLimitMiddleware, {"max_bytes": int(limits.get("api_max_body_bytes", 64 * 1024))}),
+        (
+            BodyLimitMiddleware,
+            {
+                "max_bytes": int(limits.get("api_max_body_bytes", 64 * 1024)),
+                "path_limits": _photo_body_limits(settings),  # 사진 올리기만 (ADR 0086)
+            },
+        ),
         (
             TokenAuthMiddleware,
             {
@@ -2584,6 +2601,8 @@ def build_fake_parts(settings: Settings):
     from rra.adapters.fake import (
         FakeImageGenerator,
         InMemoryDocumentRepository,
+        InMemoryPhotoStore,
+        InMemoryPhotoUploadLog,
         InMemoryRunStore,
         NoopRunLog,
         ScriptedAuthStore,
@@ -2676,6 +2695,9 @@ def build_fake_parts(settings: Settings):
         "ntis_insights": NtisProjectInsights(ntis, ntis, repo=repo),
         "auth": ScriptedAuthStore(),  # e2e 고정 계정 — 실제 data/auth 를 쓰지 않는다
         "images": FakeImageGenerator(),  # [G] 그림: 밑그림을 그대로 돌려준다 (외부 호출 없음)
+        # 현황 사진(ADR 0086): 메모리 저장소·올리기 기록 (data/photos 에 쓰지 않는다)
+        "photo_store": InMemoryPhotoStore(photos_config(settings)),
+        "photo_log": InMemoryPhotoUploadLog(),
     }
 
 
@@ -2717,6 +2739,7 @@ def build_api(
             # 배포 기본(review.first_pass: off, ADR 0032)과 다르다
             first_pass=True,
             live_search=live,
+            photo_store=fake["photo_store"],
         )
     else:
         if repo is None:
@@ -2820,6 +2843,11 @@ def build_api(
         llm_health=build_llm_health(settings),
         ops_status=build_ops_status(settings),
         live_search=live if live.enabled else None,
+        photo_staging=build_photo_staging(
+            settings,
+            store=manager.photo_store,
+            log=fake["photo_log"] if fake else None,
+        ),
     )
 
 
@@ -2912,7 +2940,70 @@ def build_purge_runs(settings: Settings | None = None, *, clock=None):
 
     settings = settings or load_settings()
     kwargs = {"clock": clock} if clock is not None else {}
-    return PurgeRuns(FileRunStore(Path(settings.runs_dir)), retention_days(settings), **kwargs)
+    return PurgeRuns(
+        FileRunStore(Path(settings.runs_dir)),
+        retention_days(settings),
+        photos=build_photo_store(settings),  # 현황 사진 폴더도 함께 지운다 (ADR 0086)
+        **kwargs,
+    )
+
+
+# ── 현황 사진 (ADR 0086) ───────────────────────────────────
+def _photo_body_limits(settings: Settings) -> dict[str, tuple[int, str, str]]:
+    """POST /v1/photos 의 몸통 상한 = 한 장 상한 + 여유 4KB (다른 경로는 전역 상한 그대로)."""
+    from rra.domain.rules.photo_intake import problem as photo_problem
+
+    cfg = photos_config(settings)
+    too_large = photo_problem("photo_too_large", max_mb=f"{cfg.max_upload_mb:g}")
+    return {"/v1/photos": (cfg.max_upload_bytes + 4096, too_large.detail, too_large.code)}
+
+
+def _photo_generate_kwargs(settings: Settings) -> dict[str, Any]:
+    cfg = photos_config(settings)
+    return {
+        "photo_sections": tuple(cfg.sections),
+        "photo_default": cfg.default_section,
+        "photos_enabled": cfg.enabled,
+    }
+
+
+def build_photo_store(settings: Settings | None = None):
+    """사진 저장소 — data/photos (위치 표 `photos`)."""
+    from rra.adapters.photos.file_store import FilePhotoStore
+
+    settings = settings or load_settings()
+    return FilePhotoStore(data_location(settings, "photos"), photos_config(settings))
+
+
+def build_photo_staging(settings: Settings | None = None, *, store=None, log=None):
+    """① 보관함 올리기 — 격리 자식 다시 인코딩·올리기 횟수 기록·임시 파일 폴더."""
+    from rra.adapters.photos.intake import SandboxPhotoIntake
+    from rra.adapters.photos.upload_log import FilePhotoUploadLog
+    from rra.application.usecases.photos import PhotoStaging
+
+    settings = settings or load_settings()
+    cfg = photos_config(settings)
+    file_backed = store is None or hasattr(store, "tmp_dir")
+    store = store if store is not None else build_photo_store(settings)
+    return PhotoStaging(
+        store,
+        SandboxPhotoIntake(cfg),
+        log if log is not None else FilePhotoUploadLog(data_location(settings, "photo_uploads")),
+        cfg,
+        # 올리는 동안의 이름 없는 임시 파일 — 데이터 폴더 안(같은 디스크), 처음 올릴 때 만든다
+        tmp_dir=data_location(settings, "photos") / "tmp" if file_backed else None,
+    )
+
+
+def build_photo_sweep(settings: Settings | None = None, *, store=None):
+    """보관함 72시간 정리 + 제안서가 없어진 사진 폴더 정리 (`rra photos sweep`, 백업 앞)."""
+    from rra.adapters.runs import FileRunStore
+    from rra.application.usecases.photos import SweepPhotos
+
+    settings = settings or load_settings()
+    store = store if store is not None else build_photo_store(settings)
+    root = data_path(settings, settings.runs_dir, only_prefixed=True)
+    return SweepPhotos(store, FileRunStore(root))
 
 
 def _local_fallback(settings: Settings, *, remote: bool, llm=None):

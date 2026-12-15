@@ -37,16 +37,18 @@ from pathlib import Path
 from typing import Any
 from xml.sax.saxutils import escape
 
-from rra.adapters.rendering import hwpx_bold, hwpx_layout
+from rra.adapters.rendering import hwpx_bold, hwpx_layout, hwpx_photos
 from rra.adapters.rendering.hwpx_format import format_hwpx
 from rra.adapters.rendering.hwpx_geometry import body_width
-from rra.application.ports.renderer import RenderRejected
+from rra.application.ports.renderer import PhotoGroupFiles, RenderRejected
 from rra.domain.models import Confirmation, Draft, ProposerInfo, StrategyCatalog
 from rra.domain.models.figure import Figure, FigureFit, FigurePlacement
+from rra.domain.models.photo import PhotoPlacement
 from rra.domain.models.selection import TASK_TYPES, UTILIZATION
 from rra.domain.rules import emphasis
 from rra.domain.rules import figure_fit as fit_rules
 from rra.domain.rules.llm_output import clean_sentence
+from rra.domain.rules.photo_intake import PhotoHwpxSettings
 
 FORM_TITLE = "연구과제 제안서"
 FORM_NOTE = "한국철도공사 연구개발 규정 시행세칙 별지 제2호서식 (개정 2024.02.19.)"
@@ -381,8 +383,12 @@ class HwpxRenderer:
         figure_min_text_pt: float = 9.0,
         keep_form: bool | None = None,
         page_fill: Mapping[str, Any] | None = None,
+        photo_hwpx: PhotoHwpxSettings | None = None,
     ):
         self.slots = slots
+        # 현황 사진 묶음 표 (ADR 0086, config/photos.yaml hwpx)
+        # — 높이 상한·최소 배율·dpi·이름표 크기
+        self.photo_hwpx = photo_hwpx or PhotoHwpxSettings()
         # 항목 12 서식 점검(단계별 단락 모양·글자 크기·앞 공백·표 칸·캡션) — 만들 때마다 고치고
         # 결과(건수만)를 last_format 에 둔다. 렌더 호출 바로 뒤에 읽는다 (동기 호출, await 없음)
         self.format_check = format_check
@@ -474,12 +480,17 @@ class HwpxRenderer:
         confirmation: Confirmation | None = None,
         proposer: ProposerInfo | None = None,
         figures: Sequence[tuple[Figure, bytes, str]] = (),
-    ) -> tuple[bytes, list[FigurePlacement]]:
+        photos: Sequence[PhotoGroupFiles] = (),
+    ) -> tuple[bytes, list[FigurePlacement], list[PhotoPlacement]]:
         """[G] 그림 삽입. 섹션 본문 마지막 줄에 표식 단락을 넣어 치환한 뒤, 표식 단락을 그림+캡션
         으로 바꾼다(inline). 표식이 표 칸 안에 없거나 설정이 appendix 면 "(별첨 그림 n 참조)" 로
-        바꾸고 문서 끝 "별첨 그림" 에 모은다. BinData 추가 외의 구조 변화는 거부한다."""
-        if not figures:
-            return self.render(draft, confirmation=confirmation, proposer=proposer), []
+        바꾸고 문서 끝 "별첨 그림" 에 모은다. BinData 추가 외의 구조 변화는 거부한다.
+
+        현황 사진 묶음(ADR 0086)은 항목 문장 사이(묶음의 after 위치)에 표식 줄을 넣어
+        테두리 없는 표 + "사진 n. 설명" 줄로 바꾼다
+        (같은 자리면 사진이 그림보다 먼저). 번호는 photos 의 number."""
+        if not figures and not photos:
+            return self.render(draft, confirmation=confirmation, proposer=proposer), [], []
         values = dict(
             slot_values(
                 draft,
@@ -492,6 +503,13 @@ class HwpxRenderer:
                 fill_blanks=self.mode == "template",
             )
         )
+        by_section: dict[str, list[tuple[int, Any]]] = {}
+        for item in photos:
+            ph = self.slots.text.get(item.group.section or "")
+            if ph is not None and item.group.section in self.slots.paragraphs:
+                by_section.setdefault(ph, []).append((item.number, item.group))
+        for ph, groups in by_section.items():
+            values[ph] = hwpx_photos.marker_lines(values.get(ph, ""), groups)
         numbered: list[tuple[int, Figure, bytes, str]] = []
         for n, (fig, data, mime) in enumerate(figures, start=1):
             if mime not in ("image/png", "image/jpeg") or not data:
@@ -508,17 +526,26 @@ class HwpxRenderer:
             )
         else:
             data = self._generate(values, confirmation)
-        plans = self._plan_figures(data, numbered)
-        data, placements = self._insert_figures(data, numbered, plans)
+        plans = self._plan_figures(data, numbered, photos)
+        data, placements, photo_placements = self._insert_figures(data, numbered, plans, photos)
         captions = [self._caption(n, fig) for n, fig, _d, _m in numbered]
         captions += [x for _n, fig, _d, _m in numbered for x in _caption_lines(fig)]
         captions.append(f"별첨 {self.figure_caption_prefix}")
-        data = self._bold(self._format(data, captions))
+        captions += [hwpx_photos.caption_text(p.number, p.group) for p in photos]
+        if photos:
+            captions.append(PHOTO_APPENDIX)
+        data = self._format(data, captions)
+        if photos:
+            data = hwpx_photos.finish(data, settings=self.photo_hwpx)
+        data = self._bold(data)
         verify_hwpx(data)
-        return data, placements
+        return data, placements, photo_placements
 
     def _plan_figures(
-        self, data: bytes, figures: list[tuple[int, Figure, bytes, str]]
+        self,
+        data: bytes,
+        figures: list[tuple[int, Figure, bytes, str]],
+        photos: Sequence[PhotoGroupFiles] = (),
     ) -> dict[str, hwpx_layout.FigurePlan]:
         """쪽 채우기 — 그림마다 그 앞까지 쪽에 남는 높이를 어림해 크기를 정한다 (ADR 0079).
 
@@ -548,6 +575,28 @@ class HwpxRenderer:
                         min_width_share=self._min_width_share(fig, geo[0] if geo else None),
                     )
                 )
+            for item in photos:  # 사진 묶음 = 표 + 설명 줄 한 덩어리 (계약 8.3)
+                marker = hwpx_photos.photo_marker(item.group.id)
+                if marker not in section:
+                    continue
+                geo = body_width(data, marker)
+                if geo is None:
+                    continue
+                full = hwpx_photos.group_box(item.group, geo[0], self.photo_hwpx)
+                photo_h = full.size.height - full.fixed_height
+                requests.append(
+                    hwpx_layout.FigureRequest(
+                        marker=marker,
+                        ratio=photo_h / max(full.size.width, 1),
+                        caption_lines=1,
+                        max_width=full.size.width,
+                        min_width_share=self.photo_hwpx.min_scale,
+                        fixed_height=full.fixed_height,
+                        max_height_share=self.photo_hwpx.max_height_share,
+                    )
+                )
+            order = {m: i for i, m in enumerate(_marker_order(section))}
+            requests.sort(key=lambda r: order.get(r.marker, len(order)))
             page_h = (body_width(data) or (0, 84189))[1]
             report = hwpx_layout.plan_figures(
                 section,
@@ -558,7 +607,7 @@ class HwpxRenderer:
                     max_height_share=float(self.page_fill["max_height_share"]),
                     tolerance_share=float(self.page_fill["tolerance_share"]),
                 ),
-                marker_prefix=_MARKER_PREFIX,
+                marker_prefix=(_MARKER_PREFIX, hwpx_photos.PHOTO_MARKER_PREFIX),
                 default_height_cap=int(page_h * self.figure_height_share),
             )
         except (ValueError, KeyError, zipfile.BadZipFile, UnicodeDecodeError):
@@ -589,12 +638,18 @@ class HwpxRenderer:
         data: bytes,
         figures: list[tuple[int, Figure, bytes, str]],
         plans: Mapping[str, hwpx_layout.FigurePlan] | None = None,
-    ) -> tuple[bytes, list[FigurePlacement]]:
+        photos: Sequence[PhotoGroupFiles] = (),
+    ) -> tuple[bytes, list[FigurePlacement], list[PhotoPlacement]]:
         from hwpx.document import HwpxDocument
 
         from rra.adapters.figures import image_size
 
         widths = {fig.id: body_width(data, figure_marker(fig.id)) for _n, fig, _png, _m in figures}
+        photo_geo = {
+            p.group.id: body_width(data, hwpx_photos.photo_marker(p.group.id)) for p in photos
+        }
+        whole = body_width(data)
+        body_h = _body_height(data)
         doc = HwpxDocument.open(data)
         placements: list[FigurePlacement] = []
         appendix: list[tuple[int, Figure, str, int, int]] = []  # (n, fig, item_id, w, h)
@@ -663,7 +718,74 @@ class HwpxRenderer:
                 doc.add_paragraph(self._caption(n, fig))
                 for text in _caption_lines(fig):
                     doc.add_paragraph(text)
-        return doc.to_bytes(), placements
+        photo_placements = self._insert_photos(doc, photos, plans or {}, photo_geo, whole, body_h)
+        return doc.to_bytes(), placements, photo_placements
+
+    def _insert_photos(
+        self,
+        doc: Any,
+        photos: Sequence[PhotoGroupFiles],
+        plans: Mapping[str, hwpx_layout.FigurePlan],
+        geo: Mapping[str, tuple[int, int] | None],
+        whole: tuple[int, int] | None,
+        body_h: int,
+    ) -> list[PhotoPlacement]:
+        """사진 묶음마다 표식 단락 → 표 + 설명 줄 (계약 8.2). 표식이 없거나 별첨 설정이면 문서 끝
+        "별첨 사진". 쪽 채우기 계획이 있으면 그 폭(배율), 없으면 높이 상한만."""
+        settings = self.photo_hwpx
+        cap = round(body_h * settings.max_height_share)
+        out: list[PhotoPlacement] = []
+        appendix: list[hwpx_photos.PreparedGroup] = []
+        for item in sorted(photos, key=lambda p: p.number):
+            group = item.group
+            marker = hwpx_photos.photo_marker(group.id)
+            found = _find_marker(doc, marker)
+            inline = self.figure_placement == "inline" and found is not None
+            at = geo.get(group.id) if inline else None
+            width = (at or whole or (self.figure_max_width, 0))[0]
+            full = hwpx_photos.group_box(group, width, settings)
+            plan = plans.get(marker) if inline else None
+            if plan is not None:
+                scale = min(1.0, plan.width / max(full.size.width, 1))
+                moved = plan.moved
+            else:
+                scale, moved = hwpx_photos.cap_scale(full, width, cap), False
+            box = (
+                full if scale >= 1.0 else hwpx_photos.group_box(group, width, settings, scale=scale)
+            )
+            prepared = hwpx_photos.prepare(
+                doc, item, box, settings=settings, add_image=_add_image, moved=moved
+            )
+            caption = hwpx_photos.caption_text(item.number, group)
+            if inline and found is not None:
+                para = found[1]
+                _clear_paragraph(para)
+                hwpx_photos.build_table(doc, para, group, item.number, box, prepared.item_ids)
+                hwpx_photos.add_caption_after(para, caption)
+            else:
+                if found is not None:
+                    _set_paragraph_text(found[1], f"(별첨 사진 {item.number} 참조)")
+                appendix.append(prepared)
+            out.append(
+                PhotoPlacement(
+                    number=item.number,
+                    kind=group.kind,
+                    photos=len(group.photos),
+                    placement="inline" if inline else "appendix",
+                    width_mm=hwpx_photos.mm(box.size.width),
+                    height_mm=hwpx_photos.mm(box.size.height),
+                    scale=round(min(1.0, max(box.size.scale, 0.01)), 3),
+                    moved=moved,
+                )
+            )
+        if appendix:
+            doc.add_paragraph(PHOTO_APPENDIX)
+            for prepared in appendix:
+                para = doc.add_paragraph("")
+                group, number = prepared.files.group, prepared.files.number
+                hwpx_photos.build_table(doc, para, group, number, prepared.box, prepared.item_ids)
+                doc.add_paragraph(hwpx_photos.caption_text(number, group))
+        return out
 
     def _fit_size(
         self,
@@ -849,6 +971,18 @@ class HwpxRenderer:
             # 그림 표식 줄은 본문과 다른 단락에 둔다 — 같은 단락이면 그림으로 바꿀 때 그 칸의
             # 본문 글까지 지워진다 (2026-12-14 발견: 생성 모드에서 그림이 든 항목의 본문이 빠짐)
             lines = text.split("\n")
+            if any(ln.startswith(hwpx_photos.PHOTO_MARKER_PREFIX) for ln in lines):
+                # 사진 묶음 표식(ADR 0086)은 문장 사이 제자리 — 첫 표식 앞 문장은 첫 단락, 그 뒤는
+                # 줄마다 단락 하나 (그림 표식은 끝 그대로)
+                cut = next(
+                    k
+                    for k, ln in enumerate(lines)
+                    if ln.startswith(hwpx_photos.PHOTO_MARKER_PREFIX)
+                )
+                table.set_cell_text(i, 1, "\n".join(lines[:cut]))
+                for line in lines[cut:]:
+                    table.cell(i, 1).add_paragraph(line)
+                continue
             markers = [ln for ln in lines if ln.startswith(_MARKER_PREFIX)]
             table.set_cell_text(i, 1, "\n".join(ln for ln in lines if ln not in markers))
             for marker in markers:
@@ -891,6 +1025,23 @@ def _paragraph_bounds(xml: str, inner_idx: int, placeholder: str) -> tuple[int, 
 
 # ── [G] 그림 삽입 보조 ────────────────────────────────────
 _MARKER_PREFIX = "\u200b[fig:"
+PHOTO_APPENDIX = "별첨 사진"
+_ANY_MARKER = re.compile(r"\u200b\[(?:fig|photo):[^\]<]*\]")
+
+
+def _marker_order(section_xml: str) -> list[str]:
+    """섹션에 나오는 그림·사진 표식 순서 (쪽 채우기 요청을 문서 순서로)."""
+    return [m.group(0) for m in _ANY_MARKER.finditer(section_xml)]
+
+
+def _body_height(data: bytes) -> int:
+    """쪽 본문 높이(HWPUNIT) — 못 읽으면 실물 양식 어림(용지 84189 의 75%)."""
+    try:
+        section, _header = hwpx_layout.read_parts(data)
+    except (KeyError, zipfile.BadZipFile, UnicodeDecodeError):
+        return round(84189 * 0.75)
+    box = hwpx_layout.page_box(section)
+    return box.body_height if box else round(84189 * 0.75)
 
 
 def figure_marker(figure_id: str) -> str:

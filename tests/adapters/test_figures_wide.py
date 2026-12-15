@@ -216,7 +216,7 @@ def test_hwpx_figure_width_is_the_marker_place_width_and_height_follows_ratio():
     planned = fit.make_fit(fit.BodyFrame(), "21:9", min_pt=9.3)
     png = _png(2100, 900, (0, 0, 2100, 900))
     r = _renderer()
-    data, placements = r.render_with_figures(
+    data, placements, _pp = r.render_with_figures(
         _draft(), confirmation=CONF, figures=[(_figure(planned), png, "image/png")]
     )
     w, h = _pic_size(data)
@@ -251,7 +251,7 @@ def test_real_form_figure_is_exactly_the_body_width():
     )
     planned = fit.make_fit(fit.BodyFrame(), "21:9", min_pt=9.3)
     fig = _figure(planned).model_copy(update={"section": "objective", "id": "f:objective:1"})
-    data, placements = build_renderer(load_settings()).render_with_figures(
+    data, placements, _pp = build_renderer(load_settings()).render_with_figures(
         draft, confirmation=CONF, figures=[(fig, _png(2100, 900, (0, 0, 2100, 900)), "image/png")]
     )
     w, h = _pic_size(data)
@@ -268,7 +268,7 @@ def test_real_form_figure_is_exactly_the_body_width():
 
 def test_hwpx_tall_legacy_figure_is_capped_at_a_third_of_the_page():
     png = _png(600, 2400, (0, 0, 600, 2400))  # 옛 세로 그림 (1:4)
-    data, placements = _renderer().render_with_figures(
+    data, placements, _pp = _renderer().render_with_figures(
         _draft(), confirmation=CONF, figures=[(_figure(), png, "image/png")]
     )
     w, h = _pic_size(data)

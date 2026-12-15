@@ -65,6 +65,8 @@ class CardReuse:
             pinned = self._get(self.pins, rules.pin_key(principal.id, req))
             if pinned is not None:
                 return pinned, rules.REUSE_PINNED
+        if _has_photo_text(req):  # 한 사람의 사진 설명이 남의 카드에 섞이지 않게 (ADR 0086)
+            return None, None
         cached = self._get(self.cache, rules.cache_key(req, version))
         if cached is not None:
             return cached, rules.REUSE_CACHED
@@ -72,7 +74,7 @@ class CardReuse:
 
     def store(self, req: ProposalRequest, card: ProblemCard, version: str) -> bool:
         """검증을 통과한 AI 카드를 공용 캐시에 넣는다(같은 키는 갈아 끼운다)."""
-        if not self.active:
+        if not self.active or _has_photo_text(req):
             return False
         return self._set(self.cache, rules.cache_key(req, version), card)
 
@@ -89,3 +91,8 @@ class CardReuse:
         if done:
             logger.info("card.pin done=1")
         return done
+
+
+def _has_photo_text(req: ProposalRequest) -> bool:
+    """현황 사진 설명이 실렸는가 — 그러면 공용 캐시를 읽지도 쓰지도 않는다(키는 입력 글 그대로)."""
+    return any(g.caption for g in req.photos)

@@ -2,9 +2,11 @@
  *  요청 본문 타입은 생성된 schema.d.ts(components.schemas)에서 가져온다. */
 import type { components } from "./schema";
 import type { DocRefOut, LocalReviewView } from "./types-laneB";
+import type { PhotoChangedOut, PhotoGroup, PhotoGroupOut, RunPhotosOut } from "./types-photos";
 
 /** main 의 ProposalRequest 에는 아직 `supplement`(보강 질문 답)가 없다(feat/draft-quality 에만). 서버는 모르는 칸을 무시한다. */
-export type ProposalRequest = components["schemas"]["ProposalRequest"] & { supplement?: string };
+/** photos(현황 사진 묶음, ADR 0086)는 화면 쪽 모양(기본값이 채워진 PhotoGroup)으로 바꿔 쓴다(FORM_ONLY — 판정·검색에 안 쓰임). */
+export type ProposalRequest = Omit<components["schemas"]["ProposalRequest"], "photos"> & { supplement?: string; photos?: PhotoGroup[] };
 export type RunIn = components["schemas"]["RunIn"] & { supplement?: string };
 export type EditRequest = components["schemas"]["EditRequest"];
 export type SentenceEdit = components["schemas"]["SentenceEdit"];
@@ -509,6 +511,8 @@ export interface DraftOut {
   local_check?: LocalCheck | null;
   /** [G] 그림 카드 — 옛 응답에는 없을 수 있다 */
   figures?: Figure[];
+  /** 현황 사진 묶음 (ADR 0086, views.version_payload) — 옛 응답에는 없다 */
+  photos?: RunPhotosOut | PhotoGroupOut[] | null;
 }
 
 export interface Score {
@@ -626,6 +630,8 @@ export interface VersionOut extends Omit<VersionMeta, "figures"> {
   sections: VersionSection[];
   /** [G] 그 버전의 그림 */
   figures?: Figure[];
+  /** 현황 사진 묶음 (ADR 0086) — 옛 응답에는 없다 */
+  photos?: RunPhotosOut | PhotoGroupOut[] | null;
 }
 
 export interface VersionsOut {
@@ -657,6 +663,8 @@ export interface DiffOut {
   sections: DiffSection[];
   /** [G] 그림 변경 */
   figures_changed?: FigureChange[];
+  /** 현황 사진 변경 (ADR 0086 — 묶음 추가·삭제·변경, 모양은 통합 때 확인) */
+  photos_changed?: PhotoChangedOut[];
 }
 
 export interface WorkingSection {
@@ -958,3 +966,6 @@ export * from "./types-format"; // 레인 D
 export * from "./types-versions"; // 레인 D 항목 21
 export * from "./types-laneB"; // 레인 B — L2 로컬 2차 검토·문서 표시 (ADR 0040)
 export * from "./types-laneC"; // 레인 C — 그림 백그라운드·작성 중 섹션 (ADR 0045)
+
+/** 현황 사진 (ADR 0086) — 모양은 types-photos.ts */
+export * from "./types-photos";

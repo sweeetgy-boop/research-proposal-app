@@ -34,6 +34,7 @@ PARSERS = {
     "embedded_images": "rra.adapters.vision._embedded_worker",  # 첨부 속 내장 이미지 (P3 확장)
     "staff_xlsx": "rra.adapters.auth._roster_worker:extract_xlsx",  # 사번 명부 — 사번 열만 (A2)
     "staff_csv": "rra.adapters.auth._roster_worker:extract_csv",
+    "photo_intake": "rra.adapters.photos._intake_worker",  # 현황 사진 다시 인코딩 (ADR 0086)
 }
 TEST_PARSERS = {
     "_test_echo",

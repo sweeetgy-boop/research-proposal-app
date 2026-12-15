@@ -29,6 +29,8 @@ import { WriterBadges } from "@/features/draft/WriterBadges";
 import { editAiKeys, useChanges } from "@/api/editai";
 import { RunPolicyDialog } from "@/features/policy/RunPolicyDialog";
 import { ChangeCount, SaveVersionDialog } from "@/features/versions/SaveVersionFlow";
+import { photoGroupsOf } from "@/features/photos/api";
+import { useRunPhotos } from "@/features/photos/RunPhotos";
 
 const EDITABLE = new Set(["drafted", "editing", "final_reviewed"]);
 type SaveState = { kind: "idle" } | { kind: "saving" } | { kind: "saved"; at: string } | { kind: "error"; error: unknown };
@@ -87,6 +89,20 @@ export default function Edit() {
     </Button>
   );
   const figures = draft.data?.figures ?? [];
+  // 현황 사진 (ADR 0086) — 묶음 하나를 바꾸면 새 버전. 저장하지 않은 글 편집이 있으면 잠근다(서버도 409)
+  const photos = useRunPhotos({
+    runId: id,
+    version: current ?? 0,
+    groups: photoGroupsOf(version.data?.photos ?? draft.data?.photos),
+    sections,
+    editable,
+    dirty: dirty || run.flow.has_working,
+    onApplied: (out) => {
+      if (out.created) setState(emptyEditState());
+      refetch();
+      qc.invalidateQueries({ queryKey: editAiKeys.changes(id) });
+    },
+  });
   // 그림 동작은 새 버전을 만든다 — 저장하지 않은 편집이 있으면 기준 버전이 어긋나므로 막는다
   const figuresDisabled = !editable || dirty;
   const onFigureApplied = (v: number) => {
@@ -192,6 +208,7 @@ export default function Edit() {
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <AddFigureDialog runId={id} baseVersion={current ?? 0} disabled={figuresDisabled || figuresDrawing(run)} onApplied={onFigureApplied} />
             {editable && dirty && <span className="text-xs text-muted-foreground">그림은 편집을 저장한 뒤 바꿀 수 있습니다.</span>}
+            {photos.enabled && photos.lockNote && <span className="text-xs text-muted-foreground">{photos.lockNote}</span>}
             {figuresDrawing(run) && <span className="text-xs text-muted-foreground">그림을 다 그린 뒤 그림을 추가할 수 있습니다.</span>}
           </div>
         </div>
@@ -274,11 +291,13 @@ export default function Edit() {
                 <MessageCircleQuestion aria-hidden="true" />
                 보완 질문
               </Button>
+              {photos.addButton(sec.key)}
             </span>
           ) : sec.key === "policy_importance" ? (
             policyButton(sec)
           ) : null
         }
+        between={photos.block}
         sentenceBadges={(s) => <LocalVerdictBadge verdict={draft.data?.local_check?.verdicts?.[s.sentence_id]} />}
         sentenceExtra={(s) => {
           const sugg = draft.data?.local_check?.suggestions?.[s.sentence_id];
@@ -315,6 +334,8 @@ export default function Edit() {
           ) : null
         }
       />
+
+      {photos.dialogs}
 
       <SectionRewrite
         runId={id}

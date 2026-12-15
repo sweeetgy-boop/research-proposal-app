@@ -16,12 +16,14 @@ import { StepNavBar } from "@/components/StepNavBar";
 import { AiCancelledNote, AiWaiting } from "@/components/AiWaiting";
 import { useElapsed } from "@/lib/useAiCall";
 import { Eyebrow } from "@/components/ui/eyebrow";
+import { withoutPhotos } from "@/features/photos/model";
 
 /** ②와 ③ 사이 — 선행연구 브리핑. 건너뜀·503·오류여도 다음으로 갈 수 있다. */
 export default function Brief() {
   const idea = useIdea();
   const qc = useQueryClient();
-  const queryKey = ["brief", idea.request] as const;
+  // 현황 사진은 브리핑과 무관하다(FORM_ONLY) — ③ 에서 사진을 고쳐도 다시 부르지 않게 키에서 뺀다
+  const queryKey = ["brief", withoutPhotos(idea.request)] as const;
   // 응답 시간 제한 없음 — 기다리는 동안 경과 초와 [취소]. 취소하면 그 호출만 끊고(서버도 멈춘다) 브리핑 없이 진행할 수 있다
   const [cancelled, setCancelled] = React.useState(false);
   const q = useQuery({

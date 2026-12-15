@@ -14,7 +14,10 @@ import { cn } from "@/lib/utils";
 import { replaceDocIds } from "@/lib/docRefs";
 import type { Action, EditState, SentenceState } from "./editModel";
 
-type Row = { kind: "header"; key: string; section: VersionSection } | { kind: "sentence"; key: string; section: VersionSection; sentence: VersionSentence };
+type Row =
+  | { kind: "header"; key: string; section: VersionSection }
+  | { kind: "sentence"; key: string; section: VersionSection; sentence: VersionSentence }
+  | { kind: "slot"; key: string; node: React.ReactNode };
 
 const ACTIONS: { id: Action; label: string }[] = [
   { id: "keep", label: "원문 유지" },
@@ -40,6 +43,8 @@ export interface DraftEditorProps {
   sentenceBadges?: (sentence: VersionSentence) => React.ReactNode;
   /** 문장 아래 (L2 로컬 검토 Argon 제안 카드) */
   sentenceExtra?: (sentence: VersionSentence) => React.ReactNode;
+  /** 항목 안 자리(0 = 첫 문장 앞 … n = 끝)에 끼우는 것 — 현황 사진 묶음 (ADR 0086). null 이면 줄을 만들지 않는다 */
+  between?: (section: VersionSection, position: number) => React.ReactNode;
 }
 
 function AnnotationList({ items, state, onChange, disabled }: { items: Annotation[]; state: EditState; onChange: (s: EditState) => void; disabled?: boolean }) {
@@ -176,11 +181,19 @@ function SentenceEditor({
   );
 }
 
-export function DraftEditor({ sections, annotations, revisions, state, onChange, disabled, sectionTools, sectionExtra, sectionBadges, sentenceBadges, sentenceExtra }: DraftEditorProps) {
+export function DraftEditor({ sections, annotations, revisions, state, onChange, disabled, sectionTools, sectionExtra, sectionBadges, sentenceBadges, sentenceExtra, between }: DraftEditorProps) {
   const rows: Row[] = [];
+  const slot = (sec: VersionSection, position: number) => {
+    const node = between?.(sec, position);
+    if (node !== null && node !== undefined && node !== false) rows.push({ kind: "slot", key: `p:${sec.key}:${position}`, node });
+  };
   for (const sec of sections) {
     rows.push({ kind: "header", key: `h:${sec.key}`, section: sec });
-    for (const s of sec.sentences) rows.push({ kind: "sentence", key: s.sentence_id, section: sec, sentence: s });
+    sec.sentences.forEach((s, i) => {
+      slot(sec, i);
+      rows.push({ kind: "sentence", key: s.sentence_id, section: sec, sentence: s });
+    });
+    slot(sec, sec.sentences.length);
   }
   const setSentence = (sid: string, patch: Partial<SentenceState>) =>
     onChange({ ...state, sentences: { ...state.sentences, [sid]: { ...(state.sentences[sid] ?? { action: "keep" }), ...patch } } });
@@ -192,6 +205,7 @@ export function DraftEditor({ sections, annotations, revisions, state, onChange,
   };
 
   const renderRow = (row: Row) => {
+    if (row.kind === "slot") return <div className="py-1 sm:ml-8">{row.node}</div>;
     if (row.kind === "header") {
       const sec = row.section;
       const whole = state.sectionText[sec.key] !== undefined;

@@ -1210,6 +1210,173 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/photos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Photo List Route
+         * @description 알고 있는 사진 id 들이 보관함에 남아 있는지. 보관함 전체를 훑는 목록은 없다.
+         */
+        get: operations["photo_list_route_v1_photos_get"];
+        put?: never;
+        /**
+         * Photo Upload Route
+         * @description 사진 한 장 올리기. 몸통 = 파일 바이트(Content-Length 필수, 한 장 상한까지).
+         *     형식은 내용으로 판별하고(JPG·PNG·HEIC), 격리 자식 프로세스가 회전 반영 → 크기 줄임 →
+         *     다시 인코딩(촬영 정보 제거)한 것만 저장한다. 오류: 411·413·415·422·429·507·409.
+         */
+        post: operations["photo_upload_route_v1_photos_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/photos/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Photo Config Route */
+        get: operations["photo_config_route_v1_photos_config_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/photos/{photo_id}/image": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Photo Staged Image Route */
+        get: operations["photo_staged_image_route_v1_photos__photo_id__image_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/photos/{photo_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Photo Delete Route */
+        delete: operations["photo_delete_route_v1_photos__photo_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/runs/{run_id}/photos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Run Photos Route */
+        get: operations["run_photos_route_v1_runs__run_id__photos_get"];
+        put?: never;
+        /** Run Photo Add Route */
+        post: operations["run_photo_add_route_v1_runs__run_id__photos_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/runs/{run_id}/photos/order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run Photo Order Route */
+        post: operations["run_photo_order_route_v1_runs__run_id__photos_order_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/runs/{run_id}/photos/{group_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Run Photo Put Route */
+        put: operations["run_photo_put_route_v1_runs__run_id__photos__group_id__put"];
+        post?: never;
+        /** Run Photo Delete Route */
+        delete: operations["run_photo_delete_route_v1_runs__run_id__photos__group_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/runs/{run_id}/photos/{group_id}/ref": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run Photo Ref Route */
+        post: operations["run_photo_ref_route_v1_runs__run_id__photos__group_id__ref_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/runs/{run_id}/photos/{photo_id}/image": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Run Photo Image Route
+         * @description 제안서 폴더에 있는 사진만 (그 제안서의 어느 버전이든 — 복원을 위해 남긴 파일 포함).
+         */
+        get: operations["run_photo_image_route_v1_runs__run_id__photos__photo_id__image_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/runs/{run_id}/sections-progress": {
         parameters: {
             query?: never;
@@ -1876,6 +2043,32 @@ export interface components {
             /** Version */
             version?: number | null;
         };
+        /**
+         * GridOut
+         * @description 묶음의 격자 (domain/rules/photos.GroupLayout) — 폭은 본문 폭 대비 비율.
+         */
+        GridOut: {
+            /** Rows */
+            rows: number[][];
+            /** Per Row */
+            per_row: number;
+            /** Columns */
+            columns: [
+                "photo" | "gap" | "arrow",
+                number
+            ][];
+            /** Cells */
+            cells: [
+                "photo" | "gap" | "arrow" | "empty",
+                number | null
+            ][][];
+            /** Block Share */
+            block_share: number;
+            /** Photo Share */
+            photo_share: number;
+            /** Aspect */
+            aspect: number;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -1986,6 +2179,368 @@ export interface components {
             phone?: string;
         };
         /**
+         * Photo
+         * @description 사진 한 장. 파일은 저장소에 있고 여기는 식별자·이름표·자르기 위치뿐이다.
+         */
+        Photo: {
+            /**
+             * Id
+             * @description 서버가 만든 사진 식별자 (올리기 응답의 photo_id)
+             */
+            id: string;
+            /**
+             * Label
+             * @description 이름표 글 — 나란히: 이름, 순서: 단계 이름
+             * @default
+             */
+            label?: string;
+            /**
+             * Note
+             * @description 순서형의 짧은 덧붙임 (시간·인원 등)
+             * @default
+             */
+            note?: string;
+            /**
+             * Focus X
+             * @description 자르기 가로 위치 (0 왼쪽~1)
+             * @default 0.5
+             */
+            focus_x?: number;
+            /**
+             * Focus Y
+             * @description 자르기 세로 위치 (0 위~1)
+             * @default 0.5
+             */
+            focus_y?: number;
+            /**
+             * Width
+             * @default 0
+             */
+            width?: number;
+            /**
+             * Height
+             * @default 0
+             */
+            height?: number;
+        };
+        /**
+         * PhotoChangeOut
+         * @description 사진을 바꾸는 요청(추가·바꾸기·삭제·순서·표시)의 응답.
+         *
+         *     created 가 False 면 바뀐 것이 없어 새 버전을 만들지 않았다. 본문·버전 목록은 화면이 다시
+         *     읽는다.
+         */
+        PhotoChangeOut: {
+            /** Run Id */
+            run_id: string;
+            /** Status */
+            status: string;
+            /** Version */
+            version: number;
+            /** Created */
+            created: boolean;
+            photos: components["schemas"]["RunPhotosOut"];
+            ref?: components["schemas"]["PhotoRefOut"] | null;
+        };
+        /**
+         * PhotoGroup
+         * @description 사진 묶음 = 제안서의 "사진 n" 하나. 설명은 묶음에 하나.
+         */
+        PhotoGroup: {
+            /**
+             * Id
+             * @description 묶음 식별자 (제안서 안에서 유일, pg + 영소문자·숫자)
+             */
+            id: string;
+            /**
+             * Kind
+             * @default side
+             * @enum {string}
+             */
+            kind?: "side" | "sequence";
+            /**
+             * Caption
+             * @description 묶음 설명 — "사진 n. " 뒤에 붙는 글
+             * @default
+             */
+            caption?: string;
+            /** Section */
+            section?: string | null;
+            /** After */
+            after?: number | null;
+            /** Photos */
+            photos: components["schemas"]["Photo"][];
+        };
+        /**
+         * PhotoGroupAddIn
+         * @description POST /v1/runs/{id}/photos — 초안 뒤에 묶음 추가.
+         *
+         *     insert_ref: 본문에 "(사진 n)" 표시를 넣을지 — 화면이 제안자에게 물은 답(필수).
+         *     ref_sentence_id: 표시를 붙일 문장(없으면 묶음 바로 앞 문장).
+         */
+        PhotoGroupAddIn: {
+            /** Base Version */
+            base_version: number;
+            group: components["schemas"]["PhotoGroupIn"];
+            /** Insert Ref */
+            insert_ref: boolean;
+            /** Ref Sentence Id */
+            ref_sentence_id?: string | null;
+        };
+        /**
+         * PhotoGroupIn
+         * @description 묶음 전체 — 추가·바꾸기 모두 묶음을 통째로 보낸다(유형·순서·이름표·자르기·설명·위치).
+         *
+         *     id 를 비우면(추가할 때) 서버가 만든다. photos 의 순서가 이름표 순서다.
+         */
+        PhotoGroupIn: {
+            /** Id */
+            id?: string | null;
+            /**
+             * Kind
+             * @default side
+             * @enum {string}
+             */
+            kind?: "side" | "sequence";
+            /**
+             * Caption
+             * @default
+             */
+            caption?: string;
+            /** Section */
+            section?: string | null;
+            /** After */
+            after?: number | null;
+            /** Photos */
+            photos: components["schemas"]["PhotoIn"][];
+        };
+        /** PhotoGroupOut */
+        PhotoGroupOut: {
+            /** Id */
+            id: string;
+            /** Number */
+            number: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "side" | "sequence";
+            /** Kind Label */
+            kind_label: string;
+            /** Caption */
+            caption: string;
+            /** Caption Line */
+            caption_line: string;
+            /** Section */
+            section: string;
+            /** Section Title */
+            section_title: string;
+            /** After */
+            after: number | null;
+            /** Referenced */
+            referenced: boolean;
+            grid: components["schemas"]["GridOut"];
+            /** Photos */
+            photos: components["schemas"]["PhotoOut"][];
+        };
+        /**
+         * PhotoGroupPutIn
+         * @description PUT /v1/runs/{id}/photos/{group_id} — 묶음 바꾸기(사진 교체·추가·삭제, 유형, 순서, 위치,
+         *     설명, 이름표, 자르기). 바뀐 것이 없으면 새 버전을 만들지 않는다.
+         */
+        PhotoGroupPutIn: {
+            /** Base Version */
+            base_version: number;
+            group: components["schemas"]["PhotoGroupIn"];
+        };
+        /**
+         * PhotoIn
+         * @description 묶음 안의 사진 한 장 — 올리기 응답의 id + 이름표·자르기 위치.
+         */
+        PhotoIn: {
+            /** Id */
+            id: string;
+            /**
+             * Label
+             * @default
+             */
+            label?: string;
+            /**
+             * Note
+             * @default
+             */
+            note?: string;
+            /**
+             * Focus X
+             * @default 0.5
+             */
+            focus_x?: number;
+            /**
+             * Focus Y
+             * @default 0.5
+             */
+            focus_y?: number;
+        };
+        /**
+         * PhotoLimitsOut
+         * @description GET /v1/photos/config 응답 — 화면이 안내·검사에 쓰는 값.
+         */
+        PhotoLimitsOut: {
+            /** Enabled */
+            enabled: boolean;
+            /** Formats */
+            formats: string[];
+            /** Accept */
+            accept: string;
+            /** Max Upload Mb */
+            max_upload_mb: number;
+            /** Max Side Px */
+            max_side_px: number;
+            /**
+             * Max Total
+             * @default 8
+             */
+            max_total?: number;
+            /**
+             * Max Side
+             * @default 4
+             */
+            max_side?: number;
+            /**
+             * Max Sequence
+             * @default 6
+             */
+            max_sequence?: number;
+            /**
+             * Max Caption
+             * @default 120
+             */
+            max_caption?: number;
+            /**
+             * Max Label
+             * @default 20
+             */
+            max_label?: number;
+            /**
+             * Max Note
+             * @default 15
+             */
+            max_note?: number;
+            /** Staging Hours */
+            staging_hours: number;
+            /** Sections */
+            sections: components["schemas"]["SectionRefOut"][];
+            /** Default Section */
+            default_section: string;
+            /** Privacy Notice */
+            privacy_notice: string;
+        };
+        /**
+         * PhotoListOut
+         * @description GET /v1/photos?ids= 응답 — 보관함에 남아 있는 것과 없어진 것.
+         */
+        PhotoListOut: {
+            /** Photos */
+            photos: components["schemas"]["PhotoMetaOut"][];
+            /** Missing */
+            missing: string[];
+        };
+        /**
+         * PhotoMetaOut
+         * @description 저장된 사진 한 장의 기록 (파일 경로·원래 파일 이름·촬영 정보 없음).
+         */
+        PhotoMetaOut: {
+            /** Id */
+            id: string;
+            /** Width */
+            width: number;
+            /** Height */
+            height: number;
+            /** Bytes */
+            bytes: number;
+            /**
+             * Format
+             * @enum {string}
+             */
+            format: "jpeg" | "png";
+            /**
+             * Source Format
+             * @enum {string}
+             */
+            source_format: "jpeg" | "png" | "heic";
+            /** Url */
+            url: string;
+            /** Expires At */
+            expires_at?: string | null;
+        };
+        /**
+         * PhotoOrderIn
+         * @description POST /v1/runs/{id}/photos/order — 같은 자리에 놓인 묶음들의 앞뒤(묶음 id 전체 목록).
+         */
+        PhotoOrderIn: {
+            /** Base Version */
+            base_version: number;
+            /** Order */
+            order: string[];
+        };
+        /** PhotoOut */
+        PhotoOut: {
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /** Note */
+            note: string;
+            /** Label Text */
+            label_text: string;
+            /** Focus X */
+            focus_x: number;
+            /** Focus Y */
+            focus_y: number;
+            /** Width */
+            width: number;
+            /** Height */
+            height: number;
+            /** Url */
+            url: string;
+        };
+        /**
+         * PhotoRefIn
+         * @description POST /v1/runs/{id}/photos/{group_id}/ref — 본문의 "(사진 n)" 표시 넣기·빼기.
+         */
+        PhotoRefIn: {
+            /** Base Version */
+            base_version: number;
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "insert" | "remove";
+            /** Sentence Id */
+            sentence_id?: string | null;
+        };
+        /** PhotoRefOut */
+        PhotoRefOut: {
+            /** Number */
+            number: number;
+            /** Inserted */
+            inserted: boolean;
+            /** Sentence Id */
+            sentence_id?: string | null;
+            /**
+             * Removed
+             * @default 0
+             */
+            removed?: number;
+        };
+        /**
+         * PhotoUploadOut
+         * @description POST /v1/photos 응답 (201).
+         */
+        PhotoUploadOut: {
+            photo: components["schemas"]["PhotoMetaOut"];
+        };
+        /**
          * PolicyCardsIn
          * @description POST /v1/ideas/policy-cards — 입력 + [다른 안 보기] 때 이미 본 문서 id.
          */
@@ -2078,6 +2633,11 @@ export interface components {
             problem_card?: components["schemas"]["ProblemCard"] | null;
             /** @description ② 에서 고친 검색어 (국문·영문 각 5개까지, 차단 판정에 쓰지 않음) */
             search_terms?: components["schemas"]["SearchTerms"] | null;
+            /**
+             * Photos
+             * @description 현황 사진 묶음 (전체 8장까지, 설명 글만 프롬프트에 쓰고 판정·차단에 안 씀)
+             */
+            photos?: components["schemas"]["PhotoGroup"][];
             /**
              * Department
              * @description 제안부서 (양식 칸에만 쓴다)
@@ -2215,6 +2775,11 @@ export interface components {
             problem_card?: components["schemas"]["ProblemCard"] | null;
             /** @description ② 에서 고친 검색어 (국문·영문 각 5개까지, 차단 판정에 쓰지 않음) */
             search_terms?: components["schemas"]["SearchTerms"] | null;
+            /**
+             * Photos
+             * @description 현황 사진 묶음 (전체 8장까지, 설명 글만 프롬프트에 쓰고 판정·차단에 안 씀)
+             */
+            photos?: components["schemas"]["PhotoGroup"][];
             /**
              * Department
              * @description 제안부서 (양식 칸에만 쓴다)
@@ -2360,6 +2925,11 @@ export interface components {
             problem_card?: components["schemas"]["ProblemCard"] | null;
             /** @description ② 에서 고친 검색어 (국문·영문 각 5개까지, 차단 판정에 쓰지 않음) */
             search_terms?: components["schemas"]["SearchTerms"] | null;
+            /**
+             * Photos
+             * @description 현황 사진 묶음 (전체 8장까지, 설명 글만 프롬프트에 쓰고 판정·차단에 안 씀)
+             */
+            photos?: components["schemas"]["PhotoGroup"][];
             /**
              * Department
              * @description 제안부서 (양식 칸에만 쓴다)
@@ -2547,6 +3117,11 @@ export interface components {
             /** @description ② 에서 고친 검색어 (국문·영문 각 5개까지, 차단 판정에 쓰지 않음) */
             search_terms?: components["schemas"]["SearchTerms"] | null;
             /**
+             * Photos
+             * @description 현황 사진 묶음 (전체 8장까지, 설명 글만 프롬프트에 쓰고 판정·차단에 안 씀)
+             */
+            photos?: components["schemas"]["PhotoGroup"][];
+            /**
              * Department
              * @description 제안부서 (양식 칸에만 쓴다)
              * @default
@@ -2721,6 +3296,11 @@ export interface components {
             /** @description ② 에서 고친 검색어 (국문·영문 각 5개까지, 차단 판정에 쓰지 않음) */
             search_terms?: components["schemas"]["SearchTerms"] | null;
             /**
+             * Photos
+             * @description 현황 사진 묶음 (전체 8장까지, 설명 글만 프롬프트에 쓰고 판정·차단에 안 씀)
+             */
+            photos?: components["schemas"]["PhotoGroup"][];
+            /**
              * Department
              * @description 제안부서 (양식 칸에만 쓴다)
              * @default
@@ -2742,6 +3322,22 @@ export interface components {
             priority_evidence?: string[] | null;
             /** Idea Versions */
             idea_versions?: components["schemas"]["IdeaVersion"][] | null;
+        };
+        /**
+         * RunPhotosOut
+         * @description GET /v1/runs/{id}/photos 응답 — 그 버전의 묶음(문서 순서).
+         */
+        RunPhotosOut: {
+            /** Run Id */
+            run_id: string;
+            /** Version */
+            version: number;
+            /** Editable */
+            editable: boolean;
+            /** Total */
+            total: number;
+            /** Groups */
+            groups: components["schemas"]["PhotoGroupOut"][];
         };
         /** RunPolicyCardsIn */
         RunPolicyCardsIn: {
@@ -2805,6 +3401,13 @@ export interface components {
             text?: string | null;
             /** Order */
             order?: string[] | null;
+        };
+        /** SectionRefOut */
+        SectionRefOut: {
+            /** Key */
+            key: string;
+            /** Title */
+            title: string;
         };
         /**
          * SentenceEdit
@@ -5255,6 +5858,380 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    photo_list_route_v1_photos_get: {
+        parameters: {
+            query: {
+                ids: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhotoListOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    photo_upload_route_v1_photos_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhotoUploadOut"];
+                };
+            };
+        };
+    };
+    photo_config_route_v1_photos_config_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhotoLimitsOut"];
+                };
+            };
+        };
+    };
+    photo_staged_image_route_v1_photos__photo_id__image_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                photo_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    photo_delete_route_v1_photos__photo_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                photo_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_photos_route_v1_runs__run_id__photos_get: {
+        parameters: {
+            query?: {
+                version?: number | null;
+            };
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunPhotosOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_photo_add_route_v1_runs__run_id__photos_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PhotoGroupAddIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhotoChangeOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_photo_order_route_v1_runs__run_id__photos_order_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PhotoOrderIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhotoChangeOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_photo_put_route_v1_runs__run_id__photos__group_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+                group_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PhotoGroupPutIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhotoChangeOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_photo_delete_route_v1_runs__run_id__photos__group_id__delete: {
+        parameters: {
+            query: {
+                base_version: number;
+            };
+            header?: never;
+            path: {
+                run_id: string;
+                group_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhotoChangeOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_photo_ref_route_v1_runs__run_id__photos__group_id__ref_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+                group_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PhotoRefIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhotoChangeOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_photo_image_route_v1_runs__run_id__photos__photo_id__image_get: {
+        parameters: {
+            query?: {
+                version?: number | null;
+            };
+            header?: never;
+            path: {
+                run_id: string;
+                photo_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

@@ -418,6 +418,11 @@ _DATA_LOCATIONS: dict[str, tuple[Callable[[Settings], Mapping[str, Any]], str, s
     # 양식 원본(별지 제2호서식 HWPX, 미커밋) — tools/build_form_template.py 의 입력,
     # `rra db backup` 이 DB 사본 옆에 함께 둔다 (2026-12-14)
     "form_templates": (lambda s: {}, "", "data/templates"),
+    # 현황 사진 저장본(ADR 0086) — <소유자>/staging·runs/<run>, 700/600.
+    # `rra db backup` 이 runs/** 를 백업
+    "photos": (lambda s: read_config(PHOTOS_FILE, s), "store_dir", "data/photos"),
+    # 사용자별 사진 올리기 시각 {가명: [시각…]} (오늘·짧은 창 횟수 제한, 숫자뿐)
+    "photo_uploads": (lambda s: {}, "", "data/cache/photo_uploads.json"),
 }
 DATA_LOCATION_KEYS = ("db", *_DATA_LOCATIONS)
 
@@ -883,6 +888,22 @@ def problem_card_config(settings: Settings):
     if unknown:
         raise ValueError(f"config/problem_card.yaml 에 모르는 키: {sorted(unknown)}")
     return ProblemCardConfig.model_validate(cfg)
+
+
+PHOTOS_FILE = "photos.yaml"
+
+
+def photos_config(settings: Settings):
+    """config/photos.yaml → PhotoSettings (현황 사진, ADR 0086). 파일이 없으면 기본값. 모르는 키는
+    오류. 저장 위치(store_dir)는 위치 표 `photos` 가 읽는다 — 여기서는 뺀다."""
+    from rra.domain.rules.photo_intake import PhotoSettings
+
+    cfg = dict(read_config(PHOTOS_FILE, settings) or {})
+    cfg.pop("store_dir", None)
+    unknown = set(cfg) - set(PhotoSettings.model_fields)
+    if unknown:
+        raise ValueError(f"config/photos.yaml 에 모르는 키: {sorted(unknown)}")
+    return PhotoSettings.model_validate(cfg)
 
 
 def eval_config(settings: Settings):

@@ -11,6 +11,7 @@ from rra.adapters.fake.live import FakeKeywordLLM, FakeLiveSource, fake_live_sou
 from rra.adapters.fake.llm import ScriptedComposeLLM, ScriptedReviewLLM
 from rra.adapters.fake.llm_status import FakeLLMStatus
 from rra.adapters.fake.ntis import ScriptedNtisInsights
+from rra.adapters.fake.photos import InMemoryPhotoStore, InMemoryPhotoUploadLog
 from rra.adapters.fake.scorer import ScriptedTextScorer
 from rra.adapters.fake.stores import InMemoryDocumentRepository, InMemoryRunStore, NoopRunLog
 
@@ -22,6 +23,8 @@ __all__ = [
     "fake_live_sources",
     "ScriptedAuthStore",
     "InMemoryDocumentRepository",
+    "InMemoryPhotoStore",
+    "InMemoryPhotoUploadLog",
     "InMemoryRunStore",
     "NoopRunLog",
     "ScriptedComposeLLM",

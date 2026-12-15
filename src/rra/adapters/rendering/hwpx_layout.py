@@ -24,7 +24,7 @@ import re
 from dataclasses import dataclass, field
 from xml.sax.saxutils import unescape
 
-from rra.adapters.rendering.hwpx_format import _margin_part
+from rra.adapters.rendering.hwpx_format import _margin_part, is_photo_table_id
 
 LATIN_WIDTH = 0.5  # 영문·숫자·반각 기호의 폭 (글자 크기 배수)
 SPACE_WIDTH = 0.4  # 공백의 폭
@@ -319,10 +319,23 @@ def _table_rows(tbl_xml: str, styles: Styles) -> list[int]:
     return rows
 
 
+def _prefixes(marker_prefix: str | tuple[str, ...]) -> tuple[str, ...]:
+    if isinstance(marker_prefix, str):
+        return (marker_prefix,) if marker_prefix else ()
+    return tuple(p for p in marker_prefix if p)
+
+
 def blocks(
-    section_xml: str, styles: Styles, box: PageBox, *, marker_prefix: str = ""
+    section_xml: str,
+    styles: Styles,
+    box: PageBox,
+    *,
+    marker_prefix: str | tuple[str, ...] = "",
 ) -> list[Block]:
-    """섹션의 맨 위 단락들을 쌓는 순서대로. 표를 품은 단락은 표 한 덩어리(가로줄 단위)."""
+    """섹션의 맨 위 단락들을 쌓는 순서대로. 표를 품은 단락은 표 한 덩어리(가로줄 단위).
+    현황 사진 묶음 표(ADR 0086)는 쪽 사이에서 쪼개지지 않는 한 덩어리(줄 하나)로 센다.
+    marker_prefix: 표식 접두어 하나 또는 여럿 (그림 `​[fig:` · 사진 `​[photo:`)."""
+    prefixes = _prefixes(marker_prefix)
     out: list[Block] = []
     depth = 0
     start = 0
@@ -360,6 +373,9 @@ def blocks(
                 _lines, _style, _text, glyph = _paragraph(own, styles, box.text_width)
                 text_line = style.pitch(glyph)
                 rows[-1] += style.gap(glyph)
+                tbl = re.search(r'<hp:tbl\b[^>]*?\bid="(\d+)"', para_xml)
+                if tbl is not None and is_photo_table_id(tbl.group(1)):
+                    rows = [sum(rows)]  # 사진 묶음 표 — pageBreak="NONE", 통째로 다음 쪽으로
                 rows = [*([text_line] if before else []), *rows, *([text_line] if after else [])]
                 out.append(
                     Block(
@@ -386,7 +402,7 @@ def blocks(
                     )
                 )
                 continue
-            kind = "marker" if marker_prefix and marker_prefix in text else "text"
+            kind = "marker" if any(p in text for p in prefixes) else "text"
             out.append(
                 Block(
                     kind,
@@ -456,6 +472,10 @@ class FigureRequest:
     caption_lines: int = 1  # 그림 아래 줄 수 (캡션 + 출처·안내 줄)
     max_width: int | None = None  # 이 그림 자리의 폭 한도 (없으면 본문 폭)
     min_width_share: float | None = None  # 이 그림만의 최소 폭 비율 (그림 안 글씨 크기에서 계산)
+    # 현황 사진 묶음(ADR 0086): 줄어들지 않는 높이(이름표 줄)
+    # — 덩어리 높이 = 폭 × ratio + fixed_height
+    fixed_height: int = 0
+    max_height_share: float | None = None  # 이 덩어리만의 높이 상한 (쪽 본문 높이 대비)
 
 
 @dataclass(frozen=True)
@@ -485,7 +505,7 @@ def plan_figures(
     figures: list[FigureRequest],
     rules: FillRules,
     *,
-    marker_prefix: str,
+    marker_prefix: str | tuple[str, ...],
     default_height_cap: int | None = None,
 ) -> LayoutReport | None:
     """그림 표식 단락마다 그 앞까지 쪽에 남는 높이를 계산해 그림 크기를 정한다.
@@ -522,14 +542,24 @@ def plan_figures(
             line = style.pitch(block.char_height)  # 캡션 한 줄 (표식 단락과 같은 글자·줄 간격)
             extra = style.gap(block.char_height) + line * max(fig.caption_lines, 0)
             limit = min(fig.max_width or box.text_width, box.text_width)
+            fixed = max(0, fig.fixed_height)
+            cap = (
+                round(box.body_height * fig.max_height_share)
+                if fig.max_height_share
+                else max_height
+            )
+
+            def height_of(w: int, fig: FigureRequest = fig, fixed: int = fixed) -> int:
+                return round(w * fig.ratio) + fixed
+
             full_w = limit
-            full_h = round(full_w * fig.ratio)
-            if full_h > max_height:
-                full_h = max_height
-                full_w = round(full_h / fig.ratio)
-            default_h = round(limit * fig.ratio)
+            full_h = height_of(full_w)
+            if full_h > cap:
+                full_w = max(1, round(max(cap - fixed, 1) / fig.ratio))
+                full_h = cap if not fixed else height_of(full_w)
+            default_h = height_of(limit)
             default_w = limit
-            if default_height_cap and default_h > default_height_cap:
+            if default_height_cap and not fig.max_height_share and default_h > default_height_cap:
                 default_h = default_height_cap
                 default_w = round(default_h / fig.ratio)
             min_w = round(limit * (fig.min_width_share or rules.min_width_share))
@@ -541,9 +571,9 @@ def plan_figures(
             moved = False
             if flow.y == 0 or full_h <= room:
                 width, height, reason = full_w, full_h, "full"
-            elif room / fig.ratio >= min_w and (may_shrink or tight):
-                height = room
-                width = round(height / fig.ratio)
+            elif (room - fixed) / fig.ratio >= min_w and (may_shrink or tight):
+                width = round((room - fixed) / fig.ratio)
+                height = room if not fixed else height_of(width)
                 reason = "shrunk"
             else:
                 # 쪽 나눔을 문서에 적지는 않는다 — 그림 줄은 쪽 사이에서 쪼개지지 않으므로 한/글이

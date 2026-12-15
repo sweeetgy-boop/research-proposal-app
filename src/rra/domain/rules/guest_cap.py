@@ -40,6 +40,9 @@ PLAIN_POST: tuple[str, ...] = (
     rf"{_RUN}/request/preview",
     rf"{_RUN}/sections/[^/]+/rewrite/apply",
     rf"{_RUN}/local-review/[^/]+/(apply|dismiss)",
+    # 현황 사진 (ADR 0086) — 올리기·묶음 편집은 파일과 버전만 다룬다. 외부 모델을 부르지 않는다
+    r"/v1/photos",
+    rf"{_RUN}/photos(/order|/[^/]+/ref)?",
 )
 
 _AI = re.compile("|".join(f"(?:{p})" for p in AI_POST))

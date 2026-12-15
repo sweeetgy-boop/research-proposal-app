@@ -36,6 +36,7 @@ from rra.application.usecases.problem_card_contract import (
 from rra.domain.models import Principal, ProposalRequest
 from rra.domain.models.problem_card import ProblemCard, ProblemCardConfig
 from rra.domain.rules import card_edits, card_reuse
+from rra.domain.rules import photos as photo_rules
 from rra.domain.rules import problem_card as rules
 from rra.domain.rules.keywords import KeywordRule
 from rra.domain.rules.llm_output import parse_object
@@ -151,6 +152,9 @@ class DiagnoseProblem:
         self, req: ProposalRequest, previous: ProblemCard | None, examples: list[Mapping]
     ) -> str:
         parts = [PROMPT_HEAD, input_block(req)]
+        photos = photo_rules.prompt_block(req.photos, list(photo_rules.PHOTO_SECTIONS))
+        if photos:  # 현황 사진 설명(ADR 0086) — 현황 이해용, 번호를 인용하지 않는다
+            parts.append(photos)
         fixed = {k: safe_text(v) for k, v in rules.user_items_view(previous).items()}
         if fixed:
             parts.append(

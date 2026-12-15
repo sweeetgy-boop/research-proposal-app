@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 
 from .draft import Section
 from .figure import Figure
+from .photo import PhotoGroup
 
 IssueType = Literal[
     "근거 불일치", "수치", "논리", "일관성", "문장", "서식요건", "중복·차별화", "외국 문자"
@@ -269,6 +270,9 @@ class DraftVersion(BaseModel):
     evidence_decisions: list[EvidenceDecision] = Field(default_factory=list)
     # [G] 그림 — 버전마다 그림 목록(명세·채택 그림 해시·확인 여부). 되돌리기·비교에 포함
     figures: list[Figure] = Field(default_factory=list)
+    # 현황 사진 묶음 (ADR 0086) — 그림과 따로. 버전마다 묶음 목록(유형·설명·위치·자르기)을 갖고
+    # 되돌리기·비교·최종 검토 이후 수정 건수에 포함된다. 사진 파일은 사진 저장소에 남는다
+    photos: list[PhotoGroup] = Field(default_factory=list)
 
     @property
     def sentence_count(self) -> int:

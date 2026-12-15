@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import secrets
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from http.cookies import SimpleCookie
 from typing import Any
 
@@ -39,15 +39,25 @@ STATE_CHANGING = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 _ORIGIN_DETAIL = "허용되지 않은 출처(Origin)입니다."
 
 
-def problem(status: int, detail: str, *, headers: dict[str, str] | None = None) -> JSONResponse:
-    """RFC 9457 problem+json. 한국어 detail. 미들웨어·앱이 같은 모양을 쓴다."""
+def problem(
+    status: int,
+    detail: str,
+    *,
+    headers: dict[str, str] | None = None,
+    code: str | None = None,
+) -> JSONResponse:
+    """RFC 9457 problem+json. 한국어 detail. 미들웨어·앱이 같은 모양을 쓴다. code 는 화면이 갈래를
+    나눌 때만 (예: 사진 올리기 photo_too_large)."""
+    body: dict[str, Any] = {
+        "type": "about:blank",
+        "title": _TITLES.get(status, "오류"),
+        "status": status,
+        "detail": detail,
+    }
+    if code:
+        body["code"] = code
     return JSONResponse(
-        {
-            "type": "about:blank",
-            "title": _TITLES.get(status, "오류"),
-            "status": status,
-            "detail": detail,
-        },
+        body,
         status_code=status,
         headers=headers,
         media_type=PROBLEM_JSON,
@@ -300,11 +310,20 @@ class TokenAuthMiddleware:
 
 
 class BodyLimitMiddleware:
-    """요청 본문 상한. Content-Length 가 없는 본문(chunked)은 받지 않는다."""
+    """요청 본문 상한. Content-Length 가 없는 본문(chunked)은 받지 않는다.
 
-    def __init__(self, app: ASGIApp, max_bytes: int = DEFAULT_MAX_BODY):
+    path_limits: 경로별 상한 {경로: (상한 bytes, 넘을 때 문구, 코드)} — 그 경로의 POST 만 푼다
+    (현황 사진 올리기, ADR 0086). 다른 경로는 전역 상한 그대로."""
+
+    def __init__(
+        self,
+        app: ASGIApp,
+        max_bytes: int = DEFAULT_MAX_BODY,
+        path_limits: Mapping[str, tuple[int, str, str]] | None = None,
+    ):
         self.app = app
         self.max_bytes = int(max_bytes)
+        self.path_limits = dict(path_limits or {})
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -323,10 +342,17 @@ class BodyLimitMiddleware:
         except ValueError:
             await problem(400, "Content-Length 형식 오류")(scope, receive, send)
             return
-        if length > self.max_bytes:
-            await problem(413, f"요청 본문이 상한 {self.max_bytes} bytes 를 넘습니다.")(
-                scope, receive, send
-            )
+        cap = self.max_bytes
+        special = self.path_limits.get(scope.get("path", "")) if method == "POST" else None
+        if special is not None:
+            cap = int(special[0])
+        if length > cap:
+            if special is not None:
+                await problem(413, special[1], code=special[2])(scope, receive, send)
+            else:
+                await problem(413, f"요청 본문이 상한 {cap} bytes 를 넘습니다.")(
+                    scope, receive, send
+                )
             return
 
         received = 0
@@ -336,7 +362,7 @@ class BodyLimitMiddleware:
             message = await receive()
             if message["type"] == "http.request":
                 received += len(message.get("body", b""))
-                if received > self.max_bytes:  # 선언보다 많이 보내는 경우
+                if received > cap:  # 선언보다 많이 보내는 경우
                     raise RuntimeError("request body exceeds declared length")
             return message
 

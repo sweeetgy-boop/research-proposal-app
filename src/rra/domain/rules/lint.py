@@ -7,9 +7,11 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
-from rra.domain.models import Draft, ProposalRequest, RetrievalSnapshot, Sentence
+from rra.domain.models import Draft, ProposalRequest, RetrievalSnapshot, Section, Sentence
+from rra.domain.models.photo import PhotoGroup
 from rra.domain.models.selection import OPTION_SOURCES, STRATEGY_SOURCE
 from rra.domain.models.table_fact import TableFact
+from rra.domain.rules import photos as photo_rules
 from rra.domain.rules.foreign_script import foreign_script_chars
 from rra.domain.rules.numbers import unsupported_numbers
 from rra.domain.rules.policy_cards import (
@@ -165,6 +167,8 @@ _SKIP_MESSAGE = {
 def _request_texts(req: ProposalRequest) -> list[str]:
     """수치 대조에 쓰는 제안자 입력 — 문자열 필드 전부 + 예산 금액."""
     texts = [v for v in req.model_dump().values() if isinstance(v, str)]
+    # 현황 사진 설명·이름표 (ADR 0086) — 제안자 입력과 같은 신뢰 수준
+    texts.extend(t for g in req.photos for t in photo_rules.group_texts(g) if t)
     if req.budget is not None and req.budget.amount_thousand_krw is not None:
         texts.append(f"{req.budget.amount_thousand_krw}천원")
     return texts
@@ -283,8 +287,11 @@ def lint(
                 if s.origin in ("app", "input"):  # 앱 확정 문장·입력 그대로는 검사하지 않는다
                     continue
                 cited = _cited_texts(s, chunk_texts or {})
+                # "(사진 n)" 표시의 번호는 수치가 아니다 — 표시를 뗀 글로 본다 (ADR 0086)
                 bad = unsupported_numbers(
-                    s.text, [*request_texts, *cited], facts=_cited_facts(s, facts or {})
+                    photo_rules.strip_refs(s.text),
+                    [*request_texts, *cited],
+                    facts=_cited_facts(s, facts or {}),
                 )
                 if bad:
                     problems.append(
@@ -297,3 +304,64 @@ def lint(
                         )
                     )
     return problems
+
+
+# ── 현황 사진 표시 알림 (ADR 0086) ─────────────────────────
+def cited_texts(sentence: Sentence, chunk_texts: Mapping[str, str]) -> list[str]:
+    """문장이 인용한 근거 글 (사진 문장의 허용 글)."""
+    return _cited_texts(sentence, chunk_texts)
+
+
+def photo_input_texts(req: ProposalRequest) -> list[str]:
+    """사진 문장의 허용 글 가운데 "제안자 입력" — 묶음 글은 묶음마다 따로 더하므로 뺀다."""
+    data = req.model_dump(exclude={"photos"})
+    return [v for v in data.values() if isinstance(v, str) and v.strip()]
+
+
+PHOTO_ALERT_MESSAGES: dict[str, str] = {
+    "photo_unreferenced": "본문이 사진 {n} 을(를) 가리키지 않습니다.",
+    "photo_ref_unknown": "없는 사진 번호(사진 {n})를 가리킵니다.",
+    "photo_ref_form": "사진 표시는 문장 끝 괄호로 적어 주세요 (사진 {n}).",
+    "photo_claim": "사진 {n} 표시가 붙은 문장에 설명·입력에 없는 수치나 장소가 있습니다.",
+}
+
+
+def photo_problems(
+    sections: Sequence[Section],
+    groups: Sequence[PhotoGroup],
+    section_order: Sequence[str],
+    *,
+    input_texts: Iterable[str] = (),
+    chunk_texts: Mapping[str, str] | None = None,
+) -> list[LintProblem]:
+    """본문의 "(사진 n)" 표시 상태 → 알림(경고만, 저장·마무리를 막지 않는다)."""
+    texts = chunk_texts or {}
+    out: list[LintProblem] = []
+    for alert in photo_rules.ref_alerts(
+        sections,
+        groups,
+        section_order,
+        input_texts=input_texts,
+        evidence_texts=lambda s: _cited_texts(s, texts),
+    ):
+        code = alert.code
+        if code == "photo_unreferenced":
+            out.append(
+                LintProblem(
+                    section=alert.section,
+                    code="photo_unreferenced",
+                    message=PHOTO_ALERT_MESSAGES[code].format(n=alert.number),
+                    severity="warning",
+                )
+            )
+        elif code in PHOTO_ALERT_MESSAGES:
+            out.append(
+                LintProblem(
+                    section=alert.section,
+                    code=code,
+                    message=PHOTO_ALERT_MESSAGES[code].format(n=alert.number),
+                    severity="warning",
+                    sentence=alert.sentence,
+                )
+            )
+    return out

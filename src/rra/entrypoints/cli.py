@@ -800,6 +800,12 @@ def cmd_db_backup(args: argparse.Namespace) -> int:
     print(f"백업: {report.path} (보관 {len(report.kept)}벌, 삭제 {len(report.removed)}벌)")
     for extra in report.extras:
         print(f"  + {extra.name}")
+    if report.photos:  # 현황 사진 (ADR 0086) — 건수만
+        print(
+            f"  사진: 새로 복사 {report.photos.get('copied', 0)}장, "
+            f"목록 {report.photos.get('files', 0)}개"
+            + (f", 창고 정리 {report.photos['pruned']}개" if "pruned" in report.photos else "")
+        )
     return EXIT_OK
 
 
@@ -1782,6 +1788,23 @@ def cmd_runs_purge(args: argparse.Namespace) -> int:
         print(f" {mark} {row.user}/{row.run_id}  {row.status:<11} {row.updated_at}")
     for row in report.skipped_active:
         print(f" ! {row.user}/{row.run_id}  {row.status:<11} {row.updated_at} (건너뜀)")
+    return EXIT_OK
+
+
+def cmd_photos_sweep(args: argparse.Namespace) -> int:
+    """현황 사진 보관함 정리(올린 뒤 72시간) + 제안서가 없어진 사진 폴더 정리 (ADR 0086). 건수만."""
+    from rra.composition import build_photo_sweep, load_settings
+
+    report = build_photo_sweep(load_settings())(dry_run=args.dry_run)
+    if args.json:
+        print(json.dumps(asdict(report), ensure_ascii=False, indent=2))
+        return EXIT_OK
+    verb = "지울 대상" if args.dry_run else "지움"
+    print(
+        f"[photos sweep] 보관함 {verb} {report.staged_removed}장 (남김 {report.kept}장), "
+        f"제안서가 없는 사진 폴더 {verb} {report.runs_removed}개"
+        + (f", 판단 못 함 {len(report.errors)}건" if report.errors else "")
+    )
     return EXIT_OK
 
 
@@ -3166,6 +3189,13 @@ def build_parser() -> argparse.ArgumentParser:
     rp.add_argument("--dry-run", action="store_true", help="지울 대상만 보여 주고 삭제하지 않는다")
     rp.add_argument("--json", action="store_true")
     rp.set_defaults(handler=cmd_runs_purge)
+
+    photos = sub.add_parser("photos", help="현황 사진 (ADR 0086)")
+    photos_sub = photos.add_subparsers(dest="photos_cmd", required=True)
+    ps = photos_sub.add_parser("sweep", help="보관함 72시간 정리 + 제안서가 없는 사진 폴더 정리")
+    ps.add_argument("--dry-run", action="store_true", help="지울 대상만 세고 지우지 않는다")
+    ps.add_argument("--json", action="store_true")
+    ps.set_defaults(handler=cmd_photos_sweep)
 
     return parser
 
