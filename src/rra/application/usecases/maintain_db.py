@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -16,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from rra.application.ports.maintenance import DatabaseMaintenancePort
+from rra.application.ports.photos import PhotoStorePort
 
 _STAMP = re.compile(r"^(?P<stem>.+)-\d{8}-\d{6}\.sqlite$")
 
@@ -26,6 +28,8 @@ class BackupReport:
     kept: list[Path] = field(default_factory=list)
     removed: list[Path] = field(default_factory=list)
     extras: list[Path] = field(default_factory=list)  # 사본 옆에 둔 기록 파일 (스냅샷 manifest 등)
+    # 현황 사진(ADR 0086): 창고 photos/ 에 새로 복사한 수·이 사본의 목록 수·정리한 수 (건수만)
+    photos: dict[str, int] = field(default_factory=dict)
 
 
 class ReindexDocuments:
@@ -45,20 +49,31 @@ class BackupDatabase:
         *,
         clock: Callable[[], datetime] = datetime.now,
         extra_files: Sequence[Path] = (),
+        photos: PhotoStorePort | None = None,
+        before: Callable[[], object] | None = None,
     ):
         self.db = db
         self.clock = clock
         self.extra_files = [Path(p) for p in extra_files]  # 사본 옆에 같이 두는 작은 기록 파일
+        # 현황 사진 — 창고 하나(photos/, 없는 것만 복사) + 사본마다 목록(<stem>.photos.json)
+        self.photos = photos
+        self.before = before  # 백업 전에 한 번 (사진 보관함 72시간 정리)
 
     async def __call__(self, out: str | Path, *, keep: int = 7, stem: str = "rra") -> BackupReport:
         target = Path(out)
         if target.suffix != ".sqlite":
             target = target / f"{stem}-{self.clock():%Y%m%d-%H%M%S}.sqlite"
+        if self.before is not None:
+            self.before()
         path = await self.db.backup(target)
         extras = self._copy_extras(path)
+        photos: dict[str, int] = {}
+        if self.photos is not None:
+            listing, photos = self._copy_photos(path)
+            extras.append(listing)
         m = _STAMP.match(path.name)
         if m is None or keep <= 0:
-            return BackupReport(path=path, extras=extras)
+            return BackupReport(path=path, extras=extras, photos=photos)
         family = sorted(
             (
                 p
@@ -73,9 +88,63 @@ class BackupDatabase:
             for side in old.parent.glob(f"{old.stem}.*"):  # 그 사본에 딸린 기록 파일도
                 if side != old and side.is_file():
                     side.unlink()
+        if self.photos is not None and removed:
+            photos["pruned"] = self._prune_photos(path.parent)
         return BackupReport(
-            path=path, kept=[p for p in family if p not in removed], removed=removed, extras=extras
+            path=path,
+            kept=[p for p in family if p not in removed],
+            removed=removed,
+            extras=extras,
+            photos=photos,
         )
+
+    def _copy_photos(self, path: Path) -> tuple[Path, dict[str, int]]:
+        """제안서 사진 파일을 창고(사본 폴더의 photos/)에 같은 상대 경로로, 없는 것만 복사하고 이
+        사본의
+        목록(상대 경로·크기)을 남긴다. 사진 파일은 바뀌지 않으므로 날마다 통째로 복사하지 않는다."""
+        assert self.photos is not None  # noqa: S101 — 호출자가 확인했다
+        store = path.parent / "photos"
+        store.mkdir(mode=0o700, exist_ok=True)
+        os.chmod(store, 0o700)
+        rows: list[dict[str, object]] = []
+        copied = 0
+        for rel, src in self.photos.backup_files():
+            dest = store / rel
+            if ".." in Path(rel).parts or Path(rel).is_absolute():
+                continue
+            if not dest.exists():
+                for parent in reversed(dest.relative_to(store).parents[:-1]):
+                    folder = store / parent
+                    folder.mkdir(mode=0o700, exist_ok=True)
+                shutil.copyfile(src, dest)
+                os.chmod(dest, 0o600)
+                copied += 1
+            rows.append({"path": rel, "bytes": dest.stat().st_size})
+        listing = path.parent / f"{path.stem}.photos.json"
+        listing.write_text(json.dumps({"files": rows}, ensure_ascii=False), encoding="utf-8")
+        os.chmod(listing, 0o600)
+        return listing, {"copied": copied, "files": len(rows)}
+
+    @staticmethod
+    def _prune_photos(folder: Path) -> int:
+        """남은 사본 목록 어디에도 없는 창고 파일을 지운다 (7벌 동안은 지운 제안서의 사진도
+        남는다)."""
+        store = folder / "photos"
+        if not store.is_dir():
+            return 0
+        wanted: set[str] = set()
+        for listing in folder.glob("*.photos.json"):
+            try:
+                rows = json.loads(listing.read_text(encoding="utf-8")).get("files") or []
+            except (OSError, ValueError, AttributeError):
+                return 0  # 목록을 못 읽으면 아무것도 지우지 않는다
+            wanted |= {str(r.get("path")) for r in rows if isinstance(r, dict)}
+        removed = 0
+        for file in sorted(store.rglob("*")):
+            if file.is_file() and file.relative_to(store).as_posix() not in wanted:
+                file.unlink()
+                removed += 1
+        return removed
 
     def _copy_extras(self, path: Path) -> list[Path]:
         """extra_files 를 `<사본 stem>.<원본 부모 폴더>.<파일명>` 으로 복사 (없는 파일은 건너뜀)."""

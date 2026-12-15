@@ -4,7 +4,8 @@
 - EXIF 회전(6) 이 픽셀에 반영되고 저장본에는 EXIF(GPS 포함)가 남지 않는다.
 - 아이폰 HEIC(pillow-heif 로 만든 HEIC + 회전 6 세로 사진) → JPG 저장, 세로.
 - 아주 큰 사진(8000×6000, 10MB 넘음) → 긴 변 2,000px.
-- 이름만 .jpg 인 글자 파일 → 형식 판별에서 거절(유스케이스 시험), 깨진 JPG·픽셀 폭탄 → photo_unreadable.
+- 이름만 .jpg 인 글자 파일 → 형식 판별에서 거절(유스케이스 시험), 깨진 JPG·픽셀 폭탄 →
+photo_unreadable.
 """
 
 from __future__ import annotations

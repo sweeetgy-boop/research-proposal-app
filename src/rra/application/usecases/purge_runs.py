@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 from rra.application.ports import RunStorePort
+from rra.application.ports.photos import PhotoStorePort
 from rra.domain.models import RunState
 from rra.domain.models.run import ACTIVE
 
@@ -53,11 +54,13 @@ class PurgeRuns:
         *,
         clock: Callable[[], datetime] = _utcnow,
         per_user_limit: int = 10_000,
+        photos: PhotoStorePort | None = None,
     ):
         if retention_days <= 0:
             raise ValueError("retention_days 는 1 이상이어야 합니다.")
         self.store, self.retention_days = store, retention_days
         self._clock, self.per_user_limit = clock, per_user_limit
+        self.photos = photos  # 현황 사진 저장소 (ADR 0086) — run 을 지우면 그 사진 폴더도
 
     def expired(self) -> tuple[list[ExpiredRun], list[ExpiredRun], datetime]:
         cutoff = self._clock() - timedelta(days=self.retention_days)
@@ -91,5 +94,7 @@ class PurgeRuns:
             return report
         for row in expired:
             self.store.delete_run(row.user, row.run_id)
+            if self.photos is not None:
+                self.photos.delete_run(row.user, row.run_id)
             report.deleted.append(row)
         return report

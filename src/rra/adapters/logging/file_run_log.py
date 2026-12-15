@@ -52,7 +52,15 @@ MANIFEST_KEYS = frozenset(
         "live_search",  # [4] 실시간 검색: 상태·자료원별 상태/건수/초·키워드 개수 (키워드·본문 없음)
         "hwpx_format",  # 항목 12 HWPX 서식 점검: 고친 단락 수·남은 불일치·단계별 단락 수 (건수만)
         "timing",  # ADR 0045: 초안 글 보임·그림 끝 (초)·그림 작업 상태 (숫자·코드만)
+        "photos",  # ADR 0086 현황 사진: 묶음 수·사진 수 (설명·id 없음)
+        "photo_refs",  # 본문 "(사진 n)" 표시 정리 건수
+        "photo_placements",  # HWPX 묶음 배치 (번호·유형·장수·배치·mm·배율·넘김)
     }
+)
+PHOTOS_KEYS = frozenset({"groups", "photos"})
+PHOTO_REF_KEYS = frozenset({"unknown", "unsupported", "dropped", "attached", "unreferenced"})
+PHOTO_PLACEMENT_KEYS = frozenset(
+    {"number", "kind", "photos", "placement", "width_mm", "height_mm", "scale", "moved"}
 )
 TIMING_KEYS = frozenset({"draft_visible_seconds", "figures_done_seconds", "figures_status"})
 HWPX_FORMAT_KEYS = frozenset(
@@ -311,6 +319,7 @@ def check_manifest(manifest: Mapping[str, Any]) -> None:
         extra = set(row) - LIVE_SOURCE_KEYS
         if extra:
             raise ValueError(f"manifest live_search.sources 에 허용되지 않은 키: {sorted(extra)}")
+    _check_photos(manifest)
     fmt = manifest.get("hwpx_format") or {}
     extra = set(fmt) - HWPX_FORMAT_KEYS
     if extra:
@@ -323,6 +332,24 @@ def check_manifest(manifest: Mapping[str, Any]) -> None:
     for value in _strings(manifest):
         if len(value) > MAX_TEXT_CHARS:
             raise ValueError("manifest 에 긴 문자열이 있습니다 — 원문이 섞였을 수 있습니다.")
+
+
+def _check_photos(manifest: Mapping[str, Any]) -> None:
+    """현황 사진 요약 — 건수·숫자·열거값만 (설명·이름표·사진 id 없음)."""
+    for key, allowed in (("photos", PHOTOS_KEYS), ("photo_refs", PHOTO_REF_KEYS)):
+        part = manifest.get(key) or {}
+        extra = set(part) - allowed
+        if extra:
+            raise ValueError(f"manifest {key} 에 허용되지 않은 키: {sorted(extra)}")
+        if any(not isinstance(v, int) or isinstance(v, bool) for v in part.values()):
+            raise ValueError(f"manifest {key} 는 건수만 남긴다.")
+    for row in manifest.get("photo_placements") or []:
+        extra = set(row) - PHOTO_PLACEMENT_KEYS
+        if extra:
+            raise ValueError(f"manifest photo_placements 에 허용되지 않은 키: {sorted(extra)}")
+        for key in ("kind", "placement"):
+            if key in row and row[key] not in ("side", "sequence", "inline", "appendix"):
+                raise ValueError("manifest photo_placements 는 열거값만 남긴다.")
 
 
 def _strings(value: Any):

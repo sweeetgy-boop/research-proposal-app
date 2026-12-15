@@ -98,9 +98,11 @@ class PhotoStaging:
 
     def _spool(self) -> IO[bytes]:
         if self.tmp_dir is not None:
-            self.tmp_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+            for folder in (self.tmp_dir.parent, self.tmp_dir):
+                folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+                os.chmod(folder, 0o700)
         # 이름 없는 임시 파일 — POSIX 에서는 만들자마자 unlink 된다
-        return tempfile.TemporaryFile(dir=self.tmp_dir)  # noqa: SIM115
+        return tempfile.TemporaryFile(dir=self.tmp_dir, buffering=0)  # noqa: SIM115 — fd 를 자식에 넘긴다
 
     async def upload(self, user: str, size: int, body: AsyncIterator[bytes]) -> StagedView:
         """검사 → 몸통을 임시 파일로(상한을 넘으면 413) → 판별 → 격리 다시 인코딩 → 저장."""
@@ -115,14 +117,13 @@ class PhotoStaging:
                         problem("photo_too_large", max_mb=f"{self.settings.max_upload_mb:g}")
                     )
                 spool.write(chunk)
-            spool.flush()
             if total == 0:
                 raise PhotoProblemError(problem("photo_type"))
             spool.seek(0)
             source = sniff(spool.read(SNIFF_BYTES))
             if source is None or source not in self.settings.formats:
                 raise PhotoProblemError(problem("photo_type"))
-            os.lseek(spool.fileno(), 0, os.SEEK_SET)
+            spool.seek(0)  # 버퍼 없는 파일 — 자식이 같은 fd 를 처음부터 읽는다
             try:
                 processed = await self.intake.process(spool.fileno(), source)
             except PhotoRejected as exc:

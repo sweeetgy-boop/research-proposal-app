@@ -121,5 +121,18 @@ source_modules = ["rra.entrypoints.ui"]
 forbidden_modules = ["rra.entrypoints.cli", "rra.entrypoints.mcp", "rra.adapters"]
 allow_indirect_imports = true
 
+# 현황 사진(ADR 0086): 사진 파일이 외부 모델로 나갈 길을 구조로 막는다.
+[[tool.importlinter.contracts]]
+name = "photo files never reach LLM or HTTP adapters"
+type = "forbidden"
+source_modules = ["rra.adapters.photos"]
+forbidden_modules = ["rra.adapters.llm", "httpx"]
+
+[[tool.importlinter.contracts]]
+name = "LLM adapters never import the photo store"
+type = "forbidden"
+source_modules = ["rra.adapters.llm"]
+forbidden_modules = ["rra.adapters.photos"]
+
 [tool.bandit]
 exclude_dirs = ["tests", ".venv"]
