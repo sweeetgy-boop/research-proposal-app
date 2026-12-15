@@ -43,6 +43,8 @@ def test_script_contains_required_steps_and_no_secrets():
         "| healthz tunnel | $OPS_TUNNEL |",
         "| healthz llm.local | $OPS_LOCAL |",
         "배포는 막지 않음",
+        # 패키지를 설치하지 않으므로 재시작 전에 운영 의존성(server 묶음)을 점검한다
+        "tools/check_deps.py\" server",
     ):
         assert needle in text, needle
     assert "RRA_API_TOKEN" not in text and "GEMINI" not in text

@@ -24,6 +24,10 @@ vision = ["ocrmac>=1.0", "pillow>=10"]  # P3 이미지 판독: macOS Vision OCR(
 # 현황 사진(ADR 0086): HEIC 디코더 — 격리 자식(adapters/photos/_intake_worker)에서만 import.
 # pillow-heif 휠은 GPLv2(x265 포함) — 서버 내부 사용·재배포 없음(계약 docs/contracts/site-photos.md 12절)
 photos = ["pillow>=13", "pillow-heif>=1.0"]
+# 운영 서버(Mac mini) 설치 목록 — deploy/README.md §1 이 이 묶음으로 설치하고, tools/deploy.sh 가 재시작 전에
+# tools/check_deps.py 로 빠진 것이 없는지 본다(배포 스크립트는 패키지를 설치하지 않는다). 운영에 새 의존성을
+# 들이는 PR 은 여기(또는 여기에 든 묶음)에 더한다. vision(ocrmac)은 이미지 판독을 손으로 돌릴 때만 — 넣지 않는다
+server = ["research-proposal-app[adapters,api,render,photos,mcp,ui]"]
 history = ["matplotlib>=3.8"]  # tools/history_charts.py (발표용 그래프) — 검사·운영에는 불필요
 dev = ["research-proposal-app[persistence,llm,mcp,sources,ui,render,api,photos]", "pillow>=10", "pytest>=8", "pytest-asyncio>=0.23", "pytest-xdist>=3.5",
        "ruff>=0.5", "import-linter>=2.0", "bandit>=1.7", "pip-audit>=2.7", "pre-commit>=3.7"]

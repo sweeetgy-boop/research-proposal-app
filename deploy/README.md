@@ -23,7 +23,10 @@ uv tool install mlx-lm                                   # mlx_lm.server (~/.loc
 # 2) 저장소·가상환경 (경로는 plist 와 같아야 한다: /Users/<계정>/projects/research-proposal-app)
 mkdir -p ~/projects && cd ~/projects
 git clone <저장소 URL> research-proposal-app && cd research-proposal-app
-uv venv --python 3.12 && uv pip install -e ".[dev,adapters]"   # adapters = 임베딩(sentence-transformers·torch)
+uv venv --python 3.12 && uv pip install -e ".[server,dev]"
+#    server = 운영 설치 목록(pyproject.toml 한 곳 — 임베딩 sentence-transformers·torch, API, HWPX, MCP, 화면,
+#             현황 사진 HEIC 디코더 pillow-heif …). dev = 검사 도구(pytest·ruff …). 확인: .venv/bin/python tools/check_deps.py
+#    pillow-heif 휠은 GPLv2 — 서버 안에서만 쓰고 재배포하지 않는다(docs/third-party-licenses.md)
 
 # 3) 모델 내려받기 (HF 캐시). 이후 서비스는 HF_HUB_OFFLINE=1 로 돈다
 .venv/bin/python -c "from huggingface_hub import snapshot_download as d; d('mlx-community/Qwen2.5-7B-Instruct-4bit'); d('intfloat/multilingual-e5-base')"
@@ -173,6 +176,13 @@ main 을 운영 API 에 반영하는 명령은 `tools/deploy.sh` 하나다 — m
 (`rra runs active`, `--wait`/`--force`) → `data/deploy/version.json` → `launchctl kickstart -k gui/$(id -u)/com.rra.api` →
 healthz·로그인 화면·외부 주소 확인 → `docs/history/deploys/` 기록. 규칙(자동 재시작 금지, 반영 대기 목록, 보안·접속 오류는 즉시)은
 `docs/pilot-guide.md` §6.3. 화면 하단과 `/healthz` 의 `version` 이 배포된 커밋을 보여 준다.
+
+**새 의존성이 든 배포** — `tools/deploy.sh` 는 패키지를 설치하지 않는다. 대신 재시작 전에 `tools/check_deps.py server` 로
+pyproject `server` 묶음이 운영 `.venv` 에 다 있는지 보고, 빠졌거나 버전이 낮으면 멈추고 설치 명령을 알린다. 그때는
+```bash
+cd ~/projects/research-proposal-app && uv pip install -e ".[server]" && tools/deploy.sh --wait
+```
+운영에 새 패키지를 들이는 PR 은 `server` 묶음(또는 거기 든 묶음)에 더한다 — 2026-12-15 현황 사진의 `pillow-heif` 를 손으로 깐 뒤 생긴 규칙.
 배포 뒤 외부 주소에서 임시 사번으로 확인할 때는 `rra auth staff add --test` 로 등록하고 끝나면 `rra auth staff remove` 로 지운다 —
 그 세션의 선택 기록·과제안 측정 줄은 `test: true` 로 남아 `rra feedback stats` 집계에서 빠진다(ADR 0056 2026-11-04 덧붙임).
 

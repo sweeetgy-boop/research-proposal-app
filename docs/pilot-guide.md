@@ -258,7 +258,8 @@ git checkout main && git pull
 tools/deploy.sh --dry-run        # 1) main 최신·web 변경·생성 중 run 확인만 (재시작 없음)
 tools/deploy.sh --wait           # 2) 생성이 끝날 때까지 기다렸다가 반영 (최대 30분, --wait-max 초)
 ```
-스크립트가 하는 일: main 이 origin/main 과 같은지 → `web/` 이 지난 배포 이후 바뀌었으면 `npm run build` → 대기·실행 중인 생성
+스크립트가 하는 일: main 이 origin/main 과 같은지 → 운영 `.venv` 에 pyproject `server` 묶음이 다 있는지(`tools/check_deps.py` —
+패키지는 설치하지 않는다. 빠졌으면 멈추고 `uv pip install -e ".[server]"` 를 알린다, deploy/README.md §4.5) → `web/` 이 지난 배포 이후 바뀌었으면 `npm run build` → 대기·실행 중인 생성
 run 확인(`rra runs active`; 있으면 `--wait` 대기, `--force` 는 무시하고 진행 — 그 run 은 interrupted 가 된다) →
 `data/deploy/version.json` 기록 → `launchctl kickstart -k gui/$(id -u)/com.rra.api` → `/healthz` 가 새 커밋을 보고하는지,
 `/login` 이 200 인지, 외부 주소(`https://rra.taile5afcf.ts.net`, `RRA_DEPLOY_EXTERNAL_URL` 로 변경) 확인 →
