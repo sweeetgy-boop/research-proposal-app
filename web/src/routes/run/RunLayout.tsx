@@ -55,7 +55,7 @@ function WriterChip({ run }: { run: RunState }) {
   }
   if (run.writer !== "gemini") return null;
   return (
-    <Badge variant="outline" className="font-normal text-muted-foreground" title={locals ? `AI가 작성, ${locals}개 섹션은 AI 실패 뒤 로컬 모델이 작성` : "AI가 작성했습니다"}>
+    <Badge variant="outline" data-testid="writer-badge" className="font-normal text-muted-foreground" title={locals ? `AI가 작성, ${locals}개 섹션은 AI 실패 뒤 로컬 모델이 작성` : "AI가 작성했습니다"}>
       {locals ? "AI 작성(일부 로컬)" : "AI 작성"}
     </Badge>
   );

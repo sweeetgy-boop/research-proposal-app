@@ -168,6 +168,7 @@ test("새 필드가 없는 응답(옛 run)에서는 배지·패널 없이 기존
   await expect(page.getByText("로컬 작성", { exact: true })).toHaveCount(0);
   await expect(page.getByText("AI 작성", { exact: true }).first()).toBeVisible(); // 문장 origin llm
   await expect(page.getByTestId("local-check")).toHaveCount(0);
-  await expect(page.getByText(/AI 작성/)).toHaveCount(0);
+  // 제안서 전체 작성자 배지(외부 AI 작성)는 옛 응답에 없다 — 문장 표시 "AI 작성" 과 글이 같아 testid 로 본다
+  await expect(page.getByTestId("writer-badge")).toHaveCount(0);
   await expect(page.getByText("실시간 검색", { exact: true })).toHaveCount(0);
 });
