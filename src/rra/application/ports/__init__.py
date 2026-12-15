@@ -16,7 +16,13 @@ from .generation_slot import GenerationSlot
 from .live_search import IdentityLookupPort, LiveSourcePort, TimedAvailabilityPort
 from .llm import LLMPort, ModelListingPort, RateLimited
 from .llm_status import LLMStatusPort
-from .maintenance import DatabaseMaintenancePort
+from .maintenance import (
+    ArchiveRejected,
+    BackupRestorePort,
+    DatabaseMaintenancePort,
+    RestoreRefused,
+    RunArchivePort,
+)
 from .ntis import CachePort, ProjectOutcomePort, RelatedProjectPort
 from .ops_status import (
     LocalLlmProbePort,
@@ -46,7 +52,11 @@ __all__ = [
     "StaffImportResult",
     "BudgetExhausted",
     "DailyBudgetPort",
+    "ArchiveRejected",
+    "BackupRestorePort",
     "DatabaseMaintenancePort",
+    "RestoreRefused",
+    "RunArchivePort",
     "AcknowledgingSource",
     "CachePort",
     "CatalogPort",

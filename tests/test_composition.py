@@ -917,9 +917,10 @@ def test_db_backup_takes_the_form_original_along(tmp_path):
             target.write_bytes(b"db")
             return target
 
-    settings = Settings(_env_file=None, data_dir=data)
+    settings = Settings(_env_file=None, data_dir=data, runs_dir=tmp_path / "runs")
     _, backup = build_db_maintenance(settings, repo=Repo())
     assert form in backup.extra_files
+    assert backup.runs is not None and backup.runs.root == tmp_path / "runs"  # ADR 0087
     report = asyncio.run(backup(tmp_path / "backups", keep=7))
     copies = [p for p in report.extras if p.name.endswith(".templates.proposal_form_original.hwpx")]
     assert len(copies) == 1 and copies[0].read_bytes() == b"PK-form"
