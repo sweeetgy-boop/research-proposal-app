@@ -25,10 +25,11 @@ from .ops_status import (
     TunnelProbe,
     TunnelProbePort,
 )
+from .photos import PhotoIntakePort, PhotoRejected, PhotoStorePort, ProcessedPhoto, StoredPhoto
 from .prompt_library import PromptLibraryPort
 from .public_ip import PublicIpPort, SourceAvailabilityPort
 from .recommend_metrics import RecommendMetricsPort
-from .renderer import RendererPort
+from .renderer import PhotoGroupFiles, RendererPort
 from .repository import DocumentRepository
 from .reranker import DocumentScorerPort, RerankerPort, TextScorerPort, rerank_stats
 from .run_log import RunLogPort
@@ -71,10 +72,16 @@ __all__ = [
     "ProbingSource",
     "ProjectOutcomePort",
     "RelatedProjectPort",
+    "PhotoIntakePort",
+    "PhotoRejected",
+    "PhotoStorePort",
+    "ProcessedPhoto",
+    "StoredPhoto",
     "PromptLibraryPort",
     "RecommendMetricsPort",
     "PublicIpPort",
     "SourceAvailabilityPort",
+    "PhotoGroupFiles",
     "RendererPort",
     "ChoiceLogPort",
     "FeedbackReaderPort",

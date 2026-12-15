@@ -40,9 +40,10 @@ from xml.sax.saxutils import escape
 from rra.adapters.rendering import hwpx_bold, hwpx_layout
 from rra.adapters.rendering.hwpx_format import format_hwpx
 from rra.adapters.rendering.hwpx_geometry import body_width
-from rra.application.ports.renderer import RenderRejected
+from rra.application.ports.renderer import PhotoGroupFiles, RenderRejected
 from rra.domain.models import Confirmation, Draft, ProposerInfo, StrategyCatalog
 from rra.domain.models.figure import Figure, FigureFit, FigurePlacement
+from rra.domain.models.photo import PhotoPlacement
 from rra.domain.models.selection import TASK_TYPES, UTILIZATION
 from rra.domain.rules import emphasis
 from rra.domain.rules import figure_fit as fit_rules
@@ -474,12 +475,13 @@ class HwpxRenderer:
         confirmation: Confirmation | None = None,
         proposer: ProposerInfo | None = None,
         figures: Sequence[tuple[Figure, bytes, str]] = (),
-    ) -> tuple[bytes, list[FigurePlacement]]:
+        photos: Sequence[PhotoGroupFiles] = (),
+    ) -> tuple[bytes, list[FigurePlacement], list[PhotoPlacement]]:
         """[G] 그림 삽입. 섹션 본문 마지막 줄에 표식 단락을 넣어 치환한 뒤, 표식 단락을 그림+캡션
         으로 바꾼다(inline). 표식이 표 칸 안에 없거나 설정이 appendix 면 "(별첨 그림 n 참조)" 로
         바꾸고 문서 끝 "별첨 그림" 에 모은다. BinData 추가 외의 구조 변화는 거부한다."""
         if not figures:
-            return self.render(draft, confirmation=confirmation, proposer=proposer), []
+            return self.render(draft, confirmation=confirmation, proposer=proposer), [], []
         values = dict(
             slot_values(
                 draft,
@@ -515,7 +517,7 @@ class HwpxRenderer:
         captions.append(f"별첨 {self.figure_caption_prefix}")
         data = self._bold(self._format(data, captions))
         verify_hwpx(data)
-        return data, placements
+        return data, placements, []
 
     def _plan_figures(
         self, data: bytes, figures: list[tuple[int, Figure, bytes, str]]

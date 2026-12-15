@@ -299,7 +299,7 @@ def figures(*sections: str, fit: FigureFit | None = None) -> list[tuple[Figure, 
 def render(counts: list[int], figs, **kw) -> tuple[HwpxRenderer, str, str]:
     r = HwpxRenderer(slots(), template_path=FORM_LIKE, **kw)
     conf = Confirmation(choices={"task_type": ["applied"], "utilization": ["software"]})
-    data, _placements = r.render_with_figures(draft(counts), confirmation=conf, figures=figs)
+    data, _placements, _pp = r.render_with_figures(draft(counts), confirmation=conf, figures=figs)
     with zipfile.ZipFile(io.BytesIO(data)) as zf:
         xml = zf.read("Contents/section0.xml").decode("utf-8")
         header = zf.read("Contents/header.xml").decode("utf-8")

@@ -2543,7 +2543,7 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
         placements: list[FigurePlacement] = []
         try:
             if figure_files and hasattr(self.renderer, "render_with_figures"):
-                data, placements = self.renderer.render_with_figures(
+                data, placements, _photo_placements = self.renderer.render_with_figures(
                     draft, confirmation=confirmation, proposer=proposer, figures=figure_files
                 )
             else:

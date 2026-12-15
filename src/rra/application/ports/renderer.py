@@ -1,12 +1,25 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass, field
 from typing import Protocol, runtime_checkable
 
 from rra.domain.models import Confirmation, Draft, ProposerInfo
 from rra.domain.models.figure import Figure, FigurePlacement
+from rra.domain.models.photo import PhotoGroup, PhotoPlacement
 
 FigureFile = tuple[Figure, bytes, str]  # (그림 기록, 이미지 바이트, mime)
+
+
+@dataclass(frozen=True)
+class PhotoGroupFiles:
+    """현황 사진 묶음 하나와 그 저장본 파일들 (ADR 0086). 번호는 문서 순서로 매긴 "사진 n"."""
+
+    group: PhotoGroup
+    number: int
+    images: list[tuple[bytes, str]] = field(
+        default_factory=list
+    )  # group.photos 순서 (바이트, mime)
 
 
 class RenderRejected(ValueError):
@@ -40,6 +53,8 @@ class RendererPort(Protocol):
         confirmation: Confirmation | None = None,
         proposer: ProposerInfo | None = None,
         figures: Sequence[FigureFile] = (),
-    ) -> tuple[bytes, list[FigurePlacement]]:
-        """[G] 그림을 섹션 칸 안(inline) 또는 문서 끝 별첨(appendix)에 넣은 양식 + 배치 기록."""
+        photos: Sequence[PhotoGroupFiles] = (),
+    ) -> tuple[bytes, list[FigurePlacement], list[PhotoPlacement]]:
+        """[G] 그림·현황 사진 묶음을 섹션 칸 안(inline) 또는 문서 끝 별첨(appendix)에 넣은 양식 +
+        배치 기록 (그림, 사진)."""
         ...

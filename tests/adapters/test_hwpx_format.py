@@ -314,7 +314,7 @@ def test_figure_caption_and_source_line_are_12pt_centered():
         source_caption="출처: 공개 통계(2025)",
     )
     r = renderer()
-    data, placements = r.render_with_figures(
+    data, placements, _pp = r.render_with_figures(
         make_draft(), confirmation=CONF, figures=[(fig, png, "image/png")]
     )
     assert placements[0].placement == "inline"

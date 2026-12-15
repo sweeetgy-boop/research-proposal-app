@@ -332,16 +332,28 @@ class FakeRenderer:
         }
         return json.dumps(body, ensure_ascii=False).encode()
 
-    def render_with_figures(self, draft, *, confirmation=None, proposer=None, figures=()):
+    def render_with_figures(
+        self, draft, *, confirmation=None, proposer=None, figures=(), photos=()
+    ):
         from rra.domain.models.figure import FigurePlacement
+        from rra.domain.models.photo import PhotoPlacement
 
         data = self.render(draft, confirmation=confirmation, proposer=proposer)
         placements = [
             FigurePlacement(id=f.id, placement="inline", number=i + 1, bytes=len(b))
             for i, (f, b, _mime) in enumerate(figures)
         ]
+        photo_placements = [
+            PhotoPlacement(number=p.number, kind=p.group.kind, photos=len(p.group.photos))
+            for p in photos
+        ]
         self.calls[-1]["figures"] = [f.id for f, _b, _m in figures]
-        return data, placements
+        # 사진 묶음: 번호·사진 id·받은 바이트 수만 기록 (시험이 "파일이 렌더러에만 갔다" 를 본다)
+        self.calls[-1]["photos"] = [
+            (p.number, [ph.id for ph in p.group.photos], [len(b) for b, _m in p.images])
+            for p in photos
+        ]
+        return data, placements, photo_placements
 
 
 class FakeImageGenerator:
@@ -765,3 +777,131 @@ class FakeTaskRunner:
 
     async def wait(self, key):
         return await self.tasks[key]
+
+
+class PhotoFileLeak(AssertionError):
+    """사진 파일을 읽으면 안 되는 흐름(프롬프트를 만드는 단계)에서 파일을 읽었다."""
+
+
+class FakePhotoStore:
+    """PhotoStorePort fake — 메모리. `forbid_load=True` 면 load·load_staged 가 불릴 때 실패한다
+    (사진 파일이 외부 모델로 나갈 길이 없음을 보이는 시험, 계약 7절)."""
+
+    def __init__(self, *, forbid_load: bool = False, free: int | None = 100 * 1024**3):
+        from datetime import UTC, datetime
+
+        self._now = lambda: datetime.now(UTC)
+        self.forbid_load = forbid_load
+        self.free = free
+        self.staging: dict[str, dict[str, tuple[bytes, Any]]] = {}
+        self.runs: dict[tuple[str, str], dict[str, tuple[bytes, Any]]] = {}
+        self.loads = 0
+
+    def put(self, user: str, data: bytes = b"\xff\xd8\xff fake", *, width=2000, height=1500):
+        """시험용 — 보관함에 사진 하나를 바로 넣고 id 를 돌려준다."""
+        from rra.application.ports.photos import StoredPhoto
+
+        meta = StoredPhoto(width=width, height=height, bytes=len(data), format="jpeg")
+        return self.stage(user, data, meta).id
+
+    def stage(self, user, data, meta):
+        import dataclasses
+        import secrets
+
+        pid = secrets.token_hex(16)
+        stored = dataclasses.replace(
+            meta, id=pid, bytes=len(data), uploaded_at=meta.uploaded_at or self._now()
+        )
+        self.staging.setdefault(user, {})[pid] = (data, stored)
+        return stored
+
+    def staged(self, user, photo_ids):
+        box = self.staging.get(user, {})
+        return {i: box[i][1] for i in photo_ids if i in box}
+
+    def _mime(self, meta) -> str:
+        return "image/png" if meta.format == "png" else "image/jpeg"
+
+    def load_staged(self, user, photo_id):
+        if self.forbid_load:
+            raise PhotoFileLeak(photo_id)
+        self.loads += 1
+        item = self.staging.get(user, {}).get(photo_id)
+        return None if item is None else (item[0], self._mime(item[1]))
+
+    def delete_staged(self, user, photo_id):
+        return self.staging.get(user, {}).pop(photo_id, None) is not None
+
+    def count_staged(self, user):
+        return len(self.staging.get(user, {}))
+
+    def adopt(self, user, run_id, photo_ids):
+        folder = self.runs.setdefault((user, run_id), {})
+        box = self.staging.get(user, {})
+        out = {}
+        for pid in photo_ids:
+            if pid in folder:
+                out[pid] = folder[pid][1]
+            elif pid in box:
+                folder[pid] = box[pid]
+                out[pid] = box[pid][1]
+        return out
+
+    def load(self, user, run_id, photo_id):
+        if self.forbid_load:
+            raise PhotoFileLeak(photo_id)
+        self.loads += 1
+        item = self.runs.get((user, run_id), {}).get(photo_id)
+        return None if item is None else (item[0], self._mime(item[1]))
+
+    def count(self, user, run_id):
+        return len(self.runs.get((user, run_id), {}))
+
+    def delete_run(self, user, run_id):
+        self.runs.pop((user, run_id), None)
+
+    def sweep(self, now, *, alive):
+        from rra.application.ports.photos import SweepReport
+
+        report = SweepReport()
+        for key in [k for k in self.runs if not alive(*k)]:
+            del self.runs[key]
+            report.runs_removed += 1
+        return report
+
+    def backup_files(self):
+        return []
+
+    def free_bytes(self):
+        return self.free
+
+
+class FakePhotoIntake:
+    """PhotoIntakePort fake — fd 의 바이트를 그대로 "다시 인코딩한 것" 으로 돌려준다. 디코딩 없음.
+    `reject` 를 주면 그 코드로 거절한다."""
+
+    def __init__(self, *, width: int = 2000, height: int = 1500, reject: str | None = None):
+        self.width, self.height, self.reject = width, height, reject
+        self.calls: list[str] = []
+
+    async def process(self, fd, source_format):
+        import os
+
+        from rra.application.ports.photos import PhotoRejected, ProcessedPhoto
+
+        self.calls.append(source_format)
+        if self.reject:
+            raise PhotoRejected(self.reject)
+        os.lseek(fd, 0, os.SEEK_SET)
+        chunks = []
+        while chunk := os.read(fd, 65536):
+            chunks.append(chunk)
+        fmt = "png" if source_format == "png" else "jpeg"
+        head = b"\x89PNG\r\n\x1a\n" if fmt == "png" else b"\xff\xd8\xff"
+        return ProcessedPhoto(
+            data=head + b"".join(chunks)[:64],
+            format=fmt,
+            width=self.width,
+            height=self.height,
+            source_format=source_format,
+        )

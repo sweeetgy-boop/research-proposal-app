@@ -1,0 +1,26 @@
+# 현황 사진 (ADR 0086, 계약 docs/contracts/site-photos.md 4.1절).
+# 값의 뜻은 src/rra/domain/rules/photo_intake.PhotoSettings. 파일이 없으면 그 기본값.
+enabled: true                 # false = 올리기·편집 거절, 화면 칸 숨김, 프롬프트 구획·HWPX 삽입 생략
+formats: [jpeg, png, heic]    # 받는 형식 (내용 앞머리로 판별)
+max_upload_mb: 10             # 한 장 올리기 상한
+max_side_px: 2000             # 저장본 긴 변
+max_pixels: 60000000          # 디코딩 전 픽셀 수 상한 (압축 폭탄)
+jpeg_quality: 88
+png_max_kb: 3072              # PNG 저장본이 이보다 크면 JPG 로
+staging_hours: 72             # 보관함 자동 정리 기간
+staging_max_files: 40         # 소유자별 보관함 장수
+run_max_files: 40             # 제안서 하나의 사진 파일 수
+uploads_per_window: 30        # 소유자별 window_minutes 동안 올리기 횟수 (실패도 센다)
+window_minutes: 10
+uploads_per_day: 200
+min_free_gb: 5                # 데이터 폴더 디스크 여유 하한 — 아래면 올리기 차단
+sections: [tech_importance, objective, method, expected_management, expected_technology, expected_standing]
+default_section: tech_importance
+decode_timeout_sec: 20        # 격리 자식 한 장 제한
+decode_mem_mb: 1024
+store_dir: data/photos        # config_loader 위치 표(photos)가 데이터 폴더 기준 절대 경로로
+hwpx:
+  max_height_share: 0.85      # 묶음 높이 상한 (쪽 본문 높이 대비)
+  min_scale: 0.7              # 쪽에 맞춰 줄일 때 최소 배율 — 더 줄여야 하면 다음 쪽
+  dpi: 200                    # 칸에 넣는 파생 그림 해상도
+  label_pt: 9                 # 이름표 글자 크기
