@@ -209,7 +209,33 @@ def build_db_maintenance(settings: Settings | None = None, *, repo=None):
         extra_files=[*_korail_web_backup_files(settings), *_form_template_backup_files(settings)],
         photos=photos,  # 현황 사진(ADR 0086): 창고 photos/ + 사본별 목록
         before=sweep,  # 백업 전에 보관함 72시간 정리
+        runs=build_run_archive(settings),  # run 폴더 묶음 <stem>.runs.tar.gz (ADR 0087)
     )
+
+
+def build_run_archive(settings: Settings | None = None):
+    """run 폴더 묶음 (ADR 0087) — settings.runs_dir(상대면 cwd 기준, `data/…` 만 데이터 폴더로)를
+    tar.gz 로. 풀기 상한은 security.yaml backup_limits."""
+    from rra.adapters.runs.archive import TarRunArchive
+
+    settings = settings or load_settings()
+    limits = security_config(settings).get("backup_limits") or {}
+    root = data_path(settings, settings.runs_dir, only_prefixed=True).absolute()
+    return TarRunArchive(
+        root,
+        max_bytes=int(limits.get("restore_max_mb", 4096)) << 20,
+        max_files=int(limits.get("restore_max_files", 200_000)),
+    )
+
+
+def build_db_restore(settings: Settings | None = None):
+    """`rra db restore` (ADR 0087) — 사본 하나를 빈 폴더에 DB·run 폴더·사진으로 되살린다.
+    운영 데이터·임베딩 모델은 쓰지 않는다."""
+    from rra.adapters.persistence.restore import FileBackupRestore
+    from rra.application.usecases.maintain_db import RestoreBackup
+
+    settings = settings or load_settings()
+    return RestoreBackup(FileBackupRestore(), build_run_archive(settings))
 
 
 def build_reclassify(settings: Settings | None = None, *, repo=None):

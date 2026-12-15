@@ -1,7 +1,9 @@
-"""DB 유지보수 유스케이스 — 재색인(`rra reindex`)·백업(`rra db backup`).
+"""DB 유지보수 유스케이스 — 재색인(`rra reindex`)·백업(`rra db backup`)·복원(`rra db restore`).
 
 백업 보관: 같은 폴더의 `<stem>-YYYYMMDD-HHMMSS.sqlite` 중 최신 keep 벌만 남기고 나머지를 지운다.
 지우는 대상은 자기 이름 규칙에 맞는 파일, 그리고 방금 만든 사본과 같은 폴더 안에서만.
+사본마다 run 폴더 묶음(`<stem>.runs.tar.gz`, ADR 0087)이 옆에 붙고 사본과 함께 지워진다 —
+사본 하나(+ 사진 창고)로 DB·run 기록·사진을 같은 시점으로 되살린다(`RestoreBackup`).
 """
 
 from __future__ import annotations
@@ -16,8 +18,14 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from rra.application.ports.maintenance import DatabaseMaintenancePort
+from rra.application.ports.maintenance import (
+    ArchiveRejected,
+    BackupRestorePort,
+    DatabaseMaintenancePort,
+    RunArchivePort,
+)
 from rra.application.ports.photos import PhotoStorePort
+from rra.domain.rules.backup_archive import PHOTO_STORE, RUNS_SUFFIX, safe_relpath, sidecar
 
 _STAMP = re.compile(r"^(?P<stem>.+)-\d{8}-\d{6}\.sqlite$")
 
@@ -30,6 +38,8 @@ class BackupReport:
     extras: list[Path] = field(default_factory=list)  # 사본 옆에 둔 기록 파일 (스냅샷 manifest 등)
     # 현황 사진(ADR 0086): 창고 photos/ 에 새로 복사한 수·이 사본의 목록 수·정리한 수 (건수만)
     photos: dict[str, int] = field(default_factory=dict)
+    # run 폴더 묶음(ADR 0087): {"runs", "files", "bytes", "skipped"} — 건수만
+    runs: dict[str, int] = field(default_factory=dict)
 
 
 class ReindexDocuments:
@@ -51,6 +61,7 @@ class BackupDatabase:
         extra_files: Sequence[Path] = (),
         photos: PhotoStorePort | None = None,
         before: Callable[[], object] | None = None,
+        runs: RunArchivePort | None = None,
     ):
         self.db = db
         self.clock = clock
@@ -58,6 +69,7 @@ class BackupDatabase:
         # 현황 사진 — 창고 하나(photos/, 없는 것만 복사) + 사본마다 목록(<stem>.photos.json)
         self.photos = photos
         self.before = before  # 백업 전에 한 번 (사진 보관함 72시간 정리)
+        self.runs = runs  # run 폴더 묶음 — 사본마다 <stem>.runs.tar.gz (ADR 0087)
 
     async def __call__(self, out: str | Path, *, keep: int = 7, stem: str = "rra") -> BackupReport:
         target = Path(out)
@@ -71,9 +83,14 @@ class BackupDatabase:
         if self.photos is not None:
             listing, photos = self._copy_photos(path)
             extras.append(listing)
+        runs: dict[str, int] = {}
+        if self.runs is not None:
+            archive = path.parent / f"{path.stem}.{RUNS_SUFFIX}"
+            runs = self.runs.pack(archive)
+            extras.append(archive)
         m = _STAMP.match(path.name)
         if m is None or keep <= 0:
-            return BackupReport(path=path, extras=extras, photos=photos)
+            return BackupReport(path=path, extras=extras, photos=photos, runs=runs)
         family = sorted(
             (
                 p
@@ -96,6 +113,7 @@ class BackupDatabase:
             removed=removed,
             extras=extras,
             photos=photos,
+            runs=runs,
         )
 
     def _copy_photos(self, path: Path) -> tuple[Path, dict[str, int]]:
@@ -157,3 +175,76 @@ class BackupDatabase:
             os.chmod(dest, 0o600)
             out.append(dest)
         return out
+
+
+@dataclass(frozen=True)
+class RestoreReport:
+    """복원 결과 — 경로와 건수만 (제목·본문 없음)."""
+
+    to: Path
+    db: Path
+    tables: dict[str, int] = field(default_factory=dict)  # 표별 행 수
+    runs: dict[str, int] = field(default_factory=dict)  # {"runs", "files", "bytes"}
+    photos: dict[str, int] = field(default_factory=dict)  # {"files", "bytes", "missing"}
+    extras: list[Path] = field(default_factory=list)
+
+    @property
+    def complete(self) -> bool:
+        """run 묶음이 있었고 사진 목록의 파일이 모두 되살아났는지."""
+        return bool(self.runs) and not self.photos.get("missing", 0)
+
+
+class RestoreBackup:
+    """사본 하나(`<stem>.sqlite`)와 옆 파일로 빈 폴더에 되살린다 (ADR 0087). 운영 데이터는 건드리지
+    않는다 — 대상이 비어 있지 않으면 RestoreRefused.
+
+    대상 폴더 배치 — 운영 저장소와 같은 모양이라
+    `RRA_DATA_DIR=<to>/data RRA_RUNS_DIR=<to>/runs` 로 그대로 쓴다:
+        <to>/data/rra.sqlite                   DB 사본
+        <to>/data/photos/<소유자>/runs/<run>/…  사진 (창고에서 이 사본의 목록만)
+        <to>/runs/<소유자>/<run>/…             run 폴더 묶음
+        <to>/extras/<사본 stem 뒤 이름>          그 밖의 기록 파일(양식 원본 등) — 손으로 제자리에
+    """
+
+    def __init__(self, files: BackupRestorePort, runs: RunArchivePort):
+        self.files = files
+        self.runs = runs
+
+    def __call__(self, copy: str | Path, to: str | Path) -> RestoreReport:
+        copy, to = Path(copy), Path(to)
+        if copy.suffix != ".sqlite" or not copy.is_file():
+            raise FileNotFoundError("backup copy (.sqlite) not found")
+        folder, stem = copy.parent, copy.stem
+        self.files.prepare(to)
+        db = to / "data" / "rra.sqlite"
+        self.files.copy_file(copy, db)
+        tables = self.files.check_db(db)
+        runs: dict[str, int] = {}
+        photos: dict[str, int] = {}
+        extras: list[Path] = []
+        for side in sorted(folder.iterdir(), key=lambda p: p.name):
+            kind = sidecar(stem, side.name)
+            if kind is None or not side.is_file() or side.is_symlink():
+                continue
+            if kind[0] == "runs":
+                runs = self.runs.unpack(side, to / "runs")
+            elif kind[0] == "photos":
+                photos = self._restore_photos(side, folder / PHOTO_STORE, to / "data" / "photos")
+            else:
+                dest = to / "extras" / kind[1]
+                self.files.copy_file(side, dest)
+                extras.append(dest)
+        return RestoreReport(to=to, db=db, tables=tables, runs=runs, photos=photos, extras=extras)
+
+    def _restore_photos(self, listing: Path, store: Path, dest: Path) -> dict[str, int]:
+        files = size = missing = 0
+        for rel, expected in self.files.read_listing(listing):
+            if not safe_relpath(rel):
+                raise ArchiveRejected("unsafe_path")
+            src = store / rel
+            if not src.is_file() or src.is_symlink() or src.stat().st_size != expected:
+                missing += 1
+                continue
+            size += self.files.copy_file(src, dest / rel)
+            files += 1
+        return {"files": files, "bytes": size, "missing": missing}

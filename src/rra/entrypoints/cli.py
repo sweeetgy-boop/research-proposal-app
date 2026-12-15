@@ -806,7 +806,51 @@ def cmd_db_backup(args: argparse.Namespace) -> int:
             f"목록 {report.photos.get('files', 0)}개"
             + (f", 창고 정리 {report.photos['pruned']}개" if "pruned" in report.photos else "")
         )
+    if report.runs:  # run 폴더 묶음 (ADR 0087) — 건수만
+        print(
+            f"  run 폴더: {report.runs.get('runs', 0)}개, 파일 {report.runs.get('files', 0)}개, "
+            f"{report.runs.get('bytes', 0):,}바이트 (건너뜀 {report.runs.get('skipped', 0)})"
+        )
     return EXIT_OK
+
+
+def cmd_db_restore(args: argparse.Namespace) -> int:
+    """사본 하나 → 빈 폴더에 DB·run 폴더·사진 (ADR 0087). 운영 데이터는 건드리지 않는다."""
+    from rra.application.ports.maintenance import ArchiveRejected, RestoreRefused
+    from rra.composition import build_db_restore, load_settings
+
+    restore = build_db_restore(load_settings())
+    try:
+        report = restore(Path(args.source), Path(args.to))
+    except FileNotFoundError:
+        _eprint("사본(.sqlite)을 찾지 못했습니다.")
+        return EXIT_USAGE
+    except RestoreRefused:
+        _eprint("복원 폴더가 비어 있지 않습니다 — 빈 폴더나 없는 경로를 주세요(덮어쓰지 않습니다).")
+        return EXIT_USAGE
+    except ArchiveRejected as exc:
+        _eprint(f"백업 파일을 풀지 않았습니다: {exc.code}")
+        return EXIT_ERROR
+    rows = sum(report.tables.values())
+    print(f"복원: {report.to}")
+    print(f"  DB: {report.db} (표 {len(report.tables)}개, 행 {rows:,}개)")
+    if report.runs:
+        print(
+            f"  run 폴더: {report.runs.get('runs', 0)}개, 파일 {report.runs.get('files', 0)}개, "
+            f"{report.runs.get('bytes', 0):,}바이트"
+        )
+    else:
+        print("  run 폴더 묶음 없음 (이 사본은 ADR 0087 이전 것)")
+    if report.photos:
+        missing = report.photos.get("missing", 0)
+        print(
+            f"  사진: {report.photos.get('files', 0)}장, {report.photos.get('bytes', 0):,}바이트"
+            + (f", 창고에 없음 {missing}장" if missing else "")
+        )
+    for extra in report.extras:
+        print(f"  + extras/{extra.name}")
+    print(f"  쓰기: RRA_DATA_DIR={report.to / 'data'} RRA_RUNS_DIR={report.to / 'runs'}")
+    return EXIT_OK if report.complete else EXIT_ERROR
 
 
 def cmd_db_reclassify(args: argparse.Namespace) -> int:
@@ -2846,6 +2890,12 @@ def build_parser() -> argparse.ArgumentParser:
     bk.add_argument("--out", required=True, help="저장 경로 또는 폴더(폴더면 날짜 이름)")
     bk.add_argument("--keep", type=int, default=7, help="같은 폴더에 남길 사본 수 (기본 7)")
     bk.set_defaults(handler=cmd_db_backup)
+    rs = db_sub.add_parser(
+        "restore", help="사본 하나를 빈 폴더에 DB·run 폴더·사진으로 되살린다 (ADR 0087)"
+    )
+    rs.add_argument("--from", dest="source", required=True, help="백업 사본 (.sqlite)")
+    rs.add_argument("--to", required=True, help="복원할 빈 폴더 (없으면 만든다, 덮어쓰지 않음)")
+    rs.set_defaults(handler=cmd_db_restore)
     rc = db_sub.add_parser(
         "reclassify",
         help="자료 분류 이주 — 사전정보공표 연구용역·행정 공시·사업 현황 바로잡기 (ADR 0040·0046)",
