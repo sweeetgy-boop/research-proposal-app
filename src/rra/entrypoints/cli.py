@@ -811,6 +811,11 @@ def cmd_db_backup(args: argparse.Namespace) -> int:
             f"  run 폴더: {report.runs.get('runs', 0)}개, 파일 {report.runs.get('files', 0)}개, "
             f"{report.runs.get('bytes', 0):,}바이트 (건너뜀 {report.runs.get('skipped', 0)})"
         )
+    if report.notifications:  # 알림 폴더 묶음 (ADR 0093) — 건수만
+        print(
+            f"  알림 폴더: 파일 {report.notifications.get('files', 0)}개, "
+            f"{report.notifications.get('bytes', 0):,}바이트"
+        )
     return EXIT_OK
 
 
@@ -846,6 +851,11 @@ def cmd_db_restore(args: argparse.Namespace) -> int:
         print(
             f"  사진: {report.photos.get('files', 0)}장, {report.photos.get('bytes', 0):,}바이트"
             + (f", 창고에 없음 {missing}장" if missing else "")
+        )
+    if report.notifications:  # 알림함·알림 설정 (ADR 0093) — 이전 사본에는 없다
+        print(
+            f"  알림 폴더: 파일 {report.notifications.get('files', 0)}개, "
+            f"{report.notifications.get('bytes', 0):,}바이트"
         )
     for extra in report.extras:
         print(f"  + extras/{extra.name}")
@@ -2755,11 +2765,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser("rra", description="연구과제 제안서 작성 보조")
     sub = parser.add_subparsers(dest="cmd")
     from rra.entrypoints.cli_eval import register as register_eval
+    from rra.entrypoints.cli_notify import register as register_notify
     from rra.entrypoints.cli_ops import register as register_ops
     from rra.entrypoints.cli_overlap import register_db as register_overlap_db
     from rra.entrypoints.cli_overlap import register_terms as register_overlap_terms
 
     register_ops(sub)  # rra ops check — 터널·로컬 모델 상태 점검 (레인 C, ADR 0062)
+    register_notify(sub)  # rra notify status|run-daily — 알림 상태·하루 한 번 할 일 (ADR 0093)
 
     pre = sub.add_parser("precheck", help="제안 5슬롯으로 기수행 과제 중복 사전 점검")
     for slot in SLOTS:

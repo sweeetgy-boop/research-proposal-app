@@ -10,7 +10,7 @@ import os
 import stat
 from pathlib import Path
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import AliasChoices, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -61,6 +61,31 @@ class Settings(BaseSettings):
     fake_llm: bool = False
     static_dir: Path = Path("web/dist")  # 프론트엔드 빌드 산출물. 없으면 "/" 는 404
 
+    # 알림 메일 (ADR 0093) — `.env` 에 `RRA_` 접두어 없이 적는다(SMTP_HOST …). 여섯 항목 가운데 SMTP
+    # 다섯이 다 있어야 메일을 보낸다. 없으면 메일은 건너뛰고 앱 안 알림만 — 관리자 화면에 빠진
+    # 항목의 **이름**만 보인다. 여섯 값 모두 SecretStr 로 둔다(서버 이름·포트·계정·주소 — 로그·repr
+    # 에 찍히지 않게). 암호화 필수(465 = TLS, 그 밖은 STARTTLS).
+    smtp_host: SecretStr | None = Field(
+        default=None, validation_alias=AliasChoices("SMTP_HOST", "RRA_SMTP_HOST")
+    )
+    # 포트는 글자로 받는다 — 숫자가 아닌 값(오타)이 앱을 멈추지 않고 "꼴이 틀린 항목"으로 보이게
+    smtp_port: SecretStr | None = Field(
+        default=None, validation_alias=AliasChoices("SMTP_PORT", "RRA_SMTP_PORT")
+    )
+    smtp_user: SecretStr | None = Field(
+        default=None, validation_alias=AliasChoices("SMTP_USER", "RRA_SMTP_USER")
+    )
+    smtp_password: SecretStr | None = Field(
+        default=None, validation_alias=AliasChoices("SMTP_PASSWORD", "RRA_SMTP_PASSWORD")
+    )
+    smtp_from: SecretStr | None = Field(
+        default=None, validation_alias=AliasChoices("SMTP_FROM", "RRA_SMTP_FROM")
+    )
+    # 관리자 알림(오류·건의)을 받을 주소 하나. 없으면 관리자 알림은 관리자 화면의 알림함에만 남는다
+    feedback_email_to: SecretStr | None = Field(
+        default=None, validation_alias=AliasChoices("FEEDBACK_EMAIL_TO", "RRA_FEEDBACK_EMAIL_TO")
+    )
+
     @field_validator("data_dir", mode="before")
     @classmethod
     def _blank_data_dir_is_unset(cls, value: object) -> object:
@@ -69,6 +94,24 @@ class Settings(BaseSettings):
         (2026-11-18 Mac mini 재설치 때 `.env.example` 을 그대로 복사해 생긴 일)."""
         if isinstance(value, str) and not value.strip():
             return None
+        return value
+
+    @field_validator(
+        "smtp_host",
+        "smtp_port",
+        "smtp_user",
+        "smtp_password",
+        "smtp_from",
+        "feedback_email_to",
+        mode="before",
+    )
+    @classmethod
+    def _blank_mail_setting_is_unset(cls, value: object) -> object:
+        """`SMTP_PORT=` 처럼 이름만 있고 값이 빈 줄(`.env.example` 그대로)은 "없음"이다 — 빈 값
+        때문에 앱이 뜨지 않으면 안 된다. 앞뒤 빈칸은 뗀다."""
+        if isinstance(value, str):
+            value = value.strip()
+            return value or None
         return value
 
 

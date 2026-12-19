@@ -2,3 +2,5 @@
 # 형식: <커밋>:<파일>:<규칙>:<줄>
 428ed2c3fc260f622dfabfe9a2d3d45dcb2d4523:tests/test_composition.py:generic-api-key:319
 428ed2c3fc260f622dfabfe9a2d3d45dcb2d4523:tests/adapters/test_scienceon.py:generic-api-key:26
+# 2026-12-19 알림(ADR 0093) 시험의 가짜 소유자 키("staff-" + 지어낸 12자) — 변수 이름에 KEY 가 있어 걸렸다(이름은 고쳤다)
+7074652f0d200c52602c8893203337fee7900962:tests/application/test_notification_center.py:generic-api-key:18

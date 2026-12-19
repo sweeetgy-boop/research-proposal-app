@@ -10,6 +10,12 @@ from rra.adapters.fake.figures import FakeImageGenerator
 from rra.adapters.fake.live import FakeKeywordLLM, FakeLiveSource, fake_live_sources
 from rra.adapters.fake.llm import ScriptedComposeLLM, ScriptedReviewLLM
 from rra.adapters.fake.llm_status import FakeLLMStatus
+from rra.adapters.fake.notify import (
+    MemoryAdminInbox,
+    MemoryInbox,
+    MemoryJobState,
+    MemoryMailSender,
+)
 from rra.adapters.fake.ntis import ScriptedNtisInsights
 from rra.adapters.fake.photos import InMemoryPhotoStore, InMemoryPhotoUploadLog
 from rra.adapters.fake.scorer import ScriptedTextScorer
@@ -26,6 +32,10 @@ __all__ = [
     "InMemoryPhotoStore",
     "InMemoryPhotoUploadLog",
     "InMemoryRunStore",
+    "MemoryAdminInbox",
+    "MemoryInbox",
+    "MemoryJobState",
+    "MemoryMailSender",
     "NoopRunLog",
     "ScriptedComposeLLM",
     "ScriptedNtisInsights",

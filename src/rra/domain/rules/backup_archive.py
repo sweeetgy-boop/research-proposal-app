@@ -8,6 +8,8 @@ from __future__ import annotations
 from pathlib import PurePosixPath
 
 RUNS_SUFFIX = "runs.tar.gz"  # <사본 stem>.runs.tar.gz — run 폴더 묶음
+# <사본 stem>.notifications.tar.gz — 알림 폴더 묶음(알림함·알림 설정·실패 기록·하루 일, ADR 0093)
+NOTIFICATIONS_SUFFIX = "notifications.tar.gz"
 PHOTOS_SUFFIX = "photos.json"  # <사본 stem>.photos.json — 사진 창고 목록 (ADR 0086)
 PHOTO_STORE = "photos"  # 사본 폴더 안의 사진 창고 이름
 
@@ -32,7 +34,7 @@ def safe_relpath(name: str) -> bool:
 
 
 def sidecar(copy_stem: str, name: str) -> tuple[str, str] | None:
-    """사본 옆 파일 이름 → (종류, 사본 stem 뒤 이름). 종류: runs | photos | extra.
+    """사본 옆 파일 이름 → (종류, 사본 stem 뒤 이름). 종류: runs | photos | notifications | extra.
     사본 자신·다른 사본의 파일이면 None."""
     prefix = f"{copy_stem}."
     if not name.startswith(prefix):
@@ -44,4 +46,6 @@ def sidecar(copy_stem: str, name: str) -> tuple[str, str] | None:
         return ("runs", rest)
     if rest == PHOTOS_SUFFIX:
         return ("photos", rest)
+    if rest == NOTIFICATIONS_SUFFIX:
+        return ("notifications", rest)
     return ("extra", rest)

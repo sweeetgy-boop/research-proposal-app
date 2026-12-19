@@ -139,7 +139,9 @@ def test_paths_match_the_contract_and_posts_are_plain(app):
 
 async def test_healthz_lists_feature_switches_without_login(client):
     body = (await client.get("/healthz")).json()
-    assert body["features"] == {"projects": True}
+    assert body["features"]["projects"] is True
+    # 과제에 기대지 않는 기능(알림·관리자 화면, ADR 0093)도 이름과 참/거짓만 나간다
+    assert all(isinstance(on, bool) for on in body["features"].values())
     assert (await client.get("/v1/projects")).status_code == 401  # 과제는 로그인이 필요하다
 
 
@@ -778,7 +780,10 @@ async def test_doc_save_allows_up_to_the_configured_size(tmp_path):
 async def test_switch_off_hides_every_path_and_reports_false(tmp_path):
     app = make_app(tmp_path, projects_yaml="enabled: false\n")
     async with client_for(app) as c:
-        assert (await c.get("/healthz")).json()["features"] == {"projects": False}
+        features = (await c.get("/healthz")).json()["features"]
+        assert features["projects"] is False
+        # 과제에 기대는 기능은 함께 꺼지고, 기대지 않는 기능(알림·관리자 화면)만 남는다
+        assert {name for name, on in features.items() if on} <= {"admin", "notifications"}
         for method, url in (
             ("GET", "/v1/projects"),
             ("POST", "/v1/projects"),
