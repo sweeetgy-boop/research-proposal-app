@@ -15,10 +15,23 @@ from rra.domain.models import (
     UsageRecord,
     VersionMarks,
 )
+from rra.domain.models.project import Project, WorkDoc
 
 
 class RunNotFound(LookupError):
     """해당 사용자에게 그런 run 이 없다 (다른 사용자의 run 도 여기에 해당)."""
+
+
+class ProjectNotFound(LookupError):
+    """해당 사용자에게 그런 과제가 없다 (다른 사용자의 과제도 여기에 해당)."""
+
+
+class DocNotFound(LookupError):
+    """해당 사용자에게 그런 작업 문서가 없다 (다른 사용자의 문서도 여기에 해당)."""
+
+
+class DocFileRejected(ValueError):
+    """작업 문서의 첨부 파일을 받을 수 없다 — 이름이 경로 조각으로 안전하지 않거나 너무 크다."""
 
 
 class RunBusy(RuntimeError):
@@ -167,3 +180,52 @@ class RunStorePort(Protocol):
     def delete_run(self, user: str, run_id: str) -> None:
         """run 폴더(상태·입력·초안·manifest)를 통째로 지운다. 없으면 RunNotFound."""
         ...
+
+    # ── 과제 폴더·작업 문서 (ADR 0092) ─────────────────────
+    # runs/<user>/_projects/<project_id>.json,
+    # runs/<user>/_docs/<doc_id>/{doc.json, versions/vN.json, files/<이름>}.
+    # `_` 로 시작하는 폴더는 run 이 아니다 — list_runs·purge 는 보지 않고, 백업 묶음에는 함께
+    # 들어간다. 과제만 있는 사용자도 list_users 에 나온다.
+    def save_project(self, project: Project) -> None:
+        """과제를 쓴다 (있으면 덮어쓴다). id·user 는 꼴이 맞아야 한다."""
+        ...
+
+    def load_project(self, user: str, project_id: str) -> Project:
+        """없거나 id 꼴이 아니면 ProjectNotFound."""
+        ...
+
+    def list_projects(self, user: str) -> list[Project]:
+        """그 사용자의 과제 전부 (만든 순). 깨진 파일은 건너뛴다."""
+        ...
+
+    def delete_project(self, user: str, project_id: str) -> None:
+        """과제 파일만 지운다 (달린 제안서·문서는 건드리지 않는다). 없으면 ProjectNotFound."""
+        ...
+
+    def save_doc(self, doc: WorkDoc) -> None:
+        """작업 문서를 쓴다 — doc.json 과 그 버전 파일(versions/v<doc.version>.json)."""
+        ...
+
+    def load_doc(self, user: str, doc_id: str) -> WorkDoc:
+        """없거나 id 꼴이 아니면 DocNotFound."""
+        ...
+
+    def list_docs(self, user: str) -> list[WorkDoc]:
+        """그 사용자의 작업 문서 전부 (만든 순). 깨진 것은 건너뛴다."""
+        ...
+
+    def doc_versions(self, user: str, doc_id: str) -> list[int]: ...
+
+    def load_doc_version(self, user: str, doc_id: str, version: int) -> WorkDoc | None: ...
+
+    def delete_doc(self, user: str, doc_id: str) -> None:
+        """작업 문서 폴더(버전·첨부 포함)를 지운다. 없으면 DocNotFound."""
+        ...
+
+    def save_doc_file(self, user: str, doc_id: str, name: str, data: bytes) -> None:
+        """첨부 파일(올린 원문 등). 이름이 안전하지 않으면 DocFileRejected."""
+        ...
+
+    def load_doc_file(self, user: str, doc_id: str, name: str) -> bytes | None: ...
+
+    def list_doc_files(self, user: str, doc_id: str) -> list[str]: ...

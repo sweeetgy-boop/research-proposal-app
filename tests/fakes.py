@@ -8,6 +8,7 @@ import re
 import time
 from typing import Any
 
+from rra.adapters.fake.project_docs import InMemoryProjectDocs as _InMemoryProjectDocs
 from rra.domain.models import Chunk, Document
 
 
@@ -70,6 +71,12 @@ class FakePromptLibrary:
 
     def brief(self) -> str:
         return "BRIEF: 구획별 한 줄 요약·연구 공백 후보, 자료 안에서만, 한국어, JSON 객체 하나"
+
+    def named(self, name: str) -> str:
+        if not re.fullmatch(r"[a-z0-9_]+", name or ""):
+            raise KeyError(name)
+        self.asked.append(name)
+        return f"[{name}] 지시: 자료·입력 안에서만, 한국어, JSON 객체 하나"
 
     def figures(self) -> str:
         return "FIGURES: 그림 명세 JSON 하나, 본문·입력·근거에 있는 글자·수치만"
@@ -496,7 +503,7 @@ class _FakeClaim:
         self.store.claimed.discard(self.key)
 
 
-class InMemoryRunStore:
+class InMemoryRunStore(_InMemoryProjectDocs):
     """RunStorePort fake. 락은 프로세스 안 집합으로 흉내 낸다.
 
     프로세스 간 락은 tests/adapters/test_file_run_store.py 에서 실제 파일로 검증한다.
@@ -702,7 +709,7 @@ class InMemoryRunStore:
         return (user, run_id, "figures") in self.claimed
 
     def list_users(self):
-        return sorted({u for (u, _) in self.states})
+        return sorted({u for (u, _) in self.states} | self.project_doc_users())
 
     def delete_run(self, user, run_id):
         key = self._key(user, run_id)

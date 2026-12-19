@@ -7,14 +7,16 @@ I/O 라이브러리 객체(httpx·sqlite·모델)는 만들지 않는다. 돌려
 from __future__ import annotations
 
 import logging
+import re
 import shutil
 import subprocess  # nosec B404 - git rev-parse 만, 인자 고정·shell 없음
 from collections.abc import Callable, Mapping
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 import yaml
+from pydantic import BaseModel
 
 from rra.domain.models import StrategyCatalog
 from rra.domain.rules.idf import IdfWeightingRule
@@ -1367,3 +1369,41 @@ def forms_config(settings: Settings):
         specs[spec.id] = spec
     form_rules.check_registry(specs)
     return specs
+
+
+# ── 기능 설정 (ADR 0092) ────────────────────────────────────
+_FeatureModel = TypeVar("_FeatureModel", bound=BaseModel)
+_FEATURE_NAME = re.compile(r"[a-z][a-z0-9_]{0,39}")
+
+
+def feature_config(  # noqa: UP047 — 다른 모듈과 같은 TypeVar 표기
+    settings: Settings, name: str, model: type[_FeatureModel]
+) -> _FeatureModel:
+    """`config/<name>.yaml` → model (pydantic). 새 기능은 파일별 함수를 더하지 않고 이것을 쓴다.
+
+    - 파일이 없으면 기본값(`model()`), 모르는 키는 ValueError(오타를 조용히 넘기지 않는다).
+    - 모든 기능 설정에는 `enabled` 칸이 있어야 한다 — 끄면 그 기능의 경로는 404, `/healthz features`
+      에 false 로 나간다.
+    - name 은 소문자·숫자·밑줄(파일 이름이 된다)."""
+    if not _FEATURE_NAME.fullmatch(name or ""):
+        raise ValueError(f"기능 이름은 소문자로 시작하는 소문자·숫자·밑줄입니다: {name!r}")
+    fields = getattr(model, "model_fields", None)
+    if not fields or "enabled" not in fields:
+        raise TypeError(f"{getattr(model, '__name__', model)} 에 enabled 칸이 없습니다.")
+    cfg = read_config(f"{name}.yaml", settings) or {}
+    if not isinstance(cfg, dict):
+        raise ValueError(f"config/{name}.yaml 은 키·값 표여야 합니다.")
+    unknown = set(cfg) - set(fields) - {f.alias for f in fields.values() if f.alias}
+    if unknown:
+        raise ValueError(f"config/{name}.yaml 에 모르는 키: {sorted(unknown)}")
+    return model.model_validate(cfg)
+
+
+def feature_data_dir(settings: Settings, name: str) -> Path:
+    """기능의 데이터 폴더 — 위치 표(`_DATA_LOCATIONS`)에 있는 키면 그 위치, 아니면
+    `<데이터 폴더>/<name>`. 새 기능은 표를 고치지 않고 자기 이름의 폴더를 쓴다."""
+    if name in DATA_LOCATION_KEYS:
+        return data_location(settings, name)
+    if not _FEATURE_NAME.fullmatch(name or ""):
+        raise ValueError(f"데이터 폴더 이름은 소문자로 시작하는 소문자·숫자·밑줄입니다: {name!r}")
+    return resolve_data_dir(settings) / name

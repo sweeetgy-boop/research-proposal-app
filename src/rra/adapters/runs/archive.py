@@ -63,7 +63,9 @@ class TarRunArchive:
                 kept.append(name)
                 rel = (rel_dir / name).as_posix()
                 tar.addfile(_info(rel, tarfile.DIRTYPE, DIR_MODE))
-                if len(rel_dir.parts) == 1:  # runs/<소유자>/<run>
+                # runs/<소유자>/<run> — `_projects`·`_docs`(과제 폴더, ADR 0092)는 묶음에 넣되
+                # run 으로 세지 않는다
+                if len(rel_dir.parts) == 1 and not name.startswith("_"):
                     counts["runs"] += 1
             dirs[:] = kept
             for name in sorted(files):
@@ -108,7 +110,8 @@ class TarRunArchive:
                         raise ArchiveRejected("unsafe_path")
                     if member.isdir():
                         _make_dirs(base, target)
-                        if len(Path(name).parts) == 2:
+                        parts = Path(name).parts
+                        if len(parts) == 2 and not parts[1].startswith("_"):
                             counts["runs"] += 1
                         continue
                     if not member.isreg():

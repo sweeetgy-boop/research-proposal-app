@@ -6,6 +6,7 @@ import re
 from datetime import date
 from typing import Any
 
+from rra.adapters.fake.project_docs import InMemoryProjectDocs
 from rra.application.ports import RunBusy, RunNotFound
 from rra.domain.models import Chunk, Document, RunState, StepRecord
 
@@ -108,7 +109,7 @@ class _Claim:
         self.store.claimed.discard(self.key)
 
 
-class InMemoryRunStore:
+class InMemoryRunStore(InMemoryProjectDocs):
     def __init__(self) -> None:
         self.states: dict[tuple[str, str], RunState] = {}
         self.requests: dict[tuple[str, str], Any] = {}
@@ -305,7 +306,7 @@ class InMemoryRunStore:
         return (user, run_id, "figures") in self.claimed
 
     def list_users(self):
-        return sorted({u for (u, _) in self.states})
+        return sorted({u for (u, _) in self.states} | self.project_doc_users())
 
     def delete_run(self, user, run_id):
         key = self._key(user, run_id)

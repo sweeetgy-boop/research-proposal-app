@@ -105,6 +105,10 @@ class FilePromptLibrary:
     def diagnose(self) -> str:
         return self._read(DIAGNOSE_NAME)
 
+    def named(self, name: str) -> str:
+        """이름으로 읽는다 (소문자·숫자·밑줄만 — 경로 조각이 될 수 없다). 없으면 PromptNotFound."""
+        return self._read(name)
+
     # ── 부가 ───────────────────────────────────────────────
     def json_fallback(self) -> str:
         return self._read(JSON_FALLBACK_NAME)

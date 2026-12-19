@@ -40,7 +40,15 @@ from .renderer import PhotoGroupFiles, RendererPort
 from .repository import DocumentRepository
 from .reranker import DocumentScorerPort, RerankerPort, TextScorerPort, rerank_stats
 from .run_log import RunLogPort
-from .run_store import RunBusy, RunClaim, RunNotFound, RunStorePort
+from .run_store import (
+    DocFileRejected,
+    DocNotFound,
+    ProjectNotFound,
+    RunBusy,
+    RunClaim,
+    RunNotFound,
+    RunStorePort,
+)
 from .source import AcknowledgingSource, InboxSource, ProbingSource, SourcePort, WarningSource
 from .table_facts import CorpusAccessPort, TableFactRepository, TableSourcePort
 from .task_runner import TaskRunner
@@ -108,6 +116,9 @@ __all__ = [
     "RunClaim",
     "RunLogPort",
     "RunNotFound",
+    "ProjectNotFound",
+    "DocNotFound",
+    "DocFileRejected",
     "RunStorePort",
     "SourcePort",
     "CorpusAccessPort",
