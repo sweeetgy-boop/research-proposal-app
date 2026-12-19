@@ -1,5 +1,5 @@
 /** 알림 종·알림 설정 (ADR 0093) — 자료는 모두 지어낸 것이다(주소는 실제일 수 없는 꼴). */
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Route, Routes } from "react-router";
 import { RegistryProvider } from "@/app/RegistryProvider";
@@ -173,7 +173,50 @@ describe("알림 종", () => {
   });
 });
 
+describe("한 탭에서 사람이 바뀔 때", () => {
+  it("앞사람의 알림·메일 주소가 다음 사람에게 보이지 않는다", async () => {
+    let who = "A";
+    const routes = {
+      "/healthz": { status: "ok", features: { notifications: true } },
+      "/v1/notifications": () => ({ items: [item({ title: `${who} 의 알림` })], unread: 1, total: 1 }),
+      "/v1/notifications/prefs": () =>
+        who === "A" ? { ...PREFS, email: ADDRESS } : new Promise((resolve) => setTimeout(() => resolve({ ...PREFS, email: null }), 50)),
+    };
+    mockFetch(routes);
+    const { qc } = renderWithProviders(<App />, { route: "/notifications/settings" });
+    expect(await screen.findByLabelText("사내 업무메일 주소")).toHaveValue(ADDRESS);
+    await userEvent.click(await screen.findByRole("button", { name: /안 읽은 알림 1건/ }));
+    expect(await screen.findByText("A 의 알림")).toBeInTheDocument();
+
+    act(() => clearSession()); // A 로그아웃
+    await waitFor(() => expect(screen.queryByRole("button", { name: /알림/ })).toBeNull());
+    expect(qc.getQueryCache().findAll({ queryKey: ["notifications"] }).filter((q) => q.state.data)).toEqual([]);
+
+    who = "B";
+    act(() => setSession("c2", "staff", "직원")); // 같은 탭에서 B 로그인
+    await screen.findByRole("heading", { name: "알림 설정" });
+    expect(screen.queryByDisplayValue(ADDRESS)).toBeNull(); // 응답이 오기 전에도 A 의 주소는 없다
+    expect(screen.queryByText("A 의 알림")).toBeNull();
+    await waitFor(() => expect(screen.getByLabelText("사내 업무메일 주소")).toHaveValue(""));
+    await userEvent.click(await screen.findByRole("button", { name: /안 읽은 알림 1건/ }));
+    expect(await screen.findByText("B 의 알림")).toBeInTheDocument();
+    expect(screen.queryByText("A 의 알림")).toBeNull();
+  });
+});
+
 describe("알림 설정", () => {
+  it("이미 저장된 주소를 대문자로 다시 넣고 저장해도(바뀐 것 없음) 저장했다고 알리고 단추가 풀린다", async () => {
+    const stored: NotifyPrefs = { ...PREFS, email: ADDRESS };
+    open("/notifications/settings", { "/v1/notifications/prefs": stored });
+    const input = await screen.findByLabelText("사내 업무메일 주소");
+    await userEvent.clear(input);
+    await userEvent.type(input, ADDRESS.toUpperCase());
+    await userEvent.click(screen.getByRole("button", { name: "저장" }));
+    await waitFor(() => expect(screen.getByTestId("notify-save-status")).toHaveTextContent("저장했습니다."));
+    expect(screen.getByLabelText("사내 업무메일 주소")).toHaveValue(ADDRESS);
+    expect(screen.getByRole("button", { name: "저장" })).toBeDisabled();
+  });
+
   it("치는 동안 저장하지 않고 [저장] 으로 저장한다 — 주소는 서버가 정규화한 값으로 바뀐다", async () => {
     const saved: NotifyPrefs = { ...PREFS, email: ADDRESS };
     const { calls, container } = open("/notifications/settings", {

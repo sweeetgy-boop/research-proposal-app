@@ -40,7 +40,12 @@ function Form({ prefs, saved, setSaved }: { prefs: NotifyPrefs; saved: boolean; 
     save.mutate(
       { email: text || null, mail_off: mailOff },
       {
-        onSuccess: () => setSaved(true),
+        onSuccess: (out) => {
+          // 서버가 맞춘 값으로 — 같은 값이 돌아와 다시 그려지지 않을 때도 칸이 "바꾼 것 없음"이 되게
+          setEmail(out.email ?? "");
+          setMailOff(out.mail_off);
+          setSaved(true);
+        },
         onError: (err) => {
           if (isApiError(err) && err.status === 422) setProblem(WORK_MAIL_NOTE);
         },

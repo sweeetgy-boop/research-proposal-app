@@ -68,7 +68,8 @@ class Settings(BaseSettings):
     smtp_host: str | None = Field(
         default=None, validation_alias=AliasChoices("SMTP_HOST", "RRA_SMTP_HOST")
     )
-    smtp_port: int | None = Field(
+    # 포트는 글자로 받는다 — 숫자가 아닌 값(오타)이 앱을 멈추지 않고 "꼴이 틀린 항목"으로 보이게
+    smtp_port: str | None = Field(
         default=None, validation_alias=AliasChoices("SMTP_PORT", "RRA_SMTP_PORT")
     )
     smtp_user: SecretStr | None = Field(

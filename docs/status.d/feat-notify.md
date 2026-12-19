@@ -58,7 +58,7 @@ ctx.add_daily_job("deadlines", send_deadline_notices, label="기한 알림")   #
 - vitest 554 → 581(+27), e2e 88 → 94(+6 `e2e/notifications.spec.ts`).
 
 ## 메인이 할 일
-- `docs/openapi.json` 다시 만들기(`rra api schema`) — 새 경로 8개. 웹은 생성 타입을 쓰지 않는다(`features/*/api.ts`).
+- `docs/openapi.json` 다시 만들기(`rra api schema`) — 새 경로 9개. 웹은 생성 타입을 쓰지 않는다(`features/*/api.ts`).
 - `CLAUDE.md` 현재 단계에 단락 추가, `docs/status.md`·`timeline.md`·`decisions/README.md` 모으기.
 - 운영: 소유자가 `.env` 에 `SMTP_HOST`·`SMTP_PORT`·`SMTP_USER`·`SMTP_PASSWORD`·`SMTP_FROM`·`FEEDBACK_EMAIL_TO` 를 넣고 API 를
   다시 띄운다 → `rra notify status` → 관리자 화면 [시험 알림 보내기]. 넣기 전에도 앱은 그대로 돈다(메일만 건너뜀).

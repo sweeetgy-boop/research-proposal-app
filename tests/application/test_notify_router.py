@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
 
@@ -217,6 +218,55 @@ async def test_second_failure_is_only_recorded(caplog):
     assert kit.tasks.tasks == {}  # 세 번째는 없다
     for secret in (ADMIN_TO, "fixture-secret@example.com", "시험 내용"):
         assert secret not in caplog.text
+
+
+async def test_fan_out_with_one_id_still_retries_every_recipient():
+    """같은 알림을 받는 사람만 바꿔 여러 명에게 보내도(번호가 같다) 다시 보내기가 저마다 걸린다."""
+    people = [f"staff-{n:012d}" for n in range(3)]
+    kit = Kit(mail=FakeMailSender(fail=["connect"] * 3))
+    for index, person in enumerate(people):
+        kit.inbox.save_prefs(person, NotifyPrefs(email=f"fixture-not-a-person-0{index}@korail.com"))
+    base = user_note()
+    for person in people:
+        out = await kit.router.notify(base.model_copy(update={"user": person}))
+        assert pairs(out)[1] == ("mail", "failed", "send_failed")
+    assert len(kit.tasks.submitted) == 3 and len(set(kit.tasks.submitted)) == 3
+    await kit.drain()
+    assert sorted(m["to"] for m in kit.mail.sent) == sorted(
+        f"fixture-not-a-person-0{index}@korail.com" for index in range(3)
+    )
+
+
+async def test_retry_is_dropped_when_another_mail_reached_the_same_person_meanwhile():
+    """A 실패(0초) → B 성공(100초) → A 다시 보내기(120초)는 보내지 않는다 — 1분에 1통."""
+    kit = Kit(mail=FakeMailSender(fail=["connect"]), retry_delay_seconds=120)
+    kit.inbox.save_prefs(STAFF, NotifyPrefs(email=ADDRESS))
+    release = asyncio.Event()
+
+    async def sleep(seconds):
+        await release.wait()
+
+    kit.router._sleep = sleep
+    assert pairs(await kit.router.notify(user_note()))[1] == ("mail", "failed", "send_failed")
+    kit.clock.tick(100)
+    assert pairs(await kit.router.notify(user_note(kind="share")))[1] == ("mail", "sent", "")
+    kit.clock.tick(20)
+    release.set()
+    await kit.drain()
+    assert kit.mail.attempts == 2 and len(kit.mail.sent) == 1  # A 는 다시 보내지 않았다
+    assert len(kit.inbox.items(STAFF)) == 2  # 알림함에는 둘 다 있다
+
+
+async def test_a_sent_retry_counts_for_the_throttle():
+    kit = Kit(mail=FakeMailSender(fail=["connect"]), retry_delay_seconds=120)
+    kit.inbox.save_prefs(STAFF, NotifyPrefs(email=ADDRESS))
+    await kit.router.notify(user_note())
+    kit.clock.tick(120)
+    await kit.drain()  # 다시 보내기 성공(120초)
+    kit.clock.tick(30)
+    assert pairs(await kit.router.notify(user_note()))[1] == ("mail", "skipped", "throttled")
+    kit.clock.tick(30)
+    assert pairs(await kit.router.notify(user_note()))[1] == ("mail", "sent", "")
 
 
 async def test_retry_respects_a_later_opt_out():

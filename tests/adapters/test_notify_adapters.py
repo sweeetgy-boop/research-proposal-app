@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import json
 import logging
@@ -186,6 +187,19 @@ def test_job_state(job_state):
     job_state.save("deadlines", JobRun(date="2026-12-20"))
     loaded = job_state.load()
     assert loaded["deadlines"].date == "2026-12-20" and loaded["shares"].status == "failed"
+
+
+def test_job_state_claim_is_once_per_day(job_state):
+    """오늘 돌리겠다고 먼저 적는 쪽만 True — 같은 날 두 번째는 False, 다음 날은 다시 True."""
+    first = JobRun(date="2026-12-19", status="started")
+    assert job_state.claim("deadlines", first) is True
+    assert job_state.claim("deadlines", first) is False
+    assert job_state.claim("deadlines", JobRun(date="2026-12-18", status="started")) is False
+    assert job_state.load()["deadlines"].status == "started"
+    job_state.save("deadlines", JobRun(date="2026-12-19", status="ok"))
+    assert job_state.claim("deadlines", first) is False
+    assert job_state.claim("deadlines", JobRun(date="2026-12-20", status="started")) is True
+    assert job_state.claim("shares", first) is True  # 일마다 따로
 
 
 # ── 파일 구현만의 것 ───────────────────────────────────────
@@ -377,8 +391,32 @@ async def test_whole_send_is_time_limited(smtp):
     mail = sender(Stuck, timeout=0.05)
     with pytest.raises(MailSendError) as caught:
         await mail.send(ADDRESS, "제목", "본문")
-    release.set()
     assert caught.value.kind == "timeout"
+    # 실패로 답한 뒤에 서버가 풀려도 뒤늦게 보내지 않는다(다시 보내기와 겹쳐 두 통이 되지 않게)
+    release.set()
+    for _ in range(50):
+        if "quit" in Stuck.log:
+            break
+        await asyncio.sleep(0.01)
+    assert "quit" in Stuck.log
+    assert not [step for step in Stuck.log if isinstance(step, tuple) and step[0] == "send"]
+
+
+async def test_slow_steps_that_add_up_past_the_limit_do_not_send(smtp):
+    """단계 하나하나는 제한 안이어도 합이 전체 제한을 넘으면 보내지 않고 실패로 답한다."""
+    import time
+
+    class Slow(FakeSmtp):
+        def _step(self, name):
+            super()._step(name)
+            if name != "quit":
+                time.sleep(0.04)
+
+    with pytest.raises(MailSendError) as caught:
+        await sender(Slow, timeout=0.05).send(ADDRESS, "제목", "본문")  # 전체 제한 0.1초
+    assert caught.value.kind == "timeout"
+    await asyncio.sleep(0.05)
+    assert not [step for step in Slow.log if isinstance(step, tuple) and step[0] == "send"]
 
 
 @pytest.mark.parametrize(

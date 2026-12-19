@@ -5,8 +5,9 @@ import { Bell, Settings } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { useLoggedIn } from "@/auth/useSession";
 import { cn } from "@/lib/utils";
-import { useMarkAllRead, useMarkRead, useNotifications, type NotificationItem } from "./api";
+import { NOTIFY_ROOT, useMarkAllRead, useMarkRead, useNotifications, type NotificationItem } from "./api";
 import { badgeText, bellLabel, safeLink, whenText } from "./model";
+import { useDropOtherSessions } from "./sessionTag";
 
 export const SETTINGS_PATH = "/notifications/settings";
 
@@ -97,13 +98,14 @@ function Panel({ onClose }: { onClose: () => void }) {
 
 export function NotificationBell() {
   const loggedIn = useLoggedIn();
+  useDropOtherSessions(NOTIFY_ROOT); // 로그아웃·다른 사람 로그인 — 앞사람의 알림·설정 캐시를 지운다
   const q = useNotifications(loggedIn);
   const [open, setOpen] = React.useState(false);
   const wrap = React.useRef<HTMLDivElement>(null);
   const button = React.useRef<HTMLButtonElement>(null);
   const { pathname } = useLocation();
 
-  React.useEffect(() => setOpen(false), [pathname]); // 다른 화면으로 가면 닫는다
+  React.useEffect(() => setOpen(false), [pathname, loggedIn]); // 다른 화면으로 가거나 로그아웃하면 닫는다
   React.useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {

@@ -1,6 +1,7 @@
 /** 알림 API (ADR 0093) — `/v1/notifications…`. 본인 알림함과 알림 설정만 다룬다. */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { request } from "@/api/client";
+import { useSessionEpoch } from "./sessionTag";
 
 const V = "/v1";
 const enc = encodeURIComponent;
@@ -44,9 +45,12 @@ export const markAllRead = () => request<{ marked: number; unread: number }>(`${
 export const getPrefs = () => request<NotifyPrefs>(`${V}/notifications/prefs`);
 export const savePrefs = (body: NotifyPrefsIn) => request<NotifyPrefs>(`${V}/notifications/prefs`, { method: "PUT", body });
 
+/** 캐시 키 — 끝에 로그인마다 달라지는 꼬리표(`useSessionEpoch`)가 붙는다. 다른 사람이 같은 탭에서 로그인해도
+ *  앞사람의 알림·주소가 보이지 않는다 */
+export const NOTIFY_ROOT = "notifications";
 export const notifyKeys = {
-  list: ["notifications", "list"] as const,
-  prefs: ["notifications", "prefs"] as const,
+  list: (epoch: number) => [NOTIFY_ROOT, "list", epoch] as const,
+  prefs: (epoch: number) => [NOTIFY_ROOT, "prefs", epoch] as const,
 };
 
 /** 알림함을 다시 읽는 간격 — 화면을 열어 둔 동안 새 알림이 종에 뜬다 */
@@ -54,15 +58,17 @@ export const POLL_MS = 60_000;
 
 /** 본인 알림함 — 로그인했을 때만 부른다 */
 export function useNotifications(enabled: boolean) {
-  return useQuery({ queryKey: notifyKeys.list, queryFn: listNotifications, enabled, refetchInterval: POLL_MS, staleTime: 15_000, retry: false });
+  const epoch = useSessionEpoch();
+  return useQuery({ queryKey: notifyKeys.list(epoch), queryFn: listNotifications, enabled, refetchInterval: POLL_MS, staleTime: 15_000, retry: false });
 }
 
 export function useMarkRead() {
   const qc = useQueryClient();
+  const epoch = useSessionEpoch();
   return useMutation({
     mutationFn: (id: string) => markRead(id),
     onSuccess: (out, id) => {
-      qc.setQueryData<NotificationList>(notifyKeys.list, (old) =>
+      qc.setQueryData<NotificationList>(notifyKeys.list(epoch), (old) =>
         old ? { ...old, unread: out.unread, items: old.items.map((i) => (i.id === id ? { ...i, read: true } : i)) } : old,
       );
     },
@@ -71,22 +77,27 @@ export function useMarkRead() {
 
 export function useMarkAllRead() {
   const qc = useQueryClient();
+  const epoch = useSessionEpoch();
   return useMutation({
     mutationFn: markAllRead,
     onSuccess: () => {
-      qc.setQueryData<NotificationList>(notifyKeys.list, (old) => (old ? { ...old, unread: 0, items: old.items.map((i) => ({ ...i, read: true })) } : old));
+      qc.setQueryData<NotificationList>(notifyKeys.list(epoch), (old) =>
+        old ? { ...old, unread: 0, items: old.items.map((i) => ({ ...i, read: true })) } : old,
+      );
     },
   });
 }
 
 export function usePrefs() {
-  return useQuery({ queryKey: notifyKeys.prefs, queryFn: getPrefs, staleTime: 0, refetchOnMount: "always" });
+  const epoch = useSessionEpoch();
+  return useQuery({ queryKey: notifyKeys.prefs(epoch), queryFn: getPrefs, staleTime: 0, refetchOnMount: "always" });
 }
 
 export function useSavePrefs() {
   const qc = useQueryClient();
+  const epoch = useSessionEpoch();
   return useMutation({
     mutationFn: (body: NotifyPrefsIn) => savePrefs(body),
-    onSuccess: (out) => qc.setQueryData(notifyKeys.prefs, out),
+    onSuccess: (out) => qc.setQueryData(notifyKeys.prefs(epoch), out),
   });
 }

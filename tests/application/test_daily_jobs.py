@@ -88,6 +88,93 @@ async def test_one_failing_job_does_not_stop_the_others(caplog):
         await jobs.run("nope")
 
 
+class BrokenState(MemoryJobState):
+    """기록을 쓰지 못하는 저장소(디스크 가득 등)."""
+
+    def save(self, name, run):
+        raise PermissionError("fixture")
+
+    def claim(self, name, run):
+        raise PermissionError("fixture")
+
+
+async def test_job_does_not_run_at_all_when_the_start_cannot_be_recorded(caplog):
+    """돌린 기록을 남기지 못하면 돌리지 않는다 — 확인할 때마다 같은 알림이 되풀이되지 않게."""
+    jobs = DailyJobs(BrokenState())
+    calls: list = []
+    jobs.add("deadlines", recorder(calls, "x"))
+    with caplog.at_level(logging.WARNING):
+        for minute in (0, 10, 20):
+            assert await jobs.run_due(at(9, minute)) == {}
+    assert calls == [] and "notify.daily.state_failed job=deadlines" in caplog.text
+
+
+async def test_two_runners_sharing_the_state_run_a_job_once():
+    """API 의 주기 확인과 손으로 띄운 다른 프로세스가 같은 날 같은 일을 함께 잡지 못한다."""
+    state = MemoryJobState()
+    calls: list = []
+    first, second = DailyJobs(state), DailyJobs(state)
+    first.add("deadlines", recorder(calls, "first"))
+    second.add("deadlines", recorder(calls, "second"))
+    await first.run_due(at(9))
+    assert await second.run_due(at(9)) == {} and [name for name, _ in calls] == ["first"]
+
+
+async def test_a_job_cut_off_midway_is_not_repeated_that_day():
+    import asyncio
+
+    jobs, state = make()
+    started = asyncio.Event()
+
+    async def slow(today):
+        started.set()
+        await asyncio.sleep(60)
+
+    jobs.add("deadlines", slow)
+    task = asyncio.ensure_future(jobs.run_due(at(9)))
+    await started.wait()
+    task.cancel()  # 도는 중에 API 가 꺼졌다
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert state.load()["deadlines"].status == "started"
+    again = DailyJobs(state)
+    calls: list = []
+    again.add("deadlines", recorder(calls, "again"))
+    assert await again.run_due(at(10)) == {} and calls == []
+    assert list(await again.run_due(at(9, day=20))) == ["deadlines"]  # 다음 날은 돈다
+
+
+async def test_later_jobs_wait_when_an_earlier_one_runs_into_the_backup_window():
+    """앞의 일이 오래 걸려 돌리지 않는 시간대에 들어서면 남은 일은 그 시간대가 지난 뒤에 돈다."""
+    clock = {"now": at(2, 25)}
+    calls: list = []
+    jobs = DailyJobs(
+        MemoryJobState(), settings=DailySettings(run_at="02:00"), now=lambda: clock["now"]
+    )
+
+    async def long_job(today):
+        calls.append("alpha")
+        clock["now"] = at(2, 35)  # 10분 걸렸다
+
+    jobs.add("alpha", long_job)
+    jobs.add("beta", recorder(calls, "beta"))
+    assert list(await jobs.run_due()) == ["alpha"] and calls == ["alpha"]
+    clock["now"] = at(3, 31)
+    assert list(await jobs.run_due()) == ["beta"]
+
+
+async def test_manual_run_is_refused_in_the_backup_window():
+    from rra.application.services.daily_jobs import QuietHours
+
+    jobs, state = make()
+    calls: list = []
+    jobs.add("deadlines", recorder(calls, "x"))
+    assert jobs.quiet(at(3, 0)) and not jobs.quiet(at(9))
+    with pytest.raises(QuietHours):
+        await jobs.run(now=at(3, 0))
+    assert calls == [] and state.load() == {}
+
+
 async def test_names_are_checked_when_registering():
     jobs, _ = make()
     jobs.add("deadlines", recorder([], "x"))

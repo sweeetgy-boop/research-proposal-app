@@ -5,8 +5,8 @@
   켜 둔다(`ssl.create_default_context`).
 - 받는 사람은 **한 명**. 헤더는 `email.message.EmailMessage` 가 만든다 — 줄바꿈이 든 값은 거절한다
   (헤더 주입 차단). 누구에게 무엇을 보낼지는 이 어댑터가 정하지 않는다(`rules/notify`).
-- 연결·응답마다 시간 제한(`timeout`)이 있고 전체도 그 두 배 안에 끝난다. 블로킹 호출은
-  `asyncio.to_thread`.
+- 연결·응답마다 시간 제한(`timeout`)이 있고 전체도 그 두 배 안에 끝난다(단계마다 남은 시간을
+  본다). 제한을 넘겨 실패로 답한 메일은 뒤늦게 보내지 않는다. 블로킹 호출은 `asyncio.to_thread`.
 - 실패는 `MailSendError(종류)` 로만 알린다. 로그·예외에 주소·제목·본문·비밀번호·서버 응답 문구를
   남기지 않는다(오류 종류만).
 """
@@ -17,8 +17,10 @@ import asyncio
 import logging
 import smtplib
 import ssl
+import time
 from collections.abc import Callable
 from email.message import EmailMessage
+from threading import Event
 from typing import Any
 
 from rra.application.ports.notifier import MailSendError
@@ -102,16 +104,20 @@ class SmtpMailSender:
     def __repr__(self) -> str:  # 값이 로그·오류 화면에 찍히지 않게
         return "SmtpMailSender(…)"
 
-    def _connect(self) -> Any:
+    def _connect(self, step: Callable[[Any], None]) -> Any:
         context = self._context()
+        step(None)
         if self._port == SSL_PORT:
             return self._smtp_ssl(self._host, self._port, timeout=self._timeout, context=context)
         client = self._smtp(self._host, self._port, timeout=self._timeout)
         try:
+            step(client)
             client.ehlo()
             if not client.has_extn("starttls"):
                 raise MailSendError("tls")  # 암호화 없이 로그인하지 않는다
+            step(client)
             client.starttls(context=context)
+            step(client)
             client.ehlo()
         except BaseException:
             self._close(client)
@@ -128,10 +134,24 @@ class SmtpMailSender:
             except Exception:  # noqa: BLE001, S110
                 pass
 
-    def _send_sync(self, message: EmailMessage, to: str) -> None:
-        client = self._connect()
+    def _send_sync(self, message: EmailMessage, to: str, deadline: float, gave_up: Event) -> None:
+        """한 통 보내기(블로킹). 전체가 deadline 안에 끝나게 단계마다 남은 시간을 본다 — 기다리던
+        쪽이 이미 포기했으면(gave_up) **보내지 않는다**: "실패"로 답한 메일이 뒤늦게 가서 다시
+        보내기와 겹치는 일(두 통)을 막는다."""
+
+        def step(client: Any) -> None:
+            left = deadline - time.monotonic()
+            if gave_up.is_set() or left <= 0:
+                raise TimeoutError
+            sock = getattr(client, "sock", None)
+            if sock is not None:
+                sock.settimeout(min(self._timeout, left))
+
+        client = self._connect(step)
         try:
+            step(client)
             client.login(self._user, self._password)
+            step(client)  # 보내기 직전에 한 번 더 — 여기를 지나면 보낸 것으로 친다
             refused = client.send_message(message, from_addr=self._sender, to_addrs=[to])
             if refused:
                 raise MailSendError("rejected")
@@ -139,12 +159,18 @@ class SmtpMailSender:
             self._close(client)
 
     async def send(self, to: str, subject: str, body: str) -> None:
+        gave_up = Event()
         try:
             message = build_message(self._sender, to, subject, body)
+            total = self._timeout * 2
+            deadline = time.monotonic() + total
+            # 일하는 쪽이 스스로 deadline 을 지킨다. 바깥 제한은 그보다 조금 길다
             await asyncio.wait_for(
-                asyncio.to_thread(self._send_sync, message, to), timeout=self._timeout * 2
+                asyncio.to_thread(self._send_sync, message, to, deadline, gave_up),
+                timeout=total + self._timeout,
             )
         except Exception as exc:  # noqa: BLE001 — 종류만 남기고 바꿔 던진다(원래 문구에 주소가 있다)
+            gave_up.set()
             kind = _kind(exc)
             logger.warning("notify.mail.send_failed error=%s", kind)
             raise MailSendError(kind) from None  # type: ignore[arg-type]

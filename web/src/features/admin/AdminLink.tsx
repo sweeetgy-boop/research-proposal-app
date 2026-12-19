@@ -3,7 +3,8 @@
 import { ShieldCheck } from "lucide-react";
 import { Link } from "react-router";
 import { useIsAdmin, useLoggedIn } from "@/auth/useSession";
-import { useOverview } from "./api";
+import { useDropOtherSessions } from "@/features/notifications/sessionTag";
+import { ADMIN_ROOT, useOverview } from "./api";
 
 export const ADMIN_PATH = "/admin";
 
@@ -11,6 +12,7 @@ export function AdminLink() {
   const admin = useIsAdmin();
   const loggedIn = useLoggedIn();
   const on = admin && loggedIn;
+  useDropOtherSessions(ADMIN_ROOT); // 관리자가 로그아웃하면 캐시를 지운다
   const q = useOverview(on);
   if (!on) return null;
   const unread = q.data?.notifications.unread ?? 0;

@@ -21,7 +21,10 @@ EXIT_OK = 0
 EXIT_FAILED = 1
 EXIT_USAGE = 2
 
-STATUS_LABEL = {"ok": "완료", "failed": "실패"}
+STATUS_LABEL = {"ok": "완료", "failed": "실패", "started": "도는 중이거나 멈춤"}
+QUIET_NOTE = (
+    "[notify run-daily] 지금은 돌리지 않는 시간대(백업)입니다. 잠시 뒤에 다시 돌려 주십시오."
+)
 
 
 def status_lines(status: dict[str, Any]) -> list[str]:
@@ -78,6 +81,9 @@ def cmd_notify_run_daily(args: argparse.Namespace) -> int:
         return EXIT_OK
     if args.job is not None and args.job not in names:
         print(f"[notify run-daily] 없는 일입니다. 걸린 일: {', '.join(names)}")
+        return EXIT_USAGE
+    if jobs.quiet():
+        print(QUIET_NOTE)
         return EXIT_USAGE
     result = asyncio.run(run_daily(jobs, ctx.notifier, args.job))
     failed = 0

@@ -127,6 +127,8 @@ def normalize_work_mail(addr: object) -> str | None:
     하위 도메인(`@x.korail.com`)·뒤에 붙인 도메인(`@korail.com.evil.kr`)은 모두 거절."""
     if not isinstance(addr, str) or len(addr) > MAX_MAIL_ADDRESS or _has_control(addr):
         return None
+    if not addr.isascii():  # 소문자로 바꾸면 영문자가 되는 다른 글자(K 꼴 기호 등)를 받지 않는다
+        return None
     text = addr.strip(" ").lower()
     if ".." in text or _WORK_MAIL.fullmatch(text) is None:
         return None
@@ -143,7 +145,7 @@ def is_mail_address(addr: object) -> bool:
     표시 이름·여러 주소·빈칸·제어 문자는 거절."""
     if not isinstance(addr, str) or len(addr) > MAX_MAIL_ADDRESS or _has_control(addr):
         return False
-    return ".." not in addr and _ANY_MAIL.fullmatch(addr) is not None
+    return addr.isascii() and ".." not in addr and _ANY_MAIL.fullmatch(addr) is not None
 
 
 # ── 메일 문구 ──────────────────────────────────────────────

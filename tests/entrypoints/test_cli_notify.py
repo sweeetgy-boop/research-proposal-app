@@ -61,6 +61,7 @@ def test_run_daily_runs_registered_jobs_and_prints_names_only(tmp_path, monkeypa
     from rra import composition
 
     ran: list = []
+    clock = {"now": datetime(2026, 12, 19, 9, 0)}  # 시험이 도는 시각과 무관하게
     real = composition.build_api
 
     def build_with_jobs(settings=None, **kw):
@@ -75,6 +76,7 @@ def test_run_daily_runs_registered_jobs_and_prints_names_only(tmp_path, monkeypa
 
         ctx.add_daily_job("deadlines", ok, label="기한 알림")
         ctx.add_daily_job("broken_job", broken)
+        ctx.daily_jobs.now = lambda: clock["now"]
         return app
 
     monkeypatch.setattr("rra.composition.build_api", build_with_jobs)
@@ -86,6 +88,11 @@ def test_run_daily_runs_registered_jobs_and_prints_names_only(tmp_path, monkeypa
     assert "broken_job: 실패" in out and "deadlines: 완료" in out and "fixture-secret" not in out
     assert cli.main(["notify", "run-daily", "--job", "nope"]) == cli_notify.EXIT_USAGE
     assert "없는 일입니다" in capsys.readouterr().out
+    # 백업 시간대에는 손으로도 돌리지 않는다
+    clock["now"] = datetime(2026, 12, 19, 3, 0)
+    before = len(ran)
+    assert cli.main(["notify", "run-daily"]) == cli_notify.EXIT_USAGE
+    assert "돌리지 않는 시간대" in capsys.readouterr().out and len(ran) == before
 
 
 async def test_run_daily_waits_for_mail_retries():

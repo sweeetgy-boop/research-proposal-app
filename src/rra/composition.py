@@ -4340,6 +4340,14 @@ def _secret_text(value: Any) -> str | None:
     return text.strip() or None
 
 
+def _smtp_port(value: Any) -> int | None:
+    """SMTP_PORT → 숫자. 없으면 None, 숫자가 아니면 0(꼴이 맞지 않는 값 — 메일을 보내지 않는다)."""
+    text = str(value).strip() if value is not None else ""
+    if not text:
+        return None
+    return int(text) if text.isascii() and text.isdigit() and len(text) <= 5 else 0
+
+
 def notify_settings(settings: Settings | None = None):
     """config/notify.yaml → NotifySettings (모르는 키 거절, 없으면 기본값)."""
     from rra.config_loader import feature_config
@@ -4355,7 +4363,7 @@ def build_mail_setup(settings: Settings | None = None):
     settings = settings or load_settings()
     return mail_setup(
         host=settings.smtp_host,
-        port=settings.smtp_port,
+        port=_smtp_port(settings.smtp_port),
         user=_secret_text(settings.smtp_user),
         has_password=_secret_text(settings.smtp_password) is not None,
         sender=_secret_text(settings.smtp_from),
@@ -4378,7 +4386,7 @@ def build_mail_sender(settings: Settings | None = None, *, setup=None, timeout: 
         return NoMailSender()
     return SmtpMailSender(
         host=str(settings.smtp_host),
-        port=int(settings.smtp_port or 0),
+        port=_smtp_port(settings.smtp_port) or 0,
         user=_secret_text(settings.smtp_user) or "",
         password=_secret_text(settings.smtp_password) or "",
         sender=_secret_text(settings.smtp_from) or "",

@@ -71,7 +71,9 @@ class NotifyRouter:
         self.clock, self._sleep = clock, sleep
         # 묶음 제한 — {받는 쪽 단위: 마지막으로 보낸 시각}
         self._last_mail: dict[str, datetime] = {}
+        self._last_ok: dict[str, datetime] = {}  # {받는 쪽 단위: 마지막으로 실제로 보낸 시각}
         self._retries: set[str] = set()  # 뒤에서 다시 보내는 중인 것(실행기 열쇠)
+        self._retry_seq = 0
 
     # ── 상태 (값은 내보내지 않는다) ─────────────────────────
     @property
@@ -161,13 +163,15 @@ class NotifyRouter:
             return Delivery(channel="mail", status="skipped", reason="no_address")
         if not decision.send or decision.to is None:
             return Delivery(channel="mail", status="skipped", reason=decision.reason)
-        self._last_mail[rules.throttle_key(notification)] = now  # 실패해도 센다(몰아 보내기 방지)
+        key = rules.throttle_key(notification)
+        self._last_mail[key] = now  # 실패해도 센다(몰아 보내기 방지)
         subject, body = self._text(notification)
         error = await self._send(decision.to, subject, body)
         if error is None:
+            self._last_ok[key] = now
             return Delivery(channel="mail", status="sent")
         self._record(notification, error, attempt=1, final=False)
-        self._retry_later(notification)
+        self._retry_later(notification, now)
         return Delivery(channel="mail", status="failed", reason="send_failed")
 
     async def _send(self, to: str, subject: str, body: str) -> str | None:
@@ -203,10 +207,12 @@ class NotifyRouter:
         except Exception as exc:  # noqa: BLE001
             logger.warning("notify.mail.record_failed error=%s", type(exc).__name__)
 
-    def _retry_later(self, notification: Notification) -> None:
+    def _retry_later(self, notification: Notification, first_at: datetime) -> None:
         try:
-            coro = self._retry(notification)
-            key = f"notify-mail-{notification.id}"
+            coro = self._retry(notification, first_at)
+            # 알림 번호만으로는 겹칠 수 있다(같은 알림을 받는 사람만 바꿔 여러 번 보내는 기능)
+            self._retry_seq += 1
+            key = f"notify-mail-{notification.id}-{self._retry_seq}"
             try:
                 self.tasks.submit(key, coro)
             except Exception:
@@ -216,17 +222,26 @@ class NotifyRouter:
         except Exception as exc:  # noqa: BLE001
             logger.warning("notify.mail.retry_not_scheduled error=%s", type(exc).__name__)
 
-    async def _retry(self, notification: Notification) -> None:
-        """한 번만 다시 보낸다. 그 사이 받지 않기를 켰거나 주소를 지웠으면 보내지 않는다."""
+    async def _retry(self, notification: Notification, first_at: datetime) -> None:
+        """한 번만 다시 보낸다. 그 사이 받지 않기를 켰거나 주소를 지웠으면 보내지 않는다. 그 사이
+        같은 받는 쪽에 다른 메일이 실제로 갔으면 역시 보내지 않는다(묶음 제한 — 알림함에는 있다)."""
         try:
             await self._sleep(float(self.settings.retry_delay_seconds))
+            key = rules.throttle_key(notification)
+            sent_since = self._last_ok.get(key)
+            if sent_since is not None and sent_since > first_at:
+                return
             decision = self._plan(notification, None)
             if not decision.send or decision.to is None:
                 return
             subject, body = self._text(notification)
+            now = self.clock()
+            self._last_mail[key] = now
             error = await self._send(decision.to, subject, body)
             if error is not None:
                 self._record(notification, error, attempt=2, final=True)
+            else:
+                self._last_ok[key] = now
         except Exception as exc:  # noqa: BLE001 — 뒤에서 도는 일이 조용히 죽지 않게 종류만 남긴다
             logger.warning("notify.mail.retry_failed error=%s", type(exc).__name__)
 

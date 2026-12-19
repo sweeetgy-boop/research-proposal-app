@@ -5,7 +5,8 @@
 서버의 로컬 시각) 이후면 한 번 돌린다. 백업 시간대(기본 02:30~03:30)에는 돌리지 않는다.
 
 - 마지막 실행 날짜는 `JobStatePort`(파일 `jobs.json`)에 남는다 — 프로세스를 다시 띄워도, 손으로
-  돌려도(`rra notify run-daily`) 같은 날 두 번 돌지 않는다.
+  돌려도(`rra notify run-daily`) 같은 날 두 번 돌지 않는다. 돌리기 **전에** "오늘 시작함"을 적고
+  (`claim` — 읽고 쓰기를 한 번에), 적지 못하면 돌리지 않는다.
 - 일 하나가 예외를 내면 **그 일만** 실패로 기록한다(이름·예외 종류만 로그). 다른 일은 그대로 돈다.
   실패한 일도 그날은 다시 돌리지 않는다(반쯤 보낸 알림을 되풀이하지 않게) — 손으로는 돌릴 수 있다.
 - 주기 확인은 조립이 켠다(`periodic`). 가짜 모드·시험에서는 켜지 않고 시험이 `run_due(now)` 를
@@ -27,6 +28,12 @@ from rra.domain.rules import notify as rules
 logger = logging.getLogger("rra.notify.jobs")
 
 DailyJob = Callable[[date], Awaitable[None]]
+
+
+class QuietHours(Exception):
+    """돌리지 않는 시간대(백업)라 손으로도 돌리지 않았다."""
+
+
 LOOP_KEY = "notify-daily-jobs"
 
 
@@ -102,6 +109,23 @@ class DailyJobs:
             if rules.job_due(self._last_date(done.get(name)), at, **clocks)
         ]
 
+    def quiet(self, now: datetime | None = None) -> bool:
+        """지금이 돌리지 않는 시간대(백업)인가."""
+        at = now or self.now()
+        clocks = self._clocks()
+        clock = at.time().replace(tzinfo=None)
+        return rules.in_quiet(clock, clocks["quiet_from"], clocks["quiet_to"])
+
+    def _claim(self, name: str, at: datetime) -> bool:
+        """오늘 이 일을 돌리겠다고 **먼저** 적는다 — 적지 못하면 돌리지 않는다. 일이 끝난 뒤에만
+        적으면 기록을 못 쓴 날·도는 중에 프로세스가 꺼진 날에 같은 알림이 되풀이된다."""
+        started = JobRun(date=at.date().isoformat(), at=at.isoformat(), status="started")
+        try:
+            return bool(self.state.claim(name, started))
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("notify.daily.state_failed job=%s error=%s", name, type(exc).__name__)
+            return False
+
     async def _run_one(self, name: str, at: datetime) -> JobRun:
         today = at.date()
         status, error = "ok", ""
@@ -118,19 +142,38 @@ class DailyJobs:
         return run
 
     async def run_due(self, now: datetime | None = None) -> dict[str, JobRun]:
-        """돌릴 때가 된 일만 돌린다 — {이름: 결과}."""
-        at = now or self.now()
-        return {name: await self._run_one(name, at) for name in self.due(at)}
+        """돌릴 때가 된 일만 돌린다 — {이름: 결과}. 일마다 그때의 시각으로 다시 본다(앞의 일이 오래
+        걸려 돌리지 않는 시간대에 들어섰으면 남은 일은 다음 확인으로 미룬다)."""
+        out: dict[str, JobRun] = {}
+        for name in self.due(now):
+            at = now or self.now()
+            if name not in self.due(at) or not self._claim(name, at):
+                continue
+            out[name] = await self._run_one(name, at)
+        return out
 
     async def run(
         self, name: str | None = None, *, now: datetime | None = None
     ) -> dict[str, JobRun]:
-        """손으로 돌리기 — 오늘 이미 돌았어도, 시각 전이어도 돌린다. 모르는 이름은 KeyError."""
+        """손으로 돌리기 — 오늘 이미 돌았어도, 시각 전이어도 돌린다. 돌리지 않는 시간대(백업)에는
+        손으로도 돌리지 않는다(QuietHours). 모르는 이름은 KeyError."""
         at = now or self.now()
         if name is not None and name not in self._jobs:
             raise KeyError(name)
+        if self.quiet(at):
+            raise QuietHours
         names = [name] if name is not None else self.names
-        return {n: await self._run_one(n, at) for n in names}
+        out: dict[str, JobRun] = {}
+        for item in names:
+            started = JobRun(date=at.date().isoformat(), at=at.isoformat(), status="started")
+            try:
+                self.state.save(item, started)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "notify.daily.state_failed job=%s error=%s", item, type(exc).__name__
+                )
+            out[item] = await self._run_one(item, at)
+        return out
 
     # ── 상태 ───────────────────────────────────────────────
     def status(self) -> dict[str, JobRun | None]:

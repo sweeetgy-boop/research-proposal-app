@@ -31,3 +31,14 @@ class FileJobState:
             table = _files.read_json(path)
             table[name] = run.model_dump(mode="json")
             _files.write_json(path, table)
+
+    def claim(self, name: str, run: JobRun) -> bool:
+        path = self.root / JOBS_FILE
+        with _files.locked(self.root):
+            table = _files.read_json(path)
+            last = table.get(name)
+            if isinstance(last, dict) and str(last.get("date", "")) >= run.date:
+                return False
+            table[name] = run.model_dump(mode="json")
+            _files.write_json(path, table)
+        return True

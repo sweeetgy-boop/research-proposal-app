@@ -77,6 +77,8 @@ def test_work_mail_is_accepted_and_normalized(raw, normalized):
         "fixture@@korail.com",
         "fixture+tag@korail.com",
         "fixture\u200b@korail.com",  # 보이지 않는 글자
+        "fixture@\u212aorail.com",  # 소문자로 바꾸면 k 가 되는 기호(K 꼴)
+        "fıxture@korail.com",  # 영문자가 아닌 글자
         "a" * 200 + "@korail.com",
         None,
         123,

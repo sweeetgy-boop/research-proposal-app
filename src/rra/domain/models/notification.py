@@ -125,5 +125,6 @@ class JobRun(BaseModel):
 
     date: str  # YYYY-MM-DD (로컬 날짜)
     at: str = ""
-    status: Literal["ok", "failed"] = "ok"
+    # started = 돌기 시작함(끝나면 ok·failed 로 바뀐다 — 남아 있으면 도는 중이거나 중간에 멈춘 것)
+    status: Literal["started", "ok", "failed"] = "ok"
     error: str = ""  # 예외 종류 이름만

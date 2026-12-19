@@ -97,3 +97,10 @@ class MemoryJobState:
 
     def save(self, name: str, run: JobRun) -> None:
         self._runs[name] = run
+
+    def claim(self, name: str, run: JobRun) -> bool:
+        last = self._runs.get(name)
+        if last is not None and last.date >= run.date:
+            return False
+        self._runs[name] = run
+        return True

@@ -2,6 +2,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { request } from "@/api/client";
 import type { NotificationItem } from "@/features/notifications/api";
+import { useSessionEpoch } from "@/features/notifications/sessionTag";
 
 const V = "/v1";
 const enc = encodeURIComponent;
@@ -44,18 +45,21 @@ export const markAdminRead = (id: string) =>
 export const markAllAdminRead = () => request<{ marked: number; unread: number }>(`${V}/admin/notifications/read-all`, { method: "POST" });
 export const sendTestNotification = () => request<TestResult>(`${V}/admin/notifications/test`, { method: "POST" });
 
-export const adminKeys = { overview: ["admin", "overview"] as const };
+export const ADMIN_ROOT = "admin";
+/** 끝의 꼬리표는 로그인마다 달라진다 — 관리자가 로그아웃한 뒤 같은 탭의 다음 사람에게 캐시가 보이지 않게 */
+export const adminKeys = { overview: (epoch: number) => [ADMIN_ROOT, "overview", epoch] as const };
 
 export function useOverview(enabled = true) {
-  return useQuery({ queryKey: adminKeys.overview, queryFn: getOverview, enabled, refetchInterval: 60_000, staleTime: 15_000, retry: false });
+  const epoch = useSessionEpoch();
+  return useQuery({ queryKey: adminKeys.overview(epoch), queryFn: getOverview, enabled, refetchInterval: 60_000, staleTime: 15_000, retry: false });
 }
 
 export function useAdminAction<T>(fn: () => Promise<T>) {
   const qc = useQueryClient();
-  return useMutation({ mutationFn: fn, onSuccess: () => qc.invalidateQueries({ queryKey: adminKeys.overview }) });
+  return useMutation({ mutationFn: fn, onSuccess: () => qc.invalidateQueries({ queryKey: [ADMIN_ROOT, "overview"] }) });
 }
 
 export function useMarkAdminRead() {
   const qc = useQueryClient();
-  return useMutation({ mutationFn: (id: string) => markAdminRead(id), onSuccess: () => qc.invalidateQueries({ queryKey: adminKeys.overview }) });
+  return useMutation({ mutationFn: (id: string) => markAdminRead(id), onSuccess: () => qc.invalidateQueries({ queryKey: [ADMIN_ROOT, "overview"] }) });
 }

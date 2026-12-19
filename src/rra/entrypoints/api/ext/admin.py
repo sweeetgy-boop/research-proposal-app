@@ -20,7 +20,7 @@ from rra.entrypoints.api.ext.notifications import inbox_view
 NEEDS_PROJECTS = False  # 과제 폴더가 꺼져 있어도 관리자 화면은 산다
 
 NOT_FOUND = "알림을 찾을 수 없습니다."
-JOB_STATUS = {"ok": "완료", "failed": "실패", "": "아직 돌지 않음"}
+JOB_STATUS = {"ok": "완료", "failed": "실패", "started": "도는 중이거나 멈춤", "": "아직 돌지 않음"}
 TEST_TITLE = "시험 알림 — 관리자 화면에서 보냄"
 TEST_MAIL = MailNote(
     subject="[Research Studio] 시험 알림",
