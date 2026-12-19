@@ -4,6 +4,8 @@
 지우는 대상은 자기 이름 규칙에 맞는 파일, 그리고 방금 만든 사본과 같은 폴더 안에서만.
 사본마다 run 폴더 묶음(`<stem>.runs.tar.gz`, ADR 0087)이 옆에 붙고 사본과 함께 지워진다 —
 사본 하나(+ 사진 창고)로 DB·run 기록·사진을 같은 시점으로 되살린다(`RestoreBackup`).
+알림 폴더 묶음(`<stem>.notifications.tar.gz`, ADR 0093)도 같은 방식으로 옆에 붙는다 — 알림함·알림
+설정(직원이 넣은 사내 업무메일 주소)·메일 실패 기록·하루 한 번 할 일의 마지막 실행.
 """
 
 from __future__ import annotations
@@ -25,7 +27,13 @@ from rra.application.ports.maintenance import (
     RunArchivePort,
 )
 from rra.application.ports.photos import PhotoStorePort
-from rra.domain.rules.backup_archive import PHOTO_STORE, RUNS_SUFFIX, safe_relpath, sidecar
+from rra.domain.rules.backup_archive import (
+    NOTIFICATIONS_SUFFIX,
+    PHOTO_STORE,
+    RUNS_SUFFIX,
+    safe_relpath,
+    sidecar,
+)
 
 _STAMP = re.compile(r"^(?P<stem>.+)-\d{8}-\d{6}\.sqlite$")
 
@@ -40,6 +48,8 @@ class BackupReport:
     photos: dict[str, int] = field(default_factory=dict)
     # run 폴더 묶음(ADR 0087): {"runs", "files", "bytes", "skipped"} — 건수만
     runs: dict[str, int] = field(default_factory=dict)
+    # 알림 폴더 묶음(ADR 0093): {"files", "bytes", "skipped"} — 건수만
+    notifications: dict[str, int] = field(default_factory=dict)
 
 
 class ReindexDocuments:
@@ -62,6 +72,7 @@ class BackupDatabase:
         photos: PhotoStorePort | None = None,
         before: Callable[[], object] | None = None,
         runs: RunArchivePort | None = None,
+        notifications: RunArchivePort | None = None,
     ):
         self.db = db
         self.clock = clock
@@ -70,6 +81,8 @@ class BackupDatabase:
         self.photos = photos
         self.before = before  # 백업 전에 한 번 (사진 보관함 72시간 정리)
         self.runs = runs  # run 폴더 묶음 — 사본마다 <stem>.runs.tar.gz (ADR 0087)
+        # 알림 폴더 묶음 — 사본마다 <stem>.notifications.tar.gz (ADR 0093, 같은 묶기·풀기 구현)
+        self.notifications = notifications
 
     async def __call__(self, out: str | Path, *, keep: int = 7, stem: str = "rra") -> BackupReport:
         target = Path(out)
@@ -88,9 +101,17 @@ class BackupDatabase:
             archive = path.parent / f"{path.stem}.{RUNS_SUFFIX}"
             runs = self.runs.pack(archive)
             extras.append(archive)
+        notifications: dict[str, int] = {}
+        if self.notifications is not None:
+            archive = path.parent / f"{path.stem}.{NOTIFICATIONS_SUFFIX}"
+            packed = self.notifications.pack(archive)
+            notifications = {k: packed.get(k, 0) for k in ("files", "bytes", "skipped")}
+            extras.append(archive)
         m = _STAMP.match(path.name)
         if m is None or keep <= 0:
-            return BackupReport(path=path, extras=extras, photos=photos, runs=runs)
+            return BackupReport(
+                path=path, extras=extras, photos=photos, runs=runs, notifications=notifications
+            )
         family = sorted(
             (
                 p
@@ -114,6 +135,7 @@ class BackupDatabase:
             extras=extras,
             photos=photos,
             runs=runs,
+            notifications=notifications,
         )
 
     def _copy_photos(self, path: Path) -> tuple[Path, dict[str, int]]:
@@ -186,6 +208,7 @@ class RestoreReport:
     tables: dict[str, int] = field(default_factory=dict)  # 표별 행 수
     runs: dict[str, int] = field(default_factory=dict)  # {"runs", "files", "bytes"}
     photos: dict[str, int] = field(default_factory=dict)  # {"files", "bytes", "missing"}
+    notifications: dict[str, int] = field(default_factory=dict)  # {"files", "bytes"} (ADR 0093)
     extras: list[Path] = field(default_factory=list)
 
     @property
@@ -203,12 +226,20 @@ class RestoreBackup:
         <to>/data/rra.sqlite                   DB 사본
         <to>/data/photos/<소유자>/runs/<run>/…  사진 (창고에서 이 사본의 목록만)
         <to>/runs/<소유자>/<run>/…             run 폴더 묶음
+        <to>/data/notifications/…              알림 폴더 묶음 (알림함·알림 설정 …, ADR 0093)
         <to>/extras/<사본 stem 뒤 이름>          그 밖의 기록 파일(양식 원본 등) — 손으로 제자리에
     """
 
-    def __init__(self, files: BackupRestorePort, runs: RunArchivePort):
+    def __init__(
+        self,
+        files: BackupRestorePort,
+        runs: RunArchivePort,
+        notifications: RunArchivePort | None = None,
+    ):
         self.files = files
         self.runs = runs
+        # 알림 폴더 묶음을 푸는 쪽 — 없으면(옛 조립) 그 묶음은 extras/ 에 그대로 둔다
+        self.notifications = notifications
 
     def __call__(self, copy: str | Path, to: str | Path) -> RestoreReport:
         copy, to = Path(copy), Path(to)
@@ -221,6 +252,7 @@ class RestoreBackup:
         tables = self.files.check_db(db)
         runs: dict[str, int] = {}
         photos: dict[str, int] = {}
+        notifications: dict[str, int] = {}
         extras: list[Path] = []
         for side in sorted(folder.iterdir(), key=lambda p: p.name):
             kind = sidecar(stem, side.name)
@@ -230,11 +262,22 @@ class RestoreBackup:
                 runs = self.runs.unpack(side, to / "runs")
             elif kind[0] == "photos":
                 photos = self._restore_photos(side, folder / PHOTO_STORE, to / "data" / "photos")
+            elif kind[0] == "notifications" and self.notifications is not None:
+                unpacked = self.notifications.unpack(side, to / "data" / "notifications")
+                notifications = {k: unpacked.get(k, 0) for k in ("files", "bytes")}
             else:
                 dest = to / "extras" / kind[1]
                 self.files.copy_file(side, dest)
                 extras.append(dest)
-        return RestoreReport(to=to, db=db, tables=tables, runs=runs, photos=photos, extras=extras)
+        return RestoreReport(
+            to=to,
+            db=db,
+            tables=tables,
+            runs=runs,
+            photos=photos,
+            notifications=notifications,
+            extras=extras,
+        )
 
     def _restore_photos(self, listing: Path, store: Path, dest: Path) -> dict[str, int]:
         files = size = missing = 0

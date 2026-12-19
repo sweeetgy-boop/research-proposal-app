@@ -22,7 +22,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 Audience = Literal["user", "admin"]
 NotificationKind = Literal["deadline", "share", "feedback", "system"]
 Channel = Literal["inapp", "mail", "admin"]
-DeliveryStatus = Literal["sent", "skipped", "failed"]
+# queued = 메일을 뒤에서 보내려고 맡겼다(요청은 기다리지 않는다) — 결과는 메일 실패 기록에서 본다
+DeliveryStatus = Literal["sent", "queued", "skipped", "failed"]
 # 건너뛰거나 실패한 사유 — 열거값만(주소·본문·오류 문구 없음). 화면에는 내보내지 않는다.
 DeliveryReason = Literal[
     "",  # 보냄
@@ -34,9 +35,13 @@ DeliveryReason = Literal[
     "mail_off",  # 받는 사람이 받지 않기를 켰다
     "no_admin_address",  # 관리자 알림을 받을 주소(FEEDBACK_EMAIL_TO)가 없다
     "throttled",  # 묶음 제한 — 알림함에는 남고 메일만 건너뛴다
-    "send_failed",  # 메일 보내기 실패 — 뒤에서 한 번 다시 보낸다
+    "send_failed",  # 메일을 뒤에서 보내도록 맡기지 못했다
 ]
-MailError = Literal["connect", "tls", "auth", "rejected", "timeout", "other"]
+# unknown = 기한을 넘겨 포기했는데 보냈는지 알 수 없다(다시 보내지 않는다 — 두 통보다 빠지는 쪽)
+# cancelled = 보내기 전·다시 보내기를 기다리는 중에 프로세스가 끝났다
+MailError = Literal[
+    "connect", "tls", "auth", "rejected", "timeout", "unknown", "cancelled", "other"
+]
 
 ID_PREFIX = "n-"
 MAX_TITLE = 200

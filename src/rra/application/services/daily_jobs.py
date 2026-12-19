@@ -7,16 +7,20 @@
 - 마지막 실행 날짜는 `JobStatePort`(파일 `jobs.json`)에 남는다 — 프로세스를 다시 띄워도, 손으로
   돌려도(`rra notify run-daily`) 같은 날 두 번 돌지 않는다. 돌리기 **전에** "오늘 시작함"을 적고
   (`claim` — 읽고 쓰기를 한 번에), 적지 못하면 돌리지 않는다.
-- 일 하나가 예외를 내면 **그 일만** 실패로 기록한다(이름·예외 종류만 로그). 다른 일은 그대로 돈다.
-  실패한 일도 그날은 다시 돌리지 않는다(반쯤 보낸 알림을 되풀이하지 않게) — 손으로는 돌릴 수 있다.
+- 일 하나가 예외를 내거나 시간 제한(`job_timeout_minutes`)을 넘기면 **그 일만** 실패로 기록한다
+  (이름·예외 종류만 로그). 다른 일은 그대로 돈다.
+  실패한 일도 그날은 다시 돌리지 않는다(반쯤 보낸 알림을 되풀이하지 않게). 손으로 돌리는 명령도
+  오늘 이미 돈 일은 건너뛰고, `--force` 일 때만 다시 돌린다.
 - 주기 확인은 조립이 켠다(`periodic`). 가짜 모드·시험에서는 켜지 않고 시험이 `run_due(now)` 를
   직접 부른다(시계 주입).
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any
 
@@ -32,6 +36,14 @@ DailyJob = Callable[[date], Awaitable[None]]
 
 class QuietHours(Exception):
     """돌리지 않는 시간대(백업)라 손으로도 돌리지 않았다."""
+
+
+@dataclass
+class ManualRun:
+    """손으로 돌린 결과 — 돌린 일과 건너뛴 일(오늘 이미 돌았거나 돌고 있다)."""
+
+    ran: dict[str, JobRun] = field(default_factory=dict)
+    skipped: list[str] = field(default_factory=list)
 
 
 LOOP_KEY = "notify-daily-jobs"
@@ -55,9 +67,16 @@ class DailyJobs:
         now: Callable[[], datetime] = _local_now,
         sleep: Callable[[float], Awaitable[None]] = _no_sleep,
         periodic: bool = False,
+        job_timeout: float | None = None,
     ) -> None:
         self.state = state
         self.settings = settings or rules.DailySettings()
+        # 일 하나의 시간 제한(초) — 기본은 설정의 `job_timeout_minutes`
+        self.job_timeout = (
+            float(job_timeout)
+            if job_timeout is not None
+            else float(self.settings.job_timeout_minutes) * 60
+        )
         self.tasks, self.now, self._sleep = tasks, now, sleep
         self.periodic = periodic
         self._jobs: dict[str, DailyJob] = {}
@@ -130,7 +149,8 @@ class DailyJobs:
         today = at.date()
         status, error = "ok", ""
         try:
-            await self._jobs[name](today)
+            # 끝나지 않는 일 하나가 나머지 일과 다음 날의 확인을 막지 않게 시간 제한을 둔다
+            await asyncio.wait_for(self._jobs[name](today), timeout=self.job_timeout)
         except Exception as exc:  # noqa: BLE001 — 일 하나의 잘못이 다른 일을 막지 않게
             status, error = "failed", type(exc).__name__
             logger.warning("notify.daily.failed job=%s error=%s", name, error)
@@ -153,27 +173,32 @@ class DailyJobs:
         return out
 
     async def run(
-        self, name: str | None = None, *, now: datetime | None = None
-    ) -> dict[str, JobRun]:
-        """손으로 돌리기 — 오늘 이미 돌았어도, 시각 전이어도 돌린다. 돌리지 않는 시간대(백업)에는
-        손으로도 돌리지 않는다(QuietHours). 모르는 이름은 KeyError."""
+        self, name: str | None = None, *, now: datetime | None = None, force: bool = False
+    ) -> ManualRun:
+        """손으로 돌리기 — 시각 전이어도 돌린다. **오늘 이미 돈(또는 돌고 있는) 일은 건너뛴다**
+        (`skipped`) — 같은 알림·메일이 두 번 나가지 않게. `force=True` 일 때만 다시 돌린다.
+        돌리지 않는 시간대(백업)에는 손으로도 돌리지 않는다(QuietHours). 모르는 이름은 KeyError."""
         at = now or self.now()
         if name is not None and name not in self._jobs:
             raise KeyError(name)
         if self.quiet(at):
             raise QuietHours
         names = [name] if name is not None else self.names
-        out: dict[str, JobRun] = {}
+        result = ManualRun()
         for item in names:
-            started = JobRun(date=at.date().isoformat(), at=at.isoformat(), status="started")
-            try:
-                self.state.save(item, started)
-            except Exception as exc:  # noqa: BLE001
-                logger.warning(
-                    "notify.daily.state_failed job=%s error=%s", item, type(exc).__name__
-                )
-            out[item] = await self._run_one(item, at)
-        return out
+            if force:
+                started = JobRun(date=at.date().isoformat(), at=at.isoformat(), status="started")
+                try:
+                    self.state.save(item, started)
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning(
+                        "notify.daily.state_failed job=%s error=%s", item, type(exc).__name__
+                    )
+            elif not self._claim(item, at):
+                result.skipped.append(item)
+                continue
+            result.ran[item] = await self._run_one(item, at)
+        return result
 
     # ── 상태 ───────────────────────────────────────────────
     def status(self) -> dict[str, JobRun | None]:

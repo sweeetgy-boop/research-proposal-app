@@ -13,3 +13,6 @@ class NoNotifier:
 
     async def drain(self) -> int:
         return 0
+
+    async def close(self, grace: float | None = None) -> int:
+        return 0

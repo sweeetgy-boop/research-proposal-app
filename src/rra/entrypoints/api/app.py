@@ -413,6 +413,10 @@ def create_app(
         yield
         if daily_jobs is not None:
             daily_jobs.stop()
+        close_notifier = getattr(notifier, "close", None)
+        if callable(close_notifier):
+            # 뒤에서 보내는 메일 — 보내는 중인 것은 잠깐 기다리고 남은 것은 취소·기록 (ADR 0093)
+            await close_notifier()
         if on_shutdown is not None:
             result = on_shutdown()
             if hasattr(result, "__await__"):

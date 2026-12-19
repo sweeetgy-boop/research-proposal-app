@@ -44,6 +44,11 @@ def test_sidecar_kinds():
     stem = "rra-20261215-033000"
     assert sidecar(stem, f"{stem}.runs.tar.gz") == ("runs", "runs.tar.gz")
     assert sidecar(stem, f"{stem}.photos.json") == ("photos", "photos.json")
+    # 알림 폴더 묶음(ADR 0093)
+    assert sidecar(stem, f"{stem}.notifications.tar.gz") == (
+        "notifications",
+        "notifications.tar.gz",
+    )
     assert sidecar(stem, f"{stem}.templates.form.hwpx") == ("extra", "templates.form.hwpx")
     assert sidecar(stem, f"{stem}.sqlite") is None
     assert sidecar(stem, "rra-20261214-033000.runs.tar.gz") is None

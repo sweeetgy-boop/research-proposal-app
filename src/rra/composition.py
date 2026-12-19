@@ -211,6 +211,8 @@ def build_db_maintenance(settings: Settings | None = None, *, repo=None):
         photos=photos,  # 현황 사진(ADR 0086): 창고 photos/ + 사본별 목록
         before=sweep,  # 백업 전에 보관함 72시간 정리
         runs=build_run_archive(settings),  # run 폴더 묶음 <stem>.runs.tar.gz (ADR 0087)
+        # 알림 폴더 묶음 <stem>.notifications.tar.gz — 알림함·알림 설정 (ADR 0093)
+        notifications=build_notifications_archive(settings),
     )
 
 
@@ -236,7 +238,11 @@ def build_db_restore(settings: Settings | None = None):
     from rra.application.usecases.maintain_db import RestoreBackup
 
     settings = settings or load_settings()
-    return RestoreBackup(FileBackupRestore(), build_run_archive(settings))
+    return RestoreBackup(
+        FileBackupRestore(),
+        build_run_archive(settings),
+        notifications=build_notifications_archive(settings),
+    )
 
 
 def build_reclassify(settings: Settings | None = None, *, repo=None):
@@ -4362,7 +4368,7 @@ def build_mail_setup(settings: Settings | None = None):
 
     settings = settings or load_settings()
     return mail_setup(
-        host=settings.smtp_host,
+        host=_secret_text(settings.smtp_host),
         port=_smtp_port(settings.smtp_port),
         user=_secret_text(settings.smtp_user),
         has_password=_secret_text(settings.smtp_password) is not None,
@@ -4385,7 +4391,7 @@ def build_mail_sender(settings: Settings | None = None, *, setup=None, timeout: 
     if not setup.ready:
         return NoMailSender()
     return SmtpMailSender(
-        host=str(settings.smtp_host),
+        host=_secret_text(settings.smtp_host) or "",
         port=_smtp_port(settings.smtp_port) or 0,
         user=_secret_text(settings.smtp_user) or "",
         password=_secret_text(settings.smtp_password) or "",
@@ -4518,3 +4524,20 @@ def build_notify_status(settings: Settings | None = None) -> dict[str, Any]:
         "run_at": cfg.daily.run_at,
         "jobs": {name: run.model_dump() for name, run in jobs.state.load().items()},
     }
+
+
+def build_notifications_archive(settings: Settings | None = None):
+    """알림 폴더 묶음 (ADR 0093) — `data/notifications/` 를 run 폴더와 같은 방식(tar.gz, 링크는
+    따라가지 않고 잠금·임시 파일은 뺀다, 풀 때 700/600·경로 검사)으로 묶고 푼다. 알림함·알림 설정
+    (직원이 넣은 주소)이 복원 뒤 비지 않게. 메일 실패 기록과 하루 일의 마지막 실행도 함께 든다 —
+    작고, 주소·본문이 없고, 하루 일 기록이 있어야 같은 날로 되살렸을 때 알림이 한 번 더 나가지
+    않는다."""
+    from rra.adapters.runs.archive import TarRunArchive
+
+    settings = settings or load_settings()
+    limits = security_config(settings).get("backup_limits") or {}
+    return TarRunArchive(
+        data_location(settings, "notifications"),
+        max_bytes=int(limits.get("restore_max_mb", 4096)) << 20,
+        max_files=int(limits.get("restore_max_files", 200_000)),
+    )

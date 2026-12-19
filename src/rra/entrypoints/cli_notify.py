@@ -2,9 +2,10 @@
 
 - `rra notify status`: 알림 켜짐 여부, 메일 설정 여부, 빠진 항목의 **이름**, 하루 한 번 할 일의
   마지막 실행. 값(주소·계정·서버 이름·비밀번호)은 출력하지 않는다. API 를 띄우지 않고 파일만 읽는다.
-- `rra notify run-daily [--job 이름]`: 하루 한 번 할 일을 지금 돌린다(오늘 이미 돌았어도, 시각
-  전이어도). 일은 기능이 REST 조립 때 거는 것이라 이 명령도 같은 조립을 한 번 한다(포트는 열지
-  않는다). 돌린 날짜가 기록돼 떠 있는 API 가 같은 날 다시 돌리지 않는다. 출력은 일 이름과 결과만.
+- `rra notify run-daily [--job 이름] [--force]`: 하루 한 번 할 일을 지금 돌린다(시각 전이어도).
+  **오늘 이미 돈 일은 건너뛴다** — 같은 알림·메일이 두 번 나가지 않게. 다시 돌리려면 `--force`.
+  일은 기능이 REST 조립 때 거는 것이라 이 명령도 같은 조립을 한 번 한다(포트는 열지 않는다).
+  돌린 날짜가 기록돼 떠 있는 API 가 같은 날 다시 돌리지 않는다. 출력은 일 이름과 결과만.
 
 하루 한 번 할 일은 알림용이다(기한 알림 등) — 자료 자동 수집에 쓰지 않는다.
 cli.py 는 `register as register_notify` 를 import 해 `register_notify(sub)` 한 줄로 단다.
@@ -22,6 +23,7 @@ EXIT_FAILED = 1
 EXIT_USAGE = 2
 
 STATUS_LABEL = {"ok": "완료", "failed": "실패", "started": "도는 중이거나 멈춤"}
+SKIPPED_NOTE = "오늘 이미 돌았습니다(또는 돌고 있습니다) — 건너뜀. 다시 돌리려면 --force"
 QUIET_NOTE = (
     "[notify run-daily] 지금은 돌리지 않는 시간대(백업)입니다. 잠시 뒤에 다시 돌려 주십시오."
 )
@@ -60,9 +62,9 @@ def cmd_notify_status(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
-async def run_daily(jobs: Any, notifier: Any, name: str | None) -> dict[str, Any]:
-    """일을 돌리고, 뒤에서 다시 보내는 메일이 있으면 끝날 때까지 기다린다."""
-    result = await jobs.run(name)
+async def run_daily(jobs: Any, notifier: Any, name: str | None, *, force: bool = False) -> Any:
+    """일을 돌리고, 뒤에서 보내는 메일이 (다시 보내기까지) 끝날 때까지 기다린다."""
+    result = await jobs.run(name, force=force)
     drain = getattr(notifier, "drain", None)
     if callable(drain):
         await drain()
@@ -85,12 +87,14 @@ def cmd_notify_run_daily(args: argparse.Namespace) -> int:
     if jobs.quiet():
         print(QUIET_NOTE)
         return EXIT_USAGE
-    result = asyncio.run(run_daily(jobs, ctx.notifier, args.job))
+    result = asyncio.run(run_daily(jobs, ctx.notifier, args.job, force=bool(args.force)))
     failed = 0
-    for name in sorted(result):
-        run = result[name]
+    for name in sorted(result.ran):
+        run = result.ran[name]
         failed += run.status != "ok"
         print(f"[notify run-daily] {name}: {STATUS_LABEL.get(run.status, run.status)}")
+    for name in sorted(result.skipped):
+        print(f"[notify run-daily] {name}: {SKIPPED_NOTE}")
     return EXIT_FAILED if failed else EXIT_OK
 
 
@@ -109,4 +113,9 @@ def register(sub: argparse._SubParsersAction) -> None:
         help="하루 한 번 할 일(알림용)을 지금 돌린다 — 일 이름과 결과만 출력",
     )
     run.add_argument("--job", default=None, help="이 이름의 일만 (없으면 전부)")
+    run.add_argument(
+        "--force",
+        action="store_true",
+        help="오늘 이미 돈 일도 다시 돌린다 (같은 알림·메일이 한 번 더 나갈 수 있다)",
+    )
     run.set_defaults(handler=cmd_notify_run_daily)

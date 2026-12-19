@@ -9,14 +9,20 @@
 - 판단은 `domain/rules/notify`(순수 함수), 여기는 순서와 기록만.
 - **알림 실패는 호출한 기능을 실패시키지 않는다** — 어떤 갈래가 예외를 내도 `notify` 는 예외 없이
   `Delivery` 목록을 돌려준다.
-- 메일은 한 번 보내 보고, 실패하면 기록(시각·종류·오류 종류 — 주소·본문 없음)한 뒤 뒤에서 **한 번**
-  다시 보낸다(`TaskRunner`). 그래도 실패면 기록만 남긴다.
+- **메일은 전부 뒤에서 보낸다** — `notify` 는 알림함에 넣고 보낼지만 정한 뒤 바로 돌아온다
+  (메일 `Delivery.status` 는 `queued`). 메일 서버가 죽어 있어도, 받는 사람이 여럿이어도 요청은
+  기다리지 않는다. 뒤에서 한 번 보내고, 실패하면 기록(시각·종류·오류 종류 — 주소·본문 없음)한 뒤
+  **한 번** 다시 보낸다. 보냈는지 알 수 없는 실패(`unknown` — 기한 초과)는 다시 보내지 않는다:
+  같은 메일이 두 통 가는 것보다 한 통 빠지는 쪽을 고른다(알림함에는 남아 있다).
+- 프로세스가 끝날 때(`close`) 보내는 중인 메일은 잠깐 기다리고, 남은 것(다시 보내기를 기다리는 것
+  등)은 취소하며 실패 기록에 `cancelled` 로 남긴다.
 - 직원에게 가는 메일의 제목·본문은 `rules.user_mail(앱 주소)` — 알림 내용이 들어가지 않는다.
 - 로그에는 알림 종류·갈래·사유(열거값)만 남긴다. 주소·제목·본문·소유자 키는 남기지 않는다.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
@@ -72,8 +78,9 @@ class NotifyRouter:
         # 묶음 제한 — {받는 쪽 단위: 마지막으로 보낸 시각}
         self._last_mail: dict[str, datetime] = {}
         self._last_ok: dict[str, datetime] = {}  # {받는 쪽 단위: 마지막으로 실제로 보낸 시각}
-        self._retries: set[str] = set()  # 뒤에서 다시 보내는 중인 것(실행기 열쇠)
-        self._retry_seq = 0
+        self._pending: set[str] = set()  # 뒤에서 보내는 중인 것(실행기 열쇠) — 끝나면 지운다
+        self._seq = 0
+        self._gate: asyncio.Semaphore | None = None  # 한꺼번에 보내는 수(처음 보낼 때 만든다)
 
     # ── 상태 (값은 내보내지 않는다) ─────────────────────────
     @property
@@ -109,9 +116,7 @@ class NotifyRouter:
         stamped = notification.model_copy(
             update={"created_at": notification.created_at or now.isoformat(), "read_at": None}
         )
-        out = [self._store(stamped, admin=admin)]
-        out.append(await self._mail(stamped, now))
-        return out
+        return [self._store(stamped, admin=admin), self._mail(stamped, now)]
 
     # ── 알림함 ─────────────────────────────────────────────
     def _store(self, notification: Notification, *, admin: bool) -> Delivery:
@@ -155,7 +160,8 @@ class NotifyRouter:
             return rules.admin_mail(notification.mail, self.app_url)
         return rules.user_mail(self.app_url)  # 알림 내용은 넘기지 않는다
 
-    async def _mail(self, notification: Notification, now: datetime) -> Delivery:
+    def _mail(self, notification: Notification, now: datetime) -> Delivery:
+        """보낼지 정하고, 보낼 것이면 뒤에서 보내도록 맡긴다(기다리지 않는다)."""
         try:
             decision = self._plan(notification, now)
         except Exception as exc:  # noqa: BLE001 — 설정을 못 읽으면 메일만 건너뛴다
@@ -163,25 +169,32 @@ class NotifyRouter:
             return Delivery(channel="mail", status="skipped", reason="no_address")
         if not decision.send or decision.to is None:
             return Delivery(channel="mail", status="skipped", reason=decision.reason)
-        key = rules.throttle_key(notification)
-        self._last_mail[key] = now  # 실패해도 센다(몰아 보내기 방지)
+        self._last_mail[rules.throttle_key(notification)] = now  # 실패해도 센다(몰아 보내기 방지)
         subject, body = self._text(notification)
-        error = await self._send(decision.to, subject, body)
-        if error is None:
-            self._last_ok[key] = now
-            return Delivery(channel="mail", status="sent")
-        self._record(notification, error, attempt=1, final=False)
-        self._retry_later(notification, now)
-        return Delivery(channel="mail", status="failed", reason="send_failed")
+        # 알림 번호만으로는 겹칠 수 있다(같은 알림을 받는 사람만 바꿔 여러 번 보내는 기능)
+        self._seq += 1
+        key = f"notify-mail-{notification.id}-{self._seq}"
+        coro = self._deliver(key, notification, decision.to, subject, body, now)
+        try:
+            self.tasks.submit(key, coro)
+        except Exception as exc:  # noqa: BLE001
+            coro.close()
+            logger.warning("notify.mail.not_queued error=%s", type(exc).__name__)
+            return Delivery(channel="mail", status="failed", reason="send_failed")
+        self._pending.add(key)
+        return Delivery(channel="mail", status="queued")
 
     async def _send(self, to: str, subject: str, body: str) -> str | None:
-        """보내고 None, 실패면 오류 종류."""
-        try:
-            await self.mail.send(to, subject, body)
-        except MailSendError as exc:
-            return exc.kind
-        except Exception:  # noqa: BLE001
-            return "other"
+        """보내고 None, 실패면 오류 종류. 한꺼번에 보내는 수를 `mail_concurrency` 로 묶는다."""
+        if self._gate is None:
+            self._gate = asyncio.Semaphore(self.settings.mail_concurrency)
+        async with self._gate:
+            try:
+                await self.mail.send(to, subject, body)
+            except MailSendError as exc:
+                return exc.kind
+            except Exception:  # noqa: BLE001
+                return "other"
         return None
 
     def _record(self, notification: Notification, error: str, *, attempt: int, final: bool) -> None:
@@ -207,55 +220,96 @@ class NotifyRouter:
         except Exception as exc:  # noqa: BLE001
             logger.warning("notify.mail.record_failed error=%s", type(exc).__name__)
 
-    def _retry_later(self, notification: Notification, first_at: datetime) -> None:
+    async def _deliver(
+        self,
+        key: str,
+        notification: Notification,
+        to: str,
+        subject: str,
+        body: str,
+        first_at: datetime,
+    ) -> None:
+        """뒤에서 도는 한 통 — 한 번 보내고, 실패하면 기록 후 한 번만 다시. 다시 보낼 때는 그 사이
+        받지 않기를 켰거나 주소를 지웠으면, 또 같은 받는 쪽에 다른 메일이 실제로 갔으면 보내지
+        않는다(묶음 제한 — 알림함에는 있다). 보냈는지 알 수 없는 실패는 다시 보내지 않는다."""
+        throttle = rules.throttle_key(notification)
+        attempt = 1
         try:
-            coro = self._retry(notification, first_at)
-            # 알림 번호만으로는 겹칠 수 있다(같은 알림을 받는 사람만 바꿔 여러 번 보내는 기능)
-            self._retry_seq += 1
-            key = f"notify-mail-{notification.id}-{self._retry_seq}"
-            try:
-                self.tasks.submit(key, coro)
-            except Exception:
-                coro.close()
-                raise
-            self._retries.add(key)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("notify.mail.retry_not_scheduled error=%s", type(exc).__name__)
-
-    async def _retry(self, notification: Notification, first_at: datetime) -> None:
-        """한 번만 다시 보낸다. 그 사이 받지 않기를 켰거나 주소를 지웠으면 보내지 않는다. 그 사이
-        같은 받는 쪽에 다른 메일이 실제로 갔으면 역시 보내지 않는다(묶음 제한 — 알림함에는 있다)."""
-        try:
+            error = await self._send(to, subject, body)
+            if error is None:
+                self._last_ok[throttle] = self.clock()
+                return
+            if error in rules.NO_RETRY_ERRORS:
+                self._record(notification, error, attempt=1, final=True)
+                return
+            self._record(notification, error, attempt=1, final=False)
+            attempt = 2  # 여기서부터 끊기면 가지 못한 것은 "다시 보내기"다
             await self._sleep(float(self.settings.retry_delay_seconds))
-            key = rules.throttle_key(notification)
-            sent_since = self._last_ok.get(key)
+            sent_since = self._last_ok.get(throttle)
             if sent_since is not None and sent_since > first_at:
                 return
             decision = self._plan(notification, None)
             if not decision.send or decision.to is None:
                 return
             subject, body = self._text(notification)
-            now = self.clock()
-            self._last_mail[key] = now
+            self._last_mail[throttle] = self.clock()
             error = await self._send(decision.to, subject, body)
-            if error is not None:
-                self._record(notification, error, attempt=2, final=True)
+            if error is None:
+                self._last_ok[throttle] = self.clock()
             else:
-                self._last_ok[key] = now
+                self._record(notification, error, attempt=2, final=True)
+        except asyncio.CancelledError:  # 프로세스가 끝난다 — 가지 못한 메일을 기록에 남긴다
+            self._record(notification, "cancelled", attempt=attempt, final=True)
+            raise
         except Exception as exc:  # noqa: BLE001 — 뒤에서 도는 일이 조용히 죽지 않게 종류만 남긴다
-            logger.warning("notify.mail.retry_failed error=%s", type(exc).__name__)
+            logger.warning("notify.mail.deliver_failed error=%s", type(exc).__name__)
+        finally:
+            self._pending.discard(key)
+
+    # ── 뒤에서 보내는 것 기다리기·끝내기 ───────────────────
+    @property
+    def pending(self) -> int:
+        """뒤에서 보내는 중(다시 보내기를 기다리는 것 포함)인 메일 수."""
+        return len(self._pending)
 
     async def drain(self) -> int:
-        """뒤에서 다시 보내는 메일이 끝날 때까지 기다린다 — 기다린 건수. 한 번 돌고 끝나는 명령
-        (`rra notify run-daily`)이 프로세스를 닫기 전에 부른다. API 는 부르지 않는다."""
+        """뒤에서 보내는 메일이 **다시 보내기까지** 모두 끝날 때까지 기다린다 — 기다린 건수.
+        한 번 돌고 끝나는 명령(`rra notify run-daily`)과 시험이 부른다. API 는 `close` 를 쓴다."""
         waited = 0
-        for key in sorted(self._retries):
-            self._retries.discard(key)
+        while self._pending:
+            key = min(self._pending)
             if not self.tasks.is_running(key):
+                self._pending.discard(key)
                 continue
             try:
                 await self.tasks.wait(key)
+            except asyncio.CancelledError:
+                current = asyncio.current_task()
+                if current is not None and current.cancelling():
+                    raise  # 기다리던 쪽이 취소됐다
             except Exception as exc:  # noqa: BLE001
-                logger.warning("notify.mail.retry_failed error=%s", type(exc).__name__)
+                logger.warning("notify.mail.deliver_failed error=%s", type(exc).__name__)
+            self._pending.discard(key)
             waited += 1
         return waited
+
+    async def close(self, grace: float | None = None) -> int:
+        """프로세스가 끝날 때 — 보내는 중인 메일을 `grace` 초(기본 `shutdown_grace_seconds`)까지
+        기다리고, 그래도 남은 것은 취소한다(실패 기록에 `cancelled`). 취소한 건수를 돌려준다."""
+        seconds = self.settings.shutdown_grace_seconds if grace is None else grace
+        await asyncio.sleep(0)  # 방금 맡긴 것도 한 걸음은 내딛게(취소될 때 기록을 남길 수 있게)
+        if self._pending and seconds > 0:
+            waiter = asyncio.ensure_future(self.drain())
+            try:
+                await asyncio.wait_for(asyncio.shield(waiter), timeout=seconds)
+            except TimeoutError:
+                waiter.cancel()
+        left = [key for key in sorted(self._pending) if self.tasks.is_running(key)]
+        for key in left:
+            self.tasks.cancel(key)
+        for _ in range(100):  # 취소가 기록을 남기고 끝나도록 차례를 넘긴다
+            if not any(self.tasks.is_running(key) for key in left):
+                break
+            await asyncio.sleep(0)
+        self._pending.clear()
+        return len(left)

@@ -81,9 +81,13 @@ async def test_one_failing_job_does_not_stop_the_others(caplog):
     # 실패한 일도 그날은 다시 돌리지 않는다 — 손으로는 돌릴 수 있다
     assert await jobs.run_due(at(10)) == {}
     assert state.load()["alpha"].status == "failed"
+    # 손으로 돌려도 오늘 이미 돈 일은 건너뛴다 — 다시 돌리려면 force
     manual = await jobs.run("beta", now=at(10))
-    assert list(manual) == ["beta"] and len(calls) == 2
-    assert set(await jobs.run(now=at(7))) == {"alpha", "beta"}  # 전부, 시각 전이어도
+    assert manual.ran == {} and manual.skipped == ["beta"] and len(calls) == 1
+    forced = await jobs.run("beta", now=at(10), force=True)
+    assert list(forced.ran) == ["beta"] and forced.skipped == [] and len(calls) == 2
+    everything = await jobs.run(now=at(11), force=True)
+    assert set(everything.ran) == {"alpha", "beta"} and len(calls) == 3
     with pytest.raises(KeyError):
         await jobs.run("nope")
 
@@ -173,6 +177,83 @@ async def test_manual_run_is_refused_in_the_backup_window():
     with pytest.raises(QuietHours):
         await jobs.run(now=at(3, 0))
     assert calls == [] and state.load() == {}
+
+
+async def test_manual_run_and_the_periodic_check_do_not_both_run_a_job():
+    """명령으로 먼저 돌렸으면 주기 확인이 건너뛰고, 주기 확인이 먼저 돌렸으면 명령이 건너뛴다."""
+    jobs, state = make()
+    calls: list = []
+    jobs.add("deadlines", recorder(calls, "x"))
+    early = await jobs.run(now=at(7))  # 시각 전이어도 손으로는 돈다
+    assert list(early.ran) == ["deadlines"] and state.load()["deadlines"].status == "ok"
+    assert await jobs.run_due(at(8, 10)) == {} and len(calls) == 1
+
+    await jobs.run_due(at(8, 10, day=20))  # 다음 날 — 주기 확인이 먼저
+    again = await jobs.run(now=at(8, 30, day=20))
+    assert again.ran == {} and again.skipped == ["deadlines"] and len(calls) == 2
+
+
+async def test_a_job_that_never_ends_is_cut_off_and_the_rest_still_run(caplog):
+    import asyncio
+
+    jobs, state = make(job_timeout=0.02)
+    calls: list = []
+
+    async def stuck(today):
+        await asyncio.Event().wait()
+
+    jobs.add("alpha", stuck)
+    jobs.add("beta", recorder(calls, "beta"))
+    with caplog.at_level(logging.WARNING):
+        ran = await asyncio.wait_for(jobs.run_due(at(9)), timeout=2)
+    assert {k: (v.status, v.error) for k, v in ran.items()} == {
+        "alpha": ("failed", "TimeoutError"),
+        "beta": ("ok", ""),
+    }
+    assert calls == [("beta", date(2026, 12, 19))]
+    assert state.load()["alpha"].status == "failed"
+    assert "notify.daily.failed job=alpha error=TimeoutError" in caplog.text
+    # 기본 제한은 설정에서 온다
+    assert DailyJobs(MemoryJobState()).job_timeout == 600.0
+    assert (
+        DailyJobs(MemoryJobState(), settings=DailySettings(job_timeout_minutes=3)).job_timeout
+        == 180
+    )
+
+
+async def test_one_broken_check_does_not_stop_the_periodic_loop(caplog):
+    """확인이 한 번 깨져도(상태 파일을 못 읽는 등) 다음 확인은 돈다 — 조용히 죽지 않는다."""
+
+    class Flaky(MemoryJobState):
+        reads = 0
+
+        def load(self):
+            type(self).reads += 1
+            if type(self).reads == 1:
+                raise OSError("fixture-secret path")
+            return super().load()
+
+    class Stop(Exception):
+        pass
+
+    ticks: list[float] = []
+
+    async def sleep(seconds):
+        ticks.append(seconds)
+        if len(ticks) > 2:
+            raise Stop
+
+    calls: list = []
+    runner = FakeTaskRunner()
+    jobs = DailyJobs(Flaky(), tasks=runner, periodic=True, sleep=sleep, now=lambda: at(9))
+    jobs.add("deadlines", recorder(calls, "x"))
+    with caplog.at_level(logging.WARNING):
+        assert jobs.start() is True
+        with pytest.raises(Stop):
+            await runner.tasks[LOOP_KEY]
+    assert "notify.daily.check_failed error=OSError" in caplog.text
+    assert "fixture-secret" not in caplog.text
+    assert len(calls) == 1  # 첫 확인은 깨졌고 둘째 확인에서 돌았다
 
 
 async def test_names_are_checked_when_registering():

@@ -5,13 +5,16 @@
 # FEEDBACK_EMAIL_TO (deploy/README.md "알림 메일"). 없으면 메일만 건너뛰고 앱 안 알림은 간다.
 enabled: true
 throttle_seconds: 60          # 묶음 제한 — 같은 받는 사람(관리자 알림은 같은 보낸 쪽)에게 메일은 이 시간에 1통. 알림함에는 다 남는다
-retry_delay_seconds: 120      # 메일이 실패하면 이만큼 뒤에 한 번만 다시 보낸다
-mail_timeout_seconds: 10      # 메일 서버 연결·응답 제한(초)
+retry_delay_seconds: 120      # 메일이 실패하면 이만큼 뒤에 한 번만 다시 보낸다 (보냈는지 알 수 없는 실패는 다시 보내지 않는다)
+mail_timeout_seconds: 10      # 메일 서버 연결·응답 제한(초). 한 번의 시도 전체는 이 값의 두 배 — 넘기면 다시 보내지 않는다
+mail_concurrency: 2           # 뒤에서 한꺼번에 보내는 메일 수 (메일은 요청을 붙잡지 않고 뒤에서 나간다)
+shutdown_grace_seconds: 5     # API 가 꺼질 때 보내는 중인 메일을 기다리는 시간 — 남은 것은 취소하고 실패 기록에 남긴다
 inbox_keep: 200               # 사용자 알림함에 남기는 최근 건수
 admin_inbox_keep: 500         # 관리자 알림함
 failure_keep: 500             # 메일 실패 기록(시각·종류·오류 종류만) 건수
 daily:                        # 하루 한 번 할 일 — 알림용(기한 알림 등). 자료 수집에 쓰지 않는다
   run_at: "08:00"             # 이 시각(서버의 로컬 시각) 뒤에 그날 한 번
   check_minutes: 10           # 돌릴 때가 됐는지 보는 간격
+  job_timeout_minutes: 10     # 일 하나가 이보다 오래 걸리면 실패로 끝내고 다음 일로 넘어간다
   quiet_from: "02:30"         # 이 사이에는 돌리지 않는다(백업 03:30)
   quiet_to: "03:30"

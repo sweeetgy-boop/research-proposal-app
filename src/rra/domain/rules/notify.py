@@ -51,6 +51,7 @@ class DailySettings(BaseModel):
 
     run_at: str = "08:00"  # 이 시각(서버의 로컬 시각) 뒤에 그날 한 번
     check_minutes: int = Field(default=10, ge=1, le=120)  # 돌릴 때가 됐는지 보는 간격
+    job_timeout_minutes: int = Field(default=10, ge=1, le=120)  # 일 하나의 시간 제한
     quiet_from: str = "02:30"  # 이 사이에는 돌리지 않는다(백업 시간)
     quiet_to: str = "03:30"
 
@@ -70,6 +71,8 @@ class NotifySettings(BaseModel):
     throttle_seconds: int = Field(default=60, ge=0, le=3600)  # 같은 사람·같은 보낸 쪽에 메일 1통
     retry_delay_seconds: int = Field(default=120, ge=0, le=3600)  # 실패한 메일을 다시 보내기까지
     mail_timeout_seconds: float = Field(default=10.0, gt=0, le=60)  # 메일 서버 응답 제한
+    mail_concurrency: int = Field(default=2, ge=1, le=8)  # 뒤에서 한꺼번에 보내는 메일 수
+    shutdown_grace_seconds: float = Field(default=5.0, ge=0, le=60)  # 끝날 때 기다리는 시간
     inbox_keep: int = Field(default=200, ge=10, le=2000)  # 사용자 알림함에 남기는 건수
     admin_inbox_keep: int = Field(default=500, ge=10, le=5000)  # 관리자 알림함
     failure_keep: int = Field(default=500, ge=10, le=5000)  # 메일 실패 기록
@@ -152,7 +155,6 @@ def is_mail_address(addr: object) -> bool:
 MAIL_TAG = "[Research Studio]"
 USER_MAIL_SUBJECT = f"{MAIL_TAG} 확인할 것이 있습니다"
 USER_MAIL_LINE = "확인할 것이 있습니다."
-USER_MAIL_OPT_OUT = "이 메일을 받지 않으려면 앱의 알림 설정에서 끌 수 있습니다."
 ADMIN_MAIL_SUBJECT = f"{MAIL_TAG} 관리자 알림"
 _APP_URL = re.compile(r"https?://[A-Za-z0-9.-]{1,200}(?::\d{1,5})?")
 
@@ -166,14 +168,14 @@ def clean_app_url(url: object) -> str:
 
 
 def user_mail(app_url: str = "") -> tuple[str, str]:
-    """직원에게 가는 알림 메일의 (제목, 본문) — **늘 같은 문구 + 앱 주소**.
+    """직원에게 가는 알림 메일의 (제목, 본문) — **"확인할 것이 있습니다" + 앱 주소만**.
 
-    알림을 인자로 받지 않는다: 알림 제목·문서 제목·과제명·사람 이름이 메일에 들어갈 길이 없다."""
+    알림을 인자로 받지 않는다: 알림 제목·문서 제목·과제명·사람 이름이 메일에 들어갈 길이 없다.
+    그 밖의 안내(받지 않는 방법 등)도 넣지 않는다 — 받지 않기는 앱의 알림 설정에 있다."""
     lines = [USER_MAIL_LINE]
     address = clean_app_url(app_url)
     if address:
         lines += ["", address]
-    lines += ["", USER_MAIL_OPT_OUT]
     return USER_MAIL_SUBJECT, "\n".join(lines) + "\n"
 
 
@@ -421,6 +423,8 @@ MAIL_ERROR_LABELS: dict[str, str] = {
     "auth": "메일 서버 로그인에 실패했습니다",
     "rejected": "메일 서버가 받지 않았습니다",
     "timeout": "메일 서버가 응답하지 않았습니다",
+    "unknown": "기한 안에 끝나지 않아 보냈는지 확인하지 못했습니다",
+    "cancelled": "보내기 전에 서버가 꺼졌습니다",
     "other": "알 수 없는 오류",
 }
 
@@ -431,3 +435,14 @@ def kind_label(kind: str) -> str:
 
 def mail_error_label(error: str) -> str:
     return MAIL_ERROR_LABELS.get(error, MAIL_ERROR_LABELS["other"])
+
+
+# 다시 보내지 않는 오류 — 결과를 모르거나(두 통이 될 수 있다) 프로세스가 끝났다
+NO_RETRY_ERRORS = frozenset({"unknown", "cancelled"})
+
+
+def retry_note(*, attempt: int, final: bool) -> str:
+    """메일 실패 기록 한 줄에 붙일 말 — 그 뒤에 어떻게 했는가."""
+    if not final:
+        return "잠시 뒤 한 번 다시 보냅니다"
+    return "다시 보냈으나 실패했습니다" if attempt >= 2 else "다시 보내지 않았습니다"

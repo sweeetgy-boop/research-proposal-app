@@ -335,6 +335,11 @@ async def test_starttls_then_login_then_one_recipient(smtp):
     assert message["Subject"] == "[Research Studio] 확인할 것이 있습니다"
     assert message.get_content_type() == "text/plain" and message.get_content() == "본문\n"
     assert message["Cc"] is None and message["Bcc"] is None
+    # 날짜와 Message-ID — 도메인은 보내는 주소의 것(서버 이름·계정이 아니다)
+    assert message["Date"] and message["Message-ID"].endswith("@example.com>")
+    assert "smtp.example.com" not in message.as_string()
+    other = build_message(SENDER, ADDRESS, "제목", "본문")
+    assert other["Message-ID"] != message["Message-ID"]
 
 
 async def test_port_465_is_tls_from_the_start(smtp):
@@ -362,10 +367,19 @@ async def test_plaintext_server_is_refused_before_login(smtp, caplog):
         ("connect", ConnectionRefusedError("fixture-user@smtp.example.com"), "connect"),
         ("connect", TimeoutError("timed out"), "timeout"),
         ("starttls", ssl.SSLError("certificate verify failed"), "tls"),
+        # 서버가 STARTTLS 를 거절 — 연결 오류가 아니라 암호화 실패다
+        ("starttls", smtplib.SMTPResponseException(454, b"TLS not available"), "tls"),
+        ("starttls", smtplib.SMTPNotSupportedError("no starttls"), "tls"),
         ("login", smtplib.SMTPAuthenticationError(535, b"bad fixture-user"), "auth"),
+        ("login", smtplib.SMTPServerDisconnected("closed"), "connect"),
+        ("login", RuntimeError(f"{ADDRESS} {PASSWORD}"), "other"),
+        # 본문을 보내기 시작한 뒤 — 서버가 분명히 거절한 것만 실패로 안다
         ("send", smtplib.SMTPRecipientsRefused({ADDRESS: (550, b"no")}), "rejected"),
-        ("send", smtplib.SMTPServerDisconnected("closed"), "connect"),
-        ("send", RuntimeError(f"{ADDRESS} {PASSWORD}"), "other"),
+        ("send", smtplib.SMTPDataError(554, b"refused"), "rejected"),
+        # 끊기거나 응답이 없으면 받았는지 알 수 없다(다시 보내지 않게 unknown)
+        ("send", smtplib.SMTPServerDisconnected("closed"), "unknown"),
+        ("send", TimeoutError("timed out"), "unknown"),
+        ("send", RuntimeError(f"{ADDRESS} {PASSWORD}"), "unknown"),
     ],
 )
 async def test_errors_become_kinds_and_nothing_else_is_logged(smtp, caplog, step, error, kind):
@@ -400,6 +414,54 @@ async def test_whole_send_is_time_limited(smtp):
         await asyncio.sleep(0.01)
     assert "quit" in Stuck.log
     assert not [step for step in Stuck.log if isinstance(step, tuple) and step[0] == "send"]
+
+
+async def test_giving_up_after_sending_began_is_unknown_not_timeout(smtp, caplog):
+    """본문을 보내기 시작한 뒤 기한을 넘기면 서버가 받았는지 알 수 없다 — `unknown`.
+    (부르는 쪽은 이 메일을 다시 보내지 않는다: 뒤늦게 가도 두 통이 되지 않는다.)"""
+    import threading
+
+    release = threading.Event()
+
+    class StuckSending(FakeSmtp):
+        def send_message(self, message, from_addr=None, to_addrs=None):
+            type(self).log.append(("send", message, from_addr, list(to_addrs)))
+            release.wait(5)  # 서버가 답하지 않는다
+            return {}
+
+    with caplog.at_level(logging.WARNING), pytest.raises(MailSendError) as caught:
+        await sender(StuckSending, timeout=0.05).send(ADDRESS, "제목", "본문")
+    release.set()
+    assert caught.value.kind == "unknown"
+    assert "notify.mail.send_failed error=unknown" in caplog.text
+
+
+async def test_cancelled_before_sending_never_sends(smtp, caplog):
+    """기다리던 쪽이 취소돼도(프로세스 종료) 포기 표시가 남아, 아직 보내기 전이면 보내지 않는다."""
+    import threading
+
+    release, reached = threading.Event(), threading.Event()
+
+    class Stuck(FakeSmtp):
+        def login(self, user, password):
+            reached.set()
+            release.wait(5)
+
+    task = asyncio.ensure_future(sender(Stuck, timeout=5).send(ADDRESS, "제목", "본문"))
+    await asyncio.to_thread(reached.wait, 2)
+    with caplog.at_level(logging.WARNING):
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    release.set()
+    for _ in range(100):
+        if "quit" in Stuck.log:
+            break
+        await asyncio.sleep(0.01)
+    assert "quit" in Stuck.log
+    assert not [step for step in Stuck.log if isinstance(step, tuple) and step[0] == "send"]
+    assert "notify.mail.send_cancelled sending=False" in caplog.text
+    assert ADDRESS not in caplog.text
 
 
 async def test_slow_steps_that_add_up_past_the_limit_do_not_send(smtp):

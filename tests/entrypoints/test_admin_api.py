@@ -93,8 +93,9 @@ async def test_admin_inbox_read_marks_and_mail_to_the_admin_address(tmp_path, mo
     ctx = app.state.api_context
     first, second = admin_note("건의 1"), admin_note("건의 2", actor="guest-e2e")
     out = await ctx.notifier.notify(first)
-    assert [(d.channel, d.status) for d in out] == [("admin", "sent"), ("mail", "sent")]
+    assert [(d.channel, d.status) for d in out] == [("admin", "sent"), ("mail", "queued")]
     await ctx.notifier.notify(second)
+    await ctx.notifier.drain()
     assert [m["to"] for m in ctx.notifier.mail.sent] == [SMTP_ENV["FEEDBACK_EMAIL_TO"]] * 2
     async with client_for(app) as c:
         body = (await c.get("/v1/admin/overview", headers=AUTH)).json()
@@ -130,7 +131,12 @@ async def test_test_notification_reports_what_happened(tmp_path, monkeypatch):
     ctx = app.state.api_context
     async with client_for(app) as c:
         r = await c.post("/v1/admin/notifications/test", headers=AUTH)
-        assert r.json()["mailed"] is True and "보냈습니다" in r.json()["message"]
+        assert r.json() == {
+            "stored": True,
+            "mailed": True,
+            "message": "메일을 보내는 중입니다 — 실패하면 아래 메일 실패 기록에 남습니다.",
+        }
+        await ctx.notifier.drain()
         [mail] = ctx.notifier.mail.sent
         assert mail["subject"] == "[Research Studio] 시험 알림"
         again = (await c.post("/v1/admin/notifications/test", headers=AUTH)).json()
@@ -150,8 +156,7 @@ async def test_mail_failures_and_daily_jobs_show_labels_not_codes(tmp_path, monk
     ctx.notifier.mail = FakeMailSender(fail=["auth", "timeout"])
     ctx.notifier.settings = ctx.notifier.settings.model_copy(update={"retry_delay_seconds": 0})
     await ctx.notifier.notify(admin_note())
-    for task in list(ctx.notifier.tasks._tasks.values()):
-        await task
+    await ctx.notifier.drain()
 
     ran: list = []
 
@@ -174,12 +179,32 @@ async def test_mail_failures_and_daily_jobs_show_labels_not_codes(tmp_path, monk
             "메일 서버 로그인에 실패했습니다",
         ]
         assert body["mail_failures"]["recent"][0]["final"] is True
+        assert [f["note_label"] for f in body["mail_failures"]["recent"]] == [
+            "다시 보냈으나 실패했습니다",
+            "잠시 뒤 한 번 다시 보냅니다",
+        ]
         assert body["mail_failures"]["recent"][0]["to_admin"] is True
         assert body["daily_jobs"] == [
             {"label": "기한 알림", "date": "2026-12-19", "status_label": "완료"}
         ]
         for code in ('"auth"', '"timeout"', "send_failed", "deadlines"):
             assert code not in r.text
+
+
+async def test_test_notification_says_so_when_notifications_are_off(tmp_path):
+    from rra.composition import build_api
+
+    settings = make_settings(tmp_path)
+    path = settings.config_dir / "notify.yaml"
+    path.write_text(path.read_text().replace("enabled: true", "enabled: false", 1), "utf-8")
+    app = build_api(settings)
+    async with client_for(app) as c:
+        r = await c.post("/v1/admin/notifications/test", headers=AUTH)
+        assert r.json() == {
+            "stored": False,
+            "mailed": False,
+            "message": "알림 기능이 꺼져 있습니다. 시험 알림을 보내지 않았습니다.",
+        }
 
 
 async def test_admin_switch_off(tmp_path):

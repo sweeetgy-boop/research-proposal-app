@@ -7,6 +7,7 @@ from datetime import datetime
 
 import pytest
 
+from rra.adapters.fake.notify import MemoryJobState
 from rra.adapters.notify import FileJobState
 from rra.domain.models.notification import JobRun
 from rra.entrypoints import cli, cli_notify
@@ -63,6 +64,7 @@ def test_run_daily_runs_registered_jobs_and_prints_names_only(tmp_path, monkeypa
     ran: list = []
     clock = {"now": datetime(2026, 12, 19, 9, 0)}  # 시험이 도는 시각과 무관하게
     real = composition.build_api
+    state = MemoryJobState()
 
     def build_with_jobs(settings=None, **kw):
         app = real(settings, **kw)
@@ -77,21 +79,29 @@ def test_run_daily_runs_registered_jobs_and_prints_names_only(tmp_path, monkeypa
         ctx.add_daily_job("deadlines", ok, label="기한 알림")
         ctx.add_daily_job("broken_job", broken)
         ctx.daily_jobs.now = lambda: clock["now"]
+        ctx.daily_jobs.state = state  # 명령을 칠 때마다 새 조립 — 실행 기록은 파일처럼 이어진다
         return app
 
     monkeypatch.setattr("rra.composition.build_api", build_with_jobs)
     assert cli.main(["notify", "run-daily", "--job", "deadlines"]) == cli.EXIT_OK
     assert capsys.readouterr().out.strip() == "[notify run-daily] deadlines: 완료"
     assert len(ran) == 1
-    assert cli.main(["notify", "run-daily"]) == cli_notify.EXIT_FAILED  # 하나가 실패
+    # 같은 날 다시 치면 오늘 이미 돈 일은 건너뛴다(같은 알림·메일이 두 번 나가지 않게)
+    assert cli.main(["notify", "run-daily"]) == cli_notify.EXIT_FAILED  # broken_job 은 처음 — 실패
     out = capsys.readouterr().out
-    assert "broken_job: 실패" in out and "deadlines: 완료" in out and "fixture-secret" not in out
+    assert "broken_job: 실패" in out and "fixture-secret" not in out
+    assert "deadlines: 오늘 이미 돌았습니다" in out and "--force" in out and len(ran) == 1
+    assert cli.main(["notify", "run-daily"]) == cli.EXIT_OK  # 둘 다 건너뜀
+    out = capsys.readouterr().out
+    assert out.count("건너뜀") == 2 and len(ran) == 1
+    assert cli.main(["notify", "run-daily", "--job", "deadlines", "--force"]) == cli.EXIT_OK
+    assert capsys.readouterr().out.strip() == "[notify run-daily] deadlines: 완료" and len(ran) == 2
     assert cli.main(["notify", "run-daily", "--job", "nope"]) == cli_notify.EXIT_USAGE
     assert "없는 일입니다" in capsys.readouterr().out
     # 백업 시간대에는 손으로도 돌리지 않는다
     clock["now"] = datetime(2026, 12, 19, 3, 0)
     before = len(ran)
-    assert cli.main(["notify", "run-daily"]) == cli_notify.EXIT_USAGE
+    assert cli.main(["notify", "run-daily", "--force"]) == cli_notify.EXIT_USAGE
     assert "돌리지 않는 시간대" in capsys.readouterr().out and len(ran) == before
 
 
@@ -122,6 +132,7 @@ async def test_run_daily_waits_for_mail_retries():
 
     jobs.add("deadlines", job)
     result = await cli_notify.run_daily(jobs, router, None)
-    assert result["deadlines"].status == "ok"
-    assert mail.attempts == 2 and len(mail.sent) == 1  # 다시 보내기까지 끝난 뒤 돌아온다
-    assert await router.drain() == 0
+    assert result.ran["deadlines"].status == "ok"
+    # 메일은 뒤에서 나간다 — 명령은 다시 보내기까지 끝난 뒤에 돌아온다(프로세스가 먼저 끝나지 않게)
+    assert mail.attempts == 2 and len(mail.sent) == 1
+    assert router.pending == 0 and await router.drain() == 0

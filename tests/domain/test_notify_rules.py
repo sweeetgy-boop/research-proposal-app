@@ -109,13 +109,9 @@ def test_server_addresses_are_single_plain_addresses():
 def test_user_mail_is_a_fixed_sentence_and_the_app_address_only():
     subject, body = rules.user_mail("https://studio.example.com")
     assert subject == "[Research Studio] 확인할 것이 있습니다"
-    assert body.splitlines() == [
-        "확인할 것이 있습니다.",
-        "",
-        "https://studio.example.com",
-        "",
-        "이 메일을 받지 않으려면 앱의 알림 설정에서 끌 수 있습니다.",
-    ]
+    # 본문은 이 문구와 앱 주소**뿐**이다 — 받지 않는 방법 같은 안내 줄도 넣지 않는다
+    assert body == "확인할 것이 있습니다.\n\nhttps://studio.example.com\n"
+    assert "알림 설정" not in body and "받지 않" not in body
     # 앱 주소가 없으면(설정 전) 주소 줄만 빠진다
     assert rules.user_mail("")[1].splitlines()[0] == "확인할 것이 있습니다."
     assert "http" not in rules.user_mail("")[1]
@@ -388,3 +384,15 @@ def test_settings_shape():
     assert rules.is_job_name("deadlines") and not rules.is_job_name("Deadlines-1")
     assert rules.kind_label("deadline") == "기한" and rules.kind_label("x") == "알림"
     assert rules.mail_error_label("auth") and rules.mail_error_label("zzz") == "알 수 없는 오류"
+    # 메일 오류 종류마다 화면 이름이 있다(코드가 화면에 나가지 않게)
+    from typing import get_args
+
+    from rra.domain.models.notification import MailError
+
+    assert set(get_args(MailError)) == set(rules.MAIL_ERROR_LABELS)
+    assert rules.NO_RETRY_ERRORS == {"unknown", "cancelled"}
+    assert rules.retry_note(attempt=1, final=False) == "잠시 뒤 한 번 다시 보냅니다"
+    assert rules.retry_note(attempt=2, final=True) == "다시 보냈으나 실패했습니다"
+    assert rules.retry_note(attempt=1, final=True) == "다시 보내지 않았습니다"
+    assert cfg.mail_concurrency == 2 and cfg.shutdown_grace_seconds == 5.0
+    assert cfg.daily.job_timeout_minutes == 10

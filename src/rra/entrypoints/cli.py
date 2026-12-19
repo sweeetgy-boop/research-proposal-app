@@ -811,6 +811,11 @@ def cmd_db_backup(args: argparse.Namespace) -> int:
             f"  run 폴더: {report.runs.get('runs', 0)}개, 파일 {report.runs.get('files', 0)}개, "
             f"{report.runs.get('bytes', 0):,}바이트 (건너뜀 {report.runs.get('skipped', 0)})"
         )
+    if report.notifications:  # 알림 폴더 묶음 (ADR 0093) — 건수만
+        print(
+            f"  알림 폴더: 파일 {report.notifications.get('files', 0)}개, "
+            f"{report.notifications.get('bytes', 0):,}바이트"
+        )
     return EXIT_OK
 
 
@@ -846,6 +851,11 @@ def cmd_db_restore(args: argparse.Namespace) -> int:
         print(
             f"  사진: {report.photos.get('files', 0)}장, {report.photos.get('bytes', 0):,}바이트"
             + (f", 창고에 없음 {missing}장" if missing else "")
+        )
+    if report.notifications:  # 알림함·알림 설정 (ADR 0093) — 이전 사본에는 없다
+        print(
+            f"  알림 폴더: 파일 {report.notifications.get('files', 0)}개, "
+            f"{report.notifications.get('bytes', 0):,}바이트"
         )
     for extra in report.extras:
         print(f"  + extras/{extra.name}")

@@ -34,12 +34,18 @@ def test_mail_settings_are_read_without_the_prefix_and_hidden(monkeypatch):
     for name, value in SMTP_ENV.items():
         monkeypatch.setenv(name, f"  {value} ")
     settings = Settings(_env_file=None)
-    assert settings.smtp_host == SMTP_ENV["SMTP_HOST"] and settings.smtp_port == "587"
+    assert settings.smtp_host.get_secret_value() == SMTP_ENV["SMTP_HOST"]
+    assert settings.smtp_port == "587"
     assert settings.smtp_password.get_secret_value() == SMTP_ENV["SMTP_PASSWORD"]
     assert settings.feedback_email_to.get_secret_value() == SMTP_ENV["FEEDBACK_EMAIL_TO"]
-    shown = repr(settings) + str(settings.model_dump())
-    for name in ("SMTP_USER", "SMTP_PASSWORD", "SMTP_FROM", "FEEDBACK_EMAIL_TO"):
+    # 여섯 값 가운데 어느 것도 설정을 찍은 글(repr·str·dump·JSON)에 나오지 않는다
+    shown = repr(settings) + str(settings) + str(settings.model_dump()) + settings.model_dump_json()
+    odd = dict(SMTP_ENV, SMTP_PORT="58725")  # 포트는 다른 숫자와 헷갈리지 않는 값으로 따로 본다
+    monkeypatch.setenv("SMTP_PORT", odd["SMTP_PORT"])
+    port_shown = repr(Settings(_env_file=None))
+    for name in ("SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "SMTP_FROM", "FEEDBACK_EMAIL_TO"):
         assert SMTP_ENV[name] not in shown, name
+        assert SMTP_ENV[name] not in port_shown, name
 
 
 def test_blank_values_mean_unset_and_env_example_copied_as_is_still_boots(tmp_path, monkeypatch):
@@ -82,7 +88,7 @@ def test_a_bad_port_does_not_stop_the_app_it_is_listed_by_name(tmp_path, monkeyp
 
 def test_prefixed_names_also_work(monkeypatch):
     monkeypatch.setenv("RRA_SMTP_HOST", "smtp.fixture.example.com")
-    assert Settings(_env_file=None).smtp_host == "smtp.fixture.example.com"
+    assert Settings(_env_file=None).smtp_host.get_secret_value() == "smtp.fixture.example.com"
 
 
 def test_real_mode_without_settings_sends_no_mail_and_writes_private_files(tmp_path):

@@ -32,7 +32,7 @@ const BUSY: AdminOverview = {
   notifications: { enabled: true, items: [NOTE, { ...NOTE, id: "n-fedcba9876543210", title: "읽은 건의", read: true }], unread: 1, total: 2 },
   mail_failures: {
     count: 2,
-    recent: [{ at: new Date(Date.now() - 60 * 60_000).toISOString(), kind_label: "기한", to_admin: false, error_label: "메일 서버가 응답하지 않았습니다", final: true }],
+    recent: [{ at: new Date(Date.now() - 60 * 60_000).toISOString(), kind_label: "기한", to_admin: false, error_label: "메일 서버가 응답하지 않았습니다", final: true, note_label: "다시 보냈으나 실패했습니다" }],
   },
   daily_jobs: [{ label: "기한 알림", date: "2026-12-19", status_label: "완료" }],
 };
@@ -179,7 +179,7 @@ describe("관리자 화면", () => {
     expect(failures).toHaveTextContent("2건");
     expect(failures).toHaveTextContent("직원 알림(기한)");
     expect(failures).toHaveTextContent("메일 서버가 응답하지 않았습니다");
-    expect(failures).toHaveTextContent("다시 보냈으나 실패");
+    expect(failures).toHaveTextContent("다시 보냈으나 실패했습니다");
     expect(failures).toHaveTextContent("받는 주소와 메일 내용은 기록하지 않습니다.");
     const jobs = screen.getByRole("region", { name: "하루 한 번 보내는 알림" });
     expect(jobs).toHaveTextContent("기한 알림");
@@ -188,10 +188,10 @@ describe("관리자 화면", () => {
 
   it("시험 알림 — 결과 문구를 그대로 보인다", async () => {
     const { calls } = open("/admin", {
-      "/v1/admin/notifications/test": { stored: true, mailed: false, message: "메일 설정이 없어 메일은 보내지 않았습니다." },
+      "/v1/admin/notifications/test": { stored: true, mailed: true, message: "메일을 보내는 중입니다 — 실패하면 아래 메일 실패 기록에 남습니다." },
     });
     await userEvent.click(await screen.findByRole("button", { name: "시험 알림 보내기" }));
-    expect(await screen.findByText("메일 설정이 없어 메일은 보내지 않았습니다.")).toBeInTheDocument();
+    expect(await screen.findByText("메일을 보내는 중입니다 — 실패하면 아래 메일 실패 기록에 남습니다.")).toBeInTheDocument();
     expect(calls.filter((c) => c.url === "/v1/admin/notifications/test")).toHaveLength(1);
   });
 

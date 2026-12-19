@@ -148,7 +148,8 @@ async def test_prefs_take_only_work_mail_from_staff(tmp_path):
 
 
 async def test_mail_goes_only_with_settings_address_and_optin(tmp_path, monkeypatch):
-    """가짜 모드는 실제로 보내지 않고 기억만 한다 — 보낸 것을 `ctx.notifier.mail.sent` 로 본다."""
+    """메일은 뒤에서 나간다 — `await ctx.notifier.drain()` 으로 끝까지 기다린 뒤, 보낸 것을
+    `ctx.notifier.mail.sent` 로 본다(가짜 모드는 실제로 보내지 않고 기억만 한다)."""
     for name, value in SMTP_ENV.items():
         monkeypatch.setenv(name, value)
     app = make_app(tmp_path)
@@ -164,14 +165,15 @@ async def test_mail_goes_only_with_settings_address_and_optin(tmp_path, monkeypa
         assert (out[1].status, out[1].reason) == ("skipped", "no_address")
         await s.put("/v1/notifications/prefs", headers=hs, json={"email": ADDRESS})
         out = await ctx.notifier.notify(note(me, made_up_title))
-        assert (out[1].status, out[1].reason) == ("sent", "")
+        assert (out[1].status, out[1].reason) == ("queued", "")  # 맡겼다 — 요청은 기다리지 않는다
+        assert await ctx.notifier.drain() == 1 and ctx.notifier.pending == 0
         out = await ctx.notifier.notify(note(shared, made_up_title))  # 공용 계정
         assert (out[1].status, out[1].reason) == ("skipped", "not_staff")
 
         [mail] = ctx.notifier.mail.sent
         assert mail["to"] == ADDRESS
         assert mail["subject"] == "[Research Studio] 확인할 것이 있습니다"
-        assert mail["body"].splitlines()[0] == "확인할 것이 있습니다."
+        assert mail["body"].splitlines() == ["확인할 것이 있습니다.", "", ctx.notifier.app_url]
         assert "과제명" not in json.dumps(mail, ensure_ascii=False)
         # 받지 않기
         await s.put(

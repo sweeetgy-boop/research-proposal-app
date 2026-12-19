@@ -312,6 +312,8 @@ describe("이 앱에 든 기능", () => {
     expect(registry.routes.map((r) => `${r.path}:${r.auth}`)).toEqual(
       expect.arrayContaining(["/guide:public", "/projects/:id:login", "/projects:login", "/runs:login", "/sources:login"]),
     );
+    // 로그인 없이 열리는 주소는 **정확히** 이것뿐이다 — 기능이 몰래 늘리지 못하게(늘리려면 이 줄을 고친다)
+    expect(registry.routes.filter((r) => r.auth === "public").map((r) => r.path)).toEqual(["/guide"]);
     // 알림(ADR 0093): 설정 화면은 로그인한 누구나, 관리자 화면은 관리자 토큰만
     expect(registry.routes.find((r) => r.path === "/notifications/settings")?.auth).toBe("login");
     expect(registry.routes.find((r) => r.path === "/admin")?.auth).toBe("admin");

@@ -108,7 +108,8 @@ function TestSend({ enabled }: { enabled: boolean }) {
         시험 알림
       </h2>
       <p className="mt-1 text-sm text-muted-foreground">
-        관리자 알림함에 시험 알림 한 건을 넣고, 메일 설정이 있으면 관리자 주소로 한 통 보냅니다. 설정을 바꾼 뒤 확인할 때 씁니다.
+        관리자 알림함에 시험 알림 한 건을 넣고, 메일 설정이 있으면 관리자 주소로 한 통 보냅니다. 메일은 뒤에서 나갑니다 — 실패하면 아래 메일 실패
+        기록에 남습니다. 설정을 바꾼 뒤 확인할 때 씁니다.
       </p>
       <div className="mt-3 flex flex-wrap items-center gap-3">
         <Button variant="outline" onClick={() => send.mutate()} disabled={!enabled || send.isPending}>
@@ -141,7 +142,7 @@ function Failures({ data }: { data: AdminOverview["mail_failures"] }) {
                 {row.to_admin ? "관리자 알림" : "직원 알림"}({row.kind_label})
               </span>
               <span className="min-w-0 flex-1 break-words">{row.error_label}</span>
-              <span className="text-muted-foreground">{row.final ? "다시 보냈으나 실패" : "한 번 다시 보냄"}</span>
+              <span className="text-muted-foreground">{row.note_label ?? (row.final ? "더 보내지 않았습니다" : "잠시 뒤 한 번 다시 보냅니다")}</span>
             </li>
           ))}
         </ul>

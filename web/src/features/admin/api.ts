@@ -13,8 +13,10 @@ export interface MailFailureRow {
   /** 관리자에게 가던 메일인가(아니면 직원 알림 메일) */
   to_admin: boolean;
   error_label: string;
-  /** 다시 보내기까지 실패했는가 */
+  /** 더는 보내지 않는가(다시 보내기까지 실패했거나, 다시 보내지 않는 실패) */
   final: boolean;
+  /** 그 뒤에 어떻게 했는지 — "잠시 뒤 한 번 다시 보냅니다"·"다시 보냈으나 실패했습니다"·"다시 보내지 않았습니다" */
+  note_label?: string;
 }
 export interface DailyJobRow {
   label: string;
@@ -34,6 +36,7 @@ export interface AdminOverview {
 }
 export interface TestResult {
   stored: boolean;
+  /** 메일을 뒤에서 보내도록 맡겼는가 — 실제 결과는 메일 실패 기록에서 본다 */
   mailed: boolean;
   message: string;
 }

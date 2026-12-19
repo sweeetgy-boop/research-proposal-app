@@ -51,3 +51,38 @@ def test_backup_then_restore_commands(monkeypatch, capsys, tmp_path):
         )
         == cli.EXIT_USAGE
     )
+
+
+def test_backup_and_restore_carry_the_notifications_folder(monkeypatch, capsys, tmp_path):
+    """`rra db backup` 이 알림 폴더를 함께 묶고 `rra db restore` 가 제자리에 되살린다 (ADR 0093)."""
+    from rra import composition
+    from rra.adapters.notify import FileInbox
+    from rra.domain.models.notification import Notification, NotifyPrefs
+
+    staff, address = "staff-0123456789ab", "fixture-not-a-person-01@korail.com"
+    runs = tmp_path / "runs"
+    (runs / "local" / "r1").mkdir(parents=True)
+    (runs / "local" / "r1" / "state.json").write_text("{}")
+    settings = Settings(_env_file=None, data_dir=tmp_path / "data", runs_dir=runs)
+    monkeypatch.setattr("rra.composition.load_settings", lambda: settings)
+    real = composition.build_db_maintenance
+    monkeypatch.setattr("rra.composition.build_db_maintenance", lambda s: real(s, repo=Repo()))
+    inbox = FileInbox(tmp_path / "data" / "notifications")
+    inbox.add(
+        staff, Notification(audience="user", user=staff, kind="deadline", title="알림"), keep=9
+    )
+    inbox.save_prefs(staff, NotifyPrefs(email=address))
+
+    assert cli.main(["db", "backup", "--out", str(tmp_path / "bk"), "--keep", "7"]) == cli.EXIT_OK
+    out = capsys.readouterr().out
+    assert "알림 폴더: 파일 2개" in out and ".notifications.tar.gz" in out
+    assert address not in out and staff not in out  # 건수만
+    copy = next((tmp_path / "bk").glob("rra-*.sqlite"))
+
+    to = tmp_path / "restored"
+    assert cli.main(["db", "restore", "--from", str(copy), "--to", str(to)]) == cli.EXIT_OK
+    out = capsys.readouterr().out
+    assert "알림 폴더: 파일 2개" in out and "extras/" not in out
+    back = FileInbox(to / "data" / "notifications")
+    assert [n.title for n in back.items(staff)] == ["알림"]
+    assert back.load_prefs(staff).email == address
