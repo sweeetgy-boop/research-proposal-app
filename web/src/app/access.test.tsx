@@ -9,7 +9,7 @@ import { ADMIN_ONLY_NOTICE, FEATURE_OFF_NOTICE, STAFF_ONLY_NOTICE } from "./acce
 import { useCrumbTitle } from "./crumbTitle";
 import type { FeatureManifest } from "./feature";
 import { RegistryProvider } from "./RegistryProvider";
-import { buildRegistry, type ServerFeatures } from "./registry";
+import { buildRegistry } from "./registry";
 import { featureRoutes } from "./routes";
 
 const ReviewList = () => <h1>타당성 검토서 목록</h1>;
@@ -50,12 +50,12 @@ const MANIFESTS: FeatureManifest[] = [
 ];
 const REG = buildRegistry(MANIFESTS);
 
-function MiniApp({ features }: { features?: ServerFeatures }) {
+function MiniApp() {
   return (
     <RegistryProvider registry={REG}>
       <Routes>
         <Route element={<Layout />}>
-          {featureRoutes(REG.routes, features)}
+          {featureRoutes(REG.routes)}
           <Route path="*" element={<p>없는 주소</p>} />
         </Route>
       </Routes>
@@ -63,9 +63,10 @@ function MiniApp({ features }: { features?: ServerFeatures }) {
   );
 }
 
-function open(route: string, features?: ServerFeatures) {
-  mockFetch({ "/healthz": { status: "ok" } });
-  return renderWithProviders(<MiniApp features={features} />, { route });
+/** features: 서버 `/healthz features` (없으면 그 칸이 없는 지금 서버) */
+function open(route: string, features?: Record<string, boolean>) {
+  mockFetch({ "/healthz": features ? { status: "ok", features } : { status: "ok" } });
+  return renderWithProviders(<MiniApp />, { route });
 }
 
 afterEach(() => {
@@ -134,10 +135,13 @@ describe("그 밖의 종류", () => {
   it("서버가 끈 기능의 주소는 안내만 — 켜진 다른 기능은 그대로", async () => {
     setSession("c1", "staff", "직원");
     const off = open("/trends", { trends: false });
-    expect(within(screen.getByTestId("feature-off")).getByRole("heading", { name: FEATURE_OFF_NOTICE })).toBeInTheDocument();
+    expect(within(await screen.findByTestId("feature-off")).getByRole("heading", { name: FEATURE_OFF_NOTICE })).toBeInTheDocument();
     expect(screen.queryByText("연구동향보고서 화면")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull(); // 오류 화면이 아니다
     off.unmount();
     open("/feasibility", { trends: false });
+    expect(screen.getByRole("heading", { name: "타당성 검토서 목록" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText("연구정보실")).toBeNull()); // 스위치가 도착한 뒤에도 켜진 기능은 그대로
     expect(screen.getByRole("heading", { name: "타당성 검토서 목록" })).toBeInTheDocument();
   });
 

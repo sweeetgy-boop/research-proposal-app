@@ -4,7 +4,7 @@ import { Layout } from "@/components/Layout";
 import { RequireAuth } from "@/auth/RequireAuth";
 import { ScreenFallback } from "@/app/FeatureScreen";
 import { featureRoutes } from "@/app/routes";
-import { useRegistry, useServerFeatures } from "@/app/useFeatures";
+import { useRegistry } from "@/app/useFeatures";
 
 // 경로별 코드 분할 — 첫 화면(로그인·입력)만 먼저 받는다.
 const Login = lazy(() => import("@/routes/Login"));
@@ -26,10 +26,10 @@ const RunPrecheck = lazy(() => import("@/routes/run/RunPrecheck"));
 const Search = lazy(() => import("@/routes/Search"));
 
 /** 화면 등록 — 제안서 작성 흐름(`/new…`, `/runs/:id/…`)과 홈·자료 검색은 여기에, 그 밖의 화면은 각 기능의
- *  `features/<기능>/feature.tsx` 가 등록하고(기능 등록 틀, ADR 0091) 아래 `featureRoutes` 한 군데에서 펼친다. */
+ *  `features/<기능>/feature.tsx` 가 등록하고(기능 등록 틀, ADR 0091) 아래 `featureRoutes` 한 군데에서 펼친다.
+ *  접근 제어(`auth`)와 서버 기능 스위치는 화면마다 `FeatureScreen` 이 본다. */
 export default function App() {
   const registry = useRegistry();
-  const features = useServerFeatures();
   return (
     <Suspense fallback={<ScreenFallback />}>
       <Routes>
@@ -54,7 +54,7 @@ export default function App() {
             </Route>
             <Route path="/search" element={<Search />} />
           </Route>
-          {featureRoutes(registry.routes, features)}
+          {featureRoutes(registry.routes)}
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>
