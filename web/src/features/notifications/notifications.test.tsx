@@ -5,7 +5,7 @@ import { Route, Routes } from "react-router";
 import { RegistryProvider } from "@/app/RegistryProvider";
 import { buildRegistry, componentsOn } from "@/app/registry";
 import { featureRoutes } from "@/app/routes";
-import { clearSession, setSession } from "@/auth/session";
+import { clearSession, isLoggedIn, setSession } from "@/auth/session";
 import { expectNoA11yViolations, mockFetch, problem, renderWithProviders } from "@/test/utils";
 import type { NotificationItem, NotifyPrefs } from "./api";
 import { feature } from "./feature";
@@ -151,6 +151,14 @@ describe("알림 종", () => {
     open("/", { "/v1/notifications": () => problem(500, "내부 오류") });
     await userEvent.click(await screen.findByRole("button", { name: "알림" }));
     expect(await screen.findByText("알림을 불러오지 못했습니다.")).toBeInTheDocument();
+  });
+
+  it("뒤에서 읽다가 세션이 끝난 것을 알아도(401) 화면을 로그인 창으로 바꾸지 않는다", async () => {
+    open("/", { "/v1/notifications": () => problem(401, "로그인이 필요합니다.") });
+    const bell = await screen.findByRole("button", { name: "알림" });
+    await userEvent.click(bell);
+    expect(await screen.findByText("알림을 불러오지 못했습니다.")).toBeInTheDocument();
+    expect(isLoggedIn()).toBe(true); // 쓰던 화면이 그대로 남는다
   });
 
   it("바깥 주소가 와도 따라가지 않는다", async () => {

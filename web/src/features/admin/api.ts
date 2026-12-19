@@ -37,7 +37,8 @@ export interface TestResult {
   message: string;
 }
 
-export const getOverview = () => request<AdminOverview>(`${V}/admin/overview`);
+/** 위쪽 막대의 관리자 단추가 뒤에서 주기적으로 읽는다 — 401 이어도 세션을 지우지 않는다(알림 종과 같다) */
+export const getOverview = () => request<AdminOverview>(`${V}/admin/overview`, { keepSessionOn401: true });
 export const markAdminRead = (id: string) =>
   request<{ ok: boolean; unread: number }>(`${V}/admin/notifications/${enc(id)}/read`, { method: "POST" });
 export const markAllAdminRead = () => request<{ marked: number; unread: number }>(`${V}/admin/notifications/read-all`, { method: "POST" });

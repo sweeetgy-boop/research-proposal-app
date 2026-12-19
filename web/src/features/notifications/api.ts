@@ -36,7 +36,9 @@ export interface NotifyPrefsIn {
   mail_off: boolean;
 }
 
-export const listNotifications = () => request<NotificationList>(`${V}/notifications`);
+/** 뒤에서 주기적으로 읽는 요청이다 — 세션이 끝났어도(401) 화면을 로그인 창으로 바꾸지 않는다(쓰던 글을 지키려고).
+ *  사용자가 다음에 무엇을 누를 때 종전처럼 로그인 창이 뜬다. */
+export const listNotifications = () => request<NotificationList>(`${V}/notifications`, { keepSessionOn401: true });
 export const markRead = (id: string) => request<{ ok: boolean; unread: number }>(`${V}/notifications/${enc(id)}/read`, { method: "POST" });
 export const markAllRead = () => request<{ marked: number; unread: number }>(`${V}/notifications/read-all`, { method: "POST" });
 export const getPrefs = () => request<NotifyPrefs>(`${V}/notifications/prefs`);
