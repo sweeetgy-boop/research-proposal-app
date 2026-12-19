@@ -51,7 +51,8 @@ class WorkspaceParts:
     store: Any  # RunStorePort (RunManager·ProjectManager 와 같은 저장소)
     forms: dict[str, Any]  # {서식 id: FormSpec}
     form_renderer: Any  # FormRendererPort
-    notifier: Any  # 알림 (지금은 아무것도 하지 않는 자리 표시 — `await notifier.notify(n)`)
+    # 알림 포트(NotifierPort, ADR 0093) — `await notifier.notify(Notification(…))`. 예외 없음
+    notifier: Any
     prompts: Any  # PromptLibraryPort — `prompts.named("<이름>")`
     live_search: Any  # LiveSearch (REST·제안서와 같은 인스턴스)
     repo: Any  # DocumentRepository (전체)
@@ -62,6 +63,7 @@ class WorkspaceParts:
     llm: Any = None  # 가짜 모드·시험에서 주입한 LLM (운영은 None)
     local_slot: Any = None  # 로컬 모델 슬롯 (생성과 같은 것)
     include_internal: bool = True  # False 면 공용 계정에는 internal 자료를 뺀다
+    daily_jobs: Any = None  # 하루 한 번 할 일(DailyJobs, 알림용) — REST 는 `ctx.add_daily_job`
     _asks: dict[str, Any] = field(default_factory=dict)
     _live_sources: Any = None
 

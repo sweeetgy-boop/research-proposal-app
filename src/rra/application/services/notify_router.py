@@ -69,9 +69,9 @@ class NotifyRouter:
         self.app_url = rules.clean_app_url(app_url)
         self._admin_to = admin_to if rules.is_mail_address(admin_to) else None
         self.clock, self._sleep = clock, sleep
-        self._last_mail: dict[
-            str, datetime
-        ] = {}  # 묶음 제한 — {받는 쪽 단위: 마지막으로 보낸 시각}
+        # 묶음 제한 — {받는 쪽 단위: 마지막으로 보낸 시각}
+        self._last_mail: dict[str, datetime] = {}
+        self._retries: set[str] = set()  # 뒤에서 다시 보내는 중인 것(실행기 열쇠)
 
     # ── 상태 (값은 내보내지 않는다) ─────────────────────────
     @property
@@ -206,11 +206,13 @@ class NotifyRouter:
     def _retry_later(self, notification: Notification) -> None:
         try:
             coro = self._retry(notification)
+            key = f"notify-mail-{notification.id}"
             try:
-                self.tasks.submit(f"notify-mail-{notification.id}", coro)
+                self.tasks.submit(key, coro)
             except Exception:
                 coro.close()
                 raise
+            self._retries.add(key)
         except Exception as exc:  # noqa: BLE001
             logger.warning("notify.mail.retry_not_scheduled error=%s", type(exc).__name__)
 
@@ -227,3 +229,18 @@ class NotifyRouter:
                 self._record(notification, error, attempt=2, final=True)
         except Exception as exc:  # noqa: BLE001 — 뒤에서 도는 일이 조용히 죽지 않게 종류만 남긴다
             logger.warning("notify.mail.retry_failed error=%s", type(exc).__name__)
+
+    async def drain(self) -> int:
+        """뒤에서 다시 보내는 메일이 끝날 때까지 기다린다 — 기다린 건수. 한 번 돌고 끝나는 명령
+        (`rra notify run-daily`)이 프로세스를 닫기 전에 부른다. API 는 부르지 않는다."""
+        waited = 0
+        for key in sorted(self._retries):
+            self._retries.discard(key)
+            if not self.tasks.is_running(key):
+                continue
+            try:
+                await self.tasks.wait(key)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("notify.mail.retry_failed error=%s", type(exc).__name__)
+            waited += 1
+        return waited

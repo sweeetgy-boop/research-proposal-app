@@ -428,6 +428,9 @@ _DATA_LOCATIONS: dict[str, tuple[Callable[[Settings], Mapping[str, Any]], str, s
     "photos": (lambda s: read_config(PHOTOS_FILE, s), "store_dir", "data/photos"),
     # 사용자별 사진 올리기 시각 {가명: [시각…]} (오늘·짧은 창 횟수 제한, 숫자뿐)
     "photo_uploads": (lambda s: {}, "", "data/cache/photo_uploads.json"),
+    # 알림(ADR 0093) — 사용자별 알림함·알림 설정(<소유자>/inbox.jsonl·prefs.json), 관리자 알림함
+    # (admin/inbox.jsonl), 메일 실패 기록(mail_failures.jsonl), 하루 한 번 할 일(jobs.json). 700/600
+    "notifications": (lambda s: {}, "", "data/notifications"),
 }
 DATA_LOCATION_KEYS = ("db", *_DATA_LOCATIONS)
 

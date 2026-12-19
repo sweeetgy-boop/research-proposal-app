@@ -19,6 +19,9 @@
   - `add_deadline_source(name, fn)` — 과제의 기한에 합친다. `fn(project, today) -> list[Deadline]`.
   - `add_doc_access(name, fn)` — 소유자가 아닌 사람이 그 문서를 읽을 수 있는가(공유).
     `fn(doc, principal) -> bool`.
+- 알림(ADR 0093): `await ctx.notifier.notify(Notification(…))` — 예외를 내지 않는다.
+  `add_daily_job(name, fn, label="")` — 하루 한 번 할 일(`async fn(today) -> None`, **알림용** —
+  자료 수집에 쓰지 않는다). API 가 떠 있는 동안 정한 시각 뒤에 그날 한 번 돈다(`DailyJobs`).
   이름이 기본 칸이나 다른 기능과 겹치면 **등록할 때** 오류다(앱이 뜨지 않는다). 요청 중에 훅이
   예외를 내면 그 훅만 건너뛰고(공유는 "열지 않음") 기능 이름을 로그에 남긴다 — 한 기능의 잘못이
   과제 목록·폴더 전체를 500 으로 만들지 않는다.
@@ -61,6 +64,8 @@ ProjectField = Callable[[Project, Principal], Any]
 DeadlineSource = Callable[[Project, date], list[Deadline]]
 # 소유자가 아닌 사람이 그 문서를 읽을 수 있는가 — (문서, 보는 사람) → bool
 DocAccess = Callable[[WorkDoc, Principal], bool]
+# 하루 한 번 할 일 — async (오늘) → None
+DailyJob = Callable[[date], Awaitable[None]]
 
 
 def _hook_failed(kind: str, feature: str, exc: BaseException) -> None:
@@ -108,6 +113,8 @@ class ApiContext:
     project_fields: dict[str, ProjectField] = field(default_factory=dict)
     deadline_sources: dict[str, DeadlineSource] = field(default_factory=dict)
     doc_access: dict[str, DocAccess] = field(default_factory=dict)
+    daily_jobs: Any = None  # DailyJobs (알림이 조립되지 않은 시험 앱에서는 None)
+    daily_job_fns: dict[str, DailyJob] = field(default_factory=dict)
 
     @property
     def prefix(self) -> str:
@@ -139,6 +146,16 @@ class ApiContext:
     def add_doc_access(self, name: str, fn: DocAccess) -> None:
         """소유자가 아닌 사람에게 문서를 여는 판정(공유). 예외를 내면 "열지 않음"으로 본다."""
         self.doc_access[self._hook_name(name, self.doc_access, "문서 읽기 판정")] = fn
+
+    def add_daily_job(self, name: str, fn: DailyJob, *, label: str = "") -> None:
+        """하루 한 번 할 일을 건다 — `async fn(today) -> None`. **알림용**이다(기한 알림 등, 자료
+        자동 수집에 쓰지 않는다). 설정 시각(`config/notify.yaml daily.run_at`, 기본 08:00) 뒤에
+        그날 한 번 돌고, 일이 예외를 내면 그 일만 실패로 기록된다. `label` 은 관리자 화면에 보일
+        이름(예: "기한 알림"). 이름이 겹치면 ValueError(앱이 뜰 때)."""
+        self._hook_name(name, self.daily_job_fns, "하루 한 번 할 일")
+        if self.daily_jobs is not None:
+            self.daily_jobs.add(name, fn, label=label)
+        self.daily_job_fns[name] = fn
 
     # ── 훅 부르기 (요청 중 — 한 훅의 예외는 그 훅만 건너뛴다) ──
     def extra_fields(self, project: Project, who: Principal) -> dict[str, Any]:

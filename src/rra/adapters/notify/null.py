@@ -10,3 +10,6 @@ class NoNotifier:
 
     async def notify(self, notification: Any) -> list[Any]:
         return []
+
+    async def drain(self) -> int:
+        return 0
