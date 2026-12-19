@@ -15,7 +15,14 @@
 import 하지 않는다(import-linter 계약 "compose_ext builds services and never imports entrypoints").
 
 모듈 이름 = 기능 이름 = 서버 스위치 이름(`/healthz features`) = 웹 `FeatureManifest.id`.
-`_` 로 시작하는 모듈은 기능으로 세지 않는다(공용 도우미).
+`_` 로 시작하는 모듈은 기능으로 세지 않는다(공용 도우미). `projects` 는 과제 폴더가 쓰는 이름이라
+모듈 이름으로 쓸 수 없다(시작할 때 오류).
+
+**과제 폴더가 꺼져 있을 때**(`config/projects.yaml enabled: false`): 기능은 기본으로 과제·작업
+문서에 기대는 것으로 본다 — `build` 를 부르지 않고 꺼진 것으로 친다(경로 없음, `/healthz features`
+false). 과제에 기대지 않는 기능(알림·오류·건의·사용 실적 같은 것)은 모듈에
+`NEEDS_PROJECTS = False` 를 적는다 — 그러면 과제 폴더가 꺼져도 조립된다(그때
+`parts.projects` 는 None).
 """
 
 from __future__ import annotations
@@ -40,7 +47,7 @@ class WorkspaceParts:
     settings: Settings
     fake: bool
     runs: Any  # RunManager
-    projects: Any  # ProjectManager
+    projects: Any  # ProjectManager — 과제 폴더가 꺼져 있으면 None
     store: Any  # RunStorePort (RunManager·ProjectManager 와 같은 저장소)
     forms: dict[str, Any]  # {서식 id: FormSpec}
     form_renderer: Any  # FormRendererPort
@@ -74,9 +81,13 @@ class WorkspaceParts:
             )
         return self._asks[stage]
 
-    def repository(self, principal: Any = None):
-        """그 사람이 볼 수 있는 자료 저장소 — 공용 계정은 internal 을 뺀다(설정이 그럴 때)."""
-        if principal is not None and getattr(principal, "kind", None) == "guest":
+    def repository(self, principal: Any):
+        """그 사람이 볼 수 있는 자료 저장소 — 공용 계정은 internal 을 뺀다(설정이 그럴 때).
+        principal 은 꼭 준다(빼먹으면 공용 계정에 internal 자료가 나갈 수 있다 — None 은 오류).
+        사람과 무관하게 전체 저장소가 필요하면 `parts.repo` 를 쓴다."""
+        if principal is None:
+            raise ValueError("repository(principal) 에는 보는 사람을 꼭 준다 — 전체는 parts.repo")
+        if getattr(principal, "kind", None) == "guest":
             if not self.include_internal:
                 from rra.composition import public_repository
 

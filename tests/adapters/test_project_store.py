@@ -17,7 +17,9 @@ from rra.adapters.runs.archive import TarRunArchive
 from rra.application.ports import (
     DocFileRejected,
     DocNotFound,
+    DocUnreadable,
     ProjectNotFound,
+    ProjectUnreadable,
     RunNotFound,
     RunStorePort,
 )
@@ -83,6 +85,23 @@ def test_projects_list_in_creation_order_and_delete(store):
     assert "u1" in store.list_users()  # 과제만 있는 사용자도 나온다
 
 
+def test_create_project_writes_only_when_absent(store):
+    """새 과제는 없을 때만 쓴다 — 이미 있는 과제(고친 것)를 새 과제로 덮어쓰지 않는다."""
+    assert store.project_ids("u1") == []
+    assert store.create_project(a_project(title="처음")) is True
+    assert store.create_project(a_project(title="두 번째 — 쓰이면 안 된다")) is False
+    assert store.load_project("u1", PID).title == "처음"
+    assert store.create_project(a_project(PID2)) is True
+    assert store.project_ids("u1") == [PID, PID2] and store.project_ids("u2") == []
+    assert store.create_project(a_project(user="u2")) is True  # 다른 사람의 같은 id 는 별개
+    store.save_project(a_project(title="고쳐 쓰기"))  # 읽은 과제를 고쳐 쓰는 것은 save
+    assert store.load_project("u1", PID).title == "고쳐 쓰기"
+    store.delete_project("u1", PID)
+    assert store.project_ids("u1") == [PID2]
+    with pytest.raises(ProjectNotFound):
+        store.create_project(a_project("../x"))
+
+
 @pytest.mark.parametrize("bad", ["../x", "p-ABCDEFGHIJKL", "p-short", "", "d-aaaaaaaaaaaa"])
 def test_bad_project_ids_are_not_found_not_paths(store, bad):
     with pytest.raises(ProjectNotFound):
@@ -141,7 +160,7 @@ def test_doc_files_round_trip_with_checked_names_and_size(store):
     assert store.load_doc_file("u1", DID, "a.txt") == b"two"
     assert store.load_doc_file("u1", DID, "제안서 원문.hwpx") == b"\x00\x01binary"
     assert store.load_doc_file("u1", DID, "없음.txt") is None
-    for bad in ("../doc.json", "a/b.txt", "..", ".hidden", "x\x00y", ""):
+    for bad in ("../doc.json", "a/b.txt", "..", ".hidden", "x\x00y", "", "초안.tmp", "원문.lock"):
         with pytest.raises(DocFileRejected):
             store.save_doc_file("u1", DID, bad, b"x")
         with pytest.raises(DocFileRejected):
@@ -219,6 +238,62 @@ def test_broken_or_foreign_files_are_skipped_not_fatal(tmp_path):
         store.load_project("u1", PID2)
 
 
+def test_unreadable_files_are_reported_not_overwritten(tmp_path, caplog):
+    """읽지 못하는 과제·문서 파일(깨진 JSON, 이 버전이 모르는 모양 — 뒤 버전이 쓴 것)은 목록에서
+    빠지되 건드리지 않는다. 직접 열면 Unreadable, 새로 만들기는 그 id 를 덮어쓰지 않는다."""
+    import json
+    import logging
+
+    root = tmp_path / "runs"
+    store = FileRunStore(root)
+    store.save_project(a_project(title="고친 제목", edited=True))
+    store.save_project(a_project(PID2))
+    store.save_doc(a_doc())
+    store.save_doc(a_doc(DID2))
+    future = root / "u1" / "_projects" / f"{PID}.json"
+    data = json.loads(future.read_text())
+    data["documents"] = [{"doc_id": DID, "kind": "report", "source": "share"}]  # 모르는 값
+    future.write_text(json.dumps(data, ensure_ascii=False))
+    before = future.read_bytes()
+    broken_doc = root / "u1" / "_docs" / DID2 / "doc.json"
+    broken_doc.write_text("{깨진 json")
+
+    with caplog.at_level(logging.WARNING, logger="rra.runs.store"):
+        assert [p.id for p in store.list_projects("u1")] == [PID2]
+        assert [d.id for d in store.list_docs("u1")] == [DID]
+    logged = [r.getMessage() for r in caplog.records]
+    assert logged == ["runs.projects.unreadable count=1", "runs.docs.unreadable count=1"]
+    assert "고친 제목" not in "".join(logged) and PID not in "".join(logged)  # 건수만
+
+    assert store.project_ids("u1") == [PID, PID2]  # 파일이 있으면 읽을 수 없어도 든다
+    with pytest.raises(ProjectUnreadable) as caught:
+        store.load_project("u1", PID)
+    assert "고친 제목" not in str(caught.value)
+    with pytest.raises(DocUnreadable):
+        store.load_doc("u1", DID2)
+    assert store.create_project(a_project(title="덮어쓰면 안 된다")) is False
+    assert future.read_bytes() == before  # 한 바이트도 바뀌지 않았다
+    # 옛 버전 파일이 깨진 경우도 같은 예외
+    (root / "u1" / "_docs" / DID / "versions" / "v1.json").write_text("[]")
+    with pytest.raises(DocUnreadable):
+        store.load_doc_version("u1", DID, 1)
+
+
+def test_a_doc_copied_from_another_owner_is_not_mine(tmp_path):
+    """다른 사람의 문서 폴더를 내 폴더에 복사해 넣어도 내 문서로 읽히지 않는다 (소유자 대조)."""
+    import shutil
+
+    root = tmp_path / "runs"
+    store = FileRunStore(root)
+    store.save_doc(a_doc(user="u2", title="남의 문서"))
+    store.save_doc(a_doc(DID2, user="u1"))
+    shutil.copytree(root / "u2" / "_docs" / DID, root / "u1" / "_docs" / DID)
+    with pytest.raises(DocNotFound):
+        store.load_doc("u1", DID)
+    assert [d.id for d in store.list_docs("u1")] == [DID2]
+    assert store.load_doc("u2", DID).title == "남의 문서"
+
+
 def test_symlinked_attachment_is_not_served(tmp_path):
     root = tmp_path / "runs"
     store = FileRunStore(root)
@@ -256,6 +331,9 @@ def test_backup_archive_carries_projects_and_docs_and_counts_only_runs(tmp_path)
     store.save_project(a_project())
     store.save_doc(a_doc(content={"values": {"a": "내용"}}))
     store.save_doc_file("u1", DID, "원문.hwpx", b"abc")
+    with pytest.raises(DocFileRejected):  # 백업이 임시 파일로 보고 빼는 이름은 애초에 받지 않는다
+        store.save_doc_file("u1", DID, "초안.tmp", b"lost")
+    store.save_doc_file("u1", DID, "tmp 라는 말이 든 이름.txt", b"kept")
     archive = tmp_path / "backup" / "runs.tar.gz"
     packed = TarRunArchive(root).pack(archive)
     assert packed["runs"] == 1  # `_projects`·`_docs` 는 run 으로 세지 않는다
@@ -268,4 +346,6 @@ def test_backup_archive_carries_projects_and_docs_and_counts_only_runs(tmp_path)
     assert restored.load_doc("u1", DID).content == {"values": {"a": "내용"}}
     assert restored.doc_versions("u1", DID) == [1]
     assert restored.load_doc_file("u1", DID, "원문.hwpx") == b"abc"
+    assert restored.list_doc_files("u1", DID) == store.list_doc_files("u1", DID)  # 빠진 첨부 없음
+    assert packed["skipped"] == 0
     assert _mode(restored_root / "u1" / "_projects" / f"{PID}.json") == 0o600

@@ -42,13 +42,15 @@ def stage_label(stage: str) -> str:
 
 
 def stage_steps(current: ProjectStage) -> list[dict[str, str]]:
-    """진행 막대용 — 단계마다 {key, label, state: done|current|todo}."""
+    """진행 표시용 — 단계마다 {key, label, state: past|current|todo}. `past` 는 "지나온 단계"일 뿐
+    그 단계의 일이 끝났다는 뜻이 아니다(착수일만 넣어도 검토·계획을 지나 수행이 된다) — 화면은
+    지나온 단계에 완료 표시를 붙이지 않는다."""
     at = STAGE_ORDER.index(current)
     return [
         {
             "key": str(s.value),
             "label": STAGE_LABEL[s],
-            "state": "done" if i < at else "current" if i == at else "todo",
+            "state": "past" if i < at else "current" if i == at else "todo",
         }
         for i, s in enumerate(STAGE_ORDER)
     ]

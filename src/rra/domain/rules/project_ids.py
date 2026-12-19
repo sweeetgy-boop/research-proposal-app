@@ -4,6 +4,9 @@
 - 기존 제안서를 과제로 옮길 때의 과제 id 는 제안서 번호에서 정해진다(`project_id_for_run`) — 같은
   제안서를 두 번 옮겨도(여러 프로세스가 동시에 옮겨도) 과제가 하나만 생긴다.
 - 첨부 파일 이름: 폴더 구분자·`..`·제어 문자·앞의 점이 없는 한 조각. 한글·영문·숫자·공백·`._-()` 만.
+  길이는 글자 수(120)와 UTF-8 바이트(200 — 파일 시스템의 이름 상한 255바이트 안)를 함께 본다.
+  백업 묶음이 임시 파일로 보고 빼는 끝말(`.tmp`·`.lock` — `backup_archive.is_scratch`)은 받지
+  않는다: 받으면 그 첨부가 백업에서 조용히 빠진다.
 """
 
 from __future__ import annotations
@@ -12,10 +15,13 @@ import hashlib
 import re
 import unicodedata
 
+from rra.domain.rules.backup_archive import is_scratch
+
 PROJECT_PREFIX = "p-"
 DOC_PREFIX = "d-"
 TOKEN_CHARS = 12
 MAX_FILE_NAME = 120
+MAX_FILE_NAME_BYTES = 200
 
 _TOKEN = re.compile(r"[a-z0-9]{12}")
 _PROJECT_ID = re.compile(r"p-[a-z0-9]{12}")
@@ -59,5 +65,7 @@ def safe_file_name(name: object) -> str | None:
         return None
     text = unicodedata.normalize("NFC", name).strip()
     if not text or len(text) > MAX_FILE_NAME or ".." in text or text.endswith((".", " ")):
+        return None
+    if len(text.encode("utf-8")) > MAX_FILE_NAME_BYTES or is_scratch(text.lower()):
         return None
     return text if _FILE_NAME.fullmatch(text) else None

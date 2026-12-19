@@ -30,6 +30,14 @@ class DocNotFound(LookupError):
     """해당 사용자에게 그런 작업 문서가 없다 (다른 사용자의 문서도 여기에 해당)."""
 
 
+class ProjectUnreadable(ValueError):
+    """과제 파일은 있는데 읽을 수 없다 (깨졌거나 이 버전이 모르는 모양). 메시지에 내용은 없다."""
+
+
+class DocUnreadable(ValueError):
+    """작업 문서 파일은 있는데 읽을 수 없다. 메시지에 내용을 넣지 않는다."""
+
+
 class DocFileRejected(ValueError):
     """작업 문서의 첨부 파일을 받을 수 없다 — 이름이 경로 조각으로 안전하지 않거나 너무 크다."""
 
@@ -187,15 +195,26 @@ class RunStorePort(Protocol):
     # `_` 로 시작하는 폴더는 run 이 아니다 — list_runs·purge 는 보지 않고, 백업 묶음에는 함께
     # 들어간다. 과제만 있는 사용자도 list_users 에 나온다.
     def save_project(self, project: Project) -> None:
-        """과제를 쓴다 (있으면 덮어쓴다). id·user 는 꼴이 맞아야 한다."""
+        """과제를 쓴다 (있으면 덮어쓴다). id·user 는 꼴이 맞아야 한다. 읽은 과제를 고쳐 쓸 때만
+        쓴다 — 새 과제는 `create_project`."""
+        ...
+
+    def create_project(self, project: Project) -> bool:
+        """그 id 의 과제가 **없을 때만** 쓴다. 이미 있으면(읽을 수 있든 없든) 쓰지 않고 False —
+        읽지 못하는 파일(뒤 버전이 쓴 모양·깨진 파일)을 새 과제로 덮어쓰지 않는다."""
+        ...
+
+    def project_ids(self, user: str) -> list[str]:
+        """그 사용자의 과제 id 전부 — 파일이 있으면 읽을 수 없어도 들어간다 (이름순)."""
         ...
 
     def load_project(self, user: str, project_id: str) -> Project:
-        """없거나 id 꼴이 아니면 ProjectNotFound."""
+        """없거나 id 꼴이 아니면 ProjectNotFound, 있는데 읽을 수 없으면 ProjectUnreadable."""
         ...
 
     def list_projects(self, user: str) -> list[Project]:
-        """그 사용자의 과제 전부 (만든 순). 깨진 파일은 건너뛴다."""
+        """그 사용자의 과제 가운데 읽을 수 있는 것 전부 (만든 순). 읽지 못한 파일은 건너뛴다 —
+        몇 건인지는 `project_ids` 와 견주어 안다."""
         ...
 
     def delete_project(self, user: str, project_id: str) -> None:
@@ -207,7 +226,7 @@ class RunStorePort(Protocol):
         ...
 
     def load_doc(self, user: str, doc_id: str) -> WorkDoc:
-        """없거나 id 꼴이 아니면 DocNotFound."""
+        """없거나 id 꼴이 아니면 DocNotFound, 있는데 읽을 수 없으면 DocUnreadable."""
         ...
 
     def list_docs(self, user: str) -> list[WorkDoc]:

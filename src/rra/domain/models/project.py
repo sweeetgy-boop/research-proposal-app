@@ -12,6 +12,9 @@
 - `ProjectStage`: 제안 → 검토 → 계획 → 수행 → 완료 (`domain/rules/project_stage.stage_of`).
 - `Deadline`: 과제의 기한 한 줄(`domain/rules/project_deadlines`).
 
+날짜의 범위·순서(착수일 ≤ 완료예정일)는 만들 때·고칠 때 규칙(`project_docs.check_dates`)이 본다 —
+모델은 따지지 않는다(이미 저장된 값이 규칙 밖이어도 과제가 열린다).
+
 문서 종류(`kind`)는 읽을 때는 꼴만 본다(나중 버전이 더한 종류가 들어 있어도 과제가 열리게) —
 만들 때만 `DocKind` 목록에 있는지 본다(`domain/rules/project_docs.check_new_doc`).
 """
@@ -23,7 +26,7 @@ from datetime import date
 from enum import StrEnum
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 MAX_TITLE = 200
 MAX_DOCS_PER_PROJECT = 200
@@ -165,12 +168,6 @@ class Project(BaseModel):
     @classmethod
     def _check_title(cls, value: str) -> str:
         return _one_line(value)
-
-    @model_validator(mode="after")
-    def _check_dates(self) -> Project:
-        if self.started_on and self.due_on and self.due_on < self.started_on:
-            raise ValueError("완료예정일이 착수일보다 빠릅니다.")
-        return self
 
     def link(self, doc_id: str) -> DocLink | None:
         return next((d for d in self.documents if d.doc_id == doc_id), None)

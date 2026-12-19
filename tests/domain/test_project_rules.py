@@ -80,7 +80,8 @@ def test_stage_labels_and_steps_follow_the_fixed_order():
     assert [STAGE_LABEL[s] for s in STAGE_ORDER] == ["제안", "검토", "계획", "수행", "완료"]
     assert stage_label("plan") == "계획" and stage_label("nope") == ""
     steps = stage_steps(ProjectStage.PLAN)
-    assert [s["state"] for s in steps] == ["done", "done", "current", "todo", "todo"]
+    # 지나온 단계는 "past" — 그 단계의 일이 끝났다는 뜻이 아니다(화면은 완료 표시를 붙이지 않는다)
+    assert [s["state"] for s in steps] == ["past", "past", "current", "todo", "todo"]
     assert [s["key"] for s in steps] == [s.value for s in STAGE_ORDER]
 
 
@@ -93,6 +94,8 @@ def test_ids_have_an_exact_shape():
     for bad in bad_ids:
         assert not ids.is_project_id(bad)
     assert not ids.is_doc_id("p-abc123def456")
+    for bad in ("d-abc123def456\n", "d-abc123def456 ", "\nd-abc123def456", "d-ABC123def456", None):
+        assert not ids.is_doc_id(bad), repr(bad)
     for bad in ("ABCDEFGHIJKL", "abc", "abc123def45/", "abc123def456x"):
         with pytest.raises(ValueError):
             ids.project_id(bad)
@@ -107,6 +110,26 @@ def test_project_id_for_run_is_stable_and_well_formed():
 @pytest.mark.parametrize("name", ["제안서 초안.hwpx", "plan_v2 (최종).hwpx", "a.txt", "원문-1.pdf"])
 def test_safe_file_names_pass(name):
     assert ids.safe_file_name(name) == name
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["초안.tmp", "원문.lock", "a.TMP", "b.Lock", "x.hwpx.tmp"],
+)
+def test_names_the_backup_treats_as_scratch_are_refused(name):
+    """백업 묶음은 `.tmp`·`.lock` 으로 끝나는 파일을 임시 파일로 보고 뺀다 — 그런 이름의 첨부를
+    받으면 백업에서 조용히 빠진다. 같은 규칙(`backup_archive.is_scratch`)으로 거절한다."""
+    from rra.domain.rules.backup_archive import is_scratch
+
+    assert is_scratch(name.lower()) and ids.safe_file_name(name) is None
+    assert ids.safe_file_name(name + ".hwpx") == name + ".hwpx"  # 끝말이 아니면 받는다
+
+
+def test_file_name_length_counts_utf8_bytes_too():
+    ok = "가" * 65 + ".hwpx"  # 65×3 + 5 = 200 바이트
+    assert len(ok.encode()) == 200 and ids.safe_file_name(ok) == ok
+    over = "가" * 66 + ".hwp"  # 66×3 + 4 = 202 바이트 — 글자 수(70)는 상한 안이지만 바이트가 넘는다
+    assert len(over) < 120 and len(over.encode()) > 200 and ids.safe_file_name(over) is None
 
 
 @pytest.mark.parametrize(
@@ -156,6 +179,19 @@ def test_deadlines_merge_by_date_and_pick_the_next_one():
     assert deadlines.days_left(b, date(2027, 3, 3)) == -2
 
 
+def test_tolerant_merge_keeps_the_first_key_and_reports_what_it_dropped():
+    """화면 쪽 합치기 — 한 기능이 낸 기한의 key 가 겹쳐도 과제 화면을 막지 않는다."""
+    due = Deadline(key="due_on", label="완료예정일", date=date(2027, 3, 1))
+    kick = Deadline(key="kickoff", label="착수 보고", date=date(2027, 1, 20))
+    clash = Deadline(key="due_on", label="다른 기한", date=date(2027, 4, 1))
+    again = Deadline(key="kickoff", label="또 착수 보고", date=date(2027, 2, 1))
+    merged, dropped = deadlines.merge_tolerant([due], {"b3": [kick, clash], "c1": [again]})
+    assert [d.key for d in merged] == ["kickoff", "due_on"]
+    assert [d.label for d in merged] == ["착수 보고", "완료예정일"]  # 먼저 온 것이 남는다
+    assert dropped == {"b3": ["due_on"], "c1": ["kickoff"]}
+    assert deadlines.merge_tolerant([], {}) == ([], {})
+
+
 def test_duplicate_deadline_keys_are_an_error_not_silently_merged():
     a = Deadline(key="due_on", label="완료예정일", date=date(2027, 3, 1))
     b = Deadline(key="due_on", label="다른 기한", date=date(2027, 4, 1))
@@ -171,11 +207,72 @@ def test_deadline_key_and_text_are_checked():
 
 
 # ── 권한 ────────────────────────────────────────────────────
+EVERYTHING = ("body", "hwpx", "version", "versions", "files", "project", "write")
+
+
 def test_only_the_owner_reads_and_writes_admin_sees_all():
-    assert rules.can_read("u1", "u1") and rules.can_write("u1", "u1")
-    assert not rules.can_read("u1", "u2") and not rules.can_write("u1", "u2")
-    assert not rules.can_read("", "") and not rules.can_write("", "")
-    assert rules.can_read("u1", "local", admin=True) and rules.can_write("u1", "local", admin=True)
+    assert rules.access("u1", "u1") == "owner"
+    assert rules.access("u1", "local", admin=True) == "owner"  # 관리자는 제안서와 같은 규칙 — 전부
+    assert rules.access("u1", "u2") is None
+    assert rules.access("", "") is None  # 소유자를 모르면 누구의 것도 아니다
+    assert all(rules.allows("owner", what) for what in EVERYTHING)
+    assert not any(rules.allows(None, what) for what in EVERYTHING)
+
+
+def test_a_shared_reader_gets_only_the_current_body_and_hwpx():
+    """공유받은 사람 — 지금 버전의 본문과 한글 파일만. 옛 버전·버전 목록·첨부·소유자의 과제·
+    고치기는 안 된다."""
+    assert rules.access("u1", "u2", shared=True) == "shared"
+    assert rules.access("u1", "u1", shared=True) == "owner"  # 소유자는 공유와 무관하게 소유자
+    allowed = {what for what in EVERYTHING if rules.allows("shared", what)}
+    assert allowed == {"body", "hwpx"} == set(rules.SHARED_READS)
+    assert not rules.allows("shared", "nope") and rules.allows("owner", "nope")
+
+
+# ── 날짜 ────────────────────────────────────────────────────
+@pytest.mark.parametrize(
+    ("started", "due"),
+    [
+        (None, None),
+        (date(2000, 1, 1), date(2100, 12, 31)),  # 경계 포함
+        (date(2027, 1, 4), date(2027, 1, 4)),  # 같은 날은 된다
+        (None, date(2027, 3, 1)),
+    ],
+)
+def test_dates_inside_the_range_and_in_order_pass(started, due):
+    rules.check_dates(started, due)
+
+
+@pytest.mark.parametrize(
+    ("started", "due", "word"),
+    [
+        (date(1999, 12, 31), None, "착수일"),
+        (date(2, 12, 31), None, "착수일"),  # 입력 도중의 값이 그대로 온 경우
+        (None, date(2101, 1, 1), "완료예정일"),
+        (None, date(202, 1, 1), "완료예정일"),
+        (date(2027, 2, 1), date(2027, 1, 31), "완료예정일이 착수일보다"),
+    ],
+)
+def test_dates_outside_the_range_or_out_of_order_are_refused(started, due, word):
+    with pytest.raises(ProjectRejected, match=word) as caught:
+        rules.check_dates(started, due)
+    assert "2000" in str(caught.value) or "착수일보다" in str(caught.value)
+
+
+def test_stored_dates_outside_the_rule_still_read_but_cannot_be_written_again():
+    """이미 저장된 값이 규칙 밖이어도 과제는 열린다 — 날짜를 건드릴 때만 다시 본다."""
+    old = Project(id="p-aaaaaaaaaaaa", user="u", title="옛 과제", started_on=date(2, 12, 31))
+    assert old.started_on == date(2, 12, 31)
+    backwards = Project(
+        id="p-aaaaaaaaaaaa", user="u", started_on=date(2027, 2, 1), due_on=date(2027, 1, 1)
+    )
+    assert stage_of(backwards, TODAY) is not None  # 읽기·단계 계산은 깨지지 않는다
+    renamed = rules.edit_project(old, LATER, title="새 이름")  # 날짜를 건드리지 않으면 고칠 수 있다
+    assert renamed.title == "새 이름" and renamed.started_on == date(2, 12, 31)
+    with pytest.raises(ProjectRejected, match="착수일"):
+        rules.edit_project(old, LATER, due_on=date(2027, 1, 1))  # 날짜를 건드리면 둘 다 본다
+    fixed = rules.edit_project(old, LATER, started_on=date(2027, 1, 4))
+    assert fixed.started_on == date(2027, 1, 4)
 
 
 # ── 과제 만들기·고치기 ──────────────────────────────────────
@@ -328,13 +425,42 @@ def test_content_is_checked_for_shape_and_size():
     assert rules.content_bytes({"a": "가"}) == len('{"a": "가"}'.encode())
 
 
+def test_content_nesting_is_bounded():
+    """300겹 배열 같은 값은 저장 전에 거절한다 — 저장되면 그 문서를 읽을 때마다 깨진다."""
+    deep: list = []
+    for _ in range(300):
+        deep = [deep]
+    doc = work_doc()
+    assert rules.too_deep(deep) and rules.too_deep({"a": deep})
+    with pytest.raises(DocRejected, match="너무 깊습니다"):
+        rules.revise(doc, LATER, content={"rows": deep})
+    with pytest.raises(DocRejected, match="너무 깊습니다"):
+        rules.new_doc("d-aaaaaaaaaaaa", "u1", NOW, kind="report", meta={"x": deep})
+    fine: object = "끝"
+    for _ in range(rules.MAX_CONTENT_DEPTH - 1):
+        fine = {"v": fine}
+    assert not rules.too_deep(fine) and rules.too_deep({"v": {"v": fine}})
+    assert rules.revise(doc, LATER, content={"v": fine}).version == 2
+    assert not rules.too_deep("글") and not rules.too_deep({}) and not rules.too_deep([1, [2]])
+
+
+def test_form_and_document_kind_must_match():
+    rules.check_form_kind("research_plan", "research_plan", "form_fill")
+    rules.check_form_kind("report", "", "form_fill")  # 서식의 문서 종류가 비어 있으면 어느 종류든
+    rules.check_form_kind("report", "", "outline")
+    with pytest.raises(DocRejected, match="연구계획서 문서만"):
+        rules.check_form_kind("report", "research_plan", "form_fill")
+    with pytest.raises(DocRejected, match="새 제안서"):
+        rules.check_form_kind("proposal", "proposal", "proposal")
+    with pytest.raises(DocRejected, match="새 제안서"):
+        rules.check_form_kind("report", "", "proposal")
+
+
 def test_titles_are_single_lines_and_versions_are_bounded():
     assert work_doc(title="줄\n바꿈\t제목").title == "줄 바꿈 제목"
     assert len(work_doc(title="가" * 500).title) == 200
     with pytest.raises(ValueError):
         work_doc(version=0)
-    with pytest.raises(ValueError):
-        Project(id="p-aaaaaaaaaaaa", user="u", started_on=date(2027, 2, 1), due_on=date(2027, 1, 1))
 
 
 def test_settings_defaults_and_unknown_keys():

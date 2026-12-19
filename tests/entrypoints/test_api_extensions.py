@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import sys
 import textwrap
+from types import SimpleNamespace
 
 import pytest
 from pydantic import BaseModel
@@ -94,14 +95,31 @@ def register(app, ctx):
         ctx.require_admin(request)
         return {"ok": True, "fake": ctx.fake}
 
-    ctx.project_enrichers.append(lambda project, who: {"notes": svc.count(project)})
-    ctx.deadline_sources.append(
+    # 과제 응답에 끼어들기 — 이름은 기능 이름, 겹치면 등록할 때(앱이 뜰 때) 오류
+    ctx.add_project_field("notes", lambda project, who: svc.count(project))
+    ctx.add_deadline_source(
+        "notes",
         lambda project, today: [
             Deadline(
                 key="note_review", label="메모 확인", date=today + timedelta(days=7), basis="시험"
             )
-        ]
+        ],
     )
+"""
+
+COMPOSE_ALERTS = """
+NEEDS_PROJECTS = False     # 과제 폴더가 꺼져 있어도 조립되는 기능 (알림·오류·건의 같은 것)
+
+
+def build(parts):
+    return {"projects": parts.projects}
+"""
+
+ROUTES_ALERTS = """
+def register(app, ctx):
+    @app.get(f"{ctx.prefix}/notifications")
+    async def alerts() -> dict:
+        return {"with_projects": ctx.services["alerts"]["projects"] is not None}
 """
 
 ROUTES_OFF = """
@@ -126,8 +144,18 @@ def packages(tmp_path, monkeypatch):
     base = tmp_path / "ext_src"
     names = {"compose": "rra_test_compose_ext", "routes": "rra_test_route_ext"}
     files = {
-        "compose": {"notes.py": COMPOSE_NOTES, "promo.py": COMPOSE_OFF, "_shared.py": "X = 1\n"},
-        "routes": {"notes.py": ROUTES_NOTES, "promo.py": ROUTES_OFF, "slides.py": ROUTES_ONLY},
+        "compose": {
+            "notes.py": COMPOSE_NOTES,
+            "promo.py": COMPOSE_OFF,
+            "alerts.py": COMPOSE_ALERTS,
+            "_shared.py": "X = 1\n",
+        },
+        "routes": {
+            "notes.py": ROUTES_NOTES,
+            "promo.py": ROUTES_OFF,
+            "slides.py": ROUTES_ONLY,
+            "alerts.py": ROUTES_ALERTS,
+        },
     }
     for kind, package in names.items():
         folder = base / package
@@ -141,10 +169,10 @@ def packages(tmp_path, monkeypatch):
         del sys.modules[name]
 
 
-def build(tmp_path, packages, *, notes_yaml: str | None = None):
+def build(tmp_path, packages, *, notes_yaml: str | None = None, projects_yaml: str | None = None):
     from rra.composition import build_api
 
-    settings = make_settings(tmp_path)
+    settings = make_settings(tmp_path, projects_yaml=projects_yaml)
     if notes_yaml is not None:
         (settings.config_dir / "notes.yaml").write_text(notes_yaml, encoding="utf-8")
     return build_api(
@@ -159,10 +187,18 @@ def build(tmp_path, packages, *, notes_yaml: str | None = None):
 async def test_one_module_adds_service_routes_and_feature_flag(tmp_path, packages):
     app = build(tmp_path, packages)
     ctx = app.state.api_context
-    assert sorted(ctx.services) == ["notes"]  # promo 는 None(꺼짐), `_shared` 는 기능이 아니다
+    # promo 는 None(꺼짐), `_shared` 는 기능이 아니다
+    assert sorted(ctx.services) == ["alerts", "notes"]
     async with client_for(app) as c:
         features = (await c.get("/healthz")).json()["features"]
-        assert features == {"notes": True, "projects": True, "promo": False, "slides": True}
+        assert features == {
+            "alerts": True,
+            "notes": True,
+            "projects": True,
+            "promo": False,
+            "slides": True,
+        }
+        assert (await c.get("/v1/notifications", headers=AUTH)).json() == {"with_projects": True}
 
         pid = (await c.post("/v1/projects", headers=AUTH, json={"title": "확장 시험"})).json()[
             "project"
@@ -181,7 +217,8 @@ async def test_one_module_adds_service_routes_and_feature_flag(tmp_path, package
             "days_left": 7,
         }
         # 경로만 있는 모듈(조립 확장 없음)도 등록된다
-        assert (await c.get("/v1/slides", headers=AUTH)).json() == {"services": ["notes"]}
+        listed = (await c.get("/v1/slides", headers=AUTH)).json()
+        assert listed == {"services": ["alerts", "notes"]}
         assert (await c.get("/v1/admin/notes", headers=AUTH)).json() == {"ok": True, "fake": True}
 
         # 꺼진 기능의 주소는 어떤 메서드로 와도 404
@@ -232,6 +269,72 @@ async def test_disabled_by_config_means_no_routes_and_false(tmp_path, packages):
         assert "notes" not in project and project["next_deadline"] is None
 
 
+async def test_projects_switch_off_turns_off_features_that_lean_on_projects(tmp_path, packages):
+    """과제 폴더가 꺼지면 과제·문서에 기대는 기능은 조립되지 않고 `/healthz features` 도 false 다.
+    과제에 기대지 않는 기능(`NEEDS_PROJECTS = False`)은 살아 있고, 그때 `parts.projects` 는 None."""
+    app = build(tmp_path, packages, projects_yaml="enabled: false\n")
+    ctx = app.state.api_context
+    assert ctx.projects is None and sorted(ctx.services) == ["alerts"]
+    async with client_for(app) as c:
+        features = (await c.get("/healthz")).json()["features"]
+        assert features == {
+            "alerts": True,  # NEEDS_PROJECTS = False
+            "notes": False,  # 과제에 기댄다(기본) — build 를 부르지 않았다
+            "projects": False,
+            "promo": False,
+            "slides": False,  # 경로만 있는 모듈도 기본은 과제에 기댄다
+        }
+        assert (await c.get("/v1/notifications", headers=AUTH)).json() == {"with_projects": False}
+        for method, url in (
+            ("GET", "/v1/slides"),
+            ("POST", "/v1/notes"),
+            ("POST", "/v1/projects/p-aaaaaaaaaaaa/notes"),
+            ("GET", "/v1/admin/notes"),
+        ):
+            r = await c.request(method, url, headers=AUTH, json={"text": "a"})
+            assert r.status_code == 404, (method, url)
+
+
+def test_feature_name_projects_is_reserved(tmp_path, packages):
+    """`projects` 는 과제 폴더가 `/healthz features` 에서 쓰는 이름 — 그 이름의 확장 모듈은
+    시작할 때 오류다(조립 확장·경로 확장 둘 다)."""
+    from rra.composition import build_api
+
+    base = tmp_path / "ext_src"
+    (base / packages["compose"] / "projects.py").write_text(COMPOSE_OFF, encoding="utf-8")
+    with pytest.raises(ValueError, match="이미 쓰는 이름"):
+        build(tmp_path, packages)
+    (base / packages["compose"] / "projects.py").unlink()
+    sys.modules.pop(f"{packages['compose']}.projects", None)
+    (base / packages["routes"] / "projects.py").write_text(ROUTES_ONLY, encoding="utf-8")
+    with pytest.raises(ValueError, match="이미 쓰는 이름"):
+        build_api(
+            make_settings(tmp_path / "second"),
+            compose_ext_package=packages["compose"],
+            route_ext_package=packages["routes"],
+        )
+
+
+def test_hook_clash_between_features_stops_the_app_at_startup(tmp_path, packages):
+    """두 기능이 같은 이름으로 과제 응답에 끼어들면 앱이 뜨지 않는다 (요청 때 500 이 아니다)."""
+    base = tmp_path / "ext_src"
+    clash = """
+def register(app, ctx):
+    ctx.add_project_field("notes", lambda project, who: 0)     # notes 기능이 이미 쓴 이름
+"""
+    (base / packages["routes"] / "zzz.py").write_text(clash, encoding="utf-8")
+    with pytest.raises(ValueError, match="겹칩니다"):
+        build(tmp_path, packages)
+    base_field = """
+def register(app, ctx):
+    ctx.add_project_field("documents", lambda project, who: [])   # 과제 응답의 기본 칸
+"""
+    (base / packages["routes"] / "zzz.py").write_text(base_field, encoding="utf-8")
+    sys.modules.pop(f"{packages['routes']}.zzz", None)
+    with pytest.raises(ValueError, match="이미 있는 칸"):
+        build(tmp_path / "second", packages)
+
+
 def test_unknown_config_key_stops_the_build(tmp_path, packages):
     with pytest.raises(ValueError, match="모르는 키"):
         build(tmp_path, packages, notes_yaml="enabeld: false\n")
@@ -255,14 +358,15 @@ def test_module_without_build_or_register_is_an_error(tmp_path, packages, monkey
     from rra.composition import build_api, build_extensions, extension_names
     from rra.entrypoints.api.ext import ext_names
 
-    assert extension_names(packages["compose"]) == ["notes", "promo"]  # `_shared` 제외, 이름순
-    assert ext_names(packages["routes"]) == ["notes", "promo", "slides"]
+    # `_shared` 제외, 이름순
+    assert extension_names(packages["compose"]) == ["alerts", "notes", "promo"]
+    assert ext_names(packages["routes"]) == ["alerts", "notes", "promo", "slides"]
     assert extension_names("rra_no_such_package") == [] and ext_names("rra_no_such_package") == []
 
     base = tmp_path / "ext_src"
     (base / packages["compose"] / "broken.py").write_text("VALUE = 1\n", encoding="utf-8")
     with pytest.raises(TypeError, match="build"):
-        build_extensions(object(), package=packages["compose"])
+        build_extensions(SimpleNamespace(projects=None), package=packages["compose"])
     (base / packages["compose"] / "broken.py").unlink()
     (base / packages["routes"] / "broken.py").write_text("VALUE = 1\n", encoding="utf-8")
     sys.modules.pop(f"{packages['compose']}.broken", None)
@@ -297,7 +401,15 @@ async def test_workspace_parts_shape_in_fake_mode(tmp_path, packages):
     assert await parts.notifier.notify(object()) == []  # 자리 표시 — 불러도 아무 일도 없다
     assert parts.prompts.named("system") and callable(parts.clock) and parts.today() == TODAY
     assert parts.data_dir("notes") == parts.settings.data_dir / "notes"
-    assert parts.repository(None) is parts.repo and parts.live_search is not None
+    assert parts.live_search is not None
+    # 보는 사람을 꼭 준다 — 빼먹으면(None) 공용 계정에 internal 자료가 나갈 수 있어 오류다
+    with pytest.raises(TypeError):
+        parts.repository()
+    with pytest.raises(ValueError, match="parts.repo"):
+        parts.repository(None)
+    from rra.domain.rules import auth_policy
+
+    assert parts.repository(auth_policy.admin_principal()) is parts.repo
     assert set(parts.live_sources()) and parts.tasks is parts.runs.runner
     assert parts.ask("notes") is parts.ask("notes")  # 단계마다 하나
 

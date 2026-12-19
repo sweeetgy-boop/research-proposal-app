@@ -29,6 +29,7 @@ user·run_id·section key 는 정규식으로 검증한 뒤에만 경로에 쓴�
 
 from __future__ import annotations
 
+import logging
 import re
 import secrets
 import shutil
@@ -36,12 +37,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from rra.adapters.runs._fs import ensure_dir, read_json, write_bytes, write_json
+from rra.adapters.runs._fs import create_json, ensure_dir, read_json, write_bytes, write_json
 from rra.adapters.runs.locks import FileLockClaim, is_locked, try_lock
 from rra.application.ports import (
     DocFileRejected,
     DocNotFound,
+    DocUnreadable,
     ProjectNotFound,
+    ProjectUnreadable,
     RunBusy,
     RunNotFound,
 )
@@ -70,6 +73,7 @@ PROJECTS_DIR = "_projects"
 DOCS_DIR = "_docs"
 MAX_DOC_FILE_BYTES = 20 * 1024 * 1024
 MAX_DOC_FILES = 20
+logger = logging.getLogger("rra.runs.store")
 
 
 class FileRunStore:
@@ -406,25 +410,43 @@ class FileRunStore:
         ensure_dir(path.parent)
         write_json(path, project.model_dump(mode="json"))
 
+    def create_project(self, project: Project) -> bool:
+        path = self._project_path(project.user, project.id)
+        ensure_dir(self.root)
+        ensure_dir(self._user_dir(project.user))
+        ensure_dir(path.parent)
+        return create_json(path, project.model_dump(mode="json"))
+
+    def project_ids(self, user: str) -> list[str]:
+        folder = self._user_dir(user) / PROJECTS_DIR
+        if not folder.is_dir():
+            return []
+        return sorted(p.stem for p in folder.glob("p-*.json") if is_project_id(p.stem))
+
     def load_project(self, user: str, project_id: str) -> Project:
         path = self._project_path(user, project_id)
         if not path.is_file():
             raise ProjectNotFound("과제가 없습니다.")
-        project = Project.model_validate(read_json(path))
+        try:
+            project = Project.model_validate(read_json(path))
+        except (ValueError, OSError, RecursionError):  # 깨진 JSON·모르는 모양 (내용은 싣지 않는다)
+            raise ProjectUnreadable("과제 파일을 읽을 수 없습니다.") from None
         if project.id != project_id or project.user != user:
             raise ProjectNotFound("과제가 없습니다.")
         return project
 
     def list_projects(self, user: str) -> list[Project]:
-        folder = self._user_dir(user) / PROJECTS_DIR
-        if not folder.is_dir():
-            return []
         out: list[Project] = []
-        for path in folder.glob("p-*.json"):
+        skipped = 0
+        for project_id in self.project_ids(user):
             try:
-                out.append(self.load_project(user, path.stem))
-            except (ProjectNotFound, ValueError, OSError):
-                continue  # 쓰다 만 파일·깨진 파일은 건너뛴다
+                out.append(self.load_project(user, project_id))
+            except ProjectUnreadable:
+                skipped += 1  # 읽지 못한 파일은 건너뛰되 건드리지 않는다
+            except ProjectNotFound:
+                continue  # 다른 사람의 파일이 끼어 있다 — 내 과제가 아니다
+        if skipped:
+            logger.warning("runs.projects.unreadable count=%d", skipped)  # 건수만 (이름·내용 없음)
         return sorted(out, key=lambda p: (p.created_at, p.id))
 
     def delete_project(self, user: str, project_id: str) -> None:
@@ -453,8 +475,14 @@ class FileRunStore:
         write_json(ensure_dir(path / "versions") / f"v{n}.json", data)
         write_json(path / "doc.json", data)
 
+    def _read_doc(self, path: Path) -> WorkDoc:
+        try:
+            return WorkDoc.model_validate(read_json(path))
+        except (ValueError, OSError, RecursionError):  # 깨진 JSON·모르는 모양 (내용은 싣지 않는다)
+            raise DocUnreadable("문서 파일을 읽을 수 없습니다.") from None
+
     def load_doc(self, user: str, doc_id: str) -> WorkDoc:
-        doc = WorkDoc.model_validate(read_json(self._doc_dir(user, doc_id) / "doc.json"))
+        doc = self._read_doc(self._doc_dir(user, doc_id) / "doc.json")
         if doc.id != doc_id or doc.user != user:
             raise DocNotFound("문서가 없습니다.")
         return doc
@@ -464,13 +492,18 @@ class FileRunStore:
         if not folder.is_dir():
             return []
         out: list[WorkDoc] = []
+        skipped = 0
         for path in folder.iterdir():
             if not is_doc_id(path.name):
                 continue
             try:
                 out.append(self.load_doc(user, path.name))
-            except (DocNotFound, ValueError, OSError):
-                continue
+            except DocUnreadable:
+                skipped += 1
+            except DocNotFound:
+                continue  # 만들다 만 폴더·다른 사람의 문서
+        if skipped:
+            logger.warning("runs.docs.unreadable count=%d", skipped)  # 건수만 (이름·내용 없음)
         return sorted(out, key=lambda d: (d.created_at, d.id))
 
     def doc_versions(self, user: str, doc_id: str) -> list[int]:
@@ -479,7 +512,7 @@ class FileRunStore:
     def load_doc_version(self, user: str, doc_id: str, version: int) -> WorkDoc | None:
         n = self._number(version, "버전")
         path = self._doc_dir(user, doc_id) / "versions" / f"v{n}.json"
-        return WorkDoc.model_validate(read_json(path)) if path.is_file() else None
+        return self._read_doc(path) if path.is_file() else None
 
     def delete_doc(self, user: str, doc_id: str) -> None:
         path = self._doc_dir(user, doc_id)

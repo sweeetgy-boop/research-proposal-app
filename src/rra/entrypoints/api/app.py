@@ -92,7 +92,7 @@ from rra.domain.rules.similar_choice import (
 from rra.domain.rules.trust import UNTRUSTED_NOTICE
 from rra.entrypoints.api.cancellable import CANCELLED_STATUS, ClientCancelled, cancel_on_disconnect
 from rra.entrypoints.api.choice_dedupe import ChoiceDedupe
-from rra.entrypoints.api.context import ApiContext
+from rra.entrypoints.api.context import ApiContext, ApiProblem
 from rra.entrypoints.api.edit_ai_routes import register as register_edit_ai_routes
 from rra.entrypoints.api.ext import block_prefixes, register_all
 from rra.entrypoints.api.health_view import with_ops
@@ -170,6 +170,7 @@ from rra.entrypoints.views import (
     versions_payload,
 )
 from rra.entrypoints.views_editai import clarify_off_payload, clarify_payload
+from rra.entrypoints.views_projects import PROJECT_FIELDS
 
 API_VERSION = "v1"
 DEFAULT_K = 5
@@ -464,6 +465,10 @@ def create_app(
         # 브라우저는 이미 떠났다 — 받을 사람은 없지만 접근 로그에 499 로 남는다
         return problem_response(CANCELLED_STATUS, "요청을 취소했습니다.")
 
+    @app.exception_handler(ApiProblem)
+    async def _api_problem(_req: Request, exc: ApiProblem) -> JSONResponse:
+        return problem_response(exc.status, exc.detail, code=exc.code)
+
     @app.exception_handler(RequestValidationError)
     async def _request_validation(_req: Request, exc: RequestValidationError) -> JSONResponse:
         # 도메인 모델(ProposalRequest 등)의 검증 메시지를 CLI·UI·MCP 와 같은 문구로 돌려준다
@@ -566,6 +571,7 @@ def create_app(
         services={name: svc for name, svc in built.items() if svc is not None},
         features={"projects": projects_on, **{n: svc is not None for n, svc in built.items()}},
         fake=fake_mode,
+        reserved_fields=PROJECT_FIELDS,
         **({"today": today} if today is not None else {}),
     )
     app.state.api_context = ctx

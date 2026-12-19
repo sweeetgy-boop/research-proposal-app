@@ -73,6 +73,8 @@ def test_run_store_implementations_cover_the_project_and_doc_methods():
 
     added = [
         "save_project",
+        "create_project",
+        "project_ids",
         "load_project",
         "list_projects",
         "delete_project",

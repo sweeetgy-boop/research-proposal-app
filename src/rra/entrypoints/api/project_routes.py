@@ -7,12 +7,15 @@
 - DELETE /v1/projects/{id}            빈 과제만 (문서가 남아 있으면 409)
 - POST   /v1/projects/{id}/docs       과제에 새 작업 문서
 - GET    /v1/docs/{id}                작업 문서 (`?version=N` 이면 그 버전)
-- PUT    /v1/docs/{id}                저장 — 바뀐 것이 있을 때만 새 버전 (`saved`)
+- PUT    /v1/docs/{id}                저장 — `base_version` 필수, 바뀐 것이 있을 때만 새 버전
 - DELETE /v1/docs/{id}
 - GET    /v1/docs/{id}/versions       버전 목록
 - GET    /v1/docs/{id}/hwpx           서식이 있는 문서를 한글 파일로 (FormRendererPort)
 - GET    /v1/forms                    등록된 서식과 항목 구조
 - GET    /v1/runs/{id}/project        그 제안서가 든 과제 (화면의 경로 표시용)
+
+공유(`ctx.add_doc_access`)로 열린 남의 문서는 `GET /v1/docs/{id}`(지금 버전 본문)와 `…/hwpx`(지금
+버전)만 열린다 — 옛 버전·버전 목록·첨부 이름·소유자의 과제는 주지 않는다.
 
 로직은 여기 두지 않는다 — ProjectManager 호출과 응답 모양 변환만. 모든 경로는 로그인이 필요하고
 (인증 미들웨어) 바꾸는 요청은 CSRF 헤더가 필요하다. 남의 과제·문서·없는 것은 같은 404. 새 POST
@@ -21,11 +24,18 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response
 
-from rra.application.ports import DocNotFound, ProjectNotFound, RunNotFound
+from rra.application.ports import (
+    DocNotFound,
+    DocUnreadable,
+    ProjectNotFound,
+    ProjectUnreadable,
+    RunNotFound,
+)
 from rra.application.ports.form_renderer import FormFillIncomplete
 from rra.application.ports.renderer import RenderRejected
 from rra.application.services.project_manager import DocConflict, DocRejected, ProjectRejected
@@ -33,8 +43,8 @@ from rra.domain.models import Principal
 from rra.domain.models.form import FormSpec
 from rra.domain.models.project import Project, WorkDoc
 from rra.domain.rules import forms as form_rules
-from rra.domain.rules import project_deadlines as deadline_rules
-from rra.domain.rules.project_docs import UNSET
+from rra.domain.rules import project_docs as doc_rules
+from rra.domain.rules.project_docs import UNSET, last_updated
 from rra.domain.rules.run_title import safe_title
 from rra.entrypoints.api.context import DOC_NOT_FOUND, PROJECT_NOT_FOUND, ApiContext
 from rra.entrypoints.api.schemas_projects import DocCreateIn, DocSaveIn, ProjectIn, ProjectPatchIn
@@ -52,50 +62,64 @@ RUN_NOT_FOUND = "제안서를 찾을 수 없습니다."
 NO_FORM = "서식이 없는 문서는 한글 파일로 내려받을 수 없습니다."
 UNKNOWN_FORM = "모르는 서식입니다."
 PROPOSAL_FORM = "제안서는 제안서 화면의 [최종 마무리]에서 내려받습니다."
+RENDER_FAILED = "한글 파일을 만들지 못했습니다. 관리자에게 알려 주십시오."
+logger = logging.getLogger("rra.api.projects")
 VALUES = "values"  # 서식이 있는 문서의 내용에서 항목 값이 든 칸
 # 과제 폴더가 차지하는 주소 앞머리 — 꺼져 있으면 이 아래는 어떤 메서드로 와도 404
 PREFIXES: tuple[str, ...] = ("projects", "docs", "forms")
+
+
+def form_values(form: FormSpec, values: Any) -> dict[str, Any]:
+    """서식 값 맞추기 — 맞지 않으면 422. 안내에는 서식 이름과 항목 제목만 쓴다(서식 id·항목 key 같은
+    내부 이름은 내보내지 않는다)."""
+    if not isinstance(values, dict):
+        raise HTTPException(422, f"{form.name} — 항목 값의 모양이 올바르지 않습니다.")
+    if any(form.section(str(key)) is None for key in values):
+        raise HTTPException(422, f"{form.name} — 서식에 없는 항목이 들어 있습니다.")
+    out: dict[str, Any] = {}
+    for section in form.sections:
+        try:
+            out[section.key] = form_rules.normalize_value(section, values.get(section.key))
+        except form_rules.FormValueError:
+            detail = f"{form.name} — '{section.title}' 항목의 값을 확인해 주십시오."
+            raise HTTPException(422, detail) from None
+    return out
 
 
 def register(app: FastAPI, ctx: ApiContext, *, list_forms: Any | None = None) -> None:
     projects = ctx.projects
     base = ctx.prefix
 
-    # ── 응답 조립 ─────────────────────────────────────────
+    # ── 응답 조립 (확장 훅의 예외는 ctx 가 그 훅만 건너뛴다 — 여기서 500 이 나지 않는다) ──
     def _project_out(project: Project, who: Principal) -> dict[str, Any]:
         today = ctx.today()
-        deadlines = deadline_rules.merge_deadlines(
-            deadline_rules.own_deadlines(project),
-            *(source(project, today) for source in ctx.deadline_sources),
-        )
-        extra: dict[str, Any] = {}
-        for enrich in ctx.project_enrichers:
-            for key, value in (enrich(project, who) or {}).items():
-                if key in extra:
-                    raise ValueError(f"과제 응답의 칸이 겹칩니다: {key}")
-                extra[key] = value
         return project_payload(
-            project, today=today, clean=ctx.clean, deadlines=deadlines, extra=extra
+            project,
+            today=today,
+            clean=ctx.clean,
+            deadlines=ctx.deadlines_of(project, today),
+            extra=ctx.extra_fields(project, who),
         )
 
     def _form(doc: WorkDoc) -> FormSpec | None:
         return ctx.forms.get(doc.form_id) if doc.form_id else None
 
-    def _doc_out(owner: str, doc: WorkDoc, *, latest: int | None = None) -> dict[str, Any]:
-        project = None
-        if doc.project_id:
-            try:
-                project = projects.get_project(owner, doc.project_id)
-            except ProjectNotFound:
-                project = None
+    def _doc_out(
+        owner: str, doc: WorkDoc, *, latest: int | None = None, shared: bool = False
+    ) -> dict[str, Any]:
+        project = files = None
+        if not shared:  # 공유로 열린 문서에는 소유자의 과제·첨부 이름을 주지 않는다
+            project = projects.project_brief(owner, doc.project_id) if doc.project_id else None
+            files = projects.list_files(owner, doc.id)
         return doc_payload(
             doc,
             clean=ctx.clean,
             clean_data=ctx.clean_data,
             project=project,
             form=_form(doc),
-            files=projects.list_files(owner, doc.id),
+            files=files or (),
             latest=latest,
+            shared=shared,
         )
 
     def _content(form: FormSpec | None, content: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -104,10 +128,7 @@ def register(app: FastAPI, ctx: ApiContext, *, list_forms: Any | None = None) ->
             return None
         cleaned = ctx.clean_data(content)
         if form is not None and VALUES in cleaned:
-            try:
-                cleaned[VALUES] = form_rules.normalize(form, cleaned[VALUES])
-            except form_rules.FormValueError as exc:
-                raise HTTPException(422, str(exc)) from exc
+            cleaned[VALUES] = form_values(form, cleaned[VALUES])
         return cleaned
 
     # ── 과제 ──────────────────────────────────────────────
@@ -115,14 +136,14 @@ def register(app: FastAPI, ctx: ApiContext, *, list_forms: Any | None = None) ->
     async def list_projects_route(request: Request) -> dict[str, Any]:
         who = ctx.require_login(request)
         if who.is_admin:  # 관리자: 모든 사용자의 과제 (제안서와 같은 규칙)
-            owners = sorted({*projects.store.list_users(), ctx.owner_key(request)})
+            owners = sorted({*projects.owners(), ctx.owner_key(request)})
         else:
             owners = [ctx.owner_key(request)]
         found: list[Project] = []
         for owner in owners:
             found.extend(projects.list_projects(owner))
         if len(owners) > 1:
-            found.sort(key=lambda p: (_project_stamp(p), p.id), reverse=True)
+            found.sort(key=lambda p: (last_updated(p), p.id), reverse=True)
         return {
             "projects": [_project_out(p, who) for p in found],
             "stages": stages_payload(),
@@ -165,6 +186,8 @@ def register(app: FastAPI, ctx: ApiContext, *, list_forms: Any | None = None) ->
             )
         except ProjectNotFound:
             raise HTTPException(404, PROJECT_NOT_FOUND) from None
+        except ProjectUnreadable:
+            raise ctx.unreadable("project", project_id) from None
         except ProjectRejected as exc:
             raise HTTPException(422, str(exc)) from exc
         return {"project": _project_out(project, ctx.who(request)), "stages": stages_payload()}
@@ -176,6 +199,8 @@ def register(app: FastAPI, ctx: ApiContext, *, list_forms: Any | None = None) ->
             projects.delete_project(owner, project_id)
         except ProjectNotFound:
             raise HTTPException(404, PROJECT_NOT_FOUND) from None
+        except ProjectUnreadable:
+            raise ctx.unreadable("project", project_id) from None
         except ProjectRejected as exc:
             raise HTTPException(409, str(exc)) from exc
         return Response(status_code=204)
@@ -188,6 +213,8 @@ def register(app: FastAPI, ctx: ApiContext, *, list_forms: Any | None = None) ->
             project = projects.ensure_project_for_run(owner, rid)
         except (RunNotFound, ProjectNotFound):
             raise HTTPException(404, RUN_NOT_FOUND) from None
+        except ProjectUnreadable:
+            raise ctx.unreadable("project", "") from None
         return {"project": {"id": project.id, "title": ctx.clean(project.title)}}
 
     # ── 작업 문서 ─────────────────────────────────────────
@@ -201,10 +228,12 @@ def register(app: FastAPI, ctx: ApiContext, *, list_forms: Any | None = None) ->
             form = ctx.forms.get(body.form_id)
             if form is None:
                 raise HTTPException(422, UNKNOWN_FORM)
-        content = _content(form, body.content)
-        if content is None:
-            content = {VALUES: form_rules.normalize(form, {})} if form is not None else {}
         try:
+            if form is not None:  # 문서 종류와 서식의 짝 (domain 규칙)
+                doc_rules.check_form_kind(body.kind, form.doc_kind, form.renderer)
+            content = _content(form, body.content)
+            if content is None:
+                content = {VALUES: form_values(form, {})} if form is not None else {}
             doc = projects.create_doc(
                 owner,
                 kind=body.kind,
@@ -215,6 +244,8 @@ def register(app: FastAPI, ctx: ApiContext, *, list_forms: Any | None = None) ->
             )
         except ProjectNotFound:
             raise HTTPException(404, PROJECT_NOT_FOUND) from None
+        except ProjectUnreadable:
+            raise ctx.unreadable("project", project_id) from None
         except (DocRejected, ProjectRejected) as exc:
             raise HTTPException(422, str(exc)) from exc
         return {"doc": _doc_out(owner, doc)}
@@ -225,25 +256,30 @@ def register(app: FastAPI, ctx: ApiContext, *, list_forms: Any | None = None) ->
         doc_id: str,
         version: int | None = Query(default=None, ge=1, le=10_000),
     ) -> dict[str, Any]:
-        owner, doc = ctx.own_doc(request, doc_id, version=version)
-        latest = projects.get_doc(owner, doc_id).version if version is not None else None
-        return {"doc": _doc_out(owner, doc, latest=latest)}
+        if version is not None:  # 옛 버전은 소유자(와 관리자)만
+            owner, doc = ctx.own_doc(request, doc_id, version=version)
+            latest = ctx.own_doc(request, doc_id)[1].version
+            return {"doc": _doc_out(owner, doc, latest=latest)}
+        view = ctx.read_doc(request, doc_id)  # 지금 버전 — 공유받은 사람에게도 열린다
+        return {"doc": _doc_out(view.owner, view.doc, shared=view.shared)}
 
     @app.put(f"{base}/docs/{{doc_id}}")
     async def save_doc_route(request: Request, doc_id: str, body: DocSaveIn) -> dict[str, Any]:
-        owner, doc = ctx.own_doc(request, doc_id, write=True)
+        owner, doc = ctx.own_doc(request, doc_id)
         content = _content(_form(doc), body.content)
         try:
             result = projects.save_doc(
                 owner,
                 doc_id,
+                base_version=body.base_version,
                 title=ctx.clean(body.title) if body.title is not None else UNSET,
                 status=body.status if body.status is not None else UNSET,
                 content=content if content is not None else UNSET,
-                base_version=body.base_version,
             )
         except DocNotFound:
             raise HTTPException(404, DOC_NOT_FOUND) from None
+        except DocUnreadable:
+            raise ctx.unreadable("doc", doc_id) from None
         except DocConflict as exc:
             raise HTTPException(409, str(exc)) from exc
         except DocRejected as exc:
@@ -252,7 +288,7 @@ def register(app: FastAPI, ctx: ApiContext, *, list_forms: Any | None = None) ->
 
     @app.delete(f"{base}/docs/{{doc_id}}", status_code=204)
     async def delete_doc_route(request: Request, doc_id: str) -> Response:
-        owner, _ = ctx.own_doc(request, doc_id, write=True)
+        owner, _ = ctx.own_doc(request, doc_id)
         try:
             projects.delete_doc(owner, doc_id)
         except DocNotFound:
@@ -261,8 +297,11 @@ def register(app: FastAPI, ctx: ApiContext, *, list_forms: Any | None = None) ->
 
     @app.get(f"{base}/docs/{{doc_id}}/versions")
     async def doc_versions_route(request: Request, doc_id: str) -> dict[str, Any]:
-        owner, doc = ctx.own_doc(request, doc_id)
-        versions = projects.doc_versions(owner, doc_id)
+        owner, doc = ctx.own_doc(request, doc_id)  # 버전 목록은 소유자(와 관리자)만
+        try:
+            versions = projects.doc_versions(owner, doc_id)
+        except DocUnreadable:
+            raise ctx.unreadable("doc", doc_id) from None
         return {
             "doc_id": doc.id,
             "current": doc.version,
@@ -275,8 +314,12 @@ def register(app: FastAPI, ctx: ApiContext, *, list_forms: Any | None = None) ->
         doc_id: str,
         version: int | None = Query(default=None, ge=1, le=10_000),
     ) -> Response:
-        """서식이 있는 문서 → 한글 파일. 양식 원본이 있으면 그 칸만 채우고, 없으면 항목 정리본."""
-        _, doc = ctx.own_doc(request, doc_id, version=version)
+        """서식이 있는 문서 → 한글 파일. 양식 원본이 있으면 그 칸만 채우고, 없으면 항목 정리본.
+        옛 버전은 소유자(와 관리자)만, 지금 버전은 공유받은 사람도."""
+        if version is not None:
+            _, doc = ctx.own_doc(request, doc_id, version=version)
+        else:
+            doc = ctx.read_doc(request, doc_id).doc
         form = _form(doc)
         values = doc.content.get(VALUES)
         if form is None or not isinstance(values, dict) or ctx.form_renderer is None:
@@ -284,15 +327,14 @@ def register(app: FastAPI, ctx: ApiContext, *, list_forms: Any | None = None) ->
         if form.renderer == "proposal":
             raise HTTPException(409, PROPOSAL_FORM)
         try:
-            data = ctx.form_renderer.render(form, form_rules.normalize(form, values))
-        except form_rules.FormValueError as exc:
-            raise HTTPException(422, str(exc)) from exc
+            data = ctx.form_renderer.render(form, form_values(form, values))
         except FormFillIncomplete as exc:
-            names = [s.title if (s := form.section(key)) else key for key in exc.unfilled]
+            names = [s.title if (s := form.section(key)) else "항목" for key in exc.unfilled]
             detail = "양식 원본에서 칸을 찾지 못한 항목이 있습니다: " + ", ".join(names)
             return ctx.problem(409, detail, code="form_fill_incomplete")
-        except RenderRejected as exc:
-            raise HTTPException(409, str(exc)) from exc
+        except RenderRejected as exc:  # 메시지에 서식 id 가 들어 있을 수 있다 — 종류만 로그에
+            logger.warning("api.projects.render_rejected error=%s", type(exc).__name__)
+            raise HTTPException(409, RENDER_FAILED) from None
         stamp = ctx.today().strftime("%Y%m%d")
         filename = f"{safe_title(form.name)}_{stamp}.hwpx"
         return Response(
@@ -310,8 +352,3 @@ def register(app: FastAPI, ctx: ApiContext, *, list_forms: Any | None = None) ->
         ctx.require_login(request)
         listings = {row.id: row for row in list_forms()} if list_forms is not None else {}
         return {"forms": [form_payload(spec, listings.get(fid)) for fid, spec in ctx.forms.items()]}
-
-
-def _project_stamp(project: Project) -> str:
-    stamps = [project.updated_at, *(d.updated_at for d in project.documents)]
-    return max((s for s in stamps if s), default="")

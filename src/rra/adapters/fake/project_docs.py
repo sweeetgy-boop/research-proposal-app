@@ -38,6 +38,18 @@ class InMemoryProjectDocs:
             raise ProjectNotFound(project.id)
         self._pd()["projects"][(project.user, project.id)] = project.model_copy(deep=True)
 
+    def create_project(self, project: Project) -> bool:
+        if not is_project_id(project.id):
+            raise ProjectNotFound(project.id)
+        table = self._pd()["projects"]
+        if (project.user, project.id) in table:
+            return False
+        table[(project.user, project.id)] = project.model_copy(deep=True)
+        return True
+
+    def project_ids(self, user: str) -> list[str]:
+        return sorted(pid for (u, pid) in self._pd()["projects"] if u == user)
+
     def load_project(self, user: str, project_id: str) -> Project:
         table = self._pd()["projects"]
         found = table.get((user, project_id)) if is_project_id(project_id) else None

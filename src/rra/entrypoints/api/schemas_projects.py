@@ -40,9 +40,10 @@ class DocCreateIn(_In):
 
 
 class DocSaveIn(_In):
-    """작업 문서 저장 — 보낸 칸만 바꾼다. base_version 은 화면이 보고 있던 버전."""
+    """작업 문서 저장 — 보낸 칸만 바꾼다. base_version(화면이 보고 있던 버전)은 꼭 보낸다 —
+    그 사이 다른 창에서 저장했으면 409 (충돌 검사 없이 덮어쓰는 길은 없다)."""
 
+    base_version: int = Field(ge=1, le=10_000)
     title: str | None = Field(default=None, max_length=MAX_TITLE)
     status: Literal["draft", "done"] | None = None
     content: dict[str, Any] | None = None
-    base_version: int | None = Field(default=None, ge=1, le=10_000)

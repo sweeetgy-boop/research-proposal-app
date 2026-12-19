@@ -12,7 +12,12 @@ from pathlib import Path
 import pytest
 
 from rra.adapters.runs import FileRunStore
-from rra.application.ports import DocFileRejected, DocNotFound, ProjectNotFound
+from rra.application.ports import (
+    DocFileRejected,
+    DocNotFound,
+    ProjectNotFound,
+    ProjectUnreadable,
+)
 from rra.application.services.project_manager import (
     DocConflict,
     DocRejected,
@@ -165,6 +170,129 @@ def test_migrate_and_revert_never_touch_proposal_files(tmp_path):
     assert manager.revert().removed == 0
 
 
+def _corrupt(root: Path, user: str, pid: str, how: str) -> bytes:
+    """과제 파일을 읽을 수 없게 만든다 — 깨진 JSON, 또는 이 버전이 모르는 값(뒤 버전이 쓴 모양)."""
+    import json
+
+    path = root / user / "_projects" / f"{pid}.json"
+    if how == "broken":
+        path.write_text("{깨진 json", encoding="utf-8")
+    else:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["documents"].append({"doc_id": "d-aaaaaaaaaaaa", "kind": "report", "source": "share"})
+        path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    return path.read_bytes()
+
+
+@pytest.mark.parametrize("how", ["broken", "future"])
+def test_unreadable_project_file_is_never_overwritten_by_adoption(tmp_path, how):
+    """자동 과제의 제목·완료예정일을 고친 뒤 그 파일을 이 버전이 읽지 못하게 되면(뒤 버전을
+    배포했다 되돌린 경우) — 목록을 봐도, 제안서에서 과제를 찾아도, 이주를 돌려도 덮어쓰지 않는다."""
+    root = tmp_path / "runs"
+    manager, store = make(FileRunStore(root))
+    run_id, other = add_run(store, title="처음 가제"), add_run(store, title="다른 제안")
+    pid = project_id_for_run(run_id)
+    assert {p.id for p in manager.list_projects("u1")} == {pid, project_id_for_run(other)}
+    manager.update_project("u1", pid, title="내가 고친 제목", due_on=date(2027, 3, 1))
+    frozen = _corrupt(root, "u1", pid, how)
+    path = root / "u1" / "_projects" / f"{pid}.json"
+
+    listed = manager.list_projects("u1")  # 읽지 못한 과제는 빠지되 새로 만들어지지 않는다
+    assert [p.id for p in listed] == [project_id_for_run(other)]
+    assert path.read_bytes() == frozen
+    assert manager.adopt_orphan_runs("u1") == 0
+    assert manager.adopt_orphan_runs("u1", dry_run=True) == 0
+    assert manager.unreadable_projects("u1") == 1
+    with pytest.raises(ProjectUnreadable):
+        manager.ensure_project_for_run("u1", run_id)
+    with pytest.raises(ProjectUnreadable):
+        manager.get_project("u1", pid)
+    with pytest.raises(ProjectUnreadable):
+        manager.update_project("u1", pid, title="덮어쓰기")
+    assert manager.find_project_owner(pid) == "u1"  # 파일이 있으니 소유자는 찾는다
+
+    report = manager.migrate()
+    assert (report.proposals, report.created, report.already, report.unreadable) == (2, 0, 2, 1)
+    preview = manager.revert(dry_run=True)
+    assert (preview.removed, preview.unreadable) == (1, 1)
+    done = manager.revert()
+    assert (done.removed, done.kept_touched, done.unreadable) == (1, 0, 1)
+    assert path.read_bytes() == frozen  # 되돌리기도 건드리지 않는다
+    assert [p.name for p in (root / "u1" / "_projects").iterdir()] == [f"{pid}.json"]
+
+
+def test_adoption_does_not_recreate_a_project_another_process_just_made():
+    """두 쪽이 동시에 옮겨도(REST 와 CLI) 먼저 쓴 과제가 남는다 — 나중 쪽은 쓰지도 세지도 않는다."""
+    manager, store = make()
+    run_id = add_run(store, title="가제")
+    pid = project_id_for_run(run_id)
+    real_ids = store.project_ids
+
+    def stale_ids(user):  # 이 쪽이 "아직 없다"고 본 직후 다른 쪽이 만들었다
+        found = real_ids(user)
+        if pid not in found:
+            other = rules_auto(user, run_id)
+            store.create_project(other.model_copy(update={"title": "다른 쪽이 먼저 만든 과제"}))
+        return found
+
+    store.project_ids = stale_ids
+    assert manager.adopt_orphan_runs("u1") == 0
+    assert store.load_project("u1", pid).title == "다른 쪽이 먼저 만든 과제"
+
+
+def rules_auto(user, run_id):
+    from rra.domain.rules import project_docs as rules
+    from rra.domain.rules.project_docs import RunBrief
+
+    return rules.auto_project(user, run_id, RunBrief(title="가제"), "2026-12-19T00:00:00+00:00")
+
+
+def test_revert_keeps_a_project_that_a_document_points_to_without_a_link():
+    """연결(DocLink)이 빠졌어도 그 과제를 가리키는 작업 문서가 있으면 손댄 과제다(지우지 않는다)."""
+    manager, store = make()
+    kept_run, gone_run = add_run(store, title="가"), add_run(store, title="나")
+    manager.migrate()
+    kept, gone = project_id_for_run(kept_run), project_id_for_run(gone_run)
+    doc = manager.create_doc("u1", kind="report", title="보고서", project_id=kept)
+    # 연결만 떨어진 상태를 만든다 (문서 저장과 과제 저장 사이에 멈춘 경우)
+    stored = store.load_project("u1", kept)
+    store.save_project(stored.model_copy(update={"documents": stored.documents[:1]}))
+    assert len(store.load_project("u1", kept).documents) == 1 and doc.project_id == kept
+
+    report = manager.revert()
+    assert (report.removed, report.kept_touched) == (1, 1)
+    assert [p.id for p in store.list_projects("u1")] == [kept]
+    assert gone not in store.project_ids("u1")
+    # 폴더에서는 그 문서가 계속 보인다
+    assert [d.doc_id for d in manager.get_project("u1", kept).documents] == [kept_run, doc.id]
+
+
+def test_project_limit_counts_only_projects_the_user_made():
+    """`max_projects` 는 직접 만든 과제만 센다 — 제안서를 옮기며 앱이 만든 과제는 세지 않는다."""
+    manager, store = make(max_projects=2)
+    for title in ("가", "나", "다"):
+        add_run(store, title=title)
+    assert len(manager.list_projects("u1")) == 3  # 자동 과제 3건 — 상한(2)과 무관
+    manager.create_project("u1", "직접 만든 과제 1")
+    manager.create_project("u1", "직접 만든 과제 2")
+    with pytest.raises(ProjectRejected, match="2건까지"):
+        manager.create_project("u1", "직접 만든 과제 3")
+    assert len(store.list_projects("u1")) == 5
+
+
+def test_project_brief_and_owners_for_the_api_layer():
+    manager, store = make()
+    run_id = add_run(store, title="처음 가제")
+    pid = manager.list_projects("u1")[0].id
+    manager.create_doc("u1", kind="report", project_id=pid)
+    store.save_request("u1", run_id, ProposalRequest(**REQ, title_hint="고친 가제"))
+    brief = manager.project_brief("u1", pid)
+    assert (brief.id, brief.title) == (pid, "고친 가제")  # 제목은 지금 제안서 제목을 따른다
+    assert manager.project_brief("u2", pid) is None and manager.project_brief("u1", "nope") is None
+    manager.create_project("u2", "다른 사람 과제")
+    assert manager.owners() == ["u1", "u2"]
+
+
 def test_reports_carry_counts_only():
     manager, store = make()
     add_run(store, title="밖으로 나가면 안 되는 제목")
@@ -239,7 +367,10 @@ def test_doc_lifecycle_versions_and_links():
         "연구계획서",
     )
 
-    same = manager.save_doc("u1", doc.id, content={"values": {"title": "배수 개선"}})
+    with pytest.raises(TypeError):  # 읽었을 때의 버전 없이는 저장할 수 없다
+        manager.save_doc("u1", doc.id, content={"values": {"title": "덮어쓰기"}})
+    unchanged = {"values": {"title": "배수 개선"}}
+    same = manager.save_doc("u1", doc.id, base_version=1, content=unchanged)
     assert not same.saved and same.doc.version == 1  # 같은 내용 저장은 새 버전 없음
     assert store.doc_versions("u1", doc.id) == [1]
 
@@ -250,7 +381,7 @@ def test_doc_lifecycle_versions_and_links():
     with pytest.raises(DocConflict):
         manager.save_doc("u1", doc.id, title="늦은 저장", base_version=1)
     with pytest.raises(DocRejected):
-        manager.save_doc("u1", doc.id, status="published")
+        manager.save_doc("u1", doc.id, base_version=2, status="published")
     assert [v.version for v in manager.doc_versions("u1", doc.id)] == [1, 2]
     assert manager.get_doc("u1", doc.id, 1).content == {"values": {"title": "배수 개선"}}
     with pytest.raises(DocNotFound):
@@ -274,7 +405,7 @@ def test_owner_isolation_for_docs_and_files():
     assert manager.load_file("u1", doc.id, "원문.hwpx") == b"abc"
     for call in (
         lambda: manager.get_doc("u2", doc.id),
-        lambda: manager.save_doc("u2", doc.id, title="남이 고침"),
+        lambda: manager.save_doc("u2", doc.id, base_version=1, title="남이 고침"),
         lambda: manager.delete_doc("u2", doc.id),
         lambda: manager.doc_versions("u2", doc.id),
         lambda: manager.load_file("u2", doc.id, "원문.hwpx"),
@@ -286,7 +417,7 @@ def test_owner_isolation_for_docs_and_files():
     with pytest.raises(DocFileRejected):
         manager.save_file("u1", doc.id, "../밖.txt", b"x")
     with pytest.raises(DocRejected, match="너무 큽니다"):
-        manager.save_doc("u1", doc.id, content={"text": "가" * 2000})
+        manager.save_doc("u1", doc.id, base_version=1, content={"text": "가" * 2000})
     with pytest.raises(DocRejected):
         manager.create_doc("u1", kind="proposal")
     assert (

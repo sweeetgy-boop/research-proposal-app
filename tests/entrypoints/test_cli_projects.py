@@ -85,11 +85,38 @@ def test_json_output_is_numbers_only(runs, capsys):
         "already": 0,
         "created": 3,
         "dry_run": True,
+        "unreadable": 0,
     }
     assert _leaks(out) == []
     assert cli.main(["projects", "migrate", "--revert", "--json"]) == cli.EXIT_OK
     body = json.loads(capsys.readouterr().out)
-    assert body == {"users": 0, "removed": 0, "kept_touched": 0, "kept_user": 0, "dry_run": False}
+    assert body == {
+        "users": 0,
+        "removed": 0,
+        "kept_touched": 0,
+        "kept_user": 0,
+        "dry_run": False,
+        "unreadable": 0,
+    }
+
+
+def test_unreadable_project_files_are_counted_and_left_alone(runs, capsys):
+    assert cli.main(["projects", "migrate"]) == cli.EXIT_OK
+    out = capsys.readouterr().out
+    assert "읽지 못해" not in out  # 없으면 말하지 않는다
+    first = runs.list_projects("guest-shared")[0]
+    path = runs.root / "guest-shared" / "_projects" / f"{first.id}.json"
+    path.write_text("{깨진 json", encoding="utf-8")
+    frozen = path.read_bytes()
+
+    assert cli.main(["projects", "migrate"]) == cli.EXIT_OK
+    out = capsys.readouterr().out
+    assert "만든 과제 0건" in out and "읽지 못해 건드리지 않은 과제 파일 1건" in out
+    assert _leaks(out) == [] and first.id not in out
+    assert cli.main(["projects", "migrate", "--revert"]) == cli.EXIT_OK
+    out = capsys.readouterr().out
+    assert "지운 과제 2건" in out and "읽지 못해 건드리지 않은 과제 파일 1건" in out
+    assert path.read_bytes() == frozen
 
 
 def test_help_tells_the_operator_to_back_up_first(capsys):

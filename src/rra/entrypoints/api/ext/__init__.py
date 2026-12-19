@@ -13,6 +13,14 @@
 features`·웹 `FeatureManifest.id` 와 같다). 조립 확장이 None 을 돌려준 기능(꺼짐)은 `register` 를
 부르지 않고, 그 기능의 주소(`PREFIXES`, 기본 `/v1/<모듈 이름>`)는 어떤 메서드로 와도 404 로 답한다.
 
+과제 응답에 끼어드는 훅은 `register` 안에서 한 번 등록한다(이름 = 기능 이름, 겹치면 시작할 때 오류):
+`ctx.add_project_field("<기능>", fn)`·`ctx.add_deadline_source("<기능>", fn)`·
+`ctx.add_doc_access("<기능>", fn)`.
+
+과제 폴더가 꺼져 있으면(`ctx.projects is None`) 과제에 기대는 기능은 등록되지 않는다 — 조립 확장이
+있는 기능은 조립 쪽 판정(`NEEDS_PROJECTS`)을 따르고, 경로만 있는 모듈은 이 모듈의
+`NEEDS_PROJECTS = False` 가 없으면 꺼진다. `projects` 는 예약된 이름이다.
+
 로직은 여기 두지 않는다 — 서비스 호출과 응답 모양 변환만(다른 경로 모듈과 같다). 어댑터를 직접
 import 하지 않는다(계약 "api reaches adapters only through composition…").
 """
@@ -31,6 +39,7 @@ __all__ = ["ApiContext", "block_prefixes", "ext_names", "register_all"]
 
 EXT_PACKAGE = "rra.entrypoints.api.ext"
 NOT_FOUND = "없는 경로입니다."
+RESERVED_NAMES = frozenset({"projects"})  # 과제 폴더가 쓰는 이름 — 확장 모듈 이름으로 쓸 수 없다
 _METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"]
 
 
@@ -62,15 +71,21 @@ def register_all(app: FastAPI, ctx: ApiContext, *, package: str = EXT_PACKAGE) -
     """확장 모듈을 이름순으로 등록한다. 돌려주는 값은 {기능 이름: 켜짐}(`ctx.features` 에도 합친다).
 
     - `ctx.features[name]` 이 False(조립 확장이 None 을 돌려줌)면 등록하지 않고 주소를 404 로.
-    - 조립 확장 없이 경로만 있는 모듈은 켜진 것으로 본다.
-    - `register` 가 없는 모듈은 조립 오류다(조용히 건너뛰지 않는다)."""
+    - 조립 확장 없이 경로만 있는 모듈은 켜진 것으로 본다 — 다만 과제 폴더가 꺼져 있으면
+      `NEEDS_PROJECTS = False` 를 적은 모듈만 켠다.
+    - `register` 가 없는 모듈·예약된 이름(`projects`)의 모듈은 조립 오류다."""
     out: dict[str, bool] = {}
     for name in ext_names(package):
+        if name in RESERVED_NAMES:
+            raise ValueError(f"{package}.{name}: 기능 이름 {name!r} 은 이미 쓰는 이름입니다.")
         module = importlib.import_module(f"{package}.{name}")
         register = getattr(module, "register", None)
         if not callable(register):
             raise TypeError(f"{package}.{name} 에 register(app, ctx) 가 없습니다.")
-        on = ctx.features.get(name, True)
+        if name in ctx.features:  # 조립 확장이 있는 기능 — 그쪽 판정을 따른다
+            on = ctx.features[name]
+        else:  # 경로만 있는 모듈
+            on = ctx.projects is not None or not getattr(module, "NEEDS_PROJECTS", True)
         out[name] = on
         if on:
             register(app, ctx)

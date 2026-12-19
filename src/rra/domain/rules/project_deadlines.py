@@ -8,7 +8,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from datetime import date
 
 from rra.domain.models.project import Deadline, Project
@@ -37,6 +37,23 @@ def merge_deadlines(*groups: Iterable[Deadline]) -> list[Deadline]:
                 raise DeadlineConflict(f"기한 key 가 겹칩니다: {item.key}")
             seen[item.key] = item
     return sorted(seen.values(), key=lambda d: (d.date, d.key))
+
+
+def merge_tolerant(
+    own: Iterable[Deadline], sources: Mapping[str, Iterable[Deadline]]
+) -> tuple[list[Deadline], dict[str, list[str]]]:
+    """과제 자체의 기한(`own`)에 기능이 낸 기한(`sources` — {기능 이름: 기한들})을 합친다.
+    이미 있는 key 와 겹치는 기한은 버리고(먼저 온 것이 남는다) 버린 key 를 기능 이름별로 돌려준다 —
+    한 기능의 잘못이 과제 화면 전체를 막지 않게. 돌려주는 목록은 날짜순."""
+    seen: dict[str, Deadline] = {d.key: d for d in own}
+    dropped: dict[str, list[str]] = {}
+    for name, group in sources.items():
+        for item in group:
+            if item.key in seen:
+                dropped.setdefault(name, []).append(item.key)
+            else:
+                seen[item.key] = item
+    return sorted(seen.values(), key=lambda d: (d.date, d.key)), dropped
 
 
 def next_deadline(deadlines: Iterable[Deadline], today: date) -> Deadline | None:

@@ -1869,6 +1869,7 @@ def cmd_projects_migrate(args: argparse.Namespace) -> int:
             f"[projects migrate --revert] {verb} {report.removed}건 "
             f"(남김: 고쳤거나 문서를 더한 과제 {report.kept_touched}건, "
             f"직접 만든 과제 {report.kept_user}건) · 제안서는 그대로"
+            + _unreadable_note(report.unreadable)
         )
         return EXIT_OK
     report = manager.migrate(dry_run=args.dry_run)
@@ -1879,8 +1880,14 @@ def cmd_projects_migrate(args: argparse.Namespace) -> int:
     print(
         f"[projects migrate] 제안서 {report.proposals}건 (사용자 {report.users}명) — "
         f"{verb} {report.created}건, 이미 과제에 든 제안서 {report.already}건"
+        + _unreadable_note(report.unreadable)
     )
     return EXIT_OK
+
+
+def _unreadable_note(count: int) -> str:
+    """읽지 못해 건드리지 않은 과제 파일 수 (건수만 — 이름·내용 없음). 없으면 빈 글자."""
+    return f" · 읽지 못해 건드리지 않은 과제 파일 {count}건" if count else ""
 
 
 def cmd_forms_list(args: argparse.Namespace) -> int:

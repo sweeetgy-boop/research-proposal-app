@@ -27,6 +27,27 @@ from rra.domain.rules.project_stage import stage_label, stage_of, stage_steps
 
 Clean = Callable[[str], str]
 
+# 과제 응답의 기본 칸 — 확장 기능은 이 이름으로 칸을 더할 수 없다(`ApiContext.add_project_field`)
+PROJECT_FIELDS: frozenset[str] = frozenset(
+    {
+        "id",
+        "title",
+        "started_on",
+        "due_on",
+        "created_at",
+        "updated_at",
+        "archived",
+        "origin",
+        "stage",
+        "stage_label",
+        "stage_steps",
+        "documents",
+        "doc_count",
+        "deadlines",
+        "next_deadline",
+    }
+)
+
 
 def stages_payload() -> list[dict[str, str]]:
     """단계 순서와 이름 — 화면의 진행 막대가 쓴다."""
@@ -65,8 +86,8 @@ def project_payload(
     deadlines: Iterable[Deadline] = (),
     extra: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """과제 한 건. `deadlines` 는 이미 합쳐 정렬한 목록, `extra` 는 확장이 더한 칸
-    (기본 칸과 겹치면 오류)."""
+    """과제 한 건. `deadlines` 는 이미 합쳐 정렬한 목록, `extra` 는 확장이 더한 칸 — 기본 칸
+    (`PROJECT_FIELDS`)과 겹치는 이름은 등록할 때 막히고, 여기서는 기본 칸이 이긴다."""
     items = list(deadlines)
     stage = stage_of(project, today)
     coming = deadline_rules.next_deadline(items, today)
@@ -88,9 +109,7 @@ def project_payload(
         "next_deadline": deadline_payload(coming, today, clean) if coming else None,
     }
     for key, value in (extra or {}).items():
-        if key in out:
-            raise ValueError(f"과제 응답에 이미 있는 칸입니다: {key}")
-        out[key] = value
+        out.setdefault(key, value)
     return out
 
 
@@ -103,8 +122,14 @@ def doc_payload(
     form: FormSpec | None = None,
     files: Iterable[str] = (),
     latest: int | None = None,
+    shared: bool = False,
 ) -> dict[str, Any]:
-    """작업 문서 한 건 (내용 포함). `latest` 는 옛 버전을 볼 때의 지금 버전 번호."""
+    """작업 문서 한 건 (내용 포함). `latest` 는 옛 버전을 볼 때의 지금 버전 번호. `shared` 면
+    공유로 열린 남의 문서 — 본문만 주고 소유자의 과제·첨부 이름·기능 내부 정보(meta)는 뺀다."""
+    if shared:
+        project, files, meta = None, (), {}
+    else:
+        meta = doc.meta
     return {
         "id": doc.id,
         "kind": doc.kind,
@@ -118,7 +143,8 @@ def doc_payload(
         "form_name": clean(form.name) if form is not None else None,
         "project": {"id": project.id, "title": clean(project.title)} if project else None,
         "content": clean_data(doc.content),
-        "meta": clean_data(doc.meta),
+        "meta": clean_data(meta),
+        "shared": shared,
         "files": [clean(name) for name in files],
         "created_at": doc.created_at,
         "updated_at": doc.updated_at,

@@ -43,7 +43,9 @@ from .run_log import RunLogPort
 from .run_store import (
     DocFileRejected,
     DocNotFound,
+    DocUnreadable,
     ProjectNotFound,
+    ProjectUnreadable,
     RunBusy,
     RunClaim,
     RunNotFound,
@@ -119,6 +121,8 @@ __all__ = [
     "ProjectNotFound",
     "DocNotFound",
     "DocFileRejected",
+    "DocUnreadable",
+    "ProjectUnreadable",
     "RunStorePort",
     "SourcePort",
     "CorpusAccessPort",

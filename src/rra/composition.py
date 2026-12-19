@@ -4129,6 +4129,8 @@ COMPOSE_EXT_PACKAGE = "rra.compose_ext"
 # 기능이 자기 단계(llm.yaml stages.<기능>)를 두지 않았을 때의 기본 단계
 WORKSPACE_STAGE = "workspace"
 WORKSPACE_LOCAL_STAGE = "compose"  # 외부 모델이 오류일 때 대신 쓰는 로컬 단계
+# /healthz features 에서 앱이 이미 쓰는 이름 — 확장 모듈 이름으로 쓸 수 없다
+RESERVED_FEATURE_NAMES = frozenset({"projects"})
 
 
 def projects_config(settings: Settings | None = None):
@@ -4268,7 +4270,8 @@ def build_workspace_parts(
         settings=settings,
         fake=bool(settings.fake_llm),
         runs=manager,
-        projects=projects,
+        # 과제 폴더가 꺼져 있으면 None — 과제에 기대는 기능은 조립되지 않는다(build_extensions)
+        projects=projects if projects is not None and projects.enabled else None,
         store=manager.store,
         forms=forms if forms is not None else build_forms(settings),
         form_renderer=form_renderer if form_renderer is not None else build_form_renderer(settings),
@@ -4306,14 +4309,23 @@ def build_extensions(parts, *, package: str = COMPOSE_EXT_PACKAGE) -> dict[str, 
 
     모듈 하나 = 기능 하나: `def build(parts: WorkspaceParts) -> object | None`. None 을 돌려주면
     그 기능은 꺼진 것이다(설정 `enabled: false` 등) — 경로가 등록되지 않고 `/healthz features` 에
-    false 로 나간다. `build` 가 없는 모듈은 조립 오류다(조용히 건너뛰지 않는다)."""
+    false 로 나간다. `build` 가 없는 모듈·예약된 이름(`projects`)의 모듈은 조립 오류다(조용히
+    건너뛰지 않는다).
+
+    과제 폴더가 꺼져 있으면(`parts.projects is None`) 과제에 기대는 기능은 `build` 를 부르지 않고
+    꺼진 것으로 친다. 과제에 기대지 않는 기능은 모듈에 `NEEDS_PROJECTS = False` 를 적는다."""
     import importlib
 
     out: dict[str, Any] = {}
     for name in extension_names(package):
+        if name in RESERVED_FEATURE_NAMES:
+            raise ValueError(f"{package}.{name}: 기능 이름 {name!r} 은 이미 쓰는 이름입니다.")
         module = importlib.import_module(f"{package}.{name}")
         build = getattr(module, "build", None)
         if not callable(build):
             raise TypeError(f"{package}.{name} 에 build(parts) 가 없습니다.")
+        if parts.projects is None and getattr(module, "NEEDS_PROJECTS", True):
+            out[name] = None  # 과제 폴더가 꺼져 있다 — 과제·문서에 기대는 기능은 함께 꺼진다
+            continue
         out[name] = build(parts)
     return out

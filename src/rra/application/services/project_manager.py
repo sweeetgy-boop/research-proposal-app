@@ -9,6 +9,8 @@
   소유자를 찾은 뒤 그 소유자 키로 부른다(제안서와 같은 방식).
 - 기존 제안서: 과제에 달리지 않은 제안서는 목록을 볼 때(`list_projects`) 과제 하나씩에 들어간다
   (`adopt_orphan_runs` — 멱등, 과제 id 는 제안서 번호에서 정해진다). 제안서 파일은 읽기만 한다.
+  그 id 의 과제 파일이 이미 있으면(읽을 수 없어도) 쓰지 않는다 — 뒤 버전이 쓴 파일·깨진 파일을
+  새 과제로 덮어쓰지 않는다(`store.create_project`). 읽지 못한 파일은 건수만 로그·보고에 남긴다.
 - 메서드는 모두 동기 함수다 — 한 요청 안에서 읽고 쓰는 사이에 다른 요청이 끼어들지 않는다
   (이벤트 루프에서 기다리는 지점이 없다).
 """
@@ -21,7 +23,13 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Any, Protocol
 
-from rra.application.ports import DocNotFound, ProjectNotFound, RunStorePort
+from rra.application.ports import (
+    DocNotFound,
+    DocUnreadable,
+    ProjectNotFound,
+    ProjectUnreadable,
+    RunStorePort,
+)
 from rra.domain.models.project import Project, ProjectSettings, WorkDoc
 from rra.domain.rules import project_docs as rules
 from rra.domain.rules.project_docs import UNSET, DocRejected, ProjectRejected, RunBrief
@@ -38,10 +46,12 @@ __all__ = [
     "DocConflict",
     "DocNotFound",
     "DocRejected",
+    "DocUnreadable",
     "MigrationReport",
     "ProjectManager",
     "ProjectNotFound",
     "ProjectRejected",
+    "ProjectUnreadable",
     "RevertReport",
     "SavedDoc",
 ]
@@ -73,9 +83,10 @@ class MigrationReport:
 
     users: int = 0
     proposals: int = 0  # 본 제안서 수
-    already: int = 0  # 이미 과제에 달려 있던 제안서
+    already: int = 0  # 이미 과제에 달려 있던 제안서 (읽지 못한 과제 파일의 제안서 포함)
     created: int = 0  # 새로 만든(만들) 과제
     dry_run: bool = False
+    unreadable: int = 0  # 읽지 못해 건드리지 않은 과제 파일
 
 
 @dataclass(frozen=True)
@@ -85,6 +96,7 @@ class RevertReport:
     kept_touched: int = 0  # 앱이 만들었지만 제목·날짜를 고쳤거나 문서를 더한 과제
     kept_user: int = 0  # 사용자가 직접 만든 과제
     dry_run: bool = False
+    unreadable: int = 0  # 읽지 못해 건드리지 않은 과제 파일
 
 
 def _utcnow() -> str:
@@ -150,26 +162,33 @@ class ProjectManager:
     # ── 기존 제안서 → 과제 ──────────────────────────────────
     def adopt_orphan_runs(self, user: str, *, dry_run: bool = False) -> int:
         """과제에 달리지 않은 제안서마다 과제 하나를 만든다. 돌려주는 값은 만든(만들) 건수.
-        멱등 — 다시 불러도 0건. 제안서 파일은 읽기만 한다."""
+        멱등 — 다시 불러도 0건. 제안서 파일은 읽기만 한다. 그 제안서의 과제 id 로 된 파일이 이미
+        있으면(읽을 수 없어도) 만들지 않는다."""
         states = self._states(user)
         if not states:
             return 0
         projects = self.store.list_projects(user)
         linked = {d.doc_id for p in projects for d in p.documents if d.source == "run"}
-        taken = {p.id for p in projects}
+        taken = set(self.store.project_ids(user))  # 읽지 못한 파일의 id 도 든다
         made = 0
         for state in sorted(states, key=lambda s: s.run_id):
             if state.run_id in linked or project_id_for_run(state.run_id) in taken:
                 continue
-            made += 1
-            if not dry_run:
-                self.store.save_project(
-                    rules.auto_project(user, state.run_id, self._brief(state), self._clock())
-                )
+            if dry_run:
+                made += 1
+                continue
+            project = rules.auto_project(user, state.run_id, self._brief(state), self._clock())
+            if self.store.create_project(project):  # 그 사이 다른 쪽이 만들었으면 쓰지 않는다
+                made += 1
         return made
 
+    def unreadable_projects(self, user: str) -> int:
+        """파일은 있는데 읽지 못하는 과제 수 (건수만)."""
+        return max(0, len(self.store.project_ids(user)) - len(self.store.list_projects(user)))
+
     def ensure_project_for_run(self, user: str, run_id: str) -> Project:
-        """그 제안서가 든 과제 — 없으면 과제 하나를 만든다. 그런 제안서가 없으면 ProjectNotFound."""
+        """그 제안서가 든 과제 — 없으면 과제 하나를 만든다. 그런 제안서가 없으면 ProjectNotFound,
+        그 제안서의 과제 파일이 있는데 읽을 수 없으면 ProjectUnreadable(덮어쓰지 않는다)."""
         found = self.project_of_run(user, run_id)
         if found is not None:
             return found
@@ -177,7 +196,9 @@ class ProjectManager:
         if state is None:
             raise ProjectNotFound(run_id)
         project = rules.auto_project(user, run_id, self._brief(state), self._clock())
-        self.store.save_project(project)
+        if not self.store.create_project(project):
+            # 이미 있는 파일 — 읽히면 그 과제(연결이 빠진 경우), 안 읽히면 ProjectUnreadable
+            project = self.store.load_project(user, project.id)
         return self._resolve(user, project)
 
     def project_of_run(self, user: str, run_id: str) -> Project | None:
@@ -187,9 +208,11 @@ class ProjectManager:
         return None
 
     def migrate(self, *, dry_run: bool = False) -> MigrationReport:
-        """모든 사용자의 기존 제안서를 과제로 (`rra projects migrate`)."""
-        users = proposals = already = created = 0
+        """모든 사용자의 기존 제안서를 과제로 (`rra projects migrate`). 읽지 못하는 과제 파일은
+        건드리지 않고 건수만 알린다."""
+        users = proposals = already = created = unreadable = 0
         for user in self.store.list_users():
+            unreadable += self.unreadable_projects(user)
             states = self._states(user)
             if not states:
                 continue
@@ -198,17 +221,19 @@ class ProjectManager:
             made = self.adopt_orphan_runs(user, dry_run=dry_run)
             created += made
             already += len(states) - made
-        return MigrationReport(users, proposals, already, created, dry_run)
+        return MigrationReport(users, proposals, already, created, dry_run, unreadable)
 
     def revert(self, *, dry_run: bool = False) -> RevertReport:
         """앱이 만들었고 손대지 않은 과제 파일만 지운다 (`rra projects migrate --revert`).
-        제안서·작업 문서는 건드리지 않는다."""
-        users = removed = touched = by_user = 0
+        제안서·작업 문서는 건드리지 않는다. 읽지 못하는 과제 파일도 건드리지 않는다(건수만)."""
+        users = removed = touched = by_user = unreadable = 0
         for user in self.store.list_users():
+            unreadable += self.unreadable_projects(user)
             projects = self.store.list_projects(user)
             if not projects:
                 continue
             users += 1
+            # 연결(DocLink)이 빠졌어도 그 과제를 가리키는 작업 문서가 있으면 손댄 과제다
             pointed = {d.project_id for d in self.store.list_docs(user) if d.project_id}
             for project in projects:
                 if project.origin != "auto":
@@ -219,7 +244,7 @@ class ProjectManager:
                         self.store.delete_project(user, project.id)
                 else:
                     touched += 1
-        return RevertReport(users, removed, touched, by_user, dry_run)
+        return RevertReport(users, removed, touched, by_user, dry_run, unreadable)
 
     # ── 과제 ────────────────────────────────────────────────
     def _resolve(
@@ -265,19 +290,21 @@ class ProjectManager:
         started_on: date | None = None,
         due_on: date | None = None,
     ) -> Project:
-        existing = self.store.list_projects(user)
-        if len(existing) >= self.settings.max_projects:
+        # 상한은 직접 만든 과제만 센다 — 기존 제안서를 옮기며 앱이 만든 과제(auto)는 세지 않는다
+        mine = sum(1 for p in self.store.list_projects(user) if p.origin == "user")
+        if mine >= self.settings.max_projects:
             raise ProjectRejected(f"과제는 {self.settings.max_projects}건까지 만들 수 있습니다.")
-        taken = {p.id for p in existing}
         while True:
-            pid = project_id(self._token())
-            if pid not in taken:
-                break
-        project = rules.new_project(
-            pid, user, title, self._clock(), started_on=started_on, due_on=due_on
-        )
-        self.store.save_project(project)
-        return project
+            project = rules.new_project(
+                project_id(self._token()),
+                user,
+                title,
+                self._clock(),
+                started_on=started_on,
+                due_on=due_on,
+            )
+            if self.store.create_project(project):  # 같은 id 가 이미 있으면 다른 id 로
+                return project
 
     def update_project(
         self,
@@ -303,16 +330,26 @@ class ProjectManager:
         self.store.delete_project(user, project_id)
 
     def find_project_owner(self, project_id: str) -> str | None:
-        """관리자용 — 그 과제의 소유자 키. 없으면 None."""
+        """관리자용 — 그 과제의 소유자 키. 없으면 None. 파일이 있으면 읽을 수 없어도 찾는다."""
         if not is_project_id(project_id):
             return None
         for owner in self.store.list_users():
-            try:
-                self.store.load_project(owner, project_id)
-            except (ProjectNotFound, ValueError):
-                continue
-            return owner
+            if project_id in self.store.project_ids(owner):
+                return owner
         return None
+
+    def owners(self) -> list[str]:
+        """관리자용 — 과제·제안서가 있는 소유자 키 전부."""
+        return list(self.store.list_users())
+
+    def project_brief(self, user: str, project_id: str) -> Project | None:
+        """문서 응답에 붙일 과제의 id·제목만 — 달린 문서는 읽지 않는다(`documents` 는 믿지 말 것).
+        없거나 읽을 수 없으면 None."""
+        try:
+            project = self._load_project(user, project_id)
+        except (ProjectNotFound, ProjectUnreadable):
+            return None
+        return self._resolve(user, project, docs={})
 
     # ── 작업 문서 ───────────────────────────────────────────
     def create_doc(
@@ -378,14 +415,14 @@ class ProjectManager:
         *,
         title: Any = UNSET,
         status: Any = UNSET,
+        base_version: int,
         content: Any = UNSET,
         meta: Any = UNSET,
-        base_version: int | None = None,
     ) -> SavedDoc:
-        """저장 — 바뀐 것이 있을 때만 버전이 하나 오른다. base_version 이 지금 버전과 다르면
-        DocConflict."""
+        """저장 — 바뀐 것이 있을 때만 버전이 하나 오른다. base_version(읽었을 때의 버전)은 꼭 준다 —
+        지금 버전과 다르면 DocConflict (충돌 검사 없이 덮어쓰는 길은 없다)."""
         doc = self.get_doc(user, doc_id)
-        if base_version is not None and base_version != doc.version:
+        if base_version != doc.version:
             raise DocConflict("다른 창에서 먼저 저장했습니다. 새로 불러온 뒤 다시 저장해 주십시오.")
         if status is not UNSET and status not in ("draft", "done"):
             raise DocRejected("문서 상태가 올바르지 않습니다.")
@@ -452,12 +489,14 @@ class ProjectManager:
         return docs
 
     def find_doc_owner(self, doc_id: str) -> str | None:
-        """관리자·공유 확인용 — 그 문서의 소유자 키. 없으면 None."""
+        """관리자·공유 확인용 — 그 문서의 소유자 키. 없으면 None. 읽을 수 없어도 찾는다."""
         if not is_doc_id(doc_id):
             return None
         for owner in self.store.list_users():
             try:
                 self.store.load_doc(owner, doc_id)
+            except DocUnreadable:
+                return owner
             except (DocNotFound, ValueError):
                 continue
             return owner
