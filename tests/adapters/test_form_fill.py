@@ -72,12 +72,12 @@ def _p(inner: str, attrs: str = 'id="1" paraPrIDRef="3" styleIDRef="0"') -> str:
     return f"<hp:p {attrs}>{inner}</hp:p>"
 
 
-def _cell(inner: str, row: int, col: int, row_span: int = 1) -> str:
+def _cell(inner: str, row: int, col: int, row_span: int = 1, col_span: int = 1) -> str:
     return (
         '<hp:tc name="" borderFillIDRef="3"><hp:subList id="">'
         f"{inner}</hp:subList>"
         f'<hp:cellAddr colAddr="{col}" rowAddr="{row}"/>'
-        f'<hp:cellSpan colSpan="1" rowSpan="{row_span}"/>'
+        f'<hp:cellSpan colSpan="{col_span}" rowSpan="{row_span}"/>'
         '<hp:cellSz width="1000" height="300"/>'
         '<hp:cellMargin left="1" right="1" top="1" bottom="1"/></hp:tc>'
     )
@@ -98,6 +98,24 @@ def _table(table_id: int, rows: list[str], cols: int) -> str:
 def _text_p(text: str, char_pr: str = "7") -> str:
     body = f"<hp:t>{text}</hp:t>" if text else "<hp:t/>"
     return _p(f'<hp:run charPrIDRef="{char_pr}">{body}</hp:run>')
+
+
+def _grid(tmp_path, original: bytes, cells: list[tuple[str, ...]], table_id: int = 4) -> None:
+    """글자 격자로 된 표 하나를 가짜 양식 끝에 붙여 원본 폴더에 둔다."""
+    rows = [
+        "".join(_cell(_text_p(t), r, c) for c, t in enumerate(row)) for r, row in enumerate(cells)
+    ]
+    table = _table(table_id, rows, len(cells[0]))
+    (tmp_path / "test_form_original.hwpx").write_bytes(
+        _handmade(original, _p(f'<hp:run charPrIDRef="0">{table}</hp:run>'))
+    )
+
+
+def _table_spec(*sections: dict):
+    return spec_of(sections=[{"kind": "table", **s} for s in sections], inherits=[])
+
+
+INJECT = 'x</hp:t><hp:tab/><b>&amp;&lt; "q"'  # 글자로만 들어가야 하는 값
 
 
 # ── 포트 ───────────────────────────────────────────────────
@@ -201,6 +219,50 @@ def test_special_and_control_characters_are_escaped(renderer):
     verify_hwpx(out)
 
 
+def test_later_lines_and_cloned_rows_are_escaped_too(renderer, original):
+    """여러 문장의 둘째 줄 이후(복제한 단락)·끼워 넣은 단락·복제한 표 행도 escape 를 거친다 —
+    값에 든 태그 글자가 요소가 되지 않는다."""
+    out = renderer.render(
+        spec_of(),
+        {
+            "background": ["첫 줄", INJECT, f"{INJECT}3"],  # 칸: 둘째·셋째 줄은 복제 단락
+            "review": ["가", INJECT],  # 채움용 단락 뒤의 복제 단락
+            "objective": [INJECT, f"{INJECT}2"],  # 머리글 뒤에 끼워 넣는 단락
+            "prior": [{"org": f"줄1\n{INJECT}"}] + [{"org": INJECT, "use": INJECT}] * 3,
+        },
+    )
+    verify_hwpx(out)
+    body = body_paragraphs(out)
+    assert body[4:10] == ["○ 검토배경", "- 가", f"- {INJECT}", "○ 연구목적", INJECT, f"{INJECT}2"]
+    assert tables(out)[0][3] == [f"- 첫 줄\n- {INJECT}\n- {INJECT}3"]
+    prior = tables(out)[1]
+    assert prior[1] == [f"줄1\n{INJECT}", "", ""]
+    assert prior[2:5] == [[INJECT, "", INJECT]] * 3  # 마지막 두 행은 복제한 행
+    raw = section_xml(out)
+    assert "<b>" not in raw and "<hp:tab" not in raw  # 원본에 없던 요소가 생기지 않았다
+    assert raw.count("</hp:t>") == raw.count("<hp:t>")
+    assert raw.count("x&lt;/hp:t&gt;&lt;hp:tab/&gt;&lt;b&gt;&amp;amp;&amp;lt;") == 12
+
+
+def test_tabs_and_line_separators_never_reach_the_text_nodes(tmp_path, renderer):
+    """탭은 공백으로, 줄 나눔 문자(CR·NEL·U+2028·U+2029)는 줄바꿈(=단락)으로 — 원본·정리본 모두."""
+    values = {
+        "project": "한\t줄\r\n칸",
+        "background": ["하나\t둘", "셋\u2028넷\r다섯"],
+        "prior": [{"org": "가\t나\r다\u2028라\u2029마\x85바", "content": "\t\r\n "}],
+    }
+    for made in (renderer, FormFillRenderer(tmp_path / "none")):
+        out = made.render(spec_of(), values)
+        raw = section_xml(out)
+        for ch in ("\t", "\r", "\u2028", "\u2029", "\x85"):
+            assert ch not in raw.split("<hp:p ", 2)[2], repr(ch)  # 본문 어디에도 없다
+        cells = [c for table in tables(out) for row in table for c in row]
+        assert "한 줄 칸" in cells
+        assert "가 나\n다\n라\n마\n바" in cells
+        assert any(c.endswith("하나 둘\n- 셋\n- 넷\n- 다섯") for c in cells)
+    assert tables(renderer.render(spec_of(), values))[1][1] == ["가 나\n다\n라\n마\n바", "", ""]
+
+
 def test_output_opens_again_with_the_hwpx_library(renderer):
     from hwpx.document import HwpxDocument
 
@@ -223,11 +285,172 @@ def test_table_rows_are_cloned_when_the_original_runs_out(renderer, original):
     verify_hwpx(out)
 
 
-def test_cloned_rows_do_not_copy_text_from_the_source_row(renderer):
-    out = renderer.render(
-        spec_of(), {"prior": [{"org": "가"}, {"org": "나", "use": "남는 글"}, {"org": "다"}]}
+def test_cloned_rows_do_not_copy_text_from_the_source_row(tmp_path, original):
+    """원본의 마지막 자료 행에 인쇄 글자가 있어도, 복제한 행의 빈 열에는 그 글자가 따라오지 않는다.
+    원본 행 자체는 값이 비면 그대로다(인쇄 글자는 양식의 것)."""
+    _grid(tmp_path, original, [("이름", "비고"), ("", ""), ("", "인쇄된 안내")])
+    spec = _table_spec(
+        {
+            "key": "items",
+            "title": "내역",
+            "anchor": {"label": "이름"},
+            "columns": [{"key": "name", "title": "이름"}, {"key": "note", "title": "비고"}],
+        }
     )
-    assert tables(out)[1][3] == ["다", "", ""]  # 복제한 행의 빈 열은 비어 있다
+    rows = [
+        {"name": "가", "note": "ㄱ"},
+        {"name": "나"},
+        {"name": "다"},
+        {"name": "라", "note": "ㄹ"},
+    ]
+    out = FormFillRenderer(tmp_path).render(spec, {"items": rows})
+    assert tables(out)[-1] == [
+        ["이름", "비고"],
+        ["가", "ㄱ"],
+        ["나", "인쇄된 안내"],  # 원본 행 — 빈 값은 원본 칸 그대로
+        ["다", ""],  # 복제한 행 — 원본 행의 글자를 물려받지 않는다
+        ["라", "ㄹ"],
+    ]
+
+
+def test_two_row_repeat_sections_on_one_table_are_refused(tmp_path, original):
+    """한 표를 행 반복 항목 둘이 가리키면(위 항목이 footer_rows 로 아래를 뺀 꼴) 저마다 행을 늘려
+    행 수·행 주소가 어긋난 표가 된다 — 조용히 내보내지 않고 등록 정보 오류로 거부한다."""
+    _grid(tmp_path, original, [("이름", "값"), ("", ""), ("", ""), ("", ""), ("", "")])
+    columns = [{"key": "name", "title": "이름"}, {"key": "value", "title": "값"}]
+    spec = _table_spec(
+        {
+            "key": "upper",
+            "title": "위",
+            "anchor": {"label": "이름", "footer_rows": 2},
+            "columns": columns,
+        },
+        {
+            "key": "lower",
+            "title": "아래",
+            "anchor": {"label": "이름", "row": 3},
+            "columns": columns,
+        },
+    )
+    renderer = FormFillRenderer(tmp_path)
+    assert renderer.unfilled(spec) == ["upper", "lower"]
+    four = [{"name": f"행{n}", "value": str(n)} for n in range(4)]
+    for values in (
+        {"upper": four, "lower": four},  # 양쪽 다 2행씩 넘침
+        {"upper": four, "lower": four[:3]},  # 넘치는 행 수가 다름
+        {"upper": four[:1]},  # 넘치지 않아도 등록 정보는 같은 오류다
+    ):
+        with pytest.raises(FormRegistryConflict, match="한 표를 행 반복 항목 둘이.*upper, lower"):
+            renderer.render(spec, values)
+
+
+def test_fixed_rows_below_a_growing_row_repeat_section_stay_in_place(tmp_path, original):
+    """한 표에 행 반복 항목 하나 + 정해진 행 항목은 된다 — 위가 늘어도 아래 값은 제 행에 든다."""
+    _grid(tmp_path, original, [("이름", "값"), ("", ""), ("월별", ""), ("누계", "")])
+    spec = _table_spec(
+        {
+            "key": "items",
+            "title": "내역",
+            "anchor": {"label": "이름", "footer_rows": 2},
+            "columns": [{"key": "name", "title": "이름"}, {"key": "value", "title": "값"}],
+        },
+        {
+            "key": "progress",
+            "title": "공정",
+            "anchor": {"label": "이름", "row": 2},
+            "rows": [{"key": "monthly", "title": "월별"}, {"key": "total", "title": "누계"}],
+            "columns": [{"key": "value", "title": "값", "col": 1}],
+        },
+    )
+    renderer = FormFillRenderer(tmp_path)
+    assert renderer.unfilled(spec) == []
+    out = renderer.render(
+        spec,
+        {
+            "items": [{"name": f"행{n}", "value": str(n)} for n in range(3)],
+            "progress": {"monthly": {"value": "30"}, "total": {"value": "90"}},
+        },
+    )
+    assert tables(out)[-1] == [
+        ["이름", "값"],
+        ["행0", "0"],
+        ["행1", "1"],
+        ["행2", "2"],
+        ["월별", "30"],
+        ["누계", "90"],
+    ]
+    attrs = table_attrs(out)[-1]
+    assert attrs["rowCnt"] == 6
+    assert [row for row, col, _span in attrs["cells"] if col == 0] == [0, 1, 2, 3, 4, 5]
+
+
+def test_sample_clearing_stops_at_the_registered_fixed_rows(tmp_path, original):
+    """`sample: true` + 정해진 행: 등록한 행까지만 예시를 지운다 — 그 아래 인쇄 글자는 그대로."""
+    _grid(
+        tmp_path,
+        original,
+        [
+            ("비목", "금액"),
+            ("인건비", "예시 1"),
+            ("직접비", "예시 2"),
+            ("합계", "인쇄된 합계 안내"),
+        ],
+    )
+    spec = _table_spec(
+        {
+            "key": "budget",
+            "title": "총괄표",
+            "anchor": {"label": "비목", "sample": True},
+            "rows": [{"key": "labor", "title": "인건비"}, {"key": "direct", "title": "직접비"}],
+            "columns": [{"key": "amount", "title": "금액", "col": 1}],
+        }
+    )
+    renderer = FormFillRenderer(tmp_path)
+    head = ["비목", "금액"]
+    assert tables(renderer.render(spec, {}))[-1] == [
+        head,
+        ["인건비", ""],
+        ["직접비", ""],
+        ["합계", "인쇄된 합계 안내"],
+    ]
+    out = renderer.render(spec, {"budget": {"labor": {"amount": "100"}}})
+    assert tables(out)[-1] == [
+        head,
+        ["인건비", "100"],
+        ["직접비", ""],
+        ["합계", "인쇄된 합계 안내"],
+    ]
+
+
+def test_two_columns_on_one_merged_cell_are_a_render_rejection(tmp_path, original):
+    """두 열이 같은(병합된) 칸을 가리키면 — 행을 복제하는 길에서도 포트의 거부 예외로 나온다."""
+    from rra.application.ports.renderer import RenderRejected
+
+    head = "".join(_cell(_text_p(t), 0, c) for c, t in enumerate(("이름", "값 가", "값 나")))
+    row = _cell(_text_p(""), 1, 0) + _cell(_text_p(""), 1, 1, col_span=2)
+    table = _table(3, [head, row], 3)
+    (tmp_path / "test_form_original.hwpx").write_bytes(
+        _handmade(original, _p(f'<hp:run charPrIDRef="0">{table}</hp:run>'))
+    )
+    spec = _table_spec(
+        {
+            "key": "items",
+            "title": "내역",
+            "anchor": {"label": "이름"},
+            "columns": [
+                {"key": "name", "title": "이름", "col": 0},
+                {"key": "a", "title": "값 가", "col": 1},
+                {"key": "b", "title": "값 나", "col": 2},
+            ],
+        }
+    )
+    renderer = FormFillRenderer(tmp_path)
+    assert renderer.unfilled(spec) == ["items"]
+    rows = [{"name": "하나", "a": "1", "b": "2"}, {"name": "둘", "a": "3", "b": "4"}]
+    for values in ({"items": rows}, {"items": rows[:1]}, {"items": [{"a": "같음", "b": "같음"}]}):
+        with pytest.raises(RenderRejected) as err:  # EditConflict 가 그대로 새지 않는다
+            renderer.render(spec, values)
+        assert isinstance(err.value, FormRegistryConflict)
 
 
 def test_a_merged_cell_above_grows_with_the_cloned_rows(tmp_path, original):
@@ -475,6 +698,24 @@ def test_two_sections_on_one_cell_are_a_registry_conflict(renderer):
     assert renderer.unfilled(spec) == ["project", "background"]
 
 
+def test_overlap_is_caught_even_when_both_sections_carry_the_same_text(renderer):
+    """같은 칸을 두 항목이 가리킬 때 값이 글자까지 같아도 합쳐지지 않는다 (사전 점검도 잡는다)."""
+    data = spec_of().model_dump(by_alias=True, exclude_none=True)
+    twin = {
+        "key": "project_again",
+        "title": "연구과제명(다시)",
+        "kind": "text",
+        "anchor": {"label": "연구과제명", "fill": "right"},
+    }
+    data["sections"] = [*data["sections"][:2], twin, *data["sections"][2:]]
+    spec = FormSpec.model_validate(data)
+    assert renderer.unfilled(spec) == ["project", "project_again"]
+    with pytest.raises(FormRegistryConflict, match="project, project_again"):
+        renderer.render(spec, {"project": "같은 글", "project_again": "같은 글"})
+    out = renderer.render(spec, {"project": "한쪽만"})  # 한 항목만 값이 있으면 겹치지 않는다
+    assert tables(out)[0][0] == ["연구과제명", "한쪽만"]
+
+
 def test_unknown_values_are_rejected_before_rendering(renderer):
     from rra.domain.rules.forms import FormValueError
 
@@ -515,6 +756,70 @@ def test_original_the_library_will_not_save_is_refused(tmp_path, original):
     )
     with pytest.raises(RenderedXmlInvalid, match="저장할 수 없습니다"):
         FormFillRenderer(tmp_path).render(spec, {"a": "값"})
+
+
+# ── 보안 F 의 마지막 단계 (빠지면 실패하는 시험) ─────────────
+def test_output_is_reparsed_before_it_leaves_the_renderer(tmp_path, renderer, monkeypatch):
+    """render() 는 내보내기 직전에 결과를 다시 파싱한다 — 그 검사가 거부하면 결과도 없다."""
+    import rra.adapters.rendering.form_fill as module
+
+    seen: list[bytes] = []
+
+    def spy(data: bytes):
+        seen.append(data)
+        return verify_hwpx(data)
+
+    monkeypatch.setattr(module, "verify_hwpx", spy)
+    out = renderer.render(spec_of(), VALUES)
+    assert seen[-1] == out and len(seen) == 2  # 원본 한 번 + 결과 한 번
+    outline = FormFillRenderer(tmp_path / "none").render(spec_of(), VALUES)
+    assert seen[-1] == outline and len(seen) == 3  # 정리본도 결과를 다시 파싱한다
+
+    def refuse_output(data: bytes):
+        if (
+            b"\xea\xb0\x80\xec\xa7\x9c \xea\xb3\xbc\xec\xa0\x9c"
+            in _parts(data)["Contents/section0.xml"]
+        ):
+            raise RenderedXmlInvalid("결과 거부")  # "가짜 과제" 가 든 것 = 채운 결과
+        return verify_hwpx(data)
+
+    monkeypatch.setattr(module, "verify_hwpx", refuse_output)
+    for made in (renderer, FormFillRenderer(tmp_path / "none")):
+        with pytest.raises(RenderedXmlInvalid, match="결과 거부"):
+            made.render(spec_of(), VALUES)
+
+
+def test_oversized_original_is_refused(renderer, monkeypatch):
+    import rra.adapters.rendering.form_fill as module
+
+    monkeypatch.setattr(module, "MAX_ORIGINAL_BYTES", 100)
+    with pytest.raises(RenderedXmlInvalid, match="너무 큽니다"):
+        renderer.render(spec_of(), VALUES)
+    with pytest.raises(RenderedXmlInvalid, match="너무 큽니다"):
+        renderer.unfilled(spec_of())
+
+
+def test_changed_package_contents_are_refused(renderer, monkeypatch):
+    """채운 뒤 zip 의 파일 구성이 원본과 다르면 내보내지 않는다."""
+    real_open = FormFillRenderer._open
+
+    class Shifted:
+        def __init__(self, pkg):
+            self._pkg = pkg
+
+        def __getattr__(self, name):
+            return getattr(self._pkg, name)
+
+        def files(self):
+            return [*self._pkg.files(), "Contents/extra.xml"]  # 저장 뒤에는 없는 파일
+
+    def shifted_open(self, spec):
+        pkg, docs = real_open(self, spec)
+        return Shifted(pkg), docs
+
+    monkeypatch.setattr(FormFillRenderer, "_open", shifted_open)
+    with pytest.raises(RenderedXmlInvalid, match="구성이 바뀌었습니다"):
+        renderer.render(spec_of(), VALUES)
 
 
 # ── 정리본 모드 ────────────────────────────────────────────
@@ -590,20 +895,24 @@ def test_scanner_refuses_what_it_cannot_read_safely():
             Doc(xml)
 
 
-def test_edits_apply_once_and_refuse_overlap():
+def test_edits_refuse_overlap_and_silent_merging():
     xml = "0123456789"
-    edits = [
-        Edit(2, 4, "AB", "x"),
-        Edit(2, 4, "AB", "y"),
-        Edit(4, 4, "+", "z"),
-        Edit(8, 9, "", "w"),
-    ]
+    edits = [Edit(2, 4, "AB", "x"), Edit(4, 4, "+", "z"), Edit(8, 9, "", "w")]
     assert apply_edits(xml, edits) == "01AB+45679"
     with pytest.raises(EditConflict) as err:
         apply_edits(xml, [Edit(2, 5, "A", "x"), Edit(4, 6, "B", "y")])
     assert err.value.owners == ("x", "y")
     with pytest.raises(EditConflict):
         apply_edits(xml, [Edit(3, 3, "A", "x"), Edit(3, 3, "B", "y")])
+    # 글자까지 같은 교체가 둘이면 합치지 않고 겹침으로 본다 (같은 항목이 낸 것이어도)
+    for other in ("y", "x"):
+        with pytest.raises(EditConflict):
+            apply_edits(xml, [Edit(2, 4, "AB", "x"), Edit(2, 4, "AB", other)])
+    # 함께 써도 되는 교체(줄 배치 캐시 지우기)만 한 번으로 친다
+    shared = [Edit(2, 4, "", "x", shared=True), Edit(2, 4, "", "y", shared=True)]
+    assert apply_edits(xml, shared) == "01456789"
+    with pytest.raises(EditConflict):
+        apply_edits(xml, [Edit(2, 4, "", "x", shared=True), Edit(2, 4, "", "y")])
 
 
 # ── 실물 양식 (파일이 있을 때만 — 양식 원본은 저장소에 없다) ──────────────

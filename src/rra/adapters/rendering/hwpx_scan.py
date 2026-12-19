@@ -103,12 +103,14 @@ class Ch:
 
 @dataclass(frozen=True, slots=True)
 class Edit:
-    """원문 [start, end) 을 text 로 바꾼다 (text 는 escape 를 거쳐 XML 로 쓸 수 있는 글)."""
+    """원문 [start, end) 을 text 로 바꾼다 (text 는 escape 를 거쳐 XML 로 쓸 수 있는 글).
+    shared = 여러 항목이 함께 내도 되는 교체(줄 배치 캐시 지우기) — 그 밖의 같은 교체는 겹침이다."""
 
     start: int
     end: int
     text: str
     owner: str = ""
+    shared: bool = False
 
 
 class Doc:
@@ -255,10 +257,14 @@ def groups(chars: list[Ch]) -> list[tuple[int, int]]:
 
 
 def apply_edits(xml: str, edits: Iterable[Edit]) -> str:
-    """교체 목록을 한 번에 적용. 같은 교체는 한 번만, 겹치면 EditConflict."""
+    """교체 목록을 한 번에 적용. 겹치면 EditConflict — 글자까지 같은 교체가 둘이어도 겹침이다
+    (두 항목이 한 칸을 가리키거나, 한 표를 두 항목이 늘리는 경우를 조용히 합치지 않는다).
+    함께 써도 되는 교체(shared — 줄 배치 캐시 지우기)만 한 번으로 친다."""
     unique: dict[tuple[int, int, str], Edit] = {}
     for e in edits:
-        unique.setdefault((e.start, e.end, e.text), e)
+        seen = unique.setdefault((e.start, e.end, e.text), e)
+        if seen is not e and not (seen.shared and e.shared):
+            raise EditConflict([seen.owner, e.owner])
     ordered = sorted(unique.values(), key=lambda e: (e.start, e.end))
     out: list[str] = []
     pos = 0

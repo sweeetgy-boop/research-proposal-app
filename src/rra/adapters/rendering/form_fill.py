@@ -84,9 +84,19 @@ class _NotFound(Exception):
     """등록 정보의 칸 위치를 원본에서 찾지 못했다 (또는 그 칸을 글만 바꿔 채울 수 없다)."""
 
 
+_LINE_BREAKS = re.compile("\r\n?|[\u0085\u2028\u2029]")  # 줄 나눔 문자는 모두 줄바꿈 하나로
+
+
 def _clean(value: object) -> str:
-    """값 → 넣을 글: XML 금지 문자 제거 + 굵은 글씨 표식 문자 제거. escape 는 넣는 자리에서."""
-    return hwpx_bold.strip_marks(sanitize(value))
+    """값 → 넣을 글: XML 금지 문자 제거 + 굵은 글씨 표식 문자 제거, 탭은 공백으로·줄 나눔 문자
+    (CR·NEL·U+2028·U+2029)는 줄바꿈으로. 글 노드(<hp:t>)에 탭·줄 나눔 문자를 그대로 넣지 않는다 —
+    줄바꿈은 넣는 쪽이 단락으로 나눈다. escape 는 넣는 자리에서."""
+    text = hwpx_bold.strip_marks(sanitize(value))
+    return _LINE_BREAKS.sub("\n", text).replace("\t", " ")
+
+
+def _clean_lines(value: object) -> list[str]:
+    return [ln.strip() for ln in _clean(value).split("\n") if ln.strip()]
 
 
 def _clean_values(spec: FormSpec, values: Mapping[str, Any]) -> dict[str, Any]:
@@ -96,9 +106,9 @@ def _clean_values(spec: FormSpec, values: Mapping[str, Any]) -> dict[str, Any]:
         if s.kind == "text":
             out[s.key] = " ".join(_clean(v).split())
         elif s.kind == "paragraphs":
-            out[s.key] = [t for t in (_clean(x).strip() for x in v) if t]
-        elif s.kind == "table":
-            out[s.key] = [{k: _clean(t).strip() for k, t in row.items()} for row in v]
+            out[s.key] = [ln for x in v for ln in _clean_lines(x)]
+        elif s.kind == "table":  # 칸 안의 줄바꿈은 칸을 채울 때 단락으로 나눈다
+            out[s.key] = [{k: "\n".join(_clean_lines(t)) for k, t in row.items()} for row in v]
         else:
             out[s.key] = v  # choice 는 등록된 key, blank 는 빈칸
     return out
@@ -130,14 +140,14 @@ class FormFillRenderer:
         if self.mode(spec) != "original":
             return []
         docs = self._open(spec)[1]
-        missing: list[str] = []
+        missing: list[str] = [k for keys in _shared_repeat_tables(docs, spec) for k in keys]
         edits: dict[int, list[Edit]] = {}
         for section in spec.sections:
-            if section.kind == "blank":
+            if section.kind == "blank" or section.key in missing:
                 continue
             try:
                 _plan(docs, section, _probe(section), edits, probe=True)
-            except _NotFound:
+            except (_NotFound, FormRegistryConflict):
                 missing.append(section.key)
         for i, (_path, doc) in enumerate(docs):
             try:
@@ -184,6 +194,11 @@ class FormFillRenderer:
     def _fill(self, spec: FormSpec, values: Mapping[str, Any]) -> bytes:
         pkg, docs = self._open(spec)
         before = sorted(pkg.files())
+        clashes = _shared_repeat_tables(docs, spec)
+        if clashes:
+            raise FormRegistryConflict(
+                f"{spec.id}: 한 표를 행 반복 항목 둘이 가리킵니다: {', '.join(clashes[0])}"
+            )
         edits: dict[int, list[Edit]] = {}
         missing: list[str] = []
         for section in spec.sections:
@@ -225,6 +240,23 @@ class FormFillRenderer:
 
 # ── 칸 찾기 ────────────────────────────────────────────────
 Docs = Sequence[tuple[str, Doc]]
+
+
+def _shared_repeat_tables(docs: Docs, spec: FormSpec) -> list[list[str]]:
+    """한 표를 가리키는 행 반복 표 항목(정해진 행이 없는 것)이 둘 이상인 묶음 — 등록 정보의 오류.
+
+    두 항목이 저마다 행을 복제하면 행 수·행 주소를 따로 고쳐 깨진 표가 된다. 한 표에 행 반복 항목은
+    하나만 둔다(정해진 행(rows)이 있는 항목은 행을 늘리지 않으므로 같은 표에 함께 있어도 된다)."""
+    owners: dict[tuple[int, int], list[str]] = {}
+    for section in spec.sections:
+        if section.kind != "table" or section.rows:
+            continue
+        try:
+            i, _doc, tbl, _first = _table_rows(docs, section)
+        except _NotFound:
+            continue
+        owners.setdefault((i, tbl.start), []).append(section.key)
+    return [keys for keys in owners.values() if len(keys) > 1]
 
 
 def _clears_sample(section: FormSection) -> bool:
@@ -366,7 +398,7 @@ def _drop_lineseg(doc: Doc, p: Node, owner: str, edits: list[Edit]) -> None:
     node: Node | None = p
     while node is not None:
         for cache in node.kids(LINESEG):
-            edits.append(Edit(cache.start, cache.end, "", owner))
+            edits.append(Edit(cache.start, cache.end, "", owner, shared=True))
         node = node.up(P)
 
 
@@ -676,10 +708,12 @@ def _plan_table(
         raise _NotFound("자료 행 없음")
     clear = bool(anchor and anchor.sample)
     rows: list[Mapping[str, str]] = list(value)
+    # 예시를 지우는 범위: 정해진 행이 있으면 등록한 행까지만 — 그 아래 행의 인쇄 글자는 양식의 것
+    owned = len(section.rows) if section.rows else available
     for n in range(available):
         if n < len(rows):
             _fill_row(doc, trs[first + n], section, rows[n], owner, out, clear=clear)
-        elif clear and not probe:
+        elif clear and not probe and n < owned:
             _fill_row(doc, trs[first + n], section, {}, owner, out, clear=True)
     extra = rows[available:]
     if extra:
@@ -716,7 +750,10 @@ def _clone_rows(
             edit = sub.attr_edit(tc.child("hp:cellAddr"), "rowAddr", str(row_addr + k), owner)
             if edit is not None:
                 sub_edits.append(edit)
-        made.append(apply_edits(row_xml, sub_edits))
+        try:
+            made.append(apply_edits(row_xml, sub_edits))
+        except EditConflict as exc:  # 두 열이 같은(병합된) 칸을 가리킨다
+            raise FormRegistryConflict(f"{owner}: 표의 두 열이 같은 칸을 가리킵니다.") from exc
     count = len(extra)
     edits.append(Edit(source.end, source.end, "".join(made), owner))
 

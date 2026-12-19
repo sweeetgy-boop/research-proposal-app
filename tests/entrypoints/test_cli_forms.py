@@ -1,4 +1,4 @@
-"""`rra forms list` (ADR 0090) — 등록된 서식과 양식 원본 유무. 원본 내용은 읽지 않는다."""
+"""`rra forms list` (ADR 0090) — 등록된 서식과 양식 원본 유무. 원본은 칸 위치만 확인한다."""
 
 from __future__ import annotations
 

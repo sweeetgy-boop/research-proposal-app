@@ -41,19 +41,20 @@ KIND_LABEL: dict[str, str] = {
     "blank": "비워 둠",
 }
 
-_KEY = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
-_FORM_ID = re.compile(r"^[a-z][a-z0-9_]{1,39}$")
-_ORIGINAL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}\.hwpx$")
+# 식별자는 fullmatch 로만 본다 — `$` 는 끝의 줄바꿈 앞에서도 맞는다("abc\n" 통과)
+_KEY = re.compile(r"[a-z][a-z0-9_]{0,39}")
+_FORM_ID = re.compile(r"[a-z][a-z0-9_]{1,39}")
+_ORIGINAL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}\.hwpx")
 MAX_TITLE = 80
 
 
 def is_form_id(value: object) -> bool:
     """서식 id 꼴인가 — 소문자·숫자·밑줄(파일 이름·주소 조각으로 안전)."""
-    return isinstance(value, str) and _FORM_ID.match(value) is not None
+    return isinstance(value, str) and _FORM_ID.fullmatch(value) is not None
 
 
 def _key(value: str, what: str) -> str:
-    if not _KEY.match(value or ""):
+    if not _KEY.fullmatch(value or ""):
         raise ValueError(f"{what} key 는 소문자로 시작하는 소문자·숫자·밑줄 40자까지: {value!r}")
     return value
 
@@ -286,7 +287,7 @@ class FormSpec(_Model):
     @field_validator("original")
     @classmethod
     def _check_original(cls, value: str) -> str:
-        if value and not _ORIGINAL.match(value):
+        if value and not _ORIGINAL.fullmatch(value):
             raise ValueError("original 은 폴더 없는 .hwpx 파일 이름만 적습니다.")
         return value or ""
 

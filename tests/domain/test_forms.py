@@ -34,6 +34,26 @@ def test_spec_rejects_unknown_keys_and_bad_names():
         spec_of(sections=[])
 
 
+@pytest.mark.parametrize("tail", ["\n", "\r\n", " ", "\x00"])
+def test_identifiers_do_not_let_a_trailing_newline_through(tail):
+    """`^…$` 는 끝의 줄바꿈 앞에서도 맞는다 — 식별자는 처음부터 끝까지 맞아야 한다."""
+    from rra.domain.models.form import is_form_id
+
+    assert is_form_id("abc") and not is_form_id("abc" + tail)
+    with pytest.raises(ValidationError):
+        spec_of(id="test_form" + tail)
+    with pytest.raises(ValidationError):
+        spec_of(original="test_form_original.hwpx" + tail)
+    with pytest.raises(ValidationError):
+        spec_of(doc_kind="proposal" + tail)
+    with pytest.raises(ValidationError):
+        _spec([_section(key="a" + tail)])
+    with pytest.raises(ValidationError):
+        _spec([_section()], inherits=[{"from": "proposal" + tail, "map": {"title": "a"}}])
+    with pytest.raises(ValidationError):
+        _spec([_section()], inherits=[{"from": "proposal", "map": {"title" + tail: "a"}}])
+
+
 def test_titles_stay_short_so_regulation_text_is_not_copied():
     with pytest.raises(ValidationError, match="80자"):
         _spec([_section(title="가" * 81)])

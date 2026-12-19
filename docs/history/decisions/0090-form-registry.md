@@ -43,6 +43,12 @@
 - **칸을 못 찾으면**: 값이 있는 항목이면 `FormFillIncomplete`(채우지 못한 항목 key 목록, 문서 내용은 메시지에 없음)로
   거부한다 — 내용이 빠진 문서를 내보내지 않는다. 값이 빈 항목은 막지 않는다. 미리 보는 길은
   `FormRendererPort.unfilled(spec)` → `rra forms list` 의 "칸 확인 필요 n건".
+- **겹침은 합치지 않는다**: 두 항목이 같은 칸을 가리키면 값이 글자까지 같아도 `FormRegistryConflict` 로 거부한다
+  (함께 써도 되는 교체는 줄 배치 캐시 지우기뿐). 한 표를 가리키는 행 반복 표 항목은 하나만 — 둘이면 저마다 행을
+  늘려 행 수·행 주소가 어긋나므로 값과 무관하게 거부한다(정해진 행 항목은 같은 표에 함께 있어도 된다). 두 열이 같은
+  병합 칸을 가리키는 것도 같은 예외다. 사전 점검(`unfilled`)이 같은 것을 알린다.
+- **글자 정리**: XML 금지 문자 제거에 더해 탭은 공백으로, 줄 나눔 문자(CR·NEL·U+2028·U+2029)는 줄바꿈으로 바꾼다.
+  줄바꿈은 글 노드에 넣지 않고 단락으로 나눈다. 식별자(서식 id·항목 key·원본 파일 이름)는 처음부터 끝까지 맞아야 한다.
 - **이어받기**는 도메인 규칙(`carry_over`): 등록 정보의 `inherits {from: 문서 종류, map: {원본 항목: 이 서식 항목}}` 대로
   옮기고, 없는 값·모양이 다른 값은 빈칸. 여러 문장 항목은 여러 원본을 차례로 잇는다.
 - **제안서(별지 제2호)는 기존 렌더러 그대로**: 등록 정보에는 메타 정보와 항목 구조만 두고 `renderer: proposal`.
@@ -71,7 +77,7 @@
 - 새 모듈: `domain/models/form.py`, `domain/rules/forms.py`, `application/ports/form_renderer.py`,
   `application/usecases/list_forms.py`, `adapters/rendering/form_fill.py`·`hwpx_scan.py`,
   `config_loader.forms_config`, `composition.build_forms`·`build_form_renderer`·`build_list_forms`, `rra forms list`.
-- 시험 +95 (도메인 41 · 어댑터 35 · 설정 14 · 유스케이스 3 · CLI 2) + 포트 일치 시험에 두 줄. import-linter 계약 10건 그대로
+- 시험 +109 (도메인 45 · 어댑터 45 · 설정 14 · 유스케이스 3 · CLI 2) + 포트 일치 시험에 두 줄. import-linter 계약 10건 그대로
   (새 모듈은 기존 패키지 아래라 기존 계약에 걸린다).
 - **실물 원본 대조(2026-12-19, 로컬)**: 규정 HWP 에서 다시 만든 양식 원본 9종 + 제안서 원본을 원본 폴더에 두고 확인 —
   10종 모두 "못 찾은 칸 0건"(`rra forms list`), 원본 모드 8종은 항목마다 표식 값을 넣어 들어간 자리를 눈으로 대조했고

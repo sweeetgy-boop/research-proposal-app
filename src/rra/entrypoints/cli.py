@@ -3279,7 +3279,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     forms = sub.add_parser("forms", help="서식 등록 (ADR 0090) — config/forms/*.yaml")
     forms_sub = forms.add_subparsers(dest="forms_cmd", required=True)
-    fl = forms_sub.add_parser("list", help="등록된 서식과 양식 원본 유무 (원본 내용은 읽지 않는다)")
+    fl = forms_sub.add_parser(
+        "list",
+        help="등록된 서식과 양식 원본 유무 (원본은 칸 위치만 확인, 내용은 출력하지 않는다)",
+    )
     fl.add_argument("--json", action="store_true")
     fl.set_defaults(handler=cmd_forms_list)
 
