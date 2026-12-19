@@ -1,0 +1,112 @@
+# ADR 0092 — 과제 폴더·작업 문서와 기능 확장 지점 (2026-12-19, feat/project-folder)
+
+## 맥락
+지금까지 앱이 다루는 문서는 제안서(run) 하나였다. 기능 확장으로 한 연구과제에 타당성 검토서·연구계획서·예상 성과·
+특허 문서·발표자료·보고서가 붙는다. 소유자 지시:
+
+- "내 제안서"를 "내 과제"로 넓힌다. 한 과제 아래에 문서를 묶고 현재 단계와 다음 기한을 한 화면에 보인다.
+- 기존 제안서는 각각 과제 하나로 자동으로 옮긴다 — 백업 후, 자료 손실 없이, 되돌릴 수 있게. 옮긴 건수를 보고한다.
+- 과제·단계·문서 연결은 도메인 모델로 두고 저장은 기존 저장소 포트를 넓혀 쓴다.
+
+그리고 뒤따르는 기능 열두 개(B1~B8, C1~C4)가 병렬로 들어온다. 조립(`composition.build_api`)·REST(`app.py`)·공용 계정
+호출 분류표(`guest_cap`)·설정 로더를 기능마다 고치면 매번 충돌이 난다(웹 쪽은 ADR 0091 이 같은 문제를 풀었다).
+
+## 선택지
+**저장 위치**
+1. SQLite 에 새 표 — 조회는 편하지만 DB 는 수집 문서 전용이고(마이그레이션 번호·백업 경로가 따로), 제안서는 파일이다.
+   과제만 DB 에 두면 백업·복원·소유자 격리 규칙이 두 벌이 된다.
+2. **run 저장소 포트를 넓혀 같은 폴더에** — `runs/<소유자>/_projects/`, `_docs/`. 소유자 격리(폴더 = 소유자)·권한(700/600)·
+   백업 묶음(ADR 0087)이 그대로 따라온다.
+
+**기존 제안서 옮기기**
+1. 제안서 파일(state.json)에 `project_id` 를 적는다 — 제안서 파일을 고쳐야 하고 되돌리기가 "고친 것을 다시 고치기"가 된다.
+2. **과제 파일이 제안서를 가리킨다** — 제안서 파일은 읽기만 한다. 되돌리기 = 과제 파일을 지우는 것.
+
+**기능을 꽂는 방식**
+1. 기능마다 `build_api`·`create_app` 인자를 늘린다(지금까지의 방식) — 열두 번의 충돌.
+2. **모듈 찾기** — 정해진 패키지에 모듈 하나를 두면 조립·경로가 찾아서 부른다(웹의 `features/*/feature.tsx` 와 같은 생각).
+
+## 결정
+### 과제 폴더
+- **모델**(`domain/models/project.py`) `Project{id, user, title, started_on, due_on, documents: DocLink[], origin, edited,
+  title_edited …}`, `DocLink{doc_id, kind, title, status, source: run|doc, updated_at}`, `WorkDoc{id, user, project_id, kind,
+  form_id, title, status: draft|done, content, version, meta …}`, `DocKind`(14종), `ProjectStage`(제안→검토→계획→수행→완료),
+  `Deadline{key, label, date, basis}`. 문서 종류는 **읽을 때는 꼴만 보고 만들 때만 목록을 본다** — 나중 버전이 더한 종류가
+  저장돼 있어도(배포를 되돌린 뒤에도) 과제가 열린다.
+- **규칙**(순수 함수) `rules/project_stage.stage_of`(표는 아래), `rules/project_ids`(`p-`/`d-` + 12자, 첨부 파일 이름),
+  `rules/project_deadlines`(날짜순 합치기·다음 기한, 같은 key 는 오류), `rules/project_docs`(문서 달기·떼기, 읽을 때 채우기,
+  같은 내용 저장은 새 버전 없음, 소유자만 읽고 고침, 되돌리기 대상 판정).
+
+  | 단계 | 조건 (위에서부터 먼저 맞는 것) |
+  |---|---|
+  | 완료 | 완료예정일이 있고 오늘이 그 날을 지났다 |
+  | 수행 | 착수일이 있고 오늘이 그 날이거나 지났다, 또는 보고서가 달려 있다 |
+  | 계획 | 연구계획서·계획서 자체평가가 달려 있다 |
+  | 검토 | 타당성 검토서가 달려 있다 |
+  | 제안 | 그 밖 |
+
+- **저장** `RunStorePort` 에 `save/load/list/delete_project`, `save/load/list/delete_doc`, `doc_versions`,
+  `load_doc_version`, `save/load/list_doc_file(s)` 를 더했다(구현 3개: 파일·가짜 모드·시험 대역). 파일 배치
+  `runs/<소유자>/_projects/<id>.json`, `runs/<소유자>/_docs/<id>/{doc.json, versions/vN.json, files/<이름>}`.
+  `_` 로 시작하는 폴더는 run 이 아니다: run 목록·`rra runs active`·보존 기간 삭제(`rra runs purge`)는 보지 않고, 백업
+  묶음·복원에는 함께 들어간다(run 수에는 세지 않는다).
+- **서비스** `application/services/project_manager.py ProjectManager` — RunManager 와 따로. 메서드는 모두 동기 함수다
+  (한 요청 안에서 읽고 쓰는 사이에 다른 요청이 끼어들지 않는다).
+- **기존 제안서** 과제에 달리지 않은 제안서는 **목록을 볼 때**(`GET /v1/projects`) 과제 하나씩에 들어간다
+  (`adopt_orphan_runs`). 어느 진입점(웹·CLI·MCP·Streamlit)에서 만든 제안서든 같은 길이다. 과제 id 는 제안서 번호에서
+  정해져(`project_id_for_run`) 두 번 옮겨도, 여러 프로세스가 동시에 옮겨도 과제가 하나다. 만든 과제에는 `origin: "auto"`.
+  제목은 제안서 제목 — 사용자가 과제 제목을 고치기 전까지는 제안서 제목을 따라간다(가제 → 연구과제명).
+  `rra projects migrate [--dry-run] [--revert]` 는 전 사용자에 대해 같은 일을 미리 하고 **건수만** 출력한다.
+  `--revert` 는 `origin: "auto"` 이고 손대지 않은(제목·날짜를 고치지 않았고 문서가 그 제안서 하나뿐) 과제 파일만 지운다.
+  명령은 스스로 백업하지 않는다 — 운영자가 `rra db backup` 을 먼저 한다.
+- **스위치** `config/projects.yaml enabled` — 끄면 `/v1/projects`·`/v1/docs`·`/v1/forms` 는 어떤 메서드로 와도 404,
+  `/healthz features.projects` 는 false, 웹 메뉴는 종전 "내 제안서"(`/runs`)로 돌아간다. 되돌리기 = 스위치 끄기 + `--revert`.
+- **지우기** 문서가 남아 있는 과제는 지울 수 없다(제안서는 지우지 않는다). 보존 기간이 지나 제안서가 지워지면 그 줄은
+  과제 폴더에서 빠지고(과제 파일은 그대로) 빈 과제는 사용자가 지울 수 있다.
+- **REST** `GET/POST /v1/projects`, `GET/PATCH/DELETE /v1/projects/{id}`, `POST /v1/projects/{id}/docs`,
+  `GET/PUT/DELETE /v1/docs/{id}`, `GET /v1/docs/{id}/versions`, `GET /v1/docs/{id}/hwpx`, `GET /v1/forms`,
+  `GET /v1/runs/{id}/project`. 남의 과제·문서·없는 것은 같은 404. 관리자(토큰)는 제안서와 같은 규칙(전부 볼 수 있다).
+  작업 문서 저장의 본문 상한은 `max_doc_bytes`(1 MB) + 여유 — 다른 경로는 종전 64 KB 그대로.
+
+### 기능 확장 지점 (백엔드)
+- **조립** `src/rra/compose_ext/<기능>.py` 의 `build(parts: WorkspaceParts) -> object | None`. `composition.build_extensions`
+  가 이름순으로 부른다. None = 꺼짐. `WorkspaceParts` 는 `build_api` 가 이미 만든 부품(RunManager·ProjectManager·저장소·
+  서식·알림 자리·프롬프트·실시간 검색·저장소·시계 …)과 `ask(stage)`·`repository(principal)`·`data_dir(key)`·
+  `feature_config(name, Model)` 을 담는다. `ask(stage)` 는 `config/llm.yaml stages.<stage>` 가 없으면 `workspace` 단계.
+- **경로** `src/rra/entrypoints/api/ext/<기능>.py` 의 `register(app, ctx: ApiContext)`. `ApiContext` 는 `who`·`owner_key`·
+  `require_login/staff/admin`·`own_run/own_project/own_doc`·`clean`·`problem`·`services`·`projects`·`notifier` 와 과제 응답에
+  끼어드는 자리 `deadline_sources`·`project_enrichers`·`doc_access` 를 준다. `app.py` 는 `register_all(app, ctx)` 한 줄.
+- **스위치** 조립 확장이 None 을 돌려준 기능은 경로를 등록하지 않고 그 주소(`PREFIXES`, 기본 `/v1/<모듈 이름>`)를 404 로
+  막는다. `/healthz features` 에 `{이름: 참/거짓}` 으로 나간다 — 로그인 없이 열리는 응답이라 이름과 참/거짓만.
+- **POST 분류 규약** `domain/rules/guest_cap.FEATURE_PREFIXES` 의 접두어 아래 POST 는 경로에 `ai` 구간이 있으면 AI 호출,
+  없으면 일반 요청. 표(`AI_POST`·`PLAIN_POST`)를 고치지 않는다. AI·실시간 검색을 부르는 POST 는 반드시 `ai` 구간을 둔다.
+- **파일 올리기 규약** 같은 접두어 아래 `files` 구간으로 끝나는 POST·PUT 의 본문 상한은 `max_file_bytes`(20 MB) + 여유.
+- **설정** `config_loader.feature_config(settings, name, Model)` — `config/<name>.yaml`, 모르는 키 거절, `enabled` 칸 필수.
+  데이터 폴더는 `feature_data_dir`(위치 표에 없으면 `<데이터 폴더>/<name>`).
+- **프롬프트** `PromptLibraryPort.named(name)` — 메서드를 더하지 않고 이름으로 읽는다(소문자·숫자·밑줄만).
+- **import-linter** `rra.compose_ext` 는 composition 과 같은 금지 목록에 더했고(domain·application·adapters·config_loader 가
+  import 금지), 새 계약 "compose_ext builds services and never imports entrypoints" 로 진입점을 직접 import 하지 못하게
+  했다. `entrypoints/api/ext` 는 기존 계약(어댑터 직접 import 금지)이 그대로 걸린다. 계약은 11건.
+
+### 웹
+- `features/projects/` — `/projects`(내 과제), `/projects/:id`(과제 폴더). 메뉴 자리 `projects`. `/runs` 는 `/projects` 로 넘긴다.
+- 등록 틀 보강: `projectPanels`(과제 폴더 안의 패널)·`useProjectPanels`, `menu.fallback`(자리를 차지한 기능이 꺼졌을 때
+  대신 보일 항목 — "내 제안서"), `DocRef`·`ProjectRef` 를 실제 응답에 맞춤.
+- #215 검토 보완: 경로 표시가 라우터와 같은 주소를 고른다(`matchRoutes` — `/trends/new` 는 `/trends/:id` 보다 먼저),
+  앱이 직접 가진 주소와 매개변수 이름만 다른 주소의 충돌 검사, 서버 스위치를 받는 동안 화면 보류(조회 실패면 종전처럼 켠다,
+  `/healthz` 호출은 한 번 그대로). 메뉴의 건수 훅도 스위치를 받은 뒤에 부른다(꺼진 기능의 API 를 응답 전에 부르지 않는다).
+
+## 결과
+- 제안서 파일은 한 글자도 바뀌지 않는다(시험이 해시로 견준다). 옮기기·되돌리기는 과제 파일만 만들고 지운다.
+- B·C 기능은 `compose_ext/<기능>.py` + `entrypoints/api/ext/<기능>.py` + `config/<기능>.yaml` + 자기 도메인·유스케이스·
+  어댑터 + `web/src/features/<기능>/` 만 더한다. 공용 파일(`app.py`·`composition.py`·`guest_cap.py`·`config_loader.py`)은
+  고치지 않는다.
+- `/healthz` 응답에 `features` 칸이 생겼다(종전 칸은 그대로).
+
+## 남긴 것
+- 새 제안서를 이미 있는 과제에 넣는 길은 없다(제안서마다 과제 하나). 제안서를 다른 과제로 옮기는 기능도 없다.
+- 과제를 "보관"하는 화면은 없다(`archived` 칸만 있다).
+- 단계의 "완료"는 완료예정일이 지났는지만 본다 — 실제 종료 여부(최종 보고·평가)는 그 기능이 들어올 때 규칙을 넓힌다.
+- 첨부 파일(`files/`)의 REST 는 없다 — 파일을 올리는 기능이 자기 경로에서 `ProjectManager.save_file` 을 부른다.
+- 제안서 화면에서 과제 폴더로 가는 단추는 없다(경로 표시의 "내 과제"로 간다). `GET /v1/runs/{id}/project` 는 있다.
+- 여러 프로세스가 같은 과제 파일을 동시에 고치는 경우의 잠금은 없다(API 는 한 프로세스, 이주는 멱등).

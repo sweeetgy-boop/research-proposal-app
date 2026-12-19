@@ -69,11 +69,10 @@ test("키보드만으로 로그인 → 입력 → 유사과제 확인 → 다음
 
 test("Esc 로 대화상자 닫기 (버전 복원 확인창)", async ({ page }) => {
   await login(page);
-  await page.goto("/runs");
-  await page.getByTestId("run-rows").or(page.getByRole("main").getByText("아직 만든 제안서가 없습니다")).waitFor(); // 내 제안서 = 줄 목록 (통합 검색 창의 같은 안내 글은 뺀다)
-  const first = page.getByRole("link", { name: /^\d{14}-\d{8}$/ }).first();
-  test.skip((await first.count()) === 0, "앞 테스트가 만든 run 이 필요");
-  await first.click();
+  // 가장 최근 제안서로 바로 간다 (목록 화면은 내 과제 — 제안서 번호를 보이지 않는다)
+  const listed = (await (await page.request.get("/v1/runs?limit=1")).json()) as { runs: { run_id: string }[] };
+  test.skip(listed.runs.length === 0, "앞 테스트가 만든 run 이 필요");
+  await page.goto(`/runs/${listed.runs[0]!.run_id}`);
   await subnav(page, "버전·비교").click();
   const restore = page.getByRole("button", { name: /v1 으로 복원/ });
   await page.getByRole("heading", { name: /버전 \d+개/ }).waitFor();

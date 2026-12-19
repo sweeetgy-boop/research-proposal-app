@@ -186,7 +186,7 @@ for (const width of [390, 360]) {
         nav.getByRole("link", { name: "연구작업실" }),
         nav.getByRole("button", { name: "연구작업실 메뉴 접기" }),
         nav.getByRole("link", { name: "새 제안서" }),
-        nav.getByRole("link", { name: /내 제안서/ }),
+        nav.getByRole("link", { name: /내 과제/ }),
         nav.getByRole("link", { name: "작성 가이드" }),
         nav.getByRole("link", { name: "자료 현황" }),
       ];

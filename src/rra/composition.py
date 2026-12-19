@@ -2825,7 +2825,7 @@ def build_api(
         else None,
     )
     # 과제 폴더·기능 확장 (ADR 0092) — RunManager 와 같은 저장소. 확장 모듈은 부품 묶음만 받는다
-    projects = build_project_manager(settings, store=manager.store, runs=manager)
+    projects = build_project_manager(settings, store=manager.store, runs=manager, today=today)
     forms = build_forms(settings)
     form_renderer = build_form_renderer(settings)
     parts = build_workspace_parts(
@@ -2838,9 +2838,8 @@ def build_api(
         forms=forms,
         form_renderer=form_renderer,
     )
-    if today is not None:
+    if today is not None:  # 시험용 시계 — 과제 폴더와 확장 모듈이 같은 "오늘"을 본다
         parts.today = today
-        projects._today = today
     extensions = build_extensions(
         parts, **({"package": compose_ext_package} if compose_ext_package else {})
     )
@@ -4140,10 +4139,10 @@ def projects_config(settings: Settings | None = None):
     return feature_config(settings or load_settings(), "projects", ProjectSettings)
 
 
-def build_project_manager(settings: Settings | None = None, *, store=None, runs=None):
+def build_project_manager(settings: Settings | None = None, *, store=None, runs=None, today=None):
     """ProjectManager — 과제 폴더·작업 문서. store·runs 를 주면 그대로(REST 는 RunManager 와 같은
     저장소·RunManager 를 준다). 주지 않으면 runs/ 파일 저장소 + 저장소만 읽는 제안서 목록
-    (`rra projects migrate` — 생성 부품을 만들지 않는다)."""
+    (`rra projects migrate` — 생성 부품을 만들지 않는다). today 는 시험용 시계."""
     from rra.adapters.runs import FileRunStore
     from rra.application.services.project_manager import ProjectManager
     from rra.application.services.run_titles import StoredRuns
@@ -4160,7 +4159,12 @@ def build_project_manager(settings: Settings | None = None, *, store=None, runs=
             store.max_doc_file_bytes = cfg.max_file_bytes
         if hasattr(store, "max_doc_files"):
             store.max_doc_files = cfg.max_files_per_doc
-    return ProjectManager(store, runs if runs is not None else StoredRuns(store), settings=cfg)
+    return ProjectManager(
+        store,
+        runs if runs is not None else StoredRuns(store),
+        settings=cfg,
+        **({"today": today} if today is not None else {}),
+    )
 
 
 def _workspace_body_limits(settings: Settings) -> list[tuple[str, tuple[str, ...], int, str, str]]:

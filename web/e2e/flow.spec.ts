@@ -89,10 +89,10 @@ test.describe("전체 흐름 ①→⑥", () => {
     await expect(page.getByRole("button", { name: "답하고 생성 시작" })).toBeVisible();
   });
 
-  test("run 목록·자료 검색·자료원 상태", async ({ page }) => {
+  test("과제 목록·자료 검색·자료원 상태", async ({ page }) => {
     await login(page);
-    await mainNav(page).getByRole("link", { name: /내 제안서/ }).click();
-    await expect(page.getByTestId("run-rows").or(page.getByText("아직 만든 제안서가 없습니다"))).toBeVisible();
+    await mainNav(page).getByRole("link", { name: /내 과제/ }).click();
+    await expect(page.getByRole("list", { name: "과제 목록" }).or(page.getByText("아직 과제가 없습니다"))).toBeVisible();
     await openSourceSearch(page);
     await page.getByLabel("검색어").fill("궤도");
     await page.getByRole("button", { name: "검색", exact: true }).click();

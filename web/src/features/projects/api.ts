@@ -1,6 +1,7 @@
 /** 과제 폴더 API (ADR 0092) — `/v1/projects…`. 응답 모양은 `@/app/feature` 의 `ProjectRef`·`DocRef` 와 같다. */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { request } from "@/api/client";
+import { keys } from "@/api/hooks";
 import type { ProjectRef } from "@/app/feature";
 
 const V = "/v1";
@@ -35,18 +36,23 @@ export const deleteProject = (id: string) => request<void>(`${V}/projects/${enc(
 export const getRunProject = (runId: string) =>
   request<{ project: { id: string; title: string } }>(`${V}/runs/${enc(runId)}/project`);
 
+/** 캐시 키 — 제안서 목록 키(`keys.runs` = ["runs"]) 아래에 둔다. 제안서를 만들면 앱이 그 키를 무효로 하므로
+ *  (`useSubmitRun`) 과제 목록·과제 폴더·메뉴의 건수도 함께 새로 읽는다 — 새 제안서의 과제가 바로 보인다. */
 export const projectKeys = {
-  all: ["projects"] as const,
-  one: (id: string) => ["project", id] as const,
+  all: [...keys.runs, "projects"] as const,
+  one: (id: string) => [...keys.runs, "project", id] as const,
   ofRun: (runId: string) => ["run", runId, "project"] as const,
 };
 
+/** 화면에 들어올 때마다 새로 읽는다 — 제안서 화면에서 바뀐 제목·상태가 과제에 바로 보이게 */
+const FRESH = { staleTime: 0, refetchOnMount: "always" } as const;
+
 export function useProjects() {
-  return useQuery({ queryKey: projectKeys.all, queryFn: listProjects });
+  return useQuery({ queryKey: projectKeys.all, queryFn: listProjects, ...FRESH });
 }
 
 export function useProject(id: string) {
-  return useQuery({ queryKey: projectKeys.one(id), queryFn: () => getProject(id), enabled: id !== "" });
+  return useQuery({ queryKey: projectKeys.one(id), queryFn: () => getProject(id), enabled: id !== "", ...FRESH });
 }
 
 export function useCreateProject() {

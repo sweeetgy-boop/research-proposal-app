@@ -55,7 +55,7 @@ RRA_FAKE_LLM=1 RRA_API_TOKEN=<토큰> ../.venv/bin/rra api
 e2e 백엔드를 **다른 체크아웃의 코드**로 띄우려면 `RRA_BIN` 에 여러 단어를 줄 수 있다(셸 문자열로 들어간다):
 `RRA_BIN="env PYTHONPATH=/path/to/src /path/to/.venv/bin/python -m rra.entrypoints.cli" CI=1 npm run e2e`.
 
-## 새 기능 화면을 더하는 법 (기능 등록 틀, ADR 0091)
+## 새 기능 화면을 더하는 법 (기능 등록 틀, ADR 0091 · 과제 폴더 ADR 0092)
 
 기능 하나 = `src/features/<기능>/feature.tsx` 파일 하나. 이 파일이 `feature` 를 내보내면 `src/app/registry.ts` 가 모아서
 메뉴·주소·경로 표시·과제 폴더·관리자 화면에 꽂는다. **`App.tsx`·`Sidebar`·`MobileMenu`·`TopBar`·`crumbs`·`Layout` 은 고치지 않는다.**
@@ -73,16 +73,18 @@ export const feature: FeatureManifest = {
   ],
   docKinds: [{ kind: "trend_report", label: "연구동향보고서", open: (doc) => `/trends/${doc.doc_id}` }],
   projectActions: [{ id: "trends-new", label: "동향 보고서 만들기", to: (project) => `/trends?project=${project.id}`, order: 50 }],
+  projectPanels: [{ id: "trends", lazy: () => import("./TrendPanel"), order: 50 }], // 과제 폴더 안에 그리는 패널 — { project } 를 받는다
 };
 ```
 
 | 칸 | 뜻 |
 |---|---|
 | `id` | 기능 이름(영문 소문자·숫자·`-`·`_`). 서버가 `/healthz features` 에서 이 이름을 `false` 로 주면 메뉴·확장 지점이 숨고 주소에는 "지금은 쓸 수 없는 기능입니다." |
-| `menu` | `slot`(자리) + `label` + `to`(주소) 또는 `onSelect(ctx)`(대화상자 열기 같은 동작 — `ctx.requireLogin`). `staffOnly: true` 면 사번 계정·관리자에게만. `useCount` 는 건수 훅(로그인 뒤에만 불린다), `icon` 은 없으면 자리 기본값 |
+| `menu` | `slot`(자리) + `label` + `to`(주소) 또는 `onSelect(ctx)`(대화상자 열기 같은 동작 — `ctx.requireLogin`). `staffOnly: true` 면 사번 계정·관리자에게만. `useCount` 는 건수 훅(로그인 뒤, 서버 스위치를 받은 뒤에만 불린다), `icon` 은 없으면 자리 기본값. `fallback: true` 는 그 자리를 차지한 기능이 없거나 서버가 껐을 때만 대신 보이는 항목(내 과제 ↔ 내 제안서) |
 | `routes` | `path`, `auth`(`public`·`login`·`staff` = 사번 계정·관리자·`admin` = 관리자 토큰만), `crumb`(경로 표시 마지막 칸 — 글자 또는 `(params) => 글자`), 화면은 `lazy: () => import("./Screen")`(default export) |
 | `docKinds` | 과제 폴더의 문서 카드: 문서 종류 → 이름·여는 주소 |
 | `projectActions` | 과제 폴더의 동작 버튼: `to(project)`, `staffOnly`, `when(project)`, `order`(작은 수 먼저, 기본 100) |
+| `projectPanels` | 과제 폴더 안에 그리는 패널(기한·예상 성과·공유 …): `{id, lazy 또는 element, order, staffOnly, when(project)}`. 화면은 `{ project }`(`ProjectRef`)를 받는다 — default export |
 | `adminTabs` | 관리자 화면 탭: `{id, label, lazy, order}` |
 | `globalButtons` | 모든 화면에 떠 있는 버튼(컴포넌트) — 화면 틀이 그린다 |
 | `topBarItems` | 위쪽 막대 오른쪽에 놓는 것(컴포넌트) — 알림 종 등 |
@@ -92,7 +94,16 @@ export const feature: FeatureManifest = {
   한 자리는 한 기능만(둘이 차지하면 `npm test`·개발 서버가 오류로 멈춘다). 새 자리가 필요하면 registry 를 고쳐야 하므로 통합 담당에게 넘긴다.
 - **manifest 는 가볍게** — `feature.tsx` 는 첫 화면 묶음에 들어간다. 화면·무거운 라이브러리는 `lazy` 로만 가리키고 직접 import 하지 않는다.
 - **화면이 아는 제목**(과제 이름 등)을 경로 표시에 쓰려면 화면에서 `useCrumbTitle(제목)`(`@/app/crumbTitle`) 한 줄.
-- **읽는 쪽**(과제 폴더·관리자 화면)은 `@/app/useFeatures` 의 `useDocKinds()`·`useProjectActions(project)`·`useAdminTabs()` 를 쓴다.
+- **읽는 쪽**(과제 폴더·관리자 화면)은 `@/app/useFeatures` 의 `useDocKinds()`·`useProjectActions(project)`·`useProjectPanels(project)`·`useAdminTabs()` 를 쓴다.
+- **주소 규칙** — `App.tsx` 가 가진 주소(`/`, `/login`, `/new…`, `/runs/:id…`, `/search` — `RESERVED_PATHS`)는 등록할 수 없고, 매개변수 이름만 다른
+  주소(`/x/:id` 와 `/x/:name`)는 같은 주소로 본다(둘 다 `npm test` 가 멈춘다). `/trends/new` 와 `/trends/:id` 는 함께 둘 수 있다 — 화면도 경로 표시도
+  더 구체적인 주소를 고른다(등록 순서와 무관).
+- **서버 스위치를 받는 동안** 등록된 화면은 뼈대만 보인다(꺼진 기능이 잠깐 그려지지 않게). 조회가 실패하면 전부 켜진 것으로 보고 그린다.
+- **과제 폴더가 넘기는 값** — `ProjectRef`·`DocRef`·`DeadlineRef`(`@/app/feature`)는 `GET /v1/projects…` 응답 그대로다
+  (`stage`·`stage_label`·`stage_steps`·`documents[]`·`deadlines[]`·`next_deadline` + 확장 기능이 더한 칸은 `project["<칸>"]`).
+  문서 종류의 이름·여는 주소는 그 문서를 만드는 기능이 `docKinds` 로 등록한다 — 등록이 없으면 서버가 준 이름으로 줄만 보인다.
+  과제의 캐시 키는 `features/projects/api.ts projectKeys`(제안서 목록 키 아래 — 제안서를 만들면 함께 새로 읽는다). 문서를 만들거나
+  고친 뒤 과제 폴더를 새로 읽게 하려면 `queryClient.invalidateQueries({ queryKey: projectKeys.all })`·`projectKeys.one(id)`.
 - API 호출은 기능 폴더 안(`features/<기능>/api.ts`)에서 `@/api/client` 의 `request<T>()` 로 — 공용 `api/` 파일을 고치지 않는다.
 - 시험: 가짜 manifest 를 넣어 보려면 `buildRegistry([...])` + `<RegistryProvider registry={…}>`(`src/app/menu.test.tsx` 가 본보기).
   사번 계정 전용 화면은 서버도 같은 권한을 확인해야 한다 — 웹의 가림은 안내일 뿐이다.
