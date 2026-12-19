@@ -1677,8 +1677,11 @@ DocumentTables=DB 본문) → `usecases/extract_facts.ExtractTableFacts` → `Ta
   관리자 알림함·메일 실패·하루 일), `/v1/admin/notifications/{id}/read`·`/read-all`·`/test`(POST). `/healthz notify.mail` 은
   참/거짓만. 직원의 주소·사번·소유자 키는 본인의 설정 응답 말고 어디에도 나가지 않는다.
 - **하루 한 번 할 일** `ctx.add_daily_job(name, fn, label="")` — API 가 떠 있는 동안 `check_minutes`(10분)마다 확인해 그날
-  `run_at`(08:00, 로컬) 뒤에 한 번. `quiet_from`~`quiet_to`(02:30~03:30) 제외. 상태 `data/notifications/jobs.json`.
+  `run_at`(08:00, 로컬) 뒤에 한 번. `quiet_from`~`quiet_to`(02:30~03:30) 제외(손으로도).
+  돌리기 전에 "오늘 시작함"을 적는다(`JobStatePort.claim`) — 적지 못하면 돌리지 않는다. 상태
+  `data/notifications/jobs.json`(`started|ok|failed`).
   `rra notify status`·`rra notify run-daily [--job]`. 알림용이다 — 자료 수집에 쓰지 않는다.
 - **웹** `features/notifications/`(`NotificationBell` — `topBarItems`, `/notifications/settings`), `features/admin/`(`/admin`
   `auth: "admin"`, `AdminScreen` 이 `useAdminTabs()` 의 탭을 그리고 기본 탭은 `NotifyTab` "알림·설정", `AdminLink` 는 관리자
-  에게만 보이는 위쪽 막대 진입점).
+  에게만 보이는 위쪽 막대 진입점). 캐시 키 끝에는 로그인마다 달라지는 꼬리표(`sessionTag.ts`)가 붙는다 — 한 탭에서
+  사람이 바뀌어도 앞사람의 알림·주소가 보이지 않는다.

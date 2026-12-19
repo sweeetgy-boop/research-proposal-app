@@ -51,11 +51,11 @@ ctx.add_daily_job("deadlines", send_deadline_notices, label="기한 알림")   #
   알림의 `link` 를 `/admin?tab=<탭 id>` 로 주면 그 탭이 열린다.
 
 ## 시험
-- pytest 3,887 → 4,074(+187): `tests/domain/test_notify_rules.py`(74), `tests/application/test_notify_router.py`(20)·
+- pytest 3,887 → 4,101(+214, 검토 반영·`tests/test_notify_composition.py` 포함 — 아래 건수는 첫 묶음 기준): `tests/domain/test_notify_rules.py`(74), `tests/application/test_notify_router.py`(20)·
   `test_notification_center.py`(6)·`test_daily_jobs.py`(6), `tests/adapters/test_notify_adapters.py`(61 — 파일·메모리 구현이
   같은 시험, 700/600, 가짜 SMTP 로 암호화 경로·평문 거절·시간 제한·로그), `tests/entrypoints/test_notifications_api.py`(9)·
   `test_admin_api.py`(7)·`test_cli_notify.py`(4).
-- vitest 554 → 581(+27), e2e 88 → 94(+6 `e2e/notifications.spec.ts`).
+- vitest 554 → 584(+30), e2e 88 → 94(+6 `e2e/notifications.spec.ts`).
 
 ## 메인이 할 일
 - `docs/openapi.json` 다시 만들기(`rra api schema`) — 새 경로 9개. 웹은 생성 타입을 쓰지 않는다(`features/*/api.ts`).
