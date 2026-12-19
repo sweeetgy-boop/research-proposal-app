@@ -12,6 +12,7 @@ from .choice_log import ChoiceLogPort
 from .embedding import EmbeddingPort
 from .feedback_reader import FeedbackReaderPort, JsonlRows
 from .figures import FigureRendererPort, ImageBudgetExhausted, ImageGeneratorPort, ImageResult
+from .form_renderer import FormFillIncomplete, FormRendererPort
 from .generation_slot import GenerationSlot
 from .live_search import IdentityLookupPort, LiveSourcePort, TimedAvailabilityPort
 from .llm import LLMPort, ModelListingPort, RateLimited, Stalled
@@ -62,6 +63,8 @@ __all__ = [
     "CatalogPort",
     "EmbeddingPort",
     "FigureRendererPort",
+    "FormFillIncomplete",
+    "FormRendererPort",
     "ImageBudgetExhausted",
     "ImageGeneratorPort",
     "ImageResult",

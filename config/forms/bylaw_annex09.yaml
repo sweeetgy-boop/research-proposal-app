@@ -1,0 +1,98 @@
+# 서식 등록 정보 (ADR 0090) — 연구개발 규정 시행세칙 별지 제9호서식 「연구성과 실용화 추진 계획 및 실적」.
+# 한 서식이 계획과 실적을 겸한다 — 계획을 낼 때는 실적 칸이 빈다(빈 값은 원본 빈칸 그대로).
+# 칸 위치(anchor)는 서식의 칸 머리글 기준 — 2026-12-19 실물 원본(HWPX)에 대조해 확인.
+id: bylaw_annex09
+number: 세칙 별지 제9호서식
+name: 연구성과 실용화 추진 계획 및 실적
+regulation: 연구개발 규정 시행세칙
+basis: 제35조 제3,4항
+revised: ""            # 서식 머리에 개정 표시가 없다 — 지어내지 않는다
+original: bylaw_annex09_original.hwpx
+sections:
+  - {key: dept_name, title: 실용화 부서 부서명, kind: text, required: true, group: 실용화추진,
+     anchor: {label: 부서명, fill: right}}
+  - {key: dept_contact, title: 실용화 부서 담당자, kind: text, group: 실용화추진,
+     anchor: {label: 담당자, fill: right}}
+  - key: task_type
+    title: 과제유형
+    kind: choice
+    group: 실용화추진
+    anchor: {label: 과제유형(체크), fill: right}
+    options:
+      - {key: basic, label: 기초연구}
+      - {key: applied, label: 응용연구}
+      - {key: development, label: 개발연구}
+  - {key: target, title: 실용화 대상, kind: text, required: true, group: 실용화추진,
+     anchor: {label: 실용화 대상, fill: right}}
+  - key: utilization_methods
+    title: 실용화방법
+    kind: choice
+    multiple: true
+    mark: paren
+    group: 실용화방법
+    options:
+      - {key: strategy_plan, label: 가. 중장기 전략 및 주요업무계획 반영}
+      - {key: regulation, label: 나. 제도(규정 및 업무처리 기준 등) 제·개정}
+      - {key: feasibility, label: 다. 사업 타당성 검토 및 경영의사결정 근거자료 활용}
+      - {key: negotiation, label: 라. 외부기관 협상 근거자료 활용}
+      - {key: facility_method, label: 마. 새로운 시설·설비 또는 유지보수 시스템·방법의 개발 및 운영방법 개선}
+      - {key: rolling_stock, label: 바. 차량 및 기존 시설물의 개량 또는 대체}
+      - {key: software, label: 사. 컴퓨터 프로그램의 개발 및 제공}
+      - {key: manual, label: 아. 매뉴얼 작성 및 배포}
+      - {key: other, label: 자. 기타}
+      - {key: commercialization, label: 차. 실용화계획 있음}
+  - {key: years, title: 실용화 추진년도, kind: text, group: 실용화방법,
+     anchor: {label: 실용화 추진년도, fill: below}}
+  - {key: project_title, title: 연구과제명, kind: text, required: true, group: 연구수행,
+     anchor: {label: 연구과제명, fill: right}}
+  - {key: lead, title: 연구책임자, kind: text, group: 연구수행,
+     anchor: {label: 연구책임자, fill: right}}
+  - {key: period, title: 연구기간, kind: text, group: 연구수행,
+     anchor: {label: 연구기간, fill: right}}
+  - {key: budget_account, title: 소요예산 예산과목, kind: text, group: 연구수행,
+     anchor: {label: 예산과목, fill: right}}
+  - {key: budget_amount, title: 소요예산 금액(천원), kind: text, group: 연구수행,
+     anchor: {label: 천원, fill: before}}
+  - {key: outputs, title: 연구성과물, kind: text, group: 연구수행,
+     anchor: {label: 연구성과물, fill: right}}
+  - {key: plan, title: 실용화 추진계획, kind: paragraphs, required: true, bullet: "○ ", group: 실용화추진,
+     anchor: {label: 추진계획, occurrence: 2, fill: right}}
+  - {key: record, title: 실용화 실적, kind: paragraphs, bullet: "○ ", group: 실용화추진,
+     anchor: {label: 실용화 실적, fill: right}}
+  - key: overall
+    title: 전체기간 계획·실적
+    kind: table
+    group: 실용화추진
+    anchor: {label: 전체기간, row: 14}
+    rows: &rows
+      - {key: plan_rate, title: 계획(%)}
+      - {key: actual_rate, title: 실적(%)}
+      - {key: plan_budget, title: 계획예산(천원)}
+      - {key: used_budget, title: 사용예산(천원)}
+    columns:
+      - {key: y1, title: 1차 연도, col: 4}
+      - {key: y2, title: 2차 연도, col: 5}
+      - {key: y3, title: 3차 연도, col: 10}
+      - {key: y4, title: 4차 연도, col: 14}
+      - {key: y5, title: 5차 연도, col: 16}
+      - {key: sum, title: 계, col: 19}
+  - key: current
+    title: 당해연도 계획·실적
+    kind: table
+    group: 실용화추진
+    anchor: {label: 당해연도, row: 19}
+    rows: *rows
+    columns: &quarters
+      - {key: q1, title: 1분기, col: 4}
+      - {key: q2, title: 2분기, col: 7}
+      - {key: q3, title: 3분기, col: 11}
+      - {key: q4, title: 4분기, col: 15}
+      - {key: sum, title: 계, col: 19}
+  - key: quarter_accounts
+    title: 분기별 예산과목
+    kind: table
+    group: 실용화추진
+    anchor: {label: 당해연도, row: 23}
+    rows:
+      - {key: account, title: 예산과목}
+    columns: *quarters

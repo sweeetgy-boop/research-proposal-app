@@ -4062,3 +4062,31 @@ def build_card_editor(
         embedding=embedding,
         max_tokens=max_tokens,
     )
+
+
+# ── 서식 등록 (ADR 0090) ───────────────────────────────────
+def build_forms(settings: Settings | None = None):
+    """등록된 서식 {id: FormSpec} — `config/forms/*.yaml` (서식 추가 = 파일 추가)."""
+    from rra.config_loader import forms_config
+
+    return forms_config(settings or load_settings())
+
+
+def build_form_renderer(settings: Settings | None = None):
+    """FormRendererPort 구현체 — 양식 원본(`data/templates/<original>`)이 있으면 그 칸만 채우고,
+    없으면 항목 정리본. 제안서(세칙 별지 제2호서식)는 build_renderer 가 만든다."""
+    from rra.adapters.rendering.form_fill import FormFillRenderer
+
+    settings = settings or load_settings()
+    return FormFillRenderer(data_location(settings, "form_originals"))
+
+
+def build_list_forms(settings: Settings | None = None, *, forms=None, renderer=None):
+    """서식 목록 유스케이스(ListForms) — `rra forms list`."""
+    from rra.application.usecases.list_forms import ListForms
+
+    settings = settings or load_settings()
+    return ListForms(
+        forms if forms is not None else build_forms(settings),
+        renderer if renderer is not None else build_form_renderer(settings),
+    )

@@ -1,0 +1,289 @@
+# 서식 등록 정보 (ADR 0090) — 연구개발 규정 시행세칙 별지 제3호서식 「연구계획서」.
+# 칸 위치(anchor)는 서식의 칸 머리글 기준 — 2026-12-19 실물 원본(HWPX)에 대조해 확인.
+# 표 항목: 행 반복 표는 머리행 글자로, 비목이 정해진 표(총괄표 등)는 rows 로 행을 고정한다.
+# 합계 행은 등록하지 않았다(원본의 합계 칸은 비어 있는 채로 둔다).
+id: bylaw_annex03
+number: 세칙 별지 제3호서식
+name: 연구계획서
+regulation: 연구개발 규정 시행세칙
+basis: 제15조제3항, 제19조
+revised: ""            # 서식 머리에 개정 표시가 없다 — 지어내지 않는다
+original: bylaw_annex03_original.hwpx
+doc_kind: research_plan
+sections:
+  - {key: project_title, title: 연구과제명, kind: text, required: true,
+     anchor: {label: 연구, fill: before, occurrence: 2}}
+
+  - {key: importance_economic, title: (1) 경제적인 측면, kind: paragraphs, required: true, group: 1. 연구개발 필요성,
+     anchor: {label: (1) 경제적인 측면, fill: after}}
+  - {key: importance_technical, title: (2) 기술적인 측면, kind: paragraphs, required: true, group: 1. 연구개발 필요성,
+     anchor: {label: (2) 기술적인 측면, fill: after}}
+  - {key: importance_other, title: (3) 기타, kind: paragraphs, group: 1. 연구개발 필요성,
+     anchor: {label: (3) 기타, fill: after}}
+  - key: prior_research
+    title: 선행연구 및 유사연구 실적
+    kind: table
+    group: 1. 연구개발 필요성
+    anchor: {label: 연구수행기관}
+    columns:
+      - {key: org, title: 연구수행기관}
+      - {key: content, title: 연구개발 내용}
+      - {key: usage, title: 연구개발성과의 활용현황}
+  - key: overlap_status
+    title: 중복성 여부
+    kind: choice
+    mark: paren
+    group: 1. 연구개발 필요성
+    options:
+      - {key: partial, label: 일부중복}
+      - {key: substantial, label: 상당중복}
+      - {key: none, label: 중복되지 않음}
+  - {key: overlap_reason, title: 판정사유, kind: text, group: 1. 연구개발 필요성,
+     anchor: {label: 판정사유, fill: right}}
+  - {key: differentiation, title: 선행연구 및 유사연구와의 차별화 계획, kind: paragraphs, required: true, group: 1. 연구개발 필요성,
+     anchor: {label: 차별화 계획, fill: after}}
+
+  - {key: final_goal, title: 최종목표, kind: paragraphs, required: true, group: 2. 연구개발 목표 및 내용,
+     anchor: {label: 가. 최종목표, fill: after}}
+  - key: yearly_goals
+    title: 연도별 목표 및 내용
+    kind: table
+    required: true
+    group: 2. 연구개발 목표 및 내용
+    anchor: {label: 연구개발 범위}
+    columns:
+      - {key: year, title: 구분}
+      - {key: goal, title: 연구개발 목표}
+      - {key: content, title: 연구개발 내용}
+      - {key: scope, title: 연구개발 범위}
+
+  - {key: dept_proposer, title: 제안부서, kind: text, group: 3. 추진체계,
+     anchor: {label: 제안부서, fill: same, until: ","}}
+  - {key: dept_cooperating, title: 협조부서, kind: text, group: 3. 추진체계,
+     anchor: {label: 협조부서, fill: same, until: ","}}
+  - {key: dept_user, title: 활용부서, kind: text, group: 3. 추진체계,
+     anchor: {label: 활용부서, fill: same}}
+  - key: staff
+    title: 참여연구원 업무분담표
+    kind: table
+    required: true
+    group: 3. 추진체계
+    anchor: {label: 참여율}
+    columns:
+      - {key: role, title: 구분}
+      - {key: affiliation, title: 소속}
+      - {key: rank, title: 직급}
+      - {key: name, title: 성명}
+      - {key: work, title: 연구내용}
+      - {key: rate, title: 참여율}
+  - {key: cooperation, title: 전문가 활용 또는 타 기관과의 협조방안 등, kind: paragraphs, group: 3. 추진체계,
+     anchor: {label: 전문가 활용 또는 타 기관과의 협조방안, fill: after}}
+
+  - {key: effect_economic, title: 경제적 측면, kind: paragraphs, required: true, group: 4. 기대효과,
+     anchor: {label: 가. 경제적 측면, fill: after}}
+  - {key: effect_technical, title: 기술적 측면, kind: paragraphs, required: true, group: 4. 기대효과,
+     anchor: {label: 나. 기술적 측면, fill: after}}
+  - {key: effect_other, title: 기타, kind: paragraphs, group: 4. 기대효과,
+     anchor: {label: 다. 기타, fill: after}}
+
+  - key: task_type
+    title: 과제유형
+    kind: choice
+    required: true
+    mark: paren
+    group: 5. 활용방안
+    anchor: {label: 가. 과제유형, fill: same}
+    options:
+      - {key: basic, label: 기초연구}
+      - {key: applied, label: 응용연구}
+      - {key: development, label: 개발연구}
+  - key: utilization_methods
+    title: 실용화방안(해당 항목)
+    kind: choice
+    multiple: true
+    mark: paren
+    group: 5. 활용방안
+    options:
+      - {key: strategy_plan, label: 가. 중장기 전략 및 주요업무계획 반영}
+      - {key: regulation, label: 나. 제도(규정 및 업무처리 기준 등) 제·개정}
+      - {key: feasibility, label: 다. 사업 타당성 검토 및 경영의사결정 근거자료 활용}
+      - {key: negotiation, label: 라. 외부기관 협상 근거자료 활용}
+      - {key: facility_method, label: 마. 새로운 시설·설비 또는 유지보수 시스템·방법의 개발 및 운영방법 개선}
+      - {key: rolling_stock, label: 바. 차량 및 기존 시설물의 개량 또는 대체}
+      - {key: software, label: 사. 컴퓨터 프로그램의 개발 및 제공}
+      - {key: manual, label: 아. 매뉴얼 작성 및 배포}
+      - {key: other, label: 자. 기타}
+      - {key: commercialization, label: 차. 실용화계획 있음}
+  - {key: utilization_plan, title: 실용화 계획, kind: paragraphs, required: true, group: 5. 활용방안,
+     anchor: {label: "실용화 계획 :", fill: after}}
+  - {key: dissemination, title: 성과확산 방안, kind: paragraphs, group: 5. 활용방안,
+     anchor: {label: 성과확산 방안, fill: after}}
+
+  - {key: period, title: 연구기간, kind: text, required: true, group: 6. 연구추진계획,
+     anchor: {label: "(연구기간 :", fill: same, until: ")"}}
+  - key: schedule
+    title: 연구내용별 추진일정
+    kind: table
+    required: true
+    group: 6. 연구추진계획
+    anchor: {label: 보합(%), footer_rows: 3}
+    columns:
+      - {key: content, title: 연구내용, col: 0}
+      - {key: weight, title: 보합(%), col: 1}
+      - {key: m01, title: 추진일정 1, col: 2}
+      - {key: m02, title: 추진일정 2, col: 3}
+      - {key: m03, title: 추진일정 3, col: 4}
+      - {key: m04, title: 추진일정 4, col: 5}
+      - {key: m05, title: 추진일정 5, col: 6}
+      - {key: m06, title: 추진일정 6, col: 7}
+      - {key: m07, title: 추진일정 7, col: 8}
+      - {key: m08, title: 추진일정 8, col: 9}
+      - {key: m09, title: 추진일정 9, col: 10}
+      - {key: m10, title: 추진일정 10, col: 11}
+      - {key: m11, title: 추진일정 11, col: 12}
+      - {key: m12, title: 추진일정 12, col: 13}
+      - {key: cost, title: 연구비(천원), col: 14}
+      - {key: note, title: 비고, col: 15}
+  - key: progress
+    title: 공정(%)·연구비
+    kind: table
+    group: 6. 연구추진계획
+    anchor: {label: 보합(%), row: 5}
+    rows:
+      - {key: monthly, title: 공정(%) 월별}
+      - {key: cumulative, title: 공정(%) 누계}
+      - {key: cost, title: 연구비(천원)}
+    columns:
+      - {key: m01, title: 추진일정 1, col: 2}
+      - {key: m02, title: 추진일정 2, col: 3}
+      - {key: m03, title: 추진일정 3, col: 4}
+      - {key: m04, title: 추진일정 4, col: 5}
+      - {key: m05, title: 추진일정 5, col: 6}
+      - {key: m06, title: 추진일정 6, col: 7}
+      - {key: m07, title: 추진일정 7, col: 8}
+      - {key: m08, title: 추진일정 8, col: 9}
+      - {key: m09, title: 추진일정 9, col: 10}
+      - {key: m10, title: 추진일정 10, col: 11}
+      - {key: m11, title: 추진일정 11, col: 12}
+      - {key: m12, title: 추진일정 12, col: 13}
+
+  - key: budget_total
+    title: 연구개발비 총괄표
+    kind: table
+    required: true
+    group: 7. 연구개발비
+    anchor: {label: 연도별, occurrence: 2}
+    rows: &budget_rows
+      - {key: labor_internal, title: 내부인건비}
+      - {key: labor_external, title: 외부인건비}
+      - {key: labor_subtotal, title: 인건비 소계}
+      - {key: direct_equipment, title: 연구시설·장비·재료비}
+      - {key: direct_activity, title: 연구활동비}
+      - {key: direct_subtotal, title: 직접비 소계}
+      - {key: commissioned, title: 위탁연구비}
+      - {key: indirect, title: 과학문화활동비}
+      - {key: total, title: 총계}
+    columns:
+      - {key: year1, title: 연도별 1, col: 2}
+      - {key: year2, title: 연도별 2, col: 3}
+      - {key: sum, title: 계, col: 4}
+      - {key: note, title: 비고, col: 5}
+  - key: budget_year
+    title: 당해연도 총괄표
+    kind: table
+    group: 7. 연구개발비
+    anchor: {label: 당해연도(}
+    rows: *budget_rows
+    columns:
+      - {key: amount, title: 당해연도, col: 2}
+      - {key: note, title: 비고, col: 3}
+  - {key: cost_period, title: 소요명세서 연구기간(개월), kind: text, group: 7. 연구개발비,
+     anchor: {label: "(연구기간 :", occurrence: 2, fill: same, until: 개월}}
+  - key: cost_labor_internal
+    title: 내부인건비(미지급)
+    kind: table
+    group: 7. 연구개발비
+    anchor: {label: 대표호봉(월)}
+    columns: &labor_columns
+      - {key: kind, title: 구분}
+      - {key: name, title: 성명}
+      - {key: series, title: 직렬}
+      - {key: rank, title: 직급}
+      - {key: base, title: 대표호봉(월)}
+      - {key: rate, title: 참여율(%)}
+      - {key: amount, title: 금액}
+      - {key: note, title: 비고}
+  - key: cost_labor_external
+    title: 외부인건비
+    kind: table
+    group: 7. 연구개발비
+    anchor: {label: 대표호봉(월), occurrence: 3}
+    columns: *labor_columns
+  - key: cost_equipment
+    title: 연구시설·장비·재료비
+    kind: table
+    group: 7. 연구개발비
+    anchor: {label: 품명, footer_rows: 1}
+    columns:
+      - {key: kind, title: 구분}
+      - {key: item, title: 품명}
+      - {key: spec, title: 규격}
+      - {key: unit, title: 단위}
+      - {key: quantity, title: 수량}
+      - {key: price, title: 단가}
+      - {key: amount, title: 금액}
+      - {key: note, title: 비고}
+  - key: cost_activity
+    title: 연구활동비
+    kind: table
+    group: 7. 연구개발비
+    anchor: {label: 산출근거, footer_rows: 1}
+    rows:
+      - {key: domestic_travel, title: 국내여비}
+      - {key: conference, title: 학회참가비}
+      - {key: printing, title: 인쇄비}
+      - {key: advisory, title: 외부전문가자문}
+    columns:
+      - {key: basis, title: 산출근거, col: 1}
+      - {key: amount, title: 금액, col: 2}
+      - {key: note, title: 비고, col: 3}
+  - key: cost_commissioned
+    title: 위탁연구비
+    kind: table
+    group: 7. 연구개발비
+    anchor: {label: 과업명, footer_rows: 1}
+    columns:
+      - {key: task, title: 과업명}
+      - {key: type, title: 성격(용역/공동)}
+      - {key: start, title: 시작일}
+      - {key: end, title: 종료일}
+      - {key: months, title: 개월수}
+      - {key: total, title: 총액}
+      - {key: note, title: 비고}
+  - key: cost_indirect
+    title: 과학문화활동비
+    kind: table
+    group: 7. 연구개발비
+    anchor: {label: 내역, footer_rows: 1}
+    columns:
+      - {key: item, title: 내역}
+      - {key: basis, title: 산출근거}
+      - {key: amount, title: 금액}
+      - {key: note, title: 비고}
+
+  - {key: submitter_affiliation, title: 제출자 소속, kind: text, group: 제출,
+     anchor: {label: "소속 :", fill: same}}
+  - {key: submitter_name, title: 제출자 직·성명, kind: text, group: 제출,
+     anchor: {label: "직·성명 :", fill: same, until: (인)}}
+  - {key: seal, title: 날인(인), kind: blank, group: 제출}
+inherits:
+  - from: proposal
+    map:
+      title: project_title
+      tech_importance: importance_technical
+      objective: final_goal
+      department: dept_proposer
+      expected_technology: effect_technical
+      task_type: task_type
+      utilization_methods: utilization_methods
+      utilization: utilization_plan

@@ -1,0 +1,80 @@
+# 서식 등록 정보 (ADR 0090) — 연구개발 규정 시행세칙 별지 제7호서식 「중단 연구과제 보고서」.
+# 칸 위치(anchor)는 서식의 칸 머리글 기준 — 2026-12-19 실물 원본(HWPX)에 대조해 확인.
+id: bylaw_annex07
+number: 세칙 별지 제7호서식
+name: 중단 연구과제 보고서
+regulation: 연구개발 규정 시행세칙
+basis: 제31조 제2항
+revised: ""            # 서식 머리에 개정 표시가 없다 — 지어내지 않는다
+original: bylaw_annex07_original.hwpx
+sections:
+  - key: field
+    title: 분야
+    kind: choice
+    group: Ⅰ. 과제 일반정보
+    anchor: {label: 분야, fill: right}
+    options:
+      - {key: management, label: 경영}
+      - {key: technology, label: 기술}
+  - key: category
+    title: 과제구분
+    kind: choice
+    group: Ⅰ. 과제 일반정보
+    anchor: {label: 과제구분, fill: right}
+    options:
+      - {key: regular, label: 기본}
+      - {key: occasional, label: 수시}
+      - {key: commissioned, label: 수탁}
+  - {key: project_title, title: 연구과제명, kind: text, required: true, group: Ⅰ. 과제 일반정보,
+     anchor: {label: 연구과제명, fill: right}}
+  - {key: lead, title: 연구과제책임자, kind: text, group: Ⅰ. 과제 일반정보,
+     anchor: {label: 연구과제책임자, fill: right}}
+  - {key: members, title: 참여연구원, kind: text, group: Ⅰ. 과제 일반정보,
+     anchor: {label: 참여연구원, fill: right}}
+  - {key: period, title: 연구기간, kind: text, required: true, group: Ⅰ. 과제 일반정보,
+     anchor: {label: 연구기간, fill: right}}
+  - {key: fund_government, title: 연구개발비 정부출연금(천원), kind: text, group: Ⅰ. 과제 일반정보,
+     anchor: {label: 정부출연금, fill: below}}
+  - {key: fund_korail, title: 연구개발비 공사부담금(천원), kind: text, group: Ⅰ. 과제 일반정보,
+     anchor: {label: 공사부담금, fill: below}}
+  - {key: fund_total, title: 연구개발비 합계(천원), kind: text, group: Ⅰ. 과제 일반정보,
+     anchor: {label: 합계, fill: below}}
+  - key: conduct_method
+    title: 연구수행방법
+    kind: choice
+    multiple: true
+    group: Ⅰ. 과제 일반정보
+    anchor: {label: 연구수행방법, fill: right}
+    options:
+      - {key: self, label: 자체수행}
+      - {key: advisory, label: 일부 자문}
+      - {key: outsourcing, label: 일부 용역}
+  - {key: conduct_detail, title: 자문·용역 내역, kind: paragraphs, group: Ⅰ. 과제 일반정보,
+     anchor: {label: 연구수행방법, row: 7, col: 1}}
+  - key: task_type
+    title: 과제유형
+    kind: choice
+    group: Ⅰ. 과제 일반정보
+    anchor: {label: 과제유형, fill: right}
+    options:
+      - {key: basic, label: 기초연구}
+      - {key: applied, label: 응용연구}
+      - {key: development, label: 개발연구}
+
+  - {key: background, title: 1. 연구배경, kind: paragraphs, required: true, group: Ⅱ. 연구개발 주요내용,
+     anchor: {label: 1. 연구배경, fill: below}}
+  - {key: goal, title: 2. 연구목표, kind: paragraphs, required: true, group: Ⅱ. 연구개발 주요내용,
+     anchor: {label: 2. 연구목표, fill: below}}
+  - {key: content_results, title: 3. 연구 내용 및 결과, kind: paragraphs, required: true, group: Ⅱ. 연구개발 주요내용,
+     anchor: {label: 3. 연구 내용 및 결과, fill: below}}
+  - {key: stop_reason, title: 4. 중단 결정일자 및 중단사유, kind: paragraphs, required: true, group: Ⅱ. 연구개발 주요내용,
+     anchor: {label: 4. 중단 결정일자 및 중단사유, fill: below}}
+  - {key: opinions, title: 5. 제언 및 기타의견, kind: paragraphs, group: Ⅱ. 연구개발 주요내용,
+     anchor: {label: 5. 제언 및 기타의견, fill: below}}
+inherits:
+  - from: research_plan
+    map:
+      project_title: project_title
+      period: period
+      final_goal: goal
+      task_type: task_type

@@ -418,6 +418,9 @@ _DATA_LOCATIONS: dict[str, tuple[Callable[[Settings], Mapping[str, Any]], str, s
     # 양식 원본(별지 제2호서식 HWPX, 미커밋) — tools/build_form_template.py 의 입력,
     # `rra db backup` 이 DB 사본 옆에 함께 둔다 (2026-12-14)
     "form_templates": (lambda s: {}, "", "data/templates"),
+    # 서식 등록(ADR 0090)의 양식 원본 폴더 — `config/forms/<id>.yaml` 의 original 파일 이름을 여기서
+    # 찾는다(미커밋). 제안서 원본과 같은 폴더라 `rra db backup` 이 함께 백업한다
+    "form_originals": (lambda s: {}, "", "data/templates"),
     # 현황 사진 저장본(ADR 0086) — <소유자>/staging·runs/<run>, 700/600.
     # `rra db backup` 이 runs/** 를 백업
     "photos": (lambda s: read_config(PHOTOS_FILE, s), "store_dir", "data/photos"),
@@ -1324,3 +1327,43 @@ def require_credentials(settings: Settings, source: str) -> None:
             f"{source} 수집에 필요한 키가 .env 에 없습니다: {', '.join(missing)} "
             "(README 발급 절차 참고)"
         )
+
+
+# ── 서식 등록 (ADR 0090) ───────────────────────────────────
+FORMS_DIR = "forms"
+
+
+def forms_config(settings: Settings):
+    """config/forms/<id>.yaml → {id: FormSpec} (서식당 파일 하나, 파일 이름 = id, 이름순).
+
+    서식을 더하는 일은 이 폴더에 파일 하나를 더하는 것뿐이다. 모르는 키·모양이 다른 값은 오류이고
+    (어느 파일인지 알린다), 읽은 뒤 등록 정보 전체를 `domain/rules/forms.check_registry` 로 검사한다
+    (항목 key 겹침, 이어받기 대상·원본 항목, 문서 종류 겹침). 폴더가 없으면 빈 dict.
+    """
+    from pydantic import ValidationError
+
+    from rra.domain.models.form import FormSpec
+    from rra.domain.rules import forms as form_rules
+
+    root = Path(settings.config_dir) / FORMS_DIR
+    specs: dict[str, FormSpec] = {}
+    if not root.is_dir():
+        return specs
+    for path in sorted(root.glob("*.yaml")):
+        where = f"config/{FORMS_DIR}/{path.name}"
+        raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        if not isinstance(raw, dict):
+            raise ValueError(f"{where}: 서식 등록 정보는 매핑이어야 합니다.")
+        try:
+            spec = FormSpec.model_validate(raw)
+        except ValidationError as exc:
+            lines = [
+                ".".join(str(part) for part in err["loc"]) + ": " + err["msg"]
+                for err in exc.errors()[:5]
+            ]
+            raise ValueError(f"{where}: " + "; ".join(lines)) from exc
+        if spec.id != path.stem:
+            raise ValueError(f"{where}: 파일 이름과 id 가 다릅니다: {spec.id}")
+        specs[spec.id] = spec
+    form_rules.check_registry(specs)
+    return specs
