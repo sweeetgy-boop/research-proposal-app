@@ -213,7 +213,9 @@ async def test_alive_when_project_folder_is_off(tmp_path):
     assert ctx.projects is None and {"admin", "notifications"} <= set(ctx.services)
     async with client_for(app) as c:
         features = (await c.get("/healthz")).json()["features"]
-        assert features == {"admin": True, "notifications": True, "projects": False}
+        # 다른 기능이 늘어도 이 줄을 고치지 않게 — 과제에 기대지 않는 두 기능이 살아 있는지만 본다
+        assert features["projects"] is False
+        assert features["admin"] is True and features["notifications"] is True
         assert (await c.get("/v1/notifications", headers=AUTH)).status_code == 200
         await ctx.notifier.notify(note("local", "관리자 본인 알림"))
         body = (await c.get("/v1/notifications", headers=AUTH)).json()
