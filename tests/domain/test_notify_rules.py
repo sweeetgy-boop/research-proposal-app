@@ -125,7 +125,8 @@ def test_user_mail_cannot_carry_the_notification():
 
     assert list(inspect.signature(rules.user_mail).parameters) == ["app_url"]
     plain = rules.user_mail("https://studio.example.com")
-    for title in ("지어낸 과제명 시험 제목", "시험 문서 본문 한 줄", "Subject: x\r\nBcc: y@example.com"):
+    titles = ("지어낸 과제명 시험 제목", "시험 문서 본문 한 줄", "Subject: x\r\nBcc: y@example.com")
+    for title in titles:
         note = user_note(title=title)
         assert rules.user_mail("https://studio.example.com") == plain
         assert note.title not in plain[0] and note.title not in plain[1]
@@ -292,7 +293,8 @@ def test_notification_shape_problems():
     assert rules.problem(user_note(link="https://evil.example.com")) == "link"
     assert rules.problem(user_note(user="../etc")) == "user"
     assert rules.problem(user_note(user=None)) == "user"
-    assert rules.problem(user_note(user="admin")) == "user"  # 관리자 알림함 이름은 사용자 키가 아니다
+    # 관리자 알림함 이름은 사용자 키가 아니다
+    assert rules.problem(user_note(user="admin")) == "user"
     assert rules.problem(user_note(title="  \n ")) == "title"
     assert rules.problem(user_note(id="../x")) == "id"
     assert rules.problem(user_note(actor="A B")) == "actor"

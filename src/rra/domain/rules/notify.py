@@ -17,7 +17,6 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time
-from typing import TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -38,7 +37,7 @@ _CLOCK = re.compile(r"([01]\d|2[0-3]):([0-5]\d)")
 
 
 def parse_clock(value: str) -> time:
-    """"08:00" → time. 꼴이 다르면 ValueError."""
+    """ "08:00" → time. 꼴이 다르면 ValueError."""
     found = _CLOCK.fullmatch(value.strip()) if isinstance(value, str) else None
     if found is None:
         raise ValueError(f"시각은 HH:MM 꼴입니다: {value!r}")
@@ -349,10 +348,7 @@ def problem(notification: Notification) -> str | None:
 
 
 # ── 알림함 ─────────────────────────────────────────────────
-T = TypeVar("T")
-
-
-def trim(items: Sequence[T], keep: int) -> list[T]:
+def trim[T](items: Sequence[T], keep: int) -> list[T]:
     """오래된 것부터 버려 최근 keep 건만 남긴다(items 는 오래된 것이 앞)."""
     if keep <= 0:
         return []

@@ -1,0 +1,295 @@
+"""알림 갈래 정하기 (ADR 0093) — 가짜 갈래로. 주소는 모두 지어낸 것."""
+
+from __future__ import annotations
+
+import logging
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from rra.adapters.fake.notify import MemoryAdminInbox, MemoryInbox
+from rra.application.ports.notifier import NotifierPort
+from rra.application.services.notify_router import NotifyRouter
+from rra.domain.models.notification import MailNote, Notification, NotifyPrefs
+from rra.domain.rules import notify as rules
+from tests.fakes import FakeMailSender, FakeTaskRunner
+
+STAFF = "staff-0123456789ab"
+ADDRESS = "fixture-not-a-person-01@korail.com"
+ADMIN_TO = "fixture-admin@example.com"
+APP = "https://studio.example.com"
+READY = rules.MailSetup(ready=True, admin_ready=True)
+T0 = datetime(2026, 12, 19, 0, 0, tzinfo=UTC)
+
+
+class Clock:
+    def __init__(self):
+        self.now = T0
+
+    def __call__(self):
+        return self.now
+
+    def tick(self, seconds):
+        self.now += timedelta(seconds=seconds)
+
+
+class Kit:
+    def __init__(self, *, setup=READY, mail=None, admin_to=ADMIN_TO, **settings):
+        self.inbox, self.admin_inbox = MemoryInbox(), MemoryAdminInbox()
+        self.mail = mail if mail is not None else FakeMailSender()
+        self.tasks, self.clock = FakeTaskRunner(), Clock()
+        self.slept: list[float] = []
+        self.router = NotifyRouter(
+            inbox=self.inbox,
+            prefs=self.inbox,
+            admin_inbox=self.admin_inbox,
+            mail=self.mail,
+            failures=self.admin_inbox,
+            tasks=self.tasks,
+            setup=setup,
+            settings=rules.NotifySettings(**settings),
+            app_url=APP,
+            admin_to=admin_to,
+            clock=self.clock,
+            sleep=self._sleep,
+        )
+
+    async def _sleep(self, seconds):
+        self.slept.append(seconds)
+
+    async def drain(self):
+        for task in list(self.tasks.tasks.values()):
+            await task
+
+
+def user_note(**over) -> Notification:
+    base = dict(
+        audience="user",
+        user=STAFF,
+        kind="deadline",
+        title="지어낸 과제 — 착수보고회 7일 전",
+        link="/projects/p-0123456789ab",
+    )
+    return Notification(**{**base, **over})
+
+
+def admin_note(**over) -> Notification:
+    base = dict(
+        audience="admin",
+        kind="feedback",
+        title="오류 또는 건의 — 초안 화면",
+        link="/admin",
+        actor=STAFF,
+        mail=MailNote(subject="[Research Studio] 오류 또는 건의 — 초안 화면", lines=["시험 내용"]),
+    )
+    return Notification(**{**base, **over})
+
+
+def pairs(deliveries):
+    return [(d.channel, d.status, d.reason) for d in deliveries]
+
+
+async def test_router_is_a_notifier_port():
+    assert isinstance(Kit().router, NotifierPort)
+
+
+async def test_without_mail_settings_only_the_inbox_gets_it():
+    setup = rules.MailSetup(False, False, missing=rules.MAIL_SETTING_NAMES)
+    kit = Kit(setup=setup, mail=FakeMailSender(ready=False))
+    kit.inbox.save_prefs(STAFF, NotifyPrefs(email=ADDRESS))
+    out = await kit.router.notify(user_note())
+    assert pairs(out) == [("inapp", "sent", ""), ("mail", "skipped", "mail_not_ready")]
+    assert not kit.router.mail_ready and kit.mail.attempts == 0
+    [stored] = kit.inbox.items(STAFF)
+    assert stored.created_at == T0.isoformat() and not stored.read
+
+
+async def test_user_mail_needs_address_optin_and_staff_account():
+    kit = Kit()
+    out = await kit.router.notify(user_note())  # 주소 미등록
+    assert pairs(out) == [("inapp", "sent", ""), ("mail", "skipped", "no_address")]
+    kit.inbox.save_prefs(STAFF, NotifyPrefs(email=ADDRESS, mail_off=True))  # 받지 않기
+    out = await kit.router.notify(user_note())
+    assert pairs(out)[1] == ("mail", "skipped", "mail_off")
+    kit.inbox.save_prefs("guest-demo", NotifyPrefs(email=ADDRESS))  # 공용 계정
+    out = await kit.router.notify(user_note(user="guest-demo"))
+    assert pairs(out) == [("inapp", "sent", ""), ("mail", "skipped", "not_staff")]
+    assert kit.mail.sent == [] and len(kit.inbox.items(STAFF)) == 2
+
+
+async def test_user_mail_is_the_fixed_text_whatever_the_notification_says():
+    kit = Kit()
+    kit.inbox.save_prefs(STAFF, NotifyPrefs(email=ADDRESS))
+    note = user_note(
+        title="지어낸 비밀 과제명 — 시험 문서 제목",
+        mail=MailNote(subject="문서 제목을 실어 보려는 시도", lines=["문서 본문 한 줄"]),
+    )
+    out = await kit.router.notify(note)
+    assert pairs(out) == [("inapp", "sent", ""), ("mail", "sent", "")]
+    [mail] = kit.mail.sent
+    assert mail["to"] == ADDRESS
+    assert (mail["subject"], mail["body"]) == rules.user_mail(APP)
+    for leaked in ("과제명", "문서", "시도", STAFF, "p-0123456789ab"):
+        assert leaked not in mail["subject"] and leaked not in mail["body"]
+
+
+async def test_admin_notification_goes_to_the_admin_inbox_and_address():
+    kit = Kit()
+    out = await kit.router.notify(admin_note())
+    assert pairs(out) == [("admin", "sent", ""), ("mail", "sent", "")]
+    [mail] = kit.mail.sent
+    assert mail["to"] == ADMIN_TO
+    assert mail["subject"] == "[Research Studio] 오류 또는 건의 — 초안 화면"
+    assert mail["body"].splitlines() == ["시험 내용", "", f"{APP}/admin"]
+    assert [n.title for n in kit.admin_inbox.items(rules.ADMIN_BOX)] == [admin_note().title]
+    assert kit.inbox.items(STAFF) == []  # 사용자 알림함에는 가지 않는다
+
+
+async def test_admin_mail_without_recipient_is_skipped():
+    kit = Kit(setup=rules.MailSetup(True, False, missing=("FEEDBACK_EMAIL_TO",)), admin_to=None)
+    out = await kit.router.notify(admin_note())
+    assert pairs(out) == [("admin", "sent", ""), ("mail", "skipped", "no_admin_address")]
+    # 상태는 준비라는데 주소가 주소가 아니면(조립 실수) 보내지 않는다
+    kit = Kit(admin_to="이름 <a@example.com>")
+    assert pairs(await kit.router.notify(admin_note()))[1] == (
+        "mail",
+        "skipped",
+        "no_admin_address",
+    )
+
+
+async def test_admin_mail_is_throttled_per_sender_but_the_inbox_keeps_everything():
+    kit = Kit()
+    assert pairs(await kit.router.notify(admin_note()))[1] == ("mail", "sent", "")
+    kit.clock.tick(59)
+    assert pairs(await kit.router.notify(admin_note()))[1] == ("mail", "skipped", "throttled")
+    other = admin_note(actor="staff-ffffffffffff")  # 다른 사람은 따로 센다
+    assert pairs(await kit.router.notify(other))[1] == ("mail", "sent", "")
+    kit.clock.tick(1)  # 60초
+    assert pairs(await kit.router.notify(admin_note()))[1] == ("mail", "sent", "")
+    assert len(kit.mail.sent) == 3 and len(kit.admin_inbox.items(rules.ADMIN_BOX)) == 4
+
+
+async def test_user_mail_is_throttled_per_recipient():
+    kit = Kit()
+    kit.inbox.save_prefs(STAFF, NotifyPrefs(email=ADDRESS))
+    first = await kit.router.notify(user_note())
+    second = await kit.router.notify(user_note(kind="share"))
+    assert pairs(first)[1] == ("mail", "sent", "")
+    assert pairs(second)[1] == ("mail", "skipped", "throttled")
+    assert len(kit.inbox.items(STAFF)) == 2 and len(kit.mail.sent) == 1
+
+
+async def test_failed_mail_is_recorded_and_retried_once(caplog):
+    kit = Kit(mail=FakeMailSender(fail=["connect"]), retry_delay_seconds=30)
+    kit.inbox.save_prefs(STAFF, NotifyPrefs(email=ADDRESS))
+    with caplog.at_level(logging.WARNING):
+        out = await kit.router.notify(user_note())
+    assert pairs(out) == [("inapp", "sent", ""), ("mail", "failed", "send_failed")]
+    assert kit.tasks.submitted and kit.tasks.submitted[0].startswith("notify-mail-n-")
+    await kit.drain()
+    assert kit.slept == [30.0] and kit.mail.attempts == 2
+    assert [m["to"] for m in kit.mail.sent] == [ADDRESS]  # 다시 보내 성공
+    [failure] = kit.admin_inbox.recent()
+    assert failure.model_dump() == {
+        "at": T0.isoformat(),
+        "audience": "user",
+        "kind": "deadline",
+        "error": "connect",
+        "attempt": 1,
+        "final": False,
+    }
+    assert ADDRESS not in caplog.text and STAFF not in caplog.text
+    assert "notify.mail.failed kind=deadline audience=user error=connect attempt=1" in caplog.text
+
+
+async def test_second_failure_is_only_recorded(caplog):
+    kit = Kit(mail=FakeMailSender(fail=["timeout", "boom"]))
+    with caplog.at_level(logging.WARNING):
+        out = await kit.router.notify(admin_note())
+        await kit.drain()
+    assert pairs(out)[1] == ("mail", "failed", "send_failed")
+    assert kit.mail.attempts == 2 and kit.mail.sent == []
+    assert [(f.error, f.attempt, f.final) for f in kit.admin_inbox.recent()] == [
+        ("other", 2, True),
+        ("timeout", 1, False),
+    ]
+    assert kit.tasks.tasks == {}  # 세 번째는 없다
+    for secret in (ADMIN_TO, "fixture-secret@example.com", "시험 내용"):
+        assert secret not in caplog.text
+
+
+async def test_retry_respects_a_later_opt_out():
+    kit = Kit(mail=FakeMailSender(fail=["connect"]))
+    kit.inbox.save_prefs(STAFF, NotifyPrefs(email=ADDRESS))
+    await kit.router.notify(user_note())
+    kit.inbox.save_prefs(STAFF, NotifyPrefs(email=ADDRESS, mail_off=True))  # 그 사이 받지 않기
+    await kit.drain()
+    assert kit.mail.attempts == 1 and kit.mail.sent == []
+
+
+class Broken:
+    """무엇을 불러도 예외를 내는 갈래."""
+
+    ready = True
+
+    def __getattr__(self, name):
+        def boom(*args, **kwargs):
+            raise OSError("disk full: /fixture/secret/path")
+
+        return boom
+
+
+async def test_notify_never_raises_when_adapters_fail(caplog):
+    kit = Kit()
+    kit.router.inbox = kit.router.admin_inbox = Broken()
+    kit.router.prefs = Broken()
+    with caplog.at_level(logging.WARNING):
+        out = await kit.router.notify(user_note())
+        admin = await kit.router.notify(admin_note())
+    assert pairs(out) == [("inapp", "failed", "store_failed"), ("mail", "skipped", "no_address")]
+    # 관리자 알림함에 못 써도 메일은 간다
+    assert pairs(admin) == [("admin", "failed", "store_failed"), ("mail", "sent", "")]
+    assert "secret" not in caplog.text and "error=OSError" in caplog.text
+
+    kit = Kit(mail=FakeMailSender(fail=["auth"]))
+    kit.router.failures = Broken()  # 실패 기록도 못 쓴다
+    kit.router.tasks = Broken()  # 다시 보내기도 못 건다
+    out = await kit.router.notify(admin_note())
+    assert pairs(out) == [("admin", "sent", ""), ("mail", "failed", "send_failed")]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        user_note(link="https://evil.example.com/x"),
+        user_note(user="../../etc"),
+        user_note(user=None),
+        admin_note(user=STAFF),
+        "알림이 아닌 값",
+        None,
+    ],
+)
+async def test_bad_notifications_are_refused_without_raising(bad):
+    kit = Kit()
+    out = await kit.router.notify(bad)
+    assert [d.status for d in out] == ["failed"] and out[0].reason == "invalid"
+    assert kit.mail.attempts == 0 and kit.admin_inbox.items(rules.ADMIN_BOX) == []
+
+
+async def test_stored_notification_is_stamped_and_unread():
+    kit = Kit()
+    await kit.router.notify(user_note(read_at="2020-01-01T00:00:00+00:00", created_at=""))
+    kit.clock.tick(5)
+    await kit.router.notify(user_note(created_at="2026-12-01T00:00:00+00:00"))
+    first, second = kit.inbox.items(STAFF)
+    assert first.read_at is None and first.created_at == T0.isoformat()
+    assert second.created_at == "2026-12-01T00:00:00+00:00"
+
+
+async def test_inbox_keeps_only_the_recent_ones():
+    kit = Kit(inbox_keep=10)
+    for index in range(13):
+        await kit.router.notify(user_note(title=f"알림 {index}"))
+    titles = [n.title for n in kit.inbox.items(STAFF)]
+    assert titles == [f"알림 {index}" for index in range(3, 13)]
