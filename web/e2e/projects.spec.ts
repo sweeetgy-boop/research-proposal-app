@@ -108,6 +108,7 @@ test("제안서 만들기 → 내 과제에 과제가 생김 → 폴더에서 �
   // 과제 폴더 — 제목은 제안서 제목, 문서는 제안서 한 건
   await row.locator(`a[href="/projects/${projectId}"]`).click();
   await expect(page).toHaveURL(new RegExp(`/projects/${projectId}$`));
+  await expect(page.getByRole("list", { name: "문서 목록" })).toBeVisible(); // 폴더가 그려진 뒤에 제목을 읽는다
   const title = await page.getByRole("heading", { level: 1 }).innerText();
   expect(title.trim().length).toBeGreaterThan(0);
   const crumbs = page.getByRole("navigation", { name: "현재 위치" });
