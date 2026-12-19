@@ -1,0 +1,83 @@
+/** 과제 폴더 API (ADR 0092) — `/v1/projects…`. 응답 모양은 `@/app/feature` 의 `ProjectRef`·`DocRef` 와 같다. */
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { request } from "@/api/client";
+import type { ProjectRef } from "@/app/feature";
+
+const V = "/v1";
+const enc = encodeURIComponent;
+
+export interface StageDef {
+  key: string;
+  label: string;
+}
+export interface ProjectList {
+  projects: ProjectRef[];
+  stages: StageDef[];
+}
+export interface ProjectOut {
+  project: ProjectRef;
+  stages: StageDef[];
+}
+/** 보낸 칸만 바뀐다. 날짜에 null 을 보내면 지운다 */
+export interface ProjectPatch {
+  title?: string;
+  started_on?: string | null;
+  due_on?: string | null;
+}
+
+export const listProjects = () => request<ProjectList>(`${V}/projects`);
+export const getProject = (id: string) => request<ProjectOut>(`${V}/projects/${enc(id)}`);
+export const createProject = (title: string) => request<ProjectOut>(`${V}/projects`, { method: "POST", body: { title } });
+export const patchProject = (id: string, patch: ProjectPatch) =>
+  request<ProjectOut>(`${V}/projects/${enc(id)}`, { method: "PATCH", body: patch });
+export const deleteProject = (id: string) => request<void>(`${V}/projects/${enc(id)}`, { method: "DELETE" });
+/** 그 제안서가 든 과제 — 제안서 화면에서 과제 폴더로 가는 길 */
+export const getRunProject = (runId: string) =>
+  request<{ project: { id: string; title: string } }>(`${V}/runs/${enc(runId)}/project`);
+
+export const projectKeys = {
+  all: ["projects"] as const,
+  one: (id: string) => ["project", id] as const,
+  ofRun: (runId: string) => ["run", runId, "project"] as const,
+};
+
+export function useProjects() {
+  return useQuery({ queryKey: projectKeys.all, queryFn: listProjects });
+}
+
+export function useProject(id: string) {
+  return useQuery({ queryKey: projectKeys.one(id), queryFn: () => getProject(id), enabled: id !== "" });
+}
+
+export function useCreateProject() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (title: string) => createProject(title),
+    onSuccess: (out) => {
+      qc.setQueryData(projectKeys.one(out.project.id), out);
+      void qc.invalidateQueries({ queryKey: projectKeys.all });
+    },
+  });
+}
+
+export function usePatchProject(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (patch: ProjectPatch) => patchProject(id, patch),
+    onSuccess: (out) => {
+      qc.setQueryData(projectKeys.one(id), out);
+      void qc.invalidateQueries({ queryKey: projectKeys.all });
+    },
+  });
+}
+
+export function useDeleteProject(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => deleteProject(id),
+    onSuccess: () => {
+      qc.removeQueries({ queryKey: projectKeys.one(id) });
+      void qc.invalidateQueries({ queryKey: projectKeys.all });
+    },
+  });
+}

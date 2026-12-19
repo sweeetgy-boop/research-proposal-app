@@ -7,7 +7,7 @@ import { keys } from "@/api/hooks";
 import { useLoggedIn } from "@/auth/useSession";
 import { useRequireLogin } from "@/features/auth/useRequireLogin";
 import { useCrumbTitleFor } from "@/app/crumbTitle";
-import { useRegistry, useTopBarItems } from "@/app/useFeatures";
+import { useRegistry, useServerFeatures, useTopBarItems } from "@/app/useFeatures";
 import { cn } from "@/lib/utils";
 import { crumbsFor } from "./crumbs";
 
@@ -24,7 +24,8 @@ export function Breadcrumb() {
   const title = useRunTitle(pathname);
   const registry = useRegistry();
   const screenTitle = useCrumbTitleFor(pathname);
-  const crumbs = crumbsFor(pathname, title, { registry, title: screenTitle });
+  const features = useServerFeatures();
+  const crumbs = crumbsFor(pathname, title, { registry, title: screenTitle, features });
   return (
     <nav aria-label="현재 위치" className="min-w-0 flex-1">
       <ol className="flex min-w-0 items-center gap-1 text-sm">

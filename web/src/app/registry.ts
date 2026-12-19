@@ -2,7 +2,7 @@
  *  메뉴 묶음과 자리 순서는 이 파일만 안다. App·Sidebar·MobileMenu·crumbs 는 여기서 만든 값만 읽는다.
  *  만드는 함수(`buildRegistry`)와 고르는 함수는 순수 함수라 시험에서 가짜 manifest 를 넣어 볼 수 있다. */
 import { lazy, type ComponentType } from "react";
-import { matchPath } from "react-router";
+import { matchPath, matchRoutes } from "react-router";
 import type { LucideIcon } from "lucide-react";
 import type {
   AdminTab,
@@ -13,6 +13,7 @@ import type {
   MenuActionContext,
   MenuSlot,
   ProjectAction,
+  ProjectPanel,
   ProjectRef,
   RouteAuth,
   RouteParams,
@@ -62,6 +63,13 @@ export interface RegisteredMenu extends Owned {
 }
 export interface RegisteredDocKind extends Owned, DocKindDef {}
 export interface RegisteredProjectAction extends Owned, ProjectAction {}
+export interface RegisteredProjectPanel extends Owned {
+  id: string;
+  order: number;
+  staffOnly?: boolean;
+  when?: (project: ProjectRef) => boolean;
+  Component: ComponentType<{ project: ProjectRef }>;
+}
 export interface RegisteredAdminTab extends Owned {
   id: string;
   label: string;
@@ -77,8 +85,11 @@ export interface Registry {
   features: readonly FeatureManifest[];
   routes: readonly RegisteredRoute[];
   menu: Readonly<Partial<Record<MenuSlot, RegisteredMenu>>>;
+  /** 자리를 차지한 기능이 없거나 꺼졌을 때 대신 보일 항목(`menu.fallback`) */
+  menuFallback: Readonly<Partial<Record<MenuSlot, RegisteredMenu>>>;
   docKinds: readonly RegisteredDocKind[];
   projectActions: readonly RegisteredProjectAction[];
+  projectPanels: readonly RegisteredProjectPanel[];
   adminTabs: readonly RegisteredAdminTab[];
   globalButtons: readonly RegisteredComponent[];
   topBarItems: readonly RegisteredComponent[];
@@ -87,8 +98,42 @@ export interface Registry {
 const ID_RE = /^[a-z][a-z0-9_-]{0,39}$/;
 const DEFAULT_ORDER = 100;
 
-function component(def: { lazy?: () => Promise<{ default: ComponentType }>; element?: ComponentType }, what: string): ComponentType {
-  if (def.lazy) return lazy(def.lazy);
+/** `App.tsx` 가 직접 가진 주소 — 기능이 같은 주소를 등록하면 그 화면에 닿지 못한다(먼저 온 라우트가 이긴다) */
+export const RESERVED_PATHS: readonly string[] = [
+  "/",
+  "/login",
+  "/new",
+  "/new/precheck",
+  "/new/brief",
+  "/new/clarify",
+  "/runs/:id",
+  "/runs/:id/idea",
+  "/runs/:id/precheck",
+  "/runs/:id/draft",
+  "/runs/:id/edit",
+  "/runs/:id/versions",
+  "/runs/:id/final-review",
+  "/runs/:id/submit-check",
+  "/runs/:id/finalize",
+  "/search",
+];
+
+/** 주소의 꼴 — 매개변수 이름을 지운다(`/x/:id` 와 `/x/:name` 은 같은 주소다). 끝의 `/` 도 뗀다 */
+export function pathShape(path: string): string {
+  const trimmed = path.replace(/\/+$/, "") || "/";
+  return trimmed
+    .split("/")
+    .map((seg) => (seg.startsWith(":") ? (seg.endsWith("?") ? ":?" : ":") : seg))
+    .join("/");
+}
+
+const RESERVED_SHAPES = new Map(RESERVED_PATHS.map((p) => [pathShape(p), p]));
+
+function component<P extends object = object>(
+  def: { lazy?: () => Promise<{ default: ComponentType<P> }>; element?: ComponentType<P> },
+  what: string,
+): ComponentType<P> {
+  if (def.lazy) return lazy(def.lazy) as unknown as ComponentType<P>;
   if (def.element) return def.element;
   throw new Error(`기능 등록 오류: ${what} 에 lazy 또는 element 가 없습니다.`);
 }
@@ -108,8 +153,10 @@ export function buildRegistry(manifests: readonly FeatureManifest[], opts: { str
   const features: FeatureManifest[] = [];
   const routes: RegisteredRoute[] = [];
   const menu: Partial<Record<MenuSlot, RegisteredMenu>> = {};
+  const menuFallback: Partial<Record<MenuSlot, RegisteredMenu>> = {};
   const docKinds: RegisteredDocKind[] = [];
   const projectActions: RegisteredProjectAction[] = [];
+  const projectPanels: RegisteredProjectPanel[] = [];
   const adminTabs: RegisteredAdminTab[] = [];
   const globalButtons: RegisteredComponent[] = [];
   const topBarItems: RegisteredComponent[] = [];
@@ -130,15 +177,24 @@ export function buildRegistry(manifests: readonly FeatureManifest[], opts: { str
 
     if (m.menu) {
       const slot = m.menu.slot;
-      const taken = menu[slot];
+      const table = m.menu.fallback ? menuFallback : menu;
+      const taken = table[slot];
       if (!ALL_SLOTS.includes(slot)) conflict(`"${m.id}" 의 메뉴 자리 "${slot}" 는 없는 자리입니다.`);
-      else if (taken) conflict(`메뉴 자리 "${slot}" 를 "${taken.featureId}" 와 "${m.id}" 가 함께 차지했습니다.`);
-      else menu[slot] = { ...owned, entry: m.menu };
+      else if (taken)
+        conflict(`메뉴 자리 "${slot}"${m.menu.fallback ? "(대신 보일 항목)" : ""} 를 "${taken.featureId}" 와 "${m.id}" 가 함께 차지했습니다.`);
+      else table[slot] = { ...owned, entry: m.menu };
     }
     for (const r of m.routes ?? []) {
-      const other = routes.find((x) => x.path === r.path);
+      const shape = pathShape(r.path);
+      const reserved = RESERVED_SHAPES.get(shape);
+      if (reserved) {
+        conflict(`"${m.id}" 의 주소 "${r.path}" 는 앱이 이미 쓰는 주소(${reserved})입니다.`);
+        continue;
+      }
+      // 매개변수 이름만 다른 주소(`/x/:id` 와 `/x/:name`)도 같은 주소다
+      const other = routes.find((x) => pathShape(x.path) === shape);
       if (other) {
-        conflict(`주소 "${r.path}" 를 "${other.featureId}" 와 "${m.id}" 가 함께 등록했습니다.`);
+        conflict(`주소 "${r.path}" 를 "${other.featureId}"(${other.path}) 와 "${m.id}" 가 함께 등록했습니다.`);
         continue;
       }
       routes.push({ ...owned, path: r.path, auth: r.auth, crumb: r.crumb, Component: component(r, `"${m.id}" 의 주소 ${r.path}`) });
@@ -153,6 +209,19 @@ export function buildRegistry(manifests: readonly FeatureManifest[], opts: { str
       if (other) conflict(`과제 동작 "${a.id}" 를 "${other.featureId}" 와 "${m.id}" 가 함께 등록했습니다.`);
       else projectActions.push({ ...owned, ...a });
     }
+    for (const p of m.projectPanels ?? []) {
+      const other = projectPanels.find((x) => x.id === p.id);
+      if (other) conflict(`과제 패널 "${p.id}" 를 "${other.featureId}" 와 "${m.id}" 가 함께 등록했습니다.`);
+      else
+        projectPanels.push({
+          ...owned,
+          id: p.id,
+          order: p.order ?? DEFAULT_ORDER,
+          staffOnly: p.staffOnly,
+          when: p.when,
+          Component: component<{ project: ProjectRef }>(p as ProjectPanel, `"${m.id}" 의 과제 패널 ${p.id}`),
+        });
+    }
     for (const t of m.adminTabs ?? []) {
       const other = adminTabs.find((x) => x.id === t.id);
       if (other) conflict(`관리자 탭 "${t.id}" 를 "${other.featureId}" 와 "${m.id}" 가 함께 등록했습니다.`);
@@ -163,8 +232,9 @@ export function buildRegistry(manifests: readonly FeatureManifest[], opts: { str
   }
 
   projectActions.sort((a, b) => (a.order ?? DEFAULT_ORDER) - (b.order ?? DEFAULT_ORDER) || a.id.localeCompare(b.id));
+  projectPanels.sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
   adminTabs.sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
-  return { features, routes, menu, docKinds, projectActions, adminTabs, globalButtons, topBarItems };
+  return { features, routes, menu, menuFallback, docKinds, projectActions, projectPanels, adminTabs, globalButtons, topBarItems };
 }
 
 /** 서버가 끄지 않은 기능인지 — 스위치 목록이 없거나 이름이 없으면 켜진 것 */
@@ -218,11 +288,19 @@ export interface MenuView {
 
 const startsAt = (to: string) => (pathname: string) => pathname === to || pathname.startsWith(`${to}/`);
 
+/** 그 자리에 지금 보일 메뉴 — 자리를 차지한 기능이 켜져 있으면 그것, 없거나 꺼졌으면 대신 보일 항목 */
+export function menuAt(registry: Registry, slot: MenuSlot, features?: ServerFeatures): RegisteredMenu | null {
+  const main = registry.menu[slot];
+  if (main && isOn(main, features)) return main;
+  const spare = registry.menuFallback[slot];
+  return spare && isOn(spare, features) ? spare : null;
+}
+
 function itemsOf(registry: Registry, slots: readonly MenuSlot[], viewer: Viewer): MenuItemView[] {
   const out: MenuItemView[] = [];
   for (const slot of slots) {
-    const reg = registry.menu[slot];
-    if (!reg || !isOn(reg, viewer.features)) continue;
+    const reg = menuAt(registry, slot, viewer.features);
+    if (!reg) continue;
     const e = reg.entry;
     if (e.staffOnly && !canSeeStaffOnly(viewer.role)) continue;
     out.push({
@@ -266,13 +344,18 @@ export interface RouteMatch {
   params: RouteParams;
 }
 
-/** 주소 → 등록된 화면(서버 스위치와 무관하게 찾는다) */
+/** 주소 → 등록된 화면(서버 스위치와 무관하게 찾는다). 화면을 고르는 라우터와 같은 순위로 고른다 —
+ *  등록 순서가 아니라 더 구체적인 주소가 이긴다(`/trends/new` 는 `/trends/:id` 보다 먼저). */
 export function matchFeatureRoute(registry: Registry, pathname: string): RouteMatch | null {
-  for (const route of registry.routes) {
-    const m = matchPath({ path: route.path, end: true }, pathname);
-    if (m) return { route, params: m.params };
-  }
-  return null;
+  if (registry.routes.length === 0) return null;
+  const table = registry.routes.map((route, index) => ({ path: route.path, id: String(index) }));
+  const hit = matchRoutes(table, pathname)?.at(-1);
+  if (!hit) return null;
+  const route = registry.routes[Number(hit.route.id)];
+  if (!route) return null;
+  // 라우터는 끝의 `/` 차이를 받아 준다 — 매개변수는 그 주소 꼴로 다시 읽는다
+  const params = matchPath({ path: route.path, end: true }, pathname)?.params ?? hit.params;
+  return { route, params };
 }
 
 /** 문서 종류 → 이름·여는 주소. 등록한 기능이 없거나 꺼졌으면 null */
@@ -290,6 +373,13 @@ export function openDoc(registry: Registry, doc: DocRef, features?: ServerFeatur
 export function projectActionsFor(registry: Registry, project: ProjectRef, viewer: Viewer): RegisteredProjectAction[] {
   return registry.projectActions.filter(
     (a) => isOn(a, viewer.features) && (!a.staffOnly || canSeeStaffOnly(viewer.role)) && (a.when ? a.when(project) : true),
+  );
+}
+
+/** 과제 폴더 안에 그릴 패널 — 순서대로, 서버가 끄지 않았고 볼 수 있고 `when` 을 지난 것만 */
+export function projectPanelsFor(registry: Registry, project: ProjectRef, viewer: Viewer): RegisteredProjectPanel[] {
+  return registry.projectPanels.filter(
+    (p) => isOn(p, viewer.features) && (!p.staffOnly || canSeeStaffOnly(viewer.role)) && (p.when ? p.when(project) : true),
   );
 }
 

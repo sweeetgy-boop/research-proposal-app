@@ -75,9 +75,9 @@ afterEach(() => {
 });
 
 describe("사번 계정 전용 화면 (auth: staff)", () => {
-  it("로그인 전이면 다른 보호 화면처럼 그 자리에 로그인 창", () => {
+  it("로그인 전이면 다른 보호 화면처럼 그 자리에 로그인 창", async () => {
     open("/feasibility");
-    expect(screen.getByRole("heading", { name: "로그인이 필요한 화면입니다" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "로그인이 필요한 화면입니다" })).toBeInTheDocument();
     expect(screen.queryByText("타당성 검토서 목록")).toBeNull();
     expect(screen.queryByText(STAFF_ONLY_NOTICE)).toBeNull();
   });
@@ -85,7 +85,7 @@ describe("사번 계정 전용 화면 (auth: staff)", () => {
   it("공용 계정이 주소로 들어오면 안내 — 오류 화면이 아니고 화면 내용은 그리지 않는다 (axe 0)", async () => {
     setSession("c3", "guest", "공용 계정");
     const { container } = open("/feasibility");
-    const notice = screen.getByTestId("access-staff");
+    const notice = await screen.findByTestId("access-staff");
     expect(within(notice).getByRole("heading", { name: "사번 계정으로 로그인하면 쓸 수 있습니다." })).toBeInTheDocument();
     expect(within(notice).getByText("현재 로그인: 공용 계정")).toBeInTheDocument();
     expect(within(notice).getByRole("link", { name: "연구작업실로" })).toHaveAttribute("href", "/");
@@ -94,38 +94,38 @@ describe("사번 계정 전용 화면 (auth: staff)", () => {
     await expectNoA11yViolations(container);
   });
 
-  it("사번 계정과 관리자는 화면을 본다", () => {
+  it("사번 계정과 관리자는 화면을 본다", async () => {
     setSession("c1", "staff", "직원");
     const staff = open("/feasibility");
-    expect(screen.getByRole("heading", { name: "타당성 검토서 목록" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "타당성 검토서 목록" })).toBeInTheDocument();
     staff.unmount();
     setSession("c0", "admin", "관리자");
     open("/feasibility/d-1");
-    expect(screen.getByRole("heading", { name: "타당성 검토서 목록" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "타당성 검토서 목록" })).toBeInTheDocument();
   });
 });
 
 describe("관리자 화면 (auth: admin)", () => {
-  it("사번 계정·공용 계정에는 안내, 관리자 토큰 로그인만 화면", () => {
+  it("사번 계정·공용 계정에는 안내, 관리자 토큰 로그인만 화면", async () => {
     setSession("c1", "staff", "직원");
     const staff = open("/admin");
-    expect(within(screen.getByTestId("access-admin")).getByRole("heading", { name: ADMIN_ONLY_NOTICE })).toBeInTheDocument();
+    expect(within(await screen.findByTestId("access-admin")).getByRole("heading", { name: ADMIN_ONLY_NOTICE })).toBeInTheDocument();
     expect(screen.queryByText("관리자 화면")).toBeNull();
     staff.unmount();
     setSession("c3", "guest", "공용 계정");
     const guest = open("/admin");
-    expect(screen.getByTestId("access-admin")).toBeInTheDocument();
+    expect(await screen.findByTestId("access-admin")).toBeInTheDocument();
     guest.unmount();
     setSession("c0", "admin", "관리자");
     open("/admin");
-    expect(screen.getByRole("heading", { name: "관리자 화면" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "관리자 화면" })).toBeInTheDocument();
   });
 });
 
 describe("그 밖의 종류", () => {
   it("public 은 로그인 전에도, login 은 공용 계정도 본다", async () => {
     const pub = open("/notice");
-    expect(screen.getByRole("heading", { name: "공지" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "공지" })).toBeInTheDocument();
     pub.unmount();
     setSession("c3", "guest", "공용 계정");
     open("/trends");
@@ -140,7 +140,7 @@ describe("그 밖의 종류", () => {
     expect(screen.queryByRole("alert")).toBeNull(); // 오류 화면이 아니다
     off.unmount();
     open("/feasibility", { trends: false });
-    expect(screen.getByRole("heading", { name: "타당성 검토서 목록" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "타당성 검토서 목록" })).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByText("연구정보실")).toBeNull()); // 스위치가 도착한 뒤에도 켜진 기능은 그대로
     expect(screen.getByRole("heading", { name: "타당성 검토서 목록" })).toBeInTheDocument();
   });
@@ -148,6 +148,57 @@ describe("그 밖의 종류", () => {
   it("등록되지 않은 주소는 등록 틀이 건드리지 않는다", () => {
     open("/nowhere");
     expect(screen.getByText("없는 주소")).toBeInTheDocument();
+  });
+});
+
+describe("서버 기능 스위치를 받는 동안", () => {
+  /** `/healthz` 응답을 시험이 쥐고 있다가 푼다 */
+  function held() {
+    let release: (body: unknown) => void = () => undefined;
+    const gate = new Promise<unknown>((resolve) => {
+      release = resolve;
+    });
+    const fetched = mockFetch({ "/healthz": () => gate });
+    return { release, fetched };
+  }
+  const healthCalls = (calls: { url: string }[]) => calls.filter((c) => c.url === "/healthz").length;
+
+  it("응답 전에는 뼈대만 — 꺼진 기능의 화면은 한 번도 그려지지 않는다", async () => {
+    setSession("c1", "staff", "직원");
+    const { release, fetched } = held();
+    renderWithProviders(<MiniApp />, { route: "/trends" });
+    await waitFor(() => expect(healthCalls(fetched.calls)).toBe(1));
+    expect(screen.queryByText("연구동향보고서 화면")).toBeNull(); // 아직 모른다 — 그리지 않는다
+    expect(screen.queryByTestId("feature-off")).toBeNull();
+    release({ status: "ok", features: { trends: false } });
+    expect(await screen.findByTestId("feature-off")).toBeInTheDocument();
+    expect(screen.queryByText("연구동향보고서 화면")).toBeNull();
+    expect(healthCalls(fetched.calls)).toBe(1); // 화면 하단 버전·알림 띠와 같은 한 번
+  });
+
+  it("켜진 기능은 응답이 오면 그린다", async () => {
+    setSession("c1", "staff", "직원");
+    const { release, fetched } = held();
+    renderWithProviders(<MiniApp />, { route: "/feasibility" });
+    await waitFor(() => expect(healthCalls(fetched.calls)).toBe(1));
+    expect(screen.queryByText("타당성 검토서 목록")).toBeNull();
+    release({ status: "ok", features: { trends: false } });
+    expect(await screen.findByRole("heading", { name: "타당성 검토서 목록" })).toBeInTheDocument();
+    expect(healthCalls(fetched.calls)).toBe(1);
+  });
+
+  it("조회가 실패하면 전부 켜진 것으로 보고 그린다 (종전과 같다)", async () => {
+    setSession("c1", "staff", "직원");
+    const fetched = mockFetch({ "/healthz": () => new Response("down", { status: 503 }) });
+    renderWithProviders(<MiniApp />, { route: "/trends" });
+    expect(await screen.findByRole("heading", { name: "연구동향보고서 화면" })).toBeInTheDocument();
+    expect(healthCalls(fetched.calls)).toBe(1); // 다시 묻지 않는다
+  });
+
+  it("응답에 features 칸이 없는 옛 서버도 전부 켜진 것으로 본다", async () => {
+    setSession("c1", "staff", "직원");
+    open("/trends");
+    expect(await screen.findByRole("heading", { name: "연구동향보고서 화면" })).toBeInTheDocument();
   });
 });
 

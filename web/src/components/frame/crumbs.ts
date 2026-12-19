@@ -1,6 +1,14 @@
 /** 위쪽 경로 표시 — 주소 → "Research Studio › 연구작업실 › …". 순수 함수(제안서 제목은 밖에서 넣는다). */
 import { stepLabel, runStepFromSub } from "@/lib/runSteps";
-import { HOME_LABEL, groupOfSlot, matchFeatureRoute, registry as defaultRegistry, type Registry } from "@/app/registry";
+import {
+  HOME_LABEL,
+  groupOfSlot,
+  matchFeatureRoute,
+  menuAt,
+  registry as defaultRegistry,
+  type Registry,
+  type ServerFeatures,
+} from "@/app/registry";
 
 export const APP_NAME = "Research Studio";
 
@@ -41,12 +49,15 @@ export interface CrumbContext {
   registry?: Registry;
   /** 화면이 정한 마지막 칸 제목(`useCrumbTitle`) — 등록된 화면에서만 쓴다 */
   title?: string | null;
+  /** 서버 기능 스위치 — 꺼진 기능의 메뉴 대신 보일 항목을 고를 때 쓴다(없으면 전부 켜진 것) */
+  features?: ServerFeatures;
 }
 
 /** 경로 → 칸 목록. 첫 칸은 앱 이름, 둘째 칸은 묶음(연구작업실·연구정보실). runTitle 은 제안서 안에서만 쓴다.
  *  메뉴 이름과 등록된 화면의 칸 이름은 기능 등록 틀(`app/registry`)에서 읽는다. */
 export function crumbsFor(pathname: string, runTitle?: string | null, ctx: CrumbContext = {}): Crumb[] {
   const registry = ctx.registry ?? defaultRegistry;
+  const menus = [...Object.values(registry.menu), ...Object.values(registry.menuFallback)];
   const app: Crumb = { label: APP_NAME, to: "/" };
   const base: Crumb[] = [app, { label: HOME_LABEL, to: "/" }];
   const path = pathname.replace(/\/+$/, "") || "/";
@@ -58,7 +69,7 @@ export function crumbsFor(pathname: string, runTitle?: string | null, ctx: Crumb
   // 기능이 등록한 화면 — 묶음 › (그 기능의 메뉴) › 화면
   const hit = matchFeatureRoute(registry, path);
   if (hit) {
-    const menu = Object.values(registry.menu).find((m) => m.featureId === hit.route.featureId)?.entry;
+    const menu = menus.find((m) => m.featureId === hit.route.featureId)?.entry;
     const group = menu ? groupOfSlot(menu.slot) : null;
     const head: Crumb[] =
       group && group.to !== "/"
@@ -71,7 +82,7 @@ export function crumbsFor(pathname: string, runTitle?: string | null, ctx: Crumb
   }
 
   // 메뉴 항목이 가리키는 화면(라우트는 App.tsx 에 남은 것)
-  const item = Object.values(registry.menu).find((m) => m.entry.to === path)?.entry;
+  const item = menus.find((m) => m.entry.to === path)?.entry;
   if (item) return [...base, { label: item.label }];
   const page = PAGES[path];
   if (page) return [...base, { label: page }];
@@ -83,8 +94,8 @@ export function crumbsFor(pathname: string, runTitle?: string | null, ctx: Crumb
     const step = runStepFromSub(sub || undefined);
     const subLabel = RUN_SUB[sub] ?? stepLabel(step ?? 0);
     const last = step ? `${circled(step)} ${subLabel}` : subLabel;
-    // 제안서 목록 자리 — 지금은 "내 제안서"(/runs), 과제 폴더가 들어오면 그 자리를 차지한 메뉴
-    const list = registry.menu.projects?.entry;
+    // 제안서가 든 목록 — "내 과제"(/projects), 과제 폴더가 꺼져 있으면 "내 제안서"(/runs)
+    const list = menuAt(registry, "projects", ctx.features)?.entry;
     const parent: Crumb = list?.to ? { label: list.label, to: list.to } : { label: "내 제안서", to: "/runs" };
     return [...base, parent, { label: title, to: `/runs/${m[1]}` }, { label: last }];
   }

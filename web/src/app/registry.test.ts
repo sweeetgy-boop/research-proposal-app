@@ -1,5 +1,6 @@
 /** 기능 등록 틀 — 자리 순서, 묶음 숨김, 사번 계정 전용, 서버 스위치, 충돌 검사, 과제 폴더·관리자 확장 지점 (ADR 0091). */
-import type { FeatureManifest } from "./feature";
+import type { ComponentType } from "react";
+import type { FeatureManifest, ProjectRef } from "./feature";
 import {
   COMMON_SLOTS,
   MENU_GROUPS,
@@ -9,10 +10,14 @@ import {
   componentsOn,
   docKindOf,
   matchFeatureRoute,
+  menuAt,
   menuView,
   openDoc,
+  pathShape,
   projectActionsFor,
+  projectPanelsFor,
   registry,
+  RESERVED_PATHS,
   roleAllows,
 } from "./registry";
 
@@ -128,6 +133,54 @@ describe("충돌 검사", () => {
     expect(() => buildRegistry([{ id: "a", adminTabs: [tab] }, { id: "b", adminTabs: [tab] }], strict)).toThrow(/관리자 탭 "usage"/);
   });
 
+  it("앱이 직접 가진 주소(/, /login, /new…, /runs/:id…, /search)는 기능이 등록할 수 없다", () => {
+    const strict = { strict: true };
+    for (const path of ["/", "/login", "/new", "/new/precheck", "/runs/:id", "/runs/:id/draft", "/search", "/search/"]) {
+      expect(() => buildRegistry([{ id: "a", routes: [page(path)] }], strict), path).toThrow(/앱이 이미 쓰는 주소/);
+    }
+    // 매개변수 이름만 다른 것도 같은 주소다
+    expect(() => buildRegistry([{ id: "a", routes: [page("/runs/:runId/edit")] }], strict)).toThrow(/앱이 이미 쓰는 주소\(\/runs\/:id\/edit\)/);
+    // 예약되지 않은 주소는 그대로 등록된다 — 제안서 목록(/runs)·제안서 아래의 새 화면
+    const reg = buildRegistry([{ id: "a", routes: [page("/runs"), page("/runs/:id/outcomes"), page("/newsletter")] }], strict);
+    expect(reg.routes.map((r) => r.path)).toEqual(["/runs", "/runs/:id/outcomes", "/newsletter"]);
+    expect(RESERVED_PATHS).toContain("/runs/:id/finalize");
+    // 운영 빌드에서는 멈추지 않고 그 주소만 건너뛴다
+    const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    expect(buildRegistry([{ id: "a", routes: [page("/search"), page("/ok")] }], { strict: false }).routes.map((r) => r.path)).toEqual(["/ok"]);
+    expect(err).toHaveBeenCalledOnce();
+    err.mockRestore();
+  });
+
+  it("매개변수 이름만 다른 주소(/x/:id 와 /x/:name)도 같은 주소로 잡는다", () => {
+    const strict = { strict: true };
+    expect(() => buildRegistry([{ id: "a", routes: [page("/x/:id")] }, { id: "b", routes: [page("/x/:name")] }], strict)).toThrow(/주소 "\/x\/:name" 를 "a"\(\/x\/:id\) 와 "b"/);
+    expect(() => buildRegistry([{ id: "a", routes: [page("/x/:id"), page("/x/:other/")] }], strict)).toThrow(/함께 등록/);
+    // 정적 주소와 매개변수 주소는 다른 주소다 (라우터가 정적 주소를 먼저 고른다)
+    expect(buildRegistry([{ id: "a", routes: [page("/x/:id"), page("/x/new"), page("/x/:id/edit")] }], strict).routes).toHaveLength(3);
+    expect(pathShape("/x/:id/")).toBe("/x/:");
+    expect(pathShape("/x/:id")).toBe(pathShape("/x/:name"));
+    expect(pathShape("/x/new")).not.toBe(pathShape("/x/:id"));
+    expect(pathShape("/")).toBe("/");
+  });
+
+  it("대신 보일 메뉴(fallback)는 같은 자리에 함께 등록되고, 자리를 차지한 기능이 없거나 꺼졌을 때만 보인다", () => {
+    const projects: FeatureManifest = { id: "projects", menu: { slot: "projects", to: "/projects", label: "내 과제" } };
+    const spare: FeatureManifest = { id: "proposal-list", menu: { slot: "projects", to: "/runs", label: "내 제안서", fallback: true } };
+    const reg = buildRegistry([spare, NEW, projects], { strict: true }); // 충돌이 아니다
+    const items = (features?: Record<string, boolean>) => labels(menuView(reg, { role: "staff", features }).groups[0]!.items);
+    expect(items()).toEqual(["새 제안서", "내 과제"]);
+    expect(items({ projects: true })).toEqual(["새 제안서", "내 과제"]);
+    expect(items({ projects: false })).toEqual(["새 제안서", "내 제안서"]);
+    expect(items({ projects: false, "proposal-list": false })).toEqual(["새 제안서"]);
+    expect(menuAt(reg, "projects")?.entry.to).toBe("/projects");
+    expect(menuAt(reg, "projects", { projects: false })?.entry.to).toBe("/runs");
+    expect(menuAt(reg, "review")).toBeNull();
+    // 자리를 차지한 기능이 아예 없으면 대신 보일 항목이 보인다
+    expect(labels(menuView(buildRegistry([NEW, spare]), { role: null }).groups[0]!.items)).toEqual(["새 제안서", "내 제안서"]);
+    // 대신 보일 항목끼리는 한 자리에 하나만
+    expect(() => buildRegistry([spare, { ...spare, id: "other" }], { strict: true })).toThrow(/대신 보일 항목/);
+  });
+
   it("feature 를 내보내지 않는 feature.tsx 는 오류, 모으는 순서는 파일 경로 순", () => {
     expect(() => collectManifests({ "../features/x/feature.tsx": {} })).toThrow(/feature/);
     const got = collectManifests({ "../features/b/feature.tsx": { feature: LIST }, "../features/a/feature.tsx": { feature: NEW } });
@@ -144,6 +197,48 @@ describe("화면·과제 폴더·관리자 확장 지점", () => {
     expect([null, "guest", "staff", "admin"].map((r) => roleAllows("staff", r))).toEqual([false, false, true, true]);
     expect([null, "guest", "staff", "admin"].map((r) => roleAllows("admin", r))).toEqual([false, false, false, true]);
     expect(roleAllows("login", "guest")).toBe(true);
+  });
+
+  it("경로 표시는 화면을 고르는 라우터와 같은 주소를 고른다 — 등록 순서가 아니라 더 구체적인 주소", () => {
+    // `/trends/:id` 를 `/trends/new` 보다 먼저 등록해도 `/trends/new` 는 "새 보고서" 화면이다
+    const reg = buildRegistry([
+      {
+        id: "trends",
+        routes: [
+          { path: "/trends/:id", auth: "login", crumb: "보고서", element: Screen },
+          { path: "/trends/new", auth: "login", crumb: "새 보고서", element: Screen },
+          { path: "/trends", auth: "login", crumb: "연구동향보고서", element: Screen },
+          { path: "/trends/:id/edit", auth: "login", crumb: "보고서 고치기", element: Screen },
+        ],
+      },
+    ]);
+    const crumb = (path: string) => matchFeatureRoute(reg, path)?.route.crumb;
+    expect(crumb("/trends/new")).toBe("새 보고서");
+    expect(crumb("/trends/d-1")).toBe("보고서");
+    expect(crumb("/trends")).toBe("연구동향보고서");
+    expect(crumb("/trends/d-1/edit")).toBe("보고서 고치기");
+    expect(matchFeatureRoute(reg, "/trends/d-1")?.params).toEqual({ id: "d-1" });
+    expect(matchFeatureRoute(reg, "/trends/new")?.params).toEqual({});
+    expect(matchFeatureRoute(reg, "/trends/d-1/edit/more")).toBeNull();
+    expect(matchFeatureRoute(buildRegistry([]), "/trends")).toBeNull();
+  });
+
+  it("과제 패널 — order 순, 사번 계정 전용·when·서버 스위치를 지난 것만", () => {
+    const Panel: ComponentType<{ project: ProjectRef }> = () => null;
+    const reg = buildRegistry([
+      { id: "outcomes", projectPanels: [{ id: "outcomes", element: Panel, order: 30, when: (p) => (p.documents ?? []).length > 0 }] },
+      { id: "deadlines", projectPanels: [{ id: "deadlines", element: Panel, order: 10 }] },
+      { id: "shares", projectPanels: [{ id: "shares", lazy: () => Promise.resolve({ default: Panel }), staffOnly: true }] },
+    ]);
+    const withDoc = { id: "p-1", documents: [{ doc_id: "r1", kind: "proposal" }] };
+    const ids = (role: string | null, project = withDoc, features?: Record<string, boolean>) =>
+      projectPanelsFor(reg, project, { role, features }).map((p) => p.id);
+    expect(ids("staff")).toEqual(["deadlines", "outcomes", "shares"]);
+    expect(ids("guest")).toEqual(["deadlines", "outcomes"]);
+    expect(ids("staff", { id: "p-2", documents: [] })).toEqual(["deadlines", "shares"]);
+    expect(ids("admin", withDoc, { deadlines: false })).toEqual(["outcomes", "shares"]);
+    expect(reg.projectPanels[0]!.Component).toBe(Panel);
+    expect(() => buildRegistry([{ id: "a", projectPanels: [{ id: "x", element: Panel }] }, { id: "b", projectPanels: [{ id: "x", element: Panel }] }], { strict: true })).toThrow(/과제 패널 "x"/);
   });
 
   it("문서 종류 — 등록한 기능이 여는 주소를 준다. 없거나 꺼졌으면 null", () => {
@@ -190,14 +285,36 @@ describe("화면·과제 폴더·관리자 확장 지점", () => {
 });
 
 describe("이 앱에 든 기능", () => {
-  it("충돌 없이 모이고, 지금 보이는 메뉴는 연구작업실(새 제안서·내 제안서)과 공통(작성 가이드·자료 현황)뿐", () => {
+  it("충돌 없이 모이고, 지금 보이는 메뉴는 연구작업실(새 제안서·내 과제)과 공통(작성 가이드·자료 현황)뿐", () => {
     for (const role of [null, "guest", "staff", "admin"]) {
       const view = menuView(registry, { role });
       expect(view.groups.map((g) => g.label)).toEqual(["연구작업실"]);
-      expect(labels(view.groups[0]!.items)).toEqual(["새 제안서", "내 제안서"]);
+      expect(labels(view.groups[0]!.items)).toEqual(["새 제안서", "내 과제"]);
+      expect(view.groups[0]!.items[1]!.to).toBe("/projects");
       expect(labels(view.common)).toEqual(["작성 가이드", "자료 현황"]);
     }
-    expect(registry.routes.map((r) => `${r.path}:${r.auth}`).sort()).toEqual(["/guide:public", "/runs:login", "/sources:login"]);
+    expect(registry.routes.map((r) => `${r.path}:${r.auth}`).sort()).toEqual([
+      "/guide:public",
+      "/projects/:id:login",
+      "/projects:login",
+      "/runs:login",
+      "/sources:login",
+    ]);
     expect(registry.globalButtons).toEqual([]);
+  });
+
+  it("서버가 과제 폴더를 껐으면(`/healthz features.projects === false`) 그 자리에 종전 내 제안서가 돌아온다", () => {
+    const view = menuView(registry, { role: "staff", features: { projects: false } });
+    expect(labels(view.groups[0]!.items)).toEqual(["새 제안서", "내 제안서"]);
+    expect(view.groups[0]!.items[1]!.to).toBe("/runs");
+    expect(registry.menu.projects?.featureId).toBe("projects"); // 서버 스위치 이름과 같다
+    expect(registry.menuFallback.projects?.featureId).toBe("proposal-list");
+  });
+
+  it("제안서 문서는 과제 폴더가 여는 주소를 정한다 — 다른 종류는 그 문서를 만드는 기능이 등록한다", () => {
+    expect(openDoc(registry, { doc_id: "20261201090000-abcd1234", kind: "proposal" })).toBe("/runs/20261201090000-abcd1234");
+    expect(docKindOf(registry, "proposal")?.label).toBe("제안서");
+    expect(openDoc(registry, { doc_id: "d-aaaaaaaaaaaa", kind: "some_future_kind" })).toBeNull();
+    expect(registry.projectPanels).toEqual([]); // 패널은 다른 기능(기한·예상 성과·공유)이 더한다
   });
 });

@@ -10,6 +10,7 @@ import { Select } from "@/components/ui/select";
 import { TabPanel, Tabs } from "@/components/ui/tabs";
 import { isGenerated } from "@/lib/runSteps";
 import { cn, formatDate } from "@/lib/utils";
+import { useProposalList } from "@/app/useFeatures";
 import { ProgressBar } from "@/components/ui/progress-bar";
 import { StatusChip } from "@/components/ui/status-chip";
 import {
@@ -57,6 +58,7 @@ export function RunTable({ runs, title, headingLevel = "h2", limit, showAllLink,
   const rows = visibleRuns(runs, tab, query, sort);
   const shown = limit ? rows.slice(0, limit) : rows;
   const Heading = headingLevel;
+  const list = useProposalList(); // [전체 보기] — 내 과제(과제 폴더가 꺼져 있으면 내 제안서)
   const baseId = React.useId().replace(/:/g, "");
   const tabs = [
     { id: `${baseId}-all`, key: "all" as const, label: "전체", count: counts.all },
@@ -81,7 +83,7 @@ export function RunTable({ runs, title, headingLevel = "h2", limit, showAllLink,
         <div className="flex items-center gap-2">
           {actions}
           {showAllLink && (
-            <Link to="/runs" className="inline-flex min-h-10 items-center gap-1 text-sm font-semibold text-primary underline-offset-4 hover:underline">
+            <Link to={list.to} className="inline-flex min-h-10 items-center gap-1 text-sm font-semibold text-primary underline-offset-4 hover:underline">
               전체 보기
               <ArrowRight className="size-4" aria-hidden="true" />
             </Link>
