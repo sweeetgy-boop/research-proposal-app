@@ -53,6 +53,28 @@ plist 의 경로는 `/Users/chan/projects/research-proposal-app` 로 채워져 �
 `ProgramArguments`·`WorkingDirectory`·`EnvironmentVariables`·로그 경로를 함께 바꾼다
 (`sed -i '' 's#/Users/chan#/Users/<계정>#g' deploy/launchd/*.plist`).
 
+### 알림 메일 (ADR 0093)
+
+알림(기한·공유·오류·건의)은 앱 안 알림함에 늘 남고, 메일은 `.env` 에 아래 여섯 항목이 있을 때만 나간다. **`RRA_` 접두어 없이**
+적는다(값은 소유자가 직접 넣는다 — 저장소·로그·화면 어디에도 값이 나가지 않는다).
+
+| 항목 | 뜻 |
+|---|---|
+| `SMTP_HOST` · `SMTP_PORT` | 메일 서버. 암호화 필수 — 465 는 처음부터 TLS, 그 밖(587 등)은 STARTTLS. STARTTLS 가 없는 서버로는 보내지 않는다 |
+| `SMTP_USER` · `SMTP_PASSWORD` | 메일 서버 로그인 |
+| `SMTP_FROM` | 보내는 주소 하나(이름 없이 주소만) |
+| `FEEDBACK_EMAIL_TO` | 관리자 알림(오류·건의)을 받을 주소 하나. 없으면 관리자 알림은 관리자 화면의 알림함에만 남는다 |
+
+- SMTP 다섯 항목 가운데 하나라도 없으면 메일은 건너뛰고 앱 안 알림만 간다 — 앱은 그대로 돈다. 관리자 화면(`/admin`,
+  관리자 토큰 로그인)에 "메일 설정 필요"와 빠진 항목의 **이름**이 보인다.
+- 넣은 뒤 API 를 다시 띄우고 확인한다: `.venv/bin/rra notify status`(메일 설정 여부·빠진 항목 이름 — 값은 출력하지 않는다) →
+  관리자 화면의 [시험 알림 보내기](관리자 주소로 한 통) → `curl -s http://127.0.0.1:8000/healthz` 의 `notify.mail` 이 `true`.
+- 직원에게 가는 메일은 본인이 알림 설정에 넣은 `@korail.com` 주소로만 가고, 내용은 "확인할 것이 있습니다" + 앱 주소
+  (`config/api.yaml public_origin`)뿐이다. 실패한 메일은 한 번 다시 보내고, 기록(시각·종류·오류 종류)은 관리자 화면에 보인다.
+- 스위치·묶음 제한·하루 한 번 보내는 알림의 시각은 `config/notify.yaml`. 하루 한 번 할 일은 API 가 떠 있는 동안 돈다
+  (launchd 등록 없음). 손으로 돌리기 `.venv/bin/rra notify run-daily`.
+- 알림 파일은 `data/notifications/`(700/600). 지금은 백업 묶음에 들어 있지 않다.
+
 ## 2. launchd 등록 (3종, 공개할 때 + 터널 1종)
 
 | 파일 | 역할 | 일정 | 바인딩 |

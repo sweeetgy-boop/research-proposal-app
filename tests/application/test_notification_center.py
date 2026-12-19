@@ -15,7 +15,7 @@ from rra.domain.models.notification import MailFailure, Notification, NotifyPref
 from rra.domain.models.principal import Principal
 from rra.domain.rules import notify as rules
 
-STAFF_KEY, OTHER_KEY = "staff-0123456789ab", "staff-ffffffffffff"
+ME, OTHER = "staff-0123456789ab", "staff-ffffffffffff"
 STAFF = Principal(kind="staff", id="staff:0123456789ab")
 GUEST = Principal(kind="guest", id="guest:demo")
 ADMIN = Principal(kind="admin", id="admin:local")
@@ -38,7 +38,7 @@ def make(setup=None, ready=False):
     return center, inbox, admin
 
 
-def note(title, user=STAFF_KEY) -> Notification:
+def note(title, user=ME) -> Notification:
     return Notification(audience="user", user=user, kind="share", title=title, link="/projects")
 
 
@@ -46,43 +46,43 @@ def test_inbox_is_newest_first_with_unread_count():
     center, inbox, _ = make()
     notes = [note(f"알림 {i}") for i in range(4)]
     for item in notes:
-        inbox.add(STAFF_KEY, item, keep=50)
-    view = center.my_inbox(STAFF_KEY, limit=3)
+        inbox.add(ME, item, keep=50)
+    view = center.my_inbox(ME, limit=3)
     assert [n.title for n in view.items] == ["알림 3", "알림 2", "알림 1"]
     assert (view.unread, view.total) == (4, 4)
-    assert center.mark_read(STAFF_KEY, notes[3].id)
-    assert center.my_inbox(STAFF_KEY).unread == 3
-    assert center.my_inbox(STAFF_KEY).items[0].read_at == AT
-    assert center.mark_all_read(STAFF_KEY) == 3 and center.my_inbox(STAFF_KEY).unread == 0
+    assert center.mark_read(ME, notes[3].id)
+    assert center.my_inbox(ME).unread == 3
+    assert center.my_inbox(ME).items[0].read_at == AT
+    assert center.mark_all_read(ME) == 3 and center.my_inbox(ME).unread == 0
 
 
 def test_another_persons_notification_is_not_found():
     center, inbox, _ = make()
-    mine, theirs = note("내 것"), note("남의 것", user=OTHER_KEY)
-    inbox.add(STAFF_KEY, mine, keep=50)
-    inbox.add(OTHER_KEY, theirs, keep=50)
-    assert not center.mark_read(STAFF_KEY, theirs.id)
-    assert not center.mark_read(STAFF_KEY, "n-0000000000000000")
-    assert not center.mark_read(STAFF_KEY, "../x") and not center.mark_read("../x", mine.id)
-    assert not inbox.items(OTHER_KEY)[0].read
+    mine, theirs = note("내 것"), note("남의 것", user=OTHER)
+    inbox.add(ME, mine, keep=50)
+    inbox.add(OTHER, theirs, keep=50)
+    assert not center.mark_read(ME, theirs.id)
+    assert not center.mark_read(ME, "n-0000000000000000")
+    assert not center.mark_read(ME, "../x") and not center.mark_read("../x", mine.id)
+    assert not inbox.items(OTHER)[0].read
     assert center.my_inbox("../x").items == [] and center.mark_all_read("admin") == 0
 
 
 def test_only_staff_may_store_an_address_and_only_work_mail():
     center, inbox, _ = make(ready=True)
-    view = center.save_prefs(STAFF, STAFF_KEY, email=f"  {ADDRESS.upper()} ", mail_off=False)
+    view = center.save_prefs(STAFF, ME, email=f"  {ADDRESS.upper()} ", mail_off=False)
     assert view.prefs == NotifyPrefs(email=ADDRESS) and view.can_mail and view.mail_ready
-    assert inbox.load_prefs(STAFF_KEY).email == ADDRESS  # 정규화한 값만 저장
+    assert inbox.load_prefs(ME).email == ADDRESS  # 정규화한 값만 저장
     for bad in ("fixture@example.com", "fixture@x.korail.com", f"{ADDRESS}\nBcc: a@b.kr"):
         with pytest.raises(NotWorkMail):
-            center.save_prefs(STAFF, STAFF_KEY, email=bad, mail_off=False)
-    assert inbox.load_prefs(STAFF_KEY).email == ADDRESS  # 거절된 값은 저장되지 않는다
+            center.save_prefs(STAFF, ME, email=bad, mail_off=False)
+    assert inbox.load_prefs(ME).email == ADDRESS  # 거절된 값은 저장되지 않는다
     for who, key in ((GUEST, "guest-demo"), (ADMIN, "local")):
         with pytest.raises(AddressNotAllowed):
             center.save_prefs(who, key, email=ADDRESS, mail_off=False)
         assert inbox.load_prefs(key) == NotifyPrefs()
     # 받지 않기·주소 지우기
-    view = center.save_prefs(STAFF, STAFF_KEY, email="", mail_off=True)
+    view = center.save_prefs(STAFF, ME, email="", mail_off=True)
     assert view.prefs == NotifyPrefs(email=None, mail_off=True)
     guest = center.save_prefs(GUEST, "guest-demo", email=None, mail_off=True)
     assert guest.prefs.mail_off and not guest.can_mail
