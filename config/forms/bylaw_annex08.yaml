@@ -1,0 +1,67 @@
+# 서식 등록 정보 (ADR 0090) — 연구개발 규정 시행세칙 별지 제8호서식 「연구결과 실용화 제안서」.
+# 칸 위치(anchor)는 서식의 칸 머리글 기준 — 2026-12-19 실물 원본(HWPX)에 대조해 확인.
+id: bylaw_annex08
+number: 세칙 별지 제8호서식
+name: 연구결과 실용화 제안서
+regulation: 연구개발 규정 시행세칙
+basis: 제35조 제1항
+revised: ""            # 서식 머리에 개정 표시가 없다 — 지어내지 않는다
+original: bylaw_annex08_original.hwpx
+sections:
+  - {key: proposed_on, title: 제안일자, kind: text,
+     anchor: {label: "제안일자 :", fill: same}}
+  - {key: project_title, title: 연구과제명, kind: text, required: true, group: 연구수행,
+     anchor: {label: 연구과제명, fill: right}}
+  - {key: researchers, title: 연구수행자, kind: text, group: 연구수행,
+     anchor: {label: 연구수행자, fill: right}}
+  - {key: period, title: 연구기간, kind: text, group: 연구수행,
+     anchor: {label: 연구기간, fill: right}}
+  - {key: budget, title: 소요예산, kind: text, group: 연구수행,
+     anchor: {label: 소요예산, fill: right}}
+  - {key: results, title: 연구결과, kind: paragraphs, required: true, group: 연구수행,
+     anchor: {label: 연구결과, occurrence: 2, fill: right}}
+  - key: task_type
+    title: 과제유형
+    kind: choice
+    group: 실용화제안
+    anchor: {label: 과제유형(체크), fill: right}
+    options:
+      - {key: basic, label: 기초연구}
+      - {key: applied, label: 응용연구}
+      - {key: development, label: 개발연구}
+  - {key: target, title: 실용화 대상, kind: text, required: true, group: 실용화제안,
+     anchor: {label: 실용화 대상, fill: right}}
+  - key: utilization_methods
+    title: 실용화 방법
+    kind: choice
+    multiple: true
+    mark: paren
+    group: 실용화제안
+    options:
+      - {key: strategy_plan, label: 가. 중장기 전략 및 주요업무계획 반영}
+      - {key: regulation, label: 나. 제도(규정 및 업무처리 기준 등) 제·개정}
+      - {key: feasibility, label: 다. 사업 타당성 검토 및 경영의사결정 근거자료 활용}
+      - {key: negotiation, label: 라. 외부기관 협상 근거자료 활용}
+      - {key: facility_method, label: 마. 새로운 시설·설비 또는 유지보수 시스템·방법의 개발 및 운영방법 개선}
+      - {key: rolling_stock, label: 바. 차량 및 기존 시설물의 개량 또는 대체}
+      - {key: software, label: 사. 컴퓨터 프로그램의 개발 및 제공}
+      - {key: manual, label: 아. 매뉴얼 작성 및 배포}
+      - {key: other, label: 자. 기타}
+      - {key: commercialization, label: 차. 실용화계획 있음}
+  - {key: dept_name, title: 실용화부서 부서명, kind: text, group: 실용화제안,
+     anchor: {label: 부서명, fill: right}}
+  - {key: dept_contact, title: 실용화부서 담당자, kind: text, group: 실용화제안,
+     anchor: {label: 담당자, fill: right}}
+  - {key: content, title: 실용화 내용, kind: paragraphs, required: true, bullet: "- ", group: 실용화제안,
+     anchor: {label: 내용, fill: right}}
+  - {key: expected, title: 기대효과(유·무형), kind: paragraphs, group: 실용화제안,
+     anchor: {label: 기대효과, fill: right}}
+  - {key: required_budget, title: 소요예산(실용화), kind: text, group: 실용화제안,
+     anchor: {label: 소요예산, occurrence: 2, fill: right}}
+inherits:
+  - from: research_plan
+    map:
+      project_title: project_title
+      period: period
+      task_type: task_type
+      utilization_methods: utilization_methods

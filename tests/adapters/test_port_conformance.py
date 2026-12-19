@@ -100,6 +100,7 @@ def _adapters(tmp_path, monkeypatch):
         build_alio_catalog,
         build_alio_catalog_fetcher,
         build_embedding,
+        build_form_renderer,
         build_llm,
         build_ntis_source,
         build_openalex_source,
@@ -151,6 +152,7 @@ def _adapters(tmp_path, monkeypatch):
         "run_pool": FlockPool(tmp_path / "runs", 3),
         "runner": AsyncioTaskRunner(),
         "renderer": build_renderer(settings),
+        "form_renderer": build_form_renderer(settings),
     }
 
 
@@ -171,6 +173,7 @@ ADAPTER_PORTS = {
     "run_pool": ["GenerationSlot"],
     "runner": ["TaskRunner"],
     "renderer": ["RendererPort"],
+    "form_renderer": ["FormRendererPort"],
 }
 
 
@@ -198,6 +201,7 @@ def test_every_fake_is_an_instance_of_its_port(tmp_path):
         (fakes.DeterministicEmbedding(), ["EmbeddingPort"]),
         (fakes.InMemoryRepository(), ["DocumentRepository"]),
         (fakes.FakeRenderer(), ["RendererPort"]),
+        (fakes.FakeFormRenderer(), ["FormRendererPort"]),
         (fakes.FakeRunLog(), ["RunLogPort"]),
         (fakes.FakeSource("s", []), ["SourcePort"]),
         (fakes.FakeAckSource("s", []), ["SourcePort", "AcknowledgingSource"]),

@@ -1852,6 +1852,36 @@ def cmd_photos_sweep(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def cmd_forms_list(args: argparse.Namespace) -> int:
+    """등록된 서식 목록 (ADR 0090) — id·번호·이름·근거 조항·개정일·양식 원본 있음/없음."""
+    from rra.composition import build_list_forms, load_settings
+
+    rows = build_list_forms(load_settings())()
+    if args.json:
+        print(
+            json.dumps(
+                [{**asdict(r), "original_status": r.original_status} for r in rows],
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return EXIT_OK
+    if not rows:
+        print("[forms] 등록된 서식이 없습니다 (config/forms/*.yaml).")
+        return EXIT_OK
+    for r in rows:
+        print(
+            f"{r.id}  {_safe(r.number)} 「{_safe(r.name)}」"
+            f"  근거 {_safe(r.basis) or '-'}  개정 {_safe(r.revised) or '-'}"
+            f"  항목 {r.sections}(필수 {r.required})  {r.original_status}"
+        )
+        if r.unfilled:
+            print(f"    칸을 찾지 못한 항목: {', '.join(r.unfilled)}")
+    missing = sum(1 for r in rows if not r.has_original)
+    print(f"[forms] {len(rows)}종 · 양식 원본 필요 {missing}종")
+    return EXIT_OK
+
+
 def _proposer_from_args(args: argparse.Namespace):
     from rra.domain.models import ProposerInfo
     from rra.domain.models.proposer import Person
@@ -3246,6 +3276,15 @@ def build_parser() -> argparse.ArgumentParser:
     ps.add_argument("--dry-run", action="store_true", help="지울 대상만 세고 지우지 않는다")
     ps.add_argument("--json", action="store_true")
     ps.set_defaults(handler=cmd_photos_sweep)
+
+    forms = sub.add_parser("forms", help="서식 등록 (ADR 0090) — config/forms/*.yaml")
+    forms_sub = forms.add_subparsers(dest="forms_cmd", required=True)
+    fl = forms_sub.add_parser(
+        "list",
+        help="등록된 서식과 양식 원본 유무 (원본은 칸 위치만 확인, 내용은 출력하지 않는다)",
+    )
+    fl.add_argument("--json", action="store_true")
+    fl.set_defaults(handler=cmd_forms_list)
 
     return parser
 

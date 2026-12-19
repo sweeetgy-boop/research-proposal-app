@@ -317,6 +317,30 @@ class FakeReranker:
         return out[:k] if k else out
 
 
+class FakeFormRenderer:
+    """FormRendererPort fake — JSON 바이트. 원본이 있는 서식 id·못 찾는 칸을 정해 둔다."""
+
+    def __init__(self, originals: Any = (), unfilled: dict[str, list[str]] | None = None):
+        self.originals = set(originals)
+        self.missing = dict(unfilled or {})
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+
+    def render(self, spec, values) -> bytes:
+        from rra.domain.rules import forms as form_rules
+
+        clean = form_rules.normalize(spec, values)
+        self.calls.append((spec.id, clean))
+        mode = "original" if self.has_original(spec) else "outline"
+        body = {"form": spec.id, "mode": mode, "values": clean}
+        return json.dumps(body, ensure_ascii=False).encode()
+
+    def has_original(self, spec) -> bool:
+        return spec.id in self.originals
+
+    def unfilled(self, spec) -> list[str]:
+        return list(self.missing.get(spec.id, [])) if self.has_original(spec) else []
+
+
 class FakeRenderer:
     """RendererPort fake — JSON 바이트. 받은 proposer 를 기록해 '저장되지 않았는지' 검사에 쓴다."""
 
