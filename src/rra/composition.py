@@ -2492,6 +2492,8 @@ def api_middlewares(
             {
                 "max_bytes": int(limits.get("api_max_body_bytes", 64 * 1024)),
                 "path_limits": _photo_body_limits(settings),  # 사진 올리기만 (ADR 0086)
+                # 작업 문서 저장·기능의 파일 올리기 (ADR 0092)
+                "pattern_limits": _workspace_body_limits(settings),
             },
         ),
         (
@@ -2743,6 +2745,9 @@ def build_api(
     runner=None,
     static_dir: Path | None = None,
     sse_poll_sec: float = 1.0,
+    compose_ext_package: str | None = None,
+    route_ext_package: str | None = None,
+    today=None,
 ):
     """FastAPI 앱. 토큰이 없으면 ApiTokenMissing (G: 인증 필수). RRA_FAKE_LLM=1 이면 가짜 부품."""
     from rra.adapters.security import client_ip
@@ -2819,9 +2824,37 @@ def build_api(
         if _problem_card_config(settings).enabled
         else None,
     )
+    # 과제 폴더·기능 확장 (ADR 0092) — RunManager 와 같은 저장소. 확장 모듈은 부품 묶음만 받는다
+    projects = build_project_manager(settings, store=manager.store, runs=manager)
+    forms = build_forms(settings)
+    form_renderer = build_form_renderer(settings)
+    parts = build_workspace_parts(
+        settings,
+        manager=manager,
+        projects=projects,
+        repo=repo,
+        live_search=live,
+        llm=llm if fake is not None else None,
+        forms=forms,
+        form_renderer=form_renderer,
+    )
+    if today is not None:
+        parts.today = today
+        projects._today = today
+    extensions = build_extensions(
+        parts, **({"package": compose_ext_package} if compose_ext_package else {})
+    )
     return create_app(
         manager=manager,
         precheck=precheck,
+        projects=projects,
+        forms=forms,
+        form_renderer=form_renderer,
+        list_forms=build_list_forms(settings, forms=forms, renderer=form_renderer),
+        notifier=parts.notifier,
+        extensions=extensions,
+        route_ext_package=route_ext_package,
+        today=parts.today,
         problem_diagnosis=build_problem_diagnosis(settings, reuse=card_reuse, **card_kwargs),
         card_pin=card_reuse.pin if card_reuse is not None else None,
         card_editor=build_card_editor(settings, choice_log=choice_log, **card_kwargs),

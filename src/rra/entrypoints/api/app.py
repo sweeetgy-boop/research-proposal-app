@@ -92,7 +92,9 @@ from rra.domain.rules.similar_choice import (
 from rra.domain.rules.trust import UNTRUSTED_NOTICE
 from rra.entrypoints.api.cancellable import CANCELLED_STATUS, ClientCancelled, cancel_on_disconnect
 from rra.entrypoints.api.choice_dedupe import ChoiceDedupe
+from rra.entrypoints.api.context import ApiContext
 from rra.entrypoints.api.edit_ai_routes import register as register_edit_ai_routes
+from rra.entrypoints.api.ext import block_prefixes, register_all
 from rra.entrypoints.api.health_view import with_ops
 from rra.entrypoints.api.local_review_routes import register as register_local_review_routes
 from rra.entrypoints.api.photo_routes import register as register_photo_routes
@@ -104,6 +106,8 @@ from rra.entrypoints.api.problem_text import (
 )
 from rra.entrypoints.api.progress_routes import register as register_progress_routes
 from rra.entrypoints.api.progress_routes import register_recommend_stream
+from rra.entrypoints.api.project_routes import PREFIXES as PROJECT_PREFIXES
+from rra.entrypoints.api.project_routes import register as register_project_routes
 from rra.entrypoints.api.recommend_switch import (
     ModeChanged,
     check_mode_unchanged,
@@ -198,15 +202,18 @@ def _clean(text: str) -> str:
 
 
 def problem_response(
-    status: int, detail: str, headers: dict[str, str] | None = None
+    status: int, detail: str, headers: dict[str, str] | None = None, code: str | None = None
 ) -> JSONResponse:
+    body: dict[str, Any] = {
+        "type": "about:blank",
+        "title": _TITLES.get(status, "오류"),
+        "status": status,
+        "detail": plain_detail(detail),  # 상태 이름·설정 파일 이름 같은 내부 문구를 걸러 낸다
+    }
+    if code:
+        body["code"] = code  # 화면이 갈래를 나누는 값 (문구가 아니다)
     return JSONResponse(
-        {
-            "type": "about:blank",
-            "title": _TITLES.get(status, "오류"),
-            "status": status,
-            "detail": plain_detail(detail),  # 상태 이름·설정 파일 이름 같은 내부 문구를 걸러 낸다
-        },
+        body,
         status_code=status,
         headers=headers,
         media_type=PROBLEM_JSON,
@@ -362,6 +369,15 @@ def create_app(
     card_editor: Any | None = None,
     card_pin: Any | None = None,  # 확인한 문제 정의 카드 고정(계약 problem-card.md 4.4절)
     photo_staging: Any | None = None,  # 현황 사진 보관함 올리기 (ADR 0086, usecases.photos)
+    # ── 과제 폴더·확장 지점 (ADR 0092) ──
+    projects: Any | None = None,  # ProjectManager — None 이거나 꺼져 있으면 /v1/projects… 는 404
+    forms: dict[str, Any] | None = None,  # {서식 id: FormSpec}
+    form_renderer: Any | None = None,  # FormRendererPort
+    list_forms: Any | None = None,  # ListForms (서식 목록의 양식 원본 상태)
+    notifier: Any | None = None,
+    extensions: dict[str, Any] | None = None,  # {기능 이름: 서비스 또는 None(꺼짐)}
+    route_ext_package: str | None = None,  # REST 확장 패키지 (기본 rra.entrypoints.api.ext)
+    today: Callable[[], Any] | None = None,  # 오늘 날짜 (시험용 시계)
 ) -> FastAPI:
     """조립된 서비스로 앱을 만든다. 기본 조립은 composition.build_api().
 
@@ -532,6 +548,28 @@ def create_app(
             return client_ip(request, trust_cf=trust_cf, trust_forwarded=trust_forwarded)
         return (request.client.host if request.client else "") or "unknown"
 
+    # ── 기능 확장이 받는 문맥 (ADR 0092) ───────────────────
+    projects_on = projects is not None and bool(getattr(projects, "enabled", True))
+    built = dict(extensions or {})
+    ctx = ApiContext(
+        api_version=API_VERSION,
+        who=_who,
+        owner_key=_owner_key,
+        clean=_clean,
+        problem=lambda status, detail, code=None: problem_response(status, detail, code=code),
+        own_run=_own,
+        runs=manager,
+        projects=projects if projects_on else None,
+        forms=dict(forms or {}),
+        form_renderer=form_renderer,
+        notifier=notifier,
+        services={name: svc for name, svc in built.items() if svc is not None},
+        features={"projects": projects_on, **{n: svc is not None for n, svc in built.items()}},
+        fake=fake_mode,
+        **({"today": today} if today is not None else {}),
+    )
+    app.state.api_context = ctx
+
     @app.get("/healthz")
     async def healthz() -> dict[str, Any]:
         """인증 없이. `version` 은 배포된 커밋·시각(공개 저장소 해시, 비밀 없음) — 화면 하단
@@ -556,6 +594,8 @@ def create_app(
                 out["usage"] = {str(k): int(v) for k, v in usage().items()}
             except (OSError, ValueError, TypeError):  # 사용량 칸 때문에 상태 확인이 죽지 않게
                 pass
+        # 기능 스위치 {기능 이름: 켜짐} — 이름과 참/거짓만 (ADR 0092). 화면이 꺼진 기능을 숨긴다
+        out["features"] = {name: bool(on) for name, on in sorted(ctx.features.items())}
         return out
 
     # ── 세션 ────────────────────────────────────────────
@@ -2226,6 +2266,15 @@ def create_app(
 
     # 레인 D — 단계 이동(run 입력 조회·변경 다시 쓰기)·근거 일괄 승인 (routes_format.py)
     register_format_routes(app, manager=manager, own=_own, clean=_clean, titles=_titles)
+
+    # ── 과제 폴더·기능 확장 (ADR 0092) ─────────────────────
+    # 과제 폴더가 꺼져 있으면 그 주소는 어떤 메서드로 와도 404. 그 밖의 기능은 ext 패키지의 모듈이
+    # 스스로 등록한다 — 이 파일을 고치지 않는다.
+    if projects_on:
+        register_project_routes(app, ctx, list_forms=list_forms)
+    else:
+        block_prefixes(app, ctx, [f"{ctx.prefix}/{name}" for name in PROJECT_PREFIXES])
+    register_all(app, ctx, **({"package": route_ext_package} if route_ext_package else {}))
 
     # ── 정적 SPA (web/dist) ──────────────────────────────
     _mount_static(app, static_dir)

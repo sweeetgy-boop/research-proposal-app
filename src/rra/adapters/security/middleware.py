@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import logging
+import re
 import secrets
 import time
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from http.cookies import SimpleCookie
 from typing import Any
 
@@ -313,17 +314,32 @@ class BodyLimitMiddleware:
     """요청 본문 상한. Content-Length 가 없는 본문(chunked)은 받지 않는다.
 
     path_limits: 경로별 상한 {경로: (상한 bytes, 넘을 때 문구, 코드)} — 그 경로의 POST 만 푼다
-    (현황 사진 올리기, ADR 0086). 다른 경로는 전역 상한 그대로."""
+    (현황 사진 올리기, ADR 0086). 다른 경로는 전역 상한 그대로.
+    pattern_limits: 경로 꼴별 상한 [(정규식, 메서드들, 상한 bytes, 문구, 코드)] — 경로 전체가
+    정규식에 맞고 메서드가 맞을 때만 푼다 (작업 문서 저장·기능의 파일 올리기, ADR 0092)."""
 
     def __init__(
         self,
         app: ASGIApp,
         max_bytes: int = DEFAULT_MAX_BODY,
         path_limits: Mapping[str, tuple[int, str, str]] | None = None,
+        pattern_limits: Sequence[tuple[str, Sequence[str], int, str, str]] | None = None,
     ):
         self.app = app
         self.max_bytes = int(max_bytes)
         self.path_limits = dict(path_limits or {})
+        self.pattern_limits = [
+            (re.compile(pattern), frozenset(m.upper() for m in methods), int(cap), detail, code)
+            for pattern, methods, cap, detail, code in (pattern_limits or ())
+        ]
+
+    def _special(self, method: str, path: str) -> tuple[int, str, str] | None:
+        if method == "POST" and path in self.path_limits:
+            return self.path_limits[path]
+        for pattern, methods, cap, detail, code in self.pattern_limits:
+            if method in methods and pattern.fullmatch(path):
+                return cap, detail, code
+        return None
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -343,7 +359,7 @@ class BodyLimitMiddleware:
             await problem(400, "Content-Length 형식 오류")(scope, receive, send)
             return
         cap = self.max_bytes
-        special = self.path_limits.get(scope.get("path", "")) if method == "POST" else None
+        special = self._special(method, scope.get("path", ""))
         if special is not None:
             cap = int(special[0])
         if length > cap:
