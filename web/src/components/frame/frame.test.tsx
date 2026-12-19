@@ -15,14 +15,14 @@ afterEach(() => {
 describe("경로 표시 crumbsFor", () => {
   const labels = (p: string, t?: string) => crumbsFor(p, t).map((c) => c.label);
   it("홈·새 제안서·내 제안서·제안서 안(제목·단계)", () => {
-    expect(labels("/")).toEqual(["Research Studio", "연구 작업실"]);
-    expect(labels("/new")).toEqual(["Research Studio", "연구 작업실", "새 제안서", "① 아이디어 입력"]);
-    expect(labels("/new/precheck")).toEqual(["Research Studio", "연구 작업실", "새 제안서", "② 유사과제 확인"]);
-    expect(labels("/runs")).toEqual(["Research Studio", "연구 작업실", "내 제안서"]);
-    expect(labels("/runs/abc/draft", "궤도 보수 우선순위")).toEqual(["Research Studio", "연구 작업실", "내 제안서", "궤도 보수 우선순위", "③ 초안 보기"]);
-    expect(labels("/runs/abc/edit", "")).toEqual(["Research Studio", "연구 작업실", "내 제안서", "제목 미정", "④ 직접 수정"]);
+    expect(labels("/")).toEqual(["Research Studio", "연구작업실"]);
+    expect(labels("/new")).toEqual(["Research Studio", "연구작업실", "새 제안서", "① 아이디어 입력"]);
+    expect(labels("/new/precheck")).toEqual(["Research Studio", "연구작업실", "새 제안서", "② 유사과제 확인"]);
+    expect(labels("/runs")).toEqual(["Research Studio", "연구작업실", "내 제안서"]);
+    expect(labels("/runs/abc/draft", "궤도 보수 우선순위")).toEqual(["Research Studio", "연구작업실", "내 제안서", "궤도 보수 우선순위", "③ 초안 보기"]);
+    expect(labels("/runs/abc/edit", "")).toEqual(["Research Studio", "연구작업실", "내 제안서", "제목 미정", "④ 직접 수정"]);
     expect(labels("/runs/abc/finalize", "x").at(-1)).toBe("⑥ 최종 마무리");
-    expect(labels("/sources")).toEqual(["Research Studio", "연구 작업실", "자료 현황"]);
+    expect(labels("/sources")).toEqual(["Research Studio", "연구작업실", "자료 현황"]);
   });
   it("마지막 칸은 링크가 없고, 제안서 제목 칸은 그 제안서로", () => {
     const c = crumbsFor("/runs/abc/draft", "t");
@@ -36,8 +36,11 @@ describe("사이드바", () => {
     const { calls } = mockFetch({ "/healthz": { status: "ok" } });
     const { container } = renderWithProviders(<Layout />, { route: "/" });
     const nav = screen.getByRole("navigation", { name: "주 메뉴" });
-    for (const name of ["연구 작업실", "새 제안서", "내 제안서"]) expect(within(nav).getByRole("link", { name })).toBeInTheDocument();
-    expect(screen.getAllByRole("link", { name: /작성 가이드/ }).length).toBeGreaterThan(0);
+    for (const name of ["연구작업실", "새 제안서", "내 제안서", "작성 가이드", "자료 현황"]) expect(within(nav).getByRole("link", { name })).toBeInTheDocument();
+    // 아직 없는 기능의 메뉴와 항목이 없는 묶음(연구정보실)은 보이지 않는다
+    expect(within(nav).getAllByRole("link").map((a) => a.textContent)).toEqual(["연구작업실", "새 제안서", "내 제안서", "작성 가이드", "자료 현황"]);
+    for (const name of ["연구정보실", "제안서 검토", "문서 다듬기", "특허 문서", "연구동향보고서", "성과 홍보문", "오류·건의"]) expect(screen.queryByText(name)).toBeNull();
+    expect(within(nav).getByRole("link", { name: "연구작업실" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("group", { name: "로그인 전" })).toBeInTheDocument();
     expect(screen.getByText("제안서는 연구원 서버에 저장됩니다.")).toBeInTheDocument();
     await expectNoA11yViolations(container);
@@ -73,7 +76,8 @@ describe("좁은 화면 메뉴", () => {
     expect(btn).toHaveAttribute("aria-expanded", "false");
     await userEvent.click(btn);
     const menu = await screen.findByRole("dialog", { name: "메뉴" });
-    expect(within(menu).getByRole("link", { name: "새 제안서" })).toBeInTheDocument();
+    const nav = within(menu).getByRole("navigation", { name: "주 메뉴(접는 메뉴)" });
+    expect(within(nav).getAllByRole("link").map((a) => a.textContent)).toEqual(["연구작업실", "새 제안서", "내 제안서", "작성 가이드", "자료 현황"]);
     await expectNoA11yViolations(container);
     await userEvent.click(within(menu).getByRole("button", { name: "메뉴 닫기" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "메뉴 열기" })).toHaveAttribute("aria-expanded", "false"));

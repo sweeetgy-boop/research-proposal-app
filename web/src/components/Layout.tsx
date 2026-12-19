@@ -12,6 +12,7 @@ import { formatDeployedAt } from "@/lib/deployVersion";
 import { aiModelsLine, aiModelsOf } from "@/lib/aiModels";
 import { runStepFromSub } from "@/lib/runSteps";
 import { GlobalSearch } from "@/features/globalsearch/GlobalSearch";
+import { useGlobalButtons } from "@/app/useFeatures";
 
 /** 경로 → 흐름 단계. run 안(/runs/:id/…)은 RunLayout 이 run 상태를 알고 단계 링크를 그리므로
  *  머리의 단계 표시는 /new… 에서만 쓴다 (runInPath). */
@@ -45,6 +46,7 @@ function Frame() {
   const [menuOpen, setMenuOpen] = React.useState(false);
   const closeMenu = React.useCallback(() => setMenuOpen(false), []);
   const step = stepFromPath(pathname);
+  const globalButtons = useGlobalButtons();
 
   return (
     <div className="min-h-dvh bg-background">
@@ -80,6 +82,10 @@ function Frame() {
           )}
         </footer>
       </div>
+      {/* 모든 화면에 떠 있는 버튼 — 기능이 등록한다(기능 등록 틀, ADR 0091) */}
+      {globalButtons.map(({ key, Component }) => (
+        <Component key={key} />
+      ))}
     </div>
   );
 }

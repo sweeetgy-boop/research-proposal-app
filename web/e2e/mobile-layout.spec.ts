@@ -171,6 +171,43 @@ for (const width of [390, 360]) {
       expect.soft(eo.scroll).toBeLessThanOrEqual(width);
     });
 
+    test("접는 메뉴(묶음 머리글·접기 단추·공통 메뉴)가 화면 안에 들어온다", async ({ page }) => {
+      await login(page);
+      await page.getByRole("button", { name: "메뉴 열기" }).tap();
+      const menu = page.getByRole("dialog", { name: "메뉴" });
+      await expect(menu).toBeVisible();
+      const nav = menu.getByRole("navigation", { name: "주 메뉴(접는 메뉴)" });
+      await shot(page, `w${width}_M_menu`);
+      const panel = await menu.boundingBox();
+      expect(panel!.x).toBeGreaterThanOrEqual(0);
+      expect(panel!.x + panel!.width, `메뉴 폭 ${panel!.width}`).toBeLessThanOrEqual(width);
+      // 머리글 글자·접기 단추·항목·공통 메뉴가 모두 메뉴 폭 안, 글자가 잘리지 않는다
+      const parts = [
+        nav.getByRole("link", { name: "연구작업실" }),
+        nav.getByRole("button", { name: "연구작업실 메뉴 접기" }),
+        nav.getByRole("link", { name: "새 제안서" }),
+        nav.getByRole("link", { name: /내 제안서/ }),
+        nav.getByRole("link", { name: "작성 가이드" }),
+        nav.getByRole("link", { name: "자료 현황" }),
+      ];
+      for (const part of parts) {
+        await expect(part).toBeVisible();
+        const b = await part.boundingBox();
+        expect(b!.x).toBeGreaterThanOrEqual(panel!.x);
+        expect(b!.x + b!.width).toBeLessThanOrEqual(panel!.x + panel!.width);
+        expect(b!.height, "누를 자리 높이").toBeGreaterThanOrEqual(36);
+      }
+      const clipped = await nav.locator("span.truncate").evaluateAll((els) => els.filter((el) => el.scrollWidth > el.clientWidth).map((el) => el.textContent));
+      expect(clipped, `잘린 메뉴 글자: ${clipped.join(", ")}`).toEqual([]);
+      // 접기 단추는 손가락으로 눌러도 접힌다
+      await nav.getByRole("button", { name: "연구작업실 메뉴 접기" }).tap();
+      await expect(nav.getByRole("link", { name: "새 제안서" })).toBeHidden();
+      await nav.getByRole("button", { name: "연구작업실 메뉴 펴기" }).tap();
+      await expect(nav.getByRole("link", { name: "새 제안서" })).toBeVisible();
+      const o = await overflow(page);
+      expect(o.scroll).toBeLessThanOrEqual(width);
+    });
+
     test("통합 검색 결과 창이 화면 폭을 쓴다", async ({ page }) => {
       await login(page);
       const box = page.getByRole("combobox", { name: "제안서·자료 통합 검색" });

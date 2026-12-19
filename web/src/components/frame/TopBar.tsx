@@ -6,6 +6,8 @@ import { getRun } from "@/api/endpoints";
 import { keys } from "@/api/hooks";
 import { useLoggedIn } from "@/auth/useSession";
 import { useRequireLogin } from "@/features/auth/useRequireLogin";
+import { useCrumbTitleFor } from "@/app/crumbTitle";
+import { useRegistry, useTopBarItems } from "@/app/useFeatures";
 import { cn } from "@/lib/utils";
 import { crumbsFor } from "./crumbs";
 
@@ -20,7 +22,9 @@ function useRunTitle(pathname: string): string | null {
 export function Breadcrumb() {
   const { pathname } = useLocation();
   const title = useRunTitle(pathname);
-  const crumbs = crumbsFor(pathname, title);
+  const registry = useRegistry();
+  const screenTitle = useCrumbTitleFor(pathname);
+  const crumbs = crumbsFor(pathname, title, { registry, title: screenTitle });
   return (
     <nav aria-label="현재 위치" className="min-w-0 flex-1">
       <ol className="flex min-w-0 items-center gap-1 text-sm">
@@ -75,7 +79,7 @@ export function SearchSlot() {
   );
 }
 
-/** 위쪽 막대 — 좁은 화면 메뉴 단추, 경로 표시, 통합 검색, 작성 가이드(?) */
+/** 위쪽 막대 — 좁은 화면 메뉴 단추, 경로 표시, 통합 검색, 기능이 등록한 것(`topBarItems` — 알림 종 등), 작성 가이드(?) */
 export function TopBar({
   onOpenMenu,
   menuOpen,
@@ -86,6 +90,7 @@ export function TopBar({
   /** 통합 검색 (없으면 SearchSlot) */
   search?: React.ReactNode;
 }) {
+  const items = useTopBarItems();
   return (
     <header className="sticky top-0 z-30 border-b bg-card">
       <div className="flex h-14 items-center gap-2 px-3 sm:px-4">
@@ -103,6 +108,9 @@ export function TopBar({
         {/* 좁은 화면(360px)에서도 가로로 넘치지 않게 — 검색칸이 남은 폭만 쓴다 */}
         <div className="flex min-w-0 flex-1 items-center justify-end gap-1 sm:flex-none">
           {search ?? <SearchSlot />}
+          {items.map(({ key, Component }) => (
+            <Component key={key} />
+          ))}
           <Link
             to="/guide"
             className="inline-flex size-10 items-center justify-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground"
