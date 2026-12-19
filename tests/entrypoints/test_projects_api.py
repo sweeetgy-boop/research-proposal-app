@@ -777,13 +777,32 @@ async def test_doc_save_allows_up_to_the_configured_size(tmp_path):
 
 
 # ── 스위치 off ──────────────────────────────────────────────
+def _standalone_features() -> set[str]:
+    """과제 폴더가 꺼져도 사는 기능 — 조립·경로 확장 모듈 가운데 `NEEDS_PROJECTS = False` 인 것.
+    기능이 늘어도 이 시험을 고치지 않게 실제 모듈에서 읽는다."""
+    import importlib
+    import pkgutil
+
+    names: set[str] = set()
+    for package in ("rra.compose_ext", "rra.entrypoints.api.ext"):
+        pkg = importlib.import_module(package)
+        for info in pkgutil.iter_modules(pkg.__path__):
+            if info.name.startswith("_"):
+                continue
+            module = importlib.import_module(f"{package}.{info.name}")
+            if getattr(module, "NEEDS_PROJECTS", True) is False:
+                names.add(info.name)
+    return names
+
+
 async def test_switch_off_hides_every_path_and_reports_false(tmp_path):
     app = make_app(tmp_path, projects_yaml="enabled: false\n")
     async with client_for(app) as c:
         features = (await c.get("/healthz")).json()["features"]
         assert features["projects"] is False
-        # 과제에 기대는 기능은 함께 꺼지고, 기대지 않는 기능(알림·관리자 화면)만 남는다
-        assert {name for name, on in features.items() if on} <= {"admin", "notifications"}
+        # 과제에 기대는 기능은 함께 꺼지고, `NEEDS_PROJECTS = False` 를 적은 기능만 남는다
+        assert {name for name, on in features.items() if on} <= _standalone_features()
+        assert {"admin", "notifications"} <= _standalone_features()
         for method, url in (
             ("GET", "/v1/projects"),
             ("POST", "/v1/projects"),
