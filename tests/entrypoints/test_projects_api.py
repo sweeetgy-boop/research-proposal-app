@@ -19,6 +19,7 @@ import pytest
 from defusedxml import ElementTree
 from pydantic import SecretStr
 
+from rra.adapters.fake.auth import FAKE_GUEST  # 가짜 모드 고정 계정
 from rra.domain.rules import guest_cap
 from rra.settings import Settings
 from tests.entrypoints.test_api import AUTH, TOKEN
@@ -99,7 +100,7 @@ async def staff(c, number: str = "E2E-0001") -> dict:
 
 async def guest(c) -> dict:
     r = await c.post(
-        "/v1/session", json={"kind": "guest", "id": "e2e", "password": "e2e-password-1"}
+        "/v1/session", json={"kind": "guest", "id": FAKE_GUEST[0], "password": FAKE_GUEST[1]}
     )
     assert r.status_code == 200, r.text
     return {"X-RRA-CSRF": r.json()["csrf"]}
