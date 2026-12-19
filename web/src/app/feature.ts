@@ -87,7 +87,8 @@ export interface DeadlineRef {
 export interface StageStep {
   key: string;
   label: string;
-  state: "done" | "current" | "todo";
+  /** past = 지나온 단계(그 단계의 일이 끝났다는 뜻이 아니다 — 완료 표시를 붙이지 않는다) */
+  state: "past" | "current" | "todo";
 }
 
 /** 과제 한 건 — `GET /v1/projects…` 응답의 `project` (ADR 0092). 확장 기능이 더한 칸은 이름으로 읽는다 */

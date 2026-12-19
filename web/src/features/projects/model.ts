@@ -51,17 +51,24 @@ export function docStatusView(doc: Pick<DocRef, "status" | "status_label" | "sou
   return { tone: "writing", label: doc.status_label || "작성 중" };
 }
 
-/** 단계 진행률(%) — 지금 단계까지를 채운다 (5단계 중 3번째면 60) */
+/** 단계 위치(%) — 지금 단계가 몇 번째인가 (5단계 중 3번째면 60). 앞 단계의 일이 끝났다는 뜻이 아니다 */
 export function stagePercent(steps: readonly StageStep[] | undefined): number {
   if (!steps || steps.length === 0) return 0;
   const at = steps.findIndex((s) => s.state === "current");
-  const reached = at >= 0 ? at + 1 : steps.filter((s) => s.state === "done").length;
+  const reached = at >= 0 ? at + 1 : steps.filter((s) => s.state === "past").length;
   return Math.round((reached / steps.length) * 100);
 }
 
-/** 과제에 제안서가 있는지 — 동작 버튼의 `when` 등이 쓴다 */
-export const hasKind = (p: Pick<ProjectRef, "documents">, kind: string): boolean =>
-  (p.documents ?? []).some((d) => d.kind === kind);
+export const DATE_MIN = "2000-01-01";
+export const DATE_MAX = "2100-12-31";
+export const DATE_RANGE_NOTE = "2000년부터 2100년 사이의 날짜로 적어 주십시오.";
+
+/** 날짜 칸의 값이 보낼 만한가 — "YYYY-MM-DD" 꼴이고 서버가 받는 범위(2000~2100) 안. 입력 도중의 값
+ *  (`0002-12-31` 같은 것)을 서버로 보내지 않게 화면에서 먼저 본다. 규칙의 주인은 서버(도메인)다. */
+export function dateInRange(iso: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}$/.test(iso) && iso >= DATE_MIN && iso <= DATE_MAX;
+}
+
 
 /** 단계 칩의 색 — 완료는 민트, 수행은 살구, 그 앞은 연보라 */
 export function stageTone(stage: string | undefined): StudioStatus {

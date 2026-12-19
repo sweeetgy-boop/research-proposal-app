@@ -1,5 +1,6 @@
 /** 기능 등록 틀 — 자리 순서, 묶음 숨김, 사번 계정 전용, 서버 스위치, 충돌 검사, 과제 폴더·관리자 확장 지점 (ADR 0091). */
 import type { ComponentType } from "react";
+import appSource from "@/App.tsx?raw";
 import type { FeatureManifest, ProjectRef } from "./feature";
 import {
   COMMON_SLOTS,
@@ -149,6 +150,20 @@ describe("충돌 검사", () => {
     expect(buildRegistry([{ id: "a", routes: [page("/search"), page("/ok")] }], { strict: false }).routes.map((r) => r.path)).toEqual(["/ok"]);
     expect(err).toHaveBeenCalledOnce();
     err.mockRestore();
+  });
+
+  it("예약 주소 목록(RESERVED_PATHS)은 App.tsx 가 실제로 가진 주소와 같다 — 손으로 맞추는 목록이 어긋나면 멈춘다", () => {
+    // App.tsx 의 `<Route path="…">` 와 `<Route index …>` 를 읽는다. 상대 주소는 제안서 안(`/runs/:id`)의 화면이다
+    const paths = [...appSource.matchAll(/<Route\s+path="([^"]+)"/g)].map((m) => m[1]!);
+    const parent = "/runs/:id";
+    expect(paths).toContain(parent);
+    const actual = new Set<string>(["/"]); // `<Route index element={<Home />}>`
+    for (const path of paths) {
+      if (path === "*") continue; // 없는 주소 → 홈
+      actual.add(path.startsWith("/") ? path : `${parent}/${path}`);
+    }
+    expect([...appSource.matchAll(/<Route\s+index\b/g)]).toHaveLength(2); // 홈, 제안서 진행 화면
+    expect([...RESERVED_PATHS].sort()).toEqual([...actual].sort());
   });
 
   it("매개변수 이름만 다른 주소(/x/:id 와 /x/:name)도 같은 주소로 잡는다", () => {

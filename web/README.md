@@ -98,9 +98,14 @@ export const feature: FeatureManifest = {
 - **주소 규칙** — `App.tsx` 가 가진 주소(`/`, `/login`, `/new…`, `/runs/:id…`, `/search` — `RESERVED_PATHS`)는 등록할 수 없고, 매개변수 이름만 다른
   주소(`/x/:id` 와 `/x/:name`)는 같은 주소로 본다(둘 다 `npm test` 가 멈춘다). `/trends/new` 와 `/trends/:id` 는 함께 둘 수 있다 — 화면도 경로 표시도
   더 구체적인 주소를 고른다(등록 순서와 무관).
-- **서버 스위치를 받는 동안** 등록된 화면은 뼈대만 보인다(꺼진 기능이 잠깐 그려지지 않게). 조회가 실패하면 전부 켜진 것으로 보고 그린다.
+- **서버 스위치를 받는 동안** 등록된 화면은 뼈대만 보인다(꺼진 기능이 잠깐 그려지지 않게). 조회가 실패하거나 3초
+  (`FEATURE_WAIT_MS`) 안에 답이 없으면 전부 켜진 것으로 보고 그린다.
+- **오류는 그 자리에** — 등록된 화면과 과제 폴더의 패널은 `app/ErrorBoundary` 안에서 그려진다. 화면 코드를 받지 못했거나
+  그리다 오류가 나도 화면 틀·다른 패널은 남고 그 자리에 짧은 안내만 보인다(오류 문구는 내보내지 않는다).
 - **과제 폴더가 넘기는 값** — `ProjectRef`·`DocRef`·`DeadlineRef`(`@/app/feature`)는 `GET /v1/projects…` 응답 그대로다
-  (`stage`·`stage_label`·`stage_steps`·`documents[]`·`deadlines[]`·`next_deadline` + 확장 기능이 더한 칸은 `project["<칸>"]`).
+  (`stage`·`stage_label`·`stage_steps`·`documents[]`·`deadlines[]`·`next_deadline` + 확장 기능이 더한 칸은
+  `project["<기능 이름>"]` — 서버 `ctx.add_project_field`). `stage_steps[].state` 의 `past` 는 "지나온 단계"일 뿐 끝났다는
+  뜻이 아니다 — 완료 표시를 붙이지 않는다.
   문서 종류의 이름·여는 주소는 그 문서를 만드는 기능이 `docKinds` 로 등록한다 — 등록이 없으면 서버가 준 이름으로 줄만 보인다.
   과제의 캐시 키는 `features/projects/api.ts projectKeys`(제안서 목록 키 아래 — 제안서를 만들면 함께 새로 읽는다). 문서를 만들거나
   고친 뒤 과제 폴더를 새로 읽게 하려면 `queryClient.invalidateQueries({ queryKey: projectKeys.all })`·`projectKeys.one(id)`.

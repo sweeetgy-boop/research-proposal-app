@@ -37,8 +37,13 @@ export function useServerFeatures(): ServerFeatures {
   return useServerFeaturesState().features;
 }
 
+/** 스위치 응답을 기다리는 상한 — 넘으면 전부 켜진 것으로 보고 그린다(`/healthz` 가 답하지 않아도 화면이
+ *  끝없이 뼈대로 남지 않는다). 늦게라도 답이 오면 그때 스위치를 따른다. */
+export const FEATURE_WAIT_MS = 3_000;
+
 /** 서버 기능 스위치와 "아직 받는 중인가" — 꺼진 기능의 화면이 응답 전에 잠깐 그려지지 않게 화면이 기다릴 때 쓴다.
- *  `loading` 은 첫 조회가 실제로 진행 중일 때만 true 다(실패·오프라인이면 false — 전부 켜진 것으로 보고 그린다). */
+ *  `loading` 은 첫 조회가 실제로 진행 중이고 기다린 지 `FEATURE_WAIT_MS` 가 안 됐을 때만 true 다
+ *  (실패·오프라인·상한 초과면 false — 전부 켜진 것으로 보고 그린다). 새 호출을 더하지 않는다. */
 export function useServerFeaturesState(): { features: ServerFeatures; loading: boolean } {
   const q = useQuery({
     queryKey: keys.health,
@@ -47,7 +52,14 @@ export function useServerFeaturesState(): { features: ServerFeatures; loading: b
     retry: false,
     select: (h) => h.features ?? null,
   });
-  return { features: q.data, loading: q.isLoading };
+  const [gaveUp, setGaveUp] = React.useState(false);
+  const pending = q.isLoading;
+  React.useEffect(() => {
+    if (!pending) return;
+    const timer = window.setTimeout(() => setGaveUp(true), FEATURE_WAIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [pending]);
+  return { features: q.data, loading: pending && !gaveUp };
 }
 
 /** 지금 보는 사람 — 로그인 전이면 role 은 null */

@@ -6,6 +6,7 @@ import { Link, useNavigate, useParams } from "react-router";
 import { ArrowLeft, ArrowRight, CalendarClock, FileText, Pencil, Trash2 } from "lucide-react";
 import type { DeadlineRef, DocRef, ProjectRef } from "@/app/feature";
 import { useCrumbTitle } from "@/app/crumbTitle";
+import { ErrorBoundary } from "@/app/ErrorBoundary";
 import { useDocKinds, useProjectActions, useProjectPanels } from "@/app/useFeatures";
 import { isApiError } from "@/api/client";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -19,7 +20,7 @@ import { ProblemBanner } from "@/components/ProblemBanner";
 import { relativeEdited } from "@/features/home/runView";
 import { cn } from "@/lib/utils";
 import { useDeleteProject, usePatchProject, useProject, type ProjectPatch } from "./api";
-import { daysLeftText, docStatusView, formatDay, projectTitle, stageTone, UNKNOWN_KIND } from "./model";
+import { DATE_MAX, DATE_MIN, DATE_RANGE_NOTE, dateInRange, daysLeftText, docStatusView, formatDay, projectTitle, stageTone, UNKNOWN_KIND } from "./model";
 import { StageSteps } from "./StageSteps";
 
 const card = "rounded-xl border bg-card p-4 shadow-card sm:p-5";
@@ -71,23 +72,67 @@ function TitleBlock({ project, onSave, saving }: { project: ProjectRef; onSave: 
   );
 }
 
-function DateField({ label, value, onChange, disabled }: { label: string; value: string | null | undefined; onChange: (next: string | null) => void; disabled: boolean }) {
+/** 날짜 칸 — 치는 동안의 값은 칸 안에만 두고, **칸을 벗어나거나 Enter 를 누를 때** 서버 값과 다르면 한 번 저장한다.
+ *  (치는 도중의 값은 `0002-12-31` 처럼 온전하지 않다 — 글자마다 저장하면 틀린 날짜가 들어가고 마지막 글자가 버려진다.)
+ *  저장하는 동안에도 칸을 막지 않는다. 덜 적은 날짜·범위(2000~2100) 밖의 날짜는 보내지 않고 안내한다.
+ *  서버 값이 바뀌면(저장이 끝났거나 다른 곳에서 바뀜) 칸의 값을 그 값으로 맞춘다 — 칸을 새로 만들지 않아 포커스는 남는다. */
+function DateField({ label, value, onCommit }: { label: string; value: string | null | undefined; onCommit: (next: string | null) => void }) {
   const id = React.useId();
+  const saved = value ?? "";
+  const [text, setText] = React.useState(saved);
+  const [seen, setSeen] = React.useState(saved);
+  const [note, setNote] = React.useState<string | null>(null);
+  if (saved !== seen) {
+    // 서버 값이 바뀌었다 — 그리는 중에 맞춘다(effect 로 한 박자 늦게 맞추지 않는다)
+    setSeen(saved);
+    setText(saved);
+  }
+  const commit = (input: HTMLInputElement) => {
+    if (input.validity.badInput) {
+      setNote("날짜를 끝까지 적어 주십시오."); // 연·월·일 가운데 일부만 적은 채 벗어났다 — 지우기로 보지 않는다
+      return;
+    }
+    const next = input.value;
+    if (next === saved) {
+      setNote(null);
+      return;
+    }
+    if (next !== "" && !dateInRange(next)) {
+      setNote(DATE_RANGE_NOTE);
+      return;
+    }
+    setNote(null);
+    onCommit(next === "" ? null : next);
+  };
   return (
     <div className="min-w-0 flex-1 basis-40 space-y-1.5">
       <Label htmlFor={id}>{label}</Label>
       <Input
         id={id}
         type="date"
-        value={value ?? ""}
-        disabled={disabled}
-        onChange={(e) => {
-          const next = e.target.value || null;
-          if (next !== (value ?? null)) onChange(next);
+        min={DATE_MIN}
+        max={DATE_MAX}
+        value={text}
+        aria-invalid={note ? true : undefined}
+        aria-describedby={note ? `${id}-note` : undefined}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={(e) => commit(e.currentTarget)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") commit(e.currentTarget);
         }}
       />
+      {note && (
+        <p id={`${id}-note`} role="status" className="text-xs text-destructive">
+          {note}
+        </p>
+      )}
     </div>
   );
+}
+
+/** 패널 하나가 실패했을 때 그 자리에 보이는 안내 — 다른 패널과 과제 폴더는 그대로 쓴다 */
+function PanelFailed() {
+  return <p className="text-sm text-muted-foreground">이 부분을 불러오지 못했습니다. 화면을 새로 고쳐도 같으면 관리자에게 알려 주십시오.</p>;
 }
 
 function Deadlines({ deadlines, next }: { deadlines: DeadlineRef[]; next: DeadlineRef | null | undefined }) {
@@ -186,8 +231,8 @@ function Folder({ project }: { project: ProjectRef }) {
           <StageSteps steps={project.stage_steps ?? []} label={`${title} 과제 단계`} />
         </section>
         <div className="flex flex-wrap gap-3">
-          <DateField label="착수일" value={project.started_on} disabled={patch.isPending} onChange={(v) => save({ started_on: v })} />
-          <DateField label="완료예정일" value={project.due_on} disabled={patch.isPending} onChange={(v) => save({ due_on: v })} />
+          <DateField label="착수일" value={project.started_on} onCommit={(v) => save({ started_on: v })} />
+          <DateField label="완료예정일" value={project.due_on} onCommit={(v) => save({ due_on: v })} />
         </div>
         <ProblemBanner error={patch.error} />
       </header>
@@ -207,7 +252,11 @@ function Folder({ project }: { project: ProjectRef }) {
           </h2>
         </div>
         {documents.length === 0 ? (
-          <EmptyState icon={FileText} title="아직 문서가 없습니다" description="새 제안서를 쓰면 이 과제가 아니라 새 과제에 들어갑니다. 이 과제에는 아래 동작으로 문서를 더합니다." />
+          <EmptyState
+            icon={FileText}
+            title="아직 문서가 없습니다"
+            description={`새 제안서를 쓰면 이 과제가 아니라 새 과제에 들어갑니다.${actions.length > 0 ? " 이 과제에는 아래 동작으로 문서를 더합니다." : ""}`}
+          />
         ) : (
           <ul className="space-y-2" aria-label="문서 목록">
             {documents.map((d) => (
@@ -228,9 +277,12 @@ function Folder({ project }: { project: ProjectRef }) {
 
       {panels.map((p) => (
         <section key={p.id} data-panel={p.id} className={card}>
-          <React.Suspense fallback={<SkeletonBlock lines={3} />}>
-            <p.Component project={project} />
-          </React.Suspense>
+          {/* 패널 하나의 오류(코드를 받지 못함·그리다 실패)가 과제 폴더 전체를 죽이지 않게 그 자리에 가둔다 */}
+          <ErrorBoundary resetKey={project.id} fallback={<PanelFailed />}>
+            <React.Suspense fallback={<SkeletonBlock lines={3} />}>
+              <p.Component project={project} />
+            </React.Suspense>
+          </ErrorBoundary>
         </section>
       ))}
 

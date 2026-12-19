@@ -1,16 +1,17 @@
 /** 접근 제어 부품과 등록된 화면 — 종류별 안내(오류 화면 아님), 서버가 끈 기능, 나눠 받는 화면, 경로 표시 (ADR 0091). */
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { Route, Routes } from "react-router";
 import { clearSession, setSession } from "@/auth/session";
 import { Layout } from "@/components/Layout";
 import { crumbsFor } from "@/components/frame/crumbs";
 import { expectNoA11yViolations, mockFetch, renderWithProviders } from "@/test/utils";
-import { ADMIN_ONLY_NOTICE, FEATURE_OFF_NOTICE, STAFF_ONLY_NOTICE } from "./access";
+import { ADMIN_ONLY_NOTICE, FEATURE_OFF_NOTICE, SCREEN_FAILED_NOTICE, STAFF_ONLY_NOTICE } from "./access";
 import { useCrumbTitle } from "./crumbTitle";
 import type { FeatureManifest } from "./feature";
 import { RegistryProvider } from "./RegistryProvider";
 import { buildRegistry } from "./registry";
 import { featureRoutes } from "./routes";
+import { FEATURE_WAIT_MS } from "./useFeatures";
 
 const ReviewList = () => <h1>타당성 검토서 목록</h1>;
 const AdminHome = () => <h1>관리자 화면</h1>;
@@ -195,10 +196,70 @@ describe("서버 기능 스위치를 받는 동안", () => {
     expect(healthCalls(fetched.calls)).toBe(1); // 다시 묻지 않는다
   });
 
+  it("응답이 오지 않아도 3초 뒤에는 켜진 것으로 보고 그린다 — 끝없이 뼈대로 남지 않는다", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      setSession("c1", "staff", "직원");
+      const { release, fetched } = held();
+      renderWithProviders(<MiniApp />, { route: "/trends" });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(FEATURE_WAIT_MS - 200);
+      });
+      expect(screen.queryByText("연구동향보고서 화면")).toBeNull(); // 아직 기다린다
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(400);
+      });
+      expect(await screen.findByRole("heading", { name: "연구동향보고서 화면" })).toBeInTheDocument();
+      expect(healthCalls(fetched.calls)).toBe(1); // 다시 묻지 않는다 — 조회는 여전히 한 번
+      // 늦게라도 답이 오면 그 스위치를 따른다
+      release({ status: "ok", features: { trends: false } });
+      expect(await screen.findByTestId("feature-off")).toBeInTheDocument();
+      expect(screen.queryByText("연구동향보고서 화면")).toBeNull();
+      expect(healthCalls(fetched.calls)).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("응답에 features 칸이 없는 옛 서버도 전부 켜진 것으로 본다", async () => {
     setSession("c1", "staff", "직원");
     open("/trends");
     expect(await screen.findByRole("heading", { name: "연구동향보고서 화면" })).toBeInTheDocument();
+  });
+});
+
+describe("화면이 실패했을 때", () => {
+  const Broken = (): never => {
+    throw new Error("사용자 글이 섞인 오류 문구");
+  };
+  const Fine = () => <h1>다른 화면</h1>;
+  const REG_BROKEN = buildRegistry([
+    { id: "broken", routes: [{ path: "/broken", auth: "public", crumb: "깨진 화면", element: Broken }] },
+    { id: "missing", routes: [{ path: "/missing", auth: "public", crumb: "없는 코드", lazy: () => Promise.reject(new Error("chunk 404")) }] },
+    { id: "fine", routes: [{ path: "/fine", auth: "public", crumb: "다른 화면", element: Fine }] },
+  ]);
+  function BrokenApp() {
+    return (
+      <RegistryProvider registry={REG_BROKEN}>
+        <Routes>
+          <Route element={<Layout />}>{featureRoutes(REG_BROKEN.routes)}</Route>
+        </Routes>
+      </RegistryProvider>
+    );
+  }
+
+  it.each(["/broken", "/missing"])("%s — 화면 틀은 남고 그 자리에 안내만 (오류 문구는 내보내지 않는다)", async (route) => {
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    mockFetch({ "/healthz": { status: "ok" } });
+    const { container } = renderWithProviders(<BrokenApp />, { route });
+    const notice = await screen.findByTestId("screen-failed");
+    expect(within(notice).getByRole("heading", { name: SCREEN_FAILED_NOTICE })).toBeInTheDocument();
+    expect(within(notice).getByRole("link", { name: "연구작업실로" })).toHaveAttribute("href", "/");
+    expect(screen.getByRole("navigation", { name: "주 메뉴" })).toBeInTheDocument(); // 메뉴·위쪽 막대는 그대로
+    expect(screen.getByRole("navigation", { name: "현재 위치" })).toBeInTheDocument();
+    expect(container.textContent).not.toContain("사용자 글이 섞인 오류 문구");
+    expect(container.textContent).not.toContain("chunk 404");
+    quiet.mockRestore();
   });
 });
 

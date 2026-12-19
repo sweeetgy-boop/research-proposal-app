@@ -1,5 +1,6 @@
 /** 과제 폴더 (ADR 0092) — 제안서를 만들면 내 과제에 과제가 하나 생기고, 과제 폴더에서 단계·기한·문서를 본다.
  *  - 제안서 만들기 → 내 과제 → 과제 폴더 → 제안서 열기, 완료예정일을 넣으면 다음 기한
+ *  - 날짜를 키보드로 한 자씩 쳐도 치는 도중의 값은 저장되지 않는다(칸을 벗어나거나 Enter 를 누를 때 한 번)
  *  - 좁은 화면(390·360px)에서 목록·폴더가 넘치지 않는다
  *  - 공용 계정도 자기 과제를 본다, 남의 과제는 안내
  *  - 서버가 과제 폴더를 껐을 때(`/healthz features.projects === false`): 메뉴는 종전 내 제안서, `/projects` 는 안내만 —
@@ -36,6 +37,48 @@ function dayFromNow(days: number): string {
   d.setDate(d.getDate() + days);
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+type DateOrder = "ymd" | "mdy" | "dmy";
+
+/** 이 브라우저의 날짜 칸이 연·월·일을 어떤 순서로 받는지 — 시험용 칸에 실제로 쳐 보고 안다
+ *  (날짜 칸의 표시 순서는 브라우저 화면 언어를 따른다 — 한국어 꼴은 연-월-일, 영어 꼴은 월-일-연). */
+async function dateOrder(page: Page): Promise<DateOrder> {
+  await page.evaluate(() => {
+    const probe = document.createElement("input");
+    probe.type = "date";
+    probe.id = "date-order-probe";
+    probe.setAttribute("aria-label", "날짜 순서 확인");
+    document.body.appendChild(probe);
+    probe.focus();
+  });
+  await page.keyboard.type("01022003", { delay: 20 });
+  const value = await page.evaluate(() => {
+    const probe = document.getElementById("date-order-probe") as HTMLInputElement;
+    const v = probe.value;
+    probe.remove();
+    return v;
+  });
+  if (value === "2003-01-02") return "mdy";
+  if (value === "2003-02-01") return "dmy";
+  return "ymd";
+}
+
+/** 날짜를 사람이 치듯 한 자씩 친다 (`fill()` 은 값을 한 번에 넣어 치는 도중의 문제를 못 잡는다) */
+async function typeDate(page: Page, label: string, iso: string, order: DateOrder) {
+  const [y, m, d] = iso.split("-") as [string, string, string];
+  const digits = { ymd: y + m + d, mdy: m + d + y, dmy: d + m + y }[order];
+  await page.getByLabel(label).focus();
+  await page.keyboard.type(digits, { delay: 40 });
+}
+
+/** 날짜 저장 요청(PATCH)의 몸통을 모은다 */
+function watchPatches(page: Page): Record<string, unknown>[] {
+  const bodies: Record<string, unknown>[] = [];
+  page.on("request", (req) => {
+    if (req.method() === "PATCH" && /\/v1\/projects\//.test(req.url())) bodies.push(req.postDataJSON() as Record<string, unknown>);
+  });
+  return bodies;
 }
 
 test.afterEach(async ({ page }) => {
@@ -78,6 +121,7 @@ test("제안서 만들기 → 내 과제에 과제가 생김 → 폴더에서 �
 
   // 완료예정일을 넣으면 다음 기한이 보인다 (새로 고쳐도 남는다)
   await page.getByLabel("완료예정일").fill(dayFromNow(40));
+  await page.getByLabel("완료예정일").blur(); // 칸을 벗어날 때 저장한다
   const next = page.getByRole("list", { name: "기한 목록" }).getByRole("listitem");
   await expect(next).toHaveCount(1);
   await expect(next.first()).toHaveAttribute("data-next", "true");
@@ -86,6 +130,7 @@ test("제안서 만들기 → 내 과제에 과제가 생김 → 폴더에서 �
   await expect(next.first()).toContainText("D-40");
   // 착수일이 오늘이거나 지났으면 수행 단계
   await page.getByLabel("착수일").fill(dayFromNow(-1));
+  await page.getByLabel("착수일").blur(); // 칸을 벗어날 때 저장한다
   await expect(page.locator('ol[aria-label$="과제 단계"] [aria-current="step"]')).toContainText("수행");
   await page.reload();
   await expect(page.getByLabel("완료예정일")).toHaveValue(dayFromNow(40));
@@ -127,14 +172,68 @@ test("새 과제 만들기·제목 고치기·빈 과제 지우기", async ({ pa
 
   // 완료예정일이 착수일보다 빠르면 서버가 거절한 문구를 보인다
   await page.getByLabel("착수일").fill(dayFromNow(10));
+  await page.getByLabel("착수일").blur(); // 칸을 벗어날 때 저장한다
   await expect(page.getByLabel("착수일")).toHaveValue(dayFromNow(10));
   await page.getByLabel("완료예정일").fill(dayFromNow(5));
+  await page.getByLabel("완료예정일").blur(); // 칸을 벗어날 때 저장한다
   await expect(page.getByRole("alert").filter({ hasText: "완료예정일이 착수일보다 빠릅니다." })).toBeVisible();
 
   await page.getByRole("button", { name: "과제 지우기" }).click();
   await page.getByRole("group", { name: "과제 지우기 확인" }).getByRole("button", { name: "지우기" }).click();
   await expect(page).toHaveURL(/\/projects$/);
   await expect(page.getByText("시험용 빈 과제 나")).toHaveCount(0);
+});
+
+test("날짜를 키보드로 한 자씩 친다 — 치는 도중의 값은 저장되지 않고, 벗어나거나 Enter 를 누를 때 한 번 저장한다", async ({ page }) => {
+  await loginStaff(page);
+  await page.goto("/projects");
+  await page.getByRole("button", { name: "새 과제" }).click();
+  await page.getByRole("form", { name: "새 과제 만들기" }).getByLabel("과제 제목").fill("시험용 날짜 과제");
+  await page.getByRole("form", { name: "새 과제 만들기" }).getByRole("button", { name: "과제 만들기" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "시험용 날짜 과제" })).toBeVisible();
+  const order = await dateOrder(page);
+  const patches = watchPatches(page);
+  const deadline = page.getByRole("list", { name: "기한 목록" }).getByRole("listitem").first();
+
+  // ① 빈 칸에 한 자씩 — 치는 동안에는 저장 요청이 없다, 칸을 벗어나면 끝까지 친 값이 한 번 저장된다
+  const first = dayFromNow(40);
+  await typeDate(page, "완료예정일", first, order);
+  await expect(page.getByLabel("완료예정일")).toHaveValue(first);
+  expect(patches).toEqual([]);
+  await page.getByLabel("완료예정일").blur();
+  await expect(deadline).toContainText("D-40");
+  expect(patches).toEqual([{ due_on: first }]);
+  await expect(page.getByLabel("완료예정일")).toBeEnabled();
+
+  // ② 있던 날짜를 다시 한 자씩 치고 Enter — 도중의 값(연도가 한두 자리인 날짜 등)은 한 번도 가지 않는다
+  const second = dayFromNow(75);
+  await typeDate(page, "완료예정일", second, order);
+  await page.keyboard.press("Enter");
+  await expect(deadline).toContainText("D-75");
+  expect(patches).toEqual([{ due_on: first }, { due_on: second }]);
+  await expect(page.getByLabel("완료예정일")).toHaveValue(second);
+
+  // ③ 일(day) 자리에 0 만 치고 벗어난다 — 있던 날짜가 지워지지 않는다
+  await page.getByLabel("완료예정일").focus();
+  for (let i = 0; i < { ymd: 2, mdy: 1, dmy: 0 }[order]; i += 1) await page.keyboard.press("ArrowRight");
+  await page.keyboard.type("0");
+  await page.getByLabel("완료예정일").blur();
+  await page.waitForTimeout(300);
+  expect(patches.some((b) => b.due_on === null)).toBe(false);
+  await expect(deadline).toContainText("완료예정일");
+  await page.reload();
+  await expect(page.getByLabel("완료예정일")).toHaveValue(second); // 저장된 날짜는 그대로다
+
+  // ④ 착수일도 같은 방식 — 한 번만 저장되고 단계가 바뀐다
+  const start = dayFromNow(-3);
+  const before = patches.length;
+  await typeDate(page, "착수일", start, order);
+  await page.getByLabel("착수일").blur();
+  await expect(page.locator('ol[aria-label$="과제 단계"] [aria-current="step"]')).toContainText("수행");
+  expect(patches.slice(before)).toEqual([{ started_on: start }]);
+  // 지나온 단계에는 완료 표시가 없다 — 지금 단계만 강조
+  await expect(page.locator('ol[aria-label$="과제 단계"] svg')).toHaveCount(0);
+  await expect(page.locator('ol[aria-label$="과제 단계"] [data-state="past"]')).toHaveCount(3);
 });
 
 for (const width of [390, 360]) {
@@ -158,6 +257,7 @@ for (const width of [390, 360]) {
     await page.locator(`a[href="/projects/${projectId}"]`).click();
     await expect(page.getByRole("list", { name: "문서 목록" })).toBeVisible();
     await page.getByLabel("완료예정일").fill(dayFromNow(12));
+    await page.getByLabel("완료예정일").blur(); // 칸을 벗어날 때 저장한다
     await expect(page.getByRole("list", { name: "기한 목록" }).getByRole("listitem").first()).toContainText("D-12");
     await noOverflow(page);
     for (const target of [page.getByLabel("착수일"), page.getByLabel("완료예정일"), page.getByRole("button", { name: "제목 고치기" }), page.getByRole("link", { name: /제안서 열기/ })]) {
@@ -194,6 +294,7 @@ test("공용 계정도 자기 과제를 보고, 사번 계정은 그 과제를 �
 
 test("서버가 과제 폴더를 껐으면 — 메뉴는 종전 내 제안서, /projects 는 안내만 (응답 전에 잠깐도 그려지지 않는다)", async ({ page }) => {
   await login(page);
+  const runId = await createRun(page); // 스위치를 끄기 전에 만든 제안서 — 홈과 경로 표시를 볼 때 쓴다
   let healthCalls = 0;
   let projectCalls = 0;
   let release: () => void = () => undefined;
@@ -233,6 +334,14 @@ test("서버가 과제 폴더를 껐으면 — 메뉴는 종전 내 제안서, /
   await expect(page).toHaveURL(/\/runs$/);
   await expect(page.getByRole("heading", { level: 1, name: "내 제안서" })).toBeVisible();
   await expect(page.getByTestId("run-rows").or(page.getByRole("main").getByText("아직 만든 제안서가 없습니다"))).toBeVisible();
+
+  // 홈의 [전체 보기]와 제안서 화면의 경로 표시도 스위치를 따른다 — 내 제안서(/runs)
+  await page.goto("/");
+  await expect(page.getByRole("link", { name: "전체 보기", exact: true })).toHaveAttribute("href", "/runs");
+  await page.goto(`/runs/${runId}/draft`);
+  const crumbs = page.getByRole("navigation", { name: "현재 위치" });
+  await expect(crumbs.getByRole("link", { name: "내 제안서" })).toHaveAttribute("href", "/runs");
+  await expect(crumbs.getByRole("link", { name: "내 과제" })).toHaveCount(0);
 });
 
 test("스위치 조회가 실패하면 전부 켜진 것으로 보고 그린다", async ({ page }) => {

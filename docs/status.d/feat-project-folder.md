@@ -23,6 +23,7 @@
   기한(완료예정일 하나), 문서(제안서 한 건 — [열기] → 제안서 화면). 동작 버튼·패널은 뒤따르는 기능이 등록한다.
 
 ## 시험
+- (검토 반영 뒤) pytest 3,887 · vitest 554 · e2e 88. 아래 수치는 첫 PR 때의 것이다.
 - pytest 3,675 → 3,846(+171): `tests/domain/test_project_rules.py`(54 — 단계 표·id·기한·버전·권한),
   `tests/adapters/test_project_store.py`(56 — 구현 3개 동작 일치, 700/600, `_` 폴더, 경로 탈출, purge·백업 묶음),
   `tests/application/test_project_manager.py`(11 — 격리·멱등·되돌리기·제안서 파일 해시),
@@ -48,9 +49,19 @@
 - **파일을 올리는 경로는 `…/files` 로 끝나게** — 그 꼴만 본문 상한이 20 MB 로 풀린다. 다른 꼴이면 64 KB 에서 413.
 - **알림** — `parts.notifier`/`ctx.notifier` 는 지금 아무것도 하지 않는 자리 표시(`composition.NoNotifier`,
   `await notifier.notify(n)` → `[]`). A4 가 `build_workspace_parts(notifier=…)` 로 바꿔 끼운다.
-- **과제 응답에 끼어들기** — `ctx.deadline_sources.append(fn(project, today) -> list[Deadline])`(key 가 겹치면 오류),
-  `ctx.project_enrichers.append(fn(project, principal) -> dict)`(칸이 겹치면 오류), `ctx.doc_access.append(fn(doc, principal)
-  -> bool)`(읽기만 열린다 — 고치기는 소유자).
+- **과제 응답에 끼어들기** — `register` 안에서 한 번, 이름은 기능 이름:
+  `ctx.add_project_field("<기능>", fn(project, principal) -> 값)`(과제 응답의 `<기능>` 칸),
+  `ctx.add_deadline_source("<기능>", fn(project, today) -> list[Deadline])`,
+  `ctx.add_doc_access("<기능>", fn(doc, principal) -> bool)`. 이름이 기본 칸·다른 기능과 겹치면 앱이 뜰 때 오류.
+  요청 중 예외는 그 훅만 건너뛰고 로그에 기능 이름이 남는다(과제 화면은 그대로 뜬다 — 자기 훅의 시험은 직접 불러서 본다).
+- **문서 읽기** — 소유자·관리자만 여는 것은 `ctx.own_doc(request, doc_id, version=None)`, 공유받은 사람에게도 지금 버전을
+  여는 것은 `ctx.read_doc(request, doc_id)`(→ `.owner`·`.doc`·`.shared`). 공유로 열린 문서에는 옛 버전·첨부·과제를 주지 않는다.
+- **저장** — `ctx.projects.save_doc(owner, doc_id, base_version=<읽었을 때의 버전>, content=…)`. `base_version` 은 필수다.
+- **과제 폴더가 꺼졌을 때** — 기능은 기본으로 함께 꺼진다. 과제·문서를 쓰지 않는 기능만 조립 모듈에
+  `NEEDS_PROJECTS = False` 를 적는다(그때 `parts.projects` 는 None).
+- **`parts.repository(principal)`** 은 보는 사람을 꼭 준다(None 은 오류). 사람과 무관한 전체 저장소는 `parts.repo`.
+- **서식 문서** — 서식의 `doc_kind` 가 정해져 있으면 그 종류로만 만들 수 있다(REST 는 422). 자기 서식의 `doc_kind` 를
+  `config/forms/<id>.yaml` 에 적어 두면 다른 종류의 문서가 그 서식에 붙지 않는다.
 - **문서 종류를 더하려면** `domain/models/project.py DocKind`·`DOC_KIND_LABEL` 에 한 줄(공용 파일은 아니지만 여러 기능이
   함께 본다 — 지금 14종이면 충분할 것으로 본다). 단계 규칙은 `rules/project_stage.py` 의 세 집합.
 - **가짜 모드** — `parts.fake` 면 데이터 폴더에 쓰지 않는다. AI 답은 `parts.ask(stage, fake_llm=<기능의 가짜 LLM>)`.

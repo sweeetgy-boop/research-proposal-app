@@ -41,6 +41,25 @@ describe("경로 표시 crumbsFor", () => {
   });
 });
 
+describe("위쪽 경로 표시(화면)", () => {
+  const run = { run_id: "abc", status: "drafted", title: "시험 제목" };
+  const crumbsNav = () => screen.getByRole("navigation", { name: "현재 위치" });
+
+  it("제안서 안의 목록 칸 — 과제 폴더가 켜져 있으면 내 과제, 서버가 껐으면 내 제안서 (스위치를 넘겨받는다)", async () => {
+    setSession("c1", "staff", "직원");
+    mockFetch({ "/healthz": { status: "ok", features: { projects: true } }, "/v1/runs/abc": run, "/v1/projects": { projects: [], stages: [] } });
+    const on = renderWithProviders(<Layout />, { route: "/runs/abc/draft" });
+    expect(await within(crumbsNav()).findByRole("link", { name: "내 과제" })).toHaveAttribute("href", "/projects");
+    expect(within(crumbsNav()).queryByRole("link", { name: "내 제안서" })).toBeNull();
+    on.unmount();
+
+    mockFetch({ "/healthz": { status: "ok", features: { projects: false } }, "/v1/runs/abc": run, "/v1/runs": { runs: [] } });
+    renderWithProviders(<Layout />, { route: "/runs/abc/draft" });
+    expect(await within(crumbsNav()).findByRole("link", { name: "내 제안서" })).toHaveAttribute("href", "/runs");
+    expect(within(crumbsNav()).queryByRole("link", { name: "내 과제" })).toBeNull();
+  });
+});
+
 describe("사이드바", () => {
   it("로그인 전: 메뉴·로그인 단추, 건수 없음, API(과제·제안서) 부르지 않음 (axe 0)", async () => {
     const { calls } = mockFetch({ "/healthz": { status: "ok" } });

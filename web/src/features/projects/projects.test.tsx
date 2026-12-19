@@ -1,6 +1,6 @@
 /** 내 과제·과제 폴더 (ADR 0092) — 목록, 폴더(단계·날짜·기한·문서), 기능이 등록한 동작 버튼·패널,
  *  모르는 문서 종류, `/runs` 넘기기. 자료는 모두 지어낸 것이다. */
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Route, Routes } from "react-router";
 import type { FeatureManifest, ProjectRef } from "@/app/feature";
@@ -9,9 +9,11 @@ import { buildRegistry, registry as appRegistry } from "@/app/registry";
 import { featureRoutes } from "@/app/routes";
 import { clearSession, setSession } from "@/auth/session";
 import { expectNoA11yViolations, mockFetch, problem, renderWithProviders } from "@/test/utils";
+import { keys } from "@/api/hooks";
+import { projectKeys } from "./api";
 import { feature as projectsFeature } from "./feature";
 import { feature as runsFeature } from "@/features/runs/feature";
-import { daysLeftText, docStatusView, formatDay, hasKind, nextDeadlineText, projectTitle, stagePercent } from "./model";
+import { dateInRange, daysLeftText, docStatusView, formatDay, nextDeadlineText, projectTitle, stagePercent } from "./model";
 import { stageTone } from "./model";
 
 const STAGES = [
@@ -22,7 +24,7 @@ const STAGES = [
   { key: "done", label: "완료" },
 ];
 const steps = (at: number) =>
-  STAGES.map((s, i) => ({ ...s, state: (i < at ? "done" : i === at ? "current" : "todo") as "done" | "current" | "todo" }));
+  STAGES.map((s, i) => ({ ...s, state: (i < at ? "past" : i === at ? "current" : "todo") as "past" | "current" | "todo" }));
 const DUE = { key: "due_on", label: "완료예정일", date: "2027-03-01", basis: "", days_left: 72 };
 const KICKOFF = { key: "kickoff", label: "착수 보고", date: "2027-01-20", basis: "세칙 제27조", days_left: 32 };
 const PAST = { key: "plan_due", label: "계획서 제출", date: "2026-12-01", basis: "", days_left: -18 };
@@ -134,8 +136,11 @@ describe("순수 규칙", () => {
     expect([0, 2, 4].map((at) => stagePercent(steps(at)))).toEqual([20, 60, 100]);
     expect(stagePercent(undefined)).toBe(0);
     expect(["proposal", "running", "done", undefined].map(stageTone)).toEqual(["writing", "reviewing", "done", "writing"]);
-    expect(hasKind(ALPHA, "proposal")).toBe(true);
-    expect(hasKind(BETA, "proposal")).toBe(false);
+  });
+
+  it("보낼 만한 날짜 — YYYY-MM-DD 꼴이고 2000~2100 안 (입력 도중의 값은 보내지 않는다)", () => {
+    expect(["2000-01-01", "2027-12-31", "2100-12-31"].every(dateInRange)).toBe(true);
+    expect(["0002-12-31", "0202-01-01", "1999-12-31", "2101-01-01", "", "2027-1-1", "내일"].some(dateInRange)).toBe(false);
   });
 });
 
@@ -191,7 +196,12 @@ describe("과제 폴더 (/projects/:id)", () => {
     const { container } = open(`/projects/${ALPHA.id}`);
     expect(await screen.findByRole("heading", { level: 1, name: "선로 배수 개선 연구" })).toBeInTheDocument();
     const stageList = screen.getByRole("list", { name: "선로 배수 개선 연구 과제 단계" });
-    expect(within(stageList).getAllByRole("listitem").map((li) => li.getAttribute("data-state"))).toEqual(["done", "done", "current", "todo", "todo"]);
+    const stageItems = within(stageList).getAllByRole("listitem");
+    expect(stageItems.map((li) => li.getAttribute("data-state"))).toEqual(["past", "past", "current", "todo", "todo"]);
+    // 지나온 단계에 완료 표시(✓)를 붙이지 않는다 — 지금 단계만 강조한다
+    expect(stageList.querySelector("svg")).toBeNull();
+    expect(stageItems.filter((li) => li.getAttribute("aria-current") === "step")).toHaveLength(1);
+    expect(stageList.textContent).not.toMatch(/지남|완료됨|끝/);
     expect(within(stageList).getByText("계획").closest("li")).toHaveAttribute("aria-current", "step");
     expect(screen.getByLabelText("착수일")).toHaveValue("");
     expect(screen.getByLabelText("완료예정일")).toHaveValue("2027-03-01");
@@ -256,27 +266,146 @@ describe("과제 폴더 (/projects/:id)", () => {
     expect(await screen.findByText("공유 패널")).toBeInTheDocument();
   });
 
-  it("완료예정일을 넣으면 저장하고 다음 기한이 보인다, 지우면 null 을 보낸다", async () => {
-    const dated = { ...BETA, due_on: "2027-06-30", deadlines: [{ ...DUE, date: "2027-06-30", days_left: 193 }], next_deadline: { ...DUE, date: "2027-06-30", days_left: 193 } };
+  /** 날짜 저장 요청의 몸통들 */
+  const patches = (calls: { init?: RequestInit }[]) => calls.filter((c) => c.init?.method === "PATCH").map((c) => JSON.parse(String(c.init?.body)));
+  const DATED = { ...BETA, due_on: "2027-06-30", deadlines: [{ ...DUE, date: "2027-06-30", days_left: 193 }], next_deadline: { ...DUE, date: "2027-06-30", days_left: 193 } };
+
+  it("날짜는 치는 동안 저장하지 않는다 — 칸을 벗어날 때 한 번, 지우면 null 을 보낸다", async () => {
     const { calls } = open(`/projects/${BETA.id}`, {
       [`/v1/projects/${BETA.id}`]: (init?: RequestInit) => {
         if (init?.method !== "PATCH") return { project: BETA, stages: STAGES };
         const sent = JSON.parse(String(init.body)) as { due_on?: string | null };
-        return { project: sent.due_on ? dated : BETA, stages: STAGES };
+        return { project: sent.due_on ? DATED : BETA, stages: STAGES };
       },
     });
     expect(await screen.findByText("완료예정일을 넣으면 여기에 기한이 보입니다.")).toBeInTheDocument();
     const due = screen.getByLabelText("완료예정일");
     await userEvent.type(due, "2027-06-30");
+    expect(due).toHaveValue("2027-06-30");
+    expect(patches(calls)).toEqual([]); // 아직 칸 안 — 저장하지 않았다
+    await userEvent.tab(); // 칸을 벗어난다
     const next = within(await screen.findByRole("list", { name: "기한 목록" })).getByRole("listitem");
     expect(next).toHaveAttribute("data-next", "true");
     expect(next).toHaveTextContent("완료예정일");
     expect(next).toHaveTextContent("2027. 6. 30.");
     expect(next).toHaveTextContent("D-193");
+    expect(patches(calls)).toEqual([{ due_on: "2027-06-30" }]);
+
+    await userEvent.click(screen.getByLabelText("완료예정일"));
+    await userEvent.tab(); // 바꾸지 않고 벗어나면 저장하지 않는다
+    expect(patches(calls)).toHaveLength(1);
+
     await userEvent.clear(screen.getByLabelText("완료예정일"));
+    await userEvent.tab();
     await screen.findByText("완료예정일을 넣으면 여기에 기한이 보입니다.");
-    const bodies = calls.filter((c) => c.init?.method === "PATCH").map((c) => JSON.parse(String(c.init?.body)));
-    expect(bodies).toEqual([{ due_on: "2027-06-30" }, { due_on: null }]);
+    expect(patches(calls)).toEqual([{ due_on: "2027-06-30" }, { due_on: null }]);
+  });
+
+  it("Enter 로도 저장한다, 저장하는 동안 칸을 막지 않는다", async () => {
+    let release: (v: unknown) => void = () => undefined;
+    const gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    const { calls } = open(`/projects/${BETA.id}`, {
+      [`/v1/projects/${BETA.id}`]: (init?: RequestInit) => (init?.method === "PATCH" ? gate.then(() => ({ project: DATED, stages: STAGES })) : { project: BETA, stages: STAGES }),
+    });
+    const due = await screen.findByLabelText("완료예정일");
+    await userEvent.type(due, "2027-06-30{Enter}");
+    await waitFor(() => expect(patches(calls)).toEqual([{ due_on: "2027-06-30" }]));
+    // 응답을 기다리는 동안에도 두 칸 모두 쓸 수 있다 (막으면 치던 글자가 버려진다)
+    expect(screen.getByLabelText("완료예정일")).toBeEnabled();
+    expect(screen.getByLabelText("착수일")).toBeEnabled();
+    release(null);
+    expect(await screen.findByRole("list", { name: "기한 목록" })).toBeInTheDocument();
+    expect(screen.getByLabelText("완료예정일")).toHaveValue("2027-06-30");
+  });
+
+  it("범위(2000~2100) 밖의 날짜는 보내지 않고 안내한다 — 입력 도중의 값이 저장되지 않는다", async () => {
+    const { calls } = open(`/projects/${BETA.id}`);
+    const start = await screen.findByLabelText("착수일");
+    for (const bad of ["0002-12-31", "1999-12-31", "2101-01-01"]) {
+      await userEvent.clear(start);
+      await userEvent.type(start, bad);
+      await userEvent.tab();
+      expect(await screen.findByText("2000년부터 2100년 사이의 날짜로 적어 주십시오.")).toBeInTheDocument();
+      expect(start).toHaveAttribute("aria-invalid", "true");
+    }
+    expect(patches(calls)).toEqual([]);
+    // 고쳐 적으면 안내가 걷히고 저장된다
+    await userEvent.clear(start);
+    await userEvent.type(start, "2027-01-04");
+    await userEvent.tab();
+    await waitFor(() => expect(patches(calls)).toEqual([{ started_on: "2027-01-04" }]));
+    expect(screen.queryByText("2000년부터 2100년 사이의 날짜로 적어 주십시오.")).toBeNull();
+  });
+
+  it("덜 적은 날짜로 칸을 벗어나면 지우기로 보지 않는다 — 있던 날짜가 지워지지 않는다", async () => {
+    const { calls } = open(`/projects/${ALPHA.id}`);
+    const due = (await screen.findByLabelText("완료예정일")) as HTMLInputElement;
+    expect(due).toHaveValue("2027-03-01");
+    // 브라우저는 연·월·일 가운데 일부만 적힌 동안 값은 비고 `validity.badInput` 이 참이다
+    await userEvent.clear(due);
+    Object.defineProperty(due, "validity", { configurable: true, value: { badInput: true } });
+    await userEvent.tab();
+    expect(await screen.findByText("날짜를 끝까지 적어 주십시오.")).toBeInTheDocument();
+    expect(patches(calls)).toEqual([]);
+  });
+
+  it("서버가 날짜를 거절하면 그 문구를 보이고 적은 값은 칸에 남는다", async () => {
+    open(`/projects/${ALPHA.id}`, {
+      [`/v1/projects/${ALPHA.id}`]: (init?: RequestInit) => (init?.method === "PATCH" ? problem(422, "완료예정일이 착수일보다 빠릅니다.") : { project: ALPHA, stages: STAGES }),
+    });
+    const due = await screen.findByLabelText("완료예정일");
+    await userEvent.clear(due);
+    await userEvent.type(due, "2026-01-01");
+    await userEvent.tab();
+    expect(await screen.findByRole("alert")).toHaveTextContent("완료예정일이 착수일보다 빠릅니다.");
+    expect(screen.getByLabelText("완료예정일")).toHaveValue("2026-01-01");
+  });
+
+  it("문서가 없을 때의 안내 — '아래 동작' 문구는 동작 버튼이 있을 때만", async () => {
+    const bare = buildRegistry([projectsFeature, runsFeature]); // 동작을 등록한 기능이 없는 앱
+    mockFetch({ "/healthz": { status: "ok" }, [`/v1/projects/${BETA.id}`]: { project: BETA, stages: STAGES } });
+    const plain = renderWithProviders(
+      <RegistryProvider registry={bare}>
+        <Routes>{featureRoutes(bare.routes)}</Routes>
+      </RegistryProvider>,
+      { route: `/projects/${BETA.id}` },
+    );
+    expect(await screen.findByText("아직 문서가 없습니다")).toBeInTheDocument();
+    expect(screen.queryByText(/아래 동작으로 문서를 더합니다/)).toBeNull();
+    plain.unmount();
+    open(`/projects/${BETA.id}`); // 사번 계정 — 타당성 검토서 만들기(사번 계정 전용)가 보인다
+    expect(await screen.findByText(/아래 동작으로 문서를 더합니다/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "타당성 검토서 만들기" })).toBeInTheDocument();
+  });
+
+  it("패널 하나가 실패해도(코드를 받지 못함·그리다 오류) 그 자리에만 안내 — 다른 패널과 폴더는 그대로", async () => {
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const Boom = (): never => {
+      throw new Error("사용자 글이 섞인 오류 문구");
+    };
+    const reg = buildRegistry([
+      projectsFeature,
+      runsFeature,
+      { id: "broken", projectPanels: [{ id: "broken", element: Boom, order: 10 }] },
+      { id: "missing", projectPanels: [{ id: "missing", lazy: () => Promise.reject(new Error("chunk 404")), order: 20 }] },
+      { id: "outcomes", projectPanels: [{ id: "outcomes", element: Outcomes, order: 30 }] },
+    ]);
+    mockFetch({ "/healthz": { status: "ok" }, [`/v1/projects/${ALPHA.id}`]: { project: ALPHA, stages: STAGES } });
+    const { container } = renderWithProviders(
+      <RegistryProvider registry={reg}>
+        <Routes>{featureRoutes(reg.routes)}</Routes>
+      </RegistryProvider>,
+      { route: `/projects/${ALPHA.id}` },
+    );
+    expect(await screen.findByText("예상 성과 패널 — 문서 3건")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getAllByText(/이 부분을 불러오지 못했습니다/)).toHaveLength(2));
+    expect(screen.getByRole("heading", { level: 1, name: "선로 배수 개선 연구" })).toBeInTheDocument();
+    expect(screen.getByRole("list", { name: "문서 목록" })).toBeInTheDocument();
+    expect([...container.querySelectorAll("[data-panel]")].map((el) => el.getAttribute("data-panel"))).toEqual(["broken", "missing", "outcomes"]);
+    expect(container.textContent).not.toContain("사용자 글이 섞인 오류 문구"); // 오류 문구는 화면에 내보내지 않는다
+    quiet.mockRestore();
   });
 
   it("제목 고치기 — 바뀐 제목만 보낸다, 서버가 거절하면 그 문구를 보인다", async () => {
@@ -348,6 +477,20 @@ describe("/runs 넘기기", () => {
     expect(await screen.findByTestId("feature-off")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "내 과제" })).toBeNull();
     expect(blocked.calls.some((c) => c.url.startsWith("/v1/projects"))).toBe(false);
+  });
+});
+
+describe("캐시 키", () => {
+  it("과제의 키는 제안서 목록 키 아래 — 제안서를 만들어 그 키가 무효가 되면 과제 목록도 새로 읽는다", async () => {
+    expect(projectKeys.all.slice(0, keys.runs.length)).toEqual([...keys.runs]);
+    expect(projectKeys.one("p-aaaaaaaaaaaa").slice(0, keys.runs.length)).toEqual([...keys.runs]);
+    expect(projectKeys.all).not.toEqual([...keys.runs]); // 제안서 목록과 같은 키는 아니다(자료가 섞이지 않는다)
+    const { calls, qc } = open("/projects");
+    await screen.findByRole("list", { name: "과제 목록" });
+    const count = () => calls.filter((c) => c.url === "/v1/projects").length;
+    const before = count();
+    await qc.invalidateQueries({ queryKey: keys.runs }); // 제안서를 만들면 앱이 하는 일(useSubmitRun)
+    await waitFor(() => expect(count()).toBe(before + 1));
   });
 });
 

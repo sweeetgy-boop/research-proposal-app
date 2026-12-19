@@ -32,16 +32,12 @@ export const createProject = (title: string) => request<ProjectOut>(`${V}/projec
 export const patchProject = (id: string, patch: ProjectPatch) =>
   request<ProjectOut>(`${V}/projects/${enc(id)}`, { method: "PATCH", body: patch });
 export const deleteProject = (id: string) => request<void>(`${V}/projects/${enc(id)}`, { method: "DELETE" });
-/** 그 제안서가 든 과제 — 제안서 화면에서 과제 폴더로 가는 길 */
-export const getRunProject = (runId: string) =>
-  request<{ project: { id: string; title: string } }>(`${V}/runs/${enc(runId)}/project`);
 
 /** 캐시 키 — 제안서 목록 키(`keys.runs` = ["runs"]) 아래에 둔다. 제안서를 만들면 앱이 그 키를 무효로 하므로
  *  (`useSubmitRun`) 과제 목록·과제 폴더·메뉴의 건수도 함께 새로 읽는다 — 새 제안서의 과제가 바로 보인다. */
 export const projectKeys = {
   all: [...keys.runs, "projects"] as const,
   one: (id: string) => [...keys.runs, "project", id] as const,
-  ofRun: (runId: string) => ["run", runId, "project"] as const,
 };
 
 /** 화면에 들어올 때마다 새로 읽는다 — 제안서 화면에서 바뀐 제목·상태가 과제에 바로 보이게 */
