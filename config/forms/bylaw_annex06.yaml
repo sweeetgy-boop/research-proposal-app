@@ -1,0 +1,176 @@
+# 서식 등록 정보 (ADR 0090) — 연구개발 규정 시행세칙 별지 제6호서식 「연구완료 (중간) 보고서」.
+# 칸 위치(anchor)는 서식의 칸 머리글 기준. 양식 원본(HWPX)이 준비되면 `rra forms list` 로 확인한다.
+id: bylaw_annex06
+number: 세칙 별지 제6호서식
+name: 연구완료 (중간) 보고서
+regulation: 연구개발 규정 시행세칙
+basis: 제31조 제1항
+revised: "2026. 6. 19."
+original: bylaw_annex06_original.hwpx
+doc_kind: report
+sections:
+  - key: field
+    title: 분야
+    kind: choice
+    group: Ⅰ. 과제 일반정보
+    anchor: {label: 분야, fill: right}
+    options:
+      - {key: management, label: 경영}
+      - {key: technology, label: 기술}
+  - key: category
+    title: 과제구분
+    kind: choice
+    group: Ⅰ. 과제 일반정보
+    anchor: {label: 과제구분, fill: right}
+    options:
+      - {key: regular, label: 기본}
+      - {key: occasional, label: 수시}
+      - {key: commissioned, label: 수탁}
+  - {key: project_title, title: 연구과제명, kind: text, required: true, group: Ⅰ. 과제 일반정보,
+     anchor: {label: 연구과제명, fill: right}}
+  - {key: lead, title: 연구과제책임자, kind: text, group: Ⅰ. 과제 일반정보,
+     anchor: {label: 연구과제책임자, fill: right}}
+  - {key: members, title: 참여연구원, kind: text, group: Ⅰ. 과제 일반정보,
+     anchor: {label: 참여연구원, fill: right}}
+  - {key: period, title: 연구기간, kind: text, required: true, group: Ⅰ. 과제 일반정보,
+     anchor: {label: 연구기간, fill: right}}
+  - {key: fund_government, title: 연구개발비 정부출연금(천원), kind: text, group: Ⅰ. 과제 일반정보,
+     anchor: {label: 정부출연금, fill: below}}
+  - {key: fund_korail, title: 연구개발비 공사부담금(천원), kind: text, group: Ⅰ. 과제 일반정보,
+     anchor: {label: 공사부담금, fill: below}}
+  - {key: fund_total, title: 연구개발비 합계(천원), kind: text, group: Ⅰ. 과제 일반정보,
+     anchor: {label: 합계, fill: below}}
+  - key: conduct_method
+    title: 연구수행방법
+    kind: choice
+    multiple: true
+    group: Ⅰ. 과제 일반정보
+    anchor: {label: 연구수행방법, fill: right}
+    options:
+      - {key: self, label: 자체수행}
+      - {key: advisory, label: 일부 자문}
+      - {key: outsourcing, label: 일부 용역}
+  - {key: conduct_detail, title: 자문·용역 내역, kind: paragraphs, group: Ⅰ. 과제 일반정보,
+     anchor: {label: 연구수행방법, row: 7, col: 1}}
+
+  - {key: background, title: 1. 연구배경, kind: paragraphs, required: true, group: Ⅱ. 연구개발 주요내용,
+     anchor: {label: 1. 연구배경, fill: below}}
+  - {key: goal, title: 2. 연구목표, kind: paragraphs, required: true, group: Ⅱ. 연구개발 주요내용,
+     anchor: {label: 2. 연구목표, fill: below}}
+  - {key: main_content, title: 3. 주요 연구내용, kind: paragraphs, required: true, group: Ⅱ. 연구개발 주요내용,
+     anchor: {label: 3. 주요 연구내용, fill: below}}
+  - {key: plan_changes, title: 4. 계획 대비 변경사항, kind: paragraphs, group: Ⅱ. 연구개발 주요내용,
+     anchor: {label: 4. 계획 대비 변경사항, fill: below}}
+  - {key: results, title: 5. 연구개발 결과, kind: paragraphs, required: true, group: Ⅱ. 연구개발 주요내용,
+     anchor: {label: 5. 연구개발 결과, fill: below}}
+  - {key: outcome_economic, title: (1) 경제적인 성과, kind: paragraphs, bullet: "○ ", group: 6. 연구개발 성과,
+     anchor: {label: (1) 경제적인 성과, fill: after, take: 1}}
+  - {key: outcome_technical, title: (2) 기술적인 성과, kind: paragraphs, bullet: "○ ", group: 6. 연구개발 성과,
+     anchor: {label: (2) 기술적인 성과, fill: after, take: 1}}
+  - {key: outcome_other, title: (3) 기타 성과, kind: paragraphs, bullet: "○ ", group: 6. 연구개발 성과,
+     anchor: {label: (3) 기타 성과, fill: after, take: 1}}
+  - key: task_type
+    title: 과제유형
+    kind: choice
+    mark: paren
+    group: 7. 활용계획
+    anchor: {label: 과제유형(해당사항에 체크), fill: same}
+    options:
+      - {key: basic, label: 기초연구}
+      - {key: applied, label: 응용연구}
+      - {key: development, label: 개발연구}
+  - key: utilization_methods
+    title: 실용화 해당사항
+    kind: choice
+    multiple: true
+    mark: paren
+    group: 7. 활용계획
+    options:
+      - {key: strategy_plan, label: 가. 중장기 전략 및 주요업무계획 반영}
+      - {key: regulation, label: 나. 제도(규정 및 업무처리 기준 등) 제·개정}
+      - {key: feasibility, label: 다. 사업 타당성 검토 및 경영의사결정 근거자료 활용}
+      - {key: negotiation, label: 라. 외부기관 협상 근거자료 활용}
+      - {key: facility_method, label: 마. 새로운 시설·설비 또는 유지보수 시스템·방법의 개발 및 운영방법 개선}
+      - {key: rolling_stock, label: 바. 차량 및 기존 시설물의 개량 또는 대체}
+      - {key: software, label: 사. 컴퓨터 프로그램의 개발 및 제공}
+      - {key: manual, label: 아. 매뉴얼 작성 및 배포}
+      - {key: other, label: 자. 기타}
+      - {key: commercialization, label: 차. 실용화계획 있음}
+  - {key: utilization_plan, title: 실용화 계획, kind: paragraphs, group: 7. 활용계획,
+     anchor: {label: "실용화 계획 :", fill: after}}
+  - {key: dissemination, title: 성과확산 방안, kind: paragraphs, group: 7. 활용계획,
+     anchor: {label: 성과확산 방안, fill: after}}
+  - {key: utilization_record, title: (2) 연구결과물 실용화 실적·계획·방안, kind: paragraphs, group: 7. 활용계획,
+     anchor: {label: (2) 연구결과물 실용화 실적, fill: after}}
+  - {key: obstacles, title: (3) 실용화 장애요인 및 애로사항, kind: paragraphs, group: 7. 활용계획,
+     anchor: {label: (3) 실용화 장애요인, fill: after}}
+  - {key: suggestions, title: 8. 제안 및 애로사항, kind: paragraphs, group: Ⅱ. 연구개발 주요내용,
+     anchor: {label: 8. 제안 및 애로사항, fill: below}}
+
+  - key: intellectual_property
+    title: 1. 지식재산권
+    kind: table
+    group: Ⅲ. 연구개발 성과창출 노력
+    anchor: {label: 등록번호}
+    columns:
+      - {key: kind, title: 구분}
+      - {key: type, title: 종류}
+      - {key: title, title: 명칭}
+      - {key: number, title: 등록번호}
+      - {key: date, title: 일자}
+      - {key: owner, title: 소유인(등록권리자)}
+  - key: licenses
+    title: 2. 기술실시계약
+    kind: table
+    group: Ⅲ. 연구개발 성과창출 노력
+    anchor: {label: 계약명}
+    columns:
+      - {key: contract, title: 계약명}
+      - {key: company, title: 실시 기업명}
+      - {key: signed_on, title: 계약 체결일}
+      - {key: start, title: 기술사용 시작일}
+      - {key: end, title: 기술사용 종료일}
+      - {key: collected_on, title: 징수일자}
+      - {key: amount, title: 징수금액(천원)}
+      - {key: type, title: 계약유형}
+  - key: papers
+    title: 3. 참여연구원 연구논문 실적
+    kind: table
+    group: Ⅲ. 연구개발 성과창출 노력
+    anchor: {label: 학술지명}
+    columns:
+      - {key: kind, title: 종류}
+      - {key: title, title: 논문명}
+      - {key: journal, title: 학술지명}
+      - {key: author, title: 주저자명}
+      - {key: date, title: 게재일자}
+  - key: promotion
+    title: 4. 연구성과 홍보 실적
+    kind: table
+    group: Ⅲ. 연구개발 성과창출 노력
+    anchor: {label: 홍보매체명}
+    columns:
+      - {key: kind, title: 종류}
+      - {key: media, title: 홍보매체명}
+      - {key: content, title: 홍보내용}
+      - {key: date, title: 홍보일자}
+  - key: prototype
+    title: 5. 시제품 발생여부
+    kind: table
+    group: Ⅲ. 연구개발 성과창출 노력
+    anchor: {label: 시제품명}
+    columns:
+      - {key: occurred, title: 발생여부}
+      - {key: name, title: 시제품명}
+      - {key: notice_date, title: 예상통보일}
+      - {key: transferred, title: 이관여부}
+  - {key: other_outcomes, title: 6. 기타성과, kind: paragraphs, group: Ⅲ. 연구개발 성과창출 노력,
+     anchor: {label: 6. 기타성과, fill: below}}
+inherits:
+  - from: research_plan
+    map:
+      project_title: project_title
+      period: period
+      final_goal: goal
+      task_type: task_type
+      utilization_methods: utilization_methods

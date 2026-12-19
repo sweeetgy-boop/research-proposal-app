@@ -1,0 +1,38 @@
+# 서식 등록 정보 (ADR 0090) — 연구개발 수행기준 별지 제8호서식 「연구보고서 구성」.
+# 채워 넣는 양식이 아니라 연구보고서의 구성 순서를 정한 서식이다 → renderer: outline (늘 항목 정리본).
+# 항목은 보고서 구성 순서의 이름만 적었다(작성요령 문장·견본 쪽은 옮기지 않는다).
+id: standard_annex08
+number: 수행기준 별지 제8호서식
+name: 연구보고서 구성
+regulation: 연구개발 수행기준
+basis: 제28조제2항
+revised: ""            # 서식 머리에 개정 표시가 없다 — 지어내지 않는다
+original: standard_annex08_original.hwpx
+renderer: outline
+sections:
+  - {key: cover, title: 겉표지, kind: paragraphs, group: 표지}
+  - {key: inner_cover, title: 속표지, kind: paragraphs, group: 표지}
+  - {key: submission, title: 제출문, kind: paragraphs, group: 앞부분}
+  - {key: summary_title, title: 요약문 연구제목, kind: text, required: true, group: 요약문}
+  - {key: summary_period, title: 요약문 연구기간, kind: text, required: true, group: 요약문}
+  - {key: summary_objective, title: 요약문 연구목적, kind: paragraphs, required: true, group: 요약문}
+  - {key: summary_scope, title: 요약문 연구내용 및 범위, kind: paragraphs, required: true, group: 요약문}
+  - {key: summary_results, title: 요약문 연구결과, kind: paragraphs, required: true, group: 요약문}
+  - {key: contents, title: 목차, kind: paragraphs, group: 차례}
+  - {key: table_list, title: 표목차, kind: paragraphs, group: 차례}
+  - {key: figure_list, title: 그림목차, kind: paragraphs, group: 차례}
+  - {key: introduction, title: 본문 서론, kind: paragraphs, required: true, group: 본문}
+  - {key: main_body, title: 본문 본론, kind: paragraphs, required: true, group: 본문}
+  - {key: conclusion, title: 본문 결론, kind: paragraphs, required: true, group: 본문}
+  - {key: references, title: 참고문헌, kind: paragraphs, group: 뒷부분}
+  - {key: utilization_proposal, title: 실용화 제안서, kind: paragraphs, group: 뒷부분}
+  - {key: participation, title: 참여 내역서, kind: paragraphs, group: 뒷부분}
+  - {key: appendix, title: 부록 또는 지침서, kind: paragraphs, group: 뒷부분}
+  - {key: publisher, title: 발행인 등, kind: paragraphs, group: 뒷부분}
+  - {key: bibliographic, title: 서지자료, kind: paragraphs, group: 뒷부분}
+inherits:
+  - from: research_plan
+    map:
+      project_title: summary_title
+      period: summary_period
+      final_goal: summary_objective

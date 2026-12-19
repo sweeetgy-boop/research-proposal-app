@@ -1,0 +1,48 @@
+# 서식 등록 정보 (ADR 0090) — 연구개발 수행기준 별지 제4호서식 「연구개발과제 평가서」.
+# 위원 한 명이 쓰는 평가서다. 종합 판정(점수·판정)·위원 서명·보안등급 칸은 앱이 채우지 않는다(blank).
+# 평가 줄의 점수·검토의견 열은 등록했다 — 값을 주지 않으면 빈칸이다(앱이 낸 점수는 "참고"로만 쓴다).
+# 평가 줄 이름은 서식의 평가항목 칸 이름만 적었다(평가내용 문장은 옮기지 않는다).
+# 칸 위치(anchor)는 서식의 칸 머리글 기준. 양식 원본(HWPX)이 준비되면 `rra forms list` 로 확인한다.
+id: standard_annex04
+number: 수행기준 별지 제4호서식
+name: 연구개발과제 평가서
+regulation: 연구개발 수행기준
+basis: 제12조제4항, 제67조제1항
+revised: ""            # 서식 머리에 개정 표시가 없다 — 지어내지 않는다
+original: standard_annex04_original.hwpx
+sections:
+  - {key: project_title, title: 과제명, kind: text, required: true,
+     anchor: {label: 과제명, fill: right}}
+  - {key: period, title: 연구기간, kind: text, anchor: {label: 연구기간, fill: right}}
+  - {key: cost, title: 연구비, kind: text, anchor: {label: 연구비, fill: right}}
+  - {key: department, title: 수행부서, kind: text, anchor: {label: 수행부서, fill: right}}
+  - {key: lead, title: 연구책임자, kind: text, anchor: {label: 연구책임자, fill: right}}
+  - {key: user_department, title: 활용부서, kind: text, anchor: {label: 활용부서, fill: right}}
+  - {key: proposer_department, title: 제안부서, kind: text, anchor: {label: 제안부서, fill: right}}
+  - key: evaluation
+    title: 평가항목별 점수·검토의견
+    kind: table
+    anchor: {label: 평가항목, footer_rows: 5}
+    rows:
+      - {key: title, title: 연구과제명}
+      - {key: need_1, title: 연구개발 필요성 (1)}
+      - {key: need_2, title: 연구개발 필요성 (2)}
+      - {key: need_3, title: 연구개발 필요성 (3)}
+      - {key: goal, title: 목표 및 내용}
+      - {key: system, title: 추진체계}
+      - {key: effect, title: 기대효과}
+      - {key: utilization, title: 활용방안}
+      - {key: plan, title: 연구추진계획}
+      - {key: budget, title: 연구개발비}
+    columns:
+      - {key: score, title: 점수, col: 4}
+      - {key: opinion, title: 검토의견, col: 5}
+  - {key: security_grade, title: 보안등급, kind: blank}
+  - {key: total_score, title: 종합 판정 점수, kind: blank}
+  - {key: verdict, title: 종합 판정, kind: blank}
+  - {key: signature, title: 위원 서명, kind: blank}
+inherits:
+  - from: research_plan
+    map:
+      project_title: project_title
+      period: period

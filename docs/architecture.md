@@ -1533,3 +1533,26 @@ DocumentTables=DB 본문) → `usecases/extract_facts.ExtractTableFacts` → `Ta
   `related_research[].fold·why·match·widened·relevance`. 순서·건수는 그대로, 재순위는 판정 후보와 따로 부른다.
 - **[유사함] 행** 고친 검색어로만 나온 행을 제안자가 [유사함] 으로 고르면 `_with_chosen_user_rows` 가 과제안·활용 제안·비교표의 근거 행에
   더한다(`chosen_user_rows` — blocking 을 끈다). 차단 표시·생성 게이트는 제안 내용만으로 본 행 그대로.
+
+### 4.32 서식 등록 — 서식은 설정 파일, 양식 원본이 있으면 그 칸만 (2026-12-19, ADR 0090)
+
+- **등록 정보** 서식 하나 = `config/forms/<id>.yaml` 하나 → `domain/models/form.py FormSpec`(번호·이름·근거 조항·개정일·
+  `original`(원본 파일 이름)·`renderer`·`doc_kind`·`sections`·`inherits`). 읽기는 `config_loader.forms_config`(모르는 키 거절,
+  파일 이름 = id, 읽은 뒤 `domain/rules/forms.check_registry`). **서식을 더하는 일은 파일 하나를 더하는 것뿐이다.**
+- **항목 종류** `text`·`paragraphs`·`table`(행 반복, `rows` 가 있으면 정해진 행)·`choice`(`mark: box|paren|cell`)·`blank`
+  (서명·날인·확정 등급 — 어떤 값이 와도 빈칸. `normalize` 가 강제하고 어댑터도 손대지 않는다).
+- **규칙**(`domain/rules/forms.py`, 순수 함수) `normalize`(값의 모양) · `missing_required`(필수 누락) · `carry_over`(이어받기 —
+  `inherits {from, map}` 대로, 없는 값은 빈칸) · `spec_problems`/`registry_problems`(key 겹침, 이어받기 대상·원본, 문서 종류 겹침).
+- **포트** `application/ports/form_renderer.py FormRendererPort` — `render(spec, values) -> bytes`, `has_original(spec)`,
+  `unfilled(spec)`(원본에서 칸을 못 찾는 항목). 값이 있는데 칸을 못 찾으면 `FormFillIncomplete`(조용히 건너뛰지 않는다).
+- **어댑터** `adapters/rendering/form_fill.py FormFillRenderer`:
+  - 원본 모드 — `data/templates/<original>`(위치 표 `form_originals`, 미커밋)이 있으면 그 칸만 채운다. 칸은 등록 정보의
+    `anchor`: 머리글 글자(`label`) + `fill: right|below|same|before|after`, 보조로 칸 주소(`row`·`col`). 섹션 XML 을 다시 쓰지
+    않고 바꿀 구간만 갈아 끼운다(`hwpx_scan.py` — 태그 위치 나무·글자별 원문 구간·교체 목록). 여러 문장 = 단락 복제, 표 행이
+    모자라면 마지막 자료 행 복제(행 주소·행 수·표 높이·병합 칸 함께). 값이 비면 원본 그대로(`sample: true` 인 칸만 예시를 지움).
+  - 정리본 모드 — 원본이 없거나 `renderer: outline` 이면 첫 줄 "양식 원본 없음 — 항목 정리본" + 제목 + 묶음별 표.
+  - 보안 F: sanitize → XML escape → 결과 섹션 XML 을 defusedxml 로 재파싱(`verify_hwpx`). 원본도 먼저 재파싱한다.
+- **제안서는 그대로** 별지 제2호는 `renderer: proposal` — 등록 정보는 메타·항목 구조만이고 문서는 `HwpxRenderer` 가 만든다.
+- **진입점** `rra forms list [--json]`(`usecases/list_forms.ListForms`). REST·화면은 과제 폴더(A3) 쪽에서 이 포트를 쓴다.
+- 조립 `composition.build_forms`·`build_form_renderer`·`build_list_forms`. 양식이 개정되면 yaml 의 anchor 를 고치고
+  `rra forms list` 로 확인한다. 한/글로 직접 열어 확인한 적은 없다.

@@ -1,0 +1,65 @@
+# 서식 등록 정보 (ADR 0090) — 연구개발 규정 시행세칙 별지 제2호서식 「연구과제 제안서」.
+# 이 서식은 기존 제안서 렌더러(HwpxRenderer, slots.yaml)가 만든다 → renderer: proposal.
+# 여기에는 서식 번호·이름·근거·개정일과 항목 구조만 둔다(다른 서식이 이 항목을 이어받는다).
+# 항목 key 는 제안서 섹션 키(config/templates/proposal_korail.rules.yaml)와 같다.
+id: bylaw_annex02
+number: 세칙 별지 제2호서식
+name: 연구과제 제안서
+regulation: 연구개발 규정 시행세칙
+basis: 제13조제1항
+revised: "2024.02.19."
+original: proposal_form_original.hwpx
+renderer: proposal
+doc_kind: proposal
+sections:
+  - {key: title, title: 연구과제명, kind: text, required: true, group: 1. 연구개요}
+  - {key: budget_account, title: 소요예산(추정액) 예산과목, kind: text, group: 1. 연구개요}
+  - {key: budget_amount, title: 소요예산(추정액) 금액(천원), kind: text, group: 1. 연구개요}
+  - key: task_type
+    title: 과제유형
+    kind: choice
+    required: true
+    mark: paren
+    group: 1. 연구개요
+    options:
+      - {key: basic, label: 기초연구}
+      - {key: applied, label: 응용연구}
+      - {key: development, label: 개발연구}
+  - {key: policy_importance, title: 정책적 중요도, kind: paragraphs, group: 2. 연구배경 및 목적(제안사유)}
+  - {key: tech_importance, title: 기술적 중요도, kind: paragraphs, required: true, group: 2. 연구배경 및 목적(제안사유)}
+  - {key: strategy_alignment, title: 공사 경영전략과의 정합성 등, kind: paragraphs, group: 2. 연구배경 및 목적(제안사유)}
+  - {key: strategy_direction, title: 전략방향, kind: text, group: 2. 연구배경 및 목적(제안사유)}
+  - {key: strategy_task, title: 전략과제, kind: text, group: 2. 연구배경 및 목적(제안사유)}
+  - {key: objective, title: 연구목적, kind: paragraphs, required: true, group: 2. 연구배경 및 목적(제안사유)}
+  - {key: method, title: 연구 방법 및 주요내용, kind: paragraphs, required: true, group: 2. 연구배경 및 목적(제안사유)}
+  - {key: expected_management, title: 경영혁신 측면, kind: paragraphs, required: true, group: 3. 기대효과}
+  - {key: expected_technology, title: 기술혁신 측면, kind: paragraphs, required: true, group: 3. 기대효과}
+  - {key: expected_standing, title: 대외위상 측면, kind: paragraphs, required: true, group: 3. 기대효과}
+  - key: utilization_methods
+    title: 활용계획(해당 항목)
+    kind: choice
+    multiple: true
+    mark: paren
+    group: 4. 연구결과 활용계획
+    options:
+      - {key: strategy_plan, label: 가. 중장기 전략 및 주요업무계획 반영}
+      - {key: regulation, label: 나. 제도(규정 및 업무처리 기준 등) 제·개정}
+      - {key: feasibility, label: 다. 사업 타당성 검토 및 경영의사결정 근거자료 활용}
+      - {key: negotiation, label: 라. 외부기관 협상 근거자료 활용}
+      - {key: facility_method, label: 마. 새로운 시설·설비 또는 유지보수 시스템·방법의 개발 및 운영방법 개선}
+      - {key: rolling_stock, label: 바. 차량 및 기존 시설물의 개량 또는 대체}
+      - {key: software, label: 사. 컴퓨터 프로그램의 개발 및 제공}
+      - {key: manual, label: 아. 매뉴얼 작성 및 배포}
+      - {key: other, label: 자. 기타}
+      - {key: commercialization, label: 차. 실용화계획 있음}
+  - {key: utilization, title: 실용화 계획, kind: paragraphs, required: true, group: 4. 연구결과 활용계획}
+  - {key: overlap_review, title: 특이사항, kind: paragraphs, required: true, group: 5. 특이사항}
+  - {key: proposed_on, title: 제안일자, kind: text, group: 제안자}
+  - {key: department, title: 제안부서, kind: text, group: 제안자}
+  - {key: proposer_rank, title: 제안자 직급, kind: text, group: 제안자}
+  - {key: proposer_name, title: 제안자 성명, kind: text, group: 제안자}
+  - {key: proposer_phone, title: 제안자 연락처, kind: text, group: 제안자}
+  - {key: head_rank, title: 제안부서장 직급, kind: text, group: 제안자}
+  - {key: head_name, title: 제안부서장 성명, kind: text, group: 제안자}
+  - {key: head_phone, title: 제안부서장 연락처, kind: text, group: 제안자}
+  - {key: seal, title: 날인(인), kind: blank, group: 제안자}
