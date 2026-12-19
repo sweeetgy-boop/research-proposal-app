@@ -398,7 +398,10 @@ async def test_workspace_parts_shape_in_fake_mode(tmp_path, packages):
     assert parts.fake and parts.settings.fake_llm
     assert parts.projects is app.state.api_context.projects and parts.store is parts.runs.store
     assert "bylaw_annex03" in parts.forms and parts.form_renderer is not None
-    assert await parts.notifier.notify(object()) == []  # 자리 표시 — 불러도 아무 일도 없다
+    # 알림 포트(ADR 0093) — 알림이 아닌 값을 줘도 예외 없이 "받을 수 없음"으로 답한다
+    refused = await parts.notifier.notify(object())
+    assert [(d.status, d.reason) for d in refused] == [("failed", "invalid")]
+    assert parts.daily_jobs is app.state.api_context.daily_jobs
     assert parts.prompts.named("system") and callable(parts.clock) and parts.today() == TODAY
     assert parts.data_dir("notes") == parts.settings.data_dir / "notes"
     assert parts.live_search is not None

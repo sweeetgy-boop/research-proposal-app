@@ -2851,6 +2851,7 @@ def build_api(
         form_renderer=form_renderer,
         list_forms=build_list_forms(settings, forms=forms, renderer=form_renderer),
         notifier=parts.notifier,
+        daily_jobs=parts.daily_jobs,
         extensions=extensions,
         route_ext_package=route_ext_package,
         today=parts.today,
@@ -4202,14 +4203,6 @@ def _workspace_body_limits(settings: Settings) -> list[tuple[str, tuple[str, ...
     ]
 
 
-class NoNotifier:
-    """알림 포트가 들어오기 전의 자리 표시 — 불러도 아무 일도 하지 않는다 (보낸 것 없음 = 빈 목록).
-    알림 기능이 조립되면 `WorkspaceParts.notifier` 를 그 구현으로 바꿔 끼운다."""
-
-    async def notify(self, notification: Any) -> list[Any]:
-        return []
-
-
 def build_ask(
     settings: Settings | None = None,
     stage: str = WORKSPACE_STAGE,
@@ -4258,6 +4251,7 @@ def build_workspace_parts(
     live_search=None,
     llm=None,
     notifier=None,
+    daily_jobs=None,
     forms=None,
     form_renderer=None,
 ):
@@ -4275,7 +4269,9 @@ def build_workspace_parts(
         store=manager.store,
         forms=forms if forms is not None else build_forms(settings),
         form_renderer=form_renderer if form_renderer is not None else build_form_renderer(settings),
-        notifier=notifier if notifier is not None else NoNotifier(),
+        # 알림 (ADR 0093) — 꺼져 있으면 아무것도 하지 않는 자리 표시(adapters.notify.NoNotifier)
+        notifier=notifier if notifier is not None else build_notifier(settings),
+        daily_jobs=daily_jobs if daily_jobs is not None else build_daily_jobs(settings),
         prompts=build_prompt_library(settings),
         live_search=live_search,
         repo=repo,
@@ -4329,3 +4325,196 @@ def build_extensions(parts, *, package: str = COMPOSE_EXT_PACKAGE) -> dict[str, 
             continue
         out[name] = build(parts)
     return out
+
+
+# ── 알림 (ADR 0093) ────────────────────────────────────────
+NOTIFY_CONFIG = "notify"  # config/notify.yaml
+ADMIN_CONFIG = "admin"  # config/admin.yaml
+
+
+def _secret_text(value: Any) -> str | None:
+    """SecretStr·문자열 → 값(조립 안에서만 쓴다), 없으면 None."""
+    if value is None:
+        return None
+    text = value.get_secret_value() if hasattr(value, "get_secret_value") else str(value)
+    return text.strip() or None
+
+
+def _smtp_port(value: Any) -> int | None:
+    """SMTP_PORT → 숫자. 없으면 None, 숫자가 아니면 0(꼴이 맞지 않는 값 — 메일을 보내지 않는다)."""
+    text = str(value).strip() if value is not None else ""
+    if not text:
+        return None
+    return int(text) if text.isascii() and text.isdigit() and len(text) <= 5 else 0
+
+
+def notify_settings(settings: Settings | None = None):
+    """config/notify.yaml → NotifySettings (모르는 키 거절, 없으면 기본값)."""
+    from rra.config_loader import feature_config
+    from rra.domain.rules.notify import NotifySettings
+
+    return feature_config(settings or load_settings(), NOTIFY_CONFIG, NotifySettings)
+
+
+def build_mail_setup(settings: Settings | None = None):
+    """메일 설정 상태(MailSetup) — 참/거짓과 빠진 항목의 **이름**만. 값은 담지 않는다."""
+    from rra.domain.rules.notify import mail_setup
+
+    settings = settings or load_settings()
+    return mail_setup(
+        host=settings.smtp_host,
+        port=_smtp_port(settings.smtp_port),
+        user=_secret_text(settings.smtp_user),
+        has_password=_secret_text(settings.smtp_password) is not None,
+        sender=_secret_text(settings.smtp_from),
+        admin_to=_secret_text(settings.feedback_email_to),
+    )
+
+
+def build_mail_sender(settings: Settings | None = None, *, setup=None, timeout: float = 10.0):
+    """메일 보내는 쪽(MailSenderPort). 가짜 모드는 **보내지 않고** 기억만 하는 메모리 구현,
+    설정이 빠져 있으면 준비되지 않은 자리 표시, 다 있으면 smtplib(암호화 필수)."""
+    settings = settings or load_settings()
+    setup = setup if setup is not None else build_mail_setup(settings)
+    if settings.fake_llm:
+        from rra.adapters.fake.notify import MemoryMailSender
+
+        return MemoryMailSender(ready=setup.ready)
+    from rra.adapters.notify import NoMailSender, SmtpMailSender
+
+    if not setup.ready:
+        return NoMailSender()
+    return SmtpMailSender(
+        host=str(settings.smtp_host),
+        port=_smtp_port(settings.smtp_port) or 0,
+        user=_secret_text(settings.smtp_user) or "",
+        password=_secret_text(settings.smtp_password) or "",
+        sender=_secret_text(settings.smtp_from) or "",
+        timeout=timeout,
+    )
+
+
+def build_notifier(settings: Settings | None = None, *, tasks=None, mail=None):
+    """알림 포트(NotifierPort) — 기능은 `parts.notifier`/`ctx.notifier` 의 `notify(알림)` 만 부른다.
+
+    `config/notify.yaml enabled: false` 면 아무것도 하지 않는 자리 표시(NoNotifier). 켜져 있으면
+    NotifyRouter: 앱 안 알림함·관리자 알림함(파일, 가짜 모드는 메모리) + 사내 업무메일. 다시
+    보내기는 제안서 생성과 다른 실행기로 띄운다(`rra runs active` 가 세는 작업과 섞이지 않게)."""
+    import asyncio
+
+    from rra.adapters.notify import NoNotifier
+    from rra.application.services.notify_router import NotifyRouter
+
+    settings = settings or load_settings()
+    cfg = notify_settings(settings)
+    if not cfg.enabled:
+        return NoNotifier()
+    setup = build_mail_setup(settings)
+    if settings.fake_llm:
+        from rra.adapters.fake.notify import MemoryAdminInbox, MemoryInbox
+
+        inbox, admin_inbox = MemoryInbox(), MemoryAdminInbox()
+    else:
+        from rra.adapters.notify import FileAdminInbox, FileInbox
+
+        root = data_location(settings, "notifications")
+        inbox, admin_inbox = FileInbox(root), FileAdminInbox(root)
+    if tasks is None:
+        from rra.adapters.runs import AsyncioTaskRunner
+
+        tasks = AsyncioTaskRunner()
+    return NotifyRouter(
+        inbox=inbox,
+        prefs=inbox,
+        admin_inbox=admin_inbox,
+        mail=mail
+        if mail is not None
+        else build_mail_sender(settings, setup=setup, timeout=cfg.mail_timeout_seconds),
+        failures=admin_inbox,
+        tasks=tasks,
+        setup=setup,
+        settings=cfg,
+        app_url=str(api_config(settings).get("public_origin") or ""),
+        admin_to=_secret_text(settings.feedback_email_to),
+        sleep=asyncio.sleep,
+    )
+
+
+def build_daily_jobs(settings: Settings | None = None, *, tasks=None, periodic: bool | None = None):
+    """하루 한 번 할 일(DailyJobs) — 알림용. 기능은 `ctx.add_daily_job(이름, fn)` 로 건다.
+    주기 확인은 알림이 켜져 있고 가짜 모드가 아닐 때만 켠다(시험은 `run_due(now)` 를 직접 부름)."""
+    import asyncio
+
+    from rra.application.services.daily_jobs import DailyJobs
+
+    settings = settings or load_settings()
+    cfg = notify_settings(settings)
+    if settings.fake_llm:
+        from rra.adapters.fake.notify import MemoryJobState
+
+        state: Any = MemoryJobState()
+    else:
+        from rra.adapters.notify import FileJobState
+
+        state = FileJobState(data_location(settings, "notifications"))
+    if tasks is None:
+        from rra.adapters.runs import AsyncioTaskRunner
+
+        tasks = AsyncioTaskRunner()
+    if periodic is None:
+        periodic = bool(cfg.enabled) and not settings.fake_llm
+    return DailyJobs(
+        state, settings=cfg.daily, tasks=tasks, sleep=asyncio.sleep, periodic=periodic
+    )
+
+
+def build_notification_center(notifier):
+    """알림함 읽기·알림 설정(NotificationCenter) — 알림 포트와 같은 갈래 구현을 쓴다.
+    알림이 꺼져 있으면(자리 표시) None."""
+    from rra.application.services.notification_center import NotificationCenter
+    from rra.application.services.notify_router import NotifyRouter
+
+    if not isinstance(notifier, NotifyRouter):
+        return None
+    return NotificationCenter(
+        inbox=notifier.inbox,
+        prefs=notifier.prefs,
+        admin_inbox=notifier.admin_inbox,
+        failures=notifier.failures,
+        setup=notifier.effective_setup,
+        mail_ready=lambda: notifier.mail_ready,
+    )
+
+
+def build_admin_desk(settings: Settings | None = None, *, notifier=None, daily_jobs=None):
+    """관리자 화면 틀이 읽는 것(AdminDesk) — `config/admin.yaml enabled: false` 면 None.
+    알림이 꺼져 있어도 열린다(메일 설정 상태만 보인다)."""
+    from rra.application.services.notification_center import AdminDesk
+    from rra.config_loader import feature_config
+    from rra.domain.rules.notify import AdminSettings
+
+    settings = settings or load_settings()
+    if not feature_config(settings, ADMIN_CONFIG, AdminSettings).enabled:
+        return None
+    center = build_notification_center(notifier)
+    setup = center.setup if center is not None else build_mail_setup(settings)
+    return AdminDesk(center=center, setup=setup, jobs=daily_jobs)
+
+
+def build_notify_status(settings: Settings | None = None) -> dict[str, Any]:
+    """`rra notify status` 용 — 메일 설정 여부·빠진 항목 **이름**·하루 한 번 할 일의 마지막 실행.
+    값(주소·계정·서버 이름)은 담지 않는다. API 를 띄우지 않고 파일만 읽는다."""
+    from rra.domain.rules.notify import missing_mail_settings
+
+    settings = settings or load_settings()
+    cfg = notify_settings(settings)
+    setup = build_mail_setup(settings)
+    jobs = build_daily_jobs(settings, periodic=False)
+    return {
+        "enabled": bool(cfg.enabled),
+        "mail_ready": bool(setup.ready),
+        "admin_mail_ready": bool(setup.admin_ready),
+        "missing": missing_mail_settings(setup),
+        "run_at": cfg.daily.run_at,
+        "jobs": {name: run.model_dump() for name, run in jobs.state.load().items()},
+    }

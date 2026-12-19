@@ -1,0 +1,17 @@
+# 알림 (ADR 0093, docs/architecture.md §4.34) — 앱 안 알림함·사내 업무메일·관리자 알림.
+# 끄면(enabled: false) /v1/notifications 는 404, 위쪽 막대의 종이 숨고, 기능이 보낸 알림은 버려진다
+# (알림을 부른 기능은 그대로 돈다). 문자·카카오톡 알림은 없다.
+# 메일 서버 설정은 여기 두지 않는다 — .env 의 SMTP_HOST·SMTP_PORT·SMTP_USER·SMTP_PASSWORD·SMTP_FROM·
+# FEEDBACK_EMAIL_TO (deploy/README.md "알림 메일"). 없으면 메일만 건너뛰고 앱 안 알림은 간다.
+enabled: true
+throttle_seconds: 60          # 묶음 제한 — 같은 받는 사람(관리자 알림은 같은 보낸 쪽)에게 메일은 이 시간에 1통. 알림함에는 다 남는다
+retry_delay_seconds: 120      # 메일이 실패하면 이만큼 뒤에 한 번만 다시 보낸다
+mail_timeout_seconds: 10      # 메일 서버 연결·응답 제한(초)
+inbox_keep: 200               # 사용자 알림함에 남기는 최근 건수
+admin_inbox_keep: 500         # 관리자 알림함
+failure_keep: 500             # 메일 실패 기록(시각·종류·오류 종류만) 건수
+daily:                        # 하루 한 번 할 일 — 알림용(기한 알림 등). 자료 수집에 쓰지 않는다
+  run_at: "08:00"             # 이 시각(서버의 로컬 시각) 뒤에 그날 한 번
+  check_minutes: 10           # 돌릴 때가 됐는지 보는 간격
+  quiet_from: "02:30"         # 이 사이에는 돌리지 않는다(백업 03:30)
+  quiet_to: "03:30"

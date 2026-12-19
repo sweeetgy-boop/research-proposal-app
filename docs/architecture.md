@@ -1639,3 +1639,49 @@ DocumentTables=DB 본문) → `usecases/extract_facts.ExtractTableFacts` → `Ta
 - 시험: 본보기 확장은 시험이 임시 폴더에 만든 패키지로 주입한다(`tests/entrypoints/test_api_extensions.py`,
   `build_api(compose_ext_package=, route_ext_package=)`) — 저장소에는 실제 기능 모듈만 둔다.
 
+
+### 4.34 알림 포트와 관리자 화면 틀 (2026-12-19, ADR 0093)
+
+**알림 포트** — 기능(기한·공유·오류·건의 …)은 `Notification` 을 만들어 `NotifierPort.notify` 만 부른다. 갈래는 셋:
+앱 안 알림함, 사내 업무메일, 관리자 알림(알림함 + 관리자 주소 메일).
+
+- **모델** `domain/models/notification.py` — `Notification{id, audience: user|admin, user, kind: deadline|share|feedback|system,
+  title, link, actor, created_at, read_at, mail}`(`title` 은 앱 안 알림함에만 보이는 한 줄, `link` 는 앱 안 경로, `user`·`actor`
+  는 소유자 키), `MailNote{subject, lines}`(관리자 알림 메일에만), `NotifyPrefs{email, mail_off}`, `Delivery{channel, status,
+  reason}`, `MailFailure`(시각·종류·오류 종류), `JobRun`.
+- **규칙**(순수 함수) `domain/rules/notify.py` — `is_work_mail`/`normalize_work_mail`(`@korail.com` 만, 제어 문자·여러 주소·
+  표시 이름·하위 도메인 거절), `user_mail(app_url)`(**고정 문구 + 앱 주소** — 알림을 받지 않는다), `admin_mail(note, app_url)`
+  (한 줄씩 정리·길이 상한), `mail_setup`·`missing_mail_settings`(설정 상태 — 이름만), `mail_route`(보낼지·건너뛴 사유),
+  `throttled`·`throttle_key`(1분 1통 — 관리자 알림은 보낸 쪽, 사용자 알림은 받는 사람), `safe_link`, `problem`, `trim`,
+  권한 `may_open_inbox`·`may_open_admin`·`may_set_address`, 하루 일 `job_due`·`in_quiet`, 설정 모델 `NotifySettings`·
+  `DailySettings`·`AdminSettings`, 화면 이름 `kind_label`·`mail_error_label`.
+- **포트** `application/ports/notifier.py` — `NotifierPort`(`async notify(n) -> list[Delivery]`, 예외 없음), `InboxPort`
+  (`add`·`items`·`mark_read`), `PrefsPort`, `MailSenderPort`(`ready`, `async send(to, subject, body)` → 실패는
+  `MailSendError(종류)`), `MailFailureLogPort`, `JobStatePort`.
+- **서비스** `application/services/notify_router.py NotifyRouter`(NotifierPort 구현 — 알림함에 넣고, 조건이 맞으면 메일 한 번,
+  실패하면 기록 + `TaskRunner` 로 한 번 다시), `notification_center.py NotificationCenter`(본인 알림함·읽음 표시·알림 설정·
+  관리자 요약)·`AdminDesk`(관리자 화면이 읽는 것 — 알림이 꺼져 있어도 열린다), `daily_jobs.py DailyJobs`.
+- **어댑터** `adapters/notify/` — `inapp.FileInbox`, `admin.FileAdminInbox`, `mail.SmtpMailSender`(`smtplib`, 암호화 필수·
+  수신자 1명·시간 제한)·`NoMailSender`, `jobs.FileJobState`, `null.NoNotifier`. 메모리 구현 `adapters/fake/notify.py`
+  (가짜 모드는 메일을 보내지 않고 기억만 한다). 파일은 `data/notifications/`(위치 표 `notifications`) 아래 700/600.
+  이 패키지는 문서·제안서 저장소와 AI·문서 출력 어댑터를 import 할 수 없다(import-linter 계약 12건째).
+- **조립** `composition.build_notifier`(꺼져 있으면 `NoNotifier`)·`build_mail_setup`·`build_mail_sender`·`build_daily_jobs`·
+  `build_notification_center`·`build_admin_desk`·`build_notify_status`. `WorkspaceParts.notifier`·`daily_jobs`,
+  `ApiContext.notifier`·`add_daily_job`. 기능 모듈 `compose_ext/{notifications,admin}.py` + `entrypoints/api/ext/` 같은 이름
+  (둘 다 `NEEDS_PROJECTS = False`).
+- **설정** `.env` `SMTP_HOST`·`SMTP_PORT`·`SMTP_USER`·`SMTP_PASSWORD`·`SMTP_FROM`·`FEEDBACK_EMAIL_TO`(`RRA_` 접두어 없이,
+  `settings.py`), `config/notify.yaml`(`enabled`·`throttle_seconds`·`retry_delay_seconds`·`mail_timeout_seconds`·보존 건수·
+  `daily`), `config/admin.yaml`(`enabled`). SMTP 다섯 항목이 없으면 메일은 건너뛰고 앱 안 알림만 간다.
+- **REST** `/v1/notifications`(GET), `/v1/notifications/{id}/read`·`/read-all`(POST), `/v1/notifications/prefs`(GET·PUT —
+  주소는 사번 계정만 403, `@korail.com` 만 422), `/v1/admin/overview`(GET, 관리자 토큰만 — 메일 설정 여부·빠진 항목 이름·
+  관리자 알림함·메일 실패·하루 일), `/v1/admin/notifications/{id}/read`·`/read-all`·`/test`(POST). `/healthz notify.mail` 은
+  참/거짓만. 직원의 주소·사번·소유자 키는 본인의 설정 응답 말고 어디에도 나가지 않는다.
+- **하루 한 번 할 일** `ctx.add_daily_job(name, fn, label="")` — API 가 떠 있는 동안 `check_minutes`(10분)마다 확인해 그날
+  `run_at`(08:00, 로컬) 뒤에 한 번. `quiet_from`~`quiet_to`(02:30~03:30) 제외(손으로도).
+  돌리기 전에 "오늘 시작함"을 적는다(`JobStatePort.claim`) — 적지 못하면 돌리지 않는다. 상태
+  `data/notifications/jobs.json`(`started|ok|failed`).
+  `rra notify status`·`rra notify run-daily [--job]`. 알림용이다 — 자료 수집에 쓰지 않는다.
+- **웹** `features/notifications/`(`NotificationBell` — `topBarItems`, `/notifications/settings`), `features/admin/`(`/admin`
+  `auth: "admin"`, `AdminScreen` 이 `useAdminTabs()` 의 탭을 그리고 기본 탭은 `NotifyTab` "알림·설정", `AdminLink` 는 관리자
+  에게만 보이는 위쪽 막대 진입점). 캐시 키 끝에는 로그인마다 달라지는 꼬리표(`sessionTag.ts`)가 붙는다 — 한 탭에서
+  사람이 바뀌어도 앞사람의 알림·주소가 보이지 않는다.

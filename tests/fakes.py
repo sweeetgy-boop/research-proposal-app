@@ -937,3 +937,25 @@ class FakePhotoIntake:
             height=self.height,
             source_format=source_format,
         )
+
+
+class FakeMailSender:
+    """MailSenderPort fake — 보낸 메일을 기억한다(네트워크 없음). `fail` 에 오류 종류를 차례로 넣어
+    두면 그만큼 실패한 뒤 성공한다(`"boom"` 은 MailSendError 가 아닌 예외)."""
+
+    def __init__(self, *, ready: bool = True, fail: list[str] | None = None):
+        self.ready = ready
+        self.fail = list(fail or [])
+        self.sent: list[dict[str, str]] = []
+        self.attempts = 0
+
+    async def send(self, to, subject, body):
+        from rra.application.ports.notifier import MailSendError
+
+        self.attempts += 1
+        if self.fail:
+            kind = self.fail.pop(0)
+            if kind == "boom":
+                raise RuntimeError("fixture-secret@example.com 에 보내지 못함")
+            raise MailSendError(kind)
+        self.sent.append({"to": to, "subject": subject, "body": body})

@@ -376,6 +376,7 @@ def create_app(
     form_renderer: Any | None = None,  # FormRendererPort
     list_forms: Any | None = None,  # ListForms (서식 목록의 양식 원본 상태)
     notifier: Any | None = None,
+    daily_jobs: Any | None = None,  # 하루 한 번 할 일(알림용, ADR 0093) — ctx.add_daily_job
     extensions: dict[str, Any] | None = None,  # {기능 이름: 서비스 또는 None(꺼짐)}
     route_ext_package: str | None = None,  # REST 확장 패키지 (기본 rra.entrypoints.api.ext)
     today: Callable[[], Any] | None = None,  # 오늘 날짜 (시험용 시계)
@@ -407,7 +408,11 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        if daily_jobs is not None:
+            daily_jobs.start()  # 주기 확인 — 조립이 켰을 때만(가짜 모드·시험은 켜지 않는다)
         yield
+        if daily_jobs is not None:
+            daily_jobs.stop()
         if on_shutdown is not None:
             result = on_shutdown()
             if hasattr(result, "__await__"):
@@ -568,6 +573,7 @@ def create_app(
         forms=dict(forms or {}),
         form_renderer=form_renderer,
         notifier=notifier,
+        daily_jobs=daily_jobs,
         services={name: svc for name, svc in built.items() if svc is not None},
         features={"projects": projects_on, **{n: svc is not None for n, svc in built.items()}},
         fake=fake_mode,
@@ -602,6 +608,10 @@ def create_app(
                 pass
         # 기능 스위치 {기능 이름: 켜짐} — 이름과 참/거짓만 (ADR 0092). 화면이 꺼진 기능을 숨긴다
         out["features"] = {name: bool(on) for name, on in sorted(ctx.features.items())}
+        # 알림 메일을 보낼 수 있는가 — 참/거짓만(설정 이름·값 없음, ADR 0093)
+        mail_ready = getattr(notifier, "mail_ready", None)
+        if isinstance(mail_ready, bool):
+            out["notify"] = {"mail": mail_ready}
         return out
 
     # ── 세션 ────────────────────────────────────────────
@@ -2280,7 +2290,10 @@ def create_app(
         register_project_routes(app, ctx, list_forms=list_forms)
     else:
         block_prefixes(app, ctx, [f"{ctx.prefix}/{name}" for name in PROJECT_PREFIXES])
-    register_all(app, ctx, **({"package": route_ext_package} if route_ext_package else {}))
+    # 조립(`build_api` → `build_extensions`)을 거친 앱에만 기능 경로를 단다. `create_app` 을 직접
+    # 부른 앱(부품 몇 개만 끼운 시험)에는 기능의 서비스가 없다 — 경로도 `/healthz features` 도 없다.
+    if extensions is not None or route_ext_package:
+        register_all(app, ctx, **({"package": route_ext_package} if route_ext_package else {}))
 
     # ── 정적 SPA (web/dist) ──────────────────────────────
     _mount_static(app, static_dir)

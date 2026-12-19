@@ -148,5 +148,15 @@ source_modules = ["rra.compose_ext"]
 forbidden_modules = ["rra.entrypoints", "fastapi", "streamlit", "mcp"]
 allow_indirect_imports = true  # composition 을 거치는 간접 경로는 허용 (직접 import 만 막는다)
 
+# 알림(ADR 0093): 알림 어댑터는 문서·제안서 저장소와 AI·문서 출력·자료원 어댑터를 읽지 않는다 —
+# 메일·알림에 문서 내용이 실릴 길이 구조로 없다(메일 문구는 domain/rules/notify 의 고정 문구).
+[[tool.importlinter.contracts]]
+name = "notification adapters never read documents"
+type = "forbidden"
+source_modules = ["rra.adapters.notify"]
+forbidden_modules = ["rra.adapters.runs", "rra.adapters.persistence", "rra.adapters.llm",
+                     "rra.adapters.rendering", "rra.adapters.sources", "rra.adapters.photos",
+                     "httpx"]
+
 [tool.bandit]
 exclude_dirs = ["tests", ".venv"]

@@ -106,8 +106,9 @@ export function TopBar({
           <Menu className="size-5" aria-hidden="true" />
         </button>
         <Breadcrumb />
-        {/* 좁은 화면(360px)에서도 가로로 넘치지 않게 — 검색칸이 남은 폭만 쓴다 */}
-        <div className="flex min-w-0 flex-1 items-center justify-end gap-1 sm:flex-none">
+        {/* 좁은 화면(360px)에서도 가로로 넘치지 않게 — 검색칸이 남은 폭만 쓴다. 기능이 더한 단추(알림 종 등)가
+            늘어도 검색칸은 100px 아래로 줄지 않는다(그만큼 경로 표시가 줄어든다 — 겹치지 않게) */}
+        <div className="flex min-w-min flex-1 items-center justify-end gap-1 sm:flex-none [&>:first-child]:min-w-25">
           {search ?? <SearchSlot />}
           {items.map(({ key, Component }) => (
             <Component key={key} />

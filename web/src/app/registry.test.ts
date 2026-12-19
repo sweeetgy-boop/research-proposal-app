@@ -308,14 +308,15 @@ describe("이 앱에 든 기능", () => {
       expect(view.groups[0]!.items[1]!.to).toBe("/projects");
       expect(labels(view.common)).toEqual(["작성 가이드", "자료 현황"]);
     }
-    expect(registry.routes.map((r) => `${r.path}:${r.auth}`).sort()).toEqual([
-      "/guide:public",
-      "/projects/:id:login",
-      "/projects:login",
-      "/runs:login",
-      "/sources:login",
-    ]);
-    expect(registry.globalButtons).toEqual([]);
+    // 기능이 늘 때마다 이 목록을 고치지 않게 "들어 있다"만 본다 — 기능의 주소는 그 기능의 시험이 본다
+    expect(registry.routes.map((r) => `${r.path}:${r.auth}`)).toEqual(
+      expect.arrayContaining(["/guide:public", "/projects/:id:login", "/projects:login", "/runs:login", "/sources:login"]),
+    );
+    // 알림(ADR 0093): 설정 화면은 로그인한 누구나, 관리자 화면은 관리자 토큰만
+    expect(registry.routes.find((r) => r.path === "/notifications/settings")?.auth).toBe("login");
+    expect(registry.routes.find((r) => r.path === "/admin")?.auth).toBe("admin");
+    expect(registry.topBarItems.map((i) => i.featureId)).toEqual(expect.arrayContaining(["admin", "notifications"]));
+    expect(registry.adminTabs.map((t) => t.label)).toEqual(expect.arrayContaining(["알림·설정"]));
   });
 
   it("서버가 과제 폴더를 껐으면(`/healthz features.projects === false`) 그 자리에 종전 내 제안서가 돌아온다", () => {

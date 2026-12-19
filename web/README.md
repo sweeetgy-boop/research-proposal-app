@@ -113,6 +113,19 @@ export const feature: FeatureManifest = {
 - 시험: 가짜 manifest 를 넣어 보려면 `buildRegistry([...])` + `<RegistryProvider registry={…}>`(`src/app/menu.test.tsx` 가 본보기).
   사번 계정 전용 화면은 서버도 같은 권한을 확인해야 한다 — 웹의 가림은 안내일 뿐이다.
 
+### 알림 종·관리자 화면에 더하는 법 (ADR 0093)
+
+- **위쪽 막대 단추** — `topBarItems: [컴포넌트]`. 본보기 `features/notifications/NotificationBell.tsx`(알림 종)·
+  `features/admin/AdminLink.tsx`(관리자에게만). 로그인 전·권한이 없을 때는 `null` 을 돌려주고 API 도 부르지 않는다.
+  크기는 `size-10` 단추 하나 — 좁은 화면(360px)에서 검색칸이 100px 아래로 줄지 않게 틀이 지킨다(그만큼 경로 표시가 줄어든다).
+- **알림을 띄우려면** 서버에서 `ctx.notifier.notify(Notification(…))` 를 부른다(`docs/architecture.md` §4.34). 종은 60초마다
+  알림함을 다시 읽는다. 알림의 `link`(앱 안 경로)가 눌렀을 때 가는 곳이다.
+- **관리자 탭** — `adminTabs: [{ id, label, lazy: () => import("./Tab"), order }]`. `/admin` 은 `features/admin/AdminScreen.tsx` 가
+  `useAdminTabs()` 로 그린다(관리자 토큰만 들어온다, 탭 하나의 오류는 그 탭 안에 갇힌다). 지금 탭은 주소 `?tab=<id>` —
+  알림의 `link` 를 `/admin?tab=feedback` 처럼 주면 그 탭이 열린다. 탭의 API 는 `/v1/admin/<기능>/…` 아래에 두고 서버에서
+  `ctx.require_admin(request)` 로 다시 확인한다. 기본 탭 "알림·설정"(`order: 0`)은 메일 설정 상태와 관리자 알림함이다.
+- 입력 칸은 치는 동안 저장하지 않는다 — [저장] 단추(본보기 `features/notifications/Settings.tsx`).
+
 ## 구조
 
 ```
