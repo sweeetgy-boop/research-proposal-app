@@ -1650,7 +1650,7 @@ DocumentTables=DB 본문) → `usecases/extract_facts.ExtractTableFacts` → `Ta
   는 소유자 키), `MailNote{subject, lines}`(관리자 알림 메일에만), `NotifyPrefs{email, mail_off}`, `Delivery{channel, status,
   reason}`, `MailFailure`(시각·종류·오류 종류), `JobRun`.
 - **규칙**(순수 함수) `domain/rules/notify.py` — `is_work_mail`/`normalize_work_mail`(`@korail.com` 만, 제어 문자·여러 주소·
-  표시 이름·하위 도메인 거절), `user_mail(app_url)`(**고정 문구 + 앱 주소** — 알림을 받지 않는다), `admin_mail(note, app_url)`
+  표시 이름·하위 도메인 거절), `user_mail(app_url)`("확인할 것이 있습니다" + 앱 주소**만** — 알림을 받지 않는다), `admin_mail(note, app_url)`
   (한 줄씩 정리·길이 상한), `mail_setup`·`missing_mail_settings`(설정 상태 — 이름만), `mail_route`(보낼지·건너뛴 사유),
   `throttled`·`throttle_key`(1분 1통 — 관리자 알림은 보낸 쪽, 사용자 알림은 받는 사람), `safe_link`, `problem`, `trim`,
   권한 `may_open_inbox`·`may_open_admin`·`may_set_address`, 하루 일 `job_due`·`in_quiet`, 설정 모델 `NotifySettings`·
@@ -1680,7 +1680,13 @@ DocumentTables=DB 본문) → `usecases/extract_facts.ExtractTableFacts` → `Ta
   `run_at`(08:00, 로컬) 뒤에 한 번. `quiet_from`~`quiet_to`(02:30~03:30) 제외(손으로도).
   돌리기 전에 "오늘 시작함"을 적는다(`JobStatePort.claim`) — 적지 못하면 돌리지 않는다. 상태
   `data/notifications/jobs.json`(`started|ok|failed`).
-  `rra notify status`·`rra notify run-daily [--job]`. 알림용이다 — 자료 수집에 쓰지 않는다.
+  일마다 시간 제한(`job_timeout_minutes`). `rra notify status`·`rra notify run-daily [--job] [--force]`(명령도 오늘
+  이미 돈 일은 건너뛴다). 알림용이다 — 자료 수집에 쓰지 않는다.
+- **메일은 뒤에서** `notify` 는 알림함 저장까지만 하고 돌아온다(메일 `Delivery.status = queued`). 뒤에서 한 번 보내고
+  실패하면 기록 후 1회 다시, 보냈는지 알 수 없는 실패(`unknown`)는 다시 보내지 않는다. `NotifyRouter.drain()`(다시
+  보내기까지 기다림 — 명령·시험)·`close()`(API 종료 — 잠깐 기다리고 남은 것은 취소 + `cancelled` 기록)·`pending`.
+- **백업** `rra db backup` → `<stem>.notifications.tar.gz`(알림 폴더 통째, `composition.build_notifications_archive`),
+  `rra db restore` → `<대상>/data/notifications/`(`domain/rules/backup_archive.NOTIFICATIONS_SUFFIX`).
 - **웹** `features/notifications/`(`NotificationBell` — `topBarItems`, `/notifications/settings`), `features/admin/`(`/admin`
   `auth: "admin"`, `AdminScreen` 이 `useAdminTabs()` 의 탭을 그리고 기본 탭은 `NotifyTab` "알림·설정", `AdminLink` 는 관리자
   에게만 보이는 위쪽 막대 진입점). 캐시 키 끝에는 로그인마다 달라지는 꼬리표(`sessionTag.ts`)가 붙는다 — 한 탭에서

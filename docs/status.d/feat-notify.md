@@ -40,9 +40,14 @@ await ctx.notifier.notify(Notification(
 ctx.add_daily_job("deadlines", send_deadline_notices, label="기한 알림")   # async def send_deadline_notices(today: date)
 ```
 - `notify` 는 예외를 내지 않는다 — 돌려주는 `list[Delivery]`(`channel`·`status`·`reason`)는 필요할 때만 본다.
+- **메일은 뒤에서 나간다** — `notify` 는 알림함에 넣고 바로 돌아온다. 메일 `Delivery.status` 는 `queued`(맡겼다)·
+  `skipped`(사유 `reason`)·`failed`(맡기지 못함) 가운데 하나고, `sent` 는 알림함 갈래(`inapp`·`admin`)에만 나온다.
+  실제로 갔는지는 호출한 기능이 알 수 없다(메일 실패 기록·관리자 화면). 받는 사람이 여럿이어도 요청 시간은 늘지 않는다.
 - 조립 확장에서는 `parts.notifier`(같은 객체). 알림이 꺼져 있으면 `notify` 는 `[]` 를 돌려준다.
 - 시험(가짜 모드 `build_api`): `ctx = app.state.api_context` → 알림함 `ctx.notifier.inbox.items(owner)`·
-  `ctx.notifier.admin_inbox.items("admin")`, 보낸 메일 `ctx.notifier.mail.sent`(가짜 모드는 보내지 않고 기억만),
+  `ctx.notifier.admin_inbox.items("admin")`(알림함은 `notify` 가 돌아오면 이미 들어 있다). 보낸 메일은 **먼저
+  `await ctx.notifier.drain()`**(뒤에서 보내는 것이 다시 보내기까지 끝날 때까지 기다린다 — 기다린 건수를 돌려준다) 한 뒤
+  `ctx.notifier.mail.sent`(가짜 모드는 보내지 않고 기억만 — `[{to, subject, body}]`). 남은 수 `ctx.notifier.pending`,
   하루 일 `await ctx.daily_jobs.run_due(datetime(2026, 12, 19, 9, 0))`. 메일 설정은 `monkeypatch.setenv("SMTP_HOST", …)` 여섯 개
   (본보기 `tests/entrypoints/test_notifications_api.py SMTP_ENV`). 유스케이스 시험은 `NotifyRouter` 에
   `adapters/fake/notify` 의 메모리 구현과 `tests/fakes.FakeMailSender` 를 끼운다(`tests/application/test_notify_router.py Kit`).
@@ -51,11 +56,11 @@ ctx.add_daily_job("deadlines", send_deadline_notices, label="기한 알림")   #
   알림의 `link` 를 `/admin?tab=<탭 id>` 로 주면 그 탭이 열린다.
 
 ## 시험
-- pytest 3,887 → 4,101(+214, 검토 반영·`tests/test_notify_composition.py` 포함 — 아래 건수는 첫 묶음 기준): `tests/domain/test_notify_rules.py`(74), `tests/application/test_notify_router.py`(20)·
+- pytest 3,887 → 4,129(+242, 검토 두 번 반영 포함 — `test_notify_composition`·`test_notify_lifespan`·`test_backup_notifications` 등. 아래 건수는 첫 묶음 기준): `tests/domain/test_notify_rules.py`(74), `tests/application/test_notify_router.py`(20)·
   `test_notification_center.py`(6)·`test_daily_jobs.py`(6), `tests/adapters/test_notify_adapters.py`(61 — 파일·메모리 구현이
   같은 시험, 700/600, 가짜 SMTP 로 암호화 경로·평문 거절·시간 제한·로그), `tests/entrypoints/test_notifications_api.py`(9)·
   `test_admin_api.py`(7)·`test_cli_notify.py`(4).
-- vitest 554 → 584(+30), e2e 88 → 94(+6 `e2e/notifications.spec.ts`).
+- vitest 554 → 586(+32), e2e 88 → 94(+6 `e2e/notifications.spec.ts`).
 
 ## 메인이 할 일
 - `docs/openapi.json` 다시 만들기(`rra api schema`) — 새 경로 9개. 웹은 생성 타입을 쓰지 않는다(`features/*/api.ts`).
@@ -64,6 +69,5 @@ ctx.add_daily_job("deadlines", send_deadline_notices, label="기한 알림")   #
   다시 띄운다 → `rra notify status` → 관리자 화면 [시험 알림 보내기]. 넣기 전에도 앱은 그대로 돈다(메일만 건너뜀).
 
 ## 남긴 것
-- `data/notifications/` 를 백업 묶음에 넣는 일(지금은 복원하면 알림함·알림 설정이 빈다).
 - 실제 메일 서버로 보내 본 적 없음(가짜 SMTP 객체까지). 한/글·메일 클라이언트에서 본문이 어떻게 보이는지도 미확인.
 - 알림함 화면(전체 목록 페이지)은 없다 — 종의 목록(최근 50건)뿐.

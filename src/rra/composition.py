@@ -4369,7 +4369,7 @@ def build_mail_setup(settings: Settings | None = None):
     settings = settings or load_settings()
     return mail_setup(
         host=_secret_text(settings.smtp_host),
-        port=_smtp_port(settings.smtp_port),
+        port=_smtp_port(_secret_text(settings.smtp_port)),
         user=_secret_text(settings.smtp_user),
         has_password=_secret_text(settings.smtp_password) is not None,
         sender=_secret_text(settings.smtp_from),
@@ -4392,7 +4392,7 @@ def build_mail_sender(settings: Settings | None = None, *, setup=None, timeout: 
         return NoMailSender()
     return SmtpMailSender(
         host=_secret_text(settings.smtp_host) or "",
-        port=_smtp_port(settings.smtp_port) or 0,
+        port=_smtp_port(_secret_text(settings.smtp_port)) or 0,
         user=_secret_text(settings.smtp_user) or "",
         password=_secret_text(settings.smtp_password) or "",
         sender=_secret_text(settings.smtp_from) or "",

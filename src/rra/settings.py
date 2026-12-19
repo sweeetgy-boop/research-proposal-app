@@ -63,13 +63,13 @@ class Settings(BaseSettings):
 
     # 알림 메일 (ADR 0093) — `.env` 에 `RRA_` 접두어 없이 적는다(SMTP_HOST …). 여섯 항목 가운데 SMTP
     # 다섯이 다 있어야 메일을 보낸다. 없으면 메일은 건너뛰고 앱 안 알림만 — 관리자 화면에 빠진
-    # 항목의 **이름**만 보인다. 주소·계정도 SecretStr 로 둔다(로그·repr 에 찍히지 않게). 암호화 필수
-    # (465 = TLS, 그 밖은 STARTTLS).
+    # 항목의 **이름**만 보인다. 여섯 값 모두 SecretStr 로 둔다(서버 이름·포트·계정·주소 — 로그·repr
+    # 에 찍히지 않게). 암호화 필수(465 = TLS, 그 밖은 STARTTLS).
     smtp_host: SecretStr | None = Field(
         default=None, validation_alias=AliasChoices("SMTP_HOST", "RRA_SMTP_HOST")
     )
     # 포트는 글자로 받는다 — 숫자가 아닌 값(오타)이 앱을 멈추지 않고 "꼴이 틀린 항목"으로 보이게
-    smtp_port: str | None = Field(
+    smtp_port: SecretStr | None = Field(
         default=None, validation_alias=AliasChoices("SMTP_PORT", "RRA_SMTP_PORT")
     )
     smtp_user: SecretStr | None = Field(

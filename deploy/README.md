@@ -70,10 +70,14 @@ plist 의 경로는 `/Users/chan/projects/research-proposal-app` 로 채워져 �
 - 넣은 뒤 API 를 다시 띄우고 확인한다: `.venv/bin/rra notify status`(메일 설정 여부·빠진 항목 이름 — 값은 출력하지 않는다) →
   관리자 화면의 [시험 알림 보내기](관리자 주소로 한 통) → `curl -s http://127.0.0.1:8000/healthz` 의 `notify.mail` 이 `true`.
 - 직원에게 가는 메일은 본인이 알림 설정에 넣은 `@korail.com` 주소로만 가고, 내용은 "확인할 것이 있습니다" + 앱 주소
-  (`config/api.yaml public_origin`)뿐이다. 실패한 메일은 한 번 다시 보내고, 기록(시각·종류·오류 종류)은 관리자 화면에 보인다.
+  (`config/api.yaml public_origin`)뿐이다. 메일은 요청을 붙잡지 않고 뒤에서 나간다 — 실패하면 한 번 다시 보내고, 기록
+  (시각·종류·오류 종류)은 관리자 화면의 "메일 실패 기록"에 보인다. 보냈는지 알 수 없는 실패(기한 초과)는 다시 보내지 않는다.
+  API 를 멈출 때 보내는 중인 메일은 5초까지 기다리고, 남은 것은 "보내기 전에 서버가 꺼졌습니다"로 기록에 남는다.
 - 스위치·묶음 제한·하루 한 번 보내는 알림의 시각은 `config/notify.yaml`. 하루 한 번 할 일은 API 가 떠 있는 동안 돈다
-  (launchd 등록 없음). 손으로 돌리기 `.venv/bin/rra notify run-daily`.
-- 알림 파일은 `data/notifications/`(700/600). 지금은 백업 묶음에 들어 있지 않다.
+  (launchd 등록 없음). 손으로 돌리기 `.venv/bin/rra notify run-daily` — **오늘 이미 돈 일은 건너뛴다**("오늘 이미
+  돌았습니다"). 같은 알림·메일을 한 번 더 내보내도 될 때만 `--force`. 백업 시간대(02:30~03:30)에는 돌지 않는다.
+- 알림 파일은 `data/notifications/`(700/600). `rra db backup` 이 사본 옆에 `<사본 이름>.notifications.tar.gz` 로 함께
+  묶고 `rra db restore` 가 `<빈 폴더>/data/notifications/` 로 되살린다(알림함·알림 설정·메일 실패 기록·하루 일 기록).
 
 ## 2. launchd 등록 (3종, 공개할 때 + 터널 1종)
 
@@ -213,11 +217,11 @@ cd ~/projects/research-proposal-app && uv pip install -e ".[server]" && tools/de
 - `rra runs purge` 는 만료 run 을 지운다(주 1회 launchd 로 돌려도 된다 — 아직 plist 없음).
 - `rra db backup --out data/backups --keep 7` 은 `rra-YYYYMMDD-HHMMSS.sqlite` 사본을 만들고 7벌만 남긴다
   (`tests/deploy/test_launchd_plists.py` 가 plist 의 `--keep 7` 과 회전을 함께 검사한다). 사본 옆에 같은 이름으로
-  양식 원본·사진 목록(`.photos.json`, 사진은 창고 `photos/`)·run 폴더 묶음(`.runs.tar.gz`, ADR 0087 — 락·임시 파일 제외)이 붙고 사본과 함께 지워진다.
+  양식 원본·사진 목록(`.photos.json`, 사진은 창고 `photos/`)·run 폴더 묶음(`.runs.tar.gz`, ADR 0087 — 락·임시 파일 제외)·알림 폴더 묶음(`.notifications.tar.gz`, ADR 0093)이 붙고 사본과 함께 지워진다.
 - 되살리기(ADR 0087): `rra db restore --from data/backups/rra-YYYYMMDD-HHMMSS.sqlite --to <빈 폴더>` — 운영 데이터는 건드리지 않고
-  `<빈 폴더>/data/rra.sqlite`·`data/photos/`·`runs/`·`extras/`(양식 원본 등)로 푼다. 출력의 표·행 수, run 폴더·파일 수, 사진 장수를 확인하고
+  `<빈 폴더>/data/rra.sqlite`·`data/photos/`·`data/notifications/`·`runs/`·`extras/`(양식 원본 등)로 푼다. 출력의 표·행 수, run 폴더·파일 수, 사진 장수를 확인하고
   (사진이 창고에 없으면 종료 코드 1), `RRA_DATA_DIR=<빈 폴더>/data RRA_RUNS_DIR=<빈 폴더>/runs` 로 띄워 본다. 운영으로 되돌릴 때는 API 를
-  멈추고(`launchctl unload`) 기존 `data/rra.sqlite`·`runs/`·`data/photos/` 를 옆으로 옮긴 뒤 복원본을 그 자리로 옮기고, `extras/` 의
+  멈추고(`launchctl unload`) 기존 `data/rra.sqlite`·`runs/`·`data/photos/`·`data/notifications/` 를 옆으로 옮긴 뒤 복원본을 그 자리로 옮기고, `extras/` 의
   양식 원본은 `data/templates/` 로 옮긴다.
 - 임베딩 모델을 바꾸면 기동 때 `db.embedding_model_mismatch` 경고 → `rra reindex`.
 
