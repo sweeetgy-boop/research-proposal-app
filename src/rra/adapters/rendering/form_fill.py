@@ -360,9 +360,14 @@ def _next_paragraphs(p: Node, count: int) -> list[Node]:
 
 # ── 글 넣기 ────────────────────────────────────────────────
 def _drop_lineseg(doc: Doc, p: Node, owner: str, edits: list[Edit]) -> None:
-    """글이 바뀐 단락의 줄 배치 캐시를 지운다 — 한/글이 다시 배치한다 (hwpx.py 와 같은 이유)."""
-    for cache in p.kids(LINESEG):
-        edits.append(Edit(cache.start, cache.end, "", owner))
+    """글이 바뀐 단락의 줄 배치 캐시를 지운다 — 한/글이 다시 배치한다 (hwpx.py 와 같은 이유).
+    양식에 저장된 줄 배치는 인쇄된 글자 기준이다. 그 단락이 표 안에 있으면 표를 품은 바깥 단락들의
+    캐시도 지운다(칸이 커지면 표 높이가 달라진다 — 규정 양식은 쪽을 감싼 상자 표 안에 표가 있다)."""
+    node: Node | None = p
+    while node is not None:
+        for cache in node.kids(LINESEG):
+            edits.append(Edit(cache.start, cache.end, "", owner))
+        node = node.up(P)
 
 
 def _set_text(doc: Doc, p: Node, text: str, owner: str, edits: list[Edit]) -> str:
@@ -434,6 +439,9 @@ def _insert_after(doc: Doc, p: Node, lines: list[str], owner: str, edits: list[E
     char_pr = (doc.attr(host, "charPrIDRef") if host is not None else None) or "0"
     clones = "".join(_clone(doc, p, char_pr, ln) for ln in lines)
     edits.append(Edit(p.end, p.end, clones, owner))
+    outer = p.up(P)
+    if outer is not None:  # 칸 안에 단락이 늘었다 — 그 표를 품은 바깥 단락의 줄 배치 캐시
+        _drop_lineseg(doc, outer, owner, edits)
 
 
 def _fill_inline(
@@ -730,10 +738,9 @@ def _clone_rows(
                 bump(tc.child("hp:cellSz"), "height", count * height)
     bump(tbl, "rowCnt", count)
     bump(tbl.child("hp:sz"), "height", count * height)
-    host: Node | None = tbl.up(P)
-    while host is not None:  # 표가 커졌다 — 표를 품은 단락의 줄 배치 캐시를 버린다
+    host = tbl.up(P)
+    if host is not None:  # 표가 커졌다 — 표를 품은 단락들의 줄 배치 캐시를 버린다
         _drop_lineseg(doc, host, owner, edits)
-        host = host.up(P)
 
 
 def _plan(

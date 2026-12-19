@@ -1550,9 +1550,11 @@ DocumentTables=DB 본문) → `usecases/extract_facts.ExtractTableFacts` → `Ta
     `anchor`: 머리글 글자(`label`) + `fill: right|below|same|before|after`, 보조로 칸 주소(`row`·`col`). 섹션 XML 을 다시 쓰지
     않고 바꿀 구간만 갈아 끼운다(`hwpx_scan.py` — 태그 위치 나무·글자별 원문 구간·교체 목록). 여러 문장 = 단락 복제, 표 행이
     모자라면 마지막 자료 행 복제(행 주소·행 수·표 높이·병합 칸 함께). 값이 비면 원본 그대로(`sample: true` 인 칸만 예시를 지움).
+    글이 바뀐 단락과 그 단락을 품은 바깥 단락의 줄 배치 캐시(linesegarray)는 지운다.
   - 정리본 모드 — 원본이 없거나 `renderer: outline` 이면 첫 줄 "양식 원본 없음 — 항목 정리본" + 제목 + 묶음별 표.
   - 보안 F: sanitize → XML escape → 결과 섹션 XML 을 defusedxml 로 재파싱(`verify_hwpx`). 원본도 먼저 재파싱한다.
 - **제안서는 그대로** 별지 제2호는 `renderer: proposal` — 등록 정보는 메타·항목 구조만이고 문서는 `HwpxRenderer` 가 만든다.
 - **진입점** `rra forms list [--json]`(`usecases/list_forms.ListForms`). REST·화면은 과제 폴더(A3) 쪽에서 이 포트를 쓴다.
 - 조립 `composition.build_forms`·`build_form_renderer`·`build_list_forms`. 양식이 개정되면 yaml 의 anchor 를 고치고
-  `rra forms list` 로 확인한다. 한/글로 직접 열어 확인한 적은 없다.
+  `rra forms list` 로 확인한다. 실물 원본 10종과는 2026-12-19 에 로컬에서 대조했다(못 찾은 칸 0건 — 시험
+  `test_real_originals_have_every_registered_cell`, 원본이 없으면 건너뛴다). 한/글로 직접 열어 확인한 적은 없다.

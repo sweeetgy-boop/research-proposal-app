@@ -1,7 +1,8 @@
 # 서식 등록 정보 (ADR 0090) — 연구개발 수행기준 별지 제2호서식 「연구과제 타당성 검토 서식」.
-# 이 서식의 원본은 빈칸 대신 예시 글자가 적혀 있다 → 값 자리마다 sample: true (값이 비면 예시를 지운다).
+# 이 서식의 원본은 빈칸 대신 예시 글자가 적혀 있다 → 값 자리마다 sample: true (값이 비면 예시를 지워 빈칸).
+# 머리표(bullet)의 앞 공백은 원본 예시 줄의 들여쓰기와 같다.
 # 검토결과 등급( A / B / C )은 검토자가 정하는 확정 칸이다 → blank (앱이 채우지 않는다).
-# 칸 위치(anchor)는 서식의 칸 머리글 기준. 양식 원본(HWPX)이 준비되면 `rra forms list` 로 확인한다.
+# 칸 위치(anchor)는 서식의 칸 머리글 기준 — 2026-12-19 실물 원본(HWPX)에 대조해 확인.
 id: standard_annex02
 number: 수행기준 별지 제2호서식
 name: 연구과제 타당성 검토 서식
@@ -19,24 +20,24 @@ sections:
      anchor: {label: "검토일:", fill: same, sample: true}}
   - {key: contact, title: 연락처, kind: text,
      anchor: {label: "연락처:", fill: same, sample: true}}
-  - {key: review_background, title: 검토배경, kind: paragraphs, required: true, bullet: "- ", group: 과제개요,
+  - {key: review_background, title: 검토배경, kind: paragraphs, required: true, bullet: "  - ", group: 과제개요,
      anchor: {label: ○ 검토배경, fill: after, take: 1, sample: true}}
-  - {key: research_objective, title: 연구목적, kind: paragraphs, required: true, bullet: "- ", group: 과제개요,
+  - {key: research_objective, title: 연구목적, kind: paragraphs, required: true, bullet: "  - ", group: 과제개요,
      anchor: {label: ○ 연구목적, fill: after, take: 1, sample: true}}
-  - {key: proposer_department, title: 제안부서, kind: paragraphs, bullet: "- ", group: 제안내용,
+  - {key: proposer_department, title: 제안부서, kind: paragraphs, bullet: "  - ", group: 제안내용,
      anchor: {label: ○ 제안부서, fill: after, take: 1, sample: true}}
-  - {key: proposal_reason, title: 제안사유, kind: paragraphs, required: true, bullet: "- ", group: 제안내용,
+  - {key: proposal_reason, title: 제안사유, kind: paragraphs, required: true, bullet: "  - ", group: 제안내용,
      anchor: {label: ○ 제안사유, fill: after, take: 3, sample: true}}
-  - {key: prior_research, title: 선행연구(중복성검토), kind: paragraphs, required: true, bullet: "- ", group: 연구타당성 검토,
+  - {key: prior_research, title: 선행연구(중복성검토), kind: paragraphs, required: true, bullet: "  - ", group: 연구타당성 검토,
      anchor: {label: ○ 선행연구, fill: after, take: 1, sample: true}}
-  - {key: necessity, title: 연구필요성, kind: paragraphs, required: true, bullet: "- ", group: 연구타당성 검토,
+  - {key: necessity, title: 연구필요성, kind: paragraphs, required: true, bullet: "  - ", group: 연구타당성 검토,
      anchor: {label: ○ 연구필요성, fill: after, take: 2, sample: true}}
-  - {key: rd_cost, title: 연구개발비 소요 검토, kind: paragraphs, required: true, bullet: "○ ", group: 연구개발비 소요 검토,
+  - {key: rd_cost, title: 연구개발비 소요 검토, kind: paragraphs, required: true, bullet: " ○ ", group: 연구개발비 소요 검토,
      anchor: {label: 연구 기간 및 연구비, row: 0, col: 0, sample: true}}
   - {key: grade, title: 검토결과 등급, kind: blank, group: 검토결과}
-  - {key: result_reason, title: 사유, kind: paragraphs, bullet: "- ", group: 검토결과,
+  - {key: result_reason, title: 사유, kind: paragraphs, bullet: "  - ", group: 검토결과,
      anchor: {label: "○ 사유 :", fill: after}}
-  - {key: other_opinion, title: 기타의견, kind: paragraphs, bullet: "- ", group: 검토결과,
+  - {key: other_opinion, title: 기타의견, kind: paragraphs, bullet: "  - ", group: 검토결과,
      anchor: {label: "○ 기타의견 :", fill: after}}
 inherits:
   - from: proposal

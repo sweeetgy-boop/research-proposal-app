@@ -606,31 +606,57 @@ def test_edits_apply_once_and_refuse_overlap():
         apply_edits(xml, [Edit(3, 3, "A", "x"), Edit(3, 3, "B", "y")])
 
 
-# ── 실물 양식 (파일이 있을 때만) ────────────────────────────
-def _real_originals() -> list[tuple[FormSpec, Path]]:
+# ── 실물 양식 (파일이 있을 때만 — 양식 원본은 저장소에 없다) ──────────────
+def _real_registry():
     from rra.config_loader import data_location, forms_config
     from rra.settings import Settings
 
     settings = Settings(_env_file=None, config_dir=Path(__file__).parents[2] / "config")
     try:
-        root = data_location(settings, "form_originals")
-        specs = forms_config(settings)
+        return forms_config(settings), data_location(settings, "form_originals")
     except (OSError, ValueError):
-        return []
-    return [
-        (spec, root)
-        for spec in specs.values()
-        if spec.renderer == "form_fill" and spec.original and (root / spec.original).is_file()
-    ]
+        return {}, None
 
 
-def test_real_originals_render_with_empty_values():
-    """실물 원본이 있으면: 빈 값으로 채워도 깨지지 않고, 사전 점검이 돌아간다. 칸 위치가 맞는지는
-    `rra forms list` 가 알린다(여기서 막지 않는다 — 원본은 저장소 밖에서 바뀔 수 있다)."""
-    found = _real_originals()
+def _marker(section):
+    """항목마다 다른 표식 값 — 실제 글이 아니다."""
+    if section.kind == "text":
+        return f"[{section.key}]"
+    if section.kind == "paragraphs":
+        return [f"[{section.key}:1]", f"[{section.key}:2]"]
+    if section.kind == "table":
+        count = len(section.rows) or 3  # 행 반복 표는 원본 행 수를 넘겨 복제까지 본다
+        return [
+            {c.key: f"[{section.key}:{n}:{c.key}]" for c in section.columns} for n in range(count)
+        ]
+    if section.kind == "choice":
+        keys = [o.key for o in section.options]
+        return keys if section.multiple else keys[-1:]
+    return "[채우면 안 되는 칸]"
+
+
+def test_real_originals_have_every_registered_cell():
+    """실물 원본이 있으면(로컬): 등록 정보의 칸 위치로 못 찾는 항목이 0건이고, 모든 항목에 표식 값을
+    넣어도 빠짐없이 들어가며, 비워 두는 칸의 값은 어디에도 들어가지 않는다. 빈 값으로 채운 결과는
+    예시 글자를 지우는 서식(sample)이 아니면 원본과 같다."""
+    specs, root = _real_registry()
+    found = [s for s in specs.values() if root and s.original and (root / s.original).is_file()]
     if not found:
         pytest.skip("양식 원본(data/templates/*_original.hwpx)이 없다")
-    for spec, root in found:
-        renderer = FormFillRenderer(root)
-        verify_hwpx(renderer.render(spec, {}))
-        assert isinstance(renderer.unfilled(spec), list)
+    renderer = FormFillRenderer(root)
+    for spec in found:
+        assert renderer.unfilled(spec) == [], spec.id
+        if renderer.mode(spec) != "original":
+            continue  # 제안서(기존 렌더러)·구성 기준(정리본)
+        values = {s.key: _marker(s) for s in spec.sections}
+        out = renderer.render(spec, values)
+        verify_hwpx(out)
+        raw = section_xml(out)
+        assert "[채우면 안 되는 칸]" not in raw, spec.id
+        for section in spec.sections:
+            if section.kind in ("text", "paragraphs", "table"):
+                assert raw.count(f"[{section.key}") >= 1, (spec.id, section.key)
+        empty = renderer.render(spec, {})
+        samples = any(s.anchor and s.anchor.sample for s in spec.sections)
+        original = (root / spec.original).read_bytes()
+        assert samples or _parts(empty) == _parts(original), spec.id

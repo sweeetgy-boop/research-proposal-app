@@ -105,17 +105,17 @@ def test_review_form_is_filled_cell_by_cell(renderer, spec):
         ["과제명: 시험 과제"],
         ["검토자:", "검토일:", "연락처:"],
     ]  # 빈 값은 예시를 지운 빈칸
-    assert summary == [["○ 검토배경\n- 배경 문장."], ["○ 연구목적\n- 목적 문장."]]
+    assert summary == [["○ 검토배경\n  - 배경 문장."], ["○ 연구목적\n  - 목적 문장."]]
     assert proposal == [
-        ["○ 제안부서\n- 시험부서"],
-        ["○ 제안사유\n- 정책 문장.\n- 기술 문장 하나.\n- 기술 문장 둘."],
+        ["○ 제안부서\n  - 시험부서"],
+        ["○ 제안사유\n  - 정책 문장.\n  - 기술 문장 하나.\n  - 기술 문장 둘."],
     ]
     assert validity == [
-        ["○ 선행연구(중복성검토)\n- 확인된 유사 과제 없음."],
-        ["○ 연구필요성\n- 필요성 문장."],
+        ["○ 선행연구(중복성검토)\n  - 확인된 유사 과제 없음."],
+        ["○ 연구필요성\n  - 필요성 문장."],
     ]
-    assert cost == [["○ 비용 문장 하나.\n○ 비용 문장 둘."]]
-    assert result == [["○ 사유 :\n- 사유 문장.\n○ 기타의견 :\n※ 범례\n1. 예시 범례 줄"]]
+    assert cost == [[" ○ 비용 문장 하나.\n ○ 비용 문장 둘."]]
+    assert result == [["○ 사유 :\n  - 사유 문장.\n○ 기타의견 :\n※ 범례\n1. 예시 범례 줄"]]
     body = body_paragraphs(out)
     assert "□ 검토결과 : ( A / B / C )" in body  # 등급 칸은 그대로
     assert [p for p in body if p.startswith("□")] == [
