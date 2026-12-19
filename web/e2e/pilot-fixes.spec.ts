@@ -146,11 +146,11 @@ test("17건 전체 경로: ② 선택 → 과제안 → 정책 작성안 → 생
   expect(name).toMatch(/_v\d+\.hwpx$/);
   expect(name).not.toMatch(/^proposal-/);
 
-  // 버전 목록·비교 화면, 내 제안서 목록도
+  // 버전 목록·비교 화면, 내 과제 목록도
   await page.goto(`/runs/${id}/versions`);
   await expect(page.getByRole("heading", { name: /버전/ }).first()).toBeVisible();
   await clean(page);
-  await page.goto("/runs");
-  await expect(page.getByRole("heading", { name: /내 제안서/ }).first()).toBeVisible();
+  await page.goto("/projects");
+  await expect(page.getByRole("heading", { name: /내 과제/ }).first()).toBeVisible();
   await clean(page);
 });

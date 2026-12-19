@@ -39,6 +39,9 @@ interface MenuBase {
   icon?: LucideIcon;
   /** 항목 오른쪽 건수(훅). 로그인 뒤에만 불린다 — null 이면 표시하지 않는다 */
   useCount?: () => number | null;
+  /** 대신 보일 항목 — 이 자리를 차지한 기능이 없거나 서버가 껐을 때만 보인다
+   *  (과제 폴더가 꺼지면 "내 과제" 자리에 종전 "내 제안서"가 돌아온다). 한 자리에 하나만 */
+  fallback?: boolean;
 }
 
 export type FeatureMenu = MenuBase &
@@ -52,18 +55,43 @@ export type FeatureMenu = MenuBase &
     | { onSelect: (ctx: MenuActionContext) => void; to?: never; match?: never }
   );
 
-/** 과제 폴더(A3)가 문서 카드·동작 버튼에 넘기는 값의 최소 모양(공통 설계 §2 의 DocLink·Project).
- *  A3 가 실제 응답 타입에 맞춰 넓힌다 — 기능은 여기 있는 칸만 믿는다. */
+/** 과제에 달린 문서 한 줄 — `GET /v1/projects…` 응답의 `documents[]` (ADR 0092).
+ *  시험·옛 응답도 받을 수 있게 `doc_id`·`kind` 말고는 모두 선택 칸이다. */
 export interface DocRef {
   doc_id: string;
+  /** 문서 종류 코드 — 모르는 종류가 올 수 있다(나중 버전이 더한 종류) */
   kind: string;
+  /** 서버가 아는 종류 이름("제안서"·"연구계획서" …, 모르면 "문서") */
+  kind_label?: string;
   title?: string;
+  /** 제안서(source "run")면 제안서 상태 코드, 작업 문서면 draft|done */
   status?: string;
+  /** 작업 문서의 상태 이름("작성 중"·"완료"). 제안서는 빈 값 — 화면이 제안서 목록과 같은 표로 바꾼다 */
+  status_label?: string;
   /** "run" 이면 doc_id 가 제안서 번호 */
   source?: "run" | "doc";
   updated_at?: string;
 }
 
+/** 과제의 기한 한 줄 — `basis` 는 근거(조항 번호 등, 없으면 빈 값) */
+export interface DeadlineRef {
+  key: string;
+  label: string;
+  /** YYYY-MM-DD */
+  date: string;
+  basis?: string;
+  /** 오늘부터 남은 날 수(지났으면 음수) */
+  days_left?: number;
+}
+
+export interface StageStep {
+  key: string;
+  label: string;
+  /** past = 지나온 단계(그 단계의 일이 끝났다는 뜻이 아니다 — 완료 표시를 붙이지 않는다) */
+  state: "past" | "current" | "todo";
+}
+
+/** 과제 한 건 — `GET /v1/projects…` 응답의 `project` (ADR 0092). 확장 기능이 더한 칸은 이름으로 읽는다 */
 export interface ProjectRef {
   id: string;
   title?: string;
@@ -71,6 +99,20 @@ export interface ProjectRef {
   due_on?: string | null;
   documents?: DocRef[];
   archived?: boolean;
+  /** 현재 단계 코드(proposal·review·plan·running·done)와 이름 */
+  stage?: string;
+  stage_label?: string;
+  stage_steps?: StageStep[];
+  doc_count?: number;
+  deadlines?: DeadlineRef[];
+  next_deadline?: DeadlineRef | null;
+  created_at?: string;
+  /** 과제와 달린 문서 가운데 가장 최근 수정 시각 */
+  updated_at?: string;
+  /** "auto" = 기존 제안서를 옮기며 앱이 만든 과제 */
+  origin?: "user" | "auto";
+  /** 확장 기능이 과제 응답에 더한 칸 */
+  [extra: string]: unknown;
 }
 
 /** 과제 폴더(A3)의 문서 카드 — 문서 종류별 이름과 여는 주소 */
@@ -92,6 +134,19 @@ export interface ProjectAction {
   order?: number;
 }
 
+/** 과제 폴더 안에 그리는 패널(기한·예상 성과·공유 …) — 화면은 `{ project }` 를 받는다 */
+export type ProjectPanel = {
+  id: string;
+  /** 작은 수가 먼저(기본 100) */
+  order?: number;
+  /** 사번 계정(과 관리자)에게만 보인다 */
+  staffOnly?: boolean;
+  when?: (project: ProjectRef) => boolean;
+} & (
+  | { lazy: () => Promise<{ default: ComponentType<{ project: ProjectRef }> }>; element?: never }
+  | { element: ComponentType<{ project: ProjectRef }>; lazy?: never }
+);
+
 /** 관리자 화면(A4)의 탭 */
 export type AdminTab = { id: string; label: string; order?: number } & (
   | { lazy: () => Promise<{ default: ComponentType }>; element?: never }
@@ -105,6 +160,8 @@ export interface FeatureManifest {
   menu?: FeatureMenu;
   docKinds?: DocKindDef[];
   projectActions?: ProjectAction[];
+  /** 과제 폴더 안에 그리는 패널 */
+  projectPanels?: ProjectPanel[];
   adminTabs?: AdminTab[];
   /** 모든 화면에 떠 있는 버튼 — 화면 틀(Layout)이 그린다 */
   globalButtons?: ComponentType[];

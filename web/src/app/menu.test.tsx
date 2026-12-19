@@ -108,7 +108,7 @@ describe("기능이 생기면 메뉴가 보인다", () => {
     expect(has()).toBe(true);
   });
 
-  it("건수 훅은 로그인 뒤에만 불린다", () => {
+  it("건수 훅은 로그인 뒤에만 불린다", async () => {
     const useCount = vi.fn(() => 7);
     const withCount: FeatureManifest[] = [{ id: "projects", menu: { slot: "projects", to: "/projects", label: "내 과제", useCount } }];
     const out = renderFrame(withCount);
@@ -117,7 +117,36 @@ describe("기능이 생기면 메뉴가 보인다", () => {
     out.unmount();
     setSession("c1", "staff", "직원");
     renderFrame(withCount);
-    expect(within(mainNav()).getByRole("link", { name: /내 과제/ })).toContainElement(screen.getByLabelText("7건"));
+    expect(within(mainNav()).getByRole("link", { name: /내 과제/ })).toContainElement(await screen.findByLabelText("7건"));
+  });
+
+  it("건수 훅은 서버 기능 스위치를 받은 뒤에 불린다 — 꺼진 기능의 API 를 응답 전에 부르지 않는다", async () => {
+    setSession("c1", "staff", "직원");
+    const useProjects = vi.fn(() => 7);
+    const useRuns = vi.fn(() => 2);
+    let release: (body: unknown) => void = () => undefined;
+    const gate = new Promise<unknown>((resolve) => {
+      release = resolve;
+    });
+    mockFetch({ "/healthz": () => gate });
+    renderWithProviders(
+      <RegistryProvider
+        registry={buildRegistry([
+          { id: "projects", menu: { slot: "projects", to: "/projects", label: "내 과제", useCount: useProjects } },
+          { id: "proposal-list", menu: { slot: "projects", to: "/runs", label: "내 제안서", useCount: useRuns, fallback: true } },
+        ])}
+      >
+        <Layout />
+      </RegistryProvider>,
+    );
+    // 받는 중: 자리의 메뉴는 보이지만 건수(API)는 아직 없다
+    expect(within(mainNav()).getByRole("link", { name: /내 과제/ })).toBeInTheDocument();
+    expect(useProjects).not.toHaveBeenCalled();
+    release({ status: "ok", features: { projects: false } });
+    const mine = await within(mainNav()).findByRole("link", { name: /내 제안서/ });
+    expect(mine).toContainElement(await screen.findByLabelText("2건"));
+    expect(within(mainNav()).queryByRole("link", { name: /내 과제/ })).toBeNull();
+    expect(useProjects).not.toHaveBeenCalled(); // 꺼진 기능의 건수는 한 번도 부르지 않았다
   });
 });
 

@@ -68,3 +68,8 @@ class PromptLibraryPort(Protocol):
         """문제 정의 카드 진단(ADR 0065) 시스템 프롬프트 — 항목 나누기·기능 문장·사다리·문제어·
         모순·근본 원인·분류 후보·문제 성격·신호, 근거 없으면 빈 값, JSON 객체 하나."""
         ...
+
+    def named(self, name: str) -> str:
+        """이름으로 읽는 프롬프트 — 새 기능(ADR 0092)은 메서드를 더하지 않고 이것을 쓴다.
+        `adapters/llm/prompts/<name>.md`. 이름은 소문자·숫자·밑줄만, 없는 이름은 예외."""
+        ...

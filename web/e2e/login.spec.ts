@@ -34,14 +34,22 @@ test.describe("로그인 (레인 A)", () => {
     await loginGuest(page);
     await expect(page.getByLabel("로그인 종류: 공용 계정")).toBeVisible();
     const id = await createRun(page);
-    await mainNav(page).getByRole("link", { name: /내 제안서/ }).click();
-    await expect(page.getByText(id)).toBeVisible();
+    // 그 제안서는 내 과제에 과제 하나로 들어가 있다 — 과제 폴더에서 제안서를 연다
+    const mine = (await (await page.request.get(`/v1/runs/${id}/project`)).json()) as { project: { id: string } };
+    await mainNav(page).getByRole("link", { name: /내 과제/ }).click();
+    const folder = page.locator(`a[href="/projects/${mine.project.id}"]`);
+    await expect(folder).toBeVisible();
+    await folder.click();
+    await expect(page.locator(`a[href="/runs/${id}"]`)).toBeVisible();
     await page.getByRole("button", { name: "로그아웃" }).click();
 
-    // 다른 직원으로 들어오면 공용 계정의 run 은 보이지 않고 직접 열어도 404
+    // 다른 직원으로 들어오면 공용 계정의 과제·제안서는 보이지 않고 직접 열어도 404
     await loginStaff(page, "E2E-0002");
-    await mainNav(page).getByRole("link", { name: /내 제안서/ }).click();
-    await expect(page.getByText(id)).toHaveCount(0);
+    await mainNav(page).getByRole("link", { name: /내 과제/ }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "내 과제" })).toBeVisible();
+    await expect(page.locator(`a[href="/projects/${mine.project.id}"]`)).toHaveCount(0);
+    await page.goto(`/projects/${mine.project.id}`);
+    await expect(page.getByText("과제를 찾을 수 없습니다").first()).toBeVisible();
     await page.goto(`/runs/${id}`);
     await expect(page.getByText(/제안서를 찾을 수 없습니다|없음/).first()).toBeVisible();
   });

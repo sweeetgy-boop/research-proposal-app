@@ -6,6 +6,11 @@
 세지도 막지도 않고, 공용 계정도 읽기·저장·내려받기는 계속 된다.
 
 새 POST 경로를 만들면 `AI_POST` 나 `PLAIN_POST` 중 한 곳에 넣는다(시험이 빠진 경로를 잡는다).
+
+새 기능 경로의 규약 (ADR 0092) — 표를 고치지 않는다: `FEATURE_PREFIXES` 의 접두어(`/v1/projects`,
+`/v1/docs`, `/v1/trends` …) 아래 POST 는 경로에 `ai` 구간이 있으면 AI 호출, 없으면 일반 요청이다
+(예 `POST /v1/trends/ai/report`, `POST /v1/docs/{id}/ai/draft` 는 세고 `POST /v1/projects` 는 세지
+않는다). **AI·실시간 검색을 부르는 POST 는 반드시 `ai` 구간을 둔다.**
 """
 
 from __future__ import annotations
@@ -45,6 +50,28 @@ PLAIN_POST: tuple[str, ...] = (
     rf"{_RUN}/photos(/order|/[^/]+/ref)?",
 )
 
+# 새 기능 경로의 접두어 (ADR 0092) — 이 아래 POST 는 경로의 `ai` 구간 유무로 나눈다
+FEATURE_PREFIXES: tuple[str, ...] = (
+    "projects",
+    "docs",
+    "forms",
+    "notifications",
+    "admin",
+    "feasibility",
+    "plans",
+    "deadlines",
+    "outcomes",
+    "feedback",
+    "refine",
+    "trends",
+    "shares",
+    "patents",
+    "slides",
+    "promo",
+)
+AI_SEGMENT = "ai"
+_FEATURE = re.compile(rf"/v1/(?:{'|'.join(FEATURE_PREFIXES)})((?:/[^/]+)*)")
+
 _AI = re.compile("|".join(f"(?:{p})" for p in AI_POST))
 _PLAIN = re.compile("|".join(f"(?:{p})" for p in PLAIN_POST))
 
@@ -55,14 +82,26 @@ CAP_MESSAGE = (
 )
 
 
+def feature_post(path: str) -> str | None:
+    """새 기능 접두어 아래 경로면 "ai"(경로에 `ai` 구간이 있다) 또는 "plain", 아니면 None."""
+    m = _FEATURE.fullmatch(path.rstrip("/") or "/")
+    if m is None:
+        return None
+    return "ai" if AI_SEGMENT in m.group(1).split("/") else "plain"
+
+
 def is_ai_call(method: str, path: str) -> bool:
     """외부 LLM·실시간 검색을 부를 수 있는 요청인가."""
-    return method.upper() == "POST" and _AI.fullmatch(path.rstrip("/") or "/") is not None
+    if method.upper() != "POST":
+        return False
+    clean = path.rstrip("/") or "/"
+    return _AI.fullmatch(clean) is not None or feature_post(clean) == "ai"
 
 
 def is_plain_post(path: str) -> bool:
     """세지 않기로 정한 POST 경로인가 (시험이 경로 표의 빠짐을 볼 때 쓴다)."""
-    return _PLAIN.fullmatch(path.rstrip("/") or "/") is not None
+    clean = path.rstrip("/") or "/"
+    return _PLAIN.fullmatch(clean) is not None or feature_post(clean) == "plain"
 
 
 def counts(principal_kind: str | None, method: str, path: str) -> bool:

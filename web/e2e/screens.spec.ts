@@ -56,9 +56,9 @@ test("모든 화면 캡처", async ({ page }) => {
   await subnav(page, "최종 마무리").click();
   await expect(page.getByRole("radio", { name: "응용연구" })).toBeChecked();
   await shot(page, 10, "finalize");
-  await mainNav(page).getByRole("link", { name: /내 제안서/ }).click();
-  await expect(page.getByRole("table")).toBeVisible();
-  await shot(page, 11, "runs");
+  await mainNav(page).getByRole("link", { name: /내 과제/ }).click();
+  await expect(page.getByRole("list", { name: "과제 목록" })).toBeVisible();
+  await shot(page, 11, "projects");
   await openSourceSearch(page);
   await page.getByLabel("검색어").fill("궤도");
   await page.getByRole("button", { name: "검색", exact: true }).click();

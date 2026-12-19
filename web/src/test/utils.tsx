@@ -46,7 +46,8 @@ export function mockFetch(routes: Record<string, MockRoute>) {
       });
     }
     const v = routes[key];
-    const body = typeof v === "function" ? (v as (init?: RequestInit) => unknown)(init) : v;
+    // 함수가 Promise 를 돌려주면 기다린다 — "응답이 아직 오지 않은 동안" 을 시험에서 만들 수 있다
+    const body = await (typeof v === "function" ? (v as (init?: RequestInit) => unknown)(init) : v);
     if (body instanceof Response) return body;
     return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
   });

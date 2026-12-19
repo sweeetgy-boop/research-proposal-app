@@ -15,6 +15,13 @@
                         .lock                run 락 (살아있는 실행 표시)
                         figures_job.json     그림 백그라운드 작업 (자리·도착한 그림, ADR 0045)
                         .figures.lock        그림 작업 락 (그리는 중 표시, run 락과 따로)
+    runs/<user>/_projects/<project_id>.json  과제 (ADR 0092) — 달린 문서 목록·착수일·완료예정일
+    runs/<user>/_docs/<doc_id>/doc.json      작업 문서의 지금 내용
+                              versions/vN.json  저장할 때마다 한 버전 (같은 내용이면 없음)
+                              files/<이름>      첨부 파일 (올린 원문 등)
+
+`_` 로 시작하는 폴더는 run 이 아니다 — run 목록·보존 기간 삭제는 보지 않는다(run_id 꼴이 아니다).
+백업 묶음(adapters/runs/archive)은 runs/ 를 통째로 담으므로 함께 들어간다.
 
 user·run_id·section key 는 정규식으로 검증한 뒤에만 경로에 쓴다. 디렉터리 700, 파일 600.
 개인정보(제안자 성명·연락처)는 저장하지 않는다 — ProposalRequest 에 그런 필드가 없다.
@@ -22,6 +29,7 @@ user·run_id·section key 는 정규식으로 검증한 뒤에만 경로에 쓴�
 
 from __future__ import annotations
 
+import logging
 import re
 import secrets
 import shutil
@@ -29,9 +37,17 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from rra.adapters.runs._fs import ensure_dir, read_json, write_bytes, write_json
+from rra.adapters.runs._fs import create_json, ensure_dir, read_json, write_bytes, write_json
 from rra.adapters.runs.locks import FileLockClaim, is_locked, try_lock
-from rra.application.ports import RunBusy, RunNotFound
+from rra.application.ports import (
+    DocFileRejected,
+    DocNotFound,
+    DocUnreadable,
+    ProjectNotFound,
+    ProjectUnreadable,
+    RunBusy,
+    RunNotFound,
+)
 from rra.domain.models import (
     Confirmation,
     Draft,
@@ -46,16 +62,31 @@ from rra.domain.models import (
     UsageRecord,
     VersionMarks,
 )
+from rra.domain.models.project import Project, WorkDoc
 from rra.domain.models.run import is_valid_run_id
+from rra.domain.rules.project_ids import is_doc_id, is_project_id, safe_file_name
 
 _USER = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 _SECTION = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 _SHA = re.compile(r"^[0-9a-f]{16,64}$")
+PROJECTS_DIR = "_projects"
+DOCS_DIR = "_docs"
+MAX_DOC_FILE_BYTES = 20 * 1024 * 1024
+MAX_DOC_FILES = 20
+logger = logging.getLogger("rra.runs.store")
 
 
 class FileRunStore:
-    def __init__(self, root: Path):
+    def __init__(
+        self,
+        root: Path,
+        *,
+        max_doc_file_bytes: int = MAX_DOC_FILE_BYTES,
+        max_doc_files: int = MAX_DOC_FILES,
+    ):
         self.root = Path(root)
+        self.max_doc_file_bytes = int(max_doc_file_bytes)
+        self.max_doc_files = int(max_doc_files)
 
     def __repr__(self) -> str:
         return "FileRunStore()"
@@ -365,6 +396,164 @@ class FileRunStore:
 
     def figures_alive(self, user: str, run_id: str) -> bool:
         return is_locked(self._run_dir(user, run_id) / ".figures.lock")
+
+    # ── 과제 폴더 (ADR 0092) ────────────────────────────────
+    def _project_path(self, user: str, project_id: str) -> Path:
+        if not is_project_id(project_id):
+            raise ProjectNotFound("과제 id 형식이 올바르지 않습니다.")
+        return self._user_dir(user) / PROJECTS_DIR / f"{project_id}.json"
+
+    def save_project(self, project: Project) -> None:
+        path = self._project_path(project.user, project.id)
+        ensure_dir(self.root)
+        ensure_dir(self._user_dir(project.user))
+        ensure_dir(path.parent)
+        write_json(path, project.model_dump(mode="json"))
+
+    def create_project(self, project: Project) -> bool:
+        path = self._project_path(project.user, project.id)
+        ensure_dir(self.root)
+        ensure_dir(self._user_dir(project.user))
+        ensure_dir(path.parent)
+        return create_json(path, project.model_dump(mode="json"))
+
+    def project_ids(self, user: str) -> list[str]:
+        folder = self._user_dir(user) / PROJECTS_DIR
+        if not folder.is_dir():
+            return []
+        return sorted(p.stem for p in folder.glob("p-*.json") if is_project_id(p.stem))
+
+    def load_project(self, user: str, project_id: str) -> Project:
+        path = self._project_path(user, project_id)
+        if not path.is_file():
+            raise ProjectNotFound("과제가 없습니다.")
+        try:
+            project = Project.model_validate(read_json(path))
+        except (ValueError, OSError, RecursionError):  # 깨진 JSON·모르는 모양 (내용은 싣지 않는다)
+            raise ProjectUnreadable("과제 파일을 읽을 수 없습니다.") from None
+        if project.id != project_id or project.user != user:
+            raise ProjectNotFound("과제가 없습니다.")
+        return project
+
+    def list_projects(self, user: str) -> list[Project]:
+        out: list[Project] = []
+        skipped = 0
+        for project_id in self.project_ids(user):
+            try:
+                out.append(self.load_project(user, project_id))
+            except ProjectUnreadable:
+                skipped += 1  # 읽지 못한 파일은 건너뛰되 건드리지 않는다
+            except ProjectNotFound:
+                continue  # 다른 사람의 파일이 끼어 있다 — 내 과제가 아니다
+        if skipped:
+            logger.warning("runs.projects.unreadable count=%d", skipped)  # 건수만 (이름·내용 없음)
+        return sorted(out, key=lambda p: (p.created_at, p.id))
+
+    def delete_project(self, user: str, project_id: str) -> None:
+        path = self._project_path(user, project_id)
+        if not path.is_file():
+            raise ProjectNotFound("과제가 없습니다.")
+        path.unlink()
+
+    # ── 작업 문서 (ADR 0092) ────────────────────────────────
+    def _doc_dir(self, user: str, doc_id: str, *, must_exist: bool = True) -> Path:
+        if not is_doc_id(doc_id):
+            raise DocNotFound("문서 id 형식이 올바르지 않습니다.")
+        path = self._user_dir(user) / DOCS_DIR / doc_id
+        if must_exist and not (path / "doc.json").is_file():
+            raise DocNotFound("문서가 없습니다.")
+        return path
+
+    def save_doc(self, doc: WorkDoc) -> None:
+        n = self._number(doc.version, "버전")
+        path = self._doc_dir(doc.user, doc.id, must_exist=False)
+        ensure_dir(self.root)
+        ensure_dir(self._user_dir(doc.user))
+        ensure_dir(path.parent)
+        ensure_dir(path)
+        data = doc.model_dump(mode="json")
+        write_json(ensure_dir(path / "versions") / f"v{n}.json", data)
+        write_json(path / "doc.json", data)
+
+    def _read_doc(self, path: Path) -> WorkDoc:
+        try:
+            return WorkDoc.model_validate(read_json(path))
+        except (ValueError, OSError, RecursionError):  # 깨진 JSON·모르는 모양 (내용은 싣지 않는다)
+            raise DocUnreadable("문서 파일을 읽을 수 없습니다.") from None
+
+    def load_doc(self, user: str, doc_id: str) -> WorkDoc:
+        doc = self._read_doc(self._doc_dir(user, doc_id) / "doc.json")
+        if doc.id != doc_id or doc.user != user:
+            raise DocNotFound("문서가 없습니다.")
+        return doc
+
+    def list_docs(self, user: str) -> list[WorkDoc]:
+        folder = self._user_dir(user) / DOCS_DIR
+        if not folder.is_dir():
+            return []
+        out: list[WorkDoc] = []
+        skipped = 0
+        for path in folder.iterdir():
+            if not is_doc_id(path.name):
+                continue
+            try:
+                out.append(self.load_doc(user, path.name))
+            except DocUnreadable:
+                skipped += 1
+            except DocNotFound:
+                continue  # 만들다 만 폴더·다른 사람의 문서
+        if skipped:
+            logger.warning("runs.docs.unreadable count=%d", skipped)  # 건수만 (이름·내용 없음)
+        return sorted(out, key=lambda d: (d.created_at, d.id))
+
+    def doc_versions(self, user: str, doc_id: str) -> list[int]:
+        return self._numbers(self._doc_dir(user, doc_id) / "versions", "v")
+
+    def load_doc_version(self, user: str, doc_id: str, version: int) -> WorkDoc | None:
+        n = self._number(version, "버전")
+        path = self._doc_dir(user, doc_id) / "versions" / f"v{n}.json"
+        return self._read_doc(path) if path.is_file() else None
+
+    def delete_doc(self, user: str, doc_id: str) -> None:
+        path = self._doc_dir(user, doc_id)
+        if path.resolve().parent.parent.parent != self.root.resolve():
+            raise DocNotFound("문서 경로가 저장소 밖입니다.")
+        shutil.rmtree(path)
+
+    def _doc_file(self, user: str, doc_id: str, name: str) -> Path:
+        safe = safe_file_name(name)
+        if safe is None:
+            raise DocFileRejected("첨부 파일 이름을 쓸 수 없습니다.")
+        folder = self._doc_dir(user, doc_id) / "files"
+        path = folder / safe
+        if path.parent != folder:  # 이름 규칙이 막지만 한 번 더 — 폴더 밖으로 나가지 않는다
+            raise DocFileRejected("첨부 파일 이름을 쓸 수 없습니다.")
+        return path
+
+    def save_doc_file(self, user: str, doc_id: str, name: str, data: bytes) -> None:
+        path = self._doc_file(user, doc_id, name)
+        if len(data) > self.max_doc_file_bytes:
+            raise DocFileRejected("첨부 파일이 너무 큽니다.")
+        if not path.exists() and len(self.list_doc_files(user, doc_id)) >= self.max_doc_files:
+            raise DocFileRejected("첨부 파일 수가 상한에 닿았습니다.")
+        ensure_dir(path.parent)
+        write_bytes(path, data)
+
+    def load_doc_file(self, user: str, doc_id: str, name: str) -> bytes | None:
+        path = self._doc_file(user, doc_id, name)
+        if path.is_symlink() or not path.is_file():
+            return None
+        return path.read_bytes()
+
+    def list_doc_files(self, user: str, doc_id: str) -> list[str]:
+        folder = self._doc_dir(user, doc_id) / "files"
+        if not folder.is_dir():
+            return []
+        return sorted(
+            p.name
+            for p in folder.iterdir()
+            if p.is_file() and not p.is_symlink() and safe_file_name(p.name) == p.name
+        )
 
 
 def _review_file(round_no: int) -> str:

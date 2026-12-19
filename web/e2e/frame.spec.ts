@@ -23,7 +23,7 @@ test.describe("화면 틀 (레인 1)", () => {
     await expect(main.getByTestId("home-login")).toHaveCount(0);
     await expect(main.getByText("연구 한눈에 보기")).toBeVisible();
     await expect(main.getByTestId("overview-all")).toContainText(/\d+\s*편/);
-    await expect(sidebar(page).getByRole("link", { name: /내 제안서/ }).getByLabel(/^\d+건$/)).toBeVisible();
+    await expect(sidebar(page).getByRole("link", { name: /내 과제/ }).getByLabel(/^\d+건$/)).toBeVisible();
     await expect(page.locator("body")).not.toContainText(STAFF_NO); // 사번 표시 금지
     // 로그아웃 → 같은 홈의 로그인 전 상태
     await page.getByRole("button", { name: "로그아웃" }).click();
@@ -45,11 +45,21 @@ test.describe("화면 틀 (레인 1)", () => {
     await expect(page).toHaveURL(/\/new$/);
   });
 
-  test("로그인 전 내 제안서·제안서 주소·통합 검색 → 로그인 창, 로그인 뒤 그 화면", async ({ page }) => {
-    let dialog = await openLoginDialog(page, "/runs");
+  test("로그인 전 내 과제·옛 목록 주소·통합 검색 → 로그인 창, 로그인 뒤 그 화면", async ({ page }) => {
+    let dialog = await openLoginDialog(page, "/projects");
     await dialog.getByLabel("사번", { exact: true }).fill(STAFF_NO);
     await dialog.getByRole("button", { name: "로그인", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "내 제안서" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "내 과제" })).toBeVisible();
+    await expect(page).toHaveURL(/\/projects$/);
+    await page.getByRole("button", { name: "로그아웃" }).click();
+    await expect(page).toHaveURL(/\/$/);
+
+    // 옛 목록 주소(/runs)는 내 과제로 넘어간다 — 저장해 둔 주소가 끊기지 않는다
+    dialog = await openLoginDialog(page, "/runs");
+    await dialog.getByLabel("사번", { exact: true }).fill(STAFF_NO);
+    await dialog.getByRole("button", { name: "로그인", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "내 과제" })).toBeVisible();
+    await expect(page).toHaveURL(/\/projects$/);
     await page.getByRole("button", { name: "로그아웃" }).click();
     await expect(page).toHaveURL(/\/$/);
 
@@ -68,10 +78,10 @@ test.describe("화면 틀 (레인 1)", () => {
     await expect(crumbs(page)).toContainText("Research Studio");
     await expect(crumbs(page)).toContainText("① 아이디어 입력");
 
-    await nav.getByRole("link", { name: /내 제안서/ }).click();
-    await expect(page).toHaveURL(/\/runs$/);
-    await expect(nav.getByRole("link", { name: /내 제안서/ })).toHaveAttribute("aria-current", "page");
-    await expect(crumbs(page).locator('[aria-current="page"]')).toHaveText("내 제안서");
+    await nav.getByRole("link", { name: /내 과제/ }).click();
+    await expect(page).toHaveURL(/\/projects$/);
+    await expect(nav.getByRole("link", { name: /내 과제/ })).toHaveAttribute("aria-current", "page");
+    await expect(crumbs(page).locator('[aria-current="page"]')).toHaveText("내 과제");
 
     await page.getByRole("link", { name: "자료 현황" }).click();
     await expect(page).toHaveURL(/\/sources$/);
@@ -98,10 +108,10 @@ test.describe("화면 틀 (레인 1)", () => {
     await expect(open).toHaveAttribute("aria-expanded", "false");
 
     await open.click();
-    await menu.getByRole("link", { name: /내 제안서/ }).click();
-    await expect(page).toHaveURL(/\/runs$/);
+    await menu.getByRole("link", { name: /내 과제/ }).click();
+    await expect(page).toHaveURL(/\/projects$/);
     await expect(menu).toBeHidden();
-    await expect(page.getByRole("heading", { name: "내 제안서" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "내 과제" })).toBeVisible();
     // 가로 넘침 없음
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     expect(overflow).toBeLessThanOrEqual(0);

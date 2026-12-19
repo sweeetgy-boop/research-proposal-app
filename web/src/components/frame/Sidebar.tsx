@@ -4,7 +4,7 @@ import { Link, useLocation } from "react-router";
 import type { MenuActionContext } from "@/app/feature";
 import { useGroupCollapsed } from "@/app/menuCollapse";
 import { HOME_LABEL, type MenuGroupView, type MenuItemView } from "@/app/registry";
-import { useMenu } from "@/app/useFeatures";
+import { useMenu, useServerFeaturesState } from "@/app/useFeatures";
 import { useLoggedIn, useSessionLabel } from "@/auth/useSession";
 import { useLoginDialog } from "@/features/auth/loginContext";
 import { useRequireLogin } from "@/features/auth/useRequireLogin";
@@ -28,8 +28,14 @@ function currentOf(pathname: string, to: string, active: boolean): "page" | "tru
   return active ? "true" : undefined;
 }
 
-/** 항목 오른쪽 건수 — 로그인 뒤에만 그린다(로그인 전에는 API 를 부르지 않는다) */
+/** 항목 오른쪽 건수 — 로그인 뒤에만 그린다(로그인 전에는 API 를 부르지 않는다). 서버 기능 스위치를 받는 동안에도
+ *  그리지 않는다 — 꺼진 기능의 API 를 응답 전에 부르지 않게(스위치가 오면 그 자리의 메뉴가 바뀔 수 있다). */
 function Count({ useCount }: { useCount: () => number | null }) {
+  const { loading } = useServerFeaturesState();
+  return loading ? null : <CountValue useCount={useCount} />;
+}
+
+function CountValue({ useCount }: { useCount: () => number | null }) {
   const count = useCount();
   if (count === null) return null;
   return (

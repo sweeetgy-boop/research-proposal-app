@@ -1852,6 +1852,44 @@ def cmd_photos_sweep(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def cmd_projects_migrate(args: argparse.Namespace) -> int:
+    """기존 제안서를 과제 폴더로 (ADR 0092) — 과제에 달리지 않은 제안서마다 과제 하나. 건수만
+    출력한다(사용자·제목 없음). 제안서 파일은 읽기만 한다. `--revert` 는 앱이 만들었고 손대지 않은
+    과제 파일만 지운다."""
+    from rra.composition import build_project_manager, load_settings
+
+    manager = build_project_manager(load_settings())
+    if args.revert:
+        report = manager.revert(dry_run=args.dry_run)
+        if args.json:
+            print(json.dumps(asdict(report), ensure_ascii=False, indent=2))
+            return EXIT_OK
+        verb = "지울 과제" if args.dry_run else "지운 과제"
+        print(
+            f"[projects migrate --revert] {verb} {report.removed}건 "
+            f"(남김: 고쳤거나 문서를 더한 과제 {report.kept_touched}건, "
+            f"직접 만든 과제 {report.kept_user}건) · 제안서는 그대로"
+            + _unreadable_note(report.unreadable)
+        )
+        return EXIT_OK
+    report = manager.migrate(dry_run=args.dry_run)
+    if args.json:
+        print(json.dumps(asdict(report), ensure_ascii=False, indent=2))
+        return EXIT_OK
+    verb = "만들 과제" if args.dry_run else "만든 과제"
+    print(
+        f"[projects migrate] 제안서 {report.proposals}건 (사용자 {report.users}명) — "
+        f"{verb} {report.created}건, 이미 과제에 든 제안서 {report.already}건"
+        + _unreadable_note(report.unreadable)
+    )
+    return EXIT_OK
+
+
+def _unreadable_note(count: int) -> str:
+    """읽지 못해 건드리지 않은 과제 파일 수 (건수만 — 이름·내용 없음). 없으면 빈 글자."""
+    return f" · 읽지 못해 건드리지 않은 과제 파일 {count}건" if count else ""
+
+
 def cmd_forms_list(args: argparse.Namespace) -> int:
     """등록된 서식 목록 (ADR 0090) — id·번호·이름·근거 조항·개정일·양식 원본 있음/없음."""
     from rra.composition import build_list_forms, load_settings
@@ -3285,6 +3323,26 @@ def build_parser() -> argparse.ArgumentParser:
     )
     fl.add_argument("--json", action="store_true")
     fl.set_defaults(handler=cmd_forms_list)
+
+    projects = sub.add_parser("projects", help="과제 폴더 (ADR 0092) — 제안서·문서를 과제로 묶는다")
+    projects_sub = projects.add_subparsers(dest="projects_cmd", required=True)
+    pm = projects_sub.add_parser(
+        "migrate",
+        help="기존 제안서를 과제 하나씩으로 옮긴다 (건수만 출력, 제안서 파일은 그대로)",
+        description=(
+            "과제에 달리지 않은 제안서마다 과제 하나를 만든다(제목 = 제안서 제목). 여러 번 돌려도 "
+            "같은 결과다. 이 명령은 스스로 백업하지 않는다 — 먼저 `rra db backup` 으로 백업한다. "
+            "되돌리기: config/projects.yaml enabled: false + `rra projects migrate --revert`."
+        ),
+    )
+    pm.add_argument("--dry-run", action="store_true", help="아무것도 쓰지 않고 건수만 센다")
+    pm.add_argument(
+        "--revert",
+        action="store_true",
+        help="앱이 만들었고 손대지 않은 과제 파일만 지운다 (제안서·작업 문서는 그대로)",
+    )
+    pm.add_argument("--json", action="store_true")
+    pm.set_defaults(handler=cmd_projects_migrate)
 
     return parser
 

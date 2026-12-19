@@ -64,12 +64,12 @@ test("로그인 전 홈은 개인 데이터 없이, 로그인 뒤 건수·표가
   await page.getByRole("link", { name: "진행 상황" }).click();
   await expect(page).toHaveURL(/\/runs\/[0-9a-f-]+$/);
 
-  // 전체 보기 → 내 제안서 (같은 줄 모양 + 작성 번호)
+  // 전체 보기 → 내 과제 (제안서마다 과제 하나)
   await page.goto("/");
   await page.getByRole("link", { name: "전체 보기", exact: true }).click();
-  await expect(page).toHaveURL(/\/runs$/);
-  await expect(page.getByRole("heading", { level: 1, name: "내 제안서" })).toBeVisible();
-  await expect(rows(page).first()).toBeVisible();
+  await expect(page).toHaveURL(/\/projects$/);
+  await expect(page.getByRole("heading", { level: 1, name: "내 과제" })).toBeVisible();
+  await expect(page.getByRole("list", { name: "과제 목록" }).getByRole("listitem").first()).toBeVisible();
   await expectNoRunWord(page);
 });
 

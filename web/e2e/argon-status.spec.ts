@@ -36,8 +36,8 @@ test("AI 키 무효: 로그인 전 띠 없음 → 직원은 제목만, 관리자
   await expect(page.locator("body")).not.toContainText("key_invalid");
   await expectNoInternalIds(page);
   // 다른 화면으로 옮겨도 그대로 (화면 틀)
-  await page.getByRole("navigation", { name: "주 메뉴", exact: true }).getByRole("link", { name: /내 제안서/ }).click();
-  await expect(page.getByRole("heading", { name: "내 제안서" })).toBeVisible();
+  await page.getByRole("navigation", { name: "주 메뉴", exact: true }).getByRole("link", { name: /내 과제/ }).click();
+  await expect(page.getByRole("heading", { name: "내 과제" })).toBeVisible();
   await expect(banner(page)).toContainText(TITLE);
 
   await page.getByRole("button", { name: "로그아웃" }).click();

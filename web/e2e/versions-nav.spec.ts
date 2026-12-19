@@ -130,7 +130,7 @@ test("초안 보기 → [수정 없이 최종 검토로] → 아래 막대로 �
   expect(saveBox.y + saveBox.height).toBeLessThanOrEqual(barBox.y + 1);
 
   // 목록 화면도 "run" 없이
-  await mainNav(page).getByRole("link", { name: /내 제안서/ }).click();
-  await expect(page.getByRole("heading", { name: "내 제안서" })).toBeVisible();
+  await mainNav(page).getByRole("link", { name: /내 과제/ }).click();
+  await expect(page.getByRole("heading", { name: "내 과제" })).toBeVisible();
   await expectNoRunWord(page);
 });

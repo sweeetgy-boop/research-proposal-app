@@ -2492,6 +2492,8 @@ def api_middlewares(
             {
                 "max_bytes": int(limits.get("api_max_body_bytes", 64 * 1024)),
                 "path_limits": _photo_body_limits(settings),  # 사진 올리기만 (ADR 0086)
+                # 작업 문서 저장·기능의 파일 올리기 (ADR 0092)
+                "pattern_limits": _workspace_body_limits(settings),
             },
         ),
         (
@@ -2743,6 +2745,9 @@ def build_api(
     runner=None,
     static_dir: Path | None = None,
     sse_poll_sec: float = 1.0,
+    compose_ext_package: str | None = None,
+    route_ext_package: str | None = None,
+    today=None,
 ):
     """FastAPI 앱. 토큰이 없으면 ApiTokenMissing (G: 인증 필수). RRA_FAKE_LLM=1 이면 가짜 부품."""
     from rra.adapters.security import client_ip
@@ -2819,9 +2824,36 @@ def build_api(
         if _problem_card_config(settings).enabled
         else None,
     )
+    # 과제 폴더·기능 확장 (ADR 0092) — RunManager 와 같은 저장소. 확장 모듈은 부품 묶음만 받는다
+    projects = build_project_manager(settings, store=manager.store, runs=manager, today=today)
+    forms = build_forms(settings)
+    form_renderer = build_form_renderer(settings)
+    parts = build_workspace_parts(
+        settings,
+        manager=manager,
+        projects=projects,
+        repo=repo,
+        live_search=live,
+        llm=llm if fake is not None else None,
+        forms=forms,
+        form_renderer=form_renderer,
+    )
+    if today is not None:  # 시험용 시계 — 과제 폴더와 확장 모듈이 같은 "오늘"을 본다
+        parts.today = today
+    extensions = build_extensions(
+        parts, **({"package": compose_ext_package} if compose_ext_package else {})
+    )
     return create_app(
         manager=manager,
         precheck=precheck,
+        projects=projects,
+        forms=forms,
+        form_renderer=form_renderer,
+        list_forms=build_list_forms(settings, forms=forms, renderer=form_renderer),
+        notifier=parts.notifier,
+        extensions=extensions,
+        route_ext_package=route_ext_package,
+        today=parts.today,
         problem_diagnosis=build_problem_diagnosis(settings, reuse=card_reuse, **card_kwargs),
         card_pin=card_reuse.pin if card_reuse is not None else None,
         card_editor=build_card_editor(settings, choice_log=choice_log, **card_kwargs),
@@ -4090,3 +4122,210 @@ def build_list_forms(settings: Settings | None = None, *, forms=None, renderer=N
         forms if forms is not None else build_forms(settings),
         renderer if renderer is not None else build_form_renderer(settings),
     )
+
+
+# ── 과제 폴더·작업 문서·확장 지점 (ADR 0092) ─────────────────
+COMPOSE_EXT_PACKAGE = "rra.compose_ext"
+# 기능이 자기 단계(llm.yaml stages.<기능>)를 두지 않았을 때의 기본 단계
+WORKSPACE_STAGE = "workspace"
+WORKSPACE_LOCAL_STAGE = "compose"  # 외부 모델이 오류일 때 대신 쓰는 로컬 단계
+# /healthz features 에서 앱이 이미 쓰는 이름 — 확장 모듈 이름으로 쓸 수 없다
+RESERVED_FEATURE_NAMES = frozenset({"projects"})
+
+
+def projects_config(settings: Settings | None = None):
+    """config/projects.yaml → ProjectSettings (스위치·상한)."""
+    from rra.config_loader import feature_config
+    from rra.domain.models.project import ProjectSettings
+
+    return feature_config(settings or load_settings(), "projects", ProjectSettings)
+
+
+def build_project_manager(settings: Settings | None = None, *, store=None, runs=None, today=None):
+    """ProjectManager — 과제 폴더·작업 문서. store·runs 를 주면 그대로(REST 는 RunManager 와 같은
+    저장소·RunManager 를 준다). 주지 않으면 runs/ 파일 저장소 + 저장소만 읽는 제안서 목록
+    (`rra projects migrate` — 생성 부품을 만들지 않는다). today 는 시험용 시계."""
+    from rra.adapters.runs import FileRunStore
+    from rra.application.services.project_manager import ProjectManager
+    from rra.application.services.run_titles import StoredRuns
+
+    settings = settings or load_settings()
+    cfg = projects_config(settings)
+    if store is None:
+        root = data_path(settings, settings.runs_dir, only_prefixed=True)
+        store = FileRunStore(
+            root, max_doc_file_bytes=cfg.max_file_bytes, max_doc_files=cfg.max_files_per_doc
+        )
+    else:  # 같은 상한을 쓰게 한다 (메모리 저장소도 같은 속성 이름)
+        if hasattr(store, "max_doc_file_bytes"):
+            store.max_doc_file_bytes = cfg.max_file_bytes
+        if hasattr(store, "max_doc_files"):
+            store.max_doc_files = cfg.max_files_per_doc
+    return ProjectManager(
+        store,
+        runs if runs is not None else StoredRuns(store),
+        settings=cfg,
+        **({"today": today} if today is not None else {}),
+    )
+
+
+def _workspace_body_limits(settings: Settings) -> list[tuple[str, tuple[str, ...], int, str, str]]:
+    """본문 상한을 푸는 경로 규칙 (정규식, 메서드, 상한, 문구, 코드) — ADR 0092.
+
+    - 작업 문서 저장·만들기: `projects.yaml max_doc_bytes` + 여유.
+    - 새 기능의 파일 올리기 규약: 기능 접두어 아래 `files` 구간으로 끝나는 POST·PUT
+      (예 `POST /v1/refine/files`, `PUT /v1/docs/{id}/files/{이름}`)는 `max_file_bytes` + 여유.
+    """
+    from rra.domain.rules.guest_cap import FEATURE_PREFIXES
+
+    cfg = projects_config(settings)
+    slack = 16 * 1024
+    doc_detail = f"문서 내용이 너무 큽니다 (상한 {cfg.max_doc_bytes // 1024} KB)."
+    file_detail = f"파일이 너무 큽니다 (상한 {cfg.max_file_bytes // (1024 * 1024)} MB)."
+    prefixes = "|".join(FEATURE_PREFIXES)
+    return [
+        (r"/v1/docs/[^/]+", ("PUT",), cfg.max_doc_bytes + slack, doc_detail, "doc_too_large"),
+        (
+            r"/v1/projects/[^/]+/docs",
+            ("POST",),
+            cfg.max_doc_bytes + slack,
+            doc_detail,
+            "doc_too_large",
+        ),
+        (
+            rf"/v1/(?:{prefixes})(?:/[^/]+)*/files(?:/[^/]+)?",
+            ("POST", "PUT"),
+            cfg.max_file_bytes + slack,
+            file_detail,
+            "file_too_large",
+        ),
+    ]
+
+
+class NoNotifier:
+    """알림 포트가 들어오기 전의 자리 표시 — 불러도 아무 일도 하지 않는다 (보낸 것 없음 = 빈 목록).
+    알림 기능이 조립되면 `WorkspaceParts.notifier` 를 그 구현으로 바꿔 끼운다."""
+
+    async def notify(self, notification: Any) -> list[Any]:
+        return []
+
+
+def build_ask(
+    settings: Settings | None = None,
+    stage: str = WORKSPACE_STAGE,
+    *,
+    llm=None,
+    local_slot=None,
+):
+    """그 단계의 AI 호출 순서(ArgonFirst) — 외부 모델(llm.yaml stages.<stage>, 없으면 workspace)
+    먼저, 오류 응답일 때만 로컬(compose 단계, local_slot 안에서). 가짜 모드는 llm 하나가 외부 모델
+    자리를 맡는다(외부 호출 없음). 그 밖에 llm 을 주면 로컬 자리에 쓴다(시험)."""
+    from rra.application.usecases.argon_first import ArgonFirst
+
+    settings = settings or load_settings()
+    try:
+        stage_cfg = llm_config(settings, stage)
+    except KeyError:
+        stage, stage_cfg = WORKSPACE_STAGE, llm_config(settings, WORKSPACE_STAGE)
+    if llm is not None and settings.fake_llm:
+        return ArgonFirst(None, llm)
+    argon = local = None
+    if llm_available(settings, stage=stage):
+        try:
+            argon = build_llm(settings, stage=stage)
+        except (LLMUnavailable, KeyError, ValueError):
+            argon = None
+    try:
+        local = llm if llm is not None else build_llm(settings, stage=WORKSPACE_LOCAL_STAGE)
+        local_cfg = llm_config(settings, WORKSPACE_LOCAL_STAGE)
+    except (LLMUnavailable, KeyError, ValueError):
+        local, local_cfg = None, {}
+    return ArgonFirst(
+        local,
+        argon,
+        local_gate=local_slot.acquire if local_slot is not None else None,
+        argon_model=str(stage_cfg.get("served_model") or stage_cfg.get("model") or "argon"),
+        local_model=str(local_cfg.get("served_model") or local_cfg.get("model") or "local"),
+    )
+
+
+def build_workspace_parts(
+    settings: Settings,
+    *,
+    manager,
+    projects,
+    repo,
+    live_search=None,
+    llm=None,
+    notifier=None,
+    forms=None,
+    form_renderer=None,
+):
+    """확장 모듈에 넘길 부품 묶음(WorkspaceParts) — build_api 가 만든 것을 그대로 담는다
+    (새로 만들지 않는다)."""
+    from rra.application.services.project_manager import _today, _utcnow
+    from rra.compose_ext import WorkspaceParts
+
+    return WorkspaceParts(
+        settings=settings,
+        fake=bool(settings.fake_llm),
+        runs=manager,
+        # 과제 폴더가 꺼져 있으면 None — 과제에 기대는 기능은 조립되지 않는다(build_extensions)
+        projects=projects if projects is not None and projects.enabled else None,
+        store=manager.store,
+        forms=forms if forms is not None else build_forms(settings),
+        form_renderer=form_renderer if form_renderer is not None else build_form_renderer(settings),
+        notifier=notifier if notifier is not None else NoNotifier(),
+        prompts=build_prompt_library(settings),
+        live_search=live_search,
+        repo=repo,
+        version=build_version_info(settings),
+        tasks=manager.runner,
+        clock=_utcnow,
+        today=_today,
+        llm=llm,
+        local_slot=getattr(manager.generate, "local_slot", None),
+        include_internal=bool(auth_config(settings)["include_internal"]),
+    )
+
+
+def extension_names(package: str = COMPOSE_EXT_PACKAGE) -> list[str]:
+    """확장 패키지 안의 모듈 이름 (이름순, `_` 로 시작하는 것 제외). 패키지가 없으면 빈 목록."""
+    import importlib
+    import pkgutil
+
+    try:
+        pkg = importlib.import_module(package)
+    except ModuleNotFoundError:
+        return []
+    paths = getattr(pkg, "__path__", None)
+    if paths is None:
+        return []
+    return sorted(m.name for m in pkgutil.iter_modules(paths) if not m.name.startswith("_"))
+
+
+def build_extensions(parts, *, package: str = COMPOSE_EXT_PACKAGE) -> dict[str, Any]:
+    """확장 모듈을 이름순으로 불러 서비스를 만든다 — {모듈 이름: 서비스 또는 None}.
+
+    모듈 하나 = 기능 하나: `def build(parts: WorkspaceParts) -> object | None`. None 을 돌려주면
+    그 기능은 꺼진 것이다(설정 `enabled: false` 등) — 경로가 등록되지 않고 `/healthz features` 에
+    false 로 나간다. `build` 가 없는 모듈·예약된 이름(`projects`)의 모듈은 조립 오류다(조용히
+    건너뛰지 않는다).
+
+    과제 폴더가 꺼져 있으면(`parts.projects is None`) 과제에 기대는 기능은 `build` 를 부르지 않고
+    꺼진 것으로 친다. 과제에 기대지 않는 기능은 모듈에 `NEEDS_PROJECTS = False` 를 적는다."""
+    import importlib
+
+    out: dict[str, Any] = {}
+    for name in extension_names(package):
+        if name in RESERVED_FEATURE_NAMES:
+            raise ValueError(f"{package}.{name}: 기능 이름 {name!r} 은 이미 쓰는 이름입니다.")
+        module = importlib.import_module(f"{package}.{name}")
+        build = getattr(module, "build", None)
+        if not callable(build):
+            raise TypeError(f"{package}.{name} 에 build(parts) 가 없습니다.")
+        if parts.projects is None and getattr(module, "NEEDS_PROJECTS", True):
+            out[name] = None  # 과제 폴더가 꺼져 있다 — 과제·문서에 기대는 기능은 함께 꺼진다
+            continue
+        out[name] = build(parts)
+    return out

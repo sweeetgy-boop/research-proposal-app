@@ -9,7 +9,7 @@
   좁은 화면 접는 메뉴(`MobileMenu`)는 같은 `Sidebar` 를 그린다. 자리 기본 아이콘 `frame/menuIcons.ts`.
 - **지금 있는 화면의 manifest** — `features/idea/feature.tsx`(새 제안서, 메뉴만), `features/runs/feature.tsx`(내 제안서: 메뉴·건수·`/runs`),
   `features/guide/feature.tsx`(`/guide`, 로그인 없이), `features/sources/feature.tsx`(`/sources`).
-  `App.tsx` 에는 제안서 작성 흐름(`/new…`, `/runs/:id/…`)·홈·자료 검색만 남고, 나머지는 `featureRoutes(registry.routes, features)` 한 줄.
+  `App.tsx` 에는 제안서 작성 흐름(`/new…`, `/runs/:id/…`)·홈·자료 검색만 남고, 나머지는 `featureRoutes(registry.routes)` 한 줄(서버 스위치는 화면마다 `FeatureScreen` 이 읽는다).
 - **경로 표시** `frame/crumbs.ts` — 등록된 화면은 "묶음 › 그 기능의 메뉴 › 화면", 제안서 안의 목록 칸은 `projects` 자리를 차지한 메뉴를 따른다.
   홈 이름은 "연구작업실"(붙여 씀).
 - **서버 스위치** — `HealthOut.features`(`api/types.ts`)를 읽는다. 지금 서버 응답에는 없다 → 전부 켜짐. `/healthz` 호출 수는 그대로(같은 캐시 키).

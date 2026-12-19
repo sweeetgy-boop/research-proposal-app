@@ -9,10 +9,11 @@ function useRunCount(): number | null {
   return q.data ? q.data.runs.length : null;
 }
 
-/** 내 제안서(목록). 과제 폴더가 들어오면 `projects` 자리는 "내 과제"(/projects)가 차지한다 —
- *  그때 이 파일의 `menu` 를 지우고 `/runs` 는 `/projects` 로 넘긴다. 제안서 안 화면(`/runs/:id/…`)은 App.tsx. */
+/** 내 제안서(목록) — 과제 폴더(`features/projects`, ADR 0092)가 켜져 있으면 `/runs` 는 `/projects` 로 넘기고
+ *  메뉴에도 나오지 않는다. 서버가 과제 폴더를 껐을 때만(`/healthz features.projects === false`) 이 메뉴가
+ *  "내 과제" 자리에 돌아오고 `/runs` 가 종전 목록을 그린다. 제안서 안 화면(`/runs/:id/…`)은 App.tsx. */
 export const feature: FeatureManifest = {
   id: "proposal-list",
-  menu: { slot: "projects", to: "/runs", label: "내 제안서", useCount: useRunCount },
-  routes: [{ path: "/runs", auth: "login", crumb: "내 제안서", lazy: () => import("@/routes/Runs") }],
+  menu: { slot: "projects", to: "/runs", label: "내 제안서", useCount: useRunCount, fallback: true },
+  routes: [{ path: "/runs", auth: "login", crumb: "내 제안서", lazy: () => import("./RunsEntry") }],
 };

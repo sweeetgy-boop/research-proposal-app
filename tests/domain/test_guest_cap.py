@@ -62,3 +62,63 @@ def test_usage_log_is_due_every_fifty_calls_and_carries_no_identity():
     assert [n for n in range(0, 151) if guest_cap.usage_log_due(n)] == [50, 100, 150]
     assert not guest_cap.usage_log_due(50, every=0)
     assert guest_cap.usage_log_line(100) == "api.guest.ai_usage count=100"
+
+
+# ── 새 기능 경로의 규약 (ADR 0092) — 표를 고치지 않고 경로의 `ai` 구간으로 나눈다 ──
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/v1/trends/ai/report",
+        "/v1/docs/d-aaaaaaaaaaaa/ai/draft",
+        "/v1/feasibility/ai",
+        "/v1/projects/p-aaaaaaaaaaaa/ai/summary/",
+        "/v1/patents/prior-art/ai/search",
+    ],
+)
+def test_feature_posts_with_an_ai_segment_are_counted(path):
+    assert guest_cap.feature_post(path) == "ai"
+    assert guest_cap.is_ai_call("POST", path) and not guest_cap.is_plain_post(path)
+    assert guest_cap.counts("guest", "POST", path) and not guest_cap.counts("staff", "POST", path)
+    assert not guest_cap.is_ai_call("GET", path)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/v1/projects",
+        "/v1/projects/p-aaaaaaaaaaaa/docs",
+        "/v1/docs/d-aaaaaaaaaaaa",
+        "/v1/notifications/n1/read",
+        "/v1/feedback",
+        "/v1/shares/s1/comments",
+        "/v1/trends/aid",  # `ai` 로 시작할 뿐인 구간은 AI 구간이 아니다
+        "/v1/promo/kai/x",
+        "/v1/admin/overview/",
+    ],
+)
+def test_feature_posts_without_an_ai_segment_are_plain(path):
+    assert guest_cap.feature_post(path) == "plain"
+    assert guest_cap.is_plain_post(path) and not guest_cap.is_ai_call("POST", path)
+    assert not guest_cap.counts("guest", "POST", path)
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["/v1/nope", "/v1/nope/ai/x", "/v2/projects", "/v1/projectsx", "/x/v1/trends/ai", "/v1"],
+)
+def test_paths_outside_the_feature_prefixes_are_not_classified_by_the_rule(path):
+    assert guest_cap.feature_post(path) is None
+    assert not guest_cap.is_ai_call("POST", path) and not guest_cap.is_plain_post(path)
+
+
+def test_the_rule_does_not_change_existing_classifications():
+    """종전 표의 경로는 규약 밖이다 — `/v1/runs/{id}/feedback` 은 `/v1/feedback` 이 아니다."""
+    assert guest_cap.feature_post("/v1/runs/abc-123/feedback") is None
+    assert guest_cap.is_plain_post("/v1/runs/abc-123/feedback")
+    assert guest_cap.feature_post("/v1/precheck") is None and guest_cap.is_ai_call(
+        "POST", "/v1/precheck"
+    )
+    assert set(guest_cap.FEATURE_PREFIXES) >= {"projects", "docs", "forms", "trends", "patents"}
+    assert not {"runs", "precheck", "ideas", "session", "search", "photos"} & set(
+        guest_cap.FEATURE_PREFIXES
+    )

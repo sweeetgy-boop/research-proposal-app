@@ -15,8 +15,8 @@ test("입력 → 두 묶음 → ↓·Enter 로 제안서가 열린다, Esc 닫�
   const word = (run.title ?? "").trim().split(/\s+/)[0]!;
   expect(word.length).toBeGreaterThan(0);
 
-  await page.goto("/runs");
-  await expect(page.getByRole("heading", { name: "내 제안서" })).toBeVisible();
+  await page.goto("/projects");
+  await expect(page.getByRole("heading", { name: "내 과제" })).toBeVisible();
   await page.keyboard.press("Control+k");
   await expect(combobox(page)).toBeFocused();
   await page.keyboard.type(word);

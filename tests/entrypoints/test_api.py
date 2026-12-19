@@ -86,7 +86,8 @@ async def test_healthz_reports_deploy_version_without_auth():
         transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8000"
     ) as c:
         body = (await c.get("/healthz")).json()
-    assert body == {"status": "ok", "version": info}
+    # features 는 기능 스위치(ADR 0092) — 이 시험 앱은 과제 폴더 없이 만들었다
+    assert body == {"status": "ok", "version": info, "features": {"projects": False}}
 
 
 async def test_healthz_reports_argon_status_as_coarse_enum_only():
@@ -110,7 +111,8 @@ async def test_healthz_reports_argon_status_as_coarse_enum_only():
         transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8000"
     ) as c:
         body = (await c.get("/healthz")).json()
-    assert body == {"status": "ok", "version": info, "llm": view}
+    features = {"projects": False}  # 기능 스위치 (ADR 0092) — 이름과 참/거짓만
+    assert body == {"status": "ok", "version": info, "llm": view, "features": features}
 
 
 @pytest.mark.parametrize(("env", "expected"), [(None, "unknown"), ("key_invalid", "key_invalid")])
@@ -148,7 +150,10 @@ async def test_fake_mode_healthz_llm_is_unknown_unless_simulated(
 
 
 async def test_missing_or_wrong_token_is_401_but_healthz_is_open(client):
-    assert (await client.get("/healthz")).json() == {"status": "ok"}
+    assert (await client.get("/healthz")).json() == {
+        "status": "ok",
+        "features": {"projects": False},
+    }
     r = await client.post("/v1/precheck", json=SLOTS)
     assert r.status_code == 401 and r.headers["www-authenticate"] == "Bearer"
     r = await client.post("/v1/precheck", json=SLOTS, headers={"X-RRA-Token": "nope"})

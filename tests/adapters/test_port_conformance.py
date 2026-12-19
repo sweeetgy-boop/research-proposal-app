@@ -63,6 +63,43 @@ def test_signatures_match(protocol, impl):
             assert got.default == param.default, f"{name}.{param.name}"
 
 
+def test_run_store_implementations_cover_the_project_and_doc_methods():
+    """RunStorePort 를 넓히면(과제 폴더·작업 문서, ADR 0092) 구현 3개가 모두 따라와야 한다 —
+    파일 저장소·가짜 모드 저장소·시험 대역. 인자 이름·순서·기본값까지 포트와 같아야 한다."""
+    from rra.adapters.fake import InMemoryRunStore as FakeModeStore
+    from rra.adapters.runs import FileRunStore
+    from rra.application.ports import RunStorePort
+    from tests.fakes import InMemoryRunStore as TestDouble
+
+    added = [
+        "save_project",
+        "create_project",
+        "project_ids",
+        "load_project",
+        "list_projects",
+        "delete_project",
+        "save_doc",
+        "load_doc",
+        "list_docs",
+        "doc_versions",
+        "load_doc_version",
+        "delete_doc",
+        "save_doc_file",
+        "load_doc_file",
+        "list_doc_files",
+    ]
+    assert set(added) <= set(port_methods(RunStorePort))
+    for impl in (FileRunStore, FakeModeStore, TestDouble):
+        for name in port_methods(RunStorePort):
+            assert callable(getattr(impl, name, None)), f"{impl.__module__} 에 {name} 없음"
+        for name in added:
+            expected = inspect.signature(getattr(RunStorePort, name))
+            actual = inspect.signature(getattr(impl, name))
+            assert list(actual.parameters) == list(expected.parameters), (impl.__module__, name)
+            for param in expected.parameters.values():
+                assert actual.parameters[param.name].default == param.default, name
+
+
 def test_fakes_still_satisfy_the_prompt_library_port():
     from tests.fakes import FakePromptLibrary
 

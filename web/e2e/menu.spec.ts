@@ -1,4 +1,4 @@
-/** 왼쪽 메뉴 개편(ADR 0091) — 묶음 "연구작업실"(머리글 = 작업실 홈) 아래 새 제안서·내 제안서, 공통 작성 가이드·자료 현황.
+/** 왼쪽 메뉴 개편(ADR 0091) — 묶음 "연구작업실"(머리글 = 작업실 홈) 아래 새 제안서·내 과제(과제 폴더, ADR 0092), 공통 작성 가이드·자료 현황.
  *  아직 없는 기능(제안서 검토·문서 다듬기·특허 문서·연구정보실·오류·건의)의 메뉴는 보이지 않는다.
  *  사번 계정 전용 항목과 "기능이 생기면 보인다"는 가짜 기능을 넣는 단위 시험(src/app/menu.test.tsx)이 본다 —
  *  운영 묶음에는 시험용 기능을 넣지 않는다.
@@ -10,7 +10,7 @@ import { expectNoRunWord, login, loginGuest, loginStaff, mainNav } from "./helpe
 import { expectNoInternalIds } from "./helpers-text";
 
 const SHOTS = process.env.RRA_MENU_SHOTS ?? "";
-const NOW = ["연구작업실", "새 제안서", "내 제안서", "작성 가이드", "자료 현황"];
+const NOW = ["연구작업실", "새 제안서", "내 과제", "작성 가이드", "자료 현황"];
 const NOT_YET = ["연구정보실", "제안서 검토", "문서 다듬기", "특허 문서", "연구동향보고서", "성과 홍보문", "오류·건의"];
 
 /** 메뉴에 보이는 링크의 글자(건수는 뺀다) */
@@ -52,7 +52,7 @@ test.describe("왼쪽 메뉴 (넓은 화면)", () => {
     await loginStaff(page);
     await expect(page.getByRole("group", { name: "로그인 종류: 직원" })).toBeVisible();
     await expectMenuNow(page, mainNav(page));
-    await expect(mainNav(page).getByRole("link", { name: /내 제안서/ }).getByLabel(/^\d+건$/)).toBeVisible();
+    await expect(mainNav(page).getByRole("link", { name: /내 과제/ }).getByLabel(/^\d+건$/)).toBeVisible();
     await shot(page, "menu-desktop");
     await page.getByRole("button", { name: "로그아웃" }).click();
     await expect(page.getByRole("group", { name: "로그인 전" })).toBeVisible();
@@ -104,7 +104,7 @@ test.describe("왼쪽 메뉴 (넓은 화면)", () => {
     await expect(unfold).toHaveAttribute("aria-expanded", "false");
     await expect(unfold).toBeFocused();
     await expect(nav.getByRole("link", { name: "새 제안서" })).toBeHidden();
-    await expect(nav.getByRole("link", { name: /내 제안서/ })).toBeHidden();
+    await expect(nav.getByRole("link", { name: /내 과제/ })).toBeHidden();
     await expect(nav.getByRole("link", { name: "작성 가이드" })).toBeVisible(); // 공통 메뉴는 그대로
     await expect(page).toHaveURL(/\/new$/); // 접기는 이동이 아니다
     await expect(head).toHaveAttribute("aria-current", "true"); // 접어도 지금 묶음 표시는 남는다
@@ -121,10 +121,10 @@ test.describe("왼쪽 메뉴 (넓은 화면)", () => {
     await page.keyboard.press("Tab");
     await expect(nav.getByRole("link", { name: "새 제안서" })).toBeFocused();
     await page.keyboard.press("Tab");
-    await expect(nav.getByRole("link", { name: /내 제안서/ })).toBeFocused();
+    await expect(nav.getByRole("link", { name: /내 과제/ })).toBeFocused();
     await page.keyboard.press("Enter");
-    await expect(page).toHaveURL(/\/runs$/);
-    await expect(page.getByRole("heading", { level: 1, name: "내 제안서" })).toBeVisible();
+    await expect(page).toHaveURL(/\/projects$/);
+    await expect(page.getByRole("heading", { level: 1, name: "내 과제" })).toBeVisible();
     await page.reload();
     await expect(nav.getByRole("link", { name: "새 제안서" })).toBeVisible();
   });

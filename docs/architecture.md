@@ -1558,3 +1558,84 @@ DocumentTables=DB 본문) → `usecases/extract_facts.ExtractTableFacts` → `Ta
 - 조립 `composition.build_forms`·`build_form_renderer`·`build_list_forms`. 양식이 개정되면 yaml 의 anchor 를 고치고
   `rra forms list` 로 확인한다. 실물 원본 10종과는 2026-12-19 에 로컬에서 대조했다(못 찾은 칸 0건 — 시험
   `test_real_originals_have_every_registered_cell`, 원본이 없으면 건너뛴다). 한/글로 직접 열어 확인한 적은 없다.
+
+### 4.33 과제 폴더·작업 문서와 기능 확장 지점 (2026-12-19, ADR 0092)
+
+**과제 폴더** — "내 제안서"를 "내 과제"로 넓혔다. 한 과제 아래에 제안서(run)와 작업 문서(검토서·계획서·보고서 …)를 묶는다.
+
+- **모델** `domain/models/project.py` — `Project`(제목·착수일·완료예정일·`documents: DocLink[]`·`origin: user|auto`),
+  `DocLink`(`source: "run"` 이면 `doc_id` 가 제안서 번호, `"doc"` 이면 작업 문서 id), `WorkDoc`(`kind`·`form_id`·`content`·
+  `version`·`meta`), `DocKind` 14종(`proposal`·`feasibility_review`·`self_check`·`research_plan`·`plan_self_eval`·
+  `expected_outcomes`·`refined_proposal`·`trend_report`·`prior_art`·`invention_disclosure`·`patent_spec`·`slides`·`promo`·
+  `report`), `ProjectStage`(제안→검토→계획→수행→완료), `Deadline{key, label, date, basis}`, `ProjectSettings`.
+  문서 종류는 읽을 때 꼴만 보고 만들 때만 목록을 본다(모르는 종류가 저장돼 있어도 과제가 열린다).
+- **규칙**(순수 함수) `rules/project_stage.stage_of(project, today)` — 완료(완료예정일이 지남) > 수행(착수일이 됨 또는
+  보고서) > 계획(연구계획서·계획서 자체평가) > 검토(타당성 검토서) > 제안. `rules/project_deadlines` — `own_deadlines`
+  (완료예정일 하나)·`merge_deadlines`(날짜순, 같은 key 는 오류)·`next_deadline(deadlines, today)`. `rules/project_docs` —
+  `attach`·`detach`·`resolve_links`(읽을 때 제안서의 지금 제목·상태를 채우고 없어진 것은 뺀다)·`revise`(같은 내용 저장은
+  새 버전 없음)·`access`/`allows`(권한 판정 한 곳 — 소유자·관리자는 전부, 공유받은 사람은 지금 버전의 본문·한글 파일만)·
+  `check_dates`(2000~2100, 착수일 ≤ 완료예정일 — 쓸 때만)·`check_content`(크기·겹침 깊이 32)·`check_form_kind`(문서 종류와
+  서식의 짝)·`is_untouched_auto`(되돌리기 대상). `rules/project_ids` — `p-<12자>`·`d-<12자>`·`project_id_for_run`(제안서
+  번호 → 과제 id)·`safe_file_name`(글자 수 120·UTF-8 200바이트, 백업이 빼는 끝말 `.tmp`·`.lock` 거절).
+- **저장** `RunStorePort`(넓힘) — `runs/<소유자>/_projects/<id>.json`, `runs/<소유자>/_docs/<id>/{doc.json,
+  versions/vN.json, files/<이름>}`(700/600). 구현 `adapters/runs/file_run_store.py`, 메모리 구현은 mixin
+  `adapters/fake/project_docs.py`(가짜 모드 저장소와 `tests/fakes.py` 가 함께 쓴다). `_` 폴더는 run 목록·`rra runs purge`·
+  `rra runs active` 밖, 백업 묶음·복원 안(run 수에는 세지 않는다). 첨부 파일은 이름 규칙·크기·개수 상한.
+  새 과제는 `create_project`(없을 때만 쓴다)로만 만든다. 파일은 있는데 읽을 수 없으면(`ProjectUnreadable`·`DocUnreadable`)
+  목록에서 빠지되 건드리지 않는다 — 건수만 로그(`runs.projects.unreadable count=n`)·이주 보고(`unreadable`)에 남는다.
+- **서비스** `application/services/project_manager.py ProjectManager` — `list_projects`(먼저 `adopt_orphan_runs`)·
+  `get_project`·`create_project`·`update_project`·`delete_project`(문서가 남아 있으면 거절)·`ensure_project_for_run`·
+  `project_of_run`·`create_doc`·`get_doc`·`save_doc`(`base_version` 필수 → `SavedDoc{doc, saved}`, 불일치 `DocConflict`)·
+  `doc_versions`·`delete_doc`·`list_docs`·`save_file`/`load_file`/`list_files`·`find_project_owner`/`find_doc_owner`·
+  `owners`·`project_brief`·`unreadable_projects`·`migrate`/`revert`. `max_projects` 는 직접 만든 과제만 센다. 제안서의 제목·상태는 `runs`(RunManager, 이주 때는 `services/run_titles.StoredRuns`)에서 읽는다.
+- **기존 제안서** 목록을 볼 때 과제에 달리지 않은 제안서마다 과제 하나(`origin: "auto"`, id 는 제안서 번호에서 정해짐,
+  제목 = 제안서 제목 — 과제 제목을 고치기 전까지 따라간다). `rra projects migrate [--dry-run] [--revert]` 는 건수만 출력.
+  제안서 파일은 읽기만 한다. 스위치 `config/projects.yaml enabled`.
+- **REST** `entrypoints/api/project_routes.py` — `/v1/projects`(GET·POST), `/v1/projects/{id}`(GET·PATCH·DELETE),
+  `/v1/projects/{id}/docs`(POST), `/v1/docs/{id}`(GET `?version=`·PUT·DELETE), `/v1/docs/{id}/versions`,
+  `/v1/docs/{id}/hwpx`(`form_id` 와 `content.values` 가 있을 때 `FormRendererPort` — 파일 이름 "서식 이름_날짜.hwpx"),
+  `/v1/forms`(서식과 항목 구조), `/v1/runs/{id}/project`. 과제 응답: `stage`·`stage_label`·`stage_steps`·`documents`·
+  `doc_count`·`deadlines`·`next_deadline` + 확장이 더한 칸(기능 이름). 직렬화 `entrypoints/views_projects.py`
+  (`PROJECT_FIELDS` = 기본 칸). `stage_steps[].state` 는 `past|current|todo` — `past` 는 지나온 단계일 뿐 끝났다는 뜻이
+  아니다. `PUT /v1/docs/{id}` 는 `base_version` 필수. 읽을 수 없는 과제·문서는 409 안내(`code: …_unreadable`).
+  공유(`add_doc_access`)로 열린 문서는 `GET /v1/docs/{id}`·`…/hwpx` 의 지금 버전만(응답 `shared: true`, 과제·첨부·meta 없음).
+- **웹** `web/src/features/projects/` — `/projects`(내 과제: 단계·다음 기한·문서 수·최근 수정), `/projects/:id`(과제 폴더:
+  제목 고치기·단계 표시(지금 단계만 강조)·착수일·완료예정일(칸을 벗어나거나 Enter 때 저장)·기한·문서·동작 버튼·패널
+  — 패널마다 `app/ErrorBoundary`). `/runs` 는 `/projects` 로 넘기고, 서버가 과제 폴더를 끄면 메뉴 자리에 "내 제안서"가
+  돌아온다(`menu.fallback`).
+
+**기능 확장 지점** — 새 기능은 공용 파일을 고치지 않고 모듈을 더한다.
+
+| 무엇 | 어디에 | 모양 |
+|---|---|---|
+| 조립 | `src/rra/compose_ext/<기능>.py` | `build(parts: WorkspaceParts) -> object \| None` (None = 꺼짐), 선택 `NEEDS_PROJECTS = False` |
+| 경로 | `src/rra/entrypoints/api/ext/<기능>.py` | `register(app, ctx: ApiContext) -> None`, 선택 `PREFIXES` |
+| 설정 | `config/<기능>.yaml` | `parts.feature_config("<기능>", Model)` — `enabled` 칸 필수, 모르는 키 거절 |
+| AI 호출 | `parts.ask("<단계>")` | `config/llm.yaml stages.<단계>`, 없으면 `workspace` |
+| 프롬프트 | `adapters/llm/prompts/<이름>.md` | `parts.prompts.named("<이름>")` |
+| 화면 | `web/src/features/<기능>/feature.tsx` | ADR 0091 (`projectPanels`·`projectActions`·`docKinds` …) |
+
+- `WorkspaceParts`(`rra.compose_ext`): `settings`·`fake`·`runs`·`projects`·`store`·`forms`·`form_renderer`·`notifier`(지금은
+  아무것도 하지 않는 자리 표시 — 알림 포트가 들어오면 바꿔 끼운다)·`prompts`·`live_search`·`repo`·`version`·`tasks`·`clock`·
+  `today` + `ask(stage, fake_llm=None)`·`repository(principal)`(인자 필수 — 전체 저장소는 `repo`)·`live_sources()`·
+  `data_dir(key)`·`feature_config(name, Model)`.
+- `ApiContext`(`entrypoints/api/context.py`): `prefix`·`who`·`owner_key`·`require_login`·`require_staff`(사번 계정과 관리자)·
+  `require_admin`·`own_run`·`own_project`·`own_doc(version=)`(소유자·관리자만)·`read_doc`(→ `DocView{owner, doc, shared}` —
+  공유받은 사람에게도 지금 버전)·`clean`·`clean_data`·`problem(status, detail, code)`·`unreadable(kind, id)`·`services`·
+  `features`·`projects`·`runs`·`forms`·`form_renderer`·`notifier`·`today`·`fake`.
+- 과제 응답에 끼어들기(등록은 `register` 안에서, 이름 = 기능 이름): `add_project_field(name, fn(project, principal))`·
+  `add_deadline_source(name, fn(project, today) -> list[Deadline])`·`add_doc_access(name, fn(doc, principal) -> bool)`.
+  이름이 기본 칸·다른 기능과 겹치면 등록할 때 오류, 요청 중 예외는 그 훅만 건너뛰고 로그
+  (`api.projects.hook_failed kind=… feature=… error=…`).
+- 스위치: 조립 확장이 None 이면 경로 미등록 + 그 주소 404, `/healthz features: {이름: false}`. 과제 폴더도 `projects` 로 나온다
+  (`projects` 는 예약된 이름). 과제 폴더가 꺼지면 과제에 기대는 기능(기본)은 조립되지 않고 false, `NEEDS_PROJECTS = False`
+  인 기능만 살아 있다(`parts.projects`·`ctx.projects` 는 None).
+- POST 분류: `domain/rules/guest_cap.FEATURE_PREFIXES`(`projects`·`docs`·`forms`·`notifications`·`admin`·`feasibility`·
+  `plans`·`deadlines`·`outcomes`·`feedback`·`refine`·`trends`·`shares`·`patents`·`slides`·`promo`) 아래 POST 는 경로에 `ai`
+  구간이 있으면 AI 호출, 없으면 일반. 본문 상한: 작업 문서 저장 1 MB, 같은 접두어 아래 `…/files` 올리기 20 MB
+  (`adapters/security BodyLimitMiddleware pattern_limits`, 값은 `config/projects.yaml`).
+- import-linter 계약 11건 — `rra.compose_ext` 는 composition 과 같은 지위(안쪽 계층이 import 금지), 진입점을 직접 import 하지
+  않는다("compose_ext builds services and never imports entrypoints").
+- 시험: 본보기 확장은 시험이 임시 폴더에 만든 패키지로 주입한다(`tests/entrypoints/test_api_extensions.py`,
+  `build_api(compose_ext_package=, route_ext_package=)`) — 저장소에는 실제 기능 모듈만 둔다.
+

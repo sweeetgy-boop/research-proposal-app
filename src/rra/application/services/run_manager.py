@@ -48,6 +48,7 @@ from rra.application.services.edit_ai import EditAIMixin
 from rra.application.services.figure_job import FigureJobMixin, figure_key
 from rra.application.services.local_review import LocalReviewMixin
 from rra.application.services.photo_mixin import PhotoMixin
+from rra.application.services.run_titles import stored_run_title
 from rra.application.services.status_marks_mixin import StatusMarksMixin
 from rra.application.usecases.figures import FigureBuild, MakeFigures, SpecRejected
 from rra.application.usecases.generate_proposal import CORE_SECTIONS, GenerateProposal
@@ -2641,21 +2642,7 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
     def run_title(self, state: RunState) -> str:
         """화면 머리·run 목록의 연구과제명 — 현재 버전의 1-가 문장, 없으면 저장된 섹션, 그것도
         없으면 가제(title_hint). 읽기 실패는 빈 문자열 (화면이 "제목 미정")."""
-        try:
-            version = (
-                self.store.load_version(state.user, state.run_id, state.draft_version)
-                if state.draft_version >= 1
-                else None
-            )
-            sections = (
-                list(version.sections)
-                if version is not None
-                else list(self.store.load_sections(state.user, state.run_id).values())
-            )
-            request = self.store.load_request(state.user, state.run_id)
-        except Exception:  # noqa: BLE001 — 제목 표시는 run 조회를 막지 않는다
-            return ""
-        return draft_title(sections, request)
+        return stored_run_title(self.store, state)
 
     def run_task_type(self, state: RunState) -> str:
         """run 목록·홈 표의 과제유형 이름 — 확정값, 없으면 현재 버전 1-다 제안값.

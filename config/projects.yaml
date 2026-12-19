@@ -1,0 +1,10 @@
+# 과제 폴더·작업 문서 (ADR 0092, docs/architecture.md §4.33).
+# 끄면(enabled: false) /v1/projects·/v1/docs·/v1/forms 는 404, /healthz features.projects 는 false —
+# 화면의 왼쪽 메뉴는 종전 "내 제안서"(/runs)로 돌아간다. 제안서 파일은 어느 쪽이든 그대로다.
+# 되돌리기 = 이 스위치를 끄고 `rra projects migrate --revert`(앱이 만들었고 손대지 않은 과제 파일만 지운다).
+enabled: true
+max_projects: 500            # 한 사람이 직접 만들 수 있는 과제 수 (기존 제안서를 옮긴 과제는 세지 않는다)
+max_docs_per_project: 200    # 한 과제에 다는 문서 수
+max_doc_bytes: 1048576       # 작업 문서 내용(JSON) 상한 — 1 MB. 저장 요청의 본문 상한도 이 값 + 여유
+max_file_bytes: 20971520     # 작업 문서의 첨부 파일(올린 원문 등) 한 개 — 20 MB
+max_files_per_doc: 20
