@@ -10,6 +10,7 @@ Vite + React 19 + TypeScript(strict) SPA. 백엔드(FastAPI, `rra api`)가 `web/
 **Research Studio 화면 틀**(배포됨 (c277253, 2026-10-29 10:48), ADR 0048~0051):
 - 틀: 왼쪽 사이드바 `components/frame/Sidebar.tsx`(메뉴·저장 안내·사용자 칸·테마), 위쪽 막대 `frame/TopBar.tsx`(경로 표시 `frame/crumbs.ts`·통합 검색),
   1024px 미만 접는 메뉴 `frame/MobileMenu.tsx`(native `<dialog>`). 앱 이름은 탭 제목·사이드바·경로 첫 칸 "Research Studio".
+  메뉴 항목·묶음("연구작업실"·"연구정보실"·공통)은 2026-12-19 부터 기능 등록 틀이 준다(ADR 0091, 아래 "새 기능 화면을 더하는 법").
 - 로그인: 로그인 페이지 없음 — `features/auth/LoginCard`·`LoginDialog`(`LoginDialogProvider` 하나)·`useRequireLogin()`, 보호 화면은 주소 그대로 그 자리에 창.
 - 홈 `/`: `routes/Home.tsx` + `features/home/**`(히어로·연구 한눈에 보기·작성 팁·최근 제안서 표·시작 안내, 진행률·칩 `runView.ts`), 로그인 전 API 0건.
 - 작성 가이드 `/guide`: `routes/Guide.tsx` + `features/guide/content.tsx`(`docs/pilot-guide.md` §2~§5.5 와 함께 고친다).
@@ -47,17 +48,61 @@ RRA_FAKE_LLM=1 RRA_API_TOKEN=<토큰> ../.venv/bin/rra api
 | `npm run dev` / `build` / `preview` | 개발 서버 / 빌드(`tsc -b && vite build`) / `vite preview`(4173) |
 | `npm run lint` / `typecheck` | ESLint(`dangerouslySetInnerHTML` 금지 규칙 포함) / `tsc -b --noEmit` |
 | `npm test -- --run` | Vitest + Testing Library + axe-core (CI 가 돌린다) |
-| `npm run e2e` | Playwright. 가짜 백엔드가 `web/dist` 를 서빙하는 상태로 ①→⑥ 전체 흐름·키보드·화면 캡처. **먼저 `npm run build`**. 백엔드 실행 파일은 `RRA_BIN`(기본 `../.venv/bin/rra`), 포트 `RRA_E2E_PORT`(8010). `RRA_SCREENS_DIR=…` 이면 화면 캡처, `RRA_VIDEO=1` 이면 녹화 |
+| `npm run e2e` | Playwright. 가짜 백엔드가 `web/dist` 를 서빙하는 상태로 ①→⑥ 전체 흐름·키보드·화면 캡처. **먼저 `npm run build`**. 백엔드 실행 파일은 `RRA_BIN`(기본 `../.venv/bin/rra`), 포트 `RRA_E2E_PORT`(8010 — 여러 worktree 가 동시에 돌리면 서로 다른 포트를 준다). `RRA_SCREENS_DIR=…` 이면 화면 캡처, `RRA_VIDEO=1` 이면 녹화 |
 | `npm run lighthouse` | `@lhci/cli` 가 `vite preview` 에 대해 `/login` 을 2회 측정(`lighthouserc.json`: 성능·접근성·모범 사례 ≥ 0.95, CLS ≤ 0.05). Chrome 이 없으면 Playwright 의 Chromium 을 쓴다. 백엔드가 필요 없어 로컬에서 돌린다(CI 에는 넣지 않았다 — 로그인 뒤 화면은 세션이 필요해 측정 범위가 로그인 화면뿐이기 때문) |
 | `npm run gen:api` | `../docs/openapi.json` → `src/api/schema.d.ts`(커밋한다). 응답 타입은 스키마에 없어 `src/api/types.ts` 에 `entrypoints/views.py` 기준으로 손으로 둔다 |
 
 e2e 백엔드를 **다른 체크아웃의 코드**로 띄우려면 `RRA_BIN` 에 여러 단어를 줄 수 있다(셸 문자열로 들어간다):
 `RRA_BIN="env PYTHONPATH=/path/to/src /path/to/.venv/bin/python -m rra.entrypoints.cli" CI=1 npm run e2e`.
 
+## 새 기능 화면을 더하는 법 (기능 등록 틀, ADR 0091)
+
+기능 하나 = `src/features/<기능>/feature.tsx` 파일 하나. 이 파일이 `feature` 를 내보내면 `src/app/registry.ts` 가 모아서
+메뉴·주소·경로 표시·과제 폴더·관리자 화면에 꽂는다. **`App.tsx`·`Sidebar`·`MobileMenu`·`TopBar`·`crumbs`·`Layout` 은 고치지 않는다.**
+
+```tsx
+// src/features/trends/feature.tsx
+import type { FeatureManifest } from "@/app/feature";
+
+export const feature: FeatureManifest = {
+  id: "trends", // 서버 기능 스위치(/healthz features) 이름과 같게 — 다르면 enabledKey 로 따로 적는다
+  menu: { slot: "trends", to: "/trends", label: "연구동향보고서" }, // 자리를 차지하면 그 메뉴(와 묶음)가 보인다
+  routes: [
+    { path: "/trends", auth: "login", crumb: "연구동향보고서", lazy: () => import("./TrendList") },
+    { path: "/trends/:id", auth: "login", crumb: "보고서", lazy: () => import("./TrendReport") },
+  ],
+  docKinds: [{ kind: "trend_report", label: "연구동향보고서", open: (doc) => `/trends/${doc.doc_id}` }],
+  projectActions: [{ id: "trends-new", label: "동향 보고서 만들기", to: (project) => `/trends?project=${project.id}`, order: 50 }],
+};
+```
+
+| 칸 | 뜻 |
+|---|---|
+| `id` | 기능 이름(영문 소문자·숫자·`-`·`_`). 서버가 `/healthz features` 에서 이 이름을 `false` 로 주면 메뉴·확장 지점이 숨고 주소에는 "지금은 쓸 수 없는 기능입니다." |
+| `menu` | `slot`(자리) + `label` + `to`(주소) 또는 `onSelect(ctx)`(대화상자 열기 같은 동작 — `ctx.requireLogin`). `staffOnly: true` 면 사번 계정·관리자에게만. `useCount` 는 건수 훅(로그인 뒤에만 불린다), `icon` 은 없으면 자리 기본값 |
+| `routes` | `path`, `auth`(`public`·`login`·`staff` = 사번 계정·관리자·`admin` = 관리자 토큰만), `crumb`(경로 표시 마지막 칸 — 글자 또는 `(params) => 글자`), 화면은 `lazy: () => import("./Screen")`(default export) |
+| `docKinds` | 과제 폴더의 문서 카드: 문서 종류 → 이름·여는 주소 |
+| `projectActions` | 과제 폴더의 동작 버튼: `to(project)`, `staffOnly`, `when(project)`, `order`(작은 수 먼저, 기본 100) |
+| `adminTabs` | 관리자 화면 탭: `{id, label, lazy, order}` |
+| `globalButtons` | 모든 화면에 떠 있는 버튼(컴포넌트) — 화면 틀이 그린다 |
+| `topBarItems` | 위쪽 막대 오른쪽에 놓는 것(컴포넌트) — 알림 종 등 |
+
+- **메뉴 자리**(`slot`)와 순서는 `app/registry.ts` 의 `MENU_GROUPS`·`COMMON_SLOTS` 에 정해져 있다 —
+  연구작업실: `new`·`projects`·`review`·`refine`·`patents` / 연구정보실: `trends`·`promo` / 공통: `guide`·`sources`·`feedback`.
+  한 자리는 한 기능만(둘이 차지하면 `npm test`·개발 서버가 오류로 멈춘다). 새 자리가 필요하면 registry 를 고쳐야 하므로 통합 담당에게 넘긴다.
+- **manifest 는 가볍게** — `feature.tsx` 는 첫 화면 묶음에 들어간다. 화면·무거운 라이브러리는 `lazy` 로만 가리키고 직접 import 하지 않는다.
+- **화면이 아는 제목**(과제 이름 등)을 경로 표시에 쓰려면 화면에서 `useCrumbTitle(제목)`(`@/app/crumbTitle`) 한 줄.
+- **읽는 쪽**(과제 폴더·관리자 화면)은 `@/app/useFeatures` 의 `useDocKinds()`·`useProjectActions(project)`·`useAdminTabs()` 를 쓴다.
+- API 호출은 기능 폴더 안(`features/<기능>/api.ts`)에서 `@/api/client` 의 `request<T>()` 로 — 공용 `api/` 파일을 고치지 않는다.
+- 시험: 가짜 manifest 를 넣어 보려면 `buildRegistry([...])` + `<RegistryProvider registry={…}>`(`src/app/menu.test.tsx` 가 본보기).
+  사번 계정 전용 화면은 서버도 같은 권한을 확인해야 한다 — 웹의 가림은 안내일 뿐이다.
+
 ## 구조
 
 ```
 src/
+  app/        기능 등록 틀(ADR 0091): feature.ts(manifest 타입) registry.ts(모으기·메뉴 자리·충돌 검사 — 순수 함수) useFeatures.ts(훅)
+              access.tsx(Guard·안내) routes.tsx·FeatureScreen.tsx(등록된 화면 → 라우트) menuCollapse.ts(묶음 접힘) crumbTitle.ts
   api/        client.ts(fetch 래퍼·CSRF·problem+json→ApiError) endpoints.ts(41 경로 중 사용분) hooks.ts(TanStack Query)
               sse.ts(이름 이벤트·지수 백오프 재접속) types.ts(응답 모양) schema.d.ts(생성)
               policySuggestions.ts(정책 근거 추천 — 요청 본문·rank 정렬·formatPolicyQuote·mergePolicyBasis, 모양이 바뀌면 이 파일만)

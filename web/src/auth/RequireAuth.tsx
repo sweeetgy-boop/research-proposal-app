@@ -15,7 +15,8 @@ export function RequireAuth() {
   return <Outlet />;
 }
 
-function LoginGate() {
+/** 로그인 전 자리 — 로그인 창을 한 번 띄우고, 닫으면 다시 열 단추를 남긴다 (`app/access` 의 Guard 도 쓴다) */
+export function LoginGate() {
   const dialog = useLoginDialog();
   const opened = React.useRef(false);
   React.useEffect(() => {

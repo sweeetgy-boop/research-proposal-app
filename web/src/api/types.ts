@@ -59,6 +59,8 @@ export interface HealthOut {
   /** models = 화면에 보일 외부 AI 모델 이름(서버 설정의 이름표 — main: 초안·검토, fast: 짧은 작업). 없으면 표시하지 않는다 */
   llm?: { gemini: ArgonState; since: string | null; local?: LocalLlmState; models?: Record<string, string> };
   tunnel?: TunnelState;
+  /** 서버 기능 스위치(ADR 0091) — false 인 기능의 메뉴·화면을 숨긴다. 없으면 전부 켜진 것으로 본다 */
+  features?: Record<string, boolean>;
 }
 
 export interface SessionInfo {

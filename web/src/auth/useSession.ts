@@ -14,3 +14,8 @@ export function useSessionLabel(): string | null {
 export function useIsAdmin(): boolean {
   return useSyncExternalStore(subscribeSession, getSessionRole, getSessionRole) === "admin";
 }
+
+/** 로그인 종류 코드(admin | staff | guest) — 사번 계정 전용 메뉴·화면을 가릴 때만. 로그인 전이면 null */
+export function useSessionRole(): string | null {
+  return useSyncExternalStore(subscribeSession, getSessionRole, getSessionRole);
+}

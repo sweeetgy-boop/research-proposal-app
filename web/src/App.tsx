@@ -2,17 +2,17 @@ import { lazy, Suspense } from "react";
 import { Navigate, Route, Routes } from "react-router";
 import { Layout } from "@/components/Layout";
 import { RequireAuth } from "@/auth/RequireAuth";
-import { SkeletonBlock } from "@/components/ui/skeleton";
+import { ScreenFallback } from "@/app/FeatureScreen";
+import { featureRoutes } from "@/app/routes";
+import { useRegistry } from "@/app/useFeatures";
 
 // 경로별 코드 분할 — 첫 화면(로그인·입력)만 먼저 받는다.
 const Login = lazy(() => import("@/routes/Login"));
 const Home = lazy(() => import("@/routes/Home"));
-const Guide = lazy(() => import("@/routes/Guide"));
 const Idea = lazy(() => import("@/routes/Idea"));
 const Precheck = lazy(() => import("@/routes/Precheck"));
 const Clarify = lazy(() => import("@/routes/Clarify"));
 const Brief = lazy(() => import("@/routes/Brief"));
-const Runs = lazy(() => import("@/routes/Runs"));
 const RunLayout = lazy(() => import("@/routes/run/RunLayout"));
 const Progress = lazy(() => import("@/routes/run/Progress"));
 const Draft = lazy(() => import("@/routes/run/Draft"));
@@ -24,30 +24,23 @@ const SubmitCheck = lazy(() => import("@/routes/run/SubmitCheck"));
 const RunIdea = lazy(() => import("@/routes/run/RunIdea"));
 const RunPrecheck = lazy(() => import("@/routes/run/RunPrecheck"));
 const Search = lazy(() => import("@/routes/Search"));
-const Sources = lazy(() => import("@/routes/Sources"));
 
-function Fallback() {
-  return (
-    <div className="min-h-64 py-6">
-      <SkeletonBlock lines={4} />
-    </div>
-  );
-}
-
+/** 화면 등록 — 제안서 작성 흐름(`/new…`, `/runs/:id/…`)과 홈·자료 검색은 여기에, 그 밖의 화면은 각 기능의
+ *  `features/<기능>/feature.tsx` 가 등록하고(기능 등록 틀, ADR 0091) 아래 `featureRoutes` 한 군데에서 펼친다.
+ *  접근 제어(`auth`)와 서버 기능 스위치는 화면마다 `FeatureScreen` 이 본다. */
 export default function App() {
+  const registry = useRegistry();
   return (
-    <Suspense fallback={<Fallback />}>
+    <Suspense fallback={<ScreenFallback />}>
       <Routes>
         <Route element={<Layout />}>
           <Route path="/login" element={<Login />} />
           <Route index element={<Home />} />
-          <Route path="/guide" element={<Guide />} />
           <Route element={<RequireAuth />}>
             <Route path="/new" element={<Idea />} />
             <Route path="/new/precheck" element={<Precheck />} />
             <Route path="/new/brief" element={<Brief />} />
             <Route path="/new/clarify" element={<Clarify />} />
-            <Route path="/runs" element={<Runs />} />
             <Route path="/runs/:id" element={<RunLayout />}>
               <Route index element={<Progress />} />
               <Route path="idea" element={<RunIdea />} />
@@ -60,8 +53,8 @@ export default function App() {
               <Route path="finalize" element={<Finalize />} />
             </Route>
             <Route path="/search" element={<Search />} />
-            <Route path="/sources" element={<Sources />} />
           </Route>
+          {featureRoutes(registry.routes)}
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>

@@ -10,7 +10,7 @@ test.describe("화면 틀 (레인 1)", () => {
   test("로그인 전 홈 → 홈의 로그인 카드로 로그인 → 사이드바에 로그인 종류·건수", async ({ page }) => {
     await page.goto("/");
     // 처음부터 사이드바 + 홈, 로그인 전에는 개인 데이터(건수) 없음
-    await expect(sidebar(page).getByRole("link", { name: "연구 작업실" })).toBeVisible();
+    await expect(sidebar(page).getByRole("link", { name: "연구작업실" })).toBeVisible();
     await expect(page.getByRole("group", { name: "로그인 전" })).toBeVisible();
     await expect(page.getByLabel(/^\d+건$/)).toHaveCount(0);
     const main = page.getByRole("main");
@@ -78,7 +78,7 @@ test.describe("화면 틀 (레인 1)", () => {
     await expect(crumbs(page).locator('[aria-current="page"]')).toHaveText("자료 현황");
 
     await expect(page.getByRole("link", { name: "작성 가이드" }).first()).toHaveAttribute("href", "/guide");
-    await expect(nav.getByRole("link", { name: "연구 작업실" })).toHaveAttribute("href", "/");
+    await expect(nav.getByRole("link", { name: "연구작업실" })).toHaveAttribute("href", "/");
     await nav.getByRole("link", { name: "새 제안서" }).click();
     await expect(page).toHaveURL(/\/new$/);
     await expectNoInternalIds(page);
