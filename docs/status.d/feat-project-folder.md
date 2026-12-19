@@ -22,6 +22,23 @@
 - 내 과제: 제안서마다 과제 하나(제목 = 제안서 제목). 과제 폴더: 단계(제안→검토→계획→수행→완료), 착수일·완료예정일,
   기한(완료예정일 하나), 문서(제안서 한 건 — [열기] → 제안서 화면). 동작 버튼·패널은 뒤따르는 기능이 등록한다.
 
+## 시험
+- pytest 3,675 → 3,846(+171): `tests/domain/test_project_rules.py`(54 — 단계 표·id·기한·버전·권한),
+  `tests/adapters/test_project_store.py`(56 — 구현 3개 동작 일치, 700/600, `_` 폴더, 경로 탈출, purge·백업 묶음),
+  `tests/application/test_project_manager.py`(11 — 격리·멱등·되돌리기·제안서 파일 해시),
+  `tests/entrypoints/test_projects_api.py`(13 — 전 경로·사번/공용/관리자·CSRF·본문 상한·hwpx 재파싱·스위치 off),
+  `tests/entrypoints/test_api_extensions.py`(12 — 임시 패키지 본보기 확장), `tests/entrypoints/test_cli_projects.py`(3),
+  `tests/domain/test_guest_cap.py`(+21 규약), `tests/adapters/test_port_conformance.py`(+1).
+- vitest 508 → 539(+31): `features/projects/projects.test.tsx`(17), `app/registry.test.ts`(+9)·`access.test.tsx`(+4, 기존 6건은
+  화면이 스위치를 기다리게 된 데 맞춰 `findBy…` 로)·`menu.test.tsx`(+1), `frame.test.tsx`(+2, 메뉴 이름).
+- e2e 80 → 87(+7 `e2e/projects.spec.ts`): 제안서 → 내 과제 → 폴더 → 제안서 열기·날짜 → 다음 기한, 새 과제·제목·지우기,
+  390·360px, 공용 계정, 스위치 off(응답 가로채기)·조회 실패. "내 제안서"에 기대던 11개 spec 을 "내 과제"에 맞춤.
+  `keyboard.spec.ts` "Esc 로 대화상자 닫기"는 종전에 늘 건너뛰었는데(목록에서 작성 번호 링크를 찾지 못함) 최근 제안서를
+  API 로 찾아 가게 고쳐 이제 돈다. `precheck-series.spec.ts` 는 이 맥에서만 실패하는 기존 문제 그대로.
+- 캡처(가짜 모드): `docs/history/screens/2026-12-19-projects-list.png`·`…-project-folder.png`·`…-project-folder-mobile.png`.
+- 양식 원본 모드: dev 클론 데이터의 원본 9종으로 `GET /v1/docs/{id}/hwpx` 가 200 을 내는 것을 로컬에서 한 번 확인했다
+  (자동 시험은 원본 없이 정리본 모드).
+
 ## 다음 작업이 알아 둘 것
 - **기능 하나를 더하는 법** — `docs/architecture.md` §4.33 의 표. 본보기는 `tests/entrypoints/test_api_extensions.py` 의
   `COMPOSE_NOTES`·`ROUTES_NOTES`(임시 패키지로 주입하는 시험 — 기능 시험도 같은 fixture 모양을 쓸 수 있다:

@@ -168,7 +168,10 @@ for (const width of [390, 360]) {
     }
     await expectNoRunWord(page);
     await expectNoInternalIds(page);
-    if (width === 390) await shot(page, "project-folder-mobile");
+    if (width === 390 && SHOTS) {
+      await page.waitForTimeout(9_000); // 제안서를 만들며 뜬 알림이 걷힌 뒤 캡처 (캡처할 때만 기다린다)
+      await shot(page, "project-folder-mobile");
+    }
   });
 }
 
