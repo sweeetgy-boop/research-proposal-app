@@ -2608,6 +2608,39 @@ export interface components {
             desired?: components["schemas"]["CardText"];
         };
         /**
+         * FeedbackIn
+         * @description POST /v1/runs/{id}/feedback — 만족도 1~5 + 한 줄(200자, 이메일·전화 금지). 마무리 뒤에만.
+         */
+        FeedbackIn: {
+            /** Score */
+            score: number;
+            /**
+             * Comment
+             * @default
+             */
+            comment?: string;
+        };
+        /**
+         * FeedbackReportIn
+         * @description 접수 한 건 — 글 길이·종류는 규칙이 다시 본다(여기 상한은 몸통 크기만 막는다).
+         */
+        FeedbackReportIn: {
+            /** Kind */
+            kind: string;
+            /** Text */
+            text: string;
+            /**
+             * Path
+             * @default
+             */
+            path?: string;
+            /**
+             * Screen
+             * @default
+             */
+            screen?: string;
+        };
+        /**
          * FigureActionIn
          * @description POST /v1/runs/{id}/figures/{fid} — 그림 카드 동작 ([G]). words→request, texts→texts 필수.
          */
@@ -4277,39 +4310,6 @@ export interface components {
             note?: string;
             /** Base Version */
             base_version?: number | null;
-        };
-        /**
-         * FeedbackIn
-         * @description 접수 한 건 — 글 길이·종류는 규칙이 다시 본다(여기 상한은 몸통 크기만 막는다).
-         */
-        rra__entrypoints__api__ext__feedback__FeedbackIn: {
-            /** Kind */
-            kind: string;
-            /** Text */
-            text: string;
-            /**
-             * Path
-             * @default
-             */
-            path?: string;
-            /**
-             * Screen
-             * @default
-             */
-            screen?: string;
-        };
-        /**
-         * FeedbackIn
-         * @description POST /v1/runs/{id}/feedback — 만족도 1~5 + 한 줄(200자, 이메일·전화 금지). 마무리 뒤에만.
-         */
-        rra__entrypoints__api__schemas__FeedbackIn: {
-            /** Score */
-            score: number;
-            /**
-             * Comment
-             * @default
-             */
-            comment?: string;
         };
     };
     responses: never;
@@ -7370,7 +7370,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["rra__entrypoints__api__schemas__FeedbackIn"];
+                "application/json": components["schemas"]["FeedbackIn"];
             };
         };
         responses: {
@@ -8296,7 +8296,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["rra__entrypoints__api__ext__feedback__FeedbackIn"];
+                "application/json": components["schemas"]["FeedbackReportIn"];
             };
         };
         responses: {

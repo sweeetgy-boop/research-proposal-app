@@ -4196,7 +4196,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/rra__entrypoints__api__schemas__FeedbackIn"
+                "$ref": "#/components/schemas/FeedbackIn"
               }
             }
           }
@@ -5337,7 +5337,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/rra__entrypoints__api__ext__feedback__FeedbackIn"
+                "$ref": "#/components/schemas/FeedbackReportIn"
               }
             }
           },
@@ -6764,6 +6764,63 @@
         "type": "object",
         "title": "Facets",
         "description": "항목 나누기 — 현상 / 대상 / 장소 / 원인 / 피해 / 원하는 결과.\n\nplace(장소)는 유추 질의·공유 문제어에서 **빼는** 말이다(예: 철도역사·승강장)."
+      },
+      "FeedbackIn": {
+        "properties": {
+          "score": {
+            "type": "integer",
+            "maximum": 5.0,
+            "minimum": 1.0,
+            "title": "Score"
+          },
+          "comment": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Comment",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "score"
+        ],
+        "title": "FeedbackIn",
+        "description": "POST /v1/runs/{id}/feedback — 만족도 1~5 + 한 줄(200자, 이메일·전화 금지). 마무리 뒤에만."
+      },
+      "FeedbackReportIn": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "maxLength": 10,
+            "title": "Kind"
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 20000,
+            "title": "Text"
+          },
+          "path": {
+            "type": "string",
+            "maxLength": 2000,
+            "title": "Path",
+            "default": ""
+          },
+          "screen": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Screen",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "text"
+        ],
+        "title": "FeedbackReportIn",
+        "description": "접수 한 건 — 글 길이·종류는 규칙이 다시 본다(여기 상한은 몸통 크기만 막는다)."
       },
       "FigureActionIn": {
         "properties": {
@@ -10298,63 +10355,6 @@
         "type": "object",
         "title": "WorkingIn",
         "description": "PUT /v1/runs/{id}/draft/working — 서버 작업 사본(섹션별 문장 목록 또는 통문). 버전 아님."
-      },
-      "rra__entrypoints__api__ext__feedback__FeedbackIn": {
-        "properties": {
-          "kind": {
-            "type": "string",
-            "maxLength": 10,
-            "title": "Kind"
-          },
-          "text": {
-            "type": "string",
-            "maxLength": 20000,
-            "title": "Text"
-          },
-          "path": {
-            "type": "string",
-            "maxLength": 2000,
-            "title": "Path",
-            "default": ""
-          },
-          "screen": {
-            "type": "string",
-            "maxLength": 500,
-            "title": "Screen",
-            "default": ""
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "kind",
-          "text"
-        ],
-        "title": "FeedbackIn",
-        "description": "접수 한 건 — 글 길이·종류는 규칙이 다시 본다(여기 상한은 몸통 크기만 막는다)."
-      },
-      "rra__entrypoints__api__schemas__FeedbackIn": {
-        "properties": {
-          "score": {
-            "type": "integer",
-            "maximum": 5.0,
-            "minimum": 1.0,
-            "title": "Score"
-          },
-          "comment": {
-            "type": "string",
-            "maxLength": 200,
-            "title": "Comment",
-            "default": ""
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "score"
-        ],
-        "title": "FeedbackIn",
-        "description": "POST /v1/runs/{id}/feedback — 만족도 1~5 + 한 줄(200자, 이메일·전화 금지). 마무리 뒤에만."
       }
     }
   }
