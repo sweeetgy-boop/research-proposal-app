@@ -167,5 +167,20 @@ forbidden_modules = ["rra.adapters.runs", "rra.adapters.persistence", "rra.adapt
                      "rra.adapters.rendering", "rra.adapters.sources", "rra.adapters.photos",
                      "rra.adapters.auth", "httpx"]
 
+[[tool.importlinter.contracts]]
+name = "slides renderer never reads documents or calls AI"
+type = "forbidden"
+source_modules = ["rra.adapters.rendering.slides_pptx"]
+forbidden_modules = ["rra.adapters.runs", "rra.adapters.persistence", "rra.adapters.llm",
+                     "rra.adapters.sources", "rra.adapters.photos", "rra.adapters.auth", "httpx"]
+
+[[tool.importlinter.contracts]]
+name = "share store never reads documents or calls AI"
+type = "forbidden"
+source_modules = ["rra.adapters.shares"]
+forbidden_modules = ["rra.adapters.runs", "rra.adapters.persistence", "rra.adapters.llm",
+                     "rra.adapters.rendering", "rra.adapters.sources", "rra.adapters.photos",
+                     "rra.adapters.auth", "httpx"]
+
 [tool.bandit]
 exclude_dirs = ["tests", ".venv"]

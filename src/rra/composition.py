@@ -4553,6 +4553,7 @@ _FEATURE_BACKUP_DIRS: dict[str, tuple[str, str]] = {
     # 오류·건의 접수 (ADR 0098) — 하위 폴더는 기능의 `REPORTS_DIR` 그대로(아래 함수에서)
     "feedback": ("feedback", "@feedback.REPORTS_DIR"),
     "deadlines": ("deadlines", ""),  # 기한 알림 보낸 기록 (ADR 0096)
+    "shares": ("shares", ""),  # 공유 목록·의견 (ADR 0103)
 }
 
 

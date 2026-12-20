@@ -129,7 +129,10 @@ def test_feature_archive_locations_follow_the_data_folder(tmp_path):
 
     settings = Settings(_env_file=None, data_dir=tmp_path / "data", runs_dir=tmp_path / "runs")
     found = build_feature_archives(settings)
-    assert sorted(found) == ["deadlines", "feedback"]
+    # 기능이 늘면 묶음도 는다 — 정해진 것이 빠지지 않았는지만 본다
+    assert {"deadlines", "feedback", "shares"} <= set(found)
+    assert found["shares"].rel == "shares"
+    assert found["shares"].archive.root == (tmp_path / "data" / "shares")
     assert found["feedback"].rel == "feedback/reports"
     assert found["feedback"].archive.root == (tmp_path / "data" / "feedback" / "reports")
     assert found["deadlines"].rel == "deadlines"
