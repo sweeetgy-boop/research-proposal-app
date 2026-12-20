@@ -90,7 +90,7 @@ export function CriteriaTable({
           <tbody>
             {rows.map((r, i) => (
               <tr key={r.key}>
-                <th scope="row" className={cn(td, "font-medium")}>
+                <th scope="row" className={cn(td, "text-left font-medium")}>
                   {i + 1}. {r.label}
                 </th>
                 <td className={td}>
