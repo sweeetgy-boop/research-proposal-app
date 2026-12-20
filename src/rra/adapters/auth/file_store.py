@@ -5,6 +5,9 @@
                       사번 원문 없음. test_hmacs 는 hmacs 의 부분집합 — 시험 계정(배포 확인용 임시
                       사번, `rra auth staff add --test`) 표시. 키가 없는 옛 파일은 시험 계정 0건.
     auth/guest.json   {"id", "salt", "hash", "n", "r", "p"} — scrypt. 비밀번호 원문 없음.
+    auth/retired_test_owners.json  {"owners": ["staff-<가명 12자>" …]} — 지운 시험 계정의
+                      소유자 키(run 폴더 이름으로 이미 쓰이는 가명). 사용 실적(ADR 0101)이 그 계정이
+                      남긴 기록을 계속 빼려고 둔다. 로그인에는 쓰이지 않는다. 사번·다이제스트 없음.
 
 - 사번·비밀번호 원문은 메서드 인자로만 들어와 다이제스트를 만든 뒤 버린다. 로그 없음.
 - 비교는 secrets.compare_digest. 등록 목록이 비면 직원 로그인은 항상 실패(비활성).
@@ -16,6 +19,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import os
+import re
 import secrets
 import stat
 from collections.abc import Iterable
@@ -24,7 +28,13 @@ from typing import Any
 
 from rra.adapters.runs._fs import DIR_MODE, FILE_MODE, ensure_dir, read_json, write_json
 from rra.application.ports.auth import StaffImportResult
+from rra.domain.rules.auth_policy import STAFF_PSEUDONYM_HEX
 from rra.domain.rules.staff_roster import normalize_staff_no
+
+STAFF_OWNER_PREFIX = "staff-"  # auth_policy.run_user — `staff:` 의 `:` 가 `-` 로
+RETIRED_FILE = "retired_test_owners.json"
+MAX_RETIRED = 10_000
+_STAFF_OWNER = re.compile(r"staff-[0-9a-f]{12}")
 
 SECRET_BYTES = 32
 SCRYPT_N = 2**14
@@ -99,6 +109,38 @@ class FileAuthStore:
             body["test_hmacs"] = test_hmacs
         write_json(self._staff_file(), body)
 
+    @staticmethod
+    def _owner_key(digest: str) -> str:
+        """다이제스트 → 소유자 키(`staff-<앞 12자>`, run 폴더 이름)."""
+        return STAFF_OWNER_PREFIX + digest.lower()[:STAFF_PSEUDONYM_HEX]
+
+    def _load_retired(self) -> set[str]:
+        path = self._ensure() / RETIRED_FILE
+        if not path.exists():
+            return set()
+        data = read_json(path)
+        owners = data.get("owners") if isinstance(data, dict) else None
+        return {str(o) for o in (owners or []) if isinstance(o, str) and _STAFF_OWNER.fullmatch(o)}
+
+    def _save_retired(self, owners: set[str]) -> None:
+        write_json(self._ensure() / RETIRED_FILE, {"owners": sorted(owners)[:MAX_RETIRED]})
+
+    def _retire(self, digests: Iterable[str]) -> None:
+        """시험 표시가 있던 사번을 지울 때 — 그 소유자 키를 '지운 시험 계정' 목록에 남긴다."""
+        keys = {self._owner_key(d) for d in digests}
+        if keys:
+            retired = self._load_retired()
+            if not keys <= retired:
+                self._save_retired(retired | keys)
+
+    def _revive(self, digests: Iterable[str]) -> None:
+        """같은 사번을 일반 계정으로 다시 등록하면 목록에서 뺀다 — 그 뒤의 활동은 실제 사용으로
+        센다."""
+        keys = {self._owner_key(d) for d in digests}
+        retired = self._load_retired()
+        if keys & retired:
+            self._save_retired(retired - keys)
+
     def _digest(self, staff_no: str, secret: bytes | None = None) -> str:
         """정규화(공백·하이픈 제거) 뒤 HMAC. 등록·조회·일괄 등록·로그인이 같은 규칙을 쓴다."""
         message = normalize_staff_no(staff_no).encode("utf-8")
@@ -128,6 +170,8 @@ class FileAuthStore:
         if test:
             marks.add(digest)
         self._save_staff([*current, digest], marks)
+        if not test:
+            self._revive([digest])
         return True
 
     def remove_staff(self, staff_no: str) -> bool:
@@ -135,7 +179,10 @@ class FileAuthStore:
         current = self._load_staff()
         if digest not in current:
             return False
-        self._save_staff([h for h in current if h != digest], self._load_test() - {digest})
+        marks = self._load_test()
+        self._save_staff([h for h in current if h != digest], marks - {digest})
+        if digest in marks:
+            self._retire([digest])
         return True
 
     def staff_count(self) -> int:
@@ -152,6 +199,29 @@ class FileAuthStore:
 
     def test_staff_count(self) -> int:
         return len(self._load_test())
+
+    def is_test_owner(self, owner_key: str) -> bool:
+        """소유자 키(`staff-<가명 12자>`, run 폴더 이름)가 시험 계정의 것인가 — 지금 시험 표시된
+        사번이거나, 시험 표시된 채 지운 사번(`retired_test_owners.json`)이면 True. 사용 실적 집계
+        (ADR 0101)가 시험 계정을 뺄 때 쓴다. 답은 참·거짓뿐(다이제스트를 내보내지 않는다)."""
+        if not isinstance(owner_key, str) or not _STAFF_OWNER.fullmatch(owner_key):
+            return False
+        found = False
+        keys = [self._owner_key(h) for h in self._load_test()] + sorted(self._load_retired())
+        for key in keys:  # 전부 비교 — is_test_staff 와 같은 방식
+            if secrets.compare_digest(key, owner_key):
+                found = True
+        return found
+
+    def mark_test_owner(self, owner_key: str) -> bool:
+        """이미 지운 시험 계정의 소유자 키를 손으로 목록에 더한다(`rra auth staff mark-test-owner`).
+        새로 더했으면 True, 이미 시험 계정이면 False. 소유자 키 꼴이 아니면 ValueError."""
+        if not isinstance(owner_key, str) or not _STAFF_OWNER.fullmatch(owner_key):
+            raise ValueError("사번 계정의 소유자 키가 아닙니다.")
+        if self.is_test_owner(owner_key):
+            return False
+        self._save_retired(self._load_retired() | {owner_key})
+        return True
 
     def import_staff(
         self, staff_nos: Iterable[str], *, replace: bool = False, dry_run: bool = False
@@ -171,7 +241,10 @@ class FileAuthStore:
         if len(merged) > MAX_STAFF:
             raise ValueError(f"등록 사번이 상한({MAX_STAFF}건)을 넘습니다.")
         if not dry_run:
+            marks = self._load_test()
             self._save_staff(sorted(merged))
+            self._retire(marks - merged)  # 바꾸기로 빠진 시험 계정
+            self._revive(incoming - marks)  # 일반 계정으로 (다시) 들어온 사번
         return StaffImportResult(added=added, existing=existing, removed=removed, saved=not dry_run)
 
     # ── 공용 계정 ───────────────────────────────────────
