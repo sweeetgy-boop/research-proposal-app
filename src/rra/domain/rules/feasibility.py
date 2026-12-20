@@ -179,6 +179,9 @@ class Grounds:
         keys = frozenset(spec.keys())
         filled = frozenset(k for k in keys if pv.filled(proposal, k))
         allowed = pv.all_texts(proposal) + [r.title for r in rows]
+        amount = pv.item_text(proposal, "budget_amount")
+        if amount:  # 금액 칸은 천원 단위 숫자만 — 단위를 붙인 표기도 같은 값으로 본다
+            allowed.append(f"{amount}천원")
         return cls(keys, filled, {row_ref(i): r.doc_id for i, r in enumerate(rows)}, allowed)
 
 

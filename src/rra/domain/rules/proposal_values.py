@@ -146,9 +146,15 @@ HEADINGS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("strategy_task", ("전략과제",)),
     ("objective", ("연구목적",)),
     ("method", ("연구 방법 및 주요내용", "연구방법 및 주요내용", "연구 방법")),
-    ("expected_management", ("기대효과 경영혁신 측면", "경영혁신 측면")),
-    ("expected_technology", ("기대효과 기술혁신 측면", "기술혁신 측면")),
-    ("expected_standing", ("기대효과 대외위상 측면", "대외위상 측면")),
+    (
+        "expected_management",
+        ("기대효과 (경영혁신 측면)", "기대효과 경영혁신 측면", "경영혁신 측면"),
+    ),
+    (
+        "expected_technology",
+        ("기대효과 (기술혁신 측면)", "기대효과 기술혁신 측면", "기술혁신 측면"),
+    ),
+    ("expected_standing", ("기대효과 (대외위상 측면)", "기대효과 대외위상 측면", "대외위상 측면")),
     ("utilization", ("실용화 계획",)),
     ("overlap_review", ("특이사항",)),
     ("department", ("제안부서",)),
