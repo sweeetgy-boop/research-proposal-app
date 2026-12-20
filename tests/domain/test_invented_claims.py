@@ -133,3 +133,39 @@ def test_facts_and_terms_widen_what_is_allowed():
     assert invented("한국철도공사와 협력해 점검함.", ORIGINAL) == "org"
     assert invented("한국철도공사와 협력해 점검함.", ORIGINAL, terms=["한국철도공사"]) is None
     assert invented("SRT 구간을 점검함.", ORIGINAL, terms=["SRT"]) is None
+
+
+# ── 조사가 붙은 한글 수사 (2026-12-21, B2 검토에서 드러남) ──────────
+import pytest as _pytest  # noqa: E402
+
+
+@_pytest.mark.parametrize(
+    "text",
+    [
+        "특허 두 건을 확보한 실적이 있음.",
+        "점검 시간이 두 배로 줄어듦.",
+        "세 가지씩 점검함.",
+        "사십 건을 처리함.",
+        "고장이 세 번이나 줄었음.",
+    ],
+)
+def test_korean_counts_with_particles_are_caught(text):
+    from rra.domain.rules.invented_claims import invented
+
+    assert invented(text, ["원문에는 이런 수가 없다"]) == "korean_number"
+
+
+@_pytest.mark.parametrize(
+    "text",
+    ["한 해에 걸쳐 시범 운영함.", "일 년에 걸쳐 점검함.", "새 장치를 개발함.", "두 단계로 나눔."],
+)
+def test_ordinary_words_are_not_counts(text):
+    from rra.domain.rules.invented_claims import korean_numbers
+
+    assert korean_numbers(text) == []
+
+
+def test_counts_in_the_allowed_text_pass():
+    from rra.domain.rules.invented_claims import invented
+
+    assert invented("특허 두 건을 확보함.", ["지난 과제에서 특허 두 건을 확보한 바 있음"]) is None

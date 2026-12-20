@@ -239,20 +239,6 @@ def _basis(value: Any) -> list[str] | None:
     return None
 
 
-# 조사가 붙은 한글 수사("특허 두 건을", "두 배로") — 공용 규칙(`invented_claims.KOREAN_NUMBER`)은
-# 단위 바로 뒤에 한글이 오면 보지 않아 이 꼴을 놓친다. 공용 규칙이 고쳐지면 이 보조 검사는 지운다.
-_KO_COUNT = re.compile(
-    r"(?<![가-힣])(?:한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|스무|수십|수백|수천|수만)\s*"
-    r"(?:배|건|회|개|명|대|곳|가지|번|차례|개소)"
-    r"(?=을|를|이|가|은|는|으로|로|의|에|과|와|도|만|씩|가량|정도|\s|[.,]|$)"
-)
-
-
-def _counted_words_missing(text: str, allowed: Sequence[str]) -> bool:
-    hay = "".join(" ".join(allowed).split())
-    return any("".join(m.group(0).split()) not in hay for m in _KO_COUNT.finditer(text))
-
-
 def checked_sentence(
     item: Any, grounds: Grounds, *, within: Collection[str] | None = None
 ) -> tuple[str, list[str]] | None:
@@ -280,8 +266,6 @@ def checked_sentence(
         return None
     # 지어낸 출처·한글 수사·기관/회사·정책/법령 이름·실적형 표현 — 근거 항목 글에 없으면 버린다
     if invented(text, allowed, terms=grounds.terms) is not None:
-        return None
-    if _counted_words_missing(text, allowed):
         return None
     return text, keys
 
