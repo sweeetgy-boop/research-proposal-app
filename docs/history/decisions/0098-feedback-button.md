@@ -56,19 +56,26 @@
   - `inbox_title(view)` — 관리자 알림함 한 줄 "오류 접수 — <화면 이름>"(쓴 글은 넣지 않는다).
   - `intake_block(sent_at, now, settings)` — 같은 사람의 **접수 자체**의 도배 방지: 마지막 접수 뒤 `min_interval_seconds`(10초)가
     지나야(딱 그 시각이면 받는다), 지난 24시간 `per_day`(50건) 미만일 때. 읽을 수 없는 시각·앞으로의 시각은 "방금"으로 치지
-    않는다(시계가 뒤로 가도 막히지 않는다). `retry_after` 는 10초 또는 3600초.
+    않는다(시계가 뒤로 가도 막히지 않는다). `retry_after` 는 10초 또는 3600초. 하루 상한 안내는 규칙과 같게 "지난 24시간 …
+    한 시간쯤 뒤에 다시"("내일"이 아니다).
+  - `intake_key(owner, account, session)` — 간격·하루 건수를 세는 키. 사번·관리자는 소유자 키, **공용 계정은 소유자 키 +
+    세션 쿠키의 SHA-256 앞 16자**(여럿이 한 계정을 쓰므로 — 보낸 적 없는 사람이 "방금 보낸 것이 접수됐습니다"를 받지 않게).
+    세션 원문은 저장하지 않고 접속 주소는 쓰지 않는다. 저장 칸 `FeedbackReport.intake`(밖으로 내보내지 않는다).
+  - `guest_block(guest_sent, now, settings)` — 공용 계정 **전체**의 지난 24시간 접수가 `guest_per_day`(200건)면 `guest_cap`
+    (세션을 새로 열어 간격을 피하는 도배를 막는다). 메일 묶음(`actor`, 1분 1통)은 계속 계정 기준이다.
   - `count_by_kind(reports, since, until)` — 한국 날짜 기준 양끝 포함 `{"bug": n, "idea": n}`.
-- **설정** `config/feedback.yaml` → `FeedbackSettings{enabled, max_chars, min_interval_seconds, per_day, keep, list_limit}`
+- **설정** `config/feedback.yaml` → `FeedbackSettings{enabled, max_chars, min_interval_seconds, per_day, guest_per_day, keep, list_limit}`
   (모르는 키는 시작할 때 오류).
 
 ### 흐름·저장
 - **포트**(`application/ports/feedback_store.py`, runtime_checkable) `FeedbackStorePort{add(report, keep), items(), set_status(id, status),
-  times_of(owner)}`.
+  times_of(key), guest_times()}`.
 - **서비스**(`application/services/feedback_desk.py FeedbackDesk`) `submit` — 종류·내용 확인 → 경로 가리기·화면 이름 정리 →
   (프로세스 안 잠금 안에서) 접수 간격 판정 → 저장 → **알림 포트에 관리자 알림 한 건**
   `Notification(audience="admin", kind="feedback", title=inbox_title, link="/admin?tab=feedback", actor=<소유자 키>, mail=mail_note)`.
   알림이 예외를 내거나 꺼져 있거나(`NoNotifier` — 빈 목록) 알림 포트가 없어도 접수는 성공이다. `reports(status, limit)`·
-  `totals()`·`set_status`·`count(since, until)` 는 모두 `FeedbackView` 로 내보낸다. AI 를 부르지 않는다.
+  `totals()`·`set_status`·`count(since, until)` 는 모두 **async**(파일 읽기·쓰기는 `asyncio.to_thread`)이고 `FeedbackView`
+  로 내보낸다. AI 를 부르지 않는다.
 - **어댑터** `adapters/feedback/file_store.py FileFeedbackStore` — `parts.data_dir("feedback") / "reports"`(= `data/feedback/reports/`).
   `data/feedback/` 에 이미 있는 선택 기록(`similar_choices.jsonl`)·카드 수정 짝(`card_edits.jsonl`)과 섞이지 않게 **하위 폴더만**
   쓰고 그 밖의 파일은 건드리지 않는다. 폴더 700·파일 600, 같은 폴더의 임시 파일 → 바꿔치기, 폴더 잠금(flock). 최근 `keep`(5000)건.
@@ -106,8 +113,8 @@
 ## 결과
 - 메일은 알림 포트가 뒤에서 보낸다 — 접수 응답은 메일을 기다리지 않는다. 같은 사람이 1분 안에 두 번 접수하면 접수·관리자 알림함은
   2건, 메일은 1통. 메일이 실패하면 실패 기록(시각·종류·오류 종류) + 한 번 다시.
-- 공용 계정은 여럿이 한 계정을 쓰므로 접수 간격(10초)·하루 상한(50건)·메일 1분 1통을 **함께** 쓴다.
-- B8(사용 실적)은 `ctx.services["feedback"].count(since, until)`(또는 `GET /v1/admin/feedback/summary`)로 건수를 읽는다.
+- 공용 계정은 접수 간격(10초)·하루 상한(50건)을 **세션마다** 세고, 계정 전체에 하루 200건 상한이 있다. 메일 1분 1통은 계정 기준.
+- B8(사용 실적)은 `await ctx.services["feedback"].count(since, until)`(또는 `GET /v1/admin/feedback/summary`)로 건수를 읽는다.
 
 ## 되돌리기
 - `config/feedback.yaml enabled: false` 한 줄 + API 재시작 — 단추·메뉴·관리자 탭이 숨고 두 접두어는 404. 남은 접수 파일은 그대로.

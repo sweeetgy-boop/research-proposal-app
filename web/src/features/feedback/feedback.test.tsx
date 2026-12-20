@@ -73,6 +73,17 @@ describe("단추 자리 — 아래에 붙은 막대 위로", () => {
     expect(clearBottom(null, 10, (_x, y) => (y < height - 16 && y > height - 60 ? [bar] : [plain]))).toBeGreaterThanOrEqual(60 + BAR_GAP);
   });
 
+  it("sticky 막대(④ 저장 막대처럼 화면 아래에 붙은 것)도 피한다 — 실제 계산된 position 으로 본다", () => {
+    const sticky = document.createElement("div");
+    sticky.style.position = "sticky";
+    const relative = document.createElement("div");
+    relative.style.position = "relative";
+    document.body.append(sticky, relative);
+    const height = window.innerHeight;
+    expect(clearBottom(null, 10, (_x, y) => (y > height - 90 ? [sticky, relative] : [relative]))).toBeGreaterThanOrEqual(90 + BAR_GAP);
+    expect(clearBottom(null, 10, () => [relative])).toBe(BASE_GAP); // relative·static 은 덮개가 아니다
+  });
+
   it("고정된 틀 안의 것(알림 쪽지 등)도 덮개로 본다", () => {
     const child = document.createElement("span");
     bar.append(child);

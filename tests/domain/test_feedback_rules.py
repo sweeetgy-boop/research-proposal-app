@@ -154,6 +154,8 @@ def test_mail_note_takes_only_the_view_without_owner():
     assert "owner" not in FeedbackView.model_fields
     with pytest.raises(ValidationError):
         FeedbackView(**{**view().model_dump(), "owner": "staff-0123456789ab"})
+    with pytest.raises(ValidationError):
+        FeedbackView(**{**view().model_dump(), "intake": "guest-e2e#0123"})
     report = FeedbackReport(**{**view().model_dump(), "owner": "staff-0123456789ab"})
     body = "\n".join([*(n := rules.mail_note(report.view())).lines, n.subject])
     assert "staff-0123456789ab" not in body and "0123456789ab" not in body
@@ -212,6 +214,30 @@ def test_intake_ignores_unreadable_and_future_times_for_spacing():
         rules.intake_block([ago(1)], NOW, SET.model_copy(update={"min_interval_seconds": 0}))
         is None
     )
+
+
+def test_guest_block_and_intake_key():
+    cap = SET.model_copy(update={"guest_per_day": 2})
+    assert rules.guest_block([ago(10)], NOW, cap) is None
+    assert rules.guest_block([ago(10), ago(20)], NOW, cap) == "guest_cap"
+    assert rules.guest_block([ago(10), ago(24 * 3600)], NOW, cap) is None
+    assert rules.retry_after("guest_cap", cap) == 3600
+    assert rules.intake_key("staff-0123456789ab", "staff", "s1") == "staff-0123456789ab"
+    assert rules.intake_key("local", "admin", "s1") == "local"
+    assert rules.intake_key("guest-e2e", "guest", None) == "guest-e2e"
+    key = rules.intake_key("guest-e2e", "guest", "secret-session-value")
+    assert key.startswith("guest-e2e#") and len(key) == len("guest-e2e#") + 16
+    assert "secret" not in key and key != rules.intake_key("guest-e2e", "guest", "other")
+
+
+def test_block_messages_match_the_rule():
+    """하루 상한은 지난 24시간으로 센다 — '내일' 이 아니라 한 시간 뒤(Retry-After 3600)."""
+    for reason in ("daily_cap", "guest_cap"):
+        assert (
+            "내일" not in rules.BLOCK_MESSAGES[reason]
+            and "한 시간쯤" in rules.BLOCK_MESSAGES[reason]
+        )
+        assert rules.retry_after(reason, SET) == 3600
 
 
 def test_retry_after():

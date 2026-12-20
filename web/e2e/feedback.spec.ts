@@ -8,7 +8,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { createRun, expectNoRunWord, login, loginGuest, loginStaff, mainNav, STAFF_NO } from "./helpers";
+import { createRun, expectNoRunWord, login, loginGuest, loginStaff, mainNav, STAFF_NO, waitFiguresDone } from "./helpers";
 import { expectNoInternalIds } from "./helpers-text";
 
 const SHOTS = process.env.RRA_FEEDBACK_SHOTS ?? "";
@@ -149,6 +149,16 @@ test.describe("오류·건의 단추", () => {
     await expect(dialog(page).getByTestId("feedback-screen")).toHaveText("내 과제 › ③ 초안 보기");
     const text = `초안 화면 시험 오류 ${STAMP}`;
     await send(page, text);
+
+    // ④ 직접 수정 — 저장 막대(sticky)와 단계 이동 막대 위에, [새 버전으로 저장] 을 가리지 않는다(1280·390px)
+    await waitFiguresDone(page, runId);
+    await page.goto(`/runs/${runId}/edit`);
+    const saveButton = page.getByRole("button", { name: /새 버전으로 저장/ });
+    await expect(page.getByTestId("save-bar")).toBeVisible();
+    await expectClear(page, [saveButton]);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.getByTestId("save-bar")).toBeVisible();
+    await expectClear(page, [saveButton]);
 
     const admin = await browser.newPage();
     await login(admin);

@@ -26,6 +26,7 @@ from rra.domain.rules import feedback as rules
 NEEDS_PROJECTS = False  # 과제 폴더가 꺼져 있어도 오류·건의는 산다
 PREFIXES = ("/v1/feedback", "/v1/admin/feedback")  # 꺼졌을 때 404 로 막는 주소
 
+SESSION_COOKIE = "rra_session"
 NOT_FOUND = "접수 건을 찾을 수 없습니다."
 BAD_RANGE = "기간이 맞지 않습니다. 시작일이 끝일보다 늦습니다."
 
@@ -82,6 +83,9 @@ def register(app, ctx) -> None:
                 text=body.text,
                 path=body.path,
                 screen=body.screen,
+                session=request.cookies.get(
+                    SESSION_COOKIE
+                ),  # 공용 계정 접수 키용 — 서비스가 해시만 쓴다
             )
         except rules.FeedbackRejected as exc:
             return ctx.problem(422, exc.message, code=f"feedback_{exc.reason}")
@@ -98,8 +102,8 @@ def register(app, ctx) -> None:
         limit: int | None = Query(default=None, ge=1, le=1000),
     ) -> dict[str, Any]:
         ctx.require_admin(request)
-        rows = desk.reports(status=status, limit=limit)
-        return {"items": [report_view(ctx, row) for row in rows], "counts": desk.totals()}
+        rows = await desk.reports(status=status, limit=limit)
+        return {"items": [report_view(ctx, row) for row in rows], "counts": await desk.totals()}
 
     @app.get(f"{admin}/summary")
     async def summary(request: Request, since: date | None = None, until: date | None = None):
@@ -107,12 +111,12 @@ def register(app, ctx) -> None:
         ctx.require_admin(request)
         if since is not None and until is not None and since > until:
             return ctx.problem(422, BAD_RANGE)
-        return desk.count(since, until)
+        return await desk.count(since, until)
 
     @app.post(f"{admin}/{{feedback_id}}/status")
     async def set_status(request: Request, feedback_id: str, body: StatusIn):
         ctx.require_admin(request)
-        changed = desk.set_status(feedback_id, body.status)
+        changed = await desk.set_status(feedback_id, body.status)
         if changed is None:
             return ctx.problem(404, NOT_FOUND)
         return report_view(ctx, changed)

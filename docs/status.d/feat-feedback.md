@@ -10,9 +10,9 @@
 - 스위치 `config/feedback.yaml enabled`, 과제 폴더가 꺼져도 산다(`NEEDS_PROJECTS = False`).
 
 ## 다른 기능이 쓰는 법
-- 사용 실적(B8): `ctx.services["feedback"].count(since: date | None, until: date | None) -> {"bug": n, "idea": n}`(한국 날짜, 양끝 포함)
+- 사용 실적(B8): `await ctx.services["feedback"].count(since: date | None, until: date | None) -> {"bug": n, "idea": n}`(async, 한국 날짜, 양끝 포함)
   — 기능이 꺼져 있으면 `"feedback" not in ctx.services`. REST 로는 `GET /v1/admin/feedback/summary?since=YYYY-MM-DD&until=YYYY-MM-DD`.
 
 ## 남은 것
 - 백업 묶음에 `data/feedback/reports/` 가 들지 않는다(메인 몫).
-- 공용 시험 두 곳이 지금 메뉴 목록을 정확히 적고 있어 "오류·건의" 메뉴가 생기면 깨진다(메인 몫 — PR 본문에 조각).
+- 공용 계정은 접수 간격·하루 상한을 세션(쿠키 해시)마다 세고, 계정 전체에 하루 200건 상한(`guest_per_day`).

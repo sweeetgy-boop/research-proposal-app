@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections.abc import Iterable, Sequence
 from datetime import UTC, date, datetime, timedelta, timezone
@@ -42,6 +43,9 @@ class FeedbackSettings(BaseModel):
     max_chars: int = Field(default=MAX_TEXT, ge=10, le=MAX_TEXT)  # 내용 글자 수 상한
     min_interval_seconds: int = Field(default=10, ge=0, le=3600)  # 같은 사람의 접수 간격
     per_day: int = Field(default=50, ge=1, le=10_000)  # 같은 사람이 24시간에 보낼 수 있는 건수
+    # 공용 계정 전체가 24시간에 보낼 수 있는 건수 — 공용 계정은 세션마다 따로 세므로 계정 전체에도
+    # 상한을 둔다
+    guest_per_day: int = Field(default=200, ge=1, le=100_000)
     keep: int = Field(default=5000, ge=10, le=100_000)  # 남기는 최근 건수
     list_limit: int = Field(default=200, ge=1, le=1000)  # 관리자 목록 한 번에 보이는 건수
 
@@ -255,10 +259,17 @@ def inbox_title(view: FeedbackView) -> str:
 
 
 # ── 접수 간격 (도배 방지) ──────────────────────────────────
-BlockReason = Literal["too_soon", "daily_cap"]
+BlockReason = Literal["too_soon", "daily_cap", "guest_cap"]
+# 하루 상한은 "지난 24시간" 으로 센다 — 안내도 그 규칙대로(한 시간 뒤 다시, 응답 Retry-After 3600)
 BLOCK_MESSAGES: dict[str, str] = {
     "too_soon": "방금 보낸 것이 접수됐습니다. 잠시 뒤에 다시 보내 주십시오.",
-    "daily_cap": "오늘 보낼 수 있는 건수를 넘었습니다. 내일 다시 보내 주십시오.",
+    "daily_cap": (
+        "지난 24시간 동안 보낼 수 있는 건수를 넘었습니다. 한 시간쯤 뒤에 다시 보내 주십시오."
+    ),
+    "guest_cap": (
+        "공용 계정으로 지난 24시간 동안 들어온 접수가 많습니다. 한 시간쯤 뒤에 다시 보내 주시거나 "
+        "사번으로 로그인해 주십시오."
+    ),
 }
 DAY = timedelta(hours=24)
 
@@ -294,6 +305,33 @@ def intake_block(
     if recent >= settings.per_day:
         return "daily_cap"
     return None
+
+
+def guest_block(
+    guest_sent: Iterable[str], now: datetime, settings: FeedbackSettings
+) -> BlockReason | None:
+    """공용 계정 전체의 지난 24시간 접수가 `guest_per_day` 건이면 "guest_cap". 공용 계정은 여럿이
+    한 계정을 쓰므로 간격·하루 건수는 세션마다 세고(`intake_key`), 계정 전체는 이 넉넉한 상한으로
+    막는다."""
+    recent = 0
+    for raw in guest_sent:
+        at = _parse(raw)
+        if at is not None and now - at < DAY:
+            recent += 1
+    return "guest_cap" if recent >= settings.guest_per_day else None
+
+
+SESSION_TAG = 16  # 세션 해시 앞 글자 수
+
+
+def intake_key(owner: str, account: str, session: object = None) -> str:
+    """접수 간격·하루 건수를 세는 키. 사번·관리자는 소유자 키 그대로. 공용 계정은 여럿이 한 계정을
+    쓰므로 소유자 키에 **세션 쿠키의 SHA-256 앞 16자**를 붙인다(원문은 어디에도 남기지 않는다 —
+    접속 주소는 쓰지 않는다). 세션이 없으면(토큰 등) 소유자 키 그대로."""
+    if account != "guest" or not isinstance(session, str) or not session:
+        return owner
+    digest = hashlib.sha256(session.encode("utf-8")).hexdigest()[:SESSION_TAG]
+    return f"{owner}#{digest}"
 
 
 def retry_after(reason: BlockReason, settings: FeedbackSettings) -> int:

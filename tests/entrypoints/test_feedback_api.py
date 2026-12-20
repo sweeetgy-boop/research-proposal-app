@@ -207,6 +207,26 @@ async def test_two_reports_within_a_minute_make_one_mail(tmp_path, monkeypatch):
         assert len(ctx.notifier.mail.sent) == 2  # 같은 사람의 두 번째는 1분 안이라 메일 없음
 
 
+async def test_guest_sessions_do_not_block_each_other(tmp_path):
+    """공용 계정을 여럿이 쓸 때 — 세션마다 접수 간격을 따로 센다(세션 원문은 저장하지 않는다)."""
+    app = make_app(tmp_path)
+    svc = app.state.api_context.services["feedback"]
+    async with client_for(app) as one, client_for(app) as two:
+        h1, h2 = await guest(one), await guest(two)
+        assert (await one.post("/v1/feedback", headers=h1, json=BODY)).status_code == 201
+        assert (await two.post("/v1/feedback", headers=h2, json=BODY)).status_code == 201
+        again = await one.post("/v1/feedback", headers=h1, json=BODY)
+        assert again.status_code == 429 and "방금 보낸" in again.json()["detail"]
+        cookies = {c.value for c in one.cookies.jar} | {c.value for c in two.cookies.jar}
+        stored = json.dumps([r.model_dump() for r in svc.store.items()])
+        for cookie in cookies:
+            assert cookie not in stored
+        listed = (await one.get("/v1/admin/feedback", headers=AUTH)).text
+        assert "intake" not in listed and "#" not in json.dumps(
+            [r["path"] for r in json.loads(listed)["items"]]
+        )
+
+
 async def test_input_rules_and_daily_cap(tmp_path):
     app = make_app(tmp_path)
     clock = desk_clock(app)
@@ -230,7 +250,7 @@ async def test_input_rules_and_daily_cap(tmp_path):
         r = await s.post("/v1/feedback", headers=hs, json=BODY)
         assert (
             r.status_code == 429
-            and "내일" in r.json()["detail"]
+            and "한 시간쯤" in r.json()["detail"]
             and r.headers["Retry-After"] == "3600"
         )
 
@@ -285,7 +305,7 @@ async def test_summary_counts_by_period(tmp_path):
         await s.post("/v1/feedback", headers=hs, json={**BODY, "kind": "idea"})
         r = await s.get("/v1/admin/feedback/summary", headers=AUTH)
         assert r.json() == {"bug": 1, "idea": 1}
-        assert svc.count() == {"bug": 1, "idea": 1}
+        assert await svc.count() == {"bug": 1, "idea": 1}
         r = await s.get(
             "/v1/admin/feedback/summary?since=2000-01-01&until=2000-12-31", headers=AUTH
         )

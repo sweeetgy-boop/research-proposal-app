@@ -27,6 +27,11 @@ class FeedbackStorePort(Protocol):
         """처리 상태를 바꾼다. 없는 번호면 None."""
         ...
 
-    def times_of(self, owner: str) -> list[str]:
-        """그 사람이 보낸 접수의 시각들(UTC ISO) — 접수 간격·하루 건수 판정에 쓴다."""
+    def times_of(self, key: str) -> list[str]:
+        """그 접수 키(`intake`, 비어 있으면 `owner`)로 보낸 접수의 시각들(UTC ISO) — 접수 간격·하루
+        건수 판정에 쓴다."""
+        ...
+
+    def guest_times(self) -> list[str]:
+        """공용 계정이 보낸 접수의 시각들 — 공용 계정 전체 상한에 쓴다."""
         ...

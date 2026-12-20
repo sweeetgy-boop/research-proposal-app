@@ -142,9 +142,17 @@ class FileFeedbackStore:
                 return changed
         return None
 
-    def times_of(self, owner: str) -> list[str]:
+    def times_of(self, key: str) -> list[str]:
         return [
-            str(row.get("created_at", ""))
+            row["created_at"]
             for row in self._read()
-            if row.get("owner") == owner and isinstance(row.get("created_at"), str)
+            if (row.get("intake") or row.get("owner")) == key
+            and isinstance(row.get("created_at"), str)
+        ]
+
+    def guest_times(self) -> list[str]:
+        return [
+            row["created_at"]
+            for row in self._read()
+            if row.get("account_kind") == "guest" and isinstance(row.get("created_at"), str)
         ]

@@ -56,7 +56,11 @@ class FeedbackReport(FeedbackView):
 
     id: str = Field(default_factory=new_feedback_id)
     owner: str  # 소유자 키(가명) — 접수 간격·메일 묶음 제한용. 밖으로 내보내지 않는다
+    # 접수 간격을 세는 키 — 사번·관리자는 소유자 키와 같고(빈 값), 공용 계정은 소유자 키 + 세션
+    # 쿠키의 해시 앞 16자(`rules.feedback.intake_key`). 세션 원문은 저장하지 않는다.
+    # 밖으로 내보내지 않는다
+    intake: str = Field(default="", max_length=120)
 
     def view(self) -> FeedbackView:
         """소유자 키를 뗀 값 — 목록 응답과 메일은 이것만 쓴다."""
-        return FeedbackView(**self.model_dump(exclude={"owner"}))
+        return FeedbackView(**self.model_dump(exclude={"owner", "intake"}))

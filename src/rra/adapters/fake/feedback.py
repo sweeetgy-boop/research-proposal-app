@@ -29,5 +29,8 @@ class MemoryFeedbackStore:
                 return self._rows[index]
         return None
 
-    def times_of(self, owner: str) -> list[str]:
-        return [row.created_at for row in self._rows if row.owner == owner]
+    def times_of(self, key: str) -> list[str]:
+        return [row.created_at for row in self._rows if (row.intake or row.owner) == key]
+
+    def guest_times(self) -> list[str]:
+        return [row.created_at for row in self._rows if row.account_kind == "guest"]

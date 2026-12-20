@@ -134,7 +134,7 @@ async def test_intake_spacing_and_daily_cap_per_person():
     clock.tick(10)
     with pytest.raises(FeedbackThrottled) as caught:
         await send(d)
-    assert caught.value.reason == "daily_cap" and "내일" in caught.value.message
+    assert caught.value.reason == "daily_cap" and "한 시간쯤" in caught.value.message
     clock.tick(24 * 3600)
     await send(d)
     assert len(d.store.items()) == 4
@@ -145,15 +145,40 @@ async def test_list_status_and_count():
     first = (await send(d, kind="bug")).report
     clock.tick(60)
     second = (await send(d, kind="idea", principal_kind="guest")).report
-    assert [r.id for r in d.reports()] == [second.id, first.id]
-    assert d.set_status(first.id, "done").status == "done"
-    assert d.set_status("f-0000000000000000", "seen") is None
-    assert d.set_status("../x", "seen") is None
-    assert [r.id for r in d.reports(status="done")] == [first.id]
-    assert d.totals() == {"new": 1, "seen": 0, "done": 1, "total": 2}
-    assert d.count(date(2026, 12, 20), date(2026, 12, 20)) == {"bug": 1, "idea": 1}
-    assert d.count(date(2026, 12, 21)) == {"bug": 0, "idea": 0}
-    assert len(d.reports(limit=1)) == 1
+    assert [r.id for r in await d.reports()] == [second.id, first.id]
+    assert (await d.set_status(first.id, "done")).status == "done"
+    assert await d.set_status("f-0000000000000000", "seen") is None
+    assert await d.set_status("../x", "seen") is None
+    assert [r.id for r in await d.reports(status="done")] == [first.id]
+    assert await d.totals() == {"new": 1, "seen": 0, "done": 1, "total": 2}
+    assert await d.count(date(2026, 12, 20), date(2026, 12, 20)) == {"bug": 1, "idea": 1}
+    assert await d.count(date(2026, 12, 21)) == {"bug": 0, "idea": 0}
+    assert len(await d.reports(limit=1)) == 1
+
+
+async def test_guest_sessions_are_counted_apart_but_share_an_account_cap():
+    """여럿이 쓰는 공용 계정 — 보낸 적 없는 사람이 "방금 보낸 것이 접수됐습니다" 를 받지 않는다."""
+    notifier = RecordingNotifier()
+    d, clock = desk(notifier=notifier, min_interval_seconds=10, per_day=5, guest_per_day=3)
+    guest = dict(owner="guest-e2e", principal_kind="guest")
+    await send(d, **guest, session="cookie-a")
+    await send(d, **guest, session="cookie-b")  # 다른 세션 — 10초 안이어도 받는다
+    with pytest.raises(FeedbackThrottled) as caught:
+        await send(d, **guest, session="cookie-a")
+    assert caught.value.reason == "too_soon"
+    await send(d, **guest, session="cookie-c")
+    with pytest.raises(FeedbackThrottled) as caught:  # 공용 계정 전체 상한(3)
+        await send(d, **guest, session="cookie-d")
+    assert caught.value.reason == "guest_cap" and caught.value.retry_after == 3600
+    await send(d, session="cookie-d")  # 사번 계정은 공용 계정 상한과 무관
+    rows = d.store.items()
+    assert all("cookie" not in r.model_dump_json() for r in rows)  # 세션 원문은 저장하지 않는다
+    assert {r.intake for r in rows if r.account_kind == "guest"} == {
+        rules.intake_key("guest-e2e", "guest", c) for c in ("cookie-a", "cookie-b", "cookie-c")
+    }
+    assert [r.intake for r in rows if r.account_kind == "staff"] == [""]
+    assert {n.actor for n in notifier.sent} == {"guest-e2e", OWNER}  # 메일 묶음은 계정 기준
+    assert all("intake" not in v.model_dump() for v in await d.reports())
 
 
 @pytest.fixture(params=["memory", "file"])
@@ -185,9 +210,17 @@ def test_store_port_conformance(store):
     assert [r.id for r in store.items()] == [r.id for r in rows[2:]]
     assert store.times_of(OWNER) == [r.created_at for r in rows[2:]]
     assert store.times_of("guest-other") == []
+    assert store.guest_times() == []
+    guest_row = make(9, owner="guest-e2e").model_copy(
+        update={"account_kind": "guest", "intake": "guest-e2e#abc"}
+    )
+    store.add(guest_row, keep=10)
+    assert store.times_of("guest-e2e#abc") == [guest_row.created_at]
+    assert store.times_of("guest-e2e") == []  # 공용 계정은 세션 키로만 센다
+    assert store.guest_times() == [guest_row.created_at]
     changed = store.set_status(rows[4].id, "seen")
     assert changed is not None and changed.status == "seen"
-    assert store.items()[-1].status == "seen"
+    assert next(r for r in store.items() if r.id == rows[4].id).status == "seen"
     assert store.set_status(rows[0].id, "done") is None  # 이미 밀려난 것
 
 

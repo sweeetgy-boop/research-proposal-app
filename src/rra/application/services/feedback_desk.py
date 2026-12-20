@@ -85,17 +85,23 @@ class FeedbackDesk:
         text: object,
         path: object,
         screen: object,
+        session: object = None,
     ) -> Accepted:
         """접수 한 건. 받을 수 없으면 `rules.FeedbackRejected`(내용) 또는
-        `FeedbackThrottled`(간격)."""
+        `FeedbackThrottled`(간격). session 은 세션 쿠키 원문 — 공용 계정의 접수 키를 만드는 데만
+        쓰고(해시 앞 16자) 저장하지 않는다."""
         checked_kind = rules.check_kind(kind)
         body = rules.clean_text(text, self.settings.max_chars)
         masked = rules.mask_path(path)
         account = rules.account_kind(principal_kind)
         async with self._lock:
             now = _now(self.clock)
-            sent = await asyncio.to_thread(self.store.times_of, owner)
+            key = rules.intake_key(owner, account, session)
+            sent = await asyncio.to_thread(self.store.times_of, key)
             blocked = rules.intake_block(sent, now, self.settings)
+            if blocked is None and account == "guest":
+                guests = await asyncio.to_thread(self.store.guest_times)
+                blocked = rules.guest_block(guests, now, self.settings)
             if blocked is not None:
                 logger.info("feedback.throttled account=%s reason=%s", account, blocked)
                 raise FeedbackThrottled(blocked, rules.retry_after(blocked, self.settings))
@@ -108,6 +114,7 @@ class FeedbackDesk:
                 created_at=now.isoformat(timespec="seconds"),
                 app_version=rules.version_text(self.version),
                 owner=owner,
+                intake="" if key == owner else key,
             )
             await asyncio.to_thread(self.store.add, report, keep=self.settings.keep)
         view = report.view()
@@ -137,28 +144,30 @@ class FeedbackDesk:
         return any(d.channel == "admin" and d.status == "sent" for d in deliveries or [])
 
     # ── 관리자 화면·사용 실적 ──────────────────────────────
-    def reports(self, *, status: str | None = None, limit: int | None = None) -> list[FeedbackView]:
+    async def reports(
+        self, *, status: str | None = None, limit: int | None = None
+    ) -> list[FeedbackView]:
         """최근 것이 앞. status 를 주면 그 상태만. 소유자 키는 없다."""
-        rows = rules.newest_first(self.store.items())
+        rows = rules.newest_first(await asyncio.to_thread(self.store.items))
         if status is not None:
             rows = [r for r in rows if r.status == status]
         cap = self.settings.list_limit if limit is None else max(0, min(limit, 1000))
         return [r.view() for r in rows[:cap]]
 
-    def totals(self) -> dict[str, int]:
+    async def totals(self) -> dict[str, int]:
         """상태별 건수 {"new": n, "seen": n, "done": n} 와 전체."""
         out = dict.fromkeys(rules.STATUSES, 0)
-        for row in self.store.items():
+        for row in await asyncio.to_thread(self.store.items):
             out[row.status] += 1
         return {**out, "total": sum(out.values())}
 
-    def set_status(self, feedback_id: str, status: FeedbackStatus) -> FeedbackView | None:
+    async def set_status(self, feedback_id: str, status: FeedbackStatus) -> FeedbackView | None:
         if not rules.is_feedback_id(feedback_id) or status not in rules.STATUSES:
             return None
-        changed = self.store.set_status(feedback_id, status)
+        changed = await asyncio.to_thread(self.store.set_status, feedback_id, status)
         return changed.view() if changed is not None else None
 
-    def count(self, since: date | None = None, until: date | None = None) -> dict[str, int]:
+    async def count(self, since: date | None = None, until: date | None = None) -> dict[str, int]:
         """기간(한국 날짜, 양끝 포함) 안의 종류별 건수 `{"bug": n, "idea": n}` — 사용 실적(B8)이
-        쓴다."""
-        return rules.count_by_kind(self.store.items(), since, until)
+        `await svc.count(since, until)` 로 쓴다."""
+        return rules.count_by_kind(await asyncio.to_thread(self.store.items), since, until)
