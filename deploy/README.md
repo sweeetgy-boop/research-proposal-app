@@ -76,8 +76,66 @@ plist 의 경로는 `/Users/chan/projects/research-proposal-app` 로 채워져 �
 - 스위치·묶음 제한·하루 한 번 보내는 알림의 시각은 `config/notify.yaml`. 하루 한 번 할 일은 API 가 떠 있는 동안 돈다
   (launchd 등록 없음). 손으로 돌리기 `.venv/bin/rra notify run-daily` — **오늘 이미 돈 일은 건너뛴다**("오늘 이미
   돌았습니다"). 같은 알림·메일을 한 번 더 내보내도 될 때만 `--force`. 백업 시간대(02:30~03:30)에는 돌지 않는다.
+- 지금 등록된 하루 한 번 할 일은 **기한 알림**(`deadlines`, ADR 0096 — 기한 14·7·1·0일 전, 보낸 기록 `data/deadlines/sent/<날짜>.jsonl`,
+  같은 날 한 번 — `--force` 를 줘도 이미 보낸 기한은 다시 보내지 않는다) 하나다. `rra notify status` 가 일마다 마지막 결과를 보인다.
 - 알림 파일은 `data/notifications/`(700/600). `rra db backup` 이 사본 옆에 `<사본 이름>.notifications.tar.gz` 로 함께
   묶고 `rra db restore` 가 `<빈 폴더>/data/notifications/` 로 되살린다(알림함·알림 설정·메일 실패 기록·하루 일 기록).
+
+### 기능 확장 A·B·C — 데이터 폴더·스위치·명령 (2026-12-21, ADR 0090~0106)
+
+**데이터 폴더** (모두 700/600, 저장소 밖 — 커밋하지 않는다)
+
+| 위치 | 무엇 | 백업 묶음 |
+|---|---|---|
+| `runs/<소유자>/_projects/<과제 id>.json` | 과제 폴더(ADR 0092) | `.runs.tar.gz` 에 함께 |
+| `runs/<소유자>/_docs/<문서 id>/`(`doc.json`·`versions/`·`files/`) | 작업 문서 — 검토서·연구계획서·동향보고서·특허 문서·발표자료·홍보문 …, 올린 원본 파일 | `.runs.tar.gz` 에 함께 |
+| `data/notifications/` | 알림함·알림 설정(사내 메일 주소)·메일 실패 기록·하루 일 상태(ADR 0093) | `.notifications.tar.gz` |
+| `data/feedback/reports/` | 오류·건의 접수(ADR 0098). 같은 `data/feedback/` 의 선택 기록 `*.jsonl` 은 묶지 않는다 | `.feedback.tar.gz` |
+| `data/deadlines/` | 기한 알림 보낸 기록(ADR 0096) | `.deadlines.tar.gz` |
+| `data/shares/` | 공유 목록·의견(ADR 0103) | `.shares.tar.gz` |
+| `data/templates/<서식 id>_original.hwpx` | 서식 10종의 양식 원본(ADR 0090, 미커밋). 없으면 항목 정리본 | 양식 원본은 `extras/` 로 |
+| `data/auth/retired_test_owners.json` | 지운 시험 계정의 가명(사용 실적에서 계속 제외, ADR 0101) | `data/auth/` 는 백업 묶음 밖(따로 결정) |
+
+**기능 스위치** — 기능마다 `config/<이름>.yaml` 의 `enabled`. 끄는 법: `enabled: false` → API 재시작(`launchctl kickstart -k gui/$(id -u)/com.rra.api`)
+→ `curl -s http://127.0.0.1:8000/healthz` 의 `features` 에서 그 이름이 `false`. 꺼지면 그 경로는 404, 메뉴·과제 폴더 단추·패널이 숨는다.
+정식 변경은 PR → `tools/deploy.sh`(추적 파일을 손으로 고친 채로는 배포 스크립트가 멈춘다 — `docs/pilot-guide.md` §6.4 그림 끄기와 같다).
+
+| 파일 | 기능 | 과제 폴더를 끄면 |
+|---|---|---|
+| `config/projects.yaml` | 과제 폴더·작업 문서(메뉴 "내 과제") — 끄면 메뉴가 "내 제안서"로 돌아온다 | — |
+| `config/notify.yaml` · `config/admin.yaml` | 알림(종·알림 설정·메일·하루 일) · 관리자 화면 `/admin` | 그대로 산다 |
+| `config/feasibility.yaml` | 제안서 검토(타당성 검토서·제출 전 자가 점검) | 함께 꺼진다 |
+| `config/plans.yaml` | 연구계획서 이어 쓰기·평가 기준 자가 점검 | 함께 꺼진다 |
+| `config/deadlines.yaml` | 기한 관리·기한 알림 | 함께 꺼진다 |
+| `config/outcomes.yaml` | 예상 성과 추천 | 함께 꺼진다 |
+| `config/feedback.yaml` | 오류·건의 | 그대로 산다 |
+| `config/refine.yaml` | 문서 다듬기 | 함께 꺼진다 |
+| `config/trends.yaml` | 연구동향보고서 | 함께 꺼진다 |
+| `config/usage.yaml` | 사용 실적(관리자 탭) | 그대로 산다(작업 문서 칸만 빈칸) |
+| `config/shares.yaml` | 공유와 의견 | 함께 꺼진다 |
+| `config/patents.yaml` | 특허 문서 3종 | 함께 꺼진다 |
+| `config/slides.yaml` | 보고회 발표자료(PPTX) | 함께 꺼진다 |
+| `config/promo.yaml` | 성과 홍보문 | 함께 꺼진다 |
+
+과제 폴더를 끄고 되돌릴 때: `config/projects.yaml enabled: false` → API 재시작 → `.venv/bin/rra projects migrate --revert`(앱이 만들고 손대지 않은
+과제 파일만 지운다, 제안서는 그대로). 서식 등록에는 스위치가 없다(`config/forms/<id>.yaml` 이 곧 등록).
+
+**새 명령**
+
+```bash
+.venv/bin/rra forms list [--json]                     # 서식 10종 — 번호·이름·개정일·항목 수·양식 원본 있음/없음("양식 원본 필요")·못 찾는 칸
+.venv/bin/rra projects migrate --dry-run              # 과제에 달리지 않은 제안서 → 만들 과제 건수만 (파일은 읽기만)
+.venv/bin/rra projects migrate                        # 실제로 만든다(다시 실행하면 0건). 목록을 볼 때도 저절로 된다
+.venv/bin/rra projects migrate --revert               # 앱이 만들고 손대지 않은 과제 파일만 지운다
+.venv/bin/rra notify status                           # 알림 켜짐·메일 설정 여부(빠진 항목 이름만)·하루 일 마지막 결과
+.venv/bin/rra notify run-daily [--job deadlines] [--force]   # 하루 일 손으로 — 오늘 이미 돈 일은 건너뛴다
+.venv/bin/rra auth staff mark-test-owner --run <제안서 번호>  # 이미 지운 시험 계정의 제안서를 사용 실적에서 빼기(출력은 결과 낱말만)
+```
+
+**새 의존성 python-pptx** (보고회 발표자료, ADR 0105) — `pyproject.toml` `render` 묶음(→ `server`)에 들어 있다. `tools/deploy.sh` 는
+패키지를 설치하지 않으므로 C단계(#241)가 든 배포 **전에** 운영 `.venv` 에 직접 설치한다: `uv pip install -e ".[server]"`
+(python-pptx 1.0.2 와 그것이 쓰는 XlsxWriter 3.3.7 — 라이선스 `docs/third-party-licenses.md` §3). 빠져 있으면 `tools/check_deps.py server` 가
+배포를 멈춘다.
 
 ## 2. launchd 등록 (3종, 공개할 때 + 터널 1종)
 
@@ -85,7 +143,7 @@ plist 의 경로는 `/Users/chan/projects/research-proposal-app` 로 채워져 �
 |---|---|---|---|
 | `com.rra.mlx.plist` | 로컬 LLM (`mlx_lm.server`, Qwen2.5-7B-Instruct-4bit) — 2026-10-28 부터 주 작성은 Argon, 로컬은 오류 섹션 대체·L2 로컬 2차 검토 | 상시 (KeepAlive) | 127.0.0.1:8080 |
 | `com.rra.api.plist` | REST API (`rra api`) | 상시 (KeepAlive) | 127.0.0.1:8000 |
-| `com.rra.backup.plist` | DB 사본 (`rra db backup --keep 7`, VACUUM INTO, 600) + 사진·run 폴더 묶음 (ADR 0087) | 매일 03:30 | — |
+| `com.rra.backup.plist` | DB 사본 (`rra db backup --keep 7`, VACUUM INTO, 600) + 사진·run 폴더(과제·작업 문서 포함) 묶음 (ADR 0087) + 알림·기능 데이터 묶음 (ADR 0093·0102) | 매일 03:30 | — |
 | `com.rra.tunnel.plist` | *(이전 계획, 등록 안 함)* Cloudflare Tunnel (`cloudflared tunnel --config ~/.cloudflared/config.yml run rra`) — rra.ai-edu-lab.co.kr → 127.0.0.1:8000 | 상시 (KeepAlive), **Access 확인 뒤에만** | 아웃바운드만 (포트 열지 않음) |
 
 ```bash
@@ -193,6 +251,10 @@ tail -n 50 ~/Library/Logs/rra-{mlx,api,backup}.err.log
 | `POST/GET …/final-review`(`/cancel`), `GET …/submit-check`, `POST …/evidence-decisions`(`/bulk-approve`), `GET …/sentences/{sid}/evidence` | ⑤ 최종 검토·⑥ 제출 전 점검·근거 판단 |
 | `GET …/request`, `POST …/request/preview`, `POST …/regenerate` | 입력 변경 → 관련 섹션만·전체 다시 쓰기(ADR 0035) |
 | `GET …/usage`, `POST …/feedback` | 사용 기록·만족도(개인정보 없음) |
+| *(2026-12-19~21 기능 확장 — 경로 목록은 `docs/openapi.json`)* | |
+| `/v1/projects…`·`/v1/docs…`(`PUT` 은 `base_version` 필수)·`/v1/forms`·`GET /v1/runs/{id}/project` | 과제 폴더·작업 문서·서식 구조(ADR 0092) |
+| `/v1/notifications…`, `/v1/admin/…`(관리자 토큰만) | 알림함·알림 설정, 관리자 화면(알림·설정·오류·건의·사용 실적, ADR 0093·0098·0101) |
+| `/v1/feasibility`·`/v1/plans`·`/v1/deadlines`·`/v1/outcomes`·`/v1/feedback`·`/v1/refine`·`/v1/trends`·`/v1/shares`·`/v1/patents`·`/v1/slides`·`/v1/promo` | 기능별 경로(ADR 0094~0106). AI·실시간 검색을 부르는 POST 는 경로에 `/ai/` 구간 — 공용 계정 하루 AI 호출 수에 세어진다. 올리기는 `…/files`(본문 20 MB) |
 
 전체 스키마: `docs/openapi.json` (`rra api schema`).
 
@@ -209,6 +271,7 @@ pyproject `server` 묶음이 운영 `.venv` 에 다 있는지 보고, 빠졌거�
 cd ~/projects/research-proposal-app && uv pip install -e ".[server]" && tools/deploy.sh --wait
 ```
 운영에 새 패키지를 들이는 PR 은 `server` 묶음(또는 거기 든 묶음)에 더한다 — 2026-12-15 현황 사진의 `pillow-heif` 를 손으로 깐 뒤 생긴 규칙.
+2026-12-21 C단계의 python-pptx(발표자료, `render` 묶음)도 같다 — C단계가 든 첫 배포 전에 위 명령으로 설치한다(§1 "새 의존성 python-pptx").
 배포 뒤 외부 주소에서 임시 사번으로 확인할 때는 `rra auth staff add --test` 로 등록하고 끝나면 `rra auth staff remove` 로 지운다 —
 그 세션의 선택 기록·과제안 측정 줄은 `test: true` 로 남아 `rra feedback stats` 집계에서 빠진다(ADR 0056 2026-11-04 덧붙임).
 
@@ -217,11 +280,11 @@ cd ~/projects/research-proposal-app && uv pip install -e ".[server]" && tools/de
 - `rra runs purge` 는 만료 run 을 지운다(주 1회 launchd 로 돌려도 된다 — 아직 plist 없음).
 - `rra db backup --out data/backups --keep 7` 은 `rra-YYYYMMDD-HHMMSS.sqlite` 사본을 만들고 7벌만 남긴다
   (`tests/deploy/test_launchd_plists.py` 가 plist 의 `--keep 7` 과 회전을 함께 검사한다). 사본 옆에 같은 이름으로
-  양식 원본·사진 목록(`.photos.json`, 사진은 창고 `photos/`)·run 폴더 묶음(`.runs.tar.gz`, ADR 0087 — 락·임시 파일 제외)·알림 폴더 묶음(`.notifications.tar.gz`, ADR 0093)·기능 데이터 묶음(`.feedback.tar.gz` = 오류·건의 접수 `data/feedback/reports/` — 같은 폴더의 선택 기록 `*.jsonl` 은 넣지 않는다, `.deadlines.tar.gz` = 기한 알림 보낸 기록 `data/deadlines/`, ADR 0102)이 붙고 사본과 함께 지워진다. 폴더가 없으면 빈 묶음이다. `data/auth/` 는 아직 묶지 않는다(비밀 키와 함께 다뤄야 해서 따로 결정).
+  양식 원본·사진 목록(`.photos.json`, 사진은 창고 `photos/`)·run 폴더 묶음(`.runs.tar.gz`, ADR 0087 — 락·임시 파일 제외)·알림 폴더 묶음(`.notifications.tar.gz`, ADR 0093)·기능 데이터 묶음(`.feedback.tar.gz` = 오류·건의 접수 `data/feedback/reports/` — 같은 폴더의 선택 기록 `*.jsonl` 은 넣지 않는다, `.deadlines.tar.gz` = 기한 알림 보낸 기록 `data/deadlines/`, ADR 0102, `.shares.tar.gz` = 공유 목록·의견 `data/shares/`, ADR 0103 — #243)이 붙고 사본과 함께 지워진다. 폴더가 없으면 빈 묶음이다. `data/auth/` 는 아직 묶지 않는다(비밀 키와 함께 다뤄야 해서 따로 결정).
 - 되살리기(ADR 0087): `rra db restore --from data/backups/rra-YYYYMMDD-HHMMSS.sqlite --to <빈 폴더>` — 운영 데이터는 건드리지 않고
-  `<빈 폴더>/data/rra.sqlite`·`data/photos/`·`data/notifications/`·`data/feedback/reports/`·`data/deadlines/`·`runs/`·`extras/`(양식 원본 등)로 푼다. 출력의 표·행 수, run 폴더·파일 수, 사진 장수를 확인하고
+  `<빈 폴더>/data/rra.sqlite`·`data/photos/`·`data/notifications/`·`data/feedback/reports/`·`data/deadlines/`·`data/shares/`·`runs/`(과제 `_projects/`·작업 문서 `_docs/` 포함)·`extras/`(양식 원본 등)로 푼다. 출력의 표·행 수, run 폴더·파일 수, 사진 장수를 확인하고
   (사진이 창고에 없으면 종료 코드 1), `RRA_DATA_DIR=<빈 폴더>/data RRA_RUNS_DIR=<빈 폴더>/runs` 로 띄워 본다. 운영으로 되돌릴 때는 API 를
-  멈추고(`launchctl unload`) 기존 `data/rra.sqlite`·`runs/`·`data/photos/`·`data/notifications/`·`data/feedback/reports/`·`data/deadlines/` 를 옆으로 옮긴 뒤 복원본을 그 자리로 옮기고, `extras/` 의
+  멈추고(`launchctl unload`) 기존 `data/rra.sqlite`·`runs/`·`data/photos/`·`data/notifications/`·`data/feedback/reports/`·`data/deadlines/`·`data/shares/` 를 옆으로 옮긴 뒤 복원본을 그 자리로 옮기고, `extras/` 의
   양식 원본은 `data/templates/` 로 옮긴다.
 - 임베딩 모델을 바꾸면 기동 때 `db.embedding_model_mismatch` 경고 → `rra reindex`.
 

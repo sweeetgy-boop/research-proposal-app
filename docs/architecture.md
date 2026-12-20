@@ -118,9 +118,20 @@ entrypoints ──▶ application ──▶ domain
 | `config_loader` | `settings`, `domain`, yaml | `application`, `adapters`, `entrypoints`, `composition` |
 | `composition` | 전부 — 단, `build_*`(포트↔어댑터 연결)만 둔다 | 설정 병합·진단 로직(각각 `config_loader`·`usecases/diagnostics`) |
 
-`import-linter` 계약 8건으로 CI 에서 강제 (`pyproject.toml [tool.importlinter]`):
+`import-linter` 계약 15건으로 CI 에서 강제 (`pyproject.toml [tool.importlinter]`, 2026-12-21 기준 — 2026-10-23 8건):
 domain 순수 · application→domain 만 · adapters 는 usecases·entrypoints 금지 · entrypoints 는 composition 경유 ·
-config_loader 는 settings·domain 만 · MCP 읽기 도구는 RunManager 금지 · ui 는 다른 진입점 금지 · api 는 adapters·다른 진입점 금지.
+config_loader 는 settings·domain 만 · MCP 읽기 도구는 RunManager 금지 · ui 는 다른 진입점 금지 · api 는 adapters·다른 진입점 금지 ·
+사진 파일은 LLM·HTTP 어댑터에 닿지 않음 · LLM 어댑터는 사진 창고 금지(이상 ADR 0086) · `compose_ext` 는 진입점 금지(§4.33) ·
+알림 어댑터는 문서를 읽지 않음(§4.34) · 기한·오류·건의 어댑터는 문서·AI 금지(§4.37·§4.39) · 발표자료 렌더러는 문서·AI 금지(§4.45) ·
+공유 저장소는 문서·AI 금지(§4.43).
+
+| 계층 | 2026-12-19~21 에 더한 것 |
+|---|---|
+| `compose_ext`(composition 과 같은 지위) | 기능 조립 모듈 `<기능>.py`(`build(parts)` — None = 꺼짐), 공용 도우미 `_overlap.py`(유사과제 엔진)·`_usage_tools.py` |
+| `entrypoints/api/ext` | 기능 경로 모듈 `<기능>.py`(`register(app, ctx)`), 공용 틀 `context.py ApiContext`·`project_routes.py` |
+| `domain` | `models/{form,project,notification,…}`, 기능 규칙 `rules/<기능>.py`, 공용 규칙 `rules/invented_claims.py`(지어낸 주장 검사, §4.40) |
+| `application` | 포트 `form_renderer`·`notifier`·`proposal_reader`·`deadline_notices`·`feedback_store`·`refined_renderer`·`usage_sources`·`share_store`·`patent_renderer`·`slides_renderer`, 서비스 `project_manager`·`notify_router`·`notification_center`·`daily_jobs`·`feedback_desk`, 기능 유스케이스 |
+| `adapters` | `rendering/form_fill`·`refined_proposal`·`patent_draft`·`slides_pptx`, `notify/`, `deadlines/`, `feedback/`, `usage/`, `shares/`, `parsing/proposal_hwpx` |
 
 **2026-10-23 구조 검토에서 고친 것** (상세 §4.3): composition 657→build_* 만, `_Lazy` 프록시 제거(어댑터 지연 로딩),
 `DocumentRepository`·`EmbeddingPort` 비동기화(어댑터가 `asyncio.to_thread`), `TaskRunner` 포트(application 에서 asyncio 제거),
@@ -1691,3 +1702,76 @@ DocumentTables=DB 본문) → `usecases/extract_facts.ExtractTableFacts` → `Ta
   `auth: "admin"`, `AdminScreen` 이 `useAdminTabs()` 의 탭을 그리고 기본 탭은 `NotifyTab` "알림·설정", `AdminLink` 는 관리자
   에게만 보이는 위쪽 막대 진입점). 캐시 키 끝에는 로그인마다 달라지는 꼬리표(`sessionTag.ts`)가 붙는다 — 한 탭에서
   사람이 바뀌어도 앞사람의 알림·주소가 보이지 않는다.
+
+### 4.35 제안서 검토 — 연구과제 타당성 검토서·제출 전 자가 점검 (2026-12-20, ADR 0094)
+
+- **기능** `compose_ext/feasibility.py` + `entrypoints/api/ext/feasibility.py`, 스위치 `config/feasibility.yaml`(`enabled`·`self_check_staff_only`·`max_upload_bytes`·`max_item_chars`·`max_overlap_rows`·`max_opinions`·`max_tokens`). 서식 수행기준 별지 제2호(`standard_annex02`, 근거 수행기준 제11조).
+- **공용 입구**(연구계획서·문서 다듬기·예상 성과·특허·발표 자료가 각자 조립 확장에서 직접 만든다 — `ctx.services["feasibility"]` 에 기대지 않는다) — 앱 제안서 `usecases/proposal_values.ProposalValues(runs, spec)`(초안 전이면 `ProposalNotReady` → 409, 전략방향·전략과제·개인정보·제안일자는 빈칸), 올린 HWPX `usecases/read_proposal_hwpx.ReadProposalHwpx` + 포트 `ports/proposal_reader.ProposalReaderPort` + 어댑터 `adapters/parsing/proposal_hwpx.SandboxProposalReader`(격리 자식 `hwpx` 파서, 보안 B). 글줄 → 항목은 `domain/rules/proposal_values.read_lines`(제목으로 칸 찾기, 못 찾으면 `not_found`)·`read_draft`, 모델 `domain/models/proposal_values.ParsedProposal`.
+- **덧붙임(2026-12-21)** 값 꼴이 맞지 않는 칸(하나만 고르는 칸에 표시 둘 이상 등)은 `proposal_values.normalize_lenient` 가 그 칸만 빈칸 + `ParsedProposal.unclear`(`multiple_marks`·`no_mark`·`bad_value`, 화면 문구 `UNCLEAR_LABELS` — 코드는 화면에 내지 않는다). 종전에는 올리기가 500 이 날 수 있었다.
+- **규칙** `domain/rules/feasibility.py` — `required_checks`(세칙 제13조② 여섯 사항)·`overlap_rows`(엔진 결과 그대로)·`overlap_criterion`(세칙 제14조① '중복 여부'는 늘 엔진 결과로만)·`criteria_table`(4줄, 나머지 세 기준만 AI 참고 판단)·`parse_ai`(`want_grade=False` 면 등급 칸을 읽지 않음)·`mentions_grade`·`form_values`·`self_check_view`·`keep_human_edits`·`guard_review`·`guard_self_check`.
+- **유사과제 엔진** `compose_ext/_overlap.overlap_engine(parts)`(REST ② 와 같은 조립, B2 와 공용), [유사함] 은 `usecases/similar_rows`. 검색 범위는 보는 사람의 저장소.
+- **AI** `parts.ask("feasibility")`, 지시문 `prompts/feasibility.md`·`feasibility_self_check.md`(등급을 묻지 않음). JSON 만, 의견마다 근거 항목 key·행 번호(S1…) 대조, 지어낸 수치는 `numbers.unsupported_numbers`(허용 글 = 제안서 전체 + 행 제목)로 버림 — **`invented_claims` 는 쓰지 않는다**. 등급 문장은 참고 등급 카드 밖 모든 칸에서 버림.
+- **흐름** `usecases/feasibility.FeasibilityReviewer`·`usecases/feasibility_docs.FeasibilityDesk`(`review_run`·`upload`·`review_upload`·`self_check`·`list_docs`).
+- **저장** 작업 문서 `runs/<소유자>/_docs/<id>/…` — 검토서 `feasibility_review`(서식 `standard_annex02`, 올린 원문 `files/proposal.hwpx`), 자가 점검 `self_check`(서식 없음, 등급 키 없음). 앱 제안서는 그 제안서의 과제에 단다.
+- **빈칸** 확정 등급(blank)·사유·기타의견·검토자·검토일·연락처. 참고 등급·사유는 화면에만, [참고 사유를 사유 칸에 옮기기]로 사람이 옮긴다.
+- **REST** `/v1/feasibility` — `POST /files[?project_id]`(20 MB, 빈 양식 422), `POST /ai/review {run_id | upload_doc_id}`, `POST /ai/self-check {run_id}`, `GET /v1/feasibility`. AI 경로는 `cancel_on_disconnect`(499). 본문·저장·한글 파일은 공용 `/v1/docs/{id}`. 공용 경로로 두 종류 만들기 422.
+- **권한** 사번 계정·관리자만(`require_staff`), 공용 계정 403. 자가 점검도 `self_check_staff_only: true` 면 사번만.
+- **웹** `web/src/features/feasibility/` — 메뉴 연구작업실 › "제안서 검토"(`staffOnly`, `/feasibility`), `/feasibility/:docId`, `/feasibility/self-check`, 과제 폴더 단추 [제출 전 자가 점검]·[타당성 검토서 만들기].
+
+### 4.36 연구계획서 이어 쓰기·평가 기준 자가 점검 (2026-12-20, ADR 0095)
+
+- **기능** `compose_ext/plans.py` + `entrypoints/api/ext/plans.py`, 스위치 `config/plans.yaml`(`enabled`·`max_years`·`max_prior_rows` 8·`max_budget_rows` 30·`indirect_rate_percent` 5 …). 서식 세칙 별지 제3호(`bylaw_annex03`)·수행기준 별지 제4호(`standard_annex04`).
+- **모델·규칙** `domain/models/plans.py`(`PlansSettings`·`BudgetInput`·`BudgetResult`·`EvalRow`·`SelfEval`·`EVAL_ITEMS` 10개), `domain/rules/plans.py`(`carry`·`form_title`(끝 "연구" 떼기)·`prior_table`·`overlap_reason`·`checked_sentence`·`parse_draft`·`parse_self_eval`·`guard_plan`·`guard_self_eval`, `SIGN_KEYS`·`DRAFT_KEYS`·`NO_DRAFT_KEYS`(`cooperation`)·`NUMBER_EXCLUDED`), `domain/rules/plan_budget.py`(`compute`·`labor_amount`·`first_year_months`·`year_note`).
+- **흐름** `usecases/plans.PlanDesk`(`from_proposal`·`budget`·`self_eval`·`list_docs`). 제안서 값은 `ProposalValues`, 선행연구 표·판정사유는 `compose_ext/_overlap.overlap_engine`.
+- **AI** `parts.ask("plans")`, 지시문 `prompts/plans.md`·`plans_self_eval.md`. 제안서에서 옮기지 못한 칸만 초안. 문장마다 근거 항목 대조 → `numbers.unsupported_numbers` + **`invented_claims.invented(text, allowed, terms=부서 이름)`**(허용 글 = 그 문장의 근거 항목 글, 앱이 쓴 칸은 수치 근거 아님). '타 기관 협조방안'(`cooperation`)은 AI 초안 없이 빈칸 + 안내. 연도별 목표는 제안서에 있는 정량 수치만, 아니면 빈칸 + 안내.
+- **연구개발비**(천원) 내부인건비 = 대표호봉(월) × 연구기간 × 참여율 ÷ 100(줄마다 천원 미만 버림), 인건비 소계 = 내부 + 외부, 과학문화활동비 > 인건비 소계 5% 면 경고만. 빈 값은 모르는 값(빈칸), '해당 없음'만 0. 금액은 1차년도 기준, '계' 열은 한 해 과제일 때만.
+- **저장** 작업 문서 `research_plan`(`{values, budget, budget_result, budget_ctx, plan, source}`, `values` 만 한글 파일)·`plan_self_eval`(`{values, eval, source}`) — `runs/<소유자>/_docs/<id>/…`.
+- **빈칸** 중복성 여부 표시(`overlap_status`)·제출자 소속·직·성명·날인, 자가 점검의 종합 판정 점수·판정·위원 서명·보안등급. 점수는 "참고 n"(근거 칸이 비면 빈칸), 앱은 선정·보류를 판정하지 않는다.
+- **REST** `/v1/plans` — `POST /ai/from-proposal {run_id, project_id?}`(201, 초안 전 409), `POST /{doc_id}/budget`(계산만, AI 없음), `POST /{doc_id}/ai/self-eval`(201), `GET /v1/plans`. 저장·한글 파일은 공용 `PUT /v1/docs/{id}`·`/hwpx`. 공용 경로 만들기 422.
+- **권한** 로그인한 누구나(공용 계정 포함), 자기 것만.
+- **웹** `web/src/features/plans/` — 메뉴 없음. 과제 폴더 단추 [연구계획서로 이어 쓰기](`/plans/new`)·[평가 기준으로 자가 점검](`/plans/:docId/self-eval`), 계획서 `/plans/:docId`([합계 계산]·[저장]·[한글 파일 내려받기]).
+
+### 4.37 연구관리 기한 계산·기한 알림 (2026-12-20, ADR 0096)
+
+- **기능** `compose_ext/deadlines.py` + `entrypoints/api/ext/deadlines.py`, 스위치 `config/deadlines.yaml`(`enabled`·`notice_days_before` `[14, 7, 1, 0]`).
+- **규칙**(순수 함수) `domain/rules/research_deadlines.py` — `research_deadlines(started_on, due_on)`(착수보고회 +30일 세칙 제27조① / 분기 진도보고 다음 달 5일 수행기준 제20조① / 중간보고회 50% 시점 +30일 세칙 제29조①, 6개월 이내면 생략 가능 / 최종보고회 −15일 세칙 제30조① / 연구완료보고서 −5일 세칙 제31조①)·`halfway`·`within_months`·`progress_quarters`·`hint`·`notice_points`·`notices_due`·`notice_title`·`days_left`. 셈할 수 없는 기한은 내지 않는다. 모델 `domain/models/research_deadline.py`(`ResearchDeadline`·`DeadlineRule`·`DeadlineSettings`).
+- **앱의 해석** 원문이 정하지 않은 8가지(중간보고회 방향·50% 시점·6개월 셈·진도보고 범위·주말 보정 없음·협약일·여러 해 과제 …)는 규칙 표와 화면에 "앱의 해석"으로 밝힌다.
+- **포트·흐름** `ports/deadline_notices.DeadlineNoticeLogPort`(`sent`·`record`), `usecases/deadlines.Deadlines`(`table`·`source`·`board`·`send_notices`).
+- **저장** 보낸 기록 `data/deadlines/sent/<날짜>.jsonl`(`{user, project, key}`, 700/600, 30일 보관, 깨진 줄은 다음 쓰기 때 고침) — `adapters/deadlines/notice_log.FileDeadlineNoticeLog`, 가짜 `adapters/fake/deadlines.MemoryDeadlineNoticeLog`. 같은 날 같은 기한은 한 번(`--force` 포함).
+- **훅** `ctx.add_deadline_source("deadlines", …)`(과제 응답 기한·다음 기한에 합침, 생략 가능은 이름 끝 "(생략 가능)"), `ctx.add_daily_job("deadlines", …, label="기한 알림")` — 14·7·1·0일 전, 보관·완료 과제 제외, 알림 포트로만.
+- **REST**(전부 GET, AI 없음) `GET /v1/deadlines`(관리자 토큰은 모든 과제)·`/v1/deadlines/rules`·`/v1/deadlines/projects/{project_id}`. 남은 날 수는 서버가 셈한다. 로그인 필요.
+- **웹** `web/src/features/deadlines/` — 과제 폴더 패널 "규정 기한과 근거 조항", 단추 [내 과제 전체 기한 보기] → `/deadlines`("기한 계산 방법" 표). 메뉴 없음.
+
+### 4.38 예상 성과 추천 (2026-12-21, ADR 0097)
+
+- **기능** `compose_ext/outcomes.py` + `entrypoints/api/ext/outcomes.py`, 스위치 `config/outcomes.yaml`(`max_per_branch` 5·`same_content {word_overlap 0.85, min_words 2}`·`search {patent, paper}`·`inspect_per_branch` 12 …).
+- **모델·규칙** `domain/models/outcomes.py`(`OutcomesSettings`·`BasisItem`·`Material`·`SimilarRef`·`Candidate`·`OutcomesContent`, `NO_SIMILAR` = "확인된 유사 건 없음"), `domain/rules/outcomes.py` — `check_candidates`(검증 뒤 갈래마다 0~5)·`same_content`·`word_overlap`·`strip_html`·`pick_materials`·`guard_content`.
+- **흐름** `usecases/outcomes.OutcomeDesk`(`suggest`·`save_choices`·`apply`·`list_docs`). 근거 = 앱 제안서(`ProposalValues`)·연구계획서·② 입력. 앱이 쓴 칸·예산·서명 칸·이 기능이 넣은 줄은 근거가 아니다.
+- **검색** 요청 때만 — `parts.live_search` + 저장 자료(`hybrid_search` → `relevance.filter_chunks`), 특허·논문만. 자료 범위는 문서 소유자 기준(`trend_report.owner_principal`).
+- **AI** `parts.ask("outcomes")`, 지시문 `prompts/outcomes.md`, JSON 만. 유사 건 표식은 검색 집합·같은 갈래·1~3개(0개면 "확인된 유사 건 없음"), 제목·차이점은 **`invented_claims.invented`**(허용 글 = 근거 항목 글 + 가리킨 기존 건의 제목·발췌·기관). 같은 내용(정규화 같음 또는 낱말 겹침 ≥ 0.85)은 기존 건·후보끼리 제외.
+- **저장** 작업 문서 `expected_outcomes`(과제에 달림, ② 에서 받은 것은 과제 없이) — `runs/<소유자>/_docs/<id>/…`. 공용 경로 만들기 422, 고치기는 `chosen` 만.
+- **넣기** `POST /v1/outcomes/{doc_id}/apply {plan_doc_id, base_version}` — 고른 것만 규칙 문장("예상 성과(안): …")으로 연구계획서 `effect_technical`·`dissemination` 칸 끝에, `ctx.guard_content("research_plan", …)` 를 지난 뒤 저장(버전 불일치 409). 제안서 본문 반영은 없다.
+- **REST** `/v1/outcomes` — `POST /ai/suggest {run_id | plan_doc_id | idea}`(201, 499), `GET /v1/outcomes?project_id=`, `GET /{doc_id}`, `PUT /{doc_id}/choices`. 로그인한 누구나, 자기 것만.
+- **웹** `web/src/features/outcomes/` — 공용 패널 자리 `FeatureManifest.panels`(slot `precheck`·`plan`, `app/FeaturePanels.tsx` — `/healthz` 캐시만), 과제 폴더 `projectPanels`, `/outcomes/:docId`. 계획서에 저장 안 한 고침(`PanelSlotProps.plan.dirty`)이 있으면 [기대효과·활용방안에 넣기]를 막는다.
+
+### 4.39 오류·건의 버튼 (2026-12-20, ADR 0098)
+
+- **기능** `compose_ext/feedback.py`(`NEEDS_PROJECTS = False`) + `entrypoints/api/ext/feedback.py`(`PREFIXES` `/v1/feedback`·`/v1/admin/feedback`), 스위치 `config/feedback.yaml`(`max_chars` 2000·`min_interval_seconds` 10·`per_day` 50·`guest_per_day` 200·`keep` 5000·`list_limit` 200).
+- **모델·규칙** `domain/models/feedback.py`(`FeedbackReport`·밖으로 나가는 `FeedbackView` — 소유자 키 없음), `domain/rules/feedback.py` — `clean_text`(넘으면 자르지 않고 거절)·`mask_path`(번호 조각 → `:id`)·`screen_name`·`account_label`("직원"·"공용 계정"·"관리자")·`mail_note(view)`·`inbox_title`·`intake_block`·`guest_block`·`intake_key`(공용 계정은 세션마다)·`count_by_kind`, 설정 `FeedbackSettings`.
+- **포트·서비스** `ports/feedback_store.FeedbackStorePort`, `services/feedback_desk.FeedbackDesk`(`submit`·`reports`·`totals`·`set_status`·`count`, 모두 async). 접수마다 관리자 알림 `Notification(audience="admin", kind="feedback")` — 1분 1통·실패 기록·1회 재시도는 알림 포트(§4.34). 알림이 실패해도 접수는 201. AI 없음.
+- **저장** `data/feedback/reports/reports.jsonl`(700/600, 하위 폴더만 — 선택 기록 파일과 섞이지 않음) — `adapters/feedback/file_store.FileFeedbackStore`, 가짜 `adapters/fake/feedback.MemoryFeedbackStore`. 사번·이름·주소·제안서 제목·번호·본문·첨부는 어떤 칸에도 없다.
+- **REST** `POST /v1/feedback`(로그인한 누구나, 422·429 + `Retry-After`), 관리자 토큰만 `GET /v1/admin/feedback`·`POST /v1/admin/feedback/{id}/status`·`GET /v1/admin/feedback/summary`(사용 실적이 쓴다). 관리자 화면 틀이 꺼지면 접수만 산다.
+- **웹** `web/src/features/feedback/` — `globalButtons`(오른쪽 아래, `clearance.ts` 로 고정 막대 위로 비킴), 메뉴 공통 자리 `feedback` "오류·건의", 관리자 탭 "오류·건의"([확인함으로]·[처리함으로]). 화면 이름은 `screenName.ts`(경로 표시 칸, 제목 칸 제외).
+
+### 4.40 문서 다듬기·지어낸 주장 검사 공용 규칙 (2026-12-20, ADR 0099)
+
+- **기능** `compose_ext/refine.py` + `entrypoints/api/ext/refine.py`, 스위치 `config/refine.yaml`(`max_upload_bytes` 20 MB·`max_item_chars`·`max_draft_items` 8·`max_sentence_chars` 180·`max_edit_chars` 20000·`max_tokens`).
+- **읽기** 공용 입구 `ReadProposalHwpx(SandboxProposalReader(…))`(§4.35)를 서식 `domain/rules/refine.lenient_spec` 으로 — 둘 이상 표시도 원문 그대로 보이고 형식 문제로 알린다, 알아보지 못한 칸은 `content.unclear`. 원문 `files/original.hwpx`, `content.original` 은 바뀌지 않는다.
+- **규칙** `domain/rules/refine.py` — `check`(빠진 항목 = `feasibility.required_checks` + `forms.missing_required` + 제목 못 찾은 항목 / 근거 부족 = 출처 없는 수치·정책 이름 / 형식 문제 = `style.is_prose`·긴 문장·기호·`char_limits`)·`draft_targets`·`drop_reason`·`parse_draft`·`apply_decisions`·`build_final`·`view_items`·`guard`. 모델 `domain/models/refine.RefineContent`.
+- **AI** `parts.ask("refine")`, 지시문 `prompts/refine.md`, 원문은 `trust.untrusted_block` 구획으로만. 문제 있고 원문 글이 있는 여러 문장 칸만. 문장마다 `drop_reason` → **`invented_claims.invented(text, allowed)`**(허용 글 = 그 항목의 원문) + 실적 낱말·모양·문장 수 상한. 빠진 항목은 안내만, 칸은 빈칸.
+- **공용 규칙** `domain/rules/invented_claims.py` — `invented(text, allowed, *, facts=(), terms=())` → 갈래(`REASONS`: `source`·`korean_number`·`number`·`org`·`person`·`latin_name`·`url`·`policy_name`·`superlative`) 또는 None. 갈래 함수 `source_phrases`·`korean_numbers`·`unmatched_numbers`·`org_names`·`person_names`·`latin_names`·`urls`·`policy_names`·`superlatives`. 허용 글에 그대로 있는 표현은 늘 통과. 쓰는 곳: 문서 다듬기·연구계획서·예상 성과·특허·발표 자료·홍보(`domain/rules/{refine,plans,outcomes,patents,slides,promo}.py`).
+- **흐름·렌더** `usecases/refine.RefineDesk`(`upload`·`draft`·`decide`·`render`). 한글 파일은 포트 `ports/refined_renderer.RefinedProposalRendererPort` + 어댑터 `adapters/rendering/refined_proposal.RefinedProposalRenderer`(기존 제안서 렌더러, 보안 F 그대로).
+- **저장** 작업 문서 `refined_proposal`(서식 없음, 과제는 선택) — `runs/<소유자>/_docs/<id>/…`. 공용 `PUT /v1/docs/{id}` 는 `decisions`·`final` 만.
+- **빈칸** 성명·직급·연락처·날인·제안일자 — 점검·비교·내려받기 모두.
+- **REST** `/v1/refine` — `POST /files[?project_id]`(201, 빈 양식 422), `GET /v1/refine`, `GET /{doc_id}`, `POST /{doc_id}/ai/draft`(499), `PUT /{doc_id}/decisions {base_version, decisions}`(409), `GET /{doc_id}/hwpx`. 로그인한 누구나(공용 계정 포함), 자기 문서만.
+- **웹** `web/src/features/refine/` — 메뉴 연구작업실 › "문서 다듬기"(`/refine`, `/refine/:docId`), 과제 폴더 단추 [내 제안서 파일 다듬기], 문서 종류 이름 "다듬은 제안서". [새 제안서로 이어 쓰기]는 없다.

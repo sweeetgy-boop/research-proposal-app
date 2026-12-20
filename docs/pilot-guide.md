@@ -174,7 +174,7 @@ grep "api.access\|api.login.fail\|api.auth.reject" ~/Library/Logs/rra-api.err.lo
 ## 5. 서버 쪽 로그 위치 (운영자만)
 
 - 앱: `~/Library/Logs/rra-api.log`, `rra-api.err.log` / 로컬 LLM: `rra-mlx*.log` / (터널 `rra-tunnel*.log` 는 Cloudflare 이전 계획용 — 지금은 없음)
-- run 기록: `data/runs/<run_id>/`(manifest·versions·reviews), 거부 로그는 `rra.api.auth`(IP·해시만), 4xx·5xx 접근 로그는
+- 제안서(run) 기록: `runs/<소유자>/<run_id>/`(manifest·versions·reviews — 2026-12-21 정정, 예전 표기 `data/runs/` 는 틀림), 과제·작업 문서 `runs/<소유자>/_projects/`·`_docs/`(§6.6), 거부 로그는 `rra.api.auth`(IP·해시만), 4xx·5xx 접근 로그는
   `rra.api.access`(상태·경로·IP만), 로그인 실패는 `api.login.fail kind=… ip=…`, 잠금은 `api.login.locked`·`blocked`·`slowdown`(사번·아이디·토큰 값 없음, §1 운영자 점검) — 모두 `rra-api.err.log`
 - 상태 확인: `launchctl list | grep com.rra`, `curl http://127.0.0.1:8000/healthz`, `rra sources status`
 
@@ -317,3 +317,29 @@ curl -s http://127.0.0.1:8000/healthz                      # {"status":"ok", ...
 | 실시간 검색 끄기 / 자료원별 끄기 | `config/live_search.yaml` `enabled: false` / `sources.<이름>.enabled: false` |
 | AI 일일 상한 | `config/llm.yaml` `budget.gemini_daily_calls`(3000), 오늘 쓴 수 `data/cache/llm_budget.json`·`/healthz usage.gemini_calls` |
 
+
+### 6.6 기능 확장 운영 — 과제 폴더·알림·기능 스위치 (2026-12-21, ADR 0090~0106)
+
+자세한 표는 `deploy/README.md` §1 "알림 메일"·"기능 확장 A·B·C". 여기에는 운영자가 할 일만 적는다.
+
+- **데이터 폴더**: 과제 `runs/<소유자>/_projects/`·작업 문서 `runs/<소유자>/_docs/`(제안서 폴더와 같은 곳, 목록·`rra runs purge` 밖),
+  `data/notifications/`(알림함·알림 설정·메일 실패 기록), `data/feedback/reports/`(오류·건의 접수), `data/deadlines/`(기한 알림 보낸 기록),
+  `data/shares/`(공유·의견). 모두 700/600.
+- **백업 묶음**(`rra db backup`, 매일 03:30): 사본 옆에 `.runs.tar.gz`(과제·작업 문서 포함)·`.notifications.tar.gz`·`.feedback.tar.gz`·
+  `.deadlines.tar.gz`·`.shares.tar.gz`(ADR 0087·0093·0102·#243). `rra db restore` 가 빈 폴더로 되살린다. `data/auth/` 는 묶음 밖이다(따로 결정).
+- **메일**: `.env` 에 `SMTP_HOST`·`SMTP_PORT`·`SMTP_USER`·`SMTP_PASSWORD`·`SMTP_FROM`·`FEEDBACK_EMAIL_TO`(`RRA_` 접두어 없이, 값은 소유자가 직접).
+  없으면 메일만 건너뛰고 앱 안 알림은 그대로 간다. 넣은 뒤 API 재시작 → `rra notify status` → 관리자 화면 [시험 알림 보내기]. 2026-12-21 현재
+  여섯 항목이 없어 메일을 실제로 보내 본 적은 없다.
+- **하루 한 번 할 일**: API 가 떠 있는 동안 08:00 뒤 한 번(02:30~03:30 제외) — 지금은 "기한 알림"(14·7·1·0일 전) 하나. 상태 `rra notify status`,
+  손으로 `rra notify run-daily [--job deadlines] [--force]`(오늘 이미 돈 일은 건너뛴다, 같은 날 같은 기한은 `--force` 로도 다시 보내지 않는다).
+- **새 명령**: `rra forms list`(서식 10종·양식 원본 유무), `rra projects migrate [--dry-run] [--revert]`(기존 제안서 → 과제, 건수만 출력 —
+  배포 때 `--dry-run` 건수부터), `rra auth staff mark-test-owner --run <제안서 번호>`(이미 지운 시험 계정의 제안서를 사용 실적에서 빼기).
+  배포 확인용 시험 계정(`add --test`)으로 만든 것은 지운 뒤에도 사용 실적에서 빠진다(`data/auth/retired_test_owners.json`, 가명만).
+- **새 의존성**: 보고회 발표자료의 python-pptx(→ XlsxWriter). `tools/deploy.sh` 는 설치하지 않으므로 C단계가 든 첫 배포 전에 운영 `.venv` 에
+  `uv pip install -e ".[server]"`. 빠져 있으면 배포 스크립트의 의존성 확인(`tools/check_deps.py server`)이 멈춘다.
+- **기능 끄기**: 기능마다 `config/<이름>.yaml` 의 `enabled: false` → API 재시작 → `/healthz` 의 `features` 에서 `false` 확인. 파일 —
+  `projects`(과제 폴더)·`notify`·`admin`·`feasibility`·`plans`·`deadlines`·`outcomes`·`feedback`·`refine`·`trends`·`usage`·`shares`·`patents`·
+  `slides`·`promo`. 과제 폴더를 끄면 과제에 기대는 기능도 함께 꺼지고(알림·관리자 화면·오류·건의·사용 실적은 산다) 메뉴는 "내 제안서"로
+  돌아온다. 과제 파일까지 되돌리려면 그 뒤 `rra projects migrate --revert`. 긴급히 손으로 고쳤으면 §6.4 처럼 배포 전에 되돌린다.
+- **관리자 화면** `/admin`(관리 토큰으로 로그인하면 위쪽 막대에 단추): "알림·설정"(메일 설정 필요·빠진 항목 이름·관리자 알림함·메일 실패 기록),
+  "오류·건의"(목록·확인함/처리함), "사용 실적"(기간별 사용자 수·문서 종류별·기능별 건수 — 개인별 내용 없음, 시험 계정 기본 제외).
