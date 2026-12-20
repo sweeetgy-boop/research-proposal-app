@@ -20,8 +20,11 @@
 - 자료 범위는 문서·과제 소유자 기준(`rules.owner_principal`) — 관리자가 공용 계정 보고서를 다시 만들거나 공용 계정 과제에 만들어도 internal 0건.
 - 국내·국외는 자료원·기관 태그·국가 정보로(언어 안 봄). 외부 전송 범위는 `llm.yaml external_llm.include_internal`.
 
+## 공용 문서 경로 저장 규칙 (메인 #227 반영)
+- `ext/trends.py` `DOC_KINDS = ("trend_report",)` + `ctx.add_doc_guard("trends", "trend_report", guard)`. 공용 경로로 만들기는 거절,
+  공용 `PUT /v1/docs/{id}` 는 `rules.apply_full_content` — 문장 글·기존 출처 번호만 받고(전용 경로와 같은 `apply_edit`) 앱이 정한 칸
+  (출처·자료 목록·검색 요약·AI 상태·주제 등)은 지금 문서 값을 둔다. 출처 없는 문장·없는 번호는 422(화면 문구).
+
 ## 남은 것
-- 공용 `PUT /v1/docs/{id}` 는 아직 기능별 저장 검증 훅이 없어 이 문서의 content 를 바꿀 수 있다. 지어낸 출처·출처 없는 문장·AI 실패가 아닌
-  구획의 자료 목록은 보이지 않지만, 원본 출처 번호를 단 **문장 글**은 보인다(글 자체는 검사되지 않음 — 사람 편집과 같다). 메인의
-  `ctx.add_doc_validator` 가 들어오면 `rules.trend_report.apply_edit` 를 건다.
+- 사람이 고친 문장 **글**은 출처 번호 규칙만 통하고 글 자체(수치·이름)는 검사하지 않는다(어느 경로든 같다).
 - OpenAlex 문서에 국가 정보가 저장되지 않아 국내 기관 태그가 없는 OpenAlex 자료는 국외로 분류된다.

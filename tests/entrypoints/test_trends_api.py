@@ -18,6 +18,7 @@ import pytest
 from defusedxml import ElementTree
 
 from rra.domain.rules import guest_cap
+from rra.domain.rules import trend_report as rules
 from rra.domain.rules.doc_refs import DOC_ID
 from tests.entrypoints.test_projects_api import AUTH, TODAY, client_for, guest, make_settings, staff
 
@@ -234,22 +235,6 @@ async def test_edits_need_sources_and_refresh_is_a_new_version(client):
     assert not r.json()["report"]["edited"]  # 다시 만든 것은 AI 초안
 
 
-async def test_unsourced_text_saved_through_the_common_doc_path_is_never_shown(client):
-    """공용 PUT /v1/docs/{id} 는 기능별 검증이 없다 — 그래도 보고서 화면·한글 파일에는 나오지
-    않는다."""
-    h = await staff(client)
-    did = (await make_report(client, h))["doc_id"]
-    doc = (await client.get(f"/v1/docs/{did}", headers=h)).json()["doc"]
-    content = doc["content"]
-    content["sections"][4]["sentences"].append({"text": "출처 없이 끼운 문장.", "sources": []})
-    r = await client.put(f"/v1/docs/{did}", json={"base_version": 1, "content": content}, headers=h)
-    assert r.status_code == 200
-    report = (await client.get(f"/v1/trends/{did}", headers=h)).json()["report"]
-    assert "출처 없이 끼운 문장." not in json.dumps(report, ensure_ascii=False)
-    hwpx = (await client.get(f"/v1/trends/{did}/hwpx", headers=h)).content
-    assert "출처 없이 끼운 문장." not in hwpx_text(hwpx)
-
-
 # ── 입력·실패·공용 계정 ─────────────────────────────────
 async def test_input_rules(client):
     h = await staff(client)
@@ -325,37 +310,128 @@ async def test_admin_report_in_a_guest_project_keeps_internal_out(client):
     assert [x["doc_id"] for x in listed] == [report["doc_id"]]
 
 
-async def test_invented_sources_and_material_lists_via_the_common_path_never_show(client):
-    h = await staff(client)
-    did = (await make_report(client, h))["doc_id"]
-    doc = (await client.get(f"/v1/docs/{did}", headers=h)).json()["doc"]
-    content = doc["content"]
-    content["sources"].append(
-        {"n": 9, "ref": "fake", "title": "지어낸 출처 제목", "url": "https://x.example"}
-    )
-    content["sources"][0]["title"] = "바꿔 친 제목"
-    content["sections"][4]["sentences"].append({"text": "지어낸 출처를 단 문장.", "sources": [9]})
-    content["sections"][3]["materials"] = [{"n": 1, "ref": "fake", "title": "자료 목록에 끼운 글"}]
-    r = await client.put(f"/v1/docs/{did}", json={"base_version": 1, "content": content}, headers=h)
-    assert r.status_code == 200
-    report = (await client.get(f"/v1/trends/{did}", headers=h)).json()["report"]
-    text = json.dumps(report, ensure_ascii=False)
-    hwpx = hwpx_text((await client.get(f"/v1/trends/{did}/hwpx", headers=h)).content)
-    for planted in ("지어낸 출처", "바꿔 친 제목", "자료 목록에 끼운 글", "x.example"):
-        assert planted not in text and planted not in hwpx
-    # 사람 편집 경로로 저장하면 지어낸 것은 저장 내용에서도 빠진다(출처는 고칠 수 없다)
-    body = {
-        "base_version": 2,
-        "sections": [{"key": "summary", "sentences": [{"text": "요약.", "sources": [1]}]}],
-    }
-    r = await client.put(f"/v1/trends/{did}", json=body, headers=h)
-    assert r.status_code == 200, r.text
-    stored = (await client.get(f"/v1/docs/{did}", headers=h)).json()["doc"]["content"]
-    assert "지어낸 출처" not in json.dumps(stored, ensure_ascii=False)
-
-
 async def test_edit_input_cannot_carry_a_sources_list(client):
     h = await staff(client)
     did = (await make_report(client, h))["doc_id"]
     body = {"base_version": 1, "sections": [], "sources": [{"n": 1, "title": "x"}]}
     assert (await client.put(f"/v1/trends/{did}", json=body, headers=h)).status_code == 422
+
+
+# ── 공용 문서 경로의 저장 규칙 (메인 #227 `add_doc_guard`) ─────────
+async def _doc(client, h, did):
+    return (await client.get(f"/v1/docs/{did}", headers=h)).json()["doc"]
+
+
+async def test_common_create_of_this_kind_is_rejected(client):
+    h = await staff(client)
+    pid = (await client.post("/v1/projects", json={"title": "과제"}, headers=h)).json()["project"][
+        "id"
+    ]
+    body = {
+        "kind": "trend_report",
+        "title": "직접 만든 보고서",
+        "content": {"topic": "x", "sections": []},
+    }
+    r = await client.post(f"/v1/projects/{pid}/docs", json=body, headers=h)
+    assert r.status_code == 422 and "연구동향보고서 화면" in r.json()["detail"]
+
+
+async def test_common_put_rejects_unsourced_and_invented_sources(client):
+    h = await staff(client)
+    did = (await make_report(client, h))["doc_id"]
+    doc = await _doc(client, h, did)
+    for planted in (
+        {"text": "출처 없이 끼운 문장.", "sources": []},
+        {"text": "지어낸 출처를 단 문장.", "sources": [9]},
+    ):
+        content = json.loads(json.dumps(doc["content"]))
+        content["sections"][4]["sentences"].append(planted)
+        r = await client.put(
+            f"/v1/docs/{did}", json={"base_version": 1, "content": content}, headers=h
+        )
+        assert r.status_code == 422, planted
+    assert (await _doc(client, h, did))["version"] == 1
+
+
+async def test_common_put_keeps_app_owned_fields_and_takes_sentence_edits(client):
+    h = await staff(client)
+    did = (await make_report(client, h))["doc_id"]
+    doc = await _doc(client, h, did)
+    before = doc["content"]
+    content = json.loads(json.dumps(before))
+    content["sources"].append(
+        {"n": 9, "ref": "fake", "title": "지어낸 출처 제목", "url": "https://x.example"}
+    )
+    content["sources"][0]["title"] = "바꿔 친 제목"
+    content["sections"][3]["materials"] = [{"n": 1, "ref": "fake", "title": "자료 목록에 끼운 글"}]
+    content["dropped"] = {"no_source": 0}
+    content["ai"] = {"ok": False, "called": True}
+    content["topic"] = "바꾼 주제"
+    own = content["sections"][4]["sentences"][0]
+    own["text"] = "공용 경로로 고친 사내 문장 [7]."
+    r = await client.put(f"/v1/docs/{did}", json={"base_version": 1, "content": content}, headers=h)
+    assert r.status_code == 200, r.text
+    stored = (await _doc(client, h, did))["content"]
+    text = json.dumps(stored, ensure_ascii=False)
+    for planted in ("지어낸 출처", "바꿔 친 제목", "자료 목록에 끼운 글", "x.example", "바꾼 주제"):
+        assert planted not in text  # 앱이 정한 칸은 지금 문서의 값 그대로
+    assert stored["sources"] == before["sources"] and stored["ai"] == before["ai"]
+    assert stored["dropped"] == before["dropped"] and stored["topic"] == before["topic"]
+    assert stored["sections"][4]["sentences"][0] == {
+        "text": "공용 경로로 고친 사내 문장.",
+        "sources": own["sources"],
+    }
+    assert stored["edited"] is True
+    report = (await client.get(f"/v1/trends/{did}", headers=h)).json()["report"]
+    assert "공용 경로로 고친 사내 문장." in json.dumps(report, ensure_ascii=False)
+    # 제목·상태만 바꾸는 저장은 규칙과 무관하게 된다
+    r = await client.put(f"/v1/docs/{did}", json={"base_version": 2, "title": "새 제목"}, headers=h)
+    assert r.status_code == 200
+
+
+async def test_common_put_with_unchanged_sentences_keeps_the_report_as_is(client):
+    h = await staff(client)
+    did = (await make_report(client, h))["doc_id"]
+    doc = await _doc(client, h, did)
+    r = await client.put(
+        f"/v1/docs/{did}", json={"base_version": 1, "content": doc["content"]}, headers=h
+    )
+    assert r.status_code == 200 and r.json()["saved"] is False
+
+
+async def test_a_broken_rule_gives_the_general_message(client, monkeypatch):
+    h = await staff(client)
+    did = (await make_report(client, h))["doc_id"]
+    doc = await _doc(client, h, did)
+
+    def broken(*a, **kw):
+        raise ValueError("내부 문구 secret-xyz")
+
+    monkeypatch.setattr(rules, "apply_full_content", broken)
+    r = await client.put(
+        f"/v1/docs/{did}", json={"base_version": 1, "content": doc["content"]}, headers=h
+    )
+    assert r.status_code == 422 and "secret" not in r.text
+
+
+async def test_switched_off_feature_blocks_the_common_path(tmp_path):
+    app = build(tmp_path, trends_yaml="enabled: false\n")
+    ctx = app.state.api_context
+    async with client_for(app) as c:
+        h = await staff(c)
+        pid = (await c.post("/v1/projects", json={"title": "과제"}, headers=h)).json()["project"][
+            "id"
+        ]
+        r = await c.post(
+            f"/v1/projects/{pid}/docs", json={"kind": "trend_report", "title": "x"}, headers=h
+        )
+        assert r.status_code == 422
+        owner = ctx.projects.find_project_owner(pid)
+        doc = ctx.projects.create_doc(
+            owner, kind="trend_report", title="예전 보고서", content={"topic": "x"}
+        )
+        r = await c.put(
+            f"/v1/docs/{doc.id}", json={"base_version": 1, "content": {"topic": "y"}}, headers=h
+        )
+        assert r.status_code == 422
+        assert (await c.get(f"/v1/docs/{doc.id}", headers=h)).status_code == 200  # 읽기는 그대로

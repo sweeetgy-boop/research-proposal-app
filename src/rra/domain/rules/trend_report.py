@@ -20,8 +20,10 @@
    번호가 있어야 하고(`allow_unsourced_edits: false`) 글 안의 `[7]` 같은 표시는 지운다. 저장할 때
    인용되지 않은 출처는 빠지고 번호를 다시 매긴다.
 6. 표시(`verified`): 화면·응답·한글 파일·사람 편집은 저장 내용을 원본 출처 목록과 대조한 것만 쓴다 —
-   지어낸 출처·출처 없는 문장은 보이지 않고, 자료 목록은 AI 실패 구획에서만(`materials_shown`). 공용
-   문서 저장 경로로 넣은 문장 **글**은 원본 출처 번호를 달면 보인다(글 자체는 검사하지 않는다).
+   지어낸 출처·출처 없는 문장은 보이지 않고, 자료 목록은 AI 실패 구획에서만(`materials_shown`).
+7. 공용 문서 저장 경로(`apply_full_content`): 내용을 통째로 받아도 문장 글·기존 출처 번호만 받고
+   앱이 정한 칸은 지금 문서의 값을 둔다(문장 규칙은 `apply_edit` 와 같다). 사람이 쓴 글 자체는
+   검사하지 않는다.
 """
 
 from __future__ import annotations
@@ -693,6 +695,38 @@ def apply_edit(
     return renumber(content.model_copy(update={"sections": sections, "edited": True}))
 
 
+BAD_SHAPE_EDIT = "연구동향보고서 내용의 모양이 올바르지 않습니다."
+CREATE_ELSEWHERE = "연구동향보고서는 연구동향보고서 화면의 [보고서 만들기]로만 만듭니다."
+
+
+def apply_full_content(
+    content: ReportContent,
+    submitted: Mapping[str, Any],
+    *,
+    catalog: Mapping[str, CatalogEntry],
+    allow_unsourced: bool = False,
+) -> ReportContent:
+    """공용 문서 저장 경로(`PUT /v1/docs/{id}` — 내용을 통째로 보낸다)의 규칙. 받는 것은 **구획별
+    문장 글과 기존 출처 번호 고르기뿐**이고, 앱이 정한 칸(출처 목록·자료 목록·검색 요약·AI 상태·
+    버린 문장 수·주제·키워드·구획 상태)은 보낸 값을 무시하고 지금 문서(원본 출처 목록과 대조한 꼴,
+    `verified`)의 값을 그대로 둔다. 문장 규칙은 기능 전용 경로와 같은 `apply_edit` — 출처 없는
+    문장·지금 출처 목록에 없는 번호는 TrendInputError. 문장이 그대로면 지금 문서 그대로(편집 표시도
+    바꾸지 않는다)."""
+    base = verified(content, catalog)
+    sections = submitted.get("sections") if isinstance(submitted, Mapping) else None
+    if not isinstance(sections, list):
+        raise TrendInputError(BAD_SHAPE_EDIT)
+    edits: list[dict[str, Any]] = []
+    for item in sections:
+        if not isinstance(item, Mapping) or not isinstance(item.get("sentences", []), list):
+            raise TrendInputError(BAD_SHAPE_EDIT)
+        edits.append({"key": item.get("key"), "sentences": list(item.get("sentences") or [])})
+    revised = apply_edit(base, edits, catalog=catalog, allow_unsourced=allow_unsourced)
+    if [s.sentences for s in revised.sections] == [s.sentences for s in base.sections]:
+        return base
+    return revised
+
+
 def renumber(content: ReportContent) -> ReportContent:
     """출처 번호를 화면 순서로 다시 매기고 인용되지 않은 출처를 뺀다. 구획 상태도 다시 본다."""
     by_n = {s.n: s for s in content.sources}
@@ -751,8 +785,8 @@ def verified(content: ReportContent, catalog: Mapping[str, CatalogEntry]) -> Rep
     - 문장: 글이 있고 출처 번호가 하나 이상이며 모든 번호가 남은 출처에 있는 것만.
     - 자료 목록(AI 실패 때): `materials_shown` 일 때만, 원본 출처 목록에 있는 것만.
     - 주제·키워드·검색어: 내부 문서 번호를 지운다(`replace_internal_ids`).
-    그 뒤 번호를 화면 순서로 다시 매긴다. 다른 경로(공용 문서 저장)로 출처 없는 문장이나 지어낸
-    출처를 넣어도 보이지 않는다(원본 출처 번호를 단 문장 글은 보인다 — 글은 검사하지 않는다)."""
+    그 뒤 번호를 화면 순서로 다시 매긴다. 저장 경로(전용·공용)는 `apply_edit`·
+    `apply_full_content` 로 막고, 이 함수는 보이는 쪽에서 한 번 더 막는다."""
     sources: list[SourceEntry] = []
     for entry in content.sources:
         found = catalog.get(entry.ref) if entry.ref else None

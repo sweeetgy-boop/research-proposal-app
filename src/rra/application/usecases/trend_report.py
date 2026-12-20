@@ -342,6 +342,18 @@ class TrendReports:
             owner, doc.id, base_version=base_version, content=revised.model_dump(mode="json")
         )
 
+    def common_save(self, doc: Any, submitted: Mapping[str, Any]) -> dict[str, Any]:
+        """공용 문서 저장 경로(`PUT /v1/docs/{id}`)로 온 내용 — 문장 글·기존 번호 고르기만 받고 앱이
+        정한 칸은 지금 문서의 값을 둔다(`rules.apply_full_content`). 저장은 공용 경로가 한다(부작용
+        없음). 맞지 않으면 TrendInputError."""
+        revised = rules.apply_full_content(
+            rules.read_content(doc.content),
+            submitted,
+            catalog=rules.read_catalog(doc.meta),
+            allow_unsourced=self.settings.allow_unsourced_edits,
+        )
+        return revised.model_dump(mode="json")
+
     def list_reports(self, owner: str) -> list[Any]:
         """내 보고서 — 최근 고친 것부터."""
         docs = self.projects.list_docs(owner, kind=rules.DOC_KIND)

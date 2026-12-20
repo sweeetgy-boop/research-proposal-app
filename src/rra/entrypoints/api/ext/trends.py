@@ -14,12 +14,11 @@
 `clean` 을 거친다. 로직은 여기 두지 않는다 — 서비스 호출과 응답 모양 변환만.
 
 화면·응답·한글 파일은 저장 내용을 그대로 그리지 않고 `rules.verified` 를 거친다 — 출처 줄은 만들 때
-문서 meta 에 둔 원본 출처 목록(지문)과 맞는 것만 남기고 표시 글도 원본에서 가져온다. 문장은 출처
-번호가 하나 이상이고 모두 남은 출처에 있는 것만. meta 는 공용 저장 경로가 바꿀 수 없으므로 지어낸
-출처는 어느 경로로 넣어도 보이지 않는다. 다만 공용 `PUT /v1/docs/{id}` 에는 아직 기능별 저장 검증
-훅이 없어서, 그 경로로 넣은 **문장 글**은 원본 출처 번호를 달고 있으면 보고서에 보인다(출처 규칙만
-통하고 글 자체는 검사하지 않는다 — 사람 편집과 같다). 메인이 훅을 만들면 같은 `rules.apply_edit` 를
-건다.
+문서 meta 에 둔 원본 출처 목록(지문)과 맞는 것만 남기고 표시 글도 원본에서 가져온다(meta 는 공용
+저장 경로가 바꿀 수 없다). 공용 경로에는 저장 규칙(`ctx.add_doc_guard`)을 건다 — 만들기는 거절,
+고치기는 문장 글·기존 출처 번호 고르기만(`rules.apply_full_content` → 전용 경로와 같은
+`apply_edit`), 앱이 정한 칸은 지금 문서의 값을 둔다. 꺼지면 틀이 이 종류를 공용 경로로 만들거나
+고칠 수 없게 한다.
 """
 
 from __future__ import annotations
@@ -40,11 +39,15 @@ from rra.domain.models.trend_report import (
     SECTION_TITLES,
 )
 from rra.domain.rules import trend_report as rules
+from rra.domain.rules.project_docs import GuardRejected
 from rra.domain.rules.run_title import safe_title
 from rra.entrypoints.api.cancellable import cancel_on_disconnect
 from rra.entrypoints.api.context import DOC_NOT_FOUND, PROJECT_NOT_FOUND
 from rra.entrypoints.views import content_disposition
 
+# 이 기능이 가진 문서 종류 — 켜졌으면 저장 규칙(add_doc_guard)이 있어야 앱이 뜨고, 꺼졌으면 공용
+# 경로로 이 종류의 내용을 만들거나 고칠 수 없다(ADR 0092 덧붙임, 메인 #227)
+DOC_KINDS = ("trend_report",)
 HWPX_MEDIA_TYPE = "application/hwp+zip"
 RENDER_FAILED = "한글 파일을 만들지 못했습니다. 관리자에게 알려 주십시오."
 PARTS: tuple[tuple[str, tuple[str, ...]], ...] = (
@@ -187,6 +190,19 @@ def list_row(ctx: Any, doc: Any) -> dict[str, Any]:
 def register(app, ctx) -> None:
     svc = ctx.services["trends"]
     base = f"{ctx.prefix}/trends"
+
+    def guard(doc: Any, content: dict[str, Any], who: Any) -> dict[str, Any]:
+        """공용 경로(`POST /v1/projects/{id}/docs`·`PUT /v1/docs/{id}`)의 저장 규칙 — 동기·부작용
+        없음. 만들기는 거절(이 기능의 AI 경로로만 만든다), 고치기는 문장 글·기존 출처 번호 고르기만
+        받고 앱이 정한 칸은 지금 문서의 값을 둔다. 규칙 위반은 화면 문구로(GuardRejected)."""
+        if doc is None:
+            raise GuardRejected(rules.CREATE_ELSEWHERE)
+        try:
+            return svc.common_save(doc, content)
+        except rules.TrendInputError as exc:
+            raise GuardRejected(str(exc)) from None
+
+    ctx.add_doc_guard("trends", rules.DOC_KIND, guard)
 
     def _own(request: Request, doc_id: str) -> tuple[str, Any]:
         owner, doc = ctx.own_doc(request, doc_id)

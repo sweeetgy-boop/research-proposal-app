@@ -587,3 +587,29 @@ def test_catalog_meta_roundtrip_and_fingerprint():
     assert rules.read_catalog({"trends_catalog": "x"}) == {} and rules.read_catalog(None) == {}
     _, sources = rules.number_sources({"domestic": [("문장.", ["D1"])]}, ms)
     assert sources[0].ref == rules.fingerprint(ms[0])
+
+
+def test_full_content_takes_only_sentence_text_and_existing_numbers():
+    base = content()
+    sent = base.model_dump(mode="json")
+    sent["sources"].append({"n": 4, "ref": "fake", "title": "지어낸"})
+    sent["topic"] = "바꾼 주제"
+    sent["ai"] = {"ok": False}
+    sent["sections"][4]["sentences"][0]["text"] = "사내 고침."
+    out = rules.apply_full_content(base, sent, catalog=CAT)
+    assert out.topic == TOPIC and out.ai.ok and [s.ref for s in out.sources] == ["r1", "r2", "r3"]
+    assert {s.key: s for s in out.sections}["own"].sentences[0].text == "사내 고침." and out.edited
+    same = rules.apply_full_content(base, base.model_dump(mode="json"), catalog=CAT)
+    assert same == rules.verified(base, CAT) and not same.edited  # 문장이 그대로면 그대로
+    for bad in (
+        {},
+        {"sections": "x"},
+        {"sections": [1]},
+        {"sections": [{"key": "own", "sentences": "x"}]},
+    ):
+        with pytest.raises(rules.TrendInputError):
+            rules.apply_full_content(base, bad, catalog=CAT)
+    cited_fake = base.model_dump(mode="json")
+    cited_fake["sections"][4]["sentences"].append({"text": "가짜 인용.", "sources": [4]})
+    with pytest.raises(rules.TrendInputError, match="출처 목록에 없는 번호"):
+        rules.apply_full_content(base, cited_fake, catalog=CAT)
