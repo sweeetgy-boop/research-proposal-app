@@ -133,3 +133,56 @@ def test_facts_and_terms_widen_what_is_allowed():
     assert invented("한국철도공사와 협력해 점검함.", ORIGINAL) == "org"
     assert invented("한국철도공사와 협력해 점검함.", ORIGINAL, terms=["한국철도공사"]) is None
     assert invented("SRT 구간을 점검함.", ORIGINAL, terms=["SRT"]) is None
+
+
+# ── 조사가 붙은 한글 수사 (2026-12-21, B2 검토에서 드러남) ──────────
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "특허 두 건을 확보한 실적이 있음.",
+        "점검 시간이 두 배로 줄어듦.",
+        "세 가지씩 점검함.",
+        "사십 건을 처리함.",
+        "고장이 세 번이나 줄었음.",
+        "현장 직원 다섯 명에게 시범 적용함.",
+        "세 곳에서도 시범 운영함.",
+        "점검 시간이 두 배만큼 줄어듦.",
+        "효율이 두 배이상 개선됨.",
+        "특허 두 건으로는 부족함.",
+        "세 번이라는 시험을 거침.",
+        "사십 퍼센트를 줄임.",
+    ],
+)
+def test_korean_counts_with_particles_are_caught(text):
+    from rra.domain.rules.invented_claims import invented
+
+    assert invented(text, ["원문에는 이런 수가 없다"]) == "korean_number"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "한 해에 걸쳐 시범 운영함.",
+        "일 년에 걸쳐 점검함.",
+        "새 장치를 개발함.",
+        "두 단계로 나눔.",
+        "냉난방 열원을 개선함.",
+        "열원 장치를 교체함.",
+        "세원 확보 방안을 찾음.",
+        "두 개발 과제를 비교함.",
+        "개선한 곳에서 점검함.",
+        "두 번째 단계로 넘어감.",
+    ],
+)
+def test_ordinary_words_are_not_counts(text):
+    from rra.domain.rules.invented_claims import korean_numbers
+
+    assert korean_numbers(text) == []
+
+
+def test_counts_in_the_allowed_text_pass():
+    from rra.domain.rules.invented_claims import invented
+
+    assert invented("특허 두 건을 확보함.", ["지난 과제에서 특허 두 건을 확보한 바 있음"]) is None
