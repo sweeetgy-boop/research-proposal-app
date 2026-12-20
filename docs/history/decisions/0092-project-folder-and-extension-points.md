@@ -146,8 +146,13 @@ B7(연구동향보고서) 검토에서, 기능이 자기 경로(`PUT /v1/trends/
 - `ctx.add_doc_guard(name, kind, fn)` — `fn(doc | None, content, principal) -> 저장할 content`. 공용 만들기
   (`POST /v1/projects/{id}/docs`, doc 은 None)와 공용 저장(`PUT /v1/docs/{id}`, 내용을 바꿀 때만)이 그 종류의
   규칙을 거친다. 받지 않으면 `ValueError(화면 문구)` → 422, 저장하지 않는다.
-- 종류마다 규칙은 하나(두 번 걸면 앱이 뜰 때 오류). 규칙이 `ValueError` 가 아닌 예외를 내거나 dict 가 아닌 값을
-  돌려주면 **받지 않음**(422, 로그 `api.projects.hook_failed kind=doc_guard`) — 다른 훅(칸·기한·공유)은 깨지면
-  그 훅만 건너뛰지만, 저장 규칙은 건너뛰면 검사 없이 저장되므로 반대로 닫는다.
+- 종류마다 규칙은 하나(두 번 걸면 앱이 뜰 때 오류), 한 기능이 여러 종류에 걸 수 있다. 모르는 종류·제안서
+  (`proposal`)·async 함수는 앱이 뜰 때 오류.
+- 화면 문구는 `domain.rules.project_docs.GuardRejected` 로만 낸다(제어 문자 제거·300자). 그 밖의 예외(다른
+  `ValueError`·검증 오류 포함)나 dict 가 아닌 값은 **받지 않음**(422 일반 문구, 로그
+  `api.projects.hook_failed kind=doc_guard`) — 다른 훅(칸·기한·공유)은 깨지면 그 훅만 건너뛰지만, 저장 규칙은
+  건너뛰면 검사 없이 저장되므로 반대로 닫는다. 규칙이 돌려준 값도 저장 전에 같은 정리를 거친다.
+- 확장 모듈의 `DOC_KINDS = ("<종류>", …)`: 켜진 기능은 그 종류마다 규칙을 걸어야 앱이 뜨고, 꺼진 기능의 종류는
+  공용 경로로 만들거나 고칠 수 없다(422 "이 기능이 꺼져 있어…").
 - 기능은 자기 문서 종류의 사람 편집 규칙을 이 훅에 건다(B7 `trend_report`). 기능 전용 저장 경로가 있어도
   같은 규칙 함수를 쓴다.
