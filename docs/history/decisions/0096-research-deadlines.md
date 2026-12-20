@@ -72,8 +72,8 @@
   Deadlines` — `table`(과제 하나), `source`(과제 응답에 합칠 `Deadline`), `board(owners, today)`(끝나지 않은 과제의 다가오는 기한,
   날짜순·상한 500), `send_notices(today)`. 과제는 `ProjectManager.owners()`·`list_projects(user, adopt=False)` 로만 읽는다.
 - 어댑터: `adapters/deadlines/notice_log.py FileDeadlineNoticeLog` — `<데이터 폴더>/deadlines/sent/<날짜>.jsonl`(줄마다
-  `{user, project, key}` — 제목·이름 없음, 폴더 700·파일 600, 원자적 쓰기, 프로세스 사이 잠금, 30일 지난 파일은 지운다, 백업 대상
-  아님 — 잃어도 그날 알림이 한 번 더 갈 뿐). 읽기·쓰기는 이 어댑터 안의 표준 라이브러리 코드다(알림 기능의 파일 도우미에 기대지
+  `{user, project, key}` — 제목·이름 없음, 폴더 700·파일 600, 원자적 쓰기, 프로세스 사이 잠금, 30일 지난 파일은 지운다, 백업 묶음
+  `<사본>.deadlines.tar.gz` 에 든다 — ADR 0102). 읽기·쓰기는 이 어댑터 안의 표준 라이브러리 코드다(알림 기능의 파일 도우미에 기대지
   않는다). 깨진 파일(UTF-8 이 아닌 바이트·잘린 줄)은 읽을 수 있는 줄만 살리고 다음에 적을 때 다시 써서 스스로 고쳐진다 —
   읽기가 예외를 내면 `--force` 마다 같은 알림이 또 가던 문제(독립 검토에서 재현)를 막는다. 가짜 모드는 `adapters/fake/deadlines.py MemoryDeadlineNoticeLog`.
 - 조립 `compose_ext/deadlines.py`(`parts.data_dir("deadlines")`), 경로 `entrypoints/api/ext/deadlines.py`:

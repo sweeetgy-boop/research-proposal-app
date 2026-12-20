@@ -4550,7 +4550,8 @@ def build_notifications_archive(settings: Settings | None = None):
 # feedback 은 접수(reports/)만 — 같은 폴더의 선택 기록·카드 수정 기록(*.jsonl)은 넣지 않는다.
 # auth/ 는 비밀 키와 함께 다뤄야 해서 넣지 않는다(따로 결정).
 _FEATURE_BACKUP_DIRS: dict[str, tuple[str, str]] = {
-    "feedback": ("feedback", "reports"),  # 오류·건의 접수 (ADR 0098)
+    # 오류·건의 접수 (ADR 0098) — 하위 폴더는 기능의 `REPORTS_DIR` 그대로(아래 함수에서)
+    "feedback": ("feedback", "@feedback.REPORTS_DIR"),
     "deadlines": ("deadlines", ""),  # 기한 알림 보낸 기록 (ADR 0096)
 }
 
@@ -4567,7 +4568,11 @@ def build_feature_archives(settings: Settings | None = None):
     limits = security_config(settings).get("backup_limits") or {}
     base = resolve_data_dir(settings)
     out = {}
+    from rra.compose_ext.feedback import REPORTS_DIR as feedback_reports
+
+    named = {"@feedback.REPORTS_DIR": feedback_reports}  # 기능이 쓰는 이름 — 한쪽만 바뀌지 않게
     for name, (folder, sub) in _FEATURE_BACKUP_DIRS.items():
+        sub = named.get(sub, sub)
         root = feature_data_dir(settings, folder)
         if sub:
             root = root / sub
