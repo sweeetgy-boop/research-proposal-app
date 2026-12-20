@@ -190,6 +190,20 @@ describe("편집 화면", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("근거 문서에 없는 수치가 있습니다: 7개");
   });
 
+  it("파일 기능이 준비되지 않았으면(503) 관리자에게 알리라는 안내 그대로", async () => {
+    mockFetch({
+      "/v1/slides/d-aaaaaaaaaaaa/pptx": () =>
+        problem(503, "발표자료 파일 기능이 아직 준비되지 않았습니다 — 관리자에게 알려 주십시오."),
+      "/v1/slides/d-aaaaaaaaaaaa": { slides: view() },
+    });
+    renderWithProviders(<SlidesDoc />, { route: "/slides/d-aaaaaaaaaaaa", path: "/slides/:docId" });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "PPTX 내려받기" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("관리자에게 알려 주십시오");
+    expect(alert).not.toHaveTextContent("다시 시도");
+  });
+
   it("공유받은 문서는 읽기만", async () => {
     mockFetch({ "/v1/slides/d-aaaaaaaaaaaa": { slides: view({ shared: true, editable: false, project_id: null }) } });
     renderWithProviders(<SlidesDoc />, { route: "/slides/d-aaaaaaaaaaaa", path: "/slides/:docId" });

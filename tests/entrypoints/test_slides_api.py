@@ -317,3 +317,38 @@ async def test_others_cannot_see_or_touch(app):
         )
         other = r.json()["doc"]["id"]
         assert (await a.get(f"/v1/slides/{other}", headers=ha)).status_code == 404
+
+
+async def test_pptx_without_the_library_is_503_and_says_tell_the_admin(client, monkeypatch, caplog):
+    """python-pptx 가 없으면 '잠시 뒤 다시'(409)가 아니라 503 '관리자에게 알려 주십시오'."""
+    import logging
+    import sys
+
+    h = await staff(client)
+    rid = await new_run(client, h)
+    pid = await project_of(client, h, rid)
+    did = (await draft(client, h, pid))["doc_id"]
+    monkeypatch.setitem(sys.modules, "pptx", None)  # import pptx → ImportError
+    with caplog.at_level(logging.WARNING, logger="rra.api.slides"):
+        r = await client.get(f"/v1/slides/{did}/pptx", headers=h)
+    assert r.status_code == 503
+    detail = r.json()["detail"]
+    assert detail == "발표자료 파일 기능이 아직 준비되지 않았습니다 — 관리자에게 알려 주십시오."
+    assert "다시 시도" not in detail and "pptx" not in detail.lower()
+    logs = [rec.getMessage() for rec in caplog.records if rec.name == "rra.api.slides"]
+    assert logs == ["api.slides.renderer_unavailable"]  # 일어난 일만
+
+
+async def test_pptx_render_failure_is_still_409(client, monkeypatch):
+    from rra.adapters.rendering.slides_pptx import PptxSlidesRenderer
+
+    def broken(self, prs, deck):
+        raise RuntimeError("그리다 실패")
+
+    h = await staff(client)
+    rid = await new_run(client, h)
+    pid = await project_of(client, h, rid)
+    did = (await draft(client, h, pid))["doc_id"]
+    monkeypatch.setattr(PptxSlidesRenderer, "_cover", broken)
+    r = await client.get(f"/v1/slides/{did}/pptx", headers=h)
+    assert r.status_code == 409 and "잠시 뒤 다시 시도" in r.json()["detail"]

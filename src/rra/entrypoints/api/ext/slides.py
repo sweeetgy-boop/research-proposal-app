@@ -24,7 +24,11 @@ from fastapi import HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from rra.application.ports import DocNotFound, DocUnreadable, ProjectNotFound, ProjectUnreadable
-from rra.application.ports.slides_renderer import PPTX_MEDIA_TYPE, SlidesRenderFailed
+from rra.application.ports.slides_renderer import (
+    PPTX_MEDIA_TYPE,
+    SlidesRendererUnavailable,
+    SlidesRenderFailed,
+)
 from rra.application.services.project_manager import DocConflict, DocRejected
 from rra.application.usecases.argon_first import reason_label
 from rra.domain.models.slides import (
@@ -46,6 +50,8 @@ logger = logging.getLogger("rra.api.slides")
 
 DOC_KINDS = (DOC_KIND,)
 RENDER_FAILED = "발표자료 파일을 만들지 못했습니다. 잠시 뒤 다시 시도해 주십시오."
+# 설치 묶음에 파일 라이브러리가 없다 — 다시 시도해도 안 되므로 관리자에게 알리게 한다(503)
+RENDER_UNAVAILABLE = "발표자료 파일 기능이 아직 준비되지 않았습니다 — 관리자에게 알려 주십시오."
 ORIGIN_LABELS = {"ai": "AI 요약", "doc": "문서 글 그대로", "user": "직접 고침"}
 
 
@@ -226,6 +232,9 @@ def register(app, ctx) -> None:
         doc = _read(request, doc_id).doc
         try:
             data = desk.pptx(doc)
+        except SlidesRendererUnavailable:
+            logger.warning("api.slides.renderer_unavailable")  # 일어난 일만 — 내용·경로 없음
+            raise HTTPException(503, RENDER_UNAVAILABLE) from None
         except SlidesRenderFailed:
             logger.warning("api.slides.render_failed")
             raise HTTPException(409, RENDER_FAILED) from None
