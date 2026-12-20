@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from rra.domain.models.draft import Section
@@ -117,6 +118,43 @@ def _sentences(section: Section) -> list[str]:
     return [t for t in (" ".join(s.text.split()) for s in section.sentences) if t]
 
 
+# ── 값 꼴이 맞지 않는 칸 — 그 칸만 빈칸 + "확인 필요" ─────────────
+UNCLEAR_MULTIPLE = "multiple_marks"  # 하나만 고르는 칸에 표시가 둘 이상
+UNCLEAR_VALUE = "bad_value"  # 그 밖의 값 꼴 오류(문장이 너무 많음 등)
+UNCLEAR_NO_MARK = "no_mark"  # 선택 칸 글은 있는데 알아볼 수 있는 표시가 없음
+UNCLEAR_LABELS: dict[str, str] = {
+    UNCLEAR_MULTIPLE: "표시가 둘 이상이라 비웠습니다",
+    UNCLEAR_NO_MARK: "표시를 찾지 못해 비웠습니다",
+    UNCLEAR_VALUE: "내용을 읽지 못해 비웠습니다",
+}
+
+
+def normalize_lenient(
+    spec: FormSpec, raw: Mapping[str, Any]
+) -> tuple[dict[str, Any], dict[str, str]]:
+    """`forms.normalize` 와 같은 모양을 내되, 값 꼴이 맞지 않는 칸은 예외 대신 **그 칸만 빈칸**으로
+    두고 {항목 key: 사유 코드} 로 알린다(파일 전체를 거절하지 않는다). 모르는 항목 key 는 버린다."""
+    values: dict[str, Any] = {}
+    unclear: dict[str, str] = {}
+    for section in spec.sections:
+        value = raw.get(section.key)
+        if (
+            section.kind == "choice"
+            and not section.multiple
+            and isinstance(value, list | tuple)
+            and len({v for v in value if isinstance(v, str)}) > 1
+        ):
+            values[section.key] = form_rules.empty_value(section)
+            unclear[section.key] = UNCLEAR_MULTIPLE
+            continue
+        try:
+            values[section.key] = form_rules.normalize_value(section, value)
+        except form_rules.FormValueError:
+            values[section.key] = form_rules.empty_value(section)
+            unclear[section.key] = UNCLEAR_VALUE
+    return values, unclear
+
+
 def from_draft(
     spec: FormSpec,
     sections: Sequence[Section],
@@ -125,6 +163,18 @@ def from_draft(
     confirmation: Confirmation | None = None,
 ) -> dict[str, Any]:
     """앱 제안서 → {모든 항목 key: 맞춘 값}. 확정하지 않은 선택 칸·개인정보·제안일자는 빈칸."""
+    return read_draft(spec, sections, request=request, confirmation=confirmation)[0]
+
+
+def read_draft(
+    spec: FormSpec,
+    sections: Sequence[Section],
+    *,
+    request: ProposalRequest | None = None,
+    confirmation: Confirmation | None = None,
+) -> tuple[dict[str, Any], dict[str, str]]:
+    """`from_draft` 와 같고 확인 필요 칸({항목 key: 사유 코드})도 함께 — 꼴이 맞지 않는 칸은
+    빈칸."""
     raw: dict[str, Any] = {}
     confirmed = dict(confirmation.choices) if confirmation else {}
     for section in sections:
@@ -151,7 +201,7 @@ def from_draft(
         picked = [c for c in confirmed.get(source, []) if c in known]
         raw[key] = picked if section.multiple else picked[:1]
     raw = {k: v for k, v in raw.items() if spec.section(k) is not None and k not in PERSONAL_KEYS}
-    return form_rules.normalize(spec, raw)
+    return normalize_lenient(spec, raw)
 
 
 # ── 올린 HWPX ─────────────────────────────────────────────
@@ -285,6 +335,22 @@ def _option_marks(spec: FormSpec, key: str, text: str) -> tuple[list[str], bool]
     return picked, seen
 
 
+_MARKED_PAREN = re.compile(r"[(（]([^)）]{0,20})[)）]")
+
+
+def choice_unclear(spec: FormSpec, key: str, text: str) -> str | None:
+    """선택 칸 글을 읽었는데 고른 것을 알 수 없으면 사유 코드 — 글이 있는데 표시된 선택지가 없고,
+    (선택지 괄호가 하나도 없거나 이름을 모르는 괄호에 표시가 있으면) `no_mark`. 선택지 괄호가 모두
+    비어 있는 빈 양식은 그냥 빈칸(확인 필요 아님)."""
+    if is_blank_text(scrub_guidance(text)):
+        return None
+    picked, seen = _option_marks(spec, key, text)
+    if picked:
+        return None
+    marked = any(_MARKED.search(m.group(1)) for m in _MARKED_PAREN.finditer(text))
+    return UNCLEAR_NO_MARK if (not seen or marked) else None
+
+
 def _budget(text: str) -> tuple[str, str]:
     """소요예산 줄 → (예산과목, 금액). '예산과목'·'금액' 말 뒤의 글만 — 없으면 빈칸."""
     account = amount = ""
@@ -325,7 +391,23 @@ def _clean_line(line: str) -> str:
     return text[:MAX_LINE_CHARS]
 
 
+@dataclass(frozen=True)
+class LinesRead:
+    """`read_lines` 결과 — values(모든 항목 key), not_found(제목을 못 찾은 항목 key),
+    unclear({항목 key: 사유 코드} — 제목은 찾았는데 값 꼴이 맞지 않아 비운 칸)."""
+
+    values: dict[str, Any]
+    not_found: list[str]
+    unclear: dict[str, str]
+
+
 def from_lines(spec: FormSpec, lines: Iterable[str]) -> tuple[dict[str, Any], list[str]]:
+    """종전 모양 (values, not_found) — 확인 필요 칸은 빈칸으로만 남는다. 새 코드는 `read_lines`."""
+    found = read_lines(spec, lines)
+    return found.values, found.not_found
+
+
+def read_lines(spec: FormSpec, lines: Iterable[str]) -> LinesRead:
     """올린 제안서의 글줄 → ({모든 항목 key: 맞춘 값}, 제목을 못 찾은 항목 key). 항목 순서가 서식과
     달라도 제목으로 찾는다. 같은 제목이 두 번 나오면 처음 것만."""
     regions: dict[str, list[str]] = {}
@@ -352,6 +434,7 @@ def from_lines(spec: FormSpec, lines: Iterable[str]) -> tuple[dict[str, Any], li
         if current is not None and len(regions[current]) < MAX_ITEM_LINES:
             regions[current].append(line)
     raw: dict[str, Any] = {}
+    choice_codes: dict[str, str] = {}
     for key, body in regions.items():
         head = inline.get(key, "")
         if key == "budget":
@@ -366,7 +449,10 @@ def from_lines(spec: FormSpec, lines: Iterable[str]) -> tuple[dict[str, Any], li
         if section is None:
             continue
         if section.kind == "choice":
-            raw[key] = _option_marks(spec, key, " ".join([head, *body]))[0]
+            text = " ".join([head, *body])
+            raw[key] = _option_marks(spec, key, text)[0]
+            if (code := choice_unclear(spec, key, text)) is not None:
+                choice_codes[key] = code
             continue
         texts = [_clean_line(t) for t in ([head] if head else []) + body]
         texts = [t for t in texts if not is_blank_text(t)]
@@ -381,13 +467,14 @@ def from_lines(spec: FormSpec, lines: Iterable[str]) -> tuple[dict[str, Any], li
             found_keys.add("utilization_methods")
             raw["utilization_methods"] = picked if util.multiple else picked[:1]
     raw = {k: v for k, v in raw.items() if spec.section(k) is not None and k not in PERSONAL_KEYS}
-    values = form_rules.normalize(spec, raw)
+    values, unclear = normalize_lenient(spec, raw)
+    unclear = {**choice_codes, **unclear}
     not_found = [
         s.key
         for s in spec.sections
         if s.kind != "blank" and s.key not in PERSONAL_KEYS and s.key not in found_keys
     ]
-    return values, not_found
+    return LinesRead(values=values, not_found=not_found, unclear=unclear)
 
 
 # ── 유사과제 엔진 입력 ─────────────────────────────────────
