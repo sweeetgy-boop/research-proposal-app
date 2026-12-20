@@ -9,23 +9,30 @@
     reason = invented(sentence, allowed_texts)   # None 이면 통과, 아니면 갈래 이름(REASONS)
 
 갈래:
-1. `source` — 출처 표현(에 따르면·보고서·발표·통계·조사 결과·백서·출처 …)이 든 문장은 그
-   출처 구절(표현과 그 앞의 이름 부분, 앞이 없으면 표현과 그 뒤)이 허용 글에 **그대로**
-   있어야 한다. 문서 어딘가에 출처 낱말이 있다는 것으로는 통과하지 않는다.
-2. `korean_number` — 한글 수사·배수(한·두·세 … 열·수십·수백·수천·수만 + 단위·배, "절반",
-   "n배")가 허용 글에 없으면.
+1. `source` — **인용 꼴**("…에 따르면"·"…에 의하면"·"…이 밝힌"·"출처:"·"자료:"·"(○○ 통계,
+   2024)"·"○○가 발표한/조사한 결과")의 출처 구절이 허용 글에 있어야 한다(조사를 뗀 어간으로
+   견준다 — "국토교통부의 통계" = "국토교통부 통계"). 문서 어딘가에 출처 낱말이 있다는 것으로는
+   통과하지 않는다. "보고서 작성"·"발표회"·"통계 분석"·"연구 결과 활용" 같은 일반 명사 쓰임은
+   출처가 아니다.
+2. `korean_number` — 한글 수사·배수(한·두·세 … 열·수십·수백·수천·수만 + 단위·배, 한자어
+   수사 "사십 건"·"만오천 건"·"삼 퍼센트", "절반"·"반으로", "n배")가 허용 글에 없으면.
 3. `number` — 수치는 **같은 값·같은 단위**가 허용 글에 있어야 한다(연도·금액 환산은
    `numbers` 와 같다). 단위 있는 수치를 단위 없는 숫자로 허락하지 않는다("3단계" 가 "3%" 를,
    "15,000" 이 "15,000건" 을 허락하지 않음). 단위 없는 숫자는 같은 값이 어디든 있으면 통과.
 4. `org` — 기관·회사 이름: 기관 접미사(부·청·처·국·공단·공사·연구원·연구소·위원회·연맹·
    기구·협회·학회·대학·재단·진흥원·센터·본부 …)로 끝나는 어절, ㈜·(주)·주식회사, 영문 대문자
-   약어(2자 이상), "○○와(과) 협력·공동·함께" 앞의 이름이 허용 글에 없으면.
+   약어(2자 이상 — 흔한 기술 약어 `TECH_ACRONYMS` 는 빼고), "○○와(과) 협력·공동·함께" 앞의
+   이름, "○○이 개발한·납품한 …" 의 ○○(일반 주체 낱말은 빼고)이 허용 글에 없으면.
 5. `policy_name` — 법·시행령·뉴딜·사업·방안·대책·전략·로드맵·계획·정책·규정·지침 꼴
    **이름**(같은 어절 안에 앞말이 붙은 것 — "철도안전법"·"디지털뉴딜"·"개선방안")이 허용 글에
-   없으면. 띄어 쓴 일반어("사업 추진"·"방안 마련")와 "방법·기법·공법" 은 이름이 아니다.
+   없으면. 띄어 쓴 법·뉴딜 이름("철도안전 법"·"디지털 뉴딜")도 앞 어절과 함께 본다. 띄어 쓴
+   일반어("사업 추진"·"방안 마련")와 "방법·기법·공법" 은 이름이 아니다.
    「」 안 이름·"…계획" 앞 수식어 묶음은 `grounding.ungrounded` 가 본다.
-6. `superlative` — 실적형 표현(최초·유일·최고·최대·세계적·국내 첫·독보적·선도적 …)이 허용
-   글에 없으면.
+6. `superlative` — 실적형 표현(최초·유일·최고·최대·세계적·국내 첫·국내 처음·유례없는·
+   독보적·선도적 …)이 허용 글에 없으면.
+
+추가 허용: `invented(text, allowed, *, facts=(), terms=())` — `facts` 는 근거 표 수치(`TableFact`)나
+허용할 값 글, `terms` 는 허용할 이름·약어(예: 기관 이름).
 
 허용 글을 좁히는 것은 부르는 쪽 몫이다 — 문서 다듬기는 **그 항목의 원문**만 준다(현황의 "고장
 12건 발생" 이 기대효과의 "고장 12건 감소" 를 허락하지 않게).
@@ -36,6 +43,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Sequence
 
+from rra.domain.models.table_fact import TableFact
 from rra.domain.rules import grounding
 from rra.domain.rules import numbers as num_rules
 
@@ -68,27 +76,64 @@ def _words(text: str) -> list[str]:
     return [w.strip(_PUNCT) for w in text.split() if w.strip(_PUNCT)]
 
 
+# 어간 비교용 조사 — 긴 것부터. 남는 말이 한 글자 이상일 때만 뗀다
+_STEM_PARTICLES: tuple[str, ...] = tuple(
+    sorted(
+        (
+            "에서는 에서도 으로는 으로도 에게서 에서 에는 에도 에게 으로 로는 로도 이나 과는 와는 "
+            "와의 과의 의 은 는 이 가 을 를 에 로 와 과 도 만"
+        ).split(),
+        key=len,
+        reverse=True,
+    )
+)
+
+
+def stem(word: str) -> str:
+    """어절의 조사를 뗀 말 (한 번만)."""
+    word = word.strip(_PUNCT)
+    for p in _STEM_PARTICLES:
+        if word.endswith(p) and len(word) > len(p):
+            return word[: -len(p)]
+    return word
+
+
+def stems(text: str) -> str:
+    """조사를 뗀 어간을 공백 없이 이은 글 — 조사만 바꾼 다듬기를 같은 글로 본다."""
+    return "".join(stem(w) for w in text.split())
+
+
 # ── 1. 출처 ────────────────────────────────────────────────
-SOURCE = re.compile(
-    r"에\s*따르면|에\s*의하면|보고서|발표|통계|조사\s*결과|연구\s*결과|백서|출처|자료\s*[:：]"
+# 인용 꼴만 본다 — "보고서 작성"·"성과 발표회"·"통계 분석"·"연구 결과 활용" 같은 일반 명사
+# 쓰임은 출처가 아니다
+_CITE_BEFORE = re.compile(r"에\s*따르면|에\s*의하면|에서\s*밝힌|이\s*밝힌|가\s*밝힌")
+_CITE_AFTER = re.compile(r"(?:출처|자료|인용)\s*[:：]")
+_CITE_PAREN = re.compile(
+    r"[(（]([^()（）]{0,40}?(?:통계|보고서|자료|조사|발표|백서|연보|보도)[^()（）]{0,20})[)）]"
+)
+_CITE_ACTOR = re.compile(
+    r"([가-힣A-Za-z0-9·]+?)(?:이|가|에서)\s*(?:발표|조사|공개|집계|분석|보고)한\s*"
+    r"(?:결과|자료|통계|보고서|내용|수치)"
 )
 _CLAUSE_END = re.compile(r"[,，;]")
 
 
 def source_phrases(text: str) -> list[str]:
-    """출처 표현마다 '출처 구절' — 표현 앞(같은 절)의 두 어절 + 표현. 앞이 비면 표현 +
-    뒤 두 어절."""
+    """인용 꼴마다 '출처 구절': "…에 따르면" 앞(같은 절)의 두 어절, "출처:" 뒤 세 어절, 괄호 안
+    출처, "○○가 발표한 결과" 의 ○○. 원문과는 어간(`stems`)으로 견준다."""
     out: list[str] = []
-    for m in SOURCE.finditer(text):
-        before = _CLAUSE_END.split(text[: m.start()])[-1]
-        head = before.split()[-2:]
+    for m in _CITE_BEFORE.finditer(text):
+        head = _CLAUSE_END.split(text[: m.start()])[-1].split()[-2:]
         if head:
-            phrase = " ".join([*head, m.group(0)])
-        else:
-            after = _CLAUSE_END.split(text[m.end() :])[0].split()[:2]
-            phrase = " ".join([m.group(0), *after])
-        out.append(phrase.strip(_PUNCT + " "))
-    return out
+            out.append(" ".join(head))
+    for m in _CITE_AFTER.finditer(text):
+        tail = _CLAUSE_END.split(text[m.end() :])[0].split()[:3]
+        out.append(" ".join(tail) or m.group(0))
+    for m in _CITE_PAREN.finditer(text):
+        out.append(m.group(1))
+    for m in _CITE_ACTOR.finditer(text):
+        out.append(m.group(1))
+    return [p.strip(_PUNCT + " ") for p in out if p.strip(_PUNCT + " ")]
 
 
 # ── 2. 한글 수사·배수 ─────────────────────────────────────
@@ -96,8 +141,18 @@ _KO_NUM = (
     r"(?:한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|스무|수십|수백|수천|수만|수억|몇십|몇백|몇천)"
 )
 _KO_UNIT = r"(?:배|건|회|개|명|대|곳|가지|해|년|개월|달|일|시간|번|차례|퍼센트|%|개소|톤|km)"
+# 한자어 수사 — 자리 글자(십·백·천·만·억)가 든 것("사십 건"·"만오천 건"), 한 자리는 퍼센트·배만
+# ("삼 퍼센트") — "이 건"(this)·"일 년"(일) 같은 낱말과 헷갈리지 않게
+_SINO = r"(?:[일이삼사오육칠팔구]?[십백천만억][일이삼사오육칠팔구십백천만억]{0,6})"
+_SINO_UNIT = (
+    r"(?:배|건|회|개|명|대|곳|가지|년|개월|일|시간|번|차례|퍼센트|프로|%|개소|톤|원|만원|억원)"
+)
 KOREAN_NUMBER = re.compile(
-    rf"(?<![가-힣]){_KO_NUM}\s*{_KO_UNIT}(?![가-힣])|절반|\d+(?:\.\d+)?\s*배(?![가-힣]{{2}})"
+    rf"(?<![가-힣]){_KO_NUM}\s*{_KO_UNIT}(?![가-힣])"
+    rf"|(?<![가-힣]){_SINO}\s*{_SINO_UNIT}(?![가-힣])"
+    r"|(?<![가-힣])[일이삼사오육칠팔구]\s*(?:퍼센트|프로)"
+    r"|절반|(?<![가-힣])반(?:으로|감|가량|\s*이상|\s*수준|\s*넘게)"
+    r"|\d+(?:\.\d+)?\s*배(?![가-힣]{2})"
 )
 
 
@@ -136,6 +191,25 @@ NOT_ORG: frozenset[str] = frozenset(
 )
 _CORP_MARK = re.compile(r"㈜|\(주\)|（주）|주식회사")
 ACRONYM = re.compile(r"(?<![A-Za-z])[A-Z][A-Z0-9]{1,}(?![a-z])")
+# 흔한 기술 약어 — 기관 이름이 아니다(원문에 없어도 다듬은 문장에 남는다)
+TECH_ACRONYMS: frozenset[str] = frozenset(
+    (
+        "AI IOT CCTV GPS GNSS LTE BIM GIS PLC SCADA LIDAR RFID DB DBMS API OCR ML DL IT ICT "
+        "ESS BMS LED UAV CAD CAE CPU GPU HMI UI UX PC SW HW QR NFC VR AR XR CNN RNN LLM SNS "
+        "OS URL PDF CSV IP TCP HTTP WIFI ERP MES PDCA KPI ROI TCO R&D"
+    ).split()
+)
+# 회사 이름은 접미사로 못 잡는다 — "○○이 개발한·납품한 …" 의 ○○ (일반 주체 낱말은 뺀다)
+_ACTOR = re.compile(
+    r"(?<![가-힣])([가-힣A-Za-z0-9·]{2,}?)(?:이|가|사가)\s*(?:개발|납품|공급|제작|보유|출시|판매)"
+    r"(?:한|함|하여|해|하고|했|하는)"
+)
+GENERIC_ACTORS: frozenset[str] = frozenset(
+    (
+        "연구팀 연구진 연구자 공사 본사 부서 업체 제작사 제조사 협력사 담당자 현장 직원 사용자 "
+        "운영자 기관 시스템 장치 앱 프로그램 과제 연구 본연구 본과제 이연구 이과제"
+    ).split()
+)
 _PARTNER = re.compile(
     r"([가-힣A-Za-z0-9·]+?)(?:와|과)\s*(?:의\s*)?(?:협력|공동|함께|협업|손잡|제휴|연계)"
 )
@@ -156,8 +230,12 @@ def org_names(text: str) -> list[str]:
     for m in _CORP_MARK.finditer(text):
         out.append(m.group(0))
     for m in ACRONYM.finditer(text):
-        if m.group(0) not in out:
+        if m.group(0).upper() not in TECH_ACRONYMS and m.group(0) not in out:
             out.append(m.group(0))
+    for m in _ACTOR.finditer(text):
+        name = stem(m.group(1))
+        if name and name not in GENERIC_ACTORS and name not in out:
+            out.append(name)
     for m in _PARTNER.finditer(text):
         name = m.group(1).strip(_PUNCT)
         if name and name not in GENERIC_PARTNERS and name not in out:
@@ -181,9 +259,26 @@ NOT_POLICY: frozenset[str] = frozenset(
 )
 
 
+# 띄어 쓴 법·뉴딜 이름("철도안전 법"·"한국판 뉴딜"·"디지털 뉴딜") — 앞 어절과 함께 이름으로 본다.
+# 사업·방안·계획처럼 띄어 쓰면 일반어인 것은 보지 않는다
+_SPACED_HEAD = re.compile(rf"\A(?:법|법률|법령|시행령|뉴딜){_PARTICLE}{{0,2}}\Z")
+_GENERIC_BEFORE_LAW: frozenset[str] = frozenset(
+    "관련 해당 관계 현행 기존 신규 개정 이 그 본 각".split()
+)
+
+
 def policy_names(text: str) -> list[str]:
     out: list[str] = []
-    for word in _words(text):
+    words = _words(text)
+    for i, word in enumerate(words):
+        if i > 0 and _SPACED_HEAD.match(word):
+            prev = stem(words[i - 1])
+            if prev and prev not in _GENERIC_BEFORE_LAW and not prev.endswith(("에", "의")):
+                head = re.match(r"\A(법률|법령|시행령|뉴딜|법)", word)
+                name = f"{prev} {head.group(1) if head else word}"
+                if name not in out:
+                    out.append(name)
+            continue
         m = _POLICY.match(word)
         if m is None:
             continue
@@ -198,8 +293,9 @@ def policy_names(text: str) -> list[str]:
 # ── 6. 실적형 표현 ────────────────────────────────────────
 SUPERLATIVES: tuple[str, ...] = tuple(
     (
-        "최초 유일 최고 최대 최상 최첨단 세계적 세계최 국내첫 "
-        "국내최 업계최 첫번째 독보적 선도적 획기적 압도적"
+        "최초 유일 최고 최대 최상 최첨단 세계적 세계최 국내첫 국내최 업계최 첫번째 "
+        "국내처음 세계처음 업계처음 사상처음 사상최 유례없 유례가없 전례없 전례가없 "
+        "독보적 선도적 획기적 압도적"
     ).split()
 )
 
@@ -210,22 +306,34 @@ def superlatives(text: str) -> list[str]:
 
 
 # ── 하나로 ────────────────────────────────────────────────
-def invented(text: str, allowed: Sequence[str]) -> str | None:
-    """허용 글에 없는 주장이 든 문장이면 갈래 이름(REASONS), 아니면 None."""
-    hay = _haystack(allowed)
+def invented(
+    text: str,
+    allowed: Sequence[str],
+    *,
+    facts: Iterable[str | TableFact] = (),
+    terms: Iterable[str] = (),
+) -> str | None:
+    """허용 글에 없는 주장이 든 문장이면 갈래 이름(REASONS), 아니면 None.
+
+    - `facts`: 더 허용할 값(근거 표 수치 `TableFact` 또는 글) — 수치·이름 대조에 함께 쓴다.
+    - `terms`: 더 허용할 이름·약어(예: 기관 이름) — 출처·기관·정책 이름·실적형 대조에 쓴다."""
+    fact_texts = [f.as_text() if isinstance(f, TableFact) else str(f) for f in facts]
+    pool = [*allowed, *fact_texts, *(str(t) for t in terms)]
+    hay = _haystack(pool)
+    hay_stems = stems(" ".join(t for t in pool if t))
 
     def missing(items: Iterable[str]) -> bool:
         return any(squash(x) not in hay for x in items)
 
-    if missing(source_phrases(text)):
+    if any(stems(p) not in hay_stems for p in source_phrases(text)):
         return "source"
     if missing(korean_numbers(text)):
         return "korean_number"
-    if unmatched_numbers(text, allowed):
+    if unmatched_numbers(text, [*allowed, *fact_texts]):
         return "number"
-    if missing(org_names(text)):
+    if any(squash(x) not in hay and stem(x) not in hay_stems for x in org_names(text)):
         return "org"
-    if missing(policy_names(text)) or grounding.ungrounded(text, allowed):
+    if missing(policy_names(text)) or grounding.ungrounded(text, pool):
         return "policy_name"
     if missing(superlatives(text)):
         return "superlative"
