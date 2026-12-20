@@ -10,7 +10,6 @@ regulation: 연구개발 수행기준
 basis: 제12조제4항, 제67조제1항
 revised: ""            # 서식 머리에 개정 표시가 없다 — 지어내지 않는다
 original: standard_annex04_original.hwpx
-doc_kind: plan_self_eval   # 연구계획서 기능(ADR 0095)의 평가 기준 자가 점검 문서
 sections:
   - {key: project_title, title: 과제명, kind: text, required: true,
      anchor: {label: 과제명, fill: right}}
