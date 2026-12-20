@@ -65,9 +65,10 @@ def draft_answer(prompt: str) -> dict:
         if source is None:
             items[key] = []
             continue
+        label = re.sub(r"^\(\d+\)\s*", "", name)  # "(1) 경제적인 측면" — 번호는 옮기지 않는다
         items[key] = [
             {
-                "text": f"제안서의 {filled[source][0]} 내용을 바탕으로 {name} 항목을 구체화함.",
+                "text": f"제안서의 {filled[source][0]} 내용을 바탕으로 {label} 항목을 구체화함.",
                 "basis": [source],
             }
         ]
