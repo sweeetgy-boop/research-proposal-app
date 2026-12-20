@@ -28,7 +28,8 @@ macOS 와 WSL 은 `.venv` 를 따로 만든다. `.env` 는 `.env.example` 을 �
 | entrypoints | `src/rra/entrypoints/` | `cli.py`, `mcp/`, `ui/`(Streamlit), `api/`(FastAPI). 유즈케이스 호출만 |
 | 조립 | `src/rra/composition.py`, `src/rra/config_loader.py` | `build_*` 만 / yaml·환경변수 병합 |
 
-`import-linter` 계약 8건이 계층 방향을 강제한다 (`pyproject.toml`).
+`import-linter` 계약 15건이 계층 방향을 강제한다 (`pyproject.toml`, 2026-12-21 — 목록은 `docs/architecture.md` §1).
+2026-12-19~ 기능은 공용 파일을 고치지 않고 `src/rra/compose_ext/<기능>.py`(조립)·`src/rra/entrypoints/api/ext/<기능>.py`(경로)·`config/<기능>.yaml`(스위치)·`web/src/features/<기능>/feature.tsx`(메뉴·화면)를 더한다(ADR 0091·0092, `docs/architecture.md` §4.33).
 
 ## 실행
 
@@ -55,6 +56,10 @@ rra runs purge [--dry-run]                                                      
 rra ui  [--port 8501]      # Streamlit, 127.0.0.1, RRA_API_TOKEN 필요
 rra api [--port 8000]      # REST, 127.0.0.1, RRA_API_TOKEN 필요 (deploy/README.md)
 rra mcp [--enable-generate]  # MCP stdio — 읽기 2개 / 쓰기 포함 11개 (docs/mcp.md)
+rra forms list [--json]                              # 서식 10종·양식 원본 유무 (ADR 0090)
+rra projects migrate [--dry-run] [--revert]          # 기존 제안서 → 과제 폴더, 건수만 (ADR 0092)
+rra notify status | rra notify run-daily [--job 이름] [--force]   # 알림·메일 설정 상태 / 하루 한 번 할 일(기한 알림) (ADR 0093·0096)
+rra auth staff mark-test-owner --run RUN             # 지운 시험 계정의 제안서를 사용 실적에서 빼기 (ADR 0101)
 ```
 
 외부 AI 모델(Gemini, `config/llm.yaml providers.gemini.models` 이름표 — main: 초안 작성·검토, fast: 검색어·문제 정의 카드·유사과제 판정, `RRA_GEMINI_API_KEY`)이 초안 작성·판정·최종 검토를, Nano Banana Pro(`image_model`)가 그림을 맡는다.
@@ -64,7 +69,27 @@ rra mcp [--enable-generate]  # MCP stdio — 읽기 2개 / 쓰기 포함 11개 (
 A.X 4.0 Light 는 JSON 형식 성공률 기준(95%)에 못 미쳐 **Qwen2.5-7B-Instruct-4bit 를 유지**한다. 테스트는 LLM·임베딩 없이
 `tests/fakes.py` 로 돈다. 실응답 fixture 는 `tests/fixtures/`, 녹화 도구는 `tests/tools/`, 골든셋은 `tests/golden/`.
 
-## 현재 상태 (2026-10-29)
+## 기능 (2026-12-21)
+
+| 메뉴 | 기능 | 설계 |
+|---|---|---|
+| 연구작업실 › 새 제안서 | ①~⑥ 제안서 작성(아이디어 입력 → 유사과제 확인 → 초안 → 직접 수정 → 최종 검토 → 한글 파일, 그림·현황 사진) | architecture §4.6·§4.20·§4.26~§4.31 |
+| 연구작업실 › 내 과제 | 과제 폴더 — 제안서와 작업 문서·단계·기한·문서별 단추, 기한 관리·연구계획서 이어 쓰기·평가 기준 자가 점검·예상 성과(안)·보고회 발표자료(PPTX)·공유와 의견 | ADR 0092·0095·0096·0097·0103·0105 |
+| 연구작업실 › 제안서 검토 | 연구과제 타당성 검토서·제출 전 자가 점검(사번 계정만) | ADR 0094 |
+| 연구작업실 › 문서 다듬기 | 직접 쓴 제안서 한글 파일 점검·보완 초안·받아들인 것만 반영 | ADR 0099 |
+| 연구작업실 › 특허 문서 | 선행기술 조사서 → 직무발명 신고서 초안 → 명세서·청구항 초안("변리사 검토용 초안") | ADR 0104 |
+| 연구정보실 › 연구동향보고서 | 요청 때만 검색, 출처 있는 문장만 | ADR 0100 |
+| 연구정보실 › 성과 홍보문 | 완료 과제 공시 요약문 → 보도자료·사내 소식·영상 대본 초안 | ADR 0106 |
+| 공통 | 작성 가이드·자료 현황·오류·건의, 위쪽 알림 종, 관리자 화면(알림·설정·오류·건의·사용 실적) | ADR 0093·0098·0101 |
+
+서식 10종은 `config/forms/<id>.yaml` 로 등록한다(ADR 0090, `rra forms list`). AI 글은 입력·자료에 없는 수치·실적·출처를 버리고(`domain/rules/invented_claims`),
+확정·서명 칸과 모르는 값은 빈칸이다. C단계(특허·발표자료·홍보문·공유)는 2026-12-21 현재 main 에 있고 운영 반영 대기다.
+
+## 현재 상태 (2026-10-29 · 2026-12-21 덧붙임)
+
+- **2026-12-21**: 기능 확장 A·B·C(PR #214~#243, ADR 0090~0106) — 위 "기능" 표. 운영 버전 08d9017(2026-12-21 04:19, B단계 2차까지), C단계는 반영 대기
+  (`docs/history/deploys/pending.md`, 새 의존성 python-pptx). 검사: pytest 5,440(+25 skip) · vitest 709 · e2e 123건 · import 계약 15 (main 53e8078). REST 155 경로(`docs/openapi.json`), ADR 0001~0106(0088 없음).
+  결과·남은 일 `docs/status.md` §7·§3.4, 운영 `deploy/README.md` §1 "기능 확장 A·B·C", 사용법 `docs/pilot-guide.md` §2.5. 아래 줄들은 2026-10-29 기준이다.
 
 - **시범 운영 중**(2026-10-28~, 동료 3명): 운영 맥 launchd(mlx·api·backup·ingest·awake), 외부 주소는 Tailscale Funnel
   `https://rra.taile5afcf.ts.net`(ADR 0047), 로그인은 직원 사번·공용 계정·관리 토큰(ADR 0026). 배포 버전 36e0709(2026-10-29 16:06, ① 정책 근거 팝업 #110 — 그 전 c277253 10:48 Research Studio·546f244 09:30,

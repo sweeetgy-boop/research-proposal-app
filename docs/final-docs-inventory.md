@@ -1,9 +1,43 @@
-# 문서 목록과 분류 (2026-10-29, docs/final-docs → 오후 2차 docs/final-docs-2)
+# 문서 목록과 분류 (2026-10-29, docs/final-docs → 오후 2차 docs/final-docs-2 → 2026-12-21 3차 §0.3)
 
 저장소의 md 파일 257개(이 파일 포함). 분류: **최신**(지금 사실과 맞음 — 날짜 붙은 기록은 그 시점 기록으로 정확),
 **고침**(이번에 고침), **낡음(보관)**(이전 방식·지난 계획 — 지우지 않고 머리에 "보관" 표시, 지금 사실은 표시한 파일에서 본다).
 집계(1차, 오전): 고침 28 · 낡음(보관) 12 · 최신 217. 오후 2차는 아래 §0.
 UI 레인(Research Studio, 배포됨 c277253 2026-10-29 10:48) 조각 `docs/status.d/feat-ui-studio-{frame,home,search,tokens}.md` 은 pilot-guide·web/README·status·timeline·metrics·보고서 재료·ADR 0048~0051 에 모았다(레인 4 의 ①~⑥ 안쪽 화면은 tokens 조각에 함께 있다).
+
+## 0.3 3차 최신화 (2026-12-21, D단계 `docs/d-stage-refresh`, PR #244)
+
+기능 확장 A·B·C(2026-12-19~21, PR #214~#243) 뒤 저장소 문서·화면 안 작성 가이드를 지금 코드에 맞췄다. 저장소 md 는 521개(`git ls-files '*.md'`, 2026-12-21).
+방법은 2차와 같다 — 살아 있는 문서는 지금 사실로 고치고, 날짜 붙은 기록(조각·배포 기록·ADR 본문·측정 보고서)은 그대로 두며, 이전 방식은 지우지 않고 표시한다.
+
+| 파일 | 바꾼 것 |
+|---|---|
+| `docs/status.md` | 머리·§0(운영 버전 12-21, 기능 확장 요약, 검사 수, 조각 모음 범위), §3.4 남은 일(메인 정리 7항목), §4 단계 표 "확장 A1~D" 행, §7 기능 확장 결과 |
+| `docs/history/timeline.md` | §11(2026-11-10~12-15 조각 35행)·§12(기능 확장 A·B·C 조각 17행 + 통합·배포·보강 행) |
+| `docs/architecture.md` | §1 계약 15건·2026-12 계층 표, §4.35~§4.46(ADR 0094~0106 요약)·§4.47(기능 데이터 백업·공통 규칙), §10 변경 이력 |
+| `deploy/README.md` | §1 하루 일(기한 알림)·"기능 확장 A·B·C"(데이터 폴더·백업 묶음·스위치 15개와 끄는 법·새 명령·python-pptx), §2 백업 행, §4 REST 묶음, §4.5 새 의존성, §5 백업·복원(`shares`) |
+| `docs/pilot-guide.md` | §2 화면 구성(새 메뉴 묶음·위쪽 막대), §2.5 내 과제와 새 기능(신규), §3 공용 계정 제약·초안 칸, §4 [오류·건의] 단추, §5 제안서 기록 경로 정정(`runs/<소유자>/…`), §6.6 기능 확장 운영(신규) |
+| `web/src/features/guide/content.tsx` | 화면 작성 가이드 — "메뉴 구성"·"내 과제와 새 기능" 절, 제약 2줄, 오류·건의 단추 안내(pilot-guide §2·§2.5·§3·§4 와 같은 내용) |
+| `docs/third-party-licenses.md` | §3 python-pptx 1.0.2(MIT)·XlsxWriter 3.3.7(BSD-2-Clause) |
+| `docs/history/decisions/README.md` | 빠져 있던 ADR 0053~0056·0066~0106 행(0088 은 번호만 비어 있음) |
+| `docs/final-report-materials.md` | ④-2 기능 확장 표, ⑧ 테스트 수, ⑩ 남은 일 7행, ⑫ 캡처 목록 |
+| `README.md` | 기능 표(메뉴별), 현재 상태 12-21 덧붙임, 계약 15건, 새 명령 |
+| `docs/history/screens/2026-12-21-guide-menu.png` | 새 캡처(작성 가이드 "메뉴 구성", 390px, 가짜 모드) |
+
+**2차(10-29) 뒤 새로 생긴 문서**(분류는 모두 최신 — 날짜 붙은 기록): ADR 0053~0106(0088 없음, 53개), 계약 `docs/contracts/`
+(`eval-results`·`healthz-status`·`novel-recommend`·`overlap-facets`·`problem-card`·`reference-papers`·`site-photos`·`wave-1109`), 측정
+`docs/eval-2026-11-04-reference-relevance.md`·`eval-2026-11-09-compare.md`·`eval-2026-11-09-overlap-facets.md`·`docs/eval-protocol.md`,
+`docs/model-refresh-2026-12-15.md`, `docs/review/terms-review.md`, `docs/third-party-licenses.md`, 배포 기록 2026-11-03~12-21(35개),
+조각 `timeline.d`·`status.d`(2026-11-03~12-21), 프롬프트 md(`diagnose`·`recommend_novel`·`feasibility`·`feasibility_self_check`·`plans`·`plans_self_eval`·
+`outcomes`·`refine`·`trends`·`patents_*` 3·`slides`·`promo` — 코드라 손대지 않음).
+
+**이번에 맞춘 어긋남**: 화면 작성 가이드·pilot-guide 의 메뉴 설명이 "연구작업실·새 제안서·내 과제·작성 가이드 + 자료 현황" 뿐이었다(실제 메뉴는
+연구정보실 묶음·제안서 검토·문서 다듬기·특허 문서·오류·건의 포함). 오류 기록 안내가 [오류·건의] 단추를 몰랐다. README·architecture §1 의 계약 수 8(실제 15).
+pilot-guide §5 의 제안서 기록 경로 `data/runs/`(실제 `runs/<소유자>/`). ADR 목록에 0053~0056·0066~0106 이 없었다. ADR 0103 "백업 묶음 shares 는 남은 일" — #243 에서 됨
+(ADR 본문은 그대로 두고 architecture §4.43·§4.47 에 지금 사실).
+
+**남긴 것**: `docs/status.md` 의 2026-11-10~12-15 현황 조각은 아직 모으지 않았다(§0 "조각 모음 범위"). `docs/history/metrics.csv` 에 12-21 행은 더하지 않았다.
+아래 §0 이하 분류표(2차까지)는 그대로다.
 
 ## 0. 2차 최신화 (2026-10-29 오후, docs/final-docs-2)
 

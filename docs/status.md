@@ -187,7 +187,7 @@ CI(`gh pr checks --watch`) 통과 뒤 자동 병합(`--merge --delete-branch`), 
 | 확장 C3 | `feat/slides` | 보고회 발표자료 초안 PPTX (ADR 0105, 새 의존성 python-pptx) | 완료 2026-12-21 (운영 반영 대기) | #241 |
 | 확장 C4 | `feat/promo` | 성과 홍보문 초안 (ADR 0106) | 완료 2026-12-21 (운영 반영 대기) | #240 |
 | 확장 C 통합 | `chore/c-stage-integration` | openapi·웹 타입·CLAUDE.md·백업 묶음 `shares`·계약 15건·반영 대기 목록 | 완료 2026-12-21 | #243 |
-| 확장 D | `docs/d-stage-refresh` | 문서 최신화 — 조각 모으기·architecture §4.35~§4.47·운영 문서·작성 가이드(화면)·라이선스·문서 목록 | 진행 2026-12-21 | __PR__ |
+| 확장 D | `docs/d-stage-refresh` | 문서 최신화 — 조각 모으기·architecture §4.35~§4.47·운영 문서·작성 가이드(화면)·라이선스·문서 목록 | 진행 2026-12-21 | #244 |
 
 ## 5. 병합 결과·실제 확인 (2026-10-26)
 
