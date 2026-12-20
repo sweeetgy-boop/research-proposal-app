@@ -326,7 +326,8 @@ describe("이 앱에 든 기능", () => {
 
   it("서버가 과제 폴더를 껐으면(`/healthz features.projects === false`) 그 자리에 종전 내 제안서가 돌아온다", () => {
     const view = menuView(registry, { role: "staff", features: { projects: false } });
-    expect(labels(view.groups[0]!.items)).toEqual(["새 제안서", "내 제안서"]);
+    expect(labels(view.groups[0]!.items).slice(0, 2)).toEqual(["새 제안서", "내 제안서"]); // 뒤 칸은 다른 기능
+    expectMenuShape(view.groups.flatMap((g) => [g.label, ...labels(g.items)]).concat(labels(view.common)), { mine: "내 제안서" });
     expect(view.groups[0]!.items[1]!.to).toBe("/runs");
     expect(registry.menu.projects?.featureId).toBe("projects"); // 서버 스위치 이름과 같다
     expect(registry.menuFallback.projects?.featureId).toBe("proposal-list");
