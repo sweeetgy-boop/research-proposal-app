@@ -105,6 +105,11 @@ test.describe("사용 실적", () => {
     const text = await r.text();
     expect(text).not.toContain(TITLE);
     expect(text).not.toMatch(/staff-[0-9a-f]{12}|guest-e2e/);
+    // 주소에 잘못된 날짜 — 한국어 안내
+    const bad = await page.request.get("/v1/admin/usage?since=2026-13-01");
+    expect(bad.status()).toBe(422);
+    expect((await bad.json()).detail).toContain("2026-12-01 꼴로");
+    await expect(page.getByTestId("usage-features-notes")).toContainText("② 실행 횟수가 아닙니다");
   });
 
   test("사번 계정·공용 계정 — 관리자 화면·사용 실적 탭이 없고 주소는 403", async ({ page, browser }) => {

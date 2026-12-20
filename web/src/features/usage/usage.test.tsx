@@ -10,8 +10,8 @@ import { feature as adminFeature } from "@/features/admin/feature";
 import { expectNoA11yViolations, mockFetch, problem, renderWithProviders } from "@/test/utils";
 import { usagePath, type UsageReport } from "./api";
 import { feature } from "./feature";
-import { barPercents, bucketLabel, daysBetween, kstToday, lastDays, periodProblem, workDocTotal } from "./model";
-import { NO_FEEDBACK, NO_WORK_DOCS, PRIVACY_NOTE } from "./UsageTab";
+import { barPercents, bucketLabel, crossesYear, daysBetween, kstToday, lastDays, periodProblem, workDocTotal } from "./model";
+import { FEATURE_NOTES, NO_FEEDBACK, NO_WORK_DOCS, PRIVACY_NOTE } from "./text";
 
 const KINDS: [string, string][] = [
   ["proposal", "제안서"],
@@ -32,6 +32,7 @@ function report(over: Partial<UsageReport> = {}): UsageReport {
       { feature: "proposal", label: "새 제안서", count: 4 },
       { feature: "similar", label: "유사과제 확인", count: null },
       { feature: "plans", label: "연구계획서", count: 2 },
+      { feature: "deadlines", label: "기한 관리", count: null },
     ],
     feedback: { bug: 2, idea: 5 },
     series: [
@@ -50,6 +51,11 @@ describe("계산", () => {
     expect(bucketLabel({ start: "2026-12-01", end: "2026-12-31" }, "month")).toBe("2026년 12월");
     expect(bucketLabel({ start: "2026-11-20", end: "2026-11-30" }, "month")).toBe("2026년 11월 20~30일");
     expect(bucketLabel({ start: "2028-02-01", end: "2028-02-29" }, "month")).toBe("2028년 2월");
+    // 해를 넘기는 기간 — 일·주에도 연도
+    expect(crossesYear({ since: "2026-12-28", until: "2027-01-03" })).toBe(true);
+    expect(crossesYear({ since: "2026-12-01", until: "2026-12-31" })).toBe(false);
+    expect(bucketLabel({ start: "2026-12-31", end: "2026-12-31" }, "day", true)).toBe("2026. 12. 31.(목)");
+    expect(bucketLabel({ start: "2026-12-28", end: "2027-01-03" }, "week", true)).toBe("2026. 12. 28.~2027. 1. 3.");
   });
 
   it("한국 날짜 오늘·최근 n일·기간 확인", () => {
@@ -134,6 +140,10 @@ describe("관리자 탭 '사용 실적'", () => {
     // 날짜 칸이 첫 응답의 기간으로 채워진다
     expect(screen.getByLabelText("시작일")).toHaveValue("2026-12-14");
     expect(screen.getByLabelText("끝일")).toHaveValue("2026-12-16");
+    // 세는 법 안내 — 유사과제 확인·기한 관리
+    const notes = screen.getByTestId("usage-features-notes");
+    for (const n of FEATURE_NOTES) expect(notes).toHaveTextContent(n.text);
+    expect(notes).toHaveTextContent("② 실행 횟수가 아닙니다");
     await expectNoA11yViolations(container);
   });
 
@@ -186,5 +196,37 @@ describe("관리자 탭 '사용 실적'", () => {
   it("서버 오류는 안내 띠로", async () => {
     openTab({ "/v1/admin/usage": () => problem(422, "기간이 너무 깁니다. 한 번에 366일까지 볼 수 있습니다.") });
     expect(await screen.findByText(/366일까지/)).toBeInTheDocument();
+  });
+});
+
+describe("관리자 탭 '사용 실적' — 기본 묶음·해 넘김", () => {
+  beforeEach(() => setSession("c1", "admin", "관리자"));
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    clearSession();
+  });
+
+  it("묶음 칸의 처음 값은 서버 기본 묶음, 해를 넘기면 칸 이름에 연도", async () => {
+    const reg = buildRegistry([adminFeature, feature]);
+    const weekly = report({
+      period: { since: "2026-12-28", until: "2027-01-05", group: "week", days: 9 },
+      series: [
+        { start: "2026-12-28", end: "2027-01-03", users: 1, proposals: 1, documents: 0 },
+        { start: "2027-01-04", end: "2027-01-05", users: 0, proposals: 0, documents: 0 },
+      ],
+    });
+    const { calls } = mockFetch({ "/healthz": { status: "ok" }, "/v1/admin/usage": weekly });
+    renderWithProviders(
+      <RegistryProvider registry={reg}>
+        <Routes>{featureRoutes(reg.routes)}</Routes>
+      </RegistryProvider>,
+      { route: "/admin?tab=usage" },
+    );
+    await screen.findByTestId("usage-report");
+    expect(screen.getByLabelText("묶음")).toHaveValue("week");
+    const series = within(screen.getByTestId("usage-series"));
+    expect(series.getByRole("row", { name: /2026\. 12\. 28\.~2027\. 1\. 3\./ })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "조회" }));
+    await waitFor(() => expect(calls.some((c) => c.url.includes("group=week"))).toBe(true));
   });
 });

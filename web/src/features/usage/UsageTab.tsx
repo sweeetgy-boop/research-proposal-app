@@ -11,13 +11,11 @@ import { SkeletonBlock } from "@/components/ui/skeleton";
 import { ProblemBanner } from "@/components/ProblemBanner";
 import { cn } from "@/lib/utils";
 import { useUsage, type UsageGroup, type UsageQuery, type UsageReport } from "./api";
-import { GROUP_LABEL, barPercents, bucketLabel, countText, lastDays, madeIn, periodProblem, workDocTotal } from "./model";
+import { FEATURE_NOTES, NO_FEEDBACK, NO_WORK_DOCS, PRIVACY_NOTE } from "./text";
+import { GROUP_LABEL, barPercents, bucketLabel, countText, crossesYear, lastDays, madeIn, periodProblem, workDocTotal } from "./model";
 
 const card = "rounded-xl border bg-card p-4 shadow-card sm:p-5";
 const PRESETS = [7, 30, 90, 365] as const;
-export const PRIVACY_NOTE = "건수만 보입니다. 사람별 내용·제목은 없습니다.";
-export const NO_WORK_DOCS = "과제 폴더가 꺼져 있어 작업 문서는 세지 않았습니다.";
-export const NO_FEEDBACK = "오류·건의 기능이 꺼져 있습니다.";
 
 function Stat({ label, value, sub, testId }: { label: string; value: string; sub?: string; testId: string }) {
   return (
@@ -50,11 +48,12 @@ function Bars({ report }: { report: UsageReport }) {
   const heights = barPercents(rows);
   const [hot, setHot] = React.useState<number | null>(null);
   const group = report.period.group;
+  const year = crossesYear(report.period);
   const total = rows.reduce((n, r) => n + madeIn(r), 0);
   const readout = (i: number) => {
     const r = rows[i]!;
     const docs = r.documents === null ? "" : ` · 작업 문서 ${r.documents}`;
-    return `${bucketLabel(r, group)} — 제안서 ${r.proposals}${docs} · 사용자 ${r.users}`;
+    return `${bucketLabel(r, group, year)} — 제안서 ${r.proposals}${docs} · 사용자 ${r.users}`;
   };
   return (
     <figure className="space-y-2">
@@ -79,13 +78,13 @@ function Bars({ report }: { report: UsageReport }) {
         ))}
       </div>
       <p className="min-h-4 text-xs text-muted-foreground" aria-hidden="true">
-        {hot === null ? `${bucketLabel(rows[0]!, group)} ~ ${bucketLabel(rows[rows.length - 1]!, group)}` : readout(hot)}
+        {hot === null ? `${bucketLabel(rows[0]!, group, year)} ~ ${bucketLabel(rows[rows.length - 1]!, group, year)}` : readout(hot)}
       </p>
     </figure>
   );
 }
 
-function CountTable({ title, rows, testId, note }: { title: string; rows: { key: string; label: string; count: number | null }[]; testId: string; note?: string }) {
+function CountTable({ title, rows, testId, notes = [] }: { title: string; rows: { key: string; label: string; count: number | null }[]; testId: string; notes?: string[] }) {
   return (
     <section className="min-w-0">
       <h3 className="text-sm font-semibold">{title}</h3>
@@ -107,13 +106,20 @@ function CountTable({ title, rows, testId, note }: { title: string; rows: { key:
           ))}
         </tbody>
       </table>
-      {note ? <p className="mt-1 text-xs text-muted-foreground">{note}</p> : null}
+      {notes.length > 0 ? (
+        <ul className="mt-1 space-y-0.5 text-xs text-muted-foreground" data-testid={`${testId}-notes`}>
+          {notes.map((n) => (
+            <li key={n}>{n}</li>
+          ))}
+        </ul>
+      ) : null}
     </section>
   );
 }
 
 function SeriesTable({ report }: { report: UsageReport }) {
   const group = report.period.group;
+  const year = crossesYear(report.period);
   return (
     <section className="min-w-0">
       <h3 className="text-sm font-semibold">기간별</h3>
@@ -139,7 +145,7 @@ function SeriesTable({ report }: { report: UsageReport }) {
             {report.series.map((r) => (
               <tr key={r.start}>
                 <th scope="row" className="whitespace-nowrap px-2 py-1 text-left font-normal">
-                  {bucketLabel(r, group)}
+                  {bucketLabel(r, group, year)}
                 </th>
                 <td className="px-2 py-1 text-right tabular-nums">{countText(r.users)}</td>
                 <td className="px-2 py-1 text-right tabular-nums">{countText(r.proposals)}</td>
@@ -171,7 +177,12 @@ function Report({ report }: { report: UsageReport }) {
       ))}
       <Bars report={report} />
       <div className="grid gap-5 md:grid-cols-2">
-        <CountTable title="기능별 사용 건수" rows={features} testId="usage-features" note="'—' 은 셀 수 없는 칸입니다(기록이 없거나 기능이 꺼짐)." />
+        <CountTable
+          title="기능별 사용 건수"
+          rows={features}
+          testId="usage-features"
+          notes={["'—' 은 셀 수 없는 칸입니다(기록이 없거나 기능이 꺼져 있음).", ...FEATURE_NOTES.filter((n) => report.features.some((f) => f.feature === n.feature)).map((n) => n.text)]}
+        />
         <CountTable title="문서 종류별 작성 건수" rows={documents} testId="usage-documents" />
       </div>
       <SeriesTable report={report} />
@@ -183,13 +194,15 @@ export default function UsageTab() {
   const [applied, setApplied] = React.useState<UsageQuery>({});
   const [since, setSince] = React.useState("");
   const [until, setUntil] = React.useState("");
-  const [group, setGroup] = React.useState<UsageGroup>("day");
+  // 사람이 고르기 전에는 서버 기본 묶음(첫 응답의 묶음 = 설정 default_group)을 보인다
+  const [pickedGroup, setGroup] = React.useState<UsageGroup | null>(null);
   const [includeTest, setIncludeTest] = React.useState(false);
   const [problem, setProblem] = React.useState<string | null>(null);
   const q = useUsage(applied);
 
   // 첫 응답(서버 기본 기간)으로 빈 칸을 채운다 — 사람이 친 값은 덮지 않는다
   const period = q.data?.period;
+  const group: UsageGroup = pickedGroup ?? period?.group ?? "day";
   React.useEffect(() => {
     if (!period) return;
     setSince((v) => v || period.since);

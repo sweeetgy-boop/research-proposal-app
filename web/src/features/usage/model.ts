@@ -32,15 +32,23 @@ export function lastDays(days: number, today: string = kstToday()): { since: str
   return { since: addDays(today, -(days - 1)), until: today };
 }
 
-/** 묶음 칸 이름 — 일 "12. 14.(월)", 주 "12. 14.~12. 20.", 월 "2026년 12월"(잘린 달은 날짜를 붙인다) */
-export function bucketLabel(row: Pick<UsageSeriesRow, "start" | "end">, group: UsageGroup): string {
+/** 묶음 칸 이름 — 일 "12. 14.(월)", 주 "12. 14.~12. 20.", 월 "2026년 12월"(잘린 달은 날짜를 붙인다).
+ *  withYear(기간이 해를 넘길 때)면 일·주에도 연도를 붙인다 — "2026. 12. 31.(목)", "2026. 12. 28.~2027. 1. 3." */
+export function bucketLabel(row: Pick<UsageSeriesRow, "start" | "end">, group: UsageGroup, withYear = false): string {
   const a = parts(row.start);
   const b = parts(row.end);
-  if (group === "day") return `${a.m}. ${a.d}.(${WEEKDAY[a.w]})`;
-  if (group === "week") return `${a.m}. ${a.d}.~${b.m}. ${b.d}.`;
+  const ya = withYear ? `${a.y}. ` : "";
+  const yb = withYear ? `${b.y}. ` : "";
+  if (group === "day") return `${ya}${a.m}. ${a.d}.(${WEEKDAY[a.w]})`;
+  if (group === "week") return `${ya}${a.m}. ${a.d}.~${yb}${b.m}. ${b.d}.`;
   const lastDay = new Date(Date.UTC(a.y, a.m, 0)).getUTCDate();
   const whole = a.d === 1 && b.d === lastDay;
   return whole ? `${a.y}년 ${a.m}월` : `${a.y}년 ${a.m}월 ${a.d}~${b.d}일`;
+}
+
+/** 기간이 해를 넘기는가 — 칸 이름에 연도를 붙일지 */
+export function crossesYear(period: { since: string; until: string }): boolean {
+  return period.since.slice(0, 4) !== period.until.slice(0, 4);
 }
 
 /** 입력한 기간의 문제 — 없으면 null. 서버도 다시 본다(여기는 [조회] 전에 알려 줄 뿐) */
