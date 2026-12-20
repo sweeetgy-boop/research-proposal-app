@@ -1,0 +1,11 @@
+# 제안서 검토 = 연구과제 타당성 검토서 (ADR 0094). 수행기준 별지 제2호서식(standard_annex02)을 채우고,
+# 과제 폴더의 [제출 전 자가 점검]도 이 기능이다(등급·사유 없음).
+# 끄면(enabled: false) /v1/feasibility 아래는 어떤 메서드로 와도 404, /healthz features.feasibility 는 false —
+# 웹 메뉴 "제안서 검토"와 과제 폴더 단추가 숨는다. 이미 만든 검토서·자가 점검 문서는 과제 폴더에 그대로 남는다.
+enabled: true
+self_check_staff_only: true   # 자가 점검도 사번 계정(과 관리자)만. false 면 공용 계정도 자기 제안서를 점검한다
+max_upload_bytes: 20971520    # 올리는 제안서 HWPX 한 개 — 20 MB (과제 폴더 첨부 상한과 같다)
+max_item_chars: 3000          # AI 에 보내는 제안서 항목 하나의 글자 수 (넘으면 앞부분만)
+max_overlap_rows: 10          # AI 에 보내는 중복성 표의 행 수 (표 자체는 엔진 결과 그대로 다 보인다)
+max_opinions: 6               # 칸 하나에 남기는 AI 의견 문장 수
+max_tokens: 4000
