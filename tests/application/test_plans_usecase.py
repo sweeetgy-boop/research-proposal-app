@@ -128,7 +128,8 @@ async def test_fake_ai_plan_two_years_numbers_only_from_proposal():
     assert v["prior_research"][0]["content"].startswith("가 과제")
     assert "가 과제" in v["overlap_reason"]
     assert v["overlap_status"] == []
-    assert doc.content["budget_ctx"]["project_months"] == 24
+    assert doc.content["budget_ctx"]["project_months"] == 12  # 1차년도(2027-01~12) 기준
+    assert doc.content["budget_ctx"]["year_note"] == "1차년도(2027년) 기준"
     assert doc.content["budget_ctx"]["single_year"] is False
     assert "importance_economic" in doc.content["plan"]["drafted"]
     assert "final_goal" in doc.content["plan"]["carried"]

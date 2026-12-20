@@ -33,6 +33,7 @@ export const ACTIVITY_ROWS: { key: string; title: string }[] = [
   { key: "advisory", title: "외부전문가자문" },
 ];
 export const NONE_LABELS: Record<string, string> = {
+  internal: "내부인건비",
   external: "외부인건비",
   equipment: "연구시설·장비·재료비",
   activity: "연구활동비",

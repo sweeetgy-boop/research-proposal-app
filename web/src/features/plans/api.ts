@@ -38,6 +38,8 @@ export interface BudgetResult {
   problems: { field: string; message: string }[];
   warnings: string[];
   proposal_budget: string;
+  /** "1차년도(2027년) 기준" — 금액이 어느 해의 것인가 */
+  year_note: string;
 }
 
 export interface GoalHint { year: string; draft: string; hint: string }

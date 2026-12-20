@@ -242,3 +242,79 @@ def plan_spec():
 
     root = Path(__file__).parents[2] / "config"
     return forms_config(Settings(_env_file=None, config_dir=root))["bylaw_annex03"]
+
+
+# ── 1차년도 기준 (검토 #229-1) ────────────────────────────────
+@pytest.mark.parametrize(
+    ("start", "due", "months", "note"),
+    [
+        (date(2027, 1, 1), date(2028, 12, 31), 12, "1차년도(2027년) 기준"),  # 두 해 → 그해 말까지
+        (date(2027, 7, 1), date(2028, 6, 30), 6, "1차년도(2027년) 기준"),  # 해 중간 착수
+        (date(2027, 3, 1), date(2027, 8, 31), 6, "1차년도(2027년) 기준"),  # 한 해 안
+        (
+            date(2027, 3, 2),
+            date(2028, 2, 28),
+            None,
+            "1차년도(2027년) 기준",
+        ),  # 3-02~12-31 은 꼭 떨어지지 않음
+        (date(2027, 11, 15), date(2028, 11, 14), None, "1차년도(2027년) 기준"),
+        (None, None, None, "당해연도 기준"),
+    ],
+)
+def test_first_year_months(start, due, months, note):
+    assert pb.first_year_months(start, due) == months
+    assert pb.year_note(start, due) == note
+
+
+def test_two_year_project_puts_first_year_money_in_year1_and_leaves_sum_blank():
+    # 손 계산: 2027-01-01~2028-12-31 → 1차년도 12개월, 5,000 × 12 × 50% = 30,000
+    # (전체 24개월의 60,000 이 아님)
+    start, due = date(2027, 1, 1), date(2028, 12, 31)
+    inp = BudgetInput.model_validate(
+        {
+            "internal": [labor("5000", "50")],
+            "none": ["external", "equipment", "activity", "commissioned", "indirect"],
+        }
+    )
+    result = pb.compute(
+        inp,
+        project_months=pb.first_year_months(start, due),
+        project_single_year=pb.single_year_of(start, due),
+        year_note=pb.year_note(start, due),
+    )
+    assert result.months == 12 and result.year_note == "1차년도(2027년) 기준"
+    values = pb.form_values(inp, result)
+    assert values["budget_total"]["labor_internal"] == {"year1": "30,000"}  # '계' 열은 비움
+    assert values["budget_year"]["total"] == {"amount": "30,000"}
+    assert "금액 기준: 1차년도(2027년) 기준" in pb.summary_lines(result)
+
+
+def test_mid_year_start_counts_only_the_first_year_months():
+    # 2027-07-01~2028-06-30 → 1차년도 6개월, 4,000 × 6 × 25% = 6,000
+    start, due = date(2027, 7, 1), date(2028, 6, 30)
+    inp = BudgetInput.model_validate({"internal": [labor("4000", "25")]})
+    result = pb.compute(inp, project_months=pb.first_year_months(start, due))
+    assert result.internal_amounts == [6_000]
+
+
+# ── 내부인건비 '해당 없음' (검토 #229-5) ─────────────────────────
+def test_internal_none_is_zero_so_the_total_can_be_known():
+    inp = BudgetInput.model_validate(
+        {
+            "none": ["internal", "external", "equipment", "activity", "indirect"],
+            "commissioned": [{"task": "시험 용역", "total": "20,000"}],
+        }
+    )
+    a = amounts(pb.compute(inp))
+    assert a["labor_internal"] == 0 and a["labor_subtotal"] == 0 and a["total"] == 20_000
+    blank = amounts(pb.compute(inp.model_copy(update={"none": ["external"]})))
+    assert blank["labor_internal"] is None  # 고르지 않으면 여전히 빈칸
+
+
+def test_row_cap_default_matches_settings():
+    from rra.domain.models.plans import MAX_BUDGET_ROWS, PlansSettings
+
+    assert PlansSettings().max_budget_rows == MAX_BUDGET_ROWS
+    pb.coerce_input({"equipment": [{"amount": "1"}] * MAX_BUDGET_ROWS})
+    with pytest.raises(ValueError):
+        pb.coerce_input({"equipment": [{"amount": "1"}] * (MAX_BUDGET_ROWS + 1)})

@@ -66,6 +66,10 @@ NOTICE_EVAL_DROPPED = "근거를 확인할 수 없거나 범위를 벗어난 참
 NOTICE_SIGN = "제출자 소속·직·성명·날인과 중복성 여부 표시(서명하는 칸)는 비워 둡니다."
 
 
+class ProjectMismatch(ValueError):
+    """준 과제가 그 제안서의 과제가 아니다 — REST 는 422."""
+
+
 class NotAPlan(ValueError):
     """연구계획서 문서가 아니다."""
 
@@ -185,8 +189,13 @@ class PlanDesk:
 
     # ── 이어 쓰기 ─────────────────────────────────────────
     def _project(self, owner: str, run_id: str, project_id: str | None):
+        """계획서를 달 과제 = 그 제안서의 과제. 과제를 주면 그 과제가 맞는지 본다(아니면
+        ProjectMismatch — 다른 과제의 날짜로 연구기간을 세거나 엉뚱한 폴더에 달지 않게)."""
         if project_id:
-            return self.projects.get_project(owner, project_id)
+            given = self.projects.get_project(owner, project_id)  # 없으면 ProjectNotFound
+            if self.projects.ensure_project_for_run(owner, run_id).id != given.id:
+                raise ProjectMismatch(project_id)
+            return given
         return self.projects.ensure_project_for_run(owner, run_id)
 
     def _years(self, project: Any) -> int:
@@ -236,8 +245,12 @@ class PlanDesk:
             values["yearly_goals"], hints = rules.empty_yearly(years)
             notices.append(NOTICE_AI_FAILED.format(reason=failure or "호출 실패"))
 
+        for key in rules.NO_DRAFT_KEYS:  # AI 초안을 쓰지 않는 칸 — 비어 있으면 안내
+            section = self.plan_spec.section(key)
+            if section is not None and form_rules.is_empty(section, values[key]):
+                notices.append(rules.COOPERATION_HINT)
         start, due = getattr(project, "started_on", None), getattr(project, "due_on", None)
-        months = pb.period_months(start, due)
+        months = pb.first_year_months(start, due)  # 총괄표·당해연도 금액은 1차년도 기준
         if start is not None and due is not None and months is None:
             notices.append(pb.MONTHS_HINT)
         amount = pv.item_text(proposal, "budget_amount")
@@ -248,6 +261,7 @@ class PlanDesk:
             proposal_budget=f"{account + ' ' if account else ''}{amount}천원" if amount else "",
             rate_percent=self.settings.indirect_rate_percent,
             max_rows=self.settings.max_budget_rows,
+            year_note=pb.year_note(start, due),
         )
         info = PlanInfo(
             proposal_title=parsed.title,
@@ -283,11 +297,11 @@ class PlanDesk:
         """입력 → (계산 결과, 서식 칸 값). 저장하지 않는다. 모양이 틀리면 ValueError."""
         if doc.kind != PLAN_KIND:
             raise NotAPlan(doc.id)
-        try:
-            inp = pb.coerce_input(raw, max_rows=self.settings.max_budget_rows)
+        ctx = rules.BudgetContext.of(doc.content.get("budget_ctx"))
+        try:  # 행 수 상한은 공용 PUT 저장 규칙과 같은 값(budget_ctx.max_rows)
+            inp = pb.coerce_input(raw, max_rows=ctx.max_rows)
         except ValidationError as exc:
             raise ValueError("budget") from exc
-        ctx = rules.BudgetContext.of(doc.content.get("budget_ctx"))
         result = rules.compute_budget(inp, ctx)
         return result, pb.form_values(inp, result)
 

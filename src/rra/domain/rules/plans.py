@@ -31,6 +31,7 @@ from rra.domain.models.feasibility import OverlapRow
 from rra.domain.models.form import FormSpec
 from rra.domain.models.plans import (
     EVAL_ITEMS,
+    MAX_BUDGET_ROWS,
     MIN_SCORE,
     BudgetInput,
     BudgetResult,
@@ -63,12 +64,18 @@ DRAFT_KEYS: tuple[str, ...] = (
     "importance_other",
     "differentiation",
     "final_goal",
-    "cooperation",
     "effect_economic",
     "effect_technical",
     "effect_other",
     "utilization_plan",
     "dissemination",
+)
+# 전문가 활용·타 기관 협조 칸은 AI 초안을 쓰지 않는다 — 기관·전문가 이름을 지어내기 가장 쉬운 칸
+# (메인 판단, ADR 0095). 사람이 적도록 안내만 한다.
+NO_DRAFT_KEYS: tuple[str, ...] = ("cooperation",)
+COOPERATION_HINT = (
+    "3-다. 전문가 활용 또는 타 기관과의 협조방안 칸은 비워 둡니다 — "
+    "협조 기관·전문가를 적어 주십시오."
 )
 GOAL_HINT = "정량 목표 수치를 넣어 주십시오(예: 단위·기준)."
 TITLE_SUFFIX = "연구"
@@ -149,21 +156,22 @@ _VERDICT_TALK = re.compile(
 
 @dataclass
 class Grounds:
-    """기댈 수 있는 것 — 항목 key(글이 있는 것)와 허용 글(수치 대조)."""
+    """기댈 수 있는 것 — 항목 key(글이 있는 것)와 **항목별** 허용 글(수치 대조).
+
+    수치는 그 문장이 근거로 가리킨 항목의 글에 있어야 한다(제안서 전체가 아니다). 앱이 쓴 칸
+    (`NUMBER_EXCLUDED` — 유사과제 판정 문구 등)의 글은 근거로 가리킬 수는 있어도 수치 근거는
+    아니다."""
 
     keys: frozenset[str]
     filled: frozenset[str]
-    allowed: list[str]
+    texts: dict[str, list[str]]
+
+    def allowed_for(self, keys: Iterable[str]) -> list[str]:
+        return [t for k in keys for t in self.texts.get(k, [])]
 
 
-def proposal_grounds(proposal_spec: FormSpec, proposal: Mapping[str, Any]) -> Grounds:
-    keys = frozenset(proposal_spec.keys())
-    filled = frozenset(k for k in keys if k not in pv.NON_BODY_KEYS and pv.filled(proposal, k))
-    allowed = pv.all_texts(proposal)
-    amount = pv.item_text(proposal, "budget_amount")
-    if amount:
-        allowed.append(f"{amount}천원")
-    return Grounds(keys, filled, allowed)
+# 수치 근거에서 빼는 칸 — 앱이 규칙으로 쓴 글(판정 기준·건수 문구)이 목표 수치로 옮겨지지 않게
+NUMBER_EXCLUDED: frozenset[str] = frozenset({"overlap_review", *APP_KEYS})
 
 
 def _texts(value: Any) -> list[str]:
@@ -182,6 +190,19 @@ def _texts(value: Any) -> list[str]:
     return []
 
 
+def proposal_grounds(proposal_spec: FormSpec, proposal: Mapping[str, Any]) -> Grounds:
+    keys = frozenset(proposal_spec.keys())
+    filled = frozenset(k for k in keys if k not in pv.NON_BODY_KEYS and pv.filled(proposal, k))
+    texts = {k: _texts(proposal.get(k)) for k in keys if k not in NUMBER_EXCLUDED}
+    amount = pv.item_text(proposal, "budget_amount")
+    if amount:  # 금액 칸은 천원 단위 숫자만 — 단위를 붙인 표기도 같은 값으로 본다
+        texts["budget_amount"] = [*texts.get("budget_amount", []), f"{amount}천원"]
+    return Grounds(keys, filled, texts)
+
+
+BUDGET_GROUND_KEYS: tuple[str, ...] = ("budget_total", "budget_year")
+
+
 def plan_grounds(
     plan_spec: FormSpec, plan: Mapping[str, Any], budget_lines: Iterable[str] = ()
 ) -> Grounds:
@@ -193,8 +214,11 @@ def plan_grounds(
         and s.kind != "blank"
         and not form_rules.is_empty(s, plan.get(s.key, form_rules.empty_value(s)))
     )
-    allowed = [t for k in keys for t in _texts(plan.get(k))] + list(budget_lines)
-    return Grounds(keys, filled, allowed)
+    texts = {k: _texts(plan.get(k)) for k in keys if k not in NUMBER_EXCLUDED}
+    lines = list(budget_lines)
+    for k in BUDGET_GROUND_KEYS:  # 앱이 계산한 연구개발비 요약은 연구개발비 칸의 글로 본다
+        texts[k] = [*texts.get(k, []), *lines]
+    return Grounds(keys, filled, texts)
 
 
 def _basis(value: Any) -> list[str] | None:
@@ -229,7 +253,7 @@ def checked_sentence(
         keys = [k for k in keys if k in within]
     if not keys:
         return None
-    if unsupported_numbers(text, grounds.allowed):
+    if unsupported_numbers(text, grounds.allowed_for(keys)):
         return None
     return text, keys
 
@@ -331,7 +355,8 @@ class BudgetContext:
     single_year: bool | None = None
     proposal_budget: str = ""
     rate_percent: int = 5
-    max_rows: int = 200
+    max_rows: int = MAX_BUDGET_ROWS
+    year_note: str = ""
 
     @classmethod
     def of(cls, raw: Any) -> BudgetContext:
@@ -345,7 +370,8 @@ class BudgetContext:
             single_year=single if isinstance(single, bool) else None,
             proposal_budget=str(raw.get("proposal_budget") or ""),
             rate_percent=rate if isinstance(rate, int) and 1 <= rate <= 100 else 5,
-            max_rows=rows if isinstance(rows, int) and rows > 0 else 200,
+            max_rows=rows if isinstance(rows, int) and 0 < rows <= 200 else MAX_BUDGET_ROWS,
+            year_note=str(raw.get("year_note") or ""),
         )
 
     def dump(self) -> dict[str, Any]:
@@ -355,6 +381,7 @@ class BudgetContext:
             "proposal_budget": self.proposal_budget,
             "rate_percent": self.rate_percent,
             "max_rows": self.max_rows,
+            "year_note": self.year_note,
         }
 
 
@@ -365,6 +392,7 @@ def compute_budget(inp: BudgetInput, ctx: BudgetContext) -> BudgetResult:
         project_single_year=ctx.single_year,
         proposal_budget=ctx.proposal_budget,
         rate_percent=ctx.rate_percent,
+        year_note=ctx.year_note,
     )
 
 
@@ -495,11 +523,11 @@ def plan_content(
     앱 칸(선행연구 표·판정사유)은 `current` 값 유지, 서명 칸은 빈칸, 연구개발비 칸은 입력에서
     다시 계산. 연도별 목표 안내도 저장된 표에서 다시 만든다."""
     current = current or {}
-    try:
-        inp = pb.coerce_input(budget if isinstance(budget, Mapping) else {})
+    ctx = BudgetContext.of(current.get("budget_ctx"))
+    try:  # 행 수 상한은 계산 경로와 같은 값(문서를 만들 때 설정에서 옮긴 `budget_ctx.max_rows`)
+        inp = pb.coerce_input(budget if isinstance(budget, Mapping) else {}, max_rows=ctx.max_rows)
     except (ValidationError, ValueError):
         raise GuardRejected(BUDGET_REFUSED) from None
-    ctx = BudgetContext.of(current.get("budget_ctx"))
     try:
         merged = form_rules.normalize(spec, dict(current.get("values") or {}) | dict(values))
     except form_rules.FormValueError:

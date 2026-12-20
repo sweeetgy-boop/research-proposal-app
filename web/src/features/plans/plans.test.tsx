@@ -64,6 +64,7 @@ const RESULT: BudgetResult = {
   problems: [],
   warnings: [],
   proposal_budget: "150,000천원",
+  year_note: "1차년도(2027년) 기준",
 };
 
 function planDoc(over: Partial<PlanDocOut> = {}): PlanDocOut {
@@ -188,6 +189,8 @@ describe("연구계획서 화면", () => {
     expect(screen.getByTestId("goal-hints")).toHaveTextContent("정량 목표 수치를 넣어 주십시오");
     expect(screen.queryByLabelText("제출자 직·성명")).toBeNull();
     expect(screen.getByTestId("proposal-budget")).toHaveTextContent("총괄표에 넣지 않습니다");
+    expect(screen.getByTestId("budget-year-note")).toHaveTextContent("1차년도(2027년) 기준");
+    expect(screen.getByLabelText("내부인건비 해당 없음")).not.toBeChecked();
 
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "내부인건비 줄 더하기" }));
@@ -195,7 +198,7 @@ describe("연구계획서 화면", () => {
     await user.type(base, "5000");
     await user.type(screen.getByLabelText("내부인건비 1 참여율(%)"), "50");
     expect(puts).toHaveLength(0);
-    await user.click(screen.getByLabelText("연구기간(개월)")); // 칸을 벗어나면 계산
+    await user.click(screen.getByLabelText("당해연도 연구기간(개월)")); // 칸을 벗어나면 계산
     await waitFor(() => expect(budgets.length).toBeGreaterThan(0));
     expect(await screen.findByTestId("budget-warnings")).toHaveTextContent("5%");
     expect(screen.getByTestId("internal-amount-0")).toHaveTextContent("30,000천원");

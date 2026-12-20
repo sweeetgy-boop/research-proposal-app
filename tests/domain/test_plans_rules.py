@@ -331,3 +331,38 @@ def test_guard_self_eval_keeps_scores(eval_spec, plan_spec, proposal_spec):
 
 def test_budget_input_model_matches_guard():
     assert BudgetInput().months == ""
+
+
+# ── 수치 근거는 그 문장이 가리킨 항목의 글만 (검토 #229-2) ────────────
+def test_numbers_must_come_from_the_basis_item_and_not_from_app_text(proposal_spec):
+    proposal = norm(
+        proposal_spec,
+        {
+            **PROPOSAL,
+            # 앱이 쓴 특이사항(유사과제 판정 기준 문구) — 수치 근거가 아니다
+            "overlap_review": ["유사도 0.80 이상이고 재순위 0.90 이상이면 확인이 필요하다."],
+        },
+    )
+    g = rules.proposal_grounds(proposal_spec, proposal)
+    data = {
+        "yearly_goals": [
+            {"goal": s("감지 정확도 0.90 이상", "overlap_review")},  # 앱 글의 수치
+            {"goal": s("감지 정확도 90% 이상", "method")},  # 다른 항목의 수치
+            {"goal": s("막힘 감지 정확도 90% 이상", "objective")},  # 그 항목의 수치
+        ]
+    }
+    out = rules.parse_draft(data, grounds=g, targets=(), years=3)
+    assert "goal" not in out.yearly[0] and "goal" not in out.yearly[1]
+    assert out.yearly[2]["goal"] == "막힘 감지 정확도 90% 이상"
+    # 다른 칸의 초안도 같은 규칙
+    items = {"importance_economic": [s("점검 시간 30% 단축 효과가 있다.", "expected_management")]}
+    out = rules.parse_draft({"items": items}, grounds=g, targets=rules.DRAFT_KEYS, years=1)
+    assert out.items == {} and out.dropped == 1
+    ok = {"importance_economic": [s("점검 시간을 30% 단축한다.", "objective")]}
+    out = rules.parse_draft({"items": ok}, grounds=g, targets=rules.DRAFT_KEYS, years=1)
+    assert out.items == {"importance_economic": ["점검 시간을 30% 단축한다."]}
+
+
+def test_cooperation_is_never_drafted():
+    assert "cooperation" not in rules.DRAFT_KEYS and "cooperation" in rules.NO_DRAFT_KEYS
+    assert "협조 기관·전문가를 적어 주십시오" in rules.COOPERATION_HINT

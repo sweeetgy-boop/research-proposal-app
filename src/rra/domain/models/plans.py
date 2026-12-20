@@ -56,6 +56,7 @@ EVAL_ITEMS: tuple[tuple[str, str, int, tuple[str, ...]], ...] = (
     ("budget", "연구 개발비", 10, ("budget_total", "budget_year")),
 )
 EVAL_KEYS: tuple[str, ...] = tuple(k for k, *_ in EVAL_ITEMS)
+MAX_BUDGET_ROWS = 30  # 연구개발비 표 한 개의 행 수 상한 기본값
 MIN_SCORE = 1  # 서식 눈금의 맨 아래(부적합 1점)
 # 규정의 선정 기준 — 화면에 "참고" 문구로만 보인다(앱이 선정·보류를 판정하지 않는다)
 SELECTION_NOTE = (
@@ -76,7 +77,8 @@ class PlansSettings(_Model):
     max_years: int = Field(default=5, ge=1, le=10)  # 연도별 목표 행 수 상한
     max_prior_rows: int = Field(default=8, ge=1, le=30)  # 선행연구 표에 옮기는 엔진 결과 행
     max_tokens: int = Field(default=4000, ge=500, le=32000)
-    max_budget_rows: int = Field(default=30, ge=1, le=200)  # 연구개발비 표 한 개의 행 수 상한
+    # 연구개발비 표 한 개의 행 수 상한 — 계산 경로·공용 PUT 저장 규칙이 같은 값을 쓴다
+    max_budget_rows: int = Field(default=MAX_BUDGET_ROWS, ge=1, le=200)
     indirect_rate_percent: int = Field(default=5, ge=1, le=100)  # 과학문화활동비 상한(인건비의 %)
 
 
@@ -141,8 +143,8 @@ class IndirectRow(_Model):
 
 
 ACTIVITY_KEYS: tuple[str, ...] = ("domestic_travel", "conference", "printing", "advisory")
-NONE_KEYS = ("external", "equipment", "activity", "commissioned", "indirect")
-NoneKey = Literal["external", "equipment", "activity", "commissioned", "indirect"]
+NONE_KEYS = ("internal", "external", "equipment", "activity", "commissioned", "indirect")
+NoneKey = Literal["internal", "external", "equipment", "activity", "commissioned", "indirect"]
 
 
 class BudgetInput(_Model):
@@ -155,7 +157,7 @@ class BudgetInput(_Model):
     activity: dict[str, ActivityRow] = Field(default_factory=dict)
     commissioned: list[CommissionedRow] = Field(default_factory=list, max_length=200)
     indirect: list[IndirectRow] = Field(default_factory=list, max_length=200)
-    none: list[NoneKey] = Field(default_factory=list, max_length=5)
+    none: list[NoneKey] = Field(default_factory=list, max_length=6)
     # 총괄표 '계' 열 — 한 해 과제면 당해연도와 같다. None 이면 과제 날짜로 정한다
     single_year: bool | None = None
 
@@ -185,6 +187,9 @@ class BudgetResult(_Model):
     problems: list[BudgetProblem] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     proposal_budget: str = ""  # 제안서 소요예산(추정액) — 참고로만 보인다(총괄표에 넣지 않는다)
+    # 금액이 어느 해의 것인가 — 총괄표 '연도별 1'·당해연도 칸은 1차년도 금액이다
+    # ("1차년도(2027년) 기준")
+    year_note: str = ""
 
     def line(self, key: str) -> BudgetLine | None:
         return next((ln for ln in self.lines if ln.key == key), None)

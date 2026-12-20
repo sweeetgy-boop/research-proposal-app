@@ -19,7 +19,12 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from rra.application.ports import ProjectNotFound, ProjectUnreadable
 from rra.application.ports.run_store import RunNotFound
-from rra.application.usecases.plans import PLAN_KIND, SELF_EVAL_KIND, NotAPlan
+from rra.application.usecases.plans import (
+    PLAN_KIND,
+    SELF_EVAL_KIND,
+    NotAPlan,
+    ProjectMismatch,
+)
 from rra.application.usecases.proposal_values import ProposalNotReady
 from rra.domain.models.project import kind_label
 from rra.domain.rules import plans as guard_rules
@@ -29,6 +34,7 @@ from rra.entrypoints.api.cancellable import cancel_on_disconnect
 RUN_NOT_FOUND = "제안서를 찾을 수 없습니다."
 EMPTY_RUN = "제안서 초안이 아직 없습니다. 초안을 만든 뒤 다시 시도해 주십시오."
 OTHER_OWNER = "제안서와 과제의 주인이 다릅니다."
+OTHER_PROJECT = "이 제안서가 든 과제가 아닙니다. 제안서의 과제 폴더에서 이어 쓰십시오."
 NOT_PLAN = "연구계획서 문서가 아닙니다."
 BAD_BUDGET = "연구개발비 입력의 모양을 확인해 주십시오."
 
@@ -109,6 +115,8 @@ def register(app, ctx) -> None:
             raise HTTPException(404, RUN_NOT_FOUND) from None
         except ProposalNotReady:
             raise HTTPException(409, EMPTY_RUN) from None
+        except ProjectMismatch:
+            raise HTTPException(422, OTHER_PROJECT) from None
         except (DocRejected, ProjectNotFound, ProjectUnreadable) as exc:
             raise _write_error(exc) from exc
         return {

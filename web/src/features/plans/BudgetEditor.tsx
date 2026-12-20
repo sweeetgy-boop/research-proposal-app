@@ -63,7 +63,7 @@ export function BudgetEditor({
       </div>
 
       <div className="max-w-xs space-y-1.5">
-        <Label htmlFor="budget-months">연구기간(개월)</Label>
+        <Label htmlFor="budget-months">당해연도 연구기간(개월)</Label>
         <Input
           id="budget-months"
           inputMode="numeric"
@@ -71,6 +71,11 @@ export function BudgetEditor({
           placeholder={result?.months_source === "project" && result.months ? `${result.months} (과제 날짜)` : ""}
           onChange={(e) => onChange({ ...value, months: e.target.value })}
         />
+        {result?.year_note && (
+          <p className="text-xs text-muted-foreground" data-testid="budget-year-note">
+            금액은 {result.year_note}입니다 — 총괄표 첫 해 열과 당해연도 칸에 들어갑니다.
+          </p>
+        )}
       </div>
 
       <fieldset className="space-y-2">
@@ -89,10 +94,16 @@ export function BudgetEditor({
             </Button>
           </div>
         ))}
-        <Button type="button" variant="outline" size="sm" onClick={() => onChange({ ...value, internal: [...value.internal, {}] })}>
-          <Plus aria-hidden="true" />
-          내부인건비 줄 더하기
-        </Button>
+        <div className="flex flex-wrap items-center gap-3">
+          <Button type="button" variant="outline" size="sm" onClick={() => onChange({ ...value, internal: [...value.internal, {}] })}>
+            <Plus aria-hidden="true" />
+            내부인건비 줄 더하기
+          </Button>
+          <label className="inline-flex min-h-10 items-center gap-2 text-sm">
+            <Checkbox checked={value.none.includes("internal")} onChange={(e) => toggleNone("internal", e.target.checked)} />
+            내부인건비 해당 없음
+          </label>
+        </div>
       </fieldset>
 
       {LISTS.map((list) => (

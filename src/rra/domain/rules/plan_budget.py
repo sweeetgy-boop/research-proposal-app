@@ -13,8 +13,11 @@
 - 과학문화활동비 상한 = 인건비 소계 × 5%(설정), 화면에 보이는 상한은 천원 미만 버림. 넣은 값이
   인건비 소계 × 5% 를 **넘으면** 경고(정확히 5% 는 통과) — 저장은 막지 않는다(사람이 고친다).
   인건비 소계를 모르면 상한도 빈칸.
-- 연구기간(개월)은 사람이 넣은 값이 먼저, 없으면 과제의 착수일~완료예정일이 **꼭 달 단위로 떨어질
-  때만** 그 달 수(`research_deadlines.period_end` 와 같은 달 셈). 떨어지지 않으면 빈칸 + 안내.
+- 금액은 **당해연도(1차년도)** 금액이다 — 총괄표 '연도별 1' 열과 당해연도 총괄표·소요명세서에
+  들어간다. 연구기간(개월)은 사람이 넣은 값이 먼저, 없으면 **1차년도의 달 수**(착수일부터 그해
+  12월 31일과 완료예정일 가운데 이른 날까지)가 **꼭 달 단위로 떨어질 때만**
+  (`research_deadlines.period_end` 와 같은 달 셈). 떨어지지 않으면 빈칸 + 안내. 여러 해 과제의
+  '계' 열은 비운다(2차년도 이후를 모른다).
 - 제안서 소요예산(추정액)은 참고로만 돌려준다 — 총괄표에 넣지 않는다.
 - 잘못 친 값(글자·음수·범위 밖)은 `problems` 에 적고 그 칸은 빈칸으로 계산한다(422 로 막지 않는다 —
   치는 중인 표를 계산만 해 보이는 경로라서).
@@ -30,6 +33,7 @@ from typing import Any
 
 from rra.domain.models.plans import (
     ACTIVITY_KEYS,
+    MAX_BUDGET_ROWS,
     BudgetInput,
     BudgetLine,
     BudgetProblem,
@@ -75,10 +79,10 @@ CATEGORY_LABELS = {
     "indirect": "과학문화활동비",
 }
 MONTHS_HINT = (
-    "과제의 착수일·완료예정일이 달 단위로 떨어지지 않아 연구기간(개월)을 세지 않았습니다 — "
-    "직접 넣어 주십시오."
+    "1차년도(착수일부터 그해 말 또는 완료예정일까지)가 달 단위로 떨어지지 않아 당해연도 "
+    "연구기간(개월)을 세지 않았습니다 — 직접 넣어 주십시오."
 )
-MONTHS_MISSING = "연구기간(개월)을 넣으면 내부인건비를 계산합니다."
+MONTHS_MISSING = "당해연도 연구기간(개월)을 넣으면 내부인건비를 계산합니다."
 
 _SPACES = re.compile(r"[\s,]")
 _INT = re.compile(r"\d{1,12}")
@@ -152,6 +156,26 @@ def period_months(started_on: date | None, due_on: date | None) -> int | None:
     return None
 
 
+def first_year_end(started_on: date | None, due_on: date | None) -> date | None:
+    """1차년도의 끝 — 착수한 해의 12월 31일과 완료예정일 가운데 이른 날. 날짜가 없으면 None."""
+    if started_on is None or due_on is None or due_on < started_on:
+        return None
+    return min(date(started_on.year, 12, 31), due_on)
+
+
+def first_year_months(started_on: date | None, due_on: date | None) -> int | None:
+    """1차년도(당해연도)의 달 수 — 꼭 달 단위로 떨어질 때만, 아니면 None.
+    예: 2027-01-01~2028-12-31 → 12, 2027-07-01~2028-06-30 → 6, 2027-03-02~… → None."""
+    return period_months(started_on, first_year_end(started_on, due_on))
+
+
+def year_note(started_on: date | None, due_on: date | None) -> str:
+    """금액 기준 표시 — "1차년도(2027년) 기준". 날짜가 없으면 "당해연도 기준"."""
+    if started_on is None or due_on is None or due_on < started_on:
+        return "당해연도 기준"
+    return f"1차년도({started_on.year}년) 기준"
+
+
 def single_year_of(started_on: date | None, due_on: date | None) -> bool | None:
     if started_on is None or due_on is None:
         return None
@@ -208,6 +232,7 @@ def compute(
     project_single_year: bool | None = None,
     proposal_budget: str = "",
     rate_percent: int = 5,
+    year_note: str = "",
 ) -> BudgetResult:
     """입력 → 총괄표 9줄·내부인건비 줄 금액·과학문화활동비 상한·경고. 부작용 없음."""
     problems = _Problems()
@@ -250,9 +275,13 @@ def compute(
             internal_missing.append(f"{i + 1}번째 줄의 " + "·".join(gaps))
         else:
             internal_amounts.append(labor_amount(base, months, rate))  # type: ignore[arg-type]
+    internal_total = _sum(internal_amounts)
     if not rows:
-        internal_missing.append("내부인건비 줄이 없습니다")
-    line("labor_internal", _sum(internal_amounts), internal_missing)
+        if "internal" in none:
+            internal_total = 0  # 내부 인원이 없는 과제 — 사람이 '해당 없음'을 골랐다
+        else:
+            internal_missing.append("내부인건비를 넣거나 '해당 없음'을 고르십시오")
+    line("labor_internal", internal_total, internal_missing)
     if months is None and rows:
         warnings.append(MONTHS_MISSING)
 
@@ -328,6 +357,7 @@ def compute(
         problems=problems.items,
         warnings=warnings,
         proposal_budget=proposal_budget,
+        year_note=year_note,
     )
 
 
@@ -396,7 +426,10 @@ def form_values(inp: BudgetInput, result: BudgetResult) -> dict[str, Any]:
 
 def summary_lines(result: BudgetResult) -> list[str]:
     """AI 자가 점검에 보내는 연구개발비 요약 — 앱이 계산한 값만(빈칸은 '빈칸')."""
-    out = [f"연구기간(개월): {result.months if result.months is not None else '빈칸'}"]
+    months = result.months if result.months is not None else "빈칸"
+    out = [f"당해연도 연구기간(개월): {months}"]
+    if result.year_note:
+        out.append(f"금액 기준: {result.year_note}")
     for ln in result.lines:
         out.append(f"{ln.title}: {fmt(ln.amount) + '천원' if ln.amount is not None else '빈칸'}")
     if result.indirect_cap is not None:
@@ -406,7 +439,7 @@ def summary_lines(result: BudgetResult) -> list[str]:
     return out
 
 
-def coerce_input(raw: Mapping[str, Any] | None, *, max_rows: int = 200) -> BudgetInput:
+def coerce_input(raw: Mapping[str, Any] | None, *, max_rows: int = MAX_BUDGET_ROWS) -> BudgetInput:
     """저장된·들어온 입력 → BudgetInput. 모양이 틀리면 ValueError(pydantic). 표 행 수 상한."""
     inp = BudgetInput.model_validate(dict(raw or {}))
     for name in ("internal", "external", "equipment", "commissioned", "indirect"):

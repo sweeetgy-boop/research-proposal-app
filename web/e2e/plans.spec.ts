@@ -62,7 +62,7 @@ test("과제 폴더 → 연구계획서로 이어 쓰기 → 연구개발비 표
     if (req.method() === "PUT" && req.url().includes("/v1/docs/")) puts.push(req.url());
   });
   const budget = page.getByTestId("plan-budget");
-  await slowType(page, "연구기간(개월)", "12");
+  await slowType(page, "당해연도 연구기간(개월)", "12");
   await budget.getByRole("button", { name: "내부인건비 줄 더하기" }).click();
   await slowType(page, "내부인건비 1 대표호봉(월)", "5000");
   await slowType(page, "내부인건비 1 참여율(%)", "50");

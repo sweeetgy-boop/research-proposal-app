@@ -383,3 +383,59 @@ async def test_hwpx_outline_mode_for_plan_and_original_mode_for_self_eval(tmp_pa
         assert any(s.startswith("참고 ") for s in scores)
         assert all(not row[4] for row in evaluation[11:])  # 종합 판정·보안등급 줄은 빈칸
         assert "선정" not in "\n".join(cell for row in evaluation for cell in row)
+
+
+# ── 검토 #229 후속 ────────────────────────────────────────
+async def test_project_must_be_the_proposals_project(client):
+    h = await staff(client)
+    rid = await new_run(client, h)
+    other = await client.post("/v1/projects", headers=h, json={"title": "다른 시험 과제"})
+    assert other.status_code in (200, 201), other.text
+    r = await client.post(
+        "/v1/plans/ai/from-proposal",
+        headers=h,
+        json={"run_id": rid, "project_id": other.json()["project"]["id"]},
+    )
+    assert r.status_code == 422 and "과제" in r.json()["detail"]
+    pid = await project_of(client, h, rid)
+    r = await client.post(
+        "/v1/plans/ai/from-proposal", headers=h, json={"run_id": rid, "project_id": pid}
+    )
+    assert r.status_code == 201
+
+
+async def test_two_year_project_budget_is_first_year_based(client):
+    h = await staff(client)
+    _, out = await make_plan(client, h, dates=("2027-01-01", "2028-12-31"))
+    doc = await get_doc(client, h, out["doc"]["doc_id"])
+    assert doc["content"]["budget_result"]["months"] == 12
+    assert doc["content"]["budget_result"]["year_note"] == "1차년도(2027년) 기준"
+    budget = {"internal": [{"base": "5000", "rate": "50"}], "none": ["external"]}
+    r = await client.put(
+        f"/v1/docs/{doc['id']}",
+        headers=h,
+        json={"base_version": doc["version"], "content": {**doc["content"], "budget": budget}},
+    )
+    v = r.json()["doc"]["content"]["values"]
+    # 손 계산: 5,000 × 12(1차년도) × 50% = 30,000 — 전체 24개월의 60,000 이 아니다. '계' 열은 비움
+    assert v["budget_total"][0] == {"year1": "30,000"}
+    assert v["budget_year"][0] == {"amount": "30,000"}
+    assert any("협조 기관·전문가" in n for n in doc["content"]["plan"]["notices"])
+    assert doc["content"]["values"]["cooperation"] == []
+
+
+async def test_row_cap_is_the_same_on_both_paths(client):
+    h = await staff(client)
+    _, out = await make_plan(client, h)
+    doc = await get_doc(client, h, out["doc"]["doc_id"])
+    many = {"equipment": [{"item": "부품", "amount": "1"}] * 31}
+    ok = {"equipment": [{"item": "부품", "amount": "1"}] * 30}
+    path = f"/v1/plans/{doc['id']}/budget"
+    assert (await client.post(path, headers=h, json={"budget": ok})).status_code == 200
+    assert (await client.post(path, headers=h, json={"budget": many})).status_code == 422
+    r = await client.put(
+        f"/v1/docs/{doc['id']}",
+        headers=h,
+        json={"base_version": doc["version"], "content": {**doc["content"], "budget": many}},
+    )
+    assert r.status_code == 422
