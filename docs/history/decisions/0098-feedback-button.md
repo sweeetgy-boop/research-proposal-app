@@ -120,7 +120,7 @@
 - `config/feedback.yaml enabled: false` 한 줄 + API 재시작 — 단추·메뉴·관리자 탭이 숨고 두 접두어는 404. 남은 접수 파일은 그대로.
 
 ## 남긴 것
-- **백업 묶음에 들지 않는다** — `rra db backup` 은 run 폴더·사진·알림 폴더만 묶는다. `data/feedback/reports/` 를 넣으려면 백업
+- **백업 묶음에 들지 않는다**(→ ADR 0102 로 해결: `<사본>.feedback.tar.gz`) — `rra db backup` 은 run 폴더·사진·알림 폴더만 묶는다. `data/feedback/reports/` 를 넣으려면 백업
   조립에 묶음 하나를 더해야 한다(메인 몫, 공용 파일).
 - 접수 간격 판정은 한 프로세스 안의 잠금이다(API 는 한 프로세스). 여러 프로세스가 동시에 접수하면 간격 판정이 겹칠 수 있다(저장은
   파일 잠금으로 안전).
