@@ -194,7 +194,7 @@ def _content(spec, parsed) -> RefineContent:
         status="ok",
         items={
             "objective": ItemDraft(
-                key="objective", value=["배수 상태를 미리 알아내는 방법을 만듦."]
+                key="objective", value=["배수 상태를 미리 알아내는 방법을 개발함."]
             ),
             "tech_importance": ItemDraft(key="tech_importance", value=None, dropped=1),
         },
@@ -222,7 +222,7 @@ def test_final_has_only_accepted_drafts(spec, parsed):
         },
     )
     final = R.build_final(spec, content.original, content.draft, decisions)
-    assert final["objective"] == ["배수 상태를 미리 알아내는 방법을 만듦."]
+    assert final["objective"] == ["배수 상태를 미리 알아내는 방법을 개발함."]
     assert final["tech_importance"] == original["tech_importance"]
     assert final["utilization"] == ["시설 점검 계획에 넣음.", "교육 자료로 씀."]
     assert final["policy_importance"] == original["policy_importance"]
@@ -270,7 +270,7 @@ def test_guard_refuses_create_and_keeps_app_fields(spec, parsed):
     assert out["check"] == current["check"] and out["draft"] == current["draft"]
     assert out["decisions"]["objective"] == {"choice": "accept", "value": None}
     assert out["decisions"]["department"] == {"choice": "edit", "value": "고친 부서"}
-    assert out["final"]["objective"] == ["배수 상태를 미리 알아내는 방법을 만듦."]
+    assert out["final"]["objective"] == ["배수 상태를 미리 알아내는 방법을 개발함."]
     # 바꾼 것 없는 저장은 그대로
     assert R.guard(spec, current, current) == RefineContent.model_validate(current).model_dump(
         mode="json"

@@ -722,3 +722,47 @@ def _same(current: Decision | None, raw: Any) -> bool:
     except ValueError:
         return False
     return other == current
+
+
+# ── 항목별 비교 보기 (화면 응답) ──────────────────────────
+def _shown(section: FormSection, value: Any) -> Any:
+    """선택 칸은 선택지 이름 목록, 나머지는 값 그대로."""
+    if section.kind == "choice":
+        labels = {o.key: o.label for o in section.options}
+        return [labels.get(v, v) for v in value or []]
+    return value
+
+
+def view_items(spec: FormSpec, content: RefineContent) -> list[dict[str, Any]]:
+    """항목마다 원문 | 보완 초안 | 문제 목록 | 결정 | 최종 글 (서식 순서)."""
+    loose = lenient_spec(spec)
+    checks = {it.key: it for it in content.check.items}
+    original = form_rules.normalize(loose, content.original)
+    out: list[dict[str, Any]] = []
+    for section in items(spec):
+        key = section.key
+        check_item = checks.get(key)
+        found = content.draft.items.get(key) if content.draft else None
+        decision = content.decisions.get(key)
+        out.append(
+            {
+                "key": key,
+                "title": section.title,
+                "group": section.group,
+                "kind": section.kind,
+                "multiple": section.multiple,
+                "required": check_item.required if check_item else section.required,
+                "options": [{"key": o.key, "label": o.label} for o in section.options],
+                "original": original[key],
+                "original_shown": _shown(section, original[key]),
+                "problems": [p.model_dump() for p in check_item.problems] if check_item else [],
+                "guide": check_item.guide if check_item else "",
+                "asked": bool(content.draft and key in content.draft.asked),
+                "draft": found.value if has_draft(content.draft, key) else None,
+                "draft_dropped": found.dropped if found else 0,
+                "decision": decision.choice if decision else None,
+                "final": content.final.get(key),
+                "final_shown": _shown(section, content.final.get(key)),
+            }
+        )
+    return out
