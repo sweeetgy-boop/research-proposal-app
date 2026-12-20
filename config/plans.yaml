@@ -1,0 +1,12 @@
+# 연구계획서 이어 쓰기 + 평가 기준 자가 점검 (ADR 0095). 세칙 별지 제3호서식(bylaw_annex03)·수행기준 별지 제4호서식(standard_annex04).
+# 끄면(enabled: false) /v1/plans 아래는 404, /healthz features.plans 는 false — 과제 폴더의 [연구계획서로 이어 쓰기]·
+# [평가 기준으로 자가 점검] 단추가 숨고, 공용 문서 경로로 연구계획서·자가 점검 문서를 만들거나 고칠 수 없다(422).
+# 이미 만든 문서는 과제 폴더에 그대로 남는다(열기·한글 파일 내려받기는 된다).
+enabled: true
+max_item_chars: 3000        # AI 에 보내는 항목 하나의 글자 수 (넘으면 앞부분만)
+max_sentences: 6            # AI 초안 한 칸에 남기는 문장 수
+max_years: 5                # 연도별 목표 행 수 상한 (과제 날짜가 걸친 해 수, 날짜가 없으면 1)
+max_prior_rows: 8           # 선행연구 표에 옮기는 유사과제 엔진 결과 행 수
+max_tokens: 4000
+max_budget_rows: 30         # 연구개발비 표 한 개의 행 수 상한
+indirect_rate_percent: 5    # 과학문화활동비 상한 = 인건비 소계의 5% (수행기준 별표 5) — 넘으면 경고(저장은 막지 않는다)
