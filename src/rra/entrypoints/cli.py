@@ -933,6 +933,13 @@ def cmd_auth(args: argparse.Namespace) -> int:
             return EXIT_OK
         if args.staff_cmd == "import":
             return _auth_staff_import(args, settings, store)
+        if args.staff_cmd == "mark-test-owner":  # 사용 실적(ADR 0101) — 결과 낱말만 출력
+            from rra.application.usecases.usage_stats import MARK_MESSAGES
+            from rra.compose_ext._usage_tools import build_mark_test_owner
+
+            outcome = build_mark_test_owner(settings, accounts=store)(args.run)
+            print(MARK_MESSAGES[outcome])
+            return EXIT_OK if outcome in ("marked", "already") else EXIT_USAGE
         from rra.domain.rules.staff_roster import normalize_staff_no
 
         staff_no = normalize_staff_no(_prompt_secret("사번"))  # 로그인과 같은 정규화
@@ -2930,6 +2937,12 @@ def build_parser() -> argparse.ArgumentParser:
         ("check", "사번 등록 여부만 (getpass 입력, 출력은 등록됨/등록됨(시험 계정)/미등록)"),
     ):
         a_staff_sub.add_parser(name, help=desc).set_defaults(handler=cmd_auth)
+    a_mark = a_staff_sub.add_parser(
+        "mark-test-owner",
+        help="이미 지운 시험 계정이 남긴 제안서의 소유자를 시험 계정으로 표시 (사용 실적에서 뺀다)",
+    )
+    a_mark.add_argument("--run", required=True, help="그 시험 계정이 만든 제안서 번호")
+    a_mark.set_defaults(handler=cmd_auth)
     a_imp = a_staff_sub.add_parser(
         "import", help="xlsx·csv 명부에서 사번 열만 읽어 일괄 등록 (출력은 개수만, 파일 복사 없음)"
     )
