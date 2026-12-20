@@ -288,11 +288,29 @@ def pick_materials(
                     source_label=source_name(doc.source),
                     year=year_of(doc),
                     by=byline(doc),
-                    url=doc.url if doc.url and doc.visibility != "internal" else None,
+                    url=safe_url(doc.url) if doc.visibility != "internal" else None,
                     internal=doc.visibility == "internal",
                 )
             )
     return out
+
+
+_URL_SCHEMES = ("http://", "https://")
+MAX_URL_CHARS = 2000
+
+
+def safe_url(url: object) -> str | None:
+    """출처 링크 — http·https 주소만. 나머지(`javascript:`·`data:`·상대 주소·공백·제어 문자가 섞인
+    것)는 링크 없음. 원본 자료의 글은 비신뢰다."""
+    if not isinstance(url, str):
+        return None
+    text = url.strip()
+    if not text or len(text) > MAX_URL_CHARS or any(ch.isspace() or ord(ch) < 32 for ch in text):
+        return None
+    head = text[:8].lower()
+    if not head.startswith(_URL_SCHEMES) or len(text) <= len("https://"):
+        return None
+    return text
 
 
 def found_counts(materials: Sequence[Material]) -> dict[str, int]:
@@ -547,7 +565,7 @@ def _from_catalog(entry: CatalogEntry, n: int) -> SourceEntry:
         by=entry.by,
         year=entry.year,
         source_label=entry.source_label,
-        url=entry.url,
+        url=safe_url(entry.url),
         category=entry.category,
     )
 

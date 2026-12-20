@@ -613,3 +613,38 @@ def test_full_content_takes_only_sentence_text_and_existing_numbers():
     cited_fake["sections"][4]["sentences"].append({"text": "가짜 인용.", "sources": [4]})
     with pytest.raises(rules.TrendInputError, match="출처 목록에 없는 번호"):
         rules.apply_full_content(base, cited_fake, catalog=CAT)
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("https://example.org/a", "https://example.org/a"),
+        ("HTTP://example.org/b", "HTTP://example.org/b"),
+        ("javascript:alert(1)", None),
+        (" JavaScript:alert(1)", None),
+        ("data:text/html,x", None),
+        ("//example.org/x", None),
+        ("/relative", None),
+        ("https://exa mple.org", None),
+        ("https://", None),
+        ("", None),
+        (None, None),
+    ],
+)
+def test_source_links_are_http_or_https_only(url, expected):
+    assert rules.safe_url(url) == expected
+    ms = rules.pick_materials(
+        [(doc("scienceon:u", url=url), "")],
+        own=OWN,
+        limits=CategoryLimits(),
+        chars=200,
+        internal_ok=True,
+    )
+    assert ms[0].url == expected
+    # 원본 출처 목록에 이상한 주소가 들어 있어도(옛 문서) 보이는 쪽은 링크 없음
+    cat = {"r1": CatalogEntry(ref="r1", title="자료 1", url=url)}
+    c = ReportContent(
+        sections=[TrendSection(key="own", sentences=[TrendSentence(text="사내.", sources=[1])])],
+        sources=[SourceEntry(n=1, ref="r1", title="자료 1")],
+    )
+    assert rules.verified(c, cat).sources[0].url == expected
