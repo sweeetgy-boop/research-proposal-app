@@ -861,3 +861,189 @@ async def test_switch_off_hides_every_path_and_reports_false(tmp_path):
             rid
         ]
     assert app.state.api_context.projects is None
+
+
+# ── 문서 저장 규칙 훅 (ctx.add_doc_guard) ─────────────────────
+async def test_doc_guard_runs_on_the_shared_create_and_save_paths(app, caplog):
+    """기능이 건 저장 규칙은 공용 경로(만들기·저장)에서도 돈다 — 규칙이 고친 내용이 저장되고,
+    받지 않으면 422 이고 저장되지 않는다. 다른 종류의 문서에는 끼어들지 않는다."""
+    import logging
+
+    from rra.domain.rules.project_docs import GuardRejected
+
+    ctx = app.state.api_context
+    seen: list[tuple[str | None, dict]] = []
+
+    def guard(doc, content, who):
+        seen.append((doc.id if doc is not None else None, dict(content)))
+        if content.get("bad"):
+            raise GuardRejected("출처가 없는 문장은 저장할 수 없습니다.")
+        return {**content, "checked": True}
+
+    ctx.add_doc_guard("sample_guard", "trend_report", guard)
+    async with client_for(app) as c:
+        h = await staff(c, "E2E-0001")
+        pid = (await c.post("/v1/projects", headers=h, json={"title": "규칙"})).json()["project"][
+            "id"
+        ]
+        made = await c.post(
+            f"/v1/projects/{pid}/docs",
+            headers=h,
+            json={"kind": "trend_report", "content": {"text": "가"}},
+        )
+        assert made.status_code == 201
+        doc = made.json()["doc"]
+        assert doc["content"] == {"text": "가", "checked": True}
+        assert seen[-1][0] is None  # 만들 때는 지금 문서가 없다
+
+        bad = await c.put(
+            f"/v1/docs/{doc['id']}",
+            headers=h,
+            json={"content": {"bad": True}, "base_version": doc["version"]},
+        )
+        assert bad.status_code == 422 and "출처가 없는 문장" in bad.json()["detail"]
+        again = (await c.get(f"/v1/docs/{doc['id']}")).json()["doc"]
+        assert again["version"] == doc["version"] and again["content"]["text"] == "가"
+
+        ok = await c.put(
+            f"/v1/docs/{doc['id']}",
+            headers=h,
+            json={"content": {"text": "나"}, "base_version": doc["version"]},
+        )
+        assert ok.status_code == 200 and ok.json()["doc"]["content"] == {
+            "text": "나",
+            "checked": True,
+        }
+        assert seen[-1][0] == doc["id"]  # 고칠 때는 지금 문서를 받는다
+
+        # 제목만 바꾸는 저장은 내용 규칙을 부르지 않는다
+        calls = len(seen)
+        title_only = await c.put(
+            f"/v1/docs/{doc['id']}",
+            headers=h,
+            json={"title": "새 제목", "base_version": ok.json()["doc"]["version"]},
+        )
+        assert title_only.status_code == 200 and len(seen) == calls
+
+        # 다른 종류는 규칙 밖
+        other = await c.post(
+            f"/v1/projects/{pid}/docs", headers=h, json={"kind": "report", "content": {"bad": True}}
+        )
+        assert other.status_code == 201 and len(seen) == calls
+
+        # 규칙이 깨지면(ValueError 가 아닌 예외) 받지 않는다 — 검사 없이 저장되지 않는다
+        def broken(doc, content, who):
+            raise RuntimeError("비밀이 든 오류 문구")
+
+        ctx.add_doc_guard("broken_guard", "slides", broken)
+        with caplog.at_level(logging.WARNING, logger="rra.api.projects"):
+            r = await c.post(
+                f"/v1/projects/{pid}/docs", headers=h, json={"kind": "slides", "content": {}}
+            )
+        assert r.status_code == 422 and "비밀" not in r.text
+        assert (
+            "api.projects.hook_failed kind=doc_guard feature=broken_guard error=RuntimeError"
+            in [rec.getMessage() for rec in caplog.records]
+        )
+        kinds = [
+            d["kind"] for d in (await c.get(f"/v1/projects/{pid}")).json()["project"]["documents"]
+        ]
+        assert "slides" not in kinds
+
+
+def test_doc_guard_registration_rules(app):
+    ctx = app.state.api_context
+    ctx.add_doc_guard("sample_guard", "trend_report", lambda d, c, w: c)
+    ctx.add_doc_guard("sample_guard", "self_check", lambda d, c, w: c)  # 한 기능이 여러 종류에
+    with pytest.raises(ValueError):
+        ctx.add_doc_guard("other_guard", "trend_report", lambda d, c, w: c)  # 종류마다 하나
+    with pytest.raises(ValueError):
+        ctx.add_doc_guard("Bad Name", "promo", lambda d, c, w: c)
+    for bad_kind in ("../x", "trend_reports", "proposal", ""):  # 모르는 종류·오타·제안서
+        with pytest.raises(ValueError):
+            ctx.add_doc_guard("sample_guard", bad_kind, lambda d, c, w: c)
+
+    async def coro(d, c, w):
+        return c
+
+    with pytest.raises(ValueError):
+        ctx.add_doc_guard("sample_guard", "slides", coro)  # async 는 거절(부르면 늘 422 가 된다)
+
+
+async def test_doc_guard_closes_on_bad_output_and_hides_internal_messages(app, caplog):
+    """규칙이 None·검증 오류·다른 ValueError 를 내면 받지 않고, 내부 문구는 화면에 나가지 않는다.
+    GuardRejected 문구는 제어 문자를 지우고 300자로 자른다. 내용 없이 만들어도 규칙을 거치고,
+    규칙이 돌려준 값도 저장 전에 같은 정리를 거친다."""
+    import logging
+
+    from pydantic import BaseModel
+
+    from rra.domain.rules.project_docs import GuardRejected
+
+    class Body(BaseModel):
+        sources: list[int]
+
+    ctx = app.state.api_context
+    mode = {"v": "ok"}
+    calls: list[dict] = []
+
+    def guard(doc, content, who):
+        calls.append(dict(content))
+        if mode["v"] == "none":
+            return None
+        if mode["v"] == "pydantic":
+            Body.model_validate(content)
+        if mode["v"] == "value":
+            raise ValueError("내부 문구 XYZ")
+        if mode["v"] == "long":
+            raise GuardRejected("가\x07" + "나" * 400)
+        return {**content, "note": "a\x07b"}
+
+    ctx.add_doc_guard("sample_guard", "trend_report", guard)
+    async with client_for(app) as c:
+        h = await staff(c, "E2E-0001")
+        pid = (await c.post("/v1/projects", headers=h, json={"title": "닫기"})).json()["project"][
+            "id"
+        ]
+        # 내용 없이 만들어도(기본 내용) 규칙을 거친다 — 우회 길 없음
+        made = await c.post(f"/v1/projects/{pid}/docs", headers=h, json={"kind": "trend_report"})
+        assert made.status_code == 201 and calls == [{}]
+        doc = made.json()["doc"]
+        assert doc["content"] == {"note": "ab"}  # 규칙이 넣은 제어 문자도 지워져 저장된다
+
+        def stored(doc_id):  # 응답이 아니라 저장소에 남은 값
+            return ctx.projects.get_doc(ctx.projects.find_doc_owner(doc_id), doc_id).content
+
+        assert stored(doc["id"]) == {"note": "ab"}
+        saved = await c.put(
+            f"/v1/docs/{doc['id']}",
+            headers=h,
+            json={"content": {"text": "다"}, "base_version": doc["version"]},
+        )
+        assert saved.status_code == 200
+        assert stored(doc["id"]) == {"text": "다", "note": "ab"}  # 저장 경로도 규칙 출력을 정리
+        doc = saved.json()["doc"]
+        with caplog.at_level(logging.WARNING, logger="rra.api.projects"):
+            for v in ("none", "pydantic", "value"):
+                mode["v"] = v
+                r = await c.put(
+                    f"/v1/docs/{doc['id']}",
+                    headers=h,
+                    json={"content": {"text": "비밀입력값XYZ"}, "base_version": doc["version"]},
+                )
+                assert r.status_code == 422, v
+                assert r.json()["detail"] == "이 문서는 이 경로로 저장할 수 없습니다.", v
+                assert "XYZ" not in r.text and "pydantic" not in r.text
+        assert (
+            sum("kind=doc_guard feature=sample_guard" in rec.getMessage() for rec in caplog.records)
+            == 3
+        )
+        mode["v"] = "long"
+        r = await c.put(
+            f"/v1/docs/{doc['id']}",
+            headers=h,
+            json={"content": {"text": "가"}, "base_version": doc["version"]},
+        )
+        detail = r.json()["detail"]
+        assert r.status_code == 422 and "\x07" not in detail and len(detail) <= 300
+        assert (await c.get(f"/v1/docs/{doc['id']}")).json()["doc"]["version"] == doc["version"]
