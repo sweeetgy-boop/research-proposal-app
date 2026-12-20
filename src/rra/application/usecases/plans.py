@@ -406,6 +406,20 @@ class PlanDesk:
             },
         )
 
+    def project_period(self, doc: WorkDoc) -> str:
+        """그 문서가 달린 과제의 지금 날짜로 쓴 연구기간(`rules.period_text`). 과제를 못 읽으면
+        빈칸 — 저장 규칙은 그때 '앱이 채운 칸' 표시를 지운다(표시를 남기는 쪽으로 틀리지 않게)."""
+        if not doc.project_id:
+            return ""
+        try:
+            project = self.projects.get_project(doc.user, doc.project_id)
+        except Exception as exc:  # noqa: BLE001 — 표시 하나를 정하는 읽기, 저장을 막지 않는다
+            logger.warning("plans.project_period_unreadable error=%s", type(exc).__name__)
+            return ""
+        return rules.period_text(
+            getattr(project, "started_on", None), getattr(project, "due_on", None)
+        )
+
     def list_docs(self, owner: str) -> list[WorkDoc]:
         docs = [d for d in self.projects.list_docs(owner) if d.kind in (PLAN_KIND, SELF_EVAL_KIND)]
         return sorted(docs, key=lambda d: d.updated_at, reverse=True)

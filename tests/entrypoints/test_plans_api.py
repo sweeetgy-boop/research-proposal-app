@@ -172,6 +172,48 @@ async def test_from_proposal_fills_the_plan(client):
     assert v["period"] == "2027.01.01 ~ 2027.12.31" and plan["from_project"] == ["period"]
 
 
+async def test_app_filled_mark_is_dropped_once_the_period_differs(client):
+    """사람이 연구기간을 고치면(또는 과제 날짜가 바뀌면) '앱이 채운 칸' 표시를 지운다. 표시는
+    사람이 되살릴 수 없다(plan 은 지금 값)."""
+    h = await staff(client)
+    _, out = await make_plan(client, h)
+    doc = await get_doc(client, h, out["doc"]["doc_id"])
+
+    async def put(doc, values=None, plan=None):
+        content = {**doc["content"], "values": {**doc["content"]["values"], **(values or {})}}
+        if plan is not None:
+            content["plan"] = plan
+        r = await client.put(
+            f"/v1/docs/{doc['id']}",
+            headers=h,
+            json={"base_version": doc["version"], "content": content},
+        )
+        assert r.status_code == 200, r.text
+        return r.json()["doc"]
+
+    same = await put(doc, {"importance_other": ["사람이 고친 문장"]})  # 연구기간은 그대로
+    assert same["content"]["plan"]["from_project"] == ["period"]
+    edited = await put(same, {"period": "2027.03.01 ~ 2027.12.31"})
+    assert edited["content"]["values"]["period"] == "2027.03.01 ~ 2027.12.31"
+    assert edited["content"]["plan"]["from_project"] == []
+    forged = await put(
+        edited,
+        {"period": "2027.01.01 ~ 2027.12.31"},
+        plan={**edited["content"]["plan"], "from_project": ["period"]},
+    )
+    assert forged["content"]["plan"]["from_project"] == []  # 되살리지 못한다
+
+    # 과제 날짜가 바뀌어 칸 값과 다르게 되면 다음 저장 때 표시가 없어진다
+    _, out2 = await make_plan(client, h)
+    doc2 = await get_doc(client, h, out2["doc"]["doc_id"])
+    assert doc2["content"]["plan"]["from_project"] == ["period"]
+    pid = doc2["project_id"] if "project_id" in doc2 else doc2["project"]["id"]
+    r = await client.patch(f"/v1/projects/{pid}", headers=h, json={"due_on": "2028-06-30"})
+    assert r.status_code == 200, r.text
+    later = await put(doc2, {"importance_other": ["사람이 고친 문장"]})
+    assert later["content"]["plan"]["from_project"] == []
+
+
 async def test_period_is_blank_without_dates_and_a_human_edit_is_kept(client):
     h = await staff(client)
     _, out = await make_plan(client, h, dates=None)

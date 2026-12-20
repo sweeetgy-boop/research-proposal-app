@@ -41,6 +41,7 @@ from rra.domain.models.plans import (
     EvalRow,
     GoalHint,
     SelfEval,
+    eval_fill_keys,
 )
 from rra.domain.rules import feasibility as feas
 from rra.domain.rules import forms as form_rules
@@ -485,12 +486,14 @@ def parse_self_eval(
 
 
 def empty_eval_row(plan_spec: FormSpec, grounds: Grounds, key: str) -> EvalRow:
-    """AI 없이 — 점수 빈칸. 그 항목을 볼 칸이 모두 비었으면 `empty` + 규칙 권고."""
+    """AI 없이 — 점수 빈칸. 그 항목을 볼 칸(`eval_fill_keys` — 연구기간처럼 빈칸 판정에 세지
+    않는 칸은 빼고)이 모두 비었으면 `empty` + 규칙 권고."""
     _, label, points, related = next(i for i in EVAL_ITEMS if i[0] == key)
-    empty = not any(k in grounds.filled for k in related)
+    counted = eval_fill_keys(key, related)  # 앱이 채운 연구기간만으로는 점수 대상이 아니다
+    empty = not any(k in grounds.filled for k in counted)
     advice = []
     if empty:
-        names = "·".join(_title(plan_spec, k) for k in related)
+        names = "·".join(_title(plan_spec, k) for k in counted)
         advice = [f"연구계획서의 {names} 칸이 비어 있어 점수를 내지 않았습니다 — 채워 주십시오."]
     return EvalRow(key=key, label=label, points=points, empty=empty, advice=advice)
 
@@ -543,10 +546,15 @@ def plan_content(
     current: Mapping[str, Any] | None,
     values: Mapping[str, Any],
     budget: Any,
+    *,
+    project_period: str | None = None,
 ) -> dict[str, Any]:
     """연구계획서 내용 다시 맞추기 — 화면 저장·공용 경로가 같이 쓴다.
     앱 칸(선행연구 표·판정사유)은 `current` 값 유지, 서명 칸은 빈칸, 연구개발비 칸은 입력에서
-    다시 계산. 연도별 목표 안내도 저장된 표에서 다시 만든다."""
+    다시 계산. 연도별 목표 안내도 저장된 표에서 다시 만든다.
+    `project_period`(지금 과제 날짜의 `period_text`)를 주면, 연구기간 칸이 그 값과 다를 때
+    "앱이 채운 칸" 표시(`plan.from_project`)를 지운다 — 사람이 고친 칸을 앱이 채운 칸으로 보이지
+    않게."""
     current = current or {}
     ctx = BudgetContext.of(current.get("budget_ctx"))
     try:  # 행 수 상한은 계산 경로와 같은 값(문서를 만들 때 설정에서 옮긴 `budget_ctx.max_rows`)
@@ -575,6 +583,10 @@ def plan_content(
     out["budget_result"] = result.model_dump(mode="json")
     plan = dict(out.get("plan") or {})
     plan["goal_hints"] = [h.model_dump() for h in _merged_hints(plan, clean)]
+    marked = plan.get("from_project")
+    if project_period is not None and isinstance(marked, list) and PERIOD_KEY in marked:
+        if str(clean.get(PERIOD_KEY) or "") != project_period or not project_period:
+            plan["from_project"] = [k for k in marked if k != PERIOD_KEY]
     out["plan"] = plan
     return out
 
@@ -591,18 +603,22 @@ def _merged_hints(plan: Mapping[str, Any], values: Mapping[str, Any]) -> list[Go
 
 
 def guard_plan(
-    spec: FormSpec, current: Mapping[str, Any] | None, incoming: Mapping[str, Any]
+    spec: FormSpec,
+    current: Mapping[str, Any] | None,
+    incoming: Mapping[str, Any],
+    *,
+    project_period: str | None = None,
 ) -> dict[str, Any]:
     """공용 경로 — 만들기는 거절, 고치기는 화면과 같은 규칙(`plan_content`). 사람이 바꿀 수 있는
     것은 서식 칸 값(`values`)과 연구개발비 입력(`budget`)뿐 — 나머지(`plan`·`source`·`budget_ctx`·
-    `budget_result`)는 지금 값."""
+    `budget_result`)는 지금 값(앱이 채운 칸 표시는 `project_period` 와 다르면 지운다)."""
     if current is None:
         raise GuardRejected(PLAN_CREATE_REFUSED)
     values = incoming.get("values")
     if values is not None and not isinstance(values, Mapping):
         raise GuardRejected(PLAN_VALUES_REFUSED)
     budget = incoming.get("budget", current.get("budget"))
-    return plan_content(spec, current, values or {}, budget)
+    return plan_content(spec, current, values or {}, budget, project_period=project_period)
 
 
 def guard_self_eval(

@@ -34,3 +34,12 @@ def test_feature_screen_names():
     assert kind_label("slides") == "보고회 발표자료"
     assert kind_label("expected_outcomes") == "예상 성과(안)"
     assert len(set(DOC_KIND_LABEL.values())) == len(DOC_KIND_LABEL)  # 두 종류가 같은 이름이 아니다
+
+
+def test_usage_feature_name_for_slides_matches_the_doc_kind():
+    """사용 실적 탭 — 기능 이름 '보고회 발표자료'가 같은 탭의 문서 종류 이름과 같다
+    (예상 성과는 기능 이름 그대로)."""
+    from rra.domain.rules.usage_stats import FEATURE_LABEL
+
+    assert FEATURE_LABEL["slides"] == kind_label("slides") == "보고회 발표자료"
+    assert FEATURE_LABEL["outcomes"] == "예상 성과"
