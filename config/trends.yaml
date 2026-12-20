@@ -1,0 +1,17 @@
+# 연구동향보고서 (ADR 0100) — 주제 한 줄(+선택 키워드)로 요청한 시점에 기존 검색 포트로 찾은 자료만 써서
+# 요약·국내외 연구 동향·주요 특허·사내 관련 과제·시사점·출처 목록을 만든다. 화면 + 한글 파일.
+# 미리 쌓거나 자동으로 수집하지 않는다(예약·구독 없음). 실시간 검색이 원래 하는 저장·24시간 캐시만 종전 그대로.
+# 검색 방식·관련도 하한은 생성 근거와 같다(config/overlap.yaml evidence_floor) — 여기서 바꾸지 않는다.
+enabled: true            # false 면 /v1/trends 아래 전부 404, 메뉴에서 숨는다
+topic_max_chars: 80      # 주제 한 줄의 길이 상한
+keywords_max: 5          # 선택 키워드 수 상한 (국문·영문 — 주면 실시간 검색이 자동 검색어 대신 쓴다)
+keyword_max_chars: 40
+limits:                  # 갈래별로 AI 에게 주는 자료 수 상한(검색 순위대로). 0건인 갈래는 "확인된 자료 없음"
+  domestic: 8            # 국내 연구 — 국내 논문·보고서·국가 과제
+  foreign: 8             # 국외 연구 — 해외 논문
+  patents: 6             # 주요 특허
+  own: 6                 # 사내 관련 과제 — own 티어 (공용 계정에는 internal 자료가 없다)
+search_k: 20             # 저장 자료 검색에서 넓게 받는 수(× evidence_floor.search_multiplier)
+material_chars: 500      # 자료 하나를 AI 에게 줄 때의 글 길이(제목 + 발췌)
+sentences_per_section: 6 # 검증을 지난 문장 가운데 구획마다 남기는 수
+allow_unsourced_edits: false  # 사람이 고친 문장에도 출처 번호가 있어야 저장된다 — "출처 없는 문장은 쓰지 말 것"
