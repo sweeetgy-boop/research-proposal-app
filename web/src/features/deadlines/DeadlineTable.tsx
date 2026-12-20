@@ -97,7 +97,14 @@ export function DeadlineTable({ rows, caption, showProject = false }: { rows: Ro
                   </>
                 )}
               </td>
-              <td className={cn(cell, "text-xs text-muted-foreground sm:max-w-80")}>{d.note}</td>
+              <td className={cn(cell, "text-xs text-muted-foreground sm:max-w-80")}>
+                {d.reference && (
+                  <span className="block" data-testid="deadline-reference">
+                    {d.reference.label} {formatDay(d.reference.date)}
+                  </span>
+                )}
+                {d.note}
+              </td>
             </tr>
           );
         })}

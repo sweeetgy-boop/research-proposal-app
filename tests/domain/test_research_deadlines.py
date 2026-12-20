@@ -104,7 +104,14 @@ def test_basis_and_labels_of_each_deadline():
     assert "성과점검회의·중간보고회를 연 분기는 제출 생략 가능" in found["progress_2027q1"].note
     # 중간보고회 덧붙임: 규정은 앞뒤를 정하지 않았고 앱은 뒤 30일째 날로 본다
     assert "앞뒤를 못 박지 않았음" in found["midterm"].note
-    assert "2027-07-02" in found["midterm"].note and "앱의 해석" in found["midterm"].note
+    assert "앱의 해석" in found["midterm"].note
+    # 기준일은 날짜 값으로 따로 준다(글자 꼴은 화면이 정한다) — 덧붙임에 ISO 날짜를 넣지 않는다
+    assert (found["midterm"].reference_label, found["midterm"].reference_date) == (
+        "50% 경과 시점",
+        D(2027, 7, 2),
+    )
+    assert "2027-07-02" not in found["midterm"].note
+    assert found["kickoff"].reference_date is None and found["kickoff"].reference_label == ""
 
 
 def test_result_is_sorted_by_date():
@@ -384,7 +391,9 @@ def test_notice_title_and_days_left():
         == "최종보고회 1일 전입니다 — 지어낸 시험 과제"
     )
     opt = d.model_copy(update={"optional": True, "label": "중간보고회"})
-    assert r.notice_title(opt, 14) == "중간보고회(생략 가능) 14일 전입니다"
+    # 과제 폴더 기한 줄과 같은 꼴 — "이름 (생략 가능)"
+    assert r.notice_title(opt, 14) == "중간보고회 (생략 가능) 14일 전입니다"
+    assert opt.to_project_deadline().label == "중간보고회 (생략 가능)"
     assert len(r.notice_title(d, 7, "가" * 500)) <= 200
     assert r.days_left(d, D(2027, 3, 1)) == 30 and r.days_left(d, D(2027, 4, 2)) == -2
 
@@ -400,6 +409,9 @@ def test_upcoming_keeps_today_and_later():
 
 # ── 규칙 표·설정 ──────────────────────────────────────────
 def test_rule_table_lists_the_five_deadlines_with_basis():
+    assert (
+        "세칙 제30조②" in r.RULES[-1].app_reading
+    )  # 종료 후 통보는 기한으로 넣지 않는다(앱의 해석)
     assert [(x.label, x.basis) for x in r.RULES] == [
         ("착수보고회", "세칙 제27조①"),
         ("분기 진도보고", "수행기준 제20조①"),

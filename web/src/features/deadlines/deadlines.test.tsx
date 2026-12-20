@@ -34,6 +34,7 @@ const MIDTERM: ResearchDeadline = {
   basis: "세칙 제29조①",
   optional: true,
   note: "연구기간이 6개월 이내라 생략할 수 있음.",
+  reference: { label: "50% 경과 시점", date: "2027-03-01" },
 };
 const PAST: ResearchDeadline = { ...KICKOFF, key: "progress_2026q3", kind: "progress", label: "분기 진도보고 (2026년 3분기)", date: "2026-10-05", days_left: -75, basis: "수행기준 제20조①" };
 const NOTES = ["주말·공휴일 보정 없음 — 규정에 보정 규칙이 없어 계산한 날짜 그대로 보여 줍니다."];
@@ -64,6 +65,7 @@ const RULES: DeadlineRules = {
   rules: [
     { kind: "kickoff", label: "착수보고회", formula: "착수일 + 30일", basis: "세칙 제27조①", needs: ["started_on"], app_reading: "" },
     { kind: "midterm", label: "중간보고회", formula: "연구기간 50% 경과 시점 + 30일", basis: "세칙 제29조①", needs: ["started_on", "due_on"], app_reading: "앱은 그 시점 뒤 30일째 날을 기한으로 봅니다." },
+    { kind: "completion_report", label: "연구완료보고서 제출", formula: "완료예정일 − 5일", basis: "세칙 제31조①", needs: ["due_on"], app_reading: "세칙 제30조②의 '종료 후 30일 이내 통보'는 제출과 다른 행위라 기한으로 넣지 않습니다." },
   ],
   notes: NOTES,
 };
@@ -112,6 +114,9 @@ describe("과제 폴더 패널", () => {
     expect(rows[1]).toHaveTextContent("세칙 제27조①");
     expect(rows[2]).toHaveTextContent("생략 가능");
     expect(rows[2]).toHaveTextContent("연구기간이 6개월 이내라 생략할 수 있음.");
+    // 기준일은 화면의 다른 날짜와 같은 꼴
+    expect(within(rows[2]!).getByTestId("deadline-reference")).toHaveTextContent("50% 경과 시점 2027. 3. 1.");
+    expect(rows[2]).not.toHaveTextContent("2027-03-01");
     expect(rows[0]).toHaveAttribute("data-past", "true");
     expect(rows[0]).toHaveTextContent("75일 지남");
     expect(screen.getByText(NOTES[0]!)).toBeInTheDocument();
@@ -162,6 +167,7 @@ describe("내 과제 기한 (/deadlines)", () => {
     expect(rules).toHaveTextContent("착수일 + 30일");
     expect(rules).toHaveTextContent("세칙 제29조①");
     expect(rules).toHaveTextContent("앱은 그 시점 뒤 30일째 날을 기한으로 봅니다.");
+    expect(rules).toHaveTextContent("세칙 제30조②");
     expect(container.textContent).not.toMatch(/p-[a-z0-9]{12}|kickoff|midterm|\brun\b/i); // 내부 번호·코드 없음
     await expectNoA11yViolations(container);
   });

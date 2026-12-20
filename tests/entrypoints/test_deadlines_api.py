@@ -87,6 +87,9 @@ async def test_project_folder_table_and_project_response(tmp_path):
         assert rows_of(body["deadlines"]) == EXPECTED
         assert body["hint"] == "" and body["today"] == "2026-12-19"
         assert "생략할 수 있음" in body["deadlines"][2]["note"]
+        # 중간보고회 기준일(50% 경과 시점)은 값으로 따로 — 덧붙임에 날짜 글자가 없다
+        assert body["deadlines"][2]["reference"] == {"label": "50% 경과 시점", "date": "2027-03-01"}
+        assert "2027-03-01" not in body["deadlines"][2]["note"]
         assert any("주말·공휴일 보정 없음" in n for n in body["notes"])
         # 과제 응답의 기한 목록·다음 기한에 합쳐진다(완료예정일 줄은 그대로)
         project = (await c.get(f"/v1/projects/{pid}")).json()["project"]
@@ -149,6 +152,7 @@ async def test_my_deadlines_are_by_date_and_only_mine(tmp_path):
             "basis": "세칙 제27조①",
             "optional": False,
             "note": first["note"],
+            "reference": None,
         }
         assert all(row["days_left"] >= 0 for row in board["deadlines"])  # 다가오는 기한만
         # 남의 과제는 보이지 않고, 그 과제의 기한 표는 404

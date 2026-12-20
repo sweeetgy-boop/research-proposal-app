@@ -7,6 +7,8 @@ from dataclasses import dataclass, field
 from datetime import date
 from types import SimpleNamespace
 
+import pytest
+
 from rra.adapters.fake.deadlines import MemoryDeadlineNoticeLog
 from rra.application.usecases.deadlines import Deadlines
 from rra.domain.models.project import Deadline, Project
@@ -204,3 +206,26 @@ def test_source_converts_to_project_deadlines_and_table_has_hint():
     assert "중간보고회 (생략 가능)" in [d.label for d in out]
     assert svc.table(project("p-aaaaaaaaaae2", started_on=None)).hint.startswith("착수일을 넣으면")
     assert svc.table(project("p-aaaaaaaaaae3")).hint == ""
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [b'{"user":"\xff\xfe","project":"p-aaaaaaaaaaa1"}\n', b'{"user":"staff-aaaa'],
+    ids=["utf8", "truncated"],
+)
+async def test_damaged_log_file_still_sends_once_per_day_across_forced_reruns(tmp_path, damage):
+    """보낸 기록 파일이 깨져 있어도(UTF-8 이 아닌 바이트·잘린 줄) 같은 날 여러 번 돌리면
+    알림은 한 번."""
+    from rra.adapters.deadlines import FileDeadlineNoticeLog
+
+    sent_dir = tmp_path / "sent"
+    sent_dir.mkdir()
+    (sent_dir / f"{TODAY.isoformat()}.jsonl").write_bytes(damage)
+    notifier = Notifier()
+    catalog = Catalog({"staff-aaaaaaaaaaaa": [project("p-aaaaaaaaaaa1")]})
+    reports = [
+        await make(catalog, notifier, FileDeadlineNoticeLog(tmp_path)).send_notices(TODAY)
+        for _ in range(3)  # 하루 일 + --force 두 번
+    ]
+    assert len(notifier.sent) == 1
+    assert [(r.sent, r.already) for r in reports] == [(1, 0), (0, 1), (0, 1)]

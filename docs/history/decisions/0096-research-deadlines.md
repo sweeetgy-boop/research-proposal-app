@@ -49,7 +49,8 @@
 
 ### 규정 원문에 없어 "앱의 해석"으로 정한 것
 1. **중간보고회 방향**: 원문은 "50% 경과시점 기준, 30일 이내". 소유자 지시대로 경과 시점 **뒤** 30일째 날을 기한으로 한다.
-   화면 덧붙임에 "규정은 앞뒤를 못 박지 않았음 … 앱의 해석"을 싣는다.
+   화면 덧붙임에 "규정은 앞뒤를 못 박지 않았음 … 앱의 해석"을 싣는다. 기준일(50% 경과 시점)은 덧붙임 글자에 넣지 않고
+   값(`reference_label`·`reference_date`, 응답 `reference {label, date}`)으로 따로 주며 화면이 다른 날짜와 같은 꼴로 보인다.
 2. **50% 경과 시점**: 착수일 + ⌊(완료예정일 − 착수일)/2⌋일. 연구기간(양 끝 포함)의 한가운데 순간이 드는 날이고, 날 수가
    짝수라 두 날 사이에 떨어지면 앞의 날(기한이 하루 이른 쪽).
 3. **"6개월 이내"**: 달력 달로 센다 — 착수일을 첫날로 넣어 여섯 달째 같은 날의 전날까지(그 달에 같은 날이 없으면 그 달 말일)가
@@ -60,7 +61,10 @@
 5. **주말·공휴일 보정 없음**: 규정에 보정 규칙이 없다. 화면 덧붙임 "주말·공휴일 보정 없음".
 6. **공동연구·연구용역의 협약일**: 앱에 협약일 칸이 없어 착수일·완료예정일로 계산하고 덧붙임으로만 알린다(남은 일).
 7. **여러 해 과제의 연구완료보고서**: 원문은 "해당 연도 완료예정일" — 앱은 과제의 완료예정일 하나로 계산(덧붙임).
-8. 연구완료보고서의 "종료 후 30일 이내 관계부서의 장에게 통보"(세칙 제30조②)는 제출과 다른 행위라 기한으로 넣지 않았다.
+8. 연구완료보고서의 "종료 후 30일 이내 관계부서의 장에게 통보"(세칙 제30조②)는 제출과 다른 행위라 기한으로 넣지 않았다
+   ("기한 계산 방법" 표의 연구완료보고서 줄에 적는다).
+
+"생략 가능" 표시는 한 꼴 — `ResearchDeadline.shown_label` = "이름 (생략 가능)"(과제 폴더 기한 줄·알림 제목 공통).
 
 ### 구조·경로·저장
 - 도메인: `domain/models/research_deadline.py`(`ResearchDeadline`·`DeadlineRule`·`DeadlineSettings`), `domain/rules/research_deadlines.py`.
@@ -69,7 +73,9 @@
   날짜순·상한 500), `send_notices(today)`. 과제는 `ProjectManager.owners()`·`list_projects(user, adopt=False)` 로만 읽는다.
 - 어댑터: `adapters/deadlines/notice_log.py FileDeadlineNoticeLog` — `<데이터 폴더>/deadlines/sent/<날짜>.jsonl`(줄마다
   `{user, project, key}` — 제목·이름 없음, 폴더 700·파일 600, 원자적 쓰기, 프로세스 사이 잠금, 30일 지난 파일은 지운다, 백업 대상
-  아님 — 잃어도 그날 알림이 한 번 더 갈 뿐). 가짜 모드는 `adapters/fake/deadlines.py MemoryDeadlineNoticeLog`.
+  아님 — 잃어도 그날 알림이 한 번 더 갈 뿐). 읽기·쓰기는 이 어댑터 안의 표준 라이브러리 코드다(알림 기능의 파일 도우미에 기대지
+  않는다). 깨진 파일(UTF-8 이 아닌 바이트·잘린 줄)은 읽을 수 있는 줄만 살리고 다음에 적을 때 다시 써서 스스로 고쳐진다 —
+  읽기가 예외를 내면 `--force` 마다 같은 알림이 또 가던 문제(독립 검토에서 재현)를 막는다. 가짜 모드는 `adapters/fake/deadlines.py MemoryDeadlineNoticeLog`.
 - 조립 `compose_ext/deadlines.py`(`parts.data_dir("deadlines")`), 경로 `entrypoints/api/ext/deadlines.py`:
   `ctx.add_deadline_source("deadlines", svc.source)`, `ctx.add_daily_job("deadlines", …, label="기한 알림")`.
 - REST(전부 GET·로그인 필요, POST 없음 — AI·검색 호출 없음):

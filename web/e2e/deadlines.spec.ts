@@ -115,6 +115,7 @@ test("착수일·완료예정일을 한 자씩 치면 규정 기한 표와 근�
   }
   await expect(rowOf(page, "중간보고회")).toContainText("생략 가능");
   await expect(rowOf(page, "중간보고회")).toContainText("앱의 해석");
+  await expect(rowOf(page, "중간보고회")).toContainText("50% 경과 시점 2030. 5. 31."); // 다른 날짜와 같은 꼴
   await expect(rowOf(page, "착수보고회")).not.toContainText("생략 가능");
   await expect(page.getByRole("list", { name: "기한 계산 안내" })).toContainText("주말·공휴일 보정 없음");
   // 과제 폴더 위쪽의 기한 목록에도 합쳐진다(다음 기한 = 착수보고회)
@@ -143,6 +144,7 @@ test("착수일·완료예정일을 한 자씩 치면 규정 기한 표와 근�
   const rules = page.getByRole("table", { name: "기한 계산 방법 표" });
   await expect(rules).toContainText("착수일 + 30일");
   await expect(rules).toContainText("완료예정일 − 5일");
+  await expect(rules).toContainText("세칙 제30조②"); // 종료 후 통보는 기한으로 넣지 않는다
   await expectNoRunWord(page);
   await expectNoInternalIds(page);
   await shot(page, "deadlines-board");

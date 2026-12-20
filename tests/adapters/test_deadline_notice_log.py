@@ -62,3 +62,27 @@ def test_file_log_permissions_contents_and_pruning(tmp_path):
 def test_file_log_refuses_odd_values(tmp_path, user, pid, key):
     with pytest.raises(ValueError):
         FileDeadlineNoticeLog(tmp_path).record(DAY, user, pid, key)
+
+
+# ── 깨진 기록 파일 — 읽을 수 있는 줄만 살리고, 적을 때 다시 써서 스스로 고쳐진다 ──
+GOOD = b'{"user":"staff-aaaaaaaaaaaa","project":"p-aaaaaaaaaaa1","key":"midterm"}\n'
+BROKEN_BYTES = b'{"user":"\xff\xfe","project":"p-aaaaaaaaaaa1","key":"kickoff"}\n'
+TRUNCATED = b'{"user":"staff-aaaaaaaaaaaa","proj'
+
+
+@pytest.mark.parametrize("damage", [BROKEN_BYTES, TRUNCATED], ids=["utf8", "truncated"])
+def test_damaged_file_keeps_readable_rows_and_heals(tmp_path, damage):
+    log = FileDeadlineNoticeLog(tmp_path)
+    path = tmp_path / "sent" / "2027-01-24.jsonl"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(GOOD + damage)
+    assert log.sent(DAY, USER, PID, "midterm") is True  # 살린 줄
+    assert log.sent(DAY, USER, PID, "kickoff") is False  # 예외가 아니라 "보낸 적 없음"
+    log.record(DAY, USER, PID, "kickoff")
+    lines = path.read_bytes().decode("utf-8").splitlines()
+    assert [json.loads(x)["key"] for x in lines] == ["midterm", "kickoff"]  # 깨진 줄은 사라졌다
+    assert log.sent(DAY, USER, PID, "kickoff") is True
+    # 고쳐진 뒤 같은 것을 또 적어도 파일은 그대로
+    before = path.read_bytes()
+    log.record(DAY, USER, PID, "kickoff")
+    assert path.read_bytes() == before

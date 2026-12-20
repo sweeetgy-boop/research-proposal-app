@@ -130,7 +130,10 @@ RULES: tuple[DeadlineRule, ...] = (
         formula="완료예정일 − 5일",
         basis=BASIS_COMPLETION_REPORT,
         needs=("due_on",),
-        app_reading="여러 해 과제도 과제의 완료예정일 하나로 계산합니다.",
+        app_reading=(
+            "여러 해 과제도 과제의 완료예정일 하나로 계산합니다. 세칙 제30조②의 '종료 후 30일 이내 "
+            "통보'는 제출과 다른 행위라 기한으로 넣지 않습니다."
+        ),
     ),
 )
 
@@ -193,12 +196,11 @@ def progress_label(year: int, quarter: int) -> str:
 
 
 # ── 기한 ───────────────────────────────────────────────────
-def midterm_note(middle: date) -> str:
-    """중간보고회 덧붙임 — 규정은 경과 시점 '기준 30일 이내'라고만 하고 앞뒤를 정하지 않았다."""
-    return (
-        f"규정은 50% 경과 시점 '기준 30일 이내'로만 정해 앞뒤를 못 박지 않았음. "
-        f"앱은 경과 시점({middle.isoformat()}) 뒤 30일째 날로 계산(앱의 해석)."
-    )
+MIDTERM_NOTE = (
+    "규정은 50% 경과 시점 '기준 30일 이내'로만 정해 앞뒤를 못 박지 않았음. "
+    "앱은 경과 시점 뒤 30일째 날로 계산(앱의 해석)."
+)
+REFERENCE_HALFWAY = "50% 경과 시점"  # 중간보고회 기준일의 이름 — 날짜 값은 따로 준다(화면이 표기)
 
 
 def _notes(*parts: str) -> str:
@@ -255,9 +257,11 @@ def research_deadlines(started_on: date | None, due_on: date | None) -> list[Res
                 date=day,
                 basis=BASIS_MIDTERM,
                 optional=bool(short),
+                reference_label=REFERENCE_HALFWAY,
+                reference_date=middle,
                 note=_notes(
                     NOTE_MIDTERM_SHORT if short else "",
-                    midterm_note(middle),
+                    MIDTERM_NOTE,
                     _outside(day, started_on, due_on),
                 ),
             )
@@ -332,7 +336,7 @@ def notices_due(
 def notice_title(deadline: ResearchDeadline, days_left: int, project_title: str = "") -> str:
     """알림함에 보일 한 줄 — "<기한 이름> <n일 전|오늘>입니다" (+ 과제 제목). 알림함에만 보인다
     (메일에는 고정 문구만 나간다)."""
-    name = f"{deadline.label}(생략 가능)" if deadline.optional else deadline.label
+    name = deadline.shown_label
     when = "오늘" if days_left <= 0 else f"{days_left}일 전"
     head = f"{name} {when}입니다"
     title = " ".join((project_title or "").split())[:80]

@@ -22,6 +22,8 @@ export interface ResearchDeadline {
   optional: boolean;
   /** 덧붙임(앱의 해석·주의) */
   note: string;
+  /** 기한을 셈한 기준일(중간보고회의 50% 경과 시점) — 날짜 값만 오고 표기는 화면이 `formatDay` 로 */
+  reference?: { label: string; date: string } | null;
 }
 
 /** 과제 하나의 기한 표 — `GET /v1/deadlines/projects/{id}` */

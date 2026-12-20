@@ -39,12 +39,20 @@ class ResearchDeadline(BaseModel):
     basis: str
     optional: bool = False
     note: str = Field(default="", max_length=MAX_NOTE)
+    # 기한을 셈한 기준일(중간보고회의 50% 경과 시점 등) — 날짜 글자는 화면이 만든다
+    reference_label: str = ""
+    reference_date: date | None = None
+
+    @property
+    def shown_label(self) -> str:
+        """이름 + 생략 가능 표시 — 과제 폴더 기한 줄·알림 제목이 같은 꼴을 쓴다
+        ("중간보고회 (생략 가능)")."""
+        return f"{self.label} ({OPTIONAL_MARK})" if self.optional else self.label
 
     def to_project_deadline(self) -> Deadline:
         """과제 응답의 기한 목록에 합칠 모양. 생략할 수 있는 기한은 이름 끝에 표시를 붙인다
         (과제 폴더의 기한 줄에는 "생략 가능" 칸이 따로 없다)."""
-        label = f"{self.label} ({OPTIONAL_MARK})" if self.optional else self.label
-        return Deadline(key=self.key, label=label, date=self.date, basis=self.basis)
+        return Deadline(key=self.key, label=self.shown_label, date=self.date, basis=self.basis)
 
 
 class DeadlineRule(BaseModel):

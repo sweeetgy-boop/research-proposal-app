@@ -36,6 +36,12 @@ def deadline_view(deadline: ResearchDeadline, today: date) -> dict[str, Any]:
         "basis": deadline.basis,
         "optional": deadline.optional,
         "note": deadline.note,
+        # 기준일(중간보고회의 50% 경과 시점) — 날짜는 값으로만, 표기는 화면이 정한다
+        "reference": (
+            {"label": deadline.reference_label, "date": deadline.reference_date.isoformat()}
+            if deadline.reference_date is not None
+            else None
+        ),
     }
 
 
