@@ -6,6 +6,9 @@
 사본 하나(+ 사진 창고)로 DB·run 기록·사진을 같은 시점으로 되살린다(`RestoreBackup`).
 알림 폴더 묶음(`<stem>.notifications.tar.gz`, ADR 0093)도 같은 방식으로 옆에 붙는다 — 알림함·알림
 설정(직원이 넣은 사내 업무메일 주소)·메일 실패 기록·하루 한 번 할 일의 마지막 실행.
+기능 데이터 묶음(`<stem>.<이름>.tar.gz`, ADR 0102)도 같은 구현으로 붙는다 — 이름과 데이터 폴더 안
+상대 경로는 조립이 정한다(오류·건의 접수 `feedback` → `feedback/reports`, 기한 알림 보낸 기록
+`deadlines` → `deadlines`). 복원은 `<대상>/data/<상대 경로>/` 로 푼다.
 """
 
 from __future__ import annotations
@@ -14,7 +17,7 @@ import json
 import os
 import re
 import shutil
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -31,11 +34,34 @@ from rra.domain.rules.backup_archive import (
     NOTIFICATIONS_SUFFIX,
     PHOTO_STORE,
     RUNS_SUFFIX,
+    feature_archive_file,
     safe_relpath,
     sidecar,
+    valid_feature_archive,
 )
 
 _STAMP = re.compile(r"^(?P<stem>.+)-\d{8}-\d{6}\.sqlite$")
+
+
+@dataclass(frozen=True)
+class FeatureArchive:
+    """기능 데이터 폴더 하나의 묶음 (ADR 0102). archive 는 그 폴더를 묶고 푸는 구현,
+    rel 은 복원 때 `<대상>/data/` 아래 상대 경로(예: "feedback/reports")."""
+
+    archive: RunArchivePort
+    rel: str
+
+    def __post_init__(self) -> None:
+        if not safe_relpath(self.rel):
+            raise ValueError("unsafe feature archive path")
+
+
+def _checked(features: Mapping[str, FeatureArchive] | None) -> dict[str, FeatureArchive]:
+    out = dict(features or {})
+    for name in out:
+        if not valid_feature_archive(name):
+            raise ValueError("invalid feature archive name")
+    return out
 
 
 @dataclass(frozen=True)
@@ -50,6 +76,8 @@ class BackupReport:
     runs: dict[str, int] = field(default_factory=dict)
     # 알림 폴더 묶음(ADR 0093): {"files", "bytes", "skipped"} — 건수만
     notifications: dict[str, int] = field(default_factory=dict)
+    # 기능 데이터 묶음(ADR 0102): {이름: {"files", "bytes", "skipped"}} — 건수만
+    features: dict[str, dict[str, int]] = field(default_factory=dict)
 
 
 class ReindexDocuments:
@@ -73,6 +101,7 @@ class BackupDatabase:
         before: Callable[[], object] | None = None,
         runs: RunArchivePort | None = None,
         notifications: RunArchivePort | None = None,
+        feature_archives: Mapping[str, FeatureArchive] | None = None,
     ):
         self.db = db
         self.clock = clock
@@ -83,6 +112,8 @@ class BackupDatabase:
         self.runs = runs  # run 폴더 묶음 — 사본마다 <stem>.runs.tar.gz (ADR 0087)
         # 알림 폴더 묶음 — 사본마다 <stem>.notifications.tar.gz (ADR 0093, 같은 묶기·풀기 구현)
         self.notifications = notifications
+        # 기능 데이터 묶음 — 사본마다 <stem>.<이름>.tar.gz (ADR 0102, 같은 묶기·풀기 구현)
+        self.feature_archives = _checked(feature_archives)
 
     async def __call__(self, out: str | Path, *, keep: int = 7, stem: str = "rra") -> BackupReport:
         target = Path(out)
@@ -107,10 +138,21 @@ class BackupDatabase:
             packed = self.notifications.pack(archive)
             notifications = {k: packed.get(k, 0) for k in ("files", "bytes", "skipped")}
             extras.append(archive)
+        features: dict[str, dict[str, int]] = {}
+        for name, feature in self.feature_archives.items():
+            archive = path.parent / feature_archive_file(path.stem, name)
+            packed = feature.archive.pack(archive)
+            features[name] = {k: packed.get(k, 0) for k in ("files", "bytes", "skipped")}
+            extras.append(archive)
         m = _STAMP.match(path.name)
         if m is None or keep <= 0:
             return BackupReport(
-                path=path, extras=extras, photos=photos, runs=runs, notifications=notifications
+                path=path,
+                extras=extras,
+                photos=photos,
+                runs=runs,
+                notifications=notifications,
+                features=features,
             )
         family = sorted(
             (
@@ -136,6 +178,7 @@ class BackupDatabase:
             photos=photos,
             runs=runs,
             notifications=notifications,
+            features=features,
         )
 
     def _copy_photos(self, path: Path) -> tuple[Path, dict[str, int]]:
@@ -209,6 +252,8 @@ class RestoreReport:
     runs: dict[str, int] = field(default_factory=dict)  # {"runs", "files", "bytes"}
     photos: dict[str, int] = field(default_factory=dict)  # {"files", "bytes", "missing"}
     notifications: dict[str, int] = field(default_factory=dict)  # {"files", "bytes"} (ADR 0093)
+    # 기능 데이터 묶음(ADR 0102): {이름: {"files", "bytes"}} — 그 묶음이 없던 사본이면 비어 있다
+    features: dict[str, dict[str, int]] = field(default_factory=dict)
     extras: list[Path] = field(default_factory=list)
 
     @property
@@ -227,6 +272,7 @@ class RestoreBackup:
         <to>/data/photos/<소유자>/runs/<run>/…  사진 (창고에서 이 사본의 목록만)
         <to>/runs/<소유자>/<run>/…             run 폴더 묶음
         <to>/data/notifications/…              알림 폴더 묶음 (알림함·알림 설정 …, ADR 0093)
+        <to>/data/<상대 경로>/…                 기능 데이터 묶음 (오류·건의 접수 등, ADR 0102)
         <to>/extras/<사본 stem 뒤 이름>          그 밖의 기록 파일(양식 원본 등) — 손으로 제자리에
     """
 
@@ -235,11 +281,14 @@ class RestoreBackup:
         files: BackupRestorePort,
         runs: RunArchivePort,
         notifications: RunArchivePort | None = None,
+        feature_archives: Mapping[str, FeatureArchive] | None = None,
     ):
         self.files = files
         self.runs = runs
         # 알림 폴더 묶음을 푸는 쪽 — 없으면(옛 조립) 그 묶음은 extras/ 에 그대로 둔다
         self.notifications = notifications
+        # 기능 데이터 묶음을 푸는 쪽 (ADR 0102) — 모르는 이름의 묶음은 extras/ 에 그대로
+        self.feature_archives = _checked(feature_archives)
 
     def __call__(self, copy: str | Path, to: str | Path) -> RestoreReport:
         copy, to = Path(copy), Path(to)
@@ -253,9 +302,10 @@ class RestoreBackup:
         runs: dict[str, int] = {}
         photos: dict[str, int] = {}
         notifications: dict[str, int] = {}
+        features: dict[str, dict[str, int]] = {}
         extras: list[Path] = []
         for side in sorted(folder.iterdir(), key=lambda p: p.name):
-            kind = sidecar(stem, side.name)
+            kind = sidecar(stem, side.name, self.feature_archives)
             if kind is None or not side.is_file() or side.is_symlink():
                 continue
             if kind[0] == "runs":
@@ -265,6 +315,10 @@ class RestoreBackup:
             elif kind[0] == "notifications" and self.notifications is not None:
                 unpacked = self.notifications.unpack(side, to / "data" / "notifications")
                 notifications = {k: unpacked.get(k, 0) for k in ("files", "bytes")}
+            elif kind[0] == "feature":
+                feature = self.feature_archives[kind[1]]
+                unpacked = feature.archive.unpack(side, to / "data" / feature.rel)
+                features[kind[1]] = {k: unpacked.get(k, 0) for k in ("files", "bytes")}
             else:
                 dest = to / "extras" / kind[1]
                 self.files.copy_file(side, dest)
@@ -276,6 +330,7 @@ class RestoreBackup:
             runs=runs,
             photos=photos,
             notifications=notifications,
+            features=features,
             extras=extras,
         )
 

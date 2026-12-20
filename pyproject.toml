@@ -159,5 +159,13 @@ forbidden_modules = ["rra.adapters.runs", "rra.adapters.persistence", "rra.adapt
                      "rra.adapters.auth",  # 사번에서 주소를 추측하지 않는다 — 계정 저장소를 읽지 않는다
                      "httpx"]
 
+[[tool.importlinter.contracts]]
+name = "deadline and feedback adapters never read documents or call AI"
+type = "forbidden"
+source_modules = ["rra.adapters.deadlines", "rra.adapters.feedback"]
+forbidden_modules = ["rra.adapters.runs", "rra.adapters.persistence", "rra.adapters.llm",
+                     "rra.adapters.rendering", "rra.adapters.sources", "rra.adapters.photos",
+                     "rra.adapters.auth", "httpx"]
+
 [tool.bandit]
 exclude_dirs = ["tests", ".venv"]

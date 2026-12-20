@@ -213,6 +213,8 @@ def build_db_maintenance(settings: Settings | None = None, *, repo=None):
         runs=build_run_archive(settings),  # run 폴더 묶음 <stem>.runs.tar.gz (ADR 0087)
         # 알림 폴더 묶음 <stem>.notifications.tar.gz — 알림함·알림 설정 (ADR 0093)
         notifications=build_notifications_archive(settings),
+        # 기능 데이터 묶음 <stem>.<이름>.tar.gz — 오류·건의 접수·기한 알림 기록 (ADR 0102)
+        feature_archives=build_feature_archives(settings),
     )
 
 
@@ -242,6 +244,7 @@ def build_db_restore(settings: Settings | None = None):
         FileBackupRestore(),
         build_run_archive(settings),
         notifications=build_notifications_archive(settings),
+        feature_archives=build_feature_archives(settings),
     )
 
 
@@ -4541,3 +4544,48 @@ def build_notifications_archive(settings: Settings | None = None):
         max_bytes=int(limits.get("restore_max_mb", 4096)) << 20,
         max_files=int(limits.get("restore_max_files", 200_000)),
     )
+
+
+# 백업에 함께 묶는 기능 데이터 폴더 (ADR 0102) — {묶음 이름: (기능 폴더 이름, 그 아래 하위 폴더)}.
+# feedback 은 접수(reports/)만 — 같은 폴더의 선택 기록·카드 수정 기록(*.jsonl)은 넣지 않는다.
+# auth/ 는 비밀 키와 함께 다뤄야 해서 넣지 않는다(따로 결정).
+_FEATURE_BACKUP_DIRS: dict[str, tuple[str, str]] = {
+    # 오류·건의 접수 (ADR 0098) — 하위 폴더는 기능의 `REPORTS_DIR` 그대로(아래 함수에서)
+    "feedback": ("feedback", "@feedback.REPORTS_DIR"),
+    "deadlines": ("deadlines", ""),  # 기한 알림 보낸 기록 (ADR 0096)
+}
+
+
+def build_feature_archives(settings: Settings | None = None):
+    """`rra db backup`/`restore` 의 기능 데이터 묶음 (ADR 0102) — {이름: FeatureArchive}.
+    알림 폴더와 같은 구현(TarRunArchive: 링크는 따라가지 않고 잠금·임시 파일은 뺀다, 풀 때 700/600·
+    경로 검사). 폴더가 없으면 빈 묶음. 복원 위치는 데이터 폴더 기준 상대 경로."""
+    from rra.adapters.runs.archive import TarRunArchive
+    from rra.application.usecases.maintain_db import FeatureArchive
+    from rra.config_loader import feature_data_dir
+
+    settings = settings or load_settings()
+    limits = security_config(settings).get("backup_limits") or {}
+    base = resolve_data_dir(settings)
+    out = {}
+    from rra.compose_ext.feedback import REPORTS_DIR as feedback_reports
+
+    named = {"@feedback.REPORTS_DIR": feedback_reports}  # 기능이 쓰는 이름 — 한쪽만 바뀌지 않게
+    for name, (folder, sub) in _FEATURE_BACKUP_DIRS.items():
+        sub = named.get(sub, sub)
+        root = feature_data_dir(settings, folder)
+        if sub:
+            root = root / sub
+        try:
+            rel = root.relative_to(base).as_posix()
+        except ValueError:  # 데이터 폴더 밖에 둔 기능 — 복원은 data/<기능 폴더>/<하위>/ 로
+            rel = f"{folder}/{sub}" if sub else folder
+        out[name] = FeatureArchive(
+            TarRunArchive(
+                root,
+                max_bytes=int(limits.get("restore_max_mb", 4096)) << 20,
+                max_files=int(limits.get("restore_max_files", 200_000)),
+            ),
+            rel,
+        )
+    return out
