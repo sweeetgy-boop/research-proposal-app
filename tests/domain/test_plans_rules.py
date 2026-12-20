@@ -366,3 +366,71 @@ def test_numbers_must_come_from_the_basis_item_and_not_from_app_text(proposal_sp
 def test_cooperation_is_never_drafted():
     assert "cooperation" not in rules.DRAFT_KEYS and "cooperation" in rules.NO_DRAFT_KEYS
     assert "협조 기관·전문가를 적어 주십시오" in rules.COOPERATION_HINT
+
+
+# ── 지어낸 주장 (검토 #229-3, 공용 규칙 invented_claims) ──────────────
+@pytest.mark.parametrize(
+    ("text", "basis"),
+    [
+        ("유지보수 비용을 절반으로 줄임.", "expected_management"),
+        ("국토교통부 철도안전 종합계획과 연계해 추진함.", "tech_importance"),
+        ("한국철도기술연구원과 공동 수행함.", "method"),
+        ("특허 두 건을 확보한 실적이 있음.", "method"),
+        ("점검 시간이 두 배 가까이 줄어듦.", "objective"),
+        ("국내 최초로 영상 판독을 시설 점검에 적용함.", "expected_technology"),
+    ],
+)
+def test_invented_claims_are_dropped(proposal_spec, text, basis):
+    out = rules.parse_draft(
+        {"items": {"importance_economic": [s(text, basis)]}},
+        grounds=grounds(proposal_spec),
+        targets=rules.DRAFT_KEYS,
+        years=1,
+    )
+    assert out.items == {} and out.dropped == 1
+
+
+@pytest.mark.parametrize(
+    ("text", "basis"),
+    [
+        ("관계 부서와 협력해 점검 절차서에 반영함.", "utilization"),
+        ("시험시설처와 함께 시험 구간에서 영상 판독 모형을 검증함.", "method"),  # 입력의 제안부서
+        ("배수로 막힘 감지 정확도 90% 이상을 달성함.", "objective"),  # basis 글의 수치
+    ],
+)
+def test_grounded_sentences_stay(proposal_spec, text, basis):
+    out = rules.parse_draft(
+        {"items": {"importance_economic": [s(text, basis)]}},
+        grounds=grounds(proposal_spec),
+        targets=rules.DRAFT_KEYS,
+        years=1,
+    )
+    assert out.items == {"importance_economic": [text]}
+
+
+def test_yearly_goal_with_korean_number_is_blank(proposal_spec):
+    data = {"yearly_goals": [{"goal": s("점검 시간을 두 배로 줄임", "objective")}]}
+    out = rules.parse_draft(data, grounds=grounds(proposal_spec), targets=(), years=1)
+    assert "goal" not in out.yearly[0] and out.hints[0].draft == ""
+
+
+def test_self_eval_reason_with_invented_org_has_no_score(plan_spec, proposal_spec):
+    plan = plan_values(plan_spec, proposal_spec)
+    g = rules.plan_grounds(plan_spec, plan)
+    data = {
+        "items": {
+            "title": {
+                "score": 8,
+                "reason": "한국철도기술연구원의 과제명 기준에 맞음.",
+                "basis": ["project_title"],
+            },
+            "effect": {
+                "score": 7,
+                "reason": "기술적 효과가 적혀 있음.",
+                "basis": ["effect_technical"],
+            },
+        }
+    }
+    rows, dropped = rules.parse_self_eval(data, plan_spec=plan_spec, grounds=g)
+    by = {r.key: r for r in rows}
+    assert by["title"].score is None and by["effect"].score == 7 and dropped == 1

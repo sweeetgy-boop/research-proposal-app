@@ -439,3 +439,23 @@ async def test_row_cap_is_the_same_on_both_paths(client):
         json={"base_version": doc["version"], "content": {**doc["content"], "budget": many}},
     )
     assert r.status_code == 422
+
+
+async def test_self_eval_form_makes_only_self_eval_docs(client):
+    """서식 짝 규칙(`check_form_kind`) — 평가서 서식(standard_annex04)으로는 자가 점검 문서만."""
+    from rra.domain.rules.project_docs import DocRejected, check_form_kind
+
+    check_form_kind("plan_self_eval", "plan_self_eval", "form_fill")
+    with pytest.raises(DocRejected):
+        check_form_kind("report", "plan_self_eval", "form_fill")
+    h = await staff(client)
+    _, out = await make_plan(client, h)
+    pid = out["doc"]["project"]["id"]
+    r = await client.post(
+        f"/v1/projects/{pid}/docs",
+        headers=h,
+        json={"kind": "report", "title": "다른 종류", "form_id": "standard_annex04"},
+    )
+    assert r.status_code == 422 and "만들 수 있습니다" in r.json()["detail"]
+    forms = (await client.get("/v1/forms", headers=h)).json()["forms"]
+    assert next(f for f in forms if f["id"] == "standard_annex04")["doc_kind"] == "plan_self_eval"

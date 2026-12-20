@@ -44,6 +44,7 @@ from rra.domain.rules import forms as form_rules
 from rra.domain.rules import plan_budget as pb
 from rra.domain.rules import proposal_values as pv
 from rra.domain.rules.doc_refs import has_internal_id
+from rra.domain.rules.invented_claims import invented
 from rra.domain.rules.llm_output import clean_sentence
 from rra.domain.rules.numbers import numbers, unsupported_numbers
 from rra.domain.rules.project_docs import GuardRejected
@@ -165,6 +166,8 @@ class Grounds:
     keys: frozenset[str]
     filled: frozenset[str]
     texts: dict[str, list[str]]
+    # 입력에 있는 기관·부서 이름 — 지어낸 이름 검사(`invented_claims`)에서 허용한다
+    terms: tuple[str, ...] = ()
 
     def allowed_for(self, keys: Iterable[str]) -> list[str]:
         return [t for k in keys for t in self.texts.get(k, [])]
@@ -197,10 +200,14 @@ def proposal_grounds(proposal_spec: FormSpec, proposal: Mapping[str, Any]) -> Gr
     amount = pv.item_text(proposal, "budget_amount")
     if amount:  # 금액 칸은 천원 단위 숫자만 — 단위를 붙인 표기도 같은 값으로 본다
         texts["budget_amount"] = [*texts.get("budget_amount", []), f"{amount}천원"]
-    return Grounds(keys, filled, texts)
+    terms = tuple(t for t in (pv.item_text(proposal, k) for k in PROPOSAL_TERM_KEYS) if t)
+    return Grounds(keys, filled, texts, terms)
 
 
 BUDGET_GROUND_KEYS: tuple[str, ...] = ("budget_total", "budget_year")
+# 기관 이름으로 허용할 입력 칸 — 제안서의 제안부서, 계획서의 관계부서
+PROPOSAL_TERM_KEYS: tuple[str, ...] = ("department",)
+PLAN_TERM_KEYS: tuple[str, ...] = ("dept_proposer", "dept_cooperating", "dept_user")
 
 
 def plan_grounds(
@@ -218,7 +225,8 @@ def plan_grounds(
     lines = list(budget_lines)
     for k in BUDGET_GROUND_KEYS:  # 앱이 계산한 연구개발비 요약은 연구개발비 칸의 글로 본다
         texts[k] = [*texts.get(k, []), *lines]
-    return Grounds(keys, filled, texts)
+    terms = tuple(t for k in PLAN_TERM_KEYS for t in _texts(plan.get(k)))
+    return Grounds(keys, filled, texts, terms)
 
 
 def _basis(value: Any) -> list[str] | None:
@@ -229,6 +237,20 @@ def _basis(value: Any) -> list[str] | None:
     if isinstance(value, list) and all(isinstance(v, str) for v in value):
         return list(value)
     return None
+
+
+# 조사가 붙은 한글 수사("특허 두 건을", "두 배로") — 공용 규칙(`invented_claims.KOREAN_NUMBER`)은
+# 단위 바로 뒤에 한글이 오면 보지 않아 이 꼴을 놓친다. 공용 규칙이 고쳐지면 이 보조 검사는 지운다.
+_KO_COUNT = re.compile(
+    r"(?<![가-힣])(?:한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|스무|수십|수백|수천|수만)\s*"
+    r"(?:배|건|회|개|명|대|곳|가지|번|차례|개소)"
+    r"(?=을|를|이|가|은|는|으로|로|의|에|과|와|도|만|씩|가량|정도|\s|[.,]|$)"
+)
+
+
+def _counted_words_missing(text: str, allowed: Sequence[str]) -> bool:
+    hay = "".join(" ".join(allowed).split())
+    return any("".join(m.group(0).split()) not in hay for m in _KO_COUNT.finditer(text))
 
 
 def checked_sentence(
@@ -253,7 +275,13 @@ def checked_sentence(
         keys = [k for k in keys if k in within]
     if not keys:
         return None
-    if unsupported_numbers(text, grounds.allowed_for(keys)):
+    allowed = grounds.allowed_for(keys)
+    if unsupported_numbers(text, allowed):
+        return None
+    # 지어낸 출처·한글 수사·기관/회사·정책/법령 이름·실적형 표현 — 근거 항목 글에 없으면 버린다
+    if invented(text, allowed, terms=grounds.terms) is not None:
+        return None
+    if _counted_words_missing(text, allowed):
         return None
     return text, keys
 

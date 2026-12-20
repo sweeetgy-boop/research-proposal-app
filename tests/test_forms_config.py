@@ -99,7 +99,13 @@ def test_signature_and_grade_cells_are_registered_as_blank(registry):
 
 def test_inherits_point_at_registered_items(registry):
     by_kind = {spec.doc_kind: spec for spec in registry.values() if spec.doc_kind}
-    assert set(by_kind) == {"proposal", "research_plan", "report", "feasibility_review"}
+    assert set(by_kind) == {
+        "proposal",
+        "research_plan",
+        "report",
+        "feasibility_review",
+        "plan_self_eval",
+    }
     review = registry["standard_annex02"]
     out = form_rules.carry_over(
         review,
