@@ -40,7 +40,8 @@ async function expectMenuNow(page: Page, nav: Locator, role: Role) {
   expect(now.includes("연구정보실")).toBe(INFO_ITEMS.some((name) => now.includes(name)));
   await expect(nav.getByRole("link", { name: "연구작업실" })).toHaveAttribute("href", "/");
   // 접기 단추는 묶음마다 하나
-  await expect(nav.getByRole("button")).toHaveCount(now.includes("연구정보실") ? 2 : 1);
+  // (메뉴 항목 가운데 단추로 그려지는 것 — 오류·건의처럼 누르면 대화상자가 열리는 것 — 은 세지 않는다)
+  await expect(nav.getByRole("button", { name: /메뉴 (접기|펴기)$/ })).toHaveCount(now.includes("연구정보실") ? 2 : 1);
   await expectNoRunWord(page);
   await expectNoInternalIds(page);
 }

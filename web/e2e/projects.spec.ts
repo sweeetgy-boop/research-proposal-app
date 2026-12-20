@@ -123,19 +123,20 @@ test("제안서 만들기 → 내 과제에 과제가 생김 → 폴더에서 �
   // 완료예정일을 넣으면 다음 기한이 보인다 (새로 고쳐도 남는다)
   await page.getByLabel("완료예정일").fill(dayFromNow(40));
   await page.getByLabel("완료예정일").blur(); // 칸을 벗어날 때 저장한다
+  // 규정 기한(ADR 0096)이 켜져 있으면 최종보고회·연구완료보고서가 함께 나온다 — 완료예정일 줄과 다음 기한 표시를 따로 본다
   const next = page.getByRole("list", { name: "기한 목록" }).getByRole("listitem");
-  await expect(next).toHaveCount(1);
+  const dueRow = next.filter({ hasText: "완료예정일" });
+  await expect(dueRow).toHaveCount(1);
+  await expect(dueRow).toContainText("D-40");
   await expect(next.first()).toHaveAttribute("data-next", "true");
-  await expect(next.first()).toContainText("완료예정일");
   await expect(next.first()).toContainText("다음 기한");
-  await expect(next.first()).toContainText("D-40");
   // 착수일이 오늘이거나 지났으면 수행 단계
   await page.getByLabel("착수일").fill(dayFromNow(-1));
   await page.getByLabel("착수일").blur(); // 칸을 벗어날 때 저장한다
   await expect(page.locator('ol[aria-label$="과제 단계"] [aria-current="step"]')).toContainText("수행");
   await page.reload();
   await expect(page.getByLabel("완료예정일")).toHaveValue(dayFromNow(40));
-  await expect(page.getByRole("list", { name: "기한 목록" }).getByRole("listitem").first()).toContainText("D-40");
+  await expect(page.getByRole("list", { name: "기한 목록" }).getByRole("listitem").filter({ hasText: "완료예정일" })).toContainText("D-40");
   await expectNoRunWord(page);
   await expectNoInternalIds(page);
   await shot(page, "project-folder");
@@ -143,7 +144,7 @@ test("제안서 만들기 → 내 과제에 과제가 생김 → 폴더에서 �
   // 목록에도 다음 기한·단계가 보인다
   await page.getByRole("link", { name: "내 과제" }).first().click();
   const again = page.getByRole("list", { name: "과제 목록" }).getByRole("listitem").filter({ has: page.locator(`a[href="/projects/${projectId}"]`) });
-  await expect(again.getByText(/다음 기한: 완료예정일 .*\(D-40\)/)).toBeVisible();
+  await expect(again.getByText(/다음 기한: .*\(D-\d+\)/)).toBeVisible();
   await expect(again.getByText("현재 단계: 수행")).toBeVisible();
 
   // 폴더에서 제안서 열기 → 제안서 화면, 경로 표시의 목록 칸은 내 과제
@@ -194,7 +195,7 @@ test("날짜를 키보드로 한 자씩 친다 — 치는 도중의 값은 저�
   await expect(page.getByRole("heading", { level: 1, name: "시험용 날짜 과제" })).toBeVisible();
   const order = await dateOrder(page);
   const patches = watchPatches(page);
-  const deadline = page.getByRole("list", { name: "기한 목록" }).getByRole("listitem").first();
+  const deadline = page.getByRole("list", { name: "기한 목록" }).getByRole("listitem").filter({ hasText: "완료예정일" });
 
   // ① 빈 칸에 한 자씩 — 치는 동안에는 저장 요청이 없다, 칸을 벗어나면 끝까지 친 값이 한 번 저장된다
   const first = dayFromNow(40);
@@ -259,7 +260,7 @@ for (const width of [390, 360]) {
     await expect(page.getByRole("list", { name: "문서 목록" })).toBeVisible();
     await page.getByLabel("완료예정일").fill(dayFromNow(12));
     await page.getByLabel("완료예정일").blur(); // 칸을 벗어날 때 저장한다
-    await expect(page.getByRole("list", { name: "기한 목록" }).getByRole("listitem").first()).toContainText("D-12");
+    await expect(page.getByRole("list", { name: "기한 목록" }).getByRole("listitem").filter({ hasText: "완료예정일" })).toContainText("D-12");
     await noOverflow(page);
     for (const target of [page.getByLabel("착수일"), page.getByLabel("완료예정일"), page.getByRole("button", { name: "제목 고치기" }), page.getByRole("link", { name: /제안서 열기/ })]) {
       const box = (await target.boundingBox())!;
