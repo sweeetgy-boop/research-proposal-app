@@ -318,7 +318,7 @@ async def test_search_ports_are_called_only_on_request():
     live = FakeLive()
     svc, projects, repo = make(live=live)
     assert live.calls == [] and repo.calls == []  # 만들기만 해서는 검색하지 않는다
-    svc.list("o")
+    svc.list_reports("o")
     assert live.calls == [] and repo.calls == []
     doc = await svc.create(STAFF, "o", topic=TOPIC)
     assert len(live.calls) == 1

@@ -310,7 +310,7 @@ class TrendReports:
             owner, doc.id, base_version=base_version, content=revised.model_dump(mode="json")
         )
 
-    def list(self, owner: str) -> list[Any]:
+    def list_reports(self, owner: str) -> list[Any]:
         """내 보고서 — 최근 고친 것부터."""
         docs = self.projects.list_docs(owner, kind=rules.DOC_KIND)
         return sorted(docs, key=lambda d: d.updated_at or d.created_at, reverse=True)

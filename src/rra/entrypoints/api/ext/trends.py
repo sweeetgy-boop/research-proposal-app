@@ -195,7 +195,7 @@ def register(app, ctx) -> None:
     @app.get(base)
     async def list_reports(request: Request) -> dict[str, Any]:
         ctx.require_login(request)
-        docs = svc.list(ctx.owner_key(request))
+        docs = svc.list_reports(ctx.owner_key(request))
         return {"reports": [list_row(ctx, d) for d in docs]}
 
     @app.post(f"{base}/ai/report", status_code=201)
