@@ -45,12 +45,18 @@ MAX_INPUT_LINES = 20_000  # 읽는 글줄 상한
 _ONLY_MARKS = re.compile(r"^[\s\-–—·•○●◦□■※*_.,:;()（）\[\]0０]*$")
 
 
+_NOTHING = re.compile(
+    r"^[\s\-–—·•○●:：]*(?:없음|없다|해당\s*없음|해당\s*사항\s*없음|n\s*/?\s*a)[\s.。]*$", re.I
+)
+
+
 def is_blank_text(text: object) -> bool:
-    """빈칸으로 볼 글인가 — 공백·기호·양식 예시의 '0' 만으로 된 글("00", "- 00", "( )").
-    숫자 0 하나뿐인 금액도 빈칸이다(양식 예시와 구별할 수 없다)."""
+    """빈칸으로 볼 글인가 — 공백·기호·양식 예시의 '0' 만으로 된 글("00", "- 00", "( )"), 그리고
+    "없음"·"해당 없음" 한 마디. 숫자 0 하나뿐인 금액도 빈칸이다(양식 예시와 구별할 수 없다)."""
     if text is None:
         return True
-    return bool(_ONLY_MARKS.match(str(text)))
+    value = str(text)
+    return bool(_ONLY_MARKS.match(value) or _NOTHING.match(value))
 
 
 def _lines_of(value: Any) -> list[str]:
@@ -77,6 +83,8 @@ def item_text(values: Mapping[str, Any], key: str) -> str:
 
 # 근거가 될 수 없는 항목 — 제목·제안부서·개인정보·제안일자 (본문이 아니다)
 NON_BODY_KEYS: frozenset[str] = frozenset({"title", "department"}) | PERSONAL_KEYS
+# 본문 판정에서 빼는 항목 — 특이사항만 적힌 파일은 제안서 본문이 아니다
+NOT_BODY_FOR_PRESENCE: frozenset[str] = NON_BODY_KEYS | {"overlap_review"}
 # 초안이 있는 제안서 상태 (run 상태 — 생성 전·생성 중·실패는 아니다)
 DRAFT_READY: frozenset[str] = frozenset(
     {"drafted", "draft_reviewing", "editing", "final_reviewing", "final_reviewed", "finalized"}
@@ -86,7 +94,7 @@ DRAFT_READY: frozenset[str] = frozenset(
 def has_body(spec: FormSpec, values: Mapping[str, Any]) -> bool:
     """본문 항목(여러 문장 칸 — 제목·제안부서·개인정보 칸 제외)이 하나라도 적혀 있는가."""
     return any(
-        s.kind == "paragraphs" and s.key not in NON_BODY_KEYS and filled(values, s.key)
+        s.kind == "paragraphs" and s.key not in NOT_BODY_FOR_PRESENCE and filled(values, s.key)
         for s in spec.sections
     )
 

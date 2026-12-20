@@ -140,16 +140,25 @@ def overlap_rows(alerts: Sequence[OverlapAlert], similar_ids: Collection[str]) -
     return rows
 
 
+def overlap_counts(rows: Sequence[OverlapRow]) -> tuple[int, int, int]:
+    """(전체 행, 확인 필요 행, [유사함] 행) — 한 행이 둘 다일 수 있다(각각 센다). 선행연구 칸 글과
+    '중복 여부' 기준이 이 함수 하나로 센다."""
+    return len(rows), sum(1 for r in rows if r.blocking), sum(1 for r in rows if r.similar)
+
+
+def overlap_summary(rows: Sequence[OverlapRow]) -> str:
+    total, blocking, similar = overlap_counts(rows)
+    return (
+        f"유사과제 검색 결과 {total}건 가운데 확인이 필요한 과제 {blocking}건, "
+        f"유사함으로 본 과제 {similar}건"
+    )
+
+
 def overlap_lines(rows: Sequence[OverlapRow], *, limit: int = 8) -> list[str]:
     """선행연구(중복성검토) 칸의 글 — 엔진 결과를 옮긴 규칙 문장(건수는 앱이 센 것)."""
     if not rows:
         return ["유사과제 검색에서 비슷한 과제를 찾지 못했습니다."]
-    blocking = [r for r in rows if r.blocking]
-    similar = [r for r in rows if r.similar]
-    lines = [
-        f"유사과제 검색 결과 {len(rows)}건 가운데 확인이 필요한 과제 {len(blocking)}건, "
-        f"유사함으로 본 과제 {len(similar)}건"
-    ]
+    lines = [overlap_summary(rows)]
     for r in [r for r in rows if r.blocking or r.similar][:limit]:
         note = r.judgment_label or ("확인 필요" if r.blocking else "유사함")
         lines.append(f"「{r.title}」({r.source_label}) — {note}")
@@ -211,18 +220,33 @@ def _str_list(value: Any) -> list[str] | None:
     return None
 
 
-# 등급을 가리키는 글 — "B등급", "등급은 A", "A·B·C 중", "참고 등급" (등급은 참고 등급 카드에만 둔다)
+# 검토 등급 **판정 말투**만 거른다 (등급은 참고 등급 카드에만 둔다) — "B등급 수준", "A등급에 해당",
+# "C등급으로 판단", "B등급을 부여", "등급은 A", "참고 등급", "검토결과 등급". 시설물 안전등급·선로
+# 등급·노선 나열("C등급 이하 교량", "선로 등급 A 구간", "A, B, C 노선", "KTX-A 등급")은 판정이
+# 아니다.
+_GRADE_LETTER = r"(?<![A-Za-z0-9\-])[ABC]"
 _GRADE_TALK = re.compile(
-    r"(?<![A-Za-z])[ABC]\s*등급"
-    r"|등급\s*(?:은|는|을|를|이|가|으로|로|[:：])?\s*[ABC](?![A-Za-z])"
-    r"|(?<![A-Za-z])[ABC]\s*[·ㆍ/,]\s*[ABC]\s*[·ㆍ/,]\s*[ABC](?![A-Za-z])"
-    r"|(?:참고|검토|평가|제안)\s*등급"
+    _GRADE_LETTER + r"\s*등급\s*(?:"
+    r"수준|정도|에\s*해당|해당|에\s*가깝|에\s*가까"
+    r"|이\s*(?:적절|타당|적당|맞)|가\s*(?:적절|타당|적당|맞)"
+    r"|으로\s*(?:판단|평가|분류|보|봄|볼|제안|검토)|로\s*(?:판단|평가|분류|보|봄|볼|제안|검토)"
+    r"|을\s*(?:받|부여|주|매기|제안)|를\s*(?:받|부여|주|매기|제안)|부여|판정"
+    r"|(?:이|입)(?:다|니다|며|고)?\s*[.。]?\s*$|임\s*[.。]?\s*$)"
+    r"|등급\s*(?:은|는|을|를|이|가|으로|로|[:：])\s*[ABC](?![A-Za-z0-9\-])"
+    r"|참고\s*등급|검토\s*결과\s*등급|검토\s*등급"
 )
+_SPACES = re.compile(r"\s+")
 
 
-def mentions_grade(text: str) -> bool:
-    """등급(A·B·C)을 가리키는 문장인가 — 등급 사유 밖의 모든 글 칸에서 이런 문장은 버린다."""
-    return bool(_GRADE_TALK.search(text or ""))
+def mentions_grade(text: str, allowed: Iterable[str] = ()) -> bool:
+    """검토 등급(A·B·C)을 판정하는 문장인가 — 등급 사유 밖의 모든 글 칸에서 이런 문장은 버린다.
+    그 등급 표현이 제안서 본문(allowed)에 이미 있으면 제안서의 말을 옮긴 것으로 보고 거르지
+    않는다."""
+    found = [m.group(0) for m in _GRADE_TALK.finditer(text or "")]
+    if not found:
+        return False
+    pool = [_SPACES.sub("", t) for t in allowed if t]
+    return not all(any(_SPACES.sub("", f) in p for p in pool) for f in found)
 
 
 def opinion(item: Any, grounds: Grounds, *, allow_grade: bool = False) -> Opinion | None:
@@ -242,7 +266,7 @@ def opinion(item: Any, grounds: Grounds, *, allow_grade: bool = False) -> Opinio
     text = " ".join(text.split())
     if not text or len(text) > 600 or has_internal_id(text) or _ROW_REF.search(text):
         return None
-    if not allow_grade and mentions_grade(text):
+    if not allow_grade and mentions_grade(text, grounds.allowed):
         return None
     if any(k not in grounds.keys for k in basis) or any(r not in grounds.rows for r in refs):
         return None
@@ -345,18 +369,14 @@ def overlap_criterion(rows: Sequence[OverlapRow], status: str) -> CriterionRow:
             label=label,
             reason="유사과제 검색을 하지 못해 판단하지 않았습니다.",
         )
-    blocking = [r for r in rows if r.blocking]
-    similar = [r for r in rows if r.similar and not r.blocking]
+    _, blocking, similar = overlap_counts(rows)
     if blocking:
         verdict = "needs_check"
     elif similar:
         verdict = "partial_overlap"
     else:
         verdict = "no_overlap"
-    reason = (
-        f"유사과제 검색 결과 {len(rows)}건 가운데 확인이 필요한 과제 {len(blocking)}건, "
-        f"유사함으로 본 과제 {len(similar)}건"
-    )
+    reason = overlap_summary(rows)
     return CriterionRow(
         key=OVERLAP_KEY,  # type: ignore[arg-type]
         label=label,
@@ -480,19 +500,24 @@ def self_check_view(review: FeasibilityReview | ReviewBody | Mapping[str, Any]) 
     else:
         data = {k: v for k, v in dict(review).items() if k in _BODY_FIELDS}
     view = SelfCheck.model_validate(data)
+    allowed = pv.all_texts(view.proposal)  # 제안서 본문에 있는 등급 표현(시설물 등급 등)은 그대로
+
+    def graded(text: str) -> bool:
+        return mentions_grade(text, allowed)
+
     unknown = VERDICT_LABELS["unknown"]
     criteria = [
         c.model_copy(update={"reason": "", "verdict": "unknown", "verdict_label": unknown})
-        if mentions_grade(c.reason)
+        if graded(c.reason)
         else c
         for c in view.criteria
     ]
     return view.model_copy(
         update={
             "criteria": criteria,
-            "necessity": [o for o in view.necessity if not mentions_grade(o.text)],
-            "rd_cost": [o for o in view.rd_cost if not mentions_grade(o.text)],
-            "advice": [o for o in view.advice if not mentions_grade(o.text)],
-            "notices": [n for n in view.notices if not mentions_grade(n)],
+            "necessity": [o for o in view.necessity if not graded(o.text)],
+            "rd_cost": [o for o in view.rd_cost if not graded(o.text)],
+            "advice": [o for o in view.advice if not graded(o.text)],
+            "notices": [n for n in view.notices if not graded(n)],
         }
     )

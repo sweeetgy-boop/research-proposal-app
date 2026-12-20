@@ -358,7 +358,11 @@ def test_self_check_view_never_carries_grade_fields():
         "A 등급으로 볼 만함.",
         "등급은 C 로 보임.",
         "등급: A",
-        "A·B·C 가운데 B 에 가까움.",
+        "B등급에 가까움.",
+        "C등급으로 판단됨.",
+        "A등급을 부여할 만함.",
+        "검토결과 등급은 B 가 적절함.",
+        "B 등급이 타당함.",
         "참고 등급을 높게 줄 수 있음.",
     ],
 )
@@ -379,7 +383,9 @@ def test_grade_talk_is_dropped_outside_the_grade_reason(spec):
         full(spec),
         necessity=[{"text": "B등급 수준으로 필요함.", "basis": ["tech_importance"]}],
         advice=[{"text": "등급은 A 로 올릴 수 있음.", "basis": ["method"]}],
-        criteria={"scope": {"verdict": "met", "reason": "A등급 범위임.", "basis": ["objective"]}},
+        criteria={
+            "scope": {"verdict": "met", "reason": "A등급 수준의 범위임.", "basis": ["objective"]}
+        },
         grade={"value": "B", "reason": "B등급 — 세부 검토가 필요함.", "basis": ["method"]},
     )
     assert out.necessity == [] and out.advice == [] and "scope" not in out.criteria
@@ -462,3 +468,36 @@ def test_keep_human_edits(review_spec):
     assert out["grade"] == ""
     legacy = rules.keep_human_edits(review_spec, generated=None, current=current, fresh=fresh)
     assert legacy["necessity"] == ["새 의견."] and legacy["reviewer"] == "검토 담당"
+
+
+def test_grade_wording_already_in_the_proposal_is_kept(spec):
+    """제안서 본문에 같은 등급 표현이 있으면 제안서의 말을 옮긴 것 — 거르지 않는다."""
+    text = "B등급 수준 교량의 보수 주기를 정함."
+    assert rules.mentions_grade(text)
+    assert not rules.mentions_grade(text, ["대상은 B등급 수준 교량이다."])
+    assert rules.mentions_grade(
+        "B등급 수준이고 A등급을 부여함.", ["B등급 수준 교량"]
+    )  # 하나라도 새 말이면 거른다
+    proposal = full(spec, tech_importance=["안전점검 결과 B등급 수준 교량이 늘었다."])
+    out = _ai(
+        spec,
+        proposal,
+        necessity=[{"text": "B등급 수준 교량 보수가 필요함.", "basis": ["tech_importance"]}],
+    )
+    assert [o.text for o in out.necessity] == ["B등급 수준 교량 보수가 필요함."]
+    view = rules.self_check_view(
+        FeasibilityReview(
+            origin="run", proposal=proposal, advice=[Opinion(text="B등급 수준 교량을 먼저 봄.")]
+        )
+    )
+    assert [o.text for o in view.advice] == ["B등급 수준 교량을 먼저 봄."]
+
+
+def test_blocking_and_similar_rows_are_counted_the_same_everywhere():
+    rows = rules.overlap_rows(
+        [alert("own:a", blocking=True), alert("own:b"), alert("own:c")], {"own:a", "own:b"}
+    )
+    summary = "유사과제 검색 결과 3건 가운데 확인이 필요한 과제 1건, 유사함으로 본 과제 2건"
+    assert rules.overlap_counts(rows) == (3, 1, 2)
+    assert rules.overlap_lines(rows)[0] == summary
+    assert rules.overlap_criterion(rows, "checked").reason == summary

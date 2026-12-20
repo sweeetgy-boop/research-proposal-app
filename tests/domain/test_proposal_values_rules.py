@@ -215,7 +215,21 @@ def test_search_fields_fill_every_required_slot(spec):
 
 
 def test_blank_text_rule():
-    for blank in (None, "", "  ", "00", "- 00", "○", "( )", "0", "-", "□"):
+    for blank in (
+        None,
+        "",
+        "  ",
+        "00",
+        "- 00",
+        "○",
+        "( )",
+        "0",
+        "-",
+        "□",
+        "없음",
+        "해당 없음",
+        "- 해당사항 없음.",
+    ):
         assert pv.is_blank_text(blank)
     for text in ("가", "10", "0.5", "1. 첫째", "A"):
         assert not pv.is_blank_text(text)
@@ -287,3 +301,10 @@ def test_same_title_twice_keeps_the_first(spec):
 def test_has_body_ignores_title_and_department(spec):
     assert not pv.has_body(spec, {"title": "제목만", "department": "시험연구처"})
     assert pv.has_body(spec, {"title": "제목", "method": ["방법."]})
+
+
+def test_remarks_alone_are_not_a_proposal_body(spec):
+    values, _ = pv.from_lines(spec, ["가. 연구과제명 : 제목", "5. 특이사항 : 없음"])
+    assert values["overlap_review"] == [] and not pv.has_body(spec, values)
+    values, _ = pv.from_lines(spec, ["가. 연구과제명 : 제목", "5. 특이사항 : 유사 과제 검토함."])
+    assert values["overlap_review"] == ["유사 과제 검토함."] and not pv.has_body(spec, values)
