@@ -17,6 +17,7 @@
 | comment(의견 쓰기) | ○ | ○ | × | × | × |
 | edit_own_comment(자기 의견 고치기·지우기) | ○ | ○ | × | × | × |
 | edit_others_comment(남의 의견 고치기) | × | × | × | × | × |
+| delete_others_comment(남의 의견 지우기) | ○ | × | × | × | × |
 | resolve(해결·다시 열기) | ○ | × | × | × | × |
 | edit_body(본문 고치기) | ○ | × | × | ○(틀 규칙) | × |
 | manage(공유 만들기·권한 바꾸기·거두기) | ○ | × | × | × | × |
@@ -53,6 +54,7 @@ Action = Literal[
     "comment",
     "edit_own_comment",
     "edit_others_comment",
+    "delete_others_comment",
     "resolve",
     "edit_body",
     "manage",
@@ -63,12 +65,23 @@ ACTIONS: tuple[Action, ...] = (
     "comment",
     "edit_own_comment",
     "edit_others_comment",
+    "delete_others_comment",
     "resolve",
     "edit_body",
     "manage",
 )
 _TABLE: dict[str, frozenset[str]] = {
-    "owner": frozenset({"read", "comment", "edit_own_comment", "resolve", "edit_body", "manage"}),
+    "owner": frozenset(
+        {
+            "read",
+            "comment",
+            "edit_own_comment",
+            "delete_others_comment",
+            "resolve",
+            "edit_body",
+            "manage",
+        }
+    ),
     "commenter": frozenset({"read", "comment", "edit_own_comment"}),
     "viewer": frozenset({"read"}),
     "admin": frozenset({"read", "edit_body"}),
@@ -76,7 +89,14 @@ _TABLE: dict[str, frozenset[str]] = {
 }
 # 공유·의견 일 — 사번 계정만 한다(공용 계정이 주인인 문서에서도 거절)
 SHARE_ACTIONS: frozenset[str] = frozenset(
-    {"comment", "edit_own_comment", "edit_others_comment", "resolve", "manage"}
+    {
+        "comment",
+        "edit_own_comment",
+        "edit_others_comment",
+        "delete_others_comment",
+        "resolve",
+        "manage",
+    }
 )
 ROLE_LABELS: dict[str, str] = {
     "owner": "내 문서",
@@ -137,11 +157,20 @@ def allows(role: Role, action: Action, *, kind: str = "staff") -> bool:
 
 
 def can_change_comment(role: Role, comment: ShareComment, *, viewer: str, kind: str) -> bool:
-    """의견 고치기·지우기 — 자기 의견만, 해결 표시가 붙은 의견은 다시 연 뒤에."""
+    """의견 고치기 — 자기 의견만, 해결 표시가 붙은 의견은 다시 연 뒤에. 남의 의견은 아무도 고치지
+    못한다(문서 주인도)."""
     if comment.resolved:
         return False
     action: Action = "edit_own_comment" if comment.author == viewer else "edit_others_comment"
     return allows(role, action, kind=kind)
+
+
+def can_delete_comment(role: Role, comment: ShareComment, *, viewer: str, kind: str) -> bool:
+    """의견 지우기 — 자기 의견은 고치기와 같은 조건(해결 전), 남의 의견은 문서 주인만(부적절한 글을
+    내리는 자리 — 해결 표시와 관계없이)."""
+    if comment.author == viewer:
+        return can_change_comment(role, comment, viewer=viewer, kind=kind)
+    return allows(role, "delete_others_comment", kind=kind)
 
 
 # ── 받는 사람 ───────────────────────────────────────────────
@@ -216,8 +245,9 @@ def clean_memo(text: object, max_chars: int) -> str:
 # ── 순번·이름표 ─────────────────────────────────────────────
 def seq_for(recipient: str, shares: Iterable[Share], comments: Iterable[ShareComment]) -> int:
     """받는 사람의 순번("직원 n"). 그 사람이 전에 의견을 남겼으면 그때의 순번을 다시 쓰고(공유를
-    거뒀다가 다시 줘도 이름표가 같다), 아니면 지금까지 쓴 가장 큰 순번 + 1(거둔 사람의 순번을 남에게
-    다시 주지 않는다)."""
+    거뒀다가 다시 줘도 이름표가 같다), 아니면 지금 걸린 공유와 남아 있는 의견에 쓰인 가장 큰
+    순번 + 1. 그래서 의견이 남은 순번은 남에게 다시 주지 않지만, 의견 없이 거둔(또는 의견을 다 지운)
+    사람의 순번은 다시 쓰일 수 있다 — 그 번호로 화면에 남은 글이 없어 이름표가 섞이지 않는다."""
     shares, comments = list(shares), list(comments)
     for c in comments:
         if c.author == recipient and c.author_seq > 0:

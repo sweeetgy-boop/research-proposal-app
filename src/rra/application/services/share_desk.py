@@ -9,7 +9,10 @@
 공유·의견은 그대로 된다.
 
 본문은 이 창구가 고치지 않는다(본문 읽기만 — `body_items`). 문서가 지워지면 그 문서의 공유·의견은
-다음에 그 문서를 찾을 때(받은 문서 목록) 지운다.
+정리(`sweep`)가 지운다 — 받은 문서 목록·주인의 공유 목록을 열 때는 늘, 과제 응답의 `shares` 칸을
+셈할 때는 `sweep_interval_seconds` 에 한 번. 공유 목록의 문서와 의견 파일이 있는 문서를 모두 훑고,
+문서 주인(공유·의견에 적힌 소유자 키)의 저장소에 그 문서가 없으면 지운다. 마지막 공유를 거둘 때도
+그 문서를 바로 확인한다.
 """
 
 from __future__ import annotations
@@ -21,7 +24,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from rra.application.ports import DocNotFound, DocUnreadable
-from rra.application.ports.share_store import ShareStorePort
+from rra.application.ports.share_store import ShareStorePort, ShareStoreUnreadable
 from rra.domain.models import Principal
 from rra.domain.models.notification import Notification
 from rra.domain.models.project import Project, WorkDoc, kind_label
@@ -47,6 +50,7 @@ FORBIDDEN = {
     "manage": "문서를 만든 사람만 공유를 관리할 수 있습니다.",
     "comment": "의견을 쓸 수 있는 권한이 없습니다.",
     "edit": "자기 의견만 고칠 수 있습니다. 해결 표시가 붙은 의견은 다시 연 뒤에 고칩니다.",
+    "delete": "자기 의견만 지울 수 있습니다(문서를 만든 사람은 남의 의견도 지울 수 있습니다).",
     "resolve": "문서를 만든 사람만 해결 표시를 할 수 있습니다.",
     "read": "이 문서를 볼 수 있는 권한이 없습니다.",
 }
@@ -112,6 +116,7 @@ class ShareDesk:
         self.forms = forms or {}
         self._monotonic = monotonic
         self._failures: dict[str, list[float]] = {}
+        self._last_sweep: float | None = None
 
     # ── 판정 ───────────────────────────────────────────────
     @staticmethod
@@ -254,11 +259,14 @@ class ShareDesk:
         if share.doc_id != r.doc.id or not self.store.delete_share(share_id):
             raise ShareNotFound(NOT_FOUND)
         logger.info("shares.revoked")
+        if not self.doc_shares(r.doc.id) and self._gone(r.doc.id, r.doc.user):
+            self.store.drop_doc(r.doc.id)  # 마지막 공유를 거둘 때 문서가 이미 없으면 의견도 정리
 
     def received(self, who: Principal) -> list[ReceivedDoc]:
         """나에게 공유된 문서 — 최근에 공유받은 것이 앞. 없어진 문서의 공유·의견은 여기서 지운다."""
         if who.kind != "staff":
             return []
+        self.sweep(force=True)
         me = self.viewer_key(who)
         out: list[ReceivedDoc] = []
         for share in self.store.shares():
@@ -274,9 +282,69 @@ class ShareDesk:
                 continue
             if doc.user != share.owner:
                 continue
-            out.append(ReceivedDoc(share, doc, rules.open_count(self.store.comments(doc.id))))
+            try:
+                opened = rules.open_count(self.store.comments(doc.id))
+            except ShareStoreUnreadable:  # 그 문서의 의견 파일만 닫혀 있다 — 목록은 보인다
+                opened = 0
+            out.append(ReceivedDoc(share, doc, opened))
         out.sort(key=lambda x: (x.share.created_at, x.share.id), reverse=True)
         return out
+
+    def owner_shares(self, r: DocRole) -> list[Share]:
+        """문서 주인·관리자가 보는 그 문서의 공유 목록(먼저 지워진 문서를 정리한다)."""
+        if r.role not in ("owner", "admin"):
+            raise ShareForbidden(FORBIDDEN["manage"])
+        self.sweep(force=True)
+        return self.doc_shares(r.doc.id)
+
+    # ── 지워진 문서 정리 ───────────────────────────────────
+    def _gone(self, doc_id: str, owner: str) -> bool:
+        """문서가 없어졌는가. 주인 소유자 키를 알면 그 저장소만 본다(문서는 주인을 옮기지 않는다),
+        모르면 모든 사용자에서 찾는다. 읽을 수 없는 문서는 있는 것으로 본다(지우지 않는다)."""
+        if not owner:
+            return self.projects.find_doc_owner(doc_id) is None
+        try:
+            self.projects.get_doc(owner, doc_id)
+        except DocNotFound:
+            return True
+        except DocUnreadable:
+            return False
+        return False
+
+    def _comment_owner(self, doc_id: str) -> str:
+        try:
+            comments = self.store.comments(doc_id)
+        except ShareStoreUnreadable:
+            return ""
+        return next((c.doc_owner for c in comments if c.doc_owner), "")
+
+    def sweep(self, *, force: bool = False) -> int:
+        """지워진 문서의 공유·의견을 지운다 — 지운 문서 수. `force` 가 아니면 설정한 간격에 한 번만.
+        저장소를 읽지 못하면 아무것도 지우지 않는다."""
+        now = self._monotonic()
+        interval = self.settings.sweep_interval_seconds
+        if not force and self._last_sweep is not None and now - self._last_sweep < interval:
+            return 0
+        self._last_sweep = now
+        try:
+            hints: dict[str, str] = {}
+            for share in self.store.shares():
+                hints.setdefault(share.doc_id, share.owner)
+            doc_ids = set(hints) | set(self.store.comment_doc_ids())
+        except ShareStoreUnreadable:
+            return 0
+        dropped = 0
+        for doc_id in sorted(doc_ids):
+            if not self._gone(doc_id, hints.get(doc_id) or self._comment_owner(doc_id)):
+                continue
+            try:
+                self.store.drop_doc(doc_id)
+            except ShareStoreUnreadable:
+                continue
+            dropped += 1
+        if dropped:
+            logger.info("shares.swept count=%d", dropped)
+        return dropped
 
     def memos(self, r: DocRole) -> dict[int, str]:
         """순번 → 메모 이름 — 문서 주인에게만(받은 사람에게는 빈 표)."""
@@ -289,6 +357,7 @@ class ShareDesk:
         과제 주인(사번 계정)과 관리자에게만, 공용 계정은 None."""
         if who.kind == "guest" or (who.kind == "staff" and self.viewer_key(who) != project.user):
             return None
+        self.sweep()  # 과제마다 불리므로 간격에 한 번만
         docs = {d.doc_id for d in project.documents if d.source == "doc"}
         out: dict[str, Any] = {}
         counts: dict[str, int] = {}
@@ -329,6 +398,7 @@ class ShareDesk:
             item_key=key,
             author=r.viewer,
             author_seq=0 if r.role == "owner" else (r.share.seq if r.share else 0),
+            doc_owner=r.doc.user,
             body=text,
             created_at=now,
             updated_at=now,
@@ -351,8 +421,8 @@ class ShareDesk:
 
     def delete_comment(self, r: DocRole, comment_id: str) -> None:
         comment = self._comment(r, comment_id)
-        if not rules.can_change_comment(r.role, comment, viewer=r.viewer, kind=r.kind):
-            raise ShareForbidden(FORBIDDEN["edit"])
+        if not rules.can_delete_comment(r.role, comment, viewer=r.viewer, kind=r.kind):
+            raise ShareForbidden(FORBIDDEN["delete"])
         self.store.delete_comment(r.doc.id, comment.id)
 
     async def resolve(self, r: DocRole, comment_id: str, *, resolved: bool) -> ShareComment:

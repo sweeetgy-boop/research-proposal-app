@@ -54,6 +54,9 @@ class MemoryShareStore:
             self._comments[doc_id] = kept
         return found
 
+    def comment_doc_ids(self) -> list[str]:
+        return sorted(k for k, rows in self._comments.items() if rows)
+
     def drop_doc(self, doc_id: str) -> None:
         self._shares = [s for s in self._shares if s.doc_id != doc_id]
         self._comments.pop(doc_id, None)

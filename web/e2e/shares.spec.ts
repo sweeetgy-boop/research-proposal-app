@@ -15,10 +15,10 @@ const OWNER_NO = "E2E-0001";
 const OTHER_NO = "E2E-0002";
 const SHOTS = process.env.RRA_SHARES_SHOTS ?? "";
 
-async function shot(page: Page, name: string) {
+async function shot(page: Page, name: string, fullPage = true) {
   if (!SHOTS) return;
   fs.mkdirSync(SHOTS, { recursive: true });
-  await page.screenshot({ path: path.join(SHOTS, `${name}.png`), fullPage: true });
+  await page.screenshot({ path: path.join(SHOTS, `${name}.png`), fullPage });
 }
 
 async function noOverflow(page: Page) {
@@ -65,6 +65,8 @@ test("사번 둘 — 공유 → 받은 사람이 알림·받은 목록에서 열
   await panel.getByRole("link", { name: `${title} 공유·의견` }).click();
   await expect(a).toHaveURL(new RegExp(`/shares/docs/${docId}$`));
   await expect(a.getByRole("heading", { level: 1, name: title })).toBeVisible();
+  await expect(a.getByTestId("owner-note")).toContainText("내가 만든 문서입니다");
+  await expect(a.getByTestId("read-only-note")).toHaveCount(0);
 
   // 사번을 한 자씩 친다 — 보내기 전에는 공유 요청이 없다
   const posts: string[] = [];
@@ -144,9 +146,11 @@ test("사번 둘 — 공유 → 받은 사람이 알림·받은 목록에서 열
   await ownerComment.getByRole("button", { name: "해결 표시" }).click();
   await expect(ownerComment).toContainText("해결됨");
   await expect(a.getByTestId("comment-count")).toHaveText("의견 1건 · 열린 의견 0건");
+  await ownerComment.scrollIntoViewIfNeeded();
+  await shot(a, "shares-owner-resolved", false);
   await a.getByRole("banner").getByRole("button", { name: /^알림/ }).click();
   await expect(a.getByRole("dialog", { name: "알림" })).toContainText(`공유한 문서에 새 의견이 있습니다 — ${title}`);
-  await shot(a, "shares-owner-resolved");
+  await a.keyboard.press("Escape");
 
   // 받은 사람 — 해결 알림, 해결된 의견은 고칠 수 없다
   await b.reload();
@@ -154,6 +158,15 @@ test("사번 둘 — 공유 → 받은 사람이 알림·받은 목록에서 열
   await expect(b.getByRole("button", { name: "의견 고치기" })).toHaveCount(0);
   await b.getByRole("banner").getByRole("button", { name: /^알림/ }).click();
   await expect(b.getByRole("dialog", { name: "알림" })).toContainText(`남긴 의견이 해결 표시되었습니다 — ${title}`);
+
+  // 주인은 받은 사람의 의견을 확인 창을 거쳐 지울 수 있다(고치기는 없다)
+  await a.reload();
+  const toDelete = a.getByTestId("share-item-period").getByTestId("share-comment");
+  await toDelete.getByRole("button", { name: "의견 지우기" }).click();
+  const confirm = a.getByRole("dialog", { name: "의견을 지울까요?" });
+  await expect(confirm).toContainText("직원 1 (검토 담당)의 의견을 지웁니다");
+  await confirm.getByRole("button", { name: "지우기" }).click();
+  await expect(a.getByTestId("comment-count")).toHaveText("의견 0건 · 열린 의견 0건");
 
   // 과제 폴더 패널의 건수
   await a.goto(`/projects/${projectId}`);

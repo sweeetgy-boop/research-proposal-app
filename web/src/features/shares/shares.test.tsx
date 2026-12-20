@@ -59,6 +59,7 @@ const comment = (over: Partial<ShareCommentRow> = {}): ShareCommentRow => ({
   resolved: false,
   resolved_at: null,
   can_edit: false,
+  can_delete: false,
   can_resolve: false,
   ...over,
 });
@@ -230,7 +231,7 @@ describe("공유 문서 화면", () => {
           posts.push(JSON.parse(String(init.body)));
           return { comment: comment({ id: "c-2", item_key: "period", body: "새 의견", mine: true, author_label: "나", can_edit: true }) };
         }
-        return { ...COMMENTS, comments: [comment({ mine: true, author_label: "나", can_edit: true })] };
+        return { ...COMMENTS, comments: [comment({ mine: true, author_label: "나", can_edit: true, can_delete: true })] };
       },
     });
     const item = await screen.findByTestId("share-item-period");
@@ -288,6 +289,31 @@ describe("공유 문서 화면", () => {
     expect(screen.getByRole("button", { name: "해결 표시" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "의견 고치기" })).toBeNull(); // 남의 의견은 고치지 못한다
     expect(screen.getByRole("button", { name: "직원 1 (검토) 공유 거두기" })).toBeInTheDocument();
+    expect(screen.getByTestId("owner-note")).toHaveTextContent("본문은 문서 화면에서 고칩니다");
+    expect(screen.queryByTestId("read-only-note")).toBeNull();
+  });
+
+  it("문서 주인은 남의 의견을 확인 창을 거쳐 지운다 — 취소하면 지우지 않는다", async () => {
+    const user = userEvent.setup();
+    const deletes: string[] = [];
+    open(`/shares/docs/${DID}`, {
+      [`/v1/shares/docs/${DID}`]: view({ role: "owner", role_label: "내 문서", level: null, level_label: "", can: { comment: true, resolve: true, manage: true, edit_body: true } }),
+      [`/v1/shares/docs/${DID}/comments`]: { ...COMMENTS, comments: [comment({ can_resolve: true, can_delete: true })] },
+      "/v1/shares": { doc_id: DID, shares: [], limit: 20, can_manage: true },
+      [`/v1/shares/docs/${DID}/comments/c-000000000001`]: (init?: RequestInit) => {
+        deletes.push(String(init?.method));
+        return new Response(null, { status: 204 });
+      },
+    });
+    const card = await screen.findByTestId("share-comment");
+    await user.click(within(card).getByRole("button", { name: "의견 지우기" }));
+    const dialog = await screen.findByRole("dialog", { name: "의견을 지울까요?" });
+    expect(dialog).toHaveTextContent("직원 1의 의견을 지웁니다");
+    await user.click(within(dialog).getByRole("button", { name: "취소" }));
+    expect(deletes).toEqual([]);
+    await user.click(within(card).getByRole("button", { name: "의견 지우기" }));
+    await user.click(within(await screen.findByRole("dialog", { name: "의견을 지울까요?" })).getByRole("button", { name: "지우기" }));
+    await waitFor(() => expect(deletes).toEqual(["DELETE"]));
   });
 
   it("공유가 거둬졌거나 남의 문서면 안내", async () => {

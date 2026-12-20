@@ -25,6 +25,7 @@ from typing import Any
 from fastapi import HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
+from rra.application.ports.share_store import STORE_UNREADABLE, ShareStoreUnreadable
 from rra.application.services.share_desk import (
     DocRole,
     ShareForbidden,
@@ -78,12 +79,13 @@ def _fail(exc: Exception) -> HTTPException:
     return HTTPException(404, str(exc) or "찾을 수 없습니다.")
 
 
-def share_view(ctx: Any, share: Any) -> dict[str, Any]:
-    """공유 한 줄 — 받는 사람의 소유자 키·사번은 없다."""
+def share_view(ctx: Any, share: Any, *, memo: bool = True) -> dict[str, Any]:
+    """공유 한 줄 — 받는 사람의 소유자 키·사번은 없다. 메모 이름은 공유한 사람(문서 주인)에게만 —
+    관리자가 보는 목록에서는 비운다."""
     return {
         "id": share.id,
         "label": rules.recipient_label(share.seq),
-        "memo": ctx.clean(share.memo),
+        "memo": ctx.clean(share.memo) if memo else "",
         "level": share.level,
         "level_label": rules.level_label(share.level),
         "created_at": share.created_at,
@@ -106,6 +108,7 @@ def comment_view(
         "resolved": c.resolved,
         "resolved_at": c.resolved_at,
         "can_edit": rules.can_change_comment(r.role, c, viewer=r.viewer, kind=r.kind),
+        "can_delete": rules.can_delete_comment(r.role, c, viewer=r.viewer, kind=r.kind),
         "can_resolve": r.can("resolve"),
     }
 
@@ -113,6 +116,12 @@ def comment_view(
 def register(app, ctx) -> None:
     svc = ctx.services["shares"]
     base = f"{ctx.prefix}/shares"
+
+    async def _unreadable(_request: Request, _exc: ShareStoreUnreadable):
+        # 깨진 공유 파일·디스크 오류 — 500 대신 닫힌 안내(내용·경로 없음). 로그는 저장소가 남긴다
+        return ctx.problem(409, STORE_UNREADABLE, code="shares_unreadable")
+
+    app.add_exception_handler(ShareStoreUnreadable, _unreadable)
 
     # 과제 폴더 틀에 꽂는다 — 공유받은 사람에게 지금 버전의 본문(과 한글 파일)만 열린다
     ctx.add_doc_access("shares", svc.readable)
@@ -155,12 +164,13 @@ def register(app, ctx) -> None:
     @app.get(base)
     async def list_shares(request: Request, doc_id: str = Query(max_length=40)) -> dict[str, Any]:
         r = _owner_role(request, doc_id)
-        if r.role not in ("owner", "admin"):
-            raise HTTPException(403, rules.STAFF_ONLY_SHARER)
-        shares = svc.doc_shares(r.doc.id)
+        try:
+            shares = svc.owner_shares(r)
+        except ShareForbidden as exc:
+            raise _fail(exc) from None
         return {
             "doc_id": r.doc.id,
-            "shares": [share_view(ctx, s) for s in shares],
+            "shares": [share_view(ctx, s, memo=r.role == "owner") for s in shares],
             "limit": svc.settings.max_shares_per_doc,
             "can_manage": r.can("manage"),
         }

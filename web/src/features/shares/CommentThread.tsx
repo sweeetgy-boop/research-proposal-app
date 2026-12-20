@@ -1,9 +1,11 @@
 /** 항목 하나의 의견 (ADR 0103) — 의견 목록(쓴 사람 "나"·"문서 작성자"·"직원 n", 해결 표시)과 [의견 남기기].
- *  고치기·지우기는 서버가 허락한 의견(`can_edit` — 자기 의견, 해결 전)만, 해결 표시는 문서 주인(`can_resolve`)만.
+ *  고치기는 서버가 허락한 의견(`can_edit` — 자기 의견, 해결 전)만, 지우기는 `can_delete`(자기 의견 또는 문서 주인이 남의
+ *  의견을 — 확인 창을 거친다), 해결 표시는 문서 주인(`can_resolve`)만.
  *  입력 칸은 치는 동안 보내지 않는다 — [보내기]·[저장]을 눌렀을 때만. 의견 글은 글자로만 그린다. */
 import * as React from "react";
 import { CheckCircle2, MessageSquarePlus, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { ProblemBanner } from "@/components/ProblemBanner";
 import { UntrustedText } from "@/components/UntrustedText";
@@ -71,6 +73,7 @@ function CommentCard({ docId, c, max }: { docId: string; c: ShareCommentRow; max
   const remove = useDeleteComment(docId);
   const resolve = useSetResolved(docId);
   const [editing, setEditing] = React.useState(false);
+  const [confirming, setConfirming] = React.useState(false);
   return (
     <li className={cn("space-y-1.5 rounded-lg border px-3 py-2", c.resolved ? "bg-muted/40" : "bg-card")} data-testid="share-comment">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
@@ -97,17 +100,17 @@ function CommentCard({ docId, c, max }: { docId: string; c: ShareCommentRow; max
       ) : (
         <UntrustedText as="p" className="break-words text-sm" text={c.body} />
       )}
-      {!editing && (c.can_edit || c.can_resolve) && (
+      {!editing && (c.can_edit || c.can_delete || c.can_resolve) && (
         <div className="flex flex-wrap gap-1">
           {c.can_edit && (
-            <>
-              <Button size="sm" variant="ghost" onClick={() => setEditing(true)}>
-                의견 고치기
-              </Button>
-              <Button size="sm" variant="ghost" disabled={remove.isPending} onClick={() => remove.mutate(c.id)}>
-                의견 지우기
-              </Button>
-            </>
+            <Button size="sm" variant="ghost" onClick={() => setEditing(true)}>
+              의견 고치기
+            </Button>
+          )}
+          {c.can_delete && (
+            <Button size="sm" variant="ghost" disabled={remove.isPending} onClick={() => setConfirming(true)}>
+              의견 지우기
+            </Button>
           )}
           {c.can_resolve && (
             <Button size="sm" variant="outline" disabled={resolve.isPending} onClick={() => resolve.mutate({ id: c.id, resolved: !c.resolved })}>
@@ -118,6 +121,26 @@ function CommentCard({ docId, c, max }: { docId: string; c: ShareCommentRow; max
         </div>
       )}
       <ProblemBanner error={edit.error ?? remove.error ?? resolve.error} />
+      <Dialog
+        open={confirming}
+        onClose={() => setConfirming(false)}
+        title="의견을 지울까요?"
+        description={c.mine ? "지운 의견은 되돌릴 수 없습니다." : `${c.author_label}의 의견을 지웁니다. 지운 의견은 되돌릴 수 없고, 쓴 사람의 글은 고치지 않습니다.`}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setConfirming(false)}>
+              취소
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={remove.isPending}
+              onClick={() => remove.mutate(c.id, { onSettled: () => setConfirming(false) })}
+            >
+              지우기
+            </Button>
+          </>
+        }
+      />
     </li>
   );
 }

@@ -177,7 +177,7 @@ async def test_share_read_comment_resolve_and_revoke(app, caplog):
             cid = row["id"]
             url = f"/v1/shares/docs/{did}/comments/{cid}"
             assert (await a.patch(url, headers=ha, json={"body": "주인이 고침"})).status_code == 403
-            assert (await a.delete(url, headers=ha)).status_code == 403
+            assert row["can_delete"] is True  # 지우기는 된다(아래 별도 시험)
 
             # 받은 사람은 자기 의견을 고친다 / 해결 표시는 못 한다
             r = await b.patch(url, headers=hb, json={"body": "기간이 짧아 보입니다(수정)."})
@@ -363,3 +363,138 @@ async def test_switch_off_hides_the_paths_and_closes_shared_reading(tmp_path):
         assert (await a.get(f"/v1/shares/docs/{did}")).status_code == 404
         assert (await b.get(f"/v1/docs/{did}")).status_code == 404
         assert "shares" not in (await a.get("/v1/projects")).json()["projects"][0]
+
+
+@pytest.fixture
+def three(monkeypatch, tmp_path):
+    """받는 사람 둘 — 가짜 모드 고정 계정에 셋째 사번(지어낸 것)을 더한다(로그인·공유 둘 다)."""
+    import rra.adapters.fake.auth as fake_auth
+
+    monkeypatch.setattr(fake_auth, "FAKE_STAFF", (*FAKE_STAFF, THIRD_NO))
+    return make_app(tmp_path)
+
+
+THIRD_NO = "E2E-0003"
+
+
+async def test_revoke_then_delete_leaves_no_comments_behind(app):
+    """검토 재현: A→B 의견 쓰기 공유 → B 의견 → A 거둠 → A 문서 지움 → 양쪽 받은 목록 → 의견이 남지
+    않는다. 공유한 적 없는 문서에 주인이 남긴 의견도 같다."""
+    svc = app.state.api_context.services["shares"]
+    async with client_for(app) as a, client_for(app) as b:
+        ha, hb = await staff(a, OWNER_NO), await staff(b, OTHER_NO)
+        _, did = await _doc(a, ha)
+        sid = (await _share(a, ha, did, level="comment")).json()["share"]["id"]
+        r = await b.post(
+            f"/v1/shares/docs/{did}/comments",
+            headers=hb,
+            json={"item_key": "whole", "body": "의견"},
+        )
+        assert r.status_code == 201
+        assert (await a.delete(f"/v1/shares/{sid}", headers=ha)).status_code == 204
+        assert len(svc.store.comments(did)) == 1  # 문서가 있는 동안은 남는다
+        assert (await a.delete(f"/v1/docs/{did}", headers=ha)).status_code == 204
+        assert (await a.get("/v1/shares/received")).json()["docs"] == []
+        assert (await b.get("/v1/shares/received")).json()["docs"] == []
+        assert svc.store.comments(did) == [] and did not in svc.store.comment_doc_ids()
+
+        # 공유한 적 없는 문서에 주인만 의견을 남기고 지운 경우 — 주인의 공유 목록을 열 때 정리
+        _, lone = await _doc(a, ha, "공유하지 않은 문서")
+        _, kept = await _doc(a, ha, "남는 문서")
+        for d in (lone, kept):
+            r = await a.post(
+                f"/v1/shares/docs/{d}/comments",
+                headers=ha,
+                json={"item_key": "whole", "body": "메모"},
+            )
+            assert r.status_code == 201
+        assert (await a.delete(f"/v1/docs/{lone}", headers=ha)).status_code == 204
+        assert (await a.get(f"/v1/shares?doc_id={kept}")).status_code == 200
+        assert svc.store.comment_doc_ids() == [kept]
+
+
+async def test_owner_deletes_others_comments_but_never_edits_them(app):
+    async with client_for(app) as a, client_for(app) as b:
+        ha, hb = await staff(a, OWNER_NO), await staff(b, OTHER_NO)
+        _, did = await _doc(a, ha)
+        await _share(a, ha, did, level="comment")
+        url = f"/v1/shares/docs/{did}/comments"
+        theirs = (
+            await b.post(url, headers=hb, json={"item_key": "whole", "body": "받은 사람 의견"})
+        ).json()["comment"]["id"]
+        mine = (
+            await a.post(url, headers=ha, json={"item_key": "whole", "body": "주인 의견"})
+        ).json()["comment"]["id"]
+        seen = {c["id"]: c for c in (await b.get(url)).json()["comments"]}
+        assert seen[mine]["can_delete"] is False and seen[theirs]["can_delete"] is True
+        assert (await b.delete(f"{url}/{mine}", headers=hb)).status_code == 403
+        await a.post(f"{url}/{theirs}/resolve", headers=ha)
+        assert (await a.patch(f"{url}/{theirs}", headers=ha, json={"body": "x"})).status_code == 403
+        assert (await a.delete(f"{url}/{theirs}", headers=ha)).status_code == 204  # 해결돼 있어도
+        assert [c["id"] for c in (await a.get(url)).json()["comments"]] == [mine]
+
+
+async def test_memo_names_reach_only_the_owner(three):
+    """받은 사람 둘이 각자 의견을 쓴다 — 둘째는 첫째를 메모 없이 "직원 1"로 본다. 관리자 목록에도
+    메모가 없다."""
+    async with (
+        client_for(three) as a,
+        client_for(three) as b,
+        client_for(three) as c,
+        client_for(three) as adm,
+    ):
+        ha, hb, hc = (
+            await staff(a, OWNER_NO),
+            await staff(b, OTHER_NO),
+            await staff(c, THIRD_NO),
+        )
+        _, did = await _doc(a, ha)
+        await _share(a, ha, did, level="comment", memo="첫째 메모")
+        await _share(a, ha, did, number=THIRD_NO, level="comment", memo="둘째 메모")
+        url = f"/v1/shares/docs/{did}/comments"
+        await b.post(url, headers=hb, json={"item_key": "whole", "body": "첫째 의견"})
+        await c.post(url, headers=hc, json={"item_key": "whole", "body": "둘째 의견"})
+        as_c = [x["author_label"] for x in (await c.get(url)).json()["comments"]]
+        assert as_c == ["직원 1", "나"]
+        as_b = [x["author_label"] for x in (await b.get(url)).json()["comments"]]
+        assert as_b == ["나", "직원 2"]
+        as_owner = [x["author_label"] for x in (await a.get(url)).json()["comments"]]
+        assert as_owner == ["직원 1 (첫째 메모)", "직원 2 (둘째 메모)"]
+        for viewer in (b, c):
+            assert "메모" not in (await viewer.get(url)).text
+            assert "메모" not in (await viewer.get(f"/v1/shares/docs/{did}")).text
+        listed = (await adm.get(f"/v1/shares?doc_id={did}", headers=AUTH)).json()["shares"]
+        assert [(s["label"], s["memo"]) for s in listed] == [("직원 1", ""), ("직원 2", "")]
+        admin_view = (await adm.get(url, headers=AUTH)).json()["comments"]
+        assert [x["author_label"] for x in admin_view] == ["직원 1", "직원 2"]
+        mine = (await a.get(f"/v1/shares?doc_id={did}")).json()["shares"]
+        assert [s["memo"] for s in mine] == ["첫째 메모", "둘째 메모"]
+
+
+async def test_a_broken_shares_file_closes_sharing_instead_of_overwriting(app, tmp_path, caplog):
+    """운영 저장소(파일)가 깨지면 공유 경로는 409 안내, 공유받은 사람의 읽기는 닫히고, 기존 파일은
+    옆에 남는다(새로 덮어쓰지 않는다)."""
+    from rra.adapters.shares import FileShareStore
+
+    svc = app.state.api_context.services["shares"]
+    root = tmp_path / "share-files"
+    svc.store = FileShareStore(root)
+    async with client_for(app) as a, client_for(app) as b:
+        ha = await staff(a, OWNER_NO)
+        await staff(b, OTHER_NO)
+        _, did = await _doc(a, ha)
+        assert (await _share(a, ha, did)).status_code == 201
+        assert (await b.get(f"/v1/docs/{did}")).status_code == 200
+        (root / "shares.json").write_text('{"shares": 깨짐', encoding="utf-8")
+        with caplog.at_level(logging.WARNING):
+            r = await b.get("/v1/shares/received")
+        assert r.status_code == 409
+        assert r.json()["detail"] == "공유 정보를 읽지 못했습니다 — 관리자에게 알려 주십시오."
+        assert (await b.get(f"/v1/docs/{did}")).status_code == 404  # 접근은 닫힌다
+        assert (await _share(a, ha, did)).status_code == 409  # 쓰기 거절
+        assert (await a.get(f"/v1/shares?doc_id={did}")).status_code == 409
+        assert not (root / "shares.json").exists()
+        assert len(list(root.glob("shares.json.corrupt-*"))) == 1
+        project = (await a.get("/v1/projects")).json()["projects"][0]
+        assert "shares" not in project  # 과제 화면은 그 칸만 빠진다(500 아님)
+    assert "shares.store_corrupt kind=shares" in [r.getMessage() for r in caplog.records]

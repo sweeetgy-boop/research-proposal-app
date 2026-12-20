@@ -15,7 +15,7 @@ import { downloadBlob } from "@/features/plans/download";
 import { cn } from "@/lib/utils";
 import { downloadSharedHwpx, type SharedDocView, useComments, useSharedDoc } from "./api";
 import { CommentThread } from "./CommentThread";
-import { commentsByItem, openCount, READ_ONLY_NOTE, RECEIVED_PATH, splitItems, WHOLE_KEY } from "./model";
+import { ADMIN_NOTE, commentsByItem, openCount, OWNER_NOTE, READ_ONLY_NOTE, RECEIVED_PATH, splitItems, WHOLE_KEY } from "./model";
 import { ShareManager } from "./ShareManager";
 
 const card = "rounded-xl border bg-card p-4 shadow-card sm:p-5";
@@ -53,13 +53,23 @@ function Header({ view }: { view: SharedDocView }) {
   return (
     <header className={`${card} space-y-3`}>
       <div className="space-y-1">
-        <Eyebrow>SHARED DOCUMENT</Eyebrow>
+        <Eyebrow>{recipient ? "SHARED DOCUMENT" : view.role === "owner" ? "SHARING & COMMENTS" : "SHARED DOCUMENT · READ ONLY"}</Eyebrow>
         <h1 className="whitespace-pre-wrap break-words text-2xl font-bold tracking-tight">{view.doc.title || view.doc.kind_label}</h1>
         <p className="text-sm text-muted-foreground">
           {view.doc.kind_label}
           {view.role_label ? ` · ${view.role_label}` : ""}
         </p>
       </div>
+      {view.role === "owner" && (
+        <p className="rounded-lg border border-dashed px-3 py-2 text-sm" data-testid="owner-note">
+          {OWNER_NOTE}
+        </p>
+      )}
+      {view.role === "admin" && (
+        <p className="rounded-lg border border-dashed px-3 py-2 text-sm" data-testid="admin-note">
+          {ADMIN_NOTE}
+        </p>
+      )}
       {recipient && (
         <p className="flex items-start gap-2 rounded-lg border border-dashed px-3 py-2 text-sm" data-testid="read-only-note">
           <Eye className="mt-0.5 size-4 shrink-0" aria-hidden="true" />

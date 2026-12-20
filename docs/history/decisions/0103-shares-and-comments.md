@@ -51,12 +51,15 @@
   | comment | ○ | ○ | × | × | × |
   | edit_own_comment(고치기·지우기) | ○ | ○ | × | × | × |
   | edit_others_comment | × | × | × | × | × |
+  | delete_others_comment(남의 의견 지우기) | ○ | × | × | × | × |
   | resolve(해결·다시 열기) | ○ | × | × | × | × |
   | edit_body | ○ | × | × | ○(틀 규칙) | × |
   | manage(공유 만들기·바꾸기·거두기) | ○ | × | × | × | × |
 
   공유·의견 일은 사번 계정만 — 공용 계정이 주인인 문서도 본문 읽기·고치기(틀)만 남는다. 해결 표시가 붙은 의견은 다시 연 뒤에
-  고친다(`can_change_comment`). 받는 사람 확인 `check_target`(등록 안 됨·자기 자신·사번 계정 아님 → `ShareRejected`), 순번
+  고친다(`can_change_comment`). 문서 주인은 자기 문서에 달린 남의 의견을 **지울** 수 있다(부적절한 글을 내리는 자리 —
+  해결 표시와 관계없이, 화면은 확인 창을 거친다, `can_delete_comment`). 고치기는 여전히 아무도 남의 의견을 못 한다
+  (2026-12-21 검토 뒤 메인 결정). '보기만' 받은 사람도 다른 받은 사람의 의견을 "직원 n" 으로 읽는다(그대로 둔다). 받는 사람 확인 `check_target`(등록 안 됨·자기 자신·사번 계정 아님 → `ShareRejected`), 순번
   `seq_for`(전에 의견을 남긴 사람은 같은 순번, 거둔 사람의 순번은 남에게 다시 주지 않는다), 이름표 `author_label`("나"·
   "문서 작성자"·"직원 n"(+ 메모는 주인에게만)), 글 정리 `clean_comment`·`clean_memo`, 본문 항목 `body_items`, 알림 문구
   `notice_title`.
@@ -72,14 +75,25 @@
   (200, 알림 없음) 새 공유가 아니다.
 - 조립 `compose_ext/shares.py`(운영: `FileShareStore(parts.data_dir("shares"))` + `build_auth_store`, 가짜 모드: 메모리 +
   e2e 고정 계정 `ScriptedAuthStore`).
-- 문서가 지워지면: 받은 문서 목록을 읽을 때 문서가 없으면 그 문서의 공유·의견을 지운다(`drop_doc`). 지운 문서는 틀이 이미
-  열지 않는다(404).
+- 문서가 지워지면(정리 `ShareDesk.sweep`): 공유 목록의 문서와 의견 파일이 있는 문서(`ShareStorePort.comment_doc_ids`)를
+  모두 훑고, 문서 주인(공유의 `owner`·의견의 `doc_owner` — 문서는 주인을 옮기지 않는다, 모르면 `find_doc_owner`)의
+  저장소에 그 문서가 없으면 공유·의견을 지운다(`drop_doc`). 받은 문서 목록·주인의 공유 목록을 열 때는 늘, 과제 응답의
+  `shares` 칸(과제마다 불린다)에서는 `sweep_interval_seconds`(60) 에 한 번. 마지막 공유를 거둘 때도 그 문서를 확인한다.
+  의견 파일 600개·공유 300건 한 번 훑기 0.1초(시험은 1초 상한). 공유를 거둔 뒤 문서를 지운 경우·공유한 적 없는 문서에
+  주인만 의견을 남긴 경우도 정리된다(검토 재현 시험). 지운 문서는 틀이 이미 열지 않는다(404).
+- 깨진 저장 파일: `shares.json`·의견 파일이 JSON 이 아니거나 모양이 다르면 빈 목록으로 읽지 않는다(다음 저장이 기존 공유를
+  덮어쓰므로). 옆에 `<이름>.corrupt-<시각>` 으로 옮기고 `ShareStoreUnreadable` — 그 파일이 남아 있는 동안 그 파일의
+  읽기·쓰기는 닫힌다(공유 경로 409 "공유 정보를 읽지 못했습니다 — 관리자에게 알려 주십시오.", 공유받은 사람의 읽기는
+  404, 과제 화면은 그 칸만 빠짐). 의견 파일이 깨지면 그 문서의 의견만 닫힌다. 다른 디스크 오류(`OSError`)도 같은 예외(500
+  아님). 로그는 `shares.store_corrupt kind=shares|comments`·`shares.store_failed op=… error=<종류>` 뿐. 관리자가 옮긴 파일을
+  살펴 치우면 다시 열린다.
 
 ### REST (`entrypoints/api/ext/shares.py`) — 사번 계정·관리자만(공용 계정 403), 관리자는 읽기만
 - `POST /v1/shares {doc_id, staff_no, level, memo?}`(201 / 다시 공유 200, 422·429), `GET /v1/shares?doc_id=`(주인·관리자),
   `PATCH|DELETE /v1/shares/{id}`(주인), `GET /v1/shares/received`, `GET /v1/shares/docs/{doc_id}`(공유 보기 — 본문 항목·`can`),
   `GET|POST /v1/shares/docs/{doc_id}/comments`, `PATCH|DELETE …/comments/{id}`, `POST …/comments/{id}/resolve|reopen`.
   POST 는 모두 `/ai/` 없는 일반 요청(`guest_cap.FEATURE_PREFIXES` 에 `shares` 가 이미 있다).
+- 메모 이름은 공유한 사람(문서 주인)에게만 — 관리자가 보는 공유 목록·의견 이름표에도 없다.
 - 훅: `ctx.add_doc_access("shares", svc.readable)`, `ctx.add_project_field("shares", svc.project_summary)` — 과제 응답
   `project.shares = {문서 id: {shares, open_comments}}`(과제 주인·관리자, 공용 계정은 null).
 - 요청 모델 `SharesCreateIn`·`SharesPatchIn`·`SharesCommentIn`·`SharesCommentPatchIn`.
@@ -94,7 +108,7 @@
 
 ### 설정 `config/shares.yaml`
 `enabled`, `comment_max_chars`(2000), `max_shares_per_doc`(20), `max_comments_per_doc`(500), `memo_max_chars`(20),
-`lookup_failures_per_hour`(10).
+`lookup_failures_per_hour`(10), `sweep_interval_seconds`(60).
 
 ## 결과
 - 받은 사람은 지금 버전 본문·한글 파일만 읽고 고칠 수 없다(틀의 `read_doc` + 권한 표, 시험 둘 다).
@@ -109,6 +123,6 @@
 
 ## 남은 것
 - 제안서(run) 공유 — 소유자 격리가 깊어 이번 범위 밖.
-- 문서 지우기 때 바로 공유·의견을 지우는 훅(틀에 "문서 지움" 훅이 없다 — 지금은 받은 목록을 읽을 때 정리).
+- 문서 지우기 때 바로 공유·의견을 지우는 훅(틀에 "문서 지움" 훅이 없다 — 지금은 정리 `sweep`).
 - 백업 묶음에 `data/shares/` 넣기(`composition._FEATURE_BACKUP_DIRS` 한 줄 — 메인 몫).
 - 의견 글 안의 사번·이름은 거르지 않는다(사람이 쓴 글 — 화면이 안내하지 않는다).

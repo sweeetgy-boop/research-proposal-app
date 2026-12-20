@@ -31,6 +31,7 @@ EXPECTED = {
     "comment": {"owner", "commenter"},
     "edit_own_comment": {"owner", "commenter"},
     "edit_others_comment": set(),
+    "delete_others_comment": {"owner"},  # 부적절한 글을 내리는 자리 — 고치기는 여전히 아무도
     "resolve": {"owner"},
     "edit_body": {"owner", "admin"},  # 관리자는 과제 폴더 틀의 규칙(소유자와 같다) 그대로
     "manage": {"owner"},
@@ -91,6 +92,34 @@ def test_changing_a_comment(person, author, resolved, ok):
     viewer = {"commenter": B, "owner": OWNER, "viewer": A, "admin": "local", "stranger": A}[person]
     c = _comment(author, resolved_at="2026-12-21T00:00:00Z" if resolved else None)
     assert rules.can_change_comment(role, c, viewer=viewer, kind=kind) is ok
+
+
+@pytest.mark.parametrize(
+    ("person", "author", "resolved", "ok"),
+    [
+        ("commenter", B, False, True),  # 자기 의견
+        ("commenter", B, True, False),  # 해결 표시가 붙은 자기 의견 — 다시 연 뒤에
+        ("commenter", OWNER, False, False),  # 주인의 의견
+        ("commenter", A, False, False),  # 다른 받은 사람의 의견
+        ("owner", B, False, True),  # 주인은 남의 의견을 지울 수 있다
+        ("owner", B, True, True),  # 해결 표시와 관계없이
+        ("owner", OWNER, True, False),  # 자기 의견은 해결 전에만(고치기와 같은 조건)
+        ("viewer", B, False, False),
+        ("admin", B, False, False),
+        ("stranger", B, False, False),
+    ],
+)
+def test_deleting_a_comment(person, author, resolved, ok):
+    role, kind = PEOPLE[person]
+    viewer = {"commenter": B, "owner": OWNER, "viewer": A, "admin": "local", "stranger": A}[person]
+    c = _comment(author, resolved_at="2026-12-21T00:00:00Z" if resolved else None)
+    assert rules.can_delete_comment(role, c, viewer=viewer, kind=kind) is ok
+    assert not (author != viewer and rules.can_change_comment(role, c, viewer=viewer, kind=kind))
+
+
+def test_guest_owner_cannot_delete_others_comments():
+    role = rules.role_of(doc_owner="guest-e2e", viewer="guest-e2e", kind="guest", level=None)
+    assert not rules.can_delete_comment(role, _comment(B), viewer="guest-e2e", kind="guest")
 
 
 # ── 받는 사람 ───────────────────────────────────────────────

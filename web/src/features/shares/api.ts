@@ -76,7 +76,10 @@ export interface ShareCommentRow {
   updated_at: string;
   resolved: boolean;
   resolved_at: string | null;
+  /** 고치기 — 자기 의견만(해결 전). 남의 의견은 문서 주인도 고치지 못한다 */
   can_edit: boolean;
+  /** 지우기 — 자기 의견(해결 전), 문서 주인은 남의 의견도(부적절한 글을 내린다) */
+  can_delete: boolean;
   can_resolve: boolean;
 }
 

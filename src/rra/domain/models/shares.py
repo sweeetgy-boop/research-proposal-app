@@ -66,6 +66,8 @@ class ShareComment(BaseModel):
     item_key: str = Field(min_length=1, max_length=64)
     author: str = Field(min_length=1, max_length=64)  # 쓴 사람의 소유자 키
     author_seq: int = Field(default=0, ge=0, le=10_000)  # 0 = 문서 주인, n = "직원 n"
+    # 문서 주인의 소유자 키 — 공유를 모두 거둔 뒤에도 문서가 남아 있는지 싸게 확인하는 데 쓴다(정리)
+    doc_owner: str = Field(default="", max_length=64)
     body: str = Field(min_length=1, max_length=MAX_COMMENT)
     created_at: str = ""
     updated_at: str = ""
@@ -100,3 +102,6 @@ class SharesSettings(BaseModel):
     memo_max_chars: int = Field(default=20, ge=0, le=MAX_MEMO)  # 메모 이름 글자 수 상한
     # 등록되지 않은 사번을 넣은 횟수 — 한 시간에 이보다 많으면 잠시 막는다(사번 맞히기 방지)
     lookup_failures_per_hour: int = Field(default=10, ge=1, le=1000)
+    # 지워진 문서의 공유·의견 정리 — 과제 응답(과제마다 불린다)에서는 이 간격에 한 번만 훑는다.
+    # 받은 문서 목록·주인의 공유 목록에서는 늘 훑는다
+    sweep_interval_seconds: int = Field(default=60, ge=0, le=86_400)

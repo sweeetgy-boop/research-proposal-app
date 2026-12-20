@@ -142,3 +142,71 @@ async def test_received_skips_and_drops_missing_docs(tmp_path):
     assert d.received(OWNER) == [] and d.received(auth_policy.admin_principal()) == []
     docs.docs.clear()
     assert d.received(OTHER) == [] and d.store.shares() == []
+
+
+def _doc(i: int, user: str) -> WorkDoc:
+    return WorkDoc(id=f"d-{i:012x}", user=user, kind="report", title=f"지어낸 문서 {i}")
+
+
+async def test_sweep_is_cheap_at_six_hundred_docs(tmp_path):
+    """과제 600개 규모 — 의견 파일 600개(공유 300건)를 한 번 훑는 데 1초 안.
+    지워진 문서만 정리한다."""
+    import time as clock
+
+    from rra.domain.models.shares import Share, ShareComment
+
+    owner = DOC.user
+    docs = [_doc(i, owner) for i in range(600)]
+    store = FileShareStore(tmp_path / "shares")
+    for i, d in enumerate(docs):
+        store.save_comment(
+            ShareComment(doc_id=d.id, item_key="whole", author=owner, body="메모", doc_owner=owner)
+        )
+        if i % 2 == 0:
+            store.save_share(Share(doc_id=d.id, owner=owner, recipient="staff-bbbbbbbbbbbb", seq=1))
+    alive = Docs(*docs[:550])  # 50개는 지워졌다
+    d = ShareDesk(store, alive, AUTH, None, SharesSettings(), clock=lambda: "")
+    started = clock.perf_counter()
+    assert d.sweep(force=True) == 50
+    took = clock.perf_counter() - started
+    assert took < 1.0
+    assert len(store.comment_doc_ids()) == 550
+    assert {s.doc_id for s in store.shares()} <= {x.id for x in docs[:550]}
+
+
+async def test_project_field_sweeps_only_once_per_interval(tmp_path):
+    from rra.domain.models.project import DocLink, Project
+
+    now = [0.0]
+    docs = Docs(DOC)
+    d = ShareDesk(
+        FileShareStore(tmp_path / "shares"),
+        docs,
+        AUTH,
+        None,
+        SharesSettings(sweep_interval_seconds=60),
+        clock=lambda: "",
+        monotonic=lambda: now[0],
+    )
+    owner = d.role(DOC, OWNER)
+    await d.add_comment(owner, item_key="whole", body="메모")
+    project = Project(
+        id="p-aaaaaaaaaaaa",
+        user=DOC.user,
+        documents=[DocLink(doc_id=DOC.id, kind="report", source="doc")],
+    )
+    assert d.project_summary(project, OWNER) == {DOC.id: {"shares": 0, "open_comments": 1}}
+    docs.docs.clear()  # 문서가 지워졌다
+    now[0] = 30
+    d.project_summary(project, OWNER)
+    assert d.store.comment_doc_ids() == [DOC.id]  # 간격 안 — 아직 훑지 않는다
+    now[0] = 61
+    d.project_summary(project, OWNER)
+    assert d.store.comment_doc_ids() == []
+
+
+async def test_comments_carry_the_doc_owner_for_cheap_sweeps(tmp_path):
+    d = desk(tmp_path)
+    await d.share(d.role(DOC, OWNER), staff_no=OTHER_NO, level="comment")
+    c = await d.add_comment(d.role(DOC, OTHER), item_key="whole", body="의견")
+    assert c.doc_owner == DOC.user

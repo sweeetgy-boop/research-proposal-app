@@ -12,6 +12,14 @@ from typing import Protocol, runtime_checkable
 
 from rra.domain.models.shares import Share, ShareComment
 
+STORE_UNREADABLE = "공유 정보를 읽지 못했습니다 — 관리자에게 알려 주십시오."
+
+
+class ShareStoreUnreadable(RuntimeError):
+    """공유 목록이나 의견 파일을 읽거나 쓸 수 없다(깨진 파일·디스크 오류). 깨진 파일은 저장소가 옆에
+    `*.corrupt-<시각>` 으로 옮겨 두고, 관리자가 치울 때까지 그 파일의 읽기·쓰기는 이 예외로 닫힌다
+    (빈 목록으로 읽고 덮어써 기존 공유가 사라지는 일이 없게). 메시지에 내용·경로를 넣지 않는다."""
+
 
 @runtime_checkable
 class ShareStorePort(Protocol):
@@ -37,6 +45,11 @@ class ShareStorePort(Protocol):
 
     def delete_comment(self, doc_id: str, comment_id: str) -> bool:
         """그 의견을 지운다. 없으면 False."""
+        ...
+
+    def comment_doc_ids(self) -> list[str]:
+        """의견이 남아 있는 문서 id 들 — 지워진 문서의 의견을 정리할 때 훑는다(파일 이름만
+        읽는다)."""
         ...
 
     def drop_doc(self, doc_id: str) -> None:
