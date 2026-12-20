@@ -27,18 +27,34 @@
    - 개인정보(성명·직급·연락처)·날인·제안일자 칸은 점검·비교·내려받기 모두에서 빈칸.
 3. 보완 초안 `POST /v1/refine/{id}/ai/draft`(사용자가 눌렀을 때만, `cancel_on_disconnect`): 대상은 근거 부족·형식 문제가 있고
    원문 글이 있는 **여러 문장 칸만**(서식 순서, `max_draft_items` 8). AI(`parts.ask("refine")`, 프롬프트
-   `adapters/llm/prompts/refine.md`)에는 원문을 `<item key><s n>…</s><problem>…</problem></item>` 구획(꺾쇠를 바꾼 비신뢰 글)으로만
-   보낸다. JSON `{"items": [{"key", "sentences"}]}` 만 파싱. 문장마다 `rules/refine.drop_reason` — 허용 글 = 올린 원문 전체:
-   원문에 없는 수치(`numbers.unsupported_numbers`)·정책 이름(`grounding.ungrounded`)·기관 이름(접미사 "부·청·처·공단·공사·연구원·
-   위원회·재단·센터 …" 어절)·실적 낱말(특허·논문·수상·인증·실적·표창·선정)·출처 표현(원문에 출처 표현이 하나도 없을 때)·
-   내부 번호·기호가 든 문장은 **버린다**(버린 수를 항목·문서별로 보인다). 대상이 아닌 항목·빠진 항목의 글은 받지 않는다 —
-   빠진 항목은 규칙 안내("이 항목에 들어갈 내용: … 앱은 이 칸을 채우지 않습니다")만, 칸은 빈칸. AI 실패·형식 오류·AI 없음은
-   `draft.status = failed` + 사유, 초안 없이 규칙 점검 결과만. 다시 받으면 이전의 '받아들임' 결정은 지운다(원문 유지·직접 고침은 남김).
+   `adapters/llm/prompts/refine.md`)에는 원문을 기존 비신뢰 구획 `trust.untrusted_block`(`<doc id="항목 key">`, 줄마다 앱이 붙인
+   `[n]` 번호, 구획 태그 위조 무력화)으로만 보내고, 앱이 찾은 문제(규칙 문장 — 원문 글을 싣지 않는다)는 구획 밖에 둔다.
+   JSON `{"items": [{"key", "sentences"}]}` 만 파싱. 문장 검증 `rules/refine.drop_reason` — **허용 글 = 그 항목의 원문**
+   (현황의 "고장 12건 발생" 이 기대효과의 "고장 12건 감소" 를 허락하지 않게):
+   - 모양: 길이 400자·내부 번호·마크다운 기호·한자·가나.
+   - 지어낸 주장: 새 공용 규칙 `domain/rules/invented_claims.invented(text, allowed)`(아래) — 출처 구절·한글 수사·배수·같은
+     값·같은 단위 수치·기관/회사 이름(영문 약어·"○○와 협력" 포함)·정책·법령 이름·실적형 표현(최초·유일·최고 …).
+   - 실적 낱말(특허·논문·수상·인증·실적·표창·선정).
+   - 문장 수는 원문 문장 수의 2배(적어도 2)까지, 넘는 문장은 버린다.
+   - 대상이 아닌 항목·**원문 글이 없는 항목**(빠진 항목)의 글은 받지 않는다 — AI 가 대상 목록에 없는 key 를 내도,
+     대상에 든 key 라도 원문이 비었으면 버린다. 빠진 항목은 규칙 안내("이 항목에 들어갈 내용: … 앱은 이 칸을 채우지
+     않습니다")만, 칸은 빈칸.
+   버린 수를 항목·문서별로 보인다. AI 실패·형식 오류·AI 없음은 `draft.status = failed` + 사유, 초안 없이 규칙 점검 결과만.
+   다시 받으면 이전의 '받아들임' 결정은 지운다(원문 유지·직접 고침은 남김).
 4. 항목별 비교 `GET /v1/refine/{id}`(`rules/refine.view_items`): 항목마다 원문 | 보완 초안 | 문제 목록 + 결정 + 최종 글.
    결정 `PUT /v1/refine/{id}/decisions {base_version, decisions: {key: {choice: accept|keep|edit, value} | null}}` —
    `rules/refine.apply_decisions`(받아들이기는 초안이 있는 항목만, 직접 고침은 **원래 서식 규칙**으로 맞춘다 — 과제유형은 하나만,
    한 항목 2만 자) → `build_final`(받아들인 항목만 초안, 직접 고친 항목은 그 글, 나머지는 원문). 버전 불일치 409.
 5. 내려받기 `GET /v1/refine/{id}/hwpx`: `content.final` → 별지 제2호서식 한글 파일.
+
+### 지어낸 주장 검사 — 공용 규칙 `domain/rules/invented_claims.py` (#230 검토 보완)
+첫 판의 검사(`numbers.unsupported_numbers`·`grounding.ungrounded` + 원문 어딘가에 출처 낱말이 있으면 출처 표현 통과)는
+원문에 흔한 "내부 기준에 따라" 한 줄만 있어도 지어낸 출처("○○ 보고서에 따르면")·단위만 바꾼 수치("15,000" → "15,000건")·
+회사 이름("○○와 협력")을 통과시켰다(검토자 재현). 공용 `numbers.py`·`grounding.py` 는 다른 기능이 경고용으로 쓰므로 고치지
+않고, **버리는 용도의 더 엄격한 검사**를 새 파일로 두었다 — `invented(text, allowed) -> 갈래 | None`(`REASONS`: `source`·
+`korean_number`·`number`·`org`·`policy_name`·`superlative`), 갈래별 함수 `source_phrases`·`korean_numbers`·
+`unmatched_numbers`·`org_names`·`policy_names`·`superlatives` 도 내보낸다. 규칙은 그 파일 머리말에. 과하게 버리는 쪽을 택했지만
+허용 글에 그대로 있는 표현은 늘 통과한다(원문 그대로의 문장은 버려지지 않는다 — 시험 표 `tests/domain/test_invented_claims.py`).
 
 ### 내려받기 방식 — 기존 제안서 렌더러
 선택지: (1) 기존 제안서 렌더러(`HwpxRenderer`, 템플릿 모드 = 양식 원본에서 만든 `config/templates/proposal_korail.hwpx` 의 칸만
@@ -80,8 +96,9 @@
 문장 1개 버림 → 받아들이기 1·직접 고치기 1·원문 유지 1 → 한글 파일에는 받아들인 초안과 고친 글만, 개인정보·제안일자 빈칸.
 
 ## 남긴 것
+- 둘 이상 표시한 선택 칸: B1 공용 입구 수정(#233 — 그 칸만 빈칸 + `unclear`)이 아직 main 에 없어, 지금은 이 기능이 `lenient_spec`
+  으로 읽어 원문·비교 화면에 표시한 선택지를 그대로 보이고 형식 문제로 알린다. #233 이 들어오면 이 우회를 그 입구로 바꿀지
+  정한다(메인 결정 대기).
 - **[새 제안서로 이어 쓰기]는 만들지 않았다**(범위 밖).
-- B1 공용 입구(`proposal_values.from_lines` → `forms.normalize`)는 과제유형에 둘 이상 표시한 파일을 `FormValueError` 로 끝낸다 —
-  타당성 검토의 올리기는 그 파일에서 500 이 날 수 있다(이 기능은 `lenient_spec` 으로 피했다). B1 쪽 수정이 필요하다.
 - 근거 부족·기관 이름 검사는 어절 규칙이다 — 다른 뜻으로 쓰인 같은 낱말은 잡지 못하고, 과하게 버리는 쪽을 택했다.
 - 한/글로 내려받은 파일을 직접 열어 본 적은 없다(시험은 defusedxml 재파싱과 글자 대조, 시험용 양식으로 템플릿 모드 확인).
