@@ -1,0 +1,9 @@
+# 사용 실적 (ADR 0101) — 관리자 화면 /admin?tab=usage, GET /v1/admin/usage (관리자 토큰만).
+# 기간별 사용자 수·문서 종류별 작성 건수·기능별 사용 건수·오류·건의 건수를 건수만 보인다(사람별 내용 없음).
+# 새로 쌓는 기록은 없다 — 제안서·작업 문서·과제 파일, ② 선택 기록, 오류·건의 접수에서 센다.
+# 시험 계정(rra auth staff add --test)은 기본으로 빼고 센다. 끄면(enabled: false) 주소는 404, 탭이 숨는다.
+enabled: true
+default_days: 30        # 기간을 정하지 않으면 오늘까지 최근 며칠
+default_group: day      # 묶음 기본값 (day | week | month)
+max_days: 366           # 한 번에 볼 수 있는 최대 기간(일)
+memo_seconds: 60        # 읽은 기록을 다시 읽지 않는 시간(초) — 파일을 많이 읽는다

@@ -24,7 +24,10 @@ from typing import Any
 
 from rra.adapters.runs._fs import DIR_MODE, FILE_MODE, ensure_dir, read_json, write_json
 from rra.application.ports.auth import StaffImportResult
+from rra.domain.rules.auth_policy import STAFF_PSEUDONYM_HEX
 from rra.domain.rules.staff_roster import normalize_staff_no
+
+STAFF_OWNER_PREFIX = "staff-"  # auth_policy.run_user — `staff:` 의 `:` 가 `-` 로
 
 SECRET_BYTES = 32
 SCRYPT_N = 2**14
@@ -152,6 +155,18 @@ class FileAuthStore:
 
     def test_staff_count(self) -> int:
         return len(self._load_test())
+
+    def is_test_owner(self, owner_key: str) -> bool:
+        """소유자 키(`staff-<가명 12자>`, run 폴더 이름)가 시험 계정 사번의 것인가 — 사용 실적
+        집계(ADR 0101)가 시험 계정을 뺄 때 쓴다. 답은 참·거짓뿐(다이제스트를 내보내지 않는다)."""
+        if not isinstance(owner_key, str) or not owner_key.startswith(STAFF_OWNER_PREFIX):
+            return False
+        found = False
+        for h in self._load_test():  # 전부 비교 — is_test_staff 와 같은 방식
+            key = STAFF_OWNER_PREFIX + h.lower()[:STAFF_PSEUDONYM_HEX]
+            if secrets.compare_digest(key, owner_key):
+                found = True
+        return found
 
     def import_staff(
         self, staff_nos: Iterable[str], *, replace: bool = False, dry_run: bool = False
