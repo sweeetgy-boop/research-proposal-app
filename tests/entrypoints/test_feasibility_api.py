@@ -487,3 +487,61 @@ async def test_shared_doc_routes_refuse_these_kinds_when_the_feature_is_off(tmp_
             f"/v1/docs/{doc.id}", headers=h, json={"base_version": doc.version, "content": {"x": 1}}
         )
         assert r.status_code == 422
+
+
+async def test_upload_with_two_marks_is_201_with_that_item_unclear(client):
+    from tests.fakes_feasibility import PROPOSAL_LINES
+
+    h = await staff(client)
+    lines = [
+        ln.replace("기초연구(   )", "기초연구( ○ )") if ln.startswith("다. 과제유형") else ln
+        for ln in PROPOSAL_LINES
+    ]
+    r = await client.post(
+        "/v1/feasibility/files",
+        headers={**h, "content-type": "application/octet-stream"},
+        content=proposal_hwpx(lines),
+    )
+    assert r.status_code == 201, r.text
+    out = r.json()
+    assert out["unclear"] == [
+        {"key": "task_type", "title": "과제유형", "reason": "표시가 둘 이상이라 비웠습니다"}
+    ]
+    assert "과제유형" not in {f["title"] for f in out["found"]}
+    assert "과제유형" not in out["not_found"]
+    doc_id = out["doc"]["doc_id"]
+    doc = (await client.get(f"/v1/docs/{doc_id}", headers=h)).json()["doc"]
+    assert doc["content"]["upload"]["values"]["task_type"] == []
+    assert doc["content"]["upload"]["unclear"] == {"task_type": "multiple_marks"}
+    r = await client.post("/v1/feasibility/ai/review", headers=h, json={"upload_doc_id": doc_id})
+    assert r.status_code == 201
+    assert any("확인 필요" in n and "과제유형" in n for n in r.json()["review"]["notices"])
+
+
+async def test_screen_text_never_shows_internal_unclear_codes(client):
+    import json as _json
+
+    from tests.fakes_feasibility import PROPOSAL_LINES
+
+    h = await staff(client)
+    lines = [
+        ln.replace("기초연구(   )", "기초연구( ○ )") if ln.startswith("다. 과제유형") else ln
+        for ln in PROPOSAL_LINES
+    ]
+    up = await client.post(
+        "/v1/feasibility/files",
+        headers={**h, "content-type": "application/octet-stream"},
+        content=proposal_hwpx(lines),
+    )
+    doc_id = up.json()["doc"]["doc_id"]
+    review = await client.post(
+        "/v1/feasibility/ai/review", headers=h, json={"upload_doc_id": doc_id}
+    )
+    doc = (await client.get(f"/v1/docs/{doc_id}", headers=h)).json()["doc"]
+    screen = dict(doc["content"])
+    screen.pop("upload")  # 읽은 원자료(저장용 코드) — 화면 글이 아니다
+    for body in (up.json(), review.json(), screen):
+        text = _json.dumps(body, ensure_ascii=False)
+        assert "multiple_marks" not in text and "bad_value" not in text and "no_mark" not in text
+    notices = review.json()["review"]["notices"]
+    assert "확인 필요 — 과제유형: 표시가 둘 이상이라 비웠습니다" in notices

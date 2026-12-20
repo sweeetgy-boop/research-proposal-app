@@ -106,6 +106,8 @@ export interface UploadOut {
   doc: FeasDocBrief;
   found: FoundItem[];
   not_found: string[];
+  /** 확인 필요 — 제목은 찾았는데 값 꼴이 맞지 않아 그 칸만 비운 항목(표시가 둘 이상 등) */
+  unclear?: { key: string; title: string; reason: string }[];
   truncated: boolean;
 }
 
