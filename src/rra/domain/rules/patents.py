@@ -1127,6 +1127,8 @@ def edited_spec(
         refers = _int(item.get("refers"))
         if kind not in ("independent", "dependent"):
             raise GuardRejected(BAD_SHAPE)
+        if n == 1 and kind == "dependent":
+            raise GuardRejected(NO_INDEPENDENT)
         if kind == "dependent":
             if refers is None or not 1 <= refers < n:
                 raise GuardRejected(BAD_CLAIM.format(n=n))

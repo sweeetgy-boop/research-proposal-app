@@ -52,7 +52,9 @@ _SIGN_FULL = re.compile(rf"\s*({SIGN_PATTERN})\s*")
 # 괄호: (10) · (10a) · (100-1) · (10, 20) · （10） — 안에 부호만 있을 때
 _PAREN = re.compile(rf"[(（]\s*({SIGN_PATTERN}(?:\s*[,，、]\s*{SIGN_PATTERN})*)\s*[)）]")
 # 부호를 지운 글(수치 대조용) — 부호 괄호·도면 번호·서수·청구항 번호
-_FIGURE = re.compile(r"(?:도면?|figure|fig\.?)\s*\d{1,3}[a-zA-Z]?", re.IGNORECASE)
+_FIGURE = re.compile(
+    r"(?<![가-힣A-Za-z])(?:도면?|figure|fig\.?)\s*\d{1,3}[a-zA-Z]?(?![0-9%])", re.IGNORECASE
+)
 _ORDINAL = re.compile(r"제\s*\d{1,3}(?=\s*[가-힣])")
 _CLAIM_REF = re.compile(r"(?:청구항\s*\d{1,3}|제\s*\d{1,3}\s*항)")
 
