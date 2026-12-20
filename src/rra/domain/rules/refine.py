@@ -39,7 +39,7 @@ from rra.domain.models.refine import (
 )
 from rra.domain.rules import feasibility as feas_rules
 from rra.domain.rules import forms as form_rules
-from rra.domain.rules import grounding, style
+from rra.domain.rules import grounding, invented_claims, style
 from rra.domain.rules import numbers as num_rules
 from rra.domain.rules import proposal_values as pv
 from rra.domain.rules.doc_refs import has_internal_id
@@ -405,86 +405,28 @@ def draft_targets(report: CheckReport, original: Mapping[str, Any], limit: int) 
     return out[:limit]
 
 
-# 기관 이름처럼 보이는 어절 — 원문에 없으면 AI 문장을 버린다
-_ORG_SUFFIX = (
-    r"(?:부|청|처|공단|공사|연구원|연구소|위원회|협회|학회|대학교|대학|재단|진흥원|센터|본부"
-    r"|은행|공기업)"
-)
-# 어절 뒤 조사 (grounding 과 같은 꼴)
-_PARTICLE = (
-    r"(?:은|는|이|가|을|를|의|에|에서|에는|에도|에만|도|와|과|와의|과의|로|으로|로서|으로서|로써|으로써"
-    r"|로의|으로의|만|부터|까지|처럼|보다|이며|며|이고|고|이다|다|입니다|이라|라|인|이란|란|임|이자)"
-)
-_ORG = re.compile(rf"\A([가-힣A-Za-z]{{2,}}{_ORG_SUFFIX}){_PARTICLE}{{0,2}}\Z")
-_NOT_ORG: frozenset[str] = frozenset(
-    {
-        "내부",
-        "외부",
-        "일부",
-        "전부",
-        "세부",
-        "대부",
-        "상부",
-        "하부",
-        "중앙부",
-        "부분",
-        "대처",
-        "조처",
-        "출처",
-        "용처",
-        "요청",
-        "신청",
-        "민원처",
-        "보수공사",
-        "개량공사",
-        "건설공사",
-        "시설공사",
-        "공사기간",
-    }
-)
 # 실적을 나타내는 낱말 — 원문에 없으면 AI 문장을 버린다(실적을 지어내지 않는다)
 ACHIEVEMENT_TERMS: tuple[str, ...] = ("특허", "논문", "수상", "인증", "실적", "표창", "선정")
-
-
-def org_names(text: str) -> list[str]:
-    out: list[str] = []
-    for word in text.split():
-        word = word.strip("()[]{}<>,.;:!?'\"「」『』“”‘’·")
-        m = _ORG.match(word)
-        if m and m.group(1) not in _NOT_ORG and m.group(1) not in out:
-            out.append(m.group(1))
-    return out
-
-
-def _squeeze(text: str) -> str:
-    return "".join(text.split())
-
-
-DROP_NUMBER = "number"
-DROP_NAME = "name"
-DROP_ORG = "org"
-DROP_ACHIEVEMENT = "achievement"
-DROP_SOURCE = "source"
 DROP_SHAPE = "shape"
+DROP_ACHIEVEMENT = "achievement"
+# 그 밖의 갈래는 `invented_claims.REASONS`(source·korean_number·number·org·policy_name·superlative)
+DRAFT_LINES_FACTOR = 2  # 초안 문장 수 상한 = 원문 문장 수 × 2 (적어도 2)
 
 
 def drop_reason(text: str, allowed: Sequence[str]) -> str | None:
-    """AI 문장을 버려야 하는 이유(없으면 None). 허용 글 = 올린 원문 전체."""
+    """AI 문장을 버려야 하는 이유(없으면 None). 허용 글 = **그 항목의 원문**(`parse_draft` 가 준다).
+    모양(길이·내부 번호·기호·한자) → 지어낸 주장(`invented_claims.invented` — 출처·한글 수사·수치·
+    기관·정책 이름·실적형 표현) → 실적 낱말."""
     if not text or len(text) > MAX_DRAFT_SENTENCE_CHARS or has_internal_id(text):
         return DROP_SHAPE
     if foreign_script_chars(text) or _ODD_MARKS.search(text):
         return DROP_SHAPE
-    if num_rules.unsupported_numbers(text, allowed):
-        return DROP_NUMBER
-    if grounding.ungrounded(text, allowed):
-        return DROP_NAME
-    haystack = _squeeze(" ".join(allowed))
-    if any(_squeeze(o) not in haystack for o in org_names(text)):
-        return DROP_ORG
+    found = invented_claims.invented(text, allowed)
+    if found is not None:
+        return found
+    haystack = invented_claims.squash(" ".join(allowed))
     if any(term in text and term not in haystack for term in ACHIEVEMENT_TERMS):
         return DROP_ACHIEVEMENT
-    if SOURCE_MARKERS.search(text) and not any(SOURCE_MARKERS.search(t) for t in allowed):
-        return DROP_SOURCE
     return None
 
 
@@ -504,13 +446,13 @@ def parse_draft(
     targets: Sequence[str],
 ) -> tuple[dict[str, ItemDraft], int] | None:
     """AI 응답 객체 `{"items": [{"key": "...", "sentences": ["..."]}]}` → (항목 초안, 버린 문장 수).
-    객체가 아니면 None(형식 오류). 대상이 아닌 항목·빠진 항목의 글은 받지 않는다(버린 수에 든다)."""
+    객체가 아니면 None(형식 오류). 대상이 아닌 항목·원문 글이 없는 항목의 글은 받지 않는다(버린 수에
+    든다). 문장 검사의 허용 글은 **그 항목의 원문**이고, 문장 수는 원문의 2배(적어도 2)까지."""
     if not isinstance(data, Mapping):
         return None
     raw_items = data.get("items")
     if not isinstance(raw_items, list):
         return None
-    allowed = pv.all_texts(original)
     wanted = set(targets)
     out: dict[str, ItemDraft] = {}
     dropped = 0
@@ -523,16 +465,19 @@ def parse_draft(
         if not isinstance(key, str) or lines is None:
             dropped += 1
             continue
-        if key not in wanted or key in out:
+        source = lines_of(original.get(key))
+        # 대상이 아니거나 원문 글이 없는 항목(빠진 항목)은 받지 않는다 — AI 가 내용을 채우지 않는다
+        if key not in wanted or key in out or not source:
             dropped += len(lines) or 1
             continue
+        cap = max(2, DRAFT_LINES_FACTOR * len(source))
         kept: list[str] = []
         lost = 0
         for line in lines:
             text = " ".join(clean_sentence(line).split())
             if not text:
                 continue
-            if drop_reason(text, allowed) is not None:
+            if len(kept) >= cap or drop_reason(text, source) is not None:
                 lost += 1
                 continue
             if text not in kept:

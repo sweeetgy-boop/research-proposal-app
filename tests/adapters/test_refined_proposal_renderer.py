@@ -59,3 +59,21 @@ def test_renders_values_and_leaves_personal_cells_blank(tmp_path, template):
     assert "넣으면 안 되는 이름" not in text
     assert "2026" not in text  # 제안일자를 렌더 날짜로 채우지 않는다
     assert "{{" not in text
+
+
+@pytest.mark.parametrize("template", [False, True])
+def test_renderer_never_writes_personal_cells(tmp_path, template):
+    """개인정보 빈칸 둘째 겹 — `build_final` 을 거치지 않은 값이 와도 렌더러는 제안자 정보를 받지
+    않는다(proposer=None)."""
+    renderer, spec = _renderer(tmp_path, template)
+    values, _ = pv.from_lines(R.lenient_spec(spec), REFINE_LINES)
+    values = {
+        **values,
+        "proposer_name": "넣으면 안 되는 이름",
+        "proposer_rank": "넣으면 안 되는 직급",
+        "head_phone": "000-0000-0000",
+        "proposed_on": "2026. 12. 1.",
+    }
+    text = _text(renderer.render(values))
+    for leaked in ("넣으면 안 되는 이름", "넣으면 안 되는 직급", "000-0000-0000", "2026"):
+        assert leaked not in text

@@ -154,12 +154,14 @@ def test_draft_targets_skip_missing_items(spec, parsed):
     ("sentence", "reason"),
     [
         ("배수로 막힘이 연간 40건 발생함.", None),  # 원문 수치 그대로
-        ("배수로 막힘이 연간 55건 발생함.", R.DROP_NUMBER),
-        ("시험선로 정비계획에 반영함.", R.DROP_NAME),
-        ("시험기술진흥원과 함께 개발함.", R.DROP_ORG),
+        ("배수로 막힘이 연간 55건 발생함.", "number"),
+        ("시험선로 정비계획에 반영함.", "policy_name"),
+        ("시험기술진흥원과 함께 개발함.", "org"),
         ("관련 특허를 보유하고 있음.", R.DROP_ACHIEVEMENT),
-        ("현장 조사에 따르면 막힘이 잦음.", R.DROP_SOURCE),
+        ("현장 조사에 따르면 막힘이 잦음.", "source"),
         ("**강조한** 문장임.", R.DROP_SHAPE),
+        ("국내 최초로 배수 막힘을 감지함.", "superlative"),
+        ("배수로 막힘이 연간 40건으로 두 배 늘어남.", "korean_number"),
     ],
 )
 def test_drop_reason(parsed, sentence, reason):
@@ -284,3 +286,65 @@ def test_counts(spec, parsed):
     decisions = R.apply_decisions(spec, content, {"objective": {"choice": "accept"}})
     n = R.counts(content.model_copy(update={"decisions": decisions}))
     assert n["drafted"] == 1 and n["accepted"] == 1 and n["missing"] >= 2
+
+
+# ── 검토 보완 (#230 검토) ───────────────────────────────
+def test_draft_numbers_are_checked_against_the_same_item_only(spec, parsed):
+    """현황의 수치가 다른 항목(기대효과)의 수치를 허락하지 않는다."""
+    values = dict(parsed[0])
+    data = {
+        "items": [
+            {"key": "expected_management", "sentences": ["막힘이 연간 40건 줄어듦."]},
+            {"key": "tech_importance", "sentences": ["배수로 막힘이 연간 40건 발생하고 있음."]},
+        ]
+    }
+    items, dropped = R.parse_draft(
+        data, spec=spec, original=values, targets=["expected_management", "tech_importance"]
+    )
+    assert items["expected_management"].value is None and dropped == 1
+    assert items["tech_importance"].value == ["배수로 막힘이 연간 40건 발생하고 있음."]
+
+
+def test_draft_sentence_count_is_capped(spec, parsed):
+    many = [
+        "배수로 막힘이 잦음.",
+        "현장 점검은 사람이 걸어서 함.",
+        "점검을 함.",
+        "막힘이 잦음.",
+        "점검이 필요함.",
+        "현장 점검이 필요함.",
+    ]
+    items, dropped = R.parse_draft(
+        {"items": [{"key": "tech_importance", "sentences": many}]},
+        spec=spec,
+        original=parsed[0],
+        targets=["tech_importance"],
+    )
+    # 원문 2문장 → 4문장까지
+    assert len(items["tech_importance"].value) == 4 and dropped == 2
+
+
+def test_ai_cannot_fill_an_item_without_original_text(spec):
+    """정책적 중요도가 빈 원문 + AI 가 그 key 로 글을 냄 → 초안 없음."""
+    lines = [ln for ln in REFINE_LINES if ln != "- 안전 관리를 강화해야 한다."]
+    values, _ = pv.from_lines(R.lenient_spec(spec), lines)
+    assert values["policy_importance"] == []
+    items, dropped = R.parse_draft(
+        {"items": [{"key": "policy_importance", "sentences": ["안전 관리를 강화함."]}]},
+        spec=spec,
+        original=values,
+        targets=["policy_importance"],  # 대상에 들어 있어도
+    )
+    assert "policy_importance" not in items and dropped == 1
+
+
+def test_build_final_blanks_personal_cells_even_if_present(spec, parsed):
+    """개인정보 빈칸 첫째 겹 — 원문 값에 성명·연락처·제안일자가 있어도 최종 글은 빈칸."""
+    values = dict(parsed[0]) | {
+        "proposer_name": "지어낸 이름",
+        "proposer_phone": "000-0000",
+        "proposed_on": "2026. 12. 1.",
+    }
+    final = R.build_final(spec, values, None, {})
+    assert final["proposer_name"] == "" and final["proposer_phone"] == ""
+    assert final["proposed_on"] == ""
