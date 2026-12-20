@@ -1,0 +1,34 @@
+"""공유와 의견 (ADR 0103) — 작업 문서를 사번 계정 사용자에게 보기만·의견 쓰기로 공유하고, 항목별
+의견과
+해결 표시를 단다. 받은 사람은 본문을 고칠 수 없다.
+
+스위치는 `config/shares.yaml enabled`. 저장은 `data/shares/`(가짜 모드는 메모리), 받는 사람 확인은
+로그인
+저장소(`AuthStorePort.verify_staff` — 로그인과 같은 정규화·HMAC, 가짜 모드는 e2e 고정 계정), 알림은
+`parts.notifier`. AI 를 부르지 않는다. 과제 폴더(작업 문서)에 기댄다 — 과제 폴더가 꺼지면 함께
+꺼진다.
+"""
+
+from __future__ import annotations
+
+
+def build(parts):
+    from rra.application.services.share_desk import ShareDesk
+    from rra.domain.models.shares import SharesSettings
+
+    cfg = parts.feature_config("shares", SharesSettings)
+    if not cfg.enabled:
+        return None
+    if parts.fake:
+        from rra.adapters.fake.auth import ScriptedAuthStore
+        from rra.adapters.fake.shares import MemoryShareStore
+
+        store, auth = MemoryShareStore(), ScriptedAuthStore()
+    else:
+        from rra.adapters.shares import FileShareStore
+        from rra.composition import build_auth_store
+
+        store, auth = FileShareStore(parts.data_dir("shares")), build_auth_store(parts.settings)
+    return ShareDesk(
+        store, parts.projects, auth, parts.notifier, cfg, clock=parts.clock, forms=parts.forms
+    )

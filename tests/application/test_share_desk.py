@@ -1,0 +1,145 @@
+"""공유와 의견 창구 (ADR 0103) — 파일 저장소 + 가짜 로그인 저장소·문서·알림으로. 사번 원문이 저장
+파일에
+남지 않는다, 알림이 깨져도 공유·의견은 된다, 받는 사람의 순번. 자료는 지어낸 것."""
+
+from __future__ import annotations
+
+import pytest
+
+from rra.adapters.fake.auth import FAKE_STAFF, ScriptedAuthStore
+from rra.adapters.shares import FileShareStore
+from rra.application.ports import DocNotFound
+from rra.application.services.share_desk import ShareDesk, ShareForbidden
+from rra.domain.models import Principal
+from rra.domain.models.project import WorkDoc
+from rra.domain.models.shares import SharesSettings
+from rra.domain.rules import auth_policy
+from rra.domain.rules.shares import ShareRejected
+
+OWNER_NO, OTHER_NO = FAKE_STAFF
+AUTH = ScriptedAuthStore()
+
+
+def who(number: str) -> Principal:
+    return auth_policy.staff_principal(AUTH.verify_staff(number))
+
+
+OWNER, OTHER = who(OWNER_NO), who(OTHER_NO)
+DOC = WorkDoc(
+    id="d-aaaaaaaaaaaa",
+    user=auth_policy.run_user(OWNER),
+    kind="report",
+    title="지어낸 보고서",
+    content={"values": {}},
+)
+
+
+class Docs:
+    def __init__(self, *docs: WorkDoc) -> None:
+        self.docs = {d.id: d for d in docs}
+
+    def get_doc(self, user: str, doc_id: str, version=None) -> WorkDoc:
+        doc = self.docs.get(doc_id)
+        if doc is None or doc.user != user:
+            raise DocNotFound(doc_id)
+        return doc
+
+
+class Notifier:
+    def __init__(self, broken: bool = False) -> None:
+        self.sent: list = []
+        self.broken = broken
+
+    async def notify(self, n):
+        if self.broken:
+            raise RuntimeError("알림 고장")
+        self.sent.append(n)
+        return []
+
+
+def desk(tmp_path, notifier=None, docs=None) -> ShareDesk:
+    return ShareDesk(
+        FileShareStore(tmp_path / "shares"),
+        docs or Docs(DOC),
+        AUTH,
+        notifier,
+        SharesSettings(),
+        clock=lambda: "2026-12-21T00:00:00+00:00",
+    )
+
+
+async def test_staff_numbers_never_reach_the_files(tmp_path):
+    notifier = Notifier()
+    d = desk(tmp_path, notifier)
+    owner = d.role(DOC, OWNER)
+    share, created = await d.share(owner, staff_no=OTHER_NO, level="comment", memo="검토")
+    assert created and share.recipient == auth_policy.run_user(OTHER) and share.seq == 1
+    r = d.role(DOC, OTHER)
+    assert r.role == "commenter" and d.readable(DOC, OTHER) and not d.readable(DOC, OWNER)
+    await d.add_comment(r, item_key="whole", body="좋습니다")
+    await d.resolve(owner, d.store.comments(DOC.id)[0].id, resolved=True)
+    assert [n.user for n in notifier.sent] == [share.recipient, DOC.user, share.recipient]
+    assert {n.kind for n in notifier.sent} == {"share"} and {n.actor for n in notifier.sent} == {
+        DOC.user,
+        share.recipient,
+    }
+    dump = "".join(p.read_text(encoding="utf-8") for p in tmp_path.rglob("*.json"))
+    assert dump and OTHER_NO not in dump and OTHER_NO.replace("-", "") not in dump
+    assert OWNER_NO not in dump
+
+
+async def test_a_broken_notifier_does_not_fail_the_share(tmp_path):
+    d = desk(tmp_path, Notifier(broken=True))
+    share, created = await d.share(d.role(DOC, OWNER), staff_no=OTHER_NO, level="view")
+    assert created and d.store.shares() == [share]
+
+
+async def test_only_the_owner_manages_and_resolves(tmp_path):
+    d = desk(tmp_path)
+    owner = d.role(DOC, OWNER)
+    share, _ = await d.share(owner, staff_no=OTHER_NO, level="comment")
+    other = d.role(DOC, OTHER)
+    with pytest.raises(ShareForbidden):
+        await d.share(other, staff_no=OWNER_NO, level="view")
+    with pytest.raises(ShareForbidden):
+        d.update_share(other, share.id, level="view")
+    with pytest.raises(ShareForbidden):
+        d.revoke(other, share.id)
+    c = await d.add_comment(other, item_key="whole", body="의견")
+    with pytest.raises(ShareForbidden):
+        await d.resolve(other, c.id, resolved=True)
+    admin = d.role(DOC, auth_policy.admin_principal())
+    assert admin.role == "admin" and admin.can("read") and not admin.can("comment")
+    with pytest.raises(ShareForbidden):
+        await d.share(admin, staff_no=OTHER_NO, level="view")
+    guest = d.role(DOC, auth_policy.guest_principal("e2e"))
+    assert guest.role == "none" and not d.readable(DOC, auth_policy.guest_principal("e2e"))
+
+
+async def test_limits_and_returning_recipients(tmp_path):
+    d = desk(tmp_path)
+    d.settings = SharesSettings(max_shares_per_doc=1, max_comments_per_doc=10)
+    owner = d.role(DOC, OWNER)
+    first, _ = await d.share(owner, staff_no=OTHER_NO, level="comment")
+    d.auth = type("Auth", (), {"verify_staff": staticmethod(lambda n: "c" * 64)})()
+    with pytest.raises(ShareRejected, match="1명까지"):
+        await d.share(owner, staff_no="X-1", level="view")
+    d.auth = AUTH
+    await d.add_comment(d.role(DOC, OTHER), item_key="whole", body="남긴 의견")
+    d.revoke(owner, first.id)
+    again, created = await d.share(owner, staff_no=OTHER_NO, level="view")
+    assert created and again.seq == first.seq  # 전에 의견을 남긴 사람은 같은 "직원 n"
+    for i in range(9):
+        await d.add_comment(owner, item_key="whole", body=f"의견 {i}")
+    with pytest.raises(ShareRejected, match="10건까지"):
+        await d.add_comment(owner, item_key="whole", body="하나 더")
+
+
+async def test_received_skips_and_drops_missing_docs(tmp_path):
+    docs = Docs(DOC)
+    d = desk(tmp_path, docs=docs)
+    await d.share(d.role(DOC, OWNER), staff_no=OTHER_NO, level="view")
+    assert [x.doc.id for x in d.received(OTHER)] == [DOC.id]
+    assert d.received(OWNER) == [] and d.received(auth_policy.admin_principal()) == []
+    docs.docs.clear()
+    assert d.received(OTHER) == [] and d.store.shares() == []
