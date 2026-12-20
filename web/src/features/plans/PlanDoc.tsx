@@ -290,7 +290,7 @@ export default function PlanDoc() {
       ) : (
         <>
           <ProblemBanner error={forms.error} />
-          <PlanView key={doc.version} doc={doc} sections={sections} />
+          <PlanView doc={doc} sections={sections} />
         </>
       )}
     </div>
