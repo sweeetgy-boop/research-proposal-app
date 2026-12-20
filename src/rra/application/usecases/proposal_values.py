@@ -52,7 +52,7 @@ class ProposalValues:
         if status is not None and status not in rules.DRAFT_READY:
             raise ProposalNotReady(run_id)
         req = await self.runs.load_request(user, run_id)
-        values = rules.from_draft(
+        values, unclear = rules.read_draft(
             self.spec,
             list(view.sections),
             request=req,
@@ -65,5 +65,6 @@ class ProposalValues:
             values=values,
             title=rules.item_text(values, "title"),
             run_id=run_id,
+            unclear=unclear,
             version=int(getattr(view, "version", 1) or 1),
         )

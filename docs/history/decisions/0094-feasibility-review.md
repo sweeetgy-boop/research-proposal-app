@@ -145,3 +145,14 @@ AI 의견, 서식 칸 고치기 — **[저장] 때만 저장**·한글 파일 �
 - 올린 파일의 표 구조(칸 위치)는 읽지 않는다 — 글줄과 제목으로만. 제목이 양식과 크게 다르면 `not_found` 로 남는다.
 - 검토서의 다른 사람 공유·검토자 서명은 없다(C1 공유가 들어오면 `add_doc_access` 로).
 - 원본 양식으로 채운 한글 파일을 한/글로 직접 열어 본 적은 없다(시험은 defusedxml 재파싱과 칸 글자 대조).
+
+## 덧붙임 (2026-12-21, fix/proposal-values-choice) — 값 꼴이 맞지 않는 칸은 그 칸만 빈칸 + 확인 필요
+올린 HWPX 에서 하나만 고르는 칸(과제유형)에 표시가 둘 이상이면 `forms.normalize` 가 `FormValueError` 를 내고 그것이
+`ProposalUnreadable` 로 바뀌지 않아 `POST /v1/feasibility/files` 가 500 이 날 수 있었다. 이제 파일 전체를 거절하지 않고
+`domain/rules/proposal_values.normalize_lenient` 가 **그 칸만 빈칸**으로 두고 `ParsedProposal.unclear`({항목 key: 사유 코드} —
+`multiple_marks` 하나만 고르는 칸에 표시가 둘 이상 / `bad_value` 그 밖의 값 꼴 오류, 화면 문구 `UNCLEAR_LABELS`)에 적는다.
+`not_found`(제목을 못 찾음)와 겹치지 않는다. 올린 파일은 `read_lines(spec, lines) -> LinesRead(values, not_found, unclear)`
+(종전 `from_lines` 는 (values, not_found) 그대로 — 예외 없이 빈칸), 앱 제안서는 `read_draft(...) -> (values, unclear)`
+(`from_draft` 는 values 그대로)로 같은 규칙을 쓰고 `ProposalValues` 도 `unclear` 를 채운다. 올리기 응답에
+`unclear: [{key, title, reason}]`, 검토서 안내에 "확인 필요 — 그 칸만 비웠습니다: 과제유형(표시가 둘 이상이라 비웠습니다)",
+화면 읽은 항목 미리보기에 "확인 필요: …" 줄.

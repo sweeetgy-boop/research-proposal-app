@@ -179,6 +179,16 @@ def register(app, ctx) -> None:
             "doc": _brief(owner, created.doc),
             "found": found,
             "not_found": not_found,
+            # 확인 필요 — 제목은 찾았는데 값 꼴이 맞지 않아 그 칸만 비운 항목(표시가 둘 이상 등)
+            "unclear": [
+                {
+                    "key": k,
+                    "title": s.title,
+                    "reason": pv.UNCLEAR_LABELS.get(code, pv.UNCLEAR_LABELS[pv.UNCLEAR_VALUE]),
+                }
+                for k, code in created.parsed.unclear.items()
+                if (s := svc.proposal_spec.section(k))
+            ],
             "truncated": created.parsed.truncated,
         }
 

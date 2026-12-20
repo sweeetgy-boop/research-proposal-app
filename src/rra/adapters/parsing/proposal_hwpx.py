@@ -76,11 +76,13 @@ class SandboxProposalReader:
         if not isinstance(text, str):
             raise ProposalUnreadable("unreadable")
         lines = text.splitlines()
-        values, not_found = rules.from_lines(self.spec, lines)
+        found = rules.read_lines(self.spec, lines)  # 꼴이 맞지 않는 칸은 빈칸 + unclear (예외 없음)
+        values = found.values
         return ParsedProposal(
             origin="upload",
             values=values,
-            not_found=not_found,
+            not_found=found.not_found,
+            unclear=found.unclear,
             title=rules.item_text(values, "title"),
             line_count=len(lines),
             truncated=bool(out.get("truncated")),

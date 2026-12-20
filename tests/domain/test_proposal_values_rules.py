@@ -308,3 +308,50 @@ def test_remarks_alone_are_not_a_proposal_body(spec):
     assert values["overlap_review"] == [] and not pv.has_body(spec, values)
     values, _ = pv.from_lines(spec, ["가. 연구과제명 : 제목", "5. 특이사항 : 유사 과제 검토함."])
     assert values["overlap_review"] == ["유사 과제 검토함."] and not pv.has_body(spec, values)
+
+
+# ── 값 꼴이 맞지 않는 칸 — 그 칸만 빈칸 + 확인 필요 ───────
+def test_two_marks_on_a_single_choice_blank_only_that_item(spec):
+    found = pv.read_lines(
+        spec,
+        [
+            "가. 연구과제명 : 시험 과제",
+            "다. 과제유형(해당사항에 체크) : 기초연구( ○ ), 응용연구( ○ ), 개발연구(   )",
+            "나. 연구목적",
+            "목적 문장.",
+        ],
+    )
+    assert found.values["task_type"] == [] and found.unclear == {"task_type": pv.UNCLEAR_MULTIPLE}
+    assert "task_type" not in found.not_found  # 제목은 찾았다 — '못 찾음' 과 따로
+    assert found.values["objective"] == ["목적 문장."] and found.values["title"] == "시험 과제"
+    values, not_found = pv.from_lines(spec, ["다. 과제유형 : 기초연구( ○ ), 개발연구( V )"])
+    assert values["task_type"] == []  # 종전 모양도 예외 없이 빈칸
+
+
+def test_normalize_lenient_blanks_any_bad_value(spec):
+    raw = {
+        "task_type": ["basic", "applied"],
+        "utilization_methods": ["manual", "no_such_option"],
+        "method": ["줄"] * 401,  # 문장 수 상한(400) 초과
+        "title": {"꼴": "틀림"},
+        "objective": ["목적."],
+        "unknown_key": "버린다",
+    }
+    values, unclear = pv.normalize_lenient(spec, raw)
+    assert unclear == {
+        "task_type": pv.UNCLEAR_MULTIPLE,
+        "utilization_methods": pv.UNCLEAR_VALUE,
+        "method": pv.UNCLEAR_VALUE,
+        "title": pv.UNCLEAR_VALUE,
+    }
+    assert values["task_type"] == [] and values["method"] == [] and values["title"] == ""
+    assert values["objective"] == ["목적."] and set(values) == set(spec.keys())
+    assert set(pv.UNCLEAR_LABELS[c] for c in unclear.values()) <= set(pv.UNCLEAR_LABELS.values())
+
+
+def test_app_proposal_uses_the_same_rule(spec):
+    many = sec("method", *[f"문장 {i}." for i in range(401)])
+    values, unclear = pv.read_draft(spec, [sec("title", "제목"), many, sec("objective", "목적.")])
+    assert unclear == {"method": pv.UNCLEAR_VALUE} and values["method"] == []
+    assert values["objective"] == ["목적."]
+    assert pv.from_draft(spec, [many])["method"] == []  # 예외 없음
