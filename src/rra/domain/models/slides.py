@@ -58,6 +58,7 @@ APP_ORDER_NOTICE = "규정에 정한 순서 없음 — 앱의 구성"
 KICKOFF_ORDER_NOTICE = "세칙 제27조 제1항의 항목 순서"
 NO_RESULTS = "문서에 아직 결과가 없습니다 — 직접 채워 주십시오"
 NO_CONTENT = "문서에 아직 이 내용이 없습니다 — 직접 채워 주십시오"
+LONG_DOC = "문서 글이 길어 옮기지 않았습니다 — 직접 채워 주십시오"
 PRESENTER_FIELDS: tuple[str, ...] = ("발표자", "부서")  # 늘 빈칸 — 내려받은 파일에서 직접 적는다
 
 MAX_BULLETS = 8  # 슬라이드 하나의 글머리 상한(사람이 고칠 때)

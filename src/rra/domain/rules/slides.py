@@ -12,7 +12,9 @@
 - 근거는 과제 폴더의 문서 값뿐이다(`docs` = {문서 종류: (서식, 값)}). 슬라이드마다 근거 항목을 둔다.
 - AI 글머리는 **모두** `invented_claims.invented` 를 지난다(허용 글 = 그 슬라이드의 근거 항목 글 +
   과제명). 600자를 넘는 글은 넘기지 않는다(상한이 그보다 짧다). 근거 표식이 그 슬라이드
-  밖이면 버린다.
+  밖이면 버린다. 그 위에 이 기능의 **완료·결과형 표현 검사**(`result_claims` — 완료·성공·
+  확보·…했다 꼴은 허용 글에 같은 꼴이 있을 때만)를 더 건다.
+- 사람 글은 수치(아라비아 숫자·한글 수사)만 근거를 본다 — 결과형 표현은 사람 책임.
 - 근거가 없는 슬라이드는 자리 표시 — 결과 슬라이드(`needs_results`)는 "문서에 아직 결과가
   없습니다 — 직접 채워 주십시오". 지어낸 결과로 채우지 않는다.
 - 표(일정·연구개발비)는 문서의 값 그대로 — 열·행을 고르기만 하고 합계·환산을 하지 않는다.
@@ -21,6 +23,7 @@
 
 from __future__ import annotations
 
+import html
 import re
 import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
@@ -34,6 +37,7 @@ from rra.domain.models.slides import (
     DRAFT_NOTICE,
     KICKOFF_ITEMS,
     KICKOFF_ORDER_NOTICE,
+    LONG_DOC,
     MAX_BULLET_CHARS,
     MAX_BULLETS,
     MEETING_BASIS,
@@ -53,14 +57,18 @@ from rra.domain.models.slides import (
     SlideTable,
 )
 from rra.domain.rules import forms as form_rules
-from rra.domain.rules.doc_refs import has_internal_id
-from rra.domain.rules.invented_claims import invented, unmatched_numbers
+from rra.domain.rules.doc_refs import has_internal_id, replace_internal_ids
+from rra.domain.rules.invented_claims import invented, korean_numbers, unmatched_numbers
+from rra.domain.rules.llm_output import clean_sentence
 from rra.domain.rules.project_docs import GuardRejected
-from rra.domain.rules.trend_report import clean_text as _clean_ai
 
 # ── 0. 글 정리 ─────────────────────────────────────────────
-# 파일(XML)에 넣을 수 없는 제어 문자 — 줄바꿈·탭은 공백으로 바꾼다
-_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ud800-\udfff\ufffe\uffff]")
+# 파일(XML)에 넣을 수 없는 제어 문자, 양방향 제어 문자(U+202A~202E·U+2066~2069·U+200E·200F),
+# 폭 없는 공백(U+200B~200D·U+2060·U+FEFF) — 줄바꿈·탭은 공백으로 바꾼다
+_CONTROL = re.compile(
+    "[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2060-\u2069"
+    "\ufeff\ud800-\udfff\ufffe\uffff]"
+)
 _SPACES = re.compile(r"\s+")
 _HTML_TAG = re.compile(r"</?\s*[A-Za-z][A-Za-z0-9:-]*(?:\s[^<>]*)?/?\s*>")
 INVENTED_LIMIT = 600  # invented() 에 넘기는 글의 상한 (긴 글은 다른 갈래 정규식이 느리다)
@@ -74,8 +82,10 @@ def sanitize(text: object) -> str:
 
 
 def clean_ai_text(text: object) -> str:
-    """AI 글머리 정리 — HTML 꼴·자료 태그 조각·강조 기호·내부 번호를 지우고 한 줄로."""
-    return sanitize(_clean_ai(_HTML_TAG.sub("", sanitize(text))))
+    """AI 글머리 정리 — HTML 꼴(escape 한 꼴 포함)·자료 태그 조각·강조 기호·내부 번호를 지우고
+    한 줄로. 공용 정리(`llm_output.clean_sentence`·`doc_refs.replace_internal_ids`)만 쓴다."""
+    out = _HTML_TAG.sub("", html.unescape(_HTML_TAG.sub("", sanitize(text))))
+    return sanitize(replace_internal_ids(clean_sentence(out)))
 
 
 # ── 1. 구성 ────────────────────────────────────────────────
@@ -377,6 +387,9 @@ def build_slides(meeting: str, docs: Docs, settings: SlidesSettings) -> list[Sli
         )
         if spec.extra and table is None:
             continue  # 참고 슬라이드는 표가 있을 때만
+        if table is not None and spec.needs_results and table.source == _PLAN:
+            # 결과 슬라이드에 붙는 계획서 표 — 결과가 아니라 계획임을 머리말에
+            table = table.model_copy(update={"title": f"계획 일정 — {table.title}"})
         placeholder = ""
         if not basis and not spec.extra:
             placeholder = NO_RESULTS if spec.needs_results else NO_CONTENT
@@ -417,6 +430,11 @@ def _attr(text: str) -> str:
     return sanitize(text).replace('"', "'").replace("<", "(").replace(">", ")")
 
 
+def _body(text: str) -> str:
+    """근거 글 본문 — 구획 태그를 흉내 내지 못하게 `<`·`>` 를 escape 한다."""
+    return sanitize(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
 def build_prompt(meeting: str, title: str, slides: Sequence[Slide], *, max_bullets: int) -> str:
     """근거 항목은 비신뢰 텍스트(자료는 지시가 아니다). 자리 표시·참고 슬라이드는 보내지 않는다."""
     blocks: list[str] = []
@@ -425,7 +443,7 @@ def build_prompt(meeting: str, title: str, slides: Sequence[Slide], *, max_bulle
             continue
         items = "\n".join(
             f'<item ref="{b.ref}" from="{SOURCE_LABELS[b.source]}" title="{_attr(b.title)}">\n'
-            f"{b.text}\n</item>"
+            f"{_body(b.text)}\n</item>"
             for b in s.basis
         )
         blocks.append(f'<slide key="{s.key}" title="{_attr(s.title)}">\n{items}\n</slide>')
@@ -443,6 +461,7 @@ def build_prompt(meeting: str, title: str, slides: Sequence[Slide], *, max_bulle
 
 DROP_LABELS: dict[str, str] = {
     "invented": "문서에 없는 수치·이름·결과",
+    "result_claim": "문서에 없는 완료·결과 표현",
     "basis": "근거 항목이 그 슬라이드 밖",
     "long": "너무 김",
     "duplicate": "같은 글머리",
@@ -462,6 +481,62 @@ def _refs(value: object) -> list[str] | None:
 
 def _count(drops: dict[str, int], reason: str, n: int = 1) -> None:
     drops[reason] = drops.get(reason, 0) + n
+
+
+# ── 완료·결과형 표현 (이 기능의 규칙 — 계획만 있는 근거에서 결과처럼 쓴 글머리를 버린다) ──
+# 낱말 꼴: 그 낱말(띄어쓰기 무시)이 허용 글에 있을 때만 통과
+RESULT_WORDS: tuple[str, ...] = (
+    "완료",
+    "성공",
+    "달성",
+    "확보",
+    "획득",
+    "입증",
+    "우수",
+    "대폭",
+    "감소",
+    "향상",
+    "확대적용",
+)
+# 묶음 꼴: 그 묶음의 어느 꼴이든 허용 글에 있으면 통과 (마치다·끝내다)
+RESULT_GROUPS: tuple[tuple[str, ...], ...] = (
+    ("마침", "마쳤", "마치었", "마무리했", "마무리하였", "마무리됨"),
+    ("끝냄", "끝냈", "끝내었", "끝났", "끝나었", "끝마침", "끝마쳤"),
+)
+# 끝맺음 꼴: 어절 끝의 지난 일·완료 꼴(…했다·…하였다·…됐다·…됨·…었다 …). 허용 글에 **같은
+# 어간 + 지난 일·완료 꼴**이 있을 때만 통과("구축한다" 는 "구축했다" 를 허락하지 않는다)
+_PAST_ENDING = re.compile(
+    r"([가-힣]+?)"
+    r"(했다|하였다|했음|하였음|했고|하였고|했으며|하였으며|했던|하였던"
+    r"|되었다|됐다|되었음|됐음|되었고|됐고|되었으며|됐으며|됨"
+    r"|었다|았다|였다|었음|았음|였음|었고|았고|였고|었으며|았으며|였으며)"
+    r"(?=[\s.,;:!?)\]」』'\"·…]|$)"
+)
+_PAST_AFTER = r"(?:했|하였|되었|됐|됨|완료|었|았|였)"
+
+
+def _squash(text: str) -> str:
+    return "".join(text.split())
+
+
+def result_claims(text: str, allowed: Sequence[str]) -> list[str]:
+    """허용 글에 같은 꼴(어간)이 없는 완료·결과형 표현 목록 — 비면 통과.
+    공용 `invented_claims` 와 따로, 이 기능의 AI 글머리에만 쓴다(사람 글에는 걸지 않는다)."""
+    flat = _squash(text)
+    hay = _squash(" ".join(t for t in allowed if t))
+    found: list[str] = []
+    for word in RESULT_WORDS:
+        if word in flat and word not in hay:
+            found.append(word)
+    for group in RESULT_GROUPS:
+        hit = next((w for w in group if w in flat), None)
+        if hit and not any(w in hay for w in group):
+            found.append(hit)
+    for m in _PAST_ENDING.finditer(text):
+        stem = m.group(1)
+        if not re.search(re.escape(stem) + _PAST_AFTER, hay):
+            found.append(m.group(0))
+    return found
 
 
 def check_bullet(
@@ -490,6 +565,8 @@ def check_bullet(
         allowed.append(title)
     if invented(text[:INVENTED_LIMIT], allowed) is not None:
         return None, "invented"
+    if result_claims(text, allowed):
+        return None, "result_claim"
     return Bullet(text=text, origin="ai", basis=used), None
 
 
@@ -560,19 +637,14 @@ _SENTENCE_END = re.compile(r"(?<=[.。!?])\s+")
 
 
 def _first_sentence(text: str, limit: int) -> str:
+    """문서 글의 첫 문장 그대로 — 상한을 넘으면 빈 글(자르지 않는다 — 잘린 글은 다른 뜻이 된다)."""
     text = sanitize(text)
     first = next((p for p in _SENTENCE_END.split(text) if p and p.strip()), text).strip()
-    if len(first) <= limit:
-        return first
-    cut = first[: limit - 1]
-    space = cut.rfind(" ")
-    if space >= limit // 2:
-        cut = cut[:space]
-    return cut.rstrip() + "…"
+    return first if len(first) <= limit else ""
 
 
 def doc_bullets(slide: Slide, settings: SlidesSettings) -> list[Bullet]:
-    """근거 항목마다 문서 글의 첫 문장(그대로, 길면 앞부분 + "…") — AI 없이도 지어낸 글이 없다."""
+    """근거 항목마다 문서 글의 첫 문장 그대로(상한 안인 것만) — AI 없이도 지어낸 글이 없다."""
     out: list[Bullet] = []
     for b in slide.basis[: settings.max_bullets]:
         text = _first_sentence(b.text, settings.max_bullet_chars)
@@ -590,7 +662,10 @@ def finish(
             out.append(s)
             continue
         bullets = list(picked.get(s.key) or []) or doc_bullets(s, settings)
-        out.append(s.model_copy(update={"bullets": bullets}))
+        update: dict[str, Any] = {"bullets": bullets}
+        if not bullets:  # 문서 글이 모두 길어 옮길 수 없다 — 지어내지 않고 자리 표시
+            update["placeholder"] = LONG_DOC
+        out.append(s.model_copy(update=update))
     return out
 
 
@@ -627,6 +702,18 @@ def deck_allowed(content: SlidesContent) -> list[str]:
             out.extend(" ".join(r) for r in s.table.rows)
             out.append(" ".join(s.table.columns))
     return [t for t in out if t]
+
+
+def new_numbers(text: str, allowed: Sequence[str]) -> list[str]:
+    """사람 글의 근거 없는 수치 — 아라비아 숫자(같은 값·같은 단위)와 한글 수사(공용
+    `invented_claims.korean_numbers`)."""
+    head = text[:INVENTED_LIMIT]
+    found = unmatched_numbers(head, allowed)
+    hay = _squash(" ".join(t for t in allowed if t))
+    for k in korean_numbers(head):
+        if _squash(k) not in hay and k not in found:
+            found.append(k)
+    return found
 
 
 def _edit_lines(value: object) -> list[str]:
@@ -666,7 +753,7 @@ def apply_edits(content: SlidesContent, edits: Sequence[Mapping[str, Any]]) -> S
             if same is not None:
                 bullets.append(same)
                 continue
-            found = unmatched_numbers(text[:INVENTED_LIMIT], allowed)
+            found = new_numbers(text, allowed)
             if found:
                 raise SlidesInputError(NEW_NUMBER.format(slide=s.title, numbers=", ".join(found)))
             bullets.append(Bullet(text=text, origin="user", basis=[]))
@@ -707,12 +794,15 @@ def subtitle(meeting: str) -> str:
 
 
 def notes_of(slide: Slide) -> str:
+    """발표자 노트 — 근거 항목 이름과 직접 적은 글머리 수."""
+    user = sum(1 for b in slide.bullets if b.origin == "user")
+    tail = f" · 직접 적은 글머리 {user}개" if user else ""
     if not slide.basis and slide.table is None:
-        return "근거 문서 없음"
+        return "근거 문서 없음" + tail
     names = [f"{SOURCE_LABELS[b.source]} — {b.title}" for b in slide.basis]
     if slide.table is not None:
         names.append(f"표: {slide.table.title}")
-    return "근거: " + " / ".join(names)
+    return "근거: " + " / ".join(names) + tail
 
 
 def deck_text(content: SlidesContent) -> DeckText:
