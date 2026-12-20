@@ -230,4 +230,20 @@ describe("초안 화면 (/promo/:id)", () => {
     expect(screen.queryByRole("button", { name: "다시 만들기" })).toBeNull();
     expect(screen.getByRole("button", { name: "한글 파일 내려받기" })).toBeInTheDocument();
   });
+
+  it("고친 글이 있으면 [다시 만들기] 앞에 확인 창, AI 가 실패하면 지금 글 그대로 + 안내", async () => {
+    const edited: Promo = { ...PROMO, version: 2, edited: true, press: { ...PROMO.press!, title: "고친 제목" } };
+    const { calls } = open(`/promo/${ID}`, {
+      [`/v1/promo/${ID}`]: { promo: edited },
+      [`/v1/promo/${ID}/ai/redraft`]: () => problem(503, "AI 초안을 다시 만들지 못했습니다. 지금 글은 그대로 두었습니다 — 잠시 뒤 다시 눌러 주십시오."),
+    });
+    await screen.findByRole("heading", { level: 1, name: "선로 배수 영상 판독 연구" });
+    await userEvent.click(screen.getByRole("button", { name: "다시 만들기" }));
+    const dialog = await screen.findByRole("dialog", { name: "고친 글이 있습니다" });
+    expect(calls.filter((c) => c.url.endsWith("/ai/redraft"))).toHaveLength(0); // 확인 전에는 보내지 않는다
+    await userEvent.click(within(dialog).getByRole("button", { name: "다시 만들기" }));
+    expect(await screen.findByText(/지금 글은 그대로 두었습니다/)).toBeInTheDocument();
+    expect(calls.filter((c) => c.url.endsWith("/ai/redraft"))).toHaveLength(1);
+    expect(screen.getByTestId("promo-press")).toHaveTextContent("고친 제목");
+  });
 });

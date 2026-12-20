@@ -273,3 +273,50 @@ async def test_switch_off_hides_every_path(tmp_path):
 def test_unknown_config_key_stops_the_app(tmp_path):
     with pytest.raises(ValueError, match="모르는 키"):
         build(tmp_path, promo_yaml="enabled: true\nsubscribe: true\n")
+
+
+# ── C4 검토 반영 ─────────────────────────────────────────
+async def test_common_doc_view_has_no_allowed_text_or_names(client):
+    h = await staff(client)
+    did = (await make_draft(client, h, kinds=["press"]))["doc_id"]
+    body = (await client.get(f"/v1/docs/{did}", headers=h)).text
+    assert "홍길동" not in body and "names" not in body
+    assert "선로 배수로 막힘을 영상으로 자동 판독하는 방법을 개발하였다.\\n" not in body
+
+
+async def test_redraft_failure_keeps_the_edited_text(tmp_path):
+    from rra.application.usecases.argon_first import ArgonFirst
+    from tests.fakes import FakeLLM
+
+    app = build(tmp_path)
+    async with client_for(app) as c:
+        h = await staff(c)
+        promo = await make_draft(c, h, kinds=["press"])
+        did = promo["doc_id"]
+        press = {"title": "고친 제목", "subtitle": "", "body": ["시험 구간 12곳에서 견주었다."]}
+        r = await c.put(f"/v1/promo/{did}", json={"base_version": 1, "press": press}, headers=h)
+        assert r.status_code == 200
+        app.state.api_context.services["promo"].ask = ArgonFirst(None, FakeLLM(fail_at={0, 1, 2}))
+        r = await c.post(f"/v1/promo/{did}/ai/redraft", json={"base_version": 2}, headers=h)
+        assert r.status_code == 503 and "지금 글은 그대로" in r.json()["detail"]
+        got = (await c.get(f"/v1/promo/{did}", headers=h)).json()["promo"]
+        assert got["version"] == 2 and got["press"]["title"] == "고친 제목"
+
+
+@pytest.mark.parametrize(
+    ("bad", "message"),
+    [
+        ("연간 수억 원을 아꼈다.", "요약문에 없는 수치"),
+        ("문의: 기술연구처", "연락처"),
+        ("자세한 내용은 kim@example.com 으로 묻는다.", "연락처"),
+        ("홍길동 연구팀이 개발했다.", "사람 이름"),
+        ("현장 적용을 넓히겠다고 했다.", "인용"),
+    ],
+)
+async def test_edit_rejects_contacts_names_quotes_and_approximate_numbers(client, bad, message):
+    h = await staff(client)
+    did = (await make_draft(client, h, kinds=["press"]))["doc_id"]
+    r = await client.put(
+        f"/v1/promo/{did}", json={"base_version": 1, "press": {"body": [bad]}}, headers=h
+    )
+    assert r.status_code == 422 and message in r.json()["detail"]

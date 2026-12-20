@@ -8,6 +8,7 @@
 - PUT  /v1/promo/{doc_id}              고친 글 저장 `{base_version, press?, news?, video?}`
                                        — 요약문에 없는 수치 422
 - POST /v1/promo/{doc_id}/ai/redraft   다시 만들기 `{base_version}` (사용자가 눌렀을 때만) → 새 버전
+                                       (AI 실패면 저장하지 않고 503 — 지금 글 그대로)
 - GET  /v1/promo/{doc_id}/hwpx         한글 파일 (정리본 — 영상 대본은 표, 문의처는 빈칸)
 
 로그인한 누구나. 고를 수 있는 것은 완료 과제의 공시용 요약문(public)뿐 — 그 밖의 id 를 직접 보내도
@@ -31,6 +32,7 @@ from rra.application.ports import DocNotFound, DocUnreadable, ProjectNotFound, P
 from rra.application.ports.renderer import RenderRejected
 from rra.application.services.project_manager import DocConflict, DocRejected, ProjectRejected
 from rra.application.usecases.argon_first import reason_label
+from rra.application.usecases.promo import PromoAiFailed
 from rra.domain.models.promo import KIND_LABELS
 from rra.domain.rules import promo as rules
 from rra.domain.rules.doc_refs import doc_ref
@@ -107,7 +109,7 @@ def source_view(ctx: Any, doc: Any) -> dict[str, Any]:
 
 def promo_view(ctx: Any, doc: Any, *, shared: bool = False) -> dict[str, Any]:
     content = rules.read_content(doc.content)
-    source, _ = rules.read_source(doc.meta)
+    source = rules.read_source(doc.meta)
     drafts = {k: getattr(content, k) for k in content.kinds}
     has = rules.has_text(drafts)
     view = {
@@ -146,7 +148,7 @@ def promo_view(ctx: Any, doc: Any, *, shared: bool = False) -> dict[str, Any]:
 
 def list_row(ctx: Any, doc: Any) -> dict[str, Any]:
     content = rules.read_content(doc.content)
-    source, _ = rules.read_source(doc.meta)
+    source = rules.read_source(doc.meta)
     return ctx.clean_data(
         {
             "doc_id": doc.id,
@@ -247,7 +249,7 @@ def register(app, ctx) -> None:
             if v is not None
         }
         try:
-            result = svc.save_edit(owner, doc, base_version=body.base_version, edits=edits)
+            result = await svc.save_edit(owner, doc, base_version=body.base_version, edits=edits)
         except rules.PromoInputError as exc:
             raise HTTPException(422, str(exc)) from exc
         except DocNotFound:
@@ -273,6 +275,11 @@ def register(app, ctx) -> None:
             )
         except rules.PromoInputError as exc:
             raise HTTPException(422, str(exc)) from exc
+        except PromoAiFailed as exc:
+            # 저장하지 않았다 — 지금 글(사람이 고친 글 포함)은 그대로
+            raise HTTPException(
+                503, rules.redraft_failed_notice(reason_label(exc.reason))
+            ) from None
         except DocNotFound:
             raise HTTPException(404, DOC_NOT_FOUND) from None
         except DocConflict as exc:
@@ -288,7 +295,7 @@ def register(app, ctx) -> None:
             data = svc.render(doc)
         except (RenderRejected, RuntimeError):
             raise HTTPException(409, RENDER_FAILED) from None
-        source, _ = rules.read_source(doc.meta)
+        source = rules.read_source(doc.meta)
         stamp = ctx.today().strftime("%Y%m%d")
         name = safe_title(f"성과 홍보문 {source.title}".strip())
         return Response(

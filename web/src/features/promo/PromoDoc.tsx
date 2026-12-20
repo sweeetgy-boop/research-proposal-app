@@ -9,6 +9,7 @@ import { AiCancelledNote, AiWaiting } from "@/components/AiWaiting";
 import { ProblemBanner } from "@/components/ProblemBanner";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
 import { Eyebrow } from "@/components/ui/eyebrow";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -295,6 +296,7 @@ function PromoView({ promo }: { promo: Promo }) {
   const { toast } = useToast();
   const stored = usePromoStored();
   const again = useAiCall((_: void, signal) => redraft(promo.doc_id, promo.version, signal));
+  const [confirming, setConfirming] = React.useState(false);
   useCrumbTitle(promo.source.title || null);
   const current = promo.kinds.some((k) => k.key === tab) ? tab : (promo.kinds[0]?.key ?? "press");
 
@@ -319,6 +321,7 @@ function PromoView({ promo }: { promo: Promo }) {
     }
   };
   const remake = async () => {
+    setConfirming(false);
     const out = await again.run(undefined);
     if (out) {
       setEditing(null);
@@ -338,12 +341,28 @@ function PromoView({ promo }: { promo: Promo }) {
             {downloading ? "만드는 중…" : "한글 파일 내려받기"}
           </Button>
           {promo.editable && !again.pending && (
-            <Button type="button" variant="outline" onClick={() => void remake()}>
+            <Button type="button" variant="outline" onClick={() => (promo.edited ? setConfirming(true) : void remake())}>
               <RefreshCw aria-hidden="true" />
               다시 만들기
             </Button>
           )}
         </div>
+        <Dialog
+          open={confirming}
+          onClose={() => setConfirming(false)}
+          title="고친 글이 있습니다"
+          description="다시 만들면 지금 글 대신 AI 새 초안이 됩니다. 고친 글은 이전 버전에 남습니다. AI 가 만들지 못하면 지금 글을 그대로 둡니다."
+          footer={
+            <>
+              <Button type="button" variant="outline" onClick={() => setConfirming(false)}>
+                취소
+              </Button>
+              <Button type="button" onClick={() => void remake()}>
+                다시 만들기
+              </Button>
+            </>
+          }
+        />
         <AiWaiting pending={again.pending} elapsed={again.elapsed} onCancel={again.cancel} what="AI 초안 작성" />
         <AiCancelledNote show={again.cancelled} />
         <ProblemBanner error={again.error ?? downloadError} />

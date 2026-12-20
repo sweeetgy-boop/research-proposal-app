@@ -12,7 +12,7 @@ import pytest
 
 from rra.application.services.scoped_repository import PublicOnlyRepository
 from rra.application.usecases.argon_first import ArgonFirst
-from rra.application.usecases.promo import PromoDesk
+from rra.application.usecases.promo import PromoAiFailed, PromoDesk
 from rra.domain.models import Chunk, Document, Principal
 from rra.domain.models.promo import PromoSettings
 from rra.domain.rules import promo as rules
@@ -216,8 +216,12 @@ async def test_create_three_kinds_with_checked_sentences_only():
     assert content.ai.ok
     # AI 에게 간 글에는 사람 이름이 없다, 근거 요약문은 meta
     assert "홍길동" not in llm.calls[0]
-    source, names = rules.read_source(doc.meta)
-    assert source.doc_id == "alio:own-ok" and names == ["홍길동"] and "홍길동" not in source.text
+    source = rules.read_source(doc.meta)
+    assert source.doc_id == "alio:own-ok"
+    assert set(doc.meta[rules.META_KEY]) == {"doc_id", "title", "year", "department"}
+    assert "홍길동" not in json.dumps(
+        doc.meta, ensure_ascii=False
+    )  # 이름·허용 글은 저장하지 않는다
     assert doc.kind == "promo" and doc.title == "성과 홍보문 — 선로 배수 영상 판독 연구"
 
 
@@ -276,7 +280,7 @@ async def test_redraft_new_version_and_edit_rules():
     doc = await desk.create(OWNER, source_ref="alio:own-ok", kinds=["press"])
     saved = await desk.redraft(OWNER, doc, base_version=1)
     assert saved.doc.version == 2
-    edited = desk.save_edit(
+    edited = await desk.save_edit(
         OWNER,
         saved.doc,
         base_version=2,
@@ -284,8 +288,12 @@ async def test_redraft_new_version_and_edit_rules():
     )
     assert rules.read_content(edited.doc.content).edited
     with pytest.raises(rules.PromoInputError, match="수치"):
-        desk.save_edit(
+        await desk.save_edit(
             OWNER, edited.doc, base_version=3, edits={"press": {"body": ["13곳에서 견주었다."]}}
+        )
+    with pytest.raises(rules.PromoInputError, match="사람 이름"):  # 요약문을 다시 읽어 찾은 이름
+        await desk.save_edit(
+            OWNER, edited.doc, base_version=3, edits={"press": {"body": ["홍길동 팀이 했다."]}}
         )
     out = json.loads(desk.render(edited.doc))
     assert out["mode"] == "outline" and out["values"]["press_title"] == "고친 제목"
@@ -300,3 +308,35 @@ async def test_redraft_rejects_when_source_is_no_longer_eligible():
     )
     with pytest.raises(rules.PromoInputError):
         await desk.redraft(OWNER, doc, base_version=1)
+
+
+async def test_redraft_failure_keeps_the_current_text_unsaved():
+    """다시 만들기에서 AI 가 실패하면(또는 남은 글이 없으면) 저장하지 않는다 — 고친 글이 남는다."""
+    bad = answer(press={"title": "x", "body": ["정확도가 99%다."]})
+    for llm in (FakeLLM([GOOD], fail_at={1, 2, 3}), FakeLLM([GOOD, bad, bad, bad])):
+        desk, *_ = make(llm)
+        doc = await desk.create(OWNER, source_ref="alio:own-ok", kinds=["press"])
+        edited = await desk.save_edit(
+            OWNER,
+            doc,
+            base_version=1,
+            edits={"press": {"title": "고친 제목", "body": ["고친 글."]}},
+        )
+        with pytest.raises(PromoAiFailed):
+            await desk.redraft(OWNER, edited.doc, base_version=2)
+        kept = desk.projects.docs[doc.id]
+        assert kept.version == 2 and rules.read_content(kept.content).press.title == "고친 제목"
+
+
+async def test_edit_falls_back_to_the_draft_text_when_the_summary_is_closed():
+    desk, repo, *_ = make()
+    doc = await desk.create(OWNER, source_ref="alio:own-ok", kinds=["press"])
+    repo.docs["alio:own-ok"] = repo.docs["alio:own-ok"].model_copy(
+        update={"raw": {**repo.docs["alio:own-ok"].raw, "disclosure": {"status": "비공개"}}}
+    )
+    ok = await desk.save_edit(
+        OWNER, doc, base_version=1, edits={"press": {"body": ["시험 구간 12곳에서 견주었다."]}}
+    )
+    assert ok.doc.version == 2
+    with pytest.raises(rules.PromoInputError, match="수치"):
+        await desk.save_edit(OWNER, ok.doc, base_version=2, edits={"press": {"body": ["13곳."]}})

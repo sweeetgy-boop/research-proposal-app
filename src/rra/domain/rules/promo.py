@@ -86,7 +86,9 @@ INELIGIBLE_REASONS: tuple[str, ...] = (
     "internal",
     "expired",
     "not_completed",
+    "closed_original",
 )
+CLOSED_MARK = "비공개"
 
 
 def ineligible(doc: Document | None, today: date) -> str | None:
@@ -100,6 +102,10 @@ def ineligible(doc: Document | None, today: date) -> str | None:
         return "general_summary"  # 공시용이 없어 일반 요약문을 적재한 과제
     if (doc.visibility or "public") != "public":
         return "internal"
+    disclosure = raw.get("disclosure")
+    status_text = disclosure.get("status") if isinstance(disclosure, Mapping) else None
+    if isinstance(status_text, str) and CLOSED_MARK in status_text:
+        return "closed_original"  # 원문 보고서가 비공개인 과제(요약문만 공시)
     if not doc.is_valid_on(today):
         return "expired"
     status = raw.get("status")
@@ -147,85 +153,170 @@ def source_row(doc: Document) -> dict[str, Any]:
 
 
 # ── 2. 허용 글 (사람 이름·연락처를 뺀 요약문) ─────────────────
-# "연구책임자 홍길동"·"책임연구원: 기술연구처 홍길동" — 머리말과 이름 사이에 띄어쓰기나 쌍점이
-# 있어야 한다(붙여 쓴 "연구책임자의" 같은 말을 이름으로 보지 않는다)
-_LABELED_NAME = re.compile(
-    r"(?:연구책임자|과제책임자|책임연구원|공동연구원|참여연구원|연구담당자|작성자)"
-    r"(?:\s*[:：]\s*|\s+)\(?"
-    r"(?:[가-힣A-Za-z]+(?:처|실|단|부|팀|과|원|센터|본부|연구소)\s+)?"
-    r"([가-힣]{2,4})(?![가-힣])"
+# 사람 머리말 — 이 말이 머리(또는 쌍점 앞)에 있는 줄·조각은 통째로 뺀다(C4 검토). 뒤에 한글이
+# 붙은 말("연구자는"·"책임자가")은 본문 문장이라 머리말이 아니다
+_PERSON_LABEL = re.compile(
+    r"(?:연구책임자|과제책임자|연구책임|책임자|선임연구원|책임연구원|수석연구원|주임연구원|공동연구원"
+    r"|참여\s*연구원|참여연구진|연구참여자|연구진|연구자|연구담당자|담당자|작성자|저자|발표자)"
+    r"(?![가-힣])"
 )
-# 이름 자리에 흔히 오는 일반어 — 사람 이름이 아니다
+# 줄 머리의 글머리표·번호("* ", "- ", "1. ", "□ ")
+_BULLET = re.compile(r"\A[\s*\-•·○□■◦▪▶>]*(?:\d{1,2}\s*[.)]\s*)?")
+# 머리말 앞에 와도 되는 것 — 줄 머리, "/"·","·"(" 다음
+_LABEL_LEAD = re.compile(r"(?:\A|[/,(（]\s*)\Z")
+_LABEL_TAIL = re.compile(r"\A\s*[:：]")
+_SEGMENT = re.compile(
+    r"\s+·\s+"
+)  # 공개 요약 머리 줄 "[공개 요약] 기본과제 · 연구책임자 … · 부서 …"
+_LABEL_ONLY_REST = re.compile(r"[\s:：()（）/,\-*•·]+")
+MAX_LABEL_SEGMENT = 120  # 이보다 긴 조각은 본문 문장으로 본다
+# 이름 자리에 흔히 오는 말 — 사람 이름이 아니다
 _NOT_NAMES: frozenset[str] = frozenset(
-    "부서 소속 성명 이름 및 등 외 없음 미정 해당 철도연구원 연구원 연구처 기술연구처 경영연구처 "
-    "선임 책임 수석 주임 박사 교수 팀장 처장 원장".split()
+    "부서 소속 성명 이름 및 등 외 외부 내부 없음 미정 해당 기타 공동 위탁 과제 과제유형 연구유형 "
+    "연구팀 연구진 연구자 저자 작성자 책임자 연구책임 담당자 선임 책임 수석 주임 박사 교수 팀장 "
+    "처장 원장 실장 부장 연구원 연구처 기본과제 수시과제 일반과제 전화 메일 이메일 연락처 내선 "
+    "팩스 휴대폰".split()
 )
+# 부서·기관 이름 꼴 — 이름이 아니다
+_ORG_TAIL = (
+    "처",
+    "실",
+    "단",
+    "부",
+    "팀",
+    "과",
+    "원",
+    "센터",
+    "본부",
+    "연구소",
+    "공사",
+    "기관",
+    "대학",
+)
+_NAME_WORD = re.compile(r"[가-힣]+")
 _PHONE = re.compile(r"(?<!\d)0\d{1,2}[-.)\s]?\d{3,4}[-.\s]?\d{4}(?!\d)")
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _SPACES = re.compile(r"[ \t]+")
 
 
+def _is_person_segment(segment: str) -> bool:
+    if len(segment) > MAX_LABEL_SEGMENT:
+        return False
+    lead = _BULLET.match(segment)
+    head = lead.end() if lead else 0
+    for m in _PERSON_LABEL.finditer(segment):
+        before = segment[head : m.start()]
+        if _LABEL_LEAD.search(before) or _LABEL_TAIL.match(segment[m.end() :]):
+            return True
+    return False
+
+
+def _label_only(segment: str) -> bool:
+    """머리말만 있는 줄("* 저자", "연구진 :") — 이름은 다음 줄에 있다."""
+    return not _LABEL_ONLY_REST.sub("", _PERSON_LABEL.sub("", segment))
+
+
+def _name_tokens(segment: str) -> list[str]:
+    out: list[str] = []
+    for word in _NAME_WORD.findall(_PERSON_LABEL.sub(" ", segment)):
+        if not 2 <= len(word) <= 4 or word in _NOT_NAMES or word.endswith(_ORG_TAIL):
+            continue
+        for w in (word, invented_claims.stem(word)):
+            if len(w) >= 2 and w not in _NOT_NAMES and w not in out:
+                out.append(w)
+    return out
+
+
+def split_people(text: str) -> tuple[str, list[str]]:
+    """(사람 줄을 뺀 글, 그 줄들에서 찾은 이름). 사람 머리말이 든 줄(공개 요약 머리 줄은 " · " 로
+    나눈 조각)은 통째로 빼고, 머리말만 있는 줄이면 바로 다음 줄도 뺀다. 뺀 줄의 두~네 글자 한글
+    낱말(부서·일반어 제외)은 이름으로 본다."""
+    kept: list[str] = []
+    names: list[str] = []
+    take_next = False
+
+    def add(found: Iterable[str]) -> None:
+        for n in found:
+            if n not in names:
+                names.append(n)
+
+    for line in (text or "").splitlines():
+        if take_next and line.strip():
+            take_next = False
+            add(_name_tokens(line))
+            continue
+        segments = _SEGMENT.split(line)
+        left: list[str] = []
+        for seg in segments:
+            if _is_person_segment(seg):
+                add(_name_tokens(seg))
+                if _label_only(seg):
+                    take_next = True
+                continue
+            left.append(seg)
+        if left:
+            kept.append(" · ".join(left) if len(segments) > 1 else left[0])
+    return "\n".join(kept), names
+
+
 def name_terms(texts: Iterable[str]) -> list[str]:
-    """요약문에서 찾은 사람 이름 — "연구책임자 ○○○" 꼴과 호칭 앞 이름
+    """요약문에서 찾은 사람 이름 — 사람 머리말 줄의 이름(`split_people`)과 호칭 앞 이름
     (`invented_claims.person_names`)."""
     out: list[str] = []
     for text in texts:
         if not text:
             continue
-        for m in _LABELED_NAME.finditer(text):
-            name = m.group(1)
-            if name not in _NOT_NAMES and name not in out:
-                out.append(name)
-        for name in invented_claims.person_names(text):
+        _, found = split_people(text)
+        for name in [*found, *invented_claims.person_names(text)]:
             if name not in _NOT_NAMES and name not in out:
                 out.append(name)
     return out
 
 
 def scrub(text: str, names: Sequence[str]) -> str:
-    """이름·전화·메일을 지운 글(줄은 지킨다)."""
-    out = _EMAIL.sub("", _PHONE.sub("", text or ""))
+    """사람 줄·이름·전화·메일을 지운 글(줄은 지킨다)."""
+    out, _ = split_people(text or "")
+    out = _EMAIL.sub("", _PHONE.sub("", out))
     for name in sorted(names, key=len, reverse=True):
-        out = re.sub(rf"(?<![가-힣]){re.escape(name)}(?![가-힣])", "", out)
+        out = re.sub(rf"(?<![가-힣]){re.escape(name)}", "", out)
     return "\n".join(_SPACES.sub(" ", line).strip() for line in out.splitlines()).strip()
 
 
 def doc_texts(doc: Document) -> list[str]:
     raw = doc.raw or {}
     pi = raw.get("pi")
-    return [doc.title or "", doc.body or doc.abstract or "", pi if isinstance(pi, str) else ""]
+    pi_line = f"연구책임자 {pi}" if isinstance(pi, str) and pi.strip() else ""
+    return [doc.title or "", doc.body or doc.abstract or "", pi_line]
 
 
-def source_of(doc: Document, *, chars: int) -> PromoSource:
-    """저장소 문서 → 근거 요약문(meta 에 둘 것). 허용 글은 이름·연락처를 뺀 제목 + 본문
-    (상한까지)."""
+def prepare(doc: Document, *, chars: int) -> tuple[PromoSource, str, list[str]]:
+    """저장소 문서 → (근거 요약문 표시 정보, 허용 글, 이름). 허용 글은 사람 줄·이름·연락처를 뺀
+    제목 + 본문(상한까지) — AI 에게 주는 자료도 이 글이다. 허용 글·이름은 저장하지 않는다."""
     names = name_terms(doc_texts(doc))
     body = doc.body or doc.abstract or ""
     text = scrub(f"{doc.title}\n{body}", names)[:chars]
-    return PromoSource(
+    source = PromoSource(
         doc_id=doc.doc_id,
         title=scrub(_one_line(doc.title), names),
         year=year_of(doc),
         department=_one_line(doc.department),
-        text=text,
     )
+    return source, text, names
 
 
-def source_meta(source: PromoSource, names: Sequence[str]) -> dict[str, Any]:
-    """문서 meta — 근거 요약문과 그 요약문에서 찾은 이름(문장 검사용, 화면에 내보내지 않는다)."""
-    return {META_KEY: {**source.model_dump(mode="json"), "names": list(names)}}
+def source_meta(source: PromoSource) -> dict[str, Any]:
+    """문서 meta — 다시 고를 때 필요한 최소 값(요약문 번호·제목·연도·부서)만."""
+    return {META_KEY: source.model_dump(mode="json")}
 
 
-def read_source(meta: Mapping[str, Any] | None) -> tuple[PromoSource, list[str]]:
+def read_source(meta: Mapping[str, Any] | None) -> PromoSource:
     raw = (meta or {}).get(META_KEY)
     if not isinstance(raw, Mapping):
-        return PromoSource(), []
+        return PromoSource()
     try:
-        source = PromoSource.model_validate(dict(raw))
+        return PromoSource.model_validate(dict(raw))
     except ValueError:
-        return PromoSource(), []
-    names = [n for n in raw.get("names") or [] if isinstance(n, str) and n]
-    return source, names
+        return PromoSource()
 
 
 # ── 3. 문장 검증 ──────────────────────────────────────────
@@ -242,39 +333,26 @@ DROP_REASONS: tuple[str, ...] = (
     *(r for r in invented_claims.REASONS if r != "person"),
     DROP_ACHIEVEMENT,
 )
-# 누구의 말 — 따옴표로 묶은 말, "…라고/…다고 말했다·밝혔다·강조했다 …" 꼴
+# 누구의 말 — 따옴표로 묶은 말, "…라고/…다고 말했다·밝혔다·했다 …", "…다며", "…겠다는",
+# "관계자는·책임자는 …" 꼴(따옴표 없는 지어낸 발언 — C4 검토)
 _QUOTE = re.compile(
-    r"[\"'“”‘’]|(?:다|요|라|까)\s*고\s*(?:말|밝|강조|전했|전하|설명|덧붙|언급|당부|소감|약속|포부)"
-    r"|소감을|포부를|인터뷰"
+    r"[\"'“”‘’]"
+    r"|(?:다|요|라|까)\s*고\s*(?:말|밝|강조|전했|전하|설명|덧붙|언급|당부|소감|약속|포부|했|하였|답|주장)"
+    r"|(?:다|라)\s*며(?![가-힣])|겠다는|겠다고"
+    r"|(?:관계자|책임자)(?:는|가|은|이|도)?(?![가-힣])"
+    r"|의지를\s*보|소감을|포부를|인터뷰"
 )
 _CONTACT = re.compile(r"문의|연락처|이메일|e-?mail", re.IGNORECASE)
+_CONTACT_EDIT = re.compile(r"문의\s*[:：]|문의처|연락처|이메일|e-?mail", re.IGNORECASE)
 _ODD_MARKS = re.compile(r"[<>{}\[\]#*`|\\]")
-# 요약문에 없으면 쓰지 않는 성과·실적 낱말 — 요약문에 같은 낱말이 있을 때만 통과
+# 요약문에 없으면 쓰지 않는 성과·실적 낱말·어간 — 요약문에 같은 말이 있을 때만 통과(띄어쓰기 무시)
 ACHIEVEMENT_TERMS: tuple[str, ...] = (
-    "특허",
-    "논문",
-    "수상",
-    "인증",
-    "실적",
-    "표창",
-    "선정",
-    "상용화",
-    "실용화",
-    "기술이전",
-    "사업화",
-    "수출",
-    "매출",
-    "계약",
-    "성공",
-    "달성",
-    "입증",
-    "절감",
-    "단축",
-    "감소",
-    "증가",
-    "향상",
-    "호평",
-    "주목",
+    *"특허 논문 수상 인증 실적 표창 선정 상용화 실용화 기술이전 사업화".split(),
+    *"수출 매출 계약 성공 달성 입증 절감 단축 감소 증가 향상 호평 주목".split(),
+    # 성과 동사 어간·과장 말(C4 검토) — "줄었다"·"높였다"·"적용됐다"·"상을 받았다"·"처음"·"세계"
+    *"줄었 줄였 줄어들 높였 높아졌 높아진 빨라졌 빨라진".split(),
+    *"적용됐 적용되었 도입 확인됐 확인되었".split(),
+    *"발표 상을받 처음 세계 전국 크게 대폭 아낄 아꼈 절약 효과가".split(),
 )
 
 
@@ -444,7 +522,8 @@ _KIND_GUIDE: dict[str, str] = {
 }
 
 
-def build_prompt(source: PromoSource, kinds: Sequence[str], settings: PromoSettings) -> str:
+def build_prompt(text: str, kinds: Sequence[str], settings: PromoSettings) -> str:
+    """AI 에게 주는 글 — 허용 글(사람 줄·이름·연락처를 뺀 요약문)만, 비신뢰 구획으로."""
     counts = {
         "press": settings.press_sentences,
         "news": settings.news_sentences,
@@ -456,7 +535,7 @@ def build_prompt(source: PromoSource, kinds: Sequence[str], settings: PromoSetti
         f"[만들 글]\n{names}\n\n"
         f"[출력 칸]\n{wanted}\n\n"
         "[공시 요약문]\n"
-        f'<doc basis="summary">\n{escape_untrusted(source.text)}\n</doc>\n'
+        f'<doc basis="summary">\n{escape_untrusted(text)}\n</doc>\n'
     )
 
 
@@ -524,17 +603,64 @@ def new_numbers(text: str, allowed: str) -> list[str]:
     return found
 
 
-def _check_numbers(texts: Iterable[str], allowed: str) -> None:
+QUOTE_EDIT = (
+    "누구의 말(인용)은 넣을 수 없습니다 — 따옴표나 '…라고 말했다'·'…다며' 꼴을 빼 주십시오."
+)
+CONTACT_TEXT_EDIT = (
+    "연락처(전화·메일·문의처)는 넣을 수 없습니다 — 한글 파일에서 홍보 담당이 적습니다."
+)
+PERSON_EDIT = "사람 이름은 넣을 수 없습니다 — 홍보문은 대외용이라 개인 이름을 쓰지 않습니다."
+
+
+def edit_problem(text: str, allowed: str, names: Sequence[str] = ()) -> str | None:
+    """사람이 고친 글 하나의 문제(화면 문구) — 연락처·인용·사람 이름·요약문에 없는 수치.
+    성과 낱말은 보지 않는다(사람 책임 — 화면 맨 위 "홍보 담당 확인 전 배포하지 마십시오")."""
+    if _CONTACT_EDIT.search(text) or _PHONE.search(text) or _EMAIL.search(text):
+        return CONTACT_TEXT_EDIT
+    if _QUOTE.search(text):
+        return QUOTE_EDIT
+    flat = invented_claims.squash(text)
+    if any(invented_claims.squash(n) in flat for n in names if n):
+        return PERSON_EDIT
+    if invented_claims.person_names(text):
+        return PERSON_EDIT
+    found = new_numbers(text, allowed)
+    if found:
+        return NEW_NUMBER_EDIT.format(shown=found[0])
+    return None
+
+
+def _check_edits(texts: Iterable[str], allowed: str, names: Sequence[str]) -> None:
     for text in texts:
-        found = new_numbers(text, allowed)
-        if found:
-            raise PromoInputError(NEW_NUMBER_EDIT.format(shown=found[0]))
+        problem = edit_problem(text, allowed, names)
+        if problem:
+            raise PromoInputError(problem)
 
 
-def apply_edit(content: PromoContent, edits: Mapping[str, Any], *, allowed: str) -> PromoContent:
+def content_text(content: PromoContent) -> str:
+    """지금 초안의 글 전부 — 공용 저장 경로에서 요약문을 다시 읽을 수 없을 때의 허용 글(이미 검증을
+    지난 글이라 그 안의 수치는 요약문에 있던 것이다)."""
+    parts: list[str] = []
+    if content.press is not None:
+        parts += [content.press.title, content.press.subtitle, *content.press.body]
+    if content.news is not None:
+        parts += [content.news.title, *content.news.body]
+    if content.video is not None:
+        parts += [t for s in content.video.scenes for t in (s.scene, s.caption, s.narration)]
+    return "\n".join(p for p in parts if p)
+
+
+def apply_edit(
+    content: PromoContent,
+    edits: Mapping[str, Any],
+    *,
+    allowed: str,
+    names: Sequence[str] = (),
+) -> PromoContent:
     """사람이 고친 글 → 새 content. 바꿀 수 있는 것은 **만든 갈래의 글**(제목·부제·본문 문장·
-    장면 칸)뿐 — 갈래를 더하거나 문의처를 적을 수 없다. 보낸 갈래만 바뀐다. 요약문에 없는 수치가
-    든 글은 PromoInputError. 빈 글의 문장·빈 장면은 지운 것으로 본다."""
+    장면 칸)뿐 — 갈래를 더하거나 문의처를 적을 수 없다. 보낸 갈래만 바뀐다. 글마다
+    `edit_problem`(연락처·인용·사람 이름·요약문에 없는 수치)에 걸리면 PromoInputError. 빈 글의
+    문장·빈 장면은 지운 것으로 본다."""
     if not isinstance(edits, Mapping):
         raise PromoInputError(BAD_SHAPE_EDIT)
     update: dict[str, Any] = {}
@@ -582,23 +708,22 @@ def apply_edit(content: PromoContent, edits: Mapping[str, Any], *, allowed: str)
             draft = VideoDraft(scenes=scenes)
             touched += [t for s in scenes for t in (s.scene, s.caption, s.narration)]
         update[kind] = draft
-    _check_numbers((t for t in touched if t), allowed)
+    _check_edits((t for t in touched if t), allowed, names)
     revised = content.model_copy(update=update)
     if all(getattr(revised, k) == getattr(content, k) for k in update):
         return content  # 같은 글 — 편집 표시도 바꾸지 않는다
     return revised.model_copy(update={"edited": True})
 
 
-def apply_full_content(
-    content: PromoContent, submitted: Mapping[str, Any], *, allowed: str
-) -> PromoContent:
+def apply_full_content(content: PromoContent, submitted: Mapping[str, Any]) -> PromoContent:
     """공용 문서 저장 경로(`PUT /v1/docs/{id}` — 내용을 통째로 보낸다)의 규칙. 받는 것은 갈래별
     글뿐이고 앱이 정한 칸(갈래 목록·AI 상태·버린 수·편집 표시)은 지금 문서의 값을 둔다. 문장 규칙은
-    전용 경로와 같은 `apply_edit`."""
+    전용 경로와 같은 `apply_edit` — 다만 이 경로는 요약문을 다시 읽을 수 없어(동기 규칙) 허용 글이
+    **지금 초안의 글**이다(새 수치는 지금 초안에 있는 것만)."""
     if not isinstance(submitted, Mapping):
         raise PromoInputError(BAD_SHAPE_EDIT)
     edits = {k: submitted.get(k) for k in content.kinds if submitted.get(k) is not None}
-    return apply_edit(content, edits, allowed=allowed)
+    return apply_edit(content, edits, allowed=content_text(content))
 
 
 # ── 6. 표시·한글 파일 ─────────────────────────────────────
@@ -646,6 +771,14 @@ def ai_notice(ai: AiOutcome, *, has_drafts: bool, reason_label: str | None = Non
             "[다시 만들기]를 눌러 주십시오."
         )
     return None
+
+
+def redraft_failed_notice(reason_label: str | None) -> str:
+    why = f" ({reason_label})" if reason_label else ""
+    return (
+        f"AI 초안을 다시 만들지 못했습니다{why}. 지금 글은 그대로 두었습니다 — "
+        "잠시 뒤 다시 눌러 주십시오."
+    )
 
 
 def source_line(source: PromoSource) -> str:

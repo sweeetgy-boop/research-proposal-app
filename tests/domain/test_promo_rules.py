@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date
+from pathlib import Path
 
 import pytest
 
@@ -10,6 +11,8 @@ from rra.domain.models import Document
 from rra.domain.models.promo import AiOutcome, DropCounts, PromoContent, PromoSettings
 from rra.domain.rules import forms as form_rules
 from rra.domain.rules import promo as R
+
+FIXTURES = Path(__file__).parents[1] / "fixtures"
 
 TODAY = date(2026, 12, 19)
 BODY = (
@@ -41,8 +44,8 @@ def summary(**kw) -> Document:
 @pytest.fixture(scope="module")
 def allowed():
     doc = summary()
-    names = R.name_terms(R.doc_texts(doc))
-    return R.source_of(doc, chars=4000).text, names
+    _, text, names = R.prepare(doc, chars=4000)
+    return text, names
 
 
 # ── 1. 고를 수 있는 자료 ─────────────────────────────────
@@ -204,8 +207,8 @@ def test_clean_kinds():
 
 def test_prompt_wraps_summary_as_untrusted_and_has_no_names(allowed):
     doc = summary()
-    source = R.source_of(doc, chars=4000)
-    prompt = R.build_prompt(source, ["press", "video"], SETTINGS)
+    _, text, _ = R.prepare(doc, chars=4000)
+    prompt = R.build_prompt(text, ["press", "video"], SETTINGS)
     assert '<doc basis="summary">' in prompt and "보도자료, 영상 대본" in prompt
     assert "사내 소식" not in prompt and "홍길동" not in prompt and "김영희" not in prompt
 
@@ -255,7 +258,6 @@ def test_edit_changes_text_only_and_rejects_new_numbers():
 
 
 def test_full_content_keeps_app_fields():
-    allowed = "판독 정확도 92%를 확인하였다."
     current = content().model_copy(update={"dropped": DropCounts(by_reason={"number": 2})})
     submitted = {
         **current.model_dump(mode="json"),
@@ -265,7 +267,7 @@ def test_full_content_keeps_app_fields():
         "news": {"title": "몰래 더한 갈래", "body": []},
         "press": {"title": "고친 제목", "body": ["판독 정확도 92%를 확인하였다."]},
     }
-    out = R.apply_full_content(current, submitted, allowed=allowed)
+    out = R.apply_full_content(current, submitted)
     assert out.kinds == ["press", "video"] and out.news is None
     assert out.ai.ok and out.dropped.total == 2 and out.press.title == "고친 제목"
 
@@ -278,7 +280,7 @@ def test_read_content_survives_broken_shapes():
 
 # ── 6. 한글 파일 값 ──────────────────────────────────────
 def test_hwpx_values_fit_the_outline_form_and_contact_is_blank():
-    source = R.source_of(summary(), chars=4000)
+    source, _, _ = R.prepare(summary(), chars=4000)
     c = content()
     spec = R.promo_form(c.kinds)
     values = form_rules.normalize(spec, R.hwpx_values(c, source))
@@ -302,3 +304,181 @@ def test_notices():
     )
     assert "모두 요약문에서 확인되지 않아" in R.ai_notice(AiOutcome(), has_drafts=False)
     assert R.ai_notice(AiOutcome(), has_drafts=True) is None
+
+
+# ── C4 검토 반영 ─────────────────────────────────────────
+def test_closed_original_is_not_eligible_even_from_the_real_format_fixture():
+    """원문 보고서가 비공개인 과제(요약문만 공시)도 고를 수 없다 — 저장소 fixture(지어낸 이름)로."""
+    from rra.adapters.sources.own.docs import normalize_own_summary
+
+    lines = (FIXTURES / "alio/summary/korail_2026_asset.txt").read_text("utf-8").splitlines()
+    doc = normalize_own_summary({"lines": lines, "sha256": "x", "disclosed": True})
+    assert doc.visibility == "public" and doc.raw["origin"] == "own_docs"
+    assert R.ineligible(doc, TODAY) == "closed_original"
+    assert R.ineligible(summary(raw={"disclosure": {"status": "비공개"}}), TODAY) == (
+        "closed_original"
+    )
+    assert R.ineligible(summary(raw={"disclosure": {"status": "공개"}}), TODAY) is None
+    # 이름은 허용 글·AI 자료에 없다
+    _, text, _ = R.prepare(doc, chars=4000)
+    assert "홍길동" not in text and "홍길동" not in R.build_prompt(text, ["press"], SETTINGS)
+    # 라벨 해석이 안 되는 파일(원문 줄 그대로 적재되는 경로)도 저자 줄·연구책임자 조각을 뺀다
+    raw_body = "\n".join(lines)
+    _, text, names = R.prepare(summary(body=raw_body), chars=4000)
+    assert "홍길동" in names and "홍길동" not in text and "3개소" in text
+
+
+PLAIN_BODIES = [
+    "과제유형 / 연구책임자 : 기본연구과제 / 기술연구처 홍길동\n■ 연구목표\n선로 배수를 판독한다.",
+    "연구진: 홍길동, 김철수\n■ 연구목표\n선로 배수를 판독한다.",
+    "연구책임자 : 철도연구원 기술연구처 홍길동\n선로 배수를 판독한다.",
+    "* 저자\n홍길동\n* 내용\n선로 배수를 판독한다.",
+    "책임자 홍길동\n선로 배수를 판독한다.",
+    "연구책임 홍길동 선임연구원\n선로 배수를 판독한다.",
+    "[공개 요약] 기본과제 · 연구책임자 홍길동 · 연구기간 2023.01~2024.06\n선로 배수를 판독한다.",
+]
+
+
+@pytest.mark.parametrize("body", PLAIN_BODIES)
+def test_person_lines_are_removed_and_their_names_are_blocked(body):
+    doc = summary(body=body, raw={"pi": None})
+    _, text, names = R.prepare(doc, chars=4000)
+    assert "홍길동" in names
+    assert "홍길동" not in text and "김철수" not in text
+    assert "선로 배수를 판독한다." in text
+    prompt = R.build_prompt(text, ["press"], SETTINGS)
+    assert "홍길동" not in prompt
+    for out in ("홍길동 연구팀, 선로 배수를 판독한다.", "김철수와 홍길동이 함께 개발했다."):
+        assert R.drop_reason(out, text, names) == "person"
+
+
+def test_all_names_on_a_participant_line_are_blocked():
+    _, text, names = R.prepare(summary(body="참여연구원 가람 나래 다솜\n본문이다."), chars=4000)
+    assert {"가람", "나래", "다솜"} <= set(names) and "나래" not in text
+    assert (
+        "연구기간 2023.01~2024.06"
+        in R.prepare(
+            summary(body="[공개 요약] 기본과제 · 연구책임자 홍길동 · 연구기간 2023.01~2024.06"),
+            chars=4000,
+        )[1]
+    )  # 머리 줄은 사람 조각만 뺀다
+
+
+def test_body_sentences_with_person_words_are_kept():
+    body = "■ 연구내용\n연구자는 현장 자료를 모아 판독 방법을 견주었다. 책임자가 결과를 확인한다."
+    _, text, names = R.prepare(summary(body=body), chars=4000)
+    assert "연구자는 현장 자료를" in text and names == []
+
+
+GOAL_ONLY = (
+    "■ 연구목표\n선로 배수로 막힘을 영상으로 판독한다.\n■ 연구내용\n시험 구간 12곳에서 견주었다."
+)
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "연구책임자는 현장 적용을 넓히겠다고 했다.",
+        "연구원 관계자는 현장 적용을 넓히겠다며 의지를 보였다.",
+        "현장 적용을 넓히겠다는 계획이다.",
+        "판독을 더 넓히겠다고 밝혔다.",
+        "판독이 쉬워졌다며 반겼다.",
+    ],
+)
+def test_unquoted_invented_speech_is_dropped(sentence):
+    assert R.drop_reason(sentence, GOAL_ONLY) == "quote"
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "전국 선로에 적용됐다.",
+        "점검 시간이 크게 줄었다.",
+        "판독 정확도를 크게 높였다.",
+        "현장에서 효과가 확인됐다.",
+        "학회에서 발표됐다.",
+        "상을 받았다.",
+        "국내에서 처음으로 개발했다.",
+        "세계 수준의 기술이다.",
+        "연간 수억 원을 아낄 수 있다.",
+        "점검이 수 배 빨라졌다.",
+        "십여 곳에 도입했다.",
+    ],
+)
+def test_achievements_not_in_the_summary_are_dropped(sentence):
+    assert R.drop_reason(sentence, GOAL_ONLY) is not None
+
+
+def test_achievement_stems_in_the_summary_pass():
+    allowed = GOAL_ONLY + "\n시험 구간에 적용됐다. 점검 시간이 크게 줄었다."
+    assert R.drop_reason("시험 구간에 적용됐다.", allowed) is None
+    assert R.drop_reason("점검 시간이 크게 줄었다.", allowed) is None
+
+
+def test_invented_numbers_in_press_title_and_scene_text_are_blanked():
+    data = {
+        "press": {
+            "title": "판독 정확도 99% 달성 연구",
+            "subtitle": "배수로 판독 연구",
+            "body": ["선로 배수로 막힘을 영상으로 판독한다."],
+        },
+        "video": {
+            "scenes": [
+                {
+                    "scene": "점검 차량 30대 전경",
+                    "caption": "배수로 판독",
+                    "narration": "판독한다.",
+                },
+                {"scene": "시험 구간 12곳 전경", "caption": "시험", "narration": "견주었다."},
+            ]
+        },
+    }
+    drafts, drops = R.build_drafts(data, ["press", "video"], GOAL_ONLY, [], SETTINGS)
+    assert drafts["press"].title == "" and drafts["press"].subtitle == "배수로 판독 연구"
+    scenes = drafts["video"].scenes
+    assert [s.scene for s in scenes] == ["", "시험 구간 12곳 전경"]
+    assert drops.by_reason.get("number") == 2
+
+
+def test_source_meta_keeps_only_the_minimum():
+    source, text, names = R.prepare(summary(), chars=4000)
+    meta = R.source_meta(source)
+    assert set(meta[R.META_KEY]) == {"doc_id", "title", "year", "department"}
+    assert "홍길동" not in str(meta) and text not in str(meta)
+    assert R.read_source(meta) == source
+
+
+@pytest.mark.parametrize(
+    ("bad", "message"),
+    [
+        ("문의: 기술연구처", "연락처"),
+        ("자세한 내용은 kim@example.com 으로.", "연락처"),
+        ("전화 02-1234-5678 로 묻는다.", "연락처"),
+        ("김영희 팀이 견주었다.", "사람 이름"),  # 요약문에서 찾은 이름
+        ("가나다 책임연구원이 이끌었다.", "사람 이름"),  # 호칭 앞 이름
+        ('연구진은 "보람 있다"고 말했다.', "인용"),
+        ("현장 적용을 넓히겠다고 했다.", "인용"),
+        ("연간 수억 원을 아꼈다.", "요약문에 없는 수치"),
+        ("정확도가 99%다.", "요약문에 없는 수치"),
+    ],
+)
+def test_edit_rejects_contacts_names_quotes_and_numbers(allowed, bad, message):
+    text, names = allowed
+    with pytest.raises(R.PromoInputError, match=message):
+        R.apply_edit(content(), {"press": {"body": [bad]}}, allowed=text, names=names)
+
+
+def test_edit_does_not_check_achievement_words(allowed):
+    text, names = allowed
+    out = R.apply_edit(
+        content(), {"press": {"body": ["현장에 널리 적용됐다."]}}, allowed=text, names=names
+    )
+    assert out.press.body == ["현장에 널리 적용됐다."]  # 사람 책임 — 화면 맨 위 안내
+
+
+def test_common_path_allows_only_numbers_already_in_the_draft():
+    current = content()
+    ok = R.apply_full_content(current, {"press": {"body": ["판독 정확도 92%를 확인하였다."]}})
+    assert ok.press.body == ["판독 정확도 92%를 확인하였다."]
+    with pytest.raises(R.PromoInputError, match="수치"):
+        R.apply_full_content(current, {"press": {"body": ["시험 구간 13곳."]}})

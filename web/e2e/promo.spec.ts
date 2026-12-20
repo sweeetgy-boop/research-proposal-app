@@ -14,10 +14,10 @@ import { expectNoInternalIds } from "./helpers-text";
 const SHOTS = process.env.RRA_PROMO_SHOTS ?? "";
 const TITLE = "선로 배수 상태 영상 판독 연구 (가짜)";
 
-async function shot(page: Page, name: string) {
+async function shot(page: Page, name: string, fullPage = true) {
   if (!SHOTS) return;
   fs.mkdirSync(SHOTS, { recursive: true });
-  await page.screenshot({ path: path.join(SHOTS, `${name}.png`), fullPage: true });
+  await page.screenshot({ path: path.join(SHOTS, `${name}.png`), fullPage });
 }
 
 async function noOverflow(page: Page) {
@@ -137,6 +137,8 @@ test.describe("좁은 화면 (390px)", () => {
     await noOverflow(page);
     await expectNoInternalIds(page);
     await expectNoRunWord(page);
-    await shot(page, "promo-video-390");
+    // 좁은 화면은 화면 한 장(뷰포트)으로 — 전체 쪽 캡처는 위쪽 고정 막대가 가운데에 겹쳐 찍힌다
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await shot(page, "promo-video-390", false);
   });
 });

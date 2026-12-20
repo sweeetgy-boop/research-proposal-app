@@ -42,10 +42,9 @@ class PromoSettings(BaseModel):
 
 
 class PromoSource(BaseModel):
-    """근거 요약문 — 만들 때 저장소에서 읽어 문서 meta 에 둔다(공용 저장 경로가 바꿀 수 없다).
-
-    `text` 는 허용 글(사람 이름·연락처를 뺀 요약문 글)이다 — AI 문장과 사람이 고친 문장의 수치를
-    이 글과 견준다. 화면에는 제목·연도·부서만 보인다(내부 문서 번호 `doc_id` 는 내보내지 않는다)."""
+    """근거 요약문 — 만들 때 문서 meta 에 둔다(공용 저장 경로가 바꿀 수 없다). 다시 고를 때 필요한
+    최소 값(요약문 번호·제목·연도·부서)만 — 허용 글·찾은 이름은 저장하지 않고 쓸 때마다 요약문에서
+    다시 계산한다. 화면에는 제목·연도·부서만 보인다(내부 문서 번호 `doc_id` 는 내보내지 않는다)."""
 
     model_config = ConfigDict(extra="ignore", frozen=True)
 
@@ -53,7 +52,6 @@ class PromoSource(BaseModel):
     title: str = ""
     year: int | None = None
     department: str = ""
-    text: str = ""
 
 
 class VideoScene(BaseModel):

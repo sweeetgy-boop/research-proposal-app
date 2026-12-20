@@ -100,7 +100,7 @@ function NewDraftForm({ projectId }: { projectId: string }) {
           </Button>
         </div>
         <p id={`${qid}-help`} className="text-xs text-muted-foreground">
-          완료된 과제의 공시 요약문만 나옵니다. 공개되지 않은 요약문·진행 중인 과제는 고를 수 없습니다.
+          완료된 과제의 공시 요약문만 나옵니다. 비공개 과제(원문 비공개 포함)·진행 중인 과제는 고를 수 없습니다.
         </p>
       </form>
 
