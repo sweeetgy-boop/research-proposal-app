@@ -610,7 +610,7 @@ def read_content(content: Mapping[str, Any] | None) -> ReportContent:
     try:
         parsed = ReportContent.model_validate(dict(content or {}))
     except ValueError:
-        return ReportContent()
+        parsed = ReportContent()
     have = {s.key for s in parsed.sections}
     missing = [TrendSection(key=k, status="no_grounded") for k in SECTION_KEYS if k not in have]
     order = {k: i for i, k in enumerate(SECTION_KEYS)}
