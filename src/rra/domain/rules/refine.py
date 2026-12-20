@@ -296,8 +296,11 @@ def check(
     *,
     limits: Mapping[str, int] | None = None,
     max_sentence_chars: int = style.DEFAULT_MAX_SENTENCE_CHARS,
+    unclear: Mapping[str, str] | None = None,
 ) -> CheckReport:
-    """원문 항목 값 → 항목별 문제. `values` 는 `lenient_spec` 으로 맞춘 값(선택 칸 여러 개 가능)."""
+    """원문 항목 값 → 항목별 문제. `values` 는 `lenient_spec` 으로 맞춘 값(선택 칸 여러 개 가능).
+    `unclear` 는 공용 입구가 알아보지 못해 비운 칸(`ParsedProposal.unclear` — `no_mark`·`bad_value`
+    …) — 형식 문제로 함께 보인다(사용자가 그 칸을 확인하게)."""
     loose = lenient_spec(spec)
     values = form_rules.normalize(loose, values)
     limits = dict(limits or {})
@@ -362,10 +365,18 @@ def check(
         if flagged and GUIDE_GROUNDS not in guides:
             guides.append(GUIDE_GROUNDS)
         # ③ 형식
-        if section.kind == "choice":
+        code = (unclear or {}).get(key)
+        if code is not None:  # 공용 입구가 알아보지 못해 비운 칸 — 일반 '비었음' 문구 대신
+            label = pv.UNCLEAR_LABELS.get(code, pv.UNCLEAR_LABELS[pv.UNCLEAR_VALUE])
+            problems.append(
+                _problem(
+                    "format", f"파일의 이 칸을 알아보지 못했습니다({label}) — 확인해 주십시오."
+                )
+            )
+        elif section.kind == "choice":
             picked = list(value or [])
             problems += _choice_problems(section, picked, required_empty=bool(problems) and empty)
-        elif lines:
+        if section.kind != "choice" and lines:
             free = key in _FREE_STYLE
             problems += _format_problems(
                 section if not free else section.model_copy(update={"kind": "text"}),

@@ -117,6 +117,9 @@ class RefineContent(_Model):
 
     original: dict[str, Any]
     not_found: list[str] = Field(default_factory=list)
+    # 제목은 찾았는데 값을 알아보지 못해 공용 입구가 비운 칸 {항목 key: 사유 코드}
+    # (ParsedProposal.unclear)
+    unclear: dict[str, str] = Field(default_factory=dict)
     truncated: bool = False
     check: CheckReport
     draft: DraftOutcome | None = None

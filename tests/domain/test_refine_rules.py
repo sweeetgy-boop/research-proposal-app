@@ -348,3 +348,23 @@ def test_build_final_blanks_personal_cells_even_if_present(spec, parsed):
     final = R.build_final(spec, values, None, {})
     assert final["proposer_name"] == "" and final["proposer_phone"] == ""
     assert final["proposed_on"] == ""
+
+
+def test_unclear_cells_from_the_shared_reader_are_format_problems(spec):
+    """공용 입구가 알아보지 못해 비운 칸(`unclear` — no_mark 등)은 형식 문제로 보인다. 둘 이상 표시는
+    `lenient_spec` 으로 원문에 그대로 남아 '하나만' 문제로 보인다."""
+    lines = [
+        "다. 과제유형(해당사항에 체크) : 기초연구, 응용연구, 개발연구"
+        if ln.startswith("다. 과제유형")
+        else ln
+        for ln in REFINE_LINES
+    ]
+    found = pv.read_lines(R.lenient_spec(spec), lines)
+    assert found.unclear == {"task_type": "no_mark"}
+    report = R.check(spec, found.values, found.not_found, unclear=found.unclear)
+    task = _item(report, "task_type")
+    texts = [p.text for p in task.problems if p.kind == "format"]
+    assert any("알아보지 못했습니다" in t and pv.UNCLEAR_LABELS["no_mark"] in t for t in texts)
+    assert not any("선택한 항목이 없습니다" in t for t in texts)  # 같은 칸을 두 번 알리지 않는다
+    both = pv.read_lines(R.lenient_spec(spec), REFINE_LINES)
+    assert both.unclear == {} and both.values["task_type"] == ["applied", "development"]

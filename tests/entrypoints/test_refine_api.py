@@ -372,3 +372,19 @@ async def test_shared_doc_routes_refuse_this_kind_when_the_feature_is_off(tmp_pa
 
 def test_example_lines_are_made_up():
     assert all("철도연구원" not in line for line in REFINE_LINES)
+
+
+async def test_unclear_choice_is_shown_as_a_format_problem(client):
+    h = await staff(client)
+    lines = [
+        "다. 과제유형(해당사항에 체크) : 기초연구, 응용연구, 개발연구"
+        if ln.startswith("다. 과제유형")
+        else ln
+        for ln in REFINE_LINES
+    ]
+    view = (await upload(client, h, refine_hwpx(lines))).json()
+    task = items_of(view)["task_type"]
+    assert task["original"] == []
+    assert any("알아보지 못했습니다" in p["text"] for p in task["problems"])
+    doc = (await client.get(f"/v1/docs/{view['doc']['doc_id']}", headers=h)).json()["doc"]
+    assert doc["content"]["unclear"] == {"task_type": "no_mark"}

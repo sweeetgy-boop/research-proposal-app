@@ -81,13 +81,19 @@ class RefineDesk:
         self.clock = clock
 
     # ── 올리기 ────────────────────────────────────────────
-    def check(self, values: Mapping[str, Any], not_found: list[str]):
+    def check(
+        self,
+        values: Mapping[str, Any],
+        not_found: list[str],
+        unclear: Mapping[str, str] | None = None,
+    ):
         return rules.check(
             self.spec,
             values,
             not_found,
             limits=self.limits,
             max_sentence_chars=self.settings.max_sentence_chars,
+            unclear=unclear,
         )
 
     async def upload(self, owner: str, data: bytes, project_id: str | None = None) -> WorkDoc:
@@ -101,7 +107,8 @@ class RefineDesk:
             original=original,
             not_found=list(parsed.not_found),
             truncated=parsed.truncated,
-            check=self.check(original, list(parsed.not_found)),
+            unclear=dict(parsed.unclear),
+            check=self.check(original, list(parsed.not_found), parsed.unclear),
             final=rules.build_final(self.spec, original, None, {}),
             source={"origin": "upload", "file": ORIGINAL_FILE},
         )
