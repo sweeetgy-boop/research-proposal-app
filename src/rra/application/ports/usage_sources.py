@@ -26,3 +26,12 @@ class FeedbackCountPort(Protocol):
     async def count(self, since: date | None = None, until: date | None = None) -> dict[str, int]:
         """기간(한국 날짜, 양끝 포함) 안의 `{"bug": n, "idea": n}`."""
         ...
+
+
+@runtime_checkable
+class TrialMarkPort(Protocol):
+    def mark_test_owner(self, owner: str) -> bool:
+        """그 소유자 키(`staff-…`)를 '지운 시험 계정' 목록에 더한다. 새로 더했으면 True, 이미
+        시험 계정(지금 등록된 것이든 목록에 있는 것이든)이면 False. 사번·다이제스트는 받지
+        않는다."""
+        ...

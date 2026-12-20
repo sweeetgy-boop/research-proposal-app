@@ -277,3 +277,146 @@ async def test_result_has_no_owner_key_title_or_body(world):
     for secret in (world["staff"], world["trial_key"], GUEST, TITLE, "지어낸 본문", STAFF_NO):
         assert secret not in text
     assert world["staff"][len("staff-") :] not in text
+
+
+# ── 지운 시험 계정 (배포 확인 절차: add --test → 확인 → remove) ─────────────
+def _retired_file(world) -> Path:
+    return world["tmp"] / "auth" / "retired_test_owners.json"
+
+
+async def test_removed_test_account_stays_excluded(world):
+    auth = world["auth"]
+    assert auth.remove_staff(TRIAL_NO) is True
+    assert auth.verify_staff(TRIAL_NO) is None  # 로그인은 더 이상 안 된다
+    assert auth.is_test_owner(world["trial_key"]) is True
+    s = await _stats(world)(SINCE, UNTIL, today=TODAY)
+    assert s.users.staff == 1 and s.proposals.created == 4  # 시험 계정의 제안서는 여전히 빠진다
+    body = json.loads(_retired_file(world).read_text("utf-8"))
+    assert body == {"owners": [world["trial_key"]]}  # 가명만 — 사번·다이제스트 없음
+    assert oct(_retired_file(world).stat().st_mode & 0o777) == "0o600"
+    assert TRIAL_NO not in _retired_file(world).read_text("utf-8")
+
+
+async def test_removing_a_regular_staff_is_not_listed(world):
+    auth = world["auth"]
+    assert auth.remove_staff(STAFF_NO) is True
+    assert auth.is_test_owner(world["staff"]) is False
+    assert not _retired_file(world).exists()
+    s = await _stats(world)(SINCE, UNTIL, today=TODAY)
+    assert s.users.staff == 1  # 지운 직원의 지난 사용은 그대로 센다
+
+
+async def test_re_registering_as_regular_takes_it_off_the_list(world):
+    auth = world["auth"]
+    auth.remove_staff(TRIAL_NO)
+    assert auth.add_staff(TRIAL_NO) is True  # 같은 사번을 일반 계정으로
+    assert auth.is_test_owner(world["trial_key"]) is False
+    s = await _stats(world)(SINCE, UNTIL, today=TODAY)
+    assert s.users.staff == 2 and s.proposals.created == 5  # 같은 가명이라 그 전 기록도 센다
+
+
+def test_import_replace_retires_the_dropped_test_account(world):
+    auth = world["auth"]
+    auth.import_staff([STAFF_NO], replace=True)
+    assert auth.verify_staff(TRIAL_NO) is None
+    assert auth.is_test_owner(world["trial_key"]) is True
+    auth.import_staff([TRIAL_NO])  # 명부로 일반 계정 등록
+    assert auth.is_test_owner(world["trial_key"]) is False
+
+
+# ── 이미 지운 시험 계정을 손으로 표시 ─────────────────────────────
+def test_mark_test_owner_by_proposal_number(world):
+    from rra.application.ports.usage_sources import TrialMarkPort
+    from rra.application.usecases.usage_stats import MARK_MESSAGES, MarkTestOwner
+
+    store, auth = world["store"], world["auth"]
+    assert isinstance(auth, TrialMarkPort)
+    gone = "staff-0123456789ab"  # 표시 기능이 생기기 전에 지운 시험 계정(지어낸 가명)
+    _run(store, gone, "2026-12-18T05:00:00+00:00")
+    [run] = store.list_runs(gone)
+    mark = MarkTestOwner(store, auth)
+    assert mark(run.run_id) == "marked" and auth.is_test_owner(gone)
+    assert mark(run.run_id) == "already"
+    [trial_run, *_] = store.list_runs(world["trial_key"])
+    assert mark(trial_run.run_id) == "already"  # 지금 시험 계정
+    [guest_run, *_] = store.list_runs(GUEST)
+    assert mark(guest_run.run_id) == "not_staff" and not auth.is_test_owner(GUEST)
+    assert mark("20261218000000-deadbeef") == "missing"
+    assert mark("../../etc") == "missing"
+    for text in MARK_MESSAGES.values():  # 낱말만 — 가명·번호 없음
+        assert "staff-" not in text and "20261218" not in text
+    with pytest.raises(ValueError):
+        auth.mark_test_owner("guest-pilot")
+
+
+async def test_marked_owner_is_excluded_from_counts(world):
+    from rra.application.usecases.usage_stats import MarkTestOwner
+
+    store = world["store"]
+    gone = "staff-0123456789ab"
+    _run(store, gone, "2026-12-18T05:00:00+00:00")
+    before = await _stats(world)(SINCE, UNTIL, today=TODAY)
+    assert before.users.staff == 2
+    [run] = store.list_runs(gone)
+    MarkTestOwner(store, world["auth"])(run.run_id)
+    after = await _stats(world)(SINCE, UNTIL, today=TODAY)
+    assert after.users.staff == 1 and after.proposals.created == before.proposals.created - 1
+
+
+# ── 마지막 저장 시각은 사람 수에 쓰지 않는다 ──────────────────────
+async def test_app_rewritten_updated_at_does_not_make_a_user(world):
+    """멈춘 생성을 앱이 '중단'으로 바꾸며 updated_at 을 지금으로 쓰는 경우(관리자 홈을 열기만
+    해도)."""
+    store = world["store"]
+    old = "staff-fedcba987654"
+    _run(store, old, "2026-10-01T01:00:00+00:00", updated="2026-12-17T03:00:00+00:00")
+    s = await _stats(world)(SINCE, UNTIL, today=TODAY)
+    assert s.users.staff == 1
+
+
+async def test_doc_version_saves_count_as_use(world):
+    store = world["store"]
+    editor = "staff-aaaabbbbcccc"
+    doc = WorkDoc(
+        id="d-000000000099", user=editor, kind="report", created_at="2026-11-01T01:00:00+00:00"
+    )
+    store.save_doc(doc.model_copy(update={"updated_at": "2026-11-01T01:00:00+00:00"}))
+    store.save_doc(doc.model_copy(update={"version": 2, "updated_at": "2026-12-16T01:00:00+00:00"}))
+    s = await _stats(world)(SINCE, UNTIL, today=TODAY)
+    assert s.users.staff == 2  # 버전을 저장한 날(12-16)에 사용
+    assert {d.kind: d.count for d in s.documents}["report"] == 0  # 만든 날은 기간 밖
+
+
+# ── 운영 모드 조립 (compose_ext/usage.build) ─────────────────────
+def test_operating_mode_build_wires_choice_log_and_auth_store(tmp_path):
+    from types import SimpleNamespace
+
+    from rra.adapters.auth import FileAuthStore
+    from rra.compose_ext import usage as compose_usage
+    from rra.config_loader import auth_config, data_location, feature_config, feature_data_dir
+    from rra.settings import Settings
+
+    settings = Settings(
+        _env_file=None,
+        data_dir=tmp_path / "data",
+        runs_dir=tmp_path / "runs",
+        config_dir=Path(__file__).parents[2] / "config",
+    )
+    store = FileRunStore(tmp_path / "runs")
+    parts = SimpleNamespace(
+        settings=settings,
+        fake=False,
+        store=store,
+        projects=object(),
+        feature_config=lambda name, model: feature_config(settings, name, model),
+        data_dir=lambda name: feature_data_dir(settings, name),
+    )
+    svc = compose_usage.build(parts)
+    assert isinstance(svc, UsageStats) and svc.store is store and svc.work_docs is True
+    assert isinstance(svc.choices, JsonlFeedbackReader)
+    assert svc.choices.choice_path == data_location(settings, "similar_choices")
+    assert isinstance(svc.trial, AuthTrialAccounts)
+    assert isinstance(svc.trial.store, FileAuthStore)
+    assert svc.trial.store.root == Path(auth_config(settings)["store_dir"])
+    off = compose_usage.build(SimpleNamespace(**{**vars(parts), "projects": None}))
+    assert off.work_docs is False

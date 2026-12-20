@@ -120,7 +120,7 @@ def test_days_one_bucket_each_and_366_at_most():
 def test_every_work_doc_kind_has_one_feature_and_labels_are_unique():
     work_kinds = {k.value for k in DocKind} - {DocKind.PROPOSAL.value}
     assert set(rules.DOC_FEATURE) == work_kinds
-    feature_ids = [f for f, _, _ in rules.FEATURES]
+    feature_ids = [f for f, _, _, _ in rules.FEATURES]
     assert len(feature_ids) == len(set(feature_ids))
     assert set(rules.DOC_FEATURE.values()) <= set(feature_ids)
     assert rules.feature_of(DocKind.PROPOSAL.value) is None  # 제안서는 run 에서 센다
@@ -128,7 +128,7 @@ def test_every_work_doc_kind_has_one_feature_and_labels_are_unique():
     assert {rules.feature_of(k) for k in ("prior_art", "invention_disclosure", "patent_spec")} == {
         "patents"
     }
-    labels = [label for _, label, _ in rules.FEATURES]
+    labels = [label for _, label, _, _ in rules.FEATURES]
     assert len(labels) == len(set(labels))
 
 
@@ -190,7 +190,6 @@ def _sample() -> list[UsageMark]:
         *rules.run_marks(
             STAFF_A,
             created_at="2026-12-14T00:00:00+00:00",
-            updated_at="2026-12-15T00:00:00+00:00",
             finalized_at="2026-12-15T01:00:00+00:00",
         ),
         *rules.run_marks(STAFF_A, created_at="2026-12-16T00:00:00+00:00"),
@@ -200,7 +199,7 @@ def _sample() -> list[UsageMark]:
             STAFF_B,
             "trend_report",
             created_at="2026-12-01T00:00:00+00:00",
-            updated_at="2026-12-20T14:00:00+00:00",  # 한국 12-20 23:00
+            saved_at=["2026-12-01T00:00:00+00:00", "2026-12-20T14:00:00+00:00"],  # 한국 12-20 23:00
         ),
         # 공용 계정: 타당성 검토서 1건 + 특허 문서 2종
         *rules.doc_marks(GUEST, "feasibility_review", created_at="2026-12-17T00:00:00+00:00"),
@@ -235,7 +234,7 @@ def test_summary_counts_match_hand_counted_values():
     assert len(s.series) == 7
     by_day = {r.start: r for r in s.series}
     assert (by_day[date(2026, 12, 14)].users, by_day[date(2026, 12, 14)].proposals) == (1, 1)
-    assert by_day[date(2026, 12, 15)].users == 1  # 고친 날·마무리한 날
+    assert by_day[date(2026, 12, 15)].users == 1  # 마무리한 날
     assert by_day[date(2026, 12, 16)].proposals == 1 and by_day[date(2026, 12, 16)].documents == 1
     assert by_day[date(2026, 12, 17)].users == 1 and by_day[date(2026, 12, 17)].documents == 3
     assert by_day[date(2026, 12, 20)].users == 1 and by_day[date(2026, 12, 20)].documents == 0
@@ -276,3 +275,69 @@ def test_summary_carries_no_owner_key():
     for owner in (STAFF_A, STAFF_B, GUEST, "aaaaaaaaaaaa"):
         assert owner not in text
     assert STAFF_A not in repr(_sample()[0])
+
+
+def test_last_saved_time_of_a_proposal_is_not_used():
+    """앱이 멈춘 생성을 '중단'으로 바꾸며 지금 시각을 쓰는 경우 — 그 시각으로 사람을 세지 않는다."""
+    assert "updated_at" not in rules.run_marks.__code__.co_varnames
+    marks = rules.run_marks(STAFF_A, created_at="2026-11-01T00:00:00+00:00")
+    s = rules.summarize(marks, Period(date(2026, 12, 14), date(2026, 12, 20)), "day")
+    assert s.users.total == 0
+
+
+def test_doc_version_saves_count_once_per_day():
+    marks = rules.doc_marks(
+        STAFF_A,
+        "report",
+        created_at="2026-12-01T00:00:00+00:00",
+        saved_at=[
+            "2026-12-15T01:00:00+00:00",
+            "2026-12-15T02:00:00+00:00",
+            "읽을 수 없음",
+            "2026-12-16T01:00:00+00:00",
+        ],
+    )
+    assert [(m.kind, m.day.day) for m in marks] == [
+        ("created", 1),
+        ("touched", 15),
+        ("touched", 16),
+    ]
+
+
+def test_switched_off_or_missing_features_are_blank_not_zero():
+    period = Period(date(2026, 12, 14), date(2026, 12, 20))
+    switches = {"feasibility": True, "deadlines": False}  # plans·trends… 는 아직 없다
+    s = rules.summarize(_sample(), period, "day", switches=switches)
+    feats = {f.feature: f.count for f in s.features}
+    assert feats["feasibility"] == 1 and feats["self_check"] == 0  # 같은 스위치
+    assert feats["deadlines"] is None and feats["plans"] is None and feats["patents"] is None
+    assert feats["proposal"] == 2 and feats["similar"] == 2 and feats["report"] == 0  # 늘 켜짐
+    docs = {d.kind: d.count for d in s.documents}
+    assert docs["research_plan"] == 1  # 문서 종류별은 저장된 문서를 그대로 센다
+    switch_names = {sw for _, _, _, sw in rules.FEATURES if sw}
+    assert switch_names <= {
+        "deadlines",
+        "feasibility",
+        "plans",
+        "outcomes",
+        "refine",
+        "trends",
+        "patents",
+        "slides",
+        "promo",
+    }
+
+
+@pytest.mark.parametrize("text", ["어제", "2026-12", "2026-13-01", "20261201", "2026-12-01T00"])
+def test_parse_day_rejects_in_korean(text):
+    with pytest.raises(rules.PeriodRejected, match="2026-12-01 꼴로"):
+        rules.parse_day(text)
+
+
+def test_parse_day_and_flag():
+    assert rules.parse_day(None) is None and rules.parse_day(" ") is None
+    assert rules.parse_day("2026-12-01") == date(2026, 12, 1)
+    assert rules.parse_flag(None) is False and rules.parse_flag("TRUE") is True
+    assert rules.parse_flag("0") is False
+    with pytest.raises(rules.PeriodRejected, match="시험 계정"):
+        rules.parse_flag("maybe")

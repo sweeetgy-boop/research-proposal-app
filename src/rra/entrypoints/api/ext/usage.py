@@ -16,13 +16,12 @@ count·documents 가 null 이면 셀 수 없는 칸이다(과제 폴더가 꺼�
 
 from __future__ import annotations
 
-from datetime import date
 from typing import Any
 
 from fastapi import Request
 
 from rra.domain.models.usage_stats import UsageSummary
-from rra.domain.rules.usage_stats import PeriodRejected
+from rra.domain.rules.usage_stats import PeriodRejected, parse_day, parse_flag
 
 NEEDS_PROJECTS = False  # 과제 폴더가 꺼져도 산다 — 작업 문서 칸만 빈칸
 PREFIXES = ("/v1/admin/usage",)  # 꺼졌을 때 404 로 막는 주소
@@ -55,21 +54,23 @@ def register(app, ctx) -> None:
     @app.get(f"{ctx.prefix}/admin/usage")
     async def usage(
         request: Request,
-        since: date | None = None,
-        until: date | None = None,
+        since: str | None = None,
+        until: str | None = None,
         group: str | None = None,
-        include_test: bool = False,
+        include_test: str | None = None,
     ) -> dict[str, Any]:
-        """기간별 사용자 수·문서 종류별 작성 건수·기능별 사용 건수·오류·건의 건수."""
+        """기간별 사용자 수·문서 종류별 작성 건수·기능별 사용 건수·오류·건의 건수. 날짜·참거짓은
+        글자로 받아 도메인 규칙이 확인한다(틀리면 한국어 422)."""
         ctx.require_admin(request)
         try:
             summary = await stats(
-                since,
-                until,
+                parse_day(since),
+                parse_day(until),
                 group,
                 today=ctx.today(),
-                include_test=include_test,
+                include_test=parse_flag(include_test),
                 feedback=ctx.services.get("feedback"),
+                switches=ctx.features,  # 꺼진 기능의 칸은 0 이 아니라 빈칸
             )
         except PeriodRejected as exc:
             return ctx.problem(422, exc.message, code="usage_period")

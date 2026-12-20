@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, date, datetime
 
 import pytest
@@ -114,7 +115,10 @@ async def test_counts_and_no_owner_key_or_title_in_response(tmp_path):
         assert docs["feasibility_review"] == 1
         feats = {f["feature"]: f["count"] for f in body["features"]}
         assert feats["proposal"] == 2 and feats["finalize"] == 1
-        assert feats["plans"] == 1 and feats["feasibility"] == 1
+        switches = (await s.get("/healthz")).json()["features"]
+        assert switches["feasibility"] is True and feats["feasibility"] == 1
+        # 기능이 꺼져 있거나 아직 없으면 0 이 아니라 빈칸 — 문서 종류별 칸은 그대로 센다
+        assert feats["plans"] == (1 if switches.get("plans") else None)
         assert feats["similar"] is None  # 가짜 모드는 선택 기록 파일을 읽지 않는다
         assert body["feedback"] == {"bug": 1, "idea": 1}
         assert [row["start"] for row in body["series"]][:2] == ["2026-12-14", "2026-12-15"]
@@ -151,6 +155,8 @@ async def test_default_period_is_last_30_days_to_today(tmp_path):
         "group=year",
         "since=어제",
         "until=2026-13-01",
+        "since=2026-12",
+        "include_test=maybe",
     ],
 )
 async def test_bad_period_is_422(tmp_path, query):
@@ -158,7 +164,9 @@ async def test_bad_period_is_422(tmp_path, query):
     async with client_for(app) as c:
         r = await c.get(f"{URL}?{query}", headers=AUTH)
         assert r.status_code == 422, query
-        assert "usage_period" not in r.json().get("detail", "")
+        detail = r.json()["detail"]
+        assert isinstance(detail, str) and re.search("[가-힣]", detail), detail  # 한국어 한 줄
+        assert "usage_period" not in detail
 
 
 async def test_include_test_switches_the_test_account(tmp_path):
@@ -235,3 +243,16 @@ def test_usage_route_is_get_only(tmp_path):
     }
     assert found == {("GET", URL)}
     assert TODAY == date(2026, 12, 19)  # 기본 기간 시험이 기대는 날
+
+
+async def test_switched_off_feature_cell_is_blank(tmp_path):
+    from rra.composition import build_api
+
+    settings = make_settings(tmp_path)
+    path = settings.config_dir / "deadlines.yaml"
+    path.write_text(path.read_text("utf-8").replace("enabled: true", "enabled: false", 1), "utf-8")
+    app = build_api(settings, sse_poll_sec=0.01, today=lambda: TODAY)
+    async with client_for(app) as c:
+        body = (await c.get(f"{URL}?since=2026-12-14&until=2026-12-19", headers=AUTH)).json()
+        feats = {f["feature"]: f["count"] for f in body["features"]}
+        assert feats["deadlines"] is None and feats["proposal"] == 0
