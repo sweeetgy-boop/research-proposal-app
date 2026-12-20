@@ -86,3 +86,51 @@ def test_backup_and_restore_carry_the_notifications_folder(monkeypatch, capsys, 
     back = FileInbox(to / "data" / "notifications")
     assert [n.title for n in back.items(staff)] == ["알림"]
     assert back.load_prefs(staff).email == address
+
+
+def test_backup_and_restore_carry_feature_data_folders(monkeypatch, capsys, tmp_path):
+    """오류·건의 접수(data/feedback/reports)·기한 알림 기록(data/deadlines)이 묶음마다 한 줄로
+    나오고 제자리에 되살아난다 (ADR 0102). 선택 기록(data/feedback/*.jsonl)은 묶지 않는다."""
+    from rra import composition
+
+    runs = tmp_path / "runs"
+    (runs / "local" / "r1").mkdir(parents=True)
+    (runs / "local" / "r1" / "state.json").write_text("{}")
+    data = tmp_path / "data"
+    (data / "feedback" / "reports").mkdir(parents=True)
+    (data / "feedback" / "reports" / "reports.jsonl").write_text('{"text": "지어낸 접수"}\n')
+    (data / "feedback" / "similar_choices.jsonl").write_text("{}\n")
+    (data / "deadlines" / "sent").mkdir(parents=True)
+    (data / "deadlines" / "sent" / "2026-12-19.jsonl").write_text("{}\n")
+    settings = Settings(_env_file=None, data_dir=data, runs_dir=runs)
+    monkeypatch.setattr("rra.composition.load_settings", lambda: settings)
+    real = composition.build_db_maintenance
+    monkeypatch.setattr("rra.composition.build_db_maintenance", lambda s: real(s, repo=Repo()))
+
+    assert cli.main(["db", "backup", "--out", str(tmp_path / "bk"), "--keep", "7"]) == cli.EXIT_OK
+    out = capsys.readouterr().out
+    assert "오류·건의 접수: 파일 1개, " in out and "기한 알림 기록: 파일 1개, " in out
+    assert ".feedback.tar.gz" in out and ".deadlines.tar.gz" in out
+    assert "지어낸 접수" not in out and "reports.jsonl" not in out  # 건수만
+    copy = next((tmp_path / "bk").glob("rra-*.sqlite"))
+
+    to = tmp_path / "restored"
+    assert cli.main(["db", "restore", "--from", str(copy), "--to", str(to)]) == cli.EXIT_OK
+    out = capsys.readouterr().out
+    assert "오류·건의 접수: 파일 1개, " in out and "기한 알림 기록: 파일 1개, " in out
+    assert "extras/" not in out
+    assert (to / "data/feedback/reports/reports.jsonl").read_text() == '{"text": "지어낸 접수"}\n'
+    assert (to / "data/deadlines/sent/2026-12-19.jsonl").read_text() == "{}\n"
+    assert not (to / "data/feedback/similar_choices.jsonl").exists()
+
+
+def test_feature_archive_locations_follow_the_data_folder(tmp_path):
+    from rra.composition import build_feature_archives
+
+    settings = Settings(_env_file=None, data_dir=tmp_path / "data", runs_dir=tmp_path / "runs")
+    found = build_feature_archives(settings)
+    assert sorted(found) == ["deadlines", "feedback"]
+    assert found["feedback"].rel == "feedback/reports"
+    assert found["feedback"].archive.root == (tmp_path / "data" / "feedback" / "reports")
+    assert found["deadlines"].rel == "deadlines"
+    assert found["deadlines"].archive.root == (tmp_path / "data" / "deadlines")
