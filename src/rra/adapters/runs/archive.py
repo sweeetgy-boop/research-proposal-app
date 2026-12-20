@@ -87,7 +87,9 @@ class TarRunArchive:
     # ── 풀기 ──────────────────────────────────────────────
     def unpack(self, archive: Path, dest: Path) -> dict[str, int]:
         dest = Path(dest)
-        dest.mkdir(parents=True, exist_ok=True, mode=DIR_MODE)
+        # 없는 윗폴더도 700 으로 (기능 묶음은 data/feedback/reports 처럼 한 단계 더 깊다, ADR 0102)
+        for folder in [*reversed([p for p in dest.parents if not p.exists()]), dest]:
+            folder.mkdir(mode=DIR_MODE, exist_ok=True)
         os.chmod(dest, DIR_MODE)
         base = dest.resolve()
         counts = {"runs": 0, "files": 0, "bytes": 0}

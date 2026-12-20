@@ -789,6 +789,19 @@ def _refresh_idf(settings) -> None:
         _eprint(f"IDF 표 갱신 건너뜀: {type(exc).__name__}")
 
 
+# 기능 데이터 묶음(ADR 0102) 출력 이름 — 모르는 이름은 그대로
+_FEATURE_ARCHIVE_LABELS = {"feedback": "오류·건의 접수", "deadlines": "기한 알림 기록"}
+
+
+def _print_feature_archives(features: dict[str, dict[str, int]]) -> None:
+    """묶음마다 한 줄 — 건수·바이트만(내용·파일 이름 없음)."""
+    for name, counts in features.items():
+        print(
+            f"  {_FEATURE_ARCHIVE_LABELS.get(name, name)}: 파일 {counts.get('files', 0)}개, "
+            f"{counts.get('bytes', 0):,}바이트"
+        )
+
+
 def cmd_db_backup(args: argparse.Namespace) -> int:
     """VACUUM INTO 사본. --out 이 폴더면 rra-YYYYMMDD-HHMMSS.sqlite 로 저장, 보관 --keep 벌."""
     from rra.composition import build_db_maintenance, data_path, load_settings
@@ -816,6 +829,7 @@ def cmd_db_backup(args: argparse.Namespace) -> int:
             f"  알림 폴더: 파일 {report.notifications.get('files', 0)}개, "
             f"{report.notifications.get('bytes', 0):,}바이트"
         )
+    _print_feature_archives(report.features)  # 오류·건의 접수·기한 알림 기록 (ADR 0102)
     return EXIT_OK
 
 
@@ -857,6 +871,7 @@ def cmd_db_restore(args: argparse.Namespace) -> int:
             f"  알림 폴더: 파일 {report.notifications.get('files', 0)}개, "
             f"{report.notifications.get('bytes', 0):,}바이트"
         )
+    _print_feature_archives(report.features)  # ADR 0102 — 이전 사본에는 없다
     for extra in report.extras:
         print(f"  + extras/{extra.name}")
     print(f"  쓰기: RRA_DATA_DIR={report.to / 'data'} RRA_RUNS_DIR={report.to / 'runs'}")

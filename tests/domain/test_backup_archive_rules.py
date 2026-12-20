@@ -52,3 +52,23 @@ def test_sidecar_kinds():
     assert sidecar(stem, f"{stem}.templates.form.hwpx") == ("extra", "templates.form.hwpx")
     assert sidecar(stem, f"{stem}.sqlite") is None
     assert sidecar(stem, "rra-20261214-033000.runs.tar.gz") is None
+
+
+def test_sidecar_feature_archives_only_for_known_names():
+    """기능 데이터 묶음(ADR 0102) — 조립이 아는 이름만 feature, 나머지 .tar.gz 는 extra."""
+    from rra.domain.rules.backup_archive import feature_archive_file, valid_feature_archive
+
+    stem = "rra-20261215-033000"
+    known = ("feedback", "deadlines")
+    assert sidecar(stem, f"{stem}.feedback.tar.gz", known) == ("feature", "feedback")
+    assert sidecar(stem, f"{stem}.deadlines.tar.gz", known) == ("feature", "deadlines")
+    assert sidecar(stem, f"{stem}.feedback.tar.gz") == ("extra", "feedback.tar.gz")
+    assert sidecar(stem, f"{stem}.other.tar.gz", known) == ("extra", "other.tar.gz")
+    # 이미 쓰는 이름은 그대로
+    assert sidecar(stem, f"{stem}.runs.tar.gz", ("runs",)) == ("runs", "runs.tar.gz")
+    assert sidecar(stem, f"{stem}.notifications.tar.gz", known)[0] == "notifications"
+    assert feature_archive_file(stem, "feedback") == f"{stem}.feedback.tar.gz"
+    for bad in ("runs", "notifications", "photos", "sqlite", "A", "a.b", "a/b", "", "1x"):
+        assert not valid_feature_archive(bad)
+        with pytest.raises(ValueError):
+            feature_archive_file(stem, bad)
