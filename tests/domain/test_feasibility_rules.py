@@ -501,3 +501,54 @@ def test_blocking_and_similar_rows_are_counted_the_same_everywhere():
     assert rules.overlap_counts(rows) == (3, 1, 2)
     assert rules.overlap_lines(rows)[0] == summary
     assert rules.overlap_criterion(rows, "checked").reason == summary
+
+
+# ── 공용 문서 경로 저장 규칙 (#227) ──────────────────────
+def test_guard_review_keeps_app_fields_and_blank_grade(review_spec):
+    from rra.domain.rules.project_docs import GuardRejected
+
+    with pytest.raises(GuardRejected):
+        rules.guard_review(review_spec, None, {"values": {}})
+    current = {
+        "values": form_rules.normalize(review_spec, {"project_title": "제목"}),
+        "review": {"suggested_grade": "B"},
+        "generated": {"project_title": "제목"},
+        "source": {"origin": "run"},
+    }
+    out = rules.guard_review(
+        review_spec,
+        current,
+        {
+            "values": {"grade": "A", "result_reason": ["사유."]},
+            "review": {"suggested_grade": "A"},
+            "generated": {},
+            "extra": 1,
+        },
+    )
+    assert out["values"]["grade"] == "" and out["values"]["result_reason"] == ["사유."]
+    assert out["values"]["project_title"] == "제목"  # 보내지 않은 칸은 그대로
+    assert out["review"] == {"suggested_grade": "B"} and out["generated"] == {
+        "project_title": "제목"
+    }
+    assert "extra" not in out
+    with pytest.raises(GuardRejected):
+        rules.guard_review(review_spec, current, {"values": {"nope": "x"}})
+    with pytest.raises(GuardRejected):
+        rules.guard_review(review_spec, current, {"values": "글"})
+
+
+def test_guard_self_check_refuses_create_grade_and_changes():
+    from rra.domain.rules.project_docs import GuardRejected
+
+    current = {"check": {"advice": []}, "source": {"origin": "run"}}
+    assert rules.guard_self_check(current, dict(current)) == current
+    for bad in (
+        None,
+        {"check": {"advice": [], "suggested_grade": "B"}, "source": {"origin": "run"}},
+        {"check": {"advice": [{"text": "바꿈"}]}, "source": {"origin": "run"}},
+    ):
+        with pytest.raises(GuardRejected):
+            if bad is None:
+                rules.guard_self_check(None, current)
+            else:
+                rules.guard_self_check(current, bad)

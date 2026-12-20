@@ -412,3 +412,78 @@ async def test_blank_form_upload_is_refused_without_a_doc(client):
     )
     assert r.status_code == 422 and "제안서 항목을 찾지 못했습니다" in r.json()["detail"]
     assert (await client.get("/v1/feasibility", headers=h)).json()["docs"] == []
+
+
+# ── 공용 문서 경로 저장 규칙 (#227) ──────────────────────
+async def test_shared_doc_routes_follow_the_feature_rules(client):
+    h = await staff(client)
+    rid = await new_run(client, h)
+    review = (
+        await client.post("/v1/feasibility/ai/review", headers=h, json={"run_id": rid})
+    ).json()
+    pid, did = review["doc"]["project"]["id"], review["doc"]["doc_id"]
+    # 공용 경로로 만들기는 거절 — 이 기능의 /ai/ 경로로만
+    for kind, form in (("feasibility_review", "standard_annex02"), ("self_check", None)):
+        r = await client.post(
+            f"/v1/projects/{pid}/docs",
+            headers=h,
+            json={"kind": kind, "title": "직접", "form_id": form, "content": {}},
+        )
+        assert r.status_code == 422 and "만듭니다" in r.json()["detail"]
+    # 확정 등급 칸에 값·참고 등급 바꾸기 → 등급 칸은 빈칸, 앱이 정한 칸은 그대로
+    doc = (await client.get(f"/v1/docs/{did}", headers=h)).json()["doc"]
+    content = doc["content"]
+    before = content["review"]["suggested_grade"]
+    content["values"]["grade"] = "A"
+    content["values"]["reviewer"] = "검토 담당"
+    content["review"]["suggested_grade"] = "C" if before != "C" else "A"
+    r = await client.put(
+        f"/v1/docs/{did}", headers=h, json={"base_version": doc["version"], "content": content}
+    )
+    assert r.status_code == 200
+    saved = r.json()["doc"]["content"]
+    assert saved["values"]["grade"] == "" and saved["values"]["reviewer"] == "검토 담당"
+    assert saved["review"]["suggested_grade"] == before
+    # 자가 점검 — 등급 키를 넣으면 거절, 바꾸지 않은 저장은 통과
+    check = (
+        await client.post("/v1/feasibility/ai/self-check", headers=h, json={"run_id": rid})
+    ).json()
+    cid = check["doc"]["doc_id"]
+    cdoc = (await client.get(f"/v1/docs/{cid}", headers=h)).json()["doc"]
+    same = await client.put(
+        f"/v1/docs/{cid}",
+        headers=h,
+        json={"base_version": cdoc["version"], "content": cdoc["content"]},
+    )
+    assert same.status_code == 200 and same.json()["saved"] is False
+    graded = dict(cdoc["content"]) | {
+        "check": dict(cdoc["content"]["check"]) | {"suggested_grade": "B"}
+    }
+    r = await client.put(
+        f"/v1/docs/{cid}", headers=h, json={"base_version": cdoc["version"], "content": graded}
+    )
+    assert r.status_code == 422 and "등급" in r.json()["detail"]
+
+
+async def test_shared_doc_routes_refuse_these_kinds_when_the_feature_is_off(tmp_path):
+    app = app_with(tmp_path, feasibility_yaml="enabled: false\n")
+    async with client_for(app) as c:
+        h = await staff(c)
+        pid = (await c.post("/v1/projects", headers=h, json={"title": "시험 과제"})).json()[
+            "project"
+        ]["id"]
+        r = await c.post(
+            f"/v1/projects/{pid}/docs",
+            headers=h,
+            json={"kind": "self_check", "title": "직접", "content": {}},
+        )
+        assert r.status_code == 422
+        ctx = app.state.api_context
+        owner = ctx.projects.list_projects(next(iter(ctx.projects.owners())))[0].user
+        doc = ctx.projects.create_doc(
+            owner, kind="self_check", title="옛 문서", project_id=pid, content={}
+        )
+        r = await c.put(
+            f"/v1/docs/{doc.id}", headers=h, json={"base_version": doc.version, "content": {"x": 1}}
+        )
+        assert r.status_code == 422

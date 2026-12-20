@@ -108,6 +108,15 @@
 `cancel_on_disconnect` — 화면의 [취소](fetch abort)로 연결이 끊기면 작업을 멈추고 499(ADR 0038). 웹은 `useAiCall`·`AiWaiting`
 ("응답 기다리는 중 · 경과 n초 [취소]").
 
+### 공용 문서 경로의 저장 규칙 (`ctx.add_doc_guard`, 메인 #227)
+`entrypoints/api/ext/feasibility.py` 의 `DOC_KINDS = ("feasibility_review", "self_check")` + 종류마다 규칙
+(`domain/rules/feasibility.guard_review`·`guard_self_check`, 부작용 없는 동기 함수, 거절은 `GuardRejected`):
+- 공용 `POST /v1/projects/{id}/docs` 로 두 종류를 **만들 수 없다**(이 기능의 `/ai/…` 경로로만).
+- 검토서 `PUT /v1/docs/{id}`: 사람이 바꿀 수 있는 것은 서식 칸 값(`values`)뿐 — `normalize` 를 거쳐 확정 등급(blank)은 늘
+  빈칸. 참고 등급·4개 기준 표·중복성 표·`generated`·`upload`·`source` 는 지금 문서의 값을 그대로 둔다(웹 화면의 저장도 같은 길).
+- 자가 점검 `PUT`: 등급 키가 어디든 있으면 거절, 그 밖의 변경도 받지 않는다(화면이 고치는 칸이 없다).
+- 기능이 꺼져 있으면 공용 경로로 두 종류를 만들거나 고칠 수 없다(422).
+
 ### 웹 (`web/src/features/feasibility/`)
 메뉴 자리 `review` "제안서 검토"(`staffOnly`), `/feasibility`(앱 제안서 고르기·한글 파일 올리기·목록), `/feasibility/:docId`
 (검토서: 참고 제안 등급 카드·범례·[참고 사유를 사유 칸에 옮기기], 필수 기재사항, 4개 기준 표, 중복성 표(제목·자료원 — `DocRef`),

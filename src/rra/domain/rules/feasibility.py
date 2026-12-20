@@ -42,6 +42,7 @@ from rra.domain.rules import proposal_values as pv
 from rra.domain.rules.doc_refs import doc_ref, has_internal_id
 from rra.domain.rules.llm_output import clean_sentence
 from rra.domain.rules.numbers import unsupported_numbers
+from rra.domain.rules.project_docs import GuardRejected
 
 # ── 제13조② 필수 기재사항 ─────────────────────────────────
 # (key, 화면 이름, 그 사항을 적는 제안서 항목 key, all = 모두 있어야 기재됨 / any = 하나라도)
@@ -521,3 +522,57 @@ def self_check_view(review: FeasibilityReview | ReviewBody | Mapping[str, Any]) 
             "notices": [n for n in view.notices if not graded(n)],
         }
     )
+
+
+# ── 공용 문서 경로의 저장 규칙 (ctx.add_doc_guard, 메인 #227) ────────
+REVIEW_CREATE_REFUSED = "타당성 검토서는 [제안서 검토] 화면에서 만듭니다."
+SELF_CHECK_CREATE_REFUSED = "제출 전 자가 점검은 과제 폴더의 [제출 전 자가 점검]으로 만듭니다."
+SELF_CHECK_GRADE_REFUSED = "제출 전 자가 점검에는 등급을 넣을 수 없습니다."
+SELF_CHECK_READ_ONLY = "제출 전 자가 점검은 고칠 수 없습니다. 다시 점검해 주십시오."
+REVIEW_VALUES_REFUSED = "타당성 검토서의 서식 칸 값을 확인해 주십시오."
+GRADE_KEYS: frozenset[str] = frozenset({"suggested_grade", "grade_reason", "grade_basis", "grade"})
+
+
+def _keys_deep(value: Any) -> set[str]:
+    if isinstance(value, Mapping):
+        return {str(k) for k in value} | {k for v in value.values() for k in _keys_deep(v)}
+    if isinstance(value, list | tuple):
+        return {k for v in value for k in _keys_deep(v)}
+    return set()
+
+
+def guard_review(
+    spec: FormSpec, current: Mapping[str, Any] | None, incoming: Mapping[str, Any]
+) -> dict[str, Any]:
+    """공용 경로로 검토서 내용을 저장할 때 — 만들기는 거절, 고치기는 화면과 같은 규칙: 사람이 바꿀
+    수 있는 것은 서식 칸 값(`values`)뿐이고 `normalize`(확정 칸 blank 는 빈칸)를 거친다. 참고 등급·
+    4개 기준 표·중복성 표·`generated`·`upload`·`source` 같은 앱이 정한 칸은 지금 문서의 값을 그대로
+    둔다."""
+    if current is None:
+        raise GuardRejected(REVIEW_CREATE_REFUSED)
+    out = dict(current)
+    values = incoming.get("values")
+    if values is None:
+        return out
+    if not isinstance(values, Mapping):
+        raise GuardRejected(REVIEW_VALUES_REFUSED)
+    merged = dict(current.get("values") or {}) | dict(values)
+    try:
+        out["values"] = form_rules.normalize(spec, merged)
+    except form_rules.FormValueError:
+        raise GuardRejected(REVIEW_VALUES_REFUSED) from None
+    return out
+
+
+def guard_self_check(
+    current: Mapping[str, Any] | None, incoming: Mapping[str, Any]
+) -> dict[str, Any]:
+    """공용 경로로 자가 점검 내용을 저장할 때 — 만들기 거절, 등급 키가 어디든 있으면 거절, 그 밖의
+    변경은 받지 않는다(화면이 고치는 칸이 없다). 바뀐 것이 없으면 지금 내용 그대로."""
+    if current is None:
+        raise GuardRejected(SELF_CHECK_CREATE_REFUSED)
+    if GRADE_KEYS & _keys_deep(incoming):
+        raise GuardRejected(SELF_CHECK_GRADE_REFUSED)
+    if dict(incoming) != dict(current):
+        raise GuardRejected(SELF_CHECK_READ_ONLY)
+    return dict(current)

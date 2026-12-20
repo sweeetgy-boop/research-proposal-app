@@ -31,6 +31,7 @@ from rra.application.usecases.feasibility_docs import (
 )
 from rra.application.usecases.proposal_values import ProposalNotReady
 from rra.domain.models.project import kind_label
+from rra.domain.rules import feasibility as guard_rules
 from rra.domain.rules import proposal_values as pv
 from rra.domain.rules.project_docs import DocRejected
 from rra.entrypoints.api.cancellable import cancel_on_disconnect
@@ -71,10 +72,31 @@ class SelfCheckIn(BaseModel):
     run_id: str = Field(min_length=1, max_length=64)
 
 
+# 이 기능이 만드는 문서 종류 — 공용 경로(`POST /v1/projects/{id}/docs`·`PUT /v1/docs/{id}`)는
+# 아래 저장 규칙을 거친다. 기능이 꺼져 있으면 공용 경로로 이 종류를 만들거나 고칠 수 없다(#227).
+DOC_KINDS = ("feasibility_review", "self_check")
+
+
 def register(app, ctx) -> None:
     svc = ctx.services["feasibility"]
     desk = svc.desk
     base = f"{ctx.prefix}/feasibility"
+
+    # 공용 경로 저장 규칙 — 규칙은 도메인(`domain/rules/feasibility.guard_*`), 부작용 없는 동기 함수
+    ctx.add_doc_guard(
+        "feasibility",
+        REVIEW_KIND,
+        lambda doc, content, who: guard_rules.guard_review(
+            svc.review_spec, doc.content if doc is not None else None, content
+        ),
+    )
+    ctx.add_doc_guard(
+        "feasibility",
+        SELF_CHECK_KIND,
+        lambda doc, content, who: guard_rules.guard_self_check(
+            doc.content if doc is not None else None, content
+        ),
+    )
 
     def _who_for_self_check(request: Request):
         if svc.settings.self_check_staff_only:
