@@ -64,6 +64,22 @@ describe("단추 자리 — 아래에 붙은 막대 위로", () => {
     expect(got).toBeLessThan(100 + BAR_GAP + 8);
   });
 
+  it("막대와 그 위 쪽지 사이의 좁은 틈에는 들어가지 않는다", () => {
+    const height = window.innerHeight;
+    // 아래 0~60px 막대, 76~120px 쪽지(사이 16px 틈) → 쪽지 위로
+    const probe = (_x: number, y: number) => (y > height - 60 || (y < height - 76 && y > height - 120) ? [bar] : [plain]);
+    expect(clearBottom(null, 10, probe)).toBeGreaterThanOrEqual(120 + BAR_GAP);
+    // 아래는 비고 쪽지만 떠 있어도 그 위로
+    expect(clearBottom(null, 10, (_x, y) => (y < height - 16 && y > height - 60 ? [bar] : [plain]))).toBeGreaterThanOrEqual(60 + BAR_GAP);
+  });
+
+  it("고정된 틀 안의 것(알림 쪽지 등)도 덮개로 본다", () => {
+    const child = document.createElement("span");
+    bar.append(child);
+    const height = window.innerHeight;
+    expect(clearBottom(null, 10, (_x, y) => (y > height - 40 ? [child] : [plain]))).toBeGreaterThanOrEqual(40 + BAR_GAP);
+  });
+
   it("단추 자신과 화면 전체를 덮는 것은 피할 대상이 아니다", () => {
     const own = document.createElement("button");
     own.style.position = "fixed";

@@ -8,7 +8,7 @@ import { useLocation } from "react-router";
 import { useRegistry, useServerFeatures } from "@/app/useFeatures";
 import { useRequireLogin } from "@/features/auth/useRequireLogin";
 import { cn } from "@/lib/utils";
-import { BASE_GAP, clearBottom } from "./clearance";
+import { BASE_GAP, clearBottom, modalOpen } from "./clearance";
 import { onOpenFeedback } from "./openBus";
 import { pathForReport, screenNameFor } from "./screenName";
 
@@ -24,7 +24,7 @@ function useClearBottom(ref: React.RefObject<HTMLElement | null>): number {
     const measure = () => {
       frame = 0;
       const el = ref.current;
-      if (!el) return;
+      if (!el || modalOpen()) return; // 대화상자가 떠 있는 동안은 뒤 화면을 짚지 않는다(닫히면 다시 잰다)
       const box = el.getBoundingClientRect();
       const x = box.width > 0 ? box.left + box.width / 2 : document.documentElement.clientWidth - 32;
       setBottom(clearBottom(el, x));
