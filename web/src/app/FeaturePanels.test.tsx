@@ -28,7 +28,7 @@ const FEATURES: FeatureManifest[] = [
   { id: "gamma", panels: [{ slot: "plan", id: "g", element: Broken, order: 30 }] },
   { id: "delta", panels: [{ slot: "plan", id: "d", element: () => <p>사번 전용 패널</p>, staffOnly: true, order: 40 }] },
 ];
-const PLAN = { planDocId: "d-plan", planVersion: 3, projectId: null };
+const PLAN = { planDocId: "d-plan", planVersion: 3, projectId: null, dirty: false };
 
 function show(slot: "plan" | "precheck", { health, manifests = FEATURES }: { health?: object; manifests?: FeatureManifest[] } = {}) {
   const fetched = mockFetch({});

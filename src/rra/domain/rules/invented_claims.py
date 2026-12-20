@@ -23,6 +23,15 @@
    기구·협회·학회·대학·재단·진흥원·센터·본부 …)로 끝나는 어절, ㈜·(주)·주식회사, 영문 대문자
    약어(2자 이상 — 흔한 기술 약어 `TECH_ACRONYMS` 는 빼고), "○○와(과) 협력·공동·함께" 앞의
    이름, "○○이 개발한·납품한 …" 의 ○○(일반 주체 낱말은 빼고)이 허용 글에 없으면.
+4-2. `person` — 띄어 쓴 호칭(교수·박사·연구원·소장·원장·센터장·팀장·님·씨·대표 …) 앞 두~네 글자
+   이름("홍길동 교수의 …"·"김철수 박사 팀")이 허용 글에 없으면. 호칭 앞 일반어("담당 연구원"·
+   "현장 소장")와 붙여 쓴 직위("궤도팀장")는 보지 않는다(ADR 0097).
+4-3. `latin_name` — 첫 글자 대문자·셋 이상 글자·소문자가 섞인 라틴 낱말("Siemens")이 허용 글에
+   없으면(대소문자 무시). 기술 약어(`TECH_ACRONYMS`)·흔한 기술 낱말(`COMMON_LATIN_TERMS` —
+   Transformer·Kalman 등)은 뺀다. 한글 문장은 첫 낱말도 보고, 영문 문장만 첫 낱말을 뺀다.
+4-4. `url` — `http(s)://`·`www.` 주소가 허용 글에 없으면.
+   (4 `org` 에 "○○기술원·과학원·개발원·평가원 …" 꼴 기관 접미사를 더했고, 직책 "책임연구원" 등은
+   기관이 아니다 — ADR 0097.)
 5. `policy_name` — 법·시행령·뉴딜·사업·방안·대책·전략·로드맵·계획·정책·규정·지침 꼴
    **이름**(같은 어절 안에 앞말이 붙은 것 — "철도안전법"·"디지털뉴딜"·"개선방안")이 허용 글에
    없으면. 띄어 쓴 법·뉴딜 이름("철도안전 법"·"디지털 뉴딜")도 앞 어절과 함께 본다. 띄어 쓴
@@ -30,6 +39,7 @@
    「」 안 이름·"…계획" 앞 수식어 묶음은 `grounding.ungrounded` 가 본다.
 6. `superlative` — 실적형 표현(최초·유일·최고·최대·세계적·국내 첫·국내 처음·유례없는·
    독보적·선도적 …)이 허용 글에 없으면.
+   실적 주장("상용화에 성공"·"등록 완료"·"게재 확정"·"인증 획득" 꼴)도 이 갈래다(ADR 0097).
 
 추가 허용: `invented(text, allowed, *, facts=(), terms=())` — `facts` 는 근거 표 수치(`TableFact`)나
 허용할 값 글, `terms` 는 허용할 이름·약어(예: 기관 이름).
@@ -52,6 +62,9 @@ REASONS: tuple[str, ...] = (
     "korean_number",
     "number",
     "org",
+    "person",
+    "latin_name",
+    "url",
     "policy_name",
     "superlative",
 )
@@ -191,7 +204,9 @@ def unmatched_numbers(text: str, allowed: Iterable[str]) -> list[str]:
 # ── 4. 기관·회사 ───────────────────────────────────────────
 _ORG_SUFFIX = (
     r"(?:부|청|처|국|공단|공사|연구원|연구소|위원회|연맹|기구|협회|학회|대학교|대학|재단|진흥원|센터|본부"
-    r"|은행|공기업|그룹|회사)"
+    r"|은행|공기업|그룹|회사"
+    # "○○원" 꼴 기관(ADR 0097) — 낱말 "원" 하나로는 지원·자원·인원·직원과 헷갈려 기관다운 앞말만
+    r"|(?:기술|과학|개발|평가|정보|교육|연수|관리|시험|분석|인증|표준|산업|보건|환경|문화|경제)원)"
 )
 _ORG = re.compile(rf"\A([가-힣A-Za-z]{{2,}}{_ORG_SUFFIX}){_PARTICLE}{{0,2}}\Z")
 NOT_ORG: frozenset[str] = frozenset(
@@ -199,6 +214,9 @@ NOT_ORG: frozenset[str] = frozenset(
         "내부 외부 일부 전부 세부 대부 상부 하부 중앙부 하단부 상단부 대처 조처 출처 용처 "
         "요청 신청 민원처 결국 전국 당국 약국 보수공사 개량공사 건설공사 시설공사 공사기간 "
         "정비공사 선로공사 "
+        # 직책 "○○연구원" — 기관 이름이 아니다(앞말이 이름 꼴일 때만 기관으로 본다, ADR 0097)
+        "책임연구원 선임연구원 수석연구원 주임연구원 전임연구원 위촉연구원 객원연구원 참여연구원 "
+        "담당연구원 소속연구원 박사후연구원 학생연구원 신진연구원 초빙연구원 연구원 "
     ).split()
 )
 _CORP_MARK = re.compile(r"㈜|\(주\)|（주）|주식회사")
@@ -255,6 +273,73 @@ def org_names(text: str) -> list[str]:
     return out
 
 
+# ── 4-2. 사람 이름·호칭 (ADR 0097) ──────────────────────────
+# "홍길동 교수의 …"·"김철수 박사 팀" — 띄어 쓴 호칭 앞 두~네 글자가 허용 글에 없으면. 붙여 쓴
+# "궤도팀장"·"기획처장" 같은 직위·부서 이름은 보지 않는다(띄어 쓴 것만)
+_TITLES = (
+    r"(?:교수|박사|연구원|연구위원|소장|원장|센터장|본부장|단장|처장|팀장|부장|과장|차장|실장|위원장"
+    r"|선생님|선생|님|씨|대표|이사장|총장)"
+)
+_PERSON = re.compile(
+    rf"(?<![가-힣A-Za-z])([가-힣]{{2,4}})\s+{_TITLES}(?=(?:{_PARTICLE}|들|팀|진|님)|[^가-힣]|$)"
+)
+# 호칭 앞에 흔히 오는 일반어 — 사람 이름이 아니다
+GENERIC_BEFORE_TITLE: frozenset[str] = frozenset(
+    (
+        "담당 책임 선임 수석 주임 전임 전문 외부 내부 관계 참여 해당 현장 신진 공동 객원 초빙 명예 "
+        "겸임 소속 자문 관련 연구 기술 대학 대학원 해외 국내 다른 일부 여러 많은 우리 사업 과제 "
+        "부서 현업 기존 신규 전공 분야 위촉 전담 실무 지역 철도 연구소 센터 시설 차량 전기 토목 "
+        "건축 정보 경영 기획 안전 품질 운영 관리 총괄 모든 각각 해당분야 협력 기관 업체 관계자 "
+        "학생 석사 박사 정규 비정규 계약 파견 시니어 주니어 수행 위탁 공사"
+    ).split()
+)
+_NAME_TAIL = ("의", "에", "를", "을", "은", "는", "과", "와", "로", "도", "서")
+
+
+def person_names(text: str) -> list[str]:
+    out: list[str] = []
+    for m in _PERSON.finditer(text):
+        name = m.group(1)
+        if name in GENERIC_BEFORE_TITLE or name.endswith(_NAME_TAIL) or name in out:
+            continue
+        out.append(name)
+    return out
+
+
+# ── 4-3. 라틴 문자 고유명사·주소 (ADR 0097) ──────────────────
+# 첫 글자 대문자·셋 이상 글자·소문자가 섞인 낱말("Siemens") — 흔한 기술 약어·기술 낱말은 뺀다.
+# 한글 문장에서는 첫 낱말도 본다(영문 문장 첫머리 대문자일 때만 뺀다)
+_LATIN_NAME = re.compile(r"(?<![A-Za-z0-9])([A-Z][A-Za-z0-9\-]*[a-z][A-Za-z0-9\-]*)")
+COMMON_LATIN_TERMS: frozenset[str] = frozenset(
+    (
+        "transformer transformers kalman fourier gaussian bayesian markov monte carlo python java "
+        "linux windows android ios bluetooth ethernet zigbee lora resnet yolo u-net wi-fi wifi "
+        "arduino raspberry excel simulink unity unreal opencv pytorch tensorflow keras lidar "
+        "deep learning machine vision edge cloud digital twin smart"
+    ).split()
+)
+_URL = re.compile(r"(?:https?://|www\.)[^\s)）\]>,，]+", re.IGNORECASE)
+
+
+def latin_names(text: str) -> list[str]:
+    hangul = re.search(r"[가-힣]", text) is not None
+    first = re.match(r"\s*[\W_]*([A-Za-z][A-Za-z0-9\-]*)", text)
+    out: list[str] = []
+    for m in _LATIN_NAME.finditer(text):
+        word = m.group(1)
+        if len(word) < 3 or word.upper() in TECH_ACRONYMS or word.lower() in COMMON_LATIN_TERMS:
+            continue
+        if not hangul and first is not None and first.start(1) == m.start(1):
+            continue  # 영문 문장 첫 낱말의 대문자
+        if word not in out:
+            out.append(word)
+    return out
+
+
+def urls(text: str) -> list[str]:
+    return [m.group(0).rstrip(".") for m in _URL.finditer(text)]
+
+
 # ── 5. 정책·법령 이름 ─────────────────────────────────────
 _POLICY_SUFFIX = (
     r"(?:시행령|시행규칙|법령|법률|법|뉴딜|사업|방안|대책|전략|로드맵|계획|정책"
@@ -307,7 +392,10 @@ SUPERLATIVES: tuple[str, ...] = tuple(
     (
         "최초 유일 최고 최대 최상 최첨단 세계적 세계최 국내첫 국내최 업계최 첫번째 "
         "국내처음 세계처음 업계처음 사상처음 사상최 유례없 유례가없 전례없 전례가없 "
-        "독보적 선도적 획기적 압도적"
+        "독보적 선도적 획기적 압도적 "
+        # 실적 주장(ADR 0097) — 상용화·등록·게재·인증을 이미 이룬 것처럼 쓰는 말
+        "상용화에성공 상용화성공 상용화를완료 실용화에성공 실용화성공 개발에성공 "
+        "등록완료 등록을완료 출원완료 출원을완료 게재확정 게재가확정 인증획득 인증을획득"
     ).split()
 )
 
@@ -345,6 +433,13 @@ def invented(
         return "number"
     if any(squash(x) not in hay and stem(x) not in hay_stems for x in org_names(text)):
         return "org"
+    if missing(person_names(text)):
+        return "person"
+    hay_lower = hay.lower()
+    if any(x.lower() not in hay_lower for x in latin_names(text)):
+        return "latin_name"
+    if any(squash(x).lower() not in hay_lower for x in urls(text)):
+        return "url"
     if missing(policy_names(text)) or grounding.ungrounded(text, pool):
         return "policy_name"
     if missing(superlatives(text)):

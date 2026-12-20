@@ -98,7 +98,7 @@ describe("규칙", () => {
   });
 });
 
-const row = { doc_id: "x", title: "", version: 1, project_id: null, origin: "idea" as const, updated_at: "", candidates: 0, chosen: 0 };
+const row = { doc_id: "x", title: "", version: 1, project_id: null as string | null, origin: "idea" as "idea" | "run" | "plan", source_title: "", updated_at: "", candidates: 0, chosen: 0 };
 
 describe("예상 성과(안) 카드", () => {
   it("갈래별 목록·나온 곳·비슷한 기존 건·차이점, 유사 건 없음, 근거 부족, 내부 번호·점수 없음", async () => {
@@ -159,7 +159,7 @@ describe("연구계획서 패널", () => {
         order.push("apply"), { outcomes: { ...chosen, version: 3 }, plan: { doc_id: "d-plan", version: 5, project_id: "p-1" }, added: 2 }
       ),
     });
-    renderWithProviders(<PlanPanel planDocId="d-plan" planVersion={4} projectId="p-1" />);
+    renderWithProviders(<PlanPanel planDocId="d-plan" planVersion={4} projectId="p-1" dirty={false} />);
     expect(await screen.findByText("특허 「배수 막힘 영상 감지 장치」")).toBeInTheDocument();
     const apply = screen.getByRole("button", { name: "기대효과·활용방안에 넣기" });
     expect(apply).toBeDisabled();
@@ -170,5 +170,51 @@ describe("연구계획서 패널", () => {
     expect(JSON.parse(String(sent.init?.body))).toEqual({ plan_doc_id: "d-plan", base_version: 4 });
     // 패널은 계획서 칸 묶음(<form>) 안에 그려진다 — 단추는 제출 단추가 아니다
     for (const b of screen.getAllByRole("button")) expect(b).toHaveAttribute("type", "button");
+  });
+});
+
+describe("연구계획서 패널 — 기본 선택·저장 안 한 고침", () => {
+  it("다른 과제·② 단계 문서는 기본으로 고르지 않고, 사람이 고르면 출처 제목과 함께 보인다", async () => {
+    const other: OutcomesView = { ...VIEW, doc_id: "d-000000000009", project_id: null, source: { origin: "idea", label: "유사과제 확인 단계의 입력", title: "다른 가제" } };
+    const { calls } = mockFetch({
+      "/v1/outcomes": { docs: [{ ...row, doc_id: other.doc_id, project_id: null, origin: "idea", source_title: "다른 가제", updated_at: "9" }] },
+      [`/v1/outcomes/${other.doc_id}`]: { outcomes: other },
+    });
+    renderWithProviders(<PlanPanel planDocId="d-plan" planVersion={4} projectId="p-1" dirty={false} />);
+    const select = await screen.findByLabelText("받은 예상 성과(안)");
+    expect(select).toHaveValue("");
+    expect(screen.queryByTestId("outcomes-card")).toBeNull();
+    expect(calls.some((c) => c.url === `/v1/outcomes/${other.doc_id}`)).toBe(false);
+    expect(select).toHaveTextContent("다른 곳 · 유사과제 확인 단계에서 받음 (다른 가제)");
+    await userEvent.selectOptions(select, other.doc_id);
+    expect(await screen.findByTestId("outcomes-card")).toHaveTextContent("유사과제 확인 단계의 입력에서 받음 (다른 가제)");
+  });
+
+  it("같은 과제에서 받은 것이 있으면 그것이 기본", async () => {
+    mockFetch({
+      "/v1/outcomes": {
+        docs: [
+          { ...row, doc_id: "d-000000000009", project_id: null, origin: "idea", updated_at: "9" },
+          { ...row, doc_id: VIEW.doc_id, project_id: "p-1", origin: "run", updated_at: "1" },
+        ],
+      },
+      [`/v1/outcomes/${VIEW.doc_id}`]: { outcomes: VIEW },
+    });
+    renderWithProviders(<PlanPanel planDocId="d-plan" planVersion={4} projectId="p-1" dirty={false} />);
+    expect(await screen.findByLabelText("받은 예상 성과(안)")).toHaveValue(VIEW.doc_id);
+    expect(await screen.findByTestId("outcomes-card")).toBeInTheDocument();
+  });
+
+  it("계획서에 저장 안 한 고침이 있으면 [넣기] 를 막고 먼저 저장하라고 알린다", async () => {
+    const chosen = { ...VIEW, chosen: ["patent-1"] };
+    const { calls } = mockFetch({
+      "/v1/outcomes": { docs: [{ ...row, doc_id: VIEW.doc_id, project_id: "p-1", origin: "run", updated_at: "2" }] },
+      [`/v1/outcomes/${VIEW.doc_id}`]: { outcomes: chosen },
+    });
+    renderWithProviders(<PlanPanel planDocId="d-plan" planVersion={4} projectId="p-1" dirty={true} />);
+    const apply = await screen.findByRole("button", { name: "기대효과·활용방안에 넣기" });
+    expect(apply).toBeDisabled();
+    expect(screen.getByTestId("outcomes-save-plan-first")).toHaveTextContent("계획서를 먼저 저장해 주십시오");
+    expect(calls.some((c) => c.url.endsWith("/apply"))).toBe(false);
   });
 });

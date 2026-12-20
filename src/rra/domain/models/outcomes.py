@@ -48,7 +48,7 @@ class SameContentRule(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    word_overlap: float = Field(default=0.8, gt=0.0, le=1.0)
+    word_overlap: float = Field(default=0.85, gt=0.0, le=1.0)
     min_words: int = Field(default=2, ge=1, le=10)
 
 

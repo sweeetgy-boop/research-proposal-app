@@ -66,6 +66,8 @@ export interface OutcomesRow {
   version: number;
   project_id: string | null;
   origin: "run" | "plan" | "idea";
+  /** 받은 글의 과제명(가제) */
+  source_title: string;
   updated_at: string;
   candidates: number;
   chosen: number;

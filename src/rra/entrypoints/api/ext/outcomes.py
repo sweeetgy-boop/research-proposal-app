@@ -180,6 +180,7 @@ def list_row(ctx: Any, doc: Any) -> dict[str, Any]:
             "version": doc.version,
             "project_id": doc.project_id,
             "origin": content.source.origin,
+            "source_title": content.source.title,
             "updated_at": doc.updated_at,
             "candidates": len(content.candidates),
             "chosen": len(content.chosen),

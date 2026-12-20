@@ -12,10 +12,13 @@ import { useToast } from "@/components/ui/toast";
 import { planKeys } from "@/features/plans/api";
 import { applyToPlan, saveChoices, useAfterOutcomes, type OutcomeBranch, type OutcomeCandidate, type OutcomesView } from "./api";
 import { choiceChanged, chosenOf, toggle } from "./model";
+import { SAVE_PLAN_FIRST } from "./suggest";
 
 export interface PlanTarget {
   planDocId: string;
   planVersion: number;
+  /** 계획서 칸에 저장하지 않은 고침이 있다 — 넣으면 [저장] 때 덮이므로 넣지 않는다 */
+  dirty?: boolean;
 }
 
 function Similar({ c }: { c: OutcomeCandidate }) {
@@ -133,7 +136,7 @@ export function OutcomesCard({
     }
   };
   const onApply = async () => {
-    if (!planTarget) return;
+    if (!planTarget || planTarget.dirty) return;
     setBusy("apply");
     setError(null);
     try {
@@ -155,7 +158,7 @@ export function OutcomesCard({
     <div className="space-y-3" data-testid="outcomes-card">
       <p className="text-sm text-muted-foreground">{view.notice}</p>
       <p className="text-xs text-muted-foreground">
-        {view.source.label}에서 받음 · {view.search.live_label} · 찾은 기존 건 {view.search.found.map((f) => `${f.label} ${f.count}건`).join(", ")}
+        {view.source.label}에서 받음{view.source.title ? ` (${view.source.title})` : ""} · {view.search.live_label} · 찾은 기존 건 {view.search.found.map((f) => `${f.label} ${f.count}건`).join(", ")}
       </p>
       {view.ai.notice && (
         <p role="status" className="rounded-lg border border-warning/40 bg-apricot px-3 py-2 text-sm text-apricot-foreground" data-testid="outcomes-ai-failed">
@@ -174,13 +177,18 @@ export function OutcomesCard({
             {busy === "save" ? "저장하는 중…" : "고른 것 저장"}
           </Button>
           {planTarget && (
-            <Button type="button" disabled={chosen.length === 0 || busy !== null} onClick={() => void onApply()}>
+            <Button type="button" disabled={chosen.length === 0 || busy !== null || !!planTarget.dirty} onClick={() => void onApply()}>
               <FilePlus2 aria-hidden="true" />
               {busy === "apply" ? "넣는 중…" : "기대효과·활용방안에 넣기"}
             </Button>
           )}
           <span className="text-xs text-muted-foreground tabular-nums">고른 것 {chosen.length}건</span>
         </div>
+      )}
+      {view.editable && total > 0 && planTarget?.dirty && (
+        <p role="status" className="rounded-lg border border-warning/40 bg-apricot px-3 py-2 text-sm text-apricot-foreground" data-testid="outcomes-save-plan-first">
+          {SAVE_PLAN_FIRST}
+        </p>
       )}
       {view.editable && total > 0 && !planTarget && hint && <p className="text-xs text-muted-foreground">{hint}</p>}
     </div>

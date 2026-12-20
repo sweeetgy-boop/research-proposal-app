@@ -149,8 +149,46 @@ def test_short_titles_are_same_only_when_equal():
 
 def test_near_existing_title_is_dropped():
     m = [mat("D1", "patent", "배수 막힘 영상 감지 장치")]
-    kept, drops = check({"patent": [cand("배수 막힘 영상 감지 방법")]}, materials=m)
+    kept, drops = check({"patent": [cand("배수 막힘 영상 감지 장치 및 그 방법")]}, materials=m)
     assert kept == [] and drops == {"same_existing": 1}
+
+
+# 검토자 표 — 기본 기준(0.85, 이어 주는 말 제외)으로 엇갈리던 쌍
+SAME_TABLE = [
+    ("딥러닝 기반 궤도 균열 검출", "딥러닝 기반 교량 균열 검출", False),  # 대상어가 다르다
+    ("배수 막힘 영상 감지 장치", "배수 막힘 영상 감지 장치 및 그 방법", True),
+    ("배수 막힘 감지 장치", "배수 막힘 감지 장치 및 그 방법", True),
+    ("궤도 균열 검출에 대한 연구", "궤도 균열 검출 연구", True),
+    ("궤도 균열 검출 관련 연구", "궤도 균열 검출 연구", True),
+    ("배수 막힘 영상 감지 장치", "배수 막힘 영상 감지 방법", False),  # 0.8 — 기준 아래
+    ("배수 막힘 감지 장치", "배수 막힘 감지 방법", False),
+    (
+        "선로 배수 막힘 영상 학습 감지 장치",
+        "선로 배수 막힘 영상 학습 감지 방법",
+        False,
+    ),  # 7 낱말 중 하나만 다름(0.857) — 아래 시험
+]
+
+
+@pytest.mark.parametrize(("a", "b", "same"), SAME_TABLE[:-1])
+def test_same_content_table_with_default_rule(a, b, same):
+    assert rules.same_content(a, b, CFG.same_content) is same
+    assert rules.same_content(b, a, CFG.same_content) is same
+
+
+def test_default_threshold_is_085_and_long_titles_differing_in_one_word_are_same():
+    """한계(ADR 0097): 낱말이 많으면 대상어·끝말 하나가 달라도 같은 내용으로 볼 수 있다."""
+    assert CFG.same_content.word_overlap == 0.85
+    a, b = SAME_TABLE[-1][:2]
+    assert rules.word_overlap(a, b) == pytest.approx(12 / 14)
+    assert rules.same_content(a, b, CFG.same_content)  # 7 낱말 중 하나만 다름 → 0.857
+
+
+def test_stopwords_are_not_counted():
+    assert rules.title_words("배수 감지 장치 및 그 방법") == rules.title_words(
+        "배수 감지 장치 방법"
+    )
+    assert rules.title_words("배수 감지에 대한 연구") == rules.title_words("배수 감지 연구")
 
 
 def test_duplicate_between_candidates_across_branches():
@@ -291,6 +329,54 @@ def test_names_and_text_in_the_cited_material_are_allowed():
     )
     kept, drops = check({"patent": [item]}, materials=m)
     assert len(kept) == 1 and drops == {}
+
+
+def test_html_in_title_and_difference_is_removed():
+    kept, drops = check(
+        {
+            "patent": [
+                cand(
+                    "<b>배수 막힘</b> 영상 학습 장치",
+                    similar=["D1"],
+                    difference=(
+                        "<script>alert(1)</script>센서 방식과 달리 "
+                        "<i>영상</i>을 학습한다.&lt;br&gt;"
+                    ),
+                )
+            ]
+        }
+    )
+    assert kept[0].title == "배수 막힘 영상 학습 장치"
+    assert kept[0].difference == "센서 방식과 달리 영상을 학습한다."
+    assert drops == {}
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        cand("홍길동 교수 방식 배수 감지 장치"),  # 지어낸 사람 이름
+        cand("한국과학기술원 배수 감지 장치"),  # 지어낸 기관(○○기술원)
+        cand("Siemens 연계 배수 감지 장치"),  # 지어낸 영문 고유명사
+        cand(
+            "배수 막힘 영상 학습 장치",
+            similar=["D1"],
+            difference="김철수 박사 팀의 센서 방식과 다르다.",
+        ),
+        cand(
+            "배수 막힘 영상 학습 장치",
+            similar=["D1"],
+            difference="상용화에 성공한 기술과 달리 영상을 쓴다.",
+        ),
+        cand(
+            "배수 막힘 영상 학습 장치",
+            similar=["D1"],
+            difference="https://example.org 의 방식과 다르다.",
+        ),
+    ],
+)
+def test_invented_names_urls_and_claims_are_dropped(item):
+    kept, drops = check({"patent": [item]})
+    assert kept == [] and drops == {"invented": 1}
 
 
 def test_internal_ids_and_markers_are_cleaned_or_dropped():

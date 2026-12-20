@@ -233,7 +233,7 @@ function PlanView({ doc, sections }: { doc: PlanDocOut; sections: FormSectionOut
         computing={compute.isPending}
         error={compute.error}
       />
-      <FeaturePanels slot="plan" props={{ planDocId: doc.id, planVersion: doc.version, projectId: doc.project?.id ?? null }} />
+      <FeaturePanels slot="plan" props={{ planDocId: doc.id, planVersion: doc.version, projectId: doc.project?.id ?? null, dirty: changed > 0 }} />
       <ProblemBanner error={save.error ?? downloadError} />
       <div className="flex flex-wrap items-center gap-2">
         <Button type="submit" disabled={changed === 0 || save.isPending}>

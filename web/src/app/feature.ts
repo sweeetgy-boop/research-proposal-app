@@ -152,7 +152,8 @@ export type ProjectPanel = {
  *  - plan: 연구계획서 화면의 연구개발비 표 아래(계획서 칸 묶음 안 — 패널은 `<form>` 을 쓰지 않는다) */
 export interface PanelSlotProps {
   precheck: { idea: Record<string, unknown> };
-  plan: { planDocId: string; planVersion: number; projectId: string | null };
+  /** dirty = 계획서 칸에 저장하지 않은 고침이 있다(그때 패널은 계획서 값을 바꾸지 않는다) */
+  plan: { planDocId: string; planVersion: number; projectId: string | null; dirty: boolean };
 }
 export type PanelSlot = keyof PanelSlotProps;
 

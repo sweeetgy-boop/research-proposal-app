@@ -85,7 +85,17 @@ test("과제 폴더에서 받기 → 둘 고르기 → 연구계획서에 넣기
   await expect(planPanel.getByText("고른 것 2건")).toBeVisible();
   const effect = page.getByLabel("기술적 측면", { exact: true });
   await expect(effect).not.toHaveValue(/예상 성과\(안\)/);
-  await planPanel.getByRole("button", { name: "기대효과·활용방안에 넣기" }).click();
+  // 계획서에 저장하지 않은 고침이 있으면 [넣기] 를 막는다([저장] 때 넣은 줄이 덮이지 않게)
+  const applyBtn = planPanel.getByRole("button", { name: "기대효과·활용방안에 넣기" });
+  const other = page.getByLabel("기타", { exact: true });
+  await other.click();
+  await other.pressSequentially(" 시험 메모", { delay: 15 });
+  await expect(applyBtn).toBeDisabled();
+  await expect(planPanel.getByTestId("outcomes-save-plan-first")).toContainText("계획서를 먼저 저장해 주십시오");
+  await page.getByRole("button", { name: "저장", exact: true }).click();
+  await expect(page.getByText("저장했습니다", { exact: true })).toBeVisible();
+  await expect(applyBtn).toBeEnabled();
+  await applyBtn.click();
   await expect(page.getByText("고른 예상 성과(안)를 기대효과·활용방안 칸에 넣었습니다.").first()).toBeVisible();
   await expect(effect).toHaveValue(new RegExp(`예상 성과\\(안\\): 특허 「${titleA}」`));
   await expect(effect).toHaveValue(new RegExp(`예상 성과\\(안\\): 논문 「${titleB}」`));
@@ -96,9 +106,15 @@ test("과제 폴더에서 받기 → 둘 고르기 → 연구계획서에 넣기
   await expectNoRunWord(page);
   await expectNoInternalIds(page);
   await shot(page, "outcomes-plan-panel");
+  // 넣은 뒤 다른 칸을 고쳐 다시 [저장] 해도 넣은 줄은 남는다
+  await other.pressSequentially(" 둘째", { delay: 15 });
+  await page.getByRole("button", { name: "저장", exact: true }).click();
+  await expect(page.getByText("저장했습니다", { exact: true })).toBeVisible();
+  await expect(effect).toHaveValue(new RegExp(`「${titleA}」`));
   // 새로 고쳐도 저장돼 있다
   await page.reload();
   await expect(page.getByLabel("기술적 측면", { exact: true })).toHaveValue(new RegExp(`「${titleA}」`));
+  await expect(page.getByLabel("기술적 측면", { exact: true })).toHaveValue(new RegExp(`「${titleB}」`));
 
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByTestId("plan-outcomes")).toBeVisible();

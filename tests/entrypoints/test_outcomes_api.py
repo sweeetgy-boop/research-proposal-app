@@ -16,6 +16,7 @@ import pytest
 from rra.domain.rules import guest_cap
 from rra.domain.rules.doc_refs import DOC_ID
 from tests.entrypoints.test_projects_api import (
+    AUTH,
     TODAY,
     client_for,
     guest,
@@ -302,3 +303,46 @@ async def test_shared_paths_create_refused_and_put_keeps_candidates(client):
         json={"base_version": after["version"], "content": {"chosen": ["made-up"]}},
     )
     assert r.status_code == 422
+
+
+async def test_admin_cannot_put_one_owners_outcomes_into_anothers_plan(app):
+    """관리자는 소유자를 찾아 열 수 있지만, 예상 성과와 연구계획서의 주인이 다르면
+    넣지 않는다(422)."""
+    async with client_for(app) as a, client_for(app) as b, client_for(app) as admin:
+        ha = await staff(a, "E2E-0001")
+        hb = await staff(b, "E2E-0002")
+        rid_a = await new_run(a, ha)
+        view = await suggest(a, ha, run_id=rid_a)
+        first = candidates(view)[0]["id"]
+        r = await a.put(
+            f"/v1/outcomes/{view['doc_id']}/choices",
+            headers=ha,
+            json={"base_version": view["version"], "chosen": [first]},
+        )
+        assert r.status_code == 200, r.text
+        rid_b = await new_run(b, hb)
+        r = await b.post("/v1/plans/ai/from-proposal", headers=hb, json={"run_id": rid_b})
+        assert r.status_code == 201, r.text
+        plan_b = r.json()["doc"]
+        r = await admin.post(
+            f"/v1/outcomes/{view['doc_id']}/apply",
+            headers=AUTH,
+            json={"plan_doc_id": plan_b["doc_id"], "base_version": plan_b["version"]},
+        )
+        assert r.status_code == 422 and "주인이 다릅니다" in r.json()["detail"]
+        after = (await b.get(f"/v1/docs/{plan_b['doc_id']}", headers=hb)).json()["doc"]
+        assert after["version"] == plan_b["version"]
+        assert not any(
+            ln.startswith("예상 성과(안)")
+            for ln in after["content"]["values"].get("effect_technical") or []
+        )
+        # 같은 주인의 계획서에는 관리자도 넣을 수 있다
+        r = await a.post("/v1/plans/ai/from-proposal", headers=ha, json={"run_id": rid_a})
+        plan_a = r.json()["doc"]
+        r = await admin.post(
+            f"/v1/outcomes/{view['doc_id']}/apply",
+            headers=AUTH,
+            json={"plan_doc_id": plan_a["doc_id"], "base_version": plan_a["version"]},
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["added"] == 2
