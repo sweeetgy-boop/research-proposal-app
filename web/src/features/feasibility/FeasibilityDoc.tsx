@@ -345,7 +345,6 @@ function Review({ doc }: { doc: WorkDocOut }) {
       ) : (
         sections.length > 0 && (
           <FormEditor
-            key={doc.version}
             doc={doc}
             sections={sections}
             edits={edits}

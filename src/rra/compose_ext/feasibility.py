@@ -46,15 +46,15 @@ def build(parts):
 
     proposal_spec = parts.forms[PROPOSAL_FORM]
     review_spec = parts.forms[REVIEW_FORM]
-    prechecks: dict[int, Any] = {}
+    prechecks: dict[str, Any] = {}
 
     def precheck_for(principal):
-        repo = parts.repository(principal)
-        key = id(repo)
+        # 공용 계정용(internal 제외 저장소)과 그 밖 — 둘만 만든다(요청마다 새로 만들지 않는다)
+        key = "guest" if getattr(principal, "kind", None) == "guest" else "all"
         if key not in prechecks:
             found = build_precheck(
                 parts.settings,
-                repo=repo,
+                repo=parts.repository(principal),
                 judge=True,
                 llm=parts.llm,
                 local_slot=parts.local_slot,
