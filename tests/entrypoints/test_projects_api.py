@@ -1010,6 +1010,19 @@ async def test_doc_guard_closes_on_bad_output_and_hides_internal_messages(app, c
         assert made.status_code == 201 and calls == [{}]
         doc = made.json()["doc"]
         assert doc["content"] == {"note": "ab"}  # 규칙이 넣은 제어 문자도 지워져 저장된다
+
+        def stored(doc_id):  # 응답이 아니라 저장소에 남은 값
+            return ctx.projects.get_doc(ctx.projects.find_doc_owner(doc_id), doc_id).content
+
+        assert stored(doc["id"]) == {"note": "ab"}
+        saved = await c.put(
+            f"/v1/docs/{doc['id']}",
+            headers=h,
+            json={"content": {"text": "다"}, "base_version": doc["version"]},
+        )
+        assert saved.status_code == 200
+        assert stored(doc["id"]) == {"text": "다", "note": "ab"}  # 저장 경로도 규칙 출력을 정리
+        doc = saved.json()["doc"]
         with caplog.at_level(logging.WARNING, logger="rra.api.projects"):
             for v in ("none", "pydantic", "value"):
                 mode["v"] = v
