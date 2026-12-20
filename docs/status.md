@@ -1,4 +1,4 @@
-# 개발 현황 (2026-10-26 작성 · 2026-10-29 최신화)
+# 개발 현황 (2026-10-26 작성 · 2026-10-29 최신화 · 2026-12-21 기능 확장 A·B·C 반영)
 
 기획서(`AI_Agent_프로젝트_기획서_연구과제제안서작성지원_20251015_rev_2.hwpx`, 최종 수정 2026-10-15) 기준으로
 개발된 것과 남은 것을 적는다. 항목마다 근거(파일·테스트·커밋)를 붙인다. 설계는 `architecture.md`,
@@ -10,7 +10,8 @@
 
 | 항목 | 값 | 근거 |
 |---|---|---|
-| 운영 버전 | 36e0709(2026-10-29 16:06, ① 정책 근거 팝업 #110), 이전 c277253(10-29 10:48, Research Studio #101·#102·#104~#108)·546f244(10-29 09:30, #95~#99)·6008a43(10-29 02:07)·d9b2869(10-28 20:14) | `docs/history/deploys/` |
+| 운영 버전 (2026-12-21) | 53e8078(2026-12-21 07:05, C단계 #238~#243 — 공유·홍보문·발표자료·특허, 배포 전 운영 `.venv` 에 python-pptx 1.0.2·XlsxWriter 3.3.7 설치), 이전 08d9017(12-21 04:19, B단계 2차 #229~#237)·a6dfbcf(12-21 00:57, B단계 1차 #219~#233)·67e9535(12-20 00:05, A단계 #213~#218)·0624fd9(12-15 14:43) | `docs/history/deploys/` |
+| 운영 버전 (10-29 당시) | 36e0709(2026-10-29 16:06, ① 정책 근거 팝업 #110), 이전 c277253(10-29 10:48, Research Studio #101·#102·#104~#108)·546f244(10-29 09:30, #95~#99)·6008a43(10-29 02:07)·d9b2869(10-28 20:14) | `docs/history/deploys/` |
 | 시범 | 2026-10-28~ 동료 3명, 외부 주소 Tailscale Funnel `https://rra.taile5afcf.ts.net`(ADR 0047), 로그인 사번·공용 계정·관리 토큰 | `docs/pilot-guide.md` |
 | 작성 흐름 | ③ Argon 섹션 작성(4 동시) → 규칙 검사 → L2 로컬 2차 검토(불일치만 Argon 제안) → ④ 직접 수정 → ⑤ Argon 최종 검토 1회. 로컬 대체는 Argon **오류 응답**일 때만(ADR 0032·0038·0040). ③ 1차 검토는 끔 | `config/llm.yaml` |
 | 그림 | Nano Banana Pro, 기본 As-Is/To-Be + 분석 기법 추천 0~2, 가로·본문 폭 153.8mm·9pt 이상, 완결 구절, 초안 글 먼저·그림 백그라운드(ADR 0041·0044·0045) | `config/figures.yaml` |
@@ -23,6 +24,9 @@
 | 유사함 기준 (2026-11-04) | 행의 [유사함] = 제안자 선택, 없으면 AI 판정 기본 선택(같다·일부 겹침 → 유사함, 다르다 → 관련 없음, AI 판정 없음 → 아님). `usecases/similar_rows` 하나로 웹·CLI·MCP·Streamlit 공통. 참고 논문 열은 "관련 순위 n/총수"(② 관련 연구 목록 안 자리, 경계값 재측정은 시범 사례가 쌓인 뒤). 선택 기록에 출처 `source: ai_prefill | user`(제안자가 바꾼 값만 user)·`event: apply | generate`([선택 적용] 때도 기록, 같은 세션에서 바로 앞 줄과 같은 선택이면 한 줄만, ADR 0056). 과제안 측정 `cache/recommend_metrics.jsonl`(건수·retry_used·카드 수·소요 시간) | ADR 0054·0056 |
 | Argon 연결 상태 (2026-11-04) | Gemini 400 키 무효 → 인증 실패, 429 한도 구분, `llm.failed` 경고 한 줄(열거값만), `/healthz llm.gemini`(ok·key_invalid·quota·unavailable·unknown), 오류면 화면 위 띠 "AI(Argon) 연결 오류 — 로컬 모델로 대체 중". 사고: 10-30 09:32 마지막 성공 → 11-03 16:14 첫 실패 기록(사이 호출 없음) → 17:28 키 교체. 그림 생성·과제안·활용 제안 단계도 같은 분류·경고(`recommend.argon_failed`·`recommend.done` 등), 그림만의 한도·무응답은 `gemini_image` 에만 기록(#122) | ADR 0055 |
 | 2026-11-09 일괄(1~6) | 레인 A~E 병합(#133·#136~#141, 운영 반영 대기): OpenAlex 익명 429 원인·건너뜀(근본 해결 = `RRA_OPENALEX_API_KEY`, 사람), novel 과제안 동시 실행(유스케이스 p50 62.5→60.2s·p90 183→66s, 호출 전체 p50 69.7)·SSE `/recommendations/stream`, ② novel↔차별화 전환(planKey)·정책 인용문 문장 경계, mlx 멈춤 원인(16분 요청 1건 + 600초×3 대기) → `llm-check --timeout`·`/healthz tunnel·llm.local`·`rra ops check`, 평가 체계 L0(CI)·L1(야간)·L2 + 짝 비교 McNemar, 유사과제 4축·IDF·동의어는 스위치 off(골든셋 idf on 12/12·차단 행 60→35, 비교 평가 뒤 결정). 검사 pytest 2,78x · vitest 276 · e2e 53 · 계약 8 | ADR 0058~0064, `docs/contracts/wave-1109.md` |
+| 기능 확장 A·B·C (2026-12-19~21) | A: 서식 등록 10종(ADR 0090)·메뉴 묶음과 웹 기능 등록 틀(0091)·과제 폴더와 기능 확장 지점(0092)·알림 포트와 관리자 화면 틀(0093). B: 제안서 검토 = 타당성 검토서(0094)·연구계획서(0095)·기한 관리(0096)·예상 성과 추천(0097)·오류·건의(0098)·문서 다듬기(0099)·연구동향보고서(0100)·사용 실적(0101)·백업 기능 데이터 묶음(0102). C: 공유와 의견(0103)·특허 문서 3종(0104)·보고회 발표자료 PPTX(0105)·성과 홍보문(0106) — A·B·C 모두 운영 배포됨(마지막 12-21 07:05). 메뉴: ▾연구작업실(새 제안서·내 과제·제안서 검토[사번 계정]·문서 다듬기·특허 문서) / ▾연구정보실(연구동향보고서·성과 홍보문) / 공통(작성 가이드·자료 현황·오류·건의). 결과 §7, 남은 일 §3.4 | ADR 0090~0106, architecture §4.32~§4.47 |
+| 검사 (main 53e8078, 2026-12-21) | pytest 5,440 통과·25 skip · vitest 709(87파일) · e2e 123건(49파일, 목록 기준) · import-linter 계약 15 kept | 이 PR 에서 직접 셈(§7 끝) |
+| 조각 모음 범위 | 2026-12-21 에 연표(`timeline.md` §11·§12)는 2026-11-10 이후 조각을 모두 모았다. 이 문서는 §7(2026-12-19~21)만 모았고 2026-11-10~12-15 현황 조각(`docs/status.d/`, 문제 정의 카드·굵은 글씨·양식 원본 채움·검색어 고치기·현황 사진·모델 이름표 등)은 아직 옮기지 않았다 — 그 기간 요약은 CLAUDE.md "현재 단계" 와 각 ADR | `docs/status.d/` |
 | 이전 방식(표시만, 지우지 않음) | 로컬 7B 주 작성(~10-28 오후), ③ Argon 1차 검토(v1→v2), Cloudflare Tunnel 공개 계획, 화면 "run" 표기, Streamlit 주 화면 | ADR 0007·0024·0032·0042 |
 
 아래 §1~§5 는 2026-10-26 작성 당시 기준이고(현재와 다른 곳은 괄호로 표시), §6 이 이후 작업 결과다.
@@ -114,6 +118,18 @@
 골든셋 피드백 루프(#10), 용어사전 반자동 확장(#11), reranker·유사과제 임계치 재조정(#12, 표본 축적 후),
 공고문 반영(#13, 파일 준비 후), 운영 공개 방식 결정(#14, `deploy-exposure.md`).
 
+### 3.4 기능 확장 A·B·C 뒤 남은 일 (2026-12-21, 메인 정리)
+
+| 항목 | 상태 |
+|---|---|
+| 메일 실제 발송 | 확인하지 못함 — 운영 `.env` 에 메일 설정 6개(`SMTP_HOST`·`SMTP_PORT`·`SMTP_USER`·`SMTP_PASSWORD`·`SMTP_FROM`·`FEEDBACK_EMAIL_TO`)가 아직 없다. 지금은 앱 안 알림만 간다(`rra notify status` "메일 설정 필요") |
+| 한/글·파워포인트로 직접 연 확인 | 없음 — 만든 한글 파일(HWPX)은 재파싱·zip 검사, 발표자료(PPTX)는 python-pptx 로 다시 열어 확인했을 뿐이다 |
+| 직무발명 신고서 사내 양식 원본 | 없음 — 지금은 일반 항목 정리본(화면에 "…사내 양식과 항목이 다를 수 있습니다.") |
+| 제안서 공유·본문 반영 | 없음 — 공유는 작업 문서만(제안서는 공유하지 않는다), 예상 성과는 연구계획서에만 넣고 제안서 본문에는 넣지 않는다 |
+| 동시 편집 잠금 | 없음 — 만들지 않기로 한 것(여러 명 동시 편집 금지, 저장은 `base_version` 불일치 거절만) |
+| `auth/` 폴더 백업 | 백업 묶음 밖 — 비밀 키와 함께 따로 결정(ADR 0102 "하지 않은 것") |
+| 원문공개 칸이 없는 공시 요약문 | 비공개 여부를 알 수 없어 고를 수 있다(성과 홍보문 후보에 나온다 — 남은 위험). 규칙(`domain/rules/promo.ineligible`)은 원문공개 칸에 "비공개"가 있을 때만 막는다(ADR 0106) |
+
 ## 4. 진행 계획 (2026-10-26 지시)
 
 단계마다 main 에서 브랜치 → `pytest -q && lint-imports && ruff check src tests` → 커밋 → PR. 2026-10-26 [1] 이후 PR 은
@@ -150,6 +166,28 @@ CI(`gh pr checks --watch`) 통과 뒤 자동 병합(`--merge --delete-branch`), 
 | [5] | `fix/eval-findings` | 측정 결함 수정(JSON 찌꺼기 관용 파싱) | 완료 2026-10-27 | #32 |
 | [6] | `docs/presentation-kit` | 발표 자료 원천 묶음 | 완료 2026-10-27 | #33 |
 | [Z] | `docs/final-2026-10-27` | 이 문서·history·presentation-kit 갱신, 최종 점검 | 진행 2026-10-27 | — |
+| 확장 A1 | `feat/form-registry` | 서식 등록 — 서식 하나 = `config/forms/<id>.yaml`, 10종, 양식 원본이 있으면 그 칸만 (ADR 0090) | 완료 2026-12-19 | #214 |
+| 확장 A2 | `feat/menu-registry` | 메뉴 묶음(연구작업실·연구정보실·공통)과 웹 기능 등록 틀 (ADR 0091) | 완료 2026-12-19 | #215 |
+| 확장 A3 | `feat/project-folder` | 과제 폴더·작업 문서·기존 제안서 옮기기, 백엔드 기능 확장 지점 (ADR 0092) | 완료 2026-12-19 | #216 |
+| 확장 A4 | `feat/notify` | 알림 포트(앱 안·사내 메일·관리자)와 관리자 화면 틀, 하루 한 번 할 일 (ADR 0093) | 완료 2026-12-19 | #217 |
+| 확장 A 통합 | `docs/a-stage-integration`·`chore/b-stage-prep` | openapi·웹 타입·CLAUDE.md·반영 대기 목록, 기능이 늘어도 고치지 않는 시험 | 완료 2026-12-19~20 | #218·#219 |
+| 확장 틀 보강 | `chore/framework-tests-generalize`·`feat/doc-validator-hook` | 틀 시험 `core_only`·메뉴 모양, 문서 저장 규칙 훅 `ctx.add_doc_guard` (ADR 0092 덧붙임) | 완료 2026-12-20 | #226·#227 |
+| 확장 B1 | `feat/feasibility-review` | 제안서 검토 = 연구과제 타당성 검토서·제출 전 자가 점검 (ADR 0094) | 완료 2026-12-20 | #225·#233 |
+| 확장 B2 | `feat/research-plan` | 연구계획서 이어 쓰기·평가 기준 자가 점검 (ADR 0095) | 완료 2026-12-21 | #229 |
+| 확장 B3 | `feat/deadlines` | 기한 관리 — 규정 기한 계산·과제 폴더 기한 표·기한 알림 (ADR 0096) | 완료 2026-12-20 | #222 |
+| 확장 B4 | `feat/outcomes` | 예상 성과 추천 — 특허명·논문명 후보(안), 고른 것만 연구계획서에 (ADR 0097) | 완료 2026-12-21 | #236 |
+| 확장 B5 | `feat/feedback` | 오류·건의 버튼 — 접수·관리자 목록·관리자 알림 메일 (ADR 0098) | 완료 2026-12-20 | #223 |
+| 확장 B6 | `feat/refine` | 문서 다듬기 — 올린 제안서 점검·보완 초안·받아들인 것만 (ADR 0099), 지어낸 주장 검사 보완 | 완료 2026-12-21 | #230·#235 |
+| 확장 B7 | `feat/trend-report` | 연구동향보고서 — 요청 때만 검색·출처 있는 문장만 (ADR 0100) | 완료 2026-12-20 | #224 |
+| 확장 B8 | `feat/usage-stats` | 사용 실적 집계 — 관리자 화면 탭 (ADR 0101) | 완료 2026-12-20 | #228 |
+| 확장 B 백업 | `chore/backup-feature-data` | 백업 묶음에 오류·건의 접수·기한 알림 기록 (ADR 0102) | 완료 2026-12-20 | #232 |
+| 확장 B 통합 | `chore/b-stage1-integration`·`chore/b-stage2-integration` | openapi·웹 타입·CLAUDE.md·계약·반영 대기 목록 | 완료 2026-12-20~21 | #231·#237 |
+| 확장 C1 | `feat/shares` | 공유와 의견 — 보기만·의견 쓰기, 항목별 의견·해결 (ADR 0103) | 완료 2026-12-21 (배포됨 07:05) | #239 |
+| 확장 C2 | `feat/patents` | 특허 문서 3종 — 선행기술 조사서·직무발명 신고서·명세서·청구항 초안 (ADR 0104) | 완료 2026-12-21 (배포됨 07:05) | #242 |
+| 확장 C3 | `feat/slides` | 보고회 발표자료 초안 PPTX (ADR 0105, 새 의존성 python-pptx) | 완료 2026-12-21 (배포됨 07:05) | #241 |
+| 확장 C4 | `feat/promo` | 성과 홍보문 초안 (ADR 0106) | 완료 2026-12-21 (배포됨 07:05) | #240 |
+| 확장 C 통합 | `chore/c-stage-integration` | openapi·웹 타입·CLAUDE.md·백업 묶음 `shares`·계약 15건·반영 대기 목록 | 완료 2026-12-21 | #243 |
+| 확장 D | `docs/d-stage-refresh` | 문서 최신화 — 조각 모으기·architecture §4.35~§4.47·운영 문서·작성 가이드(화면)·라이선스·문서 목록 | 진행 2026-12-21 | #244 |
 
 ## 5. 병합 결과·실제 확인 (2026-10-26)
 
@@ -250,3 +288,37 @@ main 보호 규칙 켜기(위 설정), 공개 방식 결정(#14), `web/` 생기�
 | 2026-10-29 오후 — 문서 2차 최신화 (docs/final-docs-2) | 운영 버전·시험 수·정책 근거 흐름·측정 결정을 살아 있는 문서 전부에 반영, 기록 문서는 "이후 변경" 표시만 | `docs/final-docs-inventory.md` §0 |
 
 보류·미착수: g2b 실호출(키)·NTIS 공고(robots)·국정감사 지적(국회)·pdf 표 격자 복원·#13 공고 요건 대조 본체, 로그인 뒤 Lighthouse, Streamlit 의 새 패널·MCP 도구(facts·notices).
+
+## 7. 2026-12-19~21 기능 확장 A·B·C 결과 (조각 `docs/status.d/`, 연표 `docs/history/timeline.md` §12)
+
+소유자 지시: 제안서 한 건에서 과제 단위로 넓히고, 연구원이 쓰는 규정 서식·보고 기한·특허·발표·홍보 문서를 같은 앱에서 이어 쓴다.
+AI 가 쓴 글에는 입력·자료에 없는 수치·실적·출처를 넣지 않고(공용 규칙 `domain/rules/invented_claims`), 모르는 값·확정·서명 칸은 빈칸,
+차단 판정 기준과 검색 방식은 그대로. 만들지 않은 것: 보안과제 기능, 주제 구독·자료 자동 수집, 문자·카카오톡 알림, 여러 명 동시 편집.
+시험 수는 각 조각에 적힌 값(조각마다 기준 시점이 다르다). 연구동향보고서는 연표 조각이 pytest +80·vitest +11(검토 반영 뒤), 현황 조각이 +60·+10(첫 PR 때) — 아래 B7 행은 연표 조각 값.
+
+| 영역 | 결과 | 상세 |
+|---|---|---|
+| A1 서식 등록 (#214) | 서식 하나 = `config/forms/<id>.yaml` 하나, 10종(세칙 별지 제2·3·6·7·8·9호, 수행기준 별지 제2·4·8·38호). `FormRendererPort` — 양식 원본(`data/templates/<id>_original.hwpx`, 미커밋)이 있으면 그 칸만, 없으면 항목 정리본. `rra forms list`. 원본 10종 로컬 대조 못 찾은 칸 0건. 시험 +109 | ADR 0090, architecture §4.32, `docs/status.d/feat-form-registry.md` |
+| A2 메뉴·웹 기능 등록 틀 (#215) | 기능 하나 = `web/src/features/<기능>/feature.tsx` manifest → `app/registry.ts` 가 메뉴·주소·과제 폴더·관리자 탭·떠 있는 버튼에 꽂는다. 메뉴 묶음 연구작업실·연구정보실 + 공통, 서버 `/healthz features` 가 끄면 숨김. vitest 471 → 508, e2e +6 | ADR 0091, `web/README.md`, `docs/status.d/feat-menu-registry.md` |
+| A3 과제 폴더·확장 지점 (#216) | "내 제안서" → "내 과제": 과제 아래 제안서와 작업 문서(14종), 단계(제안→검토→계획→수행→완료)·착수일·완료예정일·다음 기한. 기존 제안서는 목록을 볼 때 과제 하나씩(`rra projects migrate [--dry-run] [--revert]`). 백엔드 확장 지점 `compose_ext`·`entrypoints/api/ext`·`ApiContext`, 계약 11건. pytest 3,675 → 3,887, vitest 508 → 554, e2e 80 → 88 | ADR 0092, architecture §4.33, `docs/status.d/feat-project-folder.md` |
+| A4 알림·관리자 화면 (#217) | `NotifierPort` — 앱 안 알림함·사내 업무메일(고정 문구 + 앱 주소, `@korail.com` 만)·관리자 알림, 메일은 뒤에서·실패 기록·1회 재시도, 관리자 화면 `/admin` "알림·설정", 하루 한 번 할 일(`rra notify status|run-daily`). 메일 설정 `.env` SMTP 6항목(없으면 메일만 건너뜀). pytest 3,887 → 4,129, 계약 12건 | ADR 0093, architecture §4.34, `docs/status.d/feat-notify.md` |
+| A 배포 (12-20 00:05, 67e9535) | 기존 제안서 → 과제 14건 이주(해시 그대로), 서식 10종 원본 모드, 메일 설정 필요 | `docs/history/deploys/2026-12-20-0005.md` |
+| B1 제안서 검토 (#225·#233) | 메뉴 "제안서 검토"(사번 계정만): 앱 제안서나 올린 HWPX → 수행기준 별지 제2호서식 타당성 검토서. 중복성은 유사과제 엔진 결과 그대로, 등급은 화면의 "참고 제안"만(확정 등급·사유·검토자 칸 빈칸). 과제 폴더 [제출 전 자가 점검]. 공용 입구 `ProposalValues`·`ReadProposalHwpx`(B2·B6 가 씀). 값 꼴이 틀린 칸은 그 칸만 빈칸 + 확인 필요(#233). pytest 4,129 → 4,226, vitest +9, e2e +3 | ADR 0094, `docs/status.d/feat-feasibility-review.md` |
+| B2 연구계획서 (#229) | 과제 폴더 [연구계획서로 이어 쓰기] → 세칙 별지 제3호서식, 선행연구 표는 유사과제 엔진, 빈 칸만 AI 초안, 연구개발비 규칙 계산(`plan_budget`), 연도별 목표는 근거 수치만. [평가 기준으로 자가 점검] — 수행기준 별지 제4호 10개 항목 참고 점수. 서명·중복성 여부 표시·종합 판정 칸 빈칸. pytest +71, vitest +6, e2e +2 | ADR 0095, `docs/status.d/feat-research-plan.md` |
+| B3 기한 관리 (#222) | 착수일·완료예정일 → 착수보고회·분기 진도보고·중간보고회·최종보고회·연구완료보고서 기한(순수 함수, 근거 조항, 원문에 없는 것은 "앱의 해석"), 과제 폴더 패널·`/deadlines`, 하루 일 "기한 알림" 14·7·1·0일 전. pytest +96, vitest +6, e2e +2 | ADR 0096, `docs/status.d/feat-deadlines.md` |
+| B4 예상 성과 (#236) | 과제 글에서 특허명·논문명 후보(안) 갈래마다 0~5개 + 비슷한 기존 건 1~3건·차이점, 같은 내용 제외, "확인된 유사 건 없음", 고른 것만 연구계획서 기대효과·성과확산 칸에. 과제 폴더·② 결과 아래·연구계획서 화면. pytest +55, vitest +11, e2e 2 | ADR 0097, `docs/status.d/feat-outcomes.md` |
+| B5 오류·건의 (#223) | 모든 화면 [오류·건의]·메뉴 → 내용·화면 이름·번호를 가린 경로·계정 종류·시각·앱 버전만 저장(`data/feedback/reports/`), 관리자 탭·관리자 알림 메일. pytest +69, vitest +19, e2e +6 | ADR 0098, `docs/status.d/feat-feedback.md` |
+| B6 문서 다듬기 (#230·#235) | 직접 쓴 제안서 HWPX → 별지 제2호 항목으로 옮겨 빠진 항목·근거 부족·형식 문제 표시 → 문제 항목만 AI 보완 초안 → 항목별 받아들이기·원문 유지·직접 고치기 → 한글 파일. 공용 규칙 `invented_claims`(조사 붙은 한글 수사 보완 #235). pytest +53, vitest +4, e2e +2 | ADR 0099, `docs/status.d/feat-refine.md` |
+| B7 연구동향보고서 (#224) | 주제 한 줄 → 요청할 때만 실시간 검색 + 저장 자료(관련도 하한 그대로) → 요약·국내외 동향·특허·사내 과제·시사점·출처 목록, 출처 없는 문장·검색 집합 밖 출처·지어낸 수치 버림, 화면 + 한글 파일. pytest +80, vitest +11, e2e +2 | ADR 0100, `docs/status.d/feat-trend-report.md` |
+| B8 사용 실적 (#228) | 관리자 탭 "사용 실적" — 기간별 사용자 수·문서 종류별·기능별 건수·오류·건의 건수, 새 기록 없이 저장된 것에서 건수만, 시험 계정 제외(`rra auth staff mark-test-owner --run`). pytest +75, vitest +10, e2e +3 | ADR 0101, `docs/status.d/feat-usage-stats.md` |
+| B 백업 (#232) | `rra db backup` 사본 옆 `<stem>.feedback.tar.gz`·`<stem>.deadlines.tar.gz`, `rra db restore` 가 되살린다. pytest +29 | ADR 0102, `docs/status.d/chore-backup-feature-data.md` |
+| B 배포 (12-21 00:57 a6dfbcf, 04:19 08d9017) | B1·B3·B5·B7·B8·틀 보강·백업 묶음 → B2·B4·B6·지어낸 주장 보완. 배포 뒤 각 기능 한 건씩 만들고 한글 파일 200, 오류 로그 0건 | `docs/history/deploys/2026-12-21-0057.md`·`2026-12-21-0419.md` |
+| C1 공유와 의견 (#239) | 작업 문서를 사번 계정 사용자에게 '보기만'·'의견 쓰기'로 공유(사번은 HMAC 소유자 키로만, 화면엔 "직원 n"), 항목별 의견·해결, 알림 3종, 받은 사람은 지금 버전 본문·한글 파일만, 공용 계정 제외. `data/shares/`. pytest +120, vitest +17, e2e 2 | ADR 0103, `docs/status.d/feat-shares.md` |
+| C2 특허 문서 (#242) | 과제를 골라 요청할 때만 특허 검색 → 선행기술 조사서 → 직무발명 신고서 초안(항목 정리본, 발명자·기여도 빈칸) → 명세서·청구항 초안 + 도면 부호·용어 일치 점검. 모든 화면·한글 파일 첫 줄 "변리사 검토용 초안 — 출원 서류로 바로 쓰지 마십시오". pytest +124, vitest +7, e2e +1 | ADR 0104, `docs/status.d/feat-patents.md` |
+| C3 보고회 발표자료 (#241) | 과제 폴더의 문서에서만 슬라이드 목록 → PPTX(python-pptx). 착수보고회는 세칙 제27조 제1항 항목 순서, 중간·최종은 "규정에 정한 순서 없음 — 앱의 구성". 발표자 칸 빈칸, 사람 고치기의 새 수치 거절. pytest +34, vitest 7, e2e 2 | ADR 0105, `docs/status.d/feat-slides.md` |
+| C4 성과 홍보문 (#240) | 완료 과제의 공시용 요약문 하나 → 보도자료(문의처 빈칸)·사내 소식·영상 대본 초안, 요약문에 없는 성과·수치 금지, 맨 위 "초안 — 홍보 담당 확인 전 배포하지 마십시오". pytest +125, vitest +9, e2e 2 | ADR 0106, `docs/status.d/feat-promo.md` |
+| C 통합 (#243) | openapi·웹 타입, CLAUDE.md 단락, 백업 묶음 `shares`, import-linter 계약 2건 더해 15건 | #243 |
+| C 배포 (12-21 07:05, 53e8078) | 배포 전 운영 `.venv` 에 python-pptx 1.0.2·XlsxWriter 3.3.7 설치·백업(새 묶음 `shares`). 배포 뒤 발표자료 PPTX·특허 문서 3종 한글 파일·홍보문 후보·공유(시험 사번 둘) 확인, 오류 로그 0건 | `docs/history/deploys/2026-12-21-0705.md` |
+| D 문서 최신화 (이 PR) | 조각 모으기(연표 §11·§12, 이 §7), architecture §4.35~§4.47·§1 계약 15건, 운영 문서(`deploy/README.md`·`docs/pilot-guide.md` §6), 작성 가이드(`docs/pilot-guide.md` §2·화면 `features/guide/content.tsx`) 새 메뉴·기능 사용법, 라이선스(python-pptx·XlsxWriter), 문서 목록 | `docs/final-docs-inventory.md` |
+
+**검사 (main 53e8078, 2026-12-21, 이 PR 에서 직접 셈)**: `.venv/bin/python -m pytest -q -n auto` → 5,440 passed·25 skipped, `lint-imports` → Contracts: 15 kept, 0 broken, `npx vitest run` → 709 passed(87 files), `npx playwright test --list` → Total: 123 tests in 49 files(e2e 는 목록만 셈 — 이 PR 에서 돌린 것은 가이드 화면 spec 뿐).

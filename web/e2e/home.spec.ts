@@ -73,12 +73,15 @@ test("로그인 전 홈은 개인 데이터 없이, 로그인 뒤 건수·표가
   await expectNoRunWord(page);
 });
 
-test("작성 가이드는 사용자용 네 부분을 보여 준다", async ({ page }) => {
+test("작성 가이드는 사용자용 부분(메뉴 구성·새 기능 포함)을 보여 준다", async ({ page }) => {
   await page.goto("/guide");
-  for (const name of ["사용 순서", "알려진 제약", "오류·개선점 기록 방법", "그림(인포그래픽) 안내"]) {
+  for (const name of ["사용 순서", "메뉴 구성", "내 과제와 새 기능", "알려진 제약", "오류·개선점 기록 방법", "그림(인포그래픽) 안내"]) {
     await expect(page.getByRole("heading", { level: 2, name })).toBeVisible();
   }
   await page.getByRole("navigation", { name: "작성 가이드 목차" }).getByRole("link", { name: /알려진 제약/ }).click();
   await expect(page).toHaveURL(/#guide-limits$/);
+  await page.getByRole("navigation", { name: "작성 가이드 목차" }).getByRole("link", { name: /메뉴 구성/ }).click();
+  await expect(page).toHaveURL(/#guide-menu$/);
   await expectNoRunWord(page);
+  await expectNoInternalIds(page);
 });
