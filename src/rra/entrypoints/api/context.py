@@ -70,7 +70,8 @@ DeadlineSource = Callable[[Project, date], list[Deadline]]
 DocAccess = Callable[[WorkDoc, Principal], bool]
 # 하루 한 번 할 일 — async (오늘) → None
 DailyJob = Callable[[date], Awaitable[None]]
-# 공용 경로로 문서 내용을 만들거나 고칠 때의 기능 규칙 — (지금 문서|None, 새 내용, 사람) → 저장할 내용
+# 공용 경로로 문서 내용을 만들거나 고칠 때의 기능 규칙
+# — (지금 문서|None, 새 내용, 사람) → 저장할 내용
 DocGuard = Callable[[WorkDoc | None, dict[str, Any], Principal], dict[str, Any]]
 DOC_GUARD_FAILED = "이 문서는 이 경로로 저장할 수 없습니다."
 _GUARD_DETAIL_MAX = 300
@@ -180,7 +181,7 @@ class ApiContext:
         except ValueError as exc:
             detail = self.clean(str(exc))[:_GUARD_DETAIL_MAX] or DOC_GUARD_FAILED
             raise HTTPException(422, detail) from None
-        except Exception as exc:  # noqa: BLE001 — 검사가 깨지면 받지 않는다(검사 없이 저장 금지)
+        except Exception as exc:  # noqa: BLE001 — 검사가 깨지면 받지 않는다
             _hook_failed("doc_guard", name, exc)
             raise HTTPException(422, DOC_GUARD_FAILED) from None
         if not isinstance(out, dict):

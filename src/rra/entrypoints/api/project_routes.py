@@ -8,7 +8,7 @@
 - POST   /v1/projects/{id}/docs       과제에 새 작업 문서
 - GET    /v1/docs/{id}                작업 문서 (`?version=N` 이면 그 버전)
 - PUT    /v1/docs/{id}                저장 — `base_version` 필수, 바뀐 것이 있을 때만 새 버전
-                                     (기능이 건 저장 규칙 `ctx.add_doc_guard` 를 만들기·저장 때 거친다)
+                                     (만들기·저장 때 기능의 저장 규칙 `add_doc_guard`)
 - DELETE /v1/docs/{id}
 - GET    /v1/docs/{id}/versions       버전 목록
 - GET    /v1/docs/{id}/hwpx           서식이 있는 문서를 한글 파일로 (FormRendererPort)
@@ -235,7 +235,7 @@ def register(app: FastAPI, ctx: ApiContext, *, list_forms: Any | None = None) ->
             content = _content(form, body.content)
             if content is None:
                 content = {VALUES: form_values(form, {})} if form is not None else {}
-            # 기능이 정한 저장 규칙(`ctx.add_doc_guard`) — 공용 경로로 기능 문서의 규칙을 건너뛰지 못하게
+            # 기능이 정한 저장 규칙(`ctx.add_doc_guard`) — 공용 경로로 규칙을 건너뛰지 못하게
             content = ctx.guard_content(body.kind, None, content, ctx.who(request))
             doc = projects.create_doc(
                 owner,
