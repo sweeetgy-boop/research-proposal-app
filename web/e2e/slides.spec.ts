@@ -46,6 +46,7 @@ test("과제 폴더 → 착수보고회 발표자료 → 글머리 고치기 →
 
   // 슬라이드 순서 = 세칙 제27조 제1항 항목 순서
   const list = page.getByRole("list", { name: "슬라이드 목록" });
+  await expect(list.locator("h2").first()).toHaveText(ARTICLE_27[0]!); // 문서를 다 불러올 때까지
   const titles = await list.locator("h2").allInnerTexts();
   expect(titles.slice(0, 4)).toEqual(ARTICLE_27);
   await expect(page.getByTestId("draft-notice")).toHaveText("초안 — 내용을 확인한 뒤 쓰십시오");
