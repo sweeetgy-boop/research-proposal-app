@@ -57,6 +57,17 @@ export function commentsByItem(items: readonly ShareItem[], comments: readonly S
   return out;
 }
 
+/** 본문 항목을 나눈다 — 글이 있거나 의견이 달린 항목(펼쳐 보임)과 비어 있는 항목(접어 둠). "문서 전체"는 늘 펼쳐 보임 쪽 끝 */
+export function splitItems(items: readonly ShareItem[], grouped: Map<string, ShareCommentRow[]>): { shown: ShareItem[]; empty: ShareItem[] } {
+  const shown: ShareItem[] = [];
+  const empty: ShareItem[] = [];
+  for (const item of items) {
+    if (item.key === WHOLE_KEY || item.text.trim() || (grouped.get(item.key)?.length ?? 0) > 0) shown.push(item);
+    else empty.push(item);
+  }
+  return { shown, empty };
+}
+
 /** 의견 글이 보낼 만한가 — 빈칸뿐이면 안 되고 상한 이하(서버가 다시 본다) */
 export function commentProblem(text: string, max: number): string | null {
   if (!text.trim()) return "의견을 적어 주십시오.";

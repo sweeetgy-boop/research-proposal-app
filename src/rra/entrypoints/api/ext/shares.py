@@ -1,23 +1,21 @@
 """공유와 의견 REST (ADR 0103) — 서비스는 `ShareDesk`. AI 를 부르지 않는다. 사번 계정·관리자만(공용
-계정
-403), 관리자는 읽기만.
+계정 403), 관리자는 읽기만.
 
-- `POST /v1/shares {doc_id, staff_no, level, memo?}` — 내 작업 문서를 사번 계정 사용자에게 공유(201,
-이미
-  공유한 사람이면 권한·메모만 바꾸고 200). 등록되지 않은 사번·자기 자신은 422(사번을 되돌려 쓰지
-  않는다),
-  자꾸 틀리면 429.
+- `POST /v1/shares {doc_id, staff_no, level, memo?}` — 내 작업 문서를 사번 계정 사용자에게
+  공유(201, 이미 공유한 사람이면 권한·메모만 바꾸고 200). 등록되지 않은 사번·자기 자신은 422(사번을
+  되돌려 쓰지 않는다), 자꾸 틀리면 429.
 - `GET /v1/shares?doc_id=` — 그 문서의 공유 목록(문서 주인·관리자). 받는 사람은 "직원 n"(+ 메모
-이름).
-- `PATCH /v1/shares/{id} {level?, memo?}`·`DELETE /v1/shares/{id}` — 권한 바꾸기·거두기(문서 주인).
+  이름).
+- `PATCH /v1/shares/{id} {level?, memo?}`·`DELETE /v1/shares/{id}` — 권한 바꾸기·거두기(문서
+  주인).
 - `GET /v1/shares/received` — 나에게 공유된 문서(제목·종류·권한, 공유한 사람은 "직원").
 - `GET /v1/shares/docs/{doc_id}` — 공유 보기: 지금 버전의 본문 항목(읽기 전용)과 내 권한.
 - 의견: `GET|POST /v1/shares/docs/{doc_id}/comments`, `PATCH|DELETE …/comments/{id}`(자기 의견만),
   `POST …/comments/{id}/resolve|reopen`(문서 주인).
 
-받은 사람의 본문 고치기·지우기·버전 목록은 과제 폴더 틀이 막는다(`ctx.read_doc` 는 지금 버전만 연다)
-—
-이 모듈은 본문을 고치는 경로를 두지 않는다. 사번은 요청 몸통에서만 읽고 응답·로그에 남기지 않는다.
+받은 사람의 본문 고치기·지우기·버전 목록은 과제 폴더 틀이 막는다(`ctx.read_doc` 는 지금 버전만
+연다) — 이 모듈은 본문을 고치는 경로를 두지 않는다. 사번은 요청 몸통에서만 읽고 응답·로그에 남기지
+않는다.
 """
 
 from __future__ import annotations

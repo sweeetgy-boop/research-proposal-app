@@ -12,7 +12,7 @@ import { feature as projectsFeature } from "@/features/projects/feature";
 import { expectNoA11yViolations, mockFetch, problem, renderWithProviders } from "@/test/utils";
 import type { CommentList, ReceivedDoc, ShareCommentRow, SharedDocView } from "./api";
 import { feature } from "./feature";
-import { commentProblem, commentsByItem, summaryOf, summaryText, workDocs } from "./model";
+import { commentProblem, commentsByItem, splitItems, summaryOf, summaryText, workDocs } from "./model";
 
 const PID = "p-aaaaaaaaaaaa";
 const DID = "d-aaaaaaaaaaaa";
@@ -131,6 +131,14 @@ describe("순수 규칙", () => {
     expect(grouped.get("period")).toHaveLength(1);
     expect(grouped.get("whole")!.map((c) => c.id)).toEqual(["c-2"]);
     expect(grouped.get("project_title")).toEqual([]);
+  });
+
+  it("비어 있는 항목은 접어 둔다 — 의견이 달렸거나 문서 전체면 펼쳐 둔다", () => {
+    const items = [...ITEMS.slice(0, 2), { key: "lead", title: "책임자", text: "", group: "" }, { key: "fund", title: "예산", text: " ", group: "" }, ITEMS[2]!];
+    const grouped = commentsByItem(items, [comment({ item_key: "fund" })]);
+    const { shown, empty } = splitItems(items, grouped);
+    expect(shown.map((i) => i.key)).toEqual(["project_title", "period", "fund", "whole"]);
+    expect(empty.map((i) => i.key)).toEqual(["lead"]);
   });
 
   it("의견 글 검사", () => {

@@ -1,9 +1,8 @@
 """공유와 의견 REST (ADR 0103) — 가짜 모드 앱(build_api). 실제 포트는 열지 않는다.
 
 사번 둘(가짜 모드 고정 계정 E2E-0001·E2E-0002): 공유 → 받은 사람의 알림·받은 목록·읽기 →
-권한(보기만은
-의견 403, 본문 PUT·DELETE·버전 목록 404) → 의견 → 해결 → 거두기. 공용 계정·관리자, 사번 원문이 응답·
-저장·로그에 없음, 스위치 off. 자료는 모두 지어낸 것이다.
+권한(보기만은 의견 403, 본문 PUT·DELETE·버전 목록 404) → 의견 → 해결 → 거두기. 공용 계정·관리자,
+사번 원문이 응답· 저장·로그에 없음, 스위치 off. 자료는 모두 지어낸 것이다.
 """
 
 from __future__ import annotations
@@ -43,8 +42,8 @@ def app(tmp_path):
 
 
 async def _doc(c, headers, title="지어낸 보고서") -> tuple[str, str]:
-    """과제 하나와 서식 문서(별지 제6호 — 공용 경로로 만들 수 있는 종류) 하나 → (과제 id, 문서
-    id)."""
+    """과제 하나와 서식 문서(별지 제6호 — 공용 경로로 만들 수 있는 종류) 하나
+    → (과제 id, 문서 id)."""
     r = await c.post("/v1/projects", headers=headers, json={"title": "공유 시험 과제"})
     pid = r.json()["project"]["id"]
     r = await c.post(
@@ -84,9 +83,8 @@ def test_paths_match_the_contract_and_posts_are_plain(app):
 
 
 async def test_share_read_comment_resolve_and_revoke(app, caplog):
-    """사번 둘 — 공유 → 알림·받은 목록 → 보기만(의견 403·본문 고치기 404) → 의견 쓰기로 바꿈 → 의견
-    →
-    주인이 해결 → 거두기. 사번 원문은 응답·로그 어디에도 없다."""
+    """사번 둘 — 공유 → 알림·받은 목록 → 보기만(의견 403·본문 고치기 404) → 의견 쓰기로 바꿈
+    → 의견 → 주인이 해결 → 거두기. 사번 원문은 응답·로그 어디에도 없다."""
     ctx = app.state.api_context
     texts: list[str] = []
     async with client_for(app) as a, client_for(app) as b:

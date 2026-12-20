@@ -2,9 +2,8 @@
 
 공유 목록(`Share`)과 문서별 의견(`ShareComment`)을 둔다. 구현은 파일
 (`adapters/shares/file_store.py`, `data/shares/` 700/600)과 메모리(`adapters/fake/shares.py`, 가짜
-모드·
-시험). 저장값에는 사번 원문이 없다 — 받는 사람·쓴 사람은 소유자 키(가명)로만 적힌다.
-권한 판정은 저장소가 하지 않는다(`domain/rules/shares.allows` — 서비스가 묻는다).
+모드· 시험). 저장값에는 사번 원문이 없다 — 받는 사람·쓴 사람은 소유자 키(가명)로만 적힌다. 권한
+판정은 저장소가 하지 않는다(`domain/rules/shares.allows` — 서비스가 묻는다).
 """
 
 from __future__ import annotations

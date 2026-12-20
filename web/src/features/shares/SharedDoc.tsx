@@ -15,7 +15,7 @@ import { downloadBlob } from "@/features/plans/download";
 import { cn } from "@/lib/utils";
 import { downloadSharedHwpx, type SharedDocView, useComments, useSharedDoc } from "./api";
 import { CommentThread } from "./CommentThread";
-import { commentsByItem, openCount, READ_ONLY_NOTE, RECEIVED_PATH, WHOLE_KEY } from "./model";
+import { commentsByItem, openCount, READ_ONLY_NOTE, RECEIVED_PATH, splitItems, WHOLE_KEY } from "./model";
 import { ShareManager } from "./ShareManager";
 
 const card = "rounded-xl border bg-card p-4 shadow-card sm:p-5";
@@ -91,6 +91,33 @@ export default function SharedDoc() {
   const rows = comments.data?.comments ?? [];
   const grouped = commentsByItem(view.items, rows);
   const owner = view.role === "owner";
+  const { shown, empty } = splitItems(view.items, grouped);
+  const renderItem = (item: (typeof view.items)[number]) => {
+    const whole = item.key === WHOLE_KEY;
+    return (
+      <li key={item.key} className="space-y-2 py-4" data-testid={`share-item-${item.key}`}>
+        <h3 className="text-base font-semibold">
+          {item.group && !whole ? <span className="mr-1 text-xs font-normal text-muted-foreground">{item.group}</span> : null}
+          {item.title}
+        </h3>
+        {item.text ? (
+          <UntrustedText as="p" className="break-words text-sm leading-relaxed" text={item.text} />
+        ) : !whole ? (
+          <p className="text-sm text-muted-foreground">(비어 있음)</p>
+        ) : (
+          <p className="text-xs text-muted-foreground">문서 전체에 대한 의견을 남기는 자리입니다.</p>
+        )}
+        <CommentThread
+          docId={view.doc.id}
+          itemKey={item.key}
+          itemTitle={item.title}
+          comments={grouped.get(item.key) ?? []}
+          canComment={view.can.comment}
+          max={view.comment_max_chars}
+        />
+      </li>
+    );
+  };
   return (
     <div className="space-y-4">
       <Link
@@ -117,33 +144,15 @@ export default function SharedDoc() {
         </div>
         <ProblemBanner error={comments.error} onRetry={() => comments.refetch()} />
         <ol className="divide-y">
-          {view.items.map((item) => {
-            const whole = item.key === WHOLE_KEY;
-            return (
-              <li key={item.key} className="space-y-2 py-4" data-testid={`share-item-${item.key}`}>
-                <h3 className="text-base font-semibold">
-                  {item.group && !whole ? <span className="mr-1 text-xs font-normal text-muted-foreground">{item.group}</span> : null}
-                  {item.title}
-                </h3>
-                {item.text ? (
-                  <UntrustedText as="p" className="break-words text-sm leading-relaxed" text={item.text} />
-                ) : !whole ? (
-                  <p className="text-sm text-muted-foreground">(비어 있음)</p>
-                ) : (
-                  <p className="text-xs text-muted-foreground">문서 전체에 대한 의견을 남기는 자리입니다.</p>
-                )}
-                <CommentThread
-                  docId={view.doc.id}
-                  itemKey={item.key}
-                  itemTitle={item.title}
-                  comments={grouped.get(item.key) ?? []}
-                  canComment={view.can.comment}
-                  max={view.comment_max_chars}
-                />
-              </li>
-            );
-          })}
+          {shown.filter((i) => i.key !== WHOLE_KEY).map(renderItem)}
         </ol>
+        {empty.length > 0 && (
+          <details className="rounded-lg border px-3 py-2" data-testid="empty-items">
+            <summary className="min-h-9 cursor-pointer py-1.5 text-sm text-muted-foreground">비어 있는 항목 {empty.length}개 보기</summary>
+            <ol className="divide-y">{empty.map(renderItem)}</ol>
+          </details>
+        )}
+        <ol>{shown.filter((i) => i.key === WHOLE_KEY).map(renderItem)}</ol>
       </section>
     </div>
   );
