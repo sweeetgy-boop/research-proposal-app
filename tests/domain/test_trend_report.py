@@ -10,6 +10,8 @@ import pytest
 from rra.domain.models import Document
 from rra.domain.models.trend_report import (
     SECTION_KEYS,
+    AiOutcome,
+    CatalogEntry,
     CategoryLimits,
     ReportContent,
     SourceEntry,
@@ -105,7 +107,19 @@ def test_search_request_uses_existing_request_shape():
         (doc("ntis:x", "rnd_project"), "domestic"),
         (doc("ntis:r", "report"), "domestic"),
         (doc("openalex:W", lang="en"), "foreign"),
-        (doc("scienceon:e", lang="en"), "foreign"),
+        (
+            doc("scienceon:e", lang="en"),
+            "domestic",
+        ),  # 국내 학술 자료원의 영문 논문 — 언어로 가르지 않는다
+        (doc("ntis:r2", "report", lang="en"), "domestic"),  # 영문 국가 과제 보고서
+        (
+            doc("openalex:K", lang="ko"),
+            "foreign",
+        ),  # 해외 자료원은 한국어여도 국외(국가·기관 정보 없음)
+        (doc("openalex:R", orgs=["krri"]), "domestic"),  # 국내 기관 태그
+        (doc("openalex:C", raw={"countries": ["us", "kr"]}), "domestic"),  # 국가 정보 KR
+        (doc("kipris_intl:1", "paper"), "foreign"),
+        (doc("own:p", "patent"), "patents"),  # 사내 티어 특허는 특허 갈래(특허를 먼저 본다)
         (doc("kipris_kr:1", "patent"), "patents"),
         (doc("scienceon:p", "patent"), "patents"),
         (doc("own:1", "rnd_project"), "own"),  # 사내 과제 기록 — 부서 무관 own
@@ -362,35 +376,34 @@ def content() -> ReportContent:
                 key="implications", sentences=[TrendSentence(text="시사점.", sources=[3])]
             ),
         ],
-        sources=[SourceEntry(n=i, title=f"자료 {i}") for i in (1, 2, 3)],
+        sources=[SourceEntry(n=i, ref=f"r{i}", title=f"자료 {i}") for i in (1, 2, 3)],
     )
+
+
+CAT = {f"r{i}": CatalogEntry(ref=f"r{i}", title=f"자료 {i}") for i in (1, 2, 3)}
+
+
+def edit(c, edits, **kw):
+    return rules.apply_edit(c, edits, catalog=CAT, **kw)
 
 
 def test_edit_requires_sources_on_every_sentence():
     with pytest.raises(rules.TrendInputError, match="출처 번호가 없는 문장"):
-        rules.apply_edit(
-            content(), [{"key": "domestic", "sentences": [{"text": "고친 문장.", "sources": []}]}]
-        )
+        edit(content(), [{"key": "domestic", "sentences": [{"text": "고친 문장.", "sources": []}]}])
     with pytest.raises(rules.TrendInputError, match="출처 목록에 없는 번호"):
-        rules.apply_edit(
+        edit(
             content(), [{"key": "domestic", "sentences": [{"text": "고친 문장.", "sources": [9]}]}]
         )
     for bad in ([{"key": "nope", "sentences": []}], [{"key": "summary", "sentences": "x"}]):
         with pytest.raises(rules.TrendInputError):
-            rules.apply_edit(content(), bad)
+            edit(content(), bad)
     with pytest.raises(rules.TrendInputError):  # 같은 구획 두 번
-        rules.apply_edit(
-            content(), [{"key": "own", "sentences": []}, {"key": "own", "sentences": []}]
-        )
+        edit(content(), [{"key": "own", "sentences": []}, {"key": "own", "sentences": []}])
     with pytest.raises(rules.TrendInputError, match="600자"):
-        rules.apply_edit(
-            content(), [{"key": "own", "sentences": [{"text": "가" * 601, "sources": [3]}]}]
-        )
+        edit(content(), [{"key": "own", "sentences": [{"text": "가" * 601, "sources": [3]}]}])
     with pytest.raises(rules.TrendInputError):  # 번호가 정수가 아니다
-        rules.apply_edit(
-            content(), [{"key": "own", "sentences": [{"text": "a", "sources": ["1"]}]}]
-        )
-    allowed = rules.apply_edit(
+        edit(content(), [{"key": "own", "sentences": [{"text": "a", "sources": ["1"]}]}])
+    allowed = edit(
         content(),
         [{"key": "own", "sentences": [{"text": "출처 없는 사내.", "sources": []}]}],
         allow_unsourced=True,
@@ -399,7 +412,7 @@ def test_edit_requires_sources_on_every_sentence():
 
 
 def test_edit_renumbers_and_drops_uncited_sources():
-    out = rules.apply_edit(
+    out = edit(
         content(),
         [
             {
@@ -454,7 +467,7 @@ def test_hwpx_values_have_six_parts_and_source_table():
     from rra.domain.rules import forms as form_rules
 
     c = content()
-    values = form_rules.normalize(rules.REPORT_FORM, rules.hwpx_values(c))
+    values = form_rules.normalize(rules.REPORT_FORM, rules.hwpx_values(c, CAT))
     assert values["domestic"] == ["국내. [1][2]"]
     assert values["foreign"] == ["확인된 자료 없음"]
     assert [r["n"] for r in values["sources"]] == ["[1]", "[2]", "[3]"]
@@ -474,3 +487,103 @@ def test_settings_defaults_forbid_unsourced_edits():
     assert cfg.enabled and not cfg.allow_unsourced_edits
     with pytest.raises(ValueError):
         TrendsSettings.model_validate({"nope": 1})
+
+
+# ── 검토 반영: 소유자 기준 범위·원본 출처 목록·자료 목록 조건·글 안의 출처 표시 ─────
+def test_owner_principal_scope_follows_the_owner_key():
+    assert rules.owner_principal("guest-visitor").kind == "guest"
+    assert rules.owner_principal("staff-0123456789ab").kind == "staff"
+    assert rules.owner_principal("local").kind == "admin"
+    for odd in ("", "someone", "admin-x", "guest"):
+        assert rules.owner_principal(odd).kind == "guest"  # 모르는 키는 가장 좁은 범위
+
+
+def test_cite_marks_written_inside_text_are_removed():
+    assert rules.clean_text("배수 감지 연구가 있다 [7].") == "배수 감지 연구가 있다."
+    assert rules.clean_text("연구 [1, 2][3] 가 있다") == "연구 가 있다"
+    out = edit(
+        content(), [{"key": "own", "sentences": [{"text": "사내 [9] 연구.", "sources": [3]}]}]
+    )
+    assert {s.key: s for s in out.sections}["own"].sentences[0].text == "사내 연구."
+
+
+def tampered() -> ReportContent:
+    c = content()
+    sources = [*c.sources, SourceEntry(n=4, ref="fake", title="지어낸 출처")]
+    sources[0] = sources[0].model_copy(
+        update={"title": "바꿔 친 제목", "url": "https://evil.example"}
+    )
+    sections = list(c.sections)
+    sections[4] = sections[4].model_copy(
+        update={
+            "sentences": [
+                *sections[4].sentences,
+                TrendSentence(text="지어낸 출처를 단 문장.", sources=[4]),
+                TrendSentence(text="출처 없는 문장.", sources=[]),
+            ]
+        }
+    )
+    return c.model_copy(
+        update={"sources": sources, "sections": sections, "topic": "주제 openalex:W1"}
+    )
+
+
+def test_verified_shows_only_sources_from_the_original_catalog():
+    v = rules.verified(tampered(), CAT)
+    assert [s.title for s in v.sources] == ["자료 1", "자료 2", "자료 3"]  # 제목은 원본에서
+    assert all(s.url is None for s in v.sources)
+    own = {s.key: s for s in v.sections}["own"]
+    assert [x.text for x in own.sentences] == ["사내."]
+    assert "openalex:" not in v.topic
+    # 원본 출처 목록이 없으면(공용 경로로 만든 문서 등) 어떤 출처도·문장도 보이지 않는다
+    empty = rules.verified(content(), {})
+    assert empty.sources == [] and all(not s.sentences for s in empty.sections)
+    values = rules.hwpx_values(tampered(), CAT)
+    flat = str(values)
+    assert "지어낸 출처" not in flat and "바꿔 친 제목" not in flat and "evil" not in flat
+
+
+def test_edit_cannot_create_sources_and_starts_from_verified():
+    out = edit(
+        tampered(), [{"key": "summary", "sentences": [{"text": "요약 고침.", "sources": [1]}]}]
+    )
+    assert all(s.ref in CAT for s in out.sources)
+    assert "지어낸 출처" not in str(out.model_dump())
+    with pytest.raises(rules.TrendInputError, match="출처 목록에 없는 번호"):
+        edit(tampered(), [{"key": "own", "sentences": [{"text": "a.", "sources": [4]}]}])
+
+
+def test_material_list_only_when_ai_failed_and_from_catalog():
+    listed = [
+        SourceEntry(n=1, ref="r1", title="저장된 글"),
+        SourceEntry(n=2, ref="fake", title="가짜"),
+    ]
+    base = ReportContent(
+        topic=TOPIC,
+        sections=[TrendSection(key="domestic", status="ai_failed", found=2, materials=listed)],
+        ai=AiOutcome(ok=False, called=True, reason="error"),
+    )
+    v = rules.verified(base, CAT)
+    dom = {s.key: s for s in v.sections}["domestic"]
+    assert rules.materials_shown(v, dom)
+    assert [m.title for m in dom.materials] == ["자료 1"]  # 원본에 있는 것만, 글은 원본에서
+    assert rules.hwpx_values(base, CAT)["domestic"] == ["자료 1"]
+    # AI 가 성공한 보고서·AI 실패가 아닌 구획에 들어 있는 자료 목록은 그리지 않는다
+    for ai, status in ((AiOutcome(ok=True), "ai_failed"), (AiOutcome(ok=False), "no_grounded")):
+        c = base.model_copy(
+            update={"ai": ai, "sections": [base.sections[0].model_copy(update={"status": status})]}
+        )
+        dom = {s.key: s for s in rules.verified(c, CAT).sections}["domestic"]
+        assert dom.materials == []
+        assert rules.hwpx_values(c, CAT)["domestic"] != ["자료 1"]
+
+
+def test_catalog_meta_roundtrip_and_fingerprint():
+    ms = materials()
+    meta = rules.catalog_meta(ms)
+    cat = rules.read_catalog(meta)
+    assert set(cat) == {rules.fingerprint(m) for m in ms}
+    assert all(m.doc_id not in str(meta) for m in ms)  # 내부 문서 번호 없음
+    assert rules.read_catalog({"trends_catalog": "x"}) == {} and rules.read_catalog(None) == {}
+    _, sources = rules.number_sources({"domestic": [("문장.", ["D1"])]}, ms)
+    assert sources[0].ref == rules.fingerprint(ms[0])

@@ -3,7 +3,7 @@
  *  - 주제를 한 자씩 쳐도 요청하지 않는다 → [보고서 만들기] → 보고서 화면: 맨 위 안내, 구획 6개, 문장 끝 출처 번호, 출처 목록
  *  - 출처 번호를 지운 문장은 저장되지 않는다
  *  - 한글 파일 내려받기(zip — mimetype 이 맨 앞)
- *  - 좁은 화면(390px)에서 넘치지 않는다, 화면에 내부 번호·"run" 없음
+ *  - 좁은 화면(390px)에서 목록·보고서·고치기 편집기가 넘치지 않는다, 화면에 내부 번호·"run" 없음
  *  RRA_TRENDS_SHOTS=<폴더> 이면 화면을 캡처한다(docs/history/screens). */
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
@@ -107,6 +107,21 @@ test.describe("좁은 화면 (390px)", () => {
     await noOverflow(page);
     await makeReport(page, "선로 배수 자동 감지 방법");
     await expect(page.getByRole("heading", { level: 2 })).toHaveText(PARTS);
+    await noOverflow(page);
+    // 좁은 화면에서도 고치기 편집기가 넘치지 않고, 출처 번호가 없으면 저장되지 않는다
+    await page.getByRole("button", { name: "국외 연구 고치기" }).click();
+    const editor = page.getByRole("group", { name: "국외 연구 고치기" });
+    await expect(editor).toBeVisible();
+    await noOverflow(page);
+    const numbers = editor.getByLabel("국외 연구 문장 1 출처 번호");
+    await numbers.fill("");
+    await expect(editor.getByRole("button", { name: "저장" })).toBeDisabled();
+    await numbers.pressSequentially("1", { delay: 30 });
+    const text = editor.getByLabel("국외 연구 문장 1", { exact: true });
+    await text.fill("");
+    await text.pressSequentially("좁은 화면에서 고친 문장이다.", { delay: 10 });
+    await editor.getByRole("button", { name: "저장" }).click();
+    await expect(page.getByTestId("trend-section-foreign")).toContainText("좁은 화면에서 고친 문장이다.[1]");
     await noOverflow(page);
     await expectNoInternalIds(page);
     await expectNoRunWord(page);

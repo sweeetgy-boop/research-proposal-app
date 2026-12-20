@@ -11,7 +11,7 @@ from __future__ import annotations
 
 def build(parts):
     from rra.application.usecases.trend_report import TrendReports
-    from rra.config_loader import keyword_rule, own_unit, relevance_floor
+    from rra.config_loader import keyword_rule, own_unit, relevance_floor, review_policy
     from rra.domain.models.trend_report import TrendsSettings
 
     cfg = parts.feature_config("trends", TrendsSettings)
@@ -36,4 +36,6 @@ def build(parts):
         own=own_unit(settings),
         clock=parts.clock,
         today=parts.today,
+        # 외부 모델 전송 범위 — 제안서 생성·검토와 같은 설정(llm.yaml external_llm.include_internal)
+        remote_internal=review_policy(settings)["include_internal"],
     )

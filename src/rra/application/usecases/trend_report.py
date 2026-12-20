@@ -77,6 +77,7 @@ class TrendReports:
         own: OwnUnit | None = None,
         clock: Callable[[], str],
         today: Callable[[], date] = date.today,
+        remote_internal: bool = True,
     ):
         self.settings = settings
         self.projects = projects
@@ -90,6 +91,7 @@ class TrendReports:
         self.own = own
         self.clock = clock
         self.today = today
+        self.remote_internal = remote_internal
 
     # ── 입력 ──────────────────────────────────────────────
     def clean_input(
@@ -161,12 +163,13 @@ class TrendReports:
             out.append((doc, c.text))
         return out
 
-    async def gather(
-        self, principal: Any, owner: str, topic: str, keywords: Sequence[str]
-    ) -> Gathered:
+    async def gather(self, owner: str, topic: str, keywords: Sequence[str]) -> Gathered:
+        """자료 범위는 문서(또는 과제) **소유자 기준** — 요청한 사람이 관리자여도 소유자가 공용
+        계정이면 공용 계정 범위(저장소 internal 제외 + 고르는 단계 internal 제외)."""
         searched_at = self.clock()
+        scope = rules.owner_principal(owner)
         live = await self._live(owner, topic, keywords)
-        repo = self.repository(principal)
+        repo = self.repository(scope)
         query = rules.search_query(topic, keywords)
         ranked = await self._stored(repo, query)
         materials = rules.pick_materials(
@@ -174,7 +177,7 @@ class TrendReports:
             own=self.own,
             limits=self.settings.limits,
             chars=self.settings.material_chars,
-            internal_ok=getattr(principal, "kind", None) != "guest",
+            internal_ok=scope.kind != "guest",
         )
         queries = [topic, *keywords]
         live_rows: list[SourceCount] = []
@@ -216,26 +219,36 @@ class TrendReports:
             return base.model_copy(
                 update={"sections": sections, "sources": sources, "ai": AiOutcome(called=False)}
             )
+        # 외부 모델에 보내는 범위(llm.yaml external_llm.include_internal) — false 면 internal 자료는
+        # 외부 프롬프트에 넣지 않는다. 그때 외부 모델이 답하면 internal 만 있던 갈래는 "확인된 자료
+        # 없음", 외부가 실패해 로컬 모델이 답하면 로컬 프롬프트(전부)로 쓴다 — 제안서 생성의
+        # writer_include_internal 과 같은 방식
+        public = [m for m in materials if not m.internal]
+        hidden = not self.remote_internal and len(public) < len(materials)
+        per_section = self.settings.sentences_per_section
+
+        def body_of(data: Any, given: Sequence[Material]) -> tuple[dict[str, Any], DropCounts]:
+            return rules.build_body(
+                data, given, topic=topic, keywords=keywords, per_section=per_section
+            )
+
         last: dict[str, Any] = {"drops": DropCounts()}
 
         def check(raw: str) -> tuple[Any, str | None]:
             data = parse_object(raw)
             if data is None:
                 return None, "invalid"
-            body, drops = rules.build_body(
-                data,
-                materials,
-                topic=topic,
-                keywords=keywords,
-                per_section=self.settings.sentences_per_section,
-            )
+            body, drops = body_of(data, materials)
             last["drops"] = drops
             if not any(body.values()):
                 return None, "filtered"
-            return (body, drops), None
+            return (data, body, drops), None
 
-        prompt = rules.build_prompt(topic, keywords, materials)
-        result = await self.ask.ask(prompt, system=self.system, check=check)
+        prompt = rules.build_prompt(topic, keywords, public if hidden else materials)
+        local_prompt = rules.build_prompt(topic, keywords, materials) if hidden else None
+        result = await self.ask.ask(
+            prompt, system=self.system, check=check, local_prompt=local_prompt
+        )
         if result.value is None and result.reason in FAILURE_REASONS:
             logger.warning("trends.ai_failed reason=%s", result.reason)
             return base.model_copy(
@@ -244,8 +257,19 @@ class TrendReports:
                     "ai": AiOutcome(ok=False, reason=result.reason),
                 }
             )
-        body, drops = result.value if result.value is not None else ({}, last["drops"])
-        sections, sources = rules.number_sources(body, materials)
+        used: Sequence[Material] = materials
+        reason = result.reason
+        if result.value is None:
+            body, drops = {}, last["drops"]
+        else:
+            data, body, drops = result.value
+            remote_answered = result.remote_calls > 0 and not result.fallback
+            if hidden and remote_answered:  # 외부 모델은 internal 자료를 보지 못했다
+                used = public
+                body, drops = body_of(data, public)
+                if not any(body.values()):
+                    reason = "filtered"
+        sections, sources = rules.number_sources(body, used)
         logger.info(
             "trends.written sentences=%d sources=%d dropped=%d",
             sum(len(s.sentences) for s in sections),
@@ -257,54 +281,62 @@ class TrendReports:
                 "sections": sections,
                 "sources": sources,
                 "dropped": drops,
-                "ai": AiOutcome(ok=True, reason=result.reason),
+                "ai": AiOutcome(ok=True, reason=reason),
             }
         )
 
-    async def compose(
-        self, principal: Any, owner: str, topic: str, keywords: Sequence[str]
-    ) -> ReportContent:
-        return await self.write(
-            topic, keywords, await self.gather(principal, owner, topic, keywords)
-        )
+    async def compose(self, owner: str, topic: str, keywords: Sequence[str]) -> tuple[Any, Any]:
+        """(content, 원본 출처 목록 meta)."""
+        gathered = await self.gather(owner, topic, keywords)
+        content = await self.write(topic, keywords, gathered)
+        return content, rules.catalog_meta(gathered.materials)
 
     # ── 5. 저장 ───────────────────────────────────────────
     async def create(
         self,
-        principal: Any,
         owner: str,
         *,
         topic: object,
         keywords: Sequence[object] | None = None,
         project_id: str | None = None,
     ) -> Any:
-        """새 보고서(작업 문서). project_id 가 있으면 그 과제에 단다(없으면 ProjectNotFound)."""
+        """새 보고서(작업 문서). owner = 문서 소유자(과제에 달면 과제 소유자) — 자료 범위도 이 사람
+        기준. project_id 가 있으면 그 과제에 단다(없으면 ProjectNotFound). 원본 출처 목록은 meta."""
         clean_topic, clean_words = self.clean_input(topic, keywords)
-        content = await self.compose(principal, owner, clean_topic, clean_words)
+        content, meta = await self.compose(owner, clean_topic, clean_words)
         return self.projects.create_doc(
             owner,
             kind=rules.DOC_KIND,
             title=rules.report_title(clean_topic),
             project_id=project_id,
             content=content.model_dump(mode="json"),
+            meta=meta,
         )
 
-    async def refresh(self, principal: Any, owner: str, doc: Any, *, base_version: int) -> Any:
-        """다시 만들기 — 같은 주제·키워드로 지금 다시 검색하고 새 버전으로 저장(SavedDoc)."""
+    async def refresh(self, owner: str, doc: Any, *, base_version: int) -> Any:
+        """다시 만들기 — 같은 주제·키워드로 지금 다시 검색하고 새 버전으로 저장(SavedDoc). 자료
+        범위는 문서 소유자(owner) 기준 — 누른 사람이 관리자여도 같다."""
         current = rules.read_content(doc.content)
         topic, words = self.clean_input(current.topic, current.keywords)
-        content = await self.compose(principal, owner, topic, words)
+        content, meta = await self.compose(owner, topic, words)
         return self.projects.save_doc(
-            owner, doc.id, base_version=base_version, content=content.model_dump(mode="json")
+            owner,
+            doc.id,
+            base_version=base_version,
+            content=content.model_dump(mode="json"),
+            meta={**(doc.meta or {}), **meta},
         )
 
     def save_edit(
         self, owner: str, doc: Any, *, base_version: int, edits: Sequence[Mapping[str, Any]]
     ) -> Any:
-        """사람이 고친 문장 — 출처 규칙을 지난 것만 저장(SavedDoc). 맞지 않으면 TrendInputError."""
-        current = rules.read_content(doc.content)
+        """사람이 고친 문장 — 글과 기존 출처 번호 고르기만, 출처 규칙을 지난 것만 저장(SavedDoc).
+        맞지 않으면 TrendInputError."""
         revised = rules.apply_edit(
-            current, edits, allow_unsourced=self.settings.allow_unsourced_edits
+            rules.read_content(doc.content),
+            edits,
+            catalog=rules.read_catalog(doc.meta),
+            allow_unsourced=self.settings.allow_unsourced_edits,
         )
         return self.projects.save_doc(
             owner, doc.id, base_version=base_version, content=revised.model_dump(mode="json")
@@ -320,4 +352,5 @@ class TrendReports:
         if self.renderer is None:
             raise RuntimeError("한글 파일 렌더러가 조립되지 않았습니다.")
         content = rules.read_content(doc.content)
-        return self.renderer.render(rules.REPORT_FORM, rules.hwpx_values(content))
+        values = rules.hwpx_values(content, rules.read_catalog(doc.meta))
+        return self.renderer.render(rules.REPORT_FORM, values)

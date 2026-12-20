@@ -296,3 +296,66 @@ async def test_switch_off_hides_every_path(tmp_path):
 def test_unknown_config_key_stops_the_app(tmp_path):
     with pytest.raises(ValueError, match="모르는 키"):
         build(tmp_path, trends_yaml="enabled: true\nsubscribe: true\n")
+
+
+# ── 검토 반영 ────────────────────────────────────────────
+async def test_admin_refresh_of_a_guest_report_keeps_internal_out(client):
+    hg = await guest(client)
+    did = (await make_report(client, hg))["doc_id"]
+    r = await client.post(f"/v1/trends/{did}/ai/refresh", json={"base_version": 1}, headers=AUTH)
+    assert r.status_code == 200, r.text
+    report = r.json()["report"]
+    assert INTERNAL_TITLE not in json.dumps(report, ensure_ascii=False)
+    assert {s["key"]: s["status"] for s in report["sections"]}["own"] == "no_material"
+
+
+async def test_admin_report_in_a_guest_project_keeps_internal_out(client):
+    hg = await guest(client)
+    pid = (await client.post("/v1/projects", json={"title": "공용 과제"}, headers=hg)).json()[
+        "project"
+    ]["id"]
+    r = await client.post(
+        "/v1/trends/ai/report", json={"topic": TOPIC, "project_id": pid}, headers=AUTH
+    )
+    assert r.status_code == 201, r.text
+    report = r.json()["report"]
+    assert INTERNAL_TITLE not in json.dumps(report, ensure_ascii=False)
+    # 문서는 과제 소유자(공용 계정)의 것이다
+    listed = (await client.get("/v1/trends", headers=hg)).json()["reports"]
+    assert [x["doc_id"] for x in listed] == [report["doc_id"]]
+
+
+async def test_invented_sources_and_material_lists_via_the_common_path_never_show(client):
+    h = await staff(client)
+    did = (await make_report(client, h))["doc_id"]
+    doc = (await client.get(f"/v1/docs/{did}", headers=h)).json()["doc"]
+    content = doc["content"]
+    content["sources"].append(
+        {"n": 9, "ref": "fake", "title": "지어낸 출처 제목", "url": "https://x.example"}
+    )
+    content["sources"][0]["title"] = "바꿔 친 제목"
+    content["sections"][4]["sentences"].append({"text": "지어낸 출처를 단 문장.", "sources": [9]})
+    content["sections"][3]["materials"] = [{"n": 1, "ref": "fake", "title": "자료 목록에 끼운 글"}]
+    r = await client.put(f"/v1/docs/{did}", json={"base_version": 1, "content": content}, headers=h)
+    assert r.status_code == 200
+    report = (await client.get(f"/v1/trends/{did}", headers=h)).json()["report"]
+    text = json.dumps(report, ensure_ascii=False)
+    hwpx = hwpx_text((await client.get(f"/v1/trends/{did}/hwpx", headers=h)).content)
+    for planted in ("지어낸 출처", "바꿔 친 제목", "자료 목록에 끼운 글", "x.example"):
+        assert planted not in text and planted not in hwpx
+    # 사람 편집 경로로 저장하면 지어낸 것은 저장 내용에서도 빠진다(출처는 고칠 수 없다)
+    body = {
+        "base_version": 2,
+        "sections": [{"key": "summary", "sentences": [{"text": "요약.", "sources": [1]}]}],
+    }
+    r = await client.put(f"/v1/trends/{did}", json=body, headers=h)
+    assert r.status_code == 200, r.text
+    stored = (await client.get(f"/v1/docs/{did}", headers=h)).json()["doc"]["content"]
+    assert "지어낸 출처" not in json.dumps(stored, ensure_ascii=False)
+
+
+async def test_edit_input_cannot_carry_a_sources_list(client):
+    h = await staff(client)
+    did = (await make_report(client, h))["doc_id"]
+    body = {"base_version": 1, "sections": [], "sources": [{"n": 1, "title": "x"}]}
+    assert (await client.put(f"/v1/trends/{did}", json=body, headers=h)).status_code == 422

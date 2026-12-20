@@ -7,13 +7,19 @@
 - POST /v1/trends/{doc_id}/ai/refresh 다시 만들기 `{base_version}` (사용자가 눌렀을 때만) → 새 버전
 - GET  /v1/trends/{doc_id}/hwpx       한글 파일 (정리본 — 구획 6개 + 출처 표)
 
-로그인한 누구나 쓴다(공용 계정은 저장소가 internal 을 뺀다). 남의 문서·다른 종류의 문서·없는 것은
-같은 404. AI·실시간 검색을 부르는 POST 는 경로에 `/ai/` 구간이 있다(공용 계정 상한 규약).
-응답에는 내부 문서 번호가 없다 — 출처는 번호·제목·기관·연도·자료원·링크로만. 글은 모두 `clean` 을
-거친다. 로직은 여기 두지 않는다 — 서비스 호출과 응답 모양 변환만.
+로그인한 누구나 쓴다. 자료 범위는 문서(과제에 달면 과제) **소유자 기준** — 관리자가 공용 계정의
+보고서를 다시 만들거나 공용 계정 과제에 만들어도 internal 자료는 들지 않는다. 남의 문서·다른 종류의
+문서·없는 것은 같은 404. AI·실시간 검색을 부르는 POST 는 경로에 `/ai/` 구간이 있다(공용 계정 상한
+규약). 응답에는 내부 문서 번호가 없다 — 출처는 번호·제목·기관·연도·자료원·링크로만. 글은 모두
+`clean` 을 거친다. 로직은 여기 두지 않는다 — 서비스 호출과 응답 모양 변환만.
 
-공용 `PUT /v1/docs/{id}` 는 기능별 검증 훅이 없어 이 문서의 내용을 출처 검사 없이 바꿀 수 있다 —
-그래서 화면·한글 파일은 출처 번호가 맞는 문장만 그린다(`rules.visible_sentences`).
+화면·응답·한글 파일은 저장 내용을 그대로 그리지 않고 `rules.verified` 를 거친다 — 출처 줄은 만들 때
+문서 meta 에 둔 원본 출처 목록(지문)과 맞는 것만 남기고 표시 글도 원본에서 가져온다. 문장은 출처
+번호가 하나 이상이고 모두 남은 출처에 있는 것만. meta 는 공용 저장 경로가 바꿀 수 없으므로 지어낸
+출처는 어느 경로로 넣어도 보이지 않는다. 다만 공용 `PUT /v1/docs/{id}` 에는 아직 기능별 저장 검증
+훅이 없어서, 그 경로로 넣은 **문장 글**은 원본 출처 번호를 달고 있으면 보고서에 보인다(출처 규칙만
+통하고 글 자체는 검사하지 않는다 — 사람 편집과 같다). 메인이 훅을 만들면 같은 `rules.apply_edit` 를
+건다.
 """
 
 from __future__ import annotations
@@ -93,13 +99,17 @@ def _source_row(entry: Any) -> dict[str, Any]:
     }
 
 
+def shown_content(doc: Any) -> Any:
+    """보일 보고서 — 저장 내용을 원본 출처 목록(meta)과 대조한 것(`rules.verified`)."""
+    return rules.verified(rules.read_content(doc.content), rules.read_catalog(doc.meta))
+
+
 def report_view(ctx: Any, doc: Any, *, shared: bool = False) -> dict[str, Any]:
-    content = rules.read_content(doc.content)
-    numbers = [s.n for s in content.sources]
+    content = shown_content(doc)
     sections = []
     for section in content.sections:
-        shown = rules.visible_sentences(section, numbers)
-        status = "ok" if shown else ("no_grounded" if section.status == "ok" else section.status)
+        shown = section.sentences
+        status = "ok" if shown else section.status
         sections.append(
             {
                 "key": section.key,
@@ -108,9 +118,7 @@ def report_view(ctx: Any, doc: Any, *, shared: bool = False) -> dict[str, Any]:
                 "status": status,
                 "status_label": None if shown else rules.status_label(status),
                 "found": section.found,
-                "sentences": [
-                    {"text": rules.clean_text(s.text), "sources": list(s.sources)} for s in shown
-                ],
+                "sentences": [{"text": s.text, "sources": list(s.sources)} for s in shown],
                 "materials": [_source_row(m) for m in section.materials],
             }
         )
@@ -160,7 +168,7 @@ def report_view(ctx: Any, doc: Any, *, shared: bool = False) -> dict[str, Any]:
 
 
 def list_row(ctx: Any, doc: Any) -> dict[str, Any]:
-    content = rules.read_content(doc.content)
+    content = shown_content(doc)
     return ctx.clean_data(
         {
             "doc_id": doc.id,
@@ -202,18 +210,17 @@ def register(app, ctx) -> None:
     async def make_report(request: Request, body: ReportIn) -> dict[str, Any]:
         """새 보고서 — 이 요청을 받았을 때만 실시간 검색·저장 자료 검색·AI 를 부른다. 오래 걸릴 수
         있다(실시간 검색 대기 + AI). 브라우저가 끊으면 작업을 멈춘다(499, 저장하지 않는다)."""
-        who = ctx.require_login(request)
+        ctx.require_login(request)
         owner = ctx.owner_key(request)
         project_id = None
         if body.project_id:
-            owner, project = ctx.own_project(request, body.project_id)  # 남의 과제·없는 과제 404
+            # 남의 과제·없는 과제 404. 과제에 달면 문서 소유자 = 과제 소유자(자료 범위도 그 사람)
+            owner, project = ctx.own_project(request, body.project_id)
             project_id = project.id
         try:
             doc = await cancel_on_disconnect(
                 request,
-                svc.create(
-                    who, owner, topic=body.topic, keywords=body.keywords, project_id=project_id
-                ),
+                svc.create(owner, topic=body.topic, keywords=body.keywords, project_id=project_id),
             )
         except rules.TrendInputError as exc:
             raise HTTPException(422, str(exc)) from exc
@@ -251,15 +258,15 @@ def register(app, ctx) -> None:
     @app.post(f"{base}/{{doc_id}}/ai/refresh")
     async def refresh_report(request: Request, doc_id: str, body: RefreshIn) -> dict[str, Any]:
         """다시 만들기 — 사용자가 눌렀을 때만. 지금 다시 검색해 같은 문서의 새 버전으로 저장한다."""
-        who = ctx.require_login(request)
-        owner, doc = _own(request, doc_id)
+        ctx.require_login(request)
+        owner, doc = _own(request, doc_id)  # 자료 범위는 문서 소유자 기준(누른 사람이 관리자여도)
         if body.base_version != doc.version:
             raise HTTPException(
                 409, "다른 창에서 먼저 저장했습니다. 새로 불러온 뒤 다시 눌러 주십시오."
             )
         try:
             result = await cancel_on_disconnect(
-                request, svc.refresh(who, owner, doc, base_version=body.base_version)
+                request, svc.refresh(owner, doc, base_version=body.base_version)
             )
         except rules.TrendInputError as exc:
             raise HTTPException(422, str(exc)) from exc
@@ -278,7 +285,7 @@ def register(app, ctx) -> None:
             data = svc.render(doc)
         except (RenderRejected, RuntimeError):
             raise HTTPException(409, RENDER_FAILED) from None
-        content = rules.read_content(doc.content)
+        content = shown_content(doc)
         stamp = ctx.today().strftime("%Y%m%d")
         name = safe_title(f"연구동향보고서 {content.topic}".strip())
         return Response(

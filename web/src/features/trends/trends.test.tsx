@@ -11,7 +11,7 @@ import { expectNoA11yViolations, mockFetch, problem, renderWithProviders } from 
 import { feature as projectsFeature } from "@/features/projects/feature";
 import type { TrendReport, TrendSection } from "./api";
 import { feature } from "./feature";
-import { citeMarks, editProblem, foundLine, fromDraft, inputProblem, parseKeywords, parseSourceNumbers } from "./model";
+import { citeMarks, editProblem, foundLine, fromDraft, inputProblem, parseKeywords, parseSourceNumbers, showMaterials } from "./model";
 
 const ID = "d-aaaaaaaaaaaa";
 const section = (key: TrendSection["key"], title: string, part: string, extra: Partial<TrendSection> = {}): TrendSection => ({
@@ -111,6 +111,19 @@ describe("순수 규칙", () => {
     expect(citeMarks([1, 3])).toBe("[1][3]");
     expect(parseSourceNumbers("3, 1 [1] x 0")).toEqual([1, 3]);
     expect(foundLine(REPORT)).toBe("ScienceON 1건 · OpenAlex 논문 1건");
+    expect(showMaterials({ ai: { ok: false, called: true, notice: null } }, { status: "ai_failed" })).toBe(true);
+    expect(showMaterials({ ai: { ok: true, called: true, notice: null } }, { status: "ai_failed" })).toBe(false);
+    expect(showMaterials({ ai: { ok: false, called: true, notice: null } }, { status: "no_grounded" })).toBe(false);
+  });
+
+  it("AI 가 성공한 보고서에 자료 목록이 실려 와도 그리지 않는다", async () => {
+    const odd: TrendReport = {
+      ...REPORT,
+      sections: REPORT.sections.map((s) => (s.key === "patents" ? { ...s, materials: [REPORT.sources[0]!] } : s)),
+    };
+    open(`/trends/${ID}`, { [`/v1/trends/${ID}`]: { report: odd } });
+    expect(await screen.findByRole("heading", { level: 1, name: "선로 배수 감지" })).toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "찾은 자료" })).toBeNull();
   });
 
   it("고친 문장에도 출처가 있어야 한다", () => {

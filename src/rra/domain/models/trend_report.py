@@ -126,12 +126,30 @@ class Material(BaseModel):
     trust: Literal["untrusted"] = "untrusted"
 
 
+class CatalogEntry(BaseModel):
+    """만들 때 찾은 자료 한 건의 표시 정보 — 원본 출처 목록. 작업 문서의 `meta`(공용 문서 저장
+    경로가 바꿀 수 없는 칸)에 둔다. 출처·자료 목록에 보이는 제목·기관·연도·자료원·링크는 늘 여기서
+    가져온다 — 저장 내용(content)의 글을 그대로 쓰지 않는다. 내부 문서 번호는 없다."""
+
+    model_config = ConfigDict(extra="ignore", frozen=True)
+
+    ref: str  # 지문 — 자료원·제목·연도의 해시 (domain/rules/trend_report.fingerprint)
+    title: str
+    by: str = ""
+    year: int | None = None
+    source_label: str = ""
+    url: str | None = None
+    category: Category | None = None
+
+
 class SourceEntry(BaseModel):
-    """출처 목록의 한 줄 — 본문에서 실제로 인용된 자료만, 번호는 본문 순서."""
+    """출처 목록의 한 줄 — 본문에서 실제로 인용된 자료만, 번호는 본문 순서. `ref` 는 원본 출처
+    목록(CatalogEntry)의 지문 — 보일 때 그 항목과 대조한다."""
 
     model_config = ConfigDict(extra="ignore")
 
     n: int = Field(ge=1)
+    ref: str = ""
     title: str
     by: str = ""
     year: int | None = None

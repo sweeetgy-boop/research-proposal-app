@@ -1,32 +1,38 @@
 """연구동향보고서 규칙 (ADR 0100) — 순수 함수. 흐름은 `application/usecases/trend_report.py`.
 
 1. 입력: 주제 한 줄(상한) + 선택 키워드 → 실시간 검색 요청(`search_request` — 기존 검색 포트가 받는
-   ProposalRequest 꼴)·저장 자료 검색 질의(`search_query`).
-2. 분류(`classify`): 기존 티어(`overlap.tier_of`)·`doc_type`·언어로 네 갈래 —
-   사내 과제(own 티어) / 특허(doc_type patent) / 국외 연구(영문 논문·보고서) / 국내 연구(국내 논문·
-   보고서·국가 과제). 정책·보도·공고·통계 같은 자료는 어느 갈래에도 들지 않는다.
-   갈래별 상한(설정)까지만 순위대로 남기고(`pick_materials`), 0건인 갈래는 AI 에게 쓰게 하지 않는다.
+   ProposalRequest 꼴)·저장 자료 검색 질의(`search_query`). 자료 범위는 문서·과제 소유자 기준
+   (`owner_principal`).
+2. 분류(`classify`): 특허(doc_type patent — 사내 티어 특허 포함) / 사내 과제(own 티어) /
+   국외·국내 연구(`is_foreign` — 언어가 아니라 자료원·국내 기관 태그·국가 정보). 정책·보도·공고·
+   통계 같은 자료는 어느 갈래에도 들지 않는다. 갈래별 상한(설정)까지만 순위대로 남기고
+   (`pick_materials`), 0건인 갈래는 AI 에게 쓰게 하지 않는다.
 3. 검증(`build_body`): AI 의 문장마다 출처 표식이 있어야 하고, 표식은 **그 구획에 준 자료**
-   (검색 집합)에 있어야 한다. 근거 자료 글에 없는 수치(`numbers.unsupported_numbers`)·이름·연도·차수
-   (`grounding.ungrounded`)가 있는 문장은 버린다. 요약·시사점의 근거는 본문 구획에서 살아남은 문장이
-   인용한 자료뿐이다. 버린 문장 수는 이유별로 센다.
+   (검색 집합)에 있어야 한다. 근거 자료 글에 없는 수치(`numbers.unsupported_numbers`)와
+   정책·계획류 이름·두 자리 이상 숫자(`grounding.ungrounded` — 지어낸 기관 이름·한글 수사는 걸리지
+   않는다)가 있는 문장은 버린다. 요약·시사점의 근거는 본문 구획에서 살아남은 문장이 인용한
+   자료뿐이다. 버린 문장 수는 이유별로 센다.
 4. 출처 번호(`number_sources`): 본문에서 실제로 인용된 자료만, 화면 순서대로 처음 나온 차례에
-   `[1]…`.
-   내부 문서 번호는 출처 목록·본문·한글 파일에 들어가지 않는다.
-5. 사람 편집(`apply_edit`): 고친 문장에도 출처 번호가 있어야 하고 번호는 지금 출처 목록 안에 있어야
-   한다(`allow_unsourced_edits: false`). 저장할 때 인용되지 않은 출처는 빠지고 번호를 다시 매긴다.
-6. 표시(`visible_sentences`): 화면·한글 파일은 출처 번호가 맞는 문장만 그린다 — 다른 경로(공용 문서
-   저장)로 출처 없는 문장이 들어와도 보고서에는 나오지 않는다.
+   `[1]…`. 출처 줄은 지문(`fingerprint`)으로 원본 출처 목록(`catalog_meta` — 작업 문서 meta)에
+   잇는다.
+   내부 문서 번호는 출처 목록·본문·meta·한글 파일에 들어가지 않는다.
+5. 사람 편집(`apply_edit`): 글과 기존 출처 번호 고르기만 — 출처는 만들 수 없다. 고친 문장에도 출처
+   번호가 있어야 하고(`allow_unsourced_edits: false`) 글 안의 `[7]` 같은 표시는 지운다. 저장할 때
+   인용되지 않은 출처는 빠지고 번호를 다시 매긴다.
+6. 표시(`verified`): 화면·응답·한글 파일·사람 편집은 저장 내용을 원본 출처 목록과 대조한 것만 쓴다 —
+   지어낸 출처·출처 없는 문장은 보이지 않고, 자료 목록은 AI 실패 구획에서만(`materials_shown`). 공용
+   문서 저장 경로로 넣은 문장 **글**은 원본 출처 번호를 달면 보인다(글 자체는 검사하지 않는다).
 """
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 
-from rra.domain.models import Document, ProposalRequest
+from rra.domain.models import Document, Principal, ProposalRequest
 from rra.domain.models.form import FormColumn, FormSection, FormSpec
 from rra.domain.models.request import SearchTerms
 from rra.domain.models.trend_report import (
@@ -40,6 +46,7 @@ from rra.domain.models.trend_report import (
     SECTION_KEYS,
     SECTION_TITLES,
     SUMMARY_SECTIONS,
+    CatalogEntry,
     Category,
     CategoryLimits,
     DropCounts,
@@ -48,6 +55,12 @@ from rra.domain.models.trend_report import (
     SourceEntry,
     TrendSection,
     TrendSentence,
+)
+from rra.domain.rules.auth_policy import (
+    ADMIN_RUN_USER,
+    GUEST_PREFIX,
+    STAFF_PREFIX,
+    admin_principal,
 )
 from rra.domain.rules.doc_refs import replace_internal_ids, source_name
 from rra.domain.rules.grounding import ungrounded
@@ -63,13 +76,22 @@ KST = timezone(timedelta(hours=9))
 # 갈래에 드는 문서 종류 — 연구(논문·보고서·과제)와 특허. 정책·보도·공고·통계 등은 동향 자료가 아니다
 RESEARCH_TYPES: frozenset[str] = frozenset({"paper", "report", "rnd_project", "internal_report"})
 PATENT_TYPES: frozenset[str] = frozenset({"patent"})
+# 국내·국외는 언어가 아니라 자료원·기관으로 정한다 — 국내 자료원(국내 학술 정보·국가 과제·국내 특허·
+# 공시·사내)은 영문 자료라도 국내. 해외 자료원(OpenAlex·해외 특허)은 국외 — 다만 국내 기관 태그
+# (`sources.yaml institutions` — 공사·철도연·철도공단)나 국가 정보(`raw.countries` 에 KR)가
+# 있으면 국내.
 FOREIGN_SOURCES: frozenset[str] = frozenset({"openalex", "kipris_intl"})
+DOMESTIC_ORG_TAGS: frozenset[str] = frozenset({"korail", "krri", "kr"})
+DOMESTIC_COUNTRY = "KR"
 
 MARKER = re.compile(r"D\d{1,3}")
 # 본문에 섞여 나온 표식 — [D1], (D2), D3 (단어 경계)
 _MARKER_IN_TEXT = re.compile(
     r"\s?[\[(（]\s*D\d{1,3}(?:\s*[,，]\s*D\d{1,3})*\s*[\])）]|\bD\d{1,3}\b"
 )
+# 글 안에 적힌 출처 표시 모양 — [7], [1, 2], [3][4]. 출처는 sources 칸으로만 단다
+# (글 안의 표시는 지운다)
+_CITE_IN_TEXT = re.compile(r"\s?\[\s*\d{1,3}(?:\s*[,，~\-]\s*\d{1,3})*\s*\]")
 _SPACES = re.compile(r"\s+")
 _HANGUL = re.compile(r"[가-힣]")
 _LATIN = re.compile(r"[A-Za-z]")
@@ -142,6 +164,21 @@ def clean_keywords(keywords: Iterable[object] | None, *, max_n: int, max_chars: 
     return out
 
 
+def owner_principal(owner: str) -> Principal:
+    """저장소 키(소유자) → 자료 범위를 정할 주체. 보고서의 자료 범위는 **요청한 사람이 아니라 문서
+    (또는 과제) 소유자 기준**이다 — 관리자가 공용 계정의 보고서를 다시 만들거나 공용 계정 과제에
+    새로 만들어도 공용 계정 범위(internal 제외). 꼴을 모르는 키는 가장 좁은 공용 계정 범위로
+    본다."""
+    key = str(owner or "")
+    if key == ADMIN_RUN_USER:
+        return admin_principal()
+    head, _, rest = key.partition("-")
+    rest = (rest or "unknown")[:56]
+    if f"{head}:" == STAFF_PREFIX and rest:
+        return Principal(kind="staff", id=f"{STAFF_PREFIX}{rest}")
+    return Principal(kind="guest", id=f"{GUEST_PREFIX}{rest}")
+
+
 def search_query(topic: str, keywords: Sequence[str]) -> str:
     """저장 자료 검색(hybrid_search)·관련도 하한의 질의 — 주제 + 키워드."""
     return " ".join([topic, *keywords]).strip()
@@ -174,9 +211,21 @@ def classify(doc: Document, own: OwnUnit | None = None) -> Category | None:
         return "patents"
     if tier_of(doc, own) == "own":
         return "own"
-    if doc.source in FOREIGN_SOURCES or (doc.lang or "ko").lower() not in ("ko", "kor", ""):
-        return "foreign"
-    return "domestic"
+    return "foreign" if is_foreign(doc) else "domestic"
+
+
+def is_foreign(doc: Document) -> bool:
+    """국외 연구인가 — 언어는 보지 않는다(국내 학술지의 영문 논문·영문 국가 과제 보고서는 국내).
+    해외 자료원이어도 국내 기관 태그나 국가 정보(KR)가 있으면 국내. 국내 자료원·모르는 자료원은
+    국내(지금 연구 갈래에 드는 자료원은 해외 둘을 빼면 모두 국내에서 모은 것이다)."""
+    if doc.source not in FOREIGN_SOURCES:
+        return False
+    if any(tag in DOMESTIC_ORG_TAGS for tag in doc.orgs):
+        return False
+    countries = doc.raw.get("countries")
+    if isinstance(countries, list) and DOMESTIC_COUNTRY in {str(c).upper() for c in countries}:
+        return False
+    return True
 
 
 def byline(doc: Document) -> str:
@@ -306,6 +355,7 @@ def clean_text(text: object) -> str:
     """AI·사람 글 정리 — 자료 태그 조각·강조 기호·섞인 표식·내부 문서 번호를 지우고 한 줄로."""
     out = clean_sentence(str(text or ""))
     out = _MARKER_IN_TEXT.sub("", out)
+    out = _CITE_IN_TEXT.sub("", out)
     out = replace_internal_ids(out)
     return _one_line(out)
 
@@ -438,9 +488,72 @@ def build_body(
 
 
 # ── 4. 출처 번호 ──────────────────────────────────────────
+def fingerprint(m: Material) -> str:
+    """자료의 지문 — 자료원·제목·연도의 해시 16자. 원본 출처 목록(CatalogEntry.ref)과 출처 줄을
+    잇는다."""
+    basis = f"{m.source}|{_one_line(m.title).lower()}|{m.year or ''}"
+    return hashlib.sha256(basis.encode("utf-8")).hexdigest()[:16]
+
+
+def catalog_of(materials: Sequence[Material]) -> list[CatalogEntry]:
+    """만들 때 찾은 자료 → 원본 출처 목록(지문이 같은 자료는 한 번)."""
+    out: dict[str, CatalogEntry] = {}
+    for m in materials:
+        ref = fingerprint(m)
+        out.setdefault(
+            ref,
+            CatalogEntry(
+                ref=ref,
+                title=m.title,
+                by=m.by,
+                year=m.year,
+                source_label=m.source_label,
+                url=m.url,
+                category=m.category,
+            ),
+        )
+    return list(out.values())
+
+
+META_KEY = "trends_catalog"
+
+
+def catalog_meta(materials: Sequence[Material]) -> dict[str, Any]:
+    """작업 문서 `meta` 에 둘 원본 출처 목록 — 공용 문서 저장 경로(`PUT /v1/docs/{id}`)는 meta 를
+    바꿀 수 없다. 다시 만들기는 새 목록으로 바꾼다."""
+    return {META_KEY: [c.model_dump(mode="json") for c in catalog_of(materials)]}
+
+
+def read_catalog(meta: Mapping[str, Any] | None) -> dict[str, CatalogEntry]:
+    """meta → {지문: 원본 항목}. 없거나 깨졌으면 빈 표(그러면 어떤 출처도 보이지 않는다)."""
+    rows = (meta or {}).get(META_KEY) if isinstance(meta, Mapping) else None
+    out: dict[str, CatalogEntry] = {}
+    for row in rows if isinstance(rows, list) else []:
+        try:
+            entry = CatalogEntry.model_validate(row)
+        except ValueError:
+            continue
+        out.setdefault(entry.ref, entry)
+    return out
+
+
+def _from_catalog(entry: CatalogEntry, n: int) -> SourceEntry:
+    return SourceEntry(
+        n=n,
+        ref=entry.ref,
+        title=entry.title,
+        by=entry.by,
+        year=entry.year,
+        source_label=entry.source_label,
+        url=entry.url,
+        category=entry.category,
+    )
+
+
 def _entry(m: Material, n: int) -> SourceEntry:
     return SourceEntry(
         n=n,
+        ref=fingerprint(m),
         title=m.title,
         by=m.by,
         year=m.year,
@@ -524,12 +637,17 @@ def apply_edit(
     content: ReportContent,
     edits: Sequence[Mapping[str, Any]],
     *,
+    catalog: Mapping[str, CatalogEntry],
     allow_unsourced: bool = False,
 ) -> ReportContent:
-    """사람이 고친 구획 → 새 content. 보낸 구획만 바뀐다(문장 목록을 통째로). 문장마다 출처 번호가
-    하나 이상이고 지금 출처 목록에 있어야 한다(allow_unsourced 가 아니면). 빈 글의 문장은 지운
-    것으로 본다. 저장 뒤 인용되지 않은 출처는 목록에서 빠지고 번호를 다시 매긴다. 맞지 않으면
+    """사람이 고친 구획 → 새 content. 바꿀 수 있는 것은 **문장 글과 기존 출처 번호 고르기**뿐이다 —
+    출처 목록(`sources`)은 고칠 수 없고 새 출처를 만들 수 없다. 먼저 저장 내용을 원본 출처 목록
+    (catalog)과 대조해 보이는 모양(`verified`)으로 맞춘 뒤 고친다(화면이 보여 준 번호와 같다).
+    보낸 구획만 바뀐다(문장 목록을 통째로). 문장마다 출처 번호가 하나 이상이고 지금 출처 목록에
+    있어야 한다(allow_unsourced 가 아니면). 글 안에 적은 "[7]" 같은 표시는 지운다. 빈 글의 문장은
+    지운 것으로 본다. 저장 뒤 인용되지 않은 출처는 목록에서 빠지고 번호를 다시 매긴다. 맞지 않으면
     TrendInputError(화면에 보일 말)."""
+    content = verified(content, catalog)
     known = {s.n for s in content.sources}
     replaced: dict[str, list[TrendSentence]] = {}
     for edit in edits:
@@ -616,6 +734,59 @@ def read_content(content: Mapping[str, Any] | None) -> ReportContent:
     order = {k: i for i, k in enumerate(SECTION_KEYS)}
     sections = sorted([*parsed.sections, *missing], key=lambda s: order[s.key])
     return parsed.model_copy(update={"sections": sections})
+
+
+def materials_shown(content: ReportContent, section: TrendSection) -> bool:
+    """찾은 자료의 목록(서술 없음)을 보여도 되는가 — AI 를 불렀고 실패했으며 그 구획 상태가 AI
+    실패일 때만. 화면·응답·한글 파일이 모두 이 함수를 쓴다."""
+    return content.ai.called and not content.ai.ok and section.status == "ai_failed"
+
+
+def verified(content: ReportContent, catalog: Mapping[str, CatalogEntry]) -> ReportContent:
+    """저장 내용 → 보일 수 있는 것만 남긴 보고서. 화면·응답·한글 파일·사람 편집이 모두 이것을
+    거친다.
+
+    - 출처 줄: 지문(`ref`)이 원본 출처 목록(catalog — 작업 문서 meta)에 있는 것만, 표시 글은
+      원본에서 다시 가져온다(저장 내용의 제목·링크를 그대로 쓰지 않는다).
+    - 문장: 글이 있고 출처 번호가 하나 이상이며 모든 번호가 남은 출처에 있는 것만.
+    - 자료 목록(AI 실패 때): `materials_shown` 일 때만, 원본 출처 목록에 있는 것만.
+    - 주제·키워드·검색어: 내부 문서 번호를 지운다(`replace_internal_ids`).
+    그 뒤 번호를 화면 순서로 다시 매긴다. 다른 경로(공용 문서 저장)로 출처 없는 문장이나 지어낸
+    출처를 넣어도 보이지 않는다(원본 출처 번호를 단 문장 글은 보인다 — 글은 검사하지 않는다)."""
+    sources: list[SourceEntry] = []
+    for entry in content.sources:
+        found = catalog.get(entry.ref) if entry.ref else None
+        if found is not None and all(s.n != entry.n for s in sources):
+            sources.append(_from_catalog(found, entry.n))
+    known = {s.n for s in sources}
+    sections: list[TrendSection] = []
+    for section in content.sections:
+        sentences = [
+            TrendSentence(text=clean_text(x.text), sources=sorted(set(x.sources)))
+            for x in section.sentences
+            if clean_text(x.text) and x.sources and all(n in known for n in x.sources)
+        ]
+        materials: list[SourceEntry] = []
+        if materials_shown(content, section):
+            refs = [m.ref for m in section.materials if m.ref in catalog]
+            materials = [
+                _from_catalog(catalog[r], i + 1) for i, r in enumerate(dict.fromkeys(refs))
+            ]
+        sections.append(section.model_copy(update={"sentences": sentences, "materials": materials}))
+    search = content.search.model_copy(
+        update={"queries": [clean_text(q) for q in content.search.queries if clean_text(q)]}
+    )
+    return renumber(
+        content.model_copy(
+            update={
+                "topic": replace_internal_ids(content.topic),
+                "keywords": [replace_internal_ids(k) for k in content.keywords],
+                "search": search,
+                "sources": sources,
+                "sections": sections,
+            }
+        )
+    )
 
 
 def visible_sentences(section: TrendSection, numbers: Iterable[int]) -> list[TrendSentence]:
@@ -771,7 +942,7 @@ def section_lines(content: ReportContent, section: TrendSection) -> list[str]:
     shown = visible_sentences(section, numbers)
     if shown:
         return [sentence_line(s) for s in shown]
-    if section.materials:
+    if materials_shown(content, section) and section.materials:
         return [
             " · ".join(p for p in (m.title, m.source_label, str(m.year or "")) if p)
             for m in section.materials
@@ -779,8 +950,9 @@ def section_lines(content: ReportContent, section: TrendSection) -> list[str]:
     return [status_label(section.status) or STATUS_LABELS["no_grounded"]]
 
 
-def hwpx_values(content: ReportContent) -> dict[str, Any]:
-    """보고서 → REPORT_FORM 값. 화면과 같은 규칙(보이는 문장만, 출처 번호)."""
+def hwpx_values(content: ReportContent, catalog: Mapping[str, CatalogEntry]) -> dict[str, Any]:
+    """보고서 → REPORT_FORM 값. 화면과 같은 규칙(`verified` — 원본 출처 목록과 대조한 것만)."""
+    content = verified(content, catalog)
     notices = [header_notice(content.search.searched_at)]
     dropped = dropped_notice(content.dropped.total)
     if dropped:

@@ -25,7 +25,7 @@ import {
   type TrendSection,
   type TrendSource,
 } from "./api";
-import { citeMarks, editProblem, foundLine, fromDraft, sourceMeta, toDraft, type DraftSentence } from "./model";
+import { citeMarks, editProblem, foundLine, fromDraft, showMaterials, sourceMeta, toDraft, type DraftSentence } from "./model";
 
 function Cite({ sources }: { sources: number[] }) {
   return (
@@ -187,7 +187,7 @@ function SectionBody({
       ) : (
         <p className="text-sm text-muted-foreground">{section.status_label ?? "근거가 확인된 내용이 없습니다"}</p>
       )}
-      {!editing && section.materials.length > 0 && <MaterialList items={section.materials} />}
+      {!editing && showMaterials(report, section) && section.materials.length > 0 && <MaterialList items={section.materials} />}
     </div>
   );
 }
