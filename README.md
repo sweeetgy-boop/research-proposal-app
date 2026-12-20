@@ -83,12 +83,11 @@ A.X 4.0 Light 는 JSON 형식 성공률 기준(95%)에 못 미쳐 **Qwen2.5-7B-I
 | 공통 | 작성 가이드·자료 현황·오류·건의, 위쪽 알림 종, 관리자 화면(알림·설정·오류·건의·사용 실적) | ADR 0093·0098·0101 |
 
 서식 10종은 `config/forms/<id>.yaml` 로 등록한다(ADR 0090, `rra forms list`). AI 글은 입력·자료에 없는 수치·실적·출처를 버리고(`domain/rules/invented_claims`),
-확정·서명 칸과 모르는 값은 빈칸이다. C단계(특허·발표자료·홍보문·공유)는 2026-12-21 현재 main 에 있고 운영 반영 대기다.
+확정·서명 칸과 모르는 값은 빈칸이다. A·B·C 모두 운영에 배포됐다(마지막 2026-12-21 07:05, 53e8078).
 
 ## 현재 상태 (2026-10-29 · 2026-12-21 덧붙임)
 
-- **2026-12-21**: 기능 확장 A·B·C(PR #214~#243, ADR 0090~0106) — 위 "기능" 표. 운영 버전 08d9017(2026-12-21 04:19, B단계 2차까지), C단계는 반영 대기
-  (`docs/history/deploys/pending.md`, 새 의존성 python-pptx). 검사: pytest 5,440(+25 skip) · vitest 709 · e2e 123건 · import 계약 15 (main 53e8078). REST 155 경로(`docs/openapi.json`), ADR 0001~0106(0088 없음).
+- **2026-12-21**: 기능 확장 A·B·C(PR #214~#243, ADR 0090~0106) — 위 "기능" 표. 운영 버전 53e8078(2026-12-21 07:05, C단계까지 — 배포 전 새 의존성 python-pptx 설치). 검사: pytest 5,440(+25 skip) · vitest 709 · e2e 123건 · import 계약 15 (main 53e8078). REST 155 경로(`docs/openapi.json`), ADR 0001~0106(0088 없음).
   결과·남은 일 `docs/status.md` §7·§3.4, 운영 `deploy/README.md` §1 "기능 확장 A·B·C", 사용법 `docs/pilot-guide.md` §2.5. 아래 줄들은 2026-10-29 기준이다.
 
 - **시범 운영 중**(2026-10-28~, 동료 3명): 운영 맥 launchd(mlx·api·backup·ingest·awake), 외부 주소는 Tailscale Funnel

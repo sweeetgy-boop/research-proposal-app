@@ -133,8 +133,8 @@ plist 의 경로는 `/Users/chan/projects/research-proposal-app` 로 채워져 �
 ```
 
 **새 의존성 python-pptx** (보고회 발표자료, ADR 0105) — `pyproject.toml` `render` 묶음(→ `server`)에 들어 있다. `tools/deploy.sh` 는
-패키지를 설치하지 않으므로 C단계(#241)가 든 배포 **전에** 운영 `.venv` 에 직접 설치한다: `uv pip install -e ".[server]"`
-(python-pptx 1.0.2 와 그것이 쓰는 XlsxWriter 3.3.7 — 라이선스 `docs/third-party-licenses.md` §3). 빠져 있으면 `tools/check_deps.py server` 가
+패키지를 설치하지 않으므로 새 의존성은 배포 **전에** 운영 `.venv` 에 직접 설치한다(`uv pip install -e ".[server]"`) — 2026-12-21 07:05 C단계 배포 때
+python-pptx 1.0.2 와 그것이 쓰는 XlsxWriter 3.3.7 을 설치했다(라이선스 `docs/third-party-licenses.md` §3). 빠져 있으면 `tools/check_deps.py server` 가
 배포를 멈춘다.
 
 ## 2. launchd 등록 (3종, 공개할 때 + 터널 1종)
@@ -271,7 +271,7 @@ pyproject `server` 묶음이 운영 `.venv` 에 다 있는지 보고, 빠졌거�
 cd ~/projects/research-proposal-app && uv pip install -e ".[server]" && tools/deploy.sh --wait
 ```
 운영에 새 패키지를 들이는 PR 은 `server` 묶음(또는 거기 든 묶음)에 더한다 — 2026-12-15 현황 사진의 `pillow-heif` 를 손으로 깐 뒤 생긴 규칙.
-2026-12-21 C단계의 python-pptx(발표자료, `render` 묶음)도 같다 — C단계가 든 첫 배포 전에 위 명령으로 설치한다(§1 "새 의존성 python-pptx").
+2026-12-21 C단계의 python-pptx(발표자료, `render` 묶음)도 같다 — 07:05 배포 전에 운영 `.venv` 에 설치했다(§1 "새 의존성 python-pptx").
 배포 뒤 외부 주소에서 임시 사번으로 확인할 때는 `rra auth staff add --test` 로 등록하고 끝나면 `rra auth staff remove` 로 지운다 —
 그 세션의 선택 기록·과제안 측정 줄은 `test: true` 로 남아 `rra feedback stats` 집계에서 빠진다(ADR 0056 2026-11-04 덧붙임).
 

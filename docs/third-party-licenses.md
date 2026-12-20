@@ -48,7 +48,7 @@
 | 버전 (`uv.lock`) | 1.0.2 | 3.3.7 |
 | 라이선스 | MIT (`python_pptx-1.0.2.dist-info` METADATA `License: MIT`) | BSD-2-Clause (`xlsxwriter-3.3.7.dist-info` METADATA `License-Expression: BSD-2-Clause`) |
 | 쓰는 곳 | 과제 폴더 [보고회 발표자료 만들기] → [PPTX 내려받기]. 어댑터 `src/rra/adapters/rendering/slides_pptx.py` 에서만 불러온다(import-linter 계약 "slides renderer never reads documents or calls AI") | 앱이 직접 쓰지 않는다 — python-pptx 의 의존성으로 함께 설치된다(`uv.lock` python-pptx `dependencies`) |
-| 설치 | 선택 의존성 `render`(→ 운영 묶음 `server`), `pyproject.toml`. 운영 `.venv` 에는 배포 전에 손으로 설치(`deploy/README.md` §1 "새 의존성 python-pptx") | python-pptx 와 함께 |
+| 설치 | 선택 의존성 `render`(→ 운영 묶음 `server`), `pyproject.toml`. 운영 `.venv` 에는 2026-12-21 07:05 배포 전에 설치함(`deploy/README.md` §1 "새 의존성 python-pptx") | python-pptx 와 함께 |
 | 조건 | 저작권·허가 문구 보존(MIT·BSD-2). 이 앱은 서버 안에서만 실행하고 프로그램을 배포하지 않는다 — 사용자가 받는 것은 앱이 만든 PPTX 뿐 | 같음 |
 
 python-pptx 의 나머지 의존성(lxml·pillow·typing-extensions)은 C단계 전부터 `uv.lock` 에 있던 것이다(새로 들어온 것은 python-pptx·XlsxWriter 둘).
