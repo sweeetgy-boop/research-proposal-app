@@ -65,7 +65,7 @@ export function specProblem(signs: readonly RefSign[], claims: readonly ClaimDra
     const c = kept[i]!;
     if (c.kind !== "dependent") continue;
     const n = Number(c.refers);
-    if (!Number.isInteger(n) || n < 1 || n > i) return `종속항은 앞의 청구항만 인용할 수 있습니다 — 청구항 ${i + 1}을 확인해 주십시오.`;
+    if (!Number.isInteger(n) || n < 1 || n > i) return `종속항은 앞의 청구항만 인용할 수 있습니다 — 청구항 ${i + 1}번을 확인해 주십시오.`;
   }
   return null;
 }
