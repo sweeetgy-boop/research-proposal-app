@@ -355,3 +355,26 @@ def test_app_proposal_uses_the_same_rule(spec):
     assert unclear == {"method": pv.UNCLEAR_VALUE} and values["method"] == []
     assert values["objective"] == ["목적."]
     assert pv.from_draft(spec, [many])["method"] == []  # 예외 없음
+
+
+@pytest.mark.parametrize(
+    ("line", "code"),
+    [
+        ("다. 과제유형 : 특수연구( ○ ), 이상연구( V )", pv.UNCLEAR_NO_MARK),  # 모르는 선택지에 표시
+        ("다. 과제유형 : 기초연구 응용연구", pv.UNCLEAR_NO_MARK),  # 괄호·표시 없음
+        ("다. 과제유형 : 기초연구( ), 특수( ○ )", pv.UNCLEAR_NO_MARK),
+        ("다. 과제유형 : 기초연구( ○ ), 응용연구( ○ )", pv.UNCLEAR_MULTIPLE),
+        (
+            "다. 과제유형(해당사항에 체크) : 기초연구(  ), 응용연구(  ), 개발연구(  )",
+            None,
+        ),  # 빈 양식
+        ("다. 과제유형 :", None),
+        ("다. 과제유형 : 응용연구", None),  # 이름 하나뿐 — 그것
+    ],
+)
+def test_choice_items_without_a_readable_mark_are_unclear(spec, line, code):
+    found = pv.read_lines(spec, [line])
+    assert found.unclear.get("task_type") == code
+    if code is not None:
+        assert found.values["task_type"] == []
+    assert pv.UNCLEAR_LABELS[pv.UNCLEAR_NO_MARK] == "표시를 찾지 못해 비웠습니다"

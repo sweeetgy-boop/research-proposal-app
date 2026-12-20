@@ -121,8 +121,10 @@ def _sentences(section: Section) -> list[str]:
 # ── 값 꼴이 맞지 않는 칸 — 그 칸만 빈칸 + "확인 필요" ─────────────
 UNCLEAR_MULTIPLE = "multiple_marks"  # 하나만 고르는 칸에 표시가 둘 이상
 UNCLEAR_VALUE = "bad_value"  # 그 밖의 값 꼴 오류(문장이 너무 많음 등)
+UNCLEAR_NO_MARK = "no_mark"  # 선택 칸 글은 있는데 알아볼 수 있는 표시가 없음
 UNCLEAR_LABELS: dict[str, str] = {
     UNCLEAR_MULTIPLE: "표시가 둘 이상이라 비웠습니다",
+    UNCLEAR_NO_MARK: "표시를 찾지 못해 비웠습니다",
     UNCLEAR_VALUE: "내용을 읽지 못해 비웠습니다",
 }
 
@@ -333,6 +335,22 @@ def _option_marks(spec: FormSpec, key: str, text: str) -> tuple[list[str], bool]
     return picked, seen
 
 
+_MARKED_PAREN = re.compile(r"[(（]([^)）]{0,20})[)）]")
+
+
+def choice_unclear(spec: FormSpec, key: str, text: str) -> str | None:
+    """선택 칸 글을 읽었는데 고른 것을 알 수 없으면 사유 코드 — 글이 있는데 표시된 선택지가 없고,
+    (선택지 괄호가 하나도 없거나 이름을 모르는 괄호에 표시가 있으면) `no_mark`. 선택지 괄호가 모두
+    비어 있는 빈 양식은 그냥 빈칸(확인 필요 아님)."""
+    if is_blank_text(scrub_guidance(text)):
+        return None
+    picked, seen = _option_marks(spec, key, text)
+    if picked:
+        return None
+    marked = any(_MARKED.search(m.group(1)) for m in _MARKED_PAREN.finditer(text))
+    return UNCLEAR_NO_MARK if (not seen or marked) else None
+
+
 def _budget(text: str) -> tuple[str, str]:
     """소요예산 줄 → (예산과목, 금액). '예산과목'·'금액' 말 뒤의 글만 — 없으면 빈칸."""
     account = amount = ""
@@ -416,6 +434,7 @@ def read_lines(spec: FormSpec, lines: Iterable[str]) -> LinesRead:
         if current is not None and len(regions[current]) < MAX_ITEM_LINES:
             regions[current].append(line)
     raw: dict[str, Any] = {}
+    choice_codes: dict[str, str] = {}
     for key, body in regions.items():
         head = inline.get(key, "")
         if key == "budget":
@@ -430,7 +449,10 @@ def read_lines(spec: FormSpec, lines: Iterable[str]) -> LinesRead:
         if section is None:
             continue
         if section.kind == "choice":
-            raw[key] = _option_marks(spec, key, " ".join([head, *body]))[0]
+            text = " ".join([head, *body])
+            raw[key] = _option_marks(spec, key, text)[0]
+            if (code := choice_unclear(spec, key, text)) is not None:
+                choice_codes[key] = code
             continue
         texts = [_clean_line(t) for t in ([head] if head else []) + body]
         texts = [t for t in texts if not is_blank_text(t)]
@@ -446,6 +468,7 @@ def read_lines(spec: FormSpec, lines: Iterable[str]) -> LinesRead:
             raw["utilization_methods"] = picked if util.multiple else picked[:1]
     raw = {k: v for k, v in raw.items() if spec.section(k) is not None and k not in PERSONAL_KEYS}
     values, unclear = normalize_lenient(spec, raw)
+    unclear = {**choice_codes, **unclear}
     not_found = [
         s.key
         for s in spec.sections

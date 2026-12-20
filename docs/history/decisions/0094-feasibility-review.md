@@ -150,9 +150,11 @@ AI 의견, 서식 칸 고치기 — **[저장] 때만 저장**·한글 파일 �
 올린 HWPX 에서 하나만 고르는 칸(과제유형)에 표시가 둘 이상이면 `forms.normalize` 가 `FormValueError` 를 내고 그것이
 `ProposalUnreadable` 로 바뀌지 않아 `POST /v1/feasibility/files` 가 500 이 날 수 있었다. 이제 파일 전체를 거절하지 않고
 `domain/rules/proposal_values.normalize_lenient` 가 **그 칸만 빈칸**으로 두고 `ParsedProposal.unclear`({항목 key: 사유 코드} —
-`multiple_marks` 하나만 고르는 칸에 표시가 둘 이상 / `bad_value` 그 밖의 값 꼴 오류, 화면 문구 `UNCLEAR_LABELS`)에 적는다.
+`multiple_marks` 하나만 고르는 칸에 표시가 둘 이상 / `no_mark` 선택 칸 글은 있는데 알아볼 표시가 없음(괄호가 없거나 모르는
+선택지에 표시 — 선택지 괄호가 모두 빈 빈 양식은 그냥 빈칸) / `bad_value` 그 밖의 값 꼴 오류, 화면 문구 `UNCLEAR_LABELS`)에 적는다.
+코드는 저장용이고 화면 글에는 나가지 않는다(시험이 응답 전체를 본다).
 `not_found`(제목을 못 찾음)와 겹치지 않는다. 올린 파일은 `read_lines(spec, lines) -> LinesRead(values, not_found, unclear)`
 (종전 `from_lines` 는 (values, not_found) 그대로 — 예외 없이 빈칸), 앱 제안서는 `read_draft(...) -> (values, unclear)`
 (`from_draft` 는 values 그대로)로 같은 규칙을 쓰고 `ProposalValues` 도 `unclear` 를 채운다. 올리기 응답에
-`unclear: [{key, title, reason}]`, 검토서 안내에 "확인 필요 — 그 칸만 비웠습니다: 과제유형(표시가 둘 이상이라 비웠습니다)",
+`unclear: [{key, title, reason}]`, 검토서 안내에 "확인 필요 — 과제유형: 표시가 둘 이상이라 비웠습니다",
 화면 읽은 항목 미리보기에 "확인 필요: …" 줄.

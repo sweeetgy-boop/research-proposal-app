@@ -12,6 +12,7 @@ import {
 } from "@/test/utils";
 import type { FeasibilityReview, FormOut, ReviewBody, WorkDocOut } from "./api";
 import FeasibilityDoc from "./FeasibilityDoc";
+import FeasibilityList from "./FeasibilityList";
 import { feature } from "./feature";
 import {
   basisText,
@@ -431,5 +432,29 @@ describe("AI 호출 대기", () => {
     expect(verdictTone("needs_check")).toBe("reviewing");
     expect(verdictTone("no_overlap")).toBe("done");
     expect(verdictTone("unknown")).toBe("writing");
+  });
+});
+
+describe("한글 파일 올리기 — 확인 필요 목록", () => {
+  it("값을 알아보지 못해 비운 칸을 안내하고 내부 코드는 보이지 않는다", async () => {
+    setSession("c1", "staff", "직원");
+    mockFetch({
+      "/v1/runs": { runs: [] },
+      "/v1/feasibility/files": {
+        doc: { doc_id: "d-cccccccccccc", kind: "feasibility_review", kind_label: "타당성 검토서", title: "타당성 검토서 — 시험", status: "draft", version: 1, updated_at: "2026-12-21T00:00:00+00:00", project: null, reviewed: false, origin: "upload" },
+        found: [{ key: "title", title: "연구과제명", text: "시험 과제" }],
+        not_found: [],
+        unclear: [{ key: "task_type", title: "과제유형", reason: "표시가 둘 이상이라 비웠습니다" }],
+        truncated: false,
+      },
+      "/v1/feasibility": { docs: [] },
+    });
+    const { container } = renderWithProviders(<FeasibilityList />, { route: "/feasibility", path: "/feasibility" });
+    const file = new File([new Uint8Array([0x50, 0x4b, 3, 4])], "proposal.hwpx", { type: "application/octet-stream" });
+    await userEvent.upload(await screen.findByLabelText("제안서 파일"), file);
+    await userEvent.click(screen.getByRole("button", { name: "파일 읽기" }));
+    const list = await screen.findByTestId("unclear");
+    expect(list).toHaveTextContent("확인 필요: 과제유형 — 표시가 둘 이상이라 비웠습니다");
+    expect(container.textContent).not.toMatch(/multiple_marks|bad_value|no_mark/);
   });
 });

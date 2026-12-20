@@ -61,7 +61,7 @@ NOTICE_DROPPED = (
     "근거를 확인할 수 없거나 제안서에 없는 수치가 들었거나 등급을 가리킨 AI 문장 {n}개를 뺐습니다."
 )
 NOTICE_NOT_FOUND = "올린 파일에서 찾지 못한 항목: {names}"
-NOTICE_UNCLEAR = "확인 필요 — 그 칸만 비웠습니다: {names}"
+NOTICE_UNCLEAR = "확인 필요 — {names}"
 NOTICE_TRUNCATED = "올린 파일의 글이 길어 뒷부분은 읽지 않았습니다."
 
 
@@ -221,7 +221,7 @@ class FeasibilityReviewer:
             notices.append(NOTICE_NOT_FOUND.format(names=", ".join(names)))
         if parsed.unclear:
             names = [
-                f"{s.title}({pv.UNCLEAR_LABELS.get(code, pv.UNCLEAR_LABELS[pv.UNCLEAR_VALUE])})"
+                f"{s.title}: {pv.UNCLEAR_LABELS.get(code, pv.UNCLEAR_LABELS[pv.UNCLEAR_VALUE])}"
                 for k, code in parsed.unclear.items()
                 if (s := self.proposal_spec.section(k))
             ]
