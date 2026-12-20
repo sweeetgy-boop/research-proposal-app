@@ -210,3 +210,15 @@ async def test_comments_carry_the_doc_owner_for_cheap_sweeps(tmp_path):
     await d.share(d.role(DOC, OWNER), staff_no=OTHER_NO, level="comment")
     c = await d.add_comment(d.role(DOC, OTHER), item_key="whole", body="의견")
     assert c.doc_owner == DOC.user
+
+
+async def test_revoking_the_last_share_of_a_doc_already_gone_drops_its_comments(tmp_path):
+    """마지막 공유를 거둘 때 문서가 이미 없으면(지우기와 겹친 경우) 그 자리에서 의견도 지운다."""
+    docs = Docs(DOC)
+    d = desk(tmp_path, docs=docs)
+    owner = d.role(DOC, OWNER)
+    first, _ = await d.share(owner, staff_no=OTHER_NO, level="comment")
+    await d.add_comment(d.role(DOC, OTHER), item_key="whole", body="의견")
+    docs.docs.clear()
+    d.revoke(owner, first.id)
+    assert d.store.comment_doc_ids() == [] and d.store.shares() == []
