@@ -861,3 +861,100 @@ async def test_switch_off_hides_every_path_and_reports_false(tmp_path):
             rid
         ]
     assert app.state.api_context.projects is None
+
+
+# ── 문서 저장 규칙 훅 (ctx.add_doc_guard) ─────────────────────
+async def test_doc_guard_runs_on_the_shared_create_and_save_paths(app, caplog):
+    """기능이 건 저장 규칙은 공용 경로(만들기·저장)에서도 돈다 — 규칙이 고친 내용이 저장되고,
+    받지 않으면 422 이고 저장되지 않는다. 다른 종류의 문서에는 끼어들지 않는다."""
+    import logging
+
+    ctx = app.state.api_context
+    seen: list[tuple[str | None, dict]] = []
+
+    def guard(doc, content, who):
+        seen.append((doc.id if doc is not None else None, dict(content)))
+        if content.get("bad"):
+            raise ValueError("출처가 없는 문장은 저장할 수 없습니다.")
+        return {**content, "checked": True}
+
+    ctx.add_doc_guard("sample_guard", "trend_report", guard)
+    async with client_for(app) as c:
+        h = await staff(c, "E2E-0001")
+        pid = (await c.post("/v1/projects", headers=h, json={"title": "규칙"})).json()["project"][
+            "id"
+        ]
+        made = await c.post(
+            f"/v1/projects/{pid}/docs",
+            headers=h,
+            json={"kind": "trend_report", "content": {"text": "가"}},
+        )
+        assert made.status_code == 201
+        doc = made.json()["doc"]
+        assert doc["content"] == {"text": "가", "checked": True}
+        assert seen[-1][0] is None  # 만들 때는 지금 문서가 없다
+
+        bad = await c.put(
+            f"/v1/docs/{doc['id']}",
+            headers=h,
+            json={"content": {"bad": True}, "base_version": doc["version"]},
+        )
+        assert bad.status_code == 422 and "출처가 없는 문장" in bad.json()["detail"]
+        again = (await c.get(f"/v1/docs/{doc['id']}")).json()["doc"]
+        assert again["version"] == doc["version"] and again["content"]["text"] == "가"
+
+        ok = await c.put(
+            f"/v1/docs/{doc['id']}",
+            headers=h,
+            json={"content": {"text": "나"}, "base_version": doc["version"]},
+        )
+        assert ok.status_code == 200 and ok.json()["doc"]["content"] == {
+            "text": "나",
+            "checked": True,
+        }
+        assert seen[-1][0] == doc["id"]  # 고칠 때는 지금 문서를 받는다
+
+        # 제목만 바꾸는 저장은 내용 규칙을 부르지 않는다
+        calls = len(seen)
+        title_only = await c.put(
+            f"/v1/docs/{doc['id']}",
+            headers=h,
+            json={"title": "새 제목", "base_version": ok.json()["doc"]["version"]},
+        )
+        assert title_only.status_code == 200 and len(seen) == calls
+
+        # 다른 종류는 규칙 밖
+        other = await c.post(
+            f"/v1/projects/{pid}/docs", headers=h, json={"kind": "report", "content": {"bad": True}}
+        )
+        assert other.status_code == 201 and len(seen) == calls
+
+        # 규칙이 깨지면(ValueError 가 아닌 예외) 받지 않는다 — 검사 없이 저장되지 않는다
+        def broken(doc, content, who):
+            raise RuntimeError("비밀이 든 오류 문구")
+
+        ctx.add_doc_guard("broken_guard", "slides", broken)
+        with caplog.at_level(logging.WARNING, logger="rra.api.projects"):
+            r = await c.post(
+                f"/v1/projects/{pid}/docs", headers=h, json={"kind": "slides", "content": {}}
+            )
+        assert r.status_code == 422 and "비밀" not in r.text
+        assert (
+            "api.projects.hook_failed kind=doc_guard feature=broken_guard error=RuntimeError"
+            in [rec.getMessage() for rec in caplog.records]
+        )
+        kinds = [
+            d["kind"] for d in (await c.get(f"/v1/projects/{pid}")).json()["project"]["documents"]
+        ]
+        assert "slides" not in kinds
+
+
+def test_doc_guard_registration_rules(app):
+    ctx = app.state.api_context
+    ctx.add_doc_guard("sample_guard", "trend_report", lambda d, c, w: c)
+    with pytest.raises(ValueError):
+        ctx.add_doc_guard("other_guard", "trend_report", lambda d, c, w: c)  # 종류마다 하나
+    with pytest.raises(ValueError):
+        ctx.add_doc_guard("Bad Name", "promo", lambda d, c, w: c)
+    with pytest.raises(ValueError):
+        ctx.add_doc_guard("sample_guard2", "../x", lambda d, c, w: c)

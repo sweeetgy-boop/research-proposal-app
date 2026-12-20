@@ -19,6 +19,10 @@
   - `add_deadline_source(name, fn)` — 과제의 기한에 합친다. `fn(project, today) -> list[Deadline]`.
   - `add_doc_access(name, fn)` — 소유자가 아닌 사람이 그 문서를 읽을 수 있는가(공유).
     `fn(doc, principal) -> bool`.
+  - `add_doc_guard(name, kind, fn)` — 공용 경로(`POST /v1/projects/{id}/docs`·`PUT /v1/docs/{id}`)로
+    그 종류의 문서 내용을 만들거나 고칠 때 기능의 규칙을 거친다. `fn(doc|None, content, principal)
+    -> 저장할 content`(만들 때 doc 은 None), 받지 않으면 `ValueError(화면 문구)` → 422. 종류마다
+    하나. 다른 예외는 **받지 않음**(422)으로 본다 — 검사가 깨져서 검사 없이 저장되는 일이 없게.
 - 알림(ADR 0093): `await ctx.notifier.notify(Notification(…))` — 예외를 내지 않는다.
   `add_daily_job(name, fn, label="")` — 하루 한 번 할 일(`async fn(today) -> None`, **알림용** —
   자료 수집에 쓰지 않는다). API 가 떠 있는 동안 정한 시각 뒤에 그날 한 번 돈다(`DailyJobs`).
@@ -66,6 +70,10 @@ DeadlineSource = Callable[[Project, date], list[Deadline]]
 DocAccess = Callable[[WorkDoc, Principal], bool]
 # 하루 한 번 할 일 — async (오늘) → None
 DailyJob = Callable[[date], Awaitable[None]]
+# 공용 경로로 문서 내용을 만들거나 고칠 때의 기능 규칙 — (지금 문서|None, 새 내용, 사람) → 저장할 내용
+DocGuard = Callable[[WorkDoc | None, dict[str, Any], Principal], dict[str, Any]]
+DOC_GUARD_FAILED = "이 문서는 이 경로로 저장할 수 없습니다."
+_GUARD_DETAIL_MAX = 300
 
 
 def _hook_failed(kind: str, feature: str, exc: BaseException) -> None:
@@ -115,6 +123,7 @@ class ApiContext:
     doc_access: dict[str, DocAccess] = field(default_factory=dict)
     daily_jobs: Any = None  # DailyJobs (알림이 조립되지 않은 시험 앱에서는 None)
     daily_job_fns: dict[str, DailyJob] = field(default_factory=dict)
+    doc_guards: dict[str, tuple[str, DocGuard]] = field(default_factory=dict)  # {종류: (기능, fn)}
 
     @property
     def prefix(self) -> str:
@@ -146,6 +155,38 @@ class ApiContext:
     def add_doc_access(self, name: str, fn: DocAccess) -> None:
         """소유자가 아닌 사람에게 문서를 여는 판정(공유). 예외를 내면 "열지 않음"으로 본다."""
         self.doc_access[self._hook_name(name, self.doc_access, "문서 읽기 판정")] = fn
+
+    def add_doc_guard(self, name: str, kind: str, fn: DocGuard) -> None:
+        """공용 경로로 `kind` 문서의 내용을 만들거나 고칠 때 거칠 기능 규칙을 건다. 종류마다 하나 —
+        같은 종류에 두 번 걸면 ValueError(앱이 뜰 때). `name` 은 기능 이름(로그용)."""
+        owners = {owner: None for owner, _ in self.doc_guards.values()}
+        self._hook_name(name, owners, "문서 저장 규칙")
+        if not isinstance(kind, str) or not _HOOK_NAME.fullmatch(kind):
+            raise ValueError(f"문서 종류 이름이 올바르지 않습니다: {kind!r}")
+        if kind in self.doc_guards:
+            raise ValueError(f"이 문서 종류에는 이미 저장 규칙이 있습니다: {kind}")
+        self.doc_guards[kind] = (name, fn)
+
+    def guard_content(
+        self, kind: str, doc: WorkDoc | None, content: dict[str, Any], who: Principal
+    ) -> dict[str, Any]:
+        """공용 경로의 문서 내용 검사 — 규칙이 없는 종류는 그대로. 받지 않으면 HTTPException(422)."""
+        found = self.doc_guards.get(kind)
+        if found is None:
+            return content
+        name, fn = found
+        try:
+            out = fn(doc, content, who)
+        except ValueError as exc:
+            detail = self.clean(str(exc))[:_GUARD_DETAIL_MAX] or DOC_GUARD_FAILED
+            raise HTTPException(422, detail) from None
+        except Exception as exc:  # noqa: BLE001 — 검사가 깨지면 받지 않는다(검사 없이 저장 금지)
+            _hook_failed("doc_guard", name, exc)
+            raise HTTPException(422, DOC_GUARD_FAILED) from None
+        if not isinstance(out, dict):
+            _hook_failed("doc_guard", name, TypeError("dict 가 아닌 값"))
+            raise HTTPException(422, DOC_GUARD_FAILED)
+        return out
 
     def add_daily_job(self, name: str, fn: DailyJob, *, label: str = "") -> None:
         """하루 한 번 할 일을 건다 — `async fn(today) -> None`. **알림용**이다(기한 알림 등, 자료
