@@ -3,6 +3,7 @@
 import asyncio
 import csv
 import json
+import re
 
 import openpyxl
 import pytest
@@ -25,6 +26,7 @@ ROWS = [
     ("가짜이름이", "x", ""),  # 형식 오류 (행 8)
 ]
 VALUES = ("0012345", "12346", "0012347")
+HEX_RUN = re.compile(r"[0-9a-f]{16,}")
 
 
 def make_xlsx(path, *, header=("이름", "사번", "부서"), title_rows=1, sheet="명단"):
@@ -125,9 +127,10 @@ def test_store_import_merges_replaces_dry_runs_and_login_normalizes(tmp_path):
     assert padded.result.removed == 2  # K9999, 12346(0 없는 것)
     assert padded.registered_after == 3 and store.staff_count() == 3
 
-    # 파일에는 HMAC 만
+    # 파일에는 HMAC 만 — 16진수 덩어리(HMAC·비밀 키)는 빼고 본다. 시험마다 비밀 키가 새로 생겨서
+    # 그 16진수 안에 우연히 "12346" 같은 숫자 줄이 들어갈 수 있다(2026-12-14 CI 간헐 실패).
     for path in (tmp_path / "auth").iterdir():
-        body = path.read_text()
+        body = HEX_RUN.sub("", path.read_text())
         for value in (*VALUES, "K9999", "0012346"):
             assert value not in body
 
