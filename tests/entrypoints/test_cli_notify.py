@@ -19,7 +19,7 @@ from tests.entrypoints.test_projects_api import make_settings
 def settings(tmp_path, monkeypatch):
     for name in SMTP_ENV:
         monkeypatch.delenv(name, raising=False)
-    made = make_settings(tmp_path).model_copy(update={"fake_llm": False})
+    made = make_settings(tmp_path, core_only=True).model_copy(update={"fake_llm": False})
     monkeypatch.setattr("rra.composition.load_settings", lambda: made)
     return made
 
@@ -39,7 +39,7 @@ def test_status_never_prints_values(tmp_path, monkeypatch, capsys):
     for name, value in SMTP_ENV.items():
         monkeypatch.setenv(name, value)
     monkeypatch.delenv("FEEDBACK_EMAIL_TO")
-    made = make_settings(tmp_path).model_copy(update={"fake_llm": False})
+    made = make_settings(tmp_path, core_only=True).model_copy(update={"fake_llm": False})
     monkeypatch.setattr("rra.composition.load_settings", lambda: made)
     assert cli.main(["notify", "status"]) == cli.EXIT_OK
     assert cli.main(["notify", "status", "--json"]) == cli.EXIT_OK
@@ -54,7 +54,7 @@ def test_status_never_prints_values(tmp_path, monkeypatch, capsys):
 
 
 def test_run_daily_runs_registered_jobs_and_prints_names_only(tmp_path, monkeypatch, capsys):
-    made = make_settings(tmp_path)  # 가짜 모드 조립(외부 호출 없음)
+    made = make_settings(tmp_path, core_only=True)  # 가짜 모드 조립(외부 호출 없음)
     monkeypatch.setattr("rra.composition.load_settings", lambda: made)
     assert cli.main(["notify", "run-daily"]) == cli.EXIT_OK
     assert "걸린 일이 없습니다" in capsys.readouterr().out
