@@ -31,7 +31,7 @@ NOT_FOUND = "접수 건을 찾을 수 없습니다."
 BAD_RANGE = "기간이 맞지 않습니다. 시작일이 끝일보다 늦습니다."
 
 
-class FeedbackIn(BaseModel):
+class FeedbackReportIn(BaseModel):
     """접수 한 건 — 글 길이·종류는 규칙이 다시 본다(여기 상한은 몸통 크기만 막는다)."""
 
     model_config = ConfigDict(extra="forbid")
@@ -72,7 +72,7 @@ def register(app, ctx) -> None:
     admin = f"{ctx.prefix}/admin/feedback"
 
     @app.post(base, status_code=201)
-    async def submit(request: Request, body: FeedbackIn):
+    async def submit(request: Request, body: FeedbackReportIn):
         """[오류·건의] 접수. 내용이 비었거나 너무 길면 422, 너무 자주 보내면 429(Retry-After)."""
         who = ctx.require_login(request)
         try:
