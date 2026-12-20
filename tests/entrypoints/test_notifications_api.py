@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 
@@ -202,7 +203,9 @@ async def test_no_response_carries_addresses_or_setting_values(tmp_path, monkeyp
         for text in texts:
             assert ADDRESS not in text
             for value in SMTP_ENV.values():
-                assert value not in text
+                # 숫자뿐인 값(포트)은 커밋 해시 속 숫자와 겹칠 수 있다 — 낱말 단위로 본다
+                pattern = rf"(?<![0-9A-Za-z]){re.escape(value)}(?![0-9A-Za-z])"
+                assert not re.search(pattern, text), value
         health = (await other.get("/healthz")).json()
         assert health["notify"] == {"mail": True} and "SMTP" not in json.dumps(health)
 

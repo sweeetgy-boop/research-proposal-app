@@ -108,7 +108,13 @@ def make_settings(
 def make_app(tmp_path, **kw):
     from rra.composition import build_api
 
-    return build_api(make_settings(tmp_path, **kw), sse_poll_sec=0.01, today=lambda: TODAY)
+    app = build_api(make_settings(tmp_path, **kw), sse_poll_sec=0.01, today=lambda: TODAY)
+    if kw.get("core_only"):
+        # 틀 시험은 기능 문서 종류의 저장 규칙 없이 돈다. 꺼진 기능은 자기 `DOC_KINDS` 를
+        # 공용 경로로 고치지 못하게 닫아 두는데(ADR 0092), 틀 시험은 그 종류(연구계획서·
+        # 자가 점검 …)를 자리 표시로 쓴다. 닫는 동작은 test_api_extensions.py 가 본다.
+        app.state.api_context.doc_guards.clear()
+    return app
 
 
 @pytest.fixture
