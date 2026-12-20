@@ -51,13 +51,48 @@ CONTRACT = {
 }
 
 
-def make_settings(tmp_path, *, projects_yaml: str | None = None) -> Settings:
+# 틀 시험이 켜 두는 기능 — 과제 폴더와 알림·관리자 화면(A3·A4).
+# 그 밖의 기능(B·C 단계)은 `core_only=True` 면 끈다.
+CORE_FEATURES = frozenset({"projects", "notifications", "admin"})
+
+
+def feature_names() -> set[str]:
+    """조립·경로 확장 모듈 이름(= 기능 이름 = `config/<이름>.yaml`).
+    `_` 로 시작하는 모듈은 기능이 아니다."""
+    import importlib
+    import pkgutil
+
+    names: set[str] = set()
+    for package in ("rra.compose_ext", "rra.entrypoints.api.ext"):
+        pkg = importlib.import_module(package)
+        names |= {i.name for i in pkgutil.iter_modules(pkg.__path__) if not i.name.startswith("_")}
+    return names
+
+
+def make_settings(
+    tmp_path, *, projects_yaml: str | None = None, core_only: bool = False
+) -> Settings:
+    """가짜 모드 설정 사본.
+
+    `core_only=True` 는 틀 시험용 — 과제 폴더·알림·관리자 화면만 켜고 나머지 기능의 `enabled` 를
+    끈다(다른 칸은 그대로). 틀 시험이 쓰는 자리 표시 이름(기한·성과·공유 훅)이 실제 기능과 겹치거나
+    실제 기능이 기한·칸을 더해도 틀 시험의 기대값이 흔들리지 않게 한다.
+    기능의 시험은 기본값(전부 설정대로)을 쓴다."""
     config = tmp_path / "config"
     shutil.copytree(ROOT / "config", config, ignore=shutil.ignore_patterns("proposal_korail.hwpx"))
     pipeline = config / "pipeline.yaml"  # 재순위 모델 폴더가 있는 기계에서도 모델 없이 돈다
     pipeline.write_text(pipeline.read_text().replace("reranker: true", "reranker: false"))
     if projects_yaml is not None:
         (config / "projects.yaml").write_text(projects_yaml, encoding="utf-8")
+    if core_only:
+        import yaml
+
+        for name in sorted(feature_names() - CORE_FEATURES):
+            path = config / f"{name}.yaml"
+            raw = yaml.safe_load(path.read_text(encoding="utf-8")) if path.exists() else None
+            raw = raw if isinstance(raw, dict) else {}
+            raw["enabled"] = False
+            path.write_text(yaml.safe_dump(raw, allow_unicode=True), encoding="utf-8")
     return Settings(
         _env_file=None,
         fake_llm=True,
@@ -78,7 +113,7 @@ def make_app(tmp_path, **kw):
 
 @pytest.fixture
 async def app(tmp_path):
-    return make_app(tmp_path)
+    return make_app(tmp_path, core_only=True)
 
 
 def client_for(app) -> httpx.AsyncClient:
@@ -731,7 +766,9 @@ async def test_deeply_nested_content_is_refused_before_it_is_stored(client):
 
 # ── 본문 상한 ───────────────────────────────────────────────
 async def test_doc_save_allows_up_to_the_configured_size(tmp_path):
-    app = make_app(tmp_path, projects_yaml="max_doc_bytes: 200000\nmax_file_bytes: 400000\n")
+    app = make_app(
+        tmp_path, core_only=True, projects_yaml="max_doc_bytes: 200000\nmax_file_bytes: 400000\n"
+    )
     async with client_for(app) as c:
         pid = await _project(c)
         did = (
@@ -796,7 +833,7 @@ def _standalone_features() -> set[str]:
 
 
 async def test_switch_off_hides_every_path_and_reports_false(tmp_path):
-    app = make_app(tmp_path, projects_yaml="enabled: false\n")
+    app = make_app(tmp_path, core_only=True, projects_yaml="enabled: false\n")
     async with client_for(app) as c:
         features = (await c.get("/healthz")).json()["features"]
         assert features["projects"] is False
