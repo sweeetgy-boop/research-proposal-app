@@ -21,6 +21,7 @@ import { isNovel, type AnyRecommendations } from "@/api/types-novel";
 import { PlanEditor } from "@/features/precheck/PlanEditor";
 import { SummaryBar } from "@/features/precheck/SummaryBar";
 import { StepNavBar } from "@/components/StepNavBar";
+import { FeaturePanels } from "@/app/FeaturePanels";
 import {
   ACK_LABEL,
   GATE_REASON,
@@ -633,6 +634,7 @@ export default function Precheck() {
         onCancelMore={more.cancel}
         showMore={!novelMode}
       />
+      <FeaturePanels slot="precheck" props={{ idea: base }} />
       {/* 레인 D 항목 22: 아래 이동 막대 — ② 게이트(차단 행을 고르기 전에는 다음으로 못 간다)를 막대에 넣는다 */}
       <StepNavBar
         prev={{ label: "이전 단계: 아이디어 입력", to: "/new" }}

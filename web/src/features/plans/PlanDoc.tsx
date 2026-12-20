@@ -31,6 +31,7 @@ import { budgetOf, editableSections, mergeValues, PLAN_FORM, ROW_TABLES, SELF_EV
 import { downloadBlob } from "./download";
 import { BackLink, card, NoticeList, td, th } from "./parts";
 import { SelfEvalView } from "./SelfEvalView";
+import { FeaturePanels } from "@/app/FeaturePanels";
 
 const MAX_CELL_CHARS = 20_000;
 
@@ -232,6 +233,7 @@ function PlanView({ doc, sections }: { doc: PlanDocOut; sections: FormSectionOut
         computing={compute.isPending}
         error={compute.error}
       />
+      <FeaturePanels slot="plan" props={{ planDocId: doc.id, planVersion: doc.version, projectId: doc.project?.id ?? null, dirty: changed > 0 }} />
       <ProblemBanner error={save.error ?? downloadError} />
       <div className="flex flex-wrap items-center gap-2">
         <Button type="submit" disabled={changed === 0 || save.isPending}>

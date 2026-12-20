@@ -147,6 +147,31 @@ export type ProjectPanel = {
   | { element: ComponentType<{ project: ProjectRef }>; lazy?: never }
 );
 
+/** 과제 폴더 밖 화면의 작은 패널 자리(ADR 0097) — 자리마다 화면이 넘겨 주는 값.
+ *  - precheck: ② 유사과제 확인 화면의 결과 아래([다음] 막대 위). `idea` = 지금 입력(제안 글 — 서버로 보낼 꼴)
+ *  - plan: 연구계획서 화면의 연구개발비 표 아래(계획서 칸 묶음 안 — 패널은 `<form>` 을 쓰지 않는다) */
+export interface PanelSlotProps {
+  precheck: { idea: Record<string, unknown> };
+  /** dirty = 계획서 칸에 저장하지 않은 고침이 있다(그때 패널은 계획서 값을 바꾸지 않는다) */
+  plan: { planDocId: string; planVersion: number; projectId: string | null; dirty: boolean };
+}
+export type PanelSlot = keyof PanelSlotProps;
+
+type PanelOf<S extends PanelSlot> = {
+  slot: S;
+  id: string;
+  /** 작은 수가 먼저(기본 100) */
+  order?: number;
+  /** 사번 계정(과 관리자)에게만 보인다 */
+  staffOnly?: boolean;
+} & (
+  | { lazy: () => Promise<{ default: ComponentType<PanelSlotProps[S]> }>; element?: never }
+  | { element: ComponentType<PanelSlotProps[S]>; lazy?: never }
+);
+
+/** 화면 자리에 그리는 패널 — 자리마다 그 자리의 값(`PanelSlotProps[slot]`)을 받는다(패널마다 오류 경계가 있다) */
+export type FeaturePanel = { [S in PanelSlot]: PanelOf<S> }[PanelSlot];
+
 /** 관리자 화면(A4)의 탭 */
 export type AdminTab = { id: string; label: string; order?: number } & (
   | { lazy: () => Promise<{ default: ComponentType }>; element?: never }
@@ -162,6 +187,8 @@ export interface FeatureManifest {
   projectActions?: ProjectAction[];
   /** 과제 폴더 안에 그리는 패널 */
   projectPanels?: ProjectPanel[];
+  /** 과제 폴더 밖 화면(② 유사과제 확인·연구계획서)의 패널 자리 */
+  panels?: FeaturePanel[];
   adminTabs?: AdminTab[];
   /** 모든 화면에 떠 있는 버튼 — 화면 틀(Layout)이 그린다 */
   globalButtons?: ComponentType[];

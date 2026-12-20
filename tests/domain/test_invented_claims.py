@@ -186,3 +186,65 @@ def test_counts_in_the_allowed_text_pass():
     from rra.domain.rules.invented_claims import invented
 
     assert invented("특허 두 건을 확보함.", ["지난 과제에서 특허 두 건을 확보한 바 있음"]) is None
+
+
+# ── 사람 이름·라틴 고유명사·주소·실적 주장·"○○원" 기관 (2026-12-21, ADR 0097 — B4 검토) ──
+B4_ORIGINAL = [
+    "선로 배수로 막힘을 영상으로 감지한다.",
+    "연구원 내부 검토를 거쳐 현장에 적용한다.",
+    "딥러닝 모델(Transformer)을 쓴다.",
+]
+B4_DROPPED = [
+    ("홍길동 교수의 방법과 다르다.", "person"),
+    ("김철수 박사 팀의 결과와 달리 영상을 쓴다.", "person"),
+    ("이영희 연구원이 제안한 방식과 다르다.", "person"),
+    ("박민수 님이 검토한다.", "person"),
+    ("한국과학기술원 방식과 다르다.", "org"),
+    ("가상산업기술원과 협력한다.", "org"),
+    ("Siemens 연계 감지 장치", "latin_name"),
+    ("영상 감지는 Hitachi 방식과 다르다.", "latin_name"),
+    ("ChatGPT 로 정리한다.", "latin_name"),
+    ("자세한 내용은 https://example.org/a 에 있다.", "url"),
+    ("www.example.com 의 방식과 다르다.", "url"),
+    ("상용화에 성공한 감지 기술이다.", "superlative"),
+    ("특허 등록 완료된 기술을 쓴다.", "superlative"),
+    ("논문 게재 확정된 방법이다.", "superlative"),
+    ("국제 인증 획득 기술이다.", "superlative"),
+]
+B4_KEPT = [
+    *B4_ORIGINAL,
+    "연구원 내부 검토를 거친다.",
+    "담당 연구원이 결과를 검토한다.",
+    "책임연구원이 결과를 검토한다.",
+    "현장 소장이 점검 결과를 확인한다.",
+    "Transformer 기반 배수로 막힘 감지 장치",
+    "Kalman 필터로 막힘 진행을 추정한다.",
+    "IoT 센서와 CCTV 영상을 함께 쓴다.",
+    "운영지원 체계를 둔다.",
+    "인력 지원 방안을 마련한다.",
+    "Deep learning based drain detection",  # 영문 문장 첫 낱말의 대문자
+    "상용화를 목표로 한다.",
+    "특허 출원을 검토한다.",
+]
+
+
+@pytest.mark.parametrize(("sentence", "reason"), B4_DROPPED)
+def test_b4_names_urls_and_claims_are_dropped(sentence, reason):
+    assert reason in REASONS
+    assert invented(sentence, B4_ORIGINAL) == reason
+
+
+@pytest.mark.parametrize("sentence", B4_KEPT)
+def test_b4_ordinary_words_are_kept(sentence):
+    assert invented(sentence, B4_ORIGINAL) is None
+
+
+def test_b4_names_in_the_allowed_text_pass():
+    allowed = [
+        "홍길동 교수 팀과 협업한 경험이 있다.",
+        "Siemens 장비를 쓰고 있다.",
+        "https://example.org/a",
+    ]
+    assert invented("홍길동 교수의 방법과 다르다.", allowed) is None
+    assert invented("siemens 장비와 다르다.", allowed) is None
+    assert invented("https://example.org/a 에 있다.", allowed) is None
