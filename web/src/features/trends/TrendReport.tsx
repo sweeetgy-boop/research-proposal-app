@@ -138,6 +138,15 @@ function MaterialList({ items }: { items: TrendSource[] }) {
   );
 }
 
+function EditButton({ title, onEdit }: { title: string; onEdit: () => void }) {
+  return (
+    <Button type="button" size="sm" variant="ghost" onClick={onEdit} aria-label={`${title} 고치기`}>
+      <Pencil aria-hidden="true" />
+      고치기
+    </Button>
+  );
+}
+
 function SectionBody({
   report,
   section,
@@ -155,15 +164,10 @@ function SectionBody({
 }) {
   return (
     <div className="space-y-2" data-testid={`trend-section-${section.key}`}>
-      {(showTitle || report.editable) && (
+      {showTitle && (
         <div className="flex flex-wrap items-center justify-between gap-2">
-          {showTitle ? <h3 className="text-base font-semibold">{section.title}</h3> : <span />}
-          {report.editable && !editing && (
-            <Button type="button" size="sm" variant="ghost" onClick={onEdit} aria-label={`${section.title} 고치기`}>
-              <Pencil aria-hidden="true" />
-              고치기
-            </Button>
-          )}
+          <h3 className="text-base font-semibold">{section.title}</h3>
+          {report.editable && !editing && section.status !== "no_material" && <EditButton title={section.title} onEdit={onEdit} />}
         </div>
       )}
       {editing ? (
@@ -253,6 +257,7 @@ function ReportView({ report }: { report: Report }) {
   };
 
   const byKey = new Map(report.sections.map((s) => [s.key, s]));
+  const single = (part: { sections: string[] }) => part.sections.length === 1;
   return (
     <div className="space-y-5">
       <div className="space-y-2">
@@ -296,9 +301,14 @@ function ReportView({ report }: { report: Report }) {
 
       {report.parts.map((part) => (
         <section key={part.key} aria-labelledby={`part-${part.key}`} className="space-y-3 rounded-xl border bg-card p-4 shadow-card">
-          <h2 id={`part-${part.key}`} className="text-lg font-semibold">
-            {part.title}
-          </h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 id={`part-${part.key}`} className="text-lg font-semibold">
+              {part.title}
+            </h2>
+            {single(part) && report.editable && editing !== part.sections[0] && byKey.get(part.sections[0]!)?.status !== "no_material" && (
+              <EditButton title={byKey.get(part.sections[0]!)?.title ?? part.title} onEdit={() => setEditing(part.sections[0]!)} />
+            )}
+          </div>
           {part.key === "sources" ? (
             <SourceList sources={report.sources} />
           ) : (

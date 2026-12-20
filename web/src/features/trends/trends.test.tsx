@@ -195,6 +195,8 @@ describe("보고서 화면 (/trends/:id)", () => {
     expect(domestic).toHaveTextContent("배수 막힘을 영상으로 감지한다.[1]");
     expect(within(domestic).getByRole("link", { name: "[1]" })).toHaveAttribute("href", "#src-1");
     expect(screen.getByTestId("trend-section-patents")).toHaveTextContent("확인된 자료 없음");
+    expect(screen.queryByRole("button", { name: "주요 특허 고치기" })).toBeNull(); // 자료가 없는 구획은 고칠 문장도 없다
+    expect(screen.getByRole("button", { name: "요약 고치기" })).toBeInTheDocument();
     expect(screen.getByTestId("trend-section-implications")).toHaveTextContent("근거가 확인된 내용이 없습니다");
     const sources = screen.getByRole("list", { name: "출처 목록" });
     const rows = within(sources).getAllByRole("listitem");
