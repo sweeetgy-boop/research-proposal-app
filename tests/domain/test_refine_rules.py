@@ -351,8 +351,8 @@ def test_build_final_blanks_personal_cells_even_if_present(spec, parsed):
 
 
 def test_unclear_cells_from_the_shared_reader_are_format_problems(spec):
-    """공용 입구가 알아보지 못해 비운 칸(`unclear` — no_mark 등)은 형식 문제로 보인다. 둘 이상 표시는
-    `lenient_spec` 으로 원문에 그대로 남아 '하나만' 문제로 보인다."""
+    """공용 입구가 알아보지 못해 비운 칸(`unclear` — no_mark 등)은 형식 문제로 보인다.
+    둘 이상 표시는 `lenient_spec` 으로 원문에 그대로 남아 '하나만' 문제로 보인다."""
     lines = [
         "다. 과제유형(해당사항에 체크) : 기초연구, 응용연구, 개발연구"
         if ln.startswith("다. 과제유형")
