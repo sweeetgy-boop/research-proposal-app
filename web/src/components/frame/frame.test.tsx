@@ -1,5 +1,6 @@
 /** 화면 틀 — 경로 표시 규칙, 사이드바(메뉴·건수·로그인 종류·공용 계정 안내), 좁은 화면 접는 메뉴. axe 0. */
 import { screen, waitFor, within } from "@testing-library/react";
+import { expectMenuShape } from "@/test/menuOrder";
 import userEvent from "@testing-library/user-event";
 import { clearSession, setSession } from "@/auth/session";
 import { expectNoA11yViolations, mockFetch, renderWithProviders } from "@/test/utils";
@@ -66,9 +67,8 @@ describe("사이드바", () => {
     const { container } = renderWithProviders(<Layout />, { route: "/" });
     const nav = screen.getByRole("navigation", { name: "주 메뉴" });
     for (const name of ["연구작업실", "새 제안서", "내 과제", "작성 가이드", "자료 현황"]) expect(within(nav).getByRole("link", { name })).toBeInTheDocument();
-    // 아직 없는 기능의 메뉴와 항목이 없는 묶음(연구정보실)은 보이지 않는다
-    expect(within(nav).getAllByRole("link").map((a) => a.textContent)).toEqual(["연구작업실", "새 제안서", "내 과제", "작성 가이드", "자료 현황"]);
-    for (const name of ["내 제안서", "연구정보실", "제안서 검토", "문서 다듬기", "특허 문서", "연구동향보고서", "성과 홍보문", "오류·건의"]) expect(screen.queryByText(name)).toBeNull();
+    // 정해진 순서의 부분열, 사번 전용 항목은 로그인 전에 없음, 항목이 없는 묶음은 머리글도 없음(src/test/menuOrder.ts)
+    expectMenuShape(within(nav).getAllByRole("link").map((a) => a.textContent ?? ""), { staff: false });
     expect(within(nav).getByRole("link", { name: "연구작업실" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("group", { name: "로그인 전" })).toBeInTheDocument();
     expect(screen.getByText("제안서는 연구원 서버에 저장됩니다.")).toBeInTheDocument();
@@ -102,7 +102,7 @@ describe("사이드바", () => {
     expect(mine).toHaveAttribute("aria-current", "page");
     expect(within(nav).queryByRole("link", { name: /내 과제/ })).toBeNull();
     await waitFor(() => expect(within(mine).getByLabelText(`${runsFx.runs.length}건`)).toBeInTheDocument());
-    expect(within(nav).getAllByRole("link").map((a) => a.querySelector("span")?.textContent)).toEqual(["연구작업실", "새 제안서", "내 제안서", "작성 가이드", "자료 현황"]);
+    expectMenuShape(within(nav).getAllByRole("link").map((a) => a.querySelector("span")?.textContent ?? ""), { mine: "내 제안서" });
     expect(calls.filter((c) => c.url === "/healthz")).toHaveLength(1);
   });
 
@@ -123,7 +123,7 @@ describe("좁은 화면 메뉴", () => {
     await userEvent.click(btn);
     const menu = await screen.findByRole("dialog", { name: "메뉴" });
     const nav = within(menu).getByRole("navigation", { name: "주 메뉴(접는 메뉴)" });
-    expect(within(nav).getAllByRole("link").map((a) => a.textContent)).toEqual(["연구작업실", "새 제안서", "내 과제", "작성 가이드", "자료 현황"]);
+    expectMenuShape(within(nav).getAllByRole("link").map((a) => a.textContent ?? ""), { staff: false });
     await expectNoA11yViolations(container);
     await userEvent.click(within(menu).getByRole("button", { name: "메뉴 닫기" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "메뉴 열기" })).toHaveAttribute("aria-expanded", "false"));

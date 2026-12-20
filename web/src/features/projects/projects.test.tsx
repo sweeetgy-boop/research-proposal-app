@@ -373,10 +373,10 @@ describe("과제 폴더 (/projects/:id)", () => {
       { route: `/projects/${BETA.id}` },
     );
     expect(await screen.findByText("아직 문서가 없습니다")).toBeInTheDocument();
-    expect(screen.queryByText(/아래 동작으로 문서를 더합니다/)).toBeNull();
+    expect(screen.queryByText(/아래 단추로 엽니다/)).toBeNull();
     plain.unmount();
     open(`/projects/${BETA.id}`); // 사번 계정 — 타당성 검토서 만들기(사번 계정 전용)가 보인다
-    expect(await screen.findByText(/아래 동작으로 문서를 더합니다/)).toBeInTheDocument();
+    expect(await screen.findByText(/아래 단추로 엽니다/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "타당성 검토서 만들기" })).toBeInTheDocument();
   });
 
