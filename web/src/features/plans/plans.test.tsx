@@ -210,6 +210,29 @@ describe("연구계획서 화면", () => {
     await expectNoA11yViolations(container);
   });
 
+  it("연구기간 칸 — 과제 날짜로 앱이 채운 칸 표시, 사람이 고칠 수 있다", async () => {
+    const form: FormOut = {
+      ...FORM,
+      sections: [...FORM.sections, { key: "period", title: "연구기간", kind: "text", required: true, group: "6. 연구추진계획" }],
+    };
+    const base = planDoc();
+    const doc = planDoc({
+      content: {
+        ...base.content,
+        values: { ...base.content.values, period: "2027.01.01 ~ 2027.12.31" },
+        plan: { ...base.content.plan!, from_project: ["period"] },
+      },
+    });
+    mockFetch({ "/v1/docs/d-aaaaaaaaaaaa": { doc }, "/v1/forms": { forms: [form] } });
+    renderWithProviders(<PlanDoc />, { route: "/plans/d-aaaaaaaaaaaa", path: "/plans/:docId" });
+    expect(await screen.findByTestId("from-project-period")).toHaveTextContent("앱이 채운 칸");
+    const input = screen.getByRole("textbox", { name: "연구기간" });
+    expect(input).toHaveAccessibleDescription(/앱이 채운 칸/);
+    expect(input).toHaveValue("2027.01.01 ~ 2027.12.31");
+    expect(input).not.toHaveAttribute("readonly");
+    expect(screen.queryByTestId("from-project-project_title")).toBeNull();
+  });
+
   it("자가 점검 — 참고 점수·빈칸·확정 칸 없음", async () => {
     mockFetch({
       "/v1/docs/d-eeeeeeeeeeee": {

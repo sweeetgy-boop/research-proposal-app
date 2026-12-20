@@ -3,6 +3,8 @@
 - `carry`: 제안서 값(별지 제2호 항목) → 별지 제3호 초기값(`forms.carry_over`). 과제명은 양식이
   "____ 연구" 꼴이라 "…연구"로 끝나는 제목은 끝의 "연구"를 뗀다("연구 연구"가 되지 않게). 서명·날인·
   제출자 칸은 빈칸.
+- `period_text`: 연구기간 칸 — 과제의 착수일·완료예정일이 있으면 "YYYY.MM.DD ~ YYYY.MM.DD"(앱이
+  채운 칸, `PlanInfo.from_project`), 없으면 빈칸. 사람이 고칠 수 있는 칸이다.
 - 선행연구 표·판정사유: 유사과제 엔진 결과(`feasibility.overlap_rows` 의 행) 그대로 — 행을 지어내지
   않는다. 중복성 여부 표시 칸(`overlap_status`)은 양식이 "하나에 서명"하는 칸이라 **늘 빈칸**이고,
   앱이 본 참고 판단은 화면에만.
@@ -23,6 +25,7 @@ from __future__ import annotations
 import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Any
 
 from pydantic import ValidationError
@@ -80,6 +83,8 @@ COOPERATION_HINT = (
 )
 GOAL_HINT = "정량 목표 수치를 넣어 주십시오(예: 단위·기준)."
 TITLE_SUFFIX = "연구"
+# 과제의 착수일·완료예정일에서 앱이 채우는 칸 (6. 연구추진계획 — 연구기간). 사람이 고칠 수 있다.
+PERIOD_KEY = "period"
 
 
 # ── 이어 쓰기 ─────────────────────────────────────────────
@@ -90,6 +95,14 @@ def form_title(title: str) -> str:
     if text.endswith(TITLE_SUFFIX) and len(text) > len(TITLE_SUFFIX):
         return text[: -len(TITLE_SUFFIX)].rstrip()
     return text
+
+
+def period_text(started_on: date | None, due_on: date | None) -> str:
+    """연구기간 칸 값 — 과제 착수일·완료예정일이 모두 있고 순서가 맞으면
+    "YYYY.MM.DD ~ YYYY.MM.DD", 아니면 빈칸(날짜를 짐작하지 않는다)."""
+    if started_on is None or due_on is None or due_on < started_on:
+        return ""
+    return f"{started_on:%Y.%m.%d} ~ {due_on:%Y.%m.%d}"
 
 
 def carry(spec: FormSpec, proposal: Mapping[str, Any]) -> tuple[dict[str, Any], list[str]]:

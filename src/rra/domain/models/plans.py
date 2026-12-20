@@ -218,6 +218,7 @@ class PlanInfo(_Model):
     notices: list[str] = Field(default_factory=list)
     drafted: list[str] = Field(default_factory=list)  # AI 초안이 들어간 항목 key
     carried: list[str] = Field(default_factory=list)  # 제안서에서 옮긴 항목 key
+    from_project: list[str] = Field(default_factory=list)  # 과제 날짜에서 앱이 채운 항목 key
 
 
 # ── 평가 기준 자가 점검 ──────────────────────────────────────

@@ -206,3 +206,27 @@ async def test_out_of_range_scores_are_blank():
     ev = await desk(Scripted(answer)).self_eval("u1", plan, WHO)
     by = {r["key"]: r for r in ev.content["eval"]["rows"]}
     assert by["title"]["score"] is None and by["effect"]["score"] == 8
+
+
+async def test_period_cell_is_filled_from_project_dates():
+    """6. 연구추진계획 — 연구기간 칸: 과제 날짜가 있으면 앱이 채우고 자가 점검에서 점수를 받는다."""
+    d = desk(FakePlansLLM())
+    doc = await d.from_proposal("u1", "r-1", WHO)
+    assert doc.content["values"]["period"] == "2027.01.01 ~ 2028.12.31"
+    assert doc.content["plan"]["from_project"] == ["period"]
+    ev = await d.self_eval("u1", doc, WHO)
+    row = next(r for r in ev.content["eval"]["rows"] if r["key"] == "plan")
+    assert row["empty"] is False and row["score"] is not None and row["basis"] == ["period"]
+    assert not any("비어 있어" in a for a in row["advice"])
+
+
+async def test_period_cell_stays_blank_without_dates():
+    projects = Projects(start=None, due=None)
+    d = desk(FakePlansLLM(), projects=projects)
+    doc = await d.from_proposal("u1", "r-1", WHO)
+    assert doc.content["values"]["period"] == ""
+    assert doc.content["plan"]["from_project"] == []
+    ev = await d.self_eval("u1", doc, WHO)
+    row = next(r for r in ev.content["eval"]["rows"] if r["key"] == "plan")
+    assert row["empty"] is True and row["score"] is None
+    assert any("비어 있어" in a for a in row["advice"])

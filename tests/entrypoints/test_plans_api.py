@@ -168,6 +168,21 @@ async def test_from_proposal_fills_the_plan(client):
     assert all(not row for row in v["budget_total"])
     assert plan["overlap_status"] in ("checked", "failed")
     assert "서명" in " ".join(plan["notices"])
+    # 6. 연구추진계획 — 연구기간: 과제 날짜에서 앱이 채운 칸
+    assert v["period"] == "2027.01.01 ~ 2027.12.31" and plan["from_project"] == ["period"]
+
+
+async def test_period_is_blank_without_dates_and_a_human_edit_is_kept(client):
+    h = await staff(client)
+    _, out = await make_plan(client, h, dates=None)
+    doc = await get_doc(client, h, out["doc"]["doc_id"])
+    assert doc["content"]["values"]["period"] == ""
+    assert doc["content"]["plan"]["from_project"] == []
+    values = {**doc["content"]["values"], "period": "2027.03.01 ~ 2027.12.31"}
+    body = {"base_version": doc["version"], "content": {**doc["content"], "values": values}}
+    r = await client.put(f"/v1/docs/{doc['id']}", headers=h, json=body)
+    assert r.status_code == 200, r.text
+    assert r.json()["doc"]["content"]["values"]["period"] == "2027.03.01 ~ 2027.12.31"
 
 
 async def test_guest_can_continue_their_own_proposal(client):

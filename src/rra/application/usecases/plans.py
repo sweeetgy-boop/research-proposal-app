@@ -213,6 +213,17 @@ class PlanDesk:
         proposal = dict(parsed.values)
         values, carried = rules.carry(self.plan_spec, proposal)
         notices: list[str] = [NOTICE_SIGN]
+        start, due = getattr(project, "started_on", None), getattr(project, "due_on", None)
+        from_project: list[str] = []
+        period = rules.period_text(start, due)
+        period_section = self.plan_spec.section(rules.PERIOD_KEY)
+        if (
+            period
+            and period_section is not None
+            and form_rules.is_empty(period_section, values.get(rules.PERIOD_KEY))
+        ):
+            values[rules.PERIOD_KEY] = period
+            from_project.append(rules.PERIOD_KEY)
 
         rows, weak, status = await self.overlap_rows(req, principal)
         if status == "failed":
@@ -249,7 +260,6 @@ class PlanDesk:
             section = self.plan_spec.section(key)
             if section is not None and form_rules.is_empty(section, values[key]):
                 notices.append(rules.COOPERATION_HINT)
-        start, due = getattr(project, "started_on", None), getattr(project, "due_on", None)
         months = pb.first_year_months(start, due)  # 총괄표·당해연도 금액은 1차년도 기준
         if start is not None and due is not None and months is None:
             notices.append(pb.MONTHS_HINT)
@@ -275,6 +285,7 @@ class PlanDesk:
             notices=notices,
             drafted=drafted,
             carried=carried,
+            from_project=from_project,
         )
         base = {
             "values": values,

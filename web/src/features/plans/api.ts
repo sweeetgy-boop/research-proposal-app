@@ -55,6 +55,8 @@ export interface PlanInfo {
   notices: string[];
   drafted: string[];
   carried: string[];
+  /** 과제의 착수일·완료예정일에서 앱이 채운 칸(연구기간) — 옛 문서에는 없다 */
+  from_project?: string[];
 }
 
 export interface EvalRow {

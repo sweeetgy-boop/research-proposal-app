@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -434,3 +435,18 @@ def test_self_eval_reason_with_invented_org_has_no_score(plan_spec, proposal_spe
     rows, dropped = rules.parse_self_eval(data, plan_spec=plan_spec, grounds=g)
     by = {r.key: r for r in rows}
     assert by["title"].score is None and by["effect"].score == 7 and dropped == 1
+
+
+@pytest.mark.parametrize(
+    ("start", "due", "expected"),
+    [
+        (date(2027, 1, 1), date(2028, 12, 31), "2027.01.01 ~ 2028.12.31"),
+        (date(2027, 3, 2), date(2027, 3, 2), "2027.03.02 ~ 2027.03.02"),
+        (date(2027, 3, 2), date(2027, 3, 1), ""),  # 순서가 거꾸로면 짐작하지 않는다
+        (None, date(2027, 12, 31), ""),
+        (date(2027, 1, 1), None, ""),
+        (None, None, ""),
+    ],
+)
+def test_period_text_from_project_dates(start, due, expected):
+    assert rules.period_text(start, due) == expected
