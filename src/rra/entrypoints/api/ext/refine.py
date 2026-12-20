@@ -55,7 +55,7 @@ RENDER_FAILED = "한글 파일을 만들지 못했습니다. 잠시 뒤 다시 �
 BROKEN = "다듬는 문서의 내용을 읽을 수 없습니다."
 
 
-class DecisionsIn(BaseModel):
+class RefineDecisionsIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     base_version: int = Field(ge=1)
@@ -188,7 +188,9 @@ def register(app, ctx) -> None:
         return _view(owner, doc)
 
     @app.put(f"{base}/{{doc_id}}/decisions")
-    async def decide_route(request: Request, doc_id: str, body: DecisionsIn) -> dict[str, Any]:
+    async def decide_route(
+        request: Request, doc_id: str, body: RefineDecisionsIn
+    ) -> dict[str, Any]:
         owner, doc = _own(request, doc_id)
         _content(doc)
         try:
