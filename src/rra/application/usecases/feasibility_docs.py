@@ -140,10 +140,17 @@ class FeasibilityDesk:
         except form_rules.FormValueError:
             raise NotAnUpload(doc.id) from None
         not_found = [k for k in raw.get("not_found") or [] if self.proposal_spec.section(str(k))]
+        stored = raw.get("unclear") if isinstance(raw.get("unclear"), dict) else {}
+        unclear = {
+            str(k): str(v)
+            for k, v in stored.items()
+            if self.proposal_spec.section(str(k)) and v in pv.UNCLEAR_LABELS
+        }
         return ParsedProposal(
             origin="upload",
             values=values,
             not_found=not_found,
+            unclear=unclear,
             title=pv.item_text(values, "title"),
             truncated=bool(raw.get("truncated")),
         )

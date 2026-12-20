@@ -97,3 +97,13 @@ async def test_blank_form_reads_as_empty(reader, spec):
 
     got = await reader(proposal_hwpx(BLANK_FORM))
     assert not pv.has_body(spec, got.values)
+
+
+async def test_double_mark_in_file_is_unclear_not_a_failure(reader):
+    lines = [
+        ln.replace("기초연구(   )", "기초연구( ○ )") if ln.startswith("다. 과제유형") else ln
+        for ln in PROPOSAL_LINES
+    ]
+    got = await reader(proposal_hwpx(lines))
+    assert got.values["task_type"] == [] and got.unclear == {"task_type": "multiple_marks"}
+    assert got.values["method"] == ["현장 조사 뒤 시험 구간에 센서를 둔다."]

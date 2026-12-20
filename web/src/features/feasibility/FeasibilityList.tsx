@@ -130,6 +130,15 @@ function UploadPreview({ out }: { out: UploadOut }) {
           찾지 못한 항목(빈칸으로 둡니다): {out.not_found.join(", ")}
         </p>
       )}
+      {(out.unclear ?? []).length > 0 && (
+        <ul className="space-y-0.5 font-medium text-apricot-foreground" data-testid="unclear" aria-label="확인 필요">
+          {(out.unclear ?? []).map((u) => (
+            <li key={u.key}>
+              확인 필요: {u.title} — {u.reason}
+            </li>
+          ))}
+        </ul>
+      )}
       {out.truncated && (
         <p className="text-muted-foreground">
           글이 길어 뒷부분은 읽지 않았습니다.

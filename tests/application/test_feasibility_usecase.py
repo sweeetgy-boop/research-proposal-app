@@ -351,3 +351,52 @@ async def test_reproduced_grade_leak_is_closed_in_review_and_self_check(forms):
         out = await reviewer(forms, llm).review(proposal, request=request(), self_check=self_check)
         texts = [o.text for o in out.review.advice] + [o.text for o in out.self_check().advice]
         assert leak not in texts
+
+
+async def test_proposal_values_passes_unclear_items(forms):
+    class ManyRuns(Runs):
+        async def get_draft(self, user, run_id):
+            view = await super().get_draft(user, run_id)
+            view.sections = [
+                Section(key="title", sentences=[Sentence(text="제목")]),
+                Section(key="method", sentences=[Sentence(text=f"문장 {i}.") for i in range(401)]),
+                Section(key="objective", sentences=[Sentence(text="목적.")]),
+            ]
+            return view
+
+    got = await ProposalValues(ManyRuns(), forms["bylaw_annex02"])("u", "r1")
+    assert got.unclear == {"method": "bad_value"} and got.values["method"] == []
+    assert got.values["objective"] == ["목적."]
+
+
+def test_stored_unclear_codes_are_filtered_when_reread(forms):
+    from rra.application.usecases.feasibility_docs import FeasibilityDesk
+    from rra.domain.models.project import WorkDoc
+
+    desk = FeasibilityDesk(
+        projects=None,
+        reviewer=None,
+        proposal_values=None,
+        read_hwpx=None,
+        review_spec=forms["standard_annex02"],
+        proposal_spec=forms["bylaw_annex02"],
+        settings=None,
+    )
+    doc = WorkDoc(
+        id="d-aaaaaaaaaaaa",
+        user="u",
+        kind="feasibility_review",
+        form_id="standard_annex02",
+        content={
+            "upload": {
+                "values": {"method": ["방법."]},
+                "not_found": [],
+                "unclear": {
+                    "task_type": "multiple_marks",
+                    "objective": "<b>evil</b>",  # 모르는 코드
+                    "no_such_item": "bad_value",  # 서식에 없는 항목
+                },
+            }
+        },
+    )
+    assert desk.uploaded(doc).unclear == {"task_type": "multiple_marks"}

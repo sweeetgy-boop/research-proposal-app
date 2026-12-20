@@ -34,6 +34,10 @@ class ParsedProposal(BaseModel):
     origin: ProposalOrigin
     values: dict[str, Any] = Field(default_factory=dict)
     not_found: list[str] = Field(default_factory=list)
+    # 확인 필요 — 제목은 찾았는데 값 꼴이 맞지 않아 **그 칸만 비운** 항목 {key: 사유 코드}.
+    # multiple_marks(하나만 고르는 칸에 표시가 둘 이상) | bad_value(그 밖). 화면 문구는
+    # `domain/rules/proposal_values.UNCLEAR_LABELS`. not_found 와 겹치지 않는다.
+    unclear: dict[str, str] = Field(default_factory=dict)
     title: str = ""  # 연구과제명 (values["title"] 과 같다 — 목록·문서 제목용)
     run_id: str | None = None  # origin=run 일 때 그 제안서 번호 (화면에 보이지 않는다)
     version: int | None = None  # origin=run 일 때 읽은 초안 버전
