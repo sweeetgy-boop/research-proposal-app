@@ -29,7 +29,8 @@ class FakeFeasibilityLLM:
         json_mode: bool = False,
     ) -> str:
         self.calls += 1
-        return json.dumps(answer(prompt), ensure_ascii=False)
+        grade = "등급은 매기지 않습니다" not in system  # 자가 점검 지시문이면 등급 없음
+        return json.dumps(answer(prompt, grade=grade), ensure_ascii=False)
 
 
 def _first(filled: list[str], *keys: str) -> list[str]:
@@ -39,7 +40,7 @@ def _first(filled: list[str], *keys: str) -> list[str]:
     return filled[:1]
 
 
-def answer(prompt: str) -> dict:
+def answer(prompt: str, *, grade: bool = True) -> dict:
     filled = [k for k, text in _ITEM.findall(prompt) if text.strip()]
     rows = _ROW.findall(prompt)
     flagged = [r for r, blocking, similar in rows if blocking == "예" or similar == "예"]
@@ -74,14 +75,6 @@ def answer(prompt: str) -> dict:
                 "reason": "연구목적과 연구내용의 범위가 제안 사유에 맞게 정해져 있음.",
                 "basis": _first(filled, "objective", "method"),
             },
-            "overlap": {
-                "verdict": "partly" if flagged else "met",
-                "reason": "유사과제 검색 결과의 확인 필요 과제와 대상·방법의 차이를 확인해야 함."
-                if flagged
-                else "유사과제 검색에서 확인이 필요한 과제가 없음.",
-                "basis": [] if flagged or not need else need,
-                "rows": flagged[:2],
-            },
             "method": {
                 "verdict": "partly" if method else "unknown",
                 "reason": "연구 방법이 단계별로 적혀 있으나 검증 방법을 더 구체화할 필요가 있음.",
@@ -113,4 +106,6 @@ def answer(prompt: str) -> dict:
         if method or need
         else [],
     }
+    if not grade:  # 자가 점검 지시문 — 등급 칸을 내지 않는다
+        out.pop("grade", None)
     return out

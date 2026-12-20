@@ -79,3 +79,13 @@ XXE_SECTION = (
     '<sec xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph">'
     "<hp:p><hp:run><hp:t>가. 연구과제명 : &leak;</hp:t></hp:run></hp:p></sec>"
 ).encode()
+
+
+def zip_slip() -> bytes:
+    """zip 안 경로가 바깥을 가리키는 파일 — 펼치기 전에 거절해야 한다."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(zipfile.ZipInfo("mimetype"), b"application/hwp+zip")
+        zf.writestr("../../outside.xml", b"<sec/>")
+        zf.writestr("Contents/section0.xml", b"<sec/>")
+    return buf.getvalue()

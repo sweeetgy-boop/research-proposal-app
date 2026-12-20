@@ -137,7 +137,11 @@ async def test_ai_opinions_are_checked_before_they_are_kept(forms):
     assert [r.key for r in review.criteria] == ["scope", "overlap", "method", "practical"]
     by_key = {r.key: r for r in review.criteria}
     assert by_key["method"].verdict == "unknown" and by_key["method"].reason == ""  # 버림
-    assert by_key["overlap"].rows == ["own:a"]
+    # '중복 여부' 는 엔진 결과로 — AI 가 "partly" 를 써도 엔진의 확인 필요 행으로 정한다
+    assert by_key["overlap"].verdict == "needs_check" and by_key["overlap"].rows == [
+        "own:a",
+        "ntis:b",
+    ]
     assert review.suggested_grade == "B" and review.grade_reason
     assert review.ai.status == "ok" and review.ai.dropped == 3
     assert any("3개를 뺐습니다" in n for n in review.notices)
@@ -169,8 +173,8 @@ async def test_ai_failure_fills_only_what_rules_can(forms):
     assert review.necessity == [] and review.rd_cost == [] and review.suggested_grade is None
     assert any(n.startswith("AI 검토 의견을 받지 못했습니다") for n in review.notices)
     by_key = {r.key: r for r in review.criteria}
-    assert [r.verdict for r in review.criteria] == ["unknown"] * 4
-    assert by_key["overlap"].reason.startswith("유사과제 검색 결과 3건")  # 엔진 결과 요약
+    assert [r.verdict for r in review.criteria] == ["unknown", "needs_check", "unknown", "unknown"]
+    assert by_key["overlap"].reason.startswith("유사과제 검색 결과 3건")  # 엔진 결과(규칙)
     assert by_key["scope"].reason == ""
     values = out.values
     assert values["project_title"] == "시험 배수 개선 연구"
@@ -269,3 +273,68 @@ async def test_read_hwpx_entry_checks_before_spawning_a_parser():
         assert err.value.code == code
     assert reader.seen == []
     assert (await entry(b"PK\x03\x04rest")).origin == "upload"
+
+
+# ── 자가 점검·빈 제안서·초안 전 ─────────────────────────
+async def test_self_check_uses_its_own_prompt_and_drops_grade_talk(forms):
+    answer = dict(GOOD) | {
+        "advice": [
+            {"text": "B등급 수준이라 보완이 필요함.", "basis": ["method"]},
+            {"text": "방법을 구체화하면 좋음.", "basis": ["method"]},
+        ]
+    }
+    llm = FakeLLM([json.dumps(answer, ensure_ascii=False)])
+    rv = FeasibilityReviewer(
+        ask=ArgonFirst(None, llm),
+        system="검토서 지시문",
+        self_check_system="자가 점검 지시문",
+        proposal_spec=forms["bylaw_annex02"],
+        review_spec=forms["standard_annex02"],
+        overlap=Engine(),
+    )
+    out = await rv.review(parsed(forms), request=request(), self_check=True)
+    assert llm.systems == ["자가 점검 지시문"]
+    assert out.review.suggested_grade is None  # 등급 칸을 읽지 않는다
+    check = out.self_check()
+    assert [o.text for o in check.advice if "B등급" in o.text] == []
+    assert "방법을 구체화하면 좋음." in [o.text for o in check.advice]
+
+
+async def test_no_body_means_no_ai_call(forms):
+    llm = FakeLLM([json.dumps(GOOD, ensure_ascii=False)])
+    title_only = parsed(forms).model_copy(
+        update={
+            "values": form_rules.normalize(
+                forms["bylaw_annex02"], {"title": "제목만", "department": "시험연구처"}
+            )
+        }
+    )
+    out = await reviewer(forms, llm).review(title_only, request=request())
+    assert llm.calls == [] and out.review.ai.status == "skipped"
+    assert out.review.suggested_grade is None
+    assert [c.status for c in out.review.required] == ["missing"] * 6
+
+
+class NotReadyRuns(Runs):
+    def __init__(self, status: str, sections=None):
+        self.status, self.sections = status, sections
+
+    async def get_draft(self, user, run_id):
+        view = await super().get_draft(user, run_id)
+        view.state = type("S", (), {"status": self.status})()
+        if self.sections is not None:
+            view.sections = self.sections
+        return view
+
+
+async def test_proposal_values_refuses_proposals_without_a_draft(forms):
+    from rra.application.usecases.proposal_values import ProposalNotReady
+
+    for status in ("queued", "running", "failed", "invalid", "interrupted"):
+        with pytest.raises(ProposalNotReady):
+            await ProposalValues(NotReadyRuns(status), forms["bylaw_annex02"])("u", "r1")
+    title_only = [Section(key="title", sentences=[Sentence(text="제목만")])]
+    with pytest.raises(ProposalNotReady):
+        await ProposalValues(NotReadyRuns("drafted", title_only), forms["bylaw_annex02"])("u", "r1")
+    ok = await ProposalValues(NotReadyRuns("editing"), forms["bylaw_annex02"])("u", "r1")
+    assert ok.title == "입구 시험 과제"

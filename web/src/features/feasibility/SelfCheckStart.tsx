@@ -5,6 +5,7 @@ import { ArrowLeft, ClipboardCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Eyebrow } from "@/components/ui/eyebrow";
 import { ProblemBanner } from "@/components/ProblemBanner";
+import { AiCancelledNote, AiWaiting } from "@/components/AiWaiting";
 import { useProject } from "@/features/projects/api";
 import { projectTitle } from "@/features/projects/model";
 import { cn } from "@/lib/utils";
@@ -57,18 +58,23 @@ export default function SelfCheckStart() {
         ) : (
           <Button
             type="button"
-            disabled={start.isPending}
+            disabled={start.pending}
             onClick={() =>
-              start.mutate(runId, {
-                onSuccess: (out) =>
-                  navigate(`/feasibility/${out.doc.doc_id}`, { replace: true }),
-              })
+              void start
+                .run(runId)
+                .then(
+                  (out) =>
+                    out &&
+                    navigate(`/feasibility/${out.doc.doc_id}`, { replace: true }),
+                )
             }
           >
             <ClipboardCheck aria-hidden="true" />
-            {start.isPending ? "점검하는 중…" : "점검 시작"}
+            {start.pending ? "점검하는 중…" : "점검 시작"}
           </Button>
         )}
+        <AiWaiting pending={start.pending} elapsed={start.elapsed} onCancel={start.cancel} what="자가 점검" />
+        <AiCancelledNote show={start.cancelled} />
         <ProblemBanner error={start.error} />
       </section>
     </div>

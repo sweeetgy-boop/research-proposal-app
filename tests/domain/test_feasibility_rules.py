@@ -225,15 +225,42 @@ def test_row_references_are_checked_against_the_overlap_table(spec):
         full(spec),
         rows=rows,
         criteria={
-            "overlap": {"verdict": "partly", "reason": "확인 필요 과제가 있음.", "rows": ["S1"]},
+            # '중복 여부' 는 AI 가 써도 받지 않는다 — 엔진 결과로만 (overlap_criterion)
+            "overlap": {"verdict": "met", "reason": "중복되는 과제가 없음.", "rows": ["S1"]},
+            "practical": {"verdict": "partly", "reason": "확인 필요 과제가 있음.", "rows": ["S1"]},
             "scope": {"verdict": "met", "reason": "범위가 맞음.", "rows": ["S9"]},  # 없는 행
             "method": {"verdict": "great", "reason": "방법이 있음.", "basis": ["method"]},
         },
     )
-    assert out.criteria["overlap"].rows == ["own:a"]  # 행 번호 → 엔진 결과의 문서 (화면은 제목)
+    assert "overlap" not in out.criteria
+    assert out.criteria["practical"].rows == ["own:a"]  # 행 번호 → 엔진 결과의 문서 (화면은 제목)
     assert "scope" not in out.criteria
     assert out.criteria["method"].verdict == "unknown"  # 모르는 판단 값은 판단 보류
+    method = _ai(
+        spec,
+        full(spec),
+        criteria={"method": {"verdict": "no_overlap", "reason": "방법.", "basis": ["method"]}},
+    )
+    assert method.criteria["method"].verdict == "unknown"  # 중복 전용 판단 값은 AI 가 쓸 수 없다
     assert out.dropped == 1
+
+
+def test_overlap_criterion_comes_only_from_the_engine():
+    blocking = rules.overlap_rows([alert("own:a", blocking=True), alert("own:b")], {"own:b"})
+    row = rules.overlap_criterion(blocking, "checked")
+    assert (row.verdict, row.verdict_label) == ("needs_check", "확인 필요")
+    assert row.rows == ["own:a", "own:b"]
+    assert (
+        row.reason == "유사과제 검색 결과 2건 가운데 확인이 필요한 과제 1건, 유사함으로 본 과제 1건"
+    )
+    similar = rules.overlap_criterion(rules.overlap_rows([alert("own:b")], {"own:b"}), "checked")
+    assert (similar.verdict, similar.verdict_label) == ("partial_overlap", "일부 겹침")
+    clear = rules.overlap_criterion(rules.overlap_rows([alert("own:c")], set()), "checked")
+    assert (clear.verdict, clear.verdict_label) == ("no_overlap", "확인된 유사 과제 없음")
+    assert clear.rows == []
+    for status in ("failed", "skipped"):
+        none = rules.overlap_criterion(blocking, status)
+        assert none.verdict == "unknown" and none.rows == []
 
 
 def test_no_budget_means_no_cost_opinions(spec):
@@ -321,3 +348,117 @@ def test_self_check_view_never_carries_grade_fields():
         dumped = view.model_dump(mode="json")
         assert not GRADE_KEYS & _keys(dumped)
     assert rules.self_check_view(inputs[1]).notices == ["안내"]  # 나머지 내용은 그대로
+
+
+# ── 등급을 가리키는 글 ──────────────────────────────────
+@pytest.mark.parametrize(
+    "text",
+    [
+        "B등급 수준의 제안임.",
+        "A 등급으로 볼 만함.",
+        "등급은 C 로 보임.",
+        "등급: A",
+        "A·B·C 가운데 B 에 가까움.",
+        "참고 등급을 높게 줄 수 있음.",
+    ],
+)
+def test_grade_talk_is_recognised(text):
+    assert rules.mentions_grade(text)
+
+
+@pytest.mark.parametrize(
+    "text", ["배수 개선이 필요함.", "B-1 구간을 시험함.", "보안 수준이 높음.", "ABC 분석"]
+)
+def test_plain_text_is_not_grade_talk(text):
+    assert not rules.mentions_grade(text)
+
+
+def test_grade_talk_is_dropped_outside_the_grade_reason(spec):
+    out = _ai(
+        spec,
+        full(spec),
+        necessity=[{"text": "B등급 수준으로 필요함.", "basis": ["tech_importance"]}],
+        advice=[{"text": "등급은 A 로 올릴 수 있음.", "basis": ["method"]}],
+        criteria={"scope": {"verdict": "met", "reason": "A등급 범위임.", "basis": ["objective"]}},
+        grade={"value": "B", "reason": "B등급 — 세부 검토가 필요함.", "basis": ["method"]},
+    )
+    assert out.necessity == [] and out.advice == [] and "scope" not in out.criteria
+    assert out.grade == "B" and out.grade_reason.startswith("B등급")  # 등급 사유만 등급을 말한다
+    no_grade = rules.parse_ai(
+        {"grade": {"value": "A", "reason": "필요함.", "basis": ["method"]}},
+        spec=spec,
+        proposal=full(spec),
+        rows=[],
+        want_grade=False,
+    )
+    assert no_grade.grade is None and no_grade.dropped == 0  # 자가 점검은 등급 칸을 읽지 않는다
+
+
+def test_self_check_view_scrubs_grade_talk():
+    review = FeasibilityReview(
+        origin="run",
+        suggested_grade="B",
+        criteria=[
+            rules.CriterionRow(key="scope", label="x", verdict="met", reason="B등급 수준."),
+            rules.CriterionRow(key="method", label="y", verdict="partly", reason="방법이 있음."),
+        ],
+        advice=[Opinion(text="A등급을 받으려면 고침."), Opinion(text="방법을 밝힘.")],
+        necessity=[Opinion(text="등급은 C 로 봄.")],
+        notices=["참고 등급 안내", "보통 안내"],
+    )
+    view = rules.self_check_view(review)
+    assert [o.text for o in view.advice] == ["방법을 밝힘."] and view.necessity == []
+    assert view.criteria[0].reason == "" and view.criteria[0].verdict == "unknown"
+    assert view.criteria[1].reason == "방법이 있음."
+    assert view.notices == ["보통 안내"]
+
+
+# ── 근거가 될 수 없는 항목·섞인 근거 ─────────────────────
+def test_title_or_department_alone_is_not_evidence(spec):
+    out = _ai(
+        spec,
+        full(spec),
+        necessity=[
+            {"text": "과제명이 좋음.", "basis": ["title"]},
+            {"text": "부서가 맞음.", "basis": ["department", "title"]},
+            {"text": "필요함.", "basis": ["title", "tech_importance"]},
+        ],
+        grade={"value": "A", "reason": "제목이 분명함.", "basis": ["title"]},
+    )
+    assert [o.text for o in out.necessity] == ["필요함."]
+    assert out.necessity[0].basis == ["tech_importance"]  # 제목은 근거 목록에서도 뺀다
+    assert out.grade is None
+
+
+def test_one_unknown_basis_key_drops_the_whole_opinion(spec):
+    out = _ai(
+        spec,
+        full(spec),
+        necessity=[
+            {"text": "섞인 근거.", "basis": ["tech_importance", "not_a_form_item"]},
+            {"text": "맞는 근거.", "basis": ["tech_importance", "method"]},
+        ],
+    )
+    assert [o.text for o in out.necessity] == ["맞는 근거."] and out.dropped == 1
+
+
+# ── 다시 검토할 때 사람이 고친 칸 ────────────────────────
+def test_keep_human_edits(review_spec):
+    generated = form_rules.normalize(
+        review_spec, {"project_title": "옛 제목", "necessity": ["옛 의견."]}
+    )
+    current = dict(generated) | {
+        "necessity": ["검토자가 고친 의견."],
+        "reviewer": "검토 담당",
+        "result_reason": ["검토자 사유."],
+    }
+    fresh = form_rules.normalize(
+        review_spec, {"project_title": "새 제목", "necessity": ["새 의견."], "grade": "A"}
+    )
+    out = rules.keep_human_edits(review_spec, generated=generated, current=current, fresh=fresh)
+    assert out["project_title"] == "새 제목"  # 손대지 않은 앱 칸은 새로
+    assert out["necessity"] == ["검토자가 고친 의견."]  # 사람이 고친 칸은 그대로
+    assert out["reviewer"] == "검토 담당" and out["result_reason"] == ["검토자 사유."]
+    assert out["grade"] == ""
+    legacy = rules.keep_human_edits(review_spec, generated=None, current=current, fresh=fresh)
+    assert legacy["necessity"] == ["새 의견."] and legacy["reviewer"] == "검토 담당"

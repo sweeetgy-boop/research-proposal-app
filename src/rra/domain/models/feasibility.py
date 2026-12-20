@@ -33,12 +33,21 @@ CRITERIA: tuple[tuple[str, str], ...] = (
 )
 CRITERIA_BASIS = "세칙 제14조①"
 
-Verdict = Literal["met", "partly", "not_met", "unknown"]
+# met·partly·not_met·unknown = AI 참고 판단(1·3·4호).
+# needs_check·partial_overlap·no_overlap = '중복 여부'(2호) 전용 — 유사과제 엔진 결과로만 정한다
+# (규칙, AI 가 쓰지 않는다)
+Verdict = Literal[
+    "met", "partly", "not_met", "unknown", "needs_check", "partial_overlap", "no_overlap"
+]
+AI_VERDICTS: frozenset[str] = frozenset({"met", "partly", "not_met", "unknown"})
 VERDICT_LABELS: dict[str, str] = {
     "met": "충족",
     "partly": "일부 충족",
     "not_met": "미흡",
     "unknown": "판단 보류",
+    "needs_check": "확인 필요",
+    "partial_overlap": "일부 겹침",
+    "no_overlap": "확인된 유사 과제 없음",
 }
 
 RequiredKey = Literal["method", "content", "necessity", "utilization", "effects", "budget"]

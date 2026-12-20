@@ -291,3 +291,124 @@ async def test_upload_refuses_non_hwpx_and_guests(client):
     assert r.status_code == 404  # 남의 과제·없는 과제
     run_doc = await client.post("/v1/feasibility/ai/review", headers=h, json={"run_id": "r-x"})
     assert run_doc.status_code == 404
+
+
+# ── 검토 지적 보완 ──────────────────────────────────────
+async def test_proposal_without_a_draft_is_409(tmp_path):
+    app = app_with(tmp_path)
+    async with client_for(app) as c:
+        h = await staff(c)
+        rid = await new_run(c, h)
+        runs = app.state.api_context.runs
+        owner = runs.find_owner(rid)
+        state = runs.store.load_state(owner, rid)
+        state.status = "running"  # 초안 전 (생성 중)
+        runs.store.save_state(state)
+        for path in ("/v1/feasibility/ai/review", "/v1/feasibility/ai/self-check"):
+            r = await c.post(path, headers=h, json={"run_id": rid})
+            assert r.status_code == 409 and "초안이 아직 없습니다" in r.json()["detail"]
+        assert (await c.get("/v1/feasibility", headers=h)).json()["docs"] == []
+
+
+async def test_self_check_never_carries_grade_text(client):
+    h = await staff(client)
+    rid = await new_run(client, h)
+    out = (
+        await client.post("/v1/feasibility/ai/self-check", headers=h, json={"run_id": rid})
+    ).json()
+    texts = [o["text"] for key in ("necessity", "rd_cost", "advice") for o in out["check"][key]]
+    texts += [c["reason"] for c in out["check"]["criteria"]]
+    assert not any(rules_mentions_grade(t) for t in texts)
+
+
+def rules_mentions_grade(text: str) -> bool:
+    from rra.domain.rules.feasibility import mentions_grade
+
+    return mentions_grade(text)
+
+
+async def test_overlap_criterion_follows_the_engine(client):
+    h = await staff(client)
+    rid = await new_run(client, h)
+    review = (
+        await client.post("/v1/feasibility/ai/review", headers=h, json={"run_id": rid})
+    ).json()["review"]
+    row = next(c for c in review["criteria"] if c["key"] == "overlap")
+    flagged = [r["doc_id"] for r in review["overlap"] if r["blocking"] or r["similar"]]
+    assert row["rows"] == flagged
+    if any(r["blocking"] for r in review["overlap"]):
+        assert row["verdict"] == "needs_check"
+    elif flagged:
+        assert row["verdict"] == "partial_overlap"
+    else:
+        assert row["verdict"] == "no_overlap"
+
+
+async def test_admin_cannot_attach_a_review_to_another_owners_project(tmp_path):
+    app = app_with(tmp_path)
+    async with client_for(app) as a, client_for(app) as b:
+        ha, hb = await staff(a, "E2E-0001"), await staff(b, "E2E-0002")
+        rid = await new_run(a, ha)
+        other = (await b.post("/v1/projects", headers=hb, json={"title": "다른 사람 과제"})).json()
+        r = await a.post(
+            "/v1/feasibility/ai/review",
+            headers=AUTH,
+            json={"run_id": rid, "project_id": other["project"]["id"]},
+        )
+        assert r.status_code == 422 and r.json()["detail"] == "제안서와 과제의 주인이 다릅니다."
+
+
+async def test_upload_review_keeps_human_edits_and_project(client):
+    h = await staff(client)
+    pid = (await client.post("/v1/projects", headers=h, json={"title": "시험 과제"})).json()[
+        "project"
+    ]["id"]
+    other = (await client.post("/v1/projects", headers=h, json={"title": "다른 과제"})).json()[
+        "project"
+    ]["id"]
+    up = await client.post(
+        f"/v1/feasibility/files?project_id={pid}",
+        headers={**h, "content-type": "application/octet-stream"},
+        content=proposal_hwpx(),
+    )
+    doc_id = up.json()["doc"]["doc_id"]
+    r = await client.post(
+        "/v1/feasibility/ai/review", headers=h, json={"upload_doc_id": doc_id, "project_id": other}
+    )
+    assert r.status_code == 422  # 올린 문서의 과제와 다르다 — 소리 없이 무시하지 않는다
+    r = await client.post(
+        "/v1/feasibility/ai/review", headers=h, json={"upload_doc_id": doc_id, "project_id": pid}
+    )
+    assert r.status_code == 201
+    doc = (await client.get(f"/v1/docs/{doc_id}", headers=h)).json()["doc"]
+    values = doc["content"]["values"]
+    values["reviewer"] = "검토 담당"
+    values["result_reason"] = ["검토자 사유."]
+    values["necessity"] = ["검토자가 고친 의견."]
+    saved = await client.put(
+        f"/v1/docs/{doc_id}",
+        headers=h,
+        json={"base_version": doc["version"], "content": doc["content"]},
+    )
+    assert saved.status_code == 200
+    again = await client.post(
+        "/v1/feasibility/ai/review", headers=h, json={"upload_doc_id": doc_id}
+    )
+    assert again.status_code == 201
+    values = (await client.get(f"/v1/docs/{doc_id}", headers=h)).json()["doc"]["content"]["values"]
+    assert values["reviewer"] == "검토 담당" and values["result_reason"] == ["검토자 사유."]
+    assert values["necessity"] == ["검토자가 고친 의견."]
+    assert values["project_title"] == "시험 배수 개선 연구"  # 앱 칸은 새로 채운다
+
+
+async def test_blank_form_upload_is_refused_without_a_doc(client):
+    from tests.domain.test_proposal_values_rules import BLANK_FORM
+
+    h = await staff(client)
+    r = await client.post(
+        "/v1/feasibility/files",
+        headers={**h, "content-type": "application/octet-stream"},
+        content=proposal_hwpx(BLANK_FORM),
+    )
+    assert r.status_code == 422 and "제안서 항목을 찾지 못했습니다" in r.json()["detail"]
+    assert (await client.get("/v1/feasibility", headers=h)).json()["docs"] == []

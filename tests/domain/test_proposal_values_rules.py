@@ -219,3 +219,71 @@ def test_blank_text_rule():
         assert pv.is_blank_text(blank)
     for text in ("가", "10", "0.5", "1. 첫째", "A"):
         assert not pv.is_blank_text(text)
+
+
+# ── 양식 안내 글·빈 양식·같은 제목 ───────────────────────
+BLANK_FORM = [
+    "연구과제 제안서",
+    "1. 연구개요",
+    "가. 연구과제명 :",
+    "나. 소요예산(추정액) : 예산과목 금액 : 천원",
+    "다. 과제유형(해당사항에 체크) : 기초연구(    ), 응용연구(    ), 개발연구(    )",
+    "2. 연구배경 및 목적(제안사유)",
+    "가. 연구배경 및 필요성",
+    "(1) 정책적 중요도",
+    "(2) 기술적 중요도",
+    "(3) 공사 경영전략과의 정합성 등(공사 중장기 전략경영과 연계하여 작성)",
+    "- 전략방향 :",
+    "- 전략과제 :",
+    "나. 연구목적",
+    "다. 연구 방법 및 주요내용",
+    "3. 기대효과",
+    "※ 안내",
+    "가. 경영혁신 측면",
+    "나. 기술혁신 측면",
+    "다. 대외위상 측면",
+    "4. 연구결과 활용계획",
+    "가. 중장기 전략 및 주요업무계획 반영 (       )",
+    "실용화 계획 : 구체적으로 작성(필요시 별지 추가)",
+    "5. 특이사항 :",
+    "제안일자",
+    "20 . . .",
+]
+
+
+def test_blank_form_has_no_body_and_misses_all_six(spec):
+    from rra.domain.rules import feasibility
+
+    values, not_found = pv.from_lines(spec, BLANK_FORM)
+    assert values["utilization"] == []  # 안내 글은 내용이 아니다
+    assert values["strategy_alignment"] == []
+    assert not pv.has_body(spec, values)
+    checks = feasibility.required_checks(spec, values)
+    assert [c.status for c in checks] == ["missing"] * 6
+
+
+def test_guidance_is_scrubbed_but_real_text_kept():
+    assert pv.scrub_guidance("구체적으로 작성(필요시 별지 추가)") == ""
+    assert pv.scrub_guidance("현장 적용 (필요시 별지 추가)") == "현장 적용"
+    assert pv.scrub_guidance("시설 점검 계획에 넣는다.") == "시설 점검 계획에 넣는다."
+
+
+def test_same_title_twice_keeps_the_first(spec):
+    values, _ = pv.from_lines(
+        spec,
+        [
+            "나. 연구목적",
+            "첫 목적.",
+            "다. 연구 방법 및 주요내용",
+            "방법.",
+            "나. 연구목적",
+            "둘째 목적.",
+        ],
+    )
+    assert values["objective"] == ["첫 목적."]
+    assert values["method"] == ["방법."]  # 두 번째 제목 뒤 글은 어느 항목에도 들지 않는다
+
+
+def test_has_body_ignores_title_and_department(spec):
+    assert not pv.has_body(spec, {"title": "제목만", "department": "시험연구처"})
+    assert pv.has_body(spec, {"title": "제목", "method": ["방법."]})

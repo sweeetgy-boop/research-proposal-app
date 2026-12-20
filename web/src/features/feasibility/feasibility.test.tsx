@@ -21,7 +21,9 @@ import {
   rowTitles,
   selfCheckPath,
   toValue,
+  verdictTone,
 } from "./model";
+import SelfCheckStart from "./SelfCheckStart";
 
 const RUN_ID = "20261201090000-abcd1234";
 const PROJECT: ProjectRef = {
@@ -80,9 +82,9 @@ const BODY: ReviewBody = {
     {
       key: "overlap",
       label: "추진하였거나 추진 중인 연구과제와의 중복 여부",
-      verdict: "partly",
-      verdict_label: "일부 충족",
-      reason: "확인 필요 과제가 있음.",
+      verdict: "needs_check",
+      verdict_label: "확인 필요",
+      reason: "유사과제 검색 결과 1건 가운데 확인이 필요한 과제 1건, 유사함으로 본 과제 0건",
       basis: [],
       basis_titles: [],
       rows: ["own:secret-1"],
@@ -399,5 +401,35 @@ describe("자가 점검 화면", () => {
       "필요한 예산",
     );
     expect(screen.queryByTestId("feas-form")).toBeNull(); // 서식 없는 화면 문서
+  });
+});
+
+describe("AI 호출 대기", () => {
+  it("자가 점검 — 경과 초와 [취소], 취소하면 화면은 그대로", async () => {
+    setSession("c1", "staff", "직원");
+    let seen: AbortSignal | null | undefined;
+    mockFetch({
+      "/v1/projects/p-aaaaaaaaaaaa": { project: PROJECT, stages: [] },
+      "/v1/feasibility/ai/self-check": (init?: RequestInit) => {
+        seen = init?.signal;
+        return new Promise(() => undefined); // 응답이 오지 않는다
+      },
+    });
+    renderWithProviders(<SelfCheckStart />, {
+      route: `/feasibility/self-check?project=${PROJECT.id}&run=${RUN_ID}`,
+      path: "/feasibility/self-check",
+    });
+    await userEvent.click(await screen.findByRole("button", { name: "점검 시작" }));
+    expect(await screen.findByText(/응답 기다리는 중 · 경과 \d+초/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "취소" }));
+    expect(seen?.aborted).toBe(true);
+    expect(await screen.findByText(/취소했습니다/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "점검 시작" })).toBeEnabled();
+  });
+
+  it("중복 여부 판단 값의 색", () => {
+    expect(verdictTone("needs_check")).toBe("reviewing");
+    expect(verdictTone("no_overlap")).toBe("done");
+    expect(verdictTone("unknown")).toBe("writing");
   });
 });

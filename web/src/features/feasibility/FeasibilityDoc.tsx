@@ -14,6 +14,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { UntrustedText } from "@/components/UntrustedText";
 import { ProblemBanner } from "@/components/ProblemBanner";
+import { AiCancelledNote, AiWaiting } from "@/components/AiWaiting";
 import { cn } from "@/lib/utils";
 import {
   downloadHwpx,
@@ -310,12 +311,14 @@ function NotReviewed({ doc }: { doc: WorkDocOut }) {
       <ProblemBanner error={start.error} />
       <Button
         type="button"
-        disabled={start.isPending}
-        onClick={() => start.mutate({ upload_doc_id: doc.id })}
+        disabled={start.pending}
+        onClick={() => void start.run({ upload_doc_id: doc.id })}
       >
         <Sparkles aria-hidden="true" />
-        {start.isPending ? "AI가 검토하는 중…" : "AI 검토 시작"}
+        {start.pending ? "AI가 검토하는 중…" : "AI 검토 시작"}
       </Button>
+      <AiWaiting pending={start.pending} elapsed={start.elapsed} onCancel={start.cancel} what="AI 검토" />
+      <AiCancelledNote show={start.cancelled} />
     </section>
   );
 }

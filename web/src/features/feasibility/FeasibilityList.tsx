@@ -18,6 +18,7 @@ import { SkeletonBlock } from "@/components/ui/skeleton";
 import { StatusChip } from "@/components/ui/status-chip";
 import { EmptyState } from "@/components/EmptyState";
 import { ProblemBanner } from "@/components/ProblemBanner";
+import { AiCancelledNote, AiWaiting } from "@/components/AiWaiting";
 import { relativeEdited } from "@/features/home/runView";
 import { useProject } from "@/features/projects/api";
 import { cn } from "@/lib/utils";
@@ -56,11 +57,10 @@ function FromProposal({ projectId }: { projectId: string }) {
     picked || (preset && ready.some((r) => r.run_id === preset) ? preset : "");
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!value || start.isPending) return;
-    start.mutate(
-      { run_id: value, ...(projectId ? { project_id: projectId } : {}) },
-      { onSuccess: (out) => navigate(`/feasibility/${out.doc.doc_id}`) },
-    );
+    if (!value || start.pending) return;
+    void start
+      .run({ run_id: value, ...(projectId ? { project_id: projectId } : {}) })
+      .then((out) => out && navigate(`/feasibility/${out.doc.doc_id}`));
   };
   return (
     <form
@@ -100,9 +100,11 @@ function FromProposal({ projectId }: { projectId: string }) {
         </div>
       )}
       <ProblemBanner error={start.error} />
-      <Button type="submit" disabled={!value || start.isPending}>
+      <AiWaiting pending={start.pending} elapsed={start.elapsed} onCancel={start.cancel} what="AI 검토" />
+      <AiCancelledNote show={start.cancelled} />
+      <Button type="submit" disabled={!value || start.pending}>
         <Sparkles aria-hidden="true" />
-        {start.isPending ? "AI가 검토하는 중…" : "검토서 만들기"}
+        {start.pending ? "AI가 검토하는 중…" : "검토서 만들기"}
       </Button>
     </form>
   );
@@ -192,19 +194,20 @@ function FromFile({ projectId }: { projectId: string }) {
         {out && (
           <Button
             type="button"
-            disabled={start.isPending}
+            disabled={start.pending}
             onClick={() =>
-              start.mutate(
-                { upload_doc_id: out.doc.doc_id },
-                { onSuccess: (r) => navigate(`/feasibility/${r.doc.doc_id}`) },
-              )
+              void start
+                .run({ upload_doc_id: out.doc.doc_id })
+                .then((r) => r && navigate(`/feasibility/${r.doc.doc_id}`))
             }
           >
             <Sparkles aria-hidden="true" />
-            {start.isPending ? "AI가 검토하는 중…" : "AI 검토 시작"}
+            {start.pending ? "AI가 검토하는 중…" : "AI 검토 시작"}
           </Button>
         )}
       </div>
+      <AiWaiting pending={start.pending} elapsed={start.elapsed} onCancel={start.cancel} what="AI 검토" />
+      <AiCancelledNote show={start.cancelled} />
     </form>
   );
 }

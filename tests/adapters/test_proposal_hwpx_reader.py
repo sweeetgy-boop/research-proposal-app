@@ -18,6 +18,7 @@ from tests.fakes_feasibility import (
     proposal_hwpx,
     raw_hwpx,
     zip_bomb,
+    zip_slip,
 )
 
 ROOT_CONFIG = Path(__file__).parents[2] / "config"
@@ -68,6 +69,7 @@ async def test_missing_and_reordered_titles(reader):
         (b"PK\x03\x04 broken zip".ljust(200, b"x"), "not_hwpx"),
         (raw_hwpx(b"<sec/>", mimetype=b"application/zip"), "not_hwpx"),
         (raw_hwpx(XXE_SECTION), "unreadable"),
+        (zip_slip(), "unsafe"),
     ],
 )
 async def test_bad_files_are_refused_without_details(reader, data, code):
@@ -87,3 +89,11 @@ async def test_external_entity_is_never_resolved(spec):
     """외부 엔티티가 든 파일은 파싱 자체가 거절된다(값에 /etc/hosts 내용이 들어갈 길이 없다)."""
     with pytest.raises(ProposalUnreadable):
         await SandboxProposalReader(spec).read(raw_hwpx(XXE_SECTION))
+
+
+async def test_blank_form_reads_as_empty(reader, spec):
+    from rra.domain.rules import proposal_values as pv
+    from tests.domain.test_proposal_values_rules import BLANK_FORM
+
+    got = await reader(proposal_hwpx(BLANK_FORM))
+    assert not pv.has_body(spec, got.values)

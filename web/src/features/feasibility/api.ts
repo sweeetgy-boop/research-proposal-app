@@ -4,11 +4,13 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { rawRequest, request } from "@/api/client";
 import { filenameFromDisposition } from "@/api/endpoints-format";
 import { projectKeys } from "@/features/projects/api";
+import { useAiCall } from "@/lib/useAiCall";
 
 const V = "/v1";
 const enc = encodeURIComponent;
 
-export type Verdict = "met" | "partly" | "not_met" | "unknown";
+/** met·partly·not_met·unknown = AI 참고 판단, needs_check·partial_overlap·no_overlap = '중복 여부'(엔진 결과로만) */
+export type Verdict = "met" | "partly" | "not_met" | "unknown" | "needs_check" | "partial_overlap" | "no_overlap";
 export type Grade = "A" | "B" | "C";
 
 export interface Opinion {
@@ -150,19 +152,21 @@ export interface FormOut {
 
 export const listReviews = () =>
   request<{ docs: FeasDocBrief[] }>(`${V}/feasibility`);
-export const startReview = (body: {
+export interface ReviewStart {
   run_id?: string;
   upload_doc_id?: string;
   project_id?: string;
-}) =>
+}
+/** AI 호출 — signal 로 끊으면 서버도 그 작업을 멈춘다(cancel_on_disconnect, 499) */
+export const startReview = (body: ReviewStart, signal?: AbortSignal) =>
   request<{ doc: FeasDocBrief; review: FeasibilityReview }>(
     `${V}/feasibility/ai/review`,
-    { method: "POST", body },
+    { method: "POST", body, ...(signal ? { signal } : {}) },
   );
-export const startSelfCheck = (runId: string) =>
+export const startSelfCheck = (runId: string, signal?: AbortSignal) =>
   request<{ doc: FeasDocBrief; check: ReviewBody }>(
     `${V}/feasibility/ai/self-check`,
-    { method: "POST", body: { run_id: runId } },
+    { method: "POST", body: { run_id: runId }, ...(signal ? { signal } : {}) },
   );
 export const uploadProposal = (file: Blob, projectId?: string) =>
   request<UploadOut>(
@@ -239,19 +243,22 @@ function useAfterWrite() {
   };
 }
 
+/** AI 검토 — 응답 시간 제한 없이 기다리고 경과 초와 [취소]를 준다(`useAiCall`·`AiWaiting`, ADR 0038) */
 export function useStartReview() {
   const after = useAfterWrite();
-  return useMutation({
-    mutationFn: startReview,
-    onSuccess: (out) => after(out.doc.project?.id),
+  return useAiCall(async (body: ReviewStart, signal: AbortSignal) => {
+    const out = await startReview(body, signal);
+    after(out.doc.project?.id);
+    return out;
   });
 }
 
 export function useStartSelfCheck() {
   const after = useAfterWrite();
-  return useMutation({
-    mutationFn: startSelfCheck,
-    onSuccess: (out) => after(out.doc.project?.id),
+  return useAiCall(async (runId: string, signal: AbortSignal) => {
+    const out = await startSelfCheck(runId, signal);
+    after(out.doc.project?.id);
+    return out;
   });
 }
 

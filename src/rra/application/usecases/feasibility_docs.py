@@ -53,10 +53,6 @@ def _title(prefix: str, proposal_title: str) -> str:
     return text if len(text) <= MAX_TITLE else text[: MAX_TITLE - 1] + "…"
 
 
-def _has_text(parsed: ParsedProposal) -> bool:
-    return any(pv.filled(parsed.values, k) for k in parsed.values if k not in pv.PERSONAL_KEYS)
-
-
 class FeasibilityDesk:
     def __init__(
         self,
@@ -76,10 +72,9 @@ class FeasibilityDesk:
 
     # ── 제안서 읽기 ───────────────────────────────────────
     async def from_run(self, owner: str, run_id: str) -> tuple[ParsedProposal, Any]:
-        """(항목 값, ② 입력). 없는 제안서는 RunNotFound, 글이 없으면 ProposalEmpty."""
+        """(항목 값, ② 입력). 없는 제안서는 RunNotFound, 초안이 없으면 ProposalNotReady
+        (공용 입구 `ProposalValues` 가 판정한다)."""
         parsed = await self.proposal_values(owner, run_id)
-        if not _has_text(parsed):
-            raise ProposalEmpty(run_id)
         return parsed, await self.proposal_values.request(owner, run_id)
 
     def project_for_run(self, owner: str, run_id: str, project_id: str | None) -> str | None:
@@ -103,6 +98,8 @@ class FeasibilityDesk:
             form_id=self.review_spec.id,
             content={
                 "values": outcome.values,
+                # 앱이 채운 값 — 다시 검토할 때 사람이 고친 칸을 가린다
+                "generated": outcome.values,
                 "review": outcome.review.model_dump(mode="json"),
                 "source": {"origin": "run", "run_id": run_id, "version": parsed.version},
             },
@@ -111,7 +108,8 @@ class FeasibilityDesk:
     async def upload(self, owner: str, data: bytes, project_id: str | None = None) -> Created:
         """올린 HWPX → 검토서 문서(검토 전). 읽은 항목과 원문 파일을 둔다. AI 는 부르지 않는다."""
         parsed = await self.read_hwpx(data)
-        if not _has_text(parsed):
+        if not pv.has_body(self.proposal_spec, parsed.values):
+            # 빈 양식·안내 글뿐 — 문서를 만들지 않고 AI 도 부르지 않는다
             raise ProposalEmpty("upload")
         values = rules.form_values(self.review_spec, parsed.values, rows=[], overlap_checked=False)
         doc = self.projects.create_doc(
@@ -122,6 +120,7 @@ class FeasibilityDesk:
             form_id=self.review_spec.id,
             content={
                 "values": values,
+                "generated": values,
                 "review": None,
                 "upload": parsed.model_dump(mode="json"),
                 "source": {"origin": "upload", "file": UPLOAD_FILE},
@@ -153,14 +152,22 @@ class FeasibilityDesk:
         parsed = self.uploaded(doc)
         outcome = await self.reviewer.review(parsed, request=None, principal=principal)
         content = dict(doc.content)
-        content["values"] = outcome.values
+        current = content.get("values") if isinstance(content.get("values"), dict) else {}
+        generated = content.get("generated") if isinstance(content.get("generated"), dict) else None
+        # 사람이 고친 칸(검토자·사유·기타의견 등, 앱 값과 달라진 칸)은 남기고 앱이 채우는 칸만 새로
+        content["values"] = rules.keep_human_edits(
+            self.review_spec, generated=generated, current=current, fresh=outcome.values
+        )
+        content["generated"] = outcome.values
         content["review"] = outcome.review.model_dump(mode="json")
         return self.projects.save_doc(owner, doc.id, base_version=doc.version, content=content).doc
 
     # ── 자가 점검 ─────────────────────────────────────────
     async def self_check(self, owner: str, run_id: str, principal: Principal) -> WorkDoc:
         parsed, req = await self.from_run(owner, run_id)
-        outcome = await self.reviewer.review(parsed, request=req, principal=principal)
+        outcome = await self.reviewer.review(
+            parsed, request=req, principal=principal, self_check=True
+        )
         check = outcome.self_check()
         return self.projects.create_doc(
             owner,

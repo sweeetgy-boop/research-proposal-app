@@ -2,8 +2,10 @@
 
 스위치 `config/feasibility.yaml enabled`. 만드는 것:
 - 제안서 읽기 공용 입구 둘 — `ProposalValues`(앱 제안서 → 별지 제2호 항목 값)·`ReadProposalHwpx`
-  (올린 HWPX → 같은 값, 격리 자식 파서). B2·B6 은 `ctx.services["feasibility"].proposal_values`·
-  `.read_hwpx` 로 같은 인스턴스를 쓸 수 있다.
+  (올린 HWPX → 같은 값, 격리 자식 파서). B2·B6 은 이 기능에 기대지 않고 **자기 조립 확장에서 직접**
+  `ProposalValues(parts.runs, parts.forms["bylaw_annex02"])`·
+  `ReadProposalHwpx(SandboxProposalReader(spec, default_limits(n)), max_bytes=n)` 로 만든다
+  (feasibility 스위치와 무관하게).
 - 유사과제 엔진 — REST ② 와 같은 조립(`build_precheck(judge=True)` + `apply_overlap_switches`)을
   보는 사람의 저장소(`parts.repository(principal)` — 공용 계정은 internal 제외)마다 하나씩.
   판정 기준·검색 방식은 그대로다.
@@ -76,6 +78,7 @@ def build(parts):
     reviewer = FeasibilityReviewer(
         ask=parts.ask("feasibility", fake_llm=fake_llm),
         system=parts.prompts.named("feasibility"),
+        self_check_system=parts.prompts.named("feasibility_self_check"),
         proposal_spec=proposal_spec,
         review_spec=review_spec,
         overlap=overlap,

@@ -7,10 +7,13 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { createRun, expectNoRunWord, loginGuest, loginStaff, mainNav } from "./helpers";
 import { expectNoInternalIds } from "./helpers-text";
 
 const SHOTS = process.env.RRA_FEAS_SHOTS ?? "";
+/** 시험 안에서 만든 가짜 제안서(tests/fakes_feasibility.proposal_hwpx — 지어낸 글) */
+const FIXTURE = fileURLToPath(new URL("./fixtures/feasibility-proposal.hwpx", import.meta.url));
 
 async function shot(page: Page, name: string) {
   if (!SHOTS) return;
@@ -116,4 +119,30 @@ test("공용 계정 — 메뉴에 '제안서 검토' 가 없다", async ({ page 
   await loginGuest(page);
   await expect(mainNav(page).getByRole("link", { name: /내 과제|내 제안서/ })).toBeVisible();
   await expect(mainNav(page).getByRole("link", { name: /제안서 검토/ })).toHaveCount(0);
+});
+
+test("한글 파일 올리기 → 읽은 항목 → AI 검토 → 검토서, 좁은 화면(360px)", async ({ page }) => {
+  test.setTimeout(120_000);
+  await loginStaff(page);
+  await page.goto("/feasibility");
+  await page.getByLabel("제안서 파일").setInputFiles(FIXTURE);
+  await page.getByRole("button", { name: "파일 읽기" }).click();
+  const preview = page.getByLabel("읽은 항목");
+  await expect(preview).toContainText("시험 배수 개선 연구");
+  await expect(page.getByTestId("not-found")).toContainText("전략방향");
+  await page.getByRole("button", { name: "AI 검토 시작" }).click();
+  await expect(page).toHaveURL(/\/feasibility\/d-[a-z0-9]+$/, { timeout: 60_000 });
+  await expect(page.getByTestId("suggested-grade").getByText("참고 제안")).toBeVisible();
+  const overlapRow = page.getByTestId("feas-criteria").getByRole("row").nth(2);
+  await expect(overlapRow).toContainText(/확인 필요|일부 겹침|확인된 유사 과제 없음/); // 엔진 결과로만
+  await expect(page.getByTestId("feas-notices")).toContainText("찾지 못한 항목");
+  await expectNoRunWord(page);
+  await expectNoInternalIds(page);
+
+  await page.setViewportSize({ width: 360, height: 780 });
+  await expect(page.getByTestId("feas-overlap")).toBeVisible();
+  await noOverflow(page);
+  await page.goto("/feasibility");
+  await expect(page.getByRole("heading", { level: 1, name: "제안서 검토" })).toBeVisible();
+  await noOverflow(page);
 });

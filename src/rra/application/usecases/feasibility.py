@@ -30,7 +30,6 @@ from pydantic import ValidationError
 from rra.application.usecases.similar_rows import similar_rows
 from rra.domain.models import OverlapAlert, Principal
 from rra.domain.models.feasibility import (
-    CRITERIA,
     CriterionRow,
     FeasibilityReview,
     FeasibilitySettings,
@@ -57,7 +56,10 @@ NOTICE_AI_FAILED = (
     "AI 검토 의견을 받지 못했습니다({reason}) — 규칙으로 채울 수 있는 항목(과제개요·제안내용·"
     "중복성 표·필수 기재사항 점검)만 채웠습니다."
 )
-NOTICE_DROPPED = "근거를 확인할 수 없거나 제안서에 없는 수치가 든 AI 문장 {n}개를 뺐습니다."
+NOTICE_NO_BODY = "제안서에 본문 항목이 없어 AI 검토를 하지 않았습니다."
+NOTICE_DROPPED = (
+    "근거를 확인할 수 없거나 제안서에 없는 수치가 들었거나 등급을 가리킨 AI 문장 {n}개를 뺐습니다."
+)
 NOTICE_NOT_FOUND = "올린 파일에서 찾지 못한 항목: {names}"
 NOTICE_TRUNCATED = "올린 파일의 글이 길어 뒷부분은 읽지 않았습니다."
 
@@ -81,13 +83,15 @@ class FeasibilityReviewer:
         self,
         *,
         ask: Any,  # ArgonFirst (parts.ask("feasibility"))
-        system: str,  # adapters/llm/prompts/feasibility.md
+        system: str,  # adapters/llm/prompts/feasibility.md (검토서 — 참고 등급을 묻는다)
+        self_check_system: str | None = None,  # feasibility_self_check.md (등급을 묻지 않는다)
         proposal_spec: FormSpec,  # bylaw_annex02
         review_spec: FormSpec,  # standard_annex02
         overlap: OverlapSource | None,
         settings: FeasibilitySettings | None = None,
     ):
         self.ask, self.system = ask, system
+        self.self_check_system = self_check_system
         self.proposal_spec, self.review_spec = proposal_spec, review_spec
         self.overlap = overlap
         self.settings = settings or FeasibilitySettings()
@@ -159,7 +163,14 @@ class FeasibilityReviewer:
         lines.append("\n[출력] 지시한 칸을 가진 JSON 객체 하나.")
         return "\n".join(lines)
 
-    async def _ask(self, proposal: dict[str, Any], rows: Sequence[Any], missing: Sequence[Any]):
+    async def _ask(
+        self,
+        proposal: dict[str, Any],
+        rows: Sequence[Any],
+        missing: Sequence[Any],
+        *,
+        self_check: bool = False,
+    ):
         def check(raw: str):
             data = parse_object(raw)
             parsed = rules.parse_ai(
@@ -168,15 +179,19 @@ class FeasibilityReviewer:
                 proposal=proposal,
                 rows=rows,
                 max_opinions=self.settings.max_opinions,
+                want_grade=not self_check,
             )
             return (parsed, None) if parsed is not None else (None, "invalid")
 
         if self.ask is None:
             return None, "호출 실패 (쓸 수 있는 모델 없음)"
+        system = self.system
+        if self_check:  # 자가 점검은 등급을 묻지 않는 지시문(없으면 검토서 지시문 + 등급 칸 무시)
+            system = self.self_check_system or self.system
         try:
             res = await self.ask.ask(
                 self.prompt(proposal, rows, missing),
-                system=self.system,
+                system=system,
                 check=check,
                 max_tokens=self.settings.max_tokens,
             )
@@ -194,7 +209,10 @@ class FeasibilityReviewer:
         *,
         request: ProposalRequest | None = None,
         principal: Principal | None = None,
+        self_check: bool = False,
     ) -> ReviewOutcome:
+        """self_check=True 면 등급을 묻지 않는 지시문으로 부르고 등급 칸은 읽지 않는다. 본문 항목이
+        하나도 없으면 AI 를 부르지 않는다(빈 양식에 의견을 만들지 않는다)."""
         proposal = dict(parsed.values)
         notices: list[str] = []
         if parsed.not_found:
@@ -209,21 +227,21 @@ class FeasibilityReviewer:
             notices.append(NOTICE_OVERLAP_FAILED)
         elif status == "skipped":
             notices.append(NOTICE_OVERLAP_SKIPPED)
-        ai, failure = await self._ask(proposal, rows, missing)
+        body = pv.has_body(self.proposal_spec, proposal)
+        ai, failure = None, ""
+        if body:
+            ai, failure = await self._ask(proposal, rows, missing, self_check=self_check)
         if not rules.has_budget(proposal):
             notices.append(NOTICE_NO_BUDGET)
         found: dict[str, CriterionRow] = dict(ai.criteria) if ai is not None else {}
-        if "overlap" not in found and status == "checked":  # 엔진 결과 요약(새 판정 아님)
-            label = dict(CRITERIA)["overlap"]
-            found["overlap"] = CriterionRow(
-                key="overlap",
-                label=label,
-                reason=rules.overlap_lines(rows)[0],
-                rows=[r.doc_id for r in rows if r.blocking or r.similar],
-            )
+        # '중복 여부'(2호)는 늘 엔진 결과로만 — AI 판단을 쓰지 않는다
+        found[rules.OVERLAP_KEY] = rules.overlap_criterion(rows, status)
         criteria = rules.criteria_table(found, self.proposal_spec)
         info: dict[str, Any] = {"status": "ok" if ai is not None else "failed", "reason": failure}
-        if ai is None:
+        if not body:
+            info = {"status": "skipped", "reason": NOTICE_NO_BODY}
+            notices.append(NOTICE_NO_BODY)
+        elif ai is None:
             notices.append(NOTICE_AI_FAILED.format(reason=failure or "호출 실패"))
         elif ai.dropped:
             info["dropped"] = ai.dropped

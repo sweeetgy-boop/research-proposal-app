@@ -26,8 +26,8 @@ export const REQUIRED_BASIS = "세칙 제13조②";
 
 /** 판단 칩의 색 — 충족 민트 · 일부 살구 · 미흡/판단 보류 회색 */
 export function verdictTone(v: Verdict): "done" | "reviewing" | "writing" {
-  if (v === "met") return "done";
-  if (v === "partly") return "reviewing";
+  if (v === "met" || v === "no_overlap") return "done";
+  if (v === "partly" || v === "needs_check" || v === "partial_overlap") return "reviewing";
   return "writing";
 }
 

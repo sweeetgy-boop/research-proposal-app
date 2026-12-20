@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from rra.domain.models.feasibility import (
+    AI_VERDICTS,
     CRITERIA,
     GRADES,
     REQUIRED_STATUS_LABELS,
@@ -177,7 +178,8 @@ class Grounds:
     @classmethod
     def of(cls, spec: FormSpec, proposal: Mapping[str, Any], rows: Sequence[OverlapRow]) -> Grounds:
         keys = frozenset(spec.keys())
-        filled = frozenset(k for k in keys if pv.filled(proposal, k))
+        # 제목·제안부서·개인정보 칸은 근거가 아니다(본문이 아니다) — 그것만 가리키는 의견은 버린다
+        filled = frozenset(k for k in keys if k not in pv.NON_BODY_KEYS and pv.filled(proposal, k))
         allowed = pv.all_texts(proposal) + [r.title for r in rows]
         amount = pv.item_text(proposal, "budget_amount")
         if amount:  # 금액 칸은 천원 단위 숫자만 — 단위를 붙인 표기도 같은 값으로 본다
@@ -209,11 +211,27 @@ def _str_list(value: Any) -> list[str] | None:
     return None
 
 
-def opinion(item: Any, grounds: Grounds) -> Opinion | None:
+# 등급을 가리키는 글 — "B등급", "등급은 A", "A·B·C 중", "참고 등급" (등급은 참고 등급 카드에만 둔다)
+_GRADE_TALK = re.compile(
+    r"(?<![A-Za-z])[ABC]\s*등급"
+    r"|등급\s*(?:은|는|을|를|이|가|으로|로|[:：])?\s*[ABC](?![A-Za-z])"
+    r"|(?<![A-Za-z])[ABC]\s*[·ㆍ/,]\s*[ABC]\s*[·ㆍ/,]\s*[ABC](?![A-Za-z])"
+    r"|(?:참고|검토|평가|제안)\s*등급"
+)
+
+
+def mentions_grade(text: str) -> bool:
+    """등급(A·B·C)을 가리키는 문장인가 — 등급 사유 밖의 모든 글 칸에서 이런 문장은 버린다."""
+    return bool(_GRADE_TALK.search(text or ""))
+
+
+def opinion(item: Any, grounds: Grounds, *, allow_grade: bool = False) -> Opinion | None:
     """AI 의견 한 개 검증 → Opinion 또는 None(버림).
 
-    버리는 경우: 모양이 틀림 / 글이 빔 / 근거 항목 key 가 서식에 없음 / 중복성 행 번호가 표에 없음 /
-    기댈 근거(글이 있는 항목 또는 표의 행)가 하나도 없음 / 지어낸 수치 / 내부 번호가 섞임."""
+    버리는 경우: 모양이 틀림 / 글이 빔 / 근거 항목 key 가 서식에 없음(하나라도) / 중복성 행 번호가
+    표에 없음(하나라도) / 기댈 근거(글이 있는 본문 항목 또는 표의 행)가 하나도 없음 —
+    제목·제안부서만은 근거가 아니다 / 지어낸 수치 / 내부 번호가 섞임 / 등급을 가리킴
+    (allow_grade=False — 등급 사유만 True)."""
     if not isinstance(item, Mapping):
         return None
     text = item.get("text")
@@ -223,6 +241,8 @@ def opinion(item: Any, grounds: Grounds) -> Opinion | None:
     text = clean_sentence(_BRACKET_REF.sub("", text))
     text = " ".join(text.split())
     if not text or len(text) > 600 or has_internal_id(text) or _ROW_REF.search(text):
+        return None
+    if not allow_grade and mentions_grade(text):
         return None
     if any(k not in grounds.keys for k in basis) or any(r not in grounds.rows for r in refs):
         return None
@@ -256,8 +276,13 @@ def parse_ai(
     proposal: Mapping[str, Any],
     rows: Sequence[OverlapRow],
     max_opinions: int = 6,
+    want_grade: bool = True,
 ) -> AiReview | None:
-    """AI 응답 객체 → AiReview. 객체가 아니면 None(형식 오류)."""
+    """AI 응답 객체 → AiReview. 객체가 아니면 None(형식 오류).
+
+    - '중복 여부'(2호) 기준은 AI 가 쓴 것을 받지 않는다 — 엔진 결과로만 정한다(`overlap_criterion`).
+    - 판단 값은 AI 참고 판단 값(met·partly·not_met·unknown)만, 그 밖은 판단 보류.
+    - want_grade=False(자가 점검)면 등급 칸을 읽지도 않는다."""
     if not isinstance(data, Mapping):
         return None
     grounds = Grounds.of(spec, proposal, rows)
@@ -273,14 +298,14 @@ def parse_ai(
     if isinstance(raw_criteria, Mapping):
         for key, label in CRITERIA:
             item = raw_criteria.get(key)
-            if not isinstance(item, Mapping):
+            if key == OVERLAP_KEY or not isinstance(item, Mapping):
                 continue
             verdict = item.get("verdict")
             found = opinion({**item, "text": item.get("reason")}, grounds)
             if found is None:
                 out.dropped += 1
                 continue
-            v = verdict if verdict in VERDICT_LABELS else "unknown"
+            v = verdict if verdict in AI_VERDICTS else "unknown"
             out.criteria[key] = CriterionRow(
                 key=key,  # type: ignore[arg-type]
                 label=label,
@@ -290,10 +315,10 @@ def parse_ai(
                 basis=found.basis,
                 rows=found.rows,
             )
-    grade = data.get("grade")
+    grade = data.get("grade") if want_grade else None
     if isinstance(grade, Mapping):
         value = str(grade.get("value") or "").strip().upper()
-        found = opinion({**grade, "text": grade.get("reason")}, grounds)
+        found = opinion({**grade, "text": grade.get("reason")}, grounds, allow_grade=True)
         if value in GRADES and found is not None:
             out.grade, out.grade_reason, out.grade_basis = value, found.text, found.basis
         elif value in GRADES:
@@ -303,6 +328,69 @@ def parse_ai(
 
 def has_budget(proposal: Mapping[str, Any]) -> bool:
     return pv.filled(proposal, "budget_amount")
+
+
+# ── '중복 여부' 기준 (엔진 결과로만) ─────────────────────────
+OVERLAP_KEY = "overlap"
+
+
+def overlap_criterion(rows: Sequence[OverlapRow], status: str) -> CriterionRow:
+    """제14조① 2호 — 유사과제 엔진 결과로만 정한다(AI 판단을 쓰지 않는다). 확인 필요(차단) 행이
+    있으면 '확인 필요', [유사함] 행만 있으면 '일부 겹침', 둘 다 없으면 '확인된 유사 과제 없음'.
+    검색을 못 했으면 판단 보류. 근거는 표의 행."""
+    label = dict(CRITERIA)[OVERLAP_KEY]
+    if status != "checked":
+        return CriterionRow(
+            key=OVERLAP_KEY,  # type: ignore[arg-type]
+            label=label,
+            reason="유사과제 검색을 하지 못해 판단하지 않았습니다.",
+        )
+    blocking = [r for r in rows if r.blocking]
+    similar = [r for r in rows if r.similar and not r.blocking]
+    if blocking:
+        verdict = "needs_check"
+    elif similar:
+        verdict = "partial_overlap"
+    else:
+        verdict = "no_overlap"
+    reason = (
+        f"유사과제 검색 결과 {len(rows)}건 가운데 확인이 필요한 과제 {len(blocking)}건, "
+        f"유사함으로 본 과제 {len(similar)}건"
+    )
+    return CriterionRow(
+        key=OVERLAP_KEY,  # type: ignore[arg-type]
+        label=label,
+        verdict=verdict,  # type: ignore[arg-type]
+        verdict_label=VERDICT_LABELS[verdict],
+        reason=reason,
+        rows=[r.doc_id for r in rows if r.blocking or r.similar],
+    )
+
+
+# ── 다시 검토할 때 사람이 고친 칸 남기기 ────────────────────
+def keep_human_edits(
+    spec: FormSpec,
+    *,
+    generated: Mapping[str, Any] | None,
+    current: Mapping[str, Any],
+    fresh: Mapping[str, Any],
+) -> dict[str, Any]:
+    """새로 만든 칸 값(fresh)에 사람이 고친 칸(current 가 지난번 앱 값 generated 와 다른 칸)을
+    덮는다.
+    generated 가 없으면(옛 문서) 앱이 채우지 않는 칸(검토자·검토일·연락처·사유·기타의견)에 적힌 값만
+    남긴다. 확정 칸(blank)은 늘 빈칸."""
+    out = dict(fresh)
+    for section in spec.sections:
+        if section.kind == "blank" or section.key not in current:
+            continue
+        mine = current.get(section.key)
+        if generated is None:
+            if section.key in HUMAN_KEYS and not form_rules.is_empty(section, mine):
+                out[section.key] = mine
+            continue
+        if mine != generated.get(section.key, form_rules.empty_value(section)):
+            out[section.key] = mine
+    return form_rules.normalize(spec, out)
 
 
 # ── 4개 기준 표 ───────────────────────────────────────────
@@ -327,6 +415,16 @@ def criteria_table(
 
 
 # ── 서식 칸 값 ────────────────────────────────────────────
+# 앱이 채우지 않는 칸 — 검토자가 적는다
+HUMAN_KEYS: tuple[str, ...] = (
+    "reviewer",
+    "reviewed_on",
+    "contact",
+    "result_reason",
+    "other_opinion",
+)
+
+
 def review_background(proposal: Mapping[str, Any]) -> list[str]:
     """검토배경 — 제안부서·과제명으로 만든 규칙 문장(근거 조항: 수행기준 제11조)."""
     title = pv.item_text(proposal, "title")
@@ -363,7 +461,7 @@ def form_values(
     values["prior_research"] = overlap_lines(rows) if overlap_checked else []
     values["necessity"] = [o.text for o in necessity]
     values["rd_cost"] = rd_cost_lines(proposal, rd_cost)
-    for key in ("reviewer", "reviewed_on", "contact", "result_reason", "other_opinion"):
+    for key in HUMAN_KEYS:
         if spec.section(key) is not None:
             values[key] = form_rules.empty_value(spec.section(key))  # type: ignore[arg-type]
     return form_rules.normalize(spec, {k: v for k, v in values.items() if spec.section(k)})
@@ -375,9 +473,26 @@ _BODY_FIELDS = frozenset(ReviewBody.model_fields)
 
 def self_check_view(review: FeasibilityReview | ReviewBody | Mapping[str, Any]) -> SelfCheck:
     """같은 내용에서 등급·사유를 뺀 자가 점검. 입력에 등급 칸이 있어도(어떤 모양이든) 나가지
-    않는다 — 자가 점검 모델에는 그 칸이 없고, 여기서 검토서 공통 칸만 골라 옮긴다."""
+    않는다 — 자가 점검 모델에는 그 칸이 없고, 여기서 검토서 공통 칸만 골라 옮긴다. 글 칸에서 등급을
+    가리키는 문장(`mentions_grade`)도 버린다(의견은 빼고, 기준의 근거 문장은 비우고 판단 보류)."""
     if isinstance(review, ReviewBody):
         data = review.model_dump(include=_BODY_FIELDS)
     else:
         data = {k: v for k, v in dict(review).items() if k in _BODY_FIELDS}
-    return SelfCheck.model_validate(data)
+    view = SelfCheck.model_validate(data)
+    unknown = VERDICT_LABELS["unknown"]
+    criteria = [
+        c.model_copy(update={"reason": "", "verdict": "unknown", "verdict_label": unknown})
+        if mentions_grade(c.reason)
+        else c
+        for c in view.criteria
+    ]
+    return view.model_copy(
+        update={
+            "criteria": criteria,
+            "necessity": [o for o in view.necessity if not mentions_grade(o.text)],
+            "rd_cost": [o for o in view.rd_cost if not mentions_grade(o.text)],
+            "advice": [o for o in view.advice if not mentions_grade(o.text)],
+            "notices": [n for n in view.notices if not mentions_grade(n)],
+        }
+    )

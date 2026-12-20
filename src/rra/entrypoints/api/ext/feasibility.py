@@ -29,9 +29,11 @@ from rra.application.usecases.feasibility_docs import (
     NotAnUpload,
     ProposalEmpty,
 )
+from rra.application.usecases.proposal_values import ProposalNotReady
 from rra.domain.models.project import kind_label
 from rra.domain.rules import proposal_values as pv
 from rra.domain.rules.project_docs import DocRejected
+from rra.entrypoints.api.cancellable import cancel_on_disconnect
 
 RUN_NOT_FOUND = "제안서를 찾을 수 없습니다."
 PICK_ONE = "제안서 하나를 고르거나 제안서 파일을 올려 주십시오."
@@ -42,6 +44,7 @@ EMPTY_FILE = (
 )
 NOT_UPLOAD = "올린 제안서가 담긴 검토서가 아닙니다."
 OTHER_OWNER = "제안서와 과제의 주인이 다릅니다."
+OTHER_PROJECT = "올린 제안서의 검토서는 올릴 때 고른 과제에 달려 있습니다. 과제를 바꿀 수 없습니다."
 READ_FAILED = {
     "empty": "빈 파일입니다.",
     "not_hwpx": (
@@ -169,13 +172,17 @@ def register(app, ctx) -> None:
                     project_owner, _ = ctx.own_project(request, body.project_id)
                     if project_owner != owner:
                         raise HTTPException(422, OTHER_OWNER)
-                doc = await desk.review_run(owner, rid, who, body.project_id or None)
+                work = desk.review_run(owner, rid, who, body.project_id or None)
             else:
                 owner, doc = ctx.own_doc(request, str(body.upload_doc_id))
-                doc = await desk.review_upload(owner, doc, who)
+                if body.project_id and body.project_id != doc.project_id:
+                    raise HTTPException(422, OTHER_PROJECT)  # 올린 문서의 과제는 올릴 때 정했다
+                work = desk.review_upload(owner, doc, who)
+            # 브라우저가 요청을 끊으면([취소]) 작업도 멈춘다 — 499 (ADR 0038)
+            doc = await cancel_on_disconnect(request, work)
         except RunNotFound:
             raise HTTPException(404, RUN_NOT_FOUND) from None
-        except ProposalEmpty:
+        except (ProposalNotReady, ProposalEmpty):
             raise HTTPException(409, EMPTY_RUN) from None
         except NotAnUpload:
             raise HTTPException(409, NOT_UPLOAD) from None
@@ -191,10 +198,10 @@ def register(app, ctx) -> None:
         who = _who_for_self_check(request)
         owner, rid = await _run_owner(request, body.run_id)
         try:
-            doc = await desk.self_check(owner, rid, who)
+            doc = await cancel_on_disconnect(request, desk.self_check(owner, rid, who))
         except RunNotFound:
             raise HTTPException(404, RUN_NOT_FOUND) from None
-        except ProposalEmpty:
+        except (ProposalNotReady, ProposalEmpty):
             raise HTTPException(409, EMPTY_RUN) from None
         except (DocRejected, ProjectNotFound, ProjectUnreadable) as exc:
             raise _write_errors(exc) from exc

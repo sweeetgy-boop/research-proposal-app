@@ -75,6 +75,22 @@ def item_text(values: Mapping[str, Any], key: str) -> str:
     return ""
 
 
+# 근거가 될 수 없는 항목 — 제목·제안부서·개인정보·제안일자 (본문이 아니다)
+NON_BODY_KEYS: frozenset[str] = frozenset({"title", "department"}) | PERSONAL_KEYS
+# 초안이 있는 제안서 상태 (run 상태 — 생성 전·생성 중·실패는 아니다)
+DRAFT_READY: frozenset[str] = frozenset(
+    {"drafted", "draft_reviewing", "editing", "final_reviewing", "final_reviewed", "finalized"}
+)
+
+
+def has_body(spec: FormSpec, values: Mapping[str, Any]) -> bool:
+    """본문 항목(여러 문장 칸 — 제목·제안부서·개인정보 칸 제외)이 하나라도 적혀 있는가."""
+    return any(
+        s.kind == "paragraphs" and s.key not in NON_BODY_KEYS and filled(values, s.key)
+        for s in spec.sections
+    )
+
+
 def filled(values: Mapping[str, Any], key: str) -> bool:
     """그 항목에 글(또는 선택)이 있는가 — 예시 글자뿐이면 없음."""
     value = values.get(key)
@@ -273,8 +289,31 @@ def _budget(text: str) -> tuple[str, str]:
     return ("" if is_blank_text(account) else account), ("" if is_blank_text(amount) else amount)
 
 
+# 빈 양식에 인쇄된 안내 글(칸의 내용이 아니다) — 지우고 남는 글이 없으면 빈칸
+GUIDE_PHRASES: tuple[str, ...] = (
+    "구체적으로 작성",
+    "필요시 별지 추가",
+    "공사 중장기 전략경영과 연계하여 작성",
+    "중장기 전략경영과 연계하여 작성",
+    "해당사항에 체크",
+    "(중복)체크 후, 내용 작성",
+    "체크 후 내용 작성",
+)
+_GUIDE_PATTERNS = [
+    re.compile(r"[(（]?\s*" + _pattern(p).pattern + r"\s*[)）]?") for p in GUIDE_PHRASES
+]
+
+
+def scrub_guidance(text: str) -> str:
+    """양식 안내 글을 지운 글 (안내뿐이면 빈 글)."""
+    for pat in _GUIDE_PATTERNS:
+        text = pat.sub(" ", text)
+    text = " ".join(text.split()).strip(" ,:：")
+    return "" if is_blank_text(text) else text
+
+
 def _clean_line(line: str) -> str:
-    text = " ".join(_BULLET.sub("", line).split())
+    text = scrub_guidance(" ".join(_BULLET.sub("", line).split()))
     return text[:MAX_LINE_CHARS]
 
 
@@ -312,8 +351,8 @@ def from_lines(spec: FormSpec, lines: Iterable[str]) -> tuple[dict[str, Any], li
             raw["budget_account"], raw["budget_amount"] = account, amount
             continue
         if key == "department":
-            first = head or (body[0] if body else "")
-            raw[key] = "" if is_blank_text(first) else _clean_line(first)[:SHORT_MAX]
+            first = _clean_line(head or (body[0] if body else ""))
+            raw[key] = "" if is_blank_text(first) else first[:SHORT_MAX]
             continue
         section = spec.section(key)
         if section is None:
