@@ -292,7 +292,7 @@ async def test_doc_create_save_versions_and_delete(client):
     assert r.status_code == 201
     doc = r.json()["doc"]
     did = doc["id"]
-    assert doc["kind_label"] == "예상 성과" and doc["version"] == 1 and doc["form_id"] is None
+    assert doc["kind_label"] == "예상 성과(안)" and doc["version"] == 1 and doc["form_id"] is None
     assert doc["content"] == {"items": ["가나"]} and doc["status_label"] == "작성 중"
     assert doc["project"] == {"id": pid, "title": "문서 시험 과제"}
 

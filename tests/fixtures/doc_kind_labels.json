@@ -1,0 +1,19 @@
+{
+  "note": "domain/models/project.DOC_KIND_LABEL 와 같은 표 — 웹 기능 등록(docKinds)의 이름도 이 표와 같아야 한다(tests/domain/test_doc_kind_labels.py·web/src/features/projects/docKindLabels.test.ts)",
+  "labels": {
+    "proposal": "제안서",
+    "feasibility_review": "타당성 검토서",
+    "self_check": "자가 점검",
+    "research_plan": "연구계획서",
+    "plan_self_eval": "평가 기준 자가 점검",
+    "expected_outcomes": "예상 성과(안)",
+    "refined_proposal": "다듬은 제안서",
+    "trend_report": "연구동향보고서",
+    "prior_art": "선행기술 조사서",
+    "invention_disclosure": "직무발명 신고서 초안",
+    "patent_spec": "특허 명세서·청구항 초안",
+    "slides": "보고회 발표자료",
+    "promo": "성과 홍보문",
+    "report": "보고서"
+  }
+}
