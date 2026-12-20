@@ -1,0 +1,11 @@
+# 문서 다듬기 (ADR 0099) — 사용자가 올린 제안서 HWPX 를 별지 제2호서식 항목으로 옮겨 빠진 항목·근거 부족·형식 문제를
+# 표시하고, 문제 항목만 AI 보완 초안을 받아 받아들인 것만 최종 글에 넣는다. 로그인한 누구나(자기 문서만).
+# 끄면(enabled: false) /v1/refine 아래는 어떤 메서드로 와도 404, /healthz features.refine 은 false — 메뉴 "문서 다듬기"가
+# 숨는다. 이미 만든 문서는 과제 폴더에 그대로 남는다(공용 경로로 고치지는 못한다).
+enabled: true
+max_upload_bytes: 20971520    # 올리는 제안서 HWPX 한 개 — 20 MB (과제 폴더 첨부 상한과 같다)
+max_item_chars: 3000          # AI 에 보내는 항목 하나의 글자 수 (넘으면 앞부분만)
+max_draft_items: 8            # AI 보완 초안을 받는 항목 수 (문제가 있는 항목, 서식 순서)
+max_sentence_chars: 180       # 이보다 긴 문장은 형식 문제로 표시 (문장 규칙 style.py 와 같다)
+max_edit_chars: 20000         # 직접 고친 글 한 항목의 글자 수 (한글 파일 칸 상한과 같다)
+max_tokens: 4000

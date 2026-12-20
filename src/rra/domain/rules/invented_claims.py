@@ -1,0 +1,340 @@
+"""지어낸 주장 검사 — AI 가 다듬거나 쓴 문장이 허용 글(사용자 원문·입력)에 없는 사실을
+들여왔는가 (ADR 0099).
+
+`numbers.unsupported_numbers`(단위 환산 허용·경고용)·`grounding.ungrounded`(정책·계획 이름)보다
+**엄격하다** — 문장을 버릴 때 쓴다. 과하게 버리는 쪽을 택했다. 다만 허용 글에 그대로 있는
+표현은 늘 통과한다(원문 그대로의 문장은 버려지지 않는다). 순수 함수, 다른 기능도 쓸 수 있다:
+
+    from rra.domain.rules.invented_claims import invented
+    reason = invented(sentence, allowed_texts)   # None 이면 통과, 아니면 갈래 이름(REASONS)
+
+갈래:
+1. `source` — **인용 꼴**("…에 따르면"·"…에 의하면"·"…이 밝힌"·"출처:"·"자료:"·"(○○ 통계,
+   2024)"·"○○가 발표한/조사한 결과")의 출처 구절이 허용 글에 있어야 한다(조사를 뗀 어간으로
+   견준다 — "국토교통부의 통계" = "국토교통부 통계"). 문서 어딘가에 출처 낱말이 있다는 것으로는
+   통과하지 않는다. "보고서 작성"·"발표회"·"통계 분석"·"연구 결과 활용" 같은 일반 명사 쓰임은
+   출처가 아니다.
+2. `korean_number` — 한글 수사·배수(한·두·세 … 열·수십·수백·수천·수만 + 단위·배, 한자어
+   수사 "사십 건"·"만오천 건"·"삼 퍼센트", "절반"·"반으로", "n배")가 허용 글에 없으면.
+3. `number` — 수치는 **같은 값·같은 단위**가 허용 글에 있어야 한다(연도·금액 환산은
+   `numbers` 와 같다). 단위 있는 수치를 단위 없는 숫자로 허락하지 않는다("3단계" 가 "3%" 를,
+   "15,000" 이 "15,000건" 을 허락하지 않음). 단위 없는 숫자는 같은 값이 어디든 있으면 통과.
+4. `org` — 기관·회사 이름: 기관 접미사(부·청·처·국·공단·공사·연구원·연구소·위원회·연맹·
+   기구·협회·학회·대학·재단·진흥원·센터·본부 …)로 끝나는 어절, ㈜·(주)·주식회사, 영문 대문자
+   약어(2자 이상 — 흔한 기술 약어 `TECH_ACRONYMS` 는 빼고), "○○와(과) 협력·공동·함께" 앞의
+   이름, "○○이 개발한·납품한 …" 의 ○○(일반 주체 낱말은 빼고)이 허용 글에 없으면.
+5. `policy_name` — 법·시행령·뉴딜·사업·방안·대책·전략·로드맵·계획·정책·규정·지침 꼴
+   **이름**(같은 어절 안에 앞말이 붙은 것 — "철도안전법"·"디지털뉴딜"·"개선방안")이 허용 글에
+   없으면. 띄어 쓴 법·뉴딜 이름("철도안전 법"·"디지털 뉴딜")도 앞 어절과 함께 본다. 띄어 쓴
+   일반어("사업 추진"·"방안 마련")와 "방법·기법·공법" 은 이름이 아니다.
+   「」 안 이름·"…계획" 앞 수식어 묶음은 `grounding.ungrounded` 가 본다.
+6. `superlative` — 실적형 표현(최초·유일·최고·최대·세계적·국내 첫·국내 처음·유례없는·
+   독보적·선도적 …)이 허용 글에 없으면.
+
+추가 허용: `invented(text, allowed, *, facts=(), terms=())` — `facts` 는 근거 표 수치(`TableFact`)나
+허용할 값 글, `terms` 는 허용할 이름·약어(예: 기관 이름).
+
+허용 글을 좁히는 것은 부르는 쪽 몫이다 — 문서 다듬기는 **그 항목의 원문**만 준다(현황의 "고장
+12건 발생" 이 기대효과의 "고장 12건 감소" 를 허락하지 않게).
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Sequence
+
+from rra.domain.models.table_fact import TableFact
+from rra.domain.rules import grounding
+from rra.domain.rules import numbers as num_rules
+
+REASONS: tuple[str, ...] = (
+    "source",
+    "korean_number",
+    "number",
+    "org",
+    "policy_name",
+    "superlative",
+)
+
+_PUNCT = "()[]{}<>,.;:!?'\"「」『』“”‘’·…"
+# 어절 뒤 조사 (grounding 과 같은 꼴)
+_PARTICLE = (
+    r"(?:은|는|이|가|을|를|의|에|에서|에는|에도|에만|도|와|과|와의|과의|로|으로|로서|으로서|로써|으로써"
+    r"|로의|으로의|만|부터|까지|처럼|보다|이며|며|이고|고|이다|다|입니다|이라|라|인|이란|란|임|이자|과는|와는)"
+)
+
+
+def squash(text: str) -> str:
+    return "".join(text.split())
+
+
+def _haystack(allowed: Iterable[str]) -> str:
+    return squash(" ".join(t for t in allowed if t))
+
+
+def _words(text: str) -> list[str]:
+    return [w.strip(_PUNCT) for w in text.split() if w.strip(_PUNCT)]
+
+
+# 어간 비교용 조사 — 긴 것부터. 남는 말이 한 글자 이상일 때만 뗀다
+_STEM_PARTICLES: tuple[str, ...] = tuple(
+    sorted(
+        (
+            "에서는 에서도 으로는 으로도 에게서 에서 에는 에도 에게 으로 로는 로도 이나 과는 와는 "
+            "와의 과의 의 은 는 이 가 을 를 에 로 와 과 도 만"
+        ).split(),
+        key=len,
+        reverse=True,
+    )
+)
+
+
+def stem(word: str) -> str:
+    """어절의 조사를 뗀 말 (한 번만)."""
+    word = word.strip(_PUNCT)
+    for p in _STEM_PARTICLES:
+        if word.endswith(p) and len(word) > len(p):
+            return word[: -len(p)]
+    return word
+
+
+def stems(text: str) -> str:
+    """조사를 뗀 어간을 공백 없이 이은 글 — 조사만 바꾼 다듬기를 같은 글로 본다."""
+    return "".join(stem(w) for w in text.split())
+
+
+# ── 1. 출처 ────────────────────────────────────────────────
+# 인용 꼴만 본다 — "보고서 작성"·"성과 발표회"·"통계 분석"·"연구 결과 활용" 같은 일반 명사
+# 쓰임은 출처가 아니다
+_CITE_BEFORE = re.compile(r"에\s*따르면|에\s*의하면|에서\s*밝힌|이\s*밝힌|가\s*밝힌")
+_CITE_AFTER = re.compile(r"(?:출처|자료|인용)\s*[:：]")
+_CITE_PAREN = re.compile(
+    r"[(（]([^()（）]{0,40}?(?:통계|보고서|자료|조사|발표|백서|연보|보도)[^()（）]{0,20})[)）]"
+)
+_CITE_ACTOR = re.compile(
+    r"([가-힣A-Za-z0-9·]+?)(?:이|가|에서)\s*(?:발표|조사|공개|집계|분석|보고)한\s*"
+    r"(?:결과|자료|통계|보고서|내용|수치)"
+)
+_CLAUSE_END = re.compile(r"[,，;]")
+
+
+def source_phrases(text: str) -> list[str]:
+    """인용 꼴마다 '출처 구절': "…에 따르면" 앞(같은 절)의 두 어절, "출처:" 뒤 세 어절, 괄호 안
+    출처, "○○가 발표한 결과" 의 ○○. 원문과는 어간(`stems`)으로 견준다."""
+    out: list[str] = []
+    for m in _CITE_BEFORE.finditer(text):
+        head = _CLAUSE_END.split(text[: m.start()])[-1].split()[-2:]
+        if head:
+            out.append(" ".join(head))
+    for m in _CITE_AFTER.finditer(text):
+        tail = _CLAUSE_END.split(text[m.end() :])[0].split()[:3]
+        out.append(" ".join(tail) or m.group(0))
+    for m in _CITE_PAREN.finditer(text):
+        out.append(m.group(1))
+    for m in _CITE_ACTOR.finditer(text):
+        out.append(m.group(1))
+    return [p.strip(_PUNCT + " ") for p in out if p.strip(_PUNCT + " ")]
+
+
+# ── 2. 한글 수사·배수 ─────────────────────────────────────
+_KO_NUM = (
+    r"(?:한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|스무|수십|수백|수천|수만|수억|몇십|몇백|몇천)"
+)
+_KO_UNIT = r"(?:배|건|회|개|명|대|곳|가지|해|년|개월|달|일|시간|번|차례|퍼센트|%|개소|톤|km)"
+# 한자어 수사 — 자리 글자(십·백·천·만·억)가 든 것("사십 건"·"만오천 건"), 한 자리는 퍼센트·배만
+# ("삼 퍼센트") — "이 건"(this)·"일 년"(일) 같은 낱말과 헷갈리지 않게
+_SINO = r"(?:[일이삼사오육칠팔구]?[십백천만억][일이삼사오육칠팔구십백천만억]{0,6})"
+_SINO_UNIT = (
+    r"(?:배|건|회|개|명|대|곳|가지|년|개월|일|시간|번|차례|퍼센트|프로|%|개소|톤|원|만원|억원)"
+)
+KOREAN_NUMBER = re.compile(
+    rf"(?<![가-힣]){_KO_NUM}\s*{_KO_UNIT}(?![가-힣])"
+    rf"|(?<![가-힣]){_SINO}\s*{_SINO_UNIT}(?![가-힣])"
+    r"|(?<![가-힣])[일이삼사오육칠팔구]\s*(?:퍼센트|프로)"
+    r"|절반|(?<![가-힣])반(?:으로|감|가량|\s*이상|\s*수준|\s*넘게)"
+    r"|\d+(?:\.\d+)?\s*배(?![가-힣]{2})"
+)
+
+
+def korean_numbers(text: str) -> list[str]:
+    return [m.group(0) for m in KOREAN_NUMBER.finditer(text)]
+
+
+# ── 3. 수치 ────────────────────────────────────────────────
+def unmatched_numbers(text: str, allowed: Iterable[str]) -> list[str]:
+    """같은 값·같은 단위가 허용 글에 없는 수치 표기."""
+    allowed = list(allowed)
+    known: set[tuple[str, object]] = set()
+    for t in allowed:
+        known.update(c for _, c in num_rules.numbers(t or ""))
+    values = {v for _, v in known}
+    out: list[str] = []
+    for shown, (kind, value) in num_rules.numbers(text):
+        ok = (kind, value) in known if kind != "bare" else value in values
+        if not ok and shown not in out:
+            out.append(shown)
+    return out
+
+
+# ── 4. 기관·회사 ───────────────────────────────────────────
+_ORG_SUFFIX = (
+    r"(?:부|청|처|국|공단|공사|연구원|연구소|위원회|연맹|기구|협회|학회|대학교|대학|재단|진흥원|센터|본부"
+    r"|은행|공기업|그룹|회사)"
+)
+_ORG = re.compile(rf"\A([가-힣A-Za-z]{{2,}}{_ORG_SUFFIX}){_PARTICLE}{{0,2}}\Z")
+NOT_ORG: frozenset[str] = frozenset(
+    (
+        "내부 외부 일부 전부 세부 대부 상부 하부 중앙부 하단부 상단부 대처 조처 출처 용처 "
+        "요청 신청 민원처 결국 전국 당국 약국 보수공사 개량공사 건설공사 시설공사 공사기간 "
+        "정비공사 선로공사 "
+    ).split()
+)
+_CORP_MARK = re.compile(r"㈜|\(주\)|（주）|주식회사")
+ACRONYM = re.compile(r"(?<![A-Za-z])[A-Z][A-Z0-9]{1,}(?![a-z])")
+# 흔한 기술 약어 — 기관 이름이 아니다(원문에 없어도 다듬은 문장에 남는다)
+TECH_ACRONYMS: frozenset[str] = frozenset(
+    (
+        "AI IOT CCTV GPS GNSS LTE BIM GIS PLC SCADA LIDAR RFID DB DBMS API OCR ML DL IT ICT "
+        "ESS BMS LED UAV CAD CAE CPU GPU HMI UI UX PC SW HW QR NFC VR AR XR CNN RNN LLM SNS "
+        "OS URL PDF CSV IP TCP HTTP WIFI ERP MES PDCA KPI ROI TCO R&D"
+    ).split()
+)
+# 회사 이름은 접미사로 못 잡는다 — "○○이 개발한·납품한 …" 의 ○○ (일반 주체 낱말은 뺀다)
+_ACTOR = re.compile(
+    r"(?<![가-힣])([가-힣A-Za-z0-9·]{2,}?)(?:이|가|사가)\s*(?:개발|납품|공급|제작|보유|출시|판매)"
+    r"(?:한|함|하여|해|하고|했|하는)"
+)
+GENERIC_ACTORS: frozenset[str] = frozenset(
+    (
+        "연구팀 연구진 연구자 공사 본사 부서 업체 제작사 제조사 협력사 담당자 현장 직원 사용자 "
+        "운영자 기관 시스템 장치 앱 프로그램 과제 연구 본연구 본과제 이연구 이과제"
+    ).split()
+)
+_PARTNER = re.compile(
+    r"([가-힣A-Za-z0-9·]+?)(?:와|과)\s*(?:의\s*)?(?:협력|공동|함께|협업|손잡|제휴|연계)"
+)
+GENERIC_PARTNERS: frozenset[str] = frozenset(
+    (
+        "부서 관계부서 관련부서 유관부서 현장 기관 관계기관 유관기관 관련기관 업체 협력업체 "
+        "전문가 담당자 운영자 사용자 현업 현업부서 외부 내부 실무자 이용자 작업자 관리자 "
+    ).split()
+)
+
+
+def org_names(text: str) -> list[str]:
+    out: list[str] = []
+    for word in _words(text):
+        m = _ORG.match(word)
+        if m and m.group(1) not in NOT_ORG and m.group(1) not in out:
+            out.append(m.group(1))
+    for m in _CORP_MARK.finditer(text):
+        out.append(m.group(0))
+    for m in ACRONYM.finditer(text):
+        if m.group(0).upper() not in TECH_ACRONYMS and m.group(0) not in out:
+            out.append(m.group(0))
+    for m in _ACTOR.finditer(text):
+        name = stem(m.group(1))
+        if name and name not in GENERIC_ACTORS and name not in out:
+            out.append(name)
+    for m in _PARTNER.finditer(text):
+        name = m.group(1).strip(_PUNCT)
+        if name and name not in GENERIC_PARTNERS and name not in out:
+            out.append(name)
+    return out
+
+
+# ── 5. 정책·법령 이름 ─────────────────────────────────────
+_POLICY_SUFFIX = (
+    r"(?:시행령|시행규칙|법령|법률|법|뉴딜|사업|방안|대책|전략|로드맵|계획|정책"
+    r"|규정|지침|이니셔티브|프로젝트)"
+)
+_POLICY = re.compile(rf"\A([가-힣A-Za-z0-9·\-]{{2,}}?{_POLICY_SUFFIX}){_PARTICLE}{{0,2}}\Z")
+NOT_POLICY: frozenset[str] = frozenset(
+    (
+        "방법 기법 공법 해법 용법 수법 요법 작법 문법 화법 어법 필법 측정법 분석법 시험법 "
+        "검사법 탐색법 계산법 추정법 평가법 본사업 동사업 해당사업 관련사업 세부계획 추진계획 "
+        "연구계획 활용계획 실용화계획 사업계획 실행계획 업무계획 개선계획 보수계획 점검계획 "
+        "운영계획 관련규정 내부규정 관련정책 정부정책 경영전략 추진전략 대응전략 "
+    ).split()
+)
+
+
+# 띄어 쓴 법·뉴딜 이름("철도안전 법"·"한국판 뉴딜"·"디지털 뉴딜") — 앞 어절과 함께 이름으로 본다.
+# 사업·방안·계획처럼 띄어 쓰면 일반어인 것은 보지 않는다
+_SPACED_HEAD = re.compile(rf"\A(?:법|법률|법령|시행령|뉴딜){_PARTICLE}{{0,2}}\Z")
+_GENERIC_BEFORE_LAW: frozenset[str] = frozenset(
+    "관련 해당 관계 현행 기존 신규 개정 이 그 본 각".split()
+)
+
+
+def policy_names(text: str) -> list[str]:
+    out: list[str] = []
+    words = _words(text)
+    for i, word in enumerate(words):
+        if i > 0 and _SPACED_HEAD.match(word):
+            prev = stem(words[i - 1])
+            if prev and prev not in _GENERIC_BEFORE_LAW and not prev.endswith(("에", "의")):
+                head = re.match(r"\A(법률|법령|시행령|뉴딜|법)", word)
+                name = f"{prev} {head.group(1) if head else word}"
+                if name not in out:
+                    out.append(name)
+            continue
+        m = _POLICY.match(word)
+        if m is None:
+            continue
+        name = m.group(1)
+        if name in NOT_POLICY or any(name.endswith(n) for n in ("방법", "기법", "공법", "해법")):
+            continue
+        if name not in out:
+            out.append(name)
+    return out
+
+
+# ── 6. 실적형 표현 ────────────────────────────────────────
+SUPERLATIVES: tuple[str, ...] = tuple(
+    (
+        "최초 유일 최고 최대 최상 최첨단 세계적 세계최 국내첫 국내최 업계최 첫번째 "
+        "국내처음 세계처음 업계처음 사상처음 사상최 유례없 유례가없 전례없 전례가없 "
+        "독보적 선도적 획기적 압도적"
+    ).split()
+)
+
+
+def superlatives(text: str) -> list[str]:
+    flat = squash(text)
+    return [t for t in SUPERLATIVES if t in flat]
+
+
+# ── 하나로 ────────────────────────────────────────────────
+def invented(
+    text: str,
+    allowed: Sequence[str],
+    *,
+    facts: Iterable[str | TableFact] = (),
+    terms: Iterable[str] = (),
+) -> str | None:
+    """허용 글에 없는 주장이 든 문장이면 갈래 이름(REASONS), 아니면 None.
+
+    - `facts`: 더 허용할 값(근거 표 수치 `TableFact` 또는 글) — 수치·이름 대조에 함께 쓴다.
+    - `terms`: 더 허용할 이름·약어(예: 기관 이름) — 출처·기관·정책 이름·실적형 대조에 쓴다."""
+    fact_texts = [f.as_text() if isinstance(f, TableFact) else str(f) for f in facts]
+    pool = [*allowed, *fact_texts, *(str(t) for t in terms)]
+    hay = _haystack(pool)
+    hay_stems = stems(" ".join(t for t in pool if t))
+
+    def missing(items: Iterable[str]) -> bool:
+        return any(squash(x) not in hay for x in items)
+
+    if any(stems(p) not in hay_stems for p in source_phrases(text)):
+        return "source"
+    if missing(korean_numbers(text)):
+        return "korean_number"
+    if unmatched_numbers(text, [*allowed, *fact_texts]):
+        return "number"
+    if any(squash(x) not in hay and stem(x) not in hay_stems for x in org_names(text)):
+        return "org"
+    if missing(policy_names(text)) or grounding.ungrounded(text, pool):
+        return "policy_name"
+    if missing(superlatives(text)):
+        return "superlative"
+    return None
