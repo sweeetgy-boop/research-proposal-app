@@ -137,3 +137,20 @@ def test_feature_archive_locations_follow_the_data_folder(tmp_path):
     assert found["feedback"].archive.root == (tmp_path / "data" / "feedback" / "reports")
     assert found["deadlines"].rel == "deadlines"
     assert found["deadlines"].archive.root == (tmp_path / "data" / "deadlines")
+
+
+def test_every_feature_archive_has_a_korean_label(tmp_path):
+    """백업·복원 출력에 묶음 이름(영문)이 그대로 찍히지 않게 — 묶음이 늘면 이름표도 함께."""
+    from rra.composition import build_feature_archives
+
+    settings = Settings(_env_file=None, data_dir=tmp_path / "data", runs_dir=tmp_path / "runs")
+    names = set(build_feature_archives(settings))
+    missing = names - set(cli._FEATURE_ARCHIVE_LABELS)
+    assert not missing, f"cli._FEATURE_ARCHIVE_LABELS 에 이름표가 없는 묶음: {sorted(missing)}"
+    assert cli._FEATURE_ARCHIVE_LABELS["shares"] == "공유·의견"
+
+
+def test_feature_archive_lines_show_the_label(capsys):
+    cli._print_feature_archives({"shares": {"files": 3, "bytes": 1200}})
+    out = capsys.readouterr().out
+    assert out == "  공유·의견: 파일 3개, 1,200바이트\n" and "shares" not in out
