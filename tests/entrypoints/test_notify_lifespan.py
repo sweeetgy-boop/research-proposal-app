@@ -50,7 +50,7 @@ async def test_lifespan_starts_the_periodic_check_and_stops_it(tmp_path, monkeyp
         periodic=True,
     )
     monkeypatch.setattr(composition, "build_daily_jobs", lambda settings=None, **kw: jobs)
-    app = composition.build_api(make_settings(tmp_path))
+    app = composition.build_api(make_settings(tmp_path, core_only=True))
     ctx = app.state.api_context
     assert ctx.daily_jobs is jobs
     ran: list = []
@@ -85,7 +85,7 @@ async def test_lifespan_starts_the_periodic_check_and_stops_it(tmp_path, monkeyp
 async def test_fake_mode_never_starts_the_periodic_check(tmp_path):
     from rra.composition import build_api
 
-    app = build_api(make_settings(tmp_path))
+    app = build_api(make_settings(tmp_path, core_only=True))
     ctx = app.state.api_context
 
     async def job(today):
@@ -102,7 +102,7 @@ async def test_shutdown_cancels_mail_still_waiting_and_records_it(tmp_path, monk
 
     for name, value in SMTP_ENV.items():
         monkeypatch.setenv(name, value)
-    app = build_api(make_settings(tmp_path))
+    app = build_api(make_settings(tmp_path, core_only=True))
     router = app.state.api_context.notifier
     router.mail = FakeMailSender(fail=["connect"])
     router.settings = router.settings.model_copy(update={"shutdown_grace_seconds": 0.01})

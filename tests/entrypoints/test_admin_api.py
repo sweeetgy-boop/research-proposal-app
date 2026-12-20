@@ -33,7 +33,7 @@ def admin_note(title="오류 또는 건의 — 초안 화면", actor="staff-0123
 
 
 async def test_only_the_admin_token_opens_the_admin_routes(tmp_path):
-    app = make_app(tmp_path)
+    app = make_app(tmp_path, core_only=True)
     async with client_for(app) as s, client_for(app) as g, client_for(app) as nobody:
         hs, hg = await staff(s), await guest(g)
         for client, headers in ((s, hs), (g, hg)):
@@ -51,7 +51,7 @@ async def test_only_the_admin_token_opens_the_admin_routes(tmp_path):
 
 
 async def test_overview_says_mail_settings_needed_with_names_only(tmp_path):
-    app = make_app(tmp_path)
+    app = make_app(tmp_path, core_only=True)
     async with client_for(app) as c:
         body = (await c.get("/v1/admin/overview", headers=AUTH)).json()
         assert body["mail"] == {"ready": False, "admin_ready": False, "missing": NAMES}
@@ -66,7 +66,7 @@ async def test_overview_never_leaks_setting_values(tmp_path, monkeypatch):
         monkeypatch.setenv(name, value)
     monkeypatch.delenv("FEEDBACK_EMAIL_TO")
     monkeypatch.setenv("SMTP_FROM", "이름 <fixture-sender@example.com>")  # 꼴이 틀림
-    app = make_app(tmp_path)
+    app = make_app(tmp_path, core_only=True)
     ctx = app.state.api_context
     async with client_for(app) as c, client_for(app) as s:
         hs = await staff(s)
@@ -89,7 +89,7 @@ async def test_overview_never_leaks_setting_values(tmp_path, monkeypatch):
 async def test_admin_inbox_read_marks_and_mail_to_the_admin_address(tmp_path, monkeypatch):
     for name, value in SMTP_ENV.items():
         monkeypatch.setenv(name, value)
-    app = make_app(tmp_path)
+    app = make_app(tmp_path, core_only=True)
     ctx = app.state.api_context
     first, second = admin_note("건의 1"), admin_note("건의 2", actor="guest-e2e")
     out = await ctx.notifier.notify(first)
@@ -114,7 +114,7 @@ async def test_admin_inbox_read_marks_and_mail_to_the_admin_address(tmp_path, mo
 
 
 async def test_test_notification_reports_what_happened(tmp_path, monkeypatch):
-    app = make_app(tmp_path)
+    app = make_app(tmp_path, core_only=True)
     async with client_for(app) as c:
         r = await c.post("/v1/admin/notifications/test", headers=AUTH)
         assert r.json() == {
@@ -127,7 +127,7 @@ async def test_test_notification_reports_what_happened(tmp_path, monkeypatch):
 
     for name, value in SMTP_ENV.items():
         monkeypatch.setenv(name, value)
-    app = make_app(tmp_path / "second")
+    app = make_app(tmp_path / "second", core_only=True)
     ctx = app.state.api_context
     async with client_for(app) as c:
         r = await c.post("/v1/admin/notifications/test", headers=AUTH)
@@ -151,7 +151,7 @@ async def test_mail_failures_and_daily_jobs_show_labels_not_codes(tmp_path, monk
 
     for name, value in SMTP_ENV.items():
         monkeypatch.setenv(name, value)
-    app = make_app(tmp_path)
+    app = make_app(tmp_path, core_only=True)
     ctx = app.state.api_context
     ctx.notifier.mail = FakeMailSender(fail=["auth", "timeout"])
     ctx.notifier.settings = ctx.notifier.settings.model_copy(update={"retry_delay_seconds": 0})
@@ -194,7 +194,7 @@ async def test_mail_failures_and_daily_jobs_show_labels_not_codes(tmp_path, monk
 async def test_test_notification_says_so_when_notifications_are_off(tmp_path):
     from rra.composition import build_api
 
-    settings = make_settings(tmp_path)
+    settings = make_settings(tmp_path, core_only=True)
     path = settings.config_dir / "notify.yaml"
     path.write_text(path.read_text().replace("enabled: true", "enabled: false", 1), "utf-8")
     app = build_api(settings)
@@ -210,7 +210,7 @@ async def test_test_notification_says_so_when_notifications_are_off(tmp_path):
 async def test_admin_switch_off(tmp_path):
     from rra.composition import build_api
 
-    settings = make_settings(tmp_path)
+    settings = make_settings(tmp_path, core_only=True)
     (settings.config_dir / "admin.yaml").write_text("enabled: false\n", "utf-8")
     app = build_api(settings)
     async with client_for(app) as c:

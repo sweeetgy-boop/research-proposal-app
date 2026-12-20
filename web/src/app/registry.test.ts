@@ -1,5 +1,6 @@
 /** 기능 등록 틀 — 자리 순서, 묶음 숨김, 사번 계정 전용, 서버 스위치, 충돌 검사, 과제 폴더·관리자 확장 지점 (ADR 0091). */
 import type { ComponentType } from "react";
+import { expectMenuShape } from "@/test/menuOrder";
 import appSource from "@/App.tsx?raw";
 import type { FeatureManifest, ProjectRef } from "./feature";
 import {
@@ -300,13 +301,15 @@ describe("화면·과제 폴더·관리자 확장 지점", () => {
 });
 
 describe("이 앱에 든 기능", () => {
-  it("충돌 없이 모이고, 지금 보이는 메뉴는 연구작업실(새 제안서·내 과제)과 공통(작성 가이드·자료 현황)뿐", () => {
-    for (const role of [null, "guest", "staff", "admin"]) {
+  it("충돌 없이 모이고, 메뉴는 정해진 순서의 부분열 — 늘 있는 것은 새 제안서·내 과제·작성 가이드·자료 현황", () => {
+    for (const role of [null, "guest", "staff", "admin"] as const) {
       const view = menuView(registry, { role });
-      expect(view.groups.map((g) => g.label)).toEqual(["연구작업실"]);
-      expect(labels(view.groups[0]!.items)).toEqual(["새 제안서", "내 과제"]);
+      // 기능이 늘 때마다 이 줄을 고치지 않게 모양만 본다(src/test/menuOrder.ts)
+      const shown = view.groups.flatMap((g) => [g.label, ...labels(g.items)]).concat(labels(view.common));
+      expectMenuShape(shown, { staff: role === "staff" || role === "admin" ? undefined : false });
+      expect(view.groups[0]!.label).toBe("연구작업실");
+      expect(labels(view.groups[0]!.items).slice(0, 2)).toEqual(["새 제안서", "내 과제"]);
       expect(view.groups[0]!.items[1]!.to).toBe("/projects");
-      expect(labels(view.common)).toEqual(["작성 가이드", "자료 현황"]);
     }
     // 기능이 늘 때마다 이 목록을 고치지 않게 "들어 있다"만 본다 — 기능의 주소는 그 기능의 시험이 본다
     expect(registry.routes.map((r) => `${r.path}:${r.auth}`)).toEqual(
@@ -333,6 +336,7 @@ describe("이 앱에 든 기능", () => {
     expect(openDoc(registry, { doc_id: "20261201090000-abcd1234", kind: "proposal" })).toBe("/runs/20261201090000-abcd1234");
     expect(docKindOf(registry, "proposal")?.label).toBe("제안서");
     expect(openDoc(registry, { doc_id: "d-aaaaaaaaaaaa", kind: "some_future_kind" })).toBeNull();
-    expect(registry.projectPanels).toEqual([]); // 패널은 다른 기능(기한·예상 성과·공유)이 더한다
+    // 과제 폴더 자신은 패널을 두지 않는다 — 패널은 다른 기능(기한·예상 성과·공유)이 더한다
+    expect(registry.projectPanels.filter((p) => p.featureId === "projects")).toEqual([]);
   });
 });

@@ -255,7 +255,7 @@ function Folder({ project }: { project: ProjectRef }) {
           <EmptyState
             icon={FileText}
             title="아직 문서가 없습니다"
-            description={`새 제안서를 쓰면 이 과제가 아니라 새 과제에 들어갑니다.${actions.length > 0 ? " 이 과제에는 아래 동작으로 문서를 더합니다." : ""}`}
+            description={`새 제안서를 쓰면 이 과제가 아니라 새 과제에 들어갑니다.${actions.length > 0 ? " 이 과제에서 할 수 있는 일은 아래 단추로 엽니다." : ""}`}
           />
         ) : (
           <ul className="space-y-2" aria-label="문서 목록">
