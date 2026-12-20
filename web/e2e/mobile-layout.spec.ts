@@ -254,80 +254,94 @@ for (const width of [390, 360]) {
     test("[오류·건의] 단추가 주요 화면에서 막대·고정 요소·본문 조작 요소를 가리지 않는다", async ({ page }) => {
       test.setTimeout(420_000);
       const found: string[] = [];
-      await page.goto("/");
-      await fabCheck(page, "홈(로그인 전)", found);
-      await loginStaff(page);
-      await fabCheck(page, "① 입력", found);
-      await fillIdea(page);
-      await goPrecheck(page);
-      await expect(page.getByRole("button", { name: /다음: 선행연구 브리핑/ })).toBeVisible({ timeout: 60_000 });
-      await fabCheck(page, "② 유사과제 확인", found);
-      await page.getByRole("button", { name: /다음: 선행연구 브리핑/ }).click();
-      await expect(page).toHaveURL(/\/new\/brief$/);
-      await fabCheck(page, "② 선행연구 브리핑", found);
-      await page.getByRole("button", { name: /다음: 보강 질문/ }).click();
-      await expect(page.getByRole("button", { name: /초안 생성 시작|답하고 생성 시작/ })).toBeVisible({ timeout: 30_000 });
-      await fabCheck(page, "③ 보강 질문", found);
-      await page.getByRole("button", { name: /초안 생성 시작|답하고 생성 시작/ }).click();
-      await expect(page.getByRole("heading", { name: "초안 본문" })).toBeVisible({ timeout: 30_000 });
-      const runId = /\/runs\/([0-9a-f-]+)/.exec(page.url())![1]!;
-      await waitFiguresDone(page, runId);
-      const runScreens: [string, string][] = [
-        ["", "제안서 진행"],
-        ["idea", "① 입력 다시 보기"],
-        ["draft", "③ 초안 보기"],
-        ["edit", "④ 직접 수정"],
-        ["versions", "버전"],
-        ["final-review", "⑤ 최종 검토"],
-        ["submit-check", "제출 전 점검"],
-        ["finalize", "⑥ 최종 마무리"],
-      ];
-      for (const [sub, screen] of runScreens) {
-        await page.goto(`/runs/${runId}${sub ? "/" + sub : ""}`);
-        await fabCheck(page, screen, found);
+      // 이 시험이 만든 작업 문서 — 끝나면 지운다(같은 서버를 쓰는 다른 spec 의 "내 … 목록" 건수·제목이 바뀌지 않게)
+      const made: string[] = [];
+      const docOf = (url: string) => /\/(d-[0-9a-z]{12})$/.exec(url)?.[1];
+      const csrf = () => page.evaluate(() => sessionStorage.getItem("rra-csrf") ?? "");
+      try {
+        await page.goto("/");
+        await fabCheck(page, "홈(로그인 전)", found);
+        await loginStaff(page);
+        await fabCheck(page, "① 입력", found);
+        await fillIdea(page);
+        await goPrecheck(page);
+        await expect(page.getByRole("button", { name: /다음: 선행연구 브리핑/ })).toBeVisible({ timeout: 60_000 });
+        await fabCheck(page, "② 유사과제 확인", found);
+        await page.getByRole("button", { name: /다음: 선행연구 브리핑/ }).click();
+        await expect(page).toHaveURL(/\/new\/brief$/);
+        await fabCheck(page, "② 선행연구 브리핑", found);
+        await page.getByRole("button", { name: /다음: 보강 질문/ }).click();
+        await expect(page.getByRole("button", { name: /초안 생성 시작|답하고 생성 시작/ })).toBeVisible({ timeout: 30_000 });
+        await fabCheck(page, "③ 보강 질문", found);
+        await page.getByRole("button", { name: /초안 생성 시작|답하고 생성 시작/ }).click();
+        await expect(page.getByRole("heading", { name: "초안 본문" })).toBeVisible({ timeout: 30_000 });
+        const runId = /\/runs\/([0-9a-f-]+)/.exec(page.url())![1]!;
+        await waitFiguresDone(page, runId);
+        const runScreens: [string, string][] = [
+          ["", "제안서 진행"],
+          ["idea", "① 입력 다시 보기"],
+          ["draft", "③ 초안 보기"],
+          ["edit", "④ 직접 수정"],
+          ["versions", "버전"],
+          ["final-review", "⑤ 최종 검토"],
+          ["submit-check", "제출 전 점검"],
+          ["finalize", "⑥ 최종 마무리"],
+        ];
+        for (const [sub, screen] of runScreens) {
+          await page.goto(`/runs/${runId}${sub ? "/" + sub : ""}`);
+          await fabCheck(page, screen, found);
+        }
+        await page.goto("/");
+        await fabCheck(page, "홈", found);
+        const projectId = await projectOfRun(page, runId);
+        await page.goto(`/projects/${projectId}`);
+        await fabCheck(page, "과제 폴더", found);
+
+        await page.getByRole("link", { name: "연구계획서로 이어 쓰기" }).click();
+        await page.getByRole("button", { name: "이어 쓰기 시작" }).click();
+        await expect(page).toHaveURL(/\/plans\/d-[a-z0-9]+$/, { timeout: 60_000 });
+        made.push(docOf(page.url())!);
+        await fabCheck(page, "연구계획서", found);
+
+        await page.goto(`/slides/new?project=${projectId}`);
+        await page.getByRole("button", { name: "초안 만들기" }).click();
+        await expect(page).toHaveURL(/\/slides\/d-[a-z0-9]+$/, { timeout: 60_000 });
+        made.push(docOf(page.url())!);
+        await fabCheck(page, "발표자료", found);
+
+        await page.goto("/patents");
+        await page.getByLabel("과제", { exact: true }).selectOption(projectId);
+        await page.getByRole("button", { name: "선행기술 조사 시작" }).click();
+        await expect(page).toHaveURL(/\/patents\/d-[0-9a-f]{12}$/, { timeout: 60_000 });
+        made.push(docOf(page.url())!);
+        await fabCheck(page, "특허 문서", found);
+
+        await page.goto("/promo");
+        const search = page.getByRole("search", { name: "공시 요약문 찾기" });
+        await search.getByLabel("과제명").fill("선로 배수");
+        await search.getByRole("button", { name: "찾기" }).click();
+        await page.getByRole("group", { name: "공시 요약문 고르기" }).getByRole("radio").first().check();
+        await page.getByRole("button", { name: "초안 만들기" }).click();
+        await expect(page).toHaveURL(/\/promo\/d-[0-9a-f]{12}$/, { timeout: 30_000 });
+        made.push(docOf(page.url())!);
+        await fabCheck(page, "성과 홍보문", found);
+
+        // 공유 문서 — 공용 경로로 만들 수 있는 서식 문서 하나(지어낸 값)
+        const res = await page.request.post(`/v1/projects/${projectId}/docs`, {
+          headers: { "X-RRA-CSRF": await csrf() },
+          data: { kind: "report", title: "지어낸 공유 시험 보고서", form_id: "bylaw_annex06", content: { values: { project_title: "지어낸 배수 개선 연구" } } },
+        });
+        expect(res.status()).toBe(201);
+        const shared = (await res.json()).doc.id as string;
+        made.push(shared);
+        await page.goto(`/shares/docs/${shared}`);
+        await fabCheck(page, "공유 문서", found);
+
+        expect(found, found.join("\n")).toEqual([]);
+      } finally {
+        const headers = { "X-RRA-CSRF": await csrf().catch(() => "") };
+        for (const id of made.filter(Boolean)) await page.request.delete(`/v1/docs/${id}`, { headers }).catch(() => undefined);
       }
-      await page.goto("/");
-      await fabCheck(page, "홈", found);
-      const projectId = await projectOfRun(page, runId);
-      await page.goto(`/projects/${projectId}`);
-      await fabCheck(page, "과제 폴더", found);
-
-      await page.getByRole("link", { name: "연구계획서로 이어 쓰기" }).click();
-      await page.getByRole("button", { name: "이어 쓰기 시작" }).click();
-      await expect(page).toHaveURL(/\/plans\/d-[a-z0-9]+$/, { timeout: 60_000 });
-      await fabCheck(page, "연구계획서", found);
-
-      await page.goto(`/slides/new?project=${projectId}`);
-      await page.getByRole("button", { name: "초안 만들기" }).click();
-      await expect(page).toHaveURL(/\/slides\/d-[a-z0-9]+$/, { timeout: 60_000 });
-      await fabCheck(page, "발표자료", found);
-
-      await page.goto("/patents");
-      await page.getByLabel("과제", { exact: true }).selectOption(projectId);
-      await page.getByRole("button", { name: "선행기술 조사 시작" }).click();
-      await expect(page).toHaveURL(/\/patents\/d-[0-9a-f]{12}$/, { timeout: 60_000 });
-      await fabCheck(page, "특허 문서", found);
-
-      await page.goto("/promo");
-      const search = page.getByRole("search", { name: "공시 요약문 찾기" });
-      await search.getByLabel("과제명").fill("선로 배수");
-      await search.getByRole("button", { name: "찾기" }).click();
-      await page.getByRole("group", { name: "공시 요약문 고르기" }).getByRole("radio").first().check();
-      await page.getByRole("button", { name: "초안 만들기" }).click();
-      await expect(page).toHaveURL(/\/promo\/d-[0-9a-f]{12}$/, { timeout: 30_000 });
-      await fabCheck(page, "성과 홍보문", found);
-
-      // 공유 문서 — 공용 경로로 만들 수 있는 서식 문서 하나(지어낸 값)
-      const csrf = await page.evaluate(() => sessionStorage.getItem("rra-csrf") ?? "");
-      const made = await page.request.post(`/v1/projects/${projectId}/docs`, {
-        headers: { "X-RRA-CSRF": csrf },
-        data: { kind: "report", title: "지어낸 공유 시험 보고서", form_id: "bylaw_annex06", content: { values: { project_title: "지어낸 배수 개선 연구" } } },
-      });
-      expect(made.status()).toBe(201);
-      await page.goto(`/shares/docs/${(await made.json()).doc.id as string}`);
-      await fabCheck(page, "공유 문서", found);
-
-      expect(found, found.join("\n")).toEqual([]);
     });
 
     test("접는 메뉴(묶음 머리글·접기 단추·공통 메뉴)가 화면 안에 들어온다", async ({ page }) => {
