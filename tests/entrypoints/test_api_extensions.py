@@ -519,3 +519,46 @@ def test_body_limit_patterns_only_relax_the_named_paths():
     assert mw._special("POST", "/v1/runs/files") is None
     assert mw._special("POST", "/v1/photos") == (500, "사진", "photo_too_large")
     assert mw._special("GET", "/v1/photos") is None
+
+
+async def test_doc_kinds_of_a_feature_need_a_guard_and_close_when_the_feature_is_off(
+    tmp_path, packages
+):
+    """확장 모듈의 `DOC_KINDS` — 켜진 기능은 그 종류마다 저장 규칙을 걸어야 앱이 뜨고, 꺼진
+    기능의 종류는 공용 경로(만들기·저장)로 만들거나 고칠 수 없다(규칙 없이 들어가는 틈을 닫는다)."""
+    base = tmp_path / "ext_src"
+    routes = base / packages["routes"]
+    # promo 는 꺼진 기능(조립이 None) — 그 문서 종류를 적어 둔다
+    (routes / "promo.py").write_text(
+        'DOC_KINDS = ("promo",)\n' + textwrap.dedent(ROUTES_OFF), encoding="utf-8"
+    )
+    app = build(tmp_path, packages)
+    ctx = app.state.api_context
+    assert ctx.features["promo"] is False and "promo" in ctx.doc_guards
+    async with client_for(app) as c:
+        h = await staff(c, "E2E-0001")
+        pid = (await c.post("/v1/projects", headers=h, json={"title": "꺼짐"})).json()["project"][
+            "id"
+        ]
+        r = await c.post(
+            f"/v1/projects/{pid}/docs", headers=h, json={"kind": "promo", "content": {"t": "x"}}
+        )
+        assert r.status_code == 422 and "꺼져 있어" in r.json()["detail"]
+        ok = await c.post(f"/v1/projects/{pid}/docs", headers=h, json={"kind": "report"})
+        assert ok.status_code == 201  # 다른 종류는 그대로
+
+    # 켜진 기능이 DOC_KINDS 를 적고 규칙을 걸지 않으면 앱이 뜨지 않는다
+    (routes / "zzz.py").write_text(
+        'DOC_KINDS = ("slides",)\n\ndef register(app, ctx):\n    pass\n', encoding="utf-8"
+    )
+    for name in [m for m in sys.modules if m.startswith(packages["routes"] + ".")]:
+        del sys.modules[name]
+    with pytest.raises(ValueError, match="저장 규칙"):
+        build(tmp_path / "second", packages)
+    (routes / "zzz.py").write_text(
+        'DOC_KINDS = ("slides",)\n\ndef register(app, ctx):\n'
+        '    ctx.add_doc_guard("zzz", "slides", lambda doc, content, who: content)\n',
+        encoding="utf-8",
+    )
+    sys.modules.pop(f"{packages['routes']}.zzz", None)
+    assert "slides" in build(tmp_path / "third", packages).state.api_context.doc_guards

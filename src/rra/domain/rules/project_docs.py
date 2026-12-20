@@ -58,6 +58,13 @@ class ProjectRejected(ValueError):
     """과제를 그렇게 바꿀 수 없다 (메시지는 화면에 그대로 보인다)."""
 
 
+class GuardRejected(ValueError):
+    """기능의 문서 저장 규칙(`ApiContext.add_doc_guard`)이 내용을 받지 않음.
+
+    메시지는 **화면 문구**다. 규칙은 이 예외로만 거절 이유를 사용자에게 보인다
+    (다른 예외는 내부 문구가 새지 않게 일반 문구로 바뀐다)."""
+
+
 class DocRejected(ValueError):
     """문서를 그렇게 만들거나 저장할 수 없다 (메시지는 화면에 그대로 보인다)."""
 
