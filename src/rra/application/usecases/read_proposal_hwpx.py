@@ -1,0 +1,35 @@
+"""올린 제안서 HWPX → 세칙 별지 제2호서식 항목 값 (ADR 0094) — B1·B2·B6 공용 입구.
+
+    reader = ReadProposalHwpx(ports.proposal_reader, max_bytes=20 * 1024 * 1024)
+    parsed = await reader(data)            # ParsedProposal(origin="upload", values, not_found, …)
+
+- 크기·빈 파일·zip 머리를 먼저 본다(자식 프로세스를 띄우기 전에). 나머지 검사(zip 상한·경로·XML)는
+  포트 구현이 격리 자식에서 한다.
+- 돌려주는 `values` 는 `domain/rules/forms.normalize` 모양 — 못 찾은 항목은 빈칸,
+  `not_found` 에 key.
+- 올린 글은 **비신뢰 텍스트**다. 화면·저장에는 `ctx.clean_data` 를, AI 에는 비신뢰 구획을 거친다.
+- 원문 파일 보관은 부르는 쪽 몫이다(작업 문서의 `files/` — `ProjectManager.save_file`).
+"""
+
+from __future__ import annotations
+
+from rra.application.ports.proposal_reader import ProposalReaderPort, ProposalUnreadable
+from rra.domain.models.proposal_values import ParsedProposal
+
+ZIP_MAGIC = b"PK\x03\x04"
+DEFAULT_MAX_BYTES = 20 * 1024 * 1024
+
+
+class ReadProposalHwpx:
+    def __init__(self, reader: ProposalReaderPort, *, max_bytes: int = DEFAULT_MAX_BYTES):
+        self.reader = reader
+        self.max_bytes = max_bytes
+
+    async def __call__(self, data: bytes) -> ParsedProposal:
+        if not data:
+            raise ProposalUnreadable("empty")
+        if len(data) > self.max_bytes:
+            raise ProposalUnreadable("too_large")
+        if not data.startswith(ZIP_MAGIC):
+            raise ProposalUnreadable("not_hwpx")
+        return await self.reader.read(data)

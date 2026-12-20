@@ -1,0 +1,380 @@
+"""타당성 검토서·제출 전 자가 점검 규칙 (ADR 0094) — 순수 함수.
+
+- `required_checks`: 세칙 제13조② 필수 기재사항(연구방법·연구내용·연구의 필요성·활용계획·기대효과·
+  필요한 예산)을 제안서 값에서 찾는다. 항목이 비었거나 양식 예시 글자뿐이면 누락.
+- `overlap_rows`: 유사과제 엔진 결과(OverlapAlert) → 중복성 표. **행을 더하거나 빼거나 순서를 바꾸지
+  않는다** — 새 판정을 만들지 않는다. [유사함] 여부는 `usecases/similar_rows` 가 정한 집합을 받는다.
+- `parse_ai`: AI 응답(JSON) → 의견·4개 기준 참고 판단·참고 등급. 근거 항목 key 가 제안서에 없거나
+  비었으면, 중복성 행 번호가 표에 없으면, 지어낸 수치(`numbers.unsupported_numbers`)가 있으면 그
+  문장을 버린다. 예산이 없으면 연구개발비 의견은 모두 버린다.
+- `criteria_table`: 제14조① 4개 기준 표 — AI 판단이 없어도 늘 4줄, 정해진 순서.
+- `form_values`: 별지 제2호서식(standard_annex02) 칸 값. 과제개요·제안내용은 제안서에서 옮기고,
+  선행연구(중복성검토)는 엔진 결과로 쓰고, 연구필요성·연구개발비는 AI 의견. **등급(blank)·사유·
+  기타의견은 비워 둔다**(확정은 검토자 — 참고 등급은 화면에만).
+- `self_check_view`: 자가 점검 보기 = 같은 내용에서 등급·사유를 뺀 것(어떤 입력에서도 그 칸이 없다).
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+from rra.domain.models.feasibility import (
+    CRITERIA,
+    GRADES,
+    REQUIRED_STATUS_LABELS,
+    VERDICT_LABELS,
+    CriterionRow,
+    FeasibilityReview,
+    Opinion,
+    OverlapRow,
+    RequiredCheck,
+    ReviewBody,
+    SelfCheck,
+)
+from rra.domain.models.form import FormSpec
+from rra.domain.models.gap import OverlapAlert
+from rra.domain.rules import forms as form_rules
+from rra.domain.rules import proposal_values as pv
+from rra.domain.rules.doc_refs import doc_ref, has_internal_id
+from rra.domain.rules.llm_output import clean_sentence
+from rra.domain.rules.numbers import unsupported_numbers
+
+# ── 제13조② 필수 기재사항 ─────────────────────────────────
+# (key, 화면 이름, 그 사항을 적는 제안서 항목 key, all = 모두 있어야 기재됨 / any = 하나라도)
+REQUIRED_ITEMS: tuple[tuple[str, str, tuple[str, ...], str], ...] = (
+    ("method", "연구방법", ("method",), "any"),
+    ("content", "연구내용", ("method",), "any"),
+    ("necessity", "연구의 필요성", ("policy_importance", "tech_importance"), "any"),
+    ("utilization", "활용계획", ("utilization_methods", "utilization"), "any"),
+    (
+        "effects",
+        "기대효과",
+        ("expected_management", "expected_technology", "expected_standing"),
+        "all",
+    ),
+    ("budget", "필요한 예산", ("budget_amount",), "any"),
+)
+
+
+def _title(spec: FormSpec | None, key: str) -> str:
+    section = spec.section(key) if spec is not None else None
+    return section.title if section is not None else key
+
+
+def required_checks(spec: FormSpec, values: Mapping[str, Any]) -> list[RequiredCheck]:
+    """제13조② 여섯 사항 — 늘 6줄, 정해진 순서. `empty` 는 누락·일부 빈칸일 때의 빈 항목."""
+    out: list[RequiredCheck] = []
+    for key, label, items, mode in REQUIRED_ITEMS:
+        present = [k for k in items if pv.filled(values, k)]
+        empty = [k for k in items if k not in present]
+        if not present:
+            status = "missing"
+        elif mode == "all" and empty:
+            status = "partial"
+        else:
+            status, empty = "filled", []
+        out.append(
+            RequiredCheck(
+                key=key,  # type: ignore[arg-type]
+                label=label,
+                status=status,  # type: ignore[arg-type]
+                status_label=REQUIRED_STATUS_LABELS[status],
+                items=list(items),
+                empty=empty,
+                empty_titles=[_title(spec, k) for k in empty],
+            )
+        )
+    return out
+
+
+def missing_required(checks: Iterable[RequiredCheck]) -> list[RequiredCheck]:
+    """누락·일부 빈칸인 사항만 (순서 유지)."""
+    return [c for c in checks if c.status != "filled"]
+
+
+def required_advice(checks: Iterable[RequiredCheck]) -> list[Opinion]:
+    """누락 사항마다 보완 권고 한 줄 (규칙 문장 — AI 아님)."""
+    out: list[Opinion] = []
+    for c in missing_required(checks):
+        where = "·".join(c.empty_titles)
+        state = "비어 있습니다" if c.status == "missing" else "일부 비어 있습니다"
+        out.append(
+            Opinion(
+                text=f"'{c.label}' 기재가 {state} — {where} 항목을 채워 주십시오.", basis=c.empty
+            )
+        )
+    return out
+
+
+# ── 중복성 표 (유사과제 엔진 결과 그대로) ──────────────────
+JUDGMENT_LABELS = {"same": "같음", "partial": "일부 겹침", "different": "다름"}
+
+
+def overlap_rows(alerts: Sequence[OverlapAlert], similar_ids: Collection[str]) -> list[OverlapRow]:
+    """엔진 결과 → 중복성 표. 행 수·순서는 입력 그대로(더하지도 빼지도 않는다)."""
+    rows: list[OverlapRow] = []
+    for a in alerts:
+        ref = doc_ref(a.doc_id, a.title)
+        rows.append(
+            OverlapRow(
+                doc_id=a.doc_id,
+                title=ref["title"],
+                source=ref["source"],
+                source_label=ref["source_label"],
+                url=None,
+                tier=str(a.tier),
+                similarity=float(a.similarity),
+                rerank_score=a.rerank_score,
+                blocking=bool(a.blocking),
+                judgment=a.judgment,
+                judgment_label=JUDGMENT_LABELS.get(a.judgment or "", ""),
+                similar=a.doc_id in similar_ids,
+                status=a.status,
+                keywords=list(a.keywords),
+            )
+        )
+    return rows
+
+
+def overlap_lines(rows: Sequence[OverlapRow], *, limit: int = 8) -> list[str]:
+    """선행연구(중복성검토) 칸의 글 — 엔진 결과를 옮긴 규칙 문장(건수는 앱이 센 것)."""
+    if not rows:
+        return ["유사과제 검색에서 비슷한 과제를 찾지 못했습니다."]
+    blocking = [r for r in rows if r.blocking]
+    similar = [r for r in rows if r.similar]
+    lines = [
+        f"유사과제 검색 결과 {len(rows)}건 가운데 확인이 필요한 과제 {len(blocking)}건, "
+        f"유사함으로 본 과제 {len(similar)}건"
+    ]
+    for r in [r for r in rows if r.blocking or r.similar][:limit]:
+        note = r.judgment_label or ("확인 필요" if r.blocking else "유사함")
+        lines.append(f"「{r.title}」({r.source_label}) — {note}")
+    return lines
+
+
+# ── AI 응답 검증 ──────────────────────────────────────────
+_ROW_REF = re.compile(r"\bS(\d{1,2})\b")
+_BRACKET_REF = re.compile(r"\[\s*S\d{1,2}(?:\s*,\s*S\d{1,2})*\s*\]")
+
+
+def row_ref(index: int) -> str:
+    """AI 에 보이는 중복성 행 번호 (S1, S2 …) — 내부 문서 번호를 보내지 않는다."""
+    return f"S{index + 1}"
+
+
+@dataclass
+class Grounds:
+    """의견이 기댈 수 있는 것 — 제안서 항목(빈 항목 제외)·중복성 행·허용 글(수치 대조)."""
+
+    keys: frozenset[str]  # 제안서 서식의 모든 항목 key
+    filled: frozenset[str]  # 그 가운데 글이 있는 것
+    rows: dict[str, str]  # "S1" → doc_id
+    allowed: list[str]  # 지어낸 수치 검사의 허용 글
+
+    @classmethod
+    def of(cls, spec: FormSpec, proposal: Mapping[str, Any], rows: Sequence[OverlapRow]) -> Grounds:
+        keys = frozenset(spec.keys())
+        filled = frozenset(k for k in keys if pv.filled(proposal, k))
+        allowed = pv.all_texts(proposal) + [r.title for r in rows]
+        return cls(keys, filled, {row_ref(i): r.doc_id for i, r in enumerate(rows)}, allowed)
+
+
+@dataclass
+class AiReview:
+    """검증을 지난 AI 의견. `dropped` = 버린 문장 수."""
+
+    necessity: list[Opinion] = field(default_factory=list)
+    rd_cost: list[Opinion] = field(default_factory=list)
+    advice: list[Opinion] = field(default_factory=list)
+    criteria: dict[str, CriterionRow] = field(default_factory=dict)
+    grade: str | None = None
+    grade_reason: str = ""
+    grade_basis: list[str] = field(default_factory=list)
+    dropped: int = 0
+
+
+def _str_list(value: Any) -> list[str] | None:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, list) and all(isinstance(v, str) for v in value):
+        return list(value)
+    return None
+
+
+def opinion(item: Any, grounds: Grounds) -> Opinion | None:
+    """AI 의견 한 개 검증 → Opinion 또는 None(버림).
+
+    버리는 경우: 모양이 틀림 / 글이 빔 / 근거 항목 key 가 서식에 없음 / 중복성 행 번호가 표에 없음 /
+    기댈 근거(글이 있는 항목 또는 표의 행)가 하나도 없음 / 지어낸 수치 / 내부 번호가 섞임."""
+    if not isinstance(item, Mapping):
+        return None
+    text = item.get("text")
+    basis, refs = _str_list(item.get("basis")), _str_list(item.get("rows"))
+    if not isinstance(text, str) or basis is None or refs is None:
+        return None
+    text = clean_sentence(_BRACKET_REF.sub("", text))
+    text = " ".join(text.split())
+    if not text or len(text) > 600 or has_internal_id(text) or _ROW_REF.search(text):
+        return None
+    if any(k not in grounds.keys for k in basis) or any(r not in grounds.rows for r in refs):
+        return None
+    keys = [k for k in dict.fromkeys(basis) if k in grounds.filled]
+    rows = [grounds.rows[r] for r in dict.fromkeys(refs)]
+    if not keys and not rows:
+        return None
+    if unsupported_numbers(text, grounds.allowed):
+        return None
+    return Opinion(text=text, basis=keys, rows=rows)
+
+
+def _opinions(raw: Any, grounds: Grounds, limit: int) -> tuple[list[Opinion], int]:
+    items = raw if isinstance(raw, list) else ([] if raw is None else [raw])
+    kept: list[Opinion] = []
+    dropped = 0
+    for item in items:
+        found = opinion(item, grounds)
+        if found is None or any(o.text == found.text for o in kept):
+            dropped += found is None
+            continue
+        if len(kept) < limit:
+            kept.append(found)
+    return kept, dropped
+
+
+def parse_ai(
+    data: Any,
+    *,
+    spec: FormSpec,
+    proposal: Mapping[str, Any],
+    rows: Sequence[OverlapRow],
+    max_opinions: int = 6,
+) -> AiReview | None:
+    """AI 응답 객체 → AiReview. 객체가 아니면 None(형식 오류)."""
+    if not isinstance(data, Mapping):
+        return None
+    grounds = Grounds.of(spec, proposal, rows)
+    out = AiReview()
+    out.necessity, n1 = _opinions(data.get("necessity"), grounds, max_opinions)
+    out.rd_cost, n2 = _opinions(data.get("rd_cost"), grounds, max_opinions)
+    out.advice, n3 = _opinions(data.get("advice"), grounds, max_opinions)
+    out.dropped = n1 + n2 + n3
+    if not has_budget(proposal):  # 예산을 모르면 연구개발비 의견을 두지 않는다
+        out.dropped += len(out.rd_cost)
+        out.rd_cost = []
+    raw_criteria = data.get("criteria")
+    if isinstance(raw_criteria, Mapping):
+        for key, label in CRITERIA:
+            item = raw_criteria.get(key)
+            if not isinstance(item, Mapping):
+                continue
+            verdict = item.get("verdict")
+            found = opinion({**item, "text": item.get("reason")}, grounds)
+            if found is None:
+                out.dropped += 1
+                continue
+            v = verdict if verdict in VERDICT_LABELS else "unknown"
+            out.criteria[key] = CriterionRow(
+                key=key,  # type: ignore[arg-type]
+                label=label,
+                verdict=v,
+                verdict_label=VERDICT_LABELS[v],
+                reason=found.text,
+                basis=found.basis,
+                rows=found.rows,
+            )
+    grade = data.get("grade")
+    if isinstance(grade, Mapping):
+        value = str(grade.get("value") or "").strip().upper()
+        found = opinion({**grade, "text": grade.get("reason")}, grounds)
+        if value in GRADES and found is not None:
+            out.grade, out.grade_reason, out.grade_basis = value, found.text, found.basis
+        elif value in GRADES:
+            out.dropped += 1
+    return out
+
+
+def has_budget(proposal: Mapping[str, Any]) -> bool:
+    return pv.filled(proposal, "budget_amount")
+
+
+# ── 4개 기준 표 ───────────────────────────────────────────
+def criteria_table(
+    found: Mapping[str, CriterionRow] | None, proposal_spec: FormSpec | None = None
+) -> list[CriterionRow]:
+    """제14조① 4개 기준 — 늘 4줄, 1~4호 순서. AI 판단이 없는 기준은 '판단 보류' + 빈 근거."""
+    found = found or {}
+    out: list[CriterionRow] = []
+    for key, label in CRITERIA:
+        row = found.get(key) or CriterionRow(key=key, label=label)  # type: ignore[arg-type]
+        out.append(
+            row.model_copy(
+                update={
+                    "label": label,
+                    "verdict_label": VERDICT_LABELS[row.verdict],
+                    "basis_titles": [_title(proposal_spec, k) for k in row.basis],
+                }
+            )
+        )
+    return out
+
+
+# ── 서식 칸 값 ────────────────────────────────────────────
+def review_background(proposal: Mapping[str, Any]) -> list[str]:
+    """검토배경 — 제안부서·과제명으로 만든 규칙 문장(근거 조항: 수행기준 제11조)."""
+    title = pv.item_text(proposal, "title")
+    dept = pv.item_text(proposal, "department")
+    if not title:
+        return []
+    who = f"{dept}에서 제안한" if dept else "제안된"
+    return [f"{who} 「{title}」 과제의 연구과제 타당성 검토 (수행기준 제11조)"]
+
+
+def rd_cost_lines(proposal: Mapping[str, Any], opinions: Sequence[Opinion]) -> list[str]:
+    """연구개발비 소요 검토 칸 — 제안서의 소요예산(추정액) 한 줄 + AI 의견. 예산이 없으면 빈칸."""
+    if not has_budget(proposal):
+        return []
+    account = pv.item_text(proposal, "budget_account")
+    amount = pv.item_text(proposal, "budget_amount")
+    head = f"제안서 소요예산(추정액): {account + ' ' if account else ''}{amount}천원"
+    return [head, *(o.text for o in opinions)]
+
+
+def form_values(
+    spec: FormSpec,
+    proposal: Mapping[str, Any],
+    *,
+    rows: Sequence[OverlapRow],
+    overlap_checked: bool,
+    necessity: Sequence[Opinion] = (),
+    rd_cost: Sequence[Opinion] = (),
+) -> dict[str, Any]:
+    """별지 제2호서식 칸 값 {모든 항목 key: 맞춘 값}. 등급·사유·기타의견·검토자·검토일·연락처는
+    빈칸."""
+    values = form_rules.carry_over(spec, {"proposal": dict(proposal)})
+    values["review_background"] = review_background(proposal)
+    values["prior_research"] = overlap_lines(rows) if overlap_checked else []
+    values["necessity"] = [o.text for o in necessity]
+    values["rd_cost"] = rd_cost_lines(proposal, rd_cost)
+    for key in ("reviewer", "reviewed_on", "contact", "result_reason", "other_opinion"):
+        if spec.section(key) is not None:
+            values[key] = form_rules.empty_value(spec.section(key))  # type: ignore[arg-type]
+    return form_rules.normalize(spec, {k: v for k, v in values.items() if spec.section(k)})
+
+
+# ── 자가 점검 보기 ─────────────────────────────────────────
+_BODY_FIELDS = frozenset(ReviewBody.model_fields)
+
+
+def self_check_view(review: FeasibilityReview | ReviewBody | Mapping[str, Any]) -> SelfCheck:
+    """같은 내용에서 등급·사유를 뺀 자가 점검. 입력에 등급 칸이 있어도(어떤 모양이든) 나가지
+    않는다 — 자가 점검 모델에는 그 칸이 없고, 여기서 검토서 공통 칸만 골라 옮긴다."""
+    if isinstance(review, ReviewBody):
+        data = review.model_dump(include=_BODY_FIELDS)
+    else:
+        data = {k: v for k, v in dict(review).items() if k in _BODY_FIELDS}
+    return SelfCheck.model_validate(data)
