@@ -33,6 +33,7 @@ from collections.abc import Iterable
 
 from fastapi import FastAPI
 
+from rra.domain.rules.project_docs import GuardRejected
 from rra.entrypoints.api.context import ApiContext
 
 __all__ = ["ApiContext", "block_prefixes", "ext_names", "register_all"]
@@ -67,13 +68,22 @@ def block_prefixes(app: FastAPI, ctx: ApiContext, prefixes: Iterable[str]) -> No
         app.add_api_route(base + "/{rest:path}", gone, methods=_METHODS, include_in_schema=False)
 
 
+FEATURE_OFF = "이 기능이 꺼져 있어 이 문서를 만들거나 고칠 수 없습니다."
+
+
+def _closed_guard(doc, content, who):  # noqa: ARG001 — 꺼진 기능의 문서 종류
+    raise GuardRejected(FEATURE_OFF)
+
+
 def register_all(app: FastAPI, ctx: ApiContext, *, package: str = EXT_PACKAGE) -> dict[str, bool]:
     """확장 모듈을 이름순으로 등록한다. 돌려주는 값은 {기능 이름: 켜짐}(`ctx.features` 에도 합친다).
 
     - `ctx.features[name]` 이 False(조립 확장이 None 을 돌려줌)면 등록하지 않고 주소를 404 로.
     - 조립 확장 없이 경로만 있는 모듈은 켜진 것으로 본다 — 다만 과제 폴더가 꺼져 있으면
       `NEEDS_PROJECTS = False` 를 적은 모듈만 켠다.
-    - `register` 가 없는 모듈·예약된 이름(`projects`)의 모듈은 조립 오류다."""
+    - `register` 가 없는 모듈·예약된 이름(`projects`)의 모듈은 조립 오류다.
+    - 모듈의 `DOC_KINDS`(그 기능이 가진 문서 종류): 켜졌으면 종류마다 `ctx.add_doc_guard` 가 있어야
+      하고(없으면 조립 오류), 꺼졌으면 그 종류는 공용 경로로 만들거나 고칠 수 없다(422)."""
     out: dict[str, bool] = {}
     for name in ext_names(package):
         if name in RESERVED_NAMES:
@@ -87,10 +97,18 @@ def register_all(app: FastAPI, ctx: ApiContext, *, package: str = EXT_PACKAGE) -
         else:  # 경로만 있는 모듈
             on = ctx.projects is not None or not getattr(module, "NEEDS_PROJECTS", True)
         out[name] = on
+        kinds = tuple(getattr(module, "DOC_KINDS", ()) or ())
         if on:
             register(app, ctx)
+            missing = [k for k in kinds if k not in ctx.doc_guards]
+            if missing:  # 기능이 가진 문서 종류는 공용 경로로 규칙 없이 고칠 수 없게
+                raise ValueError(
+                    f"{package}.{name}: DOC_KINDS {missing} 에 저장 규칙(add_doc_guard)이 없습니다."
+                )
         else:
             prefixes = getattr(module, "PREFIXES", None) or (f"{ctx.prefix}/{name}",)
             block_prefixes(app, ctx, prefixes)
+            for kind in kinds:  # 꺼진 기능의 문서는 공용 경로로 만들거나 고치지 못한다
+                ctx.add_doc_guard(name, kind, _closed_guard)
     ctx.features.update(out)
     return out

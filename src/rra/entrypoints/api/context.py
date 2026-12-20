@@ -21,8 +21,12 @@
     `fn(doc, principal) -> bool`.
   - `add_doc_guard(name, kind, fn)` — 공용 경로(`POST /v1/projects/{id}/docs`·`PUT /v1/docs/{id}`)로
     그 종류의 문서 내용을 만들거나 고칠 때 기능의 규칙을 거친다. `fn(doc|None, content, principal)
-    -> 저장할 content`(만들 때 doc 은 None), 받지 않으면 `ValueError(화면 문구)` → 422. 종류마다
-    하나. 다른 예외는 **받지 않음**(422)으로 본다 — 검사가 깨져서 검사 없이 저장되는 일이 없게.
+    -> 저장할 content`(만들 때 doc 은 None — 부작용 없는 동기 함수), 받지 않으면
+    `domain.rules.project_docs.GuardRejected(화면 문구)` → 422. 종류마다 하나(한 기능이 여러
+    종류에 걸 수 있다). 그 밖의 예외(다른 ValueError·검증 오류 포함)·dict 가 아닌 값은
+    **받지 않음**(422, 일반 문구) — 검사가 깨져 검사 없이 저장되는 일도, 내부 문구가 화면에
+    새는 일도 없게. 확장 모듈이 `DOC_KINDS = ("<종류>", …)` 를 적으면, 켜졌을 때는 그 종류마다
+    규칙을 걸어야 앱이 뜨고 꺼졌을 때는 그 종류를 공용 경로로 만들거나 고칠 수 없다.
 - 알림(ADR 0093): `await ctx.notifier.notify(Notification(…))` — 예외를 내지 않는다.
   `add_daily_job(name, fn, label="")` — 하루 한 번 할 일(`async fn(today) -> None`, **알림용** —
   자료 수집에 쓰지 않는다). API 가 떠 있는 동안 정한 시각 뒤에 그날 한 번 돈다(`DailyJobs`).
@@ -33,6 +37,7 @@
 
 from __future__ import annotations
 
+import inspect
 import logging
 import re
 from collections.abc import Awaitable, Callable
@@ -45,9 +50,10 @@ from fastapi.responses import JSONResponse
 
 from rra.application.ports import DocNotFound, DocUnreadable, ProjectNotFound, ProjectUnreadable
 from rra.domain.models import Principal
-from rra.domain.models.project import Deadline, Project, WorkDoc
+from rra.domain.models.project import Deadline, Project, WorkDoc, is_known_kind
 from rra.domain.rules import project_deadlines as deadline_rules
 from rra.domain.rules import project_docs as doc_rules
+from rra.domain.rules.project_docs import GuardRejected
 from rra.domain.rules.project_ids import is_doc_id, is_project_id
 
 PROJECT_NOT_FOUND = "과제를 찾을 수 없습니다."
@@ -159,13 +165,18 @@ class ApiContext:
 
     def add_doc_guard(self, name: str, kind: str, fn: DocGuard) -> None:
         """공용 경로로 `kind` 문서의 내용을 만들거나 고칠 때 거칠 기능 규칙을 건다. 종류마다 하나 —
-        같은 종류에 두 번 걸면 ValueError(앱이 뜰 때). `name` 은 기능 이름(로그용)."""
-        owners = {owner: None for owner, _ in self.doc_guards.values()}
-        self._hook_name(name, owners, "문서 저장 규칙")
-        if not isinstance(kind, str) or not _HOOK_NAME.fullmatch(kind):
-            raise ValueError(f"문서 종류 이름이 올바르지 않습니다: {kind!r}")
+        같은 종류에 두 번 걸거나, 모르는 종류·제안서(`proposal`)·async 함수를 걸면 ValueError
+        (앱이 뜰 때). `name` 은 기능 이름(로그용 — 한 기능이 여러 종류에 걸어도 된다)."""
+        if not isinstance(name, str) or not _HOOK_NAME.fullmatch(name):
+            raise ValueError(
+                f"문서 저장 규칙 이름은 소문자로 시작하는 소문자·숫자·밑줄입니다: {name!r}"
+            )
+        if not is_known_kind(kind) or kind == "proposal":
+            raise ValueError(f"저장 규칙을 걸 수 없는 문서 종류입니다: {kind!r}")
         if kind in self.doc_guards:
             raise ValueError(f"이 문서 종류에는 이미 저장 규칙이 있습니다: {kind}")
+        if not callable(fn) or inspect.iscoroutinefunction(fn):
+            raise ValueError(f"저장 규칙은 동기 함수여야 합니다: {name}")
         self.doc_guards[kind] = (name, fn)
 
     def guard_content(
@@ -179,10 +190,10 @@ class ApiContext:
         name, fn = found
         try:
             out = fn(doc, content, who)
-        except ValueError as exc:
-            detail = self.clean(str(exc))[:_GUARD_DETAIL_MAX] or DOC_GUARD_FAILED
+        except GuardRejected as exc:  # 규칙이 화면 문구로 준 거절 이유
+            detail = self.clean(str(exc))[:_GUARD_DETAIL_MAX].strip() or DOC_GUARD_FAILED
             raise HTTPException(422, detail) from None
-        except Exception as exc:  # noqa: BLE001 — 검사가 깨지면 받지 않는다
+        except Exception as exc:  # noqa: BLE001 — 검사가 깨지면 받지 않는다(문구는 일반 문구)
             _hook_failed("doc_guard", name, exc)
             raise HTTPException(422, DOC_GUARD_FAILED) from None
         if not isinstance(out, dict):

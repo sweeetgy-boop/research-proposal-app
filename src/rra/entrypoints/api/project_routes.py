@@ -237,6 +237,7 @@ def register(app: FastAPI, ctx: ApiContext, *, list_forms: Any | None = None) ->
                 content = {VALUES: form_values(form, {})} if form is not None else {}
             # 기능이 정한 저장 규칙(`ctx.add_doc_guard`) — 공용 경로로 규칙을 건너뛰지 못하게
             content = ctx.guard_content(body.kind, None, content, ctx.who(request))
+            content = _content(form, content)  # 규칙이 돌려준 값도 같은 정리(제어 문자·서식 값)
             doc = projects.create_doc(
                 owner,
                 kind=body.kind,
@@ -271,7 +272,9 @@ def register(app: FastAPI, ctx: ApiContext, *, list_forms: Any | None = None) ->
         owner, doc = ctx.own_doc(request, doc_id)
         content = _content(_form(doc), body.content)
         if content is not None:  # 기능이 정한 저장 규칙(`ctx.add_doc_guard`)
-            content = ctx.guard_content(doc.kind, doc, content, ctx.who(request))
+            content = _content(
+                _form(doc), ctx.guard_content(doc.kind, doc, content, ctx.who(request))
+            )
         try:
             result = projects.save_doc(
                 owner,
