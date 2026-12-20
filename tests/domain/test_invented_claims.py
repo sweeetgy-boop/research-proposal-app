@@ -248,3 +248,48 @@ def test_b4_names_in_the_allowed_text_pass():
     assert invented("홍길동 교수의 방법과 다르다.", allowed) is None
     assert invented("siemens 장비와 다르다.", allowed) is None
     assert invented("https://example.org/a 에 있다.", allowed) is None
+
+
+# ── 어림 수사·연구원 직급 호칭 (2026-12-21, ADR 0106 — C4 검토) ──
+C4_ALLOWED = ["선로 배수로 막힘을 영상으로 판독한다.", "시험 구간 12곳에서 견주었다."]
+
+
+@pytest.mark.parametrize(
+    ("sentence", "reason"),
+    [
+        ("연간 수억 원을 아낄 수 있다.", "korean_number"),
+        ("수백만 원이 줄었다.", "korean_number"),
+        ("십여 곳에 설치했다.", "korean_number"),
+        ("점검이 몇 배 빨라졌다.", "korean_number"),
+        ("판독이 수 배 빨라졌다.", "korean_number"),
+        ("수십여 건을 점검했다.", "korean_number"),
+        ("이십여 년 동안 쌓인 기록이다.", "korean_number"),
+        ("연구책임 홍길동 선임연구원이 맡았다.", "person"),
+        ("홍길동 책임연구원이 개발을 이끌었다.", "person"),
+        ("김철수 수석연구원이 검토했다.", "person"),
+        ("이영희 주임연구원이 시험했다.", "person"),
+    ],
+)
+def test_c4_approximate_counts_and_researcher_titles_are_dropped(sentence, reason):
+    assert invented(sentence, C4_ALLOWED) == reason
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "수원역 구간에서 시험했다.",
+        "막힘을 줄일 수 있다.",
+        "몇 가지 방법을 견주었다.",
+        "몇몇 구간에서 시험했다.",
+        "수배 차량과는 관계없다.",
+        "선임연구원이 결과를 검토했다.",
+    ],
+)
+def test_c4_ordinary_words_are_kept(sentence):
+    assert invented(sentence, C4_ALLOWED) is None
+
+
+def test_c4_approximate_counts_in_the_allowed_text_pass():
+    allowed = ["연간 수억 원의 보수 비용이 든다.", "십여 곳에서 시험했다."]
+    assert invented("수억 원의 보수 비용이 든다.", allowed) is None
+    assert invented("십여 곳에서 시험했다.", allowed) is None
