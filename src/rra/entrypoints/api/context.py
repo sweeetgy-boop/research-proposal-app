@@ -171,7 +171,8 @@ class ApiContext:
     def guard_content(
         self, kind: str, doc: WorkDoc | None, content: dict[str, Any], who: Principal
     ) -> dict[str, Any]:
-        """공용 경로의 문서 내용 검사 — 규칙이 없는 종류는 그대로. 받지 않으면 HTTPException(422)."""
+        """공용 경로의 문서 내용 검사 — 규칙이 없는 종류는 그대로.
+        받지 않으면 HTTPException(422)."""
         found = self.doc_guards.get(kind)
         if found is None:
             return content
