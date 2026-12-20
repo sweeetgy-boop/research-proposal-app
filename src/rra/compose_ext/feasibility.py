@@ -6,9 +6,8 @@
   `ProposalValues(parts.runs, parts.forms["bylaw_annex02"])`·
   `ReadProposalHwpx(SandboxProposalReader(spec, default_limits(n)), max_bytes=n)` 로 만든다
   (feasibility 스위치와 무관하게).
-- 유사과제 엔진 — REST ② 와 같은 조립(`build_precheck(judge=True)` + `apply_overlap_switches`)을
-  보는 사람의 저장소(`parts.repository(principal)` — 공용 계정은 internal 제외)마다 하나씩.
-  판정 기준·검색 방식은 그대로다.
+- 유사과제 엔진 — 공용 도우미 `compose_ext/_overlap.overlap_engine(parts)`(REST ② 와 같은 조립,
+  보는 사람의 저장소마다 하나씩 — 연구계획서 기능과 같다). 판정 기준·검색 방식은 그대로다.
 - AI — `parts.ask("feasibility")`(llm.yaml 에 그 단계가 없으면 workspace 단계), 가짜 모드는
   `adapters/fake/feasibility.FakeFeasibilityLLM`.
 """
@@ -44,31 +43,11 @@ def build(parts):
     from rra.application.usecases.feasibility_docs import FeasibilityDesk
     from rra.application.usecases.proposal_values import ProposalValues
     from rra.application.usecases.read_proposal_hwpx import ReadProposalHwpx
-    from rra.composition import apply_overlap_switches, build_precheck
+    from rra.compose_ext._overlap import overlap_engine
 
     proposal_spec = parts.forms[PROPOSAL_FORM]
     review_spec = parts.forms[REVIEW_FORM]
-    prechecks: dict[str, Any] = {}
-
-    def precheck_for(principal):
-        # 공용 계정용(internal 제외 저장소)과 그 밖 — 둘만 만든다(요청마다 새로 만들지 않는다)
-        key = "guest" if getattr(principal, "kind", None) == "guest" else "all"
-        if key not in prechecks:
-            found = build_precheck(
-                parts.settings,
-                repo=parts.repository(principal),
-                judge=True,
-                llm=parts.llm,
-                local_slot=parts.local_slot,
-                keyword_source=getattr(parts.live_search, "keywords", None),
-            )
-            prechecks[key] = apply_overlap_switches(
-                found, parts.settings, local_slot=parts.local_slot
-            )
-        return prechecks[key]
-
-    async def overlap(req, principal):
-        return (await precheck_for(principal).run(req, ai=True)).alerts
+    overlap = overlap_engine(parts)  # 유사과제 엔진 — 공용 도우미(B2 연구계획서와 같은 조립)
 
     fake_llm = None
     if parts.fake:
