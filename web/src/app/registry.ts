@@ -10,8 +10,10 @@ import type {
   DocRef,
   FeatureManifest,
   FeatureMenu,
+  FeaturePanel,
   MenuActionContext,
   MenuSlot,
+  PanelSlot,
   ProjectAction,
   ProjectPanel,
   ProjectRef,
@@ -70,6 +72,16 @@ export interface RegisteredProjectPanel extends Owned {
   when?: (project: ProjectRef) => boolean;
   Component: ComponentType<{ project: ProjectRef }>;
 }
+/** 과제 폴더 밖 화면 자리의 패널 — 자리(slot)마다 그 자리의 값을 받는다 */
+export interface RegisteredPanel extends Owned {
+  slot: PanelSlot;
+  id: string;
+  order: number;
+  staffOnly?: boolean;
+  // 자리마다 받는 값이 다르다 — 그리는 쪽(`FeaturePanels`)이 자리의 값만 넘긴다
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  Component: ComponentType<any>;
+}
 export interface RegisteredAdminTab extends Owned {
   id: string;
   label: string;
@@ -90,6 +102,8 @@ export interface Registry {
   docKinds: readonly RegisteredDocKind[];
   projectActions: readonly RegisteredProjectAction[];
   projectPanels: readonly RegisteredProjectPanel[];
+  /** 과제 폴더 밖 화면 자리의 패널(② 유사과제 확인·연구계획서) */
+  panels: readonly RegisteredPanel[];
   adminTabs: readonly RegisteredAdminTab[];
   globalButtons: readonly RegisteredComponent[];
   topBarItems: readonly RegisteredComponent[];
@@ -157,6 +171,7 @@ export function buildRegistry(manifests: readonly FeatureManifest[], opts: { str
   const docKinds: RegisteredDocKind[] = [];
   const projectActions: RegisteredProjectAction[] = [];
   const projectPanels: RegisteredProjectPanel[] = [];
+  const panels: RegisteredPanel[] = [];
   const adminTabs: RegisteredAdminTab[] = [];
   const globalButtons: RegisteredComponent[] = [];
   const topBarItems: RegisteredComponent[] = [];
@@ -222,6 +237,20 @@ export function buildRegistry(manifests: readonly FeatureManifest[], opts: { str
           Component: component<{ project: ProjectRef }>(p as ProjectPanel, `"${m.id}" 의 과제 패널 ${p.id}`),
         });
     }
+    for (const p of m.panels ?? []) {
+      const other = panels.find((x) => x.slot === p.slot && x.id === p.id);
+      if (other) conflict(`화면 패널 "${p.slot}/${p.id}" 를 "${other.featureId}" 와 "${m.id}" 가 함께 등록했습니다.`);
+      else
+        panels.push({
+          ...owned,
+          slot: p.slot,
+          id: p.id,
+          order: p.order ?? DEFAULT_ORDER,
+          staffOnly: p.staffOnly,
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          Component: component<any>(p as FeaturePanel & { lazy?: () => Promise<{ default: ComponentType<any> }> }, `"${m.id}" 의 화면 패널 ${p.slot}/${p.id}`),
+        });
+    }
     for (const t of m.adminTabs ?? []) {
       const other = adminTabs.find((x) => x.id === t.id);
       if (other) conflict(`관리자 탭 "${t.id}" 를 "${other.featureId}" 와 "${m.id}" 가 함께 등록했습니다.`);
@@ -233,8 +262,9 @@ export function buildRegistry(manifests: readonly FeatureManifest[], opts: { str
 
   projectActions.sort((a, b) => (a.order ?? DEFAULT_ORDER) - (b.order ?? DEFAULT_ORDER) || a.id.localeCompare(b.id));
   projectPanels.sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
+  panels.sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
   adminTabs.sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
-  return { features, routes, menu, menuFallback, docKinds, projectActions, projectPanels, adminTabs, globalButtons, topBarItems };
+  return { features, routes, menu, menuFallback, docKinds, projectActions, projectPanels, panels, adminTabs, globalButtons, topBarItems };
 }
 
 /** 서버가 끄지 않은 기능인지 — 스위치 목록이 없거나 이름이 없으면 켜진 것 */
@@ -381,6 +411,11 @@ export function projectPanelsFor(registry: Registry, project: ProjectRef, viewer
   return registry.projectPanels.filter(
     (p) => isOn(p, viewer.features) && (!p.staffOnly || canSeeStaffOnly(viewer.role)) && (p.when ? p.when(project) : true),
   );
+}
+
+/** 화면 자리(slot)에 그릴 패널 — 순서대로, 서버가 끄지 않았고 볼 수 있는 것만 */
+export function panelsFor(registry: Registry, slot: PanelSlot, viewer: Viewer): RegisteredPanel[] {
+  return registry.panels.filter((p) => p.slot === slot && isOn(p, viewer.features) && (!p.staffOnly || canSeeStaffOnly(viewer.role)));
 }
 
 export function adminTabsOf(registry: Registry, features?: ServerFeatures): RegisteredAdminTab[] {
