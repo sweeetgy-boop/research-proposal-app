@@ -4469,7 +4469,9 @@ def build_daily_jobs(settings: Settings | None = None, *, tasks=None, periodic: 
         tasks = AsyncioTaskRunner()
     if periodic is None:
         periodic = bool(cfg.enabled) and not settings.fake_llm
-    return DailyJobs(state, settings=cfg.daily, tasks=tasks, sleep=asyncio.sleep, periodic=periodic)
+    return DailyJobs(
+        state, settings=cfg.daily, tasks=tasks, sleep=asyncio.sleep, periodic=periodic
+    )
 
 
 def build_notification_center(notifier):
