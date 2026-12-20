@@ -412,11 +412,14 @@ class PatentDesk:
         local = rules.disclosure_prompt(basis, patents, comps, chars=chars) if hidden else None
         got, drops, ai, result = await self._ask("disclosure", prompt, local, judge_with(patents))
         ai_values: dict[str, Any] = {}
-
+        # 신고서 칸을 쓴 프롬프트에 사내 전용(internal) 특허가 들었나 — 외부 모델이 공개 자료만으로
+        # 답했으면 아니다, 그 밖(전부를 준 프롬프트·로컬 대체)은 그렇다
+        saw_internal = any(p.internal for p in patents)
         if got is not None:
             data, ai_values = got
             if hidden and result.remote_calls > 0 and not result.fallback:
                 ai_values, drops, _ = judge_with(public)(data)
+                saw_internal = False
 
         values = rules.disclosure_values(
             ai_values, patents=patents, project_title=prior.source.title
@@ -428,7 +431,9 @@ class PatentDesk:
             empty=rules.empty_ai_items(values),
             dropped=drops,
             ai=ai,
-            internal_used=any(p.internal for p in patents),
+            internal_sections=rules.internal_sections(
+                values, wrote_with_internal=saw_internal, patents=patents
+            ),
         )
         name = KIND_NAMES[DISCLOSURE_KIND]
         title = f"{name} — {prior.source.title}" if prior.source.title else name
@@ -461,8 +466,10 @@ class PatentDesk:
         # 외부 전송 범위가 internal 을 빼면 사내 전용 특허가 섞였을 수 있는 칸은 외부 프롬프트에서
         # 뺀다
         # (로컬 모델 프롬프트에는 전부)
-        hidden = self._hidden(disc.internal_used)
-        skip = rules.INTERNAL_CARRIERS if hidden else frozenset()
+        hidden = self._hidden(bool(disc.internal_sections))
+        skip = (
+            rules.INTERNAL_CARRIERS | frozenset(disc.internal_sections) if hidden else frozenset()
+        )
         prompt = rules.spec_prompt(values, basis, settings, skip=skip)
         local = rules.spec_prompt(values, basis, settings) if hidden else None
         got, drops, ai, _ = await self._ask("spec", prompt, local, judge)
@@ -471,10 +478,11 @@ class PatentDesk:
         claims: list[Any] = []
         if got is not None:
             _, (sections, signs, claims) = got
-        issues = rules.run_check(sections, signs, claims)
+        ground = rules.spec_allowed(values, basis)["claims"]
+        issues = rules.run_check(sections, signs, claims, ground)
         content = SpecContent(
             source=disc.source.model_copy(update={"disclosure_doc_id": disclosure_doc.id}),
-            basis=[b.text for b in basis],
+            basis=ground,  # 청구항 구성요소 근거 점검의 글(신고서 값·과제 글) — 앱 칸
             sections=sections,
             reference_signs=signs,
             claims=claims,
@@ -510,9 +518,9 @@ class PatentDesk:
             raise WrongStep(WRONG_STEP.format(want=KIND_NAMES[SPEC_KIND]))
         now = rules.read_spec(doc.content)
         if submitted is None:
-            return rules.run_check(now.sections, now.reference_signs, now.claims)
+            return rules.run_check(now.sections, now.reference_signs, now.claims, now.basis)
         sections, signs, claims = rules.edited_spec(now, submitted, self.settings)
-        return rules.run_check(sections, signs, claims)
+        return rules.run_check(sections, signs, claims, now.basis)
 
     # ── 7. 공용 저장 경로 (add_doc_guard) ─────────────────
     def common_save(self, kind: str, doc: Any, content: Mapping[str, Any]) -> dict[str, Any]:

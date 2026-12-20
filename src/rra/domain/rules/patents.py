@@ -239,6 +239,12 @@ _RESULT = re.compile(
     r"(?:실험|시험|측정|실측|검증|실증|테스트|시뮬레이션)\S{0,4}\s*(?:한|된|하여|해|을\s*통해|을\s*통하여|에서|의)?"
     r"\s*(?:결과|하였|했|되었|됐|확인|입증)"
     r"|입증(?:하였|했|되었|됐|됨)|(?:확인|검증)(?:되었|됐|하였|했)다"
+    # "실증 시험에서 오경보가 없었다"·"현장 시험 중 … 발생하지 않았다"·"현장에 적용한 결과 … 줄었다"
+    # —
+    # 시험·적용 + 에서|중|결과 뒤의 지난 일(결과) 서술
+    r"|(?:실험|시험|실증|측정|실측|테스트|시뮬레이션|시범\s*운영|적용)(?:을|를)?\s*"
+    r"(?:에서|중에?|(?:한|해\s*본|한\s*뒤의?)?\s*결과)"
+    r"[^.!?]{0,80}?(?:었|았|였|했|됐)(?:다|음|으며|고|는데)"
 )
 # 효과 문장이 과제 글과 겹쳐야 하는 내용 낱말에서 빼는 일반어
 EFFECT_GENERIC: frozenset[str] = frozenset(
@@ -302,9 +308,19 @@ def shares_content(text: str, allowed: Sequence[str]) -> bool:
 UNSUPPORTED_REASONS: tuple[str, ...] = ("invented", "result", "effect")
 
 
-def unsupported(text: str, allowed: Sequence[str], *, effect: bool = False) -> str | None:
-    """AI 문장 하나 검사 — 통과면 None, 아니면 버린 이유(`invented`·`result`·`effect`)."""
-    plain = terms.strip_structure(text)
+def unsupported(
+    text: str,
+    allowed: Sequence[str],
+    *,
+    effect: bool = False,
+    signs: Mapping[str, str] | None = None,
+) -> str | None:
+    """AI 문장 하나 검사 — 통과면 None, 아니면 버린 이유(`invented`·`result`·`effect`).
+
+    `signs`(명세서 초안의 부호의 설명 {부호: 이름})가 있으면 **그 부호이면서 앞 이름이 그 이름인**
+    괄호만 수치 대조에서 뺀다("제어부(120)"). "임계값(60)"·부호의 설명에 없는 괄호의 숫자는 수치로
+    본다. 신고서·조사서는 `signs` 없이 — 괄호 숫자를 지우지 않는다."""
+    plain = terms.strip_structure(text, signs)
     for chunk in _windows(plain):
         if invented(chunk, allowed, terms=component_terms(chunk)) is not None:
             return "invented"
@@ -345,8 +361,11 @@ def check_lines(
     limit: int,
     max_lines: int,
     effect: bool = False,
+    signs: Mapping[str, str] | None = None,
+    banned: frozenset[str] = frozenset(),
 ) -> list[str]:
-    """AI 문장 목록 → 검사를 지난 문장(앞에서부터 max_lines). 버린 수는 drops 에."""
+    """AI 문장 목록 → 검사를 지난 문장(앞에서부터 max_lines). 버린 수는 drops 에.
+    `signs` 는 `unsupported` 에, `banned`(버린 부호의 설명 줄의 부호)를 쓰는 문장은 버린다."""
     items = _sentences(value)
     if items is None:
         _drop(drops, "bad_shape")
@@ -363,7 +382,10 @@ def check_lines(
         if not text:
             _drop(drops, "empty" if not str(item).strip() else "too_long")
             continue
-        reason = unsupported(text, allowed, effect=effect)
+        if banned and terms.signs_used(text, signs or {}) & banned:
+            _drop(drops, "bad_sign")
+            continue
+        reason = unsupported(text, allowed, effect=effect, signs=signs)
         if reason is not None:
             _drop(drops, reason)
             continue
@@ -387,7 +409,7 @@ DROP_LABELS: dict[str, str] = {
     "no_difference": "차이점이 비어 있음",
     "duplicate": "같은 특허를 두 번 다룸",
     "over_limit": "상한을 넘음",
-    "bad_sign": "부호 꼴이 아님",
+    "bad_sign": "부호 꼴이 아니거나 신고서·과제 글에 없는 이름의 부호",
     "bad_refers": "인용한 청구항이 없음",
     "no_independent": "독립항이 없음",
 }
@@ -680,6 +702,18 @@ def disclosure_values(
     return form_rules.normalize(DISCLOSURE_FORM, values)
 
 
+def internal_sections(
+    values: Mapping[str, Any], *, wrote_with_internal: bool, patents: Sequence[PriorArtPatent]
+) -> list[str]:
+    """사내 전용 자료가 든 신고서 칸 — AI 칸은 그 칸을 쓴 프롬프트에 internal 특허가 들었으면(한
+    번의
+    프롬프트가 AI 칸을 모두 쓴다), 선행기술 조사 결과 칸은 표에 internal 특허가 있으면."""
+    out = [k for k in DISCLOSURE_AI_KEYS if wrote_with_internal and flat(values.get(k))]
+    if any(p.internal for p in patents):
+        out.append("prior_art")
+    return out
+
+
 def empty_ai_items(values: Mapping[str, Any]) -> list[str]:
     return [k for k in DISCLOSURE_AI_KEYS if not flat(values.get(k))]
 
@@ -818,7 +852,13 @@ def claim_text(text: object) -> str:
 
 
 def build_claims(
-    items: object, allowed: Sequence[str], settings: PatentsSettings, drops: dict[str, int]
+    items: object,
+    allowed: Sequence[str],
+    settings: PatentsSettings,
+    drops: dict[str, int],
+    *,
+    signs: Mapping[str, str] | None = None,
+    banned: frozenset[str] = frozenset(),
 ) -> list[Claim]:
     """AI 청구항 → 검사를 지난 청구항(번호 다시 매김). 종속항은 남은 앞 청구항만 인용, 독립항은
     상한까지, 독립항이 하나도 없으면 청구항 없음."""
@@ -842,7 +882,10 @@ def build_claims(
         if not text or len(text) > MAX_CLAIM_CHARS:
             _drop(drops, "too_long" if text else "empty")
             continue
-        if unsupported(text, allowed) is not None:
+        if banned and terms.signs_used(text, signs or {}) & banned:
+            _drop(drops, "bad_sign")
+            continue
+        if unsupported(text, allowed, signs=signs) is not None:
             _drop(drops, "invented")
             continue
         refers: int | None = None
@@ -869,9 +912,26 @@ def build_claims(
     return kept
 
 
+_ORDINAL_HEAD = re.compile(r"^제\s*\d{1,3}\s*")
+
+
+def sign_name_grounded(name: str, allowed: Sequence[str]) -> bool:
+    """부호의 설명 이름이 허용 글(신고서 값·과제 글)에 낱말로 있는가 — 앞의 "제1" 은 떼고도 본다.
+    AI 가 수치에 이름을 붙여 부호처럼 적는 길(`{"sign": "60", "name": "임계값"}`)을 막는다."""
+    hay = " ".join(a for a in allowed if a)
+    plain = _ORDINAL_HEAD.sub("", name).strip()
+    return terms.has_term(name, hay) or bool(plain and terms.has_term(plain, hay))
+
+
 def build_signs(
-    items: object, allowed: Sequence[str], settings: PatentsSettings, drops: dict[str, int]
+    items: object,
+    allowed: Sequence[str],
+    settings: PatentsSettings,
+    drops: dict[str, int],
+    banned: set[str] | None = None,
 ) -> list[RefSign]:
+    """AI 부호의 설명 → 남긴 줄. 이름이 허용 글에 없는 줄은 버리고 그 부호를 `banned` 에 넣는다
+    (그 부호를 쓰는 문장도 버린다)."""
     if not isinstance(items, list):
         if items is not None:
             _drop(drops, "bad_shape")
@@ -887,8 +947,12 @@ def build_signs(
         if not terms.is_sign(sign) or not name:
             _drop(drops, "bad_sign")
             continue
-        if invented(name, allowed, terms=component_terms(name)) is not None:
-            _drop(drops, "invented")
+        if invented(name, allowed, terms=component_terms(name)) is not None or not (
+            sign_name_grounded(name, allowed)
+        ):
+            _drop(drops, "bad_sign")
+            if banned is not None:
+                banned.add(sign)
             continue
         if sign in seen:
             _drop(drops, "duplicate")
@@ -914,6 +978,13 @@ def build_spec(
     allowed = spec_allowed(values, basis)
     raw_sections = data.get("sections") if isinstance(data.get("sections"), Mapping) else {}
     n = settings.sentences_per_item * 2
+    # 부호의 설명부터 — 이름이 신고서·과제 글에 있는 줄만 남기고, 버린 줄의 부호를 쓰는 문장은
+    # 버린다
+    every = [t for v in allowed.values() for t in v]
+    dropped_signs: set[str] = set()
+    signs = build_signs(data.get("reference_signs"), every, settings, drops, dropped_signs)
+    table = {s.sign: s.name for s in signs}
+    banned = frozenset(dropped_signs - set(table))
     sections: dict[str, list[str]] = {}
     for key in SPEC_KEYS:
         if key == "effects" and not allowed["effects"]:
@@ -928,22 +999,29 @@ def build_spec(
             limit=MAX_LINE_CHARS * 2,
             max_lines=n,
             effect=key == "effects",
+            signs=table,
+            banned=banned,
         )
-    every = [t for v in allowed.values() for t in v]
-    signs = build_signs(data.get("reference_signs"), every, settings, drops)
-    claims = build_claims(data.get("claims"), allowed["claims"], settings, drops)
+    claims = build_claims(
+        data.get("claims"), allowed["claims"], settings, drops, signs=table, banned=banned
+    )
     return sections, signs, claims, drops
 
 
 def run_check(
-    sections: Mapping[str, Sequence[str]], signs: Sequence[RefSign], claims: Sequence[Claim]
+    sections: Mapping[str, Sequence[str]],
+    signs: Sequence[RefSign],
+    claims: Sequence[Claim],
+    basis: Sequence[str] | None = None,
 ) -> list[TermIssue]:
-    """도면 부호·용어 일치 점검 (`patent_terms.check`)."""
+    """도면 부호·용어 일치 점검 (`patent_terms.check`). `basis`(신고서 값·과제 글)를 주면 청구항
+    구성요소의 근거 경고(`claim_unsupported`)도 낸다."""
     return terms.check(
         {k: list(sections.get(k) or []) for k in SPEC_KEYS},
         [(s.sign, s.name) for s in signs],
         [c.text for c in claims],
         titles=SPEC_TITLES,
+        basis=basis,
     )
 
 
@@ -1154,7 +1232,7 @@ def guard_spec(
     now = read_spec(current)
     sections, signs, claims = edited_spec(now, incoming, settings)
     same = sections == now.sections and signs == now.reference_signs and claims == now.claims
-    issues = run_check(sections, signs, claims)
+    issues = run_check(sections, signs, claims, now.basis)
     revised = now.model_copy(
         update={
             "sections": sections,

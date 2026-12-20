@@ -103,7 +103,9 @@ DISCLOSURE = json.dumps(
                 "현장 시험 결과 침수가 90% 줄었다.",  # 지어낸 시험 결과·수치 — 버린다
                 "운전자의 피로를 덜어 준다.",  # 과제 글에 근거가 없는 효과 — 버린다
             ],
-            "embodiment": ["카메라가 배수로를 촬영하고 분석부가 막힘 정도를 판단한다."],
+            "embodiment": [
+                "카메라가 배수로를 촬영하고 분석부가 막힘 정도를 판단해 표시부에 보인다."
+            ],
             "inventors": "가상 발명자",
         }
     },
@@ -291,7 +293,12 @@ async def test_whole_chain_and_disclosure_blanks_and_spec_check():
     s = rules.read_spec(spec.content)
     assert len(s.claims) == 2 and s.claims[0].kind == "independent"
     codes = [i.code for i in s.check]
-    assert codes == ["sign_names", "unused_sign", "claim_term"]  # 120 분석부/판단부, 130, 경보부
+    # "판단부(120)" 문장은 부호표 이름(분석부)과 달라 괄호 숫자가 수치로 남아 버려진다 → 130
+    # 표시부는
+    # 쓰이지 않고, 청구항의 경보부는 설명에도 신고서·과제 글에도 없다(경고)
+    assert codes == ["unused_sign", "claim_term", "claim_unsupported"]
+    assert s.sections["embodiment"] == ["카메라(110)는 배수로를 촬영한다."]
+    assert s.dropped.get("invented", 0) >= 1
     assert s.checked_at == NOW and s.source.disclosure_doc_id == disc.id
     assert live.calls == [(OWNER, IDEA)]  # 검색은 조사서 요청 때 한 번뿐
     assert desk.chain(OWNER, prior) == {
@@ -352,9 +359,40 @@ async def test_remote_prompt_has_no_internal_patents_when_policy_says_so():
     await desk.disclosure(OWNER, prior)
     assert "사내 배수 감지 특허" not in llm.calls[1]
     disc = list(desk.projects.docs.values())[-1]
-    assert rules.read_disclosure(disc.content).internal_used is True
+    # 외부 모델이 공개 자료만으로 썼다 — AI 칸은 깨끗하고 선행기술 조사 결과 칸만 internal 을 담는다
+    assert rules.read_disclosure(disc.content).internal_sections == ["prior_art"]
     await desk.spec(OWNER, disc)
     assert "사내 배수 감지 특허" not in llm.calls[2]  # 선행기술 칸은 외부 프롬프트에서 뺀다
+    assert "카메라가 배수로를 촬영하고" in llm.calls[2]  # 깨끗한 칸은 보낸다
+
+
+async def test_disclosure_written_by_local_model_with_internal_keeps_those_sections_from_remote():
+    """외부 모델이 신고서에서 실패해 로컬 모델이 internal 특허를 본 프롬프트로 썼다 → 그 칸들은
+    include_internal=false 인 명세서의 외부 프롬프트에서 빠진다(로컬 프롬프트에는 들어간다)."""
+    remote = FakeLLM([PRIOR, SPEC], fail_at={1})
+    local = FakeLLM([DISCLOSURE, SPEC])
+    desk, projects, _ = make(remote_internal=False)
+    desk.ask = ArgonFirst(local, remote)
+    prior = await desk.prior_art(OWNER, run_id="r-1")
+    disc = await desk.disclosure(OWNER, prior)
+    d = rules.read_disclosure(disc.content)
+    assert "사내 배수 감지 특허" in local.calls[0]  # 로컬 프롬프트에는 전부
+    assert set(d.internal_sections) >= {"tech_field", "solution", "embodiment", "prior_art"}
+    await desk.spec(OWNER, disc)
+    remote_spec = remote.calls[-1]
+    assert remote_spec.startswith("[명세서]")
+    assert "카메라가 배수로를 촬영하고" not in remote_spec  # internal 을 본 칸은 빠진다
+    assert "본 발명은 선로 배수 막힘 영상 감지에 관한 것이다." not in remote_spec
+    assert "선로 배수 막힘 영상 감지" in remote_spec  # 과제 글은 남는다
+
+
+async def test_remote_internal_allowed_sends_everything():
+    desk, _, llm = make(remote_internal=True)
+    prior = await desk.prior_art(OWNER, run_id="r-1")
+    disc = await desk.disclosure(OWNER, prior)
+    assert set(rules.read_disclosure(disc.content).internal_sections) >= {"tech_field", "prior_art"}
+    await desk.spec(OWNER, disc)
+    assert "카메라가 배수로를 촬영하고" in llm.calls[2]
 
 
 async def test_inputs_and_steps():

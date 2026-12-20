@@ -435,7 +435,7 @@ def register(app, ctx) -> None:
             issues = desk.check(doc, submitted)
         except handled as exc:
             raise _error(exc) from exc
-        return {"check": ctx.clean_data(check_view(issues))}
+        return {"check": ctx.clean_data(check_view(issues)), "banner": REVIEW_BANNER}
 
     @app.get(base)
     async def list_route(request: Request, project_id: str | None = None) -> dict[str, Any]:

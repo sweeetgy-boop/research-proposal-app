@@ -84,12 +84,117 @@ def test_referred_terms():
     assert t.referred_terms(text) == ["영상 처리부", "카메라"]  # 일반어(단계·것)는 빼고
 
 
-def test_strip_structure_removes_signs_figures_ordinals_and_claim_refs():
+def test_strip_structure_removes_figures_ordinals_and_claim_refs():
     text = "제1 센서(110)는 도 2에 보인 청구항 1의 제3항에 따른 3개 부품을 포함한다."
-    out = t.strip_structure(text)
+    out = t.strip_structure(text, {"110": "제1 센서"})
     assert "110" not in out and "도 2" not in out and "청구항" not in out and "제3항" not in out
     assert "제1" not in out
     assert "3개" in out  # 사실 수치는 남는다
+    assert "정확도 99%" in t.strip_structure(
+        "정확도 99%로 동작한다."
+    )  # "도 99" 는 도면 번호가 아니다
+
+
+SIGNS = {"100": "감시 장치", "110": "감지부", "120": "제어부"}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "제어부(120)는 레일 온도가 임계값(60) 이상이면 경보한다.",
+        "임계값(60) 이상이면 경보하는 제어부(120)를 포함하는 감시 장치.",
+        "본 장치는 속도(300)에서도 감시한다.",
+        "판단부(120)는 이상을 판단한다.",  # 부호표 이름(제어부)과 다른 이름
+        "알림부(140)는 경보를 낸다.",  # 부호표에 없는 부호
+    ],
+)
+def test_strip_structure_keeps_numbers_that_are_not_listed_signs_of_that_name(text):
+    out = t.strip_structure(text, SIGNS)
+    kept = [n for n in ("60", "300", "120", "140") if f"({n})" in text and n in out]
+    unlisted = [n for n in ("60", "300", "140") if f"({n})" in text]
+    assert set(unlisted) <= set(kept)
+    if "판단부(120)" in text:
+        assert "120" in out
+    if "제어부(120)" in text:
+        assert "제어부(120)" not in out and "제어부" in out  # 맞는 부호 괄호만 지운다
+
+
+def test_strip_structure_without_signs_keeps_every_paren():
+    # 신고서·조사서(부호 없는 글) — 괄호 숫자를 지우지 않는다
+    assert "(120)" in t.strip_structure("제어부(120)는 판단한다.")
+    assert "(120)" in t.strip_structure("제어부(120)는 판단한다.", {})
+
+
+def test_strip_structure_multi_and_range_parens_need_all_listed():
+    signs = {"10": "제1 롤러", "20": "제2 롤러", "30": "축"}
+    assert "10" not in t.strip_structure("제1 및 제2 롤러(10, 20)를 둔다.", signs)
+    assert "(10, 25)" in t.strip_structure("제1 및 제2 롤러(10, 25)를 둔다.", signs)
+
+
+# ── 부호가 아닌 괄호·범위·구절 경계 ───────────────────────
+def test_year_parens_are_not_signs_unless_listed():
+    assert t.mentions("선행 문헌(2024)에 따르면 장치(100)가 있다.", "x")[0].sign == "100"
+    assert [m.sign for m in t.mentions("선행 문헌(2024)에 따르면", "x")] == []
+    assert [m.sign for m in t.mentions("받침대(2024)를 둔다.", "x", listed=["2024"])] == ["2024"]
+    assert [m.sign for m in t.mentions("받침대(1850)를 둔다.", "x")] == [
+        "1850"
+    ]  # 연도 범위 밖은 부호
+
+
+def test_line_head_enumeration_is_not_a_sign():
+    assert [m.sign for m in t.mentions("(1) 첫째 장치(100)를 둔다.", "x")] == ["100"]
+    assert [m.sign for m in t.mentions("가는 이렇다.\n(2) 둘째로 본체(10)를 둔다.", "x")] == ["10"]
+
+
+def test_phrase_boundary_before_name():
+    found = t.mentions("도 1에 도시된 바와 같이 장치(100)는 감지부(110)를 포함한다.", "x")
+    assert [(m.sign, m.name) for m in found] == [("100", "장치"), ("110", "감지부")]
+    assert t.mentions("선행 문헌에 따르면 장치(100)가 있다.", "x")[0].name == "장치"
+
+
+def test_ranges_count_ends_and_listed_signs_between():
+    listed = ["10", "20", "30", "40"]
+    for text in ("롤러(10 내지 30)를 둔다.", "롤러(10~30)를 둔다."):
+        assert sorted(m.sign for m in t.mentions(text, "x", listed=listed)) == ["10", "20", "30"]
+    issues = t.check(
+        {"embodiment": ["롤러(10~30)와 축(40)을 둔다."]}, [(x, f"부품{x}") for x in listed], []
+    )
+    assert by(issues, "unused_sign") == [] and by(issues, "undescribed_sign") == []
+
+
+def test_has_term_uses_word_boundaries():
+    assert not t.has_term("센서", "센서부는 신호를 낸다.")
+    assert t.has_term("센서", "센서는 신호를 낸다.")
+    assert t.has_term("센서", "센서들의 신호")
+    assert t.has_term("영상 처리부", "영상처리부의 출력")
+    assert not t.has_term("처리부", "영상처리부의 출력")
+
+
+def test_claim_term_is_not_matched_inside_a_longer_word():
+    issues = t.check(
+        {"embodiment": ["센서부(10)가 있다."]}, [("10", "센서부")], ["상기 센서는 신호를 낸다."]
+    )
+    assert [i.name for i in by(issues, "claim_term")] == ["센서"]
+
+
+def test_claim_component_missing_from_disclosure_and_project_text_is_a_warning():
+    claims = ["카메라(110)와 레이저 거리 측정기(130)를 포함하는 장치."]
+    sections = {"embodiment": ["카메라(110)와 레이저 거리 측정기(130)를 둔다."]}
+    signs = [("110", "카메라"), ("130", "레이저 거리 측정기")]
+    basis = ["카메라로 배수로를 촬영한다."]
+    issues = t.check(sections, signs, claims, basis=basis)
+    [i] = by(issues, "claim_unsupported")
+    assert i.name == "레이저 거리 측정기" and "발명자 확인 필요" in i.message
+    assert (
+        by(t.check(sections, signs, claims), "claim_unsupported") == []
+    )  # basis 가 없으면 보지 않는다
+    assert (
+        by(
+            t.check(sections, signs, claims, basis=[*basis, "레이저 거리 측정기"]),
+            "claim_unsupported",
+        )
+        == []
+    )
 
 
 # ── 갈래 ────────────────────────────────────────────────
@@ -202,6 +307,7 @@ def test_issue_order_follows_codes():
         sections,
         [("110", "감지부"), ("120", "제어부"), ("150", "덮개")],
         ["상기 알림부를 포함하는 장치."],
+        basis=["감지부와 제어부"],
     )
     order = [t.CODES.index(c) for c in codes(issues)]
     assert order == sorted(order)

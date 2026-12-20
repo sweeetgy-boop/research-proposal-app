@@ -13,10 +13,13 @@ import { expectNoInternalIds } from "./helpers-text";
 const SHOTS = process.env.RRA_PATENTS_SHOTS ?? "";
 const BANNER = "변리사 검토용 초안 — 출원 서류로 바로 쓰지 마십시오";
 
-async function shot(page: Page, name: string) {
+/** 화면 캡처 — 뷰포트만(전체 쪽 캡처는 고정 사이드바·위쪽 막대가 본문과 겹쳐 찍힌다). focus 가 있으면 그 곳으로 굴린 뒤 */
+async function shot(page: Page, name: string, focus?: ReturnType<Page["getByTestId"]>) {
   if (!SHOTS) return;
   fs.mkdirSync(SHOTS, { recursive: true });
-  await page.screenshot({ path: path.join(SHOTS, `${name}.png`), fullPage: true });
+  if (focus) await focus.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  else await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: path.join(SHOTS, `${name}.png`) });
 }
 
 async function noOverflow(page: Page) {
@@ -128,32 +131,36 @@ test("메뉴 → 과제 고르기 → 조사서 → 신고서(발명자 빈칸) 
   expect(shown.slice(-2)).toEqual(["【발명자】", "【기여도】"]); // 이름 뒤에 글이 없다
 
   // 3. 명세서·청구항 — 자동 점검 목록 → 한 자씩 고침 → [다시 점검] → [저장]
+  //    (가짜 AI 의 "임계값(60)"·"판단부(120)" 문장과 부호표 "60 임계값" 줄은 이미 버려져 있다)
   await page.getByRole("button", { name: "특허 명세서·청구항 초안 만들기" }).click();
   await expect(page.getByText("3. 특허 명세서·청구항 초안", { exact: true })).toBeVisible({ timeout: 60_000 });
   const panel = page.getByTestId("term-check");
-  await expect(panel.getByTestId("term-issue")).toHaveCount(4);
-  await expect(panel).toContainText("부호 120 에 이름이 여러 개입니다");
-  await expect(panel).toContainText("부호의 설명에 없습니다");
-  await expect(panel).toContainText("쓰이지 않습니다");
+  await expect(panel.getByTestId("term-issue")).toHaveCount(3);
+  await expect(panel).toContainText("부호 130(표시부) — 부호의 설명에만 있고 본문·청구항에 쓰이지 않습니다");
   await expect(panel).toContainText("발명의 설명에 없습니다");
+  await expect(panel).toContainText("신고서·과제 글에 없는 구성요소입니다 — 발명자 확인 필요");
+  await expect(page.getByLabel("발명을 실시하기 위한 구체적인 내용")).not.toHaveValue(/임계값|판단부/);
+  await expect(page.locator("#sign-0")).toHaveValue("100");
+  await expect(page.locator('input[id^="sign-"]:not([id^="sign-name"])')).toHaveCount(4); // 60 임계값 줄은 버려졌다
   await expect(page.getByTestId("drawings-note")).toContainText("도면은 직접 그려 주십시오");
   await expect(page.getByTestId("claim")).toHaveCount(2);
   await checkScreen(page);
-  await shot(page, "patents-spec");
-  // 본문의 "판단부(120)" 를 "제어부(120)" 로 — 한 자씩
+  await shot(page, "patents-spec", page.getByTestId("term-check"));
+  // 표시부(130)를 쓰는 문장을 한 자씩 덧붙인다
   const body = page.getByLabel("발명을 실시하기 위한 구체적인 내용");
-  await body.fill("");
-  await body.pressSequentially("감지부(110)는 대상의 상태를 감지해 신호를 낸다.\n제어부(120)는 감지부(110)의 신호를 받아 이상을 판단한다.", { delay: 5 });
+  await body.click();
+  await body.press("End");
+  await body.pressSequentially("\n표시부(130)는 판단 결과를 보인다.", { delay: 5 });
   expect(puts).toHaveLength(1); // 치는 동안 저장하지 않는다
   await page.getByRole("button", { name: "다시 점검" }).click();
   await expect(panel).toContainText("저장하지 않은 글을 점검한 결과입니다.");
-  await expect(panel.getByTestId("term-issue")).toHaveCount(3);
-  await expect(panel).not.toContainText("이름이 여러 개");
+  await expect(panel.getByTestId("term-issue")).toHaveCount(2);
+  await expect(panel).not.toContainText("쓰이지 않습니다");
   expect(puts).toHaveLength(1); // 점검은 저장하지 않는다
   await page.getByRole("button", { name: "저장", exact: true }).click();
   await expect(page.getByText("저장했습니다", { exact: true })).toBeVisible();
   await expect(panel).toContainText("저장한 글의 점검 결과입니다");
-  await expect(panel.getByTestId("term-issue")).toHaveCount(3);
+  await expect(panel.getByTestId("term-issue")).toHaveCount(2);
   const spec = await downloadAndRead(page);
   expect(spec.texts[0]).toBe(BANNER);
   expect(spec.texts.some((t) => t.startsWith("【청구항 1】"))).toBe(true);

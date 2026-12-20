@@ -137,10 +137,6 @@ ALLOWED = [b.text for b in BASIS]
     ("text", "reason"),
     [
         ("배수로 막힘을 영상으로 조기에 감지한다.", None),
-        (
-            "감지부(110)는 카메라 영상을 분석한다.",
-            None,
-        ),  # 부호는 수치가 아니다, "감지부" 는 기관이 아니다
         ("제어부와 판단부와 승강 기구를 둔다.", None),
         ("막힘 감지 정확도를 37% 높인다.", "invented"),  # 지어낸 수치
         ("현장 시험 결과 막힘을 모두 찾았다.", "result"),  # 지어낸 시험 결과
@@ -151,6 +147,64 @@ ALLOWED = [b.text for b in BASIS]
 )
 def test_unsupported(text, reason):
     assert r.unsupported(text, ALLOWED) == reason
+
+
+def test_listed_sign_of_that_name_is_not_a_number_and_component_is_not_an_org():
+    signs = {"110": "감지부"}
+    assert r.unsupported("감지부(110)는 카메라 영상을 분석한다.", ALLOWED, signs=signs) is None
+    # 부호표가 없는 글(신고서·조사서)에서는 괄호 숫자도 수치다
+    assert r.unsupported("감지부(110)는 카메라 영상을 분석한다.", ALLOWED) == "invented"
+
+
+# 리뷰 재현 — 괄호 숫자로 지어낸 수치를 숨기는 길 (부호의 설명: 100 감시 장치, 110 감지부, 120
+# 제어부)
+EVASIONS = [
+    "제어부(120)는 레일 온도가 임계값(60) 이상이면 경보한다.",
+    "임계값(60) 이상이면 경보하는 제어부(120)를 포함하는 감시 장치.",
+    "본 장치는 속도(300)에서도 카메라 영상을 분석한다.",
+]
+SPEC_SIGNS = {"100": "감시 장치", "110": "감지부", "120": "제어부"}
+
+
+@pytest.mark.parametrize("text", EVASIONS)
+def test_numbers_in_parens_are_checked_unless_they_are_that_components_sign(text):
+    assert r.unsupported(text, ALLOWED, signs=SPEC_SIGNS) == "invented"
+    assert r.unsupported(text, ALLOWED) == "invented"  # 신고서·조사서도
+    # 괄호 없이 적어도 같다
+    assert (
+        r.unsupported(
+            text.replace("(60)", " 60").replace("(300)", " 300"), ALLOWED, signs=SPEC_SIGNS
+        )
+        == "invented"
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "실증 시험에서 오경보가 없었다.",
+        "현장 시험 중 오경보는 발생하지 않았다.",
+        "현장에 적용한 결과 오경보가 줄었다.",
+        "시범 운영 결과 막힘을 모두 찾았다.",
+        "현장 시험 결과 막힘을 모두 찾았다.",
+        "실증을 통해 효과가 입증되었다.",
+    ],
+)
+def test_experiment_or_field_result_claims_are_dropped(text):
+    assert r.unsupported(text, ALLOWED) == "result"
+    assert r.unsupported(text, [*ALLOWED, text]) is None  # 허용 글에 같은 서술이 있으면 통과
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "시험 중에 감지부가 신호를 보낸다.",
+        "본 발명을 선로에 적용하여 막힘을 감지한다.",
+        "카메라 영상을 분석한 결과에 따라 막힘 정도를 판단한다.",
+    ],
+)
+def test_describing_operation_is_not_a_result_claim(text):
+    assert r.result_claims(text, ALLOWED) == []
 
 
 def test_effect_needs_shared_content_words():
@@ -200,6 +254,18 @@ def test_difference_must_be_grounded_in_that_patent():
     }
     _, comps, drops = r.build_prior_art(data, BASIS, [patent(1)])
     assert comps == [] and drops["invented"] == 1
+    # 다른 특허(D2)의 글은 D1 대비 분석의 근거가 되지 않는다
+    two = [patent(1), patent(2, applicant="가상전자", gist="수위를 초음파 72채널로 잰다.")]
+    data = {
+        "comparisons": [{"patent": "D1", "difference": "그 특허는 수위를 초음파 72채널로 잰다."}]
+    }
+    _, comps, drops = r.build_prior_art(data, BASIS, two)
+    assert comps == [] and drops["invented"] == 1
+    data = {
+        "comparisons": [{"patent": "D2", "difference": "그 특허는 수위를 초음파 72채널로 잰다."}]
+    }
+    _, comps, _ = r.build_prior_art(data, BASIS, two)
+    assert [c.ref for c in comps] == ["ref2"]
 
 
 # ── 신고서 ────────────────────────────────────────────────
@@ -257,6 +323,9 @@ def test_background_may_use_prior_patent_text_but_problem_may_not():
 
 
 # ── 청구항 ────────────────────────────────────────────────
+CLAIM_SIGNS = {"110": "감지부"}
+
+
 def claim(
     n, kind="independent", refers=None, text="카메라 영상을 분석하는 감지부(110)를 포함하는 장치."
 ):
@@ -271,7 +340,7 @@ def test_claims_renumber_and_check_refers():
         claim(4, "dependent", 3, "상기 감지부는 막힘 정도를 판단하는 장치."),
     ]
     drops: dict[str, int] = {}
-    claims = r.build_claims(items, ALLOWED, S, drops)
+    claims = r.build_claims(items, ALLOWED, S, drops, signs=CLAIM_SIGNS)
     assert [(c.n, c.kind, c.refers) for c in claims] == [
         (1, "independent", None),
         (2, "dependent", 1),
@@ -287,7 +356,7 @@ def test_claims_renumber_and_check_refers():
 
 def test_independent_claims_are_capped_at_three():
     drops: dict[str, int] = {}
-    claims = r.build_claims([claim(i) for i in range(1, 6)], ALLOWED, S, drops)
+    claims = r.build_claims([claim(i) for i in range(1, 6)], ALLOWED, S, drops, signs=CLAIM_SIGNS)
     assert len(claims) == 3 and drops["over_limit"] == 2
 
 
@@ -299,7 +368,11 @@ def test_no_independent_claim_means_no_claims():
 def test_invented_claim_is_dropped():
     drops: dict[str, int] = {}
     claims = r.build_claims(
-        [claim(1, text="정확도 99%의 감지부(110)를 포함하는 장치.")], ALLOWED, S, drops
+        [claim(1, text="정확도 99%의 감지부(110)를 포함하는 장치.")],
+        ALLOWED,
+        S,
+        drops,
+        signs=CLAIM_SIGNS,
     )
     assert claims == [] and drops["invented"] == 1
 
@@ -330,6 +403,54 @@ def test_build_spec_runs_on_disclosure_values_and_checks_signs():
     assert [s.sign for s in signs] == ["110"] and len(claims) == 1
     assert drops["effect"] == 1 and drops["result"] == 1 and drops["bad_sign"] == 1
     assert r.run_check(sections, signs, claims) == []
+
+
+def test_build_spec_drops_sign_rows_not_in_disclosure_and_the_sentences_using_them():
+    values = r.disclosure_values(
+        {
+            "solution": ["카메라 영상을 분석해 막힘 정도를 판단한다."],
+            "embodiment": ["감시 장치는 감지부와 제어부로 이루어진다."],
+        },
+        patents=[],
+        project_title="과제 가",
+    )
+    data = {
+        "sections": {
+            "solution": ["감시 장치(100)는 감지부(110)와 제어부(120)를 포함한다."],
+            "embodiment": [
+                *EVASIONS[:1],
+                "감지부(110)는 카메라 영상을 받는다.",
+                EVASIONS[2],
+                "제어부(120)는 임계값(60)을 넘으면 알린다.",
+            ],
+        },
+        "reference_signs": [
+            {"sign": "100", "name": "감시 장치"},
+            {"sign": "110", "name": "감지부"},
+            {"sign": "120", "name": "제어부"},
+            {
+                "sign": "60",
+                "name": "임계값",
+            },  # 신고서·과제 글에 없는 이름 — 수치를 부호로 꾸미는 길
+            {"sign": "300", "name": "속도"},
+        ],
+        "claims": [
+            {"n": 1, "kind": "independent", "text": EVASIONS[1]},
+            {
+                "n": 2,
+                "kind": "independent",
+                "text": "감지부(110)와 제어부(120)를 포함하는 감시 장치.",
+            },
+        ],
+    }
+    sections, signs, claims, drops = r.build_spec(data, values, BASIS, S)
+    assert [s.sign for s in signs] == ["100", "110", "120"]
+    assert sections["solution"] == ["감시 장치(100)는 감지부(110)와 제어부(120)를 포함한다."]
+    assert sections["embodiment"] == ["감지부(110)는 카메라 영상을 받는다."]
+    assert [c.text for c in claims] == ["감지부(110)와 제어부(120)를 포함하는 감시 장치."]
+    assert drops["bad_sign"] >= 2 + 2  # 부호표 두 줄 + 그 부호를 쓰는 문장·청구항
+    assert r.sign_name_grounded("제1 감지부", ["감지부가 있다."])
+    assert not r.sign_name_grounded("임계값", ["감지부가 있다."])
 
 
 # ── 공용 저장 경로 규칙 ───────────────────────────────────
@@ -393,6 +514,7 @@ def test_disclosure_guard_keeps_inventors_blank_and_app_items():
 
 def test_spec_guard_rechecks_and_validates_shape():
     current = SpecContent(
+        basis=["감지부"],
         sections={"embodiment": ["감지부(110)가 있다."]},
         reference_signs=[{"sign": "110", "name": "감지부"}],
         claims=[{"n": 1, "kind": "independent", "text": "감지부(110)를 포함하는 장치."}],

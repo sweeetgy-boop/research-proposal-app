@@ -159,10 +159,10 @@ class DisclosureContent(_M):
     empty: list[str] = Field(default_factory=list)  # AI 근거가 없어 비운 항목 key
     dropped: dict[str, int] = Field(default_factory=dict)
     ai: AiOutcome = Field(default_factory=AiOutcome)
-    # 작성한 모델이 사내 전용(internal) 특허를 보았거나 선행기술 칸에 사내 전용 특허가 있다 —
-    # 명세서의
-    # 외부 프롬프트에서 배경기술·선행기술 칸을 뺄지 정한다(llm.yaml external_llm.include_internal)
-    internal_used: bool = False
+    # 칸마다 그 칸을 쓴 프롬프트(또는 규칙 문장)에 사내 전용(internal) 자료가 들었나 — 칸 key 목록.
+    # 외부 전송 범위(llm.yaml external_llm.include_internal)가 false 면 명세서의 외부 프롬프트에서
+    # 이 칸들과 INTERNAL_CARRIERS 를 함께 뺀다
+    internal_sections: list[str] = Field(default_factory=list)
 
 
 # ── 명세서·청구항 ─────────────────────────────────────────

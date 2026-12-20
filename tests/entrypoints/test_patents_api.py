@@ -166,8 +166,16 @@ async def test_run_to_prior_art_disclosure_spec_check_and_hwpx(client):
     assert s["independent"] == 1 and len(s["claims"]) == 2
     assert s["claims"][1]["line"].startswith("【청구항 2】 제1항에 있어서,")
     codes = [i["code"] for i in s["check"]["issues"]]
-    assert codes == ["sign_names", "undescribed_sign", "unused_sign", "claim_term"]
+    # 가짜 AI 가 일부러 넣은 것: 부호표에 "60 임계값"(신고서에 없는 이름 — 그 줄과 그 부호를 쓴
+    # 문장을
+    # 버림), "판단부(120)"(부호표 이름과 달라 괄호 숫자가 수치로 남아 버림), 쓰이지 않는 130,
+    # 청구항의 알림부
+    assert codes == ["unused_sign", "claim_term", "claim_unsupported"]
     assert s["check"]["ok"] is False and s["check"]["checked_at"]
+    assert [x["sign"] for x in s["reference_signs"]] == ["100", "110", "120", "130"]
+    body_text = json.dumps(s["sections"], ensure_ascii=False)
+    assert "임계값" not in body_text and "판단부" not in body_text
+    assert "신고서·과제 글에 없는 이름의 부호" in s["dropped_notice"]
     assert "도면은 직접 그려 주십시오" in s["drawings_note"]
     assert spec["chain"] == {
         "prior_art": prior["doc_id"],
@@ -187,9 +195,13 @@ async def test_run_to_prior_art_disclosure_spec_check_and_hwpx(client):
     }
     r = await client.post(f"/v1/patents/{spec['doc_id']}/check", json=fixed, headers=h)
     assert r.status_code == 200, r.text
-    assert r.json()["check"]["ok"] is True
+    assert r.json()["check"]["ok"] is True and r.json()["banner"] == REVIEW_BANNER
     r = await client.post(f"/v1/patents/{spec['doc_id']}/check", headers=h)  # 몸통 없음 — 저장된 글
-    assert r.json()["check"]["total"] == 4
+    assert r.json()["check"]["total"] == 3
+    # 사람이 고친 글은 점검만(버리지 않는다) — 같은 부호 다른 이름
+    edited = {**fixed, "sections": fixed["sections"] | {"embodiment": ["판단부(120)가 판단한다."]}}
+    r = await client.post(f"/v1/patents/{spec['doc_id']}/check", json=edited, headers=h)
+    assert [i["code"] for i in r.json()["check"]["issues"]] == ["sign_names"]
     r = await client.post(f"/v1/patents/{prior['doc_id']}/check", headers=h)
     assert r.status_code == 409  # 명세서만 점검한다
 

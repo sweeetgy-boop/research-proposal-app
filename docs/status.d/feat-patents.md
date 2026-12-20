@@ -12,4 +12,4 @@
 - 공개 특허 작성 스킬·템플릿은 참고하지 않았다(라이선스 문제 회피 — 메인 결정).
 
 ## 시험
-- pytest +95, vitest +7 (`web/src/features/patents/patents.test.tsx`), e2e +1 (`web/e2e/patents.spec.ts` — 한 자씩 입력·한글 파일 3개 첫 줄·390px).
+- pytest +124, vitest +7 (`web/src/features/patents/patents.test.tsx`), e2e +1 (`web/e2e/patents.spec.ts` — 한 자씩 입력·한글 파일 3개 첫 줄·390px).
