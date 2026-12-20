@@ -362,6 +362,11 @@ def test_self_check_view_never_carries_grade_fields():
         "C등급으로 판단됨.",
         "A등급을 부여할 만함.",
         "검토결과 등급은 B 가 적절함.",
+        "A등급 제안으로 볼 수 있음.",
+        "평가 등급 B",
+        "평가 등급은 A 임.",
+        "B급 제안임.",
+        "C급 과제로 봄.",
         "B 등급이 타당함.",
         "참고 등급을 높게 줄 수 있음.",
     ],
@@ -485,12 +490,13 @@ def test_grade_wording_already_in_the_proposal_is_kept(spec):
         necessity=[{"text": "B등급 수준 교량 보수가 필요함.", "basis": ["tech_importance"]}],
     )
     assert [o.text for o in out.necessity] == ["B등급 수준 교량 보수가 필요함."]
+    # 자가 점검은 본문 허용 없이 — 판정 말투는 무조건 버린다
     view = rules.self_check_view(
         FeasibilityReview(
             origin="run", proposal=proposal, advice=[Opinion(text="B등급 수준 교량을 먼저 봄.")]
         )
     )
-    assert [o.text for o in view.advice] == ["B등급 수준 교량을 먼저 봄."]
+    assert view.advice == []
 
 
 def test_blocking_and_similar_rows_are_counted_the_same_everywhere():
@@ -552,3 +558,25 @@ def test_guard_self_check_refuses_create_grade_and_changes():
                 rules.guard_self_check(None, current)
             else:
                 rules.guard_self_check(current, bad)
+
+
+BODY_GRADE = "대상 교량은 현재 C등급 수준으로 보수가 시급하다."
+SELF_GRADING = "C등급 수준의 제안이므로 연구 방법을 보완하면 좋음."
+
+
+def test_body_wording_does_not_cover_grading_this_proposal(spec):
+    """검토자 재현 — 본문에 'C등급 수준' 이 있어도 이 제안을 등급 매기는 문장은 버린다."""
+    assert rules.mentions_grade(SELF_GRADING, [BODY_GRADE])
+    assert rules.mentions_grade("본 과제는 C등급 수준임.", [BODY_GRADE])
+    assert not rules.mentions_grade("C등급 수준 교량부터 보수함.", [BODY_GRADE])
+    proposal = full(spec, tech_importance=[BODY_GRADE])
+    answer = {
+        "advice": [
+            {"text": SELF_GRADING, "basis": ["method"]},
+            {"text": "C등급 수준 교량부터 보수 순서를 정함.", "basis": ["tech_importance"]},
+        ]
+    }
+    review = rules.parse_ai(answer, spec=spec, proposal=proposal, rows=[])
+    assert [o.text for o in review.advice] == ["C등급 수준 교량부터 보수 순서를 정함."]
+    check = rules.parse_ai(answer, spec=spec, proposal=proposal, rows=[], want_grade=False)
+    assert check.advice == []  # 자가 점검은 본문 허용 없음

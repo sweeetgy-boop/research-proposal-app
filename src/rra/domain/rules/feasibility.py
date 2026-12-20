@@ -184,6 +184,8 @@ class Grounds:
     filled: frozenset[str]  # 그 가운데 글이 있는 것
     rows: dict[str, str]  # "S1" → doc_id
     allowed: list[str]  # 지어낸 수치 검사의 허용 글
+    # 등급 표현이 제안서 본문에 있으면 남길 수 있는가 — 자가 점검은 False(판정 말투는 무조건 버린다)
+    grade_from_body: bool = True
 
     @classmethod
     def of(cls, spec: FormSpec, proposal: Mapping[str, Any], rows: Sequence[OverlapRow]) -> Grounds:
@@ -235,17 +237,24 @@ _GRADE_TALK = re.compile(
     r"|(?:이|입)(?:다|니다|며|고)?\s*[.。]?\s*$|임\s*[.。]?\s*$)"
     r"|등급\s*(?:은|는|을|를|이|가|으로|로|[:：])\s*[ABC](?![A-Za-z0-9\-])"
     r"|참고\s*등급|검토\s*결과\s*등급|검토\s*등급"
+    r"|등급\s*(?:의\s*)?제안|평가\s*등급\s*(?:은|는|이|가|[:：])?\s*[ABC](?![A-Za-z0-9\-])"
+    r"|" + _GRADE_LETTER + r"\s*급\s*(?:의\s*)?(?:제안|과제)"
 )
+# 이 제안 자체를 가리키는 말 — 같은 문장에 있으면 본문에 같은 등급 표현이 있어도 판정으로 본다
+_SELF_REFERENCE = re.compile(r"제안|본\s*과제|이\s*과제|본\s*연구|이\s*연구")
 _SPACES = re.compile(r"\s+")
 
 
 def mentions_grade(text: str, allowed: Iterable[str] = ()) -> bool:
     """검토 등급(A·B·C)을 판정하는 문장인가 — 등급 사유 밖의 모든 글 칸에서 이런 문장은 버린다.
     그 등급 표현이 제안서 본문(allowed)에 이미 있으면 제안서의 말을 옮긴 것으로 보고 거르지
-    않는다."""
+    않는다 — 단 같은 문장에 이 제안을 가리키는 말("제안"·"본 과제"·"이 과제")이 있으면 판정이다.
+    자가 점검은 allowed 를 주지 않는다."""
     found = [m.group(0) for m in _GRADE_TALK.finditer(text or "")]
     if not found:
         return False
+    if _SELF_REFERENCE.search(text or ""):  # 이 제안을 등급 매기는 문장 — 본문 허용 없음
+        return True
     pool = [_SPACES.sub("", t) for t in allowed if t]
     return not all(any(_SPACES.sub("", f) in p for p in pool) for f in found)
 
@@ -267,7 +276,8 @@ def opinion(item: Any, grounds: Grounds, *, allow_grade: bool = False) -> Opinio
     text = " ".join(text.split())
     if not text or len(text) > 600 or has_internal_id(text) or _ROW_REF.search(text):
         return None
-    if not allow_grade and mentions_grade(text, grounds.allowed):
+    body = grounds.allowed if grounds.grade_from_body else ()
+    if not allow_grade and mentions_grade(text, body):
         return None
     if any(k not in grounds.keys for k in basis) or any(r not in grounds.rows for r in refs):
         return None
@@ -311,6 +321,7 @@ def parse_ai(
     if not isinstance(data, Mapping):
         return None
     grounds = Grounds.of(spec, proposal, rows)
+    grounds.grade_from_body = want_grade
     out = AiReview()
     out.necessity, n1 = _opinions(data.get("necessity"), grounds, max_opinions)
     out.rd_cost, n2 = _opinions(data.get("rd_cost"), grounds, max_opinions)
@@ -501,10 +512,9 @@ def self_check_view(review: FeasibilityReview | ReviewBody | Mapping[str, Any]) 
     else:
         data = {k: v for k, v in dict(review).items() if k in _BODY_FIELDS}
     view = SelfCheck.model_validate(data)
-    allowed = pv.all_texts(view.proposal)  # 제안서 본문에 있는 등급 표현(시설물 등급 등)은 그대로
 
-    def graded(text: str) -> bool:
-        return mentions_grade(text, allowed)
+    def graded(text: str) -> bool:  # 자가 점검은 본문 허용 없이 — 판정 말투는 무조건 버린다
+        return mentions_grade(text)
 
     unknown = VERDICT_LABELS["unknown"]
     criteria = [

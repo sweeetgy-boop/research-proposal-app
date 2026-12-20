@@ -338,3 +338,16 @@ async def test_proposal_values_refuses_proposals_without_a_draft(forms):
         await ProposalValues(NotReadyRuns("drafted", title_only), forms["bylaw_annex02"])("u", "r1")
     ok = await ProposalValues(NotReadyRuns("editing"), forms["bylaw_annex02"])("u", "r1")
     assert ok.title == "입구 시험 과제"
+
+
+async def test_reproduced_grade_leak_is_closed_in_review_and_self_check(forms):
+    """검토자 재현 — 본문 'C등급 수준' + AI advice 'C등급 수준의 제안이므로…' → 둘 다에서 빠진다."""
+    body = "대상 교량은 현재 C등급 수준으로 보수가 시급하다."
+    leak = "C등급 수준의 제안이므로 연구 방법을 보완하면 좋음."
+    answer = dict(GOOD) | {"advice": [{"text": leak, "basis": ["method"]}]}
+    proposal = parsed(forms, tech_importance=[body])
+    for self_check in (False, True):
+        llm = FakeLLM([json.dumps(answer, ensure_ascii=False)])
+        out = await reviewer(forms, llm).review(proposal, request=request(), self_check=self_check)
+        texts = [o.text for o in out.review.advice] + [o.text for o in out.self_check().advice]
+        assert leak not in texts
