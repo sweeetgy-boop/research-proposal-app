@@ -37,14 +37,14 @@ BAD_BUDGET = "연구개발비 입력의 모양을 확인해 주십시오."
 DOC_KINDS = (PLAN_KIND, SELF_EVAL_KIND)
 
 
-class FromProposalIn(BaseModel):
+class PlansFromProposalIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     run_id: str = Field(min_length=1, max_length=64)
     project_id: str | None = Field(default=None, max_length=64)
 
 
-class BudgetIn(BaseModel):
+class PlansBudgetIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     budget: dict[str, Any] = Field(default_factory=dict)
@@ -92,7 +92,7 @@ def register(app, ctx) -> None:
         return HTTPException(422, str(exc))
 
     @app.post(f"{base}/ai/from-proposal", status_code=201)
-    async def from_proposal_route(request: Request, body: FromProposalIn) -> dict[str, Any]:
+    async def from_proposal_route(request: Request, body: PlansFromProposalIn) -> dict[str, Any]:
         who = ctx.require_login(request)
         try:
             owner, rid = await ctx.own_run(request, body.run_id)
@@ -118,7 +118,7 @@ def register(app, ctx) -> None:
         }
 
     @app.post(f"{base}/{{doc_id}}/budget")
-    async def budget_route(request: Request, doc_id: str, body: BudgetIn) -> dict[str, Any]:
+    async def budget_route(request: Request, doc_id: str, body: PlansBudgetIn) -> dict[str, Any]:
         ctx.require_login(request)
         _, doc = ctx.own_doc(request, doc_id)
         try:
