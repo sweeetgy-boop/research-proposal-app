@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { SkeletonBlock } from "@/components/ui/skeleton";
 import { ProblemBanner } from "@/components/ProblemBanner";
-import { CAUTION_NOTE, FILING_CONFIRM, FILING_NOTE, FILING_TITLE, filingSummary, useFiling, useSetFiling } from "./filing";
+import { CAUTION_NOTE, FILED_NOTE, FILING_CONFIRM, FILING_NOTE, FILING_TITLE, filingSummary, useFiling, useSetFiling } from "./filing";
 
 export default function FilingPanel({ project }: { project: ProjectRef }) {
   const titleId = `patent-filing-${project.id}`;
@@ -37,7 +37,9 @@ export default function FilingPanel({ project }: { project: ProjectRef }) {
           <p className="break-words text-sm font-medium" data-testid="patent-filing-state" aria-live="polite">
             {filingSummary(now)}
           </p>
-          {!now.filed && (
+          {now.filed ? (
+            <p className="text-sm text-muted-foreground">{FILED_NOTE}</p>
+          ) : (
             <p className="flex items-start gap-2 text-sm text-muted-foreground">
               <FileWarning className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
               <span>{CAUTION_NOTE}</span>

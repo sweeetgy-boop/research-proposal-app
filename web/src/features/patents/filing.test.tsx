@@ -63,6 +63,7 @@ describe("패널", () => {
     expect(puts).toHaveLength(1);
     expect(JSON.parse(String(puts[0]!.init!.body))).toEqual({ filed: true }); // 다른 값은 보내지 않는다
     expect(screen.queryByText(/출원 전 기술 세부 내용 공개 주의/)).not.toBeInTheDocument();
+    expect(screen.getByText(/출원 이후 추가된 개선 내용은 공개 전 확인/)).toBeInTheDocument();
 
     // 끄기는 바로
     await user.click(screen.getByRole("button", { name: "출원 완료 표시 끄기" }));

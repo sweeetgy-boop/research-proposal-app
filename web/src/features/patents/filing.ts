@@ -22,6 +22,8 @@ export const FILING_NOTE =
 export const CAUTION_NOTE =
   "특허 문서가 있거나 예상 성과(안)에서 특허를 고른 과제는, 출원 완료로 표시하기 전까지 시작·중간 단계 홍보문에 '출원 전 기술 세부 내용 공개 주의'가 뜹니다.";
 
+export const FILED_NOTE = "출원 완료로 표시한 과제의 시작·중간 단계 홍보문에는 '출원 이후 추가된 개선 내용은 공개 전 확인' 안내 한 줄만 보입니다.";
+
 /** "2026-12-21" → "2026. 12. 21." (시간대와 무관하게 글자로만) */
 export function filedOnLabel(iso: string | null | undefined): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso ?? "");
