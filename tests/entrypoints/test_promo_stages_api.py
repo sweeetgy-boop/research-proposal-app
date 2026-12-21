@@ -225,7 +225,7 @@ async def test_patent_caution_from_other_feature_services(app):
             assert view["caution"]["filed_notice"] == S.FILED_NOTICE
             assert view["caution"]["title"] is None and view["caution"]["method_warning"] is None
             data = (await c.get(f"/v1/promo/{did}/hwpx", headers=h)).content
-            assert S.FILED_NOTICE in all_lines(data)
+            assert S.FILED_NOTICE not in "".join(all_lines(data))  # 안내 줄은 화면에만
             # 예상 성과에서 특허를 고름 → 주의
             services["patents"] = None
             services["outcomes"] = FakeOutcomes(chose=True)
@@ -373,3 +373,37 @@ async def test_admin_disclosure_switch(app):
             "/v1/promo/ai/draft", json={"source_ref": UNKNOWN_REF, "kinds": ["news"]}, headers=hs
         )
         assert again.status_code == 422
+
+
+async def test_filed_notice_shows_in_every_stage_even_without_patent_docs(app):
+    """출원 완료 표시가 켜진 과제 — 특허 문서가 없어도 종료(공시 요약문) 홍보문까지 화면에
+    안내 한 줄."""
+    services = app.state.api_context.services
+    old = services.get("patents")
+    try:
+        services["patents"] = FakePatents(has_docs=False, filed=True)
+        async with client_for(app) as c:
+            h = await staff(c)
+            pid = (await c.post("/v1/projects", json={"title": "지어낸 과제"}, headers=h)).json()[
+                "project"
+            ]["id"]
+            row = (await c.get("/v1/promo/stages", params={"project_id": pid}, headers=h)).json()
+            assert [r["caution"]["patent"] for r in row["stages"]] == ["filed_notice"] * 3
+            assert all(r["caution"]["filed_notice"] == S.FILED_NOTICE for r in row["stages"])
+            r = await c.post(
+                "/v1/promo/ai/draft",
+                json={"source_ref": OK_REF, "kinds": ["news"], "project_id": pid},
+                headers=h,
+            )
+            assert r.status_code == 201, r.text
+            promo = r.json()["promo"]
+            assert promo["stage"] == "final"
+            assert promo["caution"]["patent"] == "filed_notice" and not promo["caution"]["on"]
+            assert promo["caution"]["filed_notice"] == S.FILED_NOTICE
+            data = (await c.get(f"/v1/promo/{promo['doc_id']}/hwpx", headers=h)).content
+            assert S.FILED_NOTICE not in "".join(all_lines(data))  # 한글 파일에는 넣지 않는다
+            services["patents"] = FakePatents(has_docs=True, filed=False)
+            view = (await c.get(f"/v1/promo/{promo['doc_id']}", headers=h)).json()["promo"]
+            assert view["caution"]["patent"] == "none"  # 종료는 출원 전 주의 없음
+    finally:
+        services["patents"] = old

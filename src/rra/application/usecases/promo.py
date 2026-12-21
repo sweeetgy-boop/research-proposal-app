@@ -132,9 +132,8 @@ class CautionSources:
         return has_docs, filed, chose
 
     def notice(self, stage: str, owner: str, project_id: str | None) -> stages.PatentNotice:
-        """none / caution(출원 전 주의 + 세부 제외) / filed_notice(안내 한 줄)."""
-        if stage not in stages.CAUTION_STAGES:
-            return "none"
+        """none / caution(출원 전 주의 + 세부 제외 — 시작·중간) / filed_notice(안내 한 줄 —
+        모든 단계)."""
         has_docs, filed, chose = self.facts(owner, project_id)
         return stages.patent_notice(stage, has_docs, filed, chose)
 
@@ -647,9 +646,11 @@ class PromoDesk:
         """화면 안내 — 지금 상태로 다시 본다(none / caution / filed_notice)."""
         content = rules.read_content(doc.content)
         meta = rules.stage_meta(doc.meta)
-        if meta.basis != "project":
-            return "none"
-        return caution.notice(content.stage, doc.user, meta.project_id)
+        project_id = meta.project_id or getattr(doc, "project_id", None)
+        found = caution.notice(content.stage, doc.user, project_id)
+        if found == "caution" and meta.basis != "project":
+            return "none"  # 출원 전 주의는 과제 문서로 만든 시작·중간 홍보문에만
+        return found
 
     def caution_now(self, doc: Any, caution: CautionSources = NO_CAUTION) -> bool:
         """화면 경고 — 지금 상태로 다시 본다(그 사이 출원 완료 표시를 했으면 경고 없음)."""

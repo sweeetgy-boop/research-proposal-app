@@ -59,7 +59,23 @@ def test_patent_notice_table(has_docs, filed, chose, want):
     for stage in ("start", "interim"):
         assert S.patent_notice(stage, has_docs, filed, chose) == want
         assert S.needs_patent_caution(stage, has_docs, filed, chose) is (want == "caution")
-    assert S.patent_notice("final", has_docs, filed, chose) == "none"  # 종료는 늘 none
+    # 종료: 출원 완료 표시면 안내 한 줄, 아니면 none(출원 전 주의 없음)
+    final_want = "filed_notice" if filed else "none"
+    assert S.patent_notice("final", has_docs, filed, chose) == final_want
+
+
+@pytest.mark.parametrize(
+    ("stage", "has_docs", "filed", "chose", "want"),
+    [
+        ("final", False, True, False, "filed_notice"),  # 종료·문서 없음·표시 → 안내
+        ("start", False, True, False, "filed_notice"),  # 시작·문서 없음·표시 → 안내
+        ("interim", False, True, False, "filed_notice"),
+        ("final", True, False, True, "none"),
+        ("start", True, False, False, "caution"),
+    ],
+)
+def test_patent_notice_owner_cases(stage, has_docs, filed, chose, want):
+    assert S.patent_notice(stage, has_docs, filed, chose) == want
     assert S.FILED_NOTICE == "출원 이후 추가된 개선 내용은 공개 전 확인"
 
 
@@ -319,7 +335,7 @@ def test_every_stage_drop_reason_has_a_label():
         assert R.dropped_notice(R.DropCounts(by_reason={reason: 1}), "project").endswith(")")
 
 
-def test_patent_notice_is_none_for_final_in_any_combination():
+def test_patent_notice_final_is_never_caution():
     for combo in itertools.product([False, True], repeat=3):
-        assert S.patent_notice("final", *combo) == "none"
+        assert S.patent_notice("final", *combo) != "caution"
         assert S.patent_notice("start", *combo) in S.PATENT_NOTICES

@@ -326,3 +326,6 @@ async def test_stage_options_default_and_candidates():
         "caution",
         "none",
     ]
+    filed = CautionSources(patents=FakePatents(filed=True))  # 특허 문서 없음 + 출원 완료 표시
+    opts = await desk.stage_options(OWNER, project, caution=filed)
+    assert [r["patent"] for r in opts["stages"]] == ["filed_notice"] * 3

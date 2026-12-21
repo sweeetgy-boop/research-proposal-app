@@ -2,13 +2,16 @@
 
 1. 기본 단계(`default_stage`): 과제 단계 제안·검토·계획 → 시작, 수행 → 중간, 완료 → 종료. 사람이
    바꿀 수 있다(기본 선택일 뿐이다).
-2. 특허 안내(`patent_notice` — 세 값, 2026-12-21 소유자 결정): 시작·중간 홍보에서
-   - 출원 완료 표시가 있음 → `filed_notice`(안내 한 줄 "출원 이후 추가된 개선 내용은 공개 전 확인"
+2. 특허 안내(`patent_notice` — 세 값, 2026-12-21 소유자 결정):
+   - 출원 완료 표시가 있음 → **단계와 관계없이**(시작·중간·종료) `filed_notice`(안내 한 줄 "출원
+   이후 추가된 개선 내용은 공개 전 확인"
      만 — 기술 세부 제외·낱말 검사 없음. 특허 문서 유무와 관계없이: 표시를 켰다는 것은 특허가
      있다는 뜻)
    - 표시 없음 AND (과제에 특허 문서가 있음 OR 예상 성과에서 특허 후보를 고름) → `caution`
      ("출원 전 기술 세부 내용 공개 주의" + 방법 칸 제외·방법 낱말 문장 버림)
-   - 그 밖 → `none`. 종료 단계는 늘 `none`.
+     — 시작·중간에서만
+   - 그 밖 → `none`(표시가 없으면 종료 단계는 늘 `none`). 안내 한 줄은 화면에만(한글 파일에는 넣지
+   않는다).
 3. 공개 확인(`needs_confirm`): 시작·중간, 그리고 과제 폴더 문서로 만든 종료 홍보문은 작성자가
    "홍보해도 되는 과제임"을 확인해야 한글 파일을 내려받는다(공시 요약문은 이미 공개된 글이라 확인
    없음).
@@ -91,12 +94,12 @@ PATENT_NOTICES: tuple[PatentNotice, ...] = ("none", "caution", "filed_notice")
 def patent_notice(
     stage: str, has_patent_docs: bool, filed: bool, chose_patent: bool
 ) -> PatentNotice:
-    """시작·중간: 출원 완료 표시 → filed_notice, 표시 없음 AND (특허 문서 OR 예상 성과 특허) →
-    caution, 그 밖 none. 종료는 none."""
-    if stage not in CAUTION_STAGES:
-        return "none"
+    """출원 완료 표시 → 단계와 관계없이 filed_notice(시작·중간·종료 모두 안내 한 줄). 표시가 없으면
+    시작·중간에서만 (특허 문서 OR 예상 성과 특허) → caution, 그 밖(종료 포함) none."""
     if filed:
         return "filed_notice"
+    if stage not in CAUTION_STAGES:
+        return "none"
     return "caution" if (has_patent_docs or chose_patent) else "none"
 
 

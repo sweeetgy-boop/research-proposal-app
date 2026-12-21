@@ -2,7 +2,7 @@
 
 ## 전달한 것
 - 이름 "연구과제 홍보문"(메뉴·화면·한글 파일·문서 종류 이름표·사용 실적), id·경로·kind `promo` 그대로. `stage` 없는 기존 문서 = 종료(읽기 정규화만).
-- 단계 규칙 `domain/rules/promo_stages.py`: `default_stage`·`patent_notice`(none/caution/filed_notice)·`needs_confirm`·`start_problem`·`interim_problem`·
+- 단계 규칙 `domain/rules/promo_stages.py`: `default_stage`·`patent_notice`(none/caution/filed_notice — 출원 완료 표시면 모든 단계 filed_notice, 화면에만)·`needs_confirm`·`start_problem`·`interim_problem`·
   `method_only_terms`·자료 칸 표(`PLAN_FIELDS`·`PROPOSAL_FIELDS`·`REPORT_FIELDS`)·`report_phase`(별지 제6호서식에 중간/완료 칸이 없어 제목으로, 못 가르면 안 씀).
 - REST `GET /v1/promo/stages`·`POST /v1/promo/ai/draft {stage?, source_ref?, source_docs?, project_id?}`(옛 요청 그대로)·`POST /v1/promo/{id}/confirm`·
   관리자 `GET/POST /v1/promo/admin/disclosure`. 한글 파일 정리본 렌더러 `adapters/rendering/promo_hwpx`(첫 줄 "홍보 단계: …"), 공개 확인 전 409.

@@ -335,6 +335,15 @@ describe("과제 폴더에서 (/promo?project=)", () => {
     });
   });
 
+  it("출원 완료 표시 과제는 종료 단계에서도 안내 한 줄", async () => {
+    const FILED = { patent: "filed_notice" as const, on: false, title: null, text: null, filed_notice: "출원 이후 추가된 개선 내용은 공개 전 확인" };
+    const done: StageOptions = { ...STAGES_OUT, default_stage: "final", stages: STAGES_OUT.stages.map((r) => ({ ...r, caution: FILED })) };
+    open(`/promo?project=${PID}`, { "/v1/promo/stages": done });
+    expect(await screen.findByTestId("promo-filed-notice")).toHaveTextContent("출원 이후 추가된 개선 내용은 공개 전 확인");
+    expect(screen.getByRole("radio", { name: "홍보 단계 종료" })).toBeChecked();
+    expect(screen.queryByTestId("promo-caution")).toBeNull();
+  });
+
   it("메뉴로 와서 시작을 고르면 과제를 고르게 한다", async () => {
     open("/promo", { "/v1/projects": { projects: [{ id: PID, title: "지어낸 배수 점검 과제" }] }, "/v1/promo/stages": STAGES_OUT });
     await userEvent.click(await screen.findByRole("radio", { name: "홍보 단계 시작" }));

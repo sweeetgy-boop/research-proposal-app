@@ -295,7 +295,7 @@ function NewDraft({ fromProject }: { fromProject: string }) {
       {!fromProject && (current !== "final" || chosenProject) && <ProjectPicker value={chosenProject} onChange={setChosenProject} />}
       {projectId && opts.isPending && <SkeletonBlock lines={2} />}
       <ProblemBanner error={opts.error} onRetry={() => opts.refetch()} />
-      {row && current !== "final" && <PatentNoticeView caution={row.caution} />}
+      {row && <PatentNoticeView caution={row.caution} />}
 
       {finalHasReport && (
         <fieldset className="space-y-2">

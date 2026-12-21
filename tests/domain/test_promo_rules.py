@@ -315,8 +315,8 @@ def test_file_first_line_is_the_stage_and_contact_is_blank():
     assert started.lines[0] == "홍보 단계: 시작"
     assert any("출원 전 기술 세부 내용 공개 주의" in ln for ln in started.lines)
     filed = R.promo_file(c.model_copy(update={"stage": "start"}), source, notice="filed_notice")
-    assert "출원 이후 추가된 개선 내용은 공개 전 확인" in filed.lines
-    assert not any("출원 전 기술" in ln for ln in filed.lines)
+    # 출원 완료 안내 한 줄은 화면에만 — 한글 파일에는 넣지 않는다
+    assert not any("출원 이후" in ln or "출원 전 기술" in ln for ln in filed.lines)
 
 
 def test_notices():

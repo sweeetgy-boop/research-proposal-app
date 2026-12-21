@@ -983,8 +983,7 @@ def promo_file(
     lines.append(source_line(source, meta))
     if notice == "caution":
         lines.append(f"{stages.CAUTION_TITLE} — {stages.CAUTION_TEXT}")
-    elif notice == "filed_notice":
-        lines.append(stages.FILED_NOTICE)
+    # 출원 완료 안내 한 줄(filed_notice)은 화면에만 — 한글 파일에는 넣지 않는다(소유자 결정)
     blocks: list[PromoFileBlock] = []
     if content.press is not None:
         p = content.press
