@@ -1,11 +1,11 @@
-"""성과 홍보문 유스케이스 (ADR 0106) — 가짜 저장소·가짜 AI 로 세 갈래 전 과정, AI 실패, 고를 수 없는
+"""연구과제 홍보문 유스케이스 — 종료(공시 요약문) 갈래 (ADR 0106) — 가짜 저장소·가짜 AI 로 세 갈래
+전 과정, AI 실패, 고를 수 없는
 요약문을 id 로 직접 보내면 거절, 공용 계정 범위, 다시 만들기·사람 편집·한글 파일 값.
 자료는 모두 지어낸 것이다."""
 
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
 from datetime import date
 
 import pytest
@@ -16,7 +16,8 @@ from rra.application.usecases.promo import PromoAiFailed, PromoDesk
 from rra.domain.models import Chunk, Document, Principal
 from rra.domain.models.promo import PromoSettings
 from rra.domain.rules import promo as rules
-from tests.fakes import FakeFormRenderer, FakeLLM, InMemoryRepository
+from tests.fakes import FakeLLM, InMemoryRepository
+from tests.fakes_promo import FakeProjects, FakePromoRenderer
 
 TODAY = date(2026, 12, 19)
 OWNER = "staff-0123456789ab"
@@ -32,7 +33,12 @@ BODY = (
 
 
 def _summary(doc_id: str, title: str, **kw) -> Document:
-    raw = {"origin": "own_docs", "disclosed": True, **kw.pop("raw", {})}
+    raw = {
+        "origin": "own_docs",
+        "disclosed": True,
+        "disclosure": {"status": "공개", "reason": None},
+        **kw.pop("raw", {}),
+    }
     return Document(
         doc_id=doc_id,
         source="alio",
@@ -103,57 +109,6 @@ GOOD = answer(
 )
 
 
-@dataclass
-class Doc:
-    id: str
-    user: str
-    kind: str
-    title: str
-    project_id: str | None
-    content: dict
-    meta: dict = field(default_factory=dict)
-    version: int = 1
-    created_at: str = NOW
-    updated_at: str = NOW
-
-
-@dataclass
-class Saved:
-    doc: Doc
-    saved: bool
-
-
-class FakeProjects:
-    def __init__(self):
-        self.docs: dict[str, Doc] = {}
-
-    def create_doc(self, user, *, kind, title="", project_id=None, content=None, meta=None, **_):
-        doc = Doc(
-            f"d-{len(self.docs):012d}",
-            user,
-            kind,
-            title,
-            project_id,
-            dict(content or {}),
-            dict(meta or {}),
-        )
-        self.docs[doc.id] = doc
-        return doc
-
-    def save_doc(self, user, doc_id, *, base_version, content, meta=None, **_):
-        doc = self.docs[doc_id]
-        assert base_version == doc.version
-        doc.content, doc.version = dict(content), doc.version + 1
-        if meta is not None:
-            doc.meta = dict(meta)
-        return Saved(doc, True)
-
-    def list_docs(self, user, *, kind=None, project_id=None):
-        return [
-            d for d in self.docs.values() if d.user == user and (kind is None or d.kind == kind)
-        ]
-
-
 def make(llm=None, *, public_for_guest=True):
     repo = InMemoryRepository()
     repo.today = lambda: TODAY
@@ -173,7 +128,7 @@ def make(llm=None, *, public_for_guest=True):
         ask=ArgonFirst(None, llm),
         system_prompt="SYSTEM",
         repository=repository,
-        renderer=FakeFormRenderer(),
+        renderer=FakePromoRenderer(),
         today=lambda: TODAY,
     )
     return desk, repo, llm, scoped
@@ -222,7 +177,8 @@ async def test_create_three_kinds_with_checked_sentences_only():
     assert "홍길동" not in json.dumps(
         doc.meta, ensure_ascii=False
     )  # 이름·허용 글은 저장하지 않는다
-    assert doc.kind == "promo" and doc.title == "성과 홍보문 — 선로 배수 영상 판독 연구"
+    assert doc.kind == "promo" and doc.title == "연구과제 홍보문(종료) — 선로 배수 영상 판독 연구"
+    assert content.stage == "final"
 
 
 @pytest.mark.parametrize(
@@ -295,9 +251,11 @@ async def test_redraft_new_version_and_edit_rules():
         await desk.save_edit(
             OWNER, edited.doc, base_version=3, edits={"press": {"body": ["홍길동 팀이 했다."]}}
         )
-    out = json.loads(desk.render(edited.doc))
-    assert out["mode"] == "outline" and out["values"]["press_title"] == "고친 제목"
-    assert out["values"]["press_contact"] == "" and out["values"]["notice"][0] == rules.DRAFT_NOTICE
+    desk.render(edited.doc)  # 공시 요약문으로 만든 종료 홍보문은 공개 확인 없이 내려받는다
+    out = desk.renderer.calls[-1]
+    assert out.lines[:2] == ["홍보 단계: 종료", rules.DRAFT_NOTICE]
+    press = out.blocks[0]
+    assert ("제목", ["고친 제목"]) in press.fields and ("문의처", [""]) in press.fields
 
 
 async def test_redraft_rejects_when_source_is_no_longer_eligible():

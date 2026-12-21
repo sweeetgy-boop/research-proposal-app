@@ -45,6 +45,7 @@ from rra.domain.models.form import FormSpec
 from rra.domain.models.project import Project, WorkDoc
 from rra.domain.rules import forms as form_rules
 from rra.domain.rules import project_docs as doc_rules
+from rra.domain.rules import report_phase as report_rules
 from rra.domain.rules.project_docs import UNSET, last_updated
 from rra.domain.rules.run_title import safe_title
 from rra.entrypoints.api.context import DOC_NOT_FOUND, PROJECT_NOT_FOUND, ApiContext
@@ -238,6 +239,8 @@ def register(app: FastAPI, ctx: ApiContext, *, list_forms: Any | None = None) ->
             # 기능이 정한 저장 규칙(`ctx.add_doc_guard`) — 공용 경로로 규칙을 건너뛰지 못하게
             content = ctx.guard_content(body.kind, None, content, ctx.who(request))
             content = _content(form, content)  # 규칙이 돌려준 값도 같은 정리(제어 문자·서식 값)
+            # 보고서의 중간·완료 고른 값(ADR 0106 덧붙임) — 모르는 값은 422
+            content = report_rules.report_content(body.kind, content or {})
             doc = projects.create_doc(
                 owner,
                 kind=body.kind,
@@ -250,7 +253,7 @@ def register(app: FastAPI, ctx: ApiContext, *, list_forms: Any | None = None) ->
             raise HTTPException(404, PROJECT_NOT_FOUND) from None
         except ProjectUnreadable:
             raise ctx.unreadable("project", project_id) from None
-        except (DocRejected, ProjectRejected) as exc:
+        except (DocRejected, ProjectRejected, report_rules.ReportPhaseError) as exc:
             raise HTTPException(422, str(exc)) from exc
         return {"doc": _doc_out(owner, doc)}
 
@@ -275,6 +278,10 @@ def register(app: FastAPI, ctx: ApiContext, *, list_forms: Any | None = None) ->
             content = _content(
                 _form(doc), ctx.guard_content(doc.kind, doc, content, ctx.who(request))
             )
+            try:  # 보고서의 중간·완료 — 보내지 않으면 지금 값을 둔다(ADR 0106 덧붙임)
+                content = report_rules.report_content(doc.kind, content or {}, doc.content)
+            except report_rules.ReportPhaseError as exc:
+                raise HTTPException(422, str(exc)) from exc
         try:
             result = projects.save_doc(
                 owner,

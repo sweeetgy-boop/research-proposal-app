@@ -1,13 +1,15 @@
-"""가짜 성과 홍보문 (ADR 0106, RRA_FAKE_LLM=1) — 외부 호출 없음. 조립 `rra.compose_ext.promo`
-만 쓴다(공용 `adapters/fake/__init__` 에 내보내지 않는다).
+"""가짜 연구과제 홍보문 (ADR 0106, 덧붙임 — 단계, RRA_FAKE_LLM=1) — 외부 호출 없음. 조립
+`rra.compose_ext.promo` 만 쓴다(공용 `adapters/fake/__init__` 에 내보내지 않는다).
 
-- `FakePromoLLM`: 프롬프트의 공시 요약문 구획에서 "…다." 로 끝나는 문장을 골라 고른 갈래의 JSON 을
-  돌려준다. 검증이 버리는 문장을 일부러 섞는다 — 지어낸 수치·인용(누구의 말)·요약문에 없는 기관·
-  요약문에 없는 성과·사람 이름. 화면의 "요약문에서 확인되지 않아 뺀 문장·칸 n개" 를 가짜 모드에서도
-  보이게. 요약문 제목에 "AI 실패 시험" 이 있으면 JSON 이 아닌 답.
-- `FakePromoRepository`: 가짜 모드 저장소에 지어낸 공시 요약문 넷을 **이 기능에만** 겹쳐 보인다
+- `FakePromoLLM`: 프롬프트의 자료 구획에서 글을 골라 고른 갈래의 JSON 을 돌려준다. 검증이 버리는
+문장을
+  일부러 섞는다 — 지어낸 수치·인용(누구의 말)·자료에 없는 기관·자료에 없는 성과·사람 이름, 시작
+  단계면
+  결과 표현("완료했다"), 중간 단계면 "최종 성과" 표현. 화면의 "뺀 문장·칸 n개" 를 가짜 모드에서도
+  보이게. 자료 첫 줄에 "AI 실패 시험" 이 있으면 JSON 이 아닌 답.
+- `FakePromoRepository`: 가짜 모드 저장소에 지어낸 공시 요약문 다섯을 **이 기능에만** 겹쳐 보인다
   (공용 가짜 저장소에 넣지 않는다 — 다른 화면의 건수가 흔들리지 않게). 고를 수 있는 것 하나와
-  고를 수 없는 것 셋(일반 요약문 internal·진행 중·만료).
+  고를 수 없는 것 넷(일반 요약문 internal·진행 중·만료·원문공개 칸 없음).
 """
 
 from __future__ import annotations
@@ -20,7 +22,9 @@ from typing import Any
 from rra.domain.models import Chunk, Document
 
 FAIL_MARK = "AI 실패 시험"
-_BLOCK = re.compile(r'<doc basis="summary">\n(.*?)\n</doc>', re.S)
+_BLOCK = re.compile(r'<doc basis="[a-z]+">\n(.*?)\n</doc>', re.S)
+_STAGE = re.compile(r"\[홍보 단계\]\n(시작|중간|종료)")
+_ITEM = re.compile(r"^\[[^\]]*\]\s*(.+)$")
 _KINDS = re.compile(r"\[만들 글\]\n([^\n]*)")
 _SENTENCE = re.compile(r"[^.\n■]*?다\.")
 _TOKEN = re.compile(r"[^\W_]+", re.UNICODE)
@@ -41,6 +45,9 @@ class FakePromoLLM:
             return "응답을 만들지 못했습니다"
         kinds = _KINDS.search(prompt or "")
         wanted = kinds.group(1) if kinds else ""
+        stage = _STAGE.search(prompt or "")
+        if stage and stage.group(1) in ("시작", "중간"):
+            return self._project(text, wanted, stage.group(1))
         said = [s.strip() for s in _SENTENCE.findall(text) if len(s.strip()) > 8][:4]
         if not said:
             said = [f"{title} 연구를 소개한다."]
@@ -77,6 +84,36 @@ class FakePromoLLM:
             out["video"] = {"scenes": scenes}
         return json.dumps(out, ensure_ascii=False)
 
+    def _project(self, text: str, wanted: str, stage: str) -> str:
+        """과제 문서 자료("[종류 · 칸] 글" 줄) → 시작은 계획 꼴, 중간은 자료 글 그대로."""
+        items: list[str] = []
+        for line in text.splitlines():
+            m = _ITEM.match(line.strip())
+            if m:
+                items.append(m.group(1).strip().rstrip("."))
+        items = [t for t in items if len(t) > 4][:4] or ["연구 내용"]
+        if stage == "시작":
+            good = [f"{t[:60].rstrip()} 내용으로 연구를 추진할 계획이다." for t in items]
+            bad = ["판독 시스템 개발을 완료했다.", "정확도를 99%까지 높일 계획이다."]
+            title, caption = "연구과제 착수 소개", "연구 착수"
+        else:
+            good = [f"{t[:80].rstrip()}." for t in items]
+            bad = ["최종 성과를 모두 정리했다.", "가상철도기술원과 함께 진행했다."]
+            title, caption = "연구과제 중간 소개", "중간 진행 상황"
+        out: dict[str, Any] = {}
+        if "보도자료" in wanted:
+            out["press"] = {"title": title, "subtitle": caption, "body": [*good, *bad]}
+        if "사내 소식" in wanted:
+            out["news"] = {"title": title, "body": [*good[:2], bad[0]]}
+        if "영상 대본" in wanted:
+            out["video"] = {
+                "scenes": [
+                    *({"scene": "연구 장면", "caption": caption, "narration": g} for g in good[:3]),
+                    {"scene": "마무리", "caption": "개발 완료", "narration": bad[0]},
+                ]
+            }
+        return json.dumps(out, ensure_ascii=False)
+
 
 # ── 지어낸 공시 요약문 (가짜 모드만) ───────────────────────
 def _summary(
@@ -88,6 +125,7 @@ def _summary(
     disclosed: bool = True,
     period: tuple[date, date] | None = (date(2023, 1, 1), date(2024, 6, 30)),
     valid_until: date | None = None,
+    disclosure: str | None = "공개",
 ) -> Document:
     return Document(
         doc_id=doc_id,
@@ -101,7 +139,12 @@ def _summary(
         text_basis="summary",
         visibility=visibility,  # type: ignore[arg-type]
         valid_until=valid_until,
-        raw={"origin": "own_docs", "disclosed": disclosed, "pi": "기술연구처"},
+        raw={
+            "origin": "own_docs",
+            "disclosed": disclosed,
+            "pi": "기술연구처",
+            "disclosure": {"status": disclosure, "reason": None},
+        },
     )
 
 
@@ -133,6 +176,12 @@ FAKE_SUMMARIES: tuple[Document, ...] = (
         "선로 배수 만료 자료 (가짜)",
         "■ 연구목표\n선로 배수 만료 자료다.",
         valid_until=date(2020, 1, 1),
+    ),
+    _summary(
+        "alio:promo-fake-5",
+        "선로 배수 원문공개 칸 없는 요약 (가짜)",
+        "■ 연구목표\n선로 배수 원문공개 여부가 적히지 않은 요약문이다.",
+        disclosure=None,
     ),
 )
 
@@ -180,3 +229,28 @@ class FakePromoRepository:
         if doc_id in self._docs:
             return self._docs[doc_id]
         return await self._inner.get_document(doc_id)
+
+    async def documents_of(self, source, *, limit=None):
+        inner = getattr(self._inner, "documents_of", None)
+        found = list(await inner(source, limit=limit)) if inner is not None else []
+        extra = [d for d in self._docs.values() if d.source == source]
+        out = extra + [d for d in found if d.doc_id not in self._docs]
+        return out if limit is None else out[: max(0, int(limit))]
+
+
+class MemoryDisclosureOk:
+    """DisclosureOkPort 가짜 — 메모리(가짜 모드는 데이터 폴더에 쓰지 않는다)."""
+
+    def __init__(self) -> None:
+        self.items: dict[str, str] = {}
+        self.broken = False
+
+    def load(self) -> dict[str, str]:
+        return dict(self.items)
+
+    def set(self, doc_id: str, on: bool, day: str) -> dict[str, str]:
+        if on:
+            self.items.setdefault(doc_id, day)
+        else:
+            self.items.pop(doc_id, None)
+        return dict(self.items)

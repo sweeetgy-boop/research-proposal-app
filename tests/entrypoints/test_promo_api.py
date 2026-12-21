@@ -1,4 +1,5 @@
-"""성과 홍보문 REST (ADR 0106) — 가짜 모드 앱(build_api). 실제 포트·외부 호출 없음.
+"""연구과제 홍보문 REST — 종료(공시 요약문) 갈래 (ADR 0106) — 가짜 모드 앱(build_api). 실제
+포트·외부 호출 없음.
 
 로그인 필요, POST 분류(`/ai/`), 고르기 목록 = 완료 과제의 공시용 요약문만(일반 요약문
 internal·진행 중·만료는 없고 id 로 직접 보내도 422), 세 갈래 초안, 응답·한글 파일에 저장소 문서
@@ -77,7 +78,13 @@ def test_paths_and_post_classification(tmp_path):
         ("PUT", "/v1/promo/{doc_id}"),
         ("POST", "/v1/promo/{doc_id}/ai/redraft"),
         ("GET", "/v1/promo/{doc_id}/hwpx"),
+        ("GET", "/v1/promo/stages"),
+        ("POST", "/v1/promo/{doc_id}/confirm"),
+        ("GET", "/v1/promo/admin/disclosure"),
+        ("POST", "/v1/promo/admin/disclosure"),
     }
+    assert not guest_cap.is_ai_call("POST", "/v1/promo/admin/disclosure")
+    assert not guest_cap.is_ai_call("POST", "/v1/promo/d-aaaaaaaaaaaa/confirm")
     for path in ("/v1/promo/ai/draft", "/v1/promo/d-aaaaaaaaaaaa/ai/redraft"):
         assert guest_cap.is_ai_call("POST", path)
     assert "promo" not in app.state.api_context.daily_job_fns  # 자동으로 모으지 않는다
@@ -236,7 +243,7 @@ async def test_common_create_is_rejected(client):
     ]
     body = {"kind": "promo", "title": "직접", "content": {"kinds": ["press"]}}
     r = await client.post(f"/v1/projects/{pid}/docs", json=body, headers=h)
-    assert r.status_code == 422 and "성과 홍보문 화면" in r.json()["detail"]
+    assert r.status_code == 422 and "연구과제 홍보문 화면" in r.json()["detail"]
 
 
 async def test_common_put_keeps_app_fields_and_rejects_new_numbers(client):
