@@ -35,6 +35,8 @@ ROUTES = {
     ("GET", "/v1/patents"),
     ("GET", "/v1/patents/{doc_id}"),
     ("GET", "/v1/patents/{doc_id}/hwpx"),
+    ("GET", "/v1/patents/projects/{project_id}/filing"),  # [특허 출원 완료] 표시 (E1)
+    ("PUT", "/v1/patents/projects/{project_id}/filing"),
 }
 
 
@@ -116,7 +118,8 @@ async def test_switch_off_is_404_and_shared_paths_refuse_the_kinds(tmp_path):
         h = await staff(c)
         assert (await c.get("/healthz")).json()["features"]["patents"] is False
         for method, path in ROUTES:
-            r = await c.request(method, path.replace("{doc_id}", "d-abc"), headers=h, json={})
+            url = path.replace("{doc_id}", "d-abc").replace("{project_id}", "p-aaaaaaaaaaaa")
+            r = await c.request(method, url, headers=h, json={})
             assert r.status_code == 404, path
         rid = await new_run(c, h)
         pid = (await c.get(f"/v1/runs/{rid}/project", headers=h)).json()["project"]["id"]

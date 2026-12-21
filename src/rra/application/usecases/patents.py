@@ -117,6 +117,7 @@ class PatentDesk:
         clock: Callable[[], str],
         today: Callable[[], date] = date.today,
         remote_internal: bool = True,
+        filing: Any = None,  # PatentFiling — [특허 출원 완료] 표시 (E1)
     ):
         self.settings = settings
         self.projects = projects
@@ -133,6 +134,7 @@ class PatentDesk:
         self.clock = clock
         self.today = today
         self.remote_internal = remote_internal
+        self.filing = filing
 
     def _system(self, step: str) -> str:
         return self.systems.get(step) or SYSTEM_FALLBACK
@@ -536,6 +538,19 @@ class PatentDesk:
         raise GuardRejected(rules.BAD_SHAPE)
 
     # ── 8. 목록·잇기·한글 파일 ───────────────────────────
+    def patent_filing(self, owner: str, project_id: str) -> tuple[bool, bool]:
+        """(과제에 특허 문서가 있음, 출원 완료 표시가 있음) — 홍보문의 "출원 전 주의" 조건. 다른
+        기능은 `ctx.services["patents"].patent_filing(owner, project_id)` 로만 읽는다. 동기, 예외
+        없음 — 못 읽으면 (False, False). 판정·읽기는
+        `application/services/patent_filing.PatentFiling`."""
+        if self.filing is None:
+            return False, False
+        try:
+            return self.filing.patent_filing(owner, project_id)
+        except Exception as exc:  # noqa: BLE001 — 다른 기능의 화면을 막지 않는다
+            logger.warning("patents.filing_failed error=%s", type(exc).__name__)
+            return False, False
+
     def list_docs(self, owner: str, *, project_id: str | None = None) -> list[Any]:
         out: list[Any] = []
         for kind in DOC_KINDS:
