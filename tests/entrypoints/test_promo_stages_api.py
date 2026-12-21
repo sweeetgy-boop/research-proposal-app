@@ -1,0 +1,326 @@
+"""연구과제 홍보문 REST — 시작·중간·종료 (ADR 0106 덧붙임). 가짜 모드 앱(build_api), 외부 호출 없음.
+
+과제 폴더의 기본 단계·후보 문서, 시작 초안(첫 줄 "홍보 단계: 시작"), 공개 확인(없으면 한글 파일 409
+→
+확인 → 200 → 다시 만들기 → 409, 사람 편집은 유지, 공용 PUT 으로 위조 못 함), 특허 출원 전 주의(다른
+기능
+상태는 `ctx.services` 의 Protocol 로만 — 가짜 서비스), 남의 것 404, 옛 요청 꼴(stage 없음) 그대로,
+기존(단계 없는) 문서 열기·편집·다시 만들기·한글 파일, 원문공개 칸 없는 요약문 빼기.
+자료는 모두 지어낸 것이다.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import zipfile
+
+import pytest
+from defusedxml import ElementTree
+
+from rra.domain.rules import promo_stages as S
+from rra.domain.rules.doc_refs import DOC_ID
+from tests.entrypoints.test_projects_api import TODAY, client_for, make_settings, new_run, staff
+from tests.fakes_promo import REPORT_VALUES, FakeOutcomes, FakePatents
+
+OK_REF = {"doc_id": "alio:promo-fake-1"}
+UNKNOWN_REF = {"doc_id": "alio:promo-fake-5"}  # 원문공개 칸 없음
+
+
+def build(tmp_path):
+    from rra.composition import build_api
+
+    return build_api(make_settings(tmp_path), sse_poll_sec=0.01, today=lambda: TODAY)
+
+
+@pytest.fixture
+async def app(tmp_path):
+    return build(tmp_path)
+
+
+@pytest.fixture
+async def client(app):
+    async with client_for(app) as c:
+        yield c
+
+
+def all_lines(data: bytes) -> list[str]:
+    """한글 파일 본문의 맨 바깥 단락 글(순서대로)."""
+    ns = {"hp": "http://www.hancom.co.kr/hwpml/2011/paragraph"}
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        root = ElementTree.fromstring(z.read("Contents/section0.xml"))
+    return ["".join(p.itertext()) for p in root.findall("hp:p", ns)]
+
+
+def first_lines(data: bytes) -> list[str]:
+    return all_lines(data)[:3]
+
+
+async def project_with_run(c, h) -> str:
+    rid = await new_run(c, h)
+    r = await c.get(f"/v1/runs/{rid}/project", headers=h)
+    assert r.status_code == 200, r.text
+    return r.json()["project"]["id"]
+
+
+async def start_draft(c, h, pid, kinds=("press", "news", "video")) -> dict:
+    r = await c.post(
+        "/v1/promo/ai/draft",
+        json={"stage": "start", "kinds": list(kinds), "project_id": pid},
+        headers=h,
+    )
+    assert r.status_code == 201, r.text
+    return r.json()["promo"]
+
+
+# ── 과제 폴더 [홍보문 만들기] ─────────────────────────────
+async def test_stage_options_follow_the_project_stage(client):
+    h = await staff(client)
+    pid = await project_with_run(client, h)
+    r = await client.get("/v1/promo/stages", params={"project_id": pid}, headers=h)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["project_stage"] == "proposal" and body["default_stage"] == "start"
+    rows = {row["stage"]: row for row in body["stages"]}
+    assert [s["kind_label"] for s in rows["start"]["sources"]] == ["제안서"]
+    assert rows["interim"]["sources"] == [] and "중간보고서" in rows["interim"]["missing"]
+    assert rows["start"]["confirm_needed"] and not rows["final"]["confirm_needed"]
+    assert not rows["start"]["caution"]["on"]  # 특허 문서 기능의 상태 메서드가 아직 없다 → 거짓
+    # 수행 단계(보고서가 달림) → 기본 중간
+    made = await client.post(
+        f"/v1/projects/{pid}/docs",
+        headers=h,
+        json={
+            "kind": "report",
+            "title": "2027 중간보고서",
+            "form_id": "bylaw_annex06",
+            "content": {"values": REPORT_VALUES},
+        },
+    )
+    assert made.status_code == 201, made.text
+    body = (await client.get("/v1/promo/stages", params={"project_id": pid}, headers=h)).json()
+    assert body["default_stage"] == "interim"
+    rows = {row["stage"]: row for row in body["stages"]}
+    assert [s["title"] for s in rows["interim"]["sources"]] == ["2027 중간보고서"]
+
+
+async def test_start_draft_confirm_gate_redraft_and_edit(client):
+    h = await staff(client)
+    pid = await project_with_run(client, h)
+    promo = await start_draft(client, h, pid)
+    did = promo["doc_id"]
+    assert promo["stage"] == "start" and promo["stage_line"] == "홍보 단계: 시작"
+    assert promo["confirm"] == {"needed": True, "confirmed": False, "label": S.CONFIRM_LABEL}
+    assert promo["source"]["line"].startswith("근거: 제안서")
+    text = json.dumps(promo, ensure_ascii=False)
+    assert "완료했다" not in text and "99%" not in text  # 가짜 AI 가 섞은 결과·지어낸 수치는 빠진다
+    assert not DOC_ID.search(json.dumps(promo["source"], ensure_ascii=False))
+    # 확인 전 — 한글 파일 409
+    r = await client.get(f"/v1/promo/{did}/hwpx", headers=h)
+    assert r.status_code == 409 and r.json()["detail"] == S.CONFIRM_NEEDED
+    ok = await client.post(f"/v1/promo/{did}/confirm", json={"ok": True}, headers=h)
+    assert ok.status_code == 200 and ok.json()["promo"]["confirm"]["confirmed"]
+    r = await client.get(f"/v1/promo/{did}/hwpx", headers=h)
+    assert r.status_code == 200
+    assert first_lines(r.content)[:2] == [
+        "홍보 단계: 시작",
+        "초안 — 홍보 담당 확인 전 배포하지 마십시오",
+    ]
+    assert "%EC%97%B0%EA%B5%AC%EA%B3%BC%EC%A0%9C" in r.headers["content-disposition"]  # 연구과제
+    # 사람 편집은 확인 유지
+    view = (await client.get(f"/v1/promo/{did}", headers=h)).json()["promo"]
+    saved = await client.put(
+        f"/v1/promo/{did}",
+        json={"base_version": view["version"], "news": {"title": "고친 소식", "body": []}},
+        headers=h,
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["promo"]["confirm"]["confirmed"]
+    assert (await client.get(f"/v1/promo/{did}/hwpx", headers=h)).status_code == 200
+    # 다시 만들기 → 확인을 지운다
+    version = saved.json()["promo"]["version"]
+    again = await client.post(
+        f"/v1/promo/{did}/ai/redraft", json={"base_version": version}, headers=h
+    )
+    assert again.status_code == 200, again.text
+    assert not again.json()["promo"]["confirm"]["confirmed"]
+    assert (await client.get(f"/v1/promo/{did}/hwpx", headers=h)).status_code == 409
+    # 목록에 단계·확인 표시
+    rows = (await client.get("/v1/promo", headers=h)).json()["promos"]
+    assert rows[0]["stage_label"] == "시작" and rows[0]["confirmed"] is False
+
+
+async def test_common_put_cannot_forge_or_clear_the_confirmation(client):
+    h = await staff(client)
+    pid = await project_with_run(client, h)
+    did = (await start_draft(client, h, pid, kinds=("news",)))["doc_id"]
+    doc = (await client.get(f"/v1/docs/{did}", headers=h)).json()["doc"]
+    forged = {**doc["content"], "promo_confirm": {"at": "x"}, "confirmed": True, "stage": "final"}
+    r = await client.put(
+        f"/v1/docs/{did}", json={"base_version": doc["version"], "content": forged}, headers=h
+    )
+    assert r.status_code == 200, r.text
+    view = (await client.get(f"/v1/promo/{did}", headers=h)).json()["promo"]
+    assert view["stage"] == "start" and not view["confirm"]["confirmed"]
+    assert (await client.get(f"/v1/promo/{did}/hwpx", headers=h)).status_code == 409
+    r = await client.put(
+        f"/v1/docs/{did}",
+        json={"base_version": view["version"], "meta": {"promo_confirm": {"at": "x"}}},
+        headers=h,
+    )
+    assert r.status_code == 422  # meta 칸은 공용 경로에 없다
+    # 확인한 뒤 공용 PUT 으로 지울 수도 없다
+    await client.post(f"/v1/promo/{did}/confirm", json={"ok": True}, headers=h)
+    doc = (await client.get(f"/v1/docs/{did}", headers=h)).json()["doc"]
+    r = await client.put(
+        f"/v1/docs/{did}",
+        json={"base_version": doc["version"], "content": {**doc["content"], "news": None}},
+        headers=h,
+    )
+    assert r.status_code == 200
+    assert (await client.get(f"/v1/promo/{did}/hwpx", headers=h)).status_code == 200
+
+
+async def test_other_people_get_404(app):
+    async with client_for(app) as a, client_for(app) as b:
+        ha = await staff(a)
+        hb = await staff(b, "E2E-0002")
+        pid = await project_with_run(a, ha)
+        did = (await start_draft(a, ha, pid, kinds=("news",)))["doc_id"]
+        assert (await b.get(f"/v1/promo/{did}", headers=hb)).status_code == 404
+        r = await b.post(f"/v1/promo/{did}/confirm", json={"ok": True}, headers=hb)
+        assert r.status_code == 404
+        assert (await b.get(f"/v1/promo/{did}/hwpx", headers=hb)).status_code == 404
+        r = await b.get("/v1/promo/stages", params={"project_id": pid}, headers=hb)
+        assert r.status_code == 404
+        r = await b.post(
+            "/v1/promo/ai/draft",
+            json={"stage": "start", "kinds": ["news"], "project_id": pid},
+            headers=hb,
+        )
+        assert r.status_code == 404
+
+
+async def test_patent_caution_from_other_feature_services(app):
+    services = app.state.api_context.services
+    old = services.get("patents"), services.get("outcomes")
+    try:
+        services["patents"] = FakePatents(has_docs=True)
+        async with client_for(app) as c:
+            h = await staff(c)
+            pid = await project_with_run(c, h)
+            row = (await c.get("/v1/promo/stages", params={"project_id": pid}, headers=h)).json()
+            caution = {r["stage"]: r["caution"]["on"] for r in row["stages"]}
+            assert caution == {"start": True, "interim": True, "final": False}
+            promo = await start_draft(c, h, pid, kinds=("news",))
+            assert promo["caution"]["on"] and promo["caution"]["title"] == S.CAUTION_TITLE
+            did = promo["doc_id"]
+            await c.post(f"/v1/promo/{did}/confirm", json={"ok": True}, headers=h)
+            data = (await c.get(f"/v1/promo/{did}/hwpx", headers=h)).content
+            assert any(S.CAUTION_TITLE in ln for ln in all_lines(data))
+            # 출원 완료 표시 → 주의 없음 (지금 상태로 다시 본다)
+            services["patents"] = FakePatents(has_docs=True, filed=True)
+            view = (await c.get(f"/v1/promo/{did}", headers=h)).json()["promo"]
+            assert not view["caution"]["on"] and view["caution"]["patent"] == "filed_notice"
+            assert view["caution"]["filed_notice"] == S.FILED_NOTICE
+            assert view["caution"]["title"] is None and view["caution"]["method_warning"] is None
+            data = (await c.get(f"/v1/promo/{did}/hwpx", headers=h)).content
+            assert S.FILED_NOTICE in all_lines(data)
+            # 예상 성과에서 특허를 고름 → 주의
+            services["patents"] = None
+            services["outcomes"] = FakeOutcomes(chose=True)
+            view = (await c.get(f"/v1/promo/{did}", headers=h)).json()["promo"]
+            assert view["caution"]["on"]
+    finally:
+        services["patents"], services["outcomes"] = old
+
+
+async def test_old_request_shape_and_hidden_summaries(client):
+    h = await staff(client)
+    r = await client.get("/v1/promo/sources", params={"q": "선로 배수"}, headers=h)
+    body = r.json()
+    assert [s["ref"]["doc_id"] for s in body["sources"]] == [OK_REF["doc_id"]]
+    assert (
+        body["hidden"] == 1 and body["hidden_notice"] == "원문공개 여부를 알 수 없어 뺀 요약문 1건"
+    )
+    r = await client.post(
+        "/v1/promo/ai/draft", json={"source_ref": UNKNOWN_REF, "kinds": ["news"]}, headers=h
+    )
+    assert r.status_code == 422  # id 로 보내도 같은 거절
+    r = await client.post(
+        "/v1/promo/ai/draft", json={"source_ref": OK_REF, "kinds": ["news"]}, headers=h
+    )
+    assert r.status_code == 201, r.text
+    promo = r.json()["promo"]
+    assert promo["stage"] == "final" and promo["stage_line"] == "홍보 단계: 종료"
+    assert promo["confirm"]["needed"] is False  # 공시 요약문은 확인 없이 내려받는다
+    data = (await client.get(f"/v1/promo/{promo['doc_id']}/hwpx", headers=h)).content
+    assert first_lines(data)[0] == "홍보 단계: 종료"
+    r = await client.post(f"/v1/promo/{promo['doc_id']}/confirm", json={"ok": True}, headers=h)
+    assert r.status_code == 422
+
+
+async def test_start_and_interim_need_a_project(client):
+    h = await staff(client)
+    for stage in ("start", "interim"):
+        r = await client.post(
+            "/v1/promo/ai/draft", json={"stage": stage, "kinds": ["news"]}, headers=h
+        )
+        assert r.status_code == 422 and "과제 폴더에서" in r.json()["detail"]
+    r = await client.post(
+        "/v1/promo/ai/draft", json={"stage": "after", "kinds": ["news"]}, headers=h
+    )
+    assert r.status_code == 422
+
+
+async def test_legacy_documents_open_as_final(app):
+    """지금 main 코드로 만든 꼴(content 에 stage 없음, meta 에 promo_stage 없음)을 그대로 둔다."""
+    store = app.state.api_context.projects.store
+    async with client_for(app) as c:
+        h = await staff(c)
+        r = await c.post(
+            "/v1/promo/ai/draft", json={"source_ref": OK_REF, "kinds": ["press", "news"]}, headers=h
+        )
+        did = r.json()["promo"]["doc_id"]
+        table = store._pd()["docs"]
+        key = next(k for k in table if k[1] == did)
+        doc = table[key]
+        content = {k: v for k, v in doc.content.items() if k != "stage"}
+        meta = {k: v for k, v in doc.meta.items() if k != "promo_stage"}
+        legacy = doc.model_copy(
+            update={
+                "content": content,
+                "meta": meta,
+                "title": "성과 홍보문 — 선로 배수 상태 영상 판독 연구 (가짜)",
+            }
+        )
+        table[key] = legacy
+        store._pd()["versions"][key] = {legacy.version: legacy}
+        assert "stage" not in legacy.content and set(legacy.meta) == {"promo_source"}
+
+        view = (await c.get(f"/v1/promo/{did}", headers=h)).json()["promo"]
+        assert view["stage"] == "final" and view["stage_label"] == "종료"
+        assert view["confirm"]["needed"] is False and view["basis"] == "summary"
+        assert view["title"].startswith("성과 홍보문")  # 기존 제목은 고쳐 쓰지 않는다
+        assert "stage" not in table[key].content  # 읽기만 했다 — 파일은 고쳐 쓰지 않는다
+        rows = (await c.get("/v1/promo", headers=h)).json()["promos"]
+        assert rows[0]["stage"] == "final"
+        data = (await c.get(f"/v1/promo/{did}/hwpx", headers=h)).content
+        assert first_lines(data)[0] == "홍보 단계: 종료"
+        saved = await c.put(
+            f"/v1/promo/{did}",
+            json={"base_version": view["version"], "news": {"title": "고친 소식", "body": []}},
+            headers=h,
+        )
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["promo"]["news"]["title"] == "고친 소식"
+        again = await c.post(
+            f"/v1/promo/{did}/ai/redraft",
+            json={"base_version": saved.json()["promo"]["version"]},
+            headers=h,
+        )
+        assert again.status_code == 200, again.text
+        assert again.json()["promo"]["stage"] == "final"
+        # 과제 폴더 문서 카드의 종류 이름
+        doc = (await c.get(f"/v1/docs/{did}", headers=h)).json()["doc"]
+        assert doc["kind_label"] == "연구과제 홍보문"

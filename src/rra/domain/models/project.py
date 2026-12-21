@@ -67,7 +67,7 @@ DOC_KIND_LABEL: dict[str, str] = {
     DocKind.INVENTION_DISCLOSURE: "직무발명 신고서 초안",
     DocKind.PATENT_SPEC: "특허 명세서·청구항 초안",
     DocKind.SLIDES: "보고회 발표자료",
-    DocKind.PROMO: "성과 홍보문",
+    DocKind.PROMO: "연구과제 홍보문",
     DocKind.REPORT: "보고서",
 }
 UNKNOWN_KIND_LABEL = "문서"

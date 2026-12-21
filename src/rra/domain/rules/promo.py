@@ -1,10 +1,16 @@
-"""성과 홍보문 초안 규칙 (ADR 0106) — 순수 함수. 흐름은 `application/usecases/promo.py`.
+"""연구과제 홍보문 초안 규칙 (ADR 0106, 덧붙임 — 시작·중간·종료) — 순수 함수. 흐름은
+`application/usecases/promo.py`, 단계 규칙은 `domain/rules/promo_stages.py`.
 
-1. 고를 수 있는 자료(`ineligible`): 공시완료 폴더에서 적재한 **공시용 요약문**만 —
+1. 종료 단계에서 고를 수 있는 공시 요약문(`ineligible`): 공시완료 폴더에서 적재한 **공시용
+요약문**만 —
    `raw.origin == "own_docs"`, 공시용(`raw.disclosed` 가 거짓이 아님), `visibility == "public"`
-   (일반 요약문은 internal 로 적재된다 — 어떤 계정에도 나오지 않는다), 오늘 유효(만료 아님),
-   완료(`raw.status` 가 있으면 "completed", 연구기간 끝이 있으면 오늘 이전). 목록에서 빠지고 id 로
-   직접 보내도 거절(같은 문구 — 없는 것과 구별하지 않는다).
+   (일반 요약문은 internal 로 적재된다 — 어떤 계정에도 나오지 않는다), 원문 비공개 아님, 오늘
+   유효(만료
+   아님), 완료(`raw.status` 가 있으면 "completed", 연구기간 끝이 있으면 오늘 이전), **원문공개 칸이
+   있음**
+   (원문공개 여부를 알 수 없는 요약문은 빼고 목록 아래 건수만 보인다). 목록에서 빠지고 id 로 직접
+   보내도
+   거절(같은 문구 — 없는 것과 구별하지 않는다).
 2. 허용 글(`allowed_text`): 요약문의 제목·본문에서 **사람 이름·연락처를 뺀** 글. AI 에게 주는 자료도
    이 글이다 — 이름은 AI 에게 가지 않는다(홍보문은 대외용이라 개인 이름을 쓰지 않는다).
 3. 문장 검증(`drop_reason`) — 모든 AI 문장·칸이 지난다:
@@ -16,7 +22,9 @@
    영상 대본(장면·자막·내레이션 표). 검증을 지나지 못한 칸은 빈칸, 문장은 뺀다.
 5. 사람 편집(`apply_edit`·공용 경로 `apply_full_content`): 문장 글만 바꾼다(갈래·문의처·근거는
    그대로). 요약문에 없는 수치(같은 값·같은 단위, 한글 수사 포함)가 든 글은 거절.
-6. 한글 파일(`promo_form`·`hwpx_values`): 정리본 — 안내·근거 요약문 출처·갈래별 칸, 영상 대본은 표.
+6. 한글 파일(`promo_file`): 정리본 — 첫 줄 "홍보 단계: 시작|중간|종료", 초안 안내·근거 출처·갈래별
+칸,
+   영상 대본은 표. 그리기는 `PromoRendererPort`(어댑터 `adapters/rendering/promo_hwpx`).
 """
 
 from __future__ import annotations
@@ -28,7 +36,6 @@ from datetime import date
 from typing import Any
 
 from rra.domain.models import Document
-from rra.domain.models.form import FormColumn, FormSection, FormSpec
 from rra.domain.models.promo import (
     KIND_LABELS,
     MAX_BODY_SENTENCES,
@@ -37,17 +44,22 @@ from rra.domain.models.promo import (
     MAX_SENTENCE_CHARS,
     MAX_TITLE_CHARS,
     PROMO_KINDS,
+    STAGE_LABELS,
     AiOutcome,
     DropCounts,
     NewsDraft,
     PressDraft,
     PromoContent,
+    PromoFile,
+    PromoFileBlock,
     PromoSettings,
     PromoSource,
+    StageMeta,
     VideoDraft,
     VideoScene,
 )
 from rra.domain.rules import invented_claims
+from rra.domain.rules import promo_stages as stages
 from rra.domain.rules import trend_report as tr
 from rra.domain.rules.doc_refs import has_internal_id
 from rra.domain.rules.foreign_script import foreign_script_chars
@@ -65,8 +77,9 @@ DRAFT_NOTICE = "초안 — 홍보 담당 확인 전 배포하지 마십시오"
 NOT_ELIGIBLE = "고를 수 없는 요약문입니다 — 완료된 과제의 공시 요약문만 고를 수 있습니다."
 NO_KINDS = "만들 글을 하나 이상 고르십시오(보도자료·사내 소식·영상 대본)."
 UNKNOWN_KIND = "모르는 갈래입니다."
-CREATE_ELSEWHERE = "성과 홍보문은 성과 홍보문 화면의 [초안 만들기]로만 만듭니다."
-BAD_SHAPE_EDIT = "성과 홍보문 내용의 모양이 올바르지 않습니다."
+SHOWN_NAME = "연구과제 홍보문"
+CREATE_ELSEWHERE = "연구과제 홍보문은 연구과제 홍보문 화면의 [초안 만들기]로만 만듭니다."
+BAD_SHAPE_EDIT = "연구과제 홍보문 내용의 모양이 올바르지 않습니다."
 NOT_MADE_EDIT = "만들지 않은 갈래는 고칠 수 없습니다 — '{kind}'."
 LONG_EDIT = "'{kind}'의 글 하나는 {limit}자까지입니다."
 MANY_EDIT = "'{kind}'의 문장(장면)은 {limit}개까지입니다."
@@ -87,6 +100,7 @@ INELIGIBLE_REASONS: tuple[str, ...] = (
     "expired",
     "not_completed",
     "closed_original",
+    "unknown_disclosure",
 )
 CLOSED_MARK = "비공개"
 
@@ -113,7 +127,14 @@ def ineligible(doc: Document | None, today: date) -> str | None:
         return "not_completed"
     if doc.project_period is not None and doc.project_period[1] > today:
         return "not_completed"
+    if not (isinstance(status_text, str) and status_text.strip()):
+        return "unknown_disclosure"  # 원문공개 칸이 없다 — 비공개 과제인지 알 수 없어 뺀다
     return None
+
+
+def unknown_notice(count: int) -> str | None:
+    """종료 단계 고르기 목록 아래 안내."""
+    return f"원문공개 여부를 알 수 없어 뺀 요약문 {count}건" if count > 0 else None
 
 
 def year_of(doc: Document) -> int | None:
@@ -332,6 +353,7 @@ DROP_REASONS: tuple[str, ...] = (
     DROP_PERSON,
     *(r for r in invented_claims.REASONS if r != "person"),
     DROP_ACHIEVEMENT,
+    *stages.STAGE_DROP_REASONS,
 )
 # 누구의 말 — 따옴표로 묶은 말, "…라고/…다고 말했다·밝혔다·했다 …", "…다며", "…겠다는",
 # "관계자는·책임자는 …" 꼴(따옴표 없는 지어낸 발언 — C4 검토)
@@ -378,13 +400,35 @@ def drop_reason(
         return DROP_PERSON
     if invented_claims.person_names(text):
         return DROP_PERSON
-    found = invented_claims.invented(text[:INVENTED_CHARS], [allowed])
+    found = invented_claims.invented(
+        text[:INVENTED_CHARS], [allowed], terms=future_plan_phrases(text)
+    )
     if found is not None:
         return found
     hay = invented_claims.squash(allowed)
     if any(term in flat and term not in hay for term in ACHIEVEMENT_TERMS):
         return DROP_ACHIEVEMENT
     return None
+
+
+# "만들 계획"·"줄일 계획" — 미래 관형형(받침 ㄹ) 뒤의 계획·전략은 이름이 아니라 "~할 계획" 꼴이다.
+# 공용 규칙(`grounding.named_references`)은 이것을 정책·계획 이름으로 보아 버린다 — 시작 홍보는 모든
+# 문장이 "~할 계획이다" 꼴이므로, 그 구절만 허용 낱말로 넘긴다(다른 이름 검사는 그대로)
+_FUTURE_PLAN = re.compile(r"([가-힣]+)\s+(계획|전략|방침|예정)(?=[가-힣]{0,4}(?:[\s.,!?]|$))")
+
+
+def _ends_with_rieul(word: str) -> bool:
+    last = word[-1] if word else ""
+    return "가" <= last <= "힣" and (ord(last) - 0xAC00) % 28 == 8
+
+
+def future_plan_phrases(text: str) -> list[str]:
+    """문장 속 "~ㄹ 계획" 구절(받침 ㄹ 낱말 + 계획·전략·방침·예정)."""
+    return [
+        f"{m.group(1)} {m.group(2)}"
+        for m in _FUTURE_PLAN.finditer(text or "")
+        if _ends_with_rieul(m.group(1))
+    ]
 
 
 _SENTENCE_END = re.compile(r"(?<=[.!?。])\s+")
@@ -404,18 +448,53 @@ def split_sentences(value: object) -> list[str]:
     return out
 
 
+def stage_drop_reason(
+    text: str, stage: str, *, short: bool, method_terms: Sequence[str] = ()
+) -> str | None:
+    """공통 검증(`drop_reason`) 다음의 단계 규칙 — 시작은 계획 꼴만·결과 표현 없음, 중간은 "최종
+    성과"처럼 읽히는 표현 없음, 특허 출원 전 주의면 방법 칸에만 나오는 낱말 없음."""
+    if stage == "start":
+        found = stages.start_problem(text, short=short)
+        if found:
+            return found
+    elif stage == "interim":
+        found = stages.interim_problem(text)
+        if found:
+            return found
+    if method_terms and stages.method_terms_in(text, method_terms):
+        return stages.DROP_METHOD
+    return None
+
+
 class _Checker:
-    def __init__(self, allowed: str, names: Sequence[str]):
+    def __init__(
+        self,
+        allowed: str,
+        names: Sequence[str],
+        *,
+        stage: str = "final",
+        method_terms: Sequence[str] = (),
+    ):
         self.allowed = allowed
         self.names = list(names)
+        self.stage = stage
+        self.method_terms = list(method_terms)  # 특허 출원 전 주의일 때만 준다
         self.drops: Counter[str] = Counter()
 
-    def line(self, value: object, *, limit: int) -> str:
+    def _reason(self, text: str, *, limit: int, short: bool) -> str | None:
+        reason = drop_reason(text, self.allowed, self.names, limit=limit)
+        if reason is None:
+            reason = stage_drop_reason(
+                text, self.stage, short=short, method_terms=self.method_terms
+            )
+        return reason
+
+    def line(self, value: object, *, limit: int, short: bool = True) -> str:
         """한 칸(제목·부제·장면 칸) — 지나면 정리한 글, 아니면 빈칸."""
         text = clean_text(value)
         if not text:
             return ""
-        reason = drop_reason(text, self.allowed, self.names, limit=limit)
+        reason = self._reason(text, limit=limit, short=short)
         if reason is not None:
             self.drops[reason] += 1
             return ""
@@ -424,7 +503,7 @@ class _Checker:
     def body(self, value: object, *, keep: int) -> list[str]:
         out: list[str] = []
         for text in split_sentences(value):
-            reason = drop_reason(text, self.allowed, self.names)
+            reason = self._reason(text, limit=MAX_SENTENCE_CHARS, short=False)
             if reason is not None:
                 self.drops[reason] += 1
                 continue
@@ -447,10 +526,14 @@ def build_drafts(
     allowed: str,
     names: Sequence[str],
     settings: PromoSettings,
+    *,
+    stage: str = "final",
+    method_terms: Sequence[str] = (),
 ) -> tuple[dict[str, Any], DropCounts]:
-    """AI JSON → 고른 갈래의 초안(검증을 지난 것만) + 버린 수."""
+    """AI JSON → 고른 갈래의 초안(검증을 지난 것만) + 버린 수. `method_terms` 는 특허 출원 전
+    주의일 때만(그 낱말이 든 문장·칸은 버린다)."""
     data = data if isinstance(data, Mapping) else {}
-    check = _Checker(allowed, names)
+    check = _Checker(allowed, names, stage=stage, method_terms=method_terms)
     out: dict[str, Any] = {}
     if "press" in kinds:
         p = _part(data, "press")
@@ -474,7 +557,7 @@ def build_drafts(
             scene = VideoScene(
                 scene=check.line(item.get("scene"), limit=MAX_SCENE_CHARS),
                 caption=check.line(item.get("caption"), limit=MAX_SCENE_CHARS),
-                narration=check.line(item.get("narration"), limit=MAX_SCENE_CHARS),
+                narration=check.line(item.get("narration"), limit=MAX_SCENE_CHARS, short=False),
             )
             if not (scene.caption or scene.narration):
                 continue  # 자막도 내레이션도 남지 않은 장면은 뺀다
@@ -522,8 +605,20 @@ _KIND_GUIDE: dict[str, str] = {
 }
 
 
-def build_prompt(text: str, kinds: Sequence[str], settings: PromoSettings) -> str:
-    """AI 에게 주는 글 — 허용 글(사람 줄·이름·연락처를 뺀 요약문)만, 비신뢰 구획으로."""
+_BASIS_TAG: dict[str, str] = {"summary": "summary", "project": "project"}
+
+
+def build_prompt(
+    text: str,
+    kinds: Sequence[str],
+    settings: PromoSettings,
+    *,
+    stage: str = "final",
+    basis: str = "summary",
+    caution: bool = False,
+) -> str:
+    """AI 에게 주는 글 — 허용 글(사람 줄·이름·연락처를 뺀 자료)만, 비신뢰 구획으로. 단계 지시와
+    (특허 출원 전 주의면) 기술 세부 금지 지시를 머리에 둔다."""
     counts = {
         "press": settings.press_sentences,
         "news": settings.news_sentences,
@@ -531,19 +626,31 @@ def build_prompt(text: str, kinds: Sequence[str], settings: PromoSettings) -> st
     }
     wanted = "\n".join(f"- {_KIND_GUIDE[k].replace('{n}', str(counts[k]))}" for k in kinds)
     names = ", ".join(KIND_LABELS[k] for k in kinds)
+    guide = stages.STAGE_GUIDE.get(stage, stages.STAGE_GUIDE["final"])
+    if caution:
+        guide += "\n" + stages.CAUTION_GUIDE
+    head = "[공시 요약문]" if basis == "summary" else "[과제 문서]"
+    tag = _BASIS_TAG.get(basis, "summary")
     return (
+        f"[홍보 단계]\n{guide}\n\n"
         f"[만들 글]\n{names}\n\n"
         f"[출력 칸]\n{wanted}\n\n"
-        "[공시 요약문]\n"
-        f'<doc basis="summary">\n{escape_untrusted(text)}\n</doc>\n'
+        f"{head}\n"
+        f'<doc basis="{tag}">\n{escape_untrusted(text)}\n</doc>\n'
     )
 
 
 # ── 4. 저장 모양 ─────────────────────────────────────────
 def new_content(
-    kinds: Sequence[str], drafts: Mapping[str, Any], drops: DropCounts, ai: AiOutcome
+    kinds: Sequence[str],
+    drafts: Mapping[str, Any],
+    drops: DropCounts,
+    ai: AiOutcome,
+    *,
+    stage: str = "final",
 ) -> PromoContent:
     return PromoContent(
+        stage=stage,  # type: ignore[arg-type]
         kinds=list(kinds),  # type: ignore[arg-type]
         press=drafts.get("press") if "press" in kinds else None,
         news=drafts.get("news") if "news" in kinds else None,
@@ -571,8 +678,10 @@ def read_content(content: Mapping[str, Any] | None) -> PromoContent:
     )
 
 
-def doc_title(source: PromoSource) -> str:
-    return f"성과 홍보문 — {source.title}"[:200] if source.title else "성과 홍보문"
+def doc_title(title: str, stage: str = "final") -> str:
+    """새 문서 제목 — "연구과제 홍보문(시작) — 과제명". 기존 문서의 제목은 고쳐 쓰지 않는다."""
+    head = f"{SHOWN_NAME}({STAGE_LABELS.get(stage, STAGE_LABELS['final'])})"
+    return f"{head} — {title}"[:200] if title else head
 
 
 # ── 5. 사람 편집 ─────────────────────────────────────────
@@ -740,11 +849,15 @@ _DROP_LABELS: dict[str, str] = {
     "url": "주소",
     "policy_name": "정책·사업 이름",
     "superlative": "실적형 표현",
-    "achievement": "요약문에 없는 성과",
+    "achievement": "자료에 없는 성과",
+    "result_claim": "결과·성과 표현",
+    "not_plan": "계획 꼴이 아닌 문장",
+    "final_claim": "최종 성과처럼 읽히는 표현",
+    "method_detail": "기술 세부",
 }
 
 
-def dropped_notice(drops: DropCounts) -> str | None:
+def dropped_notice(drops: DropCounts, basis: str = "summary") -> str | None:
     total = drops.total
     if not total:
         return None
@@ -754,10 +867,14 @@ def dropped_notice(drops: DropCounts) -> str | None:
         if label and label not in kinds:
             kinds.append(label)
     why = f" ({'·'.join(kinds)})" if kinds else ""
-    return f"요약문에서 확인되지 않아 뺀 문장·칸 {total}개{why}"
+    if basis == "summary":
+        return f"요약문에서 확인되지 않아 뺀 문장·칸 {total}개{why}"
+    return f"자료에서 확인되지 않았거나 단계 규칙에 맞지 않아 뺀 문장·칸 {total}개{why}"
 
 
-def ai_notice(ai: AiOutcome, *, has_drafts: bool, reason_label: str | None = None) -> str | None:
+def ai_notice(
+    ai: AiOutcome, *, has_drafts: bool, reason_label: str | None = None, basis: str = "summary"
+) -> str | None:
     if not ai.called:
         return None
     if not ai.ok:
@@ -766,9 +883,14 @@ def ai_notice(ai: AiOutcome, *, has_drafts: bool, reason_label: str | None = Non
             f"AI 초안을 만들지 못했습니다{why}. 빈 칸에 직접 적거나 [다시 만들기]를 눌러 주십시오."
         )
     if not has_drafts:
+        where = (
+            "요약문에서 확인되지 않아"
+            if basis == "summary"
+            else ("자료에서 확인되지 않았거나 단계 규칙에 맞지 않아")
+        )
         return (
-            "AI 가 쓴 문장이 모두 요약문에서 확인되지 않아 뺐습니다. 빈 칸에 직접 적거나 "
-            "[다시 만들기]를 눌러 주십시오."
+            f"AI 가 쓴 문장이 모두 {where} 뺐습니다. 빈 칸에 직접 적거나 [다시 만들기]를 "
+            "눌러 주십시오."
         )
     return None
 
@@ -781,79 +903,106 @@ def redraft_failed_notice(reason_label: str | None) -> str:
     )
 
 
-def source_line(source: PromoSource) -> str:
-    """근거 요약문 출처 — 과제명·연도(·부서)."""
+def source_line(source: PromoSource, meta: StageMeta | None = None) -> str:
+    """근거 출처 — 공시 요약문이면 과제명·연도(·부서), 과제 문서면 문서 종류·제목."""
+    if meta is not None and meta.basis == "project":
+        parts = [
+            f"{stages.SOURCE_LABELS.get(s.kind, s.kind)}" + (f" 「{s.title}」" if s.title else "")
+            for s in meta.sources
+        ]
+        return "근거: " + (", ".join(parts) if parts else "과제 폴더 문서")
     tail = ", ".join(p for p in (str(source.year or ""), source.department) if p)
     title = f"「{source.title}」" if source.title else "공시 요약문"
     return f"근거: {title} 공시 요약문" + (f" ({tail})" if tail else "")
 
 
-_VIDEO_COLUMNS = (
-    FormColumn(key="n", title="번호"),
-    FormColumn(key="scene", title="화면"),
-    FormColumn(key="caption", title="자막"),
-    FormColumn(key="narration", title="내레이션"),
-)
+STAGE_META_KEY = "promo_stage"
+CONFIRM_KEY = "promo_confirm"
 
 
-def promo_form(kinds: Sequence[str]) -> FormSpec:
-    """한글 파일 정리본의 항목 — 만든 갈래만. 문의처는 비워 두는 칸(blank)."""
-    sections: list[FormSection] = [
-        FormSection(key="notice", title="안내", kind="paragraphs", group="개요"),
-        FormSection(key="source", title="근거 요약문", kind="text", group="개요"),
-    ]
-    if "press" in kinds:
-        g = KIND_LABELS["press"]
-        sections += [
-            FormSection(key="press_title", title="제목", kind="text", group=g),
-            FormSection(key="press_subtitle", title="부제", kind="text", group=g),
-            FormSection(key="press_body", title="본문", kind="paragraphs", group=g),
-            FormSection(key="press_contact", title="문의처", kind="blank", group=g),
-        ]
-    if "news" in kinds:
-        g = KIND_LABELS["news"]
-        sections += [
-            FormSection(key="news_title", title="제목", kind="text", group=g),
-            FormSection(key="news_body", title="본문", kind="paragraphs", group=g),
-        ]
-    if "video" in kinds:
-        sections.append(
-            FormSection(
-                key="video",
-                title="장면",
-                kind="table",
-                group=KIND_LABELS["video"],
-                columns=_VIDEO_COLUMNS,
+def stage_meta(meta: Mapping[str, Any] | None) -> StageMeta:
+    """문서 meta → 단계 근거. 없는(기존) 문서는 종료·공시 요약문."""
+    raw = (meta or {}).get(STAGE_META_KEY)
+    if not isinstance(raw, Mapping):
+        return StageMeta()
+    try:
+        return StageMeta.model_validate(dict(raw))
+    except ValueError:
+        return StageMeta()
+
+
+def stage_meta_dump(meta: StageMeta) -> dict[str, Any]:
+    return {STAGE_META_KEY: meta.model_dump(mode="json")}
+
+
+def confirmed_at(meta: Mapping[str, Any] | None) -> str | None:
+    """공개 확인 시각 — 없으면 None. 확인 기록은 문서 meta 에만(공용 저장 경로가 바꿀 수 없다)."""
+    raw = (meta or {}).get(CONFIRM_KEY)
+    if isinstance(raw, Mapping) and isinstance(raw.get("at"), str) and raw["at"]:
+        return raw["at"]
+    return None
+
+
+def with_confirm(meta: Mapping[str, Any] | None, at: str | None) -> dict[str, Any]:
+    """확인을 남기거나(at) 지운(None) meta."""
+    out = {k: v for k, v in (meta or {}).items() if k != CONFIRM_KEY}
+    if at:
+        out[CONFIRM_KEY] = {"at": at}
+    return out
+
+
+VIDEO_COLUMNS: tuple[str, ...] = ("번호", "화면", "자막", "내레이션")
+
+
+def promo_file(
+    content: PromoContent,
+    source: PromoSource,
+    meta: StageMeta | None = None,
+    *,
+    notice: str = "none",
+) -> PromoFile:
+    """한글 파일(정리본)의 글 — 첫 줄 "홍보 단계: …", 둘째 줄 초안 안내, 그다음 뺀 수·출처·(주의)
+    → 만든 갈래만. 문의처는 늘 빈칸. 영상 대본은 표."""
+    meta = meta or StageMeta()
+    lines = [stages.stage_line(content.stage), DRAFT_NOTICE]
+    dropped = dropped_notice(content.dropped, meta.basis)
+    if dropped:
+        lines.append(dropped)
+    lines.append(source_line(source, meta))
+    if notice == "caution":
+        lines.append(f"{stages.CAUTION_TITLE} — {stages.CAUTION_TEXT}")
+    elif notice == "filed_notice":
+        lines.append(stages.FILED_NOTICE)
+    blocks: list[PromoFileBlock] = []
+    if content.press is not None:
+        p = content.press
+        blocks.append(
+            PromoFileBlock(
+                title=KIND_LABELS["press"],
+                fields=[
+                    ("제목", [p.title]),
+                    ("부제", [p.subtitle]),
+                    ("본문", list(p.body)),
+                    ("문의처", [""]),
+                ],
             )
         )
-    return FormSpec(
-        id="promo",
-        number="연구정보실",
-        name="성과 홍보문 초안",
-        renderer="outline",
-        doc_kind=DOC_KIND,
-        sections=tuple(sections),
-    )
-
-
-def hwpx_values(content: PromoContent, source: PromoSource) -> dict[str, Any]:
-    notices = [DRAFT_NOTICE]
-    dropped = dropped_notice(content.dropped)
-    if dropped:
-        notices.append(dropped)
-    values: dict[str, Any] = {"notice": notices, "source": source_line(source)}
-    if content.press is not None:
-        values.update(
-            press_title=content.press.title,
-            press_subtitle=content.press.subtitle,
-            press_body=list(content.press.body),
-            press_contact="",
-        )
     if content.news is not None:
-        values.update(news_title=content.news.title, news_body=list(content.news.body))
+        n = content.news
+        blocks.append(
+            PromoFileBlock(
+                title=KIND_LABELS["news"], fields=[("제목", [n.title]), ("본문", list(n.body))]
+            )
+        )
     if content.video is not None:
-        values["video"] = [
-            {"n": str(i), "scene": s.scene, "caption": s.caption, "narration": s.narration}
-            for i, s in enumerate(content.video.scenes, start=1)
-        ]
-    return values
+        blocks.append(
+            PromoFileBlock(
+                title=KIND_LABELS["video"],
+                columns=list(VIDEO_COLUMNS),
+                rows=[
+                    [str(i), s.scene, s.caption, s.narration]
+                    for i, s in enumerate(content.video.scenes, start=1)
+                ],
+            )
+        )
+    return PromoFile(title=f"{SHOWN_NAME} 초안", lines=lines, blocks=blocks)

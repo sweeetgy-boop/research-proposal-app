@@ -1,23 +1,33 @@
-"""성과 홍보문 초안 조립 (ADR 0106). 스위치는 `config/promo.yaml enabled`.
+"""연구과제 홍보문 초안 조립 (ADR 0106, 덧붙임 — 시작·중간·종료). 스위치는 `config/promo.yaml
+enabled`.
 
-- 자료: 보는 사람(만들 때는 문서 소유자) 기준 저장소 `parts.repository(principal)`. 가짜 모드에서는
-  지어낸 공시 요약문을 이 기능에만 겹쳐 보인다(`adapters/fake/promo.FakePromoRepository` — 공용 가짜
-  저장소는 건드리지 않는다).
+- 종료(공시 요약문): 보는 사람(만들 때는 문서 소유자) 기준 저장소 `parts.repository(principal)`.
+가짜
+  모드에서는 지어낸 공시 요약문을 이 기능에만 겹쳐 보인다(`adapters/fake/promo.FakePromoRepository`
+  —
+  공용 가짜 저장소는 건드리지 않는다).
+- 시작·중간·종료(과제 문서): 과제 폴더의 작업 문서(`parts.projects`, 서식 key 는 `parts.forms`)와 앱
+  제안서(공용 입구 `ProposalValues(parts.runs, parts.forms["bylaw_annex02"])`, ADR 0094).
+- 특허 출원 전 주의에 쓰는 다른 기능의 상태(특허 문서·예상 성과)는 여기서 묶지 않는다 — REST 확장이
+  요청 때 `ctx.services` 에서 Protocol(`application/ports/promo_inputs`)로 확인해 넘긴다.
 - AI: `parts.ask("promo")`(llm.yaml 에 그 단계가 없으면 workspace 단계), 가짜 모드는
   `adapters/fake/promo.FakePromoLLM`. 프롬프트 `adapters/llm/prompts/promo.md`.
-- 한글 파일: 서식 렌더러(`parts.form_renderer`)의 정리본 모드.
+- 한글 파일: `adapters/rendering/promo_hwpx.PromoHwpxRenderer`(정리본 — 첫 줄 "홍보 단계: …").
 """
 
 from __future__ import annotations
 
 
 def build(parts):
-    from rra.application.usecases.promo import PromoDesk
     from rra.domain.models.promo import PromoSettings
 
     cfg = parts.feature_config("promo", PromoSettings)
     if not cfg.enabled:
         return None
+    from rra.adapters.rendering.promo_hwpx import PromoHwpxRenderer
+    from rra.application.usecases.promo import PromoDesk
+    from rra.application.usecases.proposal_values import ProposalValues
+
     fake_llm = None
     repository = parts.repository
     if parts.fake:
@@ -29,12 +39,16 @@ def build(parts):
             inner = parts.repository(principal)
             return FakePromoRepository(inner, public_only=inner is not parts.repo)
 
+    spec = parts.forms.get("bylaw_annex02")
     return PromoDesk(
         settings=cfg,
         projects=parts.projects,
         ask=parts.ask("promo", fake_llm=fake_llm),
         system_prompt=parts.prompts.named("promo"),
         repository=repository,
-        renderer=parts.form_renderer,
+        renderer=PromoHwpxRenderer(),
+        proposal_values=ProposalValues(parts.runs, spec) if spec is not None else None,
+        forms=parts.forms,
+        clock=parts.clock,
         today=parts.today,
     )

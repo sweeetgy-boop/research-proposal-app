@@ -1,4 +1,5 @@
-"""성과 홍보문 규칙 (ADR 0106) — 순수 함수. 자료는 모두 지어낸 것이다."""
+"""연구과제 홍보문 규칙 (ADR 0106) — 순수 함수. 자료는 모두 지어낸 것이다.
+단계 규칙(시작·중간·종료)은 `test_promo_stages.py`."""
 
 from __future__ import annotations
 
@@ -9,7 +10,6 @@ import pytest
 
 from rra.domain.models import Document
 from rra.domain.models.promo import AiOutcome, DropCounts, PromoContent, PromoSettings
-from rra.domain.rules import forms as form_rules
 from rra.domain.rules import promo as R
 
 FIXTURES = Path(__file__).parents[1] / "fixtures"
@@ -35,7 +35,12 @@ def summary(**kw) -> Document:
         project_period=(date(2023, 1, 1), date(2024, 6, 30)),
         text_basis="summary",
         visibility="public",
-        raw={"origin": "own_docs", "disclosed": True, "pi": "기술연구처"},
+        raw={
+            "origin": "own_docs",
+            "disclosed": True,
+            "pi": "기술연구처",
+            "disclosure": {"status": "공개", "reason": None},
+        },
     )
     raw = {**base["raw"], **kw.pop("raw", {})}
     return Document(**{**base, **kw, "raw": raw})
@@ -63,6 +68,20 @@ def test_only_completed_public_disclosure_summaries_are_eligible():
     assert R.ineligible(summary(project_period=period), TODAY) == "not_completed"  # 끝이 내일
     period = (date(2026, 1, 1), TODAY)
     assert R.ineligible(summary(project_period=period), TODAY) is None  # 오늘 끝남
+    # 원문공개 칸이 없는 요약문(라벨 해석이 안 된 파일)은 빼고 건수만 보인다
+    assert R.ineligible(summary(raw={"disclosure": None}), TODAY) == "unknown_disclosure"
+    unknown = summary(raw={"disclosure": {"status": None, "reason": None}})
+    assert R.ineligible(unknown, TODAY) == "unknown_disclosure"
+    assert (
+        R.ineligible(summary(raw={"disclosure": {"status": "  "}}), TODAY) == "unknown_disclosure"
+    )
+    # 다른 이유가 먼저다(원문공개 칸이 없어도 진행 중이면 not_completed — 건수에 세지 않는다)
+    period = (date(2026, 1, 1), date(2027, 1, 1))
+    assert R.ineligible(summary(project_period=period, raw={"disclosure": None}), TODAY) == (
+        "not_completed"
+    )
+    assert R.unknown_notice(0) is None
+    assert R.unknown_notice(3) == "원문공개 여부를 알 수 없어 뺀 요약문 3건"
 
 
 def test_source_row_shows_title_year_department_and_pi_as_stored():
@@ -279,18 +298,25 @@ def test_read_content_survives_broken_shapes():
 
 
 # ── 6. 한글 파일 값 ──────────────────────────────────────
-def test_hwpx_values_fit_the_outline_form_and_contact_is_blank():
+def test_file_first_line_is_the_stage_and_contact_is_blank():
     source, _, _ = R.prepare(summary(), chars=4000)
     c = content()
-    spec = R.promo_form(c.kinds)
-    values = form_rules.normalize(spec, R.hwpx_values(c, source))
-    assert values["notice"][0] == R.DRAFT_NOTICE
-    assert values["press_contact"] == ""
-    assert values["source"] == "근거: 「선로 배수 영상 판독 연구」 공시 요약문 (2024, 기술연구처)"
-    assert values["video"] == [
-        {"n": "1", "scene": "현장", "caption": "판독", "narration": "판독하였다."}
-    ]
-    assert "news_title" not in {s.key for s in spec.sections}
+    f = R.promo_file(c, source)
+    # 첫 줄 "홍보 단계: 종료"(stage 가 없는 기존 문서도 종료), 다음 줄 초안 안내
+    assert f.lines[0] == "홍보 단계: 종료" and f.lines[1] == R.DRAFT_NOTICE
+    assert f.lines[-1] == "근거: 「선로 배수 영상 판독 연구」 공시 요약문 (2024, 기술연구처)"
+    press = next(b for b in f.blocks if b.title == "보도자료")
+    assert ("문의처", [""]) in press.fields
+    video = next(b for b in f.blocks if b.title == "영상 대본")
+    assert video.columns == ["번호", "화면", "자막", "내레이션"]
+    assert video.rows == [["1", "현장", "판독", "판독하였다."]]
+    assert all(b.title != "사내 소식" for b in f.blocks)
+    started = R.promo_file(c.model_copy(update={"stage": "start"}), source, notice="caution")
+    assert started.lines[0] == "홍보 단계: 시작"
+    assert any("출원 전 기술 세부 내용 공개 주의" in ln for ln in started.lines)
+    filed = R.promo_file(c.model_copy(update={"stage": "start"}), source, notice="filed_notice")
+    assert "출원 이후 추가된 개선 내용은 공개 전 확인" in filed.lines
+    assert not any("출원 전 기술" in ln for ln in filed.lines)
 
 
 def test_notices():
