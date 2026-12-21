@@ -5937,6 +5937,96 @@
         }
       }
     },
+    "/v1/patents/projects/{project_id}/filing": {
+      "get": {
+        "summary": "Filing Get Route",
+        "operationId": "filing_get_route_v1_patents_projects__project_id__filing_get",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Filing Get Route V1 Patents Projects  Project Id  Filing Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Filing Put Route",
+        "operationId": "filing_put_route_v1_patents_projects__project_id__filing_put",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatentsFilingIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Filing Put Route V1 Patents Projects  Project Id  Filing Put"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/patents/ai/prior-art": {
       "post": {
         "summary": "Prior Art Route",
@@ -6462,6 +6552,109 @@
         }
       }
     },
+    "/v1/promo/admin/disclosure": {
+      "get": {
+        "summary": "Admin Disclosure",
+        "description": "관리자 — 원문공개 칸이 없어 종료 단계 목록에서 빠지는 공시 요약문과 공개 확인 켬/끔.",
+        "operationId": "admin_disclosure_v1_promo_admin_disclosure_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Admin Disclosure V1 Promo Admin Disclosure Get"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Admin Set Disclosure",
+        "description": "관리자 — 건별 공개 확인. 켜면 그 요약문이 종료 단계 목록에 나온다(끄면 다시 빠진다).",
+        "operationId": "admin_set_disclosure_v1_promo_admin_disclosure_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PromoDisclosureIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Admin Set Disclosure V1 Promo Admin Disclosure Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/promo/stages": {
+      "get": {
+        "summary": "Promo Stages",
+        "description": "과제 폴더 [홍보문 만들기] — 기본 단계(과제 단계에서)·단계별 후보 문서·특허 출원 전\n주의.",
+        "operationId": "promo_stages_v1_promo_stages_get",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Promo Stages V1 Promo Stages Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/promo/ai/draft": {
       "post": {
         "summary": "Make Draft",
@@ -6576,6 +6769,58 @@
                   "type": "object",
                   "additionalProperties": true,
                   "title": "Response Save Promo V1 Promo  Doc Id  Put"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/promo/{doc_id}/confirm": {
+      "post": {
+        "summary": "Confirm Promo",
+        "description": "공개 확인 — 작성자(문서 주인)만. 기록은 meta 에 시각만(공용 저장 경로가 바꿀 수 없다).",
+        "operationId": "confirm_promo_v1_promo__doc_id__confirm_post",
+        "parameters": [
+          {
+            "name": "doc_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Doc Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PromoConfirmIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Confirm Promo V1 Promo  Doc Id  Confirm Post"
                 }
               }
             }
@@ -9391,6 +9636,21 @@
         "type": "object",
         "title": "PatentsClaimIn"
       },
+      "PatentsFilingIn": {
+        "properties": {
+          "filed": {
+            "type": "boolean",
+            "title": "Filed"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "filed"
+        ],
+        "title": "PatentsFilingIn",
+        "description": "[특허 출원 완료] 표시 켜기·끄기 — 켠 날짜는 서버가 오늘로 둔다(다른 값은 받지 않는다)."
+      },
       "PatentsPriorArtIn": {
         "properties": {
           "run_id": {
@@ -11254,10 +11514,98 @@
         "title": "ProjectPatchIn",
         "description": "과제 고치기 — 보낸 칸만 바꾼다. 날짜에 null 을 보내면 지운다."
       },
+      "PromoConfirmIn": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "title": "PromoConfirmIn",
+        "description": "공개 확인 — ok=true 면 남기고 false 면 지운다."
+      },
+      "PromoDisclosureIn": {
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Doc Id"
+          },
+          "on": {
+            "type": "boolean",
+            "title": "On"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "doc_id",
+          "on"
+        ],
+        "title": "PromoDisclosureIn",
+        "description": "관리자 — 원문공개 여부를 알 수 없는 공시 요약문의 공개 확인 켬/끔."
+      },
       "PromoDraftIn": {
         "properties": {
+          "stage": {
+            "type": "string",
+            "enum": [
+              "start",
+              "interim",
+              "final"
+            ],
+            "title": "Stage",
+            "default": "final"
+          },
           "source_ref": {
-            "$ref": "#/components/schemas/PromoSourceRefIn"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PromoSourceRefIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source_docs": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "maxItems": 10
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Docs"
+          },
+          "report_phases": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string",
+                  "enum": [
+                    "interim",
+                    "final"
+                  ]
+                },
+                "type": "object",
+                "maxProperties": 10
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report Phases"
           },
           "kinds": {
             "items": {
@@ -11283,10 +11631,10 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "source_ref",
           "kinds"
         ],
-        "title": "PromoDraftIn"
+        "title": "PromoDraftIn",
+        "description": "새 초안. stage 가 없으면 종료(공시 요약문 — 옛 요청 꼴 그대로). 시작·중간은 project_id 필수,\nsource_docs 는 그 단계 후보 문서 가운데 고른 것(없으면 후보 전부)."
       },
       "PromoEditIn": {
         "properties": {

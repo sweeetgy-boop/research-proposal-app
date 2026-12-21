@@ -2261,6 +2261,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/patents/projects/{project_id}/filing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Filing Get Route */
+        get: operations["filing_get_route_v1_patents_projects__project_id__filing_get"];
+        /** Filing Put Route */
+        put: operations["filing_put_route_v1_patents_projects__project_id__filing_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/patents/ai/prior-art": {
         parameters: {
             query?: never;
@@ -2501,6 +2519,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/promo/admin/disclosure": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Admin Disclosure
+         * @description 관리자 — 원문공개 칸이 없어 종료 단계 목록에서 빠지는 공시 요약문과 공개 확인 켬/끔.
+         */
+        get: operations["admin_disclosure_v1_promo_admin_disclosure_get"];
+        put?: never;
+        /**
+         * Admin Set Disclosure
+         * @description 관리자 — 건별 공개 확인. 켜면 그 요약문이 종료 단계 목록에 나온다(끄면 다시 빠진다).
+         */
+        post: operations["admin_set_disclosure_v1_promo_admin_disclosure_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/promo/stages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Promo Stages
+         * @description 과제 폴더 [홍보문 만들기] — 기본 단계(과제 단계에서)·단계별 후보 문서·특허 출원 전
+         *     주의.
+         */
+        get: operations["promo_stages_v1_promo_stages_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/promo/ai/draft": {
         parameters: {
             query?: never;
@@ -2534,6 +2597,26 @@ export interface paths {
         /** Save Promo */
         put: operations["save_promo_v1_promo__doc_id__put"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/promo/{doc_id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Promo
+         * @description 공개 확인 — 작성자(문서 주인)만. 기록은 meta 에 시각만(공용 저장 경로가 바꿀 수 없다).
+         */
+        post: operations["confirm_promo_v1_promo__doc_id__confirm_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3608,6 +3691,14 @@ export interface components {
              */
             text?: string;
         };
+        /**
+         * PatentsFilingIn
+         * @description [특허 출원 완료] 표시 켜기·끄기 — 켠 날짜는 서버가 오늘로 둔다(다른 값은 받지 않는다).
+         */
+        PatentsFilingIn: {
+            /** Filed */
+            filed: boolean;
+        };
         /** PatentsPriorArtIn */
         PatentsPriorArtIn: {
             /** Run Id */
@@ -4541,9 +4632,43 @@ export interface components {
             /** Due On */
             due_on?: string | null;
         };
-        /** PromoDraftIn */
+        /**
+         * PromoConfirmIn
+         * @description 공개 확인 — ok=true 면 남기고 false 면 지운다.
+         */
+        PromoConfirmIn: {
+            /** Ok */
+            ok: boolean;
+        };
+        /**
+         * PromoDisclosureIn
+         * @description 관리자 — 원문공개 여부를 알 수 없는 공시 요약문의 공개 확인 켬/끔.
+         */
+        PromoDisclosureIn: {
+            /** Doc Id */
+            doc_id: string;
+            /** On */
+            on: boolean;
+        };
+        /**
+         * PromoDraftIn
+         * @description 새 초안. stage 가 없으면 종료(공시 요약문 — 옛 요청 꼴 그대로). 시작·중간은 project_id 필수,
+         *     source_docs 는 그 단계 후보 문서 가운데 고른 것(없으면 후보 전부).
+         */
         PromoDraftIn: {
-            source_ref: components["schemas"]["PromoSourceRefIn"];
+            /**
+             * Stage
+             * @default final
+             * @enum {string}
+             */
+            stage?: "start" | "interim" | "final";
+            source_ref?: components["schemas"]["PromoSourceRefIn"] | null;
+            /** Source Docs */
+            source_docs?: string[] | null;
+            /** Report Phases */
+            report_phases?: {
+                [key: string]: "interim" | "final";
+            } | null;
             /** Kinds */
             kinds: string[];
             /** Project Id */
@@ -9694,6 +9819,76 @@ export interface operations {
             };
         };
     };
+    filing_get_route_v1_patents_projects__project_id__filing_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    filing_put_route_v1_patents_projects__project_id__filing_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatentsFilingIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     prior_art_route_v1_patents_ai_prior_art_post: {
         parameters: {
             query?: never;
@@ -10111,6 +10306,96 @@ export interface operations {
             };
         };
     };
+    admin_disclosure_v1_promo_admin_disclosure_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    admin_set_disclosure_v1_promo_admin_disclosure_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PromoDisclosureIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    promo_stages_v1_promo_stages_get: {
+        parameters: {
+            query?: {
+                project_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     make_draft_v1_promo_ai_draft_post: {
         parameters: {
             query?: never;
@@ -10191,6 +10476,43 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["PromoEditIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_promo_v1_promo__doc_id__confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                doc_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PromoConfirmIn"];
             };
         };
         responses: {

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 
@@ -81,7 +82,8 @@ async def test_overview_never_leaks_setting_values(tmp_path, monkeypatch):
             "missing": ["SMTP_FROM", "FEEDBACK_EMAIL_TO"],
         }
         for value in (*SMTP_ENV.values(), "fixture-sender", ADDRESS, me, "E2E-0001"):
-            assert value not in r.text, value
+            # 낱말 단위로 — 짧은 값("587")이 시각·해시 안에 우연히 드는 것은 새는 것이 아니다
+            assert not re.search(rf"(?<![\w.-]){re.escape(value)}(?![\w.-])", r.text), value
         assert [i["title"] for i in body["notifications"]["items"]] == [admin_note().title]
         assert "actor" not in json.dumps(body) and "user" not in body["notifications"]["items"][0]
 

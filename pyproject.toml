@@ -182,5 +182,20 @@ forbidden_modules = ["rra.adapters.runs", "rra.adapters.persistence", "rra.adapt
                      "rra.adapters.rendering", "rra.adapters.sources", "rra.adapters.photos",
                      "rra.adapters.auth", "httpx"]
 
+[[tool.importlinter.contracts]]
+name = "patent filing store never reads documents or calls AI"
+type = "forbidden"
+source_modules = ["rra.adapters.patents"]
+forbidden_modules = ["rra.adapters.runs", "rra.adapters.persistence", "rra.adapters.llm",
+                     "rra.adapters.rendering", "rra.adapters.sources", "rra.adapters.photos",
+                     "rra.adapters.auth", "httpx"]
+
+[[tool.importlinter.contracts]]
+name = "promo store and promo renderer never read documents or call AI"
+type = "forbidden"
+source_modules = ["rra.adapters.promo", "rra.adapters.rendering.promo_hwpx"]
+forbidden_modules = ["rra.adapters.runs", "rra.adapters.persistence", "rra.adapters.llm",
+                     "rra.adapters.sources", "rra.adapters.photos", "rra.adapters.auth", "httpx"]
+
 [tool.bandit]
 exclude_dirs = ["tests", ".venv"]
