@@ -206,3 +206,10 @@ async def test_projects_switch_off_turns_the_feature_off(tmp_path):
         assert (await c.get(url("p-aaaaaaaaaaaa"))).status_code == 404
         r = await c.put(url("p-aaaaaaaaaaaa"), headers=h, json={"filed": True})
         assert r.status_code == 404
+
+
+async def test_both_services_read_the_stored_project_links(app):
+    """조립: 두 서비스가 과제 폴더와 같은 저장소의 정리 전 과제 연결을 본다(읽지 못한 문서 → 주의)."""
+    ctx = app.state.api_context
+    assert ctx.services["patents"].filing.project_store is ctx.projects.store
+    assert ctx.services["outcomes"].project_store is ctx.projects.store
