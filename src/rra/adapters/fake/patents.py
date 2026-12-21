@@ -228,3 +228,20 @@ class FakePatentRepository:
         counts = dict(await self.base.count_by_source())
         counts["kipris_kr"] = counts.get("kipris_kr", 0) + 2
         return counts
+
+
+class MemoryPatentFilingStore:
+    """가짜 모드·시험의 [특허 출원 완료] 표시 저장소(PatentFilingStorePort) — 메모리. 가짜 모드는
+    데이터 폴더에 쓰지 않는다(API 를 다시 띄우면 사라진다)."""
+
+    def __init__(self) -> None:
+        self._marks: dict[tuple[str, str], Any] = {}
+
+    def get(self, owner: str, project_id: str):
+        return self._marks.get((owner, project_id))
+
+    def put(self, owner: str, mark) -> None:
+        self._marks[(owner, mark.project_id)] = mark
+
+    def delete(self, owner: str, project_id: str) -> bool:
+        return self._marks.pop((owner, project_id), None) is not None

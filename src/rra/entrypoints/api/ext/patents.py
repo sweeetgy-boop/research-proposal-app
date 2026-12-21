@@ -9,6 +9,11 @@
 - GET  /v1/patents                      내 특허 문서 목록 (`?project_id=` 이면 그 과제의 것만)
 - GET  /v1/patents/{doc_id}             한 건 (공유받은 사람에게도 지금 버전)
 - GET  /v1/patents/{doc_id}/hwpx        한글 파일 (정리본 — 첫 줄 "변리사 검토용 초안")
+- GET  /v1/patents/projects/{project_id}/filing  [특허 출원 완료] 표시 `{has_patent_docs, filed,
+                                        filed_on}` (E1 — AI 없음)
+- PUT  /v1/patents/projects/{project_id}/filing  표시 켜기·끄기 `{"filed": bool}` — 켠 날짜만 저장
+                                        (출원번호 등 다른 값은 받지 않는다). 과제 응답 칸
+                                        `patents = {filed, filed_on}`
 
 로그인한 누구나 쓴다(사번·공용 계정) — 자기 제안서·과제·문서만, 남의 것·다른 종류·없는 것은 같은
 404.
@@ -30,14 +35,16 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import HTTPException, Request, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from rra.application.ports import DocNotFound, DocUnreadable, ProjectNotFound, ProjectUnreadable
+from rra.application.ports.patent_filing_store import FilingStoreUnreadable
 from rra.application.ports.renderer import RenderRejected
 from rra.application.ports.run_store import RunNotFound
 from rra.application.services.project_manager import DocConflict, DocRejected, ProjectRejected
 from rra.application.usecases.patents import NotAPlan, ProjectMismatch, WrongStep
 from rra.application.usecases.proposal_values import ProposalNotReady
+from rra.domain.models.patent_filing import FILING_UNREADABLE
 from rra.domain.models.patents import (
     BLANK_NOTE,
     DISCLOSURE_KIND,
@@ -100,6 +107,12 @@ class PatentsClaimIn(_In):
     kind: str = Field(default="independent", max_length=20)
     refers: int | None = Field(default=None, ge=1, le=999)
     text: str = Field(default="", max_length=4000)
+
+
+class PatentsFilingIn(_In):
+    """[특허 출원 완료] 표시 켜기·끄기 — 켠 날짜는 서버가 오늘로 둔다(다른 값은 받지 않는다)."""
+
+    filed: StrictBool
 
 
 class PatentsCheckIn(_In):
@@ -281,6 +294,14 @@ def patent_view(
     return ctx.clean_data(view)
 
 
+def filing_view(status: Any) -> dict[str, Any]:
+    return {
+        "has_patent_docs": status.has_patent_docs,
+        "filed": status.filed,
+        "filed_on": status.filed_on.isoformat() if status.filed_on else None,
+    }
+
+
 def list_row(ctx: Any, doc: Any) -> dict[str, Any]:
     source = (doc.content or {}).get("source") or {}
     return ctx.clean_data(
@@ -308,6 +329,11 @@ def register(app, ctx) -> None:
             return desk.common_save(kind, doc, content)
 
         ctx.add_doc_guard("patents", kind, guard)
+
+    filing = desk.filing
+    # 과제 응답 칸 `patents = {filed, filed_on}` — 과제 응답은 주인·관리자에게만 나간다(공용 계정은
+    # 자기 과제). 표시를 읽지 못하면 이 칸만 빠진다(훅 규칙).
+    ctx.add_project_field("patents", lambda project, who: filing.field(project.user, project))
 
     handled = (
         rules.PatentsInputError,
@@ -361,6 +387,27 @@ def register(app, ctx) -> None:
 
     def _out(owner: str, doc: Any) -> dict[str, Any]:
         return {"patent": patent_view(ctx, desk, owner, doc)}
+
+    # ── [특허 출원 완료] 표시 (E1) — AI 없음, 과제 주인·관리자만(남의 과제 404) ──
+    @app.get(f"{base}/projects/{{project_id}}/filing")
+    async def filing_get_route(request: Request, project_id: str) -> dict[str, Any]:
+        ctx.require_login(request)
+        owner, project = ctx.own_project(request, project_id)
+        try:
+            return filing_view(filing.status(owner, project))
+        except FilingStoreUnreadable:
+            raise HTTPException(409, FILING_UNREADABLE) from None
+
+    @app.put(f"{base}/projects/{{project_id}}/filing")
+    async def filing_put_route(
+        request: Request, project_id: str, body: PatentsFilingIn
+    ) -> dict[str, Any]:
+        ctx.require_login(request)
+        owner, project = ctx.own_project(request, project_id)
+        try:
+            return filing_view(filing.set(owner, project, filed=body.filed))
+        except FilingStoreUnreadable:
+            raise HTTPException(409, FILING_UNREADABLE) from None
 
     @app.post(f"{base}/ai/prior-art", status_code=201)
     async def prior_art_route(request: Request, body: PatentsPriorArtIn) -> dict[str, Any]:
