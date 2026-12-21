@@ -5,8 +5,9 @@
 있다(특허를 앱 밖에서 낸 경우).
 
 표시는 과제 id 와 그 과제를 만든 시각(`Project.created_at`)을 함께 적는다 — 과제를 지운 뒤
-같은 id 의 과제가 다시 생겨도(기존 제안서에서 옮긴 과제는 id 가 제안서 번호에서 정해진다) 옛
-표시가 새 과제에 붙지 않는다(`domain/rules/patent_filing.mark_applies`).
+같은 id 로 새로 만든 과제에 옛 표시가 붙지 않는다(`domain/rules/patent_filing.mark_applies`). 단
+기존 제안서에서 옮긴 과제는 id·만든 시각이 모두 제안서에서 정해지므로, 되돌린 뒤 같은 제안서로 다시
+옮겨지면 표시가 다시 붙는다(같은 제안서·같은 주인이 켠 표시라 해롭지 않다).
 
 홍보문(연구과제 홍보문 — 시작·중간 단계)의 "출원 전 기술 세부 내용 공개 주의" 는 이 표시와
 과제의 특허 문서로 정한다. 다른 기능은
@@ -33,7 +34,8 @@ class FilingMark(BaseModel):
     model_config = ConfigDict(extra="ignore", frozen=True)
 
     project_id: str
-    project_created_at: str = ""  # 표시를 켤 때의 과제 만든 시각 — 같은 id 의 다른 과제와 가른다
+    # 표시를 켤 때의 과제 만든 시각 — 같은 id 로 새로 만든 과제와 가른다
+    project_created_at: str = ""
     filed_on: date  # 켠 날짜
 
 

@@ -191,7 +191,8 @@ async def test_unreadable_mark_is_409_and_the_project_field_is_left_out(tmp_path
         assert r.status_code == 409
         project = (await c.get(f"/v1/projects/{pid}")).json()["project"]
         assert "patents" not in project  # 그 칸만 빠지고 과제 화면은 열린다
-        assert desk.patent_filing(owner, pid) == (False, False)
+        # 특허 문서가 없는 과제라도 표시를 읽지 못하면 출원 전으로 보고 주의 쪽으로
+        assert desk.patent_filing(owner, pid) == (True, False)
 
 
 async def test_projects_switch_off_turns_the_feature_off(tmp_path):

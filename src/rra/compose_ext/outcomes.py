@@ -44,4 +44,6 @@ def build(parts):
         today=parts.today,
         # 외부 모델 전송 범위 — 제안서 생성·검토와 같은 설정(llm.yaml external_llm.include_internal)
         remote_internal=review_policy(settings)["include_internal"],
+        # 홍보문 "출원 전 주의" 조건(`chose_patent`)이 저장된 과제 연결을 본다(읽지 못하면 주의 쪽)
+        project_store=parts.store,
     )

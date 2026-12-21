@@ -83,3 +83,8 @@ def test_unknown_stored_keys_are_ignored_not_kept():
 
 def test_confirm_text():
     assert FILING_CONFIRM == "출원 완료로 표시하면 홍보문에서 출원 전 주의가 사라집니다."
+
+
+def test_unreadable_state_is_caution():
+    """읽지 못하면 출원 전으로 본다 — (특허 문서 있음, 출원 완료 아님)."""
+    assert rules.UNREADABLE_STATE == (True, False)

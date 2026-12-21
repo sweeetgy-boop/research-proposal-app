@@ -113,7 +113,7 @@ def test_other_owner_and_missing_project(parts):
     assert filing.patent_filing("", PID) == (False, False)
     assert filing.patent_filing(OWNER, "") == (False, False)
     projects.broken = True
-    assert filing.patent_filing(OWNER, PID) == (False, False)  # 과제를 못 읽어도 예외 없음
+    assert filing.patent_filing(OWNER, PID) == (True, False)  # 읽지 못하면 주의 쪽, 예외 없음
 
 
 def test_corrupt_mark_file_never_raises_from_the_service_function(tmp_path):

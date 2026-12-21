@@ -587,9 +587,12 @@ def read_content(content: Mapping[str, Any] | None) -> OutcomesContent:
         return OutcomesContent()
 
 
-def chose_patent(contents: Iterable[Mapping[str, Any] | None]) -> bool:
+def chose_patent(contents: Iterable[Mapping[str, Any] | None], *, unreadable: int = 0) -> bool:
     """예상 성과 문서들(한 과제의 것) 가운데 하나라도 **고른** 후보에 특허 갈래가 있는가 — 홍보문의
-    "출원 전 주의" 조건(E 단계). 고르지 않은 후보·논문 갈래·모양이 깨진 문서는 세지 않는다."""
+    "출원 전 주의" 조건(E 단계). 고르지 않은 후보·논문 갈래는 세지 않는다. `unreadable` = 과제에
+    연결돼 있는데 읽지 못한 예상 성과 문서 수 — 하나라도 있으면 True(읽지 못하면 주의 쪽으로)."""
+    if unreadable > 0:
+        return True
     for raw in contents:
         content = read_content(raw)
         picked = set(content.chosen)

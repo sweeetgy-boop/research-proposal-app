@@ -149,8 +149,10 @@ AI 칸은 빈칸 + 사유, 응답은 왔는데 남은 문장이 없으면 실패
   않는다). 특허 문서가 없는 과제에도 켤 수 있다(앱 밖에서 출원한 경우). 이미 켜진 것을 다시 켜면 날짜를 바꾸지 않는다, 껐다가 다시 켜면 그날.
 - 모델 `domain/models/patent_filing.py`(`FilingMark{project_id, project_created_at, filed_on}`·`FilingStatus`), 규칙
   `domain/rules/patent_filing.py`(`has_patent_docs`·`mark_applies`·`filing_state`·`status`·`new_mark` — 순수 함수).
-- 표시에 과제를 만든 시각을 함께 적는다. 과제를 지운 뒤 같은 id 의 과제가 다시 생겨도(기존 제안서에서 옮긴 과제는 id 가 제안서 번호에서
-  정해진다) 시각이 달라 옛 표시가 붙지 않는다(`mark_applies`). 그래서 과제를 지울 때 표시 파일을 따로 지우지 않는다 — 남아도 무해하다.
+- 표시에 과제를 만든 시각을 함께 적는다. 과제를 지운 뒤 같은 id 로 **새로 만든** 과제에는 시각이 달라 옛 표시가 붙지 않는다(`mark_applies`).
+  단 기존 제안서에서 옮긴 과제(`auto`)는 id 가 제안서 번호에서, 만든 시각이 제안서의 만든 시각에서 정해지므로, 되돌리기(`rra projects migrate
+  --revert`) 뒤 같은 제안서로 다시 옮겨지면 표시가 다시 붙는다 — 같은 제안서·같은 주인이 켠 표시라 해롭지 않다(시험이 이 동작을 고정한다).
+  그래서 과제를 지울 때 표시 파일을 따로 지우지 않는다.
 
 ### 저장
 - 포트 `application/ports/patent_filing_store.py`(`PatentFilingStorePort` get·put·delete, `FilingStoreUnreadable`), 파일
@@ -164,10 +166,16 @@ AI 칸은 빈칸 + 사유, 응답은 왔는데 남은 문장이 없으면 실패
 ### 서비스·다른 기능이 읽는 법 (E 공통 인터페이스)
 - `application/services/patent_filing.PatentFiling`(status·set·field·patent_filing), `PatentDesk.filing` 으로 조립(`compose_ext/patents.py`).
 - `ctx.services["patents"].patent_filing(owner: str, project_id: str) -> tuple[bool, bool]` = (과제에 prior_art·invention_disclosure·patent_spec
-  문서가 있음, 출원 완료 표시가 있음). 동기, 예외 없음 — 과제를 못 읽으면 (False, False), 과제는 읽었는데 표시를 못 읽으면 (문서 있음, False)
-  (주의를 띄우는 쪽).
+  문서가 있음, 출원 완료 표시가 있음). 동기, 예외 없음. 원칙은 **읽지 못하면 출원 전으로 보고 주의를 띄운다**:
+  - 문서 유무는 정리된 과제(`get_project` — 읽지 못한 문서의 연결은 버린다)의 종류와 **저장된(정리 전) 과제 파일의 연결 종류**를 합쳐 본다
+    (`PatentFiling(project_store=parts.store)`). 특허 문서 파일(`doc.json`)이 깨져도 연결이 남아 있어 "문서 있음"이 사라지지 않는다. 지운 문서는
+    `delete_doc` 이 연결을 끊으므로 남지 않는다.
+  - 과제 파일이 깨졌거나(`ProjectUnreadable`) 표시 파일이 깨졌으면(`FilingStoreUnreadable`)·그 밖의 읽기 오류면 (True, False)
+    (`rules.UNREADABLE_STATE`) — 표시만 켜 두고 문서가 없던 과제도 주의가 뜬다(조용히 안내도 주의도 없어지지 않게).
+  - 없는 과제·남의 과제·꼴이 아닌 키는 (False, False).
 - `ctx.services["outcomes"].chose_patent(owner: str, project_id: str) -> bool` = 그 과제의 예상 성과(안) 문서 가운데 **고른** 후보에 특허 갈래가
-  하나라도 있음(`domain/rules/outcomes.chose_patent` — 고르지 않은 후보·논문·깨진 문서는 세지 않는다). 동기, 예외 없음(못 읽으면 False).
+  하나라도 있음(`domain/rules/outcomes.chose_patent` — 고르지 않은 후보·논문은 세지 않는다). 동기, 예외 없음. **과제 연결(저장된 과제 파일)에
+  예상 성과(안) 문서가 있는데 그 문서를 읽지 못하면 True**(주의 쪽, `OutcomeDesk(project_store=parts.store)`), 없는 과제·남의 과제는 False.
 - 주의 판정 자체는 홍보문 기능의 도메인 규칙이다 — 여기서는 상태만 낸다. 2026-12-21 소유자 추가 결정으로 시작·중간 단계의 판정은 세 값:
   출원 완료 표시 → 안내 한 줄 "출원 이후 추가된 개선 내용은 공개 전 확인"(특허 문서 유무와 관계없이), 표시 없음 AND (특허 문서 있음 OR 예상 성과
   특허 고름) → 출원 전 주의, 그 밖 → 없음. 그래서 `patent_filing` 의 두 값은 서로 독립이다(문서 없이 표시만 켠 과제도 (False, True)).

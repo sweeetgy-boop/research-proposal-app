@@ -38,6 +38,7 @@ from datetime import date
 from typing import Any
 
 from rra.application.ports import DocumentRepository
+from rra.application.ports.run_store import DocNotFound, ProjectNotFound, ProjectUnreadable
 from rra.application.usecases.argon_first import FAILURE_REASONS
 from rra.domain.models import Chunk, Document
 from rra.domain.models.form import FormSpec
@@ -120,6 +121,7 @@ class OutcomeDesk:
         clock: Callable[[], str],
         today: Callable[[], date] = date.today,
         remote_internal: bool = True,
+        project_store: Any = None,  # RunStorePort — `chose_patent` 가 저장된 과제 연결을 본다
     ):
         self.settings = settings
         self.projects = projects
@@ -135,6 +137,7 @@ class OutcomeDesk:
         self.clock = clock
         self.today = today
         self.remote_internal = remote_internal
+        self.project_store = project_store
 
     # ── 1. 근거 항목 ─────────────────────────────────────
     async def _from_run(
@@ -431,9 +434,42 @@ class OutcomeDesk:
     def chose_patent(self, owner: str, project_id: str) -> bool:
         """그 과제의 예상 성과(안) 문서에서 **고른** 후보에 특허 갈래가 하나라도 있는가 — 홍보문의
         "출원 전 주의" 조건(다른 기능은 `ctx.services["outcomes"].chose_patent` 로만 읽는다).
-        동기, 예외를 내지 않는다 — 과제·문서를 읽지 못하면 False(판정은 `rules.chose_patent`)."""
+        동기, 예외를 내지 않는다. 판정은 `rules.chose_patent`.
+
+        읽지 못하면 주의 쪽으로: 저장된 과제 파일의 연결에 예상 성과(안) 문서가 있는데 그 문서를
+        읽지 못하면(깨진 `doc.json` — 목록 읽기는 건너뛴다) True. 없는 과제·남의 과제·꼴이 아닌 키는
+        False."""
         if not owner or not project_id:
             return False
+        try:
+            docs = self.projects.list_docs(owner, kind=DOC_KIND, project_id=project_id)
+            seen = {d.id for d in docs}
+            unreadable = 0
+            for did in self._linked_ids(owner, project_id) - seen:
+                try:
+                    doc = self.projects.get_doc(owner, did)
+                except DocNotFound:
+                    continue  # 연결만 남은 문서(지운 문서는 delete_doc 이 연결을 끊는다)
+                except Exception:  # noqa: BLE001 — 읽지 못한 문서(DocUnreadable 등)
+                    unreadable += 1
+                    continue
+                docs.append(doc)
+            return rules.chose_patent((d.content for d in docs), unreadable=unreadable)
+        except ProjectUnreadable:  # 과제 파일이 깨져 연결을 알 수 없다 — 주의 쪽으로
+            logger.warning("outcomes.chose_patent_project_unreadable")
+            return True
+        except (ProjectNotFound, ValueError):
+            return False
+        except Exception as exc:  # noqa: BLE001 — 다른 기능의 화면을 막지 않는다
+            logger.warning("outcomes.chose_patent_failed error=%s", type(exc).__name__)
+            return True
+
+    def _linked_ids(self, owner: str, project_id: str) -> set[str]:
+        """저장된(정리 전) 과제 파일에 연결된 예상 성과(안) 문서 id — 저장소가 없으면 빈 집합."""
+        if self.project_store is None:
+            return set()
+        project = self.project_store.load_project(owner, project_id)
+        return {d.doc_id for d in project.documents if d.kind == DOC_KIND}
         try:
             docs = self.projects.list_docs(owner, kind=DOC_KIND, project_id=project_id)
             return rules.chose_patent(d.content for d in docs)
