@@ -1,5 +1,6 @@
-/** 성과 홍보문 (ADR 0106) — 가짜 모드(가짜 AI·이 기능에만 겹친 지어낸 공시 요약문).
- *  - 메뉴 "연구정보실 › 성과 홍보문" → /promo
+/** 연구과제 홍보문 (ADR 0106, 덧붙임 — 시작·중간·종료) — 가짜 모드(가짜 AI·이 기능에만 겹친 지어낸 공시 요약문).
+ *  - 메뉴 "연구정보실 › 연구과제 홍보문" → /promo (종료 단계가 기본, 첫 줄 "홍보 단계: 종료")
+ *  - 과제 폴더 [홍보문 만들기] → 과제 단계에 맞는 기본 단계(중간) → 바꾸기 → 초안 → 공개 확인 전 내려받기 막힘 → 확인 → 내려받기
  *  - 과제명을 한 자씩 쳐도 찾지 않는다 → [찾기] → 고를 수 있는 요약문 하나(일반 요약·진행 중·만료는 없다)
  *  - 세 갈래 → [초안 만들기] → 맨 위 안내·근거·뺀 문장 수, 갈래별 탭, 영상 대본 표
  *  - 고치기: 요약문에 없는 수치는 저장되지 않는다(안내), 고친 글은 저장된다 — 치는 동안 저장 요청 없음
@@ -55,11 +56,13 @@ test.describe("넓은 화면", () => {
     await loginStaff(page);
     const nav = mainNav(page);
     await expect(nav.getByRole("link", { name: "연구정보실" })).toBeVisible();
-    await nav.getByRole("link", { name: "성과 홍보문" }).click();
+    await nav.getByRole("link", { name: "연구과제 홍보문" }).click();
     await expect(page).toHaveURL(/\/promo$/);
-    await expect(page.getByRole("heading", { level: 1, name: "성과 홍보문" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "연구과제 홍보문" })).toBeVisible();
 
     await makeDraft(page, "promo-pick");
+    await expect(page.getByTestId("promo-stage-line")).toHaveText("홍보 단계: 종료");
+    await expect(page.getByTestId("promo-confirm")).toHaveCount(0); // 공시 요약문은 확인 없이 내려받는다
     const notice = page.getByRole("status", { name: "초안 안내" });
     await expect(notice).toContainText("초안 — 홍보 담당 확인 전 배포하지 마십시오");
     await expect(notice).toContainText(`근거: 「${TITLE}」 공시 요약문 (2024, 기술연구처)`);
@@ -107,7 +110,7 @@ test.describe("넓은 화면", () => {
     expect(head).toContain("mimetype");
 
     // 내 홍보문 목록에 남는다
-    await nav.getByRole("link", { name: "성과 홍보문" }).click();
+    await nav.getByRole("link", { name: "연구과제 홍보문" }).click();
     await expect(page.getByRole("list", { name: "내 홍보문 목록" }).getByRole("link", { name: TITLE })).toBeVisible();
   });
 });
@@ -118,7 +121,7 @@ test.describe("좁은 화면 (390px)", () => {
   test("고르기·초안·영상 대본 표·고치기가 넘치지 않는다", async ({ page }) => {
     await loginStaff(page);
     await page.goto("/promo");
-    await expect(page.getByRole("heading", { level: 1, name: "성과 홍보문" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "연구과제 홍보문" })).toBeVisible();
     await noOverflow(page);
     await makeDraft(page);
     await noOverflow(page);
@@ -142,3 +145,84 @@ test.describe("좁은 화면 (390px)", () => {
     await shot(page, "promo-video-390", false);
   });
 });
+
+/** 과제 하나 + 제목에 '중간'이 든 보고서(공용 경로, 지어낸 값) — 과제 단계는 수행 → 기본 홍보 단계는 중간 */
+async function projectWithInterimReport(page: Page): Promise<string> {
+  const csrf = await page.evaluate(() => sessionStorage.getItem("rra-csrf") ?? "");
+  const headers = { "X-RRA-CSRF": csrf };
+  const made = await page.request.post("/v1/projects", { headers, data: { title: "지어낸 배수 점검 홍보 시험 과제" } });
+  expect(made.status()).toBe(201);
+  const pid = (await made.json()).project.id as string;
+  const doc = await page.request.post(`/v1/projects/${pid}/docs`, {
+    headers,
+    data: {
+      kind: "report",
+      title: "2027 중간보고서",
+      form_id: "bylaw_annex06",
+      content: {
+        values: {
+          goal: ["선로 배수로 막힘을 영상으로 자동 판독한다."],
+          results: ["시험 구간 12곳에서 판독 결과를 사람의 점검 결과와 견주었다."],
+          main_content: ["점군 정합으로 배수로 경계를 나누었다."],
+        },
+      },
+    },
+  });
+  expect(doc.status()).toBe(201);
+  return pid;
+}
+
+async function projectFlow(page: Page, shotName = "") {
+  await loginStaff(page);
+  const pid = await projectWithInterimReport(page);
+  await page.goto(`/projects/${pid}`);
+  await page.getByRole("link", { name: "홍보문 만들기" }).or(page.getByRole("button", { name: "홍보문 만들기" })).first().click();
+  await expect(page).toHaveURL(new RegExp(`/promo\\?project=${pid}$`));
+  await expect(page.getByText(/과제 단계에 맞춰 '중간'을 골라 두었습니다/)).toBeVisible();
+  await expect(page.getByRole("radio", { name: "홍보 단계 중간" })).toBeChecked();
+  await noOverflow(page);
+  // 시작으로 바꾸면 자료가 없다는 안내(연구계획서·제안서 없음)
+  await page.getByRole("radio", { name: "홍보 단계 시작" }).check();
+  await expect(page.getByText(/시작 홍보문을 만들 문서가 없습니다/)).toBeVisible();
+  await page.getByRole("radio", { name: "홍보 단계 중간" }).check();
+  const picked = page.getByRole("group", { name: "자료 고르기" });
+  await expect(picked.getByRole("checkbox", { name: /2027 중간보고서/ })).toBeChecked();
+  await expectNoInternalIds(page);
+  if (shotName) await shot(page, `${shotName}-pick`);
+  await page.getByRole("button", { name: "초안 만들기" }).click();
+  await expect(page).toHaveURL(/\/promo\/d-[0-9a-f]{12}$/, { timeout: 30_000 });
+  await expect(page.getByTestId("promo-stage-line")).toHaveText("홍보 단계: 중간");
+  await expect(page.getByTestId("promo-press")).not.toContainText("최종 성과"); // 가짜 AI 가 섞은 '최종 성과' 문장은 빠진다
+  const download = page.getByRole("button", { name: "한글 파일 내려받기" });
+  await expect(download).toBeDisabled();
+  await expect(page.getByText("홍보해도 되는 과제인지 확인한 뒤 내려받을 수 있습니다.")).toBeVisible();
+  await noOverflow(page);
+  const confirm = page.getByRole("checkbox", { name: "홍보해도 되는 과제임을 확인했습니다" });
+  await confirm.click(); // 서버에 남긴 뒤 체크된다(체크 하나라 저장 단추 없음)
+  await expect(confirm).toBeChecked();
+  await expect(download).toBeEnabled();
+  const [file] = await Promise.all([page.waitForEvent("download"), download.click()]);
+  expect(file.suggestedFilename()).toMatch(/\.hwpx$/);
+  await expectNoInternalIds(page);
+  await expectNoRunWord(page);
+  if (shotName) {
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await shot(page, shotName, false);
+  }
+}
+
+test.describe("과제 폴더에서 — 단계", () => {
+  test.use({ viewport: { width: 1280, height: 900 } });
+  test("기본 단계(중간)·바꾸기·초안·공개 확인 → 내려받기", async ({ page }) => {
+    await projectFlow(page, "promo-interim");
+  });
+});
+
+for (const width of [390, 360]) {
+  test.describe(`과제 폴더에서 — 좁은 화면 (${width}px)`, () => {
+    test.use({ viewport: { width, height: 844 } });
+    test("넘치지 않는다", async ({ page }) => {
+      await projectFlow(page, width === 390 ? "promo-interim-390" : "");
+    });
+  });
+}

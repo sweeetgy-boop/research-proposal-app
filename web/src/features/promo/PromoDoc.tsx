@@ -1,4 +1,6 @@
-/** 성과 홍보문 초안 화면 (ADR 0106) — 맨 위 안내("초안 — 홍보 담당 확인 전 배포하지 마십시오")·근거 요약문 출처·뺀 문장 수,
+/** 연구과제 홍보문 초안 화면 (ADR 0106, 덧붙임) — 맨 위 "홍보 단계: 시작|중간|종료", 특허 안내(출원 전 주의 또는 출원 완료 안내 한 줄),
+ *  공개 확인("홍보해도 되는 과제임을 확인했습니다" — 시작·중간·과제 문서 기반 종료는 확인 전 내려받기 막힘, 서버도 409),
+ *  안내("초안 — 홍보 담당 확인 전 배포하지 마십시오")·근거 출처·뺀 문장 수,
  *  갈래별 탭(보도자료·사내 소식·영상 대본), 갈래별 [고치기](치는 동안 저장하지 않는다 — [저장]으로만), [한글 파일 내려받기]·[다시 만들기].
  *  글은 모두 비신뢰 — 글자로만 그린다. 저장소 문서 번호는 서버가 보내지 않는다. */
 import * as React from "react";
@@ -9,6 +11,7 @@ import { AiCancelledNote, AiWaiting } from "@/components/AiWaiting";
 import { ProblemBanner } from "@/components/ProblemBanner";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog } from "@/components/ui/dialog";
 import { Eyebrow } from "@/components/ui/eyebrow";
 import { Input } from "@/components/ui/input";
@@ -18,8 +21,10 @@ import { TabPanel, Tabs } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/components/ui/toast";
 import { useAiCall } from "@/lib/useAiCall";
-import { downloadHwpx, redraft, savePromo, usePromo, usePromoStored, type Promo, type PromoEdit, type PromoKind } from "./api";
+import { confirmPromo, downloadHwpx, redraft, savePromo, usePromo, usePromoStored, type Promo, type PromoEdit, type PromoKind } from "./api";
+import { PatentNoticeView } from "./PatentNoticeView";
 import {
+  downloadBlocked,
   lengthProblem,
   newsEdit,
   newsForm,
@@ -110,7 +115,45 @@ function TextField({ id, label, value, onChange, rows }: { id: string; label: st
   );
 }
 
-const EDIT_HELP = "요약문에 없는 수치는 넣을 수 없습니다. 본문은 한 줄에 한 문장씩 적습니다.";
+const EDIT_HELP = "자료에 없는 수치는 넣을 수 없습니다. 본문은 한 줄에 한 문장씩 적습니다.";
+
+/** 공개 확인 — 작성자만 체크한다(공유받은 사람은 상태만 본다). 치는 즉시 서버에 남긴다(체크 하나라 저장 단추 없음) */
+function ConfirmBox({ promo }: { promo: Promo }) {
+  const stored = usePromoStored();
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState<unknown>(null);
+  const id = React.useId();
+  if (!promo.confirm.needed) return null;
+  const toggle = async (ok: boolean) => {
+    setBusy(true);
+    setError(null);
+    try {
+      stored((await confirmPromo(promo.doc_id, ok)).promo);
+    } catch (e) {
+      setError(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="space-y-1 rounded-lg border p-3" data-testid="promo-confirm">
+      <div className="flex items-start gap-2">
+        <Checkbox
+          id={id}
+          checked={promo.confirm.confirmed}
+          disabled={busy || !promo.editable}
+          onChange={(e) => void toggle(e.target.checked)}
+          className="mt-0.5"
+        />
+        <label htmlFor={id} className="text-sm font-medium">
+          {promo.confirm.label}
+        </label>
+      </div>
+      {!promo.editable && !promo.confirm.confirmed && <p className="text-xs text-muted-foreground">작성자가 확인하면 내려받을 수 있습니다.</p>}
+      <ProblemBanner error={error} />
+    </div>
+  );
+}
 
 function PressEditor({ promo, onDone }: { promo: Promo; onDone: () => void }) {
   const [form, setForm] = React.useState(() => pressForm(promo.press!));
@@ -179,7 +222,7 @@ function VideoEditor({ promo, onDone }: { promo: Promo; onDone: () => void }) {
   );
   return (
     <div role="group" aria-label="영상 대본 고치기" className="space-y-3 rounded-lg border border-dashed p-3">
-      <p className="text-xs text-muted-foreground">요약문에 없는 수치는 넣을 수 없습니다. 세 칸을 모두 비우면 그 장면을 뺍니다.</p>
+      <p className="text-xs text-muted-foreground">자료에 없는 수치는 넣을 수 없습니다. 세 칸을 모두 비우면 그 장면을 뺍니다.</p>
       {scenes.map((s, i) => (
         <div key={i} className="space-y-2 rounded-md border p-2">
           <p className="text-sm font-semibold">장면 {i + 1}</p>
@@ -329,14 +372,25 @@ function PromoView({ promo }: { promo: Promo }) {
     }
   };
   const label = promo.kinds.find((k) => k.key === current)?.label ?? "";
+  const blocked = downloadBlocked(promo);
 
   return (
     <div className="space-y-5">
       <div className="space-y-2">
-        <Eyebrow>성과 홍보문</Eyebrow>
+        <p className="text-sm font-semibold text-primary" data-testid="promo-stage-line">
+          {promo.stage_line}
+        </p>
+        <Eyebrow>연구과제 홍보문</Eyebrow>
         <h1 className="break-words text-2xl font-bold tracking-tight">{promo.source.title || promo.title}</h1>
+        <PatentNoticeView caution={promo.caution} />
+        {promo.caution.method_warning && (
+          <Alert variant="warning" role="status" aria-label="기술 세부 낱말" data-testid="promo-method-warning">
+            <AlertDescription>{promo.caution.method_warning} — 특허 출원 전에는 빼는 것이 좋습니다.</AlertDescription>
+          </Alert>
+        )}
+        <ConfirmBox promo={promo} />
         <div className="flex flex-wrap gap-2">
-          <Button type="button" onClick={() => void download()} disabled={downloading}>
+          <Button type="button" onClick={() => void download()} disabled={downloading || !!blocked} aria-describedby={blocked ? "promo-download-blocked" : undefined}>
             <Download aria-hidden="true" />
             {downloading ? "만드는 중…" : "한글 파일 내려받기"}
           </Button>
@@ -351,7 +405,7 @@ function PromoView({ promo }: { promo: Promo }) {
           open={confirming}
           onClose={() => setConfirming(false)}
           title="고친 글이 있습니다"
-          description="다시 만들면 지금 글 대신 AI 새 초안이 됩니다. 고친 글은 이전 버전에 남습니다. AI 가 만들지 못하면 지금 글을 그대로 둡니다."
+          description="다시 만들면 지금 글 대신 AI 새 초안이 됩니다. 고친 글은 이전 버전에 남습니다. AI 가 만들지 못하면 지금 글을 그대로 둡니다. 다시 만들면 공개 확인도 다시 해야 합니다."
           footer={
             <>
               <Button type="button" variant="outline" onClick={() => setConfirming(false)}>
@@ -363,6 +417,11 @@ function PromoView({ promo }: { promo: Promo }) {
             </>
           }
         />
+        {blocked && (
+          <p id="promo-download-blocked" className="text-xs text-muted-foreground">
+            {blocked}
+          </p>
+        )}
         <AiWaiting pending={again.pending} elapsed={again.elapsed} onCancel={again.cancel} what="AI 초안 작성" />
         <AiCancelledNote show={again.cancelled} />
         <ProblemBanner error={again.error ?? downloadError} />

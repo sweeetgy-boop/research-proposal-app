@@ -1,4 +1,4 @@
-/** 성과 홍보문 API (ADR 0106) — `/v1/promo…`. 응답 글은 수집 자료·AI·사용자의 글(비신뢰) — 글자로만 그린다.
+/** 연구과제 홍보문 API (ADR 0106, 덧붙임 — 시작·중간·종료) — `/v1/promo…`(기능 id·경로는 처음 이름 그대로). 응답 글은 수집 자료·AI·사용자의 글(비신뢰) — 글자로만 그린다.
  *  고르기 목록의 `ref` 는 다시 보낼 때만 쓰고 화면에 그 번호를 그리지 않는다. 초안 응답에는 저장소 문서 번호가 없다. */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { rawRequest, request } from "@/api/client";
@@ -10,6 +10,18 @@ const V = "/v1";
 const enc = encodeURIComponent;
 
 export type PromoKind = "press" | "news" | "video";
+export type PromoStage = "start" | "interim" | "final";
+/** 특허 안내 — none / caution(출원 전 주의 + 기술 세부 제외) / filed_notice(출원 완료 표시 — 안내 한 줄) */
+export type PatentNotice = "none" | "caution" | "filed_notice";
+export interface CautionView {
+  patent: PatentNotice;
+  on: boolean;
+  title: string | null;
+  text: string | null;
+  filed_notice: string | null;
+  /** 사람이 고친 글에 든 "기술 세부로 보이는 낱말" 경고(저장은 막지 않는다) — 초안 응답에만 */
+  method_warning?: string | null;
+}
 
 /** 고르기 목록의 한 줄 — 과제명·연도·부서·연구책임자 표기(요약문에 적힌 그대로) */
 export interface PromoSourceRow {
@@ -49,8 +61,17 @@ export interface Promo {
   shared: boolean;
   editable: boolean;
   edited: boolean;
+  stage: PromoStage;
+  stage_label: string;
+  /** "홍보 단계: 시작" — 화면 맨 위·한글 파일 첫 줄 */
+  stage_line: string;
+  /** summary = 공시 요약문, project = 과제 폴더 문서 */
+  basis: "summary" | "project";
   /** "초안 — 홍보 담당 확인 전 배포하지 마십시오" */
   notice: string;
+  caution: CautionView;
+  /** 공개 확인 — needed 면 confirmed 뒤에만 한글 파일을 내려받는다(서버도 409) */
+  confirm: { needed: boolean; confirmed: boolean; label: string | null };
   source: { title: string; year: number | null; department: string; line: string };
   kinds: { key: PromoKind; label: string }[];
   press: PressDraft | null;
@@ -65,15 +86,62 @@ export interface PromoRow {
   title: string;
   source_title: string;
   source_year: number | null;
+  stage: PromoStage;
+  stage_label: string;
+  confirmed: boolean;
   kinds: string[];
   version: number;
   project_id: string | null;
   updated_at: string;
 }
 export interface DraftIn {
-  source_ref: { doc_id: string };
+  stage?: PromoStage;
+  source_ref?: { doc_id: string } | null;
+  source_docs?: string[] | null;
   kinds: PromoKind[];
   project_id?: string | null;
+}
+/** 과제 폴더 문서 근거 한 줄 — `ref` 는 다시 보낼 때만(화면에 그리지 않는다) */
+export interface StageSourceRow {
+  ref: { doc_id: string };
+  kind: "research_plan" | "proposal" | "report" | "slides";
+  kind_label: string;
+  title: string;
+}
+export interface StageRow {
+  stage: PromoStage;
+  label: string;
+  sources: StageSourceRow[];
+  missing: string | null;
+  caution: CautionView;
+  confirm_needed: boolean;
+}
+export interface StageOptions {
+  project: { id: string; title: string };
+  project_stage: string;
+  default_stage: PromoStage;
+  stages: StageRow[];
+}
+export interface SourcesOut {
+  sources: PromoSourceRow[];
+  hidden: number;
+  hidden_notice: string | null;
+}
+/** 관리자 — 원문공개 여부를 알 수 없는 공시 요약문 한 줄 */
+export interface DisclosureRow {
+  ref: { doc_id: string };
+  title: string;
+  year: number | null;
+  department: string;
+  on: boolean;
+  on_since: string | null;
+}
+export interface DisclosureList {
+  rows: DisclosureRow[];
+  count: number;
+  on_count: number;
+  hidden_count: number;
+  broken_notice: string | null;
 }
 export interface PromoEdit {
   press?: Omit<PressDraft, "contact">;
@@ -84,11 +152,20 @@ export interface PromoEdit {
 export const promoKeys = {
   all: [...keys.runs, "promo"] as const,
   sources: (q: string) => [...keys.runs, "promo-sources", q] as const,
+  stages: (projectId: string) => [...keys.runs, "promo-stages", projectId] as const,
+  disclosure: [...keys.runs, "promo-admin-disclosure"] as const,
   one: (id: string) => [...keys.runs, "promo-doc", id] as const,
 };
 
 export const listPromos = () => request<{ promos: PromoRow[] }>(`${V}/promo`);
-export const searchSources = (q: string) => request<{ sources: PromoSourceRow[] }>(`${V}/promo/sources?q=${enc(q)}`);
+export const searchSources = (q: string) => request<SourcesOut>(`${V}/promo/sources?q=${enc(q)}`);
+export const getStages = (projectId: string) => request<StageOptions>(`${V}/promo/stages?project_id=${enc(projectId)}`);
+/** 공개 확인 — ok=true 남김, false 지움 */
+export const confirmPromo = (id: string, ok: boolean) =>
+  request<{ promo: Promo; saved: boolean }>(`${V}/promo/${enc(id)}/confirm`, { method: "POST", body: { ok } });
+export const getDisclosure = () => request<DisclosureList>(`${V}/promo/admin/disclosure`);
+export const setDisclosure = (docId: string, on: boolean) =>
+  request<{ row: DisclosureRow }>(`${V}/promo/admin/disclosure`, { method: "POST", body: { doc_id: docId, on } });
 export const getPromo = (id: string) => request<{ promo: Promo }>(`${V}/promo/${enc(id)}`);
 /** 새 초안 — 이때만 AI 를 부른다. 시간 제한 없음(취소는 signal) */
 export const makeDraft = (body: DraftIn, signal?: AbortSignal) =>
@@ -124,6 +201,14 @@ export function usePromos() {
 /** 고르기 목록 — 검색어는 [찾기]를 누를 때만 바뀐다(치는 동안 묻지 않는다) */
 export function useSources(q: string) {
   return useQuery({ queryKey: promoKeys.sources(q), queryFn: () => searchSources(q), enabled: q !== "" });
+}
+
+export function useStages(projectId: string) {
+  return useQuery({ queryKey: promoKeys.stages(projectId), queryFn: () => getStages(projectId), enabled: projectId !== "", ...FRESH });
+}
+
+export function useDisclosure() {
+  return useQuery({ queryKey: promoKeys.disclosure, queryFn: getDisclosure, ...FRESH });
 }
 
 export function usePromo(id: string) {

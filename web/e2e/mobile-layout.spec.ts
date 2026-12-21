@@ -352,7 +352,7 @@ for (const width of [390, 360]) {
         await page.getByRole("button", { name: "초안 만들기" }).click();
         await expect(page).toHaveURL(/\/promo\/d-[0-9a-f]{12}$/, { timeout: 30_000 });
         made.push(docOf(page.url())!);
-        await fabCheck(page, "성과 홍보문", found, covered);
+        await fabCheck(page, "연구과제 홍보문", found, covered);
 
         // 공유 문서 — 공용 경로로 만들 수 있는 서식 문서 하나(지어낸 값)
         const res = await page.request.post(`/v1/projects/${projectId}/docs`, {

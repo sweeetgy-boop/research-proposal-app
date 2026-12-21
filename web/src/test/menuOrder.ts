@@ -6,12 +6,12 @@ import { expect } from "vitest";
  *  e2e 쪽 같은 표는 `e2e/menu.spec.ts`. */
 export const MENU_ORDER = [
   "연구작업실", "새 제안서", "내 과제", "내 제안서", "제안서 검토", "문서 다듬기", "특허 문서",
-  "연구정보실", "연구동향보고서", "성과 홍보문",
+  "연구정보실", "연구동향보고서", "연구과제 홍보문",
   "작성 가이드", "자료 현황", "오류·건의",
 ];
 export const MENU_ALWAYS = ["연구작업실", "새 제안서", "작성 가이드", "자료 현황"];
 export const STAFF_ONLY_MENU = ["제안서 검토"];
-const INFO_ITEMS = ["연구동향보고서", "성과 홍보문"];
+const INFO_ITEMS = ["연구동향보고서", "연구과제 홍보문"];
 
 /** 보이는 메뉴 글자 목록이 정해진 순서의 부분열이고, 늘 있는 항목·묶음 머리글 규칙을 지키는지 */
 export function expectMenuShape(shown: string[], opts: { mine?: "내 과제" | "내 제안서"; staff?: boolean } = {}) {
