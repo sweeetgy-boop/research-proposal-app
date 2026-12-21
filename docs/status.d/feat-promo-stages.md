@@ -9,5 +9,7 @@
 - 특허 상태는 `ctx.services.get("patents"|"outcomes")` 를 `application/ports/promo_inputs` Protocol 로 확인(E1 인터페이스) — 없으면 거짓.
 - 공개 확인 목록 `data/promo/disclosure_ok.json`(doc_id·켠 날짜만, 700/600, 원자적, 깨진 파일은 옮기고 쓰기 거절).
 
+- 소유자 지시 반영: 보고서 중간·완료 사용자 고르기(`domain/rules/report_phase`, 과제 폴더 패널 `web/src/features/reports`, 홍보문 화면에서 묻기), 시작 단계 배경 문장 완화(측정 67/70/50% → 33/30/25%), 작성 가이드·pilot-guide 고침.
+
 ## 남은 것
 - openapi 재생성·CLAUDE.md 단락·백업 묶음 줄(`data/promo`)·import-linter 계약(메인). E1 병합 뒤 e2e 에서 실제 특허 경고 확인.
