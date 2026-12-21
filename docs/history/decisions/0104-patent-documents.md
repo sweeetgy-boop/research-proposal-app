@@ -139,3 +139,48 @@ AI 칸은 빈칸 + 사유, 응답은 왔는데 남은 문장이 없으면 실패
 - `invented_claims` 의 한계(지어낸 회사 이름이 허용 글의 "주식회사"와 겹치면 통과 등)는 그대로다. 기술적 사실 주장(원리·구조)의 진위는 보지 않는다 —
   그래서 모든 문서가 "변리사 검토용 초안"이다.
 - 한/글로 직접 열어 본 적은 없다(zip·XML 재파싱과 글 순서만 시험).
+
+## 덧붙임 (2026-12-21, E1) — [특허 출원 완료] 표시와 홍보문에 줄 상태
+
+연구과제 홍보문 단계화(E 단계)에서 시작·중간 홍보문은 "출원 전 기술 세부 내용 공개 주의"를 띄운다. 그 조건에 쓰는 상태를 이 기능이 낸다.
+
+### 표시
+- 과제마다 켬/끔 한 가지. **켠 날짜만** 저장한다 — 출원번호·출원일·출원인 같은 값은 받지 않는다(사람이 적지 않은 값을 앱이 지어낼 자리를 두지
+  않는다). 특허 문서가 없는 과제에도 켤 수 있다(앱 밖에서 출원한 경우). 이미 켜진 것을 다시 켜면 날짜를 바꾸지 않는다, 껐다가 다시 켜면 그날.
+- 모델 `domain/models/patent_filing.py`(`FilingMark{project_id, project_created_at, filed_on}`·`FilingStatus`), 규칙
+  `domain/rules/patent_filing.py`(`has_patent_docs`·`mark_applies`·`filing_state`·`status`·`new_mark` — 순수 함수).
+- 표시에 과제를 만든 시각을 함께 적는다. 과제를 지운 뒤 같은 id 의 과제가 다시 생겨도(기존 제안서에서 옮긴 과제는 id 가 제안서 번호에서
+  정해진다) 시각이 달라 옛 표시가 붙지 않는다(`mark_applies`). 그래서 과제를 지울 때 표시 파일을 따로 지우지 않는다 — 남아도 무해하다.
+
+### 저장
+- 포트 `application/ports/patent_filing_store.py`(`PatentFilingStorePort` get·put·delete, `FilingStoreUnreadable`), 파일
+  `adapters/patents/filing_store.py` — `data/patents/filing/<소유자 키>/<과제 id>.json`. 소유자 키는 제안서·사진·알림 저장소와 같은 가명 키이고
+  꼴(`[a-z0-9][a-z0-9_-]{0,31}`)이 맞을 때만, 과제 id 는 `p-<12자>` 일 때만 경로 조각이 된다(사번 원문은 어디에도 없다). 폴더 700·파일 600,
+  임시 파일에 쓰고 바꿔치기, 쓰기·지우기는 폴더 잠금 안.
+- 깨진 파일(JSON 아님·모양 다름·다른 과제의 것)은 `<이름>.corrupt-<시각>` 으로 옮기고 `FilingStoreUnreadable` — 옮긴 파일이 남아 있는 동안 그
+  과제의 읽기·쓰기·지우기는 닫힌다(공유 저장소 ADR 0103 과 같은 방식, 관리자가 치운다). REST 는 409 "특허 출원 완료 표시를 읽지 못했습니다".
+- 가짜 모드는 메모리(`adapters/fake/patents.MemoryPatentFilingStore`). 백업 묶음 줄(`composition._FEATURE_BACKUP_DIRS`)은 메인이 더한다.
+
+### 서비스·다른 기능이 읽는 법 (E 공통 인터페이스)
+- `application/services/patent_filing.PatentFiling`(status·set·field·patent_filing), `PatentDesk.filing` 으로 조립(`compose_ext/patents.py`).
+- `ctx.services["patents"].patent_filing(owner: str, project_id: str) -> tuple[bool, bool]` = (과제에 prior_art·invention_disclosure·patent_spec
+  문서가 있음, 출원 완료 표시가 있음). 동기, 예외 없음 — 과제를 못 읽으면 (False, False), 과제는 읽었는데 표시를 못 읽으면 (문서 있음, False)
+  (주의를 띄우는 쪽).
+- `ctx.services["outcomes"].chose_patent(owner: str, project_id: str) -> bool` = 그 과제의 예상 성과(안) 문서 가운데 **고른** 후보에 특허 갈래가
+  하나라도 있음(`domain/rules/outcomes.chose_patent` — 고르지 않은 후보·논문·깨진 문서는 세지 않는다). 동기, 예외 없음(못 읽으면 False).
+- 주의 조건 자체(`(문서 있음 OR 특허 고름) AND 출원 완료 아님` → 시작·중간에서 주의)는 홍보문 기능의 도메인 규칙이다 — 여기서는 상태만 낸다.
+
+### REST·화면
+| 경로 | 뜻 |
+|---|---|
+| `GET /v1/patents/projects/{project_id}/filing` | `{has_patent_docs, filed, filed_on}` |
+| `PUT /v1/patents/projects/{project_id}/filing` | `{"filed": bool}`(엄격한 참·거짓, 다른 칸 422) → 같은 모양 |
+
+과제 주인·관리자(소유자를 찾는다)만, 공용 계정은 자기 과제 — 남의 것·없는 것 404, 과제 폴더가 꺼지면 404(AI 없음, PUT 은 공용 계정 상한과 무관).
+과제 응답 칸 `patents = {filed, filed_on}`(`ctx.add_project_field`, 표시를 못 읽으면 그 칸만 빠진다). 웹 `features/patents/FilingPanel.tsx`
+(과제 폴더 `projectPanels` "patent-filing", 모든 과제): 지금 상태 한 줄 + 켜기 전 안내(출원 전 주의가 뜨는 조건) + [특허 출원 완료로 표시] →
+확인 창 "출원 완료로 표시하면 홍보문에서 출원 전 주의가 사라집니다." → [표시하기], 켜져 있으면 [출원 완료 표시 끄기](바로).
+
+### 되돌리기
+`config/patents.yaml enabled: false` 면 경로·패널이 함께 숨고 `patent_filing` 서비스도 없다(홍보문은 그 조건을 거짓으로 본다). 표시 파일은
+지우지 않는다(`data/patents/filing/` 를 지우면 표시가 모두 꺼진다).
