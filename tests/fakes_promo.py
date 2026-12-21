@@ -98,6 +98,12 @@ class FakeProjects:
         self.docs[doc.id] = doc
         return doc
 
+    def get_doc(self, user, doc_id):
+        doc = self.docs.get(doc_id)
+        if doc is None or doc.user != user:
+            raise DocNotFound(doc_id)
+        return doc
+
     def save_doc(self, user, doc_id, *, base_version, content=None, meta=None, **_):
         doc = self.docs.get(doc_id)
         if doc is None or doc.user != user:

@@ -31,7 +31,7 @@ import {
   type PromoStage,
   type StageRow,
 } from "./api";
-import { CONFIRM_NOTE, draftProblem, initialStage, KINDS, projectDraftProblem, QUERY_MAX, SHOWN_NAME, sourceMeta, STAGES } from "./model";
+import { askedSources, CONFIRM_NOTE, draftProblem, initialStage, KINDS, projectDraftProblem, QUERY_MAX, SHOWN_NAME, sourceMeta, STAGES } from "./model";
 import { PatentNoticeView } from "./PatentNoticeView";
 
 const ALL_KINDS: PromoKind[] = ["press", "news", "video"];
@@ -100,7 +100,17 @@ function useMakeDraft() {
   return { call, run };
 }
 
-function DraftFooter({ call, problem, touched, onSubmit }: { call: ReturnType<typeof useMakeDraft>["call"]; problem: string | null; touched: boolean; onSubmit: () => void }) {
+function DraftFooter({
+  call,
+  problem,
+  touched,
+  onSubmit,
+}: {
+  call: ReturnType<typeof useMakeDraft>["call"];
+  problem: string | null;
+  touched: boolean;
+  onSubmit: () => void;
+}) {
   return (
     <>
       {touched && problem && (
@@ -143,7 +153,12 @@ function SummaryDraftForm({ projectId }: { projectId: string }) {
   const submit = () => {
     setTouched(true);
     if (problem || call.pending || !picked) return;
-    void run({ stage: "final", source_ref: { doc_id: picked }, kinds, project_id: projectId || null });
+    void run({
+      stage: "final",
+      source_ref: { doc_id: picked },
+      kinds,
+      project_id: projectId || null,
+    });
   };
 
   return (
@@ -189,32 +204,70 @@ function SummaryDraftForm({ projectId }: { projectId: string }) {
 /** 시작·중간·종료(과제 문서) — 과제 폴더 문서에서 자료 고르기 */
 function ProjectDraftForm({ projectId, row }: { projectId: string; row: StageRow }) {
   const [picked, setPicked] = React.useState<string[]>(() => row.sources.map((s) => s.ref.doc_id));
+  const [answers, setAnswers] = React.useState<Record<string, "interim" | "final">>({});
   const [kinds, setKinds] = React.useState<PromoKind[]>(ALL_KINDS);
   const [touched, setTouched] = React.useState(false);
   const { call, run } = useMakeDraft();
-  const problem = projectDraftProblem(row.stage, projectId, picked, kinds);
+  const gid = React.useId();
+  const asked = askedSources(row.stage, answers);
+  const problem = projectDraftProblem(row.stage, projectId, [...picked, ...asked], kinds);
   const submit = () => {
     setTouched(true);
     if (problem || call.pending) return;
-    void run({ stage: row.stage, kinds, project_id: projectId, source_docs: picked });
+    const body: DraftIn = {
+      stage: row.stage,
+      kinds,
+      project_id: projectId,
+      source_docs: [...picked, ...asked],
+    };
+    if (Object.keys(answers).length > 0) body.report_phases = answers;
+    void run(body);
   };
   const toggle = (id: string, on: boolean) =>
     setPicked((p) => (on ? row.sources.map((s) => s.ref.doc_id).filter((x) => x === id || p.includes(x)) : p.filter((x) => x !== id)));
   if (row.missing) return <p className="text-sm text-muted-foreground">{row.missing}</p>;
   return (
     <div className="space-y-4">
-      <fieldset className="space-y-2">
-        <legend className="mb-1 text-sm font-medium">자료 고르기</legend>
-        {row.sources.map((s) => (
-          <label key={s.ref.doc_id} className="flex items-start gap-3 rounded-lg border p-3 text-sm">
-            <Checkbox checked={picked.includes(s.ref.doc_id)} onChange={(e) => toggle(s.ref.doc_id, e.target.checked)} disabled={call.pending} className="mt-0.5" />
-            <span className="min-w-0">
-              <span className="block font-medium">{s.kind_label}</span>
-              <span className="block break-words text-muted-foreground">{s.title || "제목 없음"}</span>
-            </span>
-          </label>
-        ))}
-      </fieldset>
+      {row.ask.length > 0 && (
+        <fieldset className="space-y-2" data-testid="promo-ask-phase">
+          <legend className="mb-1 text-sm font-medium">중간·완료를 알 수 없는 보고서</legend>
+          {row.ask_notice && <p className="text-xs text-muted-foreground">{row.ask_notice}</p>}
+          {row.ask.map((s) => (
+            <div key={s.ref.doc_id} role="radiogroup" aria-label={`${s.title || "제목 없는 보고서"} — 중간·완료`} className="rounded-lg border p-3 text-sm">
+              <p className="break-words font-medium">{s.title || "제목 없는 보고서"}</p>
+              <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
+                {(["interim", "final"] as const).map((phase) => (
+                  <label key={phase} className="flex items-center gap-2">
+                    <input
+                      type="radio"
+                      name={`${gid}-${s.ref.doc_id}`}
+                      className="size-4 accent-primary"
+                      checked={answers[s.ref.doc_id] === phase}
+                      onChange={() => setAnswers((a) => ({ ...a, [s.ref.doc_id]: phase }))}
+                      disabled={call.pending}
+                    />
+                    {phase === "interim" ? "중간 보고서" : "완료 보고서"}
+                  </label>
+                ))}
+              </div>
+            </div>
+          ))}
+        </fieldset>
+      )}
+      {row.sources.length > 0 && (
+        <fieldset className="space-y-2">
+          <legend className="mb-1 text-sm font-medium">자료 고르기</legend>
+          {row.sources.map((s) => (
+            <label key={s.ref.doc_id} className="flex items-start gap-3 rounded-lg border p-3 text-sm">
+              <Checkbox checked={picked.includes(s.ref.doc_id)} onChange={(e) => toggle(s.ref.doc_id, e.target.checked)} disabled={call.pending} className="mt-0.5" />
+              <span className="min-w-0">
+                <span className="block font-medium">{s.kind_label}</span>
+                <span className="block break-words text-muted-foreground">{s.title || "제목 없음"}</span>
+              </span>
+            </label>
+          ))}
+        </fieldset>
+      )}
       <KindsPicker kinds={kinds} onChange={setKinds} disabled={call.pending} />
       <p className="text-xs text-muted-foreground">{CONFIRM_NOTE}</p>
       <DraftFooter call={call} problem={problem} touched={touched} onSubmit={submit} />
@@ -271,10 +324,7 @@ function NewDraft({ fromProject }: { fromProject: string }) {
         <legend className="mb-1 text-sm font-medium">홍보 단계</legend>
         <div className="grid gap-2 sm:grid-cols-3">
           {STAGES.map((s) => (
-            <label
-              key={s.key}
-              className="flex cursor-pointer items-start gap-2 rounded-lg border p-3 text-sm has-[:checked]:border-primary has-[:checked]:bg-primary/5"
-            >
+            <label key={s.key} className="flex cursor-pointer items-start gap-2 rounded-lg border p-3 text-sm has-[:checked]:border-primary has-[:checked]:bg-primary/5">
               <input
                 type="radio"
                 name={`${gid}-stage`}
@@ -306,8 +356,8 @@ function NewDraft({ fromProject }: { fromProject: string }) {
               공시 요약문
             </label>
             <label className="flex items-center gap-2 text-sm">
-              <input type="radio" name={`${gid}-final`} className="size-4 accent-primary" checked={finalFrom === "project"} onChange={() => setFinalFrom("project")} />
-              이 과제의 연구완료보고서
+              <input type="radio" name={`${gid}-final`} className="size-4 accent-primary" checked={finalFrom === "project"} onChange={() => setFinalFrom("project")} />이
+              과제의 연구완료보고서
             </label>
           </div>
         </fieldset>
@@ -349,17 +399,15 @@ export default function PromoList() {
       <div>
         <h1 className="text-2xl font-bold tracking-tight">{SHOWN_NAME}</h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          과제의 시작·중간·종료 단계에 맞춰 보도자료·사내 소식·영상 대본 초안을 만듭니다. 자료에 없는 성과·수치·기관·인용은 넣지 않고, 사람 이름과
-          문의처는 쓰지 않습니다. 초안은 홍보 담당이 확인한 뒤에 배포합니다.
+          과제의 시작·중간·종료 단계에 맞춰 보도자료·사내 소식·영상 대본 초안을 만듭니다. 자료에 없는 성과·수치·기관·인용은 넣지 않고, 사람 이름과 문의처는 쓰지 않습니다.
+          초안은 홍보 담당이 확인한 뒤에 배포합니다.
         </p>
       </div>
       <NewDraft key={projectId} fromProject={projectId} />
       <h2 className="pt-2 text-lg font-semibold">내 홍보문</h2>
       {q.isPending && <SkeletonBlock lines={3} />}
       <ProblemBanner error={q.error} onRetry={() => q.refetch()} />
-      {q.data && promos.length === 0 && (
-        <EmptyState icon={FileText} title="아직 만든 홍보문이 없습니다" description="위에서 홍보 단계와 자료를 고르십시오." />
-      )}
+      {q.data && promos.length === 0 && <EmptyState icon={FileText} title="아직 만든 홍보문이 없습니다" description="위에서 홍보 단계와 자료를 고르십시오." />}
       {promos.length > 0 && (
         <ul className="space-y-3" aria-label="내 홍보문 목록">
           {promos.map((r) => (

@@ -461,12 +461,17 @@ def split_sentences(value: object) -> list[str]:
 
 
 def stage_drop_reason(
-    text: str, stage: str, *, short: bool, method_terms: Sequence[str] = ()
+    text: str,
+    stage: str,
+    *,
+    short: bool,
+    method_terms: Sequence[str] = (),
+    source: frozenset[str] = frozenset(),
 ) -> str | None:
     """공통 검증(`drop_reason`) 다음의 단계 규칙 — 시작은 계획 꼴만·결과 표현 없음, 중간은 "최종
     성과"처럼 읽히는 표현 없음, 특허 출원 전 주의면 방법 칸에만 나오는 낱말 없음."""
     if stage == "start":
-        found = stages.start_problem(text, short=short)
+        found = stages.start_problem(text, short=short, source=source)
         if found:
             return found
     elif stage == "interim":
@@ -486,7 +491,9 @@ class _Checker:
         *,
         stage: str = "final",
         method_terms: Sequence[str] = (),
+        source: frozenset[str] = frozenset(),
     ):
+        self.source = source  # 계획서 원문 문장(시작 단계 배경 문장 완화)
         self.allowed = allowed
         self.names = list(names)
         self.stage = stage
@@ -497,7 +504,7 @@ class _Checker:
         reason = drop_reason(text, self.allowed, self.names, limit=limit)
         if reason is None:
             reason = stage_drop_reason(
-                text, self.stage, short=short, method_terms=self.method_terms
+                text, self.stage, short=short, method_terms=self.method_terms, source=self.source
             )
         return reason
 
@@ -541,11 +548,12 @@ def build_drafts(
     *,
     stage: str = "final",
     method_terms: Sequence[str] = (),
+    source: frozenset[str] = frozenset(),
 ) -> tuple[dict[str, Any], DropCounts]:
     """AI JSON → 고른 갈래의 초안(검증을 지난 것만) + 버린 수. `method_terms` 는 특허 출원 전
     주의일 때만(그 낱말이 든 문장·칸은 버린다)."""
     data = data if isinstance(data, Mapping) else {}
-    check = _Checker(allowed, names, stage=stage, method_terms=method_terms)
+    check = _Checker(allowed, names, stage=stage, method_terms=method_terms, source=source)
     out: dict[str, Any] = {}
     if "press" in kinds:
         p = _part(data, "press")

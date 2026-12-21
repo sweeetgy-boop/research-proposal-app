@@ -146,7 +146,7 @@ test.describe("좁은 화면 (390px)", () => {
   });
 });
 
-/** 과제 하나 + 제목에 '중간'이 든 보고서(공용 경로, 지어낸 값) — 과제 단계는 수행 → 기본 홍보 단계는 중간 */
+/** 과제 하나 + 중간·완료를 고르지 않은 보고서(공용 경로, 지어낸 값) — 과제 단계는 수행 → 기본 홍보 단계는 중간 */
 async function projectWithInterimReport(page: Page): Promise<string> {
   const csrf = await page.evaluate(() => sessionStorage.getItem("rra-csrf") ?? "");
   const headers = { "X-RRA-CSRF": csrf };
@@ -157,7 +157,7 @@ async function projectWithInterimReport(page: Page): Promise<string> {
     headers,
     data: {
       kind: "report",
-      title: "2027 중간보고서",
+      title: "연구완료 (중간) 보고서", // 공식 서식 이름 그대로 — 중간·완료를 고르지 않은 보고서
       form_id: "bylaw_annex06",
       content: {
         values: {
@@ -176,6 +176,8 @@ async function projectFlow(page: Page, shotName = "") {
   await loginStaff(page);
   const pid = await projectWithInterimReport(page);
   await page.goto(`/projects/${pid}`);
+  // 과제 폴더의 "보고서 (중간·완료)" 패널 — 아직 고르지 않은 보고서
+  await expect(page.getByRole("list", { name: "붙인 보고서" }).getByText("아직 고르지 않음")).toBeVisible();
   await page.getByRole("link", { name: "홍보문 만들기" }).or(page.getByRole("button", { name: "홍보문 만들기" })).first().click();
   await expect(page).toHaveURL(new RegExp(`/promo\\?project=${pid}$`));
   await expect(page.getByText(/과제 단계에 맞춰 '중간'을 골라 두었습니다/)).toBeVisible();
@@ -185,8 +187,10 @@ async function projectFlow(page: Page, shotName = "") {
   await page.getByRole("radio", { name: "홍보 단계 시작" }).check();
   await expect(page.getByText(/시작 홍보문을 만들 문서가 없습니다/)).toBeVisible();
   await page.getByRole("radio", { name: "홍보 단계 중간" }).check();
-  const picked = page.getByRole("group", { name: "자료 고르기" });
-  await expect(picked.getByRole("checkbox", { name: /2027 중간보고서/ })).toBeChecked();
+  // 중간인지 완료인지 모르는 보고서 — 화면이 묻는다, 고르면 자료가 되고 그 보고서에도 남는다
+  const asked = page.getByTestId("promo-ask-phase");
+  await expect(asked).toContainText("연구완료 (중간) 보고서");
+  await asked.getByRole("radio", { name: "중간 보고서" }).check();
   await expectNoInternalIds(page);
   if (shotName) await shot(page, `${shotName}-pick`);
   await page.getByRole("button", { name: "초안 만들기" }).click();
@@ -203,6 +207,10 @@ async function projectFlow(page: Page, shotName = "") {
   await expect(download).toBeEnabled();
   const [file] = await Promise.all([page.waitForEvent("download"), download.click()]);
   expect(file.suggestedFilename()).toMatch(/\.hwpx$/);
+  // 고른 값이 보고서에 남았다 — 과제 폴더 패널에서 '중간 보고서'로 보인다
+  await page.goto(`/projects/${pid}`);
+  await expect(page.getByRole("list", { name: "붙인 보고서" }).getByRole("radio", { name: "중간 보고서" })).toBeChecked();
+  await page.goBack();
   await expectNoInternalIds(page);
   await expectNoRunWord(page);
   if (shotName) {

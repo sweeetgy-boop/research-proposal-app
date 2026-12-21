@@ -106,3 +106,9 @@ export function kindHasText(promo: Promo, kind: PromoKind): boolean {
   if (kind === "news") return !!promo.news && (promo.news.body.length > 0 || !!promo.news.title);
   return !!promo.video && promo.video.scenes.length > 0;
 }
+
+/** 홍보문 화면에서 중간·완료를 고른 보고서 가운데 지금 단계(중간 → 중간 보고서, 종료 → 완료 보고서)의 자료가 되는 것 */
+export function askedSources(stage: PromoStage, answers: Record<string, "interim" | "final">): string[] {
+  const want = stage === "interim" ? "interim" : stage === "final" ? "final" : null;
+  return want ? Object.entries(answers).filter(([, v]) => v === want).map(([k]) => k) : [];
+}

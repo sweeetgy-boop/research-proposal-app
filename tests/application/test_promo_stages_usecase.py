@@ -329,3 +329,77 @@ async def test_stage_options_default_and_candidates():
     filed = CautionSources(patents=FakePatents(filed=True))  # 특허 문서 없음 + 출원 완료 표시
     opts = await desk.stage_options(OWNER, project, caution=filed)
     assert [r["patent"] for r in opts["stages"]] == ["filed_notice"] * 3
+
+
+# ── 보고서 중간·완료: 고른 값 → 제목 → 묻기 (소유자 지시) ─────────────
+async def test_chosen_phase_wins_and_unknown_reports_are_asked_then_saved():
+    llm = FakeLLM([INTERIM_ANSWER, INTERIM_ANSWER])
+    desk, projects = make(llm)
+    chosen = add(
+        projects,
+        "report",
+        "연구완료 (중간) 보고서",
+        {"values": REPORT_VALUES, "report_phase": "interim"},
+        "bylaw_annex06",
+    )
+    unknown = add(
+        projects, "report", "연구완료 (중간) 보고서", {"values": REPORT_VALUES}, "bylaw_annex06"
+    )
+    project = projects.get_project(OWNER, PID)
+    opts = await desk.stage_options(OWNER, project)
+    rows = {r["stage"]: r for r in opts["stages"]}
+    assert [s.doc_id for s in rows["interim"]["sources"]] == [chosen.id]  # 고른 값 그대로
+    assert [s.doc_id for s in rows["interim"]["ask"]] == [unknown.id]  # 모름 → 묻는다
+    assert [s.doc_id for s in rows["final"]["ask"]] == [unknown.id]
+    assert rows["final"]["sources"] == [] and rows["final"]["missing"] is None
+    # 화면에서 '완료'를 고르면 그 문서에 남기고 종료 자료가 된다 — 다음에는 묻지 않는다
+    doc = await desk.create(
+        OWNER, stage="final", kinds=["news"], project_id=PID, report_phases={unknown.id: "final"}
+    )
+    assert projects.docs[unknown.id].content["report_phase"] == "final"
+    assert projects.docs[unknown.id].content["values"] == REPORT_VALUES
+    assert [s.doc_id for s in rules.stage_meta(doc.meta).sources] == [unknown.id]
+    assert desk.unknown_reports(OWNER, PID) == []
+    # 이미 정해진 보고서·모르는 id·모르는 값은 거절
+    for phases in ({chosen.id: "final"}, {"d-999999999999": "final"}):
+        with pytest.raises(rules.PromoInputError, match="목록에 있는 문서만"):
+            await desk.create(
+                OWNER, stage="interim", kinds=["news"], project_id=PID, report_phases=phases
+            )
+
+
+async def test_unknown_report_with_a_bad_phase_is_rejected():
+    desk, projects = make()
+    unknown = add(projects, "report", "보고서", {"values": REPORT_VALUES}, "bylaw_annex06")
+    with pytest.raises(rules.PromoInputError, match="중간 보고서"):
+        await desk.create(
+            OWNER, stage="interim", kinds=["news"], project_id=PID, report_phases={unknown.id: "x"}
+        )
+    assert "report_phase" not in projects.docs[unknown.id].content
+
+
+async def test_start_keeps_background_sentences_copied_from_the_plan():
+    """계획서 원문에 그대로 있는 배경 문장("~하고 있다")은 남긴다 — 원문에 없는 배경 문장은
+    버린다."""
+    background = "사람이 영상을 하나씩 보는 점검은 시간이 오래 걸리고 있다."
+    plan = {**PLAN_VALUES, "importance_technical": [background]}
+    llm = FakeLLM(
+        [
+            answer(
+                news={
+                    "title": "착수",
+                    "body": [
+                        background,
+                        "점검 인력이 부족하고 있다.",
+                        "판독 정확도 90%를 목표로 한다.",
+                    ],
+                }
+            )
+        ]
+    )
+    desk, projects = make(llm)
+    add(projects, "research_plan", "계획서", {"values": plan}, "bylaw_annex03")
+    doc = await desk.create(OWNER, stage="start", kinds=["news"], project_id=PID)
+    content = rules.read_content(doc.content)
+    assert content.news.body == [background, "판독 정확도 90%를 목표로 한다."]
+    assert content.dropped.by_reason == {"not_plan": 1}

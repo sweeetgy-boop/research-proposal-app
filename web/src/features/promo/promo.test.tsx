@@ -13,7 +13,7 @@ import { feature as projectsFeature } from "@/features/projects/feature";
 import type { DisclosureList, Promo, PromoSourceRow, StageOptions } from "./api";
 import DisclosureTab from "./DisclosureTab";
 import { feature } from "./feature";
-import { downloadBlocked, draftProblem, initialStage, kindHasText, lengthProblem, linesOf, pressEdit, projectDraftProblem, sourceMeta, videoEdit } from "./model";
+import { askedSources, downloadBlocked, draftProblem, initialStage, kindHasText, lengthProblem, linesOf, pressEdit, projectDraftProblem, sourceMeta, videoEdit } from "./model";
 
 const ID = "d-aaaaaaaaaaaa";
 const ROW: PromoSourceRow = {
@@ -273,9 +273,9 @@ const STAGES_OUT: StageOptions = {
   project_stage: "proposal",
   default_stage: "start",
   stages: [
-    { stage: "start", label: "시작", sources: [{ ref: { doc_id: "d-bbbbbbbbbbbb" }, kind: "research_plan", kind_label: "연구계획서", title: "지어낸 계획서" }], missing: null, caution: CAUTION, confirm_needed: true },
-    { stage: "interim", label: "중간", sources: [], missing: "이 과제에는 중간 홍보문을 만들 문서가 없습니다.", caution: CAUTION, confirm_needed: true },
-    { stage: "final", label: "종료", sources: [], missing: "연구완료보고서가 없습니다.", caution: NONE, confirm_needed: false },
+    { stage: "start", label: "시작", sources: [{ ref: { doc_id: "d-bbbbbbbbbbbb" }, kind: "research_plan", kind_label: "연구계획서", title: "지어낸 계획서" }], ask: [], ask_notice: null, missing: null, caution: CAUTION, confirm_needed: true },
+    { stage: "interim", label: "중간", sources: [], ask: [], ask_notice: null, missing: "이 과제에는 중간 홍보문을 만들 문서가 없습니다.", caution: CAUTION, confirm_needed: true },
+    { stage: "final", label: "종료", sources: [], ask: [], ask_notice: null, missing: "연구완료보고서가 없습니다.", caution: NONE, confirm_needed: false },
   ],
 };
 const STARTED: Promo = {
@@ -342,6 +342,39 @@ describe("과제 폴더에서 (/promo?project=)", () => {
     expect(await screen.findByTestId("promo-filed-notice")).toHaveTextContent("출원 이후 추가된 개선 내용은 공개 전 확인");
     expect(screen.getByRole("radio", { name: "홍보 단계 종료" })).toBeChecked();
     expect(screen.queryByTestId("promo-caution")).toBeNull();
+  });
+
+  it("중간·완료를 모르는 보고서는 묻고, 고른 값을 함께 보낸다", async () => {
+    expect(askedSources("interim", { a: "interim", b: "final" })).toEqual(["a"]);
+    expect(askedSources("final", { a: "interim", b: "final" })).toEqual(["b"]);
+    expect(askedSources("start", { a: "interim" })).toEqual([]);
+    const ask = { ref: { doc_id: "d-cccccccccccc" }, kind: "report" as const, kind_label: "보고서", title: "연구완료 (중간) 보고서" };
+    const running: StageOptions = {
+      ...STAGES_OUT,
+      default_stage: "interim",
+      stages: STAGES_OUT.stages.map((r) =>
+        r.stage === "start" ? r : { ...r, ask: [ask], ask_notice: "중간 보고서인지 완료 보고서인지 고르십시오.", missing: null },
+      ),
+    };
+    const { calls, container } = open(`/promo?project=${PID}`, {
+      "/v1/promo/stages": running,
+      [`/v1/promo/${ID}`]: { promo: STARTED },
+      "/v1/promo/ai/draft": (init?: RequestInit) => (init?.method === "POST" ? { promo: STARTED } : problem(405, "")),
+    });
+    const asked = await screen.findByTestId("promo-ask-phase");
+    expect(asked).toHaveTextContent("중간 보고서인지 완료 보고서인지 고르십시오.");
+    await userEvent.click(screen.getByRole("button", { name: "초안 만들기" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("자료를 하나 이상");
+    await userEvent.click(within(asked).getByRole("radio", { name: "중간 보고서" }));
+    await expectNoA11yViolations(container);
+    await userEvent.click(screen.getByRole("button", { name: "초안 만들기" }));
+    await screen.findByText("홍보 단계: 시작");
+    const post = calls.find((c) => c.url === "/v1/promo/ai/draft");
+    expect(JSON.parse(String(post?.init?.body))).toMatchObject({
+      stage: "interim",
+      source_docs: ["d-cccccccccccc"],
+      report_phases: { "d-cccccccccccc": "interim" },
+    });
   });
 
   it("메뉴로 와서 시작을 고르면 과제를 고르게 한다", async () => {

@@ -407,3 +407,81 @@ async def test_filed_notice_shows_in_every_stage_even_without_patent_docs(app):
             assert view["caution"]["patent"] == "none"  # 종료는 출원 전 주의 없음
     finally:
         services["patents"] = old
+
+
+# ── 보고서 중간·완료 고르기 (공용 문서 경로 + 홍보문 화면에서 묻기) ─────────
+async def test_report_phase_on_the_common_doc_path_and_asked_in_promo(client):
+    h = await staff(client)
+    pid = (await client.post("/v1/projects", json={"title": "지어낸 과제"}, headers=h)).json()[
+        "project"
+    ]["id"]
+    base = {"kind": "report", "title": "연구완료 (중간) 보고서", "form_id": "bylaw_annex06"}
+    bad = await client.post(
+        f"/v1/projects/{pid}/docs",
+        json={**base, "content": {"values": REPORT_VALUES, "report_phase": "middle"}},
+        headers=h,
+    )
+    assert bad.status_code == 422 and "중간 보고서" in bad.json()["detail"]
+    made = await client.post(
+        f"/v1/projects/{pid}/docs",
+        json={**base, "content": {"values": REPORT_VALUES, "report_phase": "interim"}},
+        headers=h,
+    )
+    assert made.status_code == 201, made.text
+    doc = made.json()["doc"]
+    assert doc["content"]["report_phase"] == "interim"
+    # 내용을 통째로 다시 보내도(고른 값 없이) 고른 값은 남는다, 보내면 바뀐다
+    kept = await client.put(
+        f"/v1/docs/{doc['id']}",
+        json={"base_version": doc["version"], "content": {"values": REPORT_VALUES}},
+        headers=h,
+    )
+    assert kept.json()["doc"]["content"]["report_phase"] == "interim"
+    rows = (await client.get("/v1/promo/stages", params={"project_id": pid}, headers=h)).json()
+    by = {r["stage"]: r for r in rows["stages"]}
+    assert [s["title"] for s in by["interim"]["sources"]] == ["연구완료 (중간) 보고서"]
+    changed = await client.put(
+        f"/v1/docs/{doc['id']}",
+        json={
+            "base_version": kept.json()["doc"]["version"],
+            "content": {"values": REPORT_VALUES, "report_phase": "final"},
+        },
+        headers=h,
+    )
+    assert changed.json()["doc"]["content"]["report_phase"] == "final"
+    # 고른 값 없는 공식 이름 보고서 — 묻는다
+    plain = await client.post(
+        f"/v1/projects/{pid}/docs", json={**base, "content": {"values": REPORT_VALUES}}, headers=h
+    )
+    plain_id = plain.json()["doc"]["id"]
+    rows = (await client.get("/v1/promo/stages", params={"project_id": pid}, headers=h)).json()
+    by = {r["stage"]: r for r in rows["stages"]}
+    assert [s["ref"]["doc_id"] for s in by["interim"]["ask"]] == [plain_id]
+    assert by["interim"]["ask_notice"] == S.ASK_PHASE and by["start"]["ask"] == []
+    r = await client.post(
+        "/v1/promo/ai/draft",
+        json={
+            "stage": "interim",
+            "kinds": ["news"],
+            "project_id": pid,
+            "source_docs": [plain_id],
+            "report_phases": {plain_id: "interim"},
+        },
+        headers=h,
+    )
+    assert r.status_code == 201, r.text
+    saved = (await client.get(f"/v1/docs/{plain_id}", headers=h)).json()["doc"]
+    assert saved["content"]["report_phase"] == "interim"  # 다음에는 묻지 않는다
+    rows = (await client.get("/v1/promo/stages", params={"project_id": pid}, headers=h)).json()
+    assert all(r["ask"] == [] for r in rows["stages"])
+    r = await client.post(
+        "/v1/promo/ai/draft",
+        json={
+            "stage": "interim",
+            "kinds": ["news"],
+            "project_id": pid,
+            "report_phases": {plain_id: "x"},
+        },
+        headers=h,
+    )
+    assert r.status_code == 422

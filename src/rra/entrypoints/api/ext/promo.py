@@ -86,6 +86,10 @@ class PromoDraftIn(_In):
     stage: Literal["start", "interim", "final"] = "final"
     source_ref: PromoSourceRefIn | None = None
     source_docs: list[str] | None = Field(default=None, max_length=10)
+    # 중간·완료를 모르는 보고서에 화면에서 고른 값 {문서 id: interim|final} — 그 문서에도 남긴다
+    report_phases: dict[str, Literal["interim", "final"]] | None = Field(
+        default=None, max_length=10
+    )
     kinds: list[str] = Field(max_length=3)
     project_id: str | None = Field(default=None, max_length=40)
 
@@ -378,6 +382,9 @@ def register(app, ctx) -> None:
                         "stage": row["stage"],
                         "label": stages.stage_label(row["stage"]),
                         "sources": [stage_source_view(ctx, s) for s in row["sources"]],
+                        # 중간인지 완료인지 모르는 보고서 — 화면이 묻는다(고르면 그 문서에 남긴다)
+                        "ask": [stage_source_view(ctx, s) for s in row["ask"]],
+                        "ask_notice": stages.ASK_PHASE if row["ask"] else None,
                         "missing": row["missing"],
                         "caution": caution_block(row["patent"]),
                         # 종료는 과제 문서(보고서)로 만들 때만 확인이 필요하다(공시 요약문은 없음)
@@ -409,6 +416,7 @@ def register(app, ctx) -> None:
                     kinds=body.kinds,
                     project_id=project_id,
                     source_docs=[str(x)[:60] for x in body.source_docs or []] or None,
+                    report_phases={str(k)[:60]: v for k, v in (body.report_phases or {}).items()},
                     caution=caution_sources(),
                 ),
             )

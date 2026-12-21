@@ -27,8 +27,10 @@
    에서 그 단계에 쓰는 칸만 읽는다. 사람 이름이 드는 칸(참여연구원·제안자·책임자 …)은 표에 없다.
    방법 칸(`role == "method"`)은 특허 출원 전 주의일 때 AI 에게 주지 않는다.
 6. 보고서의 중간·완료(`report_phase`): 별지 제6호서식(「연구완료 (중간) 보고서」)은 두 보고서가 같은
-   서식을 쓰고 서식 안에 둘을 가르는 칸이 없다 — 문서 제목에 "중간"만 있으면 중간, "완료"·"최종"만
-   있으면 완료, 둘 다 있거나 없으면 가를 수 없어 **어느 단계의 자료로도 쓰지 않는다**.
+   서식을 쓰고 서식 안에 둘을 가르는 칸이 없다 — 사용자가 과제 폴더에서 고른
+   값(`content.report_phase`,
+   `domain/rules/report_phase`)을 먼저 쓰고, 고른 값이 없는 기존 문서만 제목 규칙("중간"만 → 중간,
+   "완료"·"최종"만 → 완료). 그래도 모르면 홍보문 화면이 묻는다(`ASK_PHASE`).
 """
 
 from __future__ import annotations
@@ -42,6 +44,7 @@ from rra.domain.models.form import FormSection, FormSpec
 from rra.domain.models.promo import PROMO_STAGES, STAGE_LABELS, PromoStage
 from rra.domain.rules import forms as form_rules
 from rra.domain.rules import invented_claims
+from rra.domain.rules import report_phase as report_rules
 
 # ── 1. 기본 단계 ─────────────────────────────────────────
 _DEFAULT_BY_PROJECT: dict[str, PromoStage] = {
@@ -163,9 +166,32 @@ _PLAN_END = re.compile(
 )
 
 
-def start_problem(text: str, *, short: bool) -> str | None:
+# 계획서의 배경 문장 끝맺음 — "~하고 있다"·"~되고 있습니다"·"~늘고 있음"·"~한 실정이다"
+_BACKGROUND_END = re.compile(r"(?:고\s*있(?:다|습니다|음)|실정(?:이다|입니다))\s*[.!。]?\s*$")
+_SENTENCE_SPLIT = re.compile(r"(?<=[.!?。])\s+")
+
+
+def _sentence_key(text: str) -> str:
+    return invented_claims.squash(str(text or "")).rstrip(".!。")
+
+
+def source_sentences(texts: Iterable[str]) -> frozenset[str]:
+    """계획서(자료) 문장 — 공백을 없애고 끝 문장부호를 뗀 꼴. 시작 홍보의 배경 문장 완화에 쓴다."""
+    out: set[str] = set()
+    for text in texts:
+        for part in _SENTENCE_SPLIT.split(str(text or "")):
+            key = _sentence_key(part)
+            if key:
+                out.add(key)
+    return frozenset(out)
+
+
+def start_problem(text: str, *, short: bool, source: frozenset[str] = frozenset()) -> str | None:
     """시작 홍보 문장·칸의 문제(이유 코드) — 없으면 None. `short` = 제목·부제·장면·자막 같은 짧은 칸
-    (명사형 허용). 서술 문장(본문·내레이션)은 끝맺음이 계획·목표 꼴이어야 한다."""
+    (명사형 허용). 서술 문장(본문·내레이션)은 끝맺음이 계획·목표 꼴이어야 한다 — 다만 계획서 원문에
+    그대로 있는(`source`, 정규화 뒤 같은 문장) 배경 문장("~하고 있다"·"~한 실정이다")은 남긴다
+    (2026-12-21 측정 뒤 완화 — 지어낸 계획서 셋에서 절반 넘게 버려졌다). 결과·성과 표현은 원문에
+    있어도 버린다."""
     flat = " ".join(str(text or "").split())
     if not flat:
         return None
@@ -178,6 +204,8 @@ def start_problem(text: str, *, short: bool) -> str | None:
     ):
         return DROP_RESULT
     if not short and not _PLAN_END.search(flat):
+        if _BACKGROUND_END.search(flat) and _sentence_key(flat) in source:
+            return None
         return DROP_NOT_PLAN
     return None
 
@@ -384,6 +412,7 @@ class MaterialItem:
     title: str  # 칸 이름(화면·프롬프트용)
     role: Role
     text: str
+    lines: tuple[str, ...] = ()  # 칸의 원문 줄(문단·표 칸 하나씩) — 배경 문장 대조에 쓴다
 
 
 def _lines(section: FormSection, value: Any, column: str | None) -> list[str]:
@@ -423,7 +452,15 @@ def material_items(source: str, spec: FormSpec, values: Mapping[str, Any]) -> li
         if ref.column:
             col = next((c.title for c in section.columns if c.key == ref.column), ref.column)
             title = f"{section.title} — {col}"
-        out.append(MaterialItem(source=source, title=title, role=ref.role, text=text))
+        out.append(
+            MaterialItem(
+                source=source,
+                title=title,
+                role=ref.role,
+                text=text,
+                lines=tuple(x for x in lines if x),
+            )
+        )
     return out
 
 
@@ -470,16 +507,18 @@ def method_terms_of(items: Sequence[MaterialItem], *, limit: int) -> list[str]:
 
 
 # ── 6. 보고서의 중간·완료 ─────────────────────────────────
-def report_phase(title: object) -> Literal["interim", "final"] | None:
-    """보고서 문서 제목으로 중간·완료를 가른다(서식에 가르는 칸이 없다). 가를 수 없으면 None."""
-    flat = invented_claims.squash(str(title or ""))
-    interim = "중간" in flat
-    final = "완료" in flat or "최종" in flat
-    if interim and not final:
-        return "interim"
-    if final and not interim:
-        return "final"
-    return None
+def report_phase(
+    title: object, content: Mapping[str, Any] | None = None
+) -> Literal["interim", "final"] | None:
+    """보고서가 중간인가 완료인가 — 사용자가 고른 값(`content.report_phase`) → 없으면 제목 규칙 →
+    그래도 모르면 None(홍보문 화면이 묻는다). 규칙은 `domain/rules/report_phase.phase_of`."""
+    return report_rules.phase_of(content, title)[0]
+
+
+ASK_PHASE = (
+    "중간 보고서인지 완료 보고서인지 고르십시오 — 고르면 그 보고서에도 남겨 다음에 다시 "
+    "묻지 않습니다."
+)
 
 
 NO_START_DOCS = (

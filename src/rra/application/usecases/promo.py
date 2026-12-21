@@ -17,7 +17,9 @@
    - 시작: 과제 폴더의 가장 최근 연구계획서(값이 있는 것), 없으면 가장 최근 앱 제안서(초안이 있는
    것) —
      추진 배경·목표·기간·기대효과 칸(`stages.PLAN_FIELDS`·`PROPOSAL_FIELDS`).
-   - 중간: 제목으로 중간이라고 가를 수 있는 보고서(`stages.report_phase`)와 중간보고회 발표자료.
+   - 중간: 중간 보고서(사용자가 고른 값 → 없으면 제목 규칙, `stages.report_phase`)와 중간보고회
+     발표자료. 중간·완료를 모르는 보고서는 화면이 묻고(`unknown_reports`), 고른 값을 그 문서에
+     남긴다.
    - 종료: 공시 요약문(`sources` — 과제명 검색, 고를 수 있는 것만) 또는 제목으로 완료라고 가를 수
    있는
      그 과제의 보고서.
@@ -77,6 +79,7 @@ from rra.domain.models.promo import (
 )
 from rra.domain.rules import promo as rules
 from rra.domain.rules import promo_stages as stages
+from rra.domain.rules import report_phase as report_rules
 from rra.domain.rules.llm_output import parse_object
 from rra.domain.rules.project_stage import stage_of
 from rra.domain.rules.trend_report import owner_principal
@@ -341,7 +344,7 @@ class PromoDesk:
         spec = self.forms.get(stages.SOURCE_FORMS["report"])
         if spec is not None:
             for doc, values in self._form_docs(owner, project.id, "report"):
-                if stages.report_phase(doc.title) == stage:
+                if stages.report_phase(doc.title, doc.content) == stage:
                     out.append(work("report", doc, stages.material_items("report", spec, values)))
         if stage == "interim":
             for doc in _recent(
@@ -351,6 +354,36 @@ class PromoDesk:
                 if items:
                     out.append(work("slides", doc, items))
         return out
+
+    def unknown_reports(self, owner: str, project_id: str) -> list[StageSource]:
+        """값이 있는 보고서 가운데 중간인지 완료인지 모르는 것(고른 값 없음 + 제목으로 못 가름) —
+        중간·
+        종료 단계 화면이 묻는다."""
+        return [
+            StageSource(kind="report", doc_id=doc.id, version=doc.version, title=doc.title)
+            for doc, _ in self._form_docs(owner, project_id, "report")
+            if stages.report_phase(doc.title, doc.content) is None
+        ]
+
+    def save_report_phases(self, owner: str, project_id: str, phases: Mapping[str, str]) -> None:
+        """홍보문 화면에서 고른 보고서의 중간·완료 — 그 문서에 남긴다(다음에 다시 묻지 않게). 모르는
+        보고서(`unknown_reports`)만 받는다 — 이미 정해진 보고서는 과제 폴더에서 바꾼다."""
+        if not phases:
+            return
+        unknown = {s.doc_id for s in self.unknown_reports(owner, project_id)}
+        if len(phases) > MAX_PICKS or any(d not in unknown for d in phases):
+            raise rules.PromoInputError(stages.UNKNOWN_SOURCE)
+        for doc_id, phase in phases.items():
+            try:
+                value = report_rules.clean_phase(phase)
+            except report_rules.ReportPhaseError as exc:
+                raise rules.PromoInputError(str(exc)) from None
+            doc = self.projects.get_doc(owner, doc_id)
+            content = report_rules.report_content(
+                doc.kind, {**(doc.content or {}), report_rules.PHASE_KEY: value}
+            )
+            self.projects.save_doc(owner, doc_id, base_version=doc.version, content=content)
+            logger.info("promo.report_phase_saved phase=%s", value)
 
     async def gather(
         self, owner: str, project: Any, stage: str, picked: Sequence[str] | None = None
@@ -378,11 +411,13 @@ class PromoDesk:
         rows: list[dict[str, Any]] = []
         for stage in ("start", "interim", "final"):
             found = await self.candidates(owner, project, stage)
+            ask = self.unknown_reports(owner, project.id) if stage != "start" else []
             rows.append(
                 {
                     "stage": stage,
                     "sources": [s for s, _ in found],
-                    "missing": None if found else stages.NO_SOURCE_FOR_STAGE[stage],
+                    "ask": ask,
+                    "missing": None if (found or ask) else stages.NO_SOURCE_FOR_STAGE[stage],
                     "patent": caution.notice(stage, owner, project.id),
                 }
             )
@@ -403,6 +438,7 @@ class PromoDesk:
         basis: str = "summary",
         caution: bool = False,
         method_terms: Sequence[str] = (),
+        source: frozenset[str] = frozenset(),
     ) -> PromoContent:
         """text = 허용 글(사람 줄·이름·연락처를 뺀 자료) — AI 에게 주는 자료도 이것뿐이다."""
         cfg = self.settings
@@ -414,7 +450,7 @@ class PromoDesk:
             if data is None:
                 return None, "invalid"
             drafts, drops = rules.build_drafts(
-                data, kinds, text, names, cfg, stage=stage, method_terms=terms
+                data, kinds, text, names, cfg, stage=stage, method_terms=terms, source=source
             )
             last["drops"] = drops
             if not rules.has_text(drafts):
@@ -448,6 +484,16 @@ class PromoDesk:
             kinds, drafts, drops, AiOutcome(ok=True, reason=result.reason), stage=stage
         )
 
+    @staticmethod
+    def _source(gathered: Gathered, *, caution: bool) -> frozenset[str]:
+        """자료 원문 문장(시작 단계 배경 문장 완화용) — 주의면 방법 칸은 뺀다."""
+        return stages.source_sentences(
+            line
+            for item in gathered.items
+            if not (caution and item.role == "method")
+            for line in item.lines
+        )
+
     def _prepare_project(
         self, gathered: Gathered, *, caution: bool
     ) -> tuple[str, list[str], list[str]]:
@@ -476,6 +522,7 @@ class PromoDesk:
         kinds: Sequence[object] | None,
         project_id: str | None = None,
         source_docs: Sequence[str] | None = None,
+        report_phases: Mapping[str, str] | None = None,
         caution: CautionSources = NO_CAUTION,
     ) -> Any:
         """새 홍보문 초안(작업 문서). owner = 문서 소유자(과제에 달면 과제 소유자). 종료 단계에
@@ -507,6 +554,10 @@ class PromoDesk:
                 stages.NO_PROJECT if picked_stage != "final" else rules.NOT_ELIGIBLE
             )
         project = self.projects.get_project(owner, project_id)
+        # 중간·완료를 모르는 보고서 — 화면에서 고른 값을 그 문서에 먼저 남긴다(다음에 다시 묻지
+        # 않게)
+        self.save_report_phases(owner, project.id, report_phases or {})
+        project = self.projects.get_project(owner, project_id)
         gathered = await self.gather(owner, project, picked_stage, source_docs)
         on = caution.caution(picked_stage, owner, project.id)
         text, names, terms = self._prepare_project(gathered, caution=on)
@@ -518,6 +569,7 @@ class PromoDesk:
             basis="project",
             caution=on,
             method_terms=terms,
+            source=self._source(gathered, caution=on),
         )
         meta = StageMeta(
             stage=picked_stage,
@@ -566,6 +618,7 @@ class PromoDesk:
                 basis="project",
                 caution=on,
                 method_terms=terms,
+                source=self._source(gathered, caution=on),
             )
             extra = rules.stage_meta_dump(
                 meta.model_copy(

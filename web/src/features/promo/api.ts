@@ -98,6 +98,8 @@ export interface DraftIn {
   stage?: PromoStage;
   source_ref?: { doc_id: string } | null;
   source_docs?: string[] | null;
+  /** 중간·완료를 모르는 보고서에 화면에서 고른 값 — 그 문서에도 남는다 */
+  report_phases?: Record<string, "interim" | "final"> | null;
   kinds: PromoKind[];
   project_id?: string | null;
 }
@@ -112,6 +114,9 @@ export interface StageRow {
   stage: PromoStage;
   label: string;
   sources: StageSourceRow[];
+  /** 중간인지 완료인지 모르는 보고서 — 화면이 묻는다(중간·종료 단계) */
+  ask: StageSourceRow[];
+  ask_notice: string | null;
   missing: string | null;
   caution: CautionView;
   confirm_needed: boolean;
