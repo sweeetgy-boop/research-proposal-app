@@ -31,6 +31,8 @@ PHASE_KEY = "report_phase"
 REPORT_KIND = "report"
 LABELS: dict[str, str] = {"interim": "중간 보고서", "final": "완료 보고서"}
 BAD_PHASE = "보고서 종류는 '중간 보고서'·'완료 보고서' 가운데 하나입니다."
+MAX_FIELD_CHARS = 5000  # 보고서 글 칸 하나의 글자 수 상한(문단 칸은 문단을 합친 길이)
+LONG_FIELD = "보고서 칸 하나는 5,000자까지입니다."
 HowFound = Literal["chosen", "title", "unknown"]
 
 
@@ -83,6 +85,7 @@ def report_content(
     out = dict(submitted)
     if kind != REPORT_KIND:
         return out
+    check_field_lengths(out.get("values"))
     if PHASE_KEY in out:
         value = out[PHASE_KEY]
         if value in (None, ""):
@@ -94,3 +97,21 @@ def report_content(
     if kept is not None:
         out[PHASE_KEY] = kept
     return out
+
+
+def field_chars(value: object) -> int:
+    """글 칸 하나의 글자 수 — 글은 그대로, 문단 목록은 문단 글자 수의 합."""
+    if isinstance(value, str):
+        return len(value)
+    if isinstance(value, list):
+        return sum(len(v) for v in value if isinstance(v, str))
+    return 0
+
+
+def check_field_lengths(values: object) -> None:
+    """보고서 값의 글 칸마다 5,000자 상한 — 넘으면 ReportPhaseError(LONG_FIELD, 422)."""
+    if not isinstance(values, Mapping):
+        return
+    for value in values.values():
+        if field_chars(value) > MAX_FIELD_CHARS:
+            raise ReportPhaseError(LONG_FIELD)

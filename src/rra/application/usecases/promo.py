@@ -489,13 +489,20 @@ class PromoDesk:
         )
 
     async def _with_plan_terms(
-        self, owner: str, project: Any, stage: str, terms: list[str], names: Sequence[str]
+        self,
+        owner: str,
+        project: Any,
+        stage: str,
+        terms: list[str],
+        names: Sequence[str],
+        *,
+        caution: bool,
     ) -> list[str]:
         """중간 단계 — 보고서 결과 칸에 기술 세부가 섞일 수 있어, 그 과제 계획서(없으면 제안서)의
         방법 칸에만 있던 낱말(`method_only_terms`)도 더한다(특허 출원 전 주의일 때 그 낱말 문장을
         버린다)."""
-        if stage != "interim":
-            return terms
+        if stage != "interim" or not caution:
+            return terms  # 주의일 때만 계획서·제안서를 읽는다
         plan = [i for _, items in await self.candidates(owner, project, "start") for i in items]
         extra = stages.method_terms_of(plan, limit=self.settings.method_terms_max)
         out = list(terms)
@@ -595,7 +602,7 @@ class PromoDesk:
         gathered = await self.gather(owner, project, picked_stage, source_docs)
         on = caution.caution(picked_stage, owner, project.id)
         text, names, terms = self._prepare_project(gathered, caution=on)
-        terms = await self._with_plan_terms(owner, project, picked_stage, terms, names)
+        terms = await self._with_plan_terms(owner, project, picked_stage, terms, names, caution=on)
         content = await self.write(
             text,
             names,
@@ -646,7 +653,9 @@ class PromoDesk:
             on = caution.caution(current.stage, owner, meta.project_id)
             text, names, terms = self._prepare_project(gathered, caution=on)
             project = self.projects.get_project(owner, meta.project_id)
-            terms = await self._with_plan_terms(owner, project, current.stage, terms, names)
+            terms = await self._with_plan_terms(
+                owner, project, current.stage, terms, names, caution=on
+            )
             content = await self.write(
                 text,
                 names,

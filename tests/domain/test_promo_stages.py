@@ -429,3 +429,52 @@ def test_stage_warning_for_human_edits():
         }
     )
     assert R.stage_warning(ok) is None
+
+
+# ── 재검토 반영 ───────────────────────────────────────────
+@pytest.mark.parametrize(
+    ("text", "short", "want"),
+    [
+        (
+            "영상 이미지를 판독하는 기술을 개발할 계획이다.",
+            False,
+            None,
+        ),  # "이미지"는 "이미"가 아니다
+        ("이미지 판독 연구 착수", True, None),
+        ("이미 확보한 자료로 연구를 추진한다.", False, S.DROP_RESULT),
+        ("과제가 끝나면 현장에 적용할 계획이다.", False, None),  # 조건절은 앞으로의 일
+        ("시험을 마치면 현장에 적용할 계획이다.", False, None),
+        ("연구를 끝내면 결과를 공유할 계획이다.", False, None),
+        ("개발이 끝난 판독 기술을 현장에 쓸 계획이다.", False, S.DROP_RESULT),
+        ("레일 결함", True, None),  # 명사·의존 꼴 "~함"은 결과가 아니다
+        ("철도 안전 강화를 위함", True, None),
+        ("기대효과 포함", True, None),
+        ("판독 시스템 구축함", True, S.DROP_RESULT),
+        ("판독 모델 개발됨", True, S.DROP_RESULT),
+        ("현장 적용 완료함", True, S.DROP_RESULT),
+    ],
+)
+def test_rereview_start_cases(text, short, want):
+    assert S.start_problem(text, short=short) == want
+
+
+def test_interim_test_runs_are_progress_but_finishing_the_work_is_not():
+    assert S.interim_problem("1차 현장 시험을 마쳤다.") is None  # 중간 진행 사항
+    for text in ("판독 기술 개발을 마쳤다.", "연구를 마쳤다.", "1단계 과제를 마치었다."):
+        assert S.interim_problem(text) == S.DROP_FINAL
+
+
+def test_report_content_keys_table_matches_the_server():
+    import json
+    from pathlib import Path
+
+    table = json.loads(
+        (Path(__file__).parents[1] / "fixtures" / "promo" / "report_content_fields.json").read_text(
+            "utf-8"
+        )
+    )["keys"]
+    keys: list[str] = []
+    for ref in S.REPORT_FIELDS:
+        if ref.key not in keys:
+            keys.append(ref.key)
+    assert table == keys

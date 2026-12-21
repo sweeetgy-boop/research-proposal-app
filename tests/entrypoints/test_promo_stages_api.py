@@ -505,3 +505,29 @@ async def test_human_edit_breaking_stage_rules_is_saved_with_a_warning(client):
     )
     assert r.status_code == 200, r.text  # 막지 않는다(사람 책임)
     assert r.json()["promo"]["stage_warning"].startswith("시작 단계에 맞지 않는 결과·성과 표현")
+
+
+async def test_report_field_over_5000_chars_is_422(client):
+    h = await staff(client)
+    pid = (await client.post("/v1/projects", json={"title": "지어낸 과제"}, headers=h)).json()[
+        "project"
+    ]["id"]
+    body = {"kind": "report", "title": "중간", "form_id": "bylaw_annex06"}
+    r = await client.post(
+        f"/v1/projects/{pid}/docs",
+        json={**body, "content": {"values": {"goal": ["가" * 5001]}, "report_phase": "interim"}},
+        headers=h,
+    )
+    assert r.status_code == 422 and r.json()["detail"] == "보고서 칸 하나는 5,000자까지입니다."
+    made = await client.post(
+        f"/v1/projects/{pid}/docs",
+        json={**body, "content": {"values": {"goal": ["가" * 10]}, "report_phase": "interim"}},
+        headers=h,
+    )
+    doc = made.json()["doc"]
+    r = await client.put(
+        f"/v1/docs/{doc['id']}",
+        json={"base_version": doc["version"], "content": {"values": {"results": ["나" * 5001]}}},
+        headers=h,
+    )
+    assert r.status_code == 422

@@ -152,15 +152,23 @@ _RESULT_WORD = re.compile(
 )
 # 늘 결과로 읽히는 말 — "성과(확산 제외)", "성공적", "성공리", "결실", "효과를 거두"
 _RESULT_ALWAYS = re.compile(r"성과(?!\s*확산)|성공\s*적|성공리|결실|이뤄냈|이루어냈|해냈")
-# 끝난 일 — "이미", "마친·마치고·끝난·끝나·끝낸·끝내" 같은 관형·연결 꼴(검토 반영 — 원문에 있어도
-# 버린다)
+# 끝난 일 — "이미"(낱말로만 — "이미지"는 아님), "마친·마치고·끝난·끝나·끝낸·끝내" 같은 관형·연결
+# 꼴(검토 반영 — 원문에 있어도 버린다). 조건절 "끝나면·끝내면·마치면"은 앞으로의 일이라 결과가
+# 아니다
 _FINISHED = re.compile(
-    r"이미|마친|마치고|마치어|끝난|끝나|끝낸|끝내|끝마친|마무리\s*(?:한|된|하고|되어)"
+    r"(?<![가-힣])이미(?![가-힣])|마친|마치고|마치어|끝난|끝나(?!면)|끝낸|끝내(?!면)|끝마친"
+    r"|마무리\s*(?:한|된|하고|되어)"
 )
-# 짧은 칸의 결과 명사형 끝 — "판독 시스템 구축함", "효과를 확인함", "개발 완료됨"("목표로 함"은
-# 제외)
-_DONE_NOUN_END = re.compile(r"[가-힣](?<!포)(?:함|됨)\s*[.!。]?\s*$")
-_GOAL_NOUN_END = re.compile(r"목표로\s*함\s*[.!。]?\s*$")
+# 짧은 칸의 결과 명사형 끝 — 동사 어간 + 함·됨("판독 시스템 구축함", "효과를 확인함", "개발
+# 완료됨").
+# "결함·포함·위함" 같은 명사·의존 꼴은 아니다(검토 반영 — 목록으로 좁힘)
+RESULT_NOUN_VERBS: tuple[str, ...] = tuple(
+    "구축 개발 확인 완료 완성 달성 검증 적용 마련 도입 입증 확보 개선 향상 절감 단축 수행 설치 "
+    "제작 구현 시행 보급 정립 성공 종료 실시".split()
+)
+_DONE_NOUN_END = re.compile(
+    rf"(?:{'|'.join(RESULT_NOUN_VERBS)})\s*(?:함|됨|하였음|되었음)\s*[.!。]?\s*$"
+)
 # 계획·목표 끝맺음 (서술 문장의 끝)
 _PLAN_END = re.compile(
     r"(?:"
@@ -260,7 +268,7 @@ def start_problem(
         or _RESULT_WORD.search(flat)
         or _RESULT_ALWAYS.search(flat)
         or _FINISHED.search(flat)
-        or (short and _DONE_NOUN_END.search(flat) and not _GOAL_NOUN_END.search(flat))
+        or (short and _DONE_NOUN_END.search(flat))
     ):
         return DROP_RESULT
     if not short and not _PLAN_END.search(flat):
@@ -290,7 +298,7 @@ _FINAL_CLAIM = re.compile(
     # 100%
     # 달성하였다"(자료에 있어도 버린다)
     r"|최종\s*목표\s*(?:를|을)?\s*달성"
-    r"|(?:개발|연구|과제|시험)\S*\s*마(?:쳤|치었)"
+    r"|(?:개발|연구|과제)\S*\s*마(?:쳤|치었)"  # "1차 현장 시험을 마쳤다"는 중간 진행 사항
     r"|모두\s*(?:이뤘|이루었|이룩)"
     r"|목표[^.!?。]{0,30}?달성(?:했|하였|됐|되었|함|됨)"
 )

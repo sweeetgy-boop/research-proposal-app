@@ -442,7 +442,9 @@ async def test_interim_with_caution_drops_plan_method_terms_in_report_sentences(
     # 주의가 아니면 남는다(낱말은 그래도 저장 — 나중에 주의가 걸리면 편집 경고)
     doc2 = await desk.create(OWNER, stage="interim", kinds=["news"], project_id=PID)
     assert len(rules.read_content(doc2.content).news.body) == 2
-    assert "점군" in rules.stage_meta(doc2.meta).method_terms
+    # 주의가 아니면 계획서·제안서는 읽지 않는다 — 보고서 자체의 방법 칸 낱말만
+    assert "CNN" in rules.stage_meta(doc.meta).method_terms  # 계획서 차별화 칸에만 있는 낱말
+    assert "CNN" not in rules.stage_meta(doc2.meta).method_terms
 
 
 async def test_empty_reports_are_listed_and_not_used():

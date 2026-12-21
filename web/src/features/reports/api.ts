@@ -83,10 +83,25 @@ export function useReportForm(enabled: boolean) {
 }
 
 type Values = Record<string, unknown>;
-/** 글이 있는 칸이 하나라도 있는가 — 없으면 홍보문 자료로 쓰이지 않는다 */
+/** 서버가 "내용 있음"을 보는 칸(`domain/rules/promo_stages.REPORT_FIELDS`) — 시험 표
+ *  `tests/fixtures/promo/report_content_fields.json` 과 같아야 한다(reports.test.tsx 가 견준다) */
+export const REPORT_CONTENT_KEYS = [
+  "background",
+  "goal",
+  "period",
+  "plan_changes",
+  "results",
+  "outcome_economic",
+  "outcome_technical",
+  "outcome_other",
+  "utilization_plan",
+  "dissemination",
+  "main_content",
+];
+/** 홍보문이 쓰는 칸에 글이 하나라도 있는가 — 없으면 홍보문 자료로 쓰이지 않는다(서버와 같은 칸 목록) */
 export function hasContent(content: ReportDoc["content"] | undefined): boolean {
   const values = (content?.values ?? {}) as Values;
-  return Object.values(values).some((v) =>
+  return REPORT_CONTENT_KEYS.map((k) => values[k]).some((v) =>
     typeof v === "string" ? v.trim() !== "" : Array.isArray(v) ? v.some((x) => typeof x === "string" && x.trim() !== "") : false,
   );
 }

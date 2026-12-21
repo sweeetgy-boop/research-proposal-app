@@ -1,0 +1,4 @@
+{
+  "note": "보고서(세칙 별지 제6호)가 '내용 있음'인지 보는 칸 — 서버 domain/rules/promo_stages.REPORT_FIELDS 의 서식 항목 key 와 같은 표. 웹 web/src/features/reports/api.ts REPORT_CONTENT_KEYS 도 이 표와 같아야 한다(tests/domain/test_promo_stages.py·web/src/features/reports/reports.test.tsx 가 견준다).",
+  "keys": ["background", "goal", "period", "plan_changes", "results", "outcome_economic", "outcome_technical", "outcome_other", "utilization_plan", "dissemination", "main_content"]
+}

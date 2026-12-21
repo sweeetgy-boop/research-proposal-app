@@ -3,6 +3,8 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { clearSession, setSession } from "@/auth/session";
 import { expectNoA11yViolations, mockFetch, renderWithProviders } from "@/test/utils";
+import table from "../../../../tests/fixtures/promo/report_content_fields.json";
+import { hasContent, REPORT_CONTENT_KEYS } from "./api";
 import { feature } from "./feature";
 import ReportPanel from "./ReportPanel";
 
@@ -14,6 +16,18 @@ beforeEach(() => setSession("c1", "staff", "직원"));
 afterEach(() => {
   vi.unstubAllGlobals();
   clearSession();
+});
+
+describe("내용 있음 판정 — 서버와 같은 칸", () => {
+  it("칸 목록이 서버 시험 표와 같다", () => {
+    expect(REPORT_CONTENT_KEYS).toEqual(table.keys);
+  });
+  it("홍보문이 쓰지 않는 칸(책임자 등)만 있으면 내용 없음", () => {
+    expect(hasContent({ values: { lead: "지어낸 이름", members: "지어낸 이름" } })).toBe(false);
+    expect(hasContent({ values: { results: ["", "지어낸 결과"] } })).toBe(true);
+    expect(hasContent({ values: { period: "2027.1 ~ 2027.12" } })).toBe(true);
+    expect(hasContent(undefined)).toBe(false);
+  });
 });
 
 describe("보고서 패널", () => {

@@ -48,3 +48,13 @@ def test_report_content_validates_keeps_and_clears():
         R.report_content("report", {"report_phase": "middle"})
     # 보고서가 아니면 그대로
     assert R.report_content("research_plan", {"report_phase": "x"}) == {"report_phase": "x"}
+
+
+def test_report_field_length_cap():
+    ok = {"values": {"goal": ["가" * 2500, "나" * 2500], "period": "다" * 5000}}
+    assert R.report_content("report", ok) == ok
+    for values in ({"goal": ["가" * 2500, "나" * 2501]}, {"period": "다" * 5001}):
+        with pytest.raises(R.ReportPhaseError, match="5,000자"):
+            R.report_content("report", {"values": values})
+    # 보고서가 아니면 보지 않는다
+    assert R.report_content("research_plan", {"values": {"x": "가" * 6000}})["values"]["x"]
