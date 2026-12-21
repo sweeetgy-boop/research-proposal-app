@@ -324,3 +324,52 @@ async def test_legacy_documents_open_as_final(app):
         # 과제 폴더 문서 카드의 종류 이름
         doc = (await c.get(f"/v1/docs/{did}", headers=h)).json()["doc"]
         assert doc["kind_label"] == "연구과제 홍보문"
+
+
+# ── 관리자: 원문공개 칸 없는 요약문의 공개 확인 (2026-12-21 소유자 결정) ─────
+async def test_admin_disclosure_switch(app):
+    from tests.entrypoints.test_projects_api import AUTH, guest
+
+    async with client_for(app) as c:
+        url = "/v1/promo/admin/disclosure"
+        hs = await staff(c)
+        assert (await c.get(url, headers=hs)).status_code == 403
+        r = await c.post(url, json={"doc_id": UNKNOWN_REF["doc_id"], "on": True}, headers=hs)
+        assert r.status_code == 403
+    async with client_for(app) as g:
+        hg = await guest(g)
+        assert (await g.get(url, headers=hg)).status_code == 403
+    async with client_for(app) as a:
+        body = (await a.get(url, headers=AUTH)).json()
+        assert [r["title"] for r in body["rows"]] == ["선로 배수 원문공개 칸 없는 요약 (가짜)"]
+        assert body["count"] == 1 and body["hidden_count"] == 1 and body["on_count"] == 0
+        assert body["rows"][0]["on"] is False and body["rows"][0]["department"] == "기술연구처"
+        # 비공개·진행 중·internal 요약문은 켤 수 없다(켜도 목록에 나오지 않으므로)
+        for ref in ("alio:promo-fake-2", "alio:promo-fake-3", OK_REF["doc_id"], "alio:none"):
+            r = await a.post(url, json={"doc_id": ref, "on": True}, headers=AUTH)
+            assert r.status_code == 422, ref
+        r = await a.post(url, json={"doc_id": UNKNOWN_REF["doc_id"], "on": True}, headers=AUTH)
+        assert r.status_code == 200 and r.json()["row"]["on"] is True
+        assert r.json()["row"]["on_since"] == TODAY.isoformat()
+        body = (await a.get(url, headers=AUTH)).json()
+        assert body["on_count"] == 1 and body["hidden_count"] == 0
+    async with client_for(app) as c:
+        hs = await staff(c)
+        rows = (await c.get("/v1/promo/sources", params={"q": "선로 배수"}, headers=hs)).json()
+        assert UNKNOWN_REF["doc_id"] in [s["ref"]["doc_id"] for s in rows["sources"]]
+        assert rows["hidden"] == 0
+        made = await c.post(
+            "/v1/promo/ai/draft", json={"source_ref": UNKNOWN_REF, "kinds": ["news"]}, headers=hs
+        )
+        assert made.status_code == 201, made.text
+    async with client_for(app) as a:
+        r = await a.post(url, json={"doc_id": UNKNOWN_REF["doc_id"], "on": False}, headers=AUTH)
+        assert r.status_code == 200 and r.json()["row"]["on"] is False
+    async with client_for(app) as c:
+        hs = await staff(c)
+        rows = (await c.get("/v1/promo/sources", params={"q": "선로 배수"}, headers=hs)).json()
+        assert UNKNOWN_REF["doc_id"] not in [s["ref"]["doc_id"] for s in rows["sources"]]
+        again = await c.post(
+            "/v1/promo/ai/draft", json={"source_ref": UNKNOWN_REF, "kinds": ["news"]}, headers=hs
+        )
+        assert again.status_code == 422

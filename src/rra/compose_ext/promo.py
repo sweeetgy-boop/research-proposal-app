@@ -13,6 +13,8 @@ enabled`.
 - AI: `parts.ask("promo")`(llm.yaml 에 그 단계가 없으면 workspace 단계), 가짜 모드는
   `adapters/fake/promo.FakePromoLLM`. 프롬프트 `adapters/llm/prompts/promo.md`.
 - 한글 파일: `adapters/rendering/promo_hwpx.PromoHwpxRenderer`(정리본 — 첫 줄 "홍보 단계: …").
+- 공개 확인 목록(원문공개 칸 없는 요약문을 관리자가 건별로 켬): `data/promo/disclosure_ok.json`
+  (`adapters/promo.FileDisclosureOk`, 가짜 모드는 메모리). 관리자 목록은 저장소 전체(`parts.repo`).
 """
 
 from __future__ import annotations
@@ -30,14 +32,25 @@ def build(parts):
 
     fake_llm = None
     repository = parts.repository
+    admin_repository = parts.repo
     if parts.fake:
-        from rra.adapters.fake.promo import FakePromoLLM, FakePromoRepository
+        from rra.adapters.fake.promo import (
+            FakePromoLLM,
+            FakePromoRepository,
+            MemoryDisclosureOk,
+        )
 
         fake_llm = FakePromoLLM()
+        disclosure_ok = MemoryDisclosureOk()
+        admin_repository = FakePromoRepository(parts.repo)
 
         def repository(principal):
             inner = parts.repository(principal)
             return FakePromoRepository(inner, public_only=inner is not parts.repo)
+    else:
+        from rra.adapters.promo import FileDisclosureOk
+
+        disclosure_ok = FileDisclosureOk(parts.data_dir("promo"))
 
     spec = parts.forms.get("bylaw_annex02")
     return PromoDesk(
@@ -51,4 +64,6 @@ def build(parts):
         forms=parts.forms,
         clock=parts.clock,
         today=parts.today,
+        disclosure_ok=disclosure_ok,
+        admin_repository=admin_repository,
     )

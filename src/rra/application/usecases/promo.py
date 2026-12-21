@@ -58,6 +58,7 @@ from rra.application.ports import (
     ProjectNotFound,
     ProjectUnreadable,
 )
+from rra.application.ports.promo_disclosure import DisclosureOkPort, SourceDocumentsPort
 from rra.application.ports.promo_inputs import OutcomePatentPort, PatentFilingPort
 from rra.application.ports.promo_renderer import PromoRendererPort
 from rra.application.ports.run_store import RunNotFound
@@ -174,6 +175,8 @@ class PromoDesk:
         forms: Mapping[str, FormSpec] | None = None,
         clock: Callable[[], str] | None = None,
         today: Callable[[], date] = date.today,
+        disclosure_ok: DisclosureOkPort | None = None,
+        admin_repository: Any = None,  # 관리자 목록용 저장소 전체(documents_of 가 있으면)
     ):
         self.settings = settings
         self.projects = projects
@@ -185,6 +188,14 @@ class PromoDesk:
         self.forms = dict(forms or {})
         self.clock = clock or (lambda: "")
         self.today = today
+        self.disclosure_ok = disclosure_ok
+        self.admin_repository = admin_repository
+
+    def _ok_ids(self) -> frozenset[str]:
+        """관리자가 "공개 확인"을 켠 요약문 — 저장이 없거나 깨졌으면 빈 목록(기본 제외)."""
+        if self.disclosure_ok is None:
+            return frozenset()
+        return frozenset(self.disclosure_ok.load())
 
     # ── 1. 종료: 공시 요약문 고르기 ───────────────────────
     async def source_listing(self, principal: Any, q: object) -> tuple[list[Document], int]:
@@ -197,6 +208,7 @@ class PromoDesk:
             [query], k=self.settings.search_k, sources=[rules.SUMMARY_SOURCE]
         )
         today = self.today()
+        ok = self._ok_ids()
         seen: set[str] = set()
         found: list[Document] = []
         hidden = 0
@@ -205,7 +217,7 @@ class PromoDesk:
                 continue
             seen.add(chunk.doc_id)
             doc = await repo.get_document(chunk.doc_id)
-            reason = rules.ineligible(doc, today)
+            reason = rules.ineligible(doc, today, ok)
             if doc is not None and reason is None:
                 found.append(doc)
             elif reason == "unknown_disclosure":
@@ -223,13 +235,51 @@ class PromoDesk:
         if not ref or len(ref) > MAX_REF_CHARS:
             raise rules.PromoInputError(rules.NOT_ELIGIBLE)
         doc = await self.repository(owner_principal(owner)).get_document(ref)
-        reason = rules.ineligible(doc, self.today())
+        reason = rules.ineligible(doc, self.today(), self._ok_ids())
         if reason is not None:
             logger.info("promo.rejected reason=%s", reason)
             raise rules.PromoInputError(rules.NOT_ELIGIBLE)
         if doc is None:  # ineligible 이 "missing" 을 돌려주므로 오지 않는다 — 형 검사용
             raise rules.PromoInputError(rules.NOT_ELIGIBLE)
         return doc
+
+    # ── 1''. 관리자: 원문공개 여부를 알 수 없는 요약문의 공개 확인 ─────
+    async def unknown_summaries(self) -> tuple[list[tuple[Document, str | None]], bool]:
+        """(원문공개 칸이 없어 기본 제외되는 공시 요약문과 켠 날짜(없으면 None), 저장 파일이
+        깨졌었나).
+        다른 이유(비공개 표시·internal·미완료·만료)로 빠지는 요약문은 목록에 없다 — 켜도 나오지
+        않으므로."""
+        repo = self.admin_repository
+        if not isinstance(repo, SourceDocumentsPort):
+            return [], False
+        docs = await repo.documents_of(rules.SUMMARY_SOURCE, limit=self.settings.admin_list_limit)
+        items = self.disclosure_ok.load() if self.disclosure_ok is not None else {}
+        broken = bool(getattr(self.disclosure_ok, "broken", False))
+        today = self.today()
+        out = [
+            (doc, items.get(doc.doc_id))
+            for doc in docs
+            if rules.ineligible(doc, today) == "unknown_disclosure"
+        ]
+        out.sort(key=lambda row: (row[1] is None, -(rules.year_of(row[0]) or 0), row[0].title))
+        return out, broken
+
+    async def set_disclosure(self, doc_id: object, on: bool) -> tuple[Document, str | None]:
+        """관리자의 공개 확인 켬/끔 — 원문공개 칸이 없는(그 밖에는 고를 수 있는) 요약문만.
+        저장 파일이 깨졌으면 DisclosureStoreBroken(옮기고 이번 쓰기는 거절)."""
+        ref = str(doc_id or "").strip()
+        repo = self.admin_repository
+        doc = await repo.get_document(ref) if repo is not None and ref else None
+        if self.disclosure_ok is None or doc is None:
+            raise rules.PromoInputError(rules.NOT_UNKNOWN)
+        if rules.ineligible(doc, self.today()) != "unknown_disclosure":
+            raise rules.PromoInputError(rules.NOT_UNKNOWN)
+        day = self.today().isoformat()
+        items = self.disclosure_ok.set(doc.doc_id, on, day)
+        logger.info(
+            "promo.disclosure_ok on=%s count=%d", on, len(items)
+        )  # 번호·제목은 남기지 않는다
+        return doc, items.get(doc.doc_id)
 
     # ── 1'. 과제 폴더 자료 ────────────────────────────────
     def _form_docs(self, owner: str, project_id: str, kind: str) -> list[tuple[Any, Mapping]]:

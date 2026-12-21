@@ -46,6 +46,7 @@ from fastapi import HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from rra.application.ports import DocNotFound, DocUnreadable, ProjectNotFound, ProjectUnreadable
+from rra.application.ports.promo_disclosure import DisclosureStoreBroken
 from rra.application.ports.promo_inputs import OutcomePatentPort, PatentFilingPort
 from rra.application.ports.renderer import RenderRejected
 from rra.application.services.project_manager import DocConflict, DocRejected, ProjectRejected
@@ -87,6 +88,13 @@ class PromoDraftIn(_In):
     source_docs: list[str] | None = Field(default=None, max_length=10)
     kinds: list[str] = Field(max_length=3)
     project_id: str | None = Field(default=None, max_length=40)
+
+
+class PromoDisclosureIn(_In):
+    """관리자 — 원문공개 여부를 알 수 없는 공시 요약문의 공개 확인 켬/끔."""
+
+    doc_id: str = Field(min_length=1, max_length=200)
+    on: bool
 
 
 class PromoConfirmIn(_In):
@@ -234,6 +242,28 @@ def list_row(ctx: Any, doc: Any) -> dict[str, Any]:
     )
 
 
+BROKEN_STORE = (
+    "공개 확인 목록 파일이 깨져 옆으로 옮겼습니다. 목록은 비어 있는 것으로 보고 이번 변경은 하지 "
+    "않았습니다 — 다시 눌러 주십시오."
+)
+
+
+def disclosure_row(ctx: Any, doc: Any, on_since: str | None) -> dict[str, Any]:
+    """관리자 목록 한 줄 — 제목·연도·부서·켬/끔(켠 날짜). `ref` 는 다시 보낼 때만."""
+    row = rules.source_row(doc)
+    return ctx.clean_data(
+        {
+            "ref": {"doc_id": doc.doc_id},
+            "title": row["title"],
+            "year": row["year"],
+            "department": row["department"],
+            "on": on_since is not None,
+            "on_since": on_since,
+            "trust": "untrusted",
+        }
+    )
+
+
 def stage_source_view(ctx: Any, source: Any) -> dict[str, Any]:
     """후보 문서 한 줄 — 종류 이름·제목. `ref` 는 다시 보낼 때만(화면에 그리지 않는다)."""
     return ctx.clean_data(
@@ -305,6 +335,31 @@ def register(app, ctx) -> None:
             "hidden": hidden,
             "hidden_notice": rules.unknown_notice(hidden),
         }
+
+    @app.get(f"{base}/admin/disclosure")
+    async def admin_disclosure(request: Request) -> dict[str, Any]:
+        """관리자 — 원문공개 칸이 없어 종료 단계 목록에서 빠지는 공시 요약문과 공개 확인 켬/끔."""
+        ctx.require_admin(request)
+        rows, broken = await svc.unknown_summaries()
+        return {
+            "rows": [disclosure_row(ctx, doc, since) for doc, since in rows],
+            "count": len(rows),
+            "on_count": sum(1 for _, since in rows if since is not None),
+            "hidden_count": sum(1 for _, since in rows if since is None),
+            "broken_notice": BROKEN_STORE if broken else None,
+        }
+
+    @app.post(f"{base}/admin/disclosure")
+    async def admin_set_disclosure(request: Request, body: PromoDisclosureIn) -> dict[str, Any]:
+        """관리자 — 건별 공개 확인. 켜면 그 요약문이 종료 단계 목록에 나온다(끄면 다시 빠진다)."""
+        ctx.require_admin(request)
+        try:
+            doc, since = await svc.set_disclosure(body.doc_id, body.on)
+        except rules.PromoInputError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except DisclosureStoreBroken:
+            raise HTTPException(409, BROKEN_STORE) from None
+        return {"row": disclosure_row(ctx, doc, since)}
 
     @app.get(f"{base}/stages")
     async def promo_stages(request: Request, project_id: str = "") -> dict[str, Any]:

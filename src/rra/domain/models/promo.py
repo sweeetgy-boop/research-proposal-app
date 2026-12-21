@@ -55,6 +55,8 @@ class PromoSettings(BaseModel):
     # 특허 출원 전 주의일 때 "기술 세부로 보이는 낱말"(방법 칸에만 나오는 낱말)을 몇 개까지
     # 기억하는가
     method_terms_max: int = Field(default=60, ge=0, le=300)
+    # 관리자 화면 "원문공개 여부를 알 수 없는 공시 요약문" 목록에서 살펴보는 요약문 수 상한
+    admin_list_limit: int = Field(default=5000, ge=1, le=20000)
 
 
 class PromoSource(BaseModel):

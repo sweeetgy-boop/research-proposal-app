@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from datetime import date
 from typing import Any
 
@@ -105,8 +105,12 @@ INELIGIBLE_REASONS: tuple[str, ...] = (
 CLOSED_MARK = "비공개"
 
 
-def ineligible(doc: Document | None, today: date) -> str | None:
-    """고를 수 없는 이유(INELIGIBLE_REASONS) — 고를 수 있으면 None."""
+def ineligible(
+    doc: Document | None, today: date, disclosure_ok: Collection[str] = frozenset()
+) -> str | None:
+    """고를 수 없는 이유(INELIGIBLE_REASONS) — 고를 수 있으면 None. `disclosure_ok` = 관리자가
+    "공개 확인"을 켠 요약문 doc_id — 원문공개 칸이 없는 것(`unknown_disclosure`)만 풀어 준다(비공개
+    표시·internal·미완료 등 다른 이유는 그대로)."""
     if doc is None:
         return "missing"
     raw = doc.raw or {}
@@ -127,9 +131,17 @@ def ineligible(doc: Document | None, today: date) -> str | None:
         return "not_completed"
     if doc.project_period is not None and doc.project_period[1] > today:
         return "not_completed"
-    if not (isinstance(status_text, str) and status_text.strip()):
+    if not (isinstance(status_text, str) and status_text.strip()) and doc.doc_id not in (
+        disclosure_ok
+    ):
         return "unknown_disclosure"  # 원문공개 칸이 없다 — 비공개 과제인지 알 수 없어 뺀다
     return None
+
+
+NOT_UNKNOWN = (
+    "원문공개 여부를 알 수 없는 공시 요약문만 공개 확인을 켜고 끌 수 있습니다 — "
+    "비공개 표시·사내 전용·진행 중인 요약문은 켜도 목록에 나오지 않습니다."
+)
 
 
 def unknown_notice(count: int) -> str | None:

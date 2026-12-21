@@ -229,3 +229,28 @@ class FakePromoRepository:
         if doc_id in self._docs:
             return self._docs[doc_id]
         return await self._inner.get_document(doc_id)
+
+    async def documents_of(self, source, *, limit=None):
+        inner = getattr(self._inner, "documents_of", None)
+        found = list(await inner(source, limit=limit)) if inner is not None else []
+        extra = [d for d in self._docs.values() if d.source == source]
+        out = extra + [d for d in found if d.doc_id not in self._docs]
+        return out if limit is None else out[: max(0, int(limit))]
+
+
+class MemoryDisclosureOk:
+    """DisclosureOkPort 가짜 — 메모리(가짜 모드는 데이터 폴더에 쓰지 않는다)."""
+
+    def __init__(self) -> None:
+        self.items: dict[str, str] = {}
+        self.broken = False
+
+    def load(self) -> dict[str, str]:
+        return dict(self.items)
+
+    def set(self, doc_id: str, on: bool, day: str) -> dict[str, str]:
+        if on:
+            self.items.setdefault(doc_id, day)
+        else:
+            self.items.pop(doc_id, None)
+        return dict(self.items)

@@ -80,7 +80,11 @@ def test_paths_and_post_classification(tmp_path):
         ("GET", "/v1/promo/{doc_id}/hwpx"),
         ("GET", "/v1/promo/stages"),
         ("POST", "/v1/promo/{doc_id}/confirm"),
+        ("GET", "/v1/promo/admin/disclosure"),
+        ("POST", "/v1/promo/admin/disclosure"),
     }
+    assert not guest_cap.is_ai_call("POST", "/v1/promo/admin/disclosure")
+    assert not guest_cap.is_ai_call("POST", "/v1/promo/d-aaaaaaaaaaaa/confirm")
     for path in ("/v1/promo/ai/draft", "/v1/promo/d-aaaaaaaaaaaa/ai/redraft"):
         assert guest_cap.is_ai_call("POST", path)
     assert "promo" not in app.state.api_context.daily_job_fns  # 자동으로 모으지 않는다

@@ -508,3 +508,24 @@ def test_common_path_allows_only_numbers_already_in_the_draft():
     assert ok.press.body == ["판독 정확도 92%를 확인하였다."]
     with pytest.raises(R.PromoInputError, match="수치"):
         R.apply_full_content(current, {"press": {"body": ["시험 구간 13곳."]}})
+
+
+# ── 원문공개 칸 없는 요약문의 관리자 공개 확인 (2026-12-21 소유자 결정) ─────
+def test_disclosure_ok_only_releases_unknown_disclosure():
+    unknown = summary(doc_id="alio:own-unknown", raw={"disclosure": None})
+    ok = {"alio:own-unknown"}
+    assert R.ineligible(unknown, TODAY) == "unknown_disclosure"
+    assert R.ineligible(unknown, TODAY, ok) is None  # 켜면 고를 수 있다
+    assert R.ineligible(unknown, TODAY, {"alio:other"}) == "unknown_disclosure"
+    # 켜도 비공개 표시·internal·미완료·만료는 그대로 빠진다
+    closed = summary(doc_id="alio:own-unknown", raw={"disclosure": {"status": "비공개"}})
+    assert R.ineligible(closed, TODAY, ok) == "closed_original"
+    internal = summary(doc_id="alio:own-unknown", visibility="internal", raw={"disclosure": None})
+    assert R.ineligible(internal, TODAY, ok) == "internal"
+    period = (date(2026, 1, 1), date(2027, 1, 1))
+    ongoing = summary(doc_id="alio:own-unknown", project_period=period, raw={"disclosure": None})
+    assert R.ineligible(ongoing, TODAY, ok) == "not_completed"
+    expired = summary(
+        doc_id="alio:own-unknown", valid_until=date(2026, 1, 1), raw={"disclosure": None}
+    )
+    assert R.ineligible(expired, TODAY, ok) == "expired"
