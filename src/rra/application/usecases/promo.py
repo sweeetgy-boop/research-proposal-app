@@ -438,7 +438,7 @@ class PromoDesk:
         basis: str = "summary",
         caution: bool = False,
         method_terms: Sequence[str] = (),
-        source: frozenset[str] = frozenset(),
+        source: stages.StartSource | frozenset[str] = frozenset(),
     ) -> PromoContent:
         """text = 허용 글(사람 줄·이름·연락처를 뺀 자료) — AI 에게 주는 자료도 이것뿐이다."""
         cfg = self.settings
@@ -485,14 +485,9 @@ class PromoDesk:
         )
 
     @staticmethod
-    def _source(gathered: Gathered, *, caution: bool) -> frozenset[str]:
-        """자료 원문 문장(시작 단계 배경 문장 완화용) — 주의면 방법 칸은 뺀다."""
-        return stages.source_sentences(
-            line
-            for item in gathered.items
-            if not (caution and item.role == "method")
-            for line in item.lines
-        )
+    def _source(gathered: Gathered, *, caution: bool) -> stages.StartSource:
+        """자료 원문 문장(칸별) — 시작 단계 문장 완화용. 주의면 방법 칸은 뺀다."""
+        return stages.start_source(gathered.items, caution=caution)
 
     def _prepare_project(
         self, gathered: Gathered, *, caution: bool

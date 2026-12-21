@@ -186,7 +186,56 @@ def source_sentences(texts: Iterable[str]) -> frozenset[str]:
     return frozenset(out)
 
 
-def start_problem(text: str, *, short: bool, source: frozenset[str] = frozenset()) -> str | None:
+# 계획서의 목표·연구내용 칸에 그대로 있는 현재형 계획 서술("~을 개발한다/구축한다/수행한다")과
+# 필요성 칸에
+# 그대로 있는 "~이 필요하다/필요합니다" — 계획서는 앞으로 할 일을 적는 문서라 결과 표현이 아니다
+# (2026-12-21 소유자 결정). 칸이 다르거나 원문에 없으면 남기지 않는다
+_PLAN_ACT_END = re.compile(r"(?:개발|구축|수행)\s*(?:한다|합니다)\s*[.!。]?\s*$")
+_NEED_END = re.compile(r"필요\s*(?:하다|합니다)\s*[.!。]?\s*$")
+# 원문 칸 표 — 서식 항목 key (연구계획서 = 세칙 별지 제3호, 제안서 = 별지 제2호의 대응 칸)
+GOAL_CONTENT_FIELDS: dict[str, frozenset[str]] = {
+    "research_plan": frozenset({"final_goal", "yearly_goals"}),  # 최종목표, 연도별 목표 및 내용
+    "proposal": frozenset({"objective", "method"}),  # 연구목적, 연구 방법 및 주요내용
+}
+NEED_FIELDS: dict[str, frozenset[str]] = {
+    # 1. 연구개발 필요성 (1)~(3)
+    "research_plan": frozenset({"importance_economic", "importance_technical", "importance_other"}),
+    # 2. 연구배경 및 목적(제안사유) — 정책적·기술적 중요도
+    "proposal": frozenset({"policy_importance", "tech_importance"}),
+}
+
+
+@dataclass(frozen=True)
+class StartSource:
+    """시작 홍보 문장 완화에 쓰는 계획서(없으면 제안서) 원문 문장 — 정규화한 꼴(`_sentence_key`).
+    `all` = 어느 칸이든(배경 문장 "~하고 있다"), `goal` = 목표·연구내용 칸, `need` = 필요성 칸."""
+
+    all: frozenset[str] = frozenset()
+    goal: frozenset[str] = frozenset()
+    need: frozenset[str] = frozenset()
+
+
+def start_source(items: Iterable[MaterialItem], *, caution: bool = False) -> StartSource:
+    """자료 칸 → 칸별 원문 문장. 특허 출원 전 주의면 방법 칸은 뺀다(AI 에게도 주지 않는 칸)."""
+    every: list[str] = []
+    goal: list[str] = []
+    need: list[str] = []
+    for item in items:
+        if caution and item.role == "method":
+            continue
+        every.extend(item.lines)
+        if item.key in GOAL_CONTENT_FIELDS.get(item.source, frozenset()):
+            goal.extend(item.lines)
+        if item.key in NEED_FIELDS.get(item.source, frozenset()):
+            need.extend(item.lines)
+    return StartSource(
+        all=source_sentences(every), goal=source_sentences(goal), need=source_sentences(need)
+    )
+
+
+def start_problem(
+    text: str, *, short: bool, source: StartSource | frozenset[str] = StartSource()
+) -> str | None:
     """시작 홍보 문장·칸의 문제(이유 코드) — 없으면 None. `short` = 제목·부제·장면·자막 같은 짧은 칸
     (명사형 허용). 서술 문장(본문·내레이션)은 끝맺음이 계획·목표 꼴이어야 한다 — 다만 계획서 원문에
     그대로 있는(`source`, 정규화 뒤 같은 문장) 배경 문장("~하고 있다"·"~한 실정이다")은 남긴다
@@ -204,8 +253,14 @@ def start_problem(text: str, *, short: bool, source: frozenset[str] = frozenset(
     ):
         return DROP_RESULT
     if not short and not _PLAN_END.search(flat):
-        if _BACKGROUND_END.search(flat) and _sentence_key(flat) in source:
+        src = source if isinstance(source, StartSource) else StartSource(all=frozenset(source))
+        key = _sentence_key(flat)
+        if _BACKGROUND_END.search(flat) and key in src.all:
             return None
+        if _PLAN_ACT_END.search(flat) and key in src.goal:
+            return None  # 목표·연구내용 칸 원문의 "~을 개발한다/구축한다/수행한다"
+        if _NEED_END.search(flat) and key in src.need:
+            return None  # 필요성 칸 원문의 "~이 필요하다/필요합니다"
         return DROP_NOT_PLAN
     return None
 
@@ -413,6 +468,7 @@ class MaterialItem:
     role: Role
     text: str
     lines: tuple[str, ...] = ()  # 칸의 원문 줄(문단·표 칸 하나씩) — 배경 문장 대조에 쓴다
+    key: str = ""  # 서식 항목 key — 어느 칸의 원문인지(목표·내용·필요성 칸 대조)
 
 
 def _lines(section: FormSection, value: Any, column: str | None) -> list[str]:
@@ -445,7 +501,9 @@ def material_items(source: str, spec: FormSpec, values: Mapping[str, Any]) -> li
         if section is None:
             continue
         lines = [_one_line(x) for x in _lines(section, values.get(ref.key), ref.column)]
-        text = " ".join(x for x in lines if x)
+        # 줄마다 한 문장으로 — 마침표 없는 명사형 줄("운전 기준 마련")이 다음 줄과 한 문장으로 붙지
+        # 않게
+        text = " ".join(x if x.endswith((".", "!", "?", "。")) else f"{x}." for x in lines if x)
         if not text:
             continue
         title = section.title
@@ -459,6 +517,7 @@ def material_items(source: str, spec: FormSpec, values: Mapping[str, Any]) -> li
                 role=ref.role,
                 text=text,
                 lines=tuple(x for x in lines if x),
+                key=ref.key,
             )
         )
     return out

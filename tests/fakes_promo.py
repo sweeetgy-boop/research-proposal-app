@@ -224,3 +224,35 @@ REPORT_VALUES: dict[str, Any] = {
     "results": ["시험 구간 12곳에서 판독 결과를 사람의 점검 결과와 견주었다."],
     "lead": "홍길동",
 }
+
+
+class CopyPlanLLM:
+    """시험 대역 — 프롬프트의 과제 문서 구획("[연구계획서 · 칸] 글" 줄)의 문장을 **그대로 옮겨**
+    보도자료를
+    쓴다(시작 단계 문장 기준이 계획서의 목표·필요성을 남기는지 보려는 것). 제목은 고정 글, 부제는
+    최종목표
+    칸의 첫 문장. 기간 칸은 옮기지 않는다."""
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    async def complete(self, prompt, *, system=None, max_tokens=None, json_mode=False) -> str:
+        import json
+        import re
+
+        self.calls.append(prompt)
+        block = re.search(r'<doc basis="[a-z]+">\n(.*?)\n</doc>', prompt or "", re.S)
+        body: list[str] = []
+        subtitle = ""
+        for line in (block.group(1) if block else "").splitlines():
+            m = re.match(r"^\[[^·\]]*·\s*([^\]]*)\]\s*(.+)$", line.strip())
+            if not m or m.group(1).startswith("연구기간"):
+                continue
+            parts = [p.strip() for p in re.split(r"(?<=[.!?])\s+", m.group(2)) if p.strip()]
+            if m.group(1) == "최종목표" and parts and not subtitle:
+                subtitle = parts[0].rstrip(".")
+            body.extend(parts)
+        return json.dumps(
+            {"press": {"title": "연구과제 착수 소개", "subtitle": subtitle, "body": body}},
+            ensure_ascii=False,
+        )

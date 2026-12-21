@@ -466,7 +466,7 @@ def stage_drop_reason(
     *,
     short: bool,
     method_terms: Sequence[str] = (),
-    source: frozenset[str] = frozenset(),
+    source: stages.StartSource | frozenset[str] = frozenset(),
 ) -> str | None:
     """공통 검증(`drop_reason`) 다음의 단계 규칙 — 시작은 계획 꼴만·결과 표현 없음, 중간은 "최종
     성과"처럼 읽히는 표현 없음, 특허 출원 전 주의면 방법 칸에만 나오는 낱말 없음."""
@@ -491,7 +491,7 @@ class _Checker:
         *,
         stage: str = "final",
         method_terms: Sequence[str] = (),
-        source: frozenset[str] = frozenset(),
+        source: stages.StartSource | frozenset[str] = frozenset(),
     ):
         self.source = source  # 계획서 원문 문장(시작 단계 배경 문장 완화)
         self.allowed = allowed
@@ -548,7 +548,7 @@ def build_drafts(
     *,
     stage: str = "final",
     method_terms: Sequence[str] = (),
-    source: frozenset[str] = frozenset(),
+    source: stages.StartSource | frozenset[str] = frozenset(),
 ) -> tuple[dict[str, Any], DropCounts]:
     """AI JSON → 고른 갈래의 초안(검증을 지난 것만) + 버린 수. `method_terms` 는 특허 출원 전
     주의일 때만(그 낱말이 든 문장·칸은 버린다)."""
