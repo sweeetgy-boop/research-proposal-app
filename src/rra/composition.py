@@ -4554,6 +4554,8 @@ _FEATURE_BACKUP_DIRS: dict[str, tuple[str, str]] = {
     "feedback": ("feedback", "@feedback.REPORTS_DIR"),
     "deadlines": ("deadlines", ""),  # 기한 알림 보낸 기록 (ADR 0096)
     "shares": ("shares", ""),  # 공유 목록·의견 (ADR 0103)
+    "patents": ("patents", "filing"),  # 특허 출원 완료 표시 (ADR 0104 덧붙임)
+    "promo": ("promo", ""),  # 원문공개 확인 목록 (ADR 0106 덧붙임)
 }
 
 

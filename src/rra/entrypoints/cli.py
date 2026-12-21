@@ -795,6 +795,8 @@ _FEATURE_ARCHIVE_LABELS = {
     "feedback": "오류·건의 접수",
     "deadlines": "기한 알림 기록",
     "shares": "공유·의견",
+    "patents": "특허 출원 표시",
+    "promo": "원문공개 확인",
 }
 
 
