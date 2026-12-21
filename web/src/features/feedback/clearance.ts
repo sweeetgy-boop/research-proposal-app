@@ -2,14 +2,17 @@
  *  막대 이름을 알지 않는다 — 단추 자리의 세로줄을 아래에서부터 짚어 보며 `position: fixed|sticky` 인 것이 덮고 있는
  *  동안 올라간다(앞으로 생길 막대도 피한다). 좁은 화면(360px)에서도 같은 방식이다.
  *
- *  스크롤이 멈춘 뒤(`restSpot`)에는 본문의 조작 요소(입력 칸·글 칸 크기 조절 모서리·단추·링크·고르기 칸)도 피한다 —
- *  단추 폭 전체(왼쪽·가운데·오른쪽 세로줄)를 짚는다. 스크롤하는 동안은 이 계산을 하지 않는다(단추가 따라 뛰지 않게). */
+ *  스크롤이 멈춘 뒤(`restBottom`)에는 본문의 조작 요소(입력 칸·글 칸 크기 조절 모서리·단추·링크·고르기 칸)도 피한
+ *  빈자리를 찾는다 — 단추 폭 전체(왼쪽·가운데·오른쪽 세로줄)를 짚되, 기본 자리(막대 위)에서 위로 `REST_RANGE` 안에서만.
+ *  거기에 빈자리가 없으면 기본 자리에 그대로 둔다(숨기지 않는다 — 조작 요소의 오른쪽 끝 몇 px 를 가릴 수 있고, 같은 일은
+ *  메뉴의 "오류·건의"로도 된다). 스크롤하는 동안은 이 계산을 하지 않는다(단추가 따라 뛰지 않게). */
 
 export const BASE_GAP = 16; // 막대가 없을 때 화면 아래에서 띄우는 거리(px)
 export const BAR_GAP = 8; // 막대 위에 띄우는 거리
 const STEP = 6; // 짚는 간격
 const MAX_RATIO = 0.6; // 화면 높이의 이만큼 위로는 올리지 않는다(덮개가 화면 전체면 기본 자리)
-const CONTROL_RATIO = 0.5; // 본문 조작 요소를 피해 올라가는 한도 — 화면 아래쪽 절반
+/** 본문 조작 요소를 피해 기본 자리에서 위로 옮기는 한도(px) — 멀리 뛰어다니지 않게 */
+export const REST_RANGE = 160;
 /** 본문의 조작 요소 — 단추가 덮으면 누르거나 쓸 수 없다 */
 export const CONTROL_SELECTOR =
   "button, a[href], input:not([type=hidden]), textarea, select, summary, [role=button], [role=link], [role=tab], [role=checkbox], [role=radio], [role=switch], [role=combobox], [contenteditable=true]";
@@ -58,29 +61,29 @@ export function clearBottom(own: Element | null, x: number, probe?: Probe): numb
   }
 }
 
-/** 스크롤이 멈춘 뒤의 자리 */
-export interface RestSpot {
-  bottom: number;
-  /** 화면 아래쪽 절반에 빈자리가 없다(글 칸이 촘촘한 화면) — 단추를 오른쪽 끝으로 밀어 가장자리만 보인다 */
-  tucked: boolean;
-}
-
-/** 막대와 본문 조작 요소를 함께 피한 자리. `columns` = 단추 폭의 세로줄(왼쪽·가운데·오른쪽).
- *  빈자리가 없으면 막대만 피한 자리에서 `tucked` — 밀려난 단추는 본문 여백(16px) 안에만 보여 조작 요소를 가리지 않는다. */
-export function restSpot(own: Element | null, x: number, columns: readonly number[], probe?: Probe): RestSpot {
+/** 스크롤이 멈춘 뒤의 자리 — 막대와 본문 조작 요소를 함께 피한 아래 여백. `columns` = 단추 폭의 세로줄(왼쪽·가운데·
+ *  오른쪽). 기본 자리(막대만 피한 자리)에서 위로 `REST_RANGE` 안에 빈자리가 없으면 기본 자리. */
+export function restBottom(own: Element | null, x: number, columns: readonly number[], probe?: Probe): number {
   const find = finder(probe);
-  if (!find) return { bottom: BASE_GAP, tucked: false };
+  if (!find) return BASE_GAP;
   try {
     const bars = scan(own, x, find, null) ?? BASE_GAP;
-    const both = scan(own, x, find, columns.length ? columns : [x]);
-    return both === null ? { bottom: bars, tucked: true } : { bottom: both, tucked: false };
+    const top = window.innerHeight - (bars + REST_RANGE - BAR_GAP); // 빈자리의 아래 끝이 이보다 아래여야 한다
+    return scan(own, x, find, columns.length ? columns : [x], top) ?? bars;
   } catch {
-    return { bottom: BASE_GAP, tucked: false };
+    return BASE_GAP;
   }
 }
 
-/** 아래에서부터 짚어 단추가 들어갈 첫 빈자리. `columns` 를 주면 그 세로줄의 조작 요소도 덮개로 보고, 빈자리가 없으면 null */
-function scan(own: Element | null, x: number, find: Probe, columns: readonly number[] | null): number | null {
+/** 아래에서부터 짚어 단추가 들어갈 첫 빈자리. `columns` 를 주면 그 세로줄의 조작 요소도 덮개로 보고, `highest`(빈자리 아래
+ *  끝이 올라갈 수 있는 화면 y) 안에 빈자리가 없으면 null */
+function scan(
+  own: Element | null,
+  x: number,
+  find: Probe,
+  columns: readonly number[] | null,
+  highest = -Infinity,
+): number | null {
   const height = window.innerHeight;
   const cache = new Map<Element, boolean>();
   const bar = (y: number) => find(x, y).some((el) => pinned(el, own, cache));
@@ -89,7 +92,7 @@ function scan(own: Element | null, x: number, find: Probe, columns: readonly num
     : bar;
   const box = own?.getBoundingClientRect();
   const need = (box && box.height > 0 ? box.height : 40) + BASE_GAP; // 단추 높이 + 위아래 여유
-  const limit = height * (1 - (columns ? CONTROL_RATIO : MAX_RATIO));
+  const limit = Math.max(height * (1 - MAX_RATIO), highest);
   // 아래에서부터 — 덮인 곳은 건너뛰고, 단추가 들어갈 만큼 비어 있는 첫 자리를 찾는다
   // (막대와 그 위 알림 쪽지 사이의 좁은 틈에는 들어가지 않는다)
   let y = height - 2;
