@@ -789,8 +789,13 @@ def _refresh_idf(settings) -> None:
         _eprint(f"IDF 표 갱신 건너뜀: {type(exc).__name__}")
 
 
-# 기능 데이터 묶음(ADR 0102) 출력 이름 — 모르는 이름은 그대로
-_FEATURE_ARCHIVE_LABELS = {"feedback": "오류·건의 접수", "deadlines": "기한 알림 기록"}
+# 기능 데이터 묶음(ADR 0102) 출력 이름 — 묶음(`composition._FEATURE_BACKUP_DIRS`)이 늘면 여기에도
+# 더한다(시험 `test_cli_db_restore` 가 빠진 이름을 잡는다). 모르는 이름은 그대로 찍힌다.
+_FEATURE_ARCHIVE_LABELS = {
+    "feedback": "오류·건의 접수",
+    "deadlines": "기한 알림 기록",
+    "shares": "공유·의견",
+}
 
 
 def _print_feature_archives(features: dict[str, dict[str, int]]) -> None:

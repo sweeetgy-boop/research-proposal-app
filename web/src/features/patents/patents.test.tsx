@@ -177,7 +177,9 @@ describe("순수 규칙", () => {
     const ind = { kind: "independent" as const, refers: "", text: "가" };
     expect(specProblem([{ sign: "가", name: "x" }], [ind])).toMatch("부호는");
     expect(specProblem([], [{ kind: "dependent", refers: "1", text: "가" }])).toMatch("독립항");
-    expect(specProblem([], [ind, { kind: "dependent", refers: "2", text: "나" }])).toMatch("청구항 2");
+    expect(specProblem([], [ind, { kind: "dependent", refers: "2", text: "나" }])).toMatch("청구항 2번을 확인해 주십시오");
+    // 숫자 뒤 조사는 숫자 읽기에 맞지 않을 수 있어 "n번을" 꼴로만 쓴다
+    expect(specProblem([], [ind, { kind: "dependent", refers: "2", text: "나" }])).not.toMatch(/\d(을|를|이|가)\s/);
     expect(specProblem([{ sign: "", name: "" }], [ind, { kind: "dependent", refers: "1", text: "나" }])).toBeNull();
     expect(specDraft({ solution: "가\n나" }, [{ sign: " 10 ", name: "본체" }, { sign: "", name: "" }], [ind])).toEqual({
       sections: { solution: ["가", "나"] },

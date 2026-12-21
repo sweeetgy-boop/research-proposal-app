@@ -14,7 +14,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from rra.domain.models.project import DocKind
+from rra.domain.models.project import DOC_KIND_LABEL, DocKind
 
 PRIOR_ART_KIND = DocKind.PRIOR_ART.value
 DISCLOSURE_KIND = DocKind.INVENTION_DISCLOSURE.value
@@ -26,11 +26,8 @@ NEXT_KIND: dict[str, str | None] = {
     DISCLOSURE_KIND: SPEC_KIND,
     SPEC_KIND: None,
 }
-KIND_NAMES: dict[str, str] = {
-    PRIOR_ART_KIND: "선행기술 조사서",
-    DISCLOSURE_KIND: "직무발명 신고서 초안",
-    SPEC_KIND: "특허 명세서·청구항 초안",
-}
+# 화면 이름은 공용 표(`project.DOC_KIND_LABEL`) 한 곳에서 — 과제 폴더·공유·사용 실적과 같은 이름
+KIND_NAMES: dict[str, str] = {kind: DOC_KIND_LABEL[kind] for kind in DOC_KINDS}
 STEP_NO: dict[str, int] = {PRIOR_ART_KIND: 1, DISCLOSURE_KIND: 2, SPEC_KIND: 3}
 
 REVIEW_BANNER = "변리사 검토용 초안 — 출원 서류로 바로 쓰지 마십시오"

@@ -75,7 +75,7 @@ FEATURES: tuple[tuple[str, str, str, str | None], ...] = (
     ("refine", "문서 다듬기", "docs", "refine"),
     ("trends", "연구동향보고서", "docs", "trends"),
     ("patents", "특허 문서", "docs", "patents"),
-    ("slides", "발표자료", "docs", "slides"),
+    ("slides", "보고회 발표자료", "docs", "slides"),
     ("promo", "성과 홍보문", "docs", "promo"),
     ("report", "보고서", "docs", None),  # 만드는 기능이 따로 없다 — 늘 센다
 )

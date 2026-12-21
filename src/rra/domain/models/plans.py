@@ -56,6 +56,18 @@ EVAL_ITEMS: tuple[tuple[str, str, int, tuple[str, ...]], ...] = (
     ("budget", "연구 개발비", 10, ("budget_total", "budget_year")),
 )
 EVAL_KEYS: tuple[str, ...] = tuple(k for k, *_ in EVAL_ITEMS)
+# 빈칸 판정에 세지 않는 칸 — 그 칸만 차 있어서는 점수 대상이 아니다(근거로 가리킬 수는 있다).
+# 연구기간은 과제 날짜로 앱이 채우는 칸이고, 날짜 범위로는 "연구추진계획이 적정한가"를 볼 수 없다
+# (연구추진 계획은 추진일정·추진경과 가운데 하나가 차 있어야 점수 대상 — 메인 결정 2026-12-21).
+EVAL_FILL_EXCLUDED: dict[str, tuple[str, ...]] = {"plan": ("period",)}
+
+
+def eval_fill_keys(key: str, related: tuple[str, ...]) -> tuple[str, ...]:
+    """그 평가 항목의 빈칸 판정에 세는 연구계획서 칸."""
+    skip = EVAL_FILL_EXCLUDED.get(key, ())
+    return tuple(k for k in related if k not in skip)
+
+
 MAX_BUDGET_ROWS = 30  # 연구개발비 표 한 개의 행 수 상한 기본값
 MIN_SCORE = 1  # 서식 눈금의 맨 아래(부적합 1점)
 # 규정의 선정 기준 — 화면에 "참고" 문구로만 보인다(앱이 선정·보류를 판정하지 않는다)
@@ -218,6 +230,7 @@ class PlanInfo(_Model):
     notices: list[str] = Field(default_factory=list)
     drafted: list[str] = Field(default_factory=list)  # AI 초안이 들어간 항목 key
     carried: list[str] = Field(default_factory=list)  # 제안서에서 옮긴 항목 key
+    from_project: list[str] = Field(default_factory=list)  # 과제 날짜에서 앱이 채운 항목 key
 
 
 # ── 평가 기준 자가 점검 ──────────────────────────────────────

@@ -1762,7 +1762,7 @@ DocumentTables=DB 본문) → `usecases/extract_facts.ExtractTableFacts` → `Ta
 - **포트·서비스** `ports/feedback_store.FeedbackStorePort`, `services/feedback_desk.FeedbackDesk`(`submit`·`reports`·`totals`·`set_status`·`count`, 모두 async). 접수마다 관리자 알림 `Notification(audience="admin", kind="feedback")` — 1분 1통·실패 기록·1회 재시도는 알림 포트(§4.34). 알림이 실패해도 접수는 201. AI 없음.
 - **저장** `data/feedback/reports/reports.jsonl`(700/600, 하위 폴더만 — 선택 기록 파일과 섞이지 않음) — `adapters/feedback/file_store.FileFeedbackStore`, 가짜 `adapters/fake/feedback.MemoryFeedbackStore`. 사번·이름·주소·제안서 제목·번호·본문·첨부는 어떤 칸에도 없다.
 - **REST** `POST /v1/feedback`(로그인한 누구나, 422·429 + `Retry-After`), 관리자 토큰만 `GET /v1/admin/feedback`·`POST /v1/admin/feedback/{id}/status`·`GET /v1/admin/feedback/summary`(사용 실적이 쓴다). 관리자 화면 틀이 꺼지면 접수만 산다.
-- **웹** `web/src/features/feedback/` — `globalButtons`(오른쪽 아래, `clearance.ts` 로 고정 막대 위로 비킴), 메뉴 공통 자리 `feedback` "오류·건의", 관리자 탭 "오류·건의"([확인함으로]·[처리함으로]). 화면 이름은 `screenName.ts`(경로 표시 칸, 제목 칸 제외).
+- **웹** `web/src/features/feedback/` — `globalButtons`(오른쪽 아래, `clearance.ts` 로 고정 막대 위로 비킴 — 스크롤이 멈추면 그 위 160px 안에서 본문 조작 요소도 피하고, 빈자리가 없으면 막대 위 기본 자리, ADR 0098 덧붙임), 메뉴 공통 자리 `feedback` "오류·건의", 관리자 탭 "오류·건의"([확인함으로]·[처리함으로]). 화면 이름은 `screenName.ts`(경로 표시 칸, 제목 칸 제외).
 
 ### 4.40 문서 다듬기·지어낸 주장 검사 공용 규칙 (2026-12-20, ADR 0099)
 

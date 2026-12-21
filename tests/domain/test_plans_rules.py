@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -434,3 +435,55 @@ def test_self_eval_reason_with_invented_org_has_no_score(plan_spec, proposal_spe
     rows, dropped = rules.parse_self_eval(data, plan_spec=plan_spec, grounds=g)
     by = {r.key: r for r in rows}
     assert by["title"].score is None and by["effect"].score == 7 and dropped == 1
+
+
+@pytest.mark.parametrize(
+    ("start", "due", "expected"),
+    [
+        (date(2027, 1, 1), date(2028, 12, 31), "2027.01.01 ~ 2028.12.31"),
+        (date(2027, 3, 2), date(2027, 3, 2), "2027.03.02 ~ 2027.03.02"),
+        (date(2027, 3, 2), date(2027, 3, 1), ""),  # 순서가 거꾸로면 짐작하지 않는다
+        (None, date(2027, 12, 31), ""),
+        (date(2027, 1, 1), None, ""),
+        (None, None, ""),
+    ],
+)
+def test_period_text_from_project_dates(start, due, expected):
+    assert rules.period_text(start, due) == expected
+
+
+def test_period_alone_does_not_make_the_plan_item_scorable(plan_spec):
+    """연구추진 계획 — 앱이 채운 연구기간만 있으면 빈칸 + 권고, 추진일정·공정이 있으면 점수 대상."""
+    keys = frozenset(plan_spec.keys())
+
+    def row(filled):
+        return rules.empty_eval_row(plan_spec, rules.Grounds(keys, frozenset(filled), {}), "plan")
+
+    only_period = row({"period"})
+    assert only_period.empty is True and any("비어 있어" in a for a in only_period.advice)
+    assert "연구기간" not in " ".join(only_period.advice)
+    for filled in ({"period", "schedule"}, {"progress"}):
+        assert row(filled).empty is False and row(filled).advice == []
+    # 다른 항목의 빈칸 판정은 그대로
+    assert (
+        rules.empty_eval_row(
+            plan_spec, rules.Grounds(keys, frozenset({"project_title"}), {}), "title"
+        ).empty
+        is False
+    )
+
+
+def test_plan_content_drops_the_app_filled_mark_when_period_differs(plan_spec):
+    base = {
+        "values": {"period": "2027.01.01 ~ 2027.12.31"},
+        "plan": {"from_project": ["period"]},
+    }
+    keep = rules.plan_content(plan_spec, base, {}, {}, project_period="2027.01.01 ~ 2027.12.31")
+    assert keep["plan"]["from_project"] == ["period"]
+    edited = {"period": "2027.02.01 ~ 2027.12.31"}
+    gone = rules.plan_content(plan_spec, base, edited, {}, project_period="2027.01.01 ~ 2027.12.31")
+    assert gone["plan"]["from_project"] == []
+    # 과제 날짜를 모르면(빈칸) 표시를 남기지 않는다, 과제 날짜를 주지 않는 만들기 경로는 그대로
+    unknown = rules.plan_content(plan_spec, base, {}, {}, project_period="")
+    assert unknown["plan"]["from_project"] == []
+    assert rules.plan_content(plan_spec, base, edited, {})["plan"]["from_project"] == ["period"]

@@ -27,7 +27,7 @@ import zipfile
 from collections.abc import Sequence
 from datetime import UTC, datetime
 
-from rra.application.ports.slides_renderer import SlidesRenderFailed
+from rra.application.ports.slides_renderer import SlidesRendererUnavailable, SlidesRenderFailed
 from rra.domain.models.slides import DeckSlide, DeckText
 
 logger = logging.getLogger("rra.slides")
@@ -289,8 +289,8 @@ class PptxSlidesRenderer:
         try:
             from pptx import Presentation
             from pptx.util import Inches
-        except ImportError as exc:  # 운영 설치 묶음에 python-pptx 가 없다
-            raise SlidesRenderFailed("python-pptx 가 설치되어 있지 않습니다.") from exc
+        except ImportError:  # 운영 설치 묶음에 python-pptx 가 없다 — 다시 시도해도 안 된다
+            raise SlidesRendererUnavailable("python-pptx 가 설치되어 있지 않습니다.") from None
         try:
             prs = Presentation()
             prs.slide_width = Inches(13.333)

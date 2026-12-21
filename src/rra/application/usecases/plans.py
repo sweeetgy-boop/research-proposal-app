@@ -213,6 +213,17 @@ class PlanDesk:
         proposal = dict(parsed.values)
         values, carried = rules.carry(self.plan_spec, proposal)
         notices: list[str] = [NOTICE_SIGN]
+        start, due = getattr(project, "started_on", None), getattr(project, "due_on", None)
+        from_project: list[str] = []
+        period = rules.period_text(start, due)
+        period_section = self.plan_spec.section(rules.PERIOD_KEY)
+        if (
+            period
+            and period_section is not None
+            and form_rules.is_empty(period_section, values.get(rules.PERIOD_KEY))
+        ):
+            values[rules.PERIOD_KEY] = period
+            from_project.append(rules.PERIOD_KEY)
 
         rows, weak, status = await self.overlap_rows(req, principal)
         if status == "failed":
@@ -249,7 +260,6 @@ class PlanDesk:
             section = self.plan_spec.section(key)
             if section is not None and form_rules.is_empty(section, values[key]):
                 notices.append(rules.COOPERATION_HINT)
-        start, due = getattr(project, "started_on", None), getattr(project, "due_on", None)
         months = pb.first_year_months(start, due)  # 총괄표·당해연도 금액은 1차년도 기준
         if start is not None and due is not None and months is None:
             notices.append(pb.MONTHS_HINT)
@@ -275,6 +285,7 @@ class PlanDesk:
             notices=notices,
             drafted=drafted,
             carried=carried,
+            from_project=from_project,
         )
         base = {
             "values": values,
@@ -393,6 +404,20 @@ class PlanDesk:
                 "eval": result.model_dump(mode="json"),
                 "source": {"origin": "plan", "doc_id": plan_doc.id, "version": plan_doc.version},
             },
+        )
+
+    def project_period(self, doc: WorkDoc) -> str:
+        """그 문서가 달린 과제의 지금 날짜로 쓴 연구기간(`rules.period_text`). 과제를 못 읽으면
+        빈칸 — 저장 규칙은 그때 '앱이 채운 칸' 표시를 지운다(표시를 남기는 쪽으로 틀리지 않게)."""
+        if not doc.project_id:
+            return ""
+        try:
+            project = self.projects.get_project(doc.user, doc.project_id)
+        except Exception as exc:  # noqa: BLE001 — 표시 하나를 정하는 읽기, 저장을 막지 않는다
+            logger.warning("plans.project_period_unreadable error=%s", type(exc).__name__)
+            return ""
+        return rules.period_text(
+            getattr(project, "started_on", None), getattr(project, "due_on", None)
         )
 
     def list_docs(self, owner: str) -> list[WorkDoc]:

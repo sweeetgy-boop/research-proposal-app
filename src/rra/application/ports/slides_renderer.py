@@ -19,6 +19,11 @@ class SlidesRenderFailed(RenderRejected):
     """파일을 만들지 못했다 — 메시지에 문서 내용을 넣지 않는다."""
 
 
+class SlidesRendererUnavailable(SlidesRenderFailed):
+    """파일 기능 자체가 준비되지 않았다(설치 묶음에 라이브러리가 없다) — 다시 시도해도 안 된다.
+    REST 는 503 + 관리자에게 알리라는 문구(`SlidesRenderFailed` 의 409 "잠시 뒤 다시"와 다르다)."""
+
+
 @runtime_checkable
 class SlidesRendererPort(Protocol):
     def render(self, deck: DeckText) -> bytes: ...

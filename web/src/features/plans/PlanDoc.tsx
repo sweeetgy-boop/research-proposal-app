@@ -208,13 +208,19 @@ function PlanView({ doc, sections }: { doc: PlanDocOut; sections: FormSectionOut
               const id = `plan-${s.key}`;
               const text = s.key in edits ? (edits[s.key] ?? "") : toText(values[s.key]);
               const onChange = (next: string) => setEdits((p) => ({ ...p, [s.key]: next }));
+              const fromProject = plan?.from_project?.includes(s.key) ?? false;
               return (
                 <div key={s.key} className="space-y-1.5">
                   <Label htmlFor={id}>{s.title}</Label>
+                  {fromProject && (
+                    <p id={`${id}-from-project`} className="text-xs text-muted-foreground" data-testid={`from-project-${s.key}`}>
+                      과제의 착수일·완료예정일로 앱이 채운 칸 — 고칠 수 있습니다
+                    </p>
+                  )}
                   {s.kind === "text" ? (
-                    <Input id={id} value={text} maxLength={500} onChange={(e) => onChange(e.target.value)} />
+                    <Input id={id} value={text} maxLength={500} aria-describedby={fromProject ? `${id}-from-project` : undefined} onChange={(e) => onChange(e.target.value)} />
                   ) : (
-                    <Textarea id={id} value={text} rows={Math.min(8, Math.max(2, text.split("\n").length + 1))} maxLength={MAX_CELL_CHARS} onChange={(e) => onChange(e.target.value)} />
+                    <Textarea id={id} value={text} rows={Math.min(8, Math.max(2, text.split("\n").length + 1))} maxLength={MAX_CELL_CHARS} aria-describedby={fromProject ? `${id}-from-project` : undefined} onChange={(e) => onChange(e.target.value)} />
                   )}
                 </div>
               );

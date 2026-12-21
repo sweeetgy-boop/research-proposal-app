@@ -64,7 +64,10 @@ def register(app, ctx) -> None:
         "plans",
         PLAN_KIND,
         lambda doc, content, who: guard_rules.guard_plan(
-            desk.plan_spec, doc.content if doc is not None else None, content
+            desk.plan_spec,
+            doc.content if doc is not None else None,
+            content,
+            project_period=desk.project_period(doc) if doc is not None else None,
         ),
     )
     ctx.add_doc_guard(

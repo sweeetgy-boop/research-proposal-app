@@ -234,3 +234,40 @@ def test_table_only_slide_and_wide_table_and_empty_deck():
     assert len(grid[0]) == 16  # 열이 너무 많으면 앞 16열만
     empty = DECK.model_copy(update={"slides": ()})
     assert len(Presentation(io.BytesIO(PptxSlidesRenderer().render(empty))).slides) == 1
+
+
+def test_missing_library_is_unavailable_not_a_retryable_failure(monkeypatch):
+    """설치 묶음에 python-pptx 가 없으면 '다시 시도'가 아니라 '준비되지 않음'(REST 503)."""
+    import sys
+
+    from rra.application.ports.slides_renderer import (
+        SlidesRendererUnavailable,
+        SlidesRenderFailed,
+    )
+
+    monkeypatch.setitem(sys.modules, "pptx", None)  # import pptx → ImportError
+    try:
+        PptxSlidesRenderer().render(DECK)
+    except SlidesRendererUnavailable as exc:
+        assert isinstance(exc, SlidesRenderFailed)  # 옛 처리(409)를 쓰는 곳도 그대로 잡힌다
+        assert exc.__cause__ is None
+    else:  # pragma: no cover
+        raise AssertionError("SlidesRendererUnavailable 이 나야 한다")
+
+
+def test_other_render_errors_stay_retryable(monkeypatch):
+    from rra.application.ports.slides_renderer import (
+        SlidesRendererUnavailable,
+        SlidesRenderFailed,
+    )
+
+    def broken(self, prs, deck):
+        raise RuntimeError("그리다 실패")
+
+    monkeypatch.setattr(PptxSlidesRenderer, "_cover", broken)
+    try:
+        PptxSlidesRenderer().render(DECK)
+    except SlidesRenderFailed as exc:
+        assert not isinstance(exc, SlidesRendererUnavailable)
+    else:  # pragma: no cover
+        raise AssertionError("SlidesRenderFailed 가 나야 한다")

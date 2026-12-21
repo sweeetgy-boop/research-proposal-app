@@ -10,7 +10,7 @@ import { LoginDialogProvider } from "@/features/auth/LoginDialog";
 import { feature as adminFeature } from "@/features/admin/feature";
 import { expectNoA11yViolations, mockFetch, problem, renderWithProviders } from "@/test/utils";
 import type { FeedbackList, FeedbackRow } from "./api";
-import { BASE_GAP, BAR_GAP, clearBottom } from "./clearance";
+import { BASE_GAP, BAR_GAP, clearBottom, REST_RANGE, restBottom } from "./clearance";
 import { feature } from "./feature";
 import FeedbackButton from "./FeedbackButton";
 import { DONE_TEXT, PRIVACY_NOTE } from "./FeedbackDialog";
@@ -101,6 +101,56 @@ describe("단추 자리 — 아래에 붙은 막대 위로", () => {
         throw new Error("짚을 수 없음");
       }),
     ).toBe(BASE_GAP);
+  });
+});
+
+describe("단추 자리 — 멈춘 뒤에는 가까운 범위에서 본문 조작 요소도 피한다 (좁은 화면 360px)", () => {
+  const bar = document.createElement("div");
+  const plain = document.createElement("div");
+  const area = document.createElement("textarea");
+  const link = document.createElement("a");
+  beforeAll(() => {
+    bar.style.position = "fixed";
+    link.href = "/x";
+    document.body.append(bar, plain, area, link);
+  });
+  const COLS = [310, 328, 346]; // 단추의 왼쪽·가운데·오른쪽 세로줄
+
+  it("글 칸(크기 조절 모서리)이 단추 자리에 있으면 그 위의 빈자리로 — 기본 자리에서 REST_RANGE 안", () => {
+    const height = window.innerHeight;
+    // 아래 60px 막대, 그 위 60~160px 글 칸
+    const probe = (_x: number, y: number) => (y > height - 60 ? [bar] : y > height - 160 ? [area, plain] : [plain]);
+    const base = clearBottom(null, 328, probe); // 막대만 볼 때(스크롤하는 동안·기본 자리)
+    expect(base).toBeLessThan(160);
+    const rest = restBottom(null, 328, COLS, probe);
+    expect(rest).toBeGreaterThanOrEqual(160 + BAR_GAP);
+    expect(rest - base).toBeLessThanOrEqual(REST_RANGE);
+  });
+
+  it("가운데가 아니라 단추 가장자리만 걸치는 조작 요소도 본다", () => {
+    const height = window.innerHeight;
+    const probe = (x: number, y: number) => (x <= 312 && y > height - 100 ? [link] : [plain]);
+    expect(restBottom(null, 328, COLS, probe)).toBeGreaterThanOrEqual(100 + BAR_GAP);
+    expect(restBottom(null, 328, [328], probe)).toBe(BASE_GAP);
+  });
+
+  it("한정 범위 안에 빈자리가 없으면 기본 자리 그대로 — 숨기거나 멀리 옮기지 않는다", () => {
+    const height = window.innerHeight;
+    // 막대 위 300px 가 글 칸으로 차 있다(그 위에는 빈자리가 있어도 범위 밖)
+    const probe = (_x: number, y: number) => (y > height - 60 ? [bar] : y > height - 360 ? [area] : [plain]);
+    expect(restBottom(null, 328, COLS, probe)).toBe(clearBottom(null, 328, probe));
+    // 전부 글 칸이어도 기본 자리
+    const full = (_x: number, y: number) => (y > height - 60 ? [bar] : [area]);
+    expect(restBottom(null, 328, COLS, full)).toBe(clearBottom(null, 328, full));
+  });
+
+  it("조작 요소가 없으면 기본 자리, 단추 자신은 조작 요소로 보지 않는다", () => {
+    const height = window.innerHeight;
+    const probe = (_x: number, y: number) => (y > height - 60 ? [bar] : [plain]);
+    expect(restBottom(null, 328, COLS, probe)).toBe(clearBottom(null, 328, probe));
+    const own = document.createElement("button");
+    own.style.position = "fixed";
+    expect(restBottom(own, 328, COLS, () => [own])).toBe(BASE_GAP);
   });
 });
 

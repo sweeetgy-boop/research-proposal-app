@@ -206,3 +206,41 @@ async def test_out_of_range_scores_are_blank():
     ev = await desk(Scripted(answer)).self_eval("u1", plan, WHO)
     by = {r["key"]: r for r in ev.content["eval"]["rows"]}
     assert by["title"]["score"] is None and by["effect"]["score"] == 8
+
+
+async def test_period_cell_is_filled_from_project_dates():
+    """6. 연구추진계획 — 연구기간 칸: 과제 날짜가 있으면 앱이 채운다. 그 칸만으로는 자가 점검
+    '연구추진 계획' 점수 대상이 아니다(날짜 범위로는 추진계획이 적정한지 볼 수 없다 — 메인 결정)."""
+    d = desk(FakePlansLLM())
+    doc = await d.from_proposal("u1", "r-1", WHO)
+    assert doc.content["values"]["period"] == "2027.01.01 ~ 2028.12.31"
+    assert doc.content["plan"]["from_project"] == ["period"]
+    assert doc.content["values"]["schedule"] == [] and doc.content["values"]["progress"] == []
+    ev = await d.self_eval("u1", doc, WHO)
+    row = next(r for r in ev.content["eval"]["rows"] if r["key"] == "plan")
+    assert row["empty"] is True and row["score"] is None
+    assert any("비어 있어" in a and "연구기간" not in a for a in row["advice"])
+
+
+async def test_plan_item_is_scored_once_schedule_is_written():
+    """추진일정이 차 있으면 점수 대상 — 연구기간은 근거로 가리킬 수 있다."""
+    d = desk(FakePlansLLM())
+    doc = await d.from_proposal("u1", "r-1", WHO)
+    values = {**doc.content["values"], "schedule": [{"content": "자료 수집", "weight": "30"}]}
+    doc = doc.model_copy(update={"content": {**doc.content, "values": values}})
+    ev = await d.self_eval("u1", doc, WHO)
+    row = next(r for r in ev.content["eval"]["rows"] if r["key"] == "plan")
+    assert row["empty"] is False and row["score"] is not None
+    assert set(row["basis"]) <= {"period", "schedule", "progress"}
+
+
+async def test_period_cell_stays_blank_without_dates():
+    projects = Projects(start=None, due=None)
+    d = desk(FakePlansLLM(), projects=projects)
+    doc = await d.from_proposal("u1", "r-1", WHO)
+    assert doc.content["values"]["period"] == ""
+    assert doc.content["plan"]["from_project"] == []
+    ev = await d.self_eval("u1", doc, WHO)
+    row = next(r for r in ev.content["eval"]["rows"] if r["key"] == "plan")
+    assert row["empty"] is True and row["score"] is None
+    assert any("비어 있어" in a for a in row["advice"])
