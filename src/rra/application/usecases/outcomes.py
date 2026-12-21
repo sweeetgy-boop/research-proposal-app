@@ -427,3 +427,16 @@ class OutcomeDesk:
     def list_docs(self, owner: str, *, project_id: str | None = None) -> list[Any]:
         docs = self.projects.list_docs(owner, kind=DOC_KIND, project_id=project_id)
         return sorted(docs, key=lambda d: d.updated_at or d.created_at, reverse=True)
+
+    def chose_patent(self, owner: str, project_id: str) -> bool:
+        """그 과제의 예상 성과(안) 문서에서 **고른** 후보에 특허 갈래가 하나라도 있는가 — 홍보문의
+        "출원 전 주의" 조건(다른 기능은 `ctx.services["outcomes"].chose_patent` 로만 읽는다).
+        동기, 예외를 내지 않는다 — 과제·문서를 읽지 못하면 False(판정은 `rules.chose_patent`)."""
+        if not owner or not project_id:
+            return False
+        try:
+            docs = self.projects.list_docs(owner, kind=DOC_KIND, project_id=project_id)
+            return rules.chose_patent(d.content for d in docs)
+        except Exception as exc:  # noqa: BLE001 — 다른 기능의 화면을 막지 않는다
+            logger.warning("outcomes.chose_patent_failed error=%s", type(exc).__name__)
+            return False

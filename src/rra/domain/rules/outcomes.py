@@ -587,6 +587,17 @@ def read_content(content: Mapping[str, Any] | None) -> OutcomesContent:
         return OutcomesContent()
 
 
+def chose_patent(contents: Iterable[Mapping[str, Any] | None]) -> bool:
+    """예상 성과 문서들(한 과제의 것) 가운데 하나라도 **고른** 후보에 특허 갈래가 있는가 — 홍보문의
+    "출원 전 주의" 조건(E 단계). 고르지 않은 후보·논문 갈래·모양이 깨진 문서는 세지 않는다."""
+    for raw in contents:
+        content = read_content(raw)
+        picked = set(content.chosen)
+        if any(c.branch == "patent" and c.id in picked for c in content.candidates):
+            return True
+    return False
+
+
 def checked_choice(content: OutcomesContent, chosen: object) -> list[str]:
     """고른 후보 id 목록 — 문서에 있는 후보만, 후보 순서대로 한 번씩. 모르는 id 는
     OutcomesInputError."""
