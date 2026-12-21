@@ -83,8 +83,11 @@ async def test_stage_options_follow_the_project_stage(client):
     assert body["project_stage"] == "proposal" and body["default_stage"] == "start"
     rows = {row["stage"]: row for row in body["stages"]}
     assert [s["kind_label"] for s in rows["start"]["sources"]] == ["제안서"]
-    assert rows["interim"]["sources"] == [] and "중간보고서" in rows["interim"]["missing"]
-    assert rows["start"]["confirm_needed"] and not rows["final"]["confirm_needed"]
+    assert rows["interim"]["sources"] == [] and "중간 보고서로 고른" in rows["interim"]["missing"]
+    # 과제 문서로 만들면 세 단계 모두 확인 필요, 종료의 공시 요약문만 확인 없음
+    assert all(rows[s]["confirm_needed"] for s in ("start", "interim", "final"))
+    assert rows["final"]["summary_confirm_needed"] is False
+    assert rows["start"]["summary_confirm_needed"] is None
     assert not rows["start"]["caution"]["on"]  # 특허 문서 기능의 상태 메서드가 아직 없다 → 거짓
     # 수행 단계(보고서가 달림) → 기본 중간
     made = await client.post(
@@ -485,3 +488,20 @@ async def test_report_phase_on_the_common_doc_path_and_asked_in_promo(client):
         headers=h,
     )
     assert r.status_code == 422
+
+
+async def test_human_edit_breaking_stage_rules_is_saved_with_a_warning(client):
+    h = await staff(client)
+    pid = await project_with_run(client, h)
+    promo = await start_draft(client, h, pid, kinds=("news",))
+    assert promo["stage_warning"] is None
+    r = await client.put(
+        f"/v1/promo/{promo['doc_id']}",
+        json={
+            "base_version": promo["version"],
+            "news": {"title": "착수", "body": ["판독 기술을 개발했다."]},
+        },
+        headers=h,
+    )
+    assert r.status_code == 200, r.text  # 막지 않는다(사람 책임)
+    assert r.json()["promo"]["stage_warning"].startswith("시작 단계에 맞지 않는 결과·성과 표현")

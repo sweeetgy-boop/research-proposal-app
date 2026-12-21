@@ -225,9 +225,26 @@ function ProjectDraftForm({ projectId, row }: { projectId: string; row: StageRow
   };
   const toggle = (id: string, on: boolean) =>
     setPicked((p) => (on ? row.sources.map((s) => s.ref.doc_id).filter((x) => x === id || p.includes(x)) : p.filter((x) => x !== id)));
-  if (row.missing) return <p className="text-sm text-muted-foreground">{row.missing}</p>;
+  const empties =
+    row.empty.length > 0 ? (
+      <div className="space-y-1 text-sm" data-testid="promo-empty-reports">
+        {row.empty.map((e) => (
+          <p key={e.ref.doc_id} className="break-words text-muted-foreground">
+            {e.title || "제목 없는 보고서"} — {row.empty_notice}
+          </p>
+        ))}
+      </div>
+    ) : null;
+  if (row.missing)
+    return (
+      <div className="space-y-2">
+        <p className="text-sm text-muted-foreground">{row.missing}</p>
+        {empties}
+      </div>
+    );
   return (
     <div className="space-y-4">
+      {empties}
       {row.ask.length > 0 && (
         <fieldset className="space-y-2" data-testid="promo-ask-phase">
           <legend className="mb-1 text-sm font-medium">중간·완료를 알 수 없는 보고서</legend>

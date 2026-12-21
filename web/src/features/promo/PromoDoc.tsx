@@ -388,6 +388,11 @@ function PromoView({ promo }: { promo: Promo }) {
             <AlertDescription>{promo.caution.method_warning} — 특허 출원 전에는 빼는 것이 좋습니다.</AlertDescription>
           </Alert>
         )}
+        {promo.stage_warning && (
+          <Alert variant="warning" role="status" aria-label="단계 규칙 경고" data-testid="promo-stage-warning">
+            <AlertDescription>{promo.stage_warning} — 홍보 단계에 맞게 고쳐 주십시오.</AlertDescription>
+          </Alert>
+        )}
         <ConfirmBox promo={promo} />
         <div className="flex flex-wrap gap-2">
           <Button type="button" onClick={() => void download()} disabled={downloading || !!blocked} aria-describedby={blocked ? "promo-download-blocked" : undefined}>

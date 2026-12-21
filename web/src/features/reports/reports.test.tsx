@@ -49,4 +49,38 @@ describe("보고서 패널", () => {
     const post = calls.find((c) => c.init?.method === "POST");
     expect(JSON.parse(String(post?.init?.body))).toEqual({ kind: "report", form_id: "bylaw_annex06", title: "중간 보고서", content: { report_phase: "interim" } });
   });
+
+  it("내용이 없으면 알리고, 칸별 글을 붙여 [저장]에서 한 번 보낸다(고른 값은 그대로)", async () => {
+    const blank = { id: RID, version: 1, title: "중간 보고서", content: { report_phase: "interim" } };
+    const f = mockFetch({
+      [`/v1/docs/${RID}`]: (init?: RequestInit) => (init?.method === "PUT" ? { doc: { ...blank, version: 2 }, saved: true } : { doc: blank }),
+      "/v1/forms": {
+        forms: [
+          {
+            id: "bylaw_annex06",
+            sections: [
+              { key: "goal", title: "2. 연구목표", kind: "paragraphs", group: "Ⅱ" },
+              { key: "period", title: "연구기간", kind: "text", group: "Ⅰ" },
+              { key: "field", title: "분야", kind: "choice", group: "Ⅰ" },
+            ],
+          },
+        ],
+      },
+    });
+    renderWithProviders(<ReportPanel project={{ id: PID, documents: [{ doc_id: RID, kind: "report" }] }} />);
+    expect(await screen.findByTestId("report-empty")).toHaveTextContent("내용이 없어 홍보문 자료로 쓰이지 않습니다");
+    await userEvent.click(screen.getByRole("button", { name: /내용 넣기·고치기/ }));
+    const editor = await screen.findByRole("group", { name: "중간 보고서 내용" });
+    expect(within(editor).queryByLabelText("분야")).toBeNull(); // 글 칸만
+    await userEvent.type(within(editor).getByLabelText("2. 연구목표"), "배수로 막힘을 영상으로 판독한다.{enter}시험 구간을 정한다.");
+    await userEvent.type(within(editor).getByLabelText("연구기간"), "2027.1 ~ 2027.12");
+    expect(f.calls.filter((c) => c.init?.method === "PUT")).toHaveLength(0);
+    await userEvent.click(within(editor).getByRole("button", { name: "저장" }));
+    await waitFor(() => expect(f.calls.filter((c) => c.init?.method === "PUT")).toHaveLength(1));
+    const put = f.calls.find((c) => c.init?.method === "PUT");
+    expect(JSON.parse(String(put?.init?.body))).toEqual({
+      base_version: 1,
+      content: { report_phase: "interim", values: { goal: ["배수로 막힘을 영상으로 판독한다.", "시험 구간을 정한다."], period: "2027.1 ~ 2027.12" } },
+    });
+  });
 });

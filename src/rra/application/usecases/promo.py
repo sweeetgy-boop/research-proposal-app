@@ -116,7 +116,9 @@ class CautionSources:
     outcomes: OutcomePatentPort | None = None
 
     def facts(self, owner: str, project_id: str | None) -> tuple[bool, bool, bool]:
-        """(특허 문서 있음, 출원 완료 표시, 예상 성과에서 특허를 고름). 예외는 거짓으로."""
+        """(특허 문서 있음, 출원 완료 표시, 예상 성과에서 특허를 고름). 서비스가 없으면(기능 꺼짐)
+        거짓. 서비스가 예외를 내면 **주의 쪽**(특허 문서 있음·출원 완료 아님·특허 고름) — E1 의
+        `UNREADABLE_STATE` 와 같은 방향(못 읽었다고 공개 위험을 놓치지 않게)."""
         if not project_id:
             return False, False, False
         has_docs = filed = chose = False
@@ -125,13 +127,13 @@ class CautionSources:
                 has_docs, filed = (bool(x) for x in self.patents.patent_filing(owner, project_id))
             except Exception:  # noqa: BLE001 — 계약은 예외 없음, 그래도 홍보문은 막지 않는다
                 logger.warning("promo.patent_filing_failed")
-                has_docs, filed = False, False
+                has_docs, filed = True, False
         if self.outcomes is not None:
             try:
                 chose = bool(self.outcomes.chose_patent(owner, project_id))
             except Exception:  # noqa: BLE001
                 logger.warning("promo.chose_patent_failed")
-                chose = False
+                chose = True
         return has_docs, filed, chose
 
     def notice(self, stage: str, owner: str, project_id: str | None) -> stages.PatentNotice:
@@ -412,11 +414,13 @@ class PromoDesk:
         for stage in ("start", "interim", "final"):
             found = await self.candidates(owner, project, stage)
             ask = self.unknown_reports(owner, project.id) if stage != "start" else []
+            empty = self.empty_reports(owner, project.id) if stage != "start" else []
             rows.append(
                 {
                     "stage": stage,
                     "sources": [s for s, _ in found],
                     "ask": ask,
+                    "empty": empty,
                     "missing": None if (found or ask) else stages.NO_SOURCE_FOR_STAGE[stage],
                     "patent": caution.notice(stage, owner, project.id),
                 }
@@ -483,6 +487,41 @@ class PromoDesk:
         return rules.new_content(
             kinds, drafts, drops, AiOutcome(ok=True, reason=result.reason), stage=stage
         )
+
+    async def _with_plan_terms(
+        self, owner: str, project: Any, stage: str, terms: list[str], names: Sequence[str]
+    ) -> list[str]:
+        """중간 단계 — 보고서 결과 칸에 기술 세부가 섞일 수 있어, 그 과제 계획서(없으면 제안서)의
+        방법 칸에만 있던 낱말(`method_only_terms`)도 더한다(특허 출원 전 주의일 때 그 낱말 문장을
+        버린다)."""
+        if stage != "interim":
+            return terms
+        plan = [i for _, items in await self.candidates(owner, project, "start") for i in items]
+        extra = stages.method_terms_of(plan, limit=self.settings.method_terms_max)
+        out = list(terms)
+        for t in extra:
+            if t not in out and t not in names and len(out) < self.settings.method_terms_max * 2:
+                out.append(t)
+        return out
+
+    def empty_reports(self, owner: str, project_id: str) -> list[StageSource]:
+        """내용(서식 값)이 없어 홍보문 자료로 쓰이지 않는 보고서 — 화면이 "내용이 없어 홍보문 자료로
+        쓰이지 않습니다"로 알린다."""
+        spec = self.forms.get(stages.SOURCE_FORMS["report"])
+        out: list[StageSource] = []
+        for doc in _recent(self.projects.list_docs(owner, project_id=project_id, kind="report")):
+            if doc.form_id not in (None, stages.SOURCE_FORMS["report"]):
+                continue
+            values = (doc.content or {}).get("values")
+            if (
+                spec is None
+                or not isinstance(values, Mapping)
+                or not stages.material_items("report", spec, values)
+            ):
+                out.append(
+                    StageSource(kind="report", doc_id=doc.id, version=doc.version, title=doc.title)
+                )
+        return out
 
     @staticmethod
     def _source(gathered: Gathered, *, caution: bool) -> stages.StartSource:
@@ -556,6 +595,7 @@ class PromoDesk:
         gathered = await self.gather(owner, project, picked_stage, source_docs)
         on = caution.caution(picked_stage, owner, project.id)
         text, names, terms = self._prepare_project(gathered, caution=on)
+        terms = await self._with_plan_terms(owner, project, picked_stage, terms, names)
         content = await self.write(
             text,
             names,
@@ -605,6 +645,8 @@ class PromoDesk:
             gathered = await self._regather(owner, meta)
             on = caution.caution(current.stage, owner, meta.project_id)
             text, names, terms = self._prepare_project(gathered, caution=on)
+            project = self.projects.get_project(owner, meta.project_id)
+            terms = await self._with_plan_terms(owner, project, current.stage, terms, names)
             content = await self.write(
                 text,
                 names,
@@ -695,10 +737,8 @@ class PromoDesk:
         content = rules.read_content(doc.content)
         meta = rules.stage_meta(doc.meta)
         project_id = meta.project_id or getattr(doc, "project_id", None)
-        found = caution.notice(content.stage, doc.user, project_id)
-        if found == "caution" and meta.basis != "project":
-            return "none"  # 출원 전 주의는 과제 문서로 만든 시작·중간 홍보문에만
-        return found
+        # 공시 요약문 근거는 늘 종료 단계라 caution 이 나오지 않는다(출원 완료면 안내 한 줄)
+        return caution.notice(content.stage, doc.user, project_id)
 
     def caution_now(self, doc: Any, caution: CautionSources = NO_CAUTION) -> bool:
         """화면 경고 — 지금 상태로 다시 본다(그 사이 출원 완료 표시를 했으면 경고 없음)."""

@@ -155,10 +155,12 @@ class FakePatents:
 class FakeOutcomes:
     """예상 성과 기능의 상태(E1 인터페이스 — `chose_patent(owner, project_id)`)."""
 
-    def __init__(self, chose: bool = False):
-        self.chose = chose
+    def __init__(self, chose: bool = False, *, boom: bool = False):
+        self.chose, self.boom = chose, boom
 
     def chose_patent(self, owner: str, project_id: str) -> bool:
+        if self.boom:
+            raise RuntimeError("읽지 못함")
         return self.chose
 
 

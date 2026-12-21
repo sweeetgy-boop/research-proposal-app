@@ -23,6 +23,7 @@ export interface ReportDoc {
 
 export const reportKeys = {
   one: (id: string) => [...keys.runs, "report-doc", id] as const,
+  form: [...keys.runs, "report-form"] as const,
 };
 
 export const getReport = (id: string) => request<{ doc: ReportDoc }>(`${V}/docs/${enc(id)}`);
@@ -61,3 +62,55 @@ export function useReportStored(projectId: string) {
     void qc.invalidateQueries({ queryKey: projectKeys.one(projectId) });
   };
 }
+
+/** 서식 항목 — `GET /v1/forms` 의 별지 제6호(연구완료 (중간) 보고서)에서 글 칸(text·paragraphs)만 */
+export interface ReportSection {
+  key: string;
+  title: string;
+  kind: string;
+  group: string;
+}
+interface FormsOut {
+  forms: { id: string; sections: ReportSection[] }[];
+}
+export const getReportForm = async (): Promise<ReportSection[]> => {
+  const out = await request<FormsOut>(`${V}/forms`);
+  const form = out.forms.find((f) => f.id === REPORT_FORM);
+  return (form?.sections ?? []).filter((s) => s.kind === "text" || s.kind === "paragraphs");
+};
+export function useReportForm(enabled: boolean) {
+  return useQuery({ queryKey: reportKeys.form, queryFn: getReportForm, enabled, staleTime: 60_000 });
+}
+
+type Values = Record<string, unknown>;
+/** 글이 있는 칸이 하나라도 있는가 — 없으면 홍보문 자료로 쓰이지 않는다 */
+export function hasContent(content: ReportDoc["content"] | undefined): boolean {
+  const values = (content?.values ?? {}) as Values;
+  return Object.values(values).some((v) =>
+    typeof v === "string" ? v.trim() !== "" : Array.isArray(v) ? v.some((x) => typeof x === "string" && x.trim() !== "") : false,
+  );
+}
+/** 화면의 칸 글 → 서식 값(문단 칸은 한 줄에 한 문단). 화면에 없는 칸(선택·표)의 값은 그대로 둔다 */
+export function valuesFrom(sections: ReportSection[], texts: Record<string, string>, old: Values): Values {
+  const out: Values = { ...old };
+  for (const s of sections) {
+    const t = texts[s.key] ?? "";
+    out[s.key] = s.kind === "paragraphs" ? t.split("\n").map((l) => l.trim()).filter(Boolean) : t.trim();
+  }
+  return out;
+}
+export function textsFrom(sections: ReportSection[], values: Values): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const s of sections) {
+    const v = values[s.key];
+    out[s.key] = Array.isArray(v) ? v.filter((x) => typeof x === "string").join("\n") : typeof v === "string" ? v : "";
+  }
+  return out;
+}
+/** 칸 글만 바꾼다 — 고른 중간·완료 값은 그대로 보낸다 */
+export const saveValues = (doc: ReportDoc, values: Values) =>
+  request<{ doc: ReportDoc; saved: boolean }>(`${V}/docs/${enc(doc.id)}`, {
+    method: "PUT",
+    body: { base_version: doc.version, content: { ...doc.content, values } },
+  });
+export const EMPTY_REPORT = "내용이 없어 홍보문 자료로 쓰이지 않습니다";

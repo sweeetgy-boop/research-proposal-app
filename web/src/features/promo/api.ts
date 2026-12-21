@@ -70,6 +70,8 @@ export interface Promo {
   /** "초안 — 홍보 담당 확인 전 배포하지 마십시오" */
   notice: string;
   caution: CautionView;
+  /** 사람이 고친 글의 단계 규칙 위반 경고(저장은 막지 않는다) */
+  stage_warning?: string | null;
   /** 공개 확인 — needed 면 confirmed 뒤에만 한글 파일을 내려받는다(서버도 409) */
   confirm: { needed: boolean; confirmed: boolean; label: string | null };
   source: { title: string; year: number | null; department: string; line: string };
@@ -117,9 +119,14 @@ export interface StageRow {
   /** 중간인지 완료인지 모르는 보고서 — 화면이 묻는다(중간·종료 단계) */
   ask: StageSourceRow[];
   ask_notice: string | null;
+  /** 내용(서식 값)이 없어 자료로 쓰이지 않는 보고서 */
+  empty: StageSourceRow[];
+  empty_notice: string | null;
   missing: string | null;
   caution: CautionView;
   confirm_needed: boolean;
+  /** 종료의 공시 요약문으로 만들 때 확인이 필요한가(늘 false) — 시작·중간은 null */
+  summary_confirm_needed: boolean | null;
 }
 export interface StageOptions {
   project: { id: string; title: string };

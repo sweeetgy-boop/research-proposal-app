@@ -147,7 +147,7 @@ async def test_interim_uses_interim_reports_and_interim_slides_only():
     desk, projects = make(llm)
     add(projects, "report", "연구완료 (중간) 보고서", {"values": REPORT_VALUES}, "bylaw_annex06")
     add(projects, "report", "2027 연구완료보고서", {"values": REPORT_VALUES}, "bylaw_annex06")
-    with pytest.raises(rules.PromoInputError, match="중간보고서"):
+    with pytest.raises(rules.PromoInputError, match="중간 보고서로 고른"):
         await desk.create(OWNER, stage="interim", kinds=["news"], project_id=PID)
     add(
         projects,
@@ -229,7 +229,10 @@ async def test_stage_without_project_or_summary_with_stage_is_rejected():
             CautionSources(patents=FakePatents(filed=True), outcomes=FakeOutcomes(chose=True)),
             False,
         ),
-        (CautionSources(patents=FakePatents(has_docs=True, boom=True)), False),  # 못 읽으면 거짓
+        (
+            CautionSources(patents=FakePatents(boom=True)),
+            True,
+        ),  # 못 읽으면 주의 쪽(E1 과 같은 방향)
         (CautionSources(), False),  # 기능이 없으면 거짓
     ],
 )
@@ -320,7 +323,7 @@ async def test_stage_options_default_and_candidates():
     rows = {r["stage"]: r for r in opts["stages"]}
     assert [s.kind for s in rows["start"]["sources"]] == ["proposal"]
     assert [s.kind for s in rows["interim"]["sources"]] == ["report"]
-    assert rows["final"]["sources"] == [] and "연구완료보고서" in rows["final"]["missing"]
+    assert rows["final"]["sources"] == [] and "완료 보고서로 고른" in rows["final"]["missing"]
     assert [rows[s]["patent"] for s in ("start", "interim", "final")] == [
         "caution",
         "caution",
@@ -403,3 +406,51 @@ async def test_start_keeps_background_sentences_copied_from_the_plan():
     content = rules.read_content(doc.content)
     assert content.news.body == [background, "판독 정확도 90%를 목표로 한다."]
     assert content.dropped.by_reason == {"not_plan": 1}
+
+
+# ── 검토 반영 ─────────────────────────────────────────────
+async def test_outcomes_exception_is_also_on_the_caution_side():
+    desk, projects = make()
+    add(projects, "research_plan", "계획서", {"values": PLAN_VALUES}, "bylaw_annex03")
+    caution = CautionSources(outcomes=FakeOutcomes(boom=True))
+    assert caution.facts(OWNER, PID) == (False, False, True)
+    assert CautionSources(patents=FakePatents(boom=True)).facts(OWNER, PID) == (True, False, False)
+    assert CautionSources().facts(OWNER, PID) == (False, False, False)  # 기능이 없으면 거짓
+    doc = await desk.create(OWNER, stage="start", kinds=["press"], project_id=PID, caution=caution)
+    assert rules.stage_meta(doc.meta).caution
+
+
+async def test_interim_with_caution_drops_plan_method_terms_in_report_sentences():
+    report = {
+        **REPORT_VALUES,
+        "results": ["점군 정합으로 경계를 나누어 시험 구간 12곳에서 견주었다."],
+    }
+    body = [
+        "점군 정합으로 경계를 나누어 시험 구간 12곳에서 견주었다.",
+        "선로 배수로 막힘을 영상으로 자동 판독한다.",
+    ]
+    llm = FakeLLM([answer(news={"title": "중간 소개", "body": body})] * 2)
+    desk, projects = make(llm)
+    add(projects, "research_plan", "계획서", {"values": PLAN_VALUES}, "bylaw_annex03")
+    add(projects, "report", "중간", {"values": report, "report_phase": "interim"}, "bylaw_annex06")
+    on = CautionSources(patents=FakePatents(has_docs=True))
+    doc = await desk.create(OWNER, stage="interim", kinds=["news"], project_id=PID, caution=on)
+    content = rules.read_content(doc.content)
+    assert content.news.body == ["선로 배수로 막힘을 영상으로 자동 판독한다."]
+    assert content.dropped.by_reason.get("method_detail") == 1
+    assert "LiDAR" in rules.stage_meta(doc.meta).method_terms  # 계획서 방법 칸 낱말도 남겨 둔다
+    # 주의가 아니면 남는다(낱말은 그래도 저장 — 나중에 주의가 걸리면 편집 경고)
+    doc2 = await desk.create(OWNER, stage="interim", kinds=["news"], project_id=PID)
+    assert len(rules.read_content(doc2.content).news.body) == 2
+    assert "점군" in rules.stage_meta(doc2.meta).method_terms
+
+
+async def test_empty_reports_are_listed_and_not_used():
+    desk, projects = make()
+    empty = add(projects, "report", "중간 보고서", {"report_phase": "interim"}, "bylaw_annex06")
+    project = projects.get_project(OWNER, PID)
+    opts = await desk.stage_options(OWNER, project)
+    rows = {r["stage"]: r for r in opts["stages"]}
+    assert [s.doc_id for s in rows["interim"]["empty"]] == [empty.id]
+    assert rows["interim"]["sources"] == [] and rows["start"]["empty"] == []
+    assert S.EMPTY_REPORT == "내용이 없어 홍보문 자료로 쓰이지 않습니다"

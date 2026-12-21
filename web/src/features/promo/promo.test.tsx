@@ -273,9 +273,9 @@ const STAGES_OUT: StageOptions = {
   project_stage: "proposal",
   default_stage: "start",
   stages: [
-    { stage: "start", label: "시작", sources: [{ ref: { doc_id: "d-bbbbbbbbbbbb" }, kind: "research_plan", kind_label: "연구계획서", title: "지어낸 계획서" }], ask: [], ask_notice: null, missing: null, caution: CAUTION, confirm_needed: true },
-    { stage: "interim", label: "중간", sources: [], ask: [], ask_notice: null, missing: "이 과제에는 중간 홍보문을 만들 문서가 없습니다.", caution: CAUTION, confirm_needed: true },
-    { stage: "final", label: "종료", sources: [], ask: [], ask_notice: null, missing: "연구완료보고서가 없습니다.", caution: NONE, confirm_needed: false },
+    { stage: "start", label: "시작", sources: [{ ref: { doc_id: "d-bbbbbbbbbbbb" }, kind: "research_plan", kind_label: "연구계획서", title: "지어낸 계획서" }], ask: [], ask_notice: null, empty: [], empty_notice: null, missing: null, caution: CAUTION, confirm_needed: true, summary_confirm_needed: null },
+    { stage: "interim", label: "중간", sources: [], ask: [], ask_notice: null, empty: [], empty_notice: null, missing: "이 과제에는 중간 홍보문을 만들 문서가 없습니다.", caution: CAUTION, confirm_needed: true, summary_confirm_needed: null },
+    { stage: "final", label: "종료", sources: [], ask: [], ask_notice: null, empty: [], empty_notice: null, missing: "연구완료보고서가 없습니다.", caution: NONE, confirm_needed: true, summary_confirm_needed: false },
   ],
 };
 const STARTED: Promo = {
@@ -428,6 +428,24 @@ describe("초안 화면 — 첫 줄·공개 확인·특허 안내", () => {
     expect(await screen.findByTestId("promo-stage-line")).toHaveTextContent("홍보 단계: 종료");
     expect(screen.queryByTestId("promo-confirm")).toBeNull();
     expect(screen.getByRole("button", { name: "한글 파일 내려받기" })).toBeEnabled();
+  });
+});
+
+describe("검토 반영 — 단계 경고·내용 없는 보고서", () => {
+  it("사람이 고친 글의 단계 규칙 경고를 보인다", async () => {
+    open(`/promo/${ID}`, { [`/v1/promo/${ID}`]: { promo: { ...STARTED, stage_warning: "시작 단계에 맞지 않는 결과·성과 표현으로 보이는 글: 「판독 기술을 개발했다.」" } } });
+    expect(await screen.findByTestId("promo-stage-warning")).toHaveTextContent("판독 기술을 개발했다.");
+  });
+
+  it("내용이 없는 보고서는 홍보문 자료로 쓰이지 않는다고 알린다", async () => {
+    const empty = { ref: { doc_id: "d-ffffffffffff" }, kind: "report" as const, kind_label: "보고서", title: "지어낸 중간 보고서" };
+    const opts: StageOptions = {
+      ...STAGES_OUT,
+      default_stage: "interim",
+      stages: STAGES_OUT.stages.map((r) => (r.stage === "interim" ? { ...r, empty: [empty], empty_notice: "내용이 없어 홍보문 자료로 쓰이지 않습니다" } : r)),
+    };
+    open(`/promo?project=${PID}`, { "/v1/promo/stages": opts });
+    expect(await screen.findByTestId("promo-empty-reports")).toHaveTextContent("지어낸 중간 보고서 — 내용이 없어 홍보문 자료로 쓰이지 않습니다");
   });
 });
 

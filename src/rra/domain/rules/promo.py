@@ -1025,3 +1025,43 @@ def promo_file(
             )
         )
     return PromoFile(title=f"{SHOWN_NAME} 초안", lines=lines, blocks=blocks)
+
+
+# ── 사람 편집의 단계 규칙 경고 (검토 반영 — 저장은 막지 않는다, 사람 책임) ─────
+START_WARNING = "시작 단계에 맞지 않는 결과·성과 표현으로 보이는 글"
+INTERIM_WARNING = "중간 단계에 맞지 않는 '최종 성과' 표현으로 보이는 글"
+
+
+def _shown_texts(content: PromoContent) -> list[tuple[str, bool]]:
+    """(글, 짧은 칸인가) — 제목·부제·장면·자막은 짧은 칸, 본문·내레이션은 서술 문장."""
+    out: list[tuple[str, bool]] = []
+    if content.press is not None:
+        out += [(content.press.title, True), (content.press.subtitle, True)]
+        out += [(t, False) for t in content.press.body]
+    if content.news is not None:
+        out += [(content.news.title, True)] + [(t, False) for t in content.news.body]
+    if content.video is not None:
+        for sc in content.video.scenes:
+            out += [(sc.scene, True), (sc.caption, True), (sc.narration, False)]
+    return [(t, short) for t, short in out if t]
+
+
+def stage_warning(content: PromoContent) -> str | None:
+    """사람이 고친 글(또는 지금 글)에 단계 규칙을 어긴 꼴이 있으면 화면 경고 한 줄 — 시작은 결과
+    표현,
+    중간은 '최종 성과' 표현. 계획 꼴이 아닌 서술(시작)은 경고하지 않는다(사람이 쓰는 글이다)."""
+    found: list[str] = []
+    for text, short in _shown_texts(content):
+        if content.stage == "start":
+            bad = stages.start_problem(text, short=short) == stages.DROP_RESULT
+        elif content.stage == "interim":
+            bad = stages.interim_problem(text) is not None
+        else:
+            bad = False
+        if bad:
+            found.append(text if len(text) <= 40 else text[:39] + "…")
+    if not found:
+        return None
+    head = START_WARNING if content.stage == "start" else INTERIM_WARNING
+    more = f" 외 {len(found) - 2}건" if len(found) > 2 else ""
+    return f"{head}: " + " / ".join(f"「{t}」" for t in found[:2]) + more

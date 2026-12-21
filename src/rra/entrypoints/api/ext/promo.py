@@ -198,6 +198,8 @@ def promo_view(ctx: Any, doc: Any, *, shared: bool = False, notice: str = "none"
             **caution_block(notice),
             "method_warning": stages.method_warning(found_terms),
         },
+        # 사람이 고친 글의 단계 규칙 위반 — 경고만(저장은 막지 않는다)
+        "stage_warning": rules.stage_warning(content),
         "confirm": {
             "needed": needs,
             "confirmed": bool(rules.confirmed_at(doc.meta)) if needs else True,
@@ -385,10 +387,20 @@ def register(app, ctx) -> None:
                         # 중간인지 완료인지 모르는 보고서 — 화면이 묻는다(고르면 그 문서에 남긴다)
                         "ask": [stage_source_view(ctx, s) for s in row["ask"]],
                         "ask_notice": stages.ASK_PHASE if row["ask"] else None,
+                        # 내용(서식 값)이 없어 자료로 쓰이지 않는 보고서
+                        "empty": [stage_source_view(ctx, s) for s in row["empty"]],
+                        "empty_notice": stages.EMPTY_REPORT if row["empty"] else None,
                         "missing": row["missing"],
                         "caution": caution_block(row["patent"]),
-                        # 종료는 과제 문서(보고서)로 만들 때만 확인이 필요하다(공시 요약문은 없음)
-                        "confirm_needed": row["stage"] in stages.CAUTION_STAGES,
+                        # 이 행의 자료(과제 문서)로 만들면 확인이 필요하다 — 종료도 보고서로 만들면
+                        # 필요.
+                        # 종료의 공시 요약문은 확인 없음(`summary_confirm_needed`)
+                        "confirm_needed": stages.needs_confirm(row["stage"], "project"),
+                        "summary_confirm_needed": (
+                            stages.needs_confirm("final", "summary")
+                            if row["stage"] == "final"
+                            else None
+                        ),
                     }
                     for row in opts["stages"]
                 ],

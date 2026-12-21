@@ -339,3 +339,93 @@ def test_patent_notice_final_is_never_caution():
     for combo in itertools.product([False, True], repeat=3):
         assert S.patent_notice("final", *combo) != "caution"
         assert S.patent_notice("start", *combo) in S.PATENT_NOTICES
+
+
+# ── 검토 반영: 끝난 일 꼴·짧은 칸 결과 명사형·중간 최종 성과 꼴 ─────────────
+@pytest.mark.parametrize(
+    ("text", "short"),
+    [
+        ("이미 시범 적용을 마친 판독 기술을 현장에 넓힐 계획이다.", False),
+        ("개발이 끝난 판독 기술을 현장에 쓸 계획이다.", False),
+        ("시험을 마치고 현장에 적용할 계획이다.", False),
+        ("이미 확보한 자료로 연구를 추진한다.", False),
+        ("판독 시스템 구축함", True),
+        ("시험 운영으로 효과를 확인함", True),
+        ("판독 모델 개발 완료됨", True),
+        ("마무리된 시험 결과", True),
+    ],
+)
+def test_start_drops_finished_forms_even_in_short_fields(text, short):
+    assert S.start_problem(text, short=short) == S.DROP_RESULT
+    # 원문에 있어도 버린다(원문 칸 한정 완화는 계획 서술만)
+    src = S.StartSource(all=S.source_sentences([text]), goal=S.source_sentences([text]))
+    assert S.start_problem(text, short=short, source=src) == S.DROP_RESULT
+
+
+@pytest.mark.parametrize("text", ["정확도 향상을 목표로 함", "기대효과 포함", "배수로 영상 판독"])
+def test_short_field_nouns_that_are_not_results(text):
+    assert S.start_problem(text, short=True) is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "최종 목표 달성",
+        "최종 목표를 달성하였다.",
+        "판독 기술 개발을 마쳤다.",
+        "1단계 과제를 마치었다.",
+        "목표를 모두 이뤘다.",
+        "1차년도 목표를 100% 달성하였다.",
+        "연차 목표를 계획대로 달성함",
+    ],
+)
+def test_interim_drops_more_final_claims(text):
+    assert S.interim_problem(text) == S.DROP_FINAL
+    allowed = f"[보고서 · 5. 연구개발 결과] {text}"  # 자료에 있어도 버린다
+    got, drops = R.build_drafts(
+        {"news": {"title": "", "body": [text]}},
+        ["news"],
+        allowed,
+        [],
+        PromoSettings(),
+        stage="interim",
+    )
+    assert got["news"].body == []
+
+
+def test_stage_warning_for_human_edits():
+    start = R.read_content(
+        {
+            "stage": "start",
+            "kinds": ["press", "video"],
+            "press": {
+                "title": "판독 시스템 구축함",
+                "subtitle": "",
+                "body": ["판독 기술을 개발했다.", "판독 기술을 만들 계획이다."],
+            },
+            "video": {"scenes": [{"scene": "", "caption": "배수로 영상 판독", "narration": ""}]},
+        }
+    )
+    warn = R.stage_warning(start)
+    assert warn.startswith(R.START_WARNING) and "판독 시스템 구축함" in warn and "개발했다" in warn
+    assert "만들 계획" not in warn
+    interim = R.read_content(
+        {
+            "stage": "interim",
+            "kinds": ["news"],
+            "news": {"title": "중간 소개", "body": ["최종 성과를 정리했다."]},
+        }
+    )
+    assert R.stage_warning(interim).startswith(R.INTERIM_WARNING)
+    final = R.read_content(
+        {"kinds": ["news"], "news": {"title": "t", "body": ["개발을 완료했다."]}}
+    )
+    assert R.stage_warning(final) is None  # 종료는 단계 경고 없음
+    ok = R.read_content(
+        {
+            "stage": "start",
+            "kinds": ["news"],
+            "news": {"title": "착수", "body": ["추진할 계획이다."]},
+        }
+    )
+    assert R.stage_warning(ok) is None
