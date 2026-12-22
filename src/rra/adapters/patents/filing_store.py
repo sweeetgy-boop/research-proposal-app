@@ -6,7 +6,9 @@
 소유자 키는 제안서·사진·알림 저장소와 같은 가명 키이고, 꼴(`[a-z0-9][a-z0-9_-]{0,31}`)이 맞을 때만
 폴더 이름이 된다(사번 원문은 어디에도 없다). 과제 id 도 꼴(`p-<12자>`)이 맞을 때만 파일 이름이 된다.
 폴더 700·파일 600, 같은 폴더의 임시 파일에 쓰고 바꿔치기(쓰다 멈춰도 옛 파일이 남는다),
-쓰기·지우기는 폴더 잠금(flock) 안에서.
+쓰기·지우기는 폴더 잠금(flock) 안에서. 이 저장소가 만드는 폴더는 세 단계 모두 700 이다 — 기능 폴더
+(`patents`, `root` 의 부모)·`filing`·소유자 폴더. 이미 더 넓은 권한(755)으로 만들어진 폴더도 다음
+쓰기·지우기 때 700 으로 고친다(ADR 0107 — 처음에는 `filing` 과 소유자 폴더만 700 이었다).
 
 파일이 깨졌으면(JSON 이 아니거나 모양이 다르거나 다른 과제의 것이면) 없는 것으로 읽지 않는다 — 옆에
 `<이름>.corrupt-<시각>` 으로 옮겨 두고 `FilingStoreUnreadable` 을 낸다. 옮긴 파일이 남아 있는 동안
@@ -88,6 +90,7 @@ class FilePatentFilingStore:
 
     @contextlib.contextmanager
     def _locked(self, folder: Path) -> Iterator[None]:
+        _ensure_dir(self.root.parent)  # 기능 폴더(`data/patents`) — mkdir(parents) 가 755 로 만든다
         _ensure_dir(self.root)
         _ensure_dir(folder)
         fd = os.open(folder / LOCK_NAME, os.O_RDWR | os.O_CREAT, FILE_MODE)

@@ -479,8 +479,13 @@ def register(app, ctx) -> None:
             raise HTTPException(422, str(exc)) from exc
         except DocNotFound:
             raise HTTPException(404, DOC_NOT_FOUND) from None
+        except DocUnreadable:
+            # 저장하면서 다시 읽는다 — 그 사이 파일이 깨졌으면 다른 경로와 같은 안내(500 아님)
+            raise ctx.unreadable("doc", doc_id) from None
         except DocConflict as exc:
             raise HTTPException(409, str(exc)) from exc
+        except DocRejected as exc:
+            raise HTTPException(422, str(exc)) from exc
         return {"promo": view(result.doc), "saved": result.saved}
 
     @app.post(f"{base}/{{doc_id}}/ai/redraft")
@@ -506,6 +511,8 @@ def register(app, ctx) -> None:
             ) from None
         except DocNotFound:
             raise HTTPException(404, DOC_NOT_FOUND) from None
+        except DocUnreadable:
+            raise ctx.unreadable("doc", doc_id) from None
         except DocConflict as exc:
             raise HTTPException(409, str(exc)) from exc
         except DocRejected as exc:
