@@ -238,3 +238,76 @@ async def test_broken_ok_list_refuses_bulk_and_fill(tmp_path):
         await d.fill(apply=True)
     assert d.evidence.load() == {}  # 근거 기록도 쓰지 않았다
     assert (await d.listing()).broken
+
+
+# ── 운영 모드 조립 (compose_ext/promo.build) — 실제 파일 저장 + 실제 공시 목록 어댑터 ─────────
+async def test_operating_mode_build_reads_the_catalog_file_and_fills(tmp_path):
+    """가짜 모드가 아닌 조립: 켬 목록·근거 기록은 `<데이터 폴더>/promo`, 공시 목록은
+    `<데이터 폴더>/catalog` 의 CSV(샌드박스 파서). CSV 를 넣으면 재시작 없이 다음 요청에 읽힌다."""
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from rra.compose_ext import promo as compose_promo
+    from rra.config_loader import feature_config, feature_data_dir
+    from rra.settings import Settings
+
+    settings = Settings(
+        _env_file=None,
+        data_dir=tmp_path / "data",
+        runs_dir=tmp_path / "runs",
+        config_dir=Path(__file__).parents[2] / "config",
+    )
+    repo = FakeRepo(
+        [own(1, "지어낸 과제 하나"), own(2, "지어낸 과제 둘"), own(3, "지어낸 과제 셋")]
+    )
+    parts = SimpleNamespace(
+        settings=settings,
+        fake=False,
+        repo=repo,
+        repository=lambda principal: repo,
+        projects=object(),
+        runs=object(),
+        forms={},
+        prompts=SimpleNamespace(named=lambda name: ""),
+        ask=lambda stage, fake_llm=None: object(),
+        clock=lambda: "2026-12-22T00:00:00+00:00",
+        today=lambda: TODAY,
+        feature_config=lambda name, model: feature_config(settings, name, model),
+        data_dir=lambda name: feature_data_dir(settings, name),
+    )
+    desk = compose_promo.build(parts).disclosure
+    assert isinstance(desk.ok, FileDisclosureOk) and isinstance(
+        desk.evidence, FileDisclosureEvidence
+    )
+    assert desk.ok.path == tmp_path / "data" / "promo" / "disclosure_ok.json"
+    assert desk.evidence.path == tmp_path / "data" / "promo" / "disclosure_evidence.json"
+    assert desk.alio_items.catalog_dir == tmp_path / "data" / "catalog"
+
+    listing = await desk.listing()  # 알리오 자료 0건 — 운영의 지금 상태
+    assert (listing.count, listing.alio_seen, listing.alio_items) == (3, 0, 0)
+    assert not (await desk.fill(apply=True)).plan.changes
+
+    catalog = tmp_path / "data" / "catalog"
+    catalog.mkdir(parents=True)
+    (catalog / "made-up.csv").write_bytes(
+        (
+            "기관코드,기관명,공시번호,제목,공시일,원문공개여부\n"
+            "C0268,한국철도공사,F-1,지어낸 과제 하나,2024-03-05,공개\n"
+            "C0268,한국철도공사,F-2,지어낸 과제  둘.,2024-04-01,비공개\n"
+            "C0268,한국철도공사,F-3,지어낸 과제 셋,2025-01-10,공개\n"  # 공시 연도가 다르다
+            "C0269,한국철도기술연구원,F-9,지어낸 과제 하나,2024-01-02,비공개\n"  # 다른 기관
+        ).encode("cp949")
+    )
+    done = await desk.fill(apply=True)
+    assert done.plan.turn_on == ("alio:own-1",) and done.plan.new_locks == ("alio:own-2",)
+    assert done.plan.unmatched == ("alio:own-3",)
+    assert (done.listing.count, done.listing.on_count, done.listing.hidden_count) == (3, 1, 2)
+    assert (done.listing.auto_on_count, done.listing.alio_closed_count) == (1, 1)
+    assert (done.listing.alio_seen, done.listing.alio_items) == (4, 4)
+    assert desk.evidence.load()["alio:own-1"].alio.model_dump() == {
+        "kind": "catalog",
+        "id": "F-1",
+        "number": "F-1",
+        "year": 2024,
+        "basis": "published",
+    }
