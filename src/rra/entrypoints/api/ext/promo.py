@@ -63,6 +63,7 @@ from rra.entrypoints.api.context import DOC_NOT_FOUND, PROJECT_NOT_FOUND
 from rra.entrypoints.views import content_disposition
 
 DOC_KINDS = ("promo",)
+CAPS = ("promo.confirm",)  # 이 기능이 아는 규칙(ADR 0108) — 공개 확인이 걸린 홍보문의 표식
 HWPX_MEDIA_TYPE = "application/hwp+zip"
 RENDER_FAILED = "한글 파일을 만들지 못했습니다. 관리자에게 알려 주십시오."
 CONFLICT = "다른 창에서 먼저 저장했습니다. 새로 불러온 뒤 다시 눌러 주십시오."
