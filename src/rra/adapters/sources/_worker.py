@@ -35,6 +35,7 @@ PARSERS = {
     "staff_xlsx": "rra.adapters.auth._roster_worker:extract_xlsx",  # 사번 명부 — 사번 열만 (A2)
     "staff_csv": "rra.adapters.auth._roster_worker:extract_csv",
     "photo_intake": "rra.adapters.photos._intake_worker",  # 현황 사진 다시 인코딩 (ADR 0086)
+    "report_hwpx": "rra.adapters.parsing._report_worker",  # 별지 제6호 — 단락·표 짜임 (ADR 0110)
 }
 TEST_PARSERS = {
     "_test_echo",
