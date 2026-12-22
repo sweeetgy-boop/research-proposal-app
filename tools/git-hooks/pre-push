@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# pre-push — 새로 올라가는 커밋의 작성자·커미터 메일이 GitHub noreply 가 아니면 push 를 거절한다 (ADR 0109).
+#
+# 켜기(클론마다 한 번 — worktree 들은 같은 설정을 쓴다):  git config core.hooksPath tools/git-hooks
+# (tools/new_worktree.sh 가 해 준다.) 판정은 tools/git_identity.py 한 곳에만 있다 — 여기는 부르기만 한다.
+# 검사하지 못하면(파이썬 없음·검사 파일 없음·git 오류) 거절한다.
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+py=""
+for candidate in python3 python; do
+  if command -v "$candidate" >/dev/null 2>&1; then
+    py="$candidate"
+    break
+  fi
+done
+if [ -z "$py" ]; then
+  echo "push 거절 — 커밋 신원 검사에 쓸 python3 를 찾지 못했습니다 (tools/git-hooks/pre-push)." >&2
+  exit 1
+fi
+
+checker="$here/../git_identity.py"
+if [ ! -f "$checker" ]; then
+  echo "push 거절 — tools/git_identity.py 를 찾지 못했습니다 (tools/git-hooks/pre-push)." >&2
+  exit 1
+fi
+
+# git 이 주는 줄(<local ref> <local sha> <remote ref> <remote sha>)을 받아 두었다가 그대로 넘긴다.
+input="$(cat)"
+if ! printf '%s\n' "$input" | "$py" -I "$checker" pre-push "$@"; then
+  exit 1
+fi
+
+# core.hooksPath 를 켜면 .git/hooks 의 훅은 돌지 않는다 — 거기 깔린 pre-push 가 있으면 이어서 부른다.
+legacy="$(git rev-parse --git-common-dir)/hooks/pre-push"
+if [ -x "$legacy" ] && [ ! "$legacy" -ef "${BASH_SOURCE[0]}" ]; then
+  printf '%s\n' "$input" | "$legacy" "$@"
+fi
