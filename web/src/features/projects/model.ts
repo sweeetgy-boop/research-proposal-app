@@ -6,6 +6,18 @@ import type { RunStatus } from "@/api/types";
 
 export const UNTITLED = "제목 미정";
 export const UNKNOWN_KIND = "문서";
+export const LOCKED_LABEL = "잠김";
+
+/** 잠긴 문서(ADR 0108) — 더 새 버전에서 만든 문서라 지금 버전은 열지 않는다. 과제 응답의 문서 줄과
+ *  `GET /v1/projects` 의 `locked_docs`(과제에 달리지 않은 것)에 `locked: true` 로 온다. */
+export interface LockedFields {
+  locked?: boolean;
+  /** 서버가 준 안내 문구 */
+  lock_message?: string;
+}
+export type FolderDoc = DocRef & LockedFields;
+
+export const isLocked = (doc: LockedFields): boolean => doc.locked === true;
 
 export const projectTitle = (p: Pick<ProjectRef, "title">): string => p.title?.trim() || UNTITLED;
 

@@ -60,6 +60,18 @@ REST 스키마는 `docs/openapi.json` (`rra api schema` 로 생성), 세션 쿠�
 - 새 기능은 domain → ports → usecase(fake 로 테스트) → adapter. 테스트는 LLM·임베딩·네트워크 없이 돌아야 한다(`tests/fakes.py`).
 - 키 값·원문은 로그·manifest·테스트 fixture 에 남기지 않는다(보안 D·I).
 
+## 되돌리기 안전 — 새 문서 종류·새 규칙을 더할 때 (2026-12-22, ADR 0108)
+코드를 직전 버전으로 되돌리면 새 버전이 만든 문서가 남는다. 옛 코드가 그 문서의 확인 절차·저장 규칙을 모른 채 열지 않게:
+
+- 작업 문서에 **새 확인 절차·저장 규칙**(확인 뒤에만 내려받기, 고칠 수 없는 칸 …)을 걸면 그 문서를 만들 때 표식을 단다 —
+  `meta = doc_lock.with_needs(meta, "<기능>.<규칙>")`(`domain/rules/doc_lock`). 경로 모듈에 `CAPS = ("<기능>.<규칙>", …)` 를 적는다.
+  그 규칙을 모르는 코드(되돌린 코드·꺼진 기능)에서는 문서가 잠긴다(읽기·고치기·내려받기 409, 과제 폴더에 "잠김", 지우기만 됨).
+- `tests/entrypoints/test_rollback_safety.py` 의 `CASES` 에 한 줄을 더한다(`rollback_app(tmp_path, forget=("<기능>.<규칙>",))`).
+- `WorkDoc`·`Project` 에 최상위 칸을 더하지 않는다 — 옛 코드는 모르는 최상위 칸을 버리고 다시 저장한다. 새 정보는 `meta`·`content`
+  안이나 새 파일에. 이미 있는 저장 파일의 꼴은 바꾸지 않는다.
+- 문서는 `ctx.own_doc`·`ctx.read_doc`·`ProjectManager.get_doc`·`list_docs` 로만 얻는다(저장소를 직접 읽지 않는다) — 잠금이 거기서 걸린다.
+- 기존 문서에 표식을 뒤늦게 달지 않는다(읽을 때 고쳐 쓰지 않는다). 표식은 줄일 수 없다 — 저장할 때 `meta` 를 이어 쓴다.
+
 ## 병렬 작업 — 조각 파일과 공유 파일 (2026-10-27)
 
 여러 브랜치가 동시에 진행될 때 공유 파일의 충돌을 막는 규칙.
