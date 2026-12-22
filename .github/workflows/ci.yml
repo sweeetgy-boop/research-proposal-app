@@ -4,6 +4,9 @@
 # 병렬 구조(2026-10-27): backend 는 단위·계약(backend-unit) / API·통합(backend-api) 두 job, web 은 lint·typecheck·단위
 # (web-check) / e2e(web-e2e) 두 job 으로 나눠 동시에 돈다. main 보호 규칙의 필수 검사 이름 backend·detect·web 은
 # 바꾸지 않는다 — 그 이름의 job 은 나눈 job 이 모두 성공해야 성공하는 "모음 job" 이다(needs + 결과 검사).
+#
+# 커밋 신원(2026-12-22, ADR 0109): job commit-identity 가 PR 이 새로 더하는 커밋의 작성자·커미터 메일을 본다(규칙은
+# tools/git_identity.py 한 곳). 모음 job backend 가 이 job 도 기다린다 — 어긋나면 필수 검사 backend 가 실패해 병합이 막힌다.
 name: ci
 
 on:
@@ -68,6 +71,7 @@ jobs:
           .venv/bin/python -m pytest -q -p no:cacheprovider -n auto
           tests/domain tests/application tests/adapters tests/contracts tests/deploy
           tests/test_composition.py tests/test_config_loader.py tests/test_record_fixture_tool.py
+          tests/tools
       - name: lint-imports
         run: .venv/bin/lint-imports
       - name: ruff
@@ -111,16 +115,40 @@ jobs:
       - name: gate against latest-l0.json
         run: .venv/bin/python tools/eval_gate.py eval/results/ci-l0.json
 
+  commit-identity:
+    # 커밋 신원 검사 (ADR 0109) — PR 이 새로 더하는 커밋의 작성자·커미터 메일이 GitHub noreply 인지 본다.
+    # 기존 이력은 보지 않는다: head 에서 닿는 커밋 중 base sha 와 base 브랜치(origin/<base>)에 없는 것만.
+    # (PR 이 main 을 merge 해 맞추면 base sha 가 옛 것일 수 있다 — main 에서 온 커밋은 base 브랜치 쪽에서 빠진다.)
+    # checkout 은 병합 미리보기 커밋(refs/pull/N/merge)이지만 검사는 head sha 기준이라 그 가짜 병합 커밋은 보지 않는다.
+    # main push 에서는 단계를 건너뛰고 통과한다. 경로 필터가 없어 문서만 바꾼 PR 에서도 돈다.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 0
+      - name: PR 의 새 커밋 작성자·커미터 메일 (tools/git_identity.py)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_REF: ${{ github.base_ref }}
+        run: python3 -I tools/git_identity.py range "$BASE_SHA" "$HEAD_SHA" --exclude "origin/$BASE_REF"
+      - name: push — 건너뜀
+        if: github.event_name != 'pull_request'
+        run: echo "PR 이 아니다 — 커밋 신원 검사는 PR 에서만 한다."
+
   backend:
-    # 모음 job — 보호 규칙의 필수 검사 이름. 나눈 job 이 모두 success 일 때만 성공한다.
-    needs: [backend-unit, backend-api]
+    # 모음 job — 보호 규칙의 필수 검사 이름. 나눈 job 과 커밋 신원 검사가 모두 success 일 때만 성공한다.
+    needs: [backend-unit, backend-api, commit-identity]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: all backend jobs passed?
         run: |
-          echo "backend-unit=${{ needs.backend-unit.result }} backend-api=${{ needs.backend-api.result }}"
+          echo "backend-unit=${{ needs.backend-unit.result }} backend-api=${{ needs.backend-api.result }} commit-identity=${{ needs.commit-identity.result }}"
           test "${{ needs.backend-unit.result }}" = "success" && test "${{ needs.backend-api.result }}" = "success"
+          test "${{ needs.commit-identity.result }}" = "success"
 
   web-check:
     needs: detect

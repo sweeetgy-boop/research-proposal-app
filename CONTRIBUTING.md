@@ -2,6 +2,7 @@
 
 ## 흐름
 1. `main` 에서 기능 단위의 짧은 브랜치를 만든다. 이름 규칙: `feat/<무엇>`, `fix/<무엇>`, `chore/<무엇>`, `docs/<무엇>`.
+   작업 폴더는 `tools/new_worktree.sh <이름> <브랜치>` 로 만든다 — 커밋 신원과 push 전 검사 훅을 함께 맞춘다(아래 "커밋 신원").
 2. 로컬 검사 통과 → 커밋 → push → PR. PR 템플릿(`.github/pull_request_template.md`)을 채운다.
    ```bash
    pytest -q && lint-imports && ruff check src tests      # backend
@@ -15,6 +16,27 @@
      (`tools/history_charts.py` 로 그래프 재생성).
    - 주요 결정(모델·구조·임계치·흐름)은 `docs/history/decisions/NNNN-<slug>.md` 에 ADR(배경·선택지·결정·이유·결과).
    - 화면이 바뀌었으면 `docs/history/screens/<YYYY-MM-DD>-<화면>.png` 캡처.
+
+## 커밋 신원 (2026-12-22, ADR 0109)
+이 저장소의 새 커밋은 **작성자·커미터 메일이 모두 GitHub noreply**(`<번호>+<계정>@users.noreply.github.com`)여야 한다.
+규칙은 `tools/git_identity.py` 한 곳에 있고 세 군데가 같은 규칙을 쓴다.
+
+- **맞추기(클론마다 한 번)**: `tools/new_worktree.sh --identity-only` — `gh` 로 로그인한 계정의 noreply 주소를 이 클론의 로컬 설정
+  (`user.name`·`user.email`)에 넣고 훅을 켠다(`git config core.hooksPath tools/git-hooks`). worktree 들은 같은 설정을 쓴다.
+  `gh` 가 없거나 로그인이 안 됐으면 멈춘다(추측한 값을 넣지 않는다). 값은 저장소 파일에 적지 않는다.
+- **작업 폴더 만들기**: `tools/new_worktree.sh <이름> <브랜치> [<기준 — 기본 origin/main>] [--venv] [--web]` — `git fetch origin` →
+  `${RRA_WT_DIR:-<클론의 부모>/wt}/<이름>` 에 worktree(이미 있으면 멈춤) → 신원·훅 → 선택 설치 → 끝 줄에 신원 확인 결과.
+  개발용 클론에서만 돌린다(launchd 가 쓰는 운영 폴더에서는 돌리지 않는다).
+- **push 전 훅** `tools/git-hooks/pre-push`: 새로 올라가는 커밋(그 원격에 이미 있는 이력은 빼고)의 작성자·커미터 메일이 허용 꼴이
+  아니면 push 를 거절한다. 어느 커밋·어느 칸인지만 알려 준다. 걸리면 신원을 맞추고 **그 커밋이 든 브랜치를 버리고 새 브랜치에서 다시
+  커밋**한다(이력 고쳐 쓰기·강제 푸시는 하지 않는다). `--no-verify` 로 건너뛰지 않는다. 지금 쓰일 신원은
+  `python3 tools/git_identity.py current` 로 미리 볼 수 있다(환경변수 `GIT_AUTHOR_EMAIL`·`GIT_COMMITTER_EMAIL` 이 설정을 덮는다).
+- **CI** job `commit-identity`: PR 이 새로 더하는 커밋만 본다(기존 이력은 보지 않는다). 모음 job `backend` 가 이 job 을 기다리므로
+  어긋나면 필수 검사가 실패한다. main 을 merge 해 맞춘 커밋도 새 커밋이다 — 같은 신원으로 만든다.
+- 커미터 칸에 한해 GitHub 가 웹에서 만든 커밋의 주소도 허용한다. `Co-Authored-By` 줄은 검사하지 않는다.
+- `core.hooksPath` 를 켜면 `.git/hooks` 의 훅은 돌지 않는다 — 거기 깔린 `pre-commit`·`pre-push` 는 `tools/git-hooks/` 의 훅이 이어서
+  부른다. `pre-commit install` 은 `core.hooksPath` 가 켜져 있으면 거절하므로, 새로 깔 때는 잠깐 끄고(`git config --unset
+  core.hooksPath`) 깐 뒤 다시 켠다.
 
 ## 동료 PC 준비 (백엔드 없이 프론트엔드만 개발할 때)
 ```bash
