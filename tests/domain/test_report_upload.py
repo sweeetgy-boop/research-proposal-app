@@ -113,7 +113,12 @@ SPEC = FormSpec.model_validate(
                     {"key": "number", "title": "등록번호"},
                 ],
             },
-            {"key": "sign", "title": "서명", "kind": "blank"},
+            {
+                "key": "sign",
+                "title": "서명",
+                "kind": "blank",
+                "anchor": {"label": "서명", "fill": "right"},  # 칸 위치가 적혀 있어도 읽지 않는다
+            },
         ],
     }
 )
@@ -479,6 +484,14 @@ def test_outline_layout_is_read_by_item_names(notice):
     assert got.values["items"] == [{"kind": "등록", "number": "제10-3333333호"}]
     assert got.values["sign"] == "" and got.values["amount"] == ""
     assert got.not_found == []
+
+
+def test_signature_text_is_not_even_carried_out_of_the_layout():
+    """비워 두는 칸은 값 맞추기에서 지워지기 전에, 짜임을 읽는 단계에서부터 옮기지 않는다."""
+    raw = R.raw_read(SPEC, R.layout_from(outline(OUTLINE_VALUES)))
+    assert "sign" not in raw.found and "지어낸 서명" not in repr(raw)
+    raw = R.raw_read(SPEC, R.layout_from(FILLED))
+    assert "sign" not in raw.found and "지어낸 서명" not in repr(raw)
 
 
 def test_empty_outline_is_recognized_but_reads_nothing():

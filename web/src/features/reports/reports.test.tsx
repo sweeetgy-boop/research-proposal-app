@@ -155,13 +155,14 @@ describe("한글 파일 올리기", () => {
     const send = within(form).getByRole("button", { name: "한글 파일 올리기" });
     await userEvent.click(send);
     expect(within(form).getByRole("alert")).toHaveTextContent("중간 보고서인지 완료 보고서인지 고르십시오.");
-    await userEvent.click(within(form).getByRole("radio", { name: "중간 보고서" }));
-    await userEvent.click(send);
-    expect(within(form).getByRole("alert")).toHaveTextContent("올릴 한글 파일을 고르십시오.");
-    expect(posts(f.calls)).toHaveLength(0);
-
+    // 파일을 골라도 종류를 고르지 않으면 보내지 않는다
     const file = hwpx();
     await userEvent.upload(within(form).getByLabelText("보고서 한글 파일 (HWPX)"), file);
+    await userEvent.click(send);
+    expect(within(form).getByRole("alert")).toHaveTextContent("중간 보고서인지 완료 보고서인지 고르십시오.");
+    expect(posts(f.calls)).toHaveLength(0);
+
+    await userEvent.click(within(form).getByRole("radio", { name: "중간 보고서" }));
     await userEvent.click(send);
     await waitFor(() => expect(posts(f.calls)).toHaveLength(1));
     const post = posts(f.calls)[0]!;
@@ -194,6 +195,8 @@ describe("한글 파일 올리기", () => {
     const form = screen.getByRole("form", { name: "한글 파일 올리기" });
     await userEvent.click(within(form).getByRole("radio", { name: "완료 보고서" }));
     const input = within(form).getByLabelText("보고서 한글 파일 (HWPX)");
+    await userEvent.click(within(form).getByRole("button", { name: "한글 파일 올리기" }));
+    expect(within(form).getByRole("alert")).toHaveTextContent("올릴 한글 파일을 고르십시오.");
     const big = hwpx("큰_파일.hwpx");
     Object.defineProperty(big, "size", { value: 20 * 1024 * 1024 + 1 });
     await userEvent.upload(input, big);

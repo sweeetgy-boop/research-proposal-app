@@ -10,7 +10,7 @@
 - 보고서 문서는 종전 꼴 그대로(`report`·`{values, report_phase}`), 읽은 결과는 `meta.report_upload`, 원본은 `files/original.hwpx`(보관만).
 
 ## 시험
-- pytest: 규칙 45·유스케이스 11·어댑터 25(실제 자식 프로세스 — 가짜 양식 왕복·정리본 왕복·깨진 zip·zip 폭탄·XML 외부 엔티티·실물 원본
+- pytest: 규칙 46·유스케이스 11·어댑터 25(실제 자식 프로세스 — 가짜 양식 왕복·정리본 왕복·깨진 zip·zip 폭탄·XML 외부 엔티티·실물 원본
   왕복 skipif)·REST 14. vitest 6, e2e `reports.spec.ts` 3건(앱이 내려 준 파일 올리기·한 자씩 입력·다시 올리기 확인·390/360px).
 
 ## 남은 것
