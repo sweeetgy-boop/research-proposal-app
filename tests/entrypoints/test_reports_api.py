@@ -31,6 +31,7 @@ OCTET = {"content-type": "application/octet-stream"}
 ROUTES = {
     ("POST", "/v1/reports/files"),
     ("POST", "/v1/reports/{doc_id}/files"),
+    ("GET", "/v1/reports/{doc_id}/upload"),
 }
 SPEC = report_spec()
 WANT = form_rules.normalize(SPEC, REPORT_VALUES)
@@ -104,6 +105,7 @@ async def test_switch_off_is_404_and_reports_still_open(tmp_path):
         pid = await project(c, h)
         assert (await upload(c, h, pid)).status_code == 404
         assert (await again(c, h, "d-aaaaaaaaaaaa", b"x", base_version=1)).status_code == 404
+        assert (await c.get("/v1/reports/d-aaaaaaaaaaaa/upload", headers=h)).status_code == 404
         # 보고서 문서는 과제 폴더의 것이다 — 꺼져도 공용 경로로 만들고 고친다(종전 그대로)
         made = await c.post(
             f"/v1/projects/{pid}/docs",
@@ -148,6 +150,14 @@ async def test_upload_makes_a_report_doc_with_the_cells_filled(client):
         headers=h,
     )
     assert saved.status_code == 200 and saved.json()["doc"]["version"] == 2
+    # 붙이기만 한(파일을 올린 적 없는) 보고서는 읽은 결과가 없다
+    plain = await client.post(
+        f"/v1/projects/{pid}/docs",
+        json={"kind": "report", "form_id": "bylaw_annex06", "content": {"report_phase": "final"}},
+        headers=h,
+    )
+    r = await client.get(f"/v1/reports/{plain.json()['doc']['id']}/upload", headers=h)
+    assert r.status_code == 200 and r.json() == {"upload": None}
 
 
 async def test_phase_is_required_and_checked(client):
@@ -272,6 +282,9 @@ async def test_reupload_needs_the_current_version_and_replaces_values(client):
     assert out["doc"]["content"]["values"]["goal"] == ["다시 올린 목표."]
     assert out["doc"]["content"]["values"]["lead"] == ""  # 파일의 값으로 통째로 바뀐다
     assert out["doc"]["content"]["report_phase"] == "final"
+    # 읽은 결과는 문서에 남는다 — 화면을 다시 열어도 보인다(고른 종류가 바뀌면 알림도 다시 본다)
+    seen = (await client.get(f"/v1/reports/{doc['id']}/upload", headers=h)).json()["upload"]
+    assert seen == out["upload"] and seen["counts"]["read"] == out["upload"]["counts"]["read"]
     # 같은 파일을 다시 올리면 새 버전이 생기지 않는다
     same = await again(client, h, doc["id"], data, base_version=2)
     assert same.status_code == 200 and same.json()["saved"] is False
@@ -312,6 +325,8 @@ async def test_owner_isolation_guest_and_admin(tmp_path):
         assert (await again(b, hb, did, outline_file(), base_version=1)).status_code == 404
         assert (await upload(g, hg, pid)).status_code == 404
         assert (await b.get(f"/v1/docs/{did}", headers=hb)).status_code == 404
+        assert (await b.get(f"/v1/reports/{did}/upload", headers=hb)).status_code == 404
+        assert (await a.get(f"/v1/reports/{did}/upload", headers=ha)).status_code == 200
         # 공용 계정도 자기 과제에는 올린다
         gpid = await project(g, hg, "공용 계정 과제")
         own = await upload(g, hg, gpid, phase="final")

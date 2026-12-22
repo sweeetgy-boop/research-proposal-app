@@ -4,6 +4,8 @@
                                                                문서(칸 값·중간/완료·원본 보관)
 - POST /v1/reports/{doc_id}/files?base_version=N[&phase=…]     있는 보고서에 다시 올리기 — 값을
                                                                파일의 것으로 바꾼다
+- GET  /v1/reports/{doc_id}/upload                             그 보고서에 마지막으로 올린 파일을
+                                                               읽은 결과(없으면 null)
 
 몸통 = 파일(`…/files` 규약 — 본문 상한 20 MB). 읽기·고치기·한글 파일 내려받기는 공용 문서 경로
 (`GET·PUT /v1/docs/{id}`, `GET /v1/docs/{id}/hwpx`) 그대로 — 새 PUT·새 문서 종류·저장 규칙 훅이 없다
@@ -56,7 +58,7 @@ def register(app, ctx) -> None:
     spec = desk.spec
     base = f"{ctx.prefix}/reports"
 
-    def _out(owner: str, doc: Any, read: Any, *, saved: bool = True) -> dict[str, Any]:
+    def _out(owner: str, doc: Any, *, saved: bool = True) -> dict[str, Any]:
         project = ctx.projects.project_brief(owner, doc.project_id) if doc.project_id else None
         return {
             "doc": doc_payload(
@@ -67,15 +69,16 @@ def register(app, ctx) -> None:
                 form=ctx.forms.get(doc.form_id) if doc.form_id else None,
                 files=ctx.projects.list_files(owner, doc.id),
             ),
-            "upload": ctx.clean_data(
-                rules.upload_view(
-                    spec,
-                    rules.summary(read),
-                    str(doc.content.get(phase_rules.PHASE_KEY) or ""),
-                )
-            ),
+            "upload": _view(doc),
             "saved": saved,
         }
+
+    def _view(doc: Any) -> dict[str, Any] | None:
+        found = doc.meta.get(rules.META_KEY)
+        if not isinstance(found, dict):
+            return None
+        chosen = str(doc.content.get(phase_rules.PHASE_KEY) or "")
+        return ctx.clean_data(rules.upload_view(spec, found, chosen))
 
     def _phase(value: str | None, *, required: bool) -> str | None:
         if not value:
@@ -113,7 +116,7 @@ def register(app, ctx) -> None:
         chosen = _phase(phase, required=True)
         data = await _body(request)
         try:
-            doc, read = await desk.create(owner, data, project_id, chosen)
+            doc, _read = await desk.create(owner, data, project_id, chosen)
         except ProjectUnreadable:
             raise ctx.unreadable("project", project_id) from None
         except (
@@ -124,7 +127,7 @@ def register(app, ctx) -> None:
             phase_rules.ReportPhaseError,
         ) as exc:
             raise _refused(exc) from None
-        return _out(owner, doc, read)
+        return _out(owner, doc)
 
     @app.post(f"{base}/{{doc_id}}/files")
     async def reupload_route(
@@ -141,7 +144,7 @@ def register(app, ctx) -> None:
         chosen = _phase(phase, required=False)
         data = await _body(request)
         try:
-            saved, read = await desk.replace(owner, doc, data, base_version, chosen)
+            saved, _read = await desk.replace(owner, doc, data, base_version, chosen)
         except NotAReport:
             raise HTTPException(404, NOT_FOUND) from None
         except (
@@ -152,4 +155,11 @@ def register(app, ctx) -> None:
             phase_rules.ReportPhaseError,
         ) as exc:
             raise _refused(exc) from None
-        return _out(owner, saved.doc, read, saved=saved.saved)
+        return _out(owner, saved.doc, saved=saved.saved)
+
+    @app.get(f"{base}/{{doc_id}}/upload")
+    async def upload_result_route(request: Request, doc_id: str) -> dict[str, Any]:
+        _owner, doc = ctx.own_doc(request, doc_id)  # 소유자(와 관리자)만 — 공유받은 사람은 404
+        if not desk.is_report(doc):
+            raise HTTPException(404, NOT_FOUND)
+        return {"upload": _view(doc)}

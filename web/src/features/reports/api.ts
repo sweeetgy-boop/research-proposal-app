@@ -1,4 +1,5 @@
-/** 보고서 중간·완료 API — 공용 문서 경로만 쓴다. 문서 글은 사용자 글(비신뢰) — 글자로만 그린다. */
+/** 보고서 중간·완료 API — 읽기·고치기는 공용 문서 경로, 한글 파일 올리기만 `/v1/reports`(ADR 0110).
+ *  문서 글·올린 파일의 글은 사용자 글(비신뢰) — 글자로만 그린다. */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { request } from "@/api/client";
 import { keys } from "@/api/hooks";
@@ -19,10 +20,13 @@ export interface ReportDoc {
   version: number;
   title: string;
   content: { report_phase?: ReportPhase; [key: string]: unknown };
+  /** 올린 파일을 읽은 적이 있으면 `report_upload` 칸이 있다(내용은 `GET /v1/reports/{id}/upload` 로 본다) */
+  meta?: { report_upload?: unknown; [key: string]: unknown };
 }
 
 export const reportKeys = {
   one: (id: string) => [...keys.runs, "report-doc", id] as const,
+  upload: (id: string) => [...keys.runs, "report-upload", id] as const,
   form: [...keys.runs, "report-form"] as const,
 };
 
@@ -129,3 +133,72 @@ export const saveValues = (doc: ReportDoc, values: Values) =>
     body: { base_version: doc.version, content: { ...doc.content, values } },
   });
 export const EMPTY_REPORT = "내용이 없어 홍보문 자료로 쓰이지 않습니다";
+
+/* ── 한글 파일 올리기 (ADR 0110) — 세칙 별지 제6호서식 HWPX 를 올리면 서버가 칸을 읽어 값으로 넣는다 ── */
+export interface UploadItem {
+  key: string;
+  /** 서식의 칸 이름 */
+  title: string;
+  /** 못 읽은 까닭·비운 까닭(서버 문구) */
+  reason?: string;
+}
+export interface UploadView {
+  read: UploadItem[];
+  not_read: UploadItem[];
+  too_long: UploadItem[];
+  counts: { read: number; not_read: number; too_long: number };
+  /** 고른 종류와 파일의 표시가 다를 때의 알림 한 줄 */
+  phase_notice: string | null;
+  truncated: boolean;
+}
+export interface UploadOut {
+  doc: ReportDoc;
+  upload: UploadView | null;
+  saved: boolean;
+}
+export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
+export const TOO_BIG = "파일이 너무 큽니다. 20MB까지 올릴 수 있습니다.";
+export const uploadReport = (projectId: string, phase: ReportPhase, file: Blob, signal?: AbortSignal) =>
+  request<UploadOut>(`${V}/reports/files?project_id=${enc(projectId)}&phase=${enc(phase)}`, {
+    method: "POST",
+    rawBody: file,
+    ...(signal ? { signal } : {}),
+  });
+/** 있는 보고서에 다시 올리기 — 값이 파일의 것으로 통째로 바뀐다(화면이 먼저 확인을 받는다) */
+export const reuploadReport = (doc: ReportDoc, file: Blob, signal?: AbortSignal) =>
+  request<UploadOut>(`${V}/reports/${enc(doc.id)}/files?base_version=${doc.version}`, {
+    method: "POST",
+    rawBody: file,
+    ...(signal ? { signal } : {}),
+  });
+export const getUpload = (id: string) => request<{ upload: UploadView | null }>(`${V}/reports/${enc(id)}/upload`);
+/** 그 보고서에 마지막으로 올린 파일을 읽은 결과 — 올린 적이 있는 보고서만 묻는다 */
+export function useUploadResult(doc: ReportDoc | undefined) {
+  const has = !!doc?.meta?.report_upload;
+  return useQuery({
+    queryKey: reportKeys.upload(doc?.id ?? ""),
+    queryFn: () => getUpload(doc!.id),
+    enabled: has,
+    staleTime: 60_000,
+  });
+}
+export function useUploadStored(projectId: string) {
+  const qc = useQueryClient();
+  const stored = useReportStored(projectId);
+  return (out: UploadOut) => {
+    qc.setQueryData(reportKeys.upload(out.doc.id), { upload: out.upload });
+    stored(out.doc);
+  };
+}
+export const countsLine = (c: UploadView["counts"]) => `읽은 칸 ${c.read}개 · 못 읽은 칸 ${c.not_read}개 · 길어서 비운 칸 ${c.too_long}개`;
+/** 보고서에 적힌 값이 하나라도 있는가(글·선택·표 어느 칸이든) — 다시 올리기 전에 덮어쓰기 확인을 받을지 */
+export function hasAnyValue(content: ReportDoc["content"] | undefined): boolean {
+  const values = (content?.values ?? {}) as Values;
+  return Object.values(values).some((v) => (typeof v === "string" ? v.trim() !== "" : Array.isArray(v) ? v.length > 0 : false));
+}
+/** 칸별 알림 — 올린 파일에서 못 읽었거나 길어서 비운 칸의 까닭 */
+export function uploadMarks(view: UploadView | null | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const it of [...(view?.not_read ?? []), ...(view?.too_long ?? [])]) out[it.key] = it.reason ?? "";
+  return out;
+}
