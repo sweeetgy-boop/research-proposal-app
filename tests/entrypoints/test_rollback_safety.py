@@ -579,6 +579,14 @@ async def test_locked_for_the_shared_reader_the_admin_and_hidden_from_strangers(
         row = (await a.get(f"/v1/projects/{made.project_id}", headers=AUTH)).json()
         assert [d["locked"] for d in row["project"]["documents"] if d["doc_id"] == did] == [True]
     assert tree_hash(doc_dir(tmp_path, did)) == before
+    # 다시 그 규칙을 아는 코드 — 잠긴 동안 공유 기록이 정리되지 않았다(공유받은 사람이 다시 읽는다)
+    ctx = old.state.api_context
+    ctx.set_known_caps(ctx.known_caps | {"promo.confirm"})
+    async with client_for(old) as b:
+        hb = await staff(b, OTHER_NO)
+        r = await b.get(f"/v1/docs/{did}", headers=hb)
+        assert r.status_code == 200 and r.json()["doc"]["shared"] is True
+        assert did in (await b.get("/v1/shares/received", headers=hb)).text
 
 
 async def test_guest_account_gets_the_same_lock_on_its_own_doc(tmp_path):
