@@ -1,0 +1,240 @@
+"""원문공개 확인 흐름 (ADR 0107) — 관리자 목록·미리보기 → 채움(멱등)·손으로 켠 것 보존·여러 건
+켜고 끄기(일부 건너뜀)·잠금·저장 순서. 저장은 실제 파일 구현(tmp_path), 저장소·공시 목록은 대역.
+자료는 모두 지어낸 것이다."""
+
+from __future__ import annotations
+
+import pytest
+
+from rra.adapters.promo import FileDisclosureEvidence, FileDisclosureOk
+from rra.application.ports.promo_disclosure import DisclosureStoreBroken
+from rra.application.usecases.promo_disclosure import DisclosureDesk
+from rra.domain.models.promo import PromoSettings
+from rra.domain.rules import promo as R
+from rra.domain.rules import promo_disclosure as D
+from tests.fakes_promo_disclosure import (
+    DAY,
+    TODAY,
+    FakeAlioItems,
+    FakeRepo,
+    alio_summary,
+    catalog_row,
+    own,
+)
+
+
+def docs():
+    return [
+        own(1, "지어낸 과제 하나"),  # 알리오 요약: 공개
+        own(2, "지어낸 과제 둘"),  # 알리오 요약: 비공개
+        own(3, "지어낸 과제 셋"),  # 공시 목록: 공개
+        own(4, "지어낸 과제 넷"),  # 알리오 항목 둘 — 모호
+        own(5, "지어낸 과제 다섯"),  # 알리오에 없음
+        own(6, "지어낸 과제 여섯", status="공개"),  # 원문공개 칸이 있다 — 목록에 없다
+        own(7, "지어낸 과제 일곱", status="비공개"),
+        own(8, "지어낸 과제 여덟", visibility="internal"),
+        alio_summary(1, "지어낸 과제 하나"),
+        alio_summary(2, "지어낸 과제 둘", status="비공개"),
+        alio_summary(4, "지어낸 과제 넷"),
+        alio_summary(44, "지어낸 과제 넷"),
+    ]
+
+
+def desk(tmp_path, *, documents=None, catalog=None):
+    folder = tmp_path / "promo"
+    return DisclosureDesk(
+        settings=PromoSettings(),
+        admin_repository=FakeRepo(documents if documents is not None else docs()),
+        disclosure_ok=FileDisclosureOk(folder),
+        evidence=FileDisclosureEvidence(folder),
+        alio_items=FakeAlioItems(
+            catalog if catalog is not None else [catalog_row("F-3", "지어낸 과제 셋")]
+        ),
+        today=lambda: TODAY,
+    )
+
+
+def ids(rows):
+    return [r.doc.doc_id for r in rows]
+
+
+async def test_listing_counts_and_alio_items(tmp_path):
+    listing = await desk(tmp_path).listing()
+    assert sorted(ids(listing.rows)) == [f"alio:own-{n}" for n in range(1, 6)]
+    assert (listing.count, listing.on_count, listing.hidden_count) == (5, 0, 5)
+    assert (listing.auto_on_count, listing.alio_closed_count) == (0, 0)
+    assert (listing.alio_seen, listing.alio_items) == (5, 5)  # 요약 넷 + 목록 하나
+    assert not listing.broken and not listing.evidence_broken and not listing.alio_failed
+    assert all(r.state == D.RowState(False, None, False, None) for r in listing.rows)
+
+
+async def test_preview_then_fill_then_again_is_the_same(tmp_path):
+    d = desk(tmp_path)
+    preview = await d.fill(apply=False)
+    assert preview.applied is False
+    assert D.fill_counts(preview.plan) == {
+        "matched_open": 2,
+        "matched_closed": 1,
+        "ambiguous": 1,
+        "unmatched": 1,
+        "turned_on": 2,
+        "locked": 1,
+        "turned_off": 0,
+        "admin_conflict": 0,
+        "kept_off": 0,
+    }
+    assert preview.matches["alio:own-4"].reason == "many_items"
+    assert preview.listing.on_count == 0  # 미리보기는 저장하지 않는다
+    assert d.ok.load() == {} and d.evidence.load() == {}
+    assert not d.ok.path.exists() and not d.evidence.path.exists()
+
+    done = await d.fill(apply=True)
+    listing = done.listing
+    assert (listing.count, listing.on_count, listing.hidden_count) == (5, 2, 3)
+    assert (listing.auto_on_count, listing.alio_closed_count) == (2, 1)
+    state = {r.doc.doc_id: r.state for r in listing.rows}
+    assert state["alio:own-1"] == D.RowState(True, "alio", False, D.NOTE_ALIO_OPEN)
+    assert state["alio:own-2"] == D.RowState(False, "alio", True, D.NOTE_ALIO_CLOSED)
+    assert state["alio:own-3"].source == "alio" and state["alio:own-3"].on
+    assert state["alio:own-4"] == state["alio:own-5"] == D.RowState(False, None, False, None)
+    assert d.ok.load() == {"alio:own-1": DAY, "alio:own-3": DAY}  # 잠긴 것은 켬 목록에 없다
+    evidence = d.evidence.load()
+    assert evidence["alio:own-3"].alio.model_dump() == {
+        "kind": "catalog",
+        "id": "F-3",
+        "number": "F-3",
+        "year": 2024,
+        "basis": "published",
+    }
+    assert evidence["alio:own-2"].status == "closed"
+    ok, closed = d.gates()
+    assert ok == {"alio:own-1", "alio:own-3"} and closed == {"alio:own-2"}
+    assert R.ineligible(d.repository.docs["alio:own-1"], TODAY, ok, closed) is None
+    assert R.ineligible(d.repository.docs["alio:own-2"], TODAY, ok, closed) == "closed_original"
+
+    before = (d.ok.path.read_bytes(), d.evidence.path.read_bytes())
+    again = await d.fill(apply=True)  # 멱등 — 파일도 그대로
+    assert not again.plan.changes and again.plan.turn_on == ()
+    assert (d.ok.path.read_bytes(), d.evidence.path.read_bytes()) == before
+    assert again.listing.on_count == 2 and again.listing.alio_closed_count == 1
+
+
+async def test_fill_keeps_what_the_admin_turned_on_or_off(tmp_path):
+    d = desk(tmp_path)
+    # 관리자가 먼저 손으로 켠다 — 하나는 알리오에서 공개, 하나는 비공개인 요약문
+    assert (await d.set_one("alio:own-1", True)).state.source == "admin"
+    assert (await d.set_one("alio:own-2", True)).state.source == "admin"
+    done = await d.fill(apply=True)
+    assert done.plan.admin_conflict == ("alio:own-2",)  # 끄지 않고 알린다
+    state = {r.doc.doc_id: r.state for r in done.listing.rows}
+    assert state["alio:own-1"] == D.RowState(True, "admin", False, D.NOTE_ADMIN_ON)
+    assert state["alio:own-2"] == D.RowState(True, "admin", False, D.NOTE_ADMIN_ON)
+    assert state["alio:own-3"].source == "alio"
+    assert done.listing.auto_on_count == 1 and done.listing.on_count == 3
+    # 알리오로 켜진 것을 관리자가 끄면 다시 채워도 켜지지 않는다
+    row = await d.set_one("alio:own-3", False)
+    assert row.state == D.RowState(False, "admin", False, D.NOTE_ADMIN_OFF)
+    again = await d.fill(apply=True)
+    assert again.plan.kept_off == ("alio:own-3",) and not again.plan.changes
+    assert "alio:own-3" not in d.ok.load()
+    # 관리자가 켠 비공개 요약문을 끄면 다음 채우기가 잠근다
+    await d.set_one("alio:own-2", False)
+    last = await d.fill(apply=True)
+    assert last.plan.new_locks == ("alio:own-2",)
+    with pytest.raises(R.PromoInputError, match="알리오에서 원문 비공개로 확인된 요약문입니다"):
+        await d.set_one("alio:own-2", True)
+    assert "alio:own-2" not in d.ok.load()
+
+
+async def test_set_one_rules(tmp_path):
+    d = desk(tmp_path)
+    for ref in ("alio:own-6", "alio:own-7", "alio:own-8", "alio:sum-1", "alio:none", "", None):
+        with pytest.raises(R.PromoInputError, match="원문공개 여부를 알 수 없는"):
+            await d.set_one(ref, True)
+    row = await d.set_one("alio:own-5", True)
+    assert row.state.on and row.since == DAY
+    assert d.evidence.load()["alio:own-5"].model_dump(exclude_none=True) == {
+        "source": "admin",
+        "status": "open",
+        "at": DAY,
+    }
+    row = await d.set_one("alio:own-5", False)
+    assert row.state == D.RowState(False, None, False, None)
+    assert d.evidence.load() == {}  # 손으로 켰다 끈 것은 기록이 남지 않는다
+
+
+async def test_set_many_skips_only_what_cannot_be_switched(tmp_path):
+    d = desk(tmp_path)
+    await d.fill(apply=True)  # own-1·3 켬(알리오), own-2 잠금
+    result = await d.set_many(
+        [
+            "alio:own-1",  # 이미 켜짐
+            "alio:own-2",  # 잠김
+            "alio:own-4",
+            "alio:own-5",
+            "alio:own-5",  # 같은 번호 두 번
+            "alio:own-6",  # 원문공개 칸이 있다
+            "alio:none",
+            " ",
+        ],
+        True,
+    )
+    assert ids(result.changed) == ["alio:own-4", "alio:own-5"]
+    assert result.same == 1
+    assert result.skipped == {"locked": 1, "not_unknown": 1, "missing": 1}
+    assert (result.listing.on_count, result.listing.hidden_count) == (4, 1)
+    assert result.listing.auto_on_count == 2  # 알리오로 켠 것의 출처는 그대로
+    off = await d.set_many([f"alio:own-{n}" for n in range(1, 6)], False)
+    assert sorted(ids(off.changed)) == ["alio:own-1", "alio:own-3", "alio:own-4", "alio:own-5"]
+    assert off.same == 1 and off.skipped == {"locked": 0, "not_unknown": 0, "missing": 0}
+    assert off.listing.on_count == 0 and off.listing.alio_closed_count == 1
+    assert d.ok.load() == {}
+    state = {r.doc.doc_id: r.state for r in off.listing.rows}
+    assert state["alio:own-1"].note == D.NOTE_ADMIN_OFF  # 알리오로 켠 것을 손으로 끔
+    assert state["alio:own-4"].note is None
+    assert state["alio:own-2"].locked  # 잠금은 그대로
+    again = await d.fill(apply=True)
+    assert not again.plan.changes and set(again.plan.kept_off) == {"alio:own-1", "alio:own-3"}
+
+
+async def test_no_alio_data_fills_nothing(tmp_path):
+    only_own = [d for d in docs() if d.raw.get("origin") == "own_docs"]
+    d = desk(tmp_path, documents=only_own, catalog=[])
+    listing = await d.listing()
+    assert (listing.count, listing.alio_seen, listing.alio_items) == (5, 0, 0)
+    done = await d.fill(apply=True)
+    assert not done.plan.changes and len(done.plan.unmatched) == 5
+    assert (done.listing.on_count, done.listing.hidden_count) == (0, 5)
+    assert not d.ok.path.exists() and not d.evidence.path.exists()  # 아무것도 쓰지 않는다
+    assert D.alio_notice(listing.alio_seen, listing.alio_items) == D.NO_ALIO
+
+
+async def test_broken_evidence_refuses_the_write_before_touching_the_ok_list(tmp_path):
+    d = desk(tmp_path)
+    await d.fill(apply=True)
+    before = d.ok.path.read_bytes()
+    d.evidence.path.write_text("{", "utf-8")
+    with pytest.raises(DisclosureStoreBroken):
+        await d.set_one("alio:own-5", True)
+    assert d.ok.path.read_bytes() == before  # 켬 목록은 그대로
+    assert d.evidence.broken and not d.evidence.path.exists()
+    # 근거 기록이 사라지면: 알리오로 켠 것은 '관리자가 켬'으로 읽히고(켜진 채), 잠금은 풀려
+    # '알 수 없음'(기본 제외)으로 돌아간다 — 다시 채우면 잠긴다
+    listing = await d.listing()
+    state = {r.doc.doc_id: r.state for r in listing.rows}
+    assert state["alio:own-1"].source == "admin" and state["alio:own-1"].on
+    assert state["alio:own-2"] == D.RowState(False, None, False, None)
+    assert listing.evidence_broken and listing.hidden_count == 3
+    again = await d.fill(apply=True)
+    assert again.plan.new_locks == ("alio:own-2",) and again.plan.turn_on == ()
+    assert (await d.listing()).evidence_broken is False
+
+
+async def test_broken_ok_list_refuses_bulk_and_fill(tmp_path):
+    d = desk(tmp_path)
+    d.ok.folder.mkdir(parents=True)
+    d.ok.path.write_text("[]", "utf-8")
+    with pytest.raises(DisclosureStoreBroken):
+        await d.fill(apply=True)
+    assert d.evidence.load() == {}  # 근거 기록도 쓰지 않았다
+    assert (await d.listing()).broken

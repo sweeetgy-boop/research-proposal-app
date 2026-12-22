@@ -31,7 +31,12 @@ DEFAULT_COLUMNS: dict[str, list[str]] = {
     "title": ["제목", "보고서명", "연구보고서명", "연구과제명", "과제명"],
     "published": ["공시일", "공시일자", "등록일", "등록일자", "발간일", "작성일"],
     "url": ["URL", "상세URL", "링크", "상세링크"],
+    # 선택 열 — 원문 공개 여부(ADR 0107, 원문공개 확인 채우기). 없으면 비어 있고 CatalogEntry 는
+    # 그대로다. 값의 해석("공개"/"비공개")은 domain/rules/promo_disclosure.read_status.
+    # 실제 CSV 를 본 적이 없다 — 머리글·값 표기는 실제 CSV 확인 후 확정.
+    "disclosure_status": ["원문공개여부", "원문공개 여부", "원문 공개 여부", "공개여부"],
 }
+MAX_STATUS_CHARS = 50
 CSV_CONTENT_TYPES = frozenset(
     {
         "text/csv",
@@ -115,6 +120,11 @@ def normalize_catalog_row(
     )
 
 
+def catalog_disclosure(row: Mapping[str, str], columns: Mapping[str, Sequence[str]]) -> str:
+    """순수 함수. 그 행의 원문 공개 여부 글(없으면 빈 글) — 해석하지 않고 정리만 한다."""
+    return _clean(_pick(row, columns.get("disclosure_status", ())), MAX_STATUS_CHARS)
+
+
 def latest_csv(catalog_dir: Path) -> Path | None:
     if not catalog_dir.is_dir():
         return None
@@ -140,6 +150,7 @@ class FileCatalog:
         self.columns = {**DEFAULT_COLUMNS, **(columns or {})}
         self._runner = runner
         self._cache: list[CatalogEntry] | None = None
+        self._disclosures: dict[str, str] = {}
 
     def __repr__(self) -> str:
         return "FileCatalog()"
@@ -148,6 +159,11 @@ class FileCatalog:
         if self._cache is None:
             self._cache = await self._load()
         return list(self._cache)
+
+    async def disclosures(self) -> dict[str, str]:
+        """{catalog_id: 원문 공개 여부 글} — 그 열이 있고 값이 적힌 행만(선택 열, ADR 0107)."""
+        await self.entries()
+        return dict(self._disclosures)
 
     async def _load(self) -> list[CatalogEntry]:
         path = latest_csv(self.catalog_dir)
@@ -159,8 +175,10 @@ class FileCatalog:
         seen: dict[str, CatalogEntry] = {}
         for row in parsed.rows:
             entry = normalize_catalog_row(row, self.columns, self.institutions)
-            if entry is not None:
-                seen.setdefault(entry.catalog_id, entry)
+            if entry is not None and entry.catalog_id not in seen:
+                seen[entry.catalog_id] = entry
+                if status := catalog_disclosure(row, self.columns):
+                    self._disclosures[entry.catalog_id] = status
         return list(seen.values())
 
 

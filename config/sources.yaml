@@ -41,6 +41,8 @@ alio:
     fetch_url: ""
     max_response_mb: 50
     # 필드 → 후보 헤더명 목록. 비워두면 어댑터 기본값(DEFAULT_COLUMNS). 실제 CSV 확인 후 확정.
+    # 선택 열 disclosure_status(원문 공개 여부 — 기본 후보 "원문공개여부"·"원문 공개 여부"·"공개여부")가 있으면 관리자 화면
+    # "원문공개 확인"의 [알리오 자료로 채우기]가 쓴다(ADR 0107). 값이 "공개"/"비공개"가 아니면 읽지 않는다 — 실제 CSV 확인 후 확정.
     columns: {}
 openalex:
   ip_restricted: false      # 키 없음·IP 제한 없음

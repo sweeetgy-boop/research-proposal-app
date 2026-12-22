@@ -82,8 +82,10 @@ def test_paths_and_post_classification(tmp_path):
         ("POST", "/v1/promo/{doc_id}/confirm"),
         ("GET", "/v1/promo/admin/disclosure"),
         ("POST", "/v1/promo/admin/disclosure"),
+        ("POST", "/v1/promo/admin/disclosure/fill"),  # ADR 0107 — 알리오 자료로 채우기
     }
     assert not guest_cap.is_ai_call("POST", "/v1/promo/admin/disclosure")
+    assert not guest_cap.is_ai_call("POST", "/v1/promo/admin/disclosure/fill")
     assert not guest_cap.is_ai_call("POST", "/v1/promo/d-aaaaaaaaaaaa/confirm")
     for path in ("/v1/promo/ai/draft", "/v1/promo/d-aaaaaaaaaaaa/ai/redraft"):
         assert guest_cap.is_ai_call("POST", path)

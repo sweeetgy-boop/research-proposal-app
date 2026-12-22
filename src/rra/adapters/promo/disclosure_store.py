@@ -18,7 +18,7 @@ import os
 import re
 import tempfile
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 
 from rra.application.ports.promo_disclosure import DisclosureStoreBroken
@@ -111,8 +111,24 @@ class FileDisclosureOk:
                 self._move_broken()
                 return {}
 
+    def check(self) -> None:
+        """쓰기 전에 읽어 본다 — 깨졌으면 옮기고 거절(읽기가 먼저 조용히 옮겨 버리지 않게)."""
+        with self._lock():
+            try:
+                self._read()
+            except _Broken:
+                self._move_broken()
+                raise DisclosureStoreBroken(FILE_NAME) from None
+
     def set(self, doc_id: str, on: bool, day: str) -> dict[str, str]:
-        if not _DOC_ID.fullmatch(doc_id or "") or not _DAY.fullmatch(day or ""):
+        return self.set_many({doc_id: on}, day)
+
+    def set_many(self, changes: Mapping[str, bool], day: str) -> dict[str, str]:
+        """여러 건을 한 번의 쓰기로 — 켜는 것은 처음 켠 날을 지킨다. 바뀐 것이 없어도 깨진 파일이면
+        옮기고 거절한다(`set` 과 같다)."""
+        if not _DAY.fullmatch(day or "") or not all(
+            isinstance(k, str) and _DOC_ID.fullmatch(k) for k in changes
+        ):
             raise ValueError("요약문 번호나 날짜의 모양이 올바르지 않습니다.")
         with self._lock():
             try:
@@ -120,10 +136,11 @@ class FileDisclosureOk:
             except _Broken:
                 self._move_broken()
                 raise DisclosureStoreBroken(FILE_NAME) from None
-            if on:
-                items.setdefault(doc_id, day)
-            else:
-                items.pop(doc_id, None)
+            for doc_id, on in changes.items():
+                if on:
+                    items.setdefault(doc_id, day)
+                else:
+                    items.pop(doc_id, None)
             if len(items) > MAX_ITEMS:
                 raise ValueError("공개 확인 목록이 너무 깁니다.")
             self._write({k: items[k] for k in sorted(items)})
