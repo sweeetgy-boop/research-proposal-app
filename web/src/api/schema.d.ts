@@ -2528,15 +2528,38 @@ export interface paths {
         };
         /**
          * Admin Disclosure
-         * @description 관리자 — 원문공개 칸이 없어 종료 단계 목록에서 빠지는 공시 요약문과 공개 확인 켬/끔.
+         * @description 관리자 — 원문공개 칸이 없어 종료 단계 목록에서 빠지는 공시 요약문과 공개 확인 상태.
          */
         get: operations["admin_disclosure_v1_promo_admin_disclosure_get"];
         put?: never;
         /**
          * Admin Set Disclosure
-         * @description 관리자 — 건별 공개 확인. 켜면 그 요약문이 종료 단계 목록에 나온다(끄면 다시 빠진다).
+         * @description 관리자 — 공개 확인 켜고 끄기. 한 건은 켤 수 없으면 422, 여러 건은 켤 수 없는 것만
+         *     건너뛰고 사유별 건수를 돌려준다. 알리오에서 비공개로 확인된 요약문은 켤 수 없다.
          */
         post: operations["admin_set_disclosure_v1_promo_admin_disclosure_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/promo/admin/disclosure/fill": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Admin Fill Disclosure
+         * @description 관리자 — 앱에 들어온 알리오 자료로 채우기. apply=false 는 미리보기(저장 없음), true 는
+         *     확실히 맞는 것만 반영(다시 눌러도 결과가 같다). 공시 연도 기준으로 맞춘 것은 `doc_ids` 로
+         *     고른 것만. AI·외부 호출 없음.
+         */
+        post: operations["admin_fill_disclosure_v1_promo_admin_disclosure_fill_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2754,6 +2777,57 @@ export interface paths {
         };
         /** Hwpx Route */
         get: operations["hwpx_route_v1_refine__doc_id__hwpx_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/reports/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Upload Route */
+        post: operations["upload_route_v1_reports_files_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/reports/{doc_id}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reupload Route */
+        post: operations["reupload_route_v1_reports__doc_id__files_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/reports/{doc_id}/upload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Upload Result Route */
+        get: operations["upload_result_route_v1_reports__doc_id__upload_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4641,12 +4715,29 @@ export interface components {
             ok: boolean;
         };
         /**
+         * PromoDisclosureFillIn
+         * @description 관리자 — 알리오 자료로 채우기. apply=false 는 미리보기(저장 없음). 연구기간 끝 연도로 맞춘
+         *     것은 그냥 채우고, 공시 연도 기준으로 맞춘 것은 `doc_ids` 로 고른 것만 채운다.
+         */
+        PromoDisclosureFillIn: {
+            /**
+             * Apply
+             * @default false
+             */
+            apply?: boolean;
+            /** Doc Ids */
+            doc_ids?: string[] | null;
+        };
+        /**
          * PromoDisclosureIn
-         * @description 관리자 — 원문공개 여부를 알 수 없는 공시 요약문의 공개 확인 켬/끔.
+         * @description 관리자 — 원문공개 여부를 알 수 없는 공시 요약문의 공개 확인 켬/끔. 한 건(`doc_id`) 또는
+         *     여러 건(`doc_ids`, 500건까지) 가운데 하나만 보낸다.
          */
         PromoDisclosureIn: {
             /** Doc Id */
-            doc_id: string;
+            doc_id?: string | null;
+            /** Doc Ids */
+            doc_ids?: string[] | null;
             /** On */
             on: boolean;
         };
@@ -10363,6 +10454,41 @@ export interface operations {
             };
         };
     };
+    admin_fill_disclosure_v1_promo_admin_disclosure_fill_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PromoDisclosureFillIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     promo_stages_v1_promo_stages_get: {
         parameters: {
             query?: {
@@ -10782,6 +10908,109 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    upload_route_v1_reports_files_post: {
+        parameters: {
+            query?: {
+                project_id?: string;
+                phase?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reupload_route_v1_reports__doc_id__files_post: {
+        parameters: {
+            query?: {
+                base_version?: number | null;
+                phase?: string;
+            };
+            header?: never;
+            path: {
+                doc_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    upload_result_route_v1_reports__doc_id__upload_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                doc_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Validation Error */
