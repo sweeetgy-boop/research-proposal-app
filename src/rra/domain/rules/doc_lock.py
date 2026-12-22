@@ -12,7 +12,10 @@
   모은다(`ApiContext.learn_caps` → `ProjectManager.know`). 꺼진 기능의 규칙은 모르는 것이다.
 - 잠기는 경우(`lock_reason`): 문서 종류가 이 코드의 목록에 없음(`unknown_kind`), `meta.needs` 의
   꼴이 깨짐(`bad_needs` — 목록이 아님·이름 꼴 밖·너무 많음), 모르는 표식이 하나라도 있음
-  (`unknown_need`). 표식이 없는 문서(지금까지의 모든 문서)는 잠기지 않는다.
+  (`unknown_need`), 모르는 표식이 모두 **꺼진 기능**의 것(`feature_off` — 그 기능 모듈은 이 코드에
+  있는데 스위치가 꺼져 있다. 다시 켜면 열린다). 표식이 없는 문서(지금까지의 모든 문서)는 잠기지
+  않는다. 화면 문구는 사유에 따라 둘 — `lock_message(reason)`: 꺼진 기능이면 "기능이 꺼져 있어",
+  그 밖은 "더 새 버전에서 만든 문서".
 - 표식은 줄지 않는다(`needs_kept`): 저장한 뒤의 표식이 저장 전 표식을 모두 담아야 한다 —
   기능의 저장 규칙·다시 만들기가 표식을 지워 잠금을 풀 수 없다.
 """
@@ -36,6 +39,9 @@ LOCKED_MESSAGE = (
     "이 문서는 지금 버전에서 열 수 없습니다 — 더 새 버전에서 만든 문서입니다."
     " 관리자에게 알려 주십시오."
 )
+FEATURE_OFF_MESSAGE = (
+    "이 문서를 다루는 기능이 꺼져 있어 지금은 열 수 없습니다. 관리자에게 알려 주십시오."
+)
 LOCKED_CODE = "doc_locked"  # problem+json 의 갈래 값 (화면이 이 값으로 안내를 고른다)
 LOCKED_LABEL = "잠김"
 UNKNOWN_DOC_LABEL = "알 수 없는 문서"  # 잠긴 문서 가운데 종류를 모르는 것의 화면 이름
@@ -43,11 +49,17 @@ NEEDS_DROPPED = "이 문서는 이렇게 저장할 수 없습니다. 관리자�
 
 
 class LockReason(StrEnum):
-    """문서가 잠긴 까닭 — 로그·시험용 열거값(화면에는 `LOCKED_MESSAGE` 한 가지 문구만 보인다)."""
+    """문서가 잠긴 까닭 — 로그·시험용 열거값. 화면 문구는 `lock_message` 가 둘 중 하나로 고른다."""
 
     UNKNOWN_KIND = "unknown_kind"  # 이 코드가 모르는 문서 종류
     BAD_NEEDS = "bad_needs"  # 표식의 꼴이 깨졌다 — 무엇이 걸렸는지 알 수 없으니 잠근다
-    UNKNOWN_NEED = "unknown_need"  # 이 코드가 모르는(또는 꺼진 기능의) 규칙이 걸린 문서
+    UNKNOWN_NEED = "unknown_need"  # 이 코드가 모르는 규칙이 걸린 문서
+    FEATURE_OFF = "feature_off"  # 규칙은 이 코드에 있는데 그 기능이 꺼져 있다 (켜면 열린다)
+
+
+def lock_message(reason: object) -> str:
+    """잠긴 까닭 → 화면 문구. 꺼진 기능 때문이면 그 안내, 그 밖은 "더 새 버전에서 만든 문서"."""
+    return FEATURE_OFF_MESSAGE if reason == LockReason.FEATURE_OFF else LOCKED_MESSAGE
 
 
 def is_cap(name: object) -> bool:
@@ -93,22 +105,29 @@ def needs_of(meta: object) -> tuple[str, ...] | None:
     return tuple(value)
 
 
-def lock_reason(kind: object, meta: object, known: Collection[str]) -> LockReason | None:
+def lock_reason(
+    kind: object, meta: object, known: Collection[str], off: Collection[str] = ()
+) -> LockReason | None:
     """이 코드가 그 문서를 다뤄도 되는가 — 잠기면 까닭, 아니면 None.
 
-    known: 이 앱이 아는 규칙 이름(켜진 기능이 적은 `CAPS`)."""
+    known: 이 앱이 아는 규칙 이름(켜진 기능이 적은 `CAPS`). off: **꺼진** 기능이 적은 `CAPS` —
+    아는 것으로 치지 않는다(잠금은 그대로). 모르는 표식이 모두 여기 있으면 까닭만 `feature_off`,
+    하나라도 어디에도 없는 표식이면 `unknown_need`(더 새 버전의 규칙)."""
     if not is_known_kind(kind):
         return LockReason.UNKNOWN_KIND
     needs = needs_of(meta)
     if needs is None:
         return LockReason.BAD_NEEDS
-    if any(cap not in known for cap in needs):
-        return LockReason.UNKNOWN_NEED
-    return None
+    unknown = [cap for cap in needs if cap not in known]
+    if not unknown:
+        return None
+    if all(cap in off for cap in unknown):
+        return LockReason.FEATURE_OFF
+    return LockReason.UNKNOWN_NEED
 
 
-def doc_lock(doc: WorkDoc, known: Collection[str]) -> LockReason | None:
-    return lock_reason(doc.kind, doc.meta, known)
+def doc_lock(doc: WorkDoc, known: Collection[str], off: Collection[str] = ()) -> LockReason | None:
+    return lock_reason(doc.kind, doc.meta, known, off)
 
 
 def with_needs(meta: Mapping[str, Any] | None, *caps: str) -> dict[str, Any]:

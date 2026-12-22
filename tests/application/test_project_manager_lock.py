@@ -138,11 +138,13 @@ def test_locked_doc_is_closed_everywhere_but_delete(tmp_path, change, reason):
     # 목록(= 기능의 목록·다른 문서의 자료)에서는 빠지고, 겉만 따로 보인다
     assert [d.id for d in manager.list_docs(USER)] == [other.id]
     assert manager.list_docs(USER, project_id=project.id, kind="promo") == []
-    (bare,) = manager.locked_docs(USER)
-    assert bare.id == doc.id and bare.content == {} and bare.meta == {}
+    (found,) = manager.locked_docs(USER)
+    assert found.doc.id == doc.id and found.doc.content == {} and found.doc.meta == {}
+    assert found.reason == reason
     # 과제 폴더에는 줄이 남는다 — 잠김 표시, 다른 문서는 그대로
     links = {d.doc_id: d for d in manager.get_project(USER, project.id).documents}
     assert links[doc.id].locked and links[doc.id].title == "시작 홍보문"
+    assert links[doc.id].lock_reason == reason.value and links[other.id].lock_reason == ""
     assert not links[other.id].locked
     (listed,) = manager.list_projects(USER)
     assert {d.doc_id: d.locked for d in listed.documents} == {doc.id: True, other.id: False}
@@ -151,7 +153,7 @@ def test_locked_doc_is_closed_everywhere_but_delete(tmp_path, change, reason):
     # 과제 파일에는 잠김 표시를 쓰지 않는다 (파일의 꼴 그대로)
     manager.update_project(USER, project.id, title="고친 과제 제목")
     saved = json.loads((tmp_path / "runs" / USER / "_projects" / f"{project.id}.json").read_text())
-    assert all("locked" not in link for link in saved["documents"])
+    assert all("locked" not in link and "lock_reason" not in link for link in saved["documents"])
     # 지우기는 된다
     manager.delete_doc(USER, doc.id)
     assert not doc_dir(tmp_path, doc.id).exists()
@@ -174,6 +176,48 @@ def test_old_version_written_under_an_unknown_rule_stays_closed(tmp_path):
     assert manager.get_doc(USER, doc.id, 2).version == 2
     with pytest.raises(DocLocked):
         manager.get_doc(USER, doc.id, 1)
+
+
+def test_current_doc_locked_closes_its_unmarked_old_versions_too(tmp_path):
+    """지금 문서(doc.json)와 v2 에만 모르는 표식이 있고 v1 에는 표식이 없다 — 옛 버전을 달라고 해도
+    지금 문서의 잠금을 먼저 본다(옛 버전으로 돌아가 규칙을 벗어날 수 없다)."""
+    manager, _ = make(tmp_path)
+    doc = manager.create_doc(USER, kind="report", title="보고서", content={"body": "첫째"})
+    manager.save_doc(USER, doc.id, base_version=1, content={"body": "둘째"})
+    folder = doc_dir(tmp_path, doc.id)
+    for path in (folder / "doc.json", folder / "versions" / "v2.json"):
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["meta"]["needs"] = ["reports.future_rule"]
+        path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    assert "needs" not in json.loads((folder / "versions" / "v1.json").read_text())["meta"]
+    before = tree_hash(folder)
+    for version in (None, 1, 2):
+        with pytest.raises(DocLocked) as caught:
+            manager.get_doc(USER, doc.id, version)
+        assert caught.value.reason == LockReason.UNKNOWN_NEED
+        assert caught.value.doc.content == {}
+    with pytest.raises(DocLocked):
+        manager.doc_versions(USER, doc.id)
+    assert tree_hash(folder) == before
+
+
+def test_feature_off_reason_when_the_rule_belongs_to_a_switched_off_feature(tmp_path):
+    manager, _ = make(tmp_path)
+    doc = marked(manager)
+    manager.know([], off=["promo.confirm"])  # 그 기능이 꺼졌다 — 잠금은 그대로, 까닭만 다르다
+    with pytest.raises(DocLocked) as caught:
+        manager.get_doc(USER, doc.id)
+    assert caught.value.reason == LockReason.FEATURE_OFF
+    (found,) = manager.locked_docs(USER)
+    assert found.reason == LockReason.FEATURE_OFF and manager.list_docs(USER) == []
+    with pytest.raises(DocLocked):
+        manager.save_doc(USER, doc.id, base_version=1, title="x")
+    manager.know([])  # 그 기능 모듈이 아예 없는 코드 — 더 새 버전의 문서로 본다
+    with pytest.raises(DocLocked) as caught:
+        manager.get_doc(USER, doc.id)
+    assert caught.value.reason == LockReason.UNKNOWN_NEED
+    manager.know(["promo.confirm"], off=["promo.confirm"])  # 켜져 있으면 off 에 있어도 열린다
+    assert manager.get_doc(USER, doc.id).id == doc.id
 
 
 def test_unmarked_docs_of_known_kinds_are_never_locked(tmp_path):

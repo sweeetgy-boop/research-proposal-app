@@ -80,12 +80,13 @@ def doc_link_payload(link: DocLink, clean: Clean) -> dict[str, Any]:
     }
     if link.locked:  # 잠긴 문서(ADR 0108) — 종류를 모르면 "알 수 없는 문서", 안내 문구를 함께
         out["kind_label"] = lock_rules.locked_kind_label(link.kind)
-        out["lock_message"] = lock_rules.LOCKED_MESSAGE
+        out["lock_message"] = lock_rules.lock_message(link.lock_reason)
     return out
 
 
-def locked_doc_payload(doc: WorkDoc, clean: Clean) -> dict[str, Any]:
-    """잠긴 문서의 겉 — 제목·종류 이름·"잠김"·안내뿐(내용·meta·버전·첨부 없음)."""
+def locked_doc_payload(doc: WorkDoc, clean: Clean, reason: object = None) -> dict[str, Any]:
+    """잠긴 문서의 겉 — 제목·종류 이름·"잠김"·안내뿐(내용·meta·버전·첨부 없음). 안내 문구는
+    잠긴 까닭(reason)에 따라 고른다."""
     return {
         "id": doc.id,
         "doc_id": doc.id,
@@ -96,7 +97,7 @@ def locked_doc_payload(doc: WorkDoc, clean: Clean) -> dict[str, Any]:
         "updated_at": doc.updated_at,
         "locked": True,
         "lock_label": lock_rules.LOCKED_LABEL,
-        "lock_message": lock_rules.LOCKED_MESSAGE,
+        "lock_message": lock_rules.lock_message(reason),
     }
 
 

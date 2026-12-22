@@ -175,6 +175,24 @@ describe("잠긴 문서", () => {
     await expectNoA11yViolations(container);
   });
 
+  it("꺼진 기능 때문에 잠긴 문서 — 서버가 준 문구 그대로(더 새 버전 문구가 아니다)", async () => {
+    const OFF = "이 문서를 다루는 기능이 꺼져 있어 지금은 열 수 없습니다. 관리자에게 알려 주십시오.";
+    const off: FolderDoc = { ...LOCKED_PROMO, lock_message: OFF };
+    open(`/projects/${PROJECT.id}`, { [`/v1/projects/${PROJECT.id}`]: { project: { ...PROJECT, documents: [off] }, stages: STAGES } });
+    const row = (await screen.findAllByRole("listitem")).find((li) => li.getAttribute("data-locked") === "true")!;
+    expect(within(row).getByText(OFF)).toBeInTheDocument();
+    expect(within(row).getByText("잠김")).toBeInTheDocument();
+    expect(within(row).queryByText(NOTE)).toBeNull();
+    expect(within(row).queryByRole("link")).toBeNull();
+    // 기능 화면·공용 화면의 안내도 서버 문구
+    const error = new ApiError({ type: "about:blank", title: "", status: 409, detail: OFF, code: "doc_locked" });
+    const banner = renderWithProviders(<ProblemBanner error={error} />);
+    const alert = within(banner.container).getByRole("alert");
+    expect(alert).toHaveAttribute("data-locked", "true");
+    expect(within(alert).getByText(OFF)).toBeInTheDocument();
+    expect(within(alert).queryByText(NOTE)).toBeNull();
+  });
+
   it("다른 409 는 종전 그대로 오류로 보인다", () => {
     const error = new ApiError({ type: "about:blank", title: "", status: 409, detail: "다른 창에서 먼저 저장했습니다." });
     renderWithProviders(<ProblemBanner error={error} onRetry={() => undefined} />);

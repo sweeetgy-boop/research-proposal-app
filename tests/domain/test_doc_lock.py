@@ -184,3 +184,41 @@ def test_locked_kind_label():
 def test_message_has_no_internal_words():
     for word in ("needs", "meta", "kind", "caps", "doc_lock", "json"):
         assert word not in L.LOCKED_MESSAGE and word not in L.NEEDS_DROPPED
+
+
+# ── 꺼진 기능의 규칙 — 잠금은 그대로, 까닭과 문구만 갈린다 ──────
+def test_feature_off_is_still_locked_but_says_why():
+    off = frozenset({"promo.confirm"})
+    marked = {"needs": ["promo.confirm"]}
+    assert L.lock_reason("promo", marked, frozenset(), off) == LockReason.FEATURE_OFF
+    assert L.lock_reason("promo", marked, frozenset()) == LockReason.UNKNOWN_NEED  # 어디에도 없다
+    assert L.lock_reason("promo", marked, KNOWN, off) is None  # 켜져 있으면 열린다
+    # 꺼진 기능의 표식과 어디에도 없는 표식이 함께 — 더 새 버전의 문서다
+    both = {"needs": ["promo.confirm", "promo.future_rule"]}
+    assert L.lock_reason("promo", both, frozenset(), off) == LockReason.UNKNOWN_NEED
+    # 아는 표식 + 꺼진 기능의 표식 — 꺼진 기능 때문에 잠긴다
+    mixed = {"needs": ["plans.budget_check", "promo.confirm"]}
+    assert L.lock_reason("promo", mixed, {"plans.budget_check"}, off) == LockReason.FEATURE_OFF
+    # 모르는 종류·깨진 표식은 꺼진 기능과 상관없이 그 까닭 그대로
+    assert L.lock_reason("hologram_brief", marked, frozenset(), off) == LockReason.UNKNOWN_KIND
+    assert L.lock_reason("promo", {"needs": "promo.confirm"}, frozenset(), off) == (
+        LockReason.BAD_NEEDS
+    )
+    assert L.doc_lock(doc(meta=marked), frozenset(), off) == LockReason.FEATURE_OFF
+
+
+def test_lock_message_by_reason():
+    assert L.lock_message(LockReason.FEATURE_OFF) == L.FEATURE_OFF_MESSAGE
+    assert L.lock_message("feature_off") == L.FEATURE_OFF_MESSAGE
+    for reason in (
+        LockReason.UNKNOWN_KIND,
+        LockReason.BAD_NEEDS,
+        LockReason.UNKNOWN_NEED,
+        None,
+        "",
+    ):
+        assert L.lock_message(reason) == L.LOCKED_MESSAGE
+    assert "기능이 꺼져" in L.FEATURE_OFF_MESSAGE and "새 버전" not in L.FEATURE_OFF_MESSAGE
+    assert "새 버전" in L.LOCKED_MESSAGE
+    for word in ("needs", "meta", "caps", "feature_off", "yaml", "enabled"):
+        assert word not in L.FEATURE_OFF_MESSAGE

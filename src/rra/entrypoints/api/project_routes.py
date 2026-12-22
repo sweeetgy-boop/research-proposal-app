@@ -47,7 +47,12 @@ from rra.application.ports import (
 )
 from rra.application.ports.form_renderer import FormFillIncomplete
 from rra.application.ports.renderer import RenderRejected
-from rra.application.services.project_manager import DocConflict, DocRejected, ProjectRejected
+from rra.application.services.project_manager import (
+    DocConflict,
+    DocRejected,
+    LockedDoc,
+    ProjectRejected,
+)
 from rra.domain.models import Principal
 from rra.domain.models.form import FormSpec
 from rra.domain.models.project import Project, WorkDoc
@@ -115,7 +120,7 @@ def register(app: FastAPI, ctx: ApiContext, *, list_forms: Any | None = None) ->
         경로와 기능 경로(`ctx.own_doc`·`ctx.read_doc`)가 모두 이 응답으로 나간다."""
         plain = ctx.problem(exc.status, exc.detail, code=exc.code)
         body = json.loads(bytes(plain.body))
-        body["doc"] = locked_doc_payload(exc.doc, ctx.clean)
+        body["doc"] = locked_doc_payload(exc.doc, ctx.clean, exc.reason)
         return JSONResponse(body, status_code=plain.status_code, media_type=plain.media_type)
 
     app.add_exception_handler(DocLockedProblem, _doc_locked)
@@ -170,19 +175,19 @@ def register(app: FastAPI, ctx: ApiContext, *, list_forms: Any | None = None) ->
         else:
             owners = [ctx.owner_key(request)]
         found: list[Project] = []
-        stray: list[WorkDoc] = []  # 과제에 달리지 않은 잠긴 문서 (ADR 0108 — 사라지지 않게)
+        stray: list[LockedDoc] = []  # 과제에 달리지 않은 잠긴 문서 (ADR 0108 — 사라지지 않게)
         for owner in owners:
             mine = projects.list_projects(owner)
             found.extend(mine)
             shown = {d.doc_id for p in mine for d in p.documents}
-            stray.extend(d for d in projects.locked_docs(owner) if d.id not in shown)
+            stray.extend(d for d in projects.locked_docs(owner) if d.doc.id not in shown)
         if len(owners) > 1:
             found.sort(key=lambda p: (last_updated(p), p.id), reverse=True)
-            stray.sort(key=lambda d: (d.updated_at or d.created_at, d.id), reverse=True)
+            stray.sort(key=lambda d: (d.doc.updated_at or d.doc.created_at, d.doc.id), reverse=True)
         return {
             "projects": [_project_out(p, who) for p in found],
             "stages": stages_payload(),
-            "locked_docs": [locked_doc_payload(d, ctx.clean) for d in stray],
+            "locked_docs": [locked_doc_payload(d.doc, ctx.clean, d.reason) for d in stray],
         }
 
     @app.post(f"{base}/projects", status_code=201)

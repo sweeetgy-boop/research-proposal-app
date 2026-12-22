@@ -57,6 +57,7 @@ __all__ = [
     "DocNotFound",
     "DocRejected",
     "DocUnreadable",
+    "LockedDoc",
     "MigrationReport",
     "ProjectManager",
     "ProjectNotFound",
@@ -90,6 +91,14 @@ class RunCatalog(Protocol):
     def list_runs(self, user: str, limit: int = 50) -> list[Any]: ...
 
     def run_title(self, state: Any) -> str: ...
+
+
+@dataclass(frozen=True)
+class LockedDoc:
+    """잠긴 문서의 겉(내용·meta 없음)과 잠긴 까닭."""
+
+    doc: WorkDoc
+    reason: LockReason
 
 
 @dataclass(frozen=True)
@@ -151,12 +160,15 @@ class ProjectManager:
         self._today = today
         self._token = token
         self._known: frozenset[str] = frozenset(known_caps)
+        self._off: frozenset[str] = frozenset()
 
     # ── 잠긴 문서 (ADR 0108) ────────────────────────────────
-    def know(self, caps: Iterable[str]) -> None:
+    def know(self, caps: Iterable[str], off: Iterable[str] = ()) -> None:
         """이 앱이 아는 규칙 이름을 정한다(켜진 기능이 적은 `CAPS` — `ApiContext.learn_caps`).
-        부르기 전에는 아무 규칙도 모른다."""
+        부르기 전에는 아무 규칙도 모른다. off 는 **꺼진** 기능이 적은 `CAPS` — 잠금은 그대로이고
+        잠긴 까닭(화면 문구)만 "기능이 꺼져 있어"로 갈린다."""
         self._known = frozenset(caps)
+        self._off = frozenset(off) - self._known
 
     @property
     def known_caps(self) -> frozenset[str]:
@@ -164,7 +176,7 @@ class ProjectManager:
 
     def lock_of(self, doc: WorkDoc) -> LockReason | None:
         """그 문서가 잠겼는가 — 까닭 또는 None."""
-        return lock_rules.doc_lock(doc, self._known)
+        return lock_rules.doc_lock(doc, self._known, self._off)
 
     def _open(self, doc: WorkDoc) -> WorkDoc:
         """잠기지 않은 문서만 지나간다 — 잠겼으면 DocLocked(겉만 싣는다)."""
@@ -173,10 +185,16 @@ class ProjectManager:
             raise DocLocked(lock_rules.stub(doc), reason)
         return doc
 
-    def locked_docs(self, user: str) -> list[WorkDoc]:
-        """그 사용자의 잠긴 문서 — 겉만(제목·종류·시각, 내용 없음). 최근에 고친 것부터."""
-        found = [lock_rules.stub(d) for d in self.store.list_docs(user) if self.lock_of(d)]
-        return sorted(found, key=lambda d: (d.updated_at or d.created_at, d.id), reverse=True)
+    def locked_docs(self, user: str) -> list[LockedDoc]:
+        """그 사용자의 잠긴 문서 — 겉만(제목·종류·시각, 내용 없음)과 잠긴 까닭. 최근 것부터."""
+        found = [
+            LockedDoc(lock_rules.stub(d), reason)
+            for d in self.store.list_docs(user)
+            if (reason := self.lock_of(d)) is not None
+        ]
+        return sorted(
+            found, key=lambda x: (x.doc.updated_at or x.doc.created_at, x.doc.id), reverse=True
+        )
 
     @property
     def enabled(self) -> bool:
@@ -310,7 +328,7 @@ class ProjectManager:
         if docs is None:
             docs = {d.id: d for d in self.store.list_docs(user)}
         # 잠긴 문서도 줄은 보인다(제목·종류·"잠김") — 사라지지 않게
-        locked = {d.id for d in docs.values() if self.lock_of(d) is not None}
+        locked = {d.id: r.value for d in docs.values() if (r := self.lock_of(d)) is not None}
         return rules.resolve_links(project, briefs, docs, locked)
 
     def list_projects(self, user: str, *, adopt: bool = True) -> list[Project]:

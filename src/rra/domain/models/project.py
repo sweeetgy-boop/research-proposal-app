@@ -142,6 +142,7 @@ class DocLink(BaseModel):
     # 잠긴 문서(ADR 0108) — 읽을 때 `resolve_links` 가 채운다. 과제 파일에는 저장하지 않는다
     # (파일의 꼴을 바꾸지 않는다 — 옛 코드가 읽는 파일 그대로).
     locked: bool = Field(default=False, exclude=True)
+    lock_reason: str = Field(default="", exclude=True)  # 잠긴 까닭(열거값) — 화면 문구를 고른다
 
     @field_validator("kind")
     @classmethod

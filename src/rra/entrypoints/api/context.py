@@ -87,6 +87,7 @@ DailyJob = Callable[[date], Awaitable[None]]
 # 공용 경로로 문서 내용을 만들거나 고칠 때의 기능 규칙
 # — (지금 문서|None, 새 내용, 사람) → 저장할 내용
 DocGuard = Callable[[WorkDoc | None, dict[str, Any], Principal], dict[str, Any]]
+LOCK_LOG_MAX = 5000  # 잠긴 문서 로그를 한 번만 남기려고 기억하는 (문서, 까닭) 수
 DOC_GUARD_FAILED = "이 문서는 이 경로로 저장할 수 없습니다."
 _GUARD_DETAIL_MAX = 300
 
@@ -112,7 +113,10 @@ class DocLockedProblem(ApiProblem):
     사람(주인·관리자·공유받은 사람)에게만 낸다."""
 
     def __init__(self, doc: WorkDoc, reason: str):
-        super().__init__(UNREADABLE_STATUS, lock_rules.LOCKED_MESSAGE, code=lock_rules.LOCKED_CODE)
+        # 문구는 까닭에 따라 둘 — 꺼진 기능이면 "기능이 꺼져 있어", 그 밖은 "더 새 버전의 문서"
+        super().__init__(
+            UNREADABLE_STATUS, lock_rules.lock_message(reason), code=lock_rules.LOCKED_CODE
+        )
         self.doc, self.reason = doc, reason
 
 
@@ -150,6 +154,8 @@ class ApiContext:
     daily_job_fns: dict[str, DailyJob] = field(default_factory=dict)
     doc_guards: dict[str, tuple[str, DocGuard]] = field(default_factory=dict)  # {종류: (기능, fn)}
     known_caps: frozenset[str] = frozenset()  # 이 앱이 아는 규칙 이름 (ADR 0108 — `learn_caps`)
+    off_caps: frozenset[str] = frozenset()  # 꺼진 기능의 규칙 이름 — 잠금은 그대로, 문구만 갈린다
+    lock_logged: set[tuple[str, str]] = field(default_factory=set)  # 로그에 남긴 (문서, 까닭)
 
     @property
     def prefix(self) -> str:
@@ -233,7 +239,13 @@ class ApiContext:
         되돌리기 시험이 "그 규칙을 모르는 옛 코드"를 흉내 낼 때 쓴다."""
         self.known_caps = frozenset(caps)
         if self.projects is not None:
-            self.projects.know(self.known_caps)
+            self.projects.know(self.known_caps, self.off_caps)
+
+    def learn_off_caps(self, feature: str, caps: Any) -> None:
+        """**꺼진** 기능이 적은 규칙 이름 — 아는 것으로 치지 않는다(그 표식의 문서는 잠긴다). 잠긴
+        까닭만 "이 문서를 다루는 기능이 꺼져 있어"로 갈린다(`doc_lock.LockReason.FEATURE_OFF`)."""
+        self.off_caps = self.off_caps | set(lock_rules.clean_caps(feature, caps))
+        self.set_known_caps(self.known_caps)
 
     def add_daily_job(self, name: str, fn: DailyJob, *, label: str = "") -> None:
         """하루 한 번 할 일을 건다 — `async fn(today) -> None`. **알림용**이다(기한 알림 등, 자료
@@ -355,8 +367,14 @@ class ApiContext:
             raise self.unreadable("doc", doc_id) from None
 
     def _locked(self, lock: DocLocked) -> DocLockedProblem:
-        """잠긴 문서 — 로그에는 id 와 까닭만, 응답에는 안내만."""
-        logger.warning("api.projects.doc_locked id=%s reason=%s", lock.doc.id, lock.reason.value)
+        """잠긴 문서 — 로그에는 id 와 까닭만(문서·까닭마다 **프로세스에서 한 번** — 화면이 같은
+        문서를 여러 번 물어도 경고가 쌓이지 않는다), 응답에는 안내만."""
+        seen = (lock.doc.id, lock.reason.value)
+        if seen not in self.lock_logged:
+            if len(self.lock_logged) >= LOCK_LOG_MAX:  # 끝없이 자라지 않게 — 넘치면 비우고 다시
+                self.lock_logged.clear()
+            self.lock_logged.add(seen)
+            logger.warning("api.projects.doc_locked id=%s reason=%s", *seen)
         return DocLockedProblem(lock.doc, lock.reason.value)
 
     def own_doc(

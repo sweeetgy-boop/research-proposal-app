@@ -49,7 +49,8 @@ from tests.entrypoints.test_projects_api import (
 from tests.fakes_promo import REPORT_VALUES
 
 OWNER_NO, OTHER_NO = FAKE_STAFF  # 가짜 모드 고정 계정(지어낸 사번)
-LOCKED = doc_lock.LOCKED_MESSAGE
+LOCKED = doc_lock.LOCKED_MESSAGE  # 모르는 종류·깨진 표식·모르는 규칙 — "더 새 버전에서 만든 문서"
+FEATURE_OFF = doc_lock.FEATURE_OFF_MESSAGE  # 그 규칙의 기능이 꺼져 있다 — "기능이 꺼져 있어"
 _SETTINGS: dict[Path, Settings] = {}
 
 
@@ -128,10 +129,19 @@ def stored(tmp_path: Path, doc_id: str) -> dict[str, Any]:
     return json.loads((doc_dir(tmp_path, doc_id) / "doc.json").read_text(encoding="utf-8"))
 
 
-def rewrite(tmp_path: Path, doc_id: str, change: Callable[[dict[str, Any]], None]) -> None:
-    """doc.json 과 버전 파일을 "다른 버전의 코드가 쓴 것처럼" 고쳐 쓴다."""
+def rewrite(
+    tmp_path: Path,
+    doc_id: str,
+    change: Callable[[dict[str, Any]], None],
+    *,
+    only: tuple[str, ...] = (),
+) -> None:
+    """doc.json 과 버전 파일을 "다른 버전의 코드가 쓴 것처럼" 고쳐 쓴다. only 를 주면 그 이름의
+    파일만(예 `("doc.json", "v2.json")`)."""
     folder = doc_dir(tmp_path, doc_id)
     for path in [folder / "doc.json", *sorted((folder / "versions").glob("v*.json"))]:
+        if only and path.name not in only:
+            continue
         data = json.loads(path.read_text(encoding="utf-8"))
         change(data)
         path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
@@ -176,7 +186,7 @@ class Case:
     extra: dict[str, Any] = field(default_factory=dict)
 
 
-async def assert_locked(c, h, made: Made, *, label: str) -> list[str]:
+async def assert_locked(c, h, made: Made, *, label: str, message: str = LOCKED) -> list[str]:
     """잠긴 문서 — 공용·기능 경로의 읽기·고치기·버전·내려받기가 모두 409 `doc_locked`.
     응답에는 제목·종류 이름·"잠김"만 있고 본문은 한 글자도 없다. 돌려주는 값은 응답 글 전부."""
     did = made.doc_id
@@ -196,10 +206,11 @@ async def assert_locked(c, h, made: Made, *, label: str) -> list[str]:
         r = await c.request(method, path, json=body, headers=h)
         assert r.status_code == 409, (method, path, r.status_code, r.text)
         problem = r.json()
-        assert problem["code"] == "doc_locked" and problem["detail"] == LOCKED, (method, path)
+        assert problem["code"] == "doc_locked" and problem["detail"] == message, (method, path)
         assert r.headers["content-type"].startswith("application/problem+json")
         doc = problem["doc"]
         assert doc["locked"] is True and doc["id"] == did and doc["kind_label"] == label
+        assert doc["lock_message"] == message
         assert not {"content", "meta", "files", "version", "form_id"} & set(doc), doc
         texts.append(r.text)
     for text in texts:
@@ -336,8 +347,11 @@ async def test_marked_docs_lock_under_code_that_forgot_the_rule(tmp_path, case: 
     async with client_for(off) as c:
         h = await staff(c, OWNER_NO)
         bare = Made(made.doc_id, made.project_id, made.secrets)
-        await assert_locked(c, h, bare, label=case.kind_label)
-        assert (await folder_row(c, h, made))["locked"] is True
+        # 잠금은 같고 문구만 다르다 — "기능이 꺼져 있어"(다시 켜면 열린다)
+        await assert_locked(c, h, bare, label=case.kind_label, message=FEATURE_OFF)
+        row = await folder_row(c, h, made)
+        assert row["locked"] is True and row["lock_message"] == FEATURE_OFF
+        assert "새 버전" not in json.dumps(row, ensure_ascii=False)
     assert tree_hash(folder) == before
 
     # 4) 다시 지금 코드 — 그대로 열린다 (잠금은 자료를 건드리지 않았다)
@@ -451,6 +465,94 @@ async def test_too_many_markers_and_unknown_markers_lock(tmp_path):
         for did in (many, future):
             await assert_locked(c, h, Made(did, pid, secrets=(SECRET,)), label="보고서")
         assert (await c.get(f"/v1/docs/{fine}", headers=h)).status_code == 200
+
+
+async def test_old_version_without_the_marker_stays_closed_while_the_doc_is_locked(tmp_path):
+    """지금 문서와 v2 에만 모르는 표식, v1 에는 표식이 없다 — `?version=1` 로도 열리지 않는다."""
+    async with client_for(new_code(tmp_path)) as c:
+        h = await staff(c, OWNER_NO)
+        pid = await _project(c, h)
+        did = await _report(c, h, pid)
+        r = await c.put(f"/v1/docs/{did}", headers=h, json={"base_version": 1, "title": "둘째 판"})
+        assert r.status_code == 200 and r.json()["doc"]["version"] == 2
+        assert (await c.get(f"/v1/docs/{did}/hwpx?version=1", headers=h)).status_code == 200
+        rewrite(tmp_path, did, set_needs(["reports.future_rule"]), only=("doc.json", "v2.json"))
+        v1 = json.loads((doc_dir(tmp_path, did) / "versions" / "v1.json").read_text())
+        assert "needs" not in v1["meta"]
+        before = tree_hash(doc_dir(tmp_path, did))
+        for path in (
+            f"/v1/docs/{did}?version=1",
+            f"/v1/docs/{did}/hwpx?version=1",
+            f"/v1/docs/{did}?version=2",
+            f"/v1/docs/{did}",
+            f"/v1/docs/{did}/versions",
+        ):
+            r = await c.get(path, headers=h)
+            assert r.status_code == 409 and r.json()["code"] == "doc_locked", (path, r.text)
+            assert SECRET not in r.text
+        assert tree_hash(doc_dir(tmp_path, did)) == before
+
+
+async def test_locked_doc_is_logged_once_per_doc_and_reason(tmp_path, caplog):
+    """화면이 같은 잠긴 문서를 여러 번 물어도 경고는 문서·까닭마다 한 번."""
+    import logging
+
+    app = new_code(tmp_path)
+    async with client_for(app) as c:
+        h = await staff(c, OWNER_NO)
+        pid = await _project(c, h)
+        one, two = await _report(c, h, pid, title="가"), await _report(c, h, pid, title="나")
+        for did in (one, two):
+            rewrite(tmp_path, did, set_needs(["reports.future_rule"]))
+        with caplog.at_level(logging.INFO, logger="rra.api.projects"):
+            for _ in range(4):
+                for path in (f"/v1/docs/{one}", f"/v1/docs/{one}/hwpx", f"/v1/docs/{two}"):
+                    assert (await c.get(path, headers=h)).status_code == 409
+            lines = [r.getMessage() for r in caplog.records if "doc_locked" in r.getMessage()]
+            assert sorted(lines) == sorted(
+                f"api.projects.doc_locked id={did} reason=unknown_need" for did in (one, two)
+            )
+            caplog.clear()
+            rewrite(tmp_path, one, set_needs("깨진 표식"))  # 까닭이 바뀌면 한 번 더 남긴다
+            for _ in range(3):
+                assert (await c.get(f"/v1/docs/{one}", headers=h)).status_code == 409
+            lines = [r.getMessage() for r in caplog.records if "doc_locked" in r.getMessage()]
+            assert lines == [f"api.projects.doc_locked id={one} reason=bad_needs"]
+    assert SECRET not in caplog.text and "가" not in " ".join(lines)  # 제목·내용은 남기지 않는다
+
+
+async def test_feature_switched_off_says_so_and_reopens_when_switched_on(tmp_path):
+    """기능을 끄면 그 기능의 확인 절차가 걸린 문서도 잠긴다 — 문구는 "기능이 꺼져 있어", 다시 켜면
+    열린다. 그 기능의 표식이 없는 문서(공시 요약문 홍보문)는 종전대로 공용 경로로 읽힌다."""
+    async with client_for(new_code(tmp_path)) as c:
+        h = await staff(c, OWNER_NO)
+        made = await make_promo("start")(c, h, tmp_path)
+        r = await c.post(
+            "/v1/promo/ai/draft",
+            json={"source_ref": {"doc_id": "alio:promo-fake-1"}, "kinds": ["news"]},
+            headers=h,
+        )
+        plain = r.json()["promo"]["doc_id"]
+    off = rollback_app(tmp_path, off=("promo",))
+    ctx = off.state.api_context
+    assert ctx.off_caps == {"promo.confirm"} and "promo.confirm" not in ctx.known_caps
+    async with client_for(off) as c:
+        h = await staff(c, OWNER_NO)
+        r = await c.get(f"/v1/docs/{made.doc_id}", headers=h)
+        assert r.status_code == 409 and r.json()["detail"] == FEATURE_OFF
+        assert r.json()["doc"]["lock_message"] == FEATURE_OFF
+        assert (await c.get(f"/v1/promo/{made.doc_id}", headers=h)).status_code == 404  # 꺼진 경로
+        r = await c.get(f"/v1/docs/{plain}", headers=h)  # 표식 없는 문서는 그대로
+        assert r.status_code == 200 and r.json()["doc"]["content"]
+        # 그 문서에 어디에도 없는 표식까지 있으면 — 더 새 버전의 문서다
+        rewrite(tmp_path, made.doc_id, set_needs(["promo.confirm", "promo.future_rule"]))
+        r = await c.get(f"/v1/docs/{made.doc_id}", headers=h)
+        assert r.status_code == 409 and r.json()["detail"] == LOCKED
+        rewrite(tmp_path, made.doc_id, set_needs(["promo.confirm"]))
+    async with client_for(new_code(tmp_path)) as c:  # 다시 켠 코드
+        h = await staff(c, OWNER_NO)
+        assert (await c.get(f"/v1/docs/{made.doc_id}", headers=h)).status_code == 200
+        assert (await c.get(f"/v1/promo/{made.doc_id}", headers=h)).status_code == 200
 
 
 # ── 표식 없는 기존 문서는 그대로 열린다 ──────────────────────

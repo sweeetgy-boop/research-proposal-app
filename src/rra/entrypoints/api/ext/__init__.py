@@ -91,7 +91,8 @@ def register_all(app: FastAPI, ctx: ApiContext, *, package: str = EXT_PACKAGE) -
       하고(없으면 조립 오류), 꺼졌으면 그 종류는 공용 경로로 만들거나 고칠 수 없다(422).
     - 모듈의 `CAPS`(그 기능이 아는 규칙 이름, ADR 0108): 켜진 기능의 것만 `ctx.learn_caps` 로
       모은다. 이름이 `<기능>.<규칙>` 꼴이 아니면 조립 오류. 꺼진 기능의 규칙은 모르는 것이다 —
-      그 표식이 걸린 문서는 잠긴다."""
+      그 표식이 걸린 문서는 잠긴다(`ctx.learn_off_caps` 로 따로 적어 두어 화면 문구만 "이 문서를
+      다루는 기능이 꺼져 있어"로 갈린다)."""
     out: dict[str, bool] = {}
     for name in ext_names(package):
         if name in RESERVED_NAMES:
@@ -117,6 +118,8 @@ def register_all(app: FastAPI, ctx: ApiContext, *, package: str = EXT_PACKAGE) -
         else:
             prefixes = getattr(module, "PREFIXES", None) or (f"{ctx.prefix}/{name}",)
             block_prefixes(app, ctx, prefixes)
+            # 꺼진 기능의 규칙 — 모르는 것으로 두되(문서는 잠긴다) 잠긴 까닭을 "기능이 꺼져 있어"로
+            ctx.learn_off_caps(name, getattr(module, "CAPS", ()))
             for kind in kinds:  # 꺼진 기능의 문서는 공용 경로로 만들거나 고치지 못한다
                 ctx.add_doc_guard(name, kind, _closed_guard)
     ctx.features.update(out)
