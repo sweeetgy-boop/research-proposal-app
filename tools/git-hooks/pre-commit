@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# core.hooksPath(tools/git-hooks)를 켜면 .git/hooks 의 훅은 돌지 않는다 (ADR 0109).
+# 거기에 pre-commit(gitleaks·detect-secrets·ruff·bandit)이 깔려 있으면 꺼지지 않게 이어서 부른다. 없으면 통과.
+set -euo pipefail
+
+legacy="$(git rev-parse --git-common-dir)/hooks/pre-commit"
+if [ -x "$legacy" ] && [ ! "$legacy" -ef "${BASH_SOURCE[0]}" ]; then
+  exec "$legacy" "$@"
+fi
