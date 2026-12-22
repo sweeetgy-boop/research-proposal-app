@@ -182,3 +182,10 @@ AI 가 실패하거나 남은 글이 없으면 **저장하지 않고**(503 안�
 - "내용 있음" 판정 칸은 서버 `REPORT_FIELDS` 하나 — 웹 `features/reports/api.ts REPORT_CONTENT_KEYS` 와 시험 표 `tests/fixtures/promo/report_content_fields.json` 으로 견준다.
 - 보고서 글 칸 하나 5,000자(`report_phase.check_field_lengths` — 공용 문서 경로의 같은 훅 자리, 422 "보고서 칸 하나는 5,000자까지입니다").
 - 중간 + 주의일 때만 계획서·제안서의 방법 칸 낱말을 읽는다.
+
+### 덧붙임 (4) — 원문공개 확인 채우기 (2026-12-22, ADR 0107)
+- 원문공개 칸이 없는 요약문의 공개 확인을 앱에 들어온 알리오 자료(알리오 요약 문서·공시 목록 CSV)로 채운다 — 과제명 완전 일치 + 연도 +
+  양쪽 유일일 때만. 설계·저장·되돌리기는 ADR 0107.
+- `ineligible(doc, today, disclosure_ok, alio_closed)` — 알리오에서 비공개로 확인된 요약문은 켬 목록에 있어도 `closed_original`.
+- 켬 목록 `disclosure_ok.json` 의 꼴은 그대로, 근거는 새 파일 `disclosure_evidence.json`. 관리자 탭은 여러 건 켜고 끄기.
+- `POST /v1/promo/{id}/confirm`·`/ai/redraft` 가 저장 중 깨진 문서를 만나면 409 `doc_unreadable`(전에는 500).

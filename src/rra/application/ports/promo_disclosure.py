@@ -15,13 +15,19 @@
 구현은 `adapters/promo/disclosure_store.py`(파일 `data/promo/disclosure_ok.json`, 700/600, 원자적
 쓰기),
 가짜 모드는 `adapters/fake/promo.MemoryDisclosureOk`.
+
+ADR 0107(원문공개 확인 채우기): 근거 기록 `DisclosureEvidencePort`(파일
+`data/promo/disclosure_evidence.json` — `adapters/promo/evidence_store.py`)와 알리오 공시 목록
+`AlioItemsPort`(`adapters/promo/alio_items.py`)를 더했다. 켬 목록 파일의 꼴은 그대로다.
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Protocol, runtime_checkable
 
 from rra.domain.models import Document
+from rra.domain.models.promo_disclosure import AlioItem, DisclosureEvidence
 
 
 class DisclosureStoreBroken(RuntimeError):
@@ -34,7 +40,50 @@ class DisclosureOkPort(Protocol):
 
     def load(self) -> dict[str, str]: ...
 
+    def check(self) -> None:
+        """쓰기 전에 읽어 본다 — 깨졌으면 옮기고 `DisclosureStoreBroken`. 쓰는 흐름은 목록을 읽기
+        (`load` — 깨진 파일을 조용히 옮긴다) 전에 이것부터 부른다."""
+        ...
+
     def set(self, doc_id: str, on: bool, day: str) -> dict[str, str]: ...
+
+    def set_many(self, changes: Mapping[str, bool], day: str) -> dict[str, str]:
+        """여러 건을 한 번에(한 번의 쓰기) — `{doc_id: 켬?}`. 깨진 파일이면 `set` 과 같다."""
+        ...
+
+
+@runtime_checkable
+class DisclosureEvidencePort(Protocol):
+    """공개 확인의 근거 기록(ADR 0107) — 요약문 doc_id → `DisclosureEvidence`. 켬/끔 자체는
+    `DisclosureOkPort` 가 정한다(그 파일의 꼴은 바꾸지 않는다). 여기에는 누가(알리오 자료·관리자)
+    무엇을 근거로 켜거나 잠갔는지만 남는다 — 알리오 항목의 제목은 없다(번호·연도만).
+
+    - `load()`: 저장 파일이 깨졌으면 옆으로 옮기고 빈 기록(`broken` 이 참이 된다) — 잠금이 풀려도
+      그 요약문은 '알 수 없음'으로 돌아가 기본 제외 그대로다.
+    - `check()`: 쓰기 전에 읽어 본다 — 깨졌으면 옮기고 `DisclosureStoreBroken`.
+    - `put(changes)`: `{doc_id: 기록 | None(지움)}` 을 한 번에. 깨졌으면 옮기고 거절.
+    """
+
+    broken: bool
+
+    def load(self) -> dict[str, DisclosureEvidence]: ...
+
+    def check(self) -> None: ...
+
+    def put(
+        self, changes: Mapping[str, DisclosureEvidence | None]
+    ) -> dict[str, DisclosureEvidence]: ...
+
+
+@runtime_checkable
+class AlioItemsPort(Protocol):
+    """맞출 상대 가운데 공시 목록(카탈로그 CSV) 쪽 — 앱에 이미 들어온 파일만 읽는다(새로 받지
+    않는다). 알리오 요약 inbox 로 적재된 문서는 저장소에서 읽는다(`SourceDocumentsPort`).
+    읽지 못했으면 빈 목록 + `failed` 참(예외 없음)."""
+
+    failed: bool
+
+    async def items(self) -> list[AlioItem]: ...
 
 
 @runtime_checkable

@@ -10,6 +10,10 @@
 - `FakePromoRepository`: 가짜 모드 저장소에 지어낸 공시 요약문 다섯을 **이 기능에만** 겹쳐 보인다
   (공용 가짜 저장소에 넣지 않는다 — 다른 화면의 건수가 흔들리지 않게). 고를 수 있는 것 하나와
   고를 수 없는 것 넷(일반 요약문 internal·진행 중·만료·원문공개 칸 없음).
+  관리자 목록(`documents_of`)에는 지어낸 **알리오 요약 항목** 하나도 겹쳐 보인다(ADR 0107 — 원문공개
+  칸 없는 요약문과 제목·연도가 같고 "공개"로 적힌 것. 검색·문서 조회에는 나오지 않는다) — 가짜
+  모드에서 [알리오 자료로 채우기]의 미리보기 → 채움을 보이게.
+- `MemoryDisclosureOk`·`MemoryDisclosureEvidence`: 공개 확인 목록·근거 기록의 메모리 구현.
 """
 
 from __future__ import annotations
@@ -186,6 +190,27 @@ FAKE_SUMMARIES: tuple[Document, ...] = (
 )
 
 
+# 지어낸 알리오 요약 항목(알리오 요약 inbox 로 적재된 꼴 — 사내 공시완료 폴더의 것이 아니다).
+# 원문공개 칸 없는 요약문(promo-fake-5)과 제목(띄어쓰기·괄호만 다름)·연구기간 끝 연도가 같다.
+FAKE_ALIO_ITEMS: tuple[Document, ...] = (
+    Document(
+        doc_id="alio:promo-fake-alio-1",
+        source="alio",
+        doc_type="internal_report",
+        title="선로배수 원문공개 칸 없는 요약(가짜)",
+        body="[공개 요약] 연구기간 2023.01~2024.06\n\n■ 연구목표\n지어낸 알리오 요약 항목이다.",
+        orgs=["korail"],
+        project_period=(date(2023, 1, 1), date(2024, 6, 30)),
+        text_basis="summary",
+        raw={
+            "catalog_id": "FAKE-2024-001",
+            "catalog_matched": True,
+            "disclosure": {"status": "공개", "reason": None, "open_date": None},
+        },
+    ),
+)
+
+
 def _chunk(doc: Document) -> Chunk:
     return Chunk(
         chunk_id=f"{doc.doc_id}#0",
@@ -233,8 +258,9 @@ class FakePromoRepository:
     async def documents_of(self, source, *, limit=None):
         inner = getattr(self._inner, "documents_of", None)
         found = list(await inner(source, limit=limit)) if inner is not None else []
-        extra = [d for d in self._docs.values() if d.source == source]
-        out = extra + [d for d in found if d.doc_id not in self._docs]
+        extra = [d for d in (*self._docs.values(), *FAKE_ALIO_ITEMS) if d.source == source]
+        mine = {d.doc_id for d in extra}
+        out = extra + [d for d in found if d.doc_id not in mine]
         return out if limit is None else out[: max(0, int(limit))]
 
 
@@ -248,9 +274,38 @@ class MemoryDisclosureOk:
     def load(self) -> dict[str, str]:
         return dict(self.items)
 
+    def check(self) -> None:
+        return None
+
     def set(self, doc_id: str, on: bool, day: str) -> dict[str, str]:
-        if on:
-            self.items.setdefault(doc_id, day)
-        else:
-            self.items.pop(doc_id, None)
+        return self.set_many({doc_id: on}, day)
+
+    def set_many(self, changes, day: str) -> dict[str, str]:
+        for doc_id, on in changes.items():
+            if on:
+                self.items.setdefault(doc_id, day)
+            else:
+                self.items.pop(doc_id, None)
+        return dict(self.items)
+
+
+class MemoryDisclosureEvidence:
+    """DisclosureEvidencePort 가짜 — 메모리."""
+
+    def __init__(self) -> None:
+        self.items: dict[str, Any] = {}
+        self.broken = False
+
+    def load(self) -> dict[str, Any]:
+        return dict(self.items)
+
+    def check(self) -> None:
+        return None
+
+    def put(self, changes) -> dict[str, Any]:
+        for doc_id, evidence in changes.items():
+            if evidence is None:
+                self.items.pop(doc_id, None)
+            else:
+                self.items[doc_id] = evidence
         return dict(self.items)

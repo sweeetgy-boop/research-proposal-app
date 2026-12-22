@@ -139,6 +139,25 @@ export interface SourcesOut {
   hidden: number;
   hidden_notice: string | null;
 }
+/** 관리자 — 맞춘 알리오 항목(종류 이름·공시 번호·연도·공개 여부). 문서 번호는 오지 않는다 */
+export interface DisclosureAlio {
+  kind: "summary" | "catalog";
+  kind_label: string;
+  number: string;
+  year: number | null;
+  /** 그 연도의 기준 — 연구기간 끝 연도(period)·공시 연도(published) */
+  basis: "period" | "published" | null;
+  /** "연구 종료 2024" / "공시 2025" */
+  year_label: string;
+  /** "요약문 연구 종료 2024 · 알리오 공시 2025" — 요약문의 연구 종료 연도를 알 때 */
+  years_line: string | null;
+  /** 공시 연도 기준으로 맞춘 것의 확인 안내(서버 문구) — 아니면 null */
+  check_note: string | null;
+  status: "open" | "closed" | null;
+  status_label: string;
+  /** 미리보기에서만 — 알리오 항목의 제목(그때 읽은 것, 저장하지 않는다) */
+  title?: string;
+}
 /** 관리자 — 원문공개 여부를 알 수 없는 공시 요약문 한 줄 */
 export interface DisclosureRow {
   ref: { doc_id: string };
@@ -147,13 +166,76 @@ export interface DisclosureRow {
   department: string;
   on: boolean;
   on_since: string | null;
+  /** 누가 켜거나 껐나 — 알리오 자료(alio)·관리자(admin)·아직 아무도(null) */
+  source: "alio" | "admin" | null;
+  /** 알리오에서 비공개로 확인됨 — 켤 수 없다 */
+  locked: boolean;
+  /** 상태 한 줄("알리오에서 공개 확인" 등 — 서버가 정한 문구) */
+  note: string | null;
+  alio: DisclosureAlio | null;
 }
-export interface DisclosureList {
-  rows: DisclosureRow[];
+/** 목록 요약 — count·on_count·hidden_count 는 처음 뜻 그대로, 나머지는 알리오 자료로 채운 결과(ADR 0107) */
+export interface DisclosureSummary {
   count: number;
   on_count: number;
   hidden_count: number;
+  auto_on_count: number;
+  alio_closed_count: number;
+  /** 공개 여부를 읽은(맞출 수 있는) 알리오 항목 수 */
+  alio_items: number;
+  /** 앱에 들어온 알리오 항목 수 */
+  alio_seen: number;
+  alio_notice: string | null;
   broken_notice: string | null;
+}
+export interface DisclosureList extends DisclosureSummary {
+  rows: DisclosureRow[];
+}
+/** 여러 건 켜기·끄기 결과 — 켤 수 없는 것은 건너뛰고 사유별 건수(skipped) */
+export interface DisclosureBulk extends DisclosureList {
+  changed: number;
+  same: number;
+  skipped: Record<string, number>;
+  skipped_count: number;
+  notice: string;
+}
+export interface DisclosureFillLine {
+  /** 고른 줄을 다시 보낼 때만 쓴다(화면에 그리지 않는다) */
+  ref: { doc_id: string };
+  /** 공시 연도 기준으로 맞아 골라야 채워지는 줄 — 체크를 끈 채로 보인다 */
+  needs_pick: boolean;
+  title: string;
+  year: number | null;
+  department: string;
+  /** 할 일("새로 켬"·"이미 켜짐" 등 — 서버가 정한 문구) */
+  action: string;
+  alio: DisclosureAlio;
+}
+export interface DisclosureAmbiguousLine {
+  title: string;
+  year: number | null;
+  department: string;
+  reason: string;
+  candidates: number;
+}
+/** 알리오 자료로 채우기 — applied=false 는 미리보기(저장 없음) */
+export interface DisclosureFill extends DisclosureSummary {
+  applied: boolean;
+  fill: {
+    matched_open: number;
+    matched_closed: number;
+    ambiguous: number;
+    unmatched: number;
+    turned_on: number;
+    locked: number;
+    turned_off: number;
+    admin_conflict: number;
+    kept_off: number;
+    /** 공시 연도 기준으로 맞아 골라야 채워지는 수 */
+    awaiting_pick: number;
+  };
+  preview: { open: DisclosureFillLine[]; closed: DisclosureFillLine[]; ambiguous: DisclosureAmbiguousLine[]; truncated: boolean };
+  notice: string;
 }
 export interface PromoEdit {
   press?: Omit<PressDraft, "contact">;
@@ -178,6 +260,12 @@ export const confirmPromo = (id: string, ok: boolean) =>
 export const getDisclosure = () => request<DisclosureList>(`${V}/promo/admin/disclosure`);
 export const setDisclosure = (docId: string, on: boolean) =>
   request<{ row: DisclosureRow }>(`${V}/promo/admin/disclosure`, { method: "POST", body: { doc_id: docId, on } });
+/** 여러 건 — 한 번에 500건까지(서버 상한). 켤 수 없는 것은 그 건만 건너뛴다 */
+export const setDisclosureMany = (docIds: string[], on: boolean) =>
+  request<DisclosureBulk>(`${V}/promo/admin/disclosure`, { method: "POST", body: { doc_ids: docIds, on } });
+/** 알리오 자료로 채우기 — apply=false 미리보기, true 채움(AI·외부 호출 없음). 공시 연도 기준으로 맞춘 줄은 docIds 로 고른 것만 채운다 */
+export const fillDisclosure = (apply: boolean, docIds?: string[]) =>
+  request<DisclosureFill>(`${V}/promo/admin/disclosure/fill`, { method: "POST", body: docIds ? { apply, doc_ids: docIds } : { apply } });
 export const getPromo = (id: string) => request<{ promo: Promo }>(`${V}/promo/${enc(id)}`);
 /** 새 초안 — 이때만 AI 를 부른다. 시간 제한 없음(취소는 signal) */
 export const makeDraft = (body: DraftIn, signal?: AbortSignal) =>
