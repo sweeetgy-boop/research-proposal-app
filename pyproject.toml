@@ -197,5 +197,12 @@ source_modules = ["rra.adapters.promo", "rra.adapters.rendering.promo_hwpx"]
 forbidden_modules = ["rra.adapters.runs", "rra.adapters.persistence", "rra.adapters.llm",
                      "rra.adapters.sources", "rra.adapters.photos", "rra.adapters.auth", "httpx"]
 
+[[tool.importlinter.contracts]]
+name = "report file reader never calls AI, HTTP or the stores"
+type = "forbidden"
+source_modules = ["rra.adapters.parsing.report_hwpx", "rra.adapters.parsing._report_worker"]
+forbidden_modules = ["rra.adapters.llm", "rra.adapters.runs", "rra.adapters.persistence",
+                     "rra.adapters.photos", "rra.adapters.auth", "rra.adapters.rendering", "httpx"]
+
 [tool.bandit]
 exclude_dirs = ["tests", ".venv"]

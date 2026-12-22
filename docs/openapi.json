@@ -6555,7 +6555,7 @@
     "/v1/promo/admin/disclosure": {
       "get": {
         "summary": "Admin Disclosure",
-        "description": "관리자 — 원문공개 칸이 없어 종료 단계 목록에서 빠지는 공시 요약문과 공개 확인 켬/끔.",
+        "description": "관리자 — 원문공개 칸이 없어 종료 단계 목록에서 빠지는 공시 요약문과 공개 확인 상태.",
         "operationId": "admin_disclosure_v1_promo_admin_disclosure_get",
         "responses": {
           "200": {
@@ -6574,7 +6574,7 @@
       },
       "post": {
         "summary": "Admin Set Disclosure",
-        "description": "관리자 — 건별 공개 확인. 켜면 그 요약문이 종료 단계 목록에 나온다(끄면 다시 빠진다).",
+        "description": "관리자 — 공개 확인 켜고 끄기. 한 건은 켤 수 없으면 422, 여러 건은 켤 수 없는 것만\n건너뛰고 사유별 건수를 돌려준다. 알리오에서 비공개로 확인된 요약문은 켤 수 없다.",
         "operationId": "admin_set_disclosure_v1_promo_admin_disclosure_post",
         "requestBody": {
           "content": {
@@ -6595,6 +6595,47 @@
                   "additionalProperties": true,
                   "type": "object",
                   "title": "Response Admin Set Disclosure V1 Promo Admin Disclosure Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/promo/admin/disclosure/fill": {
+      "post": {
+        "summary": "Admin Fill Disclosure",
+        "description": "관리자 — 앱에 들어온 알리오 자료로 채우기. apply=false 는 미리보기(저장 없음), true 는\n확실히 맞는 것만 반영(다시 눌러도 결과가 같다). 공시 연도 기준으로 맞춘 것은 `doc_ids` 로\n고른 것만. AI·외부 호출 없음.",
+        "operationId": "admin_fill_disclosure_v1_promo_admin_disclosure_fill_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PromoDisclosureFillIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Admin Fill Disclosure V1 Promo Admin Disclosure Fill Post"
                 }
               }
             }
@@ -7150,6 +7191,171 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/reports/files": {
+      "post": {
+        "summary": "Upload Route",
+        "operationId": "upload_route_v1_reports_files_post",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 64,
+              "default": "",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "phase",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 16,
+              "default": "",
+              "title": "Phase"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Upload Route V1 Reports Files Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/reports/{doc_id}/files": {
+      "post": {
+        "summary": "Reupload Route",
+        "operationId": "reupload_route_v1_reports__doc_id__files_post",
+        "parameters": [
+          {
+            "name": "doc_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Doc Id"
+            }
+          },
+          {
+            "name": "base_version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 10000000,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Base Version"
+            }
+          },
+          {
+            "name": "phase",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 16,
+              "default": "",
+              "title": "Phase"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Reupload Route V1 Reports  Doc Id  Files Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/reports/{doc_id}/upload": {
+      "get": {
+        "summary": "Upload Result Route",
+        "operationId": "upload_result_route_v1_reports__doc_id__upload_get",
+        "parameters": [
+          {
+            "name": "doc_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Doc Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Upload Result Route V1 Reports  Doc Id  Upload Get"
+                }
               }
             }
           },
@@ -11529,13 +11735,66 @@
         "title": "PromoConfirmIn",
         "description": "공개 확인 — ok=true 면 남기고 false 면 지운다."
       },
+      "PromoDisclosureFillIn": {
+        "properties": {
+          "apply": {
+            "type": "boolean",
+            "title": "Apply",
+            "default": false
+          },
+          "doc_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                "type": "array",
+                "maxItems": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Doc Ids"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "PromoDisclosureFillIn",
+        "description": "관리자 — 알리오 자료로 채우기. apply=false 는 미리보기(저장 없음). 연구기간 끝 연도로 맞춘\n것은 그냥 채우고, 공시 연도 기준으로 맞춘 것은 `doc_ids` 로 고른 것만 채운다."
+      },
       "PromoDisclosureIn": {
         "properties": {
           "doc_id": {
-            "type": "string",
-            "maxLength": 200,
-            "minLength": 1,
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Doc Id"
+          },
+          "doc_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                "type": "array",
+                "maxItems": 500,
+                "minItems": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Doc Ids"
           },
           "on": {
             "type": "boolean",
@@ -11545,11 +11804,10 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "doc_id",
           "on"
         ],
         "title": "PromoDisclosureIn",
-        "description": "관리자 — 원문공개 여부를 알 수 없는 공시 요약문의 공개 확인 켬/끔."
+        "description": "관리자 — 원문공개 여부를 알 수 없는 공시 요약문의 공개 확인 켬/끔. 한 건(`doc_id`) 또는\n여러 건(`doc_ids`, 500건까지) 가운데 하나만 보낸다."
       },
       "PromoDraftIn": {
         "properties": {
