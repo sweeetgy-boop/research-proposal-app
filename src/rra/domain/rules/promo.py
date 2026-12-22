@@ -106,11 +106,16 @@ CLOSED_MARK = "비공개"
 
 
 def ineligible(
-    doc: Document | None, today: date, disclosure_ok: Collection[str] = frozenset()
+    doc: Document | None,
+    today: date,
+    disclosure_ok: Collection[str] = frozenset(),
+    alio_closed: Collection[str] = frozenset(),
 ) -> str | None:
-    """고를 수 없는 이유(INELIGIBLE_REASONS) — 고를 수 있으면 None. `disclosure_ok` = 관리자가
-    "공개 확인"을 켠 요약문 doc_id — 원문공개 칸이 없는 것(`unknown_disclosure`)만 풀어 준다(비공개
-    표시·internal·미완료 등 다른 이유는 그대로)."""
+    """고를 수 없는 이유(INELIGIBLE_REASONS) — 고를 수 있으면 None. `disclosure_ok` = "공개 확인"이
+    켜진 요약문 doc_id(관리자가 켰거나 알리오 자료로 채운 것) — 원문공개 칸이 없는 것
+    (`unknown_disclosure`)만 풀어 준다(비공개 표시·internal·미완료 등 다른 이유는 그대로).
+    `alio_closed` = 알리오 자료에서 원문 비공개로 확인된 요약문 doc_id(ADR 0107) — 원문공개 칸이
+    없는 요약문이 여기 있으면 켬 목록에 있어도 `closed_original`(잠금이 이긴다)."""
     if doc is None:
         return "missing"
     raw = doc.raw or {}
@@ -131,10 +136,11 @@ def ineligible(
         return "not_completed"
     if doc.project_period is not None and doc.project_period[1] > today:
         return "not_completed"
-    if not (isinstance(status_text, str) and status_text.strip()) and doc.doc_id not in (
-        disclosure_ok
-    ):
-        return "unknown_disclosure"  # 원문공개 칸이 없다 — 비공개 과제인지 알 수 없어 뺀다
+    if not (isinstance(status_text, str) and status_text.strip()):
+        if doc.doc_id in alio_closed:
+            return "closed_original"  # 요약문에는 칸이 없지만 알리오에서 비공개로 확인됐다
+        if doc.doc_id not in disclosure_ok:
+            return "unknown_disclosure"  # 원문공개 칸이 없다 — 비공개 과제인지 알 수 없어 뺀다
     return None
 
 

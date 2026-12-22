@@ -15,6 +15,10 @@ enabled`.
 - 한글 파일: `adapters/rendering/promo_hwpx.PromoHwpxRenderer`(정리본 — 첫 줄 "홍보 단계: …").
 - 공개 확인 목록(원문공개 칸 없는 요약문을 관리자가 건별로 켬): `data/promo/disclosure_ok.json`
   (`adapters/promo.FileDisclosureOk`, 가짜 모드는 메모리). 관리자 목록은 저장소 전체(`parts.repo`).
+- 원문공개 확인 채우기(ADR 0107): 근거 기록 `data/promo/disclosure_evidence.json`
+  (`FileDisclosureEvidence`), 맞출 상대는 저장소의 알리오 요약 문서 + 공시 목록 CSV
+  (`CatalogAlioItems` — `composition.build_alio_catalog` 가 만드는 카탈로그를 요청 때 읽는다. 새로
+  받지 않는다). 가짜 모드는 메모리 + 지어낸 알리오 요약 항목 하나.
 """
 
 from __future__ import annotations
@@ -28,6 +32,7 @@ def build(parts):
         return None
     from rra.adapters.rendering.promo_hwpx import PromoHwpxRenderer
     from rra.application.usecases.promo import PromoDesk
+    from rra.application.usecases.promo_disclosure import DisclosureDesk
     from rra.application.usecases.proposal_values import ProposalValues
 
     fake_llm = None
@@ -37,20 +42,28 @@ def build(parts):
         from rra.adapters.fake.promo import (
             FakePromoLLM,
             FakePromoRepository,
+            MemoryDisclosureEvidence,
             MemoryDisclosureOk,
         )
 
         fake_llm = FakePromoLLM()
         disclosure_ok = MemoryDisclosureOk()
+        evidence = MemoryDisclosureEvidence()
+        alio_items = None  # 가짜 모드의 알리오 항목은 저장소 대역이 겹쳐 보이는 요약 문서뿐
         admin_repository = FakePromoRepository(parts.repo)
 
         def repository(principal):
             inner = parts.repository(principal)
             return FakePromoRepository(inner, public_only=inner is not parts.repo)
     else:
-        from rra.adapters.promo import FileDisclosureOk
+        from rra.adapters.promo import CatalogAlioItems, FileDisclosureEvidence, FileDisclosureOk
+        from rra.composition import build_alio_catalog
 
         disclosure_ok = FileDisclosureOk(parts.data_dir("promo"))
+        evidence = FileDisclosureEvidence(parts.data_dir("promo"))
+        alio_items = CatalogAlioItems(
+            lambda: build_alio_catalog(parts.settings), parts.data_dir("alio_catalog")
+        )
 
     spec = parts.forms.get("bylaw_annex02")
     return PromoDesk(
@@ -64,6 +77,12 @@ def build(parts):
         forms=parts.forms,
         clock=parts.clock,
         today=parts.today,
-        disclosure_ok=disclosure_ok,
-        admin_repository=admin_repository,
+        disclosure=DisclosureDesk(
+            settings=cfg,
+            admin_repository=admin_repository,
+            disclosure_ok=disclosure_ok,
+            evidence=evidence,
+            alio_items=alio_items,
+            today=parts.today,
+        ),
     )

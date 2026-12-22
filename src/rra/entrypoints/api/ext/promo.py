@@ -7,6 +7,14 @@
                                        알 수 없어 뺀 수
 - GET  /v1/promo/stages?project_id=    과제 폴더 [홍보문 만들기] — 기본 단계·단계별 후보 문서·특허
 주의
+- GET  /v1/promo/admin/disclosure      관리자 — 원문공개 칸 없는 요약문과 공개 확인 상태(출처·잠금·
+                                       알리오 항목) + count·on_count·hidden_count·auto_on_count·
+                                       alio_closed_count·alio_items (ADR 0107)
+- POST /v1/promo/admin/disclosure      관리자 — 켜고 끄기 `{doc_id, on}` 또는 여러 건
+                                       `{doc_ids: […], on}`(500건까지, 켤 수 없는 것은 건너뜀)
+- POST /v1/promo/admin/disclosure/fill 관리자 — 알리오 자료로 채우기 `{apply, doc_ids?}`(apply
+                                       false = 미리보기. 공시 연도 기준으로 맞춘 것은 doc_ids 로
+                                       고른 것만 채운다)
 - POST /v1/promo/ai/draft              새 초안 `{stage?, source_ref?, source_docs?, kinds,
 project_id?}`
                                        (stage 기본 final — 옛 요청 `{source_ref, kinds}` 그대로
@@ -40,10 +48,10 @@ AI 를 부르는 POST 는 `/ai/` 구간이 있다(공용 계정 상한 규약). 
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import HTTPException, Request, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 
 from rra.application.ports import DocNotFound, DocUnreadable, ProjectNotFound, ProjectUnreadable
 from rra.application.ports.promo_disclosure import DisclosureStoreBroken
@@ -54,6 +62,7 @@ from rra.application.usecases.argon_first import reason_label
 from rra.application.usecases.promo import CautionSources, PromoAiFailed, PromoNotConfirmed
 from rra.domain.models.promo import KIND_LABELS
 from rra.domain.rules import promo as rules
+from rra.domain.rules import promo_disclosure as disclosure
 from rra.domain.rules import promo_stages as stages
 from rra.domain.rules.doc_refs import doc_ref
 from rra.domain.rules.project_docs import GuardRejected
@@ -95,10 +104,40 @@ class PromoDraftIn(_In):
 
 
 class PromoDisclosureIn(_In):
-    """관리자 — 원문공개 여부를 알 수 없는 공시 요약문의 공개 확인 켬/끔."""
+    """관리자 — 원문공개 여부를 알 수 없는 공시 요약문의 공개 확인 켬/끔. 한 건(`doc_id`) 또는
+    여러 건(`doc_ids`, 500건까지) 가운데 하나만 보낸다."""
 
-    doc_id: str = Field(min_length=1, max_length=200)
+    doc_id: str | None = Field(default=None, min_length=1, max_length=200)
+    doc_ids: list[Annotated[str, Field(max_length=200)]] | None = Field(
+        default=None, min_length=1, max_length=disclosure.MAX_BULK
+    )
     on: bool
+
+    @model_validator(mode="before")
+    @classmethod
+    def _bulk_on_is_a_real_boolean(cls, data: Any) -> Any:
+        """여러 건은 `on` 이 불리언일 때만("yes"·1 거절 — 한꺼번에 바뀌는 수가 많다). 한 건 경로는
+        처음 동작 그대로."""
+        if isinstance(data, dict) and data.get("doc_ids") is not None:
+            if not isinstance(data.get("on"), bool):
+                raise ValueError("on 은 true 또는 false 여야 합니다.")
+        return data
+
+    @model_validator(mode="after")
+    def _one_of(self) -> PromoDisclosureIn:
+        if (self.doc_id is None) == (self.doc_ids is None):
+            raise ValueError("doc_id 와 doc_ids 가운데 하나만 보내십시오.")
+        return self
+
+
+class PromoDisclosureFillIn(_In):
+    """관리자 — 알리오 자료로 채우기. apply=false 는 미리보기(저장 없음). 연구기간 끝 연도로 맞춘
+    것은 그냥 채우고, 공시 연도 기준으로 맞춘 것은 `doc_ids` 로 고른 것만 채운다."""
+
+    apply: StrictBool = False
+    doc_ids: list[Annotated[str, Field(max_length=200)]] | None = Field(
+        default=None, max_length=disclosure.MAX_BULK
+    )
 
 
 class PromoConfirmIn(_In):
@@ -252,19 +291,124 @@ BROKEN_STORE = (
     "공개 확인 목록 파일이 깨져 옆으로 옮겼습니다. 목록은 비어 있는 것으로 보고 이번 변경은 하지 "
     "않았습니다 — 다시 눌러 주십시오."
 )
+BROKEN_EVIDENCE = (
+    "공개 확인의 근거 기록 파일이 깨져 옆으로 옮겼습니다. 알리오 자료로 채운 표시와 잠금이 "
+    "지워졌습니다 — [알리오 자료로 채우기]를 다시 눌러 주십시오."
+)
+BROKEN_EVIDENCE_WRITE = (
+    "공개 확인의 근거 기록 파일이 깨져 옆으로 옮겼습니다. 이번 변경은 하지 않았습니다 — 다시 눌러 "
+    "주십시오."
+)
 
 
-def disclosure_row(ctx: Any, doc: Any, on_since: str | None) -> dict[str, Any]:
-    """관리자 목록 한 줄 — 제목·연도·부서·켬/끔(켠 날짜). `ref` 는 다시 보낼 때만."""
-    row = rules.source_row(doc)
+def broken_problem(exc: DisclosureStoreBroken) -> HTTPException:
+    """깨진 저장 파일 — 어느 파일인지에 따라 안내만 다르다(파일 이름은 내보내지 않는다)."""
+    evidence = "evidence" in str(exc)
+    return HTTPException(409, BROKEN_EVIDENCE_WRITE if evidence else BROKEN_STORE)
+
+
+def disclosure_row(ctx: Any, row: Any) -> dict[str, Any]:
+    """관리자 목록 한 줄 — 제목·연도·부서·켬/끔(켠 날짜)·출처(alio|admin)·잠금·알리오 항목(종류·
+    공시 번호·연도·공개 여부 — 문서 번호는 없다). `ref` 는 다시 보낼 때만."""
+    base = rules.source_row(row.doc)
+    state = row.state
+    alio = row.evidence.alio if row.evidence is not None else None
     return ctx.clean_data(
         {
-            "ref": {"doc_id": doc.doc_id},
-            "title": row["title"],
-            "year": row["year"],
-            "department": row["department"],
-            "on": on_since is not None,
-            "on_since": on_since,
+            "ref": {"doc_id": row.doc.doc_id},
+            "title": base["title"],
+            "year": base["year"],
+            "department": base["department"],
+            "on": state.on,
+            "on_since": row.since if state.on else None,
+            "source": state.source,
+            "locked": state.locked,
+            "note": state.note,
+            "alio": disclosure.alio_view(
+                alio,
+                disclosure.evidence_alio_status(row.evidence),
+                summary_year=disclosure.summary_year(row.doc),
+            ),
+            "trust": "untrusted",
+        }
+    )
+
+
+def disclosure_summary(listing: Any) -> dict[str, Any]:
+    """목록 요약 — `count`·`on_count`·`hidden_count`(뜻은 처음 그대로) + 알리오로 켠 수·알리오
+    비공개로 잠긴 수·맞출 상대(공개 여부를 읽은 알리오 항목) 수."""
+    if listing.broken:
+        broken = BROKEN_STORE
+    else:
+        broken = BROKEN_EVIDENCE if listing.evidence_broken else None
+    return {
+        "count": listing.count,
+        "on_count": listing.on_count,
+        "hidden_count": listing.hidden_count,
+        "auto_on_count": listing.auto_on_count,
+        "alio_closed_count": listing.alio_closed_count,
+        "alio_items": listing.alio_items,
+        "alio_seen": listing.alio_seen,
+        "alio_notice": disclosure.alio_notice(
+            listing.alio_seen, listing.alio_items, failed=listing.alio_failed
+        ),
+        "broken_notice": broken,
+    }
+
+
+def fill_view(ctx: Any, result: Any) -> dict[str, Any]:
+    """채우기 미리보기·결과 — 건수와 맞춘 줄(요약문 제목·연도·부서 + 알리오 항목 + 할 일)."""
+    plan = result.plan
+
+    def line(doc_id: str, **extra: Any) -> dict[str, Any]:
+        base = rules.source_row(result.docs[doc_id])
+        return {
+            "title": base["title"],
+            "year": base["year"],
+            "department": base["department"],
+            **extra,
+        }
+
+    def matched(doc_id: str, action: str) -> dict[str, Any]:
+        item = result.matches[doc_id].item
+        return line(
+            doc_id,
+            ref={"doc_id": doc_id},  # 고른 것을 다시 보낼 때만(화면에 그리지 않는다)
+            action=action,
+            # 공시 연도 기준으로 맞아 골라야 채워지는 줄 — 화면은 체크를 끈 채로 보인다
+            needs_pick=doc_id in plan.pending,
+            alio=disclosure.alio_view(
+                disclosure.ref_of(item),
+                item.status,
+                title=item.title,
+                summary_year=disclosure.summary_year(result.docs[doc_id]),
+            ),
+        )
+
+    cap = disclosure.PREVIEW_ROWS
+    preview = {
+        "open": [matched(d, disclosure.open_action(d, plan)) for d in plan.matched_open[:cap]],
+        "closed": [
+            matched(d, disclosure.closed_action(d, plan)) for d in plan.matched_closed[:cap]
+        ],
+        "ambiguous": [
+            line(
+                d,
+                reason=disclosure.REASON_LABELS.get(result.matches[d].reason, ""),
+                candidates=result.matches[d].candidates,
+            )
+            for d in plan.ambiguous[:cap]
+        ],
+        "truncated": max(len(plan.matched_open), len(plan.matched_closed), len(plan.ambiguous))
+        > cap,
+    }
+    return ctx.clean_data(
+        {
+            "applied": result.applied,
+            "fill": disclosure.fill_counts(plan),
+            "preview": preview,
+            "notice": disclosure.fill_notice(plan, applied=result.applied),
+            **disclosure_summary(result.listing),
             "trust": "untrusted",
         }
     )
@@ -342,30 +486,62 @@ def register(app, ctx) -> None:
             "hidden_notice": rules.unknown_notice(hidden),
         }
 
+    def desk() -> Any:
+        if svc.disclosure is None:  # 조립이 늘 만든다 — 형 검사용
+            raise HTTPException(404, "원문공개 확인을 쓸 수 없습니다.")
+        return svc.disclosure
+
     @app.get(f"{base}/admin/disclosure")
     async def admin_disclosure(request: Request) -> dict[str, Any]:
-        """관리자 — 원문공개 칸이 없어 종료 단계 목록에서 빠지는 공시 요약문과 공개 확인 켬/끔."""
+        """관리자 — 원문공개 칸이 없어 종료 단계 목록에서 빠지는 공시 요약문과 공개 확인 상태."""
         ctx.require_admin(request)
-        rows, broken = await svc.unknown_summaries()
+        listing = await desk().listing()
         return {
-            "rows": [disclosure_row(ctx, doc, since) for doc, since in rows],
-            "count": len(rows),
-            "on_count": sum(1 for _, since in rows if since is not None),
-            "hidden_count": sum(1 for _, since in rows if since is None),
-            "broken_notice": BROKEN_STORE if broken else None,
+            "rows": [disclosure_row(ctx, row) for row in listing.rows],
+            **disclosure_summary(listing),
         }
 
     @app.post(f"{base}/admin/disclosure")
     async def admin_set_disclosure(request: Request, body: PromoDisclosureIn) -> dict[str, Any]:
-        """관리자 — 건별 공개 확인. 켜면 그 요약문이 종료 단계 목록에 나온다(끄면 다시 빠진다)."""
+        """관리자 — 공개 확인 켜고 끄기. 한 건은 켤 수 없으면 422, 여러 건은 켤 수 없는 것만
+        건너뛰고 사유별 건수를 돌려준다. 알리오에서 비공개로 확인된 요약문은 켤 수 없다."""
         ctx.require_admin(request)
         try:
-            doc, since = await svc.set_disclosure(body.doc_id, body.on)
+            if body.doc_ids is not None:
+                result = await desk().set_many(body.doc_ids, body.on)
+                return ctx.clean_data(
+                    {
+                        "changed": len(result.changed),
+                        "same": result.same,
+                        "skipped": dict(result.skipped),
+                        "skipped_count": sum(result.skipped.values()),
+                        "notice": disclosure.bulk_notice(
+                            body.on, len(result.changed), result.same, result.skipped
+                        ),
+                        "rows": [disclosure_row(ctx, row) for row in result.listing.rows],
+                        **disclosure_summary(result.listing),
+                    }
+                )
+            row = await desk().set_one(body.doc_id, body.on)
         except rules.PromoInputError as exc:
             raise HTTPException(422, str(exc)) from exc
-        except DisclosureStoreBroken:
-            raise HTTPException(409, BROKEN_STORE) from None
-        return {"row": disclosure_row(ctx, doc, since)}
+        except DisclosureStoreBroken as exc:
+            raise broken_problem(exc) from None
+        return {"row": disclosure_row(ctx, row)}
+
+    @app.post(f"{base}/admin/disclosure/fill")
+    async def admin_fill_disclosure(
+        request: Request, body: PromoDisclosureFillIn
+    ) -> dict[str, Any]:
+        """관리자 — 앱에 들어온 알리오 자료로 채우기. apply=false 는 미리보기(저장 없음), true 는
+        확실히 맞는 것만 반영(다시 눌러도 결과가 같다). 공시 연도 기준으로 맞춘 것은 `doc_ids` 로
+        고른 것만. AI·외부 호출 없음."""
+        ctx.require_admin(request)
+        try:
+            result = await desk().fill(apply=body.apply, doc_ids=body.doc_ids or ())
+        except DisclosureStoreBroken as exc:
+            raise broken_problem(exc) from None
+        return fill_view(ctx, result)
 
     @app.get(f"{base}/stages")
     async def promo_stages(request: Request, project_id: str = "") -> dict[str, Any]:
@@ -479,8 +655,13 @@ def register(app, ctx) -> None:
             raise HTTPException(422, str(exc)) from exc
         except DocNotFound:
             raise HTTPException(404, DOC_NOT_FOUND) from None
+        except DocUnreadable:
+            # 저장하면서 다시 읽는다 — 그 사이 파일이 깨졌으면 다른 경로와 같은 안내(500 아님)
+            raise ctx.unreadable("doc", doc_id) from None
         except DocConflict as exc:
             raise HTTPException(409, str(exc)) from exc
+        except DocRejected as exc:
+            raise HTTPException(422, str(exc)) from exc
         return {"promo": view(result.doc), "saved": result.saved}
 
     @app.post(f"{base}/{{doc_id}}/ai/redraft")
@@ -506,6 +687,8 @@ def register(app, ctx) -> None:
             ) from None
         except DocNotFound:
             raise HTTPException(404, DOC_NOT_FOUND) from None
+        except DocUnreadable:
+            raise ctx.unreadable("doc", doc_id) from None
         except DocConflict as exc:
             raise HTTPException(409, str(exc)) from exc
         except DocRejected as exc:
