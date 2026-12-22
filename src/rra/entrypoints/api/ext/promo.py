@@ -46,7 +46,7 @@ AI 를 부르는 POST 는 `/ai/` 구간이 있다(공용 계정 상한 규약). 
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -106,7 +106,9 @@ class PromoDisclosureIn(_In):
     여러 건(`doc_ids`, 500건까지) 가운데 하나만 보낸다."""
 
     doc_id: str | None = Field(default=None, min_length=1, max_length=200)
-    doc_ids: list[str] | None = Field(default=None, min_length=1, max_length=disclosure.MAX_BULK)
+    doc_ids: list[Annotated[str, Field(max_length=200)]] | None = Field(
+        default=None, min_length=1, max_length=disclosure.MAX_BULK
+    )
     on: bool
 
     @model_validator(mode="after")

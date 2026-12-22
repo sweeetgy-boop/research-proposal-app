@@ -271,6 +271,7 @@ async def test_alio_closed_summary_cannot_be_switched_on(app):
         {"doc_id": UNKNOWN, "doc_ids": [UNKNOWN], "on": True},  # 둘 다 있음
         {"doc_ids": [], "on": True},
         {"doc_ids": ["alio:x"] * 501, "on": True},  # 상한 500
+        {"doc_ids": ["alio:" + "x" * 300], "on": True},  # 번호 하나의 길이
         {"doc_ids": [UNKNOWN]},
         {"doc_ids": [UNKNOWN], "on": True, "extra": 1},
     ],

@@ -349,3 +349,21 @@ def test_notices_carry_counts_only():
         "건너뛴 것 — 알리오에서 비공개로 확인됨 1건, 없는 요약문 2건."
     )
     assert D.bulk_notice(False, 1, 0, {}) == "공개 확인 1건을 껐습니다."
+
+
+def test_alio_view_shows_no_document_number_and_no_made_up_number():
+    ref = AlioRef(kind="summary", id="alio:sum-1", number="A-2024-7", year=2024, basis="period")
+    view = D.alio_view(ref, "open", title="지어낸 제목")
+    assert view == {
+        "kind": "summary",
+        "kind_label": "알리오 요약 자료",
+        "number": "A-2024-7",
+        "year": 2024,
+        "status": "open",
+        "status_label": "공개",
+        "title": "지어낸 제목",
+    }
+    assert "alio:sum-1" not in str(view)  # 적재된 문서 번호는 화면에 나가지 않는다
+    made = AlioRef(kind="catalog", id="h0123456789abcde", number="h0123456789abcde", year=2024)
+    assert D.alio_view(made, "closed")["number"] == ""  # 번호 열이 없어 앱이 만든 값
+    assert D.alio_view(None, None) is None

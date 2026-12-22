@@ -19,6 +19,7 @@
 
 from __future__ import annotations
 
+import re
 import unicodedata
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -35,6 +36,7 @@ from rra.domain.models.promo_disclosure import (
 )
 
 OWN_DOCS_ORIGIN = "own_docs"
+_MADE_ID = re.compile(r"h[0-9a-f]{15}")  # 번호 열이 없는 목록 행에 앱이 붙인 id
 SUMMARY_SOURCE = "alio"
 CLOSED_WORD = "비공개"
 OPEN_WORDS: frozenset[str] = frozenset({"공개", "전체공개", "원문공개"})
@@ -396,6 +398,12 @@ def alio_notice(seen: int, usable: int, *, failed: bool = False) -> str | None:
     return None
 
 
+def shown_number(number: str) -> str:
+    """화면에 보일 공시 번호 — 공시 목록에 번호 열이 없어 앱이 만든 값(`h` + 16진수 15자,
+    `catalog_id_for`)은 공시 번호가 아니므로 보이지 않는다."""
+    return "" if _MADE_ID.fullmatch(number or "") else number
+
+
 def alio_view(ref: AlioRef | None, status: str | None, *, title: str | None = None) -> Any:
     """화면에 보일 알리오 항목 — 종류 이름·공시 번호·연도·공개 여부(문서 번호는 내보내지 않는다)."""
     if ref is None:
@@ -403,7 +411,7 @@ def alio_view(ref: AlioRef | None, status: str | None, *, title: str | None = No
     view: dict[str, Any] = {
         "kind": ref.kind,
         "kind_label": KIND_LABELS.get(ref.kind, ""),
-        "number": ref.number,
+        "number": shown_number(ref.number),
         "year": ref.year,
         "status": status,
         "status_label": STATUS_LABELS.get(status or "", ""),
