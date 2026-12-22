@@ -11,7 +11,7 @@ import { clearSession, setSession } from "@/auth/session";
 import { expectNoA11yViolations, mockFetch, problem, renderWithProviders } from "@/test/utils";
 import { feature as projectsFeature } from "@/features/projects/feature";
 import type { DisclosureAlio, DisclosureBulk, DisclosureFill, DisclosureList, DisclosureRow, Promo, PromoSourceRow, StageOptions } from "./api";
-import { alioLine, filterRows, pickedTitles, recount, withRow } from "./disclosure";
+import { alioCheckLine, alioLine, filterRows, pickedTitles, recount, withRow } from "./disclosure";
 import DisclosureTab from "./DisclosureTab";
 import { feature } from "./feature";
 import { askedSources, downloadBlocked, draftProblem, initialStage, kindHasText, lengthProblem, linesOf, pressEdit, projectDraftProblem, sourceMeta, videoEdit } from "./model";
@@ -464,7 +464,34 @@ describe("관리자 탭 — 원문공개 확인", () => {
     alio: null,
     ...extra,
   });
-  const ALIO: DisclosureAlio = { kind: "catalog", kind_label: "알리오 공시 목록", number: "F-2024-7", year: 2024, status: "closed", status_label: "비공개" };
+  // 연구기간 끝 연도로 맞춘 항목(확인 안내 없음)
+  const ALIO: DisclosureAlio = {
+    kind: "summary",
+    kind_label: "알리오 요약 자료",
+    number: "F-2024-7",
+    year: 2024,
+    basis: "period",
+    year_label: "연구 종료 2024",
+    years_line: "요약문 연구 종료 2024 · 알리오 연구 종료 2024",
+    check_note: null,
+    status: "closed",
+    status_label: "비공개",
+  };
+  const CHECK = "공시 연도 기준 — 같은 제목의 다른 해 과제가 아닌지 확인해 주십시오";
+  // 공시 연도 기준으로 맞춘 항목(공시 목록 줄)
+  const BY_PUBLISHED: DisclosureAlio = {
+    kind: "catalog",
+    kind_label: "알리오 공시 목록",
+    number: "F-2025-3",
+    year: 2025,
+    basis: "published",
+    year_label: "공시 2025",
+    years_line: "요약문 연구 종료 2024 · 알리오 공시 2025",
+    check_note: CHECK,
+    status: "open",
+    status_label: "공개",
+  };
+  const COUNTS = { matched_open: 0, matched_closed: 0, ambiguous: 0, unmatched: 0, turned_on: 0, locked: 0, turned_off: 0, admin_conflict: 0, kept_off: 0, awaiting_pick: 0 };
   const listOf = (rows: DisclosureRow[], extra: Partial<DisclosureList> = {}): DisclosureList => ({
     rows,
     ...recount(rows),
@@ -516,7 +543,7 @@ describe("관리자 탭 — 원문공개 확인", () => {
     // 잠긴 줄: 고를 수 없고 켜기 단추가 없다. 알리오 항목은 종류·공시 번호·연도·공개 여부로만
     expect(screen.getByRole("checkbox", { name: "지어낸 배수 비공개 요약문" })).toBeDisabled();
     expect(screen.queryByRole("button", { name: "지어낸 배수 비공개 요약문 공개 확인 켜기" })).toBeNull();
-    expect(screen.getByText("알리오 공시 목록 · 공시 번호 F-2024-7 · 2024 · 비공개")).toBeInTheDocument();
+    expect(screen.getByText("알리오 요약 자료 · 공시 번호 F-2024-7 · 연구 종료 2024 · 비공개")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "고른 0건 공개 확인 켜기" })).toBeDisabled();
     // 한 자씩 쳐도 서버에 묻지 않는다(화면에서만 거른다)
     await userEvent.type(screen.getByRole("textbox", { name: "요약문 찾기" }), "배수");
@@ -562,9 +589,19 @@ describe("관리자 탭 — 원문공개 확인", () => {
     const fill = (applied: boolean): DisclosureFill => ({
       ...listOf(applied ? filledRows : rows),
       applied,
-      fill: { matched_open: 1, matched_closed: 0, ambiguous: 1, unmatched: 0, turned_on: 1, locked: 0, turned_off: 0, admin_conflict: 0, kept_off: 0 },
+      fill: { ...COUNTS, matched_open: 1, ambiguous: 1, turned_on: 1 },
       preview: {
-        open: [{ title: "지어낸 요약문 하나", year: 2023, department: "가상연구처", action: "새로 켬", alio: { ...ALIO, status: "open", status_label: "공개", title: "지어낸 요약문 하나." } }],
+        open: [
+          {
+            ref: { doc_id: "alio:x-1" },
+            needs_pick: false,
+            title: "지어낸 요약문 하나",
+            year: 2023,
+            department: "가상연구처",
+            action: "새로 켬",
+            alio: { ...ALIO, status: "open", status_label: "공개", title: "지어낸 요약문 하나." },
+          },
+        ],
         closed: [],
         ambiguous: [{ title: "지어낸 요약문 둘", year: 2023, department: "가상연구처", reason: "제목과 연도가 같은 알리오 항목이 둘 이상입니다", candidates: 2 }],
         truncated: false,
@@ -580,15 +617,77 @@ describe("관리자 탭 — 원문공개 확인", () => {
     const dialog = await screen.findByRole("dialog", { name: "알리오 자료로 채우기" });
     expect(await within(dialog).findByTestId("promo-disclosure-fill-notice")).toHaveTextContent("1건을 켜고 0건을 비공개로 잠급니다");
     expect(within(dialog).getByTestId("promo-disclosure-fill-counts")).toHaveTextContent("공개로 맞은 것 1건 · 비공개로 맞은 것 0건 · 후보가 여럿이라 맞추지 않은 것 1건");
-    expect(within(dialog).getByText(/맞춘 알리오 항목: 「지어낸 요약문 하나.」 알리오 공시 목록 · 공시 번호 F-2024-7 · 2024 · 공개/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/맞춘 알리오 항목: 「지어낸 요약문 하나.」 알리오 요약 자료 · 공시 번호 F-2024-7 · 연구 종료 2024 · 공개/)).toBeInTheDocument();
+    // 연구기간 끝 연도로 맞춘 줄에는 고르는 칸도 확인 안내도 없다
+    expect(within(dialog).queryByRole("checkbox")).toBeNull();
+    expect(within(dialog).queryByText(/공시 연도 기준/)).toBeNull();
     expect(within(dialog).getByText(/제목과 연도가 같은 알리오 항목이 둘 이상입니다/)).toBeInTheDocument();
     const fills = () => calls.filter((c) => c.url.endsWith("/fill")).map((c) => bodyOf(c));
     expect(fills()).toEqual([{ apply: false }]); // 미리보기만 했다
     await userEvent.click(within(dialog).getByRole("button", { name: "1건 채우기" }));
     expect(await screen.findByTestId("promo-disclosure-notice")).toHaveTextContent("공개 확인 1건을 켜고 0건을 비공개로 잠갔습니다.");
-    expect(fills()).toEqual([{ apply: false }, { apply: true }]);
+    expect(fills()).toEqual([{ apply: false }, { apply: true, doc_ids: [] }]);
     await waitFor(() => expect(screen.getByTestId("promo-disclosure-alio-counts")).toHaveTextContent("알리오 자료로 켬 1건"));
     expect(screen.getByText(/공개 확인 켬 \(2026-12-22\) · 알리오에서 공개 확인/)).toBeInTheDocument();
+  });
+
+  it("공시 연도 기준으로 맞춘 줄은 연도의 기준·확인 안내가 보이고, 고른 것만 채운다(기본은 고르지 않음)", async () => {
+    const rows = [row(1, "지어낸 요약문 하나"), row(2, "지어낸 요약문 둘"), row(3, "지어낸 요약문 셋")];
+    const line = (n: number, title: string, alio: DisclosureAlio, needsPick: boolean, action: string) => ({
+      ref: { doc_id: `alio:x-${n}` },
+      needs_pick: needsPick,
+      title,
+      year: 2024,
+      department: "가상연구처",
+      action,
+      alio: { ...alio, title },
+    });
+    const fill = (applied: boolean): DisclosureFill => ({
+      ...listOf(rows),
+      applied,
+      fill: { ...COUNTS, matched_open: 2, matched_closed: 1, turned_on: 1, awaiting_pick: 2 },
+      preview: {
+        open: [line(1, "지어낸 요약문 하나", { ...ALIO, status: "open", status_label: "공개" }, false, "새로 켬"), line(2, "지어낸 요약문 둘", BY_PUBLISHED, true, "고르면 켬")],
+        closed: [line(3, "지어낸 요약문 셋", { ...BY_PUBLISHED, year: 2024, year_label: "공시 2024", years_line: "요약문 연구 종료 2024 · 알리오 공시 2024", status: "closed", status_label: "비공개" }, true, "고르면 잠금(비공개)")],
+        ambiguous: [],
+        truncated: false,
+      },
+      notice: applied ? "공개 확인 2건을 켜고 0건을 비공개로 잠갔습니다." : "알리오 자료와 확실히 맞는 요약문 가운데 1건을 켜고 0건을 비공개로 잠급니다. 공시 연도 기준이라 골라야 채우는 것 2건.",
+    });
+    const { calls, container } = open({
+      "/v1/promo/admin/disclosure/fill": (init?: RequestInit) => fill(bodyOf({ init }).apply === true),
+      "/v1/promo/admin/disclosure": listOf(rows),
+    });
+    await userEvent.click(await screen.findByRole("button", { name: "알리오 자료로 채우기" }));
+    const dialog = await screen.findByRole("dialog", { name: "알리오 자료로 채우기" });
+    expect(await within(dialog).findByTestId("promo-disclosure-fill-pick")).toHaveTextContent("공시 연도 기준으로 맞춘 요약문 2건은 같은 제목의 다른 해 과제일 수 있어 자동으로 채우지 않습니다");
+    // 연도의 기준과, 요약문의 연구 종료 연도가 나란히 보인다
+    expect(within(dialog).getByText(/알리오 공시 목록 · 공시 번호 F-2025-3 · 공시 2025 · 공개/)).toBeInTheDocument();
+    expect(within(dialog).getByText(`요약문 연구 종료 2024 · 알리오 공시 2025 — ${CHECK}`)).toBeInTheDocument();
+    expect(within(dialog).getAllByText(new RegExp(CHECK))).toHaveLength(2); // 공시 연도 기준 두 줄에만
+    // 고르는 칸은 공시 연도 기준 줄에만 있고, 기본은 고르지 않은 상태
+    const boxes = within(dialog).getAllByRole("checkbox");
+    expect(boxes).toHaveLength(2);
+    for (const box of boxes) expect(box).not.toBeChecked();
+    expect(within(dialog).getByRole("button", { name: "1건 채우기" })).toBeEnabled(); // 연구기간 기준 1건만
+    await userEvent.click(within(dialog).getByRole("checkbox", { name: /지어낸 요약문 둘/ }));
+    expect(within(dialog).getByTestId("promo-disclosure-fill-pick")).toHaveTextContent("고른 1건");
+    await userEvent.click(within(dialog).getByRole("button", { name: "2건 채우기" }));
+    expect(await screen.findByTestId("promo-disclosure-notice")).toHaveTextContent("공개 확인 2건을 켜고");
+    const fills = calls.filter((c) => c.url.endsWith("/fill")).map((c) => bodyOf(c));
+    expect(fills).toEqual([{ apply: false }, { apply: true, doc_ids: ["alio:x-2"] }]); // 고른 것만 보낸다
+    expect(container.textContent).not.toMatch(/alio:/);
+  });
+
+  it("관리자 목록의 맞춘 줄에도 공시 연도 기준이면 확인 안내가 보인다", async () => {
+    const rows = [
+      row(1, "지어낸 요약문 하나", { on: true, on_since: "2026-12-22", source: "alio", note: "알리오에서 공개 확인", alio: BY_PUBLISHED }),
+      row(2, "지어낸 요약문 둘", { on: true, on_since: "2026-12-22", source: "alio", note: "알리오에서 공개 확인", alio: { ...ALIO, status: "open", status_label: "공개" } }),
+    ];
+    open({ "/v1/promo/admin/disclosure": listOf(rows) });
+    expect(await screen.findByText("알리오 공시 목록 · 공시 번호 F-2025-3 · 공시 2025 · 공개")).toBeInTheDocument();
+    expect(screen.getAllByText(`요약문 연구 종료 2024 · 알리오 공시 2025 — ${CHECK}`)).toHaveLength(1);
+    expect(screen.getByText("알리오 요약 자료 · 공시 번호 F-2024-7 · 연구 종료 2024 · 공개")).toBeInTheDocument();
   });
 
   it("알리오 자료가 없으면 안내하고 채울 것이 없다", async () => {
@@ -597,7 +696,7 @@ describe("관리자 탭 — 원문공개 확인", () => {
     const empty: DisclosureFill = {
       ...list,
       applied: false,
-      fill: { matched_open: 0, matched_closed: 0, ambiguous: 0, unmatched: 1, turned_on: 0, locked: 0, turned_off: 0, admin_conflict: 0, kept_off: 0 },
+      fill: { ...COUNTS, unmatched: 1 },
       preview: { open: [], closed: [], ambiguous: [], truncated: false },
       notice: "새로 채울 요약문이 없습니다.",
     };
@@ -627,6 +726,10 @@ describe("관리자 탭 — 원문공개 확인", () => {
     const next = withRow(listOf(rows), { ...head, on: false, source: "admin" });
     expect([next.on_count, next.hidden_count, next.auto_on_count]).toEqual([1, 2, 0]);
     expect(alioLine(null)).toBe("");
-    expect(alioLine({ ...ALIO, kind: "summary", kind_label: "알리오 요약 자료", number: "", year: null })).toBe("알리오 요약 자료 · 비공개");
+    expect(alioLine({ ...ALIO, number: "", year: null, year_label: "" })).toBe("알리오 요약 자료 · 비공개");
+    expect(alioLine(BY_PUBLISHED)).toBe("알리오 공시 목록 · 공시 번호 F-2025-3 · 공시 2025 · 공개"); // 연도에 그 기준이 붙는다
+    expect(alioCheckLine(BY_PUBLISHED)).toBe(`요약문 연구 종료 2024 · 알리오 공시 2025 — ${CHECK}`);
+    expect(alioCheckLine(ALIO)).toBe(""); // 연구기간 끝 연도로 맞춘 것에는 없다
+    expect(alioCheckLine(null)).toBe("");
   });
 });

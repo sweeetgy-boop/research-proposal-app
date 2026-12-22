@@ -10,7 +10,10 @@
 (`patents`, `root` 의 부모)·`filing`·소유자 폴더. 이미 더 넓은 권한(755)으로 만들어진 폴더도 다음
 쓰기·지우기 때, 그리고 **읽기 때도**(폴더가 있으면 — 만들지는 않는다) 700 으로 고친다(ADR 0107 —
 처음에는 `filing` 과 소유자 폴더만 700 이었다. 읽기 때도 고치는 것은 배포 뒤 첫 조회에서 운영의
-755 폴더가 고쳐지게 하려는 것).
+755 폴더가 고쳐지게 하려는 것). 권한을 고치는 것은 **이 저장소가 만든 세 단계뿐**이다 — `root` 의
+부모는 `root`(`filing`)가 이미 있거나(전에 이 저장소가 그 안에 만들었다) 이번에 부모까지 함께 만들
+때만 이 저장소의 것으로 본다. `root` 가 아직 없는데 부모만 있으면(다른 것이 만든 폴더일 수 있다) 그
+부모는 건드리지 않는다. 권한을 고치지 못해도(chmod 실패) 읽기·쓰기는 계속한다.
 
 파일이 깨졌으면(JSON 이 아니거나 모양이 다르거나 다른 과제의 것이면) 없는 것으로 읽지 않는다 — 옆에
 `<이름>.corrupt-<시각>` 으로 옮겨 두고 `FilingStoreUnreadable` 을 낸다. 옮긴 파일이 남아 있는 동안
@@ -92,8 +95,13 @@ class FilePatentFilingStore:
 
     @contextlib.contextmanager
     def _locked(self, folder: Path) -> Iterator[None]:
-        _ensure_dir(self.root.parent)  # 기능 폴더(`data/patents`) — mkdir(parents) 가 755 로 만든다
+        # 기능 폴더(`data/patents`)는 mkdir(parents) 가 755 로 만든다 — 이 저장소의 것일 때만
+        # 700 으로: `filing` 이 이미 있거나(전에 이 저장소가 만든 자리), 지금 기능 폴더까지 함께
+        # 만들 때
+        owns_parent = self.root.is_dir() or not self.root.parent.exists()
         _ensure_dir(self.root)
+        if owns_parent:
+            _ensure_dir(self.root.parent)
         _ensure_dir(folder)
         fd = os.open(folder / LOCK_NAME, os.O_RDWR | os.O_CREAT, FILE_MODE)
         try:
@@ -108,7 +116,10 @@ class FilePatentFilingStore:
 
     def _tighten(self, folder: Path) -> None:
         """(읽기) 이미 있는 폴더의 권한만 700 으로 — 폴더를 만들지 않는다. 고치지 못해도 읽기는
-        계속한다."""
+        계속한다. `filing` 이 아직 없으면 이 저장소가 만든 것이 하나도 없다 — 부모를 건드리지
+        않는다."""
+        if not self.root.is_dir():
+            return
         for level in (self.root.parent, self.root, folder):
             with contextlib.suppress(OSError):
                 if level.is_dir() and (level.stat().st_mode & 0o777) != DIR_MODE:

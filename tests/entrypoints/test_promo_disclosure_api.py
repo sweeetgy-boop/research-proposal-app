@@ -68,6 +68,10 @@ def many(app):
     return desk
 
 
+# 공시 목록 줄(공시 연도 기준)로 맞는 요약문은 골라야 채워진다
+PICKED = {"apply": True, "doc_ids": ["alio:own-3"]}
+
+
 def shown(body) -> str:
     """화면에 그려지는 값 — 다시 보낼 때만 쓰는 `ref` 를 뺀 것."""
 
@@ -127,18 +131,25 @@ async def test_preview_then_fill_then_the_summary_is_selectable(app):
             "turned_off": 0,
             "admin_conflict": 0,
             "kept_off": 0,
+            "awaiting_pick": 0,
         }
         assert preview["preview"]["open"] == [
             {
                 "title": "선로 배수 원문공개 칸 없는 요약 (가짜)",
                 "year": 2024,
                 "department": "기술연구처",
+                "ref": {"doc_id": UNKNOWN},
                 "action": D.ACTION_TURN_ON,
+                "needs_pick": False,  # 연구기간 끝 연도로 맞았다 — 고를 필요 없음
                 "alio": {
                     "kind": "summary",
                     "kind_label": "알리오 요약 자료",
                     "number": "FAKE-2024-001",
                     "year": 2024,
+                    "basis": "period",
+                    "year_label": "연구 종료 2024",
+                    "years_line": "요약문 연구 종료 2024 · 알리오 연구 종료 2024",
+                    "check_note": None,
                     "status": "open",
                     "status_label": "공개",
                     "title": "선로배수 원문공개 칸 없는 요약(가짜)",
@@ -164,6 +175,10 @@ async def test_preview_then_fill_then_the_summary_is_selectable(app):
             "kind_label": "알리오 요약 자료",
             "number": "FAKE-2024-001",
             "year": 2024,
+            "basis": "period",
+            "year_label": "연구 종료 2024",
+            "years_line": "요약문 연구 종료 2024 · 알리오 연구 종료 2024",
+            "check_note": None,
             "status": "open",
             "status_label": "공개",
         }
@@ -213,7 +228,7 @@ async def test_bulk_switch_skips_only_what_cannot_be_switched(app):
             }
         ]
         assert [r["action"] for r in preview["preview"]["closed"]] == [D.ACTION_LOCK]
-        done = (await a.post(FILL, json={"apply": True}, headers=AUTH)).json()
+        done = (await a.post(FILL, json=PICKED, headers=AUTH)).json()
         assert (done["count"], done["on_count"], done["hidden_count"]) == (5, 2, 3)
         assert (done["auto_on_count"], done["alio_closed_count"]) == (2, 1)
         assert "후보가 여럿이라 맞추지 않은 것 1건" in done["notice"]
@@ -251,7 +266,7 @@ async def test_bulk_switch_skips_only_what_cannot_be_switched(app):
 async def test_alio_closed_summary_cannot_be_switched_on(app):
     many(app)
     async with client_for(app) as a:
-        await a.post(FILL, json={"apply": True}, headers=AUTH)
+        await a.post(FILL, json=PICKED, headers=AUTH)
         r = await a.post(URL, json={"doc_id": "alio:own-2", "on": True}, headers=AUTH)
         assert r.status_code == 422
         assert r.json()["detail"].startswith("알리오에서 원문 비공개로 확인된 요약문입니다")
@@ -262,6 +277,75 @@ async def test_alio_closed_summary_cannot_be_switched_on(app):
         r = await a.post(URL, json={"doc_id": "alio:own-5", "on": True}, headers=AUTH)
         assert r.status_code == 200
         assert (r.json()["row"]["on"], r.json()["row"]["source"]) == (True, "admin")
+
+
+async def test_publication_year_matches_are_filled_only_when_picked(app):
+    """공시 목록 줄(공시 연도 기준)로 맞춘 줄은 연도의 기준과 확인 안내가 보이고, 골라야
+    채워진다."""
+    desk = many(app)
+    desk.alio_items = FakeAlioItems(
+        [
+            catalog_row("F-2024-003", "지어낸 과제 셋", year=2025),  # 12월 종료 → 다음 해 공시
+            catalog_row("F-2024-005", "지어낸 과제 다섯", year=2024, status="비공개"),
+        ]
+    )
+    async with client_for(app) as a:
+        preview = (await a.post(FILL, json={"apply": False}, headers=AUTH)).json()
+        assert preview["fill"]["turned_on"] == 1 and preview["fill"]["awaiting_pick"] == 2
+        assert preview["fill"]["locked"] == 1  # 연구기간 끝 연도로 맞은 비공개(own-2)
+        assert "공시 연도 기준이라 골라야 채우는 것 2건" in preview["notice"]
+        lines = {line["title"]: line for line in preview["preview"]["open"]}
+        by_period, by_published = lines["지어낸 과제 하나"], lines["지어낸 과제 셋"]
+        assert (by_period["needs_pick"], by_period["action"]) == (False, D.ACTION_TURN_ON)
+        assert by_period["alio"]["year_label"] == "연구 종료 2024"
+        assert by_period["alio"]["check_note"] is None
+        assert (by_published["needs_pick"], by_published["action"]) == (True, D.ACTION_PICK_ON)
+        assert by_published["ref"] == {"doc_id": "alio:own-3"}
+        assert by_published["alio"]["basis"] == "published"
+        assert by_published["alio"]["year_label"] == "공시 2025"
+        assert by_published["alio"]["years_line"] == "요약문 연구 종료 2024 · 알리오 공시 2025"
+        assert by_published["alio"]["check_note"] == D.PUBLISHED_NOTE
+        locks = {line["title"]: line for line in preview["preview"]["closed"]}
+        assert locks["지어낸 과제 다섯"]["needs_pick"] is True
+        assert locks["지어낸 과제 다섯"]["action"] == D.ACTION_PICK_LOCK
+        assert locks["지어낸 과제 둘"]["needs_pick"] is False
+        assert not DOC_ID.search(shown(preview))
+
+        # doc_ids 없이 채우면 연구기간 끝 연도로 맞춘 것만
+        plain = (await a.post(FILL, json={"apply": True}, headers=AUTH)).json()
+        assert plain["fill"]["turned_on"] == 1 and plain["fill"]["awaiting_pick"] == 2
+        assert (plain["on_count"], plain["auto_on_count"], plain["alio_closed_count"]) == (1, 1, 1)
+        rows = {r["title"]: r for r in (await a.get(URL, headers=AUTH)).json()["rows"]}
+        assert rows["지어낸 과제 셋"]["on"] is False and rows["지어낸 과제 셋"]["alio"] is None
+        assert rows["지어낸 과제 다섯"]["locked"] is False
+        # 빈 목록도 같다 · 고른 것만 채운다
+        empty = (await a.post(FILL, json={"apply": True, "doc_ids": []}, headers=AUTH)).json()
+        assert empty["fill"]["turned_on"] == 0 and empty["fill"]["awaiting_pick"] == 2
+        body = {"apply": True, "doc_ids": ["alio:own-3", "alio:none"]}
+        picked = (await a.post(FILL, json=body, headers=AUTH)).json()
+        assert picked["fill"]["turned_on"] == 1 and picked["fill"]["awaiting_pick"] == 1
+        assert (picked["on_count"], picked["auto_on_count"]) == (2, 2)
+        rows = {r["title"]: r for r in (await a.get(URL, headers=AUTH)).json()["rows"]}
+        row = rows["지어낸 과제 셋"]
+        assert row["on"] is True and row["note"] == "알리오에서 공개 확인"
+        assert row["alio"]["year_label"] == "공시 2025"  # 관리자 목록에도 연도의 기준이 보인다
+        assert row["alio"]["years_line"] == "요약문 연구 종료 2024 · 알리오 공시 2025"
+        assert row["alio"]["check_note"] == D.PUBLISHED_NOTE
+        assert rows["지어낸 과제 하나"]["alio"]["check_note"] is None
+        assert rows["지어낸 과제 다섯"]["locked"] is False  # 고르지 않은 것은 잠기지 않았다
+        assert not DOC_ID.search(shown(rows))
+
+
+@pytest.mark.parametrize("apply", ["yes", "true", 1, "네?", None])
+async def test_fill_apply_must_be_a_real_boolean(app, apply):
+    async with client_for(app) as a:
+        r = await a.post(FILL, json={"apply": apply}, headers=AUTH)
+        assert r.status_code == 422
+        r = await a.post(FILL, json={"apply": False, "doc_ids": "alio:x"}, headers=AUTH)
+        assert r.status_code == 422
+        r = await a.post(FILL, json={"apply": True, "doc_ids": ["x"] * 501}, headers=AUTH)
+        assert r.status_code == 422
+        assert (await a.get(URL, headers=AUTH)).json()["on_count"] == 0  # 아무것도 채우지 않았다
 
 
 @pytest.mark.parametrize(
@@ -293,7 +377,7 @@ async def test_hand_switched_off_is_remembered_and_a_stale_lock_is_cleaned(app):
             r = await a.post(URL, json={"doc_id": "alio:own-1", "on": on}, headers=AUTH)
             assert r.status_code == 200
         assert r.json()["row"]["note"] == "관리자가 끔" and r.json()["row"]["source"] == "admin"
-        done = (await a.post(FILL, json={"apply": True}, headers=AUTH)).json()
+        done = (await a.post(FILL, json=PICKED, headers=AUTH)).json()
         assert done["fill"]["kept_off"] == 1 and done["fill"]["turned_on"] == 1  # own-3 만 켠다
         assert "관리자가 꺼서 그대로 둔 것 1건" in done["notice"]
         rows = {r["title"]: r for r in (await a.get(URL, headers=AUTH)).json()["rows"]}
@@ -302,11 +386,9 @@ async def test_hand_switched_off_is_remembered_and_a_stale_lock_is_cleaned(app):
         desk.ok.set("alio:own-2", True, TODAY.isoformat())
         rows = {r["title"]: r for r in (await a.get(URL, headers=AUTH)).json()["rows"]}
         assert (rows["지어낸 과제 둘"]["on"], rows["지어낸 과제 둘"]["locked"]) == (False, True)
-        again = (await a.post(FILL, json={"apply": True}, headers=AUTH)).json()
+        again = (await a.post(FILL, json=PICKED, headers=AUTH)).json()
         assert again["fill"]["turned_off"] == 1 and "alio:own-2" not in desk.ok.load()
-        assert (await a.post(FILL, json={"apply": True}, headers=AUTH)).json()["fill"][
-            "turned_off"
-        ] == 0
+        assert (await a.post(FILL, json=PICKED, headers=AUTH)).json()["fill"]["turned_off"] == 0
 
 
 async def test_no_alio_data_says_so_and_fills_nothing(app):

@@ -54,6 +54,10 @@ def desk(tmp_path, *, documents=None, catalog=None):
     )
 
 
+# 공시 목록 줄(공시 연도 기준)로 맞는 요약문 — 관리자가 골라야 채워진다
+PICK = ["alio:own-3"]
+
+
 def ids(rows):
     return [r.doc.doc_id for r in rows]
 
@@ -77,18 +81,33 @@ async def test_preview_then_fill_then_again_is_the_same(tmp_path):
         "matched_closed": 1,
         "ambiguous": 1,
         "unmatched": 1,
-        "turned_on": 2,
+        "turned_on": 1,  # 연구기간 끝 연도로 맞은 것만
         "locked": 1,
         "turned_off": 0,
         "admin_conflict": 0,
         "kept_off": 0,
+        "awaiting_pick": 1,  # 공시 목록 줄(공시 연도 기준)로 맞은 것 — 골라야 채운다
     }
+    assert preview.plan.pending == ("alio:own-3",)
+    assert D.by_published(preview.matches["alio:own-3"])
+    assert not D.by_published(preview.matches["alio:own-1"])
     assert preview.matches["alio:own-4"].reason == "many_items"
     assert preview.listing.on_count == 0  # 미리보기는 저장하지 않는다
     assert d.ok.load() == {} and d.evidence.load() == {}
     assert not d.ok.path.exists() and not d.evidence.path.exists()
 
-    done = await d.fill(apply=True)
+    # 고르지 않고 채우면 공시 연도 기준으로 맞은 것은 켜지지 않는다(기록도 남지 않는다)
+    plain = await d.fill(apply=True)
+    assert plain.plan.turn_on == ("alio:own-1",) and plain.plan.pending == ("alio:own-3",)
+    assert "alio:own-3" not in d.ok.load() and "alio:own-3" not in d.evidence.load()
+    assert (plain.listing.on_count, plain.listing.auto_on_count) == (1, 1)
+    again = await d.fill(apply=True)
+    assert not again.plan.changes and again.plan.pending == ("alio:own-3",)  # 멱등
+    # 목록에 없는 번호·고를 수 없는 번호를 보내도 아무 일 없다
+    odd = await d.fill(apply=True, doc_ids=["alio:own-5", "alio:own-6", "alio:none", ""])
+    assert not odd.plan.changes
+
+    done = await d.fill(apply=True, doc_ids=PICK)
     listing = done.listing
     assert (listing.count, listing.on_count, listing.hidden_count) == (5, 2, 3)
     assert (listing.auto_on_count, listing.alio_closed_count) == (2, 1)
@@ -113,7 +132,7 @@ async def test_preview_then_fill_then_again_is_the_same(tmp_path):
     assert R.ineligible(d.repository.docs["alio:own-2"], TODAY, ok, closed) == "closed_original"
 
     before = (d.ok.path.read_bytes(), d.evidence.path.read_bytes())
-    again = await d.fill(apply=True)  # 멱등 — 파일도 그대로
+    again = await d.fill(apply=True, doc_ids=PICK)  # 멱등 — 파일도 그대로
     assert not again.plan.changes and again.plan.turn_on == ()
     assert (d.ok.path.read_bytes(), d.evidence.path.read_bytes()) == before
     assert again.listing.on_count == 2 and again.listing.alio_closed_count == 1
@@ -124,7 +143,7 @@ async def test_fill_keeps_what_the_admin_turned_on_or_off(tmp_path):
     # 관리자가 먼저 손으로 켠다 — 하나는 알리오에서 공개, 하나는 비공개인 요약문
     assert (await d.set_one("alio:own-1", True)).state.source == "admin"
     assert (await d.set_one("alio:own-2", True)).state.source == "admin"
-    done = await d.fill(apply=True)
+    done = await d.fill(apply=True, doc_ids=PICK)
     assert done.plan.admin_conflict == ("alio:own-2",)  # 끄지 않고 알린다
     state = {r.doc.doc_id: r.state for r in done.listing.rows}
     assert state["alio:own-1"] == D.RowState(True, "admin", False, D.NOTE_ADMIN_ON)
@@ -134,12 +153,12 @@ async def test_fill_keeps_what_the_admin_turned_on_or_off(tmp_path):
     # 알리오로 켜진 것을 관리자가 끄면 다시 채워도 켜지지 않는다
     row = await d.set_one("alio:own-3", False)
     assert row.state == D.RowState(False, "admin", False, D.NOTE_ADMIN_OFF_ALIO)
-    again = await d.fill(apply=True)
+    again = await d.fill(apply=True, doc_ids=PICK)
     assert again.plan.kept_off == ("alio:own-3",) and not again.plan.changes
     assert "alio:own-3" not in d.ok.load()
     # 관리자가 켠 비공개 요약문을 끄면 다음 채우기가 잠근다
     await d.set_one("alio:own-2", False)
-    last = await d.fill(apply=True)
+    last = await d.fill(apply=True, doc_ids=PICK)
     assert last.plan.new_locks == ("alio:own-2",)
     with pytest.raises(R.PromoInputError, match="알리오에서 원문 비공개로 확인된 요약문입니다"):
         await d.set_one("alio:own-2", True)
@@ -176,7 +195,7 @@ async def test_fill_does_not_turn_on_what_was_switched_on_then_off_by_hand(tmp_p
     d = desk(tmp_path)
     await d.set_one("alio:own-1", True)  # 알리오에서는 공개인 요약문을 손으로 켰다가
     await d.set_one("alio:own-1", False)  # 손으로 껐다
-    done = await d.fill(apply=True)
+    done = await d.fill(apply=True, doc_ids=PICK)
     assert done.plan.kept_off == ("alio:own-1",) and "alio:own-1" not in done.plan.turn_on
     assert "alio:own-1" not in d.ok.load()
     state = {r.doc.doc_id: r.state for r in done.listing.rows}
@@ -190,21 +209,21 @@ async def test_fill_turns_off_a_locked_summary_left_on_by_the_previous_version(t
     """되돌린 옛 코드는 잠금을 모른다 — 거기서 관리자가 잠긴 요약문을 손으로 켜면 켬 목록에 남는다.
     새 코드에서는 잠금이 이기고(목록·고르기 규칙), 다음 채우기가 켬 목록에서도 뺀다."""
     d = desk(tmp_path)
-    await d.fill(apply=True)
+    await d.fill(apply=True, doc_ids=PICK)
     assert "alio:own-2" not in d.ok.load()
     d.ok.set("alio:own-2", True, DAY)  # 옛 코드가 한 일 — 켬 목록만 고친다
     ok, closed = d.gates()
     assert R.ineligible(d.repository.docs["alio:own-2"], TODAY, ok, closed) == "closed_original"
     preview = await d.fill(apply=False)
     assert preview.plan.turn_off == ("alio:own-2",) and "alio:own-2" in d.ok.load()
-    done = await d.fill(apply=True)
+    done = await d.fill(apply=True, doc_ids=PICK)
     assert done.plan.turn_off == ("alio:own-2",) and "alio:own-2" not in d.ok.load()
-    assert not (await d.fill(apply=True)).plan.changes
+    assert not (await d.fill(apply=True, doc_ids=PICK)).plan.changes
 
 
 async def test_set_many_skips_only_what_cannot_be_switched(tmp_path):
     d = desk(tmp_path)
-    await d.fill(apply=True)  # own-1·3 켬(알리오), own-2 잠금
+    await d.fill(apply=True, doc_ids=PICK)  # own-1·3 켬(알리오), own-2 잠금
     result = await d.set_many(
         [
             "alio:own-1",  # 이미 켜짐
@@ -232,7 +251,7 @@ async def test_set_many_skips_only_what_cannot_be_switched(tmp_path):
     assert state["alio:own-1"].note == D.NOTE_ADMIN_OFF_ALIO  # 알리오로 켠 것을 손으로 끔
     assert state["alio:own-4"].note == D.NOTE_ADMIN_OFF  # 손으로 켠 것을 손으로 끔
     assert state["alio:own-2"].locked  # 잠금은 그대로
-    again = await d.fill(apply=True)
+    again = await d.fill(apply=True, doc_ids=PICK)
     assert not again.plan.changes and set(again.plan.kept_off) == {"alio:own-1", "alio:own-3"}
 
 
@@ -241,7 +260,7 @@ async def test_no_alio_data_fills_nothing(tmp_path):
     d = desk(tmp_path, documents=only_own, catalog=[])
     listing = await d.listing()
     assert (listing.count, listing.alio_seen, listing.alio_items) == (5, 0, 0)
-    done = await d.fill(apply=True)
+    done = await d.fill(apply=True, doc_ids=PICK)
     assert not done.plan.changes and len(done.plan.unmatched) == 5
     assert (done.listing.on_count, done.listing.hidden_count) == (0, 5)
     assert not d.ok.path.exists() and not d.evidence.path.exists()  # 아무것도 쓰지 않는다
@@ -250,7 +269,7 @@ async def test_no_alio_data_fills_nothing(tmp_path):
 
 async def test_broken_evidence_refuses_the_write_before_touching_the_ok_list(tmp_path):
     d = desk(tmp_path)
-    await d.fill(apply=True)
+    await d.fill(apply=True, doc_ids=PICK)
     before = d.ok.path.read_bytes()
     d.evidence.path.write_text("{", "utf-8")
     with pytest.raises(DisclosureStoreBroken):
@@ -264,7 +283,7 @@ async def test_broken_evidence_refuses_the_write_before_touching_the_ok_list(tmp
     assert state["alio:own-1"].source == "admin" and state["alio:own-1"].on
     assert state["alio:own-2"] == D.RowState(False, None, False, None)
     assert listing.evidence_broken and listing.hidden_count == 3
-    again = await d.fill(apply=True)
+    again = await d.fill(apply=True, doc_ids=PICK)
     assert again.plan.new_locks == ("alio:own-2",) and again.plan.turn_on == ()
     assert (await d.listing()).evidence_broken is False
 
@@ -274,7 +293,7 @@ async def test_broken_ok_list_refuses_bulk_and_fill(tmp_path):
     d.ok.folder.mkdir(parents=True)
     d.ok.path.write_text("[]", "utf-8")
     with pytest.raises(DisclosureStoreBroken):
-        await d.fill(apply=True)
+        await d.fill(apply=True, doc_ids=PICK)
     assert d.evidence.load() == {}  # 근거 기록도 쓰지 않았다
     assert (await d.listing()).broken
 
@@ -339,8 +358,13 @@ async def test_operating_mode_build_reads_the_catalog_file_and_fills(tmp_path):
             "C0269,한국철도기술연구원,F-9,지어낸 과제 하나,2024-01-02,비공개\n"  # 다른 기관
         ).encode("cp949")
     )
-    done = await desk.fill(apply=True)
-    assert done.plan.turn_on == ("alio:own-1", "alio:own-4")
+    # 공시 목록 줄은 모두 공시 연도 기준이다 — 고르지 않으면 아무것도 채우지 않는다
+    plain = await desk.fill(apply=True)
+    assert not plain.plan.changes
+    assert plain.plan.pending == ("alio:own-1", "alio:own-2", "alio:own-4")
+    assert not desk.ok.path.exists()
+    done = await desk.fill(apply=True, doc_ids=list(plain.plan.pending))
+    assert done.plan.turn_on == ("alio:own-1", "alio:own-4") and done.plan.pending == ()
     assert done.plan.new_locks == ("alio:own-2",)
     assert done.plan.unmatched == ("alio:own-3",)
     assert done.plan.ambiguous == ("alio:own-5",)  # 같은 번호의 줄이 엇갈림 — 켜지 않는다

@@ -17,12 +17,16 @@ export function rowStatus(row: DisclosureRow): string {
   return row.note ? `${base} · ${row.note}` : base;
 }
 
-/** 알리오 항목 한 줄 — "알리오 공시 목록 · 공시 번호 F-1 · 2024 · 공개" (문서 번호는 없다) */
+/** 알리오 항목 한 줄 — "알리오 공시 목록 · 공시 번호 F-1 · 공시 2025 · 공개" (연도에는 그 기준이 붙는다. 문서 번호는 없다) */
 export function alioLine(alio: DisclosureRow["alio"]): string {
   if (!alio) return "";
-  return [alio.kind_label, alio.number ? `공시 번호 ${alio.number}` : "", alio.year ? String(alio.year) : "", alio.status_label]
-    .filter(Boolean)
-    .join(" · ");
+  return [alio.kind_label, alio.number ? `공시 번호 ${alio.number}` : "", alio.year_label, alio.status_label].filter(Boolean).join(" · ");
+}
+
+/** 연도 견줌과 확인 안내 — 공시 연도 기준으로 맞춘 것에만(연구기간 끝 연도로 맞춘 것은 빈 글) */
+export function alioCheckLine(alio: DisclosureRow["alio"]): string {
+  if (!alio || !alio.check_note) return "";
+  return [alio.years_line, alio.check_note].filter(Boolean).join(" — ");
 }
 
 const flat = (text: string) => text.toLowerCase().replace(/\s+/g, "");

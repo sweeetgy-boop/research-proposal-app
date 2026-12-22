@@ -6,7 +6,8 @@
  *  - 좁은 화면(390·360px) 넘침 없음, 화면에 내부 번호·"run" 없음
  *  서버는 시험 사이에 상태를 쥔다 — `promo.spec.ts` 는 원문공개 칸 없는 요약문이 꺼져 있다고 보므로, 시험 앞뒤로 그 요약문을
  *  끈다. 손으로 끈 것은 '관리자가 끔'으로 기억돼 다시 채워도 켜지지 않는다(그것이 이 기능의 규칙이다) — 그래서 채우기 시험은
- *  한 번도 손대지 않은 서버에서만 돈다(이미 지나간 서버를 다시 쓰는 로컬 실행에서는 건너뛴다. CI 는 늘 새 서버).
+ *  한 번도 손대지 않은 서버에서만 돈다(이미 지나간 서버를 다시 쓰는 로컬 실행에서는 건너뛴다. CI 는 늘 새 서버 — CI 에서는
+ *  건너뛰지 않고 실패한다).
  *  RRA_DISCLOSURE_SHOTS=<폴더> 이면 화면을 캡처한다. */
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import fs from "node:fs";
@@ -61,7 +62,10 @@ test.describe("넓은 화면", () => {
   test.use({ viewport: { width: 1280, height: 900 } });
 
   test("알리오 자료로 채우기(미리보기 → 채움) → 여러 건 끄기 → 다시 채워도 켜지지 않는다", async ({ page, request }) => {
-    test.skip(!(await untouched(request)), "이미 이 흐름을 지난 서버 — 손으로 끈 요약문은 다시 채워지지 않는다(새 서버에서 돈다)");
+    // CI 는 늘 새 서버다 — 거기서 손댄 흔적이 있으면 건너뛰지 않고 실패한다(다른 시험이 상태를 흘렸다)
+    const fresh = await untouched(request);
+    if (process.env.CI) expect(fresh, "CI 의 새 서버인데 원문공개 확인 상태에 손댄 흔적이 있다").toBe(true);
+    test.skip(!fresh, "이미 이 흐름을 지난 서버 — 손으로 끈 요약문은 다시 채워지지 않는다(새 서버에서 돈다)");
     const posts: { url: string; body: unknown }[] = [];
     page.on("request", (req) => {
       if (req.method() === "POST" && req.url().includes(URL)) posts.push({ url: new globalThis.URL(req.url()).pathname, body: req.postDataJSON() });
@@ -86,7 +90,8 @@ test.describe("넓은 화면", () => {
     await expect(dialog.getByTestId("promo-disclosure-fill-notice")).toHaveText("알리오 자료와 확실히 맞는 요약문 가운데 1건을 켜고 0건을 비공개로 잠급니다.");
     await expect(dialog.getByTestId("promo-disclosure-fill-counts")).toContainText("공개로 맞은 것 1건 · 비공개로 맞은 것 0건");
     await expect(dialog.getByText(TITLE)).toBeVisible();
-    await expect(dialog.getByText(/맞춘 알리오 항목: .*알리오 요약 자료 · 공시 번호 FAKE-2024-001 · 2024 · 공개/)).toBeVisible();
+    await expect(dialog.getByText(/맞춘 알리오 항목: .*알리오 요약 자료 · 공시 번호 FAKE-2024-001 · 연구 종료 2024 · 공개/)).toBeVisible();
+    await expect(dialog.getByRole("checkbox")).toHaveCount(0); // 연구기간 끝 연도로 맞은 줄 — 고를 필요 없음
     await expect(dialog.getByText("새로 켬")).toBeVisible();
     expect(posts).toEqual([{ url: `${URL}/fill`, body: { apply: false } }]);
     await expectNoInternalIds(page, dialog);
@@ -98,8 +103,8 @@ test.describe("넓은 화면", () => {
     await expect(page.getByTestId("promo-disclosure-alio-counts")).toContainText("알리오 자료로 켬 1건");
     const row = page.getByTestId("promo-disclosure-row");
     await expect(row).toContainText("알리오에서 공개 확인");
-    await expect(row).toContainText("알리오 요약 자료 · 공시 번호 FAKE-2024-001 · 2024 · 공개");
-    expect(posts.at(-1)).toEqual({ url: `${URL}/fill`, body: { apply: true } });
+    await expect(row).toContainText("알리오 요약 자료 · 공시 번호 FAKE-2024-001 · 연구 종료 2024 · 공개");
+    expect(posts.at(-1)).toEqual({ url: `${URL}/fill`, body: { apply: true, doc_ids: [] } });
     await shot(page, "2026-12-22-disclosure-filled");
 
     // 여러 건 끄기 — 보이는 것 모두 고르기 → 확인 창

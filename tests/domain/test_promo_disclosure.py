@@ -411,6 +411,7 @@ def test_plan_fills_only_certain_matches_and_is_idempotent():
         "turned_off": 0,
         "admin_conflict": 0,
         "kept_off": 0,
+        "awaiting_pick": 0,
     }
     opened = plan.evidence["alio:own-1"]
     assert (opened.source, opened.status, opened.at) == ("alio", "open", DAY)
@@ -586,6 +587,10 @@ def test_alio_view_shows_no_document_number_and_no_made_up_number():
         "kind_label": "알리오 요약 자료",
         "number": "A-2024-7",
         "year": 2024,
+        "basis": "period",
+        "year_label": "연구 종료 2024",
+        "years_line": None,
+        "check_note": None,  # 연구기간 끝 연도로 맞춘 것에는 확인 안내가 없다
         "status": "open",
         "status_label": "공개",
         "title": "지어낸 제목",
@@ -594,3 +599,96 @@ def test_alio_view_shows_no_document_number_and_no_made_up_number():
     made = AlioRef(kind="catalog", id="h0123456789abcde", number="h0123456789abcde", year=2024)
     assert D.alio_view(made, "closed")["number"] == ""  # 번호 열이 없어 앱이 만든 값
     assert D.alio_view(None, None) is None
+
+
+def test_alio_view_says_which_year_it_is_and_warns_on_a_publication_year():
+    by_period = AlioRef(kind="summary", id="alio:sum-1", year=2024, basis="period")
+    by_published = AlioRef(kind="catalog", id="F-1", number="F-1", year=2025, basis="published")
+    view = D.alio_view(by_published, "open", summary_year=2024)
+    assert (view["basis"], view["year_label"]) == ("published", "공시 2025")
+    assert view["years_line"] == "요약문 연구 종료 2024 · 알리오 공시 2025"
+    assert view["check_note"] == (
+        "공시 연도 기준 — 같은 제목의 다른 해 과제가 아닌지 확인해 주십시오"
+    )
+    same = D.alio_view(by_period, "closed", summary_year=2024)
+    assert same["years_line"] == "요약문 연구 종료 2024 · 알리오 연구 종료 2024"
+    assert same["check_note"] is None
+    undated = D.alio_view(AlioRef(kind="catalog", id="F-2"), "open", summary_year=2024)
+    assert (undated["year_label"], undated["years_line"], undated["check_note"]) == ("", None, None)
+
+
+# ── 묶인 자료 가운데 읽히지 않은 공개 여부 글 (재검토 A) ──────────────
+@pytest.mark.parametrize(
+    ("summary_text", "catalog_text"),
+    [
+        (
+            "비공개, 영업비밀",
+            "공개",
+        ),  # 요약 문서의 글이 읽히지 않는다 — 목록 줄의 "공개"만 믿지 않는다
+        ("공개", "비공개 - 사유"),  # 목록 줄의 글이 읽히지 않는다
+        ("부분공개", "공개"),
+        ("공개", "부분공개"),
+        ("공개", "비공개"),  # 읽힌 값이 엇갈림(처음부터 막던 것)
+    ],
+)
+def test_merged_materials_with_an_unreadable_status_text_are_a_conflict(summary_text, catalog_text):
+    summary = D.summary_item(alio_summary(1, TITLE, status=summary_text, number="N1"))
+    row = catalog_row("N1", TITLE, status=catalog_text)
+    merged = D.merge_items([summary, row])
+    assert len(merged) == 1 and merged[0].conflict and merged[0].status is None
+    got = one([own(1, TITLE)], [summary, row])
+    assert (got.result, got.reason) == ("ambiguous", "conflict")
+    assert D.usable_count(merged) == 0
+    # 순서를 바꿔도 같다
+    assert one([own(1, TITLE)], [row, summary]).reason == "conflict"
+
+
+def test_unread_text_is_not_the_same_as_no_text():
+    assert D.unread_text("비공개, 영업비밀") and D.unread_text("부분공개")
+    assert not D.unread_text("") and not D.unread_text(None) and not D.unread_text("  ")
+    assert not D.unread_text("공개") and not D.unread_text("비공개(정보공개법 제9조)")
+    # 글이 아예 없는 자료(정보 없음) + 읽힌 자료 → 읽힌 값을 쓴다
+    empty = D.summary_item(alio_summary(1, TITLE, status=None, number="N1"))
+    merged = D.merge_items([empty, catalog_row("N1", TITLE, status="비공개")])
+    assert (merged[0].status, merged[0].conflict, merged[0].unread) == ("closed", False, False)
+    # 묶이지 않은 한 건의 읽히지 않은 글은 '읽지 못함'(맞추지 않음)
+    alone = D.summary_item(alio_summary(2, TITLE, status="비공개, 영업비밀"))
+    assert alone.unread and alone.status is None
+    assert one([own(1, TITLE)], [alone]).reason == "no_status"
+
+
+# ── 공시 연도 기준으로 맞춘 것은 골라야 채운다 (재검토 B) ─────────────
+def test_publication_year_matches_are_applied_only_when_picked():
+    summaries = [own(1, "지어낸 과제 하나"), own(2, "지어낸 과제 둘"), own(3, "지어낸 과제 셋")]
+    items = [
+        catalog_row("F-1", "지어낸 과제 하나", year=2025, status="공개"),  # 공시 연도 기준
+        catalog_row("F-2", "지어낸 과제 둘", year=2024, status="비공개"),  # 공시 연도 기준
+        *items_of(alio_summary(3, "지어낸 과제 셋")),  # 연구기간 끝 연도 기준
+    ]
+    targets = [d.doc_id for d in summaries]
+    matches = D.match_all(summaries, items)
+    assert [D.by_published(matches[t]) for t in targets] == [True, True, False]
+    plan = D.plan_fill(targets, matches, {}, {}, DAY)
+    assert plan.turn_on == ("alio:own-3",) and plan.new_locks == ()
+    assert plan.pending == ("alio:own-1", "alio:own-2")
+    assert set(plan.evidence) == {"alio:own-3"}  # 고르지 않은 것은 기록도 남기지 않는다
+    assert (D.open_action("alio:own-1", plan), D.closed_action("alio:own-2", plan)) == (
+        D.ACTION_PICK_ON,
+        D.ACTION_PICK_LOCK,
+    )
+    assert D.fill_counts(plan)["awaiting_pick"] == 2
+    assert "공시 연도 기준이라 골라야 채우는 것 2건" in D.fill_notice(plan, applied=False)
+    # 하나만 고른다
+    picked = D.plan_fill(targets, matches, {}, {}, DAY, chosen={"alio:own-1"})
+    assert picked.turn_on == ("alio:own-1", "alio:own-3") and picked.pending == ("alio:own-2",)
+    assert picked.evidence["alio:own-1"].alio.basis == "published"
+    on, evidence = apply(picked, {}, {})
+    # 반영한 뒤: 고른 것은 다시 고르지 않아도 그대로이고(이미 반영됨), 안 고른 것은 계속 남는다
+    again = D.plan_fill(targets, matches, on, evidence, DAY)
+    assert not again.changes and again.pending == ("alio:own-2",)
+    both = D.plan_fill(targets, matches, on, evidence, DAY, chosen={"alio:own-2", "alio:none"})
+    assert both.new_locks == ("alio:own-2",) and both.pending == ()
+    # 공시 연도 기준으로 켠 것이 나중에 비공개로 바뀌어도 고르지 않으면 그대로다
+    flipped = [catalog_row("F-1", "지어낸 과제 하나", year=2025, status="비공개")]
+    later = D.plan_fill(targets, D.match_all(summaries, flipped), on, evidence, DAY)
+    assert not later.changes and later.pending == ("alio:own-1",)

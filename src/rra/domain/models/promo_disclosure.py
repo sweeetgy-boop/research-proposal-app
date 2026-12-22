@@ -46,6 +46,9 @@ class AlioItem(BaseModel):
     year: int | None = None
     year_basis: YearBasis | None = None
     status: OpenState | None = None  # 공개 여부를 읽지 못했으면 None
+    # 공개 여부 글이 **있는데** 읽히지 않았다("비공개, 영업비밀"·"부분공개" …) — 정보가 없는 것과
+    # 다르다. 같은 공시의 다른 자료와 묶일 때 그 자료의 값만 믿지 않게 한다(→ conflict)
+    unread: bool = False
     orgs: tuple[str, ...] = ()
     conflict: bool = False  # 같은 공시의 자료끼리 공개 여부가 엇갈렸다
 

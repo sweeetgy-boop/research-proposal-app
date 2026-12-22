@@ -146,6 +146,11 @@ def read_status(text: object) -> OpenState | None:
     return None
 
 
+def unread_text(text: object) -> bool:
+    """공개 여부 글이 있는데 읽히지 않았나 — 빈칸(정보 없음)과 구별한다."""
+    return isinstance(text, str) and bool(text.strip()) and read_status(text) is None
+
+
 def summary_year(doc: Document) -> int | None:
     """요약문의 연도 — 연구기간 끝 연도만(없으면 맞추지 않는다)."""
     return doc.project_period[1].year if doc.project_period is not None else None
@@ -180,6 +185,7 @@ def summary_item(doc: Document) -> AlioItem | None:
         year=year,
         year_basis=basis,  # type: ignore[arg-type]
         status=read_status(disclosure.get("status")),
+        unread=unread_text(disclosure.get("status")),
         orgs=tuple(o for o in doc.orgs if isinstance(o, str) and o),
     )
 
@@ -194,6 +200,7 @@ def catalog_item(entry: CatalogEntry, status_text: object) -> AlioItem:
         year=entry.published.year if entry.published else None,
         year_basis="published" if entry.published else None,
         status=read_status(status_text),
+        unread=unread_text(status_text),
         orgs=(entry.institution_tag,) if entry.institution_tag else (),
     )
 
@@ -223,7 +230,9 @@ def catalog_items(
 
 def merge_items(items: Iterable[AlioItem]) -> list[AlioItem]:
     """같은 공시를 가리키는 자료(공시 번호가 같음)를 하나로 묶는다 — 요약 문서를 앞세우고, 연도는
-    연구기간 끝 연도가 있는 쪽, 공개 여부는 읽힌 값이 하나일 때만(엇갈리면 `conflict`)."""
+    연구기간 끝 연도가 있는 쪽, 공개 여부는 읽힌 값이 하나일 때만(엇갈리면 `conflict`). 묶인 자료
+    가운데 공개 여부 글이 **있는데 읽히지 않은** 것이 하나라도 있으면 그것도 `conflict` — "비공개,
+    영업비밀"(못 읽음) + "공개" 를 "공개"로 보지 않는다(글이 아예 없는 자료만 '정보 없음'이다)."""
     groups: dict[str, list[AlioItem]] = {}
     for item in items:
         groups.setdefault(item.key, []).append(item)
@@ -234,14 +243,19 @@ def merge_items(items: Iterable[AlioItem]) -> list[AlioItem]:
             (i for i in group if i.year is not None), None
         )
         statuses = {i.status for i in group if i.status is not None}
+        unread = any(i.unread for i in group)
+        conflict = (
+            len(statuses) > 1 or any(i.conflict for i in group) or (unread and len(group) > 1)
+        )
         orgs = tuple(dict.fromkeys(o for i in group for o in i.orgs))
         out.append(
             base.model_copy(
                 update={
                     "year": dated.year if dated else None,
                     "year_basis": dated.year_basis if dated else None,
-                    "status": next(iter(statuses)) if len(statuses) == 1 else None,
-                    "conflict": len(statuses) > 1 or any(i.conflict for i in group),
+                    "status": next(iter(statuses)) if len(statuses) == 1 and not conflict else None,
+                    "unread": unread,
+                    "conflict": conflict,
                     "orgs": orgs,
                 }
             )
@@ -417,10 +431,23 @@ class FillPlan:
     new_locks: tuple[str, ...] = ()  # 새로 비공개로 잠그는 것
     admin_conflict: tuple[str, ...] = ()  # 관리자가 켰는데 알리오에서는 비공개 — 건드리지 않는다
     kept_off: tuple[str, ...] = ()  # 손으로 끈 것인데 알리오에서는 공개 — 건드리지 않는다
+    # 공시 연도 기준으로 맞아 관리자가 골라야 반영되는 것(고르지 않아 이번에는 반영하지 않는다)
+    pending: tuple[str, ...] = ()
 
     @property
     def changes(self) -> bool:
         return bool(self.turn_on or self.turn_off or self.evidence)
+
+
+def by_published(match: Match | None) -> bool:
+    """공시 연도 기준으로 맞춘 것인가(연구기간 끝 연도로 맞춘 것이 아니다) — 같은 제목의 다른 해
+    과제일 수 있어 사람이 골라야 채운다."""
+    return (
+        match is not None
+        and match.item is not None
+        and match.result in ("matched_open", "matched_closed")
+        and match.item.year_basis != "period"
+    )
 
 
 def plan_fill(
@@ -429,70 +456,93 @@ def plan_fill(
     on: Collection[str],
     evidence: Mapping[str, DisclosureEvidence],
     day: str,
+    chosen: Collection[str] = frozenset(),
 ) -> FillPlan:
     """원문공개 칸이 없는 요약문(`targets`)에 지금 맞춘 결과를 반영하는 계획. 멱등 — 계획을 반영한
-    상태로 다시 부르면 바꿀 것이 없다. 손으로 켜거나 끈 것은 건드리지 않는다."""
+    상태로 다시 부르면 바꿀 것이 없다. 손으로 켜거나 끈 것은 건드리지 않는다.
+
+    **연구기간 끝 연도로 맞춘 것만 그냥 반영한다.** 공시 연도 기준으로 맞춘 것(`by_published`)은
+    관리자가 고른 것(`chosen`)만 반영하고, 고르지 않은 것은 `pending` 에 둔다(켜지도 잠그지도
+    않는다)."""
     turn_on: list[str] = []
     turn_off: list[str] = []
     changed: dict[str, DisclosureEvidence] = {}
-    groups: dict[str, list[str]] = {
-        k: []
-        for k in (
-            "matched_open",
-            "matched_closed",
-            "ambiguous",
-            "unmatched",
-            "new_locks",
-            "admin_conflict",
-            "kept_off",
-        )
-    }
+    names = (
+        "matched_open",
+        "matched_closed",
+        "ambiguous",
+        "unmatched",
+        "new_locks",
+        "admin_conflict",
+        "kept_off",
+        "pending",
+    )
+    groups: dict[str, list[str]] = {k: [] for k in names}
     for doc_id in targets:
         match = matches.get(doc_id)
-        if match is None or match.item is None or match.result in ("ambiguous", "none"):
+        now = evidence.get(doc_id)
+        is_on = doc_id in on
+        matched = (
+            match is not None
+            and match.item is not None
+            and match.result in ("matched_open", "matched_closed")
+        )
+        allowed = matched and (not by_published(match) or doc_id in chosen)
+        opening = allowed and match is not None and match.result == "matched_open"
+        if is_on and is_locked(now) and not opening:
+            turn_off.append(doc_id)  # 잠긴 것이 켬 목록에 남아 있다(옛 버전에서 손으로 켬)
+        if not matched or match is None or match.item is None:
             ambiguous = match is not None and match.result == "ambiguous"
             groups["ambiguous" if ambiguous else "unmatched"].append(doc_id)
-            if doc_id in on and is_locked(evidence.get(doc_id)):
-                turn_off.append(doc_id)  # 잠긴 것이 켬 목록에 남아 있다(옛 버전에서 손으로 켬)
             continue
+        groups[match.result].append(doc_id)
         ref = ref_of(match.item)
-        now = evidence.get(doc_id)
         by_alio = now is not None and now.source == "alio"
-        is_on = doc_id in on
+        # 이 요약문에 할 일 — (켬 목록 변경: True 켬·False 끔·None 그대로, 고쳐 쓸 근거, 새 잠금?)
+        switch: bool | None = None
+        record: DisclosureEvidence | None = None
+        lock = False
         if match.result == "matched_open":
-            groups["matched_open"].append(doc_id)
             wanted = DisclosureEvidence(source="alio", status="open", alio=ref, at=day)
             if is_locked(now):  # 비공개였던 것이 알리오에서 공개로 바뀌었다
-                changed[doc_id] = wanted
-                if not is_on:
-                    turn_on.append(doc_id)
+                record, switch = wanted, (None if is_on else True)
             elif is_on:
                 if by_alio and now is not None and now.alio != ref:
-                    changed[doc_id] = wanted.model_copy(update={"at": now.at or day})
+                    record = wanted.model_copy(update={"at": now.at or day})
                 # 관리자가 켠 것은 그대로(출처를 바꾸지 않는다)
             elif held_off(None, now):
                 groups["kept_off"].append(doc_id)  # 손으로 끈 것
             else:
-                changed[doc_id] = wanted
-                turn_on.append(doc_id)
+                record, switch = wanted, True
         else:
-            groups["matched_closed"].append(doc_id)
             wanted = DisclosureEvidence(source="alio", status="closed", alio=ref, at=day)
             if is_locked(now):
                 if now is not None and now.alio != ref:
-                    changed[doc_id] = wanted.model_copy(update={"at": now.at or day})
-                if is_on:
-                    turn_off.append(doc_id)  # 잠긴 것이 켬 목록에 남아 있다(옛 버전에서 손으로 켬)
+                    record = wanted.model_copy(update={"at": now.at or day})
             elif is_on and not by_alio:
                 groups["admin_conflict"].append(doc_id)  # 관리자가 켠 것은 끄지 않는다
             else:
-                changed[doc_id] = wanted
-                groups["new_locks"].append(doc_id)
-                if is_on:
-                    turn_off.append(doc_id)  # 알리오로 켰던 것이 비공개로 바뀌었다
+                record, lock = wanted, True
+                switch = False if is_on else None  # 알리오로 켰던 것이 비공개로 바뀌었다
+        if not allowed:
+            # 공시 연도 기준 — 고르지 않았으면 반영하지 않는다(상태가 바뀔 것만 '고를 것'으로 센다)
+            moves = record is not None and (
+                now is None or (now.source, now.status) != (record.source, record.status)
+            )
+            if switch is not None or moves:
+                groups["pending"].append(doc_id)
+            continue
+        if record is not None:
+            changed[doc_id] = record
+        if switch is True:
+            turn_on.append(doc_id)
+        elif switch is False:
+            turn_off.append(doc_id)
+        if lock:
+            groups["new_locks"].append(doc_id)
     return FillPlan(
         turn_on=tuple(turn_on),
-        turn_off=tuple(turn_off),
+        turn_off=tuple(dict.fromkeys(turn_off)),
         evidence=changed,
         **{k: tuple(v) for k, v in groups.items()},
     )
@@ -515,15 +565,41 @@ def shown_number(number: str) -> str:
     return "" if _MADE_ID.fullmatch(number or "") else number
 
 
-def alio_view(ref: AlioRef | None, status: str | None, *, title: str | None = None) -> Any:
-    """화면에 보일 알리오 항목 — 종류 이름·공시 번호·연도·공개 여부(문서 번호는 내보내지 않는다)."""
+BASIS_LABELS: dict[str, str] = {"period": "연구 종료", "published": "공시"}
+PUBLISHED_NOTE = "공시 연도 기준 — 같은 제목의 다른 해 과제가 아닌지 확인해 주십시오"
+
+
+def year_label(ref: AlioRef) -> str:
+    """연도와 그 기준 — "연구 종료 2024" / "공시 2025". 연도가 없으면 빈 글."""
+    if ref.year is None:
+        return ""
+    return f"{BASIS_LABELS.get(ref.basis or '', '')} {ref.year}".strip()
+
+
+def alio_view(
+    ref: AlioRef | None,
+    status: str | None,
+    *,
+    title: str | None = None,
+    summary_year: int | None = None,
+) -> Any:
+    """화면에 보일 알리오 항목 — 종류 이름·공시 번호·연도와 그 기준·공개 여부(문서 번호는 내보내지
+    않는다). 공시 연도 기준으로 맞춘 것에는 확인 안내(`check_note`)를, 요약문의 연구 종료 연도를
+    알면 둘을 나란히 적은 줄(`years_line`)을 싣는다."""
     if ref is None:
         return None
+    label = year_label(ref)
     view: dict[str, Any] = {
         "kind": ref.kind,
         "kind_label": KIND_LABELS.get(ref.kind, ""),
         "number": shown_number(ref.number),
         "year": ref.year,
+        "basis": ref.basis,
+        "year_label": label,
+        "years_line": (
+            f"요약문 연구 종료 {summary_year} · 알리오 {label}" if summary_year and label else None
+        ),
+        "check_note": PUBLISHED_NOTE if ref.basis == "published" else None,
         "status": status,
         "status_label": STATUS_LABELS.get(status or "", ""),
     }
@@ -539,6 +615,8 @@ ACTION_KEPT_OFF = "관리자가 끔 — 그대로 둠"
 ACTION_LOCK = "새로 잠금(비공개)"
 ACTION_ALREADY_LOCKED = "이미 잠김(비공개)"
 ACTION_ADMIN_CONFLICT = "관리자가 켬 — 그대로 둠(직접 확인해 주십시오)"
+ACTION_PICK_ON = "고르면 켬"
+ACTION_PICK_LOCK = "고르면 잠금(비공개)"
 SKIP_LABELS: dict[str, str] = {
     "locked": "알리오에서 비공개로 확인됨",
     "not_unknown": "이 목록의 요약문이 아님",
@@ -547,12 +625,16 @@ SKIP_LABELS: dict[str, str] = {
 
 
 def open_action(doc_id: str, plan: FillPlan) -> str:
+    if doc_id in plan.pending:
+        return ACTION_PICK_ON
     if doc_id in plan.turn_on:
         return ACTION_TURN_ON
     return ACTION_KEPT_OFF if doc_id in plan.kept_off else ACTION_ALREADY_ON
 
 
 def closed_action(doc_id: str, plan: FillPlan) -> str:
+    if doc_id in plan.pending:
+        return ACTION_PICK_LOCK
     if doc_id in plan.new_locks:
         return ACTION_LOCK
     return ACTION_ADMIN_CONFLICT if doc_id in plan.admin_conflict else ACTION_ALREADY_LOCKED
@@ -569,6 +651,7 @@ def fill_counts(plan: FillPlan) -> dict[str, int]:
         "turned_off": len(plan.turn_off),
         "admin_conflict": len(plan.admin_conflict),
         "kept_off": len(plan.kept_off),
+        "awaiting_pick": len(plan.pending),
     }
 
 
@@ -588,6 +671,8 @@ def fill_notice(plan: FillPlan, *, applied: bool) -> str:
             else "새로 채울 요약문이 없습니다."
         )
     tail = []
+    if plan.pending:
+        tail.append(f"공시 연도 기준이라 골라야 채우는 것 {len(plan.pending)}건")
     if plan.ambiguous:
         tail.append(f"후보가 여럿이라 맞추지 않은 것 {len(plan.ambiguous)}건")
     if plan.admin_conflict:

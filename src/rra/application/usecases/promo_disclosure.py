@@ -8,6 +8,7 @@ ADR 0107).
     row = await desk.set_one(doc_id, on)       # 한 건 (잠긴 것을 켜면 PromoInputError)
     result = await desk.set_many(doc_ids, on)  # 여러 건 — 켤 수 없는 것은 건너뛰고 사유별 건수
     fill = await desk.fill(apply=False)        # 미리보기 / apply=True 면 채움
+    fill = await desk.fill(apply=True, doc_ids=[…])  # 공시 연도 기준으로 맞춘 것은 고른 것만
 
 저장은 두 곳이다 — 켬/끔은 `DisclosureOkPort`(파일 꼴을 바꾸지 않는다), 누가 무엇을 근거로 켰는지는
 `DisclosureEvidencePort`(새 파일). 쓰는 순서: 두 파일이 읽히는지 먼저 본 뒤(`_writable` — 깨졌으면
@@ -269,9 +270,11 @@ class DisclosureDesk:
         )
 
     # ── 알리오 자료로 채우기 ───────────────────────────────
-    async def fill(self, *, apply: bool) -> FillResult:
+    async def fill(self, *, apply: bool, doc_ids: Sequence[object] = ()) -> FillResult:
         """원문공개 칸이 없는 요약문을 알리오 항목과 맞춘다 — `apply=False` 는 미리보기(저장 없음),
-        `True` 는 확실히 맞는 것만 반영. 다시 불러도 결과가 같다."""
+        `True` 는 확실히 맞는 것만 반영. 다시 불러도 결과가 같다. 연구기간 끝 연도로 맞춘 것은 그냥
+        반영하고, **공시 연도 기준으로 맞춘 것은 `doc_ids` 로 고른 것만** 반영한다(나머지는
+        `plan.pending`)."""
         if apply:
             self._writable()
         docs = await self._documents()
@@ -281,8 +284,9 @@ class DisclosureDesk:
         matches = disclosure.match_all(own, items)
         today = self.today()
         targets = [d.doc_id for d in own if rules.ineligible(d, today) == "unknown_disclosure"]
+        chosen = frozenset(str(x or "").strip() for x in doc_ids) & frozenset(targets)
         plan = disclosure.plan_fill(
-            targets, matches, self.ok.load(), self.evidence.load(), today.isoformat()
+            targets, matches, self.ok.load(), self.evidence.load(), today.isoformat(), chosen
         )
         if apply and plan.changes:
             switches = {**dict.fromkeys(plan.turn_on, True), **dict.fromkeys(plan.turn_off, False)}
@@ -292,7 +296,7 @@ class DisclosureDesk:
                 self.evidence.put(plan.evidence)
         logger.info(
             "promo.disclosure_fill apply=%s targets=%d open=%d closed=%d ambiguous=%d on=%d "
-            "locks=%d off=%d",
+            "locks=%d off=%d pending=%d picked=%d",
             apply,
             len(targets),
             len(plan.matched_open),
@@ -301,6 +305,8 @@ class DisclosureDesk:
             len(plan.turn_on),
             len(plan.new_locks),
             len(plan.turn_off),
+            len(plan.pending),
+            len(chosen),
         )  # 건수만 — 번호·제목은 남기지 않는다
         return FillResult(
             applied=apply,

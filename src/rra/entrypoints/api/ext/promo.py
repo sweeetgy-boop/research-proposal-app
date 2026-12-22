@@ -12,7 +12,9 @@
                                        alio_closed_count·alio_items (ADR 0107)
 - POST /v1/promo/admin/disclosure      관리자 — 켜고 끄기 `{doc_id, on}` 또는 여러 건
                                        `{doc_ids: […], on}`(500건까지, 켤 수 없는 것은 건너뜀)
-- POST /v1/promo/admin/disclosure/fill 관리자 — 알리오 자료로 채우기 `{apply}`(false = 미리보기)
+- POST /v1/promo/admin/disclosure/fill 관리자 — 알리오 자료로 채우기 `{apply, doc_ids?}`(apply
+                                       false = 미리보기. 공시 연도 기준으로 맞춘 것은 doc_ids 로
+                                       고른 것만 채운다)
 - POST /v1/promo/ai/draft              새 초안 `{stage?, source_ref?, source_docs?, kinds,
 project_id?}`
                                        (stage 기본 final — 옛 요청 `{source_ref, kinds}` 그대로
@@ -129,9 +131,13 @@ class PromoDisclosureIn(_In):
 
 
 class PromoDisclosureFillIn(_In):
-    """관리자 — 알리오 자료로 채우기. apply=false 는 미리보기(저장 없음)."""
+    """관리자 — 알리오 자료로 채우기. apply=false 는 미리보기(저장 없음). 연구기간 끝 연도로 맞춘
+    것은 그냥 채우고, 공시 연도 기준으로 맞춘 것은 `doc_ids` 로 고른 것만 채운다."""
 
     apply: StrictBool = False
+    doc_ids: list[Annotated[str, Field(max_length=200)]] | None = Field(
+        default=None, max_length=disclosure.MAX_BULK
+    )
 
 
 class PromoConfirmIn(_In):
@@ -318,7 +324,11 @@ def disclosure_row(ctx: Any, row: Any) -> dict[str, Any]:
             "source": state.source,
             "locked": state.locked,
             "note": state.note,
-            "alio": disclosure.alio_view(alio, disclosure.evidence_alio_status(row.evidence)),
+            "alio": disclosure.alio_view(
+                alio,
+                disclosure.evidence_alio_status(row.evidence),
+                summary_year=disclosure.summary_year(row.doc),
+            ),
             "trust": "untrusted",
         }
     )
@@ -363,8 +373,16 @@ def fill_view(ctx: Any, result: Any) -> dict[str, Any]:
         item = result.matches[doc_id].item
         return line(
             doc_id,
+            ref={"doc_id": doc_id},  # 고른 것을 다시 보낼 때만(화면에 그리지 않는다)
             action=action,
-            alio=disclosure.alio_view(disclosure.ref_of(item), item.status, title=item.title),
+            # 공시 연도 기준으로 맞아 골라야 채워지는 줄 — 화면은 체크를 끈 채로 보인다
+            needs_pick=doc_id in plan.pending,
+            alio=disclosure.alio_view(
+                disclosure.ref_of(item),
+                item.status,
+                title=item.title,
+                summary_year=disclosure.summary_year(result.docs[doc_id]),
+            ),
         )
 
     cap = disclosure.PREVIEW_ROWS
@@ -516,10 +534,11 @@ def register(app, ctx) -> None:
         request: Request, body: PromoDisclosureFillIn
     ) -> dict[str, Any]:
         """관리자 — 앱에 들어온 알리오 자료로 채우기. apply=false 는 미리보기(저장 없음), true 는
-        확실히 맞는 것만 반영(다시 눌러도 결과가 같다). AI·외부 호출 없음."""
+        확실히 맞는 것만 반영(다시 눌러도 결과가 같다). 공시 연도 기준으로 맞춘 것은 `doc_ids` 로
+        고른 것만. AI·외부 호출 없음."""
         ctx.require_admin(request)
         try:
-            result = await desk().fill(apply=body.apply)
+            result = await desk().fill(apply=body.apply, doc_ids=body.doc_ids or ())
         except DisclosureStoreBroken as exc:
             raise broken_problem(exc) from None
         return fill_view(ctx, result)

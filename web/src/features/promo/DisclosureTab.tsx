@@ -27,7 +27,7 @@ import {
   type DisclosureList,
   type DisclosureRow,
 } from "./api";
-import { BULK_MAX, alioCountsLine, alioLine, countsLine, filterRows, pickedTitles, rowId, rowMeta, rowStatus, selectable, withRow } from "./disclosure";
+import { BULK_MAX, alioCheckLine, alioCountsLine, alioLine, countsLine, filterRows, pickedTitles, rowId, rowMeta, rowStatus, selectable, withRow } from "./disclosure";
 
 const NO_TITLE = "제목 없는 요약문";
 
@@ -47,6 +47,7 @@ function Row({
   const id = React.useId();
   const meta = rowMeta(row);
   const alio = alioLine(row.alio);
+  const check = alioCheckLine(row.alio);
   const toggle = async (on: boolean) => {
     setBusy(true);
     onError(null);
@@ -79,6 +80,7 @@ function Row({
           {rowStatus(row)}
         </p>
         {alio && <p className="break-words text-xs text-muted-foreground">{alio}</p>}
+        {check && <p className="break-words text-xs font-medium text-apricot-foreground">{check}</p>}
       </div>
       {row.locked ? (
         <Badge variant="warning" className="gap-1">
@@ -100,7 +102,18 @@ function Row({
   );
 }
 
-function FillLines({ title, lines }: { title: string; lines: DisclosureFillLine[] }) {
+function FillLines({
+  title,
+  lines,
+  picked,
+  onPick,
+}: {
+  title: string;
+  lines: DisclosureFillLine[];
+  picked: ReadonlySet<string>;
+  onPick: (id: string, on: boolean) => void;
+}) {
+  const base = React.useId();
   if (lines.length === 0) return null;
   return (
     <div className="space-y-1">
@@ -108,15 +121,35 @@ function FillLines({ title, lines }: { title: string; lines: DisclosureFillLine[
         {title} {lines.length}건
       </h3>
       <ul className="space-y-1 text-sm">
-        {lines.map((line, i) => (
-          <li key={i} className="break-words rounded-md border px-2 py-1.5">
-            <span className="block font-medium">{line.title}</span>
-            <span className="block text-xs text-muted-foreground">{[rowMeta(line), line.action].filter(Boolean).join(" · ")}</span>
-            <span className="block text-xs text-muted-foreground">
-              맞춘 알리오 항목: {[line.alio.title ? `「${line.alio.title}」` : "", alioLine(line.alio)].filter(Boolean).join(" ")}
-            </span>
-          </li>
-        ))}
+        {lines.map((line, i) => {
+          const id = `${base}-${i}`;
+          const check = alioCheckLine(line.alio);
+          const body = (
+            <>
+              <span className="block font-medium">{line.title}</span>
+              <span className="block text-xs text-muted-foreground">{[rowMeta(line), line.action].filter(Boolean).join(" · ")}</span>
+              <span className="block text-xs text-muted-foreground">
+                맞춘 알리오 항목: {[line.alio.title ? `「${line.alio.title}」` : "", alioLine(line.alio)].filter(Boolean).join(" ")}
+              </span>
+              {check && <span className="block text-xs font-medium text-apricot-foreground">{check}</span>}
+            </>
+          );
+          return (
+            <li key={i} className="flex items-start gap-2 break-words rounded-md border px-2 py-1.5" data-testid="promo-disclosure-fill-line">
+              {line.needs_pick ? (
+                <>
+                  {/* 공시 연도 기준 — 기본은 고르지 않은 상태. 관리자가 고른 것만 채운다 */}
+                  <Checkbox id={id} className="mt-0.5" checked={picked.has(line.ref.doc_id)} onChange={(e) => onPick(line.ref.doc_id, e.target.checked)} />
+                  <label htmlFor={id} className="min-w-0 flex-1 cursor-pointer">
+                    {body}
+                  </label>
+                </>
+              ) : (
+                <div className="min-w-0 flex-1">{body}</div>
+              )}
+            </li>
+          );
+        })}
       </ul>
     </div>
   );
@@ -127,12 +160,22 @@ function FillDialog({ open, onClose, onDone }: { open: boolean; onClose: () => v
   const [preview, setPreview] = React.useState<DisclosureFill | null>(null);
   const [error, setError] = React.useState<unknown>(null);
   const [busy, setBusy] = React.useState(false);
+  // 공시 연도 기준으로 맞춘 줄 가운데 관리자가 고른 것 — 처음에는 아무것도 고르지 않은 상태
+  const [picked, setPicked] = React.useState<ReadonlySet<string>>(new Set());
+  const pick = (id: string, on: boolean) =>
+    setPicked((old) => {
+      const next = new Set(old);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
 
   React.useEffect(() => {
     if (!open) return;
     let alive = true;
     setPreview(null);
     setError(null);
+    setPicked(new Set());
     fillDisclosure(false)
       .then((out) => {
         if (alive) setPreview(out);
@@ -149,7 +192,7 @@ function FillDialog({ open, onClose, onDone }: { open: boolean; onClose: () => v
     setBusy(true);
     setError(null);
     try {
-      onDone(await fillDisclosure(true));
+      onDone(await fillDisclosure(true, [...picked]));
     } catch (e) {
       setError(e);
     } finally {
@@ -157,7 +200,7 @@ function FillDialog({ open, onClose, onDone }: { open: boolean; onClose: () => v
     }
   };
   const fill = preview?.fill;
-  const todo = fill ? fill.turned_on + fill.locked + fill.turned_off : 0;
+  const todo = fill ? fill.turned_on + fill.locked + fill.turned_off + picked.size : 0;
   return (
     <Dialog
       open={open}
@@ -192,8 +235,16 @@ function FillDialog({ open, onClose, onDone }: { open: boolean; onClose: () => v
               공개로 맞은 것 {fill.matched_open}건 · 비공개로 맞은 것 {fill.matched_closed}건 · 후보가 여럿이라 맞추지 않은 것 {fill.ambiguous}건 · 맞는
               알리오 자료가 없는 것 {fill.unmatched}건
             </p>
-            <FillLines title="공개로 맞은 요약문" lines={preview.preview.open} />
-            <FillLines title="비공개로 맞은 요약문(잠금)" lines={preview.preview.closed} />
+            {fill.awaiting_pick > 0 && (
+              <Alert variant="warning" role="status" data-testid="promo-disclosure-fill-pick">
+                <AlertDescription>
+                  공시 연도 기준으로 맞춘 요약문 {fill.awaiting_pick}건은 같은 제목의 다른 해 과제일 수 있어 자동으로 채우지 않습니다. 아래에서 맞는
+                  것을 확인해 고른 것만 채웁니다(고른 {picked.size}건).
+                </AlertDescription>
+              </Alert>
+            )}
+            <FillLines title="공개로 맞은 요약문" lines={preview.preview.open} picked={picked} onPick={pick} />
+            <FillLines title="비공개로 맞은 요약문(잠금)" lines={preview.preview.closed} picked={picked} onPick={pick} />
             {preview.preview.ambiguous.length > 0 && (
               <div className="space-y-1">
                 <h3 className="text-sm font-semibold">맞추지 않은 요약문 {preview.preview.ambiguous.length}건</h3>
