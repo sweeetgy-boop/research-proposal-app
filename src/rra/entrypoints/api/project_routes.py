@@ -18,6 +18,12 @@
 공유(`ctx.add_doc_access`)로 열린 남의 문서는 `GET /v1/docs/{id}`(지금 버전 본문)와 `…/hwpx`(지금
 버전)만 열린다 — 옛 버전·버전 목록·첨부 이름·소유자의 과제는 주지 않는다.
 
+잠긴 문서(ADR 0108 — 이 코드가 모르는 종류·모르는 규칙 `meta.needs` 가 걸린 문서): 과제 응답의
+문서 줄에 `locked: true` 로 보이고(과제에 달리지 않은 것은 `GET /v1/projects` 의 `locked_docs`),
+`DELETE /v1/docs/{id}` 만 된다. 읽기·저장·버전·한글 파일은 409 `code=doc_locked` — 응답의 `doc` 에
+제목·종류 이름·`locked` 만 싣는다(내용 없음). 요청 모델은 `meta` 를 받지 않는다(표식을 공용
+경로로 건드릴 수 없다).
+
 로직은 여기 두지 않는다 — ProjectManager 호출과 응답 모양 변환만. 모든 경로는 로그인이 필요하고
 (인증 미들웨어) 바꾸는 요청은 CSRF 헤더가 필요하다. 남의 과제·문서·없는 것은 같은 404. 새 POST
 경로는 `domain/rules/guest_cap` 의 새 기능 규약(접두어 아래, `ai` 구간 없음 = 일반 요청)에 걸린다.
@@ -25,10 +31,12 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi.responses import JSONResponse
 
 from rra.application.ports import (
     DocNotFound,
@@ -39,7 +47,12 @@ from rra.application.ports import (
 )
 from rra.application.ports.form_renderer import FormFillIncomplete
 from rra.application.ports.renderer import RenderRejected
-from rra.application.services.project_manager import DocConflict, DocRejected, ProjectRejected
+from rra.application.services.project_manager import (
+    DocConflict,
+    DocRejected,
+    LockedDoc,
+    ProjectRejected,
+)
 from rra.domain.models import Principal
 from rra.domain.models.form import FormSpec
 from rra.domain.models.project import Project, WorkDoc
@@ -48,13 +61,19 @@ from rra.domain.rules import project_docs as doc_rules
 from rra.domain.rules import report_phase as report_rules
 from rra.domain.rules.project_docs import UNSET, last_updated
 from rra.domain.rules.run_title import safe_title
-from rra.entrypoints.api.context import DOC_NOT_FOUND, PROJECT_NOT_FOUND, ApiContext
+from rra.entrypoints.api.context import (
+    DOC_NOT_FOUND,
+    PROJECT_NOT_FOUND,
+    ApiContext,
+    DocLockedProblem,
+)
 from rra.entrypoints.api.schemas_projects import DocCreateIn, DocSaveIn, ProjectIn, ProjectPatchIn
 from rra.entrypoints.views import content_disposition
 from rra.entrypoints.views_projects import (
     doc_payload,
     doc_version_payload,
     form_payload,
+    locked_doc_payload,
     project_payload,
     stages_payload,
 )
@@ -69,6 +88,9 @@ logger = logging.getLogger("rra.api.projects")
 VALUES = "values"  # 서식이 있는 문서의 내용에서 항목 값이 든 칸
 # 과제 폴더가 차지하는 주소 앞머리 — 꺼져 있으면 이 아래는 어떤 메서드로 와도 404
 PREFIXES: tuple[str, ...] = ("projects", "docs", "forms")
+# 과제 폴더 틀이 아는 규칙 이름(ADR 0108 — `meta.needs` 표식). 틀이 문서에 새 확인 절차·저장 규칙을
+# 걸면 여기에 `"projects.<규칙>"` 을 적고 그 문서를 만들 때 표식을 단다.
+CAPS: tuple[str, ...] = ()
 
 
 def form_values(form: FormSpec, values: Any) -> dict[str, Any]:
@@ -91,6 +113,17 @@ def form_values(form: FormSpec, values: Any) -> dict[str, Any]:
 def register(app: FastAPI, ctx: ApiContext, *, list_forms: Any | None = None) -> None:
     projects = ctx.projects
     base = ctx.prefix
+    ctx.learn_caps("projects", CAPS)
+
+    async def _doc_locked(_request: Request, exc: DocLockedProblem) -> JSONResponse:
+        """잠긴 문서 — 409 problem+json 에 제목·종류 이름·`locked` 만 붙인다(내용 없음). 공용
+        경로와 기능 경로(`ctx.own_doc`·`ctx.read_doc`)가 모두 이 응답으로 나간다."""
+        plain = ctx.problem(exc.status, exc.detail, code=exc.code)
+        body = json.loads(bytes(plain.body))
+        body["doc"] = locked_doc_payload(exc.doc, ctx.clean, exc.reason)
+        return JSONResponse(body, status_code=plain.status_code, media_type=plain.media_type)
+
+    app.add_exception_handler(DocLockedProblem, _doc_locked)
 
     # ── 응답 조립 (확장 훅의 예외는 ctx 가 그 훅만 건너뛴다 — 여기서 500 이 나지 않는다) ──
     def _project_out(project: Project, who: Principal) -> dict[str, Any]:
@@ -142,13 +175,19 @@ def register(app: FastAPI, ctx: ApiContext, *, list_forms: Any | None = None) ->
         else:
             owners = [ctx.owner_key(request)]
         found: list[Project] = []
+        stray: list[LockedDoc] = []  # 과제에 달리지 않은 잠긴 문서 (ADR 0108 — 사라지지 않게)
         for owner in owners:
-            found.extend(projects.list_projects(owner))
+            mine = projects.list_projects(owner)
+            found.extend(mine)
+            shown = {d.doc_id for p in mine for d in p.documents}
+            stray.extend(d for d in projects.locked_docs(owner) if d.doc.id not in shown)
         if len(owners) > 1:
             found.sort(key=lambda p: (last_updated(p), p.id), reverse=True)
+            stray.sort(key=lambda d: (d.doc.updated_at or d.doc.created_at, d.doc.id), reverse=True)
         return {
             "projects": [_project_out(p, who) for p in found],
             "stages": stages_payload(),
+            "locked_docs": [locked_doc_payload(d.doc, ctx.clean, d.reason) for d in stray],
         }
 
     @app.post(f"{base}/projects", status_code=201)
@@ -303,7 +342,7 @@ def register(app: FastAPI, ctx: ApiContext, *, list_forms: Any | None = None) ->
 
     @app.delete(f"{base}/docs/{{doc_id}}", status_code=204)
     async def delete_doc_route(request: Request, doc_id: str) -> Response:
-        owner, _ = ctx.own_doc(request, doc_id)
+        owner, _ = ctx.own_doc(request, doc_id, allow_locked=True)  # 잠긴 문서도 지울 수 있다
         try:
             projects.delete_doc(owner, doc_id)
         except DocNotFound:

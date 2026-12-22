@@ -21,6 +21,7 @@ from rra.domain.models.project import (
     WorkDoc,
     kind_label,
 )
+from rra.domain.rules import doc_lock as lock_rules
 from rra.domain.rules import project_deadlines as deadline_rules
 from rra.domain.rules.project_docs import last_updated
 from rra.domain.rules.project_stage import stage_label, stage_of, stage_steps
@@ -65,7 +66,7 @@ def deadline_payload(item: Deadline, today: date, clean: Clean) -> dict[str, Any
 
 
 def doc_link_payload(link: DocLink, clean: Clean) -> dict[str, Any]:
-    return {
+    out: dict[str, Any] = {
         "doc_id": link.doc_id,
         "kind": link.kind,
         "kind_label": kind_label(link.kind),
@@ -75,6 +76,28 @@ def doc_link_payload(link: DocLink, clean: Clean) -> dict[str, Any]:
         "status_label": DOC_STATUS_LABEL.get(link.status, "") if link.source == "doc" else "",
         "source": link.source,
         "updated_at": link.updated_at,
+        "locked": link.locked,
+    }
+    if link.locked:  # 잠긴 문서(ADR 0108) — 종류를 모르면 "알 수 없는 문서", 안내 문구를 함께
+        out["kind_label"] = lock_rules.locked_kind_label(link.kind)
+        out["lock_message"] = lock_rules.lock_message(link.lock_reason)
+    return out
+
+
+def locked_doc_payload(doc: WorkDoc, clean: Clean, reason: object = None) -> dict[str, Any]:
+    """잠긴 문서의 겉 — 제목·종류 이름·"잠김"·안내뿐(내용·meta·버전·첨부 없음). 안내 문구는
+    잠긴 까닭(reason)에 따라 고른다."""
+    return {
+        "id": doc.id,
+        "doc_id": doc.id,
+        "kind": doc.kind,
+        "kind_label": lock_rules.locked_kind_label(doc.kind),
+        "title": clean(doc.title),
+        "source": "doc",
+        "updated_at": doc.updated_at,
+        "locked": True,
+        "lock_label": lock_rules.LOCKED_LABEL,
+        "lock_message": lock_rules.lock_message(reason),
     }
 
 

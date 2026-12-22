@@ -21,6 +21,11 @@ features`·웹 `FeatureManifest.id` 와 같다). 조립 확장이 None 을 돌�
 있는 기능은 조립 쪽 판정(`NEEDS_PROJECTS`)을 따르고, 경로만 있는 모듈은 이 모듈의
 `NEEDS_PROJECTS = False` 가 없으면 꺼진다. `projects` 는 예약된 이름이다.
 
+되돌리기 안전(ADR 0108): 기능이 문서에 **새 확인 절차·저장 규칙**을 걸면 그 문서를 만들 때 표식을
+달고(`meta = doc_lock.with_needs(meta, "<기능>.<규칙>")`) 경로 모듈에 `CAPS = ("<기능>.<규칙>", …)`
+를 적는다. 틀은 켜진 기능의 `CAPS` 만 모은다(`ctx.learn_caps`) — 그 규칙을 모르는 코드(되돌린 옛
+코드·꺼진 기능)에서는 그 문서가 잠긴다(읽기·고치기·내려받기 409, 지우기만 됨).
+
 로직은 여기 두지 않는다 — 서비스 호출과 응답 모양 변환만(다른 경로 모듈과 같다). 어댑터를 직접
 import 하지 않는다(계약 "api reaches adapters only through composition…").
 """
@@ -83,7 +88,11 @@ def register_all(app: FastAPI, ctx: ApiContext, *, package: str = EXT_PACKAGE) -
       `NEEDS_PROJECTS = False` 를 적은 모듈만 켠다.
     - `register` 가 없는 모듈·예약된 이름(`projects`)의 모듈은 조립 오류다.
     - 모듈의 `DOC_KINDS`(그 기능이 가진 문서 종류): 켜졌으면 종류마다 `ctx.add_doc_guard` 가 있어야
-      하고(없으면 조립 오류), 꺼졌으면 그 종류는 공용 경로로 만들거나 고칠 수 없다(422)."""
+      하고(없으면 조립 오류), 꺼졌으면 그 종류는 공용 경로로 만들거나 고칠 수 없다(422).
+    - 모듈의 `CAPS`(그 기능이 아는 규칙 이름, ADR 0108): 켜진 기능의 것만 `ctx.learn_caps` 로
+      모은다. 이름이 `<기능>.<규칙>` 꼴이 아니면 조립 오류. 꺼진 기능의 규칙은 모르는 것이다 —
+      그 표식이 걸린 문서는 잠긴다(`ctx.learn_off_caps` 로 따로 적어 두어 화면 문구만 "이 문서를
+      다루는 기능이 꺼져 있어"로 갈린다)."""
     out: dict[str, bool] = {}
     for name in ext_names(package):
         if name in RESERVED_NAMES:
@@ -100,6 +109,7 @@ def register_all(app: FastAPI, ctx: ApiContext, *, package: str = EXT_PACKAGE) -
         kinds = tuple(getattr(module, "DOC_KINDS", ()) or ())
         if on:
             register(app, ctx)
+            ctx.learn_caps(name, getattr(module, "CAPS", ()))
             missing = [k for k in kinds if k not in ctx.doc_guards]
             if missing:  # 기능이 가진 문서 종류는 공용 경로로 규칙 없이 고칠 수 없게
                 raise ValueError(
@@ -108,6 +118,8 @@ def register_all(app: FastAPI, ctx: ApiContext, *, package: str = EXT_PACKAGE) -
         else:
             prefixes = getattr(module, "PREFIXES", None) or (f"{ctx.prefix}/{name}",)
             block_prefixes(app, ctx, prefixes)
+            # 꺼진 기능의 규칙 — 모르는 것으로 두되(문서는 잠긴다) 잠긴 까닭을 "기능이 꺼져 있어"로
+            ctx.learn_off_caps(name, getattr(module, "CAPS", ()))
             for kind in kinds:  # 꺼진 기능의 문서는 공용 경로로 만들거나 고치지 못한다
                 ctx.add_doc_guard(name, kind, _closed_guard)
     ctx.features.update(out)

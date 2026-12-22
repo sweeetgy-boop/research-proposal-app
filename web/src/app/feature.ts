@@ -71,6 +71,11 @@ export interface DocRef {
   /** "run" 이면 doc_id 가 제안서 번호 */
   source?: "run" | "doc";
   updated_at?: string;
+  /** 잠긴 문서(ADR 0108) — 더 새 버전에서 만들었거나 그 문서의 기능이 꺼져 있어 지금은 열 수 없다. 제목·종류만 보인다.
+   *  기능의 패널·고르기 목록은 `@/lib/lockedDoc` 의 `openDocs()` 로 잠긴 문서를 뺀다 */
+  locked?: boolean;
+  /** 잠긴 까닭의 안내 문구(서버가 준다) */
+  lock_message?: string;
 }
 
 /** 과제의 기한 한 줄 — `basis` 는 근거(조항 번호 등, 없으면 빈 값) */

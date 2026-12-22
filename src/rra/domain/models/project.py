@@ -16,7 +16,12 @@
 모델은 따지지 않는다(이미 저장된 값이 규칙 밖이어도 과제가 열린다).
 
 문서 종류(`kind`)는 읽을 때는 꼴만 본다(나중 버전이 더한 종류가 들어 있어도 과제가 열리게) —
-만들 때만 `DocKind` 목록에 있는지 본다(`domain/rules/project_docs.check_new_doc`).
+만들 때만 `DocKind` 목록에 있는지 본다(`domain/rules/project_docs.check_new_doc`). 목록에 없는
+종류의 문서·모르는 규칙이 걸린 문서(`meta.needs`)는 **잠긴 문서**로 과제 폴더에 줄만 보인다
+(`domain/rules/doc_lock`, ADR 0108) — `DocLink.locked` 는 읽을 때만 채우고 저장하지 않는다.
+
+`WorkDoc` 에 최상위 칸을 더하지 않는다 — 옛 코드는 모르는 최상위 칸을 버리고(`extra="ignore"`)
+다시 저장하면 그 칸이 사라진다. 새 정보는 `meta` 안에(옛 코드도 그대로 간직한다).
 """
 
 from __future__ import annotations
@@ -134,6 +139,10 @@ class DocLink(BaseModel):
     status: str = ""
     source: DocSource = "doc"
     updated_at: str = ""
+    # 잠긴 문서(ADR 0108) — 읽을 때 `resolve_links` 가 채운다. 과제 파일에는 저장하지 않는다
+    # (파일의 꼴을 바꾸지 않는다 — 옛 코드가 읽는 파일 그대로).
+    locked: bool = Field(default=False, exclude=True)
+    lock_reason: str = Field(default="", exclude=True)  # 잠긴 까닭(열거값) — 화면 문구를 고른다
 
     @field_validator("kind")
     @classmethod

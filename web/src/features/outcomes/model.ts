@@ -1,4 +1,5 @@
 /** 예상 성과 추천 화면의 순수 규칙 (ADR 0097) — 시험이 이 함수들을 바로 본다. */
+import { openDocs } from "@/lib/lockedDoc";
 import type { ProjectRef } from "@/app/feature";
 import type { OutcomesRow, OutcomesView } from "./api";
 
@@ -31,7 +32,7 @@ export function proposalRunId(project: ProjectRef): string | null {
 
 /** 과제 폴더의 가장 최근 연구계획서 */
 export function latestPlanId(project: ProjectRef): string | null {
-  const plans = (project.documents ?? [])
+  const plans = openDocs(project.documents) // 잠긴 연구계획서(ADR 0108)에는 넣을 수 없다
     .filter((d) => d.kind === PLAN_KIND)
     .sort((a, b) => (b.updated_at ?? "").localeCompare(a.updated_at ?? ""));
   return plans[0]?.doc_id ?? null;

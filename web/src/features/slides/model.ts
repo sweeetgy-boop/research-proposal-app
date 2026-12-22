@@ -1,5 +1,6 @@
 /** 보고회 발표자료 화면의 순수 규칙 (ADR 0105) — 시험이 이 함수들을 바로 본다.
  *  글머리의 근거 검사(지어낸 수치 거절)는 서버 도메인 규칙(`domain/rules/slides`)이 한다 — 화면은 입력 모양만 만든다. */
+import { openDocs } from "@/lib/lockedDoc";
 import type { ProjectRef } from "@/app/feature";
 import type { SlideOut, SlidesView } from "./api";
 
@@ -31,7 +32,8 @@ export const MEETINGS: { kind: MeetingKind; label: string; order: string; items:
 ];
 
 export function hasSourceDoc(project: ProjectRef): boolean {
-  return (project.documents ?? []).some((d) => SOURCE_KINDS.includes(d.kind));
+  // 잠긴 문서(ADR 0108)는 발표자료의 근거가 되지 않는다(서버가 자료에서 뺀다)
+  return openDocs(project.documents).some((d) => SOURCE_KINDS.includes(d.kind));
 }
 
 export function startPath(project: ProjectRef): string {

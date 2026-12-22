@@ -1,5 +1,6 @@
 /** 특허 문서 화면의 순수 규칙 (ADR 0104) — 시험이 이 함수들을 바로 본다. 검증·점검은 서버 도메인 규칙
  *  (`domain/rules/patents`·`patent_terms`)이 한다 — 화면은 입력 모양과 안내만 만든다. */
+import { openDocs } from "@/lib/lockedDoc";
 import type { ProjectRef } from "@/app/feature";
 import type { ClaimOut, PatentKind, RefSign, SpecDraftIn, SpecView } from "./api";
 
@@ -22,7 +23,8 @@ export interface SourceChoice {
 
 /** 과제 폴더의 제안서·연구계획서 — 선행기술 조사의 대상(최근 것 먼저) */
 export function sourcesOf(project: ProjectRef | undefined): SourceChoice[] {
-  const docs = [...(project?.documents ?? [])].sort((a, b) => (b.updated_at ?? "").localeCompare(a.updated_at ?? ""));
+  // 잠긴 문서(ADR 0108)는 조사 대상으로 고를 수 없다
+  const docs = openDocs(project?.documents).sort((a, b) => (b.updated_at ?? "").localeCompare(a.updated_at ?? ""));
   const out: SourceChoice[] = [];
   for (const d of docs) {
     const title = d.title?.trim() || "제목 없음";

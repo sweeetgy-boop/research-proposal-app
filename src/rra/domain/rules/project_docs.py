@@ -18,7 +18,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import date
 from typing import Any, Literal
@@ -122,7 +122,8 @@ def run_link(run_id: str, brief: RunBrief | None = None) -> DocLink:
     )
 
 
-def doc_link(doc: WorkDoc) -> DocLink:
+def doc_link(doc: WorkDoc, *, lock: str = "") -> DocLink:
+    """작업 문서의 문서 줄. lock 은 잠긴 까닭(열거값 글자) — 비어 있으면 잠기지 않은 문서."""
     return DocLink(
         doc_id=doc.id,
         kind=doc.kind,
@@ -130,6 +131,8 @@ def doc_link(doc: WorkDoc) -> DocLink:
         status=doc.status,
         source="doc",
         updated_at=doc.updated_at,
+        locked=bool(lock),
+        lock_reason=str(lock or ""),
     )
 
 
@@ -158,11 +161,20 @@ def resolve_links(
     project: Project,
     runs: Mapping[str, RunBrief],
     docs: Mapping[str, WorkDoc],
+    locked: Mapping[str, str] | Collection[str] = (),
 ) -> Project:
     """읽을 때의 과제 — 문서 줄을 지금 값으로 채운다 (저장하지 않는다).
 
-    runs: 이 사용자의 제안서 {run_id: RunBrief}, docs: 이 사용자의 작업 문서 {doc_id: WorkDoc}.
+    runs: 이 사용자의 제안서 {run_id: RunBrief}, docs: 이 사용자의 작업 문서 {doc_id: WorkDoc},
+    locked: 잠긴 작업 문서 {id: 잠긴 까닭}(ADR 0108 — 줄은 보이되 `locked` 표시가 붙는다. id 만
+    주면 까닭은 `unknown_need`).
     """
+
+    def lock_of(doc_id: str) -> str:
+        if doc_id not in locked:
+            return ""
+        return str(locked[doc_id]) if isinstance(locked, Mapping) else "unknown_need"
+
     documents: list[DocLink] = []
     seen: set[str] = set()
     for link in project.documents:
@@ -177,11 +189,11 @@ def resolve_links(
             doc = docs.get(link.doc_id)
             if doc is None:
                 continue
-            documents.append(doc_link(doc))
+            documents.append(doc_link(doc, lock=lock_of(doc.id)))
         seen.add(link.doc_id)
     for doc in sorted(docs.values(), key=lambda d: (d.created_at, d.id)):
         if doc.project_id == project.id and doc.id not in seen:
-            documents.append(doc_link(doc))
+            documents.append(doc_link(doc, lock=lock_of(doc.id)))
             seen.add(doc.id)
     update: dict[str, Any] = {"documents": documents}
     if follows_proposal_title(project):

@@ -4,14 +4,15 @@
  *  보이고 [내용 넣기·고치기]로 이어진다. 칸별 붙여넣기는 그대로 쓸 수 있다. 올린 글은 글자로만 그린다. */
 import * as React from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { FilePlus2, FileUp, Pencil } from "lucide-react";
-import type { ProjectRef } from "@/app/feature";
+import { FilePlus2, FileUp, Lock, Pencil } from "lucide-react";
+import type { DocRef, ProjectRef } from "@/app/feature";
 import { ProblemBanner } from "@/components/ProblemBanner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { SkeletonBlock } from "@/components/ui/skeleton";
+import { isLockedDoc, LOCKED_NOTE } from "@/lib/lockedDoc";
 import { useAiCall } from "@/lib/useAiCall";
 import {
   CANCELLED,
@@ -515,6 +516,23 @@ function Attach({ projectId }: { projectId: string }) {
   );
 }
 
+/** 잠긴 보고서(ADR 0108) — 제목과 "잠김" 안내만. 고르기·다시 올리기·내용 고치기는 없다(서버가 막는다).
+ *  지우기는 위 문서 목록의 잠긴 줄에서 한다. */
+function LockedReportRow({ doc }: { doc: DocRef }) {
+  return (
+    <li data-locked="true" className="space-y-1 rounded-lg border border-dashed bg-muted/40 p-3">
+      <p className="flex flex-wrap items-center gap-2">
+        <span className="min-w-0 break-words text-sm font-medium">{doc.title?.trim() || "제목 없는 보고서"}</span>
+        <span className="inline-flex items-center gap-1 rounded-md bg-apricot px-2 py-0.5 text-xs font-semibold text-apricot-foreground">
+          <Lock className="size-3.5" aria-hidden="true" />
+          잠김
+        </span>
+      </p>
+      <p className="break-words text-xs text-muted-foreground">{doc.lock_message?.trim() || LOCKED_NOTE}</p>
+    </li>
+  );
+}
+
 export default function ReportPanel({ project }: { project: ProjectRef }) {
   const reports = (project.documents ?? []).filter((d) => d.kind === "report");
   const [fresh, setFresh] = React.useState<string | null>(null);
@@ -530,9 +548,13 @@ export default function ReportPanel({ project }: { project: ProjectRef }) {
       </div>
       {reports.length > 0 && (
         <ul className="space-y-2" aria-label="붙인 보고서">
-          {reports.map((d) => (
-            <PhaseRow key={d.doc_id} docId={d.doc_id} projectId={project.id} fresh={fresh === d.doc_id} />
-          ))}
+          {reports.map((d) =>
+            isLockedDoc(d) ? (
+              <LockedReportRow key={d.doc_id} doc={d} />
+            ) : (
+              <PhaseRow key={d.doc_id} docId={d.doc_id} projectId={project.id} fresh={fresh === d.doc_id} />
+            ),
+          )}
         </ul>
       )}
       <Upload projectId={project.id} onUploaded={setFresh} />

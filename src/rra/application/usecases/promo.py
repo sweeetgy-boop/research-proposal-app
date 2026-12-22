@@ -77,6 +77,7 @@ from rra.domain.models.promo import (
     StageMeta,
     StageSource,
 )
+from rra.domain.rules import doc_lock
 from rra.domain.rules import promo as rules
 from rra.domain.rules import promo_stages as stages
 from rra.domain.rules import report_phase as report_rules
@@ -93,6 +94,8 @@ SYSTEM_FALLBACK = (
 )
 MAX_REF_CHARS = 200
 MAX_PICKS = 10
+# 공개 확인이 걸린 홍보문의 표식(ADR 0108) — 이 규칙을 모르는 코드에서는 문서가 잠긴다
+CONFIRM_CAP = "promo.confirm"
 NO_CONFIRM_NEEDED = "이 홍보문은 공시 요약문으로 만들어 공개 확인이 필요 없습니다."
 
 
@@ -589,7 +592,10 @@ class PromoDesk:
             title=rules.doc_title(title, picked_stage),
             project_id=project.id,
             content=content.model_dump(mode="json"),
-            meta={**rules.source_meta(PromoSource(title=title)), **rules.stage_meta_dump(meta)},
+            meta=doc_lock.with_needs(
+                {**rules.source_meta(PromoSource(title=title)), **rules.stage_meta_dump(meta)},
+                CONFIRM_CAP,  # 과제 문서로 만든 홍보문은 모두 공개 확인 뒤에만 내려받는다
+            ),
         )
 
     async def _regather(self, owner: str, meta: StageMeta) -> Gathered:

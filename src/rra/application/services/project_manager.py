@@ -13,12 +13,19 @@
   새 과제로 덮어쓰지 않는다(`store.create_project`). 읽지 못한 파일은 건수만 로그·보고에 남긴다.
 - 메서드는 모두 동기 함수다 — 한 요청 안에서 읽고 쓰는 사이에 다른 요청이 끼어들지 않는다
   (이벤트 루프에서 기다리는 지점이 없다).
+- **잠긴 문서**(ADR 0108, `domain/rules/doc_lock`): 이 코드가 모르는 종류의 문서·모르는 규칙
+  (`meta.needs`)이 걸린 문서는 여기 한 곳에서 막는다 — `get_doc` 은 `DocLocked` 를 내고(내용을
+  돌려주는 길이 없다), `list_docs` 는 건너뛴다(다른 문서의 자료로 쓰이지 않는다). 그래서 저장·
+  버전·첨부도 모두 막히고, 되는 것은 과제 폴더의 줄(`_resolve` — `DocLink.locked`)·
+  `locked_docs`(겉만)·`delete_doc` 뿐이다. 아는 규칙은 `know(caps)` 로 받는다 — 받기 전에는 아무
+  규칙도 모른다(표식이 있는 문서는 모두 잠긴다). 만들기·저장은 표식이 줄거나 모르는 표식이
+  붙으면 거절한다.
 """
 
 from __future__ import annotations
 
 import secrets
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Any, Protocol
@@ -31,7 +38,9 @@ from rra.application.ports import (
     RunStorePort,
 )
 from rra.domain.models.project import Project, ProjectSettings, WorkDoc
+from rra.domain.rules import doc_lock as lock_rules
 from rra.domain.rules import project_docs as rules
+from rra.domain.rules.doc_lock import LockReason
 from rra.domain.rules.project_docs import UNSET, DocRejected, ProjectRejected, RunBrief
 from rra.domain.rules.project_ids import (
     doc_id,
@@ -44,9 +53,11 @@ from rra.domain.rules.project_ids import (
 __all__ = [
     "UNSET",
     "DocConflict",
+    "DocLocked",
     "DocNotFound",
     "DocRejected",
     "DocUnreadable",
+    "LockedDoc",
     "MigrationReport",
     "ProjectManager",
     "ProjectNotFound",
@@ -63,12 +74,31 @@ class DocConflict(ValueError):
     """다른 창에서 먼저 저장했다 — 화면이 본 버전(base_version)과 지금 버전이 다르다."""
 
 
+class DocLocked(DocUnreadable):
+    """이 코드가 다루면 안 되는 문서(ADR 0108) — 모르는 종류·모르는 규칙이 걸린 문서.
+
+    `DocUnreadable` 의 한 갈래다 — 읽지 못하는 문서를 건너뛰거나 "있는 것"으로 보는 기존 자리는
+    잠긴 문서도 그렇게 다룬다. `doc` 은 겉만 남긴 문서(`doc_lock.stub` — 내용·meta 없음)."""
+
+    def __init__(self, doc: WorkDoc, reason: LockReason):
+        super().__init__("잠긴 문서입니다.")
+        self.doc, self.reason = doc, reason
+
+
 class RunCatalog(Protocol):
     """제안서의 지금 모습을 읽는 쪽 (RunManager 가 만족한다)."""
 
     def list_runs(self, user: str, limit: int = 50) -> list[Any]: ...
 
     def run_title(self, state: Any) -> str: ...
+
+
+@dataclass(frozen=True)
+class LockedDoc:
+    """잠긴 문서의 겉(내용·meta 없음)과 잠긴 까닭."""
+
+    doc: WorkDoc
+    reason: LockReason
 
 
 @dataclass(frozen=True)
@@ -121,6 +151,7 @@ class ProjectManager:
         clock: Callable[[], str] = _utcnow,
         today: Callable[[], date] = _today,
         token: Callable[[], str] = _token,
+        known_caps: Iterable[str] = (),
     ):
         self.store = store
         self.runs = runs
@@ -128,6 +159,42 @@ class ProjectManager:
         self._clock = clock
         self._today = today
         self._token = token
+        self._known: frozenset[str] = frozenset(known_caps)
+        self._off: frozenset[str] = frozenset()
+
+    # ── 잠긴 문서 (ADR 0108) ────────────────────────────────
+    def know(self, caps: Iterable[str], off: Iterable[str] = ()) -> None:
+        """이 앱이 아는 규칙 이름을 정한다(켜진 기능이 적은 `CAPS` — `ApiContext.learn_caps`).
+        부르기 전에는 아무 규칙도 모른다. off 는 **꺼진** 기능이 적은 `CAPS` — 잠금은 그대로이고
+        잠긴 까닭(화면 문구)만 "기능이 꺼져 있어"로 갈린다."""
+        self._known = frozenset(caps)
+        self._off = frozenset(off) - self._known
+
+    @property
+    def known_caps(self) -> frozenset[str]:
+        return self._known
+
+    def lock_of(self, doc: WorkDoc) -> LockReason | None:
+        """그 문서가 잠겼는가 — 까닭 또는 None."""
+        return lock_rules.doc_lock(doc, self._known, self._off)
+
+    def _open(self, doc: WorkDoc) -> WorkDoc:
+        """잠기지 않은 문서만 지나간다 — 잠겼으면 DocLocked(겉만 싣는다)."""
+        reason = self.lock_of(doc)
+        if reason is not None:
+            raise DocLocked(lock_rules.stub(doc), reason)
+        return doc
+
+    def locked_docs(self, user: str) -> list[LockedDoc]:
+        """그 사용자의 잠긴 문서 — 겉만(제목·종류·시각, 내용 없음)과 잠긴 까닭. 최근 것부터."""
+        found = [
+            LockedDoc(lock_rules.stub(d), reason)
+            for d in self.store.list_docs(user)
+            if (reason := self.lock_of(d)) is not None
+        ]
+        return sorted(
+            found, key=lambda x: (x.doc.updated_at or x.doc.created_at, x.doc.id), reverse=True
+        )
 
     @property
     def enabled(self) -> bool:
@@ -260,7 +327,9 @@ class ProjectManager:
             briefs = self._briefs(user, wanted) if wanted else {}
         if docs is None:
             docs = {d.id: d for d in self.store.list_docs(user)}
-        return rules.resolve_links(project, briefs, docs)
+        # 잠긴 문서도 줄은 보인다(제목·종류·"잠김") — 사라지지 않게
+        locked = {d.id: r.value for d in docs.values() if (r := self.lock_of(d)) is not None}
+        return rules.resolve_links(project, briefs, docs, locked)
 
     def list_projects(self, user: str, *, adopt: bool = True) -> list[Project]:
         """내 과제 — 최근에 고친 것부터. 과제에 달리지 않은 제안서는 먼저 과제로 들어간다."""
@@ -386,6 +455,10 @@ class ProjectManager:
             meta=meta,
             max_bytes=self.settings.max_doc_bytes,
         )
+        if self.lock_of(doc) is not None:
+            # 만들자마자 잠길 문서는 만들지 않는다 — 표식 꼴이 틀렸거나, 기능이 자기 `CAPS` 에
+            # 적지 않은(또는 꺼진 기능의) 표식을 달았다
+            raise DocRejected(lock_rules.NEEDS_DROPPED)
         if project is not None:
             project = rules.attach(
                 project, rules.doc_link(doc), now, max_docs=self.settings.max_docs_per_project
@@ -396,17 +469,20 @@ class ProjectManager:
         return doc
 
     def get_doc(self, user: str, doc_id: str, version: int | None = None) -> WorkDoc:
+        """작업 문서(또는 그 옛 버전). 잠긴 문서는 DocLocked — 지금 문서가 잠겼으면 옛 버전도
+        열리지 않고, 옛 버전만 잠긴 경우에도 그 버전은 열리지 않는다."""
         if not is_doc_id(doc_id):
             raise DocNotFound(doc_id)
+        current = self._open(self.store.load_doc(user, doc_id))
         if version is None:
-            return self.store.load_doc(user, doc_id)
+            return current
         try:
             found = self.store.load_doc_version(user, doc_id, version)
         except ValueError:
             found = None
         if found is None:
             raise DocNotFound(doc_id)
-        return found
+        return self._open(found)
 
     def save_doc(
         self,
@@ -438,6 +514,10 @@ class ProjectManager:
         )
         if revised is None:
             return SavedDoc(doc, False)
+        if not lock_rules.needs_kept(doc.meta, revised.meta) or self.lock_of(revised) is not None:
+            # 표식은 줄지 않는다(저장 규칙·다시 만들기가 잠금을 풀지 못한다) — 모르는 표식을
+            # 새로 붙여 스스로 잠그는 저장도 받지 않는다
+            raise DocRejected(lock_rules.NEEDS_DROPPED)
         self.store.save_doc(revised)
         self._touch_link(user, revised, now)
         return SavedDoc(revised, True)
@@ -466,7 +546,10 @@ class ProjectManager:
         return out
 
     def delete_doc(self, user: str, doc_id: str) -> None:
-        doc = self.get_doc(user, doc_id)
+        """지운다 — 잠긴 문서도 주인은 지울 수 있다(내용은 읽지 않는다)."""
+        if not is_doc_id(doc_id):
+            raise DocNotFound(doc_id)
+        doc = self.store.load_doc(user, doc_id)
         if doc.project_id:
             try:
                 project = self.store.load_project(user, doc.project_id)
@@ -481,7 +564,9 @@ class ProjectManager:
     def list_docs(
         self, user: str, *, project_id: str | None = None, kind: str | None = None
     ) -> list[WorkDoc]:
-        docs = self.store.list_docs(user)
+        """그 사용자의 작업 문서 — **잠긴 문서는 뺀다**(기능의 목록·다른 문서의 자료가 이
+        목록에서 나온다). 잠긴 문서는 `locked_docs`(겉만)와 과제 폴더의 줄로만 보인다."""
+        docs = [d for d in self.store.list_docs(user) if self.lock_of(d) is None]
         if project_id is not None:
             docs = [d for d in docs if d.project_id == project_id]
         if kind is not None:

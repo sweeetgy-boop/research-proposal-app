@@ -1,5 +1,6 @@
 /** 연구계획서·평가 기준 자가 점검 화면의 순수 규칙 (ADR 0095) — 시험이 이 함수들을 바로 본다.
  *  계산은 서버 도메인 규칙(`domain/rules/plan_budget`)이 한다 — 화면은 입력 모양만 만든다. */
+import { openDocs } from "@/lib/lockedDoc";
 import type { ProjectRef } from "@/app/feature";
 import type { BudgetInput, FormSectionOut, FormValues, TableRow } from "./api";
 
@@ -41,8 +42,9 @@ export const NONE_LABELS: Record<string, string> = {
   indirect: "과학문화활동비",
 };
 
+/** 열 수 있는 문서만 — 잠긴 문서(ADR 0108)는 이어 쓰기·자가 점검의 대상이 아니다 */
 function docsOf(project: ProjectRef) {
-  return project.documents ?? [];
+  return openDocs(project.documents);
 }
 
 /** 과제 폴더의 앱 제안서 — 이어 쓰기의 대상 */

@@ -99,6 +99,7 @@ plist 의 경로는 `/Users/chan/projects/research-proposal-app` 로 채워져 �
 **기능 스위치** — 기능마다 `config/<이름>.yaml` 의 `enabled`. 끄는 법: `enabled: false` → API 재시작(`launchctl kickstart -k gui/$(id -u)/com.rra.api`)
 → `curl -s http://127.0.0.1:8000/healthz` 의 `features` 에서 그 이름이 `false`. 꺼지면 그 경로는 404, 메뉴·과제 폴더 단추·패널이 숨는다.
 정식 변경은 PR → `tools/deploy.sh`(추적 파일을 손으로 고친 채로는 배포 스크립트가 멈춘다 — `docs/pilot-guide.md` §6.4 그림 끄기와 같다).
+기능을 끄면 그 기능의 확인 절차가 걸린 문서(지금은 과제 문서로 만든 연구과제 홍보문)도 잠긴다 — 과제 폴더에 "잠김"으로 보이고 "이 문서를 다루는 기능이 꺼져 있어 지금은 열 수 없습니다" 안내가 나온다. 다시 켜면 그대로 열린다(ADR 0108).
 
 | 파일 | 기능 | 과제 폴더를 끄면 |
 |---|---|---|

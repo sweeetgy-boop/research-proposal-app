@@ -1,6 +1,7 @@
 /** 과제 폴더 — 한 과제의 단계·착수일·완료예정일·기한·문서, 기능이 등록한 동작 버튼과 패널.
  *  문서 종류의 이름과 여는 주소는 그 문서를 만드는 기능이 등록한 것을 쓴다(`useDocKinds`) — 모르는 종류는
- *  서버가 준 이름("문서")으로 줄만 보인다. 제목·문서 이름은 사용자·AI 글일 수 있어 글자로만 그린다. */
+ *  서버가 준 이름("문서")으로 줄만 보인다. 제목·문서 이름은 사용자·AI 글일 수 있어 글자로만 그린다.
+ *  잠긴 문서(ADR 0108 — 더 새 버전에서 만든 문서)는 [열기] 대신 "잠김" 표시와 안내, [지우기]만 보인다. */
 import * as React from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { ArrowLeft, ArrowRight, CalendarClock, FileText, Pencil, Trash2 } from "lucide-react";
@@ -20,7 +21,8 @@ import { ProblemBanner } from "@/components/ProblemBanner";
 import { relativeEdited } from "@/features/home/runView";
 import { cn } from "@/lib/utils";
 import { useDeleteProject, usePatchProject, useProject, type ProjectPatch } from "./api";
-import { DATE_MAX, DATE_MIN, DATE_RANGE_NOTE, dateInRange, daysLeftText, docStatusView, formatDay, projectTitle, stageTone, UNKNOWN_KIND } from "./model";
+import { LockedDocRow } from "./LockedDocRow";
+import { DATE_MAX, DATE_MIN, DATE_RANGE_NOTE, dateInRange, daysLeftText, docStatusView, formatDay, isLocked, projectTitle, stageTone, UNKNOWN_KIND, type FolderDoc } from "./model";
 import { StageSteps } from "./StageSteps";
 
 const card = "rounded-xl border bg-card p-4 shadow-card sm:p-5";
@@ -207,7 +209,7 @@ function Folder({ project }: { project: ProjectRef }) {
   const actions = useProjectActions(project);
   const panels = useProjectPanels(project);
   const [confirming, setConfirming] = React.useState(false);
-  const documents = project.documents ?? [];
+  const documents: FolderDoc[] = project.documents ?? [];
   const deadlines = project.deadlines ?? [];
   const title = projectTitle(project);
   useCrumbTitle(title);
@@ -259,9 +261,7 @@ function Folder({ project }: { project: ProjectRef }) {
           />
         ) : (
           <ul className="space-y-2" aria-label="문서 목록">
-            {documents.map((d) => (
-              <DocRow key={d.doc_id} doc={d} />
-            ))}
+            {documents.map((d) => (isLocked(d) ? <LockedDocRow key={d.doc_id} doc={d} /> : <DocRow key={d.doc_id} doc={d} />))}
           </ul>
         )}
         {actions.length > 0 && (

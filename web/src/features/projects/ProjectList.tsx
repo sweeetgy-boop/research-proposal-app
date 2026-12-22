@@ -2,7 +2,7 @@
  *  제목은 사용자·AI 글일 수 있어 글자로만 그린다. */
 import * as React from "react";
 import { Link, useNavigate } from "react-router";
-import { CalendarClock, FilePlus2, FolderOpen, FolderPlus, Files } from "lucide-react";
+import { CalendarClock, FilePlus2, FolderOpen, FolderPlus, Files, Lock } from "lucide-react";
 import type { ProjectRef } from "@/app/feature";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,6 +14,7 @@ import { EmptyState } from "@/components/EmptyState";
 import { ProblemBanner } from "@/components/ProblemBanner";
 import { relativeEdited } from "@/features/home/runView";
 import { useCreateProject, useProjects } from "./api";
+import { LockedDocRow } from "./LockedDocRow";
 import { nextDeadlineText, projectTitle, stagePercent, stageTone } from "./model";
 
 function NewProjectForm({ onDone }: { onDone: () => void }) {
@@ -90,6 +91,7 @@ export default function ProjectList() {
   const q = useProjects();
   const [adding, setAdding] = React.useState(false);
   const projects = q.data?.projects ?? [];
+  const lockedDocs = q.data?.locked_docs ?? []; // 과제에 달리지 않은 잠긴 문서(ADR 0108) — 사라지지 않게 여기 보인다
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-2">
@@ -127,6 +129,19 @@ export default function ProjectList() {
             <ProjectRow key={p.id} project={p} />
           ))}
         </ul>
+      )}
+      {lockedDocs.length > 0 && (
+        <section aria-labelledby="locked-docs-title" className="space-y-2 rounded-xl border bg-card p-4 shadow-card">
+          <h2 id="locked-docs-title" className="flex items-center gap-2 text-base font-bold tracking-tight">
+            <Lock className="size-4" aria-hidden="true" />
+            잠긴 문서 <span className="text-sm font-semibold text-muted-foreground tabular-nums">{lockedDocs.length}건</span>
+          </h2>
+          <ul className="space-y-2" aria-label="잠긴 문서 목록">
+            {lockedDocs.map((d) => (
+              <LockedDocRow key={d.doc_id} doc={d} />
+            ))}
+          </ul>
+        </section>
       )}
     </div>
   );

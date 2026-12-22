@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { request } from "@/api/client";
 import { keys } from "@/api/hooks";
 import type { ProjectRef } from "@/app/feature";
+import type { FolderDoc } from "./model";
 
 const V = "/v1";
 const enc = encodeURIComponent;
@@ -14,6 +15,8 @@ export interface StageDef {
 export interface ProjectList {
   projects: ProjectRef[];
   stages: StageDef[];
+  /** 과제에 달리지 않은 잠긴 문서(ADR 0108) — 제목·종류 이름만, 지울 수만 있다 */
+  locked_docs?: FolderDoc[];
 }
 export interface ProjectOut {
   project: ProjectRef;
@@ -32,6 +35,8 @@ export const createProject = (title: string) => request<ProjectOut>(`${V}/projec
 export const patchProject = (id: string, patch: ProjectPatch) =>
   request<ProjectOut>(`${V}/projects/${enc(id)}`, { method: "PATCH", body: patch });
 export const deleteProject = (id: string) => request<void>(`${V}/projects/${enc(id)}`, { method: "DELETE" });
+/** 작업 문서 지우기 — 과제 폴더는 잠긴 문서에만 쓴다(열 수 없어 기능 화면에서 지울 길이 없다) */
+export const deleteDoc = (id: string) => request<void>(`${V}/docs/${enc(id)}`, { method: "DELETE" });
 
 /** 캐시 키 — 제안서 목록 키(`keys.runs` = ["runs"]) 아래에 둔다. 제안서를 만들면 앱이 그 키를 무효로 하므로
  *  (`useSubmitRun`) 과제 목록·과제 폴더·메뉴의 건수도 함께 새로 읽는다 — 새 제안서의 과제가 바로 보인다. */
@@ -80,6 +85,18 @@ export function useDeleteProject(id: string) {
     onSuccess: () => {
       qc.removeQueries({ queryKey: projectKeys.one(id) });
       void qc.invalidateQueries({ queryKey: projectKeys.all });
+    },
+  });
+}
+
+/** 잠긴 문서 지우기 — 끝나면 과제 목록·과제 폴더를 새로 읽는다 */
+export function useDeleteDoc() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (docId: string) => deleteDoc(docId),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: projectKeys.all });
+      void qc.invalidateQueries({ queryKey: [...keys.runs, "project"] });
     },
   });
 }
