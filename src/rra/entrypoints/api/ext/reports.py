@@ -34,6 +34,7 @@ from rra.entrypoints.views_projects import doc_payload
 NOT_FOUND = "문서를 찾을 수 없습니다."
 PHASE_NEEDED = "중간 보고서인지 완료 보고서인지 고르십시오."
 VERSION_NEEDED = "문서를 새로 불러온 뒤 다시 올려 주십시오."
+BUSY = "지금 올리는 파일이 많습니다. 잠시 뒤 다시 올려 주십시오."
 READ_FAILED = {
     "empty": "빈 파일입니다.",
     "not_hwpx": (
@@ -78,7 +79,10 @@ def register(app, ctx) -> None:
         if not isinstance(found, dict):
             return None
         chosen = str(doc.content.get(phase_rules.PHASE_KEY) or "")
-        return ctx.clean_data(rules.upload_view(spec, found, chosen))
+        values = doc.content.get("values")
+        # 올린 뒤 고친 칸은 '확인할 칸'에서 빠진다(지금 값과 올린 값의 지문을 견준다)
+        now = values if isinstance(values, dict) else {}
+        return ctx.clean_data(rules.upload_view(spec, found, chosen, now))
 
     def _phase(value: str | None, *, required: bool) -> str | None:
         if not value:
@@ -98,6 +102,8 @@ def register(app, ctx) -> None:
 
     def _refused(exc: Exception) -> HTTPException:
         if isinstance(exc, ReportUnreadable):
+            if exc.code == "busy":  # 동시에 읽는 파일이 많다 — 잠시 뒤 다시
+                return HTTPException(503, BUSY)
             return HTTPException(422, READ_FAILED.get(exc.code, READ_FAILED["unreadable"]))
         if isinstance(exc, ProjectNotFound):
             return HTTPException(404, "과제를 찾을 수 없습니다.")

@@ -191,8 +191,15 @@ describe("한글 파일 올리기", () => {
     expect(within(editor).getByLabelText("2. 연구목표")).toHaveAccessibleDescription(/올린 파일: 다음 항목의 머리글을 찾지 못해/);
     expect(posts(f.calls)).toHaveLength(1);
     await expectNoA11yViolations(view.container);
+    // 확인할 칸을 고치기 시작하면 알림을 숨기고, 저장하면 읽은 결과를 다시 묻는다(고친 칸은 서버가 뺀다)
+    await userEvent.type(within(editor).getByLabelText("2. 연구목표"), " 고쳤다.");
+    expect(within(editor).getByLabelText("2. 연구목표")).not.toHaveAccessibleDescription();
     await userEvent.click(within(result).getByRole("button", { name: "칸별 결과 접기" }));
     expect(result).not.toHaveTextContent("분야 — 표시를 찾지 못해 비웠습니다");
+    const asked = () => f.calls.filter((c) => c.url === `/v1/reports/${NEW}/upload`).length;
+    const before = asked();
+    await userEvent.click(within(editor).getByRole("button", { name: "저장" }));
+    await waitFor(() => expect(asked()).toBe(before + 1)); // 저장 뒤 한 번 다시 묻는다
   });
 
   it("서버가 받지 않으면 그 문구를 보이고, 너무 큰 파일은 보내지 않는다", async () => {

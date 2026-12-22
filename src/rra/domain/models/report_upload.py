@@ -98,3 +98,7 @@ class ReportsSettings(BaseModel):
     max_upload_bytes: int = Field(default=20 * 1024 * 1024, ge=1024, le=20 * 1024 * 1024)
     # 격리 자식이 파일을 읽고 칸을 찾는 시간 상한(초) — 넘으면 "읽지 못했습니다"
     parse_timeout_sec: float = Field(default=30.0, gt=0, le=120)
+    # 격리 자식을 동시에 몇 개까지 띄우나 — 넘는 요청은 차례를 기다린다
+    max_parallel: int = Field(default=2, ge=1, le=16)
+    # 차례를 기다리는 시간 상한(초) — 넘으면 "지금 올리는 파일이 많습니다"(503)
+    queue_wait_sec: float = Field(default=20.0, gt=0, le=120)

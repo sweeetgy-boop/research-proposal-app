@@ -37,7 +37,13 @@ def build(parts):
     return ReportUploadDesk(
         projects=parts.projects,
         read_hwpx=ReadReportHwpx(
-            SandboxReportReader(spec, limits, baseline=baseline),
+            SandboxReportReader(
+                spec,
+                limits,
+                baseline=baseline,
+                max_parallel=cfg.max_parallel,
+                queue_wait_sec=cfg.queue_wait_sec,
+            ),
             max_bytes=cfg.max_upload_bytes,
         ),
         spec=spec,

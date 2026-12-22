@@ -344,6 +344,15 @@ def test_text_after_a_paragraph_label_stops_at_the_next_label():
 def test_inline_value_after_a_colon_label_is_read_and_label_tails_are_not():
     got = read(form(plan=["활용 계획 : 2028년 현장에 쓴다."]))
     assert got.values["plan"] == ["2028년 현장에 쓴다."]
+    # '없음'·'0' 은 값이다(다른 칸과 같게) — 인쇄된 안내 글만 버린다
+    assert read(form(plan=["활용 계획 : 없음"])).values["plan"] == ["없음"]
+    assert read(form(plan=["활용 계획 :   0 "])).values["plan"] == ["0"]
+    assert (
+        read(form(plan=["활용 계획 : 구체적으로 작성(필요시 별지 추가)"]), baseline=None).values[
+            "plan"
+        ]
+        == []
+    )
     # "(2) 실적 지어낸 꼬리말" 의 꼬리말은 머리글의 일부다 — 값이 아니다
     assert got.values["record"] == []
     assert read(form(), baseline=None).values["record"] == []
@@ -377,19 +386,53 @@ def test_box_marks(cell, want, code):
 
 
 @pytest.mark.parametrize(
-    ("line", "want", "code"),
+    ("line", "want", "code", "check"),
     [
-        ("유형(체크) : 기초( ○ ), 응용(    )", ["basic"], None),
-        ("유형(체크) : 기초(V), 응용()", ["basic"], None),
-        ("유형(체크) : 기초(    ), 응용(    )", [], None),
-        ("유형(체크) : 기초( ○ ), 응용( ○ )", [], "multiple_marks"),
-        ("유형(체크) : 기초(해당), 응용(    )", [], "text_in_mark"),
-        ("유형(체크) : 기초(overview), 응용( ○ )", [], "text_in_mark"),  # 글자 o·v 는 표시가 아니다
+        ("유형(체크) : 기초( ○ ), 응용(    )", ["basic"], None, None),
+        ("유형(체크) : 기초(V), 응용()", ["basic"], None, None),
+        ("유형(체크) : 기초( O ), 응용( X )", ["basic"], None, "text_in_mark"),  # X 는 '아님'
+        ("유형(체크) : 기초( X ), 응용( X )", [], "text_in_mark", None),
+        ("유형(체크) : 기초(    ), 응용(    )", [], None, None),
+        ("유형(체크) : 기초( ○ ), 응용( ○ )", [], "multiple_marks", None),
+        # 괄호 안에 글만 있으면 그 선택지만 표시 안 됨 — 분명한 표시가 하나면 그것 + 확인할 칸
+        ("유형(체크) : 기초(해당), 응용(    )", [], "text_in_mark", None),
+        ("유형(체크) : 기초(overview), 응용( ○ )", ["applied"], None, "text_in_mark"),
+        # 기호 표시는 글과 함께 있어도 표시다
+        ("유형(체크) : 기초(○ 해당), 응용(    )", ["basic"], None, None),
+        ("유형(체크) : 기초(○ 해당), 응용( ✓ )", [], "multiple_marks", None),
     ],
 )
-def test_paren_marks(line, want, code):
+def test_paren_marks(line, want, code, check):
     got = read(form(type=line))
     assert got.values["type"] == want and got.unclear.get("type") == code
+    assert got.caution.get("type") == check
+
+
+@pytest.mark.parametrize(
+    ("lines", "want", "code", "check"),
+    [
+        (["가. 계획 반영( ○ )", "나. 제도 개정( 내규 )"], ["plan"], None, "text_in_mark"),
+        (["가. 계획 반영( ○ )", "나. 제도 개정( X )"], ["plan"], None, "text_in_mark"),
+        (["가. 계획 반영( O )", "나. 제도 개정( ○ 내규 )"], ["plan", "rule"], None, None),
+        (["가. 계획 반영(   )", "나. 제도 개정( 내규 )"], [], "text_in_mark", None),
+        (["가. 계획 반영( X )", "나. 제도 개정( X )"], [], "text_in_mark", None),
+        (["가. 계획 반영( ○ )", "나. 제도 개정(   )"], ["plan"], None, None),
+    ],
+)
+def test_text_inside_a_mark_only_unticks_that_option(lines, want, code, check):
+    """여러 개 고르는 칸 — 괄호 안에 글만 있는 선택지만 표시 안 됨, 다른 표시는 그대로 값이다."""
+    got = read(form(uses=lines))
+    assert got.values["uses"] == want and got.unclear.get("uses") == code
+    assert got.caution.get("uses") == check
+    view = R.upload_view(SPEC, R.summary(got))
+    if check:
+        assert view["check"] == [
+            {
+                "key": "uses",
+                "title": "해당사항",
+                "reason": "괄호 안에 표시가 아닌 글이 있는 선택지는 표시하지 않았습니다",
+            }
+        ]
 
 
 def test_multiple_choice_without_an_anchor_is_found_anywhere():
@@ -738,8 +781,6 @@ def test_choice_without_an_anchor_looks_only_where_its_options_gather():
     )
     got = read(raw)
     assert got.values["uses"] == ["rule"]
-    text_only = read(form(uses=["가. 계획 반영( ○ )", "나. 제도 개정( 내규 )"]))
-    assert text_only.values["uses"] == [] and text_only.unclear["uses"] == R.UNCLEAR_TEXT_IN_MARK
     assert R.UNCLEAR_LABELS[R.UNCLEAR_TEXT_IN_MARK] == "괄호 안에 표시가 아닌 글이 있어 비웠습니다"
 
 
@@ -798,3 +839,44 @@ def test_parent_rechecks_what_the_child_returned():
     assert got.caution == {"name": R.CAUTION_MIXED}  # 값이 남은 칸의 아는 코드만
     assert got.layout == "form" and got.recognized is False and got.file_phase is None
     assert R.checked(SPEC, "쓰레기").read == [] and not R.checked(SPEC, None).recognized
+
+
+# ── 재검토 반영 ────────────────────────────────────────────
+def test_a_label_line_padded_with_a_hundred_thousand_spaces_is_read_at_once():
+    """'머리글 : 가' + 공백 10만 개 + '나' — 안내 글 거르기 전에 공백을 하나로 줄인다(1초 안)."""
+    import time
+
+    began = time.perf_counter()
+    got = read(form(plan=["활용 계획 : 가" + " " * 100_000 + "나"]))
+    assert time.perf_counter() - began < 1.0
+    assert got.values["plan"] == ["가 나"]
+
+
+def test_edited_cells_drop_out_of_the_cells_to_check():
+    """확인할 칸은 올린 값의 지문과 함께 남긴다 — 그 칸을 고쳐 저장하면 알림을 거둔다."""
+    raw = form(spread=["확산 글."], record=["실적 글."])
+    for para in raw["paras"][4]["b"][0]["c"][2]["p"]:
+        if para["t"].startswith(" (2) 실적"):
+            para["t"] = " 둘째. 지어낸 다른 머리글"
+    got = read(raw)
+    found = R.summary(got)
+    assert set(found["caution_marks"]) == {"spread"} and "확산 글" not in repr(found)
+    same = R.upload_view(SPEC, found, "final", got.values)
+    assert [i["key"] for i in same["check"]] == ["spread"] and same["counts"]["check"] == 1
+    edited = R.upload_view(SPEC, found, "final", {**got.values, "spread": ["확산 글."]})
+    assert edited["check"] == [] and edited["counts"]["check"] == 0
+    assert R.upload_view(SPEC, found)["counts"]["check"] == 1  # 값을 모르면 그대로 보인다
+
+
+def test_parent_recheck_strips_control_characters():
+    forged = {
+        "values": {
+            "name": "지어낸\x00 과제\x1b[31m",
+            "body": ["첫\x07 줄"],
+            "items": [{"kind": "출\x00원"}],
+        },
+        "recognized": True,
+    }
+    got = R.checked(SPEC, forged)
+    assert got.values["name"] == "지어낸 과제[31m" and got.values["body"] == ["첫 줄"]
+    assert got.values["items"] == [{"kind": "출원"}]

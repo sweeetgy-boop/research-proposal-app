@@ -3,6 +3,7 @@
  *  한글 파일 올리기(ADR 0110): 연구완료(중간) 보고서 한글 파일을 올리면 서버가 칸을 읽어 채운다 — 읽은 칸·못 읽은 칸·길어서 비운 칸을
  *  보이고 [내용 넣기·고치기]로 이어진다. 칸별 붙여넣기는 그대로 쓸 수 있다. 올린 글은 글자로만 그린다. */
 import * as React from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { FilePlus2, FileUp, Pencil } from "lucide-react";
 import type { ProjectRef } from "@/app/feature";
 import { ProblemBanner } from "@/components/ProblemBanner";
@@ -22,6 +23,7 @@ import {
   LATE_REFRESH_MS,
   MAX_UPLOAD_BYTES,
   PHASES,
+  reportKeys,
   reuploadReport,
   savePhase,
   saveValues,
@@ -306,6 +308,7 @@ function ContentEditor({
 }) {
   const form = useReportForm(true);
   const stored = useReportStored(projectId);
+  const qc = useQueryClient();
   const sections = form.data ?? [];
   const [texts, setTexts] = React.useState<Record<string, string> | null>(null);
   const [saving, setSaving] = React.useState(false);
@@ -318,6 +321,8 @@ function ContentEditor({
     try {
       const out = await saveValues(doc, valuesFrom(sections, shown, (doc.content?.values ?? {}) as Record<string, unknown>));
       stored(out.doc);
+      // 고쳐 저장한 칸은 '확인할 칸'에서 빠진다 — 읽은 결과를 다시 묻는다
+      void qc.invalidateQueries({ queryKey: reportKeys.upload(doc.id) });
       onDone();
     } catch (e) {
       setError(e);
@@ -325,6 +330,7 @@ function ContentEditor({
       setSaving(false);
     }
   };
+  const first = textsFrom(sections, (doc.content?.values ?? {}) as Record<string, unknown>);
   if (form.isPending) return <SkeletonBlock lines={3} />;
   return (
     <div role="group" aria-label={`${doc.title || "보고서"} 내용`} className="space-y-3 rounded-lg border border-dashed p-3">
@@ -332,7 +338,9 @@ function ContentEditor({
       {sections.map((s) => {
         // 못 읽은 칸은 비어 있는 동안만, 확인할 칸(값은 들어갔다)은 값이 있어도 알린다
         const missed = marks[s.key] !== undefined && !(shown[s.key] ?? "").trim() ? marks[s.key] || "올린 파일에서 읽지 못한 칸입니다" : null;
-        const note = missed ?? (checks[s.key] !== undefined ? checks[s.key] || "글이 섞였을 수 있습니다 — 확인해 주십시오" : null);
+        // 확인할 칸은 사용자가 그 칸을 고치기 시작하면 알림을 숨긴다(이미 보고 고치는 중이다)
+        const touched = (shown[s.key] ?? "") !== (first[s.key] ?? "");
+        const note = missed ?? (checks[s.key] !== undefined && !touched ? checks[s.key] || "글이 섞였을 수 있습니다 — 확인해 주십시오" : null);
         const described = note ? { "aria-describedby": `${id}-${s.key}-note` } : {};
         return (
           <div key={s.key} className="space-y-1">

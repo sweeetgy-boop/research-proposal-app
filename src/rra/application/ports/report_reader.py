@@ -8,7 +8,8 @@ defusedxml). 실패는 `ReportUnreadable(code)` 하나로만 올라온다 — �
 code: `empty`(빈 파일) | `not_hwpx`(HWPX 가 아님·깨진 zip) | `too_large`(크기·압축비·항목 수 상한) |
 `unsafe`(zip 안의 경로가 위험함) | `unreadable`(그 밖 — 시간·메모리 상한, XML 외부 엔티티 등) |
 `wrong_form`(이 서식의 칸 머리글이 없다 — 다른 서식·다른 문서) | `blank_form`(서식은 맞는데 읽은
-칸이 하나도 없다). 뒤의 둘은 유스케이스(`ReadReportHwpx`)가 정한다.
+칸이 하나도 없다) | `busy`(동시에 읽는 파일이 많아 차례가 오지 않았다 — 잠시 뒤 다시). `wrong_form`·
+`blank_form` 은 유스케이스(`ReadReportHwpx`)가 정한다.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ READ_CODES: tuple[str, ...] = (
     "unreadable",
     "wrong_form",
     "blank_form",
+    "busy",
 )
 
 

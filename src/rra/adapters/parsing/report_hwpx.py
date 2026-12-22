@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -77,10 +78,15 @@ class SandboxReportReader:
         limits: SandboxLimits | None = None,
         *,
         baseline: Path | str | None = None,
+        max_parallel: int = 2,
+        queue_wait_sec: float = 20.0,
     ):
         self.spec = spec
         self.limits = limits or default_limits()
         self.baseline = Path(baseline) if baseline else None
+        # 격리 자식을 동시에 띄우는 수의 상한 — 값싼 파일 여러 개로 CPU 를 다 쓰지 못하게
+        self.max_parallel, self.queue_wait_sec = max_parallel, queue_wait_sec
+        self._gate = asyncio.Semaphore(max_parallel)
         self._form = spec.model_dump(mode="json", exclude_defaults=True, by_alias=True)
         self._base: tuple[tuple[int, int], dict[str, Any] | None] | None = None
 
@@ -91,6 +97,16 @@ class SandboxReportReader:
         """자식에서 파일을 읽고 칸을 찾는다 — 돌려주는 것은 자식의 결과 dict."""
         extra = {"form": self._form, "mode": mode, "baseline": base}
         limits = replace(self.limits, extra={**self.limits.extra, **extra})
+        try:  # 차례를 기다린다 — 상한 시간 안에 오지 않으면 `busy`
+            await asyncio.wait_for(self._gate.acquire(), self.queue_wait_sec)
+        except TimeoutError:
+            raise ReportUnreadable("busy") from None
+        try:
+            return await self._run(data, limits)
+        finally:
+            self._gate.release()
+
+    async def _run(self, data: bytes, limits: SandboxLimits) -> dict[str, Any]:
         with tempfile.TemporaryFile() as spool:  # noqa: SIM117 — fd 를 자식에 넘긴다
             spool.write(data)
             spool.flush()
@@ -131,6 +147,8 @@ class SandboxReportReader:
                 dumped = rules.raw_dump(loaded)
                 if len(json.dumps(dumped)) <= MAX_BASELINE_JSON:  # 인자로 가는 꼴(ASCII) 길이
                     found = dumped
+                else:  # 바탕 없이 읽는다 — 안내 글을 거르지 못한다
+                    logger.warning("reports.baseline_too_large form=%s", self.spec.id)
         except ReportUnreadable as exc:
             logger.warning("reports.baseline_unreadable form=%s code=%s", self.spec.id, exc.code)
         self._base = (stamp, found)

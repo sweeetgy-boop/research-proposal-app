@@ -470,6 +470,108 @@ async def test_option_words_elsewhere_in_the_file_are_not_marks(renderer, reader
     data = edit_text(
         renderer.render(spec, REPORT_VALUES), f"{other.label}(       )", f"{other.label}( 설명회 )"
     )
-    got = await reader(data)
-    assert got.values["utilization_methods"] == []
-    assert got.unclear == {"utilization_methods": "text_in_mark"}
+    got = await reader(data)  # 글만 있는 선택지만 표시 안 됨 — 다른 표시는 값으로 남고 알린다
+    assert got.values["utilization_methods"] == REPORT_VALUES["utilization_methods"]
+    assert got.unclear == {} and got.caution == {"utilization_methods": "text_in_mark"}
+
+
+# ── 재검토 반영 ────────────────────────────────────────────
+async def test_a_padded_label_line_does_not_hold_the_child(reader):
+    """'실용화 계획 : 가' + 공백 10만 개 + '나' 단락 — 자식이 시간 상한까지 돌지 않는다."""
+    import time
+
+    text = "실용화 계획 : 가" + " " * 100_000 + "나"
+    xml = f"<sec {NS}><hp:p><hp:run><hp:t>{text}</hp:t></hp:run></hp:p></sec>"
+    began = time.perf_counter()
+    with pytest.raises(ReportUnreadable) as err:
+        await reader(_stored_hwpx(xml))
+    assert err.value.code == "wrong_form"
+    assert time.perf_counter() - began < 5.0
+
+
+async def test_the_adapter_rechecks_whatever_the_child_returns(spec, monkeypatch):
+    """자식의 출력을 바꿔치기해도 어댑터는 부모 재확인(`rules.checked`)을 지난 값만 내놓는다."""
+    from rra.adapters.parsing import report_hwpx as adapter
+
+    forged = {
+        "read": {
+            "values": {
+                "project_title": "지어낸\x00 과제\x1b",
+                "goal": ["가" * 5001],
+                "results": ["지어낸 결과."],
+                "없는 칸": "x",
+                "field": ["management", "technology"],
+            },
+            "read": ["없는 칸"],
+            "unclear": {"category": "모르는 코드"},
+            "caution": {"results": "모르는 코드"},
+            "recognized": True,
+        }
+    }
+
+    async def fake(fd, fmt, limits):
+        return forged
+
+    monkeypatch.setattr(adapter, "run_parser", fake)
+    got = await SandboxReportReader(spec).read(b"PK\x03\x04")
+    assert got.values["project_title"] == "지어낸 과제" and got.title == "지어낸 과제"
+    assert got.values["goal"] == [] and got.too_long == ["goal"]
+    assert got.values["field"] == [] and got.unclear == {"field": "multiple_marks"}
+    assert got.read == ["project_title", "results"] and got.caution == {}
+    assert "없는 칸" not in got.values and got.recognized is True
+
+    async def junk(fd, fmt, limits):
+        return {"read": "쓰레기"}
+
+    monkeypatch.setattr(adapter, "run_parser", junk)
+    with pytest.raises(ReportUnreadable) as err:
+        await SandboxReportReader(spec).read(b"PK\x03\x04")
+    assert err.value.code == "unreadable"
+
+
+async def test_only_two_children_run_at_once_and_waiting_too_long_is_busy(spec, monkeypatch):
+    """격리 자식 동시 실행 상한 — 셋이 한꺼번에 와도 둘만 함께 돌고 나머지는 차례를 기다린다.
+    기다리는 시간 상한을 넘으면 `busy`."""
+    import asyncio
+
+    from rra.adapters.parsing import report_hwpx as adapter
+
+    running = peak = 0
+
+    async def slow(fd, fmt, limits):
+        nonlocal running, peak
+        running += 1
+        peak = max(peak, running)
+        await asyncio.sleep(0.15)
+        running -= 1
+        return {"read": {"values": {"project_title": "지어낸 과제"}, "recognized": True}}
+
+    monkeypatch.setattr(adapter, "run_parser", slow)
+    port = SandboxReportReader(spec, max_parallel=2, queue_wait_sec=5)
+    got = await asyncio.gather(*[port.read(b"PK\x03\x04") for _ in range(3)])
+    assert peak == 2 and [g.title for g in got] == ["지어낸 과제"] * 3
+
+    hurried = SandboxReportReader(spec, max_parallel=1, queue_wait_sec=0.05)
+    results = await asyncio.gather(
+        hurried.read(b"PK\x03\x04"), hurried.read(b"PK\x03\x04"), return_exceptions=True
+    )
+    codes = sorted(r.code if isinstance(r, ReportUnreadable) else "ok" for r in results)
+    assert codes == ["busy", "ok"]
+    assert (await hurried.read(b"PK\x03\x04")).title == "지어낸 과제"  # 차례가 비면 다시 받는다
+
+
+async def test_oversized_baseline_is_dropped_with_a_log_line(
+    tmp_path, renderer, spec, monkeypatch, caplog
+):
+    """바탕이 인자 크기 상한을 넘으면 버리고 로그 한 줄 — 읽기는 계속된다(안내 글은 거르지
+    못한다)."""
+    import logging
+
+    from rra.adapters.parsing import report_hwpx as adapter
+
+    monkeypatch.setattr(adapter, "MAX_BASELINE_JSON", 10)
+    port = SandboxReportReader(spec, baseline=tmp_path / spec.original)
+    with caplog.at_level(logging.WARNING, logger="rra.reports"):
+        got = await port.read(renderer.render(spec, REPORT_VALUES))
+    assert got.guides_unfiltered is True and got.values["goal"] == REPORT_VALUES["goal"]
+    assert [r for r in caplog.records if "reports.baseline_too_large" in r.getMessage()]

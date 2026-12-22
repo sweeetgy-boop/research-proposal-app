@@ -36,6 +36,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -79,7 +81,9 @@ UNCLEAR_LABELS: dict[str, str] = {
 # 값은 넣었지만 확인이 필요한 사유 (코드 → 화면 문구) — 값을 지우지 않는다
 CAUTION_MIXED = "mixed_text"
 CAUTION_LABEL_LIKE = "label_like_line"
+CAUTION_TEXT_IN_MARK = "text_in_mark"  # 괄호 안에 글만 있는 선택지는 표시 안 됨으로 읽었다
 CAUTION_LABELS: dict[str, str] = {
+    CAUTION_TEXT_IN_MARK: "괄호 안에 표시가 아닌 글이 있는 선택지는 표시하지 않았습니다",
     CAUTION_MIXED: "다음 항목의 머리글을 찾지 못해 글이 섞였을 수 있습니다",
     CAUTION_LABEL_LIKE: "머리글과 같은 글로 시작하는 줄이 있어 글이 섞였을 수 있습니다",
 }
@@ -95,7 +99,10 @@ _OPEN, _CLOSE = "(（", ")）"
 CHECKED_BOX = "■☑☒▣◼◾●✔✓√Vv"
 EMPTY_BOX = "□☐◻"
 _BOXES = CHECKED_BOX + EMPTY_BOX
-_ONLY_MARKS = re.compile(r"[\s○●◎◯✓✔√☑■VvOoXx]+")  # 괄호 안이 표시뿐인가
+# 괄호 안이 표시뿐인가 — 글자 V·O 는 혼자 있을 때만 표시다. X 는 표시가 아니다(O/X 로 적은 파일의
+# `( X )` 는 '아님'이다 — 별지 제2호 읽기와 같다)
+_ONLY_MARKS = re.compile(r"[\s○●◎◯✓✔√☑■VvOo]+")
+_SYMBOL_MARK = re.compile(r"[○●◎◯✓✔√☑■]")  # 글과 함께 있어도 표시로 보는 기호
 _HANGUL = re.compile(r"[가-힣]+")
 
 
@@ -325,9 +332,9 @@ def _option_state(line: _Line, want: str) -> str | None:
                 inner = text[start + 1 : close]
                 if not inner.strip():
                     return "off"
-                if _ONLY_MARKS.fullmatch(inner):
-                    return "on"
-                state, handled = "text", True
+                if _ONLY_MARKS.fullmatch(inner) or _SYMBOL_MARK.search(inner):
+                    return "on"  # 기호 표시는 글과 함께 있어도 표시다 ( "○ 설명회" )
+                state, handled = "text", True  # 글만 있다 — 표시가 아니다
         if not handled:
             prev = flat[pos - 1] if pos > 0 else ""
             side = prev if prev and prev in _BOXES else (nxt if nxt and nxt in _BOXES else "")
@@ -338,9 +345,15 @@ def _option_state(line: _Line, want: str) -> str | None:
     return state
 
 
-def _read_choice(section: FormSection, lines: Sequence[str]) -> tuple[list[str], str | None, bool]:
-    """선택 칸 글줄 → (표시된 선택지 key, 확인 필요 사유 코드, 선택지 글자를 하나라도 봤나).
-    너무 긴 줄(`MAX_MARK_LINE` 초과)은 보지 않고 그 칸을 '확인 필요'로 둔다."""
+def _read_choice(
+    section: FormSection, lines: Sequence[str]
+) -> tuple[list[str], str | None, str | None, bool]:
+    """선택 칸 글줄 → (표시된 선택지 key, 비운 사유 코드, 확인할 사유 코드, 선택지 글자를 봤나).
+
+    - 너무 긴 줄(`MAX_MARK_LINE` 초과)은 보지 않고 그 칸을 비운다.
+    - 괄호 안에 표시가 아닌 글만 있는 선택지는 **그 선택지만** 표시 안 됨으로 읽는다. 다른 선택지의
+      분명한 표시는 그대로 값이 되고 그 칸을 '확인할 칸'으로 알린다. 분명한 표시가 하나도 없으면
+      비우고 알린다."""
     long = any(len(text) > MAX_MARK_LINE for text in lines)
     marked = [_Line(text) for text in lines if len(text) <= MAX_MARK_LINE]
     states: dict[str, str] = {}
@@ -356,23 +369,24 @@ def _read_choice(section: FormSection, lines: Sequence[str]) -> tuple[list[str],
             if state is not None and states.get(option.key) != "text":
                 states[option.key] = state
     if long:
-        return [], UNCLEAR_LONG_LINE, True
-    if any(s == "text" for s in states.values()):
-        return [], UNCLEAR_TEXT_IN_MARK, True
+        return [], UNCLEAR_LONG_LINE, None, True
+    worded = any(s == "text" for s in states.values())
     picked = [o.key for o in section.options if states.get(o.key) == "on"]
-    if not picked:
+    if not picked and not worded:
         whole = "".join(line.flat for line in marked)
         bare = [o.key for o in section.options if whole and whole == squeeze(o.label)]
         picked = bare[:1]
     if len(picked) > 1 and not section.multiple:
-        return [], pv.UNCLEAR_MULTIPLE, True
+        return [], pv.UNCLEAR_MULTIPLE, None, True
     if picked:
-        return picked, None, True
+        return picked, None, CAUTION_TEXT_IN_MARK if worded else None, True
+    if worded:
+        return [], UNCLEAR_TEXT_IN_MARK, None, True
     if any(s == "unknown" for s in states.values()):
-        return [], pv.UNCLEAR_NO_MARK, True
+        return [], pv.UNCLEAR_NO_MARK, None, True
     if not states and any(not is_blank(text) for text in lines):
-        return [], pv.UNCLEAR_NO_MARK, False
-    return [], None, bool(states)
+        return [], pv.UNCLEAR_NO_MARK, None, False
+    return [], None, None, bool(states)
 
 
 def _option_container(section: FormSection, finder: _Finder) -> tuple[Para, ...]:
@@ -405,7 +419,12 @@ def _inline(text: str, anchor: FormAnchor, *, need_colon: bool) -> str:
     colon = rest.lstrip()[:1] in tuple(_COLON) or squeeze(anchor.label)[-1:] in tuple(_COLON)
     if need_colon and not colon:
         return ""
-    return pv.scrub_guidance(rest.lstrip().lstrip(_COLON).strip())
+    # 공백을 먼저 하나로 줄인다 — 안내 글 정규식은 긴 공백 덩어리에서 제곱 시간이 된다
+    flat = " ".join(rest.lstrip().lstrip(_COLON).split())
+    value = pv.scrub_guidance(flat)
+    if not value and not is_blank(flat) and pv.is_blank_text(flat):
+        return flat  # "없음"·"0" 은 안내 글이 아니라 값이다(다른 칸의 규칙과 같게)
+    return value
 
 
 def _own_lines(paras: Iterable[Para], *, split: bool = True) -> list[str]:
@@ -627,13 +646,15 @@ def raw_read(spec: FormSpec, layout: Layout, baseline: RawRead | None = None) ->
         return out
 
     def choice(section: FormSection, lines: Sequence[str], located: bool) -> None:
-        picked, code, seen = _read_choice(section, lines)
+        picked, code, check, seen = _read_choice(section, lines)
         if not (located or seen):
             return
         found.add(section.key)
         choices[section.key] = picked
         if code is not None:
             unclear[section.key] = code
+        if check is not None:
+            caution[section.key] = check
 
     # 2) 값 읽기
     value_cells: dict[str, Cell] = {}
@@ -883,6 +904,17 @@ def finish(spec: FormSpec, raw: RawRead, baseline: RawRead | None = None) -> Rep
 
 
 # ── 격리 자식 ↔ 부모 ───────────────────────────────────────
+def _printable_value(value: Any, depth: int = 0) -> Any:
+    """값 속 글자에서 제어 문자를 뺀다(목록·행 안쪽까지) — 자식 출력이 그대로 저장되지 않게."""
+    if isinstance(value, str):
+        return _printable(value)
+    if depth < 4 and isinstance(value, list):
+        return [_printable_value(v, depth + 1) for v in value]
+    if depth < 4 and isinstance(value, Mapping):
+        return {_printable(str(k)): _printable_value(v, depth + 1) for k, v in value.items()}
+    return value
+
+
 def raw_dump(raw: RawRead) -> dict[str, Any]:
     """`RawRead` → JSON 으로 옮길 모양 (빈 양식을 읽은 것을 자식에 다시 넘길 때)."""
     return {
@@ -946,7 +978,9 @@ def checked(spec: FormSpec, data: object) -> ReportRead:
     given = data.get("values")
     known = {s.key: s for s in spec.sections if s.kind != "blank"}
     raw_values = (
-        {k: v for k, v in given.items() if k in known} if isinstance(given, Mapping) else {}
+        {k: _printable_value(v) for k, v in given.items() if k in known}
+        if isinstance(given, Mapping)
+        else {}
     )
     values, bad = pv.normalize_lenient(spec, raw_values)
 
@@ -989,8 +1023,15 @@ def checked(spec: FormSpec, data: object) -> ReportRead:
 
 
 # ── 결과 알림 ──────────────────────────────────────────────
+def value_mark(value: object) -> str:
+    """값의 지문(글이 아니다) — '올린 뒤 고친 칸'인지 견줄 때만 쓴다."""
+    text = json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+
 def summary(read: ReportRead) -> dict[str, Any]:
-    """작업 문서 meta 에 남길 읽은 결과 — 항목 key 와 사유 코드만(글 없음)."""
+    """작업 문서 meta 에 남길 읽은 결과 — 항목 key 와 사유 코드만(글 없음). 확인할 칸은 올린 값의
+    지문을 함께 둔다(그 칸을 고쳐 저장하면 알림을 거둔다)."""
     return {
         "file": ORIGINAL_FILE,
         "layout": read.layout,
@@ -998,6 +1039,7 @@ def summary(read: ReportRead) -> dict[str, Any]:
         "not_found": list(read.not_found),
         "unclear": dict(read.unclear),
         "caution": dict(read.caution),
+        "caution_marks": {k: value_mark(read.values.get(k)) for k in read.caution},
         "too_long": list(read.too_long),
         "file_phase": read.file_phase,
         "truncated": read.truncated,
@@ -1015,9 +1057,15 @@ def phase_notice(chosen: str, in_file: str | None) -> str | None:
     )
 
 
-def upload_view(spec: FormSpec, found: Mapping[str, Any], chosen: str = "") -> dict[str, Any]:
-    """화면에 보일 읽은 결과 — 읽은 칸·못 읽은 칸(사유)·길어서 비운 칸. `found` 는 `summary` 모양
-    (meta 에서 읽은 것도 받는다 — 모르는 key·꼴은 버린다)."""
+def upload_view(
+    spec: FormSpec,
+    found: Mapping[str, Any],
+    chosen: str = "",
+    values: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """화면에 보일 읽은 결과 — 읽은 칸·못 읽은 칸(사유)·길어서 비운 칸·확인할 칸. `found` 는
+    `summary` 모양(meta 에서 읽은 것도 받는다 — 모르는 key·꼴은 버린다). `values`(문서의 지금 값)를
+    주면 올린 뒤 **고친 칸**은 확인할 칸에서 뺀다(사용자가 이미 보고 고쳤다)."""
 
     def items(keys: object) -> list[dict[str, str]]:
         out = []
@@ -1041,6 +1089,9 @@ def upload_view(spec: FormSpec, found: Mapping[str, Any], chosen: str = "") -> d
     ]
     not_read.sort(key=lambda it: order.index(it["key"]))
     check = coded("caution", CAUTION_LABELS, CAUTION_LABELS[CAUTION_MIXED])
+    marks = found.get("caution_marks")
+    if values is not None and isinstance(marks, Mapping):
+        check = [it for it in check if marks.get(it["key"]) == value_mark(values.get(it["key"]))]
     check.sort(key=lambda it: order.index(it["key"]))
     read, too_long = items(found.get("read")), items(found.get("too_long"))
     in_file = found.get("file_phase")

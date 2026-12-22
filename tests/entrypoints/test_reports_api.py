@@ -500,3 +500,69 @@ async def test_mixed_text_is_shown_as_a_cell_to_check(tmp_path):
             }
         ]
         assert r.json()["doc"]["content"]["values"]["dissemination"]  # 값은 그대로 둔다
+
+
+# ── 재검토 반영 ────────────────────────────────────────────
+async def test_too_many_uploads_at_once_is_a_503_not_a_pile_up(tmp_path, monkeypatch):
+    """격리 자식 동시 실행 상한 — 차례가 상한 시간 안에 오지 않으면 503 (문서는 만들지 않는다)."""
+    import asyncio
+
+    from rra.adapters.parsing import report_hwpx as adapter
+    from rra.adapters.sources._sandbox import ParseRejected
+
+    async def slow(fd, fmt, limits):
+        await asyncio.sleep(0.4)
+        raise ParseRejected("NotHwpx")
+
+    monkeypatch.setattr(adapter, "run_parser", slow)
+    app = app_with(tmp_path, reports_yaml="enabled: true\nmax_parallel: 1\nqueue_wait_sec: 0.05\n")
+    async with client_for(app) as c:
+        h = await staff(c)
+        pid = await project(c, h)
+        first, second = await asyncio.gather(upload(c, h, pid), upload(c, h, pid))
+        assert sorted([first.status_code, second.status_code]) == [422, 503]
+        late = first if first.status_code == 503 else second
+        assert late.json()["detail"] == "지금 올리는 파일이 많습니다. 잠시 뒤 다시 올려 주십시오."
+        docs = (await c.get(f"/v1/projects/{pid}", headers=h)).json()["project"]["documents"]
+        assert docs == []
+
+
+async def test_a_cell_to_check_goes_away_once_it_is_edited_and_saved(tmp_path):
+    app = app_with(tmp_path, original=True)
+    label = SPEC.section("utilization_record").anchor.label
+    async with client_for(app) as c:
+        h = await staff(c)
+        pid = await project(c, h)
+        made = await c.post(
+            f"/v1/projects/{pid}/docs",
+            json={
+                "kind": "report",
+                "form_id": "bylaw_annex06",
+                "content": {"values": REPORT_VALUES, "report_phase": "final"},
+            },
+            headers=h,
+        )
+        down = await c.get(f"/v1/docs/{made.json()['doc']['id']}/hwpx", headers=h)
+        r = await upload(c, h, pid, edit_text(down.content, label, "둘째. 지어낸 다른 머리글"))
+        doc = r.json()["doc"]
+        url = f"/v1/reports/{doc['id']}/upload"
+        assert (await c.get(url, headers=h)).json()["upload"]["counts"]["check"] == 1
+        values = {**doc["content"]["values"], "goal": ["다른 칸만 고쳤다."]}
+        saved = await c.put(
+            f"/v1/docs/{doc['id']}",
+            json={"base_version": 1, "content": {**doc["content"], "values": values}},
+            headers=h,
+        )
+        assert saved.status_code == 200
+        assert (await c.get(url, headers=h)).json()["upload"]["counts"][
+            "check"
+        ] == 1  # 그 칸은 그대로다
+        values = {**values, "dissemination": REPORT_VALUES["dissemination"]}
+        saved = await c.put(
+            f"/v1/docs/{doc['id']}",
+            json={"base_version": 2, "content": {**doc["content"], "values": values}},
+            headers=h,
+        )
+        assert saved.status_code == 200
+        seen = (await c.get(url, headers=h)).json()["upload"]
+        assert seen["check"] == [] and seen["counts"]["check"] == 0
