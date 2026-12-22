@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import tempfile
@@ -91,7 +92,8 @@ class SandboxReportReader:
                 raise ReportUnreadable("unreadable") from None
         if not isinstance(out, dict) or not isinstance(out.get("paras"), list):
             raise ReportUnreadable("unreadable")
-        return rules.raw_read(self.spec, rules.layout_from(out))
+        # 칸 찾기는 순수 계산이지만 큰 파일에서는 수백 ms 가 걸린다 — 이벤트 루프 밖에서
+        return await asyncio.to_thread(lambda: rules.raw_read(self.spec, rules.layout_from(out)))
 
     async def _baseline(self) -> RawRead | None:
         """빈 양식을 읽은 것 — 원본이 없거나 읽지 못하면 None(안내 글을 거르지 않는다)."""
@@ -118,4 +120,5 @@ class SandboxReportReader:
 
     async def read(self, data: bytes) -> ReportRead:
         raw = await self._raw(data)
-        return rules.finish(self.spec, raw, await self._baseline())
+        base = await self._baseline()
+        return await asyncio.to_thread(rules.finish, self.spec, raw, base)

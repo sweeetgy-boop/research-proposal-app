@@ -202,7 +202,7 @@ def _cell_lines(cell: Cell, depth: int = 0) -> list[str]:
 def _span(text: str, label: str, start: int = 0) -> tuple[int, int] | None:
     """text 에서 label(공백 무시)의 [i, j) — start 번째 글자부터."""
     want = squeeze(label)
-    if not want:
+    if not want or want not in squeeze(text):  # 없는 줄은 글자마다 보지 않고 넘어간다
         return None
     index = [k for k in range(start, len(text)) if not text[k].isspace()]
     have = "".join(text[k] for k in index).translate(_DOTS)
@@ -212,17 +212,19 @@ def _span(text: str, label: str, start: int = 0) -> tuple[int, int] | None:
     return index[pos], index[pos + len(want) - 1] + 1
 
 
-def _tier(text: str, want: str) -> int:
-    """머리글 맞춤 정도 — 3 같음 · 2 앞머리 · 1 들어 있음 · 0 없음 (글머리표는 떼고도 본다)."""
-    have = squeeze(text)
+def _tier_of(have: str, bare: str, want: str) -> int:
     if not have or not want:
         return 0
-    bare = squeeze(_BULLET.sub("", text))
     if want in (have, bare):
         return 3
     if have.startswith(want) or bare.startswith(want):
         return 2
     return 1 if want in have else 0
+
+
+def _tier(text: str, want: str) -> int:
+    """머리글 맞춤 정도 — 3 같음 · 2 앞머리 · 1 들어 있음 · 0 없음 (글머리표는 떼고도 본다)."""
+    return _tier_of(squeeze(text), squeeze(_BULLET.sub("", text)), want)
 
 
 class _Finder:
@@ -232,15 +234,17 @@ class _Finder:
     def __init__(self, refs: list[_Ref]):
         self.refs = refs
         self.cursor = -1
+        # 단락마다 견줄 글(공백 뺀 것, 글머리표까지 뗀 것)을 한 번만 만든다
+        self.keys = [(squeeze(r.para.text), squeeze(_BULLET.sub("", r.para.text))) for r in refs]
 
     def find(self, anchor: FormAnchor, *, in_cell: bool) -> _Ref | None:
         want = squeeze(anchor.label)
         best = 0
         hits: list[_Ref] = []
-        for ref in self.refs:
+        for ref, (have, bare) in zip(self.refs, self.keys, strict=True):
             if in_cell and (ref.cell is None or ref.table is None):
                 continue
-            tier = _tier(ref.para.text, want)
+            tier = _tier_of(have, bare, want)
             if tier > best:
                 best, hits = tier, [ref]
             elif tier and tier == best:
@@ -452,16 +456,22 @@ def _outline_cells(spec: FormSpec, refs: list[_Ref]) -> dict[str, Cell]:
         squeeze(s.title): s.key for s in spec.sections if s.kind in ("text", "paragraphs", "choice")
     }
     out: dict[str, Cell] = {}
-    widths: dict[int, int] = {}
+    seen: dict[
+        int, dict[int, Cell] | None
+    ] = {}  # 표 → {행: 오른쪽(1열) 칸}, 두 칸짜리가 아니면 None
     for ref in refs:
         cell, table = ref.cell, ref.table
         if cell is None or table is None or ref.index or cell.col or cell.col_span != 1:
             continue
-        if widths.setdefault(id(table), _width(table)) != 2:
+        if id(table) not in seen:
+            two = _width(table) == 2
+            seen[id(table)] = {c.row: c for c in table.cells if c.col == 1} if two else None
+        right = seen[id(table)]
+        value = right.get(cell.row) if right is not None else None
+        if value is None:
             continue
         key = by_title.get(squeeze("\n".join(_cell_lines(cell))))
-        value = _cell_at(table, cell.row, 1)
-        if key is not None and key not in out and value is not None and value is not cell:
+        if key is not None and key not in out:
             out[key] = value
     return out
 
