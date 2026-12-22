@@ -8,7 +8,9 @@
 from __future__ import annotations
 
 import importlib.util
+import itertools
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -70,6 +72,8 @@ gi = _load()
         ("12345+test_user@users.noreply.github.com", "author", "not_noreply"),
         ("+test-user@users.noreply.github.com", "author", "not_noreply"),
         ("12345+@users.noreply.github.com", "author", "not_noreply"),
+        ("\u0661\u0662\u0663+test-user@users.noreply.github.com", "author", "not_noreply"),
+        ("\uff11\uff12+test-user@users.noreply.github.com", "committer", "not_noreply"),
         ("test-user@usersXnoreply.github.com", "author", "not_noreply"),
         ("test-user@USERS.NOREPLY.GITHUB.COM", "author", "not_noreply"),
         (GOOD + "\n", "author", "not_noreply"),
@@ -121,27 +125,55 @@ def test_new_commit_args_scopes_to_the_pushed_remote():
     zero, new, old = "0" * 40, "1" * 40, "2" * 40
     args = gi.new_commit_args
     # 브랜치 지우기
-    assert args(zero, old, "origin", ["origin"], have_remote_sha=True) is None
+    assert args(zero, old, ["origin"], have_remote_sha=True) is None
     # 새 브랜치 — 그 원격에 이미 있는 이력을 뺀다
-    assert args(new, zero, "origin", ["origin"], have_remote_sha=False) == [
-        new,
-        "--not",
-        "--remotes=origin",
-    ]
+    assert args(new, zero, ["origin"], have_remote_sha=False) == [new, "--not", "--remotes=origin"]
     # 있는 브랜치 — 원격 끝 커밋을 알면 그것도 뺀다
-    assert args(new, old, "origin", ["origin", "fork"], have_remote_sha=True) == [
+    assert args(new, old, ["origin"], have_remote_sha=True) == [
         new,
         "--not",
         "--remotes=origin",
         old,
     ]
-    assert args(new, old, "origin", ["origin"], have_remote_sha=False)[-1] == "--remotes=origin"
-    # 원격을 주소로 준 push — 모든 원격의 추적 브랜치를 뺀다
-    assert args(new, zero, "/somewhere/else.git", ["origin"], have_remote_sha=False) == [
+    assert args(new, old, ["origin"], have_remote_sha=False)[-1] == "--remotes=origin"
+    # 어느 원격인지 모르는 push — 모든 원격의 추적 브랜치를 뺀다
+    assert args(new, zero, [], have_remote_sha=False) == [new, "--not", "--remotes"]
+    # 주소가 두 원격과 같으면 둘 다
+    assert args(new, zero, ["a", "b"], have_remote_sha=False) == [
         new,
         "--not",
-        "--remotes",
+        "--remotes=a",
+        "--remotes=b",
     ]
+
+
+def test_push_scope_narrows_a_url_to_the_remote_with_that_url():
+    urls = {"origin": ["/srv/origin.git"], "fork": ["/srv/fork.git", "/srv/fork-push.git"]}
+    assert gi.push_scope("origin", ["origin", "fork"], {}) == ["origin"]
+    assert gi.push_scope("/srv/origin.git", ["origin", "fork"], urls) == ["origin"]
+    assert gi.push_scope("/srv/fork-push.git", ["origin", "fork"], urls) == ["fork"]
+    assert gi.push_scope("/srv/unknown.git", ["origin", "fork"], urls) == []
+    assert gi.push_scope("/srv/origin.git", ["origin"], {}) == []
+
+
+def test_parse_log_records_is_strict():
+    a, b = "a" * 40, "b" * 64
+    parse = gi.parse_log_records
+    assert parse("") == []
+    assert parse(f"{a}\0{GOOD}\0{GOOD}\0{b}\0\0{WEB}\0") == [(a, GOOD, GOOD), (b, "", WEB)]
+    # 메일 안의 줄 바꿈 비슷한 글자·구분 글자는 칸을 가르지 못한다
+    odd = f"{GOOD}\x1f{GOOD}\r{a}\x1f{GOOD}\u2028x\x0cy\x1ez\n"
+    assert parse(f"{a}\0{odd}\0{GOOD}\0") == [(a, odd, GOOD)]
+    for broken in (
+        f"{a}\0{GOOD}\0{GOOD}",  # 끝 NUL 없음
+        f"{a}\0{GOOD}\0",  # 칸 둘
+        f"{a}\0{GOOD}\0{GOOD}\0{a}\0",  # 남는 칸
+        f"gpg: Signature made\n{a}\0{GOOD}\0{GOOD}\0",  # 해시 앞에 다른 글
+        f"{'A' * 40}\0{GOOD}\0{GOOD}\0",  # 해시 꼴이 아님
+        f"{'a' * 39}\0{GOOD}\0{GOOD}\0",
+    ):
+        with pytest.raises(ValueError, match="git log 출력"):
+            parse(broken)
 
 
 # ── 임시 저장소 ──────────────────────────────────────────────────────────────
@@ -558,11 +590,113 @@ def test_range_fails_closed_on_unknown_refs(box: Sandbox):
     assert box.checker("range", "0" * 40, "HEAD").returncode == 2
 
 
-def test_range_ignores_show_signature_setting(box: Sandbox):
-    box.git(box.clone, "config", "log.showSignature", "true")
+@pytest.mark.parametrize("sep", ["\r", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"])
+def test_separator_characters_inside_an_email_do_not_fool_the_parser(box: Sandbox, sep):
+    """메일에 줄 바꿈 비슷한 글자·구분 글자를 넣어 허용 꼴 커밋 둘로 보이게 하는 재현 — 거절."""
     base = box.git(box.clone, "rev-parse", "HEAD")
-    head = box.commit(box.clone, GOOD)
-    assert box.checker("range", base, head).returncode == 0
+    forged = f"{GOOD}\x1f{GOOD}{sep}{'a' * 40}\x1f{GOOD}"
+    head = box.commit(box.clone, forged, GOOD)
+    raw = subprocess.run(  # noqa: S603 — 바이트 그대로(text 모드는 \r 을 줄 바꿈으로 바꾼다)
+        ["git", "log", "-1", "--format=%ae"],  # noqa: S607
+        cwd=box.clone,
+        env=box.env,
+        capture_output=True,
+        check=True,
+    ).stdout
+    assert sep.encode() in raw, "git 이 글자를 지웠다 — 재현이 안 된다"
+    done = box.checker("range", base, head)
+    assert done.returncode == 1, done.stderr
+    assert f"  {head[:7]} 작성자 메일: GitHub noreply 가 아님" in done.stderr
+    assert "새 커밋 1개 중 1개" in done.stderr
+    done = box.push("origin", "main")
+    assert done.returncode != 0
+    assert box.remote_sha("refs/heads/main") == base
+
+
+def test_replace_refs_are_ignored(box: Sandbox):
+    """replace ref 로 어긋난 커밋을 허용 꼴 커밋으로 바꿔 보이게 해도 원래 커밋을 본다."""
+    base = box.git(box.clone, "rev-parse", "HEAD")
+    bad = box.commit(box.clone, OTHER)
+    tree = box.git(box.clone, "rev-parse", f"{bad}^{{tree}}")
+    twin = box.git(box.clone, "commit-tree", tree, "-p", base, "-m", "twin", ident=(GOOD, GOOD))
+    box.git(box.clone, "replace", bad, twin)
+    assert box.git(box.clone, "log", "-1", "--format=%ae", bad) == GOOD  # 바꿔치기가 걸려 있다
+    done = box.checker("range", base, bad)
+    assert done.returncode == 1
+    assert bad[:7] in done.stderr
+    assert box.push("origin", "main").returncode != 0
+
+
+def test_long_lists_are_cut_at_twenty_lines(box: Sandbox):
+    base = box.git(box.clone, "rev-parse", "HEAD")
+    for _ in range(11):  # 커밋마다 두 칸 — 22줄
+        head = box.commit(box.clone, OTHER)
+    done = box.checker("range", base, head)
+    assert done.returncode == 1
+    assert "새 커밋 11개 중 11개" in done.stderr
+    assert len(re.findall(r"^  [0-9a-f]{7} \S+ 메일: ", done.stderr, flags=re.M)) == 20
+    assert "  … 외 2건" in done.stderr
+    done = box.checker("range", base, f"{head}~1")
+    assert len(re.findall(r"^  [0-9a-f]{7} \S+ 메일: ", done.stderr, flags=re.M)) == 20
+    assert "… 외" not in done.stderr  # 꼭 20줄이면 자르지 않는다
+
+
+def test_fetch_hint_comes_first_on_push_only(box: Sandbox):
+    """추적 브랜치가 낡았을 때를 위해 push 거절 안내는 fetch 부터 권한다. CI 출력에는 없다."""
+    base = box.git(box.clone, "rev-parse", "HEAD")
+    bad = box.commit(box.clone, OTHER)
+    done = box.push("origin", "main")
+    lines = [line for line in done.stderr.splitlines() if line.startswith(("먼저", "고치는 법"))]
+    assert len(lines) == 2
+    assert lines[0].startswith("먼저 `git fetch origin` 뒤 다시 push 해 보십시오")
+    assert "원격에 이미 있는 옛 커밋이 걸린 것일 수 있습니다" in lines[0]
+    assert lines[1].startswith("고치는 법: ")
+    done = box.checker("range", base, bad)
+    assert "git fetch" not in done.stderr and "고치는 법: " in done.stderr
+
+
+def test_stale_tracking_ref_is_cured_by_fetch(box: Sandbox):
+    """원격에는 있지만 이 클론이 모르는 옛 커밋 — fetch 전에는 걸리고, 안내대로 fetch 하면 통과."""
+    old_bad = box.plant("main", OTHER, WEB)
+    box.git(box.clone, "fetch", "-q", "origin")
+    stale = box.git(box.clone, "rev-parse", "origin/main~1")
+    box.git(box.clone, "update-ref", "refs/remotes/origin/main", stale)  # 낡은 추적 브랜치
+    box.git(box.clone, "checkout", "-q", "-b", "feat/stale", old_bad)
+    box.commit(box.clone, GOOD)
+    done = box.push("origin", "feat/stale")
+    assert done.returncode != 0
+    assert old_bad[:7] in done.stderr and "먼저 `git fetch origin`" in done.stderr
+    box.git(box.clone, "fetch", "-q", "origin")
+    assert box.push("origin", "feat/stale").returncode == 0
+
+
+def test_push_by_url_is_narrowed_to_the_remote_with_that_url(box: Sandbox):
+    """주소가 origin 의 주소면 origin 의 이력만 기존 이력 — 다른 원격에만 있는 커밋은 새 커밋."""
+    fork = box.tmp / "fork.git"
+    box.git(box.tmp, "init", "-q", "--bare", "-b", "main", str(fork))
+    box.git(box.other, "checkout", "-q", "-B", "side", "origin/main")
+    only_on_fork = box.commit(box.other, OTHER)
+    box.git(box.other, "push", "-q", str(fork), "side")
+    box.git(box.clone, "remote", "add", "fork", str(fork))
+    box.git(box.clone, "fetch", "-q", "fork")
+    box.git(box.clone, "checkout", "-q", "-b", "from-fork", "fork/side")
+    box.commit(box.clone, GOOD)
+
+    done = box.push(str(box.origin), "HEAD:refs/heads/from-fork")
+    assert done.returncode != 0
+    assert only_on_fork[:7] in done.stderr
+    assert "먼저 `git fetch origin`" in done.stderr
+    assert str(box.origin) not in done.stderr.split("error:")[0]  # 주소는 안내에 찍지 않는다
+
+    # 어느 원격의 주소도 아니면 모든 원격의 추적 브랜치를 기존 이력으로 본다(ADR 0109)
+    third = box.tmp / "third.git"
+    box.git(box.tmp, "init", "-q", "--bare", "-b", "main", str(third))
+    done = box.push(str(third), "HEAD:refs/heads/from-fork")
+    assert done.returncode == 0, done.stderr
+    bad = box.commit(box.clone, OTHER)
+    done = box.push(str(third), "HEAD:refs/heads/from-fork")
+    assert done.returncode != 0 and bad[:7] in done.stderr
+    assert "먼저 `git fetch <원격>`" in done.stderr
 
 
 # ── 지금 쓰일 신원 (current) ─────────────────────────────────────────────────
@@ -590,6 +724,9 @@ printf '%s\\n' "$*" >> "$FAKE_LOG"
 case "${FAKE_GH_MODE:-ok}" in
   ok) echo "12345 test-user" ;;
   odd) echo "null null" ;;
+  badlogin) echo "12345 test_user!" ;;
+  spaced) echo "12345 test user" ;;
+  noid) echo "test-user" ;;
   *) echo "gh: not logged in" >&2; exit 1 ;;
 esac
 """
@@ -674,11 +811,22 @@ def test_new_worktree_stops_if_it_already_exists(box: Sandbox, wt):
     assert not (box.tmp / "fake.log").exists()  # gh 도 부르지 않았다
 
 
-@pytest.mark.parametrize("mode", ["fail", "odd"])
-def test_new_worktree_stops_without_guessing_when_gh_fails(box: Sandbox, wt, mode):
+@pytest.mark.parametrize(
+    ("mode", "message"),
+    [
+        ("fail", "gh 로 GitHub 계정을 읽지 못했습니다"),
+        ("odd", "계정 번호를 알아보지 못했습니다"),
+        ("noid", "계정 번호를 알아보지 못했습니다"),
+        ("badlogin", "계정 이름을 알아보지 못했습니다"),
+        ("spaced", "계정 이름을 알아보지 못했습니다"),
+    ],
+)
+def test_new_worktree_stops_without_guessing_when_gh_fails(box: Sandbox, wt, mode, message):
     done = wt("lane-a", "feat/lane-a", env={"FAKE_GH_MODE": mode})
     assert done.returncode == 1
+    assert message in done.stderr
     assert "추측해서 넣지 않습니다" in done.stderr or "신원을 넣지 않고 멈춥니다" in done.stderr
+    assert "worktree 는 만들어졌습니다" not in done.stderr
     assert not (box.tmp / "dev" / "wt" / "lane-a").exists()
     assert _config(box, "user.email") == ""
     assert _config(box, "user.name") == ""
@@ -787,6 +935,93 @@ def test_new_worktree_unknown_base_leaves_nothing(box: Sandbox, wt):
     assert _config(box, "user.email") == ""
 
 
+def test_new_worktree_stops_when_fetch_fails(box: Sandbox, wt):
+    """fetch 가 실패하면 낡은 origin/main 에서 만들지 않고 멈춘다."""
+    box.git(box.clone, "remote", "set-url", "origin", str(box.tmp / "gone.git"))
+    done = wt("lane-h", "feat/lane-h")
+    assert done.returncode == 1
+    assert "git fetch origin 이 실패했습니다" in done.stderr
+    assert not (box.tmp / "dev" / "wt" / "lane-h").exists()
+    assert (
+        box.run(box.clone, "git", "show-ref", "--verify", "refs/heads/feat/lane-h").returncode != 0
+    )
+    assert _config(box, "user.email") == ""
+    assert _config(box, "core.hooksPath") == ""
+
+
+@pytest.mark.parametrize("value", ["wt", "./wt", "../wt", "~/wt"])
+def test_new_worktree_rejects_relative_wt_dir(box: Sandbox, wt, value):
+    done = wt("lane-i", "feat/lane-i", env={"RRA_WT_DIR": value})
+    assert done.returncode == 1
+    assert "RRA_WT_DIR 는 절대 경로만" in done.stderr
+    assert box.git(box.clone, "worktree", "list").count("\n") == 0
+    assert not (box.clone / "wt").exists() and not (box.tmp / "dev" / "wt").exists()
+    assert _config(box, "user.email") == ""
+    assert not (box.tmp / "fake.log").exists()
+
+
+def test_new_worktree_says_what_is_left_when_a_late_step_fails(box: Sandbox, wt):
+    """worktree 를 만든 뒤 단계가 실패하면 만들어진 자리와 남은 단계를 알린다(지우지 않는다)."""
+    _install(box, "uv", "#!/usr/bin/env bash\nexit 7\n")
+    _install(box, "npm", FAKE_TOOL)
+    done = wt("lane-j", "feat/lane-j", "--venv", "--web")
+    assert done.returncode != 0
+    path = box.tmp / "dev" / "wt" / "lane-j"
+    assert path.is_dir()
+    last = done.stderr.strip().splitlines()[-1]
+    assert last.startswith(
+        f"new_worktree: worktree 는 만들어졌습니다 — {path}. 남은 단계: --venv 설치, --web 설치"
+    )
+    assert (
+        _config(box, "user.email") == GOOD and _config(box, "core.hooksPath") == "tools/git-hooks"
+    )
+
+    # 신원 확인에서 걸리면(환경변수가 설정을 덮음) 확인부터 남는다
+    done = wt("lane-k", "feat/lane-k", "--web", env={"GIT_COMMITTER_EMAIL": OTHER})
+    assert done.returncode == 1
+    last = done.stderr.strip().splitlines()[-1]
+    path = box.tmp / "dev" / "wt" / "lane-k"
+    assert last.startswith(
+        f"new_worktree: worktree 는 만들어졌습니다 — {path}. 남은 단계: 신원 확인, --web 설치"
+    )
+    assert_no_email(done.stdout + done.stderr)
+
+    # 만들기 전에 멈추면 그 줄은 없다
+    done = wt("lane-k", "feat/again")
+    assert done.returncode == 1 and "worktree 는 만들어졌습니다" not in done.stderr
+
+
+def test_new_worktree_reports_worktrees_without_the_hook_folder(box: Sandbox, wt):
+    """훅 폴더가 없는 worktree(옛 브랜치)에서는 훅이 하나도 돌지 않는다 — 끝에 알린다."""
+    done = wt("lane-l", "feat/lane-l")
+    assert done.returncode == 0 and "tools/git-hooks 가 없는 worktree" not in done.stderr
+
+    box.git(box.clone, "checkout", "-q", "-b", "old")
+    box.git(box.clone, "rm", "-q", "-r", "tools/git-hooks")
+    box.git(box.clone, "commit", "-q", "-m", "before hooks", ident=(GOOD, GOOD))
+    box.git(box.clone, "push", "-q", "origin", "old")
+    box.git(box.clone, "checkout", "-q", "main")
+    done = wt("lane-m", "feat/lane-m", "origin/old")
+    assert done.returncode == 0, done.stderr
+    old_path = box.tmp / "dev" / "wt" / "lane-m"
+    warning = done.stderr[done.stderr.index("주의: tools/git-hooks 가 없는 worktree") :]
+    assert "push 전 검사도, .git/hooks 에 깔린 pre-commit 이어 부르기도 돌지 않습니다" in warning
+    listed = [line.strip() for line in warning.splitlines()[1:]]
+    assert [Path(item).resolve() for item in listed] == [old_path.resolve()]
+    assert done.stdout.strip().splitlines()[-1].startswith("커밋 신원 확인 — ")
+
+    # 실제로 그 worktree 에서는 .git/hooks 의 pre-commit 도, push 전 검사도 돌지 않는다
+    hook = box.clone / ".git" / "hooks" / "pre-commit"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text(f'#!/usr/bin/env bash\necho ran >> "{box.tmp}/pc.log"\n', encoding="utf-8")
+    hook.chmod(0o755)
+    box.commit(old_path, OTHER)
+    assert not (box.tmp / "pc.log").exists()
+    assert box.push("origin", "feat/lane-m", cwd=old_path).returncode == 0  # CI 가 마지막 방어
+    box.commit(box.tmp / "dev" / "wt" / "lane-l", GOOD)
+    assert (box.tmp / "pc.log").read_text(encoding="utf-8") == "ran\n"
+
+
 # ── 저장소 파일 ──────────────────────────────────────────────────────────────
 @pytest.mark.parametrize("path", [HOOK, PRE_COMMIT, SCRIPT])
 def test_scripts_are_executable_and_parse(path: Path):
@@ -864,6 +1099,88 @@ def test_ci_job_is_part_of_a_required_check():
     assert 'test "${{ needs.commit-identity.result }}" = "success"' in run
     for name in backend["needs"]:
         assert f'test "${{{{ needs.{name}.result }}}}" = "success"' in run, name
+
+
+GHA_SHELL = ("--noprofile", "--norc", "-eo", "pipefail")  # GitHub Actions 의 기본 bash 실행 방식
+RESULTS = ("success", "failure", "cancelled", "skipped")
+
+
+def _run_step(script: str, tmp: Path, *, cwd: Path | None = None, env=None):
+    assert "${{" not in script, "바꿔 넣지 않은 식이 남았다"
+    path = tmp / "step.sh"
+    path.write_text(script, encoding="utf-8")
+    full = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    full.update(env or {})
+    return subprocess.run(  # noqa: S603
+        [shutil.which("bash"), *GHA_SHELL, str(path)],
+        cwd=cwd or tmp,
+        env=full,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def _fill(script: str, values: dict[str, str]) -> str:
+    return re.sub(r"\$\{\{\s*([^}]+?)\s*\}\}", lambda m: values[m.group(1)], script)
+
+
+def test_backend_gate_passes_only_when_every_needed_job_succeeded(tmp_path: Path):
+    """모음 job backend 의 run 글을 ci.yml 에서 읽어 실제로 돌린다 — 모든 조합(4^n)."""
+    backend = _ci()["jobs"]["backend"]
+    needs = backend["needs"]
+    assert set(needs) == {"backend-unit", "backend-api", "commit-identity"}
+    (step,) = backend["steps"]
+    assert "shell" not in step and "continue-on-error" not in step
+    wrong = []
+    for combo in itertools.product(RESULTS, repeat=len(needs)):
+        values = {f"needs.{name}.result": result for name, result in zip(needs, combo, strict=True)}
+        done = _run_step(_fill(step["run"], values), tmp_path)
+        if (done.returncode == 0) != all(result == "success" for result in combo):
+            wrong.append((combo, done.returncode))
+    assert wrong == []
+
+
+def test_web_gate_passes_only_when_web_jobs_succeeded(tmp_path: Path):
+    """모음 job web 도 같은 함정이 없는지 실제로 돌려 본다(web/ 가 없으면 통과는 종전 그대로)."""
+    (step,) = _ci()["jobs"]["web"]["steps"]
+    wrong = []
+    for has_web in ("true", "false", ""):
+        for check, e2e in itertools.product(RESULTS, repeat=2):
+            values = {
+                "needs.detect.outputs.web": has_web,
+                "needs.web-check.result": check,
+                "needs.web-e2e.result": e2e,
+            }
+            done = _run_step(_fill(step["run"], values), tmp_path)
+            expected = has_web != "true" or (check == "success" and e2e == "success")
+            if (done.returncode == 0) != expected:
+                wrong.append((has_web, check, e2e, done.returncode))
+    assert wrong == []
+
+
+@pytest.mark.skipif(shutil.which("python3") is None, reason="python3 필요")
+def test_ci_check_step_fails_when_the_check_fails(box: Sandbox, tmp_path: Path):
+    """commit-identity 검사 단계의 run 글을 그대로 돌린다 — 검사가 실패하면 단계도 실패해야 한다."""
+    steps = _ci()["jobs"]["commit-identity"]["steps"]
+    step = next(s for s in steps if "git_identity.py" in str(s.get("run", "")))
+    assert "shell" not in step
+    box.git(box.clone, "checkout", "-q", "-b", "pr")
+    base = box.git(box.clone, "rev-parse", "origin/main")
+    good = box.commit(box.clone, GOOD)
+    bad = box.commit(box.clone, OTHER, GOOD)
+
+    def run(head: str, base_ref: str = "main"):
+        env = {**box.env, "BASE_SHA": base, "HEAD_SHA": head, "BASE_REF": base_ref}
+        return _run_step(step["run"], tmp_path, cwd=box.clone, env=env)
+
+    done = run(good)
+    assert done.returncode == 0, done.stderr
+    assert "커밋 신원 검사 통과 — 새 커밋 1개" in done.stdout
+    done = run(bad)
+    assert done.returncode != 0
+    assert f"  {bad[:7]} 작성자 메일: GitHub noreply 가 아님" in done.stderr
+    assert run(good, "no-such-branch").returncode != 0  # 검사하지 못하면 실패
 
 
 def test_ci_runs_this_test_file():

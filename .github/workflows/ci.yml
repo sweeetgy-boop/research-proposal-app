@@ -147,7 +147,9 @@ jobs:
       - name: all backend jobs passed?
         run: |
           echo "backend-unit=${{ needs.backend-unit.result }} backend-api=${{ needs.backend-api.result }} commit-identity=${{ needs.commit-identity.result }}"
-          test "${{ needs.backend-unit.result }}" = "success" && test "${{ needs.backend-api.result }}" = "success"
+          # 판정은 한 줄에 하나 — `A && B` 뒤에 줄이 더 있으면 A 가 실패해도 bash -e 가 멈추지 않는다.
+          test "${{ needs.backend-unit.result }}" = "success"
+          test "${{ needs.backend-api.result }}" = "success"
           test "${{ needs.commit-identity.result }}" = "success"
 
   web-check:

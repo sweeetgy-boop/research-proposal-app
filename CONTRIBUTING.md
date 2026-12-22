@@ -25,18 +25,26 @@
   (`user.name`·`user.email`)에 넣고 훅을 켠다(`git config core.hooksPath tools/git-hooks`). worktree 들은 같은 설정을 쓴다.
   `gh` 가 없거나 로그인이 안 됐으면 멈춘다(추측한 값을 넣지 않는다). 값은 저장소 파일에 적지 않는다.
 - **작업 폴더 만들기**: `tools/new_worktree.sh <이름> <브랜치> [<기준 — 기본 origin/main>] [--venv] [--web]` — `git fetch origin` →
-  `${RRA_WT_DIR:-<클론의 부모>/wt}/<이름>` 에 worktree(이미 있으면 멈춤) → 신원·훅 → 선택 설치 → 끝 줄에 신원 확인 결과.
+  `${RRA_WT_DIR:-<클론의 부모>/wt}/<이름>` 에 worktree(이미 있으면 멈춤, `RRA_WT_DIR` 는 절대 경로만) → 신원·훅 → 선택 설치 →
+  끝 줄에 신원 확인 결과. worktree 를 만든 뒤 단계가 실패하면 만들어진 자리와 남은 단계를 알리고 멈춘다.
   개발용 클론에서만 돌린다(launchd 가 쓰는 운영 폴더에서는 돌리지 않는다).
 - **push 전 훅** `tools/git-hooks/pre-push`: 새로 올라가는 커밋(그 원격에 이미 있는 이력은 빼고)의 작성자·커미터 메일이 허용 꼴이
-  아니면 push 를 거절한다. 어느 커밋·어느 칸인지만 알려 준다. 걸리면 신원을 맞추고 **그 커밋이 든 브랜치를 버리고 새 브랜치에서 다시
+  아니면 push 를 거절한다. 어느 커밋·어느 칸인지만 알려 준다. 걸리면 **먼저 `git fetch <원격>` 뒤 다시 push** 해 본다(추적 브랜치가
+  낡으면 원격에 이미 있는 옛 커밋이 걸린 것일 수 있다). 그래도 걸리면 신원을 맞추고 **그 커밋이 든 브랜치를 버리고 새 브랜치에서 다시
   커밋**한다(이력 고쳐 쓰기·강제 푸시는 하지 않는다). `--no-verify` 로 건너뛰지 않는다. 지금 쓰일 신원은
   `python3 tools/git_identity.py current` 로 미리 볼 수 있다(환경변수 `GIT_AUTHOR_EMAIL`·`GIT_COMMITTER_EMAIL` 이 설정을 덮는다).
 - **CI** job `commit-identity`: PR 이 새로 더하는 커밋만 본다(기존 이력은 보지 않는다). 모음 job `backend` 가 이 job 을 기다리므로
   어긋나면 필수 검사가 실패한다. main 을 merge 해 맞춘 커밋도 새 커밋이다 — 같은 신원으로 만든다.
+- **GitHub 화면의 단추로 커밋을 만들지 않는다**: PR 의 "Update branch"·웹 편집·"Revert" 단추가 만드는 커밋은 계정 설정
+  "Keep my email addresses private" 가 꺼져 있으면 작성자 칸에 계정 메일이 들어가 이 검사에 걸린다. main 을 맞출 때는 로컬에서
+  `git fetch origin && git merge origin/main` 으로 한다.
 - 커미터 칸에 한해 GitHub 가 웹에서 만든 커밋의 주소도 허용한다. `Co-Authored-By` 줄은 검사하지 않는다.
 - `core.hooksPath` 를 켜면 `.git/hooks` 의 훅은 돌지 않는다 — 거기 깔린 `pre-commit`·`pre-push` 는 `tools/git-hooks/` 의 훅이 이어서
   부른다. `pre-commit install` 은 `core.hooksPath` 가 켜져 있으면 거절하므로, 새로 깔 때는 잠깐 끄고(`git config --unset
   core.hooksPath`) 깐 뒤 다시 켠다.
+- **`tools/git-hooks/` 가 없는 worktree(이 훅이 들어오기 전에 갈라진 브랜치)에서는 훅이 하나도 돌지 않는다** — 설정은 클론 공통인데
+  가리키는 폴더가 그 worktree 에 없기 때문이다. push 전 검사도, `.git/hooks` 의 `pre-commit`(gitleaks 등) 이어 부르기도 돌지 않는다.
+  main 을 merge 하면 생긴다. `tools/new_worktree.sh` 가 그런 worktree 를 끝에 알려 준다(CI 의 신원 검사·gitleaks 는 그대로 돈다).
 
 ## 동료 PC 준비 (백엔드 없이 프론트엔드만 개발할 때)
 ```bash
