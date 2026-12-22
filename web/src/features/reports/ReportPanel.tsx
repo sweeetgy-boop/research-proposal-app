@@ -13,11 +13,13 @@ import { Textarea } from "@/components/ui/textarea";
 import { SkeletonBlock } from "@/components/ui/skeleton";
 import { useAiCall } from "@/lib/useAiCall";
 import {
+  CANCELLED,
   countsLine,
   createReport,
   EMPTY_REPORT,
   hasAnyValue,
   hasContent,
+  LATE_REFRESH_MS,
   MAX_UPLOAD_BYTES,
   PHASES,
   reuploadReport,
@@ -25,6 +27,7 @@ import {
   saveValues,
   textsFrom,
   TOO_BIG,
+  uploadChecks,
   uploadMarks,
   uploadReport,
   useReport,
@@ -61,12 +64,14 @@ function ItemList({ title, items }: { title: string; items: UploadItem[] }) {
 /** 올린 파일을 읽은 결과 — 건수 한 줄 + (펼치면) 칸별 목록 */
 function UploadResult({ view, open: initial }: { view: UploadView; open: boolean }) {
   const [open, setOpen] = React.useState(initial);
-  const some = view.not_read.length + view.too_long.length + view.read.length > 0;
+  const check = view.check ?? [];
+  const some = view.not_read.length + view.too_long.length + view.read.length + check.length > 0;
   return (
     <div role="status" data-testid="report-upload-result" className="space-y-1.5 rounded-lg bg-muted/50 p-2.5">
       <p className="text-sm">
         <span className="font-medium">올린 한글 파일</span> — {countsLine(view.counts)}
       </p>
+      {view.guide_notice && <p className="text-xs font-medium">{view.guide_notice}</p>}
       {view.phase_notice && <p className="text-xs text-muted-foreground">{view.phase_notice}</p>}
       {view.truncated && <p className="text-xs text-muted-foreground">파일의 글이 길어 뒷부분은 읽지 않았습니다.</p>}
       {some && (
@@ -76,6 +81,7 @@ function UploadResult({ view, open: initial }: { view: UploadView; open: boolean
       )}
       {open && (
         <div className="space-y-1.5">
+          <ItemList title="확인할 칸" items={check} />
           <ItemList title="못 읽은 칸" items={view.not_read} />
           <ItemList title="길어서 비운 칸" items={view.too_long} />
           <ItemList title="읽은 칸" items={view.read} />
@@ -97,6 +103,17 @@ function useUpload<A>(send: (args: A, signal: AbortSignal) => Promise<void>) {
     await call.run(args);
   };
   return { start, cancel: call.cancel, pending: call.pending, error: call.error, cancelled: call.cancelled, local, clear: () => setLocal(null) };
+}
+
+/** 취소 뒤 목록 다시 부르기 — 지금 한 번, 몇 초 뒤 두 번 더(서버가 이미 받았으면 문서가 늦게 생긴다) */
+function useRefreshAfterCancel(projectId: string) {
+  const refresh = useReportStored(projectId);
+  const timers = React.useRef<number[]>([]);
+  React.useEffect(() => () => timers.current.forEach((t) => window.clearTimeout(t)), []);
+  return () => {
+    refresh();
+    timers.current.push(...LATE_REFRESH_MS.map((ms) => window.setTimeout(() => refresh(), ms)));
+  };
 }
 
 function Waiting({ onCancel }: { onCancel: () => void }) {
@@ -121,7 +138,7 @@ function Reupload({ doc, projectId, onDone }: { doc: ReportDoc; projectId: strin
     setFile(null);
     onDone();
   });
-  const refresh = useReportStored(projectId);
+  const refresh = useRefreshAfterCancel(projectId);
   // 취소해도 서버가 이미 받았을 수 있다 — 목록을 다시 불러 실제 상태를 보인다
   const stop = () => {
     up.cancel();
@@ -172,7 +189,7 @@ function Reupload({ doc, projectId, onDone }: { doc: ReportDoc; projectId: strin
           {up.local}
         </p>
       )}
-      {up.pending ? <Waiting onCancel={stop} /> : up.cancelled && <p className="text-xs text-muted-foreground">올리기를 취소했습니다.</p>}
+      {up.pending ? <Waiting onCancel={stop} /> : up.cancelled && <p className="text-xs text-muted-foreground">{CANCELLED}</p>}
       <ProblemBanner error={up.error} />
       {!asking && !up.pending && (
         <div className="flex flex-wrap gap-2">
@@ -246,7 +263,7 @@ function PhaseRow({ docId, projectId, fresh }: { docId: string; projectId: strin
       {doc && result && <UploadResult key={`${doc.version}-${again}`} view={result} open={fresh || again} />}
       {doc &&
         (editing ? (
-          <ContentEditor doc={doc} projectId={projectId} marks={uploadMarks(result)} onDone={() => setEditing(false)} />
+          <ContentEditor doc={doc} projectId={projectId} marks={uploadMarks(result)} checks={uploadChecks(result)} onDone={() => setEditing(false)} />
         ) : uploading ? (
           <Reupload
             doc={doc}
@@ -274,7 +291,19 @@ function PhaseRow({ docId, projectId, fresh }: { docId: string; projectId: strin
 }
 
 /** 보고서 칸별 글 — 서식(별지 제6호) 항목 목록 그대로. 치는 동안 저장하지 않고 [저장]에서 한 번 */
-function ContentEditor({ doc, projectId, marks, onDone }: { doc: ReportDoc; projectId: string; marks: Record<string, string>; onDone: () => void }) {
+function ContentEditor({
+  doc,
+  projectId,
+  marks,
+  checks,
+  onDone,
+}: {
+  doc: ReportDoc;
+  projectId: string;
+  marks: Record<string, string>;
+  checks: Record<string, string>;
+  onDone: () => void;
+}) {
   const form = useReportForm(true);
   const stored = useReportStored(projectId);
   const sections = form.data ?? [];
@@ -301,7 +330,9 @@ function ContentEditor({ doc, projectId, marks, onDone }: { doc: ReportDoc; proj
     <div role="group" aria-label={`${doc.title || "보고서"} 내용`} className="space-y-3 rounded-lg border border-dashed p-3">
       <p className="text-xs text-muted-foreground">보고서 한글 파일의 칸별 글을 옮겨 붙입니다. 문단 칸은 한 줄에 한 문단입니다.</p>
       {sections.map((s) => {
-        const note = marks[s.key] !== undefined && !(shown[s.key] ?? "").trim() ? marks[s.key] || "올린 파일에서 읽지 못한 칸입니다" : null;
+        // 못 읽은 칸은 비어 있는 동안만, 확인할 칸(값은 들어갔다)은 값이 있어도 알린다
+        const missed = marks[s.key] !== undefined && !(shown[s.key] ?? "").trim() ? marks[s.key] || "올린 파일에서 읽지 못한 칸입니다" : null;
+        const note = missed ?? (checks[s.key] !== undefined ? checks[s.key] || "글이 섞였을 수 있습니다 — 확인해 주십시오" : null);
         const described = note ? { "aria-describedby": `${id}-${s.key}-note` } : {};
         return (
           <div key={s.key} className="space-y-1">
@@ -367,7 +398,7 @@ function Upload({ projectId, onUploaded }: { projectId: string; onUploaded: (doc
     setTurn((n) => n + 1); // 파일 칸을 비운다
     onUploaded(out.doc.id);
   });
-  const refresh = useReportStored(projectId);
+  const refresh = useRefreshAfterCancel(projectId);
   const stop = () => {
     up.cancel();
     refresh(); // 취소해도 서버가 이미 받았을 수 있다 — 목록을 다시 불러 실제 상태를 보인다
@@ -412,7 +443,7 @@ function Upload({ projectId, onUploaded }: { projectId: string; onUploaded: (doc
           {up.local}
         </p>
       )}
-      {up.pending ? <Waiting onCancel={stop} /> : up.cancelled && <p className="text-xs text-muted-foreground">올리기를 취소했습니다.</p>}
+      {up.pending ? <Waiting onCancel={stop} /> : up.cancelled && <p className="text-xs text-muted-foreground">{CANCELLED}</p>}
       <ProblemBanner error={up.error} />
       {!up.pending && (
         <Button type="submit" variant="outline" size="sm">

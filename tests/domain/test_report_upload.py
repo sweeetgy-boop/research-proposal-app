@@ -47,6 +47,14 @@ SPEC = FormSpec.model_validate(
                 "anchor": {"label": "합계", "fill": "below"},
             },
             {
+                "key": "how",
+                "title": "수행방법",
+                "kind": "choice",
+                "multiple": True,
+                "anchor": {"label": "수행방법", "fill": "right"},
+                "options": [{"key": "self", "label": "자체"}, {"key": "out", "label": "용역"}],
+            },
+            {
                 "key": "detail",
                 "title": "수행 내역",
                 "kind": "paragraphs",
@@ -144,6 +152,7 @@ def form(**over: Any) -> dict:
         "name": "",
         "period": ".  .  . ~ .  .  . (  개월) 지어낸 기간 안내",
         "amount": "",
+        "how": "□자체  □용역",
         "detail": ["(가) 지어낸 안내 하나", "(나) 지어낸 안내 둘"],
         "body": [""],
         "gain": ["  ○ "],
@@ -164,7 +173,7 @@ def form(**over: Any) -> dict:
         C(2, 0, "기 간"),
         C(2, 1, v["period"]),
         C(3, 0, "수행방법", "(지어낸 덧말)", rs=2),
-        C(3, 1, "지어낸 머리"),
+        C(3, 1, v["how"]),
         C(4, 1, *v["detail"]),
         C(5, 0, "합계"),
         C(5, 1, "지어낸 다른 칸"),
@@ -213,7 +222,7 @@ BASE = R.raw_read(SPEC, R.layout_from(form()))
 
 
 def read(raw: dict, *, baseline: Any = BASE):
-    return R.finish(SPEC, R.raw_read(SPEC, R.layout_from(raw)), baseline)
+    return R.finish(SPEC, R.raw_read(SPEC, R.layout_from(raw), baseline), baseline)
 
 
 FILLED = form(
@@ -221,6 +230,7 @@ FILLED = form(
     name="지어낸 배수로 판독 연구",
     period="2027. 1. 1. ~ 2027. 12. 31. (12개월)",
     amount="120,000",
+    how="■자체  □용역",
     detail=["자문 한 건을 받았다."],
     body=["배수로가 막히면 노반이 젖는다.", "점검은 사람이 걸어서 한다."],
     gain=["  ○ 점검 인력을 줄인다.", "  ○ 판독 규칙을 얻었다."],
@@ -242,6 +252,7 @@ def test_every_registered_cell_is_read_back():
         "name": "지어낸 배수로 판독 연구",
         "period": "2027. 1. 1. ~ 2027. 12. 31. (12개월)",
         "amount": "120,000",
+        "how": ["self"],
         "detail": ["자문 한 건을 받았다."],
         "body": ["배수로가 막히면 노반이 젖는다.", "점검은 사람이 걸어서 한다."],
         "gain": ["점검 인력을 줄인다.", "판독 규칙을 얻었다."],
@@ -258,6 +269,7 @@ def test_every_registered_cell_is_read_back():
     }
     assert got.read == [k for k in SPEC.keys() if k != "sign"]
     assert got.not_found == [] and got.unclear == {} and got.too_long == []
+    assert got.caution == {} and got.guides_unfiltered is False
     assert got.title == ""  # 연구과제명 key(project_title)가 없는 서식
 
 
@@ -272,6 +284,12 @@ def test_without_a_baseline_printed_guides_are_not_told_apart():
     got = read(form(), baseline=None)
     assert got.values["detail"] == ["(가) 지어낸 안내 하나", "(나) 지어낸 안내 둘"]
     assert got.values["name"] == "" and got.values["body"] == []
+    # 거르지 못했다는 것을 결과에 남기고 화면에 한 줄로 알린다
+    assert got.guides_unfiltered is True
+    assert R.upload_view(SPEC, R.summary(got))["guide_notice"] == R.GUIDE_NOTICE
+    assert R.upload_view(SPEC, R.summary(read(form())))["guide_notice"] is None
+    # 정리본에는 인쇄된 안내 글이 없다 — 바탕이 없어도 알리지 않는다
+    assert read(outline(OUTLINE_VALUES), baseline=None).guides_unfiltered is False
 
 
 def test_signature_cells_are_never_read():
@@ -293,6 +311,8 @@ def test_a_label_word_inside_a_value_does_not_steal_the_cell():
 def test_spaced_labels_and_dot_variants_match():
     assert R.squeeze("분 야") == R.squeeze("분야")
     assert R.squeeze("제ㆍ개정") == R.squeeze("제·개정")
+    line = R._Line(" 분  야 : 값")
+    assert line.flat == "분야:값" and line.span("분야") == (1, 5) and line.span("없음") is None
     assert R._tier("  ○ 확산 방안", R.squeeze("확산 방안")) == 3
     assert R._tier(" (2) 실적 지어낸 꼬리말", R.squeeze("(2) 실적")) == 2
     assert R._tier("지난 해 실적 (2) 실적 비교", R.squeeze("(2) 실적")) == 1
@@ -308,6 +328,11 @@ def test_a_value_line_equal_to_a_later_label_is_resolved_by_form_order():
     got = read(raw)
     assert got.values["body"] == ["확산 방안", "이 줄은 배경 칸의 글이다."]
     assert got.values["spread"] == ["진짜 확산 방안 글."]
+    assert got.caution == {}  # 빈 양식에 인쇄된 머리글 단락과 똑같은 쪽이 머리글이다
+    # 빈 양식을 모르면 후보가 둘이다 — 차례로 고르고, 값은 둔 채 '확인할 칸'으로 알린다
+    blind = read(raw, baseline=None)
+    assert blind.values["spread"] == ["진짜 확산 방안 글."]
+    assert blind.caution == {"spread": R.CAUTION_LABEL_LIKE}
 
 
 def test_text_after_a_paragraph_label_stops_at_the_next_label():
@@ -358,7 +383,8 @@ def test_box_marks(cell, want, code):
         ("유형(체크) : 기초(V), 응용()", ["basic"], None),
         ("유형(체크) : 기초(    ), 응용(    )", [], None),
         ("유형(체크) : 기초( ○ ), 응용( ○ )", [], "multiple_marks"),
-        ("유형(체크) : 기초(해당), 응용(    )", [], "no_mark"),
+        ("유형(체크) : 기초(해당), 응용(    )", [], "text_in_mark"),
+        ("유형(체크) : 기초(overview), 응용( ○ )", [], "text_in_mark"),  # 글자 o·v 는 표시가 아니다
     ],
 )
 def test_paren_marks(line, want, code):
@@ -545,7 +571,8 @@ def test_summary_keeps_keys_only_and_the_view_uses_item_names():
     assert "지어낸 과제" not in repr(found)  # 글은 싣지 않는다
     assert found["file"] == R.ORIGINAL_FILE and found["read"] == ["name"]
     view = R.upload_view(SPEC, found, "interim")
-    assert view["counts"] == {"read": 1, "not_read": 2, "too_long": 1}
+    assert view["counts"] == {"read": 1, "not_read": 2, "too_long": 1, "check": 0}
+    assert view["check"] == [] and view["guide_notice"] is None
     assert view["read"] == [{"key": "name", "title": "과제명"}]
     assert [(i["key"], i["reason"]) for i in view["not_read"]] == [
         ("field", "표시가 둘 이상이라 비웠습니다"),
@@ -554,4 +581,220 @@ def test_summary_keeps_keys_only_and_the_view_uses_item_names():
     assert view["too_long"][0]["title"] == "1. 배경" and "5,000자" in view["too_long"][0]["reason"]
     # 저장된 요약이 깨져 있어도 모양은 그대로
     broken = R.upload_view(SPEC, {"read": "x", "unclear": ["a"], "not_found": ["없는 키", 3]})
-    assert broken["counts"] == {"read": 0, "not_read": 0, "too_long": 0}
+    assert broken["counts"] == {"read": 0, "not_read": 0, "too_long": 0, "check": 0}
+
+
+# ── 검토 반영: 시간·줄 길이 ────────────────────────────────
+def test_marks_are_found_in_linear_time_however_often_the_label_repeats():
+    """선택지 글자가 표시 없이 4만 번 되풀이되는 줄 — 줄을 한 번만 훑는다(2초 안, 실제로는
+    수십 ms)."""
+    import time
+
+    text = "응용 " * 40_000
+    began = time.perf_counter()
+    assert R._option_state(R._Line(text), R.squeeze("응용")) == "unknown"
+    assert R._option_state(R._Line(text + "응용( ○ )"), R.squeeze("응용")) == "on"
+    assert time.perf_counter() - began < 2.0
+
+
+def test_a_whole_file_of_repeated_labels_is_read_quickly_and_long_lines_are_skipped():
+    import time
+
+    began = time.perf_counter()
+    got = read(form(field="경영 " * 40_000, uses=["가. 계획 반영 " * 20_000]))
+    assert time.perf_counter() - began < 2.0
+    # 2,000자 넘는 줄에서는 표시를 찾지 않는다 — 그 칸만 비우고 알린다
+    assert got.values["field"] == [] and got.unclear["field"] == R.UNCLEAR_LONG_LINE
+    assert got.unclear["uses"] == R.UNCLEAR_LONG_LINE
+    edge = "□경영 " + "가" * (R.MAX_MARK_LINE - 8) + " ■기술"
+    assert len(edge) == R.MAX_MARK_LINE and read(form(field=edge)).values["field"] == ["tech"]
+    assert read(form(field=edge + " ")).unclear["field"] == R.UNCLEAR_LONG_LINE
+    view = R.upload_view(SPEC, R.summary(got))
+    assert ("분야", "줄이 너무 길어 표시를 읽지 못해 비웠습니다") in {
+        (i["title"], i["reason"]) for i in view["not_read"]
+    }
+
+
+# ── 검토 반영: 주소로 찾는 칸 ──────────────────────────────
+def info_rows(raw: dict, *, insert: int | None = None, delete: int | None = None) -> dict:
+    """일반정보 표에 행 하나를 끼우거나 지운 파일 (한/글에서 표를 고친 것처럼)."""
+    cells = raw["paras"][2]["b"][0]["c"]
+    out = []
+    for cell in cells:
+        if delete is not None:
+            if cell["r"] == delete:
+                continue
+            out.append({**cell, "r": cell["r"] - (cell["r"] > delete)})
+        else:
+            out.append({**cell, "r": cell["r"] + (cell["r"] >= insert)})
+    if insert is not None:
+        out += [C(insert, 0, "지어낸 끼운 칸"), C(insert, 1, "지어낸 끼운 값")]
+    paras = list(raw["paras"])
+    paras[2] = P("", T(*out))
+    return {"paras": paras}
+
+
+@pytest.mark.parametrize("change", [{"insert": 1}, {"insert": 3}, {"delete": 1}, {"delete": 2}])
+def test_address_cell_follows_its_label_when_rows_move(change):
+    """표에 행이 끼거나 빠져도 주소 칸(수행 내역)은 머리글 칸 기준 상대 위치로 읽는다."""
+    got = read(info_rows(FILLED, **change))
+    assert got.values["detail"] == ["자문 한 건을 받았다."]
+    assert got.values["how"] == ["self"] and "지어낸 끼운 값" not in repr(got.values)
+    assert got.unclear == {} and "detail" not in got.not_found
+
+
+def test_address_cell_without_a_baseline_is_not_guessed():
+    """빈 양식을 모르면 절대 주소뿐이다 — 그 자리가 다른 항목의 값 칸·머리글 칸이면 못 찾음으로."""
+    moved = read(info_rows(FILLED, insert=1), baseline=None)
+    assert "detail" in moved.not_found and moved.values["detail"] == []
+    assert moved.values["how"] == ["self"]  # 그 칸의 주인은 그대로 읽힌다
+    onto_label = read(info_rows(info_rows(FILLED, insert=0), insert=0), baseline=None)
+    assert "detail" in onto_label.not_found  # 주소가 '합계' 머리글 칸을 가리킨다
+    gone = read(info_rows(info_rows(FILLED, delete=6), delete=5), baseline=None)
+    assert "detail" not in gone.not_found  # 뒤쪽 행이 빠진 것은 주소에 영향이 없다
+    short = read(
+        info_rows(info_rows(info_rows(FILLED, delete=6), delete=5), delete=1), baseline=None
+    )
+    assert "detail" in short.not_found  # 표에 그 주소가 없다
+    same = read(FILLED, baseline=None)
+    assert same.values["detail"] == ["자문 한 건을 받았다."]
+
+
+def test_address_cell_is_not_read_when_the_label_cell_was_reshaped():
+    raw = info_rows(FILLED, insert=1)
+    cells = raw["paras"][2]["b"][0]["c"]
+    for cell in cells:  # 머리글 칸의 병합이 달라졌다 (두 행 → 세 행)
+        if cell["p"][0]["t"] == "수행방법":
+            cell["rs"] = 3
+    got = read(raw)
+    assert "detail" in got.not_found and got.values["detail"] == []
+
+
+def test_value_place_holding_another_label_is_not_a_value():
+    """머리글 칸의 아래·오른쪽에 다른 항목의 머리글이 있으면 그 칸은 값이 아니다."""
+    raw = form(amount="과제명")  # '합계' 아래 칸의 글이 다른 항목의 머리글과 같다
+    got = read(raw)
+    assert "amount" in got.not_found and got.values["amount"] == ""
+    assert read(form(amount="과제명 관련 금액")).values["amount"] == "과제명 관련 금액"
+
+
+# ── 검토 반영: 머리글을 고쳐 쓴 파일 ───────────────────────
+def test_missing_next_label_marks_the_previous_cell_for_checking():
+    """'(2) 실적' 머리글을 고쳐 쓰면 앞 항목(확산 방안)이 그 글까지 읽는다 — 값은 두고 알린다."""
+    raw = form(spread=["확산 글."], record=["실적 글."])
+    cell = raw["paras"][4]["b"][0]["c"][2]
+    for para in cell["p"]:
+        if para["t"].startswith(" (2) 실적"):
+            para["t"] = " 둘째. 지어낸 다른 머리글"
+    got = read(raw)
+    assert "record" in got.not_found
+    assert got.values["spread"] == ["확산 글.", "둘째. 지어낸 다른 머리글", "실적 글."]
+    assert got.caution == {"spread": R.CAUTION_MIXED}
+    view = R.upload_view(SPEC, R.summary(got))
+    assert view["check"] == [
+        {
+            "key": "spread",
+            "title": "확산 방안",
+            "reason": "다음 항목의 머리글을 찾지 못해 글이 섞였을 수 있습니다",
+        }
+    ]
+    assert view["counts"]["check"] == 1 and "spread" in [i["key"] for i in view["read"]]
+
+
+def test_missing_label_in_another_cell_does_not_mark_the_previous_item():
+    """빈 양식에서 서로 다른 칸에 있는 머리글이면 글이 섞이지 않는다 — 알리지 않는다."""
+    raw = form(gain=["  ○ 성과 글."], plan=["다른 머리글", "계획 글."])
+    got = read(raw)
+    assert "plan" in got.not_found and got.values["gain"] == ["성과 글."]
+    assert got.caution == {}
+    # 빈 양식을 모르면 같은 칸인지 알 수 없다 — 그때는 알린다
+    assert read(raw, baseline=None).caution == {"gain": R.CAUTION_MIXED}
+
+
+def test_a_value_line_starting_like_a_label_is_kept_and_marked():
+    """값 줄이 다른 머리글 글자로 시작해도 버리지 않는다 — 머리글로 잡힌 줄에서만 끊고, 알린다."""
+    raw = form(spread=["첫 줄.", "(2) 실적이 아니라 확산 이야기."], record=["실적 글."])
+    got = read(raw)
+    # 머리글 후보가 둘(값 줄과 진짜 머리글) — 빈 양식에 인쇄된 글과 똑같은 단락이 머리글이다
+    assert got.values["spread"] == ["첫 줄.", "(2) 실적이 아니라 확산 이야기."]
+    assert got.values["record"] == ["실적 글."]
+    assert got.caution == {"spread": R.CAUTION_LABEL_LIKE}
+    # 빈 양식을 모르면 차례가 앞선 쪽을 머리글로 잡는다 — 그 칸을 알린다(값을 지우지 않는다)
+    blind = read(raw, baseline=None)
+    assert (
+        blind.caution.get("record") == R.CAUTION_LABEL_LIKE and "실적 글." in blind.values["record"]
+    )
+    kept = read(form(record=["실적 글.", "확산 방안은 따로 적었다."]))
+    assert kept.values["record"] == ["실적 글.", "확산 방안은 따로 적었다."]
+    assert kept.caution == {"record": R.CAUTION_LABEL_LIKE}
+
+
+# ── 검토 반영: 칸 위치 없는 선택 항목 ──────────────────────
+def test_choice_without_an_anchor_looks_only_where_its_options_gather():
+    """본문의 다른 칸에 선택지와 같은 글이 표시와 함께 있어도 읽지 않는다."""
+    raw = form(
+        body=["가. 계획 반영( ○ ) 라고 적어 둔 배경 글."],
+        uses=["가. 계획 반영(   )", "나. 제도 개정( ○ )"],
+    )
+    got = read(raw)
+    assert got.values["uses"] == ["rule"]
+    text_only = read(form(uses=["가. 계획 반영( ○ )", "나. 제도 개정( 내규 )"]))
+    assert text_only.values["uses"] == [] and text_only.unclear["uses"] == R.UNCLEAR_TEXT_IN_MARK
+    assert R.UNCLEAR_LABELS[R.UNCLEAR_TEXT_IN_MARK] == "괄호 안에 표시가 아닌 글이 있어 비웠습니다"
+
+
+# ── 검토 반영: 줄 나눔 ─────────────────────────────────────
+def test_soft_line_breaks_stay_inside_one_paragraph_in_the_form():
+    got = read(form(body=["첫 문단 앞줄\n첫 문단 뒷줄", "둘째 문단"], name="지어낸\n과제"))
+    assert got.values["body"] == ["첫 문단 앞줄 첫 문단 뒷줄", "둘째 문단"]
+    assert got.values["name"] == "지어낸 과제"
+
+
+# ── 검토 반영: 개수 상한·자식 ↔ 부모 ───────────────────────
+def test_layout_from_stops_at_the_node_cap(monkeypatch):
+    monkeypatch.setattr(R, "MAX_NODES", 5)
+    lay = R.layout_from({"paras": [P(f"줄 {n}") for n in range(50)]})
+    assert len(lay.paras) == 5
+    monkeypatch.setattr(R, "MAX_NODES", 4)
+    lay = R.layout_from({"paras": [P("", T(*[C(n, 0, "칸") for n in range(50)]))]})
+    assert len(lay.paras) == 1 and len(lay.paras[0].tables[0].cells) <= 3
+
+
+def test_raw_read_survives_the_trip_to_the_child_and_back():
+    assert R.raw_load(R.raw_dump(BASE)) == BASE
+    assert R.raw_load("x") is None and R.raw_load({"layout": "다른 것"}) is None
+    odd = R.raw_load({"layout": "form", "texts": {"a": ["x", 3]}, "anchors": {"k": [1, "2", 3, 4]}})
+    assert odd is not None and odd.texts == {"a": ["x"]} and odd.anchors == {}
+
+
+def test_parent_rechecks_what_the_child_returned():
+    """자식의 출력은 그대로 믿지 않는다 — 값 모양·5,000자·항목 key·사유 코드를 부모가 다시 본다."""
+    good = read(FILLED)
+    assert R.checked(SPEC, good.model_dump(mode="json")) == good
+    forged = {
+        "values": {
+            "name": "지어낸 과제",
+            "body": ["가" * (phase_rules.MAX_FIELD_CHARS + 1)],
+            "field": ["biz", "tech"],  # 하나만 고르는 칸
+            "sign": "지어낸 서명",
+            "없는 칸": "x",
+            "items": [{"모르는 열": "x"}],
+        },
+        "read": ["sign", "없는 칸"],
+        "not_found": ["plan", "없는 칸", 3],
+        "unclear": {"type": "모르는 코드", "uses": "no_mark"},
+        "caution": {"name": R.CAUTION_MIXED, "plan": R.CAUTION_MIXED, "amount": "모르는 코드"},
+        "too_long": ["없는 칸"],
+        "layout": "다른 것",
+        "recognized": "yes",
+        "file_phase": "둘 다",
+    }
+    got = R.checked(SPEC, forged)
+    assert got.values["name"] == "지어낸 과제" and got.read == ["name"]
+    assert got.values["sign"] == "" and got.values["body"] == [] and got.too_long == ["body"]
+    assert got.values["field"] == [] and got.unclear["field"] == "multiple_marks"
+    assert got.unclear["items"] == "bad_value" and got.unclear["uses"] == "no_mark"
+    assert "type" not in got.unclear and got.not_found == ["plan"]
+    assert got.caution == {"name": R.CAUTION_MIXED}  # 값이 남은 칸의 아는 코드만
+    assert got.layout == "form" and got.recognized is False and got.file_phase is None
+    assert R.checked(SPEC, "쓰레기").read == [] and not R.checked(SPEC, None).recognized

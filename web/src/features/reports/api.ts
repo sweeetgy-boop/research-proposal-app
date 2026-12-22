@@ -146,9 +146,13 @@ export interface UploadView {
   read: UploadItem[];
   not_read: UploadItem[];
   too_long: UploadItem[];
-  counts: { read: number; not_read: number; too_long: number };
+  /** 값은 넣었지만 확인할 칸(머리글이 고쳐져 글이 섞였을 수 있다) — 옛 서버 응답에는 없다 */
+  check?: UploadItem[];
+  counts: { read: number; not_read: number; too_long: number; check?: number };
   /** 고른 종류와 파일의 표시가 다를 때의 알림 한 줄 */
   phase_notice: string | null;
+  /** 서버에 양식 원본이 없어 인쇄된 안내 글을 거르지 못했을 때의 알림 한 줄 */
+  guide_notice?: string | null;
   truncated: boolean;
 }
 export interface UploadOut {
@@ -190,7 +194,11 @@ export function useUploadStored(projectId: string) {
     stored(out.doc);
   };
 }
-export const countsLine = (c: UploadView["counts"]) => `읽은 칸 ${c.read}개 · 못 읽은 칸 ${c.not_read}개 · 길어서 비운 칸 ${c.too_long}개`;
+export const countsLine = (c: UploadView["counts"]) =>
+  `읽은 칸 ${c.read}개 · 못 읽은 칸 ${c.not_read}개 · 길어서 비운 칸 ${c.too_long}개` + (c.check ? ` · 확인할 칸 ${c.check}개` : "");
+export const CANCELLED = "올리기를 취소했습니다. 이미 올라갔으면 잠시 뒤 목록에 보입니다.";
+/** 취소한 뒤 목록을 다시 부르는 때(ms) — 서버가 늦게 만든 문서도 보이게 */
+export const LATE_REFRESH_MS = [3000, 8000];
 /** 보고서에 적힌 값이 하나라도 있는가(글·선택·표 어느 칸이든) — 다시 올리기 전에 덮어쓰기 확인을 받을지 */
 export function hasAnyValue(content: ReportDoc["content"] | undefined): boolean {
   const values = (content?.values ?? {}) as Values;
@@ -200,5 +208,11 @@ export function hasAnyValue(content: ReportDoc["content"] | undefined): boolean 
 export function uploadMarks(view: UploadView | null | undefined): Record<string, string> {
   const out: Record<string, string> = {};
   for (const it of [...(view?.not_read ?? []), ...(view?.too_long ?? [])]) out[it.key] = it.reason ?? "";
+  return out;
+}
+/** 칸별 알림 — 값은 들어갔지만 확인할 칸의 까닭(값이 있어도 보인다) */
+export function uploadChecks(view: UploadView | null | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const it of view?.check ?? []) out[it.key] = it.reason ?? "";
   return out;
 }

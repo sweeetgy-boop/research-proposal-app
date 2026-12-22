@@ -28,7 +28,7 @@ from rra.application.services.project_manager import DocConflict
 from rra.application.usecases.report_upload import NotAReport
 from rra.domain.rules import report_phase as phase_rules
 from rra.domain.rules import report_upload as rules
-from rra.domain.rules.project_docs import DocRejected
+from rra.domain.rules.project_docs import DocRejected, ProjectRejected
 from rra.entrypoints.views_projects import doc_payload
 
 NOT_FOUND = "문서를 찾을 수 없습니다."
@@ -103,7 +103,8 @@ def register(app, ctx) -> None:
             return HTTPException(404, "과제를 찾을 수 없습니다.")
         if isinstance(exc, DocConflict):
             return HTTPException(409, str(exc))
-        return HTTPException(422, str(exc))  # DocRejected·DocFileRejected·ReportPhaseError 의 문구
+        # DocRejected·ProjectRejected(문서 수 상한)·DocFileRejected·ReportPhaseError 의 화면 문구
+        return HTTPException(422, str(exc))
 
     @app.post(f"{base}/files", status_code=201)
     async def upload_route(
@@ -122,6 +123,7 @@ def register(app, ctx) -> None:
         except (
             ReportUnreadable,
             DocRejected,
+            ProjectRejected,
             DocFileRejected,
             ProjectNotFound,
             phase_rules.ReportPhaseError,
@@ -151,6 +153,7 @@ def register(app, ctx) -> None:
             ReportUnreadable,
             DocConflict,
             DocRejected,
+            ProjectRejected,
             DocFileRejected,
             phase_rules.ReportPhaseError,
         ) as exc:

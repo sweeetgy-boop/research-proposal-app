@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 from xml.sax.saxutils import escape
@@ -227,6 +228,36 @@ def edit_text(data: bytes, old: str, new: str, count: int = 1) -> bytes:
     xml = section_xml(data)
     assert xml.count(escape(old)) >= count, old
     return with_section(data, xml.replace(escape(old), escape(new), count))
+
+
+def edit_rows(
+    data: bytes, *, rows: int, cols: int, delete: int | None = None, insert: int | None = None
+) -> bytes:
+    """한/글에서 표의 행을 지우거나 끼운 것처럼 — 행 수·열 수로 고른 표(안에 다른 표가 없는 것)에서
+    `delete` 행을 지우거나, `insert` 행 앞에 그 행을 본뜬 빈 행(글은 지어낸 한 줄)을 끼운다.
+    행 주소·행 수를 함께 고친다. 병합이 걸친 행에는 쓰지 않는다."""
+    xml = section_xml(data)
+    head = next(
+        m
+        for m in re.finditer(r"<hp:tbl\b[^>]*>", xml)
+        if f'rowCnt="{rows}"' in m.group(0) and f'colCnt="{cols}"' in m.group(0)
+    )
+    end = xml.index("</hp:tbl>", head.end())
+    body = xml[head.end() : end]
+    first = body.index("<hp:tr")
+    lead, trs = body[:first], re.findall(r"<hp:tr\b.*?</hp:tr>", body[first:], flags=re.S)
+    assert len(trs) == rows, (len(trs), rows)
+
+    def shift(tr: str, by: int) -> str:
+        return re.sub(r'rowAddr="(\d+)"', lambda m: f'rowAddr="{int(m.group(1)) + by}"', tr)
+
+    if delete is not None:
+        trs = trs[:delete] + [shift(tr, -1) for tr in trs[delete + 1 :]]
+    if insert is not None:
+        blank = re.sub(r"<hp:t>[^<]*</hp:t>", "<hp:t>지어낸 끼운 행</hp:t>", trs[insert])
+        trs = trs[:insert] + [blank] + [shift(tr, 1) for tr in trs[insert:]]
+    tag = head.group(0).replace(f'rowCnt="{rows}"', f'rowCnt="{len(trs)}"')
+    return with_section(data, xml[: head.start()] + tag + lead + "".join(trs) + xml[end:])
 
 
 REPORT_VALUES: dict[str, Any] = {

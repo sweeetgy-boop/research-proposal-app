@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { clearSession, setSession } from "@/auth/session";
 import { expectNoA11yViolations, mockFetch, problem, renderWithProviders } from "@/test/utils";
 import table from "../../../../tests/fixtures/promo/report_content_fields.json";
-import { countsLine, hasAnyValue, hasContent, REPORT_CONTENT_KEYS, uploadMarks, type UploadView } from "./api";
+import { countsLine, hasAnyValue, hasContent, REPORT_CONTENT_KEYS, uploadChecks, uploadMarks, type UploadView } from "./api";
 import { feature } from "./feature";
 import ReportPanel from "./ReportPanel";
 
@@ -105,8 +105,10 @@ const UPLOAD: UploadView = {
   read: [{ key: "goal", title: "2. 연구목표" }],
   not_read: [{ key: "field", title: "분야", reason: "표시를 찾지 못해 비웠습니다" }],
   too_long: [{ key: "results", title: "5. 연구개발 결과", reason: "5,000자를 넘어 비웠습니다. 줄여서 붙여 넣어 주십시오" }],
-  counts: { read: 1, not_read: 1, too_long: 1 },
+  check: [{ key: "goal", title: "2. 연구목표", reason: "다음 항목의 머리글을 찾지 못해 글이 섞였을 수 있습니다" }],
+  counts: { read: 1, not_read: 1, too_long: 1, check: 1 },
   phase_notice: "파일에는 완료 보고서로 표시돼 있습니다. 고른 대로 중간 보고서로 두었습니다.",
+  guide_notice: "양식 안내 글이 값에 섞였을 수 있습니다 — 확인해 주십시오",
   truncated: false,
 };
 const UP_DOC = {
@@ -133,7 +135,10 @@ const posts = (calls: { url: string; init?: RequestInit }[]) => calls.filter((c)
 
 describe("한글 파일 올리기 — 도우미", () => {
   it("건수 한 줄·칸별 까닭·적힌 값 판정", () => {
-    expect(countsLine(UPLOAD.counts)).toBe("읽은 칸 1개 · 못 읽은 칸 1개 · 길어서 비운 칸 1개");
+    expect(countsLine(UPLOAD.counts)).toBe("읽은 칸 1개 · 못 읽은 칸 1개 · 길어서 비운 칸 1개 · 확인할 칸 1개");
+    expect(countsLine({ read: 2, not_read: 0, too_long: 0 })).toBe("읽은 칸 2개 · 못 읽은 칸 0개 · 길어서 비운 칸 0개"); // 확인할 칸이 없으면 적지 않는다
+    expect(uploadChecks(UPLOAD)).toEqual({ goal: "다음 항목의 머리글을 찾지 못해 글이 섞였을 수 있습니다" });
+    expect(uploadChecks({ ...UPLOAD, check: undefined })).toEqual({}); // 옛 응답
     expect(uploadMarks(UPLOAD)).toEqual({ field: "표시를 찾지 못해 비웠습니다", results: "5,000자를 넘어 비웠습니다. 줄여서 붙여 넣어 주십시오" });
     expect(uploadMarks(null)).toEqual({});
     expect(hasAnyValue({ values: { lead: "", goal: [], field: ["technology"] } })).toBe(true); // 선택 칸만 있어도 적힌 값
@@ -173,14 +178,17 @@ describe("한글 파일 올리기", () => {
     // 과제 폴더가 목록을 다시 불러 새 보고서가 붙는다 — 그 줄에 읽은 결과가 펼쳐지고 내용 화면이 열린다
     view.rerender(<ReportPanel project={{ id: PID, documents: [{ doc_id: NEW, kind: "report" }] }} />);
     const result = await screen.findByTestId("report-upload-result");
-    expect(result).toHaveTextContent("읽은 칸 1개 · 못 읽은 칸 1개 · 길어서 비운 칸 1개");
+    expect(result).toHaveTextContent("읽은 칸 1개 · 못 읽은 칸 1개 · 길어서 비운 칸 1개 · 확인할 칸 1개");
+    expect(result).toHaveTextContent("양식 안내 글이 값에 섞였을 수 있습니다 — 확인해 주십시오");
+    expect(result).toHaveTextContent("2. 연구목표 — 다음 항목의 머리글을 찾지 못해 글이 섞였을 수 있습니다");
     expect(result).toHaveTextContent("파일에는 완료 보고서로 표시돼 있습니다.");
     expect(result).toHaveTextContent("분야 — 표시를 찾지 못해 비웠습니다");
     expect(result).toHaveTextContent("5. 연구개발 결과 — 5,000자를 넘어 비웠습니다");
     const editor = await screen.findByRole("group", { name: "중간 보고서 — 지어낸 과제 내용" });
     expect(within(editor).getByLabelText("2. 연구목표")).toHaveValue("지어낸 목표.");
     expect(within(editor).getByLabelText("5. 연구개발 결과")).toHaveAccessibleDescription(/올린 파일: 5,000자를 넘어 비웠습니다/);
-    expect(within(editor).getByLabelText("2. 연구목표")).not.toHaveAccessibleDescription();
+    // 확인할 칸은 값이 들어 있어도 칸 아래에 까닭을 보인다
+    expect(within(editor).getByLabelText("2. 연구목표")).toHaveAccessibleDescription(/올린 파일: 다음 항목의 머리글을 찾지 못해/);
     expect(posts(f.calls)).toHaveLength(1);
     await expectNoA11yViolations(view.container);
     await userEvent.click(within(result).getByRole("button", { name: "칸별 결과 접기" }));
@@ -210,18 +218,34 @@ describe("한글 파일 올리기", () => {
     expect(posts(f.calls)[0]!.url).toBe(`/v1/reports/files?project_id=${PID}&phase=final`);
   });
 
-  it("올리는 동안 표시와 [취소] — 취소하면 기다리지 않는다", async () => {
-    mockFetch({ "/v1/reports/files": () => new Promise(() => undefined), [`/v1/projects/${PID}`]: { project: { id: PID } } });
-    renderWithProviders(<ReportPanel project={{ id: PID, documents: [] }} />);
-    const form = screen.getByRole("form", { name: "한글 파일 올리기" });
-    await userEvent.click(within(form).getByRole("radio", { name: "중간 보고서" }));
-    await userEvent.upload(within(form).getByLabelText("보고서 한글 파일 (HWPX)"), hwpx());
-    await userEvent.click(within(form).getByRole("button", { name: "한글 파일 올리기" }));
-    expect(await within(form).findByText("파일을 읽는 중…")).toBeInTheDocument();
-    expect(within(form).queryByRole("button", { name: "한글 파일 올리기" })).toBeNull();
-    await userEvent.click(within(form).getByRole("button", { name: "취소" }));
-    expect(within(form).getByText("올리기를 취소했습니다.")).toBeInTheDocument();
-    expect(within(form).getByRole("button", { name: "한글 파일 올리기" })).toBeEnabled();
+  it("올리는 동안 표시와 [취소] — 취소하면 기다리지 않고, 서버가 늦게 만든 문서도 보이게 목록을 두 번 더 다시 부른다", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { qc } = (() => {
+        mockFetch({ "/v1/reports/files": () => new Promise(() => undefined) });
+        return renderWithProviders(<ReportPanel project={{ id: PID, documents: [] }} />);
+      })();
+      const refetched = vi.spyOn(qc, "invalidateQueries");
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const form = screen.getByRole("form", { name: "한글 파일 올리기" });
+      await user.click(within(form).getByRole("radio", { name: "중간 보고서" }));
+      await user.upload(within(form).getByLabelText("보고서 한글 파일 (HWPX)"), hwpx());
+      await user.click(within(form).getByRole("button", { name: "한글 파일 올리기" }));
+      expect(await within(form).findByText("파일을 읽는 중…")).toBeInTheDocument();
+      expect(within(form).queryByRole("button", { name: "한글 파일 올리기" })).toBeNull();
+      await user.click(within(form).getByRole("button", { name: "취소" }));
+      expect(within(form).getByText("올리기를 취소했습니다. 이미 올라갔으면 잠시 뒤 목록에 보입니다.")).toBeInTheDocument();
+      expect(within(form).getByRole("button", { name: "한글 파일 올리기" })).toBeEnabled();
+      expect(refetched).toHaveBeenCalledTimes(1); // 바로 한 번
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(refetched).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(refetched).toHaveBeenCalledTimes(3); // 3초·8초 뒤 한 번씩 더
+      await vi.advanceTimersByTimeAsync(20000);
+      expect(refetched).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("다시 올리기 — 적힌 내용이 있으면 바꾸기 전에 확인을 받고, 지금 버전을 함께 보낸다", async () => {

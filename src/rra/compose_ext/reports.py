@@ -11,8 +11,12 @@ AI·검색을 쓰지 않는다. 문서 종류·저장 규칙은 과제 폴더의
 
 from __future__ import annotations
 
+import logging
+
 from rra.domain.models.report_upload import ReportsSettings
 from rra.domain.rules.report_upload import REPORT_FORM
+
+logger = logging.getLogger("rra.reports")
 
 
 def build(parts):
@@ -27,10 +31,13 @@ def build(parts):
     baseline = None
     if spec.original and parts.form_renderer is not None and parts.form_renderer.has_original(spec):
         baseline = parts.data_dir("form_originals") / spec.original
+    else:  # 인쇄된 안내 글을 거르지 못한다 — 결과에 한 줄로 알린다(ADR 0110)
+        logger.info("reports.no_original form=%s — 양식 안내 글을 거르지 않는다", spec.id)
+    limits = default_limits(cfg.max_upload_bytes, cfg.parse_timeout_sec)
     return ReportUploadDesk(
         projects=parts.projects,
         read_hwpx=ReadReportHwpx(
-            SandboxReportReader(spec, default_limits(cfg.max_upload_bytes), baseline=baseline),
+            SandboxReportReader(spec, limits, baseline=baseline),
             max_bytes=cfg.max_upload_bytes,
         ),
         spec=spec,

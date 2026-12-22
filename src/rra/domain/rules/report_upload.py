@@ -3,9 +3,16 @@
 서식 렌더러(`adapters/rendering/form_fill`)가 값을 넣는 자리를 **같은 등록 정보(anchor)로 거꾸로**
 읽는다 — 앱이 내려 준 파일을 한/글에서 고쳐 다시 올리는 길이 이 기능의 핵심이다.
 
-    layout = layout_from(자식 파서가 돌려준 짜임)        # 단락·표·칸 주소
-    raw = raw_read(spec, layout)                          # 칸에서 읽은 그대로
-    read = finish(spec, raw, baseline)                    # 빈칸·안내 글을 거르고 값 모양으로
+    layout = layout_from(짜임)                 # 단락·표·칸 주소
+    raw = raw_read(spec, layout, baseline)     # 칸에서 읽은 그대로
+    read = finish(spec, raw, baseline)         # 빈칸·안내 글을 거르고 값 모양으로
+    read = checked(spec, 자식이 돌려준 JSON)   # 부모가 결과를 다시 맞춘다
+
+**칸 찾기(`raw_read`·`finish`)는 격리 자식 프로세스 안에서 돈다**(`adapters/parsing/_report_worker`
+가 이 모듈을 import 한다 — 순수 함수라 자식이 쓸 수 있다). 올린 파일이 만드는 계산은 모두 자식의
+시간·메모리 상한 아래에 있고, 부모(API 프로세스)는 결과를 `checked` 로 다시 맞추기만 한다. 규칙은
+줄 길이·칸 수에 비례하게 돈다: 줄은 한 번만 정규화하고(`_Line`), 선택 표시는 2,000자 넘는 줄에서
+찾지 않는다.
 
 두 가지 짜임을 읽는다:
 - **양식 원본을 채운 파일**(`form`): 머리글 칸의 오른쪽(`right`)·아래(`below`) 칸, 머리글과 같은
@@ -57,9 +64,26 @@ OUTLINE_MARK = "항목정리본"  # 앱이 만든 정리본 첫 줄의 표식 (�
 OUTLINE_SHARE = 0.6  # 글·선택 항목 가운데 이만큼이 '이름 | 값' 칸이면 정리본으로 본다
 RECOGNIZED_SHARE = 0.6  # 필수 항목 가운데 이만큼의 칸을 찾아야 이 서식으로 본다
 
+MAX_MARK_LINE = 2000  # 선택 표시를 찾는 줄의 길이 상한 — 넘는 줄은 보지 않고 그 칸을 '확인 필요'로
+
 NOT_FOUND_REASON = "칸을 찾지 못했습니다"
 TOO_LONG_REASON = "5,000자를 넘어 비웠습니다. 줄여서 붙여 넣어 주십시오"
-UNCLEAR_LABELS = pv.UNCLEAR_LABELS
+UNCLEAR_LONG_LINE = "long_line"  # 선택 칸에 너무 긴 줄이 있어 표시를 읽지 않았다
+UNCLEAR_TEXT_IN_MARK = "text_in_mark"  # 표시 괄호 안에 표시가 아닌 글이 있다
+# 그 칸만 비운 사유 (코드 → 화면 문구)
+UNCLEAR_LABELS: dict[str, str] = {
+    **pv.UNCLEAR_LABELS,
+    UNCLEAR_LONG_LINE: "줄이 너무 길어 표시를 읽지 못해 비웠습니다",
+    UNCLEAR_TEXT_IN_MARK: "괄호 안에 표시가 아닌 글이 있어 비웠습니다",
+}
+# 값은 넣었지만 확인이 필요한 사유 (코드 → 화면 문구) — 값을 지우지 않는다
+CAUTION_MIXED = "mixed_text"
+CAUTION_LABEL_LIKE = "label_like_line"
+CAUTION_LABELS: dict[str, str] = {
+    CAUTION_MIXED: "다음 항목의 머리글을 찾지 못해 글이 섞였을 수 있습니다",
+    CAUTION_LABEL_LIKE: "머리글과 같은 글로 시작하는 줄이 있어 글이 섞였을 수 있습니다",
+}
+GUIDE_NOTICE = "양식 안내 글이 값에 섞였을 수 있습니다 — 확인해 주십시오"
 
 _SPACE = re.compile(r"\s+")
 _DOTS = str.maketrans({c: "·" for c in "・ㆍ⋅∙•‧"})
@@ -70,7 +94,8 @@ _COLON = ":："
 _OPEN, _CLOSE = "(（", ")）"
 CHECKED_BOX = "■☑☒▣◼◾●✔✓√Vv"
 EMPTY_BOX = "□☐◻"
-_MARKED = re.compile(r"[○●◎◯✓✔√☑■VvOoXx]")
+_BOXES = CHECKED_BOX + EMPTY_BOX
+_ONLY_MARKS = re.compile(r"[\s○●◎◯✓✔√☑■VvOoXx]+")  # 괄호 안이 표시뿐인가
 _HANGUL = re.compile(r"[가-힣]+")
 
 
@@ -179,37 +204,47 @@ def _width(table: Table) -> int:
     return max((c.col + c.col_span for c in table.cells), default=0)
 
 
-def _para_lines(para: Para) -> list[str]:
-    return para.text.split("\n")
+def _para_lines(para: Para, split: bool) -> list[str]:
+    """단락의 글줄 — 단락 안의 줄 나눔(`\\n`)은 정리본에서는 문단(split), 양식에서는 같은 문단 안의
+    줄바꿈이라 한 줄로 잇는다."""
+    return para.text.split("\n") if split else [para.text.replace("\n", " ")]
 
 
-def _cell_lines(cell: Cell, depth: int = 0) -> list[str]:
+def _cell_lines(cell: Cell, split: bool, depth: int = 0) -> list[str]:
     """칸의 글줄 — 칸 안에 든 표는 행마다 한 줄(칸은 ' | ' 로 잇는다)."""
     out: list[str] = []
     for para in cell.paras:
-        out.extend(_para_lines(para))
+        out.extend(_para_lines(para, split))
         for inner in para.tables if depth < MAX_DEPTH else ():
             rows: dict[int, list[Cell]] = {}
             for c in inner.cells:
                 rows.setdefault(c.row, []).append(c)
             for row in sorted(rows):
                 cells = sorted(rows[row], key=lambda c: c.col)
-                parts = [" ".join(" ".join(_cell_lines(c, depth + 1)).split()) for c in cells]
+                parts = [
+                    " ".join(" ".join(_cell_lines(c, split, depth + 1)).split()) for c in cells
+                ]
                 out.append(" | ".join(p for p in parts if p))
     return out
 
 
-def _span(text: str, label: str, start: int = 0) -> tuple[int, int] | None:
-    """text 에서 label(공백 무시)의 [i, j) — start 번째 글자부터."""
-    want = squeeze(label)
-    if not want or want not in squeeze(text):  # 없는 줄은 글자마다 보지 않고 넘어간다
-        return None
-    index = [k for k in range(start, len(text)) if not text[k].isspace()]
-    have = "".join(text[k] for k in index).translate(_DOTS)
-    pos = have.find(want)
-    if pos < 0:
-        return None
-    return index[pos], index[pos + len(want) - 1] + 1
+class _Line:
+    """글 한 줄을 한 번만 정규화한 것 — `flat`(공백을 뺀 글)과 그 글자들의 원래 자리(`idx`).
+    선택지 글자를 여러 번 찾아도 줄을 다시 훑지 않는다(줄 길이에 비례하는 일만 한다)."""
+
+    __slots__ = ("flat", "idx", "text")
+
+    def __init__(self, text: str):
+        self.text = text
+        self.idx = [k for k, ch in enumerate(text) if not ch.isspace()]
+        self.flat = "".join(text[k] for k in self.idx).translate(_DOTS)
+
+    def span(self, want: str, start: int = 0) -> tuple[int, int] | None:
+        """정규화한 머리글 want 의 원래 글에서의 [i, j) — 없으면 None."""
+        pos = self.flat.find(want, start) if want else -1
+        if pos < 0:
+            return None
+        return self.idx[pos], self.idx[pos + len(want) - 1] + 1
 
 
 def _tier_of(have: str, bare: str, want: str) -> int:
@@ -229,18 +264,23 @@ def _tier(text: str, want: str) -> int:
 
 class _Finder:
     """등록 순서대로 머리글을 찾는다 — 같은 정도면 앞에서 찾은 머리글 뒤의 첫 것, 뒤에 없으면 바로
-    앞의 것(값 안에 머리글과 같은 줄이 있어도 서식의 차례에 가까운 쪽을 잡는다)."""
+    앞의 것(값 안에 머리글과 같은 줄이 있어도 서식의 차례에 가까운 쪽을 잡는다). 같은 정도의 후보가
+    둘 이상이었으면 `many` 에 남긴다(어느 쪽이 머리글인지 확실하지 않다)."""
 
     def __init__(self, refs: list[_Ref]):
         self.refs = refs
         self.cursor = -1
         # 단락마다 견줄 글(공백 뺀 것, 글머리표까지 뗀 것)을 한 번만 만든다
         self.keys = [(squeeze(r.para.text), squeeze(_BULLET.sub("", r.para.text))) for r in refs]
+        self.many = False
 
-    def find(self, anchor: FormAnchor, *, in_cell: bool) -> _Ref | None:
+    def find(self, anchor: FormAnchor, *, in_cell: bool, printed: str = "") -> _Ref | None:
+        """`printed` 는 빈 양식에서 그 머리글 단락의 글(공백 뺀 것) — 같은 정도의 후보가 여럿이면
+        인쇄된 글과 똑같은 단락을 머리글로 본다."""
         want = squeeze(anchor.label)
         best = 0
         hits: list[_Ref] = []
+        self.many = False
         for ref, (have, bare) in zip(self.refs, self.keys, strict=True):
             if in_cell and (ref.cell is None or ref.table is None):
                 continue
@@ -251,8 +291,12 @@ class _Finder:
                 hits.append(ref)
         if not hits:
             return None
+        if printed and len(hits) > 1:
+            exact = [h for h in hits if self.keys[h.pos][0] == printed]
+            hits = exact or hits
         if anchor.occurrence > 1:
             return hits[anchor.occurrence - 1] if anchor.occurrence <= len(hits) else None
+        self.many = len(hits) > 1
         # 뒤에 없으면 바로 앞의 것 — 등록 순서와 문서 순서가 어긋난 머리글(표를 품은 단락)
         found = next((h for h in hits if h.pos >= self.cursor), hits[-1])
         self.cursor = max(self.cursor, found.pos)
@@ -260,53 +304,64 @@ class _Finder:
 
 
 # ── 선택 표시 ──────────────────────────────────────────────
-def _option_state(text: str, label: str) -> str | None:
-    """글 한 줄에서 선택지의 표시 — "on"·"off"·"unknown"(글자는 있는데 표시를 모름)·None(없음).
-    선택지 글자 바로 뒤의 괄호(안에 ○·✓ 같은 표시)를 먼저 보고, 없으면 옆의 □·■ 를 본다."""
+def _option_state(line: _Line, want: str) -> str | None:
+    """글 한 줄에서 선택지(정규화한 글자 want)의 표시 — "on"·"off"·"text"(괄호 안에 표시가 아닌
+    글)·"unknown"(글자는 있는데 표시를 모름)·None(없음). 선택지 글자 바로 뒤의 괄호(안에 ○·✓ 같은
+    표시)를 먼저 보고, 없으면 옆의 □·■ 를 본다. 선택지 글자가 나올 때마다 정해진 만큼만 본다 —
+    같은 글자가 표시 없이 수만 번 되풀이돼도 줄 길이에 비례한다."""
+    flat, idx, text = line.flat, line.idx, line.text
     state: str | None = None
-    start = 0
-    while (span := _span(text, label, start)) is not None:
-        i, j = span
-        start = j
-        k = j
-        while k < len(text) and text[k].isspace():
-            k += 1
-        if k < len(text) and text[k] in _OPEN:
-            close = next((n for n in range(k + 1, min(len(text), k + 26)) if text[n] in _CLOSE), -1)
+    pos = flat.find(want) if want else -1
+    while pos >= 0:
+        after = pos + len(want)
+        nxt = flat[after] if after < len(flat) else ""
+        handled = False
+        if nxt and nxt in _OPEN:
+            start = idx[after]
+            close = next(
+                (n for n in range(start + 1, min(len(text), start + 26)) if text[n] in _CLOSE), -1
+            )
             if close > 0:
-                inner = text[k + 1 : close]
-                if _MARKED.search(inner):
+                inner = text[start + 1 : close]
+                if not inner.strip():
+                    return "off"
+                if _ONLY_MARKS.fullmatch(inner):
                     return "on"
-                state = "off" if not inner.strip() else (state or "unknown")
-                if state == "off":
-                    return state
-                continue
-        b = i - 1
-        while b >= 0 and text[b].isspace():
-            b -= 1
-        side = text[b] if b >= 0 and text[b] in CHECKED_BOX + EMPTY_BOX else ""
-        if not side and k < len(text) and text[k] in CHECKED_BOX + EMPTY_BOX:
-            side = text[k]
-        if side:
-            return "on" if side in CHECKED_BOX else "off"
-        state = state or "unknown"
+                state, handled = "text", True
+        if not handled:
+            prev = flat[pos - 1] if pos > 0 else ""
+            side = prev if prev and prev in _BOXES else (nxt if nxt and nxt in _BOXES else "")
+            if side:
+                return "on" if side in CHECKED_BOX else "off"
+            state = state or "unknown"
+        pos = flat.find(want, after)
     return state
 
 
 def _read_choice(section: FormSection, lines: Sequence[str]) -> tuple[list[str], str | None, bool]:
-    """선택 칸 글줄 → (표시된 선택지 key, 확인 필요 사유 코드, 선택지 글자를 하나라도 봤나)."""
+    """선택 칸 글줄 → (표시된 선택지 key, 확인 필요 사유 코드, 선택지 글자를 하나라도 봤나).
+    너무 긴 줄(`MAX_MARK_LINE` 초과)은 보지 않고 그 칸을 '확인 필요'로 둔다."""
+    long = any(len(text) > MAX_MARK_LINE for text in lines)
+    marked = [_Line(text) for text in lines if len(text) <= MAX_MARK_LINE]
     states: dict[str, str] = {}
     for option in section.options:
-        for line in lines:
-            state = _option_state(line, option.label)
+        want = squeeze(option.label)
+        for line in marked:
+            if want not in line.flat:
+                continue
+            state = _option_state(line, want)
             if state in ("on", "off"):
                 states[option.key] = state
                 break
-            if state == "unknown":
-                states.setdefault(option.key, state)
+            if state is not None and states.get(option.key) != "text":
+                states[option.key] = state
+    if long:
+        return [], UNCLEAR_LONG_LINE, True
+    if any(s == "text" for s in states.values()):
+        return [], UNCLEAR_TEXT_IN_MARK, True
     picked = [o.key for o in section.options if states.get(o.key) == "on"]
     if not picked:
-        whole = squeeze(" ".join(lines))
+        whole = "".join(line.flat for line in marked)
         bare = [o.key for o in section.options if whole and whole == squeeze(o.label)]
         picked = bare[:1]
     if len(picked) > 1 and not section.multiple:
@@ -315,28 +370,37 @@ def _read_choice(section: FormSection, lines: Sequence[str]) -> tuple[list[str],
         return picked, None, True
     if any(s == "unknown" for s in states.values()):
         return [], pv.UNCLEAR_NO_MARK, True
-    if not states and any(not is_blank(line) for line in lines):
+    if not states and any(not is_blank(text) for text in lines):
         return [], pv.UNCLEAR_NO_MARK, False
     return [], None, bool(states)
 
 
+def _option_container(section: FormSection, finder: _Finder) -> tuple[Para, ...]:
+    """칸 위치가 없는 선택 항목 — 선택지 글자가 가장 많이 모인 자리(같은 칸의 단락들). 문서 전체를
+    보지 않는다: 본문의 다른 글에 선택지와 같은 낱말이 있어도 표시로 읽지 않는다."""
+    wants = [squeeze(o.label) for o in section.options]
+    seen: dict[int, set[int]] = {}
+    holder: dict[int, tuple[Para, ...]] = {}
+    for ref, (have, _bare) in zip(finder.refs, finder.keys, strict=True):
+        if not have:
+            continue
+        for n, want in enumerate(wants):
+            if want and want in have:
+                seen.setdefault(id(ref.siblings), set()).add(n)
+                holder[id(ref.siblings)] = ref.siblings
+    if not seen:
+        return ()
+    return holder[max(seen, key=lambda k: len(seen[k]))]
+
+
 # ── 칸에서 읽은 그대로 ─────────────────────────────────────
-def _stops(spec: FormSpec) -> list[str]:
-    """단락으로 된 머리글(같은 칸 안에서 앞 항목의 글이 끝나는 곳)."""
-    return [
-        squeeze(s.anchor.label)
-        for s in spec.sections
-        if s.anchor is not None and s.anchor.label and s.anchor.fill in ("after", "same")
-    ]
-
-
 def _inline(text: str, anchor: FormAnchor, *, need_colon: bool) -> str:
     """머리글과 같은 단락에서 머리글 뒤의 글 — `need_colon` 이면 '머리글 : 값' 꼴일 때만."""
-    span = _span(text, anchor.label)
+    span = _Line(text).span(squeeze(anchor.label))
     if span is None:
         return ""
     rest = text[span[1] :]
-    if anchor.until and (until := _span(rest, anchor.until)) is not None:
+    if anchor.until and (until := _Line(rest).span(squeeze(anchor.until))) is not None:
         rest = rest[: until[0]]
     colon = rest.lstrip()[:1] in tuple(_COLON) or squeeze(anchor.label)[-1:] in tuple(_COLON)
     if need_colon and not colon:
@@ -344,12 +408,10 @@ def _inline(text: str, anchor: FormAnchor, *, need_colon: bool) -> str:
     return pv.scrub_guidance(rest.lstrip().lstrip(_COLON).strip())
 
 
-def _following(ref: _Ref, stops: Sequence[str]) -> list[Para]:
-    out: list[Para] = []
-    for para in ref.siblings[ref.index + 1 :]:
-        if any(_tier(para.text, stop) >= 2 for stop in stops):
-            break
-        out.append(para)
+def _own_lines(paras: Iterable[Para], *, split: bool = True) -> list[str]:
+    out: list[str] = []
+    for para in paras:
+        out.extend(_para_lines(para, split))
     return out
 
 
@@ -357,27 +419,41 @@ def _walk_lines(paras: Iterable[Para], depth: int = 0) -> list[str]:
     """단락과 그 안의 표까지 — 선택 표시를 찾을 글줄."""
     out: list[str] = []
     for para in paras:
-        out.extend(_para_lines(para))
+        out.extend(_para_lines(para, True))
         for inner in para.tables if depth < MAX_DEPTH else ():
             for cell in inner.cells:
                 out.extend(_walk_lines(cell.paras, depth + 1))
     return out
 
 
-def _value_cell(
-    finder: _Finder, anchor: FormAnchor, tables: list[Table], labels: frozenset[str]
+def _table_of(anchor: FormAnchor, ref: _Ref | None, tables: list[Table]) -> Table | None:
+    if anchor.table is not None:
+        return tables[anchor.table] if anchor.table < len(tables) else None
+    return ref.table if ref is not None else None
+
+
+def _address_cell(
+    anchor: FormAnchor, ref: _Ref | None, tables: list[Table], printed: Sequence[int] | None
 ) -> Cell | None:
-    """칸을 가리키는 anchor(오른쪽·아래·주소) → 값 칸."""
-    if anchor.by_address:
-        if anchor.table is not None:
-            table = tables[anchor.table] if anchor.table < len(tables) else None
-        else:
-            ref = finder.find(anchor, in_cell=True)
-            table = ref.table if ref is not None else None
-        if table is None or anchor.col is None:
+    """주소 anchor(`row`·`col`) → 값 칸. 빈 양식에서 머리글 칸이 있던 자리(`printed` = 행·열·
+    행 병합·열 병합)를 알면 **머리글 칸 기준 상대 위치**로 읽는다 — 표에 행이 끼거나 빠져도 같은
+    칸을 잡는다. 머리글 칸의 병합이 달라졌으면 읽지 않는다(짜임이 바뀐 표에서 칸을 추측하지
+    않는다)."""
+    table = _table_of(anchor, ref, tables)
+    if table is None or anchor.col is None:
+        return None
+    row, col = anchor.row or 0, anchor.col
+    here = ref.cell if ref is not None else None
+    if here is not None and printed is not None and len(printed) == 4:
+        if (here.row_span, here.col_span) != (printed[2], printed[3]):
             return None
-        return _cell_at(table, anchor.row or 0, anchor.col)
-    ref = finder.find(anchor, in_cell=True)
+        row += here.row - printed[0]
+        col += here.col - printed[1]
+    return _cell_at(table, row, col) if row >= 0 and col >= 0 else None
+
+
+def _beside_cell(anchor: FormAnchor, ref: _Ref | None, labels: frozenset[str]) -> Cell | None:
+    """머리글 칸의 오른쪽·아래 칸."""
     if ref is None or ref.cell is None or ref.table is None:
         return None
     here = ref.cell
@@ -385,15 +461,18 @@ def _value_cell(
         cell = _cell_at(ref.table, here.row, here.col + here.col_span)
     else:
         cell = _cell_at(ref.table, here.row + here.row_span, here.col)
-    if cell is None or cell is here:
-        return None
-    if squeeze("\n".join(_cell_lines(cell))) in labels:
+    if cell is None or cell is here or _holds_label(cell, labels):
         return None  # 값 자리에 다른 항목의 머리글이 있다 — 짜임이 다른 파일
     return cell
 
 
+def _holds_label(cell: Cell, labels: frozenset[str]) -> bool:
+    """칸의 글 전체가 어떤 항목의 머리글·이름과 같은가 (값 안의 한 줄이 같은 것은 보지 않는다)."""
+    return squeeze("\n".join(_cell_lines(cell, True))) in labels
+
+
 def _table_rows(
-    section: FormSection, finder: _Finder, tables: list[Table]
+    section: FormSection, ref: _Ref | None, tables: list[Table], *, split: bool
 ) -> list[dict[str, str]] | None:
     """표 항목 → 자료 행(머리행 아래). 머리행을 못 찾으면 None. 정해진 행이 있는 표는 읽지
     않는다."""
@@ -401,14 +480,9 @@ def _table_rows(
     if anchor is None or section.rows:
         return None
     if anchor.by_address:
-        if anchor.table is not None:
-            table = tables[anchor.table] if anchor.table < len(tables) else None
-        else:
-            ref = finder.find(anchor, in_cell=True)
-            table = ref.table if ref is not None else None
+        table = _table_of(anchor, ref, tables)
         first = anchor.row or 0
     else:
-        ref = finder.find(anchor, in_cell=True)
         if ref is None or ref.cell is None or ref.table is None:
             return None
         if _tier(ref.para.text, squeeze(anchor.label)) < 2:
@@ -437,7 +511,7 @@ def _table_rows(
                 cell = next((c for c in cells if c.col <= column.col < c.col + c.col_span), None)
             if cell is not None:
                 row[column.key] = "\n".join(
-                    t for t in (" ".join(ln.split()) for ln in _cell_lines(cell)) if t
+                    t for t in (" ".join(ln.split()) for ln in _cell_lines(cell, split)) if t
                 )
         rows.append(row)
     return rows
@@ -470,7 +544,7 @@ def _outline_cells(spec: FormSpec, refs: list[_Ref]) -> dict[str, Cell]:
         value = right.get(cell.row) if right is not None else None
         if value is None:
             continue
-        key = by_title.get(squeeze("\n".join(_cell_lines(cell))))
+        key = by_title.get(squeeze("\n".join(_cell_lines(cell, True))))
         if key is not None and key not in out:
             out[key] = value
     return out
@@ -483,22 +557,74 @@ def _title_line(layout: Layout) -> str:
     return ""
 
 
-def raw_read(spec: FormSpec, layout: Layout) -> RawRead:
-    """짜임 → 칸에서 읽은 그대로. 예외 없음 — 못 찾은 항목은 `found` 에 없다."""
+_PARA_FILLS = ("after", "same")  # 머리글이 칸이 아니라 단락인 항목
+
+
+def raw_read(spec: FormSpec, layout: Layout, baseline: RawRead | None = None) -> RawRead:
+    """짜임 → 칸에서 읽은 그대로. 예외 없음 — 못 찾은 항목은 `found` 에 없다. `baseline`(빈 양식을
+    읽은 것)이 있으면 주소 anchor 를 머리글 칸 기준 상대 위치로 읽는다."""
     refs, tables = _refs(layout)
     finder = _Finder(refs)
+    pos_of = {id(r.para): r.pos for r in refs}
     outline_cells = _outline_cells(spec, refs)
     outline = _is_outline(spec, layout, outline_cells)
-    stops = _stops(spec)
+    split = outline  # 정리본은 칸 안의 줄 나눔이 문단, 양식은 같은 문단 안의 줄바꿈
+    known = baseline if baseline is not None and baseline.layout == "form" else RawRead()
+    printed, printed_labels = known.anchors, known.label_texts
     labels = frozenset(
         {squeeze(s.anchor.label) for s in spec.sections if s.anchor and s.anchor.label}
         | {squeeze(s.title) for s in spec.sections}
     )
+    stops = [
+        squeeze(s.anchor.label)
+        for s in spec.sections
+        if s.anchor is not None and s.anchor.label and s.anchor.fill in _PARA_FILLS
+    ]
     found: set[str] = set()
     texts: dict[str, list[str]] = {}
     rows: dict[str, list[dict[str, str]]] = {}
     choices: dict[str, list[str]] = {}
     unclear: dict[str, str] = {}
+    caution: dict[str, str] = {}
+    anchors: dict[str, list[int]] = {}
+    containers: dict[str, int] = {}
+    label_texts: dict[str, str] = {}
+
+    # 1) 머리글 찾기 — 등록 순서대로 한 번(단락 머리글의 자리를 먼저 모두 알아야 글의 끝을 안다)
+    label_ref: dict[str, _Ref] = {}
+    unsure: set[str] = set()
+    for section in spec.sections:
+        anchor = section.anchor
+        if section.kind == "blank" or anchor is None or not anchor.label:
+            continue
+        if outline and section.kind != "table":
+            continue
+        in_cell = section.kind == "table" or anchor.by_address or anchor.fill in ("right", "below")
+        ref = finder.find(anchor, in_cell=in_cell, printed=printed_labels.get(section.key, ""))
+        if ref is not None:
+            label_ref[section.key] = ref
+            label_texts[section.key] = finder.keys[ref.pos][0]
+            if finder.many and anchor.fill in _PARA_FILLS and not in_cell:
+                unsure.add(section.key)
+    para_labels = {
+        label_ref[s.key].pos
+        for s in spec.sections
+        if s.key in label_ref and s.anchor is not None and s.anchor.fill in _PARA_FILLS
+    }
+
+    def following(key: str, ref: _Ref) -> list[Para]:
+        """머리글 단락 뒤 — 같은 자리에서 다음 머리글 단락 앞까지. 머리글 글자로 시작하지만 머리글로
+        잡히지 않은 줄은 값으로 두고 그 칸을 '확인할 칸'으로 알린다."""
+        out: list[Para] = []
+        for para in ref.siblings[ref.index + 1 :]:
+            pos = pos_of.get(id(para), -1)
+            if pos in para_labels:
+                break
+            have, bare = finder.keys[pos] if pos >= 0 else ("", "")
+            if any(_tier_of(have, bare, stop) >= 2 for stop in stops):
+                caution[key] = CAUTION_LABEL_LIKE
+            out.append(para)
+        return out
 
     def choice(section: FormSection, lines: Sequence[str], located: bool) -> None:
         picked, code, seen = _read_choice(section, lines)
@@ -509,12 +635,16 @@ def raw_read(spec: FormSpec, layout: Layout) -> RawRead:
         if code is not None:
             unclear[section.key] = code
 
+    # 2) 값 읽기
+    value_cells: dict[str, Cell] = {}
+    addressed: list[str] = []
     for section in spec.sections:
         key, anchor = section.key, section.anchor
         if section.kind == "blank":
             continue  # 서명·확정 칸은 읽지 않는다
+        ref = label_ref.get(key)
         if section.kind == "table":
-            got = _table_rows(section, finder, tables)
+            got = _table_rows(section, ref, tables, split=split)
             if got is not None:
                 found.add(key)
                 rows[key] = got
@@ -524,43 +654,63 @@ def raw_read(spec: FormSpec, layout: Layout) -> RawRead:
             if cell is None:
                 continue
             if section.kind == "choice":
-                choice(section, _cell_lines(cell), True)
+                choice(section, _cell_lines(cell, True), True)
             else:
                 found.add(key)
-                texts[key] = _cell_lines(cell)
-            continue
-        if section.kind == "choice":
-            if anchor is None:
-                choice(section, _walk_lines(layout.paras), False)
-            elif anchor.by_address or anchor.fill in ("right", "below"):
-                cell = _value_cell(finder, anchor, tables, labels)
-                if cell is not None:
-                    choice(section, _walk_lines(cell.paras), True)
-            elif (ref := finder.find(anchor, in_cell=False)) is not None:
-                if anchor.fill in ("same", "before"):
-                    choice(section, _para_lines(ref.para), True)
-                else:
-                    choice(section, _walk_lines(_following(ref, stops)), True)
+                texts[key] = _cell_lines(cell, True)
             continue
         if anchor is None:
+            if section.kind == "choice":
+                choice(section, _own_lines(_option_container(section, finder)), False)
             continue
         if anchor.by_address or anchor.fill in ("right", "below"):
-            cell = _value_cell(finder, anchor, tables, labels)
-            if cell is not None:
+            if anchor.by_address:
+                cell = _address_cell(anchor, ref, tables, printed.get(key))
+                if ref is not None and ref.cell is not None:
+                    here = ref.cell
+                    anchors[key] = [here.row, here.col, here.row_span, here.col_span]
+                addressed.append(key)
+            else:
+                cell = _beside_cell(anchor, ref, labels)
+            if cell is None:
+                continue
+            value_cells[key] = cell
+            if section.kind == "choice":
+                choice(section, _walk_lines(cell.paras), True)
+            else:
                 found.add(key)
-                texts[key] = _cell_lines(cell)
+                texts[key] = _cell_lines(cell, split)
             continue
-        ref = finder.find(anchor, in_cell=False)
         if ref is None or anchor.fill == "before":
+            continue
+        containers[key] = pos_of.get(id(ref.siblings[0]), -1)
+        if key in unsure:
+            caution[key] = CAUTION_LABEL_LIKE
+        if section.kind == "choice":
+            if anchor.fill == "same":
+                choice(section, _para_lines(ref.para, True), True)
+            else:
+                choice(section, _walk_lines(following(key, ref)), True)
             continue
         found.add(key)
         if anchor.fill == "same":
             texts[key] = [_inline(ref.para.text, anchor, need_colon=False)]
             continue
-        lines = [_inline(ref.para.text, anchor, need_colon=True)]
-        for para in _following(ref, stops):
-            lines.extend(_para_lines(para))
-        texts[key] = lines
+        texts[key] = [_inline(ref.para.text, anchor, need_colon=True)] + _own_lines(
+            following(key, ref), split=split
+        )
+    # 3) 주소로 찾은 칸이 다른 항목의 값 칸·머리글 칸이면 그 칸이 아니다(표의 행·열이 달라졌다)
+    label_cells = {id(r.cell) for r in label_ref.values() if r.cell is not None}
+    for key in addressed:
+        cell = value_cells.get(key)
+        if cell is None:
+            continue
+        taken = any(other is cell for k, other in value_cells.items() if k != key)
+        if taken or id(cell) in label_cells or _holds_label(cell, labels):
+            found.discard(key)
+            texts.pop(key, None)
+            choices.pop(key, None)
+            unclear.pop(key, None)
     return RawRead(
         layout="outline" if outline else "form",
         found=frozenset(found),
@@ -568,6 +718,10 @@ def raw_read(spec: FormSpec, layout: Layout) -> RawRead:
         tables=rows,
         choices=choices,
         unclear=unclear,
+        caution={k: v for k, v in caution.items() if k in found},
+        anchors=anchors,
+        containers=containers,
+        label_texts=label_texts,
         title_line=_title_line(layout),
         truncated=layout.truncated,
     )
@@ -645,10 +799,43 @@ def _recognized(spec: FormSpec, found: frozenset[str]) -> bool:
     return bool(need) and sum(k in found for k in need) >= RECOGNIZED_SHARE * len(need)
 
 
+def _mixed(spec: FormSpec, raw: RawRead, base: RawRead) -> dict[str, str]:
+    """단락 머리글을 못 찾은 항목이 있으면, 그 앞 항목(같은 칸에서 글이 이어지는 항목)의 글에 그
+    항목의 글이 섞였을 수 있다 — 앞 항목을 '확인할 칸'으로. 빈 양식에서 두 머리글이 다른 칸이면
+    섞이지 않는다."""
+    if raw.layout != "form":
+        return {}
+    order = [
+        s
+        for s in spec.sections
+        if s.kind != "blank" and s.anchor is not None and s.anchor.fill in _PARA_FILLS
+    ]
+    out: dict[str, str] = {}
+    for n, missing in enumerate(order):
+        if missing.key in raw.found:
+            continue
+        before = next(
+            (
+                s
+                for s in reversed(order[:n])
+                if s.anchor is not None and s.anchor.fill == "after" and s.key in raw.texts
+            ),
+            None,
+        )
+        if before is None:
+            continue
+        here, there = base.containers.get(before.key), base.containers.get(missing.key)
+        if here is not None and there is not None and here != there:
+            continue
+        out[before.key] = CAUTION_MIXED
+    return out
+
+
 def finish(spec: FormSpec, raw: RawRead, baseline: RawRead | None = None) -> ReportRead:
     """읽은 그대로 → 서식 값. `baseline` 은 빈 양식을 같은 규칙으로 읽은 것(없으면 거르지
     않는다)."""
-    base = baseline if baseline is not None and baseline.layout == raw.layout else RawRead()
+    same = baseline is not None and baseline.layout == raw.layout
+    base = baseline if baseline is not None and same else RawRead()
     picked: dict[str, Any] = {}
     too_long: list[str] = []
     for section in spec.sections:
@@ -677,17 +864,126 @@ def finish(spec: FormSpec, raw: RawRead, baseline: RawRead | None = None) -> Rep
         for s in spec.sections
         if s.kind != "blank" and not form_rules.is_empty(s, values[s.key])
     ]
+    caution = {**raw.caution, **_mixed(spec, raw, base)}
     title = values.get("project_title")
     return ReportRead(
         values=values,
         read=read,
         not_found=[s.key for s in spec.sections if s.kind != "blank" and s.key not in raw.found],
         unclear=unclear,
+        caution={k: v for k, v in caution.items() if k in read},  # 값이 남은 칸만 알린다
         too_long=too_long,
         layout=raw.layout,
         recognized=_recognized(spec, raw.found),
         file_phase=file_phase(raw.title_line),  # type: ignore[arg-type]
         truncated=raw.truncated,
+        guides_unfiltered=raw.layout == "form" and not same,
+        title=title if isinstance(title, str) else "",
+    )
+
+
+# ── 격리 자식 ↔ 부모 ───────────────────────────────────────
+def raw_dump(raw: RawRead) -> dict[str, Any]:
+    """`RawRead` → JSON 으로 옮길 모양 (빈 양식을 읽은 것을 자식에 다시 넘길 때)."""
+    return {
+        "layout": raw.layout,
+        "found": sorted(raw.found),
+        "texts": raw.texts,
+        "tables": raw.tables,
+        "choices": raw.choices,
+        "unclear": raw.unclear,
+        "caution": raw.caution,
+        "anchors": raw.anchors,
+        "containers": raw.containers,
+        "label_texts": raw.label_texts,
+        "title_line": raw.title_line,
+        "truncated": raw.truncated,
+    }
+
+
+def raw_load(data: object) -> RawRead | None:
+    """`raw_dump` 모양 → `RawRead`. 꼴이 다르면 None(바탕 없이 읽는다)."""
+    if not isinstance(data, Mapping) or data.get("layout") not in ("form", "outline"):
+        return None
+
+    def table(name: str) -> dict[str, Any]:
+        found = data.get(name)
+        return {str(k): v for k, v in found.items()} if isinstance(found, Mapping) else {}
+
+    def strings(items: object) -> list[str]:
+        return [v for v in items if isinstance(v, str)] if isinstance(items, list) else []
+
+    rows = {
+        k: [{str(c): str(t) for c, t in row.items()} for row in v if isinstance(row, Mapping)]
+        for k, v in table("tables").items()
+        if isinstance(v, list)
+    }
+    return RawRead(
+        layout=data["layout"],
+        found=frozenset(strings(data.get("found"))),
+        texts={k: strings(v) for k, v in table("texts").items()},
+        tables=rows,
+        choices={k: strings(v) for k, v in table("choices").items()},
+        unclear={k: str(v) for k, v in table("unclear").items()},
+        caution={k: str(v) for k, v in table("caution").items()},
+        anchors={
+            k: list(v)
+            for k, v in table("anchors").items()
+            if isinstance(v, list) and len(v) == 4 and all(isinstance(n, int) for n in v)
+        },
+        containers={k: v for k, v in table("containers").items() if isinstance(v, int)},
+        label_texts={k: v for k, v in table("label_texts").items() if isinstance(v, str)},
+        title_line=str(data.get("title_line") or ""),
+        truncated=bool(data.get("truncated")),
+    )
+
+
+def checked(spec: FormSpec, data: object) -> ReportRead:
+    """격리 자식이 돌려준 결과(`ReportRead` 모양의 JSON)를 부모가 다시 맞춘다 — 자식은 올린 파일을
+    다루므로 그 출력을 그대로 믿지 않는다. 값은 서식 모양으로 다시 맞추고(맞지 않는 칸은 빈칸),
+    5,000자 상한·항목 key·사유 코드를 다시 본다. 줄 수에 비례하는 일만 한다."""
+    data = data if isinstance(data, Mapping) else {}
+    given = data.get("values")
+    known = {s.key: s for s in spec.sections if s.kind != "blank"}
+    raw_values = (
+        {k: v for k, v in given.items() if k in known} if isinstance(given, Mapping) else {}
+    )
+    values, bad = pv.normalize_lenient(spec, raw_values)
+
+    def keys(name: str) -> list[str]:
+        found = data.get(name)
+        return [k for k in found if k in known] if isinstance(found, list) else []
+
+    def codes(name: str, table: Mapping[str, str]) -> dict[str, str]:
+        found = data.get(name)
+        if not isinstance(found, Mapping):
+            return {}
+        return {k: v for k, v in found.items() if k in known and v in table}
+
+    too_long = keys("too_long")
+    for key, section in known.items():
+        if section.kind in ("text", "paragraphs") and (
+            phase_rules.field_chars(values[key]) > phase_rules.MAX_FIELD_CHARS
+        ):
+            too_long.append(key)
+    unclear = {**codes("unclear", UNCLEAR_LABELS), **bad}
+    for key in [*unclear, *too_long]:
+        values[key] = form_rules.empty_value(known[key])
+    read = [k for k, s in known.items() if not form_rules.is_empty(s, values[k])]
+    title = values.get("project_title")
+    phase = data.get("file_phase")
+    return ReportRead(
+        values=values,
+        read=read,
+        not_found=keys("not_found"),
+        unclear=unclear,
+        caution={k: v for k, v in codes("caution", CAUTION_LABELS).items() if k in read},
+        too_long=sorted(set(too_long), key=spec.keys().index),
+        layout="outline" if data.get("layout") == "outline" else "form",
+        recognized=data.get("recognized") is True,
+        file_phase=phase if phase in phase_rules.PHASES else None,
+        truncated=bool(data.get("truncated")),
+        guides_unfiltered=bool(data.get("guides_unfiltered")),
         title=title if isinstance(title, str) else "",
     )
 
@@ -701,9 +997,11 @@ def summary(read: ReportRead) -> dict[str, Any]:
         "read": list(read.read),
         "not_found": list(read.not_found),
         "unclear": dict(read.unclear),
+        "caution": dict(read.caution),
         "too_long": list(read.too_long),
         "file_phase": read.file_phase,
         "truncated": read.truncated,
+        "guides_unfiltered": read.guides_unfiltered,
     }
 
 
@@ -729,21 +1027,37 @@ def upload_view(spec: FormSpec, found: Mapping[str, Any], chosen: str = "") -> d
                 out.append({"key": section.key, "title": section.title})
         return out
 
-    unclear = found.get("unclear")
-    unclear = unclear if isinstance(unclear, Mapping) else {}
-    not_read = [
-        {**it, "reason": UNCLEAR_LABELS.get(str(unclear[it["key"]]), UNCLEAR_LABELS["bad_value"])}
-        for it in items(list(unclear))
-    ] + [{**it, "reason": NOT_FOUND_REASON} for it in items(found.get("not_found"))]
+    def coded(name: str, labels: Mapping[str, str], fallback: str) -> list[dict[str, str]]:
+        table = found.get(name)
+        table = table if isinstance(table, Mapping) else {}
+        return [
+            {**it, "reason": labels.get(str(table[it["key"]]), fallback)}
+            for it in items(list(table))
+        ]
+
     order = spec.keys()
+    not_read = coded("unclear", UNCLEAR_LABELS, UNCLEAR_LABELS[pv.UNCLEAR_VALUE]) + [
+        {**it, "reason": NOT_FOUND_REASON} for it in items(found.get("not_found"))
+    ]
     not_read.sort(key=lambda it: order.index(it["key"]))
+    check = coded("caution", CAUTION_LABELS, CAUTION_LABELS[CAUTION_MIXED])
+    check.sort(key=lambda it: order.index(it["key"]))
     read, too_long = items(found.get("read")), items(found.get("too_long"))
     in_file = found.get("file_phase")
     return {
         "read": read,
         "not_read": not_read,
         "too_long": [{**it, "reason": TOO_LONG_REASON} for it in too_long],
-        "counts": {"read": len(read), "not_read": len(not_read), "too_long": len(too_long)},
+        # 값은 넣었지만 확인할 칸(글이 섞였을 수 있다)
+        "check": check,
+        "counts": {
+            "read": len(read),
+            "not_read": len(not_read),
+            "too_long": len(too_long),
+            "check": len(check),
+        },
         "phase_notice": phase_notice(chosen, in_file if isinstance(in_file, str) else None),
+        # 서버에 양식 원본이 없어 인쇄된 안내 글을 거르지 못했다
+        "guide_notice": GUIDE_NOTICE if found.get("guides_unfiltered") is True else None,
         "truncated": bool(found.get("truncated")),
     }

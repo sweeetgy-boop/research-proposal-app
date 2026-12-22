@@ -5,13 +5,15 @@
   중간·완료 고르기 → 파일 고르기 → 올림 → "읽은 칸 n개 · 못 읽은 칸 n개 · 길어서 비운 칸 n개" + 칸별 결과 → [내용 넣기·고치기]로 이어짐.
   붙인 보고서에는 [한글 파일 다시 올리기](적힌 내용이 있으면 덮어쓰기 확인). 칸별 붙여넣기는 그대로.
 - 읽기: 포트 `ReportReaderPort` → 유스케이스 `ReadReportHwpx` → 어댑터 `SandboxReportReader`(격리 자식 파서 `report_hwpx` — 단락·표
-  짜임), 규칙 `domain/rules/report_upload`(서식 등록 anchor 를 거꾸로 읽는다). 양식 원본을 채운 파일과 항목 정리본 둘 다 읽는다.
+  짜임 + **칸 찾기까지 자식 안에서**, 부모는 `rules.checked` 로 결과만 다시 맞춘다), 규칙 `domain/rules/report_upload`(서식 등록 anchor 를
+  거꾸로 읽는다). 양식 원본을 채운 파일과 항목 정리본 둘 다 읽는다.
 - 인쇄된 안내 글은 서버의 양식 원본을 같은 규칙으로 읽은 것과 견줘 거른다(문구를 저장소에 옮기지 않는다).
 - 보고서 문서는 종전 꼴 그대로(`report`·`{values, report_phase}`), 읽은 결과는 `meta.report_upload`, 원본은 `files/original.hwpx`(보관만).
 
 ## 시험
-- pytest: 규칙 46·유스케이스 11·어댑터 25(실제 자식 프로세스 — 가짜 양식 왕복·정리본 왕복·깨진 zip·zip 폭탄·XML 외부 엔티티·실물 원본
-  왕복 skipif)·REST 14. vitest 6, e2e `reports.spec.ts` 3건(앱이 내려 준 파일 올리기·한 자씩 입력·다시 올리기 확인·390/360px).
+- pytest: 규칙 64·유스케이스 11·어댑터 37(실제 자식 프로세스 — 가짜 양식 왕복·정리본 왕복·행 끼움/삭제·깨진 zip·zip 폭탄·DTD·XML 외부
+  엔티티·자식 시간 상한·실물 원본 왕복 skipif)·REST 18. vitest 6, e2e `reports.spec.ts` 3건(앱이 내려 준 파일 올리기·한 자씩 입력·다시
+  올리기 확인·390/360px).
 
 ## 남은 것
 - **한/글로 직접 저장한 실물 파일**을 올려 본 확인(없음).

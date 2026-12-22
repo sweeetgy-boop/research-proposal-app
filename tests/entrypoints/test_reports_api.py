@@ -42,8 +42,14 @@ def outline_file(values=None) -> bytes:
     return FormFillRenderer(None).render(SPEC, REPORT_VALUES if values is None else values)
 
 
-def app_with(tmp_path, *, reports_yaml: str | None = None, original: bool = False):
-    settings = make_settings(tmp_path)
+def app_with(
+    tmp_path,
+    *,
+    reports_yaml: str | None = None,
+    original: bool = False,
+    projects_yaml: str | None = None,
+):
+    settings = make_settings(tmp_path, projects_yaml=projects_yaml)
     if reports_yaml is not None:
         (settings.config_dir / "reports.yaml").write_text(reports_yaml, encoding="utf-8")
     if original:  # 가짜 양식을 양식 원본 자리에 (실제 양식이 아니다)
@@ -133,7 +139,8 @@ async def test_upload_makes_a_report_doc_with_the_cells_filled(client):
     assert doc["content"] == {"values": WANT, "report_phase": "interim"}
     assert doc["files"] == ["original.hwpx"] and doc["project"]["id"] == pid
     filled = [s for s in SPEC.sections if not form_rules.is_empty(s, WANT[s.key])]
-    assert up["counts"] == {"read": len(filled), "not_read": 0, "too_long": 0}
+    assert up["counts"] == {"read": len(filled), "not_read": 0, "too_long": 0, "check": 0}
+    assert up["check"] == [] and up["guide_notice"] is None  # 정리본에는 인쇄된 안내 글이 없다
     assert [it["title"] for it in up["read"]] == [s.title for s in filled]
     assert up["phase_notice"] is None and body["saved"] is True
     # 공용 문서 경로가 같은 문서를 연다 — 읽기·고치기는 그 경로 그대로
@@ -252,6 +259,7 @@ async def test_with_an_original_the_filled_form_round_trips_and_guides_are_dropp
         assert r.status_code == 201, r.text
         assert r.json()["doc"]["content"]["values"] == WANT
         assert r.json()["upload"]["counts"]["not_read"] == 0
+        assert r.json()["upload"]["guide_notice"] is None  # 안내 글을 걸렀다
         # 한/글에서 한 칸을 고쳐 같은 문서에 다시 올린다
         edited = edit_text(down.content, "막힘을 영상으로 판독한다.", "막힘을 소리로도 판독한다.")
         r = await again(c, h, first["id"], edited, base_version=first["version"])
@@ -304,6 +312,9 @@ async def test_reupload_only_on_report_docs(client):
     )
     assert other.status_code == 201, other.text
     r = await again(client, h, other.json()["doc"]["doc_id"], outline_file(), base_version=1)
+    assert r.status_code == 404
+    # 읽은 결과도 보고서 문서에서만 본다
+    r = await client.get(f"/v1/reports/{other.json()['doc']['doc_id']}/upload", headers=h)
     assert r.status_code == 404
     r = await again(client, h, "d-aaaaaaaaaaaa", outline_file(), base_version=1)
     assert r.status_code == 404
@@ -393,3 +404,99 @@ async def test_uploaded_text_is_stored_as_text_only(client):
     assert down.status_code == 200
     xml = zipfile.ZipFile(io.BytesIO(down.content)).read("Contents/section0.xml").decode()
     assert "<script>" not in xml and "&lt;script&gt;" in xml
+
+
+# ── 검토 반영 ──────────────────────────────────────────────
+async def test_project_doc_limit_is_a_plain_refusal_not_a_500(tmp_path):
+    """과제의 문서 수 상한에 닿으면 422 (공용 경로와 같은 문구) — 문서도 원본도 남지 않는다."""
+    app = app_with(tmp_path, projects_yaml="enabled: true\nmax_docs_per_project: 1\n")
+    async with client_for(app) as c:
+        h = await staff(c)
+        pid = await project(c, h)
+        assert (await upload(c, h, pid)).status_code == 201
+        r = await upload(c, h, pid)
+        assert r.status_code == 422, r.text
+        shared = await c.post(
+            f"/v1/projects/{pid}/docs",
+            json={
+                "kind": "report",
+                "form_id": "bylaw_annex06",
+                "content": {"report_phase": "final"},
+            },
+            headers=h,
+        )
+        assert shared.status_code == 422 and r.json()["detail"] == shared.json()["detail"]
+        docs = (await c.get(f"/v1/projects/{pid}", headers=h)).json()["project"]["documents"]
+        assert len(docs) == 1
+
+
+async def test_child_time_limit_is_a_422_read_failure(tmp_path):
+    """칸 찾기는 격리 자식의 시간 상한 아래에서 돈다 — 넘으면 '읽지 못했습니다'."""
+    app = app_with(tmp_path, reports_yaml="enabled: true\nparse_timeout_sec: 0.01\n")
+    async with client_for(app) as c:
+        h = await staff(c)
+        pid = await project(c, h)
+        r = await upload(c, h, pid)
+        assert r.status_code == 422 and "파일을 읽지 못했습니다" in r.json()["detail"]
+        docs = (await c.get(f"/v1/projects/{pid}", headers=h)).json()["project"]["documents"]
+        assert docs == []
+
+
+async def test_without_an_original_a_filled_form_carries_a_guide_notice(tmp_path, caplog):
+    """서버에 양식 원본이 없으면 인쇄된 안내 글을 거르지 못한다 — 결과에 한 줄로 알리고, 기동 때
+    한 번 로그에 남긴다."""
+    import logging
+
+    from tests.fakes_reports import report_form as blank_form
+
+    with caplog.at_level(logging.INFO, logger="rra.reports"):
+        app = app_with(tmp_path)
+    assert [r.getMessage() for r in caplog.records if "reports.no_original" in r.getMessage()]
+    originals = tmp_path / "elsewhere"
+    originals.mkdir()
+    (originals / SPEC.original).write_bytes(blank_form(SPEC))
+    filled = FormFillRenderer(originals).render(SPEC, REPORT_VALUES)  # 다른 곳에서 채운 양식 파일
+    async with client_for(app) as c:
+        h = await staff(c)
+        pid = await project(c, h)
+        r = await upload(c, h, pid, filled)
+        assert r.status_code == 201, r.text
+        notice = r.json()["upload"]["guide_notice"]
+        assert notice == "양식 안내 글이 값에 섞였을 수 있습니다 — 확인해 주십시오"
+        seen = await c.get(f"/v1/reports/{r.json()['doc']['id']}/upload", headers=h)
+        assert seen.json()["upload"]["guide_notice"] == notice
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="rra.reports"):
+        app_with(tmp_path / "with", original=True)
+    assert not [r for r in caplog.records if "reports.no_original" in r.getMessage()]
+
+
+async def test_mixed_text_is_shown_as_a_cell_to_check(tmp_path):
+    """머리글을 고쳐 쓴 파일 — 값은 넣고 '확인할 칸'으로 알린다(칸 이름과 까닭)."""
+    app = app_with(tmp_path, original=True)
+    label = SPEC.section("utilization_record").anchor.label
+    async with client_for(app) as c:
+        h = await staff(c)
+        pid = await project(c, h)
+        made = await c.post(
+            f"/v1/projects/{pid}/docs",
+            json={
+                "kind": "report",
+                "form_id": "bylaw_annex06",
+                "content": {"values": REPORT_VALUES, "report_phase": "final"},
+            },
+            headers=h,
+        )
+        down = await c.get(f"/v1/docs/{made.json()['doc']['id']}/hwpx", headers=h)
+        r = await upload(c, h, pid, edit_text(down.content, label, "둘째. 지어낸 다른 머리글"))
+        assert r.status_code == 201, r.text
+        up = r.json()["upload"]
+        assert up["counts"]["check"] == 1
+        assert up["check"] == [
+            {
+                "key": "dissemination",
+                "title": "성과확산 방안",
+                "reason": "다음 항목의 머리글을 찾지 못해 글이 섞였을 수 있습니다",
+            }
+        ]
+        assert r.json()["doc"]["content"]["values"]["dissemination"]  # 값은 그대로 둔다

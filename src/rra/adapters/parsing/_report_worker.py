@@ -1,11 +1,18 @@
-"""HWPX → 단락·표 짜임 (ADR 0110). 샌드박스 자식 프로세스에서만 import 된다.
+"""HWPX → 별지 제6호서식 항목 값 (ADR 0110). 샌드박스 자식 프로세스에서만 import 된다.
 
     python -I -m rra.adapters.sources._worker report_hwpx <limits-json>  < 파일
 
 별지 제2호 읽기가 쓰는 글줄 파서(`alio.extract.hwpx`)는 표의 칸 주소를 버린다 — 별지 제6호는 칸이
-"머리글 칸의 오른쪽·아래 칸"이라 글줄만으로는 빈 칸과 값 칸을 가를 수 없다. 여기서는 **짜임만**
-돌려준다(칸 찾기는 `domain/rules/report_upload` — 순수 함수):
+"머리글 칸의 오른쪽·아래 칸"이라 글줄만으로는 빈 칸과 값 칸을 가를 수 없다. 여기서는 파일을
+**단락·표 짜임**으로 읽고(`layout`), 이어서 **칸 찾기까지 이 자식 안에서** 한다 — 규칙
+(`domain/rules/report_upload` — 순수 함수)을 import 해 돌리고 부모에는 결과만 돌려준다. 올린 파일이
+만드는 계산은 모두 이 프로세스의 시간·메모리 상한 아래에 있다.
 
+    limits["extra"] = {"form": 서식 등록 정보(JSON), "mode": "read"|"raw", "baseline": 빈 양식을
+                       읽은 것(raw_dump 모양) | None}
+    mode "read" → {"read": ReportRead(JSON)}        mode "raw" → {"raw": raw_dump(RawRead)}
+
+짜임:
     {"paras": [P…], "truncated": bool}
     P    = {"t": 글, "b": [TBL…]}          # 단락 자신의 글 + 그 단락에 든 표 ("b" 는 있을 때만)
     TBL  = {"c": [CELL…]}
@@ -52,6 +59,22 @@ class _Budget:
 
 
 def extract(data: bytes, limits: dict[str, Any]) -> dict[str, Any]:
+    """파일 → 짜임 → 칸 찾기. 규칙 모듈은 상한(rlimit)을 건 뒤에 import 된다."""
+    doc = layout(data, limits)
+    from rra.domain.models.form import FormSpec
+    from rra.domain.rules import report_upload as rules
+
+    extra = limits.get("extra") or {}
+    spec = FormSpec.model_validate(extra["form"])
+    base = rules.raw_load(extra.get("baseline"))
+    raw = rules.raw_read(spec, rules.layout_from(doc), base)
+    if extra.get("mode") == "raw":
+        return {"raw": rules.raw_dump(raw)}
+    return {"read": rules.finish(spec, raw, base).model_dump(mode="json")}
+
+
+def layout(data: bytes, limits: dict[str, Any]) -> dict[str, Any]:
+    """HWPX 바이트 → 단락·표 짜임."""
     from defusedxml.ElementTree import fromstring
 
     cap = int(float(limits["max_input_mb"]) * 1024 * 1024)
@@ -77,11 +100,17 @@ def extract(data: bytes, limits: dict[str, Any]) -> dict[str, Any]:
     return {"paras": paras, "truncated": budget.truncated}
 
 
+# <hp:t> 안의 요소 가운데 글자 자리를 차지하는 것 — 나머지(형광펜 시작·끝 같은 표식)는 글이 아니다
+_SPACES = frozenset({"tab", "fwSpace", "nbSpace"})
+
+
 def _text(t: Any) -> str:
-    """<hp:t> 하나의 글 — 줄 나눔 요소는 줄바꿈, 그 밖의 요소(탭·고정폭 빈칸)는 빈칸."""
+    """<hp:t> 하나의 글 — 줄 나눔 요소는 줄바꿈, 탭·고정폭 빈칸은 빈칸, 그 밖의 안쪽 표식(형광펜
+    시작·끝 등)은 건너뛴다(글 사이에 빈칸을 끼워 넣지 않는다)."""
     out = [t.text or ""]
     for child in t:
-        out.append("\n" if _local(child.tag) == "lineBreak" else " ")
+        tag = _local(child.tag)
+        out.append("\n" if tag == "lineBreak" else " " if tag in _SPACES else "")
         out.append(child.tail or "")
     return "".join(out)
 
@@ -100,8 +129,11 @@ def _para(p: Any, budget: _Budget, depth: int) -> dict[str, Any]:
             tag = _local(child.tag)
             if tag == "t":
                 texts.append(_text(child))
-            elif tag == "tbl" and depth < MAX_DEPTH and not budget.truncated:
-                tables.append(_table(child, budget, depth + 1))
+            elif tag == "tbl" and not budget.truncated:
+                if depth >= MAX_DEPTH:
+                    budget.truncated = True  # 더 깊은 표는 읽지 않는다
+                else:
+                    tables.append(_table(child, budget, depth + 1))
     out: dict[str, Any] = {"t": budget.take("".join(texts))}
     if tables:
         out["b"] = tables
