@@ -1084,8 +1084,10 @@ def test_ci_job_checks_only_the_pr_commits():
         "HEAD_SHA": "${{ github.event.pull_request.head.sha }}",
         "BASE_REF": "${{ github.base_ref }}",
     }
-    run = " ".join(check["run"].split())
-    assert 'tools/git_identity.py range "$BASE_SHA" "$HEAD_SHA" --exclude "origin/$BASE_REF"' in run
+    # 단계는 검사 명령 하나뿐이다 — 뒤에 `; true`·`exit 0`·`|| true` 같은 것을 붙이지 않는다.
+    assert check["run"].strip() == (
+        'python3 -I tools/git_identity.py range "$BASE_SHA" "$HEAD_SHA" --exclude "origin/$BASE_REF"'
+    )
     assert "${{" not in check["run"]  # 값은 env 로만 — 셸 글에 끼워 넣지 않는다
     assert "continue-on-error" not in check and "continue-on-error" not in job
 
