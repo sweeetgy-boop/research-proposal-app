@@ -29,6 +29,7 @@ MatchReason = Literal[
     "many_summaries",  # 제목·연도가 같은 요약문이 둘 이상
     "many_items",  # 제목·연도가 같은 알리오 항목이 둘 이상
     "conflict",  # 같은 알리오 항목의 공개 여부가 자료마다 다르다
+    "other_years",  # 제목이 같은 다른 연도(또는 연도가 확실하지 않은) 알리오 항목이 있다
 ]
 
 
@@ -71,8 +72,8 @@ class DisclosureEvidence(BaseModel):
     - source alio · status open: 알리오 자료로 공개를 확인해 켰다.
     - source alio · status closed: 알리오 자료로 비공개를 확인했다 — 잠금(관리자도 켤 수 없다).
     - source admin · status open: 관리자가 손으로 켰다.
-    - source admin · status closed: 알리오로 켜진 것을 관리자가 손으로 껐다(자동 채우기가 다시
-      켜지 않는다). 이때 `alio` 에 그 알리오 항목이 남는다.
+    - source admin · status closed: 관리자가 손으로 껐다(자동 채우기가 다시 켜지 않는다). 알리오로
+      켜진 것을 끈 경우에는 `alio` 에 그 알리오 항목이 남는다.
     """
 
     model_config = ConfigDict(extra="ignore", frozen=True)

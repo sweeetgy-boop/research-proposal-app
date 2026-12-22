@@ -11,7 +11,7 @@ import { clearSession, setSession } from "@/auth/session";
 import { expectNoA11yViolations, mockFetch, problem, renderWithProviders } from "@/test/utils";
 import { feature as projectsFeature } from "@/features/projects/feature";
 import type { DisclosureAlio, DisclosureBulk, DisclosureFill, DisclosureList, DisclosureRow, Promo, PromoSourceRow, StageOptions } from "./api";
-import { alioLine, filterRows, recount, withRow } from "./disclosure";
+import { alioLine, filterRows, pickedTitles, recount, withRow } from "./disclosure";
 import DisclosureTab from "./DisclosureTab";
 import { feature } from "./feature";
 import { askedSources, downloadBlocked, draftProblem, initialStage, kindHasText, lengthProblem, linesOf, pressEdit, projectDraftProblem, sourceMeta, videoEdit } from "./model";
@@ -527,6 +527,10 @@ describe("관리자 탭 — 원문공개 확인", () => {
     await userEvent.click(screen.getByRole("button", { name: "고른 2건 공개 확인 켜기" }));
     const dialog = await screen.findByRole("dialog", { name: "고른 2건의 공개 확인을 켤까요?" });
     expect(calls.filter((c) => c.init?.method === "POST")).toHaveLength(0); // 확인 전에는 보내지 않는다
+    // 확인 창에 고른 제목이 보인다(잠긴 줄은 없다)
+    const titles = within(dialog).getByTestId("promo-disclosure-confirm-titles");
+    expect(within(titles).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["지어낸 배수 요약문", "지어낸 배수 점검 요약문"]);
+    expect(within(dialog).queryByText(/^외 \d+건$/)).toBeNull();
     await userEvent.click(within(dialog).getByRole("button", { name: "켜기" }));
     expect(await screen.findByTestId("promo-disclosure-notice")).toHaveTextContent("공개 확인 2건을 켰습니다.");
     expect(bodyOf(calls.find((c) => c.init?.method === "POST"))).toEqual({ doc_ids: ["alio:x-1", "alio:x-2"], on: true });
@@ -534,6 +538,18 @@ describe("관리자 탭 — 원문공개 확인", () => {
     expect(screen.getByTestId("promo-disclosure-picked")).toHaveTextContent("고른 0건");
     expect(container.textContent).not.toMatch(/alio:/);
     await expectNoA11yViolations(container);
+  });
+
+  it("확인 창은 고른 제목을 5개까지 보이고 나머지는 '외 n건'", async () => {
+    const rows = Array.from({ length: 7 }, (_, i) => row(i + 1, `지어낸 요약문 ${i + 1}`));
+    open({ "/v1/promo/admin/disclosure": listOf(rows) });
+    await userEvent.click(await screen.findByRole("button", { name: "보이는 것 모두 고르기" }));
+    await userEvent.click(screen.getByRole("button", { name: "고른 7건 공개 확인 끄기" }));
+    const dialog = await screen.findByRole("dialog", { name: "고른 7건의 공개 확인을 끌까요?" });
+    expect(within(within(dialog).getByTestId("promo-disclosure-confirm-titles")).getAllByRole("listitem")).toHaveLength(5);
+    expect(within(dialog).getByText("외 2건")).toBeInTheDocument();
+    expect(pickedTitles(rows, ["alio:x-2", "alio:x-9"])).toEqual({ titles: ["지어낸 요약문 2"], more: 0 });
+    expect(pickedTitles([row(1, "")], ["alio:x-1"]).titles).toEqual(["제목 없는 요약문"]);
   });
 
   it("[알리오 자료로 채우기] — 미리보기(저장 없음) 뒤 눌러야 채운다", async () => {
@@ -576,7 +592,7 @@ describe("관리자 탭 — 원문공개 확인", () => {
   });
 
   it("알리오 자료가 없으면 안내하고 채울 것이 없다", async () => {
-    const NO_ALIO = "앱에 들어온 알리오 자료가 없습니다 — 알리오 공시 목록(CSV)이나 알리오 요약 자료를 넣은 뒤 다시 눌러 주십시오.";
+    const NO_ALIO = "앱에 들어온 알리오 자료가 없습니다 — 원문 공개 여부 열이 있는 알리오 공시 목록(CSV)을 넣은 뒤 다시 눌러 주십시오.";
     const list = listOf([row(1, "지어낸 요약문")], { alio_items: 0, alio_seen: 0, alio_notice: NO_ALIO });
     const empty: DisclosureFill = {
       ...list,

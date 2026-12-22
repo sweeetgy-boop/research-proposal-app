@@ -8,7 +8,9 @@
 폴더 700·파일 600, 같은 폴더의 임시 파일에 쓰고 바꿔치기(쓰다 멈춰도 옛 파일이 남는다),
 쓰기·지우기는 폴더 잠금(flock) 안에서. 이 저장소가 만드는 폴더는 세 단계 모두 700 이다 — 기능 폴더
 (`patents`, `root` 의 부모)·`filing`·소유자 폴더. 이미 더 넓은 권한(755)으로 만들어진 폴더도 다음
-쓰기·지우기 때 700 으로 고친다(ADR 0107 — 처음에는 `filing` 과 소유자 폴더만 700 이었다).
+쓰기·지우기 때, 그리고 **읽기 때도**(폴더가 있으면 — 만들지는 않는다) 700 으로 고친다(ADR 0107 —
+처음에는 `filing` 과 소유자 폴더만 700 이었다. 읽기 때도 고치는 것은 배포 뒤 첫 조회에서 운영의
+755 폴더가 고쳐지게 하려는 것).
 
 파일이 깨졌으면(JSON 이 아니거나 모양이 다르거나 다른 과제의 것이면) 없는 것으로 읽지 않는다 — 옆에
 `<이름>.corrupt-<시각>` 으로 옮겨 두고 `FilingStoreUnreadable` 을 낸다. 옮긴 파일이 남아 있는 동안
@@ -104,6 +106,14 @@ class FilePatentFilingStore:
                     fcntl.flock(fd, fcntl.LOCK_UN)
             os.close(fd)
 
+    def _tighten(self, folder: Path) -> None:
+        """(읽기) 이미 있는 폴더의 권한만 700 으로 — 폴더를 만들지 않는다. 고치지 못해도 읽기는
+        계속한다."""
+        for level in (self.root.parent, self.root, folder):
+            with contextlib.suppress(OSError):
+                if level.is_dir() and (level.stat().st_mode & 0o777) != DIR_MODE:
+                    os.chmod(level, DIR_MODE)
+
     @staticmethod
     def _quarantined(path: Path) -> bool:
         return path.parent.is_dir() and any(path.parent.glob(f"{path.name}{CORRUPT_TAG}*"))
@@ -154,6 +164,7 @@ class FilePatentFilingStore:
         if path is None:
             return None
         with _disk("read"):
+            self._tighten(path.parent)
             return self._read(path, project_id)
 
     def put(self, owner: str, mark: FilingMark) -> None:

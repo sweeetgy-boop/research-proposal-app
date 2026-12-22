@@ -5,7 +5,9 @@
  *  - [보이는 것 모두 고르기] → [고른 1건 공개 확인 끄기] → 확인 창 → 꺼짐("관리자가 끔") → 다시 채워도 켜지지 않음
  *  - 좁은 화면(390·360px) 넘침 없음, 화면에 내부 번호·"run" 없음
  *  서버는 시험 사이에 상태를 쥔다 — `promo.spec.ts` 는 원문공개 칸 없는 요약문이 꺼져 있다고 보므로, 시험 앞뒤로 그 요약문을
- *  처음 상태(꺼짐·기록 없음)로 돌려놓는다. RRA_DISCLOSURE_SHOTS=<폴더> 이면 화면을 캡처한다. */
+ *  끈다. 손으로 끈 것은 '관리자가 끔'으로 기억돼 다시 채워도 켜지지 않는다(그것이 이 기능의 규칙이다) — 그래서 채우기 시험은
+ *  한 번도 손대지 않은 서버에서만 돈다(이미 지나간 서버를 다시 쓰는 로컬 실행에서는 건너뛴다. CI 는 늘 새 서버).
+ *  RRA_DISCLOSURE_SHOTS=<폴더> 이면 화면을 캡처한다. */
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
@@ -29,12 +31,19 @@ async function noOverflow(page: Page) {
   expect(overflow, "가로 넘침").toBeLessThanOrEqual(0);
 }
 
-/** 처음 상태로 — 손으로 켰다 끄면 근거 기록도 지워진다 */
-async function reset(request: APIRequestContext) {
-  for (const on of [true, false]) {
-    const r = await request.post(URL, { headers: AUTH, data: { doc_id: UNKNOWN, on } });
-    expect(r.status(), await r.text()).toBe(200);
-  }
+/** 끈다 — 켜진 적 없는 것을 끄면 기록이 남지 않는다(처음 상태 그대로) */
+async function turnOff(request: APIRequestContext) {
+  const r = await request.post(URL, { headers: AUTH, data: { doc_id: UNKNOWN, on: false } });
+  expect(r.status(), await r.text()).toBe(200);
+}
+
+/** 한 번도 손대지 않았나(누가 켜거나 끈 기록이 없다) */
+async function untouched(request: APIRequestContext): Promise<boolean> {
+  const r = await request.get(URL, { headers: AUTH });
+  expect(r.status()).toBe(200);
+  const rows = (await r.json()).rows as { source: string | null; on: boolean }[];
+  const [row] = rows;
+  return rows.length === 1 && row !== undefined && row.source === null && !row.on;
 }
 
 async function openTab(page: Page) {
@@ -45,13 +54,14 @@ async function openTab(page: Page) {
   await expect(page.getByTestId("promo-disclosure-counts")).toHaveText("모두 1건 · 공개 확인 켬 0건 · 목록에서 빠짐 1건");
 }
 
-test.beforeEach(async ({ request }) => reset(request));
-test.afterEach(async ({ request }) => reset(request));
+test.beforeEach(async ({ request }) => turnOff(request));
+test.afterEach(async ({ request }) => turnOff(request));
 
 test.describe("넓은 화면", () => {
   test.use({ viewport: { width: 1280, height: 900 } });
 
-  test("알리오 자료로 채우기(미리보기 → 채움) → 여러 건 끄기 → 다시 채워도 켜지지 않는다", async ({ page }) => {
+  test("알리오 자료로 채우기(미리보기 → 채움) → 여러 건 끄기 → 다시 채워도 켜지지 않는다", async ({ page, request }) => {
+    test.skip(!(await untouched(request)), "이미 이 흐름을 지난 서버 — 손으로 끈 요약문은 다시 채워지지 않는다(새 서버에서 돈다)");
     const posts: { url: string; body: unknown }[] = [];
     page.on("request", (req) => {
       if (req.method() === "POST" && req.url().includes(URL)) posts.push({ url: new globalThis.URL(req.url()).pathname, body: req.postDataJSON() });
@@ -100,6 +110,7 @@ test.describe("넓은 화면", () => {
     await page.getByRole("button", { name: "고른 1건 공개 확인 끄기" }).click();
     const confirm = page.getByRole("dialog", { name: "고른 1건의 공개 확인을 끌까요?" });
     await expect(confirm).toBeVisible();
+    await expect(confirm.getByTestId("promo-disclosure-confirm-titles").getByRole("listitem")).toHaveText([TITLE]);
     expect(posts.length, "확인 전에는 보내지 않는다").toBe(before);
     await confirm.getByRole("button", { name: "끄기" }).click();
     await expect(page.getByTestId("promo-disclosure-notice")).toHaveText("공개 확인 1건을 껐습니다.");

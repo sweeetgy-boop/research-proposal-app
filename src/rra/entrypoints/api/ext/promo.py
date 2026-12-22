@@ -49,7 +49,7 @@ from __future__ import annotations
 from typing import Annotated, Any, Literal
 
 from fastapi import HTTPException, Request, Response
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 
 from rra.application.ports import DocNotFound, DocUnreadable, ProjectNotFound, ProjectUnreadable
 from rra.application.ports.promo_disclosure import DisclosureStoreBroken
@@ -111,6 +111,16 @@ class PromoDisclosureIn(_In):
     )
     on: bool
 
+    @model_validator(mode="before")
+    @classmethod
+    def _bulk_on_is_a_real_boolean(cls, data: Any) -> Any:
+        """여러 건은 `on` 이 불리언일 때만("yes"·1 거절 — 한꺼번에 바뀌는 수가 많다). 한 건 경로는
+        처음 동작 그대로."""
+        if isinstance(data, dict) and data.get("doc_ids") is not None:
+            if not isinstance(data.get("on"), bool):
+                raise ValueError("on 은 true 또는 false 여야 합니다.")
+        return data
+
     @model_validator(mode="after")
     def _one_of(self) -> PromoDisclosureIn:
         if (self.doc_id is None) == (self.doc_ids is None):
@@ -121,7 +131,7 @@ class PromoDisclosureIn(_In):
 class PromoDisclosureFillIn(_In):
     """관리자 — 알리오 자료로 채우기. apply=false 는 미리보기(저장 없음)."""
 
-    apply: bool = False
+    apply: StrictBool = False
 
 
 class PromoConfirmIn(_In):

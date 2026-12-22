@@ -33,8 +33,11 @@ DEFAULT_COLUMNS: dict[str, list[str]] = {
     "url": ["URL", "상세URL", "링크", "상세링크"],
     # 선택 열 — 원문 공개 여부(ADR 0107, 원문공개 확인 채우기). 없으면 비어 있고 CatalogEntry 는
     # 그대로다. 값의 해석("공개"/"비공개")은 domain/rules/promo_disclosure.read_status.
+    # 기본 후보는 "원문"이 든 머리글뿐이다 — 맨 "공개여부" 는 다른 뜻의 열(목록 공개 여부 등)일 수
+    # 있어 넣지 않았다(설정 alio.catalog.columns.disclosure_status 로만 켠다). 머리글이 있는 첫
+    # 후보 열 **하나만** 읽는다(그 열이 비면 빈칸 — 다음 후보로 넘어가지 않는다).
     # 실제 CSV 를 본 적이 없다 — 머리글·값 표기는 실제 CSV 확인 후 확정.
-    "disclosure_status": ["원문공개여부", "원문공개 여부", "원문 공개 여부", "공개여부"],
+    "disclosure_status": ["원문공개여부", "원문공개 여부", "원문 공개 여부"],
 }
 MAX_STATUS_CHARS = 50
 CSV_CONTENT_TYPES = frozenset(
@@ -120,9 +123,31 @@ def normalize_catalog_row(
     )
 
 
-def catalog_disclosure(row: Mapping[str, str], columns: Mapping[str, Sequence[str]]) -> str:
-    """순수 함수. 그 행의 원문 공개 여부 글(없으면 빈 글) — 해석하지 않고 정리만 한다."""
-    return _clean(_pick(row, columns.get("disclosure_status", ())), MAX_STATUS_CHARS)
+def _flat(name: str) -> str:
+    return "".join(str(name).split())
+
+
+def disclosure_column(header: Sequence[str], columns: Mapping[str, Sequence[str]]) -> str | None:
+    """순수 함수. 원문 공개 여부 열 — 후보 순서대로 보아 **머리글이 있는 첫 열 하나**(띄어쓰기
+    무시). 없으면 None. 값이 비었다고 다음 후보 열로 넘어가지 않는다(다른 뜻의 열일 수 있다)."""
+    names: dict[str, str] = {}
+    for name in header:
+        names.setdefault(_flat(name), name)
+    for candidate in columns.get("disclosure_status", ()):
+        if (found := names.get(_flat(candidate))) is not None:
+            return found
+    return None
+
+
+def catalog_disclosure(
+    row: Mapping[str, str],
+    columns: Mapping[str, Sequence[str]],
+    header: Sequence[str] | None = None,
+) -> str:
+    """순수 함수. 그 행의 원문 공개 여부 글(없으면 빈 글) — 해석하지 않고 정리만 한다. `header` 는
+    파일의 머리글(없으면 그 행의 칸 이름)."""
+    column = disclosure_column(list(row) if header is None else header, columns)
+    return _clean(row.get(column) or "", MAX_STATUS_CHARS) if column is not None else ""
 
 
 def latest_csv(catalog_dir: Path) -> Path | None:
@@ -150,7 +175,8 @@ class FileCatalog:
         self.columns = {**DEFAULT_COLUMNS, **(columns or {})}
         self._runner = runner
         self._cache: list[CatalogEntry] | None = None
-        self._disclosures: dict[str, str] = {}
+        self._disclosures: dict[str, list[str]] = {}
+        self._made: set[str] = set()
 
     def __repr__(self) -> str:
         return "FileCatalog()"
@@ -160,10 +186,18 @@ class FileCatalog:
             self._cache = await self._load()
         return list(self._cache)
 
-    async def disclosures(self) -> dict[str, str]:
-        """{catalog_id: 원문 공개 여부 글} — 그 열이 있고 값이 적힌 행만(선택 열, ADR 0107)."""
+    async def disclosures(self) -> dict[str, tuple[str, ...]]:
+        """{catalog_id: 그 번호의 줄마다 읽은 원문 공개 여부 글(빈 글 포함)} — 선택 열(ADR 0107),
+        그 열이 없는 파일이면 빈 dict. `entries()` 는 같은 번호의 첫 줄만 남기지만 여기에는 그
+        번호의 **모든 줄**이 있다 — 줄마다 값이 다르면 부르는 쪽이 맞추지 않는다."""
         await self.entries()
-        return dict(self._disclosures)
+        return {k: tuple(v) for k, v in self._disclosures.items()}
+
+    async def made_ids(self) -> frozenset[str]:
+        """번호 열이 없어(또는 비어) 앱이 기관·제목·공시일로 만든 catalog_id — 겹쳐도 같은 공시라고
+        볼 근거가 없다."""
+        await self.entries()
+        return frozenset(self._made)
 
     async def _load(self) -> list[CatalogEntry]:
         path = latest_csv(self.catalog_dir)
@@ -172,13 +206,19 @@ class FileCatalog:
         max_bytes = int(self.limits.max_input_mb * 1024 * 1024)
         with open_validated(path, max_bytes=max_bytes, allowed=frozenset({"csv"})) as vf:
             parsed = CatalogRows.model_validate(await self._runner(vf.fd, "csv", self.limits))
+        column = disclosure_column(parsed.header, self.columns)
+        id_columns = self.columns.get("catalog_id", ())
         seen: dict[str, CatalogEntry] = {}
         for row in parsed.rows:
             entry = normalize_catalog_row(row, self.columns, self.institutions)
-            if entry is not None and entry.catalog_id not in seen:
-                seen[entry.catalog_id] = entry
-                if status := catalog_disclosure(row, self.columns):
-                    self._disclosures[entry.catalog_id] = status
+            if entry is None:
+                continue
+            seen.setdefault(entry.catalog_id, entry)
+            if not _ID_UNSAFE.sub("", _pick(row, id_columns)):
+                self._made.add(entry.catalog_id)
+            if column is not None:
+                status = _clean(row.get(column) or "", MAX_STATUS_CHARS)
+                self._disclosures.setdefault(entry.catalog_id, []).append(status)
         return list(seen.values())
 
 

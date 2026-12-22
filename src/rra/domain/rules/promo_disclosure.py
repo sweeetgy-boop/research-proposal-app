@@ -4,12 +4,17 @@
 목록 CSV 행)의 공개 여부와 맞춘다. **확실히 맞는 것만** 채운다:
 
 1. 과제명 — 공백·문장부호·전각/반각·대소문자만 정규화한 **완전 일치**(`title_key`). 괄호 속 부제·
-   "연구" 같은 꼬리말은 지우지 않는다(지우면 다른 과제가 같아진다).
-2. 연도 — 요약문의 연구기간 끝 연도 = 알리오 항목의 연구기간 끝 연도(알리오 항목에 연구기간이
-   없으면 공시·발행 연도). 요약문에 연구기간이 없거나 알리오 항목에 연도가 없으면 맞추지 않는다.
+   "연구" 같은 꼬리말은 지우지 않는다(지우면 다른 과제가 같아진다). 숫자와 숫자 사이의 기호
+   ("1.5단계"·"3-1공구")와 `+`·`#`("C++")는 뜻을 가르므로 남긴다.
+2. 연도 — 알리오 항목에 **연구기간 끝 연도**가 있으면 요약문의 연구기간 끝 연도와 같아야 한다.
+   알리오 항목에 **공시·발행 연도만** 있으면(공시 목록 행) 그 연도가 요약문 끝 연도이거나 그 다음
+   해이고, 그 제목이 요약문 쪽과 알리오 쪽 모두에서 **모든 연도를 통틀어 하나뿐**일 때만 맞춘다
+   (연구가 끝난 다음 해에 공시되는 일이 흔해, 같은 제목의 전년도 과제와 섞일 수 있다). 요약문에
+   연구기간이 없으면 맞추지 않는다.
 3. 양쪽에서 유일 — 제목·연도가 같은 요약문이 둘 이상이거나 알리오 항목이 둘 이상이면 맞추지 않는다.
-   같은 공시를 가리키는 자료(요약 문서와 목록 행의 공시 번호가 같음)는 하나로 묶고, 묶인 자료의
-   공개 여부가 엇갈리면 맞추지 않는다.
+   연구기간 끝 연도로 맞은 항목이 있어도 같은 제목의 항목 가운데 연도가 확실하지 않은 것(공시
+   연도만·연도 없음)이 있으면 맞추지 않는다. 같은 공시를 가리키는 자료(요약 문서와 목록 행의 공시
+   번호가 같음)는 하나로 묶고, 묶인 자료의 공개 여부가 엇갈리면 맞추지 않는다.
 4. 기관 — 양쪽에 기관 표시가 있는데 겹치지 않으면 다른 기관의 보고서로 보고 후보에서 뺀다.
 
 채우기(`plan_fill`)는 지금 확실히 맞는 것만 반영한다 — 맞는 자료가 없어졌다고 전에 채운 것을
@@ -38,7 +43,7 @@ from rra.domain.models.promo_disclosure import (
 OWN_DOCS_ORIGIN = "own_docs"
 _MADE_ID = re.compile(r"h[0-9a-f]{15}")  # 번호 열이 없는 목록 행에 앱이 붙인 id
 SUMMARY_SOURCE = "alio"
-CLOSED_WORD = "비공개"
+CLOSED_WORDS: frozenset[str] = frozenset({"비공개", "원문비공개", "전체비공개"})
 OPEN_WORDS: frozenset[str] = frozenset({"공개", "전체공개", "원문공개"})
 MAX_BULK = 500  # 한 번에 켜고 끌 수 있는 요약문 수
 PREVIEW_ROWS = 200  # 미리보기 목록에 싣는 줄 수(건수는 전부 센다)
@@ -47,16 +52,18 @@ LOCKED = "알리오에서 원문 비공개로 확인된 요약문입니다. 공�
 NOTE_ALIO_OPEN = "알리오에서 공개 확인"
 NOTE_ALIO_CLOSED = "알리오에서 비공개 확인(켤 수 없음)"
 NOTE_ADMIN_ON = "관리자가 켬"
-NOTE_ADMIN_OFF = "관리자가 끔(알리오에서는 공개)"
+NOTE_ADMIN_OFF = "관리자가 끔"
+NOTE_ADMIN_OFF_ALIO = "관리자가 끔(알리오에서는 공개)"
 KIND_LABELS: dict[str, str] = {"summary": "알리오 요약 자료", "catalog": "알리오 공시 목록"}
 STATUS_LABELS: dict[str, str] = {"open": "공개", "closed": "비공개"}
 REASON_LABELS: dict[str, str] = {
     "many_summaries": "제목과 연도가 같은 요약문이 둘 이상입니다",
     "many_items": "제목과 연도가 같은 알리오 항목이 둘 이상입니다",
     "conflict": "알리오 자료끼리 공개 여부가 다릅니다",
+    "other_years": "제목이 같은 다른 연도의 과제가 있어 어느 것인지 가를 수 없습니다",
 }
 NO_ALIO = (
-    "앱에 들어온 알리오 자료가 없습니다 — 알리오 공시 목록(CSV)이나 알리오 요약 자료를 넣은 뒤 "
+    "앱에 들어온 알리오 자료가 없습니다 — 원문 공개 여부 열이 있는 알리오 공시 목록(CSV)을 넣은 뒤 "
     "다시 눌러 주십시오."
 )
 NO_ALIO_STATUS = (
@@ -67,24 +74,76 @@ ALIO_UNREADABLE = "알리오 공시 목록 파일을 읽지 못했습니다. 파
 
 
 # ── 정규화 ────────────────────────────────────────────────
+_KEPT_SIGNS = frozenset("+#")  # 글자로 센다 — "C++"·"C#"·"C" 는 다른 제목
+_DOT_LIKE = frozenset("·・‧∙•")
+# 가운뎃점으로 쓰는 아래아("ㆍ" U+318D)는 NFKC 뒤 한글 자모(글자)가 된다 — 먼저 가운뎃점으로 바꾼다
+_MIDDLE_DOTS = str.maketrans({"\u318d": "·", "\u119e": "·", "\uff65": "·"})
+
+
+def _kept(ch: str) -> bool:
+    return ch.isalnum() or ch in _KEPT_SIGNS
+
+
+def _between_digits(run: str) -> str:
+    """숫자와 숫자 사이에 있던 기호 묶음 → 남길 표식. 공백은 버리고(공백뿐이면 `_`), 줄표 종류는
+    `-`, 가운뎃점 종류는 `·` 로 맞춘다 — "1.5"·"1-5"·"1 5"·"15" 가 서로 다르게 남는다."""
+    out = []
+    for ch in run:
+        if ch.isspace():
+            continue
+        if unicodedata.category(ch) == "Pd" or ch in "‐‑‒–—―−":
+            ch = "-"
+        elif ch in _DOT_LIKE:
+            ch = "·"
+        if not out or out[-1] != ch:
+            out.append(ch)
+    return "".join(out) or "_"
+
+
 def title_key(title: object) -> str:
-    """과제명 비교 키 — 전각/반각·호환 문자를 맞추고(NFKC) 대소문자를 없앤 뒤 글자·숫자만 남긴다
-    (공백·문장부호 차이만 무시). 낱말은 하나도 지우지 않는다."""
-    text = unicodedata.normalize("NFKC", str(title or "")).casefold()
-    return "".join(ch for ch in text if ch.isalnum())
+    """과제명 비교 키 — 전각/반각·호환 문자를 맞추고(NFKC) 대소문자를 없앤 뒤 글자·숫자(와 `+`·
+    `#`)만 남긴다(공백·문장부호 차이만 무시). 낱말은 하나도 지우지 않는다. 숫자와 숫자 사이의
+    기호는 표식으로 남긴다 — "1.5단계"≠"15단계", "3-1공구"≠"31공구", "1·2호선"≠"12호선"."""
+    text = unicodedata.normalize("NFKC", str(title or "").translate(_MIDDLE_DOTS)).casefold()
+    out: list[str] = []
+    gap = ""
+    for ch in text:
+        if _kept(ch):
+            if gap and out and out[-1].isdigit() and ch.isdigit():
+                out.append(_between_digits(gap))
+            out.append(ch)
+            gap = ""
+        else:
+            gap += ch
+    return "".join(out)
+
+
+_REASON = re.compile(r"^(?P<word>[^()\[\]]+)[(\[](?P<reason>[^()\[\]]*)[)\]]$")
+# 사유에 흔한 말 — "공개"로 세지 않는다
+_LAW_NAMES = ("정보공개법", "정보공개에관한법률", "정보공개")
+_NOT_PLAIN = ("공개", "아님", "아니", "없음", "해제", "제외", "예외", "일부", "부분")
 
 
 def read_status(text: object) -> OpenState | None:
-    """공개 여부 글 → open/closed. "비공개"가 들어 있으면 closed, 글 전체가 "공개"(·"전체공개"·
-    "원문공개")일 때만 open. 그 밖(빈칸·"부분공개"·모르는 표기)은 None — 추측하지 않는다."""
+    """공개 여부 글 → open/closed. 글 전체가 그 뜻 하나뿐일 때만 읽는다 — "공개"(·"전체공개"·
+    "원문공개")는 open, "비공개"(·"원문비공개"·"전체비공개")는 closed(띄어쓰기 무시). 비공개는 뒤에
+    괄호로 사유가 붙어도 읽는다("비공개(정보공개법 제9조)") — 사유에 "공개"·"일부"·"아님" 같은 말이
+    없을 때만. 그 밖(빈칸·"부분공개"·"비공개 아님"·"공개/비공개"·"공개(일부 비공개)"·모르는 표기)은
+    None — 추측하지 않는다."""
     if not isinstance(text, str):
         return None
     flat = "".join(unicodedata.normalize("NFKC", text).split())
-    if not flat:
-        return None
-    if CLOSED_WORD in flat:
+    if flat in CLOSED_WORDS:
         return "closed"
-    return "open" if flat in OPEN_WORDS else None
+    if flat in OPEN_WORDS:
+        return "open"
+    if (m := _REASON.match(flat)) and m.group("word") in CLOSED_WORDS:
+        reason = m.group("reason")
+        for law in _LAW_NAMES:
+            reason = reason.replace(law, "")
+        if not any(word in reason for word in _NOT_PLAIN):
+            return "closed"
+    return None
 
 
 def summary_year(doc: Document) -> int | None:
@@ -139,6 +198,29 @@ def catalog_item(entry: CatalogEntry, status_text: object) -> AlioItem:
     )
 
 
+def catalog_items(
+    entry: CatalogEntry, texts: Sequence[object] = (), *, made: bool = False
+) -> list[AlioItem]:
+    """공시 목록에서 같은 번호로 묶인 줄들(`texts` = 줄마다 읽은 공개 여부 글) → 맞출 상대.
+
+    - 진짜 공시 번호: 한 항목. 줄마다 읽힌 값이 서로 다르면(공개/비공개, 한 줄만 읽힘 포함)
+      `conflict` — 첫 줄의 값만 쓰지 않는다.
+    - 앱이 만든 번호(`made` — 번호 열이 없어 기관·제목·공시일로 만든 값)가 겹친 줄은 같은 공시라고
+      볼 근거가 없다 — 줄마다 따로 된 항목으로 낸다(제목·연도가 같은 항목이 둘 → 맞추지 않는다)."""
+    rows = list(texts) or [""]
+    if made and len(rows) > 1:
+        return [
+            catalog_item(entry, text).model_copy(
+                update={"id": f"{entry.catalog_id}#{n}", "number": ""}
+            )
+            for n, text in enumerate(rows, 1)
+        ]
+    item = catalog_item(entry, rows[0])
+    if len({read_status(text) for text in rows}) > 1:
+        return [item.model_copy(update={"status": None, "conflict": True})]
+    return [item]
+
+
 def merge_items(items: Iterable[AlioItem]) -> list[AlioItem]:
     """같은 공시를 가리키는 자료(공시 번호가 같음)를 하나로 묶는다 — 요약 문서를 앞세우고, 연도는
     연구기간 끝 연도가 있는 쪽, 공개 여부는 읽힌 값이 하나일 때만(엇갈리면 `conflict`)."""
@@ -178,22 +260,41 @@ def _same_org(doc: Document, item: AlioItem) -> bool:
     return not mine or not item.orgs or bool(mine & set(item.orgs))
 
 
+def _settle(found: Sequence[AlioItem]) -> Match:
+    """후보가 하나로 좁혀진 뒤 — 엇갈림·읽히지 않음·맞음."""
+    item = found[0]
+    if item.conflict:
+        return Match(result="ambiguous", reason="conflict", item=item, candidates=1)
+    if item.status is None:
+        return Match(result="none", reason="no_status", item=item, candidates=1)
+    result = "matched_open" if item.status == "open" else "matched_closed"
+    return Match(result=result, reason="matched", item=item, candidates=1)
+
+
 def match_all(summaries: Sequence[Document], items: Sequence[AlioItem]) -> dict[str, Match]:
     """요약문마다 맞춘 결과. `summaries` 는 사내 공시 요약문 전부(유일한지 보려면 전부가 필요하다),
-    `items` 는 알리오 항목(묶기 전이어도 된다)."""
-    merged = merge_items(items)
-    by_key: dict[tuple[str, int], list[AlioItem]] = {}
-    for item in merged:
-        key = title_key(item.title)
-        if key and item.year is not None:
-            by_key.setdefault((key, item.year), []).append(item)
-    twins: dict[tuple[str, int], int] = {}
+    `items` 는 알리오 항목(묶기 전이어도 된다).
+
+    같은 제목의 알리오 항목(기관이 맞는 것)을 연도가 확실한 것(연구기간 끝 연도)과 확실하지 않은 것
+    (공시 연도만·연도 없음)으로 나눠 본다:
+    1. 연구기간 끝 연도가 요약문과 같은 항목이 있으면 — 요약문·항목이 각각 하나이고, 같은 제목에
+       연도가 확실하지 않은 항목이 없을 때만 맞춘다.
+    2. 없으면 공시 연도만 가진 항목 가운데 공시 연도가 요약문 끝 연도이거나 그 다음 해인 것 —
+       그 제목이 요약문 쪽·알리오 쪽 모두에서 모든 연도를 통틀어 하나뿐일 때만 맞춘다."""
+    by_title: dict[str, list[AlioItem]] = {}
+    for item in merge_items(items):
+        if key := title_key(item.title):
+            by_title.setdefault(key, []).append(item)
+    same_year: dict[tuple[str, int], int] = {}
+    same_title: dict[str, int] = {}
     keys: dict[str, tuple[str, int | None]] = {}
     for doc in summaries:
         key, year = title_key(doc.title), summary_year(doc)
         keys[doc.doc_id] = (key, year)
-        if key and year is not None:
-            twins[(key, year)] = twins.get((key, year), 0) + 1
+        if key:
+            same_title[key] = same_title.get(key, 0) + 1
+            if year is not None:
+                same_year[(key, year)] = same_year.get((key, year), 0) + 1
     out: dict[str, Match] = {}
     for doc in summaries:
         key, year = keys[doc.doc_id]
@@ -203,24 +304,32 @@ def match_all(summaries: Sequence[Document], items: Sequence[AlioItem]) -> dict[
         if year is None:
             out[doc.doc_id] = Match(result="none", reason="no_year")
             continue
-        found = [i for i in by_key.get((key, year), ()) if _same_org(doc, i)]
-        if not found:
-            out[doc.doc_id] = Match(result="none", reason="no_item")
-        elif twins[(key, year)] > 1:
-            out[doc.doc_id] = Match(
-                result="ambiguous", reason="many_summaries", candidates=len(found)
-            )
-        elif len(found) > 1:
-            out[doc.doc_id] = Match(result="ambiguous", reason="many_items", candidates=len(found))
-        elif found[0].conflict:
-            out[doc.doc_id] = Match(
-                result="ambiguous", reason="conflict", item=found[0], candidates=1
-            )
-        elif found[0].status is None:
-            out[doc.doc_id] = Match(result="none", reason="no_status", item=found[0], candidates=1)
+        titled = [i for i in by_title.get(key, ()) if _same_org(doc, i)]
+        sure = [i for i in titled if i.year_basis == "period" and i.year == year]
+        loose = [i for i in titled if i.year_basis != "period"]
+        if sure:
+            if same_year[(key, year)] > 1:
+                match = Match(result="ambiguous", reason="many_summaries", candidates=len(sure))
+            elif len(sure) > 1:
+                match = Match(result="ambiguous", reason="many_items", candidates=len(sure))
+            elif loose:
+                # 같은 제목의 공시 연도만 가진 항목 — 이 과제의 것인지 다른 해 과제의 것인지 모른다
+                match = Match(result="ambiguous", reason="other_years", candidates=1 + len(loose))
+            else:
+                match = _settle(sure)
         else:
-            result = "matched_open" if found[0].status == "open" else "matched_closed"
-            out[doc.doc_id] = Match(result=result, reason="matched", item=found[0], candidates=1)
+            near = [i for i in loose if i.year_basis == "published" and i.year in (year, year + 1)]
+            if not near:
+                match = Match(result="none", reason="no_item")
+            elif same_title[key] > 1:
+                match = Match(result="ambiguous", reason="many_summaries", candidates=len(near))
+            elif len(near) > 1:
+                match = Match(result="ambiguous", reason="many_items", candidates=len(near))
+            elif len(titled) > 1:
+                match = Match(result="ambiguous", reason="other_years", candidates=len(titled))
+            else:
+                match = _settle(near)
+        out[doc.doc_id] = match
     return out
 
 
@@ -241,11 +350,10 @@ def locked_ids(evidence: Mapping[str, DisclosureEvidence]) -> frozenset[str]:
 
 
 def held_off(since: str | None, evidence: DisclosureEvidence | None) -> bool:
-    """손으로 끈 것 — 꺼져 있는데 '관리자가 끔' 기록이 있거나, 알리오로 켠 기록만 남아 있다(직전
-    버전 코드에서 끈 경우 — 그 코드는 근거 기록을 모른다). 자동 채우기가 다시 켜지 않는다."""
-    if since is not None or evidence is None or is_locked(evidence):
-        return False
-    return (evidence.source, evidence.status) in (("admin", "closed"), ("alio", "open"))
+    """손으로 끈 것 — 꺼져 있는데 근거 기록이 남아 있다: '관리자가 끔' 기록이거나, 켠 기록만
+    남은 것(직전 버전 코드에서 끈 경우 — 그 코드는 근거 기록을 모른다). 자동 채우기가 다시 켜지
+    않는다."""
+    return since is None and evidence is not None and not is_locked(evidence)
 
 
 @dataclass(frozen=True)
@@ -265,31 +373,32 @@ def row_state(since: str | None, evidence: DisclosureEvidence | None) -> RowStat
         if evidence is not None and evidence.source == "alio" and evidence.status == "open":
             return RowState(True, "alio", False, NOTE_ALIO_OPEN)
         return RowState(True, "admin", False, NOTE_ADMIN_ON)
-    if held_off(since, evidence):
-        return RowState(False, "admin", False, NOTE_ADMIN_OFF)
+    if evidence is not None:  # held_off
+        note = NOTE_ADMIN_OFF_ALIO if evidence_alio_status(evidence) == "open" else NOTE_ADMIN_OFF
+        return RowState(False, "admin", False, note)
     return RowState(False, None, False, None)
 
 
 def manual_evidence(
     on: bool, since: str | None, evidence: DisclosureEvidence | None, day: str
 ) -> DisclosureEvidence | None:
-    """관리자가 손으로 켜거나 끈 뒤의 근거 기록(None = 기록 없음). 잠긴 것을 켜려는지는 부르는
-    쪽이 먼저 본다(`is_locked`) — 잠금 기록은 여기서 바뀌지 않는다."""
-    if evidence is None:
-        return DisclosureEvidence(source="admin", status="open", at=day) if on else None
+    """관리자가 손으로 켜거나 끈 뒤의 근거 기록(None = 기록 없음 — 한 번도 켜진 적 없는 것).
+    잠긴 것을 켜려는지는 부르는 쪽이 먼저 본다(`is_locked`) — 잠금 기록은 여기서 바뀌지 않는다.
+    끈 것은 '관리자가 끔'으로 남는다(알리오로 켠 것이든 손으로 켠 것이든) — 자동 채우기가 다시
+    켜지 않는다. 알리오로 켠 것을 끄면 그 알리오 항목도 함께 남는다."""
     if is_locked(evidence):
         return evidence
-    alio_open = evidence.source == "alio" and evidence.status == "open"
+    alio_open = evidence is not None and evidence.source == "alio" and evidence.status == "open"
     if on:
         if alio_open and since is not None:
             return evidence  # 알리오로 이미 켜져 있다 — 그대로
         return DisclosureEvidence(source="admin", status="open", at=day)
-    if evidence.source == "admin" and evidence.status == "closed":
+    if evidence is not None and evidence.source == "admin" and evidence.status == "closed":
         return evidence  # 이미 '관리자가 끔'
-    if alio_open:
-        # 알리오로 켜진 것을 손으로 껐다 — 자동 채우기가 다시 켜지 않게 남긴다
-        return DisclosureEvidence(source="admin", status="closed", alio=evidence.alio, at=day)
-    return None
+    if since is None and evidence is None:
+        return None  # 켜진 적이 없다
+    alio = evidence.alio if evidence is not None and alio_open else None
+    return DisclosureEvidence(source="admin", status="closed", alio=alio, at=day)
 
 
 # ── 채우기 계획 ────────────────────────────────────────────
@@ -340,11 +449,11 @@ def plan_fill(
     }
     for doc_id in targets:
         match = matches.get(doc_id)
-        if match is not None and match.result == "ambiguous":
-            groups["ambiguous"].append(doc_id)
-            continue
-        if match is None or match.item is None or match.result == "none":
-            groups["unmatched"].append(doc_id)
+        if match is None or match.item is None or match.result in ("ambiguous", "none"):
+            ambiguous = match is not None and match.result == "ambiguous"
+            groups["ambiguous" if ambiguous else "unmatched"].append(doc_id)
+            if doc_id in on and is_locked(evidence.get(doc_id)):
+                turn_off.append(doc_id)  # 잠긴 것이 켬 목록에 남아 있다(옛 버전에서 손으로 켬)
             continue
         ref = ref_of(match.item)
         now = evidence.get(doc_id)
@@ -372,6 +481,8 @@ def plan_fill(
             if is_locked(now):
                 if now is not None and now.alio != ref:
                     changed[doc_id] = wanted.model_copy(update={"at": now.at or day})
+                if is_on:
+                    turn_off.append(doc_id)  # 잠긴 것이 켬 목록에 남아 있다(옛 버전에서 손으로 켬)
             elif is_on and not by_alio:
                 groups["admin_conflict"].append(doc_id)  # 관리자가 켠 것은 끄지 않는다
             else:

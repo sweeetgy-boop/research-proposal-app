@@ -63,3 +63,11 @@ export function countsLine(s: Pick<DisclosureSummary, "count" | "on_count" | "hi
 export function alioCountsLine(s: Pick<DisclosureSummary, "auto_on_count" | "alio_closed_count" | "alio_items">): string {
   return `알리오 자료로 켬 ${s.auto_on_count}건 · 알리오에서 비공개 확인 ${s.alio_closed_count}건 · 공개 여부가 적힌 알리오 자료 ${s.alio_items}건`;
 }
+
+/** 확인 창에 보일 고른 제목 — 앞에서 5개까지와 나머지 건수("외 n건") */
+export const CONFIRM_TITLES = 5;
+export function pickedTitles(rows: DisclosureRow[], ids: string[], limit = CONFIRM_TITLES): { titles: string[]; more: number } {
+  const chosen = new Set(ids);
+  const titles = rows.filter((r) => chosen.has(rowId(r))).map((r) => r.title || "제목 없는 요약문");
+  return { titles: titles.slice(0, limit), more: Math.max(0, titles.length - limit) };
+}

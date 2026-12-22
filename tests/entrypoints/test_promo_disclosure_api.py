@@ -273,6 +273,9 @@ async def test_alio_closed_summary_cannot_be_switched_on(app):
         {"doc_ids": ["alio:x"] * 501, "on": True},  # 상한 500
         {"doc_ids": ["alio:" + "x" * 300], "on": True},  # 번호 하나의 길이
         {"doc_ids": [UNKNOWN]},
+        {"doc_ids": [UNKNOWN], "on": "yes"},  # 여러 건의 on 은 불리언만
+        {"doc_ids": [UNKNOWN], "on": 1},
+        {"doc_ids": [UNKNOWN], "on": "false"},
         {"doc_ids": [UNKNOWN], "on": True, "extra": 1},
     ],
 )
@@ -280,6 +283,30 @@ async def test_bad_bodies_are_422(app, body):
     async with client_for(app) as a:
         assert (await a.post(URL, json=body, headers=AUTH)).status_code == 422
         assert (await a.post(FILL, json={"apply": "네?"}, headers=AUTH)).status_code == 422
+
+
+async def test_hand_switched_off_is_remembered_and_a_stale_lock_is_cleaned(app):
+    desk = many(app)
+    async with client_for(app) as a:
+        # 손으로 켰다가 손으로 끈 것(알리오에서는 공개) — 채우기가 켜지 않는다
+        for on in (True, False):
+            r = await a.post(URL, json={"doc_id": "alio:own-1", "on": on}, headers=AUTH)
+            assert r.status_code == 200
+        assert r.json()["row"]["note"] == "관리자가 끔" and r.json()["row"]["source"] == "admin"
+        done = (await a.post(FILL, json={"apply": True}, headers=AUTH)).json()
+        assert done["fill"]["kept_off"] == 1 and done["fill"]["turned_on"] == 1  # own-3 만 켠다
+        assert "관리자가 꺼서 그대로 둔 것 1건" in done["notice"]
+        rows = {r["title"]: r for r in (await a.get(URL, headers=AUTH)).json()["rows"]}
+        assert rows["지어낸 과제 하나"]["on"] is False
+        # 되돌린 옛 코드에서 잠긴 요약문을 손으로 켠 경우 — 목록은 잠금으로 보이고, 채우기가 끈다
+        desk.ok.set("alio:own-2", True, TODAY.isoformat())
+        rows = {r["title"]: r for r in (await a.get(URL, headers=AUTH)).json()["rows"]}
+        assert (rows["지어낸 과제 둘"]["on"], rows["지어낸 과제 둘"]["locked"]) == (False, True)
+        again = (await a.post(FILL, json={"apply": True}, headers=AUTH)).json()
+        assert again["fill"]["turned_off"] == 1 and "alio:own-2" not in desk.ok.load()
+        assert (await a.post(FILL, json={"apply": True}, headers=AUTH)).json()["fill"][
+            "turned_off"
+        ] == 0
 
 
 async def test_no_alio_data_says_so_and_fills_nothing(app):
@@ -290,6 +317,7 @@ async def test_no_alio_data_says_so_and_fills_nothing(app):
         body = (await a.get(URL, headers=AUTH)).json()
         assert (body["alio_items"], body["alio_seen"]) == (0, 0)
         assert body["alio_notice"].startswith("앱에 들어온 알리오 자료가 없습니다")
+        assert "공시 목록(CSV)" in body["alio_notice"] and "요약 자료" not in body["alio_notice"]
         done = (await a.post(FILL, json={"apply": True}, headers=AUTH)).json()
         assert done["fill"]["turned_on"] == 0 and done["fill"]["unmatched"] == 3
         assert (done["count"], done["on_count"], done["hidden_count"]) == (3, 0, 3)

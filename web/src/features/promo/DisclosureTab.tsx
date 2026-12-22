@@ -27,7 +27,7 @@ import {
   type DisclosureList,
   type DisclosureRow,
 } from "./api";
-import { BULK_MAX, alioCountsLine, alioLine, countsLine, filterRows, rowId, rowMeta, rowStatus, selectable, withRow } from "./disclosure";
+import { BULK_MAX, alioCountsLine, alioLine, countsLine, filterRows, pickedTitles, rowId, rowMeta, rowStatus, selectable, withRow } from "./disclosure";
 
 const NO_TITLE = "제목 없는 요약문";
 
@@ -232,6 +232,7 @@ export default function DisclosureTab() {
   const shownIds = shown.filter(selectable).map(rowId);
   const allShown = shownIds.length > 0 && shownIds.every((id) => picked.has(id));
   const tooMany = chosen.length > BULK_MAX;
+  const confirmList = React.useMemo(() => pickedTitles(data?.rows ?? [], chosen), [data, chosen]);
 
   const pick = (id: string, on: boolean) =>
     setPicked((old) => {
@@ -379,7 +380,17 @@ export default function DisclosureTab() {
           </>
         }
       >
-        <p className="text-sm">알리오에서 비공개로 확인된 요약문은 켜지지 않고 건너뜁니다.</p>
+        <div className="space-y-2 text-sm">
+          <ul className="list-disc space-y-1 pl-5" aria-label="고른 요약문" data-testid="promo-disclosure-confirm-titles">
+            {confirmList.titles.map((title, i) => (
+              <li key={i} className="break-words">
+                {title}
+              </li>
+            ))}
+          </ul>
+          {confirmList.more > 0 && <p className="text-muted-foreground">외 {confirmList.more}건</p>}
+          <p>알리오에서 비공개로 확인된 요약문은 켜지지 않고 건너뜁니다.</p>
+        </div>
       </Dialog>
       <FillDialog open={filling} onClose={() => setFilling(false)} onDone={filled} />
     </section>

@@ -1,6 +1,7 @@
 """[특허 출원 완료] 표시 저장의 폴더 권한 (F1 작은 수정 다, ADR 0107) — 저장소가 만드는 세 단계
 (기능 폴더 `patents`·`filing`·소유자 폴더)가 모두 700 이고, 이미 755 로 만들어진 폴더도 다음
-쓰기·지우기 때 700 으로 고쳐진다. 읽기는 권한을 건드리지 않는다. 자료는 지어낸 것."""
+쓰기·지우기 때, 그리고 읽기 때도(폴더가 있으면 — 만들지는 않는다) 700 으로 고쳐진다. 운영의 755
+폴더가 배포 뒤 첫 조회에서 고쳐지게. 자료는 지어낸 것."""
 
 from __future__ import annotations
 
@@ -49,11 +50,28 @@ def test_folders_made_wide_before_are_fixed_on_the_next_write(tmp_path):
         folder.mkdir(parents=True, exist_ok=True)
         os.chmod(folder, 0o755)  # noqa: S103 — 고치기 전 코드가 만든 꼴
     store = FilePatentFilingStore(data / "patents" / "filing")
-    assert store.get(OWNER, PID) is None  # 읽기는 권한을 건드리지 않는다
-    assert mode(data / "patents") == 0o755
     store.put(OWNER, mark())
     assert [mode(p) for p in levels(data)] == [0o700, 0o700, 0o700]
     for folder in levels(data):
         os.chmod(folder, 0o755)  # noqa: S103
     assert store.delete(OWNER, PID) is True  # 지우기도 쓰기다
     assert [mode(p) for p in levels(data)] == [0o700, 0o700, 0o700]
+
+
+def test_reading_also_fixes_folders_that_exist_and_makes_none(tmp_path):
+    data = tmp_path / "data"
+    store = FilePatentFilingStore(data / "patents" / "filing")
+    assert store.get(OWNER, PID) is None
+    assert not (data / "patents").exists()  # 읽기는 폴더를 만들지 않는다
+    for folder in levels(data)[:2]:  # 기능 폴더·filing 만 있고 소유자 폴더는 아직 없다
+        folder.mkdir(parents=True, exist_ok=True)
+        os.chmod(folder, 0o755)  # noqa: S103
+    assert store.get(OWNER, PID) is None  # 표시가 없는 과제의 조회(배포 뒤 첫 조회)
+    assert [mode(p) for p in levels(data)[:2]] == [0o700, 0o700]
+    assert not levels(data)[2].exists()
+    store.put(OWNER, mark())
+    for folder in levels(data):
+        os.chmod(folder, 0o755)  # noqa: S103
+    assert store.get(OWNER, PID) == mark()
+    assert [mode(p) for p in levels(data)] == [0o700, 0o700, 0o700]
+    assert mode(data) != 0o700 or mode(tmp_path) == 0o700  # 데이터 폴더 자체는 건드리지 않는다
