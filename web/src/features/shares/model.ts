@@ -1,5 +1,6 @@
 /** 공유와 의견 화면의 순수 규칙 (ADR 0103). 권한은 서버가 정하고(`can`·`can_edit`) 화면은 그대로 따른다 — 여기서는
  *  묶기·글자만 만든다. */
+import { openDocs } from "@/lib/lockedDoc";
 import type { DocRef, ProjectRef } from "@/app/feature";
 import type { ProjectShareSummary, ShareCommentRow, ShareItem, ShareLevel } from "./api";
 
@@ -21,9 +22,10 @@ export const READ_ONLY_NOTE = "공유받은 문서입니다. 본문은 고칠 �
 export const STAFF_NO_NOTE = "받는 사람의 사번을 넣습니다. 사번은 저장되지 않고 화면에도 남지 않습니다 — 목록에는 '직원 1'처럼 보입니다.";
 export const MEMO_NOTE = "나만 보는 이름입니다(받는 사람에게는 보이지 않습니다).";
 
-/** 과제 폴더의 작업 문서(제안서 제외) — 최근에 고친 것이 앞 */
+/** 과제 폴더의 작업 문서(제안서 제외) — 최근에 고친 것이 앞. 잠긴 문서(ADR 0108)는 뺀다 — 공유·의견을
+ *  열 수 없다(서버가 409 로 막는다) */
 export function workDocs(project: Pick<ProjectRef, "documents">): DocRef[] {
-  return (project.documents ?? [])
+  return openDocs(project.documents)
     .filter((d) => d.source === "doc")
     .slice()
     .sort((a, b) => (b.updated_at ?? "").localeCompare(a.updated_at ?? ""));

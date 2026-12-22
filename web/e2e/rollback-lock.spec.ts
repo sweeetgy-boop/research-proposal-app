@@ -100,6 +100,11 @@ test("잠긴 문서 — 과제 폴더의 잠김 줄·지우기, 내 과제의 �
   await expect(promo.getByRole("link")).toHaveCount(0); // [열기] 없음
   await expect(locked.nth(1).getByText("알 수 없는 문서", { exact: true })).toBeVisible();
   await expect(locked.nth(1).getByRole("link")).toHaveCount(0);
+  // 다른 기능의 패널은 잠긴 문서를 고를 수 없게 뺀다 — 공유 패널에 [공유·의견] 줄이 없다
+  const sharesPanel = page.locator('[data-panel="shares"]');
+  await expect(sharesPanel).toBeVisible();
+  await expect(sharesPanel).not.toContainText("나중 버전의 문서");
+  await expect(sharesPanel).not.toContainText("연구과제 홍보문(시작)");
   await expectNoRunWord(page);
   await expectNoInternalIds(page);
   await shot(page, "2026-12-22-locked-doc-folder");

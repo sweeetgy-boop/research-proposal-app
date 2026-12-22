@@ -493,6 +493,48 @@ async def test_old_version_without_the_marker_stays_closed_while_the_doc_is_lock
         assert tree_hash(doc_dir(tmp_path, did)) == before
 
 
+async def test_locked_report_refuses_reupload_and_the_upload_result(tmp_path):
+    """올린 한글 파일로 만든 보고서(별지 제6호) — 모르는 규칙이 걸리면 다시 올리기·올린 결과 보기도
+    409 이고(파일을 읽기 전에 막힌다), 원문 파일과 문서는 한 글자도 바뀌지 않는다."""
+    from tests.entrypoints.test_reports_api import OCTET, outline_file
+
+    async with client_for(new_code(tmp_path)) as c:
+        h = await staff(c, OWNER_NO)
+        pid = await _project(c, h)
+        r = await c.post(
+            "/v1/reports/files",
+            params={"project_id": pid, "phase": "interim"},
+            headers={**h, **OCTET},
+            content=outline_file(),
+        )
+        assert r.status_code == 201, r.text
+        did = r.json()["doc"]["id"]
+        assert (await c.get(f"/v1/reports/{did}/upload", headers=h)).status_code == 200
+        assert (doc_dir(tmp_path, did) / "files" / "original.hwpx").is_file()
+        rewrite(tmp_path, did, set_needs(["reports.future_rule"]))
+        before = tree_hash(doc_dir(tmp_path, did))
+        again = outline_file({"project_title": "되돌린 코드가 다시 올린 보고서"})
+        for params in ({"base_version": 1}, {"base_version": 1, "phase": "final"}, {}):
+            r = await c.post(
+                f"/v1/reports/{did}/files", params=params, headers={**h, **OCTET}, content=again
+            )
+            assert r.status_code == 409 and r.json()["code"] == "doc_locked", (params, r.text)
+            assert r.json()["detail"] == LOCKED
+        r = await c.get(f"/v1/reports/{did}/upload", headers=h)
+        assert r.status_code == 409 and r.json()["code"] == "doc_locked"
+        await assert_locked(c, h, Made(did, pid), label="보고서")
+        assert tree_hash(doc_dir(tmp_path, did)) == before
+        # 같은 과제에 새 보고서를 올리는 것은 된다 — 잠긴 문서가 이웃을 막지 않는다
+        r = await c.post(
+            "/v1/reports/files",
+            params={"project_id": pid, "phase": "final"},
+            headers={**h, **OCTET},
+            content=outline_file(),
+        )
+        assert r.status_code == 201, r.text
+        assert tree_hash(doc_dir(tmp_path, did)) == before
+
+
 async def test_locked_doc_is_logged_once_per_doc_and_reason(tmp_path, caplog):
     """화면이 같은 잠긴 문서를 여러 번 물어도 경고는 문서·까닭마다 한 번."""
     import logging

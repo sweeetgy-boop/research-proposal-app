@@ -102,7 +102,9 @@ export const feature: FeatureManifest = {
   (`FEATURE_WAIT_MS`) 안에 답이 없으면 전부 켜진 것으로 보고 그린다.
 - **잠긴 문서**(ADR 0108 — 되돌리기 안전) — 더 새 버전에서 만든 문서는 서버가 409 `code: doc_locked` 로 답한다. 문서를 읽는 화면은
   오류를 `ProblemBanner` 로 그리면 된다(그 값을 잠김 안내 `components/LockedNotice` 로 바꿔 그린다 — [다시 시도] 없음). 과제 폴더의
-  문서 줄에는 `locked: true`·`lock_message` 가 오고 [열기] 대신 [지우기]만 보인다(`features/projects/LockedDocRow`). 서버에서 새
+  문서 줄에는 `locked: true`·`lock_message` 가 오고 [열기] 대신 [지우기]만 보인다(`features/projects/LockedDocRow`).
+  **과제의 문서를 고르거나 자료로 쓰는 패널·단추**(자가 점검 대상·조사 대상·넣을 계획서·공유 …)는 `project.documents` 를 그대로 쓰지 말고
+  `openDocs(project.documents)`(`@/lib/lockedDoc`)로 잠긴 문서를 뺀다 — 목록에 보여야 하면 "잠김" 줄로만(보고서 패널). 서버에서 새
   확인 절차·저장 규칙을 건 문서에는 표식을 단다 — `CONTRIBUTING.md` "되돌리기 안전".
 - **오류는 그 자리에** — 등록된 화면과 과제 폴더의 패널은 `app/ErrorBoundary` 안에서 그려진다. 화면 코드를 받지 못했거나
   그리다 오류가 나도 화면 틀·다른 패널은 남고 그 자리에 짧은 안내만 보인다(오류 문구는 내보내지 않는다).
