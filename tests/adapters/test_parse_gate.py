@@ -88,7 +88,7 @@ async def test_waiting_longer_than_the_limit_is_busy_and_takes_no_slot():
     started = time.monotonic()
     for _ in range(3):  # 여러 번 넘쳐도 자리 수는 그대로다
         with pytest.raises(GateBusy):
-            async with gate.slot():
+            async with asyncio.timeout(2.0), gate.slot():  # 상한(0.05초)보다 오래 기다리면 실패
                 pytest.fail("자리가 없는데 들어왔다")
     assert 0.1 <= time.monotonic() - started < 2.0  # 0.05초씩 세 번 기다렸다
     release.set()

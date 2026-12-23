@@ -26,6 +26,7 @@ from tests.fakes_reports import report_spec
 
 ROOT_CONFIG = Path(__file__).parents[2] / "config"
 FILE = b"PK\x03\x04" + b"x" * 64  # 가짜 자식은 내용을 보지 않는다
+HOLD_LIMIT = 10.0  # 가짜 자식이 붙잡는 시간의 안전선 — 상한이 깨져도 시험이 멈춰 서지 않게
 
 
 @pytest.fixture(scope="module")
@@ -47,7 +48,7 @@ class SlowChild:
         self.peak = max(self.peak, self.now)
         try:
             if self.release is not None:
-                await self.release.wait()
+                await asyncio.wait_for(self.release.wait(), HOLD_LIMIT)
             else:
                 await asyncio.sleep(self.sec)
         finally:

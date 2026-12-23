@@ -29,6 +29,7 @@ PATHS = {"feasibility": "/v1/feasibility/files", "refine": "/v1/refine/files"}
 FILES = {"feasibility": proposal_hwpx, "refine": refine_hwpx}
 # 화면에 나가면 안 되는 내부 낱말
 INTERNAL = ("busy", "gate", "semaphore", "queue", "parallel", "slot", "subprocess", "sandbox")
+HOLD_LIMIT = 15.0  # 가짜 자식이 붙잡는 시간의 안전선 — 상한이 깨져도 시험이 멈춰 서지 않게
 
 
 def app_with(tmp_path, **yamls: str):
@@ -55,7 +56,7 @@ class HeldChild:
         self.inside += 1
         self.peak = max(self.peak, self.inside)
         try:
-            await self.release.wait()
+            await asyncio.wait_for(self.release.wait(), HOLD_LIMIT)
             return await self.real(fd, fmt, limits)
         finally:
             self.inside -= 1
@@ -83,6 +84,11 @@ async def upload(c, h, feature: str, data: bytes | None = None):
     )
 
 
+async def refused(c, h, feature: str, data: bytes | None = None):
+    """자리가 없어 곧 거절될 올리기 — 거절되지 않고 자식까지 가 붙잡히면 멈춰 서지 않고 실패한다."""
+    return await asyncio.wait_for(upload(c, h, feature, data), 5.0)
+
+
 async def doc_count(c, h, feature: str) -> int:
     return len((await c.get(f"/v1/{feature}", headers=h)).json()["docs"])
 
@@ -96,7 +102,7 @@ async def test_full_is_503_with_the_plain_notice_then_ok_once_a_slot_is_free(
         h = await staff(c)
         first = asyncio.create_task(upload(c, h, feature))
         await child.until_inside(1)  # 자리 하나가 찼다
-        late = await upload(c, h, feature)
+        late = await refused(c, h, feature)
         assert late.status_code == 503, late.text
         body = late.json()
         assert body["detail"] == BUSY and body["status"] == 503
@@ -119,11 +125,11 @@ async def test_each_feature_has_its_own_limit(tmp_path, child):
         h = await staff(c)
         review = asyncio.create_task(upload(c, h, "feasibility"))
         await child.until_inside(1)
-        assert (await upload(c, h, "feasibility")).status_code == 503
+        assert (await refused(c, h, "feasibility")).status_code == 503
         refine = asyncio.create_task(upload(c, h, "refine"))  # 검토서 자리가 차 있어도 들어간다
         await child.until_inside(2)
-        assert (await upload(c, h, "refine")).status_code == 503
-        assert (await upload(c, h, "feasibility")).status_code == 503
+        assert (await refused(c, h, "refine")).status_code == 503
+        assert (await refused(c, h, "feasibility")).status_code == 503
         child.release.set()
         assert [(await t).status_code for t in (review, refine)] == [201, 201]
         assert child.peak == 2 and child.calls == 2
@@ -160,7 +166,7 @@ async def test_files_refused_before_the_child_are_422_even_when_full(tmp_path, c
         await child.until_inside(2)
         for feature in ("feasibility", "refine"):
             for data, words in ((b"", "빈 파일"), (b"%PDF-1.7 fake", "HWPX")):
-                r = await upload(c, h, feature, data)
+                r = await refused(c, h, feature, data)
                 assert r.status_code == 422 and words in r.json()["detail"]
         child.release.set()
         assert [(await t).status_code for t in held] == [201, 201]
@@ -173,15 +179,18 @@ async def test_who_may_upload_is_unchanged_when_full(tmp_path, child):
         h = await staff(c)
         held = asyncio.create_task(upload(c, h, "feasibility"))
         await child.until_inside(1)
-        r = await c.post(
-            "/v1/feasibility/files?project_id=p-aaaaaaaaaaaa",
-            headers={**h, **OCTET},
-            content=proposal_hwpx(),
+        r = await asyncio.wait_for(
+            c.post(
+                "/v1/feasibility/files?project_id=p-aaaaaaaaaaaa",
+                headers={**h, **OCTET},
+                content=proposal_hwpx(),
+            ),
+            5.0,
         )
         assert r.status_code == 404
         async with client_for(app) as other:
             g = await guest(other)
-            assert (await upload(other, g, "feasibility")).status_code == 403
+            assert (await refused(other, g, "feasibility")).status_code == 403
         child.release.set()
         assert (await held).status_code == 201
 
