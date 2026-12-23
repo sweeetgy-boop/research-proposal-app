@@ -46,6 +46,8 @@ EMPTY_FILE = (
 NOT_UPLOAD = "올린 제안서가 담긴 검토서가 아닙니다."
 OTHER_OWNER = "제안서와 과제의 주인이 다릅니다."
 OTHER_PROJECT = "올린 제안서의 검토서는 올릴 때 고른 과제에 달려 있습니다. 과제를 바꿀 수 없습니다."
+# 격리 자식 동시 실행 상한에 걸렸다(ADR 0113) — 파일 탓이 아니다. 보고서 올리기와 같은 문구
+BUSY = "지금 올리는 파일이 많습니다. 잠시 뒤 다시 올려 주십시오."
 READ_FAILED = {
     "empty": "빈 파일입니다.",
     "not_hwpx": (
@@ -149,6 +151,8 @@ def register(app, ctx) -> None:
         try:
             created = await desk.upload(owner, data, project_id or None)
         except ProposalUnreadable as exc:
+            if exc.code == "busy":  # 동시에 읽는 파일이 많다 — 잠시 뒤 다시 (문서는 만들지 않았다)
+                raise HTTPException(503, BUSY) from None
             raise HTTPException(422, READ_FAILED.get(exc.code, READ_FAILED["unreadable"])) from None
         except ProposalEmpty:
             raise HTTPException(422, EMPTY_FILE) from None

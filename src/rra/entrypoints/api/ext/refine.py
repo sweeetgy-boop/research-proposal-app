@@ -42,6 +42,8 @@ EMPTY_FILE = (
     "올린 파일에서 제안서 항목을 찾지 못했습니다. "
     "연구과제 제안서 양식의 한글 파일인지 확인해 주십시오."
 )
+# 격리 자식 동시 실행 상한에 걸렸다(ADR 0113) — 파일 탓이 아니다. 보고서 올리기와 같은 문구
+BUSY = "지금 올리는 파일이 많습니다. 잠시 뒤 다시 올려 주십시오."
 READ_FAILED = {
     "empty": "빈 파일입니다.",
     "not_hwpx": (
@@ -156,6 +158,8 @@ def register(app, ctx) -> None:
         try:
             doc = await desk.upload(owner, data, project_id or None)
         except ProposalUnreadable as exc:
+            if exc.code == "busy":  # 동시에 읽는 파일이 많다 — 잠시 뒤 다시 (문서는 만들지 않았다)
+                raise HTTPException(503, BUSY) from None
             raise HTTPException(422, READ_FAILED.get(exc.code, READ_FAILED["unreadable"])) from None
         except RefineEmpty:
             raise HTTPException(422, EMPTY_FILE) from None
