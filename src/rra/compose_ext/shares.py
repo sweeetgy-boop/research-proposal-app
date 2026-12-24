@@ -28,5 +28,24 @@ def build(parts):
 
         store, auth = FileShareStore(parts.data_dir("shares")), build_auth_store(parts.settings)
     return ShareDesk(
-        store, parts.projects, auth, parts.notifier, cfg, clock=parts.clock, forms=parts.forms
+        store,
+        parts.projects,
+        auth,
+        parts.notifier,
+        cfg,
+        clock=parts.clock,
+        forms=parts.forms,
+        readers=_readers(parts),
     )
+
+
+def _readers(parts):
+    """본문을 항목으로 읽는 법을 따로 가진 문서 종류 — 산출내역(ADR 0115). 그 기능이 꺼져 있으면
+    문서가 잠겨 있어(ADR 0108) 읽을 일이 없다."""
+    from functools import partial
+
+    from rra.domain.models.budget import DOC_KIND, BudgetSettings
+    from rra.domain.rules.budget_share import share_items
+
+    budget = parts.feature_config("budget", BudgetSettings)
+    return {DOC_KIND: partial(share_items, settings=budget)} if budget.enabled else {}

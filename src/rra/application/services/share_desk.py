@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -106,6 +106,7 @@ class ShareDesk:
         clock: Callable[[], str],
         forms: dict[str, Any] | None = None,
         monotonic: Callable[[], float] = time.monotonic,
+        readers: Mapping[str, Callable[[Mapping[str, Any] | None], list[ShareItem]]] | None = None,
     ) -> None:
         self.store = store
         self.projects = projects  # ProjectManager (동기 메서드)
@@ -114,6 +115,7 @@ class ShareDesk:
         self.settings = settings
         self.clock = clock
         self.forms = forms or {}
+        self.readers = readers or {}  # 문서 종류 → 본문을 항목으로 읽는 함수(내용만 받는다)
         self._monotonic = monotonic
         self._failures: dict[str, list[float]] = {}
         self._last_sweep: float | None = None
@@ -155,12 +157,14 @@ class ShareDesk:
     # ── 본문 ───────────────────────────────────────────────
     def items(self, doc: WorkDoc) -> list[ShareItem]:
         form = self.forms.get(doc.form_id) if doc.form_id else None
+        reader = self.readers.get(doc.kind)
         return rules.body_items(
             kind=doc.kind,
             content=doc.content,
             form=form,
             proposal_form=self.forms.get(PROPOSAL_FORM),
             section_titles=TREND_SECTION_TITLES,
+            own_items=reader(doc.content) if reader is not None else None,
         )
 
     def has_hwpx(self, doc: WorkDoc) -> bool:

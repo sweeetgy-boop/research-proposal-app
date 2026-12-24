@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, Literal
 
 from rra.domain.models.form import FormSection, FormSpec
@@ -130,6 +130,7 @@ _BLANK_RUN = re.compile(r"\n{3,}")
 MAX_ITEMS = 200  # 공유 보기 화면의 본문 항목 수 상한
 MAX_ITEM_TEXT = 20_000  # 항목 하나의 글자 수 상한(서식 렌더러와 같다)
 MAX_WHOLE_LINES = 400
+CUT_LINE = "이하 줄임"
 
 
 class ShareRejected(ValueError):
@@ -303,6 +304,16 @@ def _clip(text: str) -> str:
     return text[:MAX_ITEM_TEXT]
 
 
+def _clip_lines(text: str) -> str:
+    """상한을 넘으면 줄 단위로 자르고 끝에 "이하 줄임" — 금액이 중간에서 잘려
+    다른 수로 읽히지 않게."""
+    if len(text) <= MAX_ITEM_TEXT:
+        return text
+    room = MAX_ITEM_TEXT - len(CUT_LINE) - 1
+    head = text[: room + 1].rpartition("\n")[0]
+    return f"{head}\n{CUT_LINE}" if head else CUT_LINE
+
+
 def _plain(value: Any) -> str:
     if value is None or isinstance(value, bool):
         return ""
@@ -390,9 +401,11 @@ def body_items(
     form: FormSpec | None,
     proposal_form: FormSpec | None = None,
     section_titles: Mapping[str, str] | None = None,
+    own_items: Sequence[ShareItem] | None = None,
 ) -> list[ShareItem]:
     """공유 보기 화면에 그릴 본문 항목 — 맨 끝은 늘 '문서 전체'(문서 전체에 다는 의견의 자리).
 
+    - 부르는 쪽이 그 종류의 항목을 넘기면(`own_items` — 산출내역) 그것만(본문을 따로 읽지 않는다).
     - 서식이 있는 문서(`content.values`): 서식 항목마다(서명·확정 칸 같은 빈칸 항목은 뺀다).
     - 문서 다듬기(`refined_proposal`): 최종 글(`content.final`)을 제안서 서식 항목으로.
     - 구획이 있는 문서(`content.sections` — 연구동향보고서): 구획 key 마다 문장을 이어서
@@ -404,7 +417,13 @@ def body_items(
     values = content.get("values")
     final = content.get("final")
     sections = content.get("sections")
-    if form is not None and isinstance(values, Mapping):
+    if own_items is not None:
+        items = [
+            i.model_copy(update={"text": _clip_lines(i.text)})
+            for i in own_items
+            if i.key != WHOLE_KEY
+        ]
+    elif form is not None and isinstance(values, Mapping):
         items = _form_items(form, values)
     elif kind == "refined_proposal" and proposal_form is not None and isinstance(final, Mapping):
         items = _form_items(proposal_form, final)
@@ -427,7 +446,7 @@ def body_items(
                 ShareItem(key=key, title=title, text=_clip("\n".join(x for x in lines if x)))
             )
     whole = ""
-    if not items:
+    if not items and own_items is None:
         found: list[str] = []
         _leaves(content, found)
         whole = _clip("\n".join(found))

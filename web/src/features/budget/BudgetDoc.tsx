@@ -314,7 +314,7 @@ function AmountCard({ title, text, missing, stale, testId, note }: { title: stri
 function Editor({ view, config, onDirty }: { view: BudgetView; config: BudgetConfig; onDirty: (dirty: boolean) => void }) {
   const [base, setBase] = React.useState(view); // 화면 값을 만든 버전 — 이 버전으로 저장한다
   const [input, setInput] = React.useState<BudgetInput>(() => budgetOf(view.input));
-  const [basis, setBasis] = React.useState<BodyBasis>(view.body_basis);
+  const [basis, setBasis] = React.useState(view.body_basis);
   const [account, setAccount] = React.useState(view.account);
   const [attach, setAttach] = React.useState(view.attach);
   const [result, setResult] = React.useState<EstimateResult>(view.result);
@@ -407,6 +407,7 @@ function Editor({ view, config, onDirty }: { view: BudgetView; config: BudgetCon
     e.preventDefault();
     if (saving) return;
     setSync(null);
+    if (!basis) return; // 공유받은 문서 — 저장 단추도 없다
     setRetry(false);
     setSaving(true);
     const sent = edits.current;
@@ -453,110 +454,114 @@ function Editor({ view, config, onDirty }: { view: BudgetView; config: BudgetCon
               <Input id="budget-months" inputMode="numeric" value={input.months} maxLength={10} onChange={(e) => change({ ...input, months: e.target.value })} />
               {!stale && problemAt(result.problems, "months") && <p className="text-xs text-destructive">{problemAt(result.problems, "months")}</p>}
             </div>
-            <div className="min-w-0 space-y-1.5">
-              <Label htmlFor="budget-account">예산과목</Label>
-              <Input id="budget-account" value={account} maxLength={200} onChange={(e) => touch(() => setAccount(e.target.value))} />
-              <p className="text-xs text-muted-foreground">제안서 본문 "소요예산(추정액)"의 예산과목 칸에 들어갑니다. 비워 두면 제안서의 값을 그대로 둡니다.</p>
+            {!view.shared && (
+                <div className="min-w-0 space-y-1.5">
+                  <Label htmlFor="budget-account">예산과목</Label>
+                  <Input id="budget-account" value={account} maxLength={200} onChange={(e) => touch(() => setAccount(e.target.value))} />
+                  <p className="text-xs text-muted-foreground">제안서 본문 "소요예산(추정액)"의 예산과목 칸에 들어갑니다. 비워 두면 제안서의 값을 그대로 둡니다.</p>
+                </div>
+              )}
             </div>
-          </div>
-          <p className="text-xs text-muted-foreground">
-            빈 칸은 모르는 값이라 합계도 비워 둡니다(0 으로 치지 않습니다). 없는 비목은 '해당 없음'을 고르십시오. 성명은 적지 않습니다 — 연구계획서에서 채웁니다.
-          </p>
-        </section>
+            <p className="text-xs text-muted-foreground">
+              빈 칸은 모르는 값이라 합계도 비워 둡니다(0 으로 치지 않습니다). 없는 비목은 '해당 없음'을 고르십시오. 성명은 적지 않습니다 — 연구계획서에서 채웁니다.
+            </p>
+          </section>
 
-        <Slot slot="top" props={slotProps} />
+          <Slot slot="top" props={slotProps} />
 
-        {config.categories.map((category) => (
-          <fieldset key={category.key} className={cn(card, "min-w-0 space-y-3")} data-testid={`budget-${category.input}`}>
-            <CategoryHead category={category} />
-            {category.input === "activity" ? (
-              <ActivityBlock category={category} config={config} value={input} result={result} stale={stale} onChange={change} />
-            ) : (
-              <RowsBlock category={category} value={input} result={result} stale={stale} onChange={change} />
-            )}
-            {category.input === "indirect" && (
-              <p className={cn("text-sm", cap.over && !stale && "font-medium text-destructive")} data-testid="indirect-cap">
-                {cap.label}: {stale ? WAIT : cap.text}
-                {cap.over && !stale ? " — 넣은 금액이 상한을 넘습니다" : ""}
-              </p>
-            )}
-          </fieldset>
-        ))}
+          {config.categories.map((category) => (
+            <fieldset key={category.key} className={cn(card, "min-w-0 space-y-3")} data-testid={`budget-${category.input}`}>
+              <CategoryHead category={category} />
+              {category.input === "activity" ? (
+                <ActivityBlock category={category} config={config} value={input} result={result} stale={stale} onChange={change} />
+              ) : (
+                <RowsBlock category={category} value={input} result={result} stale={stale} onChange={change} />
+              )}
+              {category.input === "indirect" && (
+                <p className={cn("text-sm", cap.over && !stale && "font-medium text-destructive")} data-testid="indirect-cap">
+                  {cap.label}: {stale ? WAIT : cap.text}
+                  {cap.over && !stale ? " — 넣은 금액이 상한을 넘습니다" : ""}
+                </p>
+              )}
+            </fieldset>
+          ))}
 
-        <Slot slot="bottom" props={slotProps} />
+          <Slot slot="bottom" props={slotProps} />
 
-        <section className={cn(card, "space-y-4")} aria-labelledby="budget-summary-title" data-testid="budget-summary">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 id="budget-summary-title" className="text-base font-semibold">
-              요약
-            </h2>
-            <span role="status" className="text-xs text-muted-foreground" data-testid="budget-computing">
-              {stale ? "계산하는 중…" : ""}
-            </span>
-          </div>
-          <div className="grid grid-cols-2 gap-2 sm:gap-3">
-            <AmountCard title={summary.net.title} text={summary.net.text} missing={summary.net.missing} stale={stale} testId="budget-net" />
-            <AmountCard title={summary.gross.title} text={summary.gross.text} missing={summary.gross.missing} stale={stale} testId="budget-gross" />
-          </div>
-          {summary.unpaid_note && <p className="text-xs text-muted-foreground">{summary.unpaid_note}</p>}
-          <ProblemBanner error={computeError} />
+          <section className={cn(card, "space-y-4")} aria-labelledby="budget-summary-title" data-testid="budget-summary">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 id="budget-summary-title" className="text-base font-semibold">
+                요약
+              </h2>
+              <span role="status" className="text-xs text-muted-foreground" data-testid="budget-computing">
+                {stale ? "계산하는 중…" : ""}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-2 sm:gap-3">
+              <AmountCard title={summary.net.title} text={summary.net.text} missing={summary.net.missing} stale={stale} testId="budget-net" />
+              <AmountCard title={summary.gross.title} text={summary.gross.text} missing={summary.gross.missing} stale={stale} testId="budget-gross" />
+            </div>
+            {summary.unpaid_note && <p className="text-xs text-muted-foreground">{summary.unpaid_note}</p>}
+            <ProblemBanner error={computeError} />
 
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[17rem] border-collapse text-sm" aria-label="연구개발비 총괄표" data-testid="budget-total">
-              <thead>
-                <tr>
-                  <th className="border-b px-2 py-2 text-left text-xs font-semibold text-muted-foreground">비목·세목</th>
-                  <th className="border-b px-2 py-2 text-right text-xs font-semibold text-muted-foreground">금액</th>
-                  <th className="border-b px-2 py-2 text-left text-xs font-semibold text-muted-foreground">비고</th>
-                </tr>
-              </thead>
-              <tbody>
-                {summary.lines.map((ln) => (
-                  <tr key={ln.key} className={cn(ln.kind !== "item" && "bg-muted/40 font-medium")}>
-                    <td className="border-b px-2 py-2 align-top">{ln.title}</td>
-                    <td className="border-b px-2 py-2 text-right align-top tabular-nums">{stale ? WAIT : ln.text}</td>
-                    <td className="border-b px-2 py-2 align-top text-xs text-muted-foreground">
-                      {ln.note}
-                      {!stale && ln.amount === null && ln.missing[0] ? `${ln.note ? " · " : ""}${ln.missing[0]}` : ""}
-                    </td>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[17rem] border-collapse text-sm" aria-label="연구개발비 총괄표" data-testid="budget-total">
+                <thead>
+                  <tr>
+                    <th className="border-b px-2 py-2 text-left text-xs font-semibold text-muted-foreground">비목·세목</th>
+                    <th className="border-b px-2 py-2 text-right text-xs font-semibold text-muted-foreground">금액</th>
+                    <th className="border-b px-2 py-2 text-left text-xs font-semibold text-muted-foreground">비고</th>
                   </tr>
+                </thead>
+                <tbody>
+                  {summary.lines.map((ln) => (
+                    <tr key={ln.key} className={cn(ln.kind !== "item" && "bg-muted/40 font-medium")}>
+                      <td className="border-b px-2 py-2 align-top">{ln.title}</td>
+                      <td className="border-b px-2 py-2 text-right align-top tabular-nums">{stale ? WAIT : ln.text}</td>
+                      <td className="border-b px-2 py-2 align-top text-xs text-muted-foreground">
+                        {ln.note}
+                        {!stale && ln.amount === null && ln.missing[0] ? `${ln.note ? " · " : ""}${ln.missing[0]}` : ""}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {!stale && summary.warnings.length > 0 && (
+              <ul role="alert" className="space-y-1 rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm" data-testid="budget-warnings">
+                {summary.warnings.map((w) => (
+                  <li key={w}>{w}</li>
                 ))}
-              </tbody>
-            </table>
-          </div>
-
-          {!stale && summary.warnings.length > 0 && (
-            <ul role="alert" className="space-y-1 rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm" data-testid="budget-warnings">
-              {summary.warnings.map((w) => (
-                <li key={w}>{w}</li>
-              ))}
-            </ul>
-          )}
-          {!stale && summary.problems.length > 0 && (
-            <ul className="space-y-1 text-sm text-destructive" data-testid="budget-problems">
-              {[...new Set(summary.problems.map((p) => p.message))].map((m) => (
-                <li key={m}>{m}</li>
-              ))}
-            </ul>
-          )}
-
-          <fieldset className="space-y-2" data-testid="budget-body-basis">
-            <legend className="text-sm font-semibold">본문 "소요예산(추정액)"에 넣을 금액</legend>
-            {config.body_bases.map((b) => (
-              <label key={b.key} className={cn("flex cursor-pointer items-start gap-3 rounded-lg border p-3", basis === b.key ? "border-primary bg-primary-soft/40" : "border-border")}>
-                <input type="radio" name="budget-body-basis" value={b.key} checked={basis === b.key} onChange={() => touch(() => setBasis(b.key))} className="mt-1 size-4" />
-                <span className="min-w-0">
-                  <span className="block text-sm font-medium">{b.label}</span>
-                  {b.key !== "none" && <span className="block text-sm tabular-nums text-muted-foreground">{stale ? WAIT : amountOf(b.key)}</span>}
-                </span>
-              </label>
-            ))}
-            {body && (
-              <p className={cn("text-xs", body.state === "differs" ? "font-medium text-destructive" : "text-muted-foreground")} data-testid="budget-body-state">
-                {dirty ? "저장하면 고른 금액을 제안서 본문 칸에 맞춥니다." : body.message}
-              </p>
+              </ul>
             )}
-          </fieldset>
+            {!stale && summary.problems.length > 0 && (
+              <ul className="space-y-1 text-sm text-destructive" data-testid="budget-problems">
+                {[...new Set(summary.problems.map((p) => p.message))].map((m) => (
+                  <li key={m}>{m}</li>
+                ))}
+              </ul>
+            )}
+
+            {!view.shared && (
+            <fieldset className="space-y-2" data-testid="budget-body-basis">
+              <legend className="text-sm font-semibold">본문 "소요예산(추정액)"에 넣을 금액</legend>
+              {config.body_bases.map((b) => (
+                <label key={b.key} className={cn("flex cursor-pointer items-start gap-3 rounded-lg border p-3", basis === b.key ? "border-primary bg-primary-soft/40" : "border-border")}>
+                  <input type="radio" name="budget-body-basis" value={b.key} checked={basis === b.key} onChange={() => touch(() => setBasis(b.key))} className="mt-1 size-4" />
+                  <span className="min-w-0">
+                    <span className="block text-sm font-medium">{b.label}</span>
+                    {b.key !== "none" && <span className="block text-sm tabular-nums text-muted-foreground">{stale ? WAIT : amountOf(b.key)}</span>}
+                  </span>
+                </label>
+              ))}
+              {body && (
+                <p className={cn("text-xs", body.state === "differs" ? "font-medium text-destructive" : "text-muted-foreground")} data-testid="budget-body-state">
+                  {dirty ? "저장하면 고른 금액을 제안서 본문 칸에 맞춥니다." : body.message}
+                </p>
+              )}
+            </fieldset>
+          )}
 
           <label className="flex min-h-10 items-start gap-2 text-sm">
             <Checkbox className="mt-0.5" checked={attach} onChange={(e) => touch(() => setAttach(e.target.checked))} />

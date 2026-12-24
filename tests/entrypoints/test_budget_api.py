@@ -609,7 +609,11 @@ async def test_shared_reader_sees_the_estimate_but_not_the_owners_proposal(app):
         assert view["shared"] is True and view["editable"] is False
         assert view["summary"]["net"]["amount"] == NET
         assert view["run_id"] is None and view["project_id"] is None and view["body"] is None
-        assert rid not in r.text
+        assert view["body_basis"] == "" and view["account"] == ""
+        assert rid not in r.text and "연구개발비" not in json.dumps(
+            {k: v for k, v in view.items() if k not in ("title", "appendix_name")},
+            ensure_ascii=False,
+        )
         assert (await save(b, hb, did, 2)).status_code == 404
         r = await b.post(f"/v1/budget/{did}/compute", headers=hb, json={"budget": {}})
         assert r.status_code == 404
