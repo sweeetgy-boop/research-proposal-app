@@ -55,6 +55,29 @@ def split(files: Iterable[str], table: Mapping[str, float], parts: int = PARTS) 
     return [sorted(part) for part in out]
 
 
+def level(results: Sequence[Mapping[str, float]], rounds: int = 50) -> dict[str, float]:
+    """결과(러너 하나에서 잰 파일별 초) 여럿 → 파일마다 러너 빠르기를 뺀 초.
+
+    GitHub 러너는 1.5배 넘게 빠르기가 다르다. 겹치는 파일로 러너마다의 배율을 맞춘 뒤 평균한다.
+    겹치는 파일이 없는 결과(CI 실행 하나의 두 조각)끼리는 배율을 알 수 없어 잰 값 그대로다.
+    """
+    results = [r for r in results if sum(r.values()) > 0]
+    if not results:
+        return {}
+    speed = [1.0] * len(results)
+    cost: dict[str, float] = {}
+    for _ in range(rounds):
+        seen: dict[str, list[float]] = {}
+        for r, s in zip(results, speed, strict=True):
+            for name, sec in r.items():
+                seen.setdefault(name, []).append(sec / s)
+        cost = {name: sum(v) / len(v) for name, v in seen.items()}
+        speed = [sum(r.values()) / sum(cost[f] for f in r) for r in results]
+        mean = sum(speed) / len(speed)
+        speed = [s / mean for s in speed]
+    return cost
+
+
 # ── 세기 (순수 함수) ─────────────────────────────────────────────────────────
 def module_of(path: str) -> str:
     """pytest 가 junit classname 앞부분에 쓰는 꼴 — tests/a/test_b.py → tests.a.test_b."""
@@ -199,12 +222,15 @@ def cmd_count(collected_path: Path, junit: Sequence[Path]) -> int:
 def cmd_durations(root: Path, junit: Sequence[Path]) -> int:
     files = test_files(root)
     modules = {module_of(f): f for f in files}
-    seconds: dict[str, float] = {}
+    results: list[dict[str, float]] = []
     for path in junit:
+        one: dict[str, float] = {}
         for classname, sec, _ in read_junit(path):
             name = file_of(classname, modules)
             if name is not None:
-                seconds[name] = seconds.get(name, 0.0) + sec
+                one[name] = one.get(name, 0.0) + sec
+        results.append(one)
+    seconds = level(results)
     if not seconds:
         raise SplitError("결과 파일에 이 저장소의 시험이 없다")
     try:

@@ -124,8 +124,9 @@ REST 스키마는 `docs/openapi.json` (`rra api schema` 로 생성), 세션 쿠�
   (파일 → CI 에서 잰 초)에 따라 둘로 나눈다(`tools/ci_split.py`). 시험 파일을 더하거나 지울 때 표를 고칠 필요는 없다 — 새 파일은
   평균으로 배분하고 지운 파일은 무시한다. job `backend-api-count` 가 매번 두 조각이 돌린 수의 합 = 나누지 않고 모은 수인지 본다.
   **표를 다시 만들 때**: 두 job 의 pytest 시간이 3분 넘게 벌어진 일이 이어지거나, `python3 tools/ci_split.py plan` 의 새 파일이 10개를
-  넘을 때. 명령(통과한 CI 의 결과로 — 로컬에서 잰 값을 섞지 않는다, 결과 파일은 14일 보관):
+  넘을 때. 명령(최근 CI 실행 **두 번 이상**의 결과를 함께 — 러너마다 빠르기가 1.5배 넘게 달라 한 번만 재면
+  느린 러너가 맡은 파일이 부풀려진다. 도구가 겹치는 파일로 배율을 맞춘다. 로컬에서 잰 값을 섞지 않는다, 결과 파일은 14일 보관):
   ```bash
-  gh run download <CI run 번호> -p 'backend-api-junit-*' -D <임시 폴더>
-  python3 tools/ci_split.py durations <임시 폴더>/*/api-junit-*.xml && python3 tools/ci_split.py plan
+  gh run download <CI run 번호> -p 'backend-api-junit-*' -D <임시 폴더>/<번호>     # 실행마다 한 번씩
+  python3 tools/ci_split.py durations <임시 폴더>/*/*/api-junit-*.xml && python3 tools/ci_split.py plan
   ```

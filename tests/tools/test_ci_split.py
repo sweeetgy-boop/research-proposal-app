@@ -261,6 +261,19 @@ def test_durations_sums_per_file_keeps_unmeasured_and_drops_removed(repo: Path, 
     }
 
 
+def test_level_removes_the_speed_of_each_runner():
+    """실행 1 의 둘째 러너가 1.5배, 실행 2 의 첫 러너가 2배 느려도 파일의 비율은 그대로다."""
+    true = {"a": 10.0, "b": 20.0, "c": 30.0, "d": 40.0}
+
+    def on(files, slow):
+        return {f: true[f] * slow for f in files}
+
+    got = cs.level([on("ab", 1), on("cd", 1.5), on("ac", 2), on("bd", 1)])
+    assert [round(got[f] / got["a"], 3) for f in "abcd"] == [1, 2, 3, 4]
+    assert cs.level([on("ab", 1), on("cd", 1.5)]) == {"a": 10, "b": 20, "c": 45, "d": 60}
+    assert cs.level([{}, {"a": 0.0}]) == {}
+
+
 def test_durations_refuses_foreign_results(repo: Path, tmp_path: Path):
     before = (repo / cs.TABLE).read_text(encoding="utf-8")
     foreign = _junit(tmp_path / "x.xml", [("tests.domain.test_z", "")])
