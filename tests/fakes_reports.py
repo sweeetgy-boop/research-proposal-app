@@ -163,10 +163,9 @@ def report_form_body(spec: FormSpec) -> str:
         + _holder(checklist, f"     ○ {_label(spec, 'dissemination')}")
         + _tp()
         + _tp(f" {_label(spec, 'utilization_record')} 지어낸 꼬리말")
-        + _tp()
+        + _tp() * 2  # 채움용 빈 단락 — 등록 정보의 take 와 같은 수
         + _tp(f" {_label(spec, 'obstacles')} 지어낸 꼬리말")
-        + _tp()
-        + _tp()
+        + _tp() * 7
     )
     use = _holder(
         _table(

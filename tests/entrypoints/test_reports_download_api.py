@@ -77,6 +77,26 @@ async def test_reports_attached_without_a_form_stay_refused(tmp_path):
         assert r.status_code == 409 and "서식이 없는 문서" in r.json()["detail"]
 
 
+async def test_other_kinds_without_values_stay_refused(tmp_path):
+    """값 칸이 없으면 빈 양식을 주는 것은 보고서뿐 — 서식이 붙은 다른 종류는 종전대로 409."""
+    app = app_with(tmp_path)
+    async with client_for(app) as c:
+        h = await staff(c)
+        pid = await project(c, h)
+        ctx = app.state.api_context
+        owner = next(o for o in ctx.projects.owners() if ctx.projects.list_projects(o))
+        doc = ctx.projects.create_doc(
+            owner,
+            kind="research_plan",
+            title="지어낸 계획서",
+            project_id=pid,
+            form_id="bylaw_annex03",
+            content={},
+        )
+        r = await c.get(f"/v1/docs/{doc.id}/hwpx", headers=h)
+        assert r.status_code == 409 and "서식이 없는 문서" in r.json()["detail"]
+
+
 async def test_a_cell_missing_from_the_original_is_named_by_its_title(tmp_path):
     app = app_with(tmp_path, original=True)
     path = next(tmp_path.rglob(SPEC.original))

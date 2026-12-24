@@ -72,6 +72,8 @@ def grey_form() -> bytes:
     grey = grey.replace("<hh:underline", "<hh:italic/><hh:bold/><hh:underline", 1)
     assert "<hh:italic/>" in grey
     header = header.replace("</hh:charProperties>", grey + "</hh:charProperties>")
+    n = len(re.findall(r"<hh:charPr\b", header))
+    header = re.sub(r'(<hh:charProperties itemCnt=")\d+', rf"\g<1>{n}", header)
     xml = section_xml(data).replace('charPrIDRef="7"', 'charPrIDRef="900"')
     blank = '<hp:run charPrIDRef="900"><hp:t/></hp:run>'
     assert xml.count(blank) > 20
@@ -103,21 +105,19 @@ async def test_filled_values_are_upright_black_and_keep_size_and_weight(tmp_path
     out = render(tmp_path, grey_form, VALUES)
     shape, got = styles(out), filled(out, grey_form)
     assert len(got) > 25
+    labels = {s.anchor.label for s in report_spec().sections if s.anchor and s.anchor.label}
     plain = {"italic": False, "bold": True, "color": "#000000", "height": "900"}
-    assert [t for c, t in got if shape[c] != plain and "머리" not in t] == []
+    assert [t for c, t in got if shape[c] != plain and t not in labels] == []
     texts = " ".join(t for _, t in got)
     assert "지어낸 2번째 건" in texts and "점검은 사람이" in texts  # 복제한 행·둘째 문장까지
     # 양식에 인쇄된 글은 모양까지 그대로
     printed = [r for r in runs(grey_form) if "□" not in r[1] and "(    " not in r[1]]
     kept = runs(out)
-    labels = {s.anchor.label for s in report_spec().sections if s.anchor and s.anchor.label}
     assert all(r in kept for r in printed if r[1] in labels)
     # 모양 하나만 더한다, 개수 속성도 맞다
     header = part(out, HEADER_PATH).decode()
-    assert len(styles(out)) == len(styles(grey_form)) + 1
     count = re.search(r'<hh:charProperties itemCnt="(\d+)"', header).group(1)
-    was = re.search(r'<hh:charProperties itemCnt="(\d+)"', part(grey_form, HEADER_PATH).decode())
-    assert int(count) >= int(was.group(1))
+    assert int(count) == len(styles(out)) == len(styles(grey_form)) + 1
     spec = report_spec()
     port = SandboxReportReader(spec, baseline=tmp_path / spec.original)
     assert (await port.read(out)).values == form_rules.normalize(spec, VALUES)

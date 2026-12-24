@@ -86,6 +86,9 @@ class FormAnchor(_Model):
     첫 자료 행이다.
     `sample`: 원본 칸에 예시 글자가 들어 있다 — 값이 비어도 예시를 지운다(기본은 값이 비면
     손대지 않는다).
+    `sample_rows`: 표 항목의 자료 행에 예시 글자가 들어 있다 — 값을 적은 줄에서만 비운 칸의 예시를
+    지운다(적은 값으로 읽히지 않게). 줄이 하나도 없으면 원본 그대로 (ADR 0120).
+    `clear_tail`: `after` 의 머리글 뒤에 안내 글이 이어 인쇄돼 있다 — 값이 있을 때만 지운다.
     `footer_rows`: 표 항목에서 맨 아래 n 행은 자료 행이 아니다(합계 등).
     """
 
@@ -95,6 +98,8 @@ class FormAnchor(_Model):
     until: str = ""
     take: int = Field(default=0, ge=0, le=50)
     sample: bool = False
+    sample_rows: bool = False
+    clear_tail: bool = False
     table: int | None = Field(default=None, ge=0, le=999)
     row: int | None = Field(default=None, ge=0, le=999)
     col: int | None = Field(default=None, ge=0, le=999)
@@ -117,6 +122,8 @@ class FormAnchor(_Model):
             raise ValueError("anchor 의 until 은 fill: same 일 때만 씁니다.")
         if self.take and self.fill != "after":
             raise ValueError("anchor 의 take 는 fill: after 일 때만 씁니다.")
+        if self.clear_tail and self.fill != "after":
+            raise ValueError("anchor 의 clear_tail 은 fill: after 일 때만 씁니다.")
         return self
 
     @property

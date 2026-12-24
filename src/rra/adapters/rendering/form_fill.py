@@ -11,6 +11,7 @@
     (행 주소·행 수·표 높이·위에서 내려온 병합 칸을 함께 고친다).
   · `choice`: 선택지 글자 옆의 □ 를 ■ 로, 괄호 빈칸을 ( ○ ) 로, 또는 선택지 칸에 ○.
   · `blank`: 손대지 않는다.
+  · 값을 적은 자리에 남는 예시·안내 글은 등록 정보가 적은 곳만 지운다(`sample_rows`·`clear_tail`).
   · 채운 글의 글자 모양은 그 칸의 것(기본). 빈칸·안내 글이 회색 기울임인 양식은 등록 정보에
     `fill_style: plain` 을 적는다 — 새로 넣은 값만 기울임 없는 검정 글자가 된다(ADR 0120).
     머리글과 같은 단락에 이어 적는 값(`same`·`before`)과 선택 표시는 그 단락의 모양 그대로다.
@@ -551,6 +552,17 @@ def _fill_inline(
     _drop_lineseg(doc, p, owner, edits)
 
 
+def _clear_tail(doc: Doc, p: Node, label: str, owner: str, edits: list[Edit]) -> None:
+    """머리글 단락에서 머리글 뒤에 이어 인쇄된 안내 글을 지운다(머리글은 그대로)."""
+    chars = doc.chars(p)
+    span = find_label(chars, label)
+    if span is None:
+        raise _NotFound(label)
+    for a, b in groups(chars[span[1] :]):
+        edits.append(Edit(a, b, "", owner))
+    _drop_lineseg(doc, p, owner, edits)
+
+
 def _lines(section: FormSection, value: Any) -> list[str]:
     if section.kind == "paragraphs":
         return [section.bullet + ln for ln in value]
@@ -572,6 +584,8 @@ def _plan_text(docs: Docs, section: FormSection, value: Any, edits: dict[int, li
     if anchor.fill in ("same", "before"):
         _fill_inline(doc, p, anchor, lines[0] if lines else "", owner, out)
         return
+    if anchor.clear_tail and lines:
+        _clear_tail(doc, p, anchor.label, owner, out)
     slot = _next_paragraphs(p, anchor.take)  # fill: after
     if slot:
         _fill_paragraphs(doc, slot, lines, owner, out)
@@ -739,11 +753,13 @@ def _plan_table(
         raise _NotFound("자료 행 없음")
     clear = bool(anchor and anchor.sample)
     rows: list[Mapping[str, str]] = list(value)
+    # 값을 적은 줄의 비운 칸 — 예시를 남기면 적은 값으로 읽힌다. 안 적은 줄·빈 표는 원본 그대로
+    clear_row = clear or bool(anchor and anchor.sample_rows and not probe)
     # 예시를 지우는 범위: 정해진 행이 있으면 등록한 행까지만 — 그 아래 행의 인쇄 글자는 양식의 것
     owned = len(section.rows) if section.rows else available
     for n in range(available):
         if n < len(rows):
-            _fill_row(doc, trs[first + n], section, rows[n], owner, out, clear=clear)
+            _fill_row(doc, trs[first + n], section, rows[n], owner, out, clear=clear_row)
         elif clear and not probe and n < owned:
             _fill_row(doc, trs[first + n], section, {}, owner, out, clear=True)
     extra = rows[available:]

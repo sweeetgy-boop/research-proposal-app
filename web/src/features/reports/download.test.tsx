@@ -46,7 +46,9 @@ describe("보고서 한글 파일 내려받기", () => {
   it("누르면 서버가 준 이름으로 받고, 양식 원본을 채운 파일임을 알린다 (axe 0)", async () => {
     const f = open({ [FILE]: () => hwpx("original") });
     await userEvent.click(await screen.findByRole("button", { name: NAME }));
-    expect(await screen.findByText("양식 원본의 칸을 채운 한글 파일을 내려받았습니다.")).toBeInTheDocument();
+    expect(await screen.findByText(/^양식 원본의 칸을 채운 한글 파일을 내려받았습니다\./)).toHaveTextContent(
+      "글이 긴 칸은 한/글에서 한 쪽을 넘는 부분이 보이지 않을 수 있으니 열어서 확인해 주십시오.",
+    );
     expect(downloadBlob).toHaveBeenCalledTimes(1);
     expect(vi.mocked(downloadBlob).mock.calls[0]![1]).toBe("연구완료 (중간) 보고서_20261225.hwpx");
     expect(f.asked()).toBe(1);
@@ -60,6 +62,7 @@ describe("보고서 한글 파일 내려받기", () => {
     const button = await screen.findByRole("button", { name: NAME });
     await userEvent.click(button);
     expect(await screen.findByText(/서버에 양식 원본이 없어 항목 정리본으로 내려받았습니다/)).toBeInTheDocument();
+    expect(screen.queryByText(/글이 긴 칸은/)).toBeNull();
     await userEvent.click(button);
     expect(await screen.findByText("한글 파일을 내려받았습니다.")).toBeInTheDocument();
     expect(screen.queryByText(/정리본/)).toBeNull();
@@ -124,10 +127,13 @@ describe("보고서 한글 파일 내려받기", () => {
     expect(within(list).getByRole("button", { name: /내용 넣기·고치기/ })).toBeInTheDocument();
   });
 
-  it("중간·완료를 바꿔 새 버전이 되면 앞서 받은 파일의 안내를 지운다", async () => {
+  it.each([
+    ["받은 안내", () => hwpx("original"), /내려받았습니다/],
+    ["실패 문구", () => problem(409, "지어낸 실패 문구입니다."), /지어낸 실패 문구/],
+  ])("중간·완료를 바꿔 새 버전이 되면 앞서 보인 %s를 지운다", async (_name, answer, shown) => {
     let doc: unknown = DOC;
     mockFetch({
-      [FILE]: () => hwpx("original"),
+      [FILE]: answer,
       [`/v1/docs/${RID}`]: (init?: RequestInit) => {
         if (init?.method === "PUT") doc = { ...DOC, version: 4, content: { ...DOC.content, report_phase: "interim" } };
         return { doc, saved: true };
@@ -135,8 +141,8 @@ describe("보고서 한글 파일 내려받기", () => {
     });
     renderWithProviders(<ReportPanel project={{ id: PID, documents: [{ doc_id: RID, kind: "report" }] }} />);
     await userEvent.click(await screen.findByRole("button", { name: NAME }));
-    expect(await screen.findByText(/내려받았습니다/)).toBeInTheDocument();
+    expect(await screen.findByText(shown)).toBeInTheDocument();
     await userEvent.click(within(await row()).getByRole("radio", { name: "중간 보고서" }));
-    await waitFor(() => expect(screen.queryByText(/내려받았습니다/)).toBeNull());
+    await waitFor(() => expect(screen.queryByText(shown)).toBeNull());
   });
 });

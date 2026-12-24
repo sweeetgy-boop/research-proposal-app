@@ -238,6 +238,8 @@ export const DOWNLOADED: Record<FormMode | "unknown", string> = {
   outline: "서버에 양식 원본이 없어 항목 정리본으로 내려받았습니다. 별지 서식의 모양이 아닙니다.",
   unknown: "한글 파일을 내려받았습니다.",
 };
+/** 원본의 표는 "글자처럼 취급"이라 한 쪽을 넘는 칸이 잘려 보일 수 있다 — 원본을 채운 파일에만 붙인다 */
+export const LONG_CELL_NOTE = "글이 긴 칸은 한/글에서 한 쪽을 넘는 부분이 보이지 않을 수 있으니 열어서 확인해 주십시오.";
 export const BLANK_FILE = "적힌 내용이 없어 빈 양식으로 내려받습니다.";
 export const NO_FORM_FILE = "서식 없이 붙인 보고서라 한글 파일로 내려받을 수 없습니다. 보고서를 새로 붙여 내용을 옮기면 내려받을 수 있습니다.";
 export const UNFILLED_HINT = "적은 내용은 그대로 남아 있습니다. 양식 원본과 앱이 맞지 않으니 관리자에게 알려 주십시오.";

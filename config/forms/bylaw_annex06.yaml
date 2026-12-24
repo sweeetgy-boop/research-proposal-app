@@ -98,13 +98,13 @@ sections:
       - {key: other, label: 자. 기타}
       - {key: commercialization, label: 차. 실용화계획 있음}
   - {key: utilization_plan, title: 실용화 계획, kind: paragraphs, group: 7. 활용계획,
-     anchor: {label: "실용화 계획 :", fill: after}}
+     anchor: {label: "실용화 계획 :", fill: after, clear_tail: true}}
   - {key: dissemination, title: 성과확산 방안, kind: paragraphs, group: 7. 활용계획,
      anchor: {label: 성과확산 방안, fill: after}}
   - {key: utilization_record, title: (2) 연구결과물 실용화 실적·계획·방안, kind: paragraphs, group: 7. 활용계획,
-     anchor: {label: (2) 연구결과물 실용화 실적, fill: after}}
+     anchor: {label: (2) 연구결과물 실용화 실적, fill: after, take: 2}}
   - {key: obstacles, title: (3) 실용화 장애요인 및 애로사항, kind: paragraphs, group: 7. 활용계획,
-     anchor: {label: (3) 실용화 장애요인, fill: after}}
+     anchor: {label: (3) 실용화 장애요인, fill: after, take: 7}}
   - {key: suggestions, title: 8. 제안 및 애로사항, kind: paragraphs, group: Ⅱ. 연구개발 주요내용,
      anchor: {label: 8. 제안 및 애로사항, fill: below}}
 
@@ -112,7 +112,7 @@ sections:
     title: 1. 지식재산권
     kind: table
     group: Ⅲ. 연구개발 성과창출 노력
-    anchor: {label: 등록번호}
+    anchor: {label: 등록번호, sample_rows: true}
     columns:
       - {key: kind, title: 구분}
       - {key: type, title: 종류}
@@ -138,7 +138,7 @@ sections:
     title: 3. 참여연구원 연구논문 실적
     kind: table
     group: Ⅲ. 연구개발 성과창출 노력
-    anchor: {label: 학술지명}
+    anchor: {label: 학술지명, sample_rows: true}
     columns:
       - {key: kind, title: 종류}
       - {key: title, title: 논문명}
