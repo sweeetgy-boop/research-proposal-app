@@ -1,6 +1,6 @@
 /** 과제 폴더 패널 "보고서" — 붙인 보고서마다 중간 보고서/완료 보고서를 고르거나 바꾸고, 새 보고서를 붙일 때 반드시 고른다.
  *  고른 값은 그 문서에 남고 연구과제 홍보문이 중간·종료 자료를 고를 때 쓴다. 고르지 않은 기존 보고서는 "고르지 않음"으로 보인다.
- *  [내용 넣기·고치기]는 `ContentEditor`(글 칸·선택 칸·표, ADR 0114).
+ *  [내용 넣기·고치기]는 `ContentEditor`(글 칸·선택 칸·표, ADR 0114), [한글 파일 내려받기]는 `DownloadReport`(ADR 0120).
  *  한글 파일 올리기(ADR 0110): 연구완료(중간) 보고서 한글 파일을 올리면 서버가 칸을 읽어 채운다 — 읽은 칸·못 읽은 칸·길어서 비운 칸을
  *  보이고 [내용 넣기·고치기]로 이어진다. 칸별 붙여넣기는 그대로 쓸 수 있다. 올린 글은 글자로만 그린다. */
 import * as React from "react";
@@ -14,6 +14,8 @@ import { SkeletonBlock } from "@/components/ui/skeleton";
 import { isLockedDoc, LOCKED_NOTE } from "@/lib/lockedDoc";
 import { useAiCall } from "@/lib/useAiCall";
 import { ContentEditor } from "./ContentEditor";
+import { DownloadButton, DownloadNotes } from "./DownloadReport";
+import { useReportDownload } from "./useReportDownload";
 import {
   CANCELLED,
   countsLine,
@@ -215,6 +217,7 @@ function PhaseRow({ docId, projectId, fresh }: { docId: string; projectId: strin
   const [again, setAgain] = React.useState(false);
   const doc = q.data?.doc;
   const result = useUploadResult(doc).data?.upload ?? null;
+  const download = useReportDownload(doc);
   const current = doc?.content?.report_phase;
   React.useEffect(() => {
     if (fresh) setEditing(true);
@@ -272,15 +275,19 @@ function PhaseRow({ docId, projectId, fresh }: { docId: string; projectId: strin
             }}
           />
         ) : (
-          <div className="flex flex-wrap gap-1">
-            <Button type="button" variant="ghost" size="sm" onClick={() => setEditing(true)} aria-label={`${doc.title || "보고서"} 내용 넣기·고치기`}>
-              <Pencil aria-hidden="true" />
-              내용 넣기·고치기
-            </Button>
-            <Button type="button" variant="ghost" size="sm" onClick={() => setUploading(true)} aria-label={`${doc.title || "보고서"} 한글 파일 다시 올리기`}>
-              <FileUp aria-hidden="true" />
-              한글 파일 다시 올리기
-            </Button>
+          <div className="space-y-1">
+            <div className="flex flex-wrap gap-1">
+              <Button type="button" variant="ghost" size="sm" onClick={() => setEditing(true)} aria-label={`${doc.title || "보고서"} 내용 넣기·고치기`}>
+                <Pencil aria-hidden="true" />
+                내용 넣기·고치기
+              </Button>
+              <Button type="button" variant="ghost" size="sm" onClick={() => setUploading(true)} aria-label={`${doc.title || "보고서"} 한글 파일 다시 올리기`}>
+                <FileUp aria-hidden="true" />
+                한글 파일 다시 올리기
+              </Button>
+              <DownloadButton doc={doc} state={download} />
+            </div>
+            <DownloadNotes doc={doc} state={download} />
           </div>
         ))}
       <ProblemBanner error={q.error ?? error} />

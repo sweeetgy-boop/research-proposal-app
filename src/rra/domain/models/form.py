@@ -260,6 +260,9 @@ class FormSpec(_Model):
     revised: str = ""  # 서식 개정일 (모르면 빈칸)
     original: str = ""  # 양식 원본 파일 이름 (data/templates/ 아래, 미커밋)
     renderer: RendererKind = "form_fill"
+    # 채운 값의 글자 모양 — form: 그 칸의 것 그대로 / plain: 기울임을 빼고 검정으로(크기·글꼴은
+    # 그대로). 빈칸에 안내 글의 모양(회색 기울임)이 남아 있는 양식에 쓴다 (ADR 0120)
+    fill_style: Literal["form", "plain"] = "form"
     doc_kind: str = ""  # 이 서식으로 만드는 문서 종류 (과제 폴더의 문서 종류 이름)
     sections: tuple[FormSection, ...]
     inherits: tuple[FormInherit, ...] = ()

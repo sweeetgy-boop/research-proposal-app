@@ -12,7 +12,7 @@ CDATA·처리 명령이 든 섹션은 읽지 않고 거부한다 — 한/글이 
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from xml.sax.saxutils import escape  # nosec B406
 
@@ -42,6 +42,10 @@ _ENTITY = re.compile(r"&(#[xX][0-9A-Fa-f]+|#[0-9]+|[A-Za-z]+);|[^&]", re.S)
 _NAMED = {"amp": "&", "lt": "<", "gt": ">", "quot": '"', "apos": "'"}
 _SPACE = re.compile(r"\s+")
 _DOTS = str.maketrans({c: "·" for c in "・ㆍ⋅∙•‧"})
+
+
+def _same_style(char_pr: str) -> str:
+    return char_pr
 
 
 class ScanError(ValueError):
@@ -124,6 +128,8 @@ class Doc:
         self.paragraphs: list[Node] = []
         self.tables: list[Node] = []
         self._compact: dict[int, str] = {}
+        # 값을 넣을 때 쓰는 글자 모양 바꾸기 (id → id). 기본은 양식의 모양 그대로
+        self.restyle: Callable[[str], str] = _same_style
         stack = [self.root]
         for m in _TOKEN.finditer(xml):
             closing, tag, _attrs, selfclosing = m.groups()

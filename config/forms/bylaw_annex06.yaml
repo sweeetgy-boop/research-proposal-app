@@ -8,6 +8,7 @@ basis: 제31조 제1항
 revised: "2026. 6. 19."
 original: bylaw_annex06_original.hwpx
 doc_kind: report
+fill_style: plain  # 원본의 빈칸 여러 곳이 안내 글 모양(회색 기울임)이다 — 채운 값은 검정 바로 선 글자로
 sections:
   - key: field
     title: 분야

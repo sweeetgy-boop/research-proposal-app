@@ -382,6 +382,8 @@ def register(app: FastAPI, ctx: ApiContext, *, list_forms: Any | None = None) ->
             doc = ctx.read_doc(request, doc_id).doc
         form = _form(doc)
         values = doc.content.get(VALUES)
+        if VALUES not in doc.content and doc.kind == report_rules.REPORT_KIND:
+            values = {}  # 화면에서 갓 붙인 보고서에는 값 칸이 없다 — 빈 양식을 준다
         if form is None or not isinstance(values, dict) or ctx.form_renderer is None:
             raise HTTPException(409, NO_FORM)
         if form.renderer == "proposal":
@@ -395,6 +397,7 @@ def register(app: FastAPI, ctx: ApiContext, *, list_forms: Any | None = None) ->
         except RenderRejected as exc:  # 메시지에 서식 id 가 들어 있을 수 있다 — 종류만 로그에
             logger.warning("api.projects.render_rejected error=%s", type(exc).__name__)
             raise HTTPException(409, RENDER_FAILED) from None
+        original = form.renderer == "form_fill" and ctx.form_renderer.has_original(form)
         stamp = ctx.today().strftime("%Y%m%d")
         filename = f"{safe_title(form.name)}_{stamp}.hwpx"
         return Response(
@@ -403,6 +406,7 @@ def register(app: FastAPI, ctx: ApiContext, *, list_forms: Any | None = None) ->
             headers={
                 "content-disposition": content_disposition(filename, f"{form.id}-{stamp}.hwpx"),
                 "x-rra-version": str(doc.version),
+                "x-rra-form": "original" if original else "outline",  # 원본 채움인가 정리본인가
             },
         )
 
