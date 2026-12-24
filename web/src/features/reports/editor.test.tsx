@@ -22,6 +22,7 @@ import {
   problemsOf,
   rowLimit,
   shownRows,
+  tidy,
   touched,
   valueOf,
   valuesFrom,
@@ -41,7 +42,7 @@ const VALUES = {
   grid: [{ name: "지어낸 이름 하나", memo: "지어낸 비고" }, { name: "지어낸 이름 둘" }],
   fixed: [{}, { name: "지어낸 둘째" }],
 };
-const DOC = { id: RID, version: 3, title: "지어낸 완료 보고서", content: { report_phase: "final", values: VALUES } };
+const DOC = { id: RID, version: 3, title: "지어낸 완료 보고서", form_id: "bylaw_annex06", content: { report_phase: "final", values: VALUES } };
 const FORMS = { forms: [{ id: "bylaw_annex06", sections: SECTIONS }] };
 
 /** 시험 표의 화면 값 → 편집 상태 */
@@ -103,8 +104,9 @@ describe("값의 꼴 — 서버 서식 규칙과 같은 시험 표", () => {
     // 손대지 않으면 그 값도 그대로 보낸다 — 화면이 못 읽었다고 조용히 비우지 않는다
     expect(valuesFrom(SECTIONS, got.state, got, { [c.key]: c.stored })).toEqual({ [c.key]: c.stored });
     expect(changedKeys(SECTIONS, got.state, got)).toEqual([]);
-    // 거절되면 어느 칸 때문인지 짚는다
+    // 서식이 붙은 문서가 거절되면 어느 칸 때문인지 짚는다 — 서식 없이 붙인 문서에서는 짚지 않는다(서버가 바뀌지 않은 값을 거절하지 않는다)
     expect(problemsOf(SECTIONS, got.state, got).map((p) => p.title)).toEqual([s.title]);
+    expect(problemsOf(SECTIONS, got.state, got, {}, false)).toEqual([]);
     // [이 칸 비우기]를 고르면 빈칸으로 보낸다
     const cleared = valuesFrom(SECTIONS, got.state, got, { [c.key]: c.stored }, { [c.key]: true });
     expect(cleared[c.key]).toEqual(s.kind === "text" ? "" : []);
@@ -149,6 +151,30 @@ describe("값의 꼴 — 서버 서식 규칙과 같은 시험 표", () => {
     expect(problemsOf(SECTIONS, edited, got)).toEqual([{ key: "grid", title: "지어낸 늘어나는 표", why: "2번째 줄의 칸이 5,000자를 넘습니다. 줄여 주십시오." }]);
     const text = { ...got.state, texts: { ...got.state.texts, paras: `${"가".repeat(3000)}\n${"나".repeat(2001)}` } };
     expect(problemsOf(SECTIONS, text, got).map((p) => p.key)).toEqual(["paras"]);
+    // 서식 없이 붙인 문서 — 다른 까닭(글 칸 5,000자)으로 거절돼도 손대지 않은 안 맞는 칸은 짚지 않는다
+    const loose = load(SECTIONS, { ...VALUES, pick_one: ["nope"] });
+    const typed = { ...loose.state, texts: { ...loose.state.texts, paras: long } };
+    expect(problemsOf(SECTIONS, typed, loose, {}, false).map((p) => p.key)).toEqual(["paras"]);
+    expect(problemsOf(SECTIONS, typed, loose, {}, true).map((p) => p.key)).toEqual(["pick_one", "paras"]);
+  });
+
+  it("보내기 전에 빈 줄을 접는다 — 화면의 줄 번호가 서버가 세는 줄 번호와 같다(정해진 행은 자리를 지킨다)", () => {
+    const long = "가".repeat(MAX_CELL_CHARS + 1);
+    const got = load(SECTIONS, VALUES);
+    const rows: Record<string, Record<string, string>[]> = { grid: [{ name: " 가 " }, {}, { memo: "  " }, { memo: long }], fixed: [{}, { name: long }, {}] };
+    const state = { ...got.state, tables: rows };
+    // 접기 전: 화면은 4번째 줄, 서버(빈 줄을 뺀 값)는 2번째 줄 — 어긋난다
+    expect(problemsOf(SECTIONS, state, got)[0]?.why).toBe("4번째 줄의 칸이 5,000자를 넘습니다. 줄여 주십시오.");
+    expect((valueOf(byKey("grid"), state) as unknown[]).length).toBe(2);
+    const now = tidy(SECTIONS, state);
+    expect(now.tables.grid).toEqual([{ name: " 가 " }, { memo: long }]); // 칸의 글은 그대로, 빈 줄만 뺀다
+    expect(now.tables.fixed).toEqual(state.tables.fixed); // 정해진 행은 그대로
+    expect(valueOf(byKey("grid"), now)).toEqual(valueOf(byKey("grid"), state)); // 보내는 값은 같다
+    expect(problemsOf(SECTIONS, now, got).map((p) => p.why)).toEqual([
+      "2번째 줄의 칸이 5,000자를 넘습니다. 줄여 주십시오.",
+      "2번째 줄(지어낸 둘째 행)의 칸이 5,000자를 넘습니다. 줄여 주십시오.",
+    ]);
+    expect(tidy(SECTIONS, got.state)).toEqual(got.state); // 접을 것이 없으면 그대로
   });
 
   it("빈 줄을 더했다 지우거나 공백만 친 것은 고친 것이 아니다", () => {
@@ -349,6 +375,8 @@ describe("내용 화면 — 저장", () => {
     // 고치면(선택) 그 칸이 목록에서 빠지고, 비우기를 고르면 "저장하면 비워집니다"
     await userEvent.click(within(one).getByRole("radio", { name: "지어낸 선택지 가" }));
     expect(one).not.toHaveAccessibleDescription();
+    expect(within(ed).queryByRole("button", { name: /^지어낸 하나 고르기 (이 칸 비우기|그대로 두기)$/ })).toBeNull(); // 이미 고친 칸에는 비우기 단추가 없다
+    expect(within(ed).getAllByRole("button", { name: /이 칸 비우기$/ })).toHaveLength(2);
     expect(within(problems).getAllByRole("listitem")).toHaveLength(2);
     await userEvent.click(within(ed).getByRole("button", { name: "지어낸 늘어나는 표 이 칸 비우기" }));
     expect(grid).toHaveAccessibleDescription("저장하면 이 칸은 비워집니다.");
@@ -389,7 +417,8 @@ describe("내용 화면 — 저장", () => {
     expect(within(ed).queryByTestId("report-edit-problems")).toBeNull(); // 칸의 문제가 아니다
     const conflict = within(ed).getByRole("group", { name: "저장 충돌" });
     expect(conflict).toHaveTextContent("내가 고친 칸 2개만 최신 내용 위에 얹어 다시 저장할 수 있습니다.");
-    expect(conflict).toHaveTextContent("다른 창에서 같은 칸을 고쳤다면 내 값으로 바뀝니다.");
+    expect(conflict).toHaveTextContent("다른 창에서 같은 칸을 고쳤다면 내 값으로 바뀝니다(표는 표 전체가 한 칸입니다).");
+    expect(within(conflict).getByTestId("report-edit-mine")).toHaveTextContent("내가 고친 칸: '지어낸 하나 고르기' · '지어낸 늘어나는 표'");
     await userEvent.click(within(conflict).getByRole("button", { name: "최신 내용에 내 고침을 얹어 다시 저장" }));
     await waitFor(() => expect(puts(f.calls)).toHaveLength(2));
     const second = JSON.parse(String(puts(f.calls)[1]?.init?.body)) as { base_version: number; content: { values: Record<string, unknown> } };
@@ -402,6 +431,58 @@ describe("내용 화면 — 저장", () => {
       grid: [{ name: "지어낸 이름 하나", memo: "지어낸 비고" }, { name: "지어낸 이름 둘", memo: "내가 고친 비고" }],
     });
     await waitFor(() => expect(screen.queryByRole("group", { name: "지어낸 완료 보고서 내용" })).toBeNull()); // 저장되고 닫힌다
+  });
+
+  it("버전 충돌일 때는 '확인할 칸' 목록을 보이지 않는다 — 서식과 맞지 않는 칸이 남아 있어도 칸의 문제가 아니다", async () => {
+    const doc = { ...DOC, content: { report_phase: "final", values: { ...VALUES, pick_one: ["nope"] } } };
+    mockFetch({
+      [`/v1/docs/${RID}`]: (init?: RequestInit) => (init?.method === "PUT" ? problem(409, "다른 창에서 먼저 저장했습니다. 새로 불러온 뒤 다시 고쳐 주십시오.") : { doc }),
+      "/v1/forms": FORMS,
+    });
+    renderWithProviders(<ReportPanel project={{ id: PID, documents: [{ doc_id: RID, kind: "report" }] }} />);
+    const ed = await editor();
+    await userEvent.type(within(ed).getByLabelText("지어낸 한 줄 칸"), " 고침");
+    await userEvent.click(within(ed).getByRole("button", { name: "저장" }));
+    expect(await within(ed).findByRole("group", { name: "저장 충돌" })).toBeInTheDocument();
+    expect(within(ed).queryByTestId("report-edit-problems")).toBeNull();
+    expect(within(ed).getByTestId("report-edit-mine")).toHaveTextContent("내가 고친 칸: '지어낸 한 줄 칸'");
+  });
+
+  it("잠긴 문서의 409 는 저장 충돌이 아니다 — 잠김 안내만 보이고 얹어 저장·확인할 칸은 없다", async () => {
+    const doc = { ...DOC, content: { report_phase: "final", values: { ...VALUES, pick_one: ["nope"] } } };
+    const locked = () =>
+      new Response(JSON.stringify({ type: "about:blank", title: "잠김", status: 409, detail: "더 새 버전에서 만든 문서라 지금은 열 수 없습니다.", code: "doc_locked" }), {
+        status: 409,
+        headers: { "content-type": "application/problem+json" },
+      });
+    mockFetch({ [`/v1/docs/${RID}`]: (init?: RequestInit) => (init?.method === "PUT" ? locked() : { doc }), "/v1/forms": FORMS });
+    renderWithProviders(<ReportPanel project={{ id: PID, documents: [{ doc_id: RID, kind: "report" }] }} />);
+    const ed = await editor();
+    await userEvent.type(within(ed).getByLabelText("지어낸 한 줄 칸"), " 고침");
+    await userEvent.click(within(ed).getByRole("button", { name: "저장" }));
+    expect(await within(ed).findByText(/더 새 버전에서 만든 문서라 지금은 열 수 없습니다/)).toBeInTheDocument();
+    expect(within(ed).queryByRole("group", { name: "저장 충돌" })).toBeNull();
+    expect(within(ed).queryByRole("button", { name: "최신 내용에 내 고침을 얹어 다시 저장" })).toBeNull();
+    expect(within(ed).queryByTestId("report-edit-problems")).toBeNull();
+  });
+
+  it("서식 없이 붙인 보고서 — 다른 까닭으로 거절돼도 손대지 않은 안 맞는 칸은 '확인할 칸'에 없다", async () => {
+    const doc = { ...DOC, form_id: null, content: { report_phase: "final", values: { ...VALUES, pick_one: ["nope"] } } };
+    mockFetch({
+      [`/v1/docs/${RID}`]: (init?: RequestInit) => (init?.method === "PUT" ? problem(422, "보고서 칸 하나는 5,000자까지입니다.") : { doc }),
+      "/v1/forms": FORMS,
+    });
+    renderWithProviders(<ReportPanel project={{ id: PID, documents: [{ doc_id: RID, kind: "report" }] }} />);
+    const ed = await editor();
+    const paras = within(ed).getByLabelText("지어낸 문단 칸");
+    await userEvent.click(paras);
+    await userEvent.paste("가".repeat(MAX_CELL_CHARS + 1));
+    await userEvent.click(within(ed).getByRole("button", { name: "저장" }));
+    const problems = await within(ed).findByTestId("report-edit-problems");
+    expect(within(problems).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["'지어낸 문단 칸' — 칸 하나는 5,000자까지입니다. 줄여 주십시오."]);
+    // 안 맞는 칸의 안내와 비우기 단추는 그대로 있다(거절의 까닭으로 짚지 않을 뿐이다)
+    expect(within(ed).getByRole("group", { name: "지어낸 하나 고르기" })).toHaveAccessibleDescription(/저장된 값이 서식과 맞지 않아 비워 보입니다/);
+    expect(within(ed).getByRole("button", { name: "지어낸 하나 고르기 이 칸 비우기" })).toBeInTheDocument();
   });
 
   it("문서가 뒤에서 새로 읽혀도 내가 고친 칸만 보낸다 — 편집을 연 때의 값과 견준다", async () => {
@@ -452,20 +533,65 @@ describe("내용 화면 — 표의 긴 칸·줄 지우기·묶음", () => {
     expect(within(ed).queryByTestId("report-edit-problems")).toBeNull();
   });
 
-  it("줄을 지우면 포커스가 [줄 더하기]로 간다 — 연달아 눌러도 다음 줄이 지워지지 않는다", async () => {
-    const f = open();
+  it("줄을 지우면 포커스가 지운 자리에 올라온 줄의 첫 칸으로 간다 — 연달아 눌러도 다음 줄이 지워지지 않고 화면이 표 끝으로 튀지 않는다", async () => {
+    const values = { ...VALUES, grid: [{ name: "지어낸 줄 하나" }, { name: "지어낸 줄 둘" }, { name: "지어낸 줄 셋" }, { name: "지어낸 줄 넷" }] };
+    const f = open({ ...DOC, content: { report_phase: "final", values } });
     const ed = await editor();
     const grid = within(ed).getByRole("group", { name: "지어낸 늘어나는 표" });
+    const rows = () => within(grid).getAllByRole("group");
+    const firstCell = (n: number) => within(rows()[n]!).getByLabelText("지어낸 이름 열");
     const add = within(grid).getByRole("button", { name: "지어낸 늘어나는 표 줄 더하기" });
     const user = userEvent.setup();
-    await user.click(within(grid).getByRole("button", { name: "지어낸 늘어나는 표 1번째 줄 지우기" }));
-    expect(within(grid).getAllByRole("group")).toHaveLength(1);
-    expect(add).toHaveFocus();
-    // 같은 자리에서 Enter·Space 를 다시 눌러도 남은 줄은 지워지지 않는다(더하기가 눌릴 뿐이다)
+    // 가운데 줄을 지운다 → 그 자리에 올라온 줄(셋)의 첫 칸
+    await user.click(within(grid).getByRole("button", { name: "지어낸 늘어나는 표 2번째 줄 지우기" }));
+    expect(rows()).toHaveLength(3);
+    expect(firstCell(1)).toHaveValue("지어낸 줄 셋");
+    expect(firstCell(1)).toHaveFocus();
+    expect(add).not.toHaveFocus(); // 표 끝의 단추로 가지 않는다
+    // 같은 자리에서 Enter·Space 를 다시 눌러도 줄은 지워지지 않는다(칸에 글자가 들어갈 뿐이다)
     await user.keyboard("{Enter}");
-    expect(within(within(grid).getAllByRole("group")[0]!).getByLabelText("지어낸 이름 열")).toHaveValue("지어낸 이름 둘");
-    expect(within(grid).getAllByRole("group")).toHaveLength(2);
+    await user.keyboard(" ");
+    expect(rows()).toHaveLength(3);
+    expect(String((firstCell(1) as HTMLTextAreaElement).value).trim()).toBe("지어낸 줄 셋");
+    // 마지막 줄을 지우면 그 앞 줄의 첫 칸
+    await user.click(within(grid).getByRole("button", { name: "지어낸 늘어나는 표 3번째 줄 지우기" }));
+    expect(rows()).toHaveLength(2);
+    expect(firstCell(1)).toHaveFocus();
+    // 모두 지우면 [줄 더하기]
+    await user.click(within(grid).getByRole("button", { name: "지어낸 늘어나는 표 1번째 줄 지우기" }));
+    expect(firstCell(0)).toHaveFocus();
+    await user.click(within(grid).getByRole("button", { name: "지어낸 늘어나는 표 1번째 줄 지우기" }));
+    expect(within(grid).queryAllByRole("group")).toHaveLength(0);
+    expect(add).toHaveFocus();
     expect(f.calls.filter((c) => c.init?.method === "PUT")).toHaveLength(0);
+  });
+
+  it("빈 줄이 끼어 있어도 거절 뒤 화면이 짚는 줄과 서버가 알리는 줄이 같은 줄이다 — 보내기 전에 빈 줄을 접는다", async () => {
+    const long = "가".repeat(MAX_CELL_CHARS + 1);
+    const values = { ...VALUES, grid: [{ name: "지어낸 줄 하나" }, { name: "지어낸 줄 둘" }, { memo: long }] };
+    const doc = { ...DOC, content: { report_phase: "final", values } };
+    // 서버처럼 — 받은 값(빈 줄이 빠진 표)에서 긴 칸이 있는 줄 번호로 알린다
+    mockFetch({
+      [`/v1/docs/${RID}`]: (init?: RequestInit) => {
+        if (init?.method !== "PUT") return { doc };
+        const sentGrid = (JSON.parse(String(init.body)) as { content: { values: { grid: Record<string, string>[] } } }).content.values.grid;
+        const n = sentGrid.findIndex((r) => Object.values(r).some((v) => v.length > MAX_CELL_CHARS)) + 1;
+        return problem(422, `'지어낸 늘어나는 표' 표 ${n}번째 줄의 칸 하나가 5,000자를 넘습니다. 줄여 주십시오.`);
+      },
+      "/v1/forms": FORMS,
+    });
+    renderWithProviders(<ReportPanel project={{ id: PID, documents: [{ doc_id: RID, kind: "report" }] }} />);
+    const ed = await editor();
+    const grid = within(ed).getByRole("group", { name: "지어낸 늘어나는 표" });
+    // 2번째 줄을 비운다(빈 줄이 가운데 낀다) — 화면에서 긴 칸은 아직 3번째 줄이다
+    await userEvent.clear(within(within(grid).getAllByRole("group")[1]!).getByLabelText("지어낸 이름 열"));
+    expect(within(within(grid).getAllByRole("group")[2]!).getByLabelText("지어낸 비고 열")).toHaveAttribute("aria-invalid", "true");
+    await userEvent.click(within(ed).getByRole("button", { name: "저장" }));
+    // 서버는 빈 줄을 뺀 2번째 줄로 알린다 — 화면도 빈 줄을 접어 같은 번호의 줄에 그 칸이 있다
+    expect(await within(ed).findByText("'지어낸 늘어나는 표' 표 2번째 줄의 칸 하나가 5,000자를 넘습니다. 줄여 주십시오.")).toBeInTheDocument();
+    expect(within(grid).getAllByRole("group").map((r) => r.getAttribute("aria-label"))).toEqual(["지어낸 늘어나는 표 1번째 줄", "지어낸 늘어나는 표 2번째 줄"]);
+    expect(within(within(grid).getByRole("group", { name: "지어낸 늘어나는 표 2번째 줄" })).getByLabelText("지어낸 비고 열")).toHaveAttribute("aria-invalid", "true");
+    expect(within(within(ed).getByTestId("report-edit-problems")).getByRole("listitem")).toHaveTextContent("'지어낸 늘어나는 표' — 2번째 줄의 칸이 5,000자를 넘습니다. 줄여 주십시오.");
   });
 
   it("같은 묶음 이름이 떨어져 두 번 나와도 서식 순서대로 머리글을 따로 보인다", async () => {

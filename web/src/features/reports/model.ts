@@ -195,21 +195,37 @@ export function longRows(rows: TableRow[]): number[] {
   return rows.flatMap((r, i) => (Object.values(r).some(isLongCell) ? [i] : []));
 }
 
-/** 저장이 거절됐을 때 확인할 칸 — 어느 칸 때문인지 화면이 짚어 준다(서버 문구는 한 칸만 알린다) */
+/** 저장하기 전에 화면의 표를 보내는 꼴로 접는다 — 줄을 더하는 표의 빈 줄을 뺀다(칸의 글은 그대로). 서버는 빈 줄을 뺀 뒤의
+ *  줄 번호로 알리므로("n번째 줄"), 화면의 줄 번호가 그와 어긋나지 않게 보내기 전에 화면도 같은 줄로 맞춘다. 정해진 행은 자리를 지킨다 */
+export function tidy(sections: ReportSection[], state: EditorState): EditorState {
+  const tables = { ...state.tables };
+  for (const s of sections) {
+    if (s.kind !== "table" || isFixed(s)) continue;
+    const rows = state.tables[s.key] ?? [];
+    const kept = rows.filter((r) => Object.keys(cleanRow(s, r)).length > 0);
+    if (kept.length !== rows.length) tables[s.key] = kept;
+  }
+  return { ...state, tables };
+}
+
+/** 저장이 거절됐을 때 확인할 칸 — 어느 칸 때문인지 화면이 짚어 준다(서버 문구는 한 칸만 알린다).
+ *  `hasForm`: 서식이 붙은 문서인가 — 서식과 맞지 않는 값이 남은 칸은 그때만 짚는다(서식 없이 붙인 보고서에서 서버는
+ *  바뀌지 않은 값을 거절하지 않는다 — 거절의 까닭이 아닌 칸을 짚지 않는다). 표의 줄은 화면에 보이는 그 줄 번호다 */
 export interface Problem {
   key: string;
   title: string;
   why: string;
 }
-export function problemsOf(sections: ReportSection[], state: EditorState, loaded: Loaded, cleared: Record<string, true> = {}): Problem[] {
+export function problemsOf(sections: ReportSection[], state: EditorState, loaded: Loaded, cleared: Record<string, true> = {}, hasForm = true): Problem[] {
   const out: Problem[] = [];
   for (const s of sections) {
     const changed = !!cleared[s.key] || touched(s, state, loaded.state);
     if (loaded.misfit[s.key] && !changed) {
-      out.push({ key: s.key, title: s.title, why: "저장된 값이 서식과 맞지 않습니다. 이 칸을 고치거나 [이 칸 비우기]를 누른 뒤 다시 저장해 주십시오." });
+      if (hasForm) out.push({ key: s.key, title: s.title, why: "저장된 값이 서식과 맞지 않습니다. 이 칸을 고치거나 [이 칸 비우기]를 누른 뒤 다시 저장해 주십시오." });
     } else if (s.kind === "table") {
       const long = changed ? longRows(shownRows(s, state.tables[s.key] ?? [])) : [];
-      if (long.length > 0) out.push({ key: s.key, title: s.title, why: `${long.map((i) => `${i + 1}번째 줄`).join("·")}의 칸이 5,000자를 넘습니다. 줄여 주십시오.` });
+      const name = (i: number) => (isFixed(s) ? `${i + 1}번째 줄(${s.rows![i]?.title ?? ""})` : `${i + 1}번째 줄`);
+      if (long.length > 0) out.push({ key: s.key, title: s.title, why: `${long.map(name).join("·")}의 칸이 5,000자를 넘습니다. 줄여 주십시오.` });
     } else if (s.kind !== "choice") {
       const v = valueOf(s, state);
       const n = Array.isArray(v) ? v.reduce((sum, l) => sum + chars(String(l)), 0) : chars(String(v));

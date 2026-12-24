@@ -28,6 +28,7 @@ import {
   problemsOf,
   rowLimit,
   shownRows,
+  tidy,
   touched,
   valuesFrom,
   type EditorState,
@@ -109,15 +110,20 @@ function TableField({
   const limit = rowLimit(section);
   const full = shown.length >= limit;
   const addRef = React.useRef<HTMLButtonElement>(null);
-  const [removed, setRemoved] = React.useState(0);
-  // 줄을 지운 뒤 포커스를 [줄 더하기]로 옮긴다 — 그대로 두면 다음 줄의 [줄 지우기]에 남아 연달아 누를 때 다음 줄이 지워진다
+  const cellId = (i: number, key: string) => `${id}-${i}-${key}`;
+  // 줄을 지운 뒤의 포커스 — 지운 자리에 올라온 줄의 첫 칸(마지막 줄을 지웠으면 그 앞 줄, 남은 줄이 없으면 [줄 더하기]).
+  // 지우기 단추에 남겨 두면 연달아 누를 때 다음 줄이 지워지고, 표 끝의 단추로 보내면 화면이 표 끝으로 튄다
+  const [after, setAfter] = React.useState<{ row: number; turn: number } | null>(null);
   React.useEffect(() => {
-    if (removed > 0) addRef.current?.focus();
-  }, [removed]);
+    if (!after) return;
+    const first = columns[0];
+    const cell = after.row >= 0 && first ? document.getElementById(cellId(after.row, first.key)) : null;
+    (cell ?? addRef.current)?.focus();
+  }, [after]);
   const setCell = (i: number, key: string, text: string) => onChange(shown.map((r, n) => (n === i ? { ...r, [key]: text } : r)));
   const remove = (i: number) => {
     onChange(shown.filter((_, n) => n !== i));
-    setRemoved((n) => n + 1);
+    setAfter((prev) => ({ row: Math.min(i, shown.length - 2), turn: (prev?.turn ?? 0) + 1 }));
   };
   return (
     <fieldset className="space-y-2" aria-describedby={describedBy} data-testid={`report-table-${section.key}`}>
@@ -129,25 +135,25 @@ function TableField({
           <div key={i} role="group" aria-label={`${section.title} ${rowName}`} data-row className="grid grid-cols-1 gap-2 rounded-lg border p-2 sm:grid-cols-2 lg:grid-cols-4">
             <p className="col-span-full text-xs font-medium text-muted-foreground">{rowName}</p>
             {columns.map((c) => {
-              const cellId = `${id}-${i}-${c.key}`;
+              const here = cellId(i, c.key);
               const long = isLongCell(row[c.key] ?? "");
               return (
                 <div key={c.key} className="min-w-0 space-y-1">
-                  <Label htmlFor={cellId} className="text-xs">
+                  <Label htmlFor={here} className="text-xs">
                     {c.title}
                   </Label>
                   <Textarea
-                    id={cellId}
+                    id={here}
                     rows={cellRows(row[c.key] ?? "")}
                     className="min-h-10"
                     maxLength={MAX_CELL_CHARS}
                     value={row[c.key] ?? ""}
                     onChange={(e) => setCell(i, c.key, e.target.value)}
                     aria-invalid={long || undefined}
-                    aria-describedby={long ? `${cellId}-long` : undefined}
+                    aria-describedby={long ? `${here}-long` : undefined}
                   />
                   {long && (
-                    <p id={`${cellId}-long`} className="text-xs text-destructive">
+                    <p id={`${here}-long`} className="text-xs text-destructive">
                       {LONG_CELL_NOTE}
                     </p>
                   )}
@@ -215,13 +221,16 @@ export function ContentEditor({
       else delete next[key];
       return next;
     });
-  /** `onto` 문서(가장 새 내용)의 값 위에 내가 고친 칸만 얹어 그 버전으로 저장한다 */
+  /** `onto` 문서(가장 새 내용)의 값 위에 내가 고친 칸만 얹어 그 버전으로 저장한다. 보내기 전에 화면의 표를 보내는 꼴로
+   *  접는다(빈 줄을 뺀다) — 거절되면 서버가 알리는 줄 번호와 화면의 줄 번호가 같은 줄을 가리킨다 */
   const send = async (onto: () => Promise<ReportDoc> | ReportDoc) => {
+    const now = tidy(sections, shown);
+    setEdited(now);
     setSaving(true);
     setError(null);
     try {
       const target = await onto();
-      const out = await saveValues(target, valuesFrom(sections, shown, loaded, (target.content?.values ?? {}) as Values, cleared));
+      const out = await saveValues(target, valuesFrom(sections, now, loaded, (target.content?.values ?? {}) as Values, cleared));
       stored(out.doc);
       // 고쳐 저장한 칸은 '확인할 칸'에서 빠진다 — 읽은 결과를 다시 묻는다
       void qc.invalidateQueries({ queryKey: reportKeys.upload(doc.id) });
@@ -236,9 +245,11 @@ export function ContentEditor({
   /** 버전 충돌 뒤 — 최신 문서를 다시 읽어 그 위에 내 고침만 얹는다 */
   const saveOnLatest = () => void send(async () => (await getReport(doc.id)).doc);
   const conflict = isApiError(error) && error.status === 409 && !lockedDetail(error);
-  const mine = changedKeys(sections, shown, loaded, cleared).length;
-  // 저장이 거절되면(충돌이 아닌 경우) 어느 칸 때문인지 짚는다 — 고치는 대로 목록에서 빠진다
-  const problems = error && !conflict ? problemsOf(sections, shown, loaded, cleared) : [];
+  const mine = changedKeys(sections, shown, loaded, cleared);
+  const mineTitles = sections.filter((s) => mine.includes(s.key)).map((s) => `'${s.title}'`);
+  // 저장이 거절되면(충돌·잠김이 아닌 경우) 어느 칸 때문인지 짚는다 — 고치는 대로 목록에서 빠진다
+  const refused = !!error && !conflict && !lockedDetail(error);
+  const problems = refused ? problemsOf(sections, shown, loaded, cleared, !!doc.form_id) : [];
   /** 칸 아래 안내 한 줄 — 서식과 맞지 않던 값 > 못 읽은 칸(비어 있는 동안) > 확인할 칸(손대기 전까지) */
   const noteOf = (s: ReportSection): string | null => {
     const changed = touched(s, shown, loaded.state);
@@ -309,11 +320,19 @@ export function ContentEditor({
       )}
       {conflict && (
         <div role="group" aria-label="저장 충돌" className="space-y-2 rounded-lg border border-destructive/40 p-2.5">
-          <p className="text-sm">다른 창에서 먼저 저장해 문서가 바뀌었습니다. 내가 고친 칸 {mine}개만 최신 내용 위에 얹어 다시 저장할 수 있습니다.</p>
+          <p className="text-sm">다른 창에서 먼저 저장해 문서가 바뀌었습니다. 내가 고친 칸 {mine.length}개만 최신 내용 위에 얹어 다시 저장할 수 있습니다.</p>
+          {mineTitles.length > 0 && (
+            <p className="break-words text-xs" data-testid="report-edit-mine">
+              내가 고친 칸: {mineTitles.slice(0, 5).join(" · ")}
+              {mineTitles.length > 5 ? ` 외 ${mineTitles.length - 5}개` : ""}
+            </p>
+          )}
           <Button type="button" size="sm" onClick={saveOnLatest} disabled={saving}>
             최신 내용에 내 고침을 얹어 다시 저장
           </Button>
-          <p className="text-xs text-muted-foreground">다른 창에서 같은 칸을 고쳤다면 내 값으로 바뀝니다. 내가 손대지 않은 칸은 최신 내용 그대로 둡니다.</p>
+          <p className="text-xs text-muted-foreground">
+            다른 창에서 같은 칸을 고쳤다면 내 값으로 바뀝니다(표는 표 전체가 한 칸입니다). 내가 손대지 않은 칸은 최신 내용 그대로 둡니다.
+          </p>
         </div>
       )}
       <div className="flex flex-wrap gap-2">

@@ -17,7 +17,7 @@
 - pytest: `tests/domain/test_report_edit_rules.py` 50, `tests/entrypoints/test_reports_edit_api.py` 11(틀린 선택지·초과 행·모르는 열 422,
   손대지 않은 왕복, 고친 값이 한글 파일에 실림(정리본·가짜 양식), 서식 없는 보고서, 표 칸 상한과 문구, 올린 파일의 긴 표 칸이 다른 저장을
   막지 않음, 홍보문의 중간·완료 고르기, 홍보문 자료 판정 그대로, 발표자료가 표를 싣는 동작, 남의 문서 404·잠긴 문서 409).
-- vitest `editor.test.tsx` 55, e2e `reports-edit.spec.ts` 3(올리기 → 선택·표 고침 → 저장 → 다시 열기 → 내려받기, 390px, 저장 충돌 뒤 얹어 저장).
+- vitest `editor.test.tsx` 60, e2e `reports-edit.spec.ts` 4(올리기 → 선택·표 고침 → 저장 → 다시 열기 → 내려받기, 390px, 저장 충돌 뒤 얹어 저장, 줄을 지워도 화면이 튀지 않음).
 
 ## 남은 것
 - 한/글로 저장한 실물 보고서 파일로 올려 고쳐 본 확인(없음).

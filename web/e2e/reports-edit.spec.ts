@@ -57,11 +57,11 @@ async function newProject(page: Page, title: string): Promise<string> {
 }
 
 /** 앱이 내려 주는 별지 제6호 한글 파일(선택 칸·표가 채워진 것) — 다른 과제에 보고서를 만들고 그 한글 파일을 받는다 */
-async function appMadeReportFile(page: Page): Promise<Buffer> {
+async function appMadeReportFile(page: Page, values: Record<string, unknown> = VALUES): Promise<Buffer> {
   const pid = await newProject(page, "지어낸 한글 파일 만들기용 과제");
   const doc = await page.request.post(`/v1/projects/${pid}/docs`, {
     headers: await csrfHeaders(page),
-    data: { kind: "report", title: "완료 보고서", form_id: "bylaw_annex06", content: { values: VALUES, report_phase: "final" } },
+    data: { kind: "report", title: "완료 보고서", form_id: "bylaw_annex06", content: { values, report_phase: "final" } },
   });
   expect(doc.status()).toBe(201);
   const file = await page.request.get(`/v1/docs/${(await doc.json()).doc.id}/hwpx`);
@@ -127,8 +127,8 @@ test("올린 보고서의 선택 칸·표가 읽힌 값으로 뜨고, 고쳐 저
   await journal.pressSequentially("지어낸 국외 학술지", { delay: 15 });
   await paperRow(editor, 1).getByRole("button", { name: /1번째 줄 지우기/ }).click();
   await expect(paperRow(editor, 1).getByLabel("논문명")).toHaveValue("지어낸 둘째 논문");
-  // 지운 뒤 포커스는 [줄 더하기]에 — 연달아 눌러도 다음 줄이 지워지지 않는다
-  await expect(editor.getByRole("button", { name: "3. 참여연구원 연구논문 실적 줄 더하기" })).toBeFocused();
+  // 지운 뒤 포커스는 지운 자리에 올라온 줄의 첫 칸에 — 연달아 눌러도 다음 줄이 지워지지 않는다
+  await expect(paperRow(editor, 1).getByLabel("종류")).toBeFocused();
   await editor.getByRole("button", { name: "4. 연구성과 홍보 실적 줄 더하기" }).click();
   await editor.getByRole("group", { name: "4. 연구성과 홍보 실적 1번째 줄" }).getByLabel("홍보매체명").pressSequentially("지어낸 소식지", { delay: 15 });
   expect(puts).toBe(0);
@@ -223,7 +223,8 @@ test("다른 창에서 먼저 저장했으면 최신 내용에 내 고침만 얹
   await editor.getByRole("button", { name: "저장" }).click();
   const conflict = editor.getByRole("group", { name: "저장 충돌" });
   await expect(conflict).toContainText("내가 고친 칸 2개만 최신 내용 위에 얹어 다시 저장할 수 있습니다.");
-  await expect(conflict).toContainText("다른 창에서 같은 칸을 고쳤다면 내 값으로 바뀝니다.");
+  await expect(conflict).toContainText("다른 창에서 같은 칸을 고쳤다면 내 값으로 바뀝니다(표는 표 전체가 한 칸입니다).");
+  await expect(conflict).toContainText("내가 고친 칸: '분야' · '3. 참여연구원 연구논문 실적'");
   await expect(paperRow(editor, 2).getByLabel("학술지명")).toHaveValue("지어낸 국외 학술지"); // 고친 것이 남아 있다
   await expectNoRunWord(page);
   await expectNoInternalIds(page);
@@ -234,4 +235,34 @@ test("다른 창에서 먼저 저장했으면 최신 내용에 내 고침만 얹
   expect(saved.content.values.goal).toEqual(["다른 창에서 고친 목표."]); // 다른 창의 고침은 그대로
   expect(saved.content.values.field).toEqual(["management"]); // 내 고침이 얹혔다
   expect(saved.content.values.papers[1].journal).toBe("지어낸 국외 학술지");
+});
+
+test("좁은 화면(390px) — 줄이 많은 표에서 줄을 지워도 화면이 표 끝으로 튀지 않는다", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 390, height: 800 });
+  await loginStaff(page);
+  const papers = Array.from({ length: 6 }, (_, n) => ({ kind: "국내", title: `지어낸 논문 ${n + 1}`, journal: "지어낸 학술지" }));
+  const hwpx = await appMadeReportFile(page, { ...VALUES, papers });
+  const pid = await newProject(page, "지어낸 줄 지우기 시험 과제");
+  const list = await uploadTo(page, pid, hwpx);
+  const editor = editorOf(list);
+  await expect(paperRow(editor, 6).getByLabel("논문명")).toHaveValue("지어낸 논문 6");
+  const remove = paperRow(editor, 2).getByRole("button", { name: /2번째 줄 지우기/ });
+  await remove.scrollIntoViewIfNeeded();
+  const rowHeight = (await paperRow(editor, 2).boundingBox())!.height;
+  const before = await page.evaluate(() => window.scrollY);
+  await remove.click();
+  await expect(paperRow(editor, 6)).toHaveCount(0);
+  await expect(paperRow(editor, 2).getByLabel("논문명")).toHaveValue("지어낸 논문 3"); // 지운 자리에 다음 줄이 올라왔다
+  await expect(paperRow(editor, 2).getByLabel("종류")).toBeFocused();
+  const moved = Math.abs((await page.evaluate(() => window.scrollY)) - before);
+  expect(moved, "줄을 지운 뒤 화면이 움직인 거리").toBeLessThanOrEqual(rowHeight + 40); // 한 줄 높이 안팎 — 표 끝(2,000px 아래)으로 가지 않는다
+  // 이어서 같은 자리의 줄을 또 지워도 같다
+  const again = paperRow(editor, 2).getByRole("button", { name: /2번째 줄 지우기/ });
+  await again.scrollIntoViewIfNeeded();
+  const before2 = await page.evaluate(() => window.scrollY);
+  await again.click();
+  await expect(paperRow(editor, 2).getByLabel("논문명")).toHaveValue("지어낸 논문 4");
+  expect(Math.abs((await page.evaluate(() => window.scrollY)) - before2)).toBeLessThanOrEqual(rowHeight + 40);
+  await noOverflow(page);
 });

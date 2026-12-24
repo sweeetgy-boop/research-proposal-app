@@ -19,6 +19,8 @@ export interface ReportDoc {
   id: string;
   version: number;
   title: string;
+  /** 붙은 서식(앱이 만든 보고서는 늘 별지 제6호) — 서식 없이 붙인 보고서는 없다 */
+  form_id?: string | null;
   content: { report_phase?: ReportPhase; [key: string]: unknown };
   /** 올린 파일을 읽은 적이 있으면 `report_upload` 칸이 있다(내용은 `GET /v1/reports/{id}/upload` 로 본다) */
   meta?: { report_upload?: unknown; [key: string]: unknown };
