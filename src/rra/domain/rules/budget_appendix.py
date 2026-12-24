@@ -123,7 +123,7 @@ def _filled(row: Any) -> bool:
     return any(str(v or "").strip() for v in row.model_dump().values())
 
 
-def _is_none(inp: BudgetInput, key: str) -> bool:
+def is_none(inp: BudgetInput, key: str) -> bool:
     """'해당 없음'으로 센 비목인가 — 넣은 줄이 있으면 줄이 먼저다(계산 규칙과 같다)."""
     name = INPUT_OF[key]
     if name not in inp.none:
@@ -151,7 +151,7 @@ def _amount(result: EstimateResult, key: str) -> str:
     return pb.fmt(line.amount if line is not None else None)
 
 
-def _number(parsed: tuple[Decimal | None, str], text: str) -> str:
+def number_text(parsed: tuple[Decimal | None, str], text: str) -> str:
     """읽은 수는 쉼표를 넣어, 읽지 못한 글은 적은 그대로."""
     value, _ = parsed
     if value is None:
@@ -186,7 +186,7 @@ def _total_table(inp: BudgetInput, result: EstimateResult, settings: BudgetSetti
             continue
         first = len(rows) + 1  # 격자의 0 번 행은 열 제목
         for i, c in enumerate(found):
-            note = UNPAID_LABEL if c.unpaid else NONE_LABEL if _is_none(inp, c.key) else ""
+            note = UNPAID_LABEL if c.unpaid else NONE_LABEL if is_none(inp, c.key) else ""
             group = c.group if i == 0 else ""
             name = "" if c.name == c.group else c.name
             rows.append((group, name, _amount(result, c.key), note))
@@ -237,8 +237,8 @@ def _labor_table(
                 "",  # 성명 — 제안서 단계에서는 적지 않는다
                 text("series", "직렬"),
                 text("rank", "직급"),
-                _number(pb.parse_base(row.base), text("base", "대표호봉(월)")),
-                _number(pb.parse_rate(row.rate), text("rate", "참여율(%)")),
+                number_text(pb.parse_base(row.base), text("base", "대표호봉(월)")),
+                number_text(pb.parse_rate(row.rate), text("rate", "참여율(%)")),
                 pb.fmt(amount),
                 text("note", "비고"),
             ]
@@ -265,8 +265,8 @@ def _equipment_table(
                 text("item", "품명"),
                 text("spec", "규격"),
                 text("unit", "단위"),
-                _number(pb.parse_quantity(row.quantity), text("quantity", "수량")),
-                _number(pb.parse_price(row.price), text("price", "단가")),
+                number_text(pb.parse_quantity(row.quantity), text("quantity", "수량")),
+                number_text(pb.parse_price(row.price), text("price", "단가")),
                 pb.fmt(amount),
                 text("note", "비고"),
             ]
@@ -275,7 +275,7 @@ def _equipment_table(
     return _with_total(EQUIPMENT_COLUMNS, out, total, none=none, amount_at=6)
 
 
-def _entered(value: object, settings: BudgetSettings) -> str:
+def entered_amount(value: object, settings: BudgetSettings) -> str:
     """금액 칸의 글 → "1,234". 계산이 읽지 못한 금액은 빈칸(합계에도 들어가지 않았다)."""
     return pb.fmt(pb.parse_amount(value, settings.max_amount_thousand)[0])
 
@@ -295,7 +295,7 @@ def _activity_table(
             [
                 kind.name,
                 cells.text(row.basis, f"{kind.name} 산출근거"),
-                _entered(row.amount, settings),
+                entered_amount(row.amount, settings),
                 cells.text(row.note, f"{kind.name} 비고"),
             ]
         )
@@ -327,7 +327,7 @@ def _commissioned_table(
         out.append(
             [
                 *(cells.text(getattr(row, attr), f"{where} {label}") for attr, label in labels),
-                _entered(row.total, settings),
+                entered_amount(row.total, settings),
                 cells.text(row.note, f"{where} 비고"),
             ]
         )
@@ -353,7 +353,7 @@ def _indirect_table(
             [
                 cells.text(row.item, f"{where} 내역"),
                 cells.text(row.basis, f"{where} 산출근거"),
-                _entered(row.amount, settings),
+                entered_amount(row.amount, settings),
                 cells.text(row.note, f"{where} 비고"),
             ]
         )
@@ -382,7 +382,7 @@ def _detail_blocks(
         number += 1
         blocks.append(Heading(text=f"({number}) {found[0].group}", level=2))
         for c in found:
-            none = _is_none(inp, c.key)
+            none = is_none(inp, c.key)
             if c.name != c.group:
                 label = f"{c.name}({UNPAID_LABEL})" if c.unpaid else c.name
                 blocks.append(Heading(text=f"⦁ {label}", level=2))
