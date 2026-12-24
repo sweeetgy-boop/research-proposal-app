@@ -200,7 +200,8 @@ forbidden_modules = ["rra.adapters.runs", "rra.adapters.persistence", "rra.adapt
 [[tool.importlinter.contracts]]
 name = "report file reader never calls AI, HTTP or the stores"
 type = "forbidden"
-source_modules = ["rra.adapters.parsing.report_hwpx", "rra.adapters.parsing._report_worker"]
+source_modules = ["rra.adapters.parsing.report_hwpx", "rra.adapters.parsing._report_worker",
+                  "rra.adapters.parsing.proposal_hwpx", "rra.adapters.parsing._gate"]
 forbidden_modules = ["rra.adapters.llm", "rra.adapters.runs", "rra.adapters.persistence",
                      "rra.adapters.photos", "rra.adapters.auth", "rra.adapters.rendering", "httpx"]
 
