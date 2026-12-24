@@ -42,7 +42,7 @@ EDITED = {
         {"kind": "국내", "title": "지어낸 논문", "journal": "지어낸 학술지"},
         {"kind": "국외", "title": "지어낸 둘째 논문", "author": "지어낸 저자"},
     ],  # 한 줄 더함
-    "promotion": [{"kind": "사내", "media": "지어낸 소식지", "content": "지어낸 홍보 글"}],
+    "promotion": [{"kind": "사내", "media": "지어낸 소식지", "content": "지어낸 홍보 글\n둘째 줄"}],
 }
 
 
