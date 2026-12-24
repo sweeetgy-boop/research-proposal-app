@@ -309,3 +309,25 @@ class MemoryDisclosureEvidence:
             else:
                 self.items[doc_id] = evidence
         return dict(self.items)
+
+
+class MemoryDisclosureReset:
+    """DisclosureResetPort 가짜 — 메모리(처음 상태로 되돌린 기록, ADR 0112)."""
+
+    def __init__(self) -> None:
+        self.items: dict[str, str] = {}
+        self.broken = False
+
+    def load(self) -> dict[str, str]:
+        return dict(self.items)
+
+    def check(self) -> None:
+        return None
+
+    def put(self, changes) -> dict[str, str]:
+        for doc_id, day in changes.items():
+            if day is None:
+                self.items.pop(doc_id, None)
+            else:
+                self.items[doc_id] = day
+        return dict(self.items)

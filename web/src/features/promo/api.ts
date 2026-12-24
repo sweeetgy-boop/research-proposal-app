@@ -173,6 +173,10 @@ export interface DisclosureRow {
   /** 상태 한 줄("알리오에서 공개 확인" 등 — 서버가 정한 문구) */
   note: string | null;
   alio: DisclosureAlio | null;
+  /** 처음 상태로 되돌린 적 있음(ADR 0112) — 알리오 자료로 채울 때 골라야 채워진다 */
+  reset?: boolean;
+  /** 되돌린 날짜 */
+  reset_at?: string | null;
 }
 /** 목록 요약 — count·on_count·hidden_count 는 처음 뜻 그대로, 나머지는 알리오 자료로 채운 결과(ADR 0107) */
 export interface DisclosureSummary {
@@ -181,6 +185,8 @@ export interface DisclosureSummary {
   hidden_count: number;
   auto_on_count: number;
   alio_closed_count: number;
+  /** 처음 상태로 되돌린 적 있는(채울 때 골라야 하는) 요약문 수 */
+  reset_count?: number;
   /** 공개 여부를 읽은(맞출 수 있는) 알리오 항목 수 */
   alio_items: number;
   /** 앱에 들어온 알리오 항목 수 */
@@ -202,8 +208,12 @@ export interface DisclosureBulk extends DisclosureList {
 export interface DisclosureFillLine {
   /** 고른 줄을 다시 보낼 때만 쓴다(화면에 그리지 않는다) */
   ref: { doc_id: string };
-  /** 공시 연도 기준으로 맞아 골라야 채워지는 줄 — 체크를 끈 채로 보인다 */
+  /** 골라야 채워지는 줄(공시 연도 기준·처음 상태로 되돌린 적 있음) — 체크를 끈 채로 보인다 */
   needs_pick: boolean;
+  /** 처음 상태로 되돌린 적이 있어서 골라야 하는 줄(그 줄에만 온다) */
+  was_reset?: boolean;
+  /** 그 줄의 안내(서버 문구) */
+  pick_note?: string | null;
   title: string;
   year: number | null;
   department: string;
@@ -231,9 +241,15 @@ export interface DisclosureFill extends DisclosureSummary {
     turned_off: number;
     admin_conflict: number;
     kept_off: number;
-    /** 공시 연도 기준으로 맞아 골라야 채워지는 수 */
+    /** 골라야 채워지는 수(공시 연도 기준 + 처음 상태로 되돌린 적 있음) */
     awaiting_pick: number;
   };
+  /** `fill.awaiting_pick` 가운데 처음 상태로 되돌린 적이 있어서(또는 되돌린 기록을 읽지 못해서) 골라야 하는 수 */
+  awaiting_reset_pick?: number;
+  /** 되돌린 기록을 읽지 못한다 — 처음 상태인 요약문을 모두 골라야 채운다 */
+  reset_lost?: boolean;
+  /** 그때의 안내(서버 문구) */
+  reset_lost_notice?: string | null;
   preview: { open: DisclosureFillLine[]; closed: DisclosureFillLine[]; ambiguous: DisclosureAmbiguousLine[]; truncated: boolean };
   notice: string;
 }
@@ -264,6 +280,10 @@ export const setDisclosure = (docId: string, on: boolean) =>
 export const setDisclosureMany = (docIds: string[], on: boolean) =>
   request<DisclosureBulk>(`${V}/promo/admin/disclosure`, { method: "POST", body: { doc_ids: docIds, on } });
 /** 알리오 자료로 채우기 — apply=false 미리보기, true 채움(AI·외부 호출 없음). 공시 연도 기준으로 맞춘 줄은 docIds 로 고른 것만 채운다 */
+/** 처음 상태로 되돌리기(ADR 0112) — 어느 상태에서든(잠긴 것·관리자가 끈 것·켜진 것). 켜지는 것은 없다 */
+export const resetDisclosure = (docIds: string[]) =>
+  request<DisclosureBulk>(`${V}/promo/admin/disclosure/reset`, { method: "POST", body: { doc_ids: docIds } });
+/** 알리오 자료로 채우기 — 공시 연도 기준으로 맞춘 줄과 처음 상태로 되돌린 적 있는 줄은 doc_ids 로 고른 것만 */
 export const fillDisclosure = (apply: boolean, docIds?: string[]) =>
   request<DisclosureFill>(`${V}/promo/admin/disclosure/fill`, { method: "POST", body: docIds ? { apply, doc_ids: docIds } : { apply } });
 export const getPromo = (id: string) => request<{ promo: Promo }>(`${V}/promo/${enc(id)}`);

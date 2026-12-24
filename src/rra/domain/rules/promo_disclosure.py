@@ -20,6 +20,16 @@
 채우기(`plan_fill`)는 지금 확실히 맞는 것만 반영한다 — 맞는 자료가 없어졌다고 전에 채운 것을
 되돌리지 않는다(공시 목록 파일을 바꿔 넣어도 전에 확인한 것이 꺼지지 않게). 지금 자료가 반대라고
 확실히 말할 때만 바꾼다. 관리자가 손으로 켜거나 끈 것은 건드리지 않는다. 다시 돌려도 결과가 같다.
+
+처음 상태로 되돌리기 (ADR 0112) — 관리자가 요약문을 켬 목록과 근거 기록에서 지워 처음 상태(기본
+제외·출처 없음·잠금 없음)로 돌린다(`reset_step`). 어느 상태에서든 된다. 되돌린 요약문은 알리오
+항목과 여전히 맞으므로, 되돌린 기록(doc_id → 날짜, 새 파일)이 있고 **지금도 처음 상태**인 요약문
+(`reset_since`)은 채우기가 **관리자가 고른 것만** 채운다(공시 연도 기준 줄과 같은 취급 — 연구기간
+끝 연도로 맞아도). 고른 채움이 반영되거나 관리자가 손으로 **켜면** 그 기록은 지운다. 되돌린 요약문을
+손으로 **끄는 것은 아무것도 바꾸지 않는다**(이미 꺼져 있다 — 근거 기록을 쓰지 않고 되돌린 기록도
+그대로다. '관리자가 끔'으로 남기면 알리오 비공개로 맞을 때 채우기가 고르지 않아도 다시 잠근다).
+되돌린다고 켜지는 것은 아니다 — 잠금이 풀려도 기본 제외 그대로다. 되돌린 기록을 읽지 못하는 동안
+(`reset_lost`)에는 지금 처음 상태인 요약문을 모두 골라야 채운다(닫힌 쪽으로 실패).
 """
 
 from __future__ import annotations
@@ -54,6 +64,9 @@ NOTE_ALIO_CLOSED = "알리오에서 비공개 확인(켤 수 없음)"
 NOTE_ADMIN_ON = "관리자가 켬"
 NOTE_ADMIN_OFF = "관리자가 끔"
 NOTE_ADMIN_OFF_ALIO = "관리자가 끔(알리오에서는 공개)"
+NOTE_RESET = "되돌린 적 있음({day}) — 알리오 자료로 채울 때 골라야 채웁니다"
+PICK_RESET = "되돌린 적 있음 — 골라야 채웁니다"
+PICK_RESET_LOST = "되돌린 기록을 읽지 못함 — 골라야 채웁니다"
 KIND_LABELS: dict[str, str] = {"summary": "알리오 요약 자료", "catalog": "알리오 공시 목록"}
 STATUS_LABELS: dict[str, str] = {"open": "공개", "closed": "비공개"}
 REASON_LABELS: dict[str, str] = {
@@ -370,17 +383,35 @@ def held_off(since: str | None, evidence: DisclosureEvidence | None) -> bool:
     return since is None and evidence is not None and not is_locked(evidence)
 
 
+def is_initial(since: str | None, evidence: DisclosureEvidence | None) -> bool:
+    """처음 상태 — 켬 목록에도 근거 기록에도 없다(기본 제외·출처 없음·잠금 없음)."""
+    return since is None and evidence is None
+
+
+def reset_since(
+    since: str | None, evidence: DisclosureEvidence | None, mark: str | None
+) -> str | None:
+    """'되돌린 적 있음'의 날짜(없으면 None) — 되돌린 기록이 있고 **지금도 처음 상태**일 때만.
+    그 뒤에 켬 목록이나 근거 기록이 생겼으면(손으로 켜거나 끔·골라 채움·되돌린 옛 코드가 채움)
+    기록이 남아 있어도 세지 않는다 — 지금 상태가 이긴다."""
+    return mark if mark and is_initial(since, evidence) else None
+
+
 @dataclass(frozen=True)
 class RowState:
     on: bool
     source: str | None  # alio | admin | None
     locked: bool
     note: str | None
+    reset_at: str | None = None  # 처음 상태로 되돌린 날짜(되돌린 적 있음 — 채우기는 골라야 채운다)
 
 
-def row_state(since: str | None, evidence: DisclosureEvidence | None) -> RowState:
+def row_state(
+    since: str | None, evidence: DisclosureEvidence | None, mark: str | None = None
+) -> RowState:
     """목록 한 줄의 상태 — 켬 목록(`disclosure_ok.json`)과 근거 기록을 함께 본다. 잠금이 이긴다.
-    근거 없이 켜져 있는 것(이 기능 전에 켠 것·직전 버전에서 켠 것)은 관리자가 켠 것이다."""
+    근거 없이 켜져 있는 것(이 기능 전에 켠 것·직전 버전에서 켠 것)은 관리자가 켠 것이다. `mark` =
+    되돌린 기록의 날짜 — 지금도 처음 상태일 때만 '되돌린 적 있음'으로 보인다(`reset_since`)."""
     if is_locked(evidence):
         return RowState(False, "alio", True, NOTE_ALIO_CLOSED)
     if since is not None:
@@ -390,16 +421,22 @@ def row_state(since: str | None, evidence: DisclosureEvidence | None) -> RowStat
     if evidence is not None:  # held_off
         note = NOTE_ADMIN_OFF_ALIO if evidence_alio_status(evidence) == "open" else NOTE_ADMIN_OFF
         return RowState(False, "admin", False, note)
+    if day := reset_since(since, evidence, mark):
+        return RowState(False, None, False, NOTE_RESET.format(day=day), day)
     return RowState(False, None, False, None)
 
 
 def manual_evidence(
-    on: bool, since: str | None, evidence: DisclosureEvidence | None, day: str
+    on: bool,
+    since: str | None,
+    evidence: DisclosureEvidence | None,
+    day: str,
 ) -> DisclosureEvidence | None:
     """관리자가 손으로 켜거나 끈 뒤의 근거 기록(None = 기록 없음 — 한 번도 켜진 적 없는 것).
     잠긴 것을 켜려는지는 부르는 쪽이 먼저 본다(`is_locked`) — 잠금 기록은 여기서 바뀌지 않는다.
     끈 것은 '관리자가 끔'으로 남는다(알리오로 켠 것이든 손으로 켠 것이든) — 자동 채우기가 다시
-    켜지 않는다. 알리오로 켠 것을 끄면 그 알리오 항목도 함께 남는다."""
+    켜지 않는다. 알리오로 켠 것을 끄면 그 알리오 항목도 함께 남는다. 처음 상태(켜진 적 없음 —
+    되돌린 적 있는 것 포함)를 끄면 기록을 남기지 않는다."""
     if is_locked(evidence):
         return evidence
     alio_open = evidence is not None and evidence.source == "alio" and evidence.status == "open"
@@ -413,6 +450,36 @@ def manual_evidence(
         return None  # 켜진 적이 없다
     alio = evidence.alio if evidence is not None and alio_open else None
     return DisclosureEvidence(source="admin", status="closed", alio=alio, at=day)
+
+
+def manual_clears_reset(on: bool, mark: str | None) -> bool:
+    """관리자가 손으로 **켠** 요약문의 되돌린 기록은 지운다 — 손으로 정한 것이 이긴다(그 뒤로는
+    '관리자가 켠 것은 그대로' 규칙이 지킨다). **끄는 것은 지우지 않는다**: 되돌린 요약문은 이미 꺼져
+    있어 바뀌는 것이 없고, 기록을 지우면 다음 채우기가 고르지 않아도 다시 켜거나 잠근다('관리자가
+    끔' 기록을 남겨도 알리오 비공개로 맞으면 채우기가 잠근다 — ADR 0107 의 동작)."""
+    return on and mark is not None
+
+
+# ── 처음 상태로 되돌리기 (ADR 0112) ─────────────────────────
+@dataclass(frozen=True)
+class ResetStep:
+    """요약문 한 건을 처음 상태로 되돌릴 때 할 일. `changed` 가 거짓이면 이미 처음 상태다."""
+
+    changed: bool
+    drop_on: bool  # 켬 목록에서 지운다
+    drop_evidence: bool  # 근거 기록에서 지운다
+    mark: str | None  # 남길 되돌린 기록의 날짜(None = 기록 없음 그대로)
+
+
+def reset_step(
+    since: str | None, evidence: DisclosureEvidence | None, mark: str | None, day: str
+) -> ResetStep:
+    """처음 상태로 되돌리기 — 어느 상태에서든(켜짐·알리오로 켬·관리자가 끔·잠김) 켬 목록과 근거
+    기록에서 지우고 되돌린 기록(오늘 날짜)을 남긴다. 이미 처음 상태면 아무것도 바꾸지 않는다(되돌린
+    기록도 있던 그대로 — 손대지 않은 요약문에 '되돌린 적 있음'을 새로 달지 않는다)."""
+    if is_initial(since, evidence):
+        return ResetStep(False, False, False, mark)
+    return ResetStep(True, since is not None, evidence is not None, day)
 
 
 # ── 채우기 계획 ────────────────────────────────────────────
@@ -431,8 +498,15 @@ class FillPlan:
     new_locks: tuple[str, ...] = ()  # 새로 비공개로 잠그는 것
     admin_conflict: tuple[str, ...] = ()  # 관리자가 켰는데 알리오에서는 비공개 — 건드리지 않는다
     kept_off: tuple[str, ...] = ()  # 손으로 끈 것인데 알리오에서는 공개 — 건드리지 않는다
-    # 공시 연도 기준으로 맞아 관리자가 골라야 반영되는 것(고르지 않아 이번에는 반영하지 않는다)
+    # 관리자가 골라야 반영되는 것(고르지 않아 이번에는 반영하지 않는다) — 공시 연도 기준으로 맞은
+    # 것과 처음 상태로 되돌린 적 있는 것
     pending: tuple[str, ...] = ()
+    # `pending` 가운데 되돌린 적이 있어서 골라야 하는 것(연구기간 끝 연도로 맞았어도)
+    reset_pending: tuple[str, ...] = ()
+    # 되돌린 적 있는 것을 관리자가 골라 이번에 반영한다 — 그 되돌린 기록을 지운다
+    reset_done: tuple[str, ...] = ()
+    # 되돌린 기록을 읽지 못했다 — 지금 처음 상태인 요약문을 모두 골라야 채우는 줄로 다뤘다
+    reset_lost: bool = False
 
     @property
     def changes(self) -> bool:
@@ -457,13 +531,24 @@ def plan_fill(
     evidence: Mapping[str, DisclosureEvidence],
     day: str,
     chosen: Collection[str] = frozenset(),
+    reset: Collection[str] = frozenset(),
+    *,
+    reset_lost: bool = False,
 ) -> FillPlan:
     """원문공개 칸이 없는 요약문(`targets`)에 지금 맞춘 결과를 반영하는 계획. 멱등 — 계획을 반영한
     상태로 다시 부르면 바꿀 것이 없다. 손으로 켜거나 끈 것은 건드리지 않는다.
 
     **연구기간 끝 연도로 맞춘 것만 그냥 반영한다.** 공시 연도 기준으로 맞춘 것(`by_published`)은
     관리자가 고른 것(`chosen`)만 반영하고, 고르지 않은 것은 `pending` 에 둔다(켜지도 잠그지도
-    않는다)."""
+    않는다).
+
+    `reset` = 되돌린 기록이 있는 요약문(ADR 0112). 그 가운데 지금도 처음 상태인 것(`reset_since`)은
+    연구기간 끝 연도로 맞아도 **고른 것만** 반영한다 — 고르지 않으면 `pending`·`reset_pending`,
+    골라서 반영하면 `reset_done`(부르는 쪽이 그 되돌린 기록을 지운다).
+
+    `reset_lost` = 되돌린 기록을 읽지 못했다(파일이 깨져 옮겼고 아직 새로 써지지 않았다). 어느
+    요약문을 되돌렸는지 모르므로 **지금 처음 상태인 요약문을 모두** 되돌린 적 있는 것처럼 다룬다 —
+    고르지 않은 채우기가 되돌렸던 것을 다시 켜거나 잠그지 않게(닫힌 쪽으로 실패)."""
     turn_on: list[str] = []
     turn_off: list[str] = []
     changed: dict[str, DisclosureEvidence] = {}
@@ -476,6 +561,8 @@ def plan_fill(
         "admin_conflict",
         "kept_off",
         "pending",
+        "reset_pending",
+        "reset_done",
     )
     groups: dict[str, list[str]] = {k: [] for k in names}
     for doc_id in targets:
@@ -487,7 +574,9 @@ def plan_fill(
             and match.item is not None
             and match.result in ("matched_open", "matched_closed")
         )
-        allowed = matched and (not by_published(match) or doc_id in chosen)
+        # 되돌린 적 있음 — 되돌린 기록이 있고 지금도 처음 상태(`reset_since` 와 같은 뜻)
+        held = (doc_id in reset or reset_lost) and not is_on and now is None
+        allowed = matched and ((not by_published(match) and not held) or doc_id in chosen)
         opening = allowed and match is not None and match.result == "matched_open"
         if is_on and is_locked(now) and not opening:
             turn_off.append(doc_id)  # 잠긴 것이 켬 목록에 남아 있다(옛 버전에서 손으로 켬)
@@ -525,13 +614,18 @@ def plan_fill(
                 record, lock = wanted, True
                 switch = False if is_on else None  # 알리오로 켰던 것이 비공개로 바뀌었다
         if not allowed:
-            # 공시 연도 기준 — 고르지 않았으면 반영하지 않는다(상태가 바뀔 것만 '고를 것'으로 센다)
+            # 공시 연도 기준·되돌린 적 있음 — 고르지 않았으면 반영하지 않는다(상태가 바뀔 것만
+            # '고를 것'으로 센다)
             moves = record is not None and (
                 now is None or (now.source, now.status) != (record.source, record.status)
             )
             if switch is not None or moves:
                 groups["pending"].append(doc_id)
+                if held:
+                    groups["reset_pending"].append(doc_id)
             continue
+        if held and (record is not None or switch is not None):
+            groups["reset_done"].append(doc_id)  # 골라서 채웠다 — 되돌린 기록을 지운다
         if record is not None:
             changed[doc_id] = record
         if switch is True:
@@ -544,6 +638,7 @@ def plan_fill(
         turn_on=tuple(turn_on),
         turn_off=tuple(dict.fromkeys(turn_off)),
         evidence=changed,
+        reset_lost=reset_lost,
         **{k: tuple(v) for k, v in groups.items()},
     )
 
@@ -671,8 +766,15 @@ def fill_notice(plan: FillPlan, *, applied: bool) -> str:
             else "새로 채울 요약문이 없습니다."
         )
     tail = []
-    if plan.pending:
-        tail.append(f"공시 연도 기준이라 골라야 채우는 것 {len(plan.pending)}건")
+    by_year = len(plan.pending) - len(plan.reset_pending)
+    if by_year > 0:
+        tail.append(f"공시 연도 기준이라 골라야 채우는 것 {by_year}건")
+    if plan.reset_pending and plan.reset_lost:
+        tail.append(
+            f"처음 상태로 되돌린 기록을 읽지 못해 모두 골라야 채우는 것 {len(plan.reset_pending)}건"
+        )
+    elif plan.reset_pending:
+        tail.append(f"처음 상태로 되돌린 적이 있어 골라야 채우는 것 {len(plan.reset_pending)}건")
     if plan.ambiguous:
         tail.append(f"후보가 여럿이라 맞추지 않은 것 {len(plan.ambiguous)}건")
     if plan.admin_conflict:
@@ -691,6 +793,30 @@ def bulk_notice(on: bool, changed: int, same: int, skipped: Mapping[str, int]) -
     if same:
         parts.append(f"이미 그 상태인 것 {same}건.")
     skips = [f"{SKIP_LABELS[k]} {n}건" for k, n in skipped.items() if n and k in SKIP_LABELS]
+    if skips:
+        parts.append("건너뛴 것 — " + ", ".join(skips) + ".")
+    return " ".join(parts)
+
+
+RESET_SKIP_LABELS: dict[str, str] = {
+    "not_unknown": SKIP_LABELS["not_unknown"],
+    "missing": SKIP_LABELS["missing"],
+}
+
+
+def reset_notice(changed: int, same: int, skipped: Mapping[str, int]) -> str:
+    """처음 상태로 되돌리기 결과 한 줄 — 건수만. 건너뛴 것은 사유별 건수."""
+    parts = [
+        f"{changed}건을 처음 상태(기본 제외)로 되돌렸습니다. 알리오 자료로 채울 때는 다시 골라야 "
+        "채워집니다."
+        if changed
+        else "처음 상태로 되돌린 요약문이 없습니다."
+    ]
+    if same:
+        parts.append(f"이미 처음 상태인 것 {same}건.")
+    skips = [
+        f"{RESET_SKIP_LABELS[k]} {n}건" for k, n in skipped.items() if n and k in RESET_SKIP_LABELS
+    ]
     if skips:
         parts.append("건너뛴 것 — " + ", ".join(skips) + ".")
     return " ".join(parts)

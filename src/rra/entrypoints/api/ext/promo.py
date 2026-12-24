@@ -13,8 +13,11 @@
 - POST /v1/promo/admin/disclosure      관리자 — 켜고 끄기 `{doc_id, on}` 또는 여러 건
                                        `{doc_ids: […], on}`(500건까지, 켤 수 없는 것은 건너뜀)
 - POST /v1/promo/admin/disclosure/fill 관리자 — 알리오 자료로 채우기 `{apply, doc_ids?}`(apply
-                                       false = 미리보기. 공시 연도 기준으로 맞춘 것은 doc_ids 로
-                                       고른 것만 채운다)
+                                       false = 미리보기. 공시 연도 기준으로 맞춘 것과 처음 상태로
+                                       되돌린 적 있는 것은 doc_ids 로 고른 것만 채운다)
+- POST /v1/promo/admin/disclosure/reset 관리자 — 처음 상태로 되돌리기 `{doc_ids: […]}`(1~500건,
+                                       어느 상태에서든 — 잠긴 것·관리자가 끈 것도. 켜지는 것은
+                                       없다, ADR 0112)
 - POST /v1/promo/ai/draft              새 초안 `{stage?, source_ref?, source_docs?, kinds,
 project_id?}`
                                        (stage 기본 final — 옛 요청 `{source_ref, kinds}` 그대로
@@ -138,6 +141,15 @@ class PromoDisclosureFillIn(_In):
     apply: StrictBool = False
     doc_ids: list[Annotated[str, Field(max_length=200)]] | None = Field(
         default=None, max_length=disclosure.MAX_BULK
+    )
+
+
+class PromoDisclosureResetIn(_In):
+    """관리자 — 요약문을 처음 상태(기본 제외·출처 없음·잠금 없음)로 되돌린다(ADR 0112). 어느
+    상태에서든 된다. 되돌린 요약문은 알리오 자료로 채울 때 `doc_ids` 로 골라야 채워진다."""
+
+    doc_ids: list[Annotated[str, Field(max_length=200)]] = Field(
+        min_length=1, max_length=disclosure.MAX_BULK
     )
 
 
@@ -302,15 +314,37 @@ BROKEN_EVIDENCE_WRITE = (
 )
 
 
+# 전에 되돌렸던 요약문은 이미 처음 상태라 [처음 상태로]가 없고(보내도 "이미 처음 상태") 표시가 다시
+# 달리지 않는다 — 화면에서 할 수 있는 일만 적는다(ADR 0112 한계와 같은 말)
+BROKEN_RESET = (
+    "처음 상태로 되돌린 기록 파일이 깨져 옆으로 옮겼습니다 — '되돌린 적 있음' 표시가 지워졌고, "
+    "그동안 [알리오 자료로 채우기]는 처음 상태인 요약문을 모두 골라야 채웁니다. 처음 상태가 아닌 "
+    "요약문 하나를 처음 상태로 되돌리면 새 기록이 만들어지고 이 안내가 사라집니다. 그 뒤에는 "
+    "고르지 않은 채우기가 전에 되돌렸던 요약문을 다시 켜거나 잠글 수 있으니 채우기 미리보기에서 "
+    "확인하고, 표시를 다시 달려면 그 요약문을 한 번 켰다가 되돌려 주십시오."
+)
+RESET_LOST = (
+    "처음 상태로 되돌린 기록을 읽지 못해, 처음 상태인 요약문은 모두 골라야 채웁니다. 다시 채울 "
+    "요약문만 골라 주십시오."
+)
+BROKEN_RESET_WRITE = (
+    "처음 상태로 되돌린 기록 파일이 깨져 옆으로 옮겼습니다. 이번 변경은 하지 않았습니다 — '되돌린 "
+    "적 있음' 표시가 지워졌으니 목록을 확인한 뒤 다시 눌러 주십시오."
+)
+
+
 def broken_problem(exc: DisclosureStoreBroken) -> HTTPException:
     """깨진 저장 파일 — 어느 파일인지에 따라 안내만 다르다(파일 이름은 내보내지 않는다)."""
+    if "reset" in str(exc):
+        return HTTPException(409, BROKEN_RESET_WRITE)
     evidence = "evidence" in str(exc)
     return HTTPException(409, BROKEN_EVIDENCE_WRITE if evidence else BROKEN_STORE)
 
 
 def disclosure_row(ctx: Any, row: Any) -> dict[str, Any]:
     """관리자 목록 한 줄 — 제목·연도·부서·켬/끔(켠 날짜)·출처(alio|admin)·잠금·알리오 항목(종류·
-    공시 번호·연도·공개 여부 — 문서 번호는 없다). `ref` 는 다시 보낼 때만."""
+    공시 번호·연도·공개 여부 — 문서 번호는 없다)·되돌린 적 있음(`reset`·`reset_at`, ADR 0112).
+    `ref` 는 다시 보낼 때만."""
     base = rules.source_row(row.doc)
     state = row.state
     alio = row.evidence.alio if row.evidence is not None else None
@@ -325,6 +359,9 @@ def disclosure_row(ctx: Any, row: Any) -> dict[str, Any]:
             "source": state.source,
             "locked": state.locked,
             "note": state.note,
+            # 처음 상태로 되돌린 적 있음 — 알리오 자료로 채울 때 골라야 채워진다
+            "reset": state.reset_at is not None,
+            "reset_at": state.reset_at,
             "alio": disclosure.alio_view(
                 alio,
                 disclosure.evidence_alio_status(row.evidence),
@@ -337,17 +374,20 @@ def disclosure_row(ctx: Any, row: Any) -> dict[str, Any]:
 
 def disclosure_summary(listing: Any) -> dict[str, Any]:
     """목록 요약 — `count`·`on_count`·`hidden_count`(뜻은 처음 그대로) + 알리오로 켠 수·알리오
-    비공개로 잠긴 수·맞출 상대(공개 여부를 읽은 알리오 항목) 수."""
+    비공개로 잠긴 수·맞출 상대(공개 여부를 읽은 알리오 항목) 수·되돌린 적 있는 수."""
     if listing.broken:
         broken = BROKEN_STORE
+    elif listing.evidence_broken:
+        broken = BROKEN_EVIDENCE
     else:
-        broken = BROKEN_EVIDENCE if listing.evidence_broken else None
+        broken = BROKEN_RESET if listing.reset_broken else None
     return {
         "count": listing.count,
         "on_count": listing.on_count,
         "hidden_count": listing.hidden_count,
         "auto_on_count": listing.auto_on_count,
         "alio_closed_count": listing.alio_closed_count,
+        "reset_count": listing.reset_count,
         "alio_items": listing.alio_items,
         "alio_seen": listing.alio_seen,
         "alio_notice": disclosure.alio_notice(
@@ -370,14 +410,23 @@ def fill_view(ctx: Any, result: Any) -> dict[str, Any]:
             **extra,
         }
 
+    def reset_pick(doc_id: str) -> dict[str, Any]:
+        """되돌린 적이 있어서(또는 되돌린 기록을 읽지 못해서) 골라야 하는 줄에만 싣는 칸."""
+        if doc_id not in plan.reset_pending:
+            return {}
+        if plan.reset_lost:  # 되돌렸는지 알 수 없다 — '되돌린 적 있음'이라고 하지 않는다
+            return {"pick_note": disclosure.PICK_RESET_LOST}
+        return {"was_reset": True, "pick_note": disclosure.PICK_RESET}
+
     def matched(doc_id: str, action: str) -> dict[str, Any]:
         item = result.matches[doc_id].item
         return line(
             doc_id,
             ref={"doc_id": doc_id},  # 고른 것을 다시 보낼 때만(화면에 그리지 않는다)
             action=action,
-            # 공시 연도 기준으로 맞아 골라야 채워지는 줄 — 화면은 체크를 끈 채로 보인다
+            # 골라야 채워지는 줄(공시 연도 기준·되돌린 적 있음) — 화면은 체크를 끈 채로 보인다
             needs_pick=doc_id in plan.pending,
+            **reset_pick(doc_id),
             alio=disclosure.alio_view(
                 disclosure.ref_of(item),
                 item.status,
@@ -407,6 +456,11 @@ def fill_view(ctx: Any, result: Any) -> dict[str, Any]:
         {
             "applied": result.applied,
             "fill": disclosure.fill_counts(plan),
+            # `fill.awaiting_pick` 가운데 처음 상태로 되돌린 적이 있어서 골라야 하는 수
+            "awaiting_reset_pick": len(plan.reset_pending),
+            # 되돌린 기록을 읽지 못해 처음 상태인 요약문을 모두 골라야 채운다(안내 문구와 함께)
+            "reset_lost": plan.reset_lost,
+            "reset_lost_notice": RESET_LOST if plan.reset_lost else None,
             "preview": preview,
             "notice": disclosure.fill_notice(plan, applied=result.applied),
             **disclosure_summary(result.listing),
@@ -543,6 +597,30 @@ def register(app, ctx) -> None:
         except DisclosureStoreBroken as exc:
             raise broken_problem(exc) from None
         return fill_view(ctx, result)
+
+    @app.post(f"{base}/admin/disclosure/reset")
+    async def admin_reset_disclosure(
+        request: Request, body: PromoDisclosureResetIn
+    ) -> dict[str, Any]:
+        """관리자 — 고른 요약문을 처음 상태(기본 제외)로 되돌린다. 어느 상태에서든 된다(잠긴 것·
+        관리자가 끈 것·켜진 것). 켜지는 것은 없다. 이 목록의 요약문이 아닌 번호는 건너뛰고 사유별
+        건수를 돌려준다. AI·외부 호출 없음."""
+        ctx.require_admin(request)
+        try:
+            result = await desk().reset_many(body.doc_ids)
+        except DisclosureStoreBroken as exc:
+            raise broken_problem(exc) from None
+        return ctx.clean_data(
+            {
+                "changed": len(result.changed),
+                "same": result.same,
+                "skipped": dict(result.skipped),
+                "skipped_count": sum(result.skipped.values()),
+                "notice": disclosure.reset_notice(len(result.changed), result.same, result.skipped),
+                "rows": [disclosure_row(ctx, row) for row in result.listing.rows],
+                **disclosure_summary(result.listing),
+            }
+        )
 
     @app.get(f"{base}/stages")
     async def promo_stages(request: Request, project_id: str = "") -> dict[str, Any]:
