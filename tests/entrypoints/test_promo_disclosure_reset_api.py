@@ -403,7 +403,21 @@ async def test_while_the_reset_record_is_lost_every_initial_row_needs_a_pick(app
         listing = await _list(a)  # 읽기가 깨진 파일을 옮긴다
         assert listing["broken_notice"].startswith("처음 상태로 되돌린 기록 파일이 깨져")
         assert "모두 골라야" in listing["broken_notice"]
-        assert "되돌리면 새 기록이 만들어지고 이 안내가 사라집니다" in listing["broken_notice"]
+        notice = listing["broken_notice"]
+        assert notice == (
+            "처음 상태로 되돌린 기록 파일이 깨져 옆으로 옮겼습니다 — '되돌린 적 있음' 표시가 "
+            "지워졌고, 그동안 [알리오 자료로 채우기]는 처음 상태인 요약문을 모두 골라야 채웁니다. "
+            "처음 상태가 아닌 요약문 하나를 처음 상태로 되돌리면 새 기록이 만들어지고 이 안내가 "
+            "사라집니다. 그 뒤에는 고르지 않은 채우기가 전에 되돌렸던 요약문을 다시 켜거나 잠글 수 "
+            "있으니 채우기 미리보기에서 확인하고, 표시를 다시 달려면 그 요약문을 한 번 켰다가 "
+            "되돌려 주십시오."
+        )
+        # 화면에서 할 수 없는 일을 시키지 않는다 — 전에 되돌렸던 요약문은 이미 처음 상태라 다시
+        # 되돌려도 "이미 처음 상태"로 세고 표시가 달리지 않는다(안내도 그대로 남는다)
+        assert "다시 되돌려 두십시오" not in notice and ".json" not in notice
+        same = (await a.post(RESET, json={"doc_ids": ["alio:own-1"]}, headers=AUTH)).json()
+        assert (same["changed"], same["same"], same["reset_count"]) == (0, 1, 0)
+        assert same["broken_notice"] == notice
 
         desk.reset_marks = FileDisclosureReset(folder)  # API 재시작
         listing = await _list(a)
