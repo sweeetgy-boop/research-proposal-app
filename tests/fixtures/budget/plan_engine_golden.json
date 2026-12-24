@@ -1,0 +1,1973 @@
+{
+ "note": "직전 코드(26ff4290 의 domain/rules/plan_budget)가 낸 연구계획서 연구개발비 결과 — 엔진을 넓힌 뒤에도 한 글자도 바뀌지 않아야 한다(ADR 0115). 지어낸 숫자.",
+ "cases": [
+  {
+   "name": "빈 입력",
+   "input": {},
+   "kwargs": {},
+   "result": {
+    "months": null,
+    "months_source": "none",
+    "internal_amounts": [],
+    "lines": [
+     {
+      "key": "labor_internal",
+      "title": "내부인건비",
+      "amount": null,
+      "missing": [
+       "내부인건비를 넣거나 '해당 없음'을 고르십시오"
+      ]
+     },
+     {
+      "key": "labor_external",
+      "title": "외부인건비",
+      "amount": null,
+      "missing": [
+       "외부인건비을(를) 넣거나 '해당 없음'을 고르십시오"
+      ]
+     },
+     {
+      "key": "labor_subtotal",
+      "title": "인건비 소계",
+      "amount": null,
+      "missing": [
+       "내부인건비·외부인건비를 모두 알아야 합니다"
+      ]
+     },
+     {
+      "key": "direct_equipment",
+      "title": "연구시설·장비·재료비",
+      "amount": null,
+      "missing": [
+       "연구시설·장비·재료비을(를) 넣거나 '해당 없음'을 고르십시오"
+      ]
+     },
+     {
+      "key": "direct_activity",
+      "title": "연구활동비",
+      "amount": null,
+      "missing": [
+       "연구활동비을(를) 넣거나 '해당 없음'을 고르십시오"
+      ]
+     },
+     {
+      "key": "direct_subtotal",
+      "title": "직접비 소계",
+      "amount": null,
+      "missing": [
+       "연구시설·장비·재료비·연구활동비를 모두 알아야 합니다"
+      ]
+     },
+     {
+      "key": "commissioned",
+      "title": "위탁연구비",
+      "amount": null,
+      "missing": [
+       "위탁연구비을(를) 넣거나 '해당 없음'을 고르십시오"
+      ]
+     },
+     {
+      "key": "indirect",
+      "title": "과학문화활동비",
+      "amount": null,
+      "missing": [
+       "과학문화활동비을(를) 넣거나 '해당 없음'을 고르십시오"
+      ]
+     },
+     {
+      "key": "total",
+      "title": "총계",
+      "amount": null,
+      "missing": [
+       "빈 비목이 있어 총계를 내지 않았습니다"
+      ]
+     }
+    ],
+    "indirect_cap": null,
+    "indirect_over": false,
+    "single_year": false,
+    "problems": [],
+    "warnings": [],
+    "proposal_budget": "",
+    "year_note": ""
+   },
+   "values": {
+    "budget_total": {
+     "labor_internal": {
+      "year1": ""
+     },
+     "labor_external": {
+      "year1": ""
+     },
+     "labor_subtotal": {
+      "year1": ""
+     },
+     "direct_equipment": {
+      "year1": ""
+     },
+     "direct_activity": {
+      "year1": ""
+     },
+     "direct_subtotal": {
+      "year1": ""
+     },
+     "commissioned": {
+      "year1": ""
+     },
+     "indirect": {
+      "year1": ""
+     },
+     "total": {
+      "year1": ""
+     }
+    },
+    "budget_year": {
+     "labor_internal": {
+      "amount": ""
+     },
+     "labor_external": {
+      "amount": ""
+     },
+     "labor_subtotal": {
+      "amount": ""
+     },
+     "direct_equipment": {
+      "amount": ""
+     },
+     "direct_activity": {
+      "amount": ""
+     },
+     "direct_subtotal": {
+      "amount": ""
+     },
+     "commissioned": {
+      "amount": ""
+     },
+     "indirect": {
+      "amount": ""
+     },
+     "total": {
+      "amount": ""
+     }
+    },
+    "cost_period": "",
+    "cost_labor_internal": [],
+    "cost_labor_external": [],
+    "cost_equipment": [],
+    "cost_activity": {},
+    "cost_commissioned": [],
+    "cost_indirect": []
+   },
+   "summary": [
+    "당해연도 연구기간(개월): 빈칸",
+    "내부인건비: 빈칸",
+    "외부인건비: 빈칸",
+    "인건비 소계: 빈칸",
+    "연구시설·장비·재료비: 빈칸",
+    "연구활동비: 빈칸",
+    "직접비 소계: 빈칸",
+    "위탁연구비: 빈칸",
+    "과학문화활동비: 빈칸",
+    "총계: 빈칸"
+   ]
+  },
+  {
+   "name": "금액만 넣은 계획서",
+   "input": {
+    "months": "12",
+    "internal": [
+     {
+      "kind": "책임연구원",
+      "base": "5,000",
+      "rate": "50"
+     },
+     {
+      "kind": "참여연구원",
+      "base": "4321",
+      "rate": "33.3"
+     }
+    ],
+    "external": [
+     {
+      "kind": "공동연구원",
+      "name": "가나다",
+      "amount": "12,000"
+     }
+    ],
+    "equipment": [
+     {
+      "item": "시험용 계측기",
+      "amount": "5,000"
+     },
+     {
+      "item": "시약",
+      "amount": "730"
+     }
+    ],
+    "activity": {
+     "domestic_travel": {
+      "basis": "현장 조사 4회",
+      "amount": "1,500"
+     },
+     "advisory": {
+      "basis": "자문 2회",
+      "amount": "600"
+     }
+    },
+    "commissioned": [
+     {
+      "task": "현장 시험",
+      "type": "용역",
+      "total": "20,000"
+     }
+    ],
+    "indirect": [
+     {
+      "item": "성과 홍보물",
+      "basis": "소책자",
+      "amount": "2,400"
+     }
+    ]
+   },
+   "kwargs": {
+    "rate_percent": 5,
+    "project_single_year": true,
+    "proposal_budget": "연구개발비 40,000천원",
+    "year_note": "1차년도(2027년) 기준"
+   },
+   "result": {
+    "months": 12,
+    "months_source": "input",
+    "internal_amounts": [
+     30000,
+     17266
+    ],
+    "lines": [
+     {
+      "key": "labor_internal",
+      "title": "내부인건비",
+      "amount": 47266,
+      "missing": []
+     },
+     {
+      "key": "labor_external",
+      "title": "외부인건비",
+      "amount": 12000,
+      "missing": []
+     },
+     {
+      "key": "labor_subtotal",
+      "title": "인건비 소계",
+      "amount": 59266,
+      "missing": []
+     },
+     {
+      "key": "direct_equipment",
+      "title": "연구시설·장비·재료비",
+      "amount": 5730,
+      "missing": []
+     },
+     {
+      "key": "direct_activity",
+      "title": "연구활동비",
+      "amount": 2100,
+      "missing": []
+     },
+     {
+      "key": "direct_subtotal",
+      "title": "직접비 소계",
+      "amount": 7830,
+      "missing": []
+     },
+     {
+      "key": "commissioned",
+      "title": "위탁연구비",
+      "amount": 20000,
+      "missing": []
+     },
+     {
+      "key": "indirect",
+      "title": "과학문화활동비",
+      "amount": 2400,
+      "missing": []
+     },
+     {
+      "key": "total",
+      "title": "총계",
+      "amount": 89496,
+      "missing": []
+     }
+    ],
+    "indirect_cap": 2963,
+    "indirect_over": false,
+    "single_year": true,
+    "problems": [],
+    "warnings": [],
+    "proposal_budget": "연구개발비 40,000천원",
+    "year_note": "1차년도(2027년) 기준"
+   },
+   "values": {
+    "budget_total": {
+     "labor_internal": {
+      "year1": "47,266",
+      "sum": "47,266"
+     },
+     "labor_external": {
+      "year1": "12,000",
+      "sum": "12,000"
+     },
+     "labor_subtotal": {
+      "year1": "59,266",
+      "sum": "59,266"
+     },
+     "direct_equipment": {
+      "year1": "5,730",
+      "sum": "5,730"
+     },
+     "direct_activity": {
+      "year1": "2,100",
+      "sum": "2,100"
+     },
+     "direct_subtotal": {
+      "year1": "7,830",
+      "sum": "7,830"
+     },
+     "commissioned": {
+      "year1": "20,000",
+      "sum": "20,000"
+     },
+     "indirect": {
+      "year1": "2,400",
+      "sum": "2,400"
+     },
+     "total": {
+      "year1": "89,496",
+      "sum": "89,496"
+     }
+    },
+    "budget_year": {
+     "labor_internal": {
+      "amount": "47,266"
+     },
+     "labor_external": {
+      "amount": "12,000"
+     },
+     "labor_subtotal": {
+      "amount": "59,266"
+     },
+     "direct_equipment": {
+      "amount": "5,730"
+     },
+     "direct_activity": {
+      "amount": "2,100"
+     },
+     "direct_subtotal": {
+      "amount": "7,830"
+     },
+     "commissioned": {
+      "amount": "20,000"
+     },
+     "indirect": {
+      "amount": "2,400"
+     },
+     "total": {
+      "amount": "89,496"
+     }
+    },
+    "cost_period": "12",
+    "cost_labor_internal": [
+     {
+      "kind": "책임연구원",
+      "name": "",
+      "series": "",
+      "rank": "",
+      "base": "5,000",
+      "rate": "50",
+      "amount": "30,000",
+      "note": ""
+     },
+     {
+      "kind": "참여연구원",
+      "name": "",
+      "series": "",
+      "rank": "",
+      "base": "4,321",
+      "rate": "33.3",
+      "amount": "17,266",
+      "note": ""
+     }
+    ],
+    "cost_labor_external": [
+     {
+      "kind": "공동연구원",
+      "name": "가나다",
+      "series": "",
+      "rank": "",
+      "base": "",
+      "rate": "",
+      "amount": "12,000",
+      "note": ""
+     }
+    ],
+    "cost_equipment": [
+     {
+      "kind": "",
+      "item": "시험용 계측기",
+      "spec": "",
+      "unit": "",
+      "quantity": "",
+      "price": "",
+      "amount": "5,000",
+      "note": ""
+     },
+     {
+      "kind": "",
+      "item": "시약",
+      "spec": "",
+      "unit": "",
+      "quantity": "",
+      "price": "",
+      "amount": "730",
+      "note": ""
+     }
+    ],
+    "cost_activity": {
+     "domestic_travel": {
+      "basis": "현장 조사 4회",
+      "amount": "1,500",
+      "note": ""
+     },
+     "advisory": {
+      "basis": "자문 2회",
+      "amount": "600",
+      "note": ""
+     }
+    },
+    "cost_commissioned": [
+     {
+      "task": "현장 시험",
+      "type": "용역",
+      "start": "",
+      "end": "",
+      "months": "",
+      "total": "20,000",
+      "note": ""
+     }
+    ],
+    "cost_indirect": [
+     {
+      "item": "성과 홍보물",
+      "basis": "소책자",
+      "amount": "2,400",
+      "note": ""
+     }
+    ]
+   },
+   "summary": [
+    "당해연도 연구기간(개월): 12",
+    "금액 기준: 1차년도(2027년) 기준",
+    "내부인건비: 47,266천원",
+    "외부인건비: 12,000천원",
+    "인건비 소계: 59,266천원",
+    "연구시설·장비·재료비: 5,730천원",
+    "연구활동비: 2,100천원",
+    "직접비 소계: 7,830천원",
+    "위탁연구비: 20,000천원",
+    "과학문화활동비: 2,400천원",
+    "총계: 89,496천원",
+    "과학문화활동비 상한(인건비 소계의 5%): 2,963천원"
+   ]
+  },
+  {
+   "name": "수량·단가만 있고 금액이 빈 장비 줄 — 계획서는 금액 칸만 읽는다",
+   "input": {
+    "months": "6",
+    "internal": [
+     {
+      "base": "4000",
+      "rate": "25"
+     }
+    ],
+    "none": [
+     "external",
+     "commissioned",
+     "activity",
+     "indirect"
+    ],
+    "equipment": [
+     {
+      "item": "센서",
+      "quantity": "3",
+      "price": "1,250"
+     },
+     {
+      "item": "케이블",
+      "amount": "300"
+     }
+    ]
+   },
+   "kwargs": {},
+   "result": {
+    "months": 6,
+    "months_source": "input",
+    "internal_amounts": [
+     6000
+    ],
+    "lines": [
+     {
+      "key": "labor_internal",
+      "title": "내부인건비",
+      "amount": 6000,
+      "missing": []
+     },
+     {
+      "key": "labor_external",
+      "title": "외부인건비",
+      "amount": 0,
+      "missing": []
+     },
+     {
+      "key": "labor_subtotal",
+      "title": "인건비 소계",
+      "amount": 6000,
+      "missing": []
+     },
+     {
+      "key": "direct_equipment",
+      "title": "연구시설·장비·재료비",
+      "amount": null,
+      "missing": [
+       "연구시설·장비·재료비 금액이 빈 줄이 있습니다"
+      ]
+     },
+     {
+      "key": "direct_activity",
+      "title": "연구활동비",
+      "amount": 0,
+      "missing": []
+     },
+     {
+      "key": "direct_subtotal",
+      "title": "직접비 소계",
+      "amount": null,
+      "missing": [
+       "연구시설·장비·재료비·연구활동비를 모두 알아야 합니다"
+      ]
+     },
+     {
+      "key": "commissioned",
+      "title": "위탁연구비",
+      "amount": 0,
+      "missing": []
+     },
+     {
+      "key": "indirect",
+      "title": "과학문화활동비",
+      "amount": 0,
+      "missing": []
+     },
+     {
+      "key": "total",
+      "title": "총계",
+      "amount": null,
+      "missing": [
+       "빈 비목이 있어 총계를 내지 않았습니다"
+      ]
+     }
+    ],
+    "indirect_cap": 300,
+    "indirect_over": false,
+    "single_year": false,
+    "problems": [],
+    "warnings": [],
+    "proposal_budget": "",
+    "year_note": ""
+   },
+   "values": {
+    "budget_total": {
+     "labor_internal": {
+      "year1": "6,000"
+     },
+     "labor_external": {
+      "year1": "0"
+     },
+     "labor_subtotal": {
+      "year1": "6,000"
+     },
+     "direct_equipment": {
+      "year1": ""
+     },
+     "direct_activity": {
+      "year1": "0"
+     },
+     "direct_subtotal": {
+      "year1": ""
+     },
+     "commissioned": {
+      "year1": "0"
+     },
+     "indirect": {
+      "year1": "0"
+     },
+     "total": {
+      "year1": ""
+     }
+    },
+    "budget_year": {
+     "labor_internal": {
+      "amount": "6,000"
+     },
+     "labor_external": {
+      "amount": "0"
+     },
+     "labor_subtotal": {
+      "amount": "6,000"
+     },
+     "direct_equipment": {
+      "amount": ""
+     },
+     "direct_activity": {
+      "amount": "0"
+     },
+     "direct_subtotal": {
+      "amount": ""
+     },
+     "commissioned": {
+      "amount": "0"
+     },
+     "indirect": {
+      "amount": "0"
+     },
+     "total": {
+      "amount": ""
+     }
+    },
+    "cost_period": "6",
+    "cost_labor_internal": [
+     {
+      "kind": "",
+      "name": "",
+      "series": "",
+      "rank": "",
+      "base": "4,000",
+      "rate": "25",
+      "amount": "6,000",
+      "note": ""
+     }
+    ],
+    "cost_labor_external": [],
+    "cost_equipment": [
+     {
+      "kind": "",
+      "item": "센서",
+      "spec": "",
+      "unit": "",
+      "quantity": "3",
+      "price": "1,250",
+      "amount": "",
+      "note": ""
+     },
+     {
+      "kind": "",
+      "item": "케이블",
+      "spec": "",
+      "unit": "",
+      "quantity": "",
+      "price": "",
+      "amount": "300",
+      "note": ""
+     }
+    ],
+    "cost_activity": {},
+    "cost_commissioned": [],
+    "cost_indirect": []
+   },
+   "summary": [
+    "당해연도 연구기간(개월): 6",
+    "내부인건비: 6,000천원",
+    "외부인건비: 0천원",
+    "인건비 소계: 6,000천원",
+    "연구시설·장비·재료비: 빈칸",
+    "연구활동비: 0천원",
+    "직접비 소계: 빈칸",
+    "위탁연구비: 0천원",
+    "과학문화활동비: 0천원",
+    "총계: 빈칸",
+    "과학문화활동비 상한(인건비 소계의 5%): 300천원"
+   ]
+  },
+  {
+   "name": "수량·단가와 금액이 어긋난 장비 줄 — 계획서는 금액을 쓰고 알리지 않는다",
+   "input": {
+    "months": "6",
+    "none": [
+     "internal",
+     "external",
+     "commissioned",
+     "activity",
+     "indirect"
+    ],
+    "equipment": [
+     {
+      "item": "센서",
+      "quantity": "3",
+      "price": "1,250",
+      "amount": "4000"
+     },
+     {
+      "item": "측정기",
+      "quantity": "2대",
+      "price": "약 500",
+      "amount": "1,000"
+     }
+    ]
+   },
+   "kwargs": {},
+   "result": {
+    "months": 6,
+    "months_source": "input",
+    "internal_amounts": [],
+    "lines": [
+     {
+      "key": "labor_internal",
+      "title": "내부인건비",
+      "amount": 0,
+      "missing": []
+     },
+     {
+      "key": "labor_external",
+      "title": "외부인건비",
+      "amount": 0,
+      "missing": []
+     },
+     {
+      "key": "labor_subtotal",
+      "title": "인건비 소계",
+      "amount": 0,
+      "missing": []
+     },
+     {
+      "key": "direct_equipment",
+      "title": "연구시설·장비·재료비",
+      "amount": 5000,
+      "missing": []
+     },
+     {
+      "key": "direct_activity",
+      "title": "연구활동비",
+      "amount": 0,
+      "missing": []
+     },
+     {
+      "key": "direct_subtotal",
+      "title": "직접비 소계",
+      "amount": 5000,
+      "missing": []
+     },
+     {
+      "key": "commissioned",
+      "title": "위탁연구비",
+      "amount": 0,
+      "missing": []
+     },
+     {
+      "key": "indirect",
+      "title": "과학문화활동비",
+      "amount": 0,
+      "missing": []
+     },
+     {
+      "key": "total",
+      "title": "총계",
+      "amount": 5000,
+      "missing": []
+     }
+    ],
+    "indirect_cap": 0,
+    "indirect_over": false,
+    "single_year": false,
+    "problems": [],
+    "warnings": [],
+    "proposal_budget": "",
+    "year_note": ""
+   },
+   "values": {
+    "budget_total": {
+     "labor_internal": {
+      "year1": "0"
+     },
+     "labor_external": {
+      "year1": "0"
+     },
+     "labor_subtotal": {
+      "year1": "0"
+     },
+     "direct_equipment": {
+      "year1": "5,000"
+     },
+     "direct_activity": {
+      "year1": "0"
+     },
+     "direct_subtotal": {
+      "year1": "5,000"
+     },
+     "commissioned": {
+      "year1": "0"
+     },
+     "indirect": {
+      "year1": "0"
+     },
+     "total": {
+      "year1": "5,000"
+     }
+    },
+    "budget_year": {
+     "labor_internal": {
+      "amount": "0"
+     },
+     "labor_external": {
+      "amount": "0"
+     },
+     "labor_subtotal": {
+      "amount": "0"
+     },
+     "direct_equipment": {
+      "amount": "5,000"
+     },
+     "direct_activity": {
+      "amount": "0"
+     },
+     "direct_subtotal": {
+      "amount": "5,000"
+     },
+     "commissioned": {
+      "amount": "0"
+     },
+     "indirect": {
+      "amount": "0"
+     },
+     "total": {
+      "amount": "5,000"
+     }
+    },
+    "cost_period": "6",
+    "cost_labor_internal": [],
+    "cost_labor_external": [],
+    "cost_equipment": [
+     {
+      "kind": "",
+      "item": "센서",
+      "spec": "",
+      "unit": "",
+      "quantity": "3",
+      "price": "1,250",
+      "amount": "4,000",
+      "note": ""
+     },
+     {
+      "kind": "",
+      "item": "측정기",
+      "spec": "",
+      "unit": "",
+      "quantity": "2대",
+      "price": "약 500",
+      "amount": "1,000",
+      "note": ""
+     }
+    ],
+    "cost_activity": {},
+    "cost_commissioned": [],
+    "cost_indirect": []
+   },
+   "summary": [
+    "당해연도 연구기간(개월): 6",
+    "내부인건비: 0천원",
+    "외부인건비: 0천원",
+    "인건비 소계: 0천원",
+    "연구시설·장비·재료비: 5,000천원",
+    "연구활동비: 0천원",
+    "직접비 소계: 5,000천원",
+    "위탁연구비: 0천원",
+    "과학문화활동비: 0천원",
+    "총계: 5,000천원",
+    "과학문화활동비 상한(인건비 소계의 5%): 0천원"
+   ]
+  },
+  {
+   "name": "대표호봉·참여율만 있고 금액이 빈 외부인건비 — 계획서는 금액 칸만 읽는다",
+   "input": {
+    "months": "10",
+    "internal": [
+     {
+      "base": "6000",
+      "rate": "10"
+     }
+    ],
+    "external": [
+     {
+      "kind": "공동연구원",
+      "base": "3000",
+      "rate": "50"
+     }
+    ],
+    "none": [
+     "equipment",
+     "commissioned",
+     "activity",
+     "indirect"
+    ]
+   },
+   "kwargs": {},
+   "result": {
+    "months": 10,
+    "months_source": "input",
+    "internal_amounts": [
+     6000
+    ],
+    "lines": [
+     {
+      "key": "labor_internal",
+      "title": "내부인건비",
+      "amount": 6000,
+      "missing": []
+     },
+     {
+      "key": "labor_external",
+      "title": "외부인건비",
+      "amount": null,
+      "missing": [
+       "외부인건비 금액이 빈 줄이 있습니다"
+      ]
+     },
+     {
+      "key": "labor_subtotal",
+      "title": "인건비 소계",
+      "amount": null,
+      "missing": [
+       "내부인건비·외부인건비를 모두 알아야 합니다"
+      ]
+     },
+     {
+      "key": "direct_equipment",
+      "title": "연구시설·장비·재료비",
+      "amount": 0,
+      "missing": []
+     },
+     {
+      "key": "direct_activity",
+      "title": "연구활동비",
+      "amount": 0,
+      "missing": []
+     },
+     {
+      "key": "direct_subtotal",
+      "title": "직접비 소계",
+      "amount": 0,
+      "missing": []
+     },
+     {
+      "key": "commissioned",
+      "title": "위탁연구비",
+      "amount": 0,
+      "missing": []
+     },
+     {
+      "key": "indirect",
+      "title": "과학문화활동비",
+      "amount": 0,
+      "missing": []
+     },
+     {
+      "key": "total",
+      "title": "총계",
+      "amount": null,
+      "missing": [
+       "빈 비목이 있어 총계를 내지 않았습니다"
+      ]
+     }
+    ],
+    "indirect_cap": null,
+    "indirect_over": false,
+    "single_year": false,
+    "problems": [],
+    "warnings": [],
+    "proposal_budget": "",
+    "year_note": ""
+   },
+   "values": {
+    "budget_total": {
+     "labor_internal": {
+      "year1": "6,000"
+     },
+     "labor_external": {
+      "year1": ""
+     },
+     "labor_subtotal": {
+      "year1": ""
+     },
+     "direct_equipment": {
+      "year1": "0"
+     },
+     "direct_activity": {
+      "year1": "0"
+     },
+     "direct_subtotal": {
+      "year1": "0"
+     },
+     "commissioned": {
+      "year1": "0"
+     },
+     "indirect": {
+      "year1": "0"
+     },
+     "total": {
+      "year1": ""
+     }
+    },
+    "budget_year": {
+     "labor_internal": {
+      "amount": "6,000"
+     },
+     "labor_external": {
+      "amount": ""
+     },
+     "labor_subtotal": {
+      "amount": ""
+     },
+     "direct_equipment": {
+      "amount": "0"
+     },
+     "direct_activity": {
+      "amount": "0"
+     },
+     "direct_subtotal": {
+      "amount": "0"
+     },
+     "commissioned": {
+      "amount": "0"
+     },
+     "indirect": {
+      "amount": "0"
+     },
+     "total": {
+      "amount": ""
+     }
+    },
+    "cost_period": "10",
+    "cost_labor_internal": [
+     {
+      "kind": "",
+      "name": "",
+      "series": "",
+      "rank": "",
+      "base": "6,000",
+      "rate": "10",
+      "amount": "6,000",
+      "note": ""
+     }
+    ],
+    "cost_labor_external": [
+     {
+      "kind": "공동연구원",
+      "name": "",
+      "series": "",
+      "rank": "",
+      "base": "3000",
+      "rate": "50",
+      "amount": "",
+      "note": ""
+     }
+    ],
+    "cost_equipment": [],
+    "cost_activity": {},
+    "cost_commissioned": [],
+    "cost_indirect": []
+   },
+   "summary": [
+    "당해연도 연구기간(개월): 10",
+    "내부인건비: 6,000천원",
+    "외부인건비: 빈칸",
+    "인건비 소계: 빈칸",
+    "연구시설·장비·재료비: 0천원",
+    "연구활동비: 0천원",
+    "직접비 소계: 0천원",
+    "위탁연구비: 0천원",
+    "과학문화활동비: 0천원",
+    "총계: 빈칸"
+   ]
+  },
+  {
+   "name": "해당 없음과 빈 비목이 섞임",
+   "input": {
+    "internal": [
+     {
+      "base": "5000",
+      "rate": "100"
+     }
+    ],
+    "none": [
+     "external",
+     "equipment"
+    ],
+    "indirect": [
+     {
+      "item": "행사",
+      "amount": "999"
+     }
+    ]
+   },
+   "kwargs": {
+    "project_months": 12,
+    "project_single_year": false
+   },
+   "result": {
+    "months": 12,
+    "months_source": "project",
+    "internal_amounts": [
+     60000
+    ],
+    "lines": [
+     {
+      "key": "labor_internal",
+      "title": "내부인건비",
+      "amount": 60000,
+      "missing": []
+     },
+     {
+      "key": "labor_external",
+      "title": "외부인건비",
+      "amount": 0,
+      "missing": []
+     },
+     {
+      "key": "labor_subtotal",
+      "title": "인건비 소계",
+      "amount": 60000,
+      "missing": []
+     },
+     {
+      "key": "direct_equipment",
+      "title": "연구시설·장비·재료비",
+      "amount": 0,
+      "missing": []
+     },
+     {
+      "key": "direct_activity",
+      "title": "연구활동비",
+      "amount": null,
+      "missing": [
+       "연구활동비을(를) 넣거나 '해당 없음'을 고르십시오"
+      ]
+     },
+     {
+      "key": "direct_subtotal",
+      "title": "직접비 소계",
+      "amount": null,
+      "missing": [
+       "연구시설·장비·재료비·연구활동비를 모두 알아야 합니다"
+      ]
+     },
+     {
+      "key": "commissioned",
+      "title": "위탁연구비",
+      "amount": null,
+      "missing": [
+       "위탁연구비을(를) 넣거나 '해당 없음'을 고르십시오"
+      ]
+     },
+     {
+      "key": "indirect",
+      "title": "과학문화활동비",
+      "amount": 999,
+      "missing": []
+     },
+     {
+      "key": "total",
+      "title": "총계",
+      "amount": null,
+      "missing": [
+       "빈 비목이 있어 총계를 내지 않았습니다"
+      ]
+     }
+    ],
+    "indirect_cap": 3000,
+    "indirect_over": false,
+    "single_year": false,
+    "problems": [],
+    "warnings": [],
+    "proposal_budget": "",
+    "year_note": ""
+   },
+   "values": {
+    "budget_total": {
+     "labor_internal": {
+      "year1": "60,000"
+     },
+     "labor_external": {
+      "year1": "0"
+     },
+     "labor_subtotal": {
+      "year1": "60,000"
+     },
+     "direct_equipment": {
+      "year1": "0"
+     },
+     "direct_activity": {
+      "year1": ""
+     },
+     "direct_subtotal": {
+      "year1": ""
+     },
+     "commissioned": {
+      "year1": ""
+     },
+     "indirect": {
+      "year1": "999"
+     },
+     "total": {
+      "year1": ""
+     }
+    },
+    "budget_year": {
+     "labor_internal": {
+      "amount": "60,000"
+     },
+     "labor_external": {
+      "amount": "0"
+     },
+     "labor_subtotal": {
+      "amount": "60,000"
+     },
+     "direct_equipment": {
+      "amount": "0"
+     },
+     "direct_activity": {
+      "amount": ""
+     },
+     "direct_subtotal": {
+      "amount": ""
+     },
+     "commissioned": {
+      "amount": ""
+     },
+     "indirect": {
+      "amount": "999"
+     },
+     "total": {
+      "amount": ""
+     }
+    },
+    "cost_period": "12",
+    "cost_labor_internal": [
+     {
+      "kind": "",
+      "name": "",
+      "series": "",
+      "rank": "",
+      "base": "5,000",
+      "rate": "100",
+      "amount": "60,000",
+      "note": ""
+     }
+    ],
+    "cost_labor_external": [],
+    "cost_equipment": [],
+    "cost_activity": {},
+    "cost_commissioned": [],
+    "cost_indirect": [
+     {
+      "item": "행사",
+      "basis": "",
+      "amount": "999",
+      "note": ""
+     }
+    ]
+   },
+   "summary": [
+    "당해연도 연구기간(개월): 12",
+    "내부인건비: 60,000천원",
+    "외부인건비: 0천원",
+    "인건비 소계: 60,000천원",
+    "연구시설·장비·재료비: 0천원",
+    "연구활동비: 빈칸",
+    "직접비 소계: 빈칸",
+    "위탁연구비: 빈칸",
+    "과학문화활동비: 999천원",
+    "총계: 빈칸",
+    "과학문화활동비 상한(인건비 소계의 5%): 3,000천원"
+   ]
+  },
+  {
+   "name": "잘못 친 값",
+   "input": {
+    "months": "열두달",
+    "internal": [
+     {
+      "base": "오천",
+      "rate": "150"
+     }
+    ],
+    "external": [
+     {
+      "amount": "-5"
+     }
+    ],
+    "equipment": [
+     {
+      "item": "x",
+      "amount": "9999999999999"
+     }
+    ],
+    "commissioned": [
+     {
+      "task": "t",
+      "total": "1.5"
+     }
+    ],
+    "indirect": [
+     {
+      "item": "i",
+      "amount": "10"
+     }
+    ]
+   },
+   "kwargs": {},
+   "result": {
+    "months": null,
+    "months_source": "none",
+    "internal_amounts": [
+     null
+    ],
+    "lines": [
+     {
+      "key": "labor_internal",
+      "title": "내부인건비",
+      "amount": null,
+      "missing": [
+       "1번째 줄의 대표호봉(월)·참여율·연구기간(개월)"
+      ]
+     },
+     {
+      "key": "labor_external",
+      "title": "외부인건비",
+      "amount": null,
+      "missing": [
+       "외부인건비 금액이 빈 줄이 있습니다"
+      ]
+     },
+     {
+      "key": "labor_subtotal",
+      "title": "인건비 소계",
+      "amount": null,
+      "missing": [
+       "내부인건비·외부인건비를 모두 알아야 합니다"
+      ]
+     },
+     {
+      "key": "direct_equipment",
+      "title": "연구시설·장비·재료비",
+      "amount": null,
+      "missing": [
+       "연구시설·장비·재료비 금액이 빈 줄이 있습니다"
+      ]
+     },
+     {
+      "key": "direct_activity",
+      "title": "연구활동비",
+      "amount": null,
+      "missing": [
+       "연구활동비을(를) 넣거나 '해당 없음'을 고르십시오"
+      ]
+     },
+     {
+      "key": "direct_subtotal",
+      "title": "직접비 소계",
+      "amount": null,
+      "missing": [
+       "연구시설·장비·재료비·연구활동비를 모두 알아야 합니다"
+      ]
+     },
+     {
+      "key": "commissioned",
+      "title": "위탁연구비",
+      "amount": null,
+      "missing": [
+       "위탁연구비 금액이 빈 줄이 있습니다"
+      ]
+     },
+     {
+      "key": "indirect",
+      "title": "과학문화활동비",
+      "amount": 10,
+      "missing": []
+     },
+     {
+      "key": "total",
+      "title": "총계",
+      "amount": null,
+      "missing": [
+       "빈 비목이 있어 총계를 내지 않았습니다"
+      ]
+     }
+    ],
+    "indirect_cap": null,
+    "indirect_over": false,
+    "single_year": false,
+    "problems": [
+     {
+      "field": "months",
+      "message": "연구기간은 1~120 사이의 개월 수로 넣습니다."
+     },
+     {
+      "field": "internal.0.base",
+      "message": "대표호봉(월)은 천원 단위 숫자로 넣습니다."
+     },
+     {
+      "field": "internal.0.rate",
+      "message": "참여율은 0 보다 크고 100 이하입니다."
+     },
+     {
+      "field": "external.0.amount",
+      "message": "금액은 천원 단위 숫자로 넣습니다."
+     },
+     {
+      "field": "equipment.0.amount",
+      "message": "금액은 천원 단위 숫자로 넣습니다."
+     },
+     {
+      "field": "commissioned.0.total",
+      "message": "금액은 천원 단위 숫자로 넣습니다."
+     }
+    ],
+    "warnings": [
+     "당해연도 연구기간(개월)을 넣으면 내부인건비를 계산합니다.",
+     "인건비 소계를 모르면 과학문화활동비 상한(인건비의 5%)을 확인할 수 없습니다."
+    ],
+    "proposal_budget": "",
+    "year_note": ""
+   },
+   "values": {
+    "budget_total": {
+     "labor_internal": {
+      "year1": ""
+     },
+     "labor_external": {
+      "year1": ""
+     },
+     "labor_subtotal": {
+      "year1": ""
+     },
+     "direct_equipment": {
+      "year1": ""
+     },
+     "direct_activity": {
+      "year1": ""
+     },
+     "direct_subtotal": {
+      "year1": ""
+     },
+     "commissioned": {
+      "year1": ""
+     },
+     "indirect": {
+      "year1": "10"
+     },
+     "total": {
+      "year1": ""
+     }
+    },
+    "budget_year": {
+     "labor_internal": {
+      "amount": ""
+     },
+     "labor_external": {
+      "amount": ""
+     },
+     "labor_subtotal": {
+      "amount": ""
+     },
+     "direct_equipment": {
+      "amount": ""
+     },
+     "direct_activity": {
+      "amount": ""
+     },
+     "direct_subtotal": {
+      "amount": ""
+     },
+     "commissioned": {
+      "amount": ""
+     },
+     "indirect": {
+      "amount": "10"
+     },
+     "total": {
+      "amount": ""
+     }
+    },
+    "cost_period": "",
+    "cost_labor_internal": [
+     {
+      "kind": "",
+      "name": "",
+      "series": "",
+      "rank": "",
+      "base": "오천",
+      "rate": "150",
+      "amount": "",
+      "note": ""
+     }
+    ],
+    "cost_labor_external": [
+     {
+      "kind": "",
+      "name": "",
+      "series": "",
+      "rank": "",
+      "base": "",
+      "rate": "",
+      "amount": "-5",
+      "note": ""
+     }
+    ],
+    "cost_equipment": [
+     {
+      "kind": "",
+      "item": "x",
+      "spec": "",
+      "unit": "",
+      "quantity": "",
+      "price": "",
+      "amount": "9999999999999",
+      "note": ""
+     }
+    ],
+    "cost_activity": {},
+    "cost_commissioned": [
+     {
+      "task": "t",
+      "type": "",
+      "start": "",
+      "end": "",
+      "months": "",
+      "total": "1.5",
+      "note": ""
+     }
+    ],
+    "cost_indirect": [
+     {
+      "item": "i",
+      "basis": "",
+      "amount": "10",
+      "note": ""
+     }
+    ]
+   },
+   "summary": [
+    "당해연도 연구기간(개월): 빈칸",
+    "내부인건비: 빈칸",
+    "외부인건비: 빈칸",
+    "인건비 소계: 빈칸",
+    "연구시설·장비·재료비: 빈칸",
+    "연구활동비: 빈칸",
+    "직접비 소계: 빈칸",
+    "위탁연구비: 빈칸",
+    "과학문화활동비: 10천원",
+    "총계: 빈칸"
+   ]
+  },
+  {
+   "name": "5% 경계",
+   "input": {
+    "months": "12",
+    "internal": [
+     {
+      "base": "5000",
+      "rate": "50"
+     }
+    ],
+    "none": [
+     "external",
+     "equipment",
+     "activity",
+     "commissioned"
+    ],
+    "indirect": [
+     {
+      "item": "홍보물",
+      "amount": "1500"
+     }
+    ]
+   },
+   "kwargs": {
+    "rate_percent": 5
+   },
+   "result": {
+    "months": 12,
+    "months_source": "input",
+    "internal_amounts": [
+     30000
+    ],
+    "lines": [
+     {
+      "key": "labor_internal",
+      "title": "내부인건비",
+      "amount": 30000,
+      "missing": []
+     },
+     {
+      "key": "labor_external",
+      "title": "외부인건비",
+      "amount": 0,
+      "missing": []
+     },
+     {
+      "key": "labor_subtotal",
+      "title": "인건비 소계",
+      "amount": 30000,
+      "missing": []
+     },
+     {
+      "key": "direct_equipment",
+      "title": "연구시설·장비·재료비",
+      "amount": 0,
+      "missing": []
+     },
+     {
+      "key": "direct_activity",
+      "title": "연구활동비",
+      "amount": 0,
+      "missing": []
+     },
+     {
+      "key": "direct_subtotal",
+      "title": "직접비 소계",
+      "amount": 0,
+      "missing": []
+     },
+     {
+      "key": "commissioned",
+      "title": "위탁연구비",
+      "amount": 0,
+      "missing": []
+     },
+     {
+      "key": "indirect",
+      "title": "과학문화활동비",
+      "amount": 1500,
+      "missing": []
+     },
+     {
+      "key": "total",
+      "title": "총계",
+      "amount": 31500,
+      "missing": []
+     }
+    ],
+    "indirect_cap": 1500,
+    "indirect_over": false,
+    "single_year": false,
+    "problems": [],
+    "warnings": [],
+    "proposal_budget": "",
+    "year_note": ""
+   },
+   "values": {
+    "budget_total": {
+     "labor_internal": {
+      "year1": "30,000"
+     },
+     "labor_external": {
+      "year1": "0"
+     },
+     "labor_subtotal": {
+      "year1": "30,000"
+     },
+     "direct_equipment": {
+      "year1": "0"
+     },
+     "direct_activity": {
+      "year1": "0"
+     },
+     "direct_subtotal": {
+      "year1": "0"
+     },
+     "commissioned": {
+      "year1": "0"
+     },
+     "indirect": {
+      "year1": "1,500"
+     },
+     "total": {
+      "year1": "31,500"
+     }
+    },
+    "budget_year": {
+     "labor_internal": {
+      "amount": "30,000"
+     },
+     "labor_external": {
+      "amount": "0"
+     },
+     "labor_subtotal": {
+      "amount": "30,000"
+     },
+     "direct_equipment": {
+      "amount": "0"
+     },
+     "direct_activity": {
+      "amount": "0"
+     },
+     "direct_subtotal": {
+      "amount": "0"
+     },
+     "commissioned": {
+      "amount": "0"
+     },
+     "indirect": {
+      "amount": "1,500"
+     },
+     "total": {
+      "amount": "31,500"
+     }
+    },
+    "cost_period": "12",
+    "cost_labor_internal": [
+     {
+      "kind": "",
+      "name": "",
+      "series": "",
+      "rank": "",
+      "base": "5,000",
+      "rate": "50",
+      "amount": "30,000",
+      "note": ""
+     }
+    ],
+    "cost_labor_external": [],
+    "cost_equipment": [],
+    "cost_activity": {},
+    "cost_commissioned": [],
+    "cost_indirect": [
+     {
+      "item": "홍보물",
+      "basis": "",
+      "amount": "1,500",
+      "note": ""
+     }
+    ]
+   },
+   "summary": [
+    "당해연도 연구기간(개월): 12",
+    "내부인건비: 30,000천원",
+    "외부인건비: 0천원",
+    "인건비 소계: 30,000천원",
+    "연구시설·장비·재료비: 0천원",
+    "연구활동비: 0천원",
+    "직접비 소계: 0천원",
+    "위탁연구비: 0천원",
+    "과학문화활동비: 1,500천원",
+    "총계: 31,500천원",
+    "과학문화활동비 상한(인건비 소계의 5%): 1,500천원"
+   ]
+  },
+  {
+   "name": "5% 넘음",
+   "input": {
+    "months": "12",
+    "internal": [
+     {
+      "base": "5000",
+      "rate": "50"
+     }
+    ],
+    "none": [
+     "external",
+     "equipment",
+     "activity",
+     "commissioned"
+    ],
+    "indirect": [
+     {
+      "item": "홍보물",
+      "amount": "1501"
+     }
+    ]
+   },
+   "kwargs": {
+    "rate_percent": 5
+   },
+   "result": {
+    "months": 12,
+    "months_source": "input",
+    "internal_amounts": [
+     30000
+    ],
+    "lines": [
+     {
+      "key": "labor_internal",
+      "title": "내부인건비",
+      "amount": 30000,
+      "missing": []
+     },
+     {
+      "key": "labor_external",
+      "title": "외부인건비",
+      "amount": 0,
+      "missing": []
+     },
+     {
+      "key": "labor_subtotal",
+      "title": "인건비 소계",
+      "amount": 30000,
+      "missing": []
+     },
+     {
+      "key": "direct_equipment",
+      "title": "연구시설·장비·재료비",
+      "amount": 0,
+      "missing": []
+     },
+     {
+      "key": "direct_activity",
+      "title": "연구활동비",
+      "amount": 0,
+      "missing": []
+     },
+     {
+      "key": "direct_subtotal",
+      "title": "직접비 소계",
+      "amount": 0,
+      "missing": []
+     },
+     {
+      "key": "commissioned",
+      "title": "위탁연구비",
+      "amount": 0,
+      "missing": []
+     },
+     {
+      "key": "indirect",
+      "title": "과학문화활동비",
+      "amount": 1501,
+      "missing": []
+     },
+     {
+      "key": "total",
+      "title": "총계",
+      "amount": 31501,
+      "missing": []
+     }
+    ],
+    "indirect_cap": 1500,
+    "indirect_over": true,
+    "single_year": false,
+    "problems": [],
+    "warnings": [
+     "과학문화활동비(1,501천원)가 인건비 소계의 5%(1,500천원)를 넘습니다(수행기준 별표 5). 저장은 되지만 금액을 확인해 주십시오."
+    ],
+    "proposal_budget": "",
+    "year_note": ""
+   },
+   "values": {
+    "budget_total": {
+     "labor_internal": {
+      "year1": "30,000"
+     },
+     "labor_external": {
+      "year1": "0"
+     },
+     "labor_subtotal": {
+      "year1": "30,000"
+     },
+     "direct_equipment": {
+      "year1": "0"
+     },
+     "direct_activity": {
+      "year1": "0"
+     },
+     "direct_subtotal": {
+      "year1": "0"
+     },
+     "commissioned": {
+      "year1": "0"
+     },
+     "indirect": {
+      "year1": "1,501"
+     },
+     "total": {
+      "year1": "31,501"
+     }
+    },
+    "budget_year": {
+     "labor_internal": {
+      "amount": "30,000"
+     },
+     "labor_external": {
+      "amount": "0"
+     },
+     "labor_subtotal": {
+      "amount": "30,000"
+     },
+     "direct_equipment": {
+      "amount": "0"
+     },
+     "direct_activity": {
+      "amount": "0"
+     },
+     "direct_subtotal": {
+      "amount": "0"
+     },
+     "commissioned": {
+      "amount": "0"
+     },
+     "indirect": {
+      "amount": "1,501"
+     },
+     "total": {
+      "amount": "31,501"
+     }
+    },
+    "cost_period": "12",
+    "cost_labor_internal": [
+     {
+      "kind": "",
+      "name": "",
+      "series": "",
+      "rank": "",
+      "base": "5,000",
+      "rate": "50",
+      "amount": "30,000",
+      "note": ""
+     }
+    ],
+    "cost_labor_external": [],
+    "cost_equipment": [],
+    "cost_activity": {},
+    "cost_commissioned": [],
+    "cost_indirect": [
+     {
+      "item": "홍보물",
+      "basis": "",
+      "amount": "1,501",
+      "note": ""
+     }
+    ]
+   },
+   "summary": [
+    "당해연도 연구기간(개월): 12",
+    "내부인건비: 30,000천원",
+    "외부인건비: 0천원",
+    "인건비 소계: 30,000천원",
+    "연구시설·장비·재료비: 0천원",
+    "연구활동비: 0천원",
+    "직접비 소계: 0천원",
+    "위탁연구비: 0천원",
+    "과학문화활동비: 1,501천원",
+    "총계: 31,501천원",
+    "과학문화활동비 상한(인건비 소계의 5%): 1,500천원",
+    "과학문화활동비가 상한을 넘음"
+   ]
+  }
+ ]
+}
