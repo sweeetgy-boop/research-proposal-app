@@ -28,6 +28,8 @@
   수량 × 단가(천원), 외부인건비는 대표호봉(월) × 연구기간 × 참여율(둘 다 줄마다 천원 미만 버림).
   금액을 직접 넣었으면 그 값을 쓰고, 산식 값과 다르면 `problems` 에 알린다. 수량·단가(대표호봉·
   참여율) 가운데 하나만 있으면 그 줄은 빈칸(모름). `max_amount` 는 금액 상한(설정).
+- `compute(..., names={입력 묶음: 세목 이름})`·`coerce_input(..., names=…)`: 안내 문구에 쓸
+  세목 이름(설정의 이름)과 자연스러운 조사. 주지 않으면 연구계획서의 종전 문구 그대로다.
 - `net_total(result)`: "실제 소요예산(내부인건비 제외)" = 외부인건비 + 직접비 소계 + 위탁연구비 +
   과학문화활동비 — 내부인건비가 빈칸이어도 나머지를 알면 낸다(총계는 하나라도 모르면 빈칸).
 """
@@ -96,13 +98,23 @@ MONTHS_MISSING = "당해연도 연구기간(개월)을 넣으면 내부인건비
 TOO_LARGE = "금액이 너무 큽니다."
 # 금액 칸이 비었을 때 산식으로 내는 세목(`compute(derive=True)`)의 빈 줄 안내
 DERIVE_MISSING = {
-    "external": "외부인건비: 금액(또는 대표호봉(월)·참여율·연구기간)이 빈 줄이 있습니다",
-    "equipment": "연구시설·장비·재료비: 금액(또는 수량·단가)이 빈 줄이 있습니다",
+    "external": "금액(또는 대표호봉(월)·참여율·연구기간)이 빈 줄이 있습니다",
+    "equipment": "금액(또는 수량·단가)이 빈 줄이 있습니다",
 }
 
 _SPACES = re.compile(r"[\s,]")
 _INT = re.compile(r"\d{1,12}")
 _DEC = re.compile(r"\d{1,12}(?:\.\d{1,3})?")
+
+
+# ── 문구 ────────────────────────────────────────────────────
+def particle(word: str, closed: str, opened: str) -> str:
+    """낱말 뒤의 조사 — 받침이 있으면 closed("을"), 없으면 opened("를"). 끝의 괄호는 떼고 보고,
+    한글로 끝나지 않으면 "을(를)" 꼴."""
+    last = re.sub(r"\([^()]*\)\s*$", "", word or "").strip()[-1:]
+    if not "가" <= last <= "힣":
+        return f"{closed}({opened})"
+    return closed if (ord(last) - ord("가")) % 28 else opened
 
 
 # ── 값 읽기 ────────────────────────────────────────────────
@@ -365,11 +377,24 @@ def compute(
     year_note: str = "",
     derive: bool = False,
     max_amount: int = MAX_AMOUNT,
+    names: Mapping[str, str] | None = None,
 ) -> BudgetResult:
     """입력 → 총괄표 9줄·내부인건비 줄 금액·과학문화활동비 상한·경고. 부작용 없음.
 
-    `derive`·`max_amount` 는 제안서 "예상 연구비(안)"이 쓴다(ADR 0115) — 기본값은 연구계획서의
-    종전 동작 그대로다: 외부인건비·연구시설·장비·재료비는 금액 칸만 읽는다."""
+    `derive`·`max_amount`·`names` 는 제안서 "예상 연구비(안)"이 쓴다(ADR 0115) — 기본값은
+    연구계획서의 종전 동작 그대로다: 외부인건비·연구시설·장비·재료비는 금액 칸만 읽고, 문구도
+    종전 글이다."""
+    labels = {**CATEGORY_LABELS, **(names or {})}
+
+    def fill_hint(name: str) -> str:
+        old = "를" if name == "internal" else "을(를)"  # 연구계획서의 종전 문구
+        obj = old if names is None else particle(labels[name], "을", "를")
+        return f"{labels[name]}{obj} 넣거나 '해당 없음'을 고르십시오"
+
+    def both_hint(first: str, second: str) -> str:
+        obj = "를" if names is None else particle(labels[second], "을", "를")
+        return f"{labels[first]}·{labels[second]}{obj} 모두 알아야 합니다"
+
     problems = _Problems()
     warnings: list[str] = []
     lines: dict[str, BudgetLine] = {}
@@ -421,7 +446,7 @@ def compute(
         if "internal" in none:
             internal_total = 0  # 내부 인원이 없는 과제 — 사람이 '해당 없음'을 골랐다
         else:
-            internal_missing.append("내부인건비를 넣거나 '해당 없음'을 고르십시오")
+            internal_missing.append(fill_hint("internal"))
     line("labor_internal", internal_total, internal_missing)
     if months is None and rows:
         warnings.append(MONTHS_MISSING)
@@ -453,12 +478,11 @@ def compute(
     def missing_of(name: str, value: int | None, items: Sequence[Any]) -> list[str]:
         if value is not None:
             return []
-        label = CATEGORY_LABELS[name]
         if not any(_filled(r) for r in items):
-            return [f"{label}을(를) 넣거나 '해당 없음'을 고르십시오"]
+            return [fill_hint(name)]
         if derive and name in DERIVE_MISSING:
-            return [DERIVE_MISSING[name]]
-        return [f"{label} 금액이 빈 줄이 있습니다"]
+            return [f"{labels[name]}: {DERIVE_MISSING[name]}"]
+        return [f"{labels[name]} 금액이 빈 줄이 있습니다"]
 
     def by_formula(fn: Callable[[Any], RowAmount]) -> Callable[[Any], RowAmount] | None:
         return fn if derive else None
@@ -471,7 +495,7 @@ def compute(
     )
     line("labor_external", external, missing_of("external", external, inp.external))
     labor = _add(lines["labor_internal"].amount, external)
-    line("labor_subtotal", labor, ["내부인건비·외부인건비를 모두 알아야 합니다"])
+    line("labor_subtotal", labor, [both_hint("internal", "external")])
 
     equipment = amounts_of(
         "equipment",
@@ -484,7 +508,7 @@ def compute(
     activity = amounts_of("activity", activity_rows, "amount")
     line("direct_activity", activity, missing_of("activity", activity, activity_rows))
     direct = _add(equipment, activity)
-    line("direct_subtotal", direct, ["연구시설·장비·재료비·연구활동비를 모두 알아야 합니다"])
+    line("direct_subtotal", direct, [both_hint("equipment", "activity")])
 
     commissioned = amounts_of("commissioned", inp.commissioned, "total")
     line("commissioned", commissioned, missing_of("commissioned", commissioned, inp.commissioned))
@@ -496,19 +520,21 @@ def compute(
     # 과학문화활동비 상한 (인건비 소계 × 5%)
     cap: int | None = None
     over = False
+    indirect_name = labels["indirect"]
     if labor is not None:
         exact = Decimal(labor) * Decimal(rate_percent) / Decimal(100)
         cap = int(exact.to_integral_value(rounding=ROUND_FLOOR))
         if indirect is not None and Decimal(indirect) > exact:
             over = True
             warnings.append(
-                f"과학문화활동비({fmt(indirect)}천원)가 인건비 소계의 {rate_percent}%"
+                f"{indirect_name}({fmt(indirect)}천원)"
+                f"{particle(indirect_name, '이', '가')} 인건비 소계의 {rate_percent}%"
                 f"({fmt(cap)}천원)를 넘습니다({INDIRECT_BASIS}). 저장은 되지만 금액을 확인해 "
                 "주십시오."
             )
     elif indirect:
         warnings.append(
-            "인건비 소계를 모르면 과학문화활동비 상한"
+            f"인건비 소계를 모르면 {indirect_name} 상한"
             f"(인건비의 {rate_percent}%)을 확인할 수 없습니다."
         )
 
@@ -622,13 +648,19 @@ def summary_lines(result: BudgetResult) -> list[str]:
     return out
 
 
-def coerce_input(raw: Mapping[str, Any] | None, *, max_rows: int = MAX_BUDGET_ROWS) -> BudgetInput:
+def coerce_input(
+    raw: Mapping[str, Any] | None,
+    *,
+    max_rows: int = MAX_BUDGET_ROWS,
+    names: Mapping[str, str] | None = None,
+) -> BudgetInput:
     """저장된·들어온 입력 → BudgetInput. 모양이 틀리면 ValueError(pydantic). 표 행 수 상한."""
+    labels = {**CATEGORY_LABELS, **(names or {})}
     inp = BudgetInput.model_validate(dict(raw or {}))
     for name in ("internal", "external", "equipment", "commissioned", "indirect"):
         if len(getattr(inp, name)) > max_rows:
-            raise ValueError(f"{CATEGORY_LABELS[name]} 줄이 너무 많습니다 (최대 {max_rows}).")
+            raise ValueError(f"{labels[name]} 줄이 너무 많습니다 (최대 {max_rows}).")
     unknown = sorted(k for k in inp.activity if k not in ACTIVITY_KEYS)
     if unknown:
-        raise ValueError("연구활동비 구분이 올바르지 않습니다.")
+        raise ValueError(f"{labels['activity']} 구분이 올바르지 않습니다.")
     return inp

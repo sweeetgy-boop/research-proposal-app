@@ -315,7 +315,12 @@ async def test_saved_amount_reaches_the_request_the_form_values_and_the_hwpx(app
     did = (await open_budget(client, h, rid))["doc_id"]
     r = await save(client, h, did, 1, account="연구개발비")
     assert r.status_code == 200, r.text
-    assert r.json()["body_sync"] == {"applied": True, "changed": True, "message": "", "note": ""}
+    assert r.json()["body_sync"] == {
+        "applied": True,
+        "changed": True,
+        "message": f"본문 소요예산에 {NET:,}천원을 넣었습니다. 본문 예산과목을 넣었습니다.",
+        "note": "",
+    }
     assert r.json()["budget"]["body"]["state"] == "matched"
     # ① 제안서 요청
     assert await run_budget(client, h, rid) == {"account": "연구개발비", "amount_thousand_krw": NET}
@@ -356,6 +361,7 @@ async def test_saved_amount_reaches_the_request_the_form_values_and_the_hwpx(app
     assert r.status_code == 200, r.text
     sync = r.json()["body_sync"]
     assert sync["applied"] is True and "[최종 마무리]를 다시" in sync["note"]
+    assert f"{NET:,}천원에서 {GROSS:,}천원으로 바꿨습니다" in sync["message"]
     assert (await run_budget(client, h, rid))["amount_thousand_krw"] == GROSS
     assert (await client.get(f"/v1/runs/{rid}", headers=h)).json()["status"] == "finalized"
 
@@ -424,6 +430,40 @@ async def test_states_that_cannot_take_the_amount_still_save_the_estimate(app, c
         assert (await client.get(f"/v1/budget/{other_doc}", headers=h)).json()["budget"]["body"][
             "state"
         ] == "differs"
+
+
+async def test_amount_is_refused_while_sections_are_rewritten(app, client):
+    """섹션 다시 쓰기는 상태를 바꾸지 않고 제안서를 잡기만 한다 — 그동안은 넣지 않고 알린다."""
+    h = await staff(client)
+    rid = await new_run(client, h)
+    did = (await open_budget(client, h, rid))["doc_id"]
+    runs = app.state.api_context.runs
+    claim = runs.store.claim(runs.find_owner(rid), rid)
+    try:
+        r = await save(client, h, did, 1)
+    finally:
+        claim.release()
+    assert r.status_code == 200 and r.json()["saved"] is True
+    sync = r.json()["body_sync"]
+    assert sync["applied"] is False and "끝난 뒤 다시 저장" in sync["message"]
+    assert r.json()["budget"]["body"]["state"] == "differs"
+    assert await run_budget(client, h, rid) is None
+    r = await save(client, h, did, 2)
+    assert r.json()["body_sync"]["applied"] is True
+    assert (await run_budget(client, h, rid))["amount_thousand_krw"] == NET
+
+
+async def test_opening_at_the_same_time_makes_one_document(app, client):
+    h = await staff(client)
+    rid = await new_run(client, h)
+    out = await asyncio.gather(
+        *(client.post("/v1/budget", headers=h, json={"run_id": rid}) for _ in range(5))
+    )
+    assert sorted(r.status_code for r in out) == [200, 200, 200, 200, 201]
+    assert len({r.json()["budget"]["doc_id"] for r in out}) == 1
+    pid = out[0].json()["budget"]["project_id"]
+    project = (await client.get(f"/v1/projects/{pid}", headers=h)).json()["project"]
+    assert [d["kind"] for d in project["documents"]].count("budget_estimate") == 1
 
 
 async def test_get_tells_when_the_proposal_amount_was_edited_by_hand_afterwards(app, client):

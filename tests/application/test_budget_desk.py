@@ -16,7 +16,7 @@ import pytest
 import yaml
 
 from rra.application.ports.run_store import RunBusy, RunNotFound
-from rra.application.usecases.budget import KIND, BudgetDesk, NotAnEstimate
+from rra.application.usecases.budget import KIND, BudgetDesk, EstimateLocked, NotAnEstimate
 from rra.domain.models.budget import BudgetSettings
 from rra.domain.models.project import WorkDoc
 from rra.domain.models.request import Budget, ProposalRequest
@@ -58,6 +58,18 @@ class FakeRuns:
     busy: bool = False
     extra_sections: list[str] = field(default_factory=list)
     calls: list[str] = field(default_factory=list)
+    saved_only: bool = True
+    claimed: bool = False  # 다시 쓰기가 제안서를 잡고 있다
+
+    @property
+    def store(self) -> Any:
+        return self
+
+    def claim(self, user: str, run_id: str) -> Any:
+        if self.claimed:
+            raise RunBusy(run_id)
+        self.claimed = True
+        return SimpleNamespace(release=lambda: setattr(self, "claimed", False))
 
     async def status(self, user: str, run_id: str) -> Any:
         if self.req is None or (user, run_id) != (OWNER, RUN):
@@ -86,20 +98,31 @@ class FakeRuns:
 
     async def regenerate(self, user, run_id, req, *, mode: str = "sections") -> Any:
         self.calls.append(f"regenerate:{mode}")
+        assert self.claimed  # 제안서를 잡은 채로 넣는다
         if self.busy:
             raise RunBusy(run_id)
-        self.req = req
-        return SimpleNamespace(saved_only=True)
+        if self.saved_only:
+            self.req = req
+        return SimpleNamespace(saved_only=self.saved_only)
 
 
 class FakeProjects:
     def __init__(self) -> None:
         self.docs: dict[str, WorkDoc] = {}
+        self.locked: list[Any] = []
+        self.run_ids = [RUN]
 
     def list_docs(self, user: str, *, project_id=None, kind=None) -> list[WorkDoc]:
         return [
             d for d in self.docs.values() if d.user == user and (kind is None or d.kind == kind)
         ]
+
+    def locked_docs(self, user: str) -> list[Any]:
+        return list(self.locked)
+
+    def project_of_run(self, user: str, run_id: str) -> Any:
+        links = [SimpleNamespace(source="run", doc_id=r) for r in self.run_ids]
+        return SimpleNamespace(id="p-aaaaaaaaaaaa", documents=links)
 
     def ensure_project_for_run(self, user: str, run_id: str) -> Any:
         return SimpleNamespace(id="p-aaaaaaaaaaaa", started_on=None, due_on=None)
@@ -226,6 +249,96 @@ async def test_busy_run_and_missing_run_are_told():
     gone = await desk.sync_body(OWNER, out.doc)
     assert gone.applied is False and gone.code == "no_run"
     assert (await desk.body_state(OWNER, out.doc))["state"] == "no_run"
+
+
+async def test_amount_is_not_written_while_the_proposal_is_being_rewritten():
+    """다시 쓰기는 끝에 자기가 받은 입력을 통째로 저장한다 — 그 사이에 넣으면 사라지므로 넣지
+    않고 알린다. 끝난 뒤 다시 저장하면 들어간다."""
+    runs = FakeRuns(claimed=True)
+    desk, doc = await desk_with(runs)
+    out = await save(desk, doc)
+    assert out.saved is True and (out.sync.applied, out.sync.code) == (False, "busy")
+    assert "끝난 뒤 다시 저장" in out.sync.message
+    assert runs.calls == [] and runs.req.budget is None
+    runs.claimed = False
+    again = await save(desk, out.doc)
+    assert again.saved is False and again.sync.applied is True
+    assert runs.req.budget.amount_thousand_krw == NET
+    assert runs.claimed is False  # 놓아 준다
+
+
+async def test_a_result_that_did_not_save_is_not_a_success():
+    runs = FakeRuns(saved_only=False)
+    desk, doc = await desk_with(runs)
+    out = await save(desk, doc)
+    assert (out.sync.applied, out.sync.changed, out.sync.code) == (False, False, "failed")
+    assert runs.claimed is False
+
+
+async def test_account_with_extra_spaces_is_left_alone():
+    runs = FakeRuns(req=request(account="연구  개발비", amount_thousand_krw=NET))
+    desk, doc = await desk_with(runs)
+    out = await save(desk, doc, account="연구 개발비")
+    assert out.sync.applied is True and runs.calls == []
+    assert (await desk.body_state(OWNER, out.doc))["state"] == "matched"
+
+
+async def test_replacing_an_amount_is_told_in_one_line():
+    runs = FakeRuns(req=request(amount_thousand_krw=4_000))
+    desk, doc = await desk_with(runs)
+    out = await save(desk, doc)
+    assert out.sync.message == "본문 소요예산을 4,000천원에서 1,000천원으로 바꿨습니다."
+    again = await save(desk, out.doc)
+    assert again.sync.changed is False and again.sync.message == ""
+
+
+# ── 잠긴 산출내역 ───────────────────────────────────────────
+OTHER = "20270101000000-00000002"
+
+
+def locked_doc(title: str, project_id: str | None = "p-aaaaaaaaaaaa", kind: str = KIND) -> Any:
+    doc = WorkDoc(id="d-999999999999", user=OWNER, kind=kind, title=title, project_id=project_id)
+    return SimpleNamespace(doc=doc, reason="unknown_need")
+
+
+class TwoRuns(FakeRuns):
+    """한 과제에 제안서가 둘 — 제목이 다르다."""
+
+    async def status(self, user: str, run_id: str) -> Any:
+        if run_id == OTHER:
+            return SimpleNamespace(status="drafted", draft_version=1, title="다른 제안서")
+        return await super().status(user, run_id)
+
+    def run_title(self, state: Any) -> str:
+        return getattr(state, "title", "지어낸 과제 제목")
+
+
+MINE = rules.title_for("지어낸 과제 제목")
+
+
+@pytest.mark.parametrize(
+    ("locked", "blocked"),
+    [
+        (locked_doc(MINE), True),
+        (locked_doc("제목을 고친 산출내역"), True),  # 어느 제안서의 것인지 모른다 — 막는 쪽
+        (locked_doc(rules.title_for("다른 제안서")), False),
+        (locked_doc(MINE, None), True),  # 과제에서 떨어진 문서
+        (locked_doc("남의 과제의 산출내역", "p-bbbbbbbbbbbb"), False),
+        (locked_doc(MINE, kind="report"), False),
+    ],
+)
+async def test_a_locked_estimate_stops_a_second_one(locked, blocked):
+    desk = BudgetDesk(projects=FakeProjects(), runs=TwoRuns(), settings=SETTINGS)
+    desk.projects.run_ids = [RUN, OTHER]
+    desk.projects.locked = [locked]
+    found = await desk.locked_for_run(OWNER, RUN)
+    assert (found is not None) is blocked
+    if not blocked:
+        assert (await desk.open_for_run(OWNER, RUN)).created is True
+        return
+    with pytest.raises(EstimateLocked, match="지금 버전에서 열 수 없습니다"):
+        await desk.open_for_run(OWNER, RUN)
+    assert desk.projects.docs == {}
 
 
 async def test_unknown_amount_keeps_the_typed_amount_and_explains():

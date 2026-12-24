@@ -146,6 +146,37 @@ async def test_estimate_is_locked_as_an_unknown_kind_under_the_previous_code(tmp
     assert not folder.exists()
 
 
+async def test_a_locked_estimate_is_not_replaced_by_a_new_one(tmp_path):
+    """기능은 켜져 있는데 그 문서의 규칙을 모르는 코드 — 산출내역이 없는 것처럼 새로 만들지 않고
+    잠겼다고 알린다(제안서 하나에 산출내역 하나)."""
+    async with client_for(new_code(tmp_path)) as c:
+        h = await staff(c, OWNER_NO)
+        made = await make_budget(c, h, tmp_path)
+        rid = stored(tmp_path, made.doc_id)["meta"]["run_id"]
+    async with client_for(rollback_app(tmp_path, forget=("budget.estimate",))) as c:
+        h = await staff(c, OWNER_NO)
+        r = await c.post("/v1/budget", headers=h, json={"run_id": rid})
+        assert r.status_code == 409 and r.json()["code"] == doc_lock.LOCKED_CODE
+        assert r.json()["doc"]["doc_id"] == made.doc_id
+        shown = await c.get(f"/v1/budget/runs/{rid}", headers=h)
+        assert shown.status_code == 200 and shown.json()["budget"] is None
+        locked = shown.json()["locked"]
+        assert locked["locked"] is True and locked["lock_message"] == doc_lock.LOCKED_MESSAGE
+        for secret in made.secrets:
+            assert secret not in shown.text and secret not in r.text
+        docs = (await c.get(f"/v1/projects/{made.project_id}", headers=h)).json()["project"]
+        assert [d["kind"] for d in docs["documents"]].count(KIND) == 1
+        # 다른 제안서의 산출내역은 그대로 만들 수 있는 길이 막히지 않는다(이 코드는 표식을 몰라
+        # 새 문서도 만들지 못하지만, 까닭이 "이미 잠긴 산출내역"은 아니다)
+        other = await new_run(c, h)
+        r = await c.get(f"/v1/budget/runs/{other}", headers=h)
+        assert r.json() == {"budget": None}
+    async with client_for(new_code(tmp_path)) as c:
+        h = await staff(c, OWNER_NO)
+        again = await c.post("/v1/budget", headers=h, json={"run_id": rid})
+        assert again.status_code == 200 and again.json()["budget"]["doc_id"] == made.doc_id
+
+
 async def test_proposal_request_file_keeps_the_previous_shape(tmp_path):
     """본문 금액은 제안서 요청의 기존 칸에만 쓴다 — 새 칸이 없다(옛 코드가 다시 저장해도 잃지
     않는다)."""

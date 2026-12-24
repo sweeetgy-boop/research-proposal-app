@@ -26,6 +26,7 @@ basis:
 
 # 과학문화활동비 상한 = 인건비 소계의 5% (수행기준 별표 5) — 넘으면 경고(저장은 막지 않는다).
 # config/plans.yaml indirect_rate_percent 와 같아야 한다(다르면 앱이 뜨지 않는다 — 두 기능이 다른 상한을 쓰지 않게).
+# 아래 설명 글의 {rate} 자리에 이 값이 들어간다(과학문화활동비 글에 다른 비율을 적으면 앱이 뜨지 않는다).
 indirect_rate_percent: 5
 max_rows: 30                      # 표 하나의 줄 수 상한 (연구계획서와 같은 값 — 그대로 넘기려고)
 max_amount_thousand: 1000000000   # 금액 한 칸·한 줄의 상한(천원) — 1조 원
@@ -73,9 +74,9 @@ categories:
     group: 간접비
     name: 과학문화활동비
     formula: basis_amount
-    formula_text: 내역마다 산출근거와 금액 — 인건비 소계의 5% 이하
+    formula_text: 내역마다 산출근거와 금액 — 인건비 소계의 {rate}% 이하
     basis: 수행기준 별표 5 · 세칙 별지 제3호서식 7-다
-    rule: 인건비의 5% 이하로 계상
+    rule: 인건비의 {rate}% 이하로 계상
 
 # 연구활동비의 구분(세칙 별지 제3호서식 7-다 연구활동비 표의 네 줄)
 activity_rows:

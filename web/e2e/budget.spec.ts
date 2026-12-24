@@ -179,3 +179,194 @@ test("공용 계정 · 좁은 화면 — 모르는 값은 빈칸이고 0 이 되
   await page.setViewportSize({ width: 360, height: 800 });
   await noOverflow(page);
 });
+
+// ── 저장이 서로 덮지 않는다 (2026-12-24 검토) ─────────────────────────────
+const REST_NONE = ["internal", "external", "equipment", "activity", "indirect"]; // 위탁연구비만 쓴다
+const NONE_NAMES = ["내부인건비", "외부인건비", "연구시설·장비·재료비", "연구활동비", "과학문화활동비"];
+type RunBudgetValue = { account: string; amount_thousand_krw: number | null } | null;
+
+const saveButton = (page: Page) => page.getByRole("button", { name: "저장", exact: true });
+const csrf = async (page: Page) => ({ "X-RRA-CSRF": await page.evaluate(() => sessionStorage.getItem("rra-csrf") ?? "") });
+
+/** 앱 안에서 주소만 옮긴다(새로 읽지 않는다 — 화면의 캐시가 남는다) */
+async function appGo(page: Page, url: string) {
+  await page.evaluate((u) => {
+    history.pushState({}, "", u);
+    dispatchEvent(new PopStateEvent("popstate", { state: {} }));
+  }, url);
+}
+
+async function runBudgetOf(page: Page, runId: string): Promise<RunBudgetValue> {
+  const r = await page.request.get(`/v1/runs/${runId}/request`);
+  return ((await r.json()) as { request: { budget: RunBudgetValue } }).request.budget;
+}
+
+/** ①에서 손으로 적은 것과 같은 저장 */
+async function typeRunBudget(page: Page, runId: string, budget: RunBudgetValue) {
+  const { request } = (await (await page.request.get(`/v1/runs/${runId}/request`)).json()) as { request: Record<string, unknown> };
+  const r = await page.request.post(`/v1/runs/${runId}/regenerate`, { headers: await csrf(page), data: { request: { ...request, budget }, mode: "sections" } });
+  expect(r.ok()).toBeTruthy();
+}
+
+async function newEstimate(page: Page, runId: string): Promise<string> {
+  const r = await page.request.post("/v1/budget", { headers: await csrf(page), data: { run_id: runId } });
+  expect(r.ok()).toBeTruthy();
+  return ((await r.json()) as { budget: { doc_id: string } }).budget.doc_id;
+}
+
+/** 다른 창의 저장 */
+async function saveElsewhere(page: Page, docId: string, version: number, total: string, more: Record<string, unknown> = {}) {
+  const r = await page.request.put(`/v1/budget/${docId}`, {
+    headers: await csrf(page),
+    data: { base_version: version, budget: { commissioned: [{ task: "다른 창의 과업", total }], none: REST_NONE }, body_basis: "net", ...more },
+  });
+  expect(r.ok(), await r.text()).toBeTruthy();
+}
+
+async function fillCommissioned(page: Page, total: string) {
+  for (const name of NONE_NAMES) await page.getByLabel(`${name} 해당 없음`).check();
+  await page.getByRole("button", { name: "위탁연구비 줄 더하기" }).click();
+  await page.getByLabel("위탁연구비 1 총액(천원)").fill(total);
+  await expect(page.getByTestId("budget-net")).toContainText(`${Number(total).toLocaleString("ko-KR")}천원`);
+}
+
+test("본문 금액을 넣지 못했거나 ①에서 고쳐 어긋나면 — 고친 것이 없어도 [저장]으로 맞춘다", async ({ page }) => {
+  test.setTimeout(120_000);
+  await loginStaff(page);
+  const runId = await createRun(page);
+  // 제안서에 임시 편집이 있어 넣지 못한다
+  const draft = (await (await page.request.get(`/v1/runs/${runId}/draft`)).json()) as { sections: { key: string; sentences: unknown[] }[] };
+  const key = draft.sections.find((s) => s.sentences.length > 0)!.key;
+  const put = await page.request.put(`/v1/runs/${runId}/draft/working`, { headers: await csrf(page), data: { sections: [{ key, sentences: [{ text: "임시로 고친 문장입니다." }] }] } });
+  expect(put.ok()).toBeTruthy();
+  await page.goto(`/budget/${await newEstimate(page, runId)}`);
+  await fillCommissioned(page, "5000");
+  await saveButton(page).click();
+  await expect(page.getByTestId("budget-sync")).toContainText("다시 저장해 주십시오");
+  await expect(saveButton(page)).toBeEnabled();
+  expect(await runBudgetOf(page, runId)).toBeNull();
+  // 임시 편집을 버린 뒤 — 안내대로 다시 저장
+  expect((await page.request.delete(`/v1/runs/${runId}/draft/working`, { headers: await csrf(page) })).ok()).toBeTruthy();
+  await saveButton(page).click();
+  await expect(page.getByTestId("budget-sync")).toContainText("본문 소요예산에 5,000천원을 넣었습니다");
+  await expect(page.getByTestId("budget-body-state")).toContainText("5,000천원이 들어가 있습니다");
+  await expect(saveButton(page)).toBeDisabled();
+  // ①에서 손으로 고쳤다
+  await typeRunBudget(page, runId, { account: "", amount_thousand_krw: 4000 });
+  await page.reload();
+  await expect(page.getByTestId("budget-body-state")).toContainText("[저장]하면 산출내역 금액으로 맞춥니다");
+  await saveButton(page).click();
+  await expect(page.getByTestId("budget-sync")).toContainText("4,000천원에서 5,000천원으로 바꿨습니다");
+  await expect(saveButton(page)).toBeDisabled();
+  expect((await runBudgetOf(page, runId))?.amount_thousand_krw).toBe(5000);
+});
+
+test("저장하는 동안 친 글은 남고, 다시 들어온 화면은 다른 창의 저장을 덮지 않는다, 나갈 때 묻는다", async ({ page }) => {
+  test.setTimeout(120_000);
+  await loginStaff(page);
+  const runId = await createRun(page);
+  const docId = await newEstimate(page, runId);
+  await page.goto(`/budget/${docId}`);
+  await page.getByLabel("연구기간(개월)").fill("12");
+  await page.route("**/v1/budget/d-*", async (route) => {
+    if (route.request().method() === "PUT") await new Promise((resolve) => setTimeout(resolve, 1000));
+    await route.continue();
+  });
+  await saveButton(page).click();
+  await slowType(page, "국내여비 산출근거", "현장 조사 네 번");
+  await expect(page.getByText(/저장하지 않은 고침이 있습니다/)).toBeVisible();
+  await expect(saveButton(page)).toBeEnabled(); // 첫 저장이 끝났다
+  await expect(page.getByLabel("국내여비 산출근거")).toHaveValue("현장 조사 네 번");
+  await expect(page.getByTestId("budget-saved")).toHaveCount(0);
+  await page.unrouteAll({ behavior: "wait" });
+  await saveButton(page).click();
+  await expect(page.getByTestId("budget-saved")).toBeVisible();
+  const stored = (await (await page.request.get(`/v1/budget/${docId}`)).json()) as { budget: { version: number; input: { activity: Record<string, { basis: string }> } } };
+  expect(stored.budget.input.activity.domestic_travel?.basis).toBe("현장 조사 네 번");
+
+  // 고친 것이 있는 채 나가면 묻는다
+  await page.getByLabel("예산과목").fill("버릴 과목");
+  await page.getByRole("link", { name: "과제 폴더" }).first().click();
+  const dialog = page.getByRole("dialog", { name: "저장하지 않고 나갈까요?" });
+  await dialog.getByRole("button", { name: "계속 고치기" }).click();
+  await expect(page.getByLabel("예산과목")).toHaveValue("버릴 과목");
+  await page.getByRole("link", { name: "과제 폴더" }).first().click();
+  await dialog.getByRole("button", { name: "저장하지 않고 나가기" }).click();
+  await expect(page.getByRole("link", { name: "산출내역 열기" })).toBeVisible();
+
+  // 그 사이 다른 창이 저장했다 — 다시 들어오면 새 값이 보이고, 저장해도 덮지 않는다
+  await saveElsewhere(page, docId, stored.budget.version, "5000");
+  await page.waitForTimeout(5_200); // 화면 캐시가 낡을 때까지(5초)
+  await page.getByRole("link", { name: "산출내역 열기" }).click();
+  await expect(page.getByLabel("위탁연구비 1 과업명")).toHaveValue("다른 창의 과업");
+  await page.getByLabel("예산과목").fill("새 과목");
+  await saveButton(page).click();
+  await expect(page.getByTestId("budget-saved")).toBeVisible();
+  const after = (await (await page.request.get(`/v1/budget/${docId}`)).json()) as { budget: { version: number; account: string; input: { commissioned: { task: string }[] } } };
+  expect(after.budget.input.commissioned[0]?.task).toBe("다른 창의 과업");
+  expect(after.budget.account).toBe("새 과목");
+
+  // 열어 둔 채 다른 창이 저장했다 — 고친 화면은 409 로 막히고 고침은 남는다
+  await page.getByLabel("예산과목").fill("늦은 과목");
+  await saveElsewhere(page, docId, after.budget.version, "6000");
+  await saveButton(page).click();
+  await expect(page.getByTestId("budget-newer")).toBeVisible();
+  await expect(page.getByLabel("예산과목")).toHaveValue("늦은 과목");
+  await page.getByRole("button", { name: "고침을 버리고 새로 불러오기" }).click();
+  await expect(page.getByLabel("위탁연구비 1 총액(천원)")).toHaveValue("6000");
+});
+
+test("① 입력 화면의 저장이 산출내역으로 바뀐 소요예산을 옛 값으로 덮지 않는다 — 한 창·두 창", async ({ page }) => {
+  test.setTimeout(150_000);
+  await loginStaff(page);
+  const runId = await createRun(page);
+  await typeRunBudget(page, runId, { account: "옛과목", amount_thousand_krw: 5 });
+  const docId = await newEstimate(page, runId);
+  const optional = () => page.getByText("선택 입력 (가제·제약·부서·예산)").click();
+  const saveInput = async () => {
+    await page.getByRole("button", { name: "입력 저장" }).click();
+    const dialog = page.getByRole("dialog", { name: "바뀐 입력을 초안에 반영할까요?" });
+    await expect(dialog.getByText("제안부서", { exact: true })).toBeVisible();
+    await expect(dialog.getByText("소요예산", { exact: true })).toHaveCount(0); // 고치지 않은 칸이다
+    await dialog.getByRole("button", { name: "입력만 저장" }).click();
+    await expect(page).toHaveURL(new RegExp(`/runs/${runId}/draft$`));
+  };
+
+  // 한 창 — ①을 본 뒤 산출내역을 저장하고 ①로 돌아온다
+  await page.goto(`/runs/${runId}/idea`);
+  await optional();
+  await expect(page.getByLabel("금액(천원)")).toHaveValue("5");
+  await appGo(page, `/budget/${docId}`);
+  await fillCommissioned(page, "777");
+  await page.getByRole("radio", { name: /실제 소요예산/ }).check();
+  await page.getByLabel("예산과목").fill("새과목");
+  await saveButton(page).click();
+  await expect(page.getByTestId("budget-sync")).toContainText("5천원에서 777천원으로 바꿨습니다");
+  await appGo(page, `/runs/${runId}/idea`);
+  await optional();
+  await expect(page.getByLabel("금액(천원)")).toHaveValue("777");
+  await expect(page.getByLabel("예산과목")).toHaveValue("새과목");
+  await page.getByLabel("제안부서").fill("지어낸 부서");
+  await saveInput();
+  expect(await runBudgetOf(page, runId)).toEqual({ account: "새과목", amount_thousand_krw: 777 });
+
+  // 두 창 — ①을 열어 둔 채 다른 창이 산출내역을 저장한다
+  await page.goto(`/runs/${runId}/idea`);
+  await optional();
+  await expect(page.getByLabel("금액(천원)")).toHaveValue("777");
+  await saveElsewhere(page, docId, 2, "888", { account: "다른과목" });
+  await page.getByLabel("제안부서").fill("다른 부서");
+  await saveInput();
+  expect(await runBudgetOf(page, runId)).toEqual({ account: "다른과목", amount_thousand_krw: 888 });
+
+  // 이 화면에서 고친 금액은 사용자의 값이 간다
+  await page.goto(`/runs/${runId}/idea`);
+  await optional();
+  await page.getByLabel("금액(천원)").fill("900");
+  await page.getByRole("button", { name: "입력 저장" }).click();
+  const dialog = page.getByRole("dialog", { name: "바뀐 입력을 초안에 반영할까요?" });
+  await expect(dialog.getByText("소요예산", { exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "입력만 저장" }).click();
+  await expect(page).toHaveURL(new RegExp(`/runs/${runId}/draft$`));
+  expect(await runBudgetOf(page, runId)).toEqual({ account: "다른과목", amount_thousand_krw: 900 });
+});

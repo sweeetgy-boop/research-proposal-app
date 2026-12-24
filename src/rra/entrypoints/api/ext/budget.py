@@ -1,8 +1,10 @@
 """제안서 "예상 연구비(안)" REST (ADR 0115) — 서비스는 `BudgetDesk`(조립 `rra.compose_ext.budget`).
 
 - GET  /v1/budget/config            화면이 쓰는 비목·계산식 설명·근거 조항·개정일 (설정에서)
-- POST /v1/budget {run_id}          그 제안서의 산출내역 문서 — 만들면 201, 있던 것이면 200
+- POST /v1/budget {run_id}          그 제안서의 산출내역 문서 — 만들면 201, 있던 것이면 200,
+                                    잠겨 있으면 409(새로 만들지 않는다)
 - GET  /v1/budget/runs/{run_id}     그 제안서의 산출내역 요약 — 없으면 200 + null
+                                    (잠겨 있으면 `locked` 에 제목·안내)
 - GET  /v1/budget/{doc_id}          한 건 (공유받은 사람에게도 지금 버전)
 - PUT  /v1/budget/{doc_id}          저장 `{base_version, budget, body_basis, account, attach}` —
                                     다시 계산하고, 고른 금액·예산과목을 제안서 본문 칸에 맞춘다
@@ -25,11 +27,16 @@ from pydantic import BaseModel, ConfigDict, Field
 from rra.application.ports import ProjectNotFound, ProjectUnreadable
 from rra.application.ports.run_store import RunNotFound
 from rra.application.services.project_manager import DocConflict, DocRejected
-from rra.application.usecases.budget import KIND, BudgetDesk
+from rra.application.usecases.budget import KIND, BudgetDesk, EstimateLocked
 from rra.domain.models.budget import APPENDIX_NAME, CAP, SHOWN_NAME
 from rra.domain.rules import budget_estimate as rules
 from rra.domain.rules.project_docs import ProjectRejected
-from rra.entrypoints.api.context import DOC_NOT_FOUND, PROJECT_NOT_FOUND
+from rra.entrypoints.api.context import (
+    DOC_NOT_FOUND,
+    PROJECT_NOT_FOUND,
+    DocLockedProblem,
+)
+from rra.entrypoints.views_projects import locked_doc_payload
 
 DOC_KINDS = (KIND,)  # 공용 경로는 아래 저장 규칙을 거친다(꺼지면 공용 경로로 만들기·고치기 422)
 CAPS = (CAP,)  # 되돌리기 표식(ADR 0108) — 이 규칙을 모르는 코드에서는 산출내역 문서가 잠긴다
@@ -121,6 +128,8 @@ def register(app, ctx) -> None:
             raise HTTPException(404, RUN_NOT_FOUND) from None
 
     def _write_error(exc: Exception) -> Exception:
+        if isinstance(exc, EstimateLocked):
+            return DocLockedProblem(exc.doc, exc.reason)
         if isinstance(exc, rules.EstimateRejected):
             return HTTPException(422, str(exc))
         if isinstance(exc, DocConflict):
@@ -134,6 +143,7 @@ def register(app, ctx) -> None:
         return HTTPException(422, str(exc))
 
     handled = (
+        EstimateLocked,
         rules.EstimateRejected,
         DocConflict,
         DocRejected,
@@ -164,14 +174,21 @@ def register(app, ctx) -> None:
 
     @app.get(f"{base}/runs/{{run_id}}")
     async def run_route(request: Request, run_id: str) -> dict[str, Any]:
-        """그 제안서의 산출내역 요약 — 없으면 200 + null(제안서 화면·과제 폴더가 묻는다)."""
+        """그 제안서의 산출내역 요약 — 없으면 200 + null(제안서 화면·과제 폴더가 묻는다). 잠긴
+        산출내역이 있으면 `budget` 은 null 이고 `locked` 에 제목·안내만 싣는다(내용 없음)."""
         ctx.require_login(request)
         owner, rid = await _run(request, run_id)
         if not await desk.has_run(owner, rid):  # 남의 제안서·없는 제안서는 같은 404
             raise HTTPException(404, RUN_NOT_FOUND)
         doc = desk.find_for_run(owner, rid)
         if doc is None:
-            return {"budget": None}
+            lock = await desk.locked_for_run(owner, rid)
+            if lock is None:
+                return {"budget": None}
+            return {
+                "budget": None,
+                "locked": locked_doc_payload(lock.doc, ctx.clean, lock.reason),
+            }
         return {"budget": brief_view(ctx, desk, doc, await desk.body_state(owner, doc))}
 
     @app.get(f"{base}/{{doc_id}}")
