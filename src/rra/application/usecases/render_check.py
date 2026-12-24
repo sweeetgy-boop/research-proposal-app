@@ -15,7 +15,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from rra.domain.models import Confirmation, Draft, ProposerInfo
@@ -29,6 +29,9 @@ STRATEGY_UNCONFIRMED = "2-가-(3) 전략방향·전략과제: 전략이 확정�
 FAILED_SECTIONS = (
     "생성 실패 섹션 {n}개({names})가 빈칸으로 나갑니다 — 초안 화면에서 다시 생성하십시오."
 )
+# 별첨(ADR 0116) — 붙이지 못해도 제안서는 별첨 없이 나간다
+APPENDIX_FAILED = "별첨 '{title}'을(를) 붙이지 못했습니다 — 제안서는 이 별첨 없이 나갑니다."
+APPENDIX_FAILED_UNNAMED = "별첨을 붙이지 못했습니다 — 제안서는 이 별첨 없이 나갑니다."
 
 
 @dataclass(frozen=True)
@@ -45,6 +48,10 @@ class RenderCheck:
     unresolved: list[LintProblem] = field(default_factory=list)
     overflow: list[Overflow] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    # 별첨(ADR 0116) — 파일 끝에 붙는(붙인) 별첨 제목, 붙이지 못한 별첨의 이름. 알림 수(count)에는
+    # 붙이지 못한 것만 notes 의 한 줄로 들어간다
+    appendices: list[str] = field(default_factory=list)
+    appendix_failed: list[str] = field(default_factory=list)
 
     @property
     def count(self) -> int:
@@ -114,3 +121,21 @@ def render_check(
         elif not confirmed.get(STRATEGY_KEY):
             notes.append(STRATEGY_UNCONFIRMED)
     return RenderCheck(unresolved=unresolved, overflow=overflow, notes=notes)
+
+
+def with_appendices(
+    check: RenderCheck, attached: Sequence[str], failed: Sequence[str]
+) -> RenderCheck:
+    """점검 결과에 별첨 결과를 싣는다 — 붙는(붙인) 별첨 제목과, 붙이지 못한 것마다 알림 한 줄
+    (맨 위). 둘 다 비면 받은 점검 그대로 (별첨 원천이 없는 제안서는 아무것도 달라지지 않는다)."""
+    if not attached and not failed:
+        return check
+    lines = [
+        APPENDIX_FAILED.format(title=name) if name else APPENDIX_FAILED_UNNAMED for name in failed
+    ]
+    return replace(
+        check,
+        notes=[*lines, *check.notes],
+        appendices=list(attached),
+        appendix_failed=[name for name in failed if name],
+    )

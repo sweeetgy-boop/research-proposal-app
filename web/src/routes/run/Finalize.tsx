@@ -19,6 +19,17 @@ import { UntrustedText } from "@/components/UntrustedText";
 import { useToast } from "@/components/ui/toast";
 import { sectionTitle } from "@/lib/sections";
 import { canFinalize } from "@/lib/runSteps";
+import { FeaturePanels } from "@/app/FeaturePanels";
+
+/** 점검 응답에 실려 오는 별첨 결과(ADR 0116) — 별첨이 없는 제안서의 응답에는 이 칸이 없다 */
+interface AppendixInfo {
+  appendices?: string[];
+  appendix_failed?: string[];
+}
+const appendixInfo = (check: unknown): { attached: string[]; failed: string[] } => {
+  const c = (check ?? {}) as AppendixInfo;
+  return { attached: c.appendices ?? [], failed: c.appendix_failed ?? [] };
+};
 
 export default function Finalize() {
   const { run, refetch } = useRunContext();
@@ -37,7 +48,7 @@ export default function Finalize() {
   const [version, setVersion] = React.useState<number | "">("");
   // 제안자 정보 — 이 화면의 메모리에만, 마무리 요청 본문으로만 보낸다 (저장 금지)
   const [proposer, setProposer] = React.useState({ department: "", proposed_on: "", p_rank: "", p_name: "", p_phone: "", h_rank: "", h_name: "", h_phone: "" });
-  const [lastCheck, setLastCheck] = React.useState<{ count: number; version: string | null } | null>(null);
+  const [lastCheck, setLastCheck] = React.useState<{ count: number; version: string | null; attached: string[]; failed: string[] } | null>(null);
   // [G] 확인 전 그림(넣은 것만) — 마무리 전에 한 번 더 묻는다
   const unconfirmedFigures = (draft.data?.figures ?? []).filter((f) => f.included && !f.confirmed);
   const [askFigures, setAskFigures] = React.useState(false);
@@ -85,7 +96,7 @@ export default function Finalize() {
       a.click();
       a.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
-      setLastCheck({ count: out.check?.count ?? 0, version: out.version });
+      setLastCheck({ count: out.check?.count ?? 0, version: out.version, ...appendixInfo(out.check) });
       toast(`${out.filename} 을 내려받았습니다.`, "success");
       refetch();
       check.refetch();
@@ -236,11 +247,25 @@ export default function Finalize() {
           </div>
         </fieldset>
 
+        {/* 기능이 건 패널 자리(ADR 0116) — 건 기능이 없거나 꺼져 있으면 아무것도 그리지 않는다 */}
+        <FeaturePanels slot="finalize" props={{ runId: id, version: version === "" ? run.draft_version || null : version, status: run.status }} inForm />
         <ProblemBanner error={finalize.error} />
+        {lastCheck && lastCheck.failed.length > 0 && (
+          <Alert variant="warning" role="status">
+            <FileCheck2 aria-hidden="true" />
+            <div>
+              <AlertTitle>별첨 {lastCheck.failed.length}건을 붙이지 못했습니다</AlertTitle>
+              <AlertDescription>
+                내려받은 파일에는 이 별첨이 없습니다: <UntrustedText text={lastCheck.failed.join(", ")} />. 잠시 뒤 다시 내려받아도 같으면 관리자에게 알려 주십시오.
+              </AlertDescription>
+            </div>
+          </Alert>
+        )}
         <div className="flex flex-wrap items-center justify-end gap-2">
           {lastCheck && (
             <span className="text-sm text-muted-foreground" role="status">
               v{lastCheck.version} 파일 생성 · 렌더 점검 알림 {lastCheck.count}건
+              {lastCheck.attached.length > 0 && ` · 별첨 ${lastCheck.attached.length}건 포함`}
             </span>
           )}
           <Button type="submit" disabled={!gate.ok || finalize.isPending}>
@@ -314,6 +339,11 @@ export default function Finalize() {
               </div>
             )
           ) : null}
+          {appendixInfo(check.data).attached.length > 0 && (
+            <p className="mt-2 text-sm" data-appendix-planned>
+              별첨 {appendixInfo(check.data).attached.length}건이 파일 끝에 붙습니다: <UntrustedText text={appendixInfo(check.data).attached.join(", ")} />
+            </p>
+          )}
         </section>
       </aside>
     </div>
