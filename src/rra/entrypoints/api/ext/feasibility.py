@@ -149,7 +149,11 @@ def register(app, ctx) -> None:
             owner, _ = ctx.own_project(request, project_id)
         data = await request.body()
         try:
-            created = await desk.upload(owner, data, project_id or None)
+            # 브라우저가 올리기를 끊으면 차례 기다리기·읽기를 멈춘다 — 499 (ADR 0038·0113).
+            # 취소는 읽기 구간에만 걸린다(읽은 뒤 문서 만들기·원본 보관은 한 번에 끝난다)
+            created = await cancel_on_disconnect(
+                request, desk.upload(owner, data, project_id or None)
+            )
         except ProposalUnreadable as exc:
             if exc.code == "busy":  # 동시에 읽는 파일이 많다 — 잠시 뒤 다시 (문서는 만들지 않았다)
                 raise HTTPException(503, BUSY) from None

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from pathlib import Path
 
 import pytest
@@ -232,6 +233,135 @@ def test_a_reader_built_once_serves_several_event_loops(spec, monkeypatch, which
 
     for _ in range(3):
         assert asyncio.run(crowded()) == ["busy", "not_hwpx"]
+
+
+# ── 실제 자식 프로세스 — 읽는 중 취소(올리기를 끊음) ──────────────
+class StuckChild:
+    """실제 격리 자식을 띄우되 처음 `stuck` 번은 입력을 주지 않는다(쓰는 쪽이 열린 파이프) —
+    자식은 입력을 기다리며 멈춰 있다. 그 뒤로는 그대로 읽는다."""
+
+    def __init__(self, real, stuck: int = 1):
+        self.real, self.stuck, self.calls = real, stuck, 0
+
+    async def __call__(self, fd, fmt, limits):
+        self.calls += 1
+        if self.calls > self.stuck:
+            return await self.real(fd, fmt, limits)
+        read_end, write_end = os.pipe()
+        try:
+            return await self.real(read_end, fmt, limits)
+        finally:
+            os.close(read_end)
+            os.close(write_end)
+
+
+@pytest.fixture
+def child_pids(monkeypatch) -> list[int]:
+    """격리 자식이 뜰 때마다 그 pid 를 적는다."""
+    pids: list[int] = []
+    spawn = asyncio.create_subprocess_exec
+
+    async def spy(*args, **kwargs):
+        proc = await spawn(*args, **kwargs)
+        pids.append(proc.pid)
+        return proc
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spy)
+    return pids
+
+
+def alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+async def until(check, what: str) -> None:
+    for _ in range(600):
+        if check():
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError(what)
+
+
+async def test_cancelling_a_read_kills_its_child_and_returns_the_slot(
+    spec, monkeypatch, child_pids
+):
+    """읽는 중에 작업이 취소되면(올리기를 끊음) 자식을 죽인 뒤에 자리를 반납한다."""
+    stuck = StuckChild(proposal_hwpx.run_parser)
+    monkeypatch.setattr(proposal_hwpx, "run_parser", stuck)
+    reader = SandboxProposalReader(spec, max_parallel=1, queue_wait_sec=0.05)
+    read = ReadProposalHwpx(reader, max_bytes=20 * 1024 * 1024)
+    task = asyncio.create_task(read(fake_proposal()))
+    await until(lambda: len(child_pids) == 1, "자식이 뜨지 않았다")
+    await asyncio.sleep(0.1)
+    assert alive(child_pids[0]) and not task.done()  # 자식이 입력을 기다리며 떠 있다
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert not alive(child_pids[0])  # 취소가 끝났을 때 자식은 이미 죽고 거둬졌다
+    got = await read(fake_proposal())  # 자리가 샜다면 0.05초 뒤 busy 다
+    assert got.title == "시험 배수 개선 연구" and len(child_pids) == 2
+
+
+async def test_cancelling_while_the_blank_form_is_read_leaves_nothing_behind(
+    tmp_path, monkeypatch, child_pids
+):
+    """보고서 읽기는 본문보다 먼저 바탕(빈 양식)을 자식으로 읽는다 — 그 구간에서 취소돼도
+    자식·자리가 남지 않고, 바탕은 다음 읽기가 다시 읽는다(반쯤 읽은 바탕을 쓰지 않는다)."""
+    from rra.adapters.rendering.form_fill import FormFillRenderer
+    from rra.domain.rules import forms as form_rules
+    from tests.fakes_reports import REPORT_VALUES, report_form
+
+    form = report_spec()
+    (tmp_path / form.original).write_bytes(report_form(form))
+    data = FormFillRenderer(tmp_path).render(form, REPORT_VALUES)
+    stuck = StuckChild(report_hwpx.run_parser)
+    monkeypatch.setattr(report_hwpx, "run_parser", stuck)
+    reader = SandboxReportReader(
+        form, baseline=tmp_path / form.original, max_parallel=1, queue_wait_sec=0.05
+    )
+    task = asyncio.create_task(reader.read(data))
+    await until(lambda: len(child_pids) == 1, "바탕을 읽는 자식이 뜨지 않았다")
+    await asyncio.sleep(0.1)
+    assert alive(child_pids[0]) and reader._base is None
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert not alive(child_pids[0]) and reader._base is None  # 바탕을 읽었다고 적지 않았다
+    got = await reader.read(data)  # 바탕 → 본문, 자리를 한 번에 하나씩 쥔다
+    assert got.values == form_rules.normalize(form, REPORT_VALUES)
+    assert got.guides_unfiltered is False and reader._base is not None
+    assert len(child_pids) == 3 and not any(alive(pid) for pid in child_pids)
+
+
+async def test_cancelling_while_the_report_body_is_read_keeps_the_blank_form(
+    tmp_path, monkeypatch, child_pids
+):
+    """바탕은 읽었고 본문을 읽는 중에 취소 — 자식·자리가 남지 않고 읽어 둔 바탕은 그대로 쓴다."""
+    from rra.adapters.rendering.form_fill import FormFillRenderer
+    from tests.fakes_reports import REPORT_VALUES, report_form
+
+    form = report_spec()
+    (tmp_path / form.original).write_bytes(report_form(form))
+    data = FormFillRenderer(tmp_path).render(form, REPORT_VALUES)
+    reader = SandboxReportReader(
+        form, baseline=tmp_path / form.original, max_parallel=1, queue_wait_sec=0.05
+    )
+    assert (await reader.read(data)).recognized  # 바탕까지 읽어 둔다 (자식 2번)
+    base = reader._base
+    stuck = StuckChild(report_hwpx.run_parser)
+    monkeypatch.setattr(report_hwpx, "run_parser", stuck)
+    task = asyncio.create_task(reader.read(data))
+    await until(lambda: len(child_pids) == 3, "본문을 읽는 자식이 뜨지 않았다")
+    await asyncio.sleep(0.1)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert not alive(child_pids[2]) and reader._base is base
+    assert (await reader.read(data)).recognized and len(child_pids) == 4
 
 
 # ── 실제 자식 프로세스 ────────────────────────────────────

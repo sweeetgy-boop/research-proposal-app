@@ -195,6 +195,23 @@ async def test_who_may_upload_is_unchanged_when_full(tmp_path, child):
         assert (await held).status_code == 201
 
 
+async def test_guest_gets_the_same_503_on_the_refine_upload(tmp_path, child):
+    """문서 다듬기는 공용 계정도 쓴다 — 자리가 차면 같은 503·같은 문구, 자리가 나면 201."""
+    app = app_with(tmp_path, refine=TIGHT)
+    async with client_for(app) as c:
+        g = await guest(c)
+        held = asyncio.create_task(upload(c, g, "refine"))
+        await child.until_inside(1)
+        late = await refused(c, g, "refine")
+        assert late.status_code == 503 and late.json()["detail"] == BUSY
+        assert not any(word in late.text.lower() for word in INTERNAL)
+        assert await doc_count(c, g, "refine") == 0
+        child.release.set()
+        assert (await held).status_code == 201
+        assert (await upload(c, g, "refine")).status_code == 201
+        assert await doc_count(c, g, "refine") == 2
+
+
 async def test_default_config_reads_as_before(tmp_path):
     """저장소의 설정 그대로(2개·20초) — 실제 자식으로 세 개를 한꺼번에 올려도 모두 읽힌다."""
     app = app_with(tmp_path)
