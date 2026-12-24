@@ -67,20 +67,33 @@ export function useReportStored(projectId: string) {
   };
 }
 
-/** 서식 항목 — `GET /v1/forms` 의 별지 제6호(연구완료 (중간) 보고서)에서 글 칸(text·paragraphs)만 */
+/** 서식 항목 — `GET /v1/forms` 의 별지 제6호(연구완료 (중간) 보고서). 글 칸(text·paragraphs)과 선택 칸(choice)·표(table).
+ *  서명·확정 칸(blank)은 화면에 없다(어떤 값이 와도 서버가 비운다) */
 export interface ReportSection {
   key: string;
   title: string;
   kind: string;
   group: string;
+  /** 선택 칸 — 여럿 고를 수 있는가 */
+  multiple?: boolean;
+  /** 선택 칸의 선택지(서식 등록의 글 그대로) */
+  options?: { key: string; title: string }[];
+  /** 표의 열 */
+  columns?: { key: string; title: string }[];
+  /** 표의 정해진 행(없으면 줄을 더하고 지우는 표) */
+  rows?: { key: string; title: string }[];
 }
 interface FormsOut {
   forms: { id: string; sections: ReportSection[] }[];
 }
+const SHOWN_KINDS = ["text", "paragraphs", "choice", "table"];
+/** 화면에서 고칠 수 있는 칸 — 선택지 없는 선택 칸·열 없는 표(옛 응답)는 그릴 것이 없어 뺀다 */
+export const editable = (s: ReportSection) =>
+  SHOWN_KINDS.includes(s.kind) && (s.kind !== "choice" || (s.options?.length ?? 0) > 0) && (s.kind !== "table" || (s.columns?.length ?? 0) > 0);
 export const getReportForm = async (): Promise<ReportSection[]> => {
   const out = await request<FormsOut>(`${V}/forms`);
   const form = out.forms.find((f) => f.id === REPORT_FORM);
-  return (form?.sections ?? []).filter((s) => s.kind === "text" || s.kind === "paragraphs");
+  return (form?.sections ?? []).filter(editable);
 };
 export function useReportForm(enabled: boolean) {
   return useQuery({ queryKey: reportKeys.form, queryFn: getReportForm, enabled, staleTime: 60_000 });
@@ -109,24 +122,7 @@ export function hasContent(content: ReportDoc["content"] | undefined): boolean {
     typeof v === "string" ? v.trim() !== "" : Array.isArray(v) ? v.some((x) => typeof x === "string" && x.trim() !== "") : false,
   );
 }
-/** 화면의 칸 글 → 서식 값(문단 칸은 한 줄에 한 문단). 화면에 없는 칸(선택·표)의 값은 그대로 둔다 */
-export function valuesFrom(sections: ReportSection[], texts: Record<string, string>, old: Values): Values {
-  const out: Values = { ...old };
-  for (const s of sections) {
-    const t = texts[s.key] ?? "";
-    out[s.key] = s.kind === "paragraphs" ? t.split("\n").map((l) => l.trim()).filter(Boolean) : t.trim();
-  }
-  return out;
-}
-export function textsFrom(sections: ReportSection[], values: Values): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const s of sections) {
-    const v = values[s.key];
-    out[s.key] = Array.isArray(v) ? v.filter((x) => typeof x === "string").join("\n") : typeof v === "string" ? v : "";
-  }
-  return out;
-}
-/** 칸 글만 바꾼다 — 고른 중간·완료 값은 그대로 보낸다 */
+/** 칸 값만 바꾼다(글·선택·표 — `model.valuesFrom` 이 만든 값) — 고른 중간·완료 값은 그대로 보낸다 */
 export const saveValues = (doc: ReportDoc, values: Values) =>
   request<{ doc: ReportDoc; saved: boolean }>(`${V}/docs/${enc(doc.id)}`, {
     method: "PUT",

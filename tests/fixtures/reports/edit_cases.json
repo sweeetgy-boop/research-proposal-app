@@ -1,0 +1,107 @@
+{
+  "note": "보고서 [내용 넣기·고치기] 화면이 만드는 선택 칸·표 값과 서버 서식 규칙을 맞추는 시험 표(ADR 0114). 파이썬(tests/domain/test_report_edit_rules.py)과 웹(web/src/features/reports/editor.test.tsx)이 함께 읽는다. 항목·선택지·열·행 이름과 값은 모두 지어낸 것이다.",
+  "limits": { "max_table_rows": 200, "max_cell_chars": 5000 },
+  "sections": [
+    {
+      "key": "pick_one",
+      "title": "지어낸 하나 고르기",
+      "kind": "choice",
+      "group": "지어낸 묶음 가",
+      "multiple": false,
+      "options": [
+        { "key": "alpha", "title": "지어낸 선택지 가" },
+        { "key": "beta", "title": "지어낸 선택지 나" },
+        { "key": "gamma", "title": "지어낸 선택지 다" }
+      ],
+      "columns": [],
+      "rows": []
+    },
+    {
+      "key": "pick_many",
+      "title": "지어낸 여럿 고르기",
+      "kind": "choice",
+      "group": "지어낸 묶음 가",
+      "multiple": true,
+      "options": [
+        { "key": "alpha", "title": "지어낸 선택지 가" },
+        { "key": "beta", "title": "지어낸 선택지 나" },
+        { "key": "gamma", "title": "지어낸 선택지 다" }
+      ],
+      "columns": [],
+      "rows": []
+    },
+    { "key": "line", "title": "지어낸 한 줄 칸", "kind": "text", "group": "지어낸 묶음 가", "multiple": false, "options": [], "columns": [], "rows": [] },
+    { "key": "paras", "title": "지어낸 문단 칸", "kind": "paragraphs", "group": "지어낸 묶음 나", "multiple": false, "options": [], "columns": [], "rows": [] },
+    {
+      "key": "grid",
+      "title": "지어낸 늘어나는 표",
+      "kind": "table",
+      "group": "지어낸 묶음 나",
+      "multiple": false,
+      "options": [],
+      "columns": [
+        { "key": "name", "title": "지어낸 이름 열" },
+        { "key": "memo", "title": "지어낸 비고 열" }
+      ],
+      "rows": []
+    },
+    {
+      "key": "fixed",
+      "title": "지어낸 정해진 행 표",
+      "kind": "table",
+      "group": "지어낸 묶음 나",
+      "multiple": false,
+      "options": [],
+      "columns": [
+        { "key": "name", "title": "지어낸 이름 열" },
+        { "key": "memo", "title": "지어낸 비고 열" }
+      ],
+      "rows": [
+        { "key": "first", "title": "지어낸 첫째 행" },
+        { "key": "second", "title": "지어낸 둘째 행" },
+        { "key": "third", "title": "지어낸 셋째 행" }
+      ]
+    }
+  ],
+  "cases": [
+    { "name": "하나 고르기", "key": "pick_one", "state": ["beta"], "want": ["beta"] },
+    { "name": "고르지 않음으로 되돌리기", "key": "pick_one", "state": [], "want": [] },
+    { "name": "여럿 — 누른 순서와 무관하게 선택지 순서", "key": "pick_many", "state": ["gamma", "alpha"], "want": ["alpha", "gamma"] },
+    { "name": "여럿 — 모두 끔", "key": "pick_many", "state": [], "want": [] },
+    { "name": "한 줄 — 앞뒤 공백 정리", "key": "line", "state": "  지어낸 한 줄  ", "want": "지어낸 한 줄" },
+    { "name": "문단 — 한 줄에 한 문단, 빈 줄은 없는 것", "key": "paras", "state": "첫 문단\n\n  둘째 문단 ", "want": ["첫 문단", "둘째 문단"] },
+    {
+      "name": "늘어나는 표 — 빈 칸·빈 줄을 빼고 칸의 앞뒤 공백 정리(칸 안의 줄 나눔은 둔다)",
+      "key": "grid",
+      "state": [{ "name": " 지어낸 이름 ", "memo": "" }, {}, { "memo": "둘째 줄\n셋째 줄" }, { "name": "   " }],
+      "want": [{ "name": "지어낸 이름" }, { "memo": "둘째 줄\n셋째 줄" }]
+    },
+    { "name": "늘어나는 표 — 모두 지움", "key": "grid", "state": [], "want": [] },
+    {
+      "name": "정해진 행 — 자리를 지키고 끝의 빈 행만 뺀다",
+      "key": "fixed",
+      "state": [{}, { "name": "지어낸 둘째" }, { "memo": " " }],
+      "want": [{}, { "name": "지어낸 둘째" }]
+    },
+    { "name": "정해진 행 — 모두 비면 빈 표", "key": "fixed", "state": [{}, {}, {}], "want": [] }
+  ],
+  "rejected": [
+    { "name": "모르는 선택지", "key": "pick_one", "stored": ["nope"] },
+    { "name": "하나만 고르는 칸에 둘", "key": "pick_one", "stored": ["alpha", "beta"] },
+    { "name": "선택 값이 글이 아님", "key": "pick_many", "stored": [1] },
+    { "name": "선택 값이 묶음", "key": "pick_many", "stored": { "alpha": true } },
+    { "name": "모르는 열", "key": "grid", "stored": [{ "nope": "지어낸 글" }] },
+    { "name": "행이 글", "key": "grid", "stored": ["지어낸 글"] },
+    { "name": "표가 글", "key": "grid", "stored": "지어낸 글" },
+    { "name": "칸이 목록", "key": "grid", "stored": [{ "name": ["지어낸 글"] }] },
+    { "name": "칸이 참·거짓", "key": "grid", "stored": [{ "name": true }] },
+    {
+      "name": "정해진 행 수 초과",
+      "key": "fixed",
+      "stored": [{ "name": "1" }, { "name": "2" }, { "name": "3" }, { "name": "4" }]
+    },
+    { "name": "정해진 행 — 모르는 행 이름", "key": "fixed", "stored": { "nope": { "name": "지어낸 글" } } },
+    { "name": "글 칸에 묶음", "key": "line", "stored": { "a": 1 } },
+    { "name": "문단 칸에 참·거짓", "key": "paras", "stored": [true] }
+  ]
+}

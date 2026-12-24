@@ -1,19 +1,19 @@
 /** 과제 폴더 패널 "보고서" — 붙인 보고서마다 중간 보고서/완료 보고서를 고르거나 바꾸고, 새 보고서를 붙일 때 반드시 고른다.
  *  고른 값은 그 문서에 남고 연구과제 홍보문이 중간·종료 자료를 고를 때 쓴다. 고르지 않은 기존 보고서는 "고르지 않음"으로 보인다.
+ *  [내용 넣기·고치기]는 `ContentEditor`(글 칸·선택 칸·표, ADR 0114).
  *  한글 파일 올리기(ADR 0110): 연구완료(중간) 보고서 한글 파일을 올리면 서버가 칸을 읽어 채운다 — 읽은 칸·못 읽은 칸·길어서 비운 칸을
  *  보이고 [내용 넣기·고치기]로 이어진다. 칸별 붙여넣기는 그대로 쓸 수 있다. 올린 글은 글자로만 그린다. */
 import * as React from "react";
-import { useQueryClient } from "@tanstack/react-query";
 import { FilePlus2, FileUp, Lock, Pencil } from "lucide-react";
 import type { DocRef, ProjectRef } from "@/app/feature";
 import { ProblemBanner } from "@/components/ProblemBanner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
 import { SkeletonBlock } from "@/components/ui/skeleton";
 import { isLockedDoc, LOCKED_NOTE } from "@/lib/lockedDoc";
 import { useAiCall } from "@/lib/useAiCall";
+import { ContentEditor } from "./ContentEditor";
 import {
   CANCELLED,
   countsLine,
@@ -24,21 +24,16 @@ import {
   LATE_REFRESH_MS,
   MAX_UPLOAD_BYTES,
   PHASES,
-  reportKeys,
   reuploadReport,
   savePhase,
-  saveValues,
-  textsFrom,
   TOO_BIG,
   uploadChecks,
   uploadMarks,
   uploadReport,
   useReport,
-  useReportForm,
   useReportStored,
   useUploadResult,
   useUploadStored,
-  valuesFrom,
   type ReportDoc,
   type ReportPhase,
   type UploadItem,
@@ -290,85 +285,6 @@ function PhaseRow({ docId, projectId, fresh }: { docId: string; projectId: strin
         ))}
       <ProblemBanner error={q.error ?? error} />
     </li>
-  );
-}
-
-/** 보고서 칸별 글 — 서식(별지 제6호) 항목 목록 그대로. 치는 동안 저장하지 않고 [저장]에서 한 번 */
-function ContentEditor({
-  doc,
-  projectId,
-  marks,
-  checks,
-  onDone,
-}: {
-  doc: ReportDoc;
-  projectId: string;
-  marks: Record<string, string>;
-  checks: Record<string, string>;
-  onDone: () => void;
-}) {
-  const form = useReportForm(true);
-  const stored = useReportStored(projectId);
-  const qc = useQueryClient();
-  const sections = form.data ?? [];
-  const [texts, setTexts] = React.useState<Record<string, string> | null>(null);
-  const [saving, setSaving] = React.useState(false);
-  const [error, setError] = React.useState<unknown>(null);
-  const id = React.useId();
-  const shown = texts ?? textsFrom(sections, (doc.content?.values ?? {}) as Record<string, unknown>);
-  const save = async () => {
-    setSaving(true);
-    setError(null);
-    try {
-      const out = await saveValues(doc, valuesFrom(sections, shown, (doc.content?.values ?? {}) as Record<string, unknown>));
-      stored(out.doc);
-      // 고쳐 저장한 칸은 '확인할 칸'에서 빠진다 — 읽은 결과를 다시 묻는다
-      void qc.invalidateQueries({ queryKey: reportKeys.upload(doc.id) });
-      onDone();
-    } catch (e) {
-      setError(e);
-    } finally {
-      setSaving(false);
-    }
-  };
-  const first = textsFrom(sections, (doc.content?.values ?? {}) as Record<string, unknown>);
-  if (form.isPending) return <SkeletonBlock lines={3} />;
-  return (
-    <div role="group" aria-label={`${doc.title || "보고서"} 내용`} className="space-y-3 rounded-lg border border-dashed p-3">
-      <p className="text-xs text-muted-foreground">보고서 한글 파일의 칸별 글을 옮겨 붙입니다. 문단 칸은 한 줄에 한 문단입니다.</p>
-      {sections.map((s) => {
-        // 못 읽은 칸은 비어 있는 동안만, 확인할 칸(값은 들어갔다)은 값이 있어도 알린다
-        const missed = marks[s.key] !== undefined && !(shown[s.key] ?? "").trim() ? marks[s.key] || "올린 파일에서 읽지 못한 칸입니다" : null;
-        // 확인할 칸은 사용자가 그 칸을 고치기 시작하면 알림을 숨긴다(이미 보고 고치는 중이다)
-        const touched = (shown[s.key] ?? "") !== (first[s.key] ?? "");
-        const note = missed ?? (checks[s.key] !== undefined && !touched ? checks[s.key] || "글이 섞였을 수 있습니다 — 확인해 주십시오" : null);
-        const described = note ? { "aria-describedby": `${id}-${s.key}-note` } : {};
-        return (
-          <div key={s.key} className="space-y-1">
-            <Label htmlFor={`${id}-${s.key}`}>{s.title}</Label>
-            {s.kind === "paragraphs" ? (
-              <Textarea id={`${id}-${s.key}`} rows={3} value={shown[s.key] ?? ""} onChange={(e) => setTexts({ ...shown, [s.key]: e.target.value })} {...described} />
-            ) : (
-              <Input id={`${id}-${s.key}`} value={shown[s.key] ?? ""} onChange={(e) => setTexts({ ...shown, [s.key]: e.target.value })} {...described} />
-            )}
-            {note && (
-              <p id={`${id}-${s.key}-note`} className="text-xs text-muted-foreground">
-                올린 파일: {note}
-              </p>
-            )}
-          </div>
-        );
-      })}
-      <ProblemBanner error={form.error ?? error} />
-      <div className="flex flex-wrap gap-2">
-        <Button type="button" size="sm" onClick={() => void save()} disabled={saving || sections.length === 0}>
-          {saving ? "저장하는 중…" : "저장"}
-        </Button>
-        <Button type="button" size="sm" variant="outline" onClick={onDone}>
-          취소
-        </Button>
-      </div>
-    </div>
   );
 }
 
