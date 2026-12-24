@@ -31,6 +31,8 @@ from typing import Any
 from pydantic import ValidationError
 
 from rra.application.ports import (
+    AppendixRendererPort,
+    AppendixSource,
     GenerationSlot,
     RendererPort,
     RunBusy,
@@ -53,11 +55,12 @@ from rra.application.services.status_marks_mixin import StatusMarksMixin
 from rra.application.usecases.figures import FigureBuild, MakeFigures, SpecRejected
 from rra.application.usecases.generate_proposal import CORE_SECTIONS, GenerateProposal
 from rra.application.usecases.outline import OutlineSections
-from rra.application.usecases.render_check import RenderCheck, render_check
+from rra.application.usecases.render_check import RenderCheck, render_check, with_appendices
 from rra.application.usecases.review_draft import ReviewContext, ReviewDraft
 from rra.application.usecases.submit_check import SubmitCheck, submit_check
 from rra.domain.models import (
     Annotation,
+    Budget,
     Confirmation,
     Draft,
     DraftVersion,
@@ -77,6 +80,7 @@ from rra.domain.models import (
     UsabilityConfig,
     UsageRecord,
 )
+from rra.domain.models.appendix import MAX_APPENDICES, Appendix
 from rra.domain.models.figure import (
     Figure,
     FigureChange,
@@ -166,6 +170,7 @@ logger = logging.getLogger("rra.runs")
 StepCallback = Callable[[RunState, StepRecord], None]
 
 __all__ = [
+    "KEEP",
     "Citation",
     "ConfirmRejected",
     "DraftView",
@@ -180,6 +185,21 @@ __all__ = [
     "RunNotFound",
     "RunNotResumable",
 ]
+
+
+class _Keep:
+    """`set_budget` 의 "그 칸은 그대로" 표시 (금액 칸은 None 이 "비움"이라 따로 둔다)."""
+
+    __slots__ = ()
+
+    def __repr__(self) -> str:
+        return "KEEP"
+
+
+KEEP = _Keep()
+
+# 별첨 원천 하나를 기다리는 상한(초) — 넘으면 그 원천만 "붙이지 못함" (ADR 0116)
+APPENDIX_SOURCE_TIMEOUT_SEC = 5.0
 
 
 class DailyLimitReached(RuntimeError):
@@ -293,6 +313,9 @@ class FinalizeResult:
     state: RunState
     title: str = ""  # 내려받기 파일 이름용 연구과제명 (그 버전의 1-가, 없으면 가제)
     hwpx_format: dict[str, Any] | None = None  # 항목 12 서식 점검 결과 (건수만)
+    # 별첨(ADR 0116) — 파일 끝에 붙인 별첨 제목, 붙이지 못한 별첨의 이름 (그때도 마무리는 된다)
+    appendices: list[str] = field(default_factory=list)
+    appendix_failed: list[str] = field(default_factory=list)
 
 
 LEGACY_HINT = (
@@ -376,7 +399,12 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
         live_search: Any | None = None,
         photo_store: PhotoStorePort | None = None,
         photo_settings: PhotoSettings | None = None,
+        appendix_renderer: AppendixRendererPort | None = None,
     ):
+        # 별첨(ADR 0116) — 기능이 건 원천들이 내놓는 표를 렌더가 끝난 파일 뒤에 붙인다.
+        # 원천이 없으면 아무 일도 하지 않는다 (렌더 결과 바이트 그대로)
+        self.appendix_renderer = appendix_renderer
+        self._appendix_sources: dict[str, tuple[AppendixSource, str]] = {}
         # 현황 사진(ADR 0086) — None 이면 사진 없이 (요청의 photos 는 빈 목록으로 다룬다)
         self.photo_store = photo_store
         self.photo_settings = photo_settings or PhotoSettings()
@@ -1038,12 +1066,18 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
         )
 
     async def get_draft(self, user: str, run_id: str) -> DraftView:
+        view = await self._draft_view(user, run_id)
+        snapshot = self.store.load_snapshot(user, run_id)
+        return replace(view, citations=await self._citations(view.sections, snapshot))
+
+    async def _draft_view(self, user: str, run_id: str) -> DraftView:
+        """`get_draft` 에서 근거 제목 조회(자료 DB — 실제로 기다린다)만 뺀 것. 여기서는 다른 작업이
+        끼어들지 않는다 — 마무리가 상태 확인부터 저장까지 이어서 하려고 쓴다 (ADR 0116)."""
         state = await self.status(user, run_id)
         stored = self.store.load_sections(user, run_id)
         # 순서는 run 이 계획한 순서 — 양식이 바뀌어도 예전 run 은 자기 섹션으로 보인다.
         # 예전 run 에 남은 출처 조각((文档ID: …) 등)은 읽을 때 정리한다 — 화면·검토 입력 보호.
         sections = [_cleaned(stored[k]) for k in state.section_keys if k in stored]
-        snapshot = self.store.load_snapshot(user, run_id)
         legacy = self.is_legacy(state)
         reviews = self.store.list_reviews(user, run_id)
         current = self._version(user, run_id, state.draft_version)
@@ -1052,7 +1086,7 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
             sections=sections,
             figures=list(current.figures) if current else [],
             photos=list(current.photos) if current else [],
-            citations=await self._citations(sections, snapshot),
+            citations=[],
             legacy=legacy,
             confirmation=self.store.load_confirmation(user, run_id),
             choice_options={} if legacy else self.generate.choice_options(),
@@ -2016,7 +2050,7 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
             raise FeatureDisabled("제출 전 점검이 꺼져 있습니다 (usability.yaml submit_check).")
         state = await self.status(user, run_id)
         version = self._current_version(user, run_id, state) if state.status in FINISHED else None
-        check = await self.render_check(user, run_id)
+        check = await self._render_check(user, run_id)  # 칸 길이만 쓴다 — 별첨 원천은 묻지 않는다
         confirmation = self.store.load_confirmation(user, run_id)
         options = self.generate.choice_options()
         attention = self._evidence_attention(user, run_id, version) if version else None
@@ -2536,35 +2570,24 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
         조건: 최종 검토 완료(또는 검토 LLM 이 없어 건너뜀), 검토 중 아님, 임시 편집 없음.
         stale(최종 검토 이후 수정)이면 점검 맨 위에 경고만. version 을 주면 그 버전으로 마무리한다.
         제안자 정보·제안부서·제안일자는 렌더 인자로만 쓰고 저장하지 않는다. 다시 마무리하면 새 파일.
+
+        기다리는 일(별첨 원천에게 묻기)은 맨 앞에서 끝낸다. 그 뒤 상태 확인부터 저장까지는 다른
+        작업이 끼어들지 않는다 — 기다리는 사이 편집이 저장되면 그 새 버전으로 만들고, 검토가
+        시작됐으면 거절한다 (ADR 0116). 여기에 실제로 기다리는 호출을 넣지 말 것.
         """
         if self.renderer is None:
             raise RenderUnavailable("렌더러가 설정되지 않았습니다 (uv pip install -e '.[render]').")
-        state = await self.status(user, run_id)
-        if self.is_legacy(state):
-            raise FinalizeRejected(LEGACY_HINT.format(run_id=run_id))
-        if not review_flow.can_finalize(
-            state.status,
-            final_reviewed=state.final_reviews > 0,
-            review_skipped=state.review_skipped,
-        ):
-            raise FinalizeRejected(
-                f"{state.status} 상태에서는 마무리할 수 없습니다 — 최종 검토 완료(또는 건너뜀) 뒤, "
-                "검토 중이 아닐 때만."
-            )
-        if self.store.load_working(user, run_id) is not None:
-            raise FinalizeRejected(
-                "저장하지 않은 임시 편집이 있습니다 — 먼저 저장하거나 버리십시오."
-            )
-        if self._figures_busy(user, run_id):  # 그림이 빠진 HWPX 를 내지 않는다 (ADR 0045)
-            raise FinalizeRejected(figure_job_rules.PENDING_FINISH_HINT)
-        view = await self.get_draft(user, run_id)
+        await self._finalizable(user, run_id)  # 마무리할 수 없으면 원천을 묻지 않는다
+        planned, unplanned = await self._collect_appendices(user, run_id)
+        state = await self._finalizable(user, run_id)  # 기다린 뒤의 상태로 다시 확인
+        view = await self._draft_view(user, run_id)
         sections = view.sections
         picked = view.version
         if version is not None and version != view.version:
             chosen = await self.get_version(user, run_id, version)
             sections, picked = chosen.sections, chosen.version
         confirmation = await self._confirm_for_finalize(user, run_id, view, choices)
-        check = await self.render_check(user, run_id, proposer=proposer)
+        check = await self._render_check(user, run_id, proposer=proposer)
         if state.stale:
             check = replace(
                 check,
@@ -2601,6 +2624,9 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
             self._touch_usage(user, run_id, state, hwpx_success=False)
             raise
         fmt = getattr(self.renderer, "last_format", None)  # 동기 렌더 바로 뒤 — 이 호출의 결과
+        # 별첨(ADR 0116) — 렌더가 끝난 바이트 뒤에. 붙이지 못해도 마무리는 된다 (알림만)
+        data, attached, unattached = self._attach_appendices(run_id, data, planned, unplanned)
+        check = with_appendices(check, attached, unattached)
         state = await self.status(user, run_id)
         state.hwpx_format = dict(fmt) if fmt else None
         if fmt:
@@ -2637,7 +2663,31 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
             state=state,
             title=draft_title(sections, draft.request),
             hwpx_format=state.hwpx_format,
+            appendices=attached,
+            appendix_failed=unattached,
         )
+
+    async def _finalizable(self, user: str, run_id: str) -> RunState:
+        """지금 마무리할 수 있는 제안서의 상태 — 아니면 `FinalizeRejected`."""
+        state = await self.status(user, run_id)
+        if self.is_legacy(state):
+            raise FinalizeRejected(LEGACY_HINT.format(run_id=run_id))
+        if not review_flow.can_finalize(
+            state.status,
+            final_reviewed=state.final_reviews > 0,
+            review_skipped=state.review_skipped,
+        ):
+            raise FinalizeRejected(
+                f"{state.status} 상태에서는 마무리할 수 없습니다 — 최종 검토 완료(또는 건너뜀) 뒤, "
+                "검토 중이 아닐 때만."
+            )
+        if self.store.load_working(user, run_id) is not None:
+            raise FinalizeRejected(
+                "저장하지 않은 임시 편집이 있습니다 — 먼저 저장하거나 버리십시오."
+            )
+        if self._figures_busy(user, run_id):  # 그림이 빠진 HWPX 를 내지 않는다 (ADR 0045)
+            raise FinalizeRejected(figure_job_rules.PENDING_FINISH_HINT)
+        return state
 
     def run_title(self, state: RunState) -> str:
         """화면 머리·run 목록의 연구과제명 — 현재 버전의 1-가 문장, 없으면 저장된 섹션, 그것도
@@ -2720,9 +2770,19 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
     ) -> RenderCheck:
         """렌더 전 점검 — 미해결 lint 알림, 칸 길이 초과, 전략 빈칸. 렌더를 막지 않는다.
 
-        proposer 는 길이만 재고 저장하지 않는다 (렌더와 같은 규칙).
+        proposer 는 길이만 재고 저장하지 않는다 (렌더와 같은 규칙). 별첨 원천이 걸려 있으면
+        지금 붙을 별첨의 제목(`appendices`)과 내놓지 못한 원천의 알림도 싣는다 (ADR 0116).
         """
-        view = await self.get_draft(user, run_id)
+        check = await self._render_check(user, run_id, proposer=proposer)
+        if not self._appendix_sources:
+            return check
+        planned, failed = await self._collect_appendices(user, run_id)
+        return with_appendices(check, [a.title for a in planned], failed)
+
+    async def _render_check(
+        self, user: str, run_id: str, *, proposer: ProposerInfo | None = None
+    ) -> RenderCheck:
+        view = await self._draft_view(user, run_id)
         draft = Draft(
             run_id=run_id,
             request=self.store.load_request(user, run_id),
@@ -2750,20 +2810,102 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
         """
         if self.renderer is None:
             raise RenderUnavailable("렌더러가 설정되지 않았습니다 (uv pip install -e '.[render]').")
-        view = await self.get_draft(user, run_id)
-        if view.legacy:
-            raise RenderRejected(LEGACY_HINT.format(run_id=run_id))
-        if not review_flow.can_render(view.state.status):
-            raise RenderRejected(
-                "지금 작성 상태에서는 양식 파일을 만들 수 없습니다 — 최종 마무리에서 만듭니다."
-            )
+        await self._renderable(user, run_id)  # 만들 수 없으면 원천을 묻지 않는다
+        planned, unplanned = await self._collect_appendices(user, run_id)
+        view = await self._renderable(user, run_id)  # 기다린 뒤의 내용으로 (finalize 와 같은 까닭)
         draft = Draft(
             run_id=run_id,
             request=self.store.load_request(user, run_id),
             sections=view.sections,
             template=view.state.template,
         )
-        return self.renderer.render(draft, confirmation=view.confirmation, proposer=proposer)
+        data = self.renderer.render(draft, confirmation=view.confirmation, proposer=proposer)
+        data, _attached, _unattached = self._attach_appendices(run_id, data, planned, unplanned)
+        return data
+
+    async def _renderable(self, user: str, run_id: str) -> DraftView:
+        """다시 만들 수 있는(마무리된) 제안서의 초안 — 아니면 `RenderRejected`."""
+        view = await self._draft_view(user, run_id)
+        if view.legacy:
+            raise RenderRejected(LEGACY_HINT.format(run_id=run_id))
+        if not review_flow.can_render(view.state.status):
+            raise RenderRejected(
+                "지금 작성 상태에서는 양식 파일을 만들 수 없습니다 — 최종 마무리에서 만듭니다."
+            )
+        return view
+
+    # ── 별첨 (ADR 0116) ──────────────────────────────────
+    def add_appendix_source(self, name: str, source: AppendixSource, *, label: str = "") -> None:
+        """제안서 한글 파일 끝에 붙일 별첨의 원천을 건다 (조립 확장이 부른다 — 기능이 꺼져 있으면
+        걸리지 않는다). name 은 기능 이름(로그용), label 은 그 원천이 별첨을 내놓지 못했을 때
+        알림에 쓰는 화면 이름("연구개발비 산출내역(안)" 같은 것 — 내부 이름을 화면에 내지 않는다).
+        같은 이름을 두 번 걸면 ValueError."""
+        if not name or name in self._appendix_sources:
+            raise ValueError(f"별첨 원천 이름이 비었거나 이미 있습니다: {name!r}")
+        self._appendix_sources[name] = (source, label)
+
+    async def _collect_appendices(self, user: str, run_id: str) -> tuple[list[Appendix], list[str]]:
+        """원천들에게 물은 (붙일 별첨, 내놓지 못한 원천의 화면 이름). 원천의 예외·시간 초과
+        (`APPENDIX_SOURCE_TIMEOUT_SEC`)는 그 원천만 뺀다. 제안서 하나의 별첨 수 상한을 넘는 것은
+        붙이지 않고 알린다."""
+        items: list[Appendix] = []
+        failed: list[str] = []
+        for name, (source, label) in self._appendix_sources.items():
+            try:
+                got = list(
+                    await asyncio.wait_for(
+                        source.appendices(user, run_id), APPENDIX_SOURCE_TIMEOUT_SEC
+                    )
+                )
+                if not all(isinstance(a, Appendix) for a in got):
+                    raise TypeError("Appendix 가 아닌 값")
+            except Exception as exc:  # noqa: BLE001 — 그 원천만 빠진다 (마무리를 막지 않는다)
+                logger.warning(
+                    "run.appendix_source_failed run=%s source=%s error=%s",
+                    run_id,
+                    name,
+                    type(exc).__name__,
+                )
+                failed.append(label)
+                continue
+            items.extend(got)
+        failed.extend(a.title for a in items[MAX_APPENDICES:])
+        return items[:MAX_APPENDICES], failed
+
+    def _attach_appendices(
+        self, run_id: str, data: bytes, items: list[Appendix], unplanned: list[str]
+    ) -> tuple[bytes, list[str], list[str]]:
+        """렌더가 끝난 바이트 + `_collect_appendices` 의 결과 → (별첨을 붙인 바이트, 붙인 별첨
+        제목, 붙이지 못한 것의 이름). 기다리지 않는다(동기).
+
+        붙일 것이 없으면 받은 바이트 그대로다. 한꺼번에 붙이지 못하면 하나씩 붙여 보고 되는
+        것만 붙인다(늘 별첨 없는 원본에) — 어느 경우에도 예외를 내지 않는다."""
+        failed = list(unplanned)
+        if not items:
+            return data, [], failed
+        renderer = self.appendix_renderer
+        if renderer is None:
+            return data, [], [*failed, *(a.title for a in items)]
+        try:
+            out = renderer.attach(data, items)
+            attached = items
+        except Exception as exc:  # noqa: BLE001 — 붙이지 못해도 제안서는 나간다
+            logger.warning(
+                "run.appendix_attach_failed run=%s count=%d error=%s",
+                run_id,
+                len(items),
+                type(exc).__name__,
+            )
+            out, attached = data, []
+            for item in items if len(items) > 1 else []:
+                try:
+                    out = renderer.attach(data, [*attached, item])
+                    attached = [*attached, item]
+                except Exception:  # noqa: BLE001, S112 — 그 별첨만 빠진다
+                    continue
+            failed.extend(a.title for a in items if a not in attached)
+        logger.info("run.appendix run=%s attached=%d failed=%d", run_id, len(attached), len(failed))
+        return out, [a.title for a in attached], failed
 
     # ── 선택값 확정 ───────────────────────────────────────
     async def confirm(self, user: str, run_id: str, choices: dict[str, list[str]]) -> Confirmation:
@@ -3024,6 +3166,49 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
         history = list(notes.get("request_history") or [])[-49:]
         history.append({"at": self._clock(), "fields": fields, "mode": mode, "version": version})
         self.store.save_notes(user, run_id, {**notes, "request_history": history})
+
+    async def set_budget(
+        self,
+        user: str,
+        run_id: str,
+        *,
+        account: str | None = None,
+        amount_thousand_krw: int | None | _Keep = KEEP,
+    ) -> ProposalRequest:
+        """제안서 요청의 양식 칸 `budget`(1-나 소요예산: 예산과목·금액 천원)만 바꿔 저장한다.
+
+        account None = 예산과목 그대로, amount_thousand_krw 를 주지 않으면(KEEP) 금액 그대로 —
+        None 을 주면 금액 칸을 비운다. 새 버전을 만들지 않고 작성 상태도 바꾸지 않는다(양식 칸은
+        초안 글과 무관 — 초안 전·임시 편집 중·마무리 뒤에도 된다). 입력 변경 이력(request_history)
+        은 `regenerate` 가 양식 칸만 바뀌었을 때 남기는 것과 같은 꼴로 남긴다.
+
+        생성·검토·다시 쓰기가 이 제안서를 잡고 있으면 `RunBusy` — 다시 쓰기는 끝에 자기가 받은
+        요청을 통째로 저장하므로 그 사이의 변경이 사라질 수 있다. 남의 것·없는 것은 `RunNotFound`,
+        값이 `Budget` 규칙(금액 0 이상, 예산과목 길이)에 맞지 않으면 pydantic ValidationError
+        (ValueError). 바뀐 것이 없으면 저장하지 않는다."""
+        state = await self.status(user, run_id)
+        claim = self.store.claim(user, run_id)
+        try:
+            req = self.store.load_request(user, run_id)
+            old = req.budget or Budget()
+            new = Budget(
+                account=old.account if account is None else account,
+                amount_thousand_krw=old.amount_thousand_krw
+                if isinstance(amount_thousand_krw, _Keep)
+                else amount_thousand_krw,
+            )
+            if new == old:
+                return req
+            empty = not new.account and new.amount_thousand_krw is None
+            updated = req.model_copy(update={"budget": None if empty else new})
+            self.store.save_request(user, run_id, updated)
+            notes = self.store.load_notes(user, run_id) or {}
+            self._note_request_change(
+                user, run_id, notes, ["budget"], "budget", state.draft_version
+            )
+            return updated
+        finally:
+            claim.release()
 
     async def _citations(
         self, sections: list[Section], snapshot: RetrievalSnapshot | None

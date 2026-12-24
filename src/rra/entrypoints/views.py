@@ -743,7 +743,7 @@ def render_check_payload(
 ) -> dict[str, Any]:
     """RenderCheck → dict (CLI·UI·REST 공용). 렌더를 막지 않는 알림 목록이다."""
     names = {**SLOT_LABELS, **(titles or {})}
-    return {
+    out: dict[str, Any] = {
         "count": check.count,
         "unsupported_numbers": check.unsupported_numbers,
         "unresolved": [
@@ -770,6 +770,13 @@ def render_check_payload(
         ],
         "notes": list(check.notes),
     }
+    # 별첨(ADR 0116) — 파일 끝에 붙는(마무리 응답에서는 붙인) 별첨 제목과 붙이지 못한 것의 이름
+    # (붙이지 못한 것은 notes 에도 한 줄씩 있다). 별첨이 없는 제안서의 응답은 종전과 같다
+    attached = [clean(t) for t in getattr(check, "appendices", [])]
+    failed = [clean(t) for t in getattr(check, "appendix_failed", [])]
+    if attached or failed:
+        out["appendices"], out["appendix_failed"] = attached, failed
+    return out
 
 
 def render_check_lines(payload: dict[str, Any]) -> list[str]:
