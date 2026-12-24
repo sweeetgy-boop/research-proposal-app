@@ -39,6 +39,7 @@ ROUTES = {
     ("PUT", "/v1/budget/{doc_id}"),
     ("PUT", "/v1/budget/{doc_id}/attach"),
     ("POST", "/v1/budget/{doc_id}/compute"),
+    ("POST", "/v1/budget/{doc_id}/ai/suggest"),  # ADR 0119
     ("POST", "/v1/budget/{doc_id}/ai/reference"),  # ADR 0118 — test_budget_reference_api.py
 }
 ALL_NONE = ["internal", "external", "equipment", "activity", "commissioned", "indirect"]
@@ -116,7 +117,7 @@ async def test_routes_and_post_classification(app, client):
         if getattr(r, "include_in_schema", False) and r.path.startswith("/v1/budget")
     }
     assert found == ROUTES
-    # AI·검색을 부르지 않는다 — 공용 계정의 AI 호출로 세지 않는다
+    # 제안(`ai/suggest`) 말고는 AI·검색을 부르지 않는다 — 공용 계정의 AI 호출로 세지 않는다
     for path in ("/v1/budget", "/v1/budget/d-abc/compute"):
         assert guest_cap.is_plain_post(path) and not guest_cap.is_ai_call("POST", path)
     for path in ("/v1/budget/d-abc", "/v1/budget/d-abc/attach"):

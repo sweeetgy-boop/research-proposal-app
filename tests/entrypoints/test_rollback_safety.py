@@ -323,6 +323,7 @@ async def make_budget(c, h, tmp_path: Path) -> Made:
             ("PUT", "/v1/budget/{id}", {**body, "base_version": 2}),
             ("PUT", "/v1/budget/{id}/attach", {"base_version": 2, "attach": False}),
             ("POST", "/v1/budget/{id}/compute", {"budget": budget}),
+            ("POST", "/v1/budget/{id}/ai/suggest", {}),
             ("POST", "/v1/budget/{id}/ai/reference", None),
         ),
     )

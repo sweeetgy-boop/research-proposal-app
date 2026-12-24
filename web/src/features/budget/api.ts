@@ -6,6 +6,7 @@ import { request } from "@/api/client";
 import { keys } from "@/api/hooks";
 import { projectKeys } from "@/features/projects/api";
 import type { ReferenceView } from "./reference";
+import type { BudgetHelp } from "./suggestApi";
 
 const V = "/v1";
 const enc = encodeURIComponent;
@@ -151,6 +152,10 @@ export interface BudgetConfig {
   activity_rows: { key: string; name: string }[];
   body_bases: { key: BodyBasis; label: string }[];
   unpaid_note: string;
+  /** 산출근거 작성 도움말 (ADR 0119) — 설정에 없으면 null */
+  help?: BudgetHelp | null;
+  /** AI 품목·산출근거 제안을 쓰는가 — 설정에서 껐으면 false */
+  suggest?: boolean;
 }
 
 export interface SaveBody {

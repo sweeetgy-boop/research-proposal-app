@@ -86,6 +86,66 @@ activity_rows:
   - {key: printing, name: 인쇄비}
   - {key: advisory, name: 외부전문가자문}
 
+# ── AI 품목·산출근거 제안 (ADR 0119) ─────────────────────────
+# AI 는 품목 이름과 산출근거 문구만 제안한다. 금액·단가·수량 칸은 없고, 숫자(한글 수사·금액 낱말 포함)가
+# 든 제안은 통째로 버린다. 인건비는 제안하지 않는다. targets 에 없는 자리는 제안하지 않는다.
+# about = 그 자리에 무엇이 드는가의 짧은 요지(AI 프롬프트에 들어간다 — 규정 원문을 옮기지 않는다).
+suggest:
+  max_per_category: 5
+  max_name_chars: 40
+  max_basis_chars: 120            # 장비·위탁연구비는 비고 칸(80자)에 들어가므로 80자까지만
+  # 제안서에 없어도 되는 흔한 기술 약어. 회사·제품 이름은 넣지 않는다(숫자가 든 이름은 적을 수 없다).
+  terms: [USB, FBG, LED, GPS, CCTV, GPU, IMU, RTK, DAQ, ADC, FFT, FEM, RF, PCB, SSD, HDD, NAS, UPS, PoE, VPN, SIM, PVC, FRP, AC, DC]
+  targets:
+    - {key: direct_equipment, about: "연구에 쓰는 기기·장비와 부수 기자재, 시설의 설치·임차, 시약·재료, 시험 분석 (과제와 무관한 개인용 컴퓨터는 제외)"}
+    - {key: domestic_travel, about: 연구원의 국내 출장}
+    - {key: conference, about: 학회·세미나 참가}
+    - {key: printing, about: 연구와 직접 관련된 자료의 인쇄·복사}
+    - {key: advisory, about: 외부 전문가의 자문}
+    - {key: commissioned, about: 연구의 일부를 외부기관에 맡기는 과업}
+    - {key: indirect, about: 연구를 알리는 홍보물·행사 등 과학기술문화 확산 활동}
+
+# ── 산출근거 작성 도움말 (ADR 0119) ──────────────────────────
+# 화면에만 보인다(계산·표·별첨·AI 프롬프트에 쓰지 않는다). 고시·매뉴얼 파일이 오면 **이 묶음만** 고친다.
+# - 날짜는 "YYYY-MM-DD". 시행일을 모르면 빈칸 — 화면에 "시행일 확인 필요"(추측 금지).
+#   시행일은 확인한 날(checked_on)보다 뒤일 수 없다 — 시행된 뒤에 확인해 적는다.
+# - lines[].article: 조문 번호. 조문을 실제로 읽고 확인한 것만 적는다 — 비면 화면에 나오지 않는다.
+# - manuals: 함께 볼 매뉴얼이 있으면 national_standard 와 같은 칸으로 더한다.
+# - tips 의 key 는 위 categories·activity_rows 의 key 뿐이고 인건비는 없다(별표 5 에 없는 비목은 싣지 않는다).
+# 2026-12-24: 고시의 머리 줄(이름·번호·시행일)만 확인했고 본문은 읽지 못했다 — 아래는 일반 요령이다.
+help:
+  national_standard:
+    title: 국가연구개발사업 연구개발비 사용 기준
+    notice_no: 과학기술정보통신부고시 제2026-38호
+    effective_on: "2026-05-06"
+    checked_on: "2026-12-24"
+    url: https://www.law.go.kr/행정규칙/국가연구개발사업연구개발비사용기준
+  manuals: []
+  note: 아래는 산출근거를 적는 일반 요령입니다. 고시의 조문을 옮긴 것이 아니며, 금액 기준은 사내 「연구개발 수행기준」 별표 5 를 따릅니다.
+  tips:
+    - key: direct_equipment
+      lines:
+        - {text: "품명·규격·수량·단가를 줄마다 나눠 적습니다.", article: ""}
+        - {text: "단가는 견적서나 최근 구매 가격처럼 확인할 수 있는 근거가 있는 값으로 적습니다.", article: ""}
+    - key: domestic_travel
+      lines:
+        - {text: "출장의 목적과 행선지, 인원, 횟수가 드러나게 적습니다.", article: ""}
+    - key: conference
+      lines:
+        - {text: "참가하려는 학회·행사의 성격과 참가 인원이 드러나게 적습니다.", article: ""}
+    - key: printing
+      lines:
+        - {text: "인쇄할 자료의 종류와 부수가 드러나게 적습니다.", article: ""}
+    - key: advisory
+      lines:
+        - {text: "자문받을 내용과 자문 횟수·인원이 드러나게 적습니다.", article: ""}
+    - key: commissioned
+      lines:
+        - {text: "맡길 과업의 범위와 기간이 드러나게 적습니다.", article: ""}
+    - key: indirect
+      lines:
+        - {text: "홍보물·행사 등 내역별로 무엇을 만들거나 여는지 적습니다.", article: ""}
+
 # 유사과제 연구비 참고(ADR 0118) — 통계에 쓰는 연구비의 범위(원). 벗어난 값은 단위를 잘못 읽었을 수 있어
 # 통계에서 빼고 "연구비 값 확인 필요"로 보인다(0·음수도 같다).
 reference:
