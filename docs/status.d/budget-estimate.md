@@ -20,7 +20,7 @@
 - 웹: `sections.ts` 의 `sections` 에 `{ id, slot: "top" | "bottom", lazy }` 한 줄, 요약은 `useRunBudget(runId)`.
 
 ## 시험
-- pytest: 규칙 76·설정 17·흐름 15·REST 20·되돌리기 3 + `test_rollback_safety.py CASES` 1.
+- pytest: 규칙 76·설정 17·흐름 15·REST 21·되돌리기 3 + `test_rollback_safety.py CASES` 1.
 - vitest `budget.test.tsx` 14, e2e `budget.spec.ts` 2.
 
 ## 남은 것

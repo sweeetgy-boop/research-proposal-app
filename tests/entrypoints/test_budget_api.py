@@ -545,3 +545,33 @@ async def test_shared_doc_paths_go_through_the_same_rules(client):
         assert r.status_code == 422, content
     r = await client.get(f"/v1/docs/{did}/hwpx", headers=h)
     assert r.status_code == 409  # 서식이 없는 문서 — 별첨은 제안서 한글 파일에 붙는다(다른 PR)
+
+
+# ── 공유받은 사람 ────────────────────────────────────────
+async def test_shared_reader_sees_the_estimate_but_not_the_owners_proposal(app):
+    """공유(ADR 0103)로 열린 산출내역 — 지금 버전의 표와 합계만. 주인의 제안서 번호·과제·본문 금액
+    상태는 주지 않고, 고치기·계산 경로는 열리지 않는다."""
+    from rra.adapters.fake.auth import FAKE_STAFF
+
+    owner_no, other_no = FAKE_STAFF
+    async with client_for(app) as a, client_for(app) as b:
+        ha = await staff(a, owner_no)
+        hb = await staff(b, other_no)
+        rid = await new_run(a, ha)
+        did = (await open_budget(a, ha, rid))["doc_id"]
+        assert (await save(a, ha, did, 1, account="연구개발비")).status_code == 200
+        r = await a.post(
+            "/v1/shares", headers=ha, json={"doc_id": did, "staff_no": other_no, "level": "view"}
+        )
+        assert r.status_code == 201, r.text
+        r = await b.get(f"/v1/budget/{did}", headers=hb)
+        assert r.status_code == 200, r.text
+        view = r.json()["budget"]
+        assert view["shared"] is True and view["editable"] is False
+        assert view["summary"]["net"]["amount"] == NET
+        assert view["run_id"] is None and view["project_id"] is None and view["body"] is None
+        assert rid not in r.text
+        assert (await save(b, hb, did, 2)).status_code == 404
+        r = await b.post(f"/v1/budget/{did}/compute", headers=hb, json={"budget": {}})
+        assert r.status_code == 404
+        assert (await b.get(f"/v1/budget/runs/{rid}", headers=hb)).status_code == 404
