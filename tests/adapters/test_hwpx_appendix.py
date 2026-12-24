@@ -386,6 +386,68 @@ def test_previous_paragraph_shape_is_not_inherited_even_when_it_is_a_big_centere
     assert big_char not in set(re.findall(r'charPrIDRef="(\d+)"', frag))
 
 
+def test_shapes_are_cleaned_even_when_every_base_shape_is_messy():
+    """문서의 모든 단락·글자 모양이 여백·제목 번호·쪽 나눔·고정 줄 간격·색·기울임·밑줄을 갖고 있어도
+    별첨이 쓰는 모양은 그것을 물려받지 않는다 (바탕에서 바꾸는 값을 빠짐없이 명시한다)."""
+    data = base("template")
+    section, header_xml, _ = read(data)
+
+    def messy_para(m: re.Match[str]) -> str:
+        xml = m.group(0)
+        xml = re.sub(r'(<hc:(?:left|right|prev|next) value=")-?\d+"', r'\g<1>1750"', xml)
+        xml = re.sub(r'(<hc:intent value=")-?\d+"', r'\g<1>-900"', xml)
+        xml = re.sub(
+            r"<hh:heading\b[^>]*/>", '<hh:heading type="OUTLINE" idRef="1" level="2"/>', xml
+        )
+        for name in ("widowOrphan", "keepWithNext", "keepLines", "pageBreakBefore"):
+            xml = re.sub(rf'(\b{name}=")[^"]*"', r'\g<1>1"', xml)
+        return re.sub(
+            r'(<hh:lineSpacing type=")[A-Z_]+(" value=")\d+"', r'\g<1>FIXED\g<2>2400"', xml
+        )
+
+    def messy_char(m: re.Match[str]) -> str:
+        xml = m.group(0)
+        xml = re.sub(r'textColor="[^"]*"', 'textColor="#FF0000"', xml, count=1)
+        xml = re.sub(r'shadeColor="[^"]*"', 'shadeColor="#FFFF00"', xml, count=1)
+        xml = re.sub(r'(<hh:underline type=")[A-Z_]+"', r'\g<1>BOTTOM"', xml)
+        xml = re.sub(r'(<hh:strikeout shape=")[A-Z_]+"', r'\g<1>SOLID"', xml)
+        if "<hh:bold/>" not in xml:
+            xml = xml.replace("<hh:underline", "<hh:italic/><hh:bold/><hh:underline", 1)
+        return xml
+
+    messy = re.sub(r'<hh:paraPr id="\d+".*?</hh:paraPr>', messy_para, header_xml, flags=re.S)
+    messy = re.sub(r'<hh:charPr id="\d+".*?</hh:charPr>', messy_char, messy, flags=re.S)
+    assert messy != header_xml and "<hh:italic/>" in messy and 'type="FIXED"' in messy
+    patched = _replace(data, {"Contents/header.xml": messy})
+    verify_hwpx(patched)
+    out = HwpxAppendix().attach(patched, [sample()])
+    frag = fragment(patched, out)
+    header = Header(read(out)[1])
+    para_ids = set(re.findall(r'paraPrIDRef="(\d+)"', frag))
+    char_ids = set(re.findall(r'charPrIDRef="(\d+)"', frag))
+    assert para_ids and char_ids
+    for pid in para_ids:
+        xml = header.paras[pid]
+        assert set(re.findall(r'<hc:(?:intent|left|right|prev|next) value="(-?\d+)"', xml)) == {"0"}
+        assert '<hh:heading type="NONE" idRef="0" level="0"/>' in xml
+        assert 'pageBreakBefore="0"' in xml and 'keepLines="0"' in xml and 'widowOrphan="0"' in xml
+        assert set(re.findall(r'<hh:lineSpacing type="([A-Z_]+)" value="(\d+)"', xml)) <= {
+            ("PERCENT", "160"),
+            ("PERCENT", "130"),
+            ("PERCENT", "100"),
+        }
+    for cid in char_ids:
+        xml = header.chars[cid]
+        assert 'textColor="#000000"' in xml and 'shadeColor="none"' in xml
+        assert "<hh:italic/>" not in xml
+        assert '<hh:underline type="NONE"' in xml and '<hh:strikeout shape="NONE"' in xml
+    sizes = {(header.height(c), header.bold(c)) for c in char_ids}
+    assert sizes == {(1200, True), (1100, True), (1000, True), (1000, False), (900, False)}
+    # 있던(지저분한) 모양은 건드리지 않았다
+    for m in re.finditer(r'<hh:(paraPr|charPr) id="\d+".*?</hh:\1>', messy, re.S):
+        assert m.group(0) in read(out)[1]
+
+
 def _replace(data: bytes, new: dict[str, str]) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(io.BytesIO(data)) as zin, zipfile.ZipFile(buf, "w") as zout:
