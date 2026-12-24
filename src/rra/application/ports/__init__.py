@@ -1,3 +1,4 @@
+from .appendix import AppendixRendererPort, AppendixSource
 from .auth import (
     AuthStorePort,
     BudgetExhausted,
@@ -56,6 +57,8 @@ from .table_facts import CorpusAccessPort, TableFactRepository, TableSourcePort
 from .task_runner import TaskRunner
 
 __all__ = [
+    "AppendixRendererPort",
+    "AppendixSource",
     "AuthStorePort",
     "RosterCells",
     "RosterReadError",
