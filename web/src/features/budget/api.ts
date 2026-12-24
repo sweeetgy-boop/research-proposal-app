@@ -94,9 +94,18 @@ export interface BudgetView {
   body_basis: BodyBasis;
   account: string;
   attach: boolean;
+  /** 별첨 표로 만들 수 없는 까닭 — 만들 수 있으면(또는 아직 비었으면) 빈 값 */
+  appendix_problem: string;
   body: BodyState | null;
   /** 유사과제 연구비 참고 — 찾은 적이 없으면 null (ADR 0118, `reference.ts`) */
   reference?: ReferenceView | null;
+}
+
+/** 지금 마무리하면 별첨이 붙는가 (ADR 0117) */
+export interface AppendixState {
+  will_attach: boolean;
+  state: "ready" | "off" | "empty" | "refused";
+  message: string;
 }
 
 export interface BudgetBrief {
@@ -108,6 +117,7 @@ export interface BudgetBrief {
   gross: AmountView;
   body_basis: BodyBasis;
   attach: boolean;
+  appendix: AppendixState;
   body: BodyState;
 }
 
@@ -157,13 +167,16 @@ export const openForRun = (runId: string) =>
 export const getBudget = (docId: string) => request<{ budget: BudgetView }>(`${V}/budget/${enc(docId)}`);
 export const getRunBudget = (runId: string) => request<RunBudget>(`${V}/budget/runs/${enc(runId)}`);
 export const computeBudget = (docId: string, budget: BudgetInput, signal?: AbortSignal) =>
-  request<{ result: EstimateResult; summary: Summary }>(`${V}/budget/${enc(docId)}/compute`, {
+  request<{ result: EstimateResult; summary: Summary; appendix_problem: string }>(`${V}/budget/${enc(docId)}/compute`, {
     method: "POST",
     body: { budget },
     ...(signal ? { signal } : {}),
   });
 export const saveBudget = (docId: string, body: SaveBody) =>
   request<{ budget: BudgetView; saved: boolean; body_sync: BodySync }>(`${V}/budget/${enc(docId)}`, { method: "PUT", body });
+/** 별첨으로 붙일지만 바꾼다 — 표와 본문 금액은 그대로 */
+export const setAttach = (docId: string, body: { base_version: number; attach: boolean }) =>
+  request<{ budget: BudgetBrief }>(`${V}/budget/${enc(docId)}/attach`, { method: "PUT", body });
 
 export const budgetKeys = {
   config: ["budget", "config"] as const,
@@ -213,5 +226,22 @@ export function useSaveBudget(docId: string) {
       }
       void qc.invalidateQueries({ queryKey: projectKeys.all });
     },
+  });
+}
+
+/** ⑥ 마무리 화면의 [별첨으로 붙이기] 켬·끔 */
+export function useSetAttach(runId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ doc_id, ...body }: { doc_id: string; base_version: number; attach: boolean }) => setAttach(doc_id, body),
+    onSuccess: (out) => {
+      qc.setQueryData(budgetKeys.run(runId), { budget: out.budget });
+      // 편집기는 처음 읽은 값으로 시작한다 — 옛 켬·끔 값이 남아 되돌아가지 않게 캐시를 버린다
+      qc.removeQueries({ queryKey: budgetKeys.doc(out.budget.doc_id) });
+      // "렌더 전 점검" 칸의 "별첨 n건이 붙습니다"를 새로 읽게 한다
+      void qc.invalidateQueries({ queryKey: keys.renderCheck(runId) });
+    },
+    // 다른 창에서 먼저 저장했다(409) — 지금 값을 다시 읽어 온다
+    onError: () => void qc.invalidateQueries({ queryKey: budgetKeys.run(runId) }),
   });
 }

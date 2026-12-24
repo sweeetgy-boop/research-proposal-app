@@ -6,6 +6,7 @@
   다르면 여기서 멈춘다(두 기능이 다른 상한을 쓰지 않게. 연구계획서 기능이 꺼져 있어도 본다).
 - 계산·저장은 AI·검색을 쓰지 않는다. 저장은 과제 폴더(`parts.projects`), 본문 금액은 `parts.runs`.
 - 유사과제 연구비 참고(ADR 0118)만 기존 유사과제 엔진을 부른다.
+- 별첨 원천을 RunManager 에 건다(ADR 0117) — 제안서를 마무리할 때 산출내역이 표로 붙는다.
 """
 
 from __future__ import annotations
@@ -17,7 +18,8 @@ def build(parts):
     cfg = parts.feature_config("budget", BudgetSettings)
     if not cfg.enabled:
         return None
-    from rra.application.usecases.budget import BudgetDesk
+    from rra.application.usecases.budget import BudgetAppendixSource, BudgetDesk
+    from rra.domain.models.budget import APPENDIX_NAME
     from rra.domain.models.plans import PlansSettings
 
     plans = parts.feature_config("plans", PlansSettings)
@@ -28,6 +30,7 @@ def build(parts):
             f"({plans.indirect_rate_percent})를 같은 값으로 맞춰 주십시오."
         )
     desk = BudgetDesk(projects=parts.projects, runs=parts.runs, settings=cfg)
+    parts.runs.add_appendix_source("budget", BudgetAppendixSource(desk), label=APPENDIX_NAME)
     desk.reference = _reference(parts, desk)  # 유사과제 연구비 참고 (ADR 0118)
     return desk
 
