@@ -82,6 +82,7 @@ overlap 판정(특히 철도연구원 자체 과제 = own 티어)에는 이 요�
   `--json` 에는 `warnings` 배열. 경고는 적재를 막지 않는다.
 - **원문 승격**: 카탈로그와 매칭되면 doc_id 를 원문 filedrop 과 같은 `alio:<catalog_id>` 로 둔다. 원문이 들어오면
   요약을 대체하고, 반대(원문 위에 요약)는 `dedup.should_replace` 로 막는다(`IngestReport.kept_existing`).
+  사내 공시 요약문(`raw.origin own_docs`)은 번호가 같은 다른 문서로 덮이지 않는다 — 거절하고 보고한다(`IngestReport.refused`, ADR 0111).
   `rra alio missing` 은 공개예정일이 지났거나 공개로 바뀐 요약을 "[원문 확보 가능]"으로 따로 보여 준다.
 - **인용**: 시스템 프롬프트가 summary 자료는 과제 존재·대상·기간·목적 수준에서만 근거로 쓰고, "공개 요약에 따르면"처럼
   드러내도록 지시한다. overlap_review 는 summary 로 판단해도 되고, method·tech_importance 는 세부 방법을 추정하지 않는다.
@@ -373,7 +374,8 @@ embedding:
 for source in sources:
     raw = await source.search(None, limit)     # 증분
     docs = [source.normalize(r) for r in raw]
-docs = dedup(docs)                              # domain.rules (원문 > 요약 > 초록)
+docs = [d for d in docs if not overwrites_own_summary(repo.get_document(d.doc_id), d)]  # 사내 공시 요약문을 덮을 문서는 거절·보고 (ADR 0111)
+docs = dedup(docs)                              # domain.rules (원문 > 요약 > 초록, 사내 공시 요약문은 번호가 다른 문서와 합치지 않는다)
 docs = [d for d in docs if should_replace(repo.get_document(d.doc_id), d)]
 chunks = chunk_by_toc(docs)                     # domain.services
 repo.upsert(docs, chunks)
