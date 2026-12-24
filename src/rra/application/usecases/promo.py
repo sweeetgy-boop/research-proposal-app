@@ -346,7 +346,7 @@ class PromoDesk:
                 raise rules.PromoInputError(str(exc)) from None
             doc = self.projects.get_doc(owner, doc_id)
             content = report_rules.report_content(
-                doc.kind, {**(doc.content or {}), report_rules.PHASE_KEY: value}
+                doc.kind, {**(doc.content or {}), report_rules.PHASE_KEY: value}, doc.content
             )
             self.projects.save_doc(owner, doc_id, base_version=doc.version, content=content)
             logger.info("promo.report_phase_saved phase=%s", value)

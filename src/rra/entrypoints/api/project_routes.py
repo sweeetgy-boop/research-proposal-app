@@ -139,6 +139,10 @@ def register(app: FastAPI, ctx: ApiContext, *, list_forms: Any | None = None) ->
     def _form(doc: WorkDoc) -> FormSpec | None:
         return ctx.forms.get(doc.form_id) if doc.form_id else None
 
+    def _report_spec(form: FormSpec | None) -> FormSpec | None:
+        """보고서 값을 견줄 서식(ADR 0114) — 붙은 서식, 없으면 보고서 서식(별지 제6호)."""
+        return form if form is not None else ctx.forms.get(report_rules.REPORT_FORM)
+
     def _doc_out(
         owner: str, doc: WorkDoc, *, latest: int | None = None, shared: bool = False
     ) -> dict[str, Any]:
@@ -279,7 +283,7 @@ def register(app: FastAPI, ctx: ApiContext, *, list_forms: Any | None = None) ->
             content = ctx.guard_content(body.kind, None, content, ctx.who(request))
             content = _content(form, content)  # 규칙이 돌려준 값도 같은 정리(제어 문자·서식 값)
             # 보고서의 중간·완료 고른 값(ADR 0106 덧붙임) — 모르는 값은 422
-            content = report_rules.report_content(body.kind, content or {})
+            content = report_rules.report_content(body.kind, content or {}, spec=_report_spec(form))
             doc = projects.create_doc(
                 owner,
                 kind=body.kind,
@@ -318,7 +322,9 @@ def register(app: FastAPI, ctx: ApiContext, *, list_forms: Any | None = None) ->
                 _form(doc), ctx.guard_content(doc.kind, doc, content, ctx.who(request))
             )
             try:  # 보고서의 중간·완료 — 보내지 않으면 지금 값을 둔다(ADR 0106 덧붙임)
-                content = report_rules.report_content(doc.kind, content or {}, doc.content)
+                content = report_rules.report_content(
+                    doc.kind, content or {}, doc.content, spec=_report_spec(_form(doc))
+                )
             except report_rules.ReportPhaseError as exc:
                 raise HTTPException(422, str(exc)) from exc
         try:
