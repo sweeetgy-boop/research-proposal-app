@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { request } from "@/api/client";
 import { keys } from "@/api/hooks";
 import { projectKeys } from "@/features/projects/api";
+import type { ReferenceView } from "./reference";
 
 const V = "/v1";
 const enc = encodeURIComponent;
@@ -94,6 +95,8 @@ export interface BudgetView {
   account: string;
   attach: boolean;
   body: BodyState | null;
+  /** 유사과제 연구비 참고 — 찾은 적이 없으면 null (ADR 0118, `reference.ts`) */
+  reference?: ReferenceView | null;
 }
 
 export interface BudgetBrief {

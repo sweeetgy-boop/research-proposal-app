@@ -4,7 +4,8 @@
   실패한다 — 앱이 뜨지 않고 무엇이 어긋났는지 문구로 알린다.
 - 과학문화활동비 상한율은 연구계획서(`config/plans.yaml indirect_rate_percent`)와 **같아야 한다** —
   다르면 여기서 멈춘다(두 기능이 다른 상한을 쓰지 않게. 연구계획서 기능이 꺼져 있어도 본다).
-- AI·검색·새 어댑터 없음. 저장은 과제 폴더(`parts.projects`), 본문 금액은 `parts.runs`.
+- 계산·저장은 AI·검색을 쓰지 않는다. 저장은 과제 폴더(`parts.projects`), 본문 금액은 `parts.runs`.
+- 유사과제 연구비 참고(ADR 0118)만 기존 유사과제 엔진을 부른다.
 """
 
 from __future__ import annotations
@@ -26,4 +27,27 @@ def build(parts):
             f"({cfg.indirect_rate_percent})와 config/plans.yaml indirect_rate_percent"
             f"({plans.indirect_rate_percent})를 같은 값으로 맞춰 주십시오."
         )
-    return BudgetDesk(projects=parts.projects, runs=parts.runs, settings=cfg)
+    desk = BudgetDesk(projects=parts.projects, runs=parts.runs, settings=cfg)
+    desk.reference = _reference(parts, desk)  # 유사과제 연구비 참고 (ADR 0118)
+    return desk
+
+
+def _reference(parts, desk):
+    """유사과제 엔진은 연구계획서의 선행연구 표와 같은 조립(`_overlap.overlap_engine`)."""
+    from rra.application.usecases.budget_reference import ReferenceFinder
+    from rra.compose_ext._overlap import overlap_engine
+    from rra.composition import own_unit
+    from rra.domain.rules.overlap import tier_of
+
+    overlap, repository, own = overlap_engine(parts), parts.repository, own_unit(parts.settings)
+    if parts.fake:
+        from rra.adapters.fake.budget_reference import fake_overlap, fake_repository
+
+        overlap, repository = fake_overlap(overlap), fake_repository(repository)
+    return ReferenceFinder(
+        desk=desk,
+        overlap=overlap,
+        repository=repository,
+        is_own=lambda doc: tier_of(doc, own) == "own",
+        clock=parts.clock,
+    )

@@ -1,0 +1,322 @@
+"""유사과제 연구비 참고 규칙 (ADR 0118) — 순수 함수. 제목·금액은 모두 지어낸 것이다."""
+
+from __future__ import annotations
+
+import json
+from datetime import date
+
+import pytest
+from pydantic import ValidationError
+
+from rra.domain.models import Document, OverlapAlert
+from rra.domain.models.budget import ReferenceSettings
+from rra.domain.rules import budget_reference as rules
+from rra.domain.rules.budget_reference import PickedRow, SourceRow
+
+MIN, MAX = 1_000_000, 100_000_000_000
+NAMES = ["가람 침목", "나루 신호", "다솜 전차선", "라온 승강장", "마루 차륜", "바다 분기기"]
+
+
+def own(key: str, title: str, won=None, *, end: int | None = 2024, **raw) -> Document:
+    period = (date(end, 1, 1), date(end, 12, 31)) if end else None
+    return Document(
+        doc_id=f"own:{key}",
+        source="own",
+        doc_type="rnd_project",
+        title=title,
+        project_period=period,
+        raw={"budget_krw": won, **raw},
+    )
+
+
+def summary(key: str, title: str, won=None, *, year: int = 2024, text: str = "") -> Document:
+    return Document(
+        doc_id=f"alio:{key}",
+        source="alio",
+        doc_type="internal_report",
+        title=title,
+        pub_date=date(year, 5, 1),
+        raw={"origin": "own_docs", "budget_krw": won, "budget_text": text or None},
+    )
+
+
+def row(*docs: Document, similar: bool = True) -> SourceRow:
+    return SourceRow(docs, similar)
+
+
+def build(*rows: SourceRow, **kw):
+    kw.setdefault("is_own", lambda d: True)
+    return rules.build_reference(rows, min_krw=MIN, max_krw=MAX, found_at="2027-01-01", **kw)
+
+
+def projects(*values, similar: bool = True, start: int = 0) -> list[SourceRow]:
+    return [
+        row(own(f"p{start + i}", f"{NAMES[start + i]} 시험", v), similar=similar)
+        for i, v in enumerate(values)
+    ]
+
+
+# ── 3건 경계·통계 ────────────────────────────────────────
+def test_two_projects_are_listed_without_a_range():
+    ref = build(*projects(10_000_000, 20_000_000))
+    assert ref.stats is None and [i.amount for i in ref.items] == [10_000, 20_000]
+    view = rules.view(ref)
+    assert view["headline"] == "참고할 과제가 3건보다 적어 범위를 내지 않습니다."
+    assert view["stats"] is None and len(view["items"]) == 2
+
+
+def test_three_projects_give_min_max_and_median():
+    ref = build(*projects(30_000_000, 10_000_000, 500_000_000))
+    assert ref.stats.model_dump() == {"count": 3, "min": 10_000, "max": 500_000, "median": 30_000}
+    # 목록은 유사과제 표의 순서 그대로
+    assert [i.amount for i in ref.items] == [30_000, 10_000, 500_000]
+    view = rules.view(ref)
+    assert view["headline"] == (
+        "유사 과제 3건의 연구비: 최소 10,000 ~ 최대 500,000천원, 중간값 30,000천원"
+    )
+    assert "평균" not in json.dumps(view, ensure_ascii=False)
+    assert any("정해 주는 것이 아니며" in c for c in view["cautions"])
+    assert any("연구기간과 연도가 달라" in c for c in view["cautions"])
+
+
+@pytest.mark.parametrize(
+    ("values", "median"),
+    [
+        ([5_000_000, 1_000_000, 3_000_000], 3_000),
+        ([1_000_000, 2_000_000, 4_000_000, 90_000_000], 3_000),  # 가운데 둘의 평균
+        ([1_000_000, 2_000_000, 2_001_000, 9_000_000], 2_000),  # 2,000.5 → 천원 미만 버림
+        ([1_001_999, 1_001_999, 1_002_999, 1_002_999], 1_002),  # 평균은 원 단위에서 낸다
+    ],
+)
+def test_median_odd_even_and_floor(values, median):
+    assert rules.stats_of(values).median == median
+
+
+def test_amounts_drop_below_a_thousand_won():
+    ref = build(*projects(1_999_999, 45_678_900, 7_000_001))
+    assert [i.amount for i in ref.items] == [1_999, 45_678, 7_000]
+    assert (ref.stats.min, ref.stats.max) == (1_999, 45_678)
+
+
+# ── 뺀 값 ────────────────────────────────────────────────
+@pytest.mark.parametrize("bad", [0, -5_000_000, 2_340, MIN - 1, MAX + 1, "3천만원", True, 2.5e7])
+def test_bad_values_stay_out_of_the_stats_but_are_shown(bad):
+    ref = build(*projects(10_000_000, 20_000_000, bad))
+    assert ref.stats is None and ref.excluded == 1 and ref.without_value == 0
+    assert ref.items[2].state == "check" and ref.items[2].amount is None
+    view = rules.view(ref)
+    assert view["items"][2]["amount_text"] == "연구비 값 확인 필요"
+    assert view["items"][2]["title"] == f"{NAMES[2]} 시험"  # 숨기지 않는다
+    assert any("뺀 과제 1건" in n and "1,000천원보다 작거나" in n for n in view["notes"])
+
+
+def test_limits_are_inclusive():
+    ref = build(*projects(MIN, MAX, 5_000_000))
+    assert ref.stats.count == 3 and ref.excluded == 0
+    assert (ref.stats.min, ref.stats.max) == (1_000, 100_000_000)
+
+
+def test_missing_value_is_counted_not_listed():
+    ref = build(*projects(10_000_000, None))
+    assert len(ref.items) == 1 and ref.without_value == 1 and ref.excluded == 0
+    assert "연구비가 적혀 있지 않아 뺀 과제 1건" in rules.view(ref)["notes"]
+
+
+# ── 같은 과제 한 번 ──────────────────────────────────────
+def test_same_project_in_both_sources_counts_once_with_the_list_value():
+    pair = row(
+        summary("a", "가람 침목 시험", 9_000_000, year=2026, text="9,000천원"),  # 발행이 더 늦다
+        own("a", "가람 침목 시험", 12_000_000, end=2024),
+    )
+    ref = build(pair)
+    (item,) = ref.items
+    assert (item.kind, item.amount, item.year) == ("사내 과제 목록", 12_000, 2024)
+    assert [(o.kind, o.amount, o.budget_text) for o in item.others] == [
+        ("공시 요약문", 9_000, "9,000천원")
+    ]
+    assert ref.similar_used == 1 and ref.stats is None
+
+
+def test_same_amount_in_both_sources_is_shown_once():
+    ref = build(
+        row(own("a", "가람 침목 시험", 12_000_000), summary("a", "가람 침목 시험", 12_000_000))
+    )
+    assert ref.items[0].others == []
+
+
+def test_summary_value_is_used_when_the_list_value_is_unusable():
+    ref = build(row(own("a", "가람 침목 시험", 0), summary("a", "가람 침목 시험", 12_000_000)))
+    (item,) = ref.items
+    assert (item.kind, item.amount, ref.excluded) == ("공시 요약문", 12_000, 0)
+    assert [o.state for o in item.others] == ["check"]
+
+
+def test_same_title_in_separate_rows_is_one_project():
+    ref = build(
+        row(own("a", "가람 침목 시험", 12_000_000), similar=False),
+        row(summary("a", "가람 침목 시험", 11_000_000), similar=True),
+        *projects(20_000_000, 30_000_000, start=1),
+    )
+    assert ref.stats.count == 3 and ref.similar_used == 3 and ref.items[0].similar
+
+
+def test_series_uses_the_latest_year_and_shows_the_other_years():
+    ref = build(
+        row(
+            own("s1", "2022년도 가람 침목 조사 연구", 30_000_000, end=2022),
+            own("s3", "2024년도 가람 침목 조사 연구", 50_000_000, end=2024),
+            own("s2", "2023년도 가람 침목 조사 연구", 40_000_000, end=2023),
+        ),
+        *projects(10_000_000, 20_000_000, start=1),
+    )
+    assert ref.stats.count == 3 and ref.stats.max == 50_000
+    first = ref.items[0]
+    assert (first.year, [(o.year, o.amount) for o in first.others]) == (
+        2024,
+        [(2023, 40_000), (2022, 30_000)],
+    )
+
+
+def test_series_without_dates_orders_by_the_year_in_the_title():
+    ref = build(
+        row(
+            own("s1", "2022년도 가람 침목 조사 연구", 30_000_000, end=None),
+            own("s2", "2024년도 가람 침목 조사 연구", 50_000_000, end=None),
+        )
+    )
+    assert ref.items[0].amount == 50_000 and ref.items[0].year is None  # 연도 칸은 추측하지 않는다
+
+
+@pytest.mark.parametrize(
+    ("doc", "year"),
+    [
+        (own("a", "가", end=2024), 2024),
+        (own("a", "가", end=None, start="2021-03-01", **{"end_": 1}), 2021),
+        (Document(doc_id="own:x", source="own", doc_type="rnd_project", title="가",
+                  raw={"start": "2021-03-01", "end": "2023-02-01"}), 2023),
+        (summary("a", "가", year=2020), 2020),
+        (own("a", "가", end=None), None),
+    ],
+)  # fmt: skip
+def test_year_prefers_the_end_of_the_period(doc, year):
+    assert rules.year_of(doc) == year
+
+
+# ── [유사함]이 모자랄 때 넓히기 ──────────────────────────
+def test_widens_to_other_rows_when_similar_projects_are_few():
+    ref = build(*projects(10_000_000, 20_000_000), *projects(30_000_000, 0, similar=False, start=2))
+    assert ref.widened and (ref.similar_used, ref.table_used, ref.excluded) == (2, 1, 1)
+    assert ref.stats.count == 3
+    view = rules.view(ref)
+    assert "유사하다고 고른 과제 2건 + 표에 나온 사내 과제 1건" in view["notes"][0]
+    assert [i["similar_label"] for i in view["items"]] == [
+        "유사함",
+        "유사함",
+        "표에 나온 사내 과제",
+        "표에 나온 사내 과제",
+    ]
+
+
+def test_does_not_widen_when_similar_projects_are_enough():
+    ref = build(
+        *projects(10_000_000, 20_000_000, 30_000_000),
+        *projects(900_000_000, None, similar=False, start=3),
+    )
+    assert not ref.widened and len(ref.items) == 3 and ref.stats.max == 30_000
+    assert (ref.table_used, ref.without_value) == (0, 0)
+
+
+def test_unusable_similar_values_do_not_count_toward_enough():
+    ref = build(
+        *projects(10_000_000, 20_000_000, 2_340), *projects(30_000_000, similar=False, start=3)
+    )
+    assert ref.widened and ref.stats.count == 3
+
+
+# ── 사내 자료만·빈 결과 ──────────────────────────────────
+def test_only_in_house_documents_are_used():
+    outside = Document(
+        doc_id="ntis:1",
+        source="ntis",
+        doc_type="rnd_project",
+        title="바깥 과제 시험",
+        raw={"budget_krw": 70_000_000},
+    )
+    ref = build(row(outside), *projects(10_000_000))
+    assert [i.doc_id for i in ref.items] == ["own:p0"]
+    ref = build(*projects(10_000_000, 20_000_000), is_own=lambda d: d.doc_id == "own:p1")
+    assert [i.doc_id for i in ref.items] == ["own:p1"]
+
+
+def test_empty_results_say_why():
+    assert rules.view(build())["headline"] == "연구비 값이 있는 유사 과제가 없습니다."
+    assert rules.view(build(any_rows=False))["headline"] == (
+        "유사과제 확인에서 비슷한 과제를 찾지 못했습니다."
+    )
+    only_bad = rules.view(build(*projects(0)))
+    assert only_bad["headline"] == "연구비 값이 있는 유사 과제가 없습니다."
+    assert len(only_bad["items"]) == 1
+
+
+# ── 어느 행을 보는가 ─────────────────────────────────────
+def alert(key: str, **kw) -> OverlapAlert:
+    base = {"tier": "own", "similarity": 0.85, "blocking": False, "title": key}
+    return OverlapAlert(doc_id=f"own:{key}", **{**base, **kw})
+
+
+def test_pick_rows_skips_folded_and_user_rejected_rows_only():
+    alerts = [
+        alert("sim", merged_ids=["alio:sim"]),
+        alert("weak", weak=True),
+        alert("weak-sim", weak=True),
+        alert("user-no", merged_ids=["own:old"]),
+        alert("ai-no"),
+        alert("plain"),
+        alert("block-weak", weak=True, blocking=True),  # 차단 행은 접히지 않는다
+    ]
+    choices = {"own:old": "unrelated", "own:ai-no": "unrelated"}
+    picked = rules.pick_rows(
+        alerts, {"own:sim", "own:weak-sim"}, choices, {"own:ai-no": "ai_prefill"}
+    )
+    assert picked == [
+        PickedRow(("own:sim", "alio:sim"), True),
+        PickedRow(("own:weak-sim",), True),
+        PickedRow(("own:ai-no",), False),
+        PickedRow(("own:plain",), False),
+        PickedRow(("own:block-weak",), False),
+    ]
+
+
+# ── 저장된 값 읽기·화면 ──────────────────────────────────
+def test_view_never_carries_document_numbers():
+    ref = build(
+        row(
+            own("secret-1", "가람 침목 시험", 12_000_000),
+            summary("secret-2", "가람 침목 시험", 9_000_000),
+        )
+    )
+    assert "secret" in json.dumps(ref.model_dump())
+    text = json.dumps(rules.view(ref), ensure_ascii=False)
+    assert "secret" not in text and "doc_id" not in text
+
+
+def test_read_reference_survives_unknown_fields_and_rejects_broken_ones():
+    ref = build(*projects(10_000_000))
+    saved = ref.model_dump(mode="json")
+    assert rules.read_reference({"reference": saved}) == ref
+    assert rules.read_reference({"reference": {**saved, "later": 1}}) == ref
+    for broken in (None, {}, {"reference": "글"}, {"reference": {"items": 3, "found_at": "x"}}):
+        assert rules.read_reference(broken) is None
+    assert rules.view(None) is None
+
+
+def test_long_untrusted_text_is_cut():
+    ref = build(row(summary("a", "가" * 400, 9_000_000, text="1 천원 " * 50)))
+    assert len(ref.items[0].title) == rules.MAX_TITLE
+    assert len(ref.items[0].budget_text) == rules.MAX_TEXT
+
+
+def test_settings_reject_reversed_limits():
+    assert (ReferenceSettings().min_krw, ReferenceSettings().max_krw) == (MIN, MAX)
+    with pytest.raises(ValidationError, match="상한보다"):
+        ReferenceSettings(min_krw=10, max_krw=5)

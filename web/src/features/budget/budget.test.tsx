@@ -177,7 +177,7 @@ describe("순수 규칙", () => {
     ];
     expect(sectionsFor("top", list).map((s) => s.id)).toEqual(["reference"]);
     expect(sectionsFor("bottom", list).map((s) => s.id)).toEqual(["suggest", "help"]);
-    expect(sectionsFor("top")).toEqual([]); // 이 PR 에서는 비어 있다
+    expect(sectionsFor("top").map((s) => s.id)).toContain("reference"); // 유사과제 연구비 참고 (ADR 0118)
   });
 });
 

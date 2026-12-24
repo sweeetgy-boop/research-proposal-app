@@ -7,8 +7,9 @@
 - PUT  /v1/budget/{doc_id}          저장 `{base_version, budget, body_basis, account, attach}` —
                                     다시 계산하고, 고른 금액·예산과목을 제안서 본문 칸에 맞춘다
 - POST /v1/budget/{doc_id}/compute  `{budget}` 계산만 (저장하지 않는다 — 치는 동안 보이는 값)
+- POST /v1/budget/{doc_id}/ai/reference   유사과제 연구비 참고 (`_budget_reference`, ADR 0118)
 
-AI·검색을 부르지 않는다(경로에 `ai` 구간 없음). 로그인한 누구나(공용 계정 포함) **자기 제안서·자기
+`ai` 구간이 있는 마지막 것만 AI·검색을 부른다. 로그인한 누구나(공용 계정 포함) **자기 제안서·자기
 문서만** — 남의 것·다른 종류·없는 것은 같은 404, 잠긴 문서는 409(틀), 스위치 off 면 404.
 공용 경로(`POST /v1/projects/{id}/docs`·`PUT /v1/docs/{id}`)에는 저장 규칙을 건다 — 만들기는 거절,
 고치기는 같은 계산·성명 비우기·설정 밖 비목 거절(결과 칸은 늘 서버가 다시 계산). 본문 금액은 이
@@ -28,8 +29,10 @@ from rra.application.services.project_manager import DocConflict, DocRejected
 from rra.application.usecases.budget import KIND, BudgetDesk
 from rra.domain.models.budget import APPENDIX_NAME, CAP, SHOWN_NAME
 from rra.domain.rules import budget_estimate as rules
+from rra.domain.rules import budget_reference as reference_rules
 from rra.domain.rules.project_docs import ProjectRejected
 from rra.entrypoints.api.context import DOC_NOT_FOUND, PROJECT_NOT_FOUND
+from rra.entrypoints.api.ext import _budget_reference
 
 DOC_KINDS = (KIND,)  # 공용 경로는 아래 저장 규칙을 거친다(꺼지면 공용 경로로 만들기·고치기 422)
 CAPS = (CAP,)  # 되돌리기 표식(ADR 0108) — 이 규칙을 모르는 코드에서는 산출내역 문서가 잠긴다
@@ -79,6 +82,7 @@ def budget_view(
         "account": content.account,
         "attach": content.attach,
         "body": body,
+        "reference": reference_rules.view(reference_rules.read_reference(doc.content)),
     }
     return ctx.clean_data(view)
 
@@ -113,6 +117,10 @@ def register(app, ctx) -> None:
         if doc.kind != KIND:
             raise HTTPException(404, DOC_NOT_FOUND)
         return owner, doc
+
+    _budget_reference.register(  # 유사과제 연구비 참고 (ADR 0118)
+        app, ctx, desk.reference, _own, lambda doc, state: budget_view(ctx, desk, doc, state)
+    )
 
     async def _run(request: Request, run_id: str) -> tuple[str, str]:
         try:
