@@ -51,7 +51,7 @@ function show(view: BudgetView, readOnly = false) {
     </QueryClientProvider>,
   );
   const held = () => client.getQueryData<{ budget: BudgetView }>(budgetKeys.doc(ID))!.budget;
-  return { ...ui, onChange, onSubmit, held };
+  return { ...ui, client, onChange, onSubmit, held };
 }
 
 describe("유사과제 연구비 참고", () => {
@@ -116,6 +116,28 @@ describe("유사과제 연구비 참고", () => {
     show(budget(), true);
     expect(screen.queryByRole("button")).toBeNull();
     expect(screen.getByText("유사과제 연구비는 문서를 쓴 사람에게만 보입니다.")).toBeInTheDocument();
+  });
+
+  it("보이지 않는 다른 값만 있어도 건수를 알린다", () => {
+    mockFetch({});
+    const only = { ...REF.items[1]!, others: [], others_hidden: 3 };
+    show(budget({ reference: { ...REF, items: [only] } }));
+    expect(within(screen.getByRole("list", { name: "같은 과제의 다른 값" })).getByText("외 3건")).toBeInTheDocument();
+  });
+
+  it("먼저 떠난 읽기가 늦게 와도 찾은 결과를 덮지 않는다", async () => {
+    mockFetch({ [URL]: result() });
+    const { client, held } = show(budget());
+    let late: (v: { budget: BudgetView }) => void = () => undefined;
+    void client
+      .fetchQuery({ queryKey: budgetKeys.doc(ID), queryFn: () => new Promise<{ budget: BudgetView }>((resolve) => (late = resolve)), staleTime: 0 })
+      .catch(() => undefined);
+    await userEvent.setup().click(screen.getByRole("button", { name: "유사과제 연구비 찾아보기" }));
+    expect(await screen.findByTestId("reference-headline")).toBeInTheDocument();
+    late({ budget: budget() });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(held().version).toBe(2);
+    expect(screen.getByTestId("reference-headline")).toBeInTheDocument();
   });
 
   it("들고 있는 문서가 더 새 버전이면 그대로 둔다", () => {

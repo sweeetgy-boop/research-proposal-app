@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
@@ -122,18 +123,32 @@ def _raw_year(value: Any) -> int | None:
         return None
 
 
-def _known_year(doc: Document) -> int | None:
-    """연구기간 끝 → 시작 → 제목의 연도. 없으면 None."""
+# 연도 범위 — "2025~2045", "(2026-55)", "2025년부터 2045년": 대개 예측·계획 기간이다
+_YEAR_RANGE = re.compile(
+    r"(?:19|20)\d{2}\s*년?\s*(?:[~∼～〜∽\-–—]|부터|에서)\s*[’'‘]?(?:(?:19|20)\d{2}|\d{2})(?!\d)\s*년?"
+)
+
+
+def _title_year(doc: Document, this_year: int) -> int | None:
+    """제목에 적힌 연구 연도. 연도 범위는 보지 않고, 발행 연도(없으면 찾은 해)보다 뒤인 연도도 쓰지
+    않는다 — "2045년 수요 예측"·"2050 탄소중립"의 연도는 연구한 해가 아니다."""
+    year = title_year(_YEAR_RANGE.sub(" ", doc.title))
+    latest = doc.pub_date.year if doc.pub_date else this_year
+    return year if year is not None and year <= latest else None
+
+
+def _known_year(doc: Document, this_year: int) -> int | None:
+    """연구기간 끝 → 시작 → 제목의 연구 연도. 없으면 None."""
     if doc.project_period:
         return doc.project_period[1].year
     found = _raw_year(doc.raw.get("end")) or _raw_year(doc.raw.get("start"))
-    return found or title_year(doc.title)
+    return found or _title_year(doc, this_year)
 
 
-def year_of(doc: Document) -> int | None:
-    """연구기간 끝 → 시작 → 제목의 연도 → 발행 연도 → 모름. 발행 연도가 맨 뒤인 까닭: 요약문은
+def year_of(doc: Document, this_year: int) -> int | None:
+    """연구기간 끝 → 시작 → 제목의 연구 연도 → 발행 연도 → 모름. 발행 연도가 맨 뒤인 까닭: 요약문은
     연구가 끝난 다음 해에도 나온다."""
-    return _known_year(doc) or (doc.pub_date.year if doc.pub_date else None)
+    return _known_year(doc, this_year) or (doc.pub_date.year if doc.pub_date else None)
 
 
 def _short(text: Any, limit: int) -> str:
@@ -146,6 +161,7 @@ class _Value:
     doc: Document
     raw: Any
     state: ValueState
+    year: int | None
     recent: int  # 견주는 연도 (모르면 0)
     published_only: bool  # 발행 연도밖에 모르는 공시 요약문
 
@@ -159,7 +175,7 @@ class _Value:
         return ReferenceValue(
             doc_id=d.doc_id,
             title=_short(display_title(d.title), MAX_TITLE),
-            year=year_of(d),
+            year=self.year,
             kind=KIND_LABELS[d.source],
             amount=thousand(self.raw) if self.ok else None,
             checked_krw=self.raw if self.state == "check" else None,
@@ -187,7 +203,7 @@ class _Project:
     docs: dict[str, Document] = field(default_factory=dict)
     unread: int = 0
 
-    def values(self, min_krw: int, max_krw: int) -> list[_Value]:
+    def values(self, min_krw: int, max_krw: int, this_year: int) -> list[_Value]:
         """좋은 것 먼저 — 쓸 수 있는 값, 최근 연도, 사내 과제 목록. 값이 없는 문서는 뺀다.
 
         같은 판(제목이 같다)에 목록 문서가 있으면 요약문의 연도는 그 문서의 것으로 맞춘다 — 목록이
@@ -196,18 +212,22 @@ class _Project:
         listed = {
             _edition(d): year
             for d in self.docs.values()
-            if d.source == "own" and (year := year_of(d)) is not None
+            if d.source == "own" and (year := year_of(d, this_year)) is not None
         }
         found: list[_Value] = []
         for d in self.docs.values():
             raw = d.raw.get("budget_krw")
             if raw is None or raw == "":
                 continue
-            year = listed.get(_edition(d)) or year_of(d) or 0
+            year = year_of(d, this_year)
             published_only = (
-                d.source != "own" and _edition(d) not in listed and _known_year(d) is None
+                d.source != "own"
+                and _edition(d) not in listed
+                and _known_year(d, this_year) is None
             )
-            found.append(_Value(d, raw, _state(raw, min_krw, max_krw), year, published_only))
+            state = _state(raw, min_krw, max_krw)
+            recent = listed.get(_edition(d)) or year or 0
+            found.append(_Value(d, raw, state, year, recent, published_only))
         has_list = any(v.ok and v.doc.source == "own" for v in found)
         return sorted(
             found,
@@ -272,8 +292,10 @@ def build_reference(
     any_rows: bool = True,
     chosen_unread: int = 0,
 ) -> BudgetReference:
-    """읽은 행 → 참고 결과. any_rows=False 면 유사과제 표가 비어 있었다."""
-    found = [(p, p.values(min_krw, max_krw)) for p in _projects(rows, is_own)]
+    """읽은 행 → 참고 결과. found_at 은 ISO 시각(찾은 해가 제목 연도의 끝이다). any_rows=False 면
+    유사과제 표가 비어 있었다."""
+    this_year = int(found_at[:4])
+    found = [(p, p.values(min_krw, max_krw, this_year)) for p in _projects(rows, is_own)]
     similar_ok = sum(1 for p, v in found if p.similar and v and v[0].ok)
     has_others = any(not p.similar for p, _ in found)
     widened = similar_ok < MIN_FOR_RANGE and has_others

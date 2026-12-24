@@ -222,6 +222,64 @@ def test_a_late_publication_year_does_not_pick_the_representative():
     assert (ref.items[0].kind, ref.items[0].amount) == ("사내 과제 목록", 50_000)
 
 
+@pytest.mark.parametrize(
+    ("listed", "late"),
+    [
+        (
+            own("x", "가람철도 수송수요 예측 연구", 50_000_000, end=2024),
+            summary("x", "2045년 가람철도 수송수요 예측 연구", 3_000_000, year=2022),
+        ),
+        (
+            own("x", "가람철도 수송수요 예측(2025~2045)", 50_000_000, end=2024),
+            summary("x", "가람철도 수송수요 예측(2030~2050)", 3_000_000, year=2021),
+        ),
+    ],
+)
+def test_forecast_years_in_a_title_are_not_research_years(listed, late):
+    (item,) = build(row(late, listed)).items
+    assert (item.kind, item.amount, item.year) == ("사내 과제 목록", 50_000, 2024)
+    assert [o.amount for o in item.others] == [3_000]
+
+
+@pytest.mark.parametrize(
+    ("title", "published", "year"),
+    [
+        ("2050 탄소중립 철도 시험 연구", None, None),
+        ("2027년도 가람 시험", None, 2027),  # 찾은 해까지는 연구 연도로 본다
+        ("2028년도 가람 시험", None, None),
+        ("2023년도 가람 시험", 2022, 2022),
+        ("2022년도 가람 시험", 2022, 2022),
+        ("가람 수요 예측(2025∼2045)", None, None),
+        ("가람 수요 예측(2020-25)", None, None),
+        ("2020년부터 2025년 가람 수요", None, None),
+        ("2024년도 가람 수요 예측(2020~2045)", None, 2024),  # 범위 밖의 연도는 그대로
+    ],
+)
+def test_title_years_stop_at_publication_or_the_search_year(title, published, year):
+    pub = date(published, 5, 1) if published else None
+    doc = Document(doc_id="own:t", source="own", doc_type="rnd_project", title=title, pub_date=pub)
+    assert rules.year_of(doc, 2027) == year
+
+
+def test_an_unusable_list_value_does_not_hold_back_a_published_summary():
+    """목록 값이 쓸 수 없는 것뿐이면 발행 연도뿐인 요약문도 연도 순서대로 견준다."""
+    ref = build(
+        row(
+            own("x", "2024년도 가람 침목 조사", 0, end=2024),
+            summary("old", "2020년도 가람 침목 조사", 5_000_000, year=2021),
+            summary("new", "가람 침목 조사", 9_000_000, year=2025),
+        )
+    )
+    assert (ref.items[0].amount, ref.partly_checked, ref.excluded) == (9_000, 1, 0)
+
+
+def test_equal_unusable_values_are_both_listed():
+    ref = build(row(own("a", "가람 침목 시험", 2_340), summary("a", "가람 침목 시험", 2_340)))
+    assert [o.checked_krw for o in ref.items[0].others] == [2_340]
+    # 쓸 값이 하나도 없는 과제는 '뺀 과제'이지 '다른 연도 값만 확인할 과제'가 아니다
+    assert (ref.excluded, ref.partly_checked) == (1, 0)
+
+
 def test_summaries_without_a_list_document_keep_their_own_years():
     ref = build(
         row(
@@ -256,7 +314,7 @@ def test_published_only_summary_is_used_when_the_list_has_no_usable_value():
     ],
 )  # fmt: skip
 def test_year_prefers_the_end_of_the_period(doc, year):
-    assert rules.year_of(doc) == year
+    assert rules.year_of(doc, 2027) == year
 
 
 # ── [유사함]이 모자랄 때 넓히기 ──────────────────────────

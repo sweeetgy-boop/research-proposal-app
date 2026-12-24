@@ -1,6 +1,6 @@
 /** 제안서 "예상 연구비(안)"(ADR 0115) — 순수 규칙, 편집기 화면(치는 동안 저장하지 않고 멈춘 뒤 계산만, 내부인건비 "미지급",
  *  두 금액 나란히, 본문 금액 고르기, 빈칸은 빈칸 그대로, [저장] 한 번·충돌 안내), 과제 폴더 패널. 자료·숫자는 지어낸 것이다. */
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { keys } from "@/api/hooks";
@@ -8,7 +8,7 @@ import { Route, Routes } from "react-router";
 import type { ProjectRef } from "@/app/feature";
 import { buildRegistry, panelsFor, projectPanelsFor } from "@/app/registry";
 import { expectNoA11yViolations, mockFetch, problem, renderWithProviders } from "@/test/utils";
-import type { BudgetBrief, BudgetConfig, BudgetInput, BudgetView, EstimateResult, SaveBody, Summary } from "./api";
+import { budgetKeys, type BudgetBrief, type BudgetConfig, type BudgetInput, type BudgetView, type EstimateResult, type SaveBody, type Summary } from "./api";
 import BudgetDoc from "./BudgetDoc";
 import { feature } from "./feature";
 import FinalizePanel from "./FinalizePanel";
@@ -306,12 +306,15 @@ describe("편집기 화면", () => {
   });
 
   it.each([
-    ["버전만 오른 응답(유사과제 연구비 찾기) — 치던 입력은 그대로, 다음 저장은 새 버전으로", "", 2],
-    ["찾는 동안 다른 창에서 입력도 바뀌었으면 — 옛 버전으로 저장해 충돌로 멈춘다", "다른 창의 과목", 1],
-  ])("%s", async (_name, otherAccount, expected) => {
+    ["버전만 오른 응답(유사과제 연구비 찾기) — 치던 입력은 그대로, 다음 저장은 새 버전으로", {}, 2],
+    ["다른 창에서 예산과목이 바뀌었으면 — 옛 버전으로 저장해 충돌로 멈춘다", { account: "다른 창의 과목" }, 1],
+    ["다른 창에서 본문 기준이 바뀌었으면 — 같다", { body_basis: "gross" }, 1],
+    ["다른 창에서 별첨 여부가 바뀌었으면 — 같다", { attach: false }, 1],
+    ["다른 창에서 표가 바뀌었으면 — 같다", { input: { ...emptyBudget(), months: "7" } }, 1],
+  ] as [string, Partial<BudgetView>, number][])("%s", async (_name, other, expected) => {
     const puts: SaveBody[] = [];
     mockFetch({
-      [`/v1/budget/${DOC_ID}/ai/reference`]: { budget: view({ version: 2, account: otherAccount }), found: true, message: "" },
+      [`/v1/budget/${DOC_ID}/ai/reference`]: { budget: view({ version: 2, ...other }), found: true, message: "" },
       [`/v1/budget/${DOC_ID}`]: (init?: RequestInit) => {
         if (init?.method !== "PUT") return { budget: view() };
         const body = JSON.parse(String(init.body)) as SaveBody;
@@ -325,7 +328,7 @@ describe("편집기 화면", () => {
     await user.type(await screen.findByLabelText("예산과목"), "연구개발비");
     await user.click(await screen.findByRole("button", { name: "유사과제 연구비 찾아보기" }));
     await waitFor(() => expect(screen.queryByText(/응답 기다리는 중/)).toBeNull());
-    if (otherAccount) expect(await screen.findByTestId("budget-newer")).toBeInTheDocument();
+    if (expected === 1) expect(await screen.findByTestId("budget-newer")).toBeInTheDocument();
     else expect(screen.queryByTestId("budget-newer")).toBeNull();
     expect(screen.getByLabelText("예산과목")).toHaveValue("연구개발비");
     await user.click(screen.getByRole("button", { name: "저장" }));
@@ -445,6 +448,59 @@ describe("편집기 화면", () => {
     await user.click(screen.getByRole("button", { name: "저장" }));
     await waitFor(() => expect(puts).toHaveLength(2));
     expect(puts[1]).toMatchObject({ base_version: 2, ...kept });
+  });
+
+  it("409 인데 저장된 입력이 같으면(다른 창에서 찾기만 했다) 다시 저장하라고만 알린다", async () => {
+    const puts: SaveBody[] = [];
+    mockFetch({
+      [`/v1/budget/${DOC_ID}`]: (init?: RequestInit) => {
+        if (init?.method !== "PUT") return { budget: view({ version: puts.length ? 2 : 1 }) };
+        const body = JSON.parse(String(init.body)) as SaveBody;
+        puts.push(body);
+        if (body.base_version === 1) return problem(409, "다른 창에서 먼저 저장했습니다. 새로 불러온 뒤 다시 저장해 주십시오.");
+        return { budget: view({ version: 3, account: body.account }), saved: true, body_sync: { applied: false, changed: false, message: "", note: "" } };
+      },
+      "/v1/budget/config": { config: CONFIG },
+    });
+    renderEditor();
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("예산과목"), "내 과목");
+    await user.click(screen.getByRole("button", { name: "저장" }));
+    expect(await screen.findByTestId("budget-retry")).toHaveTextContent("다시 저장해 주십시오");
+    expect(screen.queryByText(/새로 불러온 뒤/)).toBeNull();
+    expect(screen.queryByTestId("budget-newer")).toBeNull();
+    expect(screen.getByLabelText("예산과목")).toHaveValue("내 과목");
+    await user.click(screen.getByRole("button", { name: "저장" }));
+    expect(await screen.findByTestId("budget-saved")).toBeInTheDocument();
+    expect(puts.map((p) => [p.base_version, p.account])).toEqual([[1, "내 과목"], [2, "내 과목"]]);
+    expect(screen.queryByTestId("budget-retry")).toBeNull();
+  });
+
+  it("저장하는 동안 되돌린 고침 — 먼저 도착한 새 버전이 화면 값을 덮지 않는다", async () => {
+    let answer: () => void = () => undefined;
+    const saved = view({ version: 2, account: "가" });
+    mockFetch({
+      [`/v1/budget/${DOC_ID}`]: async (init?: RequestInit) => {
+        if (init?.method !== "PUT") return { budget: view() };
+        await new Promise<void>((resolve) => (answer = resolve));
+        return { budget: saved, saved: true, body_sync: { applied: false, changed: false, message: "", note: "" } };
+      },
+      "/v1/budget/config": { config: CONFIG },
+    });
+    const { qc } = renderEditor();
+    const user = userEvent.setup();
+    const account = await screen.findByLabelText("예산과목");
+    await user.type(account, "가");
+    await user.click(screen.getByRole("button", { name: "저장" }));
+    expect(await screen.findByRole("button", { name: "저장하는 중…" })).toBeInTheDocument();
+    await user.clear(account); // 처음 값(빈칸)으로 되돌렸다
+    act(() => qc.setQueryData(budgetKeys.doc(DOC_ID), { budget: saved })); // 저장 응답보다 읽기가 먼저 왔다
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(account).toHaveValue("");
+    answer();
+    await waitFor(() => expect(screen.getByRole("button", { name: "저장" })).toBeEnabled());
+    expect(account).toHaveValue("");
+    expect(screen.getByText(/저장하지 않은 고침이 있습니다/)).toBeInTheDocument();
   });
 
   it("409 가 오면 저장된 새 버전을 스스로 읽어 와 알린다 — 고침을 버리면 그 값이 보인다", async () => {
