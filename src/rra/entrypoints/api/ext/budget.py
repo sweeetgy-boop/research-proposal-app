@@ -89,7 +89,10 @@ def budget_view(
         "account": content.account,
         "attach": content.attach,
         "body": body,
-        "reference": reference_rules.view(reference_rules.read_reference(doc.content)),
+        # 다른 과제의 제목·연구비라 공유받은 사람에게는 주지 않는다 (ADR 0118)
+        "reference": None
+        if shared
+        else reference_rules.view(reference_rules.read_reference(doc.meta)),
     }
     return ctx.clean_data(view)
 

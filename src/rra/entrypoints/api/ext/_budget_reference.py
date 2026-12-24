@@ -2,11 +2,11 @@
 (밑줄 모듈이라 기능으로 세지 않는다).
 
 - POST /v1/budget/{doc_id}/ai/reference   유사과제를 다시 확인해 연구비를 찾는다(본문 없음).
-  `{budget, based_on, found, message}` — 찾지 못하면 200 + found=false + 까닭이고 앞서 찾은 결과가
-  남는다. `based_on` = 결과를 얹은 문서 버전(화면이 그 사이 다른 저장이 있었는지 안다).
+  `{budget, found, message}` — 찾지 못하면 200 + found=false + 까닭이고 앞서 찾은 결과가 남는다.
 
 유사과제 엔진이 AI 판정을 부를 수 있어 경로에 `ai` 구간이 있다(공용 계정 상한에 센다). 브라우저가
-끊으면 멈추고 저장하지 않는다. 저장된 결과는 `GET /v1/budget/{doc_id}` 의 `reference` 로 나간다.
+끊으면 멈추고 저장하지 않는다. 저장된 결과는 `GET /v1/budget/{doc_id}` 의 `reference` 로 나간다
+(공유받은 사람에게는 null).
 """
 
 from __future__ import annotations
@@ -43,7 +43,6 @@ def register(
             raise HTTPException(422, str(exc)) from None
         return {
             "budget": show(found.doc, await finder.desk.body_state(owner, found.doc)),
-            "based_on": found.based_on,
             "found": found.ok,
             "message": found.message,
         }

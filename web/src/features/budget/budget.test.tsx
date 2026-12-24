@@ -301,6 +301,34 @@ describe("편집기 화면", () => {
     expect(await screen.findByTestId("budget-sync")).toHaveTextContent("검토가 끝난 뒤 다시 저장");
   });
 
+  it.each([
+    ["버전만 오른 응답(유사과제 연구비 찾기) — 치던 입력은 그대로, 다음 저장은 새 버전으로", "", 2],
+    ["찾는 동안 다른 창에서 입력도 바뀌었으면 — 옛 버전으로 저장해 충돌로 멈춘다", "다른 창의 과목", 1],
+  ])("%s", async (_name, otherAccount, expected) => {
+    const puts: SaveBody[] = [];
+    mockFetch({
+      [`/v1/budget/${DOC_ID}/ai/reference`]: { budget: view({ version: 2, account: otherAccount }), found: true, message: "" },
+      [`/v1/budget/${DOC_ID}`]: (init?: RequestInit) => {
+        if (init?.method !== "PUT") return { budget: view() };
+        const body = JSON.parse(String(init.body)) as SaveBody;
+        puts.push(body);
+        return { budget: view({ version: 3, account: body.account }), saved: true, body_sync: { applied: true, changed: false, message: "", note: "" } };
+      },
+      "/v1/budget/config": { config: CONFIG },
+    });
+    renderEditor();
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("예산과목"), "연구개발비");
+    await user.click(await screen.findByRole("button", { name: "유사과제 연구비 찾아보기" }));
+    await waitFor(() => expect(screen.queryByText(/응답 기다리는 중/)).toBeNull());
+    if (otherAccount) expect(await screen.findByTestId("budget-newer")).toBeInTheDocument();
+    else expect(screen.queryByTestId("budget-newer")).toBeNull();
+    expect(screen.getByLabelText("예산과목")).toHaveValue("연구개발비");
+    await user.click(screen.getByRole("button", { name: "저장" }));
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(puts[0]).toMatchObject({ base_version: expected, account: "연구개발비" });
+  });
+
   it("다른 창에서 먼저 저장했으면 안내하고 고친 값을 지우지 않는다", async () => {
     mockFetch({
       [`/v1/budget/${DOC_ID}`]: (init?: RequestInit) =>

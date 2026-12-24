@@ -2,7 +2,8 @@
 
 ## 전달한 것
 - 규칙 `domain/rules/budget_reference`·꼴 `domain/models/budget_reference`·흐름 `usecases/budget_reference.ReferenceFinder`.
-- REST `POST /v1/budget/{doc_id}/ai/reference`, `GET /v1/budget/{doc_id}` 응답의 `reference`(없으면 null).
+- REST `POST /v1/budget/{doc_id}/ai/reference`, `GET /v1/budget/{doc_id}` 응답의 `reference`(없거나 공유받은 사람이면 null).
+- 저장 자리 `meta.budget_reference`(공유 응답·공유 본문에 나가지 않는 칸).
 - 설정 `config/budget.yaml reference {min_krw, max_krw}`.
 - 웹 편집기 패널 `ReferencePanel`(표 위), e2e `budget-reference.spec.ts`.
 

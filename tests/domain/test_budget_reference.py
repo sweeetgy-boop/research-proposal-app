@@ -99,13 +99,36 @@ def test_amounts_drop_below_a_thousand_won():
 
 
 # ── 뺀 값 ────────────────────────────────────────────────
-@pytest.mark.parametrize("bad", [0, -5_000_000, 2_340, MIN - 1, MAX + 1, "3천만원", True, 2.5e7])
+@pytest.mark.parametrize(
+    ("raw", "text"),
+    [
+        (500_000, "500천원 — 연구비 값 확인 필요"),
+        (0, "0천원 — 연구비 값 확인 필요"),
+        (2_340, "2,340원 — 연구비 값 확인 필요"),  # 천원으로 버리면 다른 값으로 보인다
+        (-5_000_000, "-5,000천원 — 연구비 값 확인 필요"),
+        (MAX + 1000, "100,000,001천원 — 연구비 값 확인 필요"),
+        ("3천만원", "읽을 수 없는 값"),
+        (2.5e7, "읽을 수 없는 값"),
+        (True, "읽을 수 없는 값"),
+        (10**30, "읽을 수 없는 값"),
+    ],
+)
+def test_excluded_values_show_what_is_written(raw, text):
+    ref = build(*projects(raw))
+    view = rules.view(ref)
+    assert view["items"][0]["amount_text"] == text
+    unreadable = text == "읽을 수 없는 값"
+    assert (ref.excluded, ref.unreadable) == ((0, 1) if unreadable else (1, 0))
+    assert any("숫자로 읽을 수 없어 뺀 과제 1건" in n for n in view["notes"]) is unreadable
+
+
+@pytest.mark.parametrize("bad", [0, -5_000_000, 2_340, MIN - 1, MAX + 1])
 def test_bad_values_stay_out_of_the_stats_but_are_shown(bad):
     ref = build(*projects(10_000_000, 20_000_000, bad))
     assert ref.stats is None and ref.excluded == 1 and ref.without_value == 0
     assert ref.items[2].state == "check" and ref.items[2].amount is None
     view = rules.view(ref)
-    assert view["items"][2]["amount_text"] == "연구비 값 확인 필요"
+    assert view["items"][2]["check"] is True and view["items"][2]["amount"] is None
     assert view["items"][2]["title"] == f"{NAMES[2]} 시험"  # 숨기지 않는다
     assert any("뺀 과제 1건" in n and "1,000천원보다 작거나" in n for n in view["notes"])
 
@@ -184,7 +207,39 @@ def test_series_without_dates_orders_by_the_year_in_the_title():
             own("s2", "2024년도 가람 침목 조사 연구", 50_000_000, end=None),
         )
     )
-    assert ref.items[0].amount == 50_000 and ref.items[0].year is None  # 연도 칸은 추측하지 않는다
+    assert (ref.items[0].amount, ref.items[0].year) == (50_000, 2024)
+
+
+def test_a_late_publication_year_does_not_pick_the_representative():
+    """발행 연도는 연구 연도가 아니다 — 요약문이 늦게 나왔다고 최근 과제가 되지 않는다."""
+    listed = own("x", "2024년도 가람 침목 조사", 50_000_000, end=2024)
+    # 제목의 연도가 발행 연도보다 먼저다
+    ref = build(row(summary("x", "2023년도 가람 침목 조사", 30_000_000, year=2025), listed))
+    assert (ref.items[0].year, ref.items[0].amount) == (2024, 50_000)
+    assert [(o.year, o.amount) for o in ref.items[0].others] == [(2023, 30_000)]
+    # 발행 연도뿐인 요약문은 쓸 수 있는 목록 값을 앞서지 못한다
+    ref = build(row(summary("x", "가람 침목 조사", 1_515_000, year=2025), listed))
+    assert (ref.items[0].kind, ref.items[0].amount) == ("사내 과제 목록", 50_000)
+
+
+def test_summaries_without_a_list_document_keep_their_own_years():
+    ref = build(
+        row(
+            summary("p", "가람 침목 조사", 10_000_000, year=2020),
+            summary("q", "가람 침목 조사", 90_000_000, year=2024),
+        )
+    )
+    assert (ref.items[0].year, ref.items[0].amount) == (2024, 90_000)
+
+
+def test_published_only_summary_is_used_when_the_list_has_no_usable_value():
+    ref = build(
+        row(
+            own("x", "2024년도 가람 침목 조사", 0, end=2024),
+            summary("x", "가람 침목 조사", 9_000_000, year=2025),
+        )
+    )
+    assert (ref.items[0].kind, ref.items[0].amount) == ("공시 요약문", 9_000)
 
 
 @pytest.mark.parametrize(
@@ -195,6 +250,8 @@ def test_series_without_dates_orders_by_the_year_in_the_title():
         (Document(doc_id="own:x", source="own", doc_type="rnd_project", title="가",
                   raw={"start": "2021-03-01", "end": "2023-02-01"}), 2023),
         (summary("a", "가", year=2020), 2020),
+        (own("a", "2019년도 가", end=None), 2019),
+        (summary("a", "2019년도 가", year=2021), 2019),
         (own("a", "가", end=None), None),
     ],
 )  # fmt: skip
@@ -209,6 +266,9 @@ def test_widens_to_other_rows_when_similar_projects_are_few():
     assert ref.stats.count == 3
     view = rules.view(ref)
     assert "유사하다고 고른 과제 2건 + 표에 나온 사내 과제 1건" in view["notes"][0]
+    assert view["headline"].startswith(
+        "유사하다고 고른 과제 2건과 표에 나온 사내 과제 1건의 연구비: 최소 10,000"
+    )
     assert [i["similar_label"] for i in view["items"]] == [
         "유사함",
         "유사함",
@@ -224,6 +284,50 @@ def test_does_not_widen_when_similar_projects_are_enough():
     )
     assert not ref.widened and len(ref.items) == 3 and ref.stats.max == 30_000
     assert (ref.table_used, ref.without_value) == (0, 0)
+    assert rules.view(ref)["notes"] == ["유사하다고 고른 과제 3건입니다."]
+
+
+def test_headline_when_every_value_comes_from_the_rest_of_the_table():
+    view = rules.view(build(*projects(10_000_000, 20_000_000, 30_000_000, similar=False)))
+    assert view["headline"].startswith("표에 나온 사내 과제 3건의 연구비: 최소 10,000")
+
+
+def test_only_similar_rows_with_few_values_do_not_claim_widening():
+    ref = build(*projects(10_000_000, 20_000_000))
+    assert not ref.widened and rules.view(ref)["notes"] == ["유사하다고 고른 과제 2건입니다."]
+
+
+def test_projects_whose_other_years_need_checking_are_announced():
+    ref = build(
+        row(
+            own("s1", "2023년도 가람 침목 조사", 2_340, end=2023),
+            own("s2", "2024년도 가람 침목 조사", 50_000_000, end=2024),
+        ),
+        *projects(20_000_000, start=1),
+    )
+    assert (ref.partly_checked, ref.excluded) == (1, 0)
+    assert any("확인이 필요한 과제 1건" in n for n in rules.view(ref)["notes"])
+
+
+def test_lists_over_the_limit_say_how_many_are_hidden():
+    years = [own(f"y{y}", f"{y}년도 가람 침목 조사", y * 10_000, end=y) for y in range(2008, 2021)]
+    many = [row(own(f"n{i}", f"{chr(0xAC00 + i * 28)} 고유한 시험", 2_000_000)) for i in range(31)]
+    ref = build(row(*years), *many)
+    assert len(ref.items) == rules.MAX_ITEMS and ref.items_hidden == 2
+    assert ref.stats.count == 32  # 통계에는 모두 든다
+    assert (len(ref.items[0].others), ref.items[0].others_hidden) == (rules.MAX_OTHERS, 2)
+    view = rules.view(ref)
+    assert view["items"][0]["others_hidden"] == 2
+    assert "과제가 많아 30건만 보입니다(외 2건)." in view["notes"]
+
+
+@pytest.mark.parametrize(
+    ("status", "label"),
+    [("completed", "완료"), ("stopped", "중단"), ("이상한 값", ""), (None, ""), (3, "")],
+)
+def test_status_is_a_known_label_or_blank(status, label):
+    ref = build(row(own("a", "가람 침목 시험", 5_000_000, status=status)))
+    assert ref.items[0].status == label
 
 
 def test_unusable_similar_values_do_not_count_toward_enough():
@@ -303,9 +407,9 @@ def test_view_never_carries_document_numbers():
 def test_read_reference_survives_unknown_fields_and_rejects_broken_ones():
     ref = build(*projects(10_000_000))
     saved = ref.model_dump(mode="json")
-    assert rules.read_reference({"reference": saved}) == ref
-    assert rules.read_reference({"reference": {**saved, "later": 1}}) == ref
-    for broken in (None, {}, {"reference": "글"}, {"reference": {"items": 3, "found_at": "x"}}):
+    assert rules.read_reference({rules.META_KEY: saved}) == ref
+    assert rules.read_reference({rules.META_KEY: {**saved, "later": 1}}) == ref
+    for broken in (None, {}, {rules.META_KEY: "글"}, {rules.META_KEY: {"items": 3}}):
         assert rules.read_reference(broken) is None
     assert rules.view(None) is None
 

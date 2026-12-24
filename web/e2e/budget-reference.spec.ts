@@ -43,7 +43,7 @@ test("직원 — 범위와 근거 과제를 보고, 치던 입력은 그대로 �
   await page.getByRole("button", { name: "유사과제 연구비 찾아보기" }).click();
   await expect(page.getByTestId("reference-headline")).toHaveText("유사 과제 3건의 연구비: 최소 45,678 ~ 최대 120,000천원, 중간값 80,000천원");
   await expect(page.getByTestId("reference-items")).toContainText("선로 점검 로봇 시험 연구 (가짜)");
-  await expect(page.getByTestId("reference-items")).toContainText("연구비 값 확인 필요");
+  await expect(page.getByTestId("reference-items")).toContainText("2,340원 — 연구비 값 확인 필요");
   await expect(page.getByTestId("reference-notes")).toContainText("뺀 과제 1건");
   await expect(page.getByTestId("budget-net")).toContainText("—"); // 금액 칸을 채우지 않는다
   await expectNoRunWord(page);

@@ -13,7 +13,7 @@ import type { BudgetSectionProps } from "./sections";
 
 const ID = "d-aaaaaaaaaaaa";
 const URL = `/v1/budget/${ID}/ai/reference`;
-const value = { year: 2024, kind: "사내 과제 목록", budget_text: "", status: "완료", check: false };
+const value = { year: 2024, kind: "사내 과제 목록", budget_text: "", status: "완료", check: false, others_hidden: 0 };
 const REF: ReferenceView = {
   found_at: "2027-01-02T03:00:00+00:00",
   headline: "유사 과제 3건의 연구비: 최소 10,000 ~ 최대 60,000천원, 중간값 20,000천원",
@@ -28,13 +28,14 @@ const REF: ReferenceView = {
       amount_text: "60,000천원",
       similar: true,
       similar_label: "유사함",
+      others_hidden: 2,
       others: [{ ...value, title: "가람 침목 시험", kind: "공시 요약문", amount: 59000, amount_text: "59,000천원", budget_text: "59,000천원", year: 2023 }],
     },
-    { ...value, title: "나루 신호 시험", amount: null, amount_text: "연구비 값 확인 필요", check: true, similar: false, similar_label: "표에 나온 사내 과제", others: [] },
+    { ...value, title: "나루 신호 시험", amount: null, amount_text: "500천원 — 연구비 값 확인 필요", check: true, similar: false, similar_label: "표에 나온 사내 과제", others: [] },
   ],
 };
 const budget = (over: Partial<BudgetView> = {}) => ({ doc_id: ID, version: 1, account: "", reference: null, ...over }) as BudgetView;
-const result = (over: Partial<ReferenceResult> = {}): ReferenceResult => ({ budget: budget({ version: 2, reference: REF }), based_on: 1, found: true, message: "", ...over });
+const result = (over: Partial<ReferenceResult> = {}): ReferenceResult => ({ budget: budget({ version: 2, reference: REF }), found: true, message: "", ...over });
 
 function show(view: BudgetView, readOnly = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -64,8 +65,9 @@ describe("유사과제 연구비 참고", () => {
     expect(items).toHaveTextContent("가람 침목 시험");
     expect(within(items).getByText("유사함")).toBeInTheDocument();
     expect(within(items).getByText("표에 나온 사내 과제")).toBeInTheDocument();
-    expect(within(items).getByText("연구비 값 확인 필요")).toBeInTheDocument();
+    expect(within(items).getByText("500천원 — 연구비 값 확인 필요")).toBeInTheDocument();
     expect(items).toHaveTextContent("적힌 글: 59,000천원");
+    expect(within(items).getByText("외 2건")).toBeInTheDocument();
     expect(screen.getByTestId("reference-cautions")).toHaveTextContent("찾은 날짜");
     expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["다시 찾기"]); // 넣기 단추가 없다
     expect(onChange).not.toHaveBeenCalled();
@@ -109,20 +111,15 @@ describe("유사과제 연구비 참고", () => {
     expect(held().version).toBe(1);
   });
 
-  it("공유로 열린 문서는 찾아 둔 결과만 본다", () => {
+  it("공유로 열린 문서에는 찾기 단추도 결과도 없다", () => {
     mockFetch({});
-    const first = show(budget(), true);
+    show(budget(), true);
     expect(screen.queryByRole("button")).toBeNull();
-    expect(screen.getByText("찾아 둔 결과가 없습니다.")).toBeInTheDocument();
-    first.unmount();
-    show(budget({ reference: REF }), true);
-    expect(screen.getByTestId("reference-headline")).toBeInTheDocument();
-    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.getByText("유사과제 연구비는 문서를 쓴 사람에게만 보입니다.")).toBeInTheDocument();
   });
 
-  it("그 사이 다른 창에서 저장했으면 참고만 얹고 버전은 올리지 않는다(다음 저장이 충돌로 멈춘다)", () => {
-    const out = result({ based_on: 3, budget: budget({ version: 4, account: "다른 창", reference: REF }) });
-    expect(mergeReference(budget({ version: 1, account: "이 창" }), out)).toMatchObject({ version: 1, account: "이 창", reference: REF });
-    expect(mergeReference(budget({ version: 3 }), out)).toMatchObject({ version: 4, account: "다른 창" });
+  it("들고 있는 문서가 더 새 버전이면 그대로 둔다", () => {
+    expect(mergeReference(budget({ version: 3 }), result())).toMatchObject({ version: 3, reference: null });
+    expect(mergeReference(budget({ version: 1 }), result())).toMatchObject({ version: 2, reference: REF });
   });
 });

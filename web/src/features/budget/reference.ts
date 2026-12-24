@@ -21,6 +21,8 @@ export interface ReferenceItem extends ReferenceValue {
   similar_label: string;
   /** 같은 과제의 다른 값 — 다른 연도·다른 자료 */
   others: ReferenceValue[];
+  /** 상한을 넘어 싣지 않은 다른 값 */
+  others_hidden: number;
 }
 export interface ReferenceView {
   found_at: string;
@@ -32,8 +34,6 @@ export interface ReferenceView {
 }
 export interface ReferenceResult {
   budget: BudgetView;
-  /** 결과를 얹은 문서 버전 */
-  based_on: number;
   found: boolean;
   message: string;
 }
@@ -41,11 +41,10 @@ export interface ReferenceResult {
 export const findReference = (docId: string, signal: AbortSignal) =>
   request<ReferenceResult>(`/v1/budget/${encodeURIComponent(docId)}/ai/reference`, { method: "POST", signal });
 
-/** 찾은 결과를 화면이 들고 있는 문서에 얹는다. 그 사이 다른 창에서 저장했으면(버전이 다르다) 참고만 바꾸고 버전은 그대로 둔다 —
- *  버전까지 올리면 다음 [저장]이 충돌 안내 없이 다른 창의 고침을 덮는다. */
+/** 찾은 결과로 온 문서와 화면이 들고 있는 문서 가운데 새 버전. 찾는 동안 다른 저장이 있었어도 편집기가 자기 화면 값의 버전
+ *  (`base`)을 따로 들고 있어 다른 창의 고침을 덮지 않는다. */
 export function mergeReference(held: BudgetView | undefined, out: ReferenceResult): BudgetView {
-  if (!held || held.version === out.based_on) return out.budget;
-  return { ...held, reference: out.budget.reference };
+  return held && held.version > out.budget.version ? held : out.budget;
 }
 
 export function foundOn(iso: string): string {

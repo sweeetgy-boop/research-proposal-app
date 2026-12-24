@@ -326,7 +326,10 @@ function Editor({ view, config, onDirty }: { view: BudgetView; config: BudgetCon
   const readOnly = !view.editable;
   const stale = typed !== computed;
   const dirty = isDirty(base, { input, body_basis: basis, account, attach });
-  const newer = view.version > base.version; // 다른 창에서 저장한 새 버전이 왔다
+  const ahead = view.version > base.version;
+  // 버전만 오르고 입력은 같다(유사과제 연구비 찾기, ADR 0118) — 덮을 고침이 없으니 들고 있는 버전만 올린다
+  const sameInput = ahead && !isDirty(base, view);
+  const newer = ahead && !sameInput; // 다른 창에서 저장한 새 버전이 왔다
 
   React.useEffect(() => onDirty(dirty), [dirty, onDirty]);
 
@@ -346,8 +349,10 @@ function Editor({ view, config, onDirty }: { view: BudgetView; config: BudgetCon
   // 고친 것이 없을 때 새 버전이 오면(다시 들어온 화면의 옛 캐시 → 새로 읽은 값) 화면 값을 다시 만든다.
   // 고친 것이 있으면 그대로 두고 아래에서 알린다 — 저장은 옛 버전 번호로 나가 409 가 된다.
   React.useEffect(() => {
-    if (newer && !dirty && !saving) adopt(view);
-  }, [newer, dirty, saving, view]);
+    if (saving) return;
+    if (sameInput) setBase(view);
+    else if (newer && !dirty) adopt(view);
+  }, [sameInput, newer, dirty, saving, view]);
 
   const change = (next: BudgetInput) => {
     edits.current += 1;

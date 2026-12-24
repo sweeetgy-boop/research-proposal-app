@@ -48,7 +48,7 @@ function Result({ view }: { view: ReferenceView }) {
                 <Badge variant={item.similar ? "default" : "outline"}>{item.similar_label}</Badge>
                 <span className="min-w-0 break-words">{detail(item)}</span>
               </p>
-              {item.others.length > 0 && (
+              {(item.others.length > 0 || item.others_hidden > 0) && (
                 <ul className="space-y-0.5 border-l pl-2 text-xs text-muted-foreground" aria-label="같은 과제의 다른 값">
                   {item.others.map((o, n) => (
                     <li key={n} className="break-words">
@@ -56,6 +56,7 @@ function Result({ view }: { view: ReferenceView }) {
                       <Amount value={o} /> — {[o.title !== item.title ? o.title : "", detail(o)].filter(Boolean).join(" · ")}
                     </li>
                   ))}
+                  {item.others_hidden > 0 && <li>외 {item.others_hidden}건</li>}
                 </ul>
               )}
             </li>
@@ -81,6 +82,7 @@ export default function ReferencePanel({ docId, readOnly }: BudgetSectionProps) 
   const find = async () => {
     const out = await call.run(null);
     if (!out?.found) return;
+    await qc.cancelQueries({ queryKey: budgetKeys.doc(docId) }); // 먼저 떠난 읽기가 늦게 와서 덮지 않게
     qc.setQueryData<{ budget: BudgetView }>(budgetKeys.doc(docId), (held) => ({ budget: mergeReference(held?.budget, out) }));
   };
   const failed = call.data && !call.data.found && !call.pending ? call.data.message : "";
@@ -104,7 +106,7 @@ export default function ReferencePanel({ docId, readOnly }: BudgetSectionProps) 
           {failed}
         </p>
       )}
-      {view ? <Result view={view} /> : readOnly && <p className="text-sm text-muted-foreground">찾아 둔 결과가 없습니다.</p>}
+      {view ? <Result view={view} /> : readOnly && <p className="text-sm text-muted-foreground">유사과제 연구비는 문서를 쓴 사람에게만 보입니다.</p>}
     </div>
   );
 }
