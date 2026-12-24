@@ -9,7 +9,8 @@
   "별첨 n  <제목>".
 - 머리글·주석 단락, 표 설명 줄(표 바로 위 오른쪽 작은 글), 테두리 표. 표는 본문 폭
   (쪽 폭 − 좌우 여백)에 꼭 맞고, 머리 행은 가운데·옅은 음영·쪽을 넘으면 되풀이(`repeatHeader`),
-  칸 단위로 쪽을 나눈다(`pageBreak="CELL"`). 열 폭은 `rules/appendix.column_widths`.
+  칸 단위로 쪽을 나눈다(`pageBreak="CELL"` — 흐르는 표 `treatAsChar="0"` 일 때만 듣는다).
+  열 폭은 `rules/appendix.column_widths`.
 
 지키는 것:
 - **제안서 본문은 한 글자도 바뀌지 않는다.** 섹션 XML 은 끝 태그 앞에 조각을 끼워 넣기만 하고
@@ -399,7 +400,8 @@ class _Builder:
             f'borderFillIDRef="{self.s.border}" noAdjust="0">'
             f'<hp:sz width="{sum(widths)}" widthRelTo="ABSOLUTE" height="{sum(heights)}" '
             'heightRelTo="ABSOLUTE" protect="0"/>'
-            '<hp:pos treatAsChar="1" affectLSpacing="0" flowWithText="1" allowOverlap="0" '
+            # 흐르는 표 — 글자처럼 취급한 표("1")는 한/글이 쪽에서 나누지 않아 긴 표가 잘린다
+            '<hp:pos treatAsChar="0" affectLSpacing="0" flowWithText="1" allowOverlap="0" '
             'holdAnchorAndSO="0" vertRelTo="PARA" horzRelTo="PARA" vertAlign="TOP" '
             'horzAlign="LEFT" vertOffset="0" horzOffset="0"/>'
             '<hp:outMargin left="0" right="0" top="0" bottom="0"/>'

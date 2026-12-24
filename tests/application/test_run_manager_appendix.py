@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 
 import pytest
@@ -17,12 +18,13 @@ from pydantic import ValidationError
 from rra.adapters.logging.file_run_log import check_manifest
 from rra.application.ports import RunBusy, RunNotFound
 from rra.application.ports.renderer import RenderRejected
-from rra.application.services import RunManager
-from rra.application.services.run_manager import KEEP, manifest
+from rra.application.services import RunManager, run_manager
+from rra.application.services.run_manager import KEEP, FinalizeRejected, manifest
 from rra.application.usecases.generate_proposal import GenerateProposal
 from rra.application.usecases.render_check import APPENDIX_FAILED, APPENDIX_FAILED_UNNAMED
 from rra.domain.models import Budget, Chunk, Document, ProposalRequest
 from rra.domain.models.appendix import MAX_APPENDICES, Appendix, Column, Note, Table
+from rra.domain.models.review import EditRequest, SectionEdit
 from rra.domain.rules.lint import ChoiceSpec, LintRules
 from rra.entrypoints.views import render_check_payload
 from tests.fakes import (
@@ -284,8 +286,188 @@ async def test_one_bad_appendix_does_not_take_the_others_down(repo):
     )
     result = await mgr.finalize(USER, rid)
     assert result.data.endswith(MARK + "좋음 1|좋음 2".encode())
+    # 하나씩 다시 붙일 때도 늘 별첨 없는 원본에 — 같은 별첨이 겹쳐 붙지 않는다
+    assert result.data.count(MARK) == 1
+    assert [result.data.count(t.encode()) for t in ("좋음 1", "좋음 2", "나쁨")] == [1, 1, 0]
     assert (result.appendices, result.appendix_failed) == (["좋음 1", "좋음 2"], ["나쁨"])
     assert result.check.notes[0] == APPENDIX_FAILED.format(title="나쁨")
+
+
+async def test_retrying_one_by_one_with_the_real_adapter_never_doubles_a_title(repo):
+    from rra.adapters.rendering.hwpx_appendix import HwpxAppendix
+    from rra.adapters.sources.alio.extract.hwpx import section_lines
+    from tests.adapters.test_hwpx_appendix import base, read
+
+    class Picky(HwpxAppendix):
+        def attach(self, data, appendices):
+            if any(a.title == "나쁨" for a in appendices):
+                raise RenderRejected("붙일 수 없음")
+            return super().attach(data, appendices)
+
+    mgr, _log, renderer, rid = await ready(repo, appendix_renderer=Picky())
+    original = base("generate")
+    renderer.render = lambda *_a, **_kw: original
+    mgr.add_appendix_source(
+        "alpha", Source([appendix("좋음 1"), appendix("나쁨"), appendix("좋음 2")]), label="가"
+    )
+    result = await mgr.finalize(USER, rid)
+    assert result.appendices == ["좋음 1", "좋음 2"]
+    lines = section_lines(read(result.data)[0].encode("utf-8"))
+    assert [ln for ln in lines if ln.startswith("별첨  ") or ln.startswith("별첨 ")] == [
+        "별첨 1  좋음 1",
+        "별첨 2  좋음 2",
+    ]
+
+
+# ── 원천을 기다리는 사이 (끼어들기·시간 상한) ─────────────────
+class Meanwhile(Source):
+    """물어보는 동안 다른 요청이 끼어든 것처럼 `act` 를 하는 원천."""
+
+    def __init__(self, act, items=()):
+        super().__init__(items)
+        self.act = act
+
+    async def appendices(self, user, run_id):
+        await asyncio.sleep(0)
+        await self.act()
+        return await super().appendices(user, run_id)
+
+
+async def test_an_edit_saved_while_waiting_goes_into_the_file(repo):
+    """기다리는 사이 편집이 저장되면 파일·버전·상태가 모두 그 새 버전이다 (파일 v1·현재 v2 금지)."""
+    adapter = FakeAppendixRenderer()
+    mgr, _log, renderer, rid = await ready(repo, appendix_renderer=adapter)
+    changed = SectionEdit(section="objective", texts=["기다리는 사이 고친 지어낸 문장."])
+    edit = EditRequest(sections=[changed], base_version=1)
+
+    async def save_edit():
+        if (await mgr.status(USER, rid)).draft_version == 1:
+            await mgr.apply_edits(USER, rid, edit)
+
+    drafts = []
+    original = renderer.render
+
+    def spy(draft, **kw):
+        drafts.append(draft)
+        return original(draft, **kw)
+
+    renderer.render = spy
+    mgr.add_appendix_source("alpha", Meanwhile(save_edit, [appendix("붙임")]), label="가짜 별첨")
+    result = await mgr.finalize(USER, rid)
+    state = await mgr.status(USER, rid)
+    assert (result.version, state.draft_version, state.status) == (2, 2, "finalized")
+    text = {s.key: [x.text for x in s.sentences] for s in drafts[-1].sections}
+    assert text["objective"] == ["기다리는 사이 고친 지어낸 문장."]
+    assert result.appendices == ["붙임"]
+    # 다시 만들기도 기다린 뒤의 내용으로 만든다
+    assert (await mgr.render(USER, rid)) == result.data
+
+
+async def test_a_review_started_while_waiting_refuses_the_finalize(repo):
+    """기다리는 사이 검토가 시작되면 상태 오류가 아니라 마무리 거절 — 검토 상태를 덮지 않는다."""
+    adapter = FakeAppendixRenderer()
+    mgr, _log, renderer, rid = await ready(repo, appendix_renderer=adapter)
+
+    async def start_review():
+        st = await mgr.status(USER, rid)
+        st.status = "final_reviewing"
+        mgr.store.save_state(st)
+        mgr.runner.is_running = lambda _rid: True  # 도는 중 (중단으로 바로잡히지 않게)
+
+    renders = []
+    renderer.render = lambda *_a, **_kw: renders.append(1) or b""
+    mgr.add_appendix_source("alpha", Meanwhile(start_review, [appendix("붙임")]), label="가")
+    with pytest.raises(FinalizeRejected, match="검토"):
+        await mgr.finalize(USER, rid)
+    assert (await mgr.status(USER, rid)).status == "final_reviewing"
+    assert renders == [] and adapter.calls == []
+
+
+async def test_reopened_while_waiting_refuses_the_re_render(repo):
+    mgr, _log, _r, rid = await ready(repo, appendix_renderer=FakeAppendixRenderer())
+    await mgr.finalize(USER, rid)
+
+    async def reopen():
+        await mgr.reopen(USER, rid)
+
+    mgr.add_appendix_source("alpha", Meanwhile(reopen, [appendix("붙임")]), label="가")
+    with pytest.raises(RenderRejected):
+        await mgr.render(USER, rid)
+
+
+async def test_nothing_can_cut_in_between_the_state_check_and_the_save(repo, monkeypatch):
+    """원천의 답을 받은 뒤 저장까지 이벤트 루프로 돌아가지 않는다 — 다른 요청이 끼어들 틈이 없다.
+    자료 DB 조회(실제로 기다리는 유일한 일)를 진짜처럼 기다리게 만들어 본다."""
+    mgr, _log, _r, rid = await ready(repo, appendix_renderer=FakeAppendixRenderer())
+    view = await mgr.get_draft(USER, rid)
+    first = view.sections[0]
+    cited = first.model_copy(
+        update={
+            "sentences": [first.sentences[0].model_copy(update={"evidence": ["alio:1#0"]})],
+        }
+    )
+    mgr.store.save_section(USER, rid, cited)
+    slow = repo.get_document
+
+    async def get_document(doc_id):
+        await asyncio.sleep(0)
+        return await slow(doc_id)
+
+    monkeypatch.setattr(repo, "get_document", get_document)
+    cut_in: list[str] = []
+
+    async def mark():
+        asyncio.get_running_loop().call_soon(cut_in.append, "끼어듦")
+
+    mgr.add_appendix_source("alpha", Meanwhile(mark, [appendix("붙임")]), label="가")
+    assert (await mgr.finalize(USER, rid)).state.status == "finalized"
+    assert cut_in == []  # 루프로 한 번이라도 돌아갔으면 이미 불렸다
+    await asyncio.sleep(0)
+    assert cut_in == ["끼어듦"]
+    cut_in.clear()
+    await mgr.render(USER, rid)
+    assert cut_in == []
+    # 이 시험이 헛돌지 않는지: 근거 제목을 찾는 조회는 정말로 기다린다
+    asyncio.get_running_loop().call_soon(cut_in.append, "조회")
+    assert (await mgr.get_draft(USER, rid)).citations
+    assert "조회" in cut_in
+
+
+async def test_a_run_that_cannot_be_finalized_does_not_ask_the_sources(repo):
+    mgr, _log, _r, rid = await drafted(repo, appendix_renderer=FakeAppendixRenderer())
+    source = Source([appendix("붙임")])
+    mgr.add_appendix_source("alpha", source, label="가")
+    working = {"sections": {"objective": ["고쳐 쓰는 중인 문장."]}, "base_version": 1}
+    assert await mgr.save_working(USER, rid, working)
+    with pytest.raises(FinalizeRejected, match="임시 편집"):
+        await mgr.finalize(USER, rid)
+    with pytest.raises(RenderRejected):
+        await mgr.render(USER, rid)
+    assert source.calls == []
+
+
+async def test_a_slow_source_is_dropped_after_the_time_limit(repo, monkeypatch):
+    assert run_manager.APPENDIX_SOURCE_TIMEOUT_SEC == 5.0
+    monkeypatch.setattr(run_manager, "APPENDIX_SOURCE_TIMEOUT_SEC", 0.02)
+    mgr, _log, _r, rid = await ready(repo, appendix_renderer=FakeAppendixRenderer())
+    cancelled: list[bool] = []
+
+    async def forever():
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.append(True)
+            raise
+
+    mgr.add_appendix_source("slow", Meanwhile(forever, [appendix("늦음")]), label="늦은 별첨")
+    mgr.add_appendix_source("beta", Source([appendix("둘째")]), label="나")
+    check = await asyncio.wait_for(mgr.render_check(USER, rid), 5)  # GET render-check 도 같다
+    assert (check.appendices, check.appendix_failed) == (["둘째"], ["늦은 별첨"])
+    result = await asyncio.wait_for(mgr.finalize(USER, rid), 5)
+    assert result.state.status == "finalized"
+    assert (result.appendices, result.appendix_failed) == (["둘째"], ["늦은 별첨"])
+    assert result.check.notes[0] == APPENDIX_FAILED.format(title="늦은 별첨")
+    assert cancelled == [True, True]  # 기다리던 일은 거둔다
 
 
 async def test_without_an_adapter_or_over_the_cap_the_extra_is_reported(repo):

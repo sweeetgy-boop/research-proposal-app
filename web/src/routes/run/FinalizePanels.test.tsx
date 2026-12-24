@@ -28,6 +28,13 @@ const FakePanel = ({ runId, version, status }: PanelSlotProps["finalize"]) => (
       <input aria-label="가짜 칸" defaultValue="" />
     </label>
     <textarea aria-label="가짜 여러 줄" defaultValue="" />
+    <input type="checkbox" aria-label="가짜 넣기" />
+    <input type="radio" name="fake-pick" value="a" aria-label="가짜 고름 가" />
+    <input type="radio" name="fake-pick" value="b" aria-label="가짜 고름 나" />
+    <select aria-label="가짜 고르기" defaultValue="1">
+      <option value="1">하나</option>
+      <option value="2">둘</option>
+    </select>
     {/* type 을 적지 않은 단추 — 양식 안에서는 제출 단추다 */}
     <button onClick={clicked}>가짜 단추</button>
   </div>
@@ -146,6 +153,32 @@ describe("⑥ 최종 마무리 — 패널 자리", () => {
     // 패널 밖의 진짜 단추는 그대로 마무리한다
     await userEvent.click(screen.getByRole("button", { name: "HWPX 내려받기" }));
     await waitFor(() => expect(posts(calls)).toEqual([`/v1/runs/${id}/finalize`]));
+  });
+
+  it.each(["가짜 넣기", "가짜 고름 가", "가짜 고르기"])("패널의 %s 칸에서 Enter 를 눌러도 마무리하지 않는다", async (label) => {
+    const { calls } = show(WITH);
+    const field = await screen.findByLabelText(label);
+    await screen.findByText(/알림 2건/);
+    expect(fireEvent.keyDown(field, { key: "Enter" })).toBe(false); // 브라우저의 양식 제출을 막았다
+    field.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(posts(calls)).toEqual([]);
+  });
+
+  it("체크박스·라디오를 Space 로 켜고 끄기는 그대로다", async () => {
+    const { calls } = show(WITH);
+    const box = await screen.findByLabelText("가짜 넣기");
+    expect(fireEvent.keyDown(box, { key: " " })).toBe(true); // 막지 않는다
+    box.focus();
+    await userEvent.keyboard(" ");
+    expect(box).toBeChecked();
+    await userEvent.keyboard(" ");
+    expect(box).not.toBeChecked();
+    const radio = screen.getByLabelText("가짜 고름 나");
+    radio.focus();
+    await userEvent.keyboard(" ");
+    expect(radio).toBeChecked();
+    expect(posts(calls)).toEqual([]);
   });
 
   it("서버가 끈 기능의 패널은 그리지 않는다", async () => {

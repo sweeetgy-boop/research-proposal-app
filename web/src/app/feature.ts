@@ -156,7 +156,9 @@ export type ProjectPanel = {
  *  - precheck: ② 유사과제 확인 화면의 결과 아래([다음] 막대 위). `idea` = 지금 입력(제안 글 — 서버로 보낼 꼴)
  *  - plan: 연구계획서 화면의 연구개발비 표 아래(계획서 칸 묶음 안 — 패널은 `<form>` 을 쓰지 않는다)
  *  - finalize: ⑥ 최종 마무리 화면의 [HWPX 내려받기] 단추 위(ADR 0116). 마무리 양식(`<form>`) 안이다 — 패널은
- *    `<form>` 을 쓰지 않고, 패널 안의 Enter·단추가 마무리를 일으키지 않게 틀이 막는다(`FeaturePanels inForm`) */
+ *    `<form>` 을 쓰지 않고, 패널 안의 Enter·단추가 마무리를 일으키지 않게 틀이 막는다(`FeaturePanels inForm`).
+ *    단추는 `type="button"`(공용 `Button` 은 이것이 기본)만 쓰고, 패널이 띄운 창(대화 상자) 안에도 `<form>` 을 쓰지 않는다
+ *    — 화면에서는 떨어져 보여도 창의 제출이 마무리 양식까지 올라온다 */
 export interface PanelSlotProps {
   precheck: { idea: Record<string, unknown> };
   /** dirty = 계획서 칸에 저장하지 않은 고침이 있다(그때 패널은 계획서 값을 바꾸지 않는다) */
