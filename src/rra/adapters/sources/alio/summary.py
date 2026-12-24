@@ -252,7 +252,8 @@ def missing_required(fields: Mapping[str, str], *, has_catalog_title: bool) -> b
 
 def summary_doc_id(entry: CatalogEntry | None, fields: Mapping[str, str], org: str) -> str:
     """카탈로그 매칭이 없으면 기관 + 제목으로 정한다. 발간일은 보지 않는다 — 알리오 페이지 복사본
-    (.txt)과 공시용 요약문 파일(own_docs)은 같은 보고서라 같은 id 로 합쳐진다 (긴 본문이 남는다)."""
+    (.txt)과 공시용 요약문 파일(own_docs)은 같은 보고서라 같은 id 가 된다. 적재는 공시용 요약문을
+    남기고 같은 id 의 페이지 복사본을 거절한다 (domain/rules/dedup, ADR 0111)."""
     if entry:
         return f"alio:{entry.catalog_id}"  # 원문 filedrop 과 같은 id → 원문이 들어오면 대체
     basis = "\x1f".join((org, _clean(fields.get("title")), "")).encode()

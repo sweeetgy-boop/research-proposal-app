@@ -1186,14 +1186,51 @@ def cmd_ingest(args: argparse.Namespace) -> int:
                 f"건너뜀 {report.skipped.get(name, 0)}건"
             )
         kept = f", 원문 보존 {report.kept_existing}건" if report.kept_existing else ""
+        turned_away = sum(report.refused.values())
+        kept += f", 사내 요약문 보호로 넣지 않음 {turned_away}건" if turned_away else ""
         print(
             f"저장 {report.stored}건 (중복 제거 {report.deduped}건{kept}), 청크 {report.chunks}개"
         )
+        for line in _refusal_lines(report):
+            _eprint(line)
         for w in report.warnings:
             _eprint(_warning_line(w))
     if not failed:
         _refresh_idf(settings)
     return EXIT_ERROR if failed else EXIT_OK
+
+
+# 사내 공시 요약문 보호(ADR 0111) — 넣지 않은 문서 보고. 운영자 화면(터미널)이라 파일 이름까지
+# 보인다 (적재 로그에는 가리킴만 남는다)
+_REFUSAL_HEAD = "사내 공시 요약문을 덮게 되어 넣지 않았습니다: {n}건"
+_REFUSAL_WHY = {
+    "stored": "저장된 사내 공시 요약문과 문서 번호가 같습니다",
+    "batch": "함께 적재한 사내 공시 요약문과 문서 번호가 같습니다",
+}
+_REFUSAL_LEFT = (
+    "넣지 않은 파일은 처리 완료로 옮기지 않았습니다 — inbox 에 그대로 있고,"
+    " 치우거나 이름을 바꾸기 전까지 다음 적재에서도 다시 알립니다."
+)
+_REFUSAL_HOW = (
+    "넣으려면: 공시 목록(CSV)과 짝을 맞춰 파일 이름을 공시 번호로 바꾸면(<공시 번호>.txt)"
+    " 사내 요약문과 따로 들어갑니다."
+)
+
+
+def _refusal_lines(report) -> list[str]:
+    """사내 공시 요약문을 덮게 되어 넣지 않은 문서 — 건수, 항목별 한 줄, 어떻게 하면 되는지."""
+    refusals = list(getattr(report, "refusals", ()))
+    if not refusals:
+        return []
+    lines = [_REFUSAL_HEAD.format(n=len(refusals))]
+    for r in refusals:
+        ref = _safe(r.ref, 64)
+        what = f"파일 {_safe(r.file, 120)} ({ref})" if r.file else f"문서 {ref}"
+        why = _REFUSAL_WHY.get(r.stage, _REFUSAL_WHY["stored"])
+        lines.append(f"  - [{_safe(r.source, 40)}] {what} — {why}")
+    if any(r.file for r in refusals):  # 파일에서 온 것이 있을 때만 — 남은 자리와 넣는 법
+        lines.extend([_REFUSAL_LEFT, _REFUSAL_HOW])
+    return lines
 
 
 _WARNING_TEXT = {
