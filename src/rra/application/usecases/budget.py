@@ -11,11 +11,11 @@
   `budget.estimate`(ADR 0108)를 달아 이 저장 규칙을 모르는 코드에서는 잠긴다.
 - 계산·검증·문구는 `domain/rules/budget_estimate`(순수 함수). 여기는 저장과 제안서 쪽 연결만.
 - **본문 금액 써 넣기**: 저장할 때 고른 기준(net|gross)의 금액과 예산과목을 제안서 요청의 양식 칸
-  (`budget.amount_thousand_krw`·`budget.account`)에 맞춘다. 지금은 RunManager 의 기존 길 —
-  `regenerate(mode="sections")` 의 "양식 칸만 바뀜 → 입력만 저장" 갈래 — 를 쓴다. 부르기 전에 같은
-  요청으로 `request_change_preview` 를 불러 **다시 쓸 섹션이 없고 바뀐 칸이 소요예산뿐**임을 확인한
-  다(아니면 부르지 않는다 — AI 로 섹션을 다시 쓰는 길로 새지 않게). 그 길이 거절하는 상태(초안 전·
-  검토 중·임시 편집 있음·이전 양식)에서는 산출내역 저장은 그대로 두고 까닭을 돌려준다.
+  (`budget.amount_thousand_krw`·`budget.account`)에 맞춘다 — `RunManager.set_budget`(ADR 0116). 새
+  버전도 AI 도 없고 작성 상태와 무관하다(초안 전·임시 편집 중·마무리 뒤에도 된다). 쓰기·검토가
+  제안서를 잡고 있을 때(`RunBusy`)와 이전 양식의 제안서(조회 전용)에서만 넣지 못하고, 그때도
+  산출내역 저장은 그대로 두고 까닭을 돌려준다.
+- **별첨**(ADR 0117): `BudgetAppendixSource` 가 산출내역을 별첨 표로 바꿔 RunManager 에 내놓는다.
 소유 확인은 부르는 쪽(REST `ctx.own_run`·`own_doc`) 몫이다.
 """
 
@@ -27,9 +27,11 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from rra.application.ports.run_store import RunBusy, RunNotFound
+from rra.domain.models.appendix import Appendix
 from rra.domain.models.budget import BudgetSettings, EstimateContent, EstimateResult
 from rra.domain.models.project import WorkDoc
 from rra.domain.models.request import Budget, ProposalRequest
+from rra.domain.rules import budget_appendix as appendix_rules
 from rra.domain.rules import budget_estimate as rules
 from rra.domain.rules import doc_lock
 from rra.domain.rules import plan_budget as pb
@@ -37,7 +39,6 @@ from rra.domain.rules import plan_budget as pb
 logger = logging.getLogger("rra.budget")
 
 KIND = rules.DOC_KIND
-BUDGET_FIELD = "budget"  # `request_change.FIELD_SECTIONS` 의 소요예산 칸 이름(다시 쓸 섹션 없음)
 
 
 class NotAnEstimate(ValueError):
@@ -55,15 +56,7 @@ class RunSide(Protocol):
 
     async def load_request(self, user: str, run_id: str) -> ProposalRequest: ...
 
-    async def load_working(self, user: str, run_id: str) -> Any: ...
-
-    async def request_change_preview(
-        self, user: str, run_id: str, req: ProposalRequest
-    ) -> dict[str, Any]: ...
-
-    async def regenerate(
-        self, user: str, run_id: str, req: ProposalRequest, *, mode: str = "sections"
-    ) -> Any: ...
+    async def set_budget(self, user: str, run_id: str, **change: Any) -> ProposalRequest: ...
 
 
 @dataclass(frozen=True)
@@ -157,6 +150,28 @@ class BudgetDesk:
         """입력 → 계산 결과. 저장하지 않는다. 받지 않는 입력은 `EstimateRejected`."""
         return rules.compute(rules.clean_input(raw, self.settings), self.settings)
 
+    # ── 별첨·연구계획서로 (ADR 0117) ──────────────────────
+    def appendix_outcome(self, content: EstimateContent) -> appendix_rules.AppendixOutcome:
+        return appendix_rules.appendix_of(content.budget, content.budget_result, self.settings)
+
+    def appendix_state(self, content: EstimateContent) -> dict[str, Any]:
+        """지금 마무리하면 별첨이 붙는가 — 화면 문구와 함께."""
+        return appendix_rules.attach_state(self.appendix_outcome(content), attach=content.attach)
+
+    def appendix_problem(self, raw: Any) -> str:
+        """저장하기 전의 입력으로 별첨을 만들 수 없으면 그 까닭(만들 수 있거나 비었으면 빈 글)."""
+        inp = rules.clean_input(raw, self.settings)
+        result = rules.compute(inp, self.settings)
+        out = appendix_rules.appendix_of(inp, result, self.settings)
+        return "" if out.empty else out.message
+
+    def budget_for_plan(self, owner: str, run_id: str) -> dict[str, Any] | None:
+        """연구계획서로 넘길 입력(`PlanBudgetPort`) — 없거나 잠겼거나 채운 내용이 없으면 None."""
+        found = self.estimate_for_run(owner, run_id)
+        if found is None or appendix_rules.is_blank(found.content.budget, found.result):
+            return None
+        return rules.for_plan(found.content.budget, self.settings)
+
     def guard(self, doc: WorkDoc | None, content: dict[str, Any]) -> dict[str, Any]:
         """공용 문서 경로의 저장 규칙(부작용 없음) — `ctx.add_doc_guard` 에 건다."""
         return rules.guard(self.settings, doc.content if doc is not None else None, content)
@@ -228,6 +243,13 @@ class BudgetDesk:
         sync = await self.sync_body(owner, out.doc)
         return Saved(out.doc, out.saved, sync)
 
+    def set_attach(self, owner: str, doc: WorkDoc, *, base_version: int, attach: bool) -> WorkDoc:
+        """별첨으로 붙일지만 바꾼다(마무리 화면의 켬·끔) — 표·본문 금액은 건드리지 않는다."""
+        if doc.kind != KIND:
+            raise NotAnEstimate(doc.id)
+        content = rules.build_content(self.settings, doc.content, {"attach": attach})
+        return self.projects.save_doc(owner, doc.id, base_version=base_version, content=content).doc
+
     # ── 본문 "소요예산(추정액)" ───────────────────────────
     async def body_state(self, owner: str, doc: WorkDoc) -> dict[str, Any]:
         content = self.content(doc)
@@ -252,34 +274,20 @@ class BudgetDesk:
             old = await self.runs.load_request(owner, run_id)
         except (RunNotFound, ValueError, OSError):
             return BodySync(False, code="no_run", message=rules.block_message("no_run"))
-        now = old.budget or Budget()
-        amount = wanted.amount if wanted.amount is not None else now.amount_thousand_krw
-        account = content.account or now.account
+        if self.runs.is_legacy(state):  # 이전 양식의 제안서는 조회 전용이다
+            return BodySync(False, code="legacy", message=rules.block_message("legacy"))
         unknown = wanted.reason if content.body_basis != "none" and wanted.amount is None else ""
-        if (amount, account) == (now.amount_thousand_krw, now.account):
+        change: dict[str, Any] = {}
+        if wanted.amount is not None:
+            change["amount_thousand_krw"] = wanted.amount
+        if content.account:
+            change["account"] = content.account
+        now = old.budget or Budget()
+        if all(getattr(now, key) == value for key, value in change.items()):
             # 이미 같다(또는 넣을 것이 없다) — 제안서를 건드리지 않는다
             return BodySync(not unknown, message=unknown)
         try:
-            working = await self.runs.load_working(owner, run_id) is not None
-        except (RunNotFound, ValueError, OSError):
-            working = False
-        code = rules.body_block(
-            status=state.status,
-            draft_version=int(getattr(state, "draft_version", 0) or 0),
-            legacy=self.runs.is_legacy(state),
-            working=working,
-        )
-        if code is not None:
-            return BodySync(False, code=code, message=rules.block_message(code))
-        req = old.model_copy(update={"budget": Budget(account=account, amount_thousand_krw=amount)})
-        try:
-            preview = await self.runs.request_change_preview(owner, run_id, req)
-            only_budget = set(preview.get("fields") or []) <= {BUDGET_FIELD}
-            if not preview.get("can_regenerate") or preview.get("sections") or not only_budget:
-                # 양식 칸만 바뀌는 저장이 아니다 — 섹션을 다시 쓰는 길로 가지 않는다
-                logger.warning("budget.body_sync_refused run=%s", run_id)
-                return BodySync(False, code="failed", message=rules.block_message("failed"))
-            result = await self.runs.regenerate(owner, run_id, req, mode="sections")
+            await self.runs.set_budget(owner, run_id, **change)
         except RunBusy:
             return BodySync(False, code="busy", message=rules.block_message("busy"))
         except RunNotFound:
@@ -287,7 +295,29 @@ class BudgetDesk:
         except Exception as exc:  # noqa: BLE001 — 본문 금액 실패가 산출내역 저장을 되돌리지 않는다
             logger.warning("budget.body_sync_failed run=%s error=%s", run_id, type(exc).__name__)
             return BodySync(False, code="failed", message=rules.block_message("failed"))
-        if not getattr(result, "saved_only", False):
-            logger.warning("budget.body_sync_unexpected run=%s", run_id)
         note = rules.FINALIZED_NOTE if state.status == "finalized" else ""
         return BodySync(not unknown, changed=True, message=unknown, note=note)
+
+
+class AppendixUnavailable(ValueError):
+    """붙이기로 한 산출내역을 별첨 표로 만들 수 없다 — 메시지는 화면 문구."""
+
+
+class BudgetAppendixSource:
+    """제안서 한글 파일의 별첨 원천(`ports/appendix.AppendixSource`, ADR 0117). 산출내역이 없거나
+    잠겼거나, 빼기로 했거나, 채운 내용이 없으면 빈 목록. 표로 만들 수 없으면 예외 — RunManager 가
+    별첨 없이 내보내고 "붙이지 못했습니다"를 알린다(말없이 빠지지 않게)."""
+
+    def __init__(self, desk: BudgetDesk):
+        self.desk = desk
+
+    async def appendices(self, user: str, run_id: str) -> list[Appendix]:
+        found = self.desk.estimate_for_run(user, run_id)
+        if found is None or not found.content.attach:
+            return []
+        out = self.desk.appendix_outcome(found.content)
+        if out.appendix is not None:
+            return [out.appendix]
+        if out.empty:
+            return []
+        raise AppendixUnavailable(out.message)

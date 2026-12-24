@@ -44,7 +44,6 @@ from rra.domain.models.budget import (
 )
 from rra.domain.models.plans import ACTIVITY_KEYS, BudgetInput, BudgetLine, BudgetProblem
 from rra.domain.rules import plan_budget as pb
-from rra.domain.rules import review_flow
 from rra.domain.rules.project_docs import GuardRejected
 
 __all__ = [
@@ -53,7 +52,6 @@ __all__ = [
     "EstimateRejected",
     "basis_line",
     "body_amount",
-    "body_block",
     "body_state",
     "build_content",
     "clean_input",
@@ -95,16 +93,11 @@ UNPAID_NOTE = (
 REVISED_UNKNOWN = "개정일 확인 필요"
 EMPTY = "—"
 
-# 본문 금액을 지금은 넣을 수 없는 상태 — code → "○○ 뒤 다시 저장" 안내의 ○○
+# 본문 금액을 넣지 못한 까닭 — 산출내역 저장은 그대로다
 NOT_YET = "본문 금액은 아직 넣지 못했습니다 — "
 BLOCK_MESSAGES: dict[str, str] = {
     "legacy": "이전 양식으로 만든 제안서에는 본문 금액을 넣을 수 없습니다.",
-    "no_draft": NOT_YET + "제안서 초안이 만들어진 뒤 다시 저장해 주십시오.",
-    "reviewing": NOT_YET + "제안서 검토가 끝난 뒤 다시 저장해 주십시오.",
-    "working": NOT_YET
-    + "제안서에 저장하지 않은 임시 편집이 있습니다. 저장하거나 버린 뒤 다시 저장해 주십시오.",
-    "busy": NOT_YET + "제안서를 쓰는 중입니다. 끝난 뒤 다시 저장해 주십시오.",
-    "not_editable": NOT_YET + "제안서를 고칠 수 있는 상태가 된 뒤 다시 저장해 주십시오.",
+    "busy": NOT_YET + "제안서를 쓰거나 검토하는 중입니다. 끝난 뒤 다시 저장해 주십시오.",
     "no_run": "이 산출내역의 제안서를 찾을 수 없어 본문 금액을 넣지 못했습니다.",
     "failed": NOT_YET + "잠시 뒤 다시 저장해 주십시오.",
 }
@@ -505,25 +498,6 @@ def for_plan(inp: BudgetInput, settings: BudgetSettings) -> dict[str, Any]:
 
 
 # ── 본문 "소요예산(추정액)" ─────────────────────────────────
-def body_block(*, status: str, draft_version: int, legacy: bool, working: bool) -> str | None:
-    """제안서 요청의 양식 칸(소요예산)을 지금 고칠 수 없는 까닭 — 고칠 수 있으면 None.
-    (`RunManager.regenerate` 의 "입력만 저장" 갈래가 거절하는 상태와 같은 순서.)"""
-    if legacy:
-        return "legacy"
-    status = review_flow.normalize_status(status)
-    if status in review_flow.REVIEWING:
-        return "reviewing"
-    if status in ("queued", "running"):
-        return "busy"
-    if draft_version < 1:
-        return "no_draft"
-    if not review_flow.can_edit(status):
-        return "not_editable"  # 초안은 있는데 멈춘 제안서 등 — 편집할 수 없는 상태
-    if working:
-        return "working"
-    return None
-
-
 def block_message(code: str) -> str:
     return BLOCK_MESSAGES.get(code, BLOCK_MESSAGES["failed"])
 

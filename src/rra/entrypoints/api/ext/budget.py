@@ -6,6 +6,7 @@
 - GET  /v1/budget/{doc_id}          한 건 (공유받은 사람에게도 지금 버전)
 - PUT  /v1/budget/{doc_id}          저장 `{base_version, budget, body_basis, account, attach}` —
                                     다시 계산하고, 고른 금액·예산과목을 제안서 본문 칸에 맞춘다
+- PUT  /v1/budget/{doc_id}/attach   `{base_version, attach}` 별첨으로 붙일지만 바꾼다(마무리 화면)
 - POST /v1/budget/{doc_id}/compute  `{budget}` 계산만 (저장하지 않는다 — 치는 동안 보이는 값)
 
 AI·검색을 부르지 않는다(경로에 `ai` 구간 없음). 로그인한 누구나(공용 계정 포함) **자기 제안서·자기
@@ -56,6 +57,11 @@ class BudgetSaveIn(_In):
     attach: bool = True
 
 
+class BudgetAttachIn(_In):
+    base_version: int = Field(ge=1, le=10_000)
+    attach: bool
+
+
 def budget_view(
     ctx: Any, desk: BudgetDesk, doc: Any, body: dict[str, Any] | None, *, shared: bool = False
 ) -> dict[str, Any]:
@@ -78,6 +84,7 @@ def budget_view(
         "body_basis": content.body_basis,
         "account": content.account,
         "attach": content.attach,
+        "appendix_problem": desk.appendix_problem(content.budget.model_dump(mode="json")),
         "body": body,
     }
     return ctx.clean_data(view)
@@ -97,6 +104,7 @@ def brief_view(ctx: Any, desk: BudgetDesk, doc: Any, body: dict[str, Any]) -> di
             "gross": summary["gross"],
             "body_basis": content.body_basis,
             "attach": content.attach,
+            "appendix": desk.appendix_state(content),
             "body": body,
         }
     )
@@ -188,16 +196,29 @@ def register(app, ctx) -> None:
         """계산만 — 저장하지 않는다(AI 없음). 치는 동안의 표를 그대로 계산해 보인다."""
         ctx.require_login(request)
         _own(request, doc_id)
+        raw = ctx.clean_data(body.budget)
         try:
-            result = desk.compute(ctx.clean_data(body.budget))
+            result = desk.compute(raw)
         except rules.EstimateRejected as exc:
             raise HTTPException(422, str(exc)) from None
         return ctx.clean_data(
             {
                 "result": result.model_dump(mode="json"),
                 "summary": rules.summary(result, desk.settings),
+                "appendix_problem": desk.appendix_problem(raw),
             }
         )
+
+    @app.put(f"{base}/{{doc_id}}/attach")
+    async def attach_route(request: Request, doc_id: str, body: BudgetAttachIn) -> dict[str, Any]:
+        """별첨으로 붙일지만 바꾼다 — 표와 본문 금액은 그대로. 응답은 제안서별 요약과 같은 꼴."""
+        ctx.require_login(request)
+        owner, doc = _own(request, doc_id)
+        try:
+            saved = desk.set_attach(owner, doc, base_version=body.base_version, attach=body.attach)
+        except handled as exc:
+            raise _write_error(exc) from exc
+        return {"budget": brief_view(ctx, desk, saved, await desk.body_state(owner, saved))}
 
     @app.put(f"{base}/{{doc_id}}")
     async def save_route(request: Request, doc_id: str, body: BudgetSaveIn) -> dict[str, Any]:

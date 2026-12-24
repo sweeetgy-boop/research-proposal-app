@@ -3,11 +3,12 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ProjectRef } from "@/app/feature";
-import { buildRegistry, projectPanelsFor } from "@/app/registry";
+import { buildRegistry, panelsFor, projectPanelsFor } from "@/app/registry";
 import { expectNoA11yViolations, mockFetch, problem, renderWithProviders } from "@/test/utils";
 import type { BudgetBrief, BudgetConfig, BudgetInput, BudgetView, EstimateResult, SaveBody, Summary } from "./api";
 import BudgetDoc from "./BudgetDoc";
 import { feature } from "./feature";
+import FinalizePanel from "./FinalizePanel";
 import { addRow, budgetOf, editorPath, emptyBudget, isDirty, money, problemAt, proposals, removeRow, rowProblems, setActivity, setCell, toggleNone } from "./model";
 import ProjectPanel from "./ProjectPanel";
 import { sectionsFor, type BudgetSection } from "./sections";
@@ -99,6 +100,7 @@ function view(over: Partial<BudgetView> = {}): BudgetView {
     body_basis: "net",
     account: "",
     attach: true,
+    appendix_problem: "",
     body: { basis: "net", basis_label: "실제 소요예산(내부인건비 제외)", wanted: null, wanted_text: "—", current: null, current_text: "—", current_account: "", state: "unknown", message: "실제 소요예산(내부인건비 제외)을 아직 낼 수 없어 본문 금액을 바꾸지 않았습니다." },
     ...over,
   };
@@ -335,20 +337,21 @@ describe("편집기 화면", () => {
   });
 });
 
-describe("과제 폴더 패널", () => {
-  const brief = (over: Partial<BudgetBrief> = {}): BudgetBrief => ({
-    doc_id: DOC_ID,
-    version: 2,
-    title: "연구개발비 산출내역(안) — 시험 배수 개선 연구",
-    updated_at: "2026-12-24T00:00:00Z",
-    net: { title: "실제 소요예산(내부인건비 제외)", amount: 52083, text: "52,083천원", missing: [] },
-    gross: { title: "총계(내부인건비 포함)", amount: 87349, text: "87,349천원", missing: [] },
-    body_basis: "net",
-    attach: true,
-    body: { basis: "net", basis_label: "", wanted: 52083, wanted_text: "52,083천원", current: 40000, current_text: "40,000천원", current_account: "", state: "differs", message: "본문 금액이 산출내역과 다릅니다 — 본문 40,000천원, 산출내역 52,083천원. [저장]하면 산출내역 금액으로 맞춥니다." },
-    ...over,
-  });
+const brief = (over: Partial<BudgetBrief> = {}): BudgetBrief => ({
+  doc_id: DOC_ID,
+  version: 2,
+  title: "연구개발비 산출내역(안) — 시험 배수 개선 연구",
+  updated_at: "2026-12-24T00:00:00Z",
+  net: { title: "실제 소요예산(내부인건비 제외)", amount: 52083, text: "52,083천원", missing: [] },
+  gross: { title: "총계(내부인건비 포함)", amount: 87349, text: "87,349천원", missing: [] },
+  body_basis: "net",
+  attach: true,
+  appendix: { will_attach: true, state: "ready", message: '마무리하면 한글 파일 뒤에 별첨 "연구개발비 산출내역(안)"이 붙습니다.' },
+  body: { basis: "net", basis_label: "", wanted: 52083, wanted_text: "52,083천원", current: 40000, current_text: "40,000천원", current_account: "", state: "differs", message: "본문 금액이 산출내역과 다릅니다 — 본문 40,000천원, 산출내역 52,083천원. [저장]하면 산출내역 금액으로 맞춥니다." },
+  ...over,
+});
 
+describe("과제 폴더 패널", () => {
   it("산출내역이 없으면 [산출내역 쓰기] — 누르면 그 제안서의 문서를 연다", async () => {
     const posts: unknown[] = [];
     mockFetch({
@@ -374,5 +377,98 @@ describe("과제 폴더 패널", () => {
     expect(screen.getByTestId("panel-gross")).toHaveTextContent("87,349천원");
     expect(screen.getByTestId("panel-body")).toHaveTextContent("본문 금액이 산출내역과 다릅니다");
     expect(screen.getByRole("link", { name: "산출내역 열기" })).toHaveAttribute("href", `/budget/${DOC_ID}`);
+  });
+});
+
+describe("별첨 표로 만들 수 없는 산출내역", () => {
+  it("저장하기 전에 어느 칸인지 알리고, 붙이지 않기로 하면 알리지 않는다", async () => {
+    const why = "별첨을 만들 수 없습니다 — '인쇄비 산출근거' 칸을 500자·10줄 안으로 줄여 주십시오.";
+    mockFetch({
+      [`/v1/budget/${DOC_ID}`]: { budget: view() },
+      [`/v1/budget/${DOC_ID}/compute`]: { result: BLANK_RESULT, summary: summaryOf(null, null), appendix_problem: why },
+      "/v1/budget/config": { config: CONFIG },
+    });
+    renderEditor();
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("인쇄비 산출근거"), "긴 글");
+    expect(screen.queryByTestId("budget-appendix-problem")).toBeNull();
+    expect(await screen.findByTestId("budget-appendix-problem", {}, { timeout: 3000 })).toHaveTextContent(why);
+    await user.click(screen.getByLabelText(/별첨으로 붙이기/));
+    expect(screen.queryByTestId("budget-appendix-problem")).toBeNull();
+  });
+});
+
+describe("⑥ 최종 마무리 패널", () => {
+  const panel = (status = "final_reviewed") => <FinalizePanel runId={RUN_ID} version={2} status={status} />;
+
+  it("마무리 자리에 걸려 있고, 서버가 끄면 사라진다", () => {
+    const registry = buildRegistry([feature]);
+    const ids = (features: Record<string, boolean>) => panelsFor(registry, "finalize", { role: "staff", features }).map((p) => p.id);
+    expect(ids({ budget: true })).toEqual(["budget-appendix"]);
+    expect(ids({ budget: false })).toEqual([]);
+  });
+
+  it("두 금액·본문 금액 상태·붙는다는 안내를 보이고, 끄면 그 값만 바로 저장한다", async () => {
+    const sent: unknown[] = [];
+    const { calls } = mockFetch({
+      [`/v1/budget/runs/${RUN_ID}`]: { budget: brief() },
+      [`/v1/budget/${DOC_ID}/attach`]: (init?: RequestInit) => {
+        sent.push(JSON.parse(String(init?.body)));
+        return { budget: brief({ version: 3, attach: false, appendix: { will_attach: false, state: "off", message: "별첨으로 붙이지 않습니다." } }) };
+      },
+    });
+    const { container } = renderWithProviders(panel());
+    expect(await screen.findByTestId("finalize-net")).toHaveTextContent("52,083천원");
+    expect(screen.getByTestId("finalize-gross")).toHaveTextContent("87,349천원");
+    expect(screen.getByTestId("finalize-body")).toHaveTextContent("본문 금액이 산출내역과 다릅니다");
+    expect(screen.getByTestId("finalize-appendix")).toHaveTextContent("마무리하면 한글 파일 뒤에 별첨");
+    expect(screen.getByRole("link", { name: "산출내역 열기" })).toHaveAttribute("href", `/budget/${DOC_ID}`);
+    expect(container.querySelector("form")).toBeNull();
+    expect(container.textContent).not.toContain(RUN_ID);
+    await expectNoA11yViolations(container);
+    const box = screen.getByLabelText(/별첨으로 붙이기/);
+    expect(box).toBeChecked();
+    await userEvent.setup().click(box);
+    await waitFor(() => expect(box).not.toBeChecked());
+    expect(sent).toEqual([{ base_version: 2, attach: false }]);
+    expect(screen.getByTestId("finalize-appendix")).toHaveTextContent("붙이지 않습니다");
+    expect(calls.filter((c) => c.init?.method === "PUT")).toHaveLength(1);
+  });
+
+  it("다른 창에서 먼저 저장했으면 알리고 지금 값을 다시 읽는다", async () => {
+    let reads = 0;
+    mockFetch({
+      [`/v1/budget/runs/${RUN_ID}`]: () => ({ budget: brief({ version: ++reads + 1 }) }),
+      [`/v1/budget/${DOC_ID}/attach`]: () => problem(409, "다른 창에서 먼저 저장했습니다. 새로 불러온 뒤 다시 저장해 주십시오."),
+    });
+    renderWithProviders(panel());
+    await userEvent.setup().click(await screen.findByLabelText(/별첨으로 붙이기/));
+    expect(await screen.findByText(/다른 창에서 먼저 저장했습니다/)).toBeInTheDocument();
+    await waitFor(() => expect(reads).toBe(2));
+    expect(screen.getByLabelText(/별첨으로 붙이기/)).toBeChecked();
+  });
+
+  it("비었거나 만들 수 없으면 까닭을, 마무리한 뒤에는 다시 내려받으라고 알린다", async () => {
+    mockFetch({ [`/v1/budget/runs/${RUN_ID}`]: { budget: brief({ appendix: { will_attach: false, state: "empty", message: "채운 내용이 없어 붙지 않습니다." } }) } });
+    renderWithProviders(panel("finalized"));
+    const text = await screen.findByTestId("finalize-appendix");
+    expect(text).toHaveTextContent("채운 내용이 없어 붙지 않습니다.");
+    expect(text).toHaveTextContent("다시 내려받아야 합니다");
+  });
+
+  it("산출내역이 없으면 [예상 연구비(안) 쓰기]", async () => {
+    const posts: unknown[] = [];
+    mockFetch({
+      [`/v1/budget/runs/${RUN_ID}`]: { budget: null },
+      "/v1/budget": (init?: RequestInit) => {
+        posts.push(JSON.parse(String(init?.body)));
+        return { budget: view(), created: true };
+      },
+    });
+    renderWithProviders(panel());
+    expect(await screen.findByText(/마무리하면 별첨 없이 나갑니다/)).toBeInTheDocument();
+    expect(screen.getByText(/제안자 정보는 저장되지 않습니다/)).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole("button", { name: "예상 연구비(안) 쓰기" }));
+    await waitFor(() => expect(posts).toEqual([{ run_id: RUN_ID }]));
   });
 });

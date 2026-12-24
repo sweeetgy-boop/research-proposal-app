@@ -543,33 +543,12 @@ def test_body_amount_table():
     assert rules.body_amount(full, "none").reason == ""
 
 
-@pytest.mark.parametrize(
-    ("status", "version", "legacy", "working", "expected"),
-    [
-        ("drafted", 1, False, False, None),
-        ("editing", 3, False, False, None),
-        ("final_reviewed", 2, False, False, None),
-        ("finalized", 2, False, False, None),
-        ("done", 1, False, False, None),  # 옛 상태 이름
-        ("drafted", 1, True, False, "legacy"),
-        ("running", 0, False, False, "busy"),
-        ("queued", 0, False, False, "busy"),
-        ("failed", 0, False, False, "no_draft"),
-        ("interrupted", 1, False, False, "not_editable"),
-        ("interrupted", 0, False, False, "no_draft"),
-        ("running", 1, False, False, "busy"),
-        ("draft_reviewing", 1, False, False, "reviewing"),
-        ("final_reviewing", 2, False, False, "reviewing"),
-        ("editing", 2, False, True, "working"),
-        ("drafted", 0, False, False, "no_draft"),
-    ],
-)
-def test_body_block_table(status, version, legacy, working, expected):
-    got = rules.body_block(status=status, draft_version=version, legacy=legacy, working=working)
-    assert got == expected
-    if expected:
-        assert rules.block_message(expected)
-        assert "run" not in rules.block_message(expected).lower()
+def test_messages_for_a_body_amount_that_could_not_be_written():
+    assert set(rules.BLOCK_MESSAGES) == {"legacy", "busy", "no_run", "failed"}
+    for code, message in rules.BLOCK_MESSAGES.items():
+        assert rules.block_message(code) == message and "run" not in message.lower()
+    assert "쓰거나 검토하는 중" in rules.block_message("busy")
+    assert rules.block_message("모르는 까닭") == rules.block_message("failed")
 
 
 def content_of(raw: dict, **more) -> EstimateContent:
