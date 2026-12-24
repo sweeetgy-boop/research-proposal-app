@@ -74,6 +74,10 @@ class FeasibilitySettings(_Model):
     # 자가 점검도 사번 계정(과 관리자)만 — false 면 공용 계정도 자기 제안서를 점검할 수 있다
     self_check_staff_only: bool = True
     max_upload_bytes: int = Field(default=20 * 1024 * 1024, ge=1024, le=20 * 1024 * 1024)
+    # 격리 자식(올린 제안서 HWPX 파서)을 동시에 몇 개까지 띄우나 — 넘는 올리기는 차례를 기다린다
+    max_parallel: int = Field(default=2, ge=1, le=16)
+    # 차례를 기다리는 시간 상한(초) — 넘으면 "지금 올리는 파일이 많습니다"(503) (ADR 0113)
+    queue_wait_sec: float = Field(default=20.0, gt=0, le=120)
     max_item_chars: int = Field(default=3000, ge=200, le=20_000)  # AI 에 보내는 항목 하나의 글자 수
     max_overlap_rows: int = Field(default=10, ge=0, le=30)  # AI 에 보내는 중복성 행 수
     max_opinions: int = Field(default=6, ge=1, le=20)  # 칸 하나에 남기는 AI 의견 문장 수

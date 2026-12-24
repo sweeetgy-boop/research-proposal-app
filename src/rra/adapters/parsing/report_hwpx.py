@@ -18,7 +18,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import os
@@ -27,6 +26,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from rra.adapters.parsing._gate import GateBusy, ParseGate
 from rra.adapters.sources._sandbox import (
     InputTooLarge,
     OutputTooLarge,
@@ -86,7 +86,7 @@ class SandboxReportReader:
         self.baseline = Path(baseline) if baseline else None
         # 격리 자식을 동시에 띄우는 수의 상한 — 값싼 파일 여러 개로 CPU 를 다 쓰지 못하게
         self.max_parallel, self.queue_wait_sec = max_parallel, queue_wait_sec
-        self._gate = asyncio.Semaphore(max_parallel)
+        self._gate = ParseGate(max_parallel, queue_wait_sec)  # 제안서 읽기와 같은 도우미
         self._form = spec.model_dump(mode="json", exclude_defaults=True, by_alias=True)
         self._base: tuple[tuple[int, int], dict[str, Any] | None] | None = None
 
@@ -98,13 +98,10 @@ class SandboxReportReader:
         extra = {"form": self._form, "mode": mode, "baseline": base}
         limits = replace(self.limits, extra={**self.limits.extra, **extra})
         try:  # 차례를 기다린다 — 상한 시간 안에 오지 않으면 `busy`
-            await asyncio.wait_for(self._gate.acquire(), self.queue_wait_sec)
-        except TimeoutError:
+            async with self._gate.slot():
+                return await self._run(data, limits)
+        except GateBusy:
             raise ReportUnreadable("busy") from None
-        try:
-            return await self._run(data, limits)
-        finally:
-            self._gate.release()
 
     async def _run(self, data: bytes, limits: SandboxLimits) -> dict[str, Any]:
         with tempfile.TemporaryFile() as spool:  # noqa: SIM117 — fd 를 자식에 넘긴다

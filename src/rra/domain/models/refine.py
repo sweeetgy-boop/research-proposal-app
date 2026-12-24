@@ -45,6 +45,10 @@ class RefineSettings(_Model):
 
     enabled: bool = True
     max_upload_bytes: int = Field(default=20 * 1024 * 1024, ge=1024, le=20 * 1024 * 1024)
+    # 격리 자식(올린 제안서 HWPX 파서)을 동시에 몇 개까지 띄우나 — 넘는 올리기는 차례를 기다린다
+    max_parallel: int = Field(default=2, ge=1, le=16)
+    # 차례를 기다리는 시간 상한(초) — 넘으면 "지금 올리는 파일이 많습니다"(503) (ADR 0113)
+    queue_wait_sec: float = Field(default=20.0, gt=0, le=120)
     max_item_chars: int = Field(default=3000, ge=200, le=20_000)  # AI 에 보내는 항목 하나의 글자 수
     max_draft_items: int = Field(default=8, ge=1, le=30)  # AI 초안을 받는 항목 수 상한
     max_sentence_chars: int = Field(default=180, ge=40, le=1000)  # 긴 문장 기준 (style 과 같다)
