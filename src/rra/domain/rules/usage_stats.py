@@ -93,6 +93,9 @@ DOC_FEATURE: dict[str, str] = {
     DocKind.SLIDES.value: "slides",
     DocKind.PROMO.value: "promo",
     DocKind.REPORT.value: "report",
+    # 제안서의 "예상 연구비(안)"(ADR 0115) — 제안서 기능에 딸린 문서라 기능 줄을 따로 두지 않는다
+    # (문서 종류별 표에는 "연구개발비 산출내역(안)"으로 센다. 제안서 줄은 제안서 건수만 센다)
+    DocKind.BUDGET_ESTIMATE.value: "proposal",
 }
 FEATURE_LABEL: dict[str, str] = {fid: label for fid, label, _, _ in FEATURES}
 
