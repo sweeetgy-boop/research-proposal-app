@@ -102,6 +102,21 @@ def test_config_that_disagrees_with_the_engine_fails_with_a_clear_message(change
     assert words in text and "config/budget.yaml" in text
 
 
+def test_rate_in_the_descriptions_follows_the_setting():
+    """상한율을 바꾸면 설명 글도 그 숫자로 — 글에 다른 비율을 직접 적으면 실패한다."""
+    cfg = BudgetSettings.model_validate(changed(lambda r: r.update(indirect_rate_percent=7)))
+    indirect = cfg.category("indirect")
+    assert "7% 이하" in indirect.formula_text and "7% 이하" in indirect.rule
+    assert "{rate}" not in cfg.model_dump_json() and "5%" not in cfg.model_dump_json()
+    now = BudgetSettings.model_validate(RAW).category("indirect")
+    assert "5% 이하" in now.formula_text and "5% 이하" in now.rule
+    for key in ("formula_text", "rule"):
+        with pytest.raises(ValidationError, match="상한율"):
+            BudgetSettings.model_validate(
+                changed(lambda r, k=key: r["categories"][5].update({k: "인건비의 6% 이하"}))
+            )
+
+
 def test_a_category_may_be_left_out_but_not_reordered():
     cfg = BudgetSettings.model_validate(
         changed(

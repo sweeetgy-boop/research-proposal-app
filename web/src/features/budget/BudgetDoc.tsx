@@ -2,9 +2,11 @@
  *  맨 위: 근거 한 줄(조항·개정일)·연구기간·예산과목 → 비목별 표(설정 순서) → 아래 요약(실제 소요예산·총계 나란히,
  *  본문에 넣을 금액 고르기, 별첨 여부) → [저장].
  *  치는 동안 저장하지 않는다 — 입력을 멈추면 계산만 부르고(`…/compute`), [저장] 때 한 번 저장한다(`base_version` 으로 충돌 확인).
+ *  화면 값이 어느 버전에서 온 것인지(`base`)를 들고 있다가 그 버전으로 저장한다 — 다른 창의 저장을 말없이 덮지 않는다.
+ *  저장하는 동안 친 글은 응답이 와도 지우지 않고 "저장하지 않은 고침"으로 남긴다.
  *  계산·문구는 서버가 만든다. 모르는 값은 빈칸 그대로다(0 으로 바꾸지 않는다). 금액 단위는 천원. */
 import * as React from "react";
-import { Link, useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 import { ArrowLeft, Plus, Save, Trash2 } from "lucide-react";
 import { useCrumbTitle } from "@/app/crumbTitle";
 import { ErrorBoundary } from "@/app/ErrorBoundary";
@@ -13,6 +15,7 @@ import { ProblemBanner } from "@/components/ProblemBanner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Dialog } from "@/components/ui/dialog";
 import { Eyebrow } from "@/components/ui/eyebrow";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -305,7 +308,8 @@ function AmountCard({ title, text, missing, stale, testId, note }: { title: stri
   );
 }
 
-function Editor({ view, config }: { view: BudgetView; config: BudgetConfig }) {
+function Editor({ view, config, onDirty }: { view: BudgetView; config: BudgetConfig; onDirty: (dirty: boolean) => void }) {
+  const [base, setBase] = React.useState(view); // 화면 값을 만든 버전 — 이 버전으로 저장한다
   const [input, setInput] = React.useState<BudgetInput>(() => budgetOf(view.input));
   const [basis, setBasis] = React.useState<BodyBasis>(view.body_basis);
   const [account, setAccount] = React.useState(view.account);
@@ -317,14 +321,45 @@ function Editor({ view, config }: { view: BudgetView; config: BudgetConfig }) {
   const [computed, setComputed] = React.useState(0); // 계산이 따라온 횟수
   const [computeError, setComputeError] = React.useState<unknown>(null);
   const [sync, setSync] = React.useState<BodySync | null>(null);
+  const [saving, setSaving] = React.useState(false);
+  const edits = React.useRef(0); // 고친 횟수 — 저장하는 동안 친 것이 있는지 본다
   const save = useSaveBudget(view.doc_id);
   const readOnly = !view.editable;
   const stale = typed !== computed;
-  const dirty = isDirty(view, { input, body_basis: basis, account, attach });
+  const dirty = isDirty(base, { input, body_basis: basis, account, attach });
+  const newer = view.version > base.version; // 다른 창에서 저장한 새 버전이 왔다
+
+  React.useEffect(() => onDirty(dirty), [dirty, onDirty]);
+
+  /** 서버의 값으로 화면을 다시 만든다 */
+  const adopt = (next: BudgetView) => {
+    setBase(next);
+    setInput(budgetOf(next.input));
+    setBasis(next.body_basis);
+    setAccount(next.account);
+    setAttach(next.attach);
+    setResult(next.result);
+    setSummary(next.summary);
+    setAppendixProblem(next.appendix_problem);
+    setComputeError(null);
+    setComputed(typed);
+  };
+
+  // 고친 것이 없을 때 새 버전이 오면(다시 들어온 화면의 옛 캐시 → 새로 읽은 값) 화면 값을 다시 만든다.
+  // 고친 것이 있으면 그대로 두고 아래에서 알린다 — 저장은 옛 버전 번호로 나가 409 가 된다.
+  React.useEffect(() => {
+    if (newer && !dirty && !saving) adopt(view);
+  }, [newer, dirty, saving, view]);
 
   const change = (next: BudgetInput) => {
+    edits.current += 1;
     setInput(next);
     setTyped((n) => n + 1);
+  };
+
+  const touch = (set: () => void) => {
+    edits.current += 1;
+    set();
   };
 
   // 입력을 멈춘 뒤에만 계산을 부른다(저장하지 않는다) — 늦게 온 옛 응답은 버린다
@@ -355,24 +390,21 @@ function Editor({ view, config }: { view: BudgetView; config: BudgetConfig }) {
 
   const onSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
     setSync(null);
-    const out = await save.mutateAsync({ base_version: view.version, budget: input, body_basis: basis, account, attach }).catch(() => null);
+    setSaving(true);
+    const sent = edits.current;
+    const out = await save.mutateAsync({ base_version: base.version, budget: input, body_basis: basis, account, attach }).catch(() => null);
+    setSaving(false);
     if (!out) return;
-    setInput(budgetOf(out.budget.input));
-    setBasis(out.budget.body_basis);
-    setAccount(out.budget.account);
-    setAttach(out.budget.attach);
-    setResult(out.budget.result);
-    setSummary(out.budget.summary);
-    setAppendixProblem(out.budget.appendix_problem);
-    setComputeError(null);
-    setComputed(typed);
+    if (edits.current === sent) adopt(out.budget);
+    else setBase(out.budget); // 저장하는 동안 고쳤다 — 화면 값은 두고, 다음 저장은 이 버전 위에
     setSync(out.body_sync);
   };
 
   const slotProps: BudgetSectionProps = {
     docId: view.doc_id,
-    version: view.version,
+    version: base.version,
     projectId: view.project_id,
     runId: view.run_id,
     config,
@@ -384,7 +416,8 @@ function Editor({ view, config }: { view: BudgetView; config: BudgetConfig }) {
   };
   const amountOf = (key: BodyBasis) => (key === "net" ? summary.net.text : key === "gross" ? summary.gross.text : "");
   const cap = summary.indirect_cap;
-  const body = view.body;
+  const body = (view.version >= base.version ? view : base).body;
+  const mismatched = body?.state === "differs"; // 고친 것이 없어도 [저장]으로 본문 금액을 맞출 수 있다
 
   return (
     <form onSubmit={(e) => void onSave(e)} className="space-y-4" noValidate>
@@ -406,7 +439,7 @@ function Editor({ view, config }: { view: BudgetView; config: BudgetConfig }) {
             </div>
             <div className="min-w-0 space-y-1.5">
               <Label htmlFor="budget-account">예산과목</Label>
-              <Input id="budget-account" value={account} maxLength={200} onChange={(e) => setAccount(e.target.value)} />
+              <Input id="budget-account" value={account} maxLength={200} onChange={(e) => touch(() => setAccount(e.target.value))} />
               <p className="text-xs text-muted-foreground">제안서 본문 "소요예산(추정액)"의 예산과목 칸에 들어갑니다. 비워 두면 제안서의 값을 그대로 둡니다.</p>
             </div>
           </div>
@@ -495,7 +528,7 @@ function Editor({ view, config }: { view: BudgetView; config: BudgetConfig }) {
             <legend className="text-sm font-semibold">본문 "소요예산(추정액)"에 넣을 금액</legend>
             {config.body_bases.map((b) => (
               <label key={b.key} className={cn("flex cursor-pointer items-start gap-3 rounded-lg border p-3", basis === b.key ? "border-primary bg-primary-soft/40" : "border-border")}>
-                <input type="radio" name="budget-body-basis" value={b.key} checked={basis === b.key} onChange={() => setBasis(b.key)} className="mt-1 size-4" />
+                <input type="radio" name="budget-body-basis" value={b.key} checked={basis === b.key} onChange={() => touch(() => setBasis(b.key))} className="mt-1 size-4" />
                 <span className="min-w-0">
                   <span className="block text-sm font-medium">{b.label}</span>
                   {b.key !== "none" && <span className="block text-sm tabular-nums text-muted-foreground">{stale ? WAIT : amountOf(b.key)}</span>}
@@ -510,7 +543,7 @@ function Editor({ view, config }: { view: BudgetView; config: BudgetConfig }) {
           </fieldset>
 
           <label className="flex min-h-10 items-start gap-2 text-sm">
-            <Checkbox className="mt-0.5" checked={attach} onChange={(e) => setAttach(e.target.checked)} />
+            <Checkbox className="mt-0.5" checked={attach} onChange={(e) => touch(() => setAttach(e.target.checked))} />
             <span>
               별첨으로 붙이기
               <span className="block text-xs text-muted-foreground">제안서를 마무리할 때 한글 파일 뒤에 "{config.appendix_name}"을 붙입니다.</span>
@@ -525,6 +558,22 @@ function Editor({ view, config }: { view: BudgetView; config: BudgetConfig }) {
       </fieldset>
 
       <ProblemBanner error={save.error} />
+      {newer && dirty && !saving && (
+        <div role="alert" className="space-y-2 rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm" data-testid="budget-newer">
+          <p>다른 창에서 이 산출내역을 먼저 저장했습니다. 지금 화면의 고침은 저장할 수 없습니다 — 필요한 값을 적어 둔 뒤 새로 불러와 주십시오.</p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              save.reset();
+              adopt(view);
+            }}
+          >
+            고침을 버리고 새로 불러오기
+          </Button>
+        </div>
+      )}
       {sync && (sync.message || sync.note) && (
         <div role="status" className={cn("rounded-lg border p-3 text-sm", sync.applied ? "border-border" : "border-warning/40 bg-warning/10")} data-testid="budget-sync">
           {sync.message && <p>{sync.message}</p>}
@@ -533,12 +582,13 @@ function Editor({ view, config }: { view: BudgetView; config: BudgetConfig }) {
       )}
       {!readOnly && (
         <div className="flex flex-wrap items-center gap-2">
-          <Button type="submit" disabled={!dirty || save.isPending}>
+          <Button type="submit" disabled={(!dirty && !mismatched) || saving}>
             <Save aria-hidden="true" />
-            {save.isPending ? "저장하는 중…" : "저장"}
+            {saving ? "저장하는 중…" : "저장"}
           </Button>
           {dirty && <span className="text-xs text-muted-foreground">저장하지 않은 고침이 있습니다 — 제안서에 들어가지 않습니다</span>}
-          {save.isSuccess && !dirty && (
+          {!dirty && !saving && mismatched && <span className="text-xs text-muted-foreground">[저장]을 누르면 제안서 본문 칸을 맞춥니다</span>}
+          {save.isSuccess && !dirty && !saving && (
             <span role="status" className="text-xs text-muted-foreground" data-testid="budget-saved">
               저장했습니다
             </span>
@@ -549,8 +599,31 @@ function Editor({ view, config }: { view: BudgetView; config: BudgetConfig }) {
   );
 }
 
+/** 저장하지 않은 고침이 있을 때 다른 화면으로 가는 링크 — 먼저 묻는다(새 탭으로 여는 것은 묻지 않는다) */
+function LeaveLink({ to, ask, className, children }: { to: string; ask: (to: string) => boolean; className: string; children: React.ReactNode }) {
+  return (
+    <Link
+      to={to}
+      className={className}
+      onClick={(e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        if (ask(to)) e.preventDefault();
+      }}
+    >
+      {children}
+    </Link>
+  );
+}
+
 export default function BudgetDoc() {
   const { docId = "" } = useParams();
+  const navigate = useNavigate();
+  const [dirty, setDirty] = React.useState(false);
+  const [leaving, setLeaving] = React.useState<string | null>(null);
+  const ask = (to: string) => {
+    if (dirty) setLeaving(to);
+    return dirty;
+  };
   const q = useBudget(docId);
   const config = useBudgetConfig();
   const view = q.data?.budget;
@@ -562,15 +635,15 @@ export default function BudgetDoc() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
         {view.project_id && (
-          <Link to={`/projects/${view.project_id}`} className="inline-flex min-h-10 items-center gap-1 text-sm text-muted-foreground hover:text-foreground hover:underline">
+          <LeaveLink to={`/projects/${view.project_id}`} ask={ask} className="inline-flex min-h-10 items-center gap-1 text-sm text-muted-foreground hover:text-foreground hover:underline">
             <ArrowLeft className="size-4" aria-hidden="true" />
             과제 폴더
-          </Link>
+          </LeaveLink>
         )}
         {view.run_id && (
-          <Link to={`/runs/${view.run_id}`} className="inline-flex min-h-10 items-center text-sm text-muted-foreground hover:text-foreground hover:underline">
+          <LeaveLink to={`/runs/${view.run_id}`} ask={ask} className="inline-flex min-h-10 items-center text-sm text-muted-foreground hover:text-foreground hover:underline">
             제안서 열기
-          </Link>
+          </LeaveLink>
         )}
       </div>
       <header className={cn(card, "space-y-1")}>
@@ -582,7 +655,25 @@ export default function BudgetDoc() {
         </p>
         {view.shared && <p className="text-sm font-medium">공유받은 문서입니다 — 볼 수만 있습니다.</p>}
       </header>
-      <Editor key={view.doc_id} view={view} config={config.data.config} />
+      <Editor key={view.doc_id} view={view} config={config.data.config} onDirty={setDirty} />
+      {leaving && (
+        <Dialog
+          open
+          onClose={() => setLeaving(null)}
+          title="저장하지 않고 나갈까요?"
+          description="저장하지 않은 고침이 있습니다. 나가면 사라집니다."
+          footer={
+            <>
+              <Button variant="outline" onClick={() => setLeaving(null)}>
+                계속 고치기
+              </Button>
+              <Button variant="destructive" onClick={() => void navigate(leaving)}>
+                저장하지 않고 나가기
+              </Button>
+            </>
+          }
+        />
+      )}
     </div>
   );
 }

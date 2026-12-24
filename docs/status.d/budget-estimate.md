@@ -13,6 +13,13 @@
   "입력만 저장" 갈래(미리 보기로 양식 칸만 바뀌는지 확인한 뒤). 넣지 못하는 상태에서는 산출내역만 저장하고 까닭을 응답에.
 - **웹** `web/src/features/budget/`: 과제 폴더 패널, 편집기 `/budget/:docId`, 다른 기능이 끼우는 자리 `sections.ts`.
 
+## 검토 뒤 고친 것 (2026-12-24)
+- 본문 금액이 어긋나면 고친 것이 없어도 [저장]할 수 있다. 저장하는 동안 친 글이 남는다. 화면을 만든 버전으로 저장한다(다른 창의
+  저장을 덮지 않는다). 나갈 때 묻는다.
+- 제안서 안의 ①·② 저장이 산출내역으로 바뀐 소요예산을 옛 값으로 덮지 않는다(`features/regenerate/freshBudget.ts`).
+- 섹션을 다시 쓰는 중이면 본문 금액을 넣지 않고 알린다. 바꾼 금액을 한 줄로 알린다. 공백만 다른 예산과목은 같다.
+- 잠긴 산출내역이 있으면 새로 만들지 않는다(409). 안내 문구의 세목 이름·상한율은 설정을 따른다.
+
 ## 다른 기능이 쓰는 법
 - `ctx.services["budget"]`(= `BudgetDesk`): `estimate_for_run(owner, run_id) -> Estimate | None`(지금 버전의 입력·결과·`attach`·
   `body_basis`·`account`), `find_for_run`, `content(doc)`, `compute(raw)`, `settings`.
@@ -20,8 +27,8 @@
 - 웹: `sections.ts` 의 `sections` 에 `{ id, slot: "top" | "bottom", lazy }` 한 줄, 요약은 `useRunBudget(runId)`.
 
 ## 시험
-- pytest: 규칙 76·설정 17·흐름 15·REST 21·되돌리기 3 + `test_rollback_safety.py CASES` 1.
-- vitest `budget.test.tsx` 14, e2e `budget.spec.ts` 2.
+- pytest: 규칙·설정·흐름·REST·되돌리기 + `test_rollback_safety.py CASES` 1.
+- vitest `budget.test.tsx`·`features/regenerate/freshBudget.test.tsx`, e2e `budget.spec.ts` 5.
 
 ## 남은 것
 - 별첨 HWPX·넣기/빼기 연결(ADR 0116·0117), 유사과제 연구비 참고(0118), AI 품목·산출근거 제안·도움말(0119), 연구계획서로 넘기기.

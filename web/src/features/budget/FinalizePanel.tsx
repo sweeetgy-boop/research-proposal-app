@@ -4,6 +4,7 @@
 import { Link, useNavigate } from "react-router";
 import { Calculator } from "lucide-react";
 import type { PanelSlotProps } from "@/app/feature";
+import { LockedNotice } from "@/components/LockedNotice";
 import { ProblemBanner } from "@/components/ProblemBanner";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -69,6 +70,7 @@ export default function FinalizePanel({ runId, status }: PanelSlotProps["finaliz
   const open = useOpenForRun();
   const navigate = useNavigate();
   const brief = q.data?.budget ?? null;
+  const locked = q.data?.locked;
   const start = async () => {
     const out = await open.mutateAsync(runId).catch(() => null);
     if (out) void navigate(editorPath(out.budget.doc_id));
@@ -82,6 +84,11 @@ export default function FinalizePanel({ runId, status }: PanelSlotProps["finaliz
         <SkeletonBlock lines={3} />
       ) : brief ? (
         <Attached runId={runId} brief={brief} status={status} />
+      ) : locked ? (
+        <>
+          <LockedNotice detail={locked.lock_message} />
+          <p className="text-sm text-muted-foreground">마무리하면 별첨 없이 나갑니다.</p>
+        </>
       ) : (
         !q.error && (
           <>
@@ -93,7 +100,7 @@ export default function FinalizePanel({ runId, status }: PanelSlotProps["finaliz
           </>
         )
       )}
-      {!q.isPending && !q.error && <p className="text-xs text-muted-foreground">{LEAVE_HINT}</p>}
+      {!q.isPending && !q.error && !locked && <p className="text-xs text-muted-foreground">{LEAVE_HINT}</p>}
       <ProblemBanner error={q.error ?? open.error} onRetry={q.error ? () => void q.refetch() : undefined} />
     </div>
   );

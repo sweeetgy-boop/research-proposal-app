@@ -84,12 +84,27 @@ export function proposals(project: ProjectRef): DocRef[] {
 
 export const editorPath = (docId: string) => `/budget/${encodeURIComponent(docId)}`;
 
+/** 견주기 위한 입력 — 빈 칸은 없는 칸과 같고(서버는 빈 칸을 ""로 채워 돌려준다) 칸·'해당 없음'의 순서는 보지 않는다.
+ *  빈 줄은 줄로 센다(더한 줄은 고침이다). */
+function comparable(value: BudgetInput): string {
+  const cells = (row: Row) =>
+    Object.entries(row)
+      .filter(([, text]) => !!text)
+      .sort(([a], [b]) => (a < b ? -1 : 1));
+  const input = budgetOf(value);
+  const activity = Object.entries(input.activity)
+    .map(([key, row]) => [key, cells(row)] as const)
+    .filter(([, row]) => row.length > 0)
+    .sort(([a], [b]) => (a < b ? -1 : 1));
+  return JSON.stringify([input.months, LIST_NAMES.map((n) => input[n].map(cells)), activity, [...input.none].sort()]);
+}
+
 /** 저장하지 않은 고침이 있는가 — 서버가 준 값과 지금 화면의 값을 견준다 */
 export function isDirty(saved: { input: BudgetInput; body_basis: string; account: string; attach: boolean }, now: { input: BudgetInput; body_basis: string; account: string; attach: boolean }): boolean {
   return (
     saved.body_basis !== now.body_basis ||
     saved.account !== now.account ||
     saved.attach !== now.attach ||
-    JSON.stringify(budgetOf(saved.input)) !== JSON.stringify(now.input)
+    comparable(saved.input) !== comparable(now.input)
   );
 }

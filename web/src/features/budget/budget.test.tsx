@@ -2,6 +2,9 @@
  *  두 금액 나란히, 본문 금액 고르기, 빈칸은 빈칸 그대로, [저장] 한 번·충돌 안내), 과제 폴더 패널. 자료·숫자는 지어낸 것이다. */
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { keys } from "@/api/hooks";
+import { Route, Routes } from "react-router";
 import type { ProjectRef } from "@/app/feature";
 import { buildRegistry, panelsFor, projectPanelsFor } from "@/app/registry";
 import { expectNoA11yViolations, mockFetch, problem, renderWithProviders } from "@/test/utils";
@@ -156,6 +159,11 @@ describe("순수 규칙", () => {
     expect(isDirty(saved, { ...saved, account: "연구개발비" })).toBe(true);
     expect(isDirty(saved, { ...saved, attach: false })).toBe(true);
     expect(isDirty(saved, { ...saved, input: addRow(emptyBudget(), "internal") })).toBe(true);
+    // 서버가 빈 칸을 ""로 채워 돌려줘도, '해당 없음'을 고른 순서가 달라도 고침이 아니다
+    const typed = { ...emptyBudget(), equipment: [{ quantity: "3", item: "센서" }], activity: { printing: {} }, none: ["external", "indirect"] };
+    const back = { ...emptyBudget(), equipment: [{ kind: "", item: "센서", quantity: "3", amount: "" }], none: ["indirect", "external"] };
+    expect(isDirty({ ...saved, input: back }, { ...saved, input: typed })).toBe(false);
+    expect(isDirty({ ...saved, input: back }, { ...saved, input: { ...typed, equipment: [{ item: "센서", quantity: "4" }] } })).toBe(true);
   });
 
   it("과제 폴더 — 제안서가 있을 때만 패널, 잠긴 제안서는 빼고, 문서 종류 이름은 서버 표와 같다", () => {
@@ -312,6 +320,158 @@ describe("편집기 화면", () => {
     expect(screen.getByRole("button", { name: "저장" })).toBeEnabled();
   });
 
+  const bodyOf = (state: "matched" | "differs", message: string) => ({ basis: "net" as const, basis_label: "", wanted: 5000, wanted_text: "5,000천원", current: 4000, current_text: "4,000천원", current_account: "", state, message });
+
+  it("본문 금액이 어긋나면 고친 것이 없어도 [저장]할 수 있고, 맞춰지면 다시 꺼진다", async () => {
+    const puts: SaveBody[] = [];
+    mockFetch({
+      [`/v1/budget/${DOC_ID}`]: (init?: RequestInit) => {
+        if (init?.method !== "PUT") return { budget: view({ body: bodyOf("differs", "본문 금액이 산출내역과 다릅니다. [저장]하면 산출내역 금액으로 맞춥니다.") }) };
+        puts.push(JSON.parse(String(init.body)) as SaveBody);
+        const done = puts.length > 1; // 처음에는 넣지 못한다
+        return {
+          budget: view({ body: done ? bodyOf("matched", "5,000천원이 들어가 있습니다.") : bodyOf("differs", "본문 금액이 산출내역과 다릅니다.") }),
+          saved: false,
+          body_sync: done
+            ? { applied: true, changed: true, message: "본문 소요예산을 4,000천원에서 5,000천원으로 바꿨습니다.", note: "" }
+            : { applied: false, changed: false, message: "본문 금액은 아직 넣지 못했습니다 — 끝난 뒤 다시 저장해 주십시오.", note: "" },
+        };
+      },
+      "/v1/budget/config": { config: CONFIG },
+    });
+    renderEditor();
+    const user = userEvent.setup();
+    const button = await screen.findByRole("button", { name: "저장" });
+    expect(button).toBeEnabled();
+    await user.click(button);
+    expect(await screen.findByTestId("budget-sync")).toHaveTextContent("끝난 뒤 다시 저장");
+    expect(button).toBeEnabled(); // 안내대로 다시 저장할 수 있다
+    await user.click(button);
+    await waitFor(() => expect(screen.getByTestId("budget-sync")).toHaveTextContent("4,000천원에서 5,000천원으로 바꿨습니다"));
+    expect(button).toBeDisabled();
+    expect(puts).toHaveLength(2);
+  });
+
+  it("저장하는 동안 친 글은 남고 '저장하지 않은 고침'이 된다 — 다음 저장은 새 버전 위에", async () => {
+    const puts: SaveBody[] = [];
+    let answer: () => void = () => undefined;
+    mockFetch({
+      [`/v1/budget/${DOC_ID}/compute`]: { result: BLANK_RESULT, summary: summaryOf(null, null) },
+      [`/v1/budget/${DOC_ID}`]: async (init?: RequestInit) => {
+        if (init?.method !== "PUT") return { budget: view() };
+        const body = JSON.parse(String(init.body)) as SaveBody;
+        puts.push(body);
+        if (puts.length === 1) await new Promise<void>((resolve) => (answer = resolve));
+        return { budget: view({ version: body.base_version + 1, input: body.budget, account: body.account }), saved: true, body_sync: { applied: false, changed: false, message: "", note: "" } };
+      },
+      "/v1/budget/config": { config: CONFIG },
+    });
+    renderEditor();
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("연구기간(개월)"), "12");
+    await user.click(screen.getByRole("button", { name: "저장" }));
+    await waitFor(() => expect(puts).toHaveLength(1));
+    await user.type(screen.getByLabelText("예산과목"), "연구개발비");
+    await user.type(screen.getByLabelText("국내여비 산출근거"), "현장 조사");
+    answer();
+    await waitFor(() => expect(screen.getByRole("button", { name: "저장" })).toBeEnabled());
+    expect(screen.getByLabelText("예산과목")).toHaveValue("연구개발비");
+    expect(screen.getByLabelText("국내여비 산출근거")).toHaveValue("현장 조사");
+    expect(screen.getByText(/저장하지 않은 고침이 있습니다/)).toBeInTheDocument();
+    expect(screen.queryByTestId("budget-saved")).toBeNull();
+    expect(screen.queryByTestId("budget-newer")).toBeNull(); // 내가 저장한 것이다
+    await user.click(screen.getByRole("button", { name: "저장" }));
+    expect(await screen.findByTestId("budget-saved")).toBeInTheDocument();
+    expect(puts[1]).toMatchObject({ base_version: 2, account: "연구개발비" });
+    expect(puts[1]?.budget.activity.domestic_travel?.basis).toBe("현장 조사");
+  });
+
+  it("다시 들어온 화면 — 옛 캐시로 그렸어도 고친 것이 없으면 새 버전으로 바꾼다", async () => {
+    let now = view({ version: 2, account: "내가 저장한 과목" });
+    const puts: SaveBody[] = [];
+    mockFetch({
+      [`/v1/budget/${DOC_ID}`]: (init?: RequestInit) => {
+        if (init?.method === "PUT") puts.push(JSON.parse(String(init.body)) as SaveBody);
+        return init?.method === "PUT" ? { budget: { ...now, version: 4 }, saved: true, body_sync: { applied: false, changed: false, message: "", note: "" } } : { budget: now };
+      },
+      "/v1/budget/config": { config: CONFIG },
+    });
+    const { qc } = renderEditor();
+    expect(await screen.findByLabelText("예산과목")).toHaveValue("내가 저장한 과목");
+    now = view({ version: 3, account: "다른 창의 과목", input: { ...emptyBudget(), months: "7" } });
+    await qc.invalidateQueries({ queryKey: ["budget", "doc", DOC_ID] });
+    await waitFor(() => expect(screen.getByLabelText("예산과목")).toHaveValue("다른 창의 과목"));
+    expect(screen.getByLabelText("연구기간(개월)")).toHaveValue("7");
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText("예산과목"), "!");
+    await user.click(screen.getByRole("button", { name: "저장" }));
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(puts[0]).toMatchObject({ base_version: 3, account: "다른 창의 과목!", budget: { months: "7" } });
+  });
+
+  it("고친 뒤에 다른 창의 새 버전이 오면 — 화면을 덮지 않고, 저장은 화면을 만든 버전으로 나가 409", async () => {
+    let now = view({ version: 2 });
+    const puts: SaveBody[] = [];
+    mockFetch({
+      [`/v1/budget/${DOC_ID}`]: (init?: RequestInit) => {
+        if (init?.method !== "PUT") return { budget: now };
+        puts.push(JSON.parse(String(init.body)) as SaveBody);
+        return problem(409, "다른 창에서 먼저 저장했습니다. 새로 불러온 뒤 다시 저장해 주십시오.");
+      },
+      "/v1/budget/config": { config: CONFIG },
+    });
+    const { qc } = renderEditor();
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("예산과목"), "내 고침");
+    now = view({ version: 3, account: "다른 창의 과목" });
+    await qc.invalidateQueries({ queryKey: ["budget", "doc", DOC_ID] });
+    expect(await screen.findByTestId("budget-newer")).toBeInTheDocument();
+    expect(screen.getByLabelText("예산과목")).toHaveValue("내 고침");
+    await user.click(screen.getByRole("button", { name: "저장" }));
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(puts[0]?.base_version).toBe(2); // 새로 읽은 3 이 아니다
+    expect(await screen.findByText(/다른 창에서 먼저 저장했습니다\. 새로/)).toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: /새로 불러오기/ }));
+    expect(screen.getByLabelText("예산과목")).toHaveValue("다른 창의 과목");
+    expect(screen.queryByTestId("budget-newer")).toBeNull();
+    expect(screen.queryByText(/다른 창에서 먼저 저장했습니다/)).toBeNull();
+  });
+
+  it("고친 것이 있는 채 [과제 폴더]·[제안서 열기]로 나가면 묻는다", async () => {
+    mockFetch({ [`/v1/budget/${DOC_ID}`]: { budget: view() }, "/v1/budget/config": { config: CONFIG } });
+    const { container } = renderWithProviders(
+      <Routes>
+        <Route path="/budget/:docId" element={<BudgetDoc />} />
+        <Route path="*" element={<p>다른 화면</p>} />
+      </Routes>,
+      { route: `/budget/${DOC_ID}`, path: "*" },
+    );
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("예산과목"), "고침");
+    await user.click(screen.getByRole("link", { name: "과제 폴더" }));
+    const dialog = await screen.findByRole("dialog", { name: "저장하지 않고 나갈까요?" });
+    await expectNoA11yViolations(container);
+    await user.click(within(dialog).getByRole("button", { name: "계속 고치기" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByLabelText("예산과목")).toHaveValue("고침");
+    await user.click(screen.getByRole("link", { name: "제안서 열기" }));
+    await user.click(await screen.findByRole("button", { name: "저장하지 않고 나가기" }));
+    expect(await screen.findByText("다른 화면")).toBeInTheDocument();
+  });
+
+  it("고친 것이 없으면 묻지 않고 나간다", async () => {
+    mockFetch({ [`/v1/budget/${DOC_ID}`]: { budget: view() }, "/v1/budget/config": { config: CONFIG } });
+    renderWithProviders(
+      <Routes>
+        <Route path="/budget/:docId" element={<BudgetDoc />} />
+        <Route path="*" element={<p>다른 화면</p>} />
+      </Routes>,
+      { route: `/budget/${DOC_ID}`, path: "*" },
+    );
+    await userEvent.setup().click(await screen.findByRole("link", { name: "과제 폴더" }));
+    expect(await screen.findByText("다른 화면")).toBeInTheDocument();
+  });
+
   it("공유로 열린 문서는 보기만 — 저장 단추가 없고 칸은 잠긴다", async () => {
     mockFetch({
       [`/v1/budget/${DOC_ID}`]: { budget: view({ shared: true, editable: false, project_id: null, run_id: null, body: null }) },
@@ -368,6 +528,13 @@ describe("과제 폴더 패널", () => {
     await userEvent.setup().click(screen.getByRole("button", { name: "산출내역 쓰기" }));
     await waitFor(() => expect(posts).toEqual([{ run_id: RUN_ID }]));
     expect(container.textContent).not.toContain(RUN_ID);
+  });
+
+  it("산출내역이 잠겨 있으면 잠김 안내 — [산출내역 쓰기]가 없다", async () => {
+    mockFetch({ [`/v1/budget/runs/${RUN_ID}`]: { budget: null, locked: { doc_id: DOC_ID, title: "연구개발비 산출내역(안)", lock_message: "이 문서는 지금 버전에서 열 수 없습니다." } } });
+    renderWithProviders(<ProjectPanel project={PROJECT} />);
+    expect(await screen.findByText("이 문서는 지금 버전에서 열 수 없습니다.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "산출내역 쓰기" })).toBeNull();
   });
 
   it("있으면 두 금액과 본문 금액 상태, [산출내역 열기]", async () => {
@@ -433,6 +600,68 @@ describe("⑥ 최종 마무리 패널", () => {
     expect(sent).toEqual([{ base_version: 2, attach: false }]);
     expect(screen.getByTestId("finalize-appendix")).toHaveTextContent("붙이지 않습니다");
     expect(calls.filter((c) => c.init?.method === "PUT")).toHaveLength(1);
+  });
+
+  it("산출내역이 잠겨 있으면 안내와 '별첨 없이 나갑니다'만 — 새로 쓰는 단추가 없다", async () => {
+    const why = "이 문서는 지금 버전에서 열 수 없습니다 — 관리자에게 알려 주십시오.";
+    mockFetch({ [`/v1/budget/runs/${RUN_ID}`]: { budget: null, locked: { doc_id: DOC_ID, title: "잠긴 산출내역", lock_message: why } } });
+    renderWithProviders(panel());
+    expect(await screen.findByText(why)).toBeInTheDocument();
+    expect(screen.getByText(/마무리하면 별첨 없이 나갑니다/)).toBeInTheDocument();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+  });
+
+  it("저장하는 동안 체크 칸이 잠기고 누른 값을 보이며, 끝나면 편집기 캐시를 버리고 렌더 전 점검을 다시 읽는다", async () => {
+    let finish: (v: unknown) => void = () => undefined;
+    let checks = 0;
+    let cached: () => unknown = () => undefined;
+    function Probe() {
+      const qc = useQueryClient();
+      useQuery({ queryKey: keys.renderCheck(RUN_ID), queryFn: () => ++checks });
+      cached = () => qc.getQueryData(["budget", "doc", DOC_ID]);
+      return (
+        <button type="button" onClick={() => {
+            qc.setQueryDefaults(["budget", "doc"], { gcTime: Infinity });
+            qc.setQueryData(["budget", "doc", DOC_ID], { budget: view() });
+          }}>
+          편집기에 다녀옴
+        </button>
+      );
+    }
+    mockFetch({
+      [`/v1/budget/runs/${RUN_ID}`]: { budget: brief() },
+      [`/v1/budget/${DOC_ID}/attach`]: () => new Promise((resolve) => (finish = resolve)),
+    });
+    renderWithProviders(
+      <>
+        <Probe />
+        {panel()}
+      </>,
+    );
+    const user = userEvent.setup();
+    const box = await screen.findByLabelText(/별첨으로 붙이기/);
+    await user.click(screen.getByRole("button", { name: "편집기에 다녀옴" }));
+    expect(cached()).toBeDefined();
+    await waitFor(() => expect(checks).toBe(1));
+    await user.click(box);
+    await waitFor(() => expect(box).toBeDisabled());
+    expect(box).not.toBeChecked();
+    finish({ budget: brief({ version: 3, attach: false, appendix: { will_attach: false, state: "off", message: "별첨으로 붙이지 않습니다." } }) });
+    await waitFor(() => expect(box).toBeEnabled());
+    expect(box).not.toBeChecked();
+    expect(cached()).toBeUndefined();
+    await waitFor(() => expect(checks).toBe(2));
+  });
+
+  it("본문 금액이 다르면 눈에 띄게, 같으면 보통 글로", async () => {
+    for (const [state, strong] of [["differs", true], ["matched", false]] as const) {
+      mockFetch({ [`/v1/budget/runs/${RUN_ID}`]: { budget: brief({ body: { ...brief().body, state } }) } });
+      const { unmount } = renderWithProviders(panel());
+      const text = await screen.findByTestId("finalize-body");
+      expect(text.classList.contains("text-destructive")).toBe(strong);
+      unmount();
+    }
   });
 
   it("바깥이 마무리 양식이어도 체크 칸의 Enter 와 단추가 양식을 내지 않는다", async () => {

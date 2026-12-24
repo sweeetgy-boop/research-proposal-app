@@ -24,6 +24,7 @@ from rra.domain.models.budget import (
     EstimateContent,
 )
 from rra.domain.models.plans import BudgetInput
+from rra.domain.models.request import Budget
 from rra.domain.rules import budget_estimate as rules
 from rra.domain.rules import plan_budget as pb
 from rra.domain.rules.project_docs import GuardRejected
@@ -382,7 +383,7 @@ def test_one_unknown_category_blanks_the_totals_that_depend_on_it():
     assert amount(r, "indirect") is None
     assert amount(r, "direct_subtotal") == 1_000 and amount(r, "labor_subtotal") == 30_000
     assert r.gross is None and r.net_total.amount is None
-    assert r.net_total.missing == ["과학문화활동비을(를) 넣거나 '해당 없음'을 고르십시오"]
+    assert r.net_total.missing == ["과학문화활동비를 넣거나 '해당 없음'을 고르십시오"]
 
 
 def test_net_total_is_given_even_when_internal_labor_is_blank():
@@ -577,6 +578,130 @@ def test_body_state_tells_matched_differs_unknown_manual_and_no_run():
     assert manual["state"] == "manual" and "3천원" in manual["message"]
     gone = rules.body_state(net, run_found=False)
     assert gone["state"] == "no_run" and gone["current"] is None
+
+
+def test_account_that_differs_only_in_spaces_is_the_same():
+    """①의 예산과목에 공백이 두 칸이어도 "다릅니다"로 남지 않는다."""
+    assert rules.same_account("연구  개발비 ", "연구 개발비")
+    assert not rules.same_account("연구개발비", "연구 개발비")
+    for basis, state in (("net", "matched"), ("none", "manual")):
+        content = content_of(EXAMPLE, body_basis=basis, account="연구 개발비")
+        got = rules.body_state(
+            content, run_found=True, run_amount=52_083, run_account="연구  개발비"
+        )
+        assert got["state"] == state, basis
+
+
+def test_unknown_amount_with_a_different_account_can_still_be_matched():
+    content = content_of({}, body_basis="net", account="새 과목")
+    got = rules.body_state(content, run_found=True, run_amount=3, run_account="옛 과목")
+    assert got["state"] == "differs" and "[저장]하면 맞춥니다" in got["message"]
+    assert "낼 수 없어" in got["message"]
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "message"),
+    [
+        ((None, ""), (5_000, ""), "본문 소요예산에 5,000천원을 넣었습니다."),
+        ((4_000, ""), (5_000, ""), "본문 소요예산을 4,000천원에서 5,000천원으로 바꿨습니다."),
+        ((0, ""), (5_000, ""), "본문 소요예산을 0천원에서 5,000천원으로 바꿨습니다."),
+        ((5_000, ""), (5_000, "새 과목"), "본문 예산과목을 넣었습니다."),
+        (
+            (4_000, "옛 과목"),
+            (5_000, "새 과목"),
+            "본문 소요예산을 4,000천원에서 5,000천원으로 바꿨습니다. 본문 예산과목을 바꿨습니다.",
+        ),
+        ((5_000, "연구  개발비"), (5_000, "연구 개발비"), ""),
+    ],
+)
+def test_sync_message_tells_what_was_changed(before, after, message):
+    def budget(pair):
+        return Budget(amount_thousand_krw=pair[0], account=pair[1])
+
+    assert rules.sync_message(budget(before), budget(after)) == message
+
+
+# ── 안내 문구의 세목 이름 ───────────────────────────────────
+def test_messages_use_the_names_from_the_settings():
+    """설정에서 세목 이름을 바꾸면 빈칸·문제·상한 안내도 그 이름을 쓴다(코드의 옛 이름이 없다)."""
+    raw = yaml.safe_load((ROOT / "config" / "budget.yaml").read_text(encoding="utf-8"))
+    new = {
+        "labor_internal": "안쪽 인력",
+        "labor_external": "바깥 인력비",
+        "direct_equipment": "장비 몫",
+        "direct_activity": "활동 몫",
+        "commissioned": "맡긴 연구",
+        "indirect": "알림 몫",
+    }
+    old = [c["name"] for c in raw["categories"]]
+    for c in raw["categories"]:
+        c["name"] = c["group"] = new[c["key"]]
+    settings = BudgetSettings.model_validate(raw)
+    labor = {"months": "12", "internal": [{"base": "1000", "rate": "10"}], "none": ["external"]}
+    texts: list[str] = []
+    for given in (
+        {},
+        {"external": [{"kind": "가"}], "equipment": [{"item": "나"}]},
+        {"activity": {"printing": {"basis": "다"}}, "commissioned": [{"task": "라"}]},
+        {"indirect": [{"item": "마", "amount": "1"}]},
+        {**labor, "indirect": [{"item": "마", "amount": "61"}]},  # 1,200 의 5% = 60
+    ):
+        result = run(given, settings)
+        view = rules.summary(result, settings)
+        texts.append(json.dumps(view, ensure_ascii=False))
+        texts.append(result.model_dump_json())
+        texts.append(rules.body_amount(result, "net").reason)
+    for bad in ({"internal": [{}] * 31}, {"activity": {"overseas_travel": {"amount": "1"}}}):
+        with pytest.raises(rules.EstimateRejected) as caught:
+            rules.clean_input(bad, settings)
+        texts.append(str(caught.value))
+    texts.append(rules.config_view(settings)["unpaid_note"])
+    text = "\n".join(texts)
+    for fixed in (NET_TITLE, GROSS_TITLE):  # 두 합계의 이름은 고정된 말이다
+        text = text.replace(fixed, "")
+    assert [name for name in old if name in text] == []
+    assert "안쪽 인력을 넣거나" in text and "바깥 인력비를 넣거나" in text
+    assert "장비 몫·활동 몫을 모두" in text and "알림 몫(61천원)이 인건비" in text
+    assert "안쪽 인력은 계상만" in text and "알림 몫 상한(인건비 소계의 5%)" in text
+    assert "안쪽 인력 줄이 너무 많습니다" in text and "활동 몫 구분이" in text
+    assert "을(를)" not in text and "은(는)" not in text
+
+
+def test_particle_follows_the_last_syllable():
+    assert pb.particle("위탁연구비", "을", "를") == "를"
+    assert pb.particle("인력", "을", "를") == "을"
+    assert pb.particle("인력(내부)", "은", "는") == "은"
+    assert pb.particle("R&D", "을", "를") == "을(를)"
+
+
+def test_plan_wording_is_unchanged_without_names():
+    """연구계획서는 이름을 주지 않는다 — 종전 문구 그대로."""
+    result = pb.compute(BudgetInput())
+    assert result.line("labor_internal").missing == ["내부인건비를 넣거나 '해당 없음'을 고르십시오"]
+    assert result.line("labor_external").missing == [
+        "외부인건비을(를) 넣거나 '해당 없음'을 고르십시오"
+    ]
+    with pytest.raises(ValueError, match="^연구활동비 구분이 올바르지 않습니다.$"):
+        pb.coerce_input({"activity": {"x": {}}})
+
+
+def test_a_bad_external_rate_is_told_and_leaves_the_row_blank():
+    rows = [{"base": "3000", "rate": "150"}, {"base": "3000", "rate": "절반"}]
+    r = run({"months": "12", "external": rows})
+    assert r.external_amounts == [None, None]
+    assert [(p.field, p.message) for p in r.problems] == [
+        ("external.0.rate", "참여율은 0 보다 크고 100 이하입니다."),
+        ("external.1.rate", "참여율은 숫자(%)로 넣습니다."),
+    ]
+    assert r.net_total.amount is None
+
+
+def test_single_year_is_always_cleared():
+    """연도별 열이 없다 — 무엇이 와도 비운다(저장한 내용에도)."""
+    for value in (True, False):
+        assert rules.clean_input({"single_year": value}, SETTINGS).single_year is None
+        built = rules.build_content(SETTINGS, None, {"budget": {"single_year": value}})
+        assert built["budget"]["single_year"] is None
 
 
 # ── 문서 내용 ───────────────────────────────────────────────

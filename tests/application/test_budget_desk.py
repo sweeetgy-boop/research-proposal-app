@@ -24,6 +24,7 @@ from rra.application.usecases.budget import (
     AppendixUnavailable,
     BudgetAppendixSource,
     BudgetDesk,
+    EstimateLocked,
     NotAnEstimate,
 )
 from rra.domain.models.budget import BudgetSettings
@@ -95,11 +96,20 @@ class FakeRuns:
 class FakeProjects:
     def __init__(self) -> None:
         self.docs: dict[str, WorkDoc] = {}
+        self.locked: list[Any] = []
+        self.run_ids = [RUN]
 
     def list_docs(self, user: str, *, project_id=None, kind=None) -> list[WorkDoc]:
         return [
             d for d in self.docs.values() if d.user == user and (kind is None or d.kind == kind)
         ]
+
+    def locked_docs(self, user: str) -> list[Any]:
+        return list(self.locked)
+
+    def project_of_run(self, user: str, run_id: str) -> Any:
+        links = [SimpleNamespace(source="run", doc_id=r) for r in self.run_ids]
+        return SimpleNamespace(id="p-aaaaaaaaaaaa", documents=links)
 
     def ensure_project_for_run(self, user: str, run_id: str) -> Any:
         return SimpleNamespace(id="p-aaaaaaaaaaaa", started_on=None, due_on=None)
@@ -230,6 +240,72 @@ async def test_unexpected_failure_keeps_the_estimate_and_says_try_again():
     assert "디스크" not in out.sync.message
 
 
+async def test_account_with_extra_spaces_is_left_alone():
+    runs = FakeRuns(req=request(account="연구  개발비", amount_thousand_krw=NET))
+    desk, doc = await desk_with(runs)
+    out = await save(desk, doc, account="연구 개발비")
+    assert out.sync.applied is True and runs.calls == []
+    assert (await desk.body_state(OWNER, out.doc))["state"] == "matched"
+
+
+async def test_replacing_an_amount_is_told_in_one_line():
+    runs = FakeRuns(req=request(amount_thousand_krw=4_000))
+    desk, doc = await desk_with(runs)
+    out = await save(desk, doc)
+    assert out.sync.message == "본문 소요예산을 4,000천원에서 1,000천원으로 바꿨습니다."
+    again = await save(desk, out.doc)
+    assert again.sync.changed is False and again.sync.message == ""
+
+
+# ── 잠긴 산출내역 ───────────────────────────────────────────
+OTHER = "20270101000000-00000002"
+
+
+def locked_doc(title: str, project_id: str | None = "p-aaaaaaaaaaaa", kind: str = KIND) -> Any:
+    doc = WorkDoc(id="d-999999999999", user=OWNER, kind=kind, title=title, project_id=project_id)
+    return SimpleNamespace(doc=doc, reason="unknown_need")
+
+
+class TwoRuns(FakeRuns):
+    """한 과제에 제안서가 둘 — 제목이 다르다."""
+
+    async def status(self, user: str, run_id: str) -> Any:
+        if run_id == OTHER:
+            return SimpleNamespace(status="drafted", draft_version=1, title="다른 제안서")
+        return await super().status(user, run_id)
+
+    def run_title(self, state: Any) -> str:
+        return getattr(state, "title", "지어낸 과제 제목")
+
+
+MINE = rules.title_for("지어낸 과제 제목")
+
+
+@pytest.mark.parametrize(
+    ("locked", "blocked"),
+    [
+        (locked_doc(MINE), True),
+        (locked_doc("제목을 고친 산출내역"), True),  # 어느 제안서의 것인지 모른다 — 막는 쪽
+        (locked_doc(rules.title_for("다른 제안서")), False),
+        (locked_doc(MINE, None), True),  # 과제에서 떨어진 문서
+        (locked_doc("남의 과제의 산출내역", "p-bbbbbbbbbbbb"), False),
+        (locked_doc(MINE, kind="report"), False),
+    ],
+)
+async def test_a_locked_estimate_stops_a_second_one(locked, blocked):
+    desk = BudgetDesk(projects=FakeProjects(), runs=TwoRuns(), settings=SETTINGS)
+    desk.projects.run_ids = [RUN, OTHER]
+    desk.projects.locked = [locked]
+    found = await desk.locked_for_run(OWNER, RUN)
+    assert (found is not None) is blocked
+    if not blocked:
+        assert (await desk.open_for_run(OWNER, RUN)).created is True
+        return
+    with pytest.raises(EstimateLocked, match="지금 버전에서 열 수 없습니다"):
+        await desk.open_for_run(OWNER, RUN)
+    assert desk.projects.docs == {}
+
+
 async def test_unknown_amount_keeps_the_typed_amount_and_explains():
     runs = FakeRuns(req=request(account="연구개발비", amount_thousand_krw=30_000))
     desk, doc = await desk_with(runs)
@@ -322,3 +398,25 @@ async def test_budget_for_plan_is_none_until_something_is_filled():
     given = desk.budget_for_plan(OWNER, RUN)
     assert given["equipment"][0]["amount"] == str(NET)  # 4 × 250 — 산식 금액이 금액 칸에
     assert given["none"] == BUDGET["none"]
+
+
+async def test_the_appendix_source_does_not_block_the_event_loop():
+    """원천이 파일을 읽는 동안에도 이벤트 루프는 돈다 — 막으면 RunManager 의 시간 상한이 듣지
+    않는다."""
+    import asyncio
+    import threading
+
+    desk, doc = await desk_with(FakeRuns())
+    await save(desk, doc)
+    go = threading.Event()
+    original = desk.projects.list_docs
+
+    def slow(*args: Any, **kwargs: Any) -> list[WorkDoc]:
+        assert go.wait(5), "이벤트 루프가 막혔다"
+        return original(*args, **kwargs)
+
+    desk.projects.list_docs = slow
+    task = asyncio.create_task(BudgetAppendixSource(desk).appendices(OWNER, RUN))
+    await asyncio.sleep(0)
+    go.set()  # 루프가 막혀 있으면 여기까지 오지 못한다
+    assert len(await task) == 1

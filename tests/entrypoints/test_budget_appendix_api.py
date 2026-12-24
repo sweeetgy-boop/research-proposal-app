@@ -255,6 +255,14 @@ async def test_attach_toggle_only_changes_the_flag(app):
         assert stale.status_code == 409
         for bad in ({"base_version": 3}, {"base_version": 3, "attach": True, "budget": {}}):
             assert (await c.put(url, headers=h, json=bad)).status_code == 422
+        pid = saved["project_id"]
+        body = {"kind": "report", "title": "보고서"}
+        r = await c.post(f"/v1/projects/{pid}/docs", headers=h, json=body)
+        other_kind = r.json()["doc"]["id"]
+        r = await c.put(
+            f"/v1/budget/{other_kind}/attach", headers=h, json={"base_version": 1, "attach": True}
+        )
+        assert r.status_code == 404  # 다른 종류의 문서
         hb = await staff(other, "E2E-0002")
         r = await other.put(url, headers=hb, json={"base_version": 3, "attach": True})
         assert r.status_code == 404
@@ -399,6 +407,19 @@ async def test_multi_year_estimate_is_moved_and_flagged(client):
         "제안서 산출내역(연구기간 24개월 기준)을 그대로 옮겼습니다 — 당해연도 기준으로 고쳐 "
         "주십시오." in plan["plan"]["notices"]
     )
+
+
+async def test_blank_period_is_filled_by_the_plan_and_said_so(client):
+    """산출내역에 연구기간이 없으면 연구계획서가 1차년도 달 수로 계산한다 — "그대로"가 아니다."""
+    h = await staff(client)
+    rid = await new_run(client, h)
+    await write_budget(client, h, rid, {**BUDGET, "months": ""})
+    plan = (await make_plan(client, h, rid, dates=("2027-07-01", "2028-06-30")))["content"]
+    assert plan["budget"]["months"] == "" and plan["budget_result"]["months"] == 6
+    assert plan["budget_result"]["internal_amounts"] == [9_000]  # 5,000 × 6 × 30%
+    notices = plan["plan"]["notices"]
+    assert any("비어 있어 과제의 1차년도 6개월로 계산했습니다" in n for n in notices)
+    assert not any("그대로 옮겼습니다" in n for n in notices)
 
 
 async def test_blank_cells_and_missing_estimates_stay_blank_in_the_plan(client):

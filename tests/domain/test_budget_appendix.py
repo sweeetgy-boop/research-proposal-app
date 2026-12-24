@@ -307,6 +307,31 @@ def test_too_long_cells_are_named_and_never_cut():
     assert rules.attach_state(out, attach=False)["state"] == "off"
 
 
+def test_the_row_number_is_the_one_on_the_screen():
+    """저장하기 전의 화면에는 빈 줄이 섞여 있다 — 번호는 빈 줄까지 센 화면의 번호다."""
+    lines = "\n".join(str(n) for n in range(11))
+    bad = {"note": lines}
+    for name, label in (
+        ("internal", "내부인건비"),
+        ("external", "외부인건비"),
+        ("equipment", "연구시설·장비·재료비"),
+        ("commissioned", "위탁연구비"),
+        ("indirect", "과학문화활동비"),
+    ):
+        out = outcome({name: [{"note": "첫 줄"}, {}, bad]})
+        assert f"'{label} 3번째 줄 비고' 칸을" in out.message, out.message
+
+
+def test_item_names_follow_the_config():
+    names = {"labor_external": "외부 인력", "indirect": "문화활동 지원"}
+    renamed = [{**c, "name": names.get(c["key"], c["name"])} for c in RAW["categories"]]
+    appendix = built(FULL, BudgetSettings.model_validate({**RAW, "categories": renamed}))
+    assert [r[1] for r in appendix.tables[0].grid[2:3]] == ["외부 인력"]
+    assert "⦁ 문화활동 지원" in headings(appendix)
+    text = notes(appendix)
+    assert text[3].startswith("※ 외부 인력은 ") and text[-1].startswith("※ 문화활동 지원은 ")
+
+
 def test_too_many_rows_are_told():
     settings = BudgetSettings.model_validate({**RAW, "max_rows": MAX_ROWS})
     rows = [{"item": f"품목 {n}", "amount": "1"} for n in range(MAX_ROWS)]
@@ -348,7 +373,9 @@ def test_the_editor_limits_fit_in_the_appendix_limits():
         ("12", date(2027, 1, 15), date(2027, 12, 31), True),  # 달 단위로 떨어지지 않는다
         ("12", None, None, False),
         ("13", None, None, True),  # 날짜가 없어도 한 해를 넘는다
-        ("", date(2027, 1, 1), date(2028, 12, 31), False),  # 개월 수를 모른다
+        ("", None, None, False),  # 개월 수를 모르고 날짜도 없다
+        ("", date(2027, 1, 15), date(2027, 12, 31), False),  # 1차년도의 달 수도 모른다
+        ("열두 달", date(2027, 1, 1), date(2027, 12, 31), False),  # 잘못 친 글
     ],
 )
 def test_carry_notice(months, start, due, check):
@@ -360,3 +387,9 @@ def test_carry_notice(months, start, due, check):
         )
     else:
         assert notice == budget_carry.CARRIED
+
+
+def test_carry_notice_says_when_the_plan_used_the_first_year():
+    notice = budget_carry.carry_notice(" ", date(2027, 7, 1), date(2028, 6, 30))
+    assert "산출내역에 연구기간이 비어 있어 과제의 1차년도 6개월로 계산했습니다" in notice
+    assert "그대로" not in notice

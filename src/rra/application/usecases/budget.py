@@ -16,6 +16,7 @@
   제안서를 잡고 있을 때(`RunBusy`)와 이전 양식의 제안서(조회 전용)에서만 넣지 못하고, 그때도
   산출내역 저장은 그대로 두고 까닭을 돌려준다.
 - **별첨**(ADR 0117): `BudgetAppendixSource` 가 산출내역을 별첨 표로 바꿔 RunManager 에 내놓는다.
+- **잠긴 산출내역**(ADR 0108)이 있는 제안서에는 새로 만들지 않는다(`EstimateLocked`).
 소유 확인은 부르는 쪽(REST `ctx.own_run`·`own_doc`) 몫이다.
 """
 
@@ -45,8 +46,18 @@ class NotAnEstimate(ValueError):
     """산출내역 문서가 아니다."""
 
 
+class EstimateLocked(ValueError):
+    """그 제안서의 산출내역이 잠겨 있다 — 새로 만들지 않는다. `doc` 은 겉만(내용·meta 없음)."""
+
+    def __init__(self, doc: WorkDoc, reason: str):
+        super().__init__(doc_lock.lock_message(reason))
+        self.doc, self.reason = doc, reason
+
+
 class RunSide(Protocol):
     """RunManager 가운데 이 유스케이스가 쓰는 것."""
+
+    store: Any  # RunStorePort — `claim`(다시 쓰기와 겹치지 않게)만 쓴다
 
     async def status(self, user: str, run_id: str) -> Any: ...
 
@@ -68,7 +79,8 @@ class Opened:
 @dataclass(frozen=True)
 class BodySync:
     """본문 금액 맞추기의 결과. applied = 제안서 요청이 지금 고른 값과 같다(바꿨거나 이미 같았다),
-    changed = 이번에 실제로 고쳐 썼다, code = 넣지 못한 까닭(없으면 빈 값)."""
+    changed = 이번에 실제로 고쳐 썼다, code = 넣지 못한 까닭(없으면 빈 값), message = 바꾼 내용
+    한 줄 또는 넣지 못한 까닭."""
 
     applied: bool
     changed: bool = False
@@ -133,12 +145,38 @@ class BudgetDesk:
         return True
 
     def find_for_run(self, owner: str, run_id: str) -> WorkDoc | None:
-        """그 제안서의 산출내역 문서 — 없으면 None. 잠긴 문서는 목록에 없다(없는 것으로 본다)."""
+        """그 제안서의 산출내역 문서 — 없으면 None. 잠긴 문서는 목록에 없다(`locked_for_run`)."""
         found = [
             d for d in self.projects.list_docs(owner, kind=KIND) if self.run_id_of(d) == run_id
         ]
         found.sort(key=lambda d: d.created_at)
         return found[0] if found else None
+
+    async def locked_for_run(self, owner: str, run_id: str) -> EstimateLocked | None:
+        """그 제안서의 산출내역이 잠겨 있는가. 잠긴 문서는 겉(종류·제목·과제)만 볼 수 있어 어느
+        제안서의 것인지는 과제로 안다 — 한 과제에 제안서가 여럿이면 제목이 **다른** 제안서의 것인
+        문서는 뺀다(가릴 수 없으면 잠긴 것으로 본다 — 산출내역이 둘이 되지 않게)."""
+        locked = [d for d in self.projects.locked_docs(owner) if d.doc.kind == KIND]
+        if not locked:
+            return None
+        project = self.projects.project_of_run(owner, run_id)
+        linked = [d.doc_id for d in project.documents if d.source == "run"] if project else []
+        titles: dict[str, str] = {}
+        for rid in {run_id, *linked}:
+            try:
+                state = await self.runs.status(owner, rid)
+            except (RunNotFound, ValueError):
+                continue
+            titles[rid] = rules.title_for(self.runs.run_title(state))
+        mine = titles.pop(run_id, None)
+        for found in locked:
+            title, home = found.doc.title, found.doc.project_id
+            here = project is not None and home == project.id
+            if (here or home is None) and title == mine:
+                return EstimateLocked(found.doc, found.reason)
+            if here and title not in titles.values():
+                return EstimateLocked(found.doc, found.reason)
+        return None
 
     def estimate_for_run(self, owner: str, run_id: str) -> Estimate | None:
         doc = self.find_for_run(owner, run_id)
@@ -179,7 +217,8 @@ class BudgetDesk:
     # ── 만들기 ────────────────────────────────────────────
     async def open_for_run(self, owner: str, run_id: str) -> Opened:
         """그 제안서의 산출내역을 연다 — 이미 있으면 그것, 없으면 제안서의 과제에 하나 만든다.
-        초안이 없어도 된다(예산은 초안과 무관). 없는 제안서는 RunNotFound."""
+        초안이 없어도 된다(예산은 초안과 무관). 없는 제안서는 RunNotFound, 산출내역이 잠겨 있으면
+        EstimateLocked(새로 만들지 않는다)."""
         async with self._opening:
             return await self._open(owner, run_id)
 
@@ -189,6 +228,9 @@ class BudgetDesk:
         found = self.find_for_run(owner, run_id)
         if found is not None:
             return Opened(found, False)
+        locked = await self.locked_for_run(owner, run_id)
+        if locked is not None:
+            raise locked
         project = self.projects.ensure_project_for_run(owner, run_id)
         budget = req.budget if req is not None else None
         months = pb.period_months(
@@ -280,14 +322,14 @@ class BudgetDesk:
         change: dict[str, Any] = {}
         if wanted.amount is not None:
             change["amount_thousand_krw"] = wanted.amount
-        if content.account:
-            change["account"] = content.account
         now = old.budget or Budget()
+        if content.account and not rules.same_account(content.account, now.account):
+            change["account"] = content.account
         if all(getattr(now, key) == value for key, value in change.items()):
             # 이미 같다(또는 넣을 것이 없다) — 제안서를 건드리지 않는다
             return BodySync(not unknown, message=unknown)
         try:
-            await self.runs.set_budget(owner, run_id, **change)
+            updated = await self.runs.set_budget(owner, run_id, **change)  # 제안서를 스스로 잡는다
         except RunBusy:
             return BodySync(False, code="busy", message=rules.block_message("busy"))
         except RunNotFound:
@@ -296,7 +338,8 @@ class BudgetDesk:
             logger.warning("budget.body_sync_failed run=%s error=%s", run_id, type(exc).__name__)
             return BodySync(False, code="failed", message=rules.block_message("failed"))
         note = rules.FINALIZED_NOTE if state.status == "finalized" else ""
-        return BodySync(not unknown, changed=True, message=unknown, note=note)
+        told = rules.sync_message(now, updated.budget or Budget())
+        return BodySync(not unknown, changed=True, message=f"{told} {unknown}".strip(), note=note)
 
 
 class AppendixUnavailable(ValueError):
@@ -312,6 +355,10 @@ class BudgetAppendixSource:
         self.desk = desk
 
     async def appendices(self, user: str, run_id: str) -> list[Appendix]:
+        # 파일 읽기와 표 만들기가 이벤트 루프를 막으면 RunManager 의 시간 상한이 듣지 않는다
+        return await asyncio.to_thread(self._build, user, run_id)
+
+    def _build(self, user: str, run_id: str) -> list[Appendix]:
         found = self.desk.estimate_for_run(user, run_id)
         if found is None or not found.content.attach:
             return []

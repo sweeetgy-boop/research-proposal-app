@@ -362,7 +362,7 @@ def _indirect_table(
 
 
 def _cap_note(name: str, result: EstimateResult) -> str:
-    text = f"※ {name}는 인건비의 {result.indirect_rate_percent}% 이하"
+    text = f"※ {name}{pb.particle(name, '은', '는')} 인건비의 {result.indirect_rate_percent}% 이하"
     if result.indirect_cap is not None:
         text += f" — 상한 {pb.fmt(result.indirect_cap)}천원"
     if result.indirect_over:
@@ -396,7 +396,10 @@ def _detail_blocks(
                 rows, amounts = inp.external, result.external_amounts
                 blocks.append(_labor_table(c.name, rows, amounts, none=none, cells=cells))
                 blocks.append(
-                    Note(text=f"※ {c.name}는 공동연구원·사무원 등 외부 인력의 인건비입니다.")
+                    Note(
+                        text=f"※ {c.name}{pb.particle(c.name, '은', '는')} 공동연구원·사무원 등 "
+                        "외부 인력의 인건비입니다."
+                    )
                 )
             elif c.key == "direct_equipment":
                 blocks.append(_equipment_table(c.name, inp, result, none=none, cells=cells))

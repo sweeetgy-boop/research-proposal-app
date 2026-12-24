@@ -118,6 +118,10 @@ export interface BudgetBrief {
   body: BodyState;
 }
 
+/** 그 제안서의 산출내역이 잠겨 있다(ADR 0108) — 제목과 안내만, 새로 만들 수 없다 */
+export interface LockedEstimate { doc_id: string; title: string; lock_message: string }
+export interface RunBudget { budget: BudgetBrief | null; locked?: LockedEstimate }
+
 export interface CategoryConfig {
   key: string;
   /** 입력 묶음 이름(internal·external·equipment·activity·commissioned·indirect) */
@@ -158,7 +162,7 @@ export const getConfig = () => request<{ config: BudgetConfig }>(`${V}/budget/co
 export const openForRun = (runId: string) =>
   request<{ budget: BudgetView; created: boolean }>(`${V}/budget`, { method: "POST", body: { run_id: runId } });
 export const getBudget = (docId: string) => request<{ budget: BudgetView }>(`${V}/budget/${enc(docId)}`);
-export const getRunBudget = (runId: string) => request<{ budget: BudgetBrief | null }>(`${V}/budget/runs/${enc(runId)}`);
+export const getRunBudget = (runId: string) => request<RunBudget>(`${V}/budget/runs/${enc(runId)}`);
 export const computeBudget = (docId: string, budget: BudgetInput, signal?: AbortSignal) =>
   request<{ result: EstimateResult; summary: Summary; appendix_problem: string }>(`${V}/budget/${enc(docId)}/compute`, {
     method: "POST",
@@ -206,7 +210,11 @@ export function useSaveBudget(docId: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (body: SaveBody) => saveBudget(docId, body),
-    onSuccess: (out) => {
+    // 다른 창에서 먼저 저장했다(409) — 지금 저장된 것을 읽어 온다(화면의 고침은 그대로 둔다)
+    onError: () => void qc.invalidateQueries({ queryKey: budgetKeys.doc(docId) }),
+    onSuccess: async (out) => {
+      // 저장보다 먼저 떠난 읽기가 늦게 와서 새 값을 옛 값으로 덮지 않게
+      await qc.cancelQueries({ queryKey: budgetKeys.doc(docId) });
       qc.setQueryData(budgetKeys.doc(docId), { budget: out.budget });
       if (out.budget.run_id) {
         void qc.invalidateQueries({ queryKey: budgetKeys.run(out.budget.run_id) });
