@@ -1,7 +1,7 @@
 """CI API 시험 나누기·세기(ADR 0121) — tools/ci_split.py 와 ci.yml 의 짜임.
 
 ci.yml 의 run 글은 읽어서 GitHub 와 같은 방식(bash -eo pipefail)으로 실제로 돌린다.
-가상 환경의 파이썬 자리에는 받은 인자를 적거나 정해진 글을 내는 가짜를 둔다(시험을 다시 돌리지 않는다).
+가상 환경의 파이썬 자리에는 받은 인자를 적거나 정해진 글을 내는 가짜를 둔다.
 """
 
 from __future__ import annotations
