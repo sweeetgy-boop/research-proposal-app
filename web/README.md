@@ -85,6 +85,7 @@ export const feature: FeatureManifest = {
 | `docKinds` | 과제 폴더의 문서 카드: 문서 종류 → 이름·여는 주소 |
 | `projectActions` | 과제 폴더의 동작 버튼: `to(project)`, `staffOnly`, `when(project)`, `order`(작은 수 먼저, 기본 100) |
 | `projectPanels` | 과제 폴더 안에 그리는 패널(기한·예상 성과·공유 …): `{id, lazy 또는 element, order, staffOnly, when(project)}`. 화면은 `{ project }`(`ProjectRef`)를 받는다 — default export |
+| `panels` | 다른 화면의 정해진 자리(`slot`)에 끼우는 패널: `precheck`(② 결과 아래)·`plan`(연구계획서)·`finalize`(⑥ [HWPX 내려받기] 위 — 마무리 양식 안이라 단추는 `type="button"` 만, 패널이 띄운 창 안에도 `<form>` 금지). `{slot, id, lazy, order}`, 받는 값은 `PanelSlotProps[slot]` |
 | `adminTabs` | 관리자 화면 탭: `{id, label, lazy, order}` |
 | `globalButtons` | 모든 화면에 떠 있는 버튼(컴포넌트) — 화면 틀이 그린다 |
 | `topBarItems` | 위쪽 막대 오른쪽에 놓는 것(컴포넌트) — 알림 종 등 |
