@@ -31,6 +31,7 @@ from rra.application.usecases.report_upload import NotAReport
 from rra.domain.rules import report_phase as phase_rules
 from rra.domain.rules import report_upload as rules
 from rra.domain.rules.project_docs import DocRejected, ProjectRejected
+from rra.entrypoints.api.cancellable import cancel_on_disconnect
 from rra.entrypoints.views_projects import doc_payload
 
 NOT_FOUND = "문서를 찾을 수 없습니다."
@@ -125,7 +126,10 @@ def register(app, ctx) -> None:
         chosen = _phase(phase, required=True)
         data = await _body(request)
         try:
-            doc, _read = await desk.create(owner, data, project_id, chosen)
+            # 브라우저가 올리기를 끊으면 차례 기다리기·읽기를 멈춘다 — 499 (ADR 0038·0113)
+            doc, _read = await cancel_on_disconnect(
+                request, desk.create(owner, data, project_id, chosen)
+            )
         except ProjectUnreadable:
             raise ctx.unreadable("project", project_id) from None
         except (
@@ -154,7 +158,10 @@ def register(app, ctx) -> None:
         chosen = _phase(phase, required=False)
         data = await _body(request)
         try:
-            saved, _read = await desk.replace(owner, doc, data, base_version, chosen)
+            # 끊으면 읽기를 멈춘다 — 값·읽은 결과·원본은 읽은 뒤 한 번에 바뀐다(반쯤 바뀌지 않는다)
+            saved, _read = await cancel_on_disconnect(
+                request, desk.replace(owner, doc, data, base_version, chosen)
+            )
         except NotAReport:
             raise HTTPException(404, NOT_FOUND) from None
         except (

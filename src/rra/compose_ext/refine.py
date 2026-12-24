@@ -3,7 +3,9 @@
 스위치 `config/refine.yaml enabled`. 만드는 것:
 - 올린 HWPX 읽기 — B1 공용 입구 `ReadProposalHwpx(SandboxProposalReader(spec, default_limits(n)))`
   를 **직접** 만든다(feasibility 스위치와 무관). 서식은 `rules.refine.lenient_spec` — 과제유형에
-  둘 이상 표시한 파일도 읽어 형식 문제로 보인다.
+  둘 이상 표시한 파일도 읽어 형식 문제로 보인다. 읽기 객체는 이 기능에 **하나** — 격리 자식 동시
+  실행 상한(`config/refine.yaml max_parallel`·`queue_wait_sec`, ADR 0113)이 그 객체에 걸린다
+  (타당성 검토서·보고서 올리기의 상한과는 따로다).
 - 글자 수 상한 — `rules.yaml max_chars`·`slots.yaml line_limits` → 항목 key
   (`rules.refine.char_limits`).
 - AI — `parts.ask("refine")`(llm.yaml 에 그 단계가 없으면 workspace 단계), 가짜 모드는
@@ -44,8 +46,14 @@ def build(parts):
         fake_llm = FakeRefineLLM()
     return RefineDesk(
         projects=parts.projects,
+        # 읽기 객체는 이 기능에 **하나** — 격리 자식 동시 실행 상한이 여기에 걸린다(ADR 0113)
         read_hwpx=ReadProposalHwpx(
-            SandboxProposalReader(rules.lenient_spec(spec), default_limits(cfg.max_upload_bytes)),
+            SandboxProposalReader(
+                rules.lenient_spec(spec),
+                default_limits(cfg.max_upload_bytes),
+                max_parallel=cfg.max_parallel,
+                queue_wait_sec=cfg.queue_wait_sec,
+            ),
             max_bytes=cfg.max_upload_bytes,
         ),
         spec=spec,
