@@ -6,7 +6,9 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field
+from typing import Annotated
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from rra.domain.models.outcomes import SameContentRule
 
@@ -25,7 +27,7 @@ TARGET_FIELDS: dict[str, tuple[str, int]] = {
 
 
 class _Model(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
 
 class SuggestTarget(_Model):
@@ -40,6 +42,10 @@ class SuggestSettings(_Model):
     max_item_chars: int = Field(default=3000, ge=200, le=20000)  # AI 에 보내는 항목 하나의 글자
     max_tokens: int = Field(default=4000, ge=500, le=32000)
     same_content: SameContentRule = Field(default_factory=SameContentRule)
+    # 제안서에 없어도 되는 흔한 기술 약어(회사·제품 이름은 넣지 않는다, 숫자는 적을 수 없다)
+    terms: list[Annotated[str, StringConstraints(pattern=r"^[A-Za-z]{2,10}$")]] = Field(
+        default_factory=list, max_length=100
+    )
     targets: list[SuggestTarget] = Field(default_factory=list, max_length=len(TARGET_FIELDS))
 
 

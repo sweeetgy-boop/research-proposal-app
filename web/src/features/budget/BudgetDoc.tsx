@@ -6,6 +6,7 @@
  *  저장하는 동안 친 글은 응답이 와도 지우지 않고 "저장하지 않은 고침"으로 남긴다.
  *  계산·문구는 서버가 만든다. 모르는 값은 빈칸 그대로다(0 으로 바꾸지 않는다). 금액 단위는 천원. */
 import * as React from "react";
+import { isApiError } from "@/api/client";
 import { Link, useNavigate, useParams } from "react-router";
 import { ArrowLeft, Plus, Save, Trash2 } from "lucide-react";
 import { useCrumbTitle } from "@/app/crumbTitle";
@@ -324,12 +325,16 @@ function Editor({ view, config, onDirty }: { view: BudgetView; config: BudgetCon
   const [computeError, setComputeError] = React.useState<unknown>(null);
   const [sync, setSync] = React.useState<BodySync | null>(null);
   const [saving, setSaving] = React.useState(false);
+  const [retry, setRetry] = React.useState(false); // 저장이 버전 번호 때문에만 멈췄다 — 다시 누르면 된다
   const edits = React.useRef(0); // 고친 횟수 — 저장하는 동안 친 것이 있는지 본다
   const save = useSaveBudget(view.doc_id);
   const readOnly = !view.editable;
   const stale = typed !== computed;
   const dirty = isDirty(base, { input, body_basis: basis, account, attach });
-  const newer = view.version > base.version; // 다른 창에서 저장한 새 버전이 왔다
+  const ahead = view.version > base.version;
+  // 버전만 오르고 입력은 같다(유사과제 연구비 찾기, ADR 0118) — 덮을 고침이 없으니 들고 있는 버전만 올린다
+  const sameInput = ahead && !isDirty(base, view);
+  const newer = ahead && !sameInput; // 다른 창에서 저장한 새 버전이 왔다
 
   React.useEffect(() => onDirty(dirty), [dirty, onDirty]);
 
@@ -350,8 +355,16 @@ function Editor({ view, config, onDirty }: { view: BudgetView; config: BudgetCon
   // 고친 것이 없을 때 새 버전이 오면(다시 들어온 화면의 옛 캐시 → 새로 읽은 값) 화면 값을 다시 만든다.
   // 고친 것이 있으면 그대로 두고 아래에서 알린다 — 저장은 옛 버전 번호로 나가 409 가 된다.
   React.useEffect(() => {
-    if (newer && !dirty && !saving) adopt(view);
-  }, [newer, dirty, saving, view]);
+    if (saving) return;
+    if (sameInput) {
+      setBase(view);
+      if (isApiError(save.error) && save.error.status === 409) {
+        save.reset(); // 견줄 고침이 없는 충돌이다 — "새로 불러오십시오" 대신 다시 저장하면 된다
+        setRetry(true);
+      }
+    }
+    else if (newer && !dirty) adopt(view);
+  }, [sameInput, newer, dirty, saving, view]);
 
   const change = (next: BudgetInput) => {
     edits.current += 1;
@@ -394,6 +407,7 @@ function Editor({ view, config, onDirty }: { view: BudgetView; config: BudgetCon
     e.preventDefault();
     if (saving) return;
     setSync(null);
+    setRetry(false);
     setSaving(true);
     const sent = edits.current;
     const out = await save.mutateAsync({ base_version: base.version, budget: input, body_basis: basis, account, attach }).catch(() => null);
@@ -560,6 +574,11 @@ function Editor({ view, config, onDirty }: { view: BudgetView; config: BudgetCon
       </fieldset>
 
       <ProblemBanner error={save.error} />
+      {retry && !newer && (
+        <p role="status" className="rounded-lg border p-3 text-sm" data-testid="budget-retry">
+          아직 저장되지 않았습니다. 그 사이 문서가 다시 저장되었지만 산출내역 입력은 그대로입니다 — 다시 저장해 주십시오.
+        </p>
+      )}
       {newer && dirty && !saving && (
         <div role="alert" className="space-y-2 rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm" data-testid="budget-newer">
           <p>다른 창에서 이 산출내역을 먼저 저장했습니다. 지금 화면의 고침은 저장할 수 없습니다 — 필요한 값을 적어 둔 뒤 새로 불러와 주십시오.</p>

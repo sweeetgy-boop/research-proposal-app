@@ -10,10 +10,11 @@
                                     다시 계산하고, 고른 금액·예산과목을 제안서 본문 칸에 맞춘다
 - PUT  /v1/budget/{doc_id}/attach   `{base_version, attach}` 별첨으로 붙일지만 바꾼다(마무리 화면)
 - POST /v1/budget/{doc_id}/compute  `{budget}` 계산만 (저장하지 않는다 — 치는 동안 보이는 값)
-- POST /v1/budget/{doc_id}/ai/suggest  AI 품목·산출근거 제안 (`_budget_suggest.py`)
+- POST /v1/budget/{doc_id}/ai/reference  유사과제 연구비 참고 (`_budget_reference`, ADR 0118)
+- POST /v1/budget/{doc_id}/ai/suggest    AI 품목·산출근거 제안 (`_budget_suggest`, ADR 0119)
 
-`ai/suggest` 말고는 AI·검색을 부르지 않는다. 로그인한 누구나(공용 계정 포함) **자기 제안서·자기
-문서만** — 남의 것·다른 종류·없는 것은 같은 404, 잠긴 문서는 409(틀), 스위치 off 면 404.
+`ai` 구간이 있는 둘(reference·suggest)만 AI·검색을 부른다. 로그인한 누구나(공용 계정 포함) **자기
+제안서·자기 문서만** — 남의 것·다른 종류·없는 것은 같은 404, 잠긴 문서는 409(틀), 스위치 off 면 404.
 공용 경로(`POST /v1/projects/{id}/docs`·`PUT /v1/docs/{id}`)에는 저장 규칙을 건다 — 만들기는 거절,
 고치기는 같은 계산·성명 비우기·설정 밖 비목 거절(결과 칸은 늘 서버가 다시 계산). 본문 금액은 이
 모듈의 PUT 만 제안서에 써 넣는다. 로직은 두지 않는다 — 서비스 호출과 응답 모양만.
@@ -32,12 +33,14 @@ from rra.application.services.project_manager import DocConflict, DocRejected
 from rra.application.usecases.budget import KIND, BudgetDesk, EstimateLocked
 from rra.domain.models.budget import APPENDIX_NAME, CAP, SHOWN_NAME
 from rra.domain.rules import budget_estimate as rules
+from rra.domain.rules import budget_reference as reference_rules
 from rra.domain.rules.project_docs import ProjectRejected
 from rra.entrypoints.api.context import (
     DOC_NOT_FOUND,
     PROJECT_NOT_FOUND,
     DocLockedProblem,
 )
+from rra.entrypoints.api.ext import _budget_reference
 from rra.entrypoints.api.ext._budget_suggest import register_suggest
 from rra.entrypoints.views_projects import locked_doc_payload
 
@@ -95,6 +98,10 @@ def budget_view(
         "attach": content.attach,
         "appendix_problem": desk.appendix_problem(content.budget.model_dump(mode="json")),
         "body": body,
+        # 다른 과제의 제목·연구비라 공유받은 사람에게는 주지 않는다 (ADR 0118)
+        "reference": None
+        if shared
+        else reference_rules.view(reference_rules.read_reference(doc.meta)),
     }
     return ctx.clean_data(view)
 
@@ -131,6 +138,10 @@ def register(app, ctx) -> None:
         if doc.kind != KIND:
             raise HTTPException(404, DOC_NOT_FOUND)
         return owner, doc
+
+    _budget_reference.register(  # 유사과제 연구비 참고 (ADR 0118)
+        app, ctx, desk.reference, _own, lambda doc, state: budget_view(ctx, desk, doc, state)
+    )
 
     async def _run(request: Request, run_id: str) -> tuple[str, str]:
         try:

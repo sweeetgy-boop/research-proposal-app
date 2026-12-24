@@ -67,6 +67,7 @@ ENGINE_CATEGORIES: tuple[tuple[str, str, str], ...] = (
 ENGINE_KEYS: tuple[str, ...] = tuple(k for k, _, _ in ENGINE_CATEGORIES)
 INPUT_OF: dict[str, str] = {k: name for k, name, _ in ENGINE_CATEGORIES}
 FORMULA_OF: dict[str, str] = {k: formula for k, _, formula in ENGINE_CATEGORIES}
+LABOR_KEYS = frozenset({"labor_internal", "labor_external"})
 UNPAID_KEY = "labor_internal"  # 내부인건비 — 미지급(수행기준 별표 5), 실제 소요예산에서 뺀다
 
 
@@ -110,6 +111,19 @@ class ActivityName(_Model):
     name: str = Field(min_length=1, max_length=40)
 
 
+class ReferenceSettings(_Model):
+    """유사과제 연구비 참고(ADR 0118) — 통계에 쓰는 연구비의 하한·상한(원)."""
+
+    min_krw: int = Field(default=1_000_000, ge=1)
+    max_krw: int = Field(default=100_000_000_000, ge=1)
+
+    @model_validator(mode="after")
+    def _ordered(self) -> ReferenceSettings:
+        if self.min_krw > self.max_krw:
+            raise ValueError("config/budget.yaml reference: 하한(min_krw)이 상한보다 큽니다.")
+        return self
+
+
 RATE_MARK = "{rate}"  # 설정의 설명 글에서 상한율이 들어갈 자리
 _PERCENT = re.compile(r"(\d+(?:\.\d+)?)\s*[%％]")
 
@@ -129,6 +143,7 @@ class BudgetSettings(_Model):
     max_amount_thousand: int = Field(default=ENGINE_MAX_AMOUNT, ge=1, le=ENGINE_MAX_AMOUNT)
     suggest: SuggestSettings | None = None  # AI 품목·산출근거 제안 (ADR 0119)
     help: BudgetHelp | None = None  # 산출근거 작성 도움말 (ADR 0119)
+    reference: ReferenceSettings = Field(default_factory=ReferenceSettings)
 
     @model_validator(mode="after")
     def _matches_engine(self) -> BudgetSettings:
@@ -174,17 +189,17 @@ class BudgetSettings(_Model):
 
     @model_validator(mode="after")
     def _extras_inside_categories(self) -> BudgetSettings:
-        """도움말·AI 제안의 자리는 별표 5 의 세목·연구활동비 구분뿐이다 (ADR 0119)."""
+        """도움말·AI 제안의 자리는 별표 5 의 세목·연구활동비 구분뿐이고 인건비는 없다 (ADR 0119)."""
         tips = [t.key for t in self.help.tips] if self.help is not None else []
         targets = [t.key for t in self.suggest.targets] if self.suggest is not None else []
         for name, keys, allowed in (
-            ("help.tips", tips, {*ENGINE_KEYS, *ACTIVITY_KEYS}),
+            ("help.tips", tips, {*ENGINE_KEYS, *ACTIVITY_KEYS} - LABOR_KEYS),
             ("suggest.targets", targets, set(TARGET_FIELDS)),
         ):
             wrong = [k for k in keys if k not in allowed]
             if wrong or len(set(keys)) != len(keys):
                 raise ValueError(
-                    f"config/budget.yaml {name}: 별표 5 의 세목에 없거나 두 번 나온 key 입니다 "
+                    f"config/budget.yaml {name}: 쓸 수 없거나 두 번 나온 key 입니다 "
                     f"{wrong or keys} — 쓸 수 있는 key 는 {sorted(allowed)} 입니다."
                 )
         return self

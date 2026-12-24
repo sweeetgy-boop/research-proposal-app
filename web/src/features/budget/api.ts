@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { request } from "@/api/client";
 import { keys } from "@/api/hooks";
 import { projectKeys } from "@/features/projects/api";
+import type { ReferenceView } from "./reference";
 import type { BudgetHelp } from "./suggestApi";
 
 const V = "/v1";
@@ -97,6 +98,8 @@ export interface BudgetView {
   /** 별첨 표로 만들 수 없는 까닭 — 만들 수 있으면(또는 아직 비었으면) 빈 값 */
   appendix_problem: string;
   body: BodyState | null;
+  /** 유사과제 연구비 참고 — 찾은 적이 없으면 null (ADR 0118, `reference.ts`) */
+  reference?: ReferenceView | null;
 }
 
 /** 지금 마무리하면 별첨이 붙는가 (ADR 0117) */

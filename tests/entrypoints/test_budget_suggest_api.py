@@ -5,10 +5,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from unittest import mock
 
 import pytest
 
+from rra.application.ports.run_store import RunNotFound
 from rra.application.usecases.argon_first import ArgonFirst
 from rra.domain.rules import budget_suggest as rules
 from rra.domain.rules import guest_cap
@@ -172,6 +174,45 @@ async def test_proposal_without_a_draft_is_409(app, client):
     runs.store.save_state(state)
     r = await suggest(client, h, doc["doc_id"])
     assert r.status_code == 409 and "초안이 아직 없습니다" in r.json()["detail"]
+
+
+async def test_missing_proposal_is_409_and_other_kinds_are_404(app, client):
+    h = await staff(client)
+    doc = await open_budget(client, h, await new_run(client, h))
+    gone = mock.AsyncMock(side_effect=RunNotFound("r"))
+    suggester = app.state.api_context.services["budget"].suggester
+    with mock.patch.object(suggester, "proposal_values", gone):
+        r = await suggest(client, h, doc["doc_id"])
+    assert r.status_code == 409 and "제안서를 찾을 수 없어" in r.json()["detail"]
+    ctx = app.state.api_context
+    other = ctx.projects.create_doc(
+        ctx.runs.find_owner(doc["run_id"]),
+        kind="slides",
+        title="지어낸 자료",
+        project_id=doc["project_id"],
+        content={},
+    )
+    assert (await suggest(client, h, other.id)).status_code == 404
+
+
+async def test_item_text_is_cut_to_the_configured_length(app, client):
+    h = await staff(client)
+    doc = await open_budget(client, h, await new_run(client, h))
+    suggester = app.state.api_context.services["budget"].suggester
+    suggester.config = suggester.config.model_copy(update={"max_item_chars": 7})
+    llm = use(app, SpyLLM())
+    await suggest(client, h, doc["doc_id"])
+    texts = re.findall(r'<item key="[^"]*" name="[^"]*">(.*?)</item>', llm.prompts[0], re.S)
+    assert texts and all(0 < len(t) <= 7 for t in texts)
+
+
+async def test_lone_surrogate_does_not_break_the_answer(app, client):
+    h = await staff(client)
+    doc = await open_budget(client, h, await new_run(client, h))
+    raw = '{"items": [{"category": "printing", "name": "", "basis": "안내서 \\ud800 인쇄", '
+    use(app, SpyLLM(raw + '"evidence_keys": ["method"]}]}'))
+    r = await suggest(client, h, doc["doc_id"])
+    assert r.status_code == 200 and r.json()["dropped"] == {"bad_shape": 1}
 
 
 async def test_without_the_settings_there_is_no_route(tmp_path):

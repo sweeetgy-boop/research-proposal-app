@@ -40,6 +40,7 @@ ROUTES = {
     ("PUT", "/v1/budget/{doc_id}/attach"),
     ("POST", "/v1/budget/{doc_id}/compute"),
     ("POST", "/v1/budget/{doc_id}/ai/suggest"),  # ADR 0119
+    ("POST", "/v1/budget/{doc_id}/ai/reference"),  # ADR 0118 — test_budget_reference_api.py
 }
 ALL_NONE = ["internal", "external", "equipment", "activity", "commissioned", "indirect"]
 # 손 계산: 내부 5,000×12×30% = 18,000 / 외부 3,000×12×50% = 18,000 / 장비 3×1,250 = 3,750 /

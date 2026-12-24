@@ -86,6 +86,11 @@ def test_changing_only_the_config_changes_everything_shown():
     }
 
 
+def test_effective_on_the_checked_day_is_allowed():
+    shown = view(source(effective_on="2026-12-24", checked_on="2026-12-24"))
+    assert shown["sources"][0]["effective_label"].startswith("시행")
+
+
 @pytest.mark.parametrize("blank", ["", None])
 def test_unknown_effective_date_is_said_not_guessed(blank):
     shown = view(source(effective_on=blank))["sources"][0]
@@ -103,6 +108,12 @@ def test_unquoted_yaml_date_is_the_same_date():
         (source(effective_on="2026-13-01"), "YYYY-MM-DD"),
         (source(checked_on="20261224"), "YYYY-MM-DD"),
         (source(url="javascript:alert(1)"), "http"),
+        (source(effective_on="2027-01-01", checked_on="2026-12-24"), "보다 뒤"),
+        (source(effective_on="2026-05-06", checked_on=""), "확인한 날"),
+        (lambda h: h["tips"][0].update(key="labor_internal"), "help.tips"),
+        (lambda h: h["tips"][0].update(key="labor_external"), "help.tips"),
+        (lambda h: h["tips"][0].update(lines=[{"text": "   "}]), "text"),
+        (source(title=" \t"), "title"),
         (lambda h: h["tips"][0].update(key="overseas_travel"), "help.tips"),
         (lambda h: h["tips"].append(h["tips"][0]), "help.tips"),
         (lambda h: h["tips"][0].update(lines=[]), "lines"),

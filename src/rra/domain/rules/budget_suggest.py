@@ -3,32 +3,28 @@
 소유자 요구 6: "AI는 필요한 품목과 산출근거 문구만 제안하고 금액·단가·수량은 만들지 말 것."
 
 `check_items` — AI 의 제안마다(앞에서 걸린 이유 하나로 버린다. 자르거나 고쳐 쓰지 않는다):
-1. `bad_shape` 모양이 틀림(품명·문구가 글이 아니거나 비었음).
+1. `bad_shape` 모양이 틀림(글이 아님·비었음·짝 없는 서로게이트).
 2. `category` 제안하는 자리(`open_targets`) 밖 — 인건비·설정에 없는 세목·'해당 없음'을 고른 비목.
-3. `numbers` 품명이나 문구에 숫자가 있음(`number_kind`). **제안서에 있는 수치여도 버린다.**
-4. `long` 길이 상한을 넘음.
-5. `evidence` 근거 항목 key 가 보낸 제안서 항목에 없음.
-6. `invented` 근거 항목 글에 없는 이름·출처·실적 표현(`invented_claims.invented`).
-7. `duplicate` 이미 적은 줄·앞선 제안과 같은 내용.
-8. `over_limit` 자리마다 상한을 넘음.
+3. `long` 길이 상한을 넘음.
+4. `numbers` 품명이나 문구에 숫자가 있음. **제안서에 있는 수치여도 버린다.**
+5. `mixed` 다른 비목이 문구로 섞임(인건비·회식·개인용 컴퓨터, 국내여비 자리의 해외 출장).
+6. `authority` 고시·규정에 따른다고 내세움(AI 는 그 기준을 읽지 않았다).
+7. `inner` 항목 key·내부 번호가 글에 섞임.
+8. `evidence` 근거 항목 key 가 보낸 제안서 항목에 없음.
+9. `invented` 근거 항목 글에 없는 이름·출처·실적 표현(`invented_claims.invented`, 흔한 기술 약어는
+   설정 `suggest.terms` 로 허용).
+10. `duplicate` 이미 적은 줄·앞선 제안과 같은 내용. 11. `over_limit` 자리마다 상한을 넘음.
 금액·단가·수량처럼 약속하지 않은 칸은 읽지 않는다(결과 모델에 자리가 없다) — 온 건수만 센다.
 
-`number_kind(text)` 가 막는 것:
-- `digit`: 값이 있는 글자 전부(아라비아·전각·원문자·분수·로마 숫자 글자·한자 수), 라틴 글자로 쓴
-  로마 숫자(둘 이상 이어진 I·V·X).
-- `korean`: `invented_claims` 의 한글 수사·어림 수·"절반"(`korean_numbers`)에 더해, 막연한 수
-  ("몇 회"), 홀로 쓴 수("둘"·"하나의"), 관형사 꼴("두 지점"), 큰 고유어 수, 차례("첫째"·"이차"),
-  단위 폭을 넓힌 고유어·한자어 수사, 영어 수 낱말.
-- `money`: "만원"·"천 원"·"억"·통화 기호·백분율.
-과하게 버리는 쪽이다("삼차원 스캐너"·"세대"도 버린다). 못 막는 것은 ADR 0119 에 적었다.
+수·금액을 알아보는 규칙은 `budget_numbers.number_kind` — 과하게 버리는 쪽이다. 못 막는 것은
+ADR 0119.
 """
 
 from __future__ import annotations
 
-import html
 import re
 import unicodedata
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -43,101 +39,35 @@ from rra.domain.models.budget_suggest import (
 from rra.domain.models.outcomes import BasisItem
 from rra.domain.models.plans import BudgetInput
 from rra.domain.rules.budget_help import place_names
-from rra.domain.rules.invented_claims import invented, korean_numbers
+from rra.domain.rules.budget_numbers import number_kind, plain_text, without_idioms
+from rra.domain.rules.doc_refs import has_internal_id
+from rra.domain.rules.invented_claims import invented
 from rra.domain.rules.outcomes import clean_text, same_content
 
-# ── 숫자 막기 ─────────────────────────────────────────────
-# 단위 뒤 — 조사·"씩·가량" 이 이어지거나 낱말이 끝나야 단위로 본다("세 장비"·"열 분포"는 아니다)
-_END = (
-    r"(?=(?:은|는|이|가|을|를|의|에|도|와|과|로|으로|만|씩|가량|정도|이나|마다|쯤|이상|이하|이내|미만"
-    r"|까지|부터|당|여|짜리|간)|[^가-힣]|$)"
-)
-_START = r"(?<![가-힣])"
-_DIGIT_NAME = "일이삼사오육칠팔구"
-_BIG = "십백천만억조"
-# 붙여 써도 다른 낱말과 헷갈리지 않는 단위
-_CLEAR_UNIT = (
-    r"(?:벌|쌍|세트|군데|차례|사람|달|종류|시간|단계|묶음|상자|박스|구간|지점|노선|편성|주일|학기|번째"
-    r"|개월|개년|개소)"
-)
-# 띄어 썼을 때만 단위로 보는 것까지("세부"·"열차"·"일부" 같은 낱말이 있다)
-_ANY_UNIT = (
-    rf"(?:{_CLEAR_UNIT[3:-1]}|회차|회|건|개|명|대|곳|번|배|종|주|분기|부|권|장|매|편|통|분|차|식|량|년|해|일"
-    r"|조|팀|역|줄|칸|병|포|기|미터|킬로미터|킬로그램|킬로|리터|그램|톤|인|원)"
-)
-_KOREAN = re.compile(
-    "|".join(
-        (
-            # 막연한 수·어림 수
-            rf"{_START}몇",
-            rf"{_START}수(?:십|백|천|만|억|년|개월|차례)",
-            rf"{_START}수회{_END}",
-            rf"{_START}(?:서너|너댓|네댓|대여섯|예닐곱|일고여덟|여남은|두세|두서너|한두|두어|두엇|서넛)",
-            # 큰 고유어 수·열 몇
-            rf"{_START}(?:다섯|여섯|일곱|여덟|아홉|스물|스무|서른|마흔|쉰|예순|일흔|여든|아흔)",
-            rf"{_START}열(?:하나|한|둘|두|셋|세|넷|네|다섯|여섯|일곱|여덟|아홉)",
-            # 홀로 쓴 수·차례
-            rf"{_START}(?:하나|둘|셋|넷){_END}",
-            rf"{_START}(?:첫째|둘째|셋째|넷째|첫\s*번째)",
-            rf"{_START}[일이삼사]차(?:년도|례|시)?(?=(?:의|로|에|는|를|와|년)|[^가-힣]|$)",
-            rf"{_START}[일이삼사]차원",
-            # 관형사 꼴 — 뒤에 어떤 낱말이 와도("두 지점"·"세 현장")
-            rf"{_START}(?:두|세|네)\s+[가-힣A-Za-z]",
-            rf"{_START}(?:한|열)\s+{_ANY_UNIT}{_END}",
-            rf"{_START}(?:한|두|세|네|열)\s*{_CLEAR_UNIT}{_END}",
-            rf"{_START}(?:석|넉)\s*(?:달|대|장|점|줄){_END}",
-            # 한자어 수 — "조" 는 "구조"·"조 편성" 과 헷갈려 금액 쪽에서만 본다
-            rf"{_START}[{_DIGIT_NAME}]\s+{_ANY_UNIT}{_END}",
-            rf"{_START}[{_DIGIT_NAME}]\s*{_CLEAR_UNIT}{_END}",
-            rf"{_START}[일이삼오육칠팔]회{_END}",
-            rf"{_START}[일이삼사오육칠팔]년{_END}",
-            rf"{_START}일식{_END}",
-            rf"{_START}[{_DIGIT_NAME}][십백천만억][{_DIGIT_NAME}{_BIG}]*\s*(?:여\s*)?(?:{_ANY_UNIT})?{_END}",
-            rf"{_START}[십백천만억][{_BIG}]*\s+{_ANY_UNIT}{_END}",
-            # 배수
-            rf"{_START}(?:갑절|곱절|과반|반수|반값|반액|반년|반나절)",
-        )
-    )
-)
-_MONEY = re.compile(
-    "|".join(
-        (
-            r"[₩￦$€£¥%‰]",
-            rf"[십백천만억]\s*원{_END}",
-            rf"{_START}[수몇{_DIGIT_NAME}{_BIG}]*조\s*원{_END}",
-            rf"{_START}[수몇{_DIGIT_NAME}십백천]*억(?=\s*(?:원|대|여|단위|규모)|[^가-힣]|$)",
-            rf"퍼센트|{_START}(?:달러|유로|엔화|위안화)",
-        )
-    )
-)
-_ENGLISH = re.compile(
-    r"(?<![A-Za-z])(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|[a-z]+teen"
-    r"|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundreds?|thousands?|millions?"
-    r"|billions?|dozens?|half|twice|thrice|double|triple|won|krw|usd)(?![A-Za-z])",
+# ── 다른 비목·기준·내부 표기 ───────────────────────────────
+# 인건비 성격의 말과 별표 5 가 빼는 것(과제와 무관한 개인용 컴퓨터)·회식 — 어느 자리에도 두지 않는다
+_OTHER_COST = re.compile(
+    r"인건비|급여|수당|월급|임금|연봉|채용|고용|참여율|회식|(?:개인용|사무용)\s*(?:컴퓨터|PC|노트북)"
+    r"|퍼스널\s*컴퓨터",
     re.IGNORECASE,
 )
-_ROMAN = re.compile(r"(?<![A-Za-z])[IVX]{2,}(?![A-Za-z])")
+_ABROAD = re.compile(r"해외|국외|외국")  # 국내여비 자리에서만 본다
+# 기준을 근거로 내세우는 문구 — AI 는 고시·규정을 읽지 않았다
+_AUTHORITY = re.compile(
+    r"고시|훈령|예규|시행세칙|시행규칙|시행령|별표"
+    r"|(?:규정|지침|세칙|규칙|조례|(?<![가-힣])법|법령|법률|법규"
+    r"|(?:수행|여비|사용|계상|지급|산정|정산|공사|사내|정부|국가)\s*(?:여비\s*)?기준)"
+    r"\s*(?:에|을|를|의|상)?\s*(?:따라|따른|따르|의거|의하|의해|근거|준하|준해|준용|적용|맞[게는춰추]|부합)"
+)
+_SNAKE = re.compile(r"[A-Za-z]+_[A-Za-z_]+")
 
 
-def _plain(text: str) -> str:
-    """검사용 글 — HTML 표기·전각·풀어 쓴 자모를 합치고 보이지 않는 글자를 지운다."""
-    out = unicodedata.normalize("NFKC", html.unescape(html.unescape(text)))
-    out = "".join(ch for ch in out if unicodedata.category(ch) != "Cf")
-    return " ".join(out.split())
-
-
-def number_kind(text: str) -> str | None:
-    """글에 숫자·수사·금액 낱말이 있으면 갈래("digit"|"korean"|"money"), 없으면 None."""
-    if any(unicodedata.numeric(ch, None) is not None for ch in text):
-        return "digit"  # 원문자·분수처럼 정규화하면 꼴이 바뀌는 것까지 — 원문에서 본다
-    plain = _plain(text)
-    if any(unicodedata.numeric(ch, None) is not None for ch in plain) or _ROMAN.search(plain):
-        return "digit"
-    if _MONEY.search(plain):
-        return "money"
-    if korean_numbers(plain) or _KOREAN.search(plain) or _ENGLISH.search(plain):
-        return "korean"
-    return None
+def has_inner_name(text: str, keys: Iterable[str]) -> bool:
+    """항목 key("method 항목")·"run_id" 같은 내부 이름, 내부 번호가 글에 섞였는가."""
+    if _SNAKE.search(text) or has_internal_id(text):
+        return True
+    words = {w.lower() for w in re.findall(r"[A-Za-z]+", text)}
+    return any(k.lower() in words for k in keys)
 
 
 # ── 제안하는 자리·이미 적은 줄 ─────────────────────────────
@@ -196,7 +126,10 @@ DROP_REASONS: tuple[str, ...] = (
     "numbers",
     "evidence",
     "invented",
+    "authority",
     "category",
+    "mixed",
+    "inner",
     "duplicate",
     "long",
     "over_limit",
@@ -205,7 +138,10 @@ DROP_REASONS: tuple[str, ...] = (
 DROP_LABELS: dict[str, str] = {
     "evidence": "제안서에서 근거를 찾지 못함",
     "invented": "제안서에 없는 이름·출처·표현이 있음",
+    "authority": "고시·규정을 근거로 내세움",
     "category": "제안하지 않는 비목",
+    "mixed": "다른 비목의 내용이 섞임",
+    "inner": "쓸 수 없는 표기가 섞임",
     "duplicate": "이미 적었거나 겹치는 내용",
     "long": "글이 너무 김",
     "over_limit": "비목마다 정한 개수를 넘음",
@@ -229,7 +165,9 @@ class Checked:
 def _text(value: object) -> str | None:
     if value is None:
         return ""
-    return value.strip() if isinstance(value, str) else None
+    if not isinstance(value, str) or any(unicodedata.category(ch) == "Cs" for ch in value):
+        return None  # 짝 없는 서로게이트는 응답으로 내보낼 수 없다
+    return value.strip()
 
 
 def _keys(value: object) -> list[str]:
@@ -263,6 +201,13 @@ def _check_one(
         return None, "bad_shape"
     if number_kind(clean_name) or number_kind(clean_basis):
         return None, "numbers"
+    seen = plain_text(f"{name} {basis}")
+    if _OTHER_COST.search(seen) or (category == "domestic_travel" and _ABROAD.search(seen)):
+        return None, "mixed"
+    if _AUTHORITY.search(seen):
+        return None, "authority"
+    if has_inner_name(seen, [*items, *TARGET_FIELDS]):
+        return None, "inner"
     if len(clean_basis) > basis_limit(cfg, category):
         return None, "long"
     if not fixed and len(clean_name) > cfg.max_name_chars:
@@ -271,7 +216,10 @@ def _check_one(
     if not used:
         return None, "evidence"
     allowed = [items[k].text for k in used]
-    if any(t and invented(t, allowed) for t in (clean_name, clean_basis)):
+    if any(
+        t and invented(without_idioms(t), allowed, terms=cfg.terms)
+        for t in (clean_name, clean_basis)
+    ):
         return None, "invented"
     return (
         Suggestion(

@@ -125,6 +125,7 @@ class BudgetDesk:
         self.projects = projects  # ProjectManager
         self.runs = runs
         self.settings = settings
+        self.reference: Any = None  # ReferenceFinder — 조립이 단다 (ADR 0118)
         self._opening = asyncio.Lock()  # 같은 제안서에 두 요청이 겹쳐도 문서는 하나
 
     # ── 읽기 ──────────────────────────────────────────────
