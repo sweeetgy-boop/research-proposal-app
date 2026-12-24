@@ -57,6 +57,7 @@ def test_the_screen_limits_are_the_server_values():
     assert TABLE["limits"] == {
         "max_table_rows": form_rules.MAX_TABLE_ROWS,
         "max_cell_chars": R.MAX_FIELD_CHARS,
+        "max_lines": form_rules.MAX_LINES,
     }
     assert form_rules.spec_problems(SPEC) == []  # 시험 표의 서식이 등록 규칙에 맞는다
     kinds = {s.kind for s in SECTIONS.values()}
@@ -68,6 +69,27 @@ def test_the_screen_limits_are_the_server_values():
 def test_what_the_screen_sends_is_already_in_the_server_shape(case):
     s = SECTIONS[case["key"]]
     assert form_rules.normalize_value(s, case["want"]) == case["want"]
+
+
+@pytest.mark.parametrize("case", TABLE["accepted"], ids=lambda c: c["name"])
+def test_boundary_values_the_server_accepts(case):
+    """서버가 받는 경계 값 — 화면도 '안 맞음'으로 읽지 않는다(웹 시험이 같은 표로 본다)."""
+    s = SECTIONS[case["key"]]
+    assert form_rules.normalize_value(s, case["stored"]) == case["want"]
+    sent = {"values": {s.key: case["stored"]}}
+    assert R.report_content("report", dict(sent), spec=SPEC) == sent  # 서식 없는 보고서에도 통과
+
+
+def test_too_many_lines_is_refused_at_the_server_limit():
+    paras = SECTIONS["paras"]
+    full = [f"지어낸 문단 {n}" for n in range(form_rules.MAX_LINES)]
+    assert form_rules.normalize_value(paras, full) == full
+    with pytest.raises(form_rules.FormValueError):
+        form_rules.normalize_value(paras, [*full, "하나 더"])
+    # 끝의 빈 행은 떼고 센다 — 줄 수 상한 + 빈 행은 받는다
+    grid = SECTIONS["grid"]
+    rows = [{"name": f"지어낸 줄 {n}"} for n in range(form_rules.MAX_TABLE_ROWS)]
+    assert form_rules.normalize_value(grid, [*rows, {}, None]) == rows
 
 
 @pytest.mark.parametrize("case", TABLE["rejected"], ids=lambda c: c["name"])
@@ -145,32 +167,75 @@ def test_without_a_spec_and_for_other_kinds_shapes_are_not_checked():
     assert R.report_content("research_plan", dict(bad), spec=SPEC) == bad  # 보고서만
 
 
+def test_changed_is_judged_by_the_json_mark_not_python_equality():
+    """`1 == True` 에 속지 않는다 — 숫자로 저장된 칸을 참·거짓으로 바꾸면 바뀐 값이다."""
+    stored = {"values": {"line": 1, "paras": [0], "pick_many": ["alpha"]}}
+    assert R._changed({"line": 1}, stored["values"]) == []
+    assert R._changed({"line": True}, stored["values"]) == ["line"]
+    assert R._changed({"line": 1.0}, stored["values"]) == ["line"]  # 지문이 다르면 바뀐 값으로 본다
+    assert R._changed({"paras": [False]}, stored["values"]) == ["paras"]
+    assert R._changed({"pick_many": ["alpha"], "new": ""}, stored["values"]) == ["new"]
+    with pytest.raises(R.ReportPhaseError) as caught:
+        R.report_content(
+            "report", {"values": {**stored["values"], "line": True}}, stored, spec=SPEC
+        )
+    assert str(caught.value) == BAD.format("지어낸 한 줄 칸")
+    with pytest.raises(R.ReportPhaseError):
+        R.report_content(
+            "report", {"values": {**stored["values"], "paras": [False]}}, stored, spec=SPEC
+        )
+    # values 통째가 묶음이 아닐 때도 같은 견줌
+    with pytest.raises(R.ReportPhaseError):
+        R.report_content("report", {"values": True}, {"values": 1}, spec=SPEC)
+
+
 # ── 표 칸 5,000자 ─────────────────────────────────────────
-def test_longest_cell():
-    assert R.longest_cell([{"a": "가" * 3}, {"b": "나" * 7, "c": 5}, None, "글"]) == 7
-    assert R.longest_cell("가" * 9000) == 0  # 글 칸은 `check_field_lengths` 가 본다
-    assert R.longest_cell([["가" * 9000]]) == 0
-    assert R.longest_cell(None) == 0
+LONG = "가" * (R.MAX_FIELD_CHARS + 1)
 
 
-def test_a_table_cell_is_capped_like_a_text_cell():
+def test_long_cell_rows():
+    assert R.long_cell_rows([{"a": "가" * 3}, {"b": LONG, "c": 5}, None, "글", {"a": LONG}]) == [
+        2,
+        5,
+    ]
+    assert R.long_cell_rows([{"a": "가" * R.MAX_FIELD_CHARS}]) == []  # 딱 상한은 된다
+    assert R.long_cell_rows(LONG) == []  # 글 칸은 `check_field_lengths` 가 본다
+    assert R.long_cell_rows([[LONG]]) == []
+    assert R.long_cell_rows(None) == []
+
+
+def test_a_table_cell_is_capped_like_a_text_cell_and_the_refusal_names_the_table_and_row():
     at = {"values": {"grid": [{"name": "가" * R.MAX_FIELD_CHARS}]}}
-    assert R.report_content("report", dict(at)) == at
-    over = {"values": {"grid": [{}, {"memo": "가" * (R.MAX_FIELD_CHARS + 1)}]}}
-    for spec in (None, SPEC):  # 서식이 붙었든 아니든 보고서면 건다
-        with pytest.raises(R.ReportPhaseError) as caught:
-            R.report_content("report", dict(over), spec=spec)
-        assert str(caught.value) == R.LONG_FIELD
-    assert R.report_content("research_plan", dict(over)) == over  # 보고서만
+    assert R.report_content("report", dict(at), spec=SPEC) == at
+    over = {"values": {"grid": [{}, {"memo": LONG}, {"name": LONG}]}}
+    with pytest.raises(R.ReportPhaseError) as caught:
+        R.report_content("report", dict(over), spec=SPEC)
+    # 어느 표의 몇 번째 줄인지 — 표 이름은 서식의 항목 제목(항목 key 가 아니다)
+    assert str(caught.value) == (
+        "'지어낸 늘어나는 표' 표 2번째 줄의 칸 하나가 5,000자를 넘습니다. 줄여 주십시오."
+    )
+    assert "grid" not in str(caught.value) and "memo" not in str(caught.value)
+    with pytest.raises(R.ReportPhaseError) as caught:  # 서식을 모르면 일반 문구
+        R.report_content("report", dict(over))
+    assert str(caught.value) == R.LONG_FIELD
+    elsewhere = {"values": {"elsewhere": [{"x": LONG}]}}
+    with pytest.raises(R.ReportPhaseError) as caught:  # 서식에 없는 칸의 표 꼴 값도 상한은 건다
+        R.report_content("report", dict(elsewhere), spec=SPEC)
+    assert str(caught.value) == R.LONG_FIELD
+    assert R.report_content("research_plan", dict(over), spec=SPEC) == over  # 보고서만
 
 
 def test_a_long_cell_already_stored_passes_until_that_table_is_changed():
-    long = [{"name": "가" * (R.MAX_FIELD_CHARS + 1)}]
+    long = [{"name": LONG}]
     stored = {"values": {"grid": long, "line": "그대로"}}
     same = {"values": {"grid": long, "line": "고쳤다"}, "report_phase": "final"}
-    assert R.report_content("report", dict(same), stored) == same  # 그 표는 손대지 않았다
+    assert R.report_content("report", dict(same), stored, spec=SPEC) == same  # 그 표는 그대로
     with pytest.raises(R.ReportPhaseError):
-        R.report_content("report", {"values": {"grid": [*long, {"name": "한 줄 더"}]}}, stored)
+        R.report_content(
+            "report", {"values": {"grid": [*long, {"name": "한 줄 더"}]}}, stored, spec=SPEC
+        )
+    with pytest.raises(R.ReportPhaseError):  # 지금 내용을 주지 않으면 모든 값이 새 값이다
+        R.report_content("report", dict(same), spec=SPEC)
     with pytest.raises(R.ReportPhaseError):  # 처음 넣는 값은 지금 값이 없어도 본다
         R.report_content("report", {"values": {"grid": long}}, {"report_phase": "final"})
 
@@ -181,9 +246,10 @@ def test_text_cells_keep_their_own_cap_regardless_of_what_is_stored():
         R.report_content("report", {"values": {"line": "가" * 6000}}, stored)
 
 
-# ── 이어지는 기능 — 홍보문·발표자료가 쓰는 칸 목록은 그대로 ──
+# ── 이어지는 기능 — 홍보문이 '내용 있음'으로 보는 칸 목록은 그대로 ──
 def test_choice_and_table_cells_are_not_promo_content():
-    """선택 칸·표를 고쳐도 '내용 있음' 판정은 글 칸만 본다 — 칸 목록은 시험 표로 고정."""
+    """선택 칸·표를 고쳐도 홍보문의 '내용 있음' 판정은 글 칸만 본다 — 칸 목록은 시험 표로 고정.
+    (발표자료는 다르다 — 보고서의 표·선택 값도 슬라이드에 싣는다. `test_reports_edit_api` 참고.)"""
     fields = json.loads(
         (Path(__file__).parents[1] / "fixtures" / "promo" / "report_content_fields.json").read_text(
             encoding="utf-8"

@@ -17,7 +17,15 @@ import pytest
 from rra.domain.rules import forms as form_rules
 from rra.domain.rules import report_phase as phase_rules
 from tests.entrypoints.test_projects_api import client_for, staff
-from tests.entrypoints.test_reports_api import SPEC, WANT, app_with, project, upload
+from tests.entrypoints.test_reports_api import (
+    OCTET,
+    SPEC,
+    WANT,
+    app_with,
+    outline_file,
+    project,
+    upload,
+)
 from tests.entrypoints.test_rollback_safety import (
     LOCKED,
     OTHER_NO,
@@ -150,14 +158,20 @@ async def test_edited_choices_and_tables_are_saved_and_reach_the_hwpx_file(tmp_p
         assert got == want
 
 
-async def test_a_table_cell_is_capped_at_the_text_cell_limit(client):
+async def test_a_table_cell_is_capped_and_the_refusal_names_the_table_and_row(client):
     h = await staff(client)
     pid = await project(client, h)
     doc = (await upload(client, h, pid)).json()["doc"]
     v = doc["content"]["values"]
-    over = [{"content": "가" * (phase_rules.MAX_FIELD_CHARS + 1)}]
+    long = "가" * (phase_rules.MAX_FIELD_CHARS + 1)
+    over = [{"kind": "사내"}, {"content": long}]
     r = await put(client, h, doc, {**v, "promotion": over})
-    assert r.status_code == 422 and r.json()["detail"] == phase_rules.LONG_FIELD
+    assert r.status_code == 422
+    # 어느 표의 몇 번째 줄인지 — 표 이름은 서식의 항목 제목(내부 이름 없음)
+    assert r.json()["detail"] == (
+        "'4. 연구성과 홍보 실적' 표 2번째 줄의 칸 하나가 5,000자를 넘습니다. 줄여 주십시오."
+    )
+    assert "promotion" not in r.json()["detail"] and "content" not in r.json()["detail"]
     at = [{"content": "가" * phase_rules.MAX_FIELD_CHARS}]
     r = await put(client, h, doc, {**v, "promotion": at})
     assert r.status_code == 200 and r.json()["doc"]["content"]["values"]["promotion"] == at
@@ -167,15 +181,98 @@ async def test_a_table_cell_is_capped_at_the_text_cell_limit(client):
         json={
             "kind": "report",
             "form_id": "bylaw_annex06",
-            "content": {"values": {"promotion": over}},
+            "content": {"values": {"papers": [{"title": long}]}},
         },
         headers=h,
     )
-    assert made.status_code == 422 and made.json()["detail"] == phase_rules.LONG_FIELD
+    assert made.status_code == 422
+    assert made.json()["detail"].startswith("'3. 참여연구원 연구논문 실적' 표 1번째 줄의 칸 하나가")
+
+
+async def long_cell_report(c, h, pid, **content) -> dict:
+    """한글 파일 올리기로 5,000자 넘는 표 칸이 들어온 보고서(올리기는 표 칸 길이를 보지 않는다)."""
+    made = await c.post(
+        f"/v1/projects/{pid}/docs",
+        json={
+            "kind": "report",
+            "form_id": "bylaw_annex06",
+            "title": "연구완료 (중간) 보고서",
+            "content": {"values": REPORT_VALUES, **content},
+        },
+        headers=h,
+    )
+    assert made.status_code == 201, made.text
+    long = "가" * (phase_rules.MAX_FIELD_CHARS + 1000)
+    data = outline_file({**REPORT_VALUES, "promotion": [{"kind": "사내", "content": long}]})
+    r = await c.post(
+        f"/v1/reports/{made.json()['doc']['id']}/files",
+        params={"base_version": 1},
+        headers={**h, **OCTET},
+        content=data,
+    )
+    assert r.status_code == 200, r.text
+    doc = r.json()["doc"]
+    assert doc["content"]["values"]["promotion"] == [{"kind": "사내", "content": long}]
+    return doc
+
+
+async def test_a_long_cell_from_an_uploaded_file_does_not_block_other_saves(client):
+    """올린 파일의 긴 표 칸은 그대로 두고 다른 칸·중간/완료를 저장할 수 있다 — 그 표를 고칠 때만
+    줄여야 한다."""
+    h = await staff(client)
+    pid = await project(client, h)
+    doc = await long_cell_report(client, h, pid, report_phase="interim")
+    v = doc["content"]["values"]
+    r = await put(client, h, doc, {**v, "goal": ["다른 칸만 고쳤다."], "field": ["management"]})
+    assert r.status_code == 200, r.text
+    doc = r.json()["doc"]
+    r = await client.put(
+        f"/v1/docs/{doc['id']}",
+        json={
+            "base_version": doc["version"],
+            "content": {**doc["content"], "report_phase": "final"},
+        },
+        headers=h,
+    )
+    assert r.status_code == 200 and r.json()["doc"]["content"]["report_phase"] == "final"
+    doc = r.json()["doc"]
+    more = [*doc["content"]["values"]["promotion"], {"kind": "사외"}]
+    r = await put(client, h, doc, {**doc["content"]["values"], "promotion": more})
+    assert r.status_code == 422 and "'4. 연구성과 홍보 실적' 표 1번째 줄" in r.json()["detail"]
+    r = await put(client, h, doc, {**doc["content"]["values"], "promotion": [{"kind": "사외"}]})
+    assert r.status_code == 200, r.text  # 줄이면 저장된다
+
+
+async def test_promo_phase_pick_works_on_a_report_with_a_long_uploaded_cell(client):
+    """홍보문 화면의 '중간·완료 고르기'(`save_report_phases`)가 긴 표 칸이 든 보고서에서도 된다 —
+    이미 저장된 값은 다시 검사하지 않는다(문서의 지금 내용을 함께 넘긴다)."""
+    h = await staff(client)
+    pid = await project(client, h)
+    doc = await long_cell_report(client, h, pid)  # 중간·완료를 고르지 않은 보고서
+    assert "report_phase" not in doc["content"]
+    rows = (await client.get("/v1/promo/stages", params={"project_id": pid}, headers=h)).json()
+    interim = next(s for s in rows["stages"] if s["stage"] == "interim")
+    assert [s["ref"]["doc_id"] for s in interim["ask"]] == [doc["id"]]
+    r = await client.post(
+        "/v1/promo/ai/draft",
+        json={
+            "stage": "interim",
+            "kinds": ["news"],
+            "project_id": pid,
+            "source_docs": [doc["id"]],
+            "report_phases": {doc["id"]: "interim"},
+        },
+        headers=h,
+    )
+    assert r.status_code == 201, r.text
+    saved = (await client.get(f"/v1/docs/{doc['id']}", headers=h)).json()["doc"]
+    assert saved["content"]["report_phase"] == "interim"
+    assert saved["content"]["values"] == doc["content"]["values"]  # 값은 그대로
 
 
 async def test_choice_and_table_edits_do_not_make_a_report_promo_content(client):
-    """홍보문·발표자료의 자료는 글 칸뿐 — 선택 칸·표만 채운 보고서는 '내용 없음' 그대로."""
+    """홍보문이 자료로 쓰는 것은 글 칸뿐 — 선택 칸·표만 채운 보고서는 '내용 없음' 그대로.
+    (발표자료는 다르다 — 아래 `test_slides_read_edited_choices_and_tables_like_uploaded_ones`.)"""
     h = await staff(client)
     pid = await project(client, h)
     made = await client.post(
@@ -196,6 +293,47 @@ async def test_choice_and_table_edits_do_not_make_a_report_promo_content(client)
     interim = next(s for s in rows["stages"] if s["stage"] == "interim")
     assert interim["sources"] == []
     assert [s["ref"]["doc_id"] for s in interim["empty"]] == [doc["id"]]
+
+
+async def test_slides_read_edited_choices_and_tables_like_uploaded_ones(client):
+    """발표자료는 보고서의 표도 근거로 쓴다(글 칸만이 아니다 — 이 PR 전부터 그렇다). 화면에서 고친
+    값과 한글 파일 올리기로 들어온 값은 같은 꼴이라 같은 발표자료가 나온다 — 그 동작을 고정."""
+    h = await staff(client)
+    only = {k: v for k, v in EDITED.items() if v}  # 선택 칸·표만 채운 보고서
+
+    async def slides(pid: str) -> dict:
+        r = await client.post(
+            "/v1/slides/ai/draft", json={"project_id": pid, "kind": "final"}, headers=h
+        )
+        assert r.status_code == 201, r.text
+        return r.json()["slides"]
+
+    # ① 붙인 뒤 화면에서(공용 PUT) 선택 칸·표만 채운 보고서
+    edited_pid = await project(client, h, "지어낸 발표자료 과제")
+    made = await client.post(
+        f"/v1/projects/{edited_pid}/docs",
+        json={
+            "kind": "report",
+            "form_id": "bylaw_annex06",
+            "title": "완료 보고서",
+            "content": {"report_phase": "final"},
+        },
+        headers=h,
+    )
+    r = await put(client, h, made.json()["doc"], only)
+    assert r.status_code == 200, r.text
+    # ② 같은 값이 한글 파일 올리기로 들어온 보고서
+    uploaded_pid = await project(client, h, "지어낸 발표자료 과제")
+    up = await upload(client, h, uploaded_pid, outline_file(only), phase="final")
+    assert up.status_code == 201, up.text
+    assert up.json()["doc"]["content"]["values"] == r.json()["doc"]["content"]["values"]
+
+    first, second = await slides(edited_pid), await slides(uploaded_pid)
+    results = next(x for x in first["slides"] if x["key"] == "results")
+    assert results["table"]["rows"] == [["등록", "특허", "지어낸 고친 장치", "지어낸 번호 12"]]
+    assert results["bullets"] == []  # 글 칸은 비어 있다 — 표만 실린다
+    assert first["sources"] == [{"label": "연구완료(중간) 보고서", "title": "완료 보고서"}]
+    assert first["slides"] == second["slides"]  # 화면에서 고친 값과 올린 값이 같은 발표자료를 낸다
 
 
 # ── 서식 없이 붙인 보고서 ───────────────────────────────────
@@ -236,6 +374,15 @@ async def test_a_report_without_a_form_still_follows_the_report_form_shapes(tmp_
         assert r.status_code == 422 and r.json()["detail"] == bad("3. 참여연구원 연구논문 실적")
         r = await put(c, h, doc, {**good, "field": ["management"], "papers": []})
         assert r.status_code == 200 and r.json()["doc"]["version"] == 2
+        # 숫자로 저장된 글 칸을 참·거짓으로 바꾸면 '바뀐 값'이다(파이썬의 1 == True 에 속지 않는다)
+        doc = r.json()["doc"]
+        numbered = {**doc["content"]["values"], "project_title": 1}
+        r = await put(c, h, doc, numbered)
+        assert r.status_code == 200, r.text
+        doc = r.json()["doc"]
+        r = await put(c, h, doc, {**numbered, "project_title": True})
+        assert r.status_code == 422 and r.json()["detail"] == bad("연구과제명")
+        good = doc["content"]["values"]
 
         # 이 규칙이 생기기 전에 저장된 맞지 않는 값 — 그대로 보내는 저장은 막지 않는다
         old = {"field": ["nope"], "papers": "지어낸 옛 글", "goal": ["지어낸 목표"]}

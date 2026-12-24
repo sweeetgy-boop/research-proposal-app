@@ -140,8 +140,8 @@ def register(app: FastAPI, ctx: ApiContext, *, list_forms: Any | None = None) ->
         return ctx.forms.get(doc.form_id) if doc.form_id else None
 
     def _report_spec(form: FormSpec | None) -> FormSpec | None:
-        """서식 없이 붙인 보고서의 값을 견줄 서식(별지 제6호, ADR 0114) — 서식이 붙었으면 None."""
-        return None if form is not None else ctx.forms.get(report_rules.REPORT_FORM)
+        """보고서 값을 견줄 서식(ADR 0114) — 붙은 서식, 없으면 보고서 서식(별지 제6호)."""
+        return form if form is not None else ctx.forms.get(report_rules.REPORT_FORM)
 
     def _doc_out(
         owner: str, doc: WorkDoc, *, latest: int | None = None, shared: bool = False

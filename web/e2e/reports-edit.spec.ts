@@ -106,6 +106,10 @@ test("올린 보고서의 선택 칸·표가 읽힌 값으로 뜨고, 고쳐 저
   await expect(editor.getByRole("group", { name: "1. 지식재산권 1번째 줄" }).getByLabel("명칭")).toHaveValue("지어낸 판독 장치");
   await expect(editor.getByLabel("연구과제명")).toHaveValue(VALUES.project_title);
   await expect(editor.getByRole("heading", { name: "Ⅲ. 연구개발 성과창출 노력" })).toBeVisible();
+  // 서식 순서 그대로 — 같은 묶음 이름이 떨어져 두 번 나오면 머리글도 두 번(8번 항목은 7번 묶음 뒤에 있다)
+  await expect(editor.getByRole("heading", { name: "Ⅱ. 연구개발 주요내용" })).toHaveCount(2);
+  const order = await editor.getByRole("heading").allTextContents();
+  expect(order).toEqual(["Ⅰ. 과제 일반정보", "Ⅱ. 연구개발 주요내용", "6. 연구개발 성과", "7. 활용계획", "Ⅱ. 연구개발 주요내용", "Ⅲ. 연구개발 성과창출 노력"]);
   await expectNoRunWord(page);
   await expectNoInternalIds(page);
   await noOverflow(page);
@@ -123,6 +127,8 @@ test("올린 보고서의 선택 칸·표가 읽힌 값으로 뜨고, 고쳐 저
   await journal.pressSequentially("지어낸 국외 학술지", { delay: 15 });
   await paperRow(editor, 1).getByRole("button", { name: /1번째 줄 지우기/ }).click();
   await expect(paperRow(editor, 1).getByLabel("논문명")).toHaveValue("지어낸 둘째 논문");
+  // 지운 뒤 포커스는 [줄 더하기]에 — 연달아 눌러도 다음 줄이 지워지지 않는다
+  await expect(editor.getByRole("button", { name: "3. 참여연구원 연구논문 실적 줄 더하기" })).toBeFocused();
   await editor.getByRole("button", { name: "4. 연구성과 홍보 실적 줄 더하기" }).click();
   await editor.getByRole("group", { name: "4. 연구성과 홍보 실적 1번째 줄" }).getByLabel("홍보매체명").pressSequentially("지어낸 소식지", { delay: 15 });
   expect(puts).toBe(0);
@@ -192,4 +198,40 @@ test("좁은 화면(390px) — 표는 줄마다 카드이고 넘치지 않는다
   await noOverflow(page);
   await expectNoRunWord(page);
   await expectNoInternalIds(page);
+});
+
+test("다른 창에서 먼저 저장했으면 최신 내용에 내 고침만 얹어 다시 저장한다", async ({ page }) => {
+  test.setTimeout(120_000);
+  await loginStaff(page);
+  const hwpx = await appMadeReportFile(page);
+  const pid = await newProject(page, "지어낸 저장 충돌 시험 과제");
+  const list = await uploadTo(page, pid, hwpx);
+  const editor = editorOf(list);
+  await editor.getByRole("group", { name: "분야", exact: true }).getByRole("radio", { name: "경영" }).check();
+  await paperRow(editor, 2).getByLabel("학술지명").pressSequentially("지어낸 국외 학술지", { delay: 15 });
+
+  // 다른 창이 먼저 저장한다(연구목표를 바꿈) — 내 화면은 옛 버전을 보고 있다
+  const project = await (await page.request.get(`/v1/projects/${pid}`)).json();
+  const docId = (project.project.documents as { doc_id: string; kind: string }[]).find((d) => d.kind === "report")!.doc_id;
+  const before = (await (await page.request.get(`/v1/docs/${docId}`)).json()).doc;
+  const other = await page.request.put(`/v1/docs/${docId}`, {
+    headers: await csrfHeaders(page),
+    data: { base_version: before.version, content: { ...before.content, values: { ...before.content.values, goal: ["다른 창에서 고친 목표."] } } },
+  });
+  expect(other.status()).toBe(200);
+
+  await editor.getByRole("button", { name: "저장" }).click();
+  const conflict = editor.getByRole("group", { name: "저장 충돌" });
+  await expect(conflict).toContainText("내가 고친 칸 2개만 최신 내용 위에 얹어 다시 저장할 수 있습니다.");
+  await expect(conflict).toContainText("다른 창에서 같은 칸을 고쳤다면 내 값으로 바뀝니다.");
+  await expect(paperRow(editor, 2).getByLabel("학술지명")).toHaveValue("지어낸 국외 학술지"); // 고친 것이 남아 있다
+  await expectNoRunWord(page);
+  await expectNoInternalIds(page);
+  await conflict.getByRole("button", { name: "최신 내용에 내 고침을 얹어 다시 저장" }).click();
+  await expect(editor).toHaveCount(0);
+  const saved = (await (await page.request.get(`/v1/docs/${docId}`)).json()).doc;
+  expect(saved.version).toBe(before.version + 2);
+  expect(saved.content.values.goal).toEqual(["다른 창에서 고친 목표."]); // 다른 창의 고침은 그대로
+  expect(saved.content.values.field).toEqual(["management"]); // 내 고침이 얹혔다
+  expect(saved.content.values.papers[1].journal).toBe("지어낸 국외 학술지");
 });

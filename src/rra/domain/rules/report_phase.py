@@ -20,16 +20,19 @@
 
 선택 칸·표 값(ADR 0114): 화면이 보고서의 선택 칸·표를 고친다. 서식이 붙은 보고서의 값은 공용
 경로가 서식 규칙(`forms.normalize_value`)으로 맞춘다. `report_content` 는 그 위에 보고서만의 규칙
-둘을 건다 — ① 표 칸 하나도 글 칸과 같은 5,000자 상한(`check_table_cells`), ② **서식 없이 붙인
-보고서**의 값도 보고서 서식(별지 제6호, `REPORT_FORM`)의 모양이어야 한다(`check_shapes` — 모르는
-선택지·하나만 고르는 칸에 둘·행 수 초과·모르는 열은 거절). 둘 다 **새로 넣거나 바꾼 값만** 본다 —
+둘을 건다 — ① 표 칸 하나도 글 칸과 같은 5,000자 상한(`check_table_cells` — 거절 문구에 표 이름과
+몇 번째 줄인지), ② **서식 없이 붙인 보고서**의 값도 보고서 서식(별지 제6호, `REPORT_FORM`)의
+모양이어야 한다(`check_shapes` — 모르는 선택지·하나만 고르는 칸에 둘·행 수 초과·모르는 열은 거절).
+둘 다 **새로 넣거나 바꾼 값만** 본다(`_changed` — JSON 지문으로 견준다: `1` 과 `true` 는 다른 값) —
 이미 저장된 값을 그대로 보내는 저장(중간·완료만 바꾸기 등)은 막지 않는다(기존 자료가 저장되지 않는
-일이 없게).
+일이 없게). **문서의 지금 내용에서 만든 내용을 넘길 때는 반드시 `current` 를 함께 준다** — 주지
+않으면 모든 값을 새 값으로 본다(새 문서를 만들 때만 그렇게 부른다).
 순수 함수.
 """
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from typing import Any, Literal
 
@@ -101,14 +104,16 @@ def report_content(
     값은
     ReportPhaseError), 보내지 않았으면 지금 값을 둔다. 빈 값(None·"")을 보내면 지운다.
 
-    `spec` 은 **서식 없이 붙인 보고서**일 때만 준다(보고서 서식 — 별지 제6호): 그 값의 모양을 서식
-    규칙으로 확인한다(서식이 붙은 보고서는 공용 경로가 이미 서식 규칙으로 맞춘 값을 넘긴다)."""
+    `current` 는 그 문서의 지금 내용 — 있는 문서를 고칠 때는 꼭 준다(이미 저장된 값은 다시 검사하지
+    않는다). `spec` 은 값을 견줄 서식 — 문서에 붙은 서식, 없으면 보고서 서식(별지 제6호). 서식이
+    붙은 보고서는 공용 경로가 이미 서식 규칙으로 맞춘 값을 넘기므로 모양 확인이 걸리는 것은 서식
+    없이 붙인 보고서뿐이고, 표 칸 상한의 거절 문구는 이 서식에서 표 이름을 읽는다."""
     out = dict(submitted)
     if kind != REPORT_KIND:
         return out
     before = current.get(VALUES_KEY) if isinstance(current, Mapping) else None
     check_field_lengths(out.get(VALUES_KEY))
-    check_table_cells(out.get(VALUES_KEY), before)
+    check_table_cells(out.get(VALUES_KEY), before, spec)
     if spec is not None:
         check_shapes(spec, out.get(VALUES_KEY), before)
     if PHASE_KEY in out:
@@ -142,31 +147,46 @@ def check_field_lengths(values: object) -> None:
             raise ReportPhaseError(LONG_FIELD)
 
 
-def longest_cell(value: object) -> int:
-    """표 값(행 목록 — 행은 {열: 글})에서 가장 긴 칸의 글자 수. 표가 아니면 0."""
+def long_cell_rows(value: object) -> list[int]:
+    """표 값(행 목록 — 행은 {열: 글})에서 5,000자를 넘는 칸이 있는 줄 번호(1부터). 표가 아니면
+    빈 목록."""
     if not isinstance(value, list | tuple):
-        return 0
-    longest = 0
-    for row in value:
-        if isinstance(row, Mapping):
-            longest = max([longest, *(len(v) for v in row.values() if isinstance(v, str))])
-    return longest
+        return []
+    return [
+        n
+        for n, row in enumerate(value, start=1)
+        if isinstance(row, Mapping)
+        and any(isinstance(v, str) and len(v) > MAX_FIELD_CHARS for v in row.values())
+    ]
+
+
+def long_cell(title: str, row: int) -> str:
+    """표 칸 상한의 거절 문구 — 표 이름(서식의 항목 제목)과 몇 번째 줄인지."""
+    return f"'{title}' 표 {row}번째 줄의 칸 하나가 {MAX_FIELD_CHARS:,}자를 넘습니다. 줄여 주십시오."
+
+
+def _mark(value: object) -> str:
+    """값의 JSON 지문 — '같은 값인가'를 견줄 때만 쓴다(파이썬의 `1 == True` 에 속지 않게)."""
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
 
 
 def _changed(values: Mapping[str, Any], before: object) -> list[str]:
     """새로 넣었거나 지금 값과 다른 항목의 key — 이미 저장된 값은 그대로 지나간다."""
     old = before if isinstance(before, Mapping) else {}
-    return [str(k) for k, v in values.items() if k not in old or old[k] != v]
+    return [str(k) for k, v in values.items() if k not in old or _mark(old[k]) != _mark(v)]
 
 
-def check_table_cells(values: object, before: object = None) -> None:
+def check_table_cells(values: object, before: object = None, spec: FormSpec | None = None) -> None:
     """표 칸 하나도 5,000자 상한(글 칸과 같은 값) — 새로 넣거나 바꾼 표만 본다. 넘으면
-    ReportPhaseError(LONG_FIELD, 422)."""
+    ReportPhaseError(422): 서식에서 표 이름을 알면 "'<표 이름>' 표 n번째 줄 …", 모르면
+    LONG_FIELD."""
     if not isinstance(values, Mapping):
         return
     for key in _changed(values, before):
-        if longest_cell(values[key]) > MAX_FIELD_CHARS:
-            raise ReportPhaseError(LONG_FIELD)
+        rows = long_cell_rows(values[key])
+        if rows:
+            section = spec.section(key) if spec is not None else None
+            raise ReportPhaseError(long_cell(section.title, rows[0]) if section else LONG_FIELD)
 
 
 def bad_value(spec: FormSpec, title: str) -> str:
@@ -175,14 +195,15 @@ def bad_value(spec: FormSpec, title: str) -> str:
 
 
 def check_shapes(spec: FormSpec, values: object, before: object = None) -> None:
-    """서식 없이 붙인 보고서의 값 — 보고서 서식의 항목이면 그 종류의 모양이어야 한다(모르는
+    """보고서 값의 모양(서식이 붙은 보고서는 이미 맞춰져 있어 서식 없이 붙인 보고서에서만
+    걸린다) — 서식의 항목이면 그 종류의 모양이어야 한다(모르는
     선택지·하나만 고르는 칸에 둘·행 수 초과·모르는 열·모양이 다른 값은 ReportPhaseError). 새로
     넣거나 바꾼 값만 본다. 서식에 없는 key 는 보지 않는다(서식 없는 문서의 다른 칸은 종전 그대로).
     값을 고쳐 쓰지는 않는다 — 확인만 한다."""
     if values is None:
         return
     if not isinstance(values, Mapping):
-        if values != before:
+        if _mark(values) != _mark(before):
             raise ReportPhaseError(BAD_VALUES)
         return
     for key in _changed(values, before):
