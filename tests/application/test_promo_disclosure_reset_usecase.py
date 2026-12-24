@@ -173,24 +173,62 @@ async def test_fill_refills_reset_rows_only_when_picked(tmp_path):
     assert not (await d.fill(apply=True)).plan.changes
 
 
-async def test_hand_switch_after_reset_wins_and_drops_the_mark(tmp_path):
+async def test_switching_on_by_hand_after_reset_wins_and_drops_the_mark(tmp_path):
     d = desk(tmp_path)
     await every_state(d)
     await d.reset_many(["alio:own-1", "alio:own-2", "alio:own-3"])
     # 잠겼던 것을 손으로 켤 수 있다(잠금이 사라졌다) — 관리자가 켬, 채우기는 끄지 않는다
     row = await d.set_one("alio:own-2", True)
     assert (row.state.on, row.state.source, row.state.reset_at) == (True, "admin", None)
-    # 손으로 끈 것은 '관리자가 끔' — 채우기가 한 번에 다시 켜지 않는다
-    off = await d.set_many(["alio:own-1"], False)
-    assert off.same == 1 and off.skipped == {"locked": 0, "not_unknown": 0, "missing": 0}
-    after = await states(d)
-    assert after["alio:own-1"] == D.RowState(False, "admin", False, D.NOTE_ADMIN_OFF)
+    on = await d.set_many(["alio:own-1"], True)
+    assert len(on.changed) == 1
     assert d.reset_marks.load() == {"alio:own-3": DAY}  # 손대지 않은 것의 기록만 남는다
-    fill = await d.fill(apply=True, doc_ids=["alio:own-1"])  # 골라도 손으로 끈 것은 그대로
-    assert not fill.plan.changes
-    assert fill.plan.kept_off == ("alio:own-1",) and fill.plan.admin_conflict == ("alio:own-2",)
+    fill = await d.fill(apply=True)
+    assert not fill.plan.changes and fill.plan.admin_conflict == ("alio:own-2",)
     after = await states(d)
-    assert after["alio:own-1"].on is False and after["alio:own-2"].note == D.NOTE_ADMIN_ON
+    assert after["alio:own-1"].note == D.NOTE_ADMIN_ON
+    assert after["alio:own-2"].note == D.NOTE_ADMIN_ON and after["alio:own-3"] == RESET
+
+
+@pytest.mark.parametrize("how", ["one", "many"])
+async def test_switching_off_by_hand_after_reset_changes_nothing(tmp_path, how):
+    """되돌린 줄(잠겼던 것·알리오로 켰던 것)을 손으로 끈다(한 건·여러 건) — 이미 꺼져 있어 바뀌는
+    것이 없다: 근거 기록도 되돌린 기록도 그대로이고, 고르지 않은 채우기는 다시 잠그지도 켜지도
+    않는다. 여전히 '되돌린 적 있음'."""
+    d = desk(tmp_path)
+    await every_state(d)
+    await d.reset_many(["alio:own-1", "alio:own-2"])  # 알리오로 켰던 것 · 잠겼던 것
+    evidence, marks = d.evidence.path.read_bytes(), d.reset_marks.path.read_bytes()
+    if how == "one":
+        for ref in ("alio:own-1", "alio:own-2"):
+            row = await d.set_one(ref, False)
+            assert row.state == RESET
+    else:
+        # [보이는 것 모두 고르기] → [끄기] — 되돌린 줄도 함께 들어간다
+        off = await d.set_many(ALL, False)
+        # 되돌린 둘·이미 끈 하나·손대지 않은 하나는 '이미 그 상태', 켜져 있던 둘만 꺼진다
+        assert off.same == 4 and sorted(r.doc.doc_id for r in off.changed) == [
+            "alio:own-3",
+            "alio:own-4",
+        ]
+        assert off.skipped == {"locked": 0, "not_unknown": 0, "missing": 0}
+    after = await states(d)
+    assert after["alio:own-1"] == RESET and after["alio:own-2"] == RESET
+    assert d.reset_marks.path.read_bytes() == marks
+    assert d.reset_marks.load() == {"alio:own-1": DAY, "alio:own-2": DAY}
+    if how == "one":
+        assert d.evidence.path.read_bytes() == evidence  # '관리자가 끔' 기록을 쓰지 않았다
+    assert "alio:own-1" not in d.evidence.load() and "alio:own-2" not in d.evidence.load()
+    # 고르지 않은 채우기 — 다시 잠기지도 켜지지도 않는다
+    fill = await d.fill(apply=True)
+    assert fill.plan.new_locks == () and fill.plan.turn_on == ()
+    assert set(fill.plan.reset_pending) == {"alio:own-1", "alio:own-2"}
+    after = await states(d)
+    assert after["alio:own-1"] == RESET and after["alio:own-2"] == RESET
+    assert d.gates()[1] == frozenset()  # 잠긴 것이 없다
+    # 골라 보내면 그때 잠긴다
+    picked = await d.fill(apply=True, doc_ids=["alio:own-2"])
+    assert picked.plan.new_locks == ("alio:own-2",)
 
 
 async def test_a_locked_row_cannot_be_switched_on_until_it_is_reset(tmp_path):
@@ -244,17 +282,69 @@ async def test_a_broken_store_refuses_the_reset_and_writes_nothing(tmp_path, whi
     assert {k: stores[k].path.read_bytes() for k in others} == others
 
 
-async def test_broken_reset_file_loses_only_the_marks(tmp_path):
-    d = desk(tmp_path)
-    await every_state(d)
-    await d.reset_many(["alio:own-2"])
+def lost_docs():
+    return [
+        own(1, "지어낸 과제 하나"),  # 알리오 공개 → 알리오로 켬 → 되돌림
+        own(2, "지어낸 과제 둘"),  # 알리오 비공개 → 잠김 → 되돌림
+        own(3, "지어낸 과제 셋"),  # 알리오 공개 → 알리오로 켬(그대로)
+        alio_summary(1, "지어낸 과제 하나"),
+        alio_summary(2, "지어낸 과제 둘", status="비공개"),
+        alio_summary(3, "지어낸 과제 셋"),
+    ]
+
+
+async def test_while_the_reset_file_is_lost_fill_needs_a_pick_for_every_initial_row(tmp_path):
+    """되돌린 기록 파일이 깨지면 어느 요약문을 되돌렸는지 모른다 — 그동안의 채우기는 처음 상태인
+    요약문을 모두 골라야 채운다(고르지 않은 채우기가 되돌렸던 '알리오로 켬'을 다시 켜거나 '잠김'을
+    다시 잠그지 않는다). API 를 다시 띄워도(새 저장소 객체) 그 상태가 이어지고, 되돌리기를 한 번
+    하면 새 파일이 생겨 풀린다."""
+    d = desk(tmp_path, documents=lost_docs())
+    d.alio_items = FakeAlioItems([])
+    await d.fill(apply=True)
+    await d.reset_many(["alio:own-1", "alio:own-2"])
+    # 되돌린 적 없는 처음 상태의 요약문도 하나 더 — 평소라면 한 번에 채워지는 줄
+    d.repository.docs["alio:own-4"] = own(4, "지어낸 과제 넷")
+    d.repository.docs["alio:sum-4"] = alio_summary(4, "지어낸 과제 넷")
     d.reset_marks.path.write_text("[]", "utf-8")
-    listing = await d.listing()
+    listing = await d.listing()  # 읽기가 깨진 파일을 옮긴다
     assert listing.reset_broken and not listing.broken and not listing.evidence_broken
     state = {r.doc.doc_id: r.state for r in listing.rows}
-    assert state["alio:own-2"] == INITIAL  # 표시만 잃었다 — 잠기지도 켜지지도 않았다
-    assert state["alio:own-1"].note == D.NOTE_ALIO_OPEN and listing.reset_count == 0
-    assert d.gates() == (frozenset({"alio:own-1", "alio:own-3", "alio:own-4"}), frozenset())
+    assert state["alio:own-2"] == INITIAL and state["alio:own-1"] == INITIAL  # 표시를 잃었다
+    assert listing.reset_count == 0 and d.gates() == (frozenset({"alio:own-3"}), frozenset())
+    moved = [p.name for p in d.ok.folder.iterdir() if ".broken-" in p.name]
+    assert len(moved) == 1 and moved[0].startswith("disclosure_reset.json.broken-")
+
+    # API 재시작 — 새 저장소 객체도 '읽지 못하는 상태'로 시작한다
+    again = desk(tmp_path, documents=list(d.repository.docs.values()))
+    again.alio_items = FakeAlioItems([])
+    assert again.reset_marks.broken is True
+    assert (await again.listing()).reset_broken is True
+    preview = await again.fill(apply=False)
+    assert preview.plan.reset_lost is True
+    assert set(preview.plan.pending) == {"alio:own-1", "alio:own-2", "alio:own-4"}
+    plain = await again.fill(apply=True)  # 고르지 않은 채우기 — 0건
+    assert not plain.plan.changes
+    assert plain.plan.turn_on == () and plain.plan.new_locks == ()
+    assert again.gates() == (frozenset({"alio:own-3"}), frozenset())
+    # 골라 채우면 된다 — 그래도 기록 파일을 새로 만들지 않는다(안내가 조용히 사라지지 않게)
+    picked = await again.fill(apply=True, doc_ids=["alio:own-2"])
+    assert picked.plan.new_locks == ("alio:own-2",)
+    assert not again.reset_marks.path.exists() and again.reset_marks.broken is True
+    assert (await again.set_one("alio:own-4", True)).state.on is True  # 손으로 켜도 같다
+    assert not again.reset_marks.path.exists()
+    assert desk(tmp_path, documents=[]).reset_marks.broken is True  # 또 재시작해도
+    assert (await again.listing()).reset_broken is True
+
+    # 되돌리기를 한 번 하면 새 파일이 생기고 풀린다 — 그 뒤로는 새로 되돌린 것만 골라야 채운다
+    await again.reset_many(["alio:own-3"])
+    assert again.reset_marks.load() == {"alio:own-3": DAY} and again.reset_marks.broken is False
+    fresh = desk(tmp_path, documents=list(again.repository.docs.values()))
+    fresh.alio_items = FakeAlioItems([])
+    assert fresh.reset_marks.broken is False and not (await fresh.listing()).reset_broken
+    after = await fresh.fill(apply=False)
+    assert after.plan.reset_lost is False
+    assert after.plan.turn_on == ("alio:own-1",)  # 전에 되돌렸던 것의 보호는 돌아오지 않는다
+    assert after.plan.reset_pending == ("alio:own-3",)
 
 
 class _Boom(RuntimeError):

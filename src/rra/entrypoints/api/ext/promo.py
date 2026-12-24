@@ -316,7 +316,14 @@ BROKEN_EVIDENCE_WRITE = (
 
 BROKEN_RESET = (
     "처음 상태로 되돌린 기록 파일이 깨져 옆으로 옮겼습니다. '되돌린 적 있음' 표시가 지워졌습니다 — "
-    "[알리오 자료로 채우기]의 미리보기에서 채울 요약문을 확인한 뒤 채워 주십시오."
+    "되돌린 기록을 읽지 못하는 동안 [알리오 자료로 채우기]는 처음 상태인 요약문을 모두 골라야 "
+    "채웁니다. 요약문 하나를 처음 상태로 되돌리면 새 기록이 만들어지고 이 안내가 사라집니다(그 "
+    "뒤로는 새로 되돌린 요약문만 골라야 채우는 줄로 남습니다 — 전에 되돌렸던 요약문은 다시 "
+    "되돌려 두십시오)."
+)
+RESET_LOST = (
+    "처음 상태로 되돌린 기록을 읽지 못해, 처음 상태인 요약문은 모두 골라야 채웁니다. 다시 채울 "
+    "요약문만 골라 주십시오."
 )
 BROKEN_RESET_WRITE = (
     "처음 상태로 되돌린 기록 파일이 깨져 옆으로 옮겼습니다. 이번 변경은 하지 않았습니다 — '되돌린 "
@@ -401,6 +408,14 @@ def fill_view(ctx: Any, result: Any) -> dict[str, Any]:
             **extra,
         }
 
+    def reset_pick(doc_id: str) -> dict[str, Any]:
+        """되돌린 적이 있어서(또는 되돌린 기록을 읽지 못해서) 골라야 하는 줄에만 싣는 칸."""
+        if doc_id not in plan.reset_pending:
+            return {}
+        if plan.reset_lost:  # 되돌렸는지 알 수 없다 — '되돌린 적 있음'이라고 하지 않는다
+            return {"pick_note": disclosure.PICK_RESET_LOST}
+        return {"was_reset": True, "pick_note": disclosure.PICK_RESET}
+
     def matched(doc_id: str, action: str) -> dict[str, Any]:
         item = result.matches[doc_id].item
         return line(
@@ -409,12 +424,7 @@ def fill_view(ctx: Any, result: Any) -> dict[str, Any]:
             action=action,
             # 골라야 채워지는 줄(공시 연도 기준·되돌린 적 있음) — 화면은 체크를 끈 채로 보인다
             needs_pick=doc_id in plan.pending,
-            # 처음 상태로 되돌린 적이 있어서 골라야 하는 줄에만 싣는다(ADR 0112)
-            **(
-                {"was_reset": True, "pick_note": disclosure.PICK_RESET}
-                if doc_id in plan.reset_pending
-                else {}
-            ),
+            **reset_pick(doc_id),
             alio=disclosure.alio_view(
                 disclosure.ref_of(item),
                 item.status,
@@ -446,6 +456,9 @@ def fill_view(ctx: Any, result: Any) -> dict[str, Any]:
             "fill": disclosure.fill_counts(plan),
             # `fill.awaiting_pick` 가운데 처음 상태로 되돌린 적이 있어서 골라야 하는 수
             "awaiting_reset_pick": len(plan.reset_pending),
+            # 되돌린 기록을 읽지 못해 처음 상태인 요약문을 모두 골라야 채운다(안내 문구와 함께)
+            "reset_lost": plan.reset_lost,
+            "reset_lost_notice": RESET_LOST if plan.reset_lost else None,
             "preview": preview,
             "notice": disclosure.fill_notice(plan, applied=result.applied),
             **disclosure_summary(result.listing),

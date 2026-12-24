@@ -9,8 +9,13 @@
 요약문 doc_id 와 되돌린 날짜만 담긴다(제목·사람·본문 없음). 폴더 700·파일 600, 같은 폴더 임시 파일에
 쓰고 바꿔치기, 읽고-고쳐-쓰기는 폴더 잠금(켬 목록·근거 기록과 같은 잠금 파일)으로 한 번에 하나씩.
 깨진 파일(JSON 이 아니거나 모양이 다름)은 `disclosure_reset.json.broken-<시각>` 으로 옮기고 — 읽기는
-빈 기록, 그때의 쓰기는 거절(`DisclosureStoreBroken`). 빈 기록이면 '되돌린 적 있음' 표시를 잃지만
-(다음 채우기가 그 요약문을 고르지 않아도 채울 수 있다) 켜지거나 잠기는 것은 없다.
+빈 기록, 그때의 쓰기는 거절(`DisclosureStoreBroken`).
+
+`broken` = 되돌린 기록을 읽지 못하는 상태 — 깨진 파일을 옮겼고 **본 파일이 아직 새로 써지지
+않았다**. 옮긴 파일(`….broken-*`)이 남아 있고 본 파일이 없으면 새 객체(API 재시작 뒤)도 `broken`
+으로 시작한다. 그동안 어느 요약문을 되돌렸는지 모르므로 채우기는 처음 상태인 요약문을 모두 골라야
+채운다(`domain/rules/promo_disclosure.plan_fill(reset_lost=)`). 본 파일이 새로 써지면(되돌리기를 한
+번 하면) 풀린다 — 옮긴 파일은 지우지 않는다.
 """
 
 from __future__ import annotations
@@ -55,9 +60,17 @@ class FileDisclosureReset:
     def __init__(self, folder: Path | str):
         self.folder = Path(folder)
         self.path = self.folder / FILE_NAME
-        self.broken = False
         # 켬 목록·근거 기록과 같은 폴더 잠금을 쓴다(같은 `.lock` 파일)
         self._lock = FileDisclosureOk(self.folder)._lock
+        self.broken = self._lost()  # 재시작 뒤에도 '읽지 못하는 상태'가 이어진다
+
+    def _lost(self) -> bool:
+        """깨진 파일을 옮긴 뒤 본 파일이 아직 새로 써지지 않았나 — 옮긴 파일이 남아 있고 본 파일이
+        없다."""
+        try:
+            return not self.path.exists() and any(self.folder.glob(f"{FILE_NAME}.broken-*"))
+        except OSError:
+            return False
 
     def __repr__(self) -> str:
         return "FileDisclosureReset()"
@@ -83,10 +96,13 @@ class FileDisclosureReset:
     def load(self) -> dict[str, str]:
         with self._lock():
             try:
-                return self._read()
+                items = self._read()
             except _Broken:
                 self._move_broken()
                 return {}
+            # 다른 객체(다른 요청·재시작 전)가 옮긴 뒤일 수 있다 — 파일로 다시 본다
+            self.broken = self._lost()
+            return items
 
     def check(self) -> None:
         with self._lock():

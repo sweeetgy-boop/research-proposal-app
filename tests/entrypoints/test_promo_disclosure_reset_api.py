@@ -218,23 +218,64 @@ async def _list(a):
     return (await a.get(URL, headers=AUTH)).json()
 
 
-async def test_reset_row_switched_off_by_hand_stays_off(app):
+@pytest.mark.parametrize("how", ["many", "one"])
+async def test_reset_row_switched_off_by_hand_is_not_refilled_without_a_pick(app, how):
+    """잠긴 줄 → [처음 상태로] → 손으로 끔(여러 건: [보이는 것 모두 고르기]·[끄기] / 한 건) →
+    고르지 않은 채우기. 끄는 것은 아무것도 바꾸지 않는다 — 다시 잠기지 않고 여전히 '되돌린 적
+    있음'이다. 공개로 맞는 줄(하나)도 같은 순서로 다시 켜지지 않는다."""
+    many(app)
+    every = [f"alio:own-{n}" for n in range(1, 6)]
+    async with client_for(app) as a:
+        await a.post(FILL, json=PICKED, headers=AUTH)  # 하나·셋 알리오로 켬, 둘 잠김
+        out = (await a.post(RESET, json={"doc_ids": every[:2]}, headers=AUTH)).json()
+        assert counts(out) == (5, 1, 4, 1, 0, 2)
+        if how == "many":
+            r = await a.post(URL, json={"doc_ids": every, "on": False}, headers=AUTH)
+            assert r.status_code == 200, r.text
+            off = r.json()
+            # 되돌린 둘·손대지 않은 둘은 '이미 그 상태', 켜져 있던 셋만 꺼진다
+            assert (off["changed"], off["same"], off["skipped_count"]) == (1, 4, 0)
+            rows = by_title(off)
+        else:
+            for ref in every[:2]:
+                r = await a.post(URL, json={"doc_id": ref, "on": False}, headers=AUTH)
+                assert r.status_code == 200, r.text
+                row = r.json()["row"]
+                assert (row["on"], row["source"], row["reset"]) == (False, None, True)
+            rows = by_title(await _list(a))
+        for title in ("지어낸 과제 하나", "지어낸 과제 둘"):
+            row = rows[title]
+            assert (row["on"], row["source"], row["locked"]) == (False, None, False)
+            assert (row["reset"], row["reset_at"], row["note"]) == (True, DAY, RESET_NOTE)
+        # 고르지 않은 채우기 — 다시 잠기지도 켜지지도 않는다
+        for body in ({"apply": True}, {"apply": True, "doc_ids": []}):
+            again = (await a.post(FILL, json=body, headers=AUTH)).json()
+            assert (again["fill"]["locked"], again["fill"]["turned_on"]) == (0, 0)
+            assert again["alio_closed_count"] == 0 and again["awaiting_reset_pick"] == 2
+            assert again["reset_count"] == 2
+        rows = by_title(await _list(a))
+        assert rows["지어낸 과제 둘"]["locked"] is False and rows["지어낸 과제 둘"]["reset"] is True
+        assert rows["지어낸 과제 하나"]["on"] is False and rows["지어낸 과제 하나"]["reset"] is True
+        # 골라 보내면 그때 잠긴다
+        body = {"apply": True, "doc_ids": ["alio:own-2"]}
+        picked = (await a.post(FILL, json=body, headers=AUTH)).json()
+        assert picked["fill"]["locked"] == 1 and picked["alio_closed_count"] == 1
+
+
+async def test_lines_that_were_not_reset_carry_no_reset_fields(app):
+    """되돌린 적 없는 줄 — 공시 연도 기준이라 골라야 하는 줄에도 `was_reset`·`pick_note` 가 없다."""
     many(app)
     async with client_for(app) as a:
-        await a.post(FILL, json=PICKED, headers=AUTH)
-        await a.post(RESET, json={"doc_ids": ["alio:own-1", "alio:own-2"]}, headers=AUTH)
-        off = await a.post(URL, json={"doc_ids": ["alio:own-1"], "on": False}, headers=AUTH)
-        assert off.status_code == 200
-        row = by_title(off.json())["지어낸 과제 하나"]
-        assert (row["on"], row["source"], row["note"], row["reset"]) == (
-            False,
-            "admin",
-            "관리자가 끔",
-            False,
-        )
-        again = (await a.post(FILL, json={"apply": True}, headers=AUTH)).json()
-        assert again["fill"]["kept_off"] == 1 and again["fill"]["turned_on"] == 0
-        assert counts(again) == (5, 1, 4, 1, 0, 1)  # 둘은 여전히 되돌린 적 있음
+        preview = (await a.post(FILL, json={"apply": False}, headers=AUTH)).json()
+        assert preview["awaiting_reset_pick"] == 0 and preview["fill"]["awaiting_pick"] == 1
+        assert (preview["reset_lost"], preview["reset_lost_notice"]) == (False, None)
+        lines = [*preview["preview"]["open"], *preview["preview"]["closed"]]
+        by_year = next(x for x in lines if x["title"] == "지어낸 과제 셋")
+        assert by_year["needs_pick"] is True and by_year["alio"]["basis"] == "published"
+        for line in lines:
+            assert "was_reset" not in line and "pick_note" not in line
+        assert "되돌린" not in preview["notice"]
+        assert "공시 연도 기준이라 골라야 채우는 것 1건" in preview["notice"]
 
 
 async def test_final_stage_list_stays_closed_after_a_locked_summary_is_reset(app):
@@ -346,3 +387,52 @@ def test_the_reset_file_rides_in_the_promo_backup_bundle(tmp_path):
     with tarfile.open(dest) as tar:
         names = sorted(m.name.rsplit("/", 1)[-1] for m in tar.getmembers() if m.isfile())
     assert names == ["disclosure_ok.json", "disclosure_reset.json"]
+
+
+async def test_while_the_reset_record_is_lost_every_initial_row_needs_a_pick(app, tmp_path):
+    """되돌린 기록 파일이 깨진 뒤 — API 를 다시 띄워도(새 저장소 객체) 목록 안내가 유지되고,
+    고르지 않은 채우기는 0건(처음 상태인 줄을 모두 골라야 채운다), 골라 채우면 된다. 되돌리기를 한
+    번 하면 안내가 사라진다."""
+    desk = many(app)
+    folder = tmp_path / "promo-lost"
+    desk.reset_marks = FileDisclosureReset(folder)
+    async with client_for(app) as a:
+        await a.post(FILL, json=PICKED, headers=AUTH)  # 하나·셋 알리오로 켬, 둘 잠김
+        await a.post(RESET, json={"doc_ids": ["alio:own-1", "alio:own-2"]}, headers=AUTH)
+        desk.reset_marks.path.write_text("{", "utf-8")
+        listing = await _list(a)  # 읽기가 깨진 파일을 옮긴다
+        assert listing["broken_notice"].startswith("처음 상태로 되돌린 기록 파일이 깨져")
+        assert "모두 골라야" in listing["broken_notice"]
+        assert "되돌리면 새 기록이 만들어지고 이 안내가 사라집니다" in listing["broken_notice"]
+
+        desk.reset_marks = FileDisclosureReset(folder)  # API 재시작
+        listing = await _list(a)
+        assert listing["broken_notice"].startswith("처음 상태로 되돌린 기록 파일이 깨져")
+        assert counts(listing) == (5, 1, 4, 1, 0, 0)  # 표시는 잃었다
+        preview = (await a.post(FILL, json={"apply": False}, headers=AUTH)).json()
+        assert preview["reset_lost"] is True and preview["awaiting_reset_pick"] == 2
+        assert preview["reset_lost_notice"].startswith("처음 상태로 되돌린 기록을 읽지 못해")
+        assert "처음 상태로 되돌린 기록을 읽지 못해 모두 골라야 채우는 것 2건" in preview["notice"]
+        both = [*preview["preview"]["open"], *preview["preview"]["closed"]]
+        lines = {x["title"]: x for x in both}
+        for title in ("지어낸 과제 하나", "지어낸 과제 둘"):
+            line = lines[title]
+            assert line["needs_pick"] is True and line["pick_note"] == D.PICK_RESET_LOST
+            assert "was_reset" not in line  # 되돌렸는지는 알 수 없다
+        assert ".json" not in shown(preview) and not DOC_ID.search(shown(preview))
+        # 고르지 않은 채우기 — 0건(되돌렸던 '알리오로 켬'도 '잠김'도 다시 채워지지 않는다)
+        plain = (await a.post(FILL, json={"apply": True}, headers=AUTH)).json()
+        assert (plain["fill"]["turned_on"], plain["fill"]["locked"]) == (0, 0)
+        assert counts(plain) == (5, 1, 4, 1, 0, 0)
+        # 골라 채우면 된다 · 안내는 그대로다
+        body = {"apply": True, "doc_ids": ["alio:own-2"]}
+        picked = (await a.post(FILL, json=body, headers=AUTH)).json()
+        assert picked["fill"]["locked"] == 1 and picked["alio_closed_count"] == 1
+        assert picked["broken_notice"] is not None and picked["reset_lost"] is True
+        # 되돌리기를 한 번 하면 새 기록이 생기고 안내가 사라진다
+        out = (await a.post(RESET, json={"doc_ids": ["alio:own-3"]}, headers=AUTH)).json()
+        assert out["changed"] == 1 and out["broken_notice"] is None and out["reset_count"] == 1
+        desk.reset_marks = FileDisclosureReset(folder)  # 또 재시작해도
+        after = (await a.post(FILL, json={"apply": False}, headers=AUTH)).json()
+        assert after["broken_notice"] is None and after["reset_lost"] is False
+        assert after["awaiting_reset_pick"] == 1 and after["reset_lost_notice"] is None

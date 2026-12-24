@@ -190,21 +190,80 @@ def test_a_stale_mark_does_not_change_the_fill_plan(name, since, evidence):
 
 
 # ── 손으로 켜고 끈 뒤 ──────────────────────────────────────
-def test_turning_a_reset_row_on_or_off_by_hand_wins_and_the_mark_goes():
-    assert D.manual_clears_reset(EARLIER) is True and D.manual_clears_reset(None) is False
-    # 켜기: 관리자가 켬
-    on = D.manual_evidence(True, None, None, DAY, reset=True)
+def test_turning_a_reset_row_on_by_hand_wins_and_the_mark_goes():
+    assert D.manual_clears_reset(True, EARLIER) is True
+    assert D.manual_clears_reset(True, None) is False
+    on = D.manual_evidence(True, None, None, DAY)
     assert (on.source, on.status, on.at) == ("admin", "open", DAY)
-    # 끄기: 되돌린 요약문은 '관리자가 끔'으로 남는다 — 기록을 지운 뒤 채우기가 한 번에 켜지 않게
-    off = D.manual_evidence(False, None, None, DAY, reset=True)
-    assert (off.source, off.status, off.alio, off.at) == ("admin", "closed", None, DAY)
-    assert D.held_off(None, off) and D.row_state(None, off).note == D.NOTE_ADMIN_OFF
+    # 켠 뒤: 관리자가 켬 — 채우기가 끄지도 잠그지도 않는다(알리오 비공개여도 알리기만)
     targets, matches = scene()
-    plan = D.plan_fill(targets, matches, {}, {"alio:own-1": off}, DAY)  # 기록은 지워졌다
-    assert "alio:own-1" in plan.kept_off and "alio:own-1" not in plan.turn_on
-    # 되돌린 적 없는 처음 상태를 끄는 것은 종전 그대로(기록을 남기지 않는다)
-    assert D.manual_evidence(False, None, None, DAY) is None
-    assert D.manual_evidence(False, None, None, DAY, reset=False) is None
+    plan = D.plan_fill(targets, matches, {"alio:own-2": DAY}, {"alio:own-2": on}, DAY)
+    assert "alio:own-2" in plan.admin_conflict and "alio:own-2" not in plan.new_locks
+
+
+def test_turning_a_reset_row_off_by_hand_changes_nothing():
+    """되돌린 요약문은 이미 꺼져 있다 — 손으로 끄는 것은 근거 기록을 쓰지 않고 되돌린 기록도 지우지
+    않는다. 그래서 그 뒤의 채우기도 여전히 골라야 채운다(공개로 맞는 줄도, 비공개로 맞는 줄도)."""
+    assert D.manual_clears_reset(False, EARLIER) is False
+    assert D.manual_clears_reset(False, None) is False
+    assert D.manual_evidence(False, None, None, DAY) is None  # 기록을 남기지 않는다
+    targets, matches = scene()
+    marks = {"alio:own-1": EARLIER, "alio:own-2": EARLIER}  # 끈 뒤에도 그대로인 기록
+    plan = D.plan_fill(targets, matches, {}, {}, DAY, reset=frozenset(marks))
+    assert plan.new_locks == () and plan.turn_on == ("alio:own-3",)  # own-3 은 되돌린 적 없다
+    assert plan.reset_pending == ("alio:own-1", "alio:own-2")
+    assert D.row_state(None, None, EARLIER).reset_at == EARLIER  # 여전히 '되돌린 적 있음'
+
+
+def test_why_switching_off_must_not_become_admin_off():
+    """'관리자가 끔' 기록이 막는 것은 다시 켜기뿐이다 — 알리오 비공개로 맞으면 채우기가 고르지
+    않아도 잠근다(ADR 0107 의 동작, 바꾸지 않는다). 되돌린 잠김 줄을 끌 때 '관리자가 끔'으로 바꾸고
+    되돌린 기록을 지우면 다음 채우기가 한 번에 다시 잠근다 — 그래서 끄는 것은 아무것도 바꾸지
+    않는다."""
+    targets, matches = scene()
+    evidence = {"alio:own-1": ADMIN_OFF, "alio:own-2": ADMIN_OFF}
+    plan = D.plan_fill(targets, matches, {}, evidence, DAY)  # 되돌린 기록 없음
+    assert plan.new_locks == ("alio:own-2",)  # 비공개로 맞은 것은 잠긴다
+    assert plan.kept_off == ("alio:own-1",)  # 공개로 맞은 것만 그대로 꺼져 있다
+
+
+# ── 되돌린 기록을 읽지 못하는 동안 ───────────────────────────
+def test_while_the_marks_are_lost_every_initial_row_needs_a_pick():
+    summaries = [own(n, f"지어낸 과제 {n}") for n in range(1, 6)]
+    items = [
+        *items_of(
+            alio_summary(1, "지어낸 과제 1"),  # 처음 상태 · 공개
+            alio_summary(2, "지어낸 과제 2", status="비공개"),  # 처음 상태 · 비공개
+            alio_summary(3, "지어낸 과제 3", status="비공개"),  # 관리자가 켬
+            alio_summary(4, "지어낸 과제 4"),  # 관리자가 끔
+        ),
+        catalog_row("F-5", "지어낸 과제 5", year=2025),  # 처음 상태 · 공시 연도 기준
+    ]
+    targets = [d.doc_id for d in summaries]
+    matches = D.match_all(summaries, items)
+    on = {"alio:own-3": SINCE}
+    evidence = {"alio:own-3": ADMIN_ON, "alio:own-4": ADMIN_OFF}
+    plan = D.plan_fill(targets, matches, on, evidence, DAY, reset_lost=True)
+    # 처음 상태인 셋은 고르기 전에는 켜지도 잠그지도 않는다 — 되돌렸던 것일 수 있다
+    assert plan.reset_lost is True and not plan.changes
+    assert plan.turn_on == () and plan.new_locks == ()
+    assert plan.pending == ("alio:own-1", "alio:own-2", "alio:own-5")
+    assert plan.reset_pending == plan.pending
+    # 처음 상태가 아닌 줄은 종전 그대로
+    assert plan.admin_conflict == ("alio:own-3",) and plan.kept_off == ("alio:own-4",)
+    notice = D.fill_notice(plan, applied=False)
+    assert "처음 상태로 되돌린 기록을 읽지 못해 모두 골라야 채우는 것 3건" in notice
+    assert "되돌린 적이 있어" not in notice and "공시 연도 기준이라" not in notice
+    # 고르면 채운다 · 기록을 읽을 수 있으면(기록 없음) 종전처럼 한 번에 채운다
+    picked = D.plan_fill(
+        targets, matches, on, evidence, DAY, chosen={"alio:own-2"}, reset_lost=True
+    )
+    assert picked.new_locks == ("alio:own-2",) and picked.turn_on == ()
+    assert picked.pending == ("alio:own-1", "alio:own-5")
+    plain = D.plan_fill(targets, matches, on, evidence, DAY)
+    assert plain.reset_lost is False
+    assert plain.turn_on == ("alio:own-1",) and plain.new_locks == ("alio:own-2",)
+    assert plain.pending == ("alio:own-5",) and plain.reset_pending == ()
 
 
 # ── 결과 문구 ─────────────────────────────────────────────

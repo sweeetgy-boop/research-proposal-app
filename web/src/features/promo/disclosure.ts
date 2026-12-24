@@ -44,6 +44,34 @@ export const selectable = (row: DisclosureRow) => !row.locked;
 /** 처음 상태로 되돌릴 것이 있는 줄 — 켜진 것·관리자가 끈 것·잠긴 것(이미 처음 상태인 줄은 아니다) */
 export const resettable = (row: DisclosureRow) => row.locked || row.on || row.source !== null;
 
+/** 처음 상태로 되돌리기 확인 창 — 어디서 눌렀나: 줄의 단추(row)·고른 여러 건(picked)·보이는 잠긴 줄(locked) */
+export interface ResetAsk {
+  ids: string[];
+  from: "row" | "picked" | "locked";
+}
+
+const resetSubject = (ask: ResetAsk) => (ask.from === "row" ? "이 요약문" : ask.from === "locked" ? `보이는 잠긴 ${ask.ids.length}건` : `고른 ${ask.ids.length}건`);
+
+export const resetTitle = (ask: ResetAsk) => `${resetSubject(ask)}을 처음 상태로 되돌릴까요?`;
+
+export const resetDescription = (ask: ResetAsk) =>
+  `${resetSubject(ask)}을 처음 상태(기본 제외)로 되돌립니다. 알리오 자료로 채우기에서는 다시 골라야 채워집니다.`;
+
+/** 되돌리면 무엇이 바뀌나 — 켜진 줄은 꺼지고 목록에서 빠진다, 잠긴 줄은 잠금이 풀린다(켜지지는 않는다), 꺼져 있던 줄은 계속 빠진다 */
+export function resetEffects(rows: DisclosureRow[], ids: string[]): string[] {
+  const chosen = new Set(ids);
+  const picked = rows.filter((r) => chosen.has(rowId(r)));
+  const locked = picked.filter((r) => r.locked).length;
+  const on = picked.filter((r) => !r.locked && r.on).length;
+  const off = picked.length - locked - on;
+  const out: string[] = [];
+  if (on > 0) out.push(`공개 확인이 켜진 ${on}건은 꺼지고 연구과제 홍보문 종료 단계 목록에서 빠집니다.`);
+  if (locked > 0) out.push(`알리오에서 원문 비공개로 확인돼 잠긴 ${locked}건의 잠금을 풉니다 — 되돌린 뒤에는 손으로 켤 수 있게 됩니다.`);
+  if (off > 0) out.push(`꺼져 있던 ${off}건은 종료 단계 목록에서 계속 빠집니다(관리자가 끈 기록만 지워집니다).`);
+  out.push("되돌린다고 공개 확인이 켜지지는 않습니다.");
+  return out;
+}
+
 /** 되돌린 적 있는 줄 수 */
 export const resetCount = (rows: DisclosureRow[]) => rows.filter((r) => r.reset === true).length;
 

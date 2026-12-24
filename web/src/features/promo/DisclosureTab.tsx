@@ -3,7 +3,8 @@
  *    알리오에서 비공개로 확인된 요약문은 잠긴다(손으로도 켤 수 없다).
  *  - 나머지는 줄을 골라 한꺼번에 켜고 끈다(확인 창). 줄 하나는 그 줄의 [켜기]/[끄기]로 바로.
  *  - [처음 상태로]: 잠긴 줄·관리자가 끈 줄·켜진 줄을 처음 상태(기본 제외)로 되돌린다(확인 창 — 줄 하나, 고른 여러 건, 보이는 잠긴 줄).
- *    되돌려도 켜지지 않는다. 되돌린 줄은 "되돌린 적 있음"으로 보이고, 알리오 자료로 채울 때 골라야 채워진다.
+ *    되돌려도 켜지지 않는다(켜져 있던 줄은 꺼진다 — 확인 창이 무엇이 바뀌는지 적는다). 되돌린 줄은 "되돌린 적 있음"으로 보이고,
+ *    알리오 자료로 채울 때 골라야 채워진다. 되돌린 기록을 읽지 못하는 동안에는 처음 상태인 줄을 모두 골라야 채운다(서버가 정한다).
  *  확인은 '알 수 없음'만 풀어 준다 — 비공개 표시·사내 전용·진행 중인 요약문은 이 목록에 없고 켤 수도 없다(서버가 정한다).
  *  관리자 토큰만(서버도 403). 글은 수집 자료(비신뢰) — 글자로만 그린다. 내부 번호는 그리지 않는다. */
 import * as React from "react";
@@ -39,12 +40,16 @@ import {
   filterRows,
   pickedTitles,
   resetCountsLine,
+  resetDescription,
+  resetEffects,
+  resetTitle,
   resettable,
   rowId,
   rowMeta,
   rowStatus,
   selectable,
   withRow,
+  type ResetAsk,
 } from "./disclosure";
 
 const NO_TITLE = "제목 없는 요약문";
@@ -239,7 +244,7 @@ function FillDialog({ open, onClose, onDone }: { open: boolean; onClose: () => v
       open={open}
       onClose={onClose}
       title="알리오 자료로 채우기"
-      description="앱에 들어온 알리오 자료의 공개 여부와 과제명·연도가 확실히 맞는 요약문만 채웁니다. 손으로 켜거나 끈 요약문은 바꾸지 않습니다."
+      description="앱에 들어온 알리오 자료의 공개 여부와 과제명·연도가 확실히 맞는 요약문만 채웁니다. 손으로 켠 요약문은 바꾸지 않습니다. 손으로 끈 요약문은 켜지 않지만, 알리오에서 비공개로 확인되면 잠급니다."
       footer={
         <>
           <Button variant="outline" onClick={onClose}>
@@ -276,7 +281,14 @@ function FillDialog({ open, onClose, onDone }: { open: boolean; onClose: () => v
                 </AlertDescription>
               </Alert>
             )}
-            {resetPick > 0 && (
+            {preview.reset_lost && preview.reset_lost_notice && (
+              <Alert variant="warning" role="status" data-testid="promo-disclosure-fill-reset-lost">
+                <AlertDescription>
+                  {preview.reset_lost_notice} (고른 {picked.size}건)
+                </AlertDescription>
+              </Alert>
+            )}
+            {!preview.reset_lost && resetPick > 0 && (
               <Alert variant="warning" role="status" data-testid="promo-disclosure-fill-reset-pick">
                 <AlertDescription>
                   처음 상태로 되돌린 적이 있는 요약문 {resetPick}건은 자동으로 채우지 않습니다. 아래에서 다시 채울 것을 확인해 고른 것만
@@ -316,7 +328,7 @@ export default function DisclosureTab() {
   const [picked, setPicked] = React.useState<ReadonlySet<string>>(new Set());
   const [asking, setAsking] = React.useState<boolean | null>(null); // 켤까(true)·끌까(false)
   const [filling, setFilling] = React.useState(false);
-  const [resetting, setResetting] = React.useState<string[] | null>(null); // 처음 상태로 되돌릴 줄(확인 창)
+  const [resetting, setResetting] = React.useState<ResetAsk | null>(null); // 처음 상태로 되돌릴 줄(확인 창)
   const [busy, setBusy] = React.useState(false);
   const data = q.data;
   const shown = React.useMemo(() => filterRows(data?.rows ?? [], query), [data, query]);
@@ -329,7 +341,8 @@ export default function DisclosureTab() {
   // 처음 상태로 — 고른 것 가운데 되돌릴 것이 있는 줄, 그리고 (고를 수 없는) 잠긴 줄은 보이는 것을 한꺼번에
   const chosenReset = React.useMemo(() => (data?.rows ?? []).filter((r) => picked.has(rowId(r)) && selectable(r) && resettable(r)).map(rowId), [data, picked]);
   const shownLocked = React.useMemo(() => shown.filter((r) => r.locked).map(rowId), [shown]);
-  const resetList = React.useMemo(() => pickedTitles(data?.rows ?? [], resetting ?? []), [data, resetting]);
+  const resetList = React.useMemo(() => pickedTitles(data?.rows ?? [], resetting?.ids ?? []), [data, resetting]);
+  const resetNotes = React.useMemo(() => (resetting ? resetEffects(data?.rows ?? [], resetting.ids) : []), [data, resetting]);
   const resetLine = data ? resetCountsLine(data) : "";
 
   const pick = (id: string, on: boolean) =>
@@ -466,12 +479,12 @@ export default function DisclosureTab() {
               <Button variant="outline" size="sm" disabled={busy || chosen.length === 0 || tooMany} onClick={() => setAsking(false)}>
                 고른 {chosen.length}건 공개 확인 끄기
               </Button>
-              <Button variant="outline" size="sm" disabled={busy || chosenReset.length === 0 || tooMany} onClick={() => setResetting(chosenReset)}>
+              <Button variant="outline" size="sm" disabled={busy || chosenReset.length === 0 || tooMany} onClick={() => setResetting({ ids: chosenReset, from: "picked" })}>
                 고른 {chosenReset.length}건 처음 상태로
               </Button>
               {/* 잠긴 줄은 고를 수 없다(켜고 끌 것이 없다) — 찾기로 보이는 잠긴 줄을 한꺼번에 되돌린다 */}
               {shownLocked.length > 0 && (
-                <Button variant="outline" size="sm" disabled={busy || shownLocked.length > BULK_MAX} onClick={() => setResetting(shownLocked)}>
+                <Button variant="outline" size="sm" disabled={busy || shownLocked.length > BULK_MAX} onClick={() => setResetting({ ids: shownLocked, from: "locked" })}>
                   보이는 잠긴 {shownLocked.length}건 처음 상태로
                 </Button>
               )}
@@ -488,7 +501,7 @@ export default function DisclosureTab() {
                   row={r}
                   picked={picked.has(rowId(r))}
                   onPick={(on) => pick(rowId(r), on)}
-                  onReset={() => setResetting([rowId(r)])}
+                  onReset={() => setResetting({ ids: [rowId(r)], from: "row" })}
                   onError={setError}
                 />
               ))}
@@ -531,14 +544,14 @@ export default function DisclosureTab() {
       <Dialog
         open={resetting !== null}
         onClose={() => setResetting(null)}
-        title={`고른 ${resetting?.length ?? 0}건을 처음 상태로 되돌릴까요?`}
-        description={`고른 ${resetting?.length ?? 0}건을 처음 상태(기본 제외)로 되돌립니다. 알리오 자료로 채우기에서는 다시 골라야 채워집니다.`}
+        title={resetting ? resetTitle(resetting) : "처음 상태로 되돌릴까요?"}
+        description={resetting ? resetDescription(resetting) : undefined}
         footer={
           <>
             <Button variant="outline" onClick={() => setResetting(null)}>
               취소
             </Button>
-            <Button disabled={busy || !resetting?.length} onClick={() => void resetMany(resetting ?? [])}>
+            <Button disabled={busy || !resetting?.ids.length} onClick={() => void resetMany(resetting?.ids ?? [])}>
               되돌리기
             </Button>
           </>
@@ -553,7 +566,14 @@ export default function DisclosureTab() {
             ))}
           </ul>
           {resetList.more > 0 && <p className="text-muted-foreground">외 {resetList.more}건</p>}
-          <p>되돌려도 공개 확인이 켜지지는 않습니다 — 잠금과 켜고 끈 기록만 지워지고, 연구과제 홍보문 종료 단계 목록에서는 계속 빠집니다.</p>
+          {/* 무엇이 바뀌는지 — 켜진 줄은 꺼지고 목록에서 빠진다, 잠긴 줄은 잠금이 풀린다, 꺼져 있던 줄은 계속 빠진다 */}
+          <ul className="space-y-1" aria-label="되돌리면 바뀌는 것" data-testid="promo-disclosure-reset-effects">
+            {resetNotes.map((note, i) => (
+              <li key={i} className="break-words">
+                {note}
+              </li>
+            ))}
+          </ul>
         </div>
       </Dialog>
       <FillDialog open={filling} onClose={() => setFilling(false)} onDone={filled} />

@@ -244,8 +244,12 @@ export interface DisclosureFill extends DisclosureSummary {
     /** 골라야 채워지는 수(공시 연도 기준 + 처음 상태로 되돌린 적 있음) */
     awaiting_pick: number;
   };
-  /** `fill.awaiting_pick` 가운데 처음 상태로 되돌린 적이 있어서 골라야 하는 수 */
+  /** `fill.awaiting_pick` 가운데 처음 상태로 되돌린 적이 있어서(또는 되돌린 기록을 읽지 못해서) 골라야 하는 수 */
   awaiting_reset_pick?: number;
+  /** 되돌린 기록을 읽지 못한다 — 처음 상태인 요약문을 모두 골라야 채운다 */
+  reset_lost?: boolean;
+  /** 그때의 안내(서버 문구) */
+  reset_lost_notice?: string | null;
   preview: { open: DisclosureFillLine[]; closed: DisclosureFillLine[]; ambiguous: DisclosureAmbiguousLine[]; truncated: boolean };
   notice: string;
 }

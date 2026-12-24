@@ -142,3 +142,31 @@ def test_writers_take_turns_under_the_folder_lock(tmp_path):
     assert len(FileDisclosureOk(folder).load()) == 24
     names = sorted(p.name for p in folder.iterdir())
     assert names == [".lock", "disclosure_ok.json", "disclosure_reset.json"]  # 잠금 파일은 하나
+
+
+def test_a_moved_broken_file_keeps_the_store_broken_across_restarts(tmp_path):
+    """깨진 파일을 옮긴 뒤 본 파일이 새로 써지기 전까지는 '읽지 못하는 상태' — 새 객체(API 재시작
+    뒤)도 그렇게 시작하고, 새로 써지면 풀린다(옮긴 파일은 남는다)."""
+    folder = tmp_path / "promo"
+    assert FileDisclosureReset(folder).broken is False  # 폴더도 없다
+    store = FileDisclosureReset(folder)
+    store.put({"alio:own-1": DAY})
+    store.path.write_text("{", "utf-8")
+    assert store.load() == {} and store.broken
+    # 재시작
+    again = FileDisclosureReset(folder)
+    assert again.broken is True and not again.path.exists()
+    assert again.load() == {} and again.broken is True  # 읽어도 그대로
+    again.check()  # 본 파일이 없는 것은 깨진 것이 아니다 — 쓰기는 된다
+    other = FileDisclosureReset(folder)  # 같은 때의 다른 요청
+    again.put({"alio:own-2": DAY})
+    assert again.broken is False
+    assert other.broken is True and other.load() == {"alio:own-2": DAY}
+    assert other.broken is False  # 파일로 다시 본다
+    assert FileDisclosureReset(folder).broken is False  # 새로 써졌다 — 옮긴 파일이 남아 있어도
+    assert len([p for p in folder.iterdir() if ".broken-" in p.name]) == 1
+    # 다른 저장 파일의 옮긴 파일은 상관없다
+    clean = tmp_path / "clean"
+    clean.mkdir()
+    (clean / "disclosure_ok.json.broken-20261224000000").write_text("{", "utf-8")
+    assert FileDisclosureReset(clean).broken is False
