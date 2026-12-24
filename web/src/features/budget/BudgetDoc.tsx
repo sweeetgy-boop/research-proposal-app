@@ -316,6 +316,7 @@ function Editor({ view, config, onDirty }: { view: BudgetView; config: BudgetCon
   const [attach, setAttach] = React.useState(view.attach);
   const [result, setResult] = React.useState<EstimateResult>(view.result);
   const [summary, setSummary] = React.useState<Summary>(view.summary);
+  const [appendixProblem, setAppendixProblem] = React.useState(view.appendix_problem);
   const [typed, setTyped] = React.useState(0); // 입력을 고친 횟수
   const [computed, setComputed] = React.useState(0); // 계산이 따라온 횟수
   const [computeError, setComputeError] = React.useState<unknown>(null);
@@ -339,6 +340,7 @@ function Editor({ view, config, onDirty }: { view: BudgetView; config: BudgetCon
     setAttach(next.attach);
     setResult(next.result);
     setSummary(next.summary);
+    setAppendixProblem(next.appendix_problem);
     setComputeError(null);
     setComputed(typed);
   };
@@ -370,6 +372,7 @@ function Editor({ view, config, onDirty }: { view: BudgetView; config: BudgetCon
         .then((out) => {
           setResult(out.result);
           setSummary(out.summary);
+          setAppendixProblem(out.appendix_problem);
           setComputeError(null);
           setComputed(mine);
         })
@@ -543,9 +546,14 @@ function Editor({ view, config, onDirty }: { view: BudgetView; config: BudgetCon
             <Checkbox className="mt-0.5" checked={attach} onChange={(e) => touch(() => setAttach(e.target.checked))} />
             <span>
               별첨으로 붙이기
-              <span className="block text-xs text-muted-foreground">제안서 한글 파일 뒤에 "{config.appendix_name}"을 붙일지 정해 둡니다.</span>
+              <span className="block text-xs text-muted-foreground">제안서를 마무리할 때 한글 파일 뒤에 "{config.appendix_name}"을 붙입니다.</span>
             </span>
           </label>
+          {attach && !stale && appendixProblem && (
+            <p role="alert" className="break-words text-sm font-medium text-destructive" data-testid="budget-appendix-problem">
+              {appendixProblem}
+            </p>
+          )}
         </section>
       </fieldset>
 

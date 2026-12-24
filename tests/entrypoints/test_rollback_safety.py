@@ -321,6 +321,7 @@ async def make_budget(c, h, tmp_path: Path) -> Made:
         feature_calls=(
             ("GET", "/v1/budget/{id}", None),
             ("PUT", "/v1/budget/{id}", {**body, "base_version": 2}),
+            ("PUT", "/v1/budget/{id}/attach", {"base_version": 2, "attach": False}),
             ("POST", "/v1/budget/{id}/compute", {"budget": budget}),
         ),
     )

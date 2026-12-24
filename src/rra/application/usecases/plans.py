@@ -29,6 +29,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from rra.application.ports.plan_budget import PlanBudgetPort
 from rra.application.usecases.proposal_values import ProposalValues
 from rra.application.usecases.similar_rows import similar_rows
 from rra.domain.models import Principal
@@ -46,7 +47,10 @@ from rra.domain.rules import forms as form_rules
 from rra.domain.rules import plan_budget as pb
 from rra.domain.rules import plans as rules
 from rra.domain.rules import proposal_values as pv
+from rra.domain.rules.budget_carry import FAILED as CARRY_FAILED
+from rra.domain.rules.budget_carry import carry_notice
 from rra.domain.rules.llm_output import parse_object
+from rra.domain.rules.project_docs import GuardRejected
 
 logger = logging.getLogger("rra.plans")
 
@@ -116,8 +120,10 @@ class PlanDesk:
         proposal_spec: FormSpec,
         eval_spec: FormSpec,
         settings: PlansSettings | None = None,
+        proposal_budget: PlanBudgetPort | None = None,  # 제안서 산출내역 (ADR 0117)
     ):
         self.projects = projects
+        self.proposal_budget = proposal_budget
         self.proposal_values = proposal_values
         self.overlap = overlap
         self.ask, self.system, self.eval_system = ask, system, eval_system
@@ -203,6 +209,17 @@ class PlanDesk:
         if start is None or due is None or due < start:
             return 1
         return max(1, min(self.settings.max_years, due.year - start.year + 1))
+
+    def _carried_budget(self, owner: str, run_id: str) -> tuple[dict[str, Any], bool]:
+        """(제안서 산출내역 — 없으면 빈 값, 읽다 실패했는가). 예산 때문에 이어 쓰기를 멈추지
+        않는다."""
+        if self.proposal_budget is None:
+            return {}, False
+        try:
+            return self.proposal_budget.budget_for_plan(owner, run_id) or {}, False
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("plans.budget_unreadable run=%s error=%s", run_id, type(exc).__name__)
+            return {}, True
 
     async def from_proposal(
         self, owner: str, run_id: str, principal: Principal, project_id: str | None = None
@@ -293,7 +310,17 @@ class PlanDesk:
             "plan": info.model_dump(mode="json"),
             "source": {"origin": "run", "run_id": run_id, "version": parsed.version},
         }
-        content = rules.plan_content(self.plan_spec, base, {}, {})
+        budget, failed = self._carried_budget(owner, run_id)
+
+        def content_with(raw: dict[str, Any], notice: str) -> dict[str, Any]:
+            plan = {**base["plan"], "notices": [*notices, notice] if notice else notices}
+            return rules.plan_content(self.plan_spec, {**base, "plan": plan}, {}, raw)
+
+        try:
+            notice = carry_notice(budget.get("months"), start, due) if budget else ""
+            content = content_with(budget, CARRY_FAILED if failed else notice)
+        except GuardRejected:  # 계획서의 줄 수 상한 등에 걸렸다 — 예산만 비운다
+            content = content_with({}, CARRY_FAILED)
         return self.projects.create_doc(
             owner,
             kind=PLAN_KIND,

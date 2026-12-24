@@ -1,8 +1,9 @@
 """예상 연구비(안) 유스케이스(ADR 0115) — 본문 금액 써 넣기의 갈래. 가짜 RunManager·가짜 과제 폴더
 (실제 저장·AI 없음). 숫자는 지어낸 것이다.
 
-본문 금액은 RunManager 의 "양식 칸만 바뀜 → 입력만 저장" 갈래로만 넣는다 — 섹션을 다시 쓰는 길로
-새지 않는지, 넣지 못하는 상태에서 제안서를 건드리지 않는지를 본다.
+본문 금액은 `RunManager.set_budget`(ADR 0116) 하나로만 넣는다 — 어떤 작성 상태에서든 들어가고, 쓰기·
+검토가 제안서를 잡고 있을 때와 이전 양식에서만 까닭을 알리고 건드리지 않는지를 본다. 별첨 원천
+(ADR 0117)이 언제 별첨을 내놓고 언제 빠지는지도 여기서 본다.
 """
 
 from __future__ import annotations
@@ -15,13 +16,21 @@ from typing import Any
 import pytest
 import yaml
 
+from rra.application.ports.appendix import AppendixSource
+from rra.application.ports.plan_budget import PlanBudgetPort
 from rra.application.ports.run_store import RunBusy, RunNotFound
-from rra.application.usecases.budget import KIND, BudgetDesk, EstimateLocked, NotAnEstimate
+from rra.application.usecases.budget import (
+    KIND,
+    AppendixUnavailable,
+    BudgetAppendixSource,
+    BudgetDesk,
+    EstimateLocked,
+    NotAnEstimate,
+)
 from rra.domain.models.budget import BudgetSettings
 from rra.domain.models.project import WorkDoc
 from rra.domain.models.request import Budget, ProposalRequest
 from rra.domain.rules import budget_estimate as rules
-from rra.domain.rules import request_change
 
 ROOT = Path(__file__).parents[2]
 SETTINGS = BudgetSettings.model_validate(
@@ -48,28 +57,14 @@ def request(**budget: Any) -> ProposalRequest:
 
 @dataclass
 class FakeRuns:
-    """RunManager 가운데 유스케이스가 쓰는 것 — 진짜와 같은 규칙으로 바뀐 칸을 센다."""
+    """RunManager 가운데 유스케이스가 쓰는 것 — `set_budget` 은 준 칸만 바꾼다(진짜와 같다)."""
 
     req: ProposalRequest | None = field(default_factory=request)
     status_name: str = "drafted"
     draft_version: int = 1
     legacy: bool = False
-    working: Any = None
     busy: bool = False
-    extra_sections: list[str] = field(default_factory=list)
-    calls: list[str] = field(default_factory=list)
-    saved_only: bool = True
-    claimed: bool = False  # 다시 쓰기가 제안서를 잡고 있다
-
-    @property
-    def store(self) -> Any:
-        return self
-
-    def claim(self, user: str, run_id: str) -> Any:
-        if self.claimed:
-            raise RunBusy(run_id)
-        self.claimed = True
-        return SimpleNamespace(release=lambda: setattr(self, "claimed", False))
+    calls: list[dict[str, Any]] = field(default_factory=list)
 
     async def status(self, user: str, run_id: str) -> Any:
         if self.req is None or (user, run_id) != (OWNER, RUN):
@@ -86,24 +81,16 @@ class FakeRuns:
         await self.status(user, run_id)
         return self.req  # type: ignore[return-value]
 
-    async def load_working(self, user: str, run_id: str) -> Any:
-        return self.working
-
-    async def request_change_preview(self, user, run_id, req) -> dict[str, Any]:
-        self.calls.append("preview")
-        fields = request_change.changed_fields(
-            self.req.model_dump(mode="json"), req.model_dump(mode="json")
-        )
-        return {"fields": fields, "sections": list(self.extra_sections), "can_regenerate": True}
-
-    async def regenerate(self, user, run_id, req, *, mode: str = "sections") -> Any:
-        self.calls.append(f"regenerate:{mode}")
-        assert self.claimed  # 제안서를 잡은 채로 넣는다
+    async def set_budget(self, user: str, run_id: str, **change: Any) -> ProposalRequest:
+        await self.status(user, run_id)
+        self.calls.append(change)
         if self.busy:
             raise RunBusy(run_id)
-        if self.saved_only:
-            self.req = req
-        return SimpleNamespace(saved_only=self.saved_only)
+        now = self.req.budget or Budget()  # type: ignore[union-attr]
+        self.req = self.req.model_copy(  # type: ignore[union-attr]
+            update={"budget": Budget.model_validate(now.model_dump() | change)}
+        )
+        return self.req
 
 
 class FakeProjects:
@@ -188,12 +175,12 @@ async def test_two_requests_at_once_still_make_one_document():
     assert len(desk.projects.docs) == 1
 
 
-async def test_save_writes_the_chosen_amount_through_the_form_only_path():
+async def test_save_writes_the_chosen_amount_through_set_budget():
     runs = FakeRuns()
     desk, doc = await desk_with(runs)
     out = await save(desk, doc, account="연구개발비")
     assert out.saved is True and out.sync.applied is True and out.sync.changed is True
-    assert runs.calls == ["preview", "regenerate:sections"]
+    assert runs.calls == [{"amount_thousand_krw": NET, "account": "연구개발비"}]
     assert runs.req.budget == Budget(account="연구개발비", amount_thousand_krw=NET)
     # 다른 입력 칸은 그대로다
     assert runs.req.goal == "지어낸 목표"
@@ -204,75 +191,53 @@ async def test_save_writes_the_chosen_amount_through_the_form_only_path():
     assert runs.calls == []
 
 
-async def test_never_takes_the_path_that_rewrites_sections():
-    """미리 보기가 다시 쓸 섹션을 알리면(양식 칸만 바뀐 것이 아니면) 저장 길을 부르지 않는다."""
-    runs = FakeRuns(extra_sections=["objective"])
-    desk, doc = await desk_with(runs)
-    out = await save(desk, doc)
-    assert out.saved is True  # 산출내역은 저장됐다
-    assert out.sync.applied is False and out.sync.code == "failed"
-    assert runs.calls == ["preview"] and runs.req.budget is None
-
-
 @pytest.mark.parametrize(
-    ("change", "code"),
+    ("status", "version"),
     [
-        ({"status_name": "final_reviewing"}, "reviewing"),
-        ({"status_name": "draft_reviewing"}, "reviewing"),
-        ({"status_name": "running", "draft_version": 0}, "busy"),
-        ({"status_name": "failed", "draft_version": 0}, "no_draft"),
-        ({"status_name": "interrupted"}, "not_editable"),
-        ({"working": {"sections": []}}, "working"),
-        ({"legacy": True}, "legacy"),
+        ("interrupted", 0),  # 초안 전에 멈췄다
+        ("failed", 0),
+        ("drafted", 1),
+        ("editing", 2),  # 저장하지 않은 임시 편집이 있어도 같다
+        ("final_reviewed", 2),
+        ("finalized", 3),
     ],
 )
-async def test_blocked_states_leave_the_proposal_untouched(change, code):
-    runs = FakeRuns()
+async def test_every_resting_state_takes_the_amount(status, version):
+    runs = FakeRuns(status_name=status, draft_version=version)
     desk, doc = await desk_with(runs)
-    for key, value in change.items():
-        setattr(runs, key, value)
     out = await save(desk, doc)
-    assert out.saved is True and out.doc.version == 2
-    assert (out.sync.applied, out.sync.changed, out.sync.code) == (False, False, code)
-    assert out.sync.message == rules.block_message(code)
-    assert runs.calls == [] and runs.req.budget is None
+    assert (out.sync.applied, out.sync.changed, out.sync.code) == (True, True, "")
+    assert runs.req.budget == Budget(account="", amount_thousand_krw=NET)
+    assert ("[최종 마무리]를 다시" in out.sync.note) is (status == "finalized")
+
+
+async def test_busy_legacy_and_missing_proposals_are_told_and_untouched():
+    runs = FakeRuns(busy=True)  # 쓰는 중·검토 중 — 제안서가 잡혀 있다
+    desk, doc = await desk_with(runs)
+    out = await save(desk, doc)
+    assert out.saved is True and out.doc.version == 2  # 산출내역은 저장됐다
+    assert (out.sync.applied, out.sync.changed, out.sync.code) == (False, False, "busy")
+    assert out.sync.message == rules.block_message("busy") and runs.req.budget is None
     state = await desk.body_state(OWNER, out.doc)
     assert state["state"] == "differs" and state["wanted"] == NET and state["current"] is None
-
-
-async def test_busy_run_and_missing_run_are_told():
-    runs = FakeRuns(busy=True)
-    desk, doc = await desk_with(runs)
-    out = await save(desk, doc)
-    assert out.sync.code == "busy" and runs.req.budget is None
+    runs.busy, runs.legacy, runs.calls = False, True, []
+    old = await desk.sync_body(OWNER, out.doc)
+    assert old.applied is False and old.code == "legacy" and runs.calls == []
     runs.req = None  # 제안서가 지워졌다
     gone = await desk.sync_body(OWNER, out.doc)
     assert gone.applied is False and gone.code == "no_run"
     assert (await desk.body_state(OWNER, out.doc))["state"] == "no_run"
 
 
-async def test_amount_is_not_written_while_the_proposal_is_being_rewritten():
-    """다시 쓰기는 끝에 자기가 받은 입력을 통째로 저장한다 — 그 사이에 넣으면 사라지므로 넣지
-    않고 알린다. 끝난 뒤 다시 저장하면 들어간다."""
-    runs = FakeRuns(claimed=True)
-    desk, doc = await desk_with(runs)
-    out = await save(desk, doc)
-    assert out.saved is True and (out.sync.applied, out.sync.code) == (False, "busy")
-    assert "끝난 뒤 다시 저장" in out.sync.message
-    assert runs.calls == [] and runs.req.budget is None
-    runs.claimed = False
-    again = await save(desk, out.doc)
-    assert again.saved is False and again.sync.applied is True
-    assert runs.req.budget.amount_thousand_krw == NET
-    assert runs.claimed is False  # 놓아 준다
+async def test_unexpected_failure_keeps_the_estimate_and_says_try_again():
+    class Broken(FakeRuns):
+        async def set_budget(self, user: str, run_id: str, **change: Any) -> ProposalRequest:
+            raise OSError("지어낸 디스크 오류")
 
-
-async def test_a_result_that_did_not_save_is_not_a_success():
-    runs = FakeRuns(saved_only=False)
-    desk, doc = await desk_with(runs)
+    desk, doc = await desk_with(Broken())
     out = await save(desk, doc)
-    assert (out.sync.applied, out.sync.changed, out.sync.code) == (False, False, "failed")
-    assert runs.claimed is False
+    assert out.saved is True and out.sync.code == "failed"
+    assert "디스크" not in out.sync.message
 
 
 async def test_account_with_extra_spaces_is_left_alone():
@@ -372,3 +337,86 @@ async def test_estimate_for_run_gives_other_features_the_current_values():
     other = WorkDoc(id="d-999999999999", user=OWNER, kind="report")
     with pytest.raises(NotAnEstimate):
         desk.content(other)
+
+
+# ── 별첨 원천 (ADR 0117) ─────────────────────────────────
+async def test_appendix_source_follows_the_saved_estimate():
+    desk, doc = await desk_with(FakeRuns())
+    source = BudgetAppendixSource(desk)
+    assert isinstance(source, AppendixSource)
+    assert await source.appendices(OWNER, "no-such-run") == []  # 산출내역이 없다
+    assert await source.appendices("staff:bbbbbbbbbbbb", RUN) == []  # 남의 것
+    assert await source.appendices(OWNER, RUN) == []  # 막 만들었다 — 채운 내용이 없다
+    assert desk.appendix_state(desk.content(doc)) == {
+        "will_attach": False,
+        "state": "empty",
+        "message": "채운 내용이 없어 붙지 않습니다.",
+    }
+    saved = await save(desk, doc)
+    (one,) = await source.appendices(OWNER, RUN)
+    assert one.title == "연구개발비 산출내역(안)"
+    assert desk.appendix_state(desk.content(saved.doc))["will_attach"] is True
+    off = desk.set_attach(OWNER, saved.doc, base_version=saved.doc.version, attach=False)
+    assert await source.appendices(OWNER, RUN) == []
+    assert desk.appendix_state(desk.content(off))["state"] == "off"
+
+
+async def test_set_attach_changes_nothing_else():
+    runs = FakeRuns()
+    desk, doc = await desk_with(runs)
+    saved = await save(desk, doc, account="연구개발비", body_basis="gross")
+    runs.calls.clear()
+    off = desk.set_attach(OWNER, saved.doc, base_version=saved.doc.version, attach=False)
+    assert off.version == saved.doc.version + 1
+    assert off.content == saved.doc.content | {"attach": False} and runs.calls == []
+    same = desk.set_attach(OWNER, off, base_version=off.version, attach=False)
+    assert same.version == off.version  # 같은 값이면 버전이 오르지 않는다
+
+
+async def test_estimate_that_cannot_become_a_table_raises_so_the_user_is_told():
+    """말없이 빠지지 않는다 — RunManager 가 예외를 "붙이지 못했습니다" 알림으로 바꾼다."""
+    desk, doc = await desk_with(FakeRuns())
+    lines = "\n".join(f"{n}회" for n in range(11))  # 한 칸은 10줄까지
+    budget = {"activity": {"printing": {"basis": lines, "amount": "5"}}}
+    saved = await save(desk, doc, budget=budget)
+    assert saved.saved is True
+    with pytest.raises(AppendixUnavailable, match="인쇄비 산출근거"):
+        await BudgetAppendixSource(desk).appendices(OWNER, RUN)
+    assert "인쇄비 산출근거" in desk.appendix_problem(budget)
+    state = desk.appendix_state(desk.content(saved.doc))
+    assert (state["will_attach"], state["state"]) == (False, "refused")
+    assert desk.appendix_problem({}) == "" and desk.appendix_problem(BUDGET) == ""
+
+
+# ── 연구계획서로 넘길 값 ─────────────────────────────────
+async def test_budget_for_plan_is_none_until_something_is_filled():
+    desk, doc = await desk_with(FakeRuns())
+    assert isinstance(desk, PlanBudgetPort)
+    assert desk.budget_for_plan(OWNER, "no-such-run") is None
+    assert desk.budget_for_plan(OWNER, RUN) is None  # 채운 내용이 없다
+    await save(desk, doc)
+    given = desk.budget_for_plan(OWNER, RUN)
+    assert given["equipment"][0]["amount"] == str(NET)  # 4 × 250 — 산식 금액이 금액 칸에
+    assert given["none"] == BUDGET["none"]
+
+
+async def test_the_appendix_source_does_not_block_the_event_loop():
+    """원천이 파일을 읽는 동안에도 이벤트 루프는 돈다 — 막으면 RunManager 의 시간 상한이 듣지
+    않는다."""
+    import asyncio
+    import threading
+
+    desk, doc = await desk_with(FakeRuns())
+    await save(desk, doc)
+    go = threading.Event()
+    original = desk.projects.list_docs
+
+    def slow(*args: Any, **kwargs: Any) -> list[WorkDoc]:
+        assert go.wait(5), "이벤트 루프가 막혔다"
+        return original(*args, **kwargs)
+
+    desk.projects.list_docs = slow
+    task = asyncio.create_task(BudgetAppendixSource(desk).appendices(OWNER, RUN))
+    await asyncio.sleep(0)
+    go.set()  # 루프가 막혀 있으면 여기까지 오지 못한다
+    assert len(await task) == 1
