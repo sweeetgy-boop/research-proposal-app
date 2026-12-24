@@ -188,7 +188,7 @@ async def test_busy_is_not_swallowed_when_the_work_itself_is_busy_elsewhere():
     outer, inner = ParseGate(1, 0.05), ParseGate(1, 0.02)
     async with inner.slot():
         with pytest.raises(GateBusy):
-            async with outer.slot(), inner.slot():
+            async with asyncio.timeout(2.0), outer.slot(), inner.slot():
                 pytest.fail("안쪽 자리가 없는데 들어왔다")
     assert await free_slots(outer) == 1
 
@@ -207,8 +207,8 @@ def test_one_gate_works_across_event_loops():
 
         holder = asyncio.create_task(hold())
         await asyncio.sleep(0)
-        try:
-            async with gate.slot():  # 기다리게 만든다 (이때 세마포어가 루프에 묶인다)
+        try:  # 기다리게 만든다 (이때 세마포어가 루프에 묶인다) — 상한(0.05초)보다 오래면 실패
+            async with asyncio.timeout(2.0), gate.slot():
                 return "entered"
         except GateBusy:
             return "busy"
