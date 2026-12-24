@@ -316,9 +316,13 @@ async def test_render_check_before_finalize_lists_planned_appendices(repo):
     adapter = FakeAppendixRenderer()
     mgr, _log, _r, rid = await ready(repo, appendix_renderer=adapter)
     base = await mgr.render_check(USER, rid)
-    mgr.add_appendix_source("alpha", Source([appendix("붙임")]), label="가짜 별첨 가")
+    alpha = Source([appendix("붙임")])
+    mgr.add_appendix_source("alpha", alpha, label="가짜 별첨 가")
     mgr.add_appendix_source("beta", Source(error=OSError()), label="가짜 별첨 나")
+    await mgr.submit_check(USER, rid)  # 제출 전 점검(칸 길이만 쓴다)은 원천을 묻지 않는다
+    assert alpha.calls == []
     check = await mgr.render_check(USER, rid)
+    assert alpha.calls == [(USER, rid)]
     assert check.appendices == ["붙임"] and check.appendix_failed == ["가짜 별첨 나"]
     assert check.notes == [APPENDIX_FAILED.format(title="가짜 별첨 나"), *base.notes]
     assert (check.unresolved, check.overflow) == (base.unresolved, base.overflow)

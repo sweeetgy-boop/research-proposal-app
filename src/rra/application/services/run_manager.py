@@ -2041,7 +2041,7 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
             raise FeatureDisabled("제출 전 점검이 꺼져 있습니다 (usability.yaml submit_check).")
         state = await self.status(user, run_id)
         version = self._current_version(user, run_id, state) if state.status in FINISHED else None
-        check = await self.render_check(user, run_id)
+        check = await self._render_check(user, run_id)  # 칸 길이만 쓴다 — 별첨 원천은 묻지 않는다
         confirmation = self.store.load_confirmation(user, run_id)
         options = self.generate.choice_options()
         attention = self._evidence_attention(user, run_id, version) if version else None
