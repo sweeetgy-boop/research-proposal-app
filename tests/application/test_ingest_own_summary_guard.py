@@ -97,7 +97,6 @@ async def test_alio_summary_does_not_overwrite_stored_own_summary(caplog):
         IngestRefusal(
             source="alio_summary",
             doc_id=SAME_ID,
-            kept=SAME_ID,
             stage="stored",
             ref="sha256:b1c2d3e4",
             file="가상 선로 점검 로봇.txt",
@@ -130,7 +129,7 @@ async def test_own_summary_wins_inside_one_batch_in_any_source_order():
         assert report.stored == 1 and report.deduped == 0 and report.kept_existing == 0
         assert report.refused == {"alio_summary": 1}
         [refusal] = report.refusals
-        assert refusal.stage == "batch" and refusal.doc_id == refusal.kept == SAME_ID
+        assert refusal.stage == "batch" and refusal.doc_id == SAME_ID
         assert refusal.file == "a.txt"
         assert len(own_src.acked) == 1 and alio_src.acked == []
 
@@ -233,36 +232,46 @@ async def test_refused_document_does_not_displace_another_document_in_the_batch(
     assert (await repo.get_document(SAME_ID)).raw["origin"] == "own_docs"
 
 
-async def test_matched_alio_summary_with_another_number_is_held_back_in_the_same_batch():
-    """같은 묶음에서 제목이 같은 다른 번호의 알리오 요약 — 사내 요약문이 남고 그 글은 거절(통보
-    안 함). 사내 요약문이 저장된 뒤 그 소스만 다시 적재하면 따로 들어간다."""
-    own_src = FakeAckSource("own_docs", [raw(own_doc("짧은 사내 요약"))])
-    matched = raw(alio_doc(doc_id="alio:2026-0001"), "2026-0001.txt")
-    alio_src = FileFakeSource("alio_summary", [matched])
+async def _stored_after(*runs) -> dict[str, tuple[str, str]]:
+    """runs = 적재 한 번에 넣을 [(소스 이름, 문서)] 묶음들 → 끝난 뒤 저장된 {번호: (근거, 본문)}."""
     repo = RecordingRepository()
-    report = await IngestSources([alio_src, own_src], repo)()
-    assert repo.upserts == [[SAME_ID]] and report.refused == {"alio_summary": 1}
-    [refusal] = report.refusals
-    assert (refusal.stage, refusal.doc_id, refusal.kept) == ("batch", "alio:2026-0001", SAME_ID)
-    assert alio_src.acked == []
-
-    again = await IngestSources([alio_src], repo)()  # 사내 요약문은 이제 저장돼 있다
-    assert again.stored == 1 and again.refused == {}
-    assert alio_src.acked == [matched]
-    assert (await repo.get_document(SAME_ID)).raw["origin"] == "own_docs"
-    assert (await repo.get_document("alio:2026-0001")).body.startswith("알리오 상세")
+    for batch in runs:
+        sources = [FakeAckSource(name, [raw(d)]) for name, d in batch]
+        report = await IngestSources(sources, repo)()
+        assert report.refused == {} and report.deduped == 0 and report.kept_existing == 0
+        assert all(len(src.acked) == 1 for src in sources)  # 모두 저장됐으니 처리 완료
+    return {k: (d.text_basis, d.body) for k, d in repo.docs.items()}
 
 
-async def test_full_text_in_the_same_batch_still_wins_as_before():
-    """원문 > 요약 은 바꾸지 않았다 — 묶음 안에서는 원문이 남고 거절은 없다."""
+async def test_other_number_documents_ingested_together_equal_ingested_separately():
+    """같은 제목·다른 번호(공시 번호로 짝이 맞은 알리오 요약, 알리오 원문) — 따로 적재하면 사내
+    요약문과 나란히 저장된다. 함께 적재해도, 어느 순서로 넣어도 저장 결과가 같아야 한다."""
+    own = ("own_docs", own_doc("짧은 사내 요약"))
+    for other in (
+        ("alio_summary", alio_doc(doc_id="alio:2026-0001")),  # 긴 요약
+        ("alio", alio_doc("원문 본문", doc_id="alio:2026-0001", basis="full_text")),
+        ("alio", alio_doc("아주 짧다", doc_id="alio:2026-0001", basis="abstract")),
+    ):
+        separately = await _stored_after([own], [other])
+        assert set(separately) == {SAME_ID, "alio:2026-0001"}
+        assert separately[SAME_ID] == ("summary", "짧은 사내 요약")
+        assert await _stored_after([other], [own]) == separately
+        assert await _stored_after([own, other]) == separately  # 함께 = 따로
+        assert await _stored_after([other, own]) == separately
+
+
+async def test_own_summary_is_stored_and_reported_nothing_when_full_text_shares_the_batch():
+    """전: 원문이 남고 사내 요약문은 보고 없이 빠진 채 폴더만 처리 완료로 갔다."""
     own_src = FakeAckSource("own_docs", [raw(own_doc())])
     full = alio_doc("원문 본문", doc_id="alio:2026-0001", basis="full_text")
     full_src = FakeAckSource("alio", [raw(full)])
     repo = RecordingRepository()
-    report = await IngestSources([own_src, full_src], repo)()
-    assert repo.upserts == [["alio:2026-0001"]]
-    assert report.deduped == 1 and report.refused == {} and report.refusals == []
+    report = await IngestSources([full_src, own_src], repo)()
+    assert repo.upserts == [["alio:2026-0001", SAME_ID]]
+    assert report.stored == 2 and report.deduped == 0
+    assert report.refused == {} and report.refusals == []
     assert len(own_src.acked) == 1 and len(full_src.acked) == 1
+    assert (await repo.get_document(SAME_ID)).raw["origin"] == "own_docs"
 
 
 async def test_full_text_with_another_number_is_stored_beside_stored_own_summary():
@@ -273,12 +282,88 @@ async def test_full_text_with_another_number_is_stored_beside_stored_own_summary
     assert (await repo.get_document(SAME_ID)).raw["origin"] == "own_docs"
 
 
+# 번호가 같으면 어느 소스에서 왔든, 근거 수준이 무엇이든 거절
+async def test_same_number_document_from_any_source_is_refused_at_both_stages():
+    for name, basis in (
+        ("alio", "full_text"),
+        ("korail_web", "summary"),
+        ("scienceon", "abstract"),
+    ):
+        incoming = alio_doc("다른 소스가 낸 같은 번호 문서 " * 20, basis=basis)
+
+        repo = await seeded(own_doc())  # 저장된 사내 요약문
+        src = FileFakeSource(name, [raw(incoming, "x.bin")])
+        report = await IngestSources([src], repo)()
+        assert report.refused == {name: 1} and report.stored == 0 and report.kept_existing == 0
+        assert report.refusals[0].stage == "stored" and report.refusals[0].source == name
+        assert src.acked == [] and repo.upserts == []
+        assert (await repo.get_document(SAME_ID)).raw["origin"] == "own_docs"
+
+        repo = RecordingRepository()  # 같은 묶음의 사내 요약문
+        src = FileFakeSource(name, [raw(incoming, "x.bin")])
+        own_src = FakeAckSource("own_docs", [raw(own_doc())])
+        report = await IngestSources([src, own_src], repo)()
+        assert report.refused == {name: 1} and report.refusals[0].stage == "batch"
+        assert repo.upserts == [[SAME_ID]] and src.acked == [] and len(own_src.acked) == 1
+        assert (await repo.get_document(SAME_ID)).raw["origin"] == "own_docs"
+
+
+# 번호는 같고 제목(동일성 키)이 다른 문서 — 저장소에서 번호가 부딪혀 적재 전체가 죽던 경우
+class StrictRepository(RecordingRepository):
+    """실제 저장소처럼 한 번의 upsert 에 같은 번호가 둘이면 실패한다(청크 번호가 겹친다)."""
+
+    async def upsert(self, docs, chunks):
+        ids = [d.doc_id for d in docs]
+        if len(ids) != len(set(ids)):
+            raise RuntimeError("UNIQUE constraint failed")
+        await super().upsert(docs, chunks)
+
+
+async def test_same_number_with_another_title_in_one_batch_is_refused_not_a_crash():
+    headed = alio_doc(title=f"요 약 문 1. 연구 제목 {TITLE}")  # 사내 문서만 머리를 뗀다 → 키가 다름
+    for order in (0, 1):
+        alio_src = FileFakeSource("alio_summary", [raw(headed, "a.txt")])
+        own_src = FakeAckSource("own_docs", [raw(own_doc())])
+        repo = StrictRepository()
+        sources = [alio_src, own_src] if order else [own_src, alio_src]
+        report = await IngestSources(sources, repo)()
+        assert repo.upserts == [[SAME_ID]] and report.stored == 1
+        assert report.refused == {"alio_summary": 1} and report.refusals[0].stage == "batch"
+        assert alio_src.acked == [] and len(own_src.acked) == 1
+        assert (await repo.get_document(SAME_ID)).raw["origin"] == "own_docs"
+
+
+async def test_same_number_with_different_titles_keeps_one_when_no_own_summary_is_involved():
+    """사내 요약문이 끼지 않은 같은 번호·다른 제목(지어낸 경우) — 예외로 죽지 않고 하나만 남긴다
+    (근거 수준이 높은 쪽). 다른 쪽은 중복 제거로 센다. 거절이 아니다."""
+    summary = alio_doc(doc_id="alio:2026-0001", title="가상 차륜 마모 연구")
+    full = alio_doc(
+        "원문", doc_id="alio:2026-0001", title="가상 차륜 마모 연구 보고서", basis="full_text"
+    )
+    s_src = FakeAckSource("alio_summary", [raw(summary)])
+    f_src = FakeAckSource("alio", [raw(full)])
+    repo = StrictRepository()
+    report = await IngestSources([s_src, f_src], repo)()
+    assert repo.upserts == [["alio:2026-0001"]] and report.stored == 1 and report.deduped == 1
+    assert report.refused == {} and len(s_src.acked) == 1 and len(f_src.acked) == 1
+    assert (await repo.get_document("alio:2026-0001")).text_basis == "full_text"
+
+
 async def test_refusal_without_file_or_hash_points_at_the_document_number():
     repo = await seeded(own_doc())
     plain = alio_doc().model_copy(update={"raw": {}})
     report = await IngestSources([FakeSource("alio_summary", [raw(plain)])], repo)()
     [refusal] = report.refusals
     assert refusal.ref == SAME_ID and refusal.file is None
+
+
+async def test_long_file_name_is_shortened_but_keeps_its_extension():
+    repo = await seeded(own_doc())
+    incoming = raw(alio_doc())
+    incoming["_file"] = "/srv/inbox/alio_summary/" + "가" * 300 + ".txt"
+    report = await IngestSources([FileFakeSource("alio_summary", [incoming])], repo)()
+    name = report.refusals[0].file
+    assert len(name) == 120 and name.endswith("….txt") and name.startswith("가" * 100)
 
 
 async def test_file_name_drops_the_folder_and_control_characters():
@@ -301,7 +386,6 @@ async def test_report_with_refusals_serializes_to_json():
         {
             "source": "alio_summary",
             "doc_id": SAME_ID,
-            "kept": SAME_ID,
             "stage": "stored",
             "ref": "sha256:b1c2d3e4",
             "file": "a.txt",

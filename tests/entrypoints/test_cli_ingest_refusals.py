@@ -32,7 +32,6 @@ def _refusal(**kw) -> IngestRefusal:
     base = {
         "source": "alio_summary",
         "doc_id": SAME_ID,
-        "kept": SAME_ID,
         "stage": "stored",
         "ref": "sha256:b1c2d3e4",
         "file": "가상 과제 상세.txt",
@@ -66,21 +65,11 @@ def test_refused_count_items_and_how_to_fix_are_printed_and_exit_code_stays_ok(m
         " — 함께 적재한 사내 공시 요약문과 문서 번호가 같습니다"
     )
     assert "inbox 에 그대로" in err[3] and "다음 적재에서도 다시 알립니다" in err[3]
+    assert "치우거나 이름을 바꾸기 전까지" in err[3]  # 작은 --limit 에서는 이 파일이 줄을 막는다
     assert (
         "공시 목록(CSV)" in err[4] and "<공시 번호>.txt" in err[4] and "따로 들어갑니다" in err[4]
     )
-    assert len(err) == 5  # 번호가 다른 것이 없으면 그 안내는 없다
-
-
-def test_item_with_another_number_gets_its_own_hint(monkeypatch, capsys):
-    other = _refusal(stage="batch", doc_id="alio:2032-0007", file="2032-0007.txt")
-    _stub(monkeypatch, IngestReport(refused={"alio_summary": 1}, refusals=[other]))
-    assert cli.main(["ingest", "--source", "alio_summary"]) == cli.EXIT_OK
-    err = capsys.readouterr().err.splitlines()
-    assert "같은 문서로 판정됐습니다(문서 번호는 다름)" in err[1]
-    assert len(err) == 4 and "한 번 더 적재하면 따로 들어갑니다" in err[3]
-    # 이미 짝이 맞은 파일에 이름 바꾸기를 권하지 않는다
-    assert "<공시 번호>.txt" not in "\n".join(err)
+    assert len(err) == 5
 
 
 def test_item_without_file_shows_reference_and_control_characters_are_removed(monkeypatch, capsys):
@@ -93,6 +82,20 @@ def test_item_without_file_shows_reference_and_control_characters_are_removed(mo
     err = capsys.readouterr().err
     assert f"  - [scienceon] 문서 {SAME_ID} — " in err
     assert "\x1b" not in err
+
+
+def test_inbox_and_rename_lines_appear_only_when_a_refused_item_came_from_a_file(
+    monkeypatch, capsys
+):
+    """파일에서 오지 않은 문서뿐이면 'inbox 에 그대로'·'파일 이름을 바꾸면' 은 맞지 않는 말이다."""
+    only = _refusal(file=None, ref=SAME_ID, source="scienceon")
+    _stub(monkeypatch, IngestReport(refused={"scienceon": 1}, refusals=[only]))
+    assert cli.main(["ingest", "--source", "alio_summary"]) == cli.EXIT_OK
+    err = capsys.readouterr().err.splitlines()
+    assert err == [
+        "사내 공시 요약문을 덮게 되어 넣지 않았습니다: 1건",
+        f"  - [scienceon] 문서 {SAME_ID} — 저장된 사내 공시 요약문과 문서 번호가 같습니다",
+    ]
 
 
 def test_no_refusals_prints_nothing_extra(monkeypatch, capsys):
@@ -112,7 +115,6 @@ def test_json_output_carries_refused_and_refusals(monkeypatch, capsys):
         {
             "source": "alio_summary",
             "doc_id": SAME_ID,
-            "kept": SAME_ID,
             "stage": "stored",
             "ref": "sha256:b1c2d3e4",
             "file": "가상 과제 상세.txt",

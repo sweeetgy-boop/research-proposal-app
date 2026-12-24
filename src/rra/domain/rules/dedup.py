@@ -2,11 +2,12 @@
 
 사내 공시 요약문 보호(ADR 0111): 공시완료 폴더에서 적재한 공시 요약문(`is_own_summary`)은 사내 공시
 요약문이 아닌 문서로 덮이지 않는다 — 덮이면 `raw.origin` 이 사라져 사내 티어·홍보문 종료 단계 목록·
-원문공개 확인에서 빠진다. 같은 규칙을 두 자리에서 쓴다.
+원문공개 확인에서 빠진다. 기준은 **문서 번호**다(저장소는 번호 하나에 문서 하나).
 - 저장된 것 덮기(`should_replace`·`overwrites_own_summary`): 저장된 사내 요약문은 같은 번호의 다른
   문서가 근거 수준과 무관하게 덮지 못한다.
-- 같은 묶음 안(`dedup`·`dedup_guarded`): 같은 동일성 키로 만나면 근거 수준이 같거나 낮은 다른 문서는
-  본문 길이와 무관하게 밀려난다. 근거 수준이 더 높은 문서(원문)가 남는 종전 규칙은 그대로다.
+- 같은 묶음 안(`dedup`·`dedup_guarded`): 사내 요약문과 번호가 같은 다른 문서는 거절한다. 번호가 다른
+  문서는 동일성 키(제목)가 같아도 사내 요약문과 합치지 않는다 — 원문이어도 둘 다 남는다(따로 적재한
+  결과와 같다). 사내 요약문끼리, 다른 문서끼리는 종전 규칙(근거 수준 → 본문 길이).
 """
 
 from __future__ import annotations
@@ -34,19 +35,6 @@ def overwrites_own_summary(existing: Document | None, new: Document) -> bool:
 
     사내 요약문 다시 적재(둘 다 사내)와 저장된 다른 문서를 사내 요약문이 덮는 것은 해당 없다."""
     return existing is not None and is_own_summary(existing) and not is_own_summary(new)
-
-
-def _displaces(new: Document, old: Document) -> bool:
-    """같은 동일성 키로 만난 두 문서에서 new 가 old 를 밀어내는가.
-
-    한쪽만 사내 공시 요약문이고 다른 쪽의 근거 수준이 그보다 높지 않으면 사내 요약문이 남는다(본문
-    길이를 보지 않는다). 그 밖에는 종전 규칙(`_better`)."""
-    own_new, own_old = is_own_summary(new), is_own_summary(old)
-    if own_new != own_old:
-        own, other = (new, old) if own_new else (old, new)
-        if BASIS_RANK[other.text_basis] <= BASIS_RANK[own.text_basis]:
-            return own_new
-    return _better(new, old)
 
 
 def _better(new: Document, old: Document) -> bool:
@@ -115,29 +103,38 @@ def identity_key(d: Document) -> str:
 
 @dataclass(frozen=True)
 class Deduped:
-    """dedup 결과. `refused` = 같은 동일성 키의 사내 공시 요약문이 남아서 빠진 다른 문서
-    [(빠진 문서, 남은 사내 요약문)] — 그냥 겹쳐서 빠진 문서(더 나은 판본이 남았다)와 구분한다."""
+    """dedup 결과. `refused` = 같은 묶음의 사내 공시 요약문과 문서 번호가 같아 빠진 다른 문서 —
+    그냥 겹쳐서 빠진 문서(더 나은 판본이 남았다)와 구분한다."""
 
     kept: list[Document] = field(default_factory=list)
-    refused: list[tuple[Document, Document]] = field(default_factory=list)
+    refused: list[Document] = field(default_factory=list)
 
 
 def dedup_guarded(docs: list[Document]) -> Deduped:
-    """같은 동일성 키의 문서를 하나로 줄이고, 사내 공시 요약문에 밀려난 문서를 따로 돌려준다.
+    """같은 문서를 하나로 줄이고, 사내 공시 요약문을 덮게 될 문서를 따로 돌려준다.
 
-    남는 쪽은 사내 요약문 보호 → 근거 수준 → 본문 길이 순으로 정한다(모두 같으면 먼저 온 것)."""
-    seen: dict[str, Document] = {}
+    1. 사내 요약문과 **번호가 같은** 다른 문서는 먼저 뺀다(`refused`) — 근거 수준·제목과 무관하다.
+       먼저 빼므로 그 문서가 다른 문서를 밀어낸 뒤 자신도 빠지는 일이 없다.
+    2. 동일성 키가 같은 문서는 하나만 남긴다. 사내 요약문과 다른 문서는 서로 합치지 않는다(번호가
+       달라 나란히 저장된다 — 원문이어도).
+    3. 그래도 번호가 같은 문서가 남으면(제목이 달라 키가 다른 같은 번호) 하나만 남긴다 — 저장소는
+       번호 하나에 문서 하나다.
+    2·3 에서 남는 쪽은 근거 수준 → 본문 길이 → 초록 길이(모두 같으면 먼저 온 것)."""
+    own_ids = {d.doc_id for d in docs if is_own_summary(d)}
+    refused = [d for d in docs if d.doc_id in own_ids and not is_own_summary(d)]
+    turned_away = {id(d) for d in refused}
+    by_identity: dict[tuple[str, bool], Document] = {}
     for d in docs:
-        k = identity_key(d)
-        if k not in seen or _displaces(d, seen[k]):
-            seen[k] = d
-    kept = list(seen.values())
-    winners = {id(d) for d in kept}
-    refused = [
-        (d, seen[identity_key(d)])
-        for d in docs
-        if id(d) not in winners and not is_own_summary(d) and is_own_summary(seen[identity_key(d)])
-    ]
+        if id(d) in turned_away:
+            continue
+        k = (identity_key(d), is_own_summary(d))
+        if k not in by_identity or _better(d, by_identity[k]):
+            by_identity[k] = d
+    by_number: dict[str, Document] = {}
+    for d in by_identity.values():
+        if d.doc_id not in by_number or _better(d, by_number[d.doc_id]):
+            by_number[d.doc_id] = d
+    kept = [d for d in by_identity.values() if by_number[d.doc_id] is d]
     return Deduped(kept=kept, refused=refused)
 
 

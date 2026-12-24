@@ -55,9 +55,9 @@ ALIO_TEXT = f"""제목\t{TITLE}
 """
 
 
-def own_runner():
+def own_runner(text=OWN_TEXT):
     async def run(fd, fmt, lim):
-        return {"text": OWN_TEXT, "toc": [], "pages": None}
+        return {"text": text, "toc": [], "pages": None}
 
     return run
 
@@ -84,8 +84,8 @@ def alio_inbox(tmp_path):
     return d
 
 
-def own_source(inbox, limits):
-    return OwnDocsSource(inbox, limits=limits, institutions=INSTITUTIONS, runner=own_runner())
+def own_source(inbox, limits, text=OWN_TEXT):
+    return OwnDocsSource(inbox, limits=limits, institutions=INSTITUTIONS, runner=own_runner(text))
 
 
 def alio_source(inbox, limits, catalog=None):
@@ -134,7 +134,7 @@ async def test_alio_summary_ingest_leaves_stored_own_summary_and_keeps_file_in_i
     assert report.normalized == {"alio_summary": 1} and report.stored == 0
     assert report.refused == {"alio_summary": 1} and report.failed == {}
     [refusal] = report.refusals
-    assert refusal.stage == "stored" and refusal.doc_id == refusal.kept == before.doc_id
+    assert refusal.stage == "stored" and refusal.doc_id == before.doc_id
     assert refusal.file == name and refusal.ref == f"sha256:{sha[:8]}"
     # 파일은 처리 완료·격리 어디로도 가지 않고 inbox 에 그대로
     assert (alio_inbox / name).read_text(encoding="utf-8") == ALIO_TEXT
@@ -205,3 +205,79 @@ async def test_own_summary_arriving_later_replaces_stored_alio_summary(
     report = await IngestSources([own_source(own_inbox, limits)], repo)()
     assert report.stored == 1 and report.refused == {}
     assert (await repo.get_document(_own_id())).raw["origin"] == "own_docs"
+
+
+# ── 번호는 같고 동일성 키(제목)가 다른 경우 — 적재 전체가 죽던 문제 ──
+HEAD = "요 약 문 1. 연구 제목 "
+HEADED_OWN_TEXT = OWN_TEXT.replace(TITLE, HEAD + TITLE, 1)
+HEADED_ALIO_TEXT = ALIO_TEXT.replace(f"제목\t{TITLE}", f"제목\t{HEAD}{TITLE}", 1)
+
+
+def test_premise_headed_title_gives_the_same_number_but_another_identity_key():
+    """요약문 머리가 제목 칸에 그대로 있는 글 — 번호는 머리를 떼기 전 제목에서 나오고, 사내 문서만
+    제목의 머리를 뗀다. 그래서 번호는 같고 동일성 키는 다르다(제목 dedup 으로는 만나지 않는다)."""
+    own = normalize_own_summary(
+        {"sha256": "0a" * 32, "fmt": "hwp", "lines": HEADED_OWN_TEXT.splitlines()},
+        institutions=INSTITUTIONS,
+    )
+    alio = normalize_summary(
+        {"sha256": "b1" * 32, "lines": HEADED_ALIO_TEXT.splitlines(), "catalog": None},
+        institutions=INSTITUTIONS,
+    )
+    assert own.title == TITLE and alio.title == HEAD + TITLE
+    assert own.doc_id == alio.doc_id
+    assert identity_key(own) != identity_key(alio)
+
+
+async def test_same_number_other_key_in_one_run_is_refused_and_the_store_does_not_fail(
+    repo, own_inbox, alio_inbox, limits
+):
+    """전: 둘 다 dedup 을 지나 같은 번호로 저장하려다 청크 번호가 부딪혀 적재가 예외로 끝났다."""
+    (alio_inbox / "a.txt").write_text(HEADED_ALIO_TEXT, encoding="utf-8")
+    for sources in (
+        [alio_source(alio_inbox, limits), own_source(own_inbox, limits, HEADED_OWN_TEXT)],
+        [own_source(own_inbox, limits, HEADED_OWN_TEXT), alio_source(alio_inbox, limits)],
+    ):
+        report = await IngestSources(sources, repo)()  # 예외 없이 끝난다
+        assert report.failed == {} and report.refused == {"alio_summary": 1}
+        assert report.refusals[0].stage in ("batch", "stored")
+        stored = await repo.get_document(report.refusals[0].doc_id)
+        assert stored.raw["origin"] == "own_docs" and stored.title == TITLE
+        assert inbox_status(alio_inbox) == {"pending": 1, "done": 0, "quarantine": 0}
+
+
+# ── 번호가 다른 문서: 함께 적재 = 따로 적재 ───────────────
+async def _snapshot(repo, *ids):
+    docs = [await repo.get_document(i) for i in ids]
+    return [(d.doc_id, d.title, d.body, d.raw.get("origin")) for d in docs]
+
+
+async def test_matched_alio_summary_and_own_summary_together_equal_separately(tmp_path, limits):
+    """공시 번호로 짝이 맞은 알리오 요약(번호가 다르다) — 사내 요약문과 함께 넣어도 둘 다 남는다."""
+    catalog = FakeCatalog(
+        [CatalogEntry(catalog_id="2032-0007", institution_tag="korail", title=TITLE)]
+    )
+    ids = (_own_id(), "alio:2032-0007")
+    plans = (("own", "alio"), ("alio", "own"), ("both",), ("both_reversed",))
+    results = []
+    for n, plan in enumerate(plans):
+        own_inbox, alio_inbox = tmp_path / f"own{n}", tmp_path / f"alio{n}"
+        folder = own_inbox / "2031" / "310302_가상 선로 점검 로봇"
+        folder.mkdir(parents=True)
+        (folder / "붙임2. 요약문(공시용).hwp").write_bytes(HWP_MAGIC)
+        alio_inbox.mkdir()
+        (alio_inbox / "2032-0007.txt").write_text(ALIO_TEXT, encoding="utf-8")
+        own, alio = own_source(own_inbox, limits), alio_source(alio_inbox, limits, catalog)
+        runs = {"own": [own], "alio": [alio], "both": [own, alio], "both_reversed": [alio, own]}
+        repo = SQLiteDocumentRepository(tmp_path / f"db{n}.sqlite", DeterministicEmbedding())
+        try:
+            for step in plan:
+                report = await IngestSources(runs[step], repo)()
+                assert report.refused == {} and report.deduped == 0 and report.failed == {}
+            assert project_dirs(own_inbox) == []
+            assert inbox_status(alio_inbox) == {"pending": 0, "done": 1, "quarantine": 0}
+            results.append(await _snapshot(repo, *ids))
+        finally:
+            repo.close()
+    assert results[0][0][3] == "own_docs" and results[0][1][3] is None
+    assert results[1] == results[2] == results[3] == results[0]

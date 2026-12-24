@@ -16,13 +16,15 @@ from rra.domain.rules.dedup import (
 
 TITLE = "가상 선로 점검 로봇 시범 연구"
 BASES = ("abstract", "summary", "full_text")
+OWN_ID = "alio:sum-0123456789abcdef"
+OTHER_ID = "alio:2031-0007"  # 공시 번호로 짝이 맞은 알리오 문서의 번호 꼴
 
 
 def doc(
     kind: str,
     basis: str = "summary",
     *,
-    doc_id: str = "alio:sum-0123456789abcdef",
+    doc_id: str = OWN_ID,
     body: str = "본문",
     title: str = TITLE,
 ) -> Document:
@@ -98,51 +100,73 @@ def test_nothing_stored_means_store(kind):
     assert should_replace(None, doc(kind))
 
 
-# ── 같은 묶음 안 ──────────────────────────────────────────
-def test_short_own_summary_stays_and_longer_alio_summary_is_refused_in_any_order():
+# ── 같은 묶음 안: 번호가 같은 문서 ────────────────────────
+@pytest.mark.parametrize("basis", BASES)
+@pytest.mark.parametrize("kind", ["alio", "other"])
+def test_same_number_document_is_refused_whatever_its_basis_length_or_order(basis, kind):
     own = doc("own", body="짧다")
-    alio = doc("alio", body="훨씬 긴 알리오 요약 " * 40)
-    for docs in ([own, alio], [alio, own]):
+    same = doc(kind, basis, body="훨씬 긴 본문 " * 40)
+    for docs in ([own, same], [same, own]):
         result = dedup_guarded(docs)
         assert result.kept == [own]
-        assert result.refused == [(alio, own)]
+        assert result.refused == [same]
         assert dedup(docs) == [own]
 
 
-def test_lower_basis_document_is_refused_too():
-    own, lower = doc("own", "summary"), doc("other", "abstract", doc_id="scienceon:R1")
-    for docs in ([own, lower], [lower, own]):
+def test_same_number_with_another_title_is_refused_too():
+    """번호는 같고 제목(동일성 키)이 다른 문서 — 둘 다 남기면 저장소에서 번호가 부딪힌다.
+    (사내 요약문은 요약문 머리를 뗀 제목, 알리오 글은 머리가 붙은 제목인 경우)"""
+    own = doc("own")
+    headed = doc("alio", title=f"요 약 문 1. 연구 제목 {TITLE}", body="알리오 요약 " * 30)
+    assert rules.identity_key(own) != rules.identity_key(headed)
+    for docs in ([own, headed], [headed, own]):
         result = dedup_guarded(docs)
-        assert result.kept == [own] and result.refused == [(lower, own)]
+        assert result.kept == [own] and result.refused == [headed]
 
 
-def test_full_text_still_wins_over_own_summary_and_nothing_is_refused():
-    """원문 > 요약 은 종전 그대로 — 묶음 안에서 원문이 남는 것은 이 규칙이 바꾸지 않는다."""
-    own = doc("own", "summary", body="긴 사내 요약 " * 40)
-    full = doc("alio", "full_text", doc_id="alio:2026-0001", body="짧은 원문")
-    for docs in ([own, full], [full, own]):
-        result = dedup_guarded(docs)
-        assert result.kept == [full] and result.refused == []
-
-
-def test_three_way_full_text_wins_and_alio_summary_is_a_plain_duplicate():
+def test_every_same_number_document_is_refused_not_only_the_longest():
     own = doc("own", body="사내")
-    alio = doc("alio", body="알리오 요약 " * 30)
-    full = doc("alio", "full_text", doc_id="alio:2026-0001", body="원문")
-    for docs in permutations([own, alio, full]):
-        result = dedup_guarded(list(docs))
-        assert result.kept == [full] and result.refused == []
-
-
-def test_every_non_own_document_that_meets_an_own_summary_is_refused():
-    own = doc("own", body="사내")
-    a1 = doc("alio", body="요약 하나 " * 10)
-    a2 = doc("alio", doc_id="alio:2026-0002", body="요약 둘 " * 30)
+    a1, a2 = doc("alio", body="요약 하나 " * 10), doc("alio", body="요약 둘 " * 30)
     for docs in permutations([own, a1, a2]):
         result = dedup_guarded(list(docs))
         assert result.kept == [own]
-        assert {id(d) for d, _ in result.refused} == {id(a1), id(a2)}
-        assert all(kept is own for _, kept in result.refused)
+        assert {id(d) for d in result.refused} == {id(a1), id(a2)}
+
+
+def test_refused_document_does_not_displace_another_document_first():
+    """거절될 문서(사내 요약문과 같은 번호)가 같은 제목의 다른 번호 문서를 밀어내지 않는다."""
+    own = doc("own", body="사내")
+    same = doc("alio", body="긴 알리오 요약 " * 40)
+    matched = doc("alio", doc_id=OTHER_ID, body="짧은 알리오 요약")
+    for docs in permutations([own, same, matched]):
+        result = dedup_guarded(list(docs))
+        assert {d.doc_id for d in result.kept} == {OWN_ID, OTHER_ID}
+        assert matched in result.kept and result.refused == [same]
+
+
+# ── 같은 묶음 안: 번호가 다른 문서는 사내 요약문과 합치지 않는다 ──
+@pytest.mark.parametrize("basis", BASES)
+@pytest.mark.parametrize("kind", ["alio", "other"])
+@pytest.mark.parametrize("own_body", ["짧다", "아주 긴 사내 요약 " * 60])
+def test_other_number_with_the_same_title_is_kept_beside_the_own_summary(basis, kind, own_body):
+    """따로 적재하면 둘 다 저장된다(번호가 다르다) — 함께 적재해도 같아야 한다. 원문이어도."""
+    own = doc("own", body=own_body)
+    other = doc(kind, basis, doc_id=OTHER_ID, body="다른 번호 문서 " * 20)
+    assert rules.identity_key(own) == rules.identity_key(other)
+    for docs in ([own, other], [other, own]):
+        result = dedup_guarded(docs)
+        assert result.kept == docs and result.refused == []
+
+
+def test_other_number_documents_still_dedup_among_themselves():
+    """사내 요약문과 제목이 같은 다른 문서끼리는 종전 규칙 — 원문 > 요약, 같은 근거면 긴 본문."""
+    own = doc("own")
+    summary = doc("alio", doc_id=OTHER_ID, body="알리오 요약 " * 30)
+    full = doc("alio", "full_text", doc_id=OTHER_ID, body="원문")
+    for docs in permutations([own, summary, full]):
+        result = dedup_guarded(list(docs))
+        assert sorted(result.kept, key=id) == sorted([own, full], key=id)
+        assert result.refused == []
 
 
 def test_own_summaries_among_themselves_keep_the_longer_body():
@@ -150,24 +174,41 @@ def test_own_summaries_among_themselves_keep_the_longer_body():
     for docs in ([short, long], [long, short]):
         result = dedup_guarded(docs)
         assert result.kept == [long] and result.refused == []
+    other_number = doc("own", doc_id="alio:own-9999999999999999", body="가장 긴 사내 요약 " * 5)
+    assert dedup_guarded([short, other_number, long]).kept == [other_number]  # 같은 제목 — 하나
 
 
-def test_unrelated_documents_are_untouched():
-    own = doc("own")
-    other_title = doc(
-        "alio", doc_id="alio:sum-ffffffffffffffff", title="가상 전차선 마모 예측 연구"
+# ── 사내 요약문이 없는 묶음: 종전 그대로 + 같은 번호는 하나만 ──
+def test_documents_without_an_own_summary_follow_the_old_rule():
+    a = doc("alio", doc_id="alio:sum-aaaaaaaaaaaaaaaa", body="짧다", title="가상 역사 혼잡 분석")
+    b = doc("alio", doc_id=OTHER_ID, body="더 길다 더 길다", title="가상 역사 혼잡 분석")
+    full = doc(
+        "alio", "full_text", doc_id="alio:2031-0008", body="원문", title="가상 차륜 마모 연구"
     )
-    a, b = (
-        doc("alio", body="짧다", title="가상 역사 혼잡 분석"),
-        doc("alio", body="더 길다 더 길다", title="가상 역사 혼잡 분석"),
+    summary = doc(
+        "alio", doc_id="alio:2031-0008", body="긴 요약 " * 30, title="가상 차륜 마모 연구"
     )
-    result = dedup_guarded([own, other_title, a, b])
-    assert result.kept == [own, other_title, b]  # 무관한 문서는 종전 규칙(긴 본문)
-    assert result.refused == []
+    lone = doc("other", "abstract", doc_id="scienceon:R1", title="가상 전차선 마모 예측 연구")
+    result = dedup_guarded([a, summary, lone, b, full])
+    assert result.kept == [b, full, lone] and result.refused == []
 
 
-def test_kept_order_follows_first_appearance_of_each_identity():
+def test_same_number_with_different_titles_keeps_one_without_an_own_summary():
+    """제목이 달라 동일성 키가 다른 같은 번호 문서(지어낸 경우) —
+    둘 다 남기면 저장소에서 번호가 부딪힌다. 근거 수준이 높은 쪽 하나만 남긴다(거절 아님)."""
+    summary = doc("alio", doc_id=OTHER_ID, body="긴 요약 " * 30, title="가상 차륜 마모 연구")
+    full = doc(
+        "alio", "full_text", doc_id=OTHER_ID, body="원문", title="가상 차륜 마모 연구 보고서"
+    )
+    assert rules.identity_key(summary) != rules.identity_key(full)
+    for docs in ([summary, full], [full, summary]):
+        result = dedup_guarded(docs)
+        assert result.kept == [full] and result.refused == []
+
+
+def test_kept_order_follows_first_appearance():
     own = doc("own")
-    alio = doc("alio", body="알리오 요약 " * 30)
+    same = doc("alio", body="알리오 요약 " * 30)
     first = doc("alio", doc_id="alio:sum-1111111111111111", title="가상 차량 정비 주기 연구")
-    assert dedup_guarded([alio, first, own]).kept == [own, first]
+    other = doc("alio", "full_text", doc_id=OTHER_ID)
+    assert dedup_guarded([same, first, other, own]).kept == [first, other, own]

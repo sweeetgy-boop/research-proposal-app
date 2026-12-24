@@ -9,8 +9,8 @@
 - 이미 저장된 문서보다 근거 수준이 낮은 문서(원문 위에 공개 요약)는 덮어쓰지 않는다.
   이런 raw 도 처리 완료로 통보한다 (더 나은 판본이 이미 있다).
 - 사내 공시 요약문(공시완료 폴더에서 적재한 요약문)은 사내 공시 요약문이 아닌 문서로 덮이지 않는다
-  (ADR 0111, 규칙은 domain/rules/dedup). 저장된 사내 요약문과 번호가 같은 문서, 같은 묶음에서 사내
-  요약문과 같은 동일성 키로 만난 문서는 **거절**한다 — 저장하지 않고, 처리 완료로 통보하지도 않는다
+  (ADR 0111, 규칙은 domain/rules/dedup). 저장된 사내 요약문과 번호가 같은 문서, 같은 묶음의 사내
+  요약문과 번호가 같은 문서는 **거절**한다 — 저장하지 않고, 처리 완료로 통보하지도 않는다
   (inbox 에 남아 다음 적재에서 다시 거절·보고된다 — 조용히 사라지지 않게). 결과는 `refused`(소스별
   건수)·`refusals`(항목). 로그에는 건수와 가리킴(내용 해시 앞 8자·문서 번호)만 남긴다 — 제목·파일
   이름·본문은 남기지 않는다.
@@ -49,6 +49,7 @@ logger = logging.getLogger("rra.ingest")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 MAX_DETAIL_CHARS = 40
 MAX_FILE_NAME_CHARS = 120
+MAX_SUFFIX_CHARS = 12
 
 
 def _safe(text: str) -> str:
@@ -59,11 +60,15 @@ def _file_name(raw: dict[str, Any] | None) -> str | None:
     """파일에서 온 raw 의 파일 이름 (경로는 버린다). 없으면 None.
 
     파일 소스는 raw `_file` 에 inbox 경로를 싣는다 — 처리 완료 통보(acknowledge)가 쓰는 같은 칸.
-    로그에 쓰지 말 것 (파일 이름에 제목이 들어 있을 수 있다)."""
+    긴 이름은 줄이되 확장자를 남긴다. 로그에 쓰지 말 것 (이름에 제목이 들어 있을 수 있다)."""
     path = raw.get("_file") if raw else None
     if not isinstance(path, str) or not path:
         return None
-    return _CONTROL.sub(" ", PurePath(path).name).strip()[:MAX_FILE_NAME_CHARS] or None
+    name = _CONTROL.sub(" ", PurePath(path).name).strip()
+    if len(name) > MAX_FILE_NAME_CHARS:
+        suffix = PurePath(name).suffix[:MAX_SUFFIX_CHARS]
+        name = name[: MAX_FILE_NAME_CHARS - len(suffix) - 1] + "…" + suffix
+    return name or None
 
 
 @dataclass(frozen=True)
@@ -75,14 +80,11 @@ class IngestWarning:
 
 @dataclass(frozen=True)
 class IngestRefusal:
-    """사내 공시 요약문을 덮거나 밀어내게 되어 넣지 않은 문서 하나 (ADR 0111).
-
-    제목·본문은 싣지 않는다."""
+    """사내 공시 요약문을 덮게 되어 넣지 않은 문서 하나 (ADR 0111). 제목·본문은 싣지 않는다."""
 
     source: str  # 이 문서를 낸 소스 (IngestReport 키)
-    doc_id: str  # 넣지 않은 문서의 번호
-    kept: str  # 지킨 사내 공시 요약문의 번호 (doc_id 와 같으면 저장할 때 덮는 경우)
-    # stored = 저장된 사내 요약문과 번호가 같다 · batch = 같은 묶음의 사내 요약문과 겹친다
+    doc_id: str  # 넣지 않은 문서의 번호 = 지킨 사내 공시 요약문의 번호
+    # 번호가 같은 사내 요약문이 어디에 있는가 — stored = 저장돼 있다 · batch = 같은 묶음에 있다
     stage: Literal["stored", "batch"]
     ref: str  # 가리킴 — sha256:<내용 해시 앞 8자> (격리 로그와 같은 꼴), 해시가 없으면 문서 번호
     # 파일에서 온 문서의 파일 이름 — 운영자 화면(터미널) 보고용. 로그에는 쓰지 않는다
@@ -174,8 +176,7 @@ class IngestSources:
             normalized[name] = ok
             skipped[name] = len(raws) - ok
 
-        # (넣지 않은 문서, 지킨 사내 공시 요약문의 번호, 단계)
-        turned_away: list[tuple[Document, str, Literal["stored", "batch"]]] = []
+        turned_away: list[tuple[Document, Literal["stored", "batch"]]] = []  # 넣지 않은 문서
         # 저장된 사내 공시 요약문을 덮게 되는 문서는 dedup 에 들이기 전에 뺀다 — 묶음 안의 다른
         # 문서를 밀어낸 뒤 자신도 거절되거나, 같은 제목의 짧은 판본만 처리 완료로 넘어가는 일이 없게
         stored_of: dict[str, Document | None] = {}
@@ -184,14 +185,14 @@ class IngestSources:
             if d.doc_id not in stored_of:
                 stored_of[d.doc_id] = await self.repo.get_document(d.doc_id)
             if overwrites_own_summary(stored_of[d.doc_id], d):
-                turned_away.append((d, d.doc_id, "stored"))
+                turned_away.append((d, "stored"))
             else:
                 pool.append(d)
         batch = dedup_guarded(pool)
         deduped = batch.kept
-        turned_away.extend((d, own.doc_id, "batch") for d, own in batch.refused)
+        turned_away.extend((d, "batch") for d in batch.refused)
         unique = [d for d in deduped if should_replace(stored_of[d.doc_id], d)]
-        refusals = [self._refusal(d, kept, stage, origin, raw_of) for d, kept, stage in turned_away]
+        refusals = [self._refusal(d, stage, origin, raw_of) for d, stage in turned_away]
         refused: dict[str, int] = {}
         for r in refusals:
             refused[r.source] = refused.get(r.source, 0) + 1
@@ -203,7 +204,7 @@ class IngestSources:
                 r.stage,
             )
         # 거절된 문서의 raw 는 처리 완료로 통보하지 않는다 (inbox 에 남는다)
-        held = {id(raw_of[id(d)]) for d, _, _ in turned_away if id(d) in raw_of}
+        held = {id(raw_of[id(d)]) for d, _ in turned_away if id(d) in raw_of}
         warnings = self._warnings(unique, origin)
         chunks: list[Chunk] = [
             c for d in unique for c in chunk_document(d, max_chars=self.chunk_max_chars)
@@ -249,7 +250,6 @@ class IngestSources:
     @staticmethod
     def _refusal(
         doc: Document,
-        kept: str,
         stage: Literal["stored", "batch"],
         origin: dict[int, SourcePort],
         raw_of: dict[int, dict[str, Any]],
@@ -259,7 +259,6 @@ class IngestSources:
         return IngestRefusal(
             source=source.source if source is not None else doc.source,
             doc_id=doc.doc_id,
-            kept=kept,
             stage=stage,
             ref=f"sha256:{sha[:8]}" if isinstance(sha, str) and sha else doc.doc_id,
             file=_file_name(raw_of.get(id(doc))),
