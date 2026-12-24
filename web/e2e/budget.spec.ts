@@ -230,11 +230,11 @@ async function fillCommissioned(page: Page, total: string) {
   await expect(page.getByTestId("budget-net")).toContainText(`${Number(total).toLocaleString("ko-KR")}천원`);
 }
 
-test("본문 금액을 넣지 못했거나 ①에서 고쳐 어긋나면 — 고친 것이 없어도 [저장]으로 맞춘다", async ({ page }) => {
+test("본문 금액 — 임시 편집이 있어도 들어가고, ①에서 고쳐 어긋나면 고친 것이 없어도 [저장]으로 맞춘다", async ({ page }) => {
   test.setTimeout(120_000);
   await loginStaff(page);
   const runId = await createRun(page);
-  // 제안서에 임시 편집이 있어 넣지 못한다
+  // 제안서에 저장하지 않은 임시 편집이 있다 — 그대로 두고 금액만 넣는다 (ADR 0117)
   const draft = (await (await page.request.get(`/v1/runs/${runId}/draft`)).json()) as { sections: { key: string; sentences: unknown[] }[] };
   const key = draft.sections.find((s) => s.sentences.length > 0)!.key;
   const put = await page.request.put(`/v1/runs/${runId}/draft/working`, { headers: await csrf(page), data: { sections: [{ key, sentences: [{ text: "임시로 고친 문장입니다." }] }] } });
@@ -242,15 +242,11 @@ test("본문 금액을 넣지 못했거나 ①에서 고쳐 어긋나면 — 고
   await page.goto(`/budget/${await newEstimate(page, runId)}`);
   await fillCommissioned(page, "5000");
   await saveButton(page).click();
-  await expect(page.getByTestId("budget-sync")).toContainText("다시 저장해 주십시오");
-  await expect(saveButton(page)).toBeEnabled();
-  expect(await runBudgetOf(page, runId)).toBeNull();
-  // 임시 편집을 버린 뒤 — 안내대로 다시 저장
-  expect((await page.request.delete(`/v1/runs/${runId}/draft/working`, { headers: await csrf(page) })).ok()).toBeTruthy();
-  await saveButton(page).click();
   await expect(page.getByTestId("budget-sync")).toContainText("본문 소요예산에 5,000천원을 넣었습니다");
   await expect(page.getByTestId("budget-body-state")).toContainText("5,000천원이 들어가 있습니다");
   await expect(saveButton(page)).toBeDisabled();
+  expect(await (await page.request.get(`/v1/runs/${runId}/draft/working`)).text()).toContain("임시로 고친 문장입니다.");
+  expect((await page.request.delete(`/v1/runs/${runId}/draft/working`, { headers: await csrf(page) })).ok()).toBeTruthy();
   // ①에서 손으로 고쳤다
   await typeRunBudget(page, runId, { account: "", amount_thousand_krw: 4000 });
   await page.reload();

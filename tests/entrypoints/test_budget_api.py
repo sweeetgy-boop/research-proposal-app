@@ -37,6 +37,7 @@ ROUTES = {
     ("GET", "/v1/budget/runs/{run_id}"),
     ("GET", "/v1/budget/{doc_id}"),
     ("PUT", "/v1/budget/{doc_id}"),
+    ("PUT", "/v1/budget/{doc_id}/attach"),
     ("POST", "/v1/budget/{doc_id}/compute"),
     ("POST", "/v1/budget/{doc_id}/ai/suggest"),  # ADR 0119
 }
@@ -118,6 +119,8 @@ async def test_routes_and_post_classification(app, client):
     # 제안(`ai/suggest`) 말고는 AI·검색을 부르지 않는다 — 공용 계정의 AI 호출로 세지 않는다
     for path in ("/v1/budget", "/v1/budget/d-abc/compute"):
         assert guest_cap.is_plain_post(path) and not guest_cap.is_ai_call("POST", path)
+    for path in ("/v1/budget/d-abc", "/v1/budget/d-abc/attach"):
+        assert not guest_cap.is_ai_call("PUT", path)
     assert (await client.get("/healthz")).json()["features"]["budget"] is True
     assert budget_routes.DOC_KINDS == ("budget_estimate",)
     assert budget_routes.CAPS == ("budget.estimate",)
@@ -352,8 +355,10 @@ async def test_saved_amount_reaches_the_request_the_form_values_and_the_hwpx(app
     assert r.status_code == 200, r.text
     xml = zipfile.ZipFile(io.BytesIO(r.content)).read("Contents/section0.xml").decode("utf-8")
     text = "\n".join(re.findall(r"<hp:t>([^<]*)</hp:t>", xml))
-    assert f"{NET:,}" in text and "연구개발비" in text
-    assert f"{GROSS:,}" not in text  # 고르지 않은 금액은 본문에 없다
+    body, _, appendix = text.partition("별첨  연구개발비 산출내역(안)")
+    assert f"{NET:,}" in body and "연구개발비" in body
+    assert f"{GROSS:,}" not in body  # 고르지 않은 금액은 본문에 없다 — 별첨 총괄표에는 둘 다 있다
+    assert f"{NET:,}" in appendix and f"{GROSS:,}" in appendix
     assert "지어낸이름" not in text
 
     # 마무리한 뒤 기준을 총계로 바꾸면 — 요청에는 들어가고, 한글 파일은 다시 마무리해야
@@ -386,7 +391,9 @@ async def test_body_basis_none_leaves_the_amount_and_only_fills_a_given_account(
     assert await run_budget(client, h, rid) == {"account": "연구개발비", "amount_thousand_krw": NET}
 
 
-async def test_states_that_cannot_take_the_amount_still_save_the_estimate(app, client):
+async def test_the_amount_goes_in_whatever_the_proposal_state_is(app, client):
+    """상태 표(ADR 0117) — 임시 편집·쓰다 멈춘 것·실패한 것·초안 전에도 들어간다. 제안서의
+    작성 상태·버전·임시 편집은 그대로다."""
     h = await staff(client)
     rid = await new_run(client, h)
     did = (await open_budget(client, h, rid))["doc_id"]
@@ -396,61 +403,51 @@ async def test_states_that_cannot_take_the_amount_still_save_the_estimate(app, c
     edited = [{"key": section["key"], "sentences": [{"text": "임시로 고친 문장입니다."}]}]
     r = await client.put(f"/v1/runs/{rid}/draft/working", headers=h, json={"sections": edited})
     assert r.status_code == 200 and r.json()["saved"] is True, r.text
+    before = (await client.get(f"/v1/runs/{rid}", headers=h)).json()
     r = await save(client, h, did, 1)
-    assert r.status_code == 200 and r.json()["saved"] is True  # 산출내역은 저장된다
     sync = r.json()["body_sync"]
-    assert sync["applied"] is False and sync["changed"] is False
-    assert (
-        sync["message"].startswith("본문 금액은 아직 넣지 못했습니다")
-        and "임시 편집" in sync["message"]
-    )
-    assert await run_budget(client, h, rid) is None
-    body = r.json()["budget"]["body"]
-    assert body["state"] == "differs" and "본문 금액이 산출내역과 다릅니다" in body["message"]
-    # 임시 편집을 버리고 다시 저장하면 들어간다(내용이 같아 버전은 그대로)
-    assert (await client.delete(f"/v1/runs/{rid}/draft/working", headers=h)).status_code == 204
-    r = await save(client, h, did, 2)
-    assert r.json()["saved"] is False and r.json()["body_sync"]["applied"] is True
+    assert (sync["applied"], sync["changed"], sync["note"]) == (True, True, "")
+    assert sync["message"] == f"본문 소요예산에 {NET:,}천원을 넣었습니다."
+    assert r.json()["budget"]["body"]["state"] == "matched"
     assert (await run_budget(client, h, rid))["amount_thousand_krw"] == NET
+    after = (await client.get(f"/v1/runs/{rid}", headers=h)).json()
+    assert (after["status"], after["draft_version"]) == (before["status"], before["draft_version"])
+    working = (await client.get(f"/v1/runs/{rid}/draft/working", headers=h)).json()
+    assert "임시로 고친 문장입니다." in json.dumps(working, ensure_ascii=False)
 
-    # 고칠 수 없는 상태(쓰다 멈춘 제안서·실패한 제안서) — 넣지 못하고 안내만.
-    # 쓰는 중·검토 중·초안 전의 문구 갈래는 규칙 시험(test_body_block_table)이 본다 — 여기서 상태를
-    # 손으로 바꾸면 앱이 "멈춘 제안서"로 읽는다.
-    for status, words in (
-        ("running", "고칠 수 있는 상태가 된 뒤"),
-        ("failed", "고칠 수 있는 상태가 된 뒤"),
-    ):
+    for status, version in (("running", 1), ("failed", 1), ("interrupted", 0)):
         other = await new_run(client, h)
         other_doc = (await open_budget(client, h, other))["doc_id"]
-        set_status(app, other, status)
+        runs = app.state.api_context.runs
+        state = runs.store.load_state(runs.find_owner(other), other)
+        state.status, state.draft_version = status, version
+        runs.store.save_state(state)
         r = await save(client, h, other_doc, 1)
-        assert r.status_code == 200 and r.json()["saved"] is True, status
-        assert words in r.json()["body_sync"]["message"], status
-        assert "run" not in r.json()["body_sync"]["message"].lower()
-        assert await run_budget(client, h, other) is None, status
-        assert (await client.get(f"/v1/budget/{other_doc}", headers=h)).json()["budget"]["body"][
-            "state"
-        ] == "differs"
+        assert r.json()["body_sync"]["applied"] is True, status
+        assert (await run_budget(client, h, other))["amount_thousand_krw"] == NET, status
 
 
-async def test_amount_is_refused_while_sections_are_rewritten(app, client):
-    """섹션 다시 쓰기는 상태를 바꾸지 않고 제안서를 잡기만 한다 — 그동안은 넣지 않고 알린다."""
+async def test_only_a_proposal_being_written_or_reviewed_refuses_the_amount(app, client):
     h = await staff(client)
     rid = await new_run(client, h)
     did = (await open_budget(client, h, rid))["doc_id"]
     runs = app.state.api_context.runs
-    claim = runs.store.claim(runs.find_owner(rid), rid)
+    claim = runs.store.claim(runs.find_owner(rid), rid)  # 쓰기·검토가 잡는 것과 같은 락
     try:
         r = await save(client, h, did, 1)
     finally:
         claim.release()
-    assert r.status_code == 200 and r.json()["saved"] is True
+    assert r.status_code == 200 and r.json()["saved"] is True  # 산출내역은 저장된다
     sync = r.json()["body_sync"]
-    assert sync["applied"] is False and "끝난 뒤 다시 저장" in sync["message"]
-    assert r.json()["budget"]["body"]["state"] == "differs"
+    assert sync["applied"] is False and sync["changed"] is False
+    assert sync["message"] == (
+        "본문 금액은 아직 넣지 못했습니다 — 제안서를 쓰거나 검토하는 중입니다. 끝난 뒤 다시 저장해 "
+        "주십시오."
+    )
     assert await run_budget(client, h, rid) is None
-    r = await save(client, h, did, 2)
-    assert r.json()["body_sync"]["applied"] is True
+    assert r.json()["budget"]["body"]["state"] == "differs"
+    r = await save(client, h, did, 2)  # 끝난 뒤 다시 저장 — 내용이 같아 버전은 그대로
+    assert r.json()["saved"] is False and r.json()["body_sync"]["applied"] is True
     assert (await run_budget(client, h, rid))["amount_thousand_krw"] == NET
 
 
