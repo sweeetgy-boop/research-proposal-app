@@ -435,6 +435,23 @@ describe("⑥ 최종 마무리 패널", () => {
     expect(calls.filter((c) => c.init?.method === "PUT")).toHaveLength(1);
   });
 
+  it("바깥이 마무리 양식이어도 체크 칸의 Enter 와 단추가 양식을 내지 않는다", async () => {
+    mockFetch({ [`/v1/budget/runs/${RUN_ID}`]: { budget: brief() } });
+    const submitted = vi.fn((e: React.FormEvent) => e.preventDefault());
+    renderWithProviders(
+      <form onSubmit={submitted}>
+        {panel()}
+        <button type="submit">HWPX 내려받기</button>
+      </form>,
+    );
+    (await screen.findByLabelText(/별첨으로 붙이기/)).focus();
+    const user = userEvent.setup();
+    await user.keyboard("{Enter}");
+    expect(submitted).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "HWPX 내려받기" }));
+    expect(submitted).toHaveBeenCalledTimes(1);
+  });
+
   it("다른 창에서 먼저 저장했으면 알리고 지금 값을 다시 읽는다", async () => {
     let reads = 0;
     mockFetch({

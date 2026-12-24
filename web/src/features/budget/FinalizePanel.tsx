@@ -42,8 +42,11 @@ function Attached({ runId, brief, status }: { runId: string; brief: BudgetBrief;
       <label className="flex min-h-10 items-start gap-2 text-sm">
         <Checkbox
           className="mt-0.5"
-          checked={brief.attach}
+          checked={toggle.isPending ? toggle.variables.attach : brief.attach} // 누른 값을 바로 보이고, 저장하지 못하면 되돌린다
           disabled={toggle.isPending}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") e.preventDefault(); // 마무리 양식 안이다 — Enter 가 마무리를 일으키지 않게
+          }}
           onChange={(e) => toggle.mutate({ doc_id: brief.doc_id, base_version: brief.version, attach: e.target.checked })}
         />
         <span className="min-w-0">별첨으로 붙이기 — {DOC_LABEL}</span>
