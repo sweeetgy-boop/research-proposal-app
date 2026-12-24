@@ -19,6 +19,10 @@
 ADR 0107(원문공개 확인 채우기): 근거 기록 `DisclosureEvidencePort`(파일
 `data/promo/disclosure_evidence.json` — `adapters/promo/evidence_store.py`)와 알리오 공시 목록
 `AlioItemsPort`(`adapters/promo/alio_items.py`)를 더했다. 켬 목록 파일의 꼴은 그대로다.
+
+ADR 0112(처음 상태로 되돌리기): 되돌린 기록 `DisclosureResetPort`(파일
+`data/promo/disclosure_reset.json` — `adapters/promo/reset_store.py`)를 더했다. 켬 목록·근거 기록
+파일의 꼴은 그대로다(되돌리기는 두 파일에서 항목을 지울 뿐이다).
 """
 
 from __future__ import annotations
@@ -73,6 +77,29 @@ class DisclosureEvidencePort(Protocol):
     def put(
         self, changes: Mapping[str, DisclosureEvidence | None]
     ) -> dict[str, DisclosureEvidence]: ...
+
+
+@runtime_checkable
+class DisclosureResetPort(Protocol):
+    """처음 상태로 되돌린 기록(ADR 0112) — 요약문 doc_id → 되돌린 날짜(YYYY-MM-DD)뿐이다(제목·사람·
+    본문 없음). 켬/끔·잠금은 이 기록이 정하지 않는다 — 채우기가 '되돌린 적 있는 요약문은 고른 것만
+    채운다'를 지키는 데만 쓴다(`domain/rules/promo_disclosure.reset_since`).
+
+    - `load()`: 저장 파일이 깨졌으면 옆으로 옮기고 빈 기록(`broken` 이 참이 된다).
+    - `broken`: 되돌린 기록을 읽지 못하는 상태 — 깨진 파일을 옮긴 뒤 새로 써지기 전까지 참(재시작
+      뒤에도). 그동안 채우기는 처음 상태인 요약문을 모두 골라야 채운다(어느 것을 되돌렸는지
+      모른다 — 닫힌 쪽으로 실패). `put` 으로 새로 써지면 거짓.
+    - `check()`: 쓰기 전에 읽어 본다 — 깨졌으면 옮기고 `DisclosureStoreBroken`.
+    - `put(changes)`: `{doc_id: 날짜 | None(지움)}` 을 한 번에. 깨졌으면 옮기고 거절.
+    """
+
+    broken: bool
+
+    def load(self) -> dict[str, str]: ...
+
+    def check(self) -> None: ...
+
+    def put(self, changes: Mapping[str, str | None]) -> dict[str, str]: ...
 
 
 @runtime_checkable
