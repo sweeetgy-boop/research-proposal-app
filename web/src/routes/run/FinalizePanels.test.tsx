@@ -1,0 +1,200 @@
+/** ⑥ 최종 마무리 화면의 패널 자리(slot "finalize")와 별첨 알림 (ADR 0116).
+ *  - 자리에 패널을 건 기능이 없으면 화면이 전과 같다(구조로 단언 — 양식의 자식 순서, 패널·별첨 줄 없음)
+ *  - 가짜 패널을 걸면 [HWPX 내려받기] 단추 위에 보이고 자리의 값을 받는다
+ *  - 패널 안의 Enter·제출 단추가 마무리 양식을 내지 않는다
+ *  - 마무리 응답·점검 응답의 "별첨 n건"·"붙이지 못함"이 기존 점검 알림 자리에 보인다
+ *  시험의 패널·별첨 제목은 지어낸 것이다. */
+import { fireEvent, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { Route, Routes } from "react-router";
+import { keys } from "@/api/hooks";
+import { mockFetch, renderWithProviders } from "@/test/utils";
+import type { FeatureManifest, PanelSlotProps } from "@/app/feature";
+import { RegistryProvider } from "@/app/RegistryProvider";
+import { buildRegistry } from "@/app/registry";
+import Finalize from "./Finalize";
+import RunLayout from "./RunLayout";
+import draftFx from "@/test/fixtures/draft.json";
+import runFx from "@/test/fixtures/run_final_reviewed.json";
+import checkFx from "@/test/fixtures/render_check.json";
+
+const id = runFx.run_id;
+const clicked = vi.fn();
+const FakePanel = ({ runId, version, status }: PanelSlotProps["finalize"]) => (
+  <div>
+    <p>가짜 마무리 패널 {runId} v{String(version)} {status}</p>
+    <label>
+      가짜 칸
+      <input aria-label="가짜 칸" defaultValue="" />
+    </label>
+    <textarea aria-label="가짜 여러 줄" defaultValue="" />
+    {/* type 을 적지 않은 단추 — 양식 안에서는 제출 단추다 */}
+    <button onClick={clicked}>가짜 단추</button>
+  </div>
+);
+const PlanOnly = () => <p>연구계획서 자리 패널</p>;
+
+const NONE: FeatureManifest[] = [{ id: "alpha", panels: [{ slot: "plan", id: "p", element: PlanOnly }] }];
+const WITH: FeatureManifest[] = [
+  ...NONE,
+  { id: "beta", panels: [{ slot: "finalize", id: "fake", element: FakePanel, order: 20 }] },
+  { id: "gamma", panels: [{ slot: "finalize", id: "first", element: () => <p>먼저 오는 패널</p>, order: 10 }] },
+];
+
+/** 서버는 점검 결과를 ASCII 로만 싣는다(한글은 \\uXXXX) — 응답 머리에는 그 꼴만 들어간다 */
+const ascii = (value: object) => JSON.stringify(value).replace(/[\u0080-\uffff]/g, (ch) => "\\u" + ch.charCodeAt(0).toString(16).padStart(4, "0"));
+
+function finalizeResponse(check: object) {
+  return () =>
+    new Response(new Blob(["hwpx"]), {
+      status: 200,
+      headers: {
+        "content-disposition": `attachment; filename="proposal-${id}-v3.hwpx"`,
+        "x-rra-version": "3",
+        "x-rra-status": "finalized",
+        "x-rra-check": ascii(check),
+      },
+    });
+}
+
+// 확인 전 그림이 있으면 마무리 전에 한 번 더 묻는다 — 이 시험은 그 단계를 보지 않는다
+const DRAFT = { ...draftFx, figures: [] };
+
+function show(manifests: FeatureManifest[], extra: Record<string, unknown> = {}) {
+  const fetched = mockFetch({
+    [`/v1/runs/${id}`]: runFx,
+    [`/v1/runs/${id}/draft`]: DRAFT,
+    [`/v1/runs/${id}/render-check`]: checkFx,
+    ...extra,
+  });
+  const view = renderWithProviders(
+    <RegistryProvider registry={buildRegistry(manifests, { strict: true })}>
+      <Routes>
+        <Route path="/runs/:id" element={<RunLayout />}>
+          <Route path="finalize" element={<Finalize />} />
+        </Route>
+      </Routes>
+    </RegistryProvider>,
+    { route: `/runs/${id}/finalize`, path: "*" },
+  );
+  return { ...fetched, ...view };
+}
+
+/** 패널이 없을 때 마무리 양식의 자식 — 머리, 선택형 확정, 제안자 정보, 단추 줄 */
+const BASE = ["DIV", "FIELDSET", "FIELDSET", "DIV"];
+const posts = (calls: { url: string; init?: RequestInit }[]) => calls.filter((c) => c.init?.method === "POST").map((c) => c.url);
+
+beforeEach(() => {
+  clicked.mockClear();
+  vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: vi.fn(() => "blob:fake"), revokeObjectURL: vi.fn() }));
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("⑥ 최종 마무리 — 패널 자리", () => {
+  it("자리에 건 패널이 없으면 화면 구조가 전과 같다", async () => {
+    const { container } = show(NONE);
+    const button = await screen.findByRole("button", { name: "HWPX 내려받기" });
+    await screen.findByText(/알림 2건/);
+    const form = button.closest("form")!;
+    // 양식의 자식: 머리 · 선택형 확정 · 제안자 정보 · 단추 줄 — 그 사이에 아무것도 끼지 않는다
+    expect([...form.children].map((el) => el.tagName)).toEqual(BASE);
+    expect(form.lastElementChild).toContainElement(button);
+    expect(form.lastElementChild!.children).toHaveLength(1); // 단추뿐 (마무리 전 — 상태 글 없음)
+    expect(container.querySelector("[data-panel]")).toBeNull();
+    expect(container.querySelector("[data-panel-slot]")).toBeNull();
+    expect(container.querySelector("[data-appendix-planned]")).toBeNull();
+    expect(screen.queryByText("연구계획서 자리 패널")).toBeNull(); // 다른 자리의 패널은 여기 오지 않는다
+    expect(container.textContent).not.toContain("별첨");
+    const aside = container.querySelector("aside section")!;
+    expect([...aside.children].map((el) => el.tagName)).toEqual(["H2", "DIV"]); // 점검 제목 + 알림 목록뿐
+  });
+
+  it("가짜 패널을 걸면 [HWPX 내려받기] 단추 위에 순서대로 보이고 자리의 값을 받는다", async () => {
+    const { container } = show(WITH);
+    const panel = await screen.findByText(`가짜 마무리 패널 ${id} v${runFx.draft_version} final_reviewed`);
+    const button = screen.getByRole("button", { name: "HWPX 내려받기" });
+    const form = button.closest("form")!;
+    // 전과 같은 자식들 + 단추 줄 바로 앞에 패널 둘
+    expect([...form.children].map((el) => el.tagName)).toEqual([...BASE.slice(0, -1), "SECTION", "SECTION", "DIV"]);
+    const slots = [...container.querySelectorAll('[data-panel-slot="finalize"]')];
+    expect(slots.map((el) => el.getAttribute("data-panel"))).toEqual(["first", "fake"]);
+    expect(panel.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy(); // 단추가 패널 뒤
+    expect(form.lastElementChild).toContainElement(button);
+    // 마무리할 버전을 고르면 패널이 받는 값도 바뀐다
+    const other = draftFx.versions.find((v) => v !== runFx.draft_version)!;
+    await screen.findByRole("option", { name: `v${other}` });
+    await userEvent.selectOptions(screen.getByLabelText("마무리할 버전"), String(other));
+    expect(await screen.findByText(`가짜 마무리 패널 ${id} v${other} final_reviewed`)).toBeInTheDocument();
+  });
+
+  it("패널 안의 Enter·제출 단추는 마무리 양식을 내지 않는다(패널의 동작은 그대로)", async () => {
+    const { calls } = show(WITH);
+    const input = await screen.findByLabelText("가짜 칸");
+    // Enter 의 기본 동작(양식 제출)을 틀이 막는다 — fireEvent 는 막혔으면 false 를 돌려준다
+    expect(fireEvent.keyDown(input, { key: "Enter" })).toBe(false);
+    expect(fireEvent.keyDown(input, { key: "a" })).toBe(true);
+    expect(fireEvent.keyDown(screen.getByLabelText("가짜 여러 줄"), { key: "Enter" })).toBe(true); // 줄바꿈은 그대로
+    await userEvent.type(input, "한 자씩{Enter}");
+    expect(input).toHaveValue("한 자씩");
+    await userEvent.click(screen.getByRole("button", { name: "가짜 단추" }));
+    expect(clicked).toHaveBeenCalledTimes(1); // 패널의 단추는 눌렸다
+    expect(posts(calls)).toEqual([]); // 마무리 요청은 나가지 않았다
+    // 패널 밖의 진짜 단추는 그대로 마무리한다
+    await userEvent.click(screen.getByRole("button", { name: "HWPX 내려받기" }));
+    await waitFor(() => expect(posts(calls)).toEqual([`/v1/runs/${id}/finalize`]));
+  });
+
+  it("서버가 끈 기능의 패널은 그리지 않는다", async () => {
+    const { container, qc } = show(WITH);
+    await screen.findByText("먼저 오는 패널");
+    expect(screen.getByText(/가짜 마무리 패널/)).toBeInTheDocument(); // 스위치를 모르면 켜진 것으로 그린다
+    qc.setQueryData(keys.health, { status: "ok", features: { beta: false } }); // 화면 틀이 받아 온 스위치
+    await waitFor(() => expect(screen.queryByText(/가짜 마무리 패널/)).toBeNull());
+    expect([...container.querySelectorAll("[data-panel]")].map((el) => el.getAttribute("data-panel"))).toEqual(["first"]);
+  });
+});
+
+describe("⑥ 최종 마무리 — 별첨 알림", () => {
+  it("마무리 응답이 알려 준 '별첨 n건 포함'을 점검 알림 자리에 보인다", async () => {
+    const check = { ...checkFx, appendices: ["가짜 산출내역(안)"], appendix_failed: [] };
+    const { calls } = show(NONE, { [`/v1/runs/${id}/finalize`]: finalizeResponse(check) });
+    await userEvent.click(await screen.findByRole("button", { name: "HWPX 내려받기" }));
+    expect(await screen.findByText(/v3 파일 생성 · 렌더 점검 알림 2건 · 별첨 1건 포함/)).toBeInTheDocument();
+    expect(screen.queryByText(/붙이지 못했습니다/)).toBeNull();
+    expect(posts(calls)).toEqual([`/v1/runs/${id}/finalize`]);
+  });
+
+  it("붙이지 못한 별첨은 경고로 알린다 — 내려받기는 됐다", async () => {
+    const note = "별첨 '가짜 산출내역(안)'을(를) 붙이지 못했습니다 — 제안서는 이 별첨 없이 나갑니다.";
+    const check = { ...checkFx, count: 3, notes: [note, ...checkFx.notes], appendices: [], appendix_failed: ["가짜 산출내역(안)"] };
+    show(NONE, { [`/v1/runs/${id}/finalize`]: finalizeResponse(check) });
+    await userEvent.click(await screen.findByRole("button", { name: "HWPX 내려받기" }));
+    expect(await screen.findByText("별첨 1건을 붙이지 못했습니다")).toBeInTheDocument();
+    expect(screen.getByText(/내려받은 파일에는 이 별첨이 없습니다/)).toHaveTextContent("가짜 산출내역(안)");
+    const status = screen.getByText(/v3 파일 생성/);
+    expect(status).toHaveTextContent("렌더 점검 알림 3건");
+    expect(status).not.toHaveTextContent("별첨");
+  });
+
+  it("별첨이 없는 응답이면 종전 문구 그대로", async () => {
+    show(NONE, { [`/v1/runs/${id}/finalize`]: finalizeResponse(checkFx) });
+    await userEvent.click(await screen.findByRole("button", { name: "HWPX 내려받기" }));
+    const status = await screen.findByText(/v3 파일 생성/);
+    expect(status.textContent).toBe("v3 파일 생성 · 렌더 점검 알림 2건");
+  });
+
+  it("제출 전 점검이 알려 준 '붙을 별첨'을 점검 칸에 보인다", async () => {
+    const { container } = show(NONE, { [`/v1/runs/${id}/render-check`]: { ...checkFx, appendices: ["가짜 산출내역(안)", "둘째 별첨"], appendix_failed: [] } });
+    const line = await waitFor(() => {
+      const el = container.querySelector("[data-appendix-planned]");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    expect(line).toHaveTextContent("별첨 2건이 파일 끝에 붙습니다: 가짜 산출내역(안), 둘째 별첨");
+    expect(line.closest("section")).toHaveAccessibleName("렌더 전 점검");
+  });
+});

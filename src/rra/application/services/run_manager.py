@@ -31,6 +31,8 @@ from typing import Any
 from pydantic import ValidationError
 
 from rra.application.ports import (
+    AppendixRendererPort,
+    AppendixSource,
     GenerationSlot,
     RendererPort,
     RunBusy,
@@ -53,11 +55,12 @@ from rra.application.services.status_marks_mixin import StatusMarksMixin
 from rra.application.usecases.figures import FigureBuild, MakeFigures, SpecRejected
 from rra.application.usecases.generate_proposal import CORE_SECTIONS, GenerateProposal
 from rra.application.usecases.outline import OutlineSections
-from rra.application.usecases.render_check import RenderCheck, render_check
+from rra.application.usecases.render_check import RenderCheck, render_check, with_appendices
 from rra.application.usecases.review_draft import ReviewContext, ReviewDraft
 from rra.application.usecases.submit_check import SubmitCheck, submit_check
 from rra.domain.models import (
     Annotation,
+    Budget,
     Confirmation,
     Draft,
     DraftVersion,
@@ -77,6 +80,7 @@ from rra.domain.models import (
     UsabilityConfig,
     UsageRecord,
 )
+from rra.domain.models.appendix import MAX_APPENDICES, Appendix
 from rra.domain.models.figure import (
     Figure,
     FigureChange,
@@ -166,6 +170,7 @@ logger = logging.getLogger("rra.runs")
 StepCallback = Callable[[RunState, StepRecord], None]
 
 __all__ = [
+    "KEEP",
     "Citation",
     "ConfirmRejected",
     "DraftView",
@@ -180,6 +185,18 @@ __all__ = [
     "RunNotFound",
     "RunNotResumable",
 ]
+
+
+class _Keep:
+    """`set_budget` 의 "그 칸은 그대로" 표시 (금액 칸은 None 이 "비움"이라 따로 둔다)."""
+
+    __slots__ = ()
+
+    def __repr__(self) -> str:
+        return "KEEP"
+
+
+KEEP = _Keep()
 
 
 class DailyLimitReached(RuntimeError):
@@ -293,6 +310,9 @@ class FinalizeResult:
     state: RunState
     title: str = ""  # 내려받기 파일 이름용 연구과제명 (그 버전의 1-가, 없으면 가제)
     hwpx_format: dict[str, Any] | None = None  # 항목 12 서식 점검 결과 (건수만)
+    # 별첨(ADR 0116) — 파일 끝에 붙인 별첨 제목, 붙이지 못한 별첨의 이름 (그때도 마무리는 된다)
+    appendices: list[str] = field(default_factory=list)
+    appendix_failed: list[str] = field(default_factory=list)
 
 
 LEGACY_HINT = (
@@ -376,7 +396,12 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
         live_search: Any | None = None,
         photo_store: PhotoStorePort | None = None,
         photo_settings: PhotoSettings | None = None,
+        appendix_renderer: AppendixRendererPort | None = None,
     ):
+        # 별첨(ADR 0116) — 기능이 건 원천들이 내놓는 표를 렌더가 끝난 파일 뒤에 붙인다.
+        # 원천이 없으면 아무 일도 하지 않는다 (렌더 결과 바이트 그대로)
+        self.appendix_renderer = appendix_renderer
+        self._appendix_sources: dict[str, tuple[AppendixSource, str]] = {}
         # 현황 사진(ADR 0086) — None 이면 사진 없이 (요청의 photos 는 빈 목록으로 다룬다)
         self.photo_store = photo_store
         self.photo_settings = photo_settings or PhotoSettings()
@@ -2564,7 +2589,7 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
             chosen = await self.get_version(user, run_id, version)
             sections, picked = chosen.sections, chosen.version
         confirmation = await self._confirm_for_finalize(user, run_id, view, choices)
-        check = await self.render_check(user, run_id, proposer=proposer)
+        check = await self._render_check(user, run_id, proposer=proposer)
         if state.stale:
             check = replace(
                 check,
@@ -2601,6 +2626,9 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
             self._touch_usage(user, run_id, state, hwpx_success=False)
             raise
         fmt = getattr(self.renderer, "last_format", None)  # 동기 렌더 바로 뒤 — 이 호출의 결과
+        # 별첨(ADR 0116) — 렌더가 끝난 바이트 뒤에. 붙이지 못해도 마무리는 된다 (알림만)
+        data, attached, unattached = await self._with_appendices(user, run_id, data)
+        check = with_appendices(check, attached, unattached)
         state = await self.status(user, run_id)
         state.hwpx_format = dict(fmt) if fmt else None
         if fmt:
@@ -2637,6 +2665,8 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
             state=state,
             title=draft_title(sections, draft.request),
             hwpx_format=state.hwpx_format,
+            appendices=attached,
+            appendix_failed=unattached,
         )
 
     def run_title(self, state: RunState) -> str:
@@ -2720,8 +2750,18 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
     ) -> RenderCheck:
         """렌더 전 점검 — 미해결 lint 알림, 칸 길이 초과, 전략 빈칸. 렌더를 막지 않는다.
 
-        proposer 는 길이만 재고 저장하지 않는다 (렌더와 같은 규칙).
+        proposer 는 길이만 재고 저장하지 않는다 (렌더와 같은 규칙). 별첨 원천이 걸려 있으면
+        지금 붙을 별첨의 제목(`appendices`)과 내놓지 못한 원천의 알림도 싣는다 (ADR 0116).
         """
+        check = await self._render_check(user, run_id, proposer=proposer)
+        if not self._appendix_sources:
+            return check
+        planned, failed = await self._collect_appendices(user, run_id)
+        return with_appendices(check, [a.title for a in planned], failed)
+
+    async def _render_check(
+        self, user: str, run_id: str, *, proposer: ProposerInfo | None = None
+    ) -> RenderCheck:
         view = await self.get_draft(user, run_id)
         draft = Draft(
             run_id=run_id,
@@ -2763,7 +2803,78 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
             sections=view.sections,
             template=view.state.template,
         )
-        return self.renderer.render(draft, confirmation=view.confirmation, proposer=proposer)
+        data = self.renderer.render(draft, confirmation=view.confirmation, proposer=proposer)
+        data, _attached, _unattached = await self._with_appendices(user, run_id, data)
+        return data
+
+    # ── 별첨 (ADR 0116) ──────────────────────────────────
+    def add_appendix_source(self, name: str, source: AppendixSource, *, label: str = "") -> None:
+        """제안서 한글 파일 끝에 붙일 별첨의 원천을 건다 (조립 확장이 부른다 — 기능이 꺼져 있으면
+        걸리지 않는다). name 은 기능 이름(로그용), label 은 그 원천이 별첨을 내놓지 못했을 때
+        알림에 쓰는 화면 이름("연구개발비 산출내역(안)" 같은 것 — 내부 이름을 화면에 내지 않는다).
+        같은 이름을 두 번 걸면 ValueError."""
+        if not name or name in self._appendix_sources:
+            raise ValueError(f"별첨 원천 이름이 비었거나 이미 있습니다: {name!r}")
+        self._appendix_sources[name] = (source, label)
+
+    async def _collect_appendices(self, user: str, run_id: str) -> tuple[list[Appendix], list[str]]:
+        """원천들에게 물은 (붙일 별첨, 내놓지 못한 원천의 화면 이름). 원천의 예외는 그 원천만 뺀다.
+        제안서 하나의 별첨 수 상한을 넘는 것은 붙이지 않고 알린다."""
+        items: list[Appendix] = []
+        failed: list[str] = []
+        for name, (source, label) in self._appendix_sources.items():
+            try:
+                got = list(await source.appendices(user, run_id))
+                if not all(isinstance(a, Appendix) for a in got):
+                    raise TypeError("Appendix 가 아닌 값")
+            except Exception as exc:  # noqa: BLE001 — 그 원천만 빠진다 (마무리를 막지 않는다)
+                logger.warning(
+                    "run.appendix_source_failed run=%s source=%s error=%s",
+                    run_id,
+                    name,
+                    type(exc).__name__,
+                )
+                failed.append(label)
+                continue
+            items.extend(got)
+        failed.extend(a.title for a in items[MAX_APPENDICES:])
+        return items[:MAX_APPENDICES], failed
+
+    async def _with_appendices(
+        self, user: str, run_id: str, data: bytes
+    ) -> tuple[bytes, list[str], list[str]]:
+        """렌더가 끝난 바이트 → (별첨을 붙인 바이트, 붙인 별첨 제목, 붙이지 못한 것의 이름).
+
+        원천이 없거나 모두 빈 목록이면 받은 바이트 그대로다. 한꺼번에 붙이지 못하면 하나씩
+        붙여 보고 되는 것만 붙인다 — 어느 경우에도 예외를 내지 않는다."""
+        if not self._appendix_sources:
+            return data, [], []
+        items, failed = await self._collect_appendices(user, run_id)
+        if not items:
+            return data, [], failed
+        renderer = self.appendix_renderer
+        if renderer is None:
+            return data, [], [*failed, *(a.title for a in items)]
+        try:
+            out = renderer.attach(data, items)
+            attached = items
+        except Exception as exc:  # noqa: BLE001 — 붙이지 못해도 제안서는 나간다
+            logger.warning(
+                "run.appendix_attach_failed run=%s count=%d error=%s",
+                run_id,
+                len(items),
+                type(exc).__name__,
+            )
+            out, attached = data, []
+            for item in items if len(items) > 1 else []:
+                try:
+                    out = renderer.attach(data, [*attached, item])
+                    attached = [*attached, item]
+                except Exception:  # noqa: BLE001, S112 — 그 별첨만 빠진다
+                    continue
+            failed.extend(a.title for a in items if a not in attached)
+        logger.info("run.appendix run=%s attached=%d failed=%d", run_id, len(attached), len(failed))
+        return out, [a.title for a in attached], failed
 
     # ── 선택값 확정 ───────────────────────────────────────
     async def confirm(self, user: str, run_id: str, choices: dict[str, list[str]]) -> Confirmation:
@@ -3024,6 +3135,49 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
         history = list(notes.get("request_history") or [])[-49:]
         history.append({"at": self._clock(), "fields": fields, "mode": mode, "version": version})
         self.store.save_notes(user, run_id, {**notes, "request_history": history})
+
+    async def set_budget(
+        self,
+        user: str,
+        run_id: str,
+        *,
+        account: str | None = None,
+        amount_thousand_krw: int | None | _Keep = KEEP,
+    ) -> ProposalRequest:
+        """제안서 요청의 양식 칸 `budget`(1-나 소요예산: 예산과목·금액 천원)만 바꿔 저장한다.
+
+        account None = 예산과목 그대로, amount_thousand_krw 를 주지 않으면(KEEP) 금액 그대로 —
+        None 을 주면 금액 칸을 비운다. 새 버전을 만들지 않고 작성 상태도 바꾸지 않는다(양식 칸은
+        초안 글과 무관 — 초안 전·임시 편집 중·마무리 뒤에도 된다). 입력 변경 이력(request_history)
+        은 `regenerate` 가 양식 칸만 바뀌었을 때 남기는 것과 같은 꼴로 남긴다.
+
+        생성·검토·다시 쓰기가 이 제안서를 잡고 있으면 `RunBusy` — 다시 쓰기는 끝에 자기가 받은
+        요청을 통째로 저장하므로 그 사이의 변경이 사라질 수 있다. 남의 것·없는 것은 `RunNotFound`,
+        값이 `Budget` 규칙(금액 0 이상, 예산과목 길이)에 맞지 않으면 pydantic ValidationError
+        (ValueError). 바뀐 것이 없으면 저장하지 않는다."""
+        state = await self.status(user, run_id)
+        claim = self.store.claim(user, run_id)
+        try:
+            req = self.store.load_request(user, run_id)
+            old = req.budget or Budget()
+            new = Budget(
+                account=old.account if account is None else account,
+                amount_thousand_krw=old.amount_thousand_krw
+                if isinstance(amount_thousand_krw, _Keep)
+                else amount_thousand_krw,
+            )
+            if new == old:
+                return req
+            empty = not new.account and new.amount_thousand_krw is None
+            updated = req.model_copy(update={"budget": None if empty else new})
+            self.store.save_request(user, run_id, updated)
+            notes = self.store.load_notes(user, run_id) or {}
+            self._note_request_change(
+                user, run_id, notes, ["budget"], "budget", state.draft_version
+            )
+            return updated
+        finally:
+            claim.release()
 
     async def _citations(
         self, sections: list[Section], snapshot: RetrievalSnapshot | None

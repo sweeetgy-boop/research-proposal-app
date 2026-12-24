@@ -154,11 +154,15 @@ export type ProjectPanel = {
 
 /** 과제 폴더 밖 화면의 작은 패널 자리(ADR 0097) — 자리마다 화면이 넘겨 주는 값.
  *  - precheck: ② 유사과제 확인 화면의 결과 아래([다음] 막대 위). `idea` = 지금 입력(제안 글 — 서버로 보낼 꼴)
- *  - plan: 연구계획서 화면의 연구개발비 표 아래(계획서 칸 묶음 안 — 패널은 `<form>` 을 쓰지 않는다) */
+ *  - plan: 연구계획서 화면의 연구개발비 표 아래(계획서 칸 묶음 안 — 패널은 `<form>` 을 쓰지 않는다)
+ *  - finalize: ⑥ 최종 마무리 화면의 [HWPX 내려받기] 단추 위(ADR 0116). 마무리 양식(`<form>`) 안이다 — 패널은
+ *    `<form>` 을 쓰지 않고, 패널 안의 Enter·단추가 마무리를 일으키지 않게 틀이 막는다(`FeaturePanels inForm`) */
 export interface PanelSlotProps {
   precheck: { idea: Record<string, unknown> };
   /** dirty = 계획서 칸에 저장하지 않은 고침이 있다(그때 패널은 계획서 값을 바꾸지 않는다) */
   plan: { planDocId: string; planVersion: number; projectId: string | null; dirty: boolean };
+  /** runId = 제안서 번호, version = 마무리할 버전(초안 전이면 null), status = 제안서 상태 코드(화면에 그대로 내지 않는다) */
+  finalize: { runId: string; version: number | null; status: string };
 }
 export type PanelSlot = keyof PanelSlotProps;
 
@@ -192,7 +196,7 @@ export interface FeatureManifest {
   projectActions?: ProjectAction[];
   /** 과제 폴더 안에 그리는 패널 */
   projectPanels?: ProjectPanel[];
-  /** 과제 폴더 밖 화면(② 유사과제 확인·연구계획서)의 패널 자리 */
+  /** 과제 폴더 밖 화면(② 유사과제 확인·연구계획서·⑥ 최종 마무리)의 패널 자리 */
   panels?: FeaturePanel[];
   adminTabs?: AdminTab[];
   /** 모든 화면에 떠 있는 버튼 — 화면 틀(Layout)이 그린다 */

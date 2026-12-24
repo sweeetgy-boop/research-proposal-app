@@ -2,6 +2,7 @@
  *
  *    <FeaturePanels slot="precheck" props={{ idea }} />      // ② 유사과제 확인 — 결과 아래, [다음] 막대 위
  *    <FeaturePanels slot="plan" props={{ planDocId, planVersion, projectId }} />   // 연구계획서 — 연구개발비 표 아래
+ *    <FeaturePanels slot="finalize" props={{ runId, version, status }} inForm />   // ⑥ 최종 마무리 — [HWPX 내려받기] 단추 위
  *
  *  기능은 manifest 에 `panels: [{ slot: "plan", id, lazy: () => import("./PlanPanel"), order }]` 를 둔다.
  *  서버가 끈 기능·볼 수 없는 사람(staffOnly)의 패널은 그리지 않는다. 패널마다 오류 경계가 있어 한 패널이 깨져도
@@ -34,13 +35,27 @@ export function PanelFailed() {
   return <p className="text-sm text-muted-foreground">이 부분을 불러오지 못했습니다. 화면을 새로 고쳐도 같으면 관리자에게 알려 주십시오.</p>;
 }
 
-export function FeaturePanels<S extends PanelSlot>({ slot, props, resetKey }: { slot: S; props: PanelSlotProps[S]; resetKey?: string }) {
+/** 화면의 `<form>` 안에 놓인 자리(⑥ 최종 마무리)에서 — 패널 안의 Enter 와 제출 단추가 바깥 양식을 내지 않게 한다.
+ *  (패널의 단추 동작은 그대로 돈다 — 양식 제출만 막는다. 여러 줄 칸의 Enter 는 줄바꿈이라 그대로 둔다.) */
+function keepEnterInside(e: React.KeyboardEvent<HTMLElement>) {
+  const el = e.target;
+  if (e.key !== "Enter") return;
+  if (el instanceof HTMLSelectElement) e.preventDefault();
+  if (el instanceof HTMLInputElement && !["button", "submit", "reset", "checkbox", "radio", "file"].includes(el.type)) e.preventDefault();
+}
+function keepSubmitInside(e: React.MouseEvent<HTMLElement>) {
+  const el = e.target instanceof Element ? e.target.closest("button, input") : null;
+  if ((el instanceof HTMLButtonElement || el instanceof HTMLInputElement) && el.type === "submit") e.preventDefault();
+}
+
+export function FeaturePanels<S extends PanelSlot>({ slot, props, resetKey, inForm = false }: { slot: S; props: PanelSlotProps[S]; resetKey?: string; inForm?: boolean }) {
   const panels = useFeaturePanels(slot);
   if (panels.length === 0) return null;
+  const guard = inForm ? { onKeyDown: keepEnterInside, onClick: keepSubmitInside } : {};
   return (
     <>
       {panels.map((p) => (
-        <section key={`${p.featureId}:${p.id}`} data-panel={p.id} data-panel-slot={slot} className={card}>
+        <section key={`${p.featureId}:${p.id}`} data-panel={p.id} data-panel-slot={slot} className={card} {...guard}>
           <ErrorBoundary resetKey={resetKey} fallback={<PanelFailed />}>
             <React.Suspense fallback={<SkeletonBlock lines={3} />}>
               <p.Component {...props} />

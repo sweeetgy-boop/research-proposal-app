@@ -2322,6 +2322,7 @@ def build_run_manager(
     로드되지 않는다 (SentenceTransformerEmbedding.loaded).
     """
     from rra.adapters.logging import FileRunLog
+    from rra.adapters.rendering.hwpx_appendix import HwpxAppendix
     from rra.adapters.runs import AsyncioTaskRunner, FileRunStore, FlockPool, FlockSlot
     from rra.application.services import RunManager
 
@@ -2385,6 +2386,7 @@ def build_run_manager(
         # 현황 사진(ADR 0086) — data/photos (가짜 모드는 메모리)
         photo_store=photo_store if photo_store is not None else build_photo_store(settings),
         photo_settings=photos_config(settings),
+        appendix_renderer=HwpxAppendix(),  # 별첨 표 붙이기 (ADR 0116)
     )
     # 2026-10-28 레인 B — ④ 편집의 AI 버튼(보완 질문·빈 2-가-(1) 작성안). Argon 먼저, 로컬은 slot
     # 안에서
