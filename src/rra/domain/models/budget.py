@@ -20,6 +20,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from rra.domain.models.budget_help import BudgetHelp
+from rra.domain.models.budget_suggest import TARGET_FIELDS, SuggestSettings
 from rra.domain.models.plans import (
     ACTIVITY_KEYS,
     MAX_BUDGET_ROWS,
@@ -125,6 +127,8 @@ class BudgetSettings(_Model):
     indirect_rate_percent: int = Field(default=5, ge=1, le=100)
     max_rows: int = Field(default=MAX_BUDGET_ROWS, ge=1, le=200)  # 표 하나의 줄 수 상한
     max_amount_thousand: int = Field(default=ENGINE_MAX_AMOUNT, ge=1, le=ENGINE_MAX_AMOUNT)
+    suggest: SuggestSettings | None = None  # AI 품목·산출근거 제안 (ADR 0119)
+    help: BudgetHelp | None = None  # 산출근거 작성 도움말 (ADR 0119)
 
     @model_validator(mode="after")
     def _matches_engine(self) -> BudgetSettings:
@@ -166,6 +170,23 @@ class BudgetSettings(_Model):
                 "config/budget.yaml activity_rows: 연구활동비 구분이 계산 규칙과 다릅니다 — "
                 f"{list(ACTIVITY_KEYS)} 를 이 순서로 적습니다."
             )
+        return self
+
+    @model_validator(mode="after")
+    def _extras_inside_categories(self) -> BudgetSettings:
+        """도움말·AI 제안의 자리는 별표 5 의 세목·연구활동비 구분뿐이다 (ADR 0119)."""
+        tips = [t.key for t in self.help.tips] if self.help is not None else []
+        targets = [t.key for t in self.suggest.targets] if self.suggest is not None else []
+        for name, keys, allowed in (
+            ("help.tips", tips, {*ENGINE_KEYS, *ACTIVITY_KEYS}),
+            ("suggest.targets", targets, set(TARGET_FIELDS)),
+        ):
+            wrong = [k for k in keys if k not in allowed]
+            if wrong or len(set(keys)) != len(keys):
+                raise ValueError(
+                    f"config/budget.yaml {name}: 별표 5 의 세목에 없거나 두 번 나온 key 입니다 "
+                    f"{wrong or keys} — 쓸 수 있는 key 는 {sorted(allowed)} 입니다."
+                )
         return self
 
     @model_validator(mode="after")

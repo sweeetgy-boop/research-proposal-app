@@ -68,6 +68,7 @@ const COLUMNS: Record<ListName, Column[]> = {
     { key: "quantity", label: "수량", mode: "decimal" },
     { key: "price", label: "단가(천원)", mode: "decimal" },
     { key: "amount", label: "금액(천원) 직접 넣기", mode: "numeric" },
+    { key: "note", label: "비고", wide: true },
   ],
   commissioned: [
     { key: "task", label: "과업명", wide: true },
@@ -76,6 +77,7 @@ const COLUMNS: Record<ListName, Column[]> = {
     { key: "end", label: "종료일" },
     { key: "months", label: "개월수", mode: "numeric" },
     { key: "total", label: "총액(천원)", mode: "numeric" },
+    { key: "note", label: "비고", wide: true },
   ],
   indirect: [
     { key: "item", label: "내역", wide: true },

@@ -128,6 +128,8 @@ class Estimate:
 
 
 class BudgetDesk:
+    suggester: Any = None  # AI 품목·산출근거 제안 `BudgetSuggester` (ADR 0119) — 조립이 단다
+
     def __init__(self, *, projects: Any, runs: RunSide, settings: BudgetSettings):
         self.projects = projects  # ProjectManager
         self.runs = runs

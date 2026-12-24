@@ -46,6 +46,7 @@ from rra.domain.models.plans import ACTIVITY_KEYS, BudgetInput, BudgetLine, Budg
 from rra.domain.models.request import Budget
 from rra.domain.rules import plan_budget as pb
 from rra.domain.rules import review_flow
+from rra.domain.rules.budget_help import help_view
 from rra.domain.rules.project_docs import GuardRejected
 
 __all__ = [
@@ -200,6 +201,8 @@ def config_view(settings: BudgetSettings) -> dict[str, Any]:
         "activity_rows": [{"key": r.key, "name": r.name} for r in settings.activity_rows],
         "body_bases": [{"key": k, "label": BODY_LABELS[k]} for k in BODY_BASES],
         "unpaid_note": unpaid_note(settings),
+        "help": help_view(settings),  # 산출근거 작성 도움말 (ADR 0119)
+        "suggest": settings.suggest is not None,  # AI 품목·산출근거 제안을 쓰는가
     }
 
 

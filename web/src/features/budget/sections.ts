@@ -35,7 +35,10 @@ export interface BudgetSection {
   lazy: () => Promise<{ default: ComponentType<BudgetSectionProps> }>;
 }
 
-export const sections: BudgetSection[] = [];
+export const sections: BudgetSection[] = [
+  { id: "suggest", slot: "bottom", order: 10, lazy: () => import("./SuggestPanel") }, // AI 품목·산출근거 제안 (ADR 0119)
+  { id: "help", slot: "bottom", order: 20, lazy: () => import("./HelpPanel") }, // 산출근거 작성 도움말 (ADR 0119)
+];
 
 export function sectionsFor(slot: BudgetSection["slot"], list: BudgetSection[] = sections): BudgetSection[] {
   return list.filter((s) => s.slot === slot).sort((a, b) => (a.order ?? 100) - (b.order ?? 100));
