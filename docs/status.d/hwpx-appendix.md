@@ -19,11 +19,12 @@
   (별첨 칸·알림 문구·`with_appendices`), `entrypoints/views.py`(점검 응답에 별첨 칸 — 별첨이 있을 때만), 웹 세 파일. `app.py` 는 고치지 않음.
 
 ## 시험
-- pytest +116: `tests/domain/test_appendix.py` 58, `tests/adapters/test_hwpx_appendix.py` 34(+1 xfail), `tests/application/
+- pytest +118: `tests/domain/test_appendix.py` 58, `tests/adapters/test_hwpx_appendix.py` 35(+1 xfail), `tests/application/
   test_run_manager_appendix.py` 19, `tests/entrypoints/test_appendix_api.py` 6(가짜 원천으로 생성 → 마무리 → HWPX 다시 열기, 두 모드,
   그림·사진 함께, 원천·붙이기 실패, 남의 제안서).
 - vitest +8 `routes/run/FinalizePanels.test.tsx`(자리가 비면 구조 불변, 가짜 패널, Enter·제출 막기, 별첨 알림).
-- python-hwpx 6.8.0·6.12.0·7.4.0 에서 어댑터·RunManager 시험 통과.
+- python-hwpx 6.8.0·6.12.0·7.4.0 에서 어댑터·RunManager 시험 통과. 변이 확인 35곳(서버 29·웹 6) 모두 시험이 잡음.
+- e2e 전체(포트 8202): 141 통과·3 건너뜀·1 실패(`precheck-series` — 이 맥 전용 기존 실패).
 
 ## 남은 것
 - **한/글로 열어 본 확인 없음** — 쪽 나눔·머리 행 되풀이·칸 높이·음영·표 오른쪽 선·새 쪽 시작(ADR "확인한 것·못 한 것").
