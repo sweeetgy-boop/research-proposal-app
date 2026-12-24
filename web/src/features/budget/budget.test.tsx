@@ -386,6 +386,59 @@ describe("편집기 화면", () => {
     expect(puts[1]?.budget.activity.domestic_travel?.basis).toBe("현장 조사");
   });
 
+  // 표가 아닌 칸만 고친 경우 — 표의 고침에 묻어가지 않고 칸마다 따로 센다
+  it.each([
+    ["예산과목", async (user: ReturnType<typeof userEvent.setup>) => user.type(screen.getByLabelText("예산과목"), "새 과목"), { account: "새 과목" }],
+    ["본문에 넣을 금액", async (user: ReturnType<typeof userEvent.setup>) => user.click(screen.getByRole("radio", { name: /총계\(내부인건비 포함\)/ })), { body_basis: "gross" }],
+    ["별첨으로 붙이기", async (user: ReturnType<typeof userEvent.setup>) => user.click(screen.getByLabelText(/별첨으로 붙이기/)), { attach: false }],
+  ])("저장하는 동안 %s만 고쳐도 그 고침이 남는다", async (_name, edit, kept) => {
+    const puts: SaveBody[] = [];
+    let answer: () => void = () => undefined;
+    mockFetch({
+      [`/v1/budget/${DOC_ID}/compute`]: { result: BLANK_RESULT, summary: summaryOf(null, null), appendix_problem: "" },
+      [`/v1/budget/${DOC_ID}`]: async (init?: RequestInit) => {
+        if (init?.method !== "PUT") return { budget: view() };
+        const { base_version, budget, ...rest } = JSON.parse(String(init.body)) as SaveBody;
+        puts.push({ base_version, budget, ...rest });
+        if (puts.length === 1) await new Promise<void>((resolve) => (answer = resolve));
+        return { budget: view({ version: base_version + 1, input: budget, ...rest }), saved: true, body_sync: { applied: false, changed: false, message: "", note: "" } };
+      },
+      "/v1/budget/config": { config: CONFIG },
+    });
+    renderEditor();
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("연구기간(개월)"), "12");
+    await user.click(screen.getByRole("button", { name: "저장" }));
+    await waitFor(() => expect(puts).toHaveLength(1));
+    await edit(user);
+    answer();
+    await waitFor(() => expect(screen.getByRole("button", { name: "저장" })).toBeEnabled());
+    expect(screen.getByText(/저장하지 않은 고침이 있습니다/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "저장" }));
+    await waitFor(() => expect(puts).toHaveLength(2));
+    expect(puts[1]).toMatchObject({ base_version: 2, ...kept });
+  });
+
+  it("409 가 오면 저장된 새 버전을 스스로 읽어 와 알린다 — 고침을 버리면 그 값이 보인다", async () => {
+    let refused = false;
+    mockFetch({
+      [`/v1/budget/${DOC_ID}`]: (init?: RequestInit) => {
+        if (init?.method !== "PUT") return { budget: refused ? view({ version: 5, account: "다른 창의 과목" }) : view() };
+        refused = true;
+        return problem(409, "다른 창에서 먼저 저장했습니다. 새로 불러온 뒤 다시 저장해 주십시오.");
+      },
+      "/v1/budget/config": { config: CONFIG },
+    });
+    renderEditor();
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("예산과목"), "내 과목");
+    await user.click(screen.getByRole("button", { name: "저장" }));
+    expect(await screen.findByTestId("budget-newer")).toBeInTheDocument();
+    expect(screen.getByLabelText("예산과목")).toHaveValue("내 과목");
+    await user.click(screen.getByRole("button", { name: "고침을 버리고 새로 불러오기" }));
+    expect(screen.getByLabelText("예산과목")).toHaveValue("다른 창의 과목");
+  });
+
   it("다시 들어온 화면 — 옛 캐시로 그렸어도 고친 것이 없으면 새 버전으로 바꾼다", async () => {
     let now = view({ version: 2, account: "내가 저장한 과목" });
     const puts: SaveBody[] = [];
