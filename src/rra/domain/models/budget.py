@@ -108,6 +108,19 @@ class ActivityName(_Model):
     name: str = Field(min_length=1, max_length=40)
 
 
+class ReferenceSettings(_Model):
+    """유사과제 연구비 참고(ADR 0118) — 통계에 쓰는 연구비의 하한·상한(원)."""
+
+    min_krw: int = Field(default=1_000_000, ge=1)
+    max_krw: int = Field(default=100_000_000_000, ge=1)
+
+    @model_validator(mode="after")
+    def _ordered(self) -> ReferenceSettings:
+        if self.min_krw > self.max_krw:
+            raise ValueError("config/budget.yaml reference: 하한(min_krw)이 상한보다 큽니다.")
+        return self
+
+
 RATE_MARK = "{rate}"  # 설정의 설명 글에서 상한율이 들어갈 자리
 _PERCENT = re.compile(r"(\d+(?:\.\d+)?)\s*[%％]")
 
@@ -125,6 +138,7 @@ class BudgetSettings(_Model):
     indirect_rate_percent: int = Field(default=5, ge=1, le=100)
     max_rows: int = Field(default=MAX_BUDGET_ROWS, ge=1, le=200)  # 표 하나의 줄 수 상한
     max_amount_thousand: int = Field(default=ENGINE_MAX_AMOUNT, ge=1, le=ENGINE_MAX_AMOUNT)
+    reference: ReferenceSettings = Field(default_factory=ReferenceSettings)
 
     @model_validator(mode="after")
     def _matches_engine(self) -> BudgetSettings:

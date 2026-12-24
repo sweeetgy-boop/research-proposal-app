@@ -85,3 +85,9 @@ activity_rows:
   - {key: conference, name: 학회참가비}
   - {key: printing, name: 인쇄비}
   - {key: advisory, name: 외부전문가자문}
+
+# 유사과제 연구비 참고(ADR 0118) — 통계에 쓰는 연구비의 범위(원). 벗어난 값은 단위를 잘못 읽었을 수 있어
+# 통계에서 빼고 "연구비 값 확인 필요"로 보인다(0·음수도 같다).
+reference:
+  min_krw: 1000000          # 100만 원
+  max_krw: 100000000000     # 1,000억 원
