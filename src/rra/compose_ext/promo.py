@@ -19,6 +19,8 @@ enabled`.
   (`FileDisclosureEvidence`), 맞출 상대는 저장소의 알리오 요약 문서 + 공시 목록 CSV
   (`CatalogAlioItems` — `composition.build_alio_catalog` 가 만드는 카탈로그를 요청 때 읽는다. 새로
   받지 않는다). 가짜 모드는 메모리 + 지어낸 알리오 요약 항목 하나.
+- 처음 상태로 되돌리기(ADR 0112): 되돌린 기록 `data/promo/disclosure_reset.json`
+  (`FileDisclosureReset` — 같은 폴더라 백업 묶음 `promo` 에 함께 든다). 가짜 모드는 메모리.
 """
 
 from __future__ import annotations
@@ -44,11 +46,13 @@ def build(parts):
             FakePromoRepository,
             MemoryDisclosureEvidence,
             MemoryDisclosureOk,
+            MemoryDisclosureReset,
         )
 
         fake_llm = FakePromoLLM()
         disclosure_ok = MemoryDisclosureOk()
         evidence = MemoryDisclosureEvidence()
+        reset_marks = MemoryDisclosureReset()
         alio_items = None  # 가짜 모드의 알리오 항목은 저장소 대역이 겹쳐 보이는 요약 문서뿐
         admin_repository = FakePromoRepository(parts.repo)
 
@@ -56,11 +60,17 @@ def build(parts):
             inner = parts.repository(principal)
             return FakePromoRepository(inner, public_only=inner is not parts.repo)
     else:
-        from rra.adapters.promo import CatalogAlioItems, FileDisclosureEvidence, FileDisclosureOk
+        from rra.adapters.promo import (
+            CatalogAlioItems,
+            FileDisclosureEvidence,
+            FileDisclosureOk,
+            FileDisclosureReset,
+        )
         from rra.composition import build_alio_catalog
 
         disclosure_ok = FileDisclosureOk(parts.data_dir("promo"))
         evidence = FileDisclosureEvidence(parts.data_dir("promo"))
+        reset_marks = FileDisclosureReset(parts.data_dir("promo"))
         alio_items = CatalogAlioItems(
             lambda: build_alio_catalog(parts.settings), parts.data_dir("alio_catalog")
         )
@@ -82,6 +92,7 @@ def build(parts):
             admin_repository=admin_repository,
             disclosure_ok=disclosure_ok,
             evidence=evidence,
+            reset_marks=reset_marks,
             alio_items=alio_items,
             today=parts.today,
         ),

@@ -1,5 +1,5 @@
-/** 관리자 탭 "원문공개 확인"의 화면 규칙 (ADR 0107) — 순수 함수. 켜고 끌 수 있는지·잠금·건너뛴 사유는 서버가 정한다
- *  (`src/rra/domain/rules/promo_disclosure.py`). 여기서는 찾기·고르기·건수 다시 세기만. */
+/** 관리자 탭 "원문공개 확인"의 화면 규칙 (ADR 0107 · ADR 0112) — 순수 함수. 켜고 끌 수 있는지·잠금·건너뛴 사유·되돌린 적 있음은
+ *  서버가 정한다(`src/rra/domain/rules/promo_disclosure.py`). 여기서는 찾기·고르기·건수 다시 세기만. */
 import type { DisclosureList, DisclosureRow, DisclosureSummary } from "./api";
 
 /** 서버 상한(한 번에 켜고 끌 수 있는 수) */
@@ -41,10 +41,16 @@ export function filterRows(rows: DisclosureRow[], query: string): DisclosureRow[
 /** 고를 수 있는 줄 — 알리오에서 비공개로 확인된(잠긴) 줄은 켜고 끌 것이 없다 */
 export const selectable = (row: DisclosureRow) => !row.locked;
 
+/** 처음 상태로 되돌릴 것이 있는 줄 — 켜진 것·관리자가 끈 것·잠긴 것(이미 처음 상태인 줄은 아니다) */
+export const resettable = (row: DisclosureRow) => row.locked || row.on || row.source !== null;
+
+/** 되돌린 적 있는 줄 수 */
+export const resetCount = (rows: DisclosureRow[]) => rows.filter((r) => r.reset === true).length;
+
 /** 줄 하나가 바뀐 뒤의 목록 — 건수를 다시 센다 */
 export function withRow(list: DisclosureList, row: DisclosureRow): DisclosureList {
   const rows = list.rows.map((r) => (rowId(r) === rowId(row) ? row : r));
-  return { ...list, rows, ...recount(rows) };
+  return { ...list, rows, ...recount(rows), reset_count: resetCount(rows) };
 }
 
 export function recount(rows: DisclosureRow[]): Pick<DisclosureSummary, "count" | "on_count" | "hidden_count" | "auto_on_count" | "alio_closed_count"> {
@@ -66,6 +72,12 @@ export function countsLine(s: Pick<DisclosureSummary, "count" | "on_count" | "hi
 /** 알리오 자료 줄 — 자동으로 채운 수·비공개로 확인된 수·맞출 상대 수 */
 export function alioCountsLine(s: Pick<DisclosureSummary, "auto_on_count" | "alio_closed_count" | "alio_items">): string {
   return `알리오 자료로 켬 ${s.auto_on_count}건 · 알리오에서 비공개 확인 ${s.alio_closed_count}건 · 공개 여부가 적힌 알리오 자료 ${s.alio_items}건`;
+}
+
+/** 되돌린 적 있는 줄 수 한 줄 — 없으면 빈 글 */
+export function resetCountsLine(s: Pick<DisclosureSummary, "reset_count">): string {
+  const n = s.reset_count ?? 0;
+  return n > 0 ? `처음 상태로 되돌린 적 있음 ${n}건 — 알리오 자료로 채울 때 골라야 채워집니다` : "";
 }
 
 /** 확인 창에 보일 고른 제목 — 앞에서 5개까지와 나머지 건수("외 n건") */
