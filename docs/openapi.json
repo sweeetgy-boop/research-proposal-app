@@ -6653,6 +6653,47 @@
         }
       }
     },
+    "/v1/promo/admin/disclosure/reset": {
+      "post": {
+        "summary": "Admin Reset Disclosure",
+        "description": "관리자 — 고른 요약문을 처음 상태(기본 제외)로 되돌린다. 어느 상태에서든 된다(잠긴 것·\n관리자가 끈 것·켜진 것). 켜지는 것은 없다. 이 목록의 요약문이 아닌 번호는 건너뛰고 사유별\n건수를 돌려준다. AI·외부 호출 없음.",
+        "operationId": "admin_reset_disclosure_v1_promo_admin_disclosure_reset_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PromoDisclosureResetIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Admin Reset Disclosure V1 Promo Admin Disclosure Reset Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/promo/stages": {
       "get": {
         "summary": "Promo Stages",
@@ -11808,6 +11849,27 @@
         ],
         "title": "PromoDisclosureIn",
         "description": "관리자 — 원문공개 여부를 알 수 없는 공시 요약문의 공개 확인 켬/끔. 한 건(`doc_id`) 또는\n여러 건(`doc_ids`, 500건까지) 가운데 하나만 보낸다."
+      },
+      "PromoDisclosureResetIn": {
+        "properties": {
+          "doc_ids": {
+            "items": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "type": "array",
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Doc Ids"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "doc_ids"
+        ],
+        "title": "PromoDisclosureResetIn",
+        "description": "관리자 — 요약문을 처음 상태(기본 제외·출처 없음·잠금 없음)로 되돌린다(ADR 0112). 어느\n상태에서든 된다. 되돌린 요약문은 알리오 자료로 채울 때 `doc_ids` 로 골라야 채워진다."
       },
       "PromoDraftIn": {
         "properties": {

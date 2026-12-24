@@ -2566,6 +2566,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/promo/admin/disclosure/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Admin Reset Disclosure
+         * @description 관리자 — 고른 요약문을 처음 상태(기본 제외)로 되돌린다. 어느 상태에서든 된다(잠긴 것·
+         *     관리자가 끈 것·켜진 것). 켜지는 것은 없다. 이 목록의 요약문이 아닌 번호는 건너뛰고 사유별
+         *     건수를 돌려준다. AI·외부 호출 없음.
+         */
+        post: operations["admin_reset_disclosure_v1_promo_admin_disclosure_reset_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/promo/stages": {
         parameters: {
             query?: never;
@@ -4740,6 +4762,15 @@ export interface components {
             doc_ids?: string[] | null;
             /** On */
             on: boolean;
+        };
+        /**
+         * PromoDisclosureResetIn
+         * @description 관리자 — 요약문을 처음 상태(기본 제외·출처 없음·잠금 없음)로 되돌린다(ADR 0112). 어느
+         *     상태에서든 된다. 되돌린 요약문은 알리오 자료로 채울 때 `doc_ids` 로 골라야 채워진다.
+         */
+        PromoDisclosureResetIn: {
+            /** Doc Ids */
+            doc_ids: string[];
         };
         /**
          * PromoDraftIn
@@ -10464,6 +10495,41 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["PromoDisclosureFillIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_reset_disclosure_v1_promo_admin_disclosure_reset_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PromoDisclosureResetIn"];
             };
         };
         responses: {
