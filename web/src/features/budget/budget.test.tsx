@@ -611,13 +611,17 @@ describe("편집기 화면", () => {
 
   it("공유로 열린 문서는 보기만 — 저장 단추가 없고 칸은 잠긴다", async () => {
     mockFetch({
-      [`/v1/budget/${DOC_ID}`]: { budget: view({ shared: true, editable: false, project_id: null, run_id: null, body: null }) },
+      [`/v1/budget/${DOC_ID}`]: { budget: view({ shared: true, editable: false, project_id: null, run_id: null, body: null, body_basis: "", account: "" }) },
       "/v1/budget/config": { config: CONFIG },
     });
     renderEditor();
     expect(await screen.findByText(/공유받은 문서입니다/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "저장" })).toBeNull();
-    expect(screen.getByLabelText("예산과목")).toBeDisabled();
+    expect(screen.getByLabelText("연구기간(개월)")).toBeDisabled();
+    expect(screen.queryByLabelText("예산과목")).toBeNull(); // 주인의 제안서에 넣는 값은 오지 않는다
+    expect(screen.queryByTestId("budget-body-basis")).toBeNull();
+    expect(screen.getByTestId("budget-net")).toBeInTheDocument();
+    expect(screen.queryByText("저장하지 않은 고침이 있습니다", { exact: false })).toBeNull();
     expect(screen.queryByRole("link", { name: "제안서 열기" })).toBeNull();
   });
 

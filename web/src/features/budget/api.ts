@@ -92,7 +92,8 @@ export interface BudgetView {
   input: BudgetInput;
   result: EstimateResult;
   summary: Summary;
-  body_basis: BodyBasis;
+  /** 공유받은 사람에게는 본문 기준·예산과목이 빈 글로 온다 */
+  body_basis: BodyBasis | "";
   account: string;
   attach: boolean;
   /** 별첨 표로 만들 수 없는 까닭 — 만들 수 있으면(또는 아직 비었으면) 빈 값 */

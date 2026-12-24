@@ -93,8 +93,9 @@ def budget_view(
         "input": content.budget.model_dump(mode="json"),
         "result": result.model_dump(mode="json"),
         "summary": rules.summary(result, desk.settings),
-        "body_basis": content.body_basis,
-        "account": content.account,
+        # 주인의 제안서 본문에 넣는 값(기준·예산과목) — 공유받은 사람에게는 비운다
+        "body_basis": "" if shared else content.body_basis,
+        "account": "" if shared else content.account,
         "attach": content.attach,
         "appendix_problem": desk.appendix_problem(content.budget.model_dump(mode="json")),
         "body": body,
