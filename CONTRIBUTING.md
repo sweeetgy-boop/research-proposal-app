@@ -118,5 +118,14 @@ REST 스키마는 `docs/openapi.json` (`rra api schema` 로 생성), 세션 쿠�
 - **무거운 작업은 한 번에 하나**(mlx 서버 사용·임베딩·재색인·대량 파싱·OCR·적재·측정): `tools/with_heavy_lock.py -- <명령>` 으로
   `runs/.heavy.lock` 을 잡고 돌린다. mlx 서버는 한 번에 하나만 띄운다.
 - **테스트는 병렬**: `pytest -q -n auto`(pytest-xdist). 병렬에서 깨지는 테스트는 임시 디렉터리·포트·전역 상태를 분리해 고친다.
-  CI 는 backend-unit / backend-api, web-check / web-e2e 로 나눠 돌고, 보호 규칙의 필수 검사 이름 `backend`·`detect`·`web` 은
+  CI 는 backend-unit / backend-api-1 / backend-api-2, web-check / web-e2e 로 나눠 돌고, 보호 규칙의 필수 검사 이름 `backend`·`detect`·`web` 은
   나눈 job 이 모두 통과해야 성공하는 모음 job 이다.
+- **CI 의 API 시험 나누기**(ADR 0121): `tests/entrypoints` 는 파일 단위로, 저장소에 둔 시간 표 `tests/ci_durations.json`
+  (파일 → CI 에서 잰 초)에 따라 둘로 나눈다(`tools/ci_split.py`). 시험 파일을 더하거나 지울 때 표를 고칠 필요는 없다 — 새 파일은
+  평균으로 배분하고 지운 파일은 무시한다. job `backend-api-count` 가 매번 두 조각이 돌린 수의 합 = 나누지 않고 모은 수인지 본다.
+  **표를 다시 만들 때**: 두 job 의 pytest 시간이 3분 넘게 벌어진 일이 이어지거나, `python3 tools/ci_split.py plan` 의 새 파일이 10개를
+  넘을 때. 명령(통과한 CI 의 결과로 — 로컬에서 잰 값을 섞지 않는다, 결과 파일은 14일 보관):
+  ```bash
+  gh run download <CI run 번호> -p 'backend-api-junit-*' -D <임시 폴더>
+  python3 tools/ci_split.py durations <임시 폴더>/*/api-junit-*.xml && python3 tools/ci_split.py plan
+  ```
