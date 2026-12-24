@@ -12,7 +12,7 @@
   `DisclosureDesk.reset_many`, 포트 `DisclosureResetPort`, 어댑터 `adapters/promo/reset_store.py`.
 
 ## 시험
-- pytest +87(규칙 40·저장 16·흐름 15·REST 16, 기존 경로 목록 시험에 새 경로 한 줄), vitest +7(`disclosureReset.test.tsx`),
+- pytest +88(규칙 40·저장 16·흐름 15·REST 17 — 백업 묶음에 함께 드는지 포함, 기존 경로 목록 시험에 새 경로 한 줄), vitest +7(`disclosureReset.test.tsx`),
   e2e `promo_disclosure.then-reset.spec.ts` 3건(넓은 화면 흐름 1 + 390·360px). 기존 시험의 기대값은 경로 목록 한 줄 말고 그대로.
 
 ## 남은 것

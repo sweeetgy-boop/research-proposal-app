@@ -324,3 +324,25 @@ async def test_broken_reset_store_is_a_409_and_a_notice(app, tmp_path):
         assert ".json" not in listing["broken_notice"]
         # 표시만 잃었다 — 켜진 것 둘은 그대로, 잠긴 것은 없다(되돌린 것은 처음 상태 그대로)
         assert counts(listing) == (5, 2, 3, 2, 0, 0)
+
+
+def test_the_reset_file_rides_in_the_promo_backup_bundle(tmp_path):
+    """되돌린 기록은 켬 목록·근거 기록과 같은 폴더의 파일이라 백업 묶음 `promo`(폴더째)에 함께
+    든다 — 묶음 표를 고치지 않아도 된다. 잠금 파일은 묶이지 않는다."""
+    import tarfile
+
+    from rra.adapters.promo import FileDisclosureOk
+    from rra.composition import build_feature_archives
+    from rra.settings import Settings
+
+    settings = Settings(_env_file=None, data_dir=tmp_path / "data", runs_dir=tmp_path / "runs")
+    bundle = build_feature_archives(settings)["promo"]
+    folder = tmp_path / "data" / "promo"
+    assert bundle.rel == "promo" and bundle.archive.root == folder
+    FileDisclosureOk(folder).set("alio:own-1", True, DAY)
+    FileDisclosureReset(folder).put({"alio:own-2": DAY})
+    dest = tmp_path / "promo.tar.gz"
+    assert bundle.archive.pack(dest)["files"] == 2
+    with tarfile.open(dest) as tar:
+        names = sorted(m.name.rsplit("/", 1)[-1] for m in tar.getmembers() if m.isfile())
+    assert names == ["disclosure_ok.json", "disclosure_reset.json"]
