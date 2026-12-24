@@ -43,6 +43,7 @@ from rra.domain.models.budget import (
     EstimateResult,
 )
 from rra.domain.models.plans import ACTIVITY_KEYS, BudgetInput, BudgetLine, BudgetProblem
+from rra.domain.models.request import Budget
 from rra.domain.rules import plan_budget as pb
 from rra.domain.rules import review_flow
 from rra.domain.rules.project_docs import GuardRejected
@@ -63,8 +64,11 @@ __all__ = [
     "guard",
     "new_content",
     "read_content",
+    "same_account",
     "summary",
+    "sync_message",
     "title_for",
+    "unpaid_note",
 ]
 
 MAX_TITLE = 80
@@ -89,9 +93,6 @@ BAD_ACCOUNT = f"예산과목은 {MAX_ACCOUNT}자 이내의 글로 넣습니다."
 BAD_ATTACH = "별첨으로 붙일지는 예·아니오로 정합니다."
 CREATE_REFUSED = f"{APPENDIX_NAME}은 과제 폴더의 [산출내역 쓰기]로 만듭니다."
 MONTHS_MISSING = "연구기간(개월)을 넣으면 인건비를 계산합니다."
-UNPAID_NOTE = (
-    "내부인건비는 계상만 하고 지급하지 않습니다(미지급) — 실제 소요예산에는 들어가지 않습니다."
-)
 REVISED_UNKNOWN = "개정일 확인 필요"
 EMPTY = "—"
 
@@ -122,6 +123,20 @@ class EstimateRejected(ValueError):
 def money(amount: int | None) -> str:
     """천원 금액 → "1,234천원" (빈칸이면 "—" — 0 으로 보이지 않는다)."""
     return EMPTY if amount is None else f"{pb.fmt(amount)}천원"
+
+
+def _name_of(settings: BudgetSettings, key: str) -> str:
+    """세목 이름 — 설정의 이름, 설정에 없는 세목은 계산 규칙의 이름."""
+    found = settings.category(key)
+    return found.name if found is not None else pb.CATEGORY_LABELS[INPUT_OF[key]]
+
+
+def unpaid_note(settings: BudgetSettings) -> str:
+    name = _name_of(settings, UNPAID_KEY)
+    return (
+        f"{name}{pb.particle(name, '은', '는')} 계상만 하고 지급하지 않습니다({UNPAID_LABEL}) — "
+        "실제 소요예산에는 들어가지 않습니다."
+    )
 
 
 def title_for(name: str) -> str:
@@ -184,7 +199,7 @@ def config_view(settings: BudgetSettings) -> dict[str, Any]:
         ],
         "activity_rows": [{"key": r.key, "name": r.name} for r in settings.activity_rows],
         "body_bases": [{"key": k, "label": BODY_LABELS[k]} for k in BODY_BASES],
-        "unpaid_note": UNPAID_NOTE,
+        "unpaid_note": unpaid_note(settings),
     }
 
 
@@ -207,7 +222,7 @@ def clean_input(
     if raw is not None and not isinstance(raw, Mapping):
         raise EstimateRejected(BAD_INPUT)
     try:
-        inp = pb.coerce_input(raw, max_rows=settings.max_rows)
+        inp = pb.coerce_input(raw, max_rows=settings.max_rows, names=settings.input_names)
     except ValidationError:
         raise EstimateRejected(BAD_INPUT) from None
     except ValueError as exc:  # 줄 수 상한·연구활동비 구분 — 엔진이 만든 화면 문구
@@ -216,7 +231,8 @@ def clean_input(
     for name in _excluded_inputs(settings):
         rows = list(inp.activity.values()) if name == "activity" else getattr(inp, name)
         if name in inp.none or any(_row_filled(r) for r in rows):
-            raise EstimateRejected(f"{labels[name]}은(는) 이 서식에 없는 비목입니다.")
+            topic = pb.particle(labels[name], "은", "는")
+            raise EstimateRejected(f"{labels[name]}{topic} 이 서식에 없는 비목입니다.")
     update: dict[str, Any] = {
         # 성명은 받지 않는다 — 제안서 단계의 인건비 줄은 구분·직렬·직급·대표호봉·참여율만
         "internal": [r.model_copy(update={"name": ""}) for r in inp.internal],
@@ -286,6 +302,7 @@ def compute(inp: BudgetInput, settings: BudgetSettings) -> EstimateResult:
         rate_percent=settings.indirect_rate_percent,
         derive=True,
         max_amount=settings.max_amount_thousand,
+        names=settings.input_names,
     )
     limit = settings.max_amount_thousand
     external = [
@@ -383,9 +400,10 @@ def summary(result: EstimateResult, settings: BudgetSettings) -> dict[str, Any]:
             "text": money(cap),
             "rate_percent": result.indirect_rate_percent,
             "over": result.indirect_over,
-            "label": f"과학문화활동비 상한(인건비 소계의 {result.indirect_rate_percent}%)",
+            "label": f"{_name_of(settings, 'indirect')} 상한"
+            f"(인건비 소계의 {result.indirect_rate_percent}%)",
         },
-        "unpaid_note": UNPAID_NOTE if settings.has(UNPAID_KEY) else "",
+        "unpaid_note": unpaid_note(settings) if settings.has(UNPAID_KEY) else "",
         "warnings": list(result.warnings),
         "problems": [p.model_dump() for p in result.problems],
     }
@@ -524,6 +542,29 @@ def body_block(*, status: str, draft_version: int, legacy: bool, working: bool) 
     return None
 
 
+def same_account(a: str, b: str) -> bool:
+    """예산과목이 같은가 — 공백만 다른 것은 같다(제안서 쪽 저장도 공백만 바뀐 것은 바뀌지 않은
+    것으로 본다)."""
+    return " ".join((a or "").split()) == " ".join((b or "").split())
+
+
+def sync_message(before: Budget, after: Budget) -> str:
+    """제안서 본문 칸을 실제로 고쳐 쓴 뒤의 한 줄 — 무엇을 무엇으로 바꿨는지. 바뀐 것이 없으면
+    빈 글."""
+    parts: list[str] = []
+    old, new = before.amount_thousand_krw, after.amount_thousand_krw
+    if new != old and new is not None:
+        parts.append(
+            f"본문 소요예산에 {money(new)}을 넣었습니다."
+            if old is None
+            else f"본문 소요예산을 {money(old)}에서 {money(new)}으로 바꿨습니다."
+        )
+    if not same_account(before.account, after.account):
+        had = bool(before.account.strip())
+        parts.append(f"본문 예산과목을 {'바꿨' if had else '넣었'}습니다.")
+    return " ".join(parts)
+
+
 def block_message(code: str) -> str:
     return BLOCK_MESSAGES.get(code, BLOCK_MESSAGES["failed"])
 
@@ -550,15 +591,18 @@ def body_state(
     }
     if not run_found:
         return out | {"state": "no_run", "message": BLOCK_MESSAGES["no_run"]}
-    account_differs = bool(content.account) and content.account != run_account
+    account_differs = bool(content.account) and not same_account(content.account, run_account)
+    account_hint = "예산과목이 제안서와 다릅니다 — [저장]하면 맞춥니다."
     if content.body_basis == "none":
         message = (
             f"본문 소요예산(추정액)은 입력 화면에서 적은 값을 그대로 씁니다(지금 "
             f"{money(run_amount) if run_amount is not None else '빈칸'})."
         )
         if account_differs:
-            message += " 예산과목이 제안서와 다릅니다 — [저장]하면 맞춥니다."
+            message += f" {account_hint}"
         return out | {"state": "differs" if account_differs else "manual", "message": message}
+    if wanted.amount is None and account_differs:  # 금액은 몰라도 예산과목은 맞출 수 있다
+        return out | {"state": "differs", "message": f"{wanted.reason} {account_hint}"}
     if wanted.amount is None:
         return out | {"state": "unknown", "message": wanted.reason}
     if run_amount == wanted.amount and not account_differs:
@@ -573,5 +617,5 @@ def body_state(
             "[저장]하면 산출내역 금액으로 맞춥니다."
         )
     else:
-        message = "예산과목이 제안서와 다릅니다 — [저장]하면 맞춥니다."
+        message = account_hint
     return out | {"state": "differs", "message": message}

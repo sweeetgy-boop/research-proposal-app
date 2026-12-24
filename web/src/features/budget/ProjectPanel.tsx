@@ -4,6 +4,7 @@ import * as React from "react";
 import { Link, useNavigate } from "react-router";
 import { Calculator } from "lucide-react";
 import type { DocRef, ProjectRef } from "@/app/feature";
+import { LockedNotice } from "@/components/LockedNotice";
 import { ProblemBanner } from "@/components/ProblemBanner";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { SkeletonBlock } from "@/components/ui/skeleton";
@@ -16,6 +17,7 @@ function ProposalRow({ doc }: { doc: DocRef }) {
   const open = useOpenForRun();
   const navigate = useNavigate();
   const brief = q.data?.budget ?? null;
+  const locked = q.data?.locked;
   const start = async () => {
     const out = await open.mutateAsync(doc.doc_id).catch(() => null);
     if (out) void navigate(editorPath(out.budget.doc_id));
@@ -49,6 +51,8 @@ function ProposalRow({ doc }: { doc: DocRef }) {
             산출내역 열기
           </Link>
         </>
+      ) : locked ? (
+        <LockedNotice detail={locked.lock_message} />
       ) : (
         <>
           {!q.error && <p className="text-xs text-muted-foreground">아직 산출내역이 없습니다.</p>}

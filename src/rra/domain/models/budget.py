@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -120,6 +121,10 @@ class ReferenceSettings(_Model):
         return self
 
 
+RATE_MARK = "{rate}"  # 설정의 설명 글에서 상한율이 들어갈 자리
+_PERCENT = re.compile(r"(\d+(?:\.\d+)?)\s*[%％]")
+
+
 class BudgetSettings(_Model):
     """`config/budget.yaml`. 비목·근거는 코드에 기본값을 두지 않는다 — 파일이 없으면 기능이 꺼진다
     (`enabled` 기본 False). 켜져 있는데 근거·세목이 비었거나 계산 규칙과 어긋나면 읽을 때
@@ -176,6 +181,30 @@ class BudgetSettings(_Model):
                 f"{list(ACTIVITY_KEYS)} 를 이 순서로 적습니다."
             )
         return self
+
+    @model_validator(mode="after")
+    def _rate_in_words(self) -> BudgetSettings:
+        """설명 글(계산식 설명·산정기준)의 `{rate}` 에 상한율을 넣는다. 과학문화활동비의 글에 다른
+        비율이 적혀 있으면 실패한다 — 계산은 새 상한으로 하면서 설명은 옛 숫자로 남지 않게."""
+        rate = str(self.indirect_rate_percent)
+        filled = []
+        for c in self.categories:
+            texts = {n: getattr(c, n).replace(RATE_MARK, rate) for n in ("formula_text", "rule")}
+            wrong = [n for t in texts.values() for n in _PERCENT.findall(t) if n != rate]
+            if c.key == "indirect" and wrong:
+                raise ValueError(
+                    f"config/budget.yaml categories.{c.key}: 설명 글의 비율 {wrong[0]}% 가 상한율"
+                    f"(indirect_rate_percent {rate})과 다릅니다 — 숫자 대신 "
+                    f"{RATE_MARK} 로 적습니다."
+                )
+            filled.append(c.model_copy(update=texts))
+        self.categories = filled
+        return self
+
+    @property
+    def input_names(self) -> dict[str, str]:
+        """입력 묶음 이름 → 설정의 세목 이름 (안내 문구에 쓴다)."""
+        return {INPUT_OF[c.key]: c.name for c in self.categories}
 
     def category(self, key: str) -> BudgetCategory | None:
         return next((c for c in self.categories if c.key == key), None)
