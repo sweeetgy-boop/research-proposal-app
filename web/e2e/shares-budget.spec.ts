@@ -1,6 +1,7 @@
 /** 산출내역 공유 (ADR 0115 덧붙임) — 가짜 모드, 사번 둘. 주인이 채운 산출내역을 '의견 쓰기'로 공유하면 받은 사람(390·360px)이
  *  금액·품목·산출근거를 비목마다 읽고, 비목에 단 의견은 주인이 새 버전을 저장한 뒤에도 그 비목에 남는다.
- *  유사과제 참고(다른 과제의 제목·연구비)는 나가지 않는다. RRA_BUDGET_SHOTS=<폴더> 이면 캡처한다. 자료는 지어낸 것이다. */
+ *  유사과제 참고(다른 과제의 제목·연구비)는 나가지 않는다. RRA_BUDGET_SHOTS=<폴더> 이면 캡처한다. 자료는 지어낸 것이다.
+ *  공유하면 두 계정의 알림함에 알림이 남는다 — "새 알림이 없습니다"를 보는 notifications.spec 뒤에 돌도록 이름이 shares- 로 시작한다. */
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
