@@ -1,0 +1,378 @@
+/** 제안서 "예상 연구비(안)"(ADR 0115) — 순수 규칙, 편집기 화면(치는 동안 저장하지 않고 멈춘 뒤 계산만, 내부인건비 "미지급",
+ *  두 금액 나란히, 본문 금액 고르기, 빈칸은 빈칸 그대로, [저장] 한 번·충돌 안내), 과제 폴더 패널. 자료·숫자는 지어낸 것이다. */
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { ProjectRef } from "@/app/feature";
+import { buildRegistry, projectPanelsFor } from "@/app/registry";
+import { expectNoA11yViolations, mockFetch, problem, renderWithProviders } from "@/test/utils";
+import type { BudgetBrief, BudgetConfig, BudgetInput, BudgetView, EstimateResult, SaveBody, Summary } from "./api";
+import BudgetDoc from "./BudgetDoc";
+import { feature } from "./feature";
+import { addRow, budgetOf, editorPath, emptyBudget, isDirty, money, problemAt, proposals, removeRow, rowProblems, setActivity, setCell, toggleNone } from "./model";
+import ProjectPanel from "./ProjectPanel";
+import { sectionsFor, type BudgetSection } from "./sections";
+
+const RUN_ID = "20261201090000-abcd1234";
+const DOC_ID = "d-aaaaaaaaaaaa";
+const PROJECT: ProjectRef = {
+  id: "p-aaaaaaaaaaaa",
+  title: "시험 배수 개선",
+  documents: [{ doc_id: RUN_ID, kind: "proposal", source: "run", title: "시험 배수 개선 연구" }],
+};
+
+const CONFIG: BudgetConfig = {
+  name: "예상 연구비(안)",
+  appendix_name: "연구개발비 산출내역(안)",
+  unit: "천원",
+  basis_line: "수행기준 제18조 제2항·별표 5 (수행기준 최종 개정 2026. 2. 25.) / 세칙 별지 제3호서식 7. 연구개발비 (세칙 최종 개정 2026. 6. 19.)",
+  basis: [],
+  checked_on: "2026-12-24",
+  indirect_rate_percent: 5,
+  max_rows: 30,
+  categories: [
+    { key: "labor_internal", input: "internal", group: "인건비", name: "내부인건비", formula_text: "대표호봉(월) × 연구기간(개월) × 참여율(%)", basis: "수행기준 별표 5", rule: "지급하지 않는다", unpaid: true, badge: "미지급" },
+    { key: "labor_external", input: "external", group: "인건비", name: "외부인건비", formula_text: "대표호봉(월) × 연구기간(개월) × 참여율(%)", basis: "수행기준 별표 5", rule: "", unpaid: false, badge: "" },
+    { key: "direct_equipment", input: "equipment", group: "직접비", name: "연구시설·장비·재료비", formula_text: "수량 × 단가(천원)", basis: "수행기준 별표 5", rule: "실 소요경비를 계상", unpaid: false, badge: "" },
+    { key: "direct_activity", input: "activity", group: "직접비", name: "연구활동비", formula_text: "구분마다 산출근거와 금액", basis: "수행기준 별표 5", rule: "", unpaid: false, badge: "" },
+    { key: "commissioned", input: "commissioned", group: "위탁연구비", name: "위탁연구비", formula_text: "과업마다 총액", basis: "수행기준 별표 5", rule: "", unpaid: false, badge: "" },
+    { key: "indirect", input: "indirect", group: "간접비", name: "과학문화활동비", formula_text: "인건비 소계의 5% 이하", basis: "수행기준 별표 5", rule: "", unpaid: false, badge: "" },
+  ],
+  activity_rows: [
+    { key: "domestic_travel", name: "국내여비" },
+    { key: "conference", name: "학회참가비" },
+    { key: "printing", name: "인쇄비" },
+    { key: "advisory", name: "외부전문가자문" },
+  ],
+  body_bases: [
+    { key: "net", label: "실제 소요예산(내부인건비 제외)" },
+    { key: "gross", label: "총계(내부인건비 포함)" },
+    { key: "none", label: "넣지 않음 — 입력 화면에서 적은 금액 그대로" },
+  ],
+  unpaid_note: "내부인건비는 계상만 하고 지급하지 않습니다(미지급) — 실제 소요예산에는 들어가지 않습니다.",
+};
+
+const BLANK_RESULT: EstimateResult = {
+  months: null,
+  internal_amounts: [],
+  external_amounts: [],
+  equipment_amounts: [],
+  lines: [],
+  net_total: { key: "net_total", title: "실제 소요예산(내부인건비 제외)", amount: null, missing: ["내부인건비를 넣거나 '해당 없음'을 고르십시오"] },
+  indirect_cap: null,
+  indirect_over: false,
+  indirect_rate_percent: 5,
+  problems: [],
+  warnings: [],
+};
+
+function summaryOf(net: number | null, gross: number | null, over = false): Summary {
+  const text = (n: number | null) => (n === null ? "—" : `${n.toLocaleString("ko-KR")}천원`);
+  return {
+    lines: [
+      { key: "labor_internal", title: "내부인건비", group: "인건비", kind: "item", amount: gross !== null && net !== null ? gross - net : null, text: text(gross !== null && net !== null ? gross - net : null), missing: net === null ? ["내부인건비를 넣거나 '해당 없음'을 고르십시오"] : [], note: "미지급" },
+      { key: "total", title: "총계(내부인건비 포함)", group: "", kind: "total", amount: gross, text: text(gross), missing: gross === null ? ["빈 비목이 있습니다"] : [], note: "" },
+    ],
+    net: { title: "실제 소요예산(내부인건비 제외)", amount: net, text: text(net), missing: net === null ? ["외부인건비을(를) 넣거나 '해당 없음'을 고르십시오"] : [] },
+    gross: { title: "총계(내부인건비 포함)", amount: gross, text: text(gross), missing: gross === null ? ["내부인건비를 넣거나 '해당 없음'을 고르십시오"] : [] },
+    indirect_cap: { amount: over ? 1500 : null, text: over ? "1,500천원" : "—", rate_percent: 5, over, label: "과학문화활동비 상한(인건비 소계의 5%)" },
+    unpaid_note: CONFIG.unpaid_note,
+    warnings: over ? ["과학문화활동비(2,000천원)가 인건비 소계의 5%(1,500천원)를 넘습니다(수행기준 별표 5)."] : [],
+    problems: [],
+  };
+}
+
+function view(over: Partial<BudgetView> = {}): BudgetView {
+  return {
+    doc_id: DOC_ID,
+    version: 1,
+    title: "연구개발비 산출내역(안) — 시험 배수 개선 연구",
+    name: "예상 연구비(안)",
+    appendix_name: "연구개발비 산출내역(안)",
+    project_id: PROJECT.id,
+    run_id: RUN_ID,
+    updated_at: "2026-12-24T00:00:00Z",
+    shared: false,
+    editable: true,
+    input: emptyBudget(),
+    result: BLANK_RESULT,
+    summary: summaryOf(null, null),
+    body_basis: "net",
+    account: "",
+    attach: true,
+    body: { basis: "net", basis_label: "실제 소요예산(내부인건비 제외)", wanted: null, wanted_text: "—", current: null, current_text: "—", current_account: "", state: "unknown", message: "실제 소요예산(내부인건비 제외)을 아직 낼 수 없어 본문 금액을 바꾸지 않았습니다." },
+    ...over,
+  };
+}
+
+function renderEditor() {
+  return renderWithProviders(<BudgetDoc />, { route: `/budget/${DOC_ID}`, path: "/budget/:docId" });
+}
+
+describe("순수 규칙", () => {
+  it("빈 칸은 빈 글자 그대로 — 0 으로 바꾸지 않는다", () => {
+    const raw = { months: "", equipment: [{ item: "센서", quantity: "3" }], none: ["external", 7], activity: { printing: { basis: "보고서" } }, internal: "깨진 값" };
+    const input = budgetOf(raw);
+    expect(input.equipment).toEqual([{ item: "센서", quantity: "3" }]);
+    expect(input.equipment[0]?.amount).toBeUndefined();
+    expect(input.internal).toEqual([]);
+    expect(input.none).toEqual(["external"]);
+    expect(budgetOf(null)).toEqual(emptyBudget());
+    expect(money(null)).toBe("—");
+    expect(money(undefined)).toBe("—");
+    expect(money(0)).toBe("0천원");
+    expect(money(52083)).toBe("52,083천원");
+  });
+
+  it("줄 더하기·고치기·지우기·해당 없음은 새 입력을 돌려준다(원래 값은 그대로)", () => {
+    const base = emptyBudget();
+    const added = addRow(base, "equipment");
+    const typed = setCell(added, "equipment", 0, "quantity", "3");
+    expect(base.equipment).toEqual([]);
+    expect(typed.equipment).toEqual([{ quantity: "3" }]);
+    expect(removeRow(typed, "equipment", 0).equipment).toEqual([]);
+    expect(setActivity(base, "printing", "amount", "300").activity).toEqual({ printing: { amount: "300" } });
+    const none = toggleNone(toggleNone(base, "external", true), "external", true);
+    expect(none.none).toEqual(["external"]);
+    expect(toggleNone(none, "external", false).none).toEqual([]);
+  });
+
+  it("칸·줄에 걸린 계산 문제를 찾는다", () => {
+    const problems = [
+      { field: "equipment.1.quantity", message: "수량은 숫자로 넣습니다." },
+      { field: "equipment.1.amount", message: "금액이 다릅니다." },
+      { field: "equipment.10.amount", message: "다른 줄" },
+    ];
+    expect(problemAt(problems, "equipment.1.quantity")).toBe("수량은 숫자로 넣습니다.");
+    expect(problemAt(problems, "equipment.0.quantity")).toBe("");
+    expect(rowProblems(problems, "equipment.1")).toEqual(["수량은 숫자로 넣습니다.", "금액이 다릅니다."]);
+  });
+
+  it("저장하지 않은 고침 — 입력·본문 금액 기준·예산과목·별첨 가운데 하나라도 다르면", () => {
+    const saved = { input: emptyBudget(), body_basis: "net", account: "", attach: true };
+    expect(isDirty(saved, { ...saved })).toBe(false);
+    expect(isDirty(saved, { ...saved, body_basis: "gross" })).toBe(true);
+    expect(isDirty(saved, { ...saved, account: "연구개발비" })).toBe(true);
+    expect(isDirty(saved, { ...saved, attach: false })).toBe(true);
+    expect(isDirty(saved, { ...saved, input: addRow(emptyBudget(), "internal") })).toBe(true);
+  });
+
+  it("과제 폴더 — 제안서가 있을 때만 패널, 잠긴 제안서는 빼고, 문서 종류 이름은 서버 표와 같다", () => {
+    const reg = buildRegistry([feature]);
+    const panels = (p: ProjectRef) => projectPanelsFor(reg, p, { role: "guest" }).map((x) => x.id);
+    expect(panels(PROJECT)).toEqual(["budget"]);
+    expect(panels({ id: "p-x", documents: [] })).toEqual([]);
+    expect(panels({ id: "p-x", documents: [{ doc_id: RUN_ID, kind: "proposal", source: "run", locked: true }] })).toEqual([]);
+    expect(proposals({ id: "p-x", documents: [{ doc_id: "d-1", kind: "research_plan", source: "doc" }] })).toEqual([]);
+    expect(feature.docKinds).toEqual([expect.objectContaining({ kind: "budget_estimate", label: "연구개발비 산출내역(안)" })]);
+    expect(feature.docKinds?.[0]?.open({ doc_id: DOC_ID, kind: "budget_estimate" })).toBe(editorPath(DOC_ID));
+    expect(feature.menu).toBeUndefined(); // 메뉴 자리는 없다 — 과제 폴더에서 연다
+  });
+
+  it("다른 기능이 끼우는 자리 — 자리별로, 작은 순서 먼저", () => {
+    const lazy = () => Promise.resolve({ default: () => null });
+    const list: BudgetSection[] = [
+      { id: "help", slot: "bottom", lazy },
+      { id: "suggest", slot: "bottom", order: 10, lazy },
+      { id: "reference", slot: "top", lazy },
+    ];
+    expect(sectionsFor("top", list).map((s) => s.id)).toEqual(["reference"]);
+    expect(sectionsFor("bottom", list).map((s) => s.id)).toEqual(["suggest", "help"]);
+    expect(sectionsFor("top")).toEqual([]); // 이 PR 에서는 비어 있다
+  });
+});
+
+describe("편집기 화면", () => {
+  it("비목은 설정 순서대로, 내부인건비에 '미지급', 모르는 금액은 '—'(0 이 아니다) — axe 0", async () => {
+    mockFetch({ [`/v1/budget/${DOC_ID}`]: { budget: view() }, "/v1/budget/config": { config: CONFIG } });
+    const { container } = renderEditor();
+    expect(await screen.findByRole("heading", { level: 1, name: "예상 연구비(안)" })).toBeInTheDocument();
+    const groups = CONFIG.categories.map((c) => screen.getByTestId(`budget-${c.input}`));
+    for (let i = 1; i < groups.length; i += 1) {
+      expect(groups[i - 1]!.compareDocumentPosition(groups[i]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+    expect(screen.getByTestId("badge-internal")).toHaveTextContent("미지급");
+    expect(screen.queryByTestId("badge-external")).toBeNull();
+    expect(screen.getByTestId("budget-basis")).toHaveTextContent("제18조 제2항·별표 5");
+    expect(screen.getByTestId("budget-basis")).toHaveTextContent("2026. 2. 25.");
+    expect(screen.getByTestId("budget-net")).toHaveTextContent("—");
+    expect(screen.getByTestId("budget-gross")).toHaveTextContent("—");
+    expect(screen.getByTestId("budget-net")).not.toHaveTextContent("0천원");
+    expect(within(screen.getByTestId("budget-total")).getByRole("row", { name: /^내부인건비/ })).toHaveTextContent("미지급");
+    expect(screen.getByRole("button", { name: "저장" })).toBeDisabled(); // 고친 것이 없다
+    // 화면 글에 내부 이름이 없다
+    const text = container.textContent ?? "";
+    expect(text).not.toMatch(/\brun\b|labor_|net_total|budget_estimate|gross|body_basis/i);
+    expect(text).not.toContain(RUN_ID);
+    await expectNoA11yViolations(container);
+  });
+
+  it("치는 동안 저장하지 않는다 — 멈춘 뒤 계산만 부르고 두 금액을 나란히, [저장] 때 한 번", async () => {
+    const computes: BudgetInput[] = [];
+    const puts: SaveBody[] = [];
+    const computed: EstimateResult = { ...BLANK_RESULT, months: 12, equipment_amounts: [3750] };
+    mockFetch({
+      [`/v1/budget/${DOC_ID}/compute`]: (init?: RequestInit) => {
+        computes.push((JSON.parse(String(init?.body)) as { budget: BudgetInput }).budget);
+        return { result: computed, summary: summaryOf(3750, null) };
+      },
+      [`/v1/budget/${DOC_ID}`]: (init?: RequestInit) => {
+        if (init?.method === "PUT") {
+          const body = JSON.parse(String(init.body)) as SaveBody;
+          puts.push(body);
+          return {
+            budget: view({
+              version: 2,
+              input: body.budget,
+              result: computed,
+              summary: summaryOf(3750, null),
+              body_basis: body.body_basis,
+              account: body.account,
+              attach: body.attach,
+              body: { basis: "net", basis_label: "", wanted: 3750, wanted_text: "3,750천원", current: 3750, current_text: "3,750천원", current_account: "연구개발비", state: "matched", message: "본문 소요예산(추정액)에 3,750천원이 들어가 있습니다." },
+            }),
+            saved: true,
+            body_sync: { applied: true, changed: true, message: "", note: "" },
+          };
+        }
+        return { budget: view() };
+      },
+      "/v1/budget/config": { config: CONFIG },
+    });
+    renderEditor();
+    const user = userEvent.setup();
+    const block = await screen.findByTestId("budget-equipment");
+    await user.click(within(block).getByRole("button", { name: "연구시설·장비·재료비 줄 더하기" }));
+    await user.type(screen.getByLabelText("연구시설·장비·재료비 1 품명"), "진동 센서");
+    await user.type(screen.getByLabelText("연구시설·장비·재료비 1 수량"), "3");
+    await user.type(screen.getByLabelText("연구시설·장비·재료비 1 단가(천원)"), "1250");
+    await user.type(screen.getByLabelText("예산과목"), "연구개발비");
+    expect(puts).toHaveLength(0);
+    // 멈추면 계산 — 줄 금액과 두 금액(모르는 쪽은 '—')
+    await waitFor(() => expect(screen.getByTestId("equipment-amount-0")).toHaveTextContent("3,750천원"));
+    expect(computes.at(-1)?.equipment).toEqual([{ item: "진동 센서", quantity: "3", price: "1250" }]);
+    expect(computes.length).toBeLessThan(12); // 글자마다 부르지 않는다
+    expect(screen.getByTestId("budget-net")).toHaveTextContent("3,750천원");
+    expect(screen.getByTestId("budget-gross")).toHaveTextContent("—");
+    expect(puts).toHaveLength(0);
+    // 본문에 넣을 금액 고르기 — 고른 대로 저장
+    const basis = screen.getByTestId("budget-body-basis");
+    expect(within(basis).getByRole("radio", { name: /실제 소요예산\(내부인건비 제외\)/ })).toBeChecked();
+    await user.click(within(basis).getByRole("radio", { name: /총계\(내부인건비 포함\)/ }));
+    await user.click(within(basis).getByRole("radio", { name: /실제 소요예산\(내부인건비 제외\)/ }));
+    await user.click(screen.getByRole("button", { name: "저장" }));
+    expect(await screen.findByTestId("budget-saved")).toHaveTextContent("저장했습니다");
+    expect(puts).toHaveLength(1);
+    expect(puts[0]).toMatchObject({ base_version: 1, body_basis: "net", account: "연구개발비", attach: true });
+    // 모르는 칸은 빈 채로 간다 — 0 을 만들어 넣지 않는다
+    expect(puts[0]?.budget.equipment).toEqual([{ item: "진동 센서", quantity: "3", price: "1250" }]);
+    expect(JSON.stringify(puts[0]?.budget)).not.toContain('"0"');
+    expect(screen.getByTestId("budget-body-state")).toHaveTextContent("3,750천원이 들어가 있습니다");
+    expect(screen.getByRole("button", { name: "저장" })).toBeDisabled();
+  });
+
+  it("본문 금액을 넣지 못한 까닭과 5% 경고를 그대로 보인다", async () => {
+    mockFetch({
+      [`/v1/budget/${DOC_ID}`]: (init?: RequestInit) => {
+        if (init?.method === "PUT") {
+          return {
+            budget: view({ version: 2, body_basis: "gross", summary: summaryOf(2000, 32000, true) }),
+            saved: true,
+            body_sync: { applied: false, changed: false, message: "본문 금액은 아직 넣지 못했습니다 — 제안서 검토가 끝난 뒤 다시 저장해 주십시오.", note: "" },
+          };
+        }
+        return { budget: view({ summary: summaryOf(2000, 32000, true) }) };
+      },
+      "/v1/budget/config": { config: CONFIG },
+    });
+    renderEditor();
+    expect(await screen.findByTestId("budget-warnings")).toHaveTextContent("5%");
+    expect(screen.getByTestId("indirect-cap")).toHaveTextContent("1,500천원 — 넣은 금액이 상한을 넘습니다");
+    expect(screen.getByTestId("budget-net")).toHaveTextContent("2,000천원");
+    expect(screen.getByTestId("budget-gross")).toHaveTextContent("32,000천원");
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("radio", { name: /총계\(내부인건비 포함\)/ }));
+    await user.click(screen.getByRole("button", { name: "저장" }));
+    expect(await screen.findByTestId("budget-sync")).toHaveTextContent("검토가 끝난 뒤 다시 저장");
+  });
+
+  it("다른 창에서 먼저 저장했으면 안내하고 고친 값을 지우지 않는다", async () => {
+    mockFetch({
+      [`/v1/budget/${DOC_ID}`]: (init?: RequestInit) =>
+        init?.method === "PUT" ? problem(409, "다른 창에서 먼저 저장했습니다. 새로 불러온 뒤 다시 저장해 주십시오.") : { budget: view() },
+      "/v1/budget/config": { config: CONFIG },
+    });
+    renderEditor();
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("예산과목"), "연구개발비");
+    await user.click(screen.getByRole("button", { name: "저장" }));
+    expect(await screen.findByText(/다른 창에서 먼저 저장했습니다/)).toBeInTheDocument();
+    expect(screen.getByLabelText("예산과목")).toHaveValue("연구개발비");
+    expect(screen.getByRole("button", { name: "저장" })).toBeEnabled();
+  });
+
+  it("공유로 열린 문서는 보기만 — 저장 단추가 없고 칸은 잠긴다", async () => {
+    mockFetch({
+      [`/v1/budget/${DOC_ID}`]: { budget: view({ shared: true, editable: false, project_id: null, run_id: null, body: null }) },
+      "/v1/budget/config": { config: CONFIG },
+    });
+    renderEditor();
+    expect(await screen.findByText(/공유받은 문서입니다/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "저장" })).toBeNull();
+    expect(screen.getByLabelText("예산과목")).toBeDisabled();
+    expect(screen.queryByRole("link", { name: "제안서 열기" })).toBeNull();
+  });
+
+  it("잠긴 문서는 잠김 안내로", async () => {
+    mockFetch({
+      [`/v1/budget/${DOC_ID}`]: new Response(JSON.stringify({ type: "about:blank", title: "상태 충돌", status: 409, code: "doc_locked", detail: "이 문서는 지금 버전에서 열 수 없습니다 — 더 새 버전에서 만든 문서입니다. 관리자에게 알려 주십시오." }), {
+        status: 409,
+        headers: { "content-type": "application/problem+json" },
+      }),
+      "/v1/budget/config": { config: CONFIG },
+    });
+    renderEditor();
+    expect(await screen.findByText(/지금 버전에서 열 수 없습니다/)).toBeInTheDocument();
+  });
+});
+
+describe("과제 폴더 패널", () => {
+  const brief = (over: Partial<BudgetBrief> = {}): BudgetBrief => ({
+    doc_id: DOC_ID,
+    version: 2,
+    title: "연구개발비 산출내역(안) — 시험 배수 개선 연구",
+    updated_at: "2026-12-24T00:00:00Z",
+    net: { title: "실제 소요예산(내부인건비 제외)", amount: 52083, text: "52,083천원", missing: [] },
+    gross: { title: "총계(내부인건비 포함)", amount: 87349, text: "87,349천원", missing: [] },
+    body_basis: "net",
+    attach: true,
+    body: { basis: "net", basis_label: "", wanted: 52083, wanted_text: "52,083천원", current: 40000, current_text: "40,000천원", current_account: "", state: "differs", message: "본문 금액이 산출내역과 다릅니다 — 본문 40,000천원, 산출내역 52,083천원. [저장]하면 산출내역 금액으로 맞춥니다." },
+    ...over,
+  });
+
+  it("산출내역이 없으면 [산출내역 쓰기] — 누르면 그 제안서의 문서를 연다", async () => {
+    const posts: unknown[] = [];
+    mockFetch({
+      [`/v1/budget/runs/${RUN_ID}`]: { budget: null },
+      "/v1/budget": (init?: RequestInit) => {
+        posts.push(JSON.parse(String(init?.body)));
+        return { budget: view(), created: true };
+      },
+    });
+    const { container } = renderWithProviders(<ProjectPanel project={PROJECT} />);
+    expect(await screen.findByText("아직 산출내역이 없습니다.")).toBeInTheDocument();
+    expect(screen.getByText("시험 배수 개선 연구")).toBeInTheDocument();
+    await expectNoA11yViolations(container);
+    await userEvent.setup().click(screen.getByRole("button", { name: "산출내역 쓰기" }));
+    await waitFor(() => expect(posts).toEqual([{ run_id: RUN_ID }]));
+    expect(container.textContent).not.toContain(RUN_ID);
+  });
+
+  it("있으면 두 금액과 본문 금액 상태, [산출내역 열기]", async () => {
+    mockFetch({ [`/v1/budget/runs/${RUN_ID}`]: { budget: brief() } });
+    renderWithProviders(<ProjectPanel project={PROJECT} />);
+    expect(await screen.findByTestId("panel-net")).toHaveTextContent("52,083천원");
+    expect(screen.getByTestId("panel-gross")).toHaveTextContent("87,349천원");
+    expect(screen.getByTestId("panel-body")).toHaveTextContent("본문 금액이 산출내역과 다릅니다");
+    expect(screen.getByRole("link", { name: "산출내역 열기" })).toHaveAttribute("href", `/budget/${DOC_ID}`);
+  });
+});

@@ -297,6 +297,35 @@ def make_promo(stage: str) -> Maker:
     return make
 
 
+# ── 경우: 예상 연구비(안) 산출내역 (ADR 0115) ────────────────
+async def make_budget(c, h, tmp_path: Path) -> Made:
+    """제안서의 산출내역 문서 — 저장 규칙(다시 계산·성명 비우기·설정 밖 비목 거절)을 모르는 코드가
+    열면 아무 값으로나 고쳐진다. 그래서 표식 `budget.estimate` 가 달린다."""
+    rid = await new_run(c, h)
+    r = await c.post("/v1/budget", headers=h, json={"run_id": rid})
+    assert r.status_code == 201, r.text
+    did, pid = r.json()["budget"]["doc_id"], r.json()["budget"]["project_id"]
+    budget = {
+        "months": "12",
+        "equipment": [{"item": "지어낸 진동 센서 묶음", "quantity": "3", "price": "1250"}],
+        "none": ["internal", "external", "activity", "commissioned", "indirect"],
+    }
+    body = {"base_version": 1, "budget": budget, "body_basis": "net", "account": "지어낸 예산과목"}
+    r = await c.put(f"/v1/budget/{did}", headers=h, json=body)
+    assert r.status_code == 200 and r.json()["budget"]["summary"]["net"]["amount"] == 3750
+    assert stored(tmp_path, did)["meta"] == {"run_id": rid, "needs": ["budget.estimate"]}
+    return Made(
+        doc_id=did,
+        project_id=pid,
+        secrets=("지어낸 진동 센서 묶음", "지어낸 예산과목"),
+        feature_calls=(
+            ("GET", "/v1/budget/{id}", None),
+            ("PUT", "/v1/budget/{id}", {**body, "base_version": 2}),
+            ("POST", "/v1/budget/{id}/compute", {"budget": budget}),
+        ),
+    )
+
+
 # 새 기능이 문서에 새 규칙을 걸었으면 여기에 한 줄 — Case(이름, 만드는 함수, 잊을 규칙, 기능)
 CASES: list[Case] = [
     Case("promo_start", make_promo("start"), forget=("promo.confirm",), feature="promo"),
@@ -304,6 +333,7 @@ CASES: list[Case] = [
     Case(
         "promo_final_from_project", make_promo("final"), forget=("promo.confirm",), feature="promo"
     ),
+    Case("budget_estimate", make_budget, ("budget.estimate",), "budget", "연구개발비 산출내역(안)"),
 ]
 
 

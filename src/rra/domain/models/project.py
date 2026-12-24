@@ -57,6 +57,7 @@ class DocKind(StrEnum):
     SLIDES = "slides"
     PROMO = "promo"
     REPORT = "report"
+    BUDGET_ESTIMATE = "budget_estimate"
 
 
 DOC_KIND_LABEL: dict[str, str] = {
@@ -74,6 +75,7 @@ DOC_KIND_LABEL: dict[str, str] = {
     DocKind.SLIDES: "보고회 발표자료",
     DocKind.PROMO: "연구과제 홍보문",
     DocKind.REPORT: "보고서",
+    DocKind.BUDGET_ESTIMATE: "연구개발비 산출내역(안)",
 }
 UNKNOWN_KIND_LABEL = "문서"
 
