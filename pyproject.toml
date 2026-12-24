@@ -205,5 +205,31 @@ source_modules = ["rra.adapters.parsing.report_hwpx", "rra.adapters.parsing._rep
 forbidden_modules = ["rra.adapters.llm", "rra.adapters.runs", "rra.adapters.persistence",
                      "rra.adapters.photos", "rra.adapters.auth", "rra.adapters.rendering", "httpx"]
 
+[[tool.importlinter.contracts]]
+name = "appendix renderer takes bytes and the neutral model only"
+type = "forbidden"
+source_modules = ["rra.adapters.rendering.hwpx_appendix"]
+forbidden_modules = ["rra.adapters.runs", "rra.adapters.persistence", "rra.adapters.llm",
+                     "rra.adapters.sources", "rra.adapters.photos", "rra.adapters.auth",
+                     "rra.adapters.figures", "rra.domain.models.plans", "rra.domain.models.budget",
+                     "rra.domain.rules.plan_budget", "rra.domain.rules.budget_appendix",
+                     "httpx", "hwpx"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "appendix model, rules and port know no feature"
+type = "forbidden"
+source_modules = ["rra.domain.models.appendix", "rra.domain.rules.appendix",
+                  "rra.application.ports.appendix"]
+forbidden_modules = ["rra.domain.models.plans", "rra.domain.models.budget",
+                     "rra.domain.rules.plan_budget", "rra.domain.rules.budget_appendix",
+                     "rra.domain.models.project"]
+
+[[tool.importlinter.contracts]]
+name = "research plans reach the budget estimate only through the port"
+type = "forbidden"
+source_modules = ["rra.application.usecases.plans"]
+forbidden_modules = ["rra.application.usecases.budget"]
+
 [tool.bandit]
 exclude_dirs = ["tests", ".venv"]

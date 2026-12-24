@@ -783,6 +783,7 @@ describe("⑥ 최종 마무리 패널", () => {
     await waitFor(() => expect(checks).toBe(1));
     await user.click(box);
     await waitFor(() => expect(box).toBeDisabled());
+    expect(screen.getByTestId("finalize-appendix")).toHaveTextContent("저장하는 중입니다"); // 끄자마자 내려받지 않게
     expect(box).not.toBeChecked();
     finish({ budget: brief({ version: 3, attach: false, appendix: { will_attach: false, state: "off", message: "별첨으로 붙이지 않습니다." } }) });
     await waitFor(() => expect(box).toBeEnabled());

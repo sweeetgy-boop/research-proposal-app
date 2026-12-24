@@ -53,7 +53,7 @@ function Attached({ runId, brief, status }: { runId: string; brief: BudgetBrief;
         <span className="min-w-0">별첨으로 붙이기 — {DOC_LABEL}</span>
       </label>
       <p role="status" className={cn("break-words text-xs", warn ? "font-medium text-destructive" : "text-muted-foreground")} data-testid="finalize-appendix">
-        {appendix.message}
+        {toggle.isPending ? "저장하는 중입니다 — 끝난 뒤에 내려받아 주십시오." : appendix.message}
         {status === "finalized" && " 이미 내려받은 파일은 바뀌지 않습니다 — 다시 내려받아야 합니다."}
       </p>
       <ProblemBanner error={toggle.error} />

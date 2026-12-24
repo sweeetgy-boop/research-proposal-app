@@ -148,7 +148,7 @@ DROP_LABELS: dict[str, str] = {
     "bad_shape": "모양이 맞지 않음",
 }
 PROMISED = frozenset({"category", "name", "basis", "evidence_keys"})
-MAX_RAW_CHARS = 600  # 이보다 긴 글은 검사하지 않고 버린다
+MAX_RAW_CHARS = 300  # 이보다 긴 글은 검사하지 않고 버린다
 MAX_INSPECT = 100  # 읽는 제안 수
 
 NONE_FOUND = "제안할 품목을 찾지 못했습니다 — 직접 적어 주십시오."
