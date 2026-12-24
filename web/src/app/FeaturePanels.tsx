@@ -36,12 +36,13 @@ export function PanelFailed() {
 }
 
 /** 화면의 `<form>` 안에 놓인 자리(⑥ 최종 마무리)에서 — 패널 안의 Enter 와 제출 단추가 바깥 양식을 내지 않게 한다.
+ *  체크박스·라디오의 Enter 도 양식을 낸다 — 함께 막는다(켜고 끄기는 Space 라 그대로 된다).
  *  (패널의 단추 동작은 그대로 돈다 — 양식 제출만 막는다. 여러 줄 칸의 Enter 는 줄바꿈이라 그대로 둔다.) */
 function keepEnterInside(e: React.KeyboardEvent<HTMLElement>) {
   const el = e.target;
   if (e.key !== "Enter") return;
   if (el instanceof HTMLSelectElement) e.preventDefault();
-  if (el instanceof HTMLInputElement && !["button", "submit", "reset", "checkbox", "radio", "file"].includes(el.type)) e.preventDefault();
+  if (el instanceof HTMLInputElement && !["button", "submit", "reset", "file"].includes(el.type)) e.preventDefault();
 }
 function keepSubmitInside(e: React.MouseEvent<HTMLElement>) {
   const el = e.target instanceof Element ? e.target.closest("button, input") : null;

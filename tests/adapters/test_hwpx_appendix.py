@@ -149,6 +149,20 @@ def cells(tbl) -> dict[tuple[int, int], dict]:
     return out
 
 
+def assert_flowing(tbl) -> None:
+    """흐르는 표 — 글자처럼 취급한 표는 한/글이 쪽에서 나누지 않아 `pageBreak`·`repeatHeader` 가
+    듣지 않는다. 자리를 차지하고(글이 옆·위로 오지 않음) 문단에 붙고 서로 겹치지 않는다."""
+    pos = tbl.find("hp:pos", NS)
+    assert pos.get("treatAsChar") == "0"
+    assert (tbl.get("pageBreak"), tbl.get("repeatHeader")) == ("CELL", "1")
+    assert tbl.get("textWrap") == "TOP_AND_BOTTOM"
+    assert (pos.get("vertRelTo"), pos.get("horzRelTo")) == ("PARA", "PARA")
+    assert (pos.get("vertAlign"), pos.get("horzAlign")) == ("TOP", "LEFT")
+    assert (pos.get("vertOffset"), pos.get("horzOffset")) == ("0", "0")
+    assert (pos.get("flowWithText"), pos.get("allowOverlap")) == ("1", "0")
+    assert (pos.get("holdAnchorAndSO"), pos.get("affectLSpacing")) == ("0", "0")
+
+
 def keep(name: str, data: bytes) -> None:
     if KEEP_DIR:
         Path(KEEP_DIR).mkdir(parents=True, exist_ok=True)
@@ -208,10 +222,11 @@ def test_table_structure_rows_columns_merges_widths_and_borders(mode):
     margin = re.search(r'<hp:margin\b[^>]*\bleft="(\d+)" right="(\d+)"', section)
     assert body == int(page.group(1)) - int(margin.group(1)) - int(margin.group(2))
 
-    # 표 속성 — 칸 단위 쪽 나눔, 머리 행 되풀이, 글자처럼 취급, 바깥 여백 0
+    # 표 속성 — 칸 단위 쪽 나눔, 머리 행 되풀이, 흐르는 표, 바깥 여백 0
     assert (tbl.get("rowCnt"), tbl.get("colCnt")) == ("5", "4")
     assert (tbl.get("pageBreak"), tbl.get("repeatHeader")) == ("CELL", "1")
-    assert tbl.find("hp:pos", NS).get("treatAsChar") == "1"
+    assert_flowing(tbl)
+    assert_flowing(second)
     assert {tbl.find("hp:outMargin", NS).get(k) for k in ("left", "right", "top", "bottom")} == {
         "0"
     }
@@ -561,12 +576,56 @@ def test_title_only_empty_table_and_hundred_rows():
     _root, (first, second) = tables(fragment(data, out))
     assert (first.get("rowCnt"), len(cells(first))) == ("1", 2)  # 빈 표 — 열 제목 행만
     assert second.get("rowCnt") == "101" and second.get("repeatHeader") == "1"
-    assert second.get("pageBreak") == "CELL"  # 쪽을 넘으면 칸 단위로 나뉘고 머리 행이 되풀이된다
+    assert_flowing(second)  # 쪽을 넘으면 칸 단위로 나뉘고 머리 행이 되풀이된다
     grid = cells(second)
     assert len(grid) == 202 and grid[(100, 1)]["lines"] == ["지어낸 내용 100"]
     assert [rc for rc, c in grid.items() if c["header"] == "1"] == [(0, 0), (0, 1)]
     rows = second.findall("hp:tr", NS)
     assert len(rows) == 101 and all(len(r.findall("hp:tc", NS)) == 2 for r in rows)
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_long_tables_are_not_cut_at_the_page_end(mode):
+    """따로 만든 배치 어림(python-hwpx)이 "쪽 끝에서 잘릴 표" 로 꼽는 별첨 표가 없다."""
+    from hwpx.document import HwpxDocument
+
+    rows = [[str(n), f"지어낸 내용 {n}"] for n in range(1, 121)]
+    long = Table(columns=[Column(title="번호"), Column(title="내용")], rows=rows)
+    out = HwpxAppendix().attach(base(mode), [Appendix(title="긴 표", blocks=[long, long])])
+    doc = HwpxDocument.open(out)
+    fix = getattr(getattr(doc, "tables", None), "fix_page_overflow", None)
+    if fix is None:
+        pytest.skip("이 python-hwpx 판에는 쪽 넘침 검사가 없다")
+    assert not [t for t in fix() if mod.is_appendix_table_id(t.element.get("id"))]
+
+
+def test_flowing_tables_keep_their_place_between_the_paragraphs():
+    """흐르는 표는 붙은 단락의 자리에 놓인다 — 표마다 글 없는 단락 하나에 혼자 붙고, 그 앞은 표 설명
+    (다음 단락과 함께), 그 뒤는 빈 단락이라 이어지는 표·주석과 겹치거나 차례가 바뀌지 않는다."""
+    data = base("template")
+    t = Table(caption="(단위 : 천원)", columns=[Column(title="가")], rows=[["1"]])
+    bare = Table(columns=[Column(title="나")], rows=[["2"]])
+    blocks = [Heading(text="가. 표 셋"), t, t, bare, Note(text="※ 끝")]
+    out = HwpxAppendix().attach(data, [Appendix(title="이어지는 표", blocks=blocks)])
+    header = Header(read(out)[1])
+    root, tbls = tables(fragment(data, out))
+    for one in tbls:
+        assert_flowing(one)
+    top = root.findall("hp:p", NS)
+    kinds = []
+    for p in top:
+        n = len(p.findall(".//hp:tbl", NS))
+        if n:
+            assert n == 1 and len(p.findall("hp:run", NS)) == 1  # 표 하나, 다른 글 없음
+            assert not p.findall("hp:run/hp:t", NS)
+        kinds.append("표" if n else "".join(p.itertext()))
+    caption = "(단위 : 천원)"
+    assert kinds == [
+        "별첨  이어지는 표", "", "가. 표 셋", caption, "표", "", caption, "표", "", "표", "", "※ 끝"
+    ]  # fmt: skip
+    for p, kind in zip(top, kinds, strict=True):
+        keeps = 'keepWithNext="1"' in header.paras[p.get("paraPrIDRef")]
+        assert keeps == (kind == caption or kind.startswith(("별첨", "가.")))
 
 
 def test_long_cell_text_makes_the_row_taller_and_is_never_cut():
@@ -726,6 +785,31 @@ def test_last_section_gets_the_appendix_when_there_are_several():
     assert "별첨  시험 산출내역(안)" in last and last.index("둘째 구역") < last.index("별첨  ")
     # 둘째 구역에 쪽 정의가 없으면 앞 구역의 본문 폭을 쓴다
     assert f'<hp:sz width="{mod.body_width([section])}"' in last
+
+
+def test_table_width_follows_the_last_section_when_widths_differ():
+    """별첨은 마지막 구역에 들어간다 — 구역마다 쪽 폭이 다르면 마지막 구역의 본문 폭을 쓴다."""
+    data = base("generate")
+    section = read(data)[0]
+    page = re.search(r'<hp:pagePr\b[^>]*\bwidth="(\d+)"', section)
+    wide = int(page.group(1)) + 20_000
+    last = section[: page.start(1)] + str(wide) + section[page.end(1) :]
+    first_width, last_width = mod.body_width([section]), mod.body_width([last])
+    assert last_width == first_width + 20_000
+    assert mod.body_width([section, last]) == last_width
+    assert mod.body_width([last, section]) == first_width
+    buf = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(data)) as zin, zipfile.ZipFile(buf, "w") as zout:
+        for info in zin.infolist():
+            zout.writestr(info, zin.read(info))
+        zout.writestr("Contents/section1.xml", last)
+    out = HwpxAppendix().attach(buf.getvalue(), [sample()])
+    with zipfile.ZipFile(io.BytesIO(out)) as zf:
+        got = zf.read("Contents/section1.xml").decode()
+    _root, tbls = tables(got[last.rindex("</hs:sec>") : -len("</hs:sec>")])
+    assert len(tbls) == 2
+    for tbl in tbls:
+        assert int(tbl.find("hp:sz", NS).get("width")) == last_width
 
 
 # ── 다시 올린 제안서 읽기 ──────────────────────────────────

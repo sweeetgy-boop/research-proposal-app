@@ -68,7 +68,7 @@ Appendix(
 <hp:p paraPrIDRef=표설명모양>  "(단위 : 천원)"              ← 오른쪽 정렬, 다음 단락과 함께
 <hp:p paraPrIDRef=표단락모양><hp:run>
   <hp:tbl id=1886116000+n pageBreak="CELL" repeatHeader="1" rowCnt colCnt borderFillIDRef=실선>
-    <hp:sz width=본문폭 height=행높이합/> <hp:pos treatAsChar="1" …/> <hp:outMargin 0/> <hp:inMargin 510·141/>
+    <hp:sz width=본문폭 height=행높이합/> <hp:pos treatAsChar="0" vertRelTo="PARA" …/> <hp:outMargin 0/> <hp:inMargin 510·141/>
     <hp:tr><hp:tc header="1|0" borderFillIDRef=머리음영|실선>
       <hp:subList vertAlign="CENTER"> <hp:p paraPrIDRef=칸정렬모양>…</hp:p>(줄마다) </hp:subList>
       <hp:cellAddr colAddr rowAddr/> <hp:cellSpan colSpan rowSpan/> <hp:cellSz width height/> <hp:cellMargin 510·141/>
@@ -82,6 +82,11 @@ Appendix(
 - 병합된 칸: 덮이는 칸은 쓰지 않고 왼쪽 위 칸이 `cellSpan` 과 합친 `cellSz` 를 갖는다(한/글·python-hwpx 가 쓰는 꼴).
 - 머리 행: 칸 `header="1"` + 표 `repeatHeader="1"`(쪽을 넘으면 되풀이), 가운데 정렬, 옅은 음영(`#F2F2F2`). 표는 칸 단위로 쪽을
   나눈다(`pageBreak="CELL"`).
+- **흐르는 표**(`treatAsChar="0"`): 글자처럼 취급한 표는 한/글이 쪽에서 나누지 않아 `pageBreak`·`repeatHeader` 가 듣지 않고, 쪽보다
+  긴 표는 아래가 잘린다. 그래서 모든 별첨 표를 흐르는 표로 만든다 — 자리 차지(`textWrap="TOP_AND_BOTTOM"`), 문단 기준
+  (`vertRelTo`·`horzRelTo="PARA"`, 위치 0), 본문 영역 안(`flowWithText="1"`), 겹침 금지(`allowOverlap="0"`). 표마다 글 없는 단락
+  하나에 혼자 붙고 앞은 표 설명(다음 단락과 함께), 뒤는 빈 단락이라 이어지는 표·주석과 겹치거나 차례가 바뀌지 않는다. 표를 품은
+  단락의 빈 줄은 표 아래에 놓인다(표 뒤 간격이 빈 줄 둘).
 - 칸 높이는 줄 수 어림으로 처음 값만 준다(한/글이 열 때 다시 배치한다 — 줄 배치 기록 `linesegarray` 는 쓰지 않는다).
 - **모양은 명시한다**(앞 단락에서 물려받지 않는다): header.xml 에 단락 모양(정렬, 여백·들여쓰기 0, 줄 간격 %, 제목 번호 없음,
   쪽 나눔 없음, 다음 단락과 함께 여부)과 글자 모양(크기, 보통/굵게, 검정, 밑줄·취소선·기울임 없음)을 **더해** 쓴다. 바탕은 문서의
@@ -103,10 +108,17 @@ Appendix(
   꺼지면 `build` 가 불리지 않아 걸리지 않는다). `name` 은 기능 이름(로그용), `label` 은 그 원천이 별첨을 내놓지 못했을 때 알림에
   쓰는 화면 이름. 같은 이름을 두 번 걸면 `ValueError`.
 - 붙이는 자리 셋: `finalize` 의 두 갈래(그림·사진 있음 `render_with_figures` / 없음 `render`)와 `render`(마무리된 것을 다시 만들기)
-  — 모두 렌더가 끝난 바이트에 `_with_appendices` 를 한 번 부른다. 화면의 "다시 내려받기"는 마무리 경로를 다시 부르는 것이라 같은 길이다.
+  — 모두 렌더가 끝난 바이트에 `_attach_appendices`(동기)를 한 번 부른다. 화면의 "다시 내려받기"는 마무리 경로를 다시 부르는 것이라 같은 길이다.
+- **묻기는 맨 앞, 붙이기는 렌더 뒤**: 원천에게 묻는 일(`_collect_appendices` — 기다린다)은 상태 확인·초안 읽기보다 먼저 끝낸다. 그 뒤
+  상태 확인 → 초안 읽기 → 확정 → 렌더 → 붙이기 → 저장은 이벤트 루프로 돌아가지 않아 다른 요청이 끼어들지 못한다(근거 제목 조회가
+  자료 DB 를 기다리므로 그것을 뺀 `_draft_view` 를 쓴다 — 시험이 고정). 기다리는 사이 편집이 저장되면 새 버전으로 만들고(파일·버전·
+  상태가 같은 버전), 검토가 시작됐으면 `FinalizeRejected`(409)다. 묻기 전에도 한 번 확인해 마무리할 수 없는 제안서·남의 제안서로는
+  원천을 묻지 않는다. `render`(다시 만들기)도 같은 순서다.
+- **시간 상한**: 원천 하나에 5초(`APPENDIX_SOURCE_TIMEOUT_SEC`, `asyncio.wait_for`). 넘으면 그 원천만 "붙이지 못함". 점검
+  (`render-check`)도 같다. 원천이 이벤트 루프를 막는 동기 작업을 하면 끊을 수 없다 — 파일 읽기는 스레드로.
 - **원천이 없거나 모두 빈 목록이면 바이트가 한 글자도 달라지지 않는다**(붙이는 쪽을 부르지도 않는다). 점검 응답의 꼴도 종전과 같다
   (별첨 칸은 별첨이 있을 때만 실린다).
-- **실패해도 마무리는 된다**: 원천의 예외·`Appendix` 가 아닌 값 → 그 원천만 빠진다. 붙이기 실패 → 하나씩 다시 붙여 보고 되는 것만
+- **실패해도 마무리는 된다**: 원천의 예외·시간 초과·`Appendix` 가 아닌 값 → 그 원천만 빠진다. 붙이기 실패 → 하나씩 다시 붙여 보고 되는 것만
   붙인다. 상한(5개)을 넘는 것 → 붙이지 않는다. 붙이는 쪽이 조립되지 않음 → 붙이지 않는다. 어느 경우든 제안서는 나가고 마무리 상태가
   된다.
 - 알리는 곳: `FinalizeResult.appendices`(붙인 제목)·`appendix_failed`(붙이지 못한 것의 이름), 점검 결과 `RenderCheck.appendices`·
@@ -139,8 +151,9 @@ await runs.set_budget(user, run_id, amount_thousand_krw=None)                   
 - `web/src/app/feature.ts` `PanelSlotProps.finalize = { runId: string; version: number | null; status: string }`.
 - ⑥ 최종 마무리 화면(`routes/run/Finalize.tsx`)의 [HWPX 내려받기] 단추 위에 `<FeaturePanels slot="finalize" … inForm />` 한 줄.
   패널을 건 기능이 없거나 꺼져 있으면 아무것도 그리지 않는다.
-- 이 자리는 마무리 양식(`<form>`) 안이다. 패널 안의 Enter(한 줄 칸·고르기 칸)와 제출 단추가 마무리를 일으키지 않게 틀이 막는다
-  (`FeaturePanels inForm` — 패널의 단추 동작은 그대로, 여러 줄 칸의 Enter 는 줄바꿈).
+- 이 자리는 마무리 양식(`<form>`) 안이다. 패널 안의 Enter(한 줄 칸·체크박스·라디오·고르기 칸)와 제출 단추가 마무리를 일으키지 않게 틀이 막는다
+  (`FeaturePanels inForm` — 패널의 단추 동작은 그대로, 여러 줄 칸의 Enter 는 줄바꿈, 체크박스·라디오는 Space 로
+  켜고 끈다). 패널의 단추는 `type="button"`(공용 `Button` 의 기본)만 쓰고, 패널이 띄운 창 안에도 `<form>` 을 쓰지 않는다.
 - 별첨 알림: 마무리 뒤 "v3 파일 생성 · 렌더 점검 알림 n건 · 별첨 n건 포함", 붙이지 못했으면 경고 한 칸. "렌더 전 점검" 칸에는 붙을
   별첨의 제목 한 줄. 별첨이 없는 제안서에서는 종전 화면 그대로.
 
@@ -177,7 +190,7 @@ await runs.set_budget(user, run_id, amount_thousand_krw=None)                   
   python-hwpx 로 다시 열어 같은 표가 읽히고 문서 검사(7.x `validate`)에 걸리는 것이 없다.
 - 세칙 별지 제2호 양식 원본으로 만든 틀 파일(저장소 밖, 임시 폴더에 복사해 읽기만 하고 지움)에 붙여 보았다: 본문 폭 45,356,
   모양이 더해지기만 함, 검사 통과.
-- **한/글로 열어 보지 못했다**(이 환경에 없다). 그래서 확인하지 못한 것: 실제 쪽 나눔과 머리 행 되풀이가 보이는 모습(글자처럼 취급한
+- **한/글로 열어 보지 못했다**(이 환경에 없다). 그래서 확인하지 못한 것: 실제 쪽 나눔과 머리 행 되풀이가 보이는 모습(흐르는
   표가 쪽을 넘을 때), 칸 높이 어림과 한/글의 다시 배치 결과, 음영 색, 표 폭이 본문 폭에 꼭 맞을 때의 오른쪽 선, 새 쪽 시작이
   `pageBreak="1"` 로 되는지. 배포 뒤 확인 목록에 넣어야 한다.
 - CLI·MCP·Streamlit 에서 별첨이 붙지 않는 것은 설계대로다(조립 확장이 돌지 않는다).
