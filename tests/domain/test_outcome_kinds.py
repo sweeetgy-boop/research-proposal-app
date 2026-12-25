@@ -53,7 +53,9 @@ def item(title: str, **kw) -> dict:
 
 
 def check(title: str, key: str = "manual", users: str = "", **kw):
-    return kinds.check_kind(item(title, **kw), kind(key), basis=BY_KEY, users=users)
+    return kinds.check_kind(
+        item(title, **kw), kind(key), basis=BY_KEY, settings=config(), users=users
+    )
 
 
 # ── 설정 ─────────────────────────────────────────────────
@@ -169,6 +171,20 @@ def test_quote_ignores_spacing_and_middle_dot_shapes():
         assert facts.quoted(quote, ["method"], BY_KEY)[0] == "method", quote
 
 
+def test_quote_forgives_end_marks_and_reference_marks_only():
+    basis = {
+        "goal": BasisItem(key="goal", title="목표", text="막힘을 **영상으로** 일찍[1] 찾아 알린다")
+    }
+    for quote in (
+        "막힘을 영상으로 일찍 찾아.",
+        "막힘을 **영상으로** 일찍[1] 찾아…",
+        "“막힘을 영상으로 일찍 찾아”.",
+    ):
+        assert facts.quoted(quote, ["goal"], basis) == ("goal", "막힘을 영상으로 일찍 찾아"), quote
+    for quote in ("막힘을 영상으로 일찍, 찾아", "막힘을 (영상으로) 일찍 찾아", "막힘을 바로 찾아"):
+        assert facts.quoted(quote, ["goal"], basis) == ("", ""), quote
+
+
 def test_quoted_item_comes_first_in_basis():
     c, _ = check("배수 점검 매뉴얼", basis=["title", "method"])
     assert c is not None and c.basis == ["method", "title"]
@@ -186,6 +202,7 @@ def test_quoted_item_comes_first_in_basis():
         ("시설처, 전기처", "", "시설처"),  # 있는 것만
         (["시설처", "전기처"], "전기처", "시설처, 전기처"),
         ("시설처 담당", "", ""),
+        ("시설처에서는", "", ""),  # 조사가 붙은 것은 이름이 아니다
         (None, "시설처", ""),
         ("", "시설처", ""),
         ({"a": 1}, "시설처", ""),
@@ -201,6 +218,49 @@ def test_words_that_only_look_like_departments():
     texts = ["한국 철도의 배수로 내부 점검과 전국 출처"]
     for name in ("한국", "내부", "전국", "출처"):
         assert facts.department_of(name, users="", texts=texts) == ""
+
+
+def test_department_behind_stacked_particles():
+    for text in ("시설처에서는 점검을 한다", "시설처만의 일", "시설처에서도, 쓴다", "시설처에게는"):
+        assert facts.department_of("시설처", users="", texts=[text]) == "시설처", text
+    assert facts.department_of("전기처", users="", texts=["전기처리를 한다"]) == ""
+
+
+def test_parts_and_role_words_are_not_departments():
+    texts = ["용접부·이음부·분기부를 보고 담당 부서와 시설부, 안전관리부, 가상본부가 함께 쓴다"]
+    for name in ("용접부", "이음부", "분기부", "담당", "부서", "담당 부서"):
+        for users in ("", texts[0]):
+            assert facts.department_of(name, users=users, texts=texts) == "", name
+    for name in ("시설부", "안전관리부", "가상본부"):
+        assert facts.department_of(name, users="", texts=texts) == name
+
+
+@pytest.mark.parametrize(
+    ("target", "text"),
+    [("도로", "속도를 재고 도면을 만든다"), ("고가", "고속 구간"), ("수도", "하수도와 횟수")],
+)
+def test_one_letter_left_by_a_particle_is_not_a_match(target, text):
+    assert facts.target_of(target, texts=[text]) == ""
+    assert facts.target_of(target, texts=[f"{text} {target}의 점검"]) == target
+    basis = {**BY_KEY, "goal": BasisItem(key="goal", title="목표", text=text)}
+    got = kinds.check_kind(
+        item(f"배수 {target} 점검 기준"), kind("regulation"), basis=basis, settings=config()
+    )
+    assert got == (None, "invented")
+
+
+def test_words_spanning_the_text_must_end_where_a_word_ends():
+    source = facts.SourceText(["레일 용접부를 보고, 배수 점검을 한다. 하수도"])
+    for word in ("레일용접부", "배수점검", "점검", "용접", "하수도", "배수점검을"):
+        assert source.has(word), word
+    for word in ("레일용접", "일용접부", "배수점", "수도", "없는말", ""):
+        assert not source.has(word), word
+
+
+def test_target_goes_through_the_shared_check():
+    # 낱말은 모두 과제 글에 있지만 단위가 다른 수치
+    assert facts.target_of("배수로 30곳", texts=["배수로 30곳을 본다"]) == "배수로 30곳"
+    assert facts.target_of("배수로 30%", texts=["배수로 30곳을 본다"]) == ""
 
 
 def test_target_words_must_all_be_in_the_text():
@@ -238,6 +298,100 @@ def test_new_rule_names_need_every_front_word_in_the_text():
         assert c is None and reason in ("invented", "basis"), title
 
 
+# 검토자가 통과시킨 실제 규정 이름의 꼴 — 과제 글에 낱말이 흩어져 있어도 버린다
+REAL_NAMES = [
+    ("철도차량운전규칙 배수 점검 조항 개정(안)", "regulation"),
+    ("철도건설규칙 배수 조항 개정(안)", "regulation"),
+    ("운전취급 요령 배수로 부문 개정(안)", "regulation"),
+    ("선로점검예규 배수로 부문 개정(안)", "regulation"),
+    ("시설업무편람 배수로 편", "manual"),
+    ("시설물관리규정집 배수로 부문", "regulation"),
+    ("선로보수기준표 배수로 부문", "regulation"),
+    ("선로유지관리지침서 배수로 편", "manual"),
+    ("철도비상사태 위기대응 실무매뉴얼 배수로 편", "manual"),
+    ("선로점검 업무기준 배수로 해설서", "regulation"),
+    ("선로유지관리기준 배수로 해설 자료", "other"),
+    ("철도표준규격 배수로 부문(안)", "other"),
+]
+SCATTERED = (
+    "철도 선로의 배수로 영상을 모은다. 차량 운전 시각을 피해 시설물 점검을 하고, 보수와 유지 관리 "
+    "기록을 함께 정리한다. 배수 점검 절차를 정리하여 건설 분야에도 알린다"
+)
+
+
+@pytest.mark.parametrize("text", [METHOD, SCATTERED])
+@pytest.mark.parametrize(("title", "key"), REAL_NAMES)
+def test_real_rule_names_missing_from_the_text_are_dropped(title, key, text):
+    basis = {**BY_KEY, "method": BasisItem(key="method", title="연구방법", text=text)}
+    for k in {key, "manual", "software", "facility", "decision", "other"}:  # 어느 종류로 와도
+        got = kinds.check_kind(item(title), kind(k), basis=basis, settings=config())
+        assert got == (None, "invented"), k
+
+
+def test_generic_words_help_but_never_make_a_name():
+    for title in (
+        "배수 점검 작업 등급 기준(안)",  # 작업·등급은 과제 글에 없는 일반어
+        "배수로 정비 단계별 관리 세칙",
+        "선로 배수 막힘 판정 업무처리기준",  # "막힘"은 다른 항목(과제명)에만 있다
+    ):
+        assert check(title, "regulation")[0] is not None, title
+    for title in ("안전 관리 규정 배수로 편", "작업 평가 기준 배수로", "안전관리 규정 배수로 편"):
+        assert check(title, "regulation") == (None, "invented"), title
+    # 과제 글에 "안전관리"가 있어도 일반어만으로 된 이름은 버린다
+    basis = {**BY_KEY, "goal": BasisItem(key="goal", title="목표", text="안전관리 수준을 높인다")}
+    got = kinds.check_kind(
+        item("안전관리 규정 배수로 편"), kind("regulation"), basis=basis, settings=config()
+    )
+    assert got == (None, "invented")
+    # 앞에 아무 말도 없으면 가리키는 이름이 없다
+    assert check("표준 배수로 점검표", "other")[0] is not None
+
+
+def test_rule_words_can_be_added_in_the_config():
+    title = "가상설비 수첩 배수로 편"
+    assert check(title, "other")[0] is not None
+    cfg = config().model_copy(update={"rule_words": ("수첩",)})
+    got = kinds.check_kind(item(title), kind("other"), basis=BY_KEY, settings=cfg)
+    assert got == (None, "invented")
+    for bad in ("한", "두 낱말", "아주아주아주아주긴낱말"):
+        for field in ("rule_words", "generic_words"):
+            with pytest.raises(ValidationError):
+                OutcomesSettings.model_validate({field: [bad]})
+
+
+GOLDEN = json.loads(Path("tests/fixtures/outcomes/names_golden.json").read_text("utf-8"))
+
+
+@pytest.mark.parametrize("case", GOLDEN, ids=[c["id"] for c in GOLDEN])
+def test_golden_names(case):
+    """지어낸 과제 5건·응답 50건 — 이 과제의 이름은 받고, 과제 글에 없는 규정 이름은 버린다."""
+    basis = {k: BasisItem(key=k, title=k, text=t) for k, t in case["basis"].items()}
+    for want in ("good", "bad"):
+        for key, title in case[want]:
+            row = {"title": title, "basis": ["method"], "quote": case["quote"]}
+            c, why = kinds.check_kind(
+                row, kind(key), basis=basis, settings=config(), users=case["users"]
+            )
+            assert (c is not None) is (want == "good"), (title, why)
+
+
+def test_numbers_and_agencies_are_still_checked_against_the_named_item():
+    basis = {
+        **BY_KEY,
+        "goal": BasisItem(key="goal", title="목표", text="가상공단 배수로 30곳의 용접부를 본다"),
+    }
+    for title in ("가상공단 배수 점검 도구", "배수로 30곳 점검 도구", "가상공단 배수 점검 지침"):
+        row, settings = item(title), config()
+        got = kinds.check_kind(row, kind("manual"), basis=basis, settings=settings)
+        assert got == (None, "invented"), title
+        row["basis"] = ["method", "goal"]
+        assert kinds.check_kind(row, kind("manual"), basis=basis, settings=settings)[0], title
+    # 부위 낱말은 기관이 아니다 — 과제 글 어디에든 있으면 된다
+    row = item("배수로 용접부 점검 도구")
+    assert kinds.check_kind(row, kind("manual"), basis=basis, settings=config())[0]
+    assert check("배수로 이음부 점검 도구") == (None, "invented")
+
+
 def test_name_rule_does_not_loosen_the_shared_check():
     # 허용한 이름 말고 다른 지어낸 것이 함께 있으면 버린다
     for title in (
@@ -254,11 +408,18 @@ def test_name_rule_does_not_loosen_the_shared_check():
 def test_generic_title_without_a_project_word_is_dropped():
     assert check("관리 시스템 개선 방안", "software") == (None, "basis")
     assert check("배수 관리 시스템", "software")[1] is None
+    # 일반어가 과제 글에 있어도 그것만으로는 이 과제의 이름이 아니다
+    goal = BasisItem(key="goal", title="목표", text="관리 시스템 개선 자료를 만든다")
+    got = kinds.check_kind(
+        item("관리 시스템 자료"), kind("other"), basis={**BY_KEY, "goal": goal}, settings=config()
+    )
+    assert got == (None, "basis")
 
 
 def test_shape_problems():
     for bad in ("글", 3, None, {"title": ""}, {"title": "배수 점검", "basis": [1]}):
-        assert kinds.check_kind(bad, kind("manual"), basis=BY_KEY) == (None, "bad_shape")
+        got = kinds.check_kind(bad, kind("manual"), basis=BY_KEY, settings=config())
+        assert got == (None, "bad_shape")
     assert check("배수 점검 매뉴얼 alio:abc123")[1] in ("bad_shape", "invented")
 
 
@@ -277,6 +438,12 @@ def test_cap_counts_only_what_passed_and_duplicates_stay_within_a_kind():
     ]
     assert drops == {"invented": 1, "duplicate": 1, "over_limit": 2}
     assert [c.kind_label for c in kept[-1:]] == ["컴퓨터 프로그램"]
+
+
+def test_only_a_list_is_an_answer():
+    data = {"manual": [], "software": None, "regulation": "없음", "other": [1]}
+    keys = ["manual", "software", "regulation", "facility", "other"]
+    assert kinds.answered(data, keys) == {"manual", "other"}
 
 
 @pytest.mark.parametrize("data", [None, {}, {"manual": None}, {"manual": "글"}, {"manual": []}])

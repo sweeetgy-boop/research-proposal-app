@@ -14,7 +14,7 @@ import { useToast } from "@/components/ui/toast";
 import { planKeys } from "@/features/plans/api";
 import { applyToPlan, saveChoices, useAfterOutcomes, type OutcomeBranch, type OutcomeCandidate, type OutcomesView } from "./api";
 import { FieldLine } from "./FieldLine";
-import { branchState, canApply, choiceChanged, chosenOf, savedOnly, toggle } from "./model";
+import { branchState, canApply, choiceChanged, chosenOf, isSearched, savedOnly, toggle } from "./model";
 import { SAVE_PLAN_FIRST } from "./suggest";
 
 export interface PlanTarget {
@@ -58,13 +58,13 @@ function Similar({ c }: { c: OutcomeCandidate }) {
   );
 }
 
-/** 과제의 그 구절·쓸 부서·적용 대상 — 확인된 것만 보인다(부서가 입력에 없으면 줄이 없다) */
-function Facts({ c }: { c: OutcomeCandidate }) {
+/** 과제의 그 구절·쓸 부서·적용 대상 — 확인된 것만 보인다. 특허·논문 밖의 종류는 부서가 입력에 없으면 빈칸으로 둔다 */
+function Facts({ c, blankDepartment }: { c: OutcomeCandidate; blankDepartment: boolean }) {
   const rows = [
     ["과제의 내용", c.quote && `“${c.quote}”`],
     ["쓸 부서", c.department],
     ["적용 대상", c.target],
-  ].filter(([, text]) => text);
+  ].filter(([name, text]) => text || (blankDepartment && name === "쓸 부서"));
   if (rows.length === 0) return null;
   return (
     <dl className="space-y-1 text-sm">
@@ -72,7 +72,13 @@ function Facts({ c }: { c: OutcomeCandidate }) {
         <div key={name} className="flex flex-wrap gap-x-2">
           <dt className="shrink-0 text-muted-foreground">{name}</dt>
           <dd className="min-w-0 break-words">
-            <UntrustedText text={text!} />
+            {text ? (
+              <UntrustedText text={text} />
+            ) : (
+              <span className="inline-block w-24 border-b border-border">
+                <span className="sr-only">비어 있음</span>
+              </span>
+            )}
           </dd>
         </div>
       ))}
@@ -130,7 +136,7 @@ function BranchList({
                   <span className="block text-xs text-muted-foreground">나온 곳: {c.basis.map((b) => b.title).join(", ")}</span>
                 </label>
               </div>
-              <Facts c={c} />
+              <Facts c={c} blankDepartment={!isSearched(branch.key)} />
               <Similar c={c} />
             </li>
           );
