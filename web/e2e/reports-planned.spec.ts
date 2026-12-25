@@ -6,7 +6,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { createRequire } from "node:module";
 import path from "node:path";
-import { createRun, expectNoRunWord, loginStaff } from "./helpers";
+import { expectNoRunWord, loginStaff } from "./helpers";
 import { expectNoInternalIds } from "./helpers-text";
 
 const SHOTS = process.env.RRA_REPORTS_SHOTS ?? "";
@@ -22,6 +22,23 @@ async function axe(page: Page, selector: string) {
   });
   expect(found).toEqual([]);
 }
+/** 예상 성과(안)이 있는 과제 — 제안서를 만들지 않는다(시험 사번이 함께 쓰는 하루 생성 상한을 쓰지 않으려고) */
+async function projectWithOutcomes(page: Page): Promise<{ id: string; outcomes: string }> {
+  const headers = { "X-RRA-CSRF": await page.evaluate(() => sessionStorage.getItem("rra-csrf") ?? "") };
+  const made = await page.request.post("/v1/projects", { headers, data: { title: "지어낸 궤도 검측 과제" } });
+  expect(made.status()).toBe(201);
+  const id = ((await made.json()) as { project: { id: string } }).project.id;
+  const idea = {
+    title_hint: "지어낸 궤도 검측 이력 관리 연구",
+    current_state: "궤도 검측 결과가 흩어져 있어 이력을 견주기 어렵다.",
+    root_cause: "검측 자료의 양식이 서로 다르다.",
+    limitation: "지금은 사람이 손으로 옮겨 적는다.",
+    goal: "궤도 검측 이력을 모아 보여 주는 장치와 매뉴얼을 만든다.",
+  };
+  const doc = await page.request.post("/v1/outcomes/ai/suggest", { headers, data: { idea, project_id: id } });
+  expect(doc.status(), await doc.text()).toBe(201);
+  return { id, outcomes: ((await doc.json()) as { outcomes: { doc_id: string } }).outcomes.doc_id };
+}
 async function checkNarrow(page: Page) {
   for (const width of [390, 360]) {
     await page.setViewportSize({ width, height: 800 });
@@ -33,19 +50,16 @@ async function checkNarrow(page: Page) {
 test("고른 예상 성과가 참고로 보이고 확인한 분야가 빈칸에 채워진다", async ({ page }) => {
   test.setTimeout(180_000);
   await loginStaff(page);
-  const runId = await createRun(page);
-  const found = await page.request.get(`/v1/runs/${runId}/project`);
-  const projectId = ((await found.json()) as { project: { id: string } }).project.id;
-  await page.goto(`/projects/${projectId}`);
-  const outcomes = page.locator('[data-panel="outcomes"]');
+  const made = await projectWithOutcomes(page);
+  await page.goto(`/projects/${made.id}`);
   const reports = page.locator('[data-panel="reports"]');
-  await outcomes.getByRole("button", { name: "예상 성과(안) 받기" }).click();
-  const card = outcomes.getByTestId("outcomes-card");
-  await expect(card).toBeVisible({ timeout: 60_000 });
+  const card = page.getByTestId("outcomes-card");
   await expect(reports.getByRole("heading", { name: "보고서 (중간·완료)" })).toBeVisible();
   await expect(reports.getByTestId("planned-outcomes")).toHaveCount(0); // 아직 고른 것이 없다
 
-  // 특허·매뉴얼을 고르고 분야를 확인한다
+  // 예상 성과(안) 문서에서 특허·매뉴얼을 고르고 분야를 확인한다
+  await page.getByRole("link", { name: /^예상 성과\(안\) 열기/ }).click();
+  await expect(card).toBeVisible();
   const titles: string[] = [];
   for (const kind of ["patent", "manual"]) {
     const row = card.getByTestId(`outcomes-${kind}`).getByTestId("outcome-row").first();
@@ -54,13 +68,15 @@ test("고른 예상 성과가 참고로 보이고 확인한 분야가 빈칸에 
     titles.push(/「(.+?)」/.exec(label)![1]!);
   }
   await card.getByRole("button", { name: "고른 것 저장" }).click();
+  await expect(page.getByText("고른 예상 성과(안)를 저장했습니다.").first()).toBeVisible();
+  await card.getByTestId("outcomes-field").getByRole("button", { name: "기술" }).click();
+  await expect(card.getByTestId("outcomes-field")).toContainText("과제의 분야: 기술");
+  await page.getByRole("link", { name: "과제 폴더", exact: true }).click(); // 새로 고치지 않고 돌아온다
   const planned = reports.getByRole("region", { name: "계획했던 성과" });
   await expect(planned).toContainText("계획일 뿐 실적이 아닙니다");
   await expect(planned.getByRole("term")).toHaveText(["지식재산권", "기타성과"]);
   for (const title of titles) await expect(planned).toContainText(title);
   await expect(planned.getByRole("button")).toHaveCount(0);
-  await card.getByTestId("outcomes-field").getByRole("button", { name: "기술" }).click();
-  await expect(card.getByTestId("outcomes-field")).toContainText("과제의 분야: 기술");
 
   // 빈 보고서를 붙이면 분야가 골라진 것으로 보인다
   const attach = reports.getByRole("form", { name: "보고서 붙이기" });
@@ -104,8 +120,9 @@ test("고른 예상 성과가 참고로 보이고 확인한 분야가 빈칸에 
   await field.getByRole("radio", { name: "경영" }).check();
   await editor.getByRole("button", { name: "저장", exact: true }).click();
   await expect(editor).toHaveCount(0);
-  await page.reload();
+  await page.goto(`/outcomes/${made.outcomes}`);
   await expect(card.getByTestId("outcomes-field")).toContainText("과제의 분야: 기술");
+  await page.goto(`/projects/${made.id}`);
   await expect(planned).toContainText(titles[0]!);
   await list.getByRole("button", { name: "완료 보고서 내용 넣기·고치기" }).click();
   await expect(field.getByRole("radio", { name: "경영" })).toBeChecked();
@@ -114,16 +131,11 @@ test("고른 예상 성과가 참고로 보이고 확인한 분야가 빈칸에 
 test("예상 성과를 불러오지 못해도 보고서 패널은 뜬다", async ({ page }) => {
   test.setTimeout(120_000);
   await loginStaff(page);
-  const runId = await createRun(page);
-  const found = await page.request.get(`/v1/runs/${runId}/project`);
-  const projectId = ((await found.json()) as { project: { id: string } }).project.id;
-  await page.goto(`/projects/${projectId}`);
-  await page.locator('[data-panel="outcomes"]').getByRole("button", { name: "예상 성과(안) 받기" }).click();
-  await expect(page.getByTestId("outcomes-card")).toBeVisible({ timeout: 60_000 });
+  const made = await projectWithOutcomes(page);
   await page.route("**/v1/reports/projects/*/planned", (route) =>
     route.fulfill({ status: 500, contentType: "application/problem+json", body: JSON.stringify({ title: "오류", status: 500, detail: "잠시 뒤 다시" }) }),
   );
-  await page.reload();
+  await page.goto(`/projects/${made.id}`);
   const reports = page.locator('[data-panel="reports"]');
   await expect(reports.getByRole("form", { name: "보고서 붙이기" })).toBeVisible();
   await expect(reports.getByTestId("planned-failed")).toBeVisible({ timeout: 30_000 });
