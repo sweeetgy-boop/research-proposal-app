@@ -64,6 +64,8 @@ async def test_kinds_are_asked_together_and_saved_apart():
     assert len(llm.prompts) == 3 and llm.most == 3  # 특허·논문 1 + 여덟 종류를 넷씩, 동시에
     asked = [k for p in llm.prompts for k in KIND.findall(p)]
     assert len(asked) == len(set(asked)) == 8 and not {"patent", "paper"} & set(asked)
+    told = [p for p in llm.prompts if "다른 곳에서 따로 묻는 종류" in p]
+    assert len(told) == 1 and "other" in KIND.findall(told[0])
     assert [m.id for m in c.more] == ["manual-1", "software-1"]
     assert {x.branch for x in c.candidates} == {"patent", "paper"}
     assert len(c.asked) == 10 and all(a.ok for a in c.asked)
@@ -117,11 +119,66 @@ async def test_a_searched_kind_left_out_is_not_nothing_found():
     assert (asked["patent"], asked["paper"], c.ai.ok) == (True, False, True)
 
 
+@pytest.mark.parametrize("slow", ["manual", "other"])
+async def test_the_same_outcome_stays_in_the_first_kind_whichever_call_ends_first(slow):
+    class Uneven(KindsLLM):
+        async def complete(self, prompt, **kw):
+            out = await super().complete(prompt, **kw)
+            await asyncio.sleep(0.05 if slow in KIND.findall(prompt) else 0)
+            return out
+
+    title = "배수로 막힘 감지 기준"
+    reply = {
+        "regulation": [row(title)],
+        "facility": [row(f"{title} 개정(안)"), row("배수로 막힘 감지 방법")],
+        "other": [row(f"{title}안"), row("배수로 막힘 감지 자료집")],
+    }
+    # 특허와 이름이 같은 시제품은 그대로 둔다
+    patent = json.loads(GOOD)["patent"][0]["title"]
+    reply["prototype"] = [row(patent)]
+    _, doc, c = await content_of(Uneven(reply))
+    assert [(m.id, m.title) for m in c.more] == [
+        ("regulation-1", title),
+        ("prototype-1", patent),
+        ("facility-1", "배수로 막힘 감지 방법"),
+        ("other-1", "배수로 막힘 감지 자료집"),
+    ]
+    assert patent in [x.title for x in c.candidates]
+    _, _, none = await content_of(KindsLLM())
+    assert c.dropped.get("duplicate", 0) - none.dropped.get("duplicate", 0) == 2
+    assert c.candidates == none.candidates
+    assert "다른 후보와 같은 내용 2개" in rules.dropped_notice({"duplicate": 2})
+
+
+async def test_other_is_asked_last_even_when_written_first():
+    llm = KindsLLM()
+    desk, _ = desk_with(llm)
+    first = tuple(sorted(desk.settings.kinds, key=lambda k: k.key != "other"))
+    desk.settings = desk.settings.model_copy(update={"kinds": first})
+    await desk.suggest(OWNER, idea=IDEA)
+    (last,) = [p for p in llm.prompts if "other" in KIND.findall(p)]
+    assert KIND.findall(last)[-1] == "other"
+    assert "컴퓨터 프로그램" in last.split("다른 곳에서 따로 묻는 종류")[1]
+
+
+async def test_saved_documents_are_not_filtered_again():
+    """이 규칙이 생기기 전에 저장한 문서 — 겹친 추천도 그대로 열리고 고를 수 있다."""
+    desk, _ = desk_with(KindsLLM({"regulation": [row("배수로 막힘 감지 기준")]}))
+    doc = await desk.suggest(OWNER, idea=IDEA)
+    first = doc.content["more"][0]
+    twin = {**first, "id": "other-1", "kind": "other", "kind_label": "기타"}
+    doc.content["more"].append(twin)
+    assert [m.id for m in rules.read_content(doc.content).more] == ["regulation-1", "other-1"]
+
+
 async def test_choosing_a_design_turns_the_filing_caution_on():
     """실용신안·디자인 추천 → 고르기 → 홍보문이 읽는 `chose_patent` 까지."""
-    reply = {"utility_design": [row("배수로 막힘 감지 덮개")], "manual": [row()]}
+    cover = row("배수로 막힘 감지 덮개")  # 이름이 같은 시제품이 있어도 권리는 남는다
+    reply = {"prototype": [cover], "utility_design": [cover], "other": [cover], "manual": [row()]}
     desk, _ = desk_with(KindsLLM(reply))
     doc = await desk.suggest(OWNER, idea=IDEA, project_id="p-1")
+    ids = [m["id"] for m in doc.content["more"]]
+    assert ids == ["manual-1", "prototype-1", "utility_design-1"]
     assert desk.chose_patent(OWNER, "p-1") is False  # 추천만으로는 아니다
     saved = desk.save_choices(OWNER, doc, base_version=1, chosen=["manual-1"]).doc
     assert desk.chose_patent(OWNER, "p-1") is False

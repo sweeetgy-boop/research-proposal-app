@@ -26,6 +26,8 @@
 4. 검증(`rules.check_candidates`) — 근거 key·유사 건 표식(검색 집합·같은 갈래·1~3)·같은 내용 제외·
    지어낸 수치/이름/출처 버림·갈래별 0~5. AI 가 실패하면 후보 없음 + 사유(빈 추천을 성공처럼 보이지
    않게).
+   특허·논문 밖의 종류끼리 겹친 같은 성과는 답을 모두 모은 뒤 앞 종류에만 남긴다
+   (`outcome_kinds.settle`).
 5. 저장 — 작업 문서(`kind=expected_outcomes`). 다시 받으면 새 문서.
 
 고르기(`save_choices`)는 후보 id 만. 넣기(`apply`)는 고른 후보만 규칙 문장으로 연구계획서의
@@ -441,11 +443,13 @@ class OutcomeDesk:
             given = kind_rules.answered(data, keys) if data is not None else set()
             if data is None or not given:
                 return None, "invalid"
-            kept, dropped = kind_rules.check_kinds(data, kinds, basis, self.settings, users=users)
+            kept, dropped = kind_rules.vet_kinds(data, kinds, basis, self.settings, users=users)
             return (kept, dropped, given), None
 
         result = await self.ask.ask(
-            kind_rules.build_kinds_prompt(basis, kinds, users=users),
+            kind_rules.build_kinds_prompt(
+                basis, kinds, users=users, every=kind_rules.asking_order(self.settings)
+            ),
             system=self.kinds_system,
             check=check,
         )
@@ -462,8 +466,10 @@ class OutcomeDesk:
         self, basis: Basis, gathered: Gathered
     ) -> tuple[list[Any], AiOutcome, KindsAnswer]:
         """모든 종류를 동시에 묻는다 → (특허·논문 후보, 그 호출의 결과, 나머지 종류). 버린 수와 물은
-        종류는 합친다."""
-        groups = kind_rules.batches(self.settings.other_kinds(), self.settings.kinds_per_call)
+        종류는 합친다. 종류끼리 같은 성과는 답을 모두 모은 뒤 한 번 거른다(`settle`)."""
+        groups = kind_rules.batches(
+            kind_rules.asking_order(self.settings), self.settings.kinds_per_call
+        )
         given: set[str] = set()
         (candidates, drops, ai), *answers = await asyncio.gather(
             self.write(basis.items, gathered, users=basis.users, answered=given),
@@ -483,6 +489,9 @@ class OutcomeDesk:
             merged.asked.extend(a.asked)
             for reason, n in a.drops.items():
                 merged.drops[reason] = merged.drops.get(reason, 0) + n
+        merged.more, settled = kind_rules.settle(merged.more, self.settings)
+        for reason, n in settled.items():
+            merged.drops[reason] = merged.drops.get(reason, 0) + n
         return candidates, ai, merged
 
     # ── 5. 저장 ───────────────────────────────────────────

@@ -452,18 +452,24 @@ def test_shape_problems():
     assert check("배수 점검 매뉴얼 alio:abc123")[1] in ("bad_shape", "invented")
 
 
-# ── 여러 후보 ─────────────────────────────────────────────
-def test_cap_counts_only_what_passed_and_duplicates_stay_within_a_kind():
+# ── 여러 후보 (종류끼리 겹친 것은 test_outcome_overlap) ────────────
+def vet_and_settle(data, asked, cfg):
+    vetted, drops = kinds.vet_kinds(data, asked, BASIS, cfg)
+    kept, more = kinds.settle(vetted, cfg)
+    return kept, {r: drops.get(r, 0) + more.get(r, 0) for r in {**drops, **more}}
+
+
+def test_cap_counts_only_what_passed():
     titles = ["배수 점검", "배수로 영상", "점검 도구", "정비 기록", "배수로 점검 절차"]
     bad = item("가상공단 배수 매뉴얼")
     rows = [bad, item(titles[0]), item(titles[0]), *(item(t) for t in titles[1:])]
-    data = {"manual": rows, "software": [item(titles[0])], "patent": [item("배수 장치")]}
-    kept, drops = kinds.check_kinds(data, [kind("manual"), kind("software")], BASIS, config())
+    data = {"manual": rows, "software": [item("점검 기록 도구")], "patent": [item("배수 장치")]}
+    kept, drops = vet_and_settle(data, [kind("manual"), kind("software")], config())
     assert [(c.id, c.title) for c in kept] == [
         ("manual-1", titles[0]),
         ("manual-2", titles[1]),
         ("manual-3", titles[2]),
-        ("software-1", titles[0]),  # 다른 종류와는 견주지 않는다
+        ("software-1", "점검 기록 도구"),  # 묻지 않은 특허는 보지 않는다
     ]
     assert drops == {"invented": 1, "duplicate": 1, "over_limit": 2}
     assert [c.kind_label for c in kept[-1:]] == ["컴퓨터 프로그램"]
@@ -477,13 +483,13 @@ def test_a_list_or_null_is_an_answer():
 
 @pytest.mark.parametrize("data", [None, {}, {"manual": None}, {"manual": "글"}, {"manual": []}])
 def test_nothing_fits_means_no_recommendation(data):
-    assert kinds.check_kinds(data, [kind("manual")], BASIS, config()) == ([], {})
+    assert vet_and_settle(data, [kind("manual")], config()) == ([], {})
 
 
 def test_inspect_limit_is_reported():
     cfg = config().model_copy(update={"inspect_per_branch": 1})
     rows = [item("배수 점검"), item("배수로 영상")]
-    kept, drops = kinds.check_kinds({"manual": rows}, [kind("manual")], BASIS, cfg)
+    kept, drops = vet_and_settle({"manual": rows}, [kind("manual")], cfg)
     assert len(kept) == 1 and drops == {"over_limit": 1}
 
 

@@ -10,8 +10,12 @@
   항목의 글과 견준다(과제 글에 있는 "용접부" 같은 부위 낱말은 기관으로 보지 않는다 —
   `part_words`). 그 규칙은 근거 글에 없는 "…규정·…지침"을 모두 버리므로, 그런 이름을 짓는
   종류(`name_words`)는 위 검사를 지난 뒤 그 낱말만 빼고 나머지를 견준다.
-- 같은 내용은 **같은 종류 안에서만** 견준다. 비슷한 기존 건·차이점은 없다.
-- 개수는 검증을 지난 것에서 자른다.
+- 비슷한 기존 건·차이점은 없다.
+
+종류를 나눠 동시에 물으므로 검증(`vet_kinds`, 호출마다)과 추리기(`settle`, 답을 모두 모은 뒤
+한 번)를 나눈다. `settle` 은 같은 성과를 앞 종류에만 남기고(기타는 늘 맨 뒤) 종류마다 개수를
+자른다 — 설정의 종류 순서로만 정해지므로 어느 호출이 먼저 끝나도 결과가 같다. 특허·논문은
+견주지 않는다. 권리 종류(설정 `pre_filing`, 실용신안·디자인)와 일반 종류는 서로 빼지 않는다.
 
 쓸 부서·적용 대상은 확인되지 않으면 **그 칸만 비운다**(`rules/outcome_facts` — 특허·논문도 같다).
 """
@@ -20,6 +24,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Mapping, Sequence
+from itertools import takewhile
 from typing import Any
 
 from rra.domain.models.outcome_kinds import TITLE_SLOT, KindCandidate, OutcomeKind
@@ -39,8 +44,11 @@ from rra.domain.rules.outcome_facts import (
     word_in_text,
     words_of,
 )
+from rra.domain.rules.outcome_overlap import same_outcome
 from rra.domain.rules.outcome_text import TITLE_STOPWORDS, clean_text
 from rra.domain.rules.planned_lines import APPLIED_PREFIX
+
+OTHER_KIND = "other"  # 기타 — 다른 종류와 겹치면 늘 여기서 뺀다
 
 # ── 이름 ─────────────────────────────────────────────────
 # 규정·지침류를 가리키는 낱말 — 어절 어디에 있어도(뒤에 집·서·표가 붙어도) 이름으로 본다.
@@ -174,7 +182,7 @@ def check_kind(
     )
 
 
-def check_kinds(
+def vet_kinds(
     data: Mapping[str, Any] | None,
     kinds: Sequence[OutcomeKind],
     basis: Sequence[BasisItem],
@@ -182,8 +190,8 @@ def check_kinds(
     *,
     users: str = "",
 ) -> tuple[list[KindCandidate], dict[str, int]]:
-    """AI 응답 → 물은 종류마다 검증을 지난 후보(≤ 상한)와 버린 이유별 수. 묻지 않은 종류는 보지
-    않는다."""
+    """AI 응답 하나 → 물은 종류마다 검증을 지난 후보와 버린 이유별 수. 묻지 않은 종류는 보지
+    않는다. 같은 내용·개수·번호는 `settle` 이 정한다."""
     by_key = {b.key: b for b in basis if b.text}
     drops: dict[str, int] = {}
     kept: list[KindCandidate] = []
@@ -197,21 +205,54 @@ def check_kinds(
         if len(items) > settings.inspect_per_branch:
             drop("over_limit", len(items) - settings.inspect_per_branch)
             items = items[: settings.inspect_per_branch]
-        mine: list[KindCandidate] = []
         for item in items:
-            cand, reason = check_kind(
-                item, kind, basis=by_key, settings=settings, users=users
-            )
+            cand, reason = check_kind(item, kind, basis=by_key, settings=settings, users=users)
             if cand is None:
                 drop(reason or "bad_shape")
-            elif any(base.same_content(cand.title, k.title, settings.same_content) for k in mine):
-                drop("duplicate")
-            elif len(mine) >= settings.limit(kind.key):
-                drop("over_limit")
             else:
-                mine.append(cand.model_copy(update={"id": f"{kind.key}-{len(mine) + 1}"}))
-        kept.extend(mine)
+                kept.append(cand)
     return kept, drops
+
+
+def asking_order(settings: OutcomesSettings) -> list[OutcomeKind]:
+    """특허·논문 밖의 종류를 묻고 추리는 순서 — 설정에 적은 순서, 기타는 어디에 적어도 맨 뒤."""
+    return sorted(settings.other_kinds(), key=lambda k: k.key == OTHER_KIND)
+
+
+def settle(
+    vetted: Iterable[KindCandidate], settings: OutcomesSettings
+) -> tuple[list[KindCandidate], dict[str, int]]:
+    """모든 호출의 후보 → 남길 것(설정의 종류 순서, 번호를 붙여)과 버린 이유별 수.
+
+    종류를 순서대로(기타는 맨 뒤) 보며, **앞 종류에 남은 것**과 같은 성과면 빼고 남은 것에서 개수를
+    자른다. 권리 종류(`pre_filing`)는 특허처럼 다른 종류 때문에 빠지지 않고 다른 종류를 빼지도
+    않는다(같은 결과물이 시제품이면서 실용신안일 수 있다) — 기타만 양쪽 모두와 견준다.
+    같은 종류 안의 같은 내용(`same_content`)은 그 종류에 **남은 것**과만 견준다 — 앞 종류와 겹쳐
+    빠진 후보 때문에 비슷한 다른 후보까지 사라지지 않게."""
+    rows: dict[str, list[KindCandidate]] = {}
+    for cand in vetted:
+        rows.setdefault(cand.kind, []).append(cand)
+    rights = {k.key for k in settings.other_kinds() if k.pre_filing}
+    doc_words = RULE_WORDS | frozenset(settings.rule_words)
+    drops: dict[str, int] = {}
+    kept: dict[str, list[KindCandidate]] = {}
+
+    for key in (k.key for k in asking_order(settings)):
+        against = [k for k in kept if key == OTHER_KIND or (key not in rights and k not in rights)]
+        earlier = [c.title for k in against for c in kept[k]]
+        mine: list[KindCandidate] = []
+        for cand in rows.get(key, []):
+            if any(
+                same_outcome(cand.title, t, settings.across_kinds, doc_words=doc_words)
+                for t in earlier
+            ) or any(base.same_content(cand.title, k.title, settings.same_content) for k in mine):
+                drops["duplicate"] = drops.get("duplicate", 0) + 1
+            elif len(mine) >= settings.limit(key):
+                drops["over_limit"] = drops.get("over_limit", 0) + 1
+            else:
+                mine.append(cand.model_copy(update={"id": f"{key}-{len(mine) + 1}"}))
+        kept[key] = mine
+    return [c for k in settings.other_kinds() for c in kept[k.key]], drops
 
 
 def answered(data: Mapping[str, Any], keys: Iterable[str]) -> set[str]:
@@ -226,10 +267,23 @@ def batches(kinds: Sequence[OutcomeKind], size: int) -> list[list[OutcomeKind]]:
 
 
 def build_kinds_prompt(
-    basis: Sequence[BasisItem], kinds: Sequence[OutcomeKind], *, users: str = ""
+    basis: Sequence[BasisItem],
+    kinds: Sequence[OutcomeKind],
+    *,
+    users: str = "",
+    every: Sequence[OutcomeKind] = (),
 ) -> str:
+    """`every` 는 특허·논문 밖의 모든 종류(`asking_order`) — 이 호출보다 **앞선** 종류의 이름을
+    알려, 거기에 들 성과를 여기에(특히 기타에) 넣지 않게 한다. 뒤의 종류는 알리지 않는다 — 두
+    호출이 서로 미루면 양쪽에서 빠진다. 권리 종류는 다른 종류와 함께 나올 수 있어 `right` 로
+    표시하고, 따로 묻는 종류의 이름에는 넣지 않는다."""
+    asked = {k.key for k in kinds}
+    earlier = takewhile(lambda k: k.key not in asked, every)
+    elsewhere = [k.label for k in earlier if not k.pre_filing]
     listed = "\n".join(
-        f'<kind key="{k.key}" label="{k.label}" max="{k.max}">{k.guide}</kind>' for k in kinds
+        f'<kind key="{k.key}" label="{k.label}" max="{k.max}"'
+        f"{' right="yes"' if k.pre_filing else ''}>{k.guide}</kind>"
+        for k in kinds
     )
     shape = (
         '{"title": "이름(안)", "basis": ["항목 key"], "quote": "그 항목에서 그대로 옮긴 구절", '
@@ -241,6 +295,14 @@ def build_kinds_prompt(
             + "\n\n".join(base.basis_block(b) for b in basis),
             base.users_block(users),
             "[성과 종류 — 이 가운데 이 과제에 맞는 종류만]\n" + listed,
+            *(
+                [
+                    "[다른 곳에서 따로 묻는 종류 — 여기에 드는 성과는 내지 않는다]\n"
+                    + ", ".join(elsewhere)
+                ]
+                if elsewhere
+                else []
+            ),
             f'[출력] JSON 객체 하나: {{"{kinds[0].key}": [{shape}], …}}. '
             f"key 는 {', '.join(k.key for k in kinds)} 만. 종류마다 0개부터 max 개까지, 맞지 않는 "
             "종류는 빈 목록. quote 는 basis 항목의 글에서 60자 안으로 그대로 옮긴다.",
