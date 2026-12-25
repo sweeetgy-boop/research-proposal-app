@@ -225,6 +225,9 @@ CI backend pass(1분), detect pass, web skipping. 깨끗한 클론(.env·data �
 강제 푸시·브랜치 삭제 금지, 관리자에게도 적용. 병합이 막히면 규칙을 풀지 않고 원인(검사 이름 등)을 고친다. 그 전까지는 꺼져 있었고
 병합하는 쪽이 CI 를 눈으로 확인했다.
 
+**예상 성과 확장 (2026-12-25, #278~#280)** — 추천을 특허·논문에서 성과물 10종으로 넓히고(ADR 0122), 실용화 계획은 사용자가 체크한 것만
+문서에 넣으며(ADR 0123), 보고서 패널에 "계획했던 성과"와 확인한 분야 칸을 보인다(ADR 0124). 배포 뒤 실제 AI 로 추천 품질·시간·토큰을 잰다.
+
 **남은 사람 입력**: API 키(KIPRIS Plus·NTIS 소속기관 등록 뒤 과제검색/연구보고서·ScienceON client_id/키/기기별 MAC),
 `.env RRA_OPENALEX_MAILTO` 값(polite pool), `config/templates/korail_strategy.yaml` 전략체계 목록, 연구과제 공고문
 (`data/inbox/notice/`), Mac mini 에 launchd 4종 실제 등록(`deploy/README.md` 설치 순서) + 첫 `rra ingest --source openalex --full`,
