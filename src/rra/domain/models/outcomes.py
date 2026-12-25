@@ -245,6 +245,29 @@ class AppliedRecord(BaseModel):
     at: str = ""
 
 
+class CheckRecord(BaseModel):
+    """[체크하기] 기록 (ADR 0123) — 어느 문서에 어느 실용화 계획 항목을 새로 체크했나."""
+
+    model_config = ConfigDict(extra="ignore", frozen=True)
+
+    target: Literal["proposal", "plan"]
+    id: str  # 제안서·연구계획서의 내부 번호 — 화면에 내보내지 않는다
+    keys: list[str] = Field(default_factory=list)  # 이때 새로 체크한 것만
+    at: str = ""
+
+
+class ProposalRecord(BaseModel):
+    """[제안서에 넣기] 기록 (ADR 0123) — 어느 제안서 몇 버전에 어느 후보의 줄을 넣었나. 넣은 줄을
+    사용자가 고치면 글만 보고는 이미 넣은 것인지 알 수 없어 남긴다."""
+
+    model_config = ConfigDict(extra="ignore", frozen=True)
+
+    run_id: str  # 화면에 내보내지 않는다
+    version: int
+    ids: list[str] = Field(default_factory=list)
+    at: str = ""
+
+
 class OutcomeSource(BaseModel):
     """추천의 출처 — 어떤 글에서 나왔나(화면 안내용). 내부 번호는 화면에 내보내지 않는다."""
 
@@ -275,14 +298,23 @@ class OutcomesContent(BaseModel):
     more_chosen: list[str] = Field(default_factory=list)
     asked: list[AskedKind] = Field(default_factory=list)  # 비면 특허·논문만 받은 옛 문서
     field_guess: FieldGuess | None = None  # 받을 때 짐작한 분야 — 화면의 제안으로만
+    # 여기서 체크한 실용화 계획 항목의 기록 (ADR 0123) — 직전 코드가 무시하는 새 최상위 칸
+    checked: list[CheckRecord] = Field(default_factory=list)
+    # 제안서에 넣은 기록 (ADR 0123) — `applied` 에 섞지 않는다(직전 코드가 그 칸의 꼴을 검사한다)
+    applied_proposals: list[ProposalRecord] = Field(default_factory=list)
 
-    @field_validator("more", "asked", mode="before")
+    @field_validator("more", "asked", "checked", "applied_proposals", mode="before")
     @classmethod
     def _skip_broken(cls, value: object, info: ValidationInfo) -> object:
         """새 칸의 깨진 줄은 그 줄만 버린다 — 하나 때문에 특허·논문까지 빈 문서로 읽히지 않게."""
         if not isinstance(value, list):
             return []
-        row: type[BaseModel] = KindCandidate if info.field_name == "more" else AskedKind
+        rows: dict[str, type[BaseModel]] = {
+            "more": KindCandidate,
+            "asked": AskedKind,
+            "applied_proposals": ProposalRecord,
+        }
+        row = rows.get(info.field_name or "", CheckRecord)
         kept = []
         for item in value:
             with contextlib.suppress(ValueError):

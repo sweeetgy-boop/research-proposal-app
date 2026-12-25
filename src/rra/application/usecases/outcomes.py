@@ -45,6 +45,7 @@ from typing import Any
 
 from rra.application.ports import DocumentRepository
 from rra.application.ports.run_store import DocNotFound, ProjectNotFound, ProjectUnreadable
+from rra.application.services.project_manager import SavedDoc
 from rra.application.usecases.argon_first import FAILURE_REASONS
 from rra.domain.models import Chunk, Document
 from rra.domain.models.form import FormSpec
@@ -71,6 +72,7 @@ from rra.domain.models.outcomes import (
 )
 from rra.domain.models.request import ProposalRequest
 from rra.domain.models.research_field import FieldGuess, ResearchField
+from rra.domain.rules import outcome_checks as check_rules
 from rra.domain.rules import outcome_kinds as kind_rules
 from rra.domain.rules import outcomes as rules
 from rra.domain.rules.doc_refs import source_name
@@ -143,6 +145,7 @@ class Applied:
     plan: Any  # SavedDoc (연구계획서)
     outcomes: Any  # 넣은 기록을 더한 예상 성과 문서
     added: int
+    held: list[str] = field(default_factory=list)  # 전에 넣은 성과라 다시 넣지 않은 것
 
 
 def _text(value: object) -> str:
@@ -204,6 +207,7 @@ class OutcomeDesk:
         self.project_store = project_store
         self.kinds_system = kinds_system or KINDS_SYSTEM_FALLBACK
         self.fields = fields
+        self.use: Any = None  # OutcomeUse — 조립이 단다 (ADR 0123)
 
     # ── 1. 근거 항목 ─────────────────────────────────────
     async def _from_run(self, owner: str, run_id: str, project_id: str | None) -> Basis:
@@ -549,20 +553,30 @@ class OutcomeDesk:
         *,
         base_version: int,
         guard: Callable[[dict[str, Any]], dict[str, Any]],
+        again: bool = False,
     ) -> Applied:
         """고른 후보만 연구계획서의 기대효과·활용방안 칸에 덧붙인다. 그 내용은 연구계획서의 저장
         규칙(`guard`)을 지난 뒤 base_version 으로 저장한다(다르면 PlanConflict). 넣은 기록은
-        예상 성과 문서에 남는다."""
+        예상 성과 문서에 남는다. 전에 이 계획서에 넣은 성과의 줄이 지금 글에 없으면(고쳤거나
+        지웠다) 넣지 않고 `held` 로 알린다 — `again` 이면 넣는다."""
         if getattr(plan_doc, "kind", None) != PLAN_KIND:
             raise NotAPlan(NOT_A_PLAN)
         if base_version != plan_doc.version:
             raise PlanConflict(CONFLICT)
         content = rules.read_content(doc.content)
-        if not content.chosen and content.more_chosen:
-            raise rules.OutcomesInputError(rules.ONLY_OTHERS)
-        if not content.chosen:
+        if not content.all_chosen():
             raise rules.OutcomesInputError(rules.NOTHING_CHOSEN)
-        lines = rules.plan_lines(content.candidates, content.chosen)
+        insert = check_rules.to_insert(
+            self.settings,
+            content,
+            rules.plan_lines(plan_doc.content),
+            check_rules.inserted_in_plan(content, plan_doc.id),
+            again=again,
+        )
+        held = list(insert.held)
+        if held and not insert.count:  # 넣을 것이 없다 — 새 버전을 만들지 않는다
+            return Applied(plan=SavedDoc(plan_doc, False), outcomes=doc, added=0, held=held)
+        lines = {rules.EFFECT_KEY: insert.effect, rules.USE_KEY: insert.use}
         revised, added = rules.plan_content(plan_doc.content or {}, lines)
         guarded = guard(revised)  # 연구계획서 저장 규칙 — 거절이면 부르는 쪽 예외 그대로
         saved = self.projects.save_doc(
@@ -571,7 +585,7 @@ class OutcomeDesk:
         record = AppliedRecord(
             plan_doc_id=plan_doc.id,
             plan_version=saved.doc.version,
-            ids=list(content.chosen),
+            ids=content.all_chosen(),
             at=self.clock(),
         )
         history = [*content.applied, record][-20:]
@@ -584,7 +598,7 @@ class OutcomeDesk:
                 "applied": [r.model_dump(mode="json") for r in history],
             },
         )
-        return Applied(plan=saved, outcomes=mine.doc, added=added)
+        return Applied(plan=saved, outcomes=mine.doc, added=added, held=held)
 
     def list_docs(self, owner: str, *, project_id: str | None = None) -> list[Any]:
         docs = self.projects.list_docs(owner, kind=DOC_KIND, project_id=project_id)

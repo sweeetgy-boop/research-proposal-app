@@ -209,7 +209,7 @@ class RraRunTools:
         choices: dict[str, list[str]] = {}
         if task_type:
             choices["task_type"] = [task_type]
-        if utilization:
+        if utilization is not None:  # 빈 목록 = 체크를 비움
             choices["utilization"] = list(utilization)
         if strategy:
             choices["strategy_alignment"] = list(strategy)
@@ -371,13 +371,14 @@ class RraRunTools:
         head_name: str = "",
         head_phone: str = "",
     ) -> dict[str, Any]:
-        """최종 마무리 → HWPX(base64). 선택값은 넘긴 것만 덮어쓰고 나머지는 제안값. 제안자 정보는
-        이 호출 인자로만 받고 저장하지 않는다. 양식 파일은 이 도구로만 만든다."""
+        """최종 마무리 → HWPX(base64). 선택값은 넘긴 것만 덮어쓰고 나머지는 제안값. 활용계획은
+        제안값으로 채우지 않는다(고른 것만). 제안자 정보는 이 호출 인자로만 받고 저장하지 않는다.
+        양식 파일은 이 도구로만 만든다."""
         rid = _run_id(run_id)
         choices: dict[str, list[str]] = {}
         if task_type:
             choices["task_type"] = [task_type]
-        if utilization:
+        if utilization is not None:  # 빈 목록 = 체크를 비움
             choices["utilization"] = list(utilization)
         if strategy:
             choices["strategy_alignment"] = list(strategy)

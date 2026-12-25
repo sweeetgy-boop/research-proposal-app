@@ -7,7 +7,14 @@
 - PUT  /v1/outcomes/{doc_id}/choices    고른 후보 저장 `{base_version, chosen}`
 - POST /v1/outcomes/{doc_id}/apply      고른 후보를 연구계획서 기대효과·활용방안 칸에 넣기
                                         `{plan_doc_id, base_version}` (AI 없음 — 규칙 문장).
-                                        특허·논문만(다른 종류는 고르기까지)
+                                        고른 모든 종류
+- GET  /v1/outcomes/{doc_id}/checks     고른 성과로 제안하는 실용화 계획 체크 항목
+                                        `?run_id=`(내 제안서) 또는 `?plan_doc_id=`(내 연구계획서)
+- POST /v1/outcomes/{doc_id}/checks     제안된 항목 가운데 고른 것만 체크 `{run_id | plan_doc_id,
+                                        base_version(연구계획서만), keys}` — 있던 체크는 그대로
+- POST /v1/outcomes/{doc_id}/apply-proposal   고른 성과를 제안서 기대효과·실용화 계획 칸에 넣어 새
+                                        버전으로 `{run_id, base_version, again}` — 전에 넣은
+                                        성과는 `again` 일 때만 다시(연구계획서의 apply 도 같다)
 - GET  /v1/outcomes/projects/{project_id}/field   과제의 분야 `{field, field_label, confirmed_on,
                                         guess, options}` — guess 는 앱의 짐작(제안으로만)
 - PUT  /v1/outcomes/projects/{project_id}/field   확인·바꾸기·지우기
@@ -41,6 +48,7 @@ from rra.application.ports.outcome_field_store import FieldStoreUnreadable
 from rra.application.ports.run_store import RunNotFound
 from rra.application.services.project_manager import DocConflict, DocRejected, ProjectRejected
 from rra.application.usecases.argon_first import reason_label
+from rra.application.usecases.outcome_use import ProposalBlocked
 from rra.application.usecases.outcomes import NotAPlan, PlanConflict, ProjectMismatch
 from rra.application.usecases.proposal_values import ProposalNotReady
 from rra.domain.models.outcome_kinds import SEARCHED_KINDS
@@ -55,6 +63,7 @@ from rra.domain.models.outcomes import (
 )
 from rra.domain.models.request import ProposalRequest, validation_message
 from rra.domain.models.research_field import FIELD_LABELS, FIELDS, ResearchField
+from rra.domain.models.selection import UTILIZATION
 from rra.domain.rules import outcomes as rules
 from rra.domain.rules import trend_report as tr
 from rra.domain.rules.outcome_kinds import ordered_kinds
@@ -70,7 +79,23 @@ ONE_SOURCE = "제안서·연구계획서·입력 가운데 하나만 주십시�
 SOURCE_LABELS = {"run": "제안서", "plan": "연구계획서", "idea": "유사과제 확인 단계의 입력"}
 NOTICE = (
     "요청한 시점({at})에 찾은 기존 특허·논문과 견준 예상 성과(안)입니다. 확정된 성과가 아니며, "
-    "고른 것만 연구계획서의 기대효과·활용방안 칸에 넣을 수 있습니다."
+    "고른 것만 제안서·연구계획서의 기대효과·활용방안 칸에 넣을 수 있습니다."
+)
+
+
+SHARED_NOTICE = (
+    "공유받은 예상 성과(안)입니다. 문서 주인이 고른 것만 보이고, 확정된 성과가 아닙니다."
+)
+ONE_TARGET = "제안서·연구계획서 가운데 하나만 주십시오."
+NEED_VERSION = "연구계획서의 버전이 필요합니다. 새로 불러온 뒤 다시 눌러 주십시오."
+HELD_NOTICE = (
+    "전에 넣은 성과인데 그때 넣은 줄이 지금 글에 없어 다시 넣지 않습니다: {items}. 줄을 고쳤다면 "
+    "다시 넣을 때 같은 성과가 두 번 들어갑니다. 줄을 지웠거나 전 버전으로 되돌렸다면 "
+    "다시 넣으십시오."
+)
+LEFT_NOTICE = (
+    "전에 고른 성과로 체크한 항목인데, 지금 고른 성과와는 이어지지 않습니다: {items}. "
+    "체크는 그대로 두었습니다. 필요 없으면 직접 푸십시오."
 )
 
 
@@ -93,6 +118,20 @@ class OutcomesChoicesIn(_In):
 class OutcomesApplyIn(_In):
     plan_doc_id: str = Field(min_length=1, max_length=64)
     base_version: int = Field(ge=1, le=10_000)
+    again: bool = False  # 전에 넣은 성과도 다시 넣는다 — 화면이 겹칠 수 있음을 알린 뒤에만
+
+
+class OutcomesChecksIn(_In):
+    run_id: str | None = Field(default=None, max_length=64)
+    plan_doc_id: str | None = Field(default=None, max_length=64)
+    base_version: int | None = Field(default=None, ge=1, le=10_000)  # 연구계획서일 때 꼭
+    keys: list[str] = Field(min_length=1, max_length=20)
+
+
+class OutcomesProposalIn(_In):
+    run_id: str = Field(min_length=1, max_length=64)
+    base_version: int = Field(ge=1, le=10_000)
+    again: bool = False
 
 
 class OutcomesFieldIn(_In):
@@ -188,7 +227,6 @@ def _branch(key: str, label: str, rule: str, rows: list[Any], ok: bool) -> dict[
         "rule": rule,
         "notice": NONE_FOUND if ok and not rows else None,
         "failed": not ok,  # "추천 없음"이 아니라 AI 의 답을 받지 못했다
-        "applies": key in SEARCHED_KINDS,  # 연구계획서에 넣을 수 있나
         "candidates": rows,
     }
 
@@ -205,12 +243,16 @@ def _ai_notice(content: Any) -> str | None:
 
 
 def outcomes_view(ctx: Any, doc: Any, *, shared: bool = False) -> dict[str, Any]:
+    """`shared` 면 `read_doc` 이 이미 고른 것만 남긴 내용이다(`rules/outcomes_share`) — 받은 때·
+    검색·버린 수처럼 빠진 칸은 비우고, 고른 것이 없는 종류는 싣지 않는다."""
     desk = ctx.services["outcomes"]
     content = rules.read_content(doc.content)
     ai = content.ai
     # 확인한 분야는 과제 주인의 화면에만 — 공유받은 사람은 기본 순서
     field = None if shared else desk.project_field(doc.user, doc.project_id)
     branches = _branch_views(desk.settings, content, field)
+    if shared:
+        branches = [b for b in branches if b["candidates"]]
     search = content.search
     at = tr.shown_time(search.searched_at)
     view = {
@@ -227,7 +269,7 @@ def outcomes_view(ctx: Any, doc: Any, *, shared: bool = False) -> dict[str, Any]
             "label": SOURCE_LABELS.get(content.source.origin, ""),
             "title": content.source.title,
         },
-        "notice": NOTICE.format(at=at or "-"),
+        "notice": SHARED_NOTICE if shared else NOTICE.format(at=at or "-"),
         "searched_at": at,
         "search": {
             # 첫 줄은 과제 글로 만든 검색 글(길다) — 화면에는 실시간 검색어만
@@ -235,8 +277,9 @@ def outcomes_view(ctx: Any, doc: Any, *, shared: bool = False) -> dict[str, Any]
             "found": [
                 {"key": b, "label": BRANCH_LABELS[b], "count": int(search.found.get(b, 0))}
                 for b in BRANCHES
+                if not shared
             ],
-            "live_label": tr.live_overall_label(search.live_status),
+            "live_label": "" if shared else tr.live_overall_label(search.live_status),
             "live": [
                 {"label": c.label, "count": c.count, "status_label": tr.live_state_label(c.status)}
                 for c in search.live
@@ -274,6 +317,39 @@ def outcomes_view(ctx: Any, doc: Any, *, shared: bool = False) -> dict[str, Any]
         "trust": "untrusted",
     }
     return ctx.clean_data(view)
+
+
+def _held_notice(held: list[str]) -> str | None:
+    return HELD_NOTICE.format(items=", ".join(held)) if held else None
+
+
+def checks_view(ctx: Any, view: Any, outcomes_version: int) -> dict[str, Any]:
+    """체크 제안 — 제안일 뿐이라 화면은 "AI 제안"처럼 미리 체크하지 않는다."""
+    left = [UTILIZATION[k] for k in view.left]
+    return ctx.clean_data(
+        {
+            "target": view.target,
+            "version": view.version,
+            "outcomes_version": outcomes_version,
+            "rows": [
+                {
+                    "key": r.key,
+                    "label": r.label,
+                    "because": list(r.because),
+                    "checked": r.checked,
+                }
+                for r in view.rows
+            ],
+            "left": left,
+            "left_notice": LEFT_NOTICE.format(items=", ".join(left)) if left else None,
+            "blocked": view.blocked,
+            "body_blocked": view.body_blocked,
+            "to_add": view.to_add,
+            "held": view.held,
+            "held_notice": _held_notice(view.held),
+            "trust": "untrusted",
+        }
+    )
 
 
 def list_row(ctx: Any, doc: Any) -> dict[str, Any]:
@@ -336,7 +412,7 @@ def register(app, ctx) -> None:
             return HTTPException(409, EMPTY_RUN)
         if isinstance(exc, ProjectMismatch):
             return HTTPException(422, OTHER_PROJECT)
-        if isinstance(exc, NotAPlan | PlanConflict | DocConflict):
+        if isinstance(exc, NotAPlan | PlanConflict | DocConflict | ProposalBlocked):
             return HTTPException(409, str(exc))
         if isinstance(exc, ProjectNotFound):
             return HTTPException(404, PROJECT_NOT_FOUND)
@@ -355,6 +431,7 @@ def register(app, ctx) -> None:
         ProjectMismatch,
         NotAPlan,
         PlanConflict,
+        ProposalBlocked,
         DocConflict,
         DocRejected,
         ProjectRejected,
@@ -454,23 +531,116 @@ def register(app, ctx) -> None:
             raise _write_error(exc) from exc
         return {"outcomes": outcomes_view(ctx, saved.doc), "saved": saved.saved}
 
+    async def _run(request: Request, run_id: str, owner: str) -> str:
+        """내 제안서 번호 — 남의 것·없는 것은 404, 예상 성과(안)와 주인이 다르면 422."""
+        try:
+            run_owner, rid = await ctx.own_run(request, run_id)
+        except RunNotFound:
+            raise HTTPException(404, RUN_NOT_FOUND) from None
+        if run_owner != owner:
+            raise HTTPException(422, OTHER_OWNER)
+        return rid
+
+    def _plan(request: Request, plan_doc_id: str, owner: str) -> Any:
+        plan_owner, plan = ctx.own_doc(request, plan_doc_id)
+        if plan.kind != PLAN_KIND:
+            raise HTTPException(404, DOC_NOT_FOUND)
+        if plan_owner != owner:
+            raise HTTPException(422, OTHER_OWNER)
+        return plan
+
+    @app.get(f"{base}/{{doc_id}}/checks")
+    async def checks_get_route(
+        request: Request, doc_id: str, run_id: str | None = None, plan_doc_id: str | None = None
+    ) -> dict[str, Any]:
+        """고른 성과로 제안하는 실용화 계획 체크 항목과 까닭 — 저장하지 않는다. 내 문서만."""
+        ctx.require_login(request)
+        owner, doc = _own(request, doc_id)
+        if bool(run_id) == bool(plan_doc_id):
+            raise HTTPException(422, ONE_TARGET)
+        try:
+            if run_id:
+                rid = await _run(request, run_id, owner)
+                view = await desk.use.proposal_checks(owner, doc, rid)
+            else:
+                view = desk.use.plan_checks(doc, _plan(request, plan_doc_id or "", owner))
+        except handled as exc:
+            raise _write_error(exc) from exc
+        return {"checks": checks_view(ctx, view, doc.version)}
+
+    @app.post(f"{base}/{{doc_id}}/checks")
+    async def checks_post_route(
+        request: Request, doc_id: str, body: OutcomesChecksIn
+    ) -> dict[str, Any]:
+        """사용자가 고른 항목만 체크한다 — 이미 체크된 항목은 지우지 않는다. 제안된 항목이 아니면
+        422, 마무리했거나 검토 중인 제안서·바뀐 연구계획서는 409."""
+        who = ctx.require_login(request)
+        owner, doc = _own(request, doc_id)
+        if bool(body.run_id) == bool(body.plan_doc_id):
+            raise HTTPException(422, ONE_TARGET)
+        try:
+            if body.run_id:
+                rid = await _run(request, body.run_id, owner)
+                result = await desk.use.check_proposal(owner, doc, rid, body.keys)
+            else:
+                plan = _plan(request, body.plan_doc_id or "", owner)
+                if body.base_version is None:
+                    raise HTTPException(422, NEED_VERSION)
+                result, _saved = desk.use.check_plan(
+                    owner,
+                    doc,
+                    plan,
+                    body.keys,
+                    base_version=body.base_version,
+                    guard=lambda content: ctx.guard_content(PLAN_KIND, plan, content, who),
+                )
+        except handled as exc:
+            raise _write_error(exc) from exc
+        return {
+            "checks": checks_view(ctx, result.view, result.outcomes.version),
+            "outcomes": outcomes_view(ctx, result.outcomes),
+            "added": len(result.added),
+        }
+
+    @app.post(f"{base}/{{doc_id}}/apply-proposal")
+    async def apply_proposal_route(
+        request: Request, doc_id: str, body: OutcomesProposalIn
+    ) -> dict[str, Any]:
+        """고른 성과의 줄을 제안서 기대효과(기술혁신 측면)·실용화 계획 끝에 넣는다 — AI 없음.
+        ④ 편집과 같은 길이라 새 버전이 된다. 이미 있는 줄은 넣지 않는다."""
+        ctx.require_login(request)
+        owner, doc = _own(request, doc_id)
+        rid = await _run(request, body.run_id, owner)
+        try:
+            out = await desk.use.apply_proposal(
+                owner, doc, rid, base_version=body.base_version, again=body.again
+            )
+        except handled as exc:
+            raise _write_error(exc) from exc
+        return ctx.clean_data(
+            {
+                "version": out.version,
+                "added": out.added,
+                "over": out.over,
+                "held_notice": _held_notice(out.held),
+            }
+        )
+
     @app.post(f"{base}/{{doc_id}}/apply")
     async def apply_route(request: Request, doc_id: str, body: OutcomesApplyIn) -> dict[str, Any]:
         """고른 후보만 연구계획서 기대효과·활용방안 칸에 덧붙인다 — AI 없음(규칙 문장). 연구계획서의
         저장 규칙을 지난다(거절이면 그 안내 그대로 422), base_version 이 다르면 409."""
         who = ctx.require_login(request)
         owner, doc = _own(request, doc_id)
-        plan_owner, plan = ctx.own_doc(request, body.plan_doc_id)
-        if plan.kind != PLAN_KIND:
-            raise HTTPException(404, DOC_NOT_FOUND)
-        if plan_owner != owner:
-            raise HTTPException(422, OTHER_OWNER)
+        plan = _plan(request, body.plan_doc_id, owner)
 
         def guard(content: dict[str, Any]) -> dict[str, Any]:
             return ctx.guard_content(PLAN_KIND, plan, content, who)
 
         try:
-            result = desk.apply(owner, doc, plan, base_version=body.base_version, guard=guard)
+            result = desk.apply(
+                owner, doc, plan, base_version=body.base_version, guard=guard, again=body.again
+            )
         except handled as exc:
             raise _write_error(exc) from exc
         return {
@@ -481,4 +651,5 @@ def register(app, ctx) -> None:
                 "project_id": result.plan.doc.project_id,
             },
             "added": result.added,
+            "held_notice": ctx.clean_data(_held_notice(result.held)),
         }

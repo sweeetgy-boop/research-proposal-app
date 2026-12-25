@@ -1,10 +1,10 @@
 /** 예상 성과(안)의 종류·과제 분야 화면 (ADR 0122) — 추천이 있는 종류만 펼침, 접힌 한 줄, 구절·부서·적용 대상,
- *  연구계획서에 아직 넣지 못하는 종류 안내, 분야는 제안으로만 → 눌러야 저장. 자료는 모두 지어낸 것이다. */
+ *  분야는 제안으로만 → 눌러야 저장. 자료는 모두 지어낸 것이다. */
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expectNoA11yViolations, mockFetch, renderWithProviders } from "@/test/utils";
 import type { OutcomeBranch, OutcomeCandidate, OutcomesField, OutcomesView } from "./api";
-import { branchState, canApply, savedOnly } from "./model";
+import { branchState } from "./model";
 import { OutcomesCard } from "./OutcomesCard";
 
 const row = (id: string, title: string, more: Partial<OutcomeCandidate> = {}): OutcomeCandidate => ({
@@ -25,7 +25,6 @@ const kind = (key: string, label: string, candidates: OutcomeCandidate[], more: 
   label,
   rule: "",
   failed: false,
-  applies: false,
   notice: candidates.length ? null : "추천할 예상 성과가 없습니다(근거 부족)",
   candidates,
   ...more,
@@ -53,7 +52,7 @@ const VIEW: OutcomesView = {
   searched_at: "",
   search: { keywords: [], found: [], live_label: "저장된 자료", live: [] },
   branches: [
-    kind("patent", "특허", [row("patent-1", "배수 감지 장치", { no_similar: true, difference: "확인된 유사 건 없음" })], { applies: true }),
+    kind("patent", "특허", [row("patent-1", "배수 감지 장치", { no_similar: true, difference: "확인된 유사 건 없음" })]),
     kind("manual", "매뉴얼·지침", [row("manual-1", "배수 점검 매뉴얼", { department: "시설처", target: "선로 배수로" })], {
       rule: "지어낸 근거 조항",
     }),
@@ -110,24 +109,17 @@ describe("종류", () => {
     expect(container.textContent).not.toMatch(/manual|prototype|patent-1|확인 필요/);
   });
 
-  it("다른 종류를 고르면 저장만 된다고 알리고, 그것만으로는 [넣기] 를 누를 수 없다", async () => {
+  it("다른 종류만 골라도 연구계획서에 넣을 수 있다 (ADR 0123)", async () => {
     renderWithProviders(<OutcomesCard view={VIEW} planTarget={{ planDocId: "d-plan", planVersion: 1 }} />);
-    expect(screen.queryByTestId("outcomes-saved-only")).toBeNull();
-    await userEvent.click(screen.getByRole("checkbox", { name: /「배수 점검 매뉴얼」/ }));
-    expect(screen.getByTestId("outcomes-saved-only")).toHaveTextContent("매뉴얼·지침 1건");
     const apply = screen.getByRole("button", { name: "기대효과·활용방안에 넣기" });
     expect(apply).toBeDisabled();
-    await userEvent.click(screen.getByRole("checkbox", { name: /「배수 감지 장치」/ }));
+    await userEvent.click(screen.getByRole("checkbox", { name: /「배수 점검 매뉴얼」/ }));
     expect(apply).toBeEnabled();
-    expect(screen.getByTestId("outcomes-saved-only")).toHaveTextContent("특허·논문만");
+    expect(screen.queryByText(/특허·논문만/)).toBeNull();
   });
 
   it("규칙 함수", () => {
     expect(VIEW.branches.map(branchState)).toEqual(["1건", "1건", "1건", "추천 없음", "확인하지 못함"]);
-    expect(savedOnly(VIEW, ["patent-1"])).toBe("");
-    expect(savedOnly(VIEW, ["patent-1", "manual-1"])).toBe("매뉴얼·지침 1건");
-    expect(canApply(VIEW, ["manual-1"])).toBe(false);
-    expect(canApply(VIEW, ["patent-1"])).toBe(true);
   });
 
   it("옛 문서의 안내, 공유받은 사람은 고르지도 분야를 정하지도 못한다", () => {

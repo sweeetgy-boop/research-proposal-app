@@ -37,6 +37,8 @@ from rra.domain.rules.policy_cards import (
     POLICY_SECTION,
 )
 from rra.domain.rules.problem_labels import problem_label, severity_label, status_label
+from rra.domain.rules.utilization import OPTIONAL_CHOICES
+from rra.domain.rules.utilization import proposed as proposed_ids
 
 STRATEGY_KEY = "strategy_alignment"
 
@@ -243,16 +245,20 @@ def submit_check(
         )
     )
 
-    unconfirmed = [k for k in rules.choices if not confirmed.get(k)]
+    # 실용화 계획은 비워 둘 수 있다 — 미확정으로 세지 않는다. 비었다는 알림은
+    # 마무리 화면에서 한 번만 (ADR 0123)
+    unconfirmed = [k for k in rules.choices if k not in OPTIONAL_CHOICES and not confirmed.get(k)]
     options = {k: dict(v) for k, v in (choice_options or {}).items()}
     choice_rows = [
         {
             "key": k,
             "title": rules.titles.get(k, k),
             "confirmed": list(confirmed.get(k) or []),
-            "proposed": [i for i in (proposed or {}).get(k, []) if i in options.get(k, {})],
+            "proposed": [
+                i for i in proposed_ids(k, (proposed or {}).get(k, [])) if i in options.get(k, {})
+            ],
             "options": [{"id": i, "label": label} for i, label in options.get(k, {}).items()],
-            "min": max(spec.min, 1),
+            "min": 0 if k in OPTIONAL_CHOICES else max(spec.min, 1),
             "max": spec.max,
         }
         for k, spec in rules.choices.items()

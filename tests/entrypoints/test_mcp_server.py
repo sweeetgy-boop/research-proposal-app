@@ -322,6 +322,26 @@ async def test_generate_accepts_form_fields_then_confirm(form_server):
         await server.call_tool("rra_confirm", {"run_id": "../x", "task_type": "basic"})
 
 
+async def test_empty_utilization_clears_and_a_missing_one_keeps(form_server):
+    server, mgr, _ = form_server
+    rid = (await server.call_tool("rra_generate", SLOTS)).structured_content["run_id"]
+    await mgr.wait("local", rid)
+
+    async def call(tool, **kw):
+        out = await server.call_tool(tool, {"run_id": rid, **kw})
+        return out.structured_content["confirmed"]
+
+    await call("rra_confirm", utilization=["manual"])
+    assert await call("rra_confirm", task_type="basic") == {
+        "task_type": ["basic"],
+        "utilization": ["manual"],
+    }
+    assert await call("rra_confirm", utilization=[]) == {"task_type": ["basic"]}
+    await call("rra_confirm", utilization=["manual"])
+    assert (await call("rra_finalize"))["utilization"] == ["manual"]
+    assert "utilization" not in await call("rra_finalize", utilization=[])
+
+
 async def test_finalize_tool_returns_base64_and_keeps_proposer_out_of_storage(form_server):
     import base64
     import json as _json
@@ -370,7 +390,8 @@ async def test_finalize_tool_returns_base64_and_keeps_proposer_out_of_storage(fo
     assert out["filename"].endswith("_v2.hwpx") and "proposal-" not in out["filename"]
     assert out["size"] > 0
     assert out["status"] == "finalized" and out["confirmed"]["task_type"] == ["basic"]
-    assert out["confirmed"]["utilization"] == ["software"]  # 제안값이 기본
+    assert "utilization" not in out["confirmed"]  # 제안값으로 채우지 않는다 (ADR 0123)
+    assert any("실용화 계획" in n for n in out["check"]["notes"])
     assert "count" in out["check"]
     body = _json.loads(base64.b64decode(out["content_base64"]))
     assert body["proposer"]["proposer"]["name"] == "홍길동"

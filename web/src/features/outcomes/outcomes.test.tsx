@@ -38,7 +38,6 @@ const VIEW: OutcomesView = {
       label: "특허",
       rule: "",
       failed: false,
-      applies: true,
       notice: null,
       candidates: [
         {
@@ -63,7 +62,7 @@ const VIEW: OutcomesView = {
         },
       ],
     },
-    { key: "paper", label: "논문", rule: "", failed: false, applies: true, notice: "추천할 예상 성과가 없습니다(근거 부족)", candidates: [] },
+    { key: "paper", label: "논문", rule: "", failed: false, notice: "추천할 예상 성과가 없습니다(근거 부족)", candidates: [] },
   ],
   chosen: [],
   others_notice: null,
@@ -98,10 +97,10 @@ describe("규칙", () => {
     expect(ideaSignature({ goal: "가" })).not.toBe(ideaSignature({ goal: "나" }));
   });
 
-  it("기능 등록 — 서버 스위치 이름 outcomes, 세 자리(과제 폴더·②·연구계획서)", () => {
+  it("기능 등록 — 서버 스위치 이름 outcomes, 네 자리(과제 폴더·②·연구계획서·⑥)", () => {
     expect(feature.id).toBe("outcomes");
     expect(feature.projectPanels?.map((p) => p.id)).toEqual(["outcomes"]);
-    expect(feature.panels?.map((p) => p.slot)).toEqual(["precheck", "plan"]);
+    expect(feature.panels?.map((p) => p.slot)).toEqual(["precheck", "plan", "finalize"]);
     expect(feature.menu).toBeUndefined();
   });
 });
@@ -152,6 +151,7 @@ describe("예상 성과(안) 카드", () => {
     expect(screen.getByTestId("outcomes-ai-failed")).toHaveTextContent("만들지 못했습니다");
     expect(screen.queryByRole("button", { name: "고른 것 저장" })).toBeNull();
     expect(screen.queryByText(/추천할 예상 성과가 없습니다/)).toBeNull();
+    expect(screen.queryByTestId("shared-none")).toBeNull(); // 공유받은 문서의 말이다
   });
 });
 
@@ -175,9 +175,49 @@ describe("연구계획서 패널", () => {
     await userEvent.click(apply);
     await waitFor(() => expect(order).toEqual(["choices", "apply"]));
     const sent = calls.find((c) => c.url.endsWith("/apply"))!;
-    expect(JSON.parse(String(sent.init?.body))).toEqual({ plan_doc_id: "d-plan", base_version: 4 });
+    expect(JSON.parse(String(sent.init?.body))).toEqual({ plan_doc_id: "d-plan", base_version: 4, again: false });
     // 패널은 계획서 칸 묶음(<form>) 안에 그려진다 — 단추는 제출 단추가 아니다
     for (const b of screen.getAllByRole("button")) expect(b).toHaveAttribute("type", "button");
+  });
+});
+
+describe("전에 넣은 줄·공유받은 문서", () => {
+  it("계획서에서 고친 줄은 다시 넣지 않고 알리며, 다시 넣기를 눌러야 넣는다", async () => {
+    const chosen = { ...VIEW, chosen: ["patent-1"] };
+    let held: string | null = "전에 넣은 성과인데 … 두 번 들어갑니다.";
+    const { calls } = mockFetch({
+      [`/v1/outcomes/${VIEW.doc_id}/apply`]: () => ({ outcomes: chosen, plan: { doc_id: "d-plan", version: 4, project_id: "p-1" }, added: held ? 0 : 2, held_notice: held }),
+    });
+    renderWithProviders(<OutcomesCard view={chosen} planTarget={{ planDocId: "d-plan", planVersion: 4 }} />);
+    await userEvent.click(screen.getByRole("button", { name: "기대효과·활용방안에 넣기" }));
+    expect(await screen.findByTestId("body-held")).toHaveTextContent("두 번 들어갑니다");
+    expect(screen.queryByText("이미 넣은 내용입니다.")).toBeNull();
+    held = null;
+    await userEvent.click(screen.getByRole("button", { name: "그래도 다시 넣기" }));
+    await waitFor(() => expect(screen.queryByTestId("body-held")).toBeNull());
+    const sent = calls.filter((c) => c.url.endsWith("/apply")).map((c) => (JSON.parse(String(c.init?.body)) as { again: boolean }).again);
+    expect(sent).toEqual([false, true]);
+  });
+
+  it("공유받은 문서 — 빠진 칸은 그리지 않고, 고른 것이 없으면 한 줄만", () => {
+    const shared: OutcomesView = {
+      ...VIEW,
+      shared: true,
+      editable: false,
+      project_id: null,
+      notice: "공유받은 예상 성과(안)입니다.",
+      searched_at: "",
+      search: { keywords: [], found: [], live_label: "", live: [] },
+      dropped: 0,
+      dropped_notice: null,
+    };
+    const { rerender } = renderWithProviders(<OutcomesCard view={shared} />);
+    expect(screen.getByText(/배수 막힘 영상 감지 장치/)).toBeInTheDocument();
+    expect(screen.queryByText(/찾은 기존 건/)).toBeNull();
+    expect(screen.queryByTestId("shared-none")).toBeNull();
+    expect(screen.queryByRole("button", { name: /저장|넣기/ })).toBeNull();
+    rerender(<OutcomesCard view={{ ...shared, branches: [], chosen: [] }} />);
+    expect(screen.getByTestId("shared-none")).toHaveTextContent("고른 성과 없음");
   });
 });
 

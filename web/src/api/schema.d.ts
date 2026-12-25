@@ -1788,6 +1788,8 @@ export interface paths {
          * Doc Hwpx Route
          * @description 서식이 있는 문서 → 한글 파일. 양식 원본이 있으면 그 칸만 채우고, 없으면 항목 정리본.
          *     옛 버전은 소유자(와 관리자)만, 지금 버전은 공유받은 사람도.
+         *     보고서의 지금 버전을 소유자가 받을 때, 분야 칸이 비어 있으면 과제에서 확인한 분야로 채워
+         *     나간다(ADR 0124 — 저장하지 않는다). 옛 버전과 공유받은 사람의 파일은 저장된 값 그대로.
          */
         get: operations["doc_hwpx_route_v1_docs__doc_id__hwpx_get"];
         put?: never;
@@ -2419,6 +2421,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/outcomes/{doc_id}/checks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Checks Get Route
+         * @description 고른 성과로 제안하는 실용화 계획 체크 항목과 까닭 — 저장하지 않는다. 내 문서만.
+         */
+        get: operations["checks_get_route_v1_outcomes__doc_id__checks_get"];
+        put?: never;
+        /**
+         * Checks Post Route
+         * @description 사용자가 고른 항목만 체크한다 — 이미 체크된 항목은 지우지 않는다. 제안된 항목이 아니면
+         *     422, 마무리했거나 검토 중인 제안서·바뀐 연구계획서는 409.
+         */
+        post: operations["checks_post_route_v1_outcomes__doc_id__checks_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/outcomes/{doc_id}/apply-proposal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Apply Proposal Route
+         * @description 고른 성과의 줄을 제안서 기대효과(기술혁신 측면)·실용화 계획 끝에 넣는다 — AI 없음.
+         *     ④ 편집과 같은 길이라 새 버전이 된다. 이미 있는 줄은 넣지 않는다.
+         */
+        post: operations["apply_proposal_route_v1_outcomes__doc_id__apply_proposal_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/outcomes/{doc_id}/apply": {
         parameters: {
             query?: never;
@@ -3014,6 +3062,28 @@ export interface paths {
         put?: never;
         /** Reupload Route */
         post: operations["reupload_route_v1_reports__doc_id__files_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/reports/projects/{project_id}/planned": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Planned Route
+         * @description 고른 예상 성과(안)를 지식재산권·논문·시제품·기타성과로 묶은 참고 — 과제 주인·관리자만.
+         *     고른 것이 없거나 예상 성과 기능이 꺼졌으면 빈 목록.
+         *     `unreadable` = 읽지 못해 빠진 예상 성과(안) 문서 수.
+         */
+        get: operations["planned_route_v1_reports_projects__project_id__planned_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3819,7 +3889,8 @@ export interface components {
         };
         /**
          * FinalizeIn
-         * @description POST /v1/runs/{id}/finalize — 선택형(넘긴 것만 덮어씀, 나머지 제안값) + 제안자 정보.
+         * @description POST /v1/runs/{id}/finalize — 선택형(넘긴 것만 덮어씀) + 제안자 정보.
+         *     넘기지 않은 과제유형·전략은 제안값, 실용화 계획은 제안값으로 채우지 않는다 (ADR 0123).
          */
         FinalizeIn: {
             /** Task Type */
@@ -3966,6 +4037,22 @@ export interface components {
             plan_doc_id: string;
             /** Base Version */
             base_version: number;
+            /**
+             * Again
+             * @default false
+             */
+            again?: boolean;
+        };
+        /** OutcomesChecksIn */
+        OutcomesChecksIn: {
+            /** Run Id */
+            run_id?: string | null;
+            /** Plan Doc Id */
+            plan_doc_id?: string | null;
+            /** Base Version */
+            base_version?: number | null;
+            /** Keys */
+            keys: string[];
         };
         /** OutcomesChoicesIn */
         OutcomesChoicesIn: {
@@ -3978,6 +4065,18 @@ export interface components {
         OutcomesFieldIn: {
             /** Field */
             field: ("management" | "technology") | null;
+        };
+        /** OutcomesProposalIn */
+        OutcomesProposalIn: {
+            /** Run Id */
+            run_id: string;
+            /** Base Version */
+            base_version: number;
+            /**
+             * Again
+             * @default false
+             */
+            again?: boolean;
         };
         /** OutcomesSuggestIn */
         OutcomesSuggestIn: {
@@ -10512,6 +10611,116 @@ export interface operations {
             };
         };
     };
+    checks_get_route_v1_outcomes__doc_id__checks_get: {
+        parameters: {
+            query?: {
+                run_id?: string | null;
+                plan_doc_id?: string | null;
+            };
+            header?: never;
+            path: {
+                doc_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    checks_post_route_v1_outcomes__doc_id__checks_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                doc_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OutcomesChecksIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    apply_proposal_route_v1_outcomes__doc_id__apply_proposal_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                doc_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OutcomesProposalIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     apply_route_v1_outcomes__doc_id__apply_post: {
         parameters: {
             query?: never;
@@ -11638,6 +11847,39 @@ export interface operations {
             header?: never;
             path: {
                 doc_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    planned_route_v1_reports_projects__project_id__planned_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
             };
             cookie?: never;
         };

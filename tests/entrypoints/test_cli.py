@@ -672,12 +672,12 @@ def form_env(monkeypatch, docs, chunks):
             pass
 
     def build(settings, **kw):
-        rules = LintRules(
-            template="v2",
-            required_sections=FORM_KEYS,
-            choices={"task_type": ChoiceSpec(options="task_types")},
-        )
-        gen = GenerateProposal(env["llm"], repo, FakePromptLibrary(), rules, FORM_KEYS)
+        keys = env.get("keys", FORM_KEYS)
+        choices = {"task_type": ChoiceSpec(options="task_types")}
+        if "utilization" in keys:
+            choices["utilization"] = ChoiceSpec(options="utilization", max=10)
+        rules = LintRules(template="v2", required_sections=keys, choices=choices)
+        gen = GenerateProposal(env["llm"], repo, FakePromptLibrary(), rules, keys)
         return RunManager(
             gen,
             store,
@@ -785,6 +785,28 @@ def test_confirm_rejects_values_outside_the_rules(form_env, capsys):
     assert cli.main(["runs", "confirm", run_id, "--strategy", "D1-1"]) == cli.EXIT_USAGE
     assert "확정 거부" in capsys.readouterr().err
     assert cli.main(["runs", "confirm", run_id]) == cli.EXIT_USAGE
+
+
+def test_empty_utilization_clears_and_a_missing_one_keeps(form_env, tmp_path, capsys):
+    form_env["keys"] = ["title", "task_type", "utilization"]
+    form_env["use"]([_sentence("제목"), _choice(["applied"]), _choice(["software"])])
+    cli.main(["generate", *GEN_ARGS, "--json"])
+    run_id = json.loads(capsys.readouterr().out)["run_id"]
+    saved = form_env["store"].load_confirmation
+
+    def run(*args):
+        assert cli.main(["runs", *args]) == cli.EXIT_OK, capsys.readouterr().err
+        return saved("local", run_id).choices
+
+    assert run("confirm", run_id, "--utilization", "manual") == {"utilization": ["manual"]}
+    kept = run("confirm", run_id, "--task-type", "basic")
+    assert kept == {"task_type": ["basic"], "utilization": ["manual"]}
+    assert run("confirm", run_id, "--utilization", "") == {"task_type": ["basic"]}
+    run("confirm", run_id, "--utilization", "manual")
+    out = ("--out", str(tmp_path / "p.hwpx"))
+    assert run("finalize", run_id, *out)["utilization"] == ["manual"]
+    again = ("--out", str(tmp_path / "q.hwpx"))
+    assert "utilization" not in run("finalize", run_id, *again, "--utilization", "")
 
 
 def test_generate_stores_budget_and_extra_fields_but_no_personal_info(form_env, capsys):

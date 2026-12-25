@@ -24,6 +24,8 @@ export const BUDGET_KEYS = [
   "cost_commissioned",
   "cost_indirect",
 ];
+/** 화면에서 체크로 고치는 칸 — 실용화방안 가~차 (ADR 0123) */
+export const CHECK_KEYS = ["utilization_methods"];
 /** 화면에서 행 단위로 고치는 표 (정해진 행이 있는 공정표는 한글 파일에서 고친다) */
 export const ROW_TABLES = ["yearly_goals", "staff", "schedule"];
 
@@ -89,6 +91,18 @@ export function toText(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
+/** 체크 칸의 값 — 글 목록이 아니면 빈 목록 */
+export function toKeys(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
+}
+
+/** 체크를 켜고 끈다 — 저장하는 순서는 늘 양식의 순서, 양식에 없는 값은 뒤에 그대로 */
+export function toggleKey(section: FormSectionOut, value: string[], key: string): string[] {
+  const next = new Set(value.includes(key) ? value.filter((v) => v !== key) : [...value, key]);
+  const order = (section.options ?? []).map((o) => o.key);
+  return [...order.filter((k) => next.has(k)), ...value.filter((k) => next.has(k) && !order.includes(k))];
+}
+
 export function toValue(kind: FormSectionOut["kind"], text: string): string | string[] {
   if (kind === "paragraphs") {
     return text
@@ -105,11 +119,13 @@ export function mergeValues(
   sections: FormSectionOut[],
   edits: Record<string, string>,
   tables: Record<string, TableRow[]>,
+  checks: Record<string, string[]> = {},
 ): FormValues {
   const next: FormValues = { ...values };
   for (const s of editableSections(sections)) {
     if (s.key in edits) next[s.key] = toValue(s.kind, edits[s.key] ?? "");
   }
+  for (const [key, keys] of Object.entries(checks)) next[key] = keys;
   for (const [key, rows] of Object.entries(tables)) {
     next[key] = rows
       .map((r) => Object.fromEntries(Object.entries(r).filter(([, v]) => v.trim() !== "")))

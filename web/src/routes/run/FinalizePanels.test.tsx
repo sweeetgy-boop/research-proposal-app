@@ -8,7 +8,7 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Route, Routes } from "react-router";
 import { keys } from "@/api/hooks";
-import { mockFetch, renderWithProviders } from "@/test/utils";
+import { mockFetch, problem, renderWithProviders } from "@/test/utils";
 import type { FeatureManifest, PanelSlotProps } from "@/app/feature";
 import { RegistryProvider } from "@/app/RegistryProvider";
 import { buildRegistry } from "@/app/registry";
@@ -229,5 +229,136 @@ describe("⑥ 최종 마무리 — 별첨 알림", () => {
     });
     expect(line).toHaveTextContent("별첨 2건이 파일 끝에 붙습니다: 가짜 산출내역(안), 둘째 별첨");
     expect(line.closest("section")).toHaveAccessibleName("렌더 전 점검");
+  });
+});
+
+describe("⑥ 최종 마무리 — 실용화 계획은 직접 체크한 것만 (ADR 0123)", () => {
+  const NOTE = "실용화 계획(가~차)에 체크한 항목이 없어 빈칸으로 나갑니다. AI 제안은 직접 체크해야 문서에 들어갑니다.";
+  const check = { ...checkFx, count: checkFx.count + 1, notes: [...checkFx.notes, NOTE], unchecked: NOTE };
+  const withConfirmed = (ids: string[]) => ({
+    ...DRAFT,
+    sections: DRAFT.sections.map((s) =>
+      s.key === "utilization" && s.choices ? { ...s, choices: { ...s.choices, confirmed: s.choices.options.filter((o) => ids.includes(o.id)) } } : s,
+    ),
+  });
+  const box = (name: RegExp) => screen.findByRole("checkbox", { name });
+  const sent = async (calls: { url: string; init?: RequestInit }[]) => {
+    await userEvent.click(screen.getByRole("button", { name: "HWPX 내려받기" }));
+    await waitFor(() => expect(posts(calls)).toHaveLength(1));
+    return JSON.parse(String(calls.find((c) => c.url.endsWith("/finalize"))?.init?.body)) as { utilization: string[] | null; task_type: string };
+  };
+  const done = { [`/v1/runs/${id}/finalize`]: finalizeResponse({ count: 0 }) };
+
+  it("AI 제안은 글로만 — 체크 없음을 한 번만 알리고 막지 않으며 null 로 보낸다", async () => {
+    const { calls } = show(NONE, { [`/v1/runs/${id}/render-check`]: check, ...done });
+    expect(await box(/^사\. 컴퓨터/)).not.toBeChecked();
+    expect(screen.getByText(/\(AI 제안: 마\. .*사\. 컴퓨터 프로그램의 개발 및 제공\)/)).toBeInTheDocument();
+    await screen.findByText(/알림 2건/); // 옆 점검 목록의 건수·줄에는 다시 세지 않는다
+    expect(screen.getAllByText(/체크한 항목이 없/)).toHaveLength(1);
+    expect(screen.getByTestId("utilization-none")).toHaveAttribute("role", "status");
+    const body = await sent(calls);
+    expect(body.utilization).toBeNull();
+    expect(body.task_type).toBe("applied"); // 과제유형은 종전처럼 제안값
+  });
+
+  it("직접 체크하면 안내가 사라지고 그것만 보낸다", async () => {
+    const { calls } = show(NONE, done);
+    await userEvent.click(await box(/^아\. 매뉴얼/));
+    expect(screen.queryByTestId("utilization-none")).toBeNull();
+    expect((await sent(calls)).utilization).toEqual(["manual"]);
+  });
+
+  it("확정한 것은 체크로 보이고, 모두 풀면 빈 목록으로 보낸다", async () => {
+    const { calls } = show(NONE, { [`/v1/runs/${id}/draft`]: withConfirmed(["commercialization"]), ...done });
+    const row = await box(/^차\. 실용화계획 있음/);
+    expect(row).toBeChecked();
+    expect(screen.queryByTestId("utilization-none")).toBeNull();
+    await userEvent.click(row);
+    expect(screen.getByTestId("utilization-none")).toBeInTheDocument();
+    expect((await sent(calls)).utilization).toEqual([]);
+  });
+
+  it("고르는 사이 패널이 체크를 더하면 바로 보이고, 내려받을 때 지워지지 않는다", async () => {
+    let confirmed: string[] = [];
+    const { calls, qc } = show(NONE, { [`/v1/runs/${id}/draft`]: () => withConfirmed(confirmed), ...done });
+    await userEvent.click(await box(/^사\. 컴퓨터/));
+    confirmed = ["manual"];
+    await qc.invalidateQueries({ queryKey: keys.draft(id) });
+    await waitFor(() => expect(screen.getByRole("checkbox", { name: /^아\. 매뉴얼/ })).toBeChecked());
+    expect((await sent(calls)).utilization).toEqual(["manual", "software"]);
+    expect(screen.queryByTestId("utilization-merged")).toBeNull(); // 이미 보고 있던 것이다
+  });
+
+  /** 다른 창에서 저장한 값은 새로 읽기 전에는 이 화면에 보이지 않는다 */
+  const elsewhere = async (first: string[], later: string[], act: () => Promise<void>) => {
+    let confirmed = first;
+    const view = show(NONE, { [`/v1/runs/${id}/draft`]: () => withConfirmed(confirmed), ...done });
+    await box(/^아\. 매뉴얼/);
+    await act();
+    confirmed = later;
+    return { ...view, body: await sent(view.calls) };
+  };
+
+  it("다른 창에서 더한 체크는 남기고 알린다 — 이 화면에서 더한 것과 함께 보낸다", async () => {
+    const { body } = await elsewhere([], ["manual"], async () => userEvent.click(await box(/^사\. 컴퓨터/)));
+    expect([...(body.utilization ?? [])].sort()).toEqual(["manual", "software"]);
+    expect(await screen.findByTestId("utilization-merged")).toHaveTextContent(/더해진 항목: 아\. 매뉴얼 작성 및 배포$/);
+  });
+
+  it("이 화면에서 뺀 것은 다른 창에서 더한 것이 있어도 빠진다", async () => {
+    const { body } = await elsewhere(["commercialization"], ["manual", "commercialization"], async () => userEvent.click(await box(/^차\. 실용화계획 있음/)));
+    expect(body.utilization).toEqual(["manual"]);
+  });
+
+  it("체크했다가 푼 항목은 바꾼 것이 아니다 — 다른 창에서 한 체크를 빼지 않는다", async () => {
+    const { body } = await elsewhere([], ["manual"], async () => {
+      await userEvent.click(await box(/^아\. 매뉴얼/));
+      await userEvent.click(await box(/^아\. 매뉴얼/));
+    });
+    expect(body.utilization).toBeNull(); // 저장된 "아" 가 그대로 나간다
+  });
+
+  it("손대지 않았으면 보내지 않지만, 다른 창에서 바뀐 것은 알린다", async () => {
+    const { body } = await elsewhere(["commercialization"], ["manual"], async () => undefined);
+    expect(body.utilization).toBeNull();
+    const note = await screen.findByTestId("utilization-merged");
+    expect(note).toHaveTextContent("더해진 항목: 아. 매뉴얼 작성 및 배포 / 빠진 항목: 차. 실용화계획 있음");
+  });
+
+  it("새로 읽지 못하면 보내지 않고 알린다 — 고른 것은 그대로, 다시 누르면 된다", async () => {
+    let broken = false;
+    const { calls } = show(NONE, { [`/v1/runs/${id}/draft`]: () => (broken ? problem(503, "잠시 뒤 다시 시도해 주십시오.") : DRAFT), ...done });
+    await userEvent.click(await box(/^아\. 매뉴얼/));
+    broken = true;
+    await userEvent.click(screen.getByRole("button", { name: "HWPX 내려받기" }));
+    expect(await screen.findByTestId("finalize-not-sent")).toHaveTextContent("내려받지 않았습니다");
+    expect(posts(calls)).toEqual([]);
+    expect(screen.getByRole("checkbox", { name: /^아\. 매뉴얼/ })).toBeChecked();
+    broken = false;
+    expect((await sent(calls)).utilization).toEqual(["manual"]);
+    expect(screen.queryByTestId("finalize-not-sent")).toBeNull();
+  });
+
+  it("내려받은 뒤에는 저장된 값에서 다시 시작한다 — 그 뒤 다른 창에서 푼 것을 되살리지 않는다", async () => {
+    let confirmed: string[] = [];
+    const { calls } = show(NONE, { [`/v1/runs/${id}/draft`]: () => withConfirmed(confirmed), ...done });
+    await userEvent.click(await box(/^아\. 매뉴얼/));
+    await sent(calls);
+    confirmed = ["manual"]; // 저장됐다 (화면이 새로 읽는다)
+    await screen.findByText(/v3 파일 생성/);
+    await waitFor(() => expect(screen.getByRole("button", { name: "HWPX 내려받기" })).toBeEnabled());
+    confirmed = [];
+    await userEvent.click(screen.getByRole("button", { name: "HWPX 내려받기" }));
+    await waitFor(() => expect(posts(calls)).toHaveLength(2));
+    const last = calls.filter((c) => c.url.endsWith("/finalize"))[1];
+    expect((JSON.parse(String(last?.init?.body)) as { utilization: unknown }).utilization).toBeNull();
+  });
+
+  it("체크 칸에 지금 보이는 항목을 패널에 넘긴다(저장 전 포함)", async () => {
+    const Seen = ({ utilization }: PanelSlotProps["finalize"]) => <p>보이는 체크: {(utilization ?? []).join(",") || "없음"}</p>;
+    show([{ id: "beta", panels: [{ slot: "finalize", id: "seen", element: Seen }] }], done);
+    await screen.findByText("보이는 체크: 없음");
+    await userEvent.click(await box(/^아\. 매뉴얼/));
+    expect(await screen.findByText("보이는 체크: manual")).toBeInTheDocument();
   });
 });

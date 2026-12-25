@@ -93,10 +93,11 @@ async def test_unanswered_kinds_are_not_shown_as_nothing(raw):
 
 
 async def test_a_kind_left_out_of_the_answer_is_not_nothing_found():
-    raw = json.dumps({"manual": [row()], "software": [], "regulation": "없음"}, ensure_ascii=False)
+    answer = {"manual": [row()], "software": None, "regulation": "없음"}
+    raw = json.dumps(answer, ensure_ascii=False)
     _, _, c = await content_of(KindsLLM(raw=raw))
     asked = {a.key: (a.ok, a.reason) for a in c.asked}
-    assert asked["manual"] == asked["software"] == (True, None)  # 빈 목록은 "추천 없음"
+    assert asked["manual"] == asked["software"] == (True, None)  # null 도 "추천 없음"
     assert asked["regulation"] == asked["prototype"] == (False, "invalid")
     assert asked["facility"] == (True, None)  # 다른 호출
     assert [m.id for m in c.more] == ["manual-1"]
@@ -162,16 +163,20 @@ async def test_plan_source_reads_user_department_and_field():
     assert c.field_guess.field == "management"  # 확정한 체크가 과제유형보다 먼저
 
 
-async def test_choices_are_split_and_only_patent_paper_go_into_the_plan():
+async def test_choices_are_split_and_every_kind_goes_into_the_plan():
     desk, doc, c = await content_of(KindsLLM({"manual": [row()]}))
     saved = desk.save_choices(OWNER, doc, base_version=1, chosen=["manual-1"]).doc
     now = rules.read_content(saved.content)
     assert (now.chosen, now.more_chosen) == ([], ["manual-1"])
     plan = Doc("d-plan", OWNER, "research_plan", "계획", "p-1", {"values": {}})
-    with pytest.raises(rules.OutcomesInputError, match="특허·논문만"):
-        desk.apply(OWNER, saved, plan, base_version=1, guard=lambda x: x)
+    desk.projects.docs["d-plan"] = plan
+    out = desk.apply(OWNER, saved, plan, base_version=1, guard=lambda x: x)
+    values = out.plan.doc.content["values"]
+    assert values["effect_technical"] == ["예상 성과(안): 매뉴얼·지침 「배수로 막힘 매뉴얼」"]
+    assert values["dissemination"][0].endswith("작성·배포 검토") and out.added == 2
+    saved = out.outcomes
     with pytest.raises(rules.OutcomesInputError):
-        desk.save_choices(OWNER, saved, base_version=2, chosen=["manual-9"])
+        desk.save_choices(OWNER, saved, base_version=saved.version, chosen=["manual-9"])
 
 
 async def test_old_documents_get_no_new_field_when_saved():

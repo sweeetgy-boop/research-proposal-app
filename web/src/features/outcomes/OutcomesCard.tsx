@@ -14,8 +14,9 @@ import { useToast } from "@/components/ui/toast";
 import { planKeys } from "@/features/plans/api";
 import { applyToPlan, saveChoices, useAfterOutcomes, type OutcomeBranch, type OutcomeCandidate, type OutcomesView } from "./api";
 import { FieldLine } from "./FieldLine";
-import { branchState, canApply, choiceChanged, chosenOf, isSearched, savedOnly, toggle } from "./model";
-import { SAVE_PLAN_FIRST } from "./suggest";
+import { branchState, choiceChanged, chosenOf, isSearched, toggle } from "./model";
+import { SAVE_CHOICES_FIRST, SAVE_PLAN_FIRST } from "./suggest";
+import { HeldNotice, UtilizationChecks } from "./UtilizationChecks";
 
 export interface PlanTarget {
   planDocId: string;
@@ -150,12 +151,15 @@ function BranchList({
 export function OutcomesCard({
   view,
   planTarget,
+  runId,
   hint,
   onApplied,
 }: {
   view: OutcomesView;
   /** 있으면 [기대효과·활용방안에 넣기] 를 보인다 */
   planTarget?: PlanTarget | null;
+  /** 있으면 그 제안서의 체크 제안과 [제안서 …에 넣기] 를 보인다 */
+  runId?: string | null;
   /** 넣을 연구계획서가 없을 때의 안내 */
   hint?: string;
   onApplied?: (added: number) => void;
@@ -166,10 +170,13 @@ export function OutcomesCard({
   const [local, setLocal] = React.useState<string[] | null>(null);
   const [busy, setBusy] = React.useState<"save" | "apply" | null>(null);
   const [error, setError] = React.useState<unknown>(null);
-  React.useEffect(() => setLocal(null), [view.doc_id]);
+  const [held, setHeld] = React.useState<string | null>(null);
+  React.useEffect(() => {
+    setLocal(null);
+    setHeld(null);
+  }, [view.doc_id]);
   const chosen = chosenOf(view, local);
   const changed = choiceChanged(view, local);
-  const notYet = savedOnly(view, chosen);
   const total = view.branches.reduce((n, b) => n + b.candidates.length, 0);
 
   const save = async (): Promise<OutcomesView | null> => {
@@ -190,17 +197,19 @@ export function OutcomesCard({
       setBusy(null);
     }
   };
-  const onApply = async () => {
+  const onApply = async (again = false) => {
     if (!planTarget || planTarget.dirty) return;
     setBusy("apply");
     setError(null);
     try {
       const current = changed ? await save() : view;
       if (!current) return;
-      const out = await applyToPlan(current.doc_id, planTarget.planDocId, planTarget.planVersion);
+      const out = await applyToPlan(current.doc_id, planTarget.planDocId, planTarget.planVersion, again);
+      setHeld(out.held_notice ?? null);
       after(out.outcomes);
       void qc.invalidateQueries({ queryKey: planKeys.doc(planTarget.planDocId) });
-      toast(out.added > 0 ? "고른 예상 성과(안)를 기대효과·활용방안 칸에 넣었습니다." : "이미 넣은 내용입니다.", "success");
+      if (out.added > 0) toast("고른 예상 성과(안)를 기대효과·활용방안 칸에 넣었습니다.", "success");
+      else if (!out.held_notice) toast("이미 넣은 내용입니다.", "success");
       onApplied?.(out.added);
     } catch (e) {
       setError(e);
@@ -213,7 +222,8 @@ export function OutcomesCard({
     <div className="space-y-3" data-testid="outcomes-card">
       <p className="text-sm text-muted-foreground">{view.notice}</p>
       <p className="text-xs text-muted-foreground">
-        {view.source.label}에서 받음{view.source.title ? ` (${view.source.title})` : ""} · {view.search.live_label} · 찾은 기존 건 {view.search.found.map((f) => `${f.label} ${f.count}건`).join(", ")}
+        {view.source.label}에서 받음{view.source.title ? ` (${view.source.title})` : ""}
+        {!view.shared && ` · ${view.search.live_label} · 찾은 기존 건 ${view.search.found.map((f) => `${f.label} ${f.count}건`).join(", ")}`}
       </p>
       {view.ai.notice && (
         <p role="status" className="rounded-lg border border-warning/40 bg-apricot px-3 py-2 text-sm text-apricot-foreground" data-testid="outcomes-ai-failed">
@@ -222,6 +232,11 @@ export function OutcomesCard({
       )}
       {view.others_notice && <p className="text-sm text-muted-foreground">{view.others_notice}</p>}
       {view.field && view.project_id && <FieldLine projectId={view.project_id} field={view.field} />}
+      {view.shared && total === 0 && (
+        <p className="text-sm text-muted-foreground" data-testid="shared-none">
+          고른 성과 없음
+        </p>
+      )}
       {view.branches.map((b) => (
         <BranchList key={`${view.doc_id}-${b.key}`} branch={b} chosen={chosen} editable={view.editable} onToggle={(id) => setLocal(toggle(chosen, id))} />
       ))}
@@ -234,7 +249,7 @@ export function OutcomesCard({
             {busy === "save" ? "저장하는 중…" : "고른 것 저장"}
           </Button>
           {planTarget && (
-            <Button type="button" disabled={!canApply(view, chosen) || busy !== null || !!planTarget.dirty} onClick={() => void onApply()}>
+            <Button type="button" disabled={chosen.length === 0 || busy !== null || !!planTarget.dirty} onClick={() => void onApply()}>
               <FilePlus2 aria-hidden="true" />
               {busy === "apply" ? "넣는 중…" : "기대효과·활용방안에 넣기"}
             </Button>
@@ -242,17 +257,23 @@ export function OutcomesCard({
           <span className="text-xs text-muted-foreground tabular-nums">고른 것 {chosen.length}건</span>
         </div>
       )}
-      {view.editable && notYet && (
-        <p role="status" className="text-sm text-muted-foreground" data-testid="outcomes-saved-only">
-          연구계획서에 넣기는 지금 특허·논문만 됩니다. 고른 {notYet}은 고른 것으로 저장만 됩니다.
-        </p>
-      )}
+      {view.editable && planTarget && held && <HeldNotice text={held} disabled={busy !== null || !!planTarget.dirty} onAgain={() => void onApply(true)} />}
       {view.editable && total > 0 && planTarget?.dirty && (
         <p role="status" className="rounded-lg border border-warning/40 bg-apricot px-3 py-2 text-sm text-apricot-foreground" data-testid="outcomes-save-plan-first">
           {SAVE_PLAN_FIRST}
         </p>
       )}
       {view.editable && total > 0 && !planTarget && hint && <p className="text-xs text-muted-foreground">{hint}</p>}
+      {view.editable && total > 0 && runId && (
+        <UtilizationChecks docId={view.doc_id} target={{ run_id: runId }} hold={changed ? SAVE_CHOICES_FIRST : null} body />
+      )}
+      {view.editable && total > 0 && planTarget && (
+        <UtilizationChecks
+          docId={view.doc_id}
+          target={{ plan_doc_id: planTarget.planDocId, base_version: planTarget.planVersion }}
+          hold={changed ? SAVE_CHOICES_FIRST : planTarget.dirty ? SAVE_PLAN_FIRST : null}
+        />
+      )}
     </div>
   );
 }

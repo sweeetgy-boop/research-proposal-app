@@ -485,3 +485,163 @@ async def test_empty_required_section_counts_as_failed_and_rewrite_clears_it(rep
     state = await mgr.status(USER, final.run_id)
     assert version.version == 2 and state.failed_sections == []
     assert not any(p["code"] == "generation_failed" for p in state.problems)
+
+
+# ── 실용화 계획은 제안값으로 채우지 않는다 (ADR 0123) ──────────
+async def test_finalize_never_fills_utilization_from_the_proposal(repo, req):
+    from rra.domain.rules.utilization import UNCHECKED_NOTICE
+    from tests.fakes import FakeRenderer
+
+    mgr, store = build_form(repo, FakeLLM([choice(["applied"]), choice(["software"])]))
+    mgr.renderer = FakeRenderer()
+    rid = (await run_to_end(mgr, req)).run_id
+    check = await mgr.render_check(USER, rid)
+    assert check.unchecked == UNCHECKED_NOTICE and check.notes.count(UNCHECKED_NOTICE) == 1
+    done = await mgr.finalize(USER, rid)  # 막지 않는다
+    assert done.state.status == "finalized"
+    assert done.confirmation.choices == {"task_type": ["applied"]}  # 과제유형은 종전 그대로
+    assert done.check.unchecked and store.load_confirmation(USER, rid) == done.confirmation
+
+
+async def test_already_confirmed_utilization_is_kept_and_can_be_cleared(repo, req):
+    from tests.fakes import FakeRenderer
+
+    mgr, store = build_form(repo, FakeLLM([choice(["applied"]), choice(["software"])]))
+    mgr.renderer = FakeRenderer()
+    rid = (await run_to_end(mgr, req)).run_id
+    old = {"task_type": ["applied"], "utilization": ["software", "commercialization"]}
+    await mgr.confirm(USER, rid, old)
+    done = await mgr.finalize(USER, rid)
+    assert done.confirmation.choices == old and done.check.unchecked == ""
+    again = await mgr.finalize(USER, rid)  # 다시 내려받아도 그대로
+    assert again.confirmation.choices == old
+    await mgr.reopen(USER, rid)
+    cleared = await mgr.confirm(USER, rid, {"utilization": []})
+    assert cleared.choices == {"task_type": ["applied"]}
+    with pytest.raises(ConfirmRejected):
+        await mgr.confirm(USER, rid, {"task_type": []})  # 다른 칸은 비울 수 없다
+
+
+async def test_add_confirmed_only_adds(repo, req):
+    mgr, store = build_form(repo, FakeLLM([choice(["applied"]), choice(["software"])]))
+    rid = (await run_to_end(mgr, req)).run_id
+    await mgr.confirm(USER, rid, {"utilization": ["commercialization", "software"]})
+    assert await mgr.add_confirmed(USER, rid, "utilization", ["software", "regulation"]) == [
+        "regulation"
+    ]
+    saved = store.load_confirmation(USER, rid)
+    assert saved.choices["utilization"] == ["regulation", "software", "commercialization"]
+    assert await mgr.add_confirmed(USER, rid, "utilization", ["software"]) == []
+    assert store.load_confirmation(USER, rid) == saved  # 더할 것이 없으면 저장하지 않는다
+
+
+async def test_stored_commercialization_proposal_is_hidden_everywhere(repo, req):
+    """이 규칙 이전의 초안에는 AI 가 고른 "차"가 들어 있다 — 점검·초안 화면·검토에서 모두 뺀다."""
+    from rra.application.usecases.review_draft import ReviewDraft
+    from rra.entrypoints.views import _choices
+
+    mgr, store = build_form(repo, FakeLLM([choice(["applied"]), choice(["software"])]))
+    rid = (await run_to_end(mgr, req)).run_id
+    version = store.load_version(USER, rid, 1)
+    old = [
+        s.model_copy(update={"choices": ["software", "commercialization"]})
+        if s.key == "utilization"
+        else s
+        for s in version.sections
+    ]
+    store.save_version(USER, rid, version.model_copy(update={"sections": old}))
+    for sec in old:
+        store.save_section(USER, rid, sec)
+    check = await mgr.submit_check(USER, rid)
+    (item,) = [i for i in check.items if i.key == "choices_confirmed"]
+    rows = {r["key"]: r for r in item.extra["choices"]}
+    assert rows["utilization"]["proposed"] == ["software"]
+    assert "commercialization" in {o["id"] for o in rows["utilization"]["options"]}
+    assert (rows["utilization"]["min"], rows["task_type"]["min"]) == (0, 1)
+    view = await mgr.get_draft(USER, rid)
+    sec = next(s for s in view.sections if s.key == "utilization")
+    assert sec.choices == ["software", "commercialization"]  # 저장된 초안은 고치지 않는다
+    assert [c["id"] for c in _choices(sec, view)["proposed"]] == ["software"]
+    reviewer = ReviewDraft(FakeLLM([]), FakePromptLibrary(), mgr.generate.rules)
+    assert reviewer._choices_view(None, view.sections)["utilization"]["proposed"] == ["software"]
+
+
+async def test_optional_choice_is_not_counted_as_unconfirmed(repo, req):
+    """비워 둔 실용화 계획은 점검의 미확정이 아니다 — 알림은 마무리 화면에서 한 번만."""
+    from tests.fakes import FakeRenderer
+
+    mgr, _ = build_form(repo, FakeLLM([choice(["applied"]), choice(["software"])]))
+    mgr.renderer = FakeRenderer()
+    rid = (await run_to_end(mgr, req)).run_id
+
+    async def item():
+        items = (await mgr.submit_check(USER, rid)).items
+        return next(i for i in items if i.key == "choices_confirmed")
+
+    before = await item()
+    assert (before.ok, before.count, before.extra["unconfirmed"]) == (False, 1, ["task_type"])
+    await mgr.finalize(USER, rid)
+    after = await item()
+    assert (after.ok, after.count, after.detail) == (True, 0, "확정됨")
+    assert after.extra["unconfirmed"] == [] and after.target is None
+
+
+async def test_nothing_to_confirm_is_an_empty_confirmation(repo, req):
+    """비워 둘 수 있는 선택형뿐인 양식 — 하나도 체크하지 않아도 마무리된다."""
+    from tests.fakes import FakeRenderer
+
+    keys = ["utilization"]
+    rules = LintRules(
+        template="v2",
+        required_sections=keys,
+        choices={"utilization": ChoiceSpec(options="utilization", max=10)},
+    )
+    gen = GenerateProposal(FakeLLM([choice(["software"])]), repo, FakePromptLibrary(), rules, keys)
+    store = InMemoryRunStore()
+    mgr = RunManager(gen, store, FakeSlot(), FakeRunLog(), FakeTaskRunner(), clock=lambda: "t")
+    mgr.renderer = FakeRenderer()
+    rid = (await run_to_end(mgr, req)).run_id
+    done = await mgr.finalize(USER, rid)
+    assert done.state.status == "finalized" and done.confirmation.choices == {}
+
+
+async def test_confirm_messages_have_no_internal_names(repo, req):
+    mgr, _ = build_form(repo, FakeLLM([choice(["applied"]), choice(["software"])]))
+    rid = (await run_to_end(mgr, req)).run_id
+    for bad in (
+        {"task_type": ["basic", "applied"]},
+        {"task_type": ["evil"]},
+        {"utilization": ["evil"]},
+        {"strategy_alignment": ["x"]},
+        {"title": ["x"]},
+    ):
+        with pytest.raises(ConfirmRejected) as err:
+            await mgr.confirm(USER, rid, bad)
+        text = str(err.value)
+        for name in ("task_type", "utilization", "strategy", "title", "evil"):
+            assert name not in text, text
+    with pytest.raises(ConfirmRejected, match="'과제유형': 1~1개"):
+        await mgr.confirm(USER, rid, {"task_type": []})
+
+
+async def test_review_prompt_hides_a_stored_commercialization_proposal(repo, req):
+    from rra.application.usecases.review_draft import ReviewContext, ReviewDraft
+
+    mgr, store = build_form(repo, FakeLLM([choice(["applied"]), choice(["software"])]))
+    rid = (await run_to_end(mgr, req)).run_id
+    sections = [
+        s.model_copy(update={"choices": ["software", "commercialization"]})
+        if s.key == "utilization"
+        else s
+        for s in store.load_version(USER, rid, 1).sections
+    ]
+    reviewer = ReviewDraft(FakeLLM([]), FakePromptLibrary(), mgr.generate.rules)
+    ctx = ReviewContext(
+        run_id=rid,
+        round_no=1,
+        version=store.load_version(USER, rid, 1),
+        snapshot=store.load_snapshot(USER, rid),
+        request=req,
+    )
+    (sent,) = reviewer.build_inputs(ctx, sections, set(), set())
+    assert "software" in sent.prompt and "commercialization" not in sent.prompt

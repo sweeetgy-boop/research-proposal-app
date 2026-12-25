@@ -45,7 +45,7 @@ class ConfirmIn(BaseModel):
         out: dict[str, list[str]] = {}
         if self.task_type:
             out["task_type"] = [self.task_type]
-        if self.utilization:
+        if self.utilization is not None:  # 빈 목록 = 체크를 모두 비움, 없음 = 그대로 (ADR 0123)
             out["utilization"] = list(self.utilization)
         if self.strategy:
             out["strategy_alignment"] = list(self.strategy)
@@ -73,7 +73,8 @@ class ProposerIn(BaseModel):
 
 
 class FinalizeIn(ConfirmIn):
-    """POST /v1/runs/{id}/finalize — 선택형(넘긴 것만 덮어씀, 나머지 제안값) + 제안자 정보."""
+    """POST /v1/runs/{id}/finalize — 선택형(넘긴 것만 덮어씀) + 제안자 정보.
+    넘기지 않은 과제유형·전략은 제안값, 실용화 계획은 제안값으로 채우지 않는다 (ADR 0123)."""
 
     proposed_on: str = Field(default="", max_length=20)
     department: str = Field(default="", max_length=_SHORT)

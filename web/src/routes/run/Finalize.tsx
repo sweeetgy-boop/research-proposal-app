@@ -31,6 +31,27 @@ const appendixInfo = (check: unknown): { attached: string[]; failed: string[] } 
   return { attached: c.appendices ?? [], failed: c.appendix_failed ?? [] };
 };
 
+/** 실용화 계획 체크 칸에서 바꾼 것 — {항목: 체크함(true)·풀었음(false)} */
+type CheckEdits = Record<string, boolean>;
+const withEdits = (saved: string[], edits: CheckEdits): string[] => [
+  ...saved.filter((k) => edits[k] !== false),
+  ...Object.keys(edits).filter((k) => edits[k] && !saved.includes(k)),
+];
+/** 저장된 값으로 되돌려 놓았으면 바꾼 것이 아니다 — 체크했다가 푼 항목이 다른 창에서 한 체크를 빼지 않게 */
+const withEdit = (edits: CheckEdits, key: string, on: boolean, saved: string[]): CheckEdits => {
+  const next = { ...edits, [key]: on };
+  if (on === saved.includes(key)) delete next[key];
+  return next;
+};
+const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((k) => b.includes(k));
+/** 화면에 보이던 것과 실제로 들어간 것이 다르면 한 줄 — 다른 창에서 바뀐 항목 */
+const elsewhereNote = (shown: string[], sent: string[], names: (ids: string[]) => string): string | null => {
+  const more = names(sent.filter((k) => !shown.includes(k)));
+  const less = names(shown.filter((k) => !sent.includes(k)));
+  if (!more && !less) return null;
+  return `다른 창에서 바뀐 실용화 계획 체크를 함께 반영했습니다 — ${[more && `더해진 항목: ${more}`, less && `빠진 항목: ${less}`].filter(Boolean).join(" / ")}`;
+};
+
 export default function Finalize() {
   const { run, refetch } = useRunContext();
   const id = run.run_id;
@@ -43,7 +64,15 @@ export default function Finalize() {
 
   const choiceSections = (draft.data?.sections ?? []).filter((s) => s.choices);
   const [taskType, setTaskType] = React.useState<string>("");
-  const [utilization, setUtilization] = React.useState<string[]>([]);
+  // 실용화 계획 — 확정한 것만 체크로 보인다. AI 제안은 "AI 제안" 글로만 (ADR 0123). 이 화면에서 바꾼 것(더함·뺌)만
+  // 따로 들고, 저장된 값 위에 얹어 보이고 보낸다 — 다른 창·아래 패널에서 체크한 것을 지우지 않는다
+  const [utilEdits, setUtilEdits] = React.useState<CheckEdits>({});
+  const utilRow = draft.data?.sections.find((s) => s.key === "utilization")?.choices;
+  const utilSaved = React.useMemo(() => (utilRow?.confirmed ?? []).map((c) => c.id), [utilRow]);
+  const utilization = withEdits(utilSaved, utilEdits);
+  const [preparing, setPreparing] = React.useState(false);
+  const [notSent, setNotSent] = React.useState(false);
+  const [merged, setMerged] = React.useState<string | null>(null);
   const [strategy, setStrategy] = React.useState<string[]>([]);
   const [version, setVersion] = React.useState<number | "">("");
   // 제안자 정보 — 이 화면의 메모리에만, 마무리 요청 본문으로만 보낸다 (저장 금지)
@@ -53,17 +82,21 @@ export default function Finalize() {
   const unconfirmedFigures = (draft.data?.figures ?? []).filter((f) => f.included && !f.confirmed);
   const [askFigures, setAskFigures] = React.useState(false);
 
-  // 제안값(또는 확정값)을 초기 선택으로
+  // 제안값(또는 확정값)을 초기 선택으로 — 실용화 계획은 빼고
   React.useEffect(() => {
     if (!draft.data) return;
     for (const s of draft.data.sections) {
       if (!s.choices) continue;
       const ids = (s.choices.confirmed ?? s.choices.proposed).map((c) => c.id);
       if (s.key === "task_type") setTaskType((v) => v || ids[0] || "");
-      if (s.key === "utilization") setUtilization((v) => (v.length ? v : ids));
       if (s.key === "strategy_alignment") setStrategy((v) => (v.length ? v : ids));
     }
   }, [draft.data]);
+
+  // 체크 없음은 체크 칸 아래에서 한 번만 알린다 — 옆 점검 목록에서는 같은 줄을 뺀다
+  const noneChecked = !!utilRow && utilRow.options.length > 0 && utilization.length === 0;
+  const notes = (check.data?.notes ?? []).filter((n) => n !== check.data?.unchecked);
+  const noticeCount = (check.data?.count ?? 0) - ((check.data?.notes.length ?? 0) - notes.length);
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -74,11 +107,31 @@ export default function Finalize() {
     void runFinalize();
   };
 
+  /** 저장된 체크를 새로 읽어 이 화면에서 바꾼 것만 얹는다. 읽지 못하면 null — 그때는 보내지 않는다 */
+  const latestUtilization = async (): Promise<{ send: string[] | null; note: string | null } | null> => {
+    const read = await draft.refetch();
+    if (read.isError || !read.data) return null;
+    const row = read.data.sections.find((s) => s.key === "utilization")?.choices;
+    const fresh = (row?.confirmed ?? []).map((c) => c.id);
+    const next = withEdits(fresh, utilEdits);
+    const names = (ids: string[]) => ids.map((i) => row?.options.find((o) => o.id === i)?.label ?? "").filter(Boolean).join(", ");
+    return { send: sameSet(next, fresh) ? null : next, note: elsewhereNote(utilization, next, names) };
+  };
+
   const runFinalize = async () => {
     setAskFigures(false);
+    setNotSent(false);
+    setMerged(null);
+    setPreparing(true);
+    const latest = await latestUtilization().finally(() => setPreparing(false));
+    if (!latest) {
+      setNotSent(true);
+      return;
+    }
+    setMerged(latest.note);
     const body: FinalizeIn = {
       task_type: taskType || null,
-      utilization: utilization.length ? utilization : null,
+      utilization: latest.send, // 바꾼 것이 없으면 저장된 확정값 그대로, 모두 풀었으면 빈칸으로
       strategy: strategy.length ? strategy : null,
       department: proposer.department,
       proposed_on: proposer.proposed_on,
@@ -100,6 +153,8 @@ export default function Finalize() {
       toast(`${out.filename} 을 내려받았습니다.`, "success");
       refetch();
       check.refetch();
+      const saved = await draft.refetch(); // 저장된 값에 이 화면의 것이 들어갔다 — 바꾼 것을 비운다
+      if (!saved.isError) setUtilEdits({});
     } catch {
       /* banner */
     }
@@ -183,10 +238,14 @@ export default function Finalize() {
               );
             }
             const value = s.key === "utilization" ? utilization : strategy;
-            const setValue = s.key === "utilization" ? setUtilization : setStrategy;
+            const byHand = s.key === "utilization";
+            const pick = (key: string, on: boolean) =>
+              byHand ? setUtilEdits((e) => withEdit(e, key, on, utilSaved)) : setStrategy(on ? [...strategy, key] : strategy.filter((x) => x !== key));
+            const proposed = c.proposed.map((x) => x.label).join(", ") || "없음";
             return (
               <div key={s.key} className="space-y-1">
-                <p className="text-sm font-medium">{sectionTitle(s.key)} <span className="text-xs text-muted-foreground">(제안값: {c.proposed.map((x) => x.label).join(", ") || "없음"})</span></p>
+                <p className="text-sm font-medium">{sectionTitle(s.key)} <span className="text-xs text-muted-foreground">({byHand ? "AI 제안" : "제안값"}: {proposed})</span></p>
+                {byHand && <p className="text-xs text-muted-foreground">AI 제안은 체크돼 있지 않습니다. 직접 체크한 항목만 문서에 들어갑니다.</p>}
                 {c.options.length === 0 ? (
                   <p className="text-sm text-muted-foreground">선택지 목록이 비어 있어 빈칸으로 나갑니다.</p>
                 ) : (
@@ -195,13 +254,18 @@ export default function Finalize() {
                       <Label key={o.id} className="flex items-start gap-1.5 font-normal leading-snug">
                         <Checkbox
                           checked={value.includes(o.id)}
-                          onChange={(e) => setValue(e.target.checked ? [...value, o.id] : value.filter((x) => x !== o.id))}
+                          onChange={(e) => pick(o.id, e.target.checked)}
                           className="mt-0.5"
                         />
                         {o.label}
                       </Label>
                     ))}
                   </div>
+                )}
+                {byHand && noneChecked && (
+                  <p role="status" className="break-words rounded-lg border border-warning/40 bg-apricot px-3 py-2 text-sm text-apricot-foreground" data-testid="utilization-none">
+                    실용화 계획에 체크한 항목이 없습니다. 이대로 내려받으면 가~차가 빈칸으로 나갑니다.
+                  </p>
                 )}
               </div>
             );
@@ -248,8 +312,22 @@ export default function Finalize() {
         </fieldset>
 
         {/* 기능이 건 패널 자리(ADR 0116) — 건 기능이 없거나 꺼져 있으면 아무것도 그리지 않는다 */}
-        <FeaturePanels slot="finalize" props={{ runId: id, version: version === "" ? run.draft_version || null : version, status: run.status }} inForm />
+        <FeaturePanels slot="finalize" props={{ runId: id, version: version === "" ? run.draft_version || null : version, status: run.status, utilization }} inForm />
         <ProblemBanner error={finalize.error} />
+        {notSent && (
+          <Alert variant="warning" role="alert" data-testid="finalize-not-sent">
+            <FileCheck2 aria-hidden="true" />
+            <div>
+              <AlertTitle>내려받지 않았습니다</AlertTitle>
+              <AlertDescription>저장된 체크를 새로 읽지 못해 보내지 않았습니다. 고른 것은 그대로 있습니다. 잠시 뒤 다시 눌러 주십시오.</AlertDescription>
+            </div>
+          </Alert>
+        )}
+        {merged && !finalize.isPending && !finalize.error && (
+          <p role="status" className="break-words text-sm text-muted-foreground" data-testid="utilization-merged">
+            {merged}
+          </p>
+        )}
         {lastCheck && lastCheck.failed.length > 0 && (
           <Alert variant="warning" role="status">
             <FileCheck2 aria-hidden="true" />
@@ -268,9 +346,9 @@ export default function Finalize() {
               {lastCheck.attached.length > 0 && ` · 별첨 ${lastCheck.attached.length}건 포함`}
             </span>
           )}
-          <Button type="submit" disabled={!gate.ok || finalize.isPending}>
+          <Button type="submit" disabled={!gate.ok || preparing || finalize.isPending}>
             <Download aria-hidden="true" />
-            {finalize.isPending ? "양식 만드는 중…" : "HWPX 내려받기"}
+            {preparing || finalize.isPending ? "양식 만드는 중…" : "HWPX 내려받기"}
           </Button>
         </div>
       </form>
@@ -310,11 +388,11 @@ export default function Finalize() {
           ) : check.error ? (
             <ProblemBanner error={check.error} onRetry={() => check.refetch()} />
           ) : check.data ? (
-            check.data.count === 0 ? (
+            noticeCount === 0 ? (
               <p className="text-sm text-muted-foreground">알림이 없습니다.</p>
             ) : (
               <div className="space-y-2 text-sm">
-                <p>알림 {check.data.count}건 — 렌더를 막지 않습니다.</p>
+                <p>알림 {noticeCount}건 — 렌더를 막지 않습니다.</p>
                 {check.data.unsupported_numbers > 0 && (
                   <p className="font-medium text-warning">근거 없는 수치 알림 {check.data.unsupported_numbers}건 — 입력·근거에 없는 수치는 양식에서 직접 확인하거나 지우십시오.</p>
                 )}
@@ -332,7 +410,7 @@ export default function Finalize() {
                       <Badge variant="warning">칸 길이 초과</Badge> {o.label} {o.chars}자 &gt; {o.limit}자 ({o.kind === "line" ? "한 줄 칸" : "본문 상한"})
                     </li>
                   ))}
-                  {check.data.notes.map((n, i) => (
+                  {notes.map((n, i) => (
                     <li key={`n${i}`} className="text-muted-foreground"><UntrustedText text={n} /></li>
                   ))}
                 </ul>

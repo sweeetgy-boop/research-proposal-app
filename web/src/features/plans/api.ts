@@ -110,6 +110,8 @@ export interface FormSectionOut {
   group: string;
   columns?: { key: string; title: string }[];
   rows?: { key: string; title: string }[];
+  options?: { key: string; title: string }[];
+  multiple?: boolean;
 }
 export interface FormOut { id: string; name: string; sections: FormSectionOut[] }
 

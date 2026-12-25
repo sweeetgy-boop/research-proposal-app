@@ -107,6 +107,7 @@ from rra.domain.models.run import (
     plan_steps,
     section_step,
 )
+from rra.domain.models.selection import choice_name
 from rra.domain.rules import draft_failures, emphasis, review_flow
 from rra.domain.rules import figure_job as figure_job_rules
 from rra.domain.rules import figures as figure_rules
@@ -145,6 +146,7 @@ from rra.domain.rules.status_marks import carry_figure_marks, is_evidence_mark, 
 from rra.domain.rules.usage import refresh as refresh_usage
 from rra.domain.rules.usage import step_durations as usage_step_durations
 from rra.domain.rules.usage import total_seconds as usage_total_seconds
+from rra.domain.rules.utilization import OPTIONAL_CHOICES
 from rra.domain.rules.version_history import FIGURE_ACTION_LABELS
 from rra.domain.rules.versions import (
     changed_sections,
@@ -2566,6 +2568,7 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
         version: int | None = None,
     ) -> FinalizeResult:
         """선택형 확정(제안값이 기본) + 제안자 정보 + render_check → finalized → HWPX.
+        실용화 계획은 제안값으로 채우지 않는다 — 고른 것만 (ADR 0123).
 
         조건: 최종 검토 완료(또는 검토 LLM 이 없어 건너뜀), 검토 중 아님, 임시 편집 없음.
         stale(최종 검토 이후 수정)이면 점검 맨 위에 경고만. version 을 주면 그 버전으로 마무리한다.
@@ -2740,19 +2743,25 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
         view: DraftView,
         choices: Mapping[str, list[str]] | None,
     ) -> Confirmation:
-        """주어진 선택값을 확정하고, 비어 있는 선택형 항목은 LLM 제안값으로 채운다."""
+        """주어진 선택값을 확정하고, 비어 있는 선택형 항목은 LLM 제안값으로 채운다.
+
+        실용화 계획(`OPTIONAL_CHOICES`)은 채우지 않는다 — 사용자가 체크한 것만 나간다. 비어 있으면
+        점검 알림만 남고 마무리는 된다 (ADR 0123)."""
         merged = dict(view.confirmation.choices if view.confirmation else {})
         for key, values in (choices or {}).items():
             merged[key] = list(values)
         for sec in view.sections:
             spec = self.generate.rules.choices.get(sec.key)
-            if spec is None or merged.get(sec.key):
+            if spec is None or merged.get(sec.key) or sec.key in OPTIONAL_CHOICES:
                 continue
             proposed = [c for c in sec.choices if c in view.choice_options.get(sec.key, {})]
             if proposed and max(spec.min, 1) <= len(proposed) <= spec.max:
                 merged[sec.key] = proposed[: spec.max]
         if not merged:
-            raise ConfirmRejected("확정할 선택값이 없습니다 (과제유형·활용계획을 고르십시오).")
+            choices_of = self.generate.rules.choices
+            if any(s.key in choices_of and s.key not in OPTIONAL_CHOICES for s in view.sections):
+                raise ConfirmRejected("확정할 선택값이 없습니다 (과제유형을 고르십시오).")
+            return Confirmation()
         return await self.confirm(user, run_id, merged)
 
     async def reopen(self, user: str, run_id: str) -> RunState:
@@ -2909,7 +2918,8 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
 
     # ── 선택값 확정 ───────────────────────────────────────
     async def confirm(self, user: str, run_id: str, choices: dict[str, list[str]]) -> Confirmation:
-        """과제유형·활용계획·전략 선택을 사용자가 확정한다. 기존 확정값에 키 단위로 덮어쓴다."""
+        """과제유형·활용계획·전략 선택을 사용자가 확정한다. 기존 확정값에 키 단위로 덮어쓴다.
+        활용계획만 빈 목록을 받는다 — 확정값에서 그 키를 뺀다 (파일 꼴은 종전 그대로)."""
         state = await self.status(user, run_id)
         if self.is_legacy(state):
             raise ConfirmRejected(LEGACY_HINT.format(run_id=run_id))
@@ -2923,14 +2933,18 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
         for key, values in choices.items():
             spec = self.generate.rules.choices.get(key)
             if spec is None:
-                raise ConfirmRejected(f"선택형 항목이 아닙니다: {key}")
+                raise ConfirmRejected("이 양식의 선택형 항목이 아닙니다.")
+            title = self.generate.rules.titles.get(key) or choice_name(key)
             picked = list(dict.fromkeys(values))
+            if not picked and key in OPTIONAL_CHOICES:
+                merged.pop(key, None)
+                continue
             unknown = [v for v in picked if v not in options.get(key, {})]
             if unknown:
-                raise ConfirmRejected(f"{key}: 선택지에 없는 값 {unknown}")
+                raise ConfirmRejected(f"'{title}': 선택지에 없는 값이 있습니다.")
             if not max(spec.min, 1) <= len(picked) <= spec.max:
                 raise ConfirmRejected(
-                    f"{key}: {max(spec.min, 1)}~{spec.max}개를 골라야 합니다 ({len(picked)}개)."
+                    f"'{title}': {max(spec.min, 1)}~{spec.max}개를 골라야 합니다 ({len(picked)}개)."
                 )
             merged[key] = picked
         confirmation = Confirmation(choices=merged, updated_at=self._clock())
@@ -2938,6 +2952,23 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
         self._log_mark(user, run_id, state, "choice_confirm", target=",".join(sorted(choices)))
         self._record(state)
         return confirmation
+
+    async def add_confirmed(
+        self, user: str, run_id: str, key: str, values: Sequence[str]
+    ) -> list[str]:
+        """확정값에 **더하기만** 한다 (있던 값은 그대로) → 새로 더한 값 (ADR 0123).
+
+        지금 확정값을 저장 직전에 다시 읽는다 — 부르는 쪽이 본 뒤에 다른 창에서 체크한 것을 지우지
+        않는다. 더할 것이 없으면 저장하지 않는다."""
+        await self.status(user, run_id)
+        current = self.store.load_confirmation(user, run_id) or Confirmation()
+        have = list(current.choices.get(key) or [])
+        added = [v for v in dict.fromkeys(values) if v not in have]
+        if added:
+            order = list(self.generate.choice_options().get(key, {}))
+            both = sorted([*have, *added], key=lambda v: order.index(v) if v in order else 99)
+            await self.confirm(user, run_id, {key: both})
+        return added
 
     # ── 항목 17 ①·② 입력 변경 → 관련 섹션만 / 전체 다시 쓰기 ─────────────
     async def run_inputs(self, user: str, run_id: str) -> dict[str, Any]:

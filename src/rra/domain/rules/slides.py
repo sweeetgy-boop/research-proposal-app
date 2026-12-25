@@ -60,6 +60,7 @@ from rra.domain.rules import forms as form_rules
 from rra.domain.rules.doc_refs import has_internal_id, replace_internal_ids
 from rra.domain.rules.invented_claims import invented, korean_numbers, unmatched_numbers
 from rra.domain.rules.llm_output import clean_sentence
+from rra.domain.rules.planned_lines import without_planned
 from rra.domain.rules.project_docs import GuardRejected
 
 # ── 0. 글 정리 ─────────────────────────────────────────────
@@ -257,7 +258,7 @@ def item_lines(section: FormSection, value: Any) -> list[str]:
         text = sanitize(value)
         return [text] if text else []
     if section.kind == "paragraphs":
-        return [t for t in (sanitize(v) for v in value or []) if t]
+        return [t for t in (sanitize(v) for v in without_planned(value or [])) if t]
     if section.kind == "choice":
         labels = {o.key: o.label for o in section.options}
         return [labels[k] for k in value or [] if k in labels]

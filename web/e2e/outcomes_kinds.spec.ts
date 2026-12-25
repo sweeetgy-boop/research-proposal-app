@@ -1,7 +1,7 @@
 /** 예상 성과(안)의 종류·과제 분야 (ADR 0122) — 가짜 모드.
  *  - 과제 폴더에서 받기 → 추천이 있는 종류만 펼쳐지고 없는 종류는 한 줄, 키보드로 펴고 접기
  *  - 짐작한 분야는 제안으로만(순서는 기본) → [경영] 확인 → 순서가 바뀌고 새로 고쳐도 남음 → 지우면 기본 순서
- *  - 다른 종류를 고르면 저장만 된다는 안내, 저장한 것은 문서 화면에도 남음
+ *  - 다른 종류를 골라 저장한 것은 새로 고쳐도 남음
  *  - 390·360px 에서 넘치지 않고 접근성 위반이 없다
  *  RRA_OUTCOMES_SHOTS=<폴더> 이면 화면을 캡처한다(docs/history/screens). */
 import { expect, test, type Locator, type Page } from "@playwright/test";
@@ -85,9 +85,8 @@ test("종류마다 접고 펴기, 분야를 확인하면 순서가 바뀐다", a
   await field.getByRole("button", { name: "확인 지우기" }).click();
   await expect.poll(async () => order(card)).toEqual(base);
 
-  // 다른 종류를 고르면 저장만 된다고 알린다
+  // 다른 종류도 골라 저장한다(넣기·체크는 outcomes_utilization.spec)
   await manual.getByRole("checkbox").check();
-  await expect(card.getByTestId("outcomes-saved-only")).toContainText("매뉴얼·지침 1건");
   await card.getByRole("button", { name: "고른 것 저장" }).click();
   await expect(card.getByRole("button", { name: "고른 것 저장" })).toBeDisabled();
   await page.reload();

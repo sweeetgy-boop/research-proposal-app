@@ -137,6 +137,7 @@ from rra.domain.rules.schedule import (
 from rra.domain.rules.section_search import clip_chunks, section_queries
 from rra.domain.rules.similar_choice import missing_similar_ids, rows_for_writing
 from rra.domain.rules.trust import enforce_section_evidence, escape_untrusted, wrap_untrusted
+from rra.domain.rules.utilization import proposable
 from rra.domain.rules.writer import (
     LOCAL_CHECK_SYSTEM,
     text_hash,
@@ -1178,7 +1179,8 @@ class GenerateProposal:
         self, key: str, raw: str, spec: ChoiceSpec | None, options: dict[str, dict[str, str]]
     ) -> ParseResult:
         if spec is not None:
-            parsed = parse_choice_section(raw, options.get(key, {}), min_n=spec.min, max_n=spec.max)
+            allowed = proposable(key, options.get(key, {}))  # "차" 는 AI 가 제안하지 않는다
+            parsed = parse_choice_section(raw, allowed, min_n=spec.min, max_n=spec.max)
         else:
             parsed = parse_sentences(raw)
         if not self._emphasized(key) and any(s.bold for s in parsed.sentences):
@@ -1256,7 +1258,9 @@ class GenerateProposal:
                 parts.append(metric_instruction())
         # 선택지·판정표는 앱이 만든 값이다 (비신뢰 구획 밖). 문서 제목은 넣지 않는다.
         if options is not None:
-            listed = "\n".join(f"- {oid}: {label}" for oid, label in options.items())
+            listed = "\n".join(
+                f"- {oid}: {label}" for oid, label in proposable(key, options).items()
+            )
             parts.append(f"[선택지 — 이 id 중에서만 고른다]\n{listed}")
             # 정답 모양 예시 1개. 값은 가상(선택지에 없는 id, 형식만 보이는 근거 id)이라 그대로 쓰면
             # 선택지 대조·근거 대조에서 걸려 폐기된다.

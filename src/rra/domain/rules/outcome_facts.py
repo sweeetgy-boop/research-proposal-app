@@ -156,8 +156,9 @@ def _names_it(name: str, text: str) -> bool:
 
 
 def department_of(value: object, *, users: str, texts: Iterable[str]) -> str:
-    """쓸 부서 — 입력에 글자 그대로 있는 것만. `users` = 활용 부서 칸(활용 주체 부서·활용부서),
-    `texts` = 과제 글(여기서는 부서 꼴의 이름만). 하나도 없으면 빈칸."""
+    """쓸 부서 — 입력에 글자 그대로 있는 것만. `users` = 사용자가 직접 적은 활용 부서 칸
+    (활용 주체 부서·활용부서 — 적은 이름 그대로), `texts` = 과제 글(부서 꼴의 이름만, "용접부" 같은
+    부위는 뺀다). 하나도 없으면 빈칸."""
     raw = ", ".join(str(v) for v in value) if isinstance(value, list) else value
     if not isinstance(raw, str):
         return ""
@@ -169,10 +170,10 @@ def department_of(value: object, *, users: str, texts: Iterable[str]) -> str:
     def known(name: str) -> bool:
         if "".join(name.split()) in _ROLE_WORDS or name in _NOT_DEPARTMENT:
             return False
+        if _names_it(name, users):  # 사용자가 적은 이름 — "궤도부"도 그대로(부위 검사는 본문만)
+            return True
         if is_part(name):
             return False
-        if _names_it(name, users):
-            return True
         if _DEPARTMENT.search(name) is None:
             return False
         return _names_it(name, body)

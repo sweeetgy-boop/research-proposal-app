@@ -89,7 +89,6 @@ async def test_every_kind_in_default_order_with_facts(client):
     assert row["quote"] == IDEA["title_hint"] and row["basis"][0]["title"] == "가제"
     assert row["department"] == "시설처" and row["target"]
     assert row["similar"] == [] and row["no_similar"] is False and row["difference"] == ""
-    assert manual["applies"] is False and branch(view, "patent")["applies"] is True
     empty = branch(view, "prototype")
     assert empty["candidates"] == [] and empty["failed"] is False and empty["notice"]
     assert branch(view, "other")["label"] == "기타" and branch(view, "other")["rule"] == ""
@@ -179,7 +178,7 @@ async def test_shared_put_keeps_the_new_rows(client):
     assert got["chosen"] == ["manual-1"] and keys(got) == keys(view)
 
 
-async def test_only_other_kinds_cannot_be_applied_yet(client):
+async def test_other_kinds_go_into_the_plan_too(client):
     h = await staff(client)
     rid = await new_run(client, h)
     view = await suggest(client, h, run_id=rid)
@@ -188,7 +187,8 @@ async def test_only_other_kinds_cannot_be_applied_yet(client):
     plan = r.json()["doc"]
     body = {"plan_doc_id": plan["doc_id"], "base_version": plan["version"]}
     r = await client.post(f"/v1/outcomes/{view['doc_id']}/apply", headers=h, json=body)
-    assert r.status_code == 422 and "특허·논문만" in r.json()["detail"]
+    assert r.status_code == 200, r.text
+    assert r.json()["added"] == 2 and "applies" not in r.json()["outcomes"]["branches"][0]
 
 
 async def test_documents_from_before_open_with_patent_and_paper(app, client):
@@ -272,6 +272,8 @@ async def test_shared_reader_sees_default_order_and_no_field(app):
         ha, hb = await staff(a, "E2E-0001"), await staff(b, "E2E-0002")
         rid = await new_run(a, ha)
         view = await suggest(a, ha, run_id=rid)
+        r = await choose(a, ha, view, ["manual-1", "patent-1"])
+        assert r.status_code == 200, r.text
         pid = await project_of(a, ha, rid)
         await a.put(field_url(pid), headers=ha, json={"field": "management"})
         ctx = app.state.api_context
@@ -279,7 +281,8 @@ async def test_shared_reader_sees_default_order_and_no_field(app):
         ctx.add_doc_access("test_access", lambda doc, who: True)
         got = (await b.get(f"/v1/outcomes/{view['doc_id']}", headers=hb)).json()["outcomes"]
         assert got["shared"] is True and got["field"] is None and got["others_notice"] is None
-        assert keys(got) == keys(view)
+        # 고른 것이 있는 종류만, 분야와 무관한 기본 순서로 (ADR 0123)
+        assert keys(got) == [k for k in keys(view) if k in ("patent", "manual")]
         assert (await b.get(field_url(pid), headers=hb)).status_code == 404
 
 

@@ -45,6 +45,7 @@ from rra.domain.models.promo import PROMO_STAGES, STAGE_LABELS, PromoStage
 from rra.domain.rules import forms as form_rules
 from rra.domain.rules import invented_claims
 from rra.domain.rules import report_phase as report_rules
+from rra.domain.rules.planned_lines import without_planned
 
 # ── 1. 기본 단계 ─────────────────────────────────────────
 _DEFAULT_BY_PROJECT: dict[str, PromoStage] = {
@@ -505,7 +506,7 @@ def _lines(section: FormSection, value: Any, column: str | None) -> list[str]:
     if section.kind == "text":
         return [v] if isinstance(v, str) and v.strip() else []
     if section.kind == "paragraphs":
-        return [x for x in v or [] if isinstance(x, str) and x.strip()]
+        return [x for x in without_planned(v or []) if isinstance(x, str) and x.strip()]
     if section.kind == "table" and column:
         return [
             str(row.get(column, "")).strip()
