@@ -119,7 +119,9 @@ REST 스키마는 `docs/openapi.json` (`rra api schema` 로 생성), 세션 쿠�
   `runs/.heavy.lock` 을 잡고 돌린다. mlx 서버는 한 번에 하나만 띄운다.
 - **테스트는 병렬**: `pytest -q -n auto`(pytest-xdist). 병렬에서 깨지는 테스트는 임시 디렉터리·포트·전역 상태를 분리해 고친다.
   CI 는 backend-unit / backend-api-1 / backend-api-2, web-check / web-e2e 로 나눠 돌고, 보호 규칙의 필수 검사 이름 `backend`·`detect`·`web` 은
-  나눈 job 이 모두 통과해야 성공하는 모음 job 이다.
+  나눈 job 이 모두 통과해야 성공하는 모음 job 이다. **main 보호 규칙은 켜져 있다**(2026-12-25): PR 로만 병합, 필수 검사 셋 통과,
+  main 최신 포함, 강제 푸시·브랜치 삭제 금지, 관리자에게도 적용, 승인 0명. 이 세 job 의 이름을 바꾸거나 `name:` 을 붙이면 모든 PR 이 막힌다.
+  `backend-api-count` 만 빨갛고 로그가 결과 파일 내려받기 오류면 실패한 job 만 다시 돌리고, 그래도 안 되면 모두 다시 돌린다.
 - **CI 의 API 시험 나누기**(ADR 0121): `tests/entrypoints` 는 파일 단위로, 저장소에 둔 시간 표 `tests/ci_durations.json`
   (파일 → CI 에서 잰 초)에 따라 둘로 나눈다(`tools/ci_split.py`). 시험 파일을 더하거나 지울 때 표를 고칠 필요는 없다 — 새 파일은
   평균으로 배분하고 지운 파일은 무시한다. job `backend-api-count` 가 매번 두 조각이 돌린 수의 합 = 나누지 않고 모은 수인지 본다.

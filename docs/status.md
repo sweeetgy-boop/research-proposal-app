@@ -221,15 +221,14 @@ CI backend pass(1분), detect pass, web skipping. 깨끗한 클론(.env·data �
   4/2/2/3(논문 인용 0) → min_per_source 6 run eb7290ee 3/2/3/3(논문 인용 6, 채택). 차이는 7B run 간 편차 안이고 차별성 2 의 이유는
   세 번 모두 "무관한 사내 과제 인용·해외 연구와의 차별성 서술 부족"(e5 가 사내 한국어 청크를 0.85 이상으로 올림 → reranker #12).
 
-**main 보호 규칙** — 켤 수 있는 상태. 권장 설정: "Require a pull request before merging"(승인 0 — 협업자가 본인뿐이면 본인 PR 을
-승인할 수 없다; 동료가 들어오면 1), "Require status checks to pass" 에 검사 이름 **`backend`**·**`detect`** (CI job 이름.
-`web` 은 `web/` 이 없으면 skipping 이라 `web/` 이 생긴 뒤 추가), "Require branches to be up to date" 켬, "Do not allow bypassing"
-은 자동 병합 흐름이 관리자 권한으로 돌지 않으므로 켜도 된다. 보호 규칙이 자동 병합을 거부하면 어떤 규칙인지 보고하고 멈춘다.
+**main 보호 규칙** — 2026-12-25 켬(소유자 결정). PR 로만 병합(승인 0), 필수 검사 `backend`·`detect`·`web`, main 최신 포함(strict),
+강제 푸시·브랜치 삭제 금지, 관리자에게도 적용. 병합이 막히면 규칙을 풀지 않고 원인(검사 이름 등)을 고친다. 그 전까지는 꺼져 있었고
+병합하는 쪽이 CI 를 눈으로 확인했다.
 
 **남은 사람 입력**: API 키(KIPRIS Plus·NTIS 소속기관 등록 뒤 과제검색/연구보고서·ScienceON client_id/키/기기별 MAC),
 `.env RRA_OPENALEX_MAILTO` 값(polite pool), `config/templates/korail_strategy.yaml` 전략체계 목록, 연구과제 공고문
 (`data/inbox/notice/`), Mac mini 에 launchd 4종 실제 등록(`deploy/README.md` 설치 순서) + 첫 `rra ingest --source openalex --full`,
-main 보호 규칙 켜기(위 설정), 공개 방식 결정(#14), `web/` 생기면 CODEOWNERS 의 동료 TODO 채우기.
+공개 방식 결정(#14), `web/` 생기면 CODEOWNERS 의 동료 TODO 채우기.
 
 ## 6. 2026-10-27 추가 작업 결과 (레인 병렬, 조각은 `docs/status.d/`·`docs/history/*.d/`)
 
