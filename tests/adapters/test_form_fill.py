@@ -965,6 +965,9 @@ def test_real_originals_have_every_registered_cell():
         for section in spec.sections:
             if section.kind in ("text", "paragraphs", "table"):
                 assert raw.count(f"[{section.key}") >= 1, (spec.id, section.key)
+        if spec.fill_style == "form":  # 글자 모양 표는 원본 그대로 (ADR 0120)
+            header = "Contents/header.xml"
+            assert _parts(out)[header] == _parts((root / spec.original).read_bytes())[header]
         empty = renderer.render(spec, {})
         samples = any(s.anchor and s.anchor.sample for s in spec.sections)
         original = (root / spec.original).read_bytes()

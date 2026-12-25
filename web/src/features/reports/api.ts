@@ -1,7 +1,8 @@
 /** 보고서 중간·완료 API — 읽기·고치기는 공용 문서 경로, 한글 파일 올리기만 `/v1/reports`(ADR 0110).
  *  문서 글·올린 파일의 글은 사용자 글(비신뢰) — 글자로만 그린다. */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { request } from "@/api/client";
+import { rawRequest, request } from "@/api/client";
+import { filenameFromDisposition } from "@/api/endpoints-format";
 import { keys } from "@/api/hooks";
 import { projectKeys } from "@/features/projects/api";
 
@@ -214,3 +215,31 @@ export function uploadChecks(view: UploadView | null | undefined): Record<string
   for (const it of view?.check ?? []) out[it.key] = it.reason ?? "";
   return out;
 }
+
+/* ── 한글 파일 내려받기 (ADR 0120) — 지금 저장된 버전. 양식 원본이 있는 서버는 원본의 칸을 채우고, 없으면 항목 정리본을 준다 ── */
+export type FormMode = "original" | "outline";
+export interface ReportFile {
+  blob: Blob;
+  filename: string;
+  /** 원본 채움인가 정리본인가 — 응답 머리 `x-rra-form`. 모르면 null */
+  form: FormMode | null;
+}
+export async function downloadReport(id: string): Promise<ReportFile> {
+  const res = await rawRequest(`${V}/docs/${enc(id)}/hwpx`);
+  const form = res.headers.get("x-rra-form");
+  return {
+    blob: await res.blob(),
+    filename: filenameFromDisposition(res.headers.get("content-disposition"), "report.hwpx"),
+    form: form === "original" || form === "outline" ? form : null,
+  };
+}
+export const DOWNLOADED: Record<FormMode | "unknown", string> = {
+  original: "양식 원본의 칸을 채운 한글 파일을 내려받았습니다.",
+  outline: "서버에 양식 원본이 없어 항목 정리본으로 내려받았습니다. 별지 서식의 모양이 아닙니다.",
+  unknown: "한글 파일을 내려받았습니다.",
+};
+/** 원본의 표는 "글자처럼 취급"이라 한 쪽을 넘는 칸이 잘려 보일 수 있다 — 원본을 채운 파일에만 붙인다 */
+export const LONG_CELL_NOTE = "글이 긴 칸은 한/글에서 한 쪽을 넘는 부분이 보이지 않을 수 있으니 열어서 확인해 주십시오.";
+export const BLANK_FILE = "적힌 내용이 없어 빈 양식으로 내려받습니다.";
+export const NO_FORM_FILE = "서식 없이 붙인 보고서라 한글 파일로 내려받을 수 없습니다. 보고서를 새로 붙여 내용을 옮기면 내려받을 수 있습니다.";
+export const UNFILLED_HINT = "적은 내용은 그대로 남아 있습니다. 양식 원본과 앱이 맞지 않으니 관리자에게 알려 주십시오.";
