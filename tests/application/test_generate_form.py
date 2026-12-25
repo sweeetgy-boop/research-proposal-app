@@ -239,6 +239,16 @@ async def test_policy_prompt_carries_no_retrieved_documents(req, repo):
     assert "<doc id=" in llm.calls[1]  # 다른 섹션은 그대로 받는다
 
 
+async def test_utilization_prompt_never_offers_commercialization(req, repo):
+    """실용화계획 있음(차)은 AI 에게 선택지로도 보이지 않는다 (ADR 0123)."""
+    llm = by_key(FULL)
+    uc = make(llm, repo)
+    await uc.compose_section("utilization", req, await uc.retrieve(req))
+    listed = llm.calls[0].split("[선택지 — ")[1].split("[출력 모양 예시")[0]
+    assert "- software:" in listed and "- other:" in listed
+    assert "commercialization" not in llm.calls[0] and "실용화계획 있음" not in llm.calls[0]
+
+
 async def test_choice_section_keeps_valid_choices_when_sentences_are_malformed(req, repo):
     bad = json.dumps(
         {"choices": ["software", "commercialization"], "sentences": ["문자열 문장"]},

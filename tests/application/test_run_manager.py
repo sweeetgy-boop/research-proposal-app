@@ -533,3 +533,34 @@ async def test_add_confirmed_only_adds(repo, req):
     assert saved.choices["utilization"] == ["regulation", "software", "commercialization"]
     assert await mgr.add_confirmed(USER, rid, "utilization", ["software"]) == []
     assert store.load_confirmation(USER, rid) == saved  # 더할 것이 없으면 저장하지 않는다
+
+
+async def test_stored_commercialization_proposal_is_hidden_everywhere(repo, req):
+    """이 규칙 이전의 초안에는 AI 가 고른 "차"가 들어 있다 — 점검·초안 화면·검토에서 모두 뺀다."""
+    from rra.application.usecases.review_draft import ReviewDraft
+    from rra.entrypoints.views import _choices
+
+    mgr, store = build_form(repo, FakeLLM([choice(["applied"]), choice(["software"])]))
+    rid = (await run_to_end(mgr, req)).run_id
+    version = store.load_version(USER, rid, 1)
+    old = [
+        s.model_copy(update={"choices": ["software", "commercialization"]})
+        if s.key == "utilization"
+        else s
+        for s in version.sections
+    ]
+    store.save_version(USER, rid, version.model_copy(update={"sections": old}))
+    for sec in old:
+        store.save_section(USER, rid, sec)
+    check = await mgr.submit_check(USER, rid)
+    (item,) = [i for i in check.items if i.key == "choices_confirmed"]
+    rows = {r["key"]: r for r in item.extra["choices"]}
+    assert rows["utilization"]["proposed"] == ["software"]
+    assert "commercialization" in {o["id"] for o in rows["utilization"]["options"]}
+    assert (rows["utilization"]["min"], rows["task_type"]["min"]) == (0, 1)
+    view = await mgr.get_draft(USER, rid)
+    sec = next(s for s in view.sections if s.key == "utilization")
+    assert sec.choices == ["software", "commercialization"]  # 저장된 초안은 고치지 않는다
+    assert [c["id"] for c in _choices(sec, view)["proposed"]] == ["software"]
+    reviewer = ReviewDraft(FakeLLM([]), FakePromptLibrary(), mgr.generate.rules)
+    assert reviewer._choices_view(None, view.sections)["utilization"]["proposed"] == ["software"]
