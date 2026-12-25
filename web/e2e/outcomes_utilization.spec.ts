@@ -232,6 +232,9 @@ test("다른 창에서 저장한 체크를 ⑥ 이 지우지 않고, 공유받�
   await expect(page.getByTestId("check-unsaved")).toHaveCount(0);
   // 다른 창의 과제 폴더에서 "아"를 체크해 저장한다
   const other = await page.context().newPage();
+  // 로그인 확인 값은 탭마다 따로다 — 탭을 복제한 것처럼 옮긴다(다시 로그인하면 먼저 연 탭의 값이 바뀐다)
+  const csrfOfTab = await page.evaluate(() => sessionStorage.getItem("rra-csrf") ?? "");
+  await other.addInitScript((v) => sessionStorage.setItem("rra-csrf", v), csrfOfTab);
   await other.goto(`/projects/${projectId}`);
   const checks = other.locator('[data-panel="outcomes"]').getByTestId("checks-proposal");
   await checks.getByRole("checkbox", { name: /아\. 매뉴얼/ }).check();
@@ -245,8 +248,7 @@ test("다른 창에서 저장한 체크를 ⑥ 이 지우지 않고, 공유받�
   // 공유 — 받은 사람이 문서를 바로 열어도 고르지 않은 후보는 없다
   const docs = (await (await page.request.get(`/v1/outcomes?project_id=${projectId}`)).json()) as { docs: { doc_id: string }[] };
   const docId = docs.docs[0]!.doc_id;
-  const csrf = await page.evaluate(() => sessionStorage.getItem("rra-csrf") ?? "");
-  const shared = await page.request.post("/v1/shares", { headers: { "X-RRA-CSRF": csrf }, data: { doc_id: docId, staff_no: "E2E-0001", level: "view" } });
+  const shared = await page.request.post("/v1/shares", { headers: { "X-RRA-CSRF": csrfOfTab }, data: { doc_id: docId, staff_no: "E2E-0001", level: "view" } });
   expect(shared.status(), await shared.text()).toBe(201);
   const context = await browser.newContext();
   const reader = await context.newPage();

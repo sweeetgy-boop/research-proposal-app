@@ -511,3 +511,25 @@ async def test_rest_empty_list_clears_and_a_missing_one_keeps(client):
     assert marked(r.content) == {"manual"}
     r = await client.post(f"/v1/runs/{rid}/finalize", headers=h, json={"utilization": []})
     assert r.status_code == 200 and marked(r.content) == set()
+
+
+async def test_the_shared_rule_stays_when_the_feature_is_off(tmp_path):
+    """예상 성과 기능을 꺼도 저장된 문서의 공유는 남는다 — 규칙은 공유 기능이 건다."""
+    from tests.entrypoints.test_outcomes_api import build
+
+    app = build(tmp_path, outcomes_yaml="enabled: false\n")
+    ctx = app.state.api_context
+    async with client_for(app) as a, client_for(app) as b:
+        ha, hb = await staff(a), await staff(b, "E2E-0002")
+        owner = ctx.projects.find_doc_owner
+        rid = await new_run(a, ha)
+        plan = await a.post("/v1/plans/ai/from-proposal", headers=ha, json={"run_id": rid})
+        user = owner(plan.json()["doc"]["doc_id"])
+        pairs = (("a", "고름"), ("b", "숨김"))
+        rows = [{"id": i, "branch": "patent", "title": t} for i, t in pairs]
+        content = {"candidates": rows, "chosen": ["a"], "basis": []}
+        doc = ctx.projects.create_doc(user, kind="expected_outcomes", title="성과", content=content)
+        body = {"doc_id": doc.id, "staff_no": "E2E-0002", "level": "view"}
+        assert (await a.post("/v1/shares", headers=ha, json=body)).status_code == 201
+        r = await b.get(f"/v1/docs/{doc.id}", headers=hb)
+        assert r.status_code == 200 and "고름" in r.text and "숨김" not in r.text

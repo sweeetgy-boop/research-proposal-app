@@ -31,7 +31,10 @@ export default function OutcomesDoc() {
         <Eyebrow>EXPECTED OUTCOMES</Eyebrow>
         <h1 className="break-words text-2xl font-bold tracking-tight">{view.title}</h1>
       </header>
-      <section className={card}>
+      <section className={card} aria-labelledby="outcomes-doc-list">
+        <h2 id="outcomes-doc-list" className="sr-only">
+          종류별 성과
+        </h2>
         <OutcomesCard view={view} hint={PLAN_HINT} />
       </section>
     </div>
