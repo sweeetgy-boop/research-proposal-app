@@ -23,7 +23,7 @@ const OUTCOMES_KIND = "expected_outcomes";
 const NO_GROUPS: PlannedGroup[] = [];
 
 export const getPlanned = (projectId: string) =>
-  request<{ groups: PlannedGroup[] }>(`/v1/reports/projects/${encodeURIComponent(projectId)}/planned`);
+  request<{ groups: PlannedGroup[]; unreadable?: number }>(`/v1/reports/projects/${encodeURIComponent(projectId)}/planned`);
 
 /** 예상 성과(안) 문서가 있는 과제만 묻는다. 고른 것이 바뀌면(예상 성과 목록이 새로 읽히면) 함께 새로 읽는다 */
 export function usePlanned(project: ProjectRef) {
@@ -40,6 +40,8 @@ export function usePlanned(project: ProjectRef) {
     retry: () => void q.refetch(),
     /** 잠겨서 빠진 예상 성과(안) 문서 수 */
     locked: docs.length - ids.length,
+    /** 서버가 읽지 못해 빠진 예상 성과(안) 문서 수 */
+    unreadable: (ids.length > 0 && q.data?.unreadable) || 0,
   };
 }
 
@@ -54,6 +56,8 @@ export function confirmedField(project: ProjectRef): ConfirmedField | null {
 }
 
 export const FIELD_KEY = "field";
+/** 보고서에서 "고르지 않음"으로 저장해도 빈칸과 구별되지 않는다 — 분야를 빈칸으로 내보내는 길 */
+export const BLANK_FIELD_HOW = "빈칸으로 내려면 예상 성과(안)에서 분야 확인을 지우십시오.";
 type Values = Record<string, unknown>;
 
 /** 분야 칸에 미리 골라 보일 값 — 저장된 값이 비어 있고 그 선택지가 서식에 있을 때만. 서식과 맞지 않는 값도 빈칸이 아니다 */

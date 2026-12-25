@@ -18,7 +18,12 @@ export function PlannedOutcomes({ planned }: { planned: ReturnType<typeof usePla
       </div>
     );
   }
-  if (planned.groups.length === 0) return null;
+  const broken = planned.unreadable > 0 && (
+    <p className="text-xs text-muted-foreground" data-testid="planned-unreadable">
+      읽지 못한 예상 성과(안) 문서 {planned.unreadable}건에서 고른 것은 빠져 있습니다.
+    </p>
+  );
+  if (planned.groups.length === 0) return broken || null;
   return (
     <section aria-labelledby={id} data-testid="planned-outcomes" className="space-y-2 rounded-lg bg-muted/50 p-3">
       <div>
@@ -44,15 +49,16 @@ export function PlannedOutcomes({ planned }: { planned: ReturnType<typeof usePla
         ))}
       </dl>
       {planned.locked > 0 && <p className="text-xs text-muted-foreground">잠긴 예상 성과(안) 문서 {planned.locked}건에서 고른 것은 빠져 있습니다.</p>}
+      {broken}
     </section>
   );
 }
 
-/** 고치는 화면의 그 칸 위에 붙는 참고 한 줄 */
-export function PlannedHint({ items }: { items: PlannedItem[] | undefined }) {
+/** 고치는 화면의 그 칸 제목 아래에 붙는 참고 한 줄 */
+export function PlannedHint({ id, items }: { id: string; items: PlannedItem[] | undefined }) {
   if (!items?.length) return null;
   return (
-    <p className="break-words text-xs text-muted-foreground" data-testid="planned-hint">
+    <p id={id} className="break-words text-xs text-muted-foreground" data-testid="planned-hint">
       계획했던 성과(실적 아님): {items.map((it) => `${it.title} (${it.kind_label})`).join(" · ")}
     </p>
   );

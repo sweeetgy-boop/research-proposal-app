@@ -6,7 +6,7 @@ import { isApiError } from "@/api/client";
 import { ProblemBanner } from "@/components/ProblemBanner";
 import { Button } from "@/components/ui/button";
 import { BLANK_FILE, hasAnyValue, NO_FORM_FILE, UNFILLED_HINT, type ReportDoc } from "./api";
-import { fieldFilledInFile, type ConfirmedField } from "./planned";
+import { BLANK_FIELD_HOW, fieldFilledInFile, type ConfirmedField } from "./planned";
 import type { DownloadState } from "./useReportDownload";
 
 export function DownloadButton({ doc, state }: { doc: ReportDoc; state: DownloadState }) {
@@ -34,7 +34,7 @@ export function DownloadNotes({ doc, state, confirmed }: { doc: ReportDoc; state
     <>
       {fieldFilledInFile(doc, confirmed) ? (
         <p className="break-words text-xs text-muted-foreground" data-testid="report-field-filled">
-          {hasAnyValue(doc.content) ? "" : "적힌 내용이 없습니다. "}한글 파일의 분야 칸은 과제에서 확인한 분야({confirmed?.label})로 채워 나갑니다.
+          {hasAnyValue(doc.content) ? "" : "적힌 내용이 없습니다. "}한글 파일의 분야 칸은 과제에서 확인한 분야({confirmed?.label})로 채워 나갑니다. {BLANK_FIELD_HOW} 공유받은 사람의 파일은 분야를 저장해야 채워집니다.
         </p>
       ) : (
         !hasAnyValue(doc.content) && <p className="text-xs text-muted-foreground">{BLANK_FILE}</p>

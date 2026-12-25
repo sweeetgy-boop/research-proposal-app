@@ -183,11 +183,14 @@ def register(app, ctx) -> None:
     @app.get(f"{base}/projects/{{project_id}}/planned")
     async def planned_route(request: Request, project_id: str) -> dict[str, Any]:
         """고른 예상 성과(안)를 지식재산권·논문·시제품·기타성과로 묶은 참고 — 과제 주인·관리자만.
-        고른 것이 없거나 예상 성과 기능이 꺼졌으면 빈 목록."""
+        고른 것이 없거나 예상 성과 기능이 꺼졌으면 빈 목록.
+        `unreadable` = 읽지 못해 빠진 예상 성과(안) 문서 수."""
         ctx.require_login(request)
         owner, project = ctx.own_project(request, project_id)
-        groups = planned_for_project(ctx.services.get("outcomes"), owner, project.id)
-        return ctx.clean_data({"groups": [g.model_dump(mode="json") for g in groups]})
+        outcomes = ctx.services.get("outcomes")
+        view = planned_for_project(outcomes, ctx.projects, owner, project.id)
+        groups = [g.model_dump(mode="json") for g in view.groups]
+        return ctx.clean_data({"groups": groups, "unreadable": view.unreadable})
 
     @app.get(f"{base}/{{doc_id}}/upload")
     async def upload_result_route(request: Request, doc_id: str) -> dict[str, Any]:

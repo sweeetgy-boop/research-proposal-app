@@ -7,7 +7,7 @@ import yaml
 
 from rra.domain.models.outcome_kinds import DEFAULT_KINDS
 from rra.domain.models.outcomes import OutcomesContent, OutcomesSettings
-from rra.domain.rules.planned_outcomes import GROUP_LABELS, planned_outcomes
+from rra.domain.rules.planned_outcomes import GROUP_LABELS, lost_choice, planned_outcomes
 from rra.domain.rules.report_phase import with_confirmed_field
 from tests.fakes_reports import report_spec
 
@@ -97,6 +97,37 @@ def test_similar_but_different_titles_are_both_kept():
     one = content(("patent-1",), patent="선로 배수로 막힘 영상 자동 감지 장치")
     two = content(("patent-1",), patent="선로 배수로 막힘 영상 자동 감지 장치 개선")
     assert len(planned_outcomes([one, two], KINDS)[0].items) == 2
+
+
+@pytest.mark.parametrize(
+    ("one", "two", "same"),
+    [
+        ("1.5톤 받침 장치", "15톤 받침 장치", False),
+        ("3-1공구 배수 장치", "31공구 배수 장치", False),
+        ("1·2호선 배수 장치", "12호선 배수 장치", False),
+        ("C++ 판독 장치", "C 판독 장치", False),
+        ("1.5톤 받침 장치", "1.5톤  받침·장치", True),
+        ("ＡＢ 받침 장치", "ab 받침 장치", True),
+    ],
+)
+def test_signs_between_digits_tell_titles_apart(one, two, same):
+    docs = [content(("patent-1",), patent=one), content(("patent-1",), patent=two)]
+    got = planned_outcomes(docs, KINDS)[0].items
+    assert [i.title for i in got] == ([one] if same else [one, two])
+
+
+def test_blank_titles_are_skipped_and_sign_only_titles_are_kept():
+    blank = content(("patent-1", "paper-1"), ("manual-1",), patent=" \t ", manual="")
+    assert shape(planned_outcomes([blank], KINDS)) == {"논문": [("배수 판독 논문", "논문")]}
+    signs = [content(("patent-1",), patent=t) for t in ("—", "…", "—")]
+    assert [i.title for i in planned_outcomes(signs, KINDS)[0].items] == ["—", "…"]
+
+
+def test_a_choice_without_its_candidate_is_lost():
+    assert not lost_choice(content(("patent-1",), ("manual-1",)))
+    assert not lost_choice(content())
+    assert lost_choice(content(("patent-9",)))
+    assert lost_choice(content((), ("manual-9",)))
 
 
 def test_the_group_comes_from_the_config():

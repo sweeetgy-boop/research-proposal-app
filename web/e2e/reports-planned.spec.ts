@@ -89,6 +89,7 @@ test("고른 예상 성과가 참고로 보이고 확인한 분야가 빈칸에 
   const field = editor.getByRole("group", { name: "분야", exact: true });
   await expect(field.getByRole("radio", { name: "기술" })).toBeChecked();
   await expect(editor.getByTestId("planned-hint")).toHaveCount(2);
+  await expect(editor.getByTestId("report-saves-field")).toHaveText("분야(기술)도 함께 저장됩니다.");
   await expect(editor.getByLabel("6. 기타성과")).toHaveValue("");
   await editor.getByLabel("2. 연구목표").pressSequentially("지어낸 목표를 직접 적는다.");
   await expectNoRunWord(page);
@@ -98,7 +99,10 @@ test("고른 예상 성과가 참고로 보이고 확인한 분야가 빈칸에 
   await axe(page, '[data-panel="reports"]');
   if (SHOTS) {
     await page.setViewportSize({ width: 390, height: 9000 });
-    await planned.screenshot({ path: path.join(SHOTS, "reports-planned-390.png") });
+    // 계획했던 성과 구획부터 분야 칸까지, 그리고 아래의 [저장] 줄은 따로 확인한다
+    const from = (await reports.boundingBox())!;
+    const to = (await field.boundingBox())!;
+    await page.screenshot({ path: path.join(SHOTS, "reports-planned-390.png"), clip: { ...from, height: to.y + to.height + 90 - from.y } });
   }
   await page.setViewportSize({ width: 1280, height: 800 });
   if (SHOTS) {

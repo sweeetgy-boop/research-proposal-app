@@ -108,6 +108,19 @@ describe("계획했던 성과", () => {
     expect(await screen.findByTestId("planned-outcomes")).toHaveTextContent("잠긴 예상 성과(안) 문서 1건에서 고른 것은 빠져 있습니다.");
   });
 
+  it("서버가 읽지 못한 문서도 몇 건이 빠졌는지 알린다 — 보일 것이 없어도", async () => {
+    const some = open({ [URL]: { groups: GROUPS, unreadable: 2 } });
+    expect(await screen.findByTestId("planned-outcomes")).toHaveTextContent("읽지 못한 예상 성과(안) 문서 2건에서 고른 것은 빠져 있습니다.");
+    some.unmount();
+    const none = open({ [URL]: { groups: [], unreadable: 1 } });
+    expect(await screen.findByTestId("planned-unreadable")).toHaveTextContent("문서 1건에서");
+    expect(screen.queryByTestId("planned-outcomes")).toBeNull();
+    none.unmount();
+    open({ [URL]: { groups: GROUPS, unreadable: 0 } });
+    await screen.findByTestId("planned-outcomes");
+    expect(screen.queryByTestId("planned-unreadable")).toBeNull();
+  });
+
   it("불러오지 못해도 보고서 패널은 그대로 — 다시 불러올 수 있다", async () => {
     let n = 0;
     open({ [URL]: () => (n++ === 0 ? problem(500, "잠시 뒤 다시 시도해 주십시오.") : { groups: GROUPS }) });
@@ -131,6 +144,10 @@ describe("계획했던 성과", () => {
     const f = open(saving(docOf({ goal: ["지어낸 목표"] })));
     await screen.findByTestId("planned-outcomes");
     const ed = await editor();
+    // 칸 제목 바로 아래 — 앞 칸의 것으로 읽히지 않는다
+    expect(within(ed).getAllByTestId("planned-hint").map((p) => p.previousElementSibling?.textContent)).toEqual(["1. 지식재산권", "6. 기타성과"]);
+    expect(within(ed).getByLabelText("6. 기타성과")).toHaveAccessibleDescription("계획했던 성과(실적 아님): <b>점검</b> 매뉴얼 (매뉴얼·지침)");
+    expect(within(ed).getByTestId("report-table-intellectual_property")).toHaveAccessibleDescription(/^계획했던 성과\(실적 아님\): 배수 감지 장치/);
     expect(within(ed).getAllByTestId("planned-hint").map((p) => p.textContent)).toEqual([
       "계획했던 성과(실적 아님): 배수 감지 장치 (특허) · 배수 판독 프로그램 (컴퓨터 프로그램)",
       "계획했던 성과(실적 아님): <b>점검</b> 매뉴얼 (매뉴얼·지침)",
@@ -150,10 +167,15 @@ describe("분야 — 과제에서 확인한 값", () => {
 
   it("비어 있으면 골라진 것으로 보이고 저장하면 들어간다", async () => {
     const f = open(saving(docOf({ goal: ["지어낸 목표"] })), { outcomes: TECH });
-    expect(await screen.findByTestId("report-field-filled")).toHaveTextContent("한글 파일의 분야 칸은 과제에서 확인한 분야(기술)로 채워 나갑니다.");
+    expect(await screen.findByTestId("report-field-filled")).toHaveTextContent(
+      "한글 파일의 분야 칸은 과제에서 확인한 분야(기술)로 채워 나갑니다. 빈칸으로 내려면 예상 성과(안)에서 분야 확인을 지우십시오. 공유받은 사람의 파일은 분야를 저장해야 채워집니다.",
+    );
     const ed = await editor();
     expect(within(field(ed)).getByRole("radio", { name: "기술" })).toBeChecked();
     expect(field(ed)).toHaveAccessibleDescription(/과제에서 확인한 분야\(기술\)를 골라 두었습니다/);
+    // 다른 칸만 고쳐도 함께 저장된다는 것을 단추 옆과 맨 위에서 알린다
+    expect(within(ed).getByRole("button", { name: "저장" })).toHaveAccessibleDescription("분야(기술)도 함께 저장됩니다.");
+    expect(ed).toHaveTextContent("고친 칸과 골라 둔 분야 칸만 바뀝니다.");
     await userEvent.click(within(ed).getByRole("button", { name: "저장" }));
     await waitFor(() => expect(puts(f.calls)).toHaveLength(1));
     expect(sent(f.calls)).toEqual({ goal: ["지어낸 목표"], field: ["technology"] });
@@ -167,6 +189,8 @@ describe("분야 — 과제에서 확인한 값", () => {
     expect(screen.queryByTestId("report-field-filled")).toBeNull();
     expect(within(field(ed)).getByRole("radio", { name: "경영" })).toBeChecked();
     expect(field(ed)).not.toHaveAccessibleDescription();
+    expect(within(ed).queryByTestId("report-saves-field")).toBeNull();
+    expect(ed).toHaveTextContent("고친 칸만 바뀝니다.");
     await userEvent.click(within(ed).getByRole("button", { name: "저장" }));
     await waitFor(() => expect(puts(f.calls)).toHaveLength(1));
     expect(sent(f.calls).field).toEqual(["management"]);
@@ -177,7 +201,8 @@ describe("분야 — 과제에서 확인한 값", () => {
     let ed = await editor();
     await userEvent.click(within(field(ed)).getByRole("radio", { name: "고르지 않음" }));
     expect(within(field(ed)).getByRole("radio", { name: "고르지 않음" })).toBeChecked();
-    expect(field(ed)).toHaveAccessibleDescription("비워 두면 한글 파일의 분야 칸은 과제에서 확인한 분야(기술)로 채워 나갑니다.");
+    expect(field(ed)).toHaveAccessibleDescription("비워 두면 한글 파일의 분야 칸은 과제에서 확인한 분야(기술)로 채워 나갑니다. 빈칸으로 내려면 예상 성과(안)에서 분야 확인을 지우십시오.");
+    expect(within(ed).queryByTestId("report-saves-field")).toBeNull();
     await userEvent.click(within(ed).getByRole("button", { name: "저장" }));
     await waitFor(() => expect(puts(f.calls)).toHaveLength(1));
     expect(sent(f.calls)).toEqual({ goal: ["지어낸 목표"] });
@@ -204,9 +229,41 @@ describe("분야 — 과제에서 확인한 값", () => {
     );
     const ed = await editor();
     await userEvent.click(within(ed).getByRole("button", { name: "저장" }));
-    await userEvent.click(await within(ed).findByRole("button", { name: "최신 내용에 내 고침을 얹어 다시 저장" }));
+    const conflict = await within(ed).findByRole("group", { name: "저장 충돌" });
+    expect(conflict).toHaveTextContent("바뀌었습니다. 분야(기술)만 최신 내용 위에"); // 고친 칸은 없다
+    expect(conflict).toHaveTextContent("최신 내용에 분야가 이미 골라져 있으면 그것을 그대로 둡니다.");
+    await userEvent.type(within(ed).getByLabelText("2. 연구목표"), " 고침");
+    expect(conflict).toHaveTextContent("내가 고친 칸 1개와 분야(기술)만 최신 내용 위에");
+    await userEvent.click(within(conflict).getByRole("button", { name: "최신 내용에 내 고침을 얹어 다시 저장" }));
     await waitFor(() => expect(puts(f.calls)).toHaveLength(2));
     expect(sent(f.calls, 1).field).toEqual(["management"]);
+  });
+
+  it("올린 파일에서 못 읽은 까닭과 확인값 안내를 함께 보인다", async () => {
+    const upload = {
+      read: [],
+      check: [],
+      too_long: [],
+      counts: { read: 0, not_read: 1, too_long: 0 },
+      not_read: [{ key: "field", title: "분야", reason: "표시를 읽지 못했습니다" }],
+    };
+    const doc = docOf({ goal: ["지어낸 목표"] }, { meta: { report_upload: {} } });
+    open({ [`/v1/docs/${RID}`]: { doc }, [`/v1/reports/${RID}/upload`]: { upload } }, { outcomes: TECH });
+    await screen.findByTestId("report-upload-result");
+    const ed = await editor();
+    expect(field(ed)).toHaveAccessibleDescription(/골라 두었습니다.*올린 파일: 표시를 읽지 못했습니다/);
+    await userEvent.click(within(field(ed)).getByRole("radio", { name: "고르지 않음" }));
+    expect(field(ed)).toHaveAccessibleDescription(/비워 두면.*올린 파일: 표시를 읽지 못했습니다/);
+  });
+
+  it("서식 없는 보고서 — 한글 파일이 없으므로 파일을 채운다는 안내가 없다", async () => {
+    open({ [`/v1/docs/${RID}`]: { doc: docOf({ goal: ["지어낸 목표"] }, { form_id: null }) } }, { outcomes: TECH });
+    const ed = await editor();
+    expect(within(field(ed)).getByRole("radio", { name: "기술" })).toBeChecked();
+    await userEvent.click(within(field(ed)).getByRole("radio", { name: "고르지 않음" }));
+    expect(field(ed)).not.toHaveAccessibleDescription();
+    await userEvent.click(within(ed).getByRole("button", { name: "취소" }));
+    expect(screen.queryByTestId("report-field-filled")).toBeNull();
   });
 
   it("확인 전에는 아무것도 고르지 않는다 / 갓 붙인 보고서는 분야 칸만 채운 양식이라고 알린다", async () => {

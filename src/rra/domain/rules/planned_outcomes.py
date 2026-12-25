@@ -5,7 +5,8 @@
 적는다). 어느 종류가 어느 묶음인지는 설정(`config/outcomes.yaml kinds[].report_group`)이고, 설정에서
 빠진 종류의 옛 후보는 받을 때의 이름으로 "기타성과"에 둔다.
 
-문서가 여러 개면 모두 합치고, 같은 종류에서 제목이 같은 것(글자·숫자만 견줘)은 한 번만 보인다. 낱말
+문서가 여러 개면 모두 합치고, 같은 종류에서 제목이 같은 것은 한 번만 보인다 — 공백·문장부호
+차이만 무시하고 숫자 사이 기호는 남긴다("1.5톤"≠"15톤", `promo_disclosure.title_key`). 낱말
 겹침으로는 합치지 않는다 — 사용자가 고른 둘을 앱이 하나로 줄이면 고른 것이 사라져 보인다.
 순수 함수.
 """
@@ -18,7 +19,7 @@ from pydantic import BaseModel, ConfigDict
 
 from rra.domain.models.outcome_kinds import OutcomeKind
 from rra.domain.models.outcomes import OutcomesContent
-from rra.domain.rules.outcome_text import normalized
+from rra.domain.rules.promo_disclosure import title_key
 
 # 묶음 — key 는 별지 제6호서식의 항목 key(`ReportGroup`), 이름은 화면 문구. 보이는 순서도 이것
 GROUP_LABELS: dict[str, str] = {
@@ -54,6 +55,12 @@ def _chosen(content: OutcomesContent) -> list[tuple[str, str, str]]:
     ]
 
 
+def lost_choice(content: OutcomesContent) -> bool:
+    """고른 기록은 있는데 그 후보를 읽지 못한 것이 있나(깨진 줄은 모델이 그 줄만 버린다)."""
+    first, more = {c.id for c in content.candidates}, {c.id for c in content.more}
+    return not (first.issuperset(content.chosen) and more.issuperset(content.more_chosen))
+
+
 def planned_outcomes(
     contents: Iterable[OutcomesContent], kinds: Sequence[OutcomeKind]
 ) -> list[PlannedGroup]:
@@ -64,7 +71,7 @@ def planned_outcomes(
     found: list[tuple[str, int, PlannedItem]] = []
     for content in contents:
         for key, saved_label, title in _chosen(content):
-            mark = (key, normalized(title) or title.strip())
+            mark = (key, title_key(title) or title.strip())
             if not title.strip() or mark in seen:
                 continue
             seen.add(mark)

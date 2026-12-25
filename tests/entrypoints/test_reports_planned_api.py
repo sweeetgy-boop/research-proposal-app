@@ -62,10 +62,14 @@ def add_outcomes(app, pid: str, content=CONTENT, **kwargs):
     )
 
 
-async def planned(c, h, pid):
+async def planned_view(c, h, pid) -> dict:
     r = await c.get(f"/v1/reports/projects/{pid}/planned", headers=h)
     assert r.status_code == 200, r.text
-    return r.json()["groups"]
+    return r.json()
+
+
+async def planned(c, h, pid):
+    return (await planned_view(c, h, pid))["groups"]
 
 
 async def confirm(c, h, pid, field):
@@ -159,12 +163,29 @@ async def test_locked_and_broken_documents_are_left_out(tmp_path):
         ctx.set_known_caps(known | {"outcomes.future_rule"})
         add_outcomes(app, pid, meta={"needs": ["outcomes.future_rule"]})
         ctx.set_known_caps(known)  # 그 규칙을 모르는 코드로 되돌린 것과 같다 — 문서가 잠긴다
-        assert await planned(c, h, pid) == []
+        # 잠긴 것은 화면이 과제 응답에서 센다
+        assert await planned_view(c, h, pid) == {"groups": [], "unreadable": 0}
         broken = {**CONTENT, "candidates": [{"id": "x", "branch": "unknown", "title": "깨진 글"}]}
-        add_outcomes(app, pid, broken)
-        assert await planned(c, h, pid) == []
+        add_outcomes(app, pid, broken)  # 내용의 꼴이 맞지 않는다
+        assert await planned_view(c, h, pid) == {"groups": [], "unreadable": 1}
         add_outcomes(app, pid)
-        assert await planned(c, h, pid) == WANT
+        assert await planned_view(c, h, pid) == {"groups": WANT, "unreadable": 1}
+        lost = {**CONTENT, "more": [{"id": "manual-1"}]}  # 고른 후보의 줄만 깨졌다
+        add_outcomes(app, pid, lost)
+        assert await planned_view(c, h, pid) == {"groups": WANT, "unreadable": 2}
+
+
+async def test_the_answer_is_cleaned(tmp_path):
+    """옛 문서·손으로 고친 파일의 글도 응답에 넣기 전에 정리한다(`ctx.clean_data`)."""
+    app = app_with(tmp_path)
+    async with client_for(app) as c:
+        h = await staff(c)
+        pid = await project(c, h)
+        add_outcomes(app, pid)
+        seen = []
+        app.state.api_context.clean_data = lambda v: seen.append(v) or {"groups": "정리됨"}
+        assert await planned_view(c, h, pid) == {"groups": "정리됨"}
+        assert [g["key"] for g in seen[0]["groups"]] == [g["key"] for g in WANT]
 
 
 async def test_with_outcomes_off_there_is_no_plan_and_no_field(tmp_path):
