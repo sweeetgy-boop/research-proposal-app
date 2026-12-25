@@ -10,21 +10,22 @@ import { projectOfRun, outcomeKeys, useOutcomeList } from "./api";
 import { latest, SHOWN_NAME } from "./model";
 import { UtilizationChecks } from "./UtilizationChecks";
 
-export default function FinalizePanel({ runId, utilization, utilizationSaved }: PanelSlotProps["finalize"]) {
+export default function FinalizePanel({ runId, status, utilization, utilizationSaved }: PanelSlotProps["finalize"]) {
   const project = useQuery({ queryKey: outcomeKeys.project(runId), queryFn: () => projectOfRun(runId) });
   const projectId = project.data?.project.id ?? null;
   const list = useOutcomeList(projectId, projectId !== null);
   const doc = latest(list.data?.docs.filter((d) => d.chosen > 0));
-  // 위 체크 칸이 저장되면(내려받기) 제안의 "체크됨"도 새로 읽는다 — 저장된 것이 "저장 전"으로 남지 않게
+  // 위 체크 칸이 저장되거나 제안서 상태가 바뀌면(마무리·다시 열기) 제안도 새로 읽는다 — 저장된 것이 "저장 전"으로,
+  // 다시 연 제안서가 "마무리한 제안서"로 남지 않게
   const qc = useQueryClient();
-  const saved = (utilizationSaved ?? []).join(",");
-  const seen = React.useRef(saved);
+  const now = `${status}|${(utilizationSaved ?? []).join(",")}`;
+  const seen = React.useRef(now);
   const docId = doc?.doc_id;
   React.useEffect(() => {
-    if (seen.current === saved) return;
-    seen.current = saved;
+    if (seen.current === now) return;
+    seen.current = now;
     if (docId) void qc.invalidateQueries({ queryKey: outcomeKeys.checks(docId) });
-  }, [saved, docId, qc]);
+  }, [now, docId, qc]);
   return (
     <div className="space-y-3" role="group" aria-labelledby="outcomes-finalize-title">
       <h3 id="outcomes-finalize-title" className="text-base font-semibold">

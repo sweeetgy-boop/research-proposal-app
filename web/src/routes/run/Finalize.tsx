@@ -43,7 +43,7 @@ const withEdit = (edits: CheckEdits, key: string, on: boolean, saved: string[]):
   if (on === saved.includes(key)) delete next[key];
   return next;
 };
-/** 내려받은 뒤 남길 것 — 파일을 만드는 동안 바꾼 것 가운데 저장된 값과 다른 것만 */
+/** 바꾼 것 가운데 저장된 값과 다른 것만 */
 const stillUnsaved = (since: CheckEdits, saved: string[]): CheckEdits => Object.fromEntries(Object.entries(since).filter(([k, on]) => on !== saved.includes(k)));
 /** 보낸 항목을 만드는 동안 다시 바꿨으면 그 마지막 뜻을 남긴다 — 저장됐는지 모를 때(실패·다시 읽기 실패) */
 const withLatest = (edits: CheckEdits, since: CheckEdits, sent: CheckEdits): CheckEdits => ({ ...edits, ...Object.fromEntries(Object.entries(since).filter(([k]) => k in sent)) });
@@ -74,6 +74,7 @@ export default function Finalize() {
   const utilRow = draft.data?.sections.find((s) => s.key === "utilization")?.choices;
   const utilSaved = React.useMemo(() => (utilRow?.confirmed ?? []).map((c) => c.id), [utilRow]);
   const utilization = withEdits(utilSaved, utilEdits);
+  const unsaved = stillUnsaved(utilEdits, utilSaved); // 아래 패널·다른 창에서 이미 저장한 것은 뺀다
   const [preparing, setPreparing] = React.useState(false); // 단추를 누른 때부터 저장된 값을 새로 읽을 때까지
   const sending = React.useRef(false); // 화면이 다시 그려지기 전에 두 번 눌러도 한 번만
   const since = React.useRef<CheckEdits>({}); // 단추를 누른 뒤 바꾼 체크 — 이번에 보낸 것에는 없다
@@ -292,9 +293,9 @@ export default function Finalize() {
                     ))}
                   </div>
                 )}
-                {byHand && late && Object.keys(utilEdits).length > 0 && (
+                {byHand && late && Object.keys(unsaved).length > 0 && (
                   <p role="status" className="break-words rounded-lg border border-warning/40 bg-apricot px-3 py-2 text-sm text-apricot-foreground" data-testid="utilization-late">
-                    아직 저장 전: {c.options.filter((o) => o.id in utilEdits).map((o) => `${o.label}(${utilEdits[o.id] ? "체크함" : "풀었음"})`).join(", ")}. 방금 받은 파일에는 들어가지 않았습니다. 다시 내려받으면 들어갑니다.
+                    아직 저장 전: {c.options.filter((o) => o.id in unsaved).map((o) => `${o.label}(${unsaved[o.id] ? "체크함" : "풀었음"})`).join(", ")}. 방금 받은 파일에는 들어가지 않았습니다. 다시 내려받으면 들어갑니다.
                   </p>
                 )}
                 {byHand && noneChecked && (

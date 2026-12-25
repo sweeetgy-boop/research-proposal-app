@@ -437,6 +437,34 @@ describe("⑥ 최종 마무리 — 실용화 계획은 직접 체크한 것만 (
     await waitFor(() => expect(bodies(calls)[1]?.sort()).toEqual(["commercialization", "manual"]));
   });
 
+  it("만드는 동안 바꾼 항목을 그 뒤 다른 곳에서 저장하면 '아직 저장 전'에서 빠진다", async () => {
+    let confirmed: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((ok) => (release = ok));
+    const { calls, qc } = show(NONE, {
+      [`/v1/runs/${id}/draft`]: () => withConfirmed(confirmed),
+      [`/v1/runs/${id}/finalize`]: async () => {
+        await gate;
+        return finalizeResponse({ count: 0 })();
+      },
+    });
+    await box(/^아\. 매뉴얼/);
+    await sent(calls);
+    await userEvent.click(await box(/^아\. 매뉴얼/));
+    await userEvent.click(await box(/^사\. 컴퓨터/));
+    release();
+    expect(await screen.findByTestId("utilization-late")).toHaveTextContent(/사\. .*아\. /);
+    await waitFor(() => expect(button()).toBeEnabled());
+    confirmed = ["manual"]; // 아래 패널·다른 창에서 "아" 를 저장했다
+    await qc.invalidateQueries({ queryKey: keys.draft(id) });
+    await waitFor(() => expect(screen.getByTestId("utilization-late")).not.toHaveTextContent("매뉴얼"));
+    expect(screen.getByTestId("utilization-late")).toHaveTextContent("사. 컴퓨터 프로그램의 개발 및 제공(체크함)");
+    confirmed = ["manual", "software"];
+    await qc.invalidateQueries({ queryKey: keys.draft(id) });
+    await waitFor(() => expect(screen.queryByTestId("utilization-late")).toBeNull());
+    expect(await box(/^아\. 매뉴얼/)).toBeChecked();
+  });
+
   it("거절됐어도 서버에 저장됐을 수 있다 — 만드는 동안 푼 항목은 다음에 빠진다", async () => {
     let confirmed: string[] = [];
     let release!: () => void;

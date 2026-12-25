@@ -270,6 +270,11 @@ test("다른 창에서 저장한 체크를 ⑥ 이 지우지 않고, 공유받�
   expect(checkedItems(await download(page, "after-making.hwpx"))).toEqual(["가", "사", "아"]);
   await expect(page.getByTestId("utilization-late")).toHaveCount(0);
 
+  // 마무리하면 아래 제안이 막히고, 같은 화면에서 다시 열면 새로 고치지 않아도 풀린다
+  await expect(page.getByTestId("checks-blocked")).toContainText("마무리한 제안서");
+  await page.getByRole("button", { name: /^다시 열기/ }).click();
+  await expect(page.getByTestId("checks-blocked")).toHaveCount(0);
+
   // 공유 — 받은 사람이 문서를 바로 열어도 고르지 않은 후보는 없다
   const docs = (await (await page.request.get(`/v1/outcomes?project_id=${projectId}`)).json()) as { docs: { doc_id: string }[] };
   const docId = docs.docs[0]!.doc_id;

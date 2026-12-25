@@ -176,6 +176,28 @@ describe("⑥ 최종 마무리 패널", () => {
     expect(calls.filter((c) => c.url.includes("/checks"))).toHaveLength(2);
   });
 
+  it("저장된 체크가 그대로여도 마무리·다시 열기에 맞춰 막힘을 새로 읽는다", async () => {
+    let blocked: string | null = null;
+    const { calls } = serve(CHECKS, {
+      [PATH]: () => ({ checks: { ...CHECKS, blocked } }),
+      [`/v1/runs/${RUN.run_id}/project`]: { project: { id: "p-1" } },
+      "/v1/outcomes": { docs: [rowOf(DOC, 2, "1")] },
+    });
+    const at = (status: string) => <FinalizePanel {...props} status={status} utilization={["other"]} utilizationSaved={["other"]} />;
+    const { rerender } = renderWithProviders(at("final_reviewed"));
+    const manual = await screen.findByRole("checkbox", { name: /아\. 매뉴얼/ });
+    expect(manual).toBeEnabled();
+    blocked = "마무리한 제안서입니다.";
+    rerender(at("finalized"));
+    expect(await screen.findByTestId("checks-blocked")).toHaveTextContent("마무리한 제안서입니다.");
+    expect(screen.getByRole("checkbox", { name: /아\. 매뉴얼/ })).toBeDisabled();
+    blocked = null;
+    rerender(at("editing"));
+    await waitFor(() => expect(screen.queryByTestId("checks-blocked")).toBeNull());
+    expect(screen.getByRole("checkbox", { name: /아\. 매뉴얼/ })).toBeEnabled();
+    expect(calls.filter((c) => c.url.includes("/checks"))).toHaveLength(3);
+  });
+
   it("고른 것이 없으면 한 줄만", async () => {
     mockFetch({ [`/v1/runs/${RUN.run_id}/project`]: { project: { id: "p-1" } }, "/v1/outcomes": { docs: [] } });
     renderWithProviders(<FinalizePanel {...props} />);
