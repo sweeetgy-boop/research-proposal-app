@@ -6,6 +6,10 @@
                                                                파일의 것으로 바꾼다
 - GET  /v1/reports/{doc_id}/upload                             그 보고서에 마지막으로 올린 파일을
                                                                읽은 결과(없으면 null)
+- GET  /v1/reports/projects/{project_id}/planned               "계획했던 성과" — 그 과제의 예상
+                                                               성과(안)에서 고른 것만, 네 묶음으로
+                                                               (참고용 — 보고서 값에 넣지 않는다,
+                                                               ADR 0124)
 
 몸통 = 파일(`…/files` 규약 — 본문 상한 20 MB). 읽기·고치기·한글 파일 내려받기는 공용 문서 경로
 (`GET·PUT /v1/docs/{id}`, `GET /v1/docs/{id}/hwpx`) 그대로 — 새 PUT·새 문서 종류·저장 규칙 훅이 없다
@@ -27,6 +31,7 @@ from fastapi import HTTPException, Query, Request
 from rra.application.ports import DocFileRejected, ProjectNotFound, ProjectUnreadable
 from rra.application.ports.report_reader import ReportUnreadable
 from rra.application.services.project_manager import DocConflict
+from rra.application.usecases.planned_outcomes import planned_for_project
 from rra.application.usecases.report_upload import NotAReport
 from rra.domain.rules import report_phase as phase_rules
 from rra.domain.rules import report_upload as rules
@@ -174,6 +179,18 @@ def register(app, ctx) -> None:
         ) as exc:
             raise _refused(exc) from None
         return _out(owner, saved.doc, saved=saved.saved)
+
+    @app.get(f"{base}/projects/{{project_id}}/planned")
+    async def planned_route(request: Request, project_id: str) -> dict[str, Any]:
+        """고른 예상 성과(안)를 지식재산권·논문·시제품·기타성과로 묶은 참고 — 과제 주인·관리자만.
+        고른 것이 없거나 예상 성과 기능이 꺼졌으면 빈 목록.
+        `unreadable` = 읽지 못해 빠진 예상 성과(안) 문서 수."""
+        ctx.require_login(request)
+        owner, project = ctx.own_project(request, project_id)
+        outcomes = ctx.services.get("outcomes")
+        view = planned_for_project(outcomes, ctx.projects, owner, project.id)
+        groups = [g.model_dump(mode="json") for g in view.groups]
+        return ctx.clean_data({"groups": groups, "unreadable": view.unreadable})
 
     @app.get(f"{base}/{{doc_id}}/upload")
     async def upload_result_route(request: Request, doc_id: str) -> dict[str, Any]:

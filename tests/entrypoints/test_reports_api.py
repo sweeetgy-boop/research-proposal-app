@@ -32,6 +32,7 @@ ROUTES = {
     ("POST", "/v1/reports/files"),
     ("POST", "/v1/reports/{doc_id}/files"),
     ("GET", "/v1/reports/{doc_id}/upload"),
+    ("GET", "/v1/reports/projects/{project_id}/planned"),
 }
 SPEC = report_spec()
 WANT = form_rules.normalize(SPEC, REPORT_VALUES)
