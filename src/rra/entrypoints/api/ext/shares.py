@@ -32,8 +32,10 @@ from rra.application.services.share_desk import (
     ShareNotFound,
     ShareThrottled,
 )
+from rra.domain.models.outcomes import DOC_KIND as OUTCOMES
 from rra.domain.models.project import kind_label
 from rra.domain.models.shares import ShareComment, ShareItem
+from rra.domain.rules import outcomes_share
 from rra.domain.rules import shares as rules
 from rra.domain.rules.shares import ShareRejected
 
@@ -125,6 +127,8 @@ def register(app, ctx) -> None:
 
     # 과제 폴더 틀에 꽂는다 — 공유받은 사람에게 지금 버전의 본문(과 한글 파일)만 열린다
     ctx.add_doc_access("shares", svc.readable)
+    # 예상 성과(안)는 고른 것만 — 그 기능이 꺼져 있어도 공유가 열려 있으면 걸린다 (ADR 0123)
+    ctx.add_shared_content("shares", OUTCOMES, outcomes_share.shared_content)
     ctx.add_project_field("shares", svc.project_summary)
 
     def _role(request: Request, doc_id: str) -> DocRole:

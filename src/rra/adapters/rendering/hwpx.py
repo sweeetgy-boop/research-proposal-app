@@ -44,7 +44,7 @@ from rra.application.ports.renderer import PhotoGroupFiles, RenderRejected
 from rra.domain.models import Confirmation, Draft, ProposerInfo, StrategyCatalog
 from rra.domain.models.figure import Figure, FigureFit, FigurePlacement
 from rra.domain.models.photo import PhotoPlacement
-from rra.domain.models.selection import TASK_TYPES, UTILIZATION
+from rra.domain.models.selection import TASK_TYPES, UTILIZATION, choice_name
 from rra.domain.rules import emphasis
 from rra.domain.rules import figure_fit as fit_rules
 from rra.domain.rules.llm_output import clean_sentence
@@ -270,7 +270,8 @@ def slot_values(
     confirmed = dict(confirmation.choices) if confirmation else {}
     missing = [k for k in required_choices if k in slots.choice and not confirmed.get(k)]
     if missing:
-        raise ConfirmationRequired(f"확정되지 않은 선택형 항목: {', '.join(missing)}")
+        names = ", ".join(choice_name(k) for k in missing)
+        raise ConfirmationRequired(f"확정되지 않은 선택형 항목: {names}")
 
     values: dict[str, str] = {}
     req = draft.request

@@ -167,7 +167,7 @@ def test_choices_come_only_from_confirmation_not_from_llm_proposal(slots, strate
 
 
 def test_missing_confirmation_is_refused(slots, strategy):
-    with pytest.raises(ConfirmationRequired, match="task_type"):
+    with pytest.raises(ConfirmationRequired, match="과제유형"):
         slot_values(draft(), slots, confirmation=None, proposer=None, strategy=strategy)
     # 실용화 계획은 하나도 체크하지 않아도 된다 — 모두 빈칸으로 나간다 (ADR 0123)
     values = slot_values(

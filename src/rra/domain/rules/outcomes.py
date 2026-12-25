@@ -68,7 +68,7 @@ from rra.domain.rules.outcome_text import (
     strip_html,
     title_words,
 )
-from rra.domain.rules.planned_lines import without_planned
+from rra.domain.rules.planned_lines import drop_planned
 from rra.domain.rules.project_docs import GuardRejected
 from rra.domain.rules.trust import escape_untrusted
 
@@ -154,7 +154,7 @@ def _flat(value: Any) -> list[str]:
 
 
 def _item(key: str, title: str, lines: Iterable[str], chars: int) -> BasisItem | None:
-    kept = [ln for ln in without_planned(lines) if ln]
+    kept = [ln for ln in lines if ln]
     text = " ".join(kept)[:chars].strip()
     return BasisItem(key=key, title=title, text=text) if text else None
 
@@ -168,7 +168,7 @@ def basis_from_values(
         section = spec.section(key)
         if section is None:
             continue
-        item = _item(key, section.title, _flat(values.get(key)), chars)
+        item = _item(key, section.title, _flat(drop_planned(values.get(key))), chars)
         if item is not None:
             out.append(item)
     return out
@@ -178,7 +178,7 @@ def basis_from_idea(request: ProposalRequest, *, chars: int) -> list[BasisItem]:
     """② 입력 → 글이 있는 근거 항목."""
     out: list[BasisItem] = []
     for key, title in IDEA_BASIS:
-        item = _item(key, title, _flat(getattr(request, key, "")), chars)
+        item = _item(key, title, _flat(drop_planned(getattr(request, key, ""))), chars)
         if item is not None:
             out.append(item)
     return out
@@ -661,6 +661,11 @@ def guard_content(current: Mapping[str, Any] | None, incoming: Mapping[str, Any]
 
 
 # ── 5. 연구계획서에 넣기 ──────────────────────────────────
+def plan_lines(content: Mapping[str, Any] | None) -> list[str]:
+    """연구계획서 모든 칸의 줄 — 이미 넣은 줄인지 볼 때 쓴다."""
+    return _flat((content or {}).get("values"))
+
+
 def merge_plan_values(
     values: Mapping[str, Any], lines: Mapping[str, Sequence[str]]
 ) -> tuple[dict[str, Any], int]:

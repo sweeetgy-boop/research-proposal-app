@@ -7,13 +7,25 @@ import pytest
 from rra.composition import build_forms
 from rra.config_loader import feature_config
 from rra.domain.models.outcome_kinds import KindCandidate
-from rra.domain.models.outcomes import Candidate, CheckRecord, OutcomesContent, OutcomesSettings
+from rra.domain.models.outcomes import (
+    AppliedRecord,
+    Candidate,
+    CheckRecord,
+    OutcomesContent,
+    OutcomesSettings,
+    ProposalRecord,
+)
 from rra.domain.models.selection import UTILIZATION
 from rra.domain.rules import outcome_checks as checks
 from rra.domain.rules import outcomes as rules
 from rra.domain.rules import patents, plans, promo_stages, slides
-from rra.domain.rules.outcomes_share import share_items
-from rra.domain.rules.planned_lines import APPLIED_PREFIX, is_planned, without_planned
+from rra.domain.rules.outcomes_share import share_items, shared_content
+from rra.domain.rules.planned_lines import (
+    APPLIED_PREFIX,
+    drop_planned,
+    is_planned,
+    without_planned,
+)
 from rra.domain.rules.utilization import proposable, proposed, unchecked
 from rra.settings import Settings
 from tests import outcomes_c6caa599 as old
@@ -141,6 +153,8 @@ def test_body_block_when_a_target_section_is_empty():
     assert checks.body_block(full, {}) is None
     msg = checks.body_block({**full, "utilization": []}, {"utilization": "4 활용계획"})
     assert "'4 활용계획'" in msg
+    msg = checks.body_block({"utilization": ["글"]}, {"expected_technology": "3 기대효과"})
+    assert "'3 기대효과'" in msg
 
 
 def test_broken_records_do_not_break_the_document_and_the_old_code_ignores_them():
@@ -183,6 +197,26 @@ def test_planned_lines_are_not_evidence_elsewhere():
     assert patents.basis_from_values(PROPOSAL, {key: [LINE]}, [key], chars=500) == []
 
 
+@pytest.mark.parametrize("first", [LINE, f"  {LINE}  "])
+def test_only_the_planned_line_of_a_long_text_is_dropped(first):
+    """사용자가 여러 줄로 쓴 글의 첫 줄이 그 말로 시작해도 나머지 줄은 근거로 남는다."""
+    key = "expected_technology"
+    section = PROPOSAL.section(key)
+    long = f"{first}\n감지 기술을 확보한다.\n점검 시간을 줄인다."
+    rest = "감지 기술을 확보한다.\n점검 시간을 줄인다."
+    assert plans._texts(long) == [rest] and plans._texts({"a": [long]}) == [rest]
+    assert without_planned([long, LINE]) == [rest]
+    assert drop_planned({"a": long, "n": 3}) == {"a": rest, "n": 3}
+    assert drop_planned("글\n") == "글\n" and without_planned(["", 3]) == ["", 3]
+    flat = rest.replace("\n", " ")
+    assert slides.item_lines(section, [long]) == [flat]
+    assert promo_stages._lines(section, [long], None) == rest.splitlines()
+    (basis,) = patents.basis_from_values(PROPOSAL, {key: [long]}, [key], chars=500)
+    assert basis.text == flat
+    (basis,) = rules.basis_from_values(PROPOSAL, {key: [long]}, [key], chars=500)
+    assert basis.text == flat
+
+
 # ── 공유 본문은 고른 것만 ──────────────────────────────────
 def test_share_body_has_only_what_was_chosen():
     items = share_items(content(more=("manual-1",)).model_dump(mode="json"))
@@ -199,3 +233,79 @@ def test_share_body_when_nothing_is_chosen():
     for raw in (content(chosen=(), more=()).model_dump(mode="json"), {}, None, {"candidates": 3}):
         (only,) = share_items(raw)
         assert only.text == "고른 성과 없음"
+
+
+def rich():
+    """남기지 않을 칸까지 모두 채운 문서 — 앞으로 더해질 칸도 하나."""
+    c = content(more=("manual-1",), checked=[CheckRecord(target="plan", id="d-7", keys=["manual"])])
+    raw = c.model_dump(mode="json")
+    raw["source"] = {"origin": "run", "run_id": "비밀번호", "plan_doc_id": "d-8", "title": "과제"}
+    raw["basis"] = [{"key": "goal", "title": "목적", "text": "공유하지 않은 제안 글"}]
+    raw["search"] = {"queries": ["비밀 검색어"], "searched_at": "2026", "found": {"patent": 7}}
+    raw["dropped"] = {"similar": 3}
+    raw["asked"] = [{"key": "software", "label": "물은 종류", "ok": True}]
+    raw["field_guess"] = {"field": "management", "why": "짐작한 까닭"}
+    raw["applied"] = [{"plan_doc_id": "d-9", "plan_version": 2, "ids": ["patent-1"]}]
+    raw["applied_proposals"] = [{"run_id": "비밀번호", "version": 2, "ids": ["patent-1"]}]
+    raw["candidates"][0]["quote"] = "공유하지 않은 구절"
+    raw["새 칸"] = "나중에 더해질 것"
+    return raw
+
+
+def test_shared_content_keeps_named_fields_of_chosen_outcomes_only():
+    out = shared_content(rich())
+    assert set(out) == {"source", "candidates", "chosen", "more", "more_chosen"}
+    assert out["source"] == {"origin": "run", "title": "과제"}
+    assert [c["id"] for c in out["candidates"]] == out["chosen"] == ["patent-1"]
+    assert [c["id"] for c in out["more"]] == out["more_chosen"] == ["manual-1"]
+    for hidden in ("비밀", "공유하지 않은", "배수 연구", "배수 개선", "옛것", "d-7", "d-8", "d-9"):
+        assert hidden not in str(out), hidden
+    assert "나중에" not in str(out) and "짐작" not in str(out) and "물은 종류" not in str(out)
+    # 공유 화면의 항목은 거른 내용으로 만들어도 같다, 두 번 걸러도 같다
+    assert share_items(out) == share_items(rich()) and shared_content(out) == out
+    empty = shared_content(None)
+    assert empty["candidates"] == empty["chosen"] == empty["more"] == []
+
+
+# ── 전에 넣은 성과의 줄이 지금 글에 없을 때 ────────────────
+def test_edited_line_is_not_put_in_again_unless_asked():
+    c = content(chosen=("patent-1", "paper-1"), more=())
+    first = checks.to_insert(CFG, c, ["본문."], [])
+    assert first.count == 4 and first.ids == ("patent-1", "paper-1") and first.held == ()
+    edited = [*first.effect[1:], *first.use, "예상 성과(안): 배수 장치 특허(고친 말)"]
+    now = checks.to_insert(CFG, c, edited, ["patent-1", "paper-1"])
+    assert now.count == 0 and now.held == ("특허 「배수 장치」",)
+    again = checks.to_insert(CFG, c, edited, ["patent-1", "paper-1"], again=True)
+    assert again.effect == (first.effect[0],) and again.use == () and again.held == ()
+    # 새로 고른 것은 그대로 들어간다
+    mixed = checks.to_insert(CFG, c, edited, ["patent-1"])
+    assert mixed.count == 0 and mixed.held == ("특허 「배수 장치」",)
+    fresh = checks.to_insert(CFG, c, [], ["patent-1"])
+    assert fresh.ids == ("paper-1",) and fresh.count == 2 and len(fresh.held) == 1
+
+
+def test_insert_records_belong_to_one_document():
+    c = content().model_copy(
+        update={
+            "applied": [AppliedRecord(plan_doc_id="d-1", plan_version=1, ids=["patent-1"])],
+            "applied_proposals": [ProposalRecord(run_id="r-1", version=2, ids=["manual-1"])],
+        }
+    )
+    assert checks.inserted_in_plan(c, "d-1") == {"patent-1"}
+    assert checks.inserted_in_proposal(c, "r-1") == {"manual-1"}
+    assert checks.inserted_in_plan(c, "d-2") == checks.inserted_in_proposal(c, "d-1") == set()
+
+
+def test_records_are_appended_and_only_the_last_forty_stay():
+    rows = [CheckRecord(target="plan", id=f"d-{i}", keys=["manual"]) for i in range(40)]
+    new = CheckRecord(target="proposal", id="r-1", keys=["other"])
+    out = checks.with_record(rows, new)
+    assert len(out) == 40 and out[0]["id"] == "d-1" and out[-1]["id"] == "r-1"
+    assert [r["id"] for r in checks.with_record(rows[:1], new)] == ["d-0", "r-1"]
+
+
+def test_proposal_records_do_not_break_the_old_parser_or_the_document():
+    raw = content().model_dump(mode="json")
+    raw["applied_proposals"] = [{"run_id": "r-1", "version": 2, "ids": ["patent-1"]}, {"x": 1}]
+    assert [r.run_id for r in rules.read_content(raw).applied_proposals] == ["r-1"]
+    assert [c.id for c in old.read_content(raw).candidates] == ["patent-1", "paper-1"]

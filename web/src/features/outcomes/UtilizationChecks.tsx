@@ -15,11 +15,24 @@ import { toggle } from "./model";
 
 const NAMES = { proposal: "제안서", plan: "연구계획서" } as const;
 
+/** 전에 넣은 성과의 줄이 지금 글에 없다 — 저절로 다시 넣지 않고, 겹칠 수 있음을 알린 뒤 사용자가 누르면 넣는다 */
+export function HeldNotice({ text, disabled, onAgain }: { text: string; disabled: boolean; onAgain: () => void }) {
+  return (
+    <div role="status" className="space-y-2 rounded-lg border border-warning/40 bg-apricot px-3 py-2 text-sm text-apricot-foreground" data-testid="body-held">
+      <UntrustedText as="p" className="break-words" text={text} />
+      <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={onAgain}>
+        그래도 다시 넣기
+      </Button>
+    </div>
+  );
+}
+
 export function UtilizationChecks({
   docId,
   target,
   hold,
   body = false,
+  onForm,
 }: {
   docId: string;
   target: CheckTarget;
@@ -27,6 +40,8 @@ export function UtilizationChecks({
   hold?: string | null;
   /** 제안서 본문에 넣는 단추도 보인다 */
   body?: boolean;
+  /** 같은 화면의 체크 칸(⑥)에 지금 보이는 항목 — 저장된 것과 다르면 "아직 저장 전"을 보인다 */
+  onForm?: string[];
 }) {
   const kind = "run_id" in target ? "proposal" : "plan";
   const q = useChecks(docId, target);
@@ -59,10 +74,10 @@ export function UtilizationChecks({
       setPicked([]);
       toast(out.added > 0 ? `${NAMES[kind]}의 실용화 계획에 ${out.added}개 항목을 체크했습니다.` : "이미 체크된 항목입니다.", "success");
     });
-  const onBody = () =>
+  const onBody = (again = false) =>
     act("body", async () => {
       if (!view || !("run_id" in target)) return;
-      const out = await applyToProposal(docId, target.run_id, view.version);
+      const out = await applyToProposal(docId, target.run_id, view.version, again);
       setOver(out.over.map((o) => `${o.title} ${o.chars}자(상한 ${o.limit}자)`));
       await after();
       toast(out.added > 0 ? "고른 예상 성과(안)를 제안서에 넣어 새 버전으로 저장했습니다." : "이미 넣은 내용입니다.", "success");
@@ -100,6 +115,12 @@ export function UtilizationChecks({
                       <span className="min-w-0 break-words">
                         {r.label}
                         {r.checked && <span className="text-muted-foreground"> (체크됨)</span>}
+                        {onForm && onForm.includes(r.key) !== r.checked && (
+                          <span className="text-muted-foreground" data-testid="check-unsaved">
+                            {" "}
+                            {r.checked ? "(위 체크 칸에서 풀었습니다 — 아직 저장 전)" : "(위 체크 칸에서 체크했습니다 — 아직 저장 전)"}
+                          </span>
+                        )}
                         <UntrustedText as="span" className="block text-xs text-muted-foreground" text={`제안한 까닭: ${r.because.join(", ")}`} />
                       </span>
                     </label>
@@ -133,8 +154,12 @@ export function UtilizationChecks({
             )}
             {body && view.rows.length > 0 && !view.blocked && !hold && (
               <p className="break-words text-xs text-muted-foreground" data-testid="body-note">
-                {view.body_blocked ?? (view.to_add === 0 ? "고른 것은 이미 제안서에 들어 있습니다." : "넣으면 기술혁신 측면·실용화 계획 끝에 한 줄씩 붙고 새 버전이 됩니다.")}
+                {view.body_blocked ??
+                  (view.to_add === 0 ? (view.held_notice ? "새로 넣을 것이 없습니다." : "고른 것은 이미 제안서에 들어 있습니다.") : "넣으면 기술혁신 측면·실용화 계획 끝에 한 줄씩 붙고 새 버전이 됩니다.")}
               </p>
+            )}
+            {body && view.held_notice && !view.blocked && !hold && (
+              <HeldNotice text={view.held_notice} disabled={busy !== null || !!view.body_blocked} onAgain={() => void onBody(true)} />
             )}
             {over.length > 0 && (
               <p role="status" className="break-words text-sm text-destructive" data-testid="body-over">

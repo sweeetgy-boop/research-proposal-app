@@ -5,7 +5,8 @@
 - 제안일 뿐이다. 저장은 사용자가 고른 key 만(`picked_keys`), 이미 체크된 것은 지우지 않고
   합친다(`merged`). 고른 성과를 나중에 빼도 체크는 그대로 두고 알리기만 한다(`left_over`).
 - 본문에 넣기는 고른 성과만 규칙 문장으로(`chosen_lines`). 같은 줄이 문서 어느 칸에 있어도 다시
-  넣지 않는다(`missing_lines`) — 제안서에서 이어 쓴 연구계획서에도 그 줄이 옮겨져 있다.
+  넣지 않는다(`missing_lines`) — 제안서에서 이어 쓴 연구계획서에도 그 줄이 옮겨져 있다. 전에 넣은
+  성과의 줄을 사용자가 고쳤으면 저절로 다시 넣지 않고 알린다(`to_insert`).
 """
 
 from __future__ import annotations
@@ -13,7 +14,9 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
-from rra.domain.models.outcomes import CheckRecord, OutcomesContent, OutcomesSettings
+from pydantic import BaseModel
+
+from rra.domain.models.outcomes import OutcomesContent, OutcomesSettings
 from rra.domain.models.selection import UTILIZATION
 from rra.domain.rules import outcomes as base
 from rra.domain.rules.outcome_kinds import kind_lines
@@ -117,8 +120,9 @@ def left_over(
     return [k for k in UTILIZATION if k in added - now and k in set(checked)]
 
 
-def with_record(content: OutcomesContent, record: CheckRecord) -> list[dict]:
-    return [r.model_dump(mode="json") for r in [*content.checked, record][-40:]]
+def with_record(rows: Sequence[BaseModel], record: BaseModel) -> list[dict]:
+    """기록 끝에 하나를 더한 저장 값 — 최근 40건."""
+    return [r.model_dump(mode="json") for r in [*rows, record][-40:]]
 
 
 # ── 본문에 넣기 ───────────────────────────────────────────
@@ -136,6 +140,59 @@ def missing_lines(texts: Iterable[str], lines: Sequence[str]) -> list[str]:
     """문서 글(모든 칸)에 아직 없는 줄 — 겹친 줄은 한 번."""
     have = {" ".join(t.split()) for t in texts}
     return [ln for ln in dict.fromkeys(lines) if " ".join(ln.split()) not in have]
+
+
+@dataclass(frozen=True)
+class Insert:
+    """문서에 넣을 것 — 아직 없는 줄만."""
+
+    effect: tuple[str, ...]
+    use: tuple[str, ...]
+    ids: tuple[str, ...]  # 그 줄의 성과
+    held: tuple[str, ...]  # 전에 이 문서에 넣은 성과인데 넣은 줄이 지금 글에 없다 — 넣지 않는다
+
+    @property
+    def count(self) -> int:
+        return len(self.effect) + len(self.use)
+
+
+def to_insert(
+    settings: OutcomesSettings,
+    content: OutcomesContent,
+    texts: Iterable[str],
+    before: Iterable[str],
+    *,
+    again: bool = False,
+) -> Insert:
+    """고른 성과의 줄 가운데 문서 글에 없는 것. 전에 이 문서에 넣은 성과(`before`)의 줄이 없으면
+    사용자가 고쳤거나 지웠거나 전 버전으로 되돌린 것이다 — 글만으로는 가를 수 없으므로 넣지 않고
+    `held` 로 알린다. 사용자가 다시 넣겠다고 하면(`again`) 넣는다."""
+    have, known = list(texts), set(before)
+    effect, use = chosen_lines(settings, content)
+    out_effect: list[str] = []
+    out_use: list[str] = []
+    ids: list[str] = []
+    held: list[str] = []
+    for p, e, u in zip(picked(settings, content), effect, use, strict=True):
+        new_e = missing_lines([*have, *out_effect], [e])
+        new_u = missing_lines([*have, *out_use], [u])
+        if not new_e and not new_u:
+            continue
+        if p.id in known and not again:
+            held.append(p.shown)
+            continue
+        out_effect += new_e
+        out_use += new_u
+        ids.append(p.id)
+    return Insert(tuple(out_effect), tuple(out_use), tuple(ids), tuple(held))
+
+
+def inserted_in_plan(content: OutcomesContent, plan_doc_id: str) -> set[str]:
+    return {i for r in content.applied if r.plan_doc_id == plan_doc_id for i in r.ids}
+
+
+def inserted_in_proposal(content: OutcomesContent, run_id: str) -> set[str]:
+    return {i for r in content.applied_proposals if r.run_id == run_id for i in r.ids}
 
 
 # ── 제안서의 상태 ─────────────────────────────────────────

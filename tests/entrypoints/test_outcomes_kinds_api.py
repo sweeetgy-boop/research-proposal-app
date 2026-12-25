@@ -272,6 +272,8 @@ async def test_shared_reader_sees_default_order_and_no_field(app):
         ha, hb = await staff(a, "E2E-0001"), await staff(b, "E2E-0002")
         rid = await new_run(a, ha)
         view = await suggest(a, ha, run_id=rid)
+        r = await choose(a, ha, view, ["manual-1", "patent-1"])
+        assert r.status_code == 200, r.text
         pid = await project_of(a, ha, rid)
         await a.put(field_url(pid), headers=ha, json={"field": "management"})
         ctx = app.state.api_context
@@ -279,7 +281,8 @@ async def test_shared_reader_sees_default_order_and_no_field(app):
         ctx.add_doc_access("test_access", lambda doc, who: True)
         got = (await b.get(f"/v1/outcomes/{view['doc_id']}", headers=hb)).json()["outcomes"]
         assert got["shared"] is True and got["field"] is None and got["others_notice"] is None
-        assert keys(got) == keys(view)
+        # 고른 것이 있는 종류만, 분야와 무관한 기본 순서로 (ADR 0123)
+        assert keys(got) == [k for k in keys(view) if k in ("patent", "manual")]
         assert (await b.get(field_url(pid), headers=hb)).status_code == 404
 
 

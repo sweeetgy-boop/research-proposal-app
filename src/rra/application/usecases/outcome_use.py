@@ -10,8 +10,8 @@
 - 제안서의 체크는 확정값(`RunManager.add_confirmed` — 있던 체크를 지우지 않는다), 본문은 ④ 편집과
   같은 길(`RunManager.apply_edits` — 새 버전). 마무리했거나 검토·생성 중이면 막고 까닭을 준다.
 - 연구계획서는 그 문서의 저장 규칙(`guard`)을 지나 `base_version` 으로 저장한다.
-- 무엇을 체크했는지는 예상 성과 문서의 새 칸 `checked` 에만 남긴다 — 확정값·계획서 값의 꼴은
-  그대로다(직전 코드로 되돌려도 그대로 열린다).
+- 무엇을 체크했고 어느 제안서에 넣었는지는 예상 성과 문서의 새 칸 `checked`·`applied_proposals`
+  에만 남긴다 — 확정값·계획서 값의 꼴은 그대로다(직전 코드로 되돌려도 그대로 열린다).
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ from rra.application.usecases.outcomes import (
     PlanConflict,
     ProjectMismatch,
 )
-from rra.domain.models.outcomes import PLAN_KIND, CheckRecord, OutcomesSettings
+from rra.domain.models.outcomes import PLAN_KIND, CheckRecord, OutcomesSettings, ProposalRecord
 from rra.domain.models.review import EditRequest, SectionEdit
 from rra.domain.rules import outcome_checks as checks
 from rra.domain.rules import outcomes as rules
@@ -52,7 +52,8 @@ class ChecksView:
     left: list[str] = field(default_factory=list)  # 전에 여기서 체크했는데 지금 고른 것과 무관
     blocked: str | None = None  # 체크를 저장할 수 없는 까닭
     body_blocked: str | None = None  # 본문에 넣을 수 없는 까닭
-    to_add: int = 0  # 본문에 아직 없는 줄 수
+    to_add: int = 0  # 넣기를 누르면 들어갈 줄 수
+    held: list[str] = field(default_factory=list)  # 전에 넣었는데 그 줄이 지금 글에 없는 성과
 
 
 @dataclass
@@ -68,6 +69,7 @@ class ProposalApplied:
     version: int
     added: int
     over: list[dict[str, Any]]  # 상한을 넘은 항목 {title, chars, limit} — 막지 않고 알린다
+    held: list[str] = field(default_factory=list)  # 전에 넣은 성과라 다시 넣지 않은 것
 
 
 def _values(plan_doc: Any) -> dict[str, Any]:
@@ -110,7 +112,9 @@ class OutcomeUse:
         checked = list(confirmed.get(UTILIZATION_KEY) or [])
         blocked = checks.proposal_block(view.state.status, legacy=view.legacy)
         texts = _texts(view.sections)
-        effect, use = checks.chosen_lines(self.settings, content)
+        insert = checks.to_insert(
+            self.settings, content, _flat(texts), checks.inserted_in_proposal(content, run_id)
+        )
         return ChecksView(
             target="proposal",
             version=view.version,
@@ -120,7 +124,8 @@ class OutcomeUse:
             body_blocked=blocked
             or (checks.UNSAVED if view.has_working else None)
             or checks.body_block(texts, self.runs.generate.rules.titles),
-            to_add=len(checks.missing_lines(_flat(texts), [*effect, *use])),
+            to_add=insert.count,
+            held=list(insert.held),
         )
 
     async def check_proposal(
@@ -139,9 +144,10 @@ class OutcomeUse:
         return CheckResult(await self.proposal_checks(owner, mine, run_id), mine, added)
 
     async def apply_proposal(
-        self, owner: str, doc: Any, run_id: str, *, base_version: int
+        self, owner: str, doc: Any, run_id: str, *, base_version: int, again: bool = False
     ) -> ProposalApplied:
-        """고른 성과의 줄을 기대효과(기술혁신 측면)·실용화 계획 끝에 덧붙여 새 버전으로."""
+        """고른 성과의 줄을 기대효과(기술혁신 측면)·실용화 계획 끝에 덧붙여 새 버전으로. 전에 넣은
+        성과는 `again` 일 때만 다시 넣는다."""
         view = await self._proposal(owner, doc, run_id)
         content = rules.read_content(doc.content)
         if not content.all_chosen():
@@ -156,14 +162,16 @@ class OutcomeUse:
             raise ProposalBlocked(blocked)
         if base_version != view.version:
             raise PlanConflict(CONFLICT)
-        have = _flat(texts)
-        lines = dict(
-            zip(checks.PROPOSAL_KEYS, checks.chosen_lines(self.settings, content), strict=True)
+        insert = checks.to_insert(
+            self.settings,
+            content,
+            _flat(texts),
+            checks.inserted_in_proposal(content, run_id),
+            again=again,
         )
-        new = {key: checks.missing_lines(have, ls) for key, ls in lines.items()}
-        added = sum(len(ls) for ls in new.values())
-        version, sections = view.version, view.sections
-        if added:
+        new = dict(zip(checks.PROPOSAL_KEYS, (insert.effect, insert.use), strict=True))
+        version, sections, mine = view.version, view.sections, doc
+        if insert.count:
             edits = EditRequest(
                 sections=[
                     SectionEdit(section=key, texts=[*texts[key], *ls])
@@ -180,7 +188,13 @@ class OutcomeUse:
             except (EditRejected, RunBusy) as exc:
                 raise ProposalBlocked(CANNOT_SAVE) from exc
             version, sections = saved.version, saved.sections
-        return ProposalApplied(doc, version, added, self._over(sections))
+            record = ProposalRecord(
+                run_id=run_id, version=version, ids=list(insert.ids), at=self.clock()
+            )
+            mine = self._append(owner, doc.id, "applied_proposals", record)
+        return ProposalApplied(
+            mine, version, insert.count, self._over(sections), list(insert.held)
+        )
 
     def _over(self, sections: Sequence[Any]) -> list[dict[str, Any]]:
         lint = self.runs.generate.rules
@@ -199,14 +213,19 @@ class OutcomeUse:
         content = rules.read_content(doc.content)
         values = _values(plan_doc)
         checked = _checked(values)
-        effect, use = checks.chosen_lines(self.settings, content)
-        lines = {rules.EFFECT_KEY: effect, rules.USE_KEY: use}
+        insert = checks.to_insert(
+            self.settings,
+            content,
+            rules.plan_lines(plan_doc.content),
+            checks.inserted_in_plan(content, plan_doc.id),
+        )
         return ChecksView(
             target="plan",
             version=plan_doc.version,
             rows=checks.check_rows(self.settings, content, checked),
             left=checks.left_over(self.settings, content, "plan", plan_doc.id, checked),
-            to_add=rules.merge_plan_values(values, lines)[1],
+            to_add=insert.count,
+            held=list(insert.held),
         )
 
     def check_plan(
@@ -245,14 +264,17 @@ class OutcomeUse:
         읽는다)."""
         if not added:
             return doc
-        now = self.projects.get_doc(owner, doc.id)
         record = CheckRecord(target=target, id=target_id, keys=added, at=self.clock())  # type: ignore[arg-type]
-        content = rules.read_content(now.content)
+        return self._append(owner, doc.id, "checked", record)
+
+    def _append(self, owner: str, doc_id: str, key: str, record: Any) -> Any:
+        now = self.projects.get_doc(owner, doc_id)
+        rows = getattr(rules.read_content(now.content), key)
         return self.projects.save_doc(
             owner,
             now.id,
             base_version=now.version,
-            content={**dict(now.content or {}), "checked": checks.with_record(content, record)},
+            content={**dict(now.content or {}), key: checks.with_record(rows, record)},
         ).doc
 
 

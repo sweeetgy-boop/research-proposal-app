@@ -245,7 +245,9 @@ def submit_check(
         )
     )
 
-    unconfirmed = [k for k in rules.choices if not confirmed.get(k)]
+    # 실용화 계획은 비워 둘 수 있다 — 미확정으로 세지 않는다. 비었다는 알림은
+    # 마무리 화면에서 한 번만 (ADR 0123)
+    unconfirmed = [k for k in rules.choices if k not in OPTIONAL_CHOICES and not confirmed.get(k)]
     options = {k: dict(v) for k, v in (choice_options or {}).items()}
     choice_rows = [
         {

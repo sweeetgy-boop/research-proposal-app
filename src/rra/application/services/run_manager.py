@@ -107,6 +107,7 @@ from rra.domain.models.run import (
     plan_steps,
     section_step,
 )
+from rra.domain.models.selection import choice_name
 from rra.domain.rules import draft_failures, emphasis, review_flow
 from rra.domain.rules import figure_job as figure_job_rules
 from rra.domain.rules import figures as figure_rules
@@ -2932,17 +2933,18 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
         for key, values in choices.items():
             spec = self.generate.rules.choices.get(key)
             if spec is None:
-                raise ConfirmRejected(f"선택형 항목이 아닙니다: {key}")
+                raise ConfirmRejected("이 양식의 선택형 항목이 아닙니다.")
+            title = self.generate.rules.titles.get(key) or choice_name(key)
             picked = list(dict.fromkeys(values))
             if not picked and key in OPTIONAL_CHOICES:
                 merged.pop(key, None)
                 continue
             unknown = [v for v in picked if v not in options.get(key, {})]
             if unknown:
-                raise ConfirmRejected(f"{key}: 선택지에 없는 값 {unknown}")
+                raise ConfirmRejected(f"'{title}': 선택지에 없는 값이 있습니다.")
             if not max(spec.min, 1) <= len(picked) <= spec.max:
                 raise ConfirmRejected(
-                    f"{key}: {max(spec.min, 1)}~{spec.max}개를 골라야 합니다 ({len(picked)}개)."
+                    f"'{title}': {max(spec.min, 1)}~{spec.max}개를 골라야 합니다 ({len(picked)}개)."
                 )
             merged[key] = picked
         confirmation = Confirmation(choices=merged, updated_at=self._clock())

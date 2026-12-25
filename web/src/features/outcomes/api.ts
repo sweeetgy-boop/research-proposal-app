@@ -120,10 +120,10 @@ export const saveChoices = (id: string, baseVersion: number, chosen: string[]) =
     method: "PUT",
     body: { base_version: baseVersion, chosen },
   });
-export const applyToPlan = (id: string, planDocId: string, baseVersion: number) =>
-  request<{ outcomes: OutcomesView; plan: { doc_id: string; version: number; project_id: string | null }; added: number }>(
+export const applyToPlan = (id: string, planDocId: string, baseVersion: number, again = false) =>
+  request<{ outcomes: OutcomesView; plan: { doc_id: string; version: number; project_id: string | null }; added: number; held_notice?: string | null }>(
     `${V}/outcomes/${enc(id)}/apply`,
-    { method: "POST", body: { plan_doc_id: planDocId, base_version: baseVersion } },
+    { method: "POST", body: { plan_doc_id: planDocId, base_version: baseVersion, again } },
   );
 
 /** 실용화 계획 체크를 제안·저장할 문서 — 내 제안서 또는 내 연구계획서(그 버전) */
@@ -136,17 +136,19 @@ export interface ChecksView {
   left_notice: string | null;
   blocked: string | null;
   body_blocked: string | null;
-  /** 제안서·계획서에 아직 없는 줄 수 */
+  /** 넣기를 누르면 들어갈 줄 수 */
   to_add: number;
+  /** 전에 넣은 성과인데 그 줄이 지금 글에 없다는 안내 — 없으면 null */
+  held_notice?: string | null;
 }
 const targetQuery = (t: CheckTarget) => ("run_id" in t ? `run_id=${enc(t.run_id)}` : `plan_doc_id=${enc(t.plan_doc_id)}`);
 export const getChecks = (id: string, t: CheckTarget) => request<{ checks: ChecksView }>(`${V}/outcomes/${enc(id)}/checks?${targetQuery(t)}`);
 export const saveChecks = (id: string, t: CheckTarget, keys: string[]) =>
   request<{ checks: ChecksView; outcomes: OutcomesView; added: number }>(`${V}/outcomes/${enc(id)}/checks`, { method: "POST", body: { ...t, keys } });
-export const applyToProposal = (id: string, runId: string, baseVersion: number) =>
+export const applyToProposal = (id: string, runId: string, baseVersion: number, again = false) =>
   request<{ version: number; added: number; over: { title: string; chars: number; limit: number }[] }>(`${V}/outcomes/${enc(id)}/apply-proposal`, {
     method: "POST",
-    body: { run_id: runId, base_version: baseVersion },
+    body: { run_id: runId, base_version: baseVersion, again },
   });
 export const projectOfRun = (runId: string) => request<{ project: { id: string } }>(`${V}/runs/${enc(runId)}/project`);
 

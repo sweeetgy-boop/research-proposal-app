@@ -3,6 +3,8 @@
  *    ⑥ 에서 AI 제안은 글로만, 내려받은 한글 파일의 체크 칸은 직접 고른 것뿐
  *  - 하나도 체크하지 않으면 ⑥ 에서 한 번 알리고 막지 않는다, 파일의 가~차는 모두 빈칸
  *  - 연구계획서: 체크 제안 → 체크 칸에 보임 → 직접 풀고 "차"를 체크해 저장
+ *  - ⑥ 에서 고르는 사이 다른 창에서 저장한 체크는 남고 알린다
+ *  - 공유받은 사람의 예상 성과 화면에는 고른 것만 보인다
  *  - 390·360px 에서 넘치지 않고 접근성 위반이 없다
  *  RRA_OUTCOMES_SHOTS=<폴더> 이면 화면을 캡처한다. */
 import { expect, test, type Page } from "@playwright/test";
@@ -205,4 +207,57 @@ test("연구계획서 — 체크 제안과 체크 칸을 직접 고치기", asyn
   await expectNoInternalIds(page);
   await checkNarrow(page);
   await axe(page, '[data-testid="check-utilization_methods"]');
+});
+
+test("다른 창에서 저장한 체크를 ⑥ 이 지우지 않고, 공유받은 사람에게는 고른 것만 보인다", async ({ page, browser }) => {
+  test.setTimeout(240_000);
+  await loginStaff(page, STAFF);
+  const runId = await createRun(page);
+  const projectId = await projectOf(page, runId);
+  await page.goto(`/projects/${projectId}`);
+  const panel = page.locator('[data-panel="outcomes"]');
+  await panel.getByRole("button", { name: "예상 성과(안) 받기" }).click();
+  await panel.getByTestId("outcomes-manual").getByRole("checkbox").first().check({ timeout: 60_000 });
+  await panel.getByRole("button", { name: "고른 것 저장" }).click();
+  await expect(panel.getByRole("button", { name: "고른 것 저장" })).toBeDisabled();
+  await finalReview(page, runId);
+
+  // ⑥ 에서 "사"를 체크해 둔 채로
+  await page.goto(`/runs/${runId}/finalize`);
+  const field = page.locator("form fieldset").first();
+  await field.getByRole("checkbox", { name: /^사\. 컴퓨터/ }).check();
+  await field.getByRole("checkbox", { name: /^아\. 매뉴얼/ }).check();
+  await expect(page.getByTestId("check-unsaved")).toContainText("아직 저장 전");
+  await field.getByRole("checkbox", { name: /^아\. 매뉴얼/ }).uncheck();
+  await expect(page.getByTestId("check-unsaved")).toHaveCount(0);
+  // 다른 창의 과제 폴더에서 "아"를 체크해 저장한다
+  const other = await page.context().newPage();
+  await other.goto(`/projects/${projectId}`);
+  const checks = other.locator('[data-panel="outcomes"]').getByTestId("checks-proposal");
+  await checks.getByRole("checkbox", { name: /아\. 매뉴얼/ }).check();
+  await checks.getByRole("button", { name: "고른 항목 체크하기" }).click();
+  await expect(checks).toContainText("(체크됨)");
+  await other.close();
+  await expect(field.getByRole("checkbox", { name: /^사\. 컴퓨터/ })).toBeChecked();
+  const file = await download(page, "two-windows.hwpx");
+  expect(checkedItems(file)).toEqual(["사", "아"]);
+
+  // 공유 — 받은 사람이 문서를 바로 열어도 고르지 않은 후보는 없다
+  const docs = (await (await page.request.get(`/v1/outcomes?project_id=${projectId}`)).json()) as { docs: { doc_id: string }[] };
+  const docId = docs.docs[0]!.doc_id;
+  const csrf = await page.evaluate(() => sessionStorage.getItem("rra-csrf") ?? "");
+  const shared = await page.request.post("/v1/shares", { headers: { "X-RRA-CSRF": csrf }, data: { doc_id: docId, staff_no: "E2E-0001", level: "view" } });
+  expect(shared.status(), await shared.text()).toBe(201);
+  const context = await browser.newContext();
+  const reader = await context.newPage();
+  await loginStaff(reader, "E2E-0001");
+  await reader.goto(`/outcomes/${docId}`);
+  await expect(reader.getByTestId("outcome-row")).toHaveCount(1);
+  await expect(reader.getByTestId("outcomes-manual")).toBeVisible();
+  await expect(reader.getByText("문서 주인이 고른 것만 보이고")).toBeVisible();
+  await expect(reader.getByText(/찾은 기존 건/)).toHaveCount(0);
+  await expectNoInternalIds(reader);
+  await checkNarrow(reader);
+  await axe(reader, '[data-testid="outcomes-card"]');
+  await context.close();
 });

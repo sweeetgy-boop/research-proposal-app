@@ -52,7 +52,7 @@ from rra.domain.rules import patent_terms as terms
 from rra.domain.rules import trend_report as tr
 from rra.domain.rules.doc_refs import has_internal_id, source_name
 from rra.domain.rules.invented_claims import invented, org_names, squash, stem
-from rra.domain.rules.planned_lines import without_planned
+from rra.domain.rules.planned_lines import drop_planned
 from rra.domain.rules.project_docs import GuardRejected
 from rra.domain.rules.trust import escape_untrusted
 
@@ -132,7 +132,7 @@ def basis_from_values(
         section = spec.section(key)
         if section is None:
             continue
-        text = " ".join(without_planned(flat(values.get(key))))[:chars].strip()
+        text = " ".join(flat(drop_planned(values.get(key))))[:chars].strip()
         if text:
             out.append(PatentBasis(key=key, title=section.title, text=text))
     return out

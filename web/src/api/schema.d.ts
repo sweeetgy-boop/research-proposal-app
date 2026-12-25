@@ -1788,6 +1788,8 @@ export interface paths {
          * Doc Hwpx Route
          * @description 서식이 있는 문서 → 한글 파일. 양식 원본이 있으면 그 칸만 채우고, 없으면 항목 정리본.
          *     옛 버전은 소유자(와 관리자)만, 지금 버전은 공유받은 사람도.
+         *     보고서의 지금 버전을 소유자가 받을 때, 분야 칸이 비어 있으면 과제에서 확인한 분야로 채워
+         *     나간다(ADR 0124 — 저장하지 않는다). 옛 버전과 공유받은 사람의 파일은 저장된 값 그대로.
          */
         get: operations["doc_hwpx_route_v1_docs__doc_id__hwpx_get"];
         put?: never;
@@ -3066,6 +3068,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/reports/projects/{project_id}/planned": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Planned Route
+         * @description 고른 예상 성과(안)를 지식재산권·논문·시제품·기타성과로 묶은 참고 — 과제 주인·관리자만.
+         *     고른 것이 없거나 예상 성과 기능이 꺼졌으면 빈 목록.
+         *     `unreadable` = 읽지 못해 빠진 예상 성과(안) 문서 수.
+         */
+        get: operations["planned_route_v1_reports_projects__project_id__planned_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/reports/{doc_id}/upload": {
         parameters: {
             query?: never;
@@ -4013,6 +4037,11 @@ export interface components {
             plan_doc_id: string;
             /** Base Version */
             base_version: number;
+            /**
+             * Again
+             * @default false
+             */
+            again?: boolean;
         };
         /** OutcomesChecksIn */
         OutcomesChecksIn: {
@@ -4043,6 +4072,11 @@ export interface components {
             run_id: string;
             /** Base Version */
             base_version: number;
+            /**
+             * Again
+             * @default false
+             */
+            again?: boolean;
         };
         /** OutcomesSuggestIn */
         OutcomesSuggestIn: {
@@ -11813,6 +11847,39 @@ export interface operations {
             header?: never;
             path: {
                 doc_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    planned_route_v1_reports_projects__project_id__planned_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
             };
             cookie?: never;
         };

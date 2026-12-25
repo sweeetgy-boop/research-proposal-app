@@ -258,7 +258,7 @@ def item_lines(section: FormSection, value: Any) -> list[str]:
         text = sanitize(value)
         return [text] if text else []
     if section.kind == "paragraphs":
-        return [t for t in without_planned(sanitize(v) for v in value or []) if t]
+        return [t for t in (sanitize(v) for v in without_planned(value or [])) if t]
     if section.kind == "choice":
         labels = {o.key: o.label for o in section.options}
         return [labels[k] for k in value or [] if k in labels]

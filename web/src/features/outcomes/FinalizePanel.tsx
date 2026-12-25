@@ -9,7 +9,7 @@ import { projectOfRun, outcomeKeys, useOutcomeList } from "./api";
 import { latest, SHOWN_NAME } from "./model";
 import { UtilizationChecks } from "./UtilizationChecks";
 
-export default function FinalizePanel({ runId }: PanelSlotProps["finalize"]) {
+export default function FinalizePanel({ runId, utilization }: PanelSlotProps["finalize"]) {
   const project = useQuery({ queryKey: outcomeKeys.project(runId), queryFn: () => projectOfRun(runId) });
   const projectId = project.data?.project.id ?? null;
   const list = useOutcomeList(projectId, projectId !== null);
@@ -25,7 +25,7 @@ export default function FinalizePanel({ runId }: PanelSlotProps["finalize"]) {
       ) : (
         <>
           {doc ? (
-            <UtilizationChecks docId={doc.doc_id} target={{ run_id: runId }} />
+            <UtilizationChecks docId={doc.doc_id} target={{ run_id: runId }} onForm={utilization} />
           ) : (
             <p className="text-sm text-muted-foreground">고른 예상 성과(안)가 없습니다. 과제 폴더에서 받아 고르면 체크할 항목을 제안합니다.</p>
           )}

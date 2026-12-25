@@ -13,7 +13,8 @@
 - POST /v1/outcomes/{doc_id}/checks     제안된 항목 가운데 고른 것만 체크 `{run_id | plan_doc_id,
                                         base_version(연구계획서만), keys}` — 있던 체크는 그대로
 - POST /v1/outcomes/{doc_id}/apply-proposal   고른 성과를 제안서 기대효과·실용화 계획 칸에 넣어 새
-                                        버전으로 `{run_id, base_version}`
+                                        버전으로 `{run_id, base_version, again}` — 전에 넣은
+                                        성과는 `again` 일 때만 다시(연구계획서의 apply 도 같다)
 - GET  /v1/outcomes/projects/{project_id}/field   과제의 분야 `{field, field_label, confirmed_on,
                                         guess, options}` — guess 는 앱의 짐작(제안으로만)
 - PUT  /v1/outcomes/projects/{project_id}/field   확인·바꾸기·지우기
@@ -82,8 +83,16 @@ NOTICE = (
 )
 
 
+SHARED_NOTICE = (
+    "공유받은 예상 성과(안)입니다. 문서 주인이 고른 것만 보이고, 확정된 성과가 아닙니다."
+)
 ONE_TARGET = "제안서·연구계획서 가운데 하나만 주십시오."
 NEED_VERSION = "연구계획서의 버전이 필요합니다. 새로 불러온 뒤 다시 눌러 주십시오."
+HELD_NOTICE = (
+    "전에 넣은 성과인데 그때 넣은 줄이 지금 글에 없어 다시 넣지 않습니다: {items}. 줄을 고쳤다면 "
+    "다시 넣을 때 같은 성과가 두 번 들어갑니다. 줄을 지웠거나 전 버전으로 되돌렸다면 "
+    "다시 넣으십시오."
+)
 LEFT_NOTICE = (
     "전에 고른 성과로 체크한 항목인데, 지금 고른 성과와는 이어지지 않습니다: {items}. "
     "체크는 그대로 두었습니다. 필요 없으면 직접 푸십시오."
@@ -109,6 +118,7 @@ class OutcomesChoicesIn(_In):
 class OutcomesApplyIn(_In):
     plan_doc_id: str = Field(min_length=1, max_length=64)
     base_version: int = Field(ge=1, le=10_000)
+    again: bool = False  # 전에 넣은 성과도 다시 넣는다 — 화면이 겹칠 수 있음을 알린 뒤에만
 
 
 class OutcomesChecksIn(_In):
@@ -121,6 +131,7 @@ class OutcomesChecksIn(_In):
 class OutcomesProposalIn(_In):
     run_id: str = Field(min_length=1, max_length=64)
     base_version: int = Field(ge=1, le=10_000)
+    again: bool = False
 
 
 class OutcomesFieldIn(_In):
@@ -232,12 +243,16 @@ def _ai_notice(content: Any) -> str | None:
 
 
 def outcomes_view(ctx: Any, doc: Any, *, shared: bool = False) -> dict[str, Any]:
+    """`shared` 면 `read_doc` 이 이미 고른 것만 남긴 내용이다(`rules/outcomes_share`) — 받은 때·
+    검색·버린 수처럼 빠진 칸은 비우고, 고른 것이 없는 종류는 싣지 않는다."""
     desk = ctx.services["outcomes"]
     content = rules.read_content(doc.content)
     ai = content.ai
     # 확인한 분야는 과제 주인의 화면에만 — 공유받은 사람은 기본 순서
     field = None if shared else desk.project_field(doc.user, doc.project_id)
     branches = _branch_views(desk.settings, content, field)
+    if shared:
+        branches = [b for b in branches if b["candidates"]]
     search = content.search
     at = tr.shown_time(search.searched_at)
     view = {
@@ -254,7 +269,7 @@ def outcomes_view(ctx: Any, doc: Any, *, shared: bool = False) -> dict[str, Any]
             "label": SOURCE_LABELS.get(content.source.origin, ""),
             "title": content.source.title,
         },
-        "notice": NOTICE.format(at=at or "-"),
+        "notice": SHARED_NOTICE if shared else NOTICE.format(at=at or "-"),
         "searched_at": at,
         "search": {
             # 첫 줄은 과제 글로 만든 검색 글(길다) — 화면에는 실시간 검색어만
@@ -262,8 +277,9 @@ def outcomes_view(ctx: Any, doc: Any, *, shared: bool = False) -> dict[str, Any]
             "found": [
                 {"key": b, "label": BRANCH_LABELS[b], "count": int(search.found.get(b, 0))}
                 for b in BRANCHES
+                if not shared
             ],
-            "live_label": tr.live_overall_label(search.live_status),
+            "live_label": "" if shared else tr.live_overall_label(search.live_status),
             "live": [
                 {"label": c.label, "count": c.count, "status_label": tr.live_state_label(c.status)}
                 for c in search.live
@@ -303,6 +319,10 @@ def outcomes_view(ctx: Any, doc: Any, *, shared: bool = False) -> dict[str, Any]
     return ctx.clean_data(view)
 
 
+def _held_notice(held: list[str]) -> str | None:
+    return HELD_NOTICE.format(items=", ".join(held)) if held else None
+
+
 def checks_view(ctx: Any, view: Any, outcomes_version: int) -> dict[str, Any]:
     """체크 제안 — 제안일 뿐이라 화면은 "AI 제안"처럼 미리 체크하지 않는다."""
     left = [UTILIZATION[k] for k in view.left]
@@ -325,6 +345,8 @@ def checks_view(ctx: Any, view: Any, outcomes_version: int) -> dict[str, Any]:
             "blocked": view.blocked,
             "body_blocked": view.body_blocked,
             "to_add": view.to_add,
+            "held": view.held,
+            "held_notice": _held_notice(view.held),
             "trust": "untrusted",
         }
     )
@@ -590,10 +612,19 @@ def register(app, ctx) -> None:
         owner, doc = _own(request, doc_id)
         rid = await _run(request, body.run_id, owner)
         try:
-            out = await desk.use.apply_proposal(owner, doc, rid, base_version=body.base_version)
+            out = await desk.use.apply_proposal(
+                owner, doc, rid, base_version=body.base_version, again=body.again
+            )
         except handled as exc:
             raise _write_error(exc) from exc
-        return {"version": out.version, "added": out.added, "over": out.over}
+        return ctx.clean_data(
+            {
+                "version": out.version,
+                "added": out.added,
+                "over": out.over,
+                "held_notice": _held_notice(out.held),
+            }
+        )
 
     @app.post(f"{base}/{{doc_id}}/apply")
     async def apply_route(request: Request, doc_id: str, body: OutcomesApplyIn) -> dict[str, Any]:
@@ -607,7 +638,9 @@ def register(app, ctx) -> None:
             return ctx.guard_content(PLAN_KIND, plan, content, who)
 
         try:
-            result = desk.apply(owner, doc, plan, base_version=body.base_version, guard=guard)
+            result = desk.apply(
+                owner, doc, plan, base_version=body.base_version, guard=guard, again=body.again
+            )
         except handled as exc:
             raise _write_error(exc) from exc
         return {
@@ -618,4 +651,5 @@ def register(app, ctx) -> None:
                 "project_id": result.plan.doc.project_id,
             },
             "added": result.added,
+            "held_notice": ctx.clean_data(_held_notice(result.held)),
         }

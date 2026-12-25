@@ -4924,7 +4924,7 @@
     "/v1/docs/{doc_id}/hwpx": {
       "get": {
         "summary": "Doc Hwpx Route",
-        "description": "서식이 있는 문서 → 한글 파일. 양식 원본이 있으면 그 칸만 채우고, 없으면 항목 정리본.\n옛 버전은 소유자(와 관리자)만, 지금 버전은 공유받은 사람도.",
+        "description": "서식이 있는 문서 → 한글 파일. 양식 원본이 있으면 그 칸만 채우고, 없으면 항목 정리본.\n옛 버전은 소유자(와 관리자)만, 지금 버전은 공유받은 사람도.\n보고서의 지금 버전을 소유자가 받을 때, 분야 칸이 비어 있으면 과제에서 확인한 분야로 채워\n나간다(ADR 0124 — 저장하지 않는다). 옛 버전과 공유받은 사람의 파일은 저장된 값 그대로.",
         "operationId": "doc_hwpx_route_v1_docs__doc_id__hwpx_get",
         "parameters": [
           {
@@ -8030,6 +8030,48 @@
         }
       }
     },
+    "/v1/reports/projects/{project_id}/planned": {
+      "get": {
+        "summary": "Planned Route",
+        "description": "고른 예상 성과(안)를 지식재산권·논문·시제품·기타성과로 묶은 참고 — 과제 주인·관리자만.\n고른 것이 없거나 예상 성과 기능이 꺼졌으면 빈 목록.\n`unreadable` = 읽지 못해 빠진 예상 성과(안) 문서 수.",
+        "operationId": "planned_route_v1_reports_projects__project_id__planned_get",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Planned Route V1 Reports Projects  Project Id  Planned Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/reports/{doc_id}/upload": {
       "get": {
         "summary": "Upload Result Route",
@@ -10471,6 +10513,11 @@
             "maximum": 10000.0,
             "minimum": 1.0,
             "title": "Base Version"
+          },
+          "again": {
+            "type": "boolean",
+            "title": "Again",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -10599,6 +10646,11 @@
             "maximum": 10000.0,
             "minimum": 1.0,
             "title": "Base Version"
+          },
+          "again": {
+            "type": "boolean",
+            "title": "Again",
+            "default": false
           }
         },
         "additionalProperties": false,

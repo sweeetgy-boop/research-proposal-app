@@ -31,6 +31,18 @@ UTILIZATION: dict[str, str] = {
     "commercialization": "차. 실용화계획 있음",
 }
 
+# 선택형 항목의 이름 — 안내 문구에 내부 key 를 쓰지 않는다
+CHOICE_NAMES: dict[str, str] = {
+    "task_type": "과제유형",
+    "utilization": "실용화 계획",
+    "strategy_alignment": "전략방향·전략과제",
+}
+
+
+def choice_name(key: str) -> str:
+    return CHOICE_NAMES.get(key, "선택형 항목")
+
+
 TASK_TYPES_SOURCE = "task_types"
 UTILIZATION_SOURCE = "utilization"
 STRATEGY_SOURCE = "strategy_catalog"

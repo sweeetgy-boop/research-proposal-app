@@ -350,3 +350,164 @@ async def test_shared_body_shows_only_chosen_outcomes(app, client):
         # 종류에 단 의견은 고른 것이 바뀌어도 읽힌다
         add = {"item_key": "manual", "body": "이름을 더 짧게."}
         assert (await other.post(f"{url}/comments", headers=ho, json=add)).status_code == 201
+
+
+# ── 공유받은 사람에게는 문서를 여는 길마다 고른 것만 ──────────
+async def test_every_shared_read_gives_only_what_was_chosen(app, client):
+    h = await staff(client)
+    rid = await new_run(client, h)
+    view = await suggest(client, h, run_id=rid)
+    everything = {c["id"]: c["title"] for b in view["branches"] for c in b["candidates"]}
+    did = view["doc_id"]
+    body = {"doc_id": did, "staff_no": "E2E-0002", "level": "view"}
+    assert (await client.post("/v1/shares", headers=h, json=body)).status_code == 201
+    paths = (f"/v1/outcomes/{did}", f"/v1/docs/{did}")
+    async with client_for(app) as other:
+        ho = await staff(other, "E2E-0002")
+        for path in paths:  # 아직 고르지 않았다
+            r = await other.get(path, headers=ho)
+            assert r.status_code == 200, r.text
+            assert not any(t in r.text for t in everything.values()), path
+        await choose(client, h, view, ["patent-1", "manual-1"])
+        await client.post(
+            f"/v1/outcomes/{did}/checks", headers=h, json={"run_id": rid, "keys": ["manual"]}
+        )
+        hidden = [t for i, t in everything.items() if i not in ("patent-1", "manual-1")]
+        for path in paths:
+            r = await other.get(path, headers=ho)
+            assert everything["patent-1"] in r.text and everything["manual-1"] in r.text, path
+            assert hidden and not any(t in r.text for t in hidden), path
+            assert rid not in r.text and view["project_id"] not in r.text, path
+        doc = r.json()["doc"]
+        assert set(doc["content"]) == {"source", "candidates", "chosen", "more", "more_chosen"}
+        assert doc["meta"] == {} and doc["shared"] is True and doc["project"] is None
+        got = (await other.get(paths[0], headers=ho)).json()["outcomes"]
+        assert [b["key"] for b in got["branches"]] == ["patent", "manual"]
+        assert "주인이 고른 것만" in got["notice"] and got["search"]["found"] == []
+        assert got["search"]["keywords"] == [] and got["search"]["live"] == []
+        assert got["branches"][0]["candidates"][0]["basis"]  # 나온 항목 이름은 남는다
+        assert got["dropped"] == 0 and got["applied"] == [] and got["ai"]["notice"] is None
+        # 옛 버전은 받은 사람에게 열리지 않는다
+        old = await other.get(f"/v1/docs/{did}", params={"version": 1}, headers=ho)
+        assert old.status_code == 404
+    # 주인과 관리자는 종전 그대로
+    async with client_for(app) as admin:
+        for c, head in ((client, h), (admin, AUTH)):
+            full = (await c.get(paths[1], headers=head)).json()["doc"]["content"]
+            assert full["basis"] and full["search"]["queries"] and full["checked"]
+            seen = (await c.get(paths[0], headers=head)).json()["outcomes"]
+            shown = {x["id"] for b in seen["branches"] for x in b["candidates"]}
+            assert shown == set(everything) and seen["search"]["found"]
+
+
+async def test_other_kinds_are_shared_as_before(app, client):
+    """규칙은 예상 성과(안)에만 걸린다 — 다른 종류의 내용은 주인이 보는 것과 같다."""
+    h = await staff(client)
+    rid = await new_run(client, h)
+    r = await client.post("/v1/plans/ai/from-proposal", headers=h, json={"run_id": rid})
+    did = r.json()["doc"]["doc_id"]
+    body = {"doc_id": did, "staff_no": "E2E-0002", "level": "view"}
+    assert (await client.post("/v1/shares", headers=h, json=body)).status_code == 201
+    mine = (await client.get(f"/v1/docs/{did}", headers=h)).json()["doc"]
+    async with client_for(app) as other:
+        ho = await staff(other, "E2E-0002")
+        got = (await other.get(f"/v1/docs/{did}", headers=ho)).json()["doc"]
+    assert got["shared"] is True and got["content"] == mine["content"]
+    assert list(app.state.api_context.shared_contents) == ["expected_outcomes"]
+
+
+async def test_a_broken_shared_rule_shows_nothing_instead_of_everything(app, client):
+    h = await staff(client)
+    view = await suggest(client, h, idea=IDEA)
+    body = {"doc_id": view["doc_id"], "staff_no": "E2E-0002", "level": "view"}
+    await client.post("/v1/shares", headers=h, json=body)
+
+    def broken(_content):
+        raise RuntimeError("비밀")
+
+    app.state.api_context.shared_contents["expected_outcomes"] = broken
+    async with client_for(app) as other:
+        ho = await staff(other, "E2E-0002")
+        r = await other.get(f"/v1/docs/{view['doc_id']}", headers=ho)
+        assert r.status_code == 200 and r.json()["doc"]["content"] == {}
+
+
+def test_shared_rule_hook_refuses_bad_registrations(app):
+    ctx = app.state.api_context
+    for name, kind in (("x", "expected_outcomes"), ("x", "없는 종류"), ("Bad Name", "report")):
+        with pytest.raises(ValueError):
+            ctx.add_shared_content(name, kind, dict)
+
+
+# ── 전에 넣은 줄을 고친 뒤 · 빈 목록 ─────────────────────────
+async def test_edited_line_is_told_and_a_revert_can_be_filled_again(client):
+    h = await staff(client)
+    rid = await new_run(client, h)
+    view = await chosen(client, h, rid, ids=("manual-1",))
+    await figures_done(client, h, rid)
+    first = (await checks_of(client, h, view, run_id=rid))["version"]
+    put = await put_in(client, h, view, rid, first)
+    assert put.json()["added"] == 2 and put.json()["held_notice"] is None
+    r = await client.post(f"/v1/runs/{rid}/revert", headers=h, json={"to": first})
+    assert r.status_code == 200, r.text
+    now = await checks_of(client, h, view, run_id=rid)
+    assert now["to_add"] == 0 and "두 번 들어갑니다" in now["held_notice"]
+    assert "매뉴얼·지침 「" in now["held_notice"] and rid not in str(now)
+    quiet = await put_in(client, h, view, rid, now["version"])
+    assert quiet.json()["added"] == 0 and quiet.json()["version"] == now["version"]
+    assert quiet.json()["held_notice"] == now["held_notice"]
+    r = await client.post(
+        f"/v1/outcomes/{view['doc_id']}/apply-proposal",
+        headers=h,
+        json={"run_id": rid, "base_version": now["version"], "again": True},
+    )
+    assert r.status_code == 200 and r.json()["added"] == 2
+
+
+async def test_plan_insert_tells_about_edited_lines(client):
+    h = await staff(client)
+    rid = await new_run(client, h)
+    view = await chosen(client, h, rid, ids=("manual-1",))
+    r = await client.post("/v1/plans/ai/from-proposal", headers=h, json={"run_id": rid})
+    pid = r.json()["doc"]["doc_id"]
+    url = f"/v1/outcomes/{view['doc_id']}/apply"
+
+    async def apply(version, **kw):
+        body = {"plan_doc_id": pid, "base_version": version, **kw}
+        r = await client.post(url, headers=h, json=body)
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    out = await apply(r.json()["doc"]["version"])
+    assert out["added"] == 2 and out["held_notice"] is None
+    doc = (await client.get(f"/v1/docs/{pid}", headers=h)).json()["doc"]
+    values = doc["content"]["values"]
+    values["effect_technical"] = [*values["effect_technical"][:-1], "점검 책을 만든다."]
+    r = await client.put(
+        f"/v1/docs/{pid}",
+        headers=h,
+        json={"base_version": doc["version"], "content": doc["content"]},
+    )
+    assert r.status_code == 200, r.text
+    version = r.json()["doc"]["version"]
+    held = await apply(version)
+    assert held["added"] == 0 and held["plan"]["version"] == version
+    assert "매뉴얼·지침 「" in held["held_notice"]
+    assert (await apply(version, again=True))["added"] == 1
+
+
+async def test_rest_empty_list_clears_and_a_missing_one_keeps(client):
+    h = await staff(client)
+    rid = await new_run(client, h)
+    url = f"/v1/runs/{rid}/confirm"
+    r = await client.post(url, headers=h, json={"task_type": "basic", "utilization": ["manual"]})
+    assert r.json()["confirmed"]["utilization"] == ["manual"]
+    r = await client.post(url, headers=h, json={"task_type": "applied"})  # 보내지 않음 = 그대로
+    assert r.json()["confirmed"]["utilization"] == ["manual"]
+    r = await client.post(url, headers=h, json={"utilization": []})
+    assert r.status_code == 200 and "utilization" not in r.json()["confirmed"]
+    await client.post(url, headers=h, json={"utilization": ["manual"]})
+    r = await finalize(client, h, rid)
+    assert marked(r.content) == {"manual"}
+    r = await client.post(f"/v1/runs/{rid}/finalize", headers=h, json={"utilization": []})
+    assert r.status_code == 200 and marked(r.content) == set()

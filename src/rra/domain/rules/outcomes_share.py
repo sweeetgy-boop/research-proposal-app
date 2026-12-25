@@ -1,4 +1,6 @@
-"""예상 성과(안)(`expected_outcomes`)의 공유 본문 (ADR 0123) — 순수 함수. **고른 것만** 싣는다.
+"""예상 성과(안)(`expected_outcomes`)를 공유받은 사람에게 보일 것 (ADR 0123) — 순수 함수. **고른
+것만** 싣는다. 공유 화면의 항목은 `share_items`, 문서를 그대로 여는 길(`GET /v1/docs/{id}`·
+`/v1/outcomes/{id}`)의 내용은 `shared_content` — 둘 다 `read_doc` 한 곳에서 거른 내용을 쓴다.
 
 고르지 않은 후보는 추천일 뿐이라 받은 사람에게 보이지 않는다(전에는 후보가 모두 한 덩어리로 섞여
 나갔다). 종류마다 항목 하나 — key 는 종류 key 라 고른 것이 바뀌어도 그 종류에 단 의견이 남는다.
@@ -16,6 +18,36 @@ from rra.domain.rules.outcomes import BRANCH_LABELS, read_content
 NONE_KEY = "chosen"
 NONE_TITLE = "예상 성과(안)"
 NONE_CHOSEN = "고른 성과 없음"
+
+
+# 받은 사람에게 **남길 칸** — 여기 없는 칸(근거 글·검색 기록·버린 수·물은 종류·짐작한 분야·체크와
+# 넣은 기록·제안서 번호 …)과 앞으로 더해질 칸은 나가지 않는다. 과제의 구절(`quote`)은 공유하지 않은
+# 제안서의 글이라 뺀다
+_SOURCE = ("origin", "title")
+# basis 는 항목 key 일 뿐 글이 아니다
+_FACTS = ("id", "title", "basis", "basis_titles", "department", "target")
+_CANDIDATE = (*_FACTS, "branch", "similar", "difference")
+_MORE = (*_FACTS, "kind", "kind_label")
+
+
+def _only(row: Any, names: tuple[str, ...]) -> dict[str, Any]:
+    dumped = row.model_dump(mode="json")
+    return {k: dumped[k] for k in names if k in dumped}
+
+
+def shared_content(content: Mapping[str, Any] | None) -> dict[str, Any]:
+    """문서 내용 → 받은 사람에게 보일 내용. 다시 걸러도 같다."""
+    read = read_content(content)
+    first, more = set(read.chosen), set(read.more_chosen)
+    candidates = [_only(c, _CANDIDATE) for c in read.candidates if c.id in first]
+    others = [_only(c, _MORE) for c in read.more if c.id in more]
+    return {
+        "source": _only(read.source, _SOURCE),
+        "candidates": candidates,
+        "chosen": [c["id"] for c in candidates],
+        "more": others,
+        "more_chosen": [c["id"] for c in others],
+    }
 
 
 def _block(title: str, facts: list[tuple[str, str]]) -> str:
