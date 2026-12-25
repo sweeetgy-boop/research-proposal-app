@@ -4,6 +4,8 @@
  *  손대지 않은 칸은 서식과 맞든 안 맞든 저장된 값 그대로다(화면이 못 읽은 값을 조용히 비우지 않는다).
  *  버전 충돌(409) 뒤에는 최신 내용을 다시 읽어 내 고침만 얹어 저장할 수 있다. 저장이 거절되면 어느 칸 때문인지 짚어 준다.
  *  올린 파일의 "못 읽은 칸"·"확인할 칸" 안내는 글·선택·표 어느 칸에나 붙고, 그 칸에 손대면 사라진다.
+ *  분야 칸이 비어 있으면 과제에서 확인한 분야가 골라진 것으로 보이고 저장하면 들어간다(ADR 0124 — `planned.withField`). 네 성과 칸에는
+ *  계획했던 성과가 참고 한 줄로 붙는다(값이 아니다).
  *  표는 줄마다 카드(칸 이름 + 입력)로 그린다 — 좁은 화면에서도 가로로 밀지 않는다. 문서의 글은 글자로만 그린다. */
 import * as React from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -34,6 +36,8 @@ import {
   type EditorState,
   type TableRow,
 } from "./model";
+import { FIELD_KEY, fieldToShow, withField, type ConfirmedField, type PlannedGroup } from "./planned";
+import { PlannedHint } from "./PlannedOutcomes";
 
 const MISFIT_NOTE = "저장된 값이 서식과 맞지 않아 비워 보입니다. 손대지 않으면 저장된 값을 그대로 둡니다 — 이 칸을 고치면 지금 보이는 대로 바뀝니다.";
 const CLEARED_NOTE = "저장하면 이 칸은 비워집니다.";
@@ -188,6 +192,8 @@ export function ContentEditor({
   projectId,
   marks,
   checks,
+  confirmed,
+  planned,
   onDone,
 }: {
   doc: ReportDoc;
@@ -196,6 +202,10 @@ export function ContentEditor({
   marks: Record<string, string>;
   /** 값은 들어갔지만 확인할 칸의 까닭 */
   checks: Record<string, string>;
+  /** 과제에서 사용자가 확인한 분야 — 분야 칸이 비어 있을 때만 쓴다 */
+  confirmed: ConfirmedField | null;
+  /** 계획했던 성과 — 그 칸 위의 참고 한 줄 */
+  planned: PlannedGroup[];
   onDone: () => void;
 }) {
   const form = useReportForm(true);
@@ -211,8 +221,15 @@ export function ContentEditor({
   const [error, setError] = React.useState<unknown>(null);
   const id = React.useId();
   const shown = edited ?? loaded.state;
+  // 분야를 사용자가 직접 고르면(고르지 않음 포함) 확인값을 더 얹지 않는다
+  const [fieldPicked, setFieldPicked] = React.useState(false);
+  const emptyField = fieldToShow(sections, base, confirmed);
+  const preset = fieldPicked ? null : emptyField;
   const setText = (key: string, text: string) => setEdited({ ...shown, texts: { ...shown.texts, [key]: text } });
-  const setChoice = (key: string, picked: string[]) => setEdited({ ...shown, choices: { ...shown.choices, [key]: picked } });
+  const setChoice = (key: string, picked: string[]) => {
+    if (key === FIELD_KEY) setFieldPicked(true);
+    setEdited({ ...shown, choices: { ...shown.choices, [key]: picked } });
+  };
   const setTable = (key: string, rows: TableRow[]) => setEdited({ ...shown, tables: { ...shown.tables, [key]: rows } });
   const setClear = (key: string, on: boolean) =>
     setCleared((prev) => {
@@ -230,7 +247,8 @@ export function ContentEditor({
     setError(null);
     try {
       const target = await onto();
-      const out = await saveValues(target, valuesFrom(sections, now, loaded, (target.content?.values ?? {}) as Values, cleared));
+      const mineOnto = valuesFrom(sections, now, loaded, (target.content?.values ?? {}) as Values, cleared);
+      const out = await saveValues(target, preset ? withField(sections, mineOnto, confirmed) : mineOnto);
       stored(out.doc);
       // 고쳐 저장한 칸은 '확인할 칸'에서 빠진다 — 읽은 결과를 다시 묻는다
       void qc.invalidateQueries({ queryKey: reportKeys.upload(doc.id) });
@@ -252,6 +270,10 @@ export function ContentEditor({
   const problems = refused ? problemsOf(sections, shown, loaded, cleared, !!doc.form_id) : [];
   /** 칸 아래 안내 한 줄 — 서식과 맞지 않던 값 > 못 읽은 칸(비어 있는 동안) > 확인할 칸(손대기 전까지) */
   const noteOf = (s: ReportSection): string | null => {
+    if (s.key === FIELD_KEY && emptyField && confirmed) {
+      if (preset) return `과제에서 확인한 분야(${confirmed.label})를 골라 두었습니다. [저장]하면 들어갑니다. 여기서 바꿔도 과제의 분야는 바뀌지 않습니다.`;
+      if (isEmpty(s, shown) && doc.form_id) return `비워 두면 한글 파일의 분야 칸은 과제에서 확인한 분야(${confirmed.label})로 채워 나갑니다.`;
+    }
     const changed = touched(s, shown, loaded.state);
     if (loaded.misfit[s.key]) return changed ? null : cleared[s.key] ? CLEARED_NOTE : MISFIT_NOTE;
     if (marks[s.key] !== undefined && isEmpty(s, shown)) return `올린 파일: ${marks[s.key] || MISSED_NOTE}`;
@@ -276,8 +298,9 @@ export function ContentEditor({
             const canClear = !!loaded.misfit[s.key] && !touched(s, shown, loaded.state);
             return (
               <div key={s.key} className="space-y-1" data-problem={flagged || undefined}>
+                <PlannedHint items={planned.find((p) => p.key === s.key)?.items} />
                 {s.kind === "choice" ? (
-                  <ChoiceField section={s} name={`${id}-${s.key}`} picked={shown.choices[s.key] ?? []} onChange={(p) => setChoice(s.key, p)} describedBy={described} />
+                  <ChoiceField section={s} name={`${id}-${s.key}`} picked={s.key === FIELD_KEY && preset ? [preset] : (shown.choices[s.key] ?? [])} onChange={(p) => setChoice(s.key, p)} describedBy={described} />
                 ) : s.kind === "table" ? (
                   <TableField section={s} id={`${id}-${s.key}`} rows={shown.tables[s.key] ?? []} onChange={(r) => setTable(s.key, r)} describedBy={described} />
                 ) : (
