@@ -73,6 +73,25 @@ class SameContentRule(BaseModel):
     min_words: int = Field(default=2, ge=1, le=10)
 
 
+class AcrossKindsRule(BaseModel):
+    """다른 종류끼리 같은 성과 판정(`rules/outcome_overlap`) — 특허·논문은 보지 않는다."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    # 끝말이 같고 한쪽에만 다른 말이 있을 때, 낱말 겹침 비율이 이 값 이상이면 같은 성과
+    word_overlap: float = Field(default=0.9, gt=0.0, le=1.0)
+    # 있어도 없어도 같은 것으로 보는 앞말("철도역사" = "역사")
+    loose_prefixes: tuple[str, ...] = Field(default=("철도", "한국철도"), max_length=20)
+
+    @field_validator("loose_prefixes")
+    @classmethod
+    def _plain_prefixes(cls, v: tuple[str, ...]) -> tuple[str, ...]:
+        for word in v:
+            if not (2 <= len(word) <= 10 and word.isalnum()):
+                raise ValueError(f"앞말은 2~10자의 한 낱말입니다: {word!r}")
+        return v
+
+
 class SearchLimits(BaseModel):
     """검색에서 갈래별로 AI 에게 주는 기존 건 상한(검색 순위대로)."""
 
@@ -93,6 +112,7 @@ class OutcomesSettings(BaseModel):
     enabled: bool = True
     max_per_branch: int = Field(default=MAX_PER_BRANCH, ge=0, le=MAX_PER_BRANCH)
     same_content: SameContentRule = Field(default_factory=SameContentRule)
+    across_kinds: AcrossKindsRule = Field(default_factory=AcrossKindsRule)
     search: SearchLimits = Field(default_factory=SearchLimits)
     # 저장 자료 검색에서 넓게 받는 수(relevance.search_multiplier 를 곱한다)
     search_k: int = Field(default=20, ge=1, le=100)
