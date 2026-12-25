@@ -6,6 +6,7 @@ ci.yml 의 run 글은 읽어서 GitHub 와 같은 방식(bash -eo pipefail)으�
 
 from __future__ import annotations
 
+import fnmatch
 import importlib.util
 import json
 import os
@@ -291,6 +292,10 @@ def _step(job: dict, word: str) -> dict:
     return step
 
 
+def _uses(job: dict, word: str) -> dict:
+    return next(s for s in job["steps"] if word in s.get("uses", ""))
+
+
 def test_gate_needs_both_parts_and_the_count():
     """판정 줄이 실제로 막는지는 test_git_identity 의 모음 job 시험이 모든 조합으로 돌려 본다."""
     backend = _jobs()["backend"]
@@ -308,7 +313,52 @@ def test_part_jobs_always_run_side_by_side_and_hide_nothing():
     assert jobs[COUNT_JOB]["if"] == "${{ !cancelled() }}"
     for name in (*PART_JOBS, COUNT_JOB):
         assert "continue-on-error" not in jobs[name]
-        assert not any("continue-on-error" in s or "shell" in s for s in jobs[name]["steps"]), name
+        # 결과를 처음 받는 단계만 예외 — 한 번 더 받고, 그래도 없으면 세는 단계가 멈춘다
+        loose = [s for s in jobs[name]["steps"] if "continue-on-error" in s or "shell" in s]
+        assert loose == ([s for s in jobs[name]["steps"] if s.get("id") == "results"]), name
+
+
+def test_results_are_downloaded_again_before_counting():
+    steps = _jobs()[COUNT_JOB]["steps"]
+    down = [i for i, s in enumerate(steps) if "download-artifact" in s.get("uses", "")]
+    count = next(i for i, s in enumerate(steps) if "ci_split.py count" in s.get("run", ""))
+    assert len(down) == 2 and down[0] < down[1] < count
+    first, second = steps[down[0]], steps[down[1]]
+    assert first["continue-on-error"] is True and "continue-on-error" not in second
+    assert "steps.results.outcome == 'failure'" in second["if"]
+    assert first["with"] == second["with"]
+
+
+def test_uploaded_results_match_what_is_downloaded():
+    jobs = _jobs()
+    ups = [_uses(jobs[n], "upload-artifact")["with"] for n in PART_JOBS]
+    names = [u["name"] for u in ups]
+    assert len(set(names)) == len(PART_JOBS)
+    assert len({u["path"] for u in ups}) == len(PART_JOBS)
+    assert all(u["overwrite"] is True and u["if-no-files-found"] == "error" for u in ups)
+    down = _uses(jobs[COUNT_JOB], "download-artifact")
+    assert all(fnmatch.fnmatch(n, down["with"]["pattern"]) for n in names)
+    assert down["with"]["merge-multiple"] is True
+
+
+def test_required_check_names_stay_and_cannot_be_softened():
+    # main 보호 규칙의 필수 검사 이름 — job 에 name 을 붙이면 이름이 사라져 모든 PR 이 막힌다
+    jobs = _jobs()
+    for name in ("backend", "detect", "web"):
+        assert "name" not in jobs[name] and "continue-on-error" not in jobs[name], name
+        assert not any("continue-on-error" in s for s in jobs[name]["steps"]), name
+
+
+def test_every_test_file_is_run_by_some_backend_job():
+    # tests/ 바로 아래 파일과 폴더가 어느 job 에도 없으면 CI 가 한 번도 돌리지 않는다
+    root = Path(__file__).resolve().parents[2]
+    run = _step(_jobs()["backend-unit"], "-m pytest")["run"].split()
+    covered: set[Path] = set((root / "tests" / "entrypoints").rglob("test_*.py"))
+    for arg in (a for a in run if a.startswith("tests/")):
+        for hit in root.glob(arg):
+            covered |= {hit} if hit.is_file() else set(hit.rglob("test_*.py"))
+    missing = set((root / "tests").rglob("test_*.py")) - covered
+    assert not missing, sorted(str(m.relative_to(root)) for m in missing)
 
 
 def _run_ci_step(script: str, cwd: Path, fake_python: str) -> subprocess.CompletedProcess:

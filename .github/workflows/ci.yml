@@ -71,8 +71,7 @@ jobs:
         run: >-
           .venv/bin/python -m pytest -q -p no:cacheprovider -n auto
           tests/domain tests/application tests/adapters tests/contracts tests/deploy
-          tests/test_composition.py tests/test_config_loader.py tests/test_record_fixture_tool.py
-          tests/tools
+          tests/tools tests/test_*.py
       - name: lint-imports
         run: .venv/bin/lint-imports
       - name: ruff
@@ -149,6 +148,16 @@ jobs:
           uv venv --python 3.12 .venv
           uv pip install --python .venv/bin/python -e ".[dev]"
       - uses: actions/download-artifact@v4
+        id: results
+        continue-on-error: true    # 방금 올린 결과가 잠깐 안 보일 때가 있다 — 아래에서 한 번 더 받는다
+        with:
+          pattern: backend-api-junit-*
+          merge-multiple: true
+      - name: wait before the second download
+        if: steps.results.outcome == 'failure' || hashFiles('api-junit-1.xml') == '' || hashFiles('api-junit-2.xml') == ''
+        run: sleep 20
+      - uses: actions/download-artifact@v4
+        if: steps.results.outcome == 'failure' || hashFiles('api-junit-1.xml') == '' || hashFiles('api-junit-2.xml') == ''
         with:
           pattern: backend-api-junit-*
           merge-multiple: true

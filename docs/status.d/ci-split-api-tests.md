@@ -10,4 +10,4 @@
 - `docs/status.md`·`CLAUDE.md` 에 이 PR 한 줄, ADR 목록에 0121(옛 job 이름은 지난 기록에만 남아 있다 — 고칠 것 없음).
 
 ## 사람이 할 일
-- main 보호 규칙이 꺼져 있다 — 켤 때 필수 검사는 `backend`·`detect`·`web`.
+- 없음(main 보호 규칙은 2026-12-25 켰다).

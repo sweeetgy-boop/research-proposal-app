@@ -30,7 +30,8 @@ def test_repo_config_widens_sparse_sources_and_composition_gives_a_scorer_only_w
     assert w.enabled is True and (w.min_results, w.max_queries, w.per_query) == (10, 4, 10)
     assert (w.weak_ratio, w.min_score) == (0.1, 0.02) and "역사" in w.skip_terms
     assert live_search_config(Settings(_env_file=None)).source("scienceon").widen_queries == 2
-    fake = build_live_search(Settings(_env_file=None, fake_llm=True))
+    # 저장소는 쓰지 않는다 — 임베딩 패키지가 없는 곳(CI)에서도 돌게 넣어 준다
+    fake = build_live_search(Settings(_env_file=None, fake_llm=True), repo=object())
     assert fake.scorer is None and fake._widen_on() is False
 
 
