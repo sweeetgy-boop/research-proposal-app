@@ -162,9 +162,12 @@ async def test_saved_documents_are_not_filtered_again():
 
 async def test_choosing_a_design_turns_the_filing_caution_on():
     """실용신안·디자인 추천 → 고르기 → 홍보문이 읽는 `chose_patent` 까지."""
-    reply = {"utility_design": [row("배수로 막힘 감지 덮개")], "manual": [row()]}
+    cover = row("배수로 막힘 감지 덮개")  # 이름이 같은 시제품이 있어도 권리는 남는다
+    reply = {"prototype": [cover], "utility_design": [cover], "other": [cover], "manual": [row()]}
     desk, _ = desk_with(KindsLLM(reply))
     doc = await desk.suggest(OWNER, idea=IDEA, project_id="p-1")
+    ids = [m["id"] for m in doc.content["more"]]
+    assert ids == ["manual-1", "prototype-1", "utility_design-1"]
     assert desk.chose_patent(OWNER, "p-1") is False  # 추천만으로는 아니다
     saved = desk.save_choices(OWNER, doc, base_version=1, chosen=["manual-1"]).doc
     assert desk.chose_patent(OWNER, "p-1") is False

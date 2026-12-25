@@ -237,6 +237,33 @@ def test_other_gives_way_even_when_written_first():
     assert CFG.other_kinds()[-1].key == "other"  # 지금 설정의 순서로도 맨 뒤
 
 
+@pytest.mark.parametrize("backwards", [False, True])
+def test_a_right_and_a_product_with_the_same_name_both_stay(backwards):
+    cfg = CFG
+    if backwards:
+        cfg = CFG.model_copy(update={"kinds": tuple(reversed(CFG.kinds))})
+    name = "배수로 막힘 감지 덮개"
+    rows = [cand(k, name) for k in ("prototype", "facility", "utility_design", "other")]
+    kept, drops = kinds.settle(rows, cfg)
+    product = "facility" if backwards else "prototype"  # 일반 종류끼리는 앞의 것만
+    assert {c.kind for c in kept} == {product, "utility_design"}
+    assert drops == {"duplicate": 2}
+    # 권리 종류와 기타만 있으면 기타가 빠진다
+    kept, drops = kinds.settle([cand("other", f"{name}(안)"), cand("utility_design", name)], cfg)
+    assert [c.kind for c in kept] == ["utility_design"] and drops == {"duplicate": 1}
+
+
+def test_what_counts_as_a_right_comes_from_the_config():
+    flipped = [
+        k.model_copy(update={"pre_filing": k.key == "facility"}) if k.key != "patent" else k
+        for k in CFG.kinds
+    ]
+    cfg = CFG.model_copy(update={"kinds": tuple(flipped)})
+    rows = [cand(k, "배수로 덮개") for k in ("prototype", "facility", "utility_design")]
+    kept, _ = kinds.settle(rows, cfg)
+    assert [c.kind for c in kept] == ["prototype", "facility"]
+
+
 def test_the_cap_counts_only_what_is_left():
     rows = [cand("regulation", "배수로 점검 기준"), cand("other", "배수로 점검 기준안")]
     others = ["배수로 자료집", "배수로 시험 기록", "배수로 도면 묶음", "배수로 사진 묶음"]
@@ -259,5 +286,9 @@ def test_the_prompt_names_the_kinds_asked_elsewhere():
     told = text.split("[다른 곳에서 따로 묻는 종류")[1].split("[출력]")[0]
     for k in every:
         assert (k.label in told) is (k not in last)
+    assert text.count('right="yes"') == 1 and 'key="utility_design"' in text
+    # 권리 종류가 다른 호출에 있어도 시제품을 묻는 호출에 "내지 말라"고 하지 않는다
+    first = kinds.build_kinds_prompt([], kinds.batches(every, 4)[0], every=every)
+    assert "의사결정·협상 자료" in first and "실용신안" not in first
     assert "특허" not in told and "논문" not in told
     assert "따로 묻는 종류" not in kinds.build_kinds_prompt([], every, every=every)

@@ -15,7 +15,7 @@
 종류를 나눠 동시에 물으므로 검증(`vet_kinds`, 호출마다)과 추리기(`settle`, 답을 모두 모은 뒤
 한 번)를 나눈다. `settle` 은 같은 성과를 앞 종류에만 남기고(기타는 늘 맨 뒤) 종류마다 개수를
 자른다 — 설정의 종류 순서로만 정해지므로 어느 호출이 먼저 끝나도 결과가 같다. 특허·논문은
-견주지 않는다.
+견주지 않는다. 권리 종류(설정 `pre_filing`, 실용신안·디자인)와 일반 종류는 서로 빼지 않는다.
 
 쓸 부서·적용 대상은 확인되지 않으면 **그 칸만 비운다**(`rules/outcome_facts` — 특허·논문도 같다).
 """
@@ -223,17 +223,21 @@ def settle(
     """모든 호출의 후보 → 남길 것(설정의 종류 순서, 번호를 붙여)과 버린 이유별 수.
 
     종류를 순서대로(기타는 맨 뒤) 보며, **앞 종류에 남은 것**과 같은 성과면 빼고 남은 것에서 개수를
-    자른다. 같은 종류 안의 같은 내용은 `vet_kinds` 가 이미 뺐다."""
+    자른다. 권리 종류(`pre_filing`)는 특허처럼 다른 종류 때문에 빠지지 않고 다른 종류를 빼지도
+    않는다(같은 결과물이 시제품이면서 실용신안일 수 있다) — 기타만 양쪽 모두와 견준다.
+    같은 종류 안의 같은 내용은 `vet_kinds` 가 이미 뺐다."""
     rows: dict[str, list[KindCandidate]] = {}
     for cand in vetted:
         rows.setdefault(cand.kind, []).append(cand)
     order = [k.key for k in settings.other_kinds()]
+    rights = {k.key for k in settings.other_kinds() if k.pre_filing}
     doc_words = RULE_WORDS | frozenset(settings.rule_words)
     drops: dict[str, int] = {}
     kept: dict[str, list[KindCandidate]] = {}
 
     for key in sorted(order, key=lambda k: k == OTHER_KIND):  # 같은 값은 적은 순서
-        earlier = [c.title for mine in kept.values() for c in mine]
+        against = [k for k in kept if key == OTHER_KIND or (key not in rights and k not in rights)]
+        earlier = [c.title for k in against for c in kept[k]]
         mine: list[KindCandidate] = []
         for cand in rows.get(key, []):
             if any(
@@ -268,11 +272,14 @@ def build_kinds_prompt(
     every: Sequence[OutcomeKind] = (),
 ) -> str:
     """`every` 는 특허·논문 밖의 모든 종류 — 이 호출에서 묻지 않는 종류의 이름을 알려, 거기에 들
-    성과를 여기에(특히 기타에) 넣지 않게 한다."""
+    성과를 여기에(특히 기타에) 넣지 않게 한다. 권리 종류는 다른 종류와 함께 나올 수 있어 `right`
+    로 표시하고, 따로 묻는 종류의 이름에는 넣지 않는다(시제품을 내지 않게 되므로)."""
     asked = {k.key for k in kinds}
-    elsewhere = [k.label for k in every if k.key not in asked]
+    elsewhere = [k.label for k in every if k.key not in asked and not k.pre_filing]
     listed = "\n".join(
-        f'<kind key="{k.key}" label="{k.label}" max="{k.max}">{k.guide}</kind>' for k in kinds
+        f'<kind key="{k.key}" label="{k.label}" max="{k.max}"'
+        f"{' right="yes"' if k.pre_filing else ''}>{k.guide}</kind>"
+        for k in kinds
     )
     shape = (
         '{"title": "이름(안)", "basis": ["항목 key"], "quote": "그 항목에서 그대로 옮긴 구절", '
