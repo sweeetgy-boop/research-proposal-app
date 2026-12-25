@@ -151,6 +151,7 @@ describe("예상 성과(안) 카드", () => {
     expect(screen.getByTestId("outcomes-ai-failed")).toHaveTextContent("만들지 못했습니다");
     expect(screen.queryByRole("button", { name: "고른 것 저장" })).toBeNull();
     expect(screen.queryByText(/추천할 예상 성과가 없습니다/)).toBeNull();
+    expect(screen.queryByTestId("shared-none")).toBeNull(); // 공유받은 문서의 말이다
   });
 });
 

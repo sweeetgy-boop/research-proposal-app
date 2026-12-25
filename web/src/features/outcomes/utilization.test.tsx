@@ -61,6 +61,7 @@ describe("체크 제안", () => {
     await userEvent.click(await screen.findByRole("button", { name: "제안서 기대효과·활용계획에 넣기" }));
     expect(await screen.findByTestId("body-over")).toHaveTextContent("기술혁신 측면 720자(상한 700자)");
     expect(bodyOf(posts(calls)[0]!)).toEqual({ run_id: RUN.run_id, base_version: 3, again: false });
+    await waitFor(() => expect(calls.filter((c) => c.url.includes("/checks"))).toHaveLength(2)); // 넣은 뒤 제안·남은 줄 수를 새로 읽는다
   });
 
   it("마무리한 제안서는 막고 까닭·남은 체크 안내를 보인다", async () => {
@@ -150,9 +151,10 @@ describe("⑥ 최종 마무리 패널", () => {
       [`/v1/runs/${RUN.run_id}/project`]: { project: { id: "p-1" } },
       "/v1/outcomes": { docs: [rowOf("d-000000000009", 0, "9"), rowOf(DOC, 2, "1")] },
     });
-    renderWithProviders(<FinalizePanel {...props} />);
+    renderWithProviders(<FinalizePanel {...props} utilization={["manual", "other"]} />);
     const box = await screen.findByTestId("checks-proposal");
     expect(await within(box).findByRole("checkbox", { name: /아\. 매뉴얼/ })).not.toBeChecked();
+    expect(within(box).getByTestId("check-unsaved")).toHaveTextContent("위 체크 칸에서 체크했습니다"); // 화면에서만 체크한 항목
     expect(screen.queryByRole("button", { name: /넣기/ })).toBeNull();
     expect(screen.getByRole("link", { name: /과제 폴더/ })).toHaveAttribute("href", "/projects/p-1");
   });
