@@ -12,6 +12,8 @@ import path from "node:path";
 import { createRun, expectNoRunWord, loginStaff, waitFiguresDone } from "./helpers";
 import { expectNoInternalIds } from "./helpers-text";
 
+// 첫 시험 사번은 하루 생성 상한(20건)을 다른 spec 이 거의 다 쓴다
+const STAFF = "E2E-0002";
 const SHOTS = process.env.RRA_OUTCOMES_SHOTS ?? "";
 test.use({ bypassCSP: true });
 const AXE = createRequire(import.meta.url).resolve("axe-core/axe.min.js");
@@ -94,7 +96,7 @@ async function download(page: Page, name: string): Promise<string> {
 
 test("제안서 — 고른 성과로 체크하고 본문에 넣어 마무리한 파일까지", async ({ page }) => {
   test.setTimeout(240_000);
-  await loginStaff(page);
+  await loginStaff(page, STAFF);
   const runId = await createRun(page);
   await waitFiguresDone(page, runId);
   const projectId = await projectOf(page, runId);
@@ -145,7 +147,7 @@ test("제안서 — 고른 성과로 체크하고 본문에 넣어 마무리한 
 
 test("하나도 체크하지 않으면 한 번 알리고 막지 않는다 — 파일은 빈칸", async ({ page }) => {
   test.setTimeout(180_000);
-  await loginStaff(page);
+  await loginStaff(page, STAFF);
   const runId = await createRun(page);
   await finalReview(page, runId);
   await page.goto(`/runs/${runId}/finalize`);
@@ -164,7 +166,7 @@ test("하나도 체크하지 않으면 한 번 알리고 막지 않는다 — �
 
 test("연구계획서 — 체크 제안과 체크 칸을 직접 고치기", async ({ page }) => {
   test.setTimeout(180_000);
-  await loginStaff(page);
+  await loginStaff(page, STAFF);
   const runId = await createRun(page);
   const projectId = await projectOf(page, runId);
   await page.goto(`/projects/${projectId}`);

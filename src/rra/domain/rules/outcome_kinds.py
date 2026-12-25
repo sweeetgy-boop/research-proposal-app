@@ -215,9 +215,9 @@ def check_kinds(
 
 
 def answered(data: Mapping[str, Any], keys: Iterable[str]) -> set[str]:
-    """AI 가 목록으로 답한 종류 — 빈 목록은 "추천 없음"이라는 답이고, key 가 없거나 목록이 아니면
+    """AI 가 답한 종류 — 빈 목록과 `null` 은 "추천 없음"이라는 답이고, key 가 없거나 다른 꼴이면
     답하지 않은 것이다("확인하지 못함")."""
-    return {k for k in keys if isinstance(data.get(k), list)}
+    return {k for k in keys if k in data and (data[k] is None or isinstance(data[k], list))}
 
 
 # ── 프롬프트 ─────────────────────────────────────────────

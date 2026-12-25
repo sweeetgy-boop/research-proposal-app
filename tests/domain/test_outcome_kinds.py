@@ -230,10 +230,38 @@ def test_department_behind_stacked_particles():
 def test_parts_and_role_words_are_not_departments():
     texts = ["용접부·이음부·분기부를 보고 담당 부서와 시설부, 안전관리부, 가상본부가 함께 쓴다"]
     for name in ("용접부", "이음부", "분기부", "담당", "부서", "담당 부서"):
-        for users in ("", texts[0]):
-            assert facts.department_of(name, users=users, texts=texts) == "", name
+        assert facts.department_of(name, users="", texts=texts) == "", name
+    for name in ("담당", "부서", "담당 부서"):  # 일반어는 활용 부서 칸에 있어도 이름이 아니다
+        assert facts.department_of(name, users=texts[0], texts=texts) == "", name
     for name in ("시설부", "안전관리부", "가상본부"):
         assert facts.department_of(name, users="", texts=texts) == name
+
+
+def test_a_bu_department_the_user_wrote_is_taken_as_is():
+    texts = ["궤도부와 승무부의 배수로를 본다"]
+    for name in ("궤도부", "승무부", "역무부"):
+        assert facts.department_of(name, users="궤도부, 승무부·역무부", texts=texts) == name
+        assert facts.department_of(name, users="", texts=texts) == "", name  # 본문에서는 종전대로
+    assert facts.department_of("승무부", users="궤도부", texts=texts) == ""
+
+
+def test_a_real_terms_name_outside_the_input_is_dropped():
+    """규정·지침이라는 말이 없어도 약관·통칙·정관은 규정류 이름이다(설정 `rule_words`)."""
+    basis = {
+        "method": BasisItem(key="method", title="방법", text="승차권 확인 절차를 정리하여 보인다")
+    }
+
+    def got(title):
+        row = item(title, quote="승차권 확인 절차를 정리하여")
+        return kinds.check_kind(row, kind("regulation"), basis=basis, settings=config())
+
+    for title in (
+        "여객운송약관 승차권 조항 개정(안)",
+        "여객운송통칙 승차권 편",
+        "가상공사정관 승차권 조항",
+    ):
+        assert got(title) == (None, "invented"), title
+    assert got("승차권 확인 약관 개정(안)")[0] is not None
 
 
 @pytest.mark.parametrize(
@@ -441,10 +469,10 @@ def test_cap_counts_only_what_passed_and_duplicates_stay_within_a_kind():
     assert [c.kind_label for c in kept[-1:]] == ["컴퓨터 프로그램"]
 
 
-def test_only_a_list_is_an_answer():
-    data = {"manual": [], "software": None, "regulation": "없음", "other": [1]}
-    keys = ["manual", "software", "regulation", "facility", "other"]
-    assert kinds.answered(data, keys) == {"manual", "other"}
+def test_a_list_or_null_is_an_answer():
+    data = {"manual": [], "software": None, "regulation": "없음", "other": [1], "prototype": {}}
+    keys = ["manual", "software", "regulation", "facility", "other", "prototype"]
+    assert kinds.answered(data, keys) == {"manual", "software", "other"}
 
 
 @pytest.mark.parametrize("data", [None, {}, {"manual": None}, {"manual": "글"}, {"manual": []}])

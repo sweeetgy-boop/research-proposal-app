@@ -93,10 +93,11 @@ async def test_unanswered_kinds_are_not_shown_as_nothing(raw):
 
 
 async def test_a_kind_left_out_of_the_answer_is_not_nothing_found():
-    raw = json.dumps({"manual": [row()], "software": [], "regulation": "없음"}, ensure_ascii=False)
+    answer = {"manual": [row()], "software": None, "regulation": "없음"}
+    raw = json.dumps(answer, ensure_ascii=False)
     _, _, c = await content_of(KindsLLM(raw=raw))
     asked = {a.key: (a.ok, a.reason) for a in c.asked}
-    assert asked["manual"] == asked["software"] == (True, None)  # 빈 목록은 "추천 없음"
+    assert asked["manual"] == asked["software"] == (True, None)  # null 도 "추천 없음"
     assert asked["regulation"] == asked["prototype"] == (False, "invalid")
     assert asked["facility"] == (True, None)  # 다른 호출
     assert [m.id for m in c.more] == ["manual-1"]
