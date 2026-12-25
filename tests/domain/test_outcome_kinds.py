@@ -408,6 +408,12 @@ def test_name_rule_does_not_loosen_the_shared_check():
 def test_generic_title_without_a_project_word_is_dropped():
     assert check("관리 시스템 개선 방안", "software") == (None, "basis")
     assert check("배수 관리 시스템", "software")[1] is None
+    # 일반어가 과제 글에 있어도 그것만으로는 이 과제의 이름이 아니다
+    goal = BasisItem(key="goal", title="목표", text="관리 시스템 개선 자료를 만든다")
+    got = kinds.check_kind(
+        item("관리 시스템 자료"), kind("other"), basis={**BY_KEY, "goal": goal}, settings=config()
+    )
+    assert got == (None, "basis")
 
 
 def test_shape_problems():

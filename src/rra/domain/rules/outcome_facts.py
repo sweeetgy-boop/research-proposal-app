@@ -94,8 +94,8 @@ _REF_MARK = re.compile(r"\[\d{1,3}\]|\*\*")  # 원문의 인용 번호·강조 �
 
 def quoted(value: object, keys: Sequence[str], basis: Mapping[str, BasisItem]) -> tuple[str, str]:
     """AI 가 댄 구절이 그 근거 항목 글에 그대로 있나 → (항목 key, 구절). 없으면 ("", "")."""
-    raw = _REF_MARK.sub("", str(value)) if value else ""
-    text = clean_text(raw, MAX_QUOTE_CHARS).lstrip(_QUOTE_MARKS).rstrip(_QUOTE_TAIL)
+    # 구절의 인용 번호·강조 기호는 `clean_text` 가 지운다 — 원문 쪽도 지우고 견준다
+    text = clean_text(value or "", MAX_QUOTE_CHARS).lstrip(_QUOTE_MARKS).rstrip(_QUOTE_TAIL)
     flat = squash(text)
     if len(flat) < MIN_QUOTE_CHARS:
         return "", ""
