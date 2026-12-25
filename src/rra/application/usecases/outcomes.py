@@ -448,7 +448,7 @@ class OutcomeDesk:
 
         result = await self.ask.ask(
             kind_rules.build_kinds_prompt(
-                basis, kinds, users=users, every=self.settings.other_kinds()
+                basis, kinds, users=users, every=kind_rules.asking_order(self.settings)
             ),
             system=self.kinds_system,
             check=check,
@@ -467,7 +467,9 @@ class OutcomeDesk:
     ) -> tuple[list[Any], AiOutcome, KindsAnswer]:
         """모든 종류를 동시에 묻는다 → (특허·논문 후보, 그 호출의 결과, 나머지 종류). 버린 수와 물은
         종류는 합친다. 종류끼리 같은 성과는 답을 모두 모은 뒤 한 번 거른다(`settle`)."""
-        groups = kind_rules.batches(self.settings.other_kinds(), self.settings.kinds_per_call)
+        groups = kind_rules.batches(
+            kind_rules.asking_order(self.settings), self.settings.kinds_per_call
+        )
         given: set[str] = set()
         (candidates, drops, ai), *answers = await asyncio.gather(
             self.write(basis.items, gathered, users=basis.users, answered=given),

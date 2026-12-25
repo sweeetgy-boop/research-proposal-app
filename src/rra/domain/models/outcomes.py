@@ -78,8 +78,6 @@ class AcrossKindsRule(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    # 끝말이 같고 한쪽에만 다른 말이 있을 때, 낱말 겹침 비율이 이 값 이상이면 같은 성과
-    word_overlap: float = Field(default=0.9, gt=0.0, le=1.0)
     # 있어도 없어도 같은 것으로 보는 앞말("철도역사" = "역사")
     loose_prefixes: tuple[str, ...] = Field(default=("철도", "한국철도"), max_length=20)
 

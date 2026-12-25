@@ -65,7 +65,7 @@ async def test_kinds_are_asked_together_and_saved_apart():
     asked = [k for p in llm.prompts for k in KIND.findall(p)]
     assert len(asked) == len(set(asked)) == 8 and not {"patent", "paper"} & set(asked)
     told = [p for p in llm.prompts if "다른 곳에서 따로 묻는 종류" in p]
-    assert len(told) == 2 and all(set(KIND.findall(p)) <= set(asked) for p in told)
+    assert len(told) == 1 and "other" in KIND.findall(told[0])
     assert [m.id for m in c.more] == ["manual-1", "software-1"]
     assert {x.branch for x in c.candidates} == {"patent", "paper"}
     assert len(c.asked) == 10 and all(a.ok for a in c.asked)
@@ -148,6 +148,17 @@ async def test_the_same_outcome_stays_in_the_first_kind_whichever_call_ends_firs
     assert c.dropped.get("duplicate", 0) - none.dropped.get("duplicate", 0) == 2
     assert c.candidates == none.candidates
     assert "다른 후보와 같은 내용 2개" in rules.dropped_notice({"duplicate": 2})
+
+
+async def test_other_is_asked_last_even_when_written_first():
+    llm = KindsLLM()
+    desk, _ = desk_with(llm)
+    first = tuple(sorted(desk.settings.kinds, key=lambda k: k.key != "other"))
+    desk.settings = desk.settings.model_copy(update={"kinds": first})
+    await desk.suggest(OWNER, idea=IDEA)
+    (last,) = [p for p in llm.prompts if "other" in KIND.findall(p)]
+    assert KIND.findall(last)[-1] == "other"
+    assert "컴퓨터 프로그램" in last.split("다른 곳에서 따로 묻는 종류")[1]
 
 
 async def test_saved_documents_are_not_filtered_again():

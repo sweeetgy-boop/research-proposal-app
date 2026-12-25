@@ -59,11 +59,7 @@ SAME = [
     # 앞말
     ("철도 역사 냉방 운영 기준", "역사 냉방 운영 기준"),
     ("한국철도역사 냉방 운영 기준", "역사 냉방 운영 기준(안)"),
-    # 긴 이름의 한쪽에만 붙은 말 하나
-    (
-        "역사 내 유휴 공간 유형별 임대 조건 산정 기준",
-        "역사 내 유휴 공간 유형별 표준 임대 조건 산정 기준",
-    ),
+    ("고속 선로 점검 기준", "고속선로 점검 기준(안)"),
 ]
 
 # 다른 성과 — 둘 다 남아야 한다
@@ -125,6 +121,18 @@ DIFFERENT = [
     ),
     ("선로전환기 동작 이상 조기 감지 2차 분석 자료", "선로전환기 동작 이상 조기 감지 분석 자료"),
     ("점검 기준", "정비 기준"),
+    # 독립 검토에서 잘못 뺀 것 — 긴 이름에 뜻 있는 낱말 하나가 더 붙음
+    ("교량 받침 손상 점검 작업 안전 매뉴얼", "교량 받침 손상 점검 작업 매뉴얼"),
+    ("차륜 답면 결함 검출 영상 학습 자료집", "차륜 답면 결함 검출 영상 자료집"),
+    ("비탈면 붕괴 감지 센서 통신 모듈 시제품", "비탈면 붕괴 감지 센서 모듈 시제품"),
+    ("터널 내부 환기 설비 야간 운전 제어 기준", "터널 내부 환기 설비 운전 제어 기준"),
+    ("선로 유휴 공간 임대 조건 산정 기준", "상행 선로 유휴 공간 임대 조건 산정 기준"),
+    # 같은 낱말, 다른 차례
+    ("화물 열차 접근 작업자 경보 장치", "작업자 접근 화물 열차 경보 장치"),
+    # 앞말이 기관 이름의 일부
+    ("철도공사 안전 점검 기준", "공사 안전 점검 기준"),
+    ("철도 공사 안전 점검 기준", "공사 안전 점검 기준"),
+    ("한국철도공사 안전 점검 기준", "공사 안전 점검 기준"),
 ]
 
 
@@ -150,10 +158,13 @@ def test_a_different_outcome_stays(a, b):
         # 끝말을 다른 말로 쓰면 같은 성과여도 둘 다 남는다
         ("배수로 점검 매뉴얼", "배수로 점검 지침서", False),
         ("배수로 막힘 감지 장치", "배수로 막힘 감지 장치 시제품", False),
-        # 짧은 이름에 한 낱말이 더 붙으면 둘 다 남는다
-        ("배수로 점검 기준", "배수로 정기 점검 기준", False),
-        # 긴 이름에 뜻이 있는 한 낱말이 더 붙으면 같은 것으로 본다
-        ("선로 유휴 공간 임대 조건 산정 기준", "상행 선로 유휴 공간 임대 조건 산정 기준", True),
+        # 없어도 되는 낱말 하나를 더 적었거나 차례만 바꾼 같은 성과도 둘 다 남는다
+        (
+            "역사 내 유휴 공간 유형별 임대 조건 산정 기준",
+            "역사 내 유휴 공간 유형별 표준 임대 조건 산정 기준",
+            False,
+        ),
+        ("배수로 영상 점검 기준", "영상 배수로 점검 기준", False),
     ],
 )
 def test_known_limits(a, b, answer):
@@ -165,14 +176,11 @@ def test_empty_or_tail_only_names():
     assert same("개정안", "개정안") and not same("개정안", "배수로 점검 기준 개정안")
 
 
-def test_the_threshold_and_prefixes_come_from_the_config():
-    a, b = "역사 유휴 공간 임대 기준", "역사 유휴 공간 표준 임대 기준"  # 10/11
-    assert same_outcome(a, b, AcrossKindsRule())
-    assert not same_outcome(a, b, AcrossKindsRule(word_overlap=0.95))
+def test_the_prefixes_come_from_the_config():
     c, d = "철도역사 냉방 기준", "역사 냉방 기준"
     assert same_outcome(c, d, AcrossKindsRule())
     assert not same_outcome(c, d, AcrossKindsRule(loose_prefixes=()))
-    for bad in ({"word_overlap": 0}, {"loose_prefixes": ["역"]}, {"loose_prefixes": ["철 도"]}):
+    for bad in ({"word_overlap": 0.9}, {"loose_prefixes": ["역"]}, {"loose_prefixes": ["철 도"]}):
         with pytest.raises(ValidationError):
             AcrossKindsRule(**bad)
 
@@ -279,16 +287,45 @@ def test_a_name_cut_by_the_cap_does_not_push_out_a_later_one():
     assert drops == {"over_limit": 1}
 
 
-def test_the_prompt_names_the_kinds_asked_elsewhere():
-    every = CFG.other_kinds()
+def test_a_dropped_name_does_not_take_a_similar_one_with_it():
+    """기타 [A, B] 에서 A 가 앞 종류와 겹쳐 빠져도 A 와 비슷한 B 는 남는다."""
+    a = "배수로 막힘 감지 영상 분석 자료 묶음"
+    b = "배수로 막힘 감지 영상 분석 자료 목록"
+    kept, drops = kinds.settle([cand("other", a), cand("other", b)], CFG)
+    assert [c.title for c in kept] == [a] and drops == {"duplicate": 1}  # 둘만 있으면 하나
+    kept, drops = kinds.settle([cand("other", a), cand("other", b), cand("decision", a)], CFG)
+    assert [(c.kind, c.title) for c in kept] == [("decision", a), ("other", b)]
+    assert drops == {"duplicate": 1}
+
+
+def test_document_words_from_the_config_are_used():
+    rows = [cand("regulation", "역사 임대 협정문"), cand("other", "역사 임대 협정문 보완(안)")]
+    assert len(kinds.settle(rows, CFG)[0]) == 2
+    cfg = CFG.model_copy(update={"rule_words": (*CFG.rule_words, "협정문")})
+    assert [c.kind for c in kinds.settle(rows, cfg)[0]] == ["regulation"]
+
+
+def test_the_result_follows_the_written_order():
+    cfg = CFG.model_copy(update={"kinds": tuple(sorted(CFG.kinds, key=lambda k: k.key != "other"))})
+    rows = [cand("manual", "배수로 교재"), cand("other", "배수로 자료집")]
+    assert [c.kind for c in kinds.settle(rows, cfg)[0]] == ["other", "manual"]
+    assert [k.key for k in kinds.asking_order(cfg)][-1] == "other"
+
+
+def test_the_prompt_names_only_the_kinds_asked_before():
+    """앞선 종류만 알린다 — 두 호출이 같은 성과를 서로 미루어 양쪽에서 빠지지 않게."""
+    every = kinds.asking_order(CFG)
     last = kinds.batches(every, CFG.kinds_per_call)[-1]
     text = kinds.build_kinds_prompt([], last, every=every)
     told = text.split("[다른 곳에서 따로 묻는 종류")[1].split("[출력]")[0]
     for k in every:
         assert (k.label in told) is (k not in last)
     assert text.count('right="yes"') == 1 and 'key="utility_design"' in text
-    # 권리 종류가 다른 호출에 있어도 시제품을 묻는 호출에 "내지 말라"고 하지 않는다
-    first = kinds.build_kinds_prompt([], kinds.batches(every, 4)[0], every=every)
-    assert "의사결정·협상 자료" in first and "실용신안" not in first
+    first = kinds.build_kinds_prompt([], kinds.batches(every, CFG.kinds_per_call)[0], every=every)
+    assert "따로 묻는 종류" not in first
+    # 권리 종류는 앞서 묻더라도 "내지 말라"는 이름에 넣지 않는다
+    decision = next(k for k in every if k.key == "decision")
+    alone = kinds.build_kinds_prompt([], [decision], every=every)
+    assert "시제품·장치" in alone and "실용신안" not in alone and "기타" not in alone
     assert "특허" not in told and "논문" not in told
     assert "따로 묻는 종류" not in kinds.build_kinds_prompt([], every, every=every)

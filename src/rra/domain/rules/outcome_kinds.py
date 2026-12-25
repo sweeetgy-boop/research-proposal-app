@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Mapping, Sequence
+from itertools import takewhile
 from typing import Any
 
 from rra.domain.models.outcome_kinds import TITLE_SLOT, KindCandidate, OutcomeKind
@@ -190,7 +191,7 @@ def vet_kinds(
     users: str = "",
 ) -> tuple[list[KindCandidate], dict[str, int]]:
     """AI 응답 하나 → 물은 종류마다 검증을 지난 후보와 버린 이유별 수. 묻지 않은 종류는 보지
-    않는다. 개수·번호와 종류 사이의 겹침은 `settle` 이 정한다."""
+    않는다. 같은 내용·개수·번호는 `settle` 이 정한다."""
     by_key = {b.key: b for b in basis if b.text}
     drops: dict[str, int] = {}
     kept: list[KindCandidate] = []
@@ -204,17 +205,18 @@ def vet_kinds(
         if len(items) > settings.inspect_per_branch:
             drop("over_limit", len(items) - settings.inspect_per_branch)
             items = items[: settings.inspect_per_branch]
-        mine: list[KindCandidate] = []
         for item in items:
             cand, reason = check_kind(item, kind, basis=by_key, settings=settings, users=users)
             if cand is None:
                 drop(reason or "bad_shape")
-            elif any(base.same_content(cand.title, k.title, settings.same_content) for k in mine):
-                drop("duplicate")
             else:
-                mine.append(cand)
-        kept.extend(mine)
+                kept.append(cand)
     return kept, drops
+
+
+def asking_order(settings: OutcomesSettings) -> list[OutcomeKind]:
+    """특허·논문 밖의 종류를 묻고 추리는 순서 — 설정에 적은 순서, 기타는 어디에 적어도 맨 뒤."""
+    return sorted(settings.other_kinds(), key=lambda k: k.key == OTHER_KIND)
 
 
 def settle(
@@ -225,17 +227,17 @@ def settle(
     종류를 순서대로(기타는 맨 뒤) 보며, **앞 종류에 남은 것**과 같은 성과면 빼고 남은 것에서 개수를
     자른다. 권리 종류(`pre_filing`)는 특허처럼 다른 종류 때문에 빠지지 않고 다른 종류를 빼지도
     않는다(같은 결과물이 시제품이면서 실용신안일 수 있다) — 기타만 양쪽 모두와 견준다.
-    같은 종류 안의 같은 내용은 `vet_kinds` 가 이미 뺐다."""
+    같은 종류 안의 같은 내용(`same_content`)은 그 종류에 **남은 것**과만 견준다 — 앞 종류와 겹쳐
+    빠진 후보 때문에 비슷한 다른 후보까지 사라지지 않게."""
     rows: dict[str, list[KindCandidate]] = {}
     for cand in vetted:
         rows.setdefault(cand.kind, []).append(cand)
-    order = [k.key for k in settings.other_kinds()]
     rights = {k.key for k in settings.other_kinds() if k.pre_filing}
     doc_words = RULE_WORDS | frozenset(settings.rule_words)
     drops: dict[str, int] = {}
     kept: dict[str, list[KindCandidate]] = {}
 
-    for key in sorted(order, key=lambda k: k == OTHER_KIND):  # 같은 값은 적은 순서
+    for key in (k.key for k in asking_order(settings)):
         against = [k for k in kept if key == OTHER_KIND or (key not in rights and k not in rights)]
         earlier = [c.title for k in against for c in kept[k]]
         mine: list[KindCandidate] = []
@@ -243,14 +245,14 @@ def settle(
             if any(
                 same_outcome(cand.title, t, settings.across_kinds, doc_words=doc_words)
                 for t in earlier
-            ):
+            ) or any(base.same_content(cand.title, k.title, settings.same_content) for k in mine):
                 drops["duplicate"] = drops.get("duplicate", 0) + 1
             elif len(mine) >= settings.limit(key):
                 drops["over_limit"] = drops.get("over_limit", 0) + 1
             else:
                 mine.append(cand.model_copy(update={"id": f"{key}-{len(mine) + 1}"}))
         kept[key] = mine
-    return [c for key in order for c in kept[key]], drops
+    return [c for k in settings.other_kinds() for c in kept[k.key]], drops
 
 
 def answered(data: Mapping[str, Any], keys: Iterable[str]) -> set[str]:
@@ -271,11 +273,13 @@ def build_kinds_prompt(
     users: str = "",
     every: Sequence[OutcomeKind] = (),
 ) -> str:
-    """`every` 는 특허·논문 밖의 모든 종류 — 이 호출에서 묻지 않는 종류의 이름을 알려, 거기에 들
-    성과를 여기에(특히 기타에) 넣지 않게 한다. 권리 종류는 다른 종류와 함께 나올 수 있어 `right`
-    로 표시하고, 따로 묻는 종류의 이름에는 넣지 않는다(시제품을 내지 않게 되므로)."""
+    """`every` 는 특허·논문 밖의 모든 종류(`asking_order`) — 이 호출보다 **앞선** 종류의 이름을
+    알려, 거기에 들 성과를 여기에(특히 기타에) 넣지 않게 한다. 뒤의 종류는 알리지 않는다 — 두
+    호출이 서로 미루면 양쪽에서 빠진다. 권리 종류는 다른 종류와 함께 나올 수 있어 `right` 로
+    표시하고, 따로 묻는 종류의 이름에는 넣지 않는다."""
     asked = {k.key for k in kinds}
-    elsewhere = [k.label for k in every if k.key not in asked and not k.pre_filing]
+    earlier = takewhile(lambda k: k.key not in asked, every)
+    elsewhere = [k.label for k in earlier if not k.pre_filing]
     listed = "\n".join(
         f'<kind key="{k.key}" label="{k.label}" max="{k.max}"'
         f"{' right="yes"' if k.pre_filing else ''}>{k.guide}</kind>"
