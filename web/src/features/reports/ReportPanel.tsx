@@ -15,6 +15,8 @@ import { isLockedDoc, LOCKED_NOTE } from "@/lib/lockedDoc";
 import { useAiCall } from "@/lib/useAiCall";
 import { ContentEditor } from "./ContentEditor";
 import { DownloadButton, DownloadNotes } from "./DownloadReport";
+import { confirmedField, usePlanned, type ConfirmedField, type PlannedGroup } from "./planned";
+import { PlannedOutcomes } from "./PlannedOutcomes";
 import { useReportDownload } from "./useReportDownload";
 import {
   CANCELLED,
@@ -206,7 +208,21 @@ function Reupload({ doc, projectId, onDone }: { doc: ReportDoc; projectId: strin
   );
 }
 
-function PhaseRow({ docId, projectId, fresh }: { docId: string; projectId: string; fresh: boolean }) {
+function PhaseRow({
+  docId,
+  projectId,
+  fresh,
+  confirmed,
+  planned,
+}: {
+  docId: string;
+  projectId: string;
+  fresh: boolean;
+  /** 과제에서 사용자가 확인한 분야 */
+  confirmed: ConfirmedField | null;
+  /** 계획했던 성과 — 고치는 화면의 네 칸에 참고로만 보인다 */
+  planned: PlannedGroup[];
+}) {
   const q = useReport(docId);
   const stored = useReportStored(projectId);
   const [busy, setBusy] = React.useState(false);
@@ -264,7 +280,15 @@ function PhaseRow({ docId, projectId, fresh }: { docId: string; projectId: strin
       {doc && result && <UploadResult key={`${doc.version}-${again}`} view={result} open={fresh || again} />}
       {doc &&
         (editing ? (
-          <ContentEditor doc={doc} projectId={projectId} marks={uploadMarks(result)} checks={uploadChecks(result)} onDone={() => setEditing(false)} />
+          <ContentEditor
+            doc={doc}
+            projectId={projectId}
+            marks={uploadMarks(result)}
+            checks={uploadChecks(result)}
+            confirmed={confirmed}
+            planned={planned}
+            onDone={() => setEditing(false)}
+          />
         ) : uploading ? (
           <Reupload
             doc={doc}
@@ -287,7 +311,7 @@ function PhaseRow({ docId, projectId, fresh }: { docId: string; projectId: strin
               </Button>
               <DownloadButton doc={doc} state={download} />
             </div>
-            <DownloadNotes doc={doc} state={download} />
+            <DownloadNotes doc={doc} state={download} confirmed={confirmed} />
           </div>
         ))}
       <ProblemBanner error={q.error ?? error} />
@@ -459,6 +483,8 @@ function LockedReportRow({ doc }: { doc: DocRef }) {
 export default function ReportPanel({ project }: { project: ProjectRef }) {
   const reports = (project.documents ?? []).filter((d) => d.kind === "report");
   const [fresh, setFresh] = React.useState<string | null>(null);
+  const planned = usePlanned(project);
+  const confirmed = confirmedField(project);
   return (
     <section aria-labelledby={`reports-${project.id}`} className="space-y-3">
       <div>
@@ -469,13 +495,14 @@ export default function ReportPanel({ project }: { project: ProjectRef }) {
           연구완료(중간) 보고서는 중간과 완료가 같은 서식입니다. 보고서마다 중간 보고서인지 완료 보고서인지 골라 두면 연구과제 홍보문이 중간·종료 자료로 씁니다.
         </p>
       </div>
+      <PlannedOutcomes planned={planned} />
       {reports.length > 0 && (
         <ul className="space-y-2" aria-label="붙인 보고서">
           {reports.map((d) =>
             isLockedDoc(d) ? (
               <LockedReportRow key={d.doc_id} doc={d} />
             ) : (
-              <PhaseRow key={d.doc_id} docId={d.doc_id} projectId={project.id} fresh={fresh === d.doc_id} />
+              <PhaseRow key={d.doc_id} docId={d.doc_id} projectId={project.id} fresh={fresh === d.doc_id} confirmed={confirmed} planned={planned.groups} />
             ),
           )}
         </ul>

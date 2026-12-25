@@ -27,6 +27,9 @@
 이미 저장된 값을 그대로 보내는 저장(중간·완료만 바꾸기 등)은 막지 않는다(기존 자료가 저장되지 않는
 일이 없게). **문서의 지금 내용에서 만든 내용을 넘길 때는 반드시 `current` 를 함께 준다** — 주지
 않으면 모든 값을 새 값으로 본다(새 문서를 만들 때만 그렇게 부른다).
+
+분야 칸(ADR 0124): `with_confirmed_field` — 한글 파일로 내보낼 값에서 "분야"가 비어 있을 때만
+사용자가 확인한 과제 분야를 채운다. 저장된 값은 바꾸지 않는다.
 순수 함수.
 """
 
@@ -50,6 +53,7 @@ LONG_FIELD = "보고서 칸 하나는 5,000자까지입니다."
 VALUES_KEY = "values"
 REPORT_FORM = "bylaw_annex06"  # 보고서 값의 서식(세칙 별지 제6호) — 서식 없이 붙인 보고서도 이 모양
 BAD_VALUES = "보고서 항목 값의 모양이 올바르지 않습니다."
+FIELD_KEY = "field"  # 별지 제6·7호서식의 "분야 □경영 □기술" 칸
 HowFound = Literal["chosen", "title", "unknown"]
 
 
@@ -214,3 +218,17 @@ def check_shapes(spec: FormSpec, values: object, before: object = None) -> None:
             form_rules.normalize_value(section, values[key])
         except form_rules.FormValueError:
             raise ReportPhaseError(bad_value(spec, section.title)) from None
+
+
+def with_confirmed_field(
+    spec: FormSpec, kind: str, values: Mapping[str, Any], confirmed: str | None
+) -> dict[str, Any]:
+    """내보낼 값(서식 규칙으로 맞춘 것) — 보고서의 분야 칸이 **비어 있을 때만** 사용자가 확인한 과제
+    분야를 채운다. 보고서에서 고른 값은 덮지 않는다. 그 칸이나 선택지가 없는 서식은 그대로."""
+    out = dict(values)
+    section = spec.section(FIELD_KEY)
+    if kind != REPORT_KIND or section is None or section.kind != "choice" or out.get(FIELD_KEY):
+        return out
+    if confirmed in {o.key for o in section.options}:
+        out[FIELD_KEY] = [confirmed]
+    return out

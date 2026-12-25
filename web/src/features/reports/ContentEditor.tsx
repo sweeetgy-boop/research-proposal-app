@@ -4,6 +4,8 @@
  *  손대지 않은 칸은 서식과 맞든 안 맞든 저장된 값 그대로다(화면이 못 읽은 값을 조용히 비우지 않는다).
  *  버전 충돌(409) 뒤에는 최신 내용을 다시 읽어 내 고침만 얹어 저장할 수 있다. 저장이 거절되면 어느 칸 때문인지 짚어 준다.
  *  올린 파일의 "못 읽은 칸"·"확인할 칸" 안내는 글·선택·표 어느 칸에나 붙고, 그 칸에 손대면 사라진다.
+ *  분야 칸이 비어 있으면 과제에서 확인한 분야가 골라진 것으로 보이고 저장하면 들어간다(ADR 0124 — `planned.withField`). 네 성과 칸에는
+ *  계획했던 성과가 참고 한 줄로 붙는다(값이 아니다).
  *  표는 줄마다 카드(칸 이름 + 입력)로 그린다 — 좁은 화면에서도 가로로 밀지 않는다. 문서의 글은 글자로만 그린다. */
 import * as React from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -34,6 +36,8 @@ import {
   type EditorState,
   type TableRow,
 } from "./model";
+import { BLANK_FIELD_HOW, FIELD_KEY, fieldToShow, withField, type ConfirmedField, type PlannedGroup } from "./planned";
+import { PlannedHint } from "./PlannedOutcomes";
 
 const MISFIT_NOTE = "저장된 값이 서식과 맞지 않아 비워 보입니다. 손대지 않으면 저장된 값을 그대로 둡니다 — 이 칸을 고치면 지금 보이는 대로 바뀝니다.";
 const CLEARED_NOTE = "저장하면 이 칸은 비워집니다.";
@@ -97,12 +101,15 @@ function TableField({
   rows,
   onChange,
   describedBy,
+  hint,
 }: {
   section: ReportSection;
   id: string;
   rows: TableRow[];
   onChange: (next: TableRow[]) => void;
   describedBy?: string;
+  /** 표 제목 아래의 참고 한 줄 */
+  hint?: React.ReactNode;
 }) {
   const columns = section.columns ?? [];
   const fixed = (section.rows?.length ?? 0) > 0;
@@ -128,6 +135,7 @@ function TableField({
   return (
     <fieldset className="space-y-2" aria-describedby={describedBy} data-testid={`report-table-${section.key}`}>
       <legend className="text-sm font-medium">{section.title}</legend>
+      {hint}
       {shown.length === 0 && <p className="text-xs text-muted-foreground">적힌 줄이 없습니다.</p>}
       {shown.map((row, i) => {
         const rowName = fixed ? (section.rows?.[i]?.title ?? `${i + 1}번째 줄`) : `${i + 1}번째 줄`;
@@ -188,6 +196,8 @@ export function ContentEditor({
   projectId,
   marks,
   checks,
+  confirmed,
+  planned,
   onDone,
 }: {
   doc: ReportDoc;
@@ -196,6 +206,10 @@ export function ContentEditor({
   marks: Record<string, string>;
   /** 값은 들어갔지만 확인할 칸의 까닭 */
   checks: Record<string, string>;
+  /** 과제에서 사용자가 확인한 분야 — 분야 칸이 비어 있을 때만 쓴다 */
+  confirmed: ConfirmedField | null;
+  /** 계획했던 성과 — 그 칸 제목 아래의 참고 한 줄 */
+  planned: PlannedGroup[];
   onDone: () => void;
 }) {
   const form = useReportForm(true);
@@ -211,8 +225,15 @@ export function ContentEditor({
   const [error, setError] = React.useState<unknown>(null);
   const id = React.useId();
   const shown = edited ?? loaded.state;
+  // 분야를 사용자가 직접 고르면(고르지 않음 포함) 확인값을 더 얹지 않는다
+  const [fieldPicked, setFieldPicked] = React.useState(false);
+  const emptyField = fieldToShow(sections, base, confirmed);
+  const preset = fieldPicked ? null : emptyField;
   const setText = (key: string, text: string) => setEdited({ ...shown, texts: { ...shown.texts, [key]: text } });
-  const setChoice = (key: string, picked: string[]) => setEdited({ ...shown, choices: { ...shown.choices, [key]: picked } });
+  const setChoice = (key: string, picked: string[]) => {
+    if (key === FIELD_KEY) setFieldPicked(true);
+    setEdited({ ...shown, choices: { ...shown.choices, [key]: picked } });
+  };
   const setTable = (key: string, rows: TableRow[]) => setEdited({ ...shown, tables: { ...shown.tables, [key]: rows } });
   const setClear = (key: string, on: boolean) =>
     setCleared((prev) => {
@@ -230,7 +251,8 @@ export function ContentEditor({
     setError(null);
     try {
       const target = await onto();
-      const out = await saveValues(target, valuesFrom(sections, now, loaded, (target.content?.values ?? {}) as Values, cleared));
+      const mineOnto = valuesFrom(sections, now, loaded, (target.content?.values ?? {}) as Values, cleared);
+      const out = await saveValues(target, preset ? withField(sections, mineOnto, confirmed) : mineOnto);
       stored(out.doc);
       // 고쳐 저장한 칸은 '확인할 칸'에서 빠진다 — 읽은 결과를 다시 묻는다
       void qc.invalidateQueries({ queryKey: reportKeys.upload(doc.id) });
@@ -247,6 +269,9 @@ export function ContentEditor({
   const conflict = isApiError(error) && error.status === 409 && !lockedDetail(error);
   const mine = changedKeys(sections, shown, loaded, cleared);
   const mineTitles = sections.filter((s) => mine.includes(s.key)).map((s) => `'${s.title}'`);
+  // [저장]이 함께 넣을 분야 — 고친 칸에는 들지 않으므로 따로 알린다
+  const withIt = preset && confirmed ? `분야(${confirmed.label})` : "";
+  const onTop = [mine.length > 0 || !withIt ? `내가 고친 칸 ${mine.length}개` : "", withIt].filter(Boolean).join("와 ");
   // 저장이 거절되면(충돌·잠김이 아닌 경우) 어느 칸 때문인지 짚는다 — 고치는 대로 목록에서 빠진다
   const refused = !!error && !conflict && !lockedDetail(error);
   const problems = refused ? problemsOf(sections, shown, loaded, cleared, !!doc.form_id) : [];
@@ -258,31 +283,41 @@ export function ContentEditor({
     if (checks[s.key] !== undefined && !changed) return `올린 파일: ${checks[s.key] || CHECK_NOTE[s.kind] || CHECK_TEXT_NOTE}`;
     return null;
   };
+  /** 분야 칸의 확인값 안내 — 올린 파일의 까닭을 가리지 않게 따로 만든다 */
+  const fieldNote = (s: ReportSection): string | null => {
+    if (s.key !== FIELD_KEY || !emptyField || !confirmed) return null;
+    if (preset) return `과제에서 확인한 분야(${confirmed.label})를 골라 두었습니다. [저장]하면 들어갑니다. 여기서 바꿔도 과제의 분야는 바뀌지 않습니다.`;
+    return isEmpty(s, shown) && doc.form_id ? `비워 두면 한글 파일의 분야 칸은 과제에서 확인한 분야(${confirmed.label})로 채워 나갑니다. ${BLANK_FIELD_HOW}` : null;
+  };
   if (form.isPending) return <SkeletonBlock lines={3} />;
   return (
     <div role="group" aria-label={`${doc.title || "보고서"} 내용`} className="space-y-4 rounded-lg border border-dashed p-3">
       <p className="text-xs text-muted-foreground">
-        보고서 한글 파일의 칸별 내용을 넣거나 고칩니다. 문단 칸은 한 줄에 한 문단입니다. 선택 칸과 표도 여기서 고칩니다. [저장]을 눌러야 바뀌고, 고친 칸만 바뀝니다.
+        보고서 한글 파일의 칸별 내용을 넣거나 고칩니다. 문단 칸은 한 줄에 한 문단입니다. 선택 칸과 표도 여기서 고칩니다. [저장]을 눌러야 바뀌고, 고친 칸{preset ? "과 골라 둔 분야 칸" : ""}만 바뀝니다.
       </p>
       {grouped(sections).map((g, n) => (
         <div key={`${n}-${g.name}`} className="space-y-3">
           {g.name && <h3 className="border-b pb-1 text-sm font-semibold">{g.name}</h3>}
           {g.items.map((s) => {
-            const note = noteOf(s);
+            const note = [fieldNote(s), noteOf(s)].filter(Boolean).join(" ");
             const noteId = `${id}-${s.key}-note`;
-            const described = note ? noteId : undefined;
+            const items = planned.find((p) => p.key === s.key)?.items;
+            const hintId = `${id}-${s.key}-plan`;
+            const described = [items?.length ? hintId : "", note ? noteId : ""].filter(Boolean).join(" ") || undefined;
+            const hint = <PlannedHint id={hintId} items={items} />;
             const flagged = problems.some((p) => p.key === s.key);
             // 서식과 맞지 않아 비워 보이는 칸 — 고치지 않고 비우려면 따로 고른다(손대지 않은 칸은 그대로 두기 때문)
             const canClear = !!loaded.misfit[s.key] && !touched(s, shown, loaded.state);
             return (
               <div key={s.key} className="space-y-1" data-problem={flagged || undefined}>
                 {s.kind === "choice" ? (
-                  <ChoiceField section={s} name={`${id}-${s.key}`} picked={shown.choices[s.key] ?? []} onChange={(p) => setChoice(s.key, p)} describedBy={described} />
+                  <ChoiceField section={s} name={`${id}-${s.key}`} picked={s.key === FIELD_KEY && preset ? [preset] : (shown.choices[s.key] ?? [])} onChange={(p) => setChoice(s.key, p)} describedBy={described} />
                 ) : s.kind === "table" ? (
-                  <TableField section={s} id={`${id}-${s.key}`} rows={shown.tables[s.key] ?? []} onChange={(r) => setTable(s.key, r)} describedBy={described} />
+                  <TableField section={s} id={`${id}-${s.key}`} rows={shown.tables[s.key] ?? []} onChange={(r) => setTable(s.key, r)} describedBy={described} hint={hint} />
                 ) : (
                   <>
                     <Label htmlFor={`${id}-${s.key}`}>{s.title}</Label>
+                    {hint}
                     {s.kind === "paragraphs" ? (
                       <Textarea id={`${id}-${s.key}`} rows={3} value={shown.texts[s.key] ?? ""} onChange={(e) => setText(s.key, e.target.value)} aria-describedby={described} />
                     ) : (
@@ -320,7 +355,7 @@ export function ContentEditor({
       )}
       {conflict && (
         <div role="group" aria-label="저장 충돌" className="space-y-2 rounded-lg border border-destructive/40 p-2.5">
-          <p className="text-sm">다른 창에서 먼저 저장해 문서가 바뀌었습니다. 내가 고친 칸 {mine.length}개만 최신 내용 위에 얹어 다시 저장할 수 있습니다.</p>
+          <p className="text-sm">다른 창에서 먼저 저장해 문서가 바뀌었습니다. {onTop}만 최신 내용 위에 얹어 다시 저장할 수 있습니다.</p>
           {mineTitles.length > 0 && (
             <p className="break-words text-xs" data-testid="report-edit-mine">
               내가 고친 칸: {mineTitles.slice(0, 5).join(" · ")}
@@ -330,18 +365,24 @@ export function ContentEditor({
           <Button type="button" size="sm" onClick={saveOnLatest} disabled={saving}>
             최신 내용에 내 고침을 얹어 다시 저장
           </Button>
+          {preset && <p className="text-xs text-muted-foreground">최신 내용에 분야가 이미 골라져 있으면 그것을 그대로 둡니다.</p>}
           <p className="text-xs text-muted-foreground">
             다른 창에서 같은 칸을 고쳤다면 내 값으로 바뀝니다(표는 표 전체가 한 칸입니다). 내가 손대지 않은 칸은 최신 내용 그대로 둡니다.
           </p>
         </div>
       )}
-      <div className="flex flex-wrap gap-2">
-        <Button type="button" size="sm" onClick={save} disabled={saving || sections.length === 0}>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button type="button" size="sm" onClick={save} disabled={saving || sections.length === 0} aria-describedby={withIt ? `${id}-with-field` : undefined}>
           {saving ? "저장하는 중…" : "저장"}
         </Button>
         <Button type="button" size="sm" variant="outline" onClick={onDone}>
           취소
         </Button>
+        {withIt && (
+          <p id={`${id}-with-field`} className="text-xs text-muted-foreground" data-testid="report-saves-field">
+            {withIt}도 함께 저장됩니다.
+          </p>
+        )}
       </div>
     </div>
   );

@@ -53,6 +53,7 @@ from rra.application.services.project_manager import (
     LockedDoc,
     ProjectRejected,
 )
+from rra.application.usecases.planned_outcomes import confirmed_field
 from rra.domain.models import Principal
 from rra.domain.models.form import FormSpec
 from rra.domain.models.project import Project, WorkDoc
@@ -375,11 +376,17 @@ def register(app: FastAPI, ctx: ApiContext, *, list_forms: Any | None = None) ->
         version: int | None = Query(default=None, ge=1, le=10_000),
     ) -> Response:
         """서식이 있는 문서 → 한글 파일. 양식 원본이 있으면 그 칸만 채우고, 없으면 항목 정리본.
-        옛 버전은 소유자(와 관리자)만, 지금 버전은 공유받은 사람도."""
+        옛 버전은 소유자(와 관리자)만, 지금 버전은 공유받은 사람도.
+        보고서의 지금 버전을 소유자가 받을 때, 분야 칸이 비어 있으면 과제에서 확인한 분야로 채워
+        나간다(ADR 0124 — 저장하지 않는다). 옛 버전과 공유받은 사람의 파일은 저장된 값 그대로."""
+        field = None
         if version is not None:
             _, doc = ctx.own_doc(request, doc_id, version=version)
         else:
-            doc = ctx.read_doc(request, doc_id).doc
+            view = ctx.read_doc(request, doc_id)
+            doc = view.doc
+            if doc.kind == report_rules.REPORT_KIND and not view.shared:
+                field = confirmed_field(ctx.services.get("outcomes"), view.owner, doc.project_id)
         form = _form(doc)
         values = doc.content.get(VALUES)
         if VALUES not in doc.content and doc.kind == report_rules.REPORT_KIND:
@@ -389,7 +396,10 @@ def register(app: FastAPI, ctx: ApiContext, *, list_forms: Any | None = None) ->
         if form.renderer == "proposal":
             raise HTTPException(409, PROPOSAL_FORM)
         try:
-            data = ctx.form_renderer.render(form, form_values(form, values))
+            filled = report_rules.with_confirmed_field(
+                form, doc.kind, form_values(form, values), field
+            )
+            data = ctx.form_renderer.render(form, filled)
         except FormFillIncomplete as exc:
             names = [s.title if (s := form.section(key)) else "항목" for key in exc.unfilled]
             detail = "양식 원본에서 칸을 찾지 못한 항목이 있습니다: " + ", ".join(names)
