@@ -93,6 +93,11 @@ HELD_NOTICE = (
     "다시 넣을 때 같은 성과가 두 번 들어갑니다. 줄을 지웠거나 전 버전으로 되돌렸다면 "
     "다시 넣으십시오."
 )
+HELD_IN_PLAN = (
+    "전에 이 연구계획서나 이어받은 제안서에 넣은 성과인데 그때 넣은 줄이 지금 글에 없어 다시 넣지 "
+    "않습니다: {items}. 줄을 고쳤다면 다시 넣을 때 같은 성과가 두 번 들어갑니다. 줄을 지웠다면 "
+    "다시 넣으십시오."
+)
 LEFT_NOTICE = (
     "전에 고른 성과로 체크한 항목인데, 지금 고른 성과와는 이어지지 않습니다: {items}. "
     "체크는 그대로 두었습니다. 필요 없으면 직접 푸십시오."
@@ -319,8 +324,9 @@ def outcomes_view(ctx: Any, doc: Any, *, shared: bool = False) -> dict[str, Any]
     return ctx.clean_data(view)
 
 
-def _held_notice(held: list[str]) -> str | None:
-    return HELD_NOTICE.format(items=", ".join(held)) if held else None
+def _held_notice(held: list[str], *, plan: bool = False) -> str | None:
+    text = HELD_IN_PLAN if plan else HELD_NOTICE
+    return text.format(items=", ".join(held)) if held else None
 
 
 def checks_view(ctx: Any, view: Any, outcomes_version: int) -> dict[str, Any]:
@@ -346,7 +352,7 @@ def checks_view(ctx: Any, view: Any, outcomes_version: int) -> dict[str, Any]:
             "body_blocked": view.body_blocked,
             "to_add": view.to_add,
             "held": view.held,
-            "held_notice": _held_notice(view.held),
+            "held_notice": _held_notice(view.held, plan=view.target == "plan"),
             "trust": "untrusted",
         }
     )
@@ -651,5 +657,5 @@ def register(app, ctx) -> None:
                 "project_id": result.plan.doc.project_id,
             },
             "added": result.added,
-            "held_notice": ctx.clean_data(_held_notice(result.held)),
+            "held_notice": ctx.clean_data(_held_notice(result.held, plan=True)),
         }

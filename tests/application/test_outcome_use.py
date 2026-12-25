@@ -180,6 +180,19 @@ async def test_an_edited_line_is_held_and_a_revert_can_be_filled_again():
     assert other.to_add == 2 and other.held == []
 
 
+async def test_the_record_names_only_what_went_in():
+    """고른 것이 모두가 아니라 이번에 실제로 넣은 것만 — 이미 글에 있던 성과는 기록하지 않는다."""
+    use, projects, runs, _ = proposal()
+    one = content(chosen=(), more=("manual-1",)).model_dump(mode="json")
+    first = await use.apply_proposal("u", doc("d-o", "x", one), "r-1", base_version=1)
+    assert first.added == 2
+    both = content(chosen=("patent-1",), more=("manual-1",)).model_dump(mode="json")
+    now = projects.docs["d-o"] = doc("d-o", "expected_outcomes", both)
+    out = await use.apply_proposal("u", now, "r-1", base_version=2)
+    assert out.added == 2 and out.held == []
+    assert [r["ids"] for r in out.outcomes.content["applied_proposals"]] == [["patent-1"]]
+
+
 async def test_the_record_does_not_overwrite_what_changed_meanwhile():
     use, projects, runs, doc_ = proposal()
     newer = {**doc_.content, "more_chosen": ["manual-1", "facility-1"]}  # 그 사이 다른 창에서 고름

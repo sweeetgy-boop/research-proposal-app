@@ -164,8 +164,9 @@ export interface PanelSlotProps {
   /** dirty = 계획서 칸에 저장하지 않은 고침이 있다(그때 패널은 계획서 값을 바꾸지 않는다) */
   plan: { planDocId: string; planVersion: number; projectId: string | null; dirty: boolean };
   /** runId = 제안서 번호, version = 마무리할 버전(초안 전이면 null), status = 제안서 상태 코드(화면에 그대로 내지 않는다),
-   *  utilization = 위 체크 칸에 지금 보이는 실용화 계획 항목(저장 전 포함) — 화면이 주지 않으면 없음 */
-  finalize: { runId: string; version: number | null; status: string; utilization?: string[] };
+   *  utilization = 위 체크 칸에 지금 보이는 실용화 계획 항목(저장 전 포함), utilizationSaved = 그 가운데 저장된 값 —
+   *  화면이 주지 않으면 없음 */
+  finalize: { runId: string; version: number | null; status: string; utilization?: string[]; utilizationSaved?: string[] };
 }
 export type PanelSlot = keyof PanelSlotProps;
 

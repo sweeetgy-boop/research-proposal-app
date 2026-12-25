@@ -4,6 +4,7 @@
  *  - 하나도 체크하지 않으면 ⑥ 에서 한 번 알리고 막지 않는다, 파일의 가~차는 모두 빈칸
  *  - 연구계획서: 체크 제안 → 체크 칸에 보임 → 직접 풀고 "차"를 체크해 저장
  *  - ⑥ 에서 고르는 사이 다른 창에서 저장한 체크는 남고 알린다
+ *  - 파일을 만드는 동안 바꾼 체크는 화면에 남고, 다시 내려받으면 들어간다
  *  - 공유받은 사람의 예상 성과 화면에는 고른 것만 보인다
  *  - 390·360px 에서 넘치지 않고 접근성 위반이 없다
  *  RRA_OUTCOMES_SHOTS=<폴더> 이면 화면을 캡처한다. */
@@ -244,6 +245,35 @@ test("다른 창에서 저장한 체크를 ⑥ 이 지우지 않고, 공유받�
   await expect(field.getByRole("checkbox", { name: /^사\. 컴퓨터/ })).toBeChecked();
   const file = await download(page, "two-windows.hwpx");
   expect(checkedItems(file)).toEqual(["사", "아"]);
+  await expect(page.getByTestId("check-unsaved")).toHaveCount(0); // 저장된 것은 아래 패널에서도 "체크됨"
+
+  // 파일을 만드는 동안 바꾼 체크 — 이번 파일에는 없고, 화면에 남아 "아직 저장 전"으로 보인다
+  await expect(page.getByRole("button", { name: "HWPX 내려받기" })).toBeEnabled();
+  let release!: () => void;
+  const gate = new Promise<void>((ok) => (release = ok));
+  const arrived = page.waitForRequest((r) => r.url().endsWith("/finalize") && r.method() === "POST");
+  await page.route("**/v1/runs/*/finalize", async (route) => {
+    await gate;
+    await route.continue();
+  });
+  const making = download(page, "while-making.hwpx");
+  await arrived;
+  await expect(page.getByRole("button", { name: "양식 만드는 중…" })).toBeDisabled();
+  await field.getByRole("checkbox", { name: /^가\. 중장기/ }).check();
+  release();
+  expect(checkedItems(await making)).toEqual(["사", "아"]);
+  await expect(page.getByTestId("utilization-late")).toContainText("아직 저장 전: 가.");
+  await expect(field.getByRole("checkbox", { name: /^가\. 중장기/ })).toBeChecked();
+  await checkNarrow(page);
+  await axe(page, "form");
+  await page.unroute("**/v1/runs/*/finalize");
+  expect(checkedItems(await download(page, "after-making.hwpx"))).toEqual(["가", "사", "아"]);
+  await expect(page.getByTestId("utilization-late")).toHaveCount(0);
+
+  // 마무리하면 아래 제안이 막히고, 같은 화면에서 다시 열면 새로 고치지 않아도 풀린다
+  await expect(page.getByTestId("checks-blocked")).toContainText("마무리한 제안서");
+  await page.getByRole("button", { name: /^다시 열기/ }).click();
+  await expect(page.getByTestId("checks-blocked")).toHaveCount(0);
 
   // 공유 — 받은 사람이 문서를 바로 열어도 고르지 않은 후보는 없다
   const docs = (await (await page.request.get(`/v1/outcomes?project_id=${projectId}`)).json()) as { docs: { doc_id: string }[] };
