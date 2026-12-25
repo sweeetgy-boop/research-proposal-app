@@ -7,7 +7,7 @@ import { buildRegistry, projectActionsFor } from "@/app/registry";
 import { expectNoA11yViolations, mockFetch, renderWithProviders } from "@/test/utils";
 import type { BudgetResult, FormOut, PlanDocOut, SelfEval } from "./api";
 import { feature } from "./feature";
-import { budgetOf, editableSections, latestPlanId, mergeValues, money, referenceTotal, selfEvalPath, startPath } from "./model";
+import { budgetOf, editableSections, latestPlanId, mergeValues, money, referenceTotal, selfEvalPath, startPath, toggleKey, toKeys } from "./model";
 import PlanDoc from "./PlanDoc";
 
 const RUN_ID = "20261201090000-abcd1234";
@@ -231,6 +231,53 @@ describe("연구계획서 화면", () => {
     expect(input).toHaveValue("2027.01.01 ~ 2027.12.31");
     expect(input).not.toHaveAttribute("readonly");
     expect(screen.queryByTestId("from-project-project_title")).toBeNull();
+  });
+
+  it("실용화방안 체크 칸 — 저장된 것이 보이고, 바꾼 것만 양식 순서로 [저장] 때 보낸다 (ADR 0123)", async () => {
+    const util: FormOut["sections"][number] = {
+      key: "utilization_methods",
+      title: "실용화방안(해당 항목)",
+      kind: "choice",
+      required: false,
+      group: "5. 활용방안",
+      multiple: true,
+      options: [
+        { key: "software", title: "사. 컴퓨터 프로그램의 개발 및 제공" },
+        { key: "manual", title: "아. 매뉴얼 작성 및 배포" },
+        { key: "commercialization", title: "차. 실용화계획 있음" },
+      ],
+    };
+    const base = planDoc();
+    const doc = planDoc({ content: { ...base.content, values: { ...base.content.values, utilization_methods: ["manual"] } } });
+    const puts: { content: PlanDocOut["content"] }[] = [];
+    mockFetch({
+      "/v1/docs/d-aaaaaaaaaaaa": (init?: RequestInit) => {
+        if (init?.method !== "PUT") return { doc };
+        const body = JSON.parse(String(init.body)) as { content: PlanDocOut["content"] };
+        puts.push(body);
+        return { doc: planDoc({ version: 2, content: body.content }), saved: true };
+      },
+      "/v1/forms": { forms: [{ ...FORM, sections: [...FORM.sections, util] }] },
+    });
+    const { container } = renderWithProviders(<PlanDoc />, { route: "/plans/d-aaaaaaaaaaaa", path: "/plans/:docId" });
+    const cell = await screen.findByTestId("check-utilization_methods");
+    expect(within(cell).getByRole("checkbox", { name: /아\. 매뉴얼/ })).toBeChecked();
+    expect(screen.getByRole("button", { name: "저장" })).toBeDisabled();
+    await userEvent.click(within(cell).getByRole("checkbox", { name: /차\. 실용화계획 있음/ }));
+    await userEvent.click(within(cell).getByRole("checkbox", { name: /사\. 컴퓨터/ }));
+    await userEvent.click(within(cell).getByRole("checkbox", { name: /아\. 매뉴얼/ }));
+    expect(puts).toHaveLength(0);
+    await userEvent.click(screen.getByRole("button", { name: "저장" }));
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(puts[0]!.content.values?.utilization_methods).toEqual(["software", "commercialization"]);
+    await expectNoA11yViolations(container);
+  });
+
+  it("체크를 켜고 끄기 — 양식에 없는 값은 건드리지 않는다", () => {
+    const section = { key: "k", title: "t", kind: "choice" as const, required: false, group: "", options: [{ key: "a", title: "가" }, { key: "b", title: "나" }] };
+    expect(toggleKey(section, ["b", "옛값"], "a")).toEqual(["a", "b", "옛값"]);
+    expect(toggleKey(section, ["a", "b"], "a")).toEqual(["b"]);
+    expect(toKeys("글")).toEqual([]);
   });
 
   it("자가 점검 — 참고 점수·빈칸·확정 칸 없음", async () => {

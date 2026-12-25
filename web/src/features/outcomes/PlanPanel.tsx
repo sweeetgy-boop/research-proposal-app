@@ -35,7 +35,7 @@ export default function PlanPanel({ planDocId, planVersion, projectId, dirty }: 
     <section className="space-y-3" aria-labelledby="outcomes-plan-title" data-testid="plan-outcomes">
       <PanelHeader
         id="outcomes-plan-title"
-        description="이 연구계획서 글에서 나올 수 있는 성과물의 이름(안)을 받거나, 앞서 받은 것 가운데 특허·논문을 골라 기대효과·활용방안 칸에 넣습니다. 고른 것만 들어갑니다."
+        description="이 연구계획서 글에서 나올 수 있는 성과물의 이름(안)을 받거나, 앞서 받은 것 가운데 골라 기대효과·활용방안 칸에 넣습니다. 고른 것만 들어갑니다."
       />
       <SuggestButton call={call} body={{ plan_doc_id: planDocId }} again={!!view} />
       {rows.length > 0 && (rows.length > 1 || ownDefault === null) && (

@@ -10,12 +10,14 @@ import { useToast } from "@/components/ui/toast";
 const labelsOf = (row: CheckChoiceRow, ids: string[]) =>
   ids.map((i) => row.options.find((o) => o.id === i)?.label ?? "알 수 없는 선택지").join(", ");
 
-/** 제출 전 점검의 선택형 한 줄 — AI 제안값을 그대로 확정하거나 이 자리에서 직접 고른다 (항목 16). */
+/** 제출 전 점검의 선택형 한 줄 — AI 제안값을 그대로 확정하거나 이 자리에서 직접 고른다 (항목 16).
+ *  실용화 계획(utilization)은 AI 제안을 "AI 제안"으로만 보이고 직접 체크한 것만 확정한다 — 비워 둘 수도 있다 (ADR 0123). */
 function ChoiceRow({ row, runId, onDone }: { row: CheckChoiceRow; runId: string; onDone: () => void }) {
   const confirm = useConfirmChoices(runId);
   const { toast } = useToast();
   const [editing, setEditing] = React.useState(false);
-  const [picked, setPicked] = React.useState<string[]>(row.confirmed.length ? row.confirmed : row.proposed);
+  const byHand = row.key === "utilization";
+  const [picked, setPicked] = React.useState<string[]>(row.confirmed.length || byHand ? row.confirmed : row.proposed);
   const single = row.key === "task_type";
   const uid = React.useId();
   const fits = (ids: string[]) => ids.length >= row.min && ids.length <= row.max;
@@ -23,7 +25,7 @@ function ChoiceRow({ row, runId, onDone }: { row: CheckChoiceRow; runId: string;
   const send = async (ids: string[]) => {
     try {
       await confirm.mutateAsync(confirmBody(row.key, ids));
-      toast(`${row.title}: ${labelsOf(row, ids)} 로 확정했습니다.`, "success");
+      toast(ids.length ? `${row.title}: ${labelsOf(row, ids)} 로 확정했습니다.` : `${row.title}: 체크를 비웠습니다.`, "success");
       setEditing(false);
       onDone();
     } catch {
@@ -46,13 +48,13 @@ function ChoiceRow({ row, runId, onDone }: { row: CheckChoiceRow; runId: string;
         {confirmed ? (
           <span className="text-muted-foreground">확정: {labelsOf(row, row.confirmed)}</span>
         ) : row.proposed.length ? (
-          <span className="text-muted-foreground">AI 제안값: {labelsOf(row, row.proposed)} (미확정)</span>
+          <span className="text-muted-foreground">{byHand ? "AI 제안" : "AI 제안값"}: {labelsOf(row, row.proposed)} {byHand ? "(체크하지 않음 — 직접 체크해야 문서에 들어갑니다)" : "(미확정)"}</span>
         ) : (
-          <span className="text-muted-foreground">제안값 없음 (미확정)</span>
+          <span className="text-muted-foreground">{byHand ? "체크한 항목 없음" : "제안값 없음 (미확정)"}</span>
         )}
       </p>
       <div className="flex flex-wrap gap-2">
-        {!confirmed && row.proposed.length > 0 && (
+        {!confirmed && !byHand && row.proposed.length > 0 && (
           <Button type="button" size="sm" onClick={() => void send(row.proposed)} disabled={confirm.isPending || !fits(row.proposed)}>
             제안값 그대로 확정
           </Button>

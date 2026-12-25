@@ -100,10 +100,11 @@ CONTENTS = {
 @pytest.mark.parametrize("name", list(CONTENTS))
 def test_other_kinds_are_read_exactly_as_before(app, name):
     desk = app.state.api_context.services["shares"]
-    assert list(desk.readers) == ["budget_estimate"]
+    own = {"budget_estimate", "expected_outcomes"}  # 예상 성과(안)는 고른 것만 (ADR 0123)
+    assert set(desk.readers) == own
     content = CONTENTS[name] or {}
     for kind in DOC_KIND_LABEL:
-        if kind == "budget_estimate":
+        if kind in own:
             continue
         for form_id in ("", "bylaw_annex06"):
             doc = WorkDoc(
@@ -122,10 +123,10 @@ def test_other_kinds_are_read_exactly_as_before(app, name):
                 section_titles=SECTION_TITLES,
             )
     if name == "leaves":  # 글 칸만 모으던 방식 그대로(고정한 글)
-        doc = doc.model_copy(update={"kind": "expected_outcomes", "form_id": ""})
+        doc = doc.model_copy(update={"kind": "slides", "form_id": ""})
         assert [(i.key, i.text) for i in desk.items(doc)] == [("whole", "특허 후보\n논문 후보")]
 
 
-def test_without_the_budget_feature_there_is_no_reader(tmp_path):
+def test_without_the_budget_feature_there_is_no_budget_reader(tmp_path):
     app = app_with(tmp_path, budget_yaml="enabled: false\n")
-    assert app.state.api_context.services["shares"].readers == {}
+    assert app.state.api_context.services["shares"].readers.keys() == {"expected_outcomes"}

@@ -370,7 +370,8 @@ async def test_finalize_tool_returns_base64_and_keeps_proposer_out_of_storage(fo
     assert out["filename"].endswith("_v2.hwpx") and "proposal-" not in out["filename"]
     assert out["size"] > 0
     assert out["status"] == "finalized" and out["confirmed"]["task_type"] == ["basic"]
-    assert out["confirmed"]["utilization"] == ["software"]  # 제안값이 기본
+    assert "utilization" not in out["confirmed"]  # 제안값으로 채우지 않는다 (ADR 0123)
+    assert any("실용화 계획" in n for n in out["check"]["notes"])
     assert "count" in out["check"]
     body = _json.loads(base64.b64decode(out["content_base64"]))
     assert body["proposer"]["proposer"]["name"] == "홍길동"

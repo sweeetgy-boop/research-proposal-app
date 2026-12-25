@@ -14,8 +14,9 @@ import { useToast } from "@/components/ui/toast";
 import { planKeys } from "@/features/plans/api";
 import { applyToPlan, saveChoices, useAfterOutcomes, type OutcomeBranch, type OutcomeCandidate, type OutcomesView } from "./api";
 import { FieldLine } from "./FieldLine";
-import { branchState, canApply, choiceChanged, chosenOf, savedOnly, toggle } from "./model";
-import { SAVE_PLAN_FIRST } from "./suggest";
+import { branchState, choiceChanged, chosenOf, toggle } from "./model";
+import { SAVE_CHOICES_FIRST, SAVE_PLAN_FIRST } from "./suggest";
+import { UtilizationChecks } from "./UtilizationChecks";
 
 export interface PlanTarget {
   planDocId: string;
@@ -144,12 +145,15 @@ function BranchList({
 export function OutcomesCard({
   view,
   planTarget,
+  runId,
   hint,
   onApplied,
 }: {
   view: OutcomesView;
   /** 있으면 [기대효과·활용방안에 넣기] 를 보인다 */
   planTarget?: PlanTarget | null;
+  /** 있으면 그 제안서의 체크 제안과 [제안서 …에 넣기] 를 보인다 */
+  runId?: string | null;
   /** 넣을 연구계획서가 없을 때의 안내 */
   hint?: string;
   onApplied?: (added: number) => void;
@@ -163,7 +167,6 @@ export function OutcomesCard({
   React.useEffect(() => setLocal(null), [view.doc_id]);
   const chosen = chosenOf(view, local);
   const changed = choiceChanged(view, local);
-  const notYet = savedOnly(view, chosen);
   const total = view.branches.reduce((n, b) => n + b.candidates.length, 0);
 
   const save = async (): Promise<OutcomesView | null> => {
@@ -228,7 +231,7 @@ export function OutcomesCard({
             {busy === "save" ? "저장하는 중…" : "고른 것 저장"}
           </Button>
           {planTarget && (
-            <Button type="button" disabled={!canApply(view, chosen) || busy !== null || !!planTarget.dirty} onClick={() => void onApply()}>
+            <Button type="button" disabled={chosen.length === 0 || busy !== null || !!planTarget.dirty} onClick={() => void onApply()}>
               <FilePlus2 aria-hidden="true" />
               {busy === "apply" ? "넣는 중…" : "기대효과·활용방안에 넣기"}
             </Button>
@@ -236,17 +239,22 @@ export function OutcomesCard({
           <span className="text-xs text-muted-foreground tabular-nums">고른 것 {chosen.length}건</span>
         </div>
       )}
-      {view.editable && notYet && (
-        <p role="status" className="text-sm text-muted-foreground" data-testid="outcomes-saved-only">
-          연구계획서에 넣기는 지금 특허·논문만 됩니다. 고른 {notYet}은 고른 것으로 저장만 됩니다.
-        </p>
-      )}
       {view.editable && total > 0 && planTarget?.dirty && (
         <p role="status" className="rounded-lg border border-warning/40 bg-apricot px-3 py-2 text-sm text-apricot-foreground" data-testid="outcomes-save-plan-first">
           {SAVE_PLAN_FIRST}
         </p>
       )}
       {view.editable && total > 0 && !planTarget && hint && <p className="text-xs text-muted-foreground">{hint}</p>}
+      {view.editable && total > 0 && runId && (
+        <UtilizationChecks docId={view.doc_id} target={{ run_id: runId }} hold={changed ? SAVE_CHOICES_FIRST : null} body />
+      )}
+      {view.editable && total > 0 && planTarget && (
+        <UtilizationChecks
+          docId={view.doc_id}
+          target={{ plan_doc_id: planTarget.planDocId, base_version: planTarget.planVersion }}
+          hold={changed ? SAVE_CHOICES_FIRST : planTarget.dirty ? SAVE_PLAN_FIRST : null}
+        />
+      )}
     </div>
   );
 }

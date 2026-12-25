@@ -3,7 +3,7 @@
 1. 근거 항목(`basis_from_values`·`basis_from_idea`): 앱 제안서는 별지 제2호, 연구계획서는 별지
    제3호의 항목 key, ② 입력은 입력 칸 이름. 글이 있는 항목만. 앱이 규칙으로 쓴 칸(유사과제 판정
    문구·선행연구 표·판정사유)·개인정보·서명 칸은 근거가 아니다. 이 기능이 계획서에 넣은 줄
-   ("예상 성과(안): …")도 근거에서 뺀다(넣은 것이 다음 추천의 근거가 되지 않게).
+   ("예상 성과(안): …")도 근거에서 뺀다(`rules/planned_lines`).
 2. 검색 자료(`pick_materials`): 기존 검색 포트가 찾은 문서 가운데 특허(doc_type patent)·논문
    (doc_type paper)만, 갈래별 상한까지 순위대로. 표식은 D1부터(특허 먼저).
 3. 검증(`check_candidates`) — AI 의 후보마다:
@@ -24,7 +24,7 @@
    (`chosen`)뿐 — 후보·유사 건·검색 요약·근거는 지금 값.
    나오는 구절·쓸 부서·적용 대상(ADR 0122)은 `rules/outcome_facts` 가 대조하고, 확인되지 않으면 그
    칸만 비운다. 특허·논문 밖의 종류의 검증은 `rules/outcome_kinds`.
-5. 연구계획서에 넣기(`plan_lines`·`merge_plan_values`): 고른 후보만 규칙 문장(AI 글 아님)으로
+5. 연구계획서에 넣기(`merge_plan_values`): 고른 것만 규칙 문장(`rules/outcome_checks`)으로
    기대효과(기술적 측면)·활용방안(성과확산 방안) 칸 끝에 덧붙인다. 이미 같은 줄이 있으면 다시
    넣지 않는다.
 """
@@ -68,6 +68,7 @@ from rra.domain.rules.outcome_text import (
     strip_html,
     title_words,
 )
+from rra.domain.rules.planned_lines import without_planned
 from rra.domain.rules.project_docs import GuardRejected
 from rra.domain.rules.trust import escape_untrusted
 
@@ -126,12 +127,10 @@ SEARCH_QUERY_CHARS = 300
 SEARCH_TOPIC_CHARS = 200
 
 # 이 기능이 계획서에 넣는 줄의 머리 — 근거에서 뺀다
-APPLIED_PREFIX = "예상 성과(안):"
 # 넣는 칸 — 기대효과(기술적 측면)·활용방안(성과확산 방안)
 EFFECT_KEY = "effect_technical"
 USE_KEY = "dissemination"
 APPLY_KEYS: tuple[str, ...] = (EFFECT_KEY, USE_KEY)
-USE_VERB: dict[str, str] = {"patent": "출원 검토", "paper": "게재 검토"}
 
 # 다른 모듈이 여기서 가져다 쓰는 이름(홍보문·예산 품목 제안) — 정의는 `rules/outcome_text`
 __all__ = ["TITLE_STOPWORDS", "clean_text", "normalized", "strip_html", "title_words"]
@@ -154,12 +153,8 @@ def _flat(value: Any) -> list[str]:
     return []
 
 
-def _own_line(line: str) -> bool:
-    return line.startswith(APPLIED_PREFIX)
-
-
 def _item(key: str, title: str, lines: Iterable[str], chars: int) -> BasisItem | None:
-    kept = [ln for ln in lines if ln and not _own_line(ln)]
+    kept = [ln for ln in without_planned(lines) if ln]
     text = " ".join(kept)[:chars].strip()
     return BasisItem(key=key, title=title, text=text) if text else None
 
@@ -582,9 +577,6 @@ OTHERS_NOTICE = (
 CREATE_ELSEWHERE = "예상 성과(안)는 [예상 성과(안) 받기]로만 만듭니다."
 UNKNOWN_CHOICE = "고를 수 없는 후보가 있습니다. 새로 불러온 뒤 다시 골라 주십시오."
 BAD_SHAPE = "예상 성과(안) 내용의 모양이 올바르지 않습니다."
-ONLY_OTHERS = (
-    "고른 성과 가운데 연구계획서에 넣을 수 있는 것이 없습니다. 지금은 특허·논문만 넣을 수 있습니다."
-)
 NOTHING_CHOSEN = "넣을 예상 성과(안)를 먼저 골라 주십시오."
 
 
@@ -669,31 +661,20 @@ def guard_content(current: Mapping[str, Any] | None, incoming: Mapping[str, Any]
 
 
 # ── 5. 연구계획서에 넣기 ──────────────────────────────────
-def plan_lines(candidates: Sequence[Candidate], chosen: Sequence[str]) -> dict[str, list[str]]:
-    """고른 후보만 → {칸 key: 덧붙일 줄}. 규칙 문장이다(AI 글 아님)."""
-    picked = [c for c in candidates if c.id in set(chosen)]
-    effect = [f"{APPLIED_PREFIX} {BRANCH_LABELS[c.branch]} 「{c.title}」" for c in picked]
-    use = [
-        f"{APPLIED_PREFIX} {BRANCH_LABELS[c.branch]} 「{c.title}」 {USE_VERB[c.branch]}"
-        for c in picked
-    ]
-    return {EFFECT_KEY: effect, USE_KEY: use}
-
-
 def merge_plan_values(
     values: Mapping[str, Any], lines: Mapping[str, Sequence[str]]
 ) -> tuple[dict[str, Any], int]:
-    """계획서 값의 칸 끝에 줄을 덧붙인다 — 같은 줄이 이미 있으면 넣지 않는다.
-    (새 값, 넣은 줄 수)."""
+    """계획서 값의 칸 끝에 줄을 덧붙인다 — 같은 줄이 계획서의 **어느 칸에든** 이미 있으면 넣지
+    않는다(제안서에서 이어 쓴 계획서에는 그 줄이 다른 칸으로 옮겨져 있다). (새 값, 넣은 줄 수)."""
     out = dict(values)
+    seen = set(_flat(values))
     added = 0
     for key, new in lines.items():
-        current = _flat(out.get(key))
-        for line in new:
-            if line not in current:
-                current.append(line)
-                added += 1
-        out[key] = current
+        fresh = [line for line in dict.fromkeys(new) if line not in seen]
+        if fresh:
+            seen.update(fresh)
+            out[key] = [*_flat(out.get(key)), *fresh]
+            added += len(fresh)
     return out, added
 
 

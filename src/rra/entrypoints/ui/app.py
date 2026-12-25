@@ -33,6 +33,7 @@ from rra.domain.rules.overlap import SOURCE_LABELS
 from rra.domain.rules.review_flow import InvalidTransition
 from rra.domain.rules.run_title import hwpx_filename
 from rra.domain.rules.trust import UNTRUSTED_NOTICE
+from rra.domain.rules.utilization import OPTIONAL_CHOICES
 from rra.entrypoints.ui import service
 from rra.entrypoints.ui.auth import require_token
 from rra.entrypoints.ui.labels import (
@@ -689,7 +690,8 @@ def review_panel(view) -> None:
 
 # ── 6. 최종 마무리 및 다운로드 ────────────────────────────
 def finalize_panel(view, run_id: str) -> None:
-    """선택형 확정(확정값 없으면 제안값)·제안자 정보·렌더 전 점검·다운로드를 한 화면에서.
+    """선택형 확정(확정값 없으면 제안값, 실용화 계획은 고른 것만)·제안자 정보·렌더 전
+    점검·다운로드를 한 화면에서.
 
     내부적으로 finalize 를 호출한다 — 양식 파일은 이 경로로만 만들어진다. 제안자 정보는 저장하지
     않는다.
@@ -777,7 +779,9 @@ def confirm_panel(payload: dict, view, run_id: str) -> None:
             continue
         if key == "strategy_alignment" and payload.get("strategy_label"):
             st.caption(f"{payload['strategy_label']} — 확정 전 목록입니다.")
-        current = choices["confirmed"] if choices["confirmed"] is not None else choices["proposed"]
+        optional = key in OPTIONAL_CHOICES  # 제안값을 미리 체크하지 않는다 (ADR 0123)
+        fallback = [] if optional else choices["proposed"]
+        current = choices["confirmed"] if choices["confirmed"] is not None else fallback
         default = [c["id"] for c in current if c["id"] in options]
         wkey = f"choice_{key}_{run_id}"
         if spec.max == 1:
@@ -799,6 +803,8 @@ def confirm_panel(payload: dict, view, run_id: str) -> None:
                 format_func=options.get,
                 key=wkey,
             )
+        if optional and choices["proposed"]:
+            st.caption("AI 제안: " + ", ".join(c["label"] for c in choices["proposed"]))
         if choices["confirmed"] is not None:
             st.caption("확정됨: " + ", ".join(c["label"] for c in choices["confirmed"]))
     confirmable = (
@@ -806,7 +812,11 @@ def confirm_panel(payload: dict, view, run_id: str) -> None:
     )
     if st.button("확정 저장", key="confirm_btn", disabled=not confirmable):
         try:
-            worker.call(assistant.confirm(run_id, {k: v for k, v in picks.items() if v}))
+            worker.call(
+                assistant.confirm(
+                    run_id, {k: v for k, v in picks.items() if v or k in OPTIONAL_CHOICES}
+                )
+            )
         except ConfirmRejected as exc:
             st.error(f"확정 거부: {exc}")
             return

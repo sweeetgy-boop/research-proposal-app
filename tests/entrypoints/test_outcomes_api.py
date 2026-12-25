@@ -31,6 +31,9 @@ ROUTES = {
     ("GET", "/v1/outcomes/{doc_id}"),
     ("PUT", "/v1/outcomes/{doc_id}/choices"),
     ("POST", "/v1/outcomes/{doc_id}/apply"),
+    ("GET", "/v1/outcomes/{doc_id}/checks"),
+    ("POST", "/v1/outcomes/{doc_id}/checks"),
+    ("POST", "/v1/outcomes/{doc_id}/apply-proposal"),
     ("GET", "/v1/outcomes/projects/{project_id}/field"),
     ("PUT", "/v1/outcomes/projects/{project_id}/field"),
 }

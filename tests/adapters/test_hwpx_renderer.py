@@ -167,16 +167,18 @@ def test_choices_come_only_from_confirmation_not_from_llm_proposal(slots, strate
 
 
 def test_missing_confirmation_is_refused(slots, strategy):
-    with pytest.raises(ConfirmationRequired, match="task_type, utilization"):
+    with pytest.raises(ConfirmationRequired, match="task_type"):
         slot_values(draft(), slots, confirmation=None, proposer=None, strategy=strategy)
-    with pytest.raises(ConfirmationRequired, match="utilization"):
-        slot_values(
-            draft(),
-            slots,
-            confirmation=Confirmation(choices={"task_type": ["basic"]}),
-            proposer=None,
-            strategy=strategy,
-        )
+    # 실용화 계획은 하나도 체크하지 않아도 된다 — 모두 빈칸으로 나간다 (ADR 0123)
+    values = slot_values(
+        draft([Section(key="utilization", sentences=[], choices=["software"])]),
+        slots,
+        confirmation=Confirmation(choices={"task_type": ["basic"]}),
+        proposer=None,
+        strategy=strategy,
+    )
+    marks = {k: v for k, v in values.items() if k.startswith("{{utilization:")}
+    assert len(marks) == 10 and set(marks.values()) == {"    "}
 
 
 def test_unknown_slots_and_options_are_errors(slots, strategy):

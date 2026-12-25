@@ -1862,7 +1862,7 @@ def cmd_runs_confirm(args: argparse.Namespace) -> int:
     choices: dict[str, list[str]] = {}
     if args.task_type:
         choices["task_type"] = [args.task_type]
-    if args.utilization:
+    if args.utilization is not None:  # "" = 체크를 비움
         choices["utilization"] = _csv(args.utilization)
     if args.strategy:
         choices["strategy_alignment"] = _csv(args.strategy)
@@ -2024,6 +2024,7 @@ def _write_owner_only(out: Path, data: bytes) -> None:
 
 def cmd_runs_finalize(args: argparse.Namespace) -> int:
     """최종 마무리: 선택형 확정(인자 없으면 제안값) + 제안자 정보 + 렌더 전 점검 → finalized → HWPX.
+    실용화 계획은 제안값으로 채우지 않는다 — 고른 것만 나간다 (ADR 0123).
 
     제안자 정보·제안부서·제안일자는 플래그로만 받고 run 폴더·로그에 남기지 않는다.
     """
@@ -2037,7 +2038,7 @@ def cmd_runs_finalize(args: argparse.Namespace) -> int:
     choices: dict[str, list[str]] = {}
     if args.task_type:
         choices["task_type"] = [args.task_type]
-    if args.utilization:
+    if args.utilization is not None:  # "" = 체크를 비움
         choices["utilization"] = _csv(args.utilization)
     if args.strategy:
         choices["strategy_alignment"] = _csv(args.strategy)
@@ -2960,7 +2961,8 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument(
         "--finalize",
         action="store_true",
-        help="⑤ 뒤 ⑥ 마무리까지 — 선택형은 제안값, HWPX 검증·그림 배치 수 (--final-review 포함)",
+        help="⑤ 뒤 ⑥ 마무리까지 — 선택형은 제안값(실용화 계획 제외), HWPX 검증·그림 배치 수 "
+        "(--final-review 포함)",
     )
     ev.add_argument(
         "--concurrent",
@@ -3318,7 +3320,7 @@ def build_parser() -> argparse.ArgumentParser:
     rc = runs_sub.add_parser("confirm", help="과제유형·활용계획·전략과제 선택 확정")
     rc.add_argument("run_id")
     rc.add_argument("--task-type", choices=["basic", "applied", "development"])
-    rc.add_argument("--utilization", help="쉼표로 구분 (예: software,manual,commercialization)")
+    rc.add_argument("--utilization", help="쉼표로 구분 (예: software,manual). '' 이면 비웁니다")
     rc.add_argument("--strategy", help="전략과제 id, 쉼표로 구분 (1~2개)")
     rc.add_argument("--json", action="store_true")
     rc.set_defaults(handler=cmd_runs_confirm)
@@ -3328,7 +3330,9 @@ def build_parser() -> argparse.ArgumentParser:
     rr.add_argument("run_id")
     rr.add_argument("--out", required=True, help="저장할 .hwpx 경로")
     rr.add_argument("--task-type", choices=["basic", "applied", "development"], help="과제유형")
-    rr.add_argument("--utilization", help="활용계획 id (쉼표)")
+    rr.add_argument(
+        "--utilization", help="활용계획 id (쉼표) — 고른 것만 나갑니다, AI 제안으로 채우지 않습니다"
+    )
     rr.add_argument("--strategy", help="전략과제 id (쉼표, 1~2개)")
     rr.add_argument("--department", help="제안부서 (양식 하단에만, 저장되지 않음)")
     rr.add_argument("--proposed-on", help="제안일자 (비면 오늘, 저장되지 않음)")

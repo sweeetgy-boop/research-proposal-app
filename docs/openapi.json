@@ -6367,6 +6367,182 @@
         }
       }
     },
+    "/v1/outcomes/{doc_id}/checks": {
+      "get": {
+        "summary": "Checks Get Route",
+        "description": "고른 성과로 제안하는 실용화 계획 체크 항목과 까닭 — 저장하지 않는다. 내 문서만.",
+        "operationId": "checks_get_route_v1_outcomes__doc_id__checks_get",
+        "parameters": [
+          {
+            "name": "doc_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Doc Id"
+            }
+          },
+          {
+            "name": "run_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Run Id"
+            }
+          },
+          {
+            "name": "plan_doc_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Plan Doc Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Checks Get Route V1 Outcomes  Doc Id  Checks Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Checks Post Route",
+        "description": "사용자가 고른 항목만 체크한다 — 이미 체크된 항목은 지우지 않는다. 제안된 항목이 아니면\n422, 마무리했거나 검토 중인 제안서·바뀐 연구계획서는 409.",
+        "operationId": "checks_post_route_v1_outcomes__doc_id__checks_post",
+        "parameters": [
+          {
+            "name": "doc_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Doc Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OutcomesChecksIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Checks Post Route V1 Outcomes  Doc Id  Checks Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/outcomes/{doc_id}/apply-proposal": {
+      "post": {
+        "summary": "Apply Proposal Route",
+        "description": "고른 성과의 줄을 제안서 기대효과(기술혁신 측면)·실용화 계획 끝에 넣는다 — AI 없음.\n④ 편집과 같은 길이라 새 버전이 된다. 이미 있는 줄은 넣지 않는다.",
+        "operationId": "apply_proposal_route_v1_outcomes__doc_id__apply_proposal_post",
+        "parameters": [
+          {
+            "name": "doc_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Doc Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OutcomesProposalIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Apply Proposal Route V1 Outcomes  Doc Id  Apply Proposal Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/outcomes/{doc_id}/apply": {
       "post": {
         "summary": "Apply Route",
@@ -9984,7 +10160,7 @@
         "additionalProperties": false,
         "type": "object",
         "title": "FinalizeIn",
-        "description": "POST /v1/runs/{id}/finalize — 선택형(넘긴 것만 덮어씀, 나머지 제안값) + 제안자 정보."
+        "description": "POST /v1/runs/{id}/finalize — 선택형(넘긴 것만 덮어씀) + 제안자 정보.\n넘기지 않은 과제유형·전략은 제안값, 실용화 계획은 제안값으로 채우지 않는다 (ADR 0123)."
       },
       "GridOut": {
         "properties": {
@@ -10305,6 +10481,62 @@
         ],
         "title": "OutcomesApplyIn"
       },
+      "OutcomesChecksIn": {
+        "properties": {
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "plan_doc_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan Doc Id"
+          },
+          "base_version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 10000.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Version"
+          },
+          "keys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Keys"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "keys"
+        ],
+        "title": "OutcomesChecksIn"
+      },
       "OutcomesChoicesIn": {
         "properties": {
           "base_version": {
@@ -10353,6 +10585,29 @@
           "field"
         ],
         "title": "OutcomesFieldIn"
+      },
+      "OutcomesProposalIn": {
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Run Id"
+          },
+          "base_version": {
+            "type": "integer",
+            "maximum": 10000.0,
+            "minimum": 1.0,
+            "title": "Base Version"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "run_id",
+          "base_version"
+        ],
+        "title": "OutcomesProposalIn"
       },
       "OutcomesSuggestIn": {
         "properties": {

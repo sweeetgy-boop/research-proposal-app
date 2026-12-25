@@ -69,6 +69,7 @@ from rra.domain.rules.lint import LintRules
 from rra.domain.rules.llm_output import clean_sentence, parse_object
 from rra.domain.rules.numbers import unsupported_numbers
 from rra.domain.rules.trust import escape_untrusted, normalize_evidence_id
+from rra.domain.rules.utilization import proposed as proposed_ids
 
 OVERLAP_SECTION = "overlap_review"
 SKIP_NO_LLM = "no_review_llm"
@@ -288,7 +289,7 @@ class ReviewDraft:
             entry: dict = {"section": sec.key, "title": self.rules.titles.get(sec.key, sec.key)}
             entry["sentences"] = rows
             if sec.key in self.rules.choices:
-                entry["choices_proposed"] = list(sec.choices)
+                entry["choices_proposed"] = proposed_ids(sec.key, sec.choices)
             draft_rows.append(entry)
         chunks = self._evidence_chunks(ctx.snapshot.chunks, cited, internal_docs)
         public_ids = sorted({c.doc_id for c in chunks if c.doc_id not in internal_docs})
@@ -424,7 +425,7 @@ class ReviewDraft:
         for sec in sections:
             if sec.key in self.rules.choices:
                 out[sec.key] = {
-                    "proposed": list(sec.choices),
+                    "proposed": proposed_ids(sec.key, sec.choices),
                     "confirmed": list(confirmed.get(sec.key, [])),
                 }
         return out

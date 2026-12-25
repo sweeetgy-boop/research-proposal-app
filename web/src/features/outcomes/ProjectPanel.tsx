@@ -1,5 +1,5 @@
 /** 과제 폴더의 예상 성과(안) 패널 (ADR 0097) — 연구계획서가 있으면 그 글로, 없으면 앱 제안서로 받는다.
- *  연구계획서가 있으면 [기대효과·활용방안에 넣기] 가 그 계획서(가장 최근 것)에 넣는다. */
+ *  제안서의 체크 제안·본문 넣기도 여기서 한다(ADR 0123). 연구계획서가 있으면 [기대효과·활용방안에 넣기] 가 그 계획서(가장 최근 것)에 넣는다. */
 import * as React from "react";
 import type { ProjectRef } from "@/app/feature";
 import { SkeletonBlock } from "@/components/ui/skeleton";
@@ -37,7 +37,7 @@ export default function ProjectPanel({ project }: { project: ProjectRef }) {
       ) : (
         <>
           <ProblemBanner error={list.error ?? doc.error} />
-          {view && <OutcomesCard view={view} planTarget={target} hint={PLAN_HINT} />}
+          {view && <OutcomesCard view={view} planTarget={target} runId={runId} hint={PLAN_HINT} />}
         </>
       )}
     </section>

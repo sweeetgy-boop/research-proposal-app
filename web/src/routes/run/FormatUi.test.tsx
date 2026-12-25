@@ -270,4 +270,24 @@ describe("항목 16 제출 전 점검 동작", () => {
     await waitFor(() => expect(calls.filter((c) => c.url.endsWith("/confirm"))).toHaveLength(2));
     expect(JSON.parse(String(calls.filter((c) => c.url.endsWith("/confirm"))[1]?.init?.body))).toEqual({ utilization: ["software", "manual"] });
   });
+
+  it("실용화 계획은 AI 제안을 그대로 확정하는 단추가 없고, 비워서도 저장된다 (ADR 0123)", async () => {
+    const items = checkFx.items.map((i) =>
+      i.key === "choices_confirmed" ? { ...i, choices: (i.choices ?? []).filter((c) => c.key === "utilization").map((c) => ({ ...c, confirmed: [], min: 0 })) } : i,
+    );
+    const { calls } = mockFetch({
+      [`/v1/runs/${id}`]: runFx,
+      [`/v1/runs/${id}/submit-check`]: { ...checkFx, items },
+      [`/v1/runs/${id}/usage`]: usageFx,
+      [`/v1/runs/${id}/confirm`]: { run_id: id, confirmed: {} },
+    });
+    renderRun(`/runs/${id}/submit-check`);
+    expect(await screen.findByText(/AI 제안: 사\. 컴퓨터.*직접 체크해야/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "제안값 그대로 확정" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "직접 고르기" }));
+    expect(screen.getByRole("checkbox", { name: /컴퓨터 프로그램/ })).not.toBeChecked();
+    await userEvent.click(screen.getByRole("button", { name: "고른 값으로 확정" }));
+    await waitFor(() => expect(calls.some((c) => c.url.endsWith("/confirm"))).toBe(true));
+    expect(JSON.parse(String(calls.find((c) => c.url.endsWith("/confirm"))?.init?.body))).toEqual({ utilization: [] });
+  });
 });

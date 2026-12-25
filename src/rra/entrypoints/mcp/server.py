@@ -58,7 +58,8 @@ GET_DRAFT_DESCRIPTION = (
 )
 CONFIRM_DESCRIPTION = (
     "완료된 run 의 선택형 항목을 사용자가 확정한다: task_type(basic|applied|development 중 하나), "
-    "utilization(활용계획 id 목록), strategy(전략과제 id 1~2개). 선택지는 rra_get_draft 의 "
+    "utilization(활용계획 id 목록, 빈 목록이면 비운다), "
+    "strategy(전략과제 id 1~2개). 선택지는 rra_get_draft 의 "
     "choices.options 에 있다. 넘긴 항목만 덮어쓴다. 사용자가 고른 값만 넘길 것."
 )
 REVIEW_DESCRIPTION = (
@@ -75,7 +76,8 @@ EDIT_DESCRIPTION = (
     "use_revision 은 검증 통과 수정안만, manual 은 '제안자 수정'으로 표시되고 버려지지 않는다."
 )
 FINALIZE_DESCRIPTION = (
-    "최종 마무리: 선택형 확정(넘긴 값만 덮어쓰고 나머지는 제안값) + 제안자·부서장 정보 + "
+    "최종 마무리: 선택형 확정(넘긴 값만 덮어쓰고 나머지는 제안값 — 단 utilization 은 제안값으로 "
+    "채우지 않는다, 사용자가 고른 것만) + 제안자·부서장 정보 + "
     "렌더 전 점검 → finalized → 별지 제2호서식 HWPX(base64). 검토 1회 이상(또는 건너뜀) 뒤, "
     "검토 중이 아닐 때만. 제안자 정보는 어디에도 저장되지 않는다. 양식 파일은 이 도구로만 만든다."
 )

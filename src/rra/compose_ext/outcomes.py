@@ -17,6 +17,7 @@ from __future__ import annotations
 
 def build(parts):
     from rra.application.services.outcome_fields import OutcomeFields
+    from rra.application.usecases.outcome_use import OutcomeUse
     from rra.application.usecases.outcomes import OutcomeDesk
     from rra.application.usecases.proposal_values import ProposalValues
     from rra.config_loader import keyword_rule, relevance_floor, review_policy
@@ -39,7 +40,7 @@ def build(parts):
         field_store = FileOutcomeFieldStore(parts.data_dir("outcomes") / FIELD_DIR)
     settings = parts.settings
     proposal_spec = parts.forms[PROPOSAL_FORM]
-    return OutcomeDesk(
+    desk = OutcomeDesk(
         settings=cfg,
         projects=parts.projects,
         proposal_values=ProposalValues(parts.runs, proposal_spec),
@@ -60,3 +61,6 @@ def build(parts):
         kinds_system=parts.prompts.named("outcomes_kinds"),
         fields=OutcomeFields(field_store, project_store=parts.store, today=parts.today),
     )
+    # 고른 것을 제안서·연구계획서에 쓰기 — 체크 제안·체크하기·본문 (ADR 0123)
+    desk.use = OutcomeUse(settings=cfg, projects=parts.projects, runs=parts.runs, clock=parts.clock)
+    return desk

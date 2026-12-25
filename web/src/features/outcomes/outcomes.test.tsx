@@ -38,7 +38,6 @@ const VIEW: OutcomesView = {
       label: "특허",
       rule: "",
       failed: false,
-      applies: true,
       notice: null,
       candidates: [
         {
@@ -63,7 +62,7 @@ const VIEW: OutcomesView = {
         },
       ],
     },
-    { key: "paper", label: "논문", rule: "", failed: false, applies: true, notice: "추천할 예상 성과가 없습니다(근거 부족)", candidates: [] },
+    { key: "paper", label: "논문", rule: "", failed: false, notice: "추천할 예상 성과가 없습니다(근거 부족)", candidates: [] },
   ],
   chosen: [],
   others_notice: null,
@@ -98,10 +97,10 @@ describe("규칙", () => {
     expect(ideaSignature({ goal: "가" })).not.toBe(ideaSignature({ goal: "나" }));
   });
 
-  it("기능 등록 — 서버 스위치 이름 outcomes, 세 자리(과제 폴더·②·연구계획서)", () => {
+  it("기능 등록 — 서버 스위치 이름 outcomes, 네 자리(과제 폴더·②·연구계획서·⑥)", () => {
     expect(feature.id).toBe("outcomes");
     expect(feature.projectPanels?.map((p) => p.id)).toEqual(["outcomes"]);
-    expect(feature.panels?.map((p) => p.slot)).toEqual(["precheck", "plan"]);
+    expect(feature.panels?.map((p) => p.slot)).toEqual(["precheck", "plan", "finalize"]);
     expect(feature.menu).toBeUndefined();
   });
 });

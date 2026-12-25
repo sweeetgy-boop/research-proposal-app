@@ -58,18 +58,3 @@ export function branchState(b: OutcomeBranch): string {
   if (b.candidates.length > 0) return `${b.candidates.length}건`;
   return b.failed ? "확인하지 못함" : "추천 없음";
 }
-
-/** 고른 것 가운데 연구계획서에 아직 넣지 못하는 종류 — "매뉴얼·지침 1건, 기타 2건" (없으면 빈 글) */
-export function savedOnly(view: OutcomesView, chosen: string[]): string {
-  return view.branches
-    .filter((b) => !b.applies)
-    .map((b) => ({ label: b.label, n: b.candidates.filter((c) => chosen.includes(c.id)).length }))
-    .filter((x) => x.n > 0)
-    .map((x) => `${x.label} ${x.n}건`)
-    .join(", ");
-}
-
-/** 연구계획서에 넣을 수 있는 것을 하나라도 골랐는가 */
-export function canApply(view: OutcomesView, chosen: string[]): boolean {
-  return view.branches.some((b) => b.applies && b.candidates.some((c) => chosen.includes(c.id)));
-}

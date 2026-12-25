@@ -485,3 +485,51 @@ async def test_empty_required_section_counts_as_failed_and_rewrite_clears_it(rep
     state = await mgr.status(USER, final.run_id)
     assert version.version == 2 and state.failed_sections == []
     assert not any(p["code"] == "generation_failed" for p in state.problems)
+
+
+# ── 실용화 계획은 제안값으로 채우지 않는다 (ADR 0123) ──────────
+async def test_finalize_never_fills_utilization_from_the_proposal(repo, req):
+    from rra.domain.rules.utilization import UNCHECKED_NOTICE
+    from tests.fakes import FakeRenderer
+
+    mgr, store = build_form(repo, FakeLLM([choice(["applied"]), choice(["software"])]))
+    mgr.renderer = FakeRenderer()
+    rid = (await run_to_end(mgr, req)).run_id
+    check = await mgr.render_check(USER, rid)
+    assert check.unchecked == UNCHECKED_NOTICE and check.notes.count(UNCHECKED_NOTICE) == 1
+    done = await mgr.finalize(USER, rid)  # 막지 않는다
+    assert done.state.status == "finalized"
+    assert done.confirmation.choices == {"task_type": ["applied"]}  # 과제유형은 종전 그대로
+    assert done.check.unchecked and store.load_confirmation(USER, rid) == done.confirmation
+
+
+async def test_already_confirmed_utilization_is_kept_and_can_be_cleared(repo, req):
+    from tests.fakes import FakeRenderer
+
+    mgr, store = build_form(repo, FakeLLM([choice(["applied"]), choice(["software"])]))
+    mgr.renderer = FakeRenderer()
+    rid = (await run_to_end(mgr, req)).run_id
+    old = {"task_type": ["applied"], "utilization": ["software", "commercialization"]}
+    await mgr.confirm(USER, rid, old)
+    done = await mgr.finalize(USER, rid)
+    assert done.confirmation.choices == old and done.check.unchecked == ""
+    again = await mgr.finalize(USER, rid)  # 다시 내려받아도 그대로
+    assert again.confirmation.choices == old
+    await mgr.reopen(USER, rid)
+    cleared = await mgr.confirm(USER, rid, {"utilization": []})
+    assert cleared.choices == {"task_type": ["applied"]}
+    with pytest.raises(ConfirmRejected):
+        await mgr.confirm(USER, rid, {"task_type": []})  # 다른 칸은 비울 수 없다
+
+
+async def test_add_confirmed_only_adds(repo, req):
+    mgr, store = build_form(repo, FakeLLM([choice(["applied"]), choice(["software"])]))
+    rid = (await run_to_end(mgr, req)).run_id
+    await mgr.confirm(USER, rid, {"utilization": ["commercialization", "software"]})
+    assert await mgr.add_confirmed(USER, rid, "utilization", ["software", "regulation"]) == [
+        "regulation"
+    ]
+    saved = store.load_confirmation(USER, rid)
+    assert saved.choices["utilization"] == ["regulation", "software", "commercialization"]
+    assert await mgr.add_confirmed(USER, rid, "utilization", ["software"]) == []
+    assert store.load_confirmation(USER, rid) == saved  # 더할 것이 없으면 저장하지 않는다

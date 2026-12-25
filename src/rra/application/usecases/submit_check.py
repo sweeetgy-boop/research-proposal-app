@@ -37,6 +37,8 @@ from rra.domain.rules.policy_cards import (
     POLICY_SECTION,
 )
 from rra.domain.rules.problem_labels import problem_label, severity_label, status_label
+from rra.domain.rules.utilization import OPTIONAL_CHOICES
+from rra.domain.rules.utilization import proposed as proposed_ids
 
 STRATEGY_KEY = "strategy_alignment"
 
@@ -250,9 +252,11 @@ def submit_check(
             "key": k,
             "title": rules.titles.get(k, k),
             "confirmed": list(confirmed.get(k) or []),
-            "proposed": [i for i in (proposed or {}).get(k, []) if i in options.get(k, {})],
+            "proposed": [
+                i for i in proposed_ids(k, (proposed or {}).get(k, [])) if i in options.get(k, {})
+            ],
             "options": [{"id": i, "label": label} for i, label in options.get(k, {}).items()],
-            "min": max(spec.min, 1),
+            "min": 0 if k in OPTIONAL_CHOICES else max(spec.min, 1),
             "max": spec.max,
         }
         for k, spec in rules.choices.items()

@@ -124,9 +124,12 @@ def test_clean_flow_generates_confirms_and_downloads(app):
     assert any("입력·근거에 없는 수치" in c and "1차년도" in c for c in captions)  # 문장 옆 경고
     assert any("근거: openalex:W1#0" in c for c in captions)
     assert at.radio(key=f"choice_task_type_{run_id}").value == "applied"  # 제안값이 기본 선택
-    assert at.multiselect(key=f"choice_utilization_{run_id}").value == ["software"]
+    # 실용화 계획은 제안값을 미리 고르지 않는다 — "AI 제안" 글로만 (ADR 0123)
+    assert at.multiselect(key=f"choice_utilization_{run_id}").value == []
+    assert any(c.startswith("AI 제안: 사. 컴퓨터") for c in captions)
     assert any("선택지 목록이 비어 있어" in c for c in captions)  # 전략 목록 비어 있음
 
+    at.multiselect(key=f"choice_utilization_{run_id}").select("software")
     at.multiselect(key=f"choice_utilization_{run_id}").select("manual")
     at.button(key="confirm_btn").click().run()
     store = worker.assistant.manager.store

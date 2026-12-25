@@ -695,6 +695,8 @@ export interface RenderCheckOut {
   unresolved: Problem_[];
   overflow: { slot: string; label: string; chars: number; limit: number; kind: string }[];
   notes: string[];
+  /** 실용화 계획에 체크한 항목이 없을 때만 — 같은 글이 notes 에도 있다 (ADR 0123) */
+  unchecked?: string;
 }
 
 export interface ConfirmOut {

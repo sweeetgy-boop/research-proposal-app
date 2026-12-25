@@ -5,6 +5,7 @@
 - 칸 길이 초과: 본문 섹션은 rules.yaml max_chars, 한 줄 칸(예산·전략과제·제안부서·제안자 칸)은
   slots.yaml line_limits. 넘어도 자르지 않는다 — 목록만 돌려준다. 연구과제명(title)은 길이 제한이
   없어 검사하지 않는다 (한 줄을 넘으면 한/글에서 다음 줄로 흐른다).
+- 실용화 계획(가~차)에 체크가 하나도 없으면 빈칸으로 나간다는 알림 한 줄 (ADR 0123).
 - 전략체계 목록(korail_strategy.yaml)이 비어 있거나 전략이 확정되지 않았으면 2-가-(3) 두 줄이
   빈칸으로 나간다는 알림.
 
@@ -20,6 +21,7 @@ from typing import Any
 
 from rra.domain.models import Confirmation, Draft, ProposerInfo
 from rra.domain.rules.lint import UNSUPPORTED_NUMBER, LintProblem, LintRules
+from rra.domain.rules.utilization import UNCHECKED_NOTICE, UTILIZATION_KEY, unchecked
 
 STRATEGY_KEY = "strategy_alignment"
 STRATEGY_EMPTY = (
@@ -52,6 +54,9 @@ class RenderCheck:
     # 붙이지 못한 것만 notes 의 한 줄로 들어간다
     appendices: list[str] = field(default_factory=list)
     appendix_failed: list[str] = field(default_factory=list)
+    # 실용화 계획에 체크가 없다는 알림 — notes 에도 같은 글이 한 줄 있다. 화면이 체크 칸 옆에
+    # 한 번만 보이려고 따로 싣는다 (ADR 0123)
+    unchecked: str = ""
 
     @property
     def count(self) -> int:
@@ -120,7 +125,14 @@ def render_check(
             notes.append(STRATEGY_EMPTY)
         elif not confirmed.get(STRATEGY_KEY):
             notes.append(STRATEGY_UNCONFIRMED)
-    return RenderCheck(unresolved=unresolved, overflow=overflow, notes=notes)
+    blank = (
+        UNCHECKED_NOTICE
+        if UTILIZATION_KEY in rules.choices and unchecked(UTILIZATION_KEY, confirmed)
+        else ""
+    )
+    if blank:
+        notes.append(blank)
+    return RenderCheck(unresolved=unresolved, overflow=overflow, notes=notes, unchecked=blank)
 
 
 def with_appendices(

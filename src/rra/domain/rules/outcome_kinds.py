@@ -36,6 +36,7 @@ from rra.domain.rules.outcome_facts import (
     target_of,
 )
 from rra.domain.rules.outcome_text import TITLE_STOPWORDS, clean_text, title_words
+from rra.domain.rules.planned_lines import APPLIED_PREFIX
 
 # ── 이름 ─────────────────────────────────────────────────
 # 이름 뒤에 올 수 있는 말 — 새로 만들거나 고친다는 뜻뿐
@@ -215,5 +216,5 @@ def kind_lines(
     shown = f"{label or '기타'} 「{TITLE_SLOT}」"
     effect = kind.effect_line if kind is not None else shown
     use = kind.use_line if kind is not None else f"{shown} 활용 검토"
-    prefix = f"{base.APPLIED_PREFIX} "
+    prefix = f"{APPLIED_PREFIX} "
     return prefix + effect.replace(TITLE_SLOT, title), prefix + use.replace(TITLE_SLOT, title)

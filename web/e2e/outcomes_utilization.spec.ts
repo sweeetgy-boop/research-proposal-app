@@ -1,0 +1,206 @@
+/** 고른 예상 성과(안) → 실용화 계획 체크·본문 (ADR 0123) — 가짜 모드.
+ *  - 제안서: 과제 폴더에서 받기·고르기·저장 → 체크 제안(미리 체크되지 않음) → 고른 것만 체크 → 본문에 넣기 → 최종 검토 →
+ *    ⑥ 에서 AI 제안은 글로만, 내려받은 한글 파일의 체크 칸은 직접 고른 것뿐
+ *  - 하나도 체크하지 않으면 ⑥ 에서 한 번 알리고 막지 않는다, 파일의 가~차는 모두 빈칸
+ *  - 연구계획서: 체크 제안 → 체크 칸에 보임 → 직접 풀고 "차"를 체크해 저장
+ *  - 390·360px 에서 넘치지 않고 접근성 위반이 없다
+ *  RRA_OUTCOMES_SHOTS=<폴더> 이면 화면을 캡처한다. */
+import { expect, test, type Page } from "@playwright/test";
+import { execFileSync } from "node:child_process";
+import { createRequire } from "node:module";
+import path from "node:path";
+import { createRun, expectNoRunWord, loginStaff, waitFiguresDone } from "./helpers";
+import { expectNoInternalIds } from "./helpers-text";
+
+const SHOTS = process.env.RRA_OUTCOMES_SHOTS ?? "";
+test.use({ bypassCSP: true });
+const AXE = createRequire(import.meta.url).resolve("axe-core/axe.min.js");
+
+async function axe(page: Page, selector: string) {
+  await page.addScriptTag({ path: AXE });
+  const found = await page.locator(selector).evaluate(async (el) => {
+    const w = window as unknown as { axe: { run: (c: Element) => Promise<{ violations: { id: string; nodes: { html: string }[] }[] }> } };
+    return (await w.axe.run(el)).violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html).join(" | ")}`);
+  });
+  expect(found).toEqual([]);
+}
+async function checkNarrow(page: Page) {
+  for (const width of [390, 360]) {
+    await page.setViewportSize({ width, height: 800 });
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(overflow, `가로 넘침 ${width}px`).toBeLessThanOrEqual(0);
+  }
+  await page.setViewportSize({ width: 1280, height: 720 });
+}
+
+/** 내려받은 한글 파일의 글 — 문단·줄바꿈마다 한 줄 */
+function hwpxLines(file: string): string[] {
+  const xml = execFileSync("unzip", ["-p", file, "Contents/section0.xml"], { maxBuffer: 64 * 1024 * 1024 }).toString("utf8");
+  return xml
+    .replaceAll("<hp:lineBreak/>", "\n")
+    .split("</hp:p>")
+    .flatMap((p) => [...p.matchAll(/<hp:t>(.*?)<\/hp:t>/gs)].map((m) => m[1]!.replace(/<[^>]+>/g, " ")).join("").split("\n"));
+}
+const ITEMS: Record<string, string> = {
+  가: "주요업무계획 반영",
+  나: "제도(규정 및 업무처리 기준 등)",
+  다: "경영의사결정 근거자료 활용",
+  라: "외부기관 협상 근거자료 활용",
+  마: "운영방법 개선",
+  바: "기존 시설물의 개량 또는 대체",
+  사: "컴퓨터 프로그램의 개발 및 제공",
+  아: "매뉴얼 작성 및 배포",
+  자: "자. 기타",
+  차: "실용화계획 있음",
+};
+/** 체크된 실용화 계획 항목의 머리 글자. 열 항목이 모두 한 번씩 읽히지 않으면 실패한다(읽지 못한 것을 "체크 없음"으로
+ *  보지 않게) */
+function checkedItems(file: string): string[] {
+  // 정리본은 한 줄에 "□ 가. …   ■ 나. …", 양식 원본은 줄마다 "가. …(  ○  )"
+  const rows = hwpxLines(file).flatMap((l) => l.split(/(?=[□■] )/));
+  return Object.entries(ITEMS)
+    .filter(([k, label]) => {
+      const found = rows.filter((l) => l.includes(label));
+      expect(found, `${k}. ${label}`).toHaveLength(1);
+      return /[■○●☑]/.test(found[0]!);
+    })
+    .map(([k]) => k);
+}
+
+async function projectOf(page: Page, runId: string) {
+  const r = await page.request.get(`/v1/runs/${runId}/project`);
+  return ((await r.json()) as { project: { id: string } }).project.id;
+}
+
+async function finalReview(page: Page, runId: string) {
+  await waitFiguresDone(page, runId);
+  const csrf = await page.evaluate(() => sessionStorage.getItem("rra-csrf") ?? "");
+  const r = await page.request.post(`/v1/runs/${runId}/final-review`, { headers: { "X-RRA-CSRF": csrf }, data: {} });
+  expect(r.status(), await r.text()).toBe(202);
+  await expect
+    .poll(async () => ((await (await page.request.get(`/v1/runs/${runId}`)).json()) as { status: string }).status, { timeout: 60_000 })
+    .toBe("final_reviewed");
+}
+
+async function download(page: Page, name: string): Promise<string> {
+  const wait = page.waitForEvent("download");
+  await page.getByRole("button", { name: "HWPX 내려받기" }).click();
+  const go = page.getByRole("button", { name: "그대로 진행" }); // 확인 전 그림이 있으면 한 번 더 묻는다
+  await go.click({ timeout: 5_000 }).catch(() => undefined);
+  const file = test.info().outputPath(name);
+  await (await wait).saveAs(file);
+  return file;
+}
+
+test("제안서 — 고른 성과로 체크하고 본문에 넣어 마무리한 파일까지", async ({ page }) => {
+  test.setTimeout(240_000);
+  await loginStaff(page);
+  const runId = await createRun(page);
+  await waitFiguresDone(page, runId);
+  const projectId = await projectOf(page, runId);
+  await page.goto(`/projects/${projectId}`);
+  const panel = page.locator('[data-panel="outcomes"]');
+  await panel.getByRole("button", { name: "예상 성과(안) 받기" }).click();
+  const manual = panel.getByTestId("outcomes-manual").getByTestId("outcome-row").first();
+  await expect(manual).toBeVisible({ timeout: 60_000 });
+  const checks = panel.getByTestId("checks-proposal");
+  await expect(checks.getByTestId("checks-empty")).toBeVisible();
+  await manual.getByRole("checkbox").check();
+  await expect(checks.getByTestId("checks-blocked")).toContainText("먼저 저장");
+  await panel.getByRole("button", { name: "고른 것 저장" }).click();
+
+  const item = checks.getByRole("checkbox", { name: /아\. 매뉴얼 작성/ });
+  await expect(item).toBeEnabled();
+  await expect(item).not.toBeChecked();
+  await expect(checks).toContainText("제안한 까닭: 매뉴얼·지침 「");
+  await expect(checks).not.toContainText("실용화계획 있음");
+  await item.check();
+  await checks.getByRole("button", { name: "고른 항목 체크하기" }).click();
+  await expect(checks).toContainText("(체크됨)");
+  const put = checks.getByRole("button", { name: "제안서 기대효과·활용계획에 넣기" });
+  await put.click();
+  await expect(checks.getByTestId("body-note")).toContainText("이미 제안서에 들어 있습니다");
+  await expect(put).toBeDisabled();
+  await expectNoRunWord(page);
+  await expectNoInternalIds(page);
+  if (SHOTS) {
+    await page.setViewportSize({ width: 1280, height: 4200 });
+    await checks.screenshot({ path: path.join(SHOTS, "outcomes-utilization-checks.png") });
+  }
+  await checkNarrow(page);
+  await axe(page, '[data-panel="outcomes"]');
+
+  await finalReview(page, runId);
+  await page.goto(`/runs/${runId}/finalize`);
+  const form = page.locator("form");
+  await expect(form.getByRole("checkbox", { name: /^아\. 매뉴얼/ }).first()).toBeChecked();
+  await expect(form.getByRole("checkbox", { name: /^사\. 컴퓨터/ })).not.toBeChecked();
+  await expect(form).toContainText("AI 제안: ");
+  await expect(page.getByTestId("utilization-none")).toHaveCount(0);
+  await checkNarrow(page);
+  const file = await download(page, "with-check.hwpx");
+  expect(checkedItems(file)).toEqual(["아"]);
+  expect(hwpxLines(file).filter((l) => l.includes("예상 성과(안): 매뉴얼·지침 「"))).toHaveLength(2);
+});
+
+test("하나도 체크하지 않으면 한 번 알리고 막지 않는다 — 파일은 빈칸", async ({ page }) => {
+  test.setTimeout(180_000);
+  await loginStaff(page);
+  const runId = await createRun(page);
+  await finalReview(page, runId);
+  await page.goto(`/runs/${runId}/finalize`);
+  const notice = page.getByTestId("utilization-none");
+  await expect(notice).toBeVisible();
+  await expect(page.getByText(/체크한 항목이 없/)).toHaveCount(1);
+  if (SHOTS) {
+    await page.setViewportSize({ width: 1280, height: 2400 });
+    await page.locator("form fieldset").first().screenshot({ path: path.join(SHOTS, "outcomes-utilization-finalize.png") });
+  }
+  await checkNarrow(page);
+  await axe(page, "form");
+  const file = await download(page, "no-check.hwpx");
+  expect(checkedItems(file)).toEqual([]);
+});
+
+test("연구계획서 — 체크 제안과 체크 칸을 직접 고치기", async ({ page }) => {
+  test.setTimeout(180_000);
+  await loginStaff(page);
+  const runId = await createRun(page);
+  const projectId = await projectOf(page, runId);
+  await page.goto(`/projects/${projectId}`);
+  const panel = page.locator('[data-panel="outcomes"]');
+  await panel.getByRole("button", { name: "예상 성과(안) 받기" }).click();
+  await panel.getByTestId("outcomes-manual").getByRole("checkbox").first().check({ timeout: 60_000 });
+  await panel.getByRole("button", { name: "고른 것 저장" }).click();
+  await expect(panel.getByRole("button", { name: "고른 것 저장" })).toBeDisabled();
+  await page.getByRole("link", { name: "연구계획서로 이어 쓰기" }).click();
+  await page.getByRole("button", { name: "이어 쓰기 시작" }).click();
+  await expect(page).toHaveURL(/\/plans\/d-[a-z0-9]+$/, { timeout: 60_000 });
+
+  const cell = page.getByTestId("check-utilization_methods");
+  const manual = cell.getByRole("checkbox", { name: /아\. 매뉴얼/ });
+  await expect(manual).not.toBeChecked(); // 제안서에서 체크하지 않았다 — AI 제안이 옮겨지지 않는다
+  const checks = page.getByTestId("plan-outcomes").getByTestId("checks-plan");
+  await checks.getByRole("checkbox", { name: /아\. 매뉴얼/ }).check();
+  await checks.getByRole("button", { name: "고른 항목 체크하기" }).click();
+  await expect(manual).toBeChecked();
+  await expect(checks).toContainText("(체크됨)");
+
+  await manual.uncheck();
+  await cell.getByRole("checkbox", { name: /차\. 실용화계획 있음/ }).check();
+  await expect(checks.getByTestId("checks-blocked")).toContainText("계획서를 먼저 저장");
+  await page.getByRole("button", { name: "저장", exact: true }).click();
+  await expect(page.getByText("저장했습니다", { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(cell.getByRole("checkbox", { name: /차\. 실용화계획 있음/ })).toBeChecked();
+  await expect(manual).not.toBeChecked();
+  const wait = page.waitForEvent("download");
+  await page.getByRole("button", { name: "한글 파일 내려받기" }).click();
+  const file = test.info().outputPath("plan.hwpx");
+  await (await wait).saveAs(file);
+  expect(checkedItems(file)).toEqual(["차"]);
+  await expectNoRunWord(page);
+  await expectNoInternalIds(page);
+  await checkNarrow(page);
+  await axe(page, '[data-testid="check-utilization_methods"]');
+});

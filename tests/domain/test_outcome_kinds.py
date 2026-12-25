@@ -24,6 +24,7 @@ from rra.domain.models.selection import UTILIZATION
 from rra.domain.rules import outcome_facts as facts
 from rra.domain.rules import outcome_kinds as kinds
 from rra.domain.rules import outcomes as rules
+from rra.domain.rules.outcome_checks import chosen_lines
 from rra.settings import Settings
 from tests import outcomes_c6caa599 as old
 
@@ -326,22 +327,20 @@ def test_plan_sentences_of_patent_and_paper_are_unchanged():
         Candidate(id="patent-1", branch="patent", title="배수 장치"),
         Candidate(id="paper-1", branch="paper", title="배수 연구"),
     ]
-    lines = rules.plan_lines(cands, ["patent-1", "paper-1"])
-    assert lines == {
-        "effect_technical": [
-            "예상 성과(안): 특허 「배수 장치」",
-            "예상 성과(안): 논문 「배수 연구」",
-        ],
-        "dissemination": [
+    content = OutcomesContent(candidates=cands, chosen=["patent-1", "paper-1"])
+    want = (
+        ["예상 성과(안): 특허 「배수 장치」", "예상 성과(안): 논문 「배수 연구」"],
+        [
             "예상 성과(안): 특허 「배수 장치」 출원 검토",
             "예상 성과(안): 논문 「배수 연구」 게재 검토",
         ],
-    }
+    )
+    assert chosen_lines(OutcomesSettings(), content) == want
     # 설정의 문장이 종전 코드의 문장과 글자까지 같다 (기본값도)
     for settings in (config(), OutcomesSettings()):
         made = [kinds.kind_lines(settings, c.branch, c.title) for c in cands]
-        assert [m[0] for m in made] == lines["effect_technical"]
-        assert [m[1] for m in made] == lines["dissemination"]
+        assert [m[0] for m in made] == want[0]
+        assert [m[1] for m in made] == want[1]
 
 
 def test_kind_lines_for_other_and_removed_kinds():

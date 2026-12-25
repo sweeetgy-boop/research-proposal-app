@@ -71,6 +71,7 @@ from rra.domain.models.outcomes import (
 )
 from rra.domain.models.request import ProposalRequest
 from rra.domain.models.research_field import FieldGuess, ResearchField
+from rra.domain.rules import outcome_checks as check_rules
 from rra.domain.rules import outcome_kinds as kind_rules
 from rra.domain.rules import outcomes as rules
 from rra.domain.rules.doc_refs import source_name
@@ -200,6 +201,7 @@ class OutcomeDesk:
         self.project_store = project_store
         self.kinds_system = kinds_system or KINDS_SYSTEM_FALLBACK
         self.fields = fields
+        self.use: Any = None  # OutcomeUse — 조립이 단다 (ADR 0123)
 
     # ── 1. 근거 항목 ─────────────────────────────────────
     async def _from_run(self, owner: str, run_id: str, project_id: str | None) -> Basis:
@@ -540,11 +542,10 @@ class OutcomeDesk:
         if base_version != plan_doc.version:
             raise PlanConflict(CONFLICT)
         content = rules.read_content(doc.content)
-        if not content.chosen and content.more_chosen:
-            raise rules.OutcomesInputError(rules.ONLY_OTHERS)
-        if not content.chosen:
+        if not content.all_chosen():
             raise rules.OutcomesInputError(rules.NOTHING_CHOSEN)
-        lines = rules.plan_lines(content.candidates, content.chosen)
+        effect, use = check_rules.chosen_lines(self.settings, content)
+        lines = {rules.EFFECT_KEY: effect, rules.USE_KEY: use}
         revised, added = rules.plan_content(plan_doc.content or {}, lines)
         guarded = guard(revised)  # 연구계획서 저장 규칙 — 거절이면 부르는 쪽 예외 그대로
         saved = self.projects.save_doc(
@@ -553,7 +554,7 @@ class OutcomeDesk:
         record = AppliedRecord(
             plan_doc_id=plan_doc.id,
             plan_version=saved.doc.version,
-            ids=list(content.chosen),
+            ids=content.all_chosen(),
             at=self.clock(),
         )
         history = [*content.applied, record][-20:]

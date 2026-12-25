@@ -41,6 +41,7 @@ from rra.domain.rules.problem_labels import (
 from rra.domain.rules.recommendation import discard_label
 from rra.domain.rules.same_judgment import VERDICT_LABELS
 from rra.domain.rules.series import display_title
+from rra.domain.rules.utilization import proposed as proposed_ids
 from rra.domain.rules.writer import local_check_view, local_sections, writers_view
 from rra.entrypoints.views_editai import rewrite_reason_label
 from rra.entrypoints.views_refs import citation_ref, no_ids, refs_for, titles_from
@@ -79,7 +80,7 @@ def _choices(sec: Any, view: Any) -> dict[str, Any] | None:
         return [{"id": i, "label": options.get(i, i)} for i in ids]
 
     return {
-        "proposed": labelled(sec.choices),
+        "proposed": labelled(proposed_ids(sec.key, sec.choices)),
         "confirmed": labelled(confirmed) if confirmed is not None else None,
         "options": labelled(list(options)),
     }
@@ -772,6 +773,8 @@ def render_check_payload(
     }
     # 별첨(ADR 0116) — 파일 끝에 붙는(마무리 응답에서는 붙인) 별첨 제목과 붙이지 못한 것의 이름
     # (붙이지 못한 것은 notes 에도 한 줄씩 있다). 별첨이 없는 제안서의 응답은 종전과 같다
+    if getattr(check, "unchecked", ""):
+        out["unchecked"] = check.unchecked  # notes 의 한 줄과 같은 글 — 화면은 한 번만 보인다
     attached = [clean(t) for t in getattr(check, "appendices", [])]
     failed = [clean(t) for t in getattr(check, "appendix_failed", [])]
     if attached or failed:

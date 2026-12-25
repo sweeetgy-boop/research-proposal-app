@@ -18,6 +18,7 @@ from rra.domain.models.outcomes import (
     SearchLimits,
 )
 from rra.domain.rules import outcomes as rules
+from rra.domain.rules.outcome_checks import chosen_lines
 from rra.domain.rules.project_docs import GuardRejected
 
 FORMS = build_forms()
@@ -523,7 +524,9 @@ def test_guard_refuses_create_and_keeps_everything_but_the_choice():
 
 def test_plan_lines_only_for_chosen_and_merge_is_idempotent():
     content = rules.read_content(_content())
-    lines = rules.plan_lines(content.candidates, ["patent-1", "paper-2"])
+    content = content.model_copy(update={"chosen": ["patent-1", "paper-2"]})
+    effect, use = chosen_lines(OutcomesSettings(), content)
+    lines = {rules.EFFECT_KEY: effect, rules.USE_KEY: use}
     assert lines[rules.EFFECT_KEY] == [
         "예상 성과(안): 특허 「배수 막힘 영상 학습 장치」",
         "예상 성과(안): 논문 「배수로 막힘 사례 분석 연구」",

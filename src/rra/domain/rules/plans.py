@@ -51,6 +51,7 @@ from rra.domain.rules.doc_refs import has_internal_id
 from rra.domain.rules.invented_claims import invented
 from rra.domain.rules.llm_output import clean_sentence
 from rra.domain.rules.numbers import numbers, unsupported_numbers
+from rra.domain.rules.planned_lines import is_planned
 from rra.domain.rules.project_docs import GuardRejected
 
 # 서명·날인·제출자 칸 + 중복성 여부 표시(양식: "하나에 서명") — 앱은 늘 비운다
@@ -193,7 +194,7 @@ NUMBER_EXCLUDED: frozenset[str] = frozenset({"overlap_review", *APP_KEYS})
 
 def _texts(value: Any) -> list[str]:
     if isinstance(value, str):
-        return [value] if value.strip() else []
+        return [value] if value.strip() and not is_planned(value) else []
     if isinstance(value, list | tuple):
         out: list[str] = []
         for v in value:

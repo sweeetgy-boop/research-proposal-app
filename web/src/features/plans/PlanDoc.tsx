@@ -6,6 +6,7 @@ import { Link, useParams } from "react-router";
 import { ClipboardCheck, Download, Plus, Save, Trash2 } from "lucide-react";
 import { useCrumbTitle } from "@/app/crumbTitle";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Eyebrow } from "@/components/ui/eyebrow";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -27,7 +28,7 @@ import {
   useSaveDoc,
 } from "./api";
 import { BudgetEditor } from "./BudgetEditor";
-import { budgetOf, editableSections, mergeValues, PLAN_FORM, ROW_TABLES, SELF_EVAL_KIND, toText } from "./model";
+import { budgetOf, CHECK_KEYS, editableSections, mergeValues, PLAN_FORM, ROW_TABLES, SELF_EVAL_KIND, toggleKey, toKeys, toText } from "./model";
 import { downloadBlob } from "./download";
 import { BackLink, card, NoticeList, td, th } from "./parts";
 import { SelfEvalView } from "./SelfEvalView";
@@ -122,11 +123,30 @@ function RowTableEditor({
   );
 }
 
+/** 체크 칸 — 실용화방안 가~차. 사용자가 체크한 것만 문서에 들어간다 (ADR 0123) */
+function CheckEditor({ section, value, onChange }: { section: FormSectionOut; value: string[]; onChange: (keys: string[]) => void }) {
+  return (
+    <fieldset className="space-y-2" data-testid={`check-${section.key}`}>
+      <legend className="text-sm font-semibold">{section.title}</legend>
+      <p className="text-xs text-muted-foreground">직접 체크한 항목만 문서에 들어갑니다. 여러 개를 고를 수 있습니다.</p>
+      <div className="grid gap-1 sm:grid-cols-2">
+        {(section.options ?? []).map((o) => (
+          <Label key={o.key} className="flex min-h-10 items-start gap-2 font-normal leading-snug">
+            <Checkbox className="mt-0.5" checked={value.includes(o.key)} onChange={() => onChange(toggleKey(section, value, o.key))} />
+            <span className="min-w-0 break-words">{o.title}</span>
+          </Label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
 function PlanView({ doc, sections }: { doc: PlanDocOut; sections: FormSectionOut[] }) {
   const values = doc.content.values ?? {};
   const plan = doc.content.plan;
   const [edits, setEdits] = React.useState<Record<string, string>>({});
   const [tables, setTables] = React.useState<Record<string, TableRow[]>>({});
+  const [checks, setChecks] = React.useState<Record<string, string[]>>({});
   const [budget, setBudget] = React.useState<BudgetInput>(() => budgetOf(doc.content.budget));
   const [budgetResult, setBudgetResult] = React.useState<BudgetResult | null>(doc.content.budget_result ?? null);
   const [budgetDirty, setBudgetDirty] = React.useState(false);
@@ -137,18 +157,20 @@ function PlanView({ doc, sections }: { doc: PlanDocOut; sections: FormSectionOut
 
   const editable = editableSections(sections);
   const rowTables = sections.filter((s) => s.kind === "table" && ROW_TABLES.includes(s.key));
-  const changed = Object.keys(edits).length + Object.keys(tables).length + (budgetDirty ? 1 : 0);
+  const checkCells = sections.filter((s) => s.kind === "choice" && CHECK_KEYS.includes(s.key));
+  const changed = Object.keys(edits).length + Object.keys(checks).length + Object.keys(tables).length + (budgetDirty ? 1 : 0);
 
   const runCompute = () => {
     void compute.mutateAsync(budget).then((out) => setBudgetResult(out.result)).catch(() => undefined);
   };
   const onSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    const next = mergeValues(values, sections, edits, tables);
+    const next = mergeValues(values, sections, edits, tables, checks);
     const out = await save.mutateAsync({ baseVersion: doc.version, content: { ...doc.content, values: next, budget } }).catch(() => null);
     if (!out) return;
     setEdits({});
     setTables({});
+    setChecks({});
     setBudgetDirty(false);
     setBudget(budgetOf(out.doc.content.budget));
     setBudgetResult(out.doc.content.budget_result ?? null);
@@ -166,7 +188,7 @@ function PlanView({ doc, sections }: { doc: PlanDocOut; sections: FormSectionOut
     }
   };
   const groups: { name: string; items: FormSectionOut[] }[] = [];
-  for (const s of [...editable, ...rowTables].sort((a, b) => sections.indexOf(a) - sections.indexOf(b))) {
+  for (const s of [...editable, ...rowTables, ...checkCells].sort((a, b) => sections.indexOf(a) - sections.indexOf(b))) {
     const last = groups[groups.length - 1];
     if (last && last.name === s.group) last.items.push(s);
     else groups.push({ name: s.group, items: [s] });
@@ -204,6 +226,9 @@ function PlanView({ doc, sections }: { doc: PlanDocOut; sections: FormSectionOut
               if (s.kind === "table") {
                 const rows = tables[s.key] ?? ((values[s.key] as TableRow[] | undefined) ?? []);
                 return <RowTableEditor key={s.key} section={s} rows={rows} onChange={(r) => setTables((p) => ({ ...p, [s.key]: r }))} />;
+              }
+              if (s.kind === "choice") {
+                return <CheckEditor key={s.key} section={s} value={checks[s.key] ?? toKeys(values[s.key])} onChange={(k) => setChecks((p) => ({ ...p, [s.key]: k }))} />;
               }
               const id = `plan-${s.key}`;
               const text = s.key in edits ? (edits[s.key] ?? "") : toText(values[s.key]);

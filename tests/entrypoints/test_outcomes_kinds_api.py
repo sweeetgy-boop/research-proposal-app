@@ -87,7 +87,6 @@ async def test_every_kind_in_default_order_with_facts(client):
     assert row["quote"] == IDEA["title_hint"] and row["basis"][0]["title"] == "가제"
     assert row["department"] == "시설처" and row["target"]
     assert row["similar"] == [] and row["no_similar"] is False and row["difference"] == ""
-    assert manual["applies"] is False and branch(view, "patent")["applies"] is True
     empty = branch(view, "prototype")
     assert empty["candidates"] == [] and empty["failed"] is False and empty["notice"]
     assert branch(view, "other")["label"] == "기타" and branch(view, "other")["rule"] == ""
@@ -177,7 +176,7 @@ async def test_shared_put_keeps_the_new_rows(client):
     assert got["chosen"] == ["manual-1"] and keys(got) == keys(view)
 
 
-async def test_only_other_kinds_cannot_be_applied_yet(client):
+async def test_other_kinds_go_into_the_plan_too(client):
     h = await staff(client)
     rid = await new_run(client, h)
     view = await suggest(client, h, run_id=rid)
@@ -186,7 +185,8 @@ async def test_only_other_kinds_cannot_be_applied_yet(client):
     plan = r.json()["doc"]
     body = {"plan_doc_id": plan["doc_id"], "base_version": plan["version"]}
     r = await client.post(f"/v1/outcomes/{view['doc_id']}/apply", headers=h, json=body)
-    assert r.status_code == 422 and "특허·논문만" in r.json()["detail"]
+    assert r.status_code == 200, r.text
+    assert r.json()["added"] == 2 and "applies" not in r.json()["outcomes"]["branches"][0]
 
 
 async def test_documents_from_before_open_with_patent_and_paper(app, client):
