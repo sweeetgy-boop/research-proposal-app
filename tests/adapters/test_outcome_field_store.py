@@ -14,7 +14,9 @@ from rra.adapters.outcomes import FileOutcomeFieldStore
 from rra.application.ports.outcome_field_store import FieldStoreUnreadable, OutcomeFieldStorePort
 from rra.application.ports.run_store import ProjectNotFound, ProjectUnreadable
 from rra.application.services.outcome_fields import OutcomeFields
-from rra.domain.models.research_field import FieldMark
+from rra.composition import build_feature_archives
+from rra.domain.models.research_field import FIELD_DIR, FieldMark
+from rra.settings import Settings
 
 OWNER, OTHER = "staff-aaaaaaaaaaaa", "staff-bbbbbbbbbbbb"
 PID, PID2 = "p-aaaaaaaaaaaa", "p-bbbbbbbbbbbb"
@@ -97,6 +99,13 @@ def test_disk_error_is_closed_not_silent(files):
     with pytest.raises(FieldStoreUnreadable) as err:
         files.get(OWNER, PID)
     assert str(files.root) not in str(err.value)
+
+
+def test_backup_carries_the_folder_the_app_writes(tmp_path):
+    settings = Settings(_env_file=None, data_dir=tmp_path / "data", runs_dir=tmp_path / "runs")
+    found = build_feature_archives(settings)["outcomes"]
+    assert found.rel == f"outcomes/{FIELD_DIR}"
+    assert found.archive.root == tmp_path / "data" / "outcomes" / FIELD_DIR
 
 
 # ── 서비스 ───────────────────────────────────────────────

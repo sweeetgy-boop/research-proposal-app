@@ -230,6 +230,7 @@ def test_new_rule_names_need_every_front_word_in_the_text():
         ("전국철도 배수 점검 규정 개정", "regulation"),
         ("가상업무기준에 따른 배수 점검 규정", "regulation"),
         ("배수 터널기준에 따른 점검 기준", "regulation"),
+        ("가상업무기준에 따른 배수 점검표", "regulation"),  # 이름이 제목 가운데에 들어도
         ("규정 개정(안)", "regulation"),
     ]
     for title, key in invented:

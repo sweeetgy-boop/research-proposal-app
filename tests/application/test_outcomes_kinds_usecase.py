@@ -150,8 +150,9 @@ async def test_cancel_stops_every_call():
     llm = KindsLLM()
     desk, projects = desk_with(llm)
     task = asyncio.create_task(desk.suggest(OWNER, idea=IDEA))
-    while llm.running < 3:
-        await asyncio.sleep(0)
+    async with asyncio.timeout(5):  # 함께 묻지 않으면 셋이 되지 않는다 — 멈춰 있지 않게
+        while llm.running < 3:
+            await asyncio.sleep(0)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
