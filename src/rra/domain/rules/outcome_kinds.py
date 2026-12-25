@@ -4,11 +4,12 @@
 - 근거 항목 key 와 **그 항목 글에 그대로 있는 구절**을 대야 한다(`quoted`). 없으면 버림
   (`basis`·`quote`) — "과제의 어느 내용에서 나오는가"를 화면에 그 구절로 보인다.
 - 이름에 과제 글의 낱말이 하나도 없으면 버림(`basis`) — 어느 과제에나 붙는 이름을 막는다.
-- 지어낸 수치·이름·출처·실적형 표현은 공용 `invented_claims.invented` 로 버림(`invented`). 그 규칙은
-  느슨하게 하지 않는다. 다만 규정·지침처럼 이름 끝에 앱이 정한 낱말(`name_words`)이 붙는 종류는,
-  그 앞말이 **모두** 과제 글에 있을 때만 새로 만들 이름(안)으로 보고 그 이름 하나를 허용한다
-  (`proposed_name`). 앞말이 하나라도 과제 글에 없으면 실제 있는 규정 이름을 지어낸 것으로 보고
-  버린다. 이름 뒤에는 "제정·개정·(안)" 같은 말만 올 수 있다.
+- 규정·지침류 낱말이 든 이름은 **어느 종류든** 그 앞말이 과제 글(든 항목이 아니라 전체)에 있어야
+  한다(`rule_name_ok`) — 아니면 실제 있는 규정 이름을 지어낸 것으로 보고 버린다(`invented`).
+- 지어낸 수치·기관·이름·출처·실적형 표현은 공용 `invented_claims.invented` 로 버림(`invented`) — 든
+  항목의 글과 견준다(과제 글에 있는 "용접부" 같은 부위 낱말은 기관으로 보지 않는다 —
+  `part_words`). 그 규칙은 근거 글에 없는 "…규정·…지침"을 모두 버리므로, 그런 이름을 짓는
+  종류(`name_words`)는 위 검사를 지난 뒤 그 낱말만 빼고 나머지를 견준다.
 - 같은 내용은 **같은 종류 안에서만** 견준다. 비슷한 기존 건·차이점은 없다.
 - 개수는 검증을 지난 것에서 자른다.
 
@@ -18,7 +19,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 from rra.domain.models.outcome_kinds import TITLE_SLOT, KindCandidate, OutcomeKind
@@ -26,56 +27,34 @@ from rra.domain.models.outcomes import MAX_TITLE_CHARS, BasisItem, OutcomesSetti
 from rra.domain.models.research_field import ResearchField
 from rra.domain.rules import outcomes as base
 from rra.domain.rules.doc_refs import has_internal_id
-from rra.domain.rules.invented_claims import invented, stem
+from rra.domain.rules.invented_claims import invented
 from rra.domain.rules.outcome_facts import (
+    SourceText,
+    base_of,
     department_of,
-    in_text,
     norm,
+    part_words,
     quoted,
-    squash,
     target_of,
+    word_in_text,
+    words_of,
 )
-from rra.domain.rules.outcome_text import TITLE_STOPWORDS, clean_text, title_words
+from rra.domain.rules.outcome_text import TITLE_STOPWORDS, clean_text
 from rra.domain.rules.planned_lines import APPLIED_PREFIX
 
 # ── 이름 ─────────────────────────────────────────────────
-# 이름 뒤에 올 수 있는 말 — 새로 만들거나 고친다는 뜻뿐
-_NAME_TAIL = (
-    r"(?:\s*(?:제정|개정|제\s*·\s*개정|신설|보완|정비|마련|작성|수립))?"
-    r"\s*(?:[(（]\s*(?:제정|개정|제\s*·\s*개정)?\s*안\s*[)）]|초안|안)?\s*$"
+# 규정·지침류를 가리키는 낱말 — 어절 어디에 있어도(뒤에 집·서·표가 붙어도) 이름으로 본다.
+# 설정의 `rule_words` 와 종류의 `name_words` 를 여기에 더한다
+RULE_WORDS: frozenset[str] = frozenset(
+    "규정 규칙 세칙 내규 예규 고시 훈령 조례 규약 규준 수칙 준칙 강령 지침 요령 편람 교범 시방 "
+    "시방서 매뉴얼 메뉴얼 핸드북 가이드라인 가이드북 가이드 지도서 지시서 안내서 절차서 표준서 "
+    "기준 규격 표준".split()
 )
-
-
-def proposed_name(title: str, name_words: Sequence[str], texts: Sequence[str]) -> str | None:
-    """이름 끝이 앱이 정한 낱말인 제목("배수 점검 지침 개정(안)")을 본다.
-
-    - 그런 꼴이 아니면 "" (이 규칙과 무관 — 공용 검사만).
-    - 앞말이 모두 과제 글에 있으면 허용할 이름("배수 점검 지침").
-    - 앞말이 없거나 과제 글에 없는 말이 있으면 None(버린다)."""
-    if not name_words:
-        return ""
-    flat = squash(" ".join(texts)).lower()
-    # 제목 가운데에 든 이름("○○업무기준에 따른 …")도 앞말이 과제 글에 있어야 한다
-    tokens = [stem(w) for w in re.findall(r"[0-9A-Za-z가-힣]+", norm(title))]
-    for i, token in enumerate(tokens):
-        word = next((w for w in name_words if token.endswith(squash(w))), None)
-        if word is None:
-            continue
-        front = token[: -len(squash(word))] or (tokens[i - 1] if i else "")
-        if front and not in_text(front, flat):
-            return None
-    alts = "|".join(re.escape(norm(w)) for w in sorted(name_words, key=len, reverse=True))
-    found = re.match(rf"(?P<front>.*?)(?P<word>{alts}){_NAME_TAIL}", norm(title))
-    if found is None:
-        return ""
-    front = found.group("front").strip()
-    words = [stem(w) for w in re.findall(r"[0-9A-Za-z가-힣]+", front)]
-    words = [w for w in words if w and w not in TITLE_STOPWORDS]
-    if not words or not all(in_text(w, flat) for w in words):
-        return None
-    return found.group("front") + found.group("word")
-
-
+# 낱말 사이를 잇거나 새로 만들거나 고친다는 뜻뿐인 말 — 이름을 이루지 않는다
+_LINK_WORDS: frozenset[str] = TITLE_STOPWORDS | frozenset(
+    "위한 위해 통한 따른 관한 대한 의한 및 등 또는 제 제정 개정 신설 보완 마련 작성 "
+    "수립 초안 안".split()
+)
 # 어느 과제에나 붙는 말 — 이것만 겹친 이름은 이 과제에서 나온 것이 아니다
 _COMMON_WORDS: frozenset[str] = frozenset(
     "연구 개발 기술 방법 방안 개선 자료 시스템 작성 분석 활용 적용 관리 운영 과제 결과 안 개정 "
@@ -83,15 +62,75 @@ _COMMON_WORDS: frozenset[str] = frozenset(
 )
 
 
-def _about_project(title: str, texts: Sequence[str]) -> bool:
-    flat = squash(" ".join(texts)).lower()
-    words = [w for w in title_words(title) if len(w) >= 2 and w not in _COMMON_WORDS]
-    return any(in_text(w, flat) for w in words)
+def _made_of(word: str, parts: frozenset[str]) -> bool:
+    """그 어절이 `parts` 의 낱말만 이어 붙인 것인가("안전관리" = 안전 + 관리)."""
+    ends = {0}
+    for at in range(1, len(word) + 1):
+        if any(word[k:at] in parts for k in tuple(ends)):
+            ends.add(at)
+    return len(word) in ends
+
+
+def _rule_front(token: str, words: frozenset[str]) -> str | None:
+    """어절에 규정류 낱말이 있으면 그 앞말("선로점검예규" → "선로점검", "지침" → ""), 없으면
+    None."""
+    found = [at for at in (token.find(w) for w in words) if at >= 0]
+    return token[: min(found)] if found else None
+
+
+def rule_name_ok(
+    title: str, source: SourceText, *, words: frozenset[str], generic: frozenset[str]
+) -> bool:
+    """제목에 든 규정·지침류 이름이 **이 과제에서 새로 지은 이름**인가. 그런 이름이 없으면 True.
+
+    규정류 낱말이 든 어절마다 그 앞의 말 전부(어절 안의 앞말과 띄어 쓴 앞 어절)를 본다:
+    - 모두 과제 글에 있거나, 이어 주는 말이거나, 설정의 짧은 일반어(`generic`)와 똑같은 말이고
+    - 그 가운데 **일반어가 아닌 과제 글의 낱말이 하나 이상** 있어야 한다("안전관리 규정"은 버린다).
+    앞에 아무 말도 없는 어절("표준 배수로 점검표")은 가리키는 이름이 없어 보지 않는다."""
+    plain = generic | words | _LINK_WORDS
+    before: list[str] = []
+
+    def has(word: str) -> bool:
+        return word_in_text(word, source)
+
+    for token in words_of(title):
+        front = _rule_front(token, words)
+        if front is None:
+            before.append(token)
+            continue
+        names = [*before, *([front] if front else [])]
+        if not names:
+            continue
+        for name in names:
+            shorter = name[:-1] if len(name) > 2 and name[-1] in "별용형" else name
+            if not any(w in plain or base_of(w) in plain or has(w) for w in (name, shorter)):
+                return False
+        if not any(has(n) and not _made_of(base_of(n), plain) for n in names):
+            return False
+    return True
+
+
+def _without(title: str, words: Sequence[str]) -> str:
+    """앱이 정한 낱말을 뺀 제목 — 나머지는 공용 `invented` 검사를 그대로 받는다."""
+    if not words:
+        return title
+    alts = "|".join(re.escape(norm(w)) for w in sorted(words, key=len, reverse=True))
+    return " ".join(re.sub(alts, " ", title).split())
+
+
+def _about_project(title: str, source: SourceText) -> bool:
+    words = [w for w in words_of(title) if len(w) >= 2 and base_of(w) not in _COMMON_WORDS]
+    return any(word_in_text(w, source) for w in words)
 
 
 # ── 검증 ─────────────────────────────────────────────────
 def check_kind(
-    item: Any, kind: OutcomeKind, *, basis: Mapping[str, BasisItem], users: str = ""
+    item: Any,
+    kind: OutcomeKind,
+    *,
+    basis: Mapping[str, BasisItem],
+    settings: OutcomesSettings,
+    users: str = "",
 ) -> tuple[KindCandidate | None, str | None]:
     """후보 하나 → (후보, None) 또는 (None, 버린 이유). 같은 내용·상한은 부르는 쪽이 본다."""
     if not isinstance(item, Mapping):
@@ -108,14 +147,16 @@ def check_kind(
         return None, "quote"
     used = [from_key, *[k for k in used if k != from_key]]
     texts = [basis[k].text for k in used]
-    if not _about_project(title, texts):
-        return None, "basis"
-    name = proposed_name(title, kind.name_words, texts)
-    if name is None:
-        return None, "invented"
-    if invented(norm(title), [*texts, users], terms=[name] if name else []) is not None:
-        return None, "invented"
     everything = [b.text for b in basis.values()]
+    source = SourceText([*everything, users])
+    if not _about_project(title, source):
+        return None, "basis"
+    words = RULE_WORDS | frozenset(settings.rule_words) | frozenset(kind.name_words)
+    if not rule_name_ok(title, source, words=words, generic=frozenset(settings.generic_words)):
+        return None, "invented"
+    rest = _without(norm(title), kind.name_words)
+    if invented(rest, [*texts, users], terms=part_words(rest, source)) is not None:
+        return None, "invented"
     return (
         KindCandidate(
             id="",
@@ -158,7 +199,9 @@ def check_kinds(
             items = items[: settings.inspect_per_branch]
         mine: list[KindCandidate] = []
         for item in items:
-            cand, reason = check_kind(item, kind, basis=by_key, users=users)
+            cand, reason = check_kind(
+                item, kind, basis=by_key, settings=settings, users=users
+            )
             if cand is None:
                 drop(reason or "bad_shape")
             elif any(base.same_content(cand.title, k.title, settings.same_content) for k in mine):
@@ -169,6 +212,12 @@ def check_kinds(
                 mine.append(cand.model_copy(update={"id": f"{kind.key}-{len(mine) + 1}"}))
         kept.extend(mine)
     return kept, drops
+
+
+def answered(data: Mapping[str, Any], keys: Iterable[str]) -> set[str]:
+    """AI 가 목록으로 답한 종류 — 빈 목록은 "추천 없음"이라는 답이고, key 가 없거나 목록이 아니면
+    답하지 않은 것이다("확인하지 못함")."""
+    return {k for k in keys if isinstance(data.get(k), list)}
 
 
 # ── 프롬프트 ─────────────────────────────────────────────

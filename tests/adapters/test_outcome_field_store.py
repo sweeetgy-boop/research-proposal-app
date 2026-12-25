@@ -91,6 +91,24 @@ def test_broken_file_is_moved_aside_and_can_be_confirmed_again(files, text):
     assert files.prune(OWNER, {PID2}) == 2  # 옮겨 둔 것까지
 
 
+def test_file_that_names_another_project_is_not_used(files):
+    """꼴은 멀쩡해도 안에 적힌 과제가 파일 이름과 다르면 확인하지 않은 것으로 본다."""
+    files.put(OWNER, mark(PID2))
+    folder = files.root / OWNER
+    (folder / f"{PID2}.json").rename(folder / f"{PID}.json")
+    assert files.get(OWNER, PID) is None
+    assert len(list(folder.glob("*.corrupt-*"))) == 1
+
+
+def test_prune_keeps_the_moved_file_of_a_living_project(files):
+    files.put(OWNER, mark())
+    folder = files.root / OWNER
+    (folder / f"{PID}.json").write_text("{", encoding="utf-8")
+    assert files.get(OWNER, PID) is None
+    assert files.prune(OWNER, {PID}) == 0
+    assert len(list(folder.glob("*.corrupt-*"))) == 1
+
+
 def test_disk_error_is_closed_not_silent(files):
     files.put(OWNER, mark())
     path = files.root / OWNER / f"{PID}.json"

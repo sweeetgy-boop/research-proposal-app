@@ -106,6 +106,18 @@ class OutcomesSettings(BaseModel):
     kinds: tuple[OutcomeKind, ...] = Field(default=DEFAULT_KINDS, max_length=MAX_KINDS)
     # 특허·논문 밖의 종류를 AI 에게 한 번에 몇 개씩 묻나 — 응답이 길이 상한에 걸리지 않게 나눈다
     kinds_per_call: int = Field(default=4, ge=1, le=MAX_KINDS)
+    # 규정·지침류를 가리키는 낱말로 더 볼 것 — 기본 목록은 `rules/outcome_kinds.RULE_WORDS`
+    rule_words: tuple[str, ...] = Field(default=(), max_length=60)
+    # 규정·지침 이름에 과제 글에 없어도 되는 짧은 일반어("작업"·"등급"). 이것만으로는 이름이 못 된다
+    generic_words: tuple[str, ...] = Field(default=(), max_length=60)
+
+    @field_validator("rule_words", "generic_words")
+    @classmethod
+    def _plain_words(cls, v: tuple[str, ...]) -> tuple[str, ...]:
+        for word in v:
+            if not (2 <= len(word) <= 10 and word.isalnum()):
+                raise ValueError(f"낱말은 2~10자의 한 낱말입니다: {word!r}")
+        return v
 
     @model_validator(mode="after")
     def _kinds(self) -> OutcomesSettings:

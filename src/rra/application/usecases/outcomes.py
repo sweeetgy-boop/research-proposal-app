@@ -129,6 +129,10 @@ class KindsAnswer:
     asked: list[AskedKind]
 
 
+def _asked(kind: OutcomeKind, ok: bool, reason: str | None) -> AskedKind:
+    return AskedKind(key=kind.key, label=kind.label, ok=ok, reason=None if ok else reason)
+
+
 @dataclass
 class Gathered:
     materials: list[Material]
@@ -368,8 +372,14 @@ class OutcomeDesk:
 
     # ── 3~4. AI·검증 ──────────────────────────────────────
     async def write(
-        self, basis: Sequence[BasisItem], gathered: Gathered, *, users: str = ""
+        self,
+        basis: Sequence[BasisItem],
+        gathered: Gathered,
+        *,
+        users: str = "",
+        answered: set[str] | None = None,
     ) -> tuple[list[Any], dict[str, int], AiOutcome]:
+        """`answered` 를 주면 AI 가 목록으로 답한 갈래를 담는다(빈 목록도 답이다)."""
         materials = gathered.materials
         # 외부 모델에 보내는 범위(llm.yaml external_llm.include_internal) — false 면 internal 자료는
         # 외부 프롬프트에 넣지 않는다(연구동향보고서·제안서 생성과 같은 방식)
@@ -385,6 +395,9 @@ class OutcomeDesk:
             data = parse_object(raw)
             if data is None:
                 return None, "invalid"
+            if answered is not None:  # 마지막 응답의 것만
+                answered.clear()
+                answered.update(kind_rules.answered(data, SEARCHED_KINDS))
             kept, drops = judge(data, materials)
             last["drops"] = drops
             if not kept:
@@ -417,26 +430,30 @@ class OutcomeDesk:
     async def _ask_kinds(
         self, kinds: Sequence[OutcomeKind], basis: Sequence[BasisItem], users: str
     ) -> KindsAnswer:
-        """종류 몇 개를 한 번에 묻는다. 맞는 것이 없으면 빈 추천(정상), 답을 못 받으면 ok=False."""
-        keys = {k.key for k in kinds}
+        """종류 몇 개를 한 번에 묻는다. 빈 목록으로 답한 종류는 빈 추천(정상), 답을 못 받았거나 그
+        종류의 답이 빠졌으면 ok=False."""
+        keys = [k.key for k in kinds]
 
         def check(raw: str) -> tuple[Any, str | None]:
             data = parse_object(raw)
-            if data is None or (data and not keys & set(data)):
+            given = kind_rules.answered(data, keys) if data is not None else set()
+            if data is None or not given:
                 return None, "invalid"
-            return kind_rules.check_kinds(data, kinds, basis, self.settings, users=users), None
+            kept, dropped = kind_rules.check_kinds(data, kinds, basis, self.settings, users=users)
+            return (kept, dropped, given), None
 
         result = await self.ask.ask(
             kind_rules.build_kinds_prompt(basis, kinds, users=users),
             system=self.kinds_system,
             check=check,
         )
-        ok = result.value is not None
-        if not ok:
-            logger.warning("outcomes.kinds_failed reason=%s kinds=%d", result.reason, len(kinds))
-        more, drops = result.value if ok else ([], {})
-        reason = None if ok else result.reason
-        asked = [AskedKind(key=k.key, label=k.label, ok=ok, reason=reason) for k in kinds]
+        more, drops, given = result.value if result.value is not None else ([], {}, set())
+        missing = "invalid" if result.value is not None else result.reason
+        if len(given) < len(kinds):
+            logger.warning(
+                "outcomes.kinds_failed reason=%s kinds=%d", missing, len(kinds) - len(given)
+            )
+        asked = [_asked(k, k.key in given, missing) for k in kinds]
         return KindsAnswer(more, drops, asked)
 
     async def write_all(
@@ -445,8 +462,9 @@ class OutcomeDesk:
         """모든 종류를 동시에 묻는다 → (특허·논문 후보, 그 호출의 결과, 나머지 종류). 버린 수와 물은
         종류는 합친다."""
         groups = kind_rules.batches(self.settings.other_kinds(), self.settings.kinds_per_call)
+        given: set[str] = set()
         (candidates, drops, ai), *answers = await asyncio.gather(
-            self.write(basis.items, gathered, users=basis.users),
+            self.write(basis.items, gathered, users=basis.users, answered=given),
             *(self._ask_kinds(g, basis.items, basis.users) for g in groups),
         )
         searched = [k for k in self.settings.kinds if k.key in SEARCHED_KINDS]
@@ -454,7 +472,7 @@ class OutcomeDesk:
             [],
             dict(drops),
             [
-                AskedKind(key=k.key, label=k.label, ok=ai.ok, reason=None if ai.ok else ai.reason)
+                _asked(k, ai.ok and k.key in given, "invalid" if ai.ok else ai.reason)
                 for k in searched
             ],
         )

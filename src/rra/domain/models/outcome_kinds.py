@@ -54,8 +54,8 @@ class OutcomeKind(BaseModel):
     rule_note: str = Field(default="", max_length=200)
     max: int = Field(default=MAX_OTHER, ge=1, le=MAX_SEARCHED)
     guide: str = Field(default="", max_length=400)  # AI 에게 주는 설명
-    # 이름 끝에 앱이 정한 낱말("지침"·"규정"…)이 붙는 종류 — 그 앞말은 과제 글에 있어야 한다
-    # (`rules/outcome_kinds.proposed_name`). 비우면 이 규칙을 쓰지 않는다
+    # 이 종류가 이름을 지을 수 있는 규정·지침류 낱말 — 공용 `invented` 검사에서 이 낱말만 뺀다.
+    # 앞말이 과제 글에 있어야 하는 것은 어느 종류나 같다(`rules/outcome_kinds.rule_name_ok`)
     name_words: tuple[str, ...] = ()
     # 고른 것을 기대효과·활용방안에 넣을 문장 — `{title}` 자리에 이름(안)
     effect_line: str = Field(max_length=120)

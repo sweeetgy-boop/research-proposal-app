@@ -58,3 +58,8 @@ export function branchState(b: OutcomeBranch): string {
   if (b.candidates.length > 0) return `${b.candidates.length}건`;
   return b.failed ? "확인하지 못함" : "추천 없음";
 }
+
+/** 특허·논문 — 기존 건을 찾아 견주는 갈래. 부서 칸은 있을 때만 보인다(다른 종류는 없으면 빈칸) */
+export function isSearched(key: string): boolean {
+  return key === "patent" || key === "paper";
+}

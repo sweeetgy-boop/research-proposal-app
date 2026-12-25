@@ -12,6 +12,8 @@ import pytest
 import yaml
 
 from rra.application.ports.outcome_field_store import FieldStoreUnreadable
+from rra.domain.models.outcomes import OutcomesContent, OutcomesSettings
+from rra.entrypoints.api.ext.outcomes import _ai_notice, _branch_views
 from tests.entrypoints.test_outcomes_api import (
     IDEA,
     build,
@@ -298,3 +300,20 @@ async def test_field_store_trouble_is_409_and_lists_still_open(app, client):
     assert got.status_code == 200 and got.json()["outcomes"]["field"]["value"] is None
     project = await client.get(f"/v1/projects/{pid}")
     assert project.status_code == 200 and "outcomes" not in project.json()["project"]
+
+
+def test_a_searched_kind_without_an_answer_is_shown_as_not_checked():
+    """특허·논문 호출은 됐지만 논문의 답이 빠진 문서 — "추천 없음"이 아니라 확인하지 못함."""
+    asked = [
+        {"key": "patent", "label": "특허", "ok": True},
+        {"key": "paper", "label": "논문", "ok": False, "reason": "invalid"},
+    ]
+    content = OutcomesContent.model_validate({"asked": asked, "ai": {"ok": True}})
+    views = {v["key"]: v for v in _branch_views(OutcomesSettings(), content, None)}
+    assert (views["patent"]["failed"], bool(views["patent"]["notice"])) == (False, True)
+    assert (views["paper"]["failed"], views["paper"]["notice"]) == (True, None)
+    assert "논문" in _ai_notice(content)
+    # 물은 것이 모두 빠졌어도 안내가 있다
+    asked[0].update(ok=False, reason="invalid")
+    content = OutcomesContent.model_validate({"asked": asked, "ai": {"ok": True}})
+    assert "특허" in _ai_notice(content)

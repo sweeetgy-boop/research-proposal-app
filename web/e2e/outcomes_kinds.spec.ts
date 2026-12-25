@@ -59,6 +59,10 @@ test("종류마다 접고 펴기, 분야를 확인하면 순서가 바뀐다", a
   await expect(fold("prototype")).toHaveAttribute("aria-expanded", "false");
   const manual = card.getByTestId("outcomes-manual").getByTestId("outcome-row").first();
   await expect(manual).toContainText("과제의 내용");
+  // 쓸 부서가 입력에 없으면 칸은 보이고 비어 있다(특허·논문은 줄이 없다)
+  await expect(manual.getByText("쓸 부서")).toBeVisible();
+  await expect(manual).toContainText("비어 있음");
+  await expect(card.getByTestId("outcomes-patent")).not.toContainText("쓸 부서");
   await expect(card).not.toContainText("확인 필요");
 
   // 분야 — 제안으로만, 확인 전에는 기본 순서
