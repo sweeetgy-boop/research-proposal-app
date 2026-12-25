@@ -557,8 +557,8 @@ class OutcomeDesk:
     ) -> Applied:
         """고른 후보만 연구계획서의 기대효과·활용방안 칸에 덧붙인다. 그 내용은 연구계획서의 저장
         규칙(`guard`)을 지난 뒤 base_version 으로 저장한다(다르면 PlanConflict). 넣은 기록은
-        예상 성과 문서에 남는다. 전에 이 계획서에 넣은 성과의 줄이 지금 글에 없으면(고쳤거나
-        지웠다) 넣지 않고 `held` 로 알린다 — `again` 이면 넣는다."""
+        예상 성과 문서에 남는다. 전에 이 계획서나 이어받은 제안서에 넣은 성과의 줄이 지금
+        글에 없으면(고쳤거나 지웠다) 넣지 않고 `held` 로 알린다 — `again` 이면 넣는다."""
         if getattr(plan_doc, "kind", None) != PLAN_KIND:
             raise NotAPlan(NOT_A_PLAN)
         if base_version != plan_doc.version:
@@ -570,7 +570,7 @@ class OutcomeDesk:
             self.settings,
             content,
             rules.plan_lines(plan_doc.content),
-            check_rules.inserted_in_plan(content, plan_doc.id),
+            check_rules.inserted_in_plan(content, plan_doc.id, plan_doc.content),
             again=again,
         )
         held = list(insert.held)

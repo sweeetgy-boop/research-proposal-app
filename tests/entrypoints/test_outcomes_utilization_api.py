@@ -496,6 +496,45 @@ async def test_plan_insert_tells_about_edited_lines(client):
     assert (await apply(version, again=True))["added"] == 1
 
 
+async def test_plan_tells_about_lines_edited_in_the_proposal_it_came_from(client):
+    """제안서에 넣고 → 제안서에서 줄을 고친 뒤 이어 쓴 계획서도 [넣기] 전에 안다."""
+    h = await staff(client)
+    rid = await new_run(client, h)
+    view = await chosen(client, h, rid, ids=("manual-1",))
+    await figures_done(client, h, rid)
+    v = (await checks_of(client, h, view, run_id=rid))["version"]
+    v = (await put_in(client, h, view, rid, v)).json()["version"]
+    plan_url = "/v1/plans/ai/from-proposal"
+    same = (await client.post(plan_url, headers=h, json={"run_id": rid})).json()["doc"]["doc_id"]
+    kept = await checks_of(client, h, view, plan_doc_id=same)
+    assert kept["to_add"] == 0 and kept["held_notice"] is None  # 고치지 않은 줄은 그대로 옮겨 왔다
+
+    edit = {"section": "expected_technology", "texts": ["점검 책을 만들어 쓴다."]}
+    r = await client.post(
+        f"/v1/runs/{rid}/edits", headers=h, json={"base_version": v, "sections": [edit]}
+    )
+    assert r.status_code == 200, r.text
+    r = await client.post(plan_url, headers=h, json={"run_id": rid})
+    pid = r.json()["doc"]["doc_id"]
+    # 계획서를 한 번 저장해도 이어받은 제안서를 잊지 않는다
+    doc = (await client.get(f"/v1/docs/{pid}", headers=h)).json()["doc"]
+    r = await client.put(
+        f"/v1/docs/{pid}",
+        headers=h,
+        json={"base_version": doc["version"], "content": {"values": doc["content"]["values"]}},
+    )
+    assert r.status_code == 200, r.text
+    now = await checks_of(client, h, view, plan_doc_id=pid)
+    assert now["to_add"] == 0 and "이어받은 제안서" in now["held_notice"]
+    body = {"plan_doc_id": pid, "base_version": now["version"]}
+    url = f"/v1/outcomes/{view['doc_id']}/apply"
+    quiet = (await client.post(url, headers=h, json=body)).json()
+    assert quiet["added"] == 0 and quiet["plan"]["version"] == now["version"]
+    assert quiet["held_notice"] == now["held_notice"] and rid not in quiet["held_notice"]
+    again = (await client.post(url, headers=h, json={**body, "again": True})).json()
+    assert again["added"] == 1 and again["held_notice"] is None
+
+
 async def test_rest_empty_list_clears_and_a_missing_one_keeps(client):
     h = await staff(client)
     rid = await new_run(client, h)

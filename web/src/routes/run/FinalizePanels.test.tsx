@@ -354,11 +354,183 @@ describe("⑥ 최종 마무리 — 실용화 계획은 직접 체크한 것만 (
     expect((JSON.parse(String(last?.init?.body)) as { utilization: unknown }).utilization).toBeNull();
   });
 
-  it("체크 칸에 지금 보이는 항목을 패널에 넘긴다(저장 전 포함)", async () => {
-    const Seen = ({ utilization }: PanelSlotProps["finalize"]) => <p>보이는 체크: {(utilization ?? []).join(",") || "없음"}</p>;
-    show([{ id: "beta", panels: [{ slot: "finalize", id: "seen", element: Seen }] }], done);
-    await screen.findByText("보이는 체크: 없음");
+  /** 마무리 응답을 붙잡아 둔다 — 그 사이 바꾼 것을 본다. 응답하면 서버는 보낸 것을 저장한다(reply 가 실패면 그대로) */
+  const held = (reply: () => Response = finalizeResponse({ count: 0 }), manifests: FeatureManifest[] = NONE) => {
+    let confirmed: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((ok) => (release = ok));
+    const view = show(manifests, {
+      [`/v1/runs/${id}/draft`]: () => withConfirmed(confirmed),
+      [`/v1/runs/${id}/finalize`]: async () => {
+        await gate;
+        const out = reply();
+        const body = JSON.parse(String(view.calls.filter((c) => c.url.endsWith("/finalize")).at(-1)?.init?.body)) as { utilization: string[] | null };
+        if (out.ok && body.utilization) confirmed = body.utilization;
+        return out;
+      },
+    });
+    return { ...view, release };
+  };
+  const button = () => screen.getByRole("button", { name: "HWPX 내려받기" });
+  const bodies = (calls: { url: string; init?: RequestInit }[]) =>
+    calls.filter((c) => c.url.endsWith("/finalize")).map((c) => (JSON.parse(String(c.init?.body)) as { utilization: string[] | null }).utilization);
+
+  it("파일을 만드는 동안 바꾼 체크는 남고 '아직 저장 전'으로 보이며, 다시 내려받으면 들어간다", async () => {
+    const { calls, release } = held();
     await userEvent.click(await box(/^아\. 매뉴얼/));
-    expect(await screen.findByText("보이는 체크: manual")).toBeInTheDocument();
+    expect(await sent(calls)).toMatchObject({ utilization: ["manual"] });
+    await userEvent.click(await box(/^사\. 컴퓨터/)); // 응답이 오기 전
+    release();
+    const note = await screen.findByTestId("utilization-late");
+    expect(note).toHaveTextContent("아직 저장 전: 사. 컴퓨터 프로그램의 개발 및 제공(체크함).");
+    expect(note).not.toHaveTextContent("매뉴얼"); // 보낸 것은 저장됐다
+    expect(await box(/^사\. 컴퓨터/)).toBeChecked();
+    expect(await box(/^아\. 매뉴얼/)).toBeChecked();
+    await userEvent.click(button());
+    await waitFor(() => expect(bodies(calls)).toEqual([["manual"], ["manual", "software"]]));
+    await waitFor(() => expect(screen.queryByTestId("utilization-late")).toBeNull());
+    await waitFor(() => expect(button()).toBeEnabled());
+    expect(await box(/^사\. 컴퓨터/)).toBeChecked();
+  });
+
+  it("보낸 항목을 만드는 동안 풀면 푼 채로 남는다", async () => {
+    const { calls, release } = held();
+    await userEvent.click(await box(/^아\. 매뉴얼/));
+    await sent(calls);
+    await userEvent.click(await box(/^아\. 매뉴얼/));
+    release();
+    expect(await screen.findByTestId("utilization-late")).toHaveTextContent("아. 매뉴얼 작성 및 배포(풀었음)");
+    expect(await box(/^아\. 매뉴얼/)).not.toBeChecked();
+    await userEvent.click(button());
+    await waitFor(() => expect(bodies(calls)).toEqual([["manual"], []]));
+  });
+
+  it("만드는 동안 바꾼 것이 없으면(바꿨다가 되돌려도) '아직 저장 전'이 없다", async () => {
+    const { calls, release } = held();
+    await userEvent.click(await box(/^아\. 매뉴얼/));
+    await sent(calls);
+    await userEvent.click(await box(/^사\. 컴퓨터/));
+    await userEvent.click(await box(/^사\. 컴퓨터/));
+    release();
+    await waitFor(() => expect(button()).toBeEnabled());
+    expect(screen.queryByTestId("utilization-late")).toBeNull();
+    expect(await box(/^아\. 매뉴얼/)).toBeChecked();
+  });
+
+  it("거절(409)되면 고른 것과 만드는 동안 바꾼 것이 모두 남는다", async () => {
+    let refuse = true;
+    const { calls, release } = held(() => (refuse ? problem(409, "검토 중입니다.") : finalizeResponse({ count: 0 })()));
+    await userEvent.click(await box(/^아\. 매뉴얼/));
+    await userEvent.click(await box(/^사\. 컴퓨터/));
+    await sent(calls);
+    await userEvent.click(await box(/^사\. 컴퓨터/)); // 보낸 것을 풀고
+    await userEvent.click(await box(/^차\. 실용화계획 있음/)); // 새로 체크했다
+    release();
+    await screen.findByText("검토 중입니다.");
+    await waitFor(() => expect(button()).toBeEnabled());
+    expect(await box(/^아\. 매뉴얼/)).toBeChecked();
+    expect(await box(/^사\. 컴퓨터/)).not.toBeChecked();
+    expect(await box(/^차\. 실용화계획 있음/)).toBeChecked();
+    expect(screen.queryByTestId("utilization-late")).toBeNull();
+    refuse = false;
+    await userEvent.click(button());
+    await waitFor(() => expect(bodies(calls)[1]?.sort()).toEqual(["commercialization", "manual"]));
+  });
+
+  it("거절됐어도 서버에 저장됐을 수 있다 — 만드는 동안 푼 항목은 다음에 빠진다", async () => {
+    let confirmed: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((ok) => (release = ok));
+    let refuse = true;
+    const { calls } = show(NONE, {
+      [`/v1/runs/${id}/draft`]: () => withConfirmed(confirmed),
+      [`/v1/runs/${id}/finalize`]: async () => {
+        await gate;
+        confirmed = ["manual"]; // 체크는 저장됐는데 파일을 만들다 실패했다
+        return refuse ? problem(409, "만들지 못했습니다.") : finalizeResponse({ count: 0 })();
+      },
+    });
+    await userEvent.click(await box(/^아\. 매뉴얼/));
+    await sent(calls);
+    await userEvent.click(await box(/^아\. 매뉴얼/));
+    release();
+    await screen.findByText("만들지 못했습니다.");
+    await waitFor(() => expect(button()).toBeEnabled());
+    refuse = false;
+    await userEvent.click(button());
+    await waitFor(() => expect(bodies(calls)).toEqual([["manual"], []]));
+  });
+
+  it("내려받은 뒤 저장된 값을 다시 읽지 못하면 고른 것과 바꾼 것을 남기고, 저장 여부를 말하지 않는다", async () => {
+    let confirmed: string[] = [];
+    let broken = false;
+    let gate = Promise.resolve();
+    const { calls } = show(NONE, {
+      [`/v1/runs/${id}/draft`]: () => (broken ? problem(503, "잠시 뒤 다시 시도해 주십시오.") : withConfirmed(confirmed)),
+      [`/v1/runs/${id}/finalize`]: async () => {
+        await gate;
+        return finalizeResponse({ count: 0 })();
+      },
+    });
+    const press = async (n: number, during: RegExp) => {
+      let release!: () => void;
+      gate = new Promise<void>((ok) => (release = ok));
+      await userEvent.click(button());
+      await waitFor(() => expect(bodies(calls)).toHaveLength(n));
+      await userEvent.click(await box(during));
+      return release;
+    };
+    await box(/^아\. 매뉴얼/);
+    const first = await press(1, /^사\. 컴퓨터/);
+    first();
+    await screen.findByTestId("utilization-late"); // "사" 가 남았다
+    await waitFor(() => expect(button()).toBeEnabled());
+    const second = await press(2, /^아\. 매뉴얼/);
+    confirmed = ["software"];
+    broken = true;
+    second();
+    await waitFor(() => expect(button()).toBeEnabled());
+    expect(await box(/^사\. 컴퓨터/)).toBeChecked();
+    expect(await box(/^아\. 매뉴얼/)).toBeChecked();
+    expect(screen.queryByTestId("utilization-late")).toBeNull(); // "사" 는 들어갔는데 아니라고 하지 않는다
+  });
+
+  it("저장된 체크를 새로 읽는 동안에도 단추를 잠근다 — 두 번 눌러도 한 번만 보낸다", async () => {
+    let wait: Promise<void> | null = null;
+    let release!: () => void;
+    const { calls } = show(NONE, {
+      [`/v1/runs/${id}/draft`]: async () => {
+        await wait;
+        return DRAFT;
+      },
+      ...done,
+    });
+    await box(/^아\. 매뉴얼/);
+    wait = new Promise<void>((ok) => (release = ok));
+    const form = button().closest("form")!;
+    fireEvent.submit(form);
+    fireEvent.submit(form); // 화면이 잠기기 전에 연달아
+    const locked = await screen.findByRole("button", { name: "양식 만드는 중…" });
+    expect(locked).toBeDisabled();
+    await userEvent.click(locked);
+    expect(posts(calls)).toEqual([]); // 아직 읽는 중이다
+    release();
+    await screen.findByText(/v3 파일 생성/);
+    await waitFor(() => expect(button()).toBeEnabled());
+    expect(posts(calls)).toHaveLength(1);
+  });
+
+  it("체크 칸에 지금 보이는 항목을 패널에 넘긴다(저장 전 포함)", async () => {
+    const Seen = ({ utilization, utilizationSaved }: PanelSlotProps["finalize"]) => (
+      <>
+        <p>보이는 체크: {(utilization ?? []).join(",") || "없음"}</p>
+        <p>저장된 체크: {(utilizationSaved ?? []).join(",") || "없음"}</p>
+      </>
+    );
+    show([{ id: "beta", panels: [{ slot: "finalize", id: "seen", element: Seen }] }], { [`/v1/runs/${id}/draft`]: withConfirmed(["other"]), ...done });
+    await screen.findByText("보이는 체크: other");
+    await userEvent.click(await box(/^아\. 매뉴얼/));
+    expect(await screen.findByText("보이는 체크: other,manual")).toBeInTheDocument();
+    expect(screen.getByText("저장된 체크: other")).toBeInTheDocument();
   });
 });

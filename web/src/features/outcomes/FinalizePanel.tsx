@@ -1,6 +1,7 @@
 /** ⑥ 최종 마무리 화면 — 고른 예상 성과(안)로 체크할 항목 제안 (ADR 0123). 마무리 양식(<form>) 안이다.
  *  고른 것이 없으면 과제 폴더로 가는 한 줄만 보인다. 본문에 넣기는 과제 폴더에서 한다. */
-import { useQuery } from "@tanstack/react-query";
+import * as React from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 import type { PanelSlotProps } from "@/app/feature";
 import { ProblemBanner } from "@/components/ProblemBanner";
@@ -9,11 +10,21 @@ import { projectOfRun, outcomeKeys, useOutcomeList } from "./api";
 import { latest, SHOWN_NAME } from "./model";
 import { UtilizationChecks } from "./UtilizationChecks";
 
-export default function FinalizePanel({ runId, utilization }: PanelSlotProps["finalize"]) {
+export default function FinalizePanel({ runId, utilization, utilizationSaved }: PanelSlotProps["finalize"]) {
   const project = useQuery({ queryKey: outcomeKeys.project(runId), queryFn: () => projectOfRun(runId) });
   const projectId = project.data?.project.id ?? null;
   const list = useOutcomeList(projectId, projectId !== null);
   const doc = latest(list.data?.docs.filter((d) => d.chosen > 0));
+  // 위 체크 칸이 저장되면(내려받기) 제안의 "체크됨"도 새로 읽는다 — 저장된 것이 "저장 전"으로 남지 않게
+  const qc = useQueryClient();
+  const saved = (utilizationSaved ?? []).join(",");
+  const seen = React.useRef(saved);
+  const docId = doc?.doc_id;
+  React.useEffect(() => {
+    if (seen.current === saved) return;
+    seen.current = saved;
+    if (docId) void qc.invalidateQueries({ queryKey: outcomeKeys.checks(docId) });
+  }, [saved, docId, qc]);
   return (
     <div className="space-y-3" role="group" aria-labelledby="outcomes-finalize-title">
       <h3 id="outcomes-finalize-title" className="text-base font-semibold">

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 from pydantic import BaseModel
 
@@ -187,8 +188,29 @@ def to_insert(
     return Insert(tuple(out_effect), tuple(out_use), tuple(ids), tuple(held))
 
 
-def inserted_in_plan(content: OutcomesContent, plan_doc_id: str) -> set[str]:
-    return {i for r in content.applied if r.plan_doc_id == plan_doc_id for i in r.ids}
+def inserted_in_plan(
+    content: OutcomesContent, plan_doc_id: str, plan_content: Mapping[str, Any] | None
+) -> set[str]:
+    """그 연구계획서에 이미 들어간 성과 — 직접 넣은 것과, 이어받은 제안서에 넣어 함께 옮겨 온 것."""
+    mine = {i for r in content.applied if r.plan_doc_id == plan_doc_id for i in r.ids}
+    return mine | _inherited(content, plan_content)
+
+
+def _inherited(content: OutcomesContent, plan_content: Mapping[str, Any] | None) -> set[str]:
+    """계획서가 이어받은 제안서(`source` — run_id·version)에 그때까지 넣은 성과. 이어받은 뒤에
+    제안서에 넣은 것은 계획서에 온 적이 없으므로 세지 않는다. 버전을 알 수 없으면 모두 센다(겹치는
+    것보다 한 번 더 묻는 쪽)."""
+    source = (plan_content or {}).get("source")
+    if not isinstance(source, Mapping) or source.get("origin") != "run":
+        return set()
+    upto = source.get("version")
+    known = isinstance(upto, int) and not isinstance(upto, bool)
+    return {
+        i
+        for r in content.applied_proposals
+        if r.run_id == source.get("run_id") and (not known or r.version <= upto)
+        for i in r.ids
+    }
 
 
 def inserted_in_proposal(content: OutcomesContent, run_id: str) -> set[str]:

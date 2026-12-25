@@ -217,7 +217,7 @@ class OutcomeUse:
             self.settings,
             content,
             rules.plan_lines(plan_doc.content),
-            checks.inserted_in_plan(content, plan_doc.id),
+            checks.inserted_in_plan(content, plan_doc.id, plan_doc.content),
         )
         return ChecksView(
             target="plan",

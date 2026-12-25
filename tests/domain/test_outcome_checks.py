@@ -291,9 +291,38 @@ def test_insert_records_belong_to_one_document():
             "applied_proposals": [ProposalRecord(run_id="r-1", version=2, ids=["manual-1"])],
         }
     )
-    assert checks.inserted_in_plan(c, "d-1") == {"patent-1"}
+    assert checks.inserted_in_plan(c, "d-1", {}) == {"patent-1"}
     assert checks.inserted_in_proposal(c, "r-1") == {"manual-1"}
-    assert checks.inserted_in_plan(c, "d-2") == checks.inserted_in_proposal(c, "d-1") == set()
+    assert checks.inserted_in_plan(c, "d-2", None) == checks.inserted_in_proposal(c, "d-1") == set()
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        # 이어받은 뒤에 제안서에 넣은 것(5판)은 계획서에 온 적이 없다
+        ({"origin": "run", "run_id": "r-1", "version": 3}, {"patent-1", "manual-1"}),
+        ({"origin": "run", "run_id": "r-1", "version": 2}, {"patent-1", "manual-1"}),
+        ({"origin": "run", "run_id": "r-1", "version": 5}, {"patent-1", "manual-1", "paper-1"}),
+        ({"origin": "run", "run_id": "r-1", "version": 1}, {"patent-1"}),
+        ({"origin": "run", "run_id": "r-1"}, {"patent-1", "manual-1", "paper-1"}),  # 버전 모름
+        ({"origin": "run", "run_id": "r-1", "version": True}, {"patent-1", "manual-1", "paper-1"}),
+        ({"origin": "run", "run_id": "r-9", "version": 9}, {"patent-1"}),  # 다른 제안서
+        ({"origin": "plan", "run_id": "r-1", "version": 3}, {"patent-1"}),
+        ("r-1", {"patent-1"}),
+        (None, {"patent-1"}),
+    ],
+)
+def test_a_plan_also_knows_what_its_proposal_had(source, expected):
+    c = content().model_copy(
+        update={
+            "applied": [AppliedRecord(plan_doc_id="d-1", plan_version=1, ids=["patent-1"])],
+            "applied_proposals": [
+                ProposalRecord(run_id="r-1", version=2, ids=["manual-1"]),
+                ProposalRecord(run_id="r-1", version=5, ids=["paper-1"]),
+            ],
+        }
+    )
+    assert checks.inserted_in_plan(c, "d-1", {"source": source}) == expected
 
 
 def test_records_are_appended_and_only_the_last_forty_stay():
