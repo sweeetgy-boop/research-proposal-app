@@ -347,17 +347,36 @@ def test_required_check_names_stay_and_cannot_be_softened():
     for name in ("backend", "detect", "web"):
         assert "name" not in jobs[name] and "continue-on-error" not in jobs[name], name
         assert not any("continue-on-error" in s for s in jobs[name]["steps"]), name
+    # 건너뛴 필수 검사는 막지 않는다 — 앞 job 이 실패해도 모음 job 은 돌아서 빨개져야 한다
+    assert jobs["backend"]["if"] == jobs["web"]["if"] == "always()"
+    assert "if" not in jobs["detect"]
+
+
+def test_unit_job_and_the_count_step_are_not_softened():
+    jobs = _jobs()
+    unit = jobs["backend-unit"]
+    assert not {"if", "needs", "continue-on-error"} & set(unit)
+    assert not any({"if", "continue-on-error"} & set(s) for s in unit["steps"])
+    run = _step(unit, "-m pytest")["run"].split()
+    narrowing = ("-k", "-m=", "--ignore", "--deselect", "-x", "--maxfail")
+    assert not [a for a in run if a.startswith(narrowing)]
+    assert run.count("-m") == 1  # python -m pytest 의 것 하나 — 표식으로 거르지 않는다
+    assert "if" not in _step(jobs[COUNT_JOB], "ci_split.py count")
+
+
+def _test_files(base: Path) -> list[Path]:
+    return [*base.rglob("test_*.py"), *base.rglob("*_test.py")]  # pytest 가 모으는 두 꼴
 
 
 def test_every_test_file_is_run_by_some_backend_job():
     # tests/ 바로 아래 파일과 폴더가 어느 job 에도 없으면 CI 가 한 번도 돌리지 않는다
     root = Path(__file__).resolve().parents[2]
     run = _step(_jobs()["backend-unit"], "-m pytest")["run"].split()
-    covered: set[Path] = set((root / "tests" / "entrypoints").rglob("test_*.py"))
+    covered: set[Path] = set(_test_files(root / "tests" / "entrypoints"))
     for arg in (a for a in run if a.startswith("tests/")):
         for hit in root.glob(arg):
-            covered |= {hit} if hit.is_file() else set(hit.rglob("test_*.py"))
-    missing = set((root / "tests").rglob("test_*.py")) - covered
+            covered |= {hit} if hit.is_file() else set(_test_files(hit))
+    missing = set(_test_files(root / "tests")) - covered
     assert not missing, sorted(str(m.relative_to(root)) for m in missing)
 
 
