@@ -43,6 +43,10 @@ const withEdit = (edits: CheckEdits, key: string, on: boolean, saved: string[]):
   if (on === saved.includes(key)) delete next[key];
   return next;
 };
+/** 내려받은 뒤 남길 것 — 파일을 만드는 동안 바꾼 것 가운데 저장된 값과 다른 것만 */
+const stillUnsaved = (since: CheckEdits, saved: string[]): CheckEdits => Object.fromEntries(Object.entries(since).filter(([k, on]) => on !== saved.includes(k)));
+/** 보낸 항목을 만드는 동안 다시 바꿨으면 그 마지막 뜻을 남긴다 — 저장됐는지 모를 때(실패·다시 읽기 실패) */
+const withLatest = (edits: CheckEdits, since: CheckEdits, sent: CheckEdits): CheckEdits => ({ ...edits, ...Object.fromEntries(Object.entries(since).filter(([k]) => k in sent)) });
 const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((k) => b.includes(k));
 /** 화면에 보이던 것과 실제로 들어간 것이 다르면 한 줄 — 다른 창에서 바뀐 항목 */
 const elsewhereNote = (shown: string[], sent: string[], names: (ids: string[]) => string): string | null => {
@@ -70,7 +74,10 @@ export default function Finalize() {
   const utilRow = draft.data?.sections.find((s) => s.key === "utilization")?.choices;
   const utilSaved = React.useMemo(() => (utilRow?.confirmed ?? []).map((c) => c.id), [utilRow]);
   const utilization = withEdits(utilSaved, utilEdits);
-  const [preparing, setPreparing] = React.useState(false);
+  const [preparing, setPreparing] = React.useState(false); // 단추를 누른 때부터 저장된 값을 새로 읽을 때까지
+  const sending = React.useRef(false); // 화면이 다시 그려지기 전에 두 번 눌러도 한 번만
+  const since = React.useRef<CheckEdits>({}); // 단추를 누른 뒤 바꾼 체크 — 이번에 보낸 것에는 없다
+  const [late, setLate] = React.useState(false);
   const [notSent, setNotSent] = React.useState(false);
   const [merged, setMerged] = React.useState<string | null>(null);
   const [strategy, setStrategy] = React.useState<string[]>([]);
@@ -120,10 +127,23 @@ export default function Finalize() {
 
   const runFinalize = async () => {
     setAskFigures(false);
+    if (sending.current) return;
+    sending.current = true;
+    since.current = {};
+    setPreparing(true);
+    try {
+      await sendFinalize(utilEdits);
+    } finally {
+      sending.current = false;
+      setPreparing(false);
+    }
+  };
+
+  const sendFinalize = async (sent: CheckEdits) => {
     setNotSent(false);
     setMerged(null);
-    setPreparing(true);
-    const latest = await latestUtilization().finally(() => setPreparing(false));
+    setLate(false);
+    const latest = await latestUtilization();
     if (!latest) {
       setNotSent(true);
       return;
@@ -153,10 +173,17 @@ export default function Finalize() {
       toast(`${out.filename} 을 내려받았습니다.`, "success");
       refetch();
       check.refetch();
-      const saved = await draft.refetch(); // 저장된 값에 이 화면의 것이 들어갔다 — 바꾼 것을 비운다
-      if (!saved.isError) setUtilEdits({});
+      // 저장된 값에 보낸 것이 들어갔다 — 보낸 것만 비우고, 만드는 동안 바꾼 것은 남긴다
+      const read = await draft.refetch();
+      if (read.isError || !read.data) {
+        setUtilEdits((e) => withLatest(e, since.current, sent));
+        return;
+      }
+      const left = stillUnsaved(since.current, (read.data.sections.find((s) => s.key === "utilization")?.choices?.confirmed ?? []).map((c) => c.id));
+      setUtilEdits(left);
+      setLate(Object.keys(left).length > 0);
     } catch {
-      /* banner */
+      setUtilEdits((e) => withLatest(e, since.current, sent)); // banner — 고른 것은 그대로
     }
   };
 
@@ -239,8 +266,11 @@ export default function Finalize() {
             }
             const value = s.key === "utilization" ? utilization : strategy;
             const byHand = s.key === "utilization";
-            const pick = (key: string, on: boolean) =>
-              byHand ? setUtilEdits((e) => withEdit(e, key, on, utilSaved)) : setStrategy(on ? [...strategy, key] : strategy.filter((x) => x !== key));
+            const pick = (key: string, on: boolean) => {
+              if (!byHand) return setStrategy(on ? [...strategy, key] : strategy.filter((x) => x !== key));
+              since.current = { ...since.current, [key]: on };
+              setUtilEdits((e) => withEdit(e, key, on, utilSaved));
+            };
             const proposed = c.proposed.map((x) => x.label).join(", ") || "없음";
             return (
               <div key={s.key} className="space-y-1">
@@ -261,6 +291,11 @@ export default function Finalize() {
                       </Label>
                     ))}
                   </div>
+                )}
+                {byHand && late && Object.keys(utilEdits).length > 0 && (
+                  <p role="status" className="break-words rounded-lg border border-warning/40 bg-apricot px-3 py-2 text-sm text-apricot-foreground" data-testid="utilization-late">
+                    아직 저장 전: {c.options.filter((o) => o.id in utilEdits).map((o) => `${o.label}(${utilEdits[o.id] ? "체크함" : "풀었음"})`).join(", ")}. 방금 받은 파일에는 들어가지 않았습니다. 다시 내려받으면 들어갑니다.
+                  </p>
                 )}
                 {byHand && noneChecked && (
                   <p role="status" className="break-words rounded-lg border border-warning/40 bg-apricot px-3 py-2 text-sm text-apricot-foreground" data-testid="utilization-none">
@@ -312,7 +347,7 @@ export default function Finalize() {
         </fieldset>
 
         {/* 기능이 건 패널 자리(ADR 0116) — 건 기능이 없거나 꺼져 있으면 아무것도 그리지 않는다 */}
-        <FeaturePanels slot="finalize" props={{ runId: id, version: version === "" ? run.draft_version || null : version, status: run.status, utilization }} inForm />
+        <FeaturePanels slot="finalize" props={{ runId: id, version: version === "" ? run.draft_version || null : version, status: run.status, utilization, utilizationSaved: utilSaved }} inForm />
         <ProblemBanner error={finalize.error} />
         {notSent && (
           <Alert variant="warning" role="alert" data-testid="finalize-not-sent">
@@ -323,7 +358,7 @@ export default function Finalize() {
             </div>
           </Alert>
         )}
-        {merged && !finalize.isPending && !finalize.error && (
+        {merged && !preparing && !finalize.error && (
           <p role="status" className="break-words text-sm text-muted-foreground" data-testid="utilization-merged">
             {merged}
           </p>
@@ -346,9 +381,9 @@ export default function Finalize() {
               {lastCheck.attached.length > 0 && ` · 별첨 ${lastCheck.attached.length}건 포함`}
             </span>
           )}
-          <Button type="submit" disabled={!gate.ok || preparing || finalize.isPending}>
+          <Button type="submit" disabled={!gate.ok || preparing}>
             <Download aria-hidden="true" />
-            {preparing || finalize.isPending ? "양식 만드는 중…" : "HWPX 내려받기"}
+            {preparing ? "양식 만드는 중…" : "HWPX 내려받기"}
           </Button>
         </div>
       </form>
@@ -364,7 +399,7 @@ export default function Finalize() {
               <Button variant="outline" onClick={() => setAskFigures(false)}>
                 취소
               </Button>
-              <Button onClick={() => void runFinalize()} disabled={finalize.isPending}>
+              <Button onClick={() => void runFinalize()} disabled={preparing}>
                 그대로 진행
               </Button>
             </>
