@@ -9,7 +9,7 @@ import { useOutcomeList, useOutcomes, type SuggestBody } from "./api";
 import { latest, latestPlanId, proposalRunId } from "./model";
 import { OutcomesCard } from "./OutcomesCard";
 import { PanelHeader, SuggestButton } from "./parts";
-import { PLAN_HINT, useSuggest } from "./suggest";
+import { PLAN_HINT, useSuggest, WHAT_COMES } from "./suggest";
 
 export default function ProjectPanel({ project }: { project: ProjectRef }) {
   const titleId = `outcomes-panel-${project.id}`;
@@ -28,7 +28,7 @@ export default function ProjectPanel({ project }: { project: ProjectRef }) {
     <section className="space-y-3" aria-labelledby={titleId}>
       <PanelHeader
         id={titleId}
-        description={`이 과제의 ${planId ? "연구계획서" : "제안서"} 글에서 나올 수 있는 특허명·논문명 후보(안)를 갈래마다 0~5개 추천합니다. 받기를 누를 때만 기존 특허·논문을 찾습니다.`}
+        description={`이 과제의 ${planId ? "연구계획서" : "제안서"} 글에서 나올 수 있는 ${WHAT_COMES} 받기를 누를 때만 기존 특허·논문을 찾습니다.`}
       />
       {!body && <p className="text-sm text-muted-foreground">제안서나 연구계획서가 있어야 받을 수 있습니다.</p>}
       <SuggestButton call={call} body={body} again={!!view} />

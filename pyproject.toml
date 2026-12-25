@@ -183,9 +183,9 @@ forbidden_modules = ["rra.adapters.runs", "rra.adapters.persistence", "rra.adapt
                      "rra.adapters.auth", "httpx"]
 
 [[tool.importlinter.contracts]]
-name = "patent filing store never reads documents or calls AI"
+name = "patent filing and outcome field stores never read documents or call AI"
 type = "forbidden"
-source_modules = ["rra.adapters.patents"]
+source_modules = ["rra.adapters.patents", "rra.adapters.outcomes"]
 forbidden_modules = ["rra.adapters.runs", "rra.adapters.persistence", "rra.adapters.llm",
                      "rra.adapters.rendering", "rra.adapters.sources", "rra.adapters.photos",
                      "rra.adapters.auth", "httpx"]

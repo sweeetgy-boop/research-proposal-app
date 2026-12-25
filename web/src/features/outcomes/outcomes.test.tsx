@@ -10,6 +10,7 @@ import { OutcomesCard } from "./OutcomesCard";
 import PlanPanel from "./PlanPanel";
 import { feature } from "./feature";
 
+const FACTS = { quote: "", department: "", target: "" };
 const VIEW: OutcomesView = {
   doc_id: "d-000000000001",
   version: 1,
@@ -35,11 +36,15 @@ const VIEW: OutcomesView = {
     {
       key: "patent",
       label: "특허",
+      rule: "",
+      failed: false,
+      applies: true,
       notice: null,
       candidates: [
         {
           id: "patent-1",
           title: "배수 막힘 영상 감지 장치",
+          ...FACTS,
           basis: [{ key: "method", title: "연구 방법 및 주요내용" }],
           similar: [{ ref: "abc", title: "배수 상태 감지 장치", by: "가상기술", year: 2024, source_label: "KIPRIS 국내 특허", url: "https://example.org/p" }],
           no_similar: false,
@@ -49,6 +54,7 @@ const VIEW: OutcomesView = {
         {
           id: "patent-2",
           title: "배수로 수위 경보 방법",
+          ...FACTS,
           basis: [{ key: "objective", title: "연구목적" }],
           similar: [],
           no_similar: true,
@@ -57,9 +63,11 @@ const VIEW: OutcomesView = {
         },
       ],
     },
-    { key: "paper", label: "논문", notice: "추천할 예상 성과가 없습니다(근거 부족)", candidates: [] },
+    { key: "paper", label: "논문", rule: "", failed: false, applies: true, notice: "추천할 예상 성과가 없습니다(근거 부족)", candidates: [] },
   ],
   chosen: [],
+  others_notice: null,
+  field: null,
   dropped: 1,
   dropped_notice: "근거를 확인하지 못했거나 이미 있는 내용이라 뺀 후보 1개 — 같은 내용의 기존 건이 이미 있음 1개",
   ai: { ok: true, called: true, notice: null },

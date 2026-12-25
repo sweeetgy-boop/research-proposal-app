@@ -8,7 +8,7 @@ import { useOutcomes } from "./api";
 import { ideaSignature } from "./model";
 import { OutcomesCard } from "./OutcomesCard";
 import { PanelHeader, SuggestButton } from "./parts";
-import { PLAN_HINT, useSuggest } from "./suggest";
+import { PLAN_HINT, useSuggest, WHAT_COMES } from "./suggest";
 
 function remembered(key: string): string | null {
   try {
@@ -37,7 +37,7 @@ export default function PrecheckPanel({ idea }: PanelSlotProps["precheck"]) {
     <section className="space-y-3" aria-labelledby="outcomes-precheck-title">
       <PanelHeader
         id="outcomes-precheck-title"
-        description="지금 입력에서 나올 수 있는 특허명·논문명 후보(안)를 갈래마다 0~5개 추천합니다. 받기를 누를 때만 기존 특허·논문을 찾습니다."
+        description={`지금 입력에서 나올 수 있는 ${WHAT_COMES} 받기를 누를 때만 기존 특허·논문을 찾습니다.`}
       />
       <SuggestButton call={call} body={ready ? { idea } : null} again={!!view} />
       {docId && doc.isPending ? (

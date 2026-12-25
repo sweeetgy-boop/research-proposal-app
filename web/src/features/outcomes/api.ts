@@ -1,4 +1,4 @@
-/** 예상 성과 추천 API (ADR 0097) — `/v1/outcomes…`. 응답 글은 사용자·AI·수집 자료의 글(비신뢰) — 글자로만 그린다.
+/** 예상 성과 추천 API (ADR 0097·0122) — `/v1/outcomes…`. 응답 글은 사용자·AI·수집 자료의 글(비신뢰) — 글자로만 그린다.
  *  응답에는 내부 문서 번호가 없다(비슷한 기존 건은 제목·기관·연도·자료원·링크). */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { request } from "@/api/client";
@@ -7,7 +7,9 @@ import { projectKeys } from "@/features/projects/api";
 const V = "/v1";
 const enc = encodeURIComponent;
 
-export type Branch = "patent" | "paper";
+/** 성과 종류 key — 특허·논문과 서버 설정(`config/outcomes.yaml kinds`)의 다른 종류. 화면은 이름(label)만 보인다 */
+export type Branch = string;
+export type ResearchField = "management" | "technology";
 
 export interface SimilarRef {
   ref: string;
@@ -22,6 +24,12 @@ export interface OutcomeCandidate {
   title: string;
   /** 과제의 어느 항목에서 나왔는지 */
   basis: { key: string; title: string }[];
+  /** 과제의 그 구절 — 확인되지 않았으면 빈 글 */
+  quote: string;
+  /** 쓸 부서 — 입력에 있을 때만, 없으면 빈 글 */
+  department: string;
+  target: string;
+  /** 비슷한 기존 건·차이점은 특허·논문만 — 다른 종류는 빈 목록·빈 글 */
   similar: SimilarRef[];
   no_similar: boolean;
   /** 비슷한 기존 건과의 차이점 — 없으면 "확인된 유사 건 없음" */
@@ -31,9 +39,27 @@ export interface OutcomeCandidate {
 export interface OutcomeBranch {
   key: Branch;
   label: string;
+  /** 근거 조항·서식 항목 — 없으면 빈 글 */
+  rule: string;
+  /** AI 의 답을 받지 못한 종류 — "추천 없음"이 아니다 */
+  failed: boolean;
+  /** 연구계획서에 넣을 수 있는 종류인가 */
+  applies: boolean;
   /** 남은 추천이 없을 때 "추천할 예상 성과가 없습니다(근거 부족)" */
   notice: string | null;
   candidates: OutcomeCandidate[];
+}
+export interface FieldGuess {
+  field: ResearchField;
+  label: string;
+  why: string;
+}
+/** 과제의 분야 — value 는 사용자가 확인한 값, guess 는 앱의 짐작(제안으로만) */
+export interface OutcomesField {
+  value: ResearchField | null;
+  label: string | null;
+  guess: FieldGuess | null;
+  options: { key: ResearchField; label: string }[];
 }
 export interface OutcomesView {
   doc_id: string;
@@ -55,6 +81,10 @@ export interface OutcomesView {
   };
   branches: OutcomeBranch[];
   chosen: string[];
+  /** 특허·논문만 받은 옛 문서의 안내 */
+  others_notice: string | null;
+  /** 과제에 속하지 않거나 공유받은 문서면 null */
+  field: OutcomesField | null;
   dropped: number;
   dropped_notice: string | null;
   ai: { ok: boolean; called: boolean; notice: string | null };
@@ -96,6 +126,13 @@ export const applyToPlan = (id: string, planDocId: string, baseVersion: number) 
     { method: "POST", body: { plan_doc_id: planDocId, base_version: baseVersion } },
   );
 
+/** 과제의 분야를 확인한다 — null 이면 확인을 지운다 */
+export const saveField = (projectId: string, field: ResearchField | null) =>
+  request<{ field: ResearchField | null; field_label: string | null }>(`${V}/outcomes/projects/${enc(projectId)}/field`, {
+    method: "PUT",
+    body: { field },
+  });
+
 export const outcomeKeys = {
   all: ["outcomes"] as const,
   one: (id: string) => ["outcomes", "doc", id] as const,
@@ -117,5 +154,14 @@ export function useAfterOutcomes() {
     qc.setQueryData(outcomeKeys.one(view.doc_id), { outcomes: view });
     void qc.invalidateQueries({ queryKey: ["outcomes", "list"] });
     if (view.project_id) void qc.invalidateQueries({ queryKey: projectKeys.one(view.project_id) });
+  };
+}
+
+/** 분야를 확인한 뒤 — 그 과제의 모든 예상 성과(안)의 순서와 과제 폴더를 새로 읽게 한다 */
+export function useAfterField() {
+  const qc = useQueryClient();
+  return async (projectId: string) => {
+    void qc.invalidateQueries({ queryKey: projectKeys.one(projectId) });
+    await qc.invalidateQueries({ queryKey: ["outcomes", "doc"] });
   };
 }

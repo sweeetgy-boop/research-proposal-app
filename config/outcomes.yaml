@@ -1,8 +1,8 @@
-# 예상 성과 추천 (ADR 0097) — 과제 글(앱 제안서·연구계획서·② 입력)에서 나올 수 있는 특허명·논문명 후보(안)를
-# 갈래마다 0~5개. 요청할 때만 기존 검색 포트(실시간 검색 + 저장 자료 검색)로 비슷한 기존 건을 찾는다(예약·자동 수집 없음).
+# 예상 성과 추천 (ADR 0097·0122) — 과제 글(앱 제안서·연구계획서·② 입력)에서 나올 수 있는 성과물의 이름(안).
+# 특허명·논문명은 갈래마다 0~5개, 나머지 종류(맨 아래 kinds)는 종류마다 0~3개. 요청할 때만 기존 검색 포트(실시간 검색 + 저장 자료 검색)로 비슷한 기존 특허·논문을 찾는다(예약·자동 수집 없음).
 # 검색 방식·관련도 하한·차단 판정은 바꾸지 않는다(config/overlap.yaml evidence_floor 그대로).
 enabled: true            # false 면 /v1/outcomes 아래 전부 404, 화면 패널이 숨는다
-max_per_branch: 5        # 갈래(특허·논문)마다 남기는 추천 수 상한 — 5 를 넘게 둘 수 없다(소유자 요구 0~5)
+max_per_branch: 5        # 특허·논문마다 남기는 추천 수 상한 — 5 를 넘게 둘 수 없다(소유자 요구 0~5). 나머지 종류는 kinds 의 max
 same_content:            # 같은 내용 제외 — 후보 제목 vs 검색된 기존 건 제목(그리고 후보끼리)
   word_overlap: 0.85     # 낱말 겹침 비율(2×겹친 낱말 ÷ 두 제목 낱말 수 합, 조사·이어 주는 말 "및·그·에 대한·관련" 제외)이 이 값 이상이면 같은 내용. 정규화 뒤 같은 제목은 늘 같은 내용
   min_words: 2           # 낱말이 이보다 적은 제목은 겹침 비율을 보지 않는다(정규화 뒤 같을 때만 같은 내용)
@@ -13,3 +13,125 @@ search_k: 20             # 저장 자료 검색에서 넓게 받는 수(× evide
 material_chars: 400      # 기존 건 하나를 AI 에게 줄 때의 글 길이(제목 + 발췌)
 basis_chars: 800         # 근거 항목 하나를 AI 에게 줄 때의 글 길이
 inspect_per_branch: 12   # AI 응답에서 갈래마다 살펴보는 후보 수(그 뒤는 보지 않고 버린다)
+
+# ── 성과 종류 (ADR 0122) ───────────────────────────────────────────────────
+# 종류를 더하거나 고칠 때 코드는 고치지 않는다 — 여기에 한 항목을 더하고 API 를 다시 시작하면 추천·저장·화면에 나온다.
+# 적은 순서가 기본 순서. 사용자가 과제의 분야(경영/기술)를 확인하면 order 의 작은 수부터 보인다.
+#   key           저장에 쓰는 이름 — 한 번 쓴 key 는 바꾸지 않는다(이름 label 은 바꿔도 된다)
+#   rule          근거 조항 또는 서식 항목(화면에 작게 보인다). 원문에서 확인한 것만, 없으면 비운다
+#   rule_note     근거에 관한 기록 — 여기와 문서에만 남고 화면·API 에 나가지 않는다
+#   max           남기는 수 상한 — 특허·논문은 5 까지, 나머지는 3 까지
+#   guide         AI 에게 주는 설명
+#   name_words    이름 끝에 붙는 정해진 낱말 — 그 앞말이 과제 글에 있을 때만 받는다(있지도 않은 규정 이름을 막는다)
+#   effect_line·use_line  고른 것을 기대효과·활용방안에 넣을 문장({title} = 이름). 앞에 "예상 성과(안):" 은 앱이 붙인다
+#   checks        고르면 체크를 제안할 실용화 계획 항목(별지 제2·3호 가~자). commercialization(차)은 넣을 수 없다
+#   report_group  완료보고서(별지 제6호)에서 "계획했던 성과"로 모일 묶음
+#   pre_filing    true 면 골랐을 때 홍보문에 출원 전 주의가 뜬다
+kinds_per_call: 4        # 특허·논문 밖의 종류를 AI 에게 한 번에 몇 개씩 묻나(응답이 길이 상한에 걸리지 않게)
+kinds:
+  - key: patent
+    label: 특허
+    rule: 연구개발 규정 시행세칙 제55조 제1호
+    max: 5
+    effect_line: "특허 「{title}」"
+    use_line: "특허 「{title}」 출원 검토"
+    checks: [other]
+    report_group: intellectual_property
+    pre_filing: true
+    order: {management: 80, technology: 10}
+  - key: paper
+    label: 논문
+    rule: 연구개발 규정 시행세칙 제49조 제2항
+    max: 5
+    effect_line: "논문 「{title}」"
+    use_line: "논문 「{title}」 게재 검토"
+    checks: [other]
+    report_group: papers
+    order: {management: 40, technology: 70}
+  - key: manual
+    label: 매뉴얼·지침
+    rule: 연구개발 규정 시행세칙 별지 제3호서식 5. 활용방안 "아. 매뉴얼 작성 및 배포"
+    rule_note: 성과 종류로 적은 본문 조항은 찾지 못했다 — 서식 항목만
+    max: 3
+    guide: 과제 결과를 현장에서 쓰게 하는 매뉴얼·작업 지침·절차서·교육 자료. 이미 있는 지침의 이름을 지어내지 않는다.
+    name_words: [지침]
+    effect_line: "매뉴얼·지침 「{title}」"
+    use_line: "매뉴얼·지침 「{title}」 작성·배포 검토"
+    checks: [manual]
+    report_group: other_outcomes
+    order: {management: 30, technology: 60}
+  - key: software
+    label: 컴퓨터 프로그램
+    rule: 연구개발 규정 시행세칙 제55조 제3호
+    max: 3
+    guide: 과제에서 만들어질 분석·관리·예측 프로그램이나 그 화면. 프로그램으로 등록할 수 있는 것만.
+    effect_line: "컴퓨터 프로그램 「{title}」"
+    use_line: "컴퓨터 프로그램 「{title}」 등록·제공 검토"
+    checks: [software]
+    report_group: intellectual_property
+    order: {management: 50, technology: 40}
+  - key: regulation
+    label: 규정·업무기준 제·개정
+    rule: 연구개발 규정 시행세칙 별지 제3호서식 5. 활용방안 "나. 제도(규정 및 업무처리 기준 등) 제·개정"
+    rule_note: 성과 종류로 적은 본문 조항은 찾지 못했다 — 서식 항목만
+    max: 3
+    guide: 과제 결과를 반영해 새로 만들거나 고칠 규정·세칙·업무기준의 이름(안). 과제 글에 없는 실제 규정 이름을 쓰지 않는다.
+    name_words: [업무처리기준, 업무기준, 처리기준, 세부기준, 규정, 세칙, 내규, 지침, 기준]
+    effect_line: "규정·업무기준 「{title}」"
+    use_line: "규정·업무기준 「{title}」 제·개정 검토"
+    checks: [regulation]
+    report_group: other_outcomes
+    order: {management: 10, technology: 80}
+  - key: prototype
+    label: 시제품·장치
+    rule: 연구개발규정 제18조 제3항, 연구개발 수행기준 제71조
+    max: 3
+    guide: 과제 수행 중 실제로 만들 시제품·시험 장치·모듈. 과제 글에 만드는 내용이 있을 때만.
+    effect_line: "시제품·장치 「{title}」"
+    use_line: "시제품·장치 「{title}」 현장 적용 검토"
+    checks: [facility_method]
+    report_group: prototype
+    order: {management: 90, technology: 20}
+  - key: facility
+    label: 설비·유지보수 방법 개선
+    rule: 연구개발 규정 시행세칙 별지 제3호서식 5. 활용방안 마.·바.
+    rule_note: 성과 종류로 적은 본문 조항은 찾지 못했다 — 서식 항목만
+    max: 3
+    guide: 시설·설비·차량의 개량이나 점검·유지보수 방법(주기·순서·판정)의 개선(안).
+    effect_line: "설비·유지보수 방법 개선 「{title}」"
+    use_line: "설비·유지보수 방법 개선 「{title}」 적용 검토"
+    checks: [facility_method, rolling_stock]
+    report_group: other_outcomes
+    order: {management: 70, technology: 30}
+  - key: utility_design
+    label: 실용신안·디자인
+    rule: 연구개발 규정 시행세칙 제55조 제1호
+    max: 3
+    guide: 물품의 모양·구조·조합에 관한 실용신안이나 외관 디자인의 이름(안). 방법·프로그램은 넣지 않는다.
+    effect_line: "실용신안·디자인 「{title}」"
+    use_line: "실용신안·디자인 「{title}」 출원 검토"
+    checks: [other]
+    report_group: intellectual_property
+    pre_filing: true
+    order: {management: 95, technology: 50}
+  - key: decision
+    label: 의사결정·협상 자료
+    rule: 연구개발 규정 시행세칙 별지 제3호서식 5. 활용방안 다.·라.
+    rule_note: 성과 종류로 적은 본문 조항은 찾지 못했다 — 서식 항목만
+    max: 3
+    guide: 사업 타당성 검토·경영 의사결정·외부기관 협상에 쓸 분석 자료의 이름(안).
+    effect_line: "의사결정·협상 자료 「{title}」"
+    use_line: "의사결정·협상 자료 「{title}」 활용 검토"
+    checks: [feasibility, negotiation]
+    report_group: other_outcomes
+    order: {management: 20, technology: 90}
+  - key: other
+    label: 기타
+    rule_note: 표준을 성과로 적은 조항은 규정·세칙·수행기준·절차서에서 찾지 못했다 — 근거 조항 확인 필요
+    max: 3
+    guide: 위 종류에 들지 않는 성과 — 표준·규격(안), 자료집, 시험 자료 묶음 등. 다른 종류에 드는 것은 넣지 않는다.
+    effect_line: "기타 「{title}」"
+    use_line: "기타 「{title}」 활용 검토"
+    checks: [other]
+    report_group: other_outcomes
+    order: {management: 60, technology: 95}

@@ -31,6 +31,8 @@ ROUTES = {
     ("GET", "/v1/outcomes/{doc_id}"),
     ("PUT", "/v1/outcomes/{doc_id}/choices"),
     ("POST", "/v1/outcomes/{doc_id}/apply"),
+    ("GET", "/v1/outcomes/projects/{project_id}/field"),
+    ("PUT", "/v1/outcomes/projects/{project_id}/field"),
 }
 IDEA = {
     "current_state": "선로 배수로가 낙엽으로 자주 막힌다",
@@ -131,8 +133,10 @@ async def test_run_suggest_choose_and_apply_into_plan(app, client):
     pid = await project_of(client, h, rid)
     view = await suggest(client, h, run_id=rid)
     assert view["name"] == "예상 성과(안)" and view["project_id"] == pid
-    assert [b["label"] for b in view["branches"]] == ["특허", "논문"]
-    rows = candidates(view)
+    # 특허·논문이 앞에 그대로 있고 다른 종류가 뒤에 붙는다 (ADR 0122 — test_outcomes_kinds_api)
+    assert [b["label"] for b in view["branches"]][:2] == ["특허", "논문"]
+    searched = [c for b in view["branches"][:2] for c in b["candidates"]]
+    rows = searched
     assert 1 <= len([r for r in rows if r["id"].startswith("patent")]) <= 5
     assert all(r["basis"] and r["basis"][0]["title"] for r in rows)
     assert any(r["similar"] and r["difference"] for r in rows)  # 비슷한 기존 건 + 차이점
@@ -146,7 +150,7 @@ async def test_run_suggest_choose_and_apply_into_plan(app, client):
     listed = (await client.get(f"/v1/outcomes?project_id={pid}", headers=h)).json()["docs"]
     assert [d["doc_id"] for d in listed] == [view["doc_id"]]
     got = (await client.get(f"/v1/outcomes/{view['doc_id']}", headers=h)).json()["outcomes"]
-    assert candidates(got) == rows
+    assert got["branches"] == view["branches"]
 
     # 둘 고르기
     picked = [rows[0]["id"], rows[-1]["id"]]
