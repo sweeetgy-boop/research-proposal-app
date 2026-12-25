@@ -6183,6 +6183,98 @@
         }
       }
     },
+    "/v1/outcomes/projects/{project_id}/field": {
+      "get": {
+        "summary": "Field Get Route",
+        "description": "과제의 분야 — 확인한 값과 앱의 짐작. 과제 주인만(남의 과제·공유받은 사람 404).",
+        "operationId": "field_get_route_v1_outcomes_projects__project_id__field_get",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Field Get Route V1 Outcomes Projects  Project Id  Field Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Field Put Route",
+        "description": "분야를 확인하거나 바꾼다(null 이면 지운다).",
+        "operationId": "field_put_route_v1_outcomes_projects__project_id__field_put",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OutcomesFieldIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Field Put Route V1 Outcomes Projects  Project Id  Field Put"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/outcomes/{doc_id}": {
       "get": {
         "summary": "Get Route",
@@ -10226,7 +10318,7 @@
               "type": "string"
             },
             "type": "array",
-            "maxItems": 20,
+            "maxItems": 200,
             "title": "Chosen"
           }
         },
@@ -10236,6 +10328,31 @@
           "base_version"
         ],
         "title": "OutcomesChoicesIn"
+      },
+      "OutcomesFieldIn": {
+        "properties": {
+          "field": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "management",
+                  "technology"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Field"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "field"
+        ],
+        "title": "OutcomesFieldIn"
       },
       "OutcomesSuggestIn": {
         "properties": {

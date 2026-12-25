@@ -2361,6 +2361,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/outcomes/projects/{project_id}/field": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Field Get Route
+         * @description 과제의 분야 — 확인한 값과 앱의 짐작. 과제 주인만(남의 과제·공유받은 사람 404).
+         */
+        get: operations["field_get_route_v1_outcomes_projects__project_id__field_get"];
+        /**
+         * Field Put Route
+         * @description 분야를 확인하거나 바꾼다(null 이면 지운다).
+         */
+        put: operations["field_put_route_v1_outcomes_projects__project_id__field_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/outcomes/{doc_id}": {
         parameters: {
             query?: never;
@@ -3949,6 +3973,11 @@ export interface components {
             base_version: number;
             /** Chosen */
             chosen?: string[];
+        };
+        /** OutcomesFieldIn */
+        OutcomesFieldIn: {
+            /** Field */
+            field: ("management" | "technology") | null;
         };
         /** OutcomesSuggestIn */
         OutcomesSuggestIn: {
@@ -10320,6 +10349,76 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    field_get_route_v1_outcomes_projects__project_id__field_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    field_put_route_v1_outcomes_projects__project_id__field_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OutcomesFieldIn"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

@@ -797,6 +797,7 @@ _FEATURE_ARCHIVE_LABELS = {
     "shares": "공유·의견",
     "patents": "특허 출원 표시",
     "promo": "원문공개 확인",
+    "outcomes": "과제 분야",
 }
 
 

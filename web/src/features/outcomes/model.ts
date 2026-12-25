@@ -1,7 +1,7 @@
 /** 예상 성과 추천 화면의 순수 규칙 (ADR 0097) — 시험이 이 함수들을 바로 본다. */
 import { openDocs } from "@/lib/lockedDoc";
 import type { ProjectRef } from "@/app/feature";
-import type { OutcomesRow, OutcomesView } from "./api";
+import type { OutcomeBranch, OutcomesRow, OutcomesView } from "./api";
 
 export const OUTCOMES_KIND = "expected_outcomes";
 export const PLAN_KIND = "research_plan";
@@ -51,4 +51,30 @@ export function ideaSignature(idea: Record<string, unknown>): string {
   let h = 0;
   for (let i = 0; i < text.length; i++) h = (h * 31 + text.charCodeAt(i)) | 0;
   return `rra.outcomes.idea.${(h >>> 0).toString(36)}`;
+}
+
+/** 접힌 줄의 한마디 — 추천이 있으면 건수, 없으면 "추천 없음", 답을 못 받았으면 "확인하지 못함" */
+export function branchState(b: OutcomeBranch): string {
+  if (b.candidates.length > 0) return `${b.candidates.length}건`;
+  return b.failed ? "확인하지 못함" : "추천 없음";
+}
+
+/** 고른 것 가운데 연구계획서에 아직 넣지 못하는 종류 — "매뉴얼·지침 1건, 기타 2건" (없으면 빈 글) */
+export function savedOnly(view: OutcomesView, chosen: string[]): string {
+  return view.branches
+    .filter((b) => !b.applies)
+    .map((b) => ({ label: b.label, n: b.candidates.filter((c) => chosen.includes(c.id)).length }))
+    .filter((x) => x.n > 0)
+    .map((x) => `${x.label} ${x.n}건`)
+    .join(", ");
+}
+
+/** 연구계획서에 넣을 수 있는 것을 하나라도 골랐는가 */
+export function canApply(view: OutcomesView, chosen: string[]): boolean {
+  return view.branches.some((b) => b.applies && b.candidates.some((c) => chosen.includes(c.id)));
+}
+
+/** 특허·논문 — 기존 건을 찾아 견주는 갈래. 부서 칸은 있을 때만 보인다(다른 종류는 없으면 빈칸) */
+export function isSearched(key: string): boolean {
+  return key === "patent" || key === "paper";
 }

@@ -1,17 +1,20 @@
-/** 예상 성과(안) 한 건 (ADR 0097) — 갈래(특허·논문)별 후보: 제목(안)·나온 항목·비슷한 기존 특허·논문 1~3건·차이점.
+/** 예상 성과(안) 한 건 (ADR 0097·0122) — 종류별 후보: 이름(안)·나온 항목과 그 구절·쓸 부서·적용 대상, 특허·논문은
+ *  비슷한 기존 건 1~3건·차이점. 처음에는 추천이 있는 종류만 펼치고 나머지는 이름과 "추천 없음" 한 줄로 접는다.
  *  고르기는 확인란(저장은 단추로만), 연구계획서 화면에서는 [기대효과·활용방안에 넣기]. 점수·확률 같은 수치는 없다.
  *  글은 모두 비신뢰 텍스트 — 글자로만 그린다. */
 import * as React from "react";
-import { ExternalLink, FilePlus2, Save } from "lucide-react";
+import { ChevronDown, ExternalLink, FilePlus2, Save } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ProblemBanner } from "@/components/ProblemBanner";
 import { UntrustedText } from "@/components/UntrustedText";
+import { cn } from "@/lib/utils";
 import { useToast } from "@/components/ui/toast";
 import { planKeys } from "@/features/plans/api";
 import { applyToPlan, saveChoices, useAfterOutcomes, type OutcomeBranch, type OutcomeCandidate, type OutcomesView } from "./api";
-import { choiceChanged, chosenOf, toggle } from "./model";
+import { FieldLine } from "./FieldLine";
+import { branchState, canApply, choiceChanged, chosenOf, isSearched, savedOnly, toggle } from "./model";
 import { SAVE_PLAN_FIRST } from "./suggest";
 
 export interface PlanTarget {
@@ -22,6 +25,7 @@ export interface PlanTarget {
 }
 
 function Similar({ c }: { c: OutcomeCandidate }) {
+  if (!c.no_similar && c.similar.length === 0) return null; // 특허·논문 밖의 종류 — 기존 건을 찾지 않는다
   if (c.no_similar) {
     return (
       <p className="text-sm text-muted-foreground" data-testid="no-similar">
@@ -54,6 +58,34 @@ function Similar({ c }: { c: OutcomeCandidate }) {
   );
 }
 
+/** 과제의 그 구절·쓸 부서·적용 대상 — 확인된 것만 보인다. 특허·논문 밖의 종류는 부서가 입력에 없으면 빈칸으로 둔다 */
+function Facts({ c, blankDepartment }: { c: OutcomeCandidate; blankDepartment: boolean }) {
+  const rows = [
+    ["과제의 내용", c.quote && `“${c.quote}”`],
+    ["쓸 부서", c.department],
+    ["적용 대상", c.target],
+  ].filter(([name, text]) => text || (blankDepartment && name === "쓸 부서"));
+  if (rows.length === 0) return null;
+  return (
+    <dl className="space-y-1 text-sm">
+      {rows.map(([name, text]) => (
+        <div key={name} className="flex flex-wrap gap-x-2">
+          <dt className="shrink-0 text-muted-foreground">{name}</dt>
+          <dd className="min-w-0 break-words">
+            {text ? (
+              <UntrustedText text={text} />
+            ) : (
+              <span className="inline-block w-24 border-b border-border">
+                <span className="sr-only">비어 있음</span>
+              </span>
+            )}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
 function BranchList({
   branch,
   chosen,
@@ -66,12 +98,32 @@ function BranchList({
   onToggle: (id: string) => void;
 }) {
   const titleId = React.useId();
+  const bodyId = `${titleId}-body`;
+  // 추천이 있는 종류만 펼쳐 시작한다 — 사람이 접고 펴면 그대로 둔다
+  const [open, setOpen] = React.useState(branch.candidates.length > 0);
   return (
     <section aria-labelledby={titleId} className="space-y-2" data-testid={`outcomes-${branch.key}`}>
       <h3 id={titleId} className="text-base font-semibold">
-        {branch.label} — 예상 성과(안) <span className="text-sm font-normal text-muted-foreground tabular-nums">{branch.candidates.length}건</span>
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={bodyId}
+          onClick={() => setOpen(!open)}
+          className="flex min-h-10 w-full items-center gap-2 rounded-md text-left hover:bg-muted/60"
+        >
+          <ChevronDown className={cn("size-4 shrink-0 transition-transform motion-reduce:transition-none", !open && "-rotate-90")} aria-hidden="true" />
+          <span className="min-w-0 break-words">
+            {branch.label} — {branch.candidates.length > 0 && "예상 성과(안) "}
+            <span className="text-sm font-normal text-muted-foreground tabular-nums">{branchState(branch)}</span>
+          </span>
+        </button>
       </h3>
+      <div id={bodyId} hidden={!open} className="space-y-2">
+      {branch.rule && <p className="break-words text-xs text-muted-foreground">근거: {branch.rule}</p>}
       {branch.notice && <p className="rounded-lg border border-dashed px-3 py-2 text-sm text-muted-foreground">{branch.notice}</p>}
+      {branch.failed && branch.candidates.length === 0 && (
+        <p className="rounded-lg border border-dashed px-3 py-2 text-sm text-muted-foreground">AI의 답을 받지 못했습니다. 다시 받으면 새로 찾습니다.</p>
+      )}
       <ul className="space-y-2" aria-label={`${branch.label} 예상 성과(안) 목록`}>
         {branch.candidates.map((c) => {
           const box = `outcome-${c.id}-${titleId}`;
@@ -84,11 +136,13 @@ function BranchList({
                   <span className="block text-xs text-muted-foreground">나온 곳: {c.basis.map((b) => b.title).join(", ")}</span>
                 </label>
               </div>
+              <Facts c={c} blankDepartment={!isSearched(branch.key)} />
               <Similar c={c} />
             </li>
           );
         })}
       </ul>
+      </div>
     </section>
   );
 }
@@ -115,6 +169,7 @@ export function OutcomesCard({
   React.useEffect(() => setLocal(null), [view.doc_id]);
   const chosen = chosenOf(view, local);
   const changed = choiceChanged(view, local);
+  const notYet = savedOnly(view, chosen);
   const total = view.branches.reduce((n, b) => n + b.candidates.length, 0);
 
   const save = async (): Promise<OutcomesView | null> => {
@@ -165,8 +220,10 @@ export function OutcomesCard({
           {view.ai.notice}
         </p>
       )}
+      {view.others_notice && <p className="text-sm text-muted-foreground">{view.others_notice}</p>}
+      {view.field && view.project_id && <FieldLine projectId={view.project_id} field={view.field} />}
       {view.branches.map((b) => (
-        <BranchList key={b.key} branch={b} chosen={chosen} editable={view.editable && view.ai.ok} onToggle={(id) => setLocal(toggle(chosen, id))} />
+        <BranchList key={`${view.doc_id}-${b.key}`} branch={b} chosen={chosen} editable={view.editable} onToggle={(id) => setLocal(toggle(chosen, id))} />
       ))}
       {view.dropped_notice && <p className="text-xs text-muted-foreground">{view.dropped_notice}</p>}
       <ProblemBanner error={error} />
@@ -177,13 +234,18 @@ export function OutcomesCard({
             {busy === "save" ? "저장하는 중…" : "고른 것 저장"}
           </Button>
           {planTarget && (
-            <Button type="button" disabled={chosen.length === 0 || busy !== null || !!planTarget.dirty} onClick={() => void onApply()}>
+            <Button type="button" disabled={!canApply(view, chosen) || busy !== null || !!planTarget.dirty} onClick={() => void onApply()}>
               <FilePlus2 aria-hidden="true" />
               {busy === "apply" ? "넣는 중…" : "기대효과·활용방안에 넣기"}
             </Button>
           )}
           <span className="text-xs text-muted-foreground tabular-nums">고른 것 {chosen.length}건</span>
         </div>
+      )}
+      {view.editable && notYet && (
+        <p role="status" className="text-sm text-muted-foreground" data-testid="outcomes-saved-only">
+          연구계획서에 넣기는 지금 특허·논문만 됩니다. 고른 {notYet}은 고른 것으로 저장만 됩니다.
+        </p>
       )}
       {view.editable && total > 0 && planTarget?.dirty && (
         <p role="status" className="rounded-lg border border-warning/40 bg-apricot px-3 py-2 text-sm text-apricot-foreground" data-testid="outcomes-save-plan-first">

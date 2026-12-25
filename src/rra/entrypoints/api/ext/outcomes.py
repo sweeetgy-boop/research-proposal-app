@@ -1,4 +1,4 @@
-"""예상 성과 추천 REST (ADR 0097) — 서비스는 `OutcomeDesk`(조립 `rra.compose_ext.outcomes`).
+"""예상 성과 추천 REST (ADR 0097·0122) — 서비스는 `OutcomeDesk`(조립 `rra.compose_ext.outcomes`).
 
 - POST /v1/outcomes/ai/suggest          새 추천 `{run_id | plan_doc_id | idea, project_id?}`
                                         — 이때만 검색·AI
@@ -6,7 +6,16 @@
 - GET  /v1/outcomes/{doc_id}            한 건 (공유받은 사람에게도 지금 버전)
 - PUT  /v1/outcomes/{doc_id}/choices    고른 후보 저장 `{base_version, chosen}`
 - POST /v1/outcomes/{doc_id}/apply      고른 후보를 연구계획서 기대효과·활용방안 칸에 넣기
-                                        `{plan_doc_id, base_version}` (AI 없음 — 규칙 문장)
+                                        `{plan_doc_id, base_version}` (AI 없음 — 규칙 문장).
+                                        특허·논문만(다른 종류는 고르기까지)
+- GET  /v1/outcomes/projects/{project_id}/field   과제의 분야 `{field, field_label, confirmed_on,
+                                        guess, options}` — guess 는 앱의 짐작(제안으로만)
+- PUT  /v1/outcomes/projects/{project_id}/field   확인·바꾸기·지우기
+                                        `{"field": "management"|"technology"|null}`. 과제 응답 칸
+                                        `outcomes = {field, field_label}`
+
+후보 목록(`branches`)은 종류마다 한 묶음이다 — 특허·논문과 설정(`config/outcomes.yaml kinds`)의 다른
+종류. 확인한 분야가 있으면 그 순서, 없거나 공유받은 사람이면 기본 순서.
 
 로그인한 누구나 쓴다(사번·공용 계정) — 자기 제안서·과제·문서만, 남의 것·다른 종류·없는 것은
 같은 404. 자료 범위는 문서 소유자 기준(공용 계정은 internal 자료 제외). AI·실시간 검색을 부르는
@@ -28,22 +37,27 @@ from fastapi import HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from rra.application.ports import DocNotFound, DocUnreadable, ProjectNotFound, ProjectUnreadable
+from rra.application.ports.outcome_field_store import FieldStoreUnreadable
 from rra.application.ports.run_store import RunNotFound
 from rra.application.services.project_manager import DocConflict, DocRejected, ProjectRejected
 from rra.application.usecases.argon_first import reason_label
 from rra.application.usecases.outcomes import NotAPlan, PlanConflict, ProjectMismatch
 from rra.application.usecases.proposal_values import ProposalNotReady
+from rra.domain.models.outcome_kinds import SEARCHED_KINDS
 from rra.domain.models.outcomes import (
     BRANCH_LABELS,
     BRANCHES,
     DOC_KIND,
     NO_SIMILAR,
+    NONE_FOUND,
     PLAN_KIND,
     SHOWN_NAME,
 )
 from rra.domain.models.request import ProposalRequest, validation_message
+from rra.domain.models.research_field import FIELD_LABELS, FIELDS, ResearchField
 from rra.domain.rules import outcomes as rules
 from rra.domain.rules import trend_report as tr
+from rra.domain.rules.outcome_kinds import ordered_kinds
 from rra.entrypoints.api.cancellable import cancel_on_disconnect
 from rra.entrypoints.api.context import DOC_NOT_FOUND, PROJECT_NOT_FOUND
 
@@ -73,12 +87,16 @@ class OutcomesSuggestIn(_In):
 
 class OutcomesChoicesIn(_In):
     base_version: int = Field(ge=1, le=10_000)
-    chosen: list[str] = Field(default_factory=list, max_length=20)
+    chosen: list[str] = Field(default_factory=list, max_length=200)
 
 
 class OutcomesApplyIn(_In):
     plan_doc_id: str = Field(min_length=1, max_length=64)
     base_version: int = Field(ge=1, le=10_000)
+
+
+class OutcomesFieldIn(_In):
+    field: ResearchField | None  # 꼭 보낸다 — null 이면 확인을 지운다
 
 
 # ── 응답 모양 ───────────────────────────────────────────
@@ -93,35 +111,106 @@ def _similar(s: Any) -> dict[str, Any]:
     }
 
 
-def outcomes_view(ctx: Any, doc: Any, *, shared: bool = False) -> dict[str, Any]:
-    content = rules.read_content(doc.content)
-    chosen = set(content.chosen)
+def _options() -> list[dict[str, str]]:
+    return [{"key": f, "label": FIELD_LABELS[f]} for f in FIELDS]
+
+
+def _guess_view(guess: Any) -> dict[str, str] | None:
+    if guess is None:
+        return None
+    return {"field": guess.field, "label": FIELD_LABELS[guess.field], "why": guess.why}
+
+
+def _basis_view(c: Any) -> list[dict[str, str]]:
+    return [{"key": k, "title": t} for k, t in zip(c.basis, c.basis_titles, strict=False)]
+
+
+def _facts_view(c: Any, chosen: set[str]) -> dict[str, Any]:
+    """종류와 무관한 칸 — 이름·나오는 내용·쓸 부서·적용 대상."""
+    return {
+        "id": c.id,
+        "title": c.title,
+        "basis": _basis_view(c),
+        "quote": c.quote,
+        "department": c.department,
+        "target": c.target,
+        "chosen": c.id in chosen,
+    }
+
+
+def _branch_views(settings: Any, content: Any, field: Any) -> list[dict[str, Any]]:
+    """종류마다 한 묶음 — 물은 종류만, 확인한 분야의 순서로. 설정에서 빠진 종류의 옛 후보는
+    받을 때의 이름으로 맨 뒤에."""
+    chosen = set(content.all_chosen())
+    asked = {a.key: a for a in content.asked}
+    out: list[dict[str, Any]] = []
+    for k in ordered_kinds(settings.kinds, field):
+        if k.key in SEARCHED_KINDS:
+            rows = [
+                {
+                    **_facts_view(c, chosen),
+                    "similar": [_similar(s) for s in c.similar],
+                    "no_similar": not c.similar,
+                    "difference": c.difference if c.similar else NO_SIMILAR,
+                }
+                for c in content.candidates
+                if c.branch == k.key
+            ]
+            ok = content.ai.ok and (k.key not in asked or asked[k.key].ok)
+        elif k.key in asked or any(c.kind == k.key for c in content.more):
+            rows = _more_rows(content, k.key, chosen)
+            ok = asked[k.key].ok if k.key in asked else True
+        else:
+            continue  # 이 문서를 만들 때는 묻지 않은 종류
+        out.append(_branch(k.key, k.label, k.rule, rows, ok))
+    known = {k.key for k in settings.kinds}
+    gone = {c.kind: c.kind_label for c in content.more if c.kind not in known}
+    out.extend(
+        _branch(key, label, "", _more_rows(content, key, chosen), True)
+        for key, label in gone.items()
+    )
+    return out
+
+
+def _more_rows(content: Any, key: str, chosen: set[str]) -> list[dict[str, Any]]:
+    # 비슷한 기존 건은 특허·논문만 찾는다 — 다른 종류에는 그 칸이 없다
+    return [
+        {**_facts_view(c, chosen), "similar": [], "no_similar": False, "difference": ""}
+        for c in content.more
+        if c.kind == key
+    ]
+
+
+def _branch(key: str, label: str, rule: str, rows: list[Any], ok: bool) -> dict[str, Any]:
+    return {
+        "key": key,
+        "label": label,
+        "rule": rule,
+        "notice": NONE_FOUND if ok and not rows else None,
+        "failed": not ok,  # "추천 없음"이 아니라 AI 의 답을 받지 못했다
+        "applies": key in SEARCHED_KINDS,  # 연구계획서에 넣을 수 있나
+        "candidates": rows,
+    }
+
+
+def _ai_notice(content: Any) -> str | None:
+    """AI 가 답하지 못한 종류 안내 — 모두면 종전 문구, 일부면 그 이름들."""
+    failed = [a for a in content.asked if not a.ok]
     ai = content.ai
-    branches = []
-    for b in BRANCHES:
-        rows = [c for c in content.candidates if c.branch == b]
-        branches.append(
-            {
-                "key": b,
-                "label": BRANCH_LABELS[b],
-                "notice": rules.branch_notice(content.candidates, b) if ai.ok else None,
-                "candidates": [
-                    {
-                        "id": c.id,
-                        "title": c.title,
-                        "basis": [
-                            {"key": k, "title": t}
-                            for k, t in zip(c.basis, c.basis_titles, strict=False)
-                        ],
-                        "similar": [_similar(s) for s in c.similar],
-                        "no_similar": not c.similar,
-                        "difference": c.difference if c.similar else NO_SIMILAR,
-                        "chosen": c.id in chosen,
-                    }
-                    for c in rows
-                ],
-            }
-        )
+    if not content.asked or (not ai.ok and len(failed) == len(content.asked)):
+        return None if ai.ok else rules.ai_failed_notice(reason_label(ai.reason))
+    if not failed:
+        return None
+    return rules.partly_failed_notice([a.label for a in failed], reason_label(failed[0].reason))
+
+
+def outcomes_view(ctx: Any, doc: Any, *, shared: bool = False) -> dict[str, Any]:
+    desk = ctx.services["outcomes"]
+    content = rules.read_content(doc.content)
+    ai = content.ai
+    # 확인한 분야는 과제 주인의 화면에만 — 공유받은 사람은 기본 순서
+    field = None if shared else desk.project_field(doc.user, doc.project_id)
+    branches = _branch_views(desk.settings, content, field)
     search = content.search
     at = tr.shown_time(search.searched_at)
     view = {
@@ -154,13 +243,29 @@ def outcomes_view(ctx: Any, doc: Any, *, shared: bool = False) -> dict[str, Any]
             ],
         },
         "branches": branches,
-        "chosen": list(content.chosen),
+        "chosen": content.all_chosen(),
+        # 다른 종류를 묻지 않은 옛 문서 — 다시 받으면 나온다
+        "others_notice": (
+            rules.OTHERS_NOTICE
+            if not shared and not content.asked and desk.settings.other_kinds()
+            else None
+        ),
+        "field": (
+            None
+            if shared or not doc.project_id
+            else {
+                "value": field,
+                "label": FIELD_LABELS.get(field or ""),
+                "guess": _guess_view(content.field_guess),
+                "options": _options(),
+            }
+        ),
         "dropped": rules.dropped_total(content.dropped),
         "dropped_notice": rules.dropped_notice(content.dropped),
         "ai": {
             "ok": ai.ok,
             "called": ai.called,
-            "notice": None if ai.ok else rules.ai_failed_notice(reason_label(ai.reason)),
+            "notice": _ai_notice(content),
         },
         "applied": [
             {"plan_doc_id": r.plan_doc_id, "count": len(r.ids), "at": tr.shown_time(r.at)}
@@ -182,8 +287,8 @@ def list_row(ctx: Any, doc: Any) -> dict[str, Any]:
             "origin": content.source.origin,
             "source_title": content.source.title,
             "updated_at": doc.updated_at,
-            "candidates": len(content.candidates),
-            "chosen": len(content.chosen),
+            "candidates": len(content.candidates) + len(content.more),
+            "chosen": len(content.all_chosen()),
         }
     )
 
@@ -199,6 +304,22 @@ def register(app, ctx) -> None:
             doc.content if doc is not None else None, content
         ),
     )
+
+    # 보고서 화면 같은 다른 기능이 읽는 확인한 분야 — 과제 응답 칸 `outcomes`
+    ctx.add_project_field(
+        "outcomes", lambda project, who: desk.fields.response_field(project.user, project)
+    )
+
+    def _field_view(owner: str, project: Any, mark: Any) -> dict[str, Any]:
+        return ctx.clean_data(
+            {
+                "field": mark.field if mark else None,
+                "field_label": FIELD_LABELS.get(mark.field if mark else ""),
+                "confirmed_on": mark.confirmed_on.isoformat() if mark else None,
+                "guess": _guess_view(desk.guessed_field(owner, project.id)),
+                "options": _options(),
+            }
+        )
 
     def _own(request: Request, doc_id: str) -> tuple[str, Any]:
         owner, doc = ctx.own_doc(request, doc_id)
@@ -290,6 +411,28 @@ def register(app, ctx) -> None:
             owner, _ = ctx.own_project(request, project_id)
         docs = desk.list_docs(owner, project_id=project_id or None)[:50]
         return {"docs": [list_row(ctx, d) for d in docs]}
+
+    @app.get(f"{base}/projects/{{project_id}}/field")
+    async def field_get_route(request: Request, project_id: str) -> dict[str, Any]:
+        """과제의 분야 — 확인한 값과 앱의 짐작. 과제 주인만(남의 과제·공유받은 사람 404)."""
+        ctx.require_login(request)
+        owner, project = ctx.own_project(request, project_id)
+        try:
+            return _field_view(owner, project, desk.fields.get(owner, project))
+        except FieldStoreUnreadable as exc:
+            raise HTTPException(409, str(exc)) from None
+
+    @app.put(f"{base}/projects/{{project_id}}/field")
+    async def field_put_route(
+        request: Request, project_id: str, body: OutcomesFieldIn
+    ) -> dict[str, Any]:
+        """분야를 확인하거나 바꾼다(null 이면 지운다)."""
+        ctx.require_login(request)
+        owner, project = ctx.own_project(request, project_id)
+        try:
+            return _field_view(owner, project, desk.fields.set(owner, project, body.field))
+        except FieldStoreUnreadable as exc:
+            raise HTTPException(409, str(exc)) from None
 
     @app.get(f"{base}/{{doc_id}}")
     async def get_route(request: Request, doc_id: str) -> dict[str, Any]:

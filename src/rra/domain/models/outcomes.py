@@ -1,4 +1,6 @@
-"""예상 성과 추천 (ADR 0097) — 설정·근거 항목·검색 자료·후보·작업 문서 내용의 모양.
+"""예상 성과 추천 (ADR 0097·0122) — 설정·근거 항목·검색 자료·후보·작업 문서 내용의 모양.
+
+특허·논문 밖의 종류(매뉴얼·규정·시제품 …)와 종류의 설정 모양은 `models/outcome_kinds.py`.
 
 과제 글(앱 제안서·연구계획서·② 입력)에서 나올 수 있는 **특허명·논문명 후보(안)** 를 갈래마다
 0~5개 추천한다. 추천마다 제목(안)·과제의 어느 항목에서 나왔는지(근거 항목 key)·비슷한 기존
@@ -11,9 +13,28 @@
 
 from __future__ import annotations
 
+import contextlib
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
+
+from rra.domain.models.outcome_kinds import (
+    DEFAULT_KINDS,
+    MAX_KINDS,
+    MAX_SEARCHED,
+    SEARCHED_KINDS,
+    AskedKind,
+    KindCandidate,
+    OutcomeKind,
+)
+from rra.domain.models.research_field import FieldGuess
 
 DOC_KIND = "expected_outcomes"
 FEATURE = "outcomes"
@@ -32,7 +53,7 @@ NONE_FOUND = "추천할 예상 성과가 없습니다(근거 부족)"
 # 추천의 출처 — 앱 제안서(run) / 연구계획서 문서 / ② 의 지금 입력
 Origin = Literal["run", "plan", "idea"]
 
-MAX_PER_BRANCH = 5  # 소유자 요구 "각 0~5개" — 설정은 이보다 크게 둘 수 없다
+MAX_PER_BRANCH = MAX_SEARCHED  # 소유자 요구 "각 0~5개" — 설정은 이보다 크게 둘 수 없다
 MAX_SIMILAR = 3  # 비슷한 기존 건 1~3건
 MAX_TITLE_CHARS = 120
 MAX_DIFFERENCE_CHARS = 400
@@ -81,6 +102,46 @@ class OutcomesSettings(BaseModel):
     basis_chars: int = Field(default=800, ge=100, le=4000)
     # AI 응답에서 갈래마다 살펴보는 후보 수 상한(그 뒤는 보지 않고 버린다)
     inspect_per_branch: int = Field(default=12, ge=1, le=40)
+    # 성과 종류 (ADR 0122) — 적은 순서가 기본 순서. 특허·논문은 늘 있어야 한다
+    kinds: tuple[OutcomeKind, ...] = Field(default=DEFAULT_KINDS, max_length=MAX_KINDS)
+    # 특허·논문 밖의 종류를 AI 에게 한 번에 몇 개씩 묻나 — 응답이 길이 상한에 걸리지 않게 나눈다
+    kinds_per_call: int = Field(default=4, ge=1, le=MAX_KINDS)
+    # 규정·지침류를 가리키는 낱말로 더 볼 것 — 기본 목록은 `rules/outcome_kinds.RULE_WORDS`
+    rule_words: tuple[str, ...] = Field(default=(), max_length=60)
+    # 규정·지침 이름에 과제 글에 없어도 되는 짧은 일반어("작업"·"등급"). 이것만으로는 이름이 못 된다
+    generic_words: tuple[str, ...] = Field(default=(), max_length=60)
+
+    @field_validator("rule_words", "generic_words")
+    @classmethod
+    def _plain_words(cls, v: tuple[str, ...]) -> tuple[str, ...]:
+        for word in v:
+            if not (2 <= len(word) <= 10 and word.isalnum()):
+                raise ValueError(f"낱말은 2~10자의 한 낱말입니다: {word!r}")
+        return v
+
+    @model_validator(mode="after")
+    def _kinds(self) -> OutcomesSettings:
+        keys = [k.key for k in self.kinds]
+        labels = [k.label for k in self.kinds]
+        if len(set(keys)) != len(keys) or len(set(labels)) != len(labels):
+            raise ValueError("성과 종류의 key 나 이름이 겹칩니다")
+        missing = [k for k in SEARCHED_KINDS if k not in keys]
+        if missing:
+            raise ValueError(f"성과 종류에 특허·논문이 있어야 합니다: {', '.join(missing)}")
+        return self
+
+    def kind(self, key: str) -> OutcomeKind | None:
+        return next((k for k in self.kinds if k.key == key), None)
+
+    def limit(self, key: str) -> int:
+        """그 종류에서 남기는 추천 수 상한."""
+        found = self.kind(key)
+        most = found.max if found is not None else 0
+        return min(most, self.max_per_branch) if key in SEARCHED_KINDS else most
+
+    def other_kinds(self) -> list[OutcomeKind]:
+        """특허·논문 밖에서 물을 종류."""
+        return [k for k in self.kinds if k.key not in SEARCHED_KINDS]
 
 
 class BasisItem(BaseModel):
@@ -139,6 +200,10 @@ class Candidate(BaseModel):
     basis_titles: list[str] = Field(default_factory=list)  # 그 화면 이름
     similar: list[SimilarRef] = Field(default_factory=list)  # 0~3건
     difference: str = ""  # 비슷한 기존 건이 없으면 NO_SIMILAR
+    # 아래 셋은 ADR 0122 — 옛 문서에는 없다(빈칸). 확인되지 않은 값은 비운다
+    quote: str = ""  # 과제의 그 구절(그대로)
+    department: str = ""  # 쓸 부서 — 입력에 있을 때만
+    target: str = ""  # 적용 대상 — 과제 글에 있는 말만
 
 
 class SourceCount(BaseModel):
@@ -204,3 +269,37 @@ class OutcomesContent(BaseModel):
     dropped: dict[str, int] = Field(default_factory=dict)  # {버린 이유: 수}
     ai: AiOutcome = Field(default_factory=AiOutcome)
     applied: list[AppliedRecord] = Field(default_factory=list)
+    # ── 특허·논문 밖의 종류 (ADR 0122) — 직전 코드가 무시하는 새 최상위 칸. 종전 두 칸에
+    # 섞지 않는다(섞으면 직전 코드가 문서 전체를 빈 것으로 읽는다)
+    more: list[KindCandidate] = Field(default_factory=list)
+    more_chosen: list[str] = Field(default_factory=list)
+    asked: list[AskedKind] = Field(default_factory=list)  # 비면 특허·논문만 받은 옛 문서
+    field_guess: FieldGuess | None = None  # 받을 때 짐작한 분야 — 화면의 제안으로만
+
+    @field_validator("more", "asked", mode="before")
+    @classmethod
+    def _skip_broken(cls, value: object, info: ValidationInfo) -> object:
+        """새 칸의 깨진 줄은 그 줄만 버린다 — 하나 때문에 특허·논문까지 빈 문서로 읽히지 않게."""
+        if not isinstance(value, list):
+            return []
+        row: type[BaseModel] = KindCandidate if info.field_name == "more" else AskedKind
+        kept = []
+        for item in value:
+            with contextlib.suppress(ValueError):
+                kept.append(item if isinstance(item, row) else row.model_validate(item))
+        return kept
+
+    @field_validator("more_chosen", mode="before")
+    @classmethod
+    def _ids(cls, value: object) -> object:
+        return [v for v in value if isinstance(v, str)] if isinstance(value, list) else []
+
+    @field_validator("field_guess", mode="before")
+    @classmethod
+    def _guess(cls, value: object) -> object:
+        with contextlib.suppress(ValueError):
+            return None if value is None else FieldGuess.model_validate(value)
+        return None
+
+    def all_chosen(self) -> list[str]:
+        return [*self.chosen, *self.more_chosen]
