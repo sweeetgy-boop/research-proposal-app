@@ -85,6 +85,14 @@ def test_every_document_is_merged_and_the_same_title_shows_once():
     }
 
 
+def test_items_follow_the_kind_order_across_documents():
+    one, two = content((), ("gone_kind-1", "software-1")), content(("patent-1",), ("manual-1",))
+    assert shape(planned_outcomes([one, two], KINDS)) == {
+        "지식재산권": [("배수 감지 장치", "특허"), ("배수 판독 프로그램", "컴퓨터 프로그램")],
+        "기타성과": [("배수 점검 매뉴얼", "매뉴얼·지침"), ("배수 교육 영상", "교육 영상")],
+    }
+
+
 def test_similar_but_different_titles_are_both_kept():
     one = content(("patent-1",), patent="선로 배수로 막힘 영상 자동 감지 장치")
     two = content(("patent-1",), patent="선로 배수로 막힘 영상 자동 감지 장치 개선")
