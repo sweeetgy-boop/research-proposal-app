@@ -11,6 +11,10 @@
     (행 주소·행 수·표 높이·위에서 내려온 병합 칸을 함께 고친다).
   · `choice`: 선택지 글자 옆의 □ 를 ■ 로, 괄호 빈칸을 ( ○ ) 로, 또는 선택지 칸에 ○.
   · `blank`: 손대지 않는다.
+  · 값을 적은 자리에 남는 예시·안내 글은 등록 정보가 적은 곳만 지운다(`sample_rows`·`clear_tail`).
+  · 채운 글의 글자 모양은 그 칸의 것(기본). 빈칸·안내 글이 회색 기울임인 양식은 등록 정보에
+    `fill_style: plain` 을 적는다 — 새로 넣은 값만 기울임 없는 검정 글자가 된다(ADR 0120).
+    머리글과 같은 단락에 이어 적는 값(`same`·`before`)과 선택 표시는 그 단락의 모양 그대로다.
   값이 빈 항목은 원본 그대로 둔다(예시 글자가 든 칸은 `anchor.sample` 일 때만 지운다). 값이 있는데
   칸을 못 찾으면 `FormFillIncomplete` — 내용이 빠진 문서를 내보내지 않는다.
 - **정리본 모드**: 원본이 없으면(또는 `renderer: outline`) 서식 번호·이름 제목 + 항목별 표로 된 단순
@@ -36,6 +40,7 @@ from rra.adapters.rendering.hwpx import (
     sanitize,
     verify_hwpx,
 )
+from rra.adapters.rendering.hwpx_format import HEADER_PATH, Header
 from rra.adapters.rendering.hwpx_scan import (
     LINESEG,
     RUN,
@@ -191,6 +196,11 @@ class FormFillRenderer:
             ) from exc
         return pkg, docs
 
+    @staticmethod
+    def _plain_header(pkg: Any) -> Header | None:
+        """`fill_style: plain` 이 쓰는 글자 모양 표 — 없는 파일이면 양식의 모양 그대로 채운다."""
+        return Header(pkg.get_text(HEADER_PATH)) if HEADER_PATH in pkg.files() else None
+
     def _fill(self, spec: FormSpec, values: Mapping[str, Any]) -> bytes:
         pkg, docs = self._open(spec)
         before = sorted(pkg.files())
@@ -199,6 +209,10 @@ class FormFillRenderer:
             raise FormRegistryConflict(
                 f"{spec.id}: 한 표를 행 반복 항목 둘이 가리킵니다: {', '.join(clashes[0])}"
             )
+        header = self._plain_header(pkg) if spec.fill_style == "plain" else None
+        if header is not None:
+            for _name, doc in docs:
+                doc.restyle = header.plain
         edits: dict[int, list[Edit]] = {}
         missing: list[str] = []
         for section in spec.sections:
@@ -224,6 +238,8 @@ class FormFillRenderer:
                 raise FormRegistryConflict(
                     f"{spec.id}: 등록 정보의 칸이 겹칩니다: {', '.join(exc.owners)}"
                 ) from exc
+        if header is not None and header.added:
+            pkg.set_part(HEADER_PATH, header.render())
         buf = io.BytesIO()
         try:
             pkg.save(buf)  # 라이브러리가 한/글이 열 수 있는 구성인지도 본다
@@ -416,7 +432,8 @@ def _set_text(doc: Doc, p: Node, text: str, owner: str, edits: list[Edit]) -> st
             elif doc.xml[t.open_end : t.close_start] != new:
                 edits.append(Edit(t.open_end, t.close_start, new, owner))
         host = texts[0].parent
-        return (doc.attr(host, "charPrIDRef") if host is not None else None) or "0"
+        char_pr = (doc.attr(host, "charPrIDRef") if host is not None else None) or "0"
+        return _restyle_run(doc, host, char_pr, owner, edits) if text else char_pr
     if not runs:
         raise _NotFound("글자 자리가 없는 단락")
     empty = next((r for r in runs if not r.children), None)
@@ -426,15 +443,30 @@ def _set_text(doc: Doc, p: Node, text: str, owner: str, edits: list[Edit]) -> st
         return char_pr
     body = f"<hp:t>{escape(text)}</hp:t>"
     if empty is None:  # 컨트롤만 든 run 뒤에 글 run 을 하나 더한다
+        char_pr = doc.restyle(char_pr)
         edits.append(
             Edit(target.end, target.end, f'<hp:run charPrIDRef="{char_pr}">{body}</hp:run>', owner)
         )
     elif empty.selfclosing:
+        was, char_pr = char_pr, doc.restyle(char_pr)
         head = doc.open_tag(empty).rstrip()[:-2].rstrip()
+        head = head.replace(f'charPrIDRef="{was}"', f'charPrIDRef="{char_pr}"', 1)
         edits.append(Edit(empty.start, empty.end, f"{head}>{body}</hp:run>", owner))
     else:
+        char_pr = _restyle_run(doc, empty, char_pr, owner, edits)
         edits.append(Edit(empty.open_end, empty.open_end, body, owner))
     return char_pr
+
+
+def _restyle_run(doc: Doc, run: Node | None, char_pr: str, owner: str, edits: list[Edit]) -> str:
+    """값이 들어간 run 의 글자 모양을 등록 정보(`fill_style`)대로 바꾼다 — 그 run 의 새 모양 id.
+    기본(`form`)은 양식의 모양 그대로라 아무것도 바꾸지 않는다."""
+    new = doc.restyle(char_pr)
+    edit = doc.attr_edit(run, "charPrIDRef", new, owner) if new != char_pr else None
+    if edit is None:
+        return char_pr
+    edits.append(edit)
+    return new
 
 
 _BREAKS = re.compile(r'\s(pageBreak|columnBreak)="1"')
@@ -468,7 +500,7 @@ def _insert_after(doc: Doc, p: Node, lines: list[str], owner: str, edits: list[E
         return
     texts = doc.texts(p)
     host = texts[0].parent if texts else None
-    char_pr = (doc.attr(host, "charPrIDRef") if host is not None else None) or "0"
+    char_pr = doc.restyle((doc.attr(host, "charPrIDRef") if host is not None else None) or "0")
     clones = "".join(_clone(doc, p, char_pr, ln) for ln in lines)
     edits.append(Edit(p.end, p.end, clones, owner))
     outer = p.up(P)
@@ -520,6 +552,17 @@ def _fill_inline(
     _drop_lineseg(doc, p, owner, edits)
 
 
+def _clear_tail(doc: Doc, p: Node, label: str, owner: str, edits: list[Edit]) -> None:
+    """머리글 단락에서 머리글 뒤에 이어 인쇄된 안내 글을 지운다(머리글은 그대로)."""
+    chars = doc.chars(p)
+    span = find_label(chars, label)
+    if span is None:
+        raise _NotFound(label)
+    for a, b in groups(chars[span[1] :]):
+        edits.append(Edit(a, b, "", owner))
+    _drop_lineseg(doc, p, owner, edits)
+
+
 def _lines(section: FormSection, value: Any) -> list[str]:
     if section.kind == "paragraphs":
         return [section.bullet + ln for ln in value]
@@ -541,6 +584,8 @@ def _plan_text(docs: Docs, section: FormSection, value: Any, edits: dict[int, li
     if anchor.fill in ("same", "before"):
         _fill_inline(doc, p, anchor, lines[0] if lines else "", owner, out)
         return
+    if anchor.clear_tail and lines:
+        _clear_tail(doc, p, anchor.label, owner, out)
     slot = _next_paragraphs(p, anchor.take)  # fill: after
     if slot:
         _fill_paragraphs(doc, slot, lines, owner, out)
@@ -708,11 +753,13 @@ def _plan_table(
         raise _NotFound("자료 행 없음")
     clear = bool(anchor and anchor.sample)
     rows: list[Mapping[str, str]] = list(value)
+    # 값을 적은 줄의 비운 칸 — 예시를 남기면 적은 값으로 읽힌다. 안 적은 줄·빈 표는 원본 그대로
+    clear_row = clear or bool(anchor and anchor.sample_rows and not probe)
     # 예시를 지우는 범위: 정해진 행이 있으면 등록한 행까지만 — 그 아래 행의 인쇄 글자는 양식의 것
     owned = len(section.rows) if section.rows else available
     for n in range(available):
         if n < len(rows):
-            _fill_row(doc, trs[first + n], section, rows[n], owner, out, clear=clear)
+            _fill_row(doc, trs[first + n], section, rows[n], owner, out, clear=clear_row)
         elif clear and not probe and n < owned:
             _fill_row(doc, trs[first + n], section, {}, owner, out, clear=True)
     extra = rows[available:]
@@ -743,6 +790,7 @@ def _clone_rows(
     made: list[str] = []
     for k, row in enumerate(extra, start=1):
         sub = Doc(row_xml)
+        sub.restyle = doc.restyle
         tr = sub.root.children[0]
         sub_edits: list[Edit] = []
         _fill_row(sub, tr, section, row, owner, sub_edits, clear=True)

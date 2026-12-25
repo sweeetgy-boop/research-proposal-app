@@ -85,6 +85,8 @@ def _section_problems(s: FormSection) -> list[str]:
             out.append(f"{where}: 여러 문장 항목은 fill: same·before 를 쓸 수 없습니다.")
     if s.kind != "table" and s.anchor and s.anchor.footer_rows:
         out.append(f"{where}: footer_rows 는 표 항목에만 씁니다.")
+    if s.kind != "table" and s.anchor and s.anchor.sample_rows:
+        out.append(f"{where}: sample_rows 는 표 항목에만 씁니다.")
     return out
 
 

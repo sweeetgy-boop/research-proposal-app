@@ -279,6 +279,19 @@ class Header:
             xml = xml[:at] + "<hh:bold/>" + xml[at:]
         return self._find_or_add(xml, self.chars, self._char_index, self._new_chars)
 
+    def plain(self, base_id: str) -> str:
+        """기울임을 빼고 글자색을 검정으로 바꾼 모양의 id (이미 그런 모양이면 base 그대로).
+        크기·글꼴·굵게는 그대로 — 양식의 안내 글 모양(회색 기울임)이 채운 값에 옮겨 가지 않게."""
+        base = self.chars.get(base_id)
+        if base is None:
+            return base_id
+        xml = re.sub(r"<hh:italic\s*/>", "", base)
+        head, sep, rest = xml.partition(">")
+        head = re.sub(r'\btextColor="[^"]*"', 'textColor="#000000"', head, count=1)
+        if head + sep + rest == base:
+            return base_id
+        return self._find_or_add(head + sep + rest, self.chars, self._char_index, self._new_chars)
+
     def _find_or_add(
         self, xml: str, table: dict[str, str], index: dict[str, str], new: list[str]
     ) -> str:
