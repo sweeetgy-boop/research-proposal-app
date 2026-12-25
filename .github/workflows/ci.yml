@@ -1,8 +1,9 @@
 # PR 과 main push 마다 backend 와 web 을 검사한다. 비밀 키 없이 돈다 — 키·실물 양식·사내 데이터가 필요한 테스트는
 # skipif 로 건너뛴다(.env 없음, data/ 없음). web/ 가 없으면 web 계열 job 은 건너뛴다.
 #
-# 병렬 구조(2026-10-27): backend 는 단위·계약(backend-unit) / API·통합(backend-api) 두 job, web 은 lint·typecheck·단위
-# (web-check) / e2e(web-e2e) 두 job 으로 나눠 동시에 돈다. main 보호 규칙의 필수 검사 이름 backend·detect·web 은
+# 병렬 구조(2026-10-27): backend 는 단위·계약(backend-unit) / API·통합(backend-api-1·2) 세 job, web 은 lint·typecheck·단위
+# (web-check) / e2e(web-e2e) 두 job 으로 나눠 동시에 돈다. backend-api-count 는 API 두 조각이 돌린 시험 수의 합이
+# 나누기 전과 같은지 센다(ADR 0121). main 보호 규칙의 필수 검사 이름 backend·detect·web 은
 # 바꾸지 않는다 — 그 이름의 job 은 나눈 job 이 모두 성공해야 성공하는 "모음 job" 이다(needs + 결과 검사).
 #
 # 커밋 신원(2026-12-22, ADR 0109): job commit-identity 가 PR 이 새로 더하는 커밋의 작성자·커미터 메일을 본다(규칙은
@@ -77,8 +78,9 @@ jobs:
       - name: ruff
         run: .venv/bin/ruff check src tests
 
-  backend-api:
-    # API·통합: entrypoints(REST·CLI·MCP·Streamlit)
+  backend-api-1:
+    # API·통합: entrypoints(REST·CLI·MCP·Streamlit) — 실행 시간 표(tests/ci_durations.json)로 둘로 나눈다(ADR 0121).
+    # 나누기는 tools/ci_split.py 한 곳. job 이름이 고정이라 모음 job backend 의 needs 에 하나씩 적는다.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -90,8 +92,70 @@ jobs:
         run: |
           uv venv --python 3.12 .venv
           uv pip install --python .venv/bin/python -e ".[dev]"
-      - name: pytest (entrypoints, parallel)
-        run: .venv/bin/python -m pytest -q -p no:cacheprovider -n auto tests/entrypoints
+      - name: pytest (entrypoints, part 1 of 2, parallel)
+        # 목록을 먼저 파일로 받는다 — 도구가 실패하면 여기서 멈춘다(빈 목록이면 pytest 가 전체를 돌린다).
+        run: |
+          python3 -I tools/ci_split.py files --part 1 > api-files.txt
+          .venv/bin/python -m pytest -q -p no:cacheprovider -n auto --junitxml=api-junit-1.xml $(cat api-files.txt)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backend-api-junit-1
+          path: api-junit-1.xml
+          if-no-files-found: error
+          overwrite: true          # 실패한 job 만 다시 돌릴 때 같은 이름으로 올린다
+          retention-days: 14
+
+  backend-api-2:
+    # API·통합의 나머지 절반 — backend-api-1 과 조각 번호만 다르다.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Python 3.12 venv + dev extras
+        run: |
+          uv venv --python 3.12 .venv
+          uv pip install --python .venv/bin/python -e ".[dev]"
+      - name: pytest (entrypoints, part 2 of 2, parallel)
+        # 목록을 먼저 파일로 받는다 — 도구가 실패하면 여기서 멈춘다(빈 목록이면 pytest 가 전체를 돌린다).
+        run: |
+          python3 -I tools/ci_split.py files --part 2 > api-files.txt
+          .venv/bin/python -m pytest -q -p no:cacheprovider -n auto --junitxml=api-junit-2.xml $(cat api-files.txt)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backend-api-junit-2
+          path: api-junit-2.xml
+          if-no-files-found: error
+          overwrite: true          # 실패한 job 만 다시 돌릴 때 같은 이름으로 올린다
+          retention-days: 14
+
+  backend-api-count:
+    # 두 조각이 실제로 돌린 시험 수의 합 = 나누지 않고 모은 수. 파일마다 견준다(빠짐·겹침). 조각이 실패해도 세어 본다.
+    needs: [backend-api-1, backend-api-2]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Python 3.12 venv + dev extras
+        run: |
+          uv venv --python 3.12 .venv
+          uv pip install --python .venv/bin/python -e ".[dev]"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: backend-api-junit-*
+          merge-multiple: true
+      - name: ran in both parts == collected without splitting?
+        run: |
+          .venv/bin/python -m pytest --collect-only -q -p no:cacheprovider tests/entrypoints > api-collected.txt || (cat api-collected.txt; exit 1)
+          python3 -I tools/ci_split.py count --collected api-collected.txt api-junit-1.xml api-junit-2.xml
 
   eval-l0:
     # 평가 L0 (ADR 0058, docs/contracts/eval-results.md §6) — 합성 코퍼스·캐시 재생, 모델·DB·키 없음.
@@ -140,16 +204,19 @@ jobs:
 
   backend:
     # 모음 job — 보호 규칙의 필수 검사 이름. 나눈 job 과 커밋 신원 검사가 모두 success 일 때만 성공한다.
-    needs: [backend-unit, backend-api, commit-identity]
+    needs: [backend-unit, backend-api-1, backend-api-2, backend-api-count, commit-identity]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: all backend jobs passed?
         run: |
-          echo "backend-unit=${{ needs.backend-unit.result }} backend-api=${{ needs.backend-api.result }} commit-identity=${{ needs.commit-identity.result }}"
+          echo "backend-unit=${{ needs.backend-unit.result }} commit-identity=${{ needs.commit-identity.result }}"
+          echo "backend-api-1=${{ needs.backend-api-1.result }} backend-api-2=${{ needs.backend-api-2.result }} backend-api-count=${{ needs.backend-api-count.result }}"
           # 판정은 한 줄에 하나 — `A && B` 뒤에 줄이 더 있으면 A 가 실패해도 bash -e 가 멈추지 않는다.
           test "${{ needs.backend-unit.result }}" = "success"
-          test "${{ needs.backend-api.result }}" = "success"
+          test "${{ needs.backend-api-1.result }}" = "success"
+          test "${{ needs.backend-api-2.result }}" = "success"
+          test "${{ needs.backend-api-count.result }}" = "success"
           test "${{ needs.commit-identity.result }}" = "success"
 
   web-check:

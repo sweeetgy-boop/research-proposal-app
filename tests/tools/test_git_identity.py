@@ -1132,7 +1132,13 @@ def test_backend_gate_passes_only_when_every_needed_job_succeeded(tmp_path: Path
     """모음 job backend 의 run 글을 ci.yml 에서 읽어 실제로 돌린다 — 모든 조합(4^n)."""
     backend = _ci()["jobs"]["backend"]
     needs = backend["needs"]
-    assert set(needs) == {"backend-unit", "backend-api", "commit-identity"}
+    assert set(needs) == {
+        "backend-unit",
+        "backend-api-1",
+        "backend-api-2",
+        "backend-api-count",
+        "commit-identity",
+    }
     (step,) = backend["steps"]
     assert "shell" not in step and "continue-on-error" not in step
     wrong = []
