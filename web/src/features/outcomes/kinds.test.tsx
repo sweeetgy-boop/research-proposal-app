@@ -57,6 +57,7 @@ const VIEW: OutcomesView = {
     kind("manual", "매뉴얼·지침", [row("manual-1", "배수 점검 매뉴얼", { department: "시설처", target: "선로 배수로" })], {
       rule: "지어낸 근거 조항",
     }),
+    kind("regulation", "규정·업무기준 제·개정", [row("regulation-1", "배수 점검 기준")]),
     kind("prototype", "시제품·장치", []),
     kind("software", "컴퓨터 프로그램", [], { failed: true, notice: null }),
   ],
@@ -92,7 +93,7 @@ describe("종류", () => {
     await expectNoA11yViolations(container);
   });
 
-  it("나오는 구절·쓸 부서·적용 대상 — 부서를 모르면 그 줄이 없다", () => {
+  it("나오는 구절·쓸 부서·적용 대상 — 부서를 모르면 빈칸(특허·논문은 줄이 없다)", () => {
     const { container } = renderWithProviders(<OutcomesCard view={VIEW} />);
     const manual = screen.getByTestId("outcomes-manual");
     expect(manual).toHaveTextContent("나온 곳: 연구방법");
@@ -102,6 +103,10 @@ describe("종류", () => {
     expect(manual).toHaveTextContent("근거: 지어낸 근거 조항");
     expect(manual).not.toHaveTextContent("비슷한 기존 건");
     expect(screen.getByTestId("outcomes-patent")).not.toHaveTextContent("쓸 부서");
+    const rules = screen.getByTestId("outcomes-regulation");
+    expect(rules).toHaveTextContent("쓸 부서비어 있음");
+    expect(within(rules).getByText("비어 있음")).toHaveClass("sr-only"); // 화면에는 빈칸
+    expect(rules).not.toHaveTextContent("적용 대상");
     expect(container.textContent).not.toMatch(/manual|prototype|patent-1|확인 필요/);
   });
 
@@ -118,7 +123,7 @@ describe("종류", () => {
   });
 
   it("규칙 함수", () => {
-    expect(VIEW.branches.map(branchState)).toEqual(["1건", "1건", "추천 없음", "확인하지 못함"]);
+    expect(VIEW.branches.map(branchState)).toEqual(["1건", "1건", "1건", "추천 없음", "확인하지 못함"]);
     expect(savedOnly(VIEW, ["patent-1"])).toBe("");
     expect(savedOnly(VIEW, ["patent-1", "manual-1"])).toBe("매뉴얼·지침 1건");
     expect(canApply(VIEW, ["manual-1"])).toBe(false);

@@ -92,6 +92,42 @@ async def test_unanswered_kinds_are_not_shown_as_nothing(raw):
     assert c.ai.ok and c.candidates and not c.more
 
 
+async def test_a_kind_left_out_of_the_answer_is_not_nothing_found():
+    raw = json.dumps({"manual": [row()], "software": [], "regulation": "없음"}, ensure_ascii=False)
+    _, _, c = await content_of(KindsLLM(raw=raw))
+    asked = {a.key: (a.ok, a.reason) for a in c.asked}
+    assert asked["manual"] == asked["software"] == (True, None)  # 빈 목록은 "추천 없음"
+    assert asked["regulation"] == asked["prototype"] == (False, "invalid")
+    assert asked["facility"] == (True, None)  # 다른 호출
+    assert [m.id for m in c.more] == ["manual-1"]
+
+
+async def test_a_searched_kind_left_out_is_not_nothing_found():
+    class OnlyPatent(KindsLLM):
+        async def complete(self, prompt, **kw):
+            out = await super().complete(prompt, **kw)
+            if KIND.findall(prompt):
+                return out
+            data = json.loads(out)
+            return json.dumps({"patent": data["patent"]}, ensure_ascii=False)
+
+    _, _, c = await content_of(OnlyPatent())
+    asked = {a.key: a.ok for a in c.asked}
+    assert (asked["patent"], asked["paper"], c.ai.ok) == (True, False, True)
+
+
+async def test_choosing_a_design_turns_the_filing_caution_on():
+    """실용신안·디자인 추천 → 고르기 → 홍보문이 읽는 `chose_patent` 까지."""
+    reply = {"utility_design": [row("배수로 막힘 감지 덮개")], "manual": [row()]}
+    desk, _ = desk_with(KindsLLM(reply))
+    doc = await desk.suggest(OWNER, idea=IDEA, project_id="p-1")
+    assert desk.chose_patent(OWNER, "p-1") is False  # 추천만으로는 아니다
+    saved = desk.save_choices(OWNER, doc, base_version=1, chosen=["manual-1"]).doc
+    assert desk.chose_patent(OWNER, "p-1") is False
+    desk.save_choices(OWNER, saved, base_version=2, chosen=["utility_design-1"])
+    assert desk.chose_patent(OWNER, "p-1") is True
+
+
 async def test_nothing_fits_is_a_normal_answer():
     _, _, c = await content_of(KindsLLM())
     assert c.more == [] and all(a.ok for a in c.asked)

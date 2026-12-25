@@ -156,7 +156,7 @@ def _branch_views(settings: Any, content: Any, field: Any) -> list[dict[str, Any
                 for c in content.candidates
                 if c.branch == k.key
             ]
-            ok = content.ai.ok
+            ok = content.ai.ok and (k.key not in asked or asked[k.key].ok)
         elif k.key in asked or any(c.kind == k.key for c in content.more):
             rows = _more_rows(content, k.key, chosen)
             ok = asked[k.key].ok if k.key in asked else True
@@ -196,8 +196,8 @@ def _branch(key: str, label: str, rule: str, rows: list[Any], ok: bool) -> dict[
 def _ai_notice(content: Any) -> str | None:
     """AI 가 답하지 못한 종류 안내 — 모두면 종전 문구, 일부면 그 이름들."""
     failed = [a for a in content.asked if not a.ok]
-    if not content.asked or len(failed) == len(content.asked):
-        ai = content.ai
+    ai = content.ai
+    if not content.asked or (not ai.ok and len(failed) == len(content.asked)):
         return None if ai.ok else rules.ai_failed_notice(reason_label(ai.reason))
     if not failed:
         return None
