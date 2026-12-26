@@ -51,6 +51,9 @@ done
 
 log() { printf '[deploy] %s\n' "$*"; }
 fail() { printf '[deploy] 중단: %s\n' "$*" >&2; exit 1; }
+# 버전 기록·생성 확인·재시작·확인은 tools/rollback.sh 와 같은 함수를 쓴다 (ADR 0126)
+. "$ROOT/tools/deploy_lib.sh"
+if [ "$DRY" = 0 ]; then trap drop_lock EXIT; take_lock; fi  # 되돌리기와 겹치지 않게
 
 # ── 1. main 최신 확인 ─────────────────────────────────────
 BRANCH="$(git rev-parse --abbrev-ref HEAD)"
@@ -61,14 +64,10 @@ HEAD_SHA="$(git rev-parse HEAD)"
 REMOTE_SHA="$(git rev-parse origin/main)"
 [ "$HEAD_SHA" = "$REMOTE_SHA" ] || fail "main 이 origin/main 과 다릅니다 (local ${HEAD_SHA:0:7}, origin ${REMOTE_SHA:0:7}). git pull 뒤 다시."
 SHORT="${HEAD_SHA:0:7}"
-PREV_SHA="$("$PY" - "$VERSION_FILE" <<'EOF'
-import json, sys
-try:
-    print(json.load(open(sys.argv[1], encoding="utf-8")).get("commit", ""))
-except Exception:
-    print("")
-EOF
-)"
+PREV_SHA="$(version_field commit)"
+# 되돌리기의 기본 대상(직전에 떠 있던 버전). 같은 커밋을 다시 배포하면 전에 적은 값을 이어 적는다
+ROLLBACK_SHA="$PREV_SHA"
+[ "$PREV_SHA" != "$HEAD_SHA" ] || ROLLBACK_SHA="$(version_field previous)"
 PREV_SHORT="${PREV_SHA:0:7}"
 log "main $SHORT (지난 배포: ${PREV_SHORT:-없음})"
 if [ -n "$PREV_SHA" ] && [ "$PREV_SHA" = "$HEAD_SHA" ]; then
@@ -78,7 +77,7 @@ fi
 # 반영 PR 목록: 지난 배포 이후 병합 커밋 제목의 #번호 + pending.md
 PRS=""
 if [ -n "$PREV_SHA" ] && git cat-file -e "$PREV_SHA" 2>/dev/null; then
-  PRS="$(git log --merges --format=%s "$PREV_SHA..HEAD" | grep -oE '#[0-9]+' | sort -u | tr '\n' ' ')"
+  PRS="$(git log --merges --format=%s "$PREV_SHA..HEAD" | { grep -oE '#[0-9]+' || true; } | sort -u | tr '\n' ' ')"
 fi
 PENDING_LINES=""
 if [ -f "$PENDING" ]; then
@@ -111,28 +110,7 @@ if [ "$NEED_BUILD" = 1 ] && [ "$DRY" = 0 ]; then
 fi
 
 # ── 3. 대기·실행 중인 생성 run ────────────────────────────
-active_count() { "$RRA" runs active --json 2>/dev/null | "$PY" -c 'import json,sys; print(json.load(sys.stdin)["count"])' 2>/dev/null || echo "?"; }
-ACTIVE="$(active_count)"
-WAITED=0
-if [ "$ACTIVE" = "?" ]; then
-  [ "$FORCE" = 1 ] || fail "run 상태를 읽지 못했습니다 (rra runs active). --force 로 무시할 수 있습니다."
-  log "경고: run 상태를 읽지 못했지만 --force 로 진행합니다."
-elif [ "$ACTIVE" != "0" ]; then
-  if [ "$WAIT" = 1 ]; then
-    log "대기·실행 중인 생성 ${ACTIVE}건 — 끝날 때까지 기다립니다 (최대 ${WAIT_MAX}초)."
-    while [ "$ACTIVE" != "0" ] && [ "$WAITED" -lt "$WAIT_MAX" ]; do
-      sleep 20; WAITED=$((WAITED + 20)); ACTIVE="$(active_count)"
-    done
-    [ "$ACTIVE" = "0" ] || fail "${WAIT_MAX}초가 지나도 생성 ${ACTIVE}건이 남아 있습니다. --force 또는 나중에 다시."
-    log "생성이 모두 끝났습니다 (${WAITED}초 대기)."
-  elif [ "$FORCE" = 1 ]; then
-    log "경고: 대기·실행 중인 생성 ${ACTIVE}건이 있지만 --force 로 재시작합니다 (그 run 은 interrupted 가 됩니다)."
-  else
-    fail "대기·실행 중인 생성이 ${ACTIVE}건 있습니다. 끝날 때까지 기다리려면 --wait, 무시하려면 --force."
-  fi
-else
-  log "대기·실행 중인 생성 0건."
-fi
+wait_idle
 
 if [ "$DRY" = 1 ]; then
   log "--dry-run: 여기까지 (빌드 필요: $NEED_BUILD, 반영 PR: ${PRS:-없음}). 재시작·기록 없음."
@@ -141,68 +119,17 @@ fi
 
 # ── 4. 버전 기록 → 재시작 ─────────────────────────────────
 STAMP="$(date +%Y-%m-%dT%H:%M:%S%z)"
-mkdir -p "$DATA_DIR/deploy"
-"$PY" - "$VERSION_FILE" "$HEAD_SHA" "$STAMP" "$PRS" <<'EOF'
-import json, os, sys
-path, commit, stamp, prs = sys.argv[1:5]
-data = {"commit": commit, "short": commit[:7], "deployed_at": stamp, "prs": prs.split()}
-tmp = path + ".tmp"
-with open(tmp, "w", encoding="utf-8") as f:
-    json.dump(data, f, ensure_ascii=False, indent=2)
-os.replace(tmp, path)
-EOF
+write_version "$HEAD_SHA" "$STAMP" "$PRS" "$ROLLBACK_SHA"
 log "version.json 기록 ($SHORT, $STAMP)."
-launchctl kickstart -k "gui/$(id -u)/$LABEL" || fail "launchctl kickstart 실패 — launchctl list | grep $LABEL 확인."
+restart_api || fail "launchctl kickstart 실패 — launchctl list | grep $LABEL 확인."
 log "$LABEL 재시작."
 
 # ── 5. 확인 ───────────────────────────────────────────────
-check_health() {  # $1 = base url, $2 = timeout sec → 배포된 commit 을 출력(실패면 빈 문자열)
-  curl -s -m "$2" "$1/healthz" 2>/dev/null | "$PY" -c 'import json,sys
-try:
-    d = json.load(sys.stdin); print(d.get("version", {}).get("commit", "") if d.get("status") == "ok" else "")
-except Exception:
-    print("")' 2>/dev/null || echo ""
-}
-GOT=""; TRIES=0
-while [ "$TRIES" -lt 30 ]; do
-  GOT="$(check_health "$LOCAL_URL" 3)"
-  [ "$GOT" = "$HEAD_SHA" ] && break
-  sleep 2; TRIES=$((TRIES + 1))
-done
-HEALTH_OK=0; LOGIN_OK=0; EXT_OK="생략"
-if [ "$GOT" = "$HEAD_SHA" ]; then HEALTH_OK=1; log "healthz ok — 버전 $SHORT."; else log "경고: healthz 가 $SHORT 를 보고하지 않습니다 (받은 값: ${GOT:0:7}). ~/Library/Logs/rra-api.err.log 확인."; fi
-# 운영 상태 칸(계약 docs/contracts/healthz-status.md): tunnel ok|down|unknown · llm.local ok|unavailable|unknown.
-# 값이 나빠도 배포를 막지 않는다 — 기록 표에 두 줄만. 처음 배포(상태 파일 없음)·opscheck 미등록이면 unknown.
-health_field() {  # $1 = python 식 (d 가 healthz JSON) → 값 또는 unknown
-  curl -s -m 3 "$LOCAL_URL/healthz" 2>/dev/null | "$PY" -c "import json,sys
-try:
-    d = json.load(sys.stdin); v = $1; print(v if isinstance(v, str) and v else 'unknown')
-except Exception:
-    print('unknown')" 2>/dev/null || echo unknown
-}
-OPS_TUNNEL="$(health_field 'd.get("tunnel")')"
-OPS_LOCAL="$(health_field '(d.get("llm") or {}).get("local")')"
-log "healthz tunnel=$OPS_TUNNEL llm.local=$OPS_LOCAL (표시만, 배포는 막지 않음)."
-LOGIN_CODE="$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$LOCAL_URL/login" || echo 000)"
-if [ "$LOGIN_CODE" = "200" ]; then LOGIN_OK=1; log "로그인 화면 200."; else log "경고: /login 이 $LOGIN_CODE 입니다 (web/dist 확인)."; fi
-if [ "$EXTERNAL" = 1 ]; then
-  EXT_GOT="$(check_health "$EXTERNAL_URL" 10)"
-  if [ "$EXT_GOT" = "$HEAD_SHA" ]; then EXT_OK="ok"; log "외부 주소 $EXTERNAL_URL ok."; else EXT_OK="실패"; log "경고: 외부 주소 $EXTERNAL_URL 확인 실패 (Tailscale/Funnel 상태 확인)."; fi
-fi
-FUNNEL_OK="생략"
-if [ "$EXTERNAL" = 1 ]; then  # 읽기 전용 — funnel/serve 설정을 바꾸는 명령은 이 스크립트에 없다
-  if [ -x "$TAILSCALE" ] && "$TAILSCALE" funnel status 2>/dev/null | grep -q "(Funnel on)"; then
-    FUNNEL_OK="on"; log "Tailscale Funnel on."
-  else
-    FUNNEL_OK="꺼짐"
-    log "경고: Tailscale Funnel 이 꺼져 있습니다 — 외부에서 접속할 수 없습니다. 운영자가 직접:"
-    log "  $TAILSCALE funnel --bg --https=443 http://127.0.0.1:8000"
-  fi
-fi
+verify_running "$HEAD_SHA"
 
 # ── 6. 기록 ───────────────────────────────────────────────
 mkdir -p "$DEPLOY_DIR"
-RECORD="$DEPLOY_DIR/$(date +%Y-%m-%d-%H%M).md"
+RECORD="$(new_record "$DEPLOY_DIR")"
 {
   echo "# 배포 $STAMP — $SHORT"
   echo
@@ -211,13 +138,7 @@ RECORD="$DEPLOY_DIR/$(date +%Y-%m-%d-%H%M).md"
   echo "| 커밋 | \`$HEAD_SHA\` (이전 \`${PREV_SHA:-없음}\`) |"
   echo "| 반영 PR | ${PRS:-없음} |"
   echo "| web 빌드 | $([ "$NEED_BUILD" = 1 ] && echo 실행 || echo 생략) |"
-  echo "| 생성 run 대기 | ${WAITED}초 (force=$FORCE) |"
-  echo "| healthz | $([ "$HEALTH_OK" = 1 ] && echo ok || echo 실패) |"
-  echo "| 로그인 화면 | $([ "$LOGIN_OK" = 1 ] && echo ok || echo "실패($LOGIN_CODE)") |"
-  echo "| 외부 주소 | $EXT_OK ($EXTERNAL_URL, 이 맥에서는 tailnet 경로) |"
-  echo "| Funnel on | $FUNNEL_OK |"
-  echo "| healthz tunnel | $OPS_TUNNEL |"
-  echo "| healthz llm.local | $OPS_LOCAL |"
+  record_checks
   if [ -n "$PENDING_LINES" ]; then
     echo
     echo "## 반영 대기 목록(pending.md)에서 옮김"
