@@ -250,8 +250,8 @@ async def test_every_v1_route_is_probed_with_the_shared_document(people, monkeyp
     assert set(NOT_PROBED) <= set(table)
 
 
-# 이름 없는 칸을 가진 본문 — 점검이 문서 번호를 넣을 수 없어 사람이 한 번 보고 적는다. 모두 저장·점검할
-# **내용**이거나 주인의 것만 찾는 칸이다(문서를 여는 번호로 쓰지 않는다)
+# 이름 없는 칸을 가진 본문 — 점검이 문서 번호를 넣을 수 없어 사람이 한 번 보고 적는다. 모두
+# 저장·점검할 **내용**이거나 주인의 것만 찾는 칸이다(문서를 여는 번호로 쓰지 않는다)
 FREE_BODIES = {
     ("POST", "/v1/ideas/structure/merge"): ["body.answers", "body.fields"],
     ("POST", "/v1/runs"): ["body.idea_versions[].fields"],
@@ -274,8 +274,9 @@ FREE_BODIES = {
 
 async def test_bodies_without_named_fields_are_listed(people):
     assert free_bodies(people.app) == FREE_BODIES, (
-        "본문에 이름 없는 칸(dict)이 있으면 공유 점검이 문서 번호를 넣어 볼 수 없습니다. 칸을 이름과 "
-        "형이 있는 모델로 바꾸십시오. 문서를 여는 번호로 쓰지 않는 내용 칸이면 FREE_BODIES 에 적습니다."
+        "본문에 이름 없는 칸(dict)이 있으면 공유 점검이 문서 번호를 넣어 볼 수 없습니다. "
+        "칸을 이름과 형이 있는 모델로 바꾸십시오. 문서를 여는 번호로 쓰지 않는 내용 칸이면 "
+        "FREE_BODIES 에 적습니다."
     )
 
 
