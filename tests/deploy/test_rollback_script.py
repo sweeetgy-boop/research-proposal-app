@@ -1,0 +1,572 @@
+"""tools/rollback.sh (ADR 0126) — 임시 git 저장소에서 끝까지 돌린다.
+
+launchctl·curl·npm·rra·sleep 은 가짜다. 가짜 launchctl 은 저장소에 놓인 코드로 저장소에 놓인 설정을
+실제로 읽어 보고, 읽지 못하면 뜨지 않는다 — 운영에서 코드만
+되돌리면 앱이 안 뜨는 것과 같은 조건이다.
+"""
+
+import json
+import os
+import plistlib
+import shutil
+import subprocess
+import sys
+import textwrap
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).parents[2]
+BASH = "/bin/bash" if Path("/bin/bash").exists() else "bash"  # macOS 는 3.2
+TOOLS = ("rollback.sh", "deploy.sh", "deploy_lib.sh", "rollback_check.py", "check_deps.py")
+RECORDS = "docs/history/deploys"
+
+SETTINGS = """
+import os
+from pathlib import Path
+from types import SimpleNamespace
+def load_settings():
+    return SimpleNamespace(config_dir=Path(os.environ.get("RRA_CONFIG_DIR", "config")))
+Settings = load_settings
+"""
+LOADER = """
+import os
+from pathlib import Path
+import yaml
+KNOWN = {known}
+def data_locations(settings):
+    return {{"db": Path(os.environ["RRA_DB_PATH"])}}
+def outcomes(settings):
+    path = Path(settings.config_dir) / "outcomes.yaml"
+    unknown = set(yaml.safe_load(path.read_text())) - KNOWN
+    if unknown:
+        raise ValueError(f"config/outcomes.yaml 에 모르는 키: {{sorted(unknown)}}")
+"""
+CLI = """
+import json, subprocess
+from pathlib import Path
+import uvicorn
+from rra import config_loader
+from rra.settings import load_settings
+def main(argv):
+    config_loader.outcomes(load_settings())
+    here = Path(__file__).resolve().parents[3]
+    {extra}
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=here, capture_output=True, text=True)
+    body = {{"status": "ok", "version": {{"commit": head.stdout.strip()}}}}
+    async def app(scope, receive, send):
+        await send({{"type": "http.response.start", "status": 200, "headers": []}})
+        await send({{"type": "http.response.body", "body": json.dumps(body).encode()}})
+    uvicorn.run(app)
+    return 0
+"""
+IN_PLACE_ONLY = 'if (here / ".git").exists(): raise ValueError("제자리에서만 실패")'
+
+FAKES = {
+    # 재시작 = 지금 놓인 코드로 지금 놓인 설정을 읽는다. 읽히면 version.json 의 커밋이 뜬다
+    "launchctl": """
+        echo "$*" >> "$FAKE/launchctl.log"
+        rm -f "$FAKE/serving"
+        cd "$PROD" && RRA_CONFIG_DIR="$PROD/config" .venv/bin/python -B -c \
+          'from rra import config_loader as c, settings as s; c.outcomes(s.load_settings())' \
+          2>> "$FAKE/boot.err" || exit 0
+        sha="$(grep '"commit"' data/deploy/version.json | grep -oE '[0-9a-f]{40}')"
+        grep -qs "$sha" "$FAKE/broken" || echo "$sha" > "$FAKE/serving"
+        """,
+    "curl": """
+        for a; do url="$a"; done
+        case "$url" in http://external*) [ ! -e "$FAKE/external_down" ] || exit 7
+          grep -qsF "$(cat "$FAKE/serving")" "$FAKE/external_broken" && exit 7 ;; esac
+        [ -s "$FAKE/serving" ] || exit 7
+        case "$url" in
+          */login) code=200
+            grep -qsF "$(cat "$FAKE/serving")" "$FAKE/login_broken" && code=500
+            printf "$code" ;;
+          */healthz) printf '{"status":"ok","version":{"commit":"%s"}}' "$(cat "$FAKE/serving")" ;;
+        esac
+        """,
+    "npm": """
+        echo "$PWD $*" >> "$FAKE/npm.log"
+        [ ! -e "$FAKE/npm_fails" ] || exit 1
+        [ "$1" = run ] || { mkdir -p node_modules; exit 0; }
+        mkdir -p dist && cp page.txt dist/index.html
+        """,
+    "sleep": 'echo "$1" >> "$FAKE/sleep.log"\n',
+}
+RRA = """
+echo "$*" >> "$FAKE/rra.log"
+case "$1" in
+  runs) n="$(head -1 "$FAKE/active")"; echo "{\\"count\\": $n}"
+        [ "$(wc -l < "$FAKE/active")" -gt 1 ] || exit 0  # 여러 줄이면 부를 때마다 다음 줄
+        tail -n +2 "$FAKE/active" > "$FAKE/a"; mv "$FAKE/a" "$FAKE/active" ;;
+  db) [ ! -e "$FAKE/backup_fails" ] || exit 1 ;;
+esac
+"""
+
+
+def _exe(path: Path, body: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"#!{BASH}\n{textwrap.dedent(body)}", encoding="utf-8")
+    path.chmod(0o755)
+
+
+class Prod:
+    """가짜 운영 폴더 하나. old → new(코드·설정·화면) → cfg(설정 값만) → 문서 커밋(main)."""
+
+    def __init__(self, base: Path) -> None:
+        self.fake, self.root = base / "fake", base / "prod"
+        self.origin = base / "origin.git"
+        self.home, self.tmp = base / "home", base / "tmp"
+        for path in (self.fake, self.root, self.home, self.tmp):
+            path.mkdir()
+        self.env = {
+            "PATH": f"{base / 'bin'}:{os.environ['PATH']}",
+            "HOME": str(self.home),
+            "TMPDIR": str(self.tmp),
+            "FAKE": str(self.fake),
+            "PROD": str(self.root),
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_CONFIG_SYSTEM": "/dev/null",
+            "RRA_DEPLOY_LOCAL_URL": "http://local",
+            "RRA_DEPLOY_EXTERNAL_URL": "http://external",
+            "RRA_TAILSCALE_BIN": str(base / "bin/none"),
+            "RRA_DEPLOY_PLIST": str(base / "api.plist"),
+        }
+        for name, body in FAKES.items():
+            _exe(base / "bin" / name, body)
+        (self.fake / "active").write_text("0\n")
+        self.sha: dict[str, str] = {}
+        self._history(base)
+        self.plist(RRA_CONFIG_DIR=str(self.root / "config"))
+
+    # ── 준비 ──
+    def plist(self, work: Path | None = None, **env: str) -> None:
+        work = work or self.root
+        with Path(self.env["RRA_DEPLOY_PLIST"]).open("wb") as f:
+            plistlib.dump(
+                {
+                    "ProgramArguments": [str(work / ".venv/bin/rra"), "api", "--port", "8000"],
+                    "WorkingDirectory": str(work),
+                    "EnvironmentVariables": env,
+                },
+                f,
+            )
+
+    def git(self, *args: str) -> str:
+        cmd = ["git", *args]
+        return subprocess.run(  # noqa: S603
+            cmd, cwd=self.root, env=self.env, capture_output=True, text=True, check=True
+        ).stdout.strip()
+
+    def put(self, name: str, text: str) -> None:
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def commit(self, name: str) -> str:
+        self.git("add", "-A")
+        self.git("commit", "-qm", name)
+        self.sha[name] = self.git("rev-parse", "HEAD")
+        return self.sha[name]
+
+    def version(self, known: set[str], config: str, page: str, extra: str = "pass") -> None:
+        self.put("src/rra/config_loader.py", LOADER.format(known=known))
+        self.put("src/rra/entrypoints/cli.py", CLI.format(extra=extra))
+        self.put("config/outcomes.yaml", config)
+        self.put("web/page.txt", page)
+
+    def _history(self, base: Path) -> None:
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.email", "t@example.invalid")
+        self.git("config", "user.name", "t")
+        self.put(
+            ".gitignore",
+            ".venv*/\n/data/\n/web/dist/\nnode_modules/\n/config/templates/form.hwpx\n",
+        )
+        self.put(
+            "pyproject.toml", '[project]\nname="mini"\n[project.optional-dependencies]\nserver=[]\n'
+        )
+        self.put("web/package.json", "{}")
+        self.put(f"{RECORDS}/pending.md", "# 반영 대기\n\n- #1 하나\n")
+        self.put("src/rra/__init__.py", "")
+        self.put("src/rra/entrypoints/__init__.py", "")
+        self.put("src/rra/settings.py", SETTINGS)
+        self.put("src/uvicorn.py", "def run(app, **kw): raise SystemExit('포트를 열려 했다')\n")
+        # old 에는 되돌리기 스크립트가 없다 — 운영의 첫 되돌리기와 같다
+        self.version({"enabled"}, "enabled: true\n", "old page\n")
+        self.commit("old")
+        for name in TOOLS:
+            self.put(f"tools/{name}", (ROOT / "tools" / name).read_text(encoding="utf-8"))
+        for name in ("deploy.sh", "rollback.sh"):
+            (self.root / "tools" / name).chmod(0o755)
+        self.version({"enabled", "kinds"}, "enabled: true\nkinds: [1]\n", "new page\n")
+        self.commit("new")
+        self.put("config/outcomes.yaml", "enabled: true\nkinds: [1, 2]\n")
+        self.commit("cfg")
+        for n, (now, before) in enumerate((("new", "old"), ("cfg", "new"))):
+            row = f"| 커밋 | `{self.sha[now]}` (이전 `{self.sha[before]}`) |\n"
+            self.put(f"{RECORDS}/2026-01-0{n + 1}-1000.md", f"# 배포\n\n{row}")
+        self.commit("records")
+        self.git("switch", "-qc", "pr", self.sha["cfg"])
+        self.git("commit", "-q", "--allow-empty", "-m", "pr")
+        self.git("switch", "-q", "main")
+        self.git("merge", "-q", "--no-ff", "-m", "Merge pull request #9 from x", "pr")
+        self.git("branch", "-qD", "pr")
+        self.sha["docs"] = self.head
+        self.git("init", "-q", "--bare", str(self.origin))
+        self.git("remote", "add", "origin", str(self.origin))
+        self.git("push", "-q", "origin", "main")
+        # 추적하지 않는 것들
+        _exe(self.root / ".venv/bin/rra", RRA)
+        python = f'PYTHONPATH="${{PYTHONPATH:-{self.root}/src}}" exec {sys.executable} "$@"\n'
+        _exe(self.root / ".venv/bin/python", python)
+        self.put("config/templates/form.hwpx", "양식 원본")
+        self.put("web/dist/index.html", "new page\n")
+        (self.root / "web/node_modules").mkdir()
+        self.serve("cfg")
+
+    def serve(self, name: str) -> None:
+        body = {"commit": self.sha[name], "short": self.sha[name][:7], "prs": ["#1"]}
+        self.put("data/deploy/version.json", json.dumps(body))
+        (self.fake / "serving").write_text(self.sha[name] + "\n")
+
+    def flag(self, name: str, text: str = "x") -> None:
+        (self.fake / name).write_text(text + "\n")
+
+    # ── 돌리기·보기 ──
+    def run(self, *args: str, script: str = "rollback.sh") -> subprocess.CompletedProcess:
+        return subprocess.run(  # noqa: S603
+            [BASH, f"tools/{script}", *args],
+            cwd=self.root,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+
+    def lines(self, name: str) -> list[str]:
+        path = self.fake / f"{name}.log"
+        return path.read_text().splitlines() if path.exists() else []
+
+    def read(self, name: str) -> str:
+        return (self.root / name).read_text(encoding="utf-8")
+
+    @property
+    def head(self) -> str:
+        return self.git("rev-parse", "HEAD")
+
+    @property
+    def serving(self) -> str:
+        path = self.fake / "serving"
+        return path.read_text().strip() if path.exists() else ""
+
+    def state(self) -> dict[str, str]:
+        """저장소·데이터 폴더의 모든 파일(.git 제외) + 브랜치."""
+        files = {
+            str(p.relative_to(self.root)): p.read_bytes().hex()
+            for p in sorted(self.root.rglob("*"))
+            if p.is_file() and ".git" not in p.relative_to(self.root).parts
+        }
+        files["HEAD"] = self.git("symbolic-ref", "HEAD") + self.head
+        return files
+
+
+@pytest.fixture
+def prod(tmp_path):
+    if not shutil.which("git"):
+        pytest.skip("git 없음")
+    return Prod(tmp_path)
+
+
+def _records(prod: Prod) -> list[Path]:
+    known = {"2026-01-01-1000.md", "2026-01-02-1000.md"}
+    return [p for p in (prod.root / RECORDS).glob("[0-9]*.md") if p.name not in known]
+
+
+def _untouched(prod: Prod, before: dict[str, str], done: subprocess.CompletedProcess) -> None:
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert prod.state() == before
+    assert prod.lines("launchctl") == []
+    assert list(prod.tmp.iterdir()) == []
+
+
+# ── 되돌리기 ──────────────────────────────────────────────
+def test_code_config_and_page_go_back_together(prod):
+    done = prod.run(prod.sha["old"][:7])
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert prod.head == prod.serving == prod.sha["old"]
+    assert prod.read("config/outcomes.yaml") == "enabled: true\n"
+    assert "kinds" not in prod.read("src/rra/config_loader.py")
+    assert prod.read("web/dist/index.html") == "old page\n"
+    # 추적하지 않는 양식 원본·브랜치·이력은 그대로
+    assert prod.read("config/templates/form.hwpx") == "양식 원본"
+    assert prod.git("rev-parse", "main") == prod.git("rev-parse", "origin/main") == prod.sha["docs"]
+    version = json.loads(prod.read("data/deploy/version.json"))
+    assert (version["commit"], version["previous"]) == (prod.sha["old"], prod.sha["cfg"])
+    # 백업은 재시작 전에, 생성 0건 확인 뒤에
+    assert prod.lines("rra")[:2] == [
+        "runs active --json",
+        "db backup --out data/backups-predeploy --keep 5",
+    ]
+    assert prod.lines("launchctl") == [f"kickstart -k gui/{os.getuid()}/com.rra.api"]
+    (record,) = _records(prod)
+    text = record.read_text(encoding="utf-8")
+    assert text.startswith("# 되돌리기 ") and prod.sha["old"] in text and "| healthz | ok |" in text
+    assert "git switch main" in done.stdout and "잠김" in done.stdout
+    assert list(prod.tmp.iterdir()) == []
+
+
+def test_config_only_change_goes_back_without_a_build(prod):
+    done = prod.run()  # 커밋을 적지 않으면 기록에서 직전 배포(new)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert prod.head == prod.serving == prod.sha["new"]
+    assert prod.read("config/outcomes.yaml") == "enabled: true\nkinds: [1]\n"
+    assert prod.lines("npm") == []
+
+
+def test_code_alone_does_not_start_with_the_new_config(prod):
+    """되돌리기 스크립트가 필요한 까닭 — src 만 옛것이면 같은 시험·같은 재시작이 실패한다."""
+    prod.git("checkout", "-q", prod.sha["old"], "--", "src")
+    check = [prod.root / ".venv/bin/python", "-B", ROOT / "tools/rollback_check.py", "probe"]
+    probe = [*check, prod.env["RRA_DEPLOY_PLIST"], prod.root, prod.root, prod.tmp / "p"]
+    done = subprocess.run(  # noqa: S603
+        list(map(str, probe)), env=prod.env, capture_output=True, text=True, check=False
+    )
+    assert done.returncode == 1 and "모르는 키: ['kinds']" in done.stderr
+    subprocess.run(["launchctl", "kickstart"], env=prod.env, check=True)  # noqa: S603, S607
+    assert prod.serving == ""
+
+
+def test_back_then_forward_again(prod):
+    assert prod.run(prod.sha["old"]).returncode == 0
+    prod.git("switch", "-q", "main")
+    done = prod.run("--no-external", script="deploy.sh")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert prod.serving == prod.sha["docs"] and prod.read("web/dist/index.html") == "new page\n"
+    # 배포가 직전 버전을 적어 두므로 다음 되돌리기의 기본 대상이 된다
+    assert json.loads(prod.read("data/deploy/version.json"))["previous"] == prod.sha["old"]
+    again = prod.run("--dry-run")
+    assert f"되돌릴 버전 {prod.sha['old'][:7]}" in again.stdout, again.stdout + again.stderr
+
+
+def test_default_target_after_a_rollback_is_never_the_newer_version(prod):
+    assert prod.run().returncode == 0  # cfg → new, version.json previous = cfg(더 새것)
+    done = prod.run("--dry-run")
+    assert f"되돌릴 버전 {prod.sha['old'][:7]}" in done.stdout, done.stdout + done.stderr
+
+
+def test_right_after_a_deploy_the_emptied_pending_list_does_not_block(prod):
+    """deploy.sh 는 추적 파일 pending.md 를 비운다 — 되돌리기가 가장 필요한 때가 바로 그때다."""
+    prod.put(f"{RECORDS}/pending.md", "# 반영 대기\n")
+    done = prod.run(prod.sha["old"])
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert prod.serving == prod.sha["old"]
+    assert "#1 하나" in prod.read(f"{RECORDS}/pending.md")  # 되돌린 PR 은 다시 반영 대기다
+
+
+# ── 바꾸기 전에 멈춤 ──────────────────────────────────────
+def test_dry_run_changes_nothing(prod):
+    before = prod.state()
+    done = prod.run(prod.sha["old"], "--dry-run")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert prod.state() == before
+    assert prod.lines("launchctl") == prod.lines("npm") == []
+    assert prod.lines("rra") == ["runs active --json"]
+    assert "config/outcomes.yaml" in done.stdout
+
+
+@pytest.mark.parametrize("name", ["config/outcomes.yaml", f"{RECORDS}/pending.md"])
+def test_edited_tracked_file_stops_and_is_named(prod, name):
+    prod.put(name, prod.read(name) + "# 손댐\n")
+    before = prod.state()
+    done = prod.run(prod.sha["old"], "--force")
+    _untouched(prod, before, done)
+    assert name in done.stderr
+
+
+def test_stray_file_in_config_stops(prod):
+    prod.put("config/forms/extra.yaml", "a: 1\n")
+    before = prod.state()
+    done = prod.run(prod.sha["old"])
+    _untouched(prod, before, done)
+    assert "config/forms/extra.yaml" in done.stderr
+
+
+def test_running_generation_stops_or_is_waited_for(prod):
+    prod.flag("active", "1")
+    before = prod.state()
+    _untouched(prod, before, prod.run(prod.sha["old"]))
+    assert not any(line.startswith("db backup") for line in prod.lines("rra"))
+    _untouched(prod, before, prod.run(prod.sha["old"], "--wait", "--wait-max", "40"))
+    prod.flag("active", "1\n1\n0")
+    done = prod.run(prod.sha["old"], "--wait")
+    assert done.returncode == 0 and prod.serving == prod.sha["old"]
+
+
+def test_generation_started_during_the_backup_stops(prod):
+    prod.flag("active", "0\n1")
+    before = prod.state()
+    _untouched(prod, before, prod.run(prod.sha["old"]))
+
+
+def test_failed_backup_stops(prod):
+    prod.flag("backup_fails")
+    before = prod.state()
+    done = prod.run(prod.sha["old"], "--force")
+    _untouched(prod, before, done)
+    assert "DB 백업 실패" in done.stderr
+
+
+def test_failed_build_stops(prod):
+    prod.flag("npm_fails")
+    before = prod.state()
+    _untouched(prod, before, prod.run(prod.sha["old"]))
+
+
+def test_config_folder_outside_the_repo_stops(prod, tmp_path):
+    before = prod.state()
+    prod.plist(RRA_CONFIG_DIR=str(tmp_path / "elsewhere"))
+    done = prod.run(prod.sha["old"])
+    _untouched(prod, before, done)
+    assert "저장소 밖의 설정 폴더" in done.stderr
+    prod.plist(work=tmp_path / "other", RRA_CONFIG_DIR=str(prod.root / "config"))
+    _untouched(prod, before, prod.run(prod.sha["old"]))
+    prod.plist()  # plist 에 없으면 앱에 묻는다 — 기본값 config/
+    assert prod.run(prod.sha["old"], "--dry-run").returncode == 0
+
+
+def test_target_must_be_an_earlier_version_of_main(prod):
+    prod.git("switch", "-qc", "side", prod.sha["old"])
+    prod.put("config/outcomes.yaml", "enabled: false\n")
+    side = prod.commit("side")
+    prod.git("switch", "-q", "main")
+    before = prod.state()
+    for target in (side, prod.sha["docs"], "없는커밋"):
+        _untouched(prod, before, prod.run(target))
+    assert prod.run("--unknown").returncode == 2
+
+
+def test_version_that_cannot_read_its_own_config_is_refused_untouched(prod):
+    prod.put("config/outcomes.yaml", "enabled: true\nmystery: 1\n")
+    bad = prod.commit("bad")
+    prod.put("config/outcomes.yaml", "enabled: true\nkinds: [3]\n")
+    prod.commit("good")
+    prod.git("push", "-q", "origin", "main")
+    prod.serve("good")
+    before = prod.state()
+    done = prod.run(bad)
+    _untouched(prod, before, done)
+    assert "mystery" in done.stderr
+
+
+# ── 바꾼 뒤 실패 → 원래 버전으로 ──────────────────────────
+def _with_in_place_failure(prod: Prod) -> str:
+    prod.version({"enabled", "kinds"}, "enabled: true\n", "x\n", extra=IN_PLACE_ONLY)
+    bad = prod.commit("bad")
+    prod.version({"enabled", "kinds"}, "enabled: true\nkinds: [3]\n", "new page\n")
+    prod.commit("good")
+    prod.git("push", "-q", "origin", "main")
+    prod.serve("good")
+    return bad
+
+
+def test_failure_after_the_switch_restores_everything_without_a_restart(prod):
+    bad = _with_in_place_failure(prod)
+    prod.put(f"{RECORDS}/pending.md", "# 반영 대기\n")
+    before = prod.state()
+    done = prod.run(bad)
+    assert "원래대로 돌아왔습니다" in done.stdout, done.stdout + done.stderr
+    _untouched(prod, before, done)
+
+
+def test_untracked_file_in_the_way_is_not_overwritten(prod):
+    """대상 버전이 추적하는 자리에 무시되는 파일이 있으면 git 은 기본으로 덮는다 — 막는다."""
+    prod.git("rm", "-q", "--cached", "config/outcomes.yaml")
+    prod.put(".gitignore", prod.read(".gitignore") + "/config/outcomes.yaml\n")
+    prod.commit("ignored")
+    prod.git("push", "-q", "origin", "main")
+    prod.serve("ignored")
+    before = prod.state()
+    _untouched(prod, before, prod.run(prod.sha["old"]))
+
+
+@pytest.mark.parametrize("flag", ["broken", "login_broken", "external_broken"])
+def test_failed_check_after_restart_goes_back_and_starts_again(prod, flag):
+    prod.flag(flag, prod.sha["old"])
+    before = prod.state()
+    done = prod.run(prod.sha["old"])
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert prod.serving == prod.sha["cfg"]
+    assert len(prod.lines("launchctl")) == 2
+    (record,) = _records(prod)
+    assert "자동 복귀" in record.read_text(encoding="utf-8")
+    record.unlink()
+    assert prod.state() == before
+
+
+def test_external_address_already_down_is_only_reported(prod):
+    prod.flag("external_down")
+    done = prod.run(prod.sha["old"])
+    assert done.returncode == 0 and prod.serving == prod.sha["old"]
+    assert "외부 주소 http://external 확인 실패" in done.stdout
+
+
+def test_going_back_does_not_start_code_that_was_never_deployed(prod):
+    """main 을 받아만 두고 배포하지 않았으면, 복귀할 곳은 그 main 이 아니라 떠 있던 버전이다."""
+    prod.put("config/outcomes.yaml", "enabled: true\nkinds: [9]\n")
+    prod.commit("undeployed")
+    prod.git("push", "-q", "origin", "main")
+    prod.flag("broken", prod.sha["old"])
+    done = prod.run(prod.sha["old"])
+    assert done.returncode == 1
+    assert prod.head == prod.serving == prod.sha["cfg"]
+    assert "git switch main" in done.stdout
+
+
+def test_when_even_going_back_fails_it_says_what_to_do(prod):
+    prod.flag("broken", f"{prod.sha['old']}\n{prod.sha['cfg']}")
+    done = prod.run(prod.sha["old"])
+    assert done.returncode == 3
+    assert "launchctl kickstart -k" in done.stderr
+    (kept,) = prod.tmp.iterdir()  # 바꾸기 전의 version.json 을 남긴다
+    assert (kept / "version.before").exists()
+
+
+# ── 글 ────────────────────────────────────────────────────
+def test_env_values_are_not_printed(prod):
+    prod.put("config/outcomes.yaml", "enabled: true\nzz-secret-value: 1\n")
+    bad = prod.commit("bad")
+    prod.put("config/outcomes.yaml", "enabled: true\n")
+    prod.commit("good")
+    prod.git("push", "-q", "origin", "main")
+    prod.serve("good")
+    (prod.root / ".git/info/exclude").write_text(".env\n")
+    prod.put(".env", "RRA_API_TOKEN='zz-secret-value'\n")
+    done = prod.run(bad)
+    assert done.returncode == 1 and "***" in done.stderr
+    assert "zz-secret-value" not in done.stdout + done.stderr
+
+
+def test_scripts_parse_share_one_copy_and_never_rewrite_history():
+    texts = {
+        n: (ROOT / "tools" / n).read_text(encoding="utf-8") for n in TOOLS if n.endswith(".sh")
+    }
+    for name in texts:
+        subprocess.run([BASH, "-n", str(ROOT / "tools" / name)], check=True)  # noqa: S603
+    assert os.access(ROOT / "tools/rollback.sh", os.X_OK)
+    for function in ("check_health", "wait_idle", "write_version", "verify_running", "restart_api"):
+        owners = [n for n, t in texts.items() if f"\n{function}() {{" in t]
+        assert owners == ["deploy_lib.sh"], function
+        assert all(function in texts[n] for n in ("deploy.sh", "rollback.sh")) or (
+            function == "check_health"
+        )
+    for banned in ("reset --hard", "push", "--force-with-lease", "branch -f", "stash", "clean -"):
+        assert banned not in texts["rollback.sh"], banned
+    out = subprocess.run(  # noqa: S603
+        [BASH, str(ROOT / "tools/rollback.sh"), "--help"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "tools/rollback.sh [<커밋>]" in out.stdout
