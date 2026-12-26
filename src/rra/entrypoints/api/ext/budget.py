@@ -35,6 +35,7 @@ from rra.domain.models.budget import APPENDIX_NAME, CAP, SHOWN_NAME
 from rra.domain.rules import budget_estimate as rules
 from rra.domain.rules import budget_reference as reference_rules
 from rra.domain.rules.project_docs import ProjectRejected
+from rra.domain.rules.shared_view import shared_response
 from rra.entrypoints.api.context import (
     DOC_NOT_FOUND,
     PROJECT_NOT_FOUND,
@@ -104,7 +105,8 @@ def budget_view(
         if shared
         else reference_rules.view(reference_rules.read_reference(doc.meta)),
     }
-    return ctx.clean_data(view)
+    out = ctx.clean_data(view)
+    return shared_response("budget", out) if shared else out
 
 
 def brief_view(ctx: Any, desk: BudgetDesk, doc: Any, body: dict[str, Any]) -> dict[str, Any]:

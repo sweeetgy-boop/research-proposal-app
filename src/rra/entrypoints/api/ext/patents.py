@@ -64,6 +64,7 @@ from rra.domain.rules import patents as rules
 from rra.domain.rules import trend_report as tr
 from rra.domain.rules.project_docs import GuardRejected
 from rra.domain.rules.run_title import safe_title
+from rra.domain.rules.shared_view import shared_response
 from rra.entrypoints.api.cancellable import cancel_on_disconnect
 from rra.entrypoints.api.context import DOC_NOT_FOUND, PROJECT_NOT_FOUND
 from rra.entrypoints.views import content_disposition
@@ -291,7 +292,8 @@ def patent_view(
         view["disclosure"] = _disclosure(desk, rules.read_disclosure(doc.content))
     else:
         view["spec"] = _spec(desk, rules.read_spec(doc.content))
-    return ctx.clean_data(view)
+    out = ctx.clean_data(view)
+    return shared_response("patents", out) if shared else out
 
 
 def filing_view(status: Any) -> dict[str, Any]:
@@ -500,9 +502,10 @@ def register(app, ctx) -> None:
 
     @app.get(f"{base}/{{doc_id}}/hwpx")
     async def hwpx_route(request: Request, doc_id: str) -> Response:
-        doc = _read(request, doc_id).doc
+        view = _read(request, doc_id)
+        doc = view.doc
         try:
-            data = desk.render(doc)
+            data = desk.render(doc, shared=view.shared)
         except (RenderRejected, RuntimeError, WrongStep):
             raise HTTPException(409, RENDER_FAILED) from None
         stamp = ctx.today().strftime("%Y%m%d")

@@ -287,13 +287,17 @@ function ReportView({ report }: { report: Report }) {
       <Alert role="status" aria-label="이 보고서의 자료">
         <AlertDescription className="space-y-1">
           <p className="font-medium text-foreground">{report.notice}</p>
-          <p>자료원별 건수: {foundLine(report)}</p>
-          <p>{report.search.live_label}</p>
-          {report.search.queries.length > 0 && <p className="break-words">검색어: {report.search.queries.join(", ")}</p>}
+          {report.search && (
+            <>
+              <p>자료원별 건수: {foundLine(report)}</p>
+              <p>{report.search.live_label}</p>
+              {report.search.queries.length > 0 && <p className="break-words">검색어: {report.search.queries.join(", ")}</p>}
+            </>
+          )}
           {report.dropped_notice && <p data-testid="trend-dropped">{report.dropped_notice}</p>}
         </AlertDescription>
       </Alert>
-      {report.ai.notice && (
+      {report.ai?.notice && (
         <Alert variant="warning" role="alert">
           <AlertDescription>{report.ai.notice}</AlertDescription>
         </Alert>

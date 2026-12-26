@@ -2,7 +2,7 @@
  *  연구계획서: 중복 여부(참고)·선행연구 표(유사과제 검색 결과, 고치지 않음)·연도별 목표 안내·서식 칸 고치기·연구개발비 표
  *  → [저장] → 한글 파일. 서명하는 칸은 비워 둔다. 입력 칸은 치는 동안 저장하지 않는다(base_version 으로 충돌 확인). */
 import * as React from "react";
-import { Link, useParams } from "react-router";
+import { Link, Navigate, useParams } from "react-router";
 import { ClipboardCheck, Download, Plus, Save, Trash2 } from "lucide-react";
 import { useCrumbTitle } from "@/app/crumbTitle";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -298,6 +298,8 @@ export default function PlanDoc() {
   useCrumbTitle(doc?.title ?? "");
   if (q.isLoading) return <SkeletonBlock className="h-64" />;
   if (!doc) return <ProblemBanner error={q.error ?? new Error("문서를 찾을 수 없습니다.")} />;
+  // 받은 사람은 고칠 수 없다 — 서식 칸을 읽는 공유 화면으로 (ADR 0125)
+  if (doc.shared) return <Navigate to={`/shares/docs/${docId}`} replace />;
   const isEval = doc.kind === SELF_EVAL_KIND;
   const sections = forms.data?.forms.find((f) => f.id === (doc.form_id ?? PLAN_FORM))?.sections ?? [];
   return (

@@ -28,7 +28,7 @@ export interface SlideOut {
   bullets: BulletOut[];
   basis: { source_label: string; title: string }[];
   placeholder: string;
-  needs_results: boolean;
+  needs_results?: boolean;
   extra: boolean;
   table: SlideTableOut | null;
 }
@@ -37,7 +37,8 @@ export interface SlidesView {
   version: number;
   title: string;
   name: string;
-  project_id: string | null;
+  /** 공유받은 사람의 응답에는 과제·버린 수·AI 상태·고치기 상한이 없다(서버 허용 목록, ADR 0125) */
+  project_id?: string | null;
   updated_at: string;
   shared: boolean;
   editable: boolean;
@@ -49,12 +50,12 @@ export interface SlidesView {
   basis_note: string;
   presenter: { label: string; value: string }[];
   slides: SlideOut[];
-  sources: { label: string; title: string }[];
-  placeholders: number;
-  dropped: number;
-  dropped_notice: string | null;
-  ai: { ok: boolean; called: boolean; notice: string | null };
-  limits: { bullets: number; chars: number };
+  sources: { label: string; title?: string }[];
+  placeholders?: number;
+  dropped?: number;
+  dropped_notice?: string | null;
+  ai?: { ok: boolean; called: boolean; notice: string | null };
+  limits?: { bullets: number; chars: number };
 }
 
 export const draftSlides = (body: { project_id: string; kind: MeetingKind }, signal?: AbortSignal) =>

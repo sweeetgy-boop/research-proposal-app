@@ -609,9 +609,16 @@ describe("편집기 화면", () => {
     expect(await screen.findByText("다른 화면")).toBeInTheDocument();
   });
 
+  /** 받은 사람의 응답 — 주인에게만 뜻 있는 칸은 아예 없다(서버 허용 목록, ADR 0125) */
+  const sharedView = () => {
+    const gone = ["project_id", "run_id", "body", "body_basis", "account", "attach", "appendix_problem", "reference"];
+    const all = Object.entries(view({ shared: true, editable: false }));
+    return Object.fromEntries(all.filter(([key]) => !gone.includes(key)));
+  };
+
   it("공유로 열린 문서는 보기만 — 저장 단추가 없고 칸은 잠긴다", async () => {
     mockFetch({
-      [`/v1/budget/${DOC_ID}`]: { budget: view({ shared: true, editable: false, project_id: null, run_id: null, body: null, body_basis: "", account: "" }) },
+      [`/v1/budget/${DOC_ID}`]: { budget: sharedView() },
       "/v1/budget/config": { config: CONFIG },
     });
     renderEditor();
@@ -620,6 +627,7 @@ describe("편집기 화면", () => {
     expect(screen.getByLabelText("연구기간(개월)")).toBeDisabled();
     expect(screen.queryByLabelText("예산과목")).toBeNull(); // 주인의 제안서에 넣는 값은 오지 않는다
     expect(screen.queryByTestId("budget-body-basis")).toBeNull();
+    expect(screen.queryByText("별첨으로 붙이기")).toBeNull();
     expect(screen.getByTestId("budget-net")).toBeInTheDocument();
     expect(screen.queryByText("저장하지 않은 고침이 있습니다", { exact: false })).toBeNull();
     expect(screen.queryByRole("link", { name: "제안서 열기" })).toBeNull();

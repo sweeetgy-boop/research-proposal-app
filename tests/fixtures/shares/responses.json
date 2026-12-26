@@ -1,0 +1,3612 @@
+{
+ "budget_estimate": {
+  "/v1/budget/config": {
+   "config": {
+    "activity_rows": [
+     {
+      "key": "domestic_travel",
+      "name": "국내여비"
+     },
+     {
+      "key": "conference",
+      "name": "학회참가비"
+     },
+     {
+      "key": "printing",
+      "name": "인쇄비"
+     },
+     {
+      "key": "advisory",
+      "name": "외부전문가자문"
+     }
+    ],
+    "appendix_name": "연구개발비 산출내역(안)",
+    "basis": [
+     {
+      "article": "제18조 제2항·별표 5",
+      "document": "연구개발 수행기준",
+      "name": "수행기준",
+      "revised": "2026. 2. 25.",
+      "revised_label": "수행기준 최종 개정 2026. 2. 25."
+     },
+     {
+      "article": "별지 제3호서식 7. 연구개발비",
+      "document": "연구개발 규정 시행세칙",
+      "name": "세칙",
+      "revised": "2026. 6. 19.",
+      "revised_label": "세칙 최종 개정 2026. 6. 19."
+     }
+    ],
+    "basis_line": "수행기준 제18조 제2항·별표 5 (수행기준 최종 개정 2026. 2. 25.) / 세칙 별지 제3호서식 7. 연구개발비 (세칙 최종 개정 2026. 6. 19.)",
+    "body_bases": [
+     {
+      "key": "net",
+      "label": "실제 소요예산(내부인건비 제외)"
+     },
+     {
+      "key": "gross",
+      "label": "총계(내부인건비 포함)"
+     },
+     {
+      "key": "none",
+      "label": "넣지 않음 — 입력 화면에서 적은 금액 그대로"
+     }
+    ],
+    "categories": [
+     {
+      "badge": "미지급",
+      "basis": "수행기준 별표 5 · 세칙 별지 제3호서식 7-다",
+      "formula_text": "대표호봉(월) × 연구기간(개월) × 참여율(%) — 줄마다 천원 미만 버림",
+      "group": "인건비",
+      "input": "internal",
+      "key": "labor_internal",
+      "name": "내부인건비",
+      "rule": "공사 급여기준·참여율 범위 안에서 연구기간 동안의 금액을 계상하되 지급하지 않는다",
+      "unpaid": true
+     },
+     {
+      "badge": "",
+      "basis": "수행기준 별표 5 · 세칙 별지 제3호서식 7-다",
+      "formula_text": "대표호봉(월) × 연구기간(개월) × 참여율(%) — 금액을 직접 넣으면 그 값",
+      "group": "인건비",
+      "input": "external",
+      "key": "labor_external",
+      "name": "외부인건비",
+      "rule": "급여기준·참여율 범위 안에서 연구기간 동안의 실지급액을 계상",
+      "unpaid": false
+     },
+     {
+      "badge": "",
+      "basis": "수행기준 별표 5 · 세칙 별지 제3호서식 7-다",
+      "formula_text": "수량 × 단가(천원) — 줄마다 천원 미만 버림, 금액을 직접 넣으면 그 값",
+      "group": "직접비",
+      "input": "equipment",
+      "key": "direct_equipment",
+      "name": "연구시설·장비·재료비",
+      "rule": "실 소요경비를 계상",
+      "unpaid": false
+     },
+     {
+      "badge": "",
+      "basis": "수행기준 별표 5 · 세칙 별지 제3호서식 7-다",
+      "formula_text": "구분마다 산출근거와 금액",
+      "group": "직접비",
+      "input": "activity",
+      "key": "direct_activity",
+      "name": "연구활동비",
+      "rule": "여비는 공사 여비 기준, 자문비는 수행기준 별표 2, 그 밖은 실 소요경비",
+      "unpaid": false
+     },
+     {
+      "badge": "",
+      "basis": "수행기준 별표 5 · 세칙 별지 제3호서식 7-다",
+      "formula_text": "과업마다 총액",
+      "group": "위탁연구비",
+      "input": "commissioned",
+      "key": "commissioned",
+      "name": "위탁연구비",
+      "rule": "외부기관에 맡기는 부분의 경비(인건비·직접비·간접비로 나누어 계상)",
+      "unpaid": false
+     },
+     {
+      "badge": "",
+      "basis": "수행기준 별표 5 · 세칙 별지 제3호서식 7-다",
+      "formula_text": "내역마다 산출근거와 금액 — 인건비 소계의 5% 이하",
+      "group": "간접비",
+      "input": "indirect",
+      "key": "indirect",
+      "name": "과학문화활동비",
+      "rule": "인건비의 5% 이하로 계상",
+      "unpaid": false
+     }
+    ],
+    "checked_on": "2026-12-24",
+    "help": {
+     "note": "아래는 산출근거를 적는 일반 요령입니다. 고시의 조문을 옮긴 것이 아니며, 금액 기준은 사내 「연구개발 수행기준」 별표 5 를 따릅니다.",
+     "sources": [
+      {
+       "checked_label": "2026-12-24 확인",
+       "effective_label": "시행 2026. 5. 6.",
+       "notice_no": "과학기술정보통신부고시 제2026-38호",
+       "title": "국가연구개발사업 연구개발비 사용 기준",
+       "url": "https://www.law.go.kr/행정규칙/국가연구개발사업연구개발비사용기준"
+      }
+     ],
+     "tips": [
+      {
+       "key": "direct_equipment",
+       "lines": [
+        {
+         "article": "",
+         "text": "품명·규격·수량·단가를 줄마다 나눠 적습니다."
+        },
+        {
+         "article": "",
+         "text": "단가는 견적서나 최근 구매 가격처럼 확인할 수 있는 근거가 있는 값으로 적습니다."
+        }
+       ],
+       "name": "연구시설·장비·재료비"
+      },
+      {
+       "key": "domestic_travel",
+       "lines": [
+        {
+         "article": "",
+         "text": "출장의 목적과 행선지, 인원, 횟수가 드러나게 적습니다."
+        }
+       ],
+       "name": "연구활동비(국내여비)"
+      },
+      {
+       "key": "conference",
+       "lines": [
+        {
+         "article": "",
+         "text": "참가하려는 학회·행사의 성격과 참가 인원이 드러나게 적습니다."
+        }
+       ],
+       "name": "연구활동비(학회참가비)"
+      },
+      {
+       "key": "printing",
+       "lines": [
+        {
+         "article": "",
+         "text": "인쇄할 자료의 종류와 부수가 드러나게 적습니다."
+        }
+       ],
+       "name": "연구활동비(인쇄비)"
+      },
+      {
+       "key": "advisory",
+       "lines": [
+        {
+         "article": "",
+         "text": "자문받을 내용과 자문 횟수·인원이 드러나게 적습니다."
+        }
+       ],
+       "name": "연구활동비(외부전문가자문)"
+      },
+      {
+       "key": "commissioned",
+       "lines": [
+        {
+         "article": "",
+         "text": "맡길 과업의 범위와 기간이 드러나게 적습니다."
+        }
+       ],
+       "name": "위탁연구비"
+      },
+      {
+       "key": "indirect",
+       "lines": [
+        {
+         "article": "",
+         "text": "홍보물·행사 등 내역별로 무엇을 만들거나 여는지 적습니다."
+        }
+       ],
+       "name": "과학문화활동비"
+      }
+     ]
+    },
+    "indirect_rate_percent": 5,
+    "max_rows": 30,
+    "name": "예상 연구비(안)",
+    "suggest": true,
+    "unit": "천원",
+    "unpaid_note": "내부인건비는 계상만 하고 지급하지 않습니다(미지급) — 실제 소요예산에는 들어가지 않습니다."
+   }
+  },
+  "/v1/budget/{doc_id}": {
+   "budget": {
+    "appendix_name": "연구개발비 산출내역(안)",
+    "doc_id": "d-000000000001",
+    "editable": false,
+    "input": {
+     "activity": {
+      "domestic_travel": {
+       "amount": "900",
+       "basis": "ZQ0016K",
+       "note": "ZQ0017K"
+      }
+     },
+     "commissioned": [
+      {
+       "end": "2027.06",
+       "months": "6",
+       "note": "ZQ0019K",
+       "start": "2027.01",
+       "task": "ZQ0018K",
+       "total": "3000",
+       "type": "용역"
+      }
+     ],
+     "equipment": [
+      {
+       "amount": "",
+       "item": "ZQ0012K",
+       "kind": "ZQ0011K",
+       "note": "ZQ0015K",
+       "price": "1250",
+       "quantity": "3",
+       "spec": "ZQ0013K",
+       "unit": "ZQ0014K"
+      }
+     ],
+     "external": [
+      {
+       "amount": "777",
+       "base": "4321",
+       "kind": "ZQ0006K",
+       "note": "ZQ0010K",
+       "rank": "ZQ0009K",
+       "rate": "41",
+       "series": "ZQ0008K"
+      }
+     ],
+     "indirect": [
+      {
+       "amount": "50",
+       "basis": "ZQ0021K",
+       "item": "ZQ0020K",
+       "note": "ZQ0022K"
+      }
+     ],
+     "internal": [
+      {
+       "base": "5123",
+       "kind": "ZQ0001K",
+       "note": "ZQ0005K",
+       "rank": "ZQ0004K",
+       "rate": "37",
+       "series": "ZQ0003K"
+      }
+     ],
+     "months": "12",
+     "none": []
+    },
+    "name": "예상 연구비(안)",
+    "result": {
+     "equipment_amounts": [
+      3750
+     ],
+     "external_amounts": [
+      777
+     ],
+     "indirect_cap": 1176,
+     "indirect_over": false,
+     "indirect_rate_percent": 5,
+     "internal_amounts": [
+      22746
+     ],
+     "lines": [
+      {
+       "amount": 22746,
+       "key": "labor_internal",
+       "missing": [],
+       "title": "내부인건비"
+      },
+      {
+       "amount": 777,
+       "key": "labor_external",
+       "missing": [],
+       "title": "외부인건비"
+      },
+      {
+       "amount": 23523,
+       "key": "labor_subtotal",
+       "missing": [],
+       "title": "인건비 소계"
+      },
+      {
+       "amount": 3750,
+       "key": "direct_equipment",
+       "missing": [],
+       "title": "연구시설·장비·재료비"
+      },
+      {
+       "amount": 900,
+       "key": "direct_activity",
+       "missing": [],
+       "title": "연구활동비"
+      },
+      {
+       "amount": 4650,
+       "key": "direct_subtotal",
+       "missing": [],
+       "title": "직접비 소계"
+      },
+      {
+       "amount": 3000,
+       "key": "commissioned",
+       "missing": [],
+       "title": "위탁연구비"
+      },
+      {
+       "amount": 50,
+       "key": "indirect",
+       "missing": [],
+       "title": "과학문화활동비"
+      },
+      {
+       "amount": 31223,
+       "key": "total",
+       "missing": [],
+       "title": "총계"
+      }
+     ],
+     "months": 12,
+     "net_total": {
+      "amount": 8477,
+      "key": "net_total",
+      "missing": [],
+      "title": "실제 소요예산(내부인건비 제외)"
+     },
+     "problems": [
+      {
+       "field": "external.0.amount",
+       "message": "대표호봉(월) × 연구기간 × 참여율(21,259천원)과 넣은 금액(777천원)이 다릅니다 — 넣은 금액으로 계산했습니다."
+      }
+     ],
+     "warnings": []
+    },
+    "shared": true,
+    "summary": {
+     "gross": {
+      "amount": 31223,
+      "missing": [],
+      "text": "31,223천원",
+      "title": "총계(내부인건비 포함)"
+     },
+     "indirect_cap": {
+      "amount": 1176,
+      "label": "과학문화활동비 상한(인건비 소계의 5%)",
+      "over": false,
+      "rate_percent": 5,
+      "text": "1,176천원"
+     },
+     "lines": [
+      {
+       "amount": 22746,
+       "group": "인건비",
+       "key": "labor_internal",
+       "kind": "item",
+       "missing": [],
+       "note": "미지급",
+       "text": "22,746천원",
+       "title": "내부인건비"
+      },
+      {
+       "amount": 777,
+       "group": "인건비",
+       "key": "labor_external",
+       "kind": "item",
+       "missing": [],
+       "note": "",
+       "text": "777천원",
+       "title": "외부인건비"
+      },
+      {
+       "amount": 23523,
+       "group": "",
+       "key": "labor_subtotal",
+       "kind": "subtotal",
+       "missing": [],
+       "note": "",
+       "text": "23,523천원",
+       "title": "인건비 소계"
+      },
+      {
+       "amount": 3750,
+       "group": "직접비",
+       "key": "direct_equipment",
+       "kind": "item",
+       "missing": [],
+       "note": "",
+       "text": "3,750천원",
+       "title": "연구시설·장비·재료비"
+      },
+      {
+       "amount": 900,
+       "group": "직접비",
+       "key": "direct_activity",
+       "kind": "item",
+       "missing": [],
+       "note": "",
+       "text": "900천원",
+       "title": "연구활동비"
+      },
+      {
+       "amount": 4650,
+       "group": "",
+       "key": "direct_subtotal",
+       "kind": "subtotal",
+       "missing": [],
+       "note": "",
+       "text": "4,650천원",
+       "title": "직접비 소계"
+      },
+      {
+       "amount": 3000,
+       "group": "위탁연구비",
+       "key": "commissioned",
+       "kind": "item",
+       "missing": [],
+       "note": "",
+       "text": "3,000천원",
+       "title": "위탁연구비"
+      },
+      {
+       "amount": 50,
+       "group": "간접비",
+       "key": "indirect",
+       "kind": "item",
+       "missing": [],
+       "note": "",
+       "text": "50천원",
+       "title": "과학문화활동비"
+      },
+      {
+       "amount": 31223,
+       "group": "",
+       "key": "total",
+       "kind": "total",
+       "missing": [],
+       "note": "",
+       "text": "31,223천원",
+       "title": "총계(내부인건비 포함)"
+      }
+     ],
+     "net": {
+      "amount": 8477,
+      "missing": [],
+      "text": "8,477천원",
+      "title": "실제 소요예산(내부인건비 제외)"
+     },
+     "problems": [
+      {
+       "field": "external.0.amount",
+       "message": "대표호봉(월) × 연구기간 × 참여율(21,259천원)과 넣은 금액(777천원)이 다릅니다 — 넣은 금액으로 계산했습니다."
+      }
+     ],
+     "unpaid_note": "내부인건비는 계상만 하고 지급하지 않습니다(미지급) — 실제 소요예산에는 들어가지 않습니다.",
+     "warnings": []
+    },
+    "title": "지어낸 문서",
+    "updated_at": "2026-12-26",
+    "version": 1
+   }
+  },
+  "/v1/docs/{doc_id}": {
+   "doc": {
+    "content": {
+     "budget": {
+      "activity": {
+       "domestic_travel": {
+        "amount": "900",
+        "basis": "ZQ0016K",
+        "note": "ZQ0017K"
+       }
+      },
+      "commissioned": [
+       {
+        "end": "2027.06",
+        "months": "6",
+        "note": "ZQ0019K",
+        "start": "2027.01",
+        "task": "ZQ0018K",
+        "total": "3000",
+        "type": "용역"
+       }
+      ],
+      "equipment": [
+       {
+        "amount": "",
+        "item": "ZQ0012K",
+        "kind": "ZQ0011K",
+        "note": "ZQ0015K",
+        "price": "1250",
+        "quantity": "3",
+        "spec": "ZQ0013K",
+        "unit": "ZQ0014K"
+       }
+      ],
+      "external": [
+       {
+        "amount": "777",
+        "base": "4321",
+        "kind": "ZQ0006K",
+        "note": "ZQ0010K",
+        "rank": "ZQ0009K",
+        "rate": "41",
+        "series": "ZQ0008K"
+       }
+      ],
+      "indirect": [
+       {
+        "amount": "50",
+        "basis": "ZQ0021K",
+        "item": "ZQ0020K",
+        "note": "ZQ0022K"
+       }
+      ],
+      "internal": [
+       {
+        "base": "5123",
+        "kind": "ZQ0001K",
+        "note": "ZQ0005K",
+        "rank": "ZQ0004K",
+        "rate": "37",
+        "series": "ZQ0003K"
+       }
+      ],
+      "months": "12",
+      "none": []
+     }
+    },
+    "form_id": null,
+    "form_name": null,
+    "id": "d-000000000001",
+    "kind": "budget_estimate",
+    "kind_label": "연구개발비 산출내역(안)",
+    "shared": true,
+    "title": "지어낸 문서",
+    "updated_at": "2026-12-26",
+    "version": 1
+   }
+  },
+  "/v1/shares/docs/{doc_id}": {
+   "can": {
+    "comment": true,
+    "edit_body": false,
+    "manage": false,
+    "resolve": false
+   },
+   "comment_max_chars": 2000,
+   "doc": {
+    "has_hwpx": false,
+    "id": "d-000000000001",
+    "kind": "budget_estimate",
+    "kind_label": "연구개발비 산출내역(안)",
+    "title": "지어낸 문서",
+    "updated_at": "2026-12-26",
+    "version": 1
+   },
+   "items": [
+    {
+     "group": "",
+     "key": "months",
+     "text": "12개월",
+     "title": "연구기간"
+    },
+    {
+     "group": "",
+     "key": "total_table",
+     "text": "내부인건비 (미지급): 22,746천원\n외부인건비: 777천원\n인건비 소계: 23,523천원\n연구시설·장비·재료비: 3,750천원\n연구활동비: 900천원\n직접비 소계: 4,650천원\n위탁연구비: 3,000천원\n과학문화활동비: 50천원",
+     "title": "총괄표"
+    },
+    {
+     "group": "",
+     "key": "net_total",
+     "text": "8,477천원",
+     "title": "실제 소요예산(내부인건비 제외)"
+    },
+    {
+     "group": "",
+     "key": "gross_total",
+     "text": "31,223천원",
+     "title": "총계(내부인건비 포함)"
+    },
+    {
+     "group": "비목별 명세",
+     "key": "detail_labor_internal",
+     "text": "1. ZQ0001K · ZQ0003K · ZQ0004K · 대표호봉(월) 5,123천원 × 12개월 × 참여율 37% · 금액 22,746천원 · 비고: ZQ0005K\n합계 22,746천원",
+     "title": "내부인건비 (미지급)"
+    },
+    {
+     "group": "비목별 명세",
+     "key": "detail_labor_external",
+     "text": "1. ZQ0006K · ZQ0008K · ZQ0009K · 대표호봉(월) 4,321천원 × 12개월 × 참여율 41% · 금액 777천원(넣은 금액으로 계산) · 비고: ZQ0010K\n합계 777천원",
+     "title": "외부인건비"
+    },
+    {
+     "group": "비목별 명세",
+     "key": "detail_direct_equipment",
+     "text": "1. ZQ0011K · ZQ0012K · ZQ0013K · 수량 3ZQ0014K × 단가 1,250천원 · 금액 3,750천원 · 비고: ZQ0015K\n합계 3,750천원",
+     "title": "연구시설·장비·재료비"
+    },
+    {
+     "group": "비목별 명세",
+     "key": "detail_direct_activity",
+     "text": "1. 국내여비 · 산출근거: ZQ0016K · 금액 900천원 · 비고: ZQ0017K\n합계 900천원",
+     "title": "연구활동비"
+    },
+    {
+     "group": "비목별 명세",
+     "key": "detail_commissioned",
+     "text": "1. ZQ0018K · 용역 · 시작일 2027.01 · 종료일 2027.06 · 개월수 6 · 금액 3,000천원 · 비고: ZQ0019K\n합계 3,000천원",
+     "title": "위탁연구비"
+    },
+    {
+     "group": "비목별 명세",
+     "key": "detail_indirect",
+     "text": "1. ZQ0020K · 산출근거: ZQ0021K · 금액 50천원 · 비고: ZQ0022K\n합계 50천원",
+     "title": "과학문화활동비"
+    },
+    {
+     "group": "",
+     "key": "whole",
+     "text": "",
+     "title": "문서 전체"
+    }
+   ],
+   "level": "comment",
+   "level_label": "의견 쓰기",
+   "memo_max_chars": 20,
+   "role": "commenter",
+   "role_label": "공유받은 문서 · 의견 쓰기",
+   "trust": "untrusted"
+  }
+ },
+ "expected_outcomes": {
+  "/v1/docs/{doc_id}": {
+   "doc": {
+    "content": {
+     "candidates": [
+      {
+       "basis": [
+        ""
+       ],
+       "basis_titles": [
+        "ZQ0009K"
+       ],
+       "branch": "patent",
+       "department": "ZQ0016K",
+       "difference": "ZQ0014K",
+       "id": "patent-1",
+       "similar": [
+        {
+         "branch": "patent",
+         "by": "ZQ0011K",
+         "ref": "",
+         "source_label": "ZQ0012K",
+         "title": "ZQ0010K",
+         "url": "https://example.com/ZQ0013K",
+         "year": 2024
+        }
+       ],
+       "target": "ZQ0017K",
+       "title": "ZQ0007K"
+      }
+     ],
+     "chosen": [
+      "patent-1"
+     ],
+     "more": [
+      {
+       "basis": [
+        ""
+       ],
+       "basis_titles": [
+        "ZQ0033K"
+       ],
+       "department": "ZQ0035K",
+       "id": "manual-1",
+       "kind": "manual",
+       "kind_label": "ZQ0030K",
+       "target": "ZQ0036K",
+       "title": "ZQ0031K"
+      }
+     ],
+     "more_chosen": [
+      "manual-1"
+     ],
+     "source": {
+      "origin": "run",
+      "title": "ZQ0003K"
+     }
+    },
+    "form_id": null,
+    "form_name": null,
+    "id": "d-000000000001",
+    "kind": "expected_outcomes",
+    "kind_label": "예상 성과(안)",
+    "shared": true,
+    "title": "지어낸 문서",
+    "updated_at": "2026-12-26",
+    "version": 1
+   }
+  },
+  "/v1/outcomes/{doc_id}": {
+   "outcomes": {
+    "branches": [
+     {
+      "candidates": [
+       {
+        "basis": [
+         {
+          "title": "ZQ0009K"
+         }
+        ],
+        "chosen": true,
+        "department": "ZQ0016K",
+        "difference": "ZQ0014K",
+        "id": "patent-1",
+        "no_similar": false,
+        "similar": [
+         {
+          "by": "ZQ0011K",
+          "source_label": "ZQ0012K",
+          "title": "ZQ0010K",
+          "url": "https://example.com/ZQ0013K",
+          "year": 2024
+         }
+        ],
+        "target": "ZQ0017K",
+        "title": "ZQ0007K"
+       }
+      ],
+      "key": "patent",
+      "label": "특허",
+      "rule": "연구개발 규정 시행세칙 제55조 제1호"
+     },
+     {
+      "candidates": [
+       {
+        "basis": [
+         {
+          "title": "ZQ0033K"
+         }
+        ],
+        "chosen": true,
+        "department": "ZQ0035K",
+        "difference": "",
+        "id": "manual-1",
+        "no_similar": false,
+        "similar": [],
+        "target": "ZQ0036K",
+        "title": "ZQ0031K"
+       }
+      ],
+      "key": "manual",
+      "label": "매뉴얼·지침",
+      "rule": "연구개발 규정 시행세칙 별지 제3호서식 5. 활용방안 \"아. 매뉴얼 작성 및 배포\""
+     }
+    ],
+    "chosen": [
+     "patent-1",
+     "manual-1"
+    ],
+    "doc_id": "d-000000000001",
+    "editable": false,
+    "name": "예상 성과(안)",
+    "notice": "공유받은 예상 성과(안)입니다. 문서 주인이 고른 것만 보이고, 확정된 성과가 아닙니다.",
+    "shared": true,
+    "source": {
+     "label": "제안서",
+     "origin": "run",
+     "title": "ZQ0003K"
+    },
+    "title": "지어낸 문서",
+    "trust": "untrusted",
+    "updated_at": "2026-12-26",
+    "version": 1
+   }
+  },
+  "/v1/shares/docs/{doc_id}": {
+   "can": {
+    "comment": true,
+    "edit_body": false,
+    "manage": false,
+    "resolve": false
+   },
+   "comment_max_chars": 2000,
+   "doc": {
+    "has_hwpx": false,
+    "id": "d-000000000001",
+    "kind": "expected_outcomes",
+    "kind_label": "예상 성과(안)",
+    "title": "지어낸 문서",
+    "updated_at": "2026-12-26",
+    "version": 1
+   },
+   "items": [
+    {
+     "group": "",
+     "key": "patent",
+     "text": "「ZQ0007K」\n나온 곳: ZQ0009K\n차이점: ZQ0014K",
+     "title": "특허"
+    },
+    {
+     "group": "",
+     "key": "manual",
+     "text": "「ZQ0031K」\n나온 곳: ZQ0033K\n쓸 부서: ZQ0035K\n적용 대상: ZQ0036K",
+     "title": "ZQ0030K"
+    },
+    {
+     "group": "",
+     "key": "whole",
+     "text": "",
+     "title": "문서 전체"
+    }
+   ],
+   "level": "comment",
+   "level_label": "의견 쓰기",
+   "memo_max_chars": 20,
+   "role": "commenter",
+   "role_label": "공유받은 문서 · 의견 쓰기",
+   "trust": "untrusted"
+  }
+ },
+ "feasibility_review": {
+  "/v1/docs/{doc_id}": {
+   "doc": {
+    "content": {
+     "values": {
+      "contact": "ZQ0004K",
+      "necessity": [
+       "ZQ0015K",
+       "ZQ0016K"
+      ],
+      "other_opinion": [
+       "ZQ0022K",
+       "ZQ0023K"
+      ],
+      "prior_research": [
+       "ZQ0013K",
+       "ZQ0014K"
+      ],
+      "project_title": "ZQ0001K",
+      "proposal_reason": [
+       "ZQ0011K",
+       "ZQ0012K"
+      ],
+      "proposer_department": [
+       "ZQ0009K",
+       "ZQ0010K"
+      ],
+      "rd_cost": [
+       "ZQ0017K",
+       "ZQ0018K"
+      ],
+      "research_objective": [
+       "ZQ0007K",
+       "ZQ0008K"
+      ],
+      "result_reason": [
+       "ZQ0020K",
+       "ZQ0021K"
+      ],
+      "review_background": [
+       "ZQ0005K",
+       "ZQ0006K"
+      ],
+      "reviewed_on": "ZQ0003K",
+      "reviewer": "ZQ0002K"
+     }
+    },
+    "form_id": "standard_annex02",
+    "form_name": "연구과제 타당성 검토 서식",
+    "id": "d-000000000001",
+    "kind": "feasibility_review",
+    "kind_label": "타당성 검토서",
+    "shared": true,
+    "title": "지어낸 문서",
+    "updated_at": "2026-12-26",
+    "version": 1
+   }
+  },
+  "/v1/shares/docs/{doc_id}": {
+   "can": {
+    "comment": true,
+    "edit_body": false,
+    "manage": false,
+    "resolve": false
+   },
+   "comment_max_chars": 2000,
+   "doc": {
+    "has_hwpx": true,
+    "id": "d-000000000001",
+    "kind": "feasibility_review",
+    "kind_label": "타당성 검토서",
+    "title": "지어낸 문서",
+    "updated_at": "2026-12-26",
+    "version": 1
+   },
+   "items": [
+    {
+     "group": "",
+     "key": "project_title",
+     "text": "ZQ0001K",
+     "title": "과제명"
+    },
+    {
+     "group": "",
+     "key": "reviewer",
+     "text": "ZQ0002K",
+     "title": "검토자"
+    },
+    {
+     "group": "",
+     "key": "reviewed_on",
+     "text": "ZQ0003K",
+     "title": "검토일"
+    },
+    {
+     "group": "",
+     "key": "contact",
+     "text": "ZQ0004K",
+     "title": "연락처"
+    },
+    {
+     "group": "과제개요",
+     "key": "review_background",
+     "text": "ZQ0005K\nZQ0006K",
+     "title": "검토배경"
+    },
+    {
+     "group": "과제개요",
+     "key": "research_objective",
+     "text": "ZQ0007K\nZQ0008K",
+     "title": "연구목적"
+    },
+    {
+     "group": "제안내용",
+     "key": "proposer_department",
+     "text": "ZQ0009K\nZQ0010K",
+     "title": "제안부서"
+    },
+    {
+     "group": "제안내용",
+     "key": "proposal_reason",
+     "text": "ZQ0011K\nZQ0012K",
+     "title": "제안사유"
+    },
+    {
+     "group": "연구타당성 검토",
+     "key": "prior_research",
+     "text": "ZQ0013K\nZQ0014K",
+     "title": "선행연구(중복성검토)"
+    },
+    {
+     "group": "연구타당성 검토",
+     "key": "necessity",
+     "text": "ZQ0015K\nZQ0016K",
+     "title": "연구필요성"
+    },
+    {
+     "group": "연구개발비 소요 검토",
+     "key": "rd_cost",
+     "text": "ZQ0017K\nZQ0018K",
+     "title": "연구개발비 소요 검토"
+    },
+    {
+     "group": "검토결과",
+     "key": "result_reason",
+     "text": "ZQ0020K\nZQ0021K",
+     "title": "사유"
+    },
+    {
+     "group": "검토결과",
+     "key": "other_opinion",
+     "text": "ZQ0022K\nZQ0023K",
+     "title": "기타의견"
+    },
+    {
+     "group": "",
+     "key": "whole",
+     "text": "",
+     "title": "문서 전체"
+    }
+   ],
+   "level": "comment",
+   "level_label": "의견 쓰기",
+   "memo_max_chars": 20,
+   "role": "commenter",
+   "role_label": "공유받은 문서 · 의견 쓰기",
+   "trust": "untrusted"
+  }
+ },
+ "invention_disclosure": {
+  "/v1/docs/{doc_id}": {
+   "doc": {
+    "content": {
+     "source": {
+      "origin": "run",
+      "title": "ZQ0006K"
+     },
+     "values": {
+      "background": [
+       "ZQ0012K"
+      ],
+      "disclosure_status": "ZQ0019K",
+      "effects": [
+       "ZQ0016K"
+      ],
+      "embodiment": [
+       "ZQ0015K"
+      ],
+      "invention_title": "ZQ0010K",
+      "prior_art": [
+       "ZQ0017K"
+      ],
+      "problem": [
+       "ZQ0013K"
+      ],
+      "related_project": "ZQ0018K",
+      "solution": [
+       "ZQ0014K"
+      ],
+      "tech_field": [
+       "ZQ0011K"
+      ]
+     }
+    },
+    "form_id": null,
+    "form_name": null,
+    "id": "d-000000000001",
+    "kind": "invention_disclosure",
+    "kind_label": "직무발명 신고서 초안",
+    "shared": true,
+    "title": "지어낸 문서",
+    "updated_at": "2026-12-26",
+    "version": 1
+   }
+  },
+  "/v1/patents/{doc_id}": {
+   "patent": {
+    "banner": "변리사 검토용 초안 — 출원 서류로 바로 쓰지 마십시오",
+    "disclosure": {
+     "blank_note": "발명자·기여도는 앱이 채우지 않습니다 — 직접 적어 주십시오.",
+     "form_note": "사내 직무발명 신고서 양식 원본이 없어 일반적인 직무발명 신고 항목으로 정리했습니다. 사내 양식과 항목이 다를 수 있습니다.",
+     "items": [
+      {
+       "group": "발명의 내용",
+       "key": "invention_title",
+       "kind": "text",
+       "title": "발명의 명칭",
+       "value": "ZQ0010K",
+       "who": "ai"
+      },
+      {
+       "group": "발명의 내용",
+       "key": "tech_field",
+       "kind": "paragraphs",
+       "title": "기술 분야",
+       "value": [
+        "ZQ0011K"
+       ],
+       "who": "ai"
+      },
+      {
+       "group": "발명의 내용",
+       "key": "background",
+       "kind": "paragraphs",
+       "title": "배경기술",
+       "value": [
+        "ZQ0012K"
+       ],
+       "who": "ai"
+      },
+      {
+       "group": "발명의 내용",
+       "key": "problem",
+       "kind": "paragraphs",
+       "title": "해결하려는 과제",
+       "value": [
+        "ZQ0013K"
+       ],
+       "who": "ai"
+      },
+      {
+       "group": "발명의 내용",
+       "key": "solution",
+       "kind": "paragraphs",
+       "title": "과제의 해결 수단",
+       "value": [
+        "ZQ0014K"
+       ],
+       "who": "ai"
+      },
+      {
+       "group": "발명의 내용",
+       "key": "effects",
+       "kind": "paragraphs",
+       "title": "발명의 효과",
+       "value": [
+        "ZQ0016K"
+       ],
+       "who": "ai"
+      },
+      {
+       "group": "발명의 내용",
+       "key": "embodiment",
+       "kind": "paragraphs",
+       "title": "실시 예",
+       "value": [
+        "ZQ0015K"
+       ],
+       "who": "ai"
+      },
+      {
+       "group": "관련 정보",
+       "key": "prior_art",
+       "kind": "paragraphs",
+       "title": "선행기술 조사 결과",
+       "value": [
+        "ZQ0017K"
+       ],
+       "who": "app"
+      },
+      {
+       "group": "관련 정보",
+       "key": "related_project",
+       "kind": "text",
+       "title": "관련 과제",
+       "value": "ZQ0018K",
+       "who": "app"
+      },
+      {
+       "group": "관련 정보",
+       "key": "disclosure_status",
+       "kind": "text",
+       "title": "공개 여부",
+       "value": "ZQ0019K",
+       "who": "human"
+      },
+      {
+       "group": "발명자",
+       "key": "inventors",
+       "kind": "blank",
+       "title": "발명자",
+       "value": "",
+       "who": "blank"
+      },
+      {
+       "group": "발명자",
+       "key": "contribution",
+       "kind": "blank",
+       "title": "기여도",
+       "value": "",
+       "who": "blank"
+      }
+     ],
+     "source": {
+      "label": "제안서",
+      "origin": "run",
+      "title": "ZQ0006K"
+     }
+    },
+    "doc_id": "d-000000000001",
+    "editable": false,
+    "kind": "invention_disclosure",
+    "kind_label": "직무발명 신고서 초안",
+    "shared": true,
+    "step": 2,
+    "title": "지어낸 문서",
+    "trust": "untrusted",
+    "updated_at": "2026-12-26",
+    "version": 1
+   }
+  },
+  "/v1/shares/docs/{doc_id}": {
+   "can": {
+    "comment": true,
+    "edit_body": false,
+    "manage": false,
+    "resolve": false
+   },
+   "comment_max_chars": 2000,
+   "doc": {
+    "has_hwpx": false,
+    "id": "d-000000000001",
+    "kind": "invention_disclosure",
+    "kind_label": "직무발명 신고서 초안",
+    "title": "지어낸 문서",
+    "updated_at": "2026-12-26",
+    "version": 1
+   },
+   "items": [
+    {
+     "group": "",
+     "key": "whole",
+     "text": "ZQ0006K",
+     "title": "문서 전체"
+    }
+   ],
+   "level": "comment",
+   "level_label": "의견 쓰기",
+   "memo_max_chars": 20,
+   "role": "commenter",
+   "role_label": "공유받은 문서 · 의견 쓰기",
+   "trust": "untrusted"
+  }
+ },
+ "patent_spec": {
+  "/v1/docs/{doc_id}": {
+   "doc": {
+    "content": {
+     "claims": [
+      {
+       "kind": "independent",
+       "n": 1,
+       "refers": null,
+       "text": "ZQ0016K"
+      }
+     ],
+     "reference_signs": [
+      {
+       "name": "ZQ0015K",
+       "sign": "10"
+      }
+     ],
+     "sections": {
+      "background": [
+       "ZQ0009K"
+      ],
+      "drawings": [
+       "ZQ0013K"
+      ],
+      "effects": [
+       "ZQ0012K"
+      ],
+      "embodiment": [
+       "ZQ0014K"
+      ],
+      "problem": [
+       "ZQ0010K"
+      ],
+      "solution": [
+       "ZQ0011K"
+      ],
+      "tech_field": [
+       "ZQ0008K"
+      ]
+     },
+     "source": {
+      "origin": "run",
+      "title": "ZQ0006K"
+     }
+    },
+    "form_id": null,
+    "form_name": null,
+    "id": "d-000000000001",
+    "kind": "patent_spec",
+    "kind_label": "특허 명세서·청구항 초안",
+    "shared": true,
+    "title": "지어낸 문서",
+    "updated_at": "2026-12-26",
+    "version": 1
+   }
+  },
+  "/v1/patents/{doc_id}": {
+   "patent": {
+    "banner": "변리사 검토용 초안 — 출원 서류로 바로 쓰지 마십시오",
+    "doc_id": "d-000000000001",
+    "editable": false,
+    "kind": "patent_spec",
+    "kind_label": "특허 명세서·청구항 초안",
+    "shared": true,
+    "spec": {
+     "claims": [
+      {
+       "kind": "independent",
+       "line": "【청구항 1】 ZQ0016K",
+       "n": 1,
+       "refers": null,
+       "text": "ZQ0016K"
+      }
+     ],
+     "drawings_note": "도면은 직접 그려 주십시오 — 앱은 도면을 만들지 않습니다.",
+     "independent": 1,
+     "reference_signs": [
+      {
+       "name": "ZQ0015K",
+       "sign": "10"
+      }
+     ],
+     "sections": [
+      {
+       "key": "tech_field",
+       "lines": [
+        "ZQ0008K"
+       ],
+       "title": "기술 분야"
+      },
+      {
+       "key": "background",
+       "lines": [
+        "ZQ0009K"
+       ],
+       "title": "배경기술"
+      },
+      {
+       "key": "problem",
+       "lines": [
+        "ZQ0010K"
+       ],
+       "title": "해결하려는 과제"
+      },
+      {
+       "key": "solution",
+       "lines": [
+        "ZQ0011K"
+       ],
+       "title": "과제의 해결 수단"
+      },
+      {
+       "key": "effects",
+       "lines": [
+        "ZQ0012K"
+       ],
+       "title": "발명의 효과"
+      },
+      {
+       "key": "drawings",
+       "lines": [
+        "ZQ0013K"
+       ],
+       "title": "도면의 간단한 설명"
+      },
+      {
+       "key": "embodiment",
+       "lines": [
+        "ZQ0014K"
+       ],
+       "title": "발명을 실시하기 위한 구체적인 내용"
+      }
+     ],
+     "source": {
+      "label": "제안서",
+      "origin": "run",
+      "title": "ZQ0006K"
+     }
+    },
+    "step": 3,
+    "title": "지어낸 문서",
+    "trust": "untrusted",
+    "updated_at": "2026-12-26",
+    "version": 1
+   }
+  },
+  "/v1/shares/docs/{doc_id}": {
+   "can": {
+    "comment": true,
+    "edit_body": false,
+    "manage": false,
+    "resolve": false
+   },
+   "comment_max_chars": 2000,
+   "doc": {
+    "has_hwpx": false,
+    "id": "d-000000000001",
+    "kind": "patent_spec",
+    "kind_label": "특허 명세서·청구항 초안",
+    "title": "지어낸 문서",
+    "updated_at": "2026-12-26",
+    "version": 1
+   },
+   "items": [
+    {
+     "group": "",
+     "key": "whole",
+     "text": "ZQ0006K\nZQ0015K\nZQ0016K",
+     "title": "문서 전체"
+    }
+   ],
+   "level": "comment",
+   "level_label": "의견 쓰기",
+   "memo_max_chars": 20,
+   "role": "commenter",
+   "role_label": "공유받은 문서 · 의견 쓰기",
+   "trust": "untrusted"
+  }
+ },
+ "plan_self_eval": {
+  "/v1/docs/{doc_id}": {
+   "doc": {
+    "content": {
+     "values": {
+      "cost": "ZQ0003K",
+      "department": "ZQ0004K",
+      "evaluation": {
+       "budget": {
+        "opinion": "ZQ0027K",
+        "score": "ZQ0026K"
+       },
+       "effect": {
+        "opinion": "ZQ0021K",
+        "score": "ZQ0020K"
+       },
+       "goal": {
+        "opinion": "ZQ0017K",
+        "score": "ZQ0016K"
+       },
+       "need_1": {
+        "opinion": "ZQ0011K",
+        "score": "ZQ0010K"
+       },
+       "need_2": {
+        "opinion": "ZQ0013K",
+        "score": "ZQ0012K"
+       },
+       "need_3": {
+        "opinion": "ZQ0015K",
+        "score": "ZQ0014K"
+       },
+       "plan": {
+        "opinion": "ZQ0025K",
+        "score": "ZQ0024K"
+       },
+       "system": {
+        "opinion": "ZQ0019K",
+        "score": "ZQ0018K"
+       },
+       "title": {
+        "opinion": "ZQ0009K",
+        "score": "ZQ0008K"
+       },
+       "utilization": {
+        "opinion": "ZQ0023K",
+        "score": "ZQ0022K"
+       }
+      },
+      "lead": "ZQ0005K",
+      "period": "ZQ0002K",
+      "project_title": "ZQ0001K",
+      "proposer_department": "ZQ0007K",
+      "user_department": "ZQ0006K"
+     }
+    },
+    "form_id": "standard_annex04",
+    "form_name": "연구개발과제 평가서",
+    "id": "d-000000000001",
+    "kind": "plan_self_eval",
+    "kind_label": "평가 기준 자가 점검",
+    "shared": true,
+    "title": "지어낸 문서",
+    "updated_at": "2026-12-26",
+    "version": 1
+   }
+  },
+  "/v1/shares/docs/{doc_id}": {
+   "can": {
+    "comment": true,
+    "edit_body": false,
+    "manage": false,
+    "resolve": false
+   },
+   "comment_max_chars": 2000,
+   "doc": {
+    "has_hwpx": true,
+    "id": "d-000000000001",
+    "kind": "plan_self_eval",
+    "kind_label": "평가 기준 자가 점검",
+    "title": "지어낸 문서",
+    "updated_at": "2026-12-26",
+    "version": 1
+   },
+   "items": [
+    {
+     "group": "",
+     "key": "project_title",
+     "text": "ZQ0001K",
+     "title": "과제명"
+    },
+    {
+     "group": "",
+     "key": "period",
+     "text": "ZQ0002K",
+     "title": "연구기간"
+    },
+    {
+     "group": "",
+     "key": "cost",
+     "text": "ZQ0003K",
+     "title": "연구비"
+    },
+    {
+     "group": "",
+     "key": "department",
+     "text": "ZQ0004K",
+     "title": "수행부서"
+    },
+    {
+     "group": "",
+     "key": "lead",
+     "text": "ZQ0005K",
+     "title": "연구책임자"
+    },
+    {
+     "group": "",
+     "key": "user_department",
+     "text": "ZQ0006K",
+     "title": "활용부서"
+    },
+    {
+     "group": "",
+     "key": "proposer_department",
+     "text": "ZQ0007K",
+     "title": "제안부서"
+    },
+    {
+     "group": "",
+     "key": "evaluation",
+     "text": "연구과제명 — 점수: ZQ0008K · 검토의견: ZQ0009K\n연구개발 필요성 (1) — 점수: ZQ0010K · 검토의견: ZQ0011K\n연구개발 필요성 (2) — 점수: ZQ0012K · 검토의견: ZQ0013K\n연구개발 필요성 (3) — 점수: ZQ0014K · 검토의견: ZQ0015K\n목표 및 내용 — 점수: ZQ0016K · 검토의견: ZQ0017K\n추진체계 — 점수: ZQ0018K · 검토의견: ZQ0019K\n기대효과 — 점수: ZQ0020K · 검토의견: ZQ0021K\n활용방안 — 점수: ZQ0022K · 검토의견: ZQ0023K\n연구추진계획 — 점수: ZQ0024K · 검토의견: ZQ0025K\n연구개발비 — 점수: ZQ0026K · 검토의견: ZQ0027K",
+     "title": "평가항목별 점수·검토의견"
+    },
+    {
+     "group": "",
+     "key": "whole",
+     "text": "",
+     "title": "문서 전체"
+    }
+   ],
+   "level": "comment",
+   "level_label": "의견 쓰기",
+   "memo_max_chars": 20,
+   "role": "commenter",
+   "role_label": "공유받은 문서 · 의견 쓰기",
+   "trust": "untrusted"
+  }
+ },
+ "prior_art": {
+  "/v1/docs/{doc_id}": {
+   "doc": {
+    "content": {
+     "comparisons": [
+      {
+       "common": "ZQ0023K",
+       "difference": "ZQ0024K",
+       "ref": "a1b2c3d4e5f6"
+      }
+     ],
+     "patents": [
+      {
+       "applicant": "ZQ0019K",
+       "gist": "ZQ0020K",
+       "number": "ZQ0017K",
+       "ref": "a1b2c3d4e5f6",
+       "source_label": "ZQ0021K",
+       "title": "ZQ0018K",
+       "url": "https://example.com/ZQ0022K",
+       "year": 2023
+      }
+     ],
+     "search": {
+      "searched_at": "2026-12-20T01:02:03Z"
+     },
+     "source": {
+      "origin": "run",
+      "title": "ZQ0006K"
+     },
+     "summary": [
+      "ZQ0010K"
+     ]
+    },
+    "form_id": null,
+    "form_name": null,
+    "id": "d-000000000001",
+    "kind": "prior_art",
+    "kind_label": "선행기술 조사서",
+    "shared": true,
+    "title": "지어낸 문서",
+    "updated_at": "2026-12-26",
+    "version": 1
+   }
+  },
+  "/v1/patents/{doc_id}": {
+   "patent": {
+    "banner": "변리사 검토용 초안 — 출원 서류로 바로 쓰지 마십시오",
+    "doc_id": "d-000000000001",
+    "editable": false,
+    "kind": "prior_art",
+    "kind_label": "선행기술 조사서",
+    "prior_art": {
+     "patents": [
+      {
+       "applicant": "ZQ0019K",
+       "common": "ZQ0023K",
+       "difference": "ZQ0024K",
+       "gist": "ZQ0020K",
+       "no": 1,
+       "no_comparison": false,
+       "number": "ZQ0017K",
+       "ref": "a1b2c3d4e5f6",
+       "source_label": "ZQ0021K",
+       "title": "ZQ0018K",
+       "url": "https://example.com/ZQ0022K",
+       "year": 2023
+      }
+     ],
+     "search": {
+      "searched_at": "2026-12-20 10:02"
+     },
+     "source": {
+      "label": "제안서",
+      "origin": "run",
+      "title": "ZQ0006K"
+     },
+     "summary": [
+      "ZQ0010K"
+     ]
+    },
+    "shared": true,
+    "step": 1,
+    "title": "지어낸 문서",
+    "trust": "untrusted",
+    "updated_at": "2026-12-26",
+    "version": 1
+   }
+  },
+  "/v1/shares/docs/{doc_id}": {
+   "can": {
+    "comment": true,
+    "edit_body": false,
+    "manage": false,
+    "resolve": false
+   },
+   "comment_max_chars": 2000,
+   "doc": {
+    "has_hwpx": false,
+    "id": "d-000000000001",
+    "kind": "prior_art",
+    "kind_label": "선행기술 조사서",
+    "title": "지어낸 문서",
+    "updated_at": "2026-12-26",
+    "version": 1
+   },
+   "items": [
+    {
+     "group": "",
+     "key": "whole",
+     "text": "ZQ0006K\nZQ0018K",
+     "title": "문서 전체"
+    }
+   ],
+   "level": "comment",
+   "level_label": "의견 쓰기",
+   "memo_max_chars": 20,
+   "role": "commenter",
+   "role_label": "공유받은 문서 · 의견 쓰기",
+   "trust": "untrusted"
+  }
+ },
+ "promo": {
+  "/v1/docs/{doc_id}": {
+   "doc": {
+    "content": {
+     "kinds": [
+      "press",
+      "news",
+      "video"
+     ],
+     "news": {
+      "body": [
+       "ZQ0005K"
+      ],
+      "title": "ZQ0004K"
+     },
+     "press": {
+      "body": [
+       "ZQ0003K"
+      ],
+      "subtitle": "ZQ0002K",
+      "title": "ZQ0001K"
+     },
+     "stage": "start",
+     "video": {
+      "scenes": [
+       {
+        "caption": "ZQ0007K",
+        "narration": "ZQ0008K",
+        "scene": "ZQ0006K"
+       }
+      ]
+     }
+    },
+    "form_id": null,
+    "form_name": null,
+    "id": "d-000000000001",
+    "kind": "promo",
+    "kind_label": "연구과제 홍보문",
+    "shared": true,
+    "title": "지어낸 문서",
+    "updated_at": "2026-12-26",
+    "version": 1
+   }
+  },
+  "/v1/promo/{doc_id}": {
+   "promo": {
+    "caution": {
+     "filed_notice": null,
+     "on": false,
+     "patent": "none",
+     "text": null,
+     "title": null
+    },
+    "confirm": {
+     "confirmed": true,
+     "label": "홍보해도 되는 과제임을 확인했습니다",
+     "needed": true
+    },
+    "doc_id": "d-000000000001",
+    "editable": false,
+    "kinds": [
+     {
+      "key": "press",
+      "label": "보도자료"
+     },
+     {
+      "key": "news",
+      "label": "사내 소식"
+     },
+     {
+      "key": "video",
+      "label": "영상 대본"
+     }
+    ],
+    "news": {
+     "body": [
+      "ZQ0005K"
+     ],
+     "title": "ZQ0004K"
+    },
+    "notice": "초안 — 홍보 담당 확인 전 배포하지 마십시오",
+    "press": {
+     "body": [
+      "ZQ0003K"
+     ],
+     "contact": "",
+     "subtitle": "ZQ0002K",
+     "title": "ZQ0001K"
+    },
+    "shared": true,
+    "source": {
+     "line": "근거: 연구계획서 「ZQ0017K」",
+     "title": "ZQ0012K"
+    },
+    "stage": "start",
+    "stage_label": "시작",
+    "stage_line": "홍보 단계: 시작",
+    "title": "지어낸 문서",
+    "trust": "untrusted",
+    "updated_at": "2026-12-26",
+    "version": 1,
+    "video": {
+     "scenes": [
+      {
+       "caption": "ZQ0007K",
+       "narration": "ZQ0008K",
+       "scene": "ZQ0006K"
+      }
+     ]
+    }
+   }
+  },
+  "/v1/shares/docs/{doc_id}": {
+   "can": {
+    "comment": true,
+    "edit_body": false,
+    "manage": false,
+    "resolve": false
+   },
+   "comment_max_chars": 2000,
+   "doc": {
+    "has_hwpx": false,
+    "id": "d-000000000001",
+    "kind": "promo",
+    "kind_label": "연구과제 홍보문",
+    "title": "지어낸 문서",
+    "updated_at": "2026-12-26",
+    "version": 1
+   },
+   "items": [
+    {
+     "group": "",
+     "key": "whole",
+     "text": "ZQ0001K\nZQ0004K",
+     "title": "문서 전체"
+    }
+   ],
+   "level": "comment",
+   "level_label": "의견 쓰기",
+   "memo_max_chars": 20,
+   "role": "commenter",
+   "role_label": "공유받은 문서 · 의견 쓰기",
+   "trust": "untrusted"
+  }
+ },
+ "refined_proposal": {
+  "/v1/docs/{doc_id}": {
+   "doc": {
+    "content": {
+     "final": {
+      "budget_account": "ZQ0056K",
+      "budget_amount": "ZQ0057K",
+      "department": "ZQ0081K",
+      "expected_management": [
+       "ZQ0070K",
+       "ZQ0071K"
+      ],
+      "expected_standing": [
+       "ZQ0074K",
+       "ZQ0075K"
+      ],
+      "expected_technology": [
+       "ZQ0072K",
+       "ZQ0073K"
+      ],
+      "method": [
+       "ZQ0068K",
+       "ZQ0069K"
+      ],
+      "objective": [
+       "ZQ0066K",
+       "ZQ0067K"
+      ],
+      "overlap_review": [
+       "ZQ0078K",
+       "ZQ0079K"
+      ],
+      "policy_importance": [
+       "ZQ0058K",
+       "ZQ0059K"
+      ],
+      "strategy_alignment": [
+       "ZQ0062K",
+       "ZQ0063K"
+      ],
+      "strategy_direction": "ZQ0064K",
+      "strategy_task": "ZQ0065K",
+      "task_type": [
+       "basic"
+      ],
+      "tech_importance": [
+       "ZQ0060K",
+       "ZQ0061K"
+      ],
+      "title": "ZQ0055K",
+      "utilization": [
+       "ZQ0076K",
+       "ZQ0077K"
+      ],
+      "utilization_methods": [
+       "strategy_plan"
+      ]
+     }
+    },
+    "form_id": null,
+    "form_name": null,
+    "id": "d-000000000001",
+    "kind": "refined_proposal",
+    "kind_label": "다듬은 제안서",
+    "shared": true,
+    "title": "지어낸 문서",
+    "updated_at": "2026-12-26",
+    "version": 1
+   }
+  },
+  "/v1/shares/docs/{doc_id}": {
+   "can": {
+    "comment": true,
+    "edit_body": false,
+    "manage": false,
+    "resolve": false
+   },
+   "comment_max_chars": 2000,
+   "doc": {
+    "has_hwpx": false,
+    "id": "d-000000000001",
+    "kind": "refined_proposal",
+    "kind_label": "다듬은 제안서",
+    "title": "지어낸 문서",
+    "updated_at": "2026-12-26",
+    "version": 1
+   },
+   "items": [
+    {
+     "group": "1. 연구개요",
+     "key": "title",
+     "text": "ZQ0055K",
+     "title": "연구과제명"
+    },
+    {
+     "group": "1. 연구개요",
+     "key": "budget_account",
+     "text": "ZQ0056K",
+     "title": "소요예산(추정액) 예산과목"
+    },
+    {
+     "group": "1. 연구개요",
+     "key": "budget_amount",
+     "text": "ZQ0057K",
+     "title": "소요예산(추정액) 금액(천원)"
+    },
+    {
+     "group": "1. 연구개요",
+     "key": "task_type",
+     "text": "기초연구",
+     "title": "과제유형"
+    },
+    {
+     "group": "2. 연구배경 및 목적(제안사유)",
+     "key": "policy_importance",
+     "text": "ZQ0058K\nZQ0059K",
+     "title": "정책적 중요도"
+    },
+    {
+     "group": "2. 연구배경 및 목적(제안사유)",
+     "key": "tech_importance",
+     "text": "ZQ0060K\nZQ0061K",
+     "title": "기술적 중요도"
+    },
+    {
+     "group": "2. 연구배경 및 목적(제안사유)",
+     "key": "strategy_alignment",
+     "text": "ZQ0062K\nZQ0063K",
+     "title": "공사 경영전략과의 정합성 등"
+    },
+    {
+     "group": "2. 연구배경 및 목적(제안사유)",
+     "key": "strategy_direction",
+     "text": "ZQ0064K",
+     "title": "전략방향"
+    },
+    {
+     "group": "2. 연구배경 및 목적(제안사유)",
+     "key": "strategy_task",
+     "text": "ZQ0065K",
+     "title": "전략과제"
+    },
+    {
+     "group": "2. 연구배경 및 목적(제안사유)",
+     "key": "objective",
+     "text": "ZQ0066K\nZQ0067K",
+     "title": "연구목적"
+    },
+    {
+     "group": "2. 연구배경 및 목적(제안사유)",
+     "key": "method",
+     "text": "ZQ0068K\nZQ0069K",
+     "title": "연구 방법 및 주요내용"
+    },
+    {
+     "group": "3. 기대효과",
+     "key": "expected_management",
+     "text": "ZQ0070K\nZQ0071K",
+     "title": "경영혁신 측면"
+    },
+    {
+     "group": "3. 기대효과",
+     "key": "expected_technology",
+     "text": "ZQ0072K\nZQ0073K",
+     "title": "기술혁신 측면"
+    },
+    {
+     "group": "3. 기대효과",
+     "key": "expected_standing",
+     "text": "ZQ0074K\nZQ0075K",
+     "title": "대외위상 측면"
+    },
+    {
+     "group": "4. 연구결과 활용계획",
+     "key": "utilization_methods",
+     "text": "가. 중장기 전략 및 주요업무계획 반영",
+     "title": "활용계획(해당 항목)"
+    },
+    {
+     "group": "4. 연구결과 활용계획",
+     "key": "utilization",
+     "text": "ZQ0076K\nZQ0077K",
+     "title": "실용화 계획"
+    },
+    {
+     "group": "5. 특이사항",
+     "key": "overlap_review",
+     "text": "ZQ0078K\nZQ0079K",
+     "title": "특이사항"
+    },
+    {
+     "group": "제안자",
+     "key": "proposed_on",
+     "text": "",
+     "title": "제안일자"
+    },
+    {
+     "group": "제안자",
+     "key": "department",
+     "text": "ZQ0081K",
+     "title": "제안부서"
+    },
+    {
+     "group": "제안자",
+     "key": "proposer_rank",
+     "text": "",
+     "title": "제안자 직급"
+    },
+    {
+     "group": "제안자",
+     "key": "proposer_name",
+     "text": "",
+     "title": "제안자 성명"
+    },
+    {
+     "group": "제안자",
+     "key": "proposer_phone",
+     "text": "",
+     "title": "제안자 연락처"
+    },
+    {
+     "group": "제안자",
+     "key": "head_rank",
+     "text": "",
+     "title": "제안부서장 직급"
+    },
+    {
+     "group": "제안자",
+     "key": "head_name",
+     "text": "",
+     "title": "제안부서장 성명"
+    },
+    {
+     "group": "제안자",
+     "key": "head_phone",
+     "text": "",
+     "title": "제안부서장 연락처"
+    },
+    {
+     "group": "",
+     "key": "whole",
+     "text": "",
+     "title": "문서 전체"
+    }
+   ],
+   "level": "comment",
+   "level_label": "의견 쓰기",
+   "memo_max_chars": 20,
+   "role": "commenter",
+   "role_label": "공유받은 문서 · 의견 쓰기",
+   "trust": "untrusted"
+  }
+ },
+ "report": {
+  "/v1/docs/{doc_id}": {
+   "doc": {
+    "content": {
+     "values": {
+      "background": [
+       "ZQ0010K",
+       "ZQ0011K"
+      ],
+      "category": [
+       "regular"
+      ],
+      "conduct_detail": [
+       "ZQ0008K",
+       "ZQ0009K"
+      ],
+      "conduct_method": [
+       "self"
+      ],
+      "dissemination": [
+       "ZQ0028K",
+       "ZQ0029K"
+      ],
+      "field": [
+       "management"
+      ],
+      "fund_government": "ZQ0005K",
+      "fund_korail": "ZQ0006K",
+      "fund_total": "ZQ0007K",
+      "goal": [
+       "ZQ0012K",
+       "ZQ0013K"
+      ],
+      "intellectual_property": [
+       {
+        "date": "ZQ0040K",
+        "kind": "ZQ0036K",
+        "number": "ZQ0039K",
+        "owner": "ZQ0041K",
+        "title": "ZQ0038K",
+        "type": "ZQ0037K"
+       }
+      ],
+      "lead": "ZQ0002K",
+      "licenses": [
+       {
+        "amount": "ZQ0048K",
+        "collected_on": "ZQ0047K",
+        "company": "ZQ0043K",
+        "contract": "ZQ0042K",
+        "end": "ZQ0046K",
+        "signed_on": "ZQ0044K",
+        "start": "ZQ0045K",
+        "type": "ZQ0049K"
+       }
+      ],
+      "main_content": [
+       "ZQ0014K",
+       "ZQ0015K"
+      ],
+      "members": "ZQ0003K",
+      "obstacles": [
+       "ZQ0032K",
+       "ZQ0033K"
+      ],
+      "other_outcomes": [
+       "ZQ0063K",
+       "ZQ0064K"
+      ],
+      "outcome_economic": [
+       "ZQ0020K",
+       "ZQ0021K"
+      ],
+      "outcome_other": [
+       "ZQ0024K",
+       "ZQ0025K"
+      ],
+      "outcome_technical": [
+       "ZQ0022K",
+       "ZQ0023K"
+      ],
+      "papers": [
+       {
+        "author": "ZQ0053K",
+        "date": "ZQ0054K",
+        "journal": "ZQ0052K",
+        "kind": "ZQ0050K",
+        "title": "ZQ0051K"
+       }
+      ],
+      "period": "ZQ0004K",
+      "plan_changes": [
+       "ZQ0016K",
+       "ZQ0017K"
+      ],
+      "project_title": "ZQ0001K",
+      "promotion": [
+       {
+        "content": "ZQ0057K",
+        "date": "ZQ0058K",
+        "kind": "ZQ0055K",
+        "media": "ZQ0056K"
+       }
+      ],
+      "prototype": [
+       {
+        "name": "ZQ0060K",
+        "notice_date": "ZQ0061K",
+        "occurred": "ZQ0059K",
+        "transferred": "ZQ0062K"
+       }
+      ],
+      "results": [
+       "ZQ0018K",
+       "ZQ0019K"
+      ],
+      "suggestions": [
+       "ZQ0034K",
+       "ZQ0035K"
+      ],
+      "task_type": [
+       "basic"
+      ],
+      "utilization_methods": [
+       "strategy_plan"
+      ],
+      "utilization_plan": [
+       "ZQ0026K",
+       "ZQ0027K"
+      ],
+      "utilization_record": [
+       "ZQ0030K",
+       "ZQ0031K"
+      ]
+     }
+    },
+    "form_id": "bylaw_annex06",
+    "form_name": "연구완료 (중간) 보고서",
+    "id": "d-000000000001",
+    "kind": "report",
+    "kind_label": "보고서",
+    "shared": true,
+    "title": "지어낸 문서",
+    "updated_at": "2026-12-26",
+    "version": 1
+   }
+  },
+  "/v1/shares/docs/{doc_id}": {
+   "can": {
+    "comment": true,
+    "edit_body": false,
+    "manage": false,
+    "resolve": false
+   },
+   "comment_max_chars": 2000,
+   "doc": {
+    "has_hwpx": true,
+    "id": "d-000000000001",
+    "kind": "report",
+    "kind_label": "보고서",
+    "title": "지어낸 문서",
+    "updated_at": "2026-12-26",
+    "version": 1
+   },
+   "items": [
+    {
+     "group": "Ⅰ. 과제 일반정보",
+     "key": "field",
+     "text": "경영",
+     "title": "분야"
+    },
+    {
+     "group": "Ⅰ. 과제 일반정보",
+     "key": "category",
+     "text": "기본",
+     "title": "과제구분"
+    },
+    {
+     "group": "Ⅰ. 과제 일반정보",
+     "key": "project_title",
+     "text": "ZQ0001K",
+     "title": "연구과제명"
+    },
+    {
+     "group": "Ⅰ. 과제 일반정보",
+     "key": "lead",
+     "text": "ZQ0002K",
+     "title": "연구과제책임자"
+    },
+    {
+     "group": "Ⅰ. 과제 일반정보",
+     "key": "members",
+     "text": "ZQ0003K",
+     "title": "참여연구원"
+    },
+    {
+     "group": "Ⅰ. 과제 일반정보",
+     "key": "period",
+     "text": "ZQ0004K",
+     "title": "연구기간"
+    },
+    {
+     "group": "Ⅰ. 과제 일반정보",
+     "key": "fund_government",
+     "text": "ZQ0005K",
+     "title": "연구개발비 정부출연금(천원)"
+    },
+    {
+     "group": "Ⅰ. 과제 일반정보",
+     "key": "fund_korail",
+     "text": "ZQ0006K",
+     "title": "연구개발비 공사부담금(천원)"
+    },
+    {
+     "group": "Ⅰ. 과제 일반정보",
+     "key": "fund_total",
+     "text": "ZQ0007K",
+     "title": "연구개발비 합계(천원)"
+    },
+    {
+     "group": "Ⅰ. 과제 일반정보",
+     "key": "conduct_method",
+     "text": "자체수행",
+     "title": "연구수행방법"
+    },
+    {
+     "group": "Ⅰ. 과제 일반정보",
+     "key": "conduct_detail",
+     "text": "ZQ0008K\nZQ0009K",
+     "title": "자문·용역 내역"
+    },
+    {
+     "group": "Ⅱ. 연구개발 주요내용",
+     "key": "background",
+     "text": "ZQ0010K\nZQ0011K",
+     "title": "1. 연구배경"
+    },
+    {
+     "group": "Ⅱ. 연구개발 주요내용",
+     "key": "goal",
+     "text": "ZQ0012K\nZQ0013K",
+     "title": "2. 연구목표"
+    },
+    {
+     "group": "Ⅱ. 연구개발 주요내용",
+     "key": "main_content",
+     "text": "ZQ0014K\nZQ0015K",
+     "title": "3. 주요 연구내용"
+    },
+    {
+     "group": "Ⅱ. 연구개발 주요내용",
+     "key": "plan_changes",
+     "text": "ZQ0016K\nZQ0017K",
+     "title": "4. 계획 대비 변경사항"
+    },
+    {
+     "group": "Ⅱ. 연구개발 주요내용",
+     "key": "results",
+     "text": "ZQ0018K\nZQ0019K",
+     "title": "5. 연구개발 결과"
+    },
+    {
+     "group": "6. 연구개발 성과",
+     "key": "outcome_economic",
+     "text": "ZQ0020K\nZQ0021K",
+     "title": "(1) 경제적인 성과"
+    },
+    {
+     "group": "6. 연구개발 성과",
+     "key": "outcome_technical",
+     "text": "ZQ0022K\nZQ0023K",
+     "title": "(2) 기술적인 성과"
+    },
+    {
+     "group": "6. 연구개발 성과",
+     "key": "outcome_other",
+     "text": "ZQ0024K\nZQ0025K",
+     "title": "(3) 기타 성과"
+    },
+    {
+     "group": "7. 활용계획",
+     "key": "task_type",
+     "text": "기초연구",
+     "title": "과제유형"
+    },
+    {
+     "group": "7. 활용계획",
+     "key": "utilization_methods",
+     "text": "가. 중장기 전략 및 주요업무계획 반영",
+     "title": "실용화 해당사항"
+    },
+    {
+     "group": "7. 활용계획",
+     "key": "utilization_plan",
+     "text": "ZQ0026K\nZQ0027K",
+     "title": "실용화 계획"
+    },
+    {
+     "group": "7. 활용계획",
+     "key": "dissemination",
+     "text": "ZQ0028K\nZQ0029K",
+     "title": "성과확산 방안"
+    },
+    {
+     "group": "7. 활용계획",
+     "key": "utilization_record",
+     "text": "ZQ0030K\nZQ0031K",
+     "title": "(2) 연구결과물 실용화 실적·계획·방안"
+    },
+    {
+     "group": "7. 활용계획",
+     "key": "obstacles",
+     "text": "ZQ0032K\nZQ0033K",
+     "title": "(3) 실용화 장애요인 및 애로사항"
+    },
+    {
+     "group": "Ⅱ. 연구개발 주요내용",
+     "key": "suggestions",
+     "text": "ZQ0034K\nZQ0035K",
+     "title": "8. 제안 및 애로사항"
+    },
+    {
+     "group": "Ⅲ. 연구개발 성과창출 노력",
+     "key": "intellectual_property",
+     "text": "구분: ZQ0036K · 종류: ZQ0037K · 명칭: ZQ0038K · 등록번호: ZQ0039K · 일자: ZQ0040K · 소유인(등록권리자): ZQ0041K",
+     "title": "1. 지식재산권"
+    },
+    {
+     "group": "Ⅲ. 연구개발 성과창출 노력",
+     "key": "licenses",
+     "text": "계약명: ZQ0042K · 실시 기업명: ZQ0043K · 계약 체결일: ZQ0044K · 기술사용 시작일: ZQ0045K · 기술사용 종료일: ZQ0046K · 징수일자: ZQ0047K · 징수금액(천원): ZQ0048K · 계약유형: ZQ0049K",
+     "title": "2. 기술실시계약"
+    },
+    {
+     "group": "Ⅲ. 연구개발 성과창출 노력",
+     "key": "papers",
+     "text": "종류: ZQ0050K · 논문명: ZQ0051K · 학술지명: ZQ0052K · 주저자명: ZQ0053K · 게재일자: ZQ0054K",
+     "title": "3. 참여연구원 연구논문 실적"
+    },
+    {
+     "group": "Ⅲ. 연구개발 성과창출 노력",
+     "key": "promotion",
+     "text": "종류: ZQ0055K · 홍보매체명: ZQ0056K · 홍보내용: ZQ0057K · 홍보일자: ZQ0058K",
+     "title": "4. 연구성과 홍보 실적"
+    },
+    {
+     "group": "Ⅲ. 연구개발 성과창출 노력",
+     "key": "prototype",
+     "text": "발생여부: ZQ0059K · 시제품명: ZQ0060K · 예상통보일: ZQ0061K · 이관여부: ZQ0062K",
+     "title": "5. 시제품 발생여부"
+    },
+    {
+     "group": "Ⅲ. 연구개발 성과창출 노력",
+     "key": "other_outcomes",
+     "text": "ZQ0063K\nZQ0064K",
+     "title": "6. 기타성과"
+    },
+    {
+     "group": "",
+     "key": "whole",
+     "text": "",
+     "title": "문서 전체"
+    }
+   ],
+   "level": "comment",
+   "level_label": "의견 쓰기",
+   "memo_max_chars": 20,
+   "role": "commenter",
+   "role_label": "공유받은 문서 · 의견 쓰기",
+   "trust": "untrusted"
+  }
+ },
+ "research_plan": {
+  "/v1/docs/{doc_id}": {
+   "doc": {
+    "content": {
+     "values": {
+      "budget_total": {
+       "commissioned": {
+        "note": "ZQ0121K",
+        "sum": "ZQ0120K",
+        "year1": "ZQ0118K",
+        "year2": "ZQ0119K"
+       },
+       "direct_activity": {
+        "note": "ZQ0113K",
+        "sum": "ZQ0112K",
+        "year1": "ZQ0110K",
+        "year2": "ZQ0111K"
+       },
+       "direct_equipment": {
+        "note": "ZQ0109K",
+        "sum": "ZQ0108K",
+        "year1": "ZQ0106K",
+        "year2": "ZQ0107K"
+       },
+       "direct_subtotal": {
+        "note": "ZQ0117K",
+        "sum": "ZQ0116K",
+        "year1": "ZQ0114K",
+        "year2": "ZQ0115K"
+       },
+       "indirect": {
+        "note": "ZQ0125K",
+        "sum": "ZQ0124K",
+        "year1": "ZQ0122K",
+        "year2": "ZQ0123K"
+       },
+       "labor_external": {
+        "note": "ZQ0101K",
+        "sum": "ZQ0100K",
+        "year1": "ZQ0098K",
+        "year2": "ZQ0099K"
+       },
+       "labor_internal": {
+        "note": "ZQ0097K",
+        "sum": "ZQ0096K",
+        "year1": "ZQ0094K",
+        "year2": "ZQ0095K"
+       },
+       "labor_subtotal": {
+        "note": "ZQ0105K",
+        "sum": "ZQ0104K",
+        "year1": "ZQ0102K",
+        "year2": "ZQ0103K"
+       },
+       "total": {
+        "note": "ZQ0129K",
+        "sum": "ZQ0128K",
+        "year1": "ZQ0126K",
+        "year2": "ZQ0127K"
+       }
+      },
+      "budget_year": {
+       "commissioned": {
+        "amount": "ZQ0142K",
+        "note": "ZQ0143K"
+       },
+       "direct_activity": {
+        "amount": "ZQ0138K",
+        "note": "ZQ0139K"
+       },
+       "direct_equipment": {
+        "amount": "ZQ0136K",
+        "note": "ZQ0137K"
+       },
+       "direct_subtotal": {
+        "amount": "ZQ0140K",
+        "note": "ZQ0141K"
+       },
+       "indirect": {
+        "amount": "ZQ0144K",
+        "note": "ZQ0145K"
+       },
+       "labor_external": {
+        "amount": "ZQ0132K",
+        "note": "ZQ0133K"
+       },
+       "labor_internal": {
+        "amount": "ZQ0130K",
+        "note": "ZQ0131K"
+       },
+       "labor_subtotal": {
+        "amount": "ZQ0134K",
+        "note": "ZQ0135K"
+       },
+       "total": {
+        "amount": "ZQ0146K",
+        "note": "ZQ0147K"
+       }
+      },
+      "cooperation": [
+       "ZQ0029K",
+       "ZQ0030K"
+      ],
+      "cost_activity": {
+       "advisory": {
+        "amount": "ZQ0183K",
+        "basis": "ZQ0182K",
+        "note": "ZQ0184K"
+       },
+       "conference": {
+        "amount": "ZQ0177K",
+        "basis": "ZQ0176K",
+        "note": "ZQ0178K"
+       },
+       "domestic_travel": {
+        "amount": "ZQ0174K",
+        "basis": "ZQ0173K",
+        "note": "ZQ0175K"
+       },
+       "printing": {
+        "amount": "ZQ0180K",
+        "basis": "ZQ0179K",
+        "note": "ZQ0181K"
+       }
+      },
+      "cost_commissioned": [
+       {
+        "end": "ZQ0188K",
+        "months": "ZQ0189K",
+        "note": "ZQ0191K",
+        "start": "ZQ0187K",
+        "task": "ZQ0185K",
+        "total": "ZQ0190K",
+        "type": "ZQ0186K"
+       }
+      ],
+      "cost_equipment": [
+       {
+        "amount": "ZQ0171K",
+        "item": "ZQ0166K",
+        "kind": "ZQ0165K",
+        "note": "ZQ0172K",
+        "price": "ZQ0170K",
+        "quantity": "ZQ0169K",
+        "spec": "ZQ0167K",
+        "unit": "ZQ0168K"
+       }
+      ],
+      "cost_indirect": [
+       {
+        "amount": "ZQ0194K",
+        "basis": "ZQ0193K",
+        "item": "ZQ0192K",
+        "note": "ZQ0195K"
+       }
+      ],
+      "cost_labor_external": [
+       {
+        "amount": "ZQ0163K",
+        "base": "ZQ0161K",
+        "kind": "ZQ0157K",
+        "name": "ZQ0158K",
+        "note": "ZQ0164K",
+        "rank": "ZQ0160K",
+        "rate": "ZQ0162K",
+        "series": "ZQ0159K"
+       }
+      ],
+      "cost_labor_internal": [
+       {
+        "amount": "ZQ0155K",
+        "base": "ZQ0153K",
+        "kind": "ZQ0149K",
+        "name": "ZQ0150K",
+        "note": "ZQ0156K",
+        "rank": "ZQ0152K",
+        "rate": "ZQ0154K",
+        "series": "ZQ0151K"
+       }
+      ],
+      "cost_period": "ZQ0148K",
+      "dept_cooperating": "ZQ0021K",
+      "dept_proposer": "ZQ0020K",
+      "dept_user": "ZQ0022K",
+      "differentiation": [
+       "ZQ0012K",
+       "ZQ0013K"
+      ],
+      "dissemination": [
+       "ZQ0039K",
+       "ZQ0040K"
+      ],
+      "effect_economic": [
+       "ZQ0031K",
+       "ZQ0032K"
+      ],
+      "effect_other": [
+       "ZQ0035K",
+       "ZQ0036K"
+      ],
+      "effect_technical": [
+       "ZQ0033K",
+       "ZQ0034K"
+      ],
+      "final_goal": [
+       "ZQ0014K",
+       "ZQ0015K"
+      ],
+      "importance_economic": [
+       "ZQ0002K",
+       "ZQ0003K"
+      ],
+      "importance_other": [
+       "ZQ0006K",
+       "ZQ0007K"
+      ],
+      "importance_technical": [
+       "ZQ0004K",
+       "ZQ0005K"
+      ],
+      "overlap_reason": "ZQ0011K",
+      "overlap_status": [
+       "partial"
+      ],
+      "period": "ZQ0041K",
+      "prior_research": [
+       {
+        "content": "ZQ0009K",
+        "org": "ZQ0008K",
+        "usage": "ZQ0010K"
+       }
+      ],
+      "progress": {
+       "cost": {
+        "m01": "ZQ0082K",
+        "m02": "ZQ0083K",
+        "m03": "ZQ0084K",
+        "m04": "ZQ0085K",
+        "m05": "ZQ0086K",
+        "m06": "ZQ0087K",
+        "m07": "ZQ0088K",
+        "m08": "ZQ0089K",
+        "m09": "ZQ0090K",
+        "m10": "ZQ0091K",
+        "m11": "ZQ0092K",
+        "m12": "ZQ0093K"
+       },
+       "cumulative": {
+        "m01": "ZQ0070K",
+        "m02": "ZQ0071K",
+        "m03": "ZQ0072K",
+        "m04": "ZQ0073K",
+        "m05": "ZQ0074K",
+        "m06": "ZQ0075K",
+        "m07": "ZQ0076K",
+        "m08": "ZQ0077K",
+        "m09": "ZQ0078K",
+        "m10": "ZQ0079K",
+        "m11": "ZQ0080K",
+        "m12": "ZQ0081K"
+       },
+       "monthly": {
+        "m01": "ZQ0058K",
+        "m02": "ZQ0059K",
+        "m03": "ZQ0060K",
+        "m04": "ZQ0061K",
+        "m05": "ZQ0062K",
+        "m06": "ZQ0063K",
+        "m07": "ZQ0064K",
+        "m08": "ZQ0065K",
+        "m09": "ZQ0066K",
+        "m10": "ZQ0067K",
+        "m11": "ZQ0068K",
+        "m12": "ZQ0069K"
+       }
+      },
+      "project_title": "ZQ0001K",
+      "schedule": [
+       {
+        "content": "ZQ0042K",
+        "cost": "ZQ0056K",
+        "m01": "ZQ0044K",
+        "m02": "ZQ0045K",
+        "m03": "ZQ0046K",
+        "m04": "ZQ0047K",
+        "m05": "ZQ0048K",
+        "m06": "ZQ0049K",
+        "m07": "ZQ0050K",
+        "m08": "ZQ0051K",
+        "m09": "ZQ0052K",
+        "m10": "ZQ0053K",
+        "m11": "ZQ0054K",
+        "m12": "ZQ0055K",
+        "note": "ZQ0057K",
+        "weight": "ZQ0043K"
+       }
+      ],
+      "staff": [
+       {
+        "affiliation": "ZQ0024K",
+        "name": "ZQ0026K",
+        "rank": "ZQ0025K",
+        "rate": "ZQ0028K",
+        "role": "ZQ0023K",
+        "work": "ZQ0027K"
+       }
+      ],
+      "submitter_affiliation": "ZQ0196K",
+      "submitter_name": "ZQ0197K",
+      "task_type": [
+       "basic"
+      ],
+      "utilization_methods": [
+       "strategy_plan"
+      ],
+      "utilization_plan": [
+       "ZQ0037K",
+       "ZQ0038K"
+      ],
+      "yearly_goals": [
+       {
+        "content": "ZQ0018K",
+        "goal": "ZQ0017K",
+        "scope": "ZQ0019K",
+        "year": "ZQ0016K"
+       }
+      ]
+     }
+    },
+    "form_id": "bylaw_annex03",
+    "form_name": "연구계획서",
+    "id": "d-000000000001",
+    "kind": "research_plan",
+    "kind_label": "연구계획서",
+    "shared": true,
+    "title": "지어낸 문서",
+    "updated_at": "2026-12-26",
+    "version": 1
+   }
+  },
+  "/v1/shares/docs/{doc_id}": {
+   "can": {
+    "comment": true,
+    "edit_body": false,
+    "manage": false,
+    "resolve": false
+   },
+   "comment_max_chars": 2000,
+   "doc": {
+    "has_hwpx": true,
+    "id": "d-000000000001",
+    "kind": "research_plan",
+    "kind_label": "연구계획서",
+    "title": "지어낸 문서",
+    "updated_at": "2026-12-26",
+    "version": 1
+   },
+   "items": [
+    {
+     "group": "",
+     "key": "project_title",
+     "text": "ZQ0001K",
+     "title": "연구과제명"
+    },
+    {
+     "group": "1. 연구개발 필요성",
+     "key": "importance_economic",
+     "text": "ZQ0002K\nZQ0003K",
+     "title": "(1) 경제적인 측면"
+    },
+    {
+     "group": "1. 연구개발 필요성",
+     "key": "importance_technical",
+     "text": "ZQ0004K\nZQ0005K",
+     "title": "(2) 기술적인 측면"
+    },
+    {
+     "group": "1. 연구개발 필요성",
+     "key": "importance_other",
+     "text": "ZQ0006K\nZQ0007K",
+     "title": "(3) 기타"
+    },
+    {
+     "group": "1. 연구개발 필요성",
+     "key": "prior_research",
+     "text": "연구수행기관: ZQ0008K · 연구개발 내용: ZQ0009K · 연구개발성과의 활용현황: ZQ0010K",
+     "title": "선행연구 및 유사연구 실적"
+    },
+    {
+     "group": "1. 연구개발 필요성",
+     "key": "overlap_status",
+     "text": "일부중복",
+     "title": "중복성 여부"
+    },
+    {
+     "group": "1. 연구개발 필요성",
+     "key": "overlap_reason",
+     "text": "ZQ0011K",
+     "title": "판정사유"
+    },
+    {
+     "group": "1. 연구개발 필요성",
+     "key": "differentiation",
+     "text": "ZQ0012K\nZQ0013K",
+     "title": "선행연구 및 유사연구와의 차별화 계획"
+    },
+    {
+     "group": "2. 연구개발 목표 및 내용",
+     "key": "final_goal",
+     "text": "ZQ0014K\nZQ0015K",
+     "title": "최종목표"
+    },
+    {
+     "group": "2. 연구개발 목표 및 내용",
+     "key": "yearly_goals",
+     "text": "구분: ZQ0016K · 연구개발 목표: ZQ0017K · 연구개발 내용: ZQ0018K · 연구개발 범위: ZQ0019K",
+     "title": "연도별 목표 및 내용"
+    },
+    {
+     "group": "3. 추진체계",
+     "key": "dept_proposer",
+     "text": "ZQ0020K",
+     "title": "제안부서"
+    },
+    {
+     "group": "3. 추진체계",
+     "key": "dept_cooperating",
+     "text": "ZQ0021K",
+     "title": "협조부서"
+    },
+    {
+     "group": "3. 추진체계",
+     "key": "dept_user",
+     "text": "ZQ0022K",
+     "title": "활용부서"
+    },
+    {
+     "group": "3. 추진체계",
+     "key": "staff",
+     "text": "구분: ZQ0023K · 소속: ZQ0024K · 직급: ZQ0025K · 성명: ZQ0026K · 연구내용: ZQ0027K · 참여율: ZQ0028K",
+     "title": "참여연구원 업무분담표"
+    },
+    {
+     "group": "3. 추진체계",
+     "key": "cooperation",
+     "text": "ZQ0029K\nZQ0030K",
+     "title": "전문가 활용 또는 타 기관과의 협조방안 등"
+    },
+    {
+     "group": "4. 기대효과",
+     "key": "effect_economic",
+     "text": "ZQ0031K\nZQ0032K",
+     "title": "경제적 측면"
+    },
+    {
+     "group": "4. 기대효과",
+     "key": "effect_technical",
+     "text": "ZQ0033K\nZQ0034K",
+     "title": "기술적 측면"
+    },
+    {
+     "group": "4. 기대효과",
+     "key": "effect_other",
+     "text": "ZQ0035K\nZQ0036K",
+     "title": "기타"
+    },
+    {
+     "group": "5. 활용방안",
+     "key": "task_type",
+     "text": "기초연구",
+     "title": "과제유형"
+    },
+    {
+     "group": "5. 활용방안",
+     "key": "utilization_methods",
+     "text": "가. 중장기 전략 및 주요업무계획 반영",
+     "title": "실용화방안(해당 항목)"
+    },
+    {
+     "group": "5. 활용방안",
+     "key": "utilization_plan",
+     "text": "ZQ0037K\nZQ0038K",
+     "title": "실용화 계획"
+    },
+    {
+     "group": "5. 활용방안",
+     "key": "dissemination",
+     "text": "ZQ0039K\nZQ0040K",
+     "title": "성과확산 방안"
+    },
+    {
+     "group": "6. 연구추진계획",
+     "key": "period",
+     "text": "ZQ0041K",
+     "title": "연구기간"
+    },
+    {
+     "group": "6. 연구추진계획",
+     "key": "schedule",
+     "text": "연구내용: ZQ0042K · 보합(%): ZQ0043K · 추진일정 1: ZQ0044K · 추진일정 2: ZQ0045K · 추진일정 3: ZQ0046K · 추진일정 4: ZQ0047K · 추진일정 5: ZQ0048K · 추진일정 6: ZQ0049K · 추진일정 7: ZQ0050K · 추진일정 8: ZQ0051K · 추진일정 9: ZQ0052K · 추진일정 10: ZQ0053K · 추진일정 11: ZQ0054K · 추진일정 12: ZQ0055K · 연구비(천원): ZQ0056K · 비고: ZQ0057K",
+     "title": "연구내용별 추진일정"
+    },
+    {
+     "group": "6. 연구추진계획",
+     "key": "progress",
+     "text": "공정(%) 월별 — 추진일정 1: ZQ0058K · 추진일정 2: ZQ0059K · 추진일정 3: ZQ0060K · 추진일정 4: ZQ0061K · 추진일정 5: ZQ0062K · 추진일정 6: ZQ0063K · 추진일정 7: ZQ0064K · 추진일정 8: ZQ0065K · 추진일정 9: ZQ0066K · 추진일정 10: ZQ0067K · 추진일정 11: ZQ0068K · 추진일정 12: ZQ0069K\n공정(%) 누계 — 추진일정 1: ZQ0070K · 추진일정 2: ZQ0071K · 추진일정 3: ZQ0072K · 추진일정 4: ZQ0073K · 추진일정 5: ZQ0074K · 추진일정 6: ZQ0075K · 추진일정 7: ZQ0076K · 추진일정 8: ZQ0077K · 추진일정 9: ZQ0078K · 추진일정 10: ZQ0079K · 추진일정 11: ZQ0080K · 추진일정 12: ZQ0081K\n연구비(천원) — 추진일정 1: ZQ0082K · 추진일정 2: ZQ0083K · 추진일정 3: ZQ0084K · 추진일정 4: ZQ0085K · 추진일정 5: ZQ0086K · 추진일정 6: ZQ0087K · 추진일정 7: ZQ0088K · 추진일정 8: ZQ0089K · 추진일정 9: ZQ0090K · 추진일정 10: ZQ0091K · 추진일정 11: ZQ0092K · 추진일정 12: ZQ0093K",
+     "title": "공정(%)·연구비"
+    },
+    {
+     "group": "7. 연구개발비",
+     "key": "budget_total",
+     "text": "내부인건비 — 연도별 1: ZQ0094K · 연도별 2: ZQ0095K · 계: ZQ0096K · 비고: ZQ0097K\n외부인건비 — 연도별 1: ZQ0098K · 연도별 2: ZQ0099K · 계: ZQ0100K · 비고: ZQ0101K\n인건비 소계 — 연도별 1: ZQ0102K · 연도별 2: ZQ0103K · 계: ZQ0104K · 비고: ZQ0105K\n연구시설·장비·재료비 — 연도별 1: ZQ0106K · 연도별 2: ZQ0107K · 계: ZQ0108K · 비고: ZQ0109K\n연구활동비 — 연도별 1: ZQ0110K · 연도별 2: ZQ0111K · 계: ZQ0112K · 비고: ZQ0113K\n직접비 소계 — 연도별 1: ZQ0114K · 연도별 2: ZQ0115K · 계: ZQ0116K · 비고: ZQ0117K\n위탁연구비 — 연도별 1: ZQ0118K · 연도별 2: ZQ0119K · 계: ZQ0120K · 비고: ZQ0121K\n과학문화활동비 — 연도별 1: ZQ0122K · 연도별 2: ZQ0123K · 계: ZQ0124K · 비고: ZQ0125K\n총계 — 연도별 1: ZQ0126K · 연도별 2: ZQ0127K · 계: ZQ0128K · 비고: ZQ0129K",
+     "title": "연구개발비 총괄표"
+    },
+    {
+     "group": "7. 연구개발비",
+     "key": "budget_year",
+     "text": "내부인건비 — 당해연도: ZQ0130K · 비고: ZQ0131K\n외부인건비 — 당해연도: ZQ0132K · 비고: ZQ0133K\n인건비 소계 — 당해연도: ZQ0134K · 비고: ZQ0135K\n연구시설·장비·재료비 — 당해연도: ZQ0136K · 비고: ZQ0137K\n연구활동비 — 당해연도: ZQ0138K · 비고: ZQ0139K\n직접비 소계 — 당해연도: ZQ0140K · 비고: ZQ0141K\n위탁연구비 — 당해연도: ZQ0142K · 비고: ZQ0143K\n과학문화활동비 — 당해연도: ZQ0144K · 비고: ZQ0145K\n총계 — 당해연도: ZQ0146K · 비고: ZQ0147K",
+     "title": "당해연도 총괄표"
+    },
+    {
+     "group": "7. 연구개발비",
+     "key": "cost_period",
+     "text": "ZQ0148K",
+     "title": "소요명세서 연구기간(개월)"
+    },
+    {
+     "group": "7. 연구개발비",
+     "key": "cost_labor_internal",
+     "text": "구분: ZQ0149K · 성명: ZQ0150K · 직렬: ZQ0151K · 직급: ZQ0152K · 대표호봉(월): ZQ0153K · 참여율(%): ZQ0154K · 금액: ZQ0155K · 비고: ZQ0156K",
+     "title": "내부인건비(미지급)"
+    },
+    {
+     "group": "7. 연구개발비",
+     "key": "cost_labor_external",
+     "text": "구분: ZQ0157K · 성명: ZQ0158K · 직렬: ZQ0159K · 직급: ZQ0160K · 대표호봉(월): ZQ0161K · 참여율(%): ZQ0162K · 금액: ZQ0163K · 비고: ZQ0164K",
+     "title": "외부인건비"
+    },
+    {
+     "group": "7. 연구개발비",
+     "key": "cost_equipment",
+     "text": "구분: ZQ0165K · 품명: ZQ0166K · 규격: ZQ0167K · 단위: ZQ0168K · 수량: ZQ0169K · 단가: ZQ0170K · 금액: ZQ0171K · 비고: ZQ0172K",
+     "title": "연구시설·장비·재료비"
+    },
+    {
+     "group": "7. 연구개발비",
+     "key": "cost_activity",
+     "text": "국내여비 — 산출근거: ZQ0173K · 금액: ZQ0174K · 비고: ZQ0175K\n학회참가비 — 산출근거: ZQ0176K · 금액: ZQ0177K · 비고: ZQ0178K\n인쇄비 — 산출근거: ZQ0179K · 금액: ZQ0180K · 비고: ZQ0181K\n외부전문가자문 — 산출근거: ZQ0182K · 금액: ZQ0183K · 비고: ZQ0184K",
+     "title": "연구활동비"
+    },
+    {
+     "group": "7. 연구개발비",
+     "key": "cost_commissioned",
+     "text": "과업명: ZQ0185K · 성격(용역/공동): ZQ0186K · 시작일: ZQ0187K · 종료일: ZQ0188K · 개월수: ZQ0189K · 총액: ZQ0190K · 비고: ZQ0191K",
+     "title": "위탁연구비"
+    },
+    {
+     "group": "7. 연구개발비",
+     "key": "cost_indirect",
+     "text": "내역: ZQ0192K · 산출근거: ZQ0193K · 금액: ZQ0194K · 비고: ZQ0195K",
+     "title": "과학문화활동비"
+    },
+    {
+     "group": "제출",
+     "key": "submitter_affiliation",
+     "text": "ZQ0196K",
+     "title": "제출자 소속"
+    },
+    {
+     "group": "제출",
+     "key": "submitter_name",
+     "text": "ZQ0197K",
+     "title": "제출자 직·성명"
+    },
+    {
+     "group": "",
+     "key": "whole",
+     "text": "",
+     "title": "문서 전체"
+    }
+   ],
+   "level": "comment",
+   "level_label": "의견 쓰기",
+   "memo_max_chars": 20,
+   "role": "commenter",
+   "role_label": "공유받은 문서 · 의견 쓰기",
+   "trust": "untrusted"
+  }
+ },
+ "self_check": {
+  "/v1/docs/{doc_id}": {
+   "doc": {
+    "content": {
+     "check": {
+      "advice": [
+       {
+        "text": "ZQ0063K"
+       }
+      ],
+      "criteria": [
+       {
+        "basis_titles": [
+         "ZQ0041K"
+        ],
+        "key": "scope",
+        "label": "ZQ0037K",
+        "reason": "ZQ0039K",
+        "verdict": "met",
+        "verdict_label": "ZQ0038K"
+       }
+      ],
+      "necessity": [
+       {
+        "text": "ZQ0057K"
+       }
+      ],
+      "rd_cost": [
+       {
+        "text": "ZQ0060K"
+       }
+      ],
+      "required": [
+       {
+        "empty_titles": [
+         "ZQ0047K"
+        ],
+        "key": "title",
+        "label": "ZQ0043K",
+        "status": "missing",
+        "status_label": "ZQ0044K"
+       }
+      ]
+     }
+    },
+    "form_id": null,
+    "form_name": null,
+    "id": "d-000000000001",
+    "kind": "self_check",
+    "kind_label": "자가 점검",
+    "shared": true,
+    "title": "지어낸 문서",
+    "updated_at": "2026-12-26",
+    "version": 1
+   }
+  },
+  "/v1/shares/docs/{doc_id}": {
+   "can": {
+    "comment": true,
+    "edit_body": false,
+    "manage": false,
+    "resolve": false
+   },
+   "comment_max_chars": 2000,
+   "doc": {
+    "has_hwpx": false,
+    "id": "d-000000000001",
+    "kind": "self_check",
+    "kind_label": "자가 점검",
+    "title": "지어낸 문서",
+    "updated_at": "2026-12-26",
+    "version": 1
+   },
+   "items": [
+    {
+     "group": "",
+     "key": "whole",
+     "text": "ZQ0057K\nZQ0060K\nZQ0063K",
+     "title": "문서 전체"
+    }
+   ],
+   "level": "comment",
+   "level_label": "의견 쓰기",
+   "memo_max_chars": 20,
+   "role": "commenter",
+   "role_label": "공유받은 문서 · 의견 쓰기",
+   "trust": "untrusted"
+  }
+ },
+ "slides": {
+  "/v1/docs/{doc_id}": {
+   "doc": {
+    "content": {
+     "meeting": "kickoff",
+     "slides": [
+      {
+       "basis": [
+        {
+         "key": "",
+         "ref": "",
+         "source": "research_plan",
+         "title": "ZQ0005K"
+        }
+       ],
+       "bullets": [
+        {
+         "origin": "ai",
+         "text": "ZQ0007K"
+        }
+       ],
+       "extra": false,
+       "key": "goal",
+       "needs_results": false,
+       "table": {
+        "columns": [
+         "ZQ0011K",
+         "ZQ0012K"
+        ],
+        "key": "",
+        "rows": [
+         [
+          "ZQ0013K",
+          "ZQ0014K"
+         ]
+        ],
+        "source": "research_plan",
+        "title": "ZQ0009K",
+        "truncated": false
+       },
+       "title": "ZQ0002K"
+      }
+     ],
+     "sources": [
+      {
+       "source": "research_plan"
+      }
+     ],
+     "title": "ZQ0001K"
+    },
+    "form_id": null,
+    "form_name": null,
+    "id": "d-000000000001",
+    "kind": "slides",
+    "kind_label": "보고회 발표자료",
+    "shared": true,
+    "title": "지어낸 문서",
+    "updated_at": "2026-12-26",
+    "version": 1
+   }
+  },
+  "/v1/shares/docs/{doc_id}": {
+   "can": {
+    "comment": true,
+    "edit_body": false,
+    "manage": false,
+    "resolve": false
+   },
+   "comment_max_chars": 2000,
+   "doc": {
+    "has_hwpx": false,
+    "id": "d-000000000001",
+    "kind": "slides",
+    "kind_label": "보고회 발표자료",
+    "title": "지어낸 문서",
+    "updated_at": "2026-12-26",
+    "version": 1
+   },
+   "items": [
+    {
+     "group": "",
+     "key": "whole",
+     "text": "ZQ0001K\nZQ0002K\nZQ0005K\nZQ0007K\nZQ0009K",
+     "title": "문서 전체"
+    }
+   ],
+   "level": "comment",
+   "level_label": "의견 쓰기",
+   "memo_max_chars": 20,
+   "role": "commenter",
+   "role_label": "공유받은 문서 · 의견 쓰기",
+   "trust": "untrusted"
+  },
+  "/v1/slides/{doc_id}": {
+   "slides": {
+    "basis_note": "세칙 제27조(착수보고회)",
+    "cover": {
+     "subtitle": "착수보고회 발표자료",
+     "title": "ZQ0001K"
+    },
+    "doc_id": "d-000000000001",
+    "editable": false,
+    "meeting": "kickoff",
+    "meeting_label": "착수보고회",
+    "name": "보고회 발표자료 초안",
+    "notice": "초안 — 내용을 확인한 뒤 쓰십시오",
+    "order_note": "세칙 제27조 제1항의 항목 순서",
+    "presenter": [
+     {
+      "label": "발표자",
+      "value": ""
+     },
+     {
+      "label": "부서",
+      "value": ""
+     }
+    ],
+    "shared": true,
+    "slides": [
+     {
+      "basis": [
+       {
+        "source_label": "연구계획서",
+        "title": "ZQ0005K"
+       }
+      ],
+      "bullets": [
+       {
+        "origin": "ai",
+        "origin_label": "AI 요약",
+        "text": "ZQ0007K"
+       }
+      ],
+      "extra": false,
+      "key": "goal",
+      "number": 2,
+      "placeholder": "",
+      "table": {
+       "columns": [
+        "ZQ0011K",
+        "ZQ0012K"
+       ],
+       "rows": [
+        [
+         "ZQ0013K",
+         "ZQ0014K"
+        ]
+       ],
+       "title": "ZQ0009K",
+       "truncated": false
+      },
+      "title": "ZQ0002K"
+     }
+    ],
+    "sources": [
+     {
+      "label": "연구계획서"
+     }
+    ],
+    "title": "지어낸 문서",
+    "trust": "untrusted",
+    "updated_at": "2026-12-26",
+    "version": 1
+   }
+  }
+ },
+ "trend_report": {
+  "/v1/docs/{doc_id}": {
+   "doc": {
+    "content": {
+     "ai": {
+      "called": true,
+      "ok": false
+     },
+     "keywords": [
+      "ZQ0002K"
+     ],
+     "schema_version": 1,
+     "search": {
+      "searched_at": "2026-12-20T01:02:03Z"
+     },
+     "sections": [
+      {
+       "key": "summary",
+       "materials": [],
+       "sentences": [
+        {
+         "sources": [
+          1
+         ],
+         "text": "ZQ0010K"
+        }
+       ],
+       "status": "ok"
+      },
+      {
+       "key": "domestic",
+       "materials": [],
+       "sentences": [],
+       "status": "no_grounded"
+      },
+      {
+       "key": "foreign",
+       "materials": [],
+       "sentences": [],
+       "status": "no_grounded"
+      },
+      {
+       "key": "patents",
+       "materials": [],
+       "sentences": [],
+       "status": "no_grounded"
+      },
+      {
+       "key": "own",
+       "materials": [
+        {
+         "n": 1,
+         "ref": "b2c3d4e5f6a1",
+         "title": "ZQ0026K"
+        }
+       ],
+       "sentences": [],
+       "status": "ai_failed"
+      },
+      {
+       "key": "implications",
+       "materials": [],
+       "sentences": [],
+       "status": "no_grounded"
+      }
+     ],
+     "sources": [
+      {
+       "by": "ZQ0023K",
+       "category": "domestic",
+       "n": 1,
+       "ref": "a1b2c3d4e5f6",
+       "source_label": "ZQ0024K",
+       "title": "ZQ0022K",
+       "url": "https://example.com/ZQ0025K",
+       "year": 2025
+      }
+     ],
+     "topic": "ZQ0001K"
+    },
+    "form_id": null,
+    "form_name": null,
+    "id": "d-000000000001",
+    "kind": "trend_report",
+    "kind_label": "연구동향보고서",
+    "shared": true,
+    "title": "지어낸 문서",
+    "updated_at": "2026-12-26",
+    "version": 1
+   }
+  },
+  "/v1/shares/docs/{doc_id}": {
+   "can": {
+    "comment": true,
+    "edit_body": false,
+    "manage": false,
+    "resolve": false
+   },
+   "comment_max_chars": 2000,
+   "doc": {
+    "has_hwpx": false,
+    "id": "d-000000000001",
+    "kind": "trend_report",
+    "kind_label": "연구동향보고서",
+    "title": "지어낸 문서",
+    "updated_at": "2026-12-26",
+    "version": 1
+   },
+   "items": [
+    {
+     "group": "",
+     "key": "summary",
+     "text": "ZQ0010K",
+     "title": "요약"
+    },
+    {
+     "group": "",
+     "key": "domestic",
+     "text": "",
+     "title": "국내 연구"
+    },
+    {
+     "group": "",
+     "key": "foreign",
+     "text": "",
+     "title": "국외 연구"
+    },
+    {
+     "group": "",
+     "key": "patents",
+     "text": "",
+     "title": "주요 특허"
+    },
+    {
+     "group": "",
+     "key": "own",
+     "text": "",
+     "title": "사내 관련 과제"
+    },
+    {
+     "group": "",
+     "key": "implications",
+     "text": "",
+     "title": "시사점"
+    },
+    {
+     "group": "",
+     "key": "whole",
+     "text": "",
+     "title": "문서 전체"
+    }
+   ],
+   "level": "comment",
+   "level_label": "의견 쓰기",
+   "memo_max_chars": 20,
+   "role": "commenter",
+   "role_label": "공유받은 문서 · 의견 쓰기",
+   "trust": "untrusted"
+  },
+  "/v1/trends/{doc_id}": {
+   "report": {
+    "doc_id": "d-000000000001",
+    "editable": false,
+    "keywords": [
+     "ZQ0002K"
+    ],
+    "notice": "요청한 시점(2026-12-20 10:02)에 찾은 자료로 만든 초안입니다.",
+    "parts": [
+     {
+      "key": "summary",
+      "sections": [
+       "summary"
+      ],
+      "title": "1. 요약"
+     },
+     {
+      "key": "research",
+      "sections": [
+       "domestic",
+       "foreign"
+      ],
+      "title": "2. 국내외 연구 동향"
+     },
+     {
+      "key": "patents",
+      "sections": [
+       "patents"
+      ],
+      "title": "3. 주요 특허"
+     },
+     {
+      "key": "own",
+      "sections": [
+       "own"
+      ],
+      "title": "4. 사내 관련 과제"
+     },
+     {
+      "key": "implications",
+      "sections": [
+       "implications"
+      ],
+      "title": "5. 시사점"
+     },
+     {
+      "key": "sources",
+      "sections": [],
+      "title": "6. 출처 목록"
+     }
+    ],
+    "searched_at": "2026-12-20 10:02",
+    "sections": [
+     {
+      "key": "summary",
+      "materials": [],
+      "part": "summary",
+      "sentences": [
+       {
+        "sources": [
+         1
+        ],
+        "text": "ZQ0010K"
+       }
+      ],
+      "status": "ok",
+      "status_label": null,
+      "title": "요약"
+     },
+     {
+      "key": "domestic",
+      "materials": [],
+      "part": "research",
+      "sentences": [],
+      "status": "no_grounded",
+      "status_label": "근거가 확인된 내용이 없습니다",
+      "title": "국내 연구"
+     },
+     {
+      "key": "foreign",
+      "materials": [],
+      "part": "research",
+      "sentences": [],
+      "status": "no_grounded",
+      "status_label": "근거가 확인된 내용이 없습니다",
+      "title": "국외 연구"
+     },
+     {
+      "key": "patents",
+      "materials": [],
+      "part": "patents",
+      "sentences": [],
+      "status": "no_grounded",
+      "status_label": "근거가 확인된 내용이 없습니다",
+      "title": "주요 특허"
+     },
+     {
+      "key": "own",
+      "materials": [
+       {
+        "by": "ZQ0027K",
+        "category_label": "국내 연구",
+        "n": 1,
+        "source_label": "ZQ0028K",
+        "title": "ZQ0026K",
+        "year": 2025
+       }
+      ],
+      "part": "own",
+      "sentences": [],
+      "status": "ai_failed",
+      "status_label": "AI 서술을 만들지 못했습니다 — 찾은 자료의 목록만 보입니다",
+      "title": "사내 관련 과제"
+     },
+     {
+      "key": "implications",
+      "materials": [],
+      "part": "implications",
+      "sentences": [],
+      "status": "no_grounded",
+      "status_label": "근거가 확인된 내용이 없습니다",
+      "title": "시사점"
+     }
+    ],
+    "shared": true,
+    "sources": [
+     {
+      "by": "ZQ0023K",
+      "category_label": "국내 연구",
+      "n": 1,
+      "source_label": "ZQ0024K",
+      "title": "ZQ0022K",
+      "url": "https://example.com/ZQ0025K",
+      "year": 2025
+     }
+    ],
+    "title": "지어낸 문서",
+    "topic": "ZQ0001K",
+    "trust": "untrusted",
+    "updated_at": "2026-12-26",
+    "version": 1
+   }
+  }
+ }
+}

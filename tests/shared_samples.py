@@ -1,0 +1,761 @@
+"""공유 점검용 시험 자료 (ADR 0125) — 문서 종류마다 **저장될 수 있는 모든 칸**에 서로 다른 표식을
+넣은 content·meta 와, 그 가운데 공유받은 사람에게 보여도 되는 칸의 이름(`shown`).
+
+새 문서 종류를 만들면 `SAMPLES` 에 한 줄을 더해야 한다(없으면 `test_shared_view_api` 가 실패한다).
+저장 칸을 더하면 여기에도 더한다 — 보일 칸이면 `shown` 에도. 자료는 모두 지어낸 것이다.
+
+틀(template)의 자리: `S` 글 · `N` 정수 · `U` 링크. 그 밖의 값은 그대로 들어간다(열거값·숫자 글)."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from typing import Any
+
+from rra.domain.rules.proposal_values import PERSONAL_KEYS
+
+S, N, U = object(), object(), object()
+
+
+@dataclass(frozen=True)
+class Sample:
+    content: dict[str, Any]
+    shown: tuple[str, ...]  # 보여도 되는 칸 — `[]` 는 아무 줄, `*` 는 이름 하나
+    meta: dict[str, Any] = field(default_factory=dict)
+    form_id: str | None = None
+    hide: tuple[str, ...] = ()  # `shown` 이 가리키는 칸 가운데 그래도 빼는 것
+
+
+@dataclass
+class Marked:
+    """표식을 넣은 문서 — marks: {표식: 칸 이름}."""
+
+    content: dict[str, Any]
+    meta: dict[str, Any]
+    marks: dict[str, str]
+    shown: tuple[str, ...]
+    hide: tuple[str, ...] = ()
+
+    def is_shown(self, path: str) -> bool:
+        def hit(names: tuple[str, ...]) -> bool:
+            return any(re.fullmatch(_pattern(p), path) for p in names)
+
+        return hit(self.shown) and not hit(self.hide)
+
+    @property
+    def hidden(self) -> dict[str, str]:
+        return {m: p for m, p in self.marks.items() if not self.is_shown(p)}
+
+    @property
+    def visible(self) -> dict[str, str]:
+        return {m: p for m, p in self.marks.items() if self.is_shown(p)}
+
+
+def _pattern(name: str) -> str:
+    return re.escape(name).replace(r"\[\]", r"\[\d+\]").replace(r"\*", r"[^.\[\]]+")
+
+
+def form_template(form: Any) -> dict[str, Any]:
+    """서식 → 모든 칸(서명·확정 같은 빈칸 항목 포함)에 표식을 넣을 값."""
+    out: dict[str, Any] = {}
+    for s in form.sections:
+        if s.kind == "paragraphs":
+            out[s.key] = [S, S]
+        elif s.kind == "choice":
+            out[s.key] = [s.options[0].key]
+        elif s.kind == "table":
+            row = {c.key: S for c in s.columns}
+            out[s.key] = {r.key: dict(row) for r in s.rows} if s.rows else [dict(row)]
+        else:
+            out[s.key] = S
+    return out
+
+
+def mark(template: Any, prefix: str, marks: dict[str, str], *, extra: bool = False) -> Any:
+    """틀 → 표식을 넣은 값. `extra` 면 모든 dict 에 모르는 칸(`zz_extra`)을 하나씩 끼운다."""
+    if template is S or template is U:
+        token = f"ZQ{len(marks) + 1:04d}K"
+        marks[token] = prefix
+        return token if template is S else f"https://example.com/{token}"
+    if template is N:
+        number = 730_100_000 + len(marks) + 1
+        marks[str(number)] = prefix
+        return number
+    if isinstance(template, Mapping):
+        out = {k: mark(v, f"{prefix}.{k}", marks, extra=extra) for k, v in template.items()}
+        if extra:
+            out["zz_extra"] = mark({"text": S, "title": S}, f"{prefix}.zz_extra", marks)
+        return out
+    if isinstance(template, list):
+        return [mark(v, f"{prefix}[{i}]", marks, extra=extra) for i, v in enumerate(template)]
+    return template
+
+
+def marked(kind: str, forms: Mapping[str, Any], *, extra: bool = False) -> Marked:
+    sample = SAMPLES[kind]
+    marks: dict[str, str] = {}
+    content = _with_forms(sample.content, forms)
+    return Marked(
+        content=mark(content, "content", marks, extra=extra),
+        meta=mark(sample.meta, "meta", marks, extra=extra),
+        marks=marks,
+        shown=tuple(p for name in sample.shown for p in _expand(name, forms, sample.form_id)),
+        hide=sample.hide,
+    )
+
+
+def _expand(name: str, forms: Mapping[str, Any], form_id: str | None) -> tuple[str, ...]:
+    """`@form:<칸>[:<서식 id>]` → 그 서식의 보여도 되는 칸 전부."""
+    if not name.startswith("@form:"):
+        return (name,)
+    prefix, _, other = name.removeprefix("@form:").partition(":")
+    return form_shown(forms[other or form_id], prefix)
+
+
+@dataclass(frozen=True)
+class FormValues:
+    form_id: str
+
+
+def _with_forms(value: Any, forms: Mapping[str, Any]) -> Any:
+    if isinstance(value, FormValues):
+        return form_template(forms[value.form_id])
+    if isinstance(value, dict):
+        return {k: _with_forms(v, forms) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_with_forms(v, forms) for v in value]
+    return value
+
+
+def form_shown(form: Any, prefix: str) -> tuple[str, ...]:
+    """서식 값에서 보여도 되는 칸 — 빈칸 항목(서명·확정)과 선택지에 없는 key 는 뺀다."""
+    out = []
+    for s in form.sections:
+        if s.kind == "paragraphs":
+            out.append(f"{prefix}.{s.key}[]")
+        elif s.kind == "table":
+            row = f"{prefix}.{s.key}.*" if s.rows else f"{prefix}.{s.key}[]"
+            out.extend(f"{row}.{c.key}" for c in s.columns)
+        elif s.kind == "text":
+            out.append(f"{prefix}.{s.key}")
+    return tuple(out)
+
+
+_AI = {"called": True, "ok": False, "reason": S}
+_COUNT = {"label": S, "count": N, "status": "timeout"}
+_SEARCH = {
+    "searched_at": "2026-12-20T01:02:03Z",
+    "queries": [S, S],
+    "live_status": "partial",
+    "live": [_COUNT],
+}
+_REVIEW = {
+    "origin": "run",
+    "proposal_title": S,
+    "proposal": FormValues("bylaw_annex02"),
+    "proposal_not_found": [S],
+    "criteria": [
+        {
+            "key": "scope",
+            "label": S,
+            "verdict": "met",
+            "verdict_label": S,
+            "reason": S,
+            "basis": [S],
+            "basis_titles": [S],
+            "rows": [S],
+        }
+    ],
+    "required": [
+        {
+            "key": "title",
+            "label": S,
+            "status": "missing",
+            "status_label": S,
+            "items": [S],
+            "empty": [S],
+            "empty_titles": [S],
+        }
+    ],
+    "overlap": [
+        {
+            "doc_id": S,
+            "title": S,
+            "source": S,
+            "source_label": S,
+            "url": U,
+            "tier": S,
+            "similarity": 0.5,
+            "rerank_score": 0.4,
+            "blocking": True,
+            "judgment": "same",
+            "judgment_label": S,
+            "similar": True,
+            "status": S,
+            "keywords": [S],
+        }
+    ],
+    "overlap_status": "checked",
+    "necessity": [{"text": S, "basis": [S], "rows": [S]}],
+    "rd_cost": [{"text": S, "basis": [S], "rows": [S]}],
+    "advice": [{"text": S, "basis": [S], "rows": [S]}],
+    "ai": {"status": "failed", "reason": S, "dropped": N},
+    "notices": [S],
+}
+_BUDGET = {
+    "months": "12",
+    "internal": [
+        {
+            "kind": S,
+            "name": S,
+            "series": S,
+            "rank": S,
+            "base": "5123",
+            "rate": "37",
+            "note": S,
+        }
+    ],
+    "external": [
+        {
+            "kind": S,
+            "name": S,
+            "series": S,
+            "rank": S,
+            "base": "4321",
+            "rate": "41",
+            "amount": "777",
+            "note": S,
+        }
+    ],
+    "equipment": [
+        {
+            "kind": S,
+            "item": S,
+            "spec": S,
+            "unit": S,
+            "quantity": "3",
+            "price": "1250",
+            "amount": "",
+            "note": S,
+        }
+    ],
+    "activity": {"domestic_travel": {"basis": S, "amount": "900", "note": S}},
+    "commissioned": [
+        {
+            "task": S,
+            "type": "용역",
+            "start": "2027.01",
+            "end": "2027.06",
+            "months": "6",
+            "total": "3000",
+            "note": S,
+        }
+    ],
+    "indirect": [{"item": S, "basis": S, "amount": "50", "note": S}],
+    "none": [],
+    "single_year": True,
+}
+_BUDGET_SHOWN = tuple(
+    f"content.budget.{name}"
+    for name in (
+        *(f"internal[].{k}" for k in ("kind", "series", "rank", "note")),
+        *(f"external[].{k}" for k in ("kind", "series", "rank", "note")),
+        *(f"equipment[].{k}" for k in ("kind", "item", "spec", "unit", "note")),
+        "activity.*.basis",
+        "activity.*.note",
+        "commissioned[].task",
+        "commissioned[].note",
+        *(f"indirect[].{k}" for k in ("item", "basis", "note")),
+    )
+)
+_PATENT_SOURCE = {
+    "origin": "run",
+    "run_id": S,
+    "plan_doc_id": S,
+    "prior_art_doc_id": S,
+    "disclosure_doc_id": S,
+    "title": S,
+}
+_PATENT_BASIS = [{"key": S, "title": S, "text": S}]
+_REF = "a1b2c3d4e5f6"  # 자료 지문 — 문서 번호가 아니다
+_OTHER_REF = "b2c3d4e5f6a1"
+_CATALOG = {
+    "ref": _REF,
+    "title": S,
+    "by": S,
+    "year": 2025,
+    "source_label": S,
+    "url": U,
+    "category": "domestic",
+}
+_DISCLOSURE = {
+    "invention_title": S,
+    "tech_field": [S],
+    "background": [S],
+    "problem": [S],
+    "solution": [S],
+    "embodiment": [S],
+    "effects": [S],
+    "prior_art": [S],
+    "related_project": S,
+    "disclosure_status": S,
+    "inventors": S,
+    "contribution": S,
+}
+
+SAMPLES: dict[str, Sample] = {
+    # 제안서는 작업 문서가 아니라 공유할 수 없다 — 그래도 저장돼 있으면 아무것도 나가지 않는다
+    "proposal": Sample(content={"values": FormValues("bylaw_annex02"), "title": S}, shown=()),
+    "feasibility_review": Sample(
+        form_id="standard_annex02",
+        content={
+            "values": FormValues("standard_annex02"),
+            "generated": FormValues("standard_annex02"),
+            "review": {
+                **_REVIEW,
+                "suggested_grade": "B",
+                "grade_reason": S,
+                "grade_basis": [S],
+            },
+            "upload": {"values": FormValues("bylaw_annex02"), "not_found": [S], "title": S},
+            "source": {"origin": "run", "run_id": S, "version": N, "file": S},
+        },
+        meta={"origin": S},
+        shown=("@form:content.values",),
+    ),
+    "self_check": Sample(
+        content={
+            "check": _REVIEW,
+            "source": {"origin": "run", "run_id": S, "version": N},
+        },
+        shown=(
+            "content.check.criteria[].label",
+            "content.check.criteria[].verdict_label",
+            "content.check.criteria[].reason",
+            "content.check.criteria[].basis_titles[]",
+            "content.check.required[].label",
+            "content.check.required[].status_label",
+            "content.check.required[].empty_titles[]",
+            "content.check.necessity[].text",
+            "content.check.rd_cost[].text",
+            "content.check.advice[].text",
+        ),
+    ),
+    "research_plan": Sample(
+        form_id="bylaw_annex03",
+        content={
+            "values": FormValues("bylaw_annex03"),
+            "budget_ctx": {
+                "project_months": N,
+                "single_year": True,
+                "proposal_budget": S,
+                "rate_percent": 5,
+                "max_rows": 40,
+                "year_note": S,
+            },
+            "budget": _BUDGET,
+            "budget_result": {"months": 12, "proposal_budget": S, "year_note": S, "warnings": [S]},
+            "plan": {
+                "proposal_title": S,
+                "proposal_budget": S,
+                "overlap_status": "checked",
+                "overlap_summary": S,
+                "overlap_reading": S,
+                "overlap_rows": [{"doc_id": S, "title": S, "source_label": S, "blocking": True}],
+                "goal_hints": [{"year": S, "draft": S, "hint": S}],
+                "ai": {"status": "ok", "reason": S, "dropped": N},
+                "notices": [S],
+                "drafted": [S],
+                "carried": [S],
+                "from_project": [S],
+            },
+            "source": {"run_id": S, "version": N, "title": S},
+        },
+        shown=("@form:content.values",),
+    ),
+    "plan_self_eval": Sample(
+        form_id="standard_annex04",
+        content={
+            "values": FormValues("standard_annex04"),
+            "eval": {
+                "plan_title": S,
+                "rows": [
+                    {
+                        "key": "need_1",
+                        "label": S,
+                        "points": 10,
+                        "score": 7,
+                        "reason": S,
+                        "basis": [S],
+                        "basis_titles": [S],
+                        "advice": [S],
+                        "empty": False,
+                    }
+                ],
+                "reference_total": N,
+                "scored": 1,
+                "max_total": 100,
+                "selection_note": S,
+                "ai": {"status": "ok", "reason": S, "dropped": N},
+                "notices": [S],
+            },
+            "source": {"origin": "plan", "doc_id": S, "version": N},
+        },
+        shown=("@form:content.values",),
+    ),
+    "expected_outcomes": Sample(
+        content={
+            "source": {"origin": "run", "run_id": S, "plan_doc_id": S, "title": S},
+            "basis": [{"key": S, "title": S, "text": S}],
+            "candidates": [
+                {
+                    "id": "patent-1",
+                    "branch": "patent",
+                    "title": S,
+                    "basis": [S],
+                    "basis_titles": [S],
+                    "similar": [
+                        {
+                            "ref": _REF,
+                            "title": S,
+                            "by": S,
+                            "year": 2024,
+                            "source_label": S,
+                            "url": U,
+                            "branch": "patent",
+                        }
+                    ],
+                    "difference": S,
+                    "quote": S,
+                    "department": S,
+                    "target": S,
+                },
+                {"id": "paper-1", "branch": "paper", "title": S, "difference": S, "quote": S},
+            ],
+            "chosen": ["patent-1"],
+            "search": {**_SEARCH, "found": {"patent": N}},
+            "dropped": {"shape": N},
+            "ai": _AI,
+            "applied": [{"plan_doc_id": S, "plan_version": 1, "ids": ["patent-1"], "at": S}],
+            "more": [
+                {
+                    "id": "manual-1",
+                    "kind": "manual",
+                    "kind_label": S,
+                    "title": S,
+                    "basis": [S],
+                    "basis_titles": [S],
+                    "quote": S,
+                    "department": S,
+                    "target": S,
+                },
+                {"id": "manual-2", "kind": "manual", "kind_label": S, "title": S, "quote": S},
+            ],
+            "more_chosen": ["manual-1"],
+            "asked": [{"key": "manual", "label": S, "ok": True}],
+            "field_guess": {"field": "technology", "why": S},
+            "checked": [{"target": "proposal", "id": S, "keys": ["manual"], "at": S}],
+            "applied_proposals": [{"run_id": S, "version": 1, "ids": ["patent-1"], "at": S}],
+        },
+        shown=(
+            "content.source.title",
+            # 근거 항목 key 는 글이 아니라 항목 이름이라 함께 나간다 (ADR 0123)
+            "content.candidates[0].title",
+            "content.candidates[0].basis_titles[]",
+            "content.candidates[0].similar[].*",
+            "content.candidates[0].difference",
+            "content.candidates[0].department",
+            "content.candidates[0].target",
+            "content.more[0].title",
+            "content.more[0].kind_label",
+            "content.more[0].basis_titles[]",
+            "content.more[0].department",
+            "content.more[0].target",
+        ),
+    ),
+    "refined_proposal": Sample(
+        content={
+            "original": FormValues("bylaw_annex02"),
+            "not_found": [S],
+            "unclear": {"title": S},
+            "truncated": True,
+            "check": {
+                "items": [
+                    {
+                        "key": "title",
+                        "title": S,
+                        "group": S,
+                        "kind": "text",
+                        "required": True,
+                        "problems": [{"kind": "missing", "kind_label": S, "text": S, "excerpt": S}],
+                        "guide": S,
+                    }
+                ],
+                "required": [
+                    {"label": S, "status": "missing", "status_label": S, "empty_titles": [S]}
+                ],
+                "counts": {"missing": N},
+            },
+            "draft": {
+                "status": "ok",
+                "reason": S,
+                "items": {"title": {"key": "title", "value": S, "dropped": N}},
+                "asked": [S],
+                "dropped": N,
+                "model": S,
+                "made_at": S,
+            },
+            "decisions": {"title": {"choice": "edit", "value": S}},
+            "final": FormValues("bylaw_annex02"),
+            "source": {"file": S, "project_title": S},
+        },
+        shown=("@form:content.final:bylaw_annex02",),
+        # 제안자 표의 개인정보·날짜 칸은 저장돼 있어도 보이지 않는다
+        hide=tuple(f"content.final.{k}" for k in sorted(PERSONAL_KEYS)),
+    ),
+    "trend_report": Sample(
+        content={
+            "schema_version": 1,
+            "topic": S,
+            "keywords": [S],
+            "search": {**_SEARCH, "found": [_COUNT]},
+            "sections": [
+                {
+                    "key": "summary",
+                    "status": "ok",
+                    "found": N,
+                    "sentences": [{"text": S, "sources": [1]}],
+                    "materials": [{"n": 1, "ref": "c3d4e5f6a1b2", "title": S}],
+                },
+                {
+                    "key": "own",
+                    "status": "ai_failed",
+                    "found": N,
+                    "sentences": [],
+                    "materials": [{"n": 1, "ref": _OTHER_REF, "title": S}],
+                },
+            ],
+            # 저장된 표시 글은 믿지 않는다 — 원본 출처 목록(meta)의 글만 보인다
+            "sources": [
+                {"n": 1, "ref": _REF, "title": S, "by": S, "source_label": S, "url": U},
+            ],
+            "dropped": {"no_source": N, "unknown_source": N, "number": N},
+            "ai": _AI,
+            "edited": True,
+        },
+        meta={
+            "trends_catalog": [
+                _CATALOG,
+                {**_CATALOG, "ref": _OTHER_REF},
+                {**_CATALOG, "ref": "c3d4e5f6a1b2"},
+            ],
+            "other": S,
+        },
+        shown=(
+            "content.topic",
+            "content.keywords[]",
+            "content.sections[].sentences[].text",
+            # 본문이 쓴 출처(첫 줄)와 AI 실패로 목록만 보이는 자료(둘째 줄)만
+            *(
+                f"meta.trends_catalog[{i}].{k}"
+                for i in (0, 1)
+                for k in ("title", "by", "source_label", "url")
+            ),
+        ),
+    ),
+    "prior_art": Sample(
+        content={
+            "banner": S,
+            "source": _PATENT_SOURCE,
+            "basis": _PATENT_BASIS,
+            "summary": [S],
+            "search": {**_SEARCH, "found": N},
+            "patents": [
+                {
+                    "ref": _REF,
+                    "marker": S,
+                    "number": S,
+                    "title": S,
+                    "applicant": S,
+                    "gist": S,
+                    "year": 2023,
+                    "source_label": S,
+                    "url": U,
+                    "internal": True,
+                }
+            ],
+            "comparisons": [{"ref": _REF, "common": S, "difference": S}],
+            "dropped": {"number": N},
+            "ai": _AI,
+        },
+        shown=(
+            "content.source.title",
+            "content.summary[]",
+            *(
+                f"content.patents[].{k}"
+                for k in ("number", "title", "applicant", "gist", "source_label", "url")
+            ),
+            "content.comparisons[].common",
+            "content.comparisons[].difference",
+        ),
+    ),
+    "invention_disclosure": Sample(
+        content={
+            "banner": S,
+            "source": _PATENT_SOURCE,
+            "basis": _PATENT_BASIS,
+            "values": _DISCLOSURE,
+            "empty": ["effects", S],
+            "dropped": {"result": N},
+            "ai": _AI,
+            "internal_sections": ["background", S],
+        },
+        shown=(
+            "content.source.title",
+            *(
+                f"content.values.{k}[]" if isinstance(v, list) else f"content.values.{k}"
+                for k, v in _DISCLOSURE.items()
+                if k not in ("inventors", "contribution")
+            ),
+        ),
+    ),
+    "patent_spec": Sample(
+        content={
+            "banner": S,
+            "source": _PATENT_SOURCE,
+            "basis": [S],
+            "sections": {
+                k: [S]
+                for k in (
+                    "tech_field",
+                    "background",
+                    "problem",
+                    "solution",
+                    "effects",
+                    "drawings",
+                    "embodiment",
+                )
+            },
+            "reference_signs": [{"sign": "10", "name": S}],
+            "claims": [{"n": 1, "kind": "independent", "refers": None, "text": S}],
+            "check": [
+                {
+                    "code": "claim_unsupported",
+                    "message": S,
+                    "sign": S,
+                    "name": S,
+                    "values": [S],
+                    "where": [S],
+                }
+            ],
+            "checked_at": "2026-12-20T01:02:03Z",
+            "empty": ["effects", S],
+            "dropped": {"effect": N},
+            "ai": _AI,
+        },
+        shown=(
+            "content.source.title",
+            "content.sections.*[]",
+            "content.reference_signs[].name",
+            "content.claims[].text",
+        ),
+    ),
+    "slides": Sample(
+        content={
+            "meeting": "kickoff",
+            "title": S,
+            "slides": [
+                {
+                    "key": "goal",
+                    "title": S,
+                    "basis": [
+                        {"ref": S, "source": "research_plan", "key": S, "title": S, "text": S}
+                    ],
+                    "bullets": [{"text": S, "origin": "ai", "basis": [S]}],
+                    "table": {
+                        "title": S,
+                        "source": "research_plan",
+                        "key": S,
+                        "columns": [S, S],
+                        "rows": [[S, S]],
+                        "truncated": False,
+                    },
+                    "placeholder": "",
+                    "needs_results": False,
+                    "extra": False,
+                }
+            ],
+            "sources": [{"source": "research_plan", "doc_id": S, "version": N, "title": S}],
+            "dropped": {"number": N},
+            "ai": _AI,
+            "made_at": S,
+        },
+        shown=(
+            "content.title",
+            "content.slides[].title",
+            "content.slides[].basis[].title",
+            "content.slides[].bullets[].text",
+            "content.slides[].table.title",
+            "content.slides[].table.columns[]",
+            "content.slides[].table.rows[][]",
+        ),
+    ),
+    "promo": Sample(
+        content={
+            "stage": "start",
+            "kinds": ["press", "news", "video"],
+            "press": {"title": S, "subtitle": S, "body": [S], "contact": ""},
+            "news": {"title": S, "body": [S]},
+            "video": {"scenes": [{"scene": S, "caption": S, "narration": S}]},
+            "ai": _AI,
+            "dropped": {"by_reason": {"contact": N}},
+            "edited": True,
+        },
+        meta={
+            "promo_source": {"doc_id": S, "title": S, "year": 2025, "department": S},
+            "promo_stage": {
+                "stage": "start",
+                "basis": "project",
+                "project_id": S,
+                "sources": [{"kind": "research_plan", "doc_id": S, "version": N, "title": S}],
+                "caution": True,
+                "method_terms": [S],
+            },
+            "promo_confirm": {"at": "2026-12-20T01:02:03Z"},
+            "needs": ["promo.confirm"],
+        },
+        shown=(
+            "content.press.title",
+            "content.press.subtitle",
+            "content.press.body[]",
+            "content.news.title",
+            "content.news.body[]",
+            "content.video.scenes[].*",
+            "meta.promo_source.title",
+            "meta.promo_source.department",
+            "meta.promo_stage.sources[].title",
+        ),
+    ),
+    "report": Sample(
+        form_id="bylaw_annex06",
+        content={"values": FormValues("bylaw_annex06"), "report_phase": "interim", "memo": S},
+        meta={"report_upload": {"not_found": [S], "file": S}},
+        shown=("@form:content.values",),
+    ),
+    "budget_estimate": Sample(
+        content={
+            "budget": _BUDGET,
+            "budget_result": {"months": 12, "warnings": [S], "lines": [{"title": S}]},
+            "body_basis": "net",
+            "account": S,
+            "attach": True,
+        },
+        meta={
+            "run_id": S,
+            "budget_reference": {"rows": [{"title": S, "budget_krw": N, "doc_id": S}]},
+            "needs": ["budget.estimate"],
+        },
+        shown=_BUDGET_SHOWN,
+    ),
+}

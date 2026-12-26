@@ -584,7 +584,9 @@ class PatentDesk:
     def ai_notice(self, ai: AiOutcome, what: str) -> str | None:
         return None if ai.ok else rules.ai_failed_notice(reason_label(ai.reason), what)
 
-    def render(self, doc: Any) -> bytes:
+    def render(self, doc: Any, *, shared: bool = False) -> bytes:
+        """`shared`(공유받은 사람의 파일)면 검색식·점검 결과 항목을 싣지 않는다 — 비워 두면 "찾은
+        문제가 없습니다"처럼 틀린 말이 된다(ADR 0125)."""
         if self.renderer is None:
             raise RuntimeError("한글 파일 렌더러가 조립되지 않았습니다.")
         if doc.kind == PRIOR_ART_KIND:
@@ -601,4 +603,6 @@ class PatentDesk:
             spec, values = rules.SPEC_FORM, rules.spec_hwpx(sc)
         else:
             raise WrongStep(WRONG_STEP.format(want="특허 문서"))
+        if shared:
+            spec, values = rules.without_sections(spec, values, rules.OWNER_ONLY_SECTIONS)
         return self.renderer.render(spec, values, banner=REVIEW_BANNER, notices=notices)

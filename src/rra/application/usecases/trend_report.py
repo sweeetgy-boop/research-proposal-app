@@ -360,9 +360,9 @@ class TrendReports:
         return sorted(docs, key=lambda d: d.updated_at or d.created_at, reverse=True)
 
     # ── 한글 파일 ─────────────────────────────────────────
-    def render(self, doc: Any) -> bytes:
+    def render(self, doc: Any, *, shared: bool = False) -> bytes:
         if self.renderer is None:
             raise RuntimeError("한글 파일 렌더러가 조립되지 않았습니다.")
         content = rules.read_content(doc.content)
-        values = rules.hwpx_values(content, rules.read_catalog(doc.meta))
+        values = rules.hwpx_values(content, rules.read_catalog(doc.meta), shared=shared)
         return self.renderer.render(rules.REPORT_FORM, values)

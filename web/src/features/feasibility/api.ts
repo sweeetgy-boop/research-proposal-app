@@ -16,8 +16,8 @@ export type Grade = "A" | "B" | "C";
 export interface Opinion {
   text: string;
   basis: string[];
-  /** 근거가 된 중복성 표의 행 — 화면은 표의 제목으로 바꿔 보인다(내부 번호를 보이지 않는다) */
-  rows: string[];
+  /** 근거가 된 중복성 표의 행 — 화면은 표의 제목으로 바꿔 보인다(내부 번호를 보이지 않는다). 공유받은 사람의 응답에는 없다(서버 허용 목록, ADR 0125) */
+  rows?: string[];
 }
 
 export interface CriterionRow {
@@ -28,7 +28,8 @@ export interface CriterionRow {
   reason: string;
   basis: string[];
   basis_titles: string[];
-  rows: string[];
+  /** 공유받은 사람의 응답에는 없다(서버 허용 목록, ADR 0125) */
+  rows?: string[];
 }
 
 export interface RequiredCheck {
@@ -66,13 +67,15 @@ export interface ReviewBody {
   proposal_not_found: string[];
   criteria: CriterionRow[];
   required: RequiredCheck[];
-  overlap: OverlapRow[];
-  overlap_status: "checked" | "failed" | "skipped";
+  /** 다른 과제의 표 — 공유받은 사람의 응답에는 없다(서버 허용 목록, ADR 0125) */
+  overlap?: OverlapRow[];
+  overlap_status?: "checked" | "failed" | "skipped";
   necessity: Opinion[];
   rd_cost: Opinion[];
   advice: Opinion[];
-  ai: { status: "ok" | "failed" | "skipped"; reason: string; dropped: number };
-  notices: string[];
+  /** 공유받은 사람의 응답에는 없다(서버 허용 목록, ADR 0125) */
+  ai?: { status: "ok" | "failed" | "skipped"; reason: string; dropped: number };
+  notices?: string[];
 }
 
 /** 타당성 검토서 — 참고 등급 제안이 더 있다(화면에만, 한글 파일의 확정 칸은 빈칸) */
@@ -122,7 +125,8 @@ export interface WorkDocOut {
   version: number;
   form_id: string | null;
   form_name: string | null;
-  project: { id: string; title: string } | null;
+  /** 공유받은 사람의 응답에는 없다(서버 허용 목록, ADR 0125) */
+  project?: { id: string; title: string } | null;
   content: {
     values?: FormValues;
     review?: FeasibilityReview | null;

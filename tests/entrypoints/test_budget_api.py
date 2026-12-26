@@ -608,8 +608,8 @@ async def test_shared_reader_sees_the_estimate_but_not_the_owners_proposal(app):
         view = r.json()["budget"]
         assert view["shared"] is True and view["editable"] is False
         assert view["summary"]["net"]["amount"] == NET
-        assert view["run_id"] is None and view["project_id"] is None and view["body"] is None
-        assert view["body_basis"] == "" and view["account"] == ""
+        hidden = {"run_id", "project_id", "body", "body_basis", "account", "attach", "reference"}
+        assert not hidden & set(view)  # 칸 자체가 없다 (ADR 0125)
         assert rid not in r.text and "연구개발비" not in json.dumps(
             {k: v for k, v in view.items() if k not in ("title", "appendix_name")},
             ensure_ascii=False,

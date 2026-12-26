@@ -29,8 +29,9 @@ const th =
 const td = "border-b px-2 py-2 align-top text-sm";
 
 export function Notices({ body }: { body: ReviewBody }) {
-  if (body.notices.length === 0) return null;
-  const failed = body.ai.status === "failed";
+  const notices = body.notices ?? [];
+  if (notices.length === 0) return null;
+  const failed = body.ai?.status === "failed";
   return (
     <Alert variant={failed ? "warning" : "info"} data-testid="feas-notices">
       {failed ? (
@@ -40,7 +41,7 @@ export function Notices({ body }: { body: ReviewBody }) {
       )}
       <AlertDescription>
         <ul className="list-disc space-y-1 pl-4">
-          {body.notices.map((n, i) => (
+          {notices.map((n, i) => (
             <UntrustedText key={i} as="li" text={n} />
           ))}
         </ul>
@@ -54,7 +55,7 @@ export function CriteriaTable({
   overlap,
 }: {
   rows: CriterionRow[];
-  overlap: OverlapRow[];
+  overlap?: OverlapRow[];
 }) {
   return (
     <section
@@ -169,7 +170,7 @@ export function RequiredTable({ checks }: { checks: RequiredCheck[] }) {
 }
 
 export function OverlapTable({ body }: { body: ReviewBody }) {
-  const rows = body.overlap;
+  const rows = body.overlap ?? [];
   return (
     <section
       aria-labelledby="feas-overlap-title"
@@ -237,7 +238,7 @@ export function Opinions({
 }: {
   title: string;
   items: Opinion[];
-  overlap: OverlapRow[];
+  overlap?: OverlapRow[];
   empty: string;
 }) {
   return (
