@@ -247,3 +247,31 @@ async def probe(app, client, headers, ids: dict[str, str], *, write: bool = True
             name = "?probe-ids" if known else "?probe"
             out.append(Reply(method, path, name, r.status_code, text_of(r), json))
     return out
+
+
+def free_bodies(app) -> dict[tuple[str, str], list[str]]:
+    """본문에 **이름 없는 칸**(정해진 칸이 없는 사전·아무 값)이 있는 경로 → 그 자리. 무엇을 넣어야
+    문서가 열리는지 알 수 없어 `probe` 가 눈먼 곳이다."""
+    schemas = app.openapi().get("components", {}).get("schemas", {})
+
+    def walk(info: dict[str, Any], at: str, seen: tuple[str, ...]) -> list[str]:
+        if "$ref" in info:
+            name = info["$ref"].rsplit("/", 1)[-1]
+            return [] if name in seen else walk(schemas[name], at, (*seen, name))
+        for many in ("anyOf", "oneOf", "allOf"):
+            if many in info:
+                return [x for part in info[many] for x in walk(part, at, seen)]
+        if info.get("type") == "array":
+            return walk(info.get("items", {}), f"{at}[]", seen)
+        if info.get("properties"):
+            return [x for n, p in info["properties"].items() for x in walk(p, f"{at}.{n}", seen)]
+        if info.get("type", "object") == "object" and "enum" not in info and "const" not in info:
+            return [at]
+        return []
+
+    out = {}
+    for method, path, op in probe_routes(app):
+        for body in op.get("requestBody", {}).get("content", {}).values():
+            if found := walk(body.get("schema", {}), "body", ()):
+                out[method, path] = sorted(set(found))
+    return out

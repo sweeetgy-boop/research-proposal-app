@@ -278,8 +278,8 @@ async def test_a_leaky_route_with_an_unfamiliar_name_is_caught(people, how):
     p.app.openapi_schema = None  # 라우트 표를 다시 만든다
     m, ids, secrets = await share(p, "trend_report")
     found = leaks(await crawl(p.app, p.b, p.hb, ids), m, secrets)
-    assert {name for name, _ in found if "peek" not in name} == set()
-    assert any("peek" in name for name, _ in found)
+    assert {name for name, _ in found if "selftest-peek" not in name} == set()
+    assert any("selftest-peek" in name for name, _ in found)
 
 
 # ── 새 저장 칸 — 시험 자료와 저장 모델을 견준다 ───────────────────
