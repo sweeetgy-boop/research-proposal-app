@@ -24,6 +24,7 @@ from tests.entrypoints.shared_crawl import (
     NOT_PROBED,
     crawl,
     doc_routes,
+    free_bodies,
     probe,
     probe_routes,
     text_of,
@@ -249,6 +250,35 @@ async def test_every_v1_route_is_probed_with_the_shared_document(people, monkeyp
     assert set(NOT_PROBED) <= set(table)
 
 
+# 이름 없는 칸을 가진 본문 — 점검이 문서 번호를 넣을 수 없어 사람이 한 번 보고 적는다. 모두 저장·점검할
+# **내용**이거나 주인의 것만 찾는 칸이다(문서를 여는 번호로 쓰지 않는다)
+FREE_BODIES = {
+    ("POST", "/v1/ideas/structure/merge"): ["body.answers", "body.fields"],
+    ("POST", "/v1/runs"): ["body.idea_versions[].fields"],
+    ("PUT", "/v1/runs/{run_id}/draft/working"): ["body.sections[]"],
+    ("POST", "/v1/runs/{run_id}/sections/{key}/answers"): ["body.answers"],
+    ("POST", "/v1/runs/{run_id}/figures/{figure_id}"): ["body.texts"],
+    ("POST", "/v1/projects/{project_id}/docs"): ["body.content"],
+    ("PUT", "/v1/docs/{doc_id}"): ["body.content"],
+    ("POST", "/v1/budget/{doc_id}/ai/suggest"): ["body.budget"],
+    ("PUT", "/v1/budget/{doc_id}"): ["body.budget"],
+    ("POST", "/v1/budget/{doc_id}/compute"): ["body.budget"],
+    ("POST", "/v1/outcomes/ai/suggest"): ["body.idea"],  # ② 입력 글
+    ("POST", "/v1/patents/{doc_id}/check"): ["body.sections"],
+    ("POST", "/v1/plans/{doc_id}/budget"): ["body.budget"],
+    # {보고서 번호: 단계} — 부르는 사람의 과제에 있는 보고서만 받는다(`save_report_phases`)
+    ("POST", "/v1/promo/ai/draft"): ["body.report_phases"],
+    ("PUT", "/v1/refine/{doc_id}/decisions"): ["body.decisions"],
+}
+
+
+async def test_bodies_without_named_fields_are_listed(people):
+    assert free_bodies(people.app) == FREE_BODIES, (
+        "본문에 이름 없는 칸(dict)이 있으면 공유 점검이 문서 번호를 넣어 볼 수 없습니다. 칸을 이름과 "
+        "형이 있는 모델로 바꾸십시오. 문서를 여는 번호로 쓰지 않는 내용 칸이면 FREE_BODIES 에 적습니다."
+    )
+
+
 @pytest.mark.parametrize("how", ["path", "query", "body", "list"])
 async def test_a_leaky_route_with_an_unfamiliar_name_is_caught(people, how):
     """점검 자체의 시험 — 칸 이름에 '문서'가 없는 새 경로가 저장 원문을 그대로 돌려주면 잡힌다."""
@@ -265,16 +295,16 @@ async def test_a_leaky_route_with_an_unfamiliar_name_is_caught(people, how):
         return p.ctx.projects.get_doc(owner, item).content
 
     if how == "path":
-        p.app.add_api_route("/v1/trends/peek/{item_id}", lambda item_id: raw(item_id))
+        p.app.add_api_route("/v1/trends/selftest-peek/{item_id}", lambda item_id: raw(item_id))
     elif how == "query":
-        p.app.add_api_route("/v1/trends/peek/one", lambda which: raw(which))
+        p.app.add_api_route("/v1/trends/selftest-peek/one", lambda which: raw(which))
     else:
 
         def post(body: Peek):
             return raw(body.item if how == "body" else body.picks[0])
 
         post.__annotations__["body"] = Peek
-        p.app.add_api_route("/v1/trends/peek", post, methods=["POST"])
+        p.app.add_api_route("/v1/trends/selftest-peek", post, methods=["POST"])
     p.app.openapi_schema = None  # 라우트 표를 다시 만든다
     m, ids, secrets = await share(p, "trend_report")
     found = leaks(await crawl(p.app, p.b, p.hb, ids), m, secrets)

@@ -24,7 +24,8 @@
   저장 모델(pydantic)의 칸과 시험 자료를 자동으로 견줘(`tests/shared_stored.STORED`·`gaps`) 새 저장 칸이 자료에 없거나 표식이 없으면 실패한다.
 - `tests/entrypoints/test_shared_view_api.py` — 앱의 라우트 표에서 경로를 뽑아 모두 부른다(새 경로는 저절로 들어온다). 문서 번호 칸이 있는 경로는 제대로 된
   값으로, 그리고 **칸 이름을 보지 않고** 경로·질의·JSON 본문에 칸이 있는 모든 `/v1` 경로의 글 칸에 공유 문서 번호를 넣어 한 번 더(`shared_crawl.probe`). 새 경로가
-  형식 검사에서 되돌아가 처리 함수까지 가지 못하면 실패하고 `SHAPED` 에 무엇을 적을지 말한다. 표식·모르는 칸이 응답·파일에
+  형식 검사에서 되돌아가 처리 함수까지 가지 못하면 실패하고 `SHAPED` 에 무엇을 적을지 말한다. 본문에 이름 없는 칸(`dict`)이 있는
+  경로는 번호를 넣을 자리를 알 수 없어 `FREE_BODIES` 표에 있어야 한다(없으면 실패). 표식·모르는 칸이 응답·파일에
   나오면 실패하고, 응답의 칸 이름 전체를 `tests/fixtures/shares/response_keys.json` 과 견준다.
 - `web/src/features/shares/responses.test.tsx` — 실제 공유 응답(`responses.json`)으로 화면을 그려, **보낸 표식이 모두 화면에 보이는지** 본다.
 - 보낼 칸을 일부러 바꿨으면 `RRA_WRITE_SHARED_KEYS=1 pytest tests/entrypoints/test_shared_view_api.py` 로 다시 쓰고 늘어난 칸을 눈으로 확인한다.
