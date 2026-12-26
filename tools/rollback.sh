@@ -55,32 +55,87 @@ check() { "$PY" -B "$TMP/tools/rollback_check.py" "$@"; }
 PHASE="before"   # before → switched(트리를 바꿈) → restarted(재시작함) → done
 KEEP_TMP=0
 VERSION_WRITTEN=0; DIST_SWAPPED=0; PENDING_SAVED=0
+DIST="$ROOT/web/dist"
+DIST_OLD="$ROOT/web/.dist-before-rollback"   # 같은 폴더 안의 이름 바꾸기라 반쯤 옮겨진 화면이 생기지 않는다
+DIST_NEW="$ROOT/web/.dist-new-rollback"
 
 code_same() {  # $1 $2 두 커밋이 문서 말고는 같은가 (프롬프트 .md 는 src/ 안이라 코드로 친다)
   git diff --quiet "$1" "$2" -- . ':(exclude,top)docs' ':(exclude,top,glob)*.md'
 }
+changed_files() { git -c core.quotePath=false status --porcelain --untracked-files=no | cut -c4-; }
+stray_files() {  # config/·src/ 에서 저장소가 모르는 파일 — 옛 버전이든 새 버전이든 읽을 수 있다
+  git -c core.quotePath=false ls-files -o --exclude-standard -- config src | grep -v '\.DS_Store$' || true
+}
+at_original() { [ "$(git rev-parse HEAD)" = "$ORIG_SHA" ] && [ "$(git symbolic-ref -q --short HEAD || true)" = "$ORIG_BRANCH" ]; }
+clean_at() {  # $1 = 커밋 → 정확히 그 커밋인가. pending.md 는 지난 배포가 비운 그 모습이면 괜찮다
+  local left
+  [ "$(git rev-parse HEAD)" = "$1" ] || return 1
+  left="$(changed_files)" || return 1
+  if [ "$left" = "$PENDING" ] && [ "$PENDING_SAVED" = 1 ] && cmp -s "$TMP/pending.now" "$ROOT/$PENDING"; then left=""; fi
+  [ -z "$left" ] && [ -z "$(stray_files)" ]
+}
+
+restore_tree() {  # $1 = 돌아갈 브랜치나 커밋
+  local back="$1" left file
+  left="$(changed_files)" || return 1
+  if [ "$PHASE" = "switched" ] && at_original && [ -z "$(stray_files)" ] && { [ -z "$left" ] || [ "$left" = "$PENDING" ]; }; then
+    # git 이 시작도 못 했다(다른 git 이 도는 중 등) — 비운 pending.md 만 제자리에
+    if [ "$PENDING_SAVED" = 1 ]; then cp "$TMP/pending.now" "$ROOT/$PENDING" || return 1; fi
+    clean_at "$ORIG_SHA"; return
+  fi
+  if [ -n "$left" ] && [ "$(git rev-parse HEAD)" = "$TARGET_SHA" ]; then
+    # 다 바꾼 뒤에 생긴 고침은 우리가 만든 것이 아니다 — 버리기 전에 적어 둔다
+    file="$DATA_DIR/deploy/rollback-discarded-$(date +%Y%m%d-%H%M%S).patch"
+    (umask 077; git diff --binary HEAD > "$file") || return 1
+    log "되돌린 사이에 누가 고친 것이 있어 따로 두었습니다: $file"
+  fi
+  # 중간에 끊겼으면 두 버전이 섞여 있다. 바꾸기 직전에 손댄 것이 없음을 다시 보았으므로 버려도 된다
+  if [ "$back" = "$ORIG_BRANCH" ]; then
+    git switch -q --discard-changes "$back" || return 1
+  else
+    git switch -q --discard-changes --detach "$back" || return 1
+  fi
+  if [ "$back" = "$ORIG_REF" ]; then
+    while IFS= read -r -d '' file; do  # 끊긴 git 이 만들다 만 대상 버전의 파일
+      if [ -e "$file" ]; then rm -f "$file"; rmdir -p "$(dirname "$file")" 2>/dev/null; fi
+    done < "$TMP/new-files"
+    if [ "$PENDING_SAVED" = 1 ]; then cp "$TMP/pending.now" "$ROOT/$PENDING" || return 1; fi
+  elif [ "$PENDING_SAVED" = 1 ]; then
+    log "pending.md 는 그 커밋의 모습입니다 — 다음 배포 기록에 이미 반영한 PR 이 다시 적힐 수 있습니다."
+  fi
+  clean_at "$(git rev-parse "$back^{commit}")"
+}
+
+restore_dist() {
+  [ "$DIST_SWAPPED" = 1 ] || return 0
+  if [ -d "$DIST_OLD" ]; then
+    rm -rf "$DIST" && mv "$DIST_OLD" "$DIST" || return 1
+  elif [ "$HAD_DIST" = 0 ]; then
+    rm -rf "$DIST" || return 1
+  fi  # 옛 화면을 아직 옮기지 않았다 — web/dist 가 그것이다
+  rm -rf "$DIST_NEW"
+}
+
+restore_version() {
+  [ "$VERSION_WRITTEN" = 1 ] || return 0
+  if [ -f "$TMP/version.before" ]; then
+    cp "$TMP/version.before" "$VERSION_FILE.tmp" && mv -f "$VERSION_FILE.tmp" "$VERSION_FILE"
+  else
+    rm -f "$VERSION_FILE"
+  fi
+}
 
 restore() {
-  local bad=0 back="$ORIG_REF"
+  local bad=0 tree_bad=0 back="$ORIG_REF" expect="$DEPLOYED_SHA"
   log "원래 버전으로 돌아갑니다."
   # 배포하지 않은 커밋이 main 에 더 있었으면, 다시 띄울 것은 그 main 이 아니라 떠 있던 버전이다
   if [ "$PHASE" = "restarted" ] && ! code_same "$DEPLOYED_SHA" "$ORIG_SHA"; then back="$DEPLOYED_SHA"; fi
-  if [ "$back" = "$ORIG_BRANCH" ]; then git switch -q "$back" || bad=1; else git switch -q --detach "$back" || bad=1; fi
-  if [ "$PENDING_SAVED" = 1 ] && [ "$back" = "$ORIG_REF" ]; then cp "$TMP/pending.now" "$ROOT/$PENDING" || bad=1; fi
-  if [ "$DIST_SWAPPED" = 1 ]; then
-    rm -rf "$ROOT/web/dist"
-    if [ -d "$TMP/dist.before" ]; then mv "$TMP/dist.before" "$ROOT/web/dist" || bad=1; fi
-  fi
-  if [ "$VERSION_WRITTEN" = 1 ]; then
-    if [ -f "$TMP/version.before" ]; then cp "$TMP/version.before" "$VERSION_FILE" || bad=1; else rm -f "$VERSION_FILE"; fi
-  fi
+  restore_tree "$back" || { tree_bad=1; bad=1; }
+  restore_dist || bad=1
+  restore_version || bad=1
   if [ "$bad" = 0 ] && [ "$PHASE" = "restarted" ]; then
-    restart_api || bad=1
-    if [ "$bad" = 0 ]; then
-      local expect="$DEPLOYED_SHA"
-      [ -f "$TMP/version.before" ] || expect="$(git rev-parse HEAD)"
-      wait_health "$expect" || bad=1
-    fi
+    [ -f "$TMP/version.before" ] || expect="$(git rev-parse HEAD)"
+    { restart_api && wait_health "$expect"; } || bad=1
   fi
   if [ "$bad" = 0 ]; then
     log "원래대로 돌아왔습니다 — $(git rev-parse --short=7 HEAD)$([ "$PHASE" = restarted ] && echo ', 다시 떠서 healthz ok')."
@@ -90,12 +145,17 @@ restore() {
   fi
   KEEP_TMP=1
   RESTORED="자동 복귀 실패 — 손으로 확인"
-  printf '[rollback] %s\n' \
-    "자동으로 돌아오지 못했습니다. 손으로:" \
-    "  cd $ROOT && git status" \
-    "  git switch $([ "$back" = "$ORIG_BRANCH" ] && echo "$back" || echo "--detach $back")" \
-    "  launchctl kickstart -k gui/$(id -u)/$LABEL   # 로그: ~/Library/Logs/rra-api.err.log" \
-    "  바꾸기 전의 version.json(version.before)·화면(dist.before): $TMP" >&2
+  {
+    echo "자동으로 돌아오지 못했습니다. 손으로:"
+    echo "  cd $ROOT && git status"
+    if [ "$tree_bad" = 1 ]; then
+      echo "  git switch --discard-changes $([ "$back" = "$ORIG_BRANCH" ] && echo "$back" || echo "--detach $back")   # .git/index.lock 때문에 안 되면 도는 git 이 없는지 본 뒤 그 파일을 지운다"
+      echo "  git status --short config src        # ?? 로 나오는 파일을 보고 옮기거나 지운다"
+    fi
+    [ ! -d "$DIST_OLD" ] || echo "  rm -rf $DIST && mv $DIST_OLD $DIST"
+    if [ "$VERSION_WRITTEN" = 1 ] && [ -f "$TMP/version.before" ]; then echo "  cp $TMP/version.before $VERSION_FILE"; fi
+    [ "$PHASE" != "restarted" ] || echo "  launchctl kickstart -k gui/$(id -u)/$LABEL   # 로그: ~/Library/Logs/rra-api.err.log"
+  } | sed 's/^/[rollback] /' >&2
   return 1
 }
 
@@ -109,6 +169,7 @@ on_exit() {
     [ "$PHASE" != "restarted" ] || write_record "실패 — $RESTORED"
   fi
   [ "$KEEP_TMP" = 1 ] || rm -rf "$TMP"
+  drop_lock
   exit "$status"
 }
 trap on_exit EXIT
@@ -132,6 +193,7 @@ write_record() {  # $1 = 결과
     fi
     echo "| 결과 | $1 |"
     echo "| DB 백업 | $BACKUP |"
+    [ -z "$SHARE_WARNING" ] || echo "| 공유 응답 | $SHARE_WARNING |"
     echo "| web 빌드 | $([ "$NEED_BUILD" = 1 ] && echo 실행 || echo 생략) |"
     record_checks
   } > "$record"
@@ -154,6 +216,9 @@ while [ $# -gt 0 ]; do
 done
 
 # ── 1. 점검 (아무것도 바꾸지 않는다) ──────────────────────
+[ "$DRY" = 1 ] || take_lock  # 배포와 겹치지 않게
+[ ! -e "$DIST_OLD" ] || fail "지난번 되돌리기가 중간에 끊겨 화면이 남아 있습니다: $DIST_OLD
+web/dist 가 없으면 이것을 web/dist 로 옮기고, 있으면 이것을 지운 뒤 다시."
 ORIG_SHA="$(git rev-parse HEAD)"
 ORIG_BRANCH="$(git symbolic-ref -q --short HEAD || true)"
 ORIG_REF="${ORIG_BRANCH:-$ORIG_SHA}"
@@ -174,20 +239,26 @@ log "떠 있는 버전 ${DEPLOYED_SHA:0:7} → 되돌릴 버전 $SHORT ($(git lo
 git merge-base --is-ancestor "$TARGET_SHA" origin/main || fail "$SHORT 는 origin/main 에 들어 있던 버전이 아닙니다."
 git merge-base --is-ancestor "$TARGET_SHA" "$DEPLOYED_SHA" || fail "$SHORT 는 떠 있는 버전보다 앞선 버전이 아닙니다. 앞으로 갈 때는 git switch main 뒤 tools/deploy.sh."
 
-DIRTY="$(git -c core.quotePath=false status --porcelain --untracked-files=no | cut -c4-)"
-if [ "$DIRTY" = "$PENDING" ]; then
-  # 배포 직후의 보통 모습 — deploy.sh 가 목록을 비웠고 아직 커밋하지 않았다
-  git show "HEAD:$PENDING" > "$TMP/pending.head"
-  if check emptied "$TMP/pending.head" "$ROOT/$PENDING"; then
-    cp "$ROOT/$PENDING" "$TMP/pending.now"; PENDING_SAVED=1; DIRTY=""
-    log "pending.md 는 지난 배포가 비운 것뿐이라 그대로 진행합니다."
+check_tree() {  # 손댄 것이 없는가 — 처음과, 빌드·대기 뒤 바꾸기 직전에 두 번 본다
+  local dirty stray
+  PENDING_SAVED=0
+  at_original || fail "확인하는 사이에 이 폴더의 커밋이나 브랜치가 바뀌었습니다. 다시 실행하십시오."
+  dirty="$(changed_files)"
+  if [ "$dirty" = "$PENDING" ]; then
+    # 배포 직후의 보통 모습 — deploy.sh 가 목록을 비웠고 아직 커밋하지 않았다
+    git show "HEAD:$PENDING" > "$TMP/pending.head"
+    if check emptied "$TMP/pending.head" "$ROOT/$PENDING"; then
+      cp "$ROOT/$PENDING" "$TMP/pending.now"; PENDING_SAVED=1; dirty=""
+    fi
   fi
-fi
-[ -z "$DIRTY" ] || fail "추적 파일에 손댄 것이 있습니다. 커밋하거나 되돌린 뒤 다시:
-$DIRTY"
-STRAY="$(git -c core.quotePath=false ls-files -o --exclude-standard -- config src | grep -v '\.DS_Store$' || true)"
-[ -z "$STRAY" ] || fail "config/·src/ 에 저장소에 없는 파일이 있습니다(옛 버전이 읽을 수 있습니다). 옮긴 뒤 다시:
-$STRAY"
+  [ -z "$dirty" ] || fail "추적 파일에 손댄 것이 있습니다. 커밋하거나 되돌린 뒤 다시:
+$dirty"
+  stray="$(stray_files)"
+  [ -z "$stray" ] || fail "config/·src/ 에 저장소에 없는 파일이 있습니다(옛 버전이 읽을 수 있습니다). 옮긴 뒤 다시:
+$stray"
+}
+check_tree
+[ "$PENDING_SAVED" = 0 ] || log "pending.md 는 지난 배포가 비운 것뿐이라 그대로 진행합니다."
 check service "$PLIST" "$ROOT" || fail "launchd 가 쓰는 폴더를 확인하지 못했습니다."
 
 # 미리 시험 — 대상 버전을 임시 폴더에 풀어 그 코드가 그 설정으로 뜨는지
@@ -203,6 +274,14 @@ log "미리 시험: $SHORT 의 코드가 $SHORT 의 설정으로 뜹니다."
 
 if ! git diff --quiet "$TARGET_SHA" "$DEPLOYED_SHA" -- src/rra/adapters/persistence/migrations; then
   log "경고: 그 사이에 DB 의 틀이 바뀌었습니다 — DB 는 되돌리지 않습니다. 옛 코드가 지금 DB 로 도는지 확인한 뒤 진행하십시오."
+fi
+
+# 공유 응답을 허용한 항목만 골라 보내는 규칙(ADR 0125)이 없던 버전인가 — 막지는 않는다
+SHARE_WARNING=""
+SHARE_RULE="src/rra/domain/rules/shared_view.py"
+if git cat-file -e "$DEPLOYED_SHA:$SHARE_RULE" 2>/dev/null && ! git cat-file -e "$TARGET_SHA:$SHARE_RULE" 2>/dev/null; then
+  SHARE_WARNING="경고: 이 버전은 공유받은 사람에게 화면에 없는 내용까지 보냅니다(ADR 0125 이전). 되도록 빨리 다시 앞으로 가십시오."
+  log "$SHARE_WARNING"
 fi
 
 NEED_BUILD=0
@@ -251,17 +330,27 @@ wait_idle  # 백업하는 사이에 시작된 생성
 # ── 3. 바꾸기 → 제자리에서 다시 확인 ──────────────────────
 STAMP="$(date +%Y-%m-%dT%H:%M:%S%z)"
 if [ -f "$VERSION_FILE" ]; then cp "$VERSION_FILE" "$TMP/version.before"; fi
+HAD_DIST=0; [ ! -d "$DIST" ] || HAD_DIST=1
+check_tree  # 빌드하고 기다리는 사이에 누가 고쳤을 수 있다
+git diff --name-only -z --no-renames --diff-filter=A "$ORIG_SHA" "$TARGET_SHA" | while IFS= read -r -d '' FILE; do
+  [ -e "$FILE" ] || printf '%s\0' "$FILE"
+done > "$TMP/new-files"
 PHASE="switched"
-if [ "$PENDING_SAVED" = 1 ]; then git checkout -q -- "$PENDING"; fi
-git switch -q --detach --no-overwrite-ignore "$TARGET_SHA" || fail "작업 트리를 $SHORT 로 바꾸지 못했습니다."
+BUSY="다른 git 이 도는 중이면 끝난 뒤 다시 실행하십시오."
+if [ "$PENDING_SAVED" = 1 ]; then git checkout -q -- "$PENDING" || fail "pending.md 를 제자리로 돌리지 못했습니다. $BUSY"; fi
+git switch -q --detach --no-overwrite-ignore "$TARGET_SHA" || fail "작업 트리를 $SHORT 로 바꾸지 못했습니다. $BUSY"
+clean_at "$TARGET_SHA" || fail "작업 트리가 $SHORT 과 다릅니다:
+$(changed_files; stray_files)"
 check config "$ROOT" "$TARGET_SHA" || fail "설정이 함께 되돌아가지 않았습니다."
 deps_ok || fail "패키지 점검 실패."
 check probe "$PLIST" "$ROOT" "$ROOT" "$TMP/probe-2" "$TARGET_SHA" || fail "재시작하지 않았습니다."
 log "코드와 설정(config/)이 모두 $SHORT 입니다."
 if [ "$NEED_BUILD" = 1 ]; then
   DIST_SWAPPED=1
-  if [ -d "$ROOT/web/dist" ]; then mv "$ROOT/web/dist" "$TMP/dist.before"; fi
-  mv "$TMP/tree/web/dist" "$ROOT/web/dist"
+  rm -rf "$DIST_NEW"
+  mv "$TMP/tree/web/dist" "$DIST_NEW" || fail "새 화면을 옮기지 못했습니다."
+  if [ "$HAD_DIST" = 1 ]; then mv "$DIST" "$DIST_OLD" || fail "지금 화면을 옮겨 두지 못했습니다."; fi
+  mv "$DIST_NEW" "$DIST" || fail "새 화면을 놓지 못했습니다."
 fi
 
 # ── 4. 버전 기록 → 재시작 → 확인 ──────────────────────────
@@ -274,12 +363,19 @@ verify_running "$TARGET_SHA"
 [ "$HEALTH_OK" = 1 ] || fail "되돌린 버전이 뜨지 않았습니다."
 [ "$LOGIN_OK" = 1 ] || fail "로그인 화면이 열리지 않습니다."
 # 되돌리기 전에도 닿지 않던 외부 주소는 버전 탓이 아니다 — 그때는 알리기만 한다
+TRIES=0
+while [ "$EXT_OK" = "실패" ] && [ -n "$EXT_BEFORE" ] && [ "$TRIES" -lt 5 ]; do  # 잠깐 끊긴 것일 수 있다
+  sleep 5; TRIES=$((TRIES + 1))
+  if [ "$(check_health "$EXTERNAL_URL" 10)" = "$TARGET_SHA" ]; then EXT_OK="ok"; log "외부 주소 $EXTERNAL_URL ok (다시 확인 ${TRIES}번째)."; fi
+done
 if [ "$EXT_OK" = "실패" ] && [ -n "$EXT_BEFORE" ]; then fail "되돌리기 전에는 되던 외부 주소가 열리지 않습니다."; fi
 
 # ── 5. 기록·다음 할 일 ────────────────────────────────────
 PHASE="done"
+rm -rf "$DIST_OLD"
 write_record "되돌림"
 log "되돌렸습니다: ${DEPLOYED_SHA:0:7} → $SHORT (코드·설정·화면)."
 log "다음 할 일: main 에 되돌리는 PR(revert)이나 고치는 PR 을 합친 뒤"
 log "  git switch main && git pull && tools/deploy.sh --wait      # 배포 직전에만 — 그 전에는 이 폴더를 그대로 둔다"
 log "새 버전에서 만든 문서 가운데 $SHORT 이 모르는 것은 과제 폴더에 \"잠김\"으로 보입니다. 지워지지 않으며 다시 앞으로 가면 열립니다."
+[ -z "$SHARE_WARNING" ] || log "$SHARE_WARNING"

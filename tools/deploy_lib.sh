@@ -2,7 +2,36 @@
 # tools/deploy.sh 와 tools/rollback.sh 가 함께 쓰는 조각 (ADR 0126). 직접 실행하지 않는다 — 불러 쓰기만(source).
 #
 # 부르는 쪽이 먼저 정하는 값: ROOT RRA PY VERSION_FILE LABEL LOCAL_URL EXTERNAL_URL TAILSCALE EXTERNAL,
-# log·fail 함수. wait_idle 은 WAIT·WAIT_MAX·FORCE 도 본다. macOS bash 3.2 에서 돈다.
+# DATA_DIR, log·fail 함수. wait_idle 은 WAIT·WAIT_MAX·FORCE 도 본다. macOS bash 3.2 에서 돈다.
+
+# ── 한 번에 하나만 ────────────────────────────────────────
+# 배포와 되돌리기가 겹치면 서로의 작업 트리·화면·version.json 을 바꾼다. 폴더 만들기(mkdir)로 잠근다.
+LOCKED=0
+lock_owner() { cat "$1/pid" 2>/dev/null || true; }
+lock_alive() {  # $1 = pid → 그 번호로 배포·되돌리기가 정말 돌고 있는가(재부팅 뒤 번호가 다시 쓰일 수 있다)
+  [ -n "$1" ] && ps -o args= -p "$1" 2>/dev/null | grep -Eq '(deploy|rollback)\.sh'
+}
+take_lock() {
+  local dir="$DATA_DIR/deploy/.lock" pid stale="$DATA_DIR/deploy/.lock.$$"
+  mkdir -p "$DATA_DIR/deploy"
+  if ! mkdir "$dir" 2>/dev/null; then
+    pid="$(lock_owner "$dir")"
+    # 번호가 아직 없으면 방금 만든 것일 수 있다 — 지우지 않고 사람에게 묻는다
+    if [ -z "$pid" ] || lock_alive "$pid"; then
+      fail "다른 배포나 되돌리기가 돌고 있습니다${pid:+ (pid $pid)}. 끝난 뒤 다시. 도는 것이 없으면 이 폴더를 지우십시오: $dir"
+    fi
+    mv "$dir" "$stale" 2>/dev/null || fail "다른 배포나 되돌리기가 방금 시작했습니다. 끝난 뒤 다시."
+    if [ "$(lock_owner "$stale")" != "$pid" ]; then  # 그 사이에 다른 쪽이 새로 잡은 것 — 돌려놓는다
+      mv "$stale" "$dir" 2>/dev/null || true
+      fail "다른 배포나 되돌리기가 방금 시작했습니다. 끝난 뒤 다시."
+    fi
+    rm -rf "$stale"
+    mkdir "$dir" 2>/dev/null || fail "다른 배포나 되돌리기가 방금 시작했습니다. 끝난 뒤 다시."
+  fi
+  LOCKED=1
+  echo "$$" > "$dir/pid"
+}
+drop_lock() { if [ "$LOCKED" = 1 ]; then rm -rf "$DATA_DIR/deploy/.lock"; LOCKED=0; fi; }
 
 # ── 버전 기록 (data/deploy/version.json) ──────────────────
 version_field() {  # $1 = 칸 이름 → 값(없거나 읽지 못하면 빈 문자열)

@@ -10,6 +10,7 @@ import json
 import os
 import plistlib
 import shutil
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -80,6 +81,9 @@ FAKES = {
     # 재시작 = 지금 놓인 코드로 지금 놓인 설정을 읽는다. 읽히면 version.json 의 커밋이 뜬다
     "launchctl": """
         echo "$*" >> "$FAKE/launchctl.log"
+        cat "$PROD/data/deploy/.lock/pid" >> "$FAKE/lock.log"
+        if [ -e "$FAKE/at_restart" ]; then . "$FAKE/at_restart"; rm "$FAKE/at_restart"; fi
+        if [ -e "$FAKE/kickstart_fails" ]; then rm "$FAKE/kickstart_fails"; exit 1; fi
         ps -o args= -p "$PPID" >> "$FAKE/caller.log"
         rm -f "$FAKE/serving"
         cd "$PROD" && RRA_CONFIG_DIR="$PROD/config" .venv/bin/python -B -c \
@@ -91,7 +95,11 @@ FAKES = {
     "curl": """
         for a; do url="$a"; done
         case "$url" in http://external*) [ ! -e "$FAKE/external_down" ] || exit 7
-          grep -qsF "$(cat "$FAKE/serving")" "$FAKE/external_broken" && exit 7 ;; esac
+          grep -qsF "$(cat "$FAKE/serving")" "$FAKE/external_broken" && exit 7
+          if grep -qsF "$(cat "$FAKE/serving")" "$FAKE/external_flaky"; then  # 한 줄에 한 번씩 실패
+            tail -n +2 "$FAKE/external_flaky" > "$FAKE/f"; mv "$FAKE/f" "$FAKE/external_flaky"
+            exit 7
+          fi ;; esac
         [ -s "$FAKE/serving" ] || exit 7
         case "$url" in
           */login) code=200
@@ -107,6 +115,19 @@ FAKES = {
         mkdir -p dist && cp page.txt dist/index.html
         """,
     "sleep": 'echo "$1" >> "$FAKE/sleep.log"\n',
+    # mv_stop = "<앞 이름> <뒤 이름> <fail|TERM>" 인 옮기기에서 한 번 실패하거나 끊긴다
+    "mv": """
+        if [ "$#" = 2 ] && [ -e "$FAKE/mv_stop" ]; then
+          read -r from to how < "$FAKE/mv_stop"
+          if [ "$from $to" = "$(basename "$1") $(basename "$2")" ]; then
+            rm "$FAKE/mv_stop"
+            [ "$how" = fail ] && exit 1
+            kill -TERM "$PPID"
+          fi
+        fi
+        echo "$*" >> "$FAKE/mv.log"
+        exec /bin/mv "$@"
+        """,
 }
 RRA = """
 echo "$*" >> "$FAKE/rra.log"
@@ -115,7 +136,8 @@ case "$1" in
   runs) n="$(head -1 "$FAKE/active")"; echo "{\\"count\\": $n}"
         [ "$(wc -l < "$FAKE/active")" -gt 1 ] || exit 0  # 여러 줄이면 부를 때마다 다음 줄
         tail -n +2 "$FAKE/active" > "$FAKE/a"; mv "$FAKE/a" "$FAKE/active" ;;
-  db) [ ! -e "$FAKE/backup_fails" ] || exit 1 ;;
+  db) [ ! -e "$FAKE/meanwhile" ] || . "$FAKE/meanwhile"
+      [ ! -e "$FAKE/backup_fails" ] || exit 1 ;;
 esac
 """
 
@@ -266,6 +288,7 @@ class Prod:
             text=True,
             timeout=120,
             check=False,
+            start_new_session=True,  # 시험이 프로세스 묶음에 보내는 Ctrl-C 가 pytest 에 닿지 않게
         )
 
     def lines(self, name: str) -> list[str]:
@@ -343,6 +366,8 @@ def test_code_config_and_page_go_back_together(prod):
     assert prod.lines("launchctl") == [f"kickstart -k gui/{os.getuid()}/com.rra.api"]
     # 작업 트리의 파일이 아니라 임시 사본이 돌고 있었다
     assert f"{prod.tmp}/rra-rollback." in prod.lines("caller")[0]
+    assert "ADR 0125" not in done.stdout and "DB 의 틀" not in done.stdout
+    assert not (prod.root / "data/deploy/.lock").exists()
     (record,) = _records(prod)
     text = record.read_text(encoding="utf-8")
     assert text.startswith("# 되돌리기 ") and prod.sha["old"] in text and "| healthz | ok |" in text
@@ -711,6 +736,371 @@ def test_failed_check_after_restart_goes_back_and_starts_again(prod, flag):
     assert "자동 복귀" in record.read_text(encoding="utf-8")
     record.unlink()
     assert prod.state() == before
+    # 남은 version.json 이 반쯤 쓰인 것일 수 없게 이름 바꾸기로 되살린다
+    file = f"{prod.root}/data/deploy/version.json"
+    assert f"-f {file}.tmp {file}" in prod.lines("mv")
+
+
+# ── 바꾸는 도중에 끊김·실패 ───────────────────────────────
+def _stop_in_the_middle(prod: Prod, tmp_path: Path, action: str) -> None:
+    """설정은 바뀌었고 코드는 아직인 순간에 git switch 를 멈춘다."""
+    body = f"""
+        if ps -o args= -p "$PPID" | grep -q -- --no-overwrite-ignore; then
+          cat "$PROD/config/outcomes.yaml" >> "$FAKE/middle.log"
+          trap '' INT
+          {action}
+        fi
+        cat
+        """
+    _exe(tmp_path / "bin/smudge", body)
+    prod.git("config", "filter.stop.smudge", str(tmp_path / "bin/smudge"))
+    prod.git("config", "filter.stop.clean", "cat")
+    prod.git("config", "filter.stop.required", "true")
+    (prod.root / ".git/info/attributes").write_text("src/rra/entrypoints/cli.py filter=stop\n")
+
+
+@pytest.mark.parametrize("emptied", [False, True])
+@pytest.mark.parametrize(("action", "code"), [("kill -INT 0", 130), ("exit 1", 1)])
+def test_stopped_in_the_middle_of_the_switch_leaves_no_mix(prod, tmp_path, action, code, emptied):
+    # 되돌릴 버전에만 있는 파일도 남지 않아야 한다
+    prod.git("switch", "-q", "main")
+    prod.put("config/aaa_only_old.yaml", "a: 1\n")
+    target = prod.commit("with-extra")
+    prod.git("rm", "-q", "config/aaa_only_old.yaml")
+    prod.version({"enabled", "kinds"}, "enabled: true\nkinds: [5]\n", "p\n", extra="here = here")
+    prod.commit("without")
+    prod.git("push", "-q", "origin", "main")
+    prod.serve("without")
+    if emptied:
+        prod.put(f"{RECORDS}/pending.md", "# 반영 대기\n")
+    _stop_in_the_middle(prod, tmp_path, action)
+    before = prod.state()
+    done = prod.run(target)
+    assert done.returncode == code, done.stdout + done.stderr
+    assert "kinds: [1, 2]" in prod.lines("middle")  # 정말 섞인 순간이었다
+    assert "원래대로 돌아왔습니다" in done.stdout
+    assert prod.state() == before
+    assert prod.git("status", "--porcelain").split() == (
+        ["M", f"{RECORDS}/pending.md"] if emptied else []
+    )
+    assert prod.lines("launchctl") == [] and list(prod.tmp.iterdir()) == []
+
+
+def test_mix_that_cannot_be_undone_is_reported_with_commands_that_work(prod, tmp_path):
+    """git 이 강제로 죽어 잠금 파일이 남으면 되돌아올 수 없다 — 돌아왔다고 말하지 않는다."""
+    target = _target(prod, "here = here")
+    _stop_in_the_middle(prod, tmp_path, 'kill -9 "$PPID"')
+    before = prod.state()
+    done = prod.run(target)
+    assert done.returncode == 3, done.stdout + done.stderr
+    assert "원래대로 돌아왔습니다" not in done.stdout
+    assert "git switch --discard-changes main" in done.stderr
+    assert "launchctl kickstart" not in done.stderr  # 떠 있는 앱은 건드린 적이 없다
+    assert prod.state() != before
+    (prod.root / ".git/index.lock").unlink()
+    prod.git("switch", "-q", "--discard-changes", "main")
+    assert prod.state() == before
+
+
+@pytest.mark.parametrize("emptied", [False, True])
+def test_git_that_could_not_start_is_a_plain_stop(prod, emptied):
+    if emptied:
+        prod.put(f"{RECORDS}/pending.md", "# 반영 대기\n")
+    (prod.root / ".git/index.lock").write_text("")
+    before = prod.state()
+    done = prod.run(prod.sha["old"])
+    _untouched(prod, before, done)
+    assert "다른 git" in done.stderr and "launchctl" not in done.stderr
+
+
+# ── 확인한 뒤에 생긴 고침 ─────────────────────────────────
+@pytest.mark.parametrize(
+    "change",
+    [
+        "echo 'a: 2' > config/same.yaml",
+        "echo x > web/package.json",
+        "echo 'a = 1' > src/rra/extra.py",
+        "git switch -qc other",
+        "git -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m mine",
+    ],
+)
+def test_change_made_while_building_or_waiting_stops_before_the_switch(prod, tmp_path, change):
+    prod.flag("meanwhile", f'cd "$PROD" && {change}')
+    done = prod.run(prod.sha["old"])
+    after = prod.state()
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "원래 버전으로 돌아갑니다" not in done.stdout  # 바꾸기 시작하지도 않았다
+    assert after["config/outcomes.yaml"] == b"enabled: true\nkinds: [1, 2]\n".hex()
+    assert prod.lines("launchctl") == [] and list(prod.tmp.iterdir()) == []
+    if "same.yaml" in change:
+        assert prod.read("config/same.yaml") == "a: 2\n"  # 남의 고침을 버리지 않는다
+    if "extra.py" in change:
+        assert (prod.root / "src/rra/extra.py").exists()
+
+
+def test_change_made_right_after_the_switch_is_noticed_and_kept_aside(prod):
+    """src·config 밖의 추적 파일이라도 그 커밋 그대로가 아니면 재시작하지 않는다."""
+    hook = """
+        [ ! -e "$FAKE/edit" ] || { rm "$FAKE/edit"; echo mine > web/package.json; }
+        """
+    _exe(prod.root / ".git/hooks/post-checkout", hook)
+    prod.flag("edit")
+    before = prod.state()
+    done = prod.run(prod.sha["old"])
+    assert done.returncode == 1 and "web/package.json" in done.stderr
+    assert prod.lines("launchctl") == []
+    (patch,) = (prod.root / "data/deploy").glob("rollback-discarded-*.patch")
+    assert "+mine" in patch.read_text() and patch.stat().st_mode & 0o777 == 0o600
+    patch.unlink()
+    assert prod.state() == before
+
+
+def test_going_back_is_not_claimed_while_stray_files_remain(prod):
+    _exe(prod.root / ".git/hooks/post-checkout", "echo 'a = 1' > src/rra/extra.py\n")
+    done = prod.run(prod.sha["old"])
+    assert done.returncode == 3, done.stdout + done.stderr
+    assert "원래대로 돌아왔습니다" not in done.stdout
+    assert "git status --short config src" in done.stderr
+    assert (prod.root / "src/rra/extra.py").exists()  # 누구 것인지 모르므로 지우지 않는다
+
+
+def test_edit_during_the_restart_does_not_ride_along_to_the_deployed_version(prod):
+    prod.put("config/outcomes.yaml", "enabled: true\nkinds: [9]\n")
+    prod.commit("undeployed")
+    prod.git("push", "-q", "origin", "main")
+    prod.flag("broken", prod.sha["old"])
+    prod.flag("at_restart", 'echo mine > "$PROD/web/package.json"')
+    prod.put(f"{RECORDS}/pending.md", "# 반영 대기\n")
+    done = prod.run(prod.sha["old"])
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert prod.head == prod.serving == prod.sha["cfg"]
+    assert prod.git("status", "--porcelain", "--untracked-files=no") == ""
+    assert "pending.md 는 그 커밋의 모습입니다" in done.stdout
+    (patch,) = (prod.root / "data/deploy").glob("rollback-discarded-*.patch")
+    assert "+mine" in patch.read_text()
+
+
+# ── 화면 ──────────────────────────────────────────────────
+@pytest.mark.parametrize("how", ["fail", "TERM"])
+@pytest.mark.parametrize(
+    "move",
+    ["dist .dist-new-rollback", "dist .dist-before-rollback", ".dist-new-rollback dist"],
+)
+def test_page_survives_a_stop_at_any_move(prod, move, how):
+    prod.flag("mv_stop", f"{move} {how}")
+    before = prod.state()
+    done = prod.run(prod.sha["old"])
+    assert done.returncode == (1 if how == "fail" else 143), done.stdout + done.stderr
+    assert not (prod.fake / "mv_stop").exists()
+    assert prod.state() == before
+    assert "원래대로 돌아왔습니다" in done.stdout
+
+
+def test_page_that_was_not_there_is_not_left_behind(prod):
+    shutil.rmtree(prod.root / "web/dist")
+    prod.flag("mv_stop", ".dist-new-rollback dist TERM")
+    before = prod.state()
+    assert prod.run(prod.sha["old"]).returncode == 143
+    assert prod.state() == before
+
+
+def test_page_left_by_a_killed_run_is_not_overwritten(prod):
+    prod.put("web/.dist-before-rollback/index.html", "남은 화면\n")
+    before = prod.state()
+    done = prod.run(prod.sha["old"])
+    _untouched(prod, before, done)
+    assert ".dist-before-rollback" in done.stderr
+
+
+# ── 재시작·외부 주소 ──────────────────────────────────────
+def test_failed_kickstart_goes_back(prod):
+    prod.flag("kickstart_fails")
+    done = prod.run(prod.sha["old"])
+    assert done.returncode == 1 and "kickstart 실패" in done.stderr
+    assert prod.head == prod.sha["docs"] and prod.serving == prod.sha["cfg"]
+
+
+@pytest.mark.parametrize(("failures", "code"), [(1, 0), (5, 0), (6, 1)])
+def test_external_address_is_asked_again_before_giving_up(prod, failures, code):
+    prod.flag("external_flaky", "\n".join([prod.sha["old"]] * failures))
+    done = prod.run(prod.sha["old"])
+    assert done.returncode == code, done.stdout + done.stderr
+    assert prod.serving == prod.sha["cfg" if code else "old"]
+    (record,) = _records(prod)
+    text = record.read_text(encoding="utf-8")
+    assert ("자동 복귀" in text) == bool(code)
+
+
+# ── 한 번에 하나만 ────────────────────────────────────────
+@pytest.mark.parametrize("script", ["rollback.sh", "deploy.sh"])
+def test_only_one_deploy_or_rollback_at_a_time(prod, tmp_path, script):
+    args = [prod.sha["old"]] if script == "rollback.sh" else ["--no-external"]
+    lock = prod.root / "data/deploy/.lock"
+    _exe(tmp_path / "other/deploy.sh", "read -r _\n")
+    other = subprocess.Popen(  # noqa: S603
+        [BASH, str(tmp_path / "other/deploy.sh")], stdin=subprocess.PIPE
+    )
+    try:
+        for pid in (str(other.pid), None):  # 도는 중 · 번호를 아직 적지 않은 순간
+            shutil.rmtree(lock, ignore_errors=True)
+            lock.mkdir()
+            if pid:
+                (lock / "pid").write_text(pid)
+            before = prod.state()
+            done = prod.run(*args, script=script)
+            _untouched(prod, before, done)
+            assert "돌고 있습니다" in done.stderr and (pid or "") in done.stderr
+            assert lock.exists()  # 남의 잠금을 풀지 않는다
+            assert prod.run("--dry-run", prod.sha["old"]).returncode == 0  # 확인만은 언제든
+    finally:
+        other.stdin.close()
+        other.wait()
+
+
+@pytest.mark.parametrize("script", ["rollback.sh", "deploy.sh"])
+@pytest.mark.parametrize("reused", [False, True])
+def test_lock_of_a_dead_run_is_cleared(prod, script, reused):
+    gone = subprocess.Popen(["true"])  # noqa: S603, S607
+    gone.wait()
+    lock = prod.root / "data/deploy/.lock"
+    lock.mkdir()
+    # 재부팅 뒤에는 같은 번호를 다른 프로그램이 쓰고 있을 수 있다
+    (lock / "pid").write_text(str(os.getpid() if reused else gone.pid))
+    args = [prod.sha["old"]] if script == "rollback.sh" else ["--no-external"]
+    done = prod.run(*args, script=script)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert prod.lines("lock")  # 재시작할 때 잠겨 있었다
+    assert not list((prod.root / "data/deploy").glob(".lock*"))
+
+
+# ── 알림 ──────────────────────────────────────────────────
+def test_version_before_the_sharing_rule_is_warned_about(prod):
+    prod.put("src/rra/domain/rules/shared_view.py", "x = 1\n")
+    shared = prod.commit("shared")
+    prod.put("config/same.yaml", "a: 3\n")
+    prod.commit("later")
+    prod.git("push", "-q", "origin", "main")
+    prod.serve("later")
+    warning = "경고: 이 버전은 공유받은 사람에게 화면에 없는 내용까지 보냅니다(ADR 0125 이전)."
+    assert warning not in prod.run(shared, "--dry-run").stdout
+    assert prod.run(prod.sha["old"], "--dry-run").stdout.count(warning) == 1
+    done = prod.run(prod.sha["old"])
+    assert done.returncode == 0, done.stdout + done.stderr  # 막지는 않는다
+    assert done.stdout.count(warning) == 2 and warning in done.stdout.splitlines()[-1]
+    (record,) = _records(prod)
+    assert f"| 공유 응답 | {warning}" in record.read_text(encoding="utf-8")
+
+
+def test_changed_database_layout_is_warned_about(prod):
+    prod.put("src/rra/adapters/persistence/migrations/009.sql", "-- x\n")
+    prod.commit("migration")
+    prod.git("push", "-q", "origin", "main")
+    prod.serve("migration")
+    assert "DB 의 틀이 바뀌었습니다" in prod.run(prod.sha["old"], "--dry-run").stdout
+
+
+def test_missing_package_is_found_before_anything_changes(prod):
+    text = prod.read("pyproject.toml")
+    prod.put("pyproject.toml", text.replace("server=[]", 'server=["zz-not-installed>=1"]'))
+    bad = prod.commit("needs-package")
+    prod.put("pyproject.toml", text)
+    prod.commit("no-package")
+    prod.git("push", "-q", "origin", "main")
+    prod.serve("no-package")
+    before = prod.state()
+    done = prod.run(bad)
+    _untouched(prod, before, done)
+    assert "그 버전에 필요한 패키지" in done.stderr
+
+
+# ── 뜨는지 시험의 안전장치 ────────────────────────────────
+def _target(prod: Prod, extra: str) -> str:
+    prod.version({"enabled", "kinds"}, "enabled: true\n", "new page\n", extra=extra)
+    prod.commit("probed")
+    target = prod.sha["probed"]
+    prod.version({"enabled", "kinds"}, "enabled: true\nkinds: [4]\n", "new page\n")
+    prod.commit("now")
+    prod.git("push", "-q", "origin", "main")
+    prod.serve("now")
+    return target
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        "s.socket().connect(('127.0.0.1', PORT))",
+        "s.socket().connect_ex(('127.0.0.1', PORT))",
+        "s.socket().bind(('127.0.0.1', 0))",
+        "s.getaddrinfo('127.0.0.1', PORT)",
+    ],
+)
+def test_probe_cannot_use_the_network(prod, call):
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        call = call.replace("PORT", str(server.getsockname()[1]))
+        extra = f"""
+    import os, socket as s
+    note = Path(os.environ["HOME"]) / "note"
+    try:
+        {call}
+        note.write_text("reached")
+    except OSError:
+        note.write_text("blocked")
+"""
+        done = prod.run(_target(prod, extra), "--dry-run")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (prod.home / "note").read_text() == "blocked"
+
+
+@pytest.mark.parametrize("name", ["RRA_DATA_DIR", "RRA_RUNS_DIR", "RRA_DB_PATH"])
+def test_probe_writes_only_to_its_own_folder(prod, name):
+    extra = f"""
+    import os
+    place = Path(os.environ["{name}"])
+    place.parent.mkdir(parents=True, exist_ok=True)
+    (place.parent / (place.name + "-touched")).write_text("x")
+"""
+    target = _target(prod, extra)
+    prod.plist(RRA_CONFIG_DIR=str(prod.root / "config"), **{name: str(prod.root / "data/live")})
+    before = prod.state()
+    done = prod.run(target, "--dry-run")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert prod.state() == before
+
+
+def test_probe_refuses_a_version_that_would_open_live_data(prod):
+    target = _target(prod, "pass")
+    live = f'{{"runs": Path("{prod.root}/data/runs"), "db": Path(os.environ["RRA_DB_PATH"])}}'
+    loader = prod.read("src/rra/config_loader.py")
+    fixed = loader.replace('{"db": Path(os.environ["RRA_DB_PATH"])}', live)
+    assert fixed != loader
+    prod.put("src/rra/config_loader.py", fixed)
+    target = prod.commit("fixed-path")
+    prod.put("src/rra/config_loader.py", loader)
+    prod.commit("free-path")
+    prod.git("push", "-q", "origin", "main")
+    prod.serve("free-path")
+    before = prod.state()
+    done = prod.run(target)
+    _untouched(prod, before, done)
+    assert "운영 자료를 건드리지 않고 시험할 수 없습니다: runs" in done.stderr
+
+
+@pytest.mark.parametrize(
+    ("extra", "reason"),
+    [
+        ('json.dumps = lambda body: \'{"status": "degraded"}\'', "/healthz 가 정상이 아닙니다"),
+        (
+            'subprocess.run = lambda *a, **k: type("R", (), {"stdout": "0" * 40})',
+            "다른 버전이 떴습니다: 0000000",
+        ),
+    ],
+)
+def test_probe_judges_what_the_app_answers(prod, extra, reason):
+    target = _target(prod, extra)
+    before = prod.state()
+    done = prod.run(target)
+    _untouched(prod, before, done)
+    assert reason in done.stderr
 
 
 def test_external_address_already_down_is_only_reported(prod):

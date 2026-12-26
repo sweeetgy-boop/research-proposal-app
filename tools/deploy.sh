@@ -53,6 +53,7 @@ log() { printf '[deploy] %s\n' "$*"; }
 fail() { printf '[deploy] 중단: %s\n' "$*" >&2; exit 1; }
 # 버전 기록·생성 확인·재시작·확인은 tools/rollback.sh 와 같은 함수를 쓴다 (ADR 0126)
 . "$ROOT/tools/deploy_lib.sh"
+if [ "$DRY" = 0 ]; then trap drop_lock EXIT; take_lock; fi  # 되돌리기와 겹치지 않게
 
 # ── 1. main 최신 확인 ─────────────────────────────────────
 BRANCH="$(git rev-parse --abbrev-ref HEAD)"
