@@ -266,6 +266,11 @@ main 을 운영 API 에 반영하는 명령은 `tools/deploy.sh` 하나다 — m
 healthz·로그인 화면·외부 주소 확인 → `docs/history/deploys/` 기록. 규칙(자동 재시작 금지, 반영 대기 목록, 보안·접속 오류는 즉시)은
 `docs/pilot-guide.md` §6.3. 화면 하단과 `/healthz` 의 `version` 이 배포된 커밋을 보여 준다.
 
+**되돌리기** (ADR 0126) — `tools/rollback.sh [<커밋>] [--dry-run] [--wait [--wait-max 초]] [--force] [--no-external]`. 커밋을 적지 않으면 직전에
+배포했던 버전. 작업 트리 전체를 그 커밋으로 바꿔 코드·`config/`·프롬프트·화면이 함께 되돌아가고, 재시작하기 전에 그 버전의 코드가 그 버전의 설정으로
+실제로 뜨는지 시험한다. 실패하면 원래 버전으로 돌아간다. launchd 가 이 저장소의 `config/` 가 아닌 폴더(`RRA_CONFIG_DIR`)를 쓰면 시작하지 않는다.
+쓰는 법·주의는 `docs/pilot-guide.md` §6.3 끝. 두 스크립트가 함께 쓰는 함수는 `tools/deploy_lib.sh`.
+
 **새 의존성이 든 배포** — `tools/deploy.sh` 는 패키지를 설치하지 않는다. 대신 재시작 전에 `tools/check_deps.py server` 로
 pyproject `server` 묶음이 운영 `.venv` 에 다 있는지 보고, 빠졌거나 버전이 낮으면 멈추고 설치 명령을 알린다. 그때는
 ```bash

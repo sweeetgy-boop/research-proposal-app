@@ -7,6 +7,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).parents[2]
 SCRIPT = ROOT / "tools/deploy.sh"
+LIB = ROOT / "tools/deploy_lib.sh"
 BASH = shutil.which("bash") or "/bin/bash"
 
 
@@ -20,7 +21,8 @@ def test_script_is_executable_and_parses():
 
 
 def test_script_contains_required_steps_and_no_secrets():
-    text = SCRIPT.read_text(encoding="utf-8")
+    # 되돌리기와 함께 쓰는 단계는 deploy_lib.sh 에 있다 (ADR 0126)
+    text = "\n".join(p.read_text(encoding="utf-8") for p in (SCRIPT, LIB))
     for needle in (
         "git fetch -q origin main",
         "rev-parse origin/main",
@@ -44,7 +46,7 @@ def test_script_contains_required_steps_and_no_secrets():
         "| healthz llm.local | $OPS_LOCAL |",
         "배포는 막지 않음",
         # 패키지를 설치하지 않으므로 재시작 전에 운영 의존성(server 묶음)을 점검한다
-        "tools/check_deps.py\" server",
+        'tools/check_deps.py" server',
     ):
         assert needle in text, needle
     assert "RRA_API_TOKEN" not in text and "GEMINI" not in text
