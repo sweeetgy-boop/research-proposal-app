@@ -11,6 +11,7 @@ from rra.composition import build_forms
 from rra.domain.models.project import DOC_KIND_LABEL, DocKind, WorkDoc
 from rra.domain.rules import shared_view as sv
 from tests.shared_samples import SAMPLES, marked
+from tests.shared_stored import STORED, gaps
 
 FORMS = build_forms()
 KINDS = sorted(sv.RULES)
@@ -45,6 +46,17 @@ def test_every_kind_is_listed_once_and_has_a_sample():
     assert not ruled & closed
     assert set(SAMPLES) == kinds, "새 문서 종류는 tests/shared_samples.SAMPLES 에 적습니다."
     assert closed == {"proposal"}
+
+
+def test_every_stored_model_field_is_in_the_samples():
+    """저장 모델에 칸을 더하면 시험 자료에도 더해야 한다 — 그래야 그 칸이 새는지 본다."""
+    assert set(STORED) == set(SAMPLES), "새 문서 종류의 저장 모델을 tests/shared_stored.STORED 에."
+    missing = {}
+    for kind in STORED:
+        m = marked(kind, FORMS)
+        if found := gaps(kind, m.content, m.meta):
+            missing[kind] = found
+    assert missing == {}, "tests/shared_samples.SAMPLES 에 이 칸을 표식(S·N·F·U)으로 더합니다."
 
 
 @pytest.mark.parametrize("extra", [False, True])

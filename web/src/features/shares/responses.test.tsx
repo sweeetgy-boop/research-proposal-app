@@ -38,7 +38,7 @@ const SCREEN: Record<string, string> = {
 };
 
 function marksIn(text: string): string[] {
-  return [...new Set(text.match(/ZQ\d+K/g) ?? [])];
+  return [...new Set(text.match(/ZQ\d+K|\b7301\d{5}\b/g) ?? [])];
 }
 
 function shown(): string {

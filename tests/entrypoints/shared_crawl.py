@@ -1,11 +1,15 @@
 """공유 점검 도우미 (ADR 0125) — 앱의 **라우트 표**에서 문서 번호를 받는 경로를 뽑아 한 사람의
 눈으로 모두 부른다. 경로 이름을 손으로 적지 않는다 — 새 경로가 생기면 저절로 함께 부른다.
 
+`crawl` 은 칸 이름이 문서 번호인 경로를 제대로 된 값으로 부르고, `probe` 는 **칸 이름을 보지 않고**
+칸이 하나라도 있는 모든 `/v1` 경로(경로·질의·JSON 본문)의 글 칸에 공유 문서 번호를 넣어 부른다.
+
 응답은 머리말 + 본문 글로 모은다. 압축 파일(HWPX·PPTX)은 풀어서 모든 부분의 이름과 글을 본다
 (본문·미리보기 글·문서 정보·발표자 노트까지, 글이 여러 조각으로 나뉘어도 찾게 표식을 벗긴 글도)."""
 
 from __future__ import annotations
 
+import asyncio
 import io
 import re
 import zipfile
@@ -17,6 +21,20 @@ from rra.domain.models.project import DOC_KIND_LABEL
 
 DOC_PARAM = re.compile(r"\{(\w*doc_id)\}")
 SKIP_STREAM = re.compile(r"/(events|stream)$")
+PROBE_TIMEOUT = 20  # 초 — 끝나지 않는 응답(SSE)이 문서를 흘리면 시험이 멈추지 않고 실패한다
+# 찔러 보지 않는 경로와 까닭. 새 경로는 여기 적지 않는다 — 부를 수 없는 까닭이 있을 때만
+NOT_PROBED: dict[tuple[str, str], str] = {
+    ("POST", "/v1/session"): "로그인 — 부르면 받은 사람의 세션이 바뀐다",
+    ("DELETE", "/v1/session"): "로그아웃 — 부르면 받은 사람의 세션이 끝난다",
+}
+# 칸이 정해진 꼴만 받아 문서 번호로는 처리 함수까지 가지 못하는 것 — 꼴에 맞는 빈 값
+_PHOTO = "0" * 32
+SHAPED: dict[str, Any] = {
+    "photos": [],
+    "group": {"id": "pg0001", "section": "need", "photos": [{"id": _PHOTO}]},
+    "variant": "adopted",
+    "ids": _PHOTO,
+}
 
 
 @dataclass(frozen=True)
@@ -123,7 +141,8 @@ async def crawl(
     app, client, headers, ids: dict[str, str], *, write: bool = True, lists: bool = True
 ) -> list[Reply]:
     """문서 번호를 받는 경로를 모두 부른다(읽기 먼저, 옛 버전 질의도). `lists` 면 경로 칸이 없는
-    읽기 경로(받은 목록·알림·과제 목록 …)도 함께, `write` 면 바꾸는 경로도 부른다."""
+    읽기 경로(받은 목록·알림·과제 목록 …)도 함께, `write` 면 바꾸는 경로도 부른다. 끝에 칸 이름을
+    보지 않는 `probe` 를 더한다."""
     schemas = app.openapi().get("components", {}).get("schemas", {})
     wanted = set(doc_routes(app))
     out: list[Reply] = []
@@ -140,7 +159,91 @@ async def crawl(
         out.append(await call(client, method, path, **kw))
         if any(p["name"] == "version" for p in op.get("parameters", [])):
             out.append(await call(client, method, path, query="?version=1", **kw))
-    return out
+    return out + await probe(app, client, headers, ids, write=write)
 
 
 KINDS = tuple(DOC_KIND_LABEL)
+
+
+# ── 이름을 보지 않는 찔러 보기 ─────────────────────────────────
+def probe_routes(app) -> list[tuple[str, str, Any]]:
+    """칸(경로·질의·본문)을 가진 모든 `/v1` 경로 — `NOT_PROBED` 만 뺀다."""
+    return [
+        (method, path, op)
+        for method, path, op in routes(app)
+        if path.startswith("/v1/")
+        and (method, path) not in NOT_PROBED
+        and (op.get("requestBody") or any(p["in"] != "header" for p in op.get("parameters", [])))
+    ]
+
+
+def fill(info: dict[str, Any], schemas: dict[str, Any], known: dict[str, str], doc_id: str) -> Any:
+    """요청 스키마 → 값. 글은 모두 문서 번호(이름이 `known` 에 있으면 그 번호)."""
+    if "$ref" in info:
+        return fill(schemas[info["$ref"].rsplit("/", 1)[-1]], schemas, known, doc_id)
+    for many in ("anyOf", "oneOf", "allOf"):
+        if many in info:
+            options = [x for x in info[many] if x.get("type") != "null"]
+            text = [x for x in options if x.get("type") == "string"]
+            return fill((text or options or [{}])[0], schemas, known, doc_id)
+    if info.get("format") == "date":
+        return "2026-12-26"
+    if "const" in info:
+        return info["const"]
+    if info.get("enum"):
+        return info["enum"][0]
+    kind = info.get("type")
+    if kind == "object" or "properties" in info:
+        return {
+            n: _named(n, p, schemas, known, doc_id) for n, p in info.get("properties", {}).items()
+        }
+    if kind == "array":
+        return [fill(info.get("items", {}), schemas, known, doc_id)]
+    if kind in ("integer", "number"):
+        return max(1, info.get("minimum", 1))
+    if kind == "boolean":
+        return True
+    return doc_id[: info.get("maxLength", len(doc_id))]
+
+
+def _named(name: str, info: dict[str, Any], schemas, known: dict[str, str], doc_id: str) -> Any:
+    if name in known:
+        return known[name]
+    return SHAPED[name] if name in SHAPED else fill(info, schemas, known, doc_id)
+
+
+async def probe(app, client, headers, ids: dict[str, str], *, write: bool = True) -> list[Reply]:
+    """칸을 가진 모든 경로에 공유 문서 번호를 넣어 부른다 — 한 번은 모든 글 칸에, 한 번은 이름을
+    아는 칸(과제·공유 번호 …)에는 그 번호를 넣고 나머지에만."""
+    schemas = app.openapi().get("components", {}).get("schemas", {})
+    doc_id = ids["doc_id"]
+    others = {k: v for k, v in ids.items() if k != "doc_id"}
+    ordered = sorted(probe_routes(app), key=lambda r: (r[0] != "GET", r[0] == "DELETE", r[1]))
+    out: list[Reply] = []
+    for method, path, op in ordered:
+        if method != "GET" and not write:
+            continue
+        done = set()
+        for known in ({}, others):
+            params = op.get("parameters", [])
+            query = {
+                p["name"]: _named(p["name"], p.get("schema", {}), schemas, known, doc_id)
+                for p in params
+                if p["in"] == "query"
+            }
+            url = path
+            for p in params:
+                if p["in"] == "path":
+                    value = known.get(p["name"], fill(p.get("schema", {}), schemas, {}, doc_id))
+                    url = url.replace(f"{{{p['name']}}}", str(value))
+            body = op.get("requestBody", {}).get("content", {}).get("application/json")
+            kw = {"json": fill(body.get("schema", {}), schemas, known, doc_id)} if body else {}
+            if (key := repr((url, query, kw))) in done:
+                continue
+            done.add(key)
+            sent = client.request(method, url, headers=headers, params=query, **kw)
+            r = await asyncio.wait_for(sent, PROBE_TIMEOUT)
+            json = r.json() if "json" in r.headers.get("content-type", "") else None
+            name = "?probe-ids" if known else "?probe"
+            out.append(Reply(method, path, name, r.status_code, text_of(r), json))
+    return out

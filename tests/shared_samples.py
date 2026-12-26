@@ -1,10 +1,12 @@
 """공유 점검용 시험 자료 (ADR 0125) — 문서 종류마다 **저장될 수 있는 모든 칸**에 서로 다른 표식을
 넣은 content·meta 와, 그 가운데 공유받은 사람에게 보여도 되는 칸의 이름(`shown`).
 
-새 문서 종류를 만들면 `SAMPLES` 에 한 줄을 더해야 한다(없으면 `test_shared_view_api` 가 실패한다).
-저장 칸을 더하면 여기에도 더한다 — 보일 칸이면 `shown` 에도. 자료는 모두 지어낸 것이다.
+새 문서 종류를 만들면 `SAMPLES` 에 한 줄을 더해야 한다(없으면 `test_shared_view` 가 실패한다).
+저장 칸을 더하면 여기에도 더한다(저장 모델과 견주는 `shared_stored.gaps` 가 빠진 칸을 말한다) —
+보일 칸이면 `shown` 에도. 자료는 모두 지어낸 것이다.
 
-틀(template)의 자리: `S` 글 · `N` 정수 · `U` 링크. 그 밖의 값은 그대로 들어간다(열거값·숫자 글)."""
+틀(template)의 자리: `S` 글 · `N` 정수 · `F` 소수 · `U` 링크. 그 밖의 값은 그대로
+들어간다(열거값·숫자 글)."""
 
 from __future__ import annotations
 
@@ -15,7 +17,7 @@ from typing import Any
 
 from rra.domain.rules.proposal_values import PERSONAL_KEYS
 
-S, N, U = object(), object(), object()
+S, N, U, F = object(), object(), object(), object()
 
 
 @dataclass(frozen=True)
@@ -78,10 +80,11 @@ def mark(template: Any, prefix: str, marks: dict[str, str], *, extra: bool = Fal
         token = f"ZQ{len(marks) + 1:04d}K"
         marks[token] = prefix
         return token if template is S else f"https://example.com/{token}"
-    if template is N:
+    if template is N or template is F:
         number = 730_100_000 + len(marks) + 1
-        marks[str(number)] = prefix
-        return number
+        value = number if template is N else number / 1_000_000_000
+        marks[str(value)] = prefix
+        return value
     if isinstance(template, Mapping):
         out = {k: mark(v, f"{prefix}.{k}", marks, extra=extra) for k, v in template.items()}
         if extra:
@@ -150,6 +153,24 @@ _SEARCH = {
     "live_status": "partial",
     "live": [_COUNT],
 }
+_OVERLAP_ROW = {
+    "doc_id": S,
+    "title": S,
+    "source": S,
+    "source_label": S,
+    "url": U,
+    "tier": S,
+    "similarity": F,
+    "rerank_score": F,
+    "blocking": True,
+    "judgment": S,
+    "judgment_label": S,
+    "similar": True,
+    "status": S,
+    "keywords": [S],
+}
+_LINE = {"key": S, "title": S, "amount": N, "missing": [S]}
+_PROBLEM = {"field": S, "message": S}
 _REVIEW = {
     "origin": "run",
     "proposal_title": S,
@@ -178,24 +199,7 @@ _REVIEW = {
             "empty_titles": [S],
         }
     ],
-    "overlap": [
-        {
-            "doc_id": S,
-            "title": S,
-            "source": S,
-            "source_label": S,
-            "url": U,
-            "tier": S,
-            "similarity": 0.5,
-            "rerank_score": 0.4,
-            "blocking": True,
-            "judgment": "same",
-            "judgment_label": S,
-            "similar": True,
-            "status": S,
-            "keywords": [S],
-        }
-    ],
+    "overlap": [_OVERLAP_ROW],
     "overlap_status": "checked",
     "necessity": [{"text": S, "basis": [S], "rows": [S]}],
     "rd_cost": [{"text": S, "basis": [S], "rows": [S]}],
@@ -269,6 +273,17 @@ _BUDGET_SHOWN = tuple(
         *(f"indirect[].{k}" for k in ("item", "basis", "note")),
     )
 )
+_VALUE = {  # 다른 과제의 제목·연구비 (유사과제 연구비 참고)
+    "doc_id": S,
+    "title": S,
+    "year": N,
+    "kind": S,
+    "amount": N,
+    "checked_krw": N,
+    "budget_text": S,
+    "status": S,
+    "state": "ok",
+}
 _PATENT_SOURCE = {
     "origin": "run",
     "run_id": S,
@@ -284,7 +299,7 @@ _CATALOG = {
     "ref": _REF,
     "title": S,
     "by": S,
-    "year": 2025,
+    "year": N,
     "source_label": S,
     "url": U,
     "category": "domestic",
@@ -318,7 +333,17 @@ SAMPLES: dict[str, Sample] = {
                 "grade_reason": S,
                 "grade_basis": [S],
             },
-            "upload": {"values": FormValues("bylaw_annex02"), "not_found": [S], "title": S},
+            "upload": {
+                "origin": "upload",
+                "values": FormValues("bylaw_annex02"),
+                "not_found": [S],
+                "unclear": {"title": S},
+                "title": S,
+                "run_id": S,
+                "version": N,
+                "line_count": N,
+                "truncated": True,
+            },
             "source": {"origin": "run", "run_id": S, "version": N, "file": S},
         },
         meta={"origin": S},
@@ -355,14 +380,26 @@ SAMPLES: dict[str, Sample] = {
                 "year_note": S,
             },
             "budget": _BUDGET,
-            "budget_result": {"months": 12, "proposal_budget": S, "year_note": S, "warnings": [S]},
+            "budget_result": {
+                "months": 12,
+                "months_source": "input",
+                "internal_amounts": [N],
+                "lines": [_LINE],
+                "indirect_cap": N,
+                "indirect_over": True,
+                "single_year": True,
+                "problems": [_PROBLEM],
+                "warnings": [S],
+                "proposal_budget": S,
+                "year_note": S,
+            },
             "plan": {
                 "proposal_title": S,
                 "proposal_budget": S,
                 "overlap_status": "checked",
                 "overlap_summary": S,
                 "overlap_reading": S,
-                "overlap_rows": [{"doc_id": S, "title": S, "source_label": S, "blocking": True}],
+                "overlap_rows": [_OVERLAP_ROW],
                 "goal_hints": [{"year": S, "draft": S, "hint": S}],
                 "ai": {"status": "ok", "reason": S, "dropped": N},
                 "notices": [S],
@@ -370,7 +407,7 @@ SAMPLES: dict[str, Sample] = {
                 "carried": [S],
                 "from_project": [S],
             },
-            "source": {"run_id": S, "version": N, "title": S},
+            "source": {"origin": "run", "run_id": S, "version": N, "title": S},
         },
         shown=("@form:content.values",),
     ),
@@ -420,7 +457,7 @@ SAMPLES: dict[str, Sample] = {
                             "ref": _REF,
                             "title": S,
                             "by": S,
-                            "year": 2024,
+                            "year": N,
                             "source_label": S,
                             "url": U,
                             "branch": "patent",
@@ -449,14 +486,15 @@ SAMPLES: dict[str, Sample] = {
                     "quote": S,
                     "department": S,
                     "target": S,
+                    "pre_filing": True,
                 },
                 {"id": "manual-2", "kind": "manual", "kind_label": S, "title": S, "quote": S},
             ],
             "more_chosen": ["manual-1"],
-            "asked": [{"key": "manual", "label": S, "ok": True}],
+            "asked": [{"key": "manual", "label": S, "ok": True, "reason": S}],
             "field_guess": {"field": "technology", "why": S},
             "checked": [{"target": "proposal", "id": S, "keys": ["manual"], "at": S}],
-            "applied_proposals": [{"run_id": S, "version": 1, "ids": ["patent-1"], "at": S}],
+            "applied_proposals": [{"run_id": S, "version": N, "ids": ["patent-1"], "at": S}],
         },
         shown=(
             "content.source.title",
@@ -488,7 +526,15 @@ SAMPLES: dict[str, Sample] = {
                         "group": S,
                         "kind": "text",
                         "required": True,
-                        "problems": [{"kind": "missing", "kind_label": S, "text": S, "excerpt": S}],
+                        "problems": [
+                            {
+                                "kind": "missing",
+                                "kind_label": S,
+                                "text": S,
+                                "sentence": 1,
+                                "excerpt": S,
+                            }
+                        ],
                         "guide": S,
                     }
                 ],
@@ -526,21 +572,27 @@ SAMPLES: dict[str, Sample] = {
                     "status": "ok",
                     "found": N,
                     "sentences": [{"text": S, "sources": [1]}],
-                    "materials": [{"n": 1, "ref": "c3d4e5f6a1b2", "title": S}],
+                    "materials": [{**_CATALOG, "n": 1, "ref": "c3d4e5f6a1b2"}],
                 },
                 {
                     "key": "own",
                     "status": "ai_failed",
                     "found": N,
                     "sentences": [],
-                    "materials": [{"n": 1, "ref": _OTHER_REF, "title": S}],
+                    "materials": [{**_CATALOG, "n": 1, "ref": _OTHER_REF}],
                 },
             ],
             # 저장된 표시 글은 믿지 않는다 — 원본 출처 목록(meta)의 글만 보인다
             "sources": [
-                {"n": 1, "ref": _REF, "title": S, "by": S, "source_label": S, "url": U},
+                {**_CATALOG, "n": 1},
             ],
-            "dropped": {"no_source": N, "unknown_source": N, "number": N},
+            "dropped": {
+                "no_source": N,
+                "unknown_source": N,
+                "number": N,
+                "grounding": N,
+                "empty": N,
+            },
             "ai": _AI,
             "edited": True,
         },
@@ -560,7 +612,7 @@ SAMPLES: dict[str, Sample] = {
             *(
                 f"meta.trends_catalog[{i}].{k}"
                 for i in (0, 1)
-                for k in ("title", "by", "source_label", "url")
+                for k in ("title", "by", "year", "source_label", "url")
             ),
         ),
     ),
@@ -579,7 +631,7 @@ SAMPLES: dict[str, Sample] = {
                     "title": S,
                     "applicant": S,
                     "gist": S,
-                    "year": 2023,
+                    "year": N,
                     "source_label": S,
                     "url": U,
                     "internal": True,
@@ -594,7 +646,7 @@ SAMPLES: dict[str, Sample] = {
             "content.summary[]",
             *(
                 f"content.patents[].{k}"
-                for k in ("number", "title", "applicant", "gist", "source_label", "url")
+                for k in ("number", "title", "applicant", "gist", "year", "source_label", "url")
             ),
             "content.comparisons[].common",
             "content.comparisons[].difference",
@@ -638,7 +690,10 @@ SAMPLES: dict[str, Sample] = {
                 )
             },
             "reference_signs": [{"sign": "10", "name": S}],
-            "claims": [{"n": 1, "kind": "independent", "refers": None, "text": S}],
+            "claims": [
+                {"n": 1, "kind": "independent", "refers": None, "text": S},
+                {"n": 2, "kind": "dependent", "refers": 1, "text": S},
+            ],
             "check": [
                 {
                     "code": "claim_unsupported",
@@ -713,7 +768,7 @@ SAMPLES: dict[str, Sample] = {
             "edited": True,
         },
         meta={
-            "promo_source": {"doc_id": S, "title": S, "year": 2025, "department": S},
+            "promo_source": {"doc_id": S, "title": S, "year": N, "department": S},
             "promo_stage": {
                 "stage": "start",
                 "basis": "project",
@@ -733,6 +788,7 @@ SAMPLES: dict[str, Sample] = {
             "content.news.body[]",
             "content.video.scenes[].*",
             "meta.promo_source.title",
+            "meta.promo_source.year",
             "meta.promo_source.department",
             "meta.promo_stage.sources[].title",
         ),
@@ -740,20 +796,58 @@ SAMPLES: dict[str, Sample] = {
     "report": Sample(
         form_id="bylaw_annex06",
         content={"values": FormValues("bylaw_annex06"), "report_phase": "interim", "memo": S},
-        meta={"report_upload": {"not_found": [S], "file": S}},
+        meta={
+            "report_upload": {
+                "file": S,
+                "layout": S,
+                "read": [S],
+                "not_found": [S],
+                "unclear": {"title": S},
+                "caution": {"title": S},
+                "caution_marks": {"title": S},
+                "too_long": [S],
+                "file_phase": S,
+                "truncated": True,
+                "guides_unfiltered": True,
+            }
+        },
         shown=("@form:content.values",),
     ),
     "budget_estimate": Sample(
         content={
             "budget": _BUDGET,
-            "budget_result": {"months": 12, "warnings": [S], "lines": [{"title": S}]},
+            "budget_result": {
+                "months": 12,
+                "internal_amounts": [N],
+                "external_amounts": [N],
+                "equipment_amounts": [N],
+                "lines": [_LINE],
+                "net_total": _LINE,
+                "indirect_cap": N,
+                "indirect_over": True,
+                "indirect_rate_percent": 5,
+                "problems": [_PROBLEM],
+                "warnings": [S],
+            },
             "body_basis": "net",
             "account": S,
             "attach": True,
         },
         meta={
             "run_id": S,
-            "budget_reference": {"rows": [{"title": S, "budget_krw": N, "doc_id": S}]},
+            "budget_reference": {
+                "found_at": S,
+                "status": "found",
+                "items": [{**_VALUE, "similar": True, "others": [_VALUE], "others_hidden": N}],
+                "stats": {"count": N, "min": N, "max": N, "median": N},
+                **dict.fromkeys(
+                    ("similar_used", "table_used", "excluded", "unreadable", "partly_checked"), N
+                ),
+                **dict.fromkeys(
+                    ("items_hidden", "chosen_unread", "without_value", "min_krw", "max_krw"), N
+                ),
+                "widened": True,
+            },
             "needs": ["budget.estimate"],
         },
         shown=_BUDGET_SHOWN,

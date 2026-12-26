@@ -13,12 +13,22 @@ import re
 from pathlib import Path
 from types import SimpleNamespace
 
+import fastapi.routing
 import pytest
+from fastapi import HTTPException
+from pydantic import BaseModel
 
 from rra.domain.rules import doc_lock
 from rra.domain.rules import shared_view as sv
-from tests.entrypoints.shared_crawl import crawl, doc_routes, text_of
-from tests.entrypoints.test_projects_api import AUTH, client_for, make_app, staff
+from tests.entrypoints.shared_crawl import (
+    NOT_PROBED,
+    crawl,
+    doc_routes,
+    probe,
+    probe_routes,
+    text_of,
+)
+from tests.entrypoints.test_projects_api import AUTH, client_for, make_app, new_run, staff
 from tests.shared_samples import SAMPLES, marked
 
 OWNER, OTHER = "E2E-0001", "E2E-0002"
@@ -124,7 +134,11 @@ async def test_nothing_hidden_leaves_and_the_fields_are_pinned(people, kind):
     assert [r.name for r in replies if r.status >= 500 and "facts" not in r.path] == []
     assert leaks(replies, m, secrets) == []
 
-    opened = [r for r in replies if r.method == "GET" and r.status == 200 and "{doc_id}" in r.path]
+    opened = [
+        r
+        for r in replies
+        if r.method == "GET" and r.status == 200 and "{doc_id}" in r.path and "probe" not in r.query
+    ]
     text = "\n".join(r.text for r in opened)
     missing = [name for t, name in m.visible.items() if t not in text]
     assert [x for x in missing if not x.startswith("meta.")] == []  # 보일 것은 보인다
@@ -161,7 +175,7 @@ async def test_unknown_stored_fields_never_leave_and_revoking_closes(people, kin
     # 목록·파일의 자기 자신 주소 말고는 아무 흔적도 없다
     shown = [(r.name, n) for r in after for t, n in everything.items() if t in r.text]
     inbox = "GET /v1/notifications"  # 공유받았다는 알림은 남는다(링크만, 열면 404)
-    assert [x for x in shown if x != (inbox, "문서 번호")] == []
+    assert [x for x in shown if (x[0].split("?")[0], x[1]) != (inbox, "문서 번호")] == []
     assert {r.status for r in after if "{doc_id}" in r.path} <= {403, 404}
 
 
@@ -188,6 +202,119 @@ async def test_a_locked_document_shows_only_the_notice(people):
         (r.name, n) for r in replies for t, n in {**m.marks, **secrets}.items() if t in r.text
     ] == []
     assert (await p.b.get(f"/v1/docs/{ids['doc_id']}")).status_code == 409
+
+
+# ── 빠뜨린 경로가 없다 ──────────────────────────────────────
+# 처리 함수까지 가지 못하는 경로와 까닭 — 늘리지 않는다(아래 실패 글을 먼저 따른다)
+NOT_ENTERED = {
+    ("POST", "/v1/promo/admin/disclosure"): "관리자만 — 두 칸 가운데 하나만 받는다(받은 사람 403)",
+}
+HOW_TO = (
+    "공유 점검이 이 경로의 처리 함수까지 부르지 못했습니다. 요청 칸이 정해진 꼴만 받으면 "
+    "tests/entrypoints/shared_crawl.py 의 SHAPED 에 그 칸 이름과 꼴에 맞는 값을 적습니다. "
+    "문서 번호가 들어갈 칸에는 고정값을 적지 마십시오."
+)
+
+
+async def test_every_v1_route_is_probed_with_the_shared_document(people, monkeypatch):
+    """칸이 있는 모든 `/v1` 경로가 공유 문서 번호로 **처리 함수까지** 불린다. 새 경로가 형식
+    검사에서 되돌아가면(= 새는지 볼 수 없으면) 실패한다."""
+    p = people
+    entered = set()
+    real = fastapi.routing.run_endpoint_function
+
+    async def spy(*, dependant, **kw):
+        entered.add(dependant.call)
+        return await real(dependant=dependant, **kw)
+
+    monkeypatch.setattr(fastapi.routing, "run_endpoint_function", spy)
+    _, ids, _ = await share(p, "report")
+    replies = await probe(p.app, p.b, p.hb, ids)
+    table = {
+        (method, r.path): r.endpoint
+        for r in p.app.routes
+        if r.path.startswith("/v1") and hasattr(r, "endpoint")
+        for method in (r.methods or ()) - {"HEAD"}
+    }
+    listed = {
+        (m, path) for path, ops in p.app.openapi()["paths"].items() for m in map(str.upper, ops)
+    }
+    assert set(table) <= listed, (
+        "/v1 경로를 include_in_schema=False 로 숨기지 않습니다(점검이 못 봅니다)."
+    )
+    wanted = {(m, path) for m, path, _ in probe_routes(p.app)}
+    assert {(r.method, r.path) for r in replies} == wanted
+    missed = {k for k in wanted if table[k] not in entered}
+    assert missed == set(NOT_ENTERED), HOW_TO
+    assert set(NOT_PROBED) <= set(table)
+
+
+@pytest.mark.parametrize("how", ["path", "query", "body", "list"])
+async def test_a_leaky_route_with_an_unfamiliar_name_is_caught(people, how):
+    """점검 자체의 시험 — 칸 이름에 '문서'가 없는 새 경로가 저장 원문을 그대로 돌려주면 잡힌다."""
+    p = people
+
+    class Peek(BaseModel):
+        item: str = ""
+        picks: list[str] = []
+
+    def raw(item: str) -> dict:
+        owner = p.ctx.projects.find_doc_owner(item)
+        if owner is None:
+            raise HTTPException(404)
+        return p.ctx.projects.get_doc(owner, item).content
+
+    if how == "path":
+        p.app.add_api_route("/v1/trends/peek/{item_id}", lambda item_id: raw(item_id))
+    elif how == "query":
+        p.app.add_api_route("/v1/trends/peek/one", lambda which: raw(which))
+    else:
+
+        def post(body: Peek):
+            return raw(body.item if how == "body" else body.picks[0])
+
+        post.__annotations__["body"] = Peek
+        p.app.add_api_route("/v1/trends/peek", post, methods=["POST"])
+    p.app.openapi_schema = None  # 라우트 표를 다시 만든다
+    m, ids, secrets = await share(p, "trend_report")
+    found = leaks(await crawl(p.app, p.b, p.hb, ids), m, secrets)
+    assert {name for name, _ in found if "peek" not in name} == set()
+    assert any("peek" in name for name, _ in found)
+
+
+# ── 새 저장 칸 — 시험 자료와 저장 모델을 견준다 ───────────────────
+async def test_app_made_documents_have_no_unlisted_top_fields(people):
+    """앱이 실제로 만든 문서의 맨 위 칸이 모두 시험 자료에 있다(사전 그대로 저장하는 종류)."""
+    p = people
+    rid = await new_run(p.a, p.ha)
+    made = {}
+    for url, body in (
+        ("/v1/feasibility/ai/review", {"run_id": rid}),
+        ("/v1/feasibility/ai/self-check", {"run_id": rid}),
+        ("/v1/plans/ai/from-proposal", {"run_id": rid}),
+        ("/v1/budget", {"run_id": rid}),
+    ):
+        r = await p.a.post(url, headers=p.ha, json=body)
+        assert r.status_code in (200, 201), r.text
+    owner = p.ctx.projects.find_project_owner(
+        (await p.a.get(f"/v1/runs/{rid}/project")).json()["project"]["id"]
+    )
+    for doc in p.ctx.projects.list_docs(owner):
+        made[doc.kind] = doc
+    plan = made["research_plan"].id
+    r = await p.a.post(f"/v1/plans/{plan}/ai/self-eval", headers=p.ha)
+    assert r.status_code in (200, 201), r.text
+    for doc in p.ctx.projects.list_docs(owner):
+        made[doc.kind] = doc
+    kinds = {"feasibility_review", "self_check", "research_plan", "plan_self_eval"}
+    assert set(made) == kinds | {"budget_estimate"}
+    for kind, doc in made.items():
+        sample = SAMPLES[kind]
+        where = f"{kind}: tests/shared_samples.SAMPLES 에 이 저장 칸을 더합니다."
+        assert set(doc.content) <= set(sample.content), where
+        assert set(doc.meta) <= set(sample.meta), where
+        source = doc.content.get("source") or {}
+        assert set(source) <= set(sample.content.get("source") or {}), where
 
 
 # ── 주인·관리자는 그대로 ────────────────────────────────────
