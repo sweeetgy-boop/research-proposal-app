@@ -232,6 +232,7 @@ CI backend pass(1분), detect pass, web skipping. 깨끗한 클론(.env·data �
 **점검 — 공유 노출·되돌리기 (2026-12-26, #284·#285)** — 공유받은 사람에게 나가는 것을 종류마다 허용한 칸으로만 통일했다(ADR 0125, 문서 종류
 15개 중 14개를 고침, 새 종류·새 경로를 빠뜨리면 시험이 실패). 되돌리기 스크립트가 코드와 설정을 함께 되돌린다(ADR 0126). 남은 것: 홍보문·신고서
 등 몇 종류는 공유 화면에 본문이 거의 보이지 않는다(전부터), 실제 launchd 로 되돌려 본 적은 없다. 연구비 값이 있는 사내 자료는 910건(0원 37건 제외).
+운영 c0ee2ca(2026-12-26 14:17) — 문서 14종을 실제로 공유해 확인, 화면에 없는 칸 0.
 
 **남은 사람 입력**: API 키(KIPRIS Plus·NTIS 소속기관 등록 뒤 과제검색/연구보고서·ScienceON client_id/키/기기별 MAC),
 `.env RRA_OPENALEX_MAILTO` 값(polite pool), `config/templates/korail_strategy.yaml` 전략체계 목록, 연구과제 공고문
