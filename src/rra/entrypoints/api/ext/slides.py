@@ -42,6 +42,7 @@ from rra.domain.models.slides import (
 )
 from rra.domain.rules import slides as rules
 from rra.domain.rules.run_title import safe_title
+from rra.domain.rules.shared_view import shared_response
 from rra.entrypoints.api.cancellable import cancel_on_disconnect
 from rra.entrypoints.api.context import DOC_NOT_FOUND, PROJECT_NOT_FOUND
 from rra.entrypoints.views import content_disposition
@@ -145,7 +146,8 @@ def slides_view(ctx: Any, doc: Any, *, shared: bool = False) -> dict[str, Any]:
         "limits": {"bullets": MAX_BULLETS, "chars": rules.MAX_BULLET_CHARS},
         "trust": "untrusted",
     }
-    return ctx.clean_data(view)
+    out = ctx.clean_data(view)
+    return shared_response("slides", out) if shared else out
 
 
 def register(app, ctx) -> None:

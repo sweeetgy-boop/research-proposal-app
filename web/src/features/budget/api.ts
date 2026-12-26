@@ -83,22 +83,22 @@ export interface BudgetView {
   title: string;
   name: string;
   appendix_name: string;
-  project_id: string | null;
+  /** 공유받은 사람의 응답에는 과제·제안서·본문 기준·예산과목·별첨 여부가 없다(서버 허용 목록, ADR 0125) */
+  project_id?: string | null;
   /** 이 산출내역의 제안서 번호 — 주소를 만드는 데만 쓴다(화면에 글자로 보이지 않는다) */
-  run_id: string | null;
+  run_id?: string | null;
   updated_at: string;
   shared: boolean;
   editable: boolean;
   input: BudgetInput;
   result: EstimateResult;
   summary: Summary;
-  /** 공유받은 사람에게는 본문 기준·예산과목이 빈 글로 온다 */
-  body_basis: BodyBasis | "";
-  account: string;
-  attach: boolean;
+  body_basis?: BodyBasis;
+  account?: string;
+  attach?: boolean;
   /** 별첨 표로 만들 수 없는 까닭 — 만들 수 있으면(또는 아직 비었으면) 빈 값 */
-  appendix_problem: string;
-  body: BodyState | null;
+  appendix_problem?: string;
+  body?: BodyState | null;
   /** 유사과제 연구비 참고 — 찾은 적이 없으면 null (ADR 0118, `reference.ts`) */
   reference?: ReferenceView | null;
 }

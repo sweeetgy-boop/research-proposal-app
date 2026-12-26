@@ -81,7 +81,7 @@ export function fromDraft(drafts: readonly DraftSentence[]): TrendSentence[] {
 
 /** 자료원별 건수 한 줄 — "ScienceON 3건 · OpenAlex 논문 1건" (없으면 "찾은 자료 없음") */
 export function foundLine(report: TrendReport): string {
-  const rows = report.search.found.filter((r) => r.count > 0);
+  const rows = (report.search?.found ?? []).filter((r) => r.count > 0);
   return rows.length ? rows.map((r) => `${r.label} ${r.count}건`).join(" · ") : "찾은 자료 없음";
 }
 
@@ -92,5 +92,7 @@ export function sourceMeta(s: { by: string; year: number | null; source_label: s
 /** 찾은 자료의 목록(서술 없음)을 그려도 되는가 — AI 를 불렀고 실패했으며 그 구획이 AI 실패일 때만.
  *  서버 규칙 `materials_shown` 과 같다(서버도 그때만 보낸다 — 화면은 한 번 더 확인한다). */
 export function showMaterials(report: Pick<TrendReport, "ai">, section: Pick<TrendSection, "status">): boolean {
-  return report.ai.called && !report.ai.ok && section.status === "ai_failed";
+  // 공유받은 사람의 응답에는 AI 상태가 없다 — 서버가 보일 때만 목록을 보낸다
+  const failed = !report.ai || (report.ai.called && !report.ai.ok);
+  return failed && section.status === "ai_failed";
 }

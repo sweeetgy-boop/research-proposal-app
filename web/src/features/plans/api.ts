@@ -89,7 +89,9 @@ export interface PlanDocOut {
   version: number;
   form_id: string | null;
   form_name: string | null;
-  project: { id: string; title: string } | null;
+  /** 공유받은 사람의 응답에는 없다(서버 허용 목록, ADR 0125) */
+  project?: { id: string; title: string } | null;
+  shared?: boolean;
   content: {
     values?: FormValues;
     budget?: BudgetInput;

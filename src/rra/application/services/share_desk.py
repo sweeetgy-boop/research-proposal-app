@@ -36,7 +36,7 @@ from rra.domain.models.shares import (
     SharesSettings,
 )
 from rra.domain.models.trend_report import SECTION_TITLES as TREND_SECTION_TITLES
-from rra.domain.rules import auth_policy
+from rra.domain.rules import auth_policy, shared_view
 from rra.domain.rules import shares as rules
 from rra.domain.rules.shares import Action, Role, ShareRejected
 from rra.domain.rules.staff_roster import normalize_staff_no
@@ -45,6 +45,7 @@ logger = logging.getLogger("rra.shares")
 
 PROPOSAL_FORM = "bylaw_annex02"  # 문서 다듬기의 최종 글이 따르는 서식(제안서)
 NOT_FOUND = "공유를 찾을 수 없습니다."
+NOT_SHAREABLE = "이 종류의 문서는 공유할 수 없습니다."
 COMMENT_NOT_FOUND = "의견을 찾을 수 없습니다."
 FORBIDDEN = {
     "manage": "문서를 만든 사람만 공유를 관리할 수 있습니다.",
@@ -199,6 +200,8 @@ class ShareDesk:
         """공유 만들기 — (공유, 새로 만들었나). 이미 공유한 사람이면 권한·메모만 바꾼다(알림
         없음)."""
         self._need(r, "manage", FORBIDDEN["manage"])
+        if not shared_view.shareable(r.doc.kind):  # 보일 칸을 정하지 않은 종류 (ADR 0125)
+            raise ShareRejected(NOT_SHAREABLE)
         chosen: ShareLevel = rules.check_level(level)
         memo = rules.clean_memo(memo, self.settings.memo_max_chars)
         target = rules.check_target(

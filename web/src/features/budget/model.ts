@@ -99,8 +99,11 @@ function comparable(value: BudgetInput): string {
   return JSON.stringify([input.months, LIST_NAMES.map((n) => input[n].map(cells)), activity, [...input.none].sort()]);
 }
 
+/** 저장하는 값 — 공유받은 사람의 응답에는 입력만 있다 */
+type SavedValues = { input: BudgetInput; body_basis?: string; account?: string; attach?: boolean };
+
 /** 저장하지 않은 고침이 있는가 — 서버가 준 값과 지금 화면의 값을 견준다 */
-export function isDirty(saved: { input: BudgetInput; body_basis: string; account: string; attach: boolean }, now: { input: BudgetInput; body_basis: string; account: string; attach: boolean }): boolean {
+export function isDirty(saved: SavedValues, now: SavedValues): boolean {
   return (
     saved.body_basis !== now.body_basis ||
     saved.account !== now.account ||

@@ -977,8 +977,10 @@ REPORT_FORM = FormSpec(
 )
 
 
-def search_line(content: ReportContent) -> str:
+def search_line(content: ReportContent, *, shared: bool = False) -> str:
     when = shown_time(content.search.searched_at)
+    if shared:
+        return f"검색 시각 {when}" if when else ""
     counts = ", ".join(f"{c.label} {c.count}건" for c in content.search.found) or "찾은 자료 없음"
     words = ", ".join(content.search.queries)
     parts = [
@@ -1002,18 +1004,22 @@ def section_lines(content: ReportContent, section: TrendSection) -> list[str]:
     return [status_label(section.status) or STATUS_LABELS["no_grounded"]]
 
 
-def hwpx_values(content: ReportContent, catalog: Mapping[str, CatalogEntry]) -> dict[str, Any]:
-    """보고서 → REPORT_FORM 값. 화면과 같은 규칙(`verified` — 원본 출처 목록과 대조한 것만)."""
+def hwpx_values(
+    content: ReportContent, catalog: Mapping[str, CatalogEntry], *, shared: bool = False
+) -> dict[str, Any]:
+    """보고서 → REPORT_FORM 값. 화면과 같은 규칙(`verified` — 원본 출처 목록과 대조한 것만).
+    `shared`(공유받은 사람의 파일)면 검색 줄은 시각만, 안내는 첫 줄만 — 건수·검색어·버린 수·AI
+    상태는 주인의 것이다(ADR 0125)."""
     content = verified(content, catalog)
     notices = [header_notice(content.search.searched_at)]
     dropped = dropped_notice(content.dropped.total)
-    if dropped:
+    if dropped and not shared:
         notices.append(dropped)
-    if not content.ai.ok and content.ai.called:
+    if not content.ai.ok and content.ai.called and not shared:
         notices.append(ai_failed_notice(None))
     values: dict[str, Any] = {
         "topic": content.topic,
-        "searched": search_line(content),
+        "searched": search_line(content, shared=shared),
         "notice": notices,
     }
     for section in content.sections:

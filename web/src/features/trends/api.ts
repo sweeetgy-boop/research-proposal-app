@@ -32,7 +32,8 @@ export interface TrendSection {
   part: string;
   status: SectionStatus;
   status_label: string | null;
-  found: number;
+  /** 공유받은 사람의 응답에는 없다(서버 허용 목록, ADR 0125) */
+  found?: number;
   sentences: TrendSentence[];
   /** AI 가 실패했을 때만 — 찾은 자료의 목록(서술 없음) */
   materials: TrendSource[];
@@ -48,23 +49,24 @@ export interface TrendReport {
   title: string;
   topic: string;
   keywords: string[];
-  project_id: string | null;
+  /** 공유받은 사람의 응답에는 과제·고침 표시·검색 기록·버린 수·AI 상태가 없다(서버 허용 목록, ADR 0125) */
+  project_id?: string | null;
   updated_at: string;
   shared: boolean;
   editable: boolean;
-  edited: boolean;
+  edited?: boolean;
   /** "요청한 시점(…)에 찾은 자료로 만든 초안입니다." */
   notice: string;
   searched_at: string;
-  search: {
+  search?: {
     queries: string[];
     found: { label: string; count: number }[];
     live_label: string;
     live: { label: string; count: number; status_label: string }[];
   };
-  dropped: number;
-  dropped_notice: string | null;
-  ai: { ok: boolean; called: boolean; notice: string | null };
+  dropped?: number;
+  dropped_notice?: string | null;
+  ai?: { ok: boolean; called: boolean; notice: string | null };
   parts: TrendPart[];
   sections: TrendSection[];
   sources: TrendSource[];

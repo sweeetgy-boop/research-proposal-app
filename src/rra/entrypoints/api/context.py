@@ -8,7 +8,9 @@
 - 소유 확인: `own_run`(제안서)·`own_project`(과제)·`own_doc`(작업 문서 — 소유자와 관리자만) —
   남의 것·없는 것은 404. 관리자는 소유자를 찾아 그 키로 연다(제안서와 같은 규칙).
   `read_doc` 은 공유받은 사람에게도 **지금 버전의 본문**을 연다(`DocView.shared`) — 옛 버전·버전
-  목록·첨부·소유자의 과제는 `own_doc` 으로만. 판정은 `domain/rules/project_docs.access`·`allows`.
+  목록·첨부·소유자의 과제는 `own_doc` 으로만. 공유로 열린 문서는 **허용 목록**
+  (`domain/rules/shared_view`, ADR 0125)을 늘 지난 것이다 — 경로가 따로 거르지 않는다. 판정은
+  `domain/rules/project_docs.access`·`allows`.
 - 응답: `clean(text)`·`clean_data(value)`(제어 문자 제거 — 사용자 글·AI 글은 이것을 거친다),
   `problem(status, detail, code=None)`(problem+json).
 - 서비스: `services["<기능>"]`(조립 확장 `rra.compose_ext.<기능>.build` 가 만든 것), `projects`
@@ -19,7 +21,6 @@
   - `add_deadline_source(name, fn)` — 과제의 기한에 합친다. `fn(project, today) -> list[Deadline]`.
   - `add_doc_access(name, fn)` — 소유자가 아닌 사람이 그 문서를 읽을 수 있는가(공유).
     `fn(doc, principal) -> bool`.
-  - `add_shared_content(name, kind, fn)` — 공유로 열린 그 종류의 문서에서 보일 내용만 남긴다.
   - `add_doc_guard(name, kind, fn)` — 공용 경로(`POST /v1/projects/{id}/docs`·`PUT /v1/docs/{id}`)로
     그 종류의 문서 내용을 만들거나 고칠 때 기능의 규칙을 거친다. `fn(doc|None, content, principal)
     -> 저장할 content`(만들 때 doc 은 None — 부작용 없는 동기 함수), 받지 않으면
@@ -62,6 +63,7 @@ from rra.domain.models.project import Deadline, Project, WorkDoc, is_known_kind
 from rra.domain.rules import doc_lock as lock_rules
 from rra.domain.rules import project_deadlines as deadline_rules
 from rra.domain.rules import project_docs as doc_rules
+from rra.domain.rules import shared_view
 from rra.domain.rules.project_docs import GuardRejected
 from rra.domain.rules.project_ids import is_doc_id, is_project_id
 
@@ -89,8 +91,6 @@ DailyJob = Callable[[date], Awaitable[None]]
 # — (지금 문서|None, 새 내용, 사람) → 저장할 내용
 DocGuard = Callable[[WorkDoc | None, dict[str, Any], Principal], dict[str, Any]]
 LOCK_LOG_MAX = 5000  # 잠긴 문서 로그를 한 번만 남기려고 기억하는 (문서, 까닭) 수
-# 공유로 열린 문서에서 받은 사람에게 보일 내용만 남기는 규칙 — (내용) → 내용
-SharedContent = Callable[[dict[str, Any]], dict[str, Any]]
 DOC_GUARD_FAILED = "이 문서는 이 경로로 저장할 수 없습니다."
 _GUARD_DETAIL_MAX = 300
 
@@ -125,7 +125,8 @@ class DocLockedProblem(ApiProblem):
 
 @dataclass(frozen=True)
 class DocView:
-    """`read_doc` 이 돌려주는 것 — `shared` 면 공유로 열린 남의 문서(지금 버전의 본문만 쓴다)."""
+    """`read_doc` 이 돌려주는 것 — `shared` 면 공유로 열린 남의 문서(지금 버전의, 받은 사람이 보아도
+    되는 칸만 남긴 `doc`)."""
 
     owner: str
     doc: WorkDoc
@@ -156,7 +157,6 @@ class ApiContext:
     daily_jobs: Any = None  # DailyJobs (알림이 조립되지 않은 시험 앱에서는 None)
     daily_job_fns: dict[str, DailyJob] = field(default_factory=dict)
     doc_guards: dict[str, tuple[str, DocGuard]] = field(default_factory=dict)  # {종류: (기능, fn)}
-    shared_contents: dict[str, SharedContent] = field(default_factory=dict)  # {종류: fn}
     known_caps: frozenset[str] = frozenset()  # 이 앱이 아는 규칙 이름 (ADR 0108 — `learn_caps`)
     off_caps: frozenset[str] = frozenset()  # 꺼진 기능의 규칙 이름 — 잠금은 그대로, 문구만 갈린다
     lock_logged: set[tuple[str, str]] = field(default_factory=set)  # 로그에 남긴 (문서, 까닭)
@@ -192,27 +192,14 @@ class ApiContext:
         """소유자가 아닌 사람에게 문서를 여는 판정(공유). 예외를 내면 "열지 않음"으로 본다."""
         self.doc_access[self._hook_name(name, self.doc_access, "문서 읽기 판정")] = fn
 
-    def add_shared_content(self, name: str, kind: str, fn: SharedContent) -> None:
-        """공유로 열린 `kind` 문서의 내용에서 받은 사람에게 보일 것만 남기는 규칙(순수 함수).
-        종류마다 하나. `read_doc` 이 적용하므로 공유로 열리는 모든 경로에 걸린다
-        — 주인·관리자는 그대로다."""
-        if not isinstance(name, str) or not _HOOK_NAME.fullmatch(name):
-            raise ValueError(f"공유 내용 규칙 이름이 맞지 않습니다: {name!r}")
-        if not is_known_kind(kind) or kind in self.shared_contents:
-            raise ValueError(f"공유 내용 규칙을 걸 수 없는 문서 종류입니다: {kind!r}")
-        self.shared_contents[kind] = fn
-
     def _shared_doc(self, doc: WorkDoc) -> WorkDoc:
-        """규칙이 걸린 종류면 보일 것만 남긴 문서. 예외면 빈 내용(원문을 내지 않는다)."""
-        fn = self.shared_contents.get(doc.kind)
-        if fn is None:
-            return doc
+        """공유로 열린 문서에서 받은 사람이 보아도 되는 칸만 남긴 문서(`rules/shared_view` — 문서
+        종류마다 허용 목록, ADR 0125). 규칙이 없거나 예외가 나면 내용 없이 연다."""
         try:
-            content = fn(dict(doc.content or {}))
+            return shared_view.shared_doc(doc, self.forms)
         except Exception as exc:  # noqa: BLE001 — 걸러 내지 못한 내용은 내보내지 않는다
-            _hook_failed("shared_content", doc.kind, exc)
-            content = {}
-        return doc.model_copy(update={"content": content})
+            _hook_failed("shared_view", doc.kind, exc)
+            return shared_view.closed(doc)
 
     def add_doc_guard(self, name: str, kind: str, fn: DocGuard) -> None:
         """공용 경로로 `kind` 문서의 내용을 만들거나 고칠 때 거칠 기능 규칙을 건다. 종류마다 하나 —

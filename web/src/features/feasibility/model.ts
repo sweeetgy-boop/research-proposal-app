@@ -44,7 +44,7 @@ export const missingRequired = (checks: RequiredCheck[]) =>
   checks.filter((c) => c.status !== "filled");
 
 /** 근거가 된 중복성 행 → 그 과제의 제목(화면은 내부 번호를 보이지 않는다). 표에 없는 행은 뺀다 */
-export function rowTitles(rows: string[], overlap: OverlapRow[]): string[] {
+export function rowTitles(rows: string[] = [], overlap: OverlapRow[] = []): string[] {
   const byId = new Map(overlap.map((r) => [r.doc_id, r.title]));
   return rows.map((id) => byId.get(id)).filter((t): t is string => Boolean(t));
 }
@@ -52,7 +52,7 @@ export function rowTitles(rows: string[], overlap: OverlapRow[]): string[] {
 /** 근거 한 줄 — "근거: 연구목적 · 「과제 제목」" */
 export function basisText(
   row: Pick<CriterionRow, "basis_titles" | "rows">,
-  overlap: OverlapRow[],
+  overlap?: OverlapRow[],
 ): string {
   const parts = [
     ...row.basis_titles,

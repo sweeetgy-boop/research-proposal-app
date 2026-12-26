@@ -56,17 +56,18 @@ export interface Promo {
   doc_id: string;
   version: number;
   title: string;
-  project_id: string | null;
+  /** 공유받은 사람의 응답에는 과제·고침 표시·근거 갈래·경고 낱말·버린 수·AI 상태가 없다(서버 허용 목록, ADR 0125) */
+  project_id?: string | null;
   updated_at: string;
   shared: boolean;
   editable: boolean;
-  edited: boolean;
+  edited?: boolean;
   stage: PromoStage;
   stage_label: string;
   /** "홍보 단계: 시작" — 화면 맨 위·한글 파일 첫 줄 */
   stage_line: string;
   /** summary = 공시 요약문, project = 과제 폴더 문서 */
-  basis: "summary" | "project";
+  basis?: "summary" | "project";
   /** "초안 — 홍보 담당 확인 전 배포하지 마십시오" */
   notice: string;
   caution: CautionView;
@@ -74,14 +75,14 @@ export interface Promo {
   stage_warning?: string | null;
   /** 공개 확인 — needed 면 confirmed 뒤에만 한글 파일을 내려받는다(서버도 409) */
   confirm: { needed: boolean; confirmed: boolean; label: string | null };
-  source: { title: string; year: number | null; department: string; line: string };
+  source: { title: string; year?: number | null; department?: string; line: string };
   kinds: { key: PromoKind; label: string }[];
   press: PressDraft | null;
   news: NewsDraft | null;
   video: VideoDraft | null;
-  dropped: number;
-  dropped_notice: string | null;
-  ai: { ok: boolean; called: boolean; notice: string | null };
+  dropped?: number;
+  dropped_notice?: string | null;
+  ai?: { ok: boolean; called: boolean; notice: string | null };
 }
 export interface PromoRow {
   doc_id: string;

@@ -70,6 +70,7 @@ from rra.domain.rules import promo_stages as stages
 from rra.domain.rules.doc_refs import doc_ref
 from rra.domain.rules.project_docs import GuardRejected
 from rra.domain.rules.run_title import safe_title
+from rra.domain.rules.shared_view import shared_response
 from rra.entrypoints.api.cancellable import cancel_on_disconnect
 from rra.entrypoints.api.context import DOC_NOT_FOUND, PROJECT_NOT_FOUND
 from rra.entrypoints.views import content_disposition
@@ -275,7 +276,8 @@ def promo_view(ctx: Any, doc: Any, *, shared: bool = False, notice: str = "none"
         },
         "trust": "untrusted",
     }
-    return ctx.clean_data(view)
+    out = ctx.clean_data(view)
+    return shared_response("promo", out) if shared else out
 
 
 def list_row(ctx: Any, doc: Any) -> dict[str, Any]:

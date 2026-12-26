@@ -407,7 +407,7 @@ function Editor({ view, config, onDirty }: { view: BudgetView; config: BudgetCon
     e.preventDefault();
     if (saving) return;
     setSync(null);
-    if (!basis) return; // 공유받은 문서 — 저장 단추도 없다
+    if (!basis || account === undefined || attach === undefined) return; // 공유받은 문서 — 저장 단추도 없다
     setRetry(false);
     setSaving(true);
     const sent = edits.current;
@@ -422,8 +422,8 @@ function Editor({ view, config, onDirty }: { view: BudgetView; config: BudgetCon
   const slotProps: BudgetSectionProps = {
     docId: view.doc_id,
     version: base.version,
-    projectId: view.project_id,
-    runId: view.run_id,
+    projectId: view.project_id ?? null,
+    runId: view.run_id ?? null,
     config,
     input,
     result,
@@ -457,7 +457,7 @@ function Editor({ view, config, onDirty }: { view: BudgetView; config: BudgetCon
             {!view.shared && (
                 <div className="min-w-0 space-y-1.5">
                   <Label htmlFor="budget-account">예산과목</Label>
-                  <Input id="budget-account" value={account} maxLength={200} onChange={(e) => touch(() => setAccount(e.target.value))} />
+                  <Input id="budget-account" value={account ?? ""} maxLength={200} onChange={(e) => touch(() => setAccount(e.target.value))} />
                   <p className="text-xs text-muted-foreground">제안서 본문 "소요예산(추정액)"의 예산과목 칸에 들어갑니다. 비워 두면 제안서의 값을 그대로 둡니다.</p>
                 </div>
               )}
@@ -563,13 +563,15 @@ function Editor({ view, config, onDirty }: { view: BudgetView; config: BudgetCon
             </fieldset>
           )}
 
-          <label className="flex min-h-10 items-start gap-2 text-sm">
-            <Checkbox className="mt-0.5" checked={attach} onChange={(e) => touch(() => setAttach(e.target.checked))} />
-            <span>
-              별첨으로 붙이기
-              <span className="block text-xs text-muted-foreground">제안서를 마무리할 때 한글 파일 뒤에 "{config.appendix_name}"을 붙입니다.</span>
-            </span>
-          </label>
+          {!view.shared && (
+            <label className="flex min-h-10 items-start gap-2 text-sm">
+              <Checkbox className="mt-0.5" checked={attach ?? false} onChange={(e) => touch(() => setAttach(e.target.checked))} />
+              <span>
+                별첨으로 붙이기
+                <span className="block text-xs text-muted-foreground">제안서를 마무리할 때 한글 파일 뒤에 "{config.appendix_name}"을 붙입니다.</span>
+              </span>
+            </label>
+          )}
           {attach && !stale && appendixProblem && (
             <p role="alert" className="break-words text-sm font-medium text-destructive" data-testid="budget-appendix-problem">
               {appendixProblem}

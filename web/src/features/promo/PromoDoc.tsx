@@ -439,7 +439,7 @@ function PromoView({ promo }: { promo: Promo }) {
           {promo.dropped_notice && <p data-testid="promo-dropped">{promo.dropped_notice}</p>}
         </AlertDescription>
       </Alert>
-      {promo.ai.notice && (
+      {promo.ai?.notice && (
         <Alert variant="warning" role="alert">
           <AlertDescription>{promo.ai.notice}</AlertDescription>
         </Alert>
