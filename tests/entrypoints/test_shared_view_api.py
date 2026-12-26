@@ -17,7 +17,7 @@ import pytest
 
 from rra.domain.rules import doc_lock
 from rra.domain.rules import shared_view as sv
-from tests.entrypoints.shared_crawl import crawl, doc_routes
+from tests.entrypoints.shared_crawl import crawl, doc_routes, text_of
 from tests.entrypoints.test_projects_api import AUTH, client_for, make_app, staff
 from tests.shared_samples import SAMPLES, marked
 
@@ -286,3 +286,21 @@ async def test_a_comment_on_a_vanished_item_moves_to_the_whole_document(people):
     assert {c["item_key"] for c in mine} == {"whole", "ghost_item"}
     assert {c["item_key"] for c in admins} == {"whole", "ghost_item"}
     assert len(theirs) == len(mine) == 2 and {c["item_key"] for c in theirs} == {"whole"}
+
+
+# ── 걸러 낸 자리가 틀린 말이 되지 않는다 ───────────────────────
+@pytest.mark.parametrize(
+    ("kind", "url", "gone"),
+    [
+        ("patent_spec", "patents", ["찾은 문제가 없습니다"]),
+        ("prior_art", "patents", ["검색식(쓴 검색어)"]),
+        ("trend_report", "trends", ["자료원별"]),
+    ],
+)
+async def test_a_shared_file_does_not_state_what_was_removed(people, kind, url, gone):
+    """빈 점검 결과가 "문제가 없습니다"로, 빈 검색 기록이 "0건"으로 읽히지 않게 항목째 뺀다."""
+    p = people
+    _, ids, _ = await share(p, kind)
+    path = f"/v1/{url}/{ids['doc_id']}/hwpx"
+    theirs = text_of(await p.b.get(path))
+    assert "ZQ" in theirs and not [line for line in gone if line in theirs]
