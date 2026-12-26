@@ -14,7 +14,8 @@ export type Branch = string;
 export type ResearchField = "management" | "technology";
 
 export interface SimilarRef {
-  ref: string;
+  /** 공유받은 사람의 응답에는 없다 */
+  ref?: string;
   title: string;
   by: string;
   year: number | null;
@@ -25,9 +26,9 @@ export interface OutcomeCandidate {
   id: string;
   title: string;
   /** 과제의 어느 항목에서 나왔는지 */
-  basis: { key: string; title: string }[];
-  /** 과제의 그 구절 — 확인되지 않았으면 빈 글 */
-  quote: string;
+  basis: { key?: string; title: string }[];
+  /** 과제의 그 구절 — 확인되지 않았으면 빈 글. 공유받은 사람의 응답에는 없다 */
+  quote?: string;
   /** 쓸 부서 — 입력에 있을 때만, 없으면 빈 글 */
   department: string;
   target: string;
@@ -44,9 +45,9 @@ export interface OutcomeBranch {
   /** 근거 조항·서식 항목 — 없으면 빈 글 */
   rule: string;
   /** AI 의 답을 받지 못한 종류 — "추천 없음"이 아니다 */
-  failed: boolean;
+  failed?: boolean;
   /** 남은 추천이 없을 때 "추천할 예상 성과가 없습니다(근거 부족)" */
-  notice: string | null;
+  notice?: string | null;
   candidates: OutcomeCandidate[];
 }
 export interface FieldGuess {
@@ -66,14 +67,15 @@ export interface OutcomesView {
   version: number;
   title: string;
   name: string;
-  project_id: string | null;
+  /** 공유받은 사람의 응답에는 과제·검색 기록·분야·버린 수·AI 상태·넣은 기록이 없다(서버 허용 목록, ADR 0125) */
+  project_id?: string | null;
   updated_at: string;
   shared: boolean;
   editable: boolean;
   source: { origin: "run" | "plan" | "idea"; label: string; title: string };
   notice: string;
-  searched_at: string;
-  search: {
+  searched_at?: string;
+  search?: {
     keywords: string[];
     found: { key: Branch; label: string; count: number }[];
     live_label: string;
@@ -82,13 +84,13 @@ export interface OutcomesView {
   branches: OutcomeBranch[];
   chosen: string[];
   /** 특허·논문만 받은 옛 문서의 안내 */
-  others_notice: string | null;
+  others_notice?: string | null;
   /** 과제에 속하지 않거나 공유받은 문서면 null */
-  field: OutcomesField | null;
-  dropped: number;
-  dropped_notice: string | null;
-  ai: { ok: boolean; called: boolean; notice: string | null };
-  applied: { plan_doc_id: string; count: number; at: string }[];
+  field?: OutcomesField | null;
+  dropped?: number;
+  dropped_notice?: string | null;
+  ai?: { ok: boolean; called: boolean; notice: string | null };
+  applied?: { plan_doc_id: string; count: number; at: string }[];
 }
 export interface OutcomesRow {
   doc_id: string;

@@ -124,19 +124,21 @@ function PriorArtBody({ doc, view, save }: { doc: Doc; view: PriorArtView; save:
           <span className="font-medium">조사 대상 과제</span> — {view.source.label}: <UntrustedText text={view.source.title} />
         </p>
         <p className="text-sm">
-          <span className="font-medium">조사 시각</span> {s.searched_at || "-"} · 선행 특허 {s.found}건
+          <span className="font-medium">조사 시각</span> {s.searched_at || "-"} · 선행 특허 {s.found ?? view.patents.length}건
         </p>
-        <div className="text-sm">
-          <p className="font-medium">검색식(쓴 검색어)</p>
-          <ul className="list-disc pl-5 text-muted-foreground" data-testid="prior-art-queries">
-            {s.query_text && <UntrustedText as="li" text={s.query_text} className="break-words" />}
-            {s.keywords.map((k, i) => (
-              <UntrustedText key={i} as="li" text={k} />
-            ))}
-          </ul>
-        </div>
-        <p className="text-xs text-muted-foreground">{s.live_label}</p>
-        <NoticeList items={[...view.notices.slice(1), view.ai.notice]} testId="prior-art-notices" />
+        {s.keywords && (
+          <div className="text-sm">
+            <p className="font-medium">검색식(쓴 검색어)</p>
+            <ul className="list-disc pl-5 text-muted-foreground" data-testid="prior-art-queries">
+              {s.query_text && <UntrustedText as="li" text={s.query_text} className="break-words" />}
+              {s.keywords.map((k, i) => (
+                <UntrustedText key={i} as="li" text={k} />
+              ))}
+            </ul>
+          </div>
+        )}
+        {s.live_label && <p className="text-xs text-muted-foreground">{s.live_label}</p>}
+        <NoticeList items={[...(view.notices ?? []).slice(1), view.ai?.notice]} testId="prior-art-notices" />
       </section>
       <section className={`${card} space-y-3`} aria-labelledby="pa-summary">
         <h2 id="pa-summary" className="text-lg font-semibold">
@@ -221,7 +223,7 @@ function DisclosureBody({ doc, view, save }: { doc: Doc; view: DisclosureView; s
           {view.form_note}
         </p>
         <p className="text-sm font-medium">{view.blank_note}</p>
-        <NoticeList items={[view.dropped_notice, view.ai.notice]} testId="disclosure-notices" />
+        <NoticeList items={[view.dropped_notice, view.ai?.notice]} testId="disclosure-notices" />
       </section>
       {groups.map((g) => (
         <section key={g} className={`${card} space-y-4`} aria-labelledby={`dg-${g}`}>
@@ -250,7 +252,7 @@ function DisclosureBody({ doc, view, save }: { doc: Doc; view: DisclosureView; s
               ) : (
                 <div key={item.key} className="space-y-1.5" data-testid={`disclosure-app-${item.key}`}>
                   <p className="text-sm font-medium">
-                    {item.title} <span className="text-xs font-normal text-muted-foreground">(앱이 채운 칸)</span>
+                    {item.title} {item.editable === false && <span className="text-xs font-normal text-muted-foreground">(앱이 채운 칸)</span>}
                   </p>
                   <UntrustedText as="div" className="break-words text-sm" text={itemText(item) || "-"} />
                 </div>
@@ -344,9 +346,9 @@ function SpecBody({ doc, view, save }: { doc: Doc; view: SpecView; save: Saver }
         <p className="text-sm font-medium" data-testid="drawings-note">
           {view.drawings_note}
         </p>
-        <NoticeList items={[view.dropped_notice, view.ai.notice]} testId="spec-notices" />
+        <NoticeList items={[view.dropped_notice, view.ai?.notice]} testId="spec-notices" />
       </section>
-      <CheckPanel check={draftCheck ?? view.check} draftChecked={!!draftCheck} />
+      {(draftCheck ?? view.check) && <CheckPanel check={(draftCheck ?? view.check)!} draftChecked={!!draftCheck} />}
       {!ro && (
         <div className="flex flex-wrap items-center gap-2">
           <Button type="button" variant="outline" onClick={() => void recheck()} disabled={checking.pending || !!problem}>
@@ -466,7 +468,7 @@ function NextStep({ doc }: { doc: Doc }) {
   const navigate = useNavigate();
   const call = useAiCall((_: null, signal) => makeNext(doc.doc_id, step ?? "disclosure", signal));
   if (!step || !doc.next_kind || doc.shared) return null;
-  const made = doc.chain[doc.next_kind];
+  const made = doc.chain?.[doc.next_kind];
   const go = async () => {
     const out = await call.run(null);
     if (out) {
@@ -553,7 +555,7 @@ export default function PatentDoc() {
           </Link>
         )}
       </div>
-      <StepBar current={doc.kind} chain={doc.chain} />
+      {doc.chain && <StepBar current={doc.kind} chain={doc.chain} />}
       {doc.prior_art && <PriorArtBody key={doc.version} doc={doc} view={doc.prior_art} save={save} />}
       {doc.disclosure && <DisclosureBody key={doc.version} doc={doc} view={doc.disclosure} save={save} />}
       {doc.spec && <SpecBody key={doc.version} doc={doc} view={doc.spec} save={save} />}

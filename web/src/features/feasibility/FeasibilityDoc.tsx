@@ -3,7 +3,7 @@
  *  자가 점검: 같은 내용에서 등급·사유를 뺀 것(서버 응답에도 없다) + 보완 권고.
  *  입력 칸은 치는 동안 저장하지 않는다 — [저장] 을 누를 때 한 번(base_version 으로 충돌 확인). */
 import * as React from "react";
-import { Link, useParams } from "react-router";
+import { Link, Navigate, useParams } from "react-router";
 import { ArrowLeft, Copy, Download, Save, Sparkles } from "lucide-react";
 import { useCrumbTitle } from "@/app/crumbTitle";
 import { Button } from "@/components/ui/button";
@@ -267,7 +267,7 @@ function BodyParts({ body, advice }: { body: ReviewBody; advice: boolean }) {
       <Notices body={body} />
       <RequiredTable checks={body.required} />
       <CriteriaTable rows={body.criteria} overlap={body.overlap} />
-      <OverlapTable body={body} />
+      {body.overlap && <OverlapTable body={body} />}
       <section
         aria-labelledby="feas-opinions-title"
         className={cn(card, "space-y-3")}
@@ -370,6 +370,8 @@ export default function FeasibilityDoc() {
       <ProblemBanner error={q.error ?? new Error("문서를 찾을 수 없습니다.")} />
     );
   const isReview = doc.kind === REVIEW_KIND;
+  // 받은 사람은 검토서를 고칠 수 없다 — 서식 칸을 읽는 공유 화면으로 (ADR 0125)
+  if (doc.shared && isReview) return <Navigate to={`/shares/docs/${docId}`} replace />;
   const check = doc.content.check;
   return (
     <div className="space-y-4">

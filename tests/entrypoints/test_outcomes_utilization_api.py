@@ -14,6 +14,7 @@ import zipfile
 import pytest
 
 from rra.domain.models.selection import UTILIZATION
+from rra.domain.rules import shared_view
 from tests.entrypoints.test_form_fill_flow_api import FORM_LIKE
 from tests.entrypoints.test_outcomes_api import IDEA, project_of, suggest
 from tests.entrypoints.test_outcomes_kinds_api import choose
@@ -380,13 +381,12 @@ async def test_every_shared_read_gives_only_what_was_chosen(app, client):
             assert rid not in r.text and view["project_id"] not in r.text, path
         doc = r.json()["doc"]
         assert set(doc["content"]) == {"source", "candidates", "chosen", "more", "more_chosen"}
-        assert doc["meta"] == {} and doc["shared"] is True and doc["project"] is None
+        assert doc["shared"] is True and "meta" not in doc and "project" not in doc
         got = (await other.get(paths[0], headers=ho)).json()["outcomes"]
         assert [b["key"] for b in got["branches"]] == ["patent", "manual"]
-        assert "주인이 고른 것만" in got["notice"] and got["search"]["found"] == []
-        assert got["search"]["keywords"] == [] and got["search"]["live"] == []
+        assert "주인이 고른 것만" in got["notice"]
+        assert not {"search", "dropped", "applied", "ai", "field"} & set(got)  # ADR 0125
         assert got["branches"][0]["candidates"][0]["basis"]  # 나온 항목 이름은 남는다
-        assert got["dropped"] == 0 and got["applied"] == [] and got["ai"]["notice"] is None
         # 옛 버전은 받은 사람에게 열리지 않는다
         old = await other.get(f"/v1/docs/{did}", params={"version": 1}, headers=ho)
         assert old.status_code == 404
@@ -400,8 +400,8 @@ async def test_every_shared_read_gives_only_what_was_chosen(app, client):
             assert shown == set(everything) and seen["search"]["found"]
 
 
-async def test_other_kinds_are_shared_as_before(app, client):
-    """규칙은 예상 성과(안)에만 걸린다 — 다른 종류의 내용은 주인이 보는 것과 같다."""
+async def test_a_shared_plan_gives_the_form_values_only(app, client):
+    """연구계획서 — 서식 값은 주인이 보는 것과 같고, 이어 쓰기 기록·입력 근거는 나가지 않는다."""
     h = await staff(client)
     rid = await new_run(client, h)
     r = await client.post("/v1/plans/ai/from-proposal", headers=h, json={"run_id": rid})
@@ -412,31 +412,25 @@ async def test_other_kinds_are_shared_as_before(app, client):
     async with client_for(app) as other:
         ho = await staff(other, "E2E-0002")
         got = (await other.get(f"/v1/docs/{did}", headers=ho)).json()["doc"]
-    assert got["shared"] is True and got["content"] == mine["content"]
-    assert list(app.state.api_context.shared_contents) == ["expected_outcomes"]
+    full = mine["content"]["values"]
+    assert full.pop("seal") == ""  # 늘 빈칸인 항목은 보내지 않는다
+    assert got["shared"] is True and got["content"] == {"values": full}
 
 
-async def test_a_broken_shared_rule_shows_nothing_instead_of_everything(app, client):
+async def test_a_broken_shared_rule_shows_nothing_instead_of_everything(app, client, monkeypatch):
     h = await staff(client)
     view = await suggest(client, h, idea=IDEA)
     body = {"doc_id": view["doc_id"], "staff_no": "E2E-0002", "level": "view"}
     await client.post("/v1/shares", headers=h, json=body)
 
-    def broken(_content):
+    def broken(*_args):
         raise RuntimeError("비밀")
 
-    app.state.api_context.shared_contents["expected_outcomes"] = broken
+    monkeypatch.setitem(shared_view.RULES, "expected_outcomes", broken)
     async with client_for(app) as other:
         ho = await staff(other, "E2E-0002")
         r = await other.get(f"/v1/docs/{view['doc_id']}", headers=ho)
         assert r.status_code == 200 and r.json()["doc"]["content"] == {}
-
-
-def test_shared_rule_hook_refuses_bad_registrations(app):
-    ctx = app.state.api_context
-    for name, kind in (("x", "expected_outcomes"), ("x", "없는 종류"), ("Bad Name", "report")):
-        with pytest.raises(ValueError):
-            ctx.add_shared_content(name, kind, dict)
 
 
 # ── 전에 넣은 줄을 고친 뒤 · 빈 목록 ─────────────────────────

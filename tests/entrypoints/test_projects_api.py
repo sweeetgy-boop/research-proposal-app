@@ -500,7 +500,7 @@ async def test_doc_access_hook_shares_only_the_current_body_and_hwpx(app):
         ctx.add_doc_access("shares", lambda doc, who: doc.id == did and who.kind == "staff")
         seen = (await b.get(f"/v1/docs/{did}")).json()["doc"]
         assert seen["title"] == "공유 v2" and seen["version"] == 2 and seen["shared"] is True
-        assert seen["project"] is None and seen["files"] == [] and seen["meta"] == {}
+        assert not {"project", "files", "meta", "status", "latest_version"} & set(seen)  # ADR 0125
         assert pid not in str(seen) and "소유자의 과제 제목" not in str(seen)
         assert (await b.get(f"/v1/docs/{did}/hwpx")).status_code == 200  # 지금 버전의 한글 파일
 

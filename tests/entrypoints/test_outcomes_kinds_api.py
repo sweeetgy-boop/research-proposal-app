@@ -280,7 +280,7 @@ async def test_shared_reader_sees_default_order_and_no_field(app):
         ctx.doc_access.clear()
         ctx.add_doc_access("test_access", lambda doc, who: True)
         got = (await b.get(f"/v1/outcomes/{view['doc_id']}", headers=hb)).json()["outcomes"]
-        assert got["shared"] is True and got["field"] is None and got["others_notice"] is None
+        assert got["shared"] is True and "field" not in got and "others_notice" not in got
         # 고른 것이 있는 종류만, 분야와 무관한 기본 순서로 (ADR 0123)
         assert keys(got) == [k for k in keys(view) if k in ("patent", "manual")]
         assert (await b.get(field_url(pid), headers=hb)).status_code == 404

@@ -25,6 +25,7 @@ from rra.domain.rules import doc_lock as lock_rules
 from rra.domain.rules import project_deadlines as deadline_rules
 from rra.domain.rules.project_docs import last_updated
 from rra.domain.rules.project_stage import stage_label, stage_of, stage_steps
+from rra.domain.rules.shared_view import shared_response
 
 Clean = Callable[[str], str]
 
@@ -148,12 +149,8 @@ def doc_payload(
     shared: bool = False,
 ) -> dict[str, Any]:
     """작업 문서 한 건 (내용 포함). `latest` 는 옛 버전을 볼 때의 지금 버전 번호. `shared` 면
-    공유로 열린 남의 문서 — 본문만 주고 소유자의 과제·첨부 이름·기능 내부 정보(meta)는 뺀다."""
-    if shared:
-        project, files, meta = None, (), {}
-    else:
-        meta = doc.meta
-    return {
+    공유로 열린 남의 문서 — 허용 목록(`rules/shared_view`)의 칸만 보낸다(ADR 0125)."""
+    view = {
         "id": doc.id,
         "kind": doc.kind,
         "kind_label": kind_label(doc.kind),
@@ -166,12 +163,13 @@ def doc_payload(
         "form_name": clean(form.name) if form is not None else None,
         "project": {"id": project.id, "title": clean(project.title)} if project else None,
         "content": clean_data(doc.content),
-        "meta": clean_data(meta),
+        "meta": clean_data(doc.meta),
         "shared": shared,
         "files": [clean(name) for name in files],
         "created_at": doc.created_at,
         "updated_at": doc.updated_at,
     }
+    return shared_response("doc", view) if shared else view
 
 
 def doc_version_payload(doc: WorkDoc, clean: Clean) -> dict[str, Any]:

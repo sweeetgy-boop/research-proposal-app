@@ -1366,6 +1366,19 @@ def spec_notices(content: SpecContent, ai_notice: str | None) -> list[str]:
     return out
 
 
+# 한글 파일에서 문서 주인에게만 보이는 항목 — 검색식(과제 글이 든다)·점검 결과
+OWNER_ONLY_SECTIONS: frozenset[str] = frozenset({"queries", "check"})
+
+
+def without_sections(
+    spec: FormSpec, values: Mapping[str, Any], keys: frozenset[str]
+) -> tuple[FormSpec, dict[str, Any]]:
+    """항목을 뺀 서식과 값."""
+    kept = tuple(s for s in spec.sections if s.key not in keys)
+    left = {k: v for k, v in values.items() if k not in keys}
+    return spec.model_copy(update={"sections": kept}), left
+
+
 def spec_hwpx(content: SpecContent) -> dict[str, Any]:
     values: dict[str, Any] = {}
     for k in SPEC_KEYS:

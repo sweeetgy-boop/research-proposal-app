@@ -93,7 +93,7 @@ function SlideCard({
                 <Textarea
                   aria-label={`슬라이드 ${slide.number} 글머리 ${i + 1}`}
                   value={text}
-                  maxLength={limits.chars}
+                  maxLength={limits?.chars}
                   className="min-h-16 text-sm"
                   onChange={(e) => onChange(lines.map((t, j) => (j === i ? e.target.value : t)))}
                 />
@@ -109,7 +109,7 @@ function SlideCard({
               </Button>
             </div>
           ))}
-          {lines.length < limits.bullets && (
+          {limits && lines.length < limits.bullets && (
             <Button variant="outline" size="sm" onClick={() => onChange([...lines, ""])}>
               <Plus aria-hidden="true" />
               슬라이드 {slide.number} 글머리 더하기
@@ -204,7 +204,7 @@ export default function SlidesDoc() {
             {view.dropped_notice}
           </p>
         )}
-        {view.ai.notice && <p className="text-sm text-muted-foreground">{view.ai.notice}</p>}
+        {view.ai?.notice && <p className="text-sm text-muted-foreground">{view.ai.notice}</p>}
       </section>
 
       <ol className="space-y-3" aria-label="슬라이드 목록">

@@ -38,8 +38,8 @@ function Similar({ c }: { c: OutcomeCandidate }) {
     <div className="space-y-1 text-sm">
       <p className="font-medium">비슷한 기존 건</p>
       <ul className="space-y-1" aria-label={`${c.title} 와 비슷한 기존 건`}>
-        {c.similar.map((s) => (
-          <li key={s.ref} className="flex flex-wrap items-baseline gap-x-2 break-words">
+        {c.similar.map((s, i) => (
+          <li key={i} className="flex flex-wrap items-baseline gap-x-2 break-words">
             <UntrustedText text={s.title} />
             <span className="text-xs text-muted-foreground">
               {[s.source_label, s.by, s.year ? `${s.year}년` : ""].filter(Boolean).join(" · ")}
@@ -223,9 +223,9 @@ export function OutcomesCard({
       <p className="text-sm text-muted-foreground">{view.notice}</p>
       <p className="text-xs text-muted-foreground">
         {view.source.label}에서 받음{view.source.title ? ` (${view.source.title})` : ""}
-        {!view.shared && ` · ${view.search.live_label} · 찾은 기존 건 ${view.search.found.map((f) => `${f.label} ${f.count}건`).join(", ")}`}
+        {view.search && ` · ${view.search.live_label} · 찾은 기존 건 ${view.search.found.map((f) => `${f.label} ${f.count}건`).join(", ")}`}
       </p>
-      {view.ai.notice && (
+      {view.ai?.notice && (
         <p role="status" className="rounded-lg border border-warning/40 bg-apricot px-3 py-2 text-sm text-apricot-foreground" data-testid="outcomes-ai-failed">
           {view.ai.notice}
         </p>

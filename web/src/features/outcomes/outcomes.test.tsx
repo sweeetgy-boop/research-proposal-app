@@ -204,12 +204,9 @@ describe("전에 넣은 줄·공유받은 문서", () => {
       ...VIEW,
       shared: true,
       editable: false,
-      project_id: null,
       notice: "공유받은 예상 성과(안)입니다.",
-      searched_at: "",
-      search: { keywords: [], found: [], live_label: "", live: [] },
-      dropped: 0,
-      dropped_notice: null,
+      // 서버가 보내지 않는 칸 (ADR 0125)
+      ...{ project_id: undefined, searched_at: undefined, search: undefined, dropped: undefined, dropped_notice: undefined, ai: undefined, field: undefined, applied: undefined },
     };
     const { rerender } = renderWithProviders(<OutcomesCard view={shared} />);
     expect(screen.getByText(/배수 막힘 영상 감지 장치/)).toBeInTheDocument();

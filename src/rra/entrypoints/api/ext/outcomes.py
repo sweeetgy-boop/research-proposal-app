@@ -67,6 +67,7 @@ from rra.domain.models.selection import UTILIZATION
 from rra.domain.rules import outcomes as rules
 from rra.domain.rules import trend_report as tr
 from rra.domain.rules.outcome_kinds import ordered_kinds
+from rra.domain.rules.shared_view import shared_response
 from rra.entrypoints.api.cancellable import cancel_on_disconnect
 from rra.entrypoints.api.context import DOC_NOT_FOUND, PROJECT_NOT_FOUND
 
@@ -321,7 +322,8 @@ def outcomes_view(ctx: Any, doc: Any, *, shared: bool = False) -> dict[str, Any]
         ][-5:],
         "trust": "untrusted",
     }
-    return ctx.clean_data(view)
+    out = ctx.clean_data(view)
+    return shared_response("outcomes", out) if shared else out
 
 
 def _held_notice(held: list[str], *, plan: bool = False) -> str | None:

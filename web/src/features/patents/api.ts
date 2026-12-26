@@ -40,17 +40,18 @@ export interface PriorArtView {
   summary: string[];
   search: {
     searched_at: string;
-    query_text: string;
-    keywords: string[];
-    found: number;
-    live_label: string;
-    live: { label: string; count: number; status_label: string }[];
+    /** 공유받은 사람의 응답에는 검색 기록·버린 수·AI 상태·점검 결과가 없다(서버 허용 목록, ADR 0125) */
+    query_text?: string;
+    keywords?: string[];
+    found?: number;
+    live_label?: string;
+    live?: { label: string; count: number; status_label: string }[];
   };
   patents: PriorPatentRow[];
-  notices: string[];
-  dropped: number;
-  dropped_notice: string | null;
-  ai: AiState;
+  notices?: string[];
+  dropped?: number;
+  dropped_notice?: string | null;
+  ai?: AiState;
 }
 export interface DisclosureItem {
   key: string;
@@ -58,18 +59,18 @@ export interface DisclosureItem {
   kind: "text" | "paragraphs" | "blank";
   who: "ai" | "app" | "human" | "blank";
   group: string;
-  editable: boolean;
+  editable?: boolean;
   value: string | string[];
-  hint: string | null;
+  hint?: string | null;
 }
 export interface DisclosureView {
   source: SourceInfo;
   form_note: string;
   blank_note: string;
   items: DisclosureItem[];
-  dropped: number;
-  dropped_notice: string | null;
-  ai: AiState;
+  dropped?: number;
+  dropped_notice?: string | null;
+  ai?: AiState;
 }
 export interface RefSign {
   sign: string;
@@ -105,10 +106,10 @@ export interface SpecView {
   reference_signs: RefSign[];
   claims: ClaimOut[];
   independent: number;
-  check: CheckView;
-  dropped: number;
-  dropped_notice: string | null;
-  ai: AiState;
+  check?: CheckView;
+  dropped?: number;
+  dropped_notice?: string | null;
+  ai?: AiState;
 }
 export interface PatentDoc {
   doc_id: string;
@@ -117,14 +118,14 @@ export interface PatentDoc {
   step: 1 | 2 | 3;
   version: number;
   title: string;
-  project_id: string | null;
+  project_id?: string | null;
   updated_at: string;
   shared: boolean;
   editable: boolean;
   banner: string;
-  next_kind: PatentKind | null;
-  next_label: string | null;
-  chain: Record<PatentKind, string | null>;
+  next_kind?: PatentKind | null;
+  next_label?: string | null;
+  chain?: Record<PatentKind, string | null>;
   prior_art?: PriorArtView;
   disclosure?: DisclosureView;
   spec?: SpecView;
@@ -196,7 +197,7 @@ export function usePatent(id: string) {
 /** 만들기·저장 뒤 — 이 문서·목록·과제 폴더를 새로 읽는다 */
 export function usePatentStored() {
   const qc = useQueryClient();
-  return (doc: { doc_id: string; project_id: string | null }, fresh?: PatentDoc) => {
+  return (doc: { doc_id: string; project_id?: string | null }, fresh?: PatentDoc) => {
     if (fresh) qc.setQueryData(patentKeys.one(doc.doc_id), { patent: fresh });
     else void qc.invalidateQueries({ queryKey: patentKeys.one(doc.doc_id) });
     void qc.invalidateQueries({ queryKey: patentKeys.all });
