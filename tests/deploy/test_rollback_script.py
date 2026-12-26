@@ -587,6 +587,20 @@ async def test_copy_of_a_real_database_in_use_survives_the_next_cleanup(tmp_path
     assert copy.exists()
 
 
+def test_damaged_copy_is_not_accepted_as_a_backup(prod):
+    """복사는 되지만 안이 깨진 DB — quick_check 가 걸러 멈추고 사본을 남기지 않는다."""
+    prod.database("data/rra.sqlite", rows=5000)
+    db = prod.root / "data/rra.sqlite"
+    raw = bytearray(db.read_bytes())
+    raw[4096 * 3 : 4096 * 4] = bytes(4096)  # 표의 쪽 하나를 지운다
+    db.write_bytes(raw)
+    prod.flag("backup_fails")
+    before = prod.state()
+    done = prod.run(prod.sha["old"])
+    _untouched(prod, before, done)
+    assert "quick_check" in done.stderr
+
+
 def test_failed_build_stops(prod):
     prod.flag("npm_fails")
     before = prod.state()
