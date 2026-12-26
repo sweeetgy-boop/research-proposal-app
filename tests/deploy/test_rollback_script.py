@@ -10,6 +10,7 @@ import json
 import os
 import plistlib
 import shutil
+import signal
 import socket
 import sqlite3
 import subprocess
@@ -288,6 +289,8 @@ class Prod:
             text=True,
             timeout=120,
             check=False,
+            # 뒤에서 도는 셸이 띄운 pytest 는 SIGINT 를 무시한 채 물려준다 — 터미널에서처럼 되돌린다
+            preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
             start_new_session=True,  # 시험이 프로세스 묶음에 보내는 Ctrl-C 가 pytest 에 닿지 않게
         )
 
@@ -1161,6 +1164,7 @@ def test_scripts_parse_share_one_copy_and_never_rewrite_history():
         )
     for banned in ("reset --hard", "push", "--force-with-lease", "branch -f", "stash", "clean -"):
         assert banned not in texts["rollback.sh"], banned
+    assert "| tar" not in texts["rollback.sh"]  # pipefail + SIGPIPE 로 가끔 141 이 된다
     out = subprocess.run(  # noqa: S603
         [BASH, str(ROOT / "tools/rollback.sh"), "--help"],
         capture_output=True,

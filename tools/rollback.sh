@@ -263,7 +263,10 @@ check service "$PLIST" "$ROOT" || fail "launchd 가 쓰는 폴더를 확인하�
 
 # 미리 시험 — 대상 버전을 임시 폴더에 풀어 그 코드가 그 설정으로 뜨는지
 mkdir "$TMP/tree"
-git archive "$TARGET_SHA" | tar -x -C "$TMP/tree"
+# 파이프로 잇지 않는다 — tar 가 끝 표시를 보고 먼저 닫으면 git 이 SIGPIPE 로 죽어 가끔 141 로 끝난다
+git archive -o "$TMP/tree.tar" "$TARGET_SHA"
+tar -xf "$TMP/tree.tar" -C "$TMP/tree"
+rm -f "$TMP/tree.tar"
 deps_ok() {  # 대상 버전의 pyproject 로 지금 가상환경을 본다. server 묶음이 없던 옛 버전은 뜨는지 시험이 대신한다
   cp "$TMP/tree/pyproject.toml" "$TMP/pyproject.toml"
   "$PY" -B "$TMP/tools/check_deps.py" server || [ $? = 2 ]
