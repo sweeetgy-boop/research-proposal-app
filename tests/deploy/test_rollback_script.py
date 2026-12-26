@@ -62,6 +62,14 @@ def main(argv):
 """
 IN_PLACE_ONLY = 'if (here / ".git").exists(): raise ValueError("제자리에서만 실패")'
 
+# 앱(자식) ← rollback_check.py ← rollback.sh: 두 단계 위에 TERM 을 보낸다
+KILL_IN_PLACE = """
+    if (here / ".git").exists():
+        import os
+        ps = ["ps", "-o", "ppid=", "-p", str(os.getppid())]
+        os.kill(int(subprocess.run(ps, capture_output=True, text=True).stdout), 15)
+"""
+
 FAKES = {
     # 재시작 = 지금 놓인 코드로 지금 놓인 설정을 읽는다. 읽히면 version.json 의 커밋이 뜬다
     "launchctl": """
@@ -461,8 +469,8 @@ def test_version_that_cannot_read_its_own_config_is_refused_untouched(prod):
 
 
 # ── 바꾼 뒤 실패 → 원래 버전으로 ──────────────────────────
-def _with_in_place_failure(prod: Prod) -> str:
-    prod.version({"enabled", "kinds"}, "enabled: true\n", "x\n", extra=IN_PLACE_ONLY)
+def _with_in_place_failure(prod: Prod, extra: str = IN_PLACE_ONLY) -> str:
+    prod.version({"enabled", "kinds"}, "enabled: true\n", "x\n", extra=extra)
     bad = prod.commit("bad")
     prod.version({"enabled", "kinds"}, "enabled: true\nkinds: [3]\n", "new page\n")
     prod.commit("good")
@@ -478,6 +486,16 @@ def test_failure_after_the_switch_restores_everything_without_a_restart(prod):
     done = prod.run(bad)
     assert "원래대로 돌아왔습니다" in done.stdout, done.stdout + done.stderr
     _untouched(prod, before, done)
+
+
+def test_interrupted_after_the_switch_goes_back(prod):
+    """바꾼 뒤에 끊어도(Ctrl-C·터미널 닫힘) 반쯤 바뀐 채로 남지 않는다."""
+    bad = _with_in_place_failure(prod, extra=KILL_IN_PLACE)
+    before = prod.state()
+    done = prod.run(bad)
+    assert done.returncode == 143, done.stdout + done.stderr
+    assert prod.state() == before
+    assert prod.lines("launchctl") == []
 
 
 def test_untracked_file_in_the_way_is_not_overwritten(prod):

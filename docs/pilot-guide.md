@@ -367,8 +367,19 @@ run 확인(`rra runs active`; 있으면 `--wait` 대기, `--force` 는 무시하
 ```
 이미 일반 사번으로 등록된 값에 `--test` 를 붙이면 표시를 바꾸지 않는다(실제 직원 사번 보호) — remove 뒤 `add --test` 로 다시 등록한다.
 
-실패하면 `~/Library/Logs/rra-api.err.log` 와 `launchctl list | grep com.rra.api` 를 본다. 이전 버전으로 되돌리려면
-`git checkout <이전 커밋>` 뒤 `tools/deploy.sh --force` 가 아니라, main 을 되돌리는 PR(revert)을 합친 뒤 같은 절차로 배포한다.
+실패하면 `~/Library/Logs/rra-api.err.log` 와 `launchctl list | grep com.rra.api` 를 본다.
+
+**이전 버전으로 되돌리기** (ADR 0126) — `tools/rollback.sh` 하나로 한다. 코드·설정(`config/` 전부)·프롬프트·화면이 함께 되돌아가므로
+`config/outcomes.yaml` 같은 파일을 따로 챙길 것이 없다. 손으로 `git checkout` 하지 않는다(코드만 되돌리면 옛 코드가 새 설정을 거절해 앱이 뜨지 않는다).
+```
+tools/rollback.sh --dry-run      # 직전에 배포했던 버전으로 — 확인만(그 버전이 그 설정으로 뜨는지까지 시험한다)
+tools/rollback.sh --wait         # 실제로 되돌린다. 다른 버전이면 tools/rollback.sh <커밋> --wait
+```
+- 바꾸기 전에 생성 작업 0건을 확인하고 DB 를 백업한다. 바꾼 뒤 뜨지 않으면 스스로 원래 버전으로 돌아간다(종료 코드 1). 종료 코드 3 이면
+  돌아오지도 못한 것이니 화면에 나온 명령대로 손으로 한다.
+- DB·제안서·과제 자료·양식 원본·`.env` 는 되돌리지 않는다. 옛 버전이 모르는 문서는 "잠김"으로 보이고, 다시 앞으로 가면 열린다(ADR 0108).
+- 되돌린 뒤 이 폴더는 브랜치가 아닌 커밋에 놓인다. 되돌리는 PR(revert)이나 고치는 PR 을 main 에 합친 다음
+  `git switch main && git pull && tools/deploy.sh --wait`. `git switch main` 은 **배포 직전에만** 한다(그 사이 맥이 다시 켜지면 main 이 뜬다).
 
 ### 6.4 그림 기능 끄고 켜기 (2026-10-28)
 

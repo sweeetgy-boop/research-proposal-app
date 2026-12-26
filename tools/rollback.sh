@@ -14,13 +14,14 @@
 #   5. docs/history/deploys/<시각>.md 기록, 다음 할 일 안내
 #
 # 3 이나 4 가 실패하면(중간에 끊어도) 원래 버전으로 돌아간다. 브랜치·이력·DB·추적하지 않는 파일(양식 원본,
-# .env)은 건드리지 않는다. 종료 코드: 0 되돌림, 1 멈춤 또는 원래 버전으로 복귀, 2 옵션 오류, 3 복귀도 실패(손으로).
+# .env)은 건드리지 않는다. 종료 코드: 0 되돌림, 1 멈춤 또는 원래 버전으로 복귀(끊었으면 130·143),
+# 2 옵션 오류, 3 복귀도 실패(손으로).
 set -euo pipefail
 
 # 작업 트리를 바꾸면 이 파일도 바뀌거나 없어진다 — 임시 사본으로 옮겨 실행한다.
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 if [ -z "${RRA_ROLLBACK_TMP:-}" ] || [ "$SRC" != "$RRA_ROLLBACK_TMP/tools" ]; then
-  case " $* " in *" -h "*|*" --help "*) sed -n '2,20p' "$0"; exit 0 ;; esac
+  case " $* " in *" -h "*|*" --help "*) sed -n '2,21p' "$0"; exit 0 ;; esac
   RRA_ROLLBACK_ROOT="$(cd "$SRC/.." && pwd)"
   RRA_ROLLBACK_TMP="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/rra-rollback.XXXXXX")" && pwd -P)"
   export RRA_ROLLBACK_ROOT RRA_ROLLBACK_TMP
@@ -126,11 +127,11 @@ write_record() {  # $1 = 결과
     echo "|---|---|"
     if [ "$PHASE" = "done" ]; then
       echo "| 커밋 | \`$TARGET_SHA\` (이전 \`$DEPLOYED_SHA\`) |"
+      echo "| 함께 되돌린 것 | 코드·config/·프롬프트·화면 (작업 트리 전체) |"
     else
       echo "| 되돌리려던 커밋 | \`$TARGET_SHA\` (떠 있던 \`$DEPLOYED_SHA\`) |"
     fi
     echo "| 결과 | $1 |"
-    echo "| 함께 되돌린 것 | 코드·config/·프롬프트·화면 (작업 트리 전체) |"
     echo "| web 빌드 | $([ "$NEED_BUILD" = 1 ] && echo 실행 || echo 생략) |"
     record_checks
   } > "$record"
