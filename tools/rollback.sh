@@ -150,6 +150,7 @@ restore() {
     echo "  cd $ROOT && git status"
     if [ "$tree_bad" = 1 ]; then
       echo "  git switch --discard-changes $([ "$back" = "$ORIG_BRANCH" ] && echo "$back" || echo "--detach $back")   # .git/index.lock 때문에 안 되면 도는 git 이 없는지 본 뒤 그 파일을 지운다"
+      echo "  # \"would be overwritten\" 로 거절되면 git 이 적은 파일을 다른 곳으로 옮긴 뒤 다시"
       echo "  git status --short config src        # ?? 로 나오는 파일을 보고 옮기거나 지운다"
     fi
     [ ! -d "$DIST_OLD" ] || echo "  rm -rf $DIST && mv $DIST_OLD $DIST"
