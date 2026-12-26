@@ -592,7 +592,9 @@ def test_damaged_copy_is_not_accepted_as_a_backup(prod):
     prod.database("data/rra.sqlite", rows=5000)
     db = prod.root / "data/rra.sqlite"
     raw = bytearray(db.read_bytes())
-    raw[4096 * 3 : 4096 * 4] = bytes(4096)  # 표의 쪽 하나를 지운다
+    size = int.from_bytes(raw[16:18], "big")
+    third, fourth = slice(3 * size, 4 * size), slice(4 * size, 5 * size)
+    raw[third], raw[fourth] = raw[fourth], raw[third]  # 표의 쪽 둘이 뒤바뀌었다
     db.write_bytes(raw)
     prod.flag("backup_fails")
     before = prod.state()
