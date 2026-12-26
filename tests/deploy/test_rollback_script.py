@@ -74,6 +74,7 @@ FAKES = {
     # 재시작 = 지금 놓인 코드로 지금 놓인 설정을 읽는다. 읽히면 version.json 의 커밋이 뜬다
     "launchctl": """
         echo "$*" >> "$FAKE/launchctl.log"
+        ps -o args= -p "$PPID" >> "$FAKE/caller.log"
         rm -f "$FAKE/serving"
         cd "$PROD" && RRA_CONFIG_DIR="$PROD/config" .venv/bin/python -B -c \
           'from rra import config_loader as c, settings as s; c.outcomes(s.load_settings())' \
@@ -196,6 +197,7 @@ class Prod:
         )
         self.put("web/package.json", "{}")
         self.put(f"{RECORDS}/pending.md", "# 반영 대기\n\n- #1 하나\n")
+        self.put("config/same.yaml", "a: 1\n")
         self.put("src/rra/__init__.py", "")
         self.put("src/rra/entrypoints/__init__.py", "")
         self.put("src/rra/settings.py", SETTINGS)
@@ -318,6 +320,8 @@ def test_code_config_and_page_go_back_together(prod):
         "db backup --out data/backups-predeploy --keep 5",
     ]
     assert prod.lines("launchctl") == [f"kickstart -k gui/{os.getuid()}/com.rra.api"]
+    # 작업 트리의 파일이 아니라 임시 사본이 돌고 있었다
+    assert f"{prod.tmp}/rra-rollback." in prod.lines("caller")[0]
     (record,) = _records(prod)
     text = record.read_text(encoding="utf-8")
     assert text.startswith("# 되돌리기 ") and prod.sha["old"] in text and "| healthz | ok |" in text
@@ -393,12 +397,22 @@ def test_edited_tracked_file_stops_and_is_named(prod, name):
     assert name in done.stderr
 
 
-def test_stray_file_in_config_stops(prod):
-    prod.put("config/forms/extra.yaml", "a: 1\n")
+@pytest.mark.parametrize("name", ["config/forms/extra.yaml", "src/rra/extra.py"])
+def test_stray_file_the_old_version_might_read_stops(prod, name):
+    prod.put(name, "a = 1\n")
     before = prod.state()
     done = prod.run(prod.sha["old"])
     _untouched(prod, before, done)
-    assert "config/forms/extra.yaml" in done.stderr
+    assert name in done.stderr
+
+
+def test_config_edit_hidden_from_git_status_stops(prod):
+    prod.git("update-index", "--skip-worktree", "config/same.yaml")
+    prod.put("config/same.yaml", "a: 2\n")
+    before = prod.state()
+    done = prod.run(prod.sha["old"])
+    _untouched(prod, before, done)
+    assert "config/same.yaml" in done.stderr
 
 
 def test_running_generation_stops_or_is_waited_for(prod):
@@ -410,6 +424,13 @@ def test_running_generation_stops_or_is_waited_for(prod):
     prod.flag("active", "1\n1\n0")
     done = prod.run(prod.sha["old"], "--wait")
     assert done.returncode == 0 and prod.serving == prod.sha["old"]
+
+
+def test_unreadable_generation_state_stops_unless_forced(prod):
+    prod.flag("active", "?")
+    before = prod.state()
+    _untouched(prod, before, prod.run(prod.sha["old"]))
+    assert prod.run(prod.sha["old"], "--force").returncode == 0
 
 
 def test_generation_started_during_the_backup_stops(prod):
@@ -455,6 +476,18 @@ def test_target_must_be_an_earlier_version_of_main(prod):
     assert prod.run("--unknown").returncode == 2
 
 
+def test_unpushed_version_is_refused(prod):
+    prod.put("web/page.txt", "x\n")
+    local = prod.commit("local")
+    prod.put("web/page.txt", "y\n")
+    prod.commit("local2")
+    prod.serve("local2")
+    before = prod.state()
+    done = prod.run(local)
+    _untouched(prod, before, done)
+    assert "origin/main" in done.stderr
+
+
 def test_version_that_cannot_read_its_own_config_is_refused_untouched(prod):
     prod.put("config/outcomes.yaml", "enabled: true\nmystery: 1\n")
     bad = prod.commit("bad")
@@ -466,6 +499,7 @@ def test_version_that_cannot_read_its_own_config_is_refused_untouched(prod):
     done = prod.run(bad)
     _untouched(prod, before, done)
     assert "mystery" in done.stderr
+    assert prod.run(bad, "--dry-run").returncode == 1  # 확인만 해도 알 수 있다
 
 
 # ── 바꾼 뒤 실패 → 원래 버전으로 ──────────────────────────

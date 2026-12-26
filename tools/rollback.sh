@@ -21,7 +21,7 @@ set -euo pipefail
 # 작업 트리를 바꾸면 이 파일도 바뀌거나 없어진다 — 임시 사본으로 옮겨 실행한다.
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 if [ -z "${RRA_ROLLBACK_TMP:-}" ] || [ "$SRC" != "$RRA_ROLLBACK_TMP/tools" ]; then
-  case " $* " in *" -h "*|*" --help "*) sed -n '2,21p' "$0"; exit 0 ;; esac
+  case " $* " in *" -h "*|*" --help "*) sed -n '2,18p' "$0"; exit 0 ;; esac
   RRA_ROLLBACK_ROOT="$(cd "$SRC/.." && pwd)"
   RRA_ROLLBACK_TMP="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/rra-rollback.XXXXXX")" && pwd -P)"
   export RRA_ROLLBACK_ROOT RRA_ROLLBACK_TMP
