@@ -116,10 +116,9 @@ trap 'exit 130' INT
 trap 'exit 143' TERM HUP
 
 write_record() {  # $1 = 결과
-  local base record n=2
+  local record
   mkdir -p "$DEPLOY_DIR"
-  base="$DEPLOY_DIR/$(date +%Y-%m-%d-%H%M)"; record="$base.md"
-  while [ -e "$record" ]; do record="$base-$n.md"; n=$((n + 1)); done
+  record="$(new_record "$DEPLOY_DIR")"
   {
     echo "# 되돌리기 $STAMP — ${TARGET_SHA:0:7}"
     echo
@@ -132,6 +131,7 @@ write_record() {  # $1 = 결과
       echo "| 되돌리려던 커밋 | \`$TARGET_SHA\` (떠 있던 \`$DEPLOYED_SHA\`) |"
     fi
     echo "| 결과 | $1 |"
+    echo "| DB 백업 | $BACKUP |"
     echo "| web 빌드 | $([ "$NEED_BUILD" = 1 ] && echo 실행 || echo 생략) |"
     record_checks
   } > "$record"
@@ -238,7 +238,14 @@ EXT_BEFORE=""
 
 # ── 2. 생성 0건 → DB 백업 ─────────────────────────────────
 wait_idle
-"$RRA" db backup --out data/backups-predeploy --keep 5 || fail "DB 백업 실패. 아무것도 바꾸지 않았습니다."
+BACKUP="rra db backup"
+if ! "$RRA" db backup --out data/backups-predeploy --keep 5; then
+  # 지금 버전의 앱이 고장 나서 되돌리는 것일 수 있다 — 앱 없이 DB 만이라도 옮겨 둔다
+  log "rra db backup 이 실패했습니다 — 앱을 쓰지 않고 DB 파일만 직접 백업합니다."
+  COPY="$(check dbcopy "$PLIST" "$ROOT")" || fail "DB 백업 실패. 아무것도 바꾸지 않았습니다."
+  BACKUP="rra db backup 실패 → DB 만 직접 복사(제안서 폴더·사진·기능 자료는 없음): $(basename "$COPY")"
+  log "대신한 백업: $COPY (quick_check ok). 제안서 폴더·사진·기능 자료는 들어 있지 않습니다."
+fi
 wait_idle  # 백업하는 사이에 시작된 생성
 
 # ── 3. 바꾸기 → 제자리에서 다시 확인 ──────────────────────

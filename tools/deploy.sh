@@ -64,6 +64,9 @@ REMOTE_SHA="$(git rev-parse origin/main)"
 [ "$HEAD_SHA" = "$REMOTE_SHA" ] || fail "main 이 origin/main 과 다릅니다 (local ${HEAD_SHA:0:7}, origin ${REMOTE_SHA:0:7}). git pull 뒤 다시."
 SHORT="${HEAD_SHA:0:7}"
 PREV_SHA="$(version_field commit)"
+# 되돌리기의 기본 대상(직전에 떠 있던 버전). 같은 커밋을 다시 배포하면 전에 적은 값을 이어 적는다
+ROLLBACK_SHA="$PREV_SHA"
+[ "$PREV_SHA" != "$HEAD_SHA" ] || ROLLBACK_SHA="$(version_field previous)"
 PREV_SHORT="${PREV_SHA:0:7}"
 log "main $SHORT (지난 배포: ${PREV_SHORT:-없음})"
 if [ -n "$PREV_SHA" ] && [ "$PREV_SHA" = "$HEAD_SHA" ]; then
@@ -73,7 +76,7 @@ fi
 # 반영 PR 목록: 지난 배포 이후 병합 커밋 제목의 #번호 + pending.md
 PRS=""
 if [ -n "$PREV_SHA" ] && git cat-file -e "$PREV_SHA" 2>/dev/null; then
-  PRS="$(git log --merges --format=%s "$PREV_SHA..HEAD" | grep -oE '#[0-9]+' | sort -u | tr '\n' ' ')"
+  PRS="$(git log --merges --format=%s "$PREV_SHA..HEAD" | { grep -oE '#[0-9]+' || true; } | sort -u | tr '\n' ' ')"
 fi
 PENDING_LINES=""
 if [ -f "$PENDING" ]; then
@@ -115,7 +118,7 @@ fi
 
 # ── 4. 버전 기록 → 재시작 ─────────────────────────────────
 STAMP="$(date +%Y-%m-%dT%H:%M:%S%z)"
-write_version "$HEAD_SHA" "$STAMP" "$PRS" "$PREV_SHA"
+write_version "$HEAD_SHA" "$STAMP" "$PRS" "$ROLLBACK_SHA"
 log "version.json 기록 ($SHORT, $STAMP)."
 restart_api || fail "launchctl kickstart 실패 — launchctl list | grep $LABEL 확인."
 log "$LABEL 재시작."
@@ -125,7 +128,7 @@ verify_running "$HEAD_SHA"
 
 # ── 6. 기록 ───────────────────────────────────────────────
 mkdir -p "$DEPLOY_DIR"
-RECORD="$DEPLOY_DIR/$(date +%Y-%m-%d-%H%M).md"
+RECORD="$(new_record "$DEPLOY_DIR")"
 {
   echo "# 배포 $STAMP — $SHORT"
   echo

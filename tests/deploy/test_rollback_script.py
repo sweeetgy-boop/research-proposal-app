@@ -5,18 +5,24 @@ launchctl·curl·npm·rra·sleep 은 가짜다. 가짜 launchctl 은 저장소�
 되돌리면 앱이 안 뜨는 것과 같은 조건이다.
 """
 
+import importlib.util
 import json
 import os
 import plistlib
 import shutil
+import sqlite3
 import subprocess
 import sys
 import textwrap
+from datetime import datetime
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).parents[2]
+_spec = importlib.util.spec_from_file_location("rollback_check", ROOT / "tools/rollback_check.py")
+rollback_check = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(rollback_check)
 BASH = "/bin/bash" if Path("/bin/bash").exists() else "bash"  # macOS 는 3.2
 TOOLS = ("rollback.sh", "deploy.sh", "deploy_lib.sh", "rollback_check.py", "check_deps.py")
 RECORDS = "docs/history/deploys"
@@ -104,6 +110,7 @@ FAKES = {
 }
 RRA = """
 echo "$*" >> "$FAKE/rra.log"
+[ ! -e "$FAKE/app_broken" ] || { echo "ImportError" >&2; exit 1; }
 case "$1" in
   runs) n="$(head -1 "$FAKE/active")"; echo "{\\"count\\": $n}"
         [ "$(wc -l < "$FAKE/active")" -gt 1 ] || exit 0  # 여러 줄이면 부를 때마다 다음 줄
@@ -240,6 +247,12 @@ class Prod:
         self.put("data/deploy/version.json", json.dumps(body))
         (self.fake / "serving").write_text(self.sha[name] + "\n")
 
+    def database(self, path, rows: int = 2) -> None:
+        with sqlite3.connect(self.root / path) as con:
+            con.execute("CREATE TABLE t (n)")
+            con.executemany("INSERT INTO t VALUES (?)", [(n + 1,) for n in range(rows)])
+        con.close()
+
     def flag(self, name: str, text: str = "x") -> None:
         (self.fake / name).write_text(text + "\n")
 
@@ -287,6 +300,14 @@ def prod(tmp_path):
     if not shutil.which("git"):
         pytest.skip("git 없음")
     return Prod(tmp_path)
+
+
+def _rows(path: Path) -> list[tuple]:
+    con = sqlite3.connect(path)
+    try:
+        return con.execute("SELECT n FROM t").fetchall()
+    finally:
+        con.close()
 
 
 def _records(prod: Prod) -> list[Path]:
@@ -360,6 +381,61 @@ def test_back_then_forward_again(prod):
     assert json.loads(prod.read("data/deploy/version.json"))["previous"] == prod.sha["old"]
     again = prod.run("--dry-run")
     assert f"되돌릴 버전 {prod.sha['old'][:7]}" in again.stdout, again.stdout + again.stderr
+
+
+def test_deploying_the_same_commit_again_just_restarts(prod):
+    """병합 커밋이 하나도 없는 구간 — PR 목록이 비어도 말없이 끝나지 않는다."""
+    assert prod.run(prod.sha["new"]).returncode == 0
+    prod.git("switch", "-q", "main")
+    assert prod.run("--no-external", script="deploy.sh").returncode == 0
+    prod.git("checkout", "-q", "--", RECORDS)
+    done = prod.run("--no-external", script="deploy.sh")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "재시작만 합니다" in done.stdout and len(prod.lines("launchctl")) == 3
+    # 되돌리기의 기본 대상은 지워지지 않는다
+    assert json.loads(prod.read("data/deploy/version.json"))["previous"] == prod.sha["new"]
+
+
+def test_deploying_without_merge_commits_works(prod):
+    prod.put("config/outcomes.yaml", "enabled: true\nkinds: [7]\n")
+    direct = prod.commit("direct")
+    prod.git("push", "-q", "origin", "main")
+    prod.serve("docs")
+    done = prod.run("--no-external", script="deploy.sh")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert prod.serving == direct
+    (record,) = _records(prod)
+    assert "| 반영 PR | 없음 |" in record.read_text(encoding="utf-8")
+
+
+def test_records_of_the_same_minute_do_not_overwrite_each_other(prod, tmp_path):
+    fixed = 'case "$1" in *%H%M) echo 2026-02-01-1000 ;; *) echo 2026-02-01T10:00:00+0900 ;; esac\n'
+    _exe(tmp_path / "bin/date", fixed)
+    assert prod.run(prod.sha["old"]).returncode == 0
+    prod.git("switch", "-q", "main")
+    assert prod.run("--no-external", script="deploy.sh").returncode == 0
+    prod.git("checkout", "-q", "--", RECORDS)
+    assert prod.run(prod.sha["new"]).returncode == 0
+    names = [f"2026-02-01-1000{n}.md" for n in ("", "-2", "-3")]
+    assert sorted(p.name for p in _records(prod)) == sorted(names)
+    first = [prod.read(f"{RECORDS}/{n}").splitlines()[0].split()[1] for n in names]
+    assert first == ["되돌리기", "배포", "되돌리기"]
+
+
+def test_previous_version_reads_same_minute_records_in_order(prod):
+    """`-10` 은 `-2` 뒤, 번호 없는 것이 맨 앞 — 글자 순서로 읽으면 옛 기록이 먼저 나온다."""
+    (prod.root / "data/deploy/version.json").write_text(json.dumps({"commit": prod.sha["cfg"]}))
+    row = f"| 커밋 | `{prod.sha['cfg']}` (이전 `{{}}`) |\n"
+    target = {"": "old", "-2": "old", "-10": "new"}
+    for suffix, name in target.items():
+        prod.put(f"{RECORDS}/2026-02-01-1000{suffix}.md", row.format(prod.sha[name]))
+    version = prod.root / "data/deploy/version.json"
+    assert rollback_check.previous(version, prod.root) == prod.sha["new"]
+    (prod.root / RECORDS / "2026-02-01-1000-10.md").unlink()
+    prod.put(f"{RECORDS}/2026-02-01-1000.md", row.format(prod.sha["new"]))
+    assert (
+        rollback_check.previous(version, prod.root) == prod.sha["old"]
+    )  # -2 가 번호 없는 것보다 나중이다
 
 
 def test_default_target_after_a_rollback_is_never_the_newer_version(prod):
@@ -439,12 +515,76 @@ def test_generation_started_during_the_backup_stops(prod):
     _untouched(prod, before, prod.run(prod.sha["old"]))
 
 
-def test_failed_backup_stops(prod):
+@pytest.mark.parametrize("db", [None, b"not a database" * 100])
+def test_failed_backup_stops(prod, db):
+    """`rra db backup` 도, 앱 없이 하는 복사도 안 되면 멈춘다 — DB 가 없거나 깨졌다."""
     prod.flag("backup_fails")
+    if db is not None:
+        (prod.root / "data/rra.sqlite").write_bytes(db)
     before = prod.state()
     done = prod.run(prod.sha["old"], "--force")
     _untouched(prod, before, done)
     assert "DB 백업 실패" in done.stderr
+
+
+def test_broken_app_does_not_block_the_rollback(prod):
+    """지금 버전의 rra 가 아예 돌지 않아도 DB 를 옮겨 두고 되돌린다."""
+    prod.database("data/rra.sqlite")
+    prod.flag("app_broken")
+    before = prod.state()
+    done = prod.run(prod.sha["old"])  # 생성 작업이 있는지 모르므로 먼저 멈춰 묻는다
+    _untouched(prod, before, done)
+    assert "생성 작업이 있는지 확인하지 못했습니다" in done.stderr and "--force" in done.stderr
+    # 온전한 백업들 — 이 사본 때문에 지워지면 안 된다
+    folder = prod.root / "data/backups-predeploy"
+    kept = [f"rra-2026010{n}-000000.sqlite" for n in range(1, 6)]
+    for name in kept:
+        prod.put(f"data/backups-predeploy/{name}", "x")
+    done = prod.run(prod.sha["old"], "--force")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert prod.serving == prod.sha["old"]
+    (copy,) = folder.glob("dbonly-*")
+    assert copy.stat().st_mode & 0o777 == 0o600 and folder.stat().st_mode & 0o777 == 0o700
+    assert _rows(copy) == [(1,), (2,)]
+    assert sorted(p.name for p in folder.iterdir()) == sorted([*kept, copy.name])
+    (record,) = _records(prod)
+    text = record.read_text(encoding="utf-8")
+    assert "앱을 쓰지 않고" in done.stdout
+    assert "DB 만 직접 복사" in text and copy.name in text
+
+
+def test_copy_uses_the_database_launchd_uses(prod, tmp_path):
+    prod.database("data/rra.sqlite")
+    elsewhere = tmp_path / "live.sqlite"
+    prod.database(elsewhere, rows=5)
+    prod.plist(RRA_CONFIG_DIR=str(prod.root / "config"), RRA_DB_PATH=str(elsewhere))
+    prod.flag("backup_fails")
+    assert prod.run(prod.sha["old"]).returncode == 0
+    (copy,) = (prod.root / "data/backups-predeploy").glob("dbonly-*")
+    assert len(_rows(copy)) == 5
+
+
+async def test_copy_of_a_real_database_in_use_survives_the_next_cleanup(tmp_path):
+    """앱이 열어 둔 진짜 DB(FTS5·벡터·WAL)를 복사하고, 그 뒤의 정리가 어느 쪽도 해치지 않는다."""
+    from rra.adapters.persistence import SQLiteDocumentRepository
+    from rra.application.usecases.maintain_db import BackupDatabase
+    from tests.adapters.test_sqlite_repo import make_chunks, make_docs
+    from tests.fakes import DeterministicEmbedding
+
+    repo = SQLiteDocumentRepository(tmp_path / "data/rra.sqlite", DeterministicEmbedding())
+    await repo.upsert(make_docs(), make_chunks())
+    plist = tmp_path / "api.plist"
+    plist.write_bytes(plistlib.dumps({"EnvironmentVariables": {}}))
+    folder = tmp_path / "data/backups-predeploy"
+    for day in (1, 2):
+        clock = datetime(2026, 1, day)
+        await BackupDatabase(repo, clock=lambda clock=clock: clock)(folder, keep=2)
+    copy = rollback_check.copy_db(plist, tmp_path)
+    count = "SELECT count(*) FROM documents"
+    assert sqlite3.connect(copy).execute(count).fetchone() == (len(make_docs()),)
+    report = await BackupDatabase(repo, clock=lambda: datetime(2026, 1, 3))(folder, keep=2)
+    assert [p.name for p in report.removed] == ["rra-20260101-000000.sqlite"]
+    assert copy.exists()
 
 
 def test_failed_build_stops(prod):

@@ -6,6 +6,7 @@ rollback.sh 가 임시 사본으로 옮겨 `.venv/bin/python -B` 로 부른다. 
     previous <version.json> <저장소>                    # 직전에 배포했던 커밋
     service  <plist> <저장소>                           # launchd 가 이 저장소를 쓰는지
     emptied  <pending.md 원본> <지금 파일>              # deploy.sh 가 비운 것뿐인지
+    dbcopy   <plist> <저장소>                           # 앱 없이 DB 사본 → 만든 파일 이름
     config   <저장소> <커밋>                            # config/ 가 그 커밋과 완전히 같은지
     probe    <plist> <저장소> <코드 뿌리> <빈 폴더> [<커밋>]  # 그 코드가 그 설정을 읽고 조립되는지
 
@@ -20,8 +21,11 @@ import json
 import os
 import plistlib
 import re
+import sqlite3
 import subprocess
 import sys
+from contextlib import closing
+from datetime import datetime
 from pathlib import Path
 
 RECORDS = "docs/history/deploys"
@@ -60,19 +64,29 @@ def _is_ancestor(repo: Path, old: str, new: str) -> bool:
 
 
 # ── 직전에 배포했던 버전 ───────────────────────────────────
+_NAME = re.compile(r"^(\d{4}-\d\d-\d\d-\d{4})(?:-(\d+))?\.md$")
+
+
+def _order(name: str) -> tuple[str, int]:
+    """`<시각>.md` 가 첫째, 같은 분의 `<시각>-2.md` … `-10.md` 가 그 뒤 (글자 순으로는 거꾸로다)."""
+    match = _NAME.match(name)
+    return (match.group(1), int(match.group(2) or 1)) if match else ("", 0)
+
+
 def record_texts(repo: Path) -> list[str]:
     """배포 기록 글, 새것부터. origin/main 의 것과 이 폴더에만 있는 것(커밋 전)을 함께."""
     texts: dict[str, str] = {}
     try:
         names = _git(repo, "ls-tree", "--name-only", "origin/main", f"{RECORDS}/").split("\n")
         for name in names:
-            if re.search(r"/\d{4}-[^/]*\.md$", name):
+            if _NAME.match(Path(name).name):
                 texts[Path(name).name] = _git(repo, "show", f"origin/main:{name}")
     except Stop:
         pass  # origin/main 이 없으면 이 폴더의 기록만
-    for path in (repo / RECORDS).glob("[0-9]*.md"):
-        texts[path.name] = path.read_text(encoding="utf-8", errors="replace")
-    return [texts[name] for name in sorted(texts, reverse=True)]
+    for path in (repo / RECORDS).glob("*.md"):
+        if _NAME.match(path.name):
+            texts[path.name] = path.read_text(encoding="utf-8", errors="replace")
+    return [texts[name] for name in sorted(texts, key=_order, reverse=True)]
 
 
 def previous(version_file: Path, repo: Path) -> str:
@@ -145,6 +159,64 @@ def check_service(plist: Path, repo: Path) -> None:
         raise Stop(
             f"앱이 저장소 밖의 설정 폴더를 씁니다: {configured} — 설정이 함께 되돌아가지 않습니다."
         )
+
+
+# ── 앱 없이 DB 백업 ───────────────────────────────────────
+BACKUPS = "backups-predeploy"  # `rra db backup --out data/backups-predeploy` 와 같은 폴더
+
+
+def _setting(name: str, service: dict, repo: Path) -> str:
+    """앱을 불러오지 않고 경로 설정 하나를 찾는다 — launchd > 이 셸 > .env (비밀은 찾지 않는다)."""
+    for env in (service.get("EnvironmentVariables") or {}, os.environ):
+        if env.get(name):
+            return str(env[name])
+    try:
+        lines = (repo / ".env").read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return ""
+    values = [x.split("=", 1)[1].strip().strip("'\"") for x in lines if x.startswith(f"{name}=")]
+    return values[-1] if values else ""
+
+
+def copy_db(plist: Path, repo: Path) -> Path:
+    """`rra db backup` 이 안 될 때 표준 라이브러리만으로 만드는 DB 사본(SQLite 온라인 백업).
+
+    이름을 `rra-…` 로 하지 않는다: 그 이름은 다음 `rra db backup --keep` 이 벌 수에 넣어,
+    DB 뿐인 이 사본 때문에 제안서 폴더까지 든 온전한 백업이 먼저 지워진다. 여기서는 아무것도
+    지우지 않는다."""
+    service = _service(plist)
+    data = repo / (_setting("RRA_DATA_DIR", service, repo) or "data")
+    db = Path(_setting("RRA_DB_PATH", service, repo) or "data/rra.sqlite")
+    if not db.is_absolute():  # 앱과 같은 규칙 — 앞의 data/ 는 데이터 폴더다
+        db = data.joinpath(*(db.parts[1:] if db.parts[0] == "data" else db.parts))
+    if not db.is_file():
+        raise Stop(f"DB 파일이 없습니다: {db}")
+    folder = data / BACKUPS
+    out = folder / f"dbonly-{datetime.now():%Y%m%d-%H%M%S}.sqlite"
+    part = out.with_suffix(".part")
+    old_mask = os.umask(0o077)
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        folder.chmod(0o700)
+        os.close(os.open(part, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+        with (
+            closing(
+                sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True, timeout=30)
+            ) as src,
+            closing(sqlite3.connect(part)) as dst,
+        ):
+            src.backup(dst)
+            result = [str(row[0]) for row in dst.execute("PRAGMA quick_check")]
+        if result != ["ok"]:
+            raise Stop("DB 사본이 온전하지 않습니다(quick_check).")
+        part.rename(out)
+    except (OSError, sqlite3.Error) as exc:
+        raise Stop(f"DB 를 직접 복사하지 못했습니다: {exc}") from exc
+    finally:
+        os.umask(old_mask)
+        for left in folder.glob(f"{part.name}*"):
+            left.unlink()
+    return out
 
 
 # ── pending.md ────────────────────────────────────────────
@@ -318,6 +390,8 @@ def main(argv: list[str]) -> int:
                 print(previous(Path(version_file), Path(repo)))
             case ["service", plist, repo]:
                 check_service(Path(plist), Path(repo))
+            case ["dbcopy", plist, repo]:
+                print(copy_db(Path(plist), Path(repo)))
             case ["emptied", original, now]:
                 return 0 if emptied(Path(original), Path(now)) else 1
             case ["config", repo, commit]:

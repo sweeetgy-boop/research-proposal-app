@@ -38,8 +38,8 @@ wait_idle() {  # 생성이 0건이 될 때까지 — --wait 는 기다리고, --
   local active
   active="$(active_count)"
   if [ "$active" = "?" ]; then
-    [ "$FORCE" = 1 ] || fail "run 상태를 읽지 못했습니다 (rra runs active). --force 로 무시할 수 있습니다."
-    log "경고: run 상태를 읽지 못했지만 --force 로 진행합니다."
+    [ "$FORCE" = 1 ] || fail "생성 작업이 있는지 확인하지 못했습니다 — rra runs active 가 실패했습니다(앱이 고장 난 때도 그렇습니다). 생성 중인 사람이 없는 것을 확인했으면 --force 를 붙여 다시 실행하십시오(생성 중이던 것은 interrupted 가 됩니다)."
+    log "경고: 생성 작업이 있는지 확인하지 못했지만 --force 로 진행합니다."
   elif [ "$active" != "0" ]; then
     if [ "$WAIT" = 1 ]; then
       log "대기·실행 중인 생성 ${active}건 — 끝날 때까지 기다립니다 (최대 ${WAIT_MAX}초)."
@@ -114,6 +114,13 @@ verify_running() {  # $1 = 떠 있어야 할 커밋 → 위 값들을 채운다(
       log "  $TAILSCALE funnel --bg --https=443 http://127.0.0.1:8000"
     fi
   fi
+}
+
+new_record() {  # $1 = 기록 폴더 → 새 기록 파일 이름. 같은 분의 기록이 있으면 덮지 않고 -2, -3 …
+  local base n=2 path
+  base="$1/$(date +%Y-%m-%d-%H%M)"; path="$base.md"
+  while [ -e "$path" ]; do path="$base-$n.md"; n=$((n + 1)); done
+  echo "$path"
 }
 
 record_checks() {  # 기록 표의 확인 줄들 (두 스크립트가 같은 꼴)
