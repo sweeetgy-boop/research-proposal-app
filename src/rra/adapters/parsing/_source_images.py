@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import io
 import time
-import warnings
 from typing import Any
 
 from rra.adapters.parsing._source_common import Context, Loader, Lost
@@ -22,9 +21,12 @@ class ImageBox:
     """그림 이름 → 다시 담은 그림. 같은 그림은 한 번만 담고 번호도 같다."""
 
     def __init__(self, load: Loader, ctx: Context, extra: dict[str, Any]):
+        from PIL import Image
+
         self.fetch, self.deadline = load, ctx.image_deadline
         self.max_side = int(extra.get("image_max_side_px") or 2400)
         self.max_pixels = int(extra.get("image_max_pixels") or 60_000_000)
+        Image.MAX_IMAGE_PIXELS = self.max_pixels  # PDF 쪽(`source_pdf.image`)도 이것을 본다
         self.max_count = int(extra.get("max_images") or 300)
         self.budget = int(float(extra.get("images_total_mb") or 80) * 1024 * 1024)
         self.png_max = int(float(extra.get("png_max_mb") or 3) * 1024 * 1024)
@@ -53,8 +55,6 @@ class ImageBox:
     def _open(self, source: Any) -> Any:
         from PIL import Image
 
-        Image.MAX_IMAGE_PIXELS = self.max_pixels
-        warnings.simplefilter("error", Image.DecompressionBombWarning)
         if not isinstance(source, bytes):
             return source  # PDF — 이미 픽셀이다
         if source.lstrip()[:5].startswith(_VECTOR) or source[40:44] == b" EMF":
@@ -67,9 +67,9 @@ class ImageBox:
                 image.draft(image.mode, (self.max_side, self.max_side))
             image.seek(0)
             image.load()
-        except (Image.DecompressionBombWarning, Image.DecompressionBombError):
+        except Image.DecompressionBombError:
             raise Lost("too_large") from None
-        except MemoryError:
+        except (MemoryError, Lost):
             raise
         except Exception:  # noqa: BLE001 — 어떤 깨진 그림이든 그 그림만 잃는다
             raise Lost("damaged") from None

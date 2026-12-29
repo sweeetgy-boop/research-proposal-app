@@ -14,8 +14,10 @@ import zipfile
 from collections import Counter
 
 import pytest
+from PIL import Image
 
 from rra.adapters.parsing import _source_worker as worker
+from rra.adapters.parsing._source_common import Context
 from rra.adapters.parsing.source_reader import SandboxSourceReader, _checked, limits_of
 from rra.application.ports.source_reader import READ_CODES, SourceReaderPort, SourceUnreadable
 from rra.domain.models.source_doc import STATED_BASES, SourceDoc, SourceRead
@@ -33,7 +35,11 @@ def read(fmt: str, data: bytes, **settings) -> SourceRead:
     """자식이 하는 일을 이 프로세스에서 — 결과는 부모와 같은 검사를 지난다."""
     limits = json.loads(limits_of(SourceReaderSettings(**settings)).to_json())
     limits["extra"]["expected"] = fmt
-    out = worker.extract(data, limits)
+    before = Image.MAX_IMAGE_PIXELS
+    try:
+        out = worker.extract(data, limits)
+    finally:  # 자식은 끝나면 그만이지만 여기서는 다른 시험에 남는다
+        Image.MAX_IMAGE_PIXELS = before
     if "rejected" in out:
         raise SourceUnreadable(out["rejected"], actual=out["actual"])
     return _checked(json.loads(json.dumps(out)))
@@ -344,8 +350,6 @@ def swapped(data: bytes, **settings) -> SourceRead:
 
 
 def jpeg_with_place() -> bytes:
-    from PIL import Image
-
     out = io.BytesIO()
     exif = Image.Exif()
     exif[0x010F] = "SECRET-CAMERA"
@@ -362,8 +366,6 @@ def test_images_are_written_again_without_what_was_hidden_in_them():
 
 
 def test_large_image_is_reduced():
-    from PIL import Image
-
     out = io.BytesIO()
     Image.new("RGB", (5000, 1000), (0, 90, 90)).save(out, "PNG")
     image = swapped(out.getvalue()).images["i001"]
@@ -398,11 +400,10 @@ def test_image_budgets_leave_the_text_alone(small):
         assert len(found.doc.blocks) == len(small["docx"].doc.blocks)
 
 
-def test_pixel_limit():
-    from PIL import Image
-
+@pytest.mark.parametrize("side", [1200, 4000])  # 상한을 조금 넘는 것과 크게 넘는 것
+def test_pixel_limit(side):
     out = io.BytesIO()
-    Image.new("1", (4000, 4000)).save(out, "PNG")  # 몇 KB 지만 펴면 1,600만 화소
+    Image.new("1", (side, side)).save(out, "PNG")  # 몇 KB 지만 펴면 크다
     found = swapped(out.getvalue(), image_max_pixels=1_000_000)
     assert [x.reason for x in found.doc.lost] == ["too_large"]
 
@@ -509,6 +510,35 @@ async def test_sandbox_limits_have_their_own_words():
         with pytest.raises(SourceUnreadable) as failed:
             await SandboxSourceReader(SourceReaderSettings(**settings)).read("a.docx", data)
         assert failed.value.code == code
+
+
+async def test_too_large_file_never_starts_a_child(monkeypatch):
+    reader = SandboxSourceReader(SourceReaderSettings(max_file_mb=0.001))
+    monkeypatch.setattr(reader, "_child", None)  # 부르면 TypeError
+    with pytest.raises(SourceUnreadable) as failed:
+        await reader.read("a.docx", b"x" * 2000)
+    assert failed.value.code == "too_large"
+
+
+def test_text_is_cut_at_the_limit():
+    ctx = Context({**json.loads(limits_of(SourceReaderSettings()).to_json()), "max_text_chars": 5})
+    assert (ctx.take("가나다"), ctx.truncated) == ("가나다", False)
+    assert (ctx.take("라마바사"), ctx.truncated) == ("라마", True)
+    assert ctx.take("아") == ""
+
+
+def test_pdf_image_over_the_pixel_limit():
+    data = samples.write("pdf", samples.small())
+    found = read("pdf", data, image_max_pixels=1_000_000)
+    assert found.doc.lost == []
+    import pymupdf
+
+    doc = pymupdf.open(stream=data, filetype="pdf")
+    out = io.BytesIO()
+    Image.new("RGB", (1500, 900), (9, 90, 200)).save(out, "PNG")
+    doc[0].insert_image(pymupdf.Rect(100, 500, 300, 620), stream=out.getvalue())
+    found = read("pdf", doc.tobytes(), image_max_pixels=1_000_000)
+    assert [x.reason for x in found.doc.lost] == ["too_large"]
 
 
 async def test_waiting_too_long_is_busy():
