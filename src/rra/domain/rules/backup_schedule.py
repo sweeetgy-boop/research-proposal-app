@@ -36,7 +36,7 @@ class BackupSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     enabled: bool = False  # 파일이 없으면 꺼짐
-    folder: str = Field(default="data/backups", min_length=1)
+    folder: str = Field(default="backups", min_length=1)  # 데이터 폴더 기준
     run_at: str = "03:30"
     keep: int = Field(default=7, ge=1, le=60)
     grace_minutes: int = Field(default=45, ge=5, le=720)
