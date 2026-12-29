@@ -78,13 +78,15 @@ class ProposalEditor:
         strategy: StrategyCatalog,
         confirmation: Callable[[str, str], Confirmation | None],
         errors: SaveErrors,
+        bullet: str = "",
     ):
-        """body = 초안 문장이 들어가는 칸(slots.yaml text), chosen = {글 칸: 전략 이름의 종류
+        """bullet = 문단 앞 머리표(slots.yaml paragraph_bullet), body = 초안 문장이 들어가는 칸(slots.yaml text), chosen = {글 칸: 전략 이름의 종류
         (direction·task)} (slots.yaml choice.strategy_alignment), confirmation =
         (소유자, 제안서) → 확정한 선택값."""
         self.runs, self.spec, self.settings = runs, spec, settings
         self.body, self.chosen, self.errors = frozenset(body), dict(chosen), errors
         self.strategy, self.confirmation = strategy, confirmation
+        self.bullet = bullet.strip()
 
     def handles(self, ref: str) -> bool:
         return is_valid_run_id(ref)
@@ -186,6 +188,7 @@ class ProposalEditor:
                     state=state,
                     reason=reason,
                     shape=shape,
+                    bullet=self.bullet if shape == "lines" else "",
                     required=item.required,
                     allow=self.settings.allow(KIND, shape),
                     blocks=blocks,

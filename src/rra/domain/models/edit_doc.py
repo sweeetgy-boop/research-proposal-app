@@ -138,6 +138,7 @@ class EditCell(_Model):
     state: CellState = CellState.EDITABLE
     reason: str = ""  # 고칠 수 없는 까닭 (화면 문구)
     shape: Shape = "lines"
+    bullet: str = ""  # 한글 파일이 문단마다 앞에 붙이는 머리표 — 글에는 없고 화면이 붙여 보인다
     required: bool = False
     allow: EditAllow = Field(default_factory=EditAllow)
     blocks: list[EditBlock] = Field(default_factory=list)

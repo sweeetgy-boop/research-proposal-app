@@ -26,7 +26,7 @@
   "cells": [
     {
       "key": "objective", "title": "연구목적", "group": "2. 연구배경 및 목적(제안사유)",
-      "state": "editable", "reason": "", "shape": "lines", "required": true,
+      "state": "editable", "reason": "", "shape": "lines", "bullet": "○", "required": true,
       "allow": {"blocks": ["paragraph"], "bold": true, "max_blocks": 200, "max_chars": 4000},
       "blocks": [
         {"kind": "paragraph", "id": "s3:objective:0",
@@ -40,7 +40,7 @@
 
 | 블록 `kind` | 칸 | 뜻 |
 |---|---|---|
-| `paragraph` | `id`·`runs`·`from?`·`locked?` | 한글 파일의 단락 하나(제안서는 문장 한 개 = "○ " 단락 하나). **"○ " 는 글에 넣지 않는다** — 화면이 붙여 보인다. `locked: true` 는 앱이 뒤에 붙이는 글(제안자 특이사항) — 보기만 |
+| `paragraph` | `id`·`runs`·`from?`·`locked?` | 한글 파일의 단락 하나(제안서는 문장 한 개 = "○ " 단락 하나). **"○ " 는 글에 넣지 않는다** — 화면이 칸의 `bullet`(서식·`slots.yaml` 이 정한 머리표, 없으면 빈 글)을 붙여 보인다. `locked: true` 는 앱이 뒤에 붙이는 글(제안자 특이사항) — 보기만 |
 | `heading` | `id`·`level`(1~3)·`runs` | 지금 두 문서에는 허용한 칸이 없다(보내면 문단으로 바뀐다). K2 가 쓴다 |
 | `list` | `id`·`ordered`·`items`(runs 목록) | 위와 같다 |
 | `table` | `id`·`columns[{key,title}]`·`rows[{key,title,cells{열 key: 글}}]`·`fixed_rows`·`max_rows` | `fixed_rows` 면 행이 정해진 표 — 더하거나 지울 수 없고 `key` 로 맞춘다. 아니면 순서대로 `max_rows` 까지. 칸의 글은 문자열(줄바꿈 가능, 꾸밈 없음) |
