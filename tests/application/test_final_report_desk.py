@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import random
+import time
 from datetime import date
 
 import pytest
@@ -27,8 +29,8 @@ from rra.application.usecases.plan_report import PlanReport
 from rra.composition import load_settings, projects_config
 from rra.config_loader import feature_config
 from rra.domain.models.final_report_settings import FinalReportSettings
-from rra.domain.models.source_doc import SourceRead, SourceResult
-from tests.tools.report_docs import doc
+from rra.domain.models.source_doc import SourceDoc, SourceRead, SourceResult
+from tests.tools.report_docs import doc, table
 
 ME = "u1"
 CFG = feature_config(load_settings(), "final_report", FinalReportSettings)
@@ -455,3 +457,60 @@ async def test_logs_have_no_text(env, caplog):
     await env.done(did)
     assert "final_report.end" in caplog.text
     assert not any(t in caplog.text for t in ("막힘", "첫째 자료", "자료0"))
+
+
+async def test_file_names_never_go_to_the_ai(env):
+    env.docs[b"c"] = doc("1. 배수로", "막힘은 비 온 뒤에 늘었다.")  # 제목을 모르는 자료
+    seen: list[str] = []
+    asked = env.llm.complete
+
+    async def listen(prompt, **kw):
+        seen.append(prompt)
+        return await asked(prompt, **kw)
+
+    env.llm.complete = listen
+    did = await env.ready(b"c", b"a")
+    env.desk.write(ME, did)
+    await env.done(did)
+    assert len(seen) > 3 and any("첫째 자료" in p for p in seen)
+    assert not any("자료0" in p or "자료1" in p or ".hwpx" in p for p in seen)
+
+
+def _thick(seed: int) -> SourceDoc:
+    """300쪽쯤 되는 자료 — 조각 1,400여 개, 20만 자."""
+    pick = random.Random(seed)
+    words = "배수로 난간 조명 막힘 점검 토사 바람 온도 신호 부식 균열 도장 통로 계단 벽면".split()
+    items: list = []
+    for c in range(1, 9):
+        items.append(f"{c}. {words[c]} 점검")
+        for s in range(1, 6):
+            items.append(f"{c}.{s} {words[c + s]} 살피기")
+            for p in range(7):
+                items += [
+                    " ".join(
+                        f"{pick.choice(words)}의 {pick.choice(words)}은 {pick.choice(words)}보다 "
+                        f"먼저 {pick.randint(2, 9999)}건으로 늘었다."
+                        for _ in range(6)
+                    )
+                    for _ in range(4)
+                ]
+                rows = [[w, str(pick.randint(1, 999))] for w in words]
+                items.append(table(f"{words[p]} {c} {s} 건수", [["곳", "건수"], *rows], f"{c}-{p}"))
+    return doc(*items, title=f"두꺼운 자료 {seed}")
+
+
+async def test_two_thick_books(env):
+    env.docs.update({b"a": _thick(1), b"b": _thick(2)})
+    began = time.perf_counter()
+    did = await env.ready()
+    env.desk.write(ME, did)
+    job = await env.done(did)
+    found = await env.desk.check(ME, did)
+    took = time.perf_counter() - began
+    assert job.status == "done" and not job.failed and not found.unsourced
+    report = env.report(did)
+    objects = [
+        b for c in report.chapters for s in c.sections for b in s.blocks if b.kind == "table"
+    ]
+    assert len(objects) == 560  # 표는 하나도 잃지 않는다
+    assert took < 60, took  # 이 맥에서 5초 안팎 — 자료가 커질 때 갑자기 느려지는 것만 막는다
