@@ -26,7 +26,8 @@ AsideKind = Literal["toc", "header", "footer", "page_number", "footnote", "endno
 ObjectKind = Literal["table", "figure"]
 # 제목이라고 본 까닭. 앞의 셋은 파일에 적힌 것이고 나머지는 모양으로 짐작한 것이다.
 #   style 스타일(제목 1·개요 1) · outline 문단의 개요 수준 · bookmark PDF 책갈피
-#   toc 인쇄된 목차에 있는 글 · numbering 번호 꼴 · font 큰 글자·굵은 글자 · name 정해진 이름(참고문헌 …)
+#   toc 인쇄된 목차에 있는 글 · numbering 번호 꼴 · font 큰 글자·굵은 글자
+#   name 정해진 이름(참고문헌 …)
 HeadingBasis = Literal["style", "outline", "bookmark", "toc", "numbering", "font", "name"]
 STATED_BASES: tuple[HeadingBasis, ...] = ("style", "outline", "bookmark")
 
