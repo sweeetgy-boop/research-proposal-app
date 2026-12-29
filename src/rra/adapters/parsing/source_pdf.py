@@ -195,7 +195,13 @@ class _Reader:
     def __init__(self, doc: Any, ctx: Context):
         self.doc, self.ctx = doc, ctx
         self.raw = RawSource(page_count=doc.page_count)
-        self.used = Counter(img[0] for page in doc for img in page.get_images(full=True))
+        # 쪽마다 실제로 놓인 그림. 쪽의 자원 목록(`get_images`)은 여러 쪽이 하나를 함께 쓰기도 해서
+        # 그것으로 세면 한 번 나온 그림도 되풀이된 것으로 보인다
+        self.images = []
+        for page in doc:
+            self.images.append(page.get_image_info(xrefs=True))
+            _forget()
+        self.placed = Counter(_spot(i) for found in self.images for i in found)
         self.pages: list[_Page] = []
         self.flowing = False  # 줄 끝의 빈칸을 남기는 PDF 인가
 
@@ -226,7 +232,7 @@ class _Reader:
         import pymupdf
 
         out = _Page(page.number + 1, page.rect.width, page.rect.height)
-        images = page.get_image_info(xrefs=True)
+        images = self.images[page.number]
         total = out.width * out.height
         share = max((_area(i["bbox"]) / total for i in images), default=0.0)
         drawings = page.get_cdrawings()
@@ -315,7 +321,7 @@ class _Reader:
         for info in images:
             box = tuple(info["bbox"])
             wide, high = box[2] - box[0], box[3] - box[1]
-            often = self.used[info["xref"]] >= max(3, 0.3 * self.doc.page_count)
+            often = self.placed[_spot(info)] >= max(3, 0.3 * self.doc.page_count)
             if _area(box) / total >= 0.85 or min(wide, high) < 14 or (info["xref"] and often):
                 continue
             usable.append((box, info["xref"]))
@@ -653,6 +659,11 @@ class _Reader:
             return image
         except (RuntimeError, ValueError) as exc:
             raise Lost("damaged") from exc
+
+
+def _spot(info: dict[str, Any]) -> tuple[int, ...]:
+    """같은 그림이 같은 자리에 — 쪽마다 되풀이되는 상표를 가린다."""
+    return info["xref"], *(round(v / 4) for v in info["bbox"])
 
 
 def _forget() -> None:

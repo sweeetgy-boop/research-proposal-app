@@ -344,6 +344,33 @@ def test_pdf_repeated_logo_is_not_a_figure():
     assert not any(b.kind == "figure" for b in pdf(draw).blocks)
 
 
+def test_pdf_pages_that_share_one_resource_list_keep_their_figures():
+    """모든 쪽이 자원 목록 하나를 함께 쓰는 PDF — 한 번 나온 그림이 상표로 보이면 안 된다."""
+    import pymupdf
+
+    doc = pymupdf.open()
+    for n in range(5):
+        page = doc.new_page()
+        page.insert_text((72, 100), f"{n}번째 쪽 — {BODY}", fontname="korea")
+        page.insert_image(
+            pymupdf.Rect(100, 200, 300, 300), stream=c.picture(c.F("", seed=n, size=(200, 100)))
+        )
+    shared = {
+        kind: "".join(doc.xref_get_key(p.xref, f"Resources/{kind}")[1].strip("<>") for p in doc)
+        for kind in ("XObject", "Font")
+    }
+    owner = doc.get_new_xref()
+    doc.update_object(owner, f"<</XObject<<{shared['XObject']}>>/Font<<{shared['Font']}>>>>")
+    for page in doc:
+        doc.xref_set_key(page.xref, "Resources", f"{owner} 0 R")
+    data = doc.tobytes()
+    again = pymupdf.open(stream=data, filetype="pdf")
+    assert all(len(p.get_images()) >= 3 for p in again)  # 목록에는 여러 쪽의 것이 다 보인다
+    placed = sum(len(p.get_image_info()) for p in again)
+    figures = [b for b in read("pdf", data).doc.blocks if b.kind == "figure"]
+    assert len(figures) == placed == 5
+
+
 def test_pdf_tables_are_skipped_when_time_runs_out(monkeypatch):
     from rra.adapters.parsing import source_pdf
 
