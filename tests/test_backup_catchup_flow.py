@@ -33,7 +33,13 @@ def test_config_matches_the_scheduled_job():
     assert args[args.index("--out") + 1] == f"{job['WorkingDirectory']}/{cfg.folder}"
 
 
-async def test_missed_backup_is_made_told_and_restores(tmp_path):
+async def test_missed_backup_is_made_told_and_restores(tmp_path, monkeypatch):
+    # 백업 명령은 임베딩 패키지가 깔려 있는지만 보고 불러오지 않는다. CI 에는 없으므로 불러오면
+    # 실패하는 대역을 자식 프로세스에 보인다.
+    stub = tmp_path / "stub/sentence_transformers"
+    stub.mkdir(parents=True)
+    (stub / "__init__.py").write_text('raise ImportError("backup must not load the model")')
+    monkeypatch.setenv("PYTHONPATH", str(stub.parent))
     config = tmp_path / "config"
     shutil.copytree(ROOT / "config", config, ignore=shutil.ignore_patterns("*.hwpx"))
     settings = Settings(
