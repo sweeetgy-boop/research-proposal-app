@@ -95,3 +95,14 @@ def test_splitting_a_solid_run_never_changes_the_text():
     _, out = spent(solid, f"{solid}. 점검한다.")
     assert out.changes[0].before == solid
     assert out.changes[0].blocks[0].runs[0].text.startswith(solid)
+
+
+def test_diff_of_one_repeated_word():
+    """같은 낱말만 되풀이한 글은 흔한 낱말을 짝짓지 않는다 — 이어 붙이면 여전히 두 글이 된다."""
+    before = "가 " * 8000
+    after = f"나 {before[:8000]}다 {before[8000:]}"
+    start = time.thread_time()
+    parts = edit_rewrite.diff(before, after)
+    assert time.thread_time() - start < 2
+    assert "".join(p.text for p in parts if p.op != "add") == before
+    assert "".join(p.text for p in parts if p.op != "del") == after
