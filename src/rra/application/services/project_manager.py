@@ -444,7 +444,7 @@ class ProjectManager:
             content=content,
             status=status,
             meta=meta,
-            max_bytes=self.settings.max_doc_bytes,
+            max_bytes=self.settings.doc_bytes(kind),
         )
         if self.lock_of(doc) is not None:
             # 만들자마자 잠길 문서는 만들지 않는다 — 표식 꼴이 틀렸거나, 기능이 자기 `CAPS` 에
@@ -501,7 +501,7 @@ class ProjectManager:
             status=status,
             content=content,
             meta=meta,
-            max_bytes=self.settings.max_doc_bytes,
+            max_bytes=self.settings.doc_bytes(doc.kind),
         )
         if revised is None:
             return SavedDoc(doc, False)

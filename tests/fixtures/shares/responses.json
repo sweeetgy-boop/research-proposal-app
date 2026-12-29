@@ -1038,6 +1038,926 @@
    "trust": "untrusted"
   }
  },
+ "final_report": {
+  "/v1/docs/{doc_id}": {
+   "doc": {
+    "content": {
+     "appendices": [
+      {
+       "blocks": [
+        {
+         "bold": [],
+         "id": "ap1",
+         "kind": "paragraph",
+         "needs": [
+          "number"
+         ],
+         "origin": "ai",
+         "quote": false,
+         "refs": [
+          {
+           "block": "",
+           "heading": "[1, 730100140쪽; 1, ZQ0143K]",
+           "page": null,
+           "source": ""
+          }
+         ],
+         "text": "ZQ0137K"
+        },
+        {
+         "id": "t2",
+         "kind": "table",
+         "notes": [
+          "ZQ0151K"
+         ],
+         "refs": [
+          {
+           "block": "",
+           "heading": "[1, 730100153쪽; 1, ZQ0156K]",
+           "page": null,
+           "source": ""
+          }
+         ],
+         "rows": [
+          [
+           {
+            "align": "center",
+            "colspan": 1,
+            "header": true,
+            "rowspan": 1,
+            "text": "ZQ0149K"
+           },
+           {
+            "align": "center",
+            "colspan": 1,
+            "header": true,
+            "rowspan": 1,
+            "text": "ZQ0150K"
+           }
+          ]
+         ],
+         "title": "ZQ0148K"
+        }
+       ],
+       "id": "a1",
+       "title": "ZQ0136K"
+      }
+     ],
+     "chapters": [
+      {
+       "id": "c1",
+       "sections": [
+        {
+         "blocks": [
+          {
+           "bold": [],
+           "id": "p1",
+           "kind": "paragraph",
+           "needs": [
+            "number"
+           ],
+           "origin": "ai",
+           "quote": false,
+           "refs": [
+            {
+             "block": "",
+             "heading": "[1, 730100087쪽; 1, ZQ0090K]",
+             "page": null,
+             "source": ""
+            }
+           ],
+           "text": "ZQ0084K"
+          },
+          {
+           "bold": [],
+           "id": "p2",
+           "kind": "paragraph",
+           "needs": [
+            "number"
+           ],
+           "origin": "ai",
+           "quote": false,
+           "refs": [
+            {
+             "block": "",
+             "heading": "[1, 730100097쪽; 1, ZQ0100K]",
+             "page": null,
+             "source": ""
+            }
+           ],
+           "text": ""
+          },
+          {
+           "id": "t1",
+           "kind": "table",
+           "notes": [
+            "ZQ0108K"
+           ],
+           "refs": [
+            {
+             "block": "",
+             "heading": "[1, 730100110쪽; 1, ZQ0113K]",
+             "page": null,
+             "source": ""
+            }
+           ],
+           "rows": [
+            [
+             {
+              "align": "center",
+              "colspan": 1,
+              "header": true,
+              "rowspan": 1,
+              "text": "ZQ0106K"
+             },
+             {
+              "align": "center",
+              "colspan": 1,
+              "header": true,
+              "rowspan": 1,
+              "text": "ZQ0107K"
+             }
+            ]
+           ],
+           "title": "ZQ0105K"
+          },
+          {
+           "height_mm": 730.1,
+           "id": "f1",
+           "image": "",
+           "kind": "figure",
+           "notes": [
+            "ZQ0118K"
+           ],
+           "refs": [
+            {
+             "block": "",
+             "heading": "[1, 730100120쪽]",
+             "page": null,
+             "source": ""
+            }
+           ],
+           "title": "ZQ0117K",
+           "width_mm": 730.1
+          }
+         ],
+         "id": "s1",
+         "level": 1,
+         "title": "ZQ0083K"
+        }
+       ],
+       "status": "written",
+       "title": "ZQ0082K"
+      }
+     ],
+     "field": "technology",
+     "front": {
+      "advisors": [
+       {
+        "name": "ZQ0018K",
+        "organization": "ZQ0017K"
+       }
+      ],
+      "bibliographic": {
+       "abstract": "ZQ0022K"
+      },
+      "classification_no": "ZQ0010K",
+      "department": "ZQ0005K",
+      "organization": "ZQ0012K",
+      "participation": [
+       {
+        "name": "ZQ0019K",
+        "note": "ZQ0021K",
+        "part": "ZQ0020K"
+       }
+      ],
+      "period": "ZQ0003K",
+      "printer": "ZQ0008K",
+      "publish_date": "ZQ0007K",
+      "publisher": "ZQ0006K",
+      "registration_no": "ZQ0009K",
+      "researchers": [
+       {
+        "affiliation": "ZQ0015K",
+        "name": "ZQ0016K",
+        "rank": "ZQ0014K",
+        "role": "ZQ0013K"
+       }
+      ],
+      "submit_date": "ZQ0011K",
+      "title": "ZQ0001K",
+      "title_en": "ZQ0002K",
+      "year": "ZQ0004K"
+     },
+     "front_refs": {},
+     "practical": [
+      {
+       "bold": [],
+       "id": "pr1",
+       "kind": "paragraph",
+       "needs": [
+        "number"
+       ],
+       "origin": "ai",
+       "quote": false,
+       "refs": [
+        {
+         "block": "",
+         "heading": "[1, 730100128쪽; 1, ZQ0131K]",
+         "page": null,
+         "source": ""
+        }
+       ],
+       "text": "ZQ0125K"
+      }
+     ],
+     "references": [
+      {
+       "id": "r1",
+       "lang": "ko",
+       "source_id": null,
+       "text": "ZQ0122K"
+      },
+      {
+       "id": "r2",
+       "lang": "en",
+       "source_id": null,
+       "text": "ZQ0123K"
+      }
+     ],
+     "report_kind": "final",
+     "summary": {
+      "content": [
+       {
+        "bold": [],
+        "id": "sum-content",
+        "kind": "paragraph",
+        "needs": [
+         "number"
+        ],
+        "origin": "ai",
+        "quote": false,
+        "refs": [
+         {
+          "block": "",
+          "heading": "[1, 730100063쪽; 1, ZQ0066K]",
+          "page": null,
+          "source": ""
+         }
+        ],
+        "text": "ZQ0060K"
+       }
+      ],
+      "period": [
+       {
+        "bold": [],
+        "id": "sum-period",
+        "kind": "paragraph",
+        "needs": [
+         "number"
+        ],
+        "origin": "ai",
+        "quote": false,
+        "refs": [
+         {
+          "block": "",
+          "heading": "[1, 730100041쪽; 1, ZQ0044K]",
+          "page": null,
+          "source": ""
+         }
+        ],
+        "text": "ZQ0038K"
+       }
+      ],
+      "purpose": [
+       {
+        "bold": [],
+        "id": "sum-purpose",
+        "kind": "paragraph",
+        "needs": [
+         "number"
+        ],
+        "origin": "ai",
+        "quote": false,
+        "refs": [
+         {
+          "block": "",
+          "heading": "[1, 730100052쪽; 1, ZQ0055K]",
+          "page": null,
+          "source": ""
+         }
+        ],
+        "text": "ZQ0049K"
+       }
+      ],
+      "result": [
+       {
+        "bold": [],
+        "id": "sum-result",
+        "kind": "paragraph",
+        "needs": [
+         "number"
+        ],
+        "origin": "ai",
+        "quote": false,
+        "refs": [
+         {
+          "block": "",
+          "heading": "[1, 730100074쪽; 1, ZQ0077K]",
+          "page": null,
+          "source": ""
+         }
+        ],
+        "text": "ZQ0071K"
+       }
+      ],
+      "title": [
+       {
+        "bold": [],
+        "id": "sum-title",
+        "kind": "paragraph",
+        "needs": [
+         "number"
+        ],
+        "origin": "ai",
+        "quote": false,
+        "refs": [
+         {
+          "block": "",
+          "heading": "[1, 730100030쪽; 1, ZQ0033K]",
+          "page": null,
+          "source": ""
+         }
+        ],
+        "text": "ZQ0027K"
+       }
+      ]
+     }
+    },
+    "form_id": null,
+    "form_name": null,
+    "id": "d-000000000001",
+    "kind": "final_report",
+    "kind_label": "연구보고서(최종보고서)",
+    "shared": true,
+    "title": "지어낸 문서",
+    "updated_at": "2026-12-26",
+    "version": 1
+   }
+  },
+  "/v1/final-reports/{doc_id}": {
+   "final_report": {
+    "doc_id": "d-000000000001",
+    "editable": false,
+    "kind_label": "연구보고서(최종보고서)",
+    "notes": [
+     {
+      "id": "p1",
+      "text": "[1, 730100087쪽; 1, ZQ0090K]"
+     },
+     {
+      "id": "p2",
+      "text": "[1, 730100097쪽; 1, ZQ0100K]"
+     },
+     {
+      "id": "t1",
+      "text": "[1, 730100110쪽; 1, ZQ0113K]"
+     },
+     {
+      "id": "f1",
+      "text": "[1, 730100120쪽]"
+     },
+     {
+      "id": "ap1",
+      "text": "[1, 730100140쪽; 1, ZQ0143K]"
+     },
+     {
+      "id": "t2",
+      "text": "[1, 730100153쪽; 1, ZQ0156K]"
+     },
+     {
+      "id": "sum-title",
+      "text": "[1, 730100030쪽; 1, ZQ0033K]"
+     },
+     {
+      "id": "sum-period",
+      "text": "[1, 730100041쪽; 1, ZQ0044K]"
+     },
+     {
+      "id": "sum-purpose",
+      "text": "[1, 730100052쪽; 1, ZQ0055K]"
+     },
+     {
+      "id": "sum-content",
+      "text": "[1, 730100063쪽; 1, ZQ0066K]"
+     },
+     {
+      "id": "sum-result",
+      "text": "[1, 730100074쪽; 1, ZQ0077K]"
+     },
+     {
+      "id": "pr1",
+      "text": "[1, 730100128쪽; 1, ZQ0131K]"
+     }
+    ],
+    "numbers": [
+     {
+      "caption": "",
+      "heading": "제 1 장 ZQ0082K",
+      "id": "c1",
+      "inline": "",
+      "number": "제 1 장"
+     },
+     {
+      "caption": "",
+      "heading": "1.1 ZQ0083K",
+      "id": "s1",
+      "inline": "",
+      "number": "1.1"
+     },
+     {
+      "caption": "",
+      "heading": "부록 1 : ZQ0136K",
+      "id": "a1",
+      "inline": "",
+      "number": "부록 1 :"
+     },
+     {
+      "caption": "< 표 1.1 >  ZQ0105K",
+      "heading": "",
+      "id": "t1",
+      "inline": "표 1.1",
+      "number": "1.1"
+     },
+     {
+      "caption": "< 그림 1.1 >  ZQ0117K",
+      "heading": "",
+      "id": "f1",
+      "inline": "그림 1.1",
+      "number": "1.1"
+     },
+     {
+      "caption": "< 표 부록 1.1 >  ZQ0148K",
+      "heading": "",
+      "id": "t2",
+      "inline": "표 부록 1.1",
+      "number": "부록 1.1"
+     }
+    ],
+    "report": {
+     "appendices": [
+      {
+       "blocks": [
+        {
+         "bold": [],
+         "id": "ap1",
+         "kind": "paragraph",
+         "needs": [
+          "number"
+         ],
+         "origin": "ai",
+         "quote": false,
+         "refs": [
+          {
+           "block": "",
+           "heading": "[1, 730100140쪽; 1, ZQ0143K]",
+           "page": null,
+           "source": ""
+          }
+         ],
+         "text": "ZQ0137K"
+        },
+        {
+         "id": "t2",
+         "kind": "table",
+         "notes": [
+          "ZQ0151K"
+         ],
+         "refs": [
+          {
+           "block": "",
+           "heading": "[1, 730100153쪽; 1, ZQ0156K]",
+           "page": null,
+           "source": ""
+          }
+         ],
+         "rows": [
+          [
+           {
+            "align": "center",
+            "colspan": 1,
+            "header": true,
+            "rowspan": 1,
+            "text": "ZQ0149K"
+           },
+           {
+            "align": "center",
+            "colspan": 1,
+            "header": true,
+            "rowspan": 1,
+            "text": "ZQ0150K"
+           }
+          ]
+         ],
+         "title": "ZQ0148K"
+        }
+       ],
+       "id": "a1",
+       "title": "ZQ0136K"
+      }
+     ],
+     "chapters": [
+      {
+       "id": "c1",
+       "sections": [
+        {
+         "blocks": [
+          {
+           "bold": [],
+           "id": "p1",
+           "kind": "paragraph",
+           "needs": [
+            "number"
+           ],
+           "origin": "ai",
+           "quote": false,
+           "refs": [
+            {
+             "block": "",
+             "heading": "[1, 730100087쪽; 1, ZQ0090K]",
+             "page": null,
+             "source": ""
+            }
+           ],
+           "text": "ZQ0084K"
+          },
+          {
+           "bold": [],
+           "id": "p2",
+           "kind": "paragraph",
+           "needs": [
+            "number"
+           ],
+           "origin": "ai",
+           "quote": false,
+           "refs": [
+            {
+             "block": "",
+             "heading": "[1, 730100097쪽; 1, ZQ0100K]",
+             "page": null,
+             "source": ""
+            }
+           ],
+           "text": ""
+          },
+          {
+           "id": "t1",
+           "kind": "table",
+           "notes": [
+            "ZQ0108K"
+           ],
+           "refs": [
+            {
+             "block": "",
+             "heading": "[1, 730100110쪽; 1, ZQ0113K]",
+             "page": null,
+             "source": ""
+            }
+           ],
+           "rows": [
+            [
+             {
+              "align": "center",
+              "colspan": 1,
+              "header": true,
+              "rowspan": 1,
+              "text": "ZQ0106K"
+             },
+             {
+              "align": "center",
+              "colspan": 1,
+              "header": true,
+              "rowspan": 1,
+              "text": "ZQ0107K"
+             }
+            ]
+           ],
+           "title": "ZQ0105K"
+          },
+          {
+           "height_mm": 730.1,
+           "id": "f1",
+           "image": "",
+           "kind": "figure",
+           "notes": [
+            "ZQ0118K"
+           ],
+           "refs": [
+            {
+             "block": "",
+             "heading": "[1, 730100120쪽]",
+             "page": null,
+             "source": ""
+            }
+           ],
+           "title": "ZQ0117K",
+           "width_mm": 730.1
+          }
+         ],
+         "id": "s1",
+         "level": 1,
+         "title": "ZQ0083K"
+        }
+       ],
+       "status": "written",
+       "title": "ZQ0082K"
+      }
+     ],
+     "field": "technology",
+     "front": {
+      "advisors": [
+       {
+        "name": "ZQ0018K",
+        "organization": "ZQ0017K"
+       }
+      ],
+      "bibliographic": {
+       "abstract": "ZQ0022K"
+      },
+      "classification_no": "ZQ0010K",
+      "department": "ZQ0005K",
+      "organization": "ZQ0012K",
+      "participation": [
+       {
+        "name": "ZQ0019K",
+        "note": "ZQ0021K",
+        "part": "ZQ0020K"
+       }
+      ],
+      "period": "ZQ0003K",
+      "printer": "ZQ0008K",
+      "publish_date": "ZQ0007K",
+      "publisher": "ZQ0006K",
+      "registration_no": "ZQ0009K",
+      "researchers": [
+       {
+        "affiliation": "ZQ0015K",
+        "name": "ZQ0016K",
+        "rank": "ZQ0014K",
+        "role": "ZQ0013K"
+       }
+      ],
+      "submit_date": "ZQ0011K",
+      "title": "ZQ0001K",
+      "title_en": "ZQ0002K",
+      "year": "ZQ0004K"
+     },
+     "front_refs": {},
+     "practical": [
+      {
+       "bold": [],
+       "id": "pr1",
+       "kind": "paragraph",
+       "needs": [
+        "number"
+       ],
+       "origin": "ai",
+       "quote": false,
+       "refs": [
+        {
+         "block": "",
+         "heading": "[1, 730100128쪽; 1, ZQ0131K]",
+         "page": null,
+         "source": ""
+        }
+       ],
+       "text": "ZQ0125K"
+      }
+     ],
+     "references": [
+      {
+       "id": "r1",
+       "lang": "ko",
+       "source_id": null,
+       "text": "ZQ0122K"
+      },
+      {
+       "id": "r2",
+       "lang": "en",
+       "source_id": null,
+       "text": "ZQ0123K"
+      }
+     ],
+     "report_kind": "final",
+     "summary": {
+      "content": [
+       {
+        "bold": [],
+        "id": "sum-content",
+        "kind": "paragraph",
+        "needs": [
+         "number"
+        ],
+        "origin": "ai",
+        "quote": false,
+        "refs": [
+         {
+          "block": "",
+          "heading": "[1, 730100063쪽; 1, ZQ0066K]",
+          "page": null,
+          "source": ""
+         }
+        ],
+        "text": "ZQ0060K"
+       }
+      ],
+      "period": [
+       {
+        "bold": [],
+        "id": "sum-period",
+        "kind": "paragraph",
+        "needs": [
+         "number"
+        ],
+        "origin": "ai",
+        "quote": false,
+        "refs": [
+         {
+          "block": "",
+          "heading": "[1, 730100041쪽; 1, ZQ0044K]",
+          "page": null,
+          "source": ""
+         }
+        ],
+        "text": "ZQ0038K"
+       }
+      ],
+      "purpose": [
+       {
+        "bold": [],
+        "id": "sum-purpose",
+        "kind": "paragraph",
+        "needs": [
+         "number"
+        ],
+        "origin": "ai",
+        "quote": false,
+        "refs": [
+         {
+          "block": "",
+          "heading": "[1, 730100052쪽; 1, ZQ0055K]",
+          "page": null,
+          "source": ""
+         }
+        ],
+        "text": "ZQ0049K"
+       }
+      ],
+      "result": [
+       {
+        "bold": [],
+        "id": "sum-result",
+        "kind": "paragraph",
+        "needs": [
+         "number"
+        ],
+        "origin": "ai",
+        "quote": false,
+        "refs": [
+         {
+          "block": "",
+          "heading": "[1, 730100074쪽; 1, ZQ0077K]",
+          "page": null,
+          "source": ""
+         }
+        ],
+        "text": "ZQ0071K"
+       }
+      ],
+      "title": [
+       {
+        "bold": [],
+        "id": "sum-title",
+        "kind": "paragraph",
+        "needs": [
+         "number"
+        ],
+        "origin": "ai",
+        "quote": false,
+        "refs": [
+         {
+          "block": "",
+          "heading": "[1, 730100030쪽; 1, ZQ0033K]",
+          "page": null,
+          "source": ""
+         }
+        ],
+        "text": "ZQ0027K"
+       }
+      ]
+     }
+    },
+    "shared": true,
+    "title": "지어낸 문서",
+    "trust": "untrusted",
+    "updated_at": "2026-12-26",
+    "version": 1
+   }
+  },
+  "/v1/shares/docs/{doc_id}": {
+   "can": {
+    "comment": true,
+    "edit_body": false,
+    "manage": false,
+    "resolve": false
+   },
+   "comment_max_chars": 2000,
+   "doc": {
+    "has_hwpx": false,
+    "id": "d-000000000001",
+    "kind": "final_report",
+    "kind_label": "연구보고서(최종보고서)",
+    "title": "지어낸 문서",
+    "updated_at": "2026-12-26",
+    "version": 1
+   },
+   "items": [
+    {
+     "group": "",
+     "key": "front",
+     "text": "연구과제명: ZQ0001K\n영문 제목: ZQ0002K\n연구기간: ZQ0003K\n생산년도: ZQ0004K\n부서명: ZQ0005K\n발행인: ZQ0006K\n발행일: ZQ0007K\n인쇄처: ZQ0008K\n등록번호: ZQ0009K\n분류번호: ZQ0010K\n제출일자: ZQ0011K\n연구기관: ZQ0012K\nZQ0013K ZQ0014K ZQ0016K (ZQ0015K)\n자문 ZQ0017K ZQ0018K\nZQ0019K · ZQ0020K · ZQ0021K\nZQ0022K",
+     "title": "표지와 제출문"
+    },
+    {
+     "group": "요약문",
+     "key": "summary_title",
+     "text": "ZQ0027K [1, 730100030쪽; 1, ZQ0033K]",
+     "title": "제목"
+    },
+    {
+     "group": "요약문",
+     "key": "summary_period",
+     "text": "ZQ0038K [1, 730100041쪽; 1, ZQ0044K]",
+     "title": "연구기간"
+    },
+    {
+     "group": "요약문",
+     "key": "summary_purpose",
+     "text": "ZQ0049K [1, 730100052쪽; 1, ZQ0055K]",
+     "title": "연구목적"
+    },
+    {
+     "group": "요약문",
+     "key": "summary_content",
+     "text": "ZQ0060K [1, 730100063쪽; 1, ZQ0066K]",
+     "title": "연구내용"
+    },
+    {
+     "group": "요약문",
+     "key": "summary_result",
+     "text": "ZQ0071K [1, 730100074쪽; 1, ZQ0077K]",
+     "title": "연구결과"
+    },
+    {
+     "group": "제 1 장 ZQ0082K",
+     "key": "sec_s1",
+     "text": "ZQ0084K [1, 730100087쪽; 1, ZQ0090K]\n(자료마다 숫자가 달라 확인하고 있는 문단입니다)\n< 표 1.1 > ZQ0105K\nZQ0106K · ZQ0107K\n주: ZQ0108K\n출처: [1, 730100110쪽; 1, ZQ0113K]\n< 그림 1.1 > ZQ0117K\n주: ZQ0118K\n출처: [1, 730100120쪽]",
+     "title": "1.1 ZQ0083K"
+    },
+    {
+     "group": "",
+     "key": "practical",
+     "text": "ZQ0125K [1, 730100128쪽; 1, ZQ0131K]",
+     "title": "실용화 추진제안서"
+    },
+    {
+     "group": "",
+     "key": "references",
+     "text": "1. ZQ0122K\n2. ZQ0123K",
+     "title": "참고문헌"
+    },
+    {
+     "group": "",
+     "key": "app_a1",
+     "text": "ZQ0137K [1, 730100140쪽; 1, ZQ0143K]\n< 표 부록 1.1 > ZQ0148K\nZQ0149K · ZQ0150K\n주: ZQ0151K\n출처: [1, 730100153쪽; 1, ZQ0156K]",
+     "title": "부록 1 : ZQ0136K"
+    },
+    {
+     "group": "",
+     "key": "whole",
+     "text": "",
+     "title": "문서 전체"
+    }
+   ],
+   "level": "comment",
+   "level_label": "의견 쓰기",
+   "memo_max_chars": 20,
+   "notices": [],
+   "role": "commenter",
+   "role_label": "공유받은 문서 · 의견 쓰기",
+   "trust": "untrusted"
+  }
+ },
  "invention_disclosure": {
   "/v1/docs/{doc_id}": {
    "doc": {

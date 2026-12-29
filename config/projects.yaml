@@ -6,5 +6,7 @@ enabled: true
 max_projects: 500            # 한 사람이 직접 만들 수 있는 과제 수 (기존 제안서를 옮긴 과제는 세지 않는다)
 max_docs_per_project: 200    # 한 과제에 다는 문서 수
 max_doc_bytes: 1048576       # 작업 문서 내용(JSON) 상한 — 1 MB. 저장 요청의 본문 상한도 이 값 + 여유
+max_doc_bytes_by_kind:       # 종류마다 따로 두는 상한 — 연구보고서는 300쪽 안팎의 책이다 (ADR 0137)
+  final_report: 8388608      # 8 MB
 max_file_bytes: 20971520     # 작업 문서의 첨부 파일(올린 원문 등) 한 개 — 20 MB
 max_files_per_doc: 20

@@ -71,7 +71,7 @@ def test_only_listed_fields_survive(kind, extra):
     assert "zz_extra" not in text + dumped(out.meta)
     everything = text + dumped(out.meta)
     if not (
-        extra and kind == DocKind.EXPECTED_OUTCOMES
+        extra and kind in (DocKind.EXPECTED_OUTCOMES, DocKind.FINAL_REPORT)
     ):  # 그 문서는 모르는 칸이 있으면 통째로 닫힌다
         assert [p for t, p in m.visible.items() if t not in everything] == []
     # meta 는 응답에 싣지 않는다 — 그래도 서버가 셈에 쓰는 칸 하나 말고는 남기지 않는다

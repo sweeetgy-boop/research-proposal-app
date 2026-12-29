@@ -258,10 +258,13 @@ class FinalReportSettings(_Config):
     front_labels: tuple[FrontLabel, ...] = ()
     role_labels: tuple[RoleLabel, ...] = ()
     reference_labels: ReferenceLabels = ReferenceLabels()
-    layout: ReportLayout
+    # 설정 파일이 없으면 꺼진 채로 앱이 뜬다. 켜려면 꼭 있어야 한다
+    layout: ReportLayout = Field(default=None)  # type: ignore[assignment]
 
     @model_validator(mode="after")
     def _keys(self) -> FinalReportSettings:
+        if self.enabled and self.layout is None:
+            raise ValueError("켜려면 구성(layout)이 있어야 합니다.")
         bad = [f.key for f in self.front_labels if not re.fullmatch(r"[a-z][a-z0-9_]*", f.key)]
         if bad:
             raise ValueError("앞붙이 이름표의 key 모양이 올바르지 않습니다.")

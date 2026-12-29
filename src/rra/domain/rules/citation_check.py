@@ -103,6 +103,10 @@ def _outside_quotes(text: str) -> str:
     return re.sub(r"“[^”]*”", " ¶ ", text)
 
 
+# 사용자가 확인한 앞붙이 값을 그대로 옮긴 칸 — 쓴 글이 아니다
+FILLED = ("summary.title", "summary.period")
+
+
 def report_check(report: FinalReport, docs: Mapping[str, SourceDoc], size: int) -> CitationReport:
     unsourced: list[Unsourced] = []
     copied: list[Copied] = []
@@ -112,7 +116,7 @@ def report_check(report: FinalReport, docs: Mapping[str, SourceDoc], size: int) 
         if not p.text.strip():
             continue
         total += 1
-        if not p.refs:
+        if not p.refs and where not in FILLED:
             unsourced.append(Unsourced(p.id, where, p.text[:300]))
         if p.origin != "source":  # 부록에 원문을 그대로 실은 것은 옮긴 것임이 분명하다
             bodies.append((where, p, _outside_quotes(p.text)))

@@ -19,13 +19,14 @@ from typing import Any
 from rra.domain.models.final_report import (
     Block,
     FigureBlock,
+    FinalReport,
     Paragraph,
     Ref,
     ReportCell,
     TableBlock,
 )
 from rra.domain.models.final_report_settings import PageSettings, WritingSettings
-from rra.domain.models.final_report_work import Missing, NumberConflict
+from rra.domain.models.final_report_work import Missing, NumberConflict, SourceUnit
 from rra.domain.models.source_doc import SourceBlock, SourceDoc
 from rra.domain.rules import citation_check, number_conflicts, planned_lines, trust
 from rra.domain.rules import invented_claims as claims
@@ -134,6 +135,7 @@ class Passage:
     ref: Ref
     pointer: str = ""  # 표·그림이면 본문에서 가리키는 글
     title: str = ""
+    more: tuple[Ref, ...] = ()  # 쓴 본문을 근거로 삼을 때(요약문) — 그 문단의 나머지 출처
 
 
 @dataclass(frozen=True)
@@ -289,8 +291,13 @@ def write_prompt(
     bundle: Bundle,
     conflicts: Sequence[NumberConflict],
     cfg: WritingSettings,
+    only: Sequence[str] = (),
 ) -> str:
+    """only: 숫자를 고른 뒤 그 항목의 문장만 다시 쓸 때."""
     parts = [f"[장] {chapter}\n[절] {section}"]
+    if only:
+        lines = trust.escape_untrusted("\n".join(f"- {item}" for item in only))
+        parts.append(f"[이 항목을 말하는 문단 하나만 쓴다]\n{lines}")
     chosen = [f"- {c.item}: {c.chosen}" for c in _near(conflicts, bundle) if c.chosen is not None]
     if chosen:
         head = "[정한 숫자 — 자료마다 다르지만 이것으로 쓴다]\n"
@@ -352,6 +359,14 @@ class Checked:
     waiting: tuple[tuple[str, tuple[str, ...]], ...] = ()  # (문장, 확인할 숫자 id)
 
 
+def _refs_of(cited: Iterable[Passage]) -> tuple[Ref, ...]:
+    out: dict[tuple[str, str], Ref] = {}
+    for p in cited:
+        for ref in (p.ref, *p.more):
+            out.setdefault((ref.source, ref.block), ref)
+    return tuple(out.values())
+
+
 def check(
     answer: Answer,
     bundle: Bundle,
@@ -360,6 +375,8 @@ def check(
 ) -> Checked:
     known = bundle.by_code()
     points = {p.pointer: p for p in bundle.passages if p.pointer}
+    # 자료의 글이 다른 절의 표를 가리키면 그 가리킴도 쓸 수 있다
+    pointed = set(points) | {m[0] for p in bundle.passages for m in POINTER.finditer(p.text)}
     raw = answer.text
     if not answer.refs:
         return Checked(raw, dropped=((raw, "no_refs"),))
@@ -375,7 +392,7 @@ def check(
     dropped: list[tuple[str, str]] = []
     waiting: list[tuple[str, tuple[str, ...]]] = []
     for sentence in _SENTENCE.split(raw):
-        if any(m[0] not in points for m in POINTER.finditer(sentence)):
+        if any(m[0] not in pointed for m in POINTER.finditer(sentence)):
             dropped.append((sentence, "pointer"))
             continue
         bare = strip_pointers(sentence)
@@ -391,7 +408,7 @@ def check(
     return Checked(
         raw,
         tuple(kept),
-        tuple(p.ref for p in cited.values()),
+        _refs_of(cited.values()),
         tuple(p.text for p in cited.values() if not p.pointer),
         tuple(dropped),
         tuple(waiting),
@@ -436,9 +453,14 @@ class Written:
     missing: list[Missing] = field(default_factory=list)
 
 
+def _readable(text: str) -> str:
+    """화면에 보일 문장 — `{{표:…}}` 는 "표" 로."""
+    return " ".join(POINTER.sub(r"\1", text).split())[:200]
+
+
 def dropped_lines(checked: Checked, where: str) -> list[Missing]:
     return [
-        Missing(kind="sentence", reason=reason_text(why), name=text[:200], where=where)
+        Missing(kind="sentence", reason=reason_text(why), name=_readable(text), where=where)
         for text, why in checked.dropped
     ]
 
@@ -489,6 +511,46 @@ def fill(paragraph: Paragraph, checked: Checked, cfg: WritingSettings) -> Paragr
     return made[0].model_copy(update={"id": paragraph.id}) if made else None
 
 
+def passages_of(
+    keys: Iterable[str], docs: Mapping[str, SourceDoc], objects: Iterable[str]
+) -> list[Passage]:
+    """정해진 조각만 — 문단 하나를 다시 쓸 때."""
+    units = []
+    shown = []
+    for key in keys:
+        source, bid = split_key(key)
+        units.append(SourceUnit(id=key, source=source, title="", blocks=[bid]))
+        shown.append(key)
+    known = set(objects)
+    spot = Placed("", tuple(units), tuple(k for k in shown if k in known))
+    return passages(spot, docs, known)
+
+
+def summary_passages(report: FinalReport, chapters: Iterable[str], limit: int) -> list[Passage]:
+    """요약문의 근거 — 다 쓴 본문의 문단. 길면 절마다 앞 문단부터 고르게 담는다."""
+    want = set(chapters)
+    rows = [
+        (n, s, p)
+        for c in report.chapters
+        if c.id in want
+        for s, section in enumerate(c.sections)
+        for n, p in enumerate(b for b in section.blocks if isinstance(b, Paragraph) and b.text)
+        if p.refs and p.origin != "source"
+    ]
+    rows = [(n, i, p) for i, (n, _, p) in enumerate(rows)]
+    size, kept = 0, []
+    for _n, i, p in sorted(rows, key=lambda r: r[:2]):
+        text = " ".join(t for t in _SENTENCE.split(p.text) if not POINTER.search(t))
+        if not text or size + len(text) > limit:
+            continue
+        size += len(text)
+        kept.append((i, p, re.sub("[“”]", "", text)))
+    return [
+        Passage(f"p{k}", "report", p.id, text, (text,), p.refs[0], more=tuple(p.refs[1:]))
+        for k, (_, p, text) in enumerate(sorted(kept, key=lambda r: r[0]), 1)
+    ]
+
+
 def source_blocks(
     spot: Placed, docs: Mapping[str, SourceDoc], page: PageSettings, prefix: str
 ) -> list[Block]:
@@ -525,8 +587,11 @@ _LOST: dict[str, str] = {
 _LOST_TAIL = " 원본을 보고 직접 넣어 주십시오."
 
 
-def lost_objects(docs: Mapping[str, SourceDoc]) -> list[Missing]:
-    """자료에서 옮기지 못한 표·그림 — 이름과 까닭."""
+def lost_objects(docs: Mapping[str, SourceDoc], spots: Iterable[Placed]) -> list[Missing]:
+    """자료에서 옮기지 못한 표·그림 — 이름과 까닭, 새 보고서에서 놓일 자리."""
+    where = {
+        key_of(u.source, b): spot.section for spot in spots for u in spot.units for b in u.blocks
+    }
     return [
         Missing(
             kind=x.kind,
@@ -534,6 +599,7 @@ def lost_objects(docs: Mapping[str, SourceDoc]) -> list[Missing]:
             name=one_line(x.name) or ("이름 없는 표" if x.kind == "table" else "이름 없는 그림"),
             source=sid,
             block=x.block,
+            where=where.get(key_of(sid, x.block), "") if x.block else "",
         )
         for sid, doc in docs.items()
         for x in doc.lost

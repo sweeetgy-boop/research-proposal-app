@@ -111,6 +111,9 @@ def accept(
 
 
 # ── 참고문헌 ───────────────────────────────────────────────
+UNTITLED = "(자료의 제목을 찾지 못했습니다 — 직접 적어 주십시오)"
+
+
 def references(
     docs: Mapping[str, SourceDoc],
     entries: Sequence[SourceEntry],
@@ -127,7 +130,8 @@ def references(
         entry, found = names.get(sid), list(pairs(sid, docs[sid]))
         org = next((v for n, v, _ in found if n in orgs and len(v) <= 80), "")
         year = next((m[0] for n, v, _ in found if n in dates and (m := _YEAR.search(v))), "")
-        title = one_line(docs[sid].title) or (entry.title or entry.name if entry else "")
+        # 파일 이름은 쓰지 않는다 — 참고문헌은 한글 파일과 공유받은 사람에게 나간다
+        title = one_line(docs[sid].title) or (entry.title if entry else "") or UNTITLED
         texts.append((", ".join(t for t in (org, title, year) if t) + ".", sid))
     for sid in chosen:
         blocks = {b.id: b for b in docs[sid].blocks}

@@ -139,6 +139,8 @@ stages:
   # 과제 폴더의 문서 기능(타당성 검토서·연구계획서·동향 보고서 …, ADR 0092)의 기본 단계 = 검토와 같은 Gemini(main).
   # 기능이 자기 단계 이름(stages.<기능>)을 두지 않으면 이 설정을 쓴다. 실패하면 clarify(로컬)가 대신한다
   workspace: {provider: gemini, max_tokens: 4000, wait: {seconds: 60, retries: 1}}
+  # 연구보고서 본문 (ADR 0137) — 절마다 자료 묶음 하나를 보내고 문단 여러 개를 받는다
+  final_report: {provider: gemini, max_tokens: 8000, wait: {seconds: 90, retries: 1}}
   # [G] 그림 명세(JSON) 작성 = 로컬 모델. 교정 재요청 1회 뒤에도 실패하면 compose.fallback 과 같은 provider 가 대신 쓴다
   figures: {max_tokens: 1500}
 

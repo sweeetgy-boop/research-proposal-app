@@ -1,0 +1,378 @@
+"""연구보고서의 글 쓰기 (ADR 0137) — 장 하나, 요약문, 숫자를 고른 뒤 다시 쓸 문단.
+
+저장하지 않는다 — 결과를 돌려주면 `services/final_report_desk` 가 문서에 넣는다. AI 호출은 묶음마다
+한 번이고, 검사에 걸린 문단만 한 번 더 묻는다.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+from rra.application.usecases.argon_first import ArgonFirst, reason_label
+from rra.domain.models.final_report import (
+    Block,
+    Chapter,
+    FinalReport,
+    Paragraph,
+    ReportSummary,
+    Section,
+)
+from rra.domain.models.final_report_settings import FinalReportSettings, PageSettings
+from rra.domain.models.final_report_work import Missing, NumberConflict, PlanChapter
+from rra.domain.models.source_doc import SourceDoc
+from rra.domain.rules import report_writing as rules
+from rra.domain.rules.llm_output import parse_object
+from rra.domain.rules.source_outline import Placed
+from rra.domain.rules.source_refs import key_of, split_key
+
+NO_MATERIAL = "이 절에 쓸 자료를 고르지 않았습니다. 목차에서 자료를 고르거나 직접 적어 주십시오."
+TOO_LONG = "자료가 길어 뒤쪽은 쓰지 못했습니다. 절을 나누어 다시 써 주십시오."
+SUMMARY_PARTS = (
+    ("purpose", "연구목적", "연구의 목적과 필요성을 쓴다"),
+    ("content", "연구내용", "무엇을 어떻게 연구했는지 쓴다"),
+    ("result", "연구결과", "무엇을 알아냈는지 쓴다"),
+)
+
+
+class CallLimit(Exception):
+    """작업 하나의 AI 호출 상한에 닿았다."""
+
+
+@dataclass
+class Budget:
+    """작업 하나가 쓰는 AI 호출 — 넘으면 멈춘다."""
+
+    left: int
+    used: int = 0
+
+    def take(self) -> None:
+        if self.left <= 0:
+            raise CallLimit
+        self.left -= 1
+        self.used += 1
+
+
+@dataclass
+class Part:
+    blocks: list[Block] = field(default_factory=list)
+    missing: list[Missing] = field(default_factory=list)
+    asked: int = 0
+    failed: int = 0  # AI 의 답을 받지 못한 묶음
+
+
+@dataclass
+class ChapterResult:
+    chapter: Chapter
+    missing: list[Missing]
+    ok: bool
+
+
+class ComposeReport:
+    def __init__(self, ask: ArgonFirst, system: str, cfg: FinalReportSettings):
+        self._ask, self._system, self._cfg = ask, system, cfg
+
+    # ── 장 ─────────────────────────────────────────────
+    def steps(self, plan: PlanChapter, spots: Mapping[str, Placed], docs: Docs) -> int:
+        """이 장에서 AI 에게 물을 묶음의 수."""
+        objects = placeable(spots, docs, self._cfg.layout.page)
+        return sum(
+            len(rules.bundles(rules.passages(spots[s.id], docs, objects), self._cfg.writing)[0])
+            for s in plan.sections
+        )
+
+    async def chapter(
+        self,
+        plan: PlanChapter,
+        spots: Mapping[str, Placed],
+        docs: Docs,
+        conflicts: Sequence[NumberConflict],
+        budget: Budget,
+        on_step: Callable[[], None] = lambda: None,
+    ) -> ChapterResult:
+        objects = placeable(spots, docs, self._cfg.layout.page)
+        gate = asyncio.Semaphore(self._cfg.writing.concurrency)
+        parts = await _all(
+            self._section(
+                s.id, plan.title, s.title, spots[s.id], objects, docs, conflicts, budget, gate,
+                on_step, empty_ok=_has_children(plan, n),
+            )
+            for n, s in enumerate(plan.sections)
+        )  # fmt: skip
+        asked, failed = sum(p.asked for p in parts), sum(p.failed for p in parts)
+        ok = not asked or failed < asked
+        return ChapterResult(
+            Chapter(
+                id=plan.id,
+                title=plan.title,
+                status="written" if ok else "failed",
+                sections=[
+                    Section(id=s.id, title=s.title, level=s.level, blocks=p.blocks)
+                    for s, p in zip(plan.sections, parts, strict=True)
+                ],
+            ),
+            [m for p in parts for m in p.missing],
+            ok,
+        )
+
+    async def practical(
+        self,
+        spot: Placed,
+        spots: Mapping[str, Placed],
+        docs: Docs,
+        conflicts: Sequence[NumberConflict],
+        budget: Budget,
+    ) -> Part:
+        """실용화 추진제안서 — 글만 쓴다(표·그림은 본문에 있다)."""
+        gate = asyncio.Semaphore(self._cfg.writing.concurrency)
+        name = "실용화 추진제안서"
+        return await self._section(
+            "practical", name, name, Placed("practical", spot.units, ()),
+            placeable(spots, docs, self._cfg.layout.page), docs, conflicts, budget,
+            gate, lambda: None, empty_ok=True,
+        )  # fmt: skip
+
+    async def _section(
+        self,
+        sid: str,
+        chapter: str,
+        title: str,
+        spot: Placed,
+        objects: Sequence[str],
+        docs: Docs,
+        conflicts: Sequence[NumberConflict],
+        budget: Budget,
+        gate: asyncio.Semaphore,
+        on_step: Callable[[], None],
+        *,
+        empty_ok: bool,
+    ) -> Part:
+        cfg = self._cfg.writing
+        found = rules.passages(spot, docs, objects)
+        bundles, over = rules.bundles(found, cfg)
+        out = Part(asked=len(bundles))
+        if not found and not empty_ok:
+            out.missing.append(Missing(kind="text", reason=NO_MATERIAL, name=title, where=sid))
+
+        async def one(bundle: rules.Bundle) -> tuple[list[rules.Checked] | None, str | None]:
+            async with gate:
+                prompt = rules.write_prompt(chapter, title, bundle, conflicts, cfg)
+                answer = await self._write(prompt, bundle, conflicts, budget)
+            on_step()
+            return answer
+
+        answers = await _all(one(b) for b in bundles)
+        checked: list[rules.Checked] = []
+        for bundle, (made, why) in zip(bundles, answers, strict=True):
+            if made is None:
+                out.failed += 1
+                reason = f"AI 의 답을 받지 못했습니다 ({why}). 이 장을 다시 써 주십시오."
+                first = bundle.passages[0]
+                out.missing.append(
+                    Missing(
+                        kind="text",
+                        reason=reason,
+                        name=title,
+                        where=sid,
+                        source=first.source,
+                        block=first.block,
+                    )  # fmt: skip
+                )
+                continue
+            checked += made
+        page, here = self._cfg.layout.page, set(objects)
+        placed = [
+            block
+            for key in spot.objects
+            if key in here and (block := rules.object_block(key, docs[split_key(key)[0]], page))
+        ]
+        written = rules.assemble(sid, checked, placed, cfg)
+        out.blocks = written.blocks
+        out.missing += written.missing
+        if over:
+            out.missing.append(
+                Missing(
+                    kind="text",
+                    reason=TOO_LONG,
+                    name=title,
+                    where=sid,
+                    source=over[0].source,
+                    block=over[0].block,
+                )  # fmt: skip
+            )
+        if unused := _unused(found, over, checked, out.failed):
+            reason = (
+                f"이 절의 자료 {len(found) - len(over)}곳 가운데 {len(unused)}곳을 본문에 쓰지 "
+            )
+            first = unused[0]
+            out.missing.append(
+                Missing(
+                    kind="text",
+                    reason=f"{reason}않았습니다.",
+                    name=title,
+                    where=sid,
+                    source=first.source,
+                    block=first.block,
+                )  # fmt: skip
+            )
+        return out
+
+    # ── 묻고 검사하기 ─────────────────────────────────────
+    async def _answers(
+        self, prompt: str, budget: Budget
+    ) -> tuple[list[rules.Answer] | None, str | None]:
+        cfg = self._cfg.writing
+
+        def check(raw: str) -> tuple[Any, str | None]:
+            answers = rules.read_answers(parse_object(raw), cfg)
+            return (answers, None) if answers is not None else (None, "invalid")
+
+        budget.take()
+        got = await self._ask.ask(prompt, system=self._system, check=check)
+        return got.value, reason_label(got.reason)
+
+    async def _write(
+        self,
+        prompt: str,
+        bundle: rules.Bundle,
+        conflicts: Sequence[NumberConflict],
+        budget: Budget,
+    ) -> tuple[list[rules.Checked] | None, str | None]:
+        cfg = self._cfg.writing
+        answers, why = await self._answers(prompt, budget)
+        if answers is None:
+            return None, why
+        checked = [rules.check(a, bundle, conflicts, cfg) for a in answers]
+        bad = [n for n, c in enumerate(checked) if c.dropped]
+        if not bad or budget.left <= 0:
+            return checked, None
+        again, _ = await self._answers(
+            rules.again_prompt(prompt, [checked[n] for n in bad]), budget
+        )
+        for n, answer in zip(bad, again or (), strict=False):
+            new = rules.check(answer, bundle, conflicts, cfg)
+            # 다시 쓴 것이 나아졌을 때만 바꾼다
+            if (new.kept or new.waiting) and len(new.dropped) <= len(checked[n].dropped):
+                checked[n] = new
+        return checked, None
+
+    # ── 요약문 ───────────────────────────────────────────
+    async def summary(
+        self, report: FinalReport, budget: Budget
+    ) -> tuple[ReportSummary, list[Missing]]:
+        """제목·기간은 확인한 값, 나머지 셋은 다 쓴 본문만 근거로."""
+        cfg, chapters = self._cfg.writing, [c.id for c in report.chapters]
+        ranges = {
+            "purpose": chapters[:1],
+            "content": chapters[:-1],
+            "result": chapters[1:],
+        }
+        found: dict[str, list[Paragraph]] = {
+            key: [
+                Paragraph(
+                    id=f"p-summary-{key}",
+                    text=text,
+                    origin="source",
+                    refs=report.front_refs.get(key, []),
+                )  # fmt: skip
+            ]
+            if (text := getattr(report.front, key).strip())
+            else []
+            for key in ("title", "period")
+        }
+        missing: list[Missing] = []
+
+        async def one(key: str, label: str, guide: str) -> None:
+            passages = rules.summary_passages(report, ranges[key], cfg.chunk_chars)
+            where, name = f"summary.{key}", f"요약문 — {label}"
+            found[key] = []
+            if not passages:
+                return
+            bundle = rules.Bundle(tuple(passages))
+            prompt = rules.write_prompt("요약문", f"{label} ({guide})", bundle, (), cfg)
+            checked, why = await self._write(prompt, bundle, (), budget)
+            if checked is None:
+                reason = f"AI 의 답을 받지 못했습니다 ({why})."
+                missing.append(Missing(kind="text", reason=reason, name=name, where=where))
+                return
+            count = 1
+            for c in checked:
+                made = rules.to_paragraphs(c, f"p-summary-{key}", count, cfg)
+                count += len(made)
+                found[key] += made
+                missing.extend(rules.dropped_lines(c, where))
+
+        await _all(one(*part) for part in SUMMARY_PARTS)
+        return ReportSummary(**found), missing
+
+    # ── 숫자를 고른 뒤 ─────────────────────────────────────
+    async def again(
+        self,
+        paragraph: Paragraph,
+        chapter: str,
+        section: str,
+        objects: Sequence[str],
+        docs: Docs,
+        conflicts: Sequence[NumberConflict],
+        items: Sequence[str],
+        budget: Budget,
+    ) -> Paragraph | None:
+        """그 문단만 다시 — 같은 자료 조각으로. 쓸 글을 받지 못하면 None."""
+        cfg = self._cfg.writing
+        keys = [key_of(r.source, r.block) for r in paragraph.refs if r.source in docs]
+        bundle = rules.Bundle(tuple(rules.passages_of(keys, docs, objects)))
+        if not bundle.passages:
+            return None
+        prompt = rules.write_prompt(chapter, section, bundle, conflicts, cfg, only=items)
+        checked, _ = await self._write(prompt, bundle, conflicts, budget)
+        for c in checked or ():
+            if c.kept and (made := rules.fill(paragraph, c, cfg)) is not None:
+                return made
+        return None
+
+
+Docs = Mapping[str, SourceDoc]
+
+
+async def _all(jobs: Any) -> list[Any]:
+    """모두 끝날 때까지 — 하나가 멈추면(취소·호출 상한) 나머지도 멈춘다."""
+    try:
+        async with asyncio.TaskGroup() as group:
+            tasks = [group.create_task(j) for j in jobs]
+    except BaseExceptionGroup as group_error:
+        found: BaseException = group_error
+        while isinstance(found, BaseExceptionGroup):
+            found = found.exceptions[0]
+        raise found from None
+    return [t.result() for t in tasks]
+
+
+def placeable(spots: Mapping[str, Placed], docs: Docs, page: PageSettings) -> list[str]:
+    """새 보고서에 실제로 놓을 수 있는 표·그림 — 옮기지 못한 그림은 본문에서 가리키지 않는다."""
+    return [
+        o
+        for p in spots.values()
+        for o in p.objects
+        if (source := split_key(o)[0]) in docs and rules.object_block(o, docs[source], page)
+    ]
+
+
+def _has_children(plan: PlanChapter, n: int) -> bool:
+    """아래 단계의 절이 이어지는 제목뿐인 절."""
+    rest = plan.sections[n + 1 : n + 2]
+    return bool(rest) and rest[0].level > plan.sections[n].level
+
+
+def _unused(
+    found: Sequence[rules.Passage],
+    over: Sequence[rules.Passage],
+    checked: Sequence[rules.Checked],
+    failed: int,
+) -> list[rules.Passage]:
+    if failed:
+        return []
+    used = {(r.source, r.block) for c in checked if c.kept or c.waiting for r in c.refs}
+    skip = {p.code for p in over}
+    return [p for p in found if p.code not in skip and (p.source, p.block) not in used]

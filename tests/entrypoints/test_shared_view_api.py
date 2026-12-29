@@ -35,7 +35,7 @@ from tests.shared_samples import SAMPLES, marked
 OWNER, OTHER = "E2E-0001", "E2E-0002"
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "shares"
 KEYS, BODIES = FIXTURES / "response_keys.json", FIXTURES / "responses.json"
-FEATURES = ("trends", "patents", "slides", "promo", "budget", "outcomes")
+FEATURES = ("trends", "patents", "slides", "promo", "budget", "outcomes", "final-reports")
 SCREENS = {"/v1/docs/{doc_id}", "/v1/shares/docs/{doc_id}"} | {
     f"/v1/{name}/{{doc_id}}" for name in FEATURES
 }
@@ -45,7 +45,7 @@ MEMO, PROJECT = "ZQMEMOK", "ZQPROJECTK"
 
 @pytest.fixture
 def app(tmp_path):
-    return make_app(tmp_path)
+    return make_app(tmp_path, turn_on=("final_report",))
 
 
 @pytest.fixture
@@ -270,6 +270,7 @@ FREE_BODIES = {
     ("POST", "/v1/plans/{doc_id}/budget"): ["body.budget"],
     # {보고서 번호: 단계} — 부르는 사람의 과제에 있는 보고서만 받는다(`save_report_phases`)
     ("POST", "/v1/promo/ai/draft"): ["body.report_phases"],
+    ("PUT", "/v1/final-reports/{doc_id}"): ["body.content"],
     ("PUT", "/v1/refine/{doc_id}/decisions"): ["body.decisions"],
 }
 
