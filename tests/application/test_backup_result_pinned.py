@@ -174,7 +174,7 @@ async def test_restore_puts_everything_back(tmp_path):
     )
     report = restore(tmp_path / f"bk/{NOW}.sqlite", to)
     assert report.complete and report.tables == {"documents": 1}
-    assert report.photos == {"files": 1, "bytes": 3, "missing": 0}
+    assert report.photos == {"files": 1, "bytes": 3, "missing": 0, "short": 0, "larger": 0}
     files = {k: v for k, v in seen(to).items() if (to / k).is_file()}
     assert files == {
         "data/feedback/b.json": "600",
@@ -227,19 +227,38 @@ def restorer(tmp_path) -> RestoreBackup:
     return RestoreBackup(FileBackupRestore(), TarRunArchive(tmp_path / "x"))
 
 
-@pytest.mark.parametrize("change", ["gone", "size", "link"])
+@pytest.mark.parametrize("change", ["missing", "short", "link"])
 async def test_restore_counts_photos_that_are_not_the_listed_file(tmp_path, change):
-    """목록과 크기가 다르거나 링크로 바뀐 창고 파일은 되살리지 않고 '창고에 없음'으로 센다."""
+    """없거나 링크로 바뀐 것, 목록보다 작은(끊긴) 것은 되살리지 않고 따로 센다. 복원은 계속한다."""
     await world(tmp_path / "live")(tmp_path / "bk", keep=7)
     stored = tmp_path / "bk/photos" / PHOTO
     stored.unlink()
-    if change == "size":
-        stored.write_bytes(b"longer")
+    if change == "short":
+        stored.write_bytes(b"j")
     if change == "link":  # 크기는 같다
         stored.symlink_to(put(tmp_path / "other.jpg", "jpg"))
     report = restorer(tmp_path)(tmp_path / f"bk/{NOW}.sqlite", tmp_path / "to")
-    assert report.photos == {"files": 0, "bytes": 0, "missing": 1} and not report.complete
+    seen_as = "short" if change == "short" else "missing"
+    none = {"files": 0, "bytes": 0, "missing": 0, "short": 0, "larger": 0}
+    assert report.photos == {**none, seen_as: 1}
+    assert report.runs and not report.complete
     assert not (tmp_path / "to/data/photos" / PHOTO).exists()
+
+
+async def test_photo_torn_by_an_older_backup_is_repaired_and_every_copy_restores_it(tmp_path):
+    """옛 코드가 끊긴 채 두고 그 크기를 목록에 적은 사진 — 다음 백업이 고치고, 새 사본은 물론 옛
+    사본에서도 온전한 사진이 되살아난다."""
+    folder = tmp_path / "bk"
+    put(folder / "photos" / PHOTO, "j")
+    sqlite3.connect(folder / f"{OLD[-1]}.sqlite").execute("CREATE TABLE t (x)").connection.close()
+    rows = [{"path": PHOTO, "bytes": 1}]
+    put(folder / f"{OLD[-1]}.photos.json", json.dumps({"files": rows}))
+    report = await world(tmp_path / "live")(folder, keep=7)
+    assert report.photos == {"copied": 1, "files": 1}
+    for name, larger in ((NOW, 0), (OLD[-1], 1)):
+        back = restorer(tmp_path)(folder / f"{name}.sqlite", tmp_path / name)
+        assert back.photos == {"files": 1, "bytes": 3, "missing": 0, "short": 0, "larger": larger}
+        assert (tmp_path / name / "data/photos" / PHOTO).read_text() == "jpg"
 
 
 async def test_restore_ignores_side_files_that_are_links_or_folders(tmp_path):
