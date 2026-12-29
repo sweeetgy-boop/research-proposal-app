@@ -99,9 +99,7 @@ def judge(
         return datetime.combine(day, run_at)
 
     due_day = now.date()
-    if slot(due_day) + timedelta(minutes=cfg.grace_minutes) > now:
-        due_day -= ONE_DAY
-    if slot(due_day) + timedelta(minutes=cfg.grace_minutes) > now:  # 여유가 자정을 넘는 설정
+    while slot(due_day) + timedelta(minutes=cfg.grace_minutes) > now:  # 아직 때가 아니다
         due_day -= ONE_DAY
     start = last if seen is None or seen > now + FUTURE else min(seen, last)
     if len(whole) >= cfg.keep:  # 보관 수가 차면 더 앞의 사본은 지워진 것 — 빠졌는지 알 수 없다

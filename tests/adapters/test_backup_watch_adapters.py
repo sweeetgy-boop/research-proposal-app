@@ -70,6 +70,10 @@ async def test_copies_are_judged_by_content(tmp_path):
     ]
     assert rows[-1].at == datetime(2026, 12, 20, 3, 30)
     assert is_whole_copy(hollow)  # 빠른 검사만으로는 모른다
+    empty = make_copy(tmp_path / "other", "20261220-033000")
+    assert is_whole_copy(empty)
+    empty.with_name("rra-20261220-033000.runs.tar.gz").write_bytes(b"")
+    assert not is_whole_copy(empty)
     assert await folder.copies() == rows
 
 
