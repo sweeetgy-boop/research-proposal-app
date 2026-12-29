@@ -226,6 +226,17 @@ describe("닿지 않은 글", () => {
     await waitFor(() => expect(keptOf("r1")).toHaveLength(1));
     expect(JSON.stringify(keptOf("r1"))).toContain("닿지 않은 글");
   });
+  it("내려놓은 화면은 뒤늦게 보내지 않는다 — 서버가 받지 않은 칸은 보관함으로만 간다", async () => {
+    const user = userEvent.setup();
+    const { sent } = open(docOf(cells(), { leftover: [left("l1", "먼저 글")] }), { "/v1/editor/r1/working": problem(422, "edit_rejected") });
+    await user.type(await screen.findByRole("textbox", first), " 받지 않는 글");
+    await waitFor(() => expect(sent("PUT")).toHaveLength(1), { timeout: 4000 });
+    await user.click(screen.getByRole("button", { name: "비교하고 가져오기" }));
+    await user.click(await screen.findByRole("button", { name: "고른 1칸을 최신 글에 얹기" }));
+    expect(await screen.findByTestId("editor-mine")).toHaveTextContent("일정표");
+    await new Promise((r) => setTimeout(r, 100));
+    expect(sent("PUT")).toHaveLength(1);
+  });
   it("문서 밖의 입력 칸이나 다른 창에서 누른 단축키는 가로채지 않는다", async () => {
     open();
     await screen.findByTestId("editor-doc");
