@@ -125,6 +125,16 @@ it("[다시]는 같은 요청을 지금 버전으로 다시 보낸다", async ()
   expect(sent()[1]).toEqual(sent()[0]);
 });
 
+it("보낸 뒤 저장해서 번호가 바뀌었으면 [다시]는 지금 번호로 보내고, 누르는 순간의 문단을 보낸다", async () => {
+  const typed = { cell: "need", title: "연구 필요성", blocks: [para(ONE.id, "조합하던 글자까지")] };
+  const { sent } = show(result(CHANGED), { settle: async () => typed, currentId: (id) => id.replace("s1:", "s2:") });
+  await receive();
+  expect(sent()[0].blocks).toEqual(typed.blocks);
+  await press("다시");
+  await waitFor(() => expect(sent()).toHaveLength(2));
+  expect(sent()[1].blocks[0].id).toBe("s2:need:0");
+});
+
 it("글 문단이 아니거나 잠긴 것·빈 것은 보내지 않는다", async () => {
   const blocks = [ONE, para("s1:need:9", "앱이 붙인 글", { locked: true }), para("n:1", "  "), { kind: "list", id: "n:2" }];
   const { sent } = show(result(CHANGED), { passage: { cell: "need", title: "연구 필요성", blocks } });
