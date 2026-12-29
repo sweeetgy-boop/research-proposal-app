@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import type { Cell, EditDoc, Pictures } from "./api";
 import { ChoiceCell } from "./ChoiceCell";
 import type { Desk } from "./desk";
-import { drop, sending, stow, type MineCell } from "./kept";
+import { drop, sending, shown, stow, type MineCell } from "./kept";
 import { conflictTitle, grouped } from "./model";
 import { StaticBlocks } from "./StaticBlocks";
 import { TableCell } from "./TableCell";
@@ -61,10 +61,11 @@ export function EditorDoc({ doc, desk, pictures, touched, actions }: { doc: Edit
     }
   }, [desk, session]);
 
-  // 얹은 칸은 처음부터 "고친 칸"
-  React.useEffect(() => {
+  // 얹은 칸은 처음부터 "고친 칸". 이 화면이 그 글을 들고 난 다음에야 보관함에서 뺀다 — 열다가 그만두면 보관함에 그대로 있다
+  React.useLayoutEffect(() => {
     for (const key of touched) desk.changed(key);
-  }, [desk, touched]);
+    shown(doc);
+  }, [desk, doc, touched]);
   React.useEffect(() => {
     desk.onSaved = (out) => {
       act.current.onWritten();

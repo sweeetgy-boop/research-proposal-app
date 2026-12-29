@@ -172,6 +172,17 @@ describe("막은 꾸밈", () => {
   });
 });
 
+it("커서가 다른 곳에 있을 때 브라우저가 보낸 실행 취소는 막기만 하고 문서를 바꾸지 않는다", () => {
+  const { desk, handle, input, box } = setup([para("a", "글")]);
+  const undo = vi.spyOn(desk, "undo").mockImplementation(() => {});
+  box.blur();
+  expect(input("historyUndo")).toBe(true);
+  expect(undo).not.toHaveBeenCalled();
+  handle.focus("end");
+  expect(input("historyUndo")).toBe(true);
+  expect(undo).toHaveBeenCalledOnce();
+});
+
 describe("비신뢰 글", () => {
   it("글에 든 태그는 글자로만 보인다", () => {
     const { box } = setup([para("a", "<img src=x onerror=alert(1)>")]);

@@ -18,7 +18,7 @@ import { autosave, discard, loadPictures, openDoc, restoreVersion, saveVersion, 
 import { Compare } from "./Compare";
 import { Desk } from "./desk";
 import { EditorDoc, type DocActions } from "./EditorDoc";
-import { drop, sent, shown, stow, useKept, type MineCell } from "./kept";
+import { drop, sent, stow, useKept, type MineCell } from "./kept";
 import { asClipboard, clock, leftoverCells, overlay, textOf } from "./model";
 import { VersionsDialog } from "./VersionsDialog";
 
@@ -65,7 +65,6 @@ function Opening({ docRef }: { docRef: string }) {
       old.retired = true;
     }
     const { doc, changed } = lay ? overlay(latest, lay.mine, lay.keys) : { doc: latest, changed: [] };
-    shown(doc);
     desk.current = new Desk(doc, { autosave: (body, opts) => autosave(doc.ref, body, opts), version: (body) => saveVersion(doc.ref, body) });
     setLeftover(doc.leftover);
     setOpened({ doc, desk: desk.current, pictures, touched: changed });

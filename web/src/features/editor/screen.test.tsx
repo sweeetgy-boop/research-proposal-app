@@ -1,5 +1,5 @@
 /** 편집 화면 — 칸의 모양·남은 글·충돌 비교·낭독기 이름표·들어가는 단추 (ADR 0133). 자료는 모두 지어낸 것이다. */
-import { screen, waitFor, within } from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expectNoA11yViolations, mockFetch, renderWithProviders, type MockRoute } from "@/test/utils";
 import type { Block, SaveBody } from "./api";
@@ -25,6 +25,11 @@ function open(doc = docOf(cells()), routes: Record<string, MockRoute> = {}) {
   const sent = (method: string) => net.calls.filter((c) => c.init?.method === method);
   return { ...ui, ...net, sent };
 }
+
+afterEach(() => {
+  cleanup(); // 화면이 사라지며 보관한 것까지
+  for (const k of keptOf("r1")) drop("r1", k.id);
+});
 
 it("서식의 칸 순서대로, 고칠 수 없는 칸은 까닭과 함께 — 이름표가 있고 접근성 위반이 없다", async () => {
   const { container } = open();
@@ -174,13 +179,26 @@ it("서버에 닿지 않은 까닭은 우리말로 보인다", async () => {
   expect(screen.queryByText(/fetch/)).toBeNull();
 });
 
+it("비교 — 그 사이 고칠 수 없게 된 칸은 내가 고친 칸이어도 고르지 않고 복사만 권한다", async () => {
+  const user = userEvent.setup();
+  let now = docOf(cells());
+  open(undefined, { "/v1/editor/r1/versions": problem(409, "edit_conflict"), "/v1/editor/r1": () => now });
+  await user.type(await screen.findByRole("textbox", first), " 내 글");
+  await user.click(screen.getByRole("button", { name: "저장" }));
+  now = docOf(cells().map((c) => (c.key === "plan" ? { ...c, state: "computed" as const } : c)), { version: 4 });
+  await user.click(within(await screen.findByTestId("editor-conflict")).getByRole("button", { name: "비교하고 고르기" }));
+  const dialog = await screen.findByRole("dialog", { name: "내 글과 저장된 글 비교" });
+  expect(within(dialog).queryByRole("checkbox")).toBeNull();
+  expect(dialog).toHaveTextContent("복사해 두십시오");
+  expect(within(dialog).getByRole("button", { name: "고른 0칸을 최신 글에 얹기" })).toBeDisabled();
+});
+
 describe("닿지 않은 글", () => {
   const closing = () => {
     const e = new Event("beforeunload", { cancelable: true });
     window.dispatchEvent(e);
     return e.defaultPrevented;
   };
-  afterEach(() => keptOf("r1").forEach((k) => drop("r1", k.id)));
 
   it("닿기 전에는 창 닫기를 붙잡고, 닿은 뒤에는 붙잡지 않는다", async () => {
     const user = userEvent.setup();

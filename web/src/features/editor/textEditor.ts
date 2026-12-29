@@ -210,6 +210,8 @@ export function createTextCell(host: HTMLElement, cell: Cell, desk: Desk, pictur
           const type = event.inputType;
           if (type === "historyUndo" || type === "historyRedo") {
             event.preventDefault();
+            // 사파리는 다른 입력 칸에서 누른 실행 취소도 여기로 보낸다 — 커서가 이 칸에 있을 때만 문서의 것이다
+            if (!view.hasFocus()) return true;
             if (type === "historyUndo") desk.undo();
             else desk.redo();
             return true;
