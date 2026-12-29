@@ -390,7 +390,8 @@ class FinalReportDesk:
             raise ReportRejected(NO_SOURCES)
         docs = await self.docs(owner, doc_id, now.work)
         units = source_outline.all_units(docs, self.settings.outline)
-        names = {s.id: s.title or s.name for s in now.work.sources}
+        # 파일 이름은 AI 에 보내지 않는다
+        names = {s.id: s.title or f"자료 {n}" for n, s in enumerate(now.work.sources, 1)}
         plan = await self._plan(units, docs, names, now.report.front.title)
         sources = [s.id for s in now.work.sources]
 

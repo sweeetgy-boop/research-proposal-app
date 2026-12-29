@@ -41,7 +41,11 @@ from rra.domain.rules.source_refs import key_of, one_line, ref_of, split_key, st
 MAX_SENTENCE = 600
 _SENTENCE = re.compile(r"(?<=[^\d\s][.!?])\s+")
 _CODE = re.compile(r"\s*[\[(<]\s*/?\s*(?:p|refs?\s*[=:]?)?\s*\"?p\d+(?:\s*,\s*p\d+)*\"?\s*[\])>]")
-_OLD_NUMBER = re.compile(r"[<\[(]?\s*(표|그림)\s*(\d+(?:\s*[-.–]\s*\d+)*)\s*[>\])]?")
+# "표 2-1"·"<그림 3>". "대표 3명"·"표 2개" 는 번호가 아니다
+_OLD_NUMBER = re.compile(
+    r"[<\[(]?\s*(?<![가-힣A-Za-z])(표|그림)\s*(\d+(?:\s*[-.–]\s*\d+)*)(?!\d|\s*(?:개|장|건|점|가지))"
+    r"\s*[>\])]?"
+)
 _WORDS = re.compile(r"[가-힣]{2,}")
 
 REASONS: dict[str, str] = {
@@ -266,12 +270,20 @@ def bundles(found: Sequence[Passage], cfg: WritingSettings) -> tuple[list[Bundle
 
 
 # ── 3. 묻는 글 ─────────────────────────────────────────────
+_TAG = re.compile(r"<(?=\s*/?\s*[A-Za-z])")
+
+
+def _safe(text: str) -> str:
+    """자료의 글이 묶음의 표시(`<p id=…>`)를 닫거나 흉내 내지 못하게."""
+    return _TAG.sub("‹", trust.escape_untrusted(text))
+
+
 def _passage_lines(found: Iterable[Passage], cap: int) -> list[str]:
     lines = []
     for p in found:
-        text = trust.escape_untrusted(p.text[:cap])
+        text = _safe(p.text[:cap])
         if p.pointer:
-            title = trust.escape_untrusted(p.title)
+            title = _safe(p.title)
             lines.append(f'<p id="{p.code}" point="{p.pointer}">{title}\n{text}</p>')
         else:
             lines.append(f'<p id="{p.code}">{text}</p>')
@@ -296,12 +308,12 @@ def write_prompt(
     """only: 숫자를 고른 뒤 그 항목의 문장만 다시 쓸 때."""
     parts = [f"[장] {chapter}\n[절] {section}"]
     if only:
-        lines = trust.escape_untrusted("\n".join(f"- {item}" for item in only))
+        lines = _safe("\n".join(f"- {item}" for item in only))
         parts.append(f"[이 항목을 말하는 문단 하나만 쓴다]\n{lines}")
     chosen = [f"- {c.item}: {c.chosen}" for c in _near(conflicts, bundle) if c.chosen is not None]
     if chosen:
         head = "[정한 숫자 — 자료마다 다르지만 이것으로 쓴다]\n"
-        parts.append(head + trust.escape_untrusted("\n".join(chosen)))
+        parts.append(head + _safe("\n".join(chosen)))
     parts.append("[자료]\n" + "\n".join(_passage_lines(bundle.passages, cfg.chunk_chars)))
     parts.append(f"문단은 {cfg.max_paragraphs}개까지, 하나에 {cfg.max_paragraph_chars}자까지 쓴다.")
     return "\n\n".join(parts)
@@ -311,7 +323,7 @@ def again_prompt(prompt: str, failed: Sequence[Checked]) -> str:
     lines = []
     for n, c in enumerate(failed, 1):
         why = " ".join(dict.fromkeys(reason_text(r) for _, r in c.dropped))
-        lines.append(f'{n}. "{trust.escape_untrusted(c.raw[:800])}" — {why}')
+        lines.append(f'{n}. "{_safe(c.raw[:800])}" — {why}')
     head = "[다시 쓸 문단 — 까닭을 고쳐 같은 차례로 이것만 다시 쓴다]\n"
     return f"{prompt}\n\n{head}" + "\n".join(lines)
 

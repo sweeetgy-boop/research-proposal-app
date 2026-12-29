@@ -65,7 +65,10 @@ class FileSourceStore:
             return self._memory.put_source(user, doc_id, source, name, data, doc)
         with _io("put"):
             ensure_dir(root / SOURCES)
-            here = ensure_dir(self._source_dir(root, source))
+            here = self._source_dir(root, source)
+            if here.is_dir() and not here.is_symlink():  # 끊긴 올리기가 남긴 것
+                shutil.rmtree(here)
+            ensure_dir(here)
             write_bytes(here / f"original.{_ext(name)}", data)
             body = json.dumps(
                 doc.model_dump(mode="json", exclude_defaults=True), ensure_ascii=False

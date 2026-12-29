@@ -1,0 +1,419 @@
+"""연구보고서 만들기의 서비스 (ADR 0137) — 진짜 파일 저장소, 가짜 AI, 지어낸 자료."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from datetime import date
+
+import pytest
+
+from rra.adapters.fake.final_report import FAIL_MARK, FakeReportLLM, FakeReportRenderer
+from rra.adapters.final_report.source_store import FileSourceStore
+from rra.adapters.runs import AsyncioTaskRunner, FileRunStore
+from rra.application.ports import DocNotFound
+from rra.application.services import final_report_desk as desk_module
+from rra.application.services.final_report_desk import (
+    FinalReportDesk,
+    ReportBusy,
+    ReportRejected,
+    open_doc,
+)
+from rra.application.services.project_manager import DocConflict, ProjectManager
+from rra.application.services.run_titles import StoredRuns
+from rra.application.usecases.argon_first import ArgonFirst
+from rra.application.usecases.compose_report import ComposeReport
+from rra.application.usecases.plan_report import PlanReport
+from rra.composition import load_settings
+from rra.config_loader import feature_config
+from rra.domain.models.final_report_settings import FinalReportSettings
+from rra.domain.models.project import ProjectSettings
+from rra.domain.models.source_doc import SourceRead, SourceResult
+from tests.tools.report_docs import doc
+
+ME = "u1"
+CFG = feature_config(load_settings(), "final_report", FinalReportSettings)
+A = doc(
+    "1. 배수로",
+    "1.1 해마다의 건수",
+    "셋째 해의 막힘 건수는 52건이다.",
+    "막힘은 비 온 뒤에 늘었다.",
+    "2. 난간",
+    "난간은 바닷바람이 닿는 곳에서 먼저 상했다.",
+    title="첫째 자료",
+)
+B = doc(
+    "1. 배수로",
+    "1.1 해마다의 건수",
+    "셋째 해의 막힘 건수는 56건이다.",
+    "2. 조명",
+    "조명은 켜 둔 시간이 길수록 빨리 어두워졌다.",
+    title="둘째 자료",
+)
+
+
+class Reader:
+    """읽어 둔 것을 돌려준다 — 파일의 글이 곧 열쇠."""
+
+    def __init__(self, docs):
+        self.docs = docs
+
+    async def __call__(self, files):
+        await asyncio.sleep(0)
+        out = []
+        for f in files:
+            found = self.docs.get(f.data)
+            if found is None:
+                out.append(SourceResult(name=f.name, code="scanned", message="글자가 없습니다."))
+            else:
+                out.append(SourceResult(name=f.name, read=SourceRead(doc=found)))
+        return out
+
+
+class Env:
+    def __init__(self, tmp_path, **writing):
+        self.root = tmp_path / "runs"
+        self.cfg = CFG.model_copy(update={"writing": CFG.writing.model_copy(update=writing)})
+        self.llm = FakeReportLLM()
+        self.docs = {b"a": A, b"b": B}
+        self.restart()
+        self.pid = self.projects.create_project(ME, "지어낸 과제").id
+
+    def restart(self) -> None:
+        """앱을 다시 켠 것 — 같은 폴더, 새 실행기."""
+        store = FileRunStore(self.root)
+        tokens = iter(f"{i:012d}" for i in range(getattr(self, "used", 0) + 1, 10_000))
+        self.used = getattr(self, "used", 0) + 1000
+        self.projects = ProjectManager(
+            store,
+            StoredRuns(store),
+            settings=ProjectSettings(),
+            clock=lambda: "2026-12-30T00:00:00+00:00",
+            today=lambda: date(2026, 12, 30),
+            new_token=lambda _size: next(tokens),
+            known_caps=[desk_module.CAP],
+        )
+        self.runner = AsyncioTaskRunner()
+        ask = ArgonFirst(None, self.llm)
+        self.desk = FinalReportDesk(
+            settings=self.cfg,
+            projects=self.projects,
+            store=FileSourceStore(store.item_dir),
+            read=Reader(self.docs),
+            plan=PlanReport(ask, "", self.cfg.outline),
+            compose=ComposeReport(ask, "", self.cfg),
+            renderer=FakeReportRenderer(),
+            runner=self.runner,
+            clock=lambda: "2026-12-30T00:00:00+00:00",
+            new_token=lambda _size: "job1",
+        )
+
+    async def ready(self, *data: bytes) -> str:
+        did = self.desk.create(ME, self.pid, title="제목", kind="final", field="technology").id
+        for n, one in enumerate(data or (b"a", b"b")):
+            await self.desk.add_source(ME, did, f"자료{n}.hwpx", one)
+        await self.desk.propose(ME, did)
+        view = await self.desk.outline(ME, did)
+        await self.desk.confirm(ME, did, base_version=self.version(did), plan=view.plan)
+        return did
+
+    def doc(self, did: str):
+        return self.projects.get_doc(ME, did)
+
+    def version(self, did: str) -> int:
+        return self.doc(did).version
+
+    def report(self, did: str):
+        return open_doc(self.doc(did)).report
+
+    async def done(self, did: str):
+        while self.runner.is_running(desk_module.job_key(did)):
+            await asyncio.sleep(0.002)
+        return self.desk.progress(ME, did)
+
+    async def until(self, did: str, test) -> None:
+        for _ in range(5000):
+            if test(self.desk.store.job(ME, did)):
+                return
+            await asyncio.sleep(0.001)
+        raise AssertionError("기다리던 때가 오지 않았습니다")
+
+    def edit(self, did: str, change) -> None:
+        content = self.doc(did).content
+        content = json.loads(json.dumps(content))
+        change(content)
+        self.desk.save(ME, did, base_version=self.version(did), content=content)
+
+
+@pytest.fixture
+def env(tmp_path):
+    return Env(tmp_path)
+
+
+def texts(report) -> list[str]:
+    return [
+        b.text for c in report.chapters for s in c.sections for b in s.blocks
+        if b.kind == "paragraph"
+    ]  # fmt: skip
+
+
+async def test_the_way_through(env):
+    did = await env.ready()
+    env.desk.write(ME, did)
+    job = await env.done(did)
+    report = env.report(did)
+    assert job.status == "done" and [c.status for c in report.chapters] == ["written"] * 5
+    assert [c.title for c in report.chapters] == ["서론", "배수로", "난간", "조명", "결론"]
+    assert "" in texts(report)  # 숫자를 고르기 전의 빈 자리
+    assert not any("52건" in t or "56건" in t for t in texts(report))
+    env.desk.choose_number(ME, did, "n1", base_version=env.version(did), value="56건")
+    env.desk.rewrite_numbers(ME, did)
+    assert (await env.done(did)).status == "done"
+    # 56건을 말하는 자료의 문단은 채워지고, 52건을 말하는 문단에 56건을 지어 넣지 않는다
+    after = texts(env.report(did))
+    assert any("56건" in t for t in after) and not any("52건" in t for t in after)
+
+
+async def test_restarting_goes_on_from_the_next_chapter(env):
+    did = await env.ready()
+    env.llm.delay = 0.02
+    env.desk.write(ME, did)
+    await env.until(did, lambda j: j is not None and len(j.done) == 2)
+    # 프로세스가 죽었다 — 실행기가 끊고 새로 켠다
+    env.runner.cancel(desk_module.job_key(did))
+    await env.done(did)
+    env.restart()
+    job = env.desk.progress(ME, did)
+    assert job.status == "interrupted" and job.message
+    first = env.report(did).chapters[:2]
+    env.llm.delay = 0
+    left = env.desk.write(ME, did).chapters
+    assert left == [c.id for c in env.report(did).chapters[2:]]
+    assert (await env.done(did)).status == "done"
+    assert env.report(did).chapters[:2] == first
+
+
+async def test_a_job_whose_process_died_is_interrupted(env):
+    did = await env.ready()
+    env.llm.delay = 10
+    job = env.desk.write(ME, did)
+    await env.until(did, lambda j: j.status == "running")
+    env.runner.cancel(desk_module.job_key(did))
+    await env.done(did)
+    env.desk.store.save_job(ME, did, job)  # 끝을 적지 못한 채 남은 기록
+    assert env.desk.progress(ME, did).status == "interrupted"
+
+
+async def test_stop(env):
+    did = await env.ready()
+    env.llm.delay = 0.05
+    env.desk.write(ME, did)
+    await env.until(did, lambda j: j is not None and len(j.done) == 1)
+    assert env.desk.stop(ME, did).status == "stopping"
+    job = await env.done(did)
+    assert job.status == "stopped" and len(job.done) == 1
+    assert [c.status for c in env.report(did).chapters].count("written") == 1
+    assert not env.desk.writing(ME, did)
+
+
+async def test_a_chapter_edited_meanwhile_is_not_overwritten(env):
+    did = await env.ready()
+    env.llm.delay = 0.05
+    env.desk.write(ME, did)
+    await env.until(did, lambda j: j is not None and j.current == "c2")
+
+    def change(content):
+        content["chapters"][1]["sections"][0]["blocks"].append(
+            {"kind": "paragraph", "id": "mine", "text": "그 사이 내가 쓴 글"}
+        )
+
+    env.edit(did, change)
+    job = await env.done(did)
+    assert job.skipped == ["c2"] and "c2" not in job.done
+    assert texts(env.report(did)).count("그 사이 내가 쓴 글") == 1
+
+
+async def test_rewriting_keeps_what_was_there_when_the_ai_fails(env):
+    did = await env.ready()
+    env.desk.write(ME, did)
+    await env.done(did)
+    before = env.report(did)
+
+    async def broken(*_a, **_k):
+        return "아니요"
+
+    env.llm.complete = broken
+    env.desk.write(ME, did, ["c2"])
+    job = await env.done(did)
+    assert job.failed == ["c2"] and env.report(did).chapters == before.chapters
+
+
+async def test_a_failed_chapter_does_not_stop_the_others(env):
+    env.docs[b"c"] = doc("1. 가", f"{FAIL_MARK} 글이다.", "2. 나", "둘째 장의 글이 여기에 있다.")
+    did = await env.ready(b"c")
+    env.desk.write(ME, did)
+    job = await env.done(did)
+    states = {c.title: c.status for c in env.report(did).chapters}
+    assert job.failed and states["나"] == "written" and states["가"] == "failed"
+    work = open_doc(env.doc(did)).work
+    assert any("AI" in m.reason for m in work.missing)
+
+
+async def test_the_call_limit_stops_the_job(tmp_path):
+    env = Env(tmp_path, max_calls=2, concurrency=1)
+    did = await env.ready()
+    env.desk.write(ME, did)
+    job = await env.done(did)
+    assert job.status == "stopped" and job.message and job.calls == 2
+
+
+async def test_nothing_changes_the_material_while_writing(env):
+    did = await env.ready()
+    env.llm.delay = 0.05
+    env.desk.write(ME, did)
+    view = await env.desk.outline(ME, did)
+    with pytest.raises(ReportBusy):
+        env.desk.write(ME, did)
+    with pytest.raises(ReportBusy):
+        await env.desk.drop_source(ME, did, "src1")
+    with pytest.raises(ReportBusy):
+        await env.desk.confirm(ME, did, base_version=env.version(did), plan=view.plan)
+    env.docs[b"c"] = doc("글이다.")
+    with pytest.raises(ReportBusy):
+        await env.desk.add_source(ME, did, "c.hwpx", b"c")
+    env.desk.stop(ME, did)
+    await env.done(did)
+
+
+async def test_deleting_the_document_ends_the_job_and_leaves_nothing(env):
+    did = await env.ready()
+    env.llm.delay = 0.03
+    env.desk.write(ME, did)
+    await env.until(did, lambda j: j is not None and j.status == "running")
+    env.projects.delete_doc(ME, did)
+    while env.runner.is_running(desk_module.job_key(did)):
+        await asyncio.sleep(0.002)
+    assert list(env.root.rglob(f"*{did}*")) == []
+
+
+async def test_uploads_at_the_same_time_get_their_own_numbers(env):
+    did = env.desk.create(ME, env.pid, title="", kind="final", field="technology").id
+    await asyncio.gather(
+        env.desk.add_source(ME, did, "가.hwpx", b"a"), env.desk.add_source(ME, did, "나.hwpx", b"b")
+    )
+    work = open_doc(env.doc(did)).work
+    assert sorted(s.id for s in work.sources) == ["src1", "src2"]
+    assert len({s.title for s in work.sources}) == 2 and work.number_conflicts
+
+
+async def test_the_rest_goes_on_after_an_unreadable_file(env):
+    did = env.desk.create(ME, env.pid, title="", kind="final", field="technology").id
+    with pytest.raises(ReportRejected, match="글자가 없습니다"):
+        await env.desk.add_source(ME, did, "가.pdf", b"scan")
+    assert open_doc(await env.desk.add_source(ME, did, "나.hwpx", b"a")).work.sources
+
+
+async def test_limits_of_the_material(env):
+    did = env.desk.create(ME, env.pid, title="", kind="final", field="technology").id
+    env.desk.settings = env.cfg.model_copy(update={"max_sources": 1, "max_file_bytes": 2000})
+    with pytest.raises(ReportRejected, match="빈 파일"):
+        await env.desk.add_source(ME, did, "가.pdf", b"")
+    with pytest.raises(ReportRejected, match="까지"):
+        await env.desk.add_source(ME, did, "가.pdf", b"x" * 2001)
+    await env.desk.add_source(ME, did, "가.hwpx", b"a")
+    with pytest.raises(ReportRejected, match="1개"):
+        await env.desk.add_source(ME, did, "나.hwpx", b"b")
+
+
+async def test_a_source_in_use_stays_and_an_unused_one_goes(env):
+    did = await env.ready()
+    env.desk.write(ME, did)
+    await env.done(did)
+    with pytest.raises(ReportRejected, match="근거"):
+        await env.desk.drop_source(ME, did, "src1")
+    env.docs[b"c"] = doc("글이다.")
+    await env.desk.add_source(ME, did, "c.hwpx", b"c")
+    work = open_doc(await env.desk.drop_source(ME, did, "src3")).work
+    assert [s.id for s in work.sources] == ["src1", "src2"] and work.next_source == 4
+    with pytest.raises(DocNotFound):
+        await env.desk.drop_source(ME, did, "src3")
+
+
+async def test_writing_again_does_not_undo_what_the_user_wrote_around(env):
+    did = await env.ready()
+    env.desk.write(ME, did)
+    await env.done(did)
+
+    def change(content):
+        content["summary"]["purpose"] = [
+            {"kind": "paragraph", "id": "my-1", "text": "내가 쓴 연구목적"}
+        ]
+        content["references"][0]["text"] = "내가 고친 참고문헌"
+
+    env.edit(did, change)
+    env.desk.write(ME, did, ["c3"])
+    await env.done(did)
+    report = env.report(did)
+    assert [p.text for p in report.summary.purpose] == ["내가 쓴 연구목적"]
+    assert "내가 고친 참고문헌" in [r.text for r in report.references]
+    assert report.summary.content
+
+
+async def test_a_paragraph_the_user_changed_is_not_rewritten_for_a_number(env):
+    did = await env.ready()
+    env.desk.write(ME, did)
+    await env.done(did)
+    env.desk.choose_number(ME, did, "n1", base_version=env.version(did), value="56건")
+
+    def change(content):
+        for s in content["chapters"][1]["sections"]:
+            for b in s["blocks"]:
+                if b["kind"] == "paragraph" and not b["text"]:
+                    b["text"] = "셋째 해의 막힘 건수는 52건이다."
+
+    env.edit(did, change)
+    env.desk.rewrite_numbers(ME, did)
+    job = await env.done(did)
+    assert "직접" in job.message
+    assert "셋째 해의 막힘 건수는 52건이다." in texts(env.report(did))
+
+
+async def test_an_old_version_is_refused(env):
+    did = await env.ready()
+    old = env.version(did)
+    content = env.doc(did).content
+    env.desk.save(ME, did, base_version=old, content={**content, "field": "management"})
+    with pytest.raises(DocConflict):
+        env.desk.save(ME, did, base_version=old, content=content)
+    with pytest.raises(DocConflict):
+        env.desk.choose_number(ME, did, "n1", base_version=old, value="52건")
+
+
+async def test_no_outline_no_writing(env):
+    did = env.desk.create(ME, env.pid, title="", kind="final", field="technology").id
+    with pytest.raises(ReportRejected, match="자료"):
+        await env.desk.propose(ME, did)
+    with pytest.raises(ReportRejected, match="목차"):
+        env.desk.write(ME, did)
+
+
+async def test_two_reports_at_most(tmp_path):
+    env = Env(tmp_path, max_jobs=1)
+    one, two = await env.ready(), await env.ready()
+    env.llm.delay = 0.02
+    env.desk.write(ME, one)
+    env.desk.write(ME, two)
+    await env.until(one, lambda j: j.status == "running")
+    assert env.desk.progress(ME, two).status == "queued"
+    env.desk.stop(ME, two)
+    assert (await env.done(two)).status == "stopped"
+    assert (await env.done(one)).status == "done"
+
+
+async def test_logs_have_no_text(env, caplog):
+    caplog.set_level("INFO")
+    did = await env.ready()
+    env.desk.write(ME, did)
+    await env.done(did)
+    assert "final_report.end" in caplog.text
+    assert not any(t in caplog.text for t in ("막힘", "첫째 자료", "자료0"))
