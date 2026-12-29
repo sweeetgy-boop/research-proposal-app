@@ -403,5 +403,27 @@ forbidden_modules = ["rra.application.services", "rra.application.ports.llm",
                      "rra.domain.models.project", "rra.domain.models.run"]
 allow_indirect_imports = true
 
+[[tool.importlinter.contracts]]
+name = "rewrite rules are pure text checks — no I/O, no clock, no AI"
+type = "forbidden"
+source_modules = ["rra.domain.models.edit_rewrite", "rra.domain.rules.edit_rewrite",
+                  "rra.domain.rules.edit_words", "rra.domain.rules.edit_measures",
+                  "rra.domain.rules.edit_tense", "rra.domain.rules.edit_meaning"]
+forbidden_modules = ["os", "shutil", "tempfile", "yaml", "json", "random", "secrets", "time",
+                     "datetime", "logging", "httpx"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "rewrite use case only proposes — it cannot reach anything that saves or searches"
+type = "forbidden"
+source_modules = ["rra.application.usecases.rewrite_passage", "rra.application.ports.edit_ai"]
+forbidden_modules = ["rra.application.usecases.edit_document",
+                     "rra.application.services", "rra.application.ports.repository",
+                     "rra.application.ports.run_store", "rra.application.ports.live_search",
+                     "rra.application.ports.llm", "rra.domain.models.project",
+                     "rra.domain.models.run", "os", "shutil", "tempfile", "yaml", "time", "secrets",
+                     "httpx"]
+allow_indirect_imports = true
+
 [tool.bandit]
 exclude_dirs = ["tests", ".venv"]

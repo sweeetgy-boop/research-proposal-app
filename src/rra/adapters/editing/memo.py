@@ -78,6 +78,17 @@ class FileEditMemo:
             raise self._unavailable(ref, exc) from None
         return kept
 
+    def peek(self, owner: str, ref: str) -> EditMemo:
+        """쓰지 않고 읽기만 — 깨졌거나 읽지 못하면 빈 기록(고치고 알리는 것은 `load` 의 일)."""
+        folder = self._folder(owner, ref)
+        if folder is None:
+            return self._memory.load(owner, ref)
+        try:
+            memo, whole = _readable(read_json(folder / FILE_NAME))
+        except (OSError, ValueError, RecursionError):
+            return EditMemo()
+        return memo if whole and memo is not None else EditMemo()
+
     def save(self, owner: str, ref: str, memo: EditMemo) -> None:
         folder = self._folder(owner, ref)
         if folder is None:
@@ -144,6 +155,8 @@ class InMemoryEditMemo:
     def load(self, owner: str, ref: str) -> EditMemo:
         found = self._memos.get((owner, ref))
         return EditMemo.model_validate_json(found) if found else EditMemo()
+
+    peek = load  # 읽어도 쓰는 것이 없다
 
     def save(self, owner: str, ref: str, memo: EditMemo) -> None:
         self._memos[(owner, ref)] = memo.model_dump_json(by_alias=True)

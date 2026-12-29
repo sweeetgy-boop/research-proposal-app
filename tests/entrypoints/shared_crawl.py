@@ -35,6 +35,7 @@ SHAPED: dict[str, Any] = {
     "variant": "adopted",
     "ids": _PHOTO,
     "cells": [],  # 편집 화면(ADR 0132)이 보내는 글 — 문서를 여는 번호가 아니다
+    "blocks": [],  # 편집 화면에서 AI 로 고칠 문단(ADR 0134) — 위와 같다
 }
 
 

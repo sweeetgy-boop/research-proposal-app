@@ -26,6 +26,7 @@ from rra.application.ports.editable_doc import (
     EditBase,
     EditChange,
     EditClosed,
+    EditConflict,
     EditMemoPort,
     EditMissing,
     EditRaced,
@@ -42,25 +43,6 @@ from rra.domain.models.edit_doc import (
 )
 from rra.domain.rules import edit_conflict, edit_map
 from rra.domain.rules.edit_cells import OLD_VERSION
-
-
-class EditConflict(ValueError):
-    """다른 화면이 먼저 저장했다 — 아무것도 덮어쓰지 않았다."""
-
-    def __init__(
-        self,
-        kind: str,
-        *,
-        version: int,
-        rev: int,
-        base_version: int,
-        saved_at: str = "",
-        by: str = "unknown",
-        cells: Sequence[tuple[str, str]] = (),
-    ):
-        super().__init__("다른 화면에서 고쳤습니다. 내 글은 지우지 않았습니다.")
-        self.kind, self.version, self.rev, self.base_version = kind, version, rev, base_version
-        self.saved_at, self.by, self.cells = saved_at, by, list(cells)
 
 
 @dataclass(frozen=True)

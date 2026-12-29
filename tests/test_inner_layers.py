@@ -25,7 +25,8 @@ SRC = Path(__file__).parents[1] / "src" / "rra"
 # 프로세스·시각·임의 번호를 다루는 것(os·shutil·io·secrets·uuid·subprocess·yaml …)은 넣지 않는다.
 PURE = {
     "__future__", "calendar", "collections", "contextlib", "copy", "dataclasses", "datetime",
-    "decimal", "difflib", "enum", "hashlib", "hmac", "html", "ipaddress", "itertools", "json",
+    "decimal", "difflib", "enum", "fractions", "functools", "hashlib", "hmac", "html",
+    "ipaddress", "itertools", "json",
     "math", "pathlib", "pydantic", "pydantic_core", "random", "re", "statistics", "typing",
     "unicodedata",
 }  # fmt: skip
