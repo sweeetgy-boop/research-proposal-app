@@ -105,6 +105,10 @@ class FileRunStore:
             raise RunNotFound("run 이 없습니다.")
         return path
 
+    def item_dir(self, user: str, ref: str) -> Path:
+        """제안서 또는 작업 문서의 폴더 — 번호 꼴로 가린다. 없으면 RunNotFound·DocNotFound."""
+        return self._doc_dir(user, ref) if is_doc_id(ref) else self._run_dir(user, ref)
+
     # ── 생성·상태 ────────────────────────────────────────
     def create(self, user: str, req: ProposalRequest, steps: list[str], now: str) -> RunState:
         ensure_dir(self.root)

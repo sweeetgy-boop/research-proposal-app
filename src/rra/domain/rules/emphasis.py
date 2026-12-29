@@ -32,10 +32,12 @@ MAX_SHARE = 0.6  # 구절 길이 / 문장 길이 상한 (문장 전체 금지)
 # 굵게 하지 않는 항목 — 연구과제명(제목)·과제유형(선택 칸 설명, 양식에 들어가지 않는다)
 EXCLUDED_SECTIONS: frozenset[str] = frozenset({"title", "task_type"})
 
-_PAIR = re.compile(r"\*{2,}([^\n*][^\n]*?)\*{2,}")
+# 별표·공백이 길게 이어진 글에서도 글 길이에 비례하는 시간만 쓴다 — 이어진 묶음의 첫 자리에서만
+# 찾기 시작하고(`(?<!…)`) 되돌아가지 않는다(`++`). 결과는 그런 제한이 없던 식과 같다
+_PAIR = re.compile(r"(?<!\*)\*{2,}+([^\n*][^\n]*?)\*{2,}+")
 _STARS = re.compile(r"\*{2,}")
 _SPACES = re.compile(r"[ \t]{2,}")
-_SPACE_BEFORE_PUNCT = re.compile(r"\s+([,.;:!?)\]])")
+_SPACE_BEFORE_PUNCT = re.compile(r"(?<!\s)\s++([,.;:!?)\]])")
 _WORDY = re.compile(r"[0-9A-Za-z가-힣]")
 
 
@@ -62,12 +64,20 @@ def extract(text: str) -> tuple[str, list[str]]:
 
     plain = strip_marks(_PAIR.sub(unwrap, raw))
     plain = _SPACE_BEFORE_PUNCT.sub(r"\1", _SPACES.sub(" ", plain)).strip()
-    phrases: list[str] = []
+    phrases: dict[str, None] = {}
+    at = 0  # 구절은 글에 나온 순서다 — 앞 구절의 자리부터 찾는다
     for phrase in found:
         phrase = _SPACES.sub(" ", strip_marks(phrase)).strip()
-        if phrase and phrase in plain and phrase not in phrases:
-            phrases.append(phrase)
-    return plain, phrases
+        # 글에서는 문장부호 앞 공백이 지워졌다 — 그런 공백이 든 구절은 글 안에 있을 수 없다
+        if not phrase or phrase in phrases or _SPACE_BEFORE_PUNCT.search(phrase):
+            continue
+        here = plain.find(phrase, at)
+        if here < 0:
+            here = plain.find(phrase)
+        if here >= 0:
+            phrases[phrase] = None
+            at = here
+    return plain, list(phrases)
 
 
 def _phrase_ok(text: str, phrase: str) -> bool:
@@ -148,6 +158,42 @@ def shown_all(sections: Sequence[Section]) -> dict[str, list[list[str]]]:
             per.append(kept)
         out[sec.key] = per
     return out
+
+
+# 굵게가 빠지는 까닭 (편집 화면 — ADR 0132). 규칙은 위와 같고 여기서는 어느 규칙인지만 가린다
+DROP_MESSAGES: dict[str, str] = {
+    "bold_too_short": f"굵게는 {MIN_PHRASE_CHARS}자 이상인 구절에만 할 수 있습니다.",
+    "bold_too_long": f"굵게는 한 구절에 {MAX_PHRASE_CHARS}자까지입니다.",
+    "bold_whole": f"굵게는 문단 길이의 {int(MAX_SHARE * 100)}%를 넘을 수 없습니다.",
+    "bold_paragraph_limit": f"굵게는 한 문단에 {MAX_PER_PARAGRAPH}곳까지입니다.",
+    "bold_cell_limit": "이 항목에 굵은 글씨가 많아 문단마다 앞의 한 곳만 남깁니다.",
+    "bold_repeated": "앞에서 이미 굵게 한 말이라 처음 한 번만 굵게 합니다.",
+    "bold_app_text": "앱이 쓴 문장은 굵게 하지 않습니다. 글을 고치면 굵게 할 수 있습니다.",
+    "bold_not_first": "같은 말이 문단 앞에 또 있습니다. 굵게는 그 말의 첫 자리에만 할 수 있습니다.",
+    "bold_not_allowed": "이 칸은 한글 파일에서 굵은 글씨를 쓰지 않습니다.",
+}
+
+
+def drop_reason(
+    key: str, sentence: Sentence, phrase: str, wanted: Sequence[str], elsewhere: Iterable[str]
+) -> str:
+    """`shown_all` 이 이 구절을 뺀 까닭(`DROP_MESSAGES` 의 key). wanted = 그 문장에 표시된 구절
+    (자리 순서), elsewhere = 문서의 다른 자리에서 실제로 굵게 나가는 구절."""
+    if key in EXCLUDED_SECTIONS:
+        return "bold_not_allowed"
+    if sentence.origin == "app":
+        return "bold_app_text"
+    if len(phrase) > MAX_PHRASE_CHARS or "\n" in phrase:
+        return "bold_too_long"
+    if len(phrase) < MIN_PHRASE_CHARS or not _WORDY.search(phrase):
+        return "bold_too_short"
+    if not _phrase_ok(sentence.text, phrase):
+        return "bold_whole"
+    if phrase not in valid_phrases(sentence.text, wanted):
+        return "bold_paragraph_limit"
+    if _repeated(phrase, [_norm(p) for p in elsewhere]):
+        return "bold_repeated"
+    return "bold_cell_limit"
 
 
 def _with_bold(section: Section, per: list[list[str]]) -> Section:
