@@ -22,10 +22,10 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date
 from typing import Any
 
 from rra.application.ports import DocumentRepository
+from rra.application.ports.clock import Today
 from rra.application.ports.form_renderer import FormRendererPort
 from rra.application.usecases.argon_first import FAILURE_REASONS
 from rra.domain.models import Chunk, Document
@@ -76,7 +76,7 @@ class TrendReports:
         keywords: KeywordRule | None = None,
         own: OwnUnit | None = None,
         clock: Callable[[], str],
-        today: Callable[[], date] = date.today,
+        today: Today,
         remote_internal: bool = True,
     ):
         self.settings = settings

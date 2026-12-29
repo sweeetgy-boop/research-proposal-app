@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 
+from rra.adapters import system
 from rra.adapters.runs import AsyncioTaskRunner
 from rra.application.usecases.live_search import LiveKeywordMaker, LiveSearch
 from rra.domain.models import Document, ProposalRequest
@@ -107,6 +108,7 @@ async def test_waiting_does_not_count_the_time_spent_making_keywords():
         AsyncioTaskRunner(),
         sources={"ntis": OneDoc(delay=0.1)},
         keywords=maker,
+        wall_clock=system.unix_time,
     )
     summary = await live.prepare("u", req())
     assert summary.status == "done" and summary.doc_ids == ["ntis:1"]
@@ -121,6 +123,7 @@ async def test_waiting_still_stops_at_the_limit_when_the_search_itself_is_slow()
         AsyncioTaskRunner(),
         sources={"ntis": OneDoc(delay=0.4)},
         keywords=maker,
+        wall_clock=system.unix_time,
     )
     session = live.start("u", req())
     summary = await live.wait(session)
@@ -136,6 +139,7 @@ async def test_an_explicit_wait_limit_is_kept_as_it_is():
         AsyncioTaskRunner(),
         sources={"ntis": OneDoc()},
         keywords=maker,
+        wall_clock=system.unix_time,
     )
     session = live.start("u", req())
     summary = await live.wait(session, timeout=0.02)  # 부른 쪽이 정한 상한은 그대로

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+from rra.adapters import system
 from rra.adapters.runs import AsyncioTaskRunner
 from rra.application.usecases.live_search import LiveKeywordMaker, LiveSearch
 from rra.application.usecases.precheck_overlap import PrecheckOverlap
@@ -46,6 +47,7 @@ def live(llm: FakeLLM, **kw) -> tuple[LiveSearch, dict[str, Source]]:
         AsyncioTaskRunner(),
         sources=sources,
         keywords=LiveKeywordMaker(primary=llm),
+        wall_clock=system.unix_time,
         **kw,
     )
     return search, sources

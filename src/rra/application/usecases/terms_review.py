@@ -11,10 +11,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 
+from rra.application.ports.clock import Today
 from rra.application.ports.terms_review import TermCandidatesReaderPort, TermsReviewWriterPort
 from rra.domain.rules.keywords import KeywordRule
 from rra.domain.rules.synonyms import (
@@ -42,7 +43,7 @@ class TermsReview:
         rule: KeywordRule,
         *,
         config: SynonymConfig | None = None,
-        today: Callable[[], date] = date.today,
+        today: Today,
     ):
         self.reader, self.writer, self.rule = reader, writer, rule
         self.config = config or SynonymConfig()

@@ -2,6 +2,7 @@
 
 import json
 
+from rra.adapters import system
 from rra.application.usecases.evaluate import EvaluateQuality
 from rra.domain.models import OverlapAlert
 from rra.entrypoints.views import eval_markdown
@@ -34,6 +35,7 @@ async def test_evaluate_collects_version_review_citation_and_precheck_metrics():
         rss_sampler=lambda: 1234.5,
         expected={"01": ["own:1"]},
         clock=iter(range(0, 100, 1)).__next__,
+        now=system.local_now,
     )
     result = await ev([("01", REQ)])
     assert result.label == "all" and result.max_rss_mb == 1234.5 and result.gemini_calls == 1
@@ -61,7 +63,12 @@ async def test_evaluate_collects_version_review_citation_and_precheck_metrics():
 async def test_evaluate_without_reviewer_reports_skipped_review_and_unknown_hits():
     mgr, store, log = build(review=None, answers=None)
     ev = EvaluateQuality(
-        mgr, FakePrecheck([alert()]), label="none", pipeline={}, expected={"03": []}
+        mgr,
+        FakePrecheck([alert()]),
+        label="none",
+        pipeline={},
+        expected={"03": []},
+        now=system.local_now,
     )
     (idea,) = (await ev([("03", REQ)])).ideas
     assert idea.review_status == "skipped" and idea.gemini_calls == 0 and idea.scores == {}
@@ -73,6 +80,7 @@ async def test_evaluate_without_reviewer_reports_skipped_review_and_unknown_hits
         label="n",
         pipeline={},
         expected={"03": []},
+        now=system.local_now,
     )
     assert (await ev2([("03", REQ)])).ideas[0].precheck_hit is True  # 근접 알림만이면 적중
     text = eval_markdown([{"label": "none", "pipeline": {}, "ideas": [], "totals": {}}], date="d")

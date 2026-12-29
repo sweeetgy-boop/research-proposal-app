@@ -9,8 +9,10 @@ from pathlib import Path
 
 import pytest
 
+from rra.adapters.backup import BackupShelf
 from rra.adapters.fake.photos import InMemoryPhotoUploadLog
 from rra.adapters.photos.file_store import FilePhotoStore
+from rra.adapters.photos.spool import PhotoSpool
 from rra.application.ports.photos import StoredPhoto
 from rra.application.usecases.maintain_db import BackupDatabase
 from rra.application.usecases.photos import PhotoProblemError, PhotoStaging, SweepPhotos
@@ -36,7 +38,7 @@ def staging(tmp_path, *, store=None, settings=None, intake=None, clock=lambda: T
         intake or FakePhotoIntake(),
         InMemoryPhotoUploadLog(),
         settings or PhotoSettings(),
-        tmp_dir=tmp_path / "photos" / "tmp",
+        spool=PhotoSpool(tmp_path / "photos" / "tmp"),
         clock=clock,
     )
 
@@ -129,7 +131,11 @@ async def test_backup_keeps_one_photo_store_and_lists_per_copy(tmp_path):
     ticks = iter(datetime(2026, 12, d, 3, 30) for d in range(1, 20))
     swept = []
     backup = BackupDatabase(
-        FakeDb(), clock=lambda: next(ticks), photos=store, before=lambda: swept.append(1)
+        FakeDb(),
+        clock=lambda: next(ticks),
+        photos=store,
+        before=lambda: swept.append(1),
+        shelf=BackupShelf(),
     )
     out = tmp_path / "backups"
     out.mkdir()

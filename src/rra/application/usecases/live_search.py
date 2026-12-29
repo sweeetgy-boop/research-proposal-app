@@ -47,6 +47,7 @@ from rra.application.ports import (
     TextScorerPort,
     TimedAvailabilityPort,
 )
+from rra.application.ports.clock import UnixTime
 from rra.domain.models import Document, ProposalRequest
 from rra.domain.models.live_search import (
     LIVE_SOURCES,
@@ -270,7 +271,7 @@ class LiveSearch:
         user_terms: bool = False,
         scorer: TextScorerPort | None = None,
         clock: Callable[[], float] = time.monotonic,
-        wall_clock: Callable[[], float] = time.time,
+        wall_clock: UnixTime,
     ):
         self.config = config
         self.repo = repo

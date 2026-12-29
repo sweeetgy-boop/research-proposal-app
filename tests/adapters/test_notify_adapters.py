@@ -41,6 +41,7 @@ from rra.application.ports.notifier import (
 )
 from rra.domain.models.notification import JobRun, MailFailure, Notification, NotifyPrefs
 from rra.domain.rules.notify import ADMIN_BOX
+from tests.ids import new_notification_id
 
 STAFF = "staff-0123456789ab"
 OTHER = "staff-ffffffffffff"
@@ -51,7 +52,9 @@ PASSWORD = "fixture-not-a-real-password"  # noqa: S105 — 시험용으로 지�
 
 def note(title="알림", **over) -> Notification:
     base = dict(audience="user", user=STAFF, kind="deadline", title=title, link="/projects")
-    return Notification(**{**base, "created_at": "2026-12-19T00:00:00+00:00", **over})
+    return Notification(
+        **{"id": new_notification_id(), **base, "created_at": "2026-12-19T00:00:00+00:00", **over}
+    )
 
 
 def mode(path) -> int:
@@ -162,7 +165,9 @@ def test_inbox_refuses_names_that_are_not_owner_keys(inbox, bad):
 
 
 def test_admin_inbox_is_one_box_with_a_failure_log(admin_inbox):
-    admin = Notification(audience="admin", kind="feedback", title="건의", link="/admin")
+    admin = Notification(
+        id=new_notification_id(), audience="admin", kind="feedback", title="건의", link="/admin"
+    )
     admin_inbox.add(ADMIN_BOX, admin, keep=10)
     assert [n.title for n in admin_inbox.items(ADMIN_BOX)] == ["건의"]
     assert admin_inbox.mark_read(ADMIN_BOX, None, "2026-12-19T01:00:00+00:00") == 1
@@ -208,7 +213,11 @@ def test_files_are_private(tmp_path):
     inbox, admin = FileInbox(root), FileAdminInbox(root)
     inbox.add(STAFF, note(), keep=10)
     inbox.save_prefs(STAFF, NotifyPrefs(email=ADDRESS))
-    admin.add(ADMIN_BOX, Notification(audience="admin", kind="system", title="안내"), keep=10)
+    admin.add(
+        ADMIN_BOX,
+        Notification(id=new_notification_id(), audience="admin", kind="system", title="안내"),
+        keep=10,
+    )
     admin.record(
         MailFailure(at="2026-12-19T00:00:00+00:00", audience="user", kind="share", error="tls"),
         keep=10,

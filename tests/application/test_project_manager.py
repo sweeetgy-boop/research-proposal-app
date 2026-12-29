@@ -57,7 +57,7 @@ def make(store=None, **settings):
         settings=ProjectSettings(**settings),
         clock=Clock(),
         today=lambda: TODAY,
-        token=lambda: next(tokens),
+        new_token=lambda _size: next(tokens),
     )
     return manager, store
 

@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from rra.adapters.backup import BackupShelf
 from rra.adapters.persistence.restore import FileBackupRestore
 from rra.adapters.runs.archive import TarRunArchive
 from rra.application.ports import ArchiveRejected, BackupRestorePort, RestoreRefused
@@ -66,6 +67,7 @@ def _backup(tmp_path, runs, photos, ticks):
         clock=lambda: next(ticks),
         photos=FakePhotos(photos),
         runs=TarRunArchive(runs),
+        shelf=BackupShelf(),
     )
 
 
@@ -160,7 +162,9 @@ async def test_restore_reports_missing_photo_and_rejects_unsafe_listing(tmp_path
 
 async def test_old_copy_without_runs_archive_is_restored_but_not_complete(tmp_path):
     runs, photos = _world(tmp_path)
-    old = BackupDatabase(SqliteMaintenance(), clock=lambda: datetime(2026, 12, 1, 3, 30))
+    old = BackupDatabase(
+        SqliteMaintenance(), clock=lambda: datetime(2026, 12, 1, 3, 30), shelf=BackupShelf()
+    )
     report = await old(tmp_path / "bk", keep=7)
     to = tmp_path / "restored"
     got = RestoreBackup(FileBackupRestore(), TarRunArchive(to / "runs"))(report.path, to)

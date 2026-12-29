@@ -8,10 +8,10 @@ notice_id 로 이어진다.
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from datetime import date
 
 from rra.application.ports import DocumentRepository
+from rra.application.ports.clock import Today
 from rra.domain.models import MAX_NOTICE_MATCHES, Chunk, Document, NoticeMatch, ProposalRequest
 from rra.domain.rules.notices import days_left, is_open, parse_date
 from rra.domain.rules.retrieval_scope import NOTICE_DOC_TYPES
@@ -26,7 +26,7 @@ class NoticeMatcher:
         *,
         k: int = MAX_NOTICE_MATCHES,
         search_multiplier: int = 6,
-        today: Callable[[], date] = date.today,
+        today: Today,
     ):
         self.repo = repo
         self.k = k

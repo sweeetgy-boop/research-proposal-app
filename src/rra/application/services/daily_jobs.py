@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any
 
+from rra.application.ports.clock import Clock
 from rra.application.ports.notifier import JobStatePort
 from rra.application.ports.task_runner import TaskRunner
 from rra.domain.models.notification import JobRun
@@ -49,10 +50,6 @@ class ManualRun:
 LOOP_KEY = "notify-daily-jobs"
 
 
-def _local_now() -> datetime:
-    return datetime.now().astimezone()
-
-
 async def _no_sleep(_seconds: float) -> None:
     return None
 
@@ -62,9 +59,9 @@ class DailyJobs:
         self,
         state: JobStatePort,
         *,
+        now: Clock,  # 서버 시간대가 붙은 시각
         settings: rules.DailySettings | None = None,
         tasks: TaskRunner | None = None,
-        now: Callable[[], datetime] = _local_now,
         sleep: Callable[[float], Awaitable[None]] = _no_sleep,
         periodic: bool = False,
         job_timeout: float | None = None,

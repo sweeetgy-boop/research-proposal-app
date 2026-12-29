@@ -8,6 +8,7 @@ import re
 import openpyxl
 import pytest
 
+from rra.adapters import system
 from rra.adapters.auth import FileAuthStore, RosterReader
 from rra.adapters.sources._sandbox import SandboxLimits
 from rra.application.ports import AuthStorePort, RosterReaderPort, RosterReadError
@@ -135,7 +136,7 @@ def test_store_import_merges_replaces_dry_runs_and_login_normalizes(tmp_path):
             assert value not in body
 
     # 로그인 입력도 같은 정규화: 공백·하이픈 무시
-    login = Login(FileAuthStore(tmp_path / "auth"))
+    login = Login(FileAuthStore(tmp_path / "auth"), clock=system.unix_time)
     assert login.staff(" 00-123-45 ").principal.kind == "staff"
     assert login.staff("0012346").principal.id == login.staff("00 12 346").principal.id
     with pytest.raises(LoginFailed):
@@ -147,7 +148,7 @@ def test_store_import_merges_replaces_dry_runs_and_login_normalizes(tmp_path):
 def test_store_sees_file_changes_without_restart(tmp_path):
     """api 가 띄워 둔 저장소 객체는 로그인마다 staff.json 을 다시 읽는다."""
     running = FileAuthStore(tmp_path / "auth")
-    login = Login(running)
+    login = Login(running, clock=system.unix_time)
     with pytest.raises(LoginFailed):
         login.staff("0012345")
     ImportStaff(FileAuthStore(tmp_path / "auth")).run([(2, "0012345")])

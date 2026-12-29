@@ -10,6 +10,7 @@ import pytest
 from rra.domain.models.notification import Notification
 from tests.entrypoints.test_api import AUTH
 from tests.entrypoints.test_projects_api import client_for, guest, make_app, make_settings, staff
+from tests.ids import new_notification_id
 
 ADDRESS = "fixture-not-a-person-01@korail.com"
 SMTP_ENV = {
@@ -38,7 +39,7 @@ async def owner_key(app, c, headers) -> str:
 
 def note(user, title="지어낸 과제 — 착수보고회 7일 전", **over) -> Notification:
     base = dict(audience="user", user=user, kind="deadline", title=title, link="/projects")
-    return Notification(**{**base, **over})
+    return Notification(**{"id": new_notification_id(), **base, **over})
 
 
 async def test_my_inbox_lists_newest_first_and_marks_read(tmp_path):

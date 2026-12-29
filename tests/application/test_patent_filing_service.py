@@ -10,6 +10,7 @@ from datetime import date
 
 import pytest
 
+from rra.adapters import system
 from rra.adapters.fake.patents import MemoryPatentFilingStore
 from rra.adapters.patents import FilePatentFilingStore
 from rra.application.ports import ProjectNotFound
@@ -146,5 +147,5 @@ def test_patent_desk_hands_over_and_never_raises():
 
     projects = FakeProjects()
     projects.add(project("prior_art"))
-    desk.filing = PatentFiling(MemoryPatentFilingStore(), projects)
+    desk.filing = PatentFiling(MemoryPatentFilingStore(), projects, today=system.today)
     assert desk.patent_filing(OWNER, PID) == (True, False)

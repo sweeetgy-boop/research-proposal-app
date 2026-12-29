@@ -1,6 +1,7 @@
 """llm-bench 유스케이스·보고 — FakeLLM 으로 지표 집계, Markdown 표."""
 
 import json
+from datetime import datetime
 
 from rra.application.usecases.bench import BenchGenerate
 from rra.application.usecases.generate_proposal import GenerateProposal
@@ -77,7 +78,7 @@ async def test_bench_collects_metrics_per_idea_and_totals():
         context_length=32768,
         rss_sampler=lambda: 4321.0,
         clock=lambda: next(ticks),
-        now=lambda: "2026-10-26T00:00:00",
+        now=lambda: datetime(2026, 10, 26),
     )
     req = ProposalRequest(current_state="a", root_cause="b", limitation="c", goal="d")
     result = await bench([("idea1", req)])

@@ -21,9 +21,9 @@ import math
 import random
 import time
 from collections.abc import Callable, Mapping, Sequence
-from datetime import datetime
 from typing import Any
 
+from rra.application.ports.clock import Clock
 from rra.application.ports.eval_store import ReplayCountsPort
 from rra.application.usecases.similar_rows import recommend_mode
 from rra.domain.models.eval_problem import EvalProblem
@@ -44,10 +44,6 @@ NO_CHOICES: dict[str, str] = {}
 Progress = Callable[[str], None]
 
 
-def _now_iso() -> str:
-    return datetime.now().astimezone().isoformat(timespec="seconds")
-
-
 class EvaluateSuite:
     def __init__(
         self,
@@ -55,6 +51,7 @@ class EvaluateSuite:
         *,
         suite: str,
         seed: int,
+        now: Clock,  # 서버 시간대가 붙은 시각 — 기록의 시작 시각
         repeats: int = 1,
         label: str = "",
         commit: str = "",
@@ -73,11 +70,11 @@ class EvaluateSuite:
         self.recommender = recommender
         self.replay = replay
         self.budget_exhausted = budget_exhausted
-        self._clock = clock
+        self._clock, self._now = clock, now
         self._progress = progress
 
     async def __call__(self, problems: Sequence[EvalProblem]) -> EvalResult:
-        started_at = _now_iso()
+        started_at = self._now().isoformat(timespec="seconds")
         t0 = self._clock()
         outcomes: list[list[ProblemOutcome]] = []
         for i, problem in enumerate(problems):

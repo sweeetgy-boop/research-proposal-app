@@ -17,7 +17,6 @@
 
 from __future__ import annotations
 
-import secrets
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -28,26 +27,27 @@ LEVEL_LABELS: dict[str, str] = {"view": "보기만", "comment": "의견 쓰기"}
 
 SHARE_PREFIX = "s-"
 COMMENT_PREFIX = "c-"
+ID_BYTES = 6
 MAX_COMMENT = 5000  # 의견 글의 절대 상한(설정으로 더 줄인다)
 MAX_MEMO = 40
 WHOLE_KEY = "whole"  # 문서 전체에 다는 의견의 항목 key
 WHOLE_TITLE = "문서 전체"
 
 
-def new_share_id() -> str:
-    """`s-<12자 소문자 16진수>`."""
-    return f"{SHARE_PREFIX}{secrets.token_hex(6)}"
+def share_id(token: str) -> str:
+    """`s-<12자 소문자 16진수>` — 임의 글자(`ID_BYTES` 바이트의 16진수)는 밖에서 받는다."""
+    return f"{SHARE_PREFIX}{token}"
 
 
-def new_comment_id() -> str:
+def comment_id(token: str) -> str:
     """`c-<12자 소문자 16진수>`."""
-    return f"{COMMENT_PREFIX}{secrets.token_hex(6)}"
+    return f"{COMMENT_PREFIX}{token}"
 
 
 class Share(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    id: str = Field(default_factory=new_share_id)
+    id: str = Field(min_length=1)
     doc_id: str
     owner: str = Field(min_length=1, max_length=64)  # 공유한 사람 = 문서 주인의 소유자 키
     recipient: str = Field(min_length=1, max_length=64)  # 받는 사람의 소유자 키(가명)
@@ -61,7 +61,7 @@ class Share(BaseModel):
 class ShareComment(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    id: str = Field(default_factory=new_comment_id)
+    id: str = Field(min_length=1)
     doc_id: str
     item_key: str = Field(min_length=1, max_length=64)
     author: str = Field(min_length=1, max_length=64)  # 쓴 사람의 소유자 키

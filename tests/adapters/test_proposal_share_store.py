@@ -16,6 +16,7 @@ from rra.domain.models.run import is_valid_run_id
 from rra.domain.models.shares import Share, ShareComment, SharesSettings
 from rra.settings import Settings
 from tests import shares_store_c0ee2ca9 as old
+from tests.ids import new_comment_id, new_share_id
 
 RUN = "20260101000000-00000001"
 DOC = "d-aaaaaaaaaaaa"
@@ -23,12 +24,19 @@ OWNER = "staff-aaaaaaaaaaaa"
 
 
 def _share(doc_id: str) -> Share:
-    return Share(doc_id=doc_id, owner=OWNER, recipient="staff-bbbbbbbbbbbb", seq=1)
+    return Share(
+        id=new_share_id(), doc_id=doc_id, owner=OWNER, recipient="staff-bbbbbbbbbbbb", seq=1
+    )
 
 
 def _comment(doc_id: str) -> ShareComment:
     return ShareComment(
-        doc_id=doc_id, item_key="objective", author=OWNER, doc_owner=OWNER, body="의견"
+        id=new_comment_id(),
+        doc_id=doc_id,
+        item_key="objective",
+        author=OWNER,
+        doc_owner=OWNER,
+        body="의견",
     )
 
 
@@ -127,6 +135,7 @@ def test_the_app_builds_the_store_in_its_own_folder(tmp_path):
         forms={"bylaw_annex02": None},
         notifier=None,
         clock=lambda: "",
+        new_token=lambda size: "0" * size * 2,
     )
     desk = SimpleNamespace(auth=None, failures={})
     built = shares._proposals(parts, cfg, desk)

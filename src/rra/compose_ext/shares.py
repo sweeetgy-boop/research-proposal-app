@@ -37,6 +37,7 @@ def build(parts):
         parts.notifier,
         cfg,
         clock=parts.clock,
+        new_token=parts.new_token,
         forms=parts.forms,
         readers=_readers(parts),
         notices={DocKind.PROMO: PromoShareNotice()},
@@ -80,6 +81,7 @@ def _proposals(parts, cfg, desk):
         parts.notifier,
         cfg,
         clock=parts.clock,
+        new_token=parts.new_token,
         failures=desk.failures,
     )
 

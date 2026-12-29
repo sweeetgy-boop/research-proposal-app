@@ -8,12 +8,14 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from rra.adapters import system
 from rra.adapters.fake.notify import MemoryAdminInbox, MemoryInbox
 from rra.application.ports.notifier import NotifierPort
 from rra.application.services.notify_router import NotifyRouter
 from rra.domain.models.notification import MailNote, Notification, NotifyPrefs
 from rra.domain.rules import notify as rules
 from tests.fakes import FakeMailSender, FakeTaskRunner
+from tests.ids import new_notification_id
 
 STAFF = "staff-0123456789ab"
 ADDRESS = "fixture-not-a-person-01@korail.com"
@@ -53,6 +55,7 @@ class Kit:
             admin_to=admin_to,
             clock=self.clock,
             sleep=self._sleep,
+            new_token=system.new_token,
         )
 
     async def _sleep(self, seconds):
@@ -76,7 +79,7 @@ def user_note(**over) -> Notification:
         title="지어낸 과제 — 착수보고회 7일 전",
         link="/projects/p-0123456789ab",
     )
-    return Notification(**{**base, **over})
+    return Notification(**{"id": new_notification_id(), **base, **over})
 
 
 def admin_note(**over) -> Notification:
@@ -88,7 +91,7 @@ def admin_note(**over) -> Notification:
         actor=STAFF,
         mail=MailNote(subject="[Research Studio] 오류 또는 건의 — 초안 화면", lines=["시험 내용"]),
     )
-    return Notification(**{**base, **over})
+    return Notification(**{"id": new_notification_id(), **base, **over})
 
 
 QUEUED = ("mail", "queued", "")
@@ -526,3 +529,18 @@ async def test_inbox_keeps_only_the_recent_ones():
         await kit.router.notify(user_note(title=f"알림 {index}"))
     titles = [n.title for n in kit.inbox.items(STAFF)]
     assert titles == [f"알림 {index}" for index in range(3, 13)]
+
+
+async def test_router_gives_a_number_to_notifications_without_one():
+    """만든 쪽이 비워 둔 번호는 라우터가 채운다 — 모델은 번호를 스스로 만들지 않는다(ADR 0139)."""
+    kit = Kit()
+    await kit.router.notify(user_note(id=""))
+    await kit.router.notify(user_note(id=""))
+    given = user_note()
+    await kit.router.notify(given)
+    first, second, third = (n.id for n in kit.inbox.items(STAFF))
+    assert (
+        all(rules.is_notification_id(i) for i in (first, second))
+        and len({first, second, third}) == 3
+    )
+    assert given.id in (first, second, third)

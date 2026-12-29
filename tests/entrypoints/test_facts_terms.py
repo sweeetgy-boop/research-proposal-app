@@ -10,6 +10,7 @@ from decimal import Decimal
 import httpx
 import yaml
 
+from rra.adapters import system
 from rra.application.usecases.extract_facts import ExtractTableFacts
 from rra.application.usecases.term_candidates import ExtractTermCandidates
 from rra.domain.models import Chunk, Document, ParsedTable, TableFact
@@ -158,7 +159,10 @@ def test_cli_terms_candidates_writes_two_files(monkeypatch, capsys, tmp_path):
     from rra.adapters.terms import write_candidates
 
     usecase = ExtractTermCandidates(
-        repo, KeywordRule(), config=CandidateConfig(min_doc_freq=1, generic_doc_ratio=0.9)
+        repo,
+        KeywordRule(),
+        config=CandidateConfig(min_doc_freq=1, generic_doc_ratio=0.9),
+        today=system.today,
     )
     monkeypatch.setattr("rra.composition.load_settings", lambda: None)
     monkeypatch.setattr(

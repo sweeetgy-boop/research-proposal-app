@@ -9,9 +9,9 @@ LLM 은 판단에 쓰지 않는다. 모든 호출은 ToolCall 로 trace 에 남�
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 
 from rra.application.ports import DocumentRepository
+from rra.application.ports.clock import Stamp
 from rra.application.services.run_manager import DraftView, RunManager
 from rra.application.usecases.clarify_input import ClarifyInput, apply_answers
 from rra.application.usecases.differentiate import Differentiate
@@ -60,10 +60,6 @@ class IntakeResult:
     recommendations: RecommendationResult | None = None
 
 
-def _utcnow() -> str:
-    return datetime.now(UTC).isoformat(timespec="seconds")
-
-
 class ProposalAssistant:
     def __init__(
         self,
@@ -71,8 +67,8 @@ class ProposalAssistant:
         manager: RunManager,
         repo: DocumentRepository,
         *,
+        clock: Stamp,
         user: str = "local",
-        clock=_utcnow,
         max_trace: int = 200,
         differentiate: Differentiate | None = None,
         recommend: RecommendProjects | None = None,

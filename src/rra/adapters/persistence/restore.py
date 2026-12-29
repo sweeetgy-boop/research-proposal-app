@@ -22,6 +22,16 @@ class FileBackupRestore:
     def __init__(self, *, max_listing_bytes: int = 64 << 20):
         self.max_listing_bytes = int(max_listing_bytes)
 
+    def has_file(self, path: Path) -> bool:
+        return Path(path).is_file()
+
+    def names(self, folder: Path) -> list[str]:
+        return sorted(p.name for p in Path(folder).iterdir())
+
+    def size_of(self, path: Path) -> int | None:
+        path = Path(path)
+        return path.stat().st_size if path.is_file() and not path.is_symlink() else None
+
     def prepare(self, to: Path) -> None:
         to = Path(to)
         if to.is_symlink():

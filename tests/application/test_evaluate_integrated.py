@@ -16,6 +16,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from rra.adapters import system
 from rra.application.usecases.evaluate import (
     EvalIdea,
     EvalResult,
@@ -111,6 +112,7 @@ async def test_final_review_and_finalize_are_recorded_with_quality_and_live_shar
         final_review=True,
         finalize=True,
         verify_hwpx=lambda data: checked.append(data) or data.startswith(b"{"),
+        now=system.local_now,
     )
     result = await ev([("01", req)])
     (a,) = result.ideas
@@ -144,7 +146,9 @@ async def test_final_review_and_finalize_are_recorded_with_quality_and_live_shar
 async def test_finalize_without_final_review_records_rejection_and_bad_hwpx(req, repo):
     g = gen(repo, KeyedLLM(remote_answers()))
     mgr, _ = manager(g, reviewer=reviewer_for(g, [FINAL_REPLY]), first_pass=False)
-    ev = EvaluateQuality(mgr, FakePrecheck(), label="x", pipeline={}, finalize=True)
+    ev = EvaluateQuality(
+        mgr, FakePrecheck(), label="x", pipeline={}, finalize=True, now=system.local_now
+    )
     (a,) = (await ev([("01", req)])).ideas
     assert a.finalized is False and a.hwpx_ok is False and a.finalize_error == "FinalizeRejected"
     assert a.final_status == "drafted" and a.final_review_status is None
@@ -159,6 +163,7 @@ async def test_finalize_without_final_review_records_rejection_and_bad_hwpx(req,
         final_review=True,
         finalize=True,
         verify_hwpx=lambda data: False,
+        now=system.local_now,
     )
     (b,) = (await ev2([("01", req)])).ideas
     assert b.finalized is True and b.hwpx_ok is False
@@ -168,7 +173,11 @@ async def test_empty_draft_and_review_support_mismatch_from_the_draft_review():
     mgr, store, _ = build(
         review=reply("A", support=[{"sentence_id": "s:method:0", "support": "불일치"}])
     )
-    (a,) = (await EvaluateQuality(mgr, FakePrecheck(), label="q", pipeline={})([("01", REQ)])).ideas
+    (a,) = (
+        await EvaluateQuality(mgr, FakePrecheck(), label="q", pipeline={}, now=system.local_now)(
+            [("01", REQ)]
+        )
+    ).ideas
     assert a.valid and a.review_mismatch == 1 and not a.empty_draft
     # 버전이 없는 상태(invalid run) 는 빈 초안
     idea = EvalIdea(name="n", run_id=a.run_id, status="invalid", seconds=0)
@@ -181,7 +190,7 @@ async def test_empty_draft_and_review_support_mismatch_from_the_draft_review():
         figures=[],
         status="invalid",
     )
-    ev = EvaluateQuality(mgr, FakePrecheck(), label="q", pipeline={})
+    ev = EvaluateQuality(mgr, FakePrecheck(), label="q", pipeline={}, now=system.local_now)
     await ev._quality(idea, state)
     assert idea.empty_draft and idea.cited_docs == 0
 
@@ -261,6 +270,7 @@ async def test_concurrent_mode_batch_wall_clock_is_below_the_sum_of_draft_times(
         concurrent=3,
         expected={"01": ["own:1"]},
         clock=time.perf_counter,
+        now=system.local_now,
     )
     ideas = [(f"0{i}", req) for i in range(1, 5)]  # 3 + 1 → 묶음 2개
     result = await ev(ideas)
@@ -281,9 +291,9 @@ async def test_concurrent_mode_batch_wall_clock_is_below_the_sum_of_draft_times(
 async def test_sequential_mode_is_unchanged_by_default(req, repo):
     remote = KeyedLLM(delay=0.01)
     mgr, _ = manager(gen(repo, remote, keys=["problem", "prior_work"]), run_slot=CountingPool(3))
-    result = await EvaluateQuality(mgr, FakePrecheck(), label="s", pipeline={})(
-        [("01", req), ("02", req)]
-    )
+    result = await EvaluateQuality(
+        mgr, FakePrecheck(), label="s", pipeline={}, now=system.local_now
+    )([("01", req), ("02", req)])
     assert result.mode == "sequential" and result.batches == []
     assert all(i.batch is None for i in result.ideas)
     assert mgr.run_slot.max_active == 1  # 차례로
@@ -341,7 +351,13 @@ async def test_report_compares_new_result_with_a_baseline_missing_new_fields(req
     g = gen(repo, KeyedLLM(remote_answers()))
     mgr, _ = manager(g, reviewer=reviewer_for(g, [FINAL_REPLY]), first_pass=False)
     new = await EvaluateQuality(
-        mgr, FakePrecheck(), label="B", pipeline={}, final_review=True, finalize=True
+        mgr,
+        FakePrecheck(),
+        label="B",
+        pipeline={},
+        final_review=True,
+        finalize=True,
+        now=system.local_now,
     )([("01", req)])
     data = json.loads(json.dumps(new.to_dict(), ensure_ascii=False))
     data["totals"]["live_sources"] = {

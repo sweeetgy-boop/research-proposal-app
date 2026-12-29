@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 
+from rra.adapters import system
 from rra.application.usecases.argon_first import ArgonFirst
 from rra.application.usecases.patents import NotAPlan, PatentDesk, ProjectMismatch, WrongStep
 from rra.application.usecases.proposal_values import ProposalNotReady
@@ -239,6 +240,7 @@ def make(responses=None, *, llm=None, live=None, remote_internal=True, values=No
         floor=RelevanceFloor(min_per_source=0),
         clock=lambda: NOW,
         remote_internal=remote_internal,
+        today=system.today,
     )
     desk.scopes = scopes
     return desk, projects, llm

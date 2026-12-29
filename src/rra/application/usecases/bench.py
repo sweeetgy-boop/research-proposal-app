@@ -21,6 +21,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
+from rra.application.ports.clock import Clock
 from rra.application.usecases.generate_proposal import GenerateProposal
 from rra.domain.models import ProposalRequest
 from rra.domain.rules.lint import FOREIGN_SCRIPT, NO_RELEVANT_EVIDENCE, UNSUPPORTED_NUMBER
@@ -136,12 +137,12 @@ class BenchGenerate:
         generate: GenerateProposal,
         *,
         label: str,
+        now: Clock,  # 서버의 벽시계 — 기록의 시작 시각
         model: str | None = None,
         profile: str | None = None,
         context_length: int | None = None,
         rss_sampler: Callable[[], float | None] | None = None,
         clock: Callable[[], float] = time.monotonic,
-        now: Callable[[], str] | None = None,
     ):
         self.generate = generate
         self.label = label
@@ -150,10 +151,10 @@ class BenchGenerate:
         self.context_length = context_length
         self.rss_sampler = rss_sampler
         self.clock = clock
-        self.now = now or (lambda: time.strftime("%Y-%m-%dT%H:%M:%S"))
+        self.now = now
 
     async def __call__(self, ideas: list[tuple[str, ProposalRequest]]) -> BenchResult:
-        started = self.now()
+        started = f"{self.now():%Y-%m-%dT%H:%M:%S}"
         t0 = self.clock()
         results: list[IdeaResult] = []
         max_rss: float | None = None
