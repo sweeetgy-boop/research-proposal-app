@@ -287,6 +287,10 @@ cd ~/projects/research-proposal-app && uv pip install -e ".[server]" && tools/de
 - `rra db backup --out data/backups --keep 7` 은 `rra-YYYYMMDD-HHMMSS.sqlite` 사본을 만들고 7벌만 남긴다
   (`tests/deploy/test_launchd_plists.py` 가 plist 의 `--keep 7` 과 회전을 함께 검사한다). 사본 옆에 같은 이름으로
   양식 원본·사진 목록(`.photos.json`, 사진은 창고 `photos/`)·run 폴더 묶음(`.runs.tar.gz`, ADR 0087 — 락·임시 파일 제외)·알림 폴더 묶음(`.notifications.tar.gz`, ADR 0093)·기능 데이터 묶음(`.feedback.tar.gz` = 오류·건의 접수 `data/feedback/reports/` — 같은 폴더의 선택 기록 `*.jsonl` 은 넣지 않는다, `.deadlines.tar.gz` = 기한 알림 보낸 기록 `data/deadlines/`, ADR 0102, `.shares.tar.gz` = 공유 목록·의견 `data/shares/`, ADR 0103 — #243)이 붙고 사본과 함께 지워진다. 폴더가 없으면 빈 묶음이다. `data/auth/` 는 아직 묶지 않는다(비밀 키와 함께 다뤄야 해서 따로 결정).
+- 빠진 정기 백업(ADR 0129): 맥이 꺼져 있던 시각의 예약은 다시 돌지 않는다. 앱이 뜨면 바로, 그 뒤 30분마다 살펴보고 빠졌으면 같은 백업을 한 번 한 뒤
+  관리자 알림을 보낸다(`config/backup.yaml` — 정기 시각·보관 수는 `com.rra.backup.plist` 와 같아야 한다). 같은 폴더의 백업은 한 번에 하나만 돈다.
+  "사본이 온전하지 않습니다" 알림은 DB 가 손상됐다는 뜻이다 — 온전한 옛 사본은 지워지지 않으니 자료를 점검한다. "다른 백업이 끝나지 않고 있습니다"
+  는 멈춘 `rra db backup` 프로세스를 사람이 확인하라는 뜻이다(앱은 끝내지 않는다).
 - 되살리기(ADR 0087): `rra db restore --from data/backups/rra-YYYYMMDD-HHMMSS.sqlite --to <빈 폴더>` — 운영 데이터는 건드리지 않고
   `<빈 폴더>/data/rra.sqlite`·`data/photos/`·`data/notifications/`·`data/feedback/reports/`·`data/deadlines/`·`data/shares/`·`runs/`(과제 `_projects/`·작업 문서 `_docs/` 포함)·`extras/`(양식 원본 등)로 푼다. 출력의 표·행 수, run 폴더·파일 수, 사진 장수를 확인하고
   (사진이 창고에 없으면 종료 코드 1), `RRA_DATA_DIR=<빈 폴더>/data RRA_RUNS_DIR=<빈 폴더>/runs` 로 띄워 본다. 운영으로 되돌릴 때는 API 를

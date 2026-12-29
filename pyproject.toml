@@ -251,6 +251,22 @@ forbidden_modules = ["rra.adapters.llm", "rra.adapters.sources", "rra.adapters.p
                      "rra.adapters.auth", "rra.adapters.notify", "rra.adapters.shares", "httpx"]
 
 [[tool.importlinter.contracts]]
+name = "backup watch adapters never read documents, call AI or send mail"
+type = "forbidden"
+source_modules = ["rra.adapters.backup"]
+forbidden_modules = ["rra.adapters.runs", "rra.adapters.persistence", "rra.adapters.llm",
+                     "rra.adapters.rendering", "rra.adapters.sources", "rra.adapters.photos",
+                     "rra.adapters.auth", "rra.adapters.notify", "httpx"]
+
+[[tool.importlinter.contracts]]
+name = "backup watch flow and rules touch files only through ports"
+type = "forbidden"
+source_modules = ["rra.application.services.backup_watch", "rra.application.ports.backup_watch",
+                  "rra.domain.rules.backup_schedule"]
+forbidden_modules = ["os", "shutil", "tempfile", "yaml", "subprocess", "sqlite3", "fcntl",
+                     "rra.application.usecases.maintain_db"]
+
+[[tool.importlinter.contracts]]
 name = "share body rules build text only — no I/O, no clock"
 type = "forbidden"
 source_modules = ["rra.domain.rules.share_items", "rra.domain.rules.shared_view"]
