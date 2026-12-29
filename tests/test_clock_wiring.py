@@ -10,6 +10,7 @@ SRC = Path(__file__).parents[1] / "src" / "rra"
 
 WIRED = {
     ("BackupDatabase", "clock", "local_now"),
+    ("BackupShelf", "clock", "utc_now"),
     ("BackupWatch", "now", "local_now"),
     ("BenchGenerate", "now", "local_now"),
     ("DailyJobs", "now", "local_now_with_zone"),

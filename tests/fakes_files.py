@@ -4,9 +4,13 @@
 from __future__ import annotations
 
 import tempfile
+from hashlib import sha256
 from pathlib import Path, PurePath
 
 import yaml
+
+from rra.application.ports.maintenance import StoredCopy
+from rra.domain.rules.backup_archive import photo_record, record_beside, stored_photo_action
 
 
 class MemoryShelf:
@@ -45,10 +49,23 @@ class MemoryShelf:
 
     def add_photo(self, store, rel, src):
         stored, body = self.files.get(store / rel), self.files.get(src)
-        new = stored is None or (body is not None and len(stored) < len(body))
-        if new:
+        beside = [(p.parent / (record_beside(p.name) or "")) for p in (src, store / rel)]
+        records = [photo_record(self.files.get(p)) for p in beside if record_beside(rel)]
+        record = next(filter(None, records), None)
+        action = "copy"
+        if stored is not None:
+            action = stored_photo_action(
+                len(stored),
+                None if body is None else len(body),
+                record,
+                stored_digest=lambda: sha256(stored).hexdigest(),
+                source_digest=lambda: sha256(body).hexdigest(),
+            )
+        if action == "copy":
             self.files[store / rel] = self.files[src]
-        return new, len(self.files[store / rel])
+        size = len(self.files[store / rel])
+        wrong = record is not None and size != record.bytes
+        return StoredCopy(action == "copy", size, action == "doubt" or wrong)
 
     def write_listing(self, listing, rows):
         self.log.append(f"list {listing.name}")

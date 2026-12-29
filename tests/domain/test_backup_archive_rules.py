@@ -1,18 +1,22 @@
 """백업 묶음 규칙 (ADR 0087) — 안전한 상대 경로·임시 파일·사본 옆 파일 분류."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
 
 from rra.domain.rules.backup_archive import (
+    PhotoRecord,
     copy_family,
     copy_file,
     extra_file,
     inside_store,
+    is_fresh_piece,
     is_scratch,
     is_torn,
     listing_file,
     notifications_file,
+    photo_record,
+    record_beside,
     restorable,
     runs_file,
     safe_relpath,
@@ -116,3 +120,36 @@ def test_photo_store_paths_and_strays():
 def test_torn_and_restorable_photos():
     assert is_torn(1, 2) and not is_torn(2, 2) and not is_torn(3, 2)
     assert [restorable(size, 2) for size in (None, 1, 2, 3)] == ["missing", "short", "ok", "larger"]
+
+
+SHA = "a" * 64
+
+
+def test_restorable_believes_the_record_first():
+    kept = PhotoRecord(4, SHA)
+    seen = [(4, 4), (4, 2), (4, 9), (2, 2), (2, 1), (5, 5), (None, 4)]
+    states = [restorable(size, listed, kept, lambda: SHA) for size, listed in seen]
+    assert states == ["ok", "larger", "ok", "short", "short", "damaged", "missing"]
+    assert restorable(4, 4, kept, lambda: "b" * 64) == "damaged"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [None, b"", b"{", b"[]", b"3", b"\xff", b'{"bytes": 3}', b'{"bytes": 3, "sha256": "x"}']
+    + [f'{{"bytes": {n}, "sha256": "{SHA}"}}'.encode() for n in ("0", "-1", "true", "2.0", '"3"')]
+    + [b'{"bytes": 3, "sha256": 7}', b"[" * 100_000],
+)
+def test_broken_record_is_no_record(body):
+    assert photo_record(body) is None
+
+
+def test_record_is_read_only_for_photos():
+    assert photo_record(f'{{"bytes": 3, "sha256": "{SHA}"}}'.encode()) == PhotoRecord(3, SHA)
+    names = ["u/runs/r/a.jpg", "u/a.png", "u/a.json", "u/a"]
+    assert [record_beside(n) for n in names] == ["u/runs/r/a.json", "u/a.json", None, None]
+
+
+def test_fresh_piece():
+    now = datetime(2026, 12, 30, 3, 30)
+    ages = [timedelta(seconds=s) for s in (-5, 0, 59, 60)]
+    assert [is_fresh_piece(now - age, now) for age in ages] == [True, True, True, False]

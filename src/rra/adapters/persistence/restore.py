@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sqlite3
@@ -16,6 +17,7 @@ from rra.application.ports.maintenance import ArchiveRejected, RestoreRefused
 DIR_MODE = 0o700
 FILE_MODE = 0o600
 _CHUNK = 1 << 20
+_MAX_RECORD = 64 << 10  # 사진 옆 기록은 수백 바이트다
 
 
 class FileBackupRestore:
@@ -31,6 +33,20 @@ class FileBackupRestore:
     def size_of(self, path: Path) -> int | None:
         path = Path(path)
         return path.stat().st_size if path.is_file() and not path.is_symlink() else None
+
+    def read_record(self, path: Path) -> bytes | None:
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+            with os.fdopen(fd, "rb") as f:
+                body = f.read(_MAX_RECORD + 1)
+        except OSError:
+            return None
+        return body if len(body) <= _MAX_RECORD else None
+
+    def sha256_of(self, path: Path) -> str:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(fd, "rb") as f:
+            return hashlib.file_digest(f, "sha256").hexdigest()
 
     def prepare(self, to: Path) -> None:
         to = Path(to)
