@@ -5,11 +5,13 @@
 - DELETE /v1/editor/{ref}/working       자동 저장해 둔 글·남은 글 버리기
 - POST   /v1/editor/{ref}/versions      [저장] — 새 버전 (같은 내용이면 그대로)
 - POST   /v1/editor/{ref}/restore       이전 버전의 내용으로 새 버전
+- GET    /v1/editor/ai/actions          고른 문단을 AI 로 고치는 방식과 상한 (ADR 0134)
+- POST   /v1/editor/{ref}/ai/rewrite    고친 글의 후보와 차이 — 저장하지 않는다
 
 ref 는 제안서 번호 또는 작업 문서 번호. **자기 것만** — 소유 확인은 기존 `own_run`·`own_doc`
 (남의 것·없는 것·공유받은 것은 404, 잠긴 문서는 409). 작업 문서는 공용 경로와 같은 저장 규칙
-(`ctx.guard_content`)을 거친다. AI·검색을 부르지 않는다. 409 충돌은 `conflict` 에 지금 버전·번호를
-싣는다.
+(`ctx.guard_content`)을 거친다. AI 는 `/ai/rewrite` 만 부른다(끊으면 멈춘다).
+409 충돌은 `conflict` 에 지금 버전·번호를 싣는다.
 """
 
 from __future__ import annotations
@@ -33,10 +35,12 @@ from rra.application.usecases.edit_document import (
     EditRequestIn,
     EditSaved,
 )
-from rra.domain.models.edit_doc import MAX_CELLS, CellPatch
+from rra.application.usecases.rewrite_passage import RewriteRequestIn
+from rra.domain.models.edit_doc import MAX_CELLS, CellPatch, EditParagraph
 from rra.domain.models.review import MAX_MEMO_CHARS
 from rra.domain.rules.edit_map import CellNotEditable, CellRejected
 from rra.domain.rules.project_ids import is_doc_id
+from rra.entrypoints.api.cancellable import cancel_on_disconnect
 from rra.entrypoints.api.context import ApiProblem
 
 NOT_FOUND = "문서를 찾을 수 없습니다."
@@ -72,6 +76,15 @@ class EditorRestoreIn(_In):
     version: int = Field(ge=1, le=100_000)
     base_version: Version
     base_rev: Rev
+
+
+class EditorRewriteIn(_In):
+    base_version: Version
+    base_rev: Rev
+    cell: str = Field(max_length=80)
+    blocks: list[EditParagraph] = Field(max_length=50)
+    action: str = Field(max_length=80)
+    instruction: str = Field(default="", max_length=2000)
 
 
 def register(app, ctx) -> None:
@@ -163,6 +176,9 @@ def register(app, ctx) -> None:
         except (CellRejected, EditRefused) as exc:
             raise ApiProblem(422, ctx.clean(str(exc)), code="edit_rejected") from None
 
+    if desk.rewriter is not None:
+        _register_rewrite(app, ctx, desk.rewriter, base, _own, _answer)
+
     @app.get(base)
     async def open_editor(
         request: Request,
@@ -233,3 +249,36 @@ def register(app, ctx) -> None:
             return {"version": out.version, "rev": out.rev, "saved": out.saved}
 
         return await _answer(work())
+
+
+def _register_rewrite(app, ctx, rewriter, base: str, own, answer) -> None:
+    """고른 문단을 AI 로 고치기 — 후보와 차이만 돌려준다."""
+
+    @app.get(f"{ctx.prefix}/editor/ai/actions")
+    async def editor_rewrite_actions(request: Request) -> Any:
+        ctx.who(request)
+        return rewriter.options()
+
+    @app.post(f"{base}/ai/rewrite")
+    async def rewrite_editor_passage(request: Request, ref: str, body: EditorRewriteIn) -> Any:
+        async def work():
+            owner, rid = await own(request, ref)
+            try:
+                blocks = [
+                    EditParagraph.model_validate(ctx.clean_data(b.model_dump(by_alias=True)))
+                    for b in body.blocks
+                ]
+            except ValidationError:
+                raise CellRejected(BAD_CELLS) from None
+            req = RewriteRequestIn(
+                base_version=body.base_version,
+                base_rev=body.base_rev,
+                cell=body.cell,
+                blocks=blocks,
+                action=body.action,
+                instruction=ctx.clean(body.instruction),
+            )
+            out = await cancel_on_disconnect(request, rewriter.rewrite(owner, rid, req))
+            return ctx.clean_data(out.model_dump(mode="json", by_alias=True))
+
+        return await answer(work())

@@ -18,6 +18,7 @@ import asyncio
 import contextlib
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
+from typing import Any
 from weakref import WeakValueDictionary
 
 from rra.application.ports.editable_doc import (
@@ -105,7 +106,11 @@ class EditDocument:
         memos: EditMemoPort,
         *,
         clock: Callable[[], str],
+        rewriter: Any = None,
     ):
+        """rewriter = 고른 문단 고치기(`rewrite_passage`, ADR 0134) — 없으면 그 주소도 없다.
+        저장과는 이어지지 않는다."""
+        self.rewriter = rewriter
         self.docs = list(docs)
         self.memos = memos
         self.clock = clock
