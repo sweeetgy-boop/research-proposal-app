@@ -106,6 +106,7 @@ class FormDocEditor:
                     state=state,
                     reason=reason,
                     shape=shape,
+                    bullet=item.bullet.strip() if shape == "lines" else "",
                     required=item.required,
                     allow=self.settings.allow(doc.kind, shape),
                     blocks=edit_map.value_blocks(item, value, doc.version),
