@@ -164,9 +164,10 @@ def test_running_lines():
 
 
 def test_chapter_names_in_the_header_place_are_headers_too():
-    names = ["서론"] * 4 + ["현황"] * 4 + ["결론"]
+    """늘 글이 있는 자리면 두 쪽만 되풀이되어도 머리말이다. 한 번뿐인 줄은 본문일 수 있어 둔다."""
+    names = ["서론"] * 4 + ["현황"] * 2 + ["결론"]
     lines = [margin(p, 0, name) for p, name in enumerate(names, 1)]
-    assert len(source_page.running(lines, 9)) == 9
+    assert sorted(source_page.running(lines, 7)) == [(p, 0) for p in range(1, 7)]
 
 
 def test_two_pages_are_not_enough_to_call_it_a_header():

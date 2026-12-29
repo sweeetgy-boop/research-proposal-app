@@ -25,7 +25,7 @@ from rra.adapters.parsing._source_common import (
     style_is_toc,
     style_level,
 )
-from rra.adapters.parsing._source_han import HanObject, HanPara, Line, emit, lay_out
+from rra.adapters.parsing._source_han import MOVED, HanObject, HanPara, Line, emit, lay_out
 from rra.adapters.parsing._source_numbering import Level, Numbering, bullet
 from rra.adapters.sources.alio.extract import hwp as base
 from rra.domain.models.source_raw import (
@@ -37,13 +37,14 @@ from rra.domain.models.source_raw import (
     RawSource,
     RawTable,
 )
-from rra.domain.rules import source_script
+from rra.domain.rules import source_lines, source_script
 from rra.domain.rules.source_text import EQUATION_MARK
 
 BIN_DATA, CHAR_SHAPE, NUMBERING, BULLET, PARA_SHAPE, STYLE = 18, 21, 23, 24, 25, 26
 PARA, TEXT, CHARS, LINES, CTRL, LIST, PAGE_DEF = 66, 67, 68, 69, 71, 72, 73
 SHAPE, TABLE, PICTURE = 76, 77, 85
 TRACK_CHANGE = 96  # DocInfo 에 있으면 변경 추적이 남아 있다
+SPECK = 142  # 0.5 mm — 이보다 작은 것은 점·선이다
 MIN_PICTURE = 1417  # 5 mm (HWPUNIT)
 _FORMATS = {
     0: "digit",
@@ -130,7 +131,8 @@ class _Shape:
 
 @dataclass
 class _Info:
-    chars: list[tuple[float | None, bool, str]] = field(default_factory=list)  # 크기·굵게·첨자
+    # 크기·굵게·첨자·글자를 올리거나 내려 적었는가
+    chars: list[tuple[float | None, bool, str, bool]] = field(default_factory=list)
     tracked: bool = False
     paras: list[_Shape] = field(default_factory=list)
     styles: list[tuple[str, str]] = field(default_factory=list)
@@ -146,7 +148,9 @@ def _info(body: bytes, compressed: bool) -> _Info:
             size = _i32(data, 42)
             flags = _u32(data, 46)
             script = "super" if flags >> 15 & 1 else "sub" if flags >> 16 & 1 else ""
-            out.chars.append((size / 100 if size > 0 else None, bool(flags & 2), script))
+            up = struct.unpack_from("<b", data, 36)[0] if len(data) > 36 else 0  # 영문·수의 자리
+            moved = not script and abs(up) >= MOVED
+            out.chars.append((size / 100 if size > 0 else None, bool(flags & 2), script, moved))
         elif tag == TRACK_CHANGE:
             out.tracked = True
         elif tag == PARA_SHAPE:
@@ -343,7 +347,10 @@ class _Reader:
                 texts.append(self._weigh(added, token.at, spans, weights, texts))
         for control in controls:  # 글 레코드 없이 온 컨트롤
             self._control(control, out, texts, depth)
-        out.text = self.ctx.take("".join(texts))
+        joined, doubts = source_lines.settle("".join(texts))
+        if doubts:
+            self.raw.note("split_number", count=doubts)
+        out.text = self.ctx.take(joined)
         out.size, out.bold = weights.size, weights.all_bold
         for k in range(0, len(lines) - 35, 36):
             out.lines.append(
@@ -368,9 +375,11 @@ class _Reader:
             part = text[max(0, start - at) : max(0, end - at)]
             if part:
                 known = shape < len(self.info.chars)
-                size, bold, script = self.info.chars[shape] if known else (None, False, "")
+                look = self.info.chars[shape] if known else (None, False, "", False)
+                size, bold, script, moved = look
                 weights.add(part, size, bold)
-                out.append(source_script.write(part, script, before))  # type: ignore[arg-type]
+                part = source_script.write(part, script, before)  # type: ignore[arg-type]
+                out.append(source_lines.GONE + part + source_lines.GONE if moved else part)
                 before = before or bool(part.strip())
         return "".join(out)
 
@@ -409,9 +418,13 @@ class _Reader:
             return EQUATION_MARK
         elif kind in _NOTES and depth < MAX_DEPTH:
             paras = [self.para(p, depth + 1) for p in _inside(node.children)]
-            text = " ".join(p.text for p in paras if p.text.strip())
+            text = " ".join(f"{p.marker} {p.text}".strip() for p in paras if p.text.strip())
+            if kind in ("fn  ", "en  "):  # 각주에 든 그림은 본문의 그림으로
+                found = [i for p in paras for o in p.objects for i in o.items]
+                out.objects.extend([HanObject(found)] if found else [])
             if text.strip():
                 self.notes.append((self.at, RawAside(kind=_NOTES[kind], text=text)))
+            return source_lines.GONE
         elif kind in ("tbl ", "gso "):
             if depth >= MAX_DEPTH:
                 self.ctx.truncated = True
@@ -421,6 +434,7 @@ class _Reader:
                 if not out.objects:
                     out.text_first = bool("".join(texts).strip())
                 out.objects.append(made)
+            return source_lines.SEEN
         return ""
 
     def _section(self, node: Node) -> None:
@@ -483,10 +497,21 @@ class _Reader:
         items = self._emit([p for n in inner if n.tag == SHAPE for p in _inside(n.children)], depth)
         if pictures and not 0 < min(wide, high) < MIN_PICTURE:
             items += [self._picture(p) for p in pictures]
+        elif pictures and min(wide, high) >= SPECK:
+            self.raw.note("small_pictures")
         elif "$ole" in kinds:
             items.append(RawFigure(key=self.ctx.key(), lost="embedded_object"))
         elif "$con" in kinds and not pictures:
             items.append(RawFigure(key=self.ctx.key(), lost="drawing"))
+        bare = [
+            n
+            for n in inner
+            if n.tag == SHAPE
+            and n.data[:4][::-1] not in (b"$con", b"$pic")
+            and not any(c.tag == LIST for c in n.children)
+        ]
+        if "$con" in kinds and pictures and bare:
+            self.raw.note("loose_shapes")
         if not items:
             return None  # 선·장식
         return self._placed(node, items, None, parts[:split], depth)

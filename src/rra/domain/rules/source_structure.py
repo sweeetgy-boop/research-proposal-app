@@ -577,7 +577,7 @@ def assemble(raw: RawSource, fmt: SourceFormat, cfg: StructureSettings) -> Sourc
         page_count=raw.page_count,
         blocks=blocks,
         asides=_asides(raw, toc, place),
-        lost=_lost(blocks, lost),
+        lost=_lost(blocks, lost, raw.loose_tables),
         issues=_issues(raw, nested),
     )
 
@@ -715,7 +715,9 @@ def link_captions(blocks: list[SourceBlock], leans: Mapping[str, int] | None = N
         block.targets.sort()
 
 
-def _lost(blocks: Sequence[SourceBlock], reasons: Mapping[str, str]) -> list[LostObject]:
+def _lost(
+    blocks: Sequence[SourceBlock], reasons: Mapping[str, str], loose: Sequence[int]
+) -> list[LostObject]:
     names = {b.id: b.text for b in blocks if b.kind == "caption"}
     out = []
     for block in blocks:
@@ -732,6 +734,11 @@ def _lost(blocks: Sequence[SourceBlock], reasons: Mapping[str, str]) -> list[Los
                     path=block.path,
                 )
             )
+    told = {x.page for x in out if x.kind == "table"}
+    out.extend(
+        LostObject(kind="table", reason="not_found", page=page)
+        for page in sorted(set(loose) - told)
+    )
     return out
 
 

@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Literal
 
 Script = Literal["", "super", "sub"]
@@ -25,9 +26,11 @@ _DOWN = dict(
     )
 )
 _SAME = frozenset(",* \t\n")  # 첨자 꼴이 없어도 뜻이 달라지지 않는 것
+_OWN_NUMBER = re.compile(r"\d{4}|\d,\d{3}|\d\.\d")
 _TABLES = {"super": (_UP, "^"), "sub": (_DOWN, "_")}
 
 SMALLER = 0.86  # 첨자는 본문 글자보다 이만큼은 작다
+TINY = 0.45  # 이보다 작으면 첨자가 아니라 큰 글 옆의 다른 글이다
 RAISED = 0.18  # 밑줄(baseline)이 본문 크기의 이만큼 위에 있으면 위첨자
 LOWERED = 0.06
 
@@ -50,12 +53,17 @@ def write(text: str, script: Script, before: bool = True) -> str:
 
 def by_place(size: float, base: float, main: float, main_base: float) -> Script:
     """글자 크기와 밑줄 자리로 본 첨자 — PDF 에는 첨자라는 표시가 없다."""
-    if size > SMALLER * main:
+    if not TINY * main <= size <= SMALLER * main:
         return ""
     up = main_base - base  # 아래로 갈수록 큰 자리
     if up > RAISED * main:
         return "super"
     return "sub" if -up > LOWERED * main else ""
+
+
+def plausible(text: str) -> bool:
+    """첨자로 쓸 만한 글인가. 네 자리 수나 "1,234"·"5.2" 는 큰 수 옆에 작게 적은 다른 수다."""
+    return _OWN_NUMBER.search(text) is None
 
 
 def note_mark(number: str) -> str:

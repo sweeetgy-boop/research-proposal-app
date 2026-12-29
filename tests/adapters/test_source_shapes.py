@@ -48,6 +48,7 @@ def red(found: SourceRead, x: float, y: float) -> bool:
 def word(body: str, pages: int | None = None, **parts: str) -> SourceRead:
     space = "http://schemas.microsoft.com/office/word/2010"
     more = f'xmlns:wps="{space}/wordprocessingShape" xmlns:wpg="{space}/wordprocessingGroup"'
+    more += ' xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"'
     files = {
         "word/document.xml": f"{docx.XML}<w:document {docx._NS} {more}><w:body>{body}</w:body>"
         "</w:document>",

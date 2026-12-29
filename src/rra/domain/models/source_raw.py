@@ -91,6 +91,7 @@ class RawSource:
     equations: int = 0
     truncated: bool = False
     tables_skipped: list[int] = field(default_factory=list)
+    loose_tables: list[int] = field(default_factory=list)  # 선 없는 표를 줄 차례로 읽은 쪽
     notes: dict[str, list[int]] = field(default_factory=dict)  # 알릴 것 → 그 쪽들 (0 = 모른다)
 
     def note(self, code: str, page: int | None = None, count: int = 1) -> None:

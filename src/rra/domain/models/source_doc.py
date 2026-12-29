@@ -59,6 +59,8 @@ IssueCode = Literal[
     "unknown_symbol",  # 무슨 글자인지 모르는 기호가 있다
     "small_pictures",  # 작은 조각 그림을 무늬로 보고 뺐다
     "table_shape",  # 칸의 자리가 겹치거나 맞지 않는 표
+    "cell_overflow",  # 칸을 넘겨 쓴 글 — 어느 칸의 것인지 확실하지 않다
+    "loose_shapes",  # 그림에 겹쳐 그린 도형을 옮기지 못했다
     "cropped_picture",  # 잘라 넣은 그림을 자르지 않은 채 옮겼다
 ]
 

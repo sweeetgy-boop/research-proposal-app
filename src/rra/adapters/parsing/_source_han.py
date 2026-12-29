@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 
 from rra.domain.models.source_raw import RawItem, RawPara, RawTable, StatedBasis
 
+MOVED = 15  # 글자를 크기의 이만큼(%) 올리거나 내려 적었으면 첨자처럼 쓴 것일 수 있다
 FULL_PAGE = 0.85  # 앞쪽이 이만큼 차 있어야 저절로 넘어간 것으로 본다
 
 

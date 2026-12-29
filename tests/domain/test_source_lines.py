@@ -42,12 +42,20 @@ def test_script_by_place():
     ("a", "b", "flowing", "glue", "guess"),
     [
         ("약 1,234,", "567건", False, "", True),
-        ("약 1,234,", "567건", True, "", False),
+        ("약 1,234,", "567건", True, "", True),
         ("2023, 24,", "5건", False, " ", True),
         ("비율은 3.", "2%", False, "", True),
-        ("2024.", "5. 3.", False, " ", False),
+        ("2024.", "5. 3.", False, " ", True),
         ("값은 12", "34", False, " ", True),
-        ("값은 -", "5.2", False, "", False),
+        ("값은 -", "5.2", False, "", True),
+        ("모두 12.", "5개", True, " ", True),
+        ("모두 12.", "5개", False, " ", True),
+        ("모두 12", "3개", True, " ", True),
+        ("2023.", "5% 늘었다", False, " ", True),
+        ("범위는 3 -", "5 이다", False, " ", True),
+        ("2023-", "12", False, "", True),
+        ("값은 3", ".2%", False, "", True),
+        ("오차는 ±", "0.3", False, "", True),
         ("그 결과를 정", "리하였다", True, "", False),
         ("그 결과를 정", "리하였다", False, " ", False),
         ("infra-", "structure", False, "", False),
@@ -62,9 +70,27 @@ def test_joints(a, b, flowing, glue, guess):
 
 def test_number_split_over_lines():
     assert source_lines.splits_number("약 1,234,", "567건")
-    assert source_lines.splits_number("비율은 -12.", "5")
+    assert source_lines.splits_number("비율은 -12.", "5%")
+    assert not source_lines.splits_number("비율은 -12.", "5")
     assert not source_lines.splits_number("앞 문장이다.", "5건")
     assert not source_lines.splits_number("2024.", "1. 개요")
+
+
+@pytest.mark.parametrize(
+    ("text", "made", "doubts"),
+    [
+        ("값은 12\x1e34", "값은 12 34", 0),
+        ("12\x1f34", "12 34", 1),
+        ("3\x1f.5", "3 .5", 1),
+        ("34\x1f건", "34건", 0),
+        ("2023\x1f.", "2023.", 0),
+        ("점\x1f검", "점검", 0),
+        ("점\x1e검", "점 검", 0),
+        ("12 \x1f 34", "12 34", 0),
+    ],
+)
+def test_places_of_things_between_text(text, made, doubts):
+    assert source_lines.settle(text) == (made, doubts)
 
 
 # ── 되풀이되는 글 ──────────────────────────────────────────
@@ -87,6 +113,16 @@ def test_header_with_a_page_number():
     assert kinds([f"지어낸 보고서 {n}" for n in range(1, 6)]) == ["header"] * 5
 
 
+def test_numbers_that_do_not_follow_the_pages_are_text():
+    assert kinds([f"합계 1,{200 + 37 * n}" for n in range(6)]) == [None] * 6
+    assert kinds([f"건수 {n}" for n in (34, 35, 41, 34, 60)]) == [None] * 5
+
+
+def test_first_line_of_the_body_at_the_place_of_a_repeated_line():
+    texts = ["(단위: 천원)", "첫 줄 23건", "(단위: 천원)", "첫 줄 45건", "(단위: 천원)"]
+    assert kinds(texts) == ["header", None, "header", None, "header"]
+
+
 def test_header_that_repeats_only_on_some_pages():
     """자리가 되풀이되는 자리가 아니어도, 세 쪽 넘게 같은 글이면 머리말이다."""
     texts = ["되풀이되는 글"] * 3 + [f"서로 다른 {'가나다라마바사'[n]} 글" for n in range(7)]
@@ -97,6 +133,14 @@ def test_lone_numbers():
     assert kinds(["3", "4", "5"], top=False) == ["page_number"] * 3
     assert kinds(["57", "글", "글이다"]) == [None] * 3
     assert kinds(["- 7 -", "글", "글이다"])[0] == "page_number"
+
+
+def test_lone_number_that_equals_the_page_only_at_the_edge():
+    """그 쪽의 차례와 같은 수는 맨 바깥에 있을 때만 쪽번호다 — 안쪽이면 본문이나 표의 수다."""
+    assert kinds(["글", "2", "글이다"], top=False) == [None, "page_number", None]
+    inner = [*margin(["글", "2", "글이다"], top=False)]
+    inner.append(source_page.MarginLine(2, 9, "맨 아래 글", False, 1, 10))
+    assert (2, 2) not in source_page.running(inner, 3)
 
 
 # ── 읽을 수 없는 쪽 ────────────────────────────────────────

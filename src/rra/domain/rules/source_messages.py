@@ -50,11 +50,14 @@ _TOLD = {
     "embedded_part": "끼워 넣은 다른 문서 {count}개의 글은 옮기지 못했습니다. 원본에서 합쳐 저장한 "
     "뒤 올려 주십시오.",
     "tilted_text": "비스듬히 쓴 글 {count}줄은 옮기지 않았습니다{at}.",
-    "split_number": "줄이 바뀌며 갈라졌을 수 있는 수가 {count}곳 있습니다{at}. 원본과 견주어 "
-    "주십시오.",
+    "split_number": "하나인지 둘인지, 앞의 글에 이어지는지 확실하지 않은 수가 {count}곳 "
+    "있습니다{at}. 원본과 견주어 주십시오.",
     "unknown_symbol": "무슨 글자인지 알 수 없는 기호가 {count}개 있습니다. 원본과 견주어 주십시오.",
     "small_pictures": "작은 조각 그림 {count}개는 무늬로 보고 옮기지 않았습니다{at}.",
     "table_shape": "칸의 자리가 맞지 않는 표가 {count}개 있습니다{at}. 원본과 견주어 주십시오.",
+    "cell_overflow": "칸을 넘겨 쓴 글이 {count}곳 있습니다{at}. 어느 칸의 글인지 원본과 견주어 "
+    "주십시오.",
+    "loose_shapes": "그림 위에 겹쳐 그린 도형이 든 그림 {count}개는 도형을 빼고 옮겼습니다.",
     "cropped_picture": "잘라 넣은 그림 {count}개는 자르기 전의 모습으로 옮겼습니다.",
 }
 TOLD: tuple[str, ...] = tuple(_TOLD)

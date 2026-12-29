@@ -304,8 +304,8 @@ def test_pdf_two_columns_are_read_one_after_the_other():
     def draw(doc, _):
         page = doc.new_page()
         for n in range(12):
-            page.insert_text((60, 100 + 18 * n), f"왼쪽 {n} 줄", fontname="korea")
-            page.insert_text((320, 100 + 18 * n), f"오른쪽 {n} 줄", fontname="korea")
+            for x, text in ((60, f"왼쪽 {n} 줄이고 꽉 찬"), (320, f"오른쪽 {n} 줄이고 꽉 찬")):
+                page.insert_text((x, 100 + 18 * n), f"{text} 글이다", fontname="korea")
 
     text = " ".join(b.text for b in pdf(draw).blocks)
     assert text.index("왼쪽 11") < text.index("오른쪽 0")

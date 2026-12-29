@@ -151,8 +151,9 @@ def test_number_cut_by_the_end_of_a_line():
         260, [["연도", "값"], ["2023", "1,234,\n567"], ["2024", "-12.\n5"]], high=40, wide=48
     )
     found = paper.read()
+    # "-12." 과 "5" 는 한 수인지 알 수 없어 갈라 둔다
     assert "약 1,234,567건" in texts(found.doc)[0] and "것이었고 3.2%였으며" in texts(found.doc)[0]
-    assert cells(found) == [[["연도", "값"], ["2023", "1,234,567"], ["2024", "-12.5"]]]
+    assert cells(found) == [[["연도", "값"], ["2023", "1,234,567"], ["2024", "-12.\n5"]]]
     assert told(found.doc)["split_number"] >= 3
 
 

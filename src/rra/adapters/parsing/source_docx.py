@@ -40,7 +40,7 @@ from rra.domain.models.source_raw import (
     RawSource,
     RawTable,
 )
-from rra.domain.rules import source_script
+from rra.domain.rules import source_lines, source_script
 from rra.domain.rules.source_text import EQUATION_MARK, UNKNOWN_SYMBOL, symbol
 
 _FORMATS = {
@@ -58,12 +58,14 @@ _FORMATS = {
 }
 _OFF = ("0", "false", "off", "none")
 MIN_PICTURE = 180_000  # 5 mm (EMU)
+SPECK = 18_000  # 0.5 mm — 이보다 작은 것은 점·선이다
 ONE_PAGE_CHARS = 2500  # 한 쪽짜리라는 말을 믿을 수 있는 글의 양
 # 껍데기는 벗기고 안을 읽는다 — 처음 보는 껍데기도. 아래의 것만 읽지 않는다
 _SKIP = frozenset(
     {"pPr", "rPr", "tblPr", "tblGrid", "trPr", "tcPr", "sdtPr", "sdtEndPr", "sectPr", "del",
      "moveFrom", "proofErr", "rt", "rubyPr"}
 )  # fmt: skip
+_DRAWN = frozenset({"wsp", "wgp", "wpc", "pic", "chart", "relIds", "blip"})
 _SCRIPTS = {"superscript": "super", "subscript": "sub"}
 
 
@@ -127,6 +129,7 @@ class _Reader:
             "footnote": self._notes("footnotes"),
             "endnote": self._notes("endnotes"),
         }
+        self.noting = False  # 각주·머리말을 읽는 중
 
     def _part(self, name: str) -> Any:
         return self.package.xml(posixpath.join(self.folder, name))
@@ -206,16 +209,30 @@ class _Reader:
                         self.starts[key] = integer(start, 1)
         return nums, abstract
 
-    def _notes(self, name: str) -> dict[str, str]:
+    def _notes(self, name: str) -> dict[str, Any]:
         root, out = self._part(f"{name}.xml"), {}
         for node in root if root is not None else ():
             if attr(node, "type") not in ("separator", "continuationSeparator"):
-                out[attr(node, "id")] = " ".join(
-                    "".join(t.text or "" for t in p.iter() if local(t.tag) == "t")
-                    for p in node.iter()
-                    if local(p.tag) == "p"
-                )
+                out[attr(node, "id")] = node
         return out
+
+    def _aside(self, node: Any, depth: int) -> tuple[str, list[RawItem]]:
+        """각주·머리말의 글을 본문과 같은 읽기로 — (글, 그 안의 그림). 쪽과 필드는 본문의 것을
+        그대로 둔다."""
+        if depth >= MAX_DEPTH or self.noting:
+            self.ctx.truncated = True
+            return "", []
+        kept = self.page, self.marks, self.breaks, self.doubtful, self.at, self.offset
+        kept_text = self.hidden, self.fields, self.chars, self.objects
+        self.fields, self.noting = [], True
+        items = self.blocks(node, depth + 1, False)
+        self.page, self.marks, self.breaks, self.doubtful, self.at, self.offset = kept
+        self.hidden, self.fields, self.chars, self.objects = kept_text
+        self.noting = False
+        texts: list[str] = []
+        figures: list[RawItem] = []
+        _flatten(items, texts, figures)
+        return " ".join(texts), figures
 
     # ── 문서 ───────────────────────────────────────────────
     def read(self) -> RawSource:
@@ -253,13 +270,9 @@ class _Reader:
             if outside or kind is None:
                 continue
             root = self.package.xml(path)
-            text = " ".join(
-                t.text or ""
-                for t in (root.iter() if root is not None else ())
-                if local(t.tag) == "t"
-            )
+            text = self._aside(root, 0)[0] if root is not None else ""
             if text.strip():
-                self.raw.asides.append(RawAside(kind=kind.group(1), text=self.ctx.take(text)))
+                self.raw.asides.append(RawAside(kind=kind.group(1), text=text))
 
     def blocks(self, node: Any, depth: int, toc: bool) -> list[RawItem]:
         out: list[RawItem] = []
@@ -279,6 +292,8 @@ class _Reader:
                 if inner is not None:
                     inside = toc or "table of" in gallery.lower()
                     out.extend(self._inner(inner, depth, inside, len(out)))
+            elif tag == "AlternateContent":
+                out.extend(self._inner(_branch(child), depth, toc, len(out)))
             elif tag == "altChunk":
                 self.raw.note("embedded_part")
             elif tag == "sectPr":
@@ -316,6 +331,8 @@ class _Reader:
                 above = open_cells.get(col)
                 if merge is not None and attr(merge, "val", "continue") != "restart" and above:
                     above.row_span = r - above.row + 1
+                    if any(not isinstance(i, RawPara) or i.text.strip() for i in items):
+                        self.raw.note("hidden_text")  # 합친 칸에 가려진 글
                 else:
                     cell = RawCell(r, col, 1, span, items)
                     table.cells.append(cell)
@@ -345,7 +362,10 @@ class _Reader:
         in_toc = toc or any("TOC" in "".join(f) for f in self.fields)
         self._walk(node, run, base, depth)
         in_toc = in_toc or any("TOC" in "".join(f) for f in self.fields)
-        text = self.ctx.take("".join(run.texts))
+        text, doubts = source_lines.settle("".join(run.texts))
+        if doubts:
+            self.raw.note("split_number", count=doubts)
+        text = self.ctx.take(text)
         self.chars += len(text)
         marker = self._marker(props, style_id)  # 빈 문단도 번호를 쓴다
         own: list[RawItem] = []
@@ -413,6 +433,10 @@ class _Reader:
             elif tag in ("oMath", "oMathPara"):
                 self.raw.equations += 1
                 run.texts.append(EQUATION_MARK)
+            elif tag == "AlternateContent":
+                self._walk(_branch(child), run, base, depth)
+            elif tag in ("del", "moveFrom"):
+                run.texts.append(source_lines.GONE)
             elif tag not in _SKIP:
                 self._walk(child, run, base, depth)
 
@@ -427,10 +451,16 @@ class _Reader:
         if self.hidden if hidden is None else hidden:
             if any((t.text or "").strip() for t in node if local(t.tag) == "t"):
                 self.raw.note("hidden_text")
+                run.texts.append(source_lines.GONE)
             return
         script = _SCRIPTS.get(
             _val(node, "rPr", "vertAlign") or self._inherit(style, "script") or "", ""
         )
+        raised = integer(_val(node, "rPr", "position")) / 2
+        if raised and not script:  # 첨자 대신 글자를 올리거나 내려 적은 것
+            script, sure = _placed(look[0], raised, run.weights.size or base[0])
+            if not sure:
+                run.texts.append(source_lines.GONE)
         font = _font(_child(node, "rPr")) or self._inherit(style, "font") or ""
         for child in node:
             tag = local(child.tag)
@@ -452,10 +482,16 @@ class _Reader:
                     self._walk(inner, run, look, depth)
             elif tag in ("footnoteReference", "endnoteReference"):
                 kind = tag[:-9]
-                if text := self.notes[kind].get(attr(child, "id"), "").strip():
-                    self.raw.asides.append(
-                        RawAside(kind=kind, text=text, page=self.page, near=self.at)
-                    )
+                run.texts.append(source_lines.GONE)
+                note = self.notes[kind].get(attr(child, "id"))
+                if note is not None:
+                    at = self.at
+                    text, figures = self._aside(note, depth)
+                    run.objects.extend(figures)
+                    if text.strip():
+                        self.raw.asides.append(
+                            RawAside(kind=kind, text=text, page=self.page, near=at)
+                        )
             else:
                 if tag == "br" and attr(child, "type") == "page":
                     self.breaks += 1
@@ -474,6 +510,7 @@ class _Reader:
                     if found and not run.objects:
                         run.text_first = bool("".join(run.texts).strip())
                     run.objects.extend(found)
+                    run.texts.append(source_lines.SEEN)
 
     # ── 그림·글상자 ────────────────────────────────────────
     def _objects(self, node: Any, tag: str, depth: int) -> list[RawItem]:
@@ -481,9 +518,8 @@ class _Reader:
             self.ctx.truncated = True
             return []
         if tag == "AlternateContent":  # 같은 것을 두 가지로 적은 것 — 첫 갈래만
-            branch = next(iter(node), None)
             out: list[RawItem] = []
-            for child in branch if branch is not None else ():
+            for child in _branch(node):
                 out.extend(self._objects(child, local(child.tag), depth))
             return out
         texts = [n for n in _shapes(node) if local(n.tag) == "txbxContent"]
@@ -492,6 +528,8 @@ class _Reader:
         if extent is not None:
             sides = integer(attr(extent, "cx")), integer(attr(extent, "cy"))
             if 0 < min(sides) < MIN_PICTURE:
+                if min(sides) >= SPECK and any(local(n.tag) == "blip" for n in _shapes(node)):
+                    self.raw.note("small_pictures")
                 return inside
         pictures = [n for n in _shapes(node) if local(n.tag) in ("blipFill", "imagedata", "blip")]
         filled = {id(c) for n in pictures if local(n.tag) == "blipFill" for c in n}
@@ -539,6 +577,36 @@ def _shapes(node: Any) -> list[Any]:
     return out
 
 
+def _branch(node: Any) -> Any:
+    """`AlternateContent` 는 같은 것을 두 가지로 적은 것이다 — 첫 갈래만, 비었으면 다음 갈래."""
+    kinds = ("t", "drawing", "pict", "object", "tbl", "oMath", "sym", "tab", "br")
+    for branch in node:
+        if any(local(n.tag) in kinds or local(n.tag) in _DRAWN for n in branch.iter()):
+            return branch
+    return next(iter(node), ())
+
+
+def _placed(size: float | None, raised: float, main: float | None) -> tuple[Any, bool]:
+    """올리거나 내려 적은 글 → (첨자, 확실한가)."""
+    if not size or not main:
+        return "", False
+    script = source_script.by_place(size, -raised, main, 0.0)
+    if not script and abs(raised) >= 0.3 * main:
+        script = "super" if raised > 0 else "sub"  # 크기는 그대로 두고 높이만 바꾼 것
+    return script, bool(script) or abs(raised) < 0.1 * main
+
+
+def _flatten(items: list[RawItem], texts: list[str], figures: list[RawItem]) -> None:
+    for item in items:
+        if isinstance(item, RawPara):
+            texts.append(f"{item.marker} {item.text}".strip())
+        elif isinstance(item, RawTable):
+            for cell in item.cells:
+                _flatten(cell.items, texts, figures)
+        else:
+            figures.append(item)
+
+
 def _floats(node: Any) -> bool:
     """글과 따로 떠 있는 개체 — 글이 있는 쪽에 있다고 할 수 없다."""
     return any(local(n.tag) == "anchor" for n in _shapes(node))
@@ -582,7 +650,7 @@ def _plain(node: Any, tag: str, font: str) -> str:
     if tag in ("tab", "ptab"):
         return " "
     if tag == "br":
-        return "" if attr(node, "type") in ("page", "column") else "\n"
+        return "\n"  # 쪽·단 나눔도 — 앞뒤의 글이 붙지 않게
     if tag == "cr":
         return "\n"
     if tag == "noBreakHyphen":

@@ -41,6 +41,19 @@ def kinds(found) -> list[str]:
     return [b.kind for b in found.blocks]
 
 
+def test_cells_on_the_same_spot_each_get_their_own():
+    """같은 자리라고 적힌 칸이 여럿이어도 글은 하나도 버리지 않는다."""
+    cells = [RawCell(0, 0, 1, 1, [P(text)]) for text in ("12", "34", "56")]
+    cells.append(RawCell(1, 0, 1, 3, [P("78")]))
+    (table,) = [b.table for b in doc(P(BODY), RawTable(key=1, cells=cells)).blocks if b.table]
+    assert [(c.row, c.col, c.text) for c in table.cells] == [
+        (0, 0, "12"),
+        (0, 1, "34"),
+        (0, 2, "56"),
+        (1, 0, "78"),
+    ]
+
+
 # ── 제목 ───────────────────────────────────────────────────
 def test_stated_level_wins_over_shape():
     found = doc(P("점검 순서", level=2, basis="style"), P(BODY))
