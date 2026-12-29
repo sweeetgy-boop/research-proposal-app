@@ -5,6 +5,7 @@ import { expectNoA11yViolations, mockFetch, renderWithProviders, type MockRoute 
 import type { Block, SaveBody } from "./api";
 import { EditorLink } from "./EditorLink";
 import EditorScreen from "./EditorScreen";
+import { drop, keptOf } from "./kept";
 import { cellOf, docOf, para, savedAs } from "./testing";
 
 const plan: Block = { kind: "table", id: "t", fixed_rows: false, max_rows: 3, columns: [{ key: "what", title: "내용" }], rows: [{ key: "r0", title: "", cells: { what: "조사" } }] };
@@ -171,6 +172,58 @@ it("서버에 닿지 않은 까닭은 우리말로 보인다", async () => {
   await user.click(screen.getByRole("button", { name: "이전 버전" }));
   expect(await screen.findByText(/서버에 닿지 않았습니다/)).toBeVisible();
   expect(screen.queryByText(/fetch/)).toBeNull();
+});
+
+describe("닿지 않은 글", () => {
+  const closing = () => {
+    const e = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(e);
+    return e.defaultPrevented;
+  };
+  afterEach(() => keptOf("r1").forEach((k) => drop("r1", k.id)));
+
+  it("닿기 전에는 창 닫기를 붙잡고, 닿은 뒤에는 붙잡지 않는다", async () => {
+    const user = userEvent.setup();
+    open();
+    const cell = await screen.findByRole("textbox", first);
+    expect(closing()).toBe(false);
+    await user.type(cell, "!");
+    expect(closing()).toBe(true);
+    await waitFor(() => expect(closing()).toBe(false));
+  });
+  it("떠나면 보관했다가 서버에 닿은 것만 뺀다", async () => {
+    const user = userEvent.setup();
+    let reply: MockRoute = problem(503);
+    const routes = { "/v1/editor/r1/working": () => (reply as () => unknown)() };
+    const one = open(undefined, routes);
+    await user.type(await screen.findByRole("textbox", first), " 닿지 않은 글");
+    one.unmount();
+    await waitFor(() => expect(one.sent("PUT")).toHaveLength(1));
+    expect(JSON.stringify(keptOf("r1"))).toContain("닿지 않은 글");
+    reply = () => savedAs();
+    const two = open(undefined, routes);
+    await user.type(await screen.findByRole("textbox", first), " 닿은 글");
+    two.unmount();
+    expect(keptOf("r1")).toHaveLength(2);
+    await waitFor(() => expect(keptOf("r1")).toHaveLength(1));
+    expect(JSON.stringify(keptOf("r1"))).toContain("닿지 않은 글");
+  });
+  it("문서 밖의 입력 칸이나 다른 창에서 누른 단축키는 가로채지 않는다", async () => {
+    open();
+    await screen.findByTestId("editor-doc");
+    const press = (at: Element) => {
+      const e = new KeyboardEvent("keydown", { code: "KeyZ", key: "z", ctrlKey: true, bubbles: true, cancelable: true });
+      at.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    const outside = document.body.appendChild(document.createElement("input"));
+    expect([press(document.body), press(outside)]).toEqual([true, false]);
+    outside.remove();
+    const dialog = document.body.appendChild(document.createElement("dialog"));
+    dialog.setAttribute("open", "");
+    expect(press(document.body)).toBe(false);
+    dialog.remove();
+  });
 });
 
 it("고칠 수 없는 문서는 까닭을 보이고 입력 자리가 없다", async () => {
