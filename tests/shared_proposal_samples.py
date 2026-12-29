@@ -305,12 +305,27 @@ SHOWN = (
 def marked_proposal() -> Marked:
     marks: dict[str, str] = {}
     root = {name: mark(value, name, marks) for name, value in SAMPLE.items()}
-    return Marked(content=root, meta={}, marks=marks, shown=SHOWN)
+    keys = [s["key"] for s in SAMPLE["version"]["sections"]]
+    hide = (f"version.sections[{keys.index('task_type')}].sentences[].text",)  # 유형을 권한 설명
+    return Marked(content=root, meta={}, marks=marks, shown=SHOWN, hide=hide)
 
 
-def jpeg(color: str, size: tuple[int, int] = (800, 600)) -> bytes:
+def png(name: str, note: str = "") -> bytes:
+    """이름마다 색이 다른 진짜 PNG. `note` 는 파일 안에 숨긴 글(Comment·XMP)."""
+    from PIL import Image, PngImagePlugin
+
+    info = PngImagePlugin.PngInfo()
+    if note:
+        info.add_text("Comment", note)
+        info.add_itxt("XML:com.adobe.xmp", note)
+    out = io.BytesIO()
+    Image.new("RGB", (32, 18), f"#{sha(name)[:6]}").save(out, format="PNG", pnginfo=info)
+    return out.getvalue()
+
+
+def jpeg(color: str, size: tuple[int, int] = (800, 600), note: str = "") -> bytes:
     from PIL import Image
 
     out = io.BytesIO()
-    Image.new("RGB", size, color).save(out, format="JPEG")
+    Image.new("RGB", size, color).save(out, format="JPEG", comment=note.encode())
     return out.getvalue()

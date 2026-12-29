@@ -42,6 +42,7 @@ from tests.shared_proposal_samples import (
     jpeg,
     marked_proposal,
     photo_id,
+    png,
     sha,
 )
 from tests.shared_proposal_samples import version as version_sample
@@ -49,10 +50,10 @@ from tests.shared_stored import STORED_PROPOSAL, gaps_in
 
 OWNER, OTHER = "E2E-0001", "E2E-0002"
 MEMO = "ZQMEMOK"
-PICTURE = b"\x89PNG\r\n\x1a\n" + b"figure-"
+NOTE = "ZQINFILEK"  # 그림·사진 파일 안에 숨긴 글
 
 
-def build(tmp_path, *, on: bool = True, shares: bool = True):
+def build(tmp_path, *, on: bool = True, shares: bool = True, template=None):
     from rra.composition import build_api
 
     settings = make_settings(tmp_path)
@@ -60,6 +61,10 @@ def build(tmp_path, *, on: bool = True, shares: bool = True):
     raw = yaml.safe_load(path.read_text("utf-8"))
     raw |= {"enabled": shares, "proposals": {"enabled": on}}
     path.write_text(yaml.safe_dump(raw), "utf-8")
+    form = settings.config_dir / "templates" / "proposal_korail.hwpx"
+    form.unlink(missing_ok=True)
+    if template is not None:
+        form.write_bytes(template.read_bytes())
     return build_api(settings, sse_poll_sec=0.01, today=lambda: TODAY)
 
 
@@ -113,11 +118,11 @@ async def proposal(p):
     for name in ("working", "outline", "candidates", "recommendations", "notes"):
         getattr(store, f"save_{name}")(owner, rid, m.content[name])
     for name in ("shown", "unconfirmed", "excluded", "undecided", "job", "old"):
-        store.save_figure_image(owner, rid, sha(name), PICTURE + name.encode(), "image/png")
-        store.save_figure_image(owner, rid, sha(f"{name}-base"), PICTURE + b"base", "image/png")
+        store.save_figure_image(owner, rid, sha(name), png(name, NOTE), "image/png")
+        store.save_figure_image(owner, rid, sha(f"{name}-base"), png("base", NOTE), "image/png")
     box = p.runs.photo_store.runs.setdefault((owner, rid), {})
     for name in PHOTOS:
-        box[photo_id(name)] = (jpeg("red"), _stored(photo_id(name)))
+        box[photo_id(name)] = (jpeg("red", note=NOTE), _stored(photo_id(name)))
     return rid, m, owner
 
 
@@ -205,6 +210,7 @@ async def test_nothing_hidden_leaves_and_the_fields_are_pinned(people):
     body = next(r.json for r in mine if r.path == "/v1/shares/docs/{doc_id}")
     items = {i["key"]: i for i in body["items"]}
     assert items["task_type"]["choices"] == ["응용연구"]  # 확정한 것의 이름만
+    assert items["task_type"]["sentences"] == []
     assert body["items"][-1]["key"] == "whole"
     assert body["doc"]["has_hwpx"] is False and "version" not in body["doc"]
     assert [f["caption"].split(".")[0] for f in items[SECTION]["figures"]] == ["그림 3"]
@@ -267,10 +273,11 @@ async def test_only_pictures_of_the_current_version_open(people):
     figures, photos = pictures(await view_of(p.b, rid))
     assert len(figures) == 1 and len(photos) == 2
     r = await p.b.get(figures[0])
-    assert r.status_code == 200 and r.content == PICTURE + b"shown"
+    assert r.status_code == 200 and r.content == png("shown")
     assert r.headers["content-type"] == "image/png" and "no-store" in r.headers["cache-control"]
     r = await p.b.get(photos[0])
     assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
+    assert NOTE.encode() not in r.content
     with Image.open(io.BytesIO(r.content)) as img:
         assert abs(img.width / img.height - 4 / 3) < 0.01
     # 확인 전·뺀·고르지 않은·옛 그림, 다른 사진 — 열쇠를 셈해 넣어도, 안쪽 번호를 넣어도 없다
@@ -293,7 +300,7 @@ async def test_only_pictures_of_the_current_version_open(people):
     assert (await p.b.get(figures[0])).status_code == 404
     assert (await p.b.get(photos[0])).status_code == 404
     (now,), _ = pictures(await view_of(p.b, rid))
-    assert (await p.b.get(now)).content == PICTURE + b"old"
+    assert (await p.b.get(now)).content == png("old")
 
 
 async def test_the_cut_off_part_of_a_photo_is_not_sent(people):

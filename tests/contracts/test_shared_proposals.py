@@ -30,11 +30,11 @@ from rra.domain.models.request import ProposalRequest
 from rra.domain.models.review import DraftVersion
 from rra.domain.models.run import RunState
 from rra.domain.models.shared_proposal import SharedImage, StoredProposal
-from tests.shared_proposal_samples import FIGURES, PHOTOS, jpeg, marked_proposal, photo_id, sha
+from tests.shared_proposal_samples import FIGURES, PHOTOS, jpeg, marked_proposal, photo_id, png, sha
 
 OWNER, STRANGER = "staff-aaaaaaaaaaaa", "staff-bbbbbbbbbbbb"
 RUN, BROKEN, GONE = (f"20260101000000-0000000{n}" for n in (1, 2, 3))
-PNG = b"\x89PNG\r\n\x1a\nfigure"
+PNG = png("shown")
 
 
 @dataclass

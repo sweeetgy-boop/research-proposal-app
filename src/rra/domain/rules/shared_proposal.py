@@ -7,6 +7,7 @@
 
 - 항목 제목·묶음 이름: 서식 등록(별지 제2호)의 것. 서식에 없는 항목은 보내지 않는다.
 - 문장 글과 굵게 보일 구절: 화면·한글 파일과 같은 정리(`clean_sentence`·`emphasis.shown_all`).
+  고르는 항목(과제유형)의 문장은 한글 파일에 없는 설명이라 보내지 않는다.
 - 제안자가 **고른** 선택지의 이름(확정값). 확정하지 않은 AI 제안은 보내지 않는다.
 - 제안서에 넣었고 제안자가 확인한 그림의 설명 줄, 현황 사진의 설명·이름표. 그림·사진의 번호는 한글
   파일과 같다(확인 전이라 빠진 그림의 번호는 건너뛴다).
@@ -24,7 +25,7 @@ from typing import Any
 
 from rra.domain.models.draft import Section
 from rra.domain.models.figure import Figure
-from rra.domain.models.form import FormSpec
+from rra.domain.models.form import FormSection, FormSpec
 from rra.domain.models.photo import PhotoGroup
 from rra.domain.models.review import DraftVersion
 from rra.domain.models.selection import Confirmation
@@ -95,7 +96,11 @@ def image_key(run_id: str, *parts: object) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:24]
 
 
-def _clean(section: Section) -> Section:
+def _body(section: Section, spec: FormSection) -> Section:
+    """한글 파일에 실리는 문장만. 고르는 항목(과제유형)의 문장은 AI 가 그 유형을 권한 설명이라
+    양식에 없다 — 보내면 확정하지 않은 제안이 드러나고 확정한 이름과 어긋난다."""
+    if spec.kind == "choice":
+        return section.model_copy(update={"sentences": []})
     sentences = [s.model_copy(update={"text": clean_sentence(s.text)}) for s in section.sentences]
     return section.model_copy(update={"sentences": sentences})
 
@@ -111,7 +116,7 @@ def shared_proposal(
 ) -> SharedProposal:
     known = {s.key: s for s in form.sections}
     order = [s.key for s in version.sections]
-    sections = [_clean(s) for s in version.sections if s.key in known]
+    sections = [_body(s, known[s.key]) for s in version.sections if s.key in known]
     bold = emphasis.shown_all(sections)
     chosen = confirmation.choices if confirmation is not None else {}
     images: dict[str, SharedImage] = {}

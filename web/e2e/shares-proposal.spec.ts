@@ -58,7 +58,7 @@ async function makeProposal(page: Page): Promise<[string, string]> {
   const basic = figures.find((f) => f.kind === "as_is_to_be")!; // 추천 그림은 [넣기] 전이라 본문이 아니다
   const ok = await page.request.post(`/v1/runs/${rid}/figures/${basic.id}`, { headers: h, data: { action: "confirm" } });
   expect(ok.status(), await ok.text()).toBe(200);
-  const chosen = await page.request.post(`/v1/runs/${rid}/confirm`, { headers: h, data: { task_type: "applied" } });
+  const chosen = await page.request.post(`/v1/runs/${rid}/confirm`, { headers: h, data: { task_type: "basic" } });
   expect(chosen.status(), await chosen.text()).toBe(200);
   // 사진 — 화면에서 그린 지어낸 그림
   const png = await page.evaluate(() => {
@@ -144,7 +144,9 @@ test("켜져 있으면 — 제안서를 공유하고, 받은 사람은 읽기와
   await expect(b.locator("main img")).toHaveCount(2); // 사진 하나, 확인한 그림 하나
   await expect(item).toContainText(/그림 \d+\. /);
   await expect(b.locator("main strong").first()).toBeVisible();
-  await expect(b.getByTestId("share-item-task_type")).toContainText("응용연구");
+  // 과제유형 — 확정한 이름만. AI 가 다른 유형을 권한 설명은 한글 파일에 없으므로 보이지 않는다
+  await expect(b.getByTestId("share-item-task_type")).toContainText("기초연구");
+  await expect(b.getByTestId("share-item-task_type")).not.toContainText("응용연구");
   const main = b.locator("main");
   await expect(main).not.toContainText(/점수|버전|1차 검토|최종 검토/);
   for (const name of [/고치기/, /한글 파일/, /공유하기/]) {

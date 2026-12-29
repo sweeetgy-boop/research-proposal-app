@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 
 from rra.adapters.rendering import photo_crop
+from rra.adapters.rendering.image_clean import strip_metadata
 from rra.application.ports import PhotoStorePort, RunNotFound, RunStorePort
 from rra.application.ports.shared_proposals import (
     ProposalMissing,
@@ -61,9 +62,12 @@ class RunFolderProposals:
     def picture(self, owner: str, run_id: str, image: SharedImage) -> tuple[bytes, str] | None:
         try:
             if image.kind == "figure":
-                return self.store.load_figure_image(owner, run_id, image.ref)
+                loaded = self.store.load_figure_image(owner, run_id, image.ref)
+                return (strip_metadata(loaded[0]), loaded[1]) if loaded else None
             loaded = self.photos.load(owner, run_id, image.ref) if self.photos else None
-            return (self._crop(loaded[0], image), "image/jpeg") if loaded else None
+            if loaded is None:
+                return None
+            return strip_metadata(self._crop(loaded[0], image)), "image/jpeg"
         except (RunNotFound, ValueError, OSError) as exc:
             logger.warning("shares.image_unreadable error=%s", type(exc).__name__)
             return None
