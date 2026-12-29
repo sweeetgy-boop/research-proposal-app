@@ -1,0 +1,103 @@
+"""빠진 정기 백업 따라잡기 전체 흐름 (ADR 0129) — 임시 폴더의 실제 SQLite·run 폴더, 실제 명령,
+실제 알림함, 그리고 복원까지."""
+
+import asyncio
+import plistlib
+import shutil
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import yaml
+
+from rra.adapters.notify import FileAdminInbox
+from rra.composition import build_api, build_backup_watch, build_db_restore, build_repository
+from rra.domain.models import Chunk, Document
+from rra.domain.rules.backup_schedule import BackupSettings
+from rra.settings import Settings
+from tests.entrypoints.test_projects_api import make_settings
+from tests.fakes import FakeEmbedding
+
+ROOT = Path(__file__).parents[1]
+
+
+def test_config_matches_the_scheduled_job():
+    """config/backup.yaml 과 저장소의 launchd 설정이 어긋나면 여기서 멈춘다."""
+    cfg = BackupSettings(**yaml.safe_load((ROOT / "config/backup.yaml").read_text("utf-8")))
+    with (ROOT / "deploy/launchd/com.rra.backup.plist").open("rb") as f:
+        job = plistlib.load(f)
+    args, at = job["ProgramArguments"], job["StartCalendarInterval"]
+    assert cfg.enabled and set(at) == {"Hour", "Minute"}
+    assert cfg.run_at == f"{at['Hour']:02d}:{at['Minute']:02d}"
+    assert cfg.keep == int(args[args.index("--keep") + 1])
+    assert args[args.index("--out") + 1] == f"{job['WorkingDirectory']}/{cfg.folder}"
+
+
+async def test_missed_backup_is_made_told_and_restores(tmp_path):
+    config = tmp_path / "config"
+    shutil.copytree(ROOT / "config", config, ignore=shutil.ignore_patterns("*.hwpx"))
+    settings = Settings(
+        _env_file=None,
+        config_dir=config,
+        data_dir=tmp_path / "data",
+        db_path=tmp_path / "data/rra.sqlite",
+        runs_dir=tmp_path / "runs",
+    )
+    path = config / "backup.yaml"
+    path.write_text(path.read_text("utf-8").replace("min_free_mb: 2048", "min_free_mb: 0"))
+    repo = build_repository(FakeEmbedding(), settings)
+    doc = Document(doc_id="own:1", source="own", doc_type="rnd_project", title="지어낸 과제")
+    await repo.upsert([doc], [Chunk(chunk_id="own:1#0", doc_id="own:1", ordinal=0, text="배수로")])
+    (tmp_path / "runs/staff-a/r1").mkdir(parents=True)
+    (tmp_path / "runs/staff-a/r1/state.json").write_text("{}")
+
+    watch = build_backup_watch(settings)
+    assert await watch.check() == "ok"  # 새 설치 — 사본이 하나도 없다
+    folder = tmp_path / "data/backups"
+    (first,) = folder.glob("rra-*.sqlite")
+    # 그 사본이 사흘 전 것이었다면 — 그 뒤 정기 백업이 빠졌다
+    old = datetime.now() - timedelta(days=3)
+    for file in list(folder.glob(f"{first.stem}.*")):
+        file.rename(folder / file.name.replace(first.stem, f"rra-{old:%Y%m%d-%H%M%S}"))
+    shutil.rmtree(tmp_path / "data/backup_watch")
+
+    # 앱이 다시 떴다. 앱의 저장소는 DB 를 연 채로다
+    assert await build_backup_watch(settings).check() == "ok"
+    assert await build_backup_watch(settings).check() == "fine"  # 또 다시 띄워도
+    copies = sorted(folder.glob("rra-*.sqlite"))
+    assert len(copies) == 2 and not list(folder.glob(".*part*"))
+    notes = FileAdminInbox(tmp_path / "data/notifications").items("admin")
+    titles = [n.title for n in notes]
+    assert len(titles) == 2 and all("마쳤습니다" in t for t in titles)
+    assert sum("정기 백업이 빠졌습니다" in t for t in titles) == 1
+
+    report = build_db_restore(settings)(copies[-1], tmp_path / "back")
+    assert report.tables["documents"] == 1 and report.complete
+    assert (tmp_path / "back/runs/staff-a/r1/state.json").read_text() == "{}"
+
+
+async def test_lifespan_starts_and_stops_the_watch_and_fake_mode_has_none(tmp_path, monkeypatch):
+    settings = make_settings(tmp_path, core_only=True)
+    assert build_backup_watch(settings) is None
+    calls = []
+
+    class Watch:
+        def start(self):
+            calls.append("start")
+
+        async def stop(self):
+            calls.append("stop")
+
+    monkeypatch.setattr("rra.composition.build_backup_watch", lambda *a, **kw: Watch())
+    app = build_api(settings)
+    assert calls == []
+    async with app.router.lifespan_context(app):
+        await asyncio.sleep(0)
+        assert calls == ["start"]
+    assert calls == ["start", "stop"]
+
+
+def test_switch_off_builds_nothing(tmp_path):
+    (tmp_path / "backup.yaml").write_text("enabled: false\n")
+    assert build_backup_watch(Settings(_env_file=None, config_dir=tmp_path)) is None
+    (tmp_path / "backup.yaml").unlink()
+    assert build_backup_watch(Settings(_env_file=None, config_dir=tmp_path)) is None

@@ -9,20 +9,26 @@
 기능 데이터 묶음(`<stem>.<이름>.tar.gz`, ADR 0102)도 같은 구현으로 붙는다 — 이름과 데이터 폴더 안
 상대 경로는 조립이 정한다(오류·건의 접수 `feedback` → `feedback/reports`, 기한 알림 보낸 기록
 `deadlines` → `deadlines`). 복원은 `<대상>/data/<상대 경로>/` 로 푼다.
+
+쓰다 만 사본(ADR 0129): DB 사본은 숨은 이름(`.<이름>.sqlite.part`)으로 만들고, 옆 파일까지 다 되어
+디스크에 내려간 **맨 끝에** 제 이름으로 바꾼다 — `.sqlite` 가 있으면 그 사본은 끝까지 된 것이다.
+도중에 꺼져 남은 조각은 같은 폴더의 다음 백업이 치운다. 한 폴더에 백업은 한 번에 하나(잠금).
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
 import shutil
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from rra.application.ports.backup_watch import BackupBusy, BackupLockPort
 from rra.application.ports.maintenance import (
     ArchiveRejected,
     BackupRestorePort,
@@ -39,8 +45,30 @@ from rra.domain.rules.backup_archive import (
     sidecar,
     valid_feature_archive,
 )
+from rra.domain.rules.backup_schedule import to_remove
 
 _STAMP = re.compile(r"^(?P<stem>.+)-\d{8}-\d{6}\.sqlite$")
+_PART = re.compile(r"^\.(?P<copy>.+-\d{8}-\d{6})\.sqlite\.part(-journal|-wal|-shm)?$")
+
+
+def _sync(path: Path) -> None:
+    """정전에도 남게 디스크까지 내려 쓴다 (폴더도 받는다)."""
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _drop_copy(folder: Path, copy: str) -> None:
+    """끝나지 않은 사본의 조각을 지운다 — 제 이름의 `.sqlite` 가 있으면 옆 파일은 두고 조각만."""
+    if not (folder / f"{copy}.sqlite").exists():
+        for side in folder.glob(f"{copy}.*"):
+            if side.is_file():
+                side.unlink()
+    for part in folder.glob(f".{copy}.*"):  # 조각과 묶음의 임시 파일
+        if part.is_file():
+            part.unlink()
 
 
 @dataclass(frozen=True)
@@ -102,8 +130,14 @@ class BackupDatabase:
         runs: RunArchivePort | None = None,
         notifications: RunArchivePort | None = None,
         feature_archives: Mapping[str, FeatureArchive] | None = None,
+        lock: BackupLockPort | None = None,
+        is_whole: Callable[[Path], bool] | None = None,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ):
         self.db = db
+        self.lock = lock  # 한 폴더에 백업은 한 번에 하나 (ADR 0129)
+        self.is_whole = is_whole  # 회전 때 잘못된 사본부터 지운다 — 없으면 오래된 것부터
+        self._sleep = sleep
         self.clock = clock
         self.extra_files = [Path(p) for p in extra_files]  # 사본 옆에 같이 두는 작은 기록 파일
         # 현황 사진 — 창고 하나(photos/, 없는 것만 복사) + 사본마다 목록(<stem>.photos.json)
@@ -115,13 +149,46 @@ class BackupDatabase:
         # 기능 데이터 묶음 — 사본마다 <stem>.<이름>.tar.gz (ADR 0102, 같은 묶기·풀기 구현)
         self.feature_archives = _checked(feature_archives)
 
-    async def __call__(self, out: str | Path, *, keep: int = 7, stem: str = "rra") -> BackupReport:
+    async def __call__(
+        self, out: str | Path, *, keep: int = 7, stem: str = "rra", wait_seconds: float = 0
+    ) -> BackupReport:
+        """같은 폴더에 다른 백업이 돌고 있으면 wait_seconds 까지 기다리고, 넘으면 BackupBusy."""
         target = Path(out)
+        if target.suffix == ".sqlite" or self.lock is None:
+            return await self._run(target, keep=keep, stem=stem)
+        waited = 0.0
+        while not self.lock.acquire(target):
+            if waited >= wait_seconds:
+                raise BackupBusy
+            await self._sleep(1)
+            waited += 1
+        try:
+            for part in target.glob(".*.part*"):
+                if left := _PART.match(part.name):
+                    _drop_copy(target, left.group("copy"))
+            return await self._run(target, keep=keep, stem=stem)
+        finally:
+            self.lock.release()
+
+    async def _run(self, target: Path, *, keep: int, stem: str) -> BackupReport:
         if target.suffix != ".sqlite":
             target = target / f"{stem}-{self.clock():%Y%m%d-%H%M%S}.sqlite"
+        if target.exists():
+            raise FileExistsError("backup copy exists")
         if self.before is not None:
             self.before()
-        path = await self.db.backup(target)
+        try:
+            return await self._write(target, keep=keep)
+        except BaseException:
+            if _STAMP.match(target.name):
+                _drop_copy(target.parent, target.stem)
+            else:  # 사람이 정한 이름 — 비슷한 이름의 다른 파일을 건드리지 않는다
+                target.with_name(f".{target.name}.part").unlink(missing_ok=True)
+            raise
+
+    async def _write(self, path: Path, *, keep: int) -> BackupReport:
+        """옆 파일까지 만든 뒤 맨 끝에 `.sqlite` 이름을 준다."""
+        part = await self.db.backup(path.with_name(f".{path.name}.part"))
         extras = self._copy_extras(path)
         photos: dict[str, int] = {}
         if self.photos is not None:
@@ -144,6 +211,10 @@ class BackupDatabase:
             packed = feature.archive.pack(archive)
             features[name] = {k: packed.get(k, 0) for k in ("files", "bytes", "skipped")}
             extras.append(archive)
+        for made in (*extras, part):
+            _sync(made)
+        os.replace(part, path)
+        _sync(path.parent)
         m = _STAMP.match(path.name)
         if m is None or keep <= 0:
             return BackupReport(
@@ -162,7 +233,9 @@ class BackupDatabase:
             ),
             key=lambda p: p.name,
         )
-        removed = family[:-keep] if len(family) > keep else []
+        whole = self.is_whole or (lambda _path: True)
+        names = to_remove([(p.name, whole(p)) for p in family], keep, current=path.name)
+        removed = [p for p in family if p.name in names]
         for old in removed:
             old.unlink()
             for side in old.parent.glob(f"{old.stem}.*"):  # 그 사본에 딸린 기록 파일도

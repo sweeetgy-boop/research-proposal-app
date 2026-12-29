@@ -231,5 +231,13 @@ type = "forbidden"
 source_modules = ["rra.application.usecases.plans"]
 forbidden_modules = ["rra.application.usecases.budget"]
 
+[[tool.importlinter.contracts]]
+name = "backup watch adapters never read documents, call AI or send mail"
+type = "forbidden"
+source_modules = ["rra.adapters.backup"]
+forbidden_modules = ["rra.adapters.runs", "rra.adapters.persistence", "rra.adapters.llm",
+                     "rra.adapters.rendering", "rra.adapters.sources", "rra.adapters.photos",
+                     "rra.adapters.auth", "rra.adapters.notify", "httpx"]
+
 [tool.bandit]
 exclude_dirs = ["tests", ".venv"]

@@ -1,0 +1,150 @@
+"""빠진 정기 백업 따라잡기 (ADR 0129) — 앱이 뜨면 뒤에서 한 번, 그 뒤 `check_minutes` 마다 살펴본다.
+
+- 정기 백업(launchd)은 그대로다. 여기서는 빠졌을 때만 같은 백업을 한 번 한다. 배포로 앱을 다시
+  띄워도 최근 정기 시각 뒤의 온전한 사본이 있으면 아무것도 하지 않는다.
+- 관리자 알림: 바로 백업했으면 한 번(빠진 날 + 백업한 시각). 못 했으면 처음 한 번과 된 뒤 한 번 —
+  사이의 재시도는 알리지 않는다(못 하는 동안 새로 빠진 날이 생기면 그날 한 번 더).
+- 알림을 관리자 알림함에 넣지 못했으면 다음 확인 때 다시 넣는다. 알림 기능이 꺼져 있어도 백업은
+  한다.
+- 상태는 파일과 메모리 양쪽에 둔다 — 저장 공간이 차서 파일을 못 써도 떠 있는 동안은 되풀이해
+  알리지 않는다.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable
+from datetime import datetime
+
+from rra.application.ports.backup_watch import BackupFolderPort, BackupRunnerPort, WatchStatePort
+from rra.application.ports.notifier import NotifierPort
+from rra.application.ports.task_runner import TaskRunner
+from rra.domain.models.notification import MailNote, Notification
+from rra.domain.rules import backup_schedule as rules
+from rra.domain.rules.backup_schedule import BackupSettings, WatchState
+
+logger = logging.getLogger("rra.backup")
+LOOP_KEY = "backup-watch"
+
+
+class BackupWatch:
+    def __init__(
+        self,
+        folder: BackupFolderPort,
+        runner: BackupRunnerPort,
+        state: WatchStatePort,
+        notifier: NotifierPort,
+        cfg: BackupSettings,
+        *,
+        tasks: TaskRunner,
+        sleep: Callable[[float], Awaitable[None]],
+        now: Callable[[], datetime] = datetime.now,
+    ) -> None:
+        self.folder, self.runner, self.store = folder, runner, state
+        self.notifier, self.cfg = notifier, cfg
+        self.tasks, self._sleep, self.now = tasks, sleep, now
+        self._state: WatchState | None = None
+
+    def _save(self, state: WatchState) -> None:
+        if state == self._state:
+            return
+        self._state = state
+        try:
+            self.store.save(state)
+        except Exception as exc:  # noqa: BLE001 — 기록을 못 해도 백업은 한다
+            logger.warning("backup.watch.state_failed error=%s", type(exc).__name__)
+
+    async def check(self) -> str:
+        """한 번 살펴본다. fine(할 일 없음)·filled(빠진 날이 이미 채워져 알림만)·waiting(다시 해 볼
+        때가 아님)·busy(다른 백업이 도는 중)·ok·disk·failed·timeout."""
+        if self._state is None:
+            self._state = self.store.load()
+        now = self.now()
+        verdict = rules.judge(await self.folder.copies(), now, self.cfg, seen=self._state.seen)
+        today = now.date()  # 시계가 앞으로 갔던 때 적힌 앞날은 버린다
+        state = self._state.model_copy(
+            update={
+                "seen": self._state.seen or verdict.last,
+                "missed": sorted(
+                    {d for d in self._state.missed if d <= today} | set(verdict.missed)
+                ),
+                "none_left": self._state.none_left or verdict.last is None,
+            }
+        )
+        if not verdict.due and verdict.last is not None:
+            return await self._close(state, verdict.last, "filled" if state.open else "fine")
+        self._save(state)
+        if not rules.may_try(state.tried_at, now, self.cfg):
+            return "waiting"
+        result, last = await self._backup(now)
+        if last is not None:
+            return await self._close(state, last, "ok")
+        if result != "busy":
+            await self._tell_failed(state, result, now)
+        return result
+
+    async def _backup(self, now: datetime) -> tuple[str, datetime | None]:
+        """(결과, 새로 생긴 온전한 사본의 시각). 끝났다는 말만 믿지 않고 사본을 다시 본다."""
+        free, size = await self.folder.space()
+        if not rules.enough_space(free, size, self.cfg):
+            return "disk", None
+        result = await self.runner.run(self.cfg.timeout_minutes * 60)
+        if result != "ok":
+            return result, None
+        after = rules.judge(await self.folder.copies(), self.now(), self.cfg, seen=None)
+        if after.last is None or after.due:
+            return "failed", None
+        return "ok", after.last
+
+    async def _close(self, state: WatchState, last: datetime, result: str) -> str:
+        if state.open and not await self._notify(rules.done_text(state, last)):
+            self._save(state.model_copy(update={"tried_at": None}))
+            return result  # 알림함에 넣지 못했다 — 다음 확인 때 다시
+        self._save(WatchState(seen=last))
+        return result
+
+    async def _tell_failed(self, state: WatchState, why: str, now: datetime) -> None:
+        logger.warning("backup.watch.failed reason=%s days=%d", why, len(state.missed))
+        state = state.model_copy(update={"tried_at": now})
+        new = set(state.missed) - set(state.told) or (state.none_left and not state.told_none)
+        if new and await self._notify(rules.failed_text(state, why, self.cfg)):
+            state = state.model_copy(
+                update={"told": list(state.missed), "told_none": state.none_left}
+            )
+        self._save(state)
+
+    async def _notify(self, text: str) -> bool:
+        """관리자 알림함에 넣었거나 알림 기능이 꺼져 있으면 True."""
+        deliveries = await self.notifier.notify(
+            Notification(
+                audience="admin",
+                kind="system",
+                title=text,
+                link="/admin",
+                mail=MailNote(subject="정기 백업이 빠졌습니다", lines=[text]),
+            )
+        )
+        return not any(d.channel == "admin" and d.status == "failed" for d in deliveries)
+
+    async def _loop(self) -> None:
+        while True:
+            try:
+                await self.check()
+            except Exception as exc:  # noqa: BLE001 — 한 번 깨져도 다음 확인은 돈다
+                logger.warning("backup.watch.check_failed error=%s", type(exc).__name__)
+            await self._sleep(self.cfg.check_minutes * 60)
+
+    def start(self) -> None:
+        """뒤에서 돌기 시작한다 — 앱이 뜨는 것을 기다리게 하지 않는다."""
+        if not self.tasks.is_running(LOOP_KEY):
+            self.tasks.submit(LOOP_KEY, self._loop())
+
+    async def stop(self) -> None:
+        """앱이 꺼진다 — 돌고 있던 백업도 멈춘다(쓰다 만 것은 사본이 되지 않는다)."""
+        if not self.tasks.cancel(LOOP_KEY):
+            return
+        try:
+            await self.tasks.wait(LOOP_KEY)
+        except asyncio.CancelledError:
+            pass
