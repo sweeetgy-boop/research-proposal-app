@@ -4,7 +4,7 @@
 - `/v1/editor/{ref}` 다섯 주소(열기·자동 저장·버리기·저장·되돌리기), 계약 `docs/contracts/editor.md`. 제안서와 연구계획서. `config/editor.yaml enabled: false`.
 - 변환·판정·충돌 규칙(`domain/rules/edit_{map,cells,conflict}`), 포트 `EditableDocPort` 와 공용 시험, import-linter 계약 3건.
 - 공용 파일: `versions.section_from_pieces`, `emphasis.drop_reason`, `review.SectionReplace`, `RunManager.save_working(marks_changed=)`·`apply_edit_request` 분기,
-  `FileRunStore.item_dir`, `guest_cap.FEATURE_PREFIXES` 의 `editor`.
+  `RunStorePort.item_dir`(구현 3개), `guest_cap.FEATURE_PREFIXES` 의 `editor`, `composition._workspace_body_limits`(편집 저장 두 주소의 몸통 상한 — 켰을 때만).
 - 공유 점검 시험: 꺼진 기능의 주소(틀이 늘 404)를 "숨긴 경로"로 세지 않게 한 줄, `shared_crawl.SHAPED` 에 `cells`. 편집 화면을 켠 앱으로도 같은 점검을 돌린다.
 
 ## 병합 뒤 메인이 할 일
