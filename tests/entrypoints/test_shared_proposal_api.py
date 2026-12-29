@@ -638,8 +638,9 @@ async def test_the_switch_is_visible_and_needs_the_document_shares(tmp_path):
             assert (await c.get("/healthz")).json()["features"].get("share_proposals") is want
 
 
-def test_the_repository_ships_with_the_switch_off():
+def test_the_repository_ships_with_the_switch_on():
+    """독립 노출 시험을 통과한 뒤 켰다(ADR 0128). 끄면 받은 사람과 주인 모두에게 닫힌다."""
     from tests.entrypoints.test_projects_api import ROOT
 
     raw = yaml.safe_load((ROOT / "config" / "shares.yaml").read_text("utf-8"))
-    assert raw["proposals"] == {"enabled": False}
+    assert raw["proposals"] == {"enabled": True}
