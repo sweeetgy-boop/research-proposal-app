@@ -1,8 +1,8 @@
 """고친 글 검사가 이상한 글에서도 글 길이에 어울리는 시간만 쓴다 (ADR 0134).
 
-모두 `assess` 로 잰다 — 실제 입구이고, 판정·알림·차이를 모두 지난다. 시간은 글이 네 배일 때의 비율로
-본다(CI 가 느려도 흔들리지 않게): 비례하면 4배, 제곱이면 16배,
-되풀이가 겹친 정규식이면 끝나지 않는다. 낱말끼리 짝짓는 차이 계산이 조금 섞여 있어 12배까지 본다.
+모두 `assess` 로 잰다 — 실제 입구이고, 판정·알림·차이를 모두 지난다. CPU 시간으로, 글이 네 배일 때의
+비율을 본다: 비례하면 4배, 제곱이면 16배, 되풀이가 겹친 정규식이면 끝나지 않는다. 문장 수 × 허용 글의
+몫이 있어 10배쯤 되는 글이 있으므로, 짧게 끝나면(0.6초) 비율을 보지 않는다 — 고치기 전에는 1~7초였다.
 """
 
 from __future__ import annotations
@@ -26,18 +26,22 @@ def forget():
                 made.cache_clear()
 
 
+def fits(small: float, large: float) -> bool:
+    return large < 0.6 or large < small * 12
+
+
 def spent(before: str, after: str) -> tuple[float, edit_rewrite.Assessed]:
     source = edit_rewrite.Source(id="s1:x:0", text=before)
     paragraph = EditParagraph(id=source.id, runs=[EditRun(text=before)])
     best = 9e9
     for _ in range(3):
         forget()
-        start = time.perf_counter()
+        start = time.thread_time()
         out = edit_rewrite.assess(
             {0: [after]}, [source], [paragraph],
             allow=ALLOW, action=ACTION, room=10, max_pieces=4, mark="t",
         )  # fmt: skip
-        best = min(best, time.perf_counter() - start)
+        best = min(best, time.thread_time() - start)
     return best, out
 
 
@@ -60,7 +64,7 @@ def test_time_grows_with_the_size(unit, ended):
     large, out = spent(text(LARGE), text(LARGE) + " 점검한다.")
     assert out.changes[0].notices != [] or out.changes[0].dropped or out.changes[0].diff
     assert "too_long" not in {n.code for n in out.changes[0].notices}  # 검사를 건너뛰지 않았다
-    assert large < 0.02 or large < small * 12
+    assert fits(small, large)
 
 
 @pytest.mark.parametrize("unit", ["가", "구축", "을", "하고", "연구"])
@@ -69,7 +73,7 @@ def test_plain_answer_to_a_solid_source(unit):
     answer = "배수로 점검 체계를 2곳에 구축할 계획이다."
     small, _ = spent((unit * SMALL)[:SMALL], answer)
     large, _ = spent((unit * LARGE)[:LARGE], answer)
-    assert large < 0.05 or large < small * 12
+    assert fits(small, large)
 
 
 @pytest.mark.parametrize(
@@ -83,7 +87,7 @@ def test_many_different_numbers(line):
     small, _ = spent(text(SMALL), text(SMALL).replace("다.", "는 것이다."))
     large, out = spent(text(LARGE), text(LARGE).replace("다.", "는 것이다."))
     assert out.changes[0].state == "changed"
-    assert large < 0.02 or large < small * 12
+    assert fits(small, large)
 
 
 def test_splitting_a_solid_run_never_changes_the_text():
