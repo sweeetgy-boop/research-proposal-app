@@ -1,8 +1,13 @@
-"""연구보고서 한글 파일 포트 (ADR 0137·0138).
+"""연구보고서 → 한글 파일(HWPX) 포트 (ADR 0138).
 
-구현은 어댑터에 있다. 동기 함수다 — 부르는 쪽이 `asyncio.to_thread` 로 돌린다. 무엇을 쓸지는
-내용(`FinalReport`)과 구성(`ReportLayout`)·번호(`Numbered`)가 정한다. 만들 수 없으면
-`ports/renderer.RenderRejected`.
+`numbered` 는 같은 `report`·`layout` 으로 부른 `rules/report_layout.number` 의 결과 — 화면과 파일의
+번호가 같다. `images` 는 `FigureBlock.image`(sha256) → PNG·JPEG 바이트. 없는 그림은 제목만 나가고
+알린다. 동기 함수다(부르는 쪽이 `to_thread`).
+
+`notices` 는 문서에 넣지 못했거나 사람이 확인할 것이다. `message` 는 화면에 그대로 보일 문구
+(`domain/rules/report_notices`). 만들 수 없으면 `RenderRejected` — 메시지에 보고서 글을 넣지 않는다.
+
+구현 `adapters/rendering/final_report_hwpx.FinalReportHwpxRenderer`.
 """
 
 from __future__ import annotations
@@ -14,14 +19,9 @@ from typing import Protocol, runtime_checkable
 from rra.domain.models.final_report import FinalReport
 from rra.domain.models.final_report_settings import ReportLayout
 from rra.domain.rules.report_layout import Numbered
+from rra.domain.rules.report_notices import RenderNotice
 
-
-@dataclass(frozen=True)
-class RenderNotice:
-    code: str
-    message: str  # 화면에 그대로 보일 문구
-    count: int = 0
-    names: tuple[str, ...] = ()
+__all__ = ["FinalReportRendererPort", "RenderNotice", "RenderedReport"]
 
 
 @dataclass(frozen=True)
