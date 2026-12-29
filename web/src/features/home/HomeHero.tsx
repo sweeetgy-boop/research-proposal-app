@@ -1,13 +1,15 @@
-/** 연구 작업실 히어로 — 안내 문구, [새 제안서], 작성 중인 제안서가 있으면 [이어서 작성하기](가장 최근 것).
+/** 연구 작업실 히어로 — 안내 문구, [새 제안서], 작성 중인 제안서가 있으면 [이어서 작성하기](가장 최근 것), [예시 보기](서버가 껐으면 숨김).
  *  만든 제안서가 0건(또는 로그인 전)이면 [새 제안서]가 가장 눈에 띈다. */
 import { Link } from "react-router";
-import { ArrowRight, FilePlus2 } from "lucide-react";
+import { ArrowRight, BookOpenText, FilePlus2 } from "lucide-react";
+import { useServerFeatures } from "@/app/useFeatures";
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { Eyebrow } from "@/components/ui/eyebrow";
 
 export function HomeHero({ continueTo, continueTitle }: { continueTo: string | null; continueTitle?: string }) {
   const resume = continueTo !== null;
+  const examples = useServerFeatures()?.examples !== false;
   return (
     <section
       aria-labelledby="home-hero-title"
@@ -35,6 +37,12 @@ export function HomeHero({ continueTo, continueTitle }: { continueTo: string | n
             새 제안서
             {!resume && <ArrowRight aria-hidden="true" />}
           </Link>
+          {examples && (
+            <Link to="/examples" className={cn(buttonVariants({ size: "lg", variant: "outline" }), "bg-card")}>
+              <BookOpenText aria-hidden="true" />
+              예시 보기
+            </Link>
+          )}
         </div>
       </div>
       <HeroIllustration />
