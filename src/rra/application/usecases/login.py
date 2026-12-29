@@ -11,11 +11,10 @@
 
 from __future__ import annotations
 
-import time
-from collections.abc import Callable
 from dataclasses import dataclass
 
 from rra.application.ports.auth import AuthStorePort
+from rra.application.ports.clock import UnixTime
 from rra.domain.models import Principal
 from rra.domain.rules import auth_policy
 from rra.domain.rules.auth_policy import (
@@ -56,8 +55,8 @@ class Login:
         self,
         store: AuthStorePort,
         *,
+        clock: UnixTime,
         guard: LoginGuard | None = None,
-        clock: Callable[[], float] = time.time,
     ):
         self.store = store
         self.guard = guard or LoginGuard()

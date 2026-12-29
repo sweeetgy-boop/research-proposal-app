@@ -10,6 +10,7 @@ import json
 
 import pytest
 
+from rra.adapters import system
 from rra.adapters.logging.file_run_log import check_manifest
 from rra.application.services import RunManager
 from rra.application.services.run_manager import manifest
@@ -96,6 +97,7 @@ def make(repo, *, review=None):
         renderer=renderer,
         reviewer=reviewer,
         photo_store=store,
+        new_token=system.new_token,
     )
     return mgr, store, log, llm, renderer
 

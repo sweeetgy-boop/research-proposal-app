@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from rra.adapters import system
 from rra.adapters.vision.store import MemoryVisionStore
 from rra.application.usecases.read_images import ReadImages
 from rra.entrypoints.cli import EXIT_OK, main
@@ -32,6 +33,7 @@ def usecase():
         reader=FakeReader([TABLE_READING]),
         prompt="V",
         cap=2000,
+        now=system.utc_now,
     )
 
 

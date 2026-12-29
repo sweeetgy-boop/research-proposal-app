@@ -13,6 +13,7 @@ from rra.adapters.fake.shares import MemoryShareStore
 from rra.adapters.shares import FileShareStore
 from rra.application.ports.share_store import ShareStorePort, ShareStoreUnreadable
 from rra.domain.models.shares import Share, ShareComment
+from tests.ids import new_comment_id, new_share_id
 
 DOC, OTHER = "d-aaaaaaaaaaaa", "d-bbbbbbbbbbbb"
 
@@ -23,11 +24,15 @@ def store(request, tmp_path):
 
 
 def _share(doc=DOC, recipient="staff-bbbbbbbbbbbb", seq=1) -> Share:
-    return Share(doc_id=doc, owner="staff-aaaaaaaaaaaa", recipient=recipient, seq=seq)
+    return Share(
+        id=new_share_id(), doc_id=doc, owner="staff-aaaaaaaaaaaa", recipient=recipient, seq=seq
+    )
 
 
 def _comment(doc=DOC, body="의견") -> ShareComment:
-    return ShareComment(doc_id=doc, item_key="whole", author="staff-bbbbbbbbbbbb", body=body)
+    return ShareComment(
+        id=new_comment_id(), doc_id=doc, item_key="whole", author="staff-bbbbbbbbbbbb", body=body
+    )
 
 
 def test_implements_the_port(store):

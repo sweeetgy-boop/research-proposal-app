@@ -8,6 +8,7 @@ import pytest
 from rra.domain.models.shares import WHOLE_KEY, Share, ShareComment, ShareItem
 from rra.domain.rules import shares as rules
 from rra.domain.rules.shares import ShareRejected
+from tests.ids import new_comment_id, new_share_id
 
 OWNER, A, B = "staff-aaaaaaaaaaaa", "staff-bbbbbbbbbbbb", "staff-cccccccccccc"
 DOC = "d-aaaaaaaaaaaa"
@@ -69,7 +70,13 @@ def test_guest_owner_keeps_only_body_rights():
 
 def _comment(author: str, seq: int = 1, **kw) -> ShareComment:
     return ShareComment(
-        doc_id=DOC, item_key="whole", author=author, author_seq=seq, body="의견", **kw
+        id=new_comment_id(),
+        doc_id=DOC,
+        item_key="whole",
+        author=author,
+        author_seq=seq,
+        body="의견",
+        **kw,
     )
 
 
@@ -177,7 +184,7 @@ def test_ids_and_item_keys():
 
 # ── 순번·이름표 ─────────────────────────────────────────────
 def _share(recipient: str, seq: int) -> Share:
-    return Share(doc_id=DOC, owner=OWNER, recipient=recipient, seq=seq)
+    return Share(id=new_share_id(), doc_id=DOC, owner=OWNER, recipient=recipient, seq=seq)
 
 
 def test_seq_never_reuses_a_revoked_number_and_keeps_a_returning_commenter():

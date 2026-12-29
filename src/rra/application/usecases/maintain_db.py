@@ -13,41 +13,45 @@
 `files`(BackupFilesPort, ADR 0129)를 주면 한 폴더에 백업은 한 번에 하나만 돌고, DB 사본은 옆 파일
 까지 다 된 맨 끝에 `.sqlite` 이름을 얻으며, 보관 수 정리는 잘못된 사본부터 지운다. 방금 만든
 사본이 온전하지 않으면(원본 자료 손상) 온전한 옛 사본은 하나도 지우지 않는다.
+
+여기에는 차례와 판단만 있다(ADR 0139) — 파일 일은 `BackupShelfPort`(백업)·`BackupRestorePort`(복원),
+이름과 보관 규칙은 `domain/rules/backup_archive`·`backup_schedule`, 시각은 조립이 넣는 `clock`.
 """
 
 from __future__ import annotations
 
 import asyncio
-import json
-import os
-import re
-import shutil
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass, field
-from datetime import datetime
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from rra.application.ports.backup_watch import BackupBusy, BackupFilesPort
+from rra.application.ports.clock import Clock
 from rra.application.ports.maintenance import (
     ArchiveRejected,
     BackupRestorePort,
+    BackupShelfPort,
     DatabaseMaintenancePort,
     RunArchivePort,
 )
 from rra.application.ports.photos import PhotoStorePort
 from rra.domain.rules.backup_archive import (
-    NOTIFICATIONS_SUFFIX,
     PHOTO_STORE,
-    RUNS_SUFFIX,
+    copy_family,
+    copy_file,
+    extra_file,
     feature_archive_file,
+    inside_store,
+    listing_file,
+    notifications_file,
+    runs_file,
     safe_relpath,
     sidecar,
+    stray_photos,
     valid_feature_archive,
 )
 from rra.domain.rules.backup_schedule import to_remove
-
-_STAMP = re.compile(r"^(?P<stem>.+)-\d{8}-\d{6}\.sqlite$")
 
 
 @dataclass(frozen=True)
@@ -103,7 +107,8 @@ class BackupDatabase:
         self,
         db: DatabaseMaintenancePort,
         *,
-        clock: Callable[[], datetime] = datetime.now,
+        shelf: BackupShelfPort,
+        clock: Clock,  # 서버의 벽시계 (시간대 없음) — 사본 이름의 시각
         extra_files: Sequence[Path] = (),
         photos: PhotoStorePort | None = None,
         before: Callable[[], object] | None = None,
@@ -114,6 +119,7 @@ class BackupDatabase:
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ):
         self.db = db
+        self.shelf = shelf  # 사본 옆 파일·사진 창고·보관 정리 (ADR 0139)
         self.files = files
         self._sleep = sleep
         self.clock = clock
@@ -134,7 +140,7 @@ class BackupDatabase:
         target = Path(out)
         named = target.suffix == ".sqlite"
         # 사람이 정한 이름은 회전도 조각 치우기도 없다. 날짜 꼴 이름은 정기 사본과 같은 무리다
-        if self.files is None or (named and not _STAMP.match(target.name)):
+        if self.files is None or (named and copy_family(target.name) is None):
             return await self._safely(target, keep=keep, stem=stem)
         folder = target.parent if named else target
         waited = 0.0
@@ -150,7 +156,7 @@ class BackupDatabase:
 
     async def _safely(self, target: Path, *, keep: int, stem: str) -> BackupReport:
         if target.suffix != ".sqlite":
-            target = target / f"{stem}-{self.clock():%Y%m%d-%H%M%S}.sqlite"
+            target = target / copy_file(stem, self.clock())
         if self.files is None:
             return await self._run(target, target, keep=keep)
         part = self.files.start(target)
@@ -170,16 +176,16 @@ class BackupDatabase:
         extras = self._copy_extras(path)
         photos: dict[str, int] = {}
         if self.photos is not None:
-            listing, photos = self._copy_photos(path)
+            listing, photos = self._copy_photos(path, self.photos)
             extras.append(listing)
         runs: dict[str, int] = {}
         if self.runs is not None:
-            archive = path.parent / f"{path.stem}.{RUNS_SUFFIX}"
+            archive = path.parent / runs_file(path.stem)
             runs = self.runs.pack(archive)
             extras.append(archive)
         notifications: dict[str, int] = {}
         if self.notifications is not None:
-            archive = path.parent / f"{path.stem}.{NOTIFICATIONS_SUFFIX}"
+            archive = path.parent / notifications_file(path.stem)
             packed = self.notifications.pack(archive)
             notifications = {k: packed.get(k, 0) for k in ("files", "bytes", "skipped")}
             extras.append(archive)
@@ -191,22 +197,19 @@ class BackupDatabase:
             extras.append(archive)
         if self.files is not None:
             self.files.publish(made, path, extras)
-        m = _STAMP.match(path.name)
-        if m is None or keep <= 0:
-            return BackupReport(
-                path=path,
-                extras=extras,
-                photos=photos,
-                runs=runs,
-                notifications=notifications,
-                features=features,
-            )
+        report = BackupReport(
+            path=path,
+            extras=extras,
+            photos=photos,
+            runs=runs,
+            notifications=notifications,
+            features=features,
+        )
+        stem = copy_family(path.name)
+        if stem is None or keep <= 0:
+            return report
         family = sorted(
-            (
-                p
-                for p in path.parent.glob(f"{m.group('stem')}-*.sqlite")
-                if _STAMP.match(p.name) and p.is_file()
-            ),
+            (p for p in self.shelf.copies(path.parent, stem) if copy_family(p.name)),
             key=lambda p: p.name,
         )
         whole = self.files.is_whole if self.files is not None else (lambda _path: True)
@@ -214,82 +217,53 @@ class BackupDatabase:
         names = to_remove(judged, keep, current=path.name)
         removed = [p for p in family if p.name in names]
         for old in removed:
-            old.unlink()
-            for side in old.parent.glob(f"{old.stem}.*"):  # 그 사본에 딸린 기록 파일도
-                if side != old and side.is_file():
-                    side.unlink()
+            self.shelf.remove_copy(old)
         if self.photos is not None and removed:
             photos["pruned"] = self._prune_photos(path.parent)
-        return BackupReport(
-            path=path,
+        return replace(
+            report,
             whole=(path.name, False) not in judged,
             kept=[p for p in family if p not in removed],
             removed=removed,
-            extras=extras,
-            photos=photos,
-            runs=runs,
-            notifications=notifications,
-            features=features,
         )
 
-    def _copy_photos(self, path: Path) -> tuple[Path, dict[str, int]]:
+    def _copy_photos(self, path: Path, photos: PhotoStorePort) -> tuple[Path, dict[str, int]]:
         """제안서 사진 파일을 창고(사본 폴더의 photos/)에 같은 상대 경로로, 없는 것만 복사하고 이
         사본의
         목록(상대 경로·크기)을 남긴다. 사진 파일은 바뀌지 않으므로 날마다 통째로 복사하지 않는다."""
-        assert self.photos is not None  # noqa: S101 — 호출자가 확인했다
-        store = path.parent / "photos"
-        store.mkdir(mode=0o700, exist_ok=True)
-        os.chmod(store, 0o700)
-        rows: list[dict[str, object]] = []
+        store = path.parent / PHOTO_STORE
+        self.shelf.open_store(store)
+        rows: list[tuple[str, int]] = []
         copied = 0
-        for rel, src in self.photos.backup_files():
-            dest = store / rel
-            if ".." in Path(rel).parts or Path(rel).is_absolute():
+        for rel, src in photos.backup_files():
+            if not inside_store(rel):
                 continue
-            if not dest.exists():
-                for parent in reversed(dest.relative_to(store).parents[:-1]):
-                    folder = store / parent
-                    folder.mkdir(mode=0o700, exist_ok=True)
-                shutil.copyfile(src, dest)
-                os.chmod(dest, 0o600)
-                copied += 1
-            rows.append({"path": rel, "bytes": dest.stat().st_size})
-        listing = path.parent / f"{path.stem}.photos.json"
-        listing.write_text(json.dumps({"files": rows}, ensure_ascii=False), encoding="utf-8")
-        os.chmod(listing, 0o600)
+            new, size = self.shelf.add_photo(store, rel, src)
+            copied += new
+            rows.append((rel, size))
+        listing = path.parent / listing_file(path.stem)
+        self.shelf.write_listing(listing, rows)
         return listing, {"copied": copied, "files": len(rows)}
 
-    @staticmethod
-    def _prune_photos(folder: Path) -> int:
+    def _prune_photos(self, folder: Path) -> int:
         """남은 사본 목록 어디에도 없는 창고 파일을 지운다 (7벌 동안은 지운 제안서의 사진도
         남는다)."""
-        store = folder / "photos"
-        if not store.is_dir():
+        store = folder / PHOTO_STORE
+        if not self.shelf.has_store(store):
             return 0
-        wanted: set[str] = set()
-        for listing in folder.glob("*.photos.json"):
-            try:
-                rows = json.loads(listing.read_text(encoding="utf-8")).get("files") or []
-            except (OSError, ValueError, AttributeError):
-                return 0  # 목록을 못 읽으면 아무것도 지우지 않는다
-            wanted |= {str(r.get("path")) for r in rows if isinstance(r, dict)}
-        removed = 0
-        for file in sorted(store.rglob("*")):
-            if file.is_file() and file.relative_to(store).as_posix() not in wanted:
-                file.unlink()
-                removed += 1
-        return removed
+        listed = self.shelf.listed_photos(folder)
+        if listed is None:
+            return 0  # 목록을 못 읽으면 아무것도 지우지 않는다
+        stray = stray_photos(self.shelf.stored_photos(store), listed)
+        return sum(self.shelf.remove_photo(store, rel) for rel in stray)
 
     def _copy_extras(self, path: Path) -> list[Path]:
         """extra_files 를 `<사본 stem>.<원본 부모 폴더>.<파일명>` 으로 복사 (없는 파일은 건너뜀)."""
         out: list[Path] = []
         for src in self.extra_files:
-            if not src.is_file():
-                continue
-            dest = path.parent / f"{path.stem}.{src.parent.name}.{src.name}"
-            shutil.copyfile(src, dest)
-            os.chmod(dest, 0o600)
-            out.append(dest)
+            dest = path.parent / extra_file(path.stem, src.parent.name, src.name)
+            if self.shelf.add_file(src, dest):
+                out.append(dest)
         return out
 
 
@@ -343,7 +317,7 @@ class RestoreBackup:
 
     def __call__(self, copy: str | Path, to: str | Path) -> RestoreReport:
         copy, to = Path(copy), Path(to)
-        if copy.suffix != ".sqlite" or not copy.is_file():
+        if copy.suffix != ".sqlite" or not self.files.has_file(copy):
             raise FileNotFoundError("backup copy (.sqlite) not found")
         folder, stem = copy.parent, copy.stem
         self.files.prepare(to)
@@ -355,9 +329,10 @@ class RestoreBackup:
         notifications: dict[str, int] = {}
         features: dict[str, dict[str, int]] = {}
         extras: list[Path] = []
-        for side in sorted(folder.iterdir(), key=lambda p: p.name):
-            kind = sidecar(stem, side.name, self.feature_archives)
-            if kind is None or not side.is_file() or side.is_symlink():
+        for name in self.files.names(folder):
+            side = folder / name
+            kind = sidecar(stem, name, self.feature_archives)
+            if kind is None or self.files.size_of(side) is None:
                 continue
             if kind[0] == "runs":
                 runs = self.runs.unpack(side, to / "runs")
@@ -391,7 +366,7 @@ class RestoreBackup:
             if not safe_relpath(rel):
                 raise ArchiveRejected("unsafe_path")
             src = store / rel
-            if not src.is_file() or src.is_symlink() or src.stat().st_size != expected:
+            if self.files.size_of(src) != expected:
                 missing += 1
                 continue
             size += self.files.copy_file(src, dest / rel)

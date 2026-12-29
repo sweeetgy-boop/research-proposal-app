@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+from rra.adapters import system
 from rra.application.usecases.live_search import LiveSearch
 from rra.application.usecases.novelty import (
     ANALOGY_OWNER,
@@ -193,6 +194,7 @@ def live_setup(repo, config=ON):
         sources={"scienceon": ko, "openalex": en, "kipris_kr": kipris},
         keywords=maker,
         keyword_cache=False,
+        wall_clock=system.unix_time,
     )
     return live, maker, ko, en, kipris
 

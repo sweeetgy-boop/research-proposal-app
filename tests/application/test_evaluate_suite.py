@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from rra.application.usecases.eval_problems import ProblemGenerator, precheck_blocks, today_seed
+from rra.adapters import system
+from rra.application.usecases.eval_problems import ProblemGenerator, day_seed, precheck_blocks
 from rra.application.usecases.evaluate_suite import EvaluateSuite, l2_from_quality
 from rra.domain.models import Document, OverlapAlert, PrecheckResult
 from rra.domain.models.eval_problem import EvalProblem, NovelTopic, ProblemMix, ProblemSource
@@ -93,6 +94,7 @@ async def test_suite_scores_each_kind_and_counts_calls():
         commit="abc1234",
         config_flags={"facets.enabled": False},
         recommender=FakeRecommender(),
+        now=system.local_now_with_zone,
     )
     problems = [
         problem("reverse", "정답 있음", ["own:ans2"]),  # 합친 판(merged_ids)으로 적중
@@ -120,7 +122,12 @@ async def test_suite_subtracts_replay_hits_and_notes_budget():
         hits, misses, recorded = 3, 1, 0
 
     suite = EvaluateSuite(
-        FakePrecheck(), suite="l0", seed=1, replay=Replay(), budget_exhausted=lambda: True
+        FakePrecheck(),
+        suite="l0",
+        seed=1,
+        replay=Replay(),
+        budget_exhausted=lambda: True,
+        now=system.local_now_with_zone,
     )
     result = await suite([problem("trap", "x")] * 4)
     assert result.llm_calls == 0 and result.cache_hits == 3  # 판정 4 − 적중 3 − 마른 미스 1
@@ -133,7 +140,9 @@ async def test_recommender_failure_counts_as_zero_without_stopping():
         async def __call__(self, req, alerts):
             raise RuntimeError("x")
 
-    suite = EvaluateSuite(FakePrecheck(), suite="l1", seed=1, recommender=Boom())
+    suite = EvaluateSuite(
+        FakePrecheck(), suite="l1", seed=1, recommender=Boom(), now=system.local_now_with_zone
+    )
     result = await suite([problem("novel", "새 영역")])
     assert result.metrics.rec_zero_rate == 1.0 and result.metrics.novel_rate == 1.0
 
@@ -242,10 +251,10 @@ async def test_precheck_blocks_uses_rule_only_stage():
     assert await precheck_blocks(Pre())(problem("novel", "g").to_request()) is True
 
 
-def test_today_seed_is_date_number():
+def test_day_seed_is_date_number():
     from datetime import date
 
-    assert today_seed(date(2026, 11, 9)) == 20261109
+    assert day_seed(date(2026, 11, 9)) == 20261109
 
 
 def test_l2_from_quality_wraps_golden_result_and_samples_runs():

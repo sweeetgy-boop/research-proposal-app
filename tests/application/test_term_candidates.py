@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from datetime import date
 
+from rra.adapters import system
 from rra.application.usecases.term_candidates import (
     GENERIC_FILE,
     RAIL_FILE,
@@ -75,7 +76,10 @@ async def test_candidates_from_repository_sample_and_payload_shape():
 
 async def test_limit_overrides_config_limit():
     usecase = ExtractTermCandidates(
-        make_repo(), KeywordRule(), config=CandidateConfig(min_doc_freq=1, limit=50)
+        make_repo(),
+        KeywordRule(),
+        config=CandidateConfig(min_doc_freq=1, limit=50),
+        today=system.today,
     )
     report = await usecase(sample=100, limit=1)
     assert len(report.rail) == 1 and len(report.generic) <= 1

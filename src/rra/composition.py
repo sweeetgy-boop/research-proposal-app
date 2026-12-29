@@ -8,11 +8,11 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from rra.adapters import system
 from rra.config_loader import (
     CREDENTIALS,
     DEFAULT_STAGE,
@@ -198,7 +198,7 @@ def build_repository(embedding, settings: Settings | None = None):
 
 def build_db_maintenance(settings: Settings | None = None, *, repo=None):
     """DB 유지보수 유스케이스 (재색인, 백업). repo 를 주면 그대로 쓴다(테스트용)."""
-    from rra.adapters.backup import BackupFiles
+    from rra.adapters.backup import BackupFiles, BackupShelf
     from rra.application.usecases.maintain_db import BackupDatabase, ReindexDocuments
 
     settings = settings or load_settings()
@@ -208,6 +208,8 @@ def build_db_maintenance(settings: Settings | None = None, *, repo=None):
     sweep = build_photo_sweep(settings, store=photos)
     return ReindexDocuments(repo), BackupDatabase(
         repo,
+        shelf=BackupShelf(),  # 사본 옆 파일·사진 창고·보관 정리 (ADR 0139)
+        clock=system.local_now,
         extra_files=[*_korail_web_backup_files(settings), *_form_template_backup_files(settings)],
         photos=photos,  # 현황 사진(ADR 0086): 창고 photos/ + 사본별 목록
         before=sweep,  # 백업 전에 보관함 72시간 정리
@@ -248,6 +250,14 @@ def build_db_restore(settings: Settings | None = None):
         notifications=build_notifications_archive(settings),
         feature_archives=build_feature_archives(settings),
     )
+
+
+def build_strategy_promote():
+    """`rra strategy promote` — 전략체계 초안을 확정 파일로 (사람만 실행한다)."""
+    from rra.adapters.strategy import StrategyFiles
+    from rra.application.usecases.strategy_catalog import PromoteStrategy
+
+    return PromoteStrategy(StrategyFiles(), system.local_now)
 
 
 def build_reclassify(settings: Settings | None = None, *, repo=None):
@@ -523,7 +533,11 @@ def build_login(settings: Settings | None = None, *, store=None):
     settings = settings or load_settings()
     cfg = auth_config(settings)
     known = {k: v for k, v in cfg["lockout"].items() if k in LockoutPolicy.__dataclass_fields__}
-    return Login(store or build_auth_store(settings), guard=LoginGuard(LockoutPolicy(**known)))
+    return Login(
+        store or build_auth_store(settings),
+        clock=system.unix_time,
+        guard=LoginGuard(LockoutPolicy(**known)),
+    )
 
 
 def public_repository(repo):
@@ -703,6 +717,7 @@ def build_read_images(
         store or build_vision_store(settings),
         ocr=ocr,
         reader=reader,
+        now=system.utc_now,
         prompt=prompts.vision(),
         system=prompts.system(),
         filter_config=ImageFilterConfig.from_dict(vcfg["filter"]),
@@ -822,6 +837,7 @@ def build_terms_review(
         TermsReviewFiles(out, config_dir / "overlap.yaml"),
         keyword_rule(settings),
         config=synonym_config(settings),
+        today=system.today,
     )
 
 
@@ -877,7 +893,8 @@ def build_term_candidates(settings: Settings | None = None, *, repo=None):
     settings = settings or load_settings()
     if repo is None:
         repo = build_repository(build_embedding(settings), settings)
-    return ExtractTermCandidates(repo, keyword_rule(settings)), write_candidates
+    extract = ExtractTermCandidates(repo, keyword_rule(settings), today=system.today)
+    return extract, write_candidates
 
 
 def build_reviewer(settings: Settings | None = None, *, llm=None, pipeline=None):
@@ -963,6 +980,7 @@ def build_bench(settings: Settings | None = None, *, label: str, repo=None, llm=
     return BenchGenerate(
         build_generate(settings, repo=repo, llm=llm),
         label=label,
+        now=system.local_now,
         model=cfg["served_model"] or cfg["model"],
         profile=cfg["profile"],
         context_length=cfg["context_length"],
@@ -1031,6 +1049,7 @@ def build_eval(
         LivePrecheck(precheck, live, LOCAL_USER) if live is not None else precheck,
         label=label,
         pipeline=pipeline.model_dump(),
+        now=system.local_now,
         user=LOCAL_USER,
         model=compose_cfg["served_model"] or compose_cfg["model"],
         review_model=review_cfg["served_model"] or review_cfg["model"]
@@ -1900,7 +1919,7 @@ def build_notice_match(settings: Settings | None = None, repo=None):
 
     settings = settings or load_settings()
     repo = repo or build_repository(build_embedding(settings), settings)
-    return NoticeMatcher(repo)
+    return NoticeMatcher(repo, today=system.today)
 
 
 def build_policy_suggest(settings: Settings | None = None, repo=None, scorer=None):
@@ -2075,7 +2094,8 @@ def build_local_reviewer(settings: Settings | None = None, *, llm=None, local_sl
     응답일 때만 로컬."""
     from rra.application.usecases.local_review_suggest import LocalReviewSuggester
 
-    return LocalReviewSuggester(build_argon_first(settings, llm=llm, local_slot=local_slot))
+    ask = build_argon_first(settings, llm=llm, local_slot=local_slot)
+    return LocalReviewSuggester(ask, clock=system.utc_stamp)
 
 
 def build_section_questioner(settings: Settings | None = None, *, llm=None, local_slot=None):
@@ -2282,7 +2302,7 @@ def build_figures(
         image_size=image_size,
         pad_reference=pad_to_aspect,
         ocr=_figure_ocr(cfg) if images is not None and not settings.fake_llm else None,
-        clock=lambda: datetime.now(UTC).isoformat(timespec="seconds"),
+        clock=system.utc_stamp,
         argon=argon,
         argon_model=str(review_cfg["served_model"] or review_cfg["model"]),
         local_model=str(local_cfg["served_model"] or local_cfg["model"]),
@@ -2365,6 +2385,8 @@ def build_run_manager(
         slot,
         run_log or FileRunLog(root),
         runner or AsyncioTaskRunner(),
+        clock=system.utc_stamp,
+        new_token=system.new_token,
         max_queued=int(input_limits(settings).get("max_queued_runs", 3)),
         model=model,
         renderer=renderer or build_renderer(settings),
@@ -3021,12 +3043,11 @@ def build_purge_runs(settings: Settings | None = None, *, clock=None):
     from rra.application.usecases.purge_runs import PurgeRuns
 
     settings = settings or load_settings()
-    kwargs = {"clock": clock} if clock is not None else {}
     return PurgeRuns(
         FileRunStore(Path(settings.runs_dir)),
         retention_days(settings),
+        clock=clock or system.utc_now,
         photos=build_photo_store(settings),  # 현황 사진 폴더도 함께 지운다 (ADR 0086)
-        **kwargs,
     )
 
 
@@ -3060,6 +3081,7 @@ def build_photo_store(settings: Settings | None = None):
 def build_photo_staging(settings: Settings | None = None, *, store=None, log=None):
     """① 보관함 올리기 — 격리 자식 다시 인코딩·올리기 횟수 기록·임시 파일 폴더."""
     from rra.adapters.photos.intake import SandboxPhotoIntake
+    from rra.adapters.photos.spool import PhotoSpool
     from rra.adapters.photos.upload_log import FilePhotoUploadLog
     from rra.application.usecases.photos import PhotoStaging
 
@@ -3073,7 +3095,8 @@ def build_photo_staging(settings: Settings | None = None, *, store=None, log=Non
         log if log is not None else FilePhotoUploadLog(data_location(settings, "photo_uploads")),
         cfg,
         # 올리는 동안의 이름 없는 임시 파일 — 데이터 폴더 안(같은 디스크), 처음 올릴 때 만든다
-        tmp_dir=data_location(settings, "photos") / "tmp" if file_backed else None,
+        spool=PhotoSpool(data_location(settings, "photos") / "tmp" if file_backed else None),
+        clock=system.utc_now,
     )
 
 
@@ -3085,7 +3108,7 @@ def build_photo_sweep(settings: Settings | None = None, *, store=None):
     settings = settings or load_settings()
     store = store if store is not None else build_photo_store(settings)
     root = data_path(settings, settings.runs_dir, only_prefixed=True)
-    return SweepPhotos(store, FileRunStore(root))
+    return SweepPhotos(store, FileRunStore(root), clock=system.utc_now)
 
 
 def _local_fallback(settings: Settings, *, remote: bool, llm=None):
@@ -3460,6 +3483,7 @@ def build_novelty(settings: Settings, *, repo, precheck, live, include_internal:
         repo,
         runner,
         sources=_sources(wide_cfg),
+        wall_clock=system.unix_time,
         keywords=live.keywords,
         cache=cache,
         availability=availability,
@@ -3481,6 +3505,7 @@ def build_novelty(settings: Settings, *, repo, precheck, live, include_internal:
         repo,
         runner,
         sources=_sources(analogy_cfg),
+        wall_clock=system.unix_time,
         keywords=maker,
         keyword_cache=False,
         cache=cache,
@@ -3550,6 +3575,7 @@ def build_assistant(settings: Settings | None = None, *, repo=None, llm=None):
         precheck,
         manager,
         repo,
+        clock=system.utc_stamp,
         user=LOCAL_USER,
         differentiate=build_differentiator(settings, repo=repo, llm=llm),
         recommend=build_recommender(settings, repo=repo, llm=llm, precheck=precheck),
@@ -3703,6 +3729,7 @@ def build_live_search(
         repo,
         runner or AsyncioTaskRunner(),
         sources=sources,
+        wall_clock=system.unix_time,
         keywords=keywords,
         cache=cache,
         scorer=scorer,
@@ -3899,6 +3926,7 @@ def build_eval_suite(
         precheck,
         suite=suite,
         seed=seed,
+        now=system.local_now_with_zone,
         repeats=repeats,
         label=label,
         commit=commit,
@@ -4101,6 +4129,7 @@ def build_card_editor(
     return EditProblemCard(
         cfg,
         build_prompt_library(settings),
+        now=system.utc_stamp,
         ask=ask,
         axis=_card_axis(settings),
         keywords=keyword_rule(settings),
@@ -4180,8 +4209,10 @@ def build_project_manager(settings: Settings | None = None, *, store=None, runs=
     return ProjectManager(
         store,
         runs if runs is not None else StoredRuns(store),
+        clock=system.utc_stamp,
+        today=today or system.today,
+        new_token=system.new_token,
         settings=cfg,
-        **({"today": today} if today is not None else {}),
     )
 
 
@@ -4284,7 +4315,6 @@ def build_workspace_parts(
 ):
     """확장 모듈에 넘길 부품 묶음(WorkspaceParts) — build_api 가 만든 것을 그대로 담는다
     (새로 만들지 않는다)."""
-    from rra.application.services.project_manager import _today, _utcnow
     from rra.compose_ext import WorkspaceParts
 
     return WorkspaceParts(
@@ -4304,8 +4334,9 @@ def build_workspace_parts(
         repo=repo,
         version=build_version_info(settings),
         tasks=manager.runner,
-        clock=_utcnow,
-        today=_today,
+        clock=system.utc_stamp,
+        today=system.today,
+        new_token=system.new_token,
         llm=llm,
         local_slot=getattr(manager.generate, "local_slot", None),
         include_internal=bool(auth_config(settings)["include_internal"]),
@@ -4463,6 +4494,8 @@ def build_notifier(settings: Settings | None = None, *, tasks=None, mail=None):
         settings=cfg,
         app_url=str(api_config(settings).get("public_origin") or ""),
         admin_to=_secret_text(settings.feedback_email_to),
+        clock=system.utc_now,
+        new_token=system.new_token,
         sleep=asyncio.sleep,
     )
 
@@ -4491,7 +4524,12 @@ def build_daily_jobs(settings: Settings | None = None, *, tasks=None, periodic: 
     if periodic is None:
         periodic = bool(cfg.enabled) and not settings.fake_llm
     return DailyJobs(
-        state, settings=cfg.daily, tasks=tasks, sleep=asyncio.sleep, periodic=periodic
+        state,
+        now=system.local_now_with_zone,
+        settings=cfg.daily,
+        tasks=tasks,
+        sleep=asyncio.sleep,
+        periodic=periodic,
     )
 
 
@@ -4510,6 +4548,7 @@ def build_notification_center(notifier):
         failures=notifier.failures,
         setup=notifier.effective_setup,
         mail_ready=lambda: notifier.mail_ready,
+        clock=system.utc_stamp_exact,
     )
 
 

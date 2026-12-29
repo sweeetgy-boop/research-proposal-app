@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from rra.adapters import system
 from rra.adapters.persistence.file_cache import FileCache
 from rra.adapters.persistence.source_availability import FileSourceAvailability
 from rra.adapters.runs import AsyncioTaskRunner
@@ -91,7 +92,7 @@ def _live(sources, *, repo=None, cfg=None, llm=None, cache=None, availability=No
         keywords=LiveKeywordMaker(primary=llm or FakeLLM([KW_JSON])),
         cache=cache,
         availability=availability,
-        **kw,
+        **{"wall_clock": system.unix_time, **kw},
     )
 
 

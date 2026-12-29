@@ -2,6 +2,7 @@
 
 import pytest
 
+from rra.adapters import system
 from rra.adapters.vision.store import MemoryVisionStore
 from rra.application.usecases.ingest_image_readings import IngestImageReadings
 from rra.application.usecases.read_images import ReadImages
@@ -43,7 +44,12 @@ def cache_only_reader(store, page_doc_id="alio:page-1"):
     table = table_image()
     snap = snapshot_of((table, item(table, "stat/t.png", page_doc_id=page_doc_id)))
     return ReadImages(
-        snap, store, ocr=FakeOcr({sha(table): "수송인원 1,234만명"}), reader=None, prompt="V"
+        snap,
+        store,
+        ocr=FakeOcr({sha(table): "수송인원 1,234만명"}),
+        reader=None,
+        prompt="V",
+        now=system.utc_now,
     )
 
 
@@ -87,7 +93,12 @@ def test_requires_cache_only_reader():
     with pytest.raises(ValueError):
         IngestImageReadings(
             ReadImages(
-                snapshot_of(), MemoryVisionStore(), ocr=None, reader=FakeReader(), prompt="V"
+                snapshot_of(),
+                MemoryVisionStore(),
+                ocr=None,
+                reader=FakeReader(),
+                prompt="V",
+                now=system.utc_now,
             ),
             FakeRepo(),
         )

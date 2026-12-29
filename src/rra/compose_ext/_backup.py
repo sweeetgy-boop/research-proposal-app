@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import os
 import sys
-from datetime import datetime
 from pathlib import Path
 
 
@@ -13,6 +12,7 @@ def build_backup_watch(settings, *, notifier):
     """빠진 정기 백업 따라잡기 (ADR 0129) — `config/backup.yaml enabled: false` 이거나 가짜 모드면
     None. 백업은 정기 백업과 같은 명령(`rra db backup`)을 따로 띄운 프로세스로 한다 — 앱의 DB 잠금과
     이벤트 루프를 붙잡지 않고, 오래 걸리면 끊을 수 있다."""
+    from rra.adapters import system
     from rra.adapters.backup import BackupFiles, BackupFolder, CommandBackup, FileWatchState
     from rra.adapters.runs import AsyncioTaskRunner
     from rra.application.services.backup_watch import BackupWatch
@@ -46,5 +46,5 @@ def build_backup_watch(settings, *, notifier):
         cfg,
         tasks=AsyncioTaskRunner(),
         sleep=asyncio.sleep,
-        now=datetime.now,
+        now=system.local_now,
     )

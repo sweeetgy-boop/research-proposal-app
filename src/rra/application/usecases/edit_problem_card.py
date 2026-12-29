@@ -17,11 +17,10 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
 
 from rra.application.ports import ChoiceLogPort, EmbeddingPort, PromptLibraryPort
+from rra.application.ports.clock import Stamp
 from rra.application.usecases.argon_first import ArgonFirst
 from rra.application.usecases.diagnose_problem import (
     DERIVE_HEAD,
@@ -51,14 +50,11 @@ class CardDisabled(RuntimeError):
     """문제 정의 카드가 꺼져 있다 — 수정 요청을 받지 않는다."""
 
 
-def _now() -> str:
-    return datetime.now(UTC).isoformat(timespec="seconds")
-
-
 @dataclass
 class EditProblemCard:
     config: ProblemCardConfig
     prompts: PromptLibraryPort
+    now: Stamp
     ask: ArgonFirst | None = None
     axis: ProblemAxisRule | None = None
     keywords: KeywordRule | None = None
@@ -67,7 +63,6 @@ class EditProblemCard:
     choice_log: ChoiceLogPort | None = None
     embedding: EmbeddingPort | None = None
     max_tokens: int | None = None
-    now: Callable[[], str] = _now
 
     def _rule(self) -> KeywordRule:
         return self.keywords or KeywordRule()

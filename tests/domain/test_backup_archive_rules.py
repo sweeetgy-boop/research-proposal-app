@@ -1,8 +1,22 @@
 """백업 묶음 규칙 (ADR 0087) — 안전한 상대 경로·임시 파일·사본 옆 파일 분류."""
 
+from datetime import datetime
+
 import pytest
 
-from rra.domain.rules.backup_archive import is_scratch, safe_relpath, sidecar
+from rra.domain.rules.backup_archive import (
+    copy_family,
+    copy_file,
+    extra_file,
+    inside_store,
+    is_scratch,
+    listing_file,
+    notifications_file,
+    runs_file,
+    safe_relpath,
+    sidecar,
+    stray_photos,
+)
 
 
 @pytest.mark.parametrize(
@@ -72,3 +86,26 @@ def test_sidecar_feature_archives_only_for_known_names():
         assert not valid_feature_archive(bad)
         with pytest.raises(ValueError):
             feature_archive_file(stem, bad)
+
+
+def test_copy_and_side_file_names():
+    """운영 백업이 기대는 이름 — 바꾸면 옛 사본의 보관·복원이 어긋난다."""
+    copy = copy_file("rra", datetime(2026, 1, 2, 3, 4, 5))
+    assert copy == "rra-20260102-030405.sqlite" and copy_family(copy) == "rra"
+    assert copy_family("my-db-20260102-030405.sqlite") == "my-db"
+    for name in ("rra.sqlite", "rra-2026.sqlite", f"{copy}.part", "-20260102-030405.sqlite"):
+        assert copy_family(name) is None
+    stem = "rra-20260102-030405"
+    assert runs_file(stem) == f"{stem}.runs.tar.gz"
+    assert notifications_file(stem) == f"{stem}.notifications.tar.gz"
+    assert listing_file(stem) == f"{stem}.photos.json"
+    assert extra_file(stem, "templates", "a.hwpx") == f"{stem}.templates.a.hwpx"
+    made = (runs_file(stem), notifications_file(stem), listing_file(stem))
+    # 백업이 만든 이름을 복원이 알아본다
+    assert [sidecar(stem, name)[0] for name in made] == ["runs", "notifications", "photos"]
+
+
+def test_photo_store_paths_and_strays():
+    assert inside_store("local/runs/r/a.jpg")
+    assert not any(inside_store(rel) for rel in ("../a.jpg", "a/../../b", "/a.jpg"))
+    assert stray_photos(["a", "b", "c"], {"b"}) == ["a", "c"] and stray_photos([], {"b"}) == []

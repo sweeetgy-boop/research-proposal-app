@@ -3,6 +3,7 @@ Q7 두 후보 → 1차 검토 선택, Q5 체크리스트·추가 문장 자동 �
 
 import json
 
+from rra.adapters import system
 from rra.application.services import RunManager
 from rra.application.usecases.generate_proposal import GenerateProposal
 from rra.application.usecases.outline import OutlineSections
@@ -136,6 +137,7 @@ def build(*, review=None, pipeline=None, outline_answers=None, answers=None):
         reviewer=reviewer,
         pipeline=pipeline,
         outliner=outliner,
+        new_token=system.new_token,
     )
     return mgr, store, log
 

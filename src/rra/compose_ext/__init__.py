@@ -60,6 +60,7 @@ class WorkspaceParts:
     tasks: Any  # TaskRunner
     clock: Callable[[], str]  # 지금 시각 (UTC ISO 문자열)
     today: Callable[[], Any]  # 오늘 날짜 (date)
+    new_token: Callable[[int], str]  # 임의 번호 — 소문자 16진수 2×n 자 (ports/clock.NewToken)
     llm: Any = None  # 가짜 모드·시험에서 주입한 LLM (운영은 None)
     local_slot: Any = None  # 로컬 모델 슬롯 (생성과 같은 것)
     include_internal: bool = True  # False 면 공용 계정에는 internal 자료를 뺀다

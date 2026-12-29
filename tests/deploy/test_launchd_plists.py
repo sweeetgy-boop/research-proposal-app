@@ -7,6 +7,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from rra.adapters.backup import BackupShelf
+
 ROOT = Path(__file__).parents[2]
 PLISTS = {
     "com.rra.api": ROOT / "deploy/launchd/com.rra.api.plist",
@@ -67,7 +69,7 @@ async def test_backup_keep_seven_leaves_exactly_seven(tmp_path):
     from tests.application.test_maintain_db import FakeMaintenance
 
     ticks = iter(datetime(2026, 10, 1, 3, 30 + m) for m in range(0, 30))
-    backup = BackupDatabase(FakeMaintenance(), clock=lambda: next(ticks))
+    backup = BackupDatabase(FakeMaintenance(), clock=lambda: next(ticks), shelf=BackupShelf())
     for _ in range(9):
         report = await backup(tmp_path, keep=7)
     assert len(report.kept) == 7 and len(list(tmp_path.glob("rra-*.sqlite"))) == 7

@@ -7,6 +7,7 @@ from datetime import date, datetime
 
 import pytest
 
+from rra.adapters import system
 from rra.adapters.fake.notify import MemoryJobState
 from rra.application.services.daily_jobs import LOOP_KEY, DailyJobs
 from rra.domain.rules.notify import DailySettings
@@ -19,7 +20,7 @@ def at(hour, minute=0, day=19):
 
 def make(**over):
     state = MemoryJobState()
-    return DailyJobs(state, **over), state
+    return DailyJobs(state, **{"now": system.local_now_with_zone, **over}), state
 
 
 def recorder(calls, name):
@@ -49,7 +50,9 @@ async def test_state_survives_a_restart():
     calls: list = []
     jobs.add("deadlines", recorder(calls, "a"))
     await jobs.run_due(at(9))
-    again = DailyJobs(state)  # 프로세스를 다시 띄움 — 같은 상태 파일
+    again = DailyJobs(
+        state, now=system.local_now_with_zone
+    )  # 프로세스를 다시 띄움 — 같은 상태 파일
     again.add("deadlines", recorder(calls, "b"))
     assert await again.run_due(at(10)) == {} and len(calls) == 1
 
@@ -104,7 +107,7 @@ class BrokenState(MemoryJobState):
 
 async def test_job_does_not_run_at_all_when_the_start_cannot_be_recorded(caplog):
     """돌린 기록을 남기지 못하면 돌리지 않는다 — 확인할 때마다 같은 알림이 되풀이되지 않게."""
-    jobs = DailyJobs(BrokenState())
+    jobs = DailyJobs(BrokenState(), now=system.local_now_with_zone)
     calls: list = []
     jobs.add("deadlines", recorder(calls, "x"))
     with caplog.at_level(logging.WARNING):
@@ -117,7 +120,10 @@ async def test_two_runners_sharing_the_state_run_a_job_once():
     """API 의 주기 확인과 손으로 띄운 다른 프로세스가 같은 날 같은 일을 함께 잡지 못한다."""
     state = MemoryJobState()
     calls: list = []
-    first, second = DailyJobs(state), DailyJobs(state)
+    first, second = (
+        DailyJobs(state, now=system.local_now_with_zone),
+        DailyJobs(state, now=system.local_now_with_zone),
+    )
     first.add("deadlines", recorder(calls, "first"))
     second.add("deadlines", recorder(calls, "second"))
     await first.run_due(at(9))
@@ -141,7 +147,7 @@ async def test_a_job_cut_off_midway_is_not_repeated_that_day():
     with pytest.raises(asyncio.CancelledError):
         await task
     assert state.load()["deadlines"].status == "started"
-    again = DailyJobs(state)
+    again = DailyJobs(state, now=system.local_now_with_zone)
     calls: list = []
     again.add("deadlines", recorder(calls, "again"))
     assert await again.run_due(at(10)) == {} and calls == []
@@ -214,9 +220,13 @@ async def test_a_job_that_never_ends_is_cut_off_and_the_rest_still_run(caplog):
     assert state.load()["alpha"].status == "failed"
     assert "notify.daily.failed job=alpha error=TimeoutError" in caplog.text
     # 기본 제한은 설정에서 온다
-    assert DailyJobs(MemoryJobState()).job_timeout == 600.0
+    assert DailyJobs(MemoryJobState(), now=system.local_now_with_zone).job_timeout == 600.0
     assert (
-        DailyJobs(MemoryJobState(), settings=DailySettings(job_timeout_minutes=3)).job_timeout
+        DailyJobs(
+            MemoryJobState(),
+            settings=DailySettings(job_timeout_minutes=3),
+            now=system.local_now_with_zone,
+        ).job_timeout
         == 180
     )
 

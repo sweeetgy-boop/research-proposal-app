@@ -169,7 +169,7 @@ async def test_chosen_direction_is_injected_into_objective_method_and_overlap_pr
     llm = FakeLLM(['[{"text": "x", "evidence": []}]'] * 4)
     gen = GenerateProposal(llm, repo, FakePromptLibrary(), rules, keys)
     chosen = req.model_copy(update={"differentiation": "열차 도착 연동 제어로 확장함"})
-    await gen(chosen)
+    await gen(chosen, draft_id="d-1")
     by_key = dict(zip(keys, llm.calls, strict=True))
     assert "[제안자가 정한 차별화 방향" in by_key["objective"]
     assert (
@@ -181,7 +181,7 @@ async def test_chosen_direction_is_injected_into_objective_method_and_overlap_pr
         '"differentiation": "열차 도착 연동 제어로 확장함"' in by_key["title"]
     )  # 입력 JSON 에는 있다
     plain = FakeLLM(['[{"text": "x", "evidence": []}]'] * 4)
-    await GenerateProposal(plain, repo, FakePromptLibrary(), rules, keys)(req)
+    await GenerateProposal(plain, repo, FakePromptLibrary(), rules, keys)(req, draft_id="d-1")
     assert all("[제안자가 정한 차별화 방향" not in c for c in plain.calls)
 
 

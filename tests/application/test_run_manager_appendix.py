@@ -15,6 +15,7 @@ import json
 import pytest
 from pydantic import ValidationError
 
+from rra.adapters import system
 from rra.adapters.logging.file_run_log import check_manifest
 from rra.application.ports import RunBusy, RunNotFound
 from rra.application.ports.renderer import RenderRejected
@@ -119,6 +120,7 @@ def make(repo, *, appendix_renderer=None):
         clock=lambda: NOW,
         renderer=renderer,
         appendix_renderer=appendix_renderer,
+        new_token=system.new_token,
     )
     return mgr, log, renderer
 

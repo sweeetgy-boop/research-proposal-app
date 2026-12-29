@@ -17,6 +17,7 @@ from pathlib import Path
 
 import yaml
 
+from rra.adapters import system
 from rra.application.services.scoped_repository import PublicOnlyRepository
 from rra.application.usecases.compare_projects import CompareProjects
 from rra.application.usecases.differentiate import SKIP_NO_SIMILAR, Differentiate
@@ -354,6 +355,7 @@ async def test_live_search_item_is_stored_before_it_can_be_used_as_reference():
         keywords=LiveKeywordMaker(
             primary=FakeLLM(['{"ko": ["비둘기 침입", "역사 비둘기"], "en": ["pigeon"]}'])
         ),
+        wall_clock=system.unix_time,
     )
     summary = await live.prepare("staff:x", REQ)
     assert "scienceon:LIVE-PIGEON" in summary.doc_ids

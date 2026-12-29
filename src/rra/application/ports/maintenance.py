@@ -61,8 +61,64 @@ class RunArchivePort(Protocol):
 
 
 @runtime_checkable
+class BackupShelfPort(Protocol):
+    """사본 폴더의 파일 일 (ADR 0139) — 옆 파일·사진 창고·보관 정리. 구현은
+    adapters/backup/shelf.py. 잠금·제 이름 주기·온전함은 BackupFilesPort(ADR 0129)."""
+
+    def copies(self, folder: Path, stem: str) -> list[Path]:
+        """폴더의 `<stem>-*.sqlite` 파일 (순서 없음, 이름 꼴은 부르는 쪽이 본다)."""
+        ...
+
+    def remove_copy(self, copy: Path) -> None:
+        """사본과 그 옆 파일(`<사본 stem>.*`)을 지운다."""
+        ...
+
+    def add_file(self, src: Path, dest: Path) -> bool:
+        """src 를 dest 로 (600). 원본 파일이 없으면 False."""
+        ...
+
+    def open_store(self, store: Path) -> None:
+        """사진 창고 폴더를 만든다(있으면 그대로). 권한은 늘 700."""
+        ...
+
+    def add_photo(self, store: Path, rel: str, src: Path) -> tuple[bool, int]:
+        """창고에 없으면 복사한다(폴더 700, 파일 600). (새로 복사했는가, 창고 파일의 바이트)."""
+        ...
+
+    def write_listing(self, listing: Path, rows: Sequence[tuple[str, int]]) -> None:
+        """사본의 사진 목록 [(상대 경로, 바이트)] (600)."""
+        ...
+
+    def listed_photos(self, folder: Path) -> set[str] | None:
+        """폴더에 있는 모든 목록의 상대 경로. 하나라도 못 읽으면 None."""
+        ...
+
+    def has_store(self, store: Path) -> bool: ...
+
+    def stored_photos(self, store: Path) -> list[str]:
+        """창고에 있는 파일의 상대 경로 (경로 순)."""
+        ...
+
+    def remove_photo(self, store: Path, rel: str) -> bool:
+        """창고 파일 하나를 지운다. 이미 없으면 False."""
+        ...
+
+
+@runtime_checkable
 class BackupRestorePort(Protocol):
     """복원 파일 작업 (ADR 0087). 구현은 adapters/persistence/restore.py."""
+
+    def has_file(self, path: Path) -> bool:
+        """그 자리에 파일이 있는가 (링크는 따라가서 본다)."""
+        ...
+
+    def names(self, folder: Path) -> list[str]:
+        """폴더 안의 이름 (이름순)."""
+        ...
+
+    def size_of(self, path: Path) -> int | None:
+        """일반 파일의 바이트 수. 없거나 링크·폴더면 None."""
+        ...
 
     def prepare(self, to: Path) -> None:
         """대상 폴더를 만든다(700). 이미 있고 비어 있지 않으면 RestoreRefused."""

@@ -6,11 +6,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 from rra.application.ports import RunStorePort
+from rra.application.ports.clock import Clock
 from rra.application.ports.photos import PhotoStorePort
 from rra.domain.models import RunState
 from rra.domain.models.run import ACTIVE
@@ -34,10 +34,6 @@ class PurgeReport:
     dry_run: bool = True
 
 
-def _utcnow() -> datetime:
-    return datetime.now(UTC)
-
-
 def _parse(stamp: str) -> datetime | None:
     try:
         parsed = datetime.fromisoformat(stamp)
@@ -52,7 +48,7 @@ class PurgeRuns:
         store: RunStorePort,
         retention_days: int,
         *,
-        clock: Callable[[], datetime] = _utcnow,
+        clock: Clock,  # UTC
         per_user_limit: int = 10_000,
         photos: PhotoStorePort | None = None,
     ):
