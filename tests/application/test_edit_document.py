@@ -316,6 +316,7 @@ async def test_requests_for_one_document_take_turns(d, monkeypatch):
 
     monkeypatch.setattr(d.port, "read", slow)
     doc = await d.open()
+    d.port.add(ME, REF, sections("첫 글이다.", "둘째 글이다."))  # 기록을 읽은 뒤 옛 버전도 읽게
     done = await asyncio.gather(
         *(d.desk.autosave(ME, REF, edit(doc, f"{i} 글이다.", screen=f"w{i}", seq=1)) for i in "ab"),
         return_exceptions=True,
