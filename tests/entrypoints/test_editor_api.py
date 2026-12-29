@@ -179,6 +179,14 @@ async def test_proposal_open_edit_save(c):
     assert state["flow"]["has_working"] is False
 
 
+async def test_cells_carry_the_bullet_the_file_puts_in_front(c):
+    """머리표는 글이 아니라 칸의 값으로 온다 — 화면이 문서 종류를 보고 짐작하지 않는다."""
+    doc = await opened(c, AUTH, await drafted(c, AUTH))
+    assert {x["bullet"] for x in doc["cells"] if x["shape"] == "lines"} == {"○"}
+    assert {x["bullet"] for x in doc["cells"] if x["shape"] != "lines"} == {""}
+    assert not any(t.startswith("○") for x in doc["cells"] for t in texts(x))
+
+
 async def test_untouched_sections_are_stored_byte_for_byte(app, c):
     h = await staff(c)
     rid = await drafted(c, h)

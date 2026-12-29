@@ -61,6 +61,7 @@ def build(parts):
                 errors=SaveErrors(
                     raced=(VersionConflict,), closed=(WorkingRejected,), refused=(EditRejected,)
                 ),
+                bullet=slots.get("paragraph_bullet") or "",
             ),
             FormDocEditor(
                 parts.projects,

@@ -21,13 +21,15 @@ export function LoginDialog({ open, onClose, onSuccess }: { open: boolean; onClo
  *  주소 상태 `{ login: true }`(옛 /login 주소에서 넘어옴)이면 창을 연다. */
 export function LoginDialogProvider({ children }: { children: React.ReactNode }) {
   const [isOpen, setOpen] = React.useState(false);
+  const [again, setAgain] = React.useState(false);
   const nextRef = React.useRef<LoginNext>(undefined);
   const navigate = useNavigate();
   const location = useLocation();
   const loggedIn = useLoggedIn();
 
-  const open = React.useCallback((next?: LoginNext) => {
+  const open = React.useCallback((next?: LoginNext, opts?: { again?: boolean }) => {
     nextRef.current = next;
+    setAgain(opts?.again === true);
     setOpen(true);
   }, []);
   // 로그인 성공으로 창이 닫힐 때(브라우저 close 이벤트)는 이어 갈 곳을 지우지 않는다 — onSuccess 가 쓴다
@@ -77,7 +79,7 @@ export function LoginDialogProvider({ children }: { children: React.ReactNode })
   return (
     <LoginDialogContext.Provider value={value}>
       {children}
-      <LoginDialog open={isOpen && !loggedIn} onClose={close} onSuccess={onSuccess} />
+      <LoginDialog open={isOpen && (!loggedIn || again)} onClose={close} onSuccess={onSuccess} />
     </LoginDialogContext.Provider>
   );
 }

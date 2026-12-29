@@ -52,6 +52,9 @@ RRA_FAKE_LLM=1 RRA_API_TOKEN=<토큰> ../.venv/bin/rra api
 | `npm run lighthouse` | `@lhci/cli` 가 `vite preview` 에 대해 `/login` 을 2회 측정(`lighthouserc.json`: 성능·접근성·모범 사례 ≥ 0.95, CLS ≤ 0.05). Chrome 이 없으면 Playwright 의 Chromium 을 쓴다. 백엔드가 필요 없어 로컬에서 돌린다(CI 에는 넣지 않았다 — 로그인 뒤 화면은 세션이 필요해 측정 범위가 로그인 화면뿐이기 때문) |
 | `npm run gen:api` | `../docs/openapi.json` → `src/api/schema.d.ts`(커밋한다). 응답 타입은 스키마에 없어 `src/api/types.ts` 에 `entrypoints/views.py` 기준으로 손으로 둔다 |
 
+편집 화면(`features/editor`, ADR 0133) e2e 는 저장소 설정에서 스위치가 꺼져 있어, 켠 설정 사본으로 띄운 **두 번째 서버**(`e2e/editor-server.mjs`, 포트 `RRA_E2E_EDITOR_PORT` — 기본 `RRA_E2E_PORT`+1)에서 돈다.
+포트를 하나만 쓸 수 있으면 `RRA_E2E_ONLY=main` 과 `RRA_E2E_ONLY=editor` 로 나눠 돌린다. 사파리 엔진은 `RRA_E2E_WEBKIT=1 npx playwright test --project=editor-webkit`(CI 에는 없다).
+
 e2e 백엔드를 **다른 체크아웃의 코드**로 띄우려면 `RRA_BIN` 에 여러 단어를 줄 수 있다(셸 문자열로 들어간다):
 `RRA_BIN="env PYTHONPATH=/path/to/src /path/to/.venv/bin/python -m rra.entrypoints.cli" CI=1 npm run e2e`.
 

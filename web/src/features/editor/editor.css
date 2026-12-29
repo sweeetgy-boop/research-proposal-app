@@ -1,0 +1,32 @@
+/* 편집 화면(ADR 0133) — 편집기가 필요로 하는 최소 모양. 라이브러리가 <style> 을 넣지 못하게 막고(CSP) 여기 둔다.
+ * 이 파일은 편집 화면을 열 때만 받는다. */
+.ed-text {
+  position: relative;
+  min-height: 1.75rem;
+  outline: none;
+  white-space: pre-wrap;
+  white-space: break-spaces;
+  overflow-wrap: anywhere;
+  font-variant-ligatures: none;
+  line-height: 1.75;
+}
+.ed-text .ProseMirror-trailingBreak { display: inline; }
+.ed-text ul { list-style: disc; padding-left: 1.5rem; }
+.ed-text ol { list-style: decimal; padding-left: 1.5rem; }
+.ed-text h4, .ed-text h5, .ed-text h6 { font-weight: 700; }
+.ed-text strong { font-weight: 700; }
+
+/* 머리표 — 글이 아니라 한글 파일이 붙이는 것. 글 흐름 밖에 두어 커서·한글 조합과 섞이지 않게 한다 */
+.ed-cell[data-bullet="on"] .ed-text > p:not(.ed-appended),
+.ed-static[data-bullet="on"] > p { position: relative; padding-left: 1.25rem; }
+.ed-cell[data-bullet="on"] .ed-text > p:not(.ed-appended)::before,
+.ed-static[data-bullet="on"] > p::before { content: "○"; position: absolute; left: 0; color: hsl(var(--muted-foreground)); }
+
+.ed-picture { margin: 0.75rem 0; user-select: none; }
+.ed-picture-row { display: flex; gap: 0.5rem; justify-content: center; }
+.ed-picture-row img { min-width: 0; max-height: 20rem; max-width: 100%; flex: 0 1 auto; object-fit: contain; border-radius: var(--radius-sm); }
+.ed-picture figcaption, .ed-appended { color: hsl(var(--muted-foreground)); font-size: 0.875rem; }
+.ed-picture figcaption { margin-top: 0.25rem; text-align: center; }
+
+/* 표 칸 — 글이 늘면 칸도 는다 (field-sizing 을 모르는 브라우저는 TableCell 이 높이를 잰다) */
+.ed-grid textarea { field-sizing: content; resize: none; width: 100%; min-height: 2.5rem; line-height: 1.6; }

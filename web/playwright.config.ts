@@ -5,6 +5,10 @@ import { defineConfig, devices } from "@playwright/test";
 // 여러 worktree 에서 동시에 돌릴 때는 worktree 마다 다른 포트를 준다 — 같은 포트면 CI 가 아닌 곳에서는 이미 떠 있는
 // 남의 서버(다른 코드)를 그대로 쓰게 된다(reuseExistingServer).
 const PORT = Number(process.env.RRA_E2E_PORT ?? 8010);
+/** 편집 화면 시험 전용 서버의 포트. 한 포트만 쓸 수 있는 곳에서는 RRA_E2E_ONLY=main 과 editor 로 나눠 돌린다 */
+const ONLY = process.env.RRA_E2E_ONLY ?? "";
+const EDITOR_PORT = Number(process.env.RRA_E2E_EDITOR_PORT ?? (ONLY === "editor" ? PORT : PORT + 1));
+const EDITOR_SPECS = /editor(-.*)?\.spec\.ts$/;
 const RRA_BIN = process.env.RRA_BIN ?? ".venv/bin/rra"; // 저장소 루트 기준 (webServer 가 cd .. 한 뒤 실행)
 const TOKEN = process.env.RRA_E2E_TOKEN ?? "e2e-token-1234";
 const FIGURE_DELAY = process.env.RRA_FAKE_FIGURE_DELAY ?? "3";
@@ -23,12 +27,30 @@ export default defineConfig({
     video: process.env.RRA_VIDEO ? "on" : "off",
     locale: "ko-KR",
   },
-  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
-  webServer: {
-    // 가짜 그림은 장마다 잠깐 기다린다(ADR 0045) — 초안이 먼저 보이고 "그림 준비 중" 카드가 보이는 흐름을 그대로 시험한다
-    command: `cd .. && RRA_FAKE_LLM=1 RRA_FAKE_FIGURE_DELAY=${FIGURE_DELAY} RRA_API_TOKEN=${TOKEN} RRA_STATIC_DIR=web/dist ${RRA_BIN} api --port ${PORT}`,
-    url: `http://127.0.0.1:${PORT}/healthz`,
-    reuseExistingServer: !process.env.CI,
-    timeout: 60_000,
-  },
+  projects: [
+    ...(ONLY === "editor" ? [] : [{ name: "chromium", use: { ...devices["Desktop Chrome"] }, testIgnore: EDITOR_SPECS }]),
+    // 보면서 고치는 편집 화면(ADR 0133) — 저장소 설정에서는 꺼져 있어, 켠 설정 사본으로 띄운 서버를 따로 쓴다
+    ...(ONLY === "main" ? [] : [{ name: "editor", use: { ...devices["Desktop Chrome"], baseURL: `http://127.0.0.1:${EDITOR_PORT}` }, testMatch: EDITOR_SPECS }]),
+    // 사파리 엔진은 손으로만 돌린다: RRA_E2E_WEBKIT=1 npx playwright test --project=editor-webkit (CI 는 chromium 만 받는다)
+    ...(process.env.RRA_E2E_WEBKIT
+      ? [{ name: "editor-webkit", use: { ...devices["Desktop Safari"], baseURL: `http://127.0.0.1:${EDITOR_PORT}` }, testMatch: EDITOR_SPECS }]
+      : []),
+  ],
+  webServer: [
+    ...(ONLY === "editor" ? [] : [{
+      // 가짜 그림은 장마다 잠깐 기다린다(ADR 0045) — 초안이 먼저 보이고 "그림 준비 중" 카드가 보이는 흐름을 그대로 시험한다
+      command: `cd .. && RRA_FAKE_LLM=1 RRA_FAKE_FIGURE_DELAY=${FIGURE_DELAY} RRA_API_TOKEN=${TOKEN} RRA_STATIC_DIR=web/dist ${RRA_BIN} api --port ${PORT}`,
+      url: `http://127.0.0.1:${PORT}/healthz`,
+      reuseExistingServer: !process.env.CI,
+      timeout: 60_000,
+    }]),
+    ...(ONLY === "main" ? [] : [{
+      command: `exec node e2e/editor-server.mjs ${EDITOR_PORT}`,
+      env: { RRA_FAKE_LLM: "1", RRA_FAKE_FIGURE_DELAY: "0", RRA_API_TOKEN: TOKEN, RRA_STATIC_DIR: "web/dist", RRA_BIN },
+      url: `http://127.0.0.1:${EDITOR_PORT}/healthz`,
+      reuseExistingServer: false, // 남의 서버(스위치 꺼짐)를 쓰지 않게
+      gracefulShutdown: { signal: "SIGTERM" as const, timeout: 5_000 },
+      timeout: 60_000,
+    }]),
+  ],
 });
