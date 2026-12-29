@@ -875,6 +875,44 @@ async def test_a_cell_as_large_as_allowed_fits_and_more_is_told(c):
         assert "나눠" in r.json()["detail"]
 
 
+@pytest.mark.parametrize("on", [True, False])
+async def test_larger_limit_is_only_for_the_two_save_addresses(tmp_path, on):
+    app = editor_app(tmp_path) if on else make_app(tmp_path)
+    ref = "20260101000000-aaaaaaaa"
+    size = {"content-length": str(1024 * 1024), "content-type": "application/json"}
+    ours = {("PUT", f"/v1/editor/{ref}/working"), ("POST", f"/v1/editor/{ref}/versions")}
+    others = {
+        ("POST", f"/v1/editor/{ref}/restore"),
+        ("PATCH", f"/v1/editor/{ref}/working"),
+        ("PUT", f"/v1/editor/{ref}/more/working"),
+        ("PUT", f"/v1/runs/{ref}/draft/working"),
+        ("POST", f"/v1/runs/{ref}/edits"),
+        ("POST", "/v1/feedback"),
+    }
+    async with client_for(app) as c:
+        for method, path in ours | others:
+            r = await c.request(method, path, headers={**AUTH, **size}, content=b"{}")
+            if on and (method, path) in ours:
+                assert r.status_code != 413, path
+            else:
+                assert (r.status_code, r.json().get("code")) == (413, None), path
+
+
+async def test_one_entry_is_dropped_only_from_the_leftovers(c):
+    h = await staff(c)
+    rid = await drafted(c, h)
+    doc = await opened(c, h, rid)
+    mine = body(doc, {"objective": [para("자동 저장한 글이다.")]}, screen="a", seq=1)
+    out = (await put(c, h, rid, mine)).json()
+    at = {"base_version": out["version"], "base_rev": out["rev"], "id": "l1"}
+    for extra in ({}, {"what": "all"}, {"what": "working"}):
+        r = await c.delete(f"/v1/editor/{rid}/working", headers=h, params={**at, **extra})
+        assert (r.status_code, r.json()["code"]) == (422, "edit_rejected")
+    assert texts(cell(await opened(c, h, rid), "objective")) == ["자동 저장한 글이다."]
+    r = await c.delete(f"/v1/editor/{rid}/working", headers=h, params={**at, "what": "leftover"})
+    assert r.status_code == 200
+
+
 async def test_document_with_very_long_text_opens_and_the_rest_can_be_edited(c):
     h = await staff(c)
     long = "나" * 21_000

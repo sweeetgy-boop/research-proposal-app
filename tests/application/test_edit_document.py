@@ -265,6 +265,30 @@ async def test_retry_after_someone_elses_version_is_a_conflict(d):
         await d.desk.save(ME, REF, first)
 
 
+async def test_late_save_from_two_versions_ago_is_a_conflict(d):
+    """제 화면의 [저장]이라도 바로 앞 것이 아니면 이어 주지 않는다 — 번호 표가 없다."""
+    first = edit(await d.open(), "하나를 쓴 글이다.", screen="a", seq=1)
+    await d.desk.save(ME, REF, first)
+    await d.desk.save(ME, REF, edit(await d.open(), "둘을 쓴 글이다.", screen="a", seq=2))
+    with pytest.raises(EditConflict) as e:
+        await d.desk.save(ME, REF, first)
+    assert (e.value.kind, e.value.version) == ("version", 3)
+
+
+async def test_dropped_evidence_is_told_once_while_typing_and_again_on_save(d):
+    d.port.add(ME, REF, sections("첫 글이다.", "둘째 글이다."))
+    codes = lambda out: [(n.code, n.text) for n in out.notices]  # noqa: E731
+    want = [("evidence_dropped", "둘째 글이다.")]
+    doc = await d.open()
+    out = await d.desk.autosave(ME, REF, edit(doc, "첫 글이다. 둘째 글이다."))
+    assert codes(out) == want
+    out = await d.desk.autosave(ME, REF, edit(await d.open(), "첫 글이다. 둘째 글이다. 더 쓴다."))
+    assert codes(out) == []
+    out = await d.desk.autosave(ME, REF, edit(await d.open(), "방법 고침.", key="method"))
+    assert codes(out) == []
+    assert codes(await d.desk.save(ME, REF, req(await d.open()))) == want
+
+
 async def test_save_that_lost_the_race_to_autosave_is_told_apart(d):
     doc = await d.open()
     await d.desk.autosave(ME, REF, edit(doc, "쓴 글이다.", screen="a", seq=2))

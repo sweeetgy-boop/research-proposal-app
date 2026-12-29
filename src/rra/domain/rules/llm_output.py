@@ -44,19 +44,33 @@ _OPEN = re.compile(r"\A```(json)?[ \t]*\n", re.IGNORECASE)
 # 자료 구획 태그 조각 — trust.wrap_untrusted 가 만드는 형태(와 그 속성을 괄호에 옮긴 형태)만.
 _BASIS = r"(?:full_text|summary|abstract)"
 _FRAG_ID = r"[^\"<>()\\\s]+"
+_FRAG_CHAR = r"[^\"<>()\\\s]"
+# 쉼표로 늘어놓은 자료 번호("a:1,b:2, c:3"). 번호 글자에 쉼표도 들어가므로 붙여 쓴 쉼표를 나눔으로도
+# 번호로도 읽게 두면 항목마다 경우의 수가 두 배가 된다(짧은 글 하나로 서버가 멈춘다) — 한 덩어리는
+# 통째로 번호로 읽고, 공백이 낀 자리에서만 앞뒤에 쉼표가 있는지 본다
+_FRAG_LIST = (
+    rf"[A-Za-z]+:{_FRAG_CHAR}"
+    rf"(?:(?:{_FRAG_CHAR}++(?<=,)\s++|{_FRAG_CHAR}*+\s++,\s*+)[A-Za-z]+:{_FRAG_CHAR})*+"
+    rf"{_FRAG_CHAR}*+"
+)
 _TAG_FRAGMENT = re.compile(
     rf'\s?\(?\\?<doc id="{_FRAG_ID}"(?: basis="{_BASIS}")?>\)?'  # <doc id="…" basis="…">
     rf'|\s?\(basis="{_BASIS}" id="{_FRAG_ID}"\)'  # (basis="…" id="…")
     rf'|\s?\(id="{_FRAG_ID}" basis="{_BASIS}"\)'  # (id="…" basis="…")
     # (文档ID: alio:sum-…#1) / (doc_id: openalex:W…#0) / (출처: ntis:…) — 7B 가 본문에 섞는 조각
-    rf"|\s?\((?:文档ID|doc_?id|문서\s?ID|출처|근거|id)\s*[:：]\s*[A-Za-z]+:{_FRAG_ID}"
-    rf"(?:\s*,\s*[A-Za-z]+:{_FRAG_ID})*\s*\)"
+    rf"|\s?\((?:文档ID|doc_?id|문서\s?ID|출처|근거|id)\s*[:：]\s*{_FRAG_LIST}\s*\)"
     rf"|\s?\\?</doc>"
 )
 
 
+# 위 식의 조각은 모두 이 가운데 하나를 품는다 — 없는 글(거의 모든 글)은 느린 식을 돌리지 않는다
+_TAG_HINT = re.compile(r"[<(](?:/?doc|basis=|id|文档ID|문서|출처|근거)")
+
+
 def strip_doc_fragments(body: str) -> tuple[str, int]:
     """자료 구획 태그 조각을 지운 본문과 지운 개수. 정확히 그 형태만."""
+    if _TAG_HINT.search(body) is None:
+        return body, 0
     return _TAG_FRAGMENT.subn("", body)
 
 

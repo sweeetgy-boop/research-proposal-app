@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from rra.domain.models.draft import Section, Sentence
@@ -274,6 +276,107 @@ def test_short_sentence_found_by_chance_gives_no_evidence():
         {"method": [para("s3:method:1", "시험으로 비용 절감 효과를 본다.")]},
     )
     assert done.sections[0].sentences[0].evidence == ["B"]
+
+
+@pytest.mark.parametrize(
+    ("short", "kept"), [("비용을 줄인다1.", False), ("비용을 줄인다123.", True)]
+)
+def test_merge_of_a_short_sentence_is_told(short, kept):
+    """견줄 글이 10자부터 근거를 잇는다(끝 마침표는 빼고 센다). 못 이으면 알린다."""
+    assert len(short.rstrip(".")) == (10 if kept else 8)
+    rows = [sentence("현장에서 시험한다.", "B"), sentence(short, "A")]
+    whole = [para("s3:method:0", f"현장에서 시험한다. {short}")]
+    done = edit([Section(key="method", sentences=rows)], {"method": whole})
+    assert done.sections[0].sentences[0].evidence == (["B", "A"] if kept else ["B"])
+    told = [(n.code, n.block, n.text) for n in done.notices]
+    assert told == ([] if kept else [("evidence_dropped", "s3:method:0", short)])
+
+
+def test_nine_letters_are_still_too_short_to_carry_evidence():
+    rows = [sentence("현장에서 시험한다.", "B"), sentence("비용을 줄인다12", "A")]
+    whole = [para("s3:method:0", "현장에서 시험한다. 비용을 줄인다12")]
+    done = edit([Section(key="method", sentences=rows)], {"method": whole})
+    assert done.sections[0].sentences[0].evidence == ["B"]
+
+
+def test_nothing_is_told_when_no_evidence_was_lost():
+    def notices(rows, text):
+        cells = {"method": [para("s3:method:0", text)]}
+        return edit([Section(key="method", sentences=rows)], cells).notices
+
+    a = sentence("현장에서 시험한다.", "B")
+    assert notices([a, sentence("짧은 글.")], "현장에서 시험한다. 짧은 글.") == []  # 근거 없던 글
+    assert notices([a, sentence("짧은 글.", "B")], "현장에서 시험한다. 짧은 글.") == []  # 같은 근거
+    assert notices([a, sentence("짧은 글.", "A")], "현장에서 시험한다. 다름.") == []  # 지운 것
+
+
+# ── 크기 — 정리·변환보다 먼저 본다 ───────────────────────────
+@pytest.mark.parametrize(
+    "blocks",
+    [
+        [para("n:1", "*" * 5000)],
+        [para("n:1", "가\n" * 5000)],
+        [para(f"n:{i}", "가") for i in range(500)],
+        [EditList(id="n:l", items=[[EditRun(text="가")]] * 500)],
+    ],
+)
+@pytest.mark.parametrize("shape", ["line", "lines"])
+def test_size_is_checked_before_cleaning(monkeypatch, blocks, shape):
+    sections = base()
+    cells = cells_of(sections, shape=shape, max_chars=300, max_blocks=100)
+
+    def never(*a, **kw):
+        raise AssertionError("상한을 보기 전에 정리했다")
+
+    monkeypatch.setattr(edit_map, "clean_sentence", never)
+    with pytest.raises(CellRejected, match="너무 깁니다|100개까지"):
+        apply_to_sections(sections, 3, cells, {"method": blocks})
+
+
+def test_blank_lines_and_marks_do_not_count_against_the_limit():
+    text = "\n" * 5000 + "**가나다라** 마바사 아자차카\n \n\n끝"
+    done = edit(base(), {"method": [para("n:1", text)]}, max_blocks=2, max_chars=14)
+    assert [s.text for s in done.sections[1].sentences] == ["가나다라 마바사 아자차카", "끝"]
+
+
+def test_paragraph_numbers_stay_unique_when_ids_repeat():
+    flat = edit_map.flatten(
+        cells_of(base())["method"],
+        [para("n:1", "가\n나"), para("n:1", "다\n라"), para("n:1:1", "마")],
+    )
+    ids = [p.id for p in flat.paragraphs]
+    assert ids[0] == "n:1" and len(set(ids)) == 5
+
+
+@pytest.mark.parametrize(
+    "fill", ["*" * 4000, "가\n" + "\n" * 3998, "가 ** " * 800, "(출처: a:b," * 400]
+)
+def test_largest_cell_takes_time_in_proportion(fill):
+    """상한까지 채운 칸(4,000자 × 200문단). 절대 시간 대신 100문단일 때와의 비율 — 제곱이면 4배."""
+    sections = base()
+    cells = cells_of(sections, max_chars=4000, max_blocks=200)
+
+    def seconds(n):
+        blocks = [para(f"n:{i}", fill) for i in range(n)]
+        best = 9e9
+        for _ in range(3):
+            start = time.process_time()
+            apply_to_sections(sections, 3, cells, {"method": blocks})
+            best = min(best, time.process_time() - start)
+        return best
+
+    assert seconds(200) < 3 * seconds(100) + 0.05
+
+
+def test_numbering_many_lines_takes_time_in_proportion():
+    cell = cells_of(base(), shape="line", max_chars=20_000)["method"]
+
+    def seconds(n):
+        start = time.process_time()
+        edit_map.flatten(cell, [para("n:1", "가\n" * n)])
+        return time.process_time() - start
+
+    assert min(seconds(16_000) for _ in range(3)) < 3 * min(seconds(8_000) for _ in range(3)) + 0.05
 
 
 def test_choice_block_in_a_text_cell_is_rejected():

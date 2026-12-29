@@ -32,10 +32,12 @@ MAX_SHARE = 0.6  # 구절 길이 / 문장 길이 상한 (문장 전체 금지)
 # 굵게 하지 않는 항목 — 연구과제명(제목)·과제유형(선택 칸 설명, 양식에 들어가지 않는다)
 EXCLUDED_SECTIONS: frozenset[str] = frozenset({"title", "task_type"})
 
-_PAIR = re.compile(r"\*{2,}([^\n*][^\n]*?)\*{2,}")
+# 별표·공백이 길게 이어진 글에서도 글 길이에 비례하는 시간만 쓴다 — 이어진 묶음의 첫 자리에서만
+# 찾기 시작하고(`(?<!…)`) 되돌아가지 않는다(`++`). 결과는 그런 제한이 없던 식과 같다
+_PAIR = re.compile(r"(?<!\*)\*{2,}+([^\n*][^\n]*?)\*{2,}+")
 _STARS = re.compile(r"\*{2,}")
 _SPACES = re.compile(r"[ \t]{2,}")
-_SPACE_BEFORE_PUNCT = re.compile(r"\s+([,.;:!?)\]])")
+_SPACE_BEFORE_PUNCT = re.compile(r"(?<!\s)\s++([,.;:!?)\]])")
 _WORDY = re.compile(r"[0-9A-Za-z가-힣]")
 
 
@@ -62,12 +64,20 @@ def extract(text: str) -> tuple[str, list[str]]:
 
     plain = strip_marks(_PAIR.sub(unwrap, raw))
     plain = _SPACE_BEFORE_PUNCT.sub(r"\1", _SPACES.sub(" ", plain)).strip()
-    phrases: list[str] = []
+    phrases: dict[str, None] = {}
+    at = 0  # 구절은 글에 나온 순서다 — 앞 구절의 자리부터 찾는다
     for phrase in found:
         phrase = _SPACES.sub(" ", strip_marks(phrase)).strip()
-        if phrase and phrase in plain and phrase not in phrases:
-            phrases.append(phrase)
-    return plain, phrases
+        # 글에서는 문장부호 앞 공백이 지워졌다 — 그런 공백이 든 구절은 글 안에 있을 수 없다
+        if not phrase or phrase in phrases or _SPACE_BEFORE_PUNCT.search(phrase):
+            continue
+        here = plain.find(phrase, at)
+        if here < 0:
+            here = plain.find(phrase)
+        if here >= 0:
+            phrases[phrase] = None
+            at = here
+    return plain, list(phrases)
 
 
 def _phrase_ok(text: str, phrase: str) -> bool:

@@ -137,7 +137,14 @@ def taken_over(
 ) -> EditMemo:
     """기존 ④ 화면이 임시 저장을 바꿨다 — 그 글을 이어받고 번호를 올린다(열려 있던 편집 화면은
     충돌로 안다). 거기 없거나 글이 다른 우리 칸은 남은 글로 간다(④ 가 전에 둔 글을 고친 것은
-    아니다). 굵게만 바꾼 칸은 ④ 의 파일에 나타나지 않으므로 그대로 둔다."""
+    아니다). 굵게만 바꾼 칸은 ④ 의 파일에 나타나지 않으므로 그대로 둔다.
+
+    ④ 는 불러온 글을 함께 돌려보내기도 한다 — 이미 우리 기록에 있던 같은 글은 ④ 의 글(`outside`)이
+    아니라 여기서 쓴 글로 남는다."""
+    same = {
+        k for k, v in theirs.items() if k in memo.cells and text_of(memo.cells[k]) == text_of(v)
+    }
+    ours = {k for k in same if k not in memo.outside}
     now = {k: text_of(c.blocks) for k, c in cells.items()}
     kept = {k: v for k, v in memo.cells.items() if k not in theirs and text_of(v) == now.get(k, "")}
     lost = [
@@ -149,8 +156,8 @@ def taken_over(
     ]
     return _emptied(memo, version, _piled(memo, lost, cells)).model_copy(
         update={
-            "cells": kept | {k: list(v) for k, v in theirs.items()},
-            "outside": {k: text_of(v) for k, v in theirs.items()},
+            "cells": kept | {k: list(memo.cells[k] if k in same else v) for k, v in theirs.items()},
+            "outside": {k: text_of(v) for k, v in theirs.items() if k not in ours},
             "saved_at": saved_at,
         }
     )

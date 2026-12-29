@@ -102,6 +102,27 @@ def test_old_screens_working_copy_does_not_wipe_mine():
     assert said(rules.dropped_outside(memo, CELLS, 1)) == said(memo)
 
 
+def test_my_text_sent_back_by_the_old_screen_is_still_mine():
+    """④ 가 불러온 편집 화면의 글을 함께 보낸 뒤, 다음에는 다른 칸만 보낸다."""
+    both = {"purpose": blocks("내 글", "n:w0"), "method": blocks("④ 의 글")}
+    memo = rules.taken_over(write(EditMemo(), "내 글"), both, CELLS, 1, "t")
+    assert memo.outside == {"method": "④ 의 글"} and memo.leftover == []
+    assert memo.cells["purpose"] == blocks("내 글")  # 번호·굵게도 내 것 그대로
+    again = rules.taken_over(memo, both, CELLS, 1, "t")
+    assert again.outside == memo.outside
+    assert said(take(again, "④ 가 고친 글")) == [[("purpose", "내 글")]]
+    assert said(rules.dropped_outside(again, CELLS, 1)) == [[("purpose", "내 글")]]
+
+
+def test_text_of_the_old_screen_becomes_mine_once_i_change_it():
+    memo = rules.taken_over(EditMemo(), {"purpose": blocks("④ 의 글")}, CELLS, 1, "t")
+    assert write(memo, "④ 의 글").outside == {"purpose": "④ 의 글"}  # 그대로 다시 저장
+    memo = write(memo, "내가 고친 글")
+    assert memo.outside == {}
+    memo = rules.taken_over(memo, {"purpose": blocks("내가 고친 글")}, CELLS, 1, "t")
+    assert said(take(memo, "④ 의 다른 칸")) == [[("purpose", "내가 고친 글")]]
+
+
 def test_bold_only_cell_survives_the_old_screen():
     now = {"purpose": EditCell(key="purpose", blocks=blocks("글"))}
     bold = [EditParagraph(id="s1:purpose:0", runs=[EditRun(text="글", bold=True)])]

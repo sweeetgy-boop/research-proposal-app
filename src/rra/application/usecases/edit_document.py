@@ -140,6 +140,7 @@ class EditDocument:
             if isinstance(ground, EditSaved):
                 return ground
             change = self._merge(port, ground, req)
+            notices = self._news(port, ground, change)
             now = self.clock()
             memo = edit_conflict.written(
                 ground.memo,
@@ -159,7 +160,7 @@ class EditDocument:
             saved_at=memo.saved_at or now,
             rebased=ground.rebased,
             id_map=ground.ids,
-            notices=change.notices,
+            notices=notices,
         )
 
     # ── [저장] ───────────────────────────────────────────
@@ -463,6 +464,22 @@ class EditDocument:
         sent = edit_map.renumber(sent, ground.old_ids | ground.ids)
         sent = edit_map.check_patches(ground.base.cells(), sent)
         return port.convert(ground.base, {**ground.memo.cells, **sent})
+
+    def _news(self, port: EditableDocPort, ground: _Ground, change: EditChange) -> list[EditNotice]:
+        """자동 저장에 알릴 것 — 근거가 빠졌다는 알림은 그 일이 생긴 저장에만(칸을 고치는 동안
+        저장할 때마다 되풀이하지 않는다). [저장]은 늘 모두 알린다."""
+        if all(n.code != edit_map.EVIDENCE_DROPPED for n in change.notices):
+            return change.notices
+        told = {
+            (n.cell, n.text)
+            for n in port.convert(ground.base, ground.memo.cells).notices
+            if n.code == edit_map.EVIDENCE_DROPPED
+        }
+        return [
+            n
+            for n in change.notices
+            if n.code != edit_map.EVIDENCE_DROPPED or (n.cell, n.text) not in told
+        ]
 
     # ── 충돌에 싣는 것 ────────────────────────────────────
     def _working_conflict(
