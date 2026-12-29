@@ -95,6 +95,13 @@ PatentNotice = Literal["none", "caution", "filed_notice"]
 PATENT_NOTICES: tuple[PatentNotice, ...] = ("none", "caution", "filed_notice")
 
 
+def notice_line(notice: PatentNotice) -> str:
+    """특허 안내 → 화면의 한 줄(없으면 빈 글)."""
+    if notice == "caution":
+        return f"{CAUTION_TITLE} — {CAUTION_TEXT}"
+    return FILED_NOTICE if notice == "filed_notice" else ""
+
+
 def patent_notice(
     stage: str, has_patent_docs: bool, filed: bool, chose_patent: bool
 ) -> PatentNotice:

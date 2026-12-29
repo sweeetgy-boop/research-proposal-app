@@ -1,5 +1,5 @@
-"""공유와 의견 규칙 (ADR 0103) — 누가 무엇을 할 수 있는가·받는 사람 확인·글 정리·이름표·본문 항목.
-순수 함수.
+"""공유와 의견 규칙 (ADR 0103) — 누가 무엇을 할 수 있는가·받는 사람 확인·글 정리·이름표.
+순수 함수. 본문을 항목으로 읽는 규칙은 `share_items`(ADR 0127).
 
 권한 표(`allows(role, action, kind=)`) 한 곳이 판정한다. 역할(`role_of`):
 
@@ -32,14 +32,12 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Iterable, Mapping, Sequence
-from typing import Any, Literal
+from collections.abc import Iterable, Mapping
+from typing import Literal
 
-from rra.domain.models.form import FormSection, FormSpec
 from rra.domain.models.shares import (
     LEVEL_LABELS,
     LEVELS,
-    WHOLE_KEY,
     WHOLE_TITLE,
     Share,
     ShareComment,
@@ -127,10 +125,6 @@ _CONTROL = re.compile(
     r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]"
 )
 _BLANK_RUN = re.compile(r"\n{3,}")
-MAX_ITEMS = 200  # 공유 보기 화면의 본문 항목 수 상한
-MAX_ITEM_TEXT = 20_000  # 항목 하나의 글자 수 상한(서식 렌더러와 같다)
-MAX_WHOLE_LINES = 400
-CUT_LINE = "이하 줄임"
 
 
 class ShareRejected(ValueError):
@@ -299,160 +293,7 @@ def doc_link(doc_id: str) -> str:
     return DOC_LINK.format(doc_id=doc_id)
 
 
-# ── 본문 항목 (읽기 전용) ───────────────────────────────────
-def _clip(text: str) -> str:
-    return text[:MAX_ITEM_TEXT]
-
-
-def _clip_lines(text: str) -> str:
-    """상한을 넘으면 줄 단위로 자르고 끝에 "이하 줄임" — 금액이 중간에서 잘려
-    다른 수로 읽히지 않게."""
-    if len(text) <= MAX_ITEM_TEXT:
-        return text
-    room = MAX_ITEM_TEXT - len(CUT_LINE) - 1
-    head = text[: room + 1].rpartition("\n")[0]
-    return f"{head}\n{CUT_LINE}" if head else CUT_LINE
-
-
-def _plain(value: Any) -> str:
-    if value is None or isinstance(value, bool):
-        return ""
-    if isinstance(value, str | int | float):
-        return str(value).strip()
-    return ""
-
-
-def section_text(section: FormSection, value: Any) -> str:
-    """서식 항목 값 → 읽을 글. 모양이 어긋난 값은 읽을 수 있는 만큼만(저장된 값을 믿지 않는다)."""
-    if section.kind == "blank":
-        return ""
-    if section.kind == "text":
-        if isinstance(value, list | tuple):
-            return " ".join(_plain(v) for v in value if _plain(v))
-        return _plain(value)
-    if section.kind == "paragraphs":
-        items = value if isinstance(value, list | tuple) else [value]
-        return "\n".join(p for p in (_plain(v) for v in items) if p)
-    if section.kind == "choice":
-        items = value if isinstance(value, list | tuple) else [value]
-        labels = [o.label for key in items if (o := section.option(str(key))) is not None]
-        return ", ".join(labels)
-    # table — {행 key: {열: 글}} 또는 [{열: 글}]
-    rows = value
-    if section.rows and isinstance(value, Mapping):
-        rows = [
-            {"_row": r.title, **(value.get(r.key) or {})}
-            for r in section.rows
-            if isinstance(value.get(r.key), Mapping)
-        ]
-    if not isinstance(rows, list | tuple):
-        return ""
-    lines: list[str] = []
-    for row in rows:
-        if not isinstance(row, Mapping):
-            continue
-        cells = [
-            f"{c.title}: {_plain(row.get(c.key))}"
-            for c in section.columns
-            if _plain(row.get(c.key))
-        ]
-        if cells:
-            head = f"{row['_row']} — " if row.get("_row") else ""
-            lines.append(head + " · ".join(cells))
-    return "\n".join(lines)
-
-
-def _form_items(form: FormSpec, values: Mapping[str, Any]) -> list[ShareItem]:
-    return [
-        ShareItem(
-            key=s.key,
-            title=s.title,
-            text=_clip(section_text(s, values.get(s.key))),
-            group=s.group,
-        )
-        for s in form.sections
-        if s.kind != "blank" and s.key != WHOLE_KEY
-    ]
-
-
-_TEXT_LEAVES = frozenset({"text", "title", "summary", "body", "description", "name"})
-
-
-def _leaves(value: Any, out: list[str], depth: int = 0) -> None:
-    if depth > 12 or len(out) >= MAX_WHOLE_LINES:
-        return
-    if isinstance(value, Mapping):
-        for key, sub in value.items():
-            if key in _TEXT_LEAVES and isinstance(sub, str):
-                text = " ".join(sub.split())
-                if text and text not in out:
-                    out.append(text)
-            elif isinstance(sub, Mapping | list | tuple):
-                _leaves(sub, out, depth + 1)
-    elif isinstance(value, list | tuple):
-        for sub in value:
-            _leaves(sub, out, depth + 1)
-
-
-def body_items(
-    *,
-    kind: str,
-    content: Mapping[str, Any] | None,
-    form: FormSpec | None,
-    proposal_form: FormSpec | None = None,
-    section_titles: Mapping[str, str] | None = None,
-    own_items: Sequence[ShareItem] | None = None,
-) -> list[ShareItem]:
-    """공유 보기 화면에 그릴 본문 항목 — 맨 끝은 늘 '문서 전체'(문서 전체에 다는 의견의 자리).
-
-    - 부르는 쪽이 그 종류의 항목을 넘기면(`own_items` — 산출내역) 그것만(본문을 따로 읽지 않는다).
-    - 서식이 있는 문서(`content.values`): 서식 항목마다(서명·확정 칸 같은 빈칸 항목은 뺀다).
-    - 문서 다듬기(`refined_proposal`): 최종 글(`content.final`)을 제안서 서식 항목으로.
-    - 구획이 있는 문서(`content.sections` — 연구동향보고서): 구획 key 마다 문장을 이어서
-      (`section_titles` 가 구획 이름).
-    - 그 밖: '문서 전체' 하나에 본문의 글 칸(text·title·summary …)을 모아서.
-    """
-    content = content if isinstance(content, Mapping) else {}
-    items: list[ShareItem] = []
-    values = content.get("values")
-    final = content.get("final")
-    sections = content.get("sections")
-    if own_items is not None:
-        items = [
-            i.model_copy(update={"text": _clip_lines(i.text)})
-            for i in own_items
-            if i.key != WHOLE_KEY
-        ]
-    elif form is not None and isinstance(values, Mapping):
-        items = _form_items(form, values)
-    elif kind == "refined_proposal" and proposal_form is not None and isinstance(final, Mapping):
-        items = _form_items(proposal_form, final)
-    elif isinstance(sections, list):
-        titles = section_titles or {}
-        for raw in sections:
-            if not isinstance(raw, Mapping):
-                continue
-            key = raw.get("key")
-            if not is_item_key(key) or key == WHOLE_KEY or any(i.key == key for i in items):
-                continue
-            sentences = raw.get("sentences")
-            lines = (
-                [_plain(s.get("text")) for s in sentences if isinstance(s, Mapping)]
-                if isinstance(sentences, list)
-                else [_plain(raw.get("text"))]
-            )
-            title = titles.get(key) or _plain(raw.get("title")) or "구획"
-            items.append(
-                ShareItem(key=key, title=title, text=_clip("\n".join(x for x in lines if x)))
-            )
-    whole = ""
-    if not items and own_items is None:
-        found: list[str] = []
-        _leaves(content, found)
-        whole = _clip("\n".join(found))
-    return [*items[:MAX_ITEMS], ShareItem(key=WHOLE_KEY, title=WHOLE_TITLE, text=whole)]
-
-
+# ── 본문 항목 — 읽는 규칙은 `share_items` ─────────────────────
 def item_title(items: Iterable[ShareItem], key: str) -> str:
     for item in items:
         if item.key == key:

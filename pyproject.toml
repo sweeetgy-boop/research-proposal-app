@@ -231,5 +231,26 @@ type = "forbidden"
 source_modules = ["rra.application.usecases.plans"]
 forbidden_modules = ["rra.application.usecases.budget"]
 
+[[tool.importlinter.contracts]]
+name = "share body rules build text only — no I/O, no clock"
+type = "forbidden"
+source_modules = ["rra.domain.rules.share_items", "rra.domain.rules.shared_view"]
+forbidden_modules = ["os", "shutil", "tempfile", "yaml", "time", "datetime", "logging", "httpx"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "sharing reaches other features only through ports"
+type = "forbidden"
+source_modules = ["rra.application.services.share_desk", "rra.application.ports.share_notices",
+                  "rra.entrypoints.api.ext.shares"]
+forbidden_modules = ["rra.application.usecases"]
+
+[[tool.importlinter.contracts]]
+name = "promo patent notice knows the patent and outcome features only through ports"
+type = "forbidden"
+source_modules = ["rra.application.usecases.promo_notice"]
+forbidden_modules = ["rra.application.usecases.promo", "rra.application.usecases.patents",
+                     "rra.application.usecases.outcomes", "rra.application.services"]
+
 [tool.bandit]
 exclude_dirs = ["tests", ".venv"]

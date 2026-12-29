@@ -58,11 +58,12 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 
 from rra.application.ports import DocNotFound, DocUnreadable, ProjectNotFound, ProjectUnreadable
 from rra.application.ports.promo_disclosure import DisclosureStoreBroken
-from rra.application.ports.promo_inputs import OutcomePatentPort, PatentFilingPort
 from rra.application.ports.renderer import RenderRejected
 from rra.application.services.project_manager import DocConflict, DocRejected, ProjectRejected
 from rra.application.usecases.argon_first import reason_label
-from rra.application.usecases.promo import CautionSources, PromoAiFailed, PromoNotConfirmed
+from rra.application.usecases.promo import PromoAiFailed, PromoNotConfirmed
+from rra.application.usecases.promo_notice import CautionSources
+from rra.application.usecases.promo_notice import caution_sources as caution_from
 from rra.domain.models.promo import KIND_LABELS
 from rra.domain.rules import promo as rules
 from rra.domain.rules import promo_disclosure as disclosure
@@ -489,14 +490,8 @@ def register(app, ctx) -> None:
     base = f"{ctx.prefix}/promo"
 
     def caution_sources() -> CautionSources:
-        """다른 기능의 상태 — 요청 때마다 `ctx.services` 에서(기능끼리 import 하지 않는다). 없거나
-        메서드가 없으면 None(그 조건은 거짓)."""
-        patents = ctx.services.get("patents")
-        outcomes = ctx.services.get("outcomes")
-        return CautionSources(
-            patents=patents if isinstance(patents, PatentFilingPort) else None,
-            outcomes=outcomes if isinstance(outcomes, OutcomePatentPort) else None,
-        )
+        """다른 기능의 상태 — 요청 때마다 `ctx.services` 에서(기능끼리 import 하지 않는다)."""
+        return caution_from(ctx.services)
 
     def view(doc: Any, *, shared: bool = False) -> dict[str, Any]:
         return promo_view(ctx, doc, shared=shared, notice=svc.notice_now(doc, caution_sources()))
