@@ -18,6 +18,7 @@
   "title": "선로 점검 자동화 연구",
   "version": 3,
   "rev": 7,
+  "saved_at": "2026-12-30T10:12:00+09:00",
   "editable": true, "reason": "",
   "notices": [],
   "working": {"saved_at": "2026-12-30T10:15:00+09:00", "cells": ["objective"]},
@@ -64,7 +65,7 @@
 | `state` | 뜻 | `reason` 의 예 |
 |---|---|---|
 | `editable` | 고칠 수 있다 | (빈 글) |
-| `fixed` | 다른 자리에서 정하는 칸 | "제안 입력에서 고치는 칸입니다." · "마무리 단계에서 고르는 칸입니다." · "유사과제 확인 결과로 앱이 채우는 칸입니다." |
+| `fixed` | 다른 자리에서 정하는 칸 | "제안 입력에서 고치는 칸입니다." · "마무리 단계에서 고르는 칸입니다." · "유사과제 확인 결과로 앱이 채우는 칸입니다." · "아직 작성되지 않은 항목입니다. …" · "내용을 읽지 못한 칸이라 볼 수만 있습니다." |
 | `computed` | 계산 칸 | "연구개발비 입력에서 계산하는 칸입니다." |
 | `signature` | 비워 두는 칸 | "서명·날인 칸이라 비워 둡니다." · "마무리할 때 적는 칸이며 저장하지 않습니다." · "사람이 확정하는 칸이라 비워 둡니다." |
 
@@ -167,4 +168,4 @@
 
 - KE-C(AI 고치기): `EditDocument.open(…)` 이 준 칸의 문단을 읽어 후보만 돌려준다. 주소는 `/v1/editor/{ref}/ai/…`. 저장하지 않는다 — 화면에 적용한 글은 위 자동 저장으로 온다.
 - KE-D(다른 문서): `EditableDocPort` 구현을 하나 더하고 `config/editor.yaml documents` 에 그 종류의 허용 꾸밈을 적는다. 서식이 있는 작업 문서는
-  `FormDocEditor` 에 저장 규칙 상수(앱 칸·계산 칸·비워 두는 칸)를 주면 된다. 포트 시험(`tests/application/test_editable_doc_port.py`)에 한 줄을 더한다.
+  `FormDocEditor` 에 저장 규칙 상수(앱 칸·계산 칸·비워 두는 칸)를 주면 된다(`compose_ext/editor.py` 의 `profiles` 한 줄). 포트 시험(`tests/application/test_editable_doc_port.py`)에 한 줄을 더한다.
