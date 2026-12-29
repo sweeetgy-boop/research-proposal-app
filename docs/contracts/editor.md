@@ -1,0 +1,170 @@
+# 계약 — 보면서 고치는 편집 화면 (ADR 0132, 2026-12-30)
+
+서버(KE-A)·웹(KE-B)·AI 고치기(KE-C)·나머지 문서(KE-D)가 서로 기다리지 않게 먼저 정한 것. 모델은 `src/rra/domain/models/edit_doc.py`,
+주소는 `src/rra/entrypoints/api/ext/editor.py`, 설정은 `config/editor.yaml`. 스위치가 꺼져 있으면 아래 주소는 모두 404 이고 `/healthz features.editor`
+가 `false` 다. 지금 되는 문서는 **제안서**와 **연구계획서** 둘이다.
+
+원칙 하나: **저장의 진실은 지금 있는 것뿐이다**(제안서 문장, 작업 문서 `content`). 중립 문서는 주고받는 꼴이고, 편집기(Tiptap)의 JSON·HTML 은 서버로
+오지 않는다.
+
+## 1. 중립 문서
+
+`GET /v1/editor/{ref}` 의 응답. `ref` 는 제안서 번호 또는 작업 문서 번호 그대로다(꼴이 달라 섞이지 않는다).
+
+```json
+{
+  "ref": "20261230101500-0a1b2c3d",
+  "kind": "proposal", "kind_label": "연구과제 제안서",
+  "title": "선로 점검 자동화 연구",
+  "version": 3,
+  "rev": 7,
+  "editable": true, "reason": "",
+  "notices": [],
+  "working": {"saved_at": "2026-12-30T10:15:00+09:00", "cells": ["objective"]},
+  "leftover": null,
+  "cells": [
+    {
+      "key": "objective", "title": "연구목적", "group": "2. 연구배경 및 목적(제안사유)",
+      "state": "editable", "reason": "", "shape": "lines", "required": true,
+      "allow": {"blocks": ["paragraph"], "bold": true, "max_blocks": 200, "max_chars": 4000},
+      "blocks": [
+        {"kind": "paragraph", "id": "s3:objective:0",
+         "runs": [{"text": "점검 시간을 ", "bold": false}, {"text": "절반으로", "bold": true}, {"text": " 줄인다.", "bold": false}]},
+        {"kind": "figure", "id": "g:f1", "source": "figure", "caption": "추진 체계", "figure_id": "f1"}
+      ]
+    }
+  ]
+}
+```
+
+| 블록 `kind` | 칸 | 뜻 |
+|---|---|---|
+| `paragraph` | `id`·`runs`·`from?`·`locked?` | 한글 파일의 단락 하나(제안서는 문장 한 개 = "○ " 단락 하나). **"○ " 는 글에 넣지 않는다** — 화면이 붙여 보인다. `locked: true` 는 앱이 뒤에 붙이는 글(제안자 특이사항) — 보기만 |
+| `heading` | `id`·`level`(1~3)·`runs` | 지금 두 문서에는 허용한 칸이 없다(보내면 문단으로 바뀐다). K2 가 쓴다 |
+| `list` | `id`·`ordered`·`items`(runs 목록) | 위와 같다 |
+| `table` | `id`·`columns[{key,title}]`·`rows[{key,title,cells{열 key: 글}}]`·`fixed_rows`·`max_rows` | `fixed_rows` 면 행이 정해진 표 — 더하거나 지울 수 없고 `key` 로 맞춘다. 아니면 순서대로 `max_rows` 까지. 칸의 글은 문자열(줄바꿈 가능, 꾸밈 없음) |
+| `choice` | `id`·`options[{key,label}]`·`multiple`·`selected` | 선택 칸(설계 목록에 없어 더했다) |
+| `figure` | `id`·`source`(`figure`·`photo`)·`caption`·`figure_id` | 보기만. 저장할 때 보내도 안 보내도 된다(서버가 무시한다) — 그림·사진은 기존 화면·주소로 바꾼다 |
+
+`shape`: `line`(한 줄 칸 — 문단 하나)·`lines`(문단 여럿)·`table`·`choice`·`blank`. 빈 칸은 `blocks: []`(표·선택 칸은 빈 표·빈 선택).
+
+### 문단 번호(`id`)와 근거
+
+- 서버가 준 번호는 `s<버전>:<칸>:<순서>` 다. **화면은 뜻을 풀지 말고 그대로 돌려보낸다** — 그 문단의 근거·출처·검토 표시가 이 번호로 이어진다.
+- 새 문단의 번호는 화면이 만든다(`n:` 으로 시작, 40자까지, 한 문서 안에서 겹치지 않게).
+- 문단을 **나누면** 앞 조각은 원래 번호, 뒤 조각은 새 번호 + `"from": "<원래 번호>"`. 조각이 원래 글에 그대로 있으면 근거를 이어받는다(같은 번호를 두 번 보내도 나눔으로 본다).
+- **합치면** 남은 문단의 번호만 보내면 된다 — 사라진 문단의 글이 합친 문단에 그대로 들어 있으면 그 근거도 더해진다.
+- 번호를 모르는 문단은 글이 같은 원래 문단이 있으면 그것으로 본다(기존 `versions.py` 규칙), 아니면 제안자가 쓴 새 글이다.
+- 문단 안 줄바꿈은 제안서·연구계획서에서 **문단 나눔으로 저장**된다(한 줄 칸은 빈칸 하나로). Shift+Enter 를 새 문단으로 다루는 편이 낫다.
+
+## 2. 칸 상태
+
+`state` 와 화면에 그대로 보일 `reason`. 서식 등록(`config/forms`)·렌더 설정·기존 저장 규칙의 상수에서 판정한다 — 화면에 목록을 두지 않는다.
+
+| `state` | 뜻 | `reason` 의 예 |
+|---|---|---|
+| `editable` | 고칠 수 있다 | (빈 글) |
+| `fixed` | 다른 자리에서 정하는 칸 | "제안 입력에서 고치는 칸입니다." · "마무리 단계에서 고르는 칸입니다." · "유사과제 확인 결과로 앱이 채우는 칸입니다." |
+| `computed` | 계산 칸 | "연구개발비 입력에서 계산하는 칸입니다." |
+| `signature` | 비워 두는 칸 | "서명·날인 칸이라 비워 둡니다." · "마무리할 때 적는 칸이며 저장하지 않습니다." · "사람이 확정하는 칸이라 비워 둡니다." |
+
+문서 전체를 고칠 수 없으면 `editable: false` + `reason`(작성 중·검토 중·이전 양식). 그때 칸의 `state` 는 그대로 두니 화면은 **둘 다** 본다.
+연구계획서 참여연구원 표의 성명은 지금처럼 보이고 고칠 수 있다.
+
+## 3. 허용 꾸밈
+
+칸마다 `allow` — 한글 파일로 나가는 것만(`config/editor.yaml`). 붙여 넣은 글을 화면이 먼저 깎고, 서버도 한 번 더 깎아 `notices` 로 알린다.
+글이 길면 자르지 않고 422 로 돌려준다.
+
+**굵게**는 화면에서 막지 않고 **까닭을 돌려준다**. 저장한 뒤 화면·한글 파일에 실제로 나가는 굵게는 하나(`emphasis.shown_all`)이고, 거기서 빠지는 구절이
+`notices` 에 온다. 화면은 그 구절의 굵게를 풀고 `message` 를 보인다.
+
+```json
+{"code": "bold_too_long", "cell": "objective", "block": "s3:objective:0", "text": "…빠진 구절…", "message": "굵게는 한 구절에 40자까지입니다."}
+```
+
+`code`: `bold_too_short`·`bold_too_long`·`bold_whole`(문단의 60% 넘음)·`bold_not_first`(문단 안 같은 말의 첫 자리가 아님)·`bold_paragraph_limit`(문단에 2곳)·
+`bold_cell_limit`(칸 전체 문단 수)·`bold_repeated`(문서에서 이미 굵은 구절)·`bold_app_text`(앱이 쓴 문장)·`bold_not_allowed`(그 칸은 굵게 없음)·
+`block_changed`(제목·목록·표를 문단으로 바꿈). 연구계획서는 한글 파일에 굵게가 나가지 않아 굵게를 받지 않는다.
+
+## 4. 주소
+
+모두 로그인 필요, **자기 문서만**(남의 것·없는 것 404, 공유받은 사람도 404 — 공유 화면은 그대로). 관리자는 기존 편집 주소와 같은 범위. AI 를 부르지 않는다.
+
+| 주소 | 몸통 | 응답 |
+|---|---|---|
+| `GET /v1/editor/{ref}` | | 중립 문서(자동 저장해 둔 글을 얹은 것) |
+| `GET /v1/editor/{ref}?version=N` | | 그 버전의 중립 문서, `editable: false`, 작업 사본 없이 |
+| `PUT /v1/editor/{ref}/working` | `{base_version, base_rev, screen, seq, cells}` | **자동 저장** `{version, rev, saved, saved_at, rebased, id_map, notices}` |
+| `DELETE /v1/editor/{ref}/working?base_version=&base_rev=` | | 저장하지 않은 고침 버리기 `{version, rev}`. `leftover` 도 지운다 |
+| `POST /v1/editor/{ref}/versions` | 위와 같음 + `note`(200자) | **[저장]** `{version, rev, saved, saved_at, rebased, id_map, notices}` — 같은 내용이면 `saved: false`, 버전 그대로 |
+| `POST /v1/editor/{ref}/restore` | `{version, base_version, base_rev}` | 그 버전의 내용으로 새 버전 `{version, rev, saved}` |
+
+- `cells`: `[{"key": "objective", "blocks": [ … ]}]` — **지금 버전에서 달라진 칸만** 보낸다(칸은 통째로). 보내지 않은 칸은 자동 저장해 둔 것이 그대로다.
+  `versions` 의 `cells` 는 비워도 된다(자동 저장해 둔 것을 버전으로).
+- 버전 목록·비교는 기존 주소: 제안서 `GET /v1/runs/{id}/versions`·`/versions/diff`, 작업 문서 `GET /v1/docs/{id}/versions`. 되돌리기도 제안서는 기존
+  복원(`RunManager.revert`), 작업 문서는 옛 내용을 기존 저장 규칙에 통과시켜 새 버전으로 남긴다. 기록은 지워지지 않는다.
+- 응답에는 문서 내용이 없다. **저장 응답이 와도 편집기 내용을 다시 넣지 않는다**(한글 조합이 깨진다). `id_map`(`{옛 번호: 새 번호}`)으로 번호만 바꾸고,
+  `notices` 의 굵게만 푼다. 번호를 못 바꿨어도 글이 같으면 이어진다.
+
+### 같은 화면의 자동 저장
+
+`screen` 은 화면을 열 때 만드는 임의 글자(40자까지), `seq` 는 그 화면이 보낼 때마다 1씩 느는 수다(자동 저장·[저장] 공용).
+
+- 응답의 `rev` 를 다음 `base_rev` 로 쓴다. 응답을 잃어 옛 `base_rev` 를 보내도, 그 뒤의 저장이 모두 **같은 `screen`** 것이면 받는다.
+- 늦게 도착한 옛 저장(`seq` 가 이미 받은 것보다 크지 않음)은 버리고 지금 번호를 돌려준다(`saved: false`, 덮어쓰지 않는다).
+
+## 5. 오류 (problem+json)
+
+| 상태·`code` | 언제 | 화면이 할 일 |
+|---|---|---|
+| 409 `edit_conflict` | 다른 화면이 먼저 저장(버전 또는 자동 저장) | 아래 |
+| 409 `edit_locked` | 작성·검토 중이거나 이전 양식 | `detail` 을 보이고 읽기 전용. 내 글은 지우지 않는다 |
+| 409 `doc_locked` | 이 버전이 모르는 문서(ADR 0108) | 기존과 같다 |
+| 422 `cell_not_editable` | 고칠 수 없는 칸을 바꿔 보냄 | `detail` = 칸 이름과 까닭. 아무것도 저장되지 않는다 |
+| 422 `edit_rejected` | 칸·표·선택의 꼴이 맞지 않음, 글이 너무 김, 문서의 저장 규칙이 거절 | `detail` 을 보인다 |
+| 422 `editor_unsupported` | 아직 이 화면에서 못 여는 문서 종류 | 기존 화면으로 |
+| 404 | 남의 것·없는 것·스위치 꺼짐 | |
+
+409 `edit_conflict` 에는 `conflict` 가 붙는다. 서버는 **아무것도 덮어쓰지 않는다**.
+
+```json
+{"status": 409, "code": "edit_conflict", "detail": "다른 화면에서 고쳤습니다. 내 글은 지우지 않았습니다.",
+ "conflict": {"kind": "version", "version": 4, "rev": 9, "base_version": 3, "saved_at": "…", "by": "ai",
+              "cells": [{"key": "method", "title": "연구 방법 및 주요내용"}]}}
+```
+
+`kind`: `version`(새 버전) · `working`(다른 화면의 자동 저장). `by`: `person`·`ai`·`unknown`. `cells` 는 달라진 고칠 수 있는 칸.
+화면은 내 글을 쥔 채 [내 글 보관]·[최신 열기]·[비교]를 보인다. 비교는 `GET` 으로 최신을 받아 화면에서 한다. 내 글로 계속하려면 최신의 `version`·`rev` 로 다시
+보낸다 — 사람이 고른 뒤에만.
+
+## 6. 보고 있는 동안 AI·다른 동작이 문서를 바꾼 경우
+
+| 일 | 서버 | 화면 |
+|---|---|---|
+| 그림이 뒤늦게 붙음·그림/사진/근거 표시를 바꿈(고칠 수 있는 칸의 글은 같음) | 충돌이 아니다. 자동 저장해 둔 글을 새 버전 위로 옮기고 `rebased: true` + `id_map` | 번호·버전만 바꾼다. 새 그림은 다음에 열 때 |
+| 그림 그리는 중 | 고칠 수 있다. `notices` 에 `figures_drawing` | 안내만 |
+| 1차·최종 검토 중, 처음 작성 중 | 열면 `editable: false`, 저장은 409 `edit_locked`. 자동 저장해 둔 글은 남는다 | 끝나면 다시 연다 |
+| 자동 저장해 둔 글이 있을 때 최종 검토·마무리 | 기존 규칙대로 시작이 거절된다(먼저 저장하거나 버린다) — 굵게만 바꾼 것도 같다 | |
+| 전체·일부 다시 쓰기, 검토 의견 반영, 다른 화면의 편집 저장 | 글이 바뀌었으므로 409 `edit_conflict` | 위 5절 |
+| 최종 검토를 받은 뒤 고쳐 저장 | 기존대로 "최종 검토 이후 수정" 건수가 오른다 | |
+
+글이 바뀐 새 버전이 생기면 자동 저장해 둔 옛 글은 버리지 않고 `leftover` 로 돌려준다 — 화면은 "저장하지 않은 이전 글이 있습니다" 와 함께 보이고, `DELETE …/working` 으로 지운다.
+
+```json
+"leftover": {"base_version": 3, "saved_at": "…", "cells": [{"key": "method", "title": "연구 방법 및 주요내용", "text": "문단마다 한 줄"}]}
+```
+
+기존 ④ 편집 화면이 임시 저장을 바꾸면 그 글이 여기에도 보인다(같은 작업 사본을 쓴다).
+
+## 7. 저장되는 자리
+
+- 제안서: 버전·임시 저장 파일의 꼴은 그대로다. 작업 문서: `content` 의 꼴은 그대로다.
+- 새 파일 하나 — 그 제안서·문서 폴더 안의 `editor_working.json`(번호 `rev`·자동 저장해 둔 칸·남은 글). 옛 코드는 이 파일을 모르고 지나간다. 폴더와 함께
+  백업되고 지워진다.
+
+## 8. KE-C·KE-D 가 쓰는 자리
+
+- KE-C(AI 고치기): `EditDocument.open(…)` 이 준 칸의 문단을 읽어 후보만 돌려준다. 주소는 `/v1/editor/{ref}/ai/…`. 저장하지 않는다 — 화면에 적용한 글은 위 자동 저장으로 온다.
+- KE-D(다른 문서): `EditableDocPort` 구현을 하나 더하고 `config/editor.yaml documents` 에 그 종류의 허용 꾸밈을 적는다. 서식이 있는 작업 문서는
+  `FormDocEditor` 에 저장 규칙 상수(앱 칸·계산 칸·비워 두는 칸)를 주면 된다. 포트 시험(`tests/application/test_editable_doc_port.py`)에 한 줄을 더한다.
