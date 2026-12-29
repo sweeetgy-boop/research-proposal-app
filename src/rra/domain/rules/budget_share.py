@@ -29,7 +29,7 @@ from rra.domain.models.plans import BudgetInput
 from rra.domain.models.shares import ShareItem
 from rra.domain.rules import plan_budget as pb
 from rra.domain.rules.budget_appendix import NONE_LABEL, entered_amount, is_none, number_text
-from rra.domain.rules.budget_estimate import EMPTY, money, read_content, summary
+from rra.domain.rules.budget_estimate import EMPTY, clean_input, money, read_content, summary
 
 DETAIL_GROUP = "비목별 명세"
 SEP = " · "
@@ -204,6 +204,9 @@ def _total_table(inp: BudgetInput, view: Mapping[str, Any]) -> str:
 
 def share_items(content: Mapping[str, Any] | None, settings: BudgetSettings) -> list[ShareItem]:
     """산출내역 내용 → 공유 화면의 본문 항목('문서 전체'는 공유 규칙이 붙인다)."""
+    # 깨진 입력을 빈 산출내역으로 보이지 않는다 — 여기서 나는 예외는 "본문을 읽지 못했습니다"
+    raw = content.get("budget") if isinstance(content, Mapping) else content
+    clean_input(raw, settings, drop_empty=True)
     read = read_content(content, settings)
     inp, result = read.budget, read.budget_result
     view = summary(result, settings)

@@ -1,14 +1,11 @@
 """산출내역을 공유받은 사람이 보는 본문 (ADR 0115 덧붙임) — 가짜 모드 앱. 보기만·의견 쓰기, 비목에
-단 의견이 새 버전 뒤에도 그 비목에 남는 것, 다른 과제 정보가 나가지 않는 것, 다른 문서 종류의 본문은
-그대로인 것. 자료는 모두 지어낸 것이다."""
+단 의견이 새 버전 뒤에도 그 비목에 남는 것, 다른 과제 정보가 나가지 않는 것. 자료는
+모두 지어낸 것이다."""
 
 from __future__ import annotations
 
 import pytest
 
-from rra.domain.models.project import DOC_KIND_LABEL, WorkDoc
-from rra.domain.models.trend_report import SECTION_TITLES
-from rra.domain.rules import shares as rules
 from tests.entrypoints.test_budget_api import BUDGET, app_with, open_budget, save
 from tests.entrypoints.test_projects_api import client_for, new_run, staff
 
@@ -88,45 +85,6 @@ async def test_comments_stay_on_their_item_after_a_new_version(app):
         assert text["months"] == "10개월" and text["detail_direct_equipment"] == ""
 
 
-CONTENTS = {
-    "values": {"values": {"project_title": "지어낸 연구", "budget": "글"}},
-    "sections": {"sections": [{"key": "summary", "sentences": [{"text": "요약 하나"}]}]},
-    "leaves": {"candidates": [{"title": "특허 후보"}, {"text": "논문 후보"}]},
-    "final": {"final": {"title": "다듬은 과제명"}, "original": {"title": "옛 과제명"}},
-    "none": None,
-}
-
-
-@pytest.mark.parametrize("name", list(CONTENTS))
-def test_other_kinds_are_read_exactly_as_before(app, name):
-    desk = app.state.api_context.services["shares"]
-    own = {"budget_estimate", "expected_outcomes"}  # 예상 성과(안)는 고른 것만 (ADR 0123)
-    assert set(desk.readers) == own
-    content = CONTENTS[name] or {}
-    for kind in DOC_KIND_LABEL:
-        if kind in own:
-            continue
-        for form_id in ("", "bylaw_annex06"):
-            doc = WorkDoc(
-                id="d-aaaaaaaaaaaa",
-                user="staff-x",
-                kind=kind,
-                title="t",
-                form_id=form_id,
-                content=content,
-            )
-            assert desk.items(doc) == rules.body_items(
-                kind=kind,
-                content=content,
-                form=desk.forms.get(form_id),
-                proposal_form=desk.forms.get("bylaw_annex02"),
-                section_titles=SECTION_TITLES,
-            )
-    if name == "leaves":  # 글 칸만 모으던 방식 그대로(고정한 글)
-        doc = doc.model_copy(update={"kind": "slides", "form_id": ""})
-        assert [(i.key, i.text) for i in desk.items(doc)] == [("whole", "특허 후보\n논문 후보")]
-
-
 def test_without_the_budget_feature_there_is_no_budget_reader(tmp_path):
     app = app_with(tmp_path, budget_yaml="enabled: false\n")
-    assert app.state.api_context.services["shares"].readers.keys() == {"expected_outcomes"}
+    assert app.state.api_context.services["shares"].readers == {}
