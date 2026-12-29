@@ -31,6 +31,7 @@ OPS = {
     "restore": 1,
     "old_save": 3,
     "old_working": 4,
+    "old_loaded": 4,
     "old_discard": 1,
     "figure": 3,
 }
@@ -115,9 +116,12 @@ class World:
         key, said = self.rng.choice(KEYS), self.text("옛")
         if op == "old_discard":
             await self.runs.discard_working(self.owner, self.ref)
-        elif op == "old_working":
+        elif op in ("old_working", "old_loaded"):
             self.old_own.add((key, said))
             data = {"sections": [{"section": key, "texts": [said]}]}
+            if op == "old_loaded":  # 불러온 임시 저장(편집 화면의 글일 수 있다)을 함께 돌려보낸다
+                loaded = await self.runs.load_working(self.owner, self.ref) or {}
+                data["sections"] += [x for x in loaded.get("sections", []) if x["section"] != key]
             await self.runs.save_working(
                 self.owner, self.ref, {**data, "base_version": state.draft_version}
             )

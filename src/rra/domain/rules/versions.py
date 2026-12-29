@@ -79,17 +79,25 @@ class Piece:
 MIN_MERGED_CHARS = 10  # 이보다 짧은 문장은 다른 글 속에 우연히 들어 있을 수 있다
 
 
-def section_from_pieces(section: Section, pieces: Sequence[Piece]) -> Section:
-    """문단 목록 → 섹션. 바뀐 것이 없으면 **받은 섹션 객체 그대로**, 바뀌지 않은 문단은 저장된 문장
-    객체 그대로다(근거·출처·굵게가 한 글자도 달라지지 않는다).
+@dataclass(frozen=True)
+class _Trace:
+    """문단들이 어느 원래 문장에서 왔는가."""
 
-    - 원래 문장을 고친 문단: 근거 유지, origin=proposer_edit (문장 편집 manual 과 같다).
-    - 나눈 뒤 조각: 글이 원래 문장에 그대로 있으면 근거를 이어받고, 아니면 제안자가 쓴 새 문장.
-    - ref 를 모르는 문단: 같은 글의 남은 문장이 있으면 그것(`section_from_texts` 와 같다), 아니면
-      새 문장(proposer_input, 근거 없음).
-    - 사라진 문장의 글이 고친·새 문단에 그대로 들어 있으면(합침) 그 근거를 더한다. 그 문단에 전부터
-      있던 말이면 합친 것이 아니다 — 남의 근거가 붙지 않게.
-    """
+    keys: list[str]  # 원래 문장마다 견줄 글
+    kept: list[Piece]
+    source: list[tuple[int, bool] | None]  # 문단마다 (원래 문장, 나눈 조각인가)
+    gone: list[int]  # 어느 문단도 이어받지 않은 원래 문장
+
+    def merged(self, n: int, key: str, i: int) -> bool:
+        """사라진 문장 i 의 글이 문단 n(견줄 글 key)에 새로 들어왔는가 — 전부터 있던 말은 아니다."""
+        found = self.source[n]
+        if found is not None and i == found[0]:
+            return False
+        before = self.keys[found[0]] if found is not None else ""
+        return key.count(self.keys[i]) > before.count(self.keys[i])
+
+
+def _trace(section: Section, pieces: Sequence[Piece]) -> _Trace:
     old = section.sentences
     keys = [_match_key(s.text) for s in old]
     kept = [p for p in pieces if p.text]
@@ -111,7 +119,25 @@ def section_from_pieces(section: Section, pieces: Sequence[Piece]) -> Section:
         if same is not None:
             claimed[same] = n
             source[n] = (same, False)
-    lost = [i for i in range(len(old)) if i not in claimed and len(keys[i]) >= MIN_MERGED_CHARS]
+    gone = [i for i in range(len(old)) if i not in claimed]
+    return _Trace(keys=keys, kept=kept, source=source, gone=gone)
+
+
+def section_from_pieces(section: Section, pieces: Sequence[Piece]) -> Section:
+    """문단 목록 → 섹션. 바뀐 것이 없으면 **받은 섹션 객체 그대로**, 바뀌지 않은 문단은 저장된 문장
+    객체 그대로다(근거·출처·굵게가 한 글자도 달라지지 않는다).
+
+    - 원래 문장을 고친 문단: 근거 유지, origin=proposer_edit (문장 편집 manual 과 같다).
+    - 나눈 뒤 조각: 글이 원래 문장에 그대로 있으면 근거를 이어받고, 아니면 제안자가 쓴 새 문장.
+    - ref 를 모르는 문단: 같은 글의 남은 문장이 있으면 그것(`section_from_texts` 와 같다), 아니면
+      새 문장(proposer_input, 근거 없음).
+    - 사라진 문장의 글이 고친·새 문단에 그대로 들어 있으면(합침) 그 근거를 더한다. 그 문단에 전부터
+      있던 말이면 합친 것이 아니다 — 남의 근거가 붙지 않게.
+    """
+    old = section.sentences
+    trace = _trace(section, pieces)
+    keys, kept, source = trace.keys, trace.kept, trace.source
+    lost = [i for i in trace.gone if len(keys[i]) >= MIN_MERGED_CHARS]
     out: list[Sentence] = []
     for n, p in enumerate(kept):
         found = source[n]
@@ -128,15 +154,35 @@ def section_from_pieces(section: Section, pieces: Sequence[Piece]) -> Section:
         origin: SentenceOrigin = "proposer_input"
         if prev is not None and found is not None and (not found[1] or key in keys[found[0]]):
             evidence, origin = list(prev.evidence), "proposer_edit"
-        before = keys[found[0]] if found is not None else ""
         for i in lost:
-            if (found is None or i != found[0]) and key.count(keys[i]) > before.count(keys[i]):
+            if trace.merged(n, key, i):
                 evidence += [e for e in old[i].evidence if e not in evidence]
                 origin = "proposer_edit"
         out.append(Sentence(text=p.text, evidence=evidence, origin=origin, bold=list(p.bold or ())))
     if len(out) == len(old) and all(a is b for a, b in zip(out, old, strict=True)):
         return section
     return section.model_copy(update={"sentences": out})
+
+
+def dropped_evidence(section: Section, pieces: Sequence[Piece]) -> list[tuple[int, str]]:
+    """합쳤지만 글이 짧아(`MIN_MERGED_CHARS`) 근거를 잇지 못한 문장 — (문단 순서, 그 문장의 글).
+    합친 문단이 이미 가진 근거뿐이면 잃은 것이 없다."""
+    old, trace = section.sentences, _trace(section, pieces)
+    short = [
+        i
+        for i in trace.gone
+        if old[i].evidence and trace.keys[i] and len(trace.keys[i]) < MIN_MERGED_CHARS
+    ]
+    if not short:
+        return []
+    made = section_from_pieces(section, pieces).sentences
+    keys = [_match_key(p.text) for p in trace.kept]
+    out: list[tuple[int, str]] = []
+    for i in short:
+        n = next((n for n, key in enumerate(keys) if trace.merged(n, key, i)), None)
+        if n is not None and not set(old[i].evidence) <= set(made[n].evidence):
+            out.append((n, old[i].text))
+    return out
 
 
 def working_changes_nothing(sections: Iterable[Section], working: Iterable[dict]) -> bool:
