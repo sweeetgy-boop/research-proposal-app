@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import gc
 import time
 
 import pytest
@@ -18,6 +19,15 @@ from rra.domain.rules import edit_meaning, edit_measures, edit_rewrite, edit_ten
 ALLOW = EditAllow(blocks=["paragraph"], bold=True, max_blocks=10, max_chars=9000)
 ACTION = RewriteAction(label="고치기", prompt="고친다", min_ratio=0.0, max_ratio=5.0)
 SMALL, LARGE = 1000, 4000  # 4000 = config/editor.yaml ai.max_chars
+
+
+@pytest.fixture(autouse=True)
+def no_collection():
+    """재는 동안 메모리 정리가 끼어들지 않게 — 다른 시험이 남긴 객체의 수에 흔들린다."""
+    gc.collect()
+    gc.disable()
+    yield
+    gc.enable()
 
 
 def forget():
