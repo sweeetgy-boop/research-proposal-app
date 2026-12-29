@@ -377,6 +377,7 @@ def create_app(
     list_forms: Any | None = None,  # ListForms (서식 목록의 양식 원본 상태)
     notifier: Any | None = None,
     daily_jobs: Any | None = None,  # 하루 한 번 할 일(알림용, ADR 0093) — ctx.add_daily_job
+    backup_watch: Any | None = None,  # 빠진 정기 백업 따라잡기 (ADR 0129)
     extensions: dict[str, Any] | None = None,  # {기능 이름: 서비스 또는 None(꺼짐)}
     route_ext_package: str | None = None,  # REST 확장 패키지 (기본 rra.entrypoints.api.ext)
     today: Callable[[], Any] | None = None,  # 오늘 날짜 (시험용 시계)
@@ -410,7 +411,11 @@ def create_app(
     async def lifespan(_app: FastAPI):
         if daily_jobs is not None:
             daily_jobs.start()  # 주기 확인 — 조립이 켰을 때만(가짜 모드·시험은 켜지 않는다)
+        if backup_watch is not None:
+            backup_watch.start()  # 뒤에서 돈다 — 앱이 뜨는 것을 늦추지 않는다
         yield
+        if backup_watch is not None:
+            await backup_watch.stop()
         if daily_jobs is not None:
             daily_jobs.stop()
         close_notifier = getattr(notifier, "close", None)

@@ -812,13 +812,25 @@ def _print_feature_archives(features: dict[str, dict[str, int]]) -> None:
 
 def cmd_db_backup(args: argparse.Namespace) -> int:
     """VACUUM INTO 사본. --out 이 폴더면 rra-YYYYMMDD-HHMMSS.sqlite 로 저장, 보관 --keep 벌."""
+    from rra.application.ports.backup_watch import BUSY_EXIT, BackupBusy
     from rra.composition import build_db_maintenance, data_path, load_settings
 
     settings = load_settings()
     _, backup = build_db_maintenance(settings)
     # `data/backups` 처럼 data/ 로 시작하는 상대 경로는 데이터 폴더(원 저장소) 아래로
-    report = asyncio.run(backup(data_path(settings, args.out, only_prefixed=True), keep=args.keep))
+    out = data_path(settings, args.out, only_prefixed=True)
+    wait = {"wait_seconds": 0} if args.skip_if_busy else {}
+    try:
+        report = asyncio.run(backup(out, keep=args.keep, **wait))
+    except BackupBusy:
+        _eprint("같은 폴더에 다른 백업이 돌고 있어 하지 않았습니다.")
+        return BUSY_EXIT
     print(f"백업: {report.path} (보관 {len(report.kept)}벌, 삭제 {len(report.removed)}벌)")
+    if not report.whole:  # 사본은 남긴다 — 배포·되돌리기가 이 까닭으로 멈추지 않게 종료 코드는 0
+        _eprint(
+            "이 사본은 온전하지 않습니다 — 자료 점검이 필요합니다. "
+            "온전한 옛 사본은 지우지 않았습니다."
+        )
     for extra in report.extras:
         print(f"  + {extra.name}")
     if report.photos:  # 현황 사진 (ADR 0086) — 건수만
@@ -3044,6 +3056,11 @@ def build_parser() -> argparse.ArgumentParser:
     bk = db_sub.add_parser("backup", help="DB 사본 (VACUUM INTO, 권한 600)")
     bk.add_argument("--out", required=True, help="저장 경로 또는 폴더(폴더면 날짜 이름)")
     bk.add_argument("--keep", type=int, default=7, help="같은 폴더에 남길 사본 수 (기본 7)")
+    bk.add_argument(
+        "--skip-if-busy",
+        action="store_true",
+        help="같은 폴더에 다른 백업이 돌고 있으면 기다리지 않고 끝낸다",
+    )
     bk.set_defaults(handler=cmd_db_backup)
     rs = db_sub.add_parser(
         "restore", help="사본 하나를 빈 폴더에 DB·run 폴더·사진으로 되살린다 (ADR 0087)"
