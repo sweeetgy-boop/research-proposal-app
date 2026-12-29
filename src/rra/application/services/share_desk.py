@@ -78,7 +78,7 @@ class DocRole:
     """한 사람이 한 문서에 갖는 역할 — 경로가 `ctx.read_doc` 로 연 문서에 대해 `role()` 로
     만든다."""
 
-    doc: WorkDoc
+    doc: Any  # WorkDoc — 제안서 공유(ADR 0128)는 SharedProposal
     viewer: str  # 보는 사람의 소유자 키
     kind: str  # 보는 사람의 계정 종류
     role: Role
@@ -96,6 +96,8 @@ class ReceivedDoc:
 
 
 class ShareDesk:
+    link_source = "doc"  # 과제 연결(DocLink.source) 가운데 이 창구가 세는 것
+
     def __init__(
         self,
         store: ShareStorePort,
@@ -108,6 +110,7 @@ class ShareDesk:
         forms: dict[str, Any] | None = None,
         monotonic: Callable[[], float] = time.monotonic,
         readers: Mapping[str, Callable[[Mapping[str, Any] | None], list[ShareItem]]] | None = None,
+        failures: dict[str, list[float]] | None = None,
         notices: Mapping[str, ShareNoticePort] | None = None,
     ) -> None:
         self.store = store
@@ -120,7 +123,9 @@ class ShareDesk:
         self.readers = readers or {}  # 설정이 필요한 종류(산출내역) → 읽는 함수(내용만 받는다)
         self.notices = dict(notices or {})  # 문서 종류 → 지금 상태로 정하는 안내
         self._monotonic = monotonic
-        self._failures: dict[str, list[float]] = {}
+        # 등록되지 않은 사번을 넣은 때 — 제안서 공유 창구와 같은 표를 쓴다(횟수를 따로 세지 않게)
+        self.failures: dict[str, list[float]] = {} if failures is None else failures
+        self.proposals: Any = None  # 제안서 공유 창구(ProposalDesk, ADR 0128). None = 꺼짐
         self._last_sweep: float | None = None
 
     # ── 판정 ───────────────────────────────────────────────
@@ -193,8 +198,8 @@ class ShareDesk:
     def _resolve_staff(self, sharer: str, staff_no: str) -> str | None:
         """사번 → 소유자 키(등록되지 않았으면 None). 사번 원문은 이 함수 밖으로 나가지 않는다."""
         now = self._monotonic()
-        times = [t for t in self._failures.get(sharer, []) if now - t < FAIL_WINDOW]
-        self._failures[sharer] = times
+        times = [t for t in self.failures.get(sharer, []) if now - t < FAIL_WINDOW]
+        self.failures[sharer] = times
         if rules.too_many_failures(times, now, self.settings.lookup_failures_per_hour, FAIL_WINDOW):
             raise ShareThrottled(THROTTLED)
         number = normalize_staff_no(staff_no)
@@ -205,14 +210,17 @@ class ShareDesk:
             return None
         return auth_policy.run_user(auth_policy.staff_principal(digest))
 
+    def _check_shareable(self, r: DocRole) -> None:
+        if not shared_view.shareable(r.doc.kind):  # 보일 칸을 정하지 않은 종류 (ADR 0125)
+            raise ShareRejected(NOT_SHAREABLE)
+
     async def share(
         self, r: DocRole, *, staff_no: str, level: str, memo: str = ""
     ) -> tuple[Share, bool]:
         """공유 만들기 — (공유, 새로 만들었나). 이미 공유한 사람이면 권한·메모만 바꾼다(알림
         없음)."""
         self._need(r, "manage", FORBIDDEN["manage"])
-        if not shared_view.shareable(r.doc.kind):  # 보일 칸을 정하지 않은 종류 (ADR 0125)
-            raise ShareRejected(NOT_SHAREABLE)
+        self._check_shareable(r)
         chosen: ShareLevel = rules.check_level(level)
         memo = rules.clean_memo(memo, self.settings.memo_max_chars)
         target = rules.check_target(
@@ -376,7 +384,7 @@ class ShareDesk:
         if who.kind == "guest" or (who.kind == "staff" and self.viewer_key(who) != project.user):
             return None
         self.sweep()  # 과제마다 불리므로 간격에 한 번만
-        docs = {d.doc_id for d in project.documents if d.source == "doc"}
+        docs = {d.doc_id for d in project.documents if d.source == self.link_source}
         out: dict[str, Any] = {}
         counts: dict[str, int] = {}
         for share in self.store.shares():

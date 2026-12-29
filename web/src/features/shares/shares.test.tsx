@@ -12,7 +12,7 @@ import { feature as projectsFeature } from "@/features/projects/feature";
 import { expectNoA11yViolations, mockFetch, problem, renderWithProviders } from "@/test/utils";
 import type { CommentList, ReceivedDoc, ShareCommentRow, SharedDocView } from "./api";
 import { feature } from "./feature";
-import { commentProblem, commentsByItem, splitItems, summaryOf, summaryText, workDocs } from "./model";
+import { commentProblem, commentsByItem, hasBody, proposalDocs, proposalsOn, splitItems, summaryOf, summaryText, workDocs } from "./model";
 
 const PID = "p-aaaaaaaaaaaa";
 const DID = "d-aaaaaaaaaaaa";
@@ -330,5 +330,108 @@ describe("공유 문서 화면", () => {
   it("공유가 거둬졌거나 남의 문서면 안내", async () => {
     open(`/shares/docs/${DID}`, { [`/v1/shares/docs/${DID}`]: () => problem(404, "문서를 찾을 수 없습니다.") });
     expect(await screen.findByRole("alert")).toHaveTextContent("문서를 찾을 수 없습니다.");
+  });
+});
+
+/** 제안서 공유 (ADR 0128) — 서버 스위치(`/healthz features.share_proposals`)가 켜졌을 때만 */
+const RID = "20261219103000-ab12cd34";
+const PROPOSAL: SharedDocView = {
+  ...view(),
+  doc: { id: RID, title: "지어낸 배수 제안", kind: "proposal", kind_label: "제안서", updated_at: "", has_hwpx: false },
+  notices: [],
+  items: [
+    {
+      key: "objective",
+      title: "연구목적",
+      group: "2. 연구배경 및 목적",
+      sentences: [
+        { text: "물 고임을 미리 알아낸다.", bold: ["물 고임"] },
+        { text: "둘째 문장이다.", bold: [] },
+      ],
+      choices: ["응용연구"],
+      figures: [{ caption: "그림 1. 지어낸 구성도", image: `/v1/shares/docs/${RID}/images/00000000000000000000000a` }],
+      photos: [
+        {
+          number: 1,
+          kind: "side",
+          caption: "지어낸 현장",
+          after: 1,
+          aspect: 1.5,
+          block_share: 0.6,
+          columns: [["photo", 1]],
+          cells: [[["photo", 0]]],
+          photos: [{ image: `/v1/shares/docs/${RID}/images/00000000000000000000000b`, label: "" }],
+        },
+      ],
+    },
+    { key: "title", title: "연구과제명", group: "1. 연구개요", sentences: [], choices: [], figures: [], photos: [] },
+    { key: "whole", title: "문서 전체", text: "", group: "" },
+  ],
+};
+const features = (on?: boolean): Record<string, boolean> => ({ projects: true, shares: true, ...(on === undefined ? {} : { share_proposals: on }) });
+
+describe("제안서 공유", () => {
+  it("스위치를 모르거나 꺼져 있으면 꺼진 것 — 켜졌을 때만 제안서를 고른다", () => {
+    expect([proposalsOn(undefined), proposalsOn(null), proposalsOn({}), proposalsOn({ share_proposals: false })]).toEqual([false, false, false, false]);
+    expect(proposalsOn({ share_proposals: true })).toBe(true);
+    expect(proposalDocs(PROJECT).map((d) => d.doc_id)).toEqual([RID]);
+    expect(PROPOSAL.items.map(hasBody)).toEqual([true, false, false]);
+  });
+
+  it.each([[false], [undefined]])("꺼져 있으면(%s) 패널·목록은 종전 그대로 — 제안서도 제안서 문구도 없다", async (on) => {
+    const { unmount } = open(`/projects/${PID}`, {}, features(on));
+    const panel = await screen.findByTestId("shares-panel");
+    expect(within(panel).getAllByRole("listitem")).toHaveLength(1);
+    expect(panel).toHaveTextContent("작업 문서를 사번 계정 동료에게");
+    expect(panel).not.toHaveTextContent("제안서");
+    unmount();
+    open("/shares/received", {}, features(on));
+    expect(await screen.findByText(/동료가 나에게 공유한 작업 문서입니다/)).toBeInTheDocument();
+  });
+
+  it("켜져 있으면 제안서가 맨 위에 보인다 (axe 0)", async () => {
+    const project = { ...PROJECT, shares: { [RID]: { shares: 1, open_comments: 2 } } };
+    const { container } = open(`/projects/${PID}`, { [`/v1/projects/${PID}`]: { project, stages: [{ key: "proposal", label: "제안" }] } }, features(true));
+    const rows = within(await screen.findByTestId("shares-panel")).getAllByRole("listitem");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent("제안서 · 공유 1명 · 열린 의견 2건");
+    expect(within(rows[0]!).getByRole("link")).toHaveAttribute("href", `/shares/docs/${RID}`);
+    await expectNoA11yViolations(container);
+  });
+
+  const openProposal = (doc: SharedDocView) =>
+    open(
+      `/shares/docs/${RID}`,
+      { [`/v1/shares/docs/${RID}`]: doc, [`/v1/shares/docs/${RID}/comments`]: { doc_id: RID, comments: [], open: 0 }, "/v1/shares": { shares: [], can_manage: true } },
+      features(true),
+    );
+
+  it("받은 사람 — 문장·굵은 글씨·고른 항목·사진·그림을 읽고, 고치기·한글 파일·점수·버전은 없다 (axe 0)", async () => {
+    const { container } = openProposal(PROPOSAL);
+    const item = await screen.findByTestId("share-item-objective");
+    expect(within(item).getByText("물 고임").tagName).toBe("STRONG");
+    expect(item).toHaveTextContent("응용연구");
+    expect(within(item).getByText("그림 1. 지어낸 구성도")).toBeVisible();
+    const srcs = [...item.querySelectorAll("img")].map((i) => i.getAttribute("src"));
+    expect(srcs).toEqual(["b", "a"].map((k) => `/v1/shares/docs/${RID}/images/${k.padStart(24, "0")}`));
+    // 사진은 첫 문장 뒤에
+    expect(item.textContent!.indexOf("지어낸 현장")).toBeLessThan(item.textContent!.indexOf("둘째 문장이다."));
+    for (const name of [/고치기/, /한글 파일/, /의견 남기기/]) expect(screen.queryByRole("button", { name })).toBeNull();
+    expect(screen.queryByRole("link", { name: /고치기/ })).toBeNull();
+    expect(container).not.toHaveTextContent(/점수|버전|단계/);
+    await expectNoA11yViolations(container);
+  });
+
+  it("주인 — [제안서 화면에서 고치기], 보이는 범위 안내", async () => {
+    openProposal({ ...PROPOSAL, role: "owner", role_label: "내 문서", can: { comment: true, resolve: true, manage: true, edit_body: true } });
+    expect(await screen.findByRole("link", { name: "제안서 화면에서 고치기" })).toHaveAttribute("href", `/runs/${RID}`);
+    expect(screen.getByText(/임시 저장한 글과 \[확인함\]을 누르지 않은 그림은 보이지 않습니다/)).toBeVisible();
+  });
+
+  it("초안을 다시 만드는 중이면 안내만", async () => {
+    const { container } = openProposal({ ...PROPOSAL, items: [], notices: ["초안을 만드는 중입니다."] });
+    expect(await screen.findByTestId("share-notices")).toHaveTextContent("초안을 만드는 중입니다.");
+    expect(screen.queryByRole("heading", { name: "본문과 의견" })).toBeNull();
+    await expectNoA11yViolations(container);
   });
 });

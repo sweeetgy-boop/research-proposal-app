@@ -2,7 +2,8 @@
  *  묶기·글자만 만든다. */
 import { openDocs } from "@/lib/lockedDoc";
 import type { DocRef, ProjectRef } from "@/app/feature";
-import type { ProjectShareSummary, ShareCommentRow, ShareItem, ShareLevel } from "./api";
+import type { ServerFeatures } from "@/app/registry";
+import type { BodyItem, ProjectShareSummary, ProposalItem, ShareCommentRow, ShareLevel } from "./api";
 
 export const RECEIVED_PATH = "/shares/received";
 export const docPath = (docId: string) => `/shares/docs/${docId}`;
@@ -16,6 +17,12 @@ export const LEVEL_OPTIONS: { value: ShareLevel; label: string }[] = [
 export const PANEL_TITLE = "문서 공유와 의견";
 export const PANEL_NOTE = "작업 문서를 사번 계정 동료에게 '보기만' 또는 '의견 쓰기'로 공유합니다. 받은 사람은 본문을 고칠 수 없습니다.";
 export const NO_DOCS_NOTE = "공유할 작업 문서가 아직 없습니다. 제안서는 아직 공유할 수 없습니다.";
+/** 제안서 공유가 켜져 있을 때의 안내 (ADR 0128) */
+export const PANEL_NOTE_WITH_PROPOSALS =
+  "제안서와 작업 문서를 사번 계정 동료에게 '보기만' 또는 '의견 쓰기'로 공유합니다. 받은 사람은 본문을 고칠 수 없습니다. 제안서는 초안이 나온 뒤에 공유할 수 있습니다.";
+export const NO_DOCS_NOTE_WITH_PROPOSALS = "공유할 제안서나 작업 문서가 아직 없습니다.";
+export const PROPOSAL_OWNER_NOTE =
+  "내가 만든 제안서입니다. 받은 사람에게는 저장된 지금 본문이 아래처럼 보입니다 — 임시 저장한 글과 [확인함]을 누르지 않은 그림은 보이지 않습니다. 근거·검토 의견·점수와 한글 파일은 보내지 않습니다.";
 export const OWNER_NOTE = "내가 만든 문서입니다. 공유한 사람과 받은 의견을 여기서 관리합니다 — 본문은 문서 화면에서 고칩니다.";
 export const ADMIN_NOTE = "관리자 보기입니다. 공유와 의견은 읽기만 합니다.";
 export const READ_ONLY_NOTE = "공유받은 문서입니다. 본문은 고칠 수 없습니다.";
@@ -29,6 +36,25 @@ export function workDocs(project: Pick<ProjectRef, "documents">): DocRef[] {
     .filter((d) => d.source === "doc")
     .slice()
     .sort((a, b) => (b.updated_at ?? "").localeCompare(a.updated_at ?? ""));
+}
+
+/** 제안서 공유가 켜져 있는가 — 서버 스위치(`/healthz features.share_proposals`). 모르면 꺼진 것으로 본다 */
+export const proposalsOn = (features: ServerFeatures): boolean => features?.share_proposals === true;
+
+/** 과제의 제안서 — 최근에 고친 것이 앞. 스위치가 켜져 있을 때만 패널에 보인다 */
+export function proposalDocs(project: Pick<ProjectRef, "documents">): DocRef[] {
+  return openDocs(project.documents)
+    .filter((d) => d.source === "run")
+    .slice()
+    .sort((a, b) => (b.updated_at ?? "").localeCompare(a.updated_at ?? ""));
+}
+
+export const isProposalItem = (item: BodyItem): item is ProposalItem => "sentences" in item;
+
+/** 항목에 보일 본문이 있는가 */
+export function hasBody(item: BodyItem): boolean {
+  if (!isProposalItem(item)) return item.text.trim() !== "";
+  return item.sentences.some((s) => s.text.trim()) || item.choices.length + item.figures.length + item.photos.length > 0;
 }
 
 /** 과제 응답의 `shares` 칸(서버가 더함)에서 그 문서의 건수 — 칸이 없거나 모양이 다르면 0 */
@@ -50,7 +76,7 @@ export function summaryText(s: { shares: number; open_comments: number }): strin
 }
 
 /** 항목마다 의견을 묶는다 — 지금 본문에 없는 항목에 달린 의견은 "문서 전체"로 모은다 */
-export function commentsByItem(items: readonly ShareItem[], comments: readonly ShareCommentRow[]): Map<string, ShareCommentRow[]> {
+export function commentsByItem(items: readonly BodyItem[], comments: readonly ShareCommentRow[]): Map<string, ShareCommentRow[]> {
   const known = new Set(items.map((i) => i.key));
   const out = new Map<string, ShareCommentRow[]>(items.map((i) => [i.key, []]));
   for (const c of comments) {
@@ -62,11 +88,11 @@ export function commentsByItem(items: readonly ShareItem[], comments: readonly S
 }
 
 /** 본문 항목을 나눈다 — 글이 있거나 의견이 달린 항목(펼쳐 보임)과 비어 있는 항목(접어 둠). "문서 전체"는 늘 펼쳐 보임 쪽 끝 */
-export function splitItems(items: readonly ShareItem[], grouped: Map<string, ShareCommentRow[]>): { shown: ShareItem[]; empty: ShareItem[] } {
-  const shown: ShareItem[] = [];
-  const empty: ShareItem[] = [];
+export function splitItems<T extends BodyItem>(items: readonly T[], grouped: Map<string, ShareCommentRow[]>): { shown: T[]; empty: T[] } {
+  const shown: T[] = [];
+  const empty: T[] = [];
   for (const item of items) {
-    if (item.key === WHOLE_KEY || item.text.trim() || (grouped.get(item.key)?.length ?? 0) > 0) shown.push(item);
+    if (item.key === WHOLE_KEY || hasBody(item) || (grouped.get(item.key)?.length ?? 0) > 0) shown.push(item);
     else empty.push(item);
   }
   return { shown, empty };
