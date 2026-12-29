@@ -10,7 +10,8 @@ from pathlib import Path
 import yaml
 
 from rra.adapters.notify import FileAdminInbox
-from rra.composition import build_api, build_backup_watch, build_db_restore, build_repository
+from rra.compose_ext._backup import build_backup_watch
+from rra.composition import build_api, build_db_restore, build_notifier, build_repository
 from rra.domain.models import Chunk, Document
 from rra.domain.rules.backup_schedule import BackupSettings
 from rra.settings import Settings
@@ -50,7 +51,7 @@ async def test_missed_backup_is_made_told_and_restores(tmp_path):
     (tmp_path / "runs/staff-a/r1").mkdir(parents=True)
     (tmp_path / "runs/staff-a/r1/state.json").write_text("{}")
 
-    watch = build_backup_watch(settings)
+    watch = build_backup_watch(settings, notifier=build_notifier(settings))
     assert await watch.check() == "ok"  # 새 설치 — 사본이 하나도 없다
     folder = tmp_path / "data/backups"
     (first,) = folder.glob("rra-*.sqlite")
@@ -61,8 +62,10 @@ async def test_missed_backup_is_made_told_and_restores(tmp_path):
     shutil.rmtree(tmp_path / "data/backup_watch")
 
     # 앱이 다시 떴다. 앱의 저장소는 DB 를 연 채로다
-    assert await build_backup_watch(settings).check() == "ok"
-    assert await build_backup_watch(settings).check() == "fine"  # 또 다시 띄워도
+    assert await build_backup_watch(settings, notifier=build_notifier(settings)).check() == "ok"
+    assert (
+        await build_backup_watch(settings, notifier=build_notifier(settings)).check() == "fine"
+    )  # 또 다시 띄워도
     copies = sorted(folder.glob("rra-*.sqlite"))
     assert len(copies) == 2 and not list(folder.glob(".*part*"))
     notes = FileAdminInbox(tmp_path / "data/notifications").items("admin")
@@ -77,7 +80,7 @@ async def test_missed_backup_is_made_told_and_restores(tmp_path):
 
 async def test_lifespan_starts_and_stops_the_watch_and_fake_mode_has_none(tmp_path, monkeypatch):
     settings = make_settings(tmp_path, core_only=True)
-    assert build_backup_watch(settings) is None
+    assert build_backup_watch(settings, notifier=build_notifier(settings)) is None
     calls = []
 
     class Watch:
@@ -87,7 +90,7 @@ async def test_lifespan_starts_and_stops_the_watch_and_fake_mode_has_none(tmp_pa
         async def stop(self):
             calls.append("stop")
 
-    monkeypatch.setattr("rra.composition.build_backup_watch", lambda *a, **kw: Watch())
+    monkeypatch.setattr("rra.compose_ext._backup.build_backup_watch", lambda *a, **kw: Watch())
     app = build_api(settings)
     assert calls == []
     async with app.router.lifespan_context(app):
@@ -98,6 +101,6 @@ async def test_lifespan_starts_and_stops_the_watch_and_fake_mode_has_none(tmp_pa
 
 def test_switch_off_builds_nothing(tmp_path):
     (tmp_path / "backup.yaml").write_text("enabled: false\n")
-    assert build_backup_watch(Settings(_env_file=None, config_dir=tmp_path)) is None
+    assert build_backup_watch(Settings(_env_file=None, config_dir=tmp_path), notifier=None) is None
     (tmp_path / "backup.yaml").unlink()
-    assert build_backup_watch(Settings(_env_file=None, config_dir=tmp_path)) is None
+    assert build_backup_watch(Settings(_env_file=None, config_dir=tmp_path), notifier=None) is None

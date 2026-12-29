@@ -8,6 +8,19 @@
 ## 결정
 앱(API)이 뜨면 뒤에서 곧바로 한 번, 그 뒤 30분마다 정기 백업 폴더를 살펴본다. 빠졌을 때만 **같은 명령을 한 번** 돌린다.
 
+**배치** (포트와 어댑터)
+
+| 자리 | 파일 |
+|---|---|
+| 규칙·설정 모양·상태 모양·알림 문구 | `domain/rules/backup_schedule` |
+| 포트 | `application/ports/backup_watch`: `BackupFolderPort`(훑기·디스크 여유)·`BackupRunnerPort`(실행)·`BackupFilesPort`(잠금·임시 이름·정리)·`WatchStatePort` |
+| 작업 순서 | `application/services/backup_watch` (시각·잠은 주입, 파일을 만지지 않는다) |
+| 어댑터 | `adapters/backup/` `folder`·`command`·`files`·`state`. 가짜는 `tests/fakes_backup.py`, 같은 계약 시험을 지난다 |
+| 조립 | `compose_ext/_backup.py` |
+| 설정 | `config/backup.yaml` |
+
+새 파일 다루기는 모두 `BackupFilesPort` 뒤에 있다. `usecases/maintain_db` 가 원래 직접 하던 파일 작업은 그대로 두었다(M단계).
+
 **판정** (`domain/rules/backup_schedule`, 순수 함수, 시각은 모두 서버의 벽시계)
 - 그날의 몫은 정기 시각(5분 앞까지 봐준다)부터 다음 날 정기 시각 앞까지의 온전한 사본이다. 정기 시각 + 45분이 지났는데 없으면 빠진 날.
 - 지금 백업할지는 가장 최근에 지나간 정기 시각 뒤로 온전한 사본이 있는지로만 본다. 그래서 배포로 다시 띄워도 또 백업하지 않는다.
@@ -21,7 +34,7 @@
 **온전한 사본**: SQLite 머리글과 거기 적힌 크기가 파일과 같고, 제안서 폴더 묶음이 있다. 가장 새 것은 `quick_check` 와 묶음 끝까지 읽기도
 한다 — 쓰는 도중 정전이 나면 크기는 맞고 속이 빈 파일이 남을 수 있다. 읽은 결과는 파일이 바뀌지 않는 한 기억한다.
 
-**백업 자체의 보강** (`usecases/maintain_db` — 정기 백업·배포 전 백업도 함께 좋아진다)
+**백업 자체의 보강** (`BackupDatabase` 가 `BackupFilesPort` 를 쓴다 — 정기 백업·배포 전 백업도 함께 좋아진다)
 - DB 사본을 숨은 이름으로 만들고 옆 파일까지 디스크에 내려간 뒤 맨 끝에 `.sqlite` 이름을 준다. `.sqlite` 가 있으면 끝까지 된 것이다.
   끊긴 백업의 조각은 다음 백업이 치운다.
 - 폴더마다 잠금(`.backup.lock`, flock — 프로세스가 죽으면 풀린다). 정기 백업은 앱의 백업이 끝날 때까지 10분 기다리고, 앱은

@@ -39,7 +39,7 @@ class BackupWatch:
         *,
         tasks: TaskRunner,
         sleep: Callable[[float], Awaitable[None]],
-        now: Callable[[], datetime] = datetime.now,
+        now: Callable[[], datetime],
     ) -> None:
         self.folder, self.runner, self.store = folder, runner, state
         self.notifier, self.cfg = notifier, cfg

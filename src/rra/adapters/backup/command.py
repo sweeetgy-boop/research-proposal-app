@@ -8,10 +8,9 @@ import contextlib
 import logging
 from collections.abc import Mapping, Sequence
 
-from rra.application.ports.backup_watch import RunResult
+from rra.application.ports.backup_watch import BUSY_EXIT, RunResult
 
 logger = logging.getLogger("rra.backup")
-BUSY = 75  # `rra db backup --skip-if-busy` 의 종료 코드
 
 
 class CommandBackup:
@@ -36,6 +35,6 @@ class CommandBackup:
                 with contextlib.suppress(ProcessLookupError):
                     proc.kill()
                 await proc.wait()
-        if code not in (0, BUSY):
+        if code not in (0, BUSY_EXIT):
             logger.warning("backup.command.failed code=%d", code)
-        return {0: "ok", BUSY: "busy"}.get(code, "failed")  # type: ignore[return-value]
+        return {0: "ok", BUSY_EXIT: "busy"}.get(code, "failed")  # type: ignore[return-value]

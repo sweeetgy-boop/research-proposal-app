@@ -9,13 +9,12 @@ import time
 from datetime import datetime
 
 from rra.adapters.backup import (
+    BackupFiles,
     BackupFolder,
     CommandBackup,
     FileWatchState,
-    FolderLock,
     is_whole_copy,
 )
-from rra.application.ports import backup_watch as ports
 from rra.domain.rules.backup_schedule import WatchState
 
 
@@ -30,14 +29,6 @@ def make_copy(folder, stamp, *, runs=True):
     if runs:
         (folder / f"rra-{stamp}.runs.tar.gz").write_bytes(gzip.compress(os.urandom(5000)))
     return path
-
-
-def test_ports_are_satisfied(tmp_path):
-    folder = BackupFolder(tmp_path, db=tmp_path / "x")
-    assert isinstance(folder, ports.BackupFolderPort)
-    assert isinstance(CommandBackup(["x"], env={}), ports.BackupRunnerPort)
-    assert isinstance(FileWatchState(tmp_path / "s"), ports.WatchStatePort)
-    assert isinstance(FolderLock(), ports.BackupLockPort)
 
 
 async def test_copies_are_judged_by_content(tmp_path):
@@ -90,24 +81,24 @@ async def test_space_counts_the_whole_set(tmp_path):
 
 def test_lock_is_held_between_processes_and_freed_on_death(tmp_path):
     code = (
-        "import sys,time;from pathlib import Path;from rra.adapters.backup import FolderLock;"
-        "print(FolderLock and (lock:=FolderLock()).acquire(Path(sys.argv[1])),flush=True);"
+        "import sys,time;from pathlib import Path;from rra.adapters.backup import BackupFiles;"
+        "lock=BackupFiles();print(lock.acquire(Path(sys.argv[1])),flush=True);"
         "time.sleep(60)"
     )
     args = [sys.executable, "-c", code, str(tmp_path)]
     child = subprocess.Popen(args, stdout=subprocess.PIPE)  # noqa: S603
     try:
         assert child.stdout.readline().strip() == b"True"
-        lock = FolderLock()
+        lock = BackupFiles()
         assert not lock.acquire(tmp_path)
     finally:
         child.kill()
         child.wait()
         child.stdout.close()
     assert lock.acquire(tmp_path)
-    assert not FolderLock().acquire(tmp_path)
+    assert not BackupFiles().acquire(tmp_path)
     lock.release()
-    assert FolderLock().acquire(tmp_path)
+    assert BackupFiles().acquire(tmp_path)
 
 
 async def test_command_results(tmp_path):

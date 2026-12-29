@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Literal, Protocol, runtime_checkable
 
 from rra.domain.rules.backup_schedule import BackupCopy, WatchState
 
 RunResult = Literal["ok", "busy", "failed", "timeout"]
+BUSY_EXIT = 75  # `rra db backup --skip-if-busy` 가 다른 백업 때문에 하지 않았을 때의 종료 코드
 
 
 class BackupBusy(Exception):
@@ -40,11 +42,29 @@ class WatchStatePort(Protocol):
 
 
 @runtime_checkable
-class BackupLockPort(Protocol):
-    """백업 폴더 하나에 백업은 한 번에 하나 — 프로세스 사이의 잠금."""
+class BackupFilesPort(Protocol):
+    """백업 폴더의 파일 다루기 — 한 번에 하나, 끝까지 된 것만 제 이름."""
 
     def acquire(self, folder: Path) -> bool:
-        """잡았으면 True, 다른 백업이 잡고 있으면 False (기다리지 않는다)."""
+        """폴더를 잡는다(프로세스 사이 잠금, 기다리지 않는다). 다른 백업이 잡고 있으면 False.
+        잡으면 앞서 끊긴 백업이 남긴 조각을 치운다."""
         ...
 
     def release(self) -> None: ...
+
+    def start(self, path: Path) -> Path:
+        """사본 path 를 만들 임시 이름. path 가 이미 있으면 FileExistsError(덮어쓰지 않는다)."""
+        ...
+
+    def publish(self, part: Path, path: Path, extras: Sequence[Path]) -> None:
+        """옆 파일과 사본을 디스크까지 내려 쓴 뒤 맨 끝에 path 이름을 준다."""
+        ...
+
+    def discard(self, path: Path) -> None:
+        """끝내지 못한 사본의 조각을 지운다. 이미 제 이름을 얻은 사본은 두고, 다른 파일은 건드리지
+        않는다."""
+        ...
+
+    def is_whole(self, path: Path) -> bool:
+        """사본이 온전한가(빠른 검사)."""
+        ...
