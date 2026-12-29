@@ -15,6 +15,7 @@ import { Input } from "@/components/ui/input";
 import { UntrustedText } from "@/components/UntrustedText";
 import { ProblemBanner } from "@/components/ProblemBanner";
 import { AiCancelledNote, AiWaiting } from "@/components/AiWaiting";
+import { askRating } from "@/features/ratings/ask";
 import { cn } from "@/lib/utils";
 import {
   downloadHwpx,
@@ -158,6 +159,7 @@ function FormEditor({
       a.click();
       a.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      askRating({ source: "doc", id: doc.id });
     } catch (err) {
       setDownloadError(err);
     } finally {

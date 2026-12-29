@@ -4563,6 +4563,7 @@ _FEATURE_BACKUP_DIRS: dict[str, tuple[str, str]] = {
     "patents": ("patents", "filing"),  # 특허 출원 완료 표시 (ADR 0104 덧붙임)
     "promo": ("promo", ""),  # 원문공개 확인 목록 (ADR 0106 덧붙임)
     "outcomes": ("outcomes", "fields"),  # 확인한 과제 분야 (ADR 0122)
+    "ratings": ("ratings", ""),  # 한 줄 평가 (ADR 0131) — 지문 비밀 ratings_key/ 는 넣지 않는다
 }
 
 
