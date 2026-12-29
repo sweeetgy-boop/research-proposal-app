@@ -3076,11 +3076,13 @@ def build_photo_staging(settings: Settings | None = None, *, store=None, log=Non
         log if log is not None else FilePhotoUploadLog(data_location(settings, "photo_uploads")),
         cfg,
         # 올리는 동안의 이름 없는 임시 파일 — 데이터 폴더 안(같은 디스크), 처음 올릴 때 만든다
-        tmp_dir=data_location(settings, "photos") / "tmp" if file_backed else None,
+        spool=PhotoSpool(data_location(settings, "photos") / "tmp" if file_backed else None),
+        clock=system.utc_now,
     )
 
 
 def build_photo_sweep(settings: Settings | None = None, *, store=None):
+    from rra.adapters.photos.spool import PhotoSpool
     """보관함 72시간 정리 + 제안서가 없어진 사진 폴더 정리 (`rra photos sweep`, 백업 앞)."""
     from rra.adapters.runs import FileRunStore
     from rra.application.usecases.photos import SweepPhotos
@@ -3088,7 +3090,7 @@ def build_photo_sweep(settings: Settings | None = None, *, store=None):
     settings = settings or load_settings()
     store = store if store is not None else build_photo_store(settings)
     root = data_path(settings, settings.runs_dir, only_prefixed=True)
-    return SweepPhotos(store, FileRunStore(root))
+    return SweepPhotos(store, FileRunStore(root), clock=system.utc_now)
 
 
 def _local_fallback(settings: Settings, *, remote: bool, llm=None):

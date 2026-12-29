@@ -14,7 +14,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Protocol, runtime_checkable
+from typing import IO, Protocol, runtime_checkable
 
 
 class PhotoRejected(Exception):
@@ -103,6 +103,14 @@ class PhotoStorePort(Protocol):
         ...
 
     def free_bytes(self) -> int | None: ...
+
+
+@runtime_checkable
+class PhotoSpoolPort(Protocol):
+    def take(self) -> IO[bytes]:
+        """올리는 동안의 이름 없는 임시 파일 — 버퍼 없이 읽고 쓰며 `fileno()` 를 격리 자식에
+        넘긴다. 닫으면 사라진다."""
+        ...
 
 
 @runtime_checkable
