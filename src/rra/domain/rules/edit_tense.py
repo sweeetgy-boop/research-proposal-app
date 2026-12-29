@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 
 from rra.domain.rules import edit_words
 from rra.domain.rules import invented_claims as claims
@@ -80,12 +81,13 @@ def _past(text: str) -> list[Past]:
         at = ord(ch) - 0xAC00
         if not 0 <= at < 11172 or at % 28 != 20 or ch in "있겠":
             continue
-        rest = text[i + 1 :]
+        rest = text[i + 1 : i + 12]
         if rest[:1] not in tuple("다음고으던습지는기을네어나") or _IF.match(rest):
             continue
-        run = re.search(r"[가-힣]*\Z", text[:i])
-        head = run[0] if run else ""
-        start = i - len(head)
+        start = i
+        while start and "가" <= text[start - 1] <= "힣":
+            start -= 1
+        head = text[start:i]
         if ch in "었았":
             state = head[-1:] in ("있", "없", "이", "아") or head.endswith("아니")
             key = re.sub(r"되\Z", "", head)
@@ -98,7 +100,7 @@ def _past(text: str) -> list[Past]:
             key = head + edit_words.loose(ch)
             state = key in ("그치", "머무")  # "일부에 그쳤다" 는 "일부였다" 다
         if not key:  # "점검을 했다" — 앞말이 어간이다
-            before = text[:start].split()
+            before = text[max(0, start - 60) : start].split()
             key = claims.stem(before[-1]) if before else ch
         out.append(Past(key, start, state))
     return out
@@ -133,6 +135,7 @@ class Clause:
         return claims.squash(self.text)
 
 
+@lru_cache(maxsize=256)
 def clauses(text: str) -> list[Clause]:
     """절 — 시제를 적지 않은 앞 절("수집하고")은 뒤 절의 시제를 따른다."""
     out: list[Clause] = []
@@ -201,7 +204,9 @@ def achieved(sentence: str, source: str) -> bool:
     for p in _past(flat):
         if was(p.key, p.start):
             continue
-        thing = flat[: p.start].split()[-1:]  # "효과가 있었다" — 원문에 없던 결과인가
+        thing = flat[max(0, p.start - 60) : p.start].split()[
+            -1:
+        ]  # "효과가 있었다" — 원문에 없던 결과인가
         if p.key in ("있", "없") and thing and claims.stem(thing[0]) not in tight:
             return True
         if p.state and _nearest(_around(flat, p.start), src) == {"now"}:

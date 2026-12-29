@@ -18,8 +18,9 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher
 from typing import Any
 
@@ -157,10 +158,9 @@ def new_items(text: str, pool: Sequence[str]) -> list[str]:
         *claims.policy_names(_plain_plan(text, " ".join(pool))),
     ]
     found = [shown for _, shown in edit_measures.wrong(text, pool)]
-    known = [m for t in pool for m in edit_measures.measures(t)]
     for name in named:  # "한 번" 과 "1회" 는 같은 수다
         same = edit_measures.measures(name)
-        if claims.squash(name).lower() in hay or (same and edit_measures.all_known(same, known)):
+        if claims.squash(name).lower() in hay or (same and edit_measures.all_known(same, pool)):
             continue
         found.append(name)
     return list(dict.fromkeys(found))[:MAX_ITEMS]
@@ -181,6 +181,8 @@ _ACTIONS = frozenset(
 
 def _plain_plan(text: str, source: str) -> str:
     """이름을 찾는 검사에 넘길 글 — "…할 계획이다"·"축소 계획" 을 "… 예정" 으로."""
+    if "계획" not in text:
+        return text
     known = edit_words.pairs(claims.squash(source))
 
     def swap(m: re.Match[str]) -> str:
@@ -207,6 +209,15 @@ _LATIN = re.compile(r"(?<![A-Za-z\d/])[A-Za-z][A-Za-z0-9\-]{1,}")
 _WEB = re.compile(r"(?:https?://|www\.)\S+")
 
 
+# 띄어쓰기 없이 이어진 글·수 — 정상 글에는 없다. 정규식이 자리마다 끝까지 훑어 느려진다
+_SOLID = re.compile(r"[가-힣]{40}(?=[가-힣])|[\d,.]{40}(?=[\d,.])")
+
+
+def calm(text: str) -> str:
+    """검사에 넘길 글 — 아주 긴 덩어리만 끊는다. 돌려주는 글은 바꾸지 않는다."""
+    return _SOLID.sub(r"\g<0> ", text)
+
+
 # ── 3. 문장 하나의 판정 ────────────────────────────────────
 def _bare(text: str) -> str:
     return claims.squash(text).rstrip(".!?。")
@@ -222,6 +233,7 @@ def judge(
         return None  # 원문의 문장 그대로 — 일부만 같은 것은 아래 검사를 모두 지난다
     if len(sentence) > MAX_SENTENCE:
         return "long_sentence"
+    sentence = calm(sentence)
     allowed = [source.text, *cell_texts, *source.grounds]
     given = [*allowed, instruction] if instruction else allowed
     if set(foreign_script_chars(sentence)) - set("".join(given)):
@@ -305,10 +317,13 @@ def notices(
 
 # ── 5. 차이 ───────────────────────────────────────────────
 _TOKEN = re.compile(r"\s+|\S+")
+_MAX_PAIRS = 500_000  # 같은 낱말만 되풀이한 글이면 흔한 낱말은 짝짓지 않는다 — 시간이 제곱으로 는다
 
 
 def diff(before: str, after: str) -> list[DiffPart]:
     """낱말 단위 차이. same + del 을 이으면 before, same + add 를 이으면 after 다."""
+    if before == after:
+        return [DiffPart(op="same", text=before)] if before else []
     a, b = _TOKEN.findall(before), _TOKEN.findall(after)
     steps: list[tuple[str, str]] = []  # (빠진 글, 들어온 글) — 같으면 ("", "") 대신 아래 same
     out: list[DiffPart] = []
@@ -321,7 +336,9 @@ def diff(before: str, after: str) -> list[DiffPart]:
         if come:
             out.append(DiffPart(op="add", text=come))
 
-    codes = SequenceMatcher(None, a, b, autojunk=False).get_opcodes()
+    there = Counter(b)
+    heavy = sum(n * there[w] for w, n in Counter(a).items()) > _MAX_PAIRS
+    codes = SequenceMatcher(None, a, b, autojunk=heavy).get_opcodes()
     for n, (op, i1, i2, j1, j2) in enumerate(codes):
         old, new = "".join(a[i1:i2]), "".join(b[j1:j2])
         if op != "equal":
@@ -406,6 +423,7 @@ def assess(
         ]
         for i, texts in answer.items()
     }
+    near = [calm(t) for t in cell_texts]
     crowded = sum(len(pieces.get(i) or [""]) for i in range(len(sources))) > room
     if crowded:
         out.retry.append(f"문단은 모두 합해 {room}개까지입니다. 나누지 마십시오.")
@@ -439,11 +457,12 @@ def assess(
             out.off.add(i)
             low, high = int(len(src.text) * action.min_ratio), int(len(src.text) * action.max_ratio)
             out.retry.append(f"{label(i)}: 글자 수를 {low}~{high}자로 맞추십시오.")
+        seen = replace(src, text=calm(src.text), grounds=tuple(map(calm, src.grounds)))
         kept: list[str] = []
         for text in texts:
             good: list[str] = []
             for s in sentences(text):
-                reason = judge(s, src, cell_texts, instruction)
+                reason = judge(s, seen, near, instruction)
                 if reason is None:
                     good.append(s)
                 else:
@@ -462,7 +481,7 @@ def assess(
         change.diff = diff(src.text, "\n".join(kept))
         if change.dropped:
             change.notices.append(_notice("sentence_dropped"))
-        change.notices += notices(" ".join(kept), src, cell_texts, instruction)
+        change.notices += notices(calm(" ".join(kept)), seen, near, instruction)
         if len(kept) > 1 and src.grounds:
             change.notices.append(_notice("split_grounds"))
         if off and not action.min_ratio * 0.9 <= ratio <= action.max_ratio * 1.1:

@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
+from functools import lru_cache
 
 from rra.domain.rules import edit_words
 from rra.domain.rules import invented_claims as claims
@@ -235,14 +237,18 @@ class Measure:
     native: bool = False
 
 
+_NEAR = 24  # 앞말(주기·부호)은 이만큼만 거슬러 본다 — 글 전체를 다시 훑으면 수가 많을 때 느리다
+
+
 def _sign(text: str, at: int) -> tuple[str, int]:
-    before = text[:at]
+    low = max(0, at - _NEAR)
+    before = text[low:at]
     if before.endswith("±"):
         return "±", at - 1
     if m := re.search(r"영하\s*$", before):
-        return "-", m.start()
-    if m := re.search(r"(?:^|(?<=[\s(~]))[-−–]$", before):
-        return "-", m.start()
+        return "-", low + m.start()
+    if re.search(r"(?:^|(?<=[\s(~]))[-−–]$", before):
+        return "-", at - 1
     return "", at
 
 
@@ -259,20 +265,26 @@ def _number(text: str, m: re.Match[str]) -> tuple[Fraction, int]:
         if not at[3]:
             break
         floor = _BIG[at[3]]
-        gap = re.match(r"\s*", text[end:])
-        at = _TERM.match(text, end + (gap.end() if gap else 0))
+        gap = _GAP.match(text, end)
+        at = _TERM.match(text, gap.end() if gap else end)
     return total, end
 
 
+_GAP = re.compile(r"\s*")
+_WON = re.compile(r"\s*원")
+
+
 def _money(text: str, at: int) -> bool:
-    return re.match(r"\s*원", text[at:]) is not None
+    return _WON.match(text, at) is not None
 
 
 def _blank(text: str, pattern: re.Pattern[str]) -> str:
     return pattern.sub(lambda m: " " * len(m[0]), text)
 
 
-def measures(text: str) -> list[Measure]:
+@lru_cache(maxsize=256)
+def measures(text: str) -> tuple[Measure, ...]:
+    """글에 적힌 수. 문장마다 같은 원문을 다시 읽지 않게 기억해 둔다."""
     text = _blank(text, IDIOM)
     out: list[Measure] = []
     for m in _FRACTION.finditer(text):
@@ -285,7 +297,7 @@ def measures(text: str) -> list[Measure]:
     for m in _DAYS_AT.finditer(text):
         n = Fraction(_DAYS[m[1]])
         out.append(Measure(n * _DAY, "time", "", n, m[0], m.start(), m.end()))
-    taken = [(x.start, x.end) for x in out]
+    taken = {i for x in out for i in range(x.start, x.end)}
     for m in _NATIVE_AT.finditer(text):
         dim, factor = _KO_UNITS[m[2]]
         n = Fraction(_NATIVE[m[1]])
@@ -295,9 +307,11 @@ def measures(text: str) -> list[Measure]:
     while m := _TERM.search(text, at):
         at = m.end()
         before = text[m.start() - 1] if m.start() else ""
-        if re.match(r"[A-Za-z0-9_#./]", before) or re.search(r"[A-Za-z]-$", text[: m.start()]):
+        if re.match(r"[A-Za-z0-9_#./]", before) or re.search(
+            r"[A-Za-z]-$", text[max(0, m.start() - 2) : m.start()]
+        ):
             continue
-        if any(s <= m.start() < e for s, e in taken):
+        if m.start() in taken:
             continue
         n, end = _number(text, m)
         dim, factor, end = _unit_at(text, end)
@@ -316,13 +330,15 @@ def measures(text: str) -> list[Measure]:
         out.append(Measure(value, dim, per, n, text[start:end].strip(), start, end))
         at = max(at, end)
     # "1년에 2회" 의 "1년" 은 주기다
-    out = [x for x in out if not any(y.per and y.start <= x.start and x.end < y.end for y in out)]
-    return sorted(out, key=lambda x: x.start)
+    inside = {i: y.end for y in out if y.per for i in range(y.start, y.end)}
+    out = [x for x in out if x.end >= inside.get(x.start, 0)]
+    return tuple(sorted(out, key=lambda x: x.start))
 
 
 def _per(text: str, start: int, end: int) -> tuple[str, int]:
-    if m := _PERIOD_AT.search(text[:start]):
-        return str(m.lastgroup), m.start()
+    low = max(0, start - _NEAR)
+    if m := _PERIOD_AT.search(text[low:start]):
+        return str(m.lastgroup), low + m.start()
     return "", start
 
 
@@ -342,23 +358,43 @@ def same_unit(a: str, b: str) -> bool:
     return a == b or {a, b} in _SAME
 
 
-def _match(m: Measure, known: Iterable[Measure]) -> list[Measure]:
+class Known:
+    """허용 글의 수 — 값으로 찾는다. 단위·주기까지 같은 것은 하나만 둔다."""
+
+    def __init__(self, found: Iterable[Measure]) -> None:
+        self.at: dict[Fraction, list[Measure]] = {}
+        for k in {(k.value, k.unit, k.per, k.raw): k for k in found}.values():
+            for n in {k.value, k.raw}:
+                self.at.setdefault(n, []).append(k)
+
+    def near(self, m: Measure) -> list[Measure]:
+        return [k for n in {m.value, m.raw} for k in self.at.get(n, ())]
+
+
+@lru_cache(maxsize=64)
+def _pool(texts: tuple[str, ...]) -> Known:
+    return Known(k for t in texts for k in measures(t or ""))
+
+
+def _match(m: Measure, known: Known) -> list[Measure]:
     """값과 단위가 같은 것. 한쪽에 단위가 없으면 수만 견준다."""
     return [
         k
-        for k in known
+        for k in known.near(m)
         if (k.value == m.value and same_unit(k.unit, m.unit))
         or (k.raw == m.raw and (not k.unit or not m.unit))
     ]
 
 
-def all_known(found: Sequence[Measure], known: Sequence[Measure]) -> bool:
+def all_known(found: Sequence[Measure], pool: Sequence[str]) -> bool:
+    known = _pool(tuple(pool))
     return all(_match(m, known) for m in found)
 
 
 def wrong(text: str, pool: Sequence[str]) -> list[tuple[str, str]]:
     """허용 글에 없는 수 — [(까닭, 표기)]. number(없는 수)·unit(단위·주기·부호)."""
-    known = [k for t in pool for k in measures(t or "")]
+    known = _pool(tuple(pool))
+    sizes = {abs(n) for n in known.at}
     everywhere = " ".join(pool)
     tight = claims.squash(everywhere)
     out: list[tuple[str, str]] = [
@@ -374,7 +410,7 @@ def wrong(text: str, pool: Sequence[str]) -> list[tuple[str, str]]:
                 out.append(("number", m.shown))
             if m.native:
                 continue  # 한글 수는 `invented_claims` 가 본다
-            seen = any(abs(k.raw) == abs(m.raw) or abs(k.value) == abs(m.value) for k in known)
+            seen = bool({abs(m.raw), abs(m.value)} & sizes)
             out.append(("unit" if seen else "number", m.shown))
         elif m.per and all(k.per != m.per for k in same):
             if any(k.per for k in same) or not _CYCLES[m.per].search(everywhere):
@@ -396,12 +432,17 @@ _AT_ONCE = re.compile(r"한\s*번에")
 _EACH = re.compile(r"(?<![\d.가-힣])1회(?:당|에)?(?=\s*(?:최대\s*)?\d)")
 
 
+_UPTO = re.compile(r"\s*까지")
+
+
 def up_to_known(text: str, pool: Sequence[str]) -> str:
     """ "최대 200kg" 의 "최대" 를 뺀 글 — 허용 글의 "200kg까지" 와 같은 말일 때만."""
-    limits = [m for t in pool for m in measures(t or "") if t[m.end :].lstrip().startswith("까지")]
+    if "최대" not in text:
+        return text
+    limits = Known(m for t in pool for m in measures(t or "") if _UPTO.match(t, m.end))
 
     def keep(hit: re.Match[str]) -> str:
-        after = measures(text[hit.end() :])[:1]
+        after = measures(text[hit.end() : hit.end() + 40])[:1]
         return "" if after and after[0].start == 0 and _match(after[0], limits) else hit[0]
 
     return re.sub(r"최대\s*(?=\d)", keep, text)
@@ -413,18 +454,19 @@ def without_once(text: str, pool: str) -> str:
 
 def without_known(text: str, pool: Sequence[str]) -> str:
     """허용 글에 있는 수를 지운 글 — 남은 수 표기는 `invented_claims` 가 본다."""
-    known = [k for t in pool for k in measures(t or "")]
+    known = _pool(tuple(pool))
     text = without_once(text, " ".join(pool))
     if _AT_ONCE.search(" ".join(pool)):
         text = _blank(text, _EACH)
-    for m in reversed(measures(text)):
+    out = list(text)
+    for m in measures(text):
         if _match(m, known):
-            text = text[: m.start] + " " * (m.end - m.start) + text[m.end :]
-    return text
+            out[m.start : m.end] = " " * (m.end - m.start)
+    return "".join(out)
 
 
 def lost(before: str, after: str) -> list[str]:
-    kept = measures(after)
+    kept = Known(measures(after))
     out = []
     for m in measures(before):
         if m.native and m.raw == 1 and not m.per:
@@ -441,12 +483,17 @@ def lost(before: str, after: str) -> list[str]:
 def reordered(before: str, after: str) -> bool:
     a = [(m.value, m.unit) for m in measures(before)]
     b = [(m.value, m.unit) for m in measures(after)]
-    both = {c for c in a if a.count(c) == 1 and b.count(c) == 1}
+    in_a, in_b = Counter(a), Counter(b)
+    both = {c for c in a if in_a[c] == 1 and in_b[c] == 1}
     if [c for c in a if c in both] == [c for c in b if c in both]:
         return False
     old, new = _beside(before), _beside(after)  # 차례만 바뀌고 대상이 그대로면 알리지 않는다
+    where: dict[str, list[tuple]] = {}
+    for o in both:
+        for w in old[o]:
+            where.setdefault(w, []).append(o)
     for c in both:
-        score = {o: len(new[c] & old[o]) for o in both}
+        score = Counter(o for w in new[c] for o in where.get(w, ()))
         if not score[c] or any(n >= score[c] for o, n in score.items() if o != c):
             return True
     return False
@@ -455,13 +502,17 @@ def reordered(before: str, after: str) -> bool:
 _NOT_OWNER = re.compile(r"\d|이(?:다|며|고)|임(?![가-힣])|입니다")
 
 
+_BESIDE = 200  # 한 절로 보는 길이
+
+
 def _beside(text: str) -> dict[tuple, set[str]]:
     """수마다 같은 절에 있는 말."""
     out: dict[tuple, set[str]] = {}
     for m in measures(text):
-        start = max(text.rfind(c, 0, m.start) for c in (". ", ", ", "\n"))
-        ends = [e for c in (". ", ", ", "\n") if (e := text.find(c, m.end)) >= 0]
-        clause = text[start + 1 : m.start] + " " + text[m.end : min(ends, default=len(text))]
+        low, high = max(0, m.start - _BESIDE), min(len(text), m.end + _BESIDE)
+        start = max(low - 1, *(text.rfind(c, low, m.start) for c in (". ", ", ", "\n")))
+        ends = [e for c in (". ", ", ", "\n") if (e := text.find(c, m.end, high)) >= 0]
+        clause = text[start + 1 : m.start] + " " + text[m.end : min(ends, default=high)]
         out[(m.value, m.unit)] = {w for w in clause.split() if not _NOT_OWNER.match(w)}
     return out
 
@@ -542,42 +593,47 @@ class Bound:
 
 
 def _anchor(text: str, at: int) -> tuple[tuple | None, str]:
-    head = re.sub(r"[을를이가은는의에보다]*\s*$", "", text[:at])
-    for m in measures(text[:at]):
-        if m.end >= len(head) and m.start < len(head):
+    low = max(0, at - 60)
+    near = text[low:at]
+    end = low + len(re.sub(r"[을를이가은는의에보다]*\s*$", "", near))
+    for m in measures(text):
+        if m.start < end <= m.end and m.end <= at:
             return ("n", m.value, m.unit), m.shown
-    if _THRESHOLD.search(text[:at]):
-        word = claims.stem(text[:at].split()[-1])
+        if m.start >= end:
+            break
+    if _THRESHOLD.search(near):
+        word = claims.stem(near.split()[-1])
         return ("w", word), word
     return None, ""
 
 
-def bounds(text: str) -> list[Bound]:
+@lru_cache(maxsize=256)
+def bounds(text: str) -> tuple[Bound, ...]:
     found = []
     hits = list(_COMPARE.finditer(text))
     for i, m in enumerate(hits):
         kind = str(m.lastgroup)
         if kind.endswith("2"):
             kind = kind[:2]
-            nums = [x for x in measures(text) if x.start >= m.start() or x.end > m.end()]
-            anchor: tuple | None = ("n", nums[0].value, nums[0].unit) if nums else None
-            name = nums[0].shown if nums else ""
+            num = next((x for x in measures(text) if x.end > m.end()), None)
+            anchor: tuple | None = ("n", num.value, num.unit) if num else None
+            name = num.shown if num else ""
             shown = m[0] + " " + re.sub(rf"\A.*{m[0]}\s*", "", name)
         else:
             anchor, name = _anchor(text, m.start())
             if anchor is None and (kind in ("ge", "after", "before") or _VERB_LIKE.match(m[0])):
-                if kind != "ge" or not _ELLIPSIS.match(text[m.end() :]):
+                if kind != "ge" or not _ELLIPSIS.match(text[m.end() : m.end() + 20]):
                     continue
             if kind in ("after", "before") and anchor is not None and anchor[0] != "n":
                 continue
             shown = f"{name} {m[0]}".strip()
-        if kind in _TURN and _NOT_NEXT.match(text[m.end() :]):
+        if kind in _TURN and _NOT_NEXT.match(text[m.end() : m.end() + 20]):
             kind = _TURN[kind]
         stop = hits[i + 1].start() if i + 1 < len(hits) else len(text)
         end = _STOP.search(text, m.end(), stop)
         tail = text[m.end() : end.start() if end else stop]
         found.append(Bound(kind, anchor, frozenset(edit_words.heads(tail)), shown))
-    return found
+    return tuple(found)
 
 
 def flipped_bounds(sentence: str, source: str, rest: Sequence[str] = ()) -> list[str]:

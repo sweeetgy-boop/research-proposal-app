@@ -8,8 +8,10 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Sequence
 from difflib import SequenceMatcher
+from functools import lru_cache
 
 from rra.domain.rules import invented_claims as claims
 
@@ -173,8 +175,9 @@ def loose(ch: str) -> str:
     return chr(0xAC00 + lead * 588 + _VOWELS.get(vowel, vowel) * 28)
 
 
-def pairs(text: str) -> set[tuple[str, str]]:
-    return {(a.lower(), loose(b)) for a, b in zip(text, text[1:], strict=False)}
+@lru_cache(maxsize=256)
+def pairs(text: str) -> frozenset[tuple[str, str]]:
+    return frozenset((a.lower(), loose(b)) for a, b in zip(text, text[1:], strict=False))
 
 
 def head(word: str) -> str:
@@ -182,8 +185,9 @@ def head(word: str) -> str:
     return word[:1].lower() + "".join(loose(c) for c in word[1:2])
 
 
-def heads(text: str) -> set[str]:
-    return {head(w) for w in words(text)}
+@lru_cache(maxsize=1024)
+def heads(text: str) -> frozenset[str]:
+    return frozenset(head(w) for w in words(text))
 
 
 def new_words(text: str, pool: Sequence[str]) -> list[str]:
@@ -304,11 +308,15 @@ def swapped_words(sentence: str, source: Sequence[str]) -> list[str]:
     군데를 고친 문장에서는 보지 않는다 — 거기서는 표현을 바꾼 것이 대부분이라 늘 뜨는 알림이
     된다."""
     mine = WORD.findall(sentence)
-    b = [_root(w) for w in mine]
+    b = _roots(sentence)
+    size, had = len(b), Counter(b)
     best: list[tuple[int, int, set[str]]] = []
     top = 0.0
-    for text in source:
-        a = [_root(w) for w in WORD.findall(text)]
+    for a in dict.fromkeys(map(_roots, source)):
+        # 같은 낱말의 수로 먼저 거른다 — 문장끼리 모두 견주면 문장이 많을 때 느리다
+        limit = max(top, NEARLY_SAME) * (len(a) + size) / 2
+        if min(len(a), size) <= limit or (had & Counter(a)).total() <= limit:
+            continue
         match = SequenceMatcher(None, a, b, autojunk=False)
         if match.ratio() <= max(top, NEARLY_SAME):
             continue
@@ -335,5 +343,11 @@ _PLAIN_SWAP = frozenset(
 )
 
 
+@lru_cache(maxsize=4096)
 def _root(word: str) -> str:
     return head(stem(word))
+
+
+@lru_cache(maxsize=1024)
+def _roots(text: str) -> tuple[str, ...]:
+    return tuple(_root(w) for w in WORD.findall(text))

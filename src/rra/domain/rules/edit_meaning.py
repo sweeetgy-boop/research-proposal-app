@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from functools import lru_cache
 
 from rra.domain.rules import edit_measures, edit_words
 from rra.domain.rules import invented_claims as claims
@@ -79,6 +80,7 @@ def _object(words: list[str], at: int) -> str:
     return ""
 
 
+@lru_cache(maxsize=256)
 def _directions(text: str) -> list[tuple[str, str, int, bool]]:
     """(대상, 갈래, 방향, '~하기 위해' 같은 바람인가)."""
     out = []
@@ -178,6 +180,7 @@ _SOME = re.compile(r"(?<![가-힣])(?:일부|소수|극소수)")
 _ON_OFF = (r"켜|켠|켤|켭|가동|작동", r"꺼|끄|끈|끌|끕|정지|멈")
 
 
+@lru_cache(maxsize=256)
 def _effects(text: str) -> list[tuple[edit_measures.Measure, str, int]]:
     """수마다 그 뒤에 처음 나오는 방향 — "1.2m 이상이면 켜지고, 0.5m 미만이면 꺼진다"."""
     found = edit_measures.measures(text)

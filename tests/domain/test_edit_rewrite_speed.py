@@ -1,0 +1,84 @@
+"""고친 글 검사가 이상한 글에서도 글 길이에 어울리는 시간만 쓴다 (ADR 0134).
+
+모두 `assess` 로 잰다 — 실제 입구이고, 판정·알림·차이를 모두 지난다. 시간은 글이 네 배일 때의 비율로
+본다(CI 가 느려도 흔들리지 않게): 비례하면 4배, 제곱이면 16배,
+되풀이가 겹친 정규식이면 끝나지 않는다. 낱말끼리 짝짓는 차이 계산이 조금 섞여 있어 12배까지 본다.
+"""
+
+from __future__ import annotations
+
+import time
+
+import pytest
+
+from rra.domain.models.edit_doc import EditAllow, EditParagraph, EditRun, RewriteAction
+from rra.domain.rules import edit_meaning, edit_measures, edit_rewrite, edit_tense, edit_words
+
+ALLOW = EditAllow(blocks=["paragraph"], bold=True, max_blocks=10, max_chars=9000)
+ACTION = RewriteAction(label="고치기", prompt="고친다", min_ratio=0.0, max_ratio=5.0)
+SMALL, LARGE = 1000, 4000  # 4000 = config/editor.yaml ai.max_chars
+
+
+def forget():
+    for module in (edit_meaning, edit_measures, edit_rewrite, edit_tense, edit_words):
+        for made in vars(module).values():
+            if hasattr(made, "cache_clear"):
+                made.cache_clear()
+
+
+def spent(before: str, after: str) -> tuple[float, edit_rewrite.Assessed]:
+    source = edit_rewrite.Source(id="s1:x:0", text=before)
+    paragraph = EditParagraph(id=source.id, runs=[EditRun(text=before)])
+    best = 9e9
+    for _ in range(3):
+        forget()
+        start = time.perf_counter()
+        out = edit_rewrite.assess(
+            {0: [after]}, [source], [paragraph],
+            allow=ALLOW, action=ACTION, room=10, max_pieces=4, mark="t",
+        )  # fmt: skip
+        best = min(best, time.perf_counter() - start)
+    return best, out
+
+
+UNITS = ["가", "가 ", "구축", "1", "1 ", "1,", "1.", "한 번", "10kV ", "5mm 이상 ", "늘린다 ",
+         "줄지 않", "보다 ", "하고 있", "A-", "연구 ", "기준 ", "김", "1조", "수 ", "약 1", "국내 ",
+         "매일 ", " ", "점검 체계를 구축한다. ",
+         "배수로 5mm 이상이면 교체를 추진한다. "]  # fmt: skip
+
+
+@pytest.mark.parametrize("unit", UNITS)
+@pytest.mark.parametrize("ended", [False, True])
+def test_time_grows_with_the_size(unit, ended):
+    """같은 글자의 되풀이 — 한 덩어리로, 또 문장으로 끊어서(그래야 버려지지 않고 알림까지 간다)."""
+
+    def text(size: int) -> str:
+        block = (unit * 60)[:60] + "다. " if ended else unit
+        return (block * size)[:size]
+
+    small, _ = spent(text(SMALL), text(SMALL) + " 점검한다.")
+    large, out = spent(text(LARGE), text(LARGE) + " 점검한다.")
+    assert out.changes[0].notices != [] or out.changes[0].dropped or out.changes[0].diff
+    assert "too_long" not in {n.code for n in out.changes[0].notices}  # 검사를 건너뛰지 않았다
+    assert large < 0.02 or large < small * 12
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["{i}건은 {n}명이 본다. ", "제{i}구간은 {n}mm 이상이면 갈고 {i}일마다 살핀다. "],
+)
+def test_many_different_numbers(line):
+    def text(size: int) -> str:
+        return "".join(line.format(i=i, n=i * 7) for i in range(1, size))[:size]
+
+    small, _ = spent(text(SMALL), text(SMALL).replace("다.", "는 것이다."))
+    large, out = spent(text(LARGE), text(LARGE).replace("다.", "는 것이다."))
+    assert out.changes[0].state == "changed"
+    assert large < 0.02 or large < small * 12
+
+
+def test_splitting_a_solid_run_never_changes_the_text():
+    solid = "가" * 300
+    _, out = spent(solid, f"{solid}. 점검한다.")
+    assert out.changes[0].before == solid
+    assert out.changes[0].blocks[0].runs[0].text.startswith(solid)

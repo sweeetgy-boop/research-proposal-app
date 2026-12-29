@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -131,7 +132,8 @@ class RewritePassage:
                 text=rules.flat(edit_map.plain(b.runs)),
                 split_from=b.split_from,
                 bold=tuple(t.strip() for t, bold in edit_map.merged_runs(b.runs) if bold),
-                grounds=tuple(g.text for g in grounds_of(b)),
+                # AI 에게 보내는 만큼만 — 보지 못한 글을 근거로 삼을 수는 없다
+                grounds=tuple(g.text[: self.settings.ground_chars] for g in grounds_of(b)),
             )
             for b in req.blocks
         ]
@@ -172,11 +174,12 @@ class RewritePassage:
             return RewriteResult(
                 cell=cell.key, action=req.action, status="failed", message=AI_FAILED
             )
-        found = assess(answer)
+        found = await asyncio.to_thread(assess, answer)  # 글이 길면 셈이 길다 — 서버를 막지 않는다
         if found.retry:
             again = await self._answer("\n".join([prompt, RETRY, *found.retry]), len(sources))
             if again is not None:
-                found = rules.better(found, assess(again), room)  # 문단마다 나은 쪽
+                second = await asyncio.to_thread(assess, again)
+                found = rules.better(found, second, room)  # 문단마다 나은 쪽
         status, message = rules.summary(found.changes)
         dropped = [d.reason for c in found.changes for d in c.dropped]
         logger.info(  # 글은 남기지 않는다

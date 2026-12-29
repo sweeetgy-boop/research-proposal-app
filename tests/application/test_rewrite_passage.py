@@ -200,6 +200,14 @@ async def test_grounds_belong_to_their_paragraph():
     assert (await d.ask(para(BUILD, "n:1", split_from="s1:purpose:0"))).status == "ok"
 
 
+async def test_only_the_part_of_a_ground_that_was_sent_counts():
+    body = "가나 " * SETTINGS.ground_chars + "점검 대상 128곳"
+    d = Desk([["점검 대상 128곳의 배수 상태를 살핀다."]], grounds={"s1:purpose:0": [Ground(body)]})
+    out = await d.ask()
+    assert "128곳" not in d.ai.prompts[0]
+    assert out.changes[0].dropped[0].reason == "number"
+
+
 async def test_internal_grounds_are_not_sent_when_the_setting_forbids():
     found = {"s1:purpose:0": [Ground("사내 자료 글", internal=True)]}
     d = Desk([["배수 점검 체계를 구축한다."]], grounds=found, send_internal=False)
