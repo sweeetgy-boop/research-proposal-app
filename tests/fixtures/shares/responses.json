@@ -1594,48 +1594,48 @@
      "values": {
       "cost": "ZQ0003K",
       "department": "ZQ0004K",
-      "evaluation": {
-       "budget": {
-        "opinion": "ZQ0027K",
-        "score": "ZQ0026K"
-       },
-       "effect": {
-        "opinion": "ZQ0021K",
-        "score": "ZQ0020K"
-       },
-       "goal": {
-        "opinion": "ZQ0017K",
-        "score": "ZQ0016K"
-       },
-       "need_1": {
-        "opinion": "ZQ0011K",
-        "score": "ZQ0010K"
-       },
-       "need_2": {
-        "opinion": "ZQ0013K",
-        "score": "ZQ0012K"
-       },
-       "need_3": {
-        "opinion": "ZQ0015K",
-        "score": "ZQ0014K"
-       },
-       "plan": {
-        "opinion": "ZQ0025K",
-        "score": "ZQ0024K"
-       },
-       "system": {
-        "opinion": "ZQ0019K",
-        "score": "ZQ0018K"
-       },
-       "title": {
+      "evaluation": [
+       {
         "opinion": "ZQ0009K",
         "score": "ZQ0008K"
        },
-       "utilization": {
+       {
+        "opinion": "ZQ0011K",
+        "score": "ZQ0010K"
+       },
+       {
+        "opinion": "ZQ0013K",
+        "score": "ZQ0012K"
+       },
+       {
+        "opinion": "ZQ0015K",
+        "score": "ZQ0014K"
+       },
+       {
+        "opinion": "ZQ0017K",
+        "score": "ZQ0016K"
+       },
+       {
+        "opinion": "ZQ0019K",
+        "score": "ZQ0018K"
+       },
+       {
+        "opinion": "ZQ0021K",
+        "score": "ZQ0020K"
+       },
+       {
         "opinion": "ZQ0023K",
         "score": "ZQ0022K"
+       },
+       {
+        "opinion": "ZQ0025K",
+        "score": "ZQ0024K"
+       },
+       {
+        "opinion": "ZQ0027K",
+        "score": "ZQ0026K"
        }
-      },
+      ],
       "lead": "ZQ0005K",
       "period": "ZQ0002K",
       "project_title": "ZQ0001K",
@@ -3617,6 +3617,16 @@
         "truncated": false
        },
        "title": "ZQ0002K"
+      },
+      {
+       "basis": [],
+       "bullets": [],
+       "extra": false,
+       "key": "cooperation",
+       "needs_results": false,
+       "placeholder": "ZQ0016K",
+       "table": null,
+       "title": "ZQ0015K"
       }
      ],
      "sources": [
@@ -3666,6 +3676,12 @@
      "key": "goal",
      "text": "- ZQ0007K\n[표] ZQ0009K\nZQ0011K: ZQ0013K · ZQ0012K: ZQ0014K\n근거: 연구계획서 — ZQ0005K / 표: ZQ0009K",
      "title": "ZQ0002K"
+    },
+    {
+     "group": "슬라이드 3",
+     "key": "cooperation",
+     "text": "ZQ0016K\n근거 문서 없음",
+     "title": "ZQ0015K"
     },
     {
      "group": "",
@@ -3744,6 +3760,16 @@
        "truncated": false
       },
       "title": "ZQ0002K"
+     },
+     {
+      "basis": [],
+      "bullets": [],
+      "extra": false,
+      "key": "cooperation",
+      "number": 3,
+      "placeholder": "ZQ0016K",
+      "table": null,
+      "title": "ZQ0015K"
      }
     ],
     "sources": [

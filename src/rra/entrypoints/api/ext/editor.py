@@ -38,6 +38,7 @@ from rra.domain.models.review import MAX_MEMO_CHARS
 from rra.domain.rules.edit_map import CellNotEditable, CellRejected
 from rra.domain.rules.project_ids import is_doc_id
 from rra.entrypoints.api.context import ApiProblem
+from rra.entrypoints.api.doc_content import checked_content
 
 NOT_FOUND = "문서를 찾을 수 없습니다."
 UNSUPPORTED = "이 문서는 아직 이 화면에서 고칠 수 없습니다. 기존 화면에서 열어 주십시오."
@@ -108,7 +109,8 @@ def register(app, ctx) -> None:
 
         def run(doc: Any, content: dict[str, Any]) -> dict[str, Any]:
             try:
-                return ctx.guard_content(doc.kind, doc, content, ctx.who(request))
+                form = ctx.forms.get(doc.form_id) if doc.form_id else None
+                return checked_content(ctx, doc.kind, form, doc, content, ctx.who(request))
             except HTTPException as exc:
                 raise EditRefused(str(exc.detail)) from None
 

@@ -2,7 +2,8 @@
 
 칸 판정에 쓰는 상수는 기존 규칙 모듈의 것을 그대로 넘긴다 — 제안서는 렌더 설정(slots.yaml), 연구
 계획서는 저장 규칙(`rules/plans`·`rules/plan_budget`). 여기서 칸 이름을 새로 적지 않는다.
-문서를 더할 때(KE-D)는 `profiles` 에 한 줄과 `config/editor.yaml documents` 의 한 구획.
+그 밖의 작업 문서는 칸 표(`rules/edit_tables`, ADR 0136).
+문서를 더할 때는 `profiles` 에 한 줄과 `config/editor.yaml documents` 의 한 구획.
 """
 
 from __future__ import annotations
@@ -17,7 +18,6 @@ def build(parts):
     from rra.adapters.editing import (
         FileEditMemo,
         FormDocEditor,
-        FormDocProfile,
         ProposalEditor,
         SaveErrors,
     )
@@ -29,14 +29,17 @@ def build(parts):
     )
     from rra.application.usecases.edit_document import EditDocument
     from rra.config_loader import render_slots
+    from rra.domain.models.patents import PatentsSettings
     from rra.domain.models.plans import PLAN_FORM, PROPOSAL_FORM
-    from rra.domain.rules import plan_budget, plans
+    from rra.domain.rules import edit_tables as tables
+    from rra.domain.rules import plan_budget, plans, refine
     from rra.domain.rules.edit_cells import CellRules
 
     slots = render_slots(parts.settings)
     strategy = (slots.get("choice") or {}).get("strategy_alignment") or {}
+    registered = {spec.doc_kind: spec for spec in parts.forms.values()}  # 서식 등록이 정한 짝
     profiles = {
-        "research_plan": FormDocProfile(
+        "research_plan": tables.form_layout(
             parts.forms[PLAN_FORM],
             CellRules(
                 app=frozenset(plans.APP_KEYS),
@@ -44,6 +47,15 @@ def build(parts):
                 signature=frozenset(plans.SIGN_KEYS),
             ),
         ),
+        "report": tables.report_layout(parts.forms),
+        "feasibility_review": tables.review_layout(registered["feasibility_review"]),
+        "refined_proposal": tables.refined_layout(parts.forms[refine.FORM_ID]),
+        "trend_report": tables.trend_layout,
+        "prior_art": tables.prior_art_layout,
+        "invention_disclosure": tables.disclosure_layout,
+        "patent_spec": tables.spec_layout(parts.feature_config("patents", PatentsSettings)),
+        "promo": tables.promo_layout,
+        "slides": tables.slides_layout,
     }
     unknown = sorted(set(cfg.documents) - set(profiles) - {"proposal"})
     if unknown:

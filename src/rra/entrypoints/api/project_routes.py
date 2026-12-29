@@ -57,7 +57,6 @@ from rra.application.usecases.planned_outcomes import confirmed_field
 from rra.domain.models import Principal
 from rra.domain.models.form import FormSpec
 from rra.domain.models.project import Project, WorkDoc
-from rra.domain.rules import forms as form_rules
 from rra.domain.rules import project_docs as doc_rules
 from rra.domain.rules import report_phase as report_rules
 from rra.domain.rules.project_docs import UNSET, last_updated
@@ -68,6 +67,7 @@ from rra.entrypoints.api.context import (
     ApiContext,
     DocLockedProblem,
 )
+from rra.entrypoints.api.doc_content import VALUES, checked_content, form_values
 from rra.entrypoints.api.schemas_projects import DocCreateIn, DocSaveIn, ProjectIn, ProjectPatchIn
 from rra.entrypoints.views import content_disposition
 from rra.entrypoints.views_projects import (
@@ -86,29 +86,11 @@ UNKNOWN_FORM = "모르는 서식입니다."
 PROPOSAL_FORM = "제안서는 제안서 화면의 [최종 마무리]에서 내려받습니다."
 RENDER_FAILED = "한글 파일을 만들지 못했습니다. 관리자에게 알려 주십시오."
 logger = logging.getLogger("rra.api.projects")
-VALUES = "values"  # 서식이 있는 문서의 내용에서 항목 값이 든 칸
 # 과제 폴더가 차지하는 주소 앞머리 — 꺼져 있으면 이 아래는 어떤 메서드로 와도 404
 PREFIXES: tuple[str, ...] = ("projects", "docs", "forms")
 # 과제 폴더 틀이 아는 규칙 이름(ADR 0108 — `meta.needs` 표식). 틀이 문서에 새 확인 절차·저장 규칙을
 # 걸면 여기에 `"projects.<규칙>"` 을 적고 그 문서를 만들 때 표식을 단다.
 CAPS: tuple[str, ...] = ()
-
-
-def form_values(form: FormSpec, values: Any) -> dict[str, Any]:
-    """서식 값 맞추기 — 맞지 않으면 422. 안내에는 서식 이름과 항목 제목만 쓴다(서식 id·항목 key 같은
-    내부 이름은 내보내지 않는다)."""
-    if not isinstance(values, dict):
-        raise HTTPException(422, f"{form.name} — 항목 값의 모양이 올바르지 않습니다.")
-    if any(form.section(str(key)) is None for key in values):
-        raise HTTPException(422, f"{form.name} — 서식에 없는 항목이 들어 있습니다.")
-    out: dict[str, Any] = {}
-    for section in form.sections:
-        try:
-            out[section.key] = form_rules.normalize_value(section, values.get(section.key))
-        except form_rules.FormValueError:
-            detail = f"{form.name} — '{section.title}' 항목의 값을 확인해 주십시오."
-            raise HTTPException(422, detail) from None
-    return out
 
 
 def register(app: FastAPI, ctx: ApiContext, *, list_forms: Any | None = None) -> None:
@@ -140,10 +122,6 @@ def register(app: FastAPI, ctx: ApiContext, *, list_forms: Any | None = None) ->
     def _form(doc: WorkDoc) -> FormSpec | None:
         return ctx.forms.get(doc.form_id) if doc.form_id else None
 
-    def _report_spec(form: FormSpec | None) -> FormSpec | None:
-        """보고서 값을 견줄 서식(ADR 0114) — 붙은 서식, 없으면 보고서 서식(별지 제6호)."""
-        return form if form is not None else ctx.forms.get(report_rules.REPORT_FORM)
-
     def _doc_out(
         owner: str, doc: WorkDoc, *, latest: int | None = None, shared: bool = False
     ) -> dict[str, Any]:
@@ -161,15 +139,6 @@ def register(app: FastAPI, ctx: ApiContext, *, list_forms: Any | None = None) ->
             latest=latest,
             shared=shared,
         )
-
-    def _content(form: FormSpec | None, content: dict[str, Any] | None) -> dict[str, Any] | None:
-        """저장할 내용 — 글자는 clean 을 거치고, 서식이 있는 문서의 값은 서식 모양으로 맞춘다."""
-        if content is None:
-            return None
-        cleaned = ctx.clean_data(content)
-        if form is not None and VALUES in cleaned:
-            cleaned[VALUES] = form_values(form, cleaned[VALUES])
-        return cleaned
 
     # ── 과제 ──────────────────────────────────────────────
     @app.get(f"{base}/projects")
@@ -277,14 +246,7 @@ def register(app: FastAPI, ctx: ApiContext, *, list_forms: Any | None = None) ->
         try:
             if form is not None:  # 문서 종류와 서식의 짝 (domain 규칙)
                 doc_rules.check_form_kind(body.kind, form.doc_kind, form.renderer)
-            content = _content(form, body.content)
-            if content is None:
-                content = {VALUES: form_values(form, {})} if form is not None else {}
-            # 기능이 정한 저장 규칙(`ctx.add_doc_guard`) — 공용 경로로 규칙을 건너뛰지 못하게
-            content = ctx.guard_content(body.kind, None, content, ctx.who(request))
-            content = _content(form, content)  # 규칙이 돌려준 값도 같은 정리(제어 문자·서식 값)
-            # 보고서의 중간·완료 고른 값(ADR 0106 덧붙임) — 모르는 값은 422
-            content = report_rules.report_content(body.kind, content or {}, spec=_report_spec(form))
+            content = checked_content(ctx, body.kind, form, None, body.content, ctx.who(request))
             doc = projects.create_doc(
                 owner,
                 kind=body.kind,
@@ -317,17 +279,9 @@ def register(app: FastAPI, ctx: ApiContext, *, list_forms: Any | None = None) ->
     @app.put(f"{base}/docs/{{doc_id}}")
     async def save_doc_route(request: Request, doc_id: str, body: DocSaveIn) -> dict[str, Any]:
         owner, doc = ctx.own_doc(request, doc_id)
-        content = _content(_form(doc), body.content)
-        if content is not None:  # 기능이 정한 저장 규칙(`ctx.add_doc_guard`)
-            content = _content(
-                _form(doc), ctx.guard_content(doc.kind, doc, content, ctx.who(request))
-            )
-            try:  # 보고서의 중간·완료 — 보내지 않으면 지금 값을 둔다(ADR 0106 덧붙임)
-                content = report_rules.report_content(
-                    doc.kind, content or {}, doc.content, spec=_report_spec(_form(doc))
-                )
-            except report_rules.ReportPhaseError as exc:
-                raise HTTPException(422, str(exc)) from exc
+        content = body.content
+        if content is not None:
+            content = checked_content(ctx, doc.kind, _form(doc), doc, content, ctx.who(request))
         try:
             result = projects.save_doc(
                 owner,

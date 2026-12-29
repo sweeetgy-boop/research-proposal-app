@@ -6,6 +6,10 @@ enabled: false
 # 작으면 앱이 뜨지 않는다. 넘으면 413 과 안내를 돌려준다.
 max_body_bytes: 6291456              # 6 MB
 
+# 여기에 적은 종류만 이 화면에서 열린다(칸 표는 domain/rules/edit_tables.py — 표가 없는 종류를 적으면 앱이 뜨지 않는다).
+# 적지 않은 종류: 연구개발비 산출내역(계산 문서 — 자기 편집기), 예상 성과(고르는 문서), 자가 점검 두 가지(점검 결과).
+# 글자 수·문단 수는 그 문서의 저장 규칙이 받는 만큼이다 — 넓혀 적어도 저장 규칙이 거절한다.
+#
 # 문서 종류마다 칸 모양별로 허용하는 꾸밈 — **한글 파일로 나가는 것만** 적는다.
 #   칸 모양: line(한 줄) · lines(문단 여럿) · table(표) · choice(선택)
 #   blocks: 둘 수 있는 블록. 그 밖의 것(붙여 넣은 제목·목록·표)은 문단으로 바꾸고 알린다
@@ -20,3 +24,37 @@ documents:
     lines: {blocks: [paragraph], bold: false, max_blocks: 400, max_chars: 4000}
     table: {blocks: [table], max_blocks: 200, max_chars: 5000}
     choice: {blocks: [choice]}
+  # 아래 문서도 내려받은 파일에 굵은 글씨가 나가지 않는다
+  report:                            # 연구완료(중간) 보고서 — 글 칸은 문단을 모두 합쳐 5,000자까지
+    line: {blocks: [paragraph], bold: false, max_blocks: 1, max_chars: 1000}
+    lines: {blocks: [paragraph], bold: false, max_blocks: 400, max_chars: 5000}
+    table: {blocks: [table], max_blocks: 200, max_chars: 5000}
+    choice: {blocks: [choice]}
+  feasibility_review:
+    line: {blocks: [paragraph], bold: false, max_blocks: 1, max_chars: 1000}
+    lines: {blocks: [paragraph], bold: false, max_blocks: 400, max_chars: 4000}
+  refined_proposal:
+    line: {blocks: [paragraph], bold: false, max_blocks: 1, max_chars: 1000}
+    lines: {blocks: [paragraph], bold: false, max_blocks: 400, max_chars: 4000}
+    choice: {blocks: [choice]}
+  trend_report:
+    line: {blocks: [paragraph], bold: false, max_blocks: 1, max_chars: 600}
+    lines: {blocks: [paragraph], bold: false, max_blocks: 30, max_chars: 600}
+    table: {blocks: [table], max_blocks: 200, max_chars: 2000}
+  prior_art:
+    line: {blocks: [paragraph], bold: false, max_blocks: 1, max_chars: 2000}
+    lines: {blocks: [paragraph], bold: false, max_blocks: 60, max_chars: 2000}
+    table: {blocks: [table], max_blocks: 20, max_chars: 2000}
+  invention_disclosure:
+    line: {blocks: [paragraph], bold: false, max_blocks: 1, max_chars: 2000}
+    lines: {blocks: [paragraph], bold: false, max_blocks: 60, max_chars: 2000}
+  patent_spec:                       # 청구항·부호의 설명은 칸 표가 더 좁힌다
+    lines: {blocks: [paragraph], bold: false, max_blocks: 60, max_chars: 2000}
+    table: {blocks: [table], max_blocks: 200, max_chars: 2000}
+  promo:
+    line: {blocks: [paragraph], bold: false, max_blocks: 1, max_chars: 120}
+    lines: {blocks: [paragraph], bold: false, max_blocks: 30, max_chars: 300}
+    table: {blocks: [table], max_blocks: 20, max_chars: 200}
+  slides:
+    lines: {blocks: [paragraph], bold: false, max_blocks: 8, max_chars: 200}
+    table: {blocks: [table], max_blocks: 30, max_chars: 2000}

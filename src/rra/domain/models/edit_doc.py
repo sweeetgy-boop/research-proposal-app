@@ -56,6 +56,8 @@ class EditParagraph(_Model):
     # 문단을 나눈 뒤 조각이 원래 문단을 가리킨다 (근거를 이어받는다)
     split_from: BlockId | None = Field(default=None, alias="from")
     locked: bool = False  # 앱이 칸 뒤에 붙이는 글 — 보기만
+    # 문단 끝에 보일 표시(출처 번호 "[1][2]") — 서버가 정하고, 화면이 보내도 보지 않는다
+    mark: str = Field(default="", max_length=400)
 
 
 class EditHeading(_Model):
@@ -141,8 +143,10 @@ class EditCell(_Model):
     state: CellState = CellState.EDITABLE
     reason: str = ""  # 고칠 수 없는 까닭 (화면 문구)
     shape: Shape = "lines"
-    bullet: str = ""  # 한글 파일이 문단마다 앞에 붙이는 머리표 — 글에는 없고 화면이 붙여 보인다
+    # 파일이 문단마다 앞에 붙이는 머리표 — 글에는 없고 화면이 붙여 보인다. `{n}` 은 문단 순서
+    bullet: str = ""
     required: bool = False
+    empty: str = ""  # 칸(표는 줄)이 비면 내려받은 파일에 대신 나가는 글 — 글이 아니라 안내다
     allow: EditAllow = Field(default_factory=EditAllow)
     blocks: list[EditBlock] = Field(default_factory=list)
 
