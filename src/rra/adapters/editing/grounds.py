@@ -53,13 +53,12 @@ def _cited(section: Section, *, joined: bool) -> list[list[str]]:
 def _texts(found: RetrievalSnapshot, ids: list[str], public_only: bool) -> list[Ground]:
     out: list[Ground] = []
     docs: list[str] = []
-    hidden: set[str] = set()
+    hidden = {c.doc_id for c in found.chunks if public_only and c.visibility == "internal"}
     for c in found.chunks:
         if c.chunk_id not in ids and c.doc_id not in ids:
             continue
         internal = c.visibility == "internal"
         if public_only and internal:
-            hidden.add(c.doc_id)
             continue
         out.append(Ground(text=f"{c.heading or ''}\n{c.text}".strip(), internal=internal))
         if c.doc_id not in docs:

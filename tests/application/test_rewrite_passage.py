@@ -15,6 +15,7 @@ from rra.adapters.editing import (
     ProposalEditor,
     ProposalGrounds,
 )
+from rra.adapters.editing.grounds import _texts
 from rra.application.ports.edit_ai import (
     EditAiPort,
     EditMemoReaderPort,
@@ -454,6 +455,19 @@ async def test_table_values_follow_their_document():
     assert any("77" in g.text and g.internal for g in out["s2:need:1"])
     out = await grounds_of("public", facts=True)
     assert "77" not in str(out)
+
+
+def test_table_values_of_a_partly_internal_document_are_hidden():
+    """한 자료에 공개 조각과 사내 조각이 섞였으면 표 값은 공용 계정에 보내지 않는다 — 공개 조각만
+    인용했어도."""
+    snap = RetrievalSnapshot(
+        query_hash="q",
+        chunks=[chunk("c1", "d2", "공개 글"), chunk("c2", "d2", "사내", "internal")],
+        facts={"d2": [fact()]},
+    )
+    for ids in (["d2"], ["c1"]):
+        assert [g.text for g in _texts(snap, ids, True)] == ["공개 글"]
+        assert "77" in str(_texts(snap, ids, False))
 
 
 async def test_citations_that_cannot_be_checked_count_as_internal():

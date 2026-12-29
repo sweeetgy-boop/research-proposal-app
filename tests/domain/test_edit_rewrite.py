@@ -293,6 +293,14 @@ def test_mixed_answers_never_overflow_the_cell():
     assert sum(t.count("\n") + 1 for t in got) <= 3
 
 
+def test_second_answer_with_fewer_lies_is_better():
+    honest = "배수 상태를 살피는 점검 체계를 구축한다."
+    assert pick({0: [f"{honest} {LIE}"], 1: [LONG]}, {0: [honest], 1: [LONG]})[0] == honest
+    first, second = assess({0: [f"{honest} {LIE}"]}, src(BUILD)), assess({0: [honest]}, src(BUILD))
+    assert first.changes[0].dropped and not rules.better(first, second, 9).changes[0].dropped
+    assert not rules.better(second, first, 9).changes[0].dropped
+
+
 def test_line_breaks_inside_a_text_split_the_paragraph():
     (c,) = assess({0: ["배수 상태를 살핀다.\n점검 체계를 구축한다."]}, src(BUILD)).changes
     assert [b.runs[0].text for b in c.blocks] == ["배수 상태를 살핀다.", "점검 체계를 구축한다."]
@@ -305,7 +313,8 @@ def test_only_a_whole_sentence_of_the_original_passes_as_is():
     assert rules.judge("국내 최초로 1,200곳에 도입했다고 보기 어렵다.", s) is None
     assert rules.judge("국내 최초로 1,200곳에 도입했다.", s) in ("cut", "achieved")
     assert rules.judge("점검 체계를 구축.", s) == "cut"
-    odd = src("AI·LiDAR 는 ㎍ 단위로 재지 않으며 甲 구간은 뺀다.")
+    # 메모처럼 이어 쓴 글 — 고친 글이라면 버리지만 원문 그대로면 손대지 않는다
+    odd = src("작년 조명 200개 교체 완료, 전기 사용량 감소 밝기 기준 재정립 남은 조명 교체 예정")
     assert rules.judge(odd.text, odd) is None
 
 
