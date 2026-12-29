@@ -332,7 +332,29 @@ def test_words_are_one_line():
     found = codes("센서가 온도를 천천히 잰다.", "센서가 습도를 빠르게 잰다.")
     assert len(found) <= 1
     both = codes("펌프가 물을 퍼낸다. 표지를 붙인다.", "펌프가 흙을 밀어낸다. 형광판을 붙인다.")
-    assert "new_words" in both and "swapped_words" not in both
+    assert "swapped_words" not in both
+    assert {"밀어낸다", "형광판"} <= set(both["new_words"])
+
+
+def test_two_changed_spots_are_reported():
+    found = codes("작은 창고에서 자재를 천천히 옮긴다.", "넓은 창고에서 자재를 서둘러 옮긴다.")
+    assert found == {"new_words": ["서둘러", "넓은"]}
+
+
+def test_two_of_three_words_changed_is_still_a_pair():
+    assert codes("문을 천천히 닫는다.", "문을 세게 당긴다.") != {}
+
+
+def test_after_and_next_are_the_same_word():
+    assert codes("고장이 난 뒤에 원인을 찾는다.", "고장이 난 다음에 원인을 찾는다.") == {}
+
+
+def test_words_moved_from_the_next_sentence_are_not_reported():
+    """두 문장을 이은 것 — 옆 문장의 말은 바뀐 말이 아니다. 한 낱말만 갈아 끼웠으면 보인다."""
+    before = "직원이 아침에 창고를 청소한다. 직원이 저녁에 자재를 옮긴다."
+    assert codes(before, "직원이 아침에 창고를 청소하고 저녁에 자재를 옮긴다.") == {}
+    swapped = "직원이 저녁에 창고를 청소한다. 직원이 저녁에 자재를 옮긴다."
+    assert codes(before, swapped) == {"swapped_words": ["저녁에"]}
 
 
 # ── 이어 주는 말 앞의 완료 명사 ─────────────────────────────

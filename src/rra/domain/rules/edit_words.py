@@ -299,7 +299,8 @@ def _swapped(before: list[str], after: list[str]) -> set[int]:
     return out
 
 
-NEARLY_SAME = 0.5  # 낱말의 이만큼이 같은 문장끼리 짝짓는다 — 네 낱말 가운데 둘이 바뀐 것까지
+NEARLY_SAME = 0.5  # 낱말의 이만큼이 같은 문장끼리 짝짓는다
+SHORT, SHORT_SAME = 5, 0.33  # 다섯 낱말까지의 문장 — 세 낱말 가운데 둘이 바뀐 것도 본다
 FEW_SPOTS = 2  # 이만큼의 자리까지만 바뀐 문장은 바뀐 말을 늘 보인다
 FEW_WORDS = 3  # 이보다 많은 말을 새로 썼으면 "한두 군데" 가 아니다
 
@@ -320,10 +321,11 @@ def swapped_words(sentence: str, source: Sequence[str], own: str = "") -> list[s
     for text in dict.fromkeys(source):
         a = _roots(text)
         # 같은 낱말의 수로 먼저 거른다 — 문장끼리 모두 견주면 문장이 많을 때 느리다
-        if 2 * (had & Counter(a)).total() < max(top, NEARLY_SAME) * (len(a) + size):
+        floor = SHORT_SAME if max(len(a), size) <= SHORT else NEARLY_SAME
+        if 2 * (had & Counter(a)).total() < max(top, floor) * (len(a) + size):
             continue
         match = SequenceMatcher(None, a, b, autojunk=False)
-        if match.ratio() > top and match.ratio() >= NEARLY_SAME:
+        if match.ratio() > top and match.ratio() >= floor:
             top, best = match.ratio(), a
             ops, theirs = match.get_opcodes(), WORD.findall(text)
     if best is None:
