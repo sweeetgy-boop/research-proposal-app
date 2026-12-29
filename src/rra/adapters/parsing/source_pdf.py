@@ -39,6 +39,7 @@ BACKDROP = 0.85  # 쪽을 이만큼 덮는 그림은 바탕이다
 MIN_SIDE = 14  # 이보다 작은 그림은 글머리·장식
 MANY_SMALL = 8  # 작은 그림이 이만큼 모이면 하나하나가 그림이 아니라 조각이다
 MIN_GROUP = 60
+LOW = 60  # 글 두세 줄의 높이
 OUTLINE = 12  # 한 길로 이은 윤곽선은 이만큼(pt)씩 묶어 글자 하나로 센다
 MAX_CLIP_PIXELS = 12_000_000
 _FOOTNOTE = re.compile(r"^(?:(\d{1,3})\)|\*{1,3}\s|(\d{1,3})\s+\D)")
@@ -150,6 +151,8 @@ class _Reader:
         work.labels = [p for p in work.pieces if _is_figure_title(p)]
         stat.captioned = bool(work.labels)
         small = self._pictures(work, images)
+        if not work.labels:  # 여러 줄이 한 장인 조각 — 제목 없는 낮은 그림이 많은 쪽
+            small = [i["bbox"] for i in images if _side(i["bbox"]) < LOW and not self._often(i)]
         work.rules = [r for r in (work.turned(d["rect"]) for d in drawings) if _is_rule(r, work)]
         glyphs = self._drawings(work, drawings)
         self._side_labels(work)

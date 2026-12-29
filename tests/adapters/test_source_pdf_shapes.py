@@ -340,6 +340,17 @@ def test_lines_made_of_pictures_are_refused_too():
     assert why("pdf", paper.data()) == "scanned"
 
 
+def test_paragraphs_made_of_pictures_are_refused_too():
+    paper = Paper()
+    for page in range(3):
+        if page:
+            paper.new()
+        for r in range(12):
+            y = 90 + 52 * r
+            paper.image((72, y, 400, y + 38), letter(r + 40 * page, 200, 20))
+    assert why("pdf", paper.data()) == "scanned"
+
+
 def test_some_pages_made_of_small_pictures_are_told():
     paper = Paper()
     paper.body()
