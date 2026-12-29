@@ -1,7 +1,8 @@
 /** 보고서 한글 파일 내려받기의 상태 — 받는 중·결과 안내·실패 (ADR 0120) */
 import * as React from "react";
 import { downloadBlob } from "@/features/plans/download";
-import { DOWNLOADED, downloadReport, LONG_CELL_NOTE, type ReportDoc } from "./api";
+import { askRating } from "@/features/ratings/ask";
+import { DOWNLOADED, downloadReport, hasAnyValue, LONG_CELL_NOTE, type ReportDoc } from "./api";
 
 export function useReportDownload(doc: ReportDoc | undefined) {
   const [busy, setBusy] = React.useState(false);
@@ -22,6 +23,7 @@ export function useReportDownload(doc: ReportDoc | undefined) {
     try {
       const out = await downloadReport(doc.id);
       downloadBlob(out.blob, out.filename);
+      if (hasAnyValue(doc.content)) askRating({ source: "doc", id: doc.id }); // 빈 양식에는 묻지 않는다(기회가 한 번뿐)
       setDone(DOWNLOADED[out.form ?? "unknown"] + (out.form === "original" ? ` ${LONG_CELL_NOTE}` : ""));
     } catch (e) {
       setError(e);

@@ -798,6 +798,7 @@ _FEATURE_ARCHIVE_LABELS = {
     "patents": "특허 출원 표시",
     "promo": "원문공개 확인",
     "outcomes": "과제 분야",
+    "ratings": "한 줄 평가 합계",
 }
 
 

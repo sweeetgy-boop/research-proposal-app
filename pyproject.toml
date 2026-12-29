@@ -231,5 +231,24 @@ type = "forbidden"
 source_modules = ["rra.application.usecases.plans"]
 forbidden_modules = ["rra.application.usecases.budget"]
 
+# 한 줄 평가(ADR 0131): 누가 답했는지 저장하지 않는다 — 평가 저장소는 문서·계정 저장소를 읽을 수
+# 없고, 평가의 흐름·규칙은 문서 저장소·다른 기능의 흐름을 모른다(문서 종류 이름만 받는다).
+[[tool.importlinter.contracts]]
+name = "rating store never reads documents, accounts or calls AI"
+type = "forbidden"
+source_modules = ["rra.adapters.ratings"]
+forbidden_modules = ["rra.adapters.runs", "rra.adapters.persistence", "rra.adapters.llm",
+                     "rra.adapters.rendering", "rra.adapters.sources", "rra.adapters.photos",
+                     "rra.adapters.auth", "rra.adapters.usage", "httpx"]
+
+[[tool.importlinter.contracts]]
+name = "rating flow knows no document store and no other feature"
+type = "forbidden"
+source_modules = ["rra.application.usecases.rate_document", "rra.application.ports.rating_store",
+                  "rra.domain.rules.ratings", "rra.domain.models.rating"]
+forbidden_modules = ["rra.application.services", "rra.application.ports.run_store",
+                     "rra.application.ports.repository", "rra.application.ports.llm",
+                     "rra.application.usecases.usage_stats", "rra.domain.models.usage_stats"]
+
 [tool.bandit]
 exclude_dirs = ["tests", ".venv"]
