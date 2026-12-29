@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from rra.domain.models.source_raw import RawFigure, RawItem, RawPara, RawTable, StatedBasis
+from rra.domain.models.source_raw import RawItem, RawPara, RawTable, StatedBasis
 
 FULL_PAGE = 0.85  # 앞쪽이 이만큼 차 있어야 저절로 넘어간 것으로 본다
 
@@ -73,16 +73,15 @@ def emit(para: HanPara, page: int | None = None, page_end: int | None = None) ->
 
 
 def set_page(items: list[RawItem], page: int | None) -> None:
-    """최상위 문단에 든 개체와 그 제목·글상자 글에 쪽을 적는다."""
+    """최상위 문단에 든 개체에 쪽을 적는다 — 표 칸 안까지. 상자(1×1 표)는 나중에 풀려 그 안의 글이
+    본문이 된다."""
     for item in items:
         item.page = page
         if isinstance(item, (RawPara, RawTable)):
             item.page_end = page
         if isinstance(item, RawTable):
             for cell in item.cells:
-                for figure in cell.items:
-                    if isinstance(figure, RawFigure):
-                        figure.page = page
+                set_page(cell.items, page)
 
 
 def _sane(para: HanPara) -> bool:

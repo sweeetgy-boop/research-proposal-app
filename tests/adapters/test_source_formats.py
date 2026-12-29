@@ -198,6 +198,14 @@ def test_hwpx_deleted_text_is_left_out():
     assert hangul(hp(mark)).blocks[0].text == "남은 글 다음 줄"
 
 
+def test_hwpx_text_in_a_box_knows_its_page():
+    """상자(1×1 표)로 두른 글은 본문으로 풀린다 — 그때도 쪽을 안다."""
+    report = c.Report(title="", header="", items=(c.P(BODY), c.T("", ((BODY,),))), toc=False)
+    for fmt in ("hwpx", "hwp"):
+        blocks = read(fmt, samples.write(fmt, report)).doc.blocks
+        assert [(b.kind, b.page) for b in blocks] == [("paragraph", 2)] * 2  # 1쪽은 표지
+
+
 def test_hwpx_objects():
     named = "<hp:caption side='BOTTOM'><hp:subList>{}</hp:subList></hp:caption>"
     group = f"<hp:container>{named.format(hp('[그림 1] 흐름'))}<hp:rect/></hp:container>"
