@@ -1,8 +1,12 @@
 """DOCX → 중간 모양 (ADR 0135). 격리 자식 안에서만 돈다(`_source_worker`). XML 을 직접 읽는다.
 
 제목은 스타일의 개요 수준, 번호는 `numbering.xml` 로 다시 센다. 지운 글(변경 추적)·필드 명령은 읽지
-않는다. 쪽은 워드가 저장할 때 남긴 표시(`lastRenderedPageBreak`)를 세되, 그 수가 문서 정보의 쪽 수와
-**정확히 맞을 때만** 적는다 — 하나라도 어긋나면 모두 None.
+않는다.
+
+쪽은 워드가 저장할 때 남긴 표시(`lastRenderedPageBreak`)를 세되, 그 수가 문서 정보의 쪽 수와
+**정확히 맞을 때만** 적는다. 맞더라도 표시를 남기지 않는 프로그램의 파일로 보이거나(쪽 나눔이
+표시보다 많다, 한 쪽이라는데 글이 많다) 표의 한 줄 안에서 쪽이 바뀌면 믿지 않는다 — 의심되면
+모두 None.
 """
 
 from __future__ import annotations
@@ -18,6 +22,7 @@ from rra.adapters.parsing._source_common import (
     Opened,
     Package,
     Rejected,
+    View,
     Weights,
     attr,
     integer,
@@ -35,7 +40,8 @@ from rra.domain.models.source_raw import (
     RawSource,
     RawTable,
 )
-from rra.domain.rules.source_text import EQUATION_MARK
+from rra.domain.rules import source_script
+from rra.domain.rules.source_text import EQUATION_MARK, UNKNOWN_SYMBOL, symbol
 
 _FORMATS = {
     "decimal": "digit",
@@ -52,6 +58,13 @@ _FORMATS = {
 }
 _OFF = ("0", "false", "off", "none")
 MIN_PICTURE = 180_000  # 5 mm (EMU)
+ONE_PAGE_CHARS = 2500  # 한 쪽짜리라는 말을 믿을 수 있는 글의 양
+# 껍데기는 벗기고 안을 읽는다 — 처음 보는 껍데기도. 아래의 것만 읽지 않는다
+_SKIP = frozenset(
+    {"pPr", "rPr", "tblPr", "tblGrid", "trPr", "tcPr", "sdtPr", "sdtEndPr", "sectPr", "del",
+     "moveFrom", "proofErr", "rt", "rubyPr"}
+)  # fmt: skip
+_SCRIPTS = {"superscript": "super", "subscript": "sub"}
 
 
 @dataclass
@@ -62,6 +75,9 @@ class _Style:
     num: tuple[str, int] | None = None
     size: float | None = None
     bold: bool | None = None
+    hidden: bool | None = None
+    script: str | None = None
+    font: str | None = None
 
 
 @dataclass
@@ -101,6 +117,10 @@ class _Reader:
         self.numberings, self.abstract = self._numberings()
         self.raw = RawSource()
         self.page = 1
+        self.marks = self.breaks = 0  # 쪽이 바뀐 표시의 수, 파일이 시킨 쪽 나눔의 수
+        self.doubtful = self.hidden = False
+        self.chars = self.objects = 0
+        self.restarted: set[tuple[str, int]] = set()
         self.fields: list[list[str]] = []  # 열린 필드의 명령
         self.at = self.offset = 0  # 지금 읽는 조각의 자리 — 각주가 어디에 달렸는지
         self.notes = {
@@ -143,6 +163,9 @@ class _Reader:
                 num=(num, integer(_val(node, "pPr", "numPr", "ilvl"))) if num else None,
                 size=integer(size) / 2 if size else None,
                 bold=_on(node, "rPr", "b"),
+                hidden=_on(node, "rPr", "vanish"),
+                script=_val(node, "rPr", "vertAlign"),
+                font=_font(_child(node, "rPr")),
             )
         return out, default
 
@@ -159,6 +182,7 @@ class _Reader:
     def _numberings(self) -> tuple[dict[str, str], dict[str, Numbering]]:
         root = self._part("numbering.xml")
         nums, abstract = {}, {}
+        self.starts: dict[tuple[str, int], int] = {}  # (번호, 단계) → 다시 시작하는 수
         for node in root if root is not None else ():
             if local(node.tag) == "abstractNum":
                 shapes = Numbering()
@@ -175,6 +199,11 @@ class _Reader:
                 abstract[attr(node, "abstractNumId")] = shapes
             elif local(node.tag) == "num":
                 nums[attr(node, "numId")] = _val(node, "abstractNumId") or ""
+                for level in node:
+                    start = _val(level, "startOverride")
+                    if start is not None:
+                        key = attr(node, "numId"), integer(attr(level, "ilvl"))
+                        self.starts[key] = integer(start, 1)
         return nums, abstract
 
     def _notes(self, name: str) -> dict[str, str]:
@@ -204,13 +233,19 @@ class _Reader:
         info = self.package.xml("docProps/app.xml")
         stated = _child(info, "Pages")
         count = integer(stated.text) if stated is not None else 0
-        if count and count == self.page and not self.ctx.truncated:
+        if count and count == self.page and not self.ctx.truncated and not self._doubted():
             self.raw.page_count = count
             return
         for item in self.raw.items:
             _forget(item)
         for note in self.raw.asides:
             note.page = None
+
+    def _doubted(self) -> bool:
+        """쪽 수가 맞아도 믿기 어려운가."""
+        if self.doubtful or self.breaks > self.marks:
+            return True
+        return self.marks == 0 and (self.chars > ONE_PAGE_CHARS or self.objects > 3)
 
     def _margins(self) -> None:
         for path, outside in self.links.values():
@@ -244,7 +279,11 @@ class _Reader:
                 if inner is not None:
                     inside = toc or "table of" in gallery.lower()
                     out.extend(self._inner(inner, depth, inside, len(out)))
-            elif tag in ("ins", "moveTo", "customXml", "smartTag"):
+            elif tag == "altChunk":
+                self.raw.note("embedded_part")
+            elif tag == "sectPr":
+                self.breaks += _new_page(child) if depth == 0 and node[-1] is not child else 0
+            elif tag not in _SKIP:
                 out.extend(self._inner(child, depth, toc, len(out)))
         return out
 
@@ -256,13 +295,17 @@ class _Reader:
         return out
 
     def table(self, node: Any, depth: int) -> RawTable:
-        table = RawTable(key=self.ctx.key(), page=self.page)
+        table = RawTable(key=self.ctx.key(), page=self._first_page(node, self.page))
+        self.objects += 1
         if depth >= MAX_DEPTH:
             self.ctx.truncated = True
             return table
         open_cells: dict[int, RawCell] = {}  # 열 → 아래로 이어지는 칸
         rows = [tr for tr in _through(node) if local(tr.tag) == "tr"]
+        table.rows = len(rows)
         for r, tr in enumerate(rows):
+            if sum(local(n.tag) == "lastRenderedPageBreak" for n in tr.iter()) > 1:
+                self.doubtful = True  # 칸마다 표시가 있다 — 한 번 바뀐 것을 여러 번 센다
             col = integer(_val(tr, "trPr", "gridBefore"))
             for tc in (x for x in _through(tr) if local(x.tag) == "tc"):
                 if not self.ctx.cell():
@@ -294,10 +337,16 @@ class _Reader:
             self._inherit(style_id, "size") or self.default.size,
             bool(self._inherit(style_id, "bold")),
         )
+        if _on(props, "pageBreakBefore"):
+            self.breaks += 1
+        if (section := _child(props, "sectPr")) is not None:
+            self.breaks += _new_page(section)
+        self.hidden = bool(self._inherit(style_id, "hidden"))
         in_toc = toc or any("TOC" in "".join(f) for f in self.fields)
         self._walk(node, run, base, depth)
         in_toc = in_toc or any("TOC" in "".join(f) for f in self.fields)
         text = self.ctx.take("".join(run.texts))
+        self.chars += len(text)
         marker = self._marker(props, style_id)  # 빈 문단도 번호를 쓴다
         own: list[RawItem] = []
         if text.strip():
@@ -317,9 +366,6 @@ class _Reader:
                     toc=in_toc or style_is_toc(name),
                 )
             )
-        for item in run.objects:
-            if isinstance(item, RawFigure):
-                item.page = self.page
         return own + run.objects if run.text_first else run.objects + own
 
     def _first_page(self, node: Any, start: int) -> int:
@@ -328,7 +374,7 @@ class _Reader:
             tag = local(part.tag)
             if tag == "lastRenderedPageBreak":
                 page += 1
-            elif tag == "t" and (part.text or "").strip():
+            elif tag in ("drawing", "pict", "object") or (tag == "t" and (part.text or "").strip()):
                 return page
         return page
 
@@ -353,6 +399,10 @@ class _Reader:
         if shapes is None or num == "0":
             return ""
         shape = shapes.levels.get(level)
+        key = num, level
+        if key in self.starts and key not in self.restarted:
+            self.restarted.add(key)
+            shapes.counts[level] = self.starts[key] - 1
         return shape.text if shape is not None and shape.style == "bullet" else shapes.next(level)
 
     def _walk(self, node: Any, run: _Run, base: tuple[float | None, bool], depth: int) -> None:
@@ -360,22 +410,28 @@ class _Reader:
             tag = local(child.tag)
             if tag == "r":
                 self._run(child, run, base, depth)
-            elif tag in ("hyperlink", "ins", "smartTag", "moveTo", "fldSimple", "customXml"):
-                self._walk(child, run, base, depth)
-            elif tag == "sdt":
-                inner = _child(child, "sdtContent")
-                if inner is not None:
-                    self._walk(inner, run, base, depth)
             elif tag in ("oMath", "oMathPara"):
                 self.raw.equations += 1
                 run.texts.append(EQUATION_MARK)
+            elif tag not in _SKIP:
+                self._walk(child, run, base, depth)
 
     def _run(self, node: Any, run: _Run, base: tuple[float | None, bool], depth: int) -> None:
         size = _val(node, "rPr", "sz")
         bold = _on(node, "rPr", "b")
         look = (integer(size) / 2 if size else base[0], base[1] if bold is None else bold)
-        if _on(node, "rPr", "vanish"):
+        style = _val(node, "rPr", "rStyle") or ""
+        hidden = _on(node, "rPr", "vanish")
+        if hidden is None:
+            hidden = self._inherit(style, "hidden")
+        if self.hidden if hidden is None else hidden:
+            if any((t.text or "").strip() for t in node if local(t.tag) == "t"):
+                self.raw.note("hidden_text")
             return
+        script = _SCRIPTS.get(
+            _val(node, "rPr", "vertAlign") or self._inherit(style, "script") or "", ""
+        )
+        font = _font(_child(node, "rPr")) or self._inherit(style, "font") or ""
         for child in node:
             tag = local(child.tag)
             if tag == "fldChar":
@@ -389,6 +445,11 @@ class _Reader:
                     self.fields[-1].append(child.text or "")
             elif tag == "lastRenderedPageBreak":
                 self.page += 1
+                self.marks += 1
+            elif tag == "ruby":  # 읽는 법을 위에 단 글 — 아래의 본디 글만
+                inner = _child(child, "rubyBase")
+                if inner is not None:
+                    self._walk(inner, run, look, depth)
             elif tag in ("footnoteReference", "endnoteReference"):
                 kind = tag[:-9]
                 if text := self.notes[kind].get(attr(child, "id"), "").strip():
@@ -396,12 +457,20 @@ class _Reader:
                         RawAside(kind=kind, text=text, page=self.page, near=self.at)
                     )
             else:
-                text = _plain(child, tag)
+                if tag == "br" and attr(child, "type") == "page":
+                    self.breaks += 1
+                text = _plain(child, tag, font)
                 if text:
+                    before = any(t.strip() for t in run.texts)
+                    text = source_script.write(text, script, before)  # type: ignore[arg-type]
                     run.texts.append(text)
                     run.weights.add(text, *look)
                 elif tag in ("drawing", "pict", "object", "AlternateContent"):
                     found = self._objects(child, tag, depth)
+                    for item in found:
+                        if isinstance(item, RawFigure):
+                            item.page = None if _floats(child) else self.page
+                    self.objects += len(found)
                     if found and not run.objects:
                         run.text_first = bool("".join(run.texts).strip())
                     run.objects.extend(found)
@@ -417,18 +486,24 @@ class _Reader:
             for child in branch if branch is not None else ():
                 out.extend(self._objects(child, local(child.tag), depth))
             return out
-        texts = [n for n in node.iter() if local(n.tag) == "txbxContent"]
-        if texts:  # 글상자 안의 그림은 그 글과 함께 읽는다
-            return [item for t in texts for item in self.blocks(t, depth + 1, False)]
+        texts = [n for n in _shapes(node) if local(n.tag) == "txbxContent"]
+        inside = [item for t in texts for item in self.blocks(t, depth + 1, False)]
         extent = next((n for n in node.iter() if local(n.tag) == "extent"), None)
         if extent is not None:
             sides = integer(attr(extent, "cx")), integer(attr(extent, "cy"))
             if 0 < min(sides) < MIN_PICTURE:
-                return []
-        pictures = [n for n in node.iter() if local(n.tag) in ("blip", "imagedata")]
-        if pictures and tag != "object":
-            return [self._picture(n) for n in pictures]
-        tags = {local(n.tag) for n in node.iter()}
+                return inside
+        pictures = [n for n in _shapes(node) if local(n.tag) in ("blipFill", "imagedata", "blip")]
+        filled = {id(c) for n in pictures if local(n.tag) == "blipFill" for c in n}
+        pictures = [n for n in pictures if id(n) not in filled]
+        self.turns = {}
+        for shape in _shapes(node):
+            fill, frame = _child(shape, "blipFill"), _child(shape, "spPr", "xfrm")
+            if fill is not None and frame is not None:
+                self.turns[id(fill)] = round(integer(attr(frame, "rot")) / 60_000)
+        if pictures and tag != "object":  # 글상자의 글이 먼저 — 그림 바로 뒤에 그 제목이 온다
+            return [*inside, *(self._picture(n) for n in pictures)]
+        tags = {local(n.tag) for n in _shapes(node)}
         if "chart" in tags:
             lost = "chart"
         elif tag == "object" or "OLEObject" in tags:
@@ -436,35 +511,74 @@ class _Reader:
         elif tags & {"wgp", "wpc", "relIds", "group"}:
             lost = "drawing"
         else:
-            return []  # 선·도형 하나 — 장식
-        return [RawFigure(key=self.ctx.key(), lost=lost)]
+            return inside  # 선·도형 하나 — 장식
+        return [*inside, RawFigure(key=self.ctx.key(), lost=lost)]
 
     def _picture(self, node: Any) -> RawFigure:
+        view = View()
+        if local(node.tag) == "blipFill":
+            crop = _child(node, "srcRect")
+            sides = [integer(attr(crop, side)) / 100_000 for side in ("l", "t", "r", "b")]
+            view = View(sides[0], sides[1], 1 - sides[2], 1 - sides[3], self.turns.get(id(node), 0))
+            node = _child(node, "blip")
         ref = attr(node, "embed") or attr(node, "id")
         path, outside = self.links.get(ref, ("", True))
         if outside:
             return RawFigure(key=self.ctx.key(), lost="linked")
-        return RawFigure(key=self.ctx.key(), image=path)
+        return RawFigure(key=self.ctx.key(), image=view.name(path))
+
+
+def _shapes(node: Any) -> list[Any]:
+    """그림 개체의 부품을 차례대로 — 글상자의 글 안으로는 들어가지 않는다(그 글과 함께 읽는다)."""
+    out, stack = [], [node]
+    while stack:
+        part = stack.pop()
+        out.append(part)
+        if local(part.tag) != "txbxContent":
+            stack.extend(reversed(part))
+    return out
+
+
+def _floats(node: Any) -> bool:
+    """글과 따로 떠 있는 개체 — 글이 있는 쪽에 있다고 할 수 없다."""
+    return any(local(n.tag) == "anchor" for n in _shapes(node))
+
+
+def _new_page(section: Any) -> int:
+    return int((_val(section, "type") or "nextPage") != "continuous")
+
+
+def _font(props: Any) -> str | None:
+    fonts = _child(props, "rFonts")
+    return (attr(fonts, "ascii") or attr(fonts, "hAnsi") or None) if fonts is not None else None
 
 
 def _through(node: Any) -> list[Any]:
-    """표·줄의 자식 — 내용 컨트롤과 변경 추적 껍데기를 벗긴다."""
+    """표·줄의 자식 — 내용 컨트롤과 변경 추적 껍데기를 벗긴다. 지운 줄은 뺀다."""
     out = []
     for child in node:
         tag = local(child.tag)
         if tag == "sdt":
             inner = _child(child, "sdtContent")
             out.extend(_through(inner) if inner is not None else [])
-        elif tag in ("ins", "customXml"):
+        elif tag in ("tr", "tc"):
+            if _child(child, "trPr", "del") is None:
+                out.append(child)
+        elif tag not in _SKIP:
             out.extend(_through(child))
         else:
             out.append(child)
     return out
 
 
-def _plain(node: Any, tag: str) -> str:
+def _plain(node: Any, tag: str, font: str) -> str:
     if tag == "t":
-        return node.text or ""
+        text = node.text or ""
+        if any("\uf000" <= ch <= "\uf0ff" for ch in text):  # 기호 글꼴로 적은 글자
+            text = "".join(
+                (symbol(ord(ch), font) or ch) if "\uf000" <= ch <= "\uf0ff" else ch for ch in text
+            )
+        return text
     if tag in ("tab", "ptab"):
         return " "
     if tag == "br":
@@ -473,8 +587,10 @@ def _plain(node: Any, tag: str) -> str:
         return "\n"
     if tag == "noBreakHyphen":
         return "-"
-    if tag == "sym":  # 기호 글꼴 — 무슨 기호인지 모른다
-        return "•"
+    if tag == "sym":
+        code = attr(node, "char")
+        known = re.fullmatch(r"[0-9A-Fa-f]{1,6}", code)
+        return (symbol(int(code, 16), attr(node, "font")) if known else None) or UNKNOWN_SYMBOL
     return ""
 
 

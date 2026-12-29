@@ -29,6 +29,7 @@ class RawPara:
     marker: str = ""  # 파일이 자동으로 매기는 번호·글머리표 (글에는 없다)
     toc: bool = False  # 파일이 목차라고 말한다 (목차 스타일·목차 필드)
     caption_of: int | None = None  # 이 글을 제목으로 가진 표·그림의 key
+    leans: int = 0  # 바로 위(-1)·아래(1)의 표·그림에 더 가까이 붙어 있다. 0 이면 모른다
 
 
 @dataclass(slots=True)
@@ -55,6 +56,7 @@ class RawTable:
     cells: list[RawCell] = field(default_factory=list)
     page: int | None = None
     page_end: int | None = None
+    rows: int = 0  # 파일이 말하는 행 수 (0 = 말하지 않는다)
 
 
 type RawItem = RawPara | RawTable | RawFigure
@@ -72,9 +74,12 @@ class RawAside:
 class PageStat:
     """쪽 하나의 글자 형편 — 스캔본 판정에 쓴다. 쪽이 없는 형식은 문서 전체를 한 줄로."""
 
-    legible: int  # 읽을 수 있는 글자 수 (빈칸 제외)
+    legible: int  # 읽을 수 있는 글자 수 (빈칸·투명한 글 제외)
     broken: int = 0  # 글자이지만 무슨 글자인지 알 수 없는 것
-    picture: float = 0.0  # 그림이 쪽을 덮는 비율 (0~1)
+    picture: float = 0.0  # 그림이 쪽을 덮는 비율 (0~1, 조각을 모두 합쳐서)
+    body: int | None = None  # legible 가운데 머리말·꼬리말 띠를 뺀 것. None 이면 legible 과 같다
+    unread: float = 0.0  # 글자로 보이는 조각(작은 그림·윤곽선)이 덮은 자리에 들어갈 글자 수
+    captioned: bool = False  # 그림 제목이 있는 쪽 — 그림뿐이어도 스캔본이 아니다
 
 
 @dataclass(slots=True)
@@ -86,6 +91,11 @@ class RawSource:
     equations: int = 0
     truncated: bool = False
     tables_skipped: list[int] = field(default_factory=list)
+    notes: dict[str, list[int]] = field(default_factory=dict)  # 알릴 것 → 그 쪽들 (0 = 모른다)
+
+    def note(self, code: str, page: int | None = None, count: int = 1) -> None:
+        """알릴 것 하나 (`source_doc.IssueCode`)."""
+        self.notes.setdefault(code, []).extend([page or 0] * count)
 
 
 class StructureSettings(BaseModel):
@@ -127,4 +137,6 @@ class StructureSettings(BaseModel):
     # 스캔본 판정
     min_page_chars: int = Field(default=20, ge=1)  # 이보다 적으면 "글자가 거의 없는 쪽"
     min_picture_share: float = Field(default=0.5, gt=0, le=1)  # 그림이 쪽을 이만큼 덮어야 스캔본
-    whole_scan_ratio: float = Field(default=0.9, gt=0, le=1)  # 이 비율 이상이면 파일 전체
+    # 글자로 보이는 조각이 이만큼의 글자 자리를 덮으면 읽지 못한 글로 본다 (두 줄쯤)
+    min_unread_chars: int = Field(default=80, ge=1)
+    whole_scan_ratio: float = Field(default=0.7, gt=0, le=1)  # 이 비율 이상이면 파일 전체

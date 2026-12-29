@@ -37,11 +37,13 @@ from rra.domain.models.source_raw import (
     RawSource,
     RawTable,
 )
+from rra.domain.rules import source_script
 from rra.domain.rules.source_text import EQUATION_MARK
 
 BIN_DATA, CHAR_SHAPE, NUMBERING, BULLET, PARA_SHAPE, STYLE = 18, 21, 23, 24, 25, 26
 PARA, TEXT, CHARS, LINES, CTRL, LIST, PAGE_DEF = 66, 67, 68, 69, 71, 72, 73
 SHAPE, TABLE, PICTURE = 76, 77, 85
+TRACK_CHANGE = 96  # DocInfo 에 있으면 변경 추적이 남아 있다
 MIN_PICTURE = 1417  # 5 mm (HWPUNIT)
 _FORMATS = {
     0: "digit",
@@ -97,6 +99,28 @@ def tree(body: bytes) -> list[Node]:
     return roots
 
 
+def whole(body: bytes) -> bool:
+    """레코드가 끝까지 맞아떨어지는가. 길이가 틀렸거나 잘렸으면 뒤를 읽지 못한 것이다."""
+    at = 0
+    while at + 4 <= len(body):
+        size = _u32(body, at) >> 20
+        at += 4
+        if size == 0xFFF:
+            if at + 4 > len(body):
+                return False
+            size = _u32(body, at)
+            at += 4
+        at += size
+    return at == len(body) or (at < len(body) and not any(body[at:]))
+
+
+def finished(raw: bytes) -> bool:
+    """압축이 끝까지 풀리는가."""
+    d = zlib.decompressobj(-15)
+    d.decompress(raw)
+    return d.eof
+
+
 @dataclass(slots=True)
 class _Shape:
     kind: int = 0  # 0 없음 · 1 개요 · 2 번호 · 3 글머리표
@@ -106,7 +130,8 @@ class _Shape:
 
 @dataclass
 class _Info:
-    chars: list[tuple[float | None, bool]] = field(default_factory=list)
+    chars: list[tuple[float | None, bool, str]] = field(default_factory=list)  # 크기·굵게·첨자
+    tracked: bool = False
     paras: list[_Shape] = field(default_factory=list)
     styles: list[tuple[str, str]] = field(default_factory=list)
     numberings: list[Numbering] = field(default_factory=list)
@@ -119,7 +144,11 @@ def _info(body: bytes, compressed: bool) -> _Info:
     for tag, _level, data in base.records(body):
         if tag == CHAR_SHAPE:
             size = _i32(data, 42)
-            out.chars.append((size / 100 if size > 0 else None, bool(_u32(data, 46) & 2)))
+            flags = _u32(data, 46)
+            script = "super" if flags >> 15 & 1 else "sub" if flags >> 16 & 1 else ""
+            out.chars.append((size / 100 if size > 0 else None, bool(flags & 2), script))
+        elif tag == TRACK_CHANGE:
+            out.tracked = True
         elif tag == PARA_SHAPE:
             flags = _u32(data, 0)
             out.paras.append(_Shape((flags >> 23) & 3, (flags >> 25) & 7, _u16(data, 30)))
@@ -246,10 +275,15 @@ class _Reader:
 
     def read(self) -> RawSource:
         paras: list[HanPara] = []
+        if self.info.tracked:
+            self.raw.note("tracked_changes")
         for entry in base._section_entries(self.ole)[: base.MAX_SECTIONS]:
             first = True
             self.setup = (0, 1)
-            for node in tree(self._stream(entry, self.ctx.max_xml, self.compressed)):
+            body = self._stream(entry, self.ctx.max_xml, self.compressed)
+            if not whole(body) or not self._finished(entry):
+                self.raw.note("damaged_part")
+            for node in tree(body):
                 if node.tag != PARA or self.ctx.truncated:
                     continue
                 self.at = len(paras)
@@ -270,6 +304,12 @@ class _Reader:
         self.raw.truncated = self.ctx.truncated
         return self.raw
 
+    def _finished(self, entry: list[str]) -> bool:
+        if not self.compressed:
+            return True
+        with self.ole.openstream(entry) as stream:
+            return finished(stream.read())
+
     def _stated_pages(self) -> int | None:
         """문서 요약 정보에 적힌 쪽 수 (한/글이 저장할 때 적는다)."""
         name = "\x05HwpSummaryInformation"
@@ -289,6 +329,8 @@ class _Reader:
         lines = next((c.data for c in node.children if c.tag == LINES), b"")
         controls = iter([c for c in node.children if c.tag == CTRL])
         tokens, out.units = _tokens(text)
+        if text and out.units < _u32(node.data, 0) & 0x7FFFFFFF:
+            self.raw.note("damaged_part")  # 적힌 글자 수보다 글이 짧다
         spans = [(_u32(shapes, k), _u32(shapes, k + 4)) for k in range(0, len(shapes) - 7, 8)]
         weights, texts = Weights(), []
         for token in tokens:
@@ -298,8 +340,7 @@ class _Reader:
             else:
                 added = token.text
             if added:
-                texts.append(added)
-                self._weigh(added, token.at, spans, weights)
+                texts.append(self._weigh(added, token.at, spans, weights, texts))
         for control in controls:  # 글 레코드 없이 온 컨트롤
             self._control(control, out, texts, depth)
         out.text = self.ctx.take("".join(texts))
@@ -311,14 +352,27 @@ class _Reader:
         self._shape(node, out)
         return out
 
-    def _weigh(self, text: str, at: int, spans: list[tuple[int, int]], weights: Weights) -> None:
-        """글 토막을 글자 모양이 바뀌는 자리에서 나눠 센다."""
+    def _weigh(
+        self,
+        text: str,
+        at: int,
+        spans: list[tuple[int, int]],
+        weights: Weights,
+        texts: list[str],
+    ) -> str:
+        """글 토막을 글자 모양이 바뀌는 자리에서 나눠 세고, 첨자를 글로 바꿔 돌려준다."""
         bounds = [*spans, (1 << 31, 0)]
+        out, before = [], any(t.strip() for t in texts)
+        out.append(text[: max(0, spans[0][0] - at)] if spans else text)
         for (start, shape), (end, _) in zip(bounds, bounds[1:], strict=False):
             part = text[max(0, start - at) : max(0, end - at)]
             if part:
-                look = self.info.chars[shape] if shape < len(self.info.chars) else (None, False)
-                weights.add(part, *look)
+                known = shape < len(self.info.chars)
+                size, bold, script = self.info.chars[shape] if known else (None, False, "")
+                weights.add(part, size, bold)
+                out.append(source_script.write(part, script, before))  # type: ignore[arg-type]
+                before = before or bool(part.strip())
+        return "".join(out)
 
     def _shape(self, node: Node, out: HanPara) -> None:
         ref, style = _u16(node.data, 8), node.data[10] if len(node.data) > 10 else 0
@@ -385,7 +439,8 @@ class _Reader:
         flags, height = _u32(node.data, 4), _u32(node.data, 20)
         if caption:
             side = _u32(caption[0].data, 8) & 3  # 0 왼쪽 · 1 오른쪽 · 2 위 · 3 아래
-            target = key if key is not None else getattr(items[0], "key", None) if items else None
+            figures = [i.key for i in items if isinstance(i, RawFigure)]
+            target = key if key is not None else next(iter(figures), None)
             found = self._emit(_inside(caption), depth)
             for item in found:
                 if isinstance(item, RawPara):
@@ -400,6 +455,8 @@ class _Reader:
         parts = node.children
         split = next((n for n, c in enumerate(parts) if c.tag == TABLE), len(parts))
         table = RawTable(key=self.ctx.key())
+        if split < len(parts):
+            table.rows = _u16(parts[split].data, 4)
         for head, *paras in _lists(parts[split + 1 :]):
             if not self.ctx.cell() or self.ctx.truncated:
                 break
@@ -419,26 +476,24 @@ class _Reader:
         split = next((n for n, c in enumerate(parts) if c.tag == SHAPE), len(parts))
         shapes = parts[split:]
         wide, high = _u32(node.data, 16), _u32(node.data, 20)
-        pictures = [n for n in _walk(shapes) if n.tag == PICTURE]
-        items: list[RawItem]
-        if pictures:
-            if 0 < min(wide, high) < MIN_PICTURE:
-                return None
-            items = [self._picture(p) for p in pictures]
-        else:
-            kinds = [n.data[:4][::-1].decode("latin-1") for n in shapes if n.tag == SHAPE]
-            texts = [p for n in shapes if n.tag == SHAPE for p in _inside(n.children)]
-            if "$con" in kinds:
-                items = [RawFigure(key=self.ctx.key(), lost="drawing")]
-            elif "$ole" in kinds:
-                items = [RawFigure(key=self.ctx.key(), lost="embedded_object")]
-            elif texts:
-                items = self._emit(texts, depth)
-            else:
-                return None  # 선·장식
+        inner = _parts(shapes)
+        pictures = [n for n in inner if n.tag == PICTURE]
+        kinds = {n.data[:4][::-1].decode("latin-1") for n in inner if n.tag == SHAPE}
+        # 묶음 안의 글상자도 — 글이 먼저, 그림이 뒤(그림 바로 뒤에 그 제목이 오게)
+        items = self._emit([p for n in inner if n.tag == SHAPE for p in _inside(n.children)], depth)
+        if pictures and not 0 < min(wide, high) < MIN_PICTURE:
+            items += [self._picture(p) for p in pictures]
+        elif "$ole" in kinds:
+            items.append(RawFigure(key=self.ctx.key(), lost="embedded_object"))
+        elif "$con" in kinds and not pictures:
+            items.append(RawFigure(key=self.ctx.key(), lost="drawing"))
+        if not items:
+            return None  # 선·장식
         return self._placed(node, items, None, parts[:split], depth)
 
     def _picture(self, node: Node) -> RawFigure:
+        if _i32(node.data, 44) > 0 or _i32(node.data, 48) > 0:  # 왼쪽·위를 잘라 넣었다
+            self.raw.note("cropped_picture")
         return RawFigure(key=self.ctx.key(), image=str(_u16(node.data, 71)))
 
 
@@ -464,12 +519,14 @@ def _inside(nodes: list[Node]) -> list[Node]:
     return out
 
 
-def _walk(nodes: list[Node]) -> list[Node]:
+def _parts(nodes: list[Node]) -> list[Node]:
+    """그림 개체의 부품들 — 글상자의 문단 안으로는 들어가지 않는다(그 문단이 스스로 읽는다)."""
     out, stack = [], list(reversed(nodes))
     while stack:
         node = stack.pop()
         out.append(node)
-        stack.extend(reversed(node.children))
+        if node.tag not in (PARA, LIST):
+            stack.extend(reversed(node.children))
     return out
 
 

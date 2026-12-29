@@ -2,19 +2,23 @@
 
 PDF 에는 문단도 표도 없다 — 글자의 자리와 선뿐이다. 줄을 모아 문단을 만들고, 선으로 둘러싸인 칸을
 표로, 그림과 선 뭉치를 그림으로 읽는다. 쪽은 정확하다. 머리말·꼬리말·쪽번호·각주는 자리로 가린다.
-자바스크립트·첨부·링크는 건드리지 않는다.
+세워 쓴 글(옆으로 눕혀 넣은 표)은 그 방향으로 읽고, 비스듬한 글·보이지 않는 글·글자를 그림 조각으로
+바꾼 자리는 읽지 않고 알린다. 자리 계산은 `_source_pdf`. 자바스크립트·첨부·링크는 건드리지 않는다.
 """
 
 from __future__ import annotations
 
 import inspect
+import io
 import re
 import time
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from typing import Any
 
+from rra.adapters.parsing import _source_pdf as geo
 from rra.adapters.parsing._source_common import Context, Lost, Opened, Rejected
+from rra.adapters.parsing._source_pdf import Box, Line, Page, Placed, center, inside, union
 from rra.domain.models.source_raw import (
     PageStat,
     RawAside,
@@ -25,169 +29,48 @@ from rra.domain.models.source_raw import (
     RawSource,
     RawTable,
 )
-from rra.domain.rules import scan_check, source_page
+from rra.domain.rules import scan_check, source_lines, source_page, source_script
 from rra.domain.rules import source_text as text_rules
-
-type Box = tuple[float, float, float, float]
 
 MARGIN = 0.12  # 머리말·꼬리말을 찾는 위아래 띠
 CLIP_DPI = 200
 MAX_LABELS = 600  # 그림 위의 글이 이보다 많으면 그림 속 글이 아니라 본문이다
-NEAR = 18  # 이만큼(pt) 안에 있는 선·도형은 한 그림으로 본다 (막대 사이의 틈)
-_FOOTNOTE = re.compile(r"^(?:\d{1,3}\)|\*{1,3}\s|\d{1,3}\s+\D)")
+BACKDROP = 0.85  # 쪽을 이만큼 덮는 그림은 바탕이다
+MIN_SIDE = 14  # 이보다 작은 그림은 글머리·장식
+MANY_SMALL = 8  # 작은 그림이 이만큼 모이면 하나하나가 그림이 아니라 조각이다
+MIN_GROUP = 60
+OUTLINE = 12  # 한 길로 이은 윤곽선은 이만큼(pt)씩 묶어 글자 하나로 센다
+MAX_CLIP_PIXELS = 12_000_000
+_FOOTNOTE = re.compile(r"^(?:(\d{1,3})\)|\*{1,3}\s|(\d{1,3})\s+\D)")
+_NUMBER = re.compile(r"\d")
 
 
 @dataclass(slots=True)
-class _Line:
-    text: str  # 끝의 빈칸을 그대로 둔다 — 낱말 가운데서 줄이 바뀌었는지 알려 준다
-    box: Box
-    size: float
-    bold: bool
-    gap: bool = False  # 사이가 크게 벌어져 있다 (목차의 쪽번호)
+class _Work:
+    """쪽 하나를 읽는 동안의 것. 상자는 모두 그 쪽에서 글이 가장 많은 방향(turn)의 틀이다."""
+
+    number: int
+    wide: float  # 돌리기 전 쪽의 크기
+    high: float
+    turn: int = 0
+    pieces: list[Line] = field(default_factory=list)
+    tables: list[tuple[Box, int, RawTable]] = field(default_factory=list)
+    placed: list[tuple[int, Placed]] = field(default_factory=list)  # (방향, 표)
+    figures: list[Placed] = field(default_factory=list)
+    tilted: list[Box] = field(default_factory=list)
+    rules: list[Box] = field(default_factory=list)  # 짧은 가로줄
+    labels: list[Line] = field(default_factory=list)  # 그림 제목
+
+    def turned(self, box: Any) -> Box:
+        return geo.turned(box, self.turn, self.wide, self.high)
 
     @property
-    def middle(self) -> float:
-        return (self.box[1] + self.box[3]) / 2
+    def area(self) -> float:
+        return self.wide * self.high
 
-
-@dataclass(slots=True)
-class _Page:
-    number: int
-    width: float
-    height: float
-    lines: list[_Line] = field(default_factory=list)
-    tables: list[tuple[Box, RawTable]] = field(default_factory=list)
-    figures: list[tuple[Box, RawFigure]] = field(default_factory=list)
-    notes: list[_Line] = field(default_factory=list)
-
-
-def _inside(box: Box, x: float, y: float, slack: float = 1.0) -> bool:
-    return box[0] - slack <= x <= box[2] + slack and box[1] - slack <= y <= box[3] + slack
-
-
-def _area(box: Box) -> float:
-    return max(0.0, box[2] - box[0]) * max(0.0, box[3] - box[1])
-
-
-def _union(a: Box, b: Box) -> Box:
-    return min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])
-
-
-def _touch(a: Box, b: Box, slack: float = 1.5) -> bool:
-    return (
-        a[0] <= b[2] + slack
-        and b[0] <= a[2] + slack
-        and a[1] <= b[3] + slack
-        and b[1] <= a[3] + slack
-    )
-
-
-def _clusters(boxes: list[Box]) -> list[Box]:
-    """가까이 있는 선·도형을 한 덩어리로."""
-    out = boxes
-    while True:
-        merged: list[Box] = []
-        for box in out:
-            rest = []
-            for other in merged:
-                if _touch(box, other, NEAR):
-                    box = _union(box, other)
-                else:
-                    rest.append(other)
-            merged = [*rest, box]
-        if len(merged) == len(out):
-            return merged
-        out = merged
-
-
-# ── 줄 ─────────────────────────────────────────────────────
-def _spans(raw: dict[str, Any]) -> list[_Line]:
-    """글자 정보 → 줄 조각. 위첨자(각주 번호)와 돌려 쓴 글은 뺀다."""
-    out = []
-    for block in raw["blocks"]:
-        for line in block.get("lines", ()):
-            if abs(line["dir"][0]) < 0.99:
-                continue
-            kept, sizes, bold, chars = [], Counter(), 0, 0
-            box: Box | None = None
-            for span in line["spans"]:
-                text = "".join(c["c"] for c in span["chars"]) if "chars" in span else span["text"]
-                mark = text.strip()
-                if span["flags"] & 1 and re.fullmatch(r"[\d)*,]{1,6}", mark):
-                    continue
-                kept.append(text.replace("\xa0", " "))  # 줄 바꿈 없는 빈칸도 빈칸이다
-                n = sum(not c.isspace() for c in text)
-                sizes[round(span["size"], 1)] += n
-                chars += n
-                bold += n if span["flags"] & 16 or "bold" in span["font"].lower() else 0
-                if n:
-                    box = tuple(span["bbox"]) if box is None else _union(box, tuple(span["bbox"]))
-            if box is not None and chars:
-                size = sizes.most_common(1)[0][0]
-                out.append(_Line("".join(kept), box, size, bold == chars))
-    return out
-
-
-def _rows(pieces: list[_Line]) -> list[_Line]:
-    """같은 높이의 조각을 한 줄로 잇는다."""
-    out: list[_Line] = []
-    for piece in sorted(pieces, key=lambda p: (p.middle, p.box[0])):
-        last = out[-1] if out else None
-        if last is not None and abs(last.middle - piece.middle) < 0.4 * min(last.size, piece.size):
-            left, right = (last, piece) if last.box[0] <= piece.box[0] else (piece, last)
-            space = right.box[0] - left.box[2]
-            glue = "" if space < 0.15 * left.size or left.text.endswith(" ") else " "
-            wide = left.gap or right.gap or space > 3 * left.size
-            big = left if len(left.text) >= len(right.text) else right
-            out[-1] = _Line(
-                left.text + glue + right.text,
-                _union(left.box, right.box),
-                big.size,
-                left.bold and right.bold,
-                wide,
-            )
-        else:
-            out.append(piece)
-    return out
-
-
-def _columns(pieces: list[_Line], width: float) -> list[list[_Line]]:
-    """두 단으로 짠 쪽이면 왼쪽·오른쪽으로 나눈다."""
-    middle = width / 2
-    left = [p for p in pieces if p.box[2] <= middle + 4]
-    right = [p for p in pieces if p.box[0] >= middle - 4]
-    across = len(pieces) - len(left) - len(right)
-    if min(len(left), len(right)) < 10 or across > 0.15 * len(pieces):
-        return [pieces]
-    # 양쪽에 걸친 줄(제목)은 그보다 아래의 단보다 먼저 읽는다
-    top = [p for p in pieces if p not in left and p not in right]
-    return [top, left, right]
-
-
-# ── 표 ─────────────────────────────────────────────────────
-def _marks(values: list[float]) -> list[float]:
-    out: list[float] = []
-    for value in sorted(values):
-        if not out or value - out[-1] > 2.5:
-            out.append(value)
-    return out
-
-
-def _slot(marks: list[float], value: float) -> int:
-    return min(range(len(marks)), key=lambda n: abs(marks[n] - value))
-
-
-def _grid(cells: list[Box]) -> list[tuple[int, int, int, int, Box]]:
-    """칸 상자 → (행, 열, 행 병합, 열 병합, 상자)."""
-    xs = _marks([v for c in cells for v in (c[0], c[2])])
-    ys = _marks([v for c in cells for v in (c[1], c[3])])
-    out = []
-    for cell in cells:
-        row, col = _slot(ys, cell[1]), _slot(xs, cell[0])
-        rows, cols = _slot(ys, cell[3]) - row, _slot(xs, cell[2]) - col
-        if rows > 0 and cols > 0:
-            out.append((row, col, rows, cols, cell))
-    return out
+    def drop(self, gone: list[Line]) -> None:
+        ids = {id(p) for p in gone}
+        self.pieces = [p for p in self.pieces if id(p) not in ids]
 
 
 # ── 문서 ───────────────────────────────────────────────────
@@ -197,19 +80,38 @@ class _Reader:
         self.raw = RawSource(page_count=doc.page_count)
         # 쪽마다 실제로 놓인 그림. 쪽의 자원 목록(`get_images`)은 여러 쪽이 하나를 함께 쓰기도 해서
         # 그것으로 세면 한 번 나온 그림도 되풀이된 것으로 보인다
-        self.images = []
+        self.images: list[list[Any]] = []
+        self.rotations: list[int] = []
+        self.sizes: dict[int, int] = {}
         for page in doc:
-            self.images.append(page.get_image_info(xrefs=True))
+            self.rotations.append(page.rotation % 360)
+            page.set_rotation(0)  # 자리는 늘 돌리기 전 좌표로 — 방향은 글을 보고 정한다
+            try:
+                found = page.get_image_info(xrefs=True)
+            except MemoryError:
+                raise
+            except Exception:  # noqa: BLE001
+                found = []
+                self.raw.note("damaged_part", page.number + 1)
+            self.images.append(found)
+            self.sizes.update({i["xref"]: i["width"] * i["height"] for i in found})
             _forget()
         self.placed = Counter(_spot(i) for found in self.images for i in found)
-        self.pages: list[_Page] = []
+        self.pages: list[Page] = []  # 읽는 차례대로 (한 쪽이 방향별로 둘일 수 있다)
+        self.spots: dict[int, tuple[Page, Placed]] = {}
         self.flowing = False  # 줄 끝의 빈칸을 남기는 PDF 인가
 
     def read(self) -> RawSource:
         for page in self.doc:
             if self.ctx.truncated:
                 break
-            self.pages.append(self._page(page))
+            try:
+                self.pages.extend(self._page(page))
+            except MemoryError:
+                raise
+            except Exception:  # noqa: BLE001 — 그 쪽만 잃고 알린다
+                self.raw.note("damaged_part", page.number + 1)
+                self.raw.pages.extend([PageStat(0)] * (page.number + 1 - len(self.raw.pages)))
             _forget()
         if self.ctx.truncated:
             self.raw.truncated = True
@@ -220,42 +122,120 @@ class _Reader:
                 body[round(line.size * 2) / 2] += len(line.text)
         self.body = body.most_common(1)[0][0] if body else 10.0
         self._footnotes()
+        self._edges()
         self._flow()
         marks = self._bookmarks()
+        self.last: tuple[Page, int, Line] | None = None  # 바로 앞에 읽은 줄
         for page in self.pages:
             self._emit(page, marks)
         self._join_tables()
         return self.raw
 
     # ── 쪽 하나 ────────────────────────────────────────────
-    def _page(self, page: Any) -> _Page:
+    def _page(self, page: Any) -> list[Page]:
         import pymupdf
 
-        out = _Page(page.number + 1, page.rect.width, page.rect.height)
+        work = _Work(page.number + 1, page.rect.width, page.rect.height)
         images = self.images[page.number]
-        total = out.width * out.height
-        share = max((_area(i["bbox"]) / total for i in images), default=0.0)
         drawings = page.get_cdrawings()
         flags = pymupdf.TEXT_PRESERVE_WHITESPACE | pymupdf.TEXT_MEDIABOX_CLIP
         raw = page.get_text("dict", flags=flags)
-        plain = "".join(
-            s["text"] for b in raw["blocks"] for x in b.get("lines", ()) for s in x["spans"]
-        )
-        legible, broken = scan_check.count_text(plain)
-        self.raw.pages.append(PageStat(legible, broken, min(1.0, share)))
-        self.ctx.take(plain)
-        pieces = _spans(raw)
+        stat = self._measure(work, raw, self.rotations[page.number])
+        if found := self._tables(page, drawings):
+            self._fill(work, found, page.get_text("rawdict", flags=flags))
+        else:
+            if _mixed(raw):  # 첨자가 있을 수 있다 — 글자마다의 자리가 있어야 가린다
+                raw = page.get_text("rawdict", flags=flags)
+            work.pieces = self._lines(work, raw)
+        work.labels = [p for p in work.pieces if _is_figure_title(p)]
+        stat.captioned = bool(work.labels)
+        small = self._pictures(work, images)
+        work.rules = [r for r in (work.turned(d["rect"]) for d in drawings) if _is_rule(r, work)]
+        glyphs = self._drawings(work, drawings)
+        self._side_labels(work)
+        shown = [b.box for b in work.figures] + [box for box, *_ in work.tables]
+        known = [box for box in shown if any(_by(p, box) for p in work.labels)]
+        known += [box for box, *_ in work.tables]
+        left = [
+            [b for b in map(work.turned, boxes) if not any(inside(s, *center(b)) for s in known)]
+            for boxes in (small, glyphs)
+        ]
+        stat.unread = scan_check.unread_chars(*left, *self._size(work))
+        slanted = [b for b in work.tilted if not any(inside(s, *center(b), 6) for s in shown)]
+        if slanted:
+            self.raw.note("tilted_text", work.number)
+        self.raw.pages.append(stat)
+        return self._views(work)
 
-        found = self._tables(page, drawings)
-        if found:
-            chars = page.get_text("rawdict", flags=flags)
-            pieces = self._fill(out, found, chars)
-        taken = [box for box, _ in out.tables]
-        pieces = self._pictures(out, images, pieces, taken)
-        pieces = self._drawings(out, drawings, pieces, taken)
-        for column in _columns(pieces, out.width):
-            out.lines.extend(_rows(column))
+    @staticmethod
+    def _size(work: _Work) -> tuple[float, float]:
+        side = work.turn in (90, 270)
+        return (work.high, work.wide) if side else (work.wide, work.high)
+
+    def _measure(self, work: _Work, raw: dict[str, Any], rotation: int) -> PageStat:
+        """글의 양과 그림이 덮은 자리, 이 쪽에서 글이 가장 많은 방향."""
+        shown: list[str] = []
+        body: list[str] = []
+        turns: Counter[int] = Counter()
+        hidden = 0
+        for block in raw["blocks"]:
+            for line in block.get("lines", ()):
+                turn = geo.direction(line["dir"])
+                texts = [s["text"] for s in line["spans"] if not _invisible(s)]
+                hidden += sum(len(s["text"].strip()) for s in line["spans"] if _invisible(s))
+                shown.extend(texts)
+                own = geo.turned(line["bbox"], turn or 0, work.wide, work.high)
+                deep = work.wide if turn in (90, 270) else work.high
+                if deep * MARGIN <= center(own)[1] <= deep * (1 - MARGIN):
+                    body.extend(texts)
+                    if turn is not None:
+                        turns[turn] += sum(len(t.strip()) for t in texts)
+        if hidden:
+            self.raw.note("hidden_text", work.number)
+        most = max(turns.values(), default=0)
+        work.turn = next((t for t in (0, 90, 270, 180) if most and turns[t] == most), rotation)
+        plain = "".join(shown)
+        self.ctx.take(plain)
+        legible, broken = scan_check.count_text(plain)
+        pictures = [
+            i["bbox"]
+            for i in self.images[work.number - 1]
+            if not self._often(i) or geo.area(i["bbox"]) > 0.3 * work.area
+        ]
+        return PageStat(
+            legible,
+            broken,
+            scan_check.covered(pictures, work.wide, work.high),
+            scan_check.count_text("".join(body))[0],
+        )
+
+    def _often(self, info: dict[str, Any]) -> bool:
+        """쪽마다 같은 자리에 되풀이되는 상표."""
+        often = self.placed[_spot(info)] >= max(3, 0.3 * self.doc.page_count)
+        return bool(info["xref"]) and often
+
+    def _lines(self, work: _Work, raw: dict[str, Any]) -> list[Line]:
+        out = []
+        for block in raw["blocks"]:
+            for line in block.get("lines", ()):
+                piece = self._line(work, line)
+                if piece is not None:
+                    out.append(piece)
         return out
+
+    def _line(self, work: _Work, line: dict[str, Any]) -> Line | None:
+        spans = [s for s in line["spans"] if not _invisible(s)]
+        if not any(_text_of(s).strip() for s in spans):
+            return None
+        turn = geo.direction(line["dir"])
+        if turn is None:
+            work.tilted.append(work.turned(line["bbox"]))
+            return None
+        piece = geo.read_line({**line, "spans": spans}, turn, work.wide, work.high)
+        if piece is not None:
+            raw = geo.unturned(piece.box, turn, work.wide, work.high)
+            piece.place = work.turned(raw)
+        return piece
 
     def _tables(self, page: Any, drawings: list[Any]) -> list[list[Box]]:
         """표의 칸 상자들. 선이 몇 개 없는 쪽은 찾지 않는다."""
@@ -268,158 +248,203 @@ class _Reader:
             [tuple(c) for c in table.cells if c is not None] for table in _find_tables(page).tables
         ]
 
-    def _fill(self, out: _Page, found: list[list[Box]], raw: dict[str, Any]) -> list[_Line]:
-        """글자를 칸에 나눠 담고, 표 밖의 줄을 돌려준다."""
+    def _fill(self, work: _Work, found: list[list[Box]], raw: dict[str, Any]) -> None:
+        """글자를 칸에 나눠 담고, 표 밖의 줄을 남긴다."""
         grids = []
         for cells in found:
-            grid = _grid(cells)
+            grid = [(cell, []) for cell in cells if geo.area(cell)]
             if grid:
-                box = grid[0][4]
-                for *_, cell in grid:
-                    box = _union(box, cell)
-                grids.append((box, grid, [[] for _ in grid]))
-        outside: list[_Line] = []
+                box = grid[0][0]
+                for cell, _ in grid:
+                    box = union(box, cell)
+                grids.append((box, grid))
         for block in raw["blocks"]:
             for line in block.get("lines", ()):
-                parts: dict[tuple[int, int], dict[str, Any]] = {}
-                for span in line["spans"]:
-                    for char in span["chars"]:
-                        x = (char["bbox"][0] + char["bbox"][2]) / 2
-                        y = (char["bbox"][1] + char["bbox"][3]) / 2
-                        where = _where(grids, x, y)
-                        part = parts.setdefault(where, {"dir": line["dir"], "spans": []})
-                        if not part["spans"] or part["spans"][-1]["from"] is not span:
-                            part["spans"].append({**span, "chars": [], "bbox": None, "from": span})
-                        own = part["spans"][-1]
-                        own["chars"].append(char)
-                        if not char["c"].isspace():
-                            box = tuple(char["bbox"])
-                            own["bbox"] = box if own["bbox"] is None else _union(own["bbox"], box)
-                for (t, c), part in parts.items():
-                    part["spans"] = [s for s in part["spans"] if s["bbox"] is not None]
-                    pieces = _spans({"blocks": [{"lines": [part]}]})
-                    (outside if t < 0 else grids[t][2][c]).extend(pieces)
-        for box, grid, texts in grids:
-            filled = sum(bool(t) for t in texts)
-            if not filled or (len(grid) > 3 and filled < 0.3 * len(grid)):
-                outside.extend(p for t in texts for p in t)  # 눈금선 — 표가 아니다
+                for (t, c), part in _split(line, grids).items():
+                    piece = self._line(work, part)
+                    if piece is not None:
+                        (work.pieces if t < 0 else grids[t][1][c][1]).append(piece)
+        for box, cells in grids:
+            filled = sum(bool(t) for _, t in cells)
+            if not filled or (len(cells) > 3 and filled < 0.3 * len(cells)):
+                work.pieces.extend(p for _, t in cells for p in t)  # 눈금선 — 표가 아니다
                 continue
-            table = RawTable(key=self.ctx.key(), page=out.number, page_end=out.number)
-            for (row, col, rows, cols, cell), pieces in zip(grid, texts, strict=True):
-                if not self.ctx.cell():
-                    break
-                items: list[RawItem] = list(self._paras(_rows(pieces), cell, out.number))
-                table.cells.append(RawCell(row, col, rows, cols, items))
-            out.tables.append((box, table))
-        return outside
+            self._table(work, box, cells)
 
-    def _pictures(
-        self, out: _Page, images: list[Any], pieces: list[_Line], tables: list[Box]
-    ) -> list[_Line]:
-        """들어 있는 그림. 쪽을 덮는 바탕, 되풀이되는 상표, 아주 작은 것은 뺀다."""
-        total, usable = out.width * out.height, []
+    def _table(self, work: _Work, box: Box, cells: list[tuple[Box, list[Line]]]) -> None:
+        turns: Counter[int] = Counter()
+        for _, texts in cells:
+            for piece in texts:
+                turns[piece.turn] += len(piece.text.strip())
+        turn = turns.most_common(1)[0][0]
+        own = [geo.turned(cell, turn, work.wide, work.high) for cell, _ in cells]
+        texts_of = {spot: texts for spot, (_, texts) in zip(own, cells, strict=True)}
+        table = RawTable(key=self.ctx.key(), page=work.number, page_end=work.number)
+        for row, col, rows, cols, cell in geo.grid(own):
+            if not self.ctx.cell():
+                break
+            items: list[RawItem] = []
+            by_turn: dict[int, list[Line]] = defaultdict(list)
+            for piece in texts_of[cell]:
+                by_turn[piece.turn].append(piece)
+            for way in sorted(by_turn, key=lambda t: t != turn):
+                area = cell if way == turn else (0.0, 0.0, 0.0, 0.0)
+                lines = geo.rows(by_turn[way])
+                items.extend(p for p, _ in self._paras(lines, area[2], area[2] - area[0], work))
+            table.cells.append(RawCell(row, col, rows, cols, items))
+        marks = tuple(geo.marks([v for c in own for v in (c[0], c[2])]))
+        spot = Placed(geo.turned(box, turn, work.wide, work.high), table, marks=marks)
+        work.tables.append((work.turned(box), turn, table))
+        work.placed.append((turn, spot))
+
+    # ── 그림 ───────────────────────────────────────────────
+    def _pictures(self, work: _Work, images: list[Any]) -> list[Box]:
+        """들어 있는 그림. 쪽을 덮는 바탕, 되풀이되는 상표, 아주 작은 것은 뺀다. 작은 조각이 많으면
+        제목이 달린 덩어리만 그림으로 두고, 나머지 조각은 자리만 돌려준다(글자일 수 있다)."""
+        usable: list[tuple[Box, Any]] = []
+        small: list[tuple[Box, Any]] = []
         for info in images:
-            box = tuple(info["bbox"])
-            wide, high = box[2] - box[0], box[3] - box[1]
-            often = self.placed[_spot(info)] >= max(3, 0.3 * self.doc.page_count)
-            if _area(box) / total >= 0.85 or min(wide, high) < 14 or (info["xref"] and often):
+            box = work.turned(info["bbox"])
+            side = min(box[2] - box[0], box[3] - box[1])
+            if self._often(info) or geo.area(box) / work.area >= BACKDROP or side < 1:
                 continue
-            usable.append((box, info["xref"]))
-        groups: list[tuple[Box, list[int]]] = []
-        for box, xref in usable:  # 조각조각 나뉘어 저장된 그림을 하나로
-            joined, refs = box, [xref]
-            rest = []
-            for other, others in groups:
-                if _touch(joined, other):
-                    joined, refs = _union(joined, other), [*others, *refs]
-                else:
-                    rest.append((other, others))
-            groups = [*rest, (joined, refs)]
-        for box, refs in groups:
-            over = [p for p in pieces if _inside(box, (p.box[0] + p.box[2]) / 2, p.middle)]
-            if sum(len(p.text) for p in over) > MAX_LABELS:
-                over = []  # 글 뒤에 깐 바탕 그림이다 — 글은 본문이다
-            alone = len(refs) == 1 and refs[0] and not over
-            name = f"xref:{refs[0]}" if alone else _clip_name(out.number, box)
-            figure = RawFigure(self.ctx.key(), image=name, page=out.number, drawn=not alone)
-            pieces = [p for p in pieces if p not in over]
-            home = next((n for n, t in enumerate(tables) if _inside(t, *_center(box), 0)), None)
-            if home is None:
-                out.figures.append((box, figure))
+            (small if side < scan_check.PIECE_SIDE else usable).append((box, info))
+        if len(small) < MANY_SMALL:
+            usable += [x for x in small if _side(x[0]) >= MIN_SIDE]
+            self._figures(work, usable, near=1.5)
+            return [box for box, _ in small]
+        self._figures(work, usable, near=1.5)
+        loose = []
+        for box, members in geo.clusters([box for box, _ in small], 6):
+            titled = any(_by(p, box) for p in work.labels)
+            if titled and _side(box) >= MIN_GROUP and geo.area(box) / work.area < BACKDROP:
+                self._figure(work, box, [small[n][1] for n in members])
             else:
-                self._into_table(out.tables[home][1], figure)
-        return pieces
+                loose.extend(small[n] for n in members)
+        lost = sum(_side(box) >= MIN_SIDE for box, _ in loose)
+        if lost:
+            self.raw.note("small_pictures", work.number, lost)
+        return [geo.unturned(b, work.turn, work.wide, work.high) for b, _ in loose]
 
-    @staticmethod
-    def _into_table(table: RawTable, figure: RawFigure) -> None:
-        if table.cells:  # 어느 칸인지는 중요하지 않다 — 표 뒤에 그림으로 나간다
-            table.cells[-1].items.append(figure)
+    def _figures(self, work: _Work, usable: list[tuple[Box, Any]], near: float) -> None:
+        """조각조각 나뉘어 저장된 그림을 하나로."""
+        boxes = [box for box, _ in usable]
+        for box, members in geo.gather(boxes, near):
+            if geo.area(box) / work.area < BACKDROP:
+                self._figure(work, box, [usable[n][1] for n in members])
 
-    def _drawings(
-        self, out: _Page, drawings: list[Any], pieces: list[_Line], tables: list[Box]
-    ) -> list[_Line]:
-        """선과 도형으로 그린 그림(그래프·흐름도) — 그 자리를 화면 그대로 찍는다."""
-        free = [
-            d
-            for d in drawings
-            if not any(_inside(t, *_center(d["rect"]), 2) for t in tables)
-            and not any(_inside(b, *_center(d["rect"]), 2) for b, _ in out.figures)
-        ]
-        if not free:
-            return pieces
-        labels = [
-            (p, label.kind)
-            for p in pieces
-            if (label := text_rules.caption(text_rules.one_line(p.text))) is not None
-        ]
-        total = out.width * out.height
-        for box in _clusters([tuple(d["rect"]) for d in free]):
-            wide, high = box[2] - box[0], box[3] - box[1]
-            count = sum(_inside(box, *_center(d["rect"]), 2) for d in free)
-            if min(wide, high) < 30 or not 0.01 <= _area(box) / total <= 0.7:
+    def _figure(self, work: _Work, box: Box, infos: list[Any]) -> None:
+        over = [p for p in work.pieces if inside(box, *center(p.place))]
+        if sum(len(p.text) for p in over) > MAX_LABELS:
+            over = []  # 글 뒤에 깐 바탕 그림이다 — 글은 본문이다
+        info = infos[0]
+        alone = len(infos) == 1 and info["xref"] and not over
+        plain = alone and geo.upright(info["transform"], work.turn)
+        name = f"xref:{info['xref']}" if plain else _clip_name(work, box)
+        figure = RawFigure(self.ctx.key(), image=name, page=work.number, drawn=not alone)
+        work.drop(over)
+        home = next((t for b, _, t in work.tables if inside(b, *center(box), 0)), None)
+        if home is None:
+            work.figures.append(Placed(box, figure))
+        elif home.cells:  # 어느 칸인지는 중요하지 않다 — 표 뒤에 그림으로 나간다
+            home.cells[-1].items.append(figure)
+
+    def _drawings(self, work: _Work, drawings: list[Any]) -> list[Box]:
+        """선과 도형으로 그린 그림(그래프·흐름도) — 그 자리를 화면 그대로 찍는다. 글자를 윤곽선으로
+        바꾼 토막의 자리를 돌려준다."""
+        glyphs = [g for d in drawings for g in _outlines(d)]
+        taken = [b for b, *_ in work.tables] + [f.box for f in work.figures]
+        free = []
+        for d in drawings:
+            box = work.turned(d["rect"])
+            if not any(inside(t, *center(box), 2) for t in taken):
+                free.append((box, "f" in d["type"]))
+        for box, members in geo.clusters([box for box, _ in free]):
+            if _side(box) < 30 or not 0.01 <= geo.area(box) / work.area <= 0.7:
                 continue
-            captioned = any(
-                kind == "figure" and (0 <= p.box[1] - box[3] < 40 or 0 <= box[1] - p.box[3] < 40)
-                for p, kind in labels
-            )
-            if not captioned and count < 8:
-                continue
+            titled = any(_by(p, box) for p in work.labels)
             over = [
                 p
-                for p in pieces
-                if _inside(box, (p.box[0] + p.box[2]) / 2, p.middle)
-                and not any(p is q for q, _ in labels)
+                for p in work.pieces
+                if inside(box, *center(p.place)) and not any(p is q for q in work.labels)
             ]
-            if sum(len(p.text) for p in over) > MAX_LABELS:
+            letters = sum(len(p.text.strip()) for p in over)
+            if letters > MAX_LABELS:
                 continue  # 글을 두른 테두리다
-            if captioned:  # 그림 제목이 없으면 그림인지 확실하지 않다 — 글을 본문에도 남긴다
+            if not titled:
+                shapes = sum(free[n][1] for n in members)
+                if len(members) < 8 and not (shapes >= 3 and letters <= 30):
+                    continue
+            else:  # 그림 제목이 없으면 그림인지 확실하지 않다 — 글을 본문에도 남긴다
                 for p in over:
-                    box = _union(box, p.box)
-                pieces = [p for p in pieces if p not in over]
+                    box = union(box, p.place)
+                work.drop(over)
             figure = RawFigure(
-                self.ctx.key(), image=_clip_name(out.number, box), page=out.number, drawn=True
+                self.ctx.key(), image=_clip_name(work, box), page=work.number, drawn=True
             )
-            out.figures.append((box, figure))
-        return pieces
+            work.figures.append(Placed(box, figure))
+        return glyphs
+
+    def _side_labels(self, work: _Work) -> None:
+        """그림 옆에 세워 쓴 짧은 글(축 이름)은 그림의 일부다."""
+        for piece in [p for p in work.pieces if p.turn != work.turn]:
+            if len(piece.text.strip()) > 40:
+                continue
+            for figure in work.figures:
+                if geo.touch(piece.place, figure.box, geo.NEAR):
+                    figure.box = union(figure.box, piece.place)
+                    figure.item.image = _clip_name(work, figure.box)  # type: ignore[union-attr]
+                    work.drop([piece])
+                    break
+
+    # ── 방향 ───────────────────────────────────────────────
+    def _views(self, work: _Work) -> list[Page]:
+        """쪽 → 읽는 방향마다 하나. 글이 가장 많은 방향의 쪽에 그림이 함께 든다."""
+        pieces: dict[int, list[Line]] = defaultdict(list)
+        for piece in work.pieces:
+            pieces[piece.turn].append(piece)
+        objects: dict[int, list[Placed]] = defaultdict(list)
+        objects[work.turn].extend(work.figures)
+        for turn, table in work.placed:
+            objects[turn].append(table)
+        out = []
+        for turn in sorted({*pieces, *objects}):
+            side = turn in (90, 270)
+            size = (work.high, work.wide) if side else (work.wide, work.high)
+            view = Page(work.number, turn, *size, objects=objects[turn])
+            view.rules = work.rules if turn == work.turn else []
+            geo.arrange(view, pieces[turn])
+            for thing in view.objects:
+                if isinstance(thing.item, RawTable):
+                    self.spots[thing.item.key] = (view, thing)
+            out.append(view)
+        return out
 
     # ── 쪽을 넘나드는 판정 ─────────────────────────────────
     def _running(self) -> None:
         """머리말·꼬리말·쪽번호를 떼어 낸다."""
-        lines = []
-        for page in self.pages:
+        lines, owner = [], {}
+        for v, page in enumerate(self.pages):
             for n, line in enumerate(page.lines):
                 top = line.middle < page.height * MARGIN
                 if top or line.middle > page.height * (1 - MARGIN):
                     place = line.box[1] if top else page.height - line.box[3]
                     text = text_rules.one_line(line.text)
+                    number = len(owner)
+                    owner[number] = (v, n)
                     lines.append(
-                        source_page.MarginLine(page.number, n, text, top, place, line.size)
+                        source_page.MarginLine(page.number, number, text, top, place, line.size)
                     )
-        found = source_page.running(lines, len(self.pages))
-        for page in self.pages:
+        found = {
+            owner[n]: kind
+            for (_, n), kind in source_page.running(
+                lines, len({p.number for p in self.pages})
+            ).items()
+        }
+        for v, page in enumerate(self.pages):
             kept = []
             for n, line in enumerate(page.lines):
-                kind = found.get((page.number, n))
+                kind = found.get((v, n))
                 if kind is None:
                     kept.append(line)
                 else:
@@ -427,30 +452,75 @@ class _Reader:
             page.lines = kept
 
     def _footnotes(self) -> None:
-        """쪽 아래의 작은 글 — 각주 번호로 시작하는 줄부터 끝까지."""
+        """쪽(단) 아래의 작은 글 — 각주 번호로 시작하는 줄부터 끝까지. 본문에 그 번호가 위첨자로
+        있거나 각주를 가르는 짧은 줄이 있을 때만."""
         for page in self.pages:
-            low = max((box[3] for box, _ in (*page.tables, *page.figures)), default=0.0)
-            start = len(page.lines)
-            while start and self._is_note(page.lines[start - 1], page, low):
-                start -= 1
-            tail = page.lines[start:]
-            first = next((n for n, x in enumerate(tail) if _FOOTNOTE.match(x.text.strip())), None)
-            if first is not None:
-                page.notes = tail[first:]
-                page.lines = page.lines[: start + first]
+            marks = {m.strip(" )*,") for x in page.lines for m in x.marks}
+            kept: list[Line] = []
+            for lane in range(page.lanes):
+                lines = [x for x in page.lines if x.lane == lane]
+                low = max((o.box[3] for o in page.objects if o.lane == lane), default=0.0)
+                start = len(lines)
+                while start and self._is_note(lines[start - 1], page, low):
+                    start -= 1
+                first = next(
+                    (n for n in range(start, len(lines)) if self._opens(lines[n], page, marks)),
+                    len(lines),
+                )
+                page.notes += lines[first:]
+                kept += lines[:first]
+            page.lines = kept
+            numbers = set()
+            for line in page.notes:
+                if m := _FOOTNOTE.match(line.text.strip()):
+                    numbers.add(m[1] or m[2])
+            for line in page.lines:
+                _drop_marks(line, numbers)
 
-    def _is_note(self, line: _Line, page: _Page, low: float) -> bool:
+    def _is_note(self, line: Line, page: Page, low: float) -> bool:
         return (
             line.size <= self.body - 0.9 and line.middle > page.height * 0.5 and line.box[1] >= low
         )
+
+    @staticmethod
+    def _opens(line: Line, page: Page, marks: set[str]) -> bool:
+        """각주가 시작되는 줄인가."""
+        m = _FOOTNOTE.match(line.text.strip())
+        if m is None:
+            return False
+        ruled = any(
+            0 <= line.box[1] - rule[3] < 3 * line.size and abs(rule[0] - line.box[0]) < 40
+            for rule in page.rules
+        )
+        return ruled or m[1] is not None or m[2] in marks or not (m[1] or m[2])
+
+    def _edges(self) -> None:
+        """단마다 글이 끝나는 오른쪽 끝과, 쪽마다 글이 내려가는 아래 끝."""
+        rights: dict[tuple[Any, ...], list[float]] = defaultdict(list)
+        for page in self.pages:
+            for lane, side in enumerate(page.sides):
+                ends = [x.box[2] for x in page.lines if x.lane == lane]
+                if len(ends) >= 3:
+                    rights[_kind(page, side)].append(max(ends))
+        self.rights = {k: sorted(v)[len(v) // 2] for k, v in rights.items()}
+        self.lows: dict[tuple[Any, ...], float] = {}
+        for page in self.pages:
+            for box in (*(x.box for x in page.lines), *(o.box for o in page.objects)):
+                kind = _kind(page, 0)
+                self.lows[kind] = max(self.lows.get(kind, 0.0), box[3])
+
+    def _right(self, page: Page, lane: int) -> float:
+        ends = [x.box[2] for x in page.lines if x.lane == lane]
+        return max(*ends, self.rights.get(_kind(page, page.sides[lane]), 0.0), 0.0)
 
     def _flow(self) -> None:
         """이어지는 줄의 끝에 빈칸을 남기는 PDF 인지 — 남긴다면, 빈칸 없이 끝난 줄은 낱말
         가운데다."""
         spaced = total = 0
         for page in self.pages:
+            rights = [self._right(page, lane) for lane in range(page.lanes)]
             for a, b in zip(page.lines, page.lines[1:], strict=False):
-                if a.size == b.size and a.box[2] > page.width * 0.75:
+                if a.size == b.size and a.lane == b.lane and a.box[2] > rights[a.lane] * 0.88:
                     total += 1
                     spaced += a.text.endswith(" ") or b.text.startswith(" ")
         self.flowing = total >= 3 and spaced >= 0.2 * total
@@ -462,30 +532,33 @@ class _Reader:
         return out
 
     # ── 문단 ───────────────────────────────────────────────
-    def _paras(self, lines: list[_Line], area: Box, page: int) -> list[RawPara]:
-        """줄 → 문단. 줄 간격·들여쓰기·글자 크기·짧게 끝난 줄로 나눈다."""
-        out: list[RawPara] = []
+    def _paras(
+        self, lines: list[Line], right: float, wide: float, page: Page | _Work
+    ) -> list[tuple[RawPara, Box]]:
+        """줄 → 문단. 줄 간격·들여쓰기·글자 크기·짧게 끝난 줄로 나눈다. right·wide 는 글이 놓인
+        칸(단)의 오른쪽 끝과 너비."""
+        out: list[tuple[RawPara, Box]] = []
         if not lines:
             return out
         left = min(x.box[0] for x in lines)
-        right = max(max(x.box[2] for x in lines), area[2] - 0.06 * (area[2] - area[0]))
+        right = max(max(x.box[2] for x in lines), right - 0.06 * wide)
         steps = Counter(
             round(b.middle - a.middle)
             for a, b in zip(lines, lines[1:], strict=False)
             if a.size == b.size and b.middle > a.middle
         )
         pitch = min((s for s, n in steps.items() if n >= max(steps.values()) * 0.5), default=0)
-        group: list[_Line] = []
+        group: list[Line] = []
         for line in lines:
             if group and self._starts(group, line, left, right, pitch):
-                out.append(self._para(group, page))
+                out.append(self._para(group, page.number))
                 group = []
             group.append(line)
-        out.append(self._para(group, page))
+        out.append(self._para(group, page.number))
         return out
 
     def _starts(
-        self, group: list[_Line], line: _Line, left: float, right: float, pitch: float
+        self, group: list[Line], line: Line, left: float, right: float, pitch: float
     ) -> bool:
         """이 줄에서 새 문단이 시작되는가."""
         last, first = group[-1], group[0]
@@ -497,6 +570,8 @@ class _Reader:
             return True
         if step > max(pitch * 1.35, size * 1.1) and (pitch or step > size * 2.4):
             return True
+        if source_lines.splits_number(last.text, line.text):
+            return False
         if last.gap or line.gap or text_rules.toc_entry(before):
             return True
         if _ended(last, line, right):
@@ -512,153 +587,364 @@ class _Reader:
         hanging = len(group) == 1 and text_rules.list_marker(before) is not None
         return inset and not hanging
 
-    def _para(self, group: list[_Line], page: int) -> RawPara:
-        text = ""
-        for line in group:
-            text = self._glue(text, line.text) if text else line.text.lstrip()
+    def _para(self, group: list[Line], page: int) -> tuple[RawPara, Box]:
+        text, box = "", group[0].box
         sizes = Counter[float]()
         for line in group:
+            text = self._glue(text, line.text, page) if text else line.text.lstrip()
+            box = union(box, line.box)
             sizes[line.size] += len(line.text)
-        return RawPara(
+        para = RawPara(
             text=text,
             page=page,
             page_end=page,
             size=sizes.most_common(1)[0][0],
             bold=all(x.bold for x in group),
         )
+        return para, box
 
-    def _glue(self, a: str, b: str) -> str:
-        if a.endswith(" ") or b.startswith(" "):
-            return f"{a.rstrip()} {b.lstrip()}"
-        hangul = "가" <= a[-1:] <= "힣" and "가" <= b[:1] <= "힣"
-        return a + b if self.flowing and hangul else f"{a} {b}"
+    def _glue(self, a: str, b: str, page: int) -> str:
+        found = source_lines.joint(a, b, flowing=self.flowing)
+        if found.guess:
+            self.raw.note("split_number", page)
+        return a.rstrip() + found.glue + b.lstrip()
 
     # ── 내보내기 ───────────────────────────────────────────
-    def _emit(self, page: _Page, marks: dict[tuple[int, str], int]) -> None:
+    def _emit(self, page: Page, marks: dict[tuple[int, str], int]) -> None:
+        for lane in range(page.lanes):
+            lines = [x for x in page.lines if x.lane == lane]
+            objects = [o for o in page.objects if o.lane == lane]
+            items = self._ordered(page, lane, lines, objects)
+            _lean(items)
+            out: list[RawItem] = [item for item, _ in items]
+            for item in out:
+                if isinstance(item, RawPara):
+                    level = marks.get((page.number, text_rules.squeeze(item.text)))
+                    if level is not None:
+                        item.level, item.basis = level, "bookmark"
+            if out:
+                self._continue(out, page, lane, lines)
+                self.last = (page, lane, lines[-1]) if lines else None
+            self.raw.items.extend(out)
+        if page.notes:
+            ends = max(x.box[2] for x in page.notes)
+            for note, _ in self._paras(page.notes, ends, 0, page):
+                self.raw.asides.append(RawAside(kind="footnote", text=note.text, page=page.number))
+
+    def _ordered(
+        self, page: Page, lane: int, lines: list[Line], objects: list[Placed]
+    ) -> list[tuple[RawItem, Box]]:
         """줄과 표·그림을 위에서 아래로 늘어놓는다."""
-        area = (0.0, 0.0, 0.0, 0.0)
-        if page.lines:
-            area = page.lines[0].box
-            for line in page.lines:
-                area = _union(area, line.box)
-        objects = sorted((*page.tables, *page.figures), key=lambda x: (x[0][1], x[0][0]))
-        items: list[RawItem] = []
-        pending: list[_Line] = []
+        objects = sorted(objects, key=lambda o: (o.box[1], o.box[0]))
+        right = self._right(page, lane) if lines else 0.0
+        wide = right - min((x.box[0] for x in lines), default=right)
+        items: list[tuple[RawItem, Box]] = []
+        pending: list[Line] = []
 
         def flush() -> None:
-            items.extend(self._paras(pending, area, page.number))
+            items.extend(self._paras(pending, right, wide, page))
             pending.clear()
 
-        for line in page.lines:
-            while objects and objects[0][0][1] < line.middle and _above(objects[0][0], line):
+        for line in lines:
+            while objects and objects[0].box[1] < line.middle and _above(objects[0].box, line):
                 flush()
-                items.append(objects.pop(0)[1])
+                items.append((objects[0].item, objects.pop(0).box))
             pending.append(line)
         flush()
-        items.extend(item for _, item in objects)
-        for item in items:
-            if isinstance(item, RawPara):
-                level = marks.get((page.number, text_rules.squeeze(item.text)))
-                if level is not None:
-                    item.level, item.basis = level, "bookmark"
-        self._continue(items, page, area)
-        self.raw.items.extend(items)
-        for note in self._paras(page.notes, area, page.number):
-            self.raw.asides.append(RawAside(kind="footnote", text=note.text, page=page.number))
+        items.extend((o.item, o.box) for o in objects)
+        return items
 
-    def _continue(self, items: list[RawItem], page: _Page, area: Box) -> None:
-        """쪽을 넘어 이어지는 문단을 잇는다."""
+    def _continue(self, items: list[RawItem], page: Page, lane: int, lines: list[Line]) -> None:
+        """단·쪽을 넘어 이어지는 문단을 잇는다."""
         last = self.raw.items[-1] if self.raw.items else None
-        first = items[0] if items else None
-        if not (isinstance(last, RawPara) and isinstance(first, RawPara) and page.lines):
+        first = items[0]
+        if not (isinstance(last, RawPara) and isinstance(first, RawPara) and self.last and lines):
             return
-        line = text_rules.one_line(first.text)
-        ended = (
-            text_rules.is_sentence(text_rules.one_line(last.text))
-            or last.text.rstrip()[-1:] in ".。:;"
-        )
+        before, above, end = self.last
+        turning = page.number - before.number  # 0 이면 같은 쪽의 다음 단
+        sides = before.sides[above], page.sides[lane]
+        follows = sides == (0, 1) if turning == 0 else sides in ((2, 2), (1, 0))
+        line, tail = text_rules.one_line(first.text), text_rules.one_line(last.text)
+        split = source_lines.splits_number(last.text, first.text)
+        ended = text_rules.is_sentence(tail) or last.text.rstrip()[-1:] in ".。:;"
         if (
-            last.page_end == page.number - 1
-            and self._full(page)
-            and not ended
+            turning in (0, 1)
+            and before.turn == page.turn
+            and follows
+            and (split or (not ended and not _ended(end, lines[0], self._right(before, above))))
             and abs((last.size or 0) - (first.size or 0)) <= 0.6
             and last.bold == first.bold
             and first.level is None
             and text_rules.list_marker(line) is None
             and text_rules.numbering(line) is None
             and text_rules.caption(line) is None
-            and text_rules.caption(text_rules.one_line(last.text)) is None
+            and text_rules.caption(tail) is None
             and text_rules.toc_entry(line) is None
-            and text_rules.toc_entry(text_rules.one_line(last.text)) is None
+            and text_rules.toc_entry(tail) is None
         ):
-            last.text = self._glue(last.text, first.text)
+            last.text = self._glue(last.text, first.text, page.number)
             last.page_end = first.page_end
             items.pop(0)
 
-    def _full(self, after: _Page) -> bool:
-        """바로 앞쪽의 마지막 줄이 이 쪽의 첫 줄로 이어지는가 (끝까지 찼는가)."""
-        page = self.pages[after.number - 2]
-        if not page.lines:
-            return False
-        right = max(x.box[2] for x in page.lines)
-        return not _ended(page.lines[-1], after.lines[0], right)
-
     def _join_tables(self) -> None:
-        """쪽을 넘어 이어지는 표를 하나로 — 열이 같고 사이에 아무것도 없을 때. 되풀이된 머리
-        행은 뺀다."""
+        """쪽을 넘어 이어지는 표를 하나로 — 세로줄 자리가 같고, 사이에 아무것도 없고, 머리 행이
+        되풀이되거나 앞 표가 쪽 끝까지 찼을 때만. 되풀이된 머리 행은 뺀다."""
         out: list[RawItem] = []
         for item in self.raw.items:
             last = out[-1] if out else None
-            if (
-                isinstance(item, RawTable)
-                and isinstance(last, RawTable)
-                and last.page_end is not None
-                and item.page == last.page_end + 1
-                and len(last.cells) > 1
-                and _shape(last) == _shape(item)
-            ):
-                head = _row(last, 0)
-                skip = 1 if head == _row(item, 0) and any(head) else 0
-                down = max(c.row + c.row_span for c in last.cells) - skip
-                for cell in item.cells:
-                    if cell.row >= skip:
-                        cell.row += down
-                        last.cells.append(cell)
-                last.page_end = item.page_end
-                continue
+            if isinstance(item, RawTable) and isinstance(last, RawTable):
+                same = self._continued(last, item)
+                if same is not None:
+                    skip = int(same)
+                    down = max(c.row + c.row_span for c in last.cells) - skip
+                    for cell in item.cells:
+                        if cell.row >= skip:
+                            cell.row += down
+                            last.cells.append(cell)
+                    last.page_end = item.page_end
+                    self.spots[last.key] = (
+                        self.spots[item.key][0],
+                        Placed(
+                            self.spots[item.key][1].box, last, marks=self.spots[item.key][1].marks
+                        ),
+                    )
+                    continue
             out.append(item)
         self.raw.items = out
+
+    def _continued(self, a: RawTable, b: RawTable) -> bool | None:
+        """표 b 가 a 의 뒷부분인가 — 아니면 None, 맞으면 머리 행이 되풀이되는가."""
+        if a.page_end is None or b.page != a.page_end + 1 or len(a.cells) < 2 or not b.cells:
+            return None
+        (page, one), (after, two) = self.spots[a.key], self.spots[b.key]
+        if page.turn != after.turn or len(one.marks) != len(two.marks):
+            return None
+        if any(abs(x - y) > 3 for x, y in zip(one.marks, two.marks, strict=True)):
+            return None
+        head = _row(a, 0)
+        if any(head) and head == _row(b, 0):
+            return True
+        room = self.lows.get(_kind(page, 0), 0.0) - one.box[3]
+        tall = max(c.row + c.row_span for c in b.cells)
+        first = (two.box[3] - two.box[1]) / tall
+        return None if room > 2.5 * max(first, 12) or _looks_head(b) else False
 
     # ── 그림 꺼내기 ────────────────────────────────────────
     def image(self, name: str) -> Any:
         """그림 하나 → 픽셀(PIL). `xref:` 는 들어 있는 그림, `clip:` 은 그 자리를 찍은 것."""
         _forget()
+        kind, _, rest = name.partition(":")
+        try:
+            return self._clip(rest) if kind == "clip" else self._stored(int(rest))
+        except (Lost, MemoryError):
+            raise
+        except Exception as exc:  # noqa: BLE001 — 어떤 깨진 그림이든 그 그림만 잃는다
+            raise Lost("damaged") from exc
+
+    def _clip(self, rest: str) -> Any:
         import pymupdf
         from PIL import Image
 
-        kind, _, rest = name.partition(":")
-        try:
-            if kind == "clip":
-                page, *box = rest.split(",")
-                rect = pymupdf.Rect(*map(float, box))
-                pix = self.doc[int(page) - 1].get_pixmap(clip=rect, dpi=CLIP_DPI, alpha=False)
-                return Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
-            found = self.doc.extract_image(int(rest))
-            if not found or found["width"] * found["height"] > Image.MAX_IMAGE_PIXELS:
-                raise Lost("too_large" if found else "damaged")
-            pix = pymupdf.Pixmap(self.doc, int(rest))
-            if pix.colorspace is None or pix.colorspace.n != 3:
-                pix = pymupdf.Pixmap(pymupdf.csRGB, pix)
-            if found.get("smask"):
-                mask = pymupdf.Pixmap(self.doc, found["smask"])
-                if (mask.width, mask.height) == (pix.width, pix.height):
-                    pix = pymupdf.Pixmap(pymupdf.Pixmap(pix, 0) if pix.alpha else pix, mask)
-            mode = "RGBA" if pix.alpha else "RGB"
-            image = Image.frombytes(mode, (pix.width, pix.height), pix.samples)
-            image.format = "JPEG" if found["ext"] in ("jpeg", "jpg", "jpx") else "PNG"
-            return image
-        except (RuntimeError, ValueError) as exc:
-            raise Lost("damaged") from exc
+        page, turn, *box = rest.split(",")
+        rect = pymupdf.Rect(*map(float, box))
+        limit = min(Image.MAX_IMAGE_PIXELS or MAX_CLIP_PIXELS, MAX_CLIP_PIXELS)
+        most = limit / max(rect.width * rect.height, 1)
+        dpi = max(1, min(CLIP_DPI, int(72 * most**0.5)))
+        pix = self.doc[int(page) - 1].get_pixmap(clip=rect, dpi=dpi, alpha=False)
+        image = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+        way = {
+            90: Image.Transpose.ROTATE_270,
+            180: Image.Transpose.ROTATE_180,
+            270: Image.Transpose.ROTATE_90,
+        }.get(int(turn))
+        return image if way is None else image.transpose(way)
+
+    def _stored(self, xref: int) -> Any:
+        import pymupdf
+        from PIL import Image
+
+        if self.sizes.get(xref, 0) > (Image.MAX_IMAGE_PIXELS or 60_000_000):
+            raise Lost("too_large")  # 풀기 전에 본다
+        found = self.doc.extract_image(xref)
+        if not found:
+            raise Lost("damaged")
+        photo = found["ext"] in ("jpeg", "jpg", "jpx")
+        if photo:  # MuPDF 는 잘린 사진도 회색으로 채워 돌려준다
+            with Image.open(io.BytesIO(found["image"])) as whole:
+                whole.draft(whole.mode, (64, 64))
+                whole.load()
+        pix = pymupdf.Pixmap(self.doc, xref)
+        if pix.colorspace is None or pix.colorspace.n != 3:
+            pix = pymupdf.Pixmap(pymupdf.csRGB, pix)
+        if found.get("smask"):
+            mask = pymupdf.Pixmap(self.doc, found["smask"])
+            if (mask.width, mask.height) == (pix.width, pix.height):
+                pix = pymupdf.Pixmap(pymupdf.Pixmap(pix, 0) if pix.alpha else pix, mask)
+        mode = "RGBA" if pix.alpha else "RGB"
+        image = Image.frombytes(mode, (pix.width, pix.height), pix.samples)
+        image.format = "JPEG" if photo else "PNG"
+        return image
+
+
+# ── 글자 ───────────────────────────────────────────────────
+def _text_of(span: dict[str, Any]) -> str:
+    return "".join(c["c"] for c in span["chars"]) if "chars" in span else span["text"]
+
+
+def _invisible(span: dict[str, Any]) -> bool:
+    """칠하지도 두르지도 않은 글 — 스캔한 그림 위에 깔아 둔 것."""
+    flags = span.get("char_flags")
+    return flags is not None and not flags & (16 | 32)
+
+
+def _mixed(raw: dict[str, Any]) -> bool:
+    """작은 글자가 있는 쪽인가."""
+    sizes = [
+        s["size"]
+        for b in raw["blocks"]
+        for x in b.get("lines", ())
+        for s in x["spans"]
+        if s["text"].strip()
+    ]
+    return bool(sizes) and min(sizes) <= source_script.SMALLER * max(sizes)
+
+
+def _split(line: dict[str, Any], grids: list[Any]) -> dict[tuple[int, int], dict[str, Any]]:
+    """줄 하나의 글자를 (표, 칸)마다 나눈다. 표 밖이면 (-1, 0)."""
+    parts: dict[tuple[int, int], dict[str, Any]] = {}
+    for span in line["spans"]:
+        for char in span["chars"]:
+            where = _where(grids, *center(char["bbox"]))
+            part = parts.setdefault(where, {"dir": line["dir"], "spans": []})
+            if not part["spans"] or part["spans"][-1]["from"] is not span:
+                part["spans"].append({**span, "chars": [], "bbox": None, "from": span})
+            own = part["spans"][-1]
+            own["chars"].append(char)
+            if not char["c"].isspace():
+                box = tuple(char["bbox"])
+                own["bbox"] = box if own["bbox"] is None else union(own["bbox"], box)
+    out = {}
+    for where, part in parts.items():
+        part["spans"] = [s for s in part["spans"] if s["bbox"] is not None]
+        if part["spans"]:
+            part["bbox"] = part["spans"][0]["bbox"]
+            for span in part["spans"]:
+                part["bbox"] = union(part["bbox"], span["bbox"])
+            out[where] = part
+    return out
+
+
+def _where(grids: list[Any], x: float, y: float) -> tuple[int, int]:
+    """글자가 든 (표, 칸)."""
+    for t, (box, cells) in enumerate(grids):
+        if inside(box, x, y):
+            for c, (cell, _) in enumerate(cells):
+                if cell[0] <= x < cell[2] and cell[1] <= y < cell[3]:
+                    return t, c
+            spots = [center(cell) for cell, _ in cells]
+            return t, min(
+                range(len(cells)), key=lambda c: abs(spots[c][0] - x) + abs(spots[c][1] - y)
+            )
+    return -1, 0
+
+
+def _drop_marks(line: Line, numbers: set[str]) -> None:
+    """본문에 붙은 각주 번호를 뺀다 — 그 쪽에 그 각주가 있을 때만. "10²"·"m²" 은 뺄 수 없다."""
+    for mark in line.marks:
+        number = mark.strip(" )*,")
+        if number not in numbers:
+            continue
+        before = "" if ")" in mark else r"(?<![\dA-Za-z])"
+        written = re.escape(source_script.note_mark(mark))
+        line.text = re.sub(before + written, "", line.text, count=1)
+
+
+# ── 자리 ───────────────────────────────────────────────────
+def _side(box: Box) -> float:
+    return min(box[2] - box[0], box[3] - box[1])
+
+
+def _is_rule(box: Box, work: _Work) -> bool:
+    return box[3] - box[1] < 2 and 40 <= box[2] - box[0] <= 0.6 * work.wide
+
+
+def _is_figure_title(piece: Line) -> bool:
+    label = text_rules.caption(text_rules.one_line(piece.text))
+    return label is not None and label.kind == "figure"
+
+
+def _by(label: Line, box: Box) -> bool:
+    """그림 제목이 이 상자의 바로 위나 아래에 있는가."""
+    own = label.place
+    near = 0 <= own[1] - box[3] < 40 or 0 <= box[1] - own[3] < 40
+    return near and own[0] < box[2] and own[2] > box[0]
+
+
+def _outlines(drawing: dict[str, Any]) -> list[Box]:
+    """글자 윤곽선일 수 있는 토막 — 곡선이 든, 속을 칠한 작은 도형."""
+    items = drawing["items"]
+    if "f" not in drawing["type"] or not any(i[0] == "c" for i in items):
+        return []
+    limit = scan_check.GLYPH_SIDE
+    x0, y0, x1, y1 = drawing["rect"]
+    if x1 - x0 <= limit and y1 - y0 <= limit:
+        return [(x0, y0, x1, y1)]
+    out: list[Box] = []
+    for item in items:  # 여러 글자를 한 길로 이은 것
+        points = [p for p in item[1:] if isinstance(p, tuple) and len(p) == 2]
+        if item[0] not in "cl" or not points:
+            continue
+        xs, ys = [p[0] for p in points], [p[1] for p in points]
+        box = min(xs), min(ys), max(xs), max(ys)
+        if max(box[2] - box[0], box[3] - box[1]) > limit:
+            continue
+        last = union(out[-1], box) if out else None
+        if last and max(last[2] - last[0], last[3] - last[1]) <= OUTLINE:
+            out[-1] = last
+        else:
+            out.append(box)
+    return out
+
+
+def _kind(page: Page, side: int) -> tuple[Any, ...]:
+    return page.turn, round(page.width), side
+
+
+def _lean(items: list[tuple[RawItem, Box]]) -> None:
+    """위아래에 모두 표·그림이 있는 제목은 더 가까운 쪽의 것이다."""
+    for n in range(1, len(items) - 1):
+        para, box = items[n]
+        (above, high), (below, low) = items[n - 1], items[n + 1]
+        if (
+            not isinstance(para, RawPara)
+            or isinstance(above, RawPara)
+            or isinstance(below, RawPara)
+        ):
+            continue
+        up, down = max(box[1] - high[3], 0.5), max(low[1] - box[3], 0.5)
+        if up > 1.3 * down:
+            para.leans = 1
+        elif down > 1.3 * up:
+            para.leans = -1
+
+
+def _looks_head(table: RawTable) -> bool:
+    """첫 행이 새 표의 머리 행으로 보이는가 — 첫 행에만 수가 없거나 첫 행만 굵다."""
+    head, rest = _row(table, 0), [c for c in table.cells if c.row > 0]
+    if not any(head) or not rest:
+        return False
+    bold = [
+        [i.bold for c in cells for i in c.items if isinstance(i, RawPara)]
+        for cells in ([c for c in table.cells if c.row == 0], rest)
+    ]
+    if bold[0] and all(bold[0]) and not any(bold[1]):
+        return True
+    numbers = {c.col for c in rest if any(map(_NUMBER.search, _texts(c)))}
+    return bool(numbers) and not any(map(_NUMBER.search, head))
+
+
+def _texts(cell: RawCell) -> list[str]:
+    return [text_rules.one_line(i.text) for i in cell.items if isinstance(i, RawPara)]
 
 
 def _spot(info: dict[str, Any]) -> tuple[int, ...]:
@@ -676,57 +962,36 @@ def _forget() -> None:
 def _find_tables(page: Any) -> Any:
     """선으로 찾는 표만. 곁들이 패키지(`pymupdf-layout`)가 깔려 있으면 PyMuPDF 가 배치 모델을 몰래
     부르므로 끈다 — 깔린 것에 따라 결과가 달라지지 않게 하고 메모리도 아낀다."""
+    import pymupdf
     from pymupdf import table
+
+    if hasattr(pymupdf, "no_recommend_layout"):
+        pymupdf.no_recommend_layout()  # "깔아 보라"는 말을 표준 출력에 적는다 — 자식의 답이 섞인다
 
     known = inspect.signature(table.find_tables).parameters
     return page.find_tables(**({"use_layout": False} if "use_layout" in known else {}))
 
 
-def _ended(last: _Line, line: _Line, right: float) -> bool:
+def _ended(last: Line, line: Line, right: float) -> bool:
     """줄이 짧게 끝났는가 — 다음 줄의 첫 낱말이 들어갈 자리가 남아 있었다면 문단이 끝난 것이다."""
     text = line.text.strip()
     word = len(text.split(" ", 1)[0]) / max(len(text), 1) * (line.box[2] - line.box[0])
     return right - last.box[2] > word + line.size
 
 
-def _above(box: Box, line: _Line) -> bool:
+def _above(box: Box, line: Line) -> bool:
     """이 표·그림이 줄보다 먼저 오는가 — 가운데가 줄보다 위에 있거나 줄이 그 아래에 있다."""
     return (box[1] + box[3]) / 2 < line.middle
 
 
-def _shape(table: RawTable) -> int:
-    return max((c.col + c.col_span for c in table.cells), default=0)
-
-
 def _row(table: RawTable, row: int) -> list[str]:
     cells = sorted((c for c in table.cells if c.row == row), key=lambda c: c.col)
-    return [
-        " ".join(text_rules.one_line(i.text) for i in c.items if isinstance(i, RawPara))
-        for c in cells
-    ]
+    return [" ".join(_texts(c)) for c in cells]
 
 
-def _center(box: Any) -> tuple[float, float]:
-    return (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
-
-
-def _clip_name(page: int, box: Box) -> str:
-    return f"clip:{page}," + ",".join(f"{v:.1f}" for v in box)
-
-
-def _where(grids: list[Any], x: float, y: float) -> tuple[int, int]:
-    """글자가 든 (표, 칸). 표 밖이면 (-1, 0)."""
-    for t, (box, grid, _) in enumerate(grids):
-        if _inside(box, x, y):
-            for c, (*_, cell) in enumerate(grid):
-                if cell[0] <= x < cell[2] and cell[1] <= y < cell[3]:
-                    return t, c
-            near = min(
-                range(len(grid)),
-                key=lambda c: abs(_center(grid[c][4])[0] - x) + abs(_center(grid[c][4])[1] - y),
-            )
-            return t, near
-    return -1, 0
+def _clip_name(work: _Work, box: Box) -> str:
+    raw = geo.unturned(box, work.turn, work.wide, work.high)
+    return f"clip:{work.number},{work.turn}," + ",".join(f"{v:.1f}" for v in raw)
 
 
 def read(data: bytes, ctx: Context) -> Opened:
@@ -735,7 +1000,9 @@ def read(data: bytes, ctx: Context) -> Opened:
     pymupdf.TOOLS.mupdf_display_errors(False)
     try:
         doc = pymupdf.open(stream=data, filetype="pdf")
-    except (RuntimeError, ValueError):
+    except MemoryError:
+        raise
+    except Exception:  # noqa: BLE001
         raise Rejected("damaged") from None
     if doc.needs_pass:
         raise Rejected("encrypted")
@@ -743,5 +1010,10 @@ def read(data: bytes, ctx: Context) -> Opened:
         raise Rejected("damaged")
     if doc.page_count > ctx.max_pages:
         raise Rejected("too_many_pages")
-    reader = _Reader(doc, ctx)
+    try:
+        reader = _Reader(doc, ctx)
+    except (MemoryError, Rejected):
+        raise
+    except Exception:  # noqa: BLE001 — PyMuPDF 의 오류는 종류가 많다
+        raise Rejected("damaged") from None
     return Opened(reader.read(), reader.image)

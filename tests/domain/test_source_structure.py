@@ -75,6 +75,14 @@ def test_numbers_in_sentences_and_lists_are_not_headings():
     assert kinds(found)[1:3] == ["list_item", "list_item"]
 
 
+def test_number_of_another_chapter_is_not_a_heading():
+    """2장 바로 뒤의 "5.1 …" 은 절 번호가 아니라 값이다."""
+    found = doc(
+        P("제 2 장 현황", size=20.0), P("5.1 채널 음향 장비의 위치"), P("2.1 기록"), P(BODY)
+    )
+    assert heads(found) == [(1, "제 2 장 현황"), (2, "2.1 기록")]
+
+
 def test_big_cover_text_is_the_title_not_a_heading():
     found = doc(P("배수로 점검 방법 연구", size=24.0), P("제 1 장 서론", size=20.0), P(BODY))
     assert found.title == "배수로 점검 방법 연구"

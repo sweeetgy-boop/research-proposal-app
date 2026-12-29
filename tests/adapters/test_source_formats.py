@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import re
 import struct
 from types import SimpleNamespace
 
@@ -363,12 +364,19 @@ def test_pdf_pages_that_share_one_resource_list_keep_their_figures():
         page.insert_image(
             pymupdf.Rect(100, 200, 300, 300), stream=c.picture(c.F("", seed=n, size=(200, 100)))
         )
-    shared = {
-        kind: "".join(doc.xref_get_key(p.xref, f"Resources/{kind}")[1].strip("<>") for p in doc)
-        for kind in ("XObject", "Font")
-    }
+    names = {"XObject": "", "Font": ""}
+    for n, page in enumerate(doc):  # 이름을 쪽마다 다르게 — PyMuPDF 판에 따라 모두 같기도 하다
+        for kind in names:
+            found = doc.xref_get_key(page.xref, f"Resources/{kind}")[1]
+            name, ref = re.search(r"/(\S+) (\d+ 0 R)", found).groups()
+            names[kind] += f"/{kind}{n} {ref}"
+            for xref in page.get_contents():
+                stream = doc.xref_stream(xref).replace(
+                    f"/{name} ".encode(), f"/{kind}{n} ".encode()
+                )
+                doc.update_stream(xref, stream)
     owner = doc.get_new_xref()
-    doc.update_object(owner, f"<</XObject<<{shared['XObject']}>>/Font<<{shared['Font']}>>>>")
+    doc.update_object(owner, f"<</XObject<<{names['XObject']}>>/Font<<{names['Font']}>>>>")
     for page in doc:
         doc.xref_set_key(page.xref, "Resources", f"{owner} 0 R")
     data = doc.tobytes()

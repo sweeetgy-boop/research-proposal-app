@@ -10,7 +10,7 @@ import io
 import time
 from typing import Any
 
-from rra.adapters.parsing._source_common import Context, Loader, Lost
+from rra.adapters.parsing._source_common import Context, Loader, Lost, View, split_view
 from rra.domain.models.source_doc import SourceImage
 
 _OPEN = ("PNG", "JPEG", "BMP", "GIF", "TIFF", "WEBP", "JPEG2000", "PCX", "DIB")
@@ -43,7 +43,8 @@ class ImageBox:
         if self.count >= self.max_count or self.budget <= 0 or time.monotonic() > self.deadline:
             return "", None, "over_budget"
         try:
-            image = self._encode(self._open(self.fetch(name)))
+            path, view = split_view(name)
+            image = self._encode(self._open(self.fetch(path)), view)
         except Lost as exc:
             return "", None, exc.reason
         if len(image.data) > self.budget:
@@ -75,12 +76,13 @@ class ImageBox:
             raise Lost("damaged") from None
         return image
 
-    def _encode(self, image: Any) -> SourceImage:
+    def _encode(self, image: Any, view: View) -> SourceImage:
         from PIL import Image, ImageOps
 
         photo = image.format in ("JPEG", "JPEG2000")
         try:
             image = ImageOps.exif_transpose(image) or image
+            image = _shown(image, view)
             if image.mode in ("RGBA", "LA", "PA") or "transparency" in image.info:
                 rgba = image.convert("RGBA")
                 image = Image.new("RGB", rgba.size, (255, 255, 255))
@@ -103,6 +105,26 @@ class ImageBox:
             height=clean.height,
             data=body,
         )
+
+
+def _shown(image: Any, view: View) -> Any:
+    """문서에 보이는 모습으로 — 잘라 낸 자리는 새 파일에 남지 않는다."""
+    wide, high = image.size
+    box = (
+        round(view.left * wide),
+        round(view.top * high),
+        max(round(view.left * wide) + 1, round(view.right * wide)),
+        max(round(view.top * high) + 1, round(view.bottom * high)),
+    )
+    if box != (0, 0, wide, high):
+        fmt, info = image.format, image.info
+        image = image.crop(box)
+        image.format, image.info = fmt, info
+    if view.turn:
+        fmt = image.format
+        image = image.rotate(-view.turn, expand=True)
+        image.format = fmt
+    return image
 
 
 def _bytes(image: Any, fmt: str, **options: Any) -> bytes:

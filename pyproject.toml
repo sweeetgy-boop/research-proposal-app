@@ -331,7 +331,8 @@ source_modules = ["rra.adapters.parsing.source_reader", "rra.adapters.parsing._s
                   "rra.adapters.parsing._source_common", "rra.adapters.parsing._source_han",
                   "rra.adapters.parsing._source_images", "rra.adapters.parsing._source_numbering",
                   "rra.adapters.parsing.source_hwpx", "rra.adapters.parsing.source_hwp",
-                  "rra.adapters.parsing.source_docx", "rra.adapters.parsing.source_pdf"]
+                  "rra.adapters.parsing.source_docx", "rra.adapters.parsing.source_pdf",
+                  "rra.adapters.parsing._source_pdf"]
 forbidden_modules = ["rra.adapters.llm", "rra.adapters.runs", "rra.adapters.persistence",
                      "rra.adapters.photos", "rra.adapters.auth", "rra.adapters.rendering",
                      "rra.adapters.notify", "rra.adapters.vision", "httpx"]
@@ -342,6 +343,7 @@ type = "forbidden"
 source_modules = ["rra.domain.models.source_doc", "rra.domain.models.source_raw",
                   "rra.domain.models.source_settings", "rra.domain.rules.scan_check",
                   "rra.domain.rules.source_messages", "rra.domain.rules.source_page",
+                  "rra.domain.rules.source_script", "rra.domain.rules.source_lines",
                   "rra.domain.rules.source_structure", "rra.domain.rules.source_text"]
 forbidden_modules = ["os", "shutil", "tempfile", "yaml", "time", "datetime", "logging", "zipfile",
                      "httpx", "rra.domain.models.project", "rra.domain.models.run",

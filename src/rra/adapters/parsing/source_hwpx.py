@@ -18,6 +18,7 @@ from rra.adapters.parsing._source_common import (
     Opened,
     Package,
     Rejected,
+    View,
     Weights,
     attr,
     integer,
@@ -37,6 +38,7 @@ from rra.domain.models.source_raw import (
     RawSource,
     RawTable,
 )
+from rra.domain.rules import source_script
 from rra.domain.rules.source_text import EQUATION_MARK
 
 _SECTION = re.compile(r"^Contents/section(\d+)\.xml$")
@@ -58,6 +60,8 @@ _SHAPES = frozenset(
 )
 _NOTES = {"footNote": "footnote", "endNote": "endnote", "header": "header", "footer": "footer"}
 _CAPTION_NUMBERS = frozenset({"TABLE", "PICTURE", "EQUATION"})
+# 누름틀·입력 상자 — 적힌 글을 본문으로
+_FORMS = frozenset({"edit", "comboBox", "listBox", "btn", "radioBtn", "checkBtn"})
 
 
 @dataclass
@@ -71,7 +75,8 @@ class _Shape:
 
 @dataclass
 class _Head:
-    chars: dict[str, tuple[float | None, bool]] = field(default_factory=dict)
+    # (크기, 굵게, 첨자)
+    chars: dict[str, tuple[float | None, bool, str]] = field(default_factory=dict)
     paras: dict[str, _Shape] = field(default_factory=dict)
     styles: dict[str, tuple[str, str]] = field(default_factory=dict)
     numberings: dict[str, Numbering] = field(default_factory=dict)
@@ -86,8 +91,10 @@ def _head(root: Any) -> _Head:
         tag = local(node.tag)
         if tag == "charPr":
             height = integer(attr(node, "height"))
-            bold = any(local(c.tag) == "bold" for c in node)
-            head.chars[attr(node, "id")] = (height / 100 if height else None, bold)
+            has = {local(c.tag) for c in node}
+            script = "super" if "supscript" in has else "sub" if "subscript" in has else ""
+            size = height / 100 if height else None
+            head.chars[attr(node, "id")] = (size, "bold" in has, script)
         elif tag == "paraPr":
             for child in node:
                 if local(child.tag) == "heading":
@@ -129,6 +136,8 @@ class _Reader:
         self.notes: list[tuple[int, RawAside]] = []  # (최상위 문단 자리, 각주)
         self.at = 0
         self.outline = ""  # 구역의 개요 번호 모양
+        self.ends: set[str] = set()  # 이 구역에 끝 표시가 있는 지운 글
+        self.deleting: str | None = None  # 지금 지운 글 안이면 그 번호
 
     def _binaries(self) -> dict[str, str]:
         """그림 이름 → 파일 안의 경로."""
@@ -154,7 +163,10 @@ class _Reader:
         paras: list[HanPara] = []
         for _, name in sections:
             body_height, columns, first = 0, 1, True
-            for node in self.package.xml(name):
+            root = self.package.xml(name)
+            self.ends = {_change(n) for n in root.iter() if local(n.tag) == "deleteEnd"}
+            self.deleting = None
+            for node in root:
                 if local(node.tag) != "p":
                     continue
                 if self.ctx.truncated:
@@ -217,11 +229,21 @@ class _Reader:
                 ]
             if local(run.tag) != "run":
                 continue
-            size, bold = self.head.chars.get(attr(run, "charPrIDRef"), (None, False))
+            size, bold, script = self.head.chars.get(attr(run, "charPrIDRef"), (None, False, ""))
             for child in _unswitch(run):
                 tag = local(child.tag)
                 if tag == "t":
-                    text = _text(child)
+                    text = self._text(child)
+                    before = any(t.strip() for t in texts)
+                    text = source_script.write(text, script, before)  # type: ignore[arg-type]
+                elif self.deleting is not None and tag != "secPr":
+                    continue  # 지운 글과 함께 지운 표·그림
+                elif tag == "dutmal":  # 덧말 — 본디 글만
+                    text = "".join(_child(child, "mainText").itertext()) if len(child) else ""
+                elif tag == "compose":  # 글자 겹침 (동그라미 안의 수)
+                    text = attr(child, "composeText")
+                elif tag in _FORMS:
+                    text = " ".join("".join(child.itertext()).split()) or attr(child, "caption")
                 elif tag == "ctrl":
                     text = self._control(child, depth)
                 elif tag == "equation":
@@ -238,10 +260,27 @@ class _Reader:
                 weights.add(text, size, bold)
                 texts.append(text)
                 out.units += len(text) + (8 if tag == "ctrl" else 0)
+        if self.deleting is not None and self.deleting not in self.ends:
+            self.deleting = None  # 끝 표시가 없다 — 이 문단까지만
         out.text = self.ctx.take("".join(texts))
         out.size, out.bold = weights.size, weights.all_bold
         self._shape(node, out)
         return out
+
+    def _text(self, node: Any) -> str:
+        """`<hp:t>` 의 글. 변경 추적으로 지운 글은 뺀다 — 지운 자리는 여러 run·문단에 걸친다."""
+        out = [node.text or ""] if self.deleting is None else []
+        for child in node:
+            tag = local(child.tag)
+            if tag == "deleteBegin":
+                self.deleting = _change(child)
+            elif tag == "deleteEnd":
+                self.deleting = None
+            elif self.deleting is None:
+                out.append(_MARKS.get(tag, ""))
+            if self.deleting is None:
+                out.append(child.tail or "")
+        return "".join(out)
 
     def _shape(self, node: Any, out: HanPara) -> None:
         names = self.head.styles.get(attr(node, "styleIDRef"), ("", ""))
@@ -292,6 +331,7 @@ class _Reader:
             return None
         if tag == "tbl":
             table = RawTable(key=self.ctx.key(), cells=self._cells(node, depth))
+            table.rows = sum(local(tr.tag) == "tr" for tr in node)
             return self._placed(node, [table], table.key, depth)
         if tag == "pic":
             size = _child(node, "sz") if _child(node, "sz") is not None else _child(node, "curSz")
@@ -300,20 +340,47 @@ class _Reader:
                 return None
             return self._placed(node, [self._picture(node)], None, depth)
         if tag == "container":
-            pictures = [n for n in node.iter() if local(n.tag) == "pic"]
-            items: list[RawItem] = [self._picture(p) for p in pictures]
-            if not items:
-                items = [RawFigure(key=self.ctx.key(), lost="drawing")]
-            return self._placed(node, items, None, depth)
-        if tag in ("ole", "chart"):
+            return self._placed(node, self._group(node, depth), None, depth)
+        if tag in ("ole", "chart", "video"):
             lost = "chart" if tag == "chart" else "embedded_object"
             return self._placed(node, [RawFigure(key=self.ctx.key(), lost=lost)], None, depth)
         if tag in _SHAPES:
             text = next((n for n in node.iter() if local(n.tag) == "drawText"), None)
+            filled = next((n for n in node.iter() if local(n.tag) == "img"), None)
+            if text is None and filled is not None:  # 그림으로 채운 도형
+                return self._placed(node, [self._picture(node)], None, depth)
             if text is None:
                 return None  # 선·장식
             return self._placed(node, self._items(text, depth + 1), None, depth)
         return None
+
+    def _group(self, node: Any, depth: int) -> list[RawItem]:
+        """묶음 개체 — 글상자의 글, 그림, 그리고 옮기지 못하는 도형. 글이 먼저 온다(그림 바로 뒤에
+        그 제목이 오게)."""
+        texts: list[RawItem] = []
+        pictures: list[RawItem] = []
+        stack, drawn = list(reversed(node)), False
+        while stack:
+            part = stack.pop()
+            tag = local(part.tag)
+            if tag == "container":
+                stack.extend(reversed(part))
+            elif tag == "pic":
+                pictures.append(self._picture(part))
+            elif tag == "tbl":
+                made = self._object(part, tag, depth + 1)
+                texts.extend(made.items if made is not None else ())
+            elif tag in ("ole", "chart"):
+                lost = "chart" if tag == "chart" else "embedded_object"
+                pictures.append(RawFigure(key=self.ctx.key(), lost=lost))
+            elif tag in _SHAPES:
+                text = next((n for n in part.iter() if local(n.tag) == "drawText"), None)
+                if text is not None:
+                    texts.extend(self._items(text, depth + 1))
+                drawn = True
+        if drawn and not pictures:
+            pictures.append(RawFigure(key=self.ctx.key(), lost="drawing"))
+        return texts + pictures
 
     def _picture(self, node: Any) -> RawFigure:
         img = next((n for n in node.iter() if local(n.tag) == "img"), None)
@@ -321,13 +388,14 @@ class _Reader:
         found = self.files.get(ref)
         if found is None:
             return RawFigure(key=self.ctx.key(), lost="linked")
-        return RawFigure(key=self.ctx.key(), image=found)
+        return RawFigure(key=self.ctx.key(), image=_view(node).name(found))
 
     def _placed(self, node: Any, items: list[RawItem], key: int | None, depth: int) -> HanObject:
         """개체에 제목(캡션)을 붙이고 크기·놓인 방식을 적는다."""
         found = _child(node, "caption")
         if found is not None:
-            target = key if key is not None else getattr(items[0], "key", None) if items else None
+            figures = [i.key for i in items if isinstance(i, RawFigure)]
+            target = key if key is not None else next(iter(figures), None)
             caption = self._items(found, depth + 1)
             for item in caption:
                 if isinstance(item, RawPara):
@@ -370,23 +438,26 @@ def _unswitch(run: Any) -> Iterator[Any]:
             yield child
 
 
-_BLANKS = frozenset({"tab", "fwSpace", "nbSpace"})
+# `<hp:t>` 안의 표시 → 글자. 붙임표를 잃으면 음수가 양수가 된다
+_MARKS = {"lineBreak": "\n", "tab": " ", "fwSpace": " ", "nbSpace": " ", "hyphen": "-"}
 
 
-def _text(node: Any) -> str:
-    """`<hp:t>` 의 글. 변경 추적으로 지운 글은 뺀다."""
-    out, deleted = [node.text or ""], False
-    for child in node:
-        tag = local(child.tag)
-        if tag == "deleteBegin":
-            deleted = True
-        elif tag == "deleteEnd":
-            deleted = False
-        elif not deleted:
-            out.append("\n" if tag == "lineBreak" else " " if tag in _BLANKS else "")
-        if not deleted:
-            out.append(child.tail or "")
-    return "".join(out)
+def _change(node: Any) -> str:
+    return attr(node, "TcId") or attr(node, "Id")
+
+
+def _view(node: Any) -> View:
+    """그림을 자른 자리와 돌린 각도. 자른 자리는 원본 크기(`imgDim`)에 견준 값이다."""
+    clip, whole = _child(node, "imgClip"), _child(node, "imgDim")
+    turn = integer(attr(_child(node, "rotationInfo"), "angle"))
+    wide, high = integer(attr(whole, "dimwidth")), integer(attr(whole, "dimheight"))
+    if clip is None or wide <= 0 or high <= 0:
+        return View(turn=turn)
+    sides = [integer(attr(clip, side)) for side in ("left", "top", "right", "bottom")]
+    if sides[2] <= 0 or sides[3] <= 0:
+        return View(turn=turn)
+    ends = min(1.0, sides[2] / wide), min(1.0, sides[3] / high)
+    return View(sides[0] / wide, sides[1] / high, *ends, turn)
 
 
 def read(data: bytes, ctx: Context) -> Opened:

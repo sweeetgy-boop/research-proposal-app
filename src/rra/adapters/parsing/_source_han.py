@@ -122,6 +122,9 @@ def count_pages(paras: list[HanPara]) -> tuple[list[tuple[int, int] | None], int
                     sure = False  # 쪽을 나눈다고 적혀 있는데 자리가 이어진다
                     break
                 page += 1
+            elif n and line.top == top:  # 그림 양옆으로 갈라진 한 줄 — 쪽이 바뀐 것이 아니다
+                bottom = max(bottom, line.top + line.height)
+                continue
             elif line.top <= top:
                 if bottom + line.height < para.body_height * FULL_PAGE:
                     sure = False  # 앞쪽이 비어 있는데 넘어갔다 — 까닭을 알 수 없다

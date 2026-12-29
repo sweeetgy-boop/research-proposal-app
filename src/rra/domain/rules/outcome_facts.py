@@ -134,7 +134,7 @@ _SPLIT = re.compile(r"\s*[,，、;/]\s*|\s+및\s+")
 
 
 def is_part(word: str) -> bool:
-    """"용접부"·"이음부"처럼 부위를 가리키는 말 — 부서가 아니다."""
+    """ "용접부"·"이음부"처럼 부위를 가리키는 말 — 부서가 아니다."""
     return word.endswith("부") and not word.endswith("본부") and not _WORK_BEFORE_BU.search(word)
 
 

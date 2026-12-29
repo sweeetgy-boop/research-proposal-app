@@ -192,9 +192,7 @@ class OutcomeUse:
                 run_id=run_id, version=version, ids=list(insert.ids), at=self.clock()
             )
             mine = self._append(owner, doc.id, "applied_proposals", record)
-        return ProposalApplied(
-            mine, version, insert.count, self._over(sections), list(insert.held)
-        )
+        return ProposalApplied(mine, version, insert.count, self._over(sections), list(insert.held))
 
     def _over(self, sections: Sequence[Any]) -> list[dict[str, Any]]:
         lint = self.runs.generate.rules

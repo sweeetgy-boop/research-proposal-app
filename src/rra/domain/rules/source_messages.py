@@ -31,13 +31,33 @@ _UNREADABLE = {
     "too_large": "파일이 너무 큽니다. 그림을 줄이거나 나누어 올려 주십시오.",
     "too_many_pages": "쪽 수가 너무 많습니다. 나누어 올려 주십시오.",
     "timeout": "파일이 크거나 복잡해 정해진 시간 안에 읽지 못했습니다. 나누어 올려 주십시오.",
-    "scanned": "글자를 읽을 수 없는 파일입니다. 종이를 그림으로 옮긴 파일(스캔본)로 보입니다. "
+    "scanned": "글자를 읽을 수 없는 파일입니다. 종이를 그림으로 옮긴 파일(스캔본)이거나 글자가 "
+    "그림으로 들어 있는 파일로 보입니다. "
     "글자가 들어 있는 파일을 올려 주십시오.",
     "no_text": "글이 들어 있지 않은 파일입니다. 파일을 다시 확인해 주십시오.",
     "busy": "지금 읽는 파일이 많습니다. 잠시 뒤 다시 올려 주십시오.",
     "unreadable": "파일을 읽지 못했습니다. 원본을 열어 다시 저장해 올려 주십시오.",
 }
 CODES: tuple[str, ...] = tuple(_UNREADABLE)
+
+# 읽은 뒤 알릴 것 — {count} 건수, {at} "(3~5쪽)" 또는 빈칸
+_TOLD = {
+    "hidden_text": "보이지 않게 해 둔 글 {count}곳은 옮기지 않았습니다{at}.",
+    "tracked_changes": "변경 내용 추적이 남아 있는 파일입니다. 지운 글이 섞여 있을 수 있으니 "
+    "변경 내용을 모두 적용해 저장한 뒤 다시 올려 주십시오.",
+    "damaged_part": "파일의 일부가 깨져 본문 {count}곳을 끝까지 읽지 못했습니다. 원본을 열어 다시 "
+    "저장해 올려 주십시오.",
+    "embedded_part": "끼워 넣은 다른 문서 {count}개의 글은 옮기지 못했습니다. 원본에서 합쳐 저장한 "
+    "뒤 올려 주십시오.",
+    "tilted_text": "비스듬히 쓴 글 {count}줄은 옮기지 않았습니다{at}.",
+    "split_number": "줄이 바뀌며 갈라졌을 수 있는 수가 {count}곳 있습니다{at}. 원본과 견주어 "
+    "주십시오.",
+    "unknown_symbol": "무슨 글자인지 알 수 없는 기호가 {count}개 있습니다. 원본과 견주어 주십시오.",
+    "small_pictures": "작은 조각 그림 {count}개는 무늬로 보고 옮기지 않았습니다{at}.",
+    "table_shape": "칸의 자리가 맞지 않는 표가 {count}개 있습니다{at}. 원본과 견주어 주십시오.",
+    "cropped_picture": "잘라 넣은 그림 {count}개는 자르기 전의 모습으로 옮겼습니다.",
+}
+TOLD: tuple[str, ...] = tuple(_TOLD)
 
 
 def unreadable(code: str, *, actual: str = "") -> str:
@@ -66,7 +86,10 @@ def issue(code: str, *, pages: Sequence[int] = (), count: int = 0) -> str:
     """읽은 뒤 알릴 것의 문구."""
     where = page_list(pages)
     if code == "scanned_pages":
-        return f"글자를 읽을 수 없는 쪽이 있습니다({where}쪽). 그 쪽의 내용은 쓰지 않습니다."
+        return (
+            f"글자가 그림으로 들어 있어 읽을 수 없는 쪽이 있습니다({where}쪽). 그 쪽의 글은 옮기지 "
+            "못했습니다. 원본을 확인해 주십시오."
+        )
     if code == "truncated":
         return "글이 너무 많아 뒷부분을 읽지 못했습니다. 나누어 올려 주십시오."
     if code == "tables_skipped":
@@ -75,4 +98,7 @@ def issue(code: str, *, pages: Sequence[int] = (), count: int = 0) -> str:
         return f"칸 안에 든 표 {count}개는 표가 아니라 글로 옮겼습니다."
     if code == "equation":
         return f"수식 {count}개는 옮기지 못해 〔수식〕으로 표시했습니다."
+    if code in _TOLD:
+        at = f"({where}쪽)" if where else ""
+        return _TOLD[code].format(count=count, at=at)
     raise ValueError(code)

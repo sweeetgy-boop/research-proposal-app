@@ -50,6 +50,16 @@ IssueCode = Literal[
     "tables_skipped",  # 시간이 모자라 표를 찾지 않은 쪽이 있다
     "nested_table",  # 칸 안의 표를 글로 폈다
     "equation",  # 수식을 글로 옮기지 못했다
+    "hidden_text",  # 보이지 않게 한 글을 뺐다 (숨김·투명)
+    "tracked_changes",  # 변경 추적이 남아 지운 글이 섞였을 수 있다
+    "damaged_part",  # 본문의 일부가 깨져 읽지 못했다
+    "embedded_part",  # 끼워 넣은 다른 문서의 글을 읽지 못했다
+    "tilted_text",  # 비스듬히 쓴 글을 읽지 않았다
+    "split_number",  # 줄이 바뀌며 갈라진 수 — 이음이 확실하지 않다
+    "unknown_symbol",  # 무슨 글자인지 모르는 기호가 있다
+    "small_pictures",  # 작은 조각 그림을 무늬로 보고 뺐다
+    "table_shape",  # 칸의 자리가 겹치거나 맞지 않는 표
+    "cropped_picture",  # 잘라 넣은 그림을 자르지 않은 채 옮겼다
 ]
 
 

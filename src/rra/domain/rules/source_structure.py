@@ -117,15 +117,16 @@ def split_toc(
     이어지는 곳."""
     titles = {text_rules.squeeze(t) for t in cfg.toc_titles}
     lines = [text_rules.one_line(i.text) if isinstance(i, RawPara) else None for i in items]
+    listed = _listed(lines)
 
     def strict(n: int) -> bool:
         item = items[n]
         if not isinstance(item, RawPara):
             return False
-        return item.toc or text_rules.toc_entry(lines[n] or "") is not None
+        return item.toc or n in listed or text_rules.toc_entry(lines[n] or "") is not None
 
     def title(n: int) -> bool:
-        return lines[n] is not None and text_rules.squeeze(lines[n] or "") in titles
+        return text_rules.is_toc_title(lines[n] or "", titles)
 
     toc: set[int] = set()
     n = 0
@@ -150,6 +151,40 @@ def split_toc(
         n = end
     kept = [item for k, item in enumerate(items) if k not in toc]
     return kept, [item for k in sorted(toc) if isinstance(item := items[k], RawPara) and lines[k]]
+
+
+def _listed(lines: Sequence[str | None]) -> set[int]:
+    """점선도 "목차"라는 제목도 없는 목차 — 쪽번호로 끝나는 줄이 셋 넘게 이어지고 그 글이 뒤에 다시
+    나온다. 표·그림 제목만 넷 넘게 이어지는 곳은 표 목차다(본문이면 사이에 표가 있다)."""
+    later: dict[str, int] = {}
+    for n, line in enumerate(lines):
+        if line:
+            later[text_rules.squeeze(line)] = n
+    out: set[int] = set()
+    for fits, least in (
+        (lambda n, end: later.get(_loose_key(lines[n]), -1) >= end, 3),
+        (lambda n, end: _is_caption(lines[n]), 4),
+    ):
+        n = 0
+        while n < len(lines):
+            end = n
+            while end < len(lines) and (
+                _loose_key(lines[end]) if least == 3 else _is_caption(lines[end])
+            ):
+                end += 1
+            run = [k for k in range(n, end) if fits(k, end)]
+            if len(run) >= least and len(run) >= 0.6 * (end - n):
+                out.update(range(n, end))
+            n = max(end, n + 1)
+    return out
+
+
+def _loose_key(line: str | None) -> str:
+    return text_rules.squeeze(text_rules.toc_entry(line or "", loose=True) or "")
+
+
+def _is_caption(line: str | None) -> bool:
+    return bool(line) and text_rules.caption(line or "") is not None
 
 
 def toc_keys(entries: Sequence[RawPara]) -> set[str]:
@@ -383,6 +418,48 @@ def _figures_in(cells: Sequence[RawCell]) -> list[RawFigure]:
     return out
 
 
+MAX_GRID = 200_000
+
+
+def tidy_cells(raw: RawTable) -> bool:
+    """칸의 자리를 바로잡는다 — 표 밖으로 뻗은 병합은 자르고, 같은 자리에 놓인 칸은 그 줄의 빈자리로
+    옮긴다. 고친 것이 있으면 True (글은 하나도 버리지 않는다)."""
+    if not raw.cells:
+        return False
+    rows = max(raw.rows, max(c.row for c in raw.cells) + 1)
+    if not raw.rows:  # 행 수를 모르는 표 — 마지막 줄의 병합이 조금 더 내려갈 수 있다
+        rows = max(rows, min(rows + 50, max(c.row + c.row_span for c in raw.cells)))
+    cols = max(c.col for c in raw.cells) + 1
+    cols = max(cols, min(cols + 200, max(c.col + c.col_span for c in raw.cells)))
+    wrong = False
+    for cell in raw.cells:
+        fit = min(cell.row_span, rows - cell.row), min(cell.col_span, cols - cell.col)
+        if fit != (cell.row_span, cell.col_span):
+            cell.row_span, cell.col_span = max(1, fit[0]), max(1, fit[1])
+            wrong = True
+    if rows * cols > MAX_GRID:
+        return wrong
+    used: set[tuple[int, int]] = set()
+    for cell in raw.cells:
+        mine = _spots(cell)
+        if used.intersection(mine):
+            wrong = True
+            cell.row_span = cell.col_span = 1
+            while (cell.row, cell.col) in used:
+                cell.col += 1
+            mine = {(cell.row, cell.col)}
+        used |= mine
+    return wrong
+
+
+def _spots(cell: RawCell) -> set[tuple[int, int]]:
+    return {
+        (r, c)
+        for r in range(cell.row, cell.row + cell.row_span)
+        for c in range(cell.col, cell.col + cell.col_span)
+    }
+
+
 def table_of(raw: RawTable, nested: list[int]) -> SourceTable:
     cells = [
         TableCell(
@@ -418,6 +495,7 @@ def assemble(raw: RawSource, fmt: SourceFormat, cfg: StructureSettings) -> Sourc
     place: dict[int, str] = {}  # 원래 자리 → 조각 번호 (각주가 달린 곳)
     where = {id(item): n for n, item in enumerate(raw.items)}
     nested: list[int] = []
+    leans: dict[str, int] = {}  # 제목 조각 → 더 가까이 붙은 쪽
 
     def add(kind: str, item: RawItem, **more: object) -> SourceBlock:
         page = item.page
@@ -447,6 +525,8 @@ def assemble(raw: RawSource, fmt: SourceFormat, cfg: StructureSettings) -> Sourc
                 lost[blocks[-1].id] = item.lost or "damaged"
             continue
         if isinstance(item, RawTable):
+            if tidy_cells(item):
+                raw.note("table_shape", item.page)
             shape = table_of(item, nested)
             inner = _figures_in(item.cells)
             if any(c.text for c in shape.cells) or not inner:
@@ -473,6 +553,7 @@ def assemble(raw: RawSource, fmt: SourceFormat, cfg: StructureSettings) -> Sourc
             block = add("caption", item, text=line, label=label)
             if item.caption_of is not None:
                 stated.append((block, item.caption_of))
+            leans[block.id] = item.leans
             continue
         if item.marker:
             add("list_item", item, text=line, marker=item.marker)
@@ -484,7 +565,11 @@ def assemble(raw: RawSource, fmt: SourceFormat, cfg: StructureSettings) -> Sourc
     for block, key in stated:
         if key in by_key:
             _link(block, next(b for b in blocks if b.id == by_key[key]))
-    link_captions(blocks)
+    link_captions(blocks, leans)
+    texts = [b.text for b in blocks]
+    texts += [c.text for b in blocks if b.table is not None for c in b.table.cells]
+    if unknown := sum(map(text_rules.unknown_symbols, texts)):
+        raw.note("unknown_symbol", count=unknown)
     return SourceDoc(
         format=fmt,
         reader_version=READER_VERSION,
@@ -550,6 +635,11 @@ def _issues(raw: RawSource, nested: Sequence[int]) -> list[ReadIssue]:
         if count:
             text = source_messages.issue(code, count=count)
             out.append(ReadIssue(code=code, message=text, count=count))  # type: ignore[arg-type]
+    for code in source_messages.TOLD:
+        if found := raw.notes.get(code):
+            pages = sorted(set(found) - {0})
+            text = source_messages.issue(code, pages=pages, count=len(found))
+            out.append(ReadIssue(code=code, message=text, pages=pages, count=len(found)))  # type: ignore[arg-type]
     return out
 
 
@@ -584,9 +674,11 @@ def _reach(
     return out
 
 
-def link_captions(blocks: list[SourceBlock]) -> None:
+def link_captions(blocks: list[SourceBlock], leans: Mapping[str, int] | None = None) -> None:
     """남은 제목을 바로 옆의 표·그림에 잇는다. 표 제목은 위, 그림 제목은 아래가 보통이지만 문서마다
-    다르다 — 두 쪽을 다 재 보고 더 많이 맞는 쪽을 그 문서의 버릇으로 본다."""
+    다르다 — 두 쪽을 다 재 보고 더 많이 맞는 쪽을 그 문서의 버릇으로 본다. 어느 쪽에 더 가까이
+    붙었는지 알면(PDF) 그것도 센다."""
+    near = leans or {}
     kinds: tuple[tuple[ObjectKind, int], ...] = (("table", 1), ("figure", -1))
     for kind, usual in kinds:
         waiting = [
@@ -599,7 +691,10 @@ def link_captions(blocks: list[SourceBlock]) -> None:
             return block.kind == kind
 
         def hits(step: int, waiting: list[int] = waiting, fits: Callable = fits) -> int:
-            return sum(bool(_reach(blocks, n, step, fits, False)) for n in waiting)
+            return sum(
+                bool(_reach(blocks, n, step, fits, False)) + (near.get(blocks[n].id) == step)
+                for n in waiting
+            )
 
         first = usual if hits(usual) >= hits(-usual) else -usual
         for step in (first, -first):
@@ -612,9 +707,9 @@ def link_captions(blocks: list[SourceBlock]) -> None:
         if block.kind == "caption" and not block.targets and block.label is not None:
             usual = 1 if block.label.kind == "table" else -1
             for step in (usual, -usual):
-                near = _reach(blocks, n, step, lambda b: b.kind in ("table", "figure"), False)
-                if near:
-                    _link(block, blocks[near[0]])
+                side = _reach(blocks, n, step, lambda b: b.kind in ("table", "figure"), False)
+                if side:
+                    _link(block, blocks[side[0]])
                     break
     for block in blocks:
         block.targets.sort()

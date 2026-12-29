@@ -86,6 +86,34 @@ class Context:
         return self.cells >= 0
 
 
+@dataclass(frozen=True)
+class View:
+    """문서가 그림을 보이는 모습 — 자른 자리(0~1)와 시계 방향으로 돌린 각도."""
+
+    left: float = 0.0
+    top: float = 0.0
+    right: float = 1.0
+    bottom: float = 1.0
+    turn: int = 0
+
+    def name(self, path: str) -> str:
+        """그림 이름에 붙여 둔다 — 같은 그림이라도 모습이 다르면 다른 그림이다."""
+        sides = (self.left, self.top, self.right, self.bottom)
+        if not (0 <= self.left < self.right <= 1 and 0 <= self.top < self.bottom <= 1):
+            sides = (0.0, 0.0, 1.0, 1.0)
+        if sides == (0.0, 0.0, 1.0, 1.0) and not self.turn % 360:
+            return path
+        return f"{path}\x1f{','.join(f'{v:.5f}' for v in sides)},{self.turn % 360}"
+
+
+def split_view(name: str) -> tuple[str, View]:
+    path, _, view = name.partition("\x1f")
+    if not view:
+        return path, View()
+    *sides, turn = view.split(",")
+    return path, View(*map(float, sides), int(turn))
+
+
 def local(tag: object) -> str:
     return tag.rsplit("}", 1)[-1] if isinstance(tag, str) else ""
 
@@ -113,6 +141,8 @@ class Package:
         self.zf = zipfile.ZipFile(io.BytesIO(data))
         check_archive(self.zf, cap=ctx.max_unpacked, ratio=5000, max_entries=ctx.max_entries)
         self.names = set(self.zf.namelist())
+        if len(self.names) != len(self.zf.infolist()):
+            raise Rejected("unsafe")  # 같은 이름이 둘 — 프로그램마다 다른 것을 읽는다
         for info in self.zf.infolist():
             if info.flag_bits & 0x1:
                 raise Rejected("encrypted")

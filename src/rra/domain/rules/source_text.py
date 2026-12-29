@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Collection
 from dataclasses import dataclass
 
 from rra.domain.models.source_doc import CaptionLabel, ObjectKind
@@ -182,6 +183,7 @@ _LEADER = re.compile(
     rf"^(.*?\S)\s*(?:[.·․‥…∙ㆍ_\-]\s?){{4,}}\s*{_PAGE_NO}$|^(.*?\S)\s*…+\s*{_PAGE_NO}$"
 )
 _LOOSE = re.compile(rf"^(.*?\S)\s+{_PAGE_NO}$")
+_HAS_SENTENCE = re.compile(r"[가-힣](?:다|요|음|함|임|됨)\s*[.。]\s")
 
 
 def toc_entry(text: str, *, loose: bool = False) -> str | None:
@@ -191,9 +193,19 @@ def toc_entry(text: str, *, loose: bool = False) -> str | None:
         return None
     if m := _LEADER.match(text):
         return (m.group(1) or m.group(2)).strip(" .·․‥…∙ㆍ_-")
-    if loose and (m := _LOOSE.match(text)):
+    if loose and (m := _LOOSE.match(text)) and not _HAS_SENTENCE.search(text):
         return m.group(1).strip()
     return None
+
+
+def is_toc_title(text: str, titles: Collection[str]) -> bool:
+    """목차 쪽의 제목인가 — "목  차"·"목차 (Contents)"·"〈표 차례〉". titles 는 `squeeze` 한 것."""
+    left = squeeze(text)
+    if not left or len(text) > 40:
+        return False
+    for title in sorted(titles, key=len, reverse=True):
+        left = left.replace(title, "")
+    return not left
 
 
 _PAGE_LINE = re.compile(
@@ -203,3 +215,51 @@ _PAGE_LINE = re.compile(
 
 def is_page_number(text: str) -> bool:
     return bool(_PAGE_LINE.match(text.strip()))
+
+
+_STATED_PAGE = re.compile(r"^[-–—].*[-–—]$|/|쪽|페이지|^page", re.I)
+
+
+def states_page_number(text: str) -> bool:
+    """수만 있는 것이 아니라 쪽번호라고 말하는가 — "- 3 -"·"3 / 40"·"3쪽"."""
+    return is_page_number(text) and bool(_STATED_PAGE.search(text.strip()))
+
+
+_SMALL_ROMAN = {"i": 1, "v": 5, "x": 10, "l": 50, "c": 100}
+
+
+def page_number_value(text: str) -> int:
+    """쪽번호 줄의 수. "iv" 는 4."""
+    if m := re.search(r"\d+", text):
+        return int(m.group())
+    digits = [_SMALL_ROMAN[ch] for ch in text.lower() if ch in _SMALL_ROMAN]
+    pairs = zip(digits, [*digits[1:], 0], strict=True)
+    return sum(-a if a < b else a for a, b in pairs)
+
+
+# ── 기호 글꼴 ──────────────────────────────────────────────
+# 워드의 Symbol 글꼴 자리(0xF0xx 의 아래 바이트) → 그 글자. 부호를 잃으면 값이 바뀐다
+_SYMBOL = {
+    0x61: "α", 0x62: "β", 0x67: "γ", 0x64: "δ", 0x65: "ε", 0x68: "η", 0x71: "θ", 0x6C: "λ",
+    0x6D: "μ", 0x70: "π", 0x72: "ρ", 0x73: "σ", 0x74: "τ", 0x66: "φ", 0x77: "ω", 0x44: "Δ",
+    0x53: "Σ", 0x57: "Ω", 0x46: "Φ", 0x2D: "−", 0xA3: "≤", 0xA5: "∞", 0xAB: "↔", 0xAC: "←",
+    0xAD: "↑", 0xAE: "→", 0xAF: "↓", 0xB0: "°", 0xB1: "±", 0xB3: "≥", 0xB4: "×", 0xB7: "•",
+    0xB8: "÷", 0xB9: "≠", 0xBA: "≡", 0xBB: "≈", 0xD6: "√", 0xE5: "∑",
+}  # fmt: skip
+_SYMBOL |= {n: chr(n) for n in (*range(0x28, 0x2D), *range(0x2E, 0x40), 0x20, 0x25)}
+UNKNOWN_SYMBOL = "〔기호〕"
+
+
+def symbol(code: int, font: str) -> str | None:
+    """기호 글꼴의 글자. 모르는 글꼴·자리면 None."""
+    if font.strip().lower() != "symbol":
+        return None
+    return _SYMBOL.get(code & 0xFF)
+
+
+def unknown_symbols(text: str) -> int:
+    """무슨 글자인지 모르는 기호의 수 — 줄 맨 앞의 것은 글머리표라 세지 않는다."""
+    count = text.count(UNKNOWN_SYMBOL)
+    for line in text.split("\n"):
+        count += sum(unicodedata.category(ch) == "Co" for ch in line.strip()[1:])
+    return count

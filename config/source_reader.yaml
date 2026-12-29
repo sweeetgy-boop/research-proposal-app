@@ -40,4 +40,5 @@ structure:
   font_gap: 1.5             # 본문보다 이만큼(pt) 큰 글자면 크기로 제목을 본다
   min_page_chars: 20        # 읽을 수 있는 글자가 이보다 적고 그림이 큰 쪽은 스캔본으로 본다
   min_picture_share: 0.5
-  whole_scan_ratio: 0.9     # 스캔한 쪽이 이만큼이면 파일 전체를 스캔본으로 본다
+  min_unread_chars: 80      # 글자로 보이는 그림 조각이 이만큼의 글자 자리를 덮으면 읽지 못한 글로 본다
+  whole_scan_ratio: 0.7     # 읽을 수 없는 쪽이 이만큼이면 파일 전체를 읽지 않는다
