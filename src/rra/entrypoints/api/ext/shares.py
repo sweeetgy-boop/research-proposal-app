@@ -9,7 +9,8 @@
 - `PATCH /v1/shares/{id} {level?, memo?}`·`DELETE /v1/shares/{id}` — 권한 바꾸기·거두기(문서
   주인).
 - `GET /v1/shares/received` — 나에게 공유된 문서(제목·종류·권한, 공유한 사람은 "직원").
-- `GET /v1/shares/docs/{doc_id}` — 공유 보기: 지금 버전의 본문 항목(읽기 전용)과 내 권한.
+- `GET /v1/shares/docs/{doc_id}` — 공유 보기: 지금 버전의 본문 항목(읽기 전용)·머리 안내
+  (`notices`)와 내 권한. 주인·관리자에게도 받은 사람이 보는 그대로(ADR 0127).
 - 의견: `GET|POST /v1/shares/docs/{doc_id}/comments`, `PATCH|DELETE …/comments/{id}`(자기 의견만),
   `POST …/comments/{id}/resolve|reopen`(문서 주인).
 
@@ -41,7 +42,7 @@ from rra.application.services.share_desk import (
 from rra.domain.models.project import kind_label
 from rra.domain.models.run import is_valid_run_id
 from rra.domain.models.shared_proposal import SharedProposal
-from rra.domain.models.shares import ShareComment, ShareItem
+from rra.domain.models.shares import WHOLE_KEY, ShareComment, ShareItem
 from rra.domain.rules import shares as rules
 from rra.domain.rules.shares import ShareRejected
 from rra.entrypoints.api.context import DOC_NOT_FOUND
@@ -108,7 +109,7 @@ def comment_view(
 ) -> dict[str, Any]:
     key = c.item_key
     if r.role in ("viewer", "commenter") and all(i.key != key for i in items):
-        key = rules.WHOLE_KEY  # 지금 본문에 없는 항목의 이름은 받은 사람에게 보내지 않는다
+        key = WHOLE_KEY  # 지금 본문에 없는 항목의 이름은 받은 사람에게 보내지 않는다
     return {
         "id": c.id,
         "item_key": key,
@@ -284,14 +285,20 @@ def register(app, ctx) -> None:
     async def shared_doc(request: Request, doc_id: str) -> dict[str, Any]:
         r = _role(request, doc_id)
         doc = r.doc
-        if isinstance(doc, SharedProposal):
-            return {**_head(r), **_proposal_body(doc)}
-        return {**_head(r), "items": [ctx.clean_data(item.model_dump()) for item in svc.items(doc)]}
+        body = _desk(r).body(doc, ctx.services)
+        items = [item.model_dump() for item in body.items]
+        if isinstance(doc, SharedProposal):  # 문장·그림·사진이 든 항목 + 문서 전체
+            items = [*_proposal_items(doc), *(i for i in items if i["key"] == WHOLE_KEY)]
+        return {
+            **_head(r),
+            "notices": ctx.clean_data(list(body.notices)),
+            "items": ctx.clean_data(items),
+        }
 
-    def _proposal_body(doc: SharedProposal) -> dict[str, Any]:
-        """본문 항목 — 그림·사진의 열쇠는 이 문서의 그림 주소로 바꾼다."""
+    def _proposal_items(doc: SharedProposal) -> list[dict[str, Any]]:
+        """제안서의 본문 항목 — 그림·사진의 열쇠는 이 문서의 그림 주소로 바꾼다."""
         at = f"{base}/docs/{doc.id}/images/"
-        items = [
+        return [
             {
                 **item,
                 "figures": [{**f, "image": at + f["image"]} for f in item["figures"]],
@@ -302,8 +309,6 @@ def register(app, ctx) -> None:
             }
             for item in doc.items
         ]
-        items += [i.model_dump() for i in proposals.items(doc) if i.key == rules.WHOLE_KEY]
-        return {"notice": doc.blocked, "items": [] if doc.blocked else ctx.clean_data(items)}
 
     @app.get(f"{base}/docs/{{doc_id}}/images/{{key}}")
     async def shared_image(

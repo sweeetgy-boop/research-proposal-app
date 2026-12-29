@@ -250,5 +250,44 @@ source_modules = ["rra.adapters.runs.shared_proposals"]
 forbidden_modules = ["rra.adapters.llm", "rra.adapters.sources", "rra.adapters.persistence",
                      "rra.adapters.auth", "rra.adapters.notify", "rra.adapters.shares", "httpx"]
 
+[[tool.importlinter.contracts]]
+name = "share body rules build text only — no I/O, no clock"
+type = "forbidden"
+source_modules = ["rra.domain.rules.share_items", "rra.domain.rules.shared_view"]
+forbidden_modules = ["os", "shutil", "tempfile", "yaml", "time", "datetime", "logging", "httpx"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "sharing reaches other features only through ports"
+type = "forbidden"
+source_modules = ["rra.application.services.share_desk", "rra.application.ports.share_notices",
+                  "rra.entrypoints.api.ext.shares"]
+forbidden_modules = ["rra.application.usecases"]
+
+[[tool.importlinter.contracts]]
+name = "promo patent notice knows the patent and outcome features only through ports"
+type = "forbidden"
+source_modules = ["rra.application.usecases.promo_notice"]
+forbidden_modules = ["rra.application.usecases.promo", "rra.application.usecases.patents",
+                     "rra.application.usecases.outcomes", "rra.application.services"]
+
+[[tool.importlinter.contracts]]
+name = "example files adapter reads files only"
+type = "forbidden"
+source_modules = ["rra.adapters.examples"]
+forbidden_modules = ["rra.adapters.runs", "rra.adapters.persistence", "rra.adapters.llm",
+                     "rra.adapters.sources", "rra.adapters.rendering", "rra.adapters.photos",
+                     "rra.adapters.auth", "rra.adapters.notify", "httpx", "sqlite3"]
+
+[[tool.importlinter.contracts]]
+name = "examples know no store, search or AI port and no other feature"
+type = "forbidden"
+source_modules = ["rra.domain.models.example", "rra.domain.rules.examples",
+                  "rra.application.ports.example_library", "rra.application.usecases.examples"]
+forbidden_modules = ["rra.application.services", "rra.application.ports.llm",
+                     "rra.application.ports.repository", "rra.application.ports.run_store",
+                     "rra.application.ports.source", "rra.application.ports.live_search",
+                     "rra.domain.models.project", "rra.domain.models.run"]
+
 [tool.bandit]
 exclude_dirs = ["tests", ".venv"]

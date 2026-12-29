@@ -42,20 +42,26 @@ from rra.domain.rules.figure_job import with_job
 from rra.domain.rules.llm_output import clean_sentence
 from rra.domain.rules.proposal_values import DRAFT_READY
 from rra.domain.rules.review_flow import normalize_status
+from rra.domain.rules.share_items import NOTHING_YET, UNREADABLE, SharedBody, unreadable
 from rra.domain.rules.status_marks import apply_marks
 
 GENERATING = "제안서를 만들고 있습니다. 초안이 나온 뒤에 볼 수 있습니다."
 NO_DRAFT = "아직 초안이 없는 제안서입니다. 초안이 나온 뒤에 공유하고 볼 수 있습니다."
 LEGACY = "이전 양식으로 만든 제안서는 공유할 수 없습니다."
-UNREADABLE = "제안서를 읽을 수 없습니다. 관리자에게 알려 주십시오."
 
 _WAITING = frozenset({"queued", "running"})
 
 
-def share_items(doc: SharedProposal) -> list[ShareItem]:
-    """의견을 달 수 있는 항목 — 본문 항목 + 문서 전체."""
+def shared_body(doc: SharedProposal) -> SharedBody:
+    """의견을 달 항목(본문 항목 + 문서 전체)과 머리 안내. 볼 수 없는 제안서는 안내만 — 읽지 못한
+    것은 작업 문서와 같다(`share_items.unreadable`)."""
+    if doc.blocked == UNREADABLE:
+        return unreadable()
+    if doc.blocked:
+        return SharedBody([], (doc.blocked,))
     rows = [ShareItem(key=i["key"], title=i["title"], group=i["group"]) for i in doc.items]
-    return [*rows, ShareItem(key=WHOLE_KEY, title=WHOLE_TITLE)]
+    whole = ShareItem(key=WHOLE_KEY, title=WHOLE_TITLE)
+    return SharedBody([*rows, whole], () if rows else (NOTHING_YET,))
 
 
 def blocked(run_id: str, owner: str, why: str) -> SharedProposal:

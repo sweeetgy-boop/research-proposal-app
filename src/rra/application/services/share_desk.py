@@ -8,11 +8,11 @@
 보낸다(알림 포트 — 공유받음 → 받은 사람, 새 의견 → 문서 주인, 해결 → 의견 쓴 사람). 알림이 실패해도
 공유·의견은 그대로 된다.
 
-본문은 이 창구가 고치지 않는다(본문 읽기만 — `body_items`). 문서가 지워지면 그 문서의 공유·의견은
-정리(`sweep`)가 지운다 — 받은 문서 목록·주인의 공유 목록을 열 때는 늘, 과제 응답의 `shares` 칸을
-셈할 때는 `sweep_interval_seconds` 에 한 번. 공유 목록의 문서와 의견 파일이 있는 문서를 모두 훑고,
-문서 주인(공유·의견에 적힌 소유자 키)의 저장소에 그 문서가 없으면 지운다. 마지막 공유를 거둘 때도
-그 문서를 바로 확인한다.
+본문은 이 창구가 고치지 않는다(읽기만 — `body`: 누가 보든 허용 목록을 지난 것을 항목으로).
+문서가 지워지면 그 문서의 공유·의견은 정리(`sweep`)가 지운다 — 받은 문서 목록·주인의 공유 목록을
+열 때는 늘, 과제 응답의 `shares` 칸을 셈할 때는 `sweep_interval_seconds` 에 한 번. 공유 목록의
+문서와 의견 파일이 있는 문서를 모두 훑고, 문서 주인(공유·의견에 적힌 소유자 키)의 저장소에 그
+문서가 없으면 지운다. 마지막 공유를 거둘 때도 그 문서를 바로 확인한다.
 """
 
 from __future__ import annotations
@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from rra.application.ports import DocNotFound, DocUnreadable
+from rra.application.ports.share_notices import ShareNoticePort
 from rra.application.ports.share_store import ShareStorePort, ShareStoreUnreadable
 from rra.domain.models import Principal
 from rra.domain.models.notification import Notification
@@ -35,15 +36,14 @@ from rra.domain.models.shares import (
     ShareLevel,
     SharesSettings,
 )
-from rra.domain.models.trend_report import SECTION_TITLES as TREND_SECTION_TITLES
-from rra.domain.rules import auth_policy, shared_view
+from rra.domain.rules import auth_policy, share_items, shared_view
 from rra.domain.rules import shares as rules
+from rra.domain.rules.share_items import SharedBody
 from rra.domain.rules.shares import Action, Role, ShareRejected
 from rra.domain.rules.staff_roster import normalize_staff_no
 
 logger = logging.getLogger("rra.shares")
 
-PROPOSAL_FORM = "bylaw_annex02"  # 문서 다듬기의 최종 글이 따르는 서식(제안서)
 NOT_FOUND = "공유를 찾을 수 없습니다."
 NOT_SHAREABLE = "이 종류의 문서는 공유할 수 없습니다."
 COMMENT_NOT_FOUND = "의견을 찾을 수 없습니다."
@@ -111,6 +111,7 @@ class ShareDesk:
         monotonic: Callable[[], float] = time.monotonic,
         readers: Mapping[str, Callable[[Mapping[str, Any] | None], list[ShareItem]]] | None = None,
         failures: dict[str, list[float]] | None = None,
+        notices: Mapping[str, ShareNoticePort] | None = None,
     ) -> None:
         self.store = store
         self.projects = projects  # ProjectManager (동기 메서드)
@@ -119,7 +120,8 @@ class ShareDesk:
         self.settings = settings
         self.clock = clock
         self.forms = forms or {}
-        self.readers = readers or {}  # 문서 종류 → 본문을 항목으로 읽는 함수(내용만 받는다)
+        self.readers = readers or {}  # 설정이 필요한 종류(산출내역) → 읽는 함수(내용만 받는다)
+        self.notices = dict(notices or {})  # 문서 종류 → 지금 상태로 정하는 안내
         self._monotonic = monotonic
         # 등록되지 않은 사번을 넣은 때 — 제안서 공유 창구와 같은 표를 쓴다(횟수를 따로 세지 않게)
         self.failures: dict[str, list[float]] = {} if failures is None else failures
@@ -161,17 +163,26 @@ class ShareDesk:
             raise ShareForbidden(message)
 
     # ── 본문 ───────────────────────────────────────────────
+    def body(self, doc: WorkDoc, services: Mapping[str, Any] | None = None) -> SharedBody:
+        """공유 문서 화면의 본문 — 주인·관리자가 열어도 **받은 사람이 보는 그대로**(허용 목록을
+        지난 것, ADR 0125·0127). 볼 수 있는지는 부르는 쪽이 `ctx.read_doc` 로 먼저 정한다.
+        받은 사람의 `doc` 은 이미 걸러져 깨진 모양을 알 수 없으므로 저장된 문서에서 다시 읽는다.
+        `services` 는 지금 상태로 정하는 안내(`notices`)에 준다. 거르거나 읽지 못하면 까닭 한 줄과
+        '문서 전체'만."""
+        try:
+            stored = self.projects.get_doc(doc.user, doc.id)
+            body = share_items.open_body(stored, self.forms, self.readers.get(doc.kind))
+            live = self.notices.get(doc.kind)
+            if live is not None:  # 주인·과제는 거르기 전 문서에서 — 안내 글만 나간다
+                lines = live.lines(stored, services or {})
+                body = body._replace(notices=(*body.notices, *lines))
+            return body
+        except Exception as exc:  # noqa: BLE001 — 읽지 못한 본문은 내보내지 않는다
+            logger.warning("shares.body_failed kind=%s error=%s", doc.kind, type(exc).__name__)
+            return share_items.unreadable()
+
     def items(self, doc: WorkDoc) -> list[ShareItem]:
-        form = self.forms.get(doc.form_id) if doc.form_id else None
-        reader = self.readers.get(doc.kind)
-        return rules.body_items(
-            kind=doc.kind,
-            content=doc.content,
-            form=form,
-            proposal_form=self.forms.get(PROPOSAL_FORM),
-            section_titles=TREND_SECTION_TITLES,
-            own_items=reader(doc.content) if reader is not None else None,
-        )
+        return self.body(doc).items
 
     def has_hwpx(self, doc: WorkDoc) -> bool:
         """공용 경로 `GET /v1/docs/{id}/hwpx` 로 내려받을 수 있는 문서인가(서식 + 값, 제안서 서식

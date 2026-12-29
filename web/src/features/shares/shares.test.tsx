@@ -221,6 +221,17 @@ describe("공유 문서 화면", () => {
     await expectNoA11yViolations(container);
   });
 
+  it("머리 안내 — 있으면 모두 보이고, 없으면 상자가 없다", async () => {
+    const notices = ["변리사 검토용 초안 — 출원 서류로 바로 쓰지 마십시오", "도면은 작성자가 직접 그립니다"];
+    const first = open(`/shares/docs/${DID}`, { [`/v1/shares/docs/${DID}`]: view({ notices }) });
+    const box = await screen.findByTestId("share-notices");
+    expect([...box.querySelectorAll("li")].map((li) => li.textContent)).toEqual(notices);
+    first.unmount();
+    open(`/shares/docs/${DID}`);
+    expect(await screen.findByTestId("read-only-note")).toBeInTheDocument();
+    expect(screen.queryByTestId("share-notices")).toBeNull();
+  });
+
   it("의견 쓰기 — 한 자씩 쳐도 보내지 않고 [의견 보내기] 때 한 번, 자기 의견만 고치기", async () => {
     const user = userEvent.setup();
     const posts: unknown[] = [];
@@ -327,7 +338,7 @@ const RID = "20261219103000-ab12cd34";
 const PROPOSAL: SharedDocView = {
   ...view(),
   doc: { id: RID, title: "지어낸 배수 제안", kind: "proposal", kind_label: "제안서", updated_at: "", has_hwpx: false },
-  notice: "",
+  notices: [],
   items: [
     {
       key: "objective",
@@ -418,9 +429,9 @@ describe("제안서 공유", () => {
   });
 
   it("초안을 다시 만드는 중이면 안내만", async () => {
-    const { container } = openProposal({ ...PROPOSAL, items: [], notice: "초안을 만드는 중입니다." });
-    expect(await screen.findByTestId("share-notice")).toHaveTextContent("초안을 만드는 중입니다.");
-    expect(screen.queryByRole("list")).toBeNull();
+    const { container } = openProposal({ ...PROPOSAL, items: [], notices: ["초안을 만드는 중입니다."] });
+    expect(await screen.findByTestId("share-notices")).toHaveTextContent("초안을 만드는 중입니다.");
+    expect(screen.queryByRole("heading", { name: "본문과 의견" })).toBeNull();
     await expectNoA11yViolations(container);
   });
 });

@@ -425,7 +425,6 @@ def change(p, rid, **update):
         ({"status": "interrupted"}, rules.NO_DRAFT),
         ({"template": "old_form"}, rules.LEGACY),
         ({"draft_version": 0}, rules.LEGACY),
-        ({"draft_version": 9}, rules.UNREADABLE),
     ],
 )
 async def test_without_a_readable_draft_only_the_notice_is_shown(people, update, notice):
@@ -435,7 +434,7 @@ async def test_without_a_readable_draft_only_the_notice_is_shown(people, update,
     figures, photos = pictures(await view_of(p.b, rid))
     change(p, rid, **update)
     view = await view_of(p.b, rid)
-    assert (view["notice"], view["items"], view["doc"]["title"]) == (notice, [], "")
+    assert (view["notices"], view["items"], view["doc"]["title"]) == ([notice], [], "")
     replies = await crawl(p.app, p.b, p.hb, ids, write=False)
     title = {t for t, n in m.visible.items() if n.startswith("version.sections[0]")}
     rest = {t: n for t, n in m.marks.items() if t not in title}
@@ -447,6 +446,35 @@ async def test_without_a_readable_draft_only_the_notice_is_shown(people, update,
     r = await share(p, rid)  # 새로 공유할 수도 없다
     assert r.status_code == 422 and r.json()["detail"] == notice
     assert (await p.a.get(url)).json()["open"] == 1  # 주인의 의견은 그대로 있다
+
+
+async def test_everyone_sees_the_same_body_and_the_same_reason(people):
+    """작업 문서의 공유 화면과 같은 원칙(ADR 0127) — 주인·관리자도 받은 사람이 보는
+    그대로, 읽지 못하면 까닭 한 줄과 '문서 전체'(의견의 자리)만."""
+    p = people
+    m, ids, secrets = await shared(p)
+    rid = ids["doc_id"]
+    url = f"/v1/shares/docs/{rid}"
+
+    async def views():
+        seats = ((p.b, p.hb), (p.a, p.ha), (p.admin, AUTH))
+        rows = [(await c.get(url, headers=h)).json() for c, h in seats]
+        return [(v["notices"], v["items"]) for v in rows]
+
+    first, *others = await views()
+    assert first[0] == [] and len(first[1]) > 2 and others == [first, first]
+    change(p, rid, draft_version=9)  # 저장된 지금 버전을 읽을 수 없다
+    whole = {"key": "whole", "title": "문서 전체", "text": "", "group": ""}
+    assert await views() == [(["본문을 읽지 못했습니다"], [whole])] * 3
+    replies = await crawl(p.app, p.b, p.hb, ids, write=False)
+    title = {t for t, n in m.visible.items() if n.startswith("version.sections[0]")}
+    rest = {t: n for t, n in m.marks.items() if t not in title}
+    assert leaks(replies, rest, secrets, {}) == []
+    r = await p.b.post(f"{url}/comments", headers=p.hb, json={"item_key": "whole", "body": "의견"})
+    assert r.status_code == 201, r.text
+    r = await p.b.post(f"{url}/comments", headers=p.hb, json={"item_key": "title", "body": "의견"})
+    assert r.status_code == 422
+    assert (await share(p, rid)).status_code == 422  # 새로 공유하지는 않는다
 
 
 async def test_an_unreadable_proposal_keeps_its_shares(people, monkeypatch, caplog):
@@ -464,7 +492,7 @@ async def test_an_unreadable_proposal_keeps_its_shares(people, monkeypatch, capl
     with caplog.at_level(logging.DEBUG, logger="rra"), monkeypatch.context() as mp:
         mp.setattr(store, "load_state", broken)
         assert desk.sweep(force=True) == 0
-        assert (await view_of(p.b, rid))["notice"] == rules.UNREADABLE
+        assert (await view_of(p.b, rid))["notices"] == [rules.UNREADABLE]
         assert len((await p.b.get("/v1/shares/received")).json()["docs"]) == 1
     assert not [n for t, n in secrets.items() if t in caplog.text and n == "소유자 키"]
     # 소유자 폴더째 안 보일 때(디스크가 떨어졌을 때)도 지우지 않는다
@@ -474,7 +502,7 @@ async def test_an_unreadable_proposal_keeps_its_shares(people, monkeypatch, capl
         mp.setattr(store, "load_state", _missing)
         assert desk.sweep(force=True) == 0
         assert (await p.b.get(f"/v1/shares/docs/{rid}")).status_code == 404
-    assert len(desk.store.shares()) == 1 and (await view_of(p.b, rid))["notice"] == ""
+    assert len(desk.store.shares()) == 1 and (await view_of(p.b, rid))["notices"] == []
 
 
 def _missing(_user, run_id):
@@ -503,7 +531,7 @@ async def test_reading_takes_no_lock_and_writes_nothing(people, monkeypatch):
     view = await view_of(p.b, ids["doc_id"])
     figures, photos = pictures(view)
     assert (
-        view["notice"] == ""
+        view["notices"] == []
         and [(await p.b.get(u)).status_code for u in (*figures, *photos)] == [200] * 3
     )
     assert (await p.b.get("/v1/shares/received")).status_code == 200

@@ -95,7 +95,7 @@ def test_image_keys_change_with_the_picture_and_the_proposal():
 
 
 def test_comments_attach_to_the_items_and_the_whole():
-    assert [i.key for i in rules.share_items(view())] == [*KEYS, "whole"]
+    assert [i.key for i in rules.shared_body(view()).items] == [*KEYS, "whole"]
 
 
 @pytest.mark.parametrize(

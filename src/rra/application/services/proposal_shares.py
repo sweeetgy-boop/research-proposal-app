@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from typing import Any
 
 from rra.application.ports import DocNotFound, DocUnreadable
 from rra.application.ports.shared_proposals import (
@@ -24,8 +25,9 @@ from rra.domain.models import Principal
 from rra.domain.models.form import FormSpec
 from rra.domain.models.run import is_valid_run_id
 from rra.domain.models.shared_proposal import ProposalForm, SharedProposal
-from rra.domain.models.shares import ShareComment, ShareItem
+from rra.domain.models.shares import ShareComment
 from rra.domain.rules import shared_proposal as rules
+from rra.domain.rules.share_items import SharedBody
 from rra.domain.rules.shares import ShareRejected
 
 logger = logging.getLogger("rra.shares")
@@ -98,11 +100,18 @@ class ProposalDesk(ShareDesk):
         return self.projects.image(r.doc, key) if r.can("read") else None
 
     # ── ShareDesk 의 문서 종류별 자리 ─────────────────────────
-    def items(self, doc: SharedProposal) -> list[ShareItem]:
-        return rules.share_items(doc)
+    def body(self, doc: SharedProposal, services: Any = None) -> SharedBody:  # noqa: ARG002
+        """의견을 달 항목과 머리 안내 — 작업 문서와 같은 꼴(ADR 0127). 읽지 못한 제안서는 까닭 한
+        줄과 '문서 전체'만, 아직 볼 수 없는 제안서(초안 전·이전 양식)는 까닭만."""
+        return rules.shared_body(doc)
 
     def has_hwpx(self, doc: SharedProposal) -> bool:  # noqa: ARG002 — 한글 파일은 주지 않는다
         return False
+
+    @staticmethod
+    def _closed(doc: SharedProposal) -> bool:
+        """아직 볼 수 없는 제안서 — 읽지 못한 것은 작업 문서처럼 '문서 전체' 의견이 된다."""
+        return bool(doc.blocked) and doc.blocked != rules.UNREADABLE
 
     def _check_shareable(self, r: DocRole) -> None:
         if r.doc.blocked:
@@ -110,10 +119,10 @@ class ProposalDesk(ShareDesk):
 
     def comments(self, r: DocRole) -> list[ShareComment]:
         found = super().comments(r)
-        return [] if r.doc.blocked and r.role not in ("owner", "admin") else found
+        return [] if self._closed(r.doc) and r.role not in ("owner", "admin") else found
 
     async def add_comment(self, r: DocRole, *, item_key: str, body: str) -> ShareComment:
         self._need(r, "comment", FORBIDDEN["comment"])
-        if r.doc.blocked:
+        if self._closed(r.doc):
             raise ShareRejected(r.doc.blocked)
         return await super().add_comment(r, item_key=item_key, body=body)

@@ -58,6 +58,7 @@ from rra.domain.models.outcomes import (
     DOC_KIND,
     NO_SIMILAR,
     NONE_FOUND,
+    ORIGIN_LABELS,
     PLAN_KIND,
     SHOWN_NAME,
 )
@@ -67,6 +68,7 @@ from rra.domain.models.selection import UTILIZATION
 from rra.domain.rules import outcomes as rules
 from rra.domain.rules import trend_report as tr
 from rra.domain.rules.outcome_kinds import ordered_kinds
+from rra.domain.rules.outcomes_share import SHARED_NOTICE
 from rra.domain.rules.shared_view import shared_response
 from rra.entrypoints.api.cancellable import cancel_on_disconnect
 from rra.entrypoints.api.context import DOC_NOT_FOUND, PROJECT_NOT_FOUND
@@ -77,15 +79,9 @@ EMPTY_RUN = "제안서 초안이 아직 없습니다. 초안을 만든 뒤 다�
 OTHER_OWNER = "과제(또는 연구계획서)와 주인이 다릅니다."
 OTHER_PROJECT = "이 과제의 제안서·연구계획서가 아닙니다. 그 과제 폴더에서 다시 받아 주십시오."
 ONE_SOURCE = "제안서·연구계획서·입력 가운데 하나만 주십시오."
-SOURCE_LABELS = {"run": "제안서", "plan": "연구계획서", "idea": "유사과제 확인 단계의 입력"}
 NOTICE = (
     "요청한 시점({at})에 찾은 기존 특허·논문과 견준 예상 성과(안)입니다. 확정된 성과가 아니며, "
     "고른 것만 제안서·연구계획서의 기대효과·활용방안 칸에 넣을 수 있습니다."
-)
-
-
-SHARED_NOTICE = (
-    "공유받은 예상 성과(안)입니다. 문서 주인이 고른 것만 보이고, 확정된 성과가 아닙니다."
 )
 ONE_TARGET = "제안서·연구계획서 가운데 하나만 주십시오."
 NEED_VERSION = "연구계획서의 버전이 필요합니다. 새로 불러온 뒤 다시 눌러 주십시오."
@@ -272,7 +268,7 @@ def outcomes_view(ctx: Any, doc: Any, *, shared: bool = False) -> dict[str, Any]
         "editable": not shared,
         "source": {
             "origin": content.source.origin,
-            "label": SOURCE_LABELS.get(content.source.origin, ""),
+            "label": ORIGIN_LABELS.get(content.source.origin, ""),
             "title": content.source.title,
         },
         "notice": SHARED_NOTICE if shared else NOTICE.format(at=at or "-"),

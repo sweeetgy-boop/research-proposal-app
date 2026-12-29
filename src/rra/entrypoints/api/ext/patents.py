@@ -81,7 +81,6 @@ EMPTY_RUN = "제안서 초안이 아직 없습니다. 초안을 만든 뒤 다�
 OTHER_OWNER = "과제(또는 연구계획서)와 주인이 다릅니다."
 OTHER_PROJECT = "이 과제의 제안서·연구계획서가 아닙니다. 그 과제 폴더에서 다시 시작해 주십시오."
 ONE_SOURCE = "제안서·연구계획서 가운데 하나만 주십시오."
-SOURCE_LABELS = {"run": "제안서", "plan": "연구계획서"}
 FILE_STEMS = {
     PRIOR_ART_KIND: "prior-art",
     DISCLOSURE_KIND: "invention-disclosure",
@@ -132,7 +131,7 @@ def _ai(desk: Any, ai: Any, what: str) -> dict[str, Any]:
 def _source(source: Any) -> dict[str, Any]:
     return {
         "origin": source.origin,
-        "label": SOURCE_LABELS.get(source.origin, ""),
+        "label": rules.SOURCE_LABELS.get(source.origin, ""),
         "title": source.title,
     }
 
