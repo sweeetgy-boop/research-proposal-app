@@ -77,6 +77,13 @@ function Header({ view }: { view: SharedDocView }) {
           {view.can.comment ? " 항목마다 의견을 남길 수 있습니다." : ""}
         </p>
       )}
+      {(view.notices ?? []).length > 0 && (
+        <ul className="space-y-1 rounded-lg border border-warning/40 bg-apricot/40 px-3 py-2 text-sm" data-testid="share-notices">
+          {(view.notices ?? []).map((n, i) => (
+            <UntrustedText key={i} as="li" className={cn("break-words", i === 0 && "font-semibold")} text={n} />
+          ))}
+        </ul>
+      )}
       <div className="flex flex-wrap gap-2">
         {view.doc.has_hwpx && <DownloadButton docId={view.doc.id} />}
         {editAt && (

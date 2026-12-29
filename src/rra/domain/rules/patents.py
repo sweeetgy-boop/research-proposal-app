@@ -83,6 +83,7 @@ PLAN_BASIS_KEYS: tuple[str, ...] = (
     "effect_technical",
     "utilization_plan",
 )
+SOURCE_LABELS: dict[str, str] = {"run": "제안서", "plan": "연구계획서"}
 TITLE_KEYS: dict[str, str] = {"run": "title", "plan": "project_title"}
 SEARCH_KEYS: dict[str, tuple[str, ...]] = {
     "run": ("title", "objective", "method"),

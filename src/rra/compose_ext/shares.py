@@ -12,6 +12,8 @@ from __future__ import annotations
 
 def build(parts):
     from rra.application.services.share_desk import ShareDesk
+    from rra.application.usecases.promo_notice import PromoShareNotice
+    from rra.domain.models.project import DocKind
     from rra.domain.models.shares import SharesSettings
 
     cfg = parts.feature_config("shares", SharesSettings)
@@ -36,22 +38,18 @@ def build(parts):
         clock=parts.clock,
         forms=parts.forms,
         readers=_readers(parts),
+        notices={DocKind.PROMO: PromoShareNotice()},
     )
 
 
 def _readers(parts):
-    """본문을 항목으로 읽는 법을 따로 가진 문서 종류 — 산출내역(ADR 0115)·예상 성과(안)
-    (ADR 0123 — 고른 것만). 산출내역은 그 기능이 꺼져 있으면 문서가 잠겨 있어(ADR 0108) 읽을 일이
-    없다. 예상 성과(안)는 잠기지 않으므로 기능이 꺼져 있어도 늘 이 규칙으로 읽는다."""
+    """읽는 데 설정이 필요한 문서 종류 — 산출내역(ADR 0115, 비목 이름·순서). 나머지는 모두
+    `domain/rules/share_items.READERS`. 그 기능이 꺼져 있으면 문서가 잠겨(ADR 0108) 읽을 일이
+    없다."""
     from functools import partial
 
     from rra.domain.models.budget import DOC_KIND, BudgetSettings
-    from rra.domain.models.outcomes import DOC_KIND as OUTCOMES
-    from rra.domain.rules import outcomes_share
     from rra.domain.rules.budget_share import share_items
 
     budget = parts.feature_config("budget", BudgetSettings)
-    readers = {OUTCOMES: outcomes_share.share_items}
-    if budget.enabled:
-        readers[DOC_KIND] = partial(share_items, settings=budget)
-    return readers
+    return {DOC_KIND: partial(share_items, settings=budget)} if budget.enabled else {}

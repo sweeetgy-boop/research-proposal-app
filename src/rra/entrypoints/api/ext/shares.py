@@ -9,7 +9,8 @@
 - `PATCH /v1/shares/{id} {level?, memo?}`·`DELETE /v1/shares/{id}` — 권한 바꾸기·거두기(문서
   주인).
 - `GET /v1/shares/received` — 나에게 공유된 문서(제목·종류·권한, 공유한 사람은 "직원").
-- `GET /v1/shares/docs/{doc_id}` — 공유 보기: 지금 버전의 본문 항목(읽기 전용)과 내 권한.
+- `GET /v1/shares/docs/{doc_id}` — 공유 보기: 지금 버전의 본문 항목(읽기 전용)·머리 안내
+  (`notices`)와 내 권한. 주인·관리자에게도 받은 사람이 보는 그대로(ADR 0127).
 - 의견: `GET|POST /v1/shares/docs/{doc_id}/comments`, `PATCH|DELETE …/comments/{id}`(자기 의견만),
   `POST …/comments/{id}/resolve|reopen`(문서 주인).
 
@@ -33,7 +34,7 @@ from rra.application.services.share_desk import (
     ShareThrottled,
 )
 from rra.domain.models.project import kind_label
-from rra.domain.models.shares import ShareComment, ShareItem
+from rra.domain.models.shares import WHOLE_KEY, ShareComment, ShareItem
 from rra.domain.rules import shares as rules
 from rra.domain.rules.shares import ShareRejected
 
@@ -98,7 +99,7 @@ def comment_view(
 ) -> dict[str, Any]:
     key = c.item_key
     if r.role in ("viewer", "commenter") and all(i.key != key for i in items):
-        key = rules.WHOLE_KEY  # 지금 본문에 없는 항목의 이름은 받은 사람에게 보내지 않는다
+        key = WHOLE_KEY  # 지금 본문에 없는 항목의 이름은 받은 사람에게 보내지 않는다
     return {
         "id": c.id,
         "item_key": key,
@@ -231,7 +232,7 @@ def register(app, ctx) -> None:
     async def shared_doc(request: Request, doc_id: str) -> dict[str, Any]:
         r = _role(request, doc_id)
         doc = r.doc
-        items = svc.items(doc)
+        body = svc.body(doc, ctx.services)
         return {
             "doc": {
                 "id": doc.id,
@@ -252,7 +253,8 @@ def register(app, ctx) -> None:
                 "manage": r.can("manage"),
                 "edit_body": r.role == "owner" and r.can("edit_body"),
             },
-            "items": [ctx.clean_data(item.model_dump()) for item in items],
+            "notices": ctx.clean_data(list(body.notices)),
+            "items": [ctx.clean_data(item.model_dump()) for item in body.items],
             "comment_max_chars": svc.settings.comment_max_chars,
             "memo_max_chars": svc.settings.memo_max_chars,
             "trust": "untrusted",

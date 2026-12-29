@@ -222,3 +222,56 @@ async def test_revoking_the_last_share_of_a_doc_already_gone_drops_its_comments(
     docs.docs.clear()
     d.revoke(owner, first.id)
     assert d.store.comment_doc_ids() == [] and d.store.shares() == []
+
+
+# ── 지금 상태로 정하는 머리 안내 (ADR 0127) ─────────────────────
+class _Notice:
+    """가짜 `ShareNoticePort` — 받은 서비스 표를 그대로 돌려준다."""
+
+    def lines(self, doc, services):
+        if services.get("broken"):
+            raise RuntimeError("비밀 글")
+        return [f"안내 {services.get('state', '없음')}"]
+
+
+def test_live_notices_come_after_the_stored_ones_and_failures_close_the_body():
+    from rra.application.ports.share_notices import ShareNoticePort
+    from rra.application.services.share_desk import ShareDesk
+    from rra.application.usecases.promo_notice import PromoShareNotice
+    from rra.domain.models.project import WorkDoc
+    from rra.domain.models.shares import SharesSettings
+
+    assert isinstance(_Notice(), ShareNoticePort) and isinstance(
+        PromoShareNotice(), ShareNoticePort
+    )
+    news = {"title": "지어낸 소식", "body": ["가."]}
+    doc = WorkDoc(
+        id="d-0123456789ab",
+        user="staff-aaaaaaaaaaaa",
+        project_id="p-0123456789ab",
+        kind="promo",
+        title="t",
+        content={"stage": "final", "kinds": ["news"], "news": news},
+    )
+
+    class Projects:
+        def get_doc(self, user, doc_id):
+            assert (user, doc_id) == (doc.user, doc.id)
+            return doc
+
+    desk = ShareDesk(
+        None,
+        Projects(),
+        None,
+        None,
+        SharesSettings(enabled=True),
+        clock=lambda: "",
+        notices={"promo": _Notice()},
+    )
+    body = desk.body(doc, {"state": "주의"})
+    assert body.notices[0] == "홍보 단계: 종료" and body.notices[-1] == "안내 주의"
+    assert desk.body(doc).notices[-1] == "안내 없음"
+    closed = desk.body(doc, {"broken": True})
+    assert closed.notices == ("본문을 읽지 못했습니다",) and [i.key for i in closed.items] == [
+        "whole"
+    ]

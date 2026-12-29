@@ -59,6 +59,8 @@ export interface SharedDocView {
   level: ShareLevel | null;
   level_label: string;
   can: { comment: boolean; resolve: boolean; manage: boolean; edit_body: boolean };
+  /** 문서 머리의 안내(변리사 검토용·홍보 단계·출원 전 주의 등) — 받은 사람이 보는 그대로 */
+  notices?: string[];
   items: ShareItem[];
   comment_max_chars: number;
   memo_max_chars: number;

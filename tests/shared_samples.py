@@ -293,7 +293,7 @@ _PATENT_SOURCE = {
     "title": S,
 }
 _PATENT_BASIS = [{"key": S, "title": S, "text": S}]
-_REF = "a1b2c3d4e5f6"  # 자료 지문 — 문서 번호가 아니다
+_REF = "aaaabbbbcccc"  # 자료 지문 — 문서 번호가 아니다
 _OTHER_REF = "b2c3d4e5f6a1"
 _CATALOG = {
     "ref": _REF,
