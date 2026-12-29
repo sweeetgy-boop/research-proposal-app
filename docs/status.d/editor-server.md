@@ -1,0 +1,11 @@
+# feat/editor-server (2026-12-30, ADR 0132) 전달 사항
+
+## 전달한 것
+- `/v1/editor/{ref}` 다섯 주소(열기·자동 저장·버리기·저장·되돌리기), 계약 `docs/contracts/editor.md`. 제안서와 연구계획서. `config/editor.yaml enabled: false`.
+- 변환·판정·충돌 규칙(`domain/rules/edit_{map,cells,conflict}`), 포트 `EditableDocPort` 와 공용 시험, import-linter 계약 3건.
+- 공용 파일: `versions.section_from_pieces`, `emphasis.drop_reason`, `review.SectionReplace`, `RunManager.save_working(marks_changed=)`·`apply_edit_request` 분기,
+  `FileRunStore.item_dir`, `guest_cap.FEATURE_PREFIXES` 의 `editor`.
+
+## 병합 뒤 메인이 할 일
+- `CLAUDE.md`·`docs/status.md`·ADR 목록·`pending.md` 한 줄씩. 스위치가 꺼져 있어 `openapi.json`·`schema.d.ts` 는 바뀌지 않는다(KE-B 가 켤 때 다시 만든다).
+- KE-B 가 스위치를 켤 때 `tests/entrypoints/test_shared_view_api.py FREE_BODIES` 에 두 줄(표 칸의 글)을 더한다 — 내용은 `test_editor_api.py test_free_bodies_with_the_editor_on`.

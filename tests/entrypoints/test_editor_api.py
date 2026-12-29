@@ -226,13 +226,13 @@ async def test_bold_only_edit_is_kept_and_blocks_review(c):
 
 
 async def test_photos_follow_their_paragraph(app, c):
-    from rra.domain.models.photo import PhotoGroup, Photo
+    from rra.domain.models.photo import Photo, PhotoGroup
 
     h = await staff(c)
     rid = await drafted(c, h)
     runs = app.state.api_context.runs
     owner = runs.find_owner(rid)
-    now = await runs.get_version(owner, rid)
+    now = await runs.get_version(owner, rid, (await opened(c, h, rid))["version"])
     group = PhotoGroup(
         id="pgaaaa01",
         section="tech_importance",
