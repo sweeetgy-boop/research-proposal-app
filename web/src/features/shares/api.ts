@@ -4,6 +4,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { rawRequest, request } from "@/api/client";
 import { filenameFromDisposition } from "@/api/endpoints-format";
 import { keys } from "@/api/hooks";
+import type { PhotoGroupKind } from "@/api/types-photos";
+import type { CellKind, ColumnKind } from "@/features/photos/model";
 import { useSessionEpoch } from "@/features/notifications/sessionTag";
 
 const V = "/v1";
@@ -52,8 +54,33 @@ export interface ShareItem {
   group: string;
 }
 
+/** 제안서 본문의 사진 묶음 — 격자는 서버가 계산해 준다(초안·한글 파일과 같은 배치) */
+export interface ProposalPhotos {
+  number: number;
+  kind: PhotoGroupKind;
+  caption: string;
+  /** 이 수만큼의 문장 뒤. null = 항목 끝 */
+  after: number | null;
+  aspect: number;
+  block_share: number;
+  columns: [ColumnKind, number][];
+  cells: [CellKind, number | null][][];
+  photos: { image: string; label: string }[];
+}
+
+/** 제안서(ADR 0128)의 본문 한 항목 — 문장·굵은 구절·고른 항목 이름·확인한 그림·사진만 온다 */
+export interface ProposalItem extends Omit<ShareItem, "text"> {
+  text?: undefined;
+  sentences: { text: string; bold: string[] }[];
+  choices: string[];
+  figures: { caption: string; image: string }[];
+  photos: ProposalPhotos[];
+}
+
+export type BodyItem = ShareItem | ProposalItem;
+
 export interface SharedDocView {
-  doc: { id: string; title: string; kind: string; kind_label: string; version: number; updated_at: string; has_hwpx: boolean };
+  doc: { id: string; title: string; kind: string; kind_label: string; version?: number; updated_at: string; has_hwpx: boolean };
   role: ShareRole;
   role_label: string;
   level: ShareLevel | null;
@@ -61,7 +88,7 @@ export interface SharedDocView {
   can: { comment: boolean; resolve: boolean; manage: boolean; edit_body: boolean };
   /** 문서 머리의 안내(변리사 검토용·홍보 단계·출원 전 주의 등) — 받은 사람이 보는 그대로 */
   notices?: string[];
-  items: ShareItem[];
+  items: BodyItem[];
   comment_max_chars: number;
   memo_max_chars: number;
 }

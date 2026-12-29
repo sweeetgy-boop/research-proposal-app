@@ -27,6 +27,7 @@ CONTRACT = {
     ("DELETE", "/v1/shares/{share_id}"),
     ("GET", "/v1/shares/received"),
     ("GET", "/v1/shares/docs/{doc_id}"),
+    ("GET", "/v1/shares/docs/{doc_id}/images/{key}"),
     ("GET", "/v1/shares/docs/{doc_id}/comments"),
     ("POST", "/v1/shares/docs/{doc_id}/comments"),
     ("PATCH", "/v1/shares/docs/{doc_id}/comments/{comment_id}"),

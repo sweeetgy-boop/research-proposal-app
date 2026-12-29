@@ -17,11 +17,16 @@ from rra.domain.models import patents, promo, slides
 from rra.domain.models.budget import EstimateResult
 from rra.domain.models.budget_reference import BudgetReference
 from rra.domain.models.feasibility import FeasibilityReview, OverlapRow, SelfCheck
+from rra.domain.models.figure_job import FigureJob
+from rra.domain.models.marks import VersionMarks
 from rra.domain.models.outcomes import OutcomesContent
 from rra.domain.models.plans import BudgetInput, BudgetResult, PlanInfo, SelfEval
 from rra.domain.models.proposal_values import ParsedProposal
 from rra.domain.models.refine import RefineContent
 from rra.domain.models.report_upload import ReportRead
+from rra.domain.models.review import DraftVersion
+from rra.domain.models.run import RunState
+from rra.domain.models.selection import Confirmation
 from rra.domain.models.trend_report import CatalogEntry, ReportContent
 from rra.domain.rules import report_upload
 from rra.domain.rules.plans import BudgetContext
@@ -118,11 +123,25 @@ def at(value: Any, path: str) -> list[Any]:
     return found
 
 
+# 제안서(ADR 0128)는 작업 문서가 아니라 제안서 폴더의 여러 파일이다
+# (`tests/shared_proposal_samples`)
+STORED_PROPOSAL: dict[str, type[BaseModel]] = {
+    "version": DraftVersion,
+    "confirmation": Confirmation,
+    "state": RunState,
+    "marks": VersionMarks,
+    "job": FigureJob,
+}
+
+
 def gaps(kind: str, content: Mapping[str, Any], meta: Mapping[str, Any]) -> list[str]:
     """시험 자료에 없거나 표식이 없는 저장 칸."""
-    root = {"content": content, "meta": meta}
+    return gaps_in(STORED[kind], {"content": content, "meta": meta})
+
+
+def gaps_in(shapes: Mapping[str, Any], root: Mapping[str, Any]) -> list[str]:
     out: list[str] = []
-    for path, shape in STORED[kind].items():
+    for path, shape in shapes.items():
         rows = at(root, path)
         if isinstance(shape, tuple):
             out += [f"{path}.{n}" for n in shape if not any(n in r for r in rows)]
