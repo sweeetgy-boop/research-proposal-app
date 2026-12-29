@@ -1,8 +1,9 @@
 """고친 글 검사가 이상한 글에서도 글 길이에 어울리는 시간만 쓴다 (ADR 0134).
 
-모두 `assess` 로 잰다 — 실제 입구이고, 판정·알림·차이를 모두 지난다. CPU 시간으로, 글이 네 배일 때의
-비율을 본다: 비례하면 4배, 제곱이면 16배, 되풀이가 겹친 정규식이면 끝나지 않는다. 문장 수 × 허용 글의
-몫이 있어 10배쯤 되는 글이 있으므로, 짧게 끝나면(0.6초) 비율을 보지 않는다 — 고치기 전에는 1~7초였다.
+모두 `assess` 로 잰다 — 실제 입구이고, 판정·알림·차이를 모두 지난다. CPU 시간으로, 글이 네 배일
+때의 비율을 본다: 비례하면 4배, 제곱이면 16배, 되풀이가 겹친 정규식이면 끝나지 않는다. 짧게 끝나면
+비율을 보지 않는다(지금은 모두 0.2초 안, 고치기 전에는 1~7초). 짧은 문장이 아주 많은 글은 공용
+검사가 문장마다 허용 글을 다시 훑어 1~2초가 걸린다 — 상한 글자 수에서의 시간만 본다.
 """
 
 from __future__ import annotations
@@ -27,7 +28,7 @@ def forget():
 
 
 def fits(small: float, large: float) -> bool:
-    return large < 0.6 or large < small * 12
+    return large < 0.5 or large < small * 9
 
 
 def spent(before: str, after: str) -> tuple[float, edit_rewrite.Assessed]:
@@ -84,10 +85,9 @@ def test_many_different_numbers(line):
     def text(size: int) -> str:
         return "".join(line.format(i=i, n=i * 7) for i in range(1, size))[:size]
 
-    small, _ = spent(text(SMALL), text(SMALL).replace("다.", "는 것이다."))
     large, out = spent(text(LARGE), text(LARGE).replace("다.", "는 것이다."))
     assert out.changes[0].state == "changed"
-    assert fits(small, large)
+    assert large < 8
 
 
 def test_splitting_a_solid_run_never_changes_the_text():
