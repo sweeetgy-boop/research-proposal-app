@@ -141,6 +141,8 @@ stages:
   workspace: {provider: gemini, max_tokens: 4000, wait: {seconds: 60, retries: 1}}
   # 연구보고서 본문 (ADR 0137) — 절마다 자료 묶음 하나를 보내고 문단 여러 개를 받는다
   final_report: {provider: gemini, max_tokens: 8000, wait: {seconds: 90, retries: 1}}
+  # 편집 화면의 고른 문단 고치기(ADR 0134, config/editor.yaml ai) = 이름표 main. 실패하면 clarify(로컬)가 대신한다
+  editor: {provider: gemini, max_tokens: 8000, wait: {seconds: 60, retries: 1}}
   # [G] 그림 명세(JSON) 작성 = 로컬 모델. 교정 재요청 1회 뒤에도 실패하면 compose.fallback 과 같은 provider 가 대신 쓴다
   figures: {max_tokens: 1500}
 
@@ -171,6 +173,8 @@ recommend:
   self_overlap: warn
 external_llm:
   include_internal: true     # 사내(internal) 근거·문장을 외부 검토 LLM 에 보낼지. false 면 "검토 제외"
+  # false 로 바꾸기 전에 먼저 막을 것(ADR 0134): 편집 화면에서 사내 근거가 달린 문단을 나눠 고쳐 저장하면
+  # 새 문단에는 근거 표시가 이어지지 않아, 다음에 고칠 때 사내 글인지 알 수 없다(그대로 외부로 나간다).
 
 # Q8 cross-encoder reranker (pipeline.reranker 가 켜져 있을 때만 로드). 모델은 ~/models/ 에 두고 저장소에 넣지 않는다.
 # BAAI/bge-reranker-v2-m3: Apache-2.0 라이선스(HF 모델 카드 2026-10-27 확인, 업무 이용 허용). 하이브리드 상위 k×4 를 다시 순위 매긴다.

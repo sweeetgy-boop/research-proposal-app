@@ -28,7 +28,15 @@ from rra.domain.models.final_report import (
 from rra.domain.models.final_report_settings import PageSettings, WritingSettings
 from rra.domain.models.final_report_work import Missing, NumberConflict, SourceUnit
 from rra.domain.models.source_doc import SourceBlock, SourceDoc
-from rra.domain.rules import citation_check, number_conflicts, planned_lines, trust
+from rra.domain.rules import (
+    citation_check,
+    edit_meaning,
+    edit_measures,
+    edit_tense,
+    number_conflicts,
+    planned_lines,
+    trust,
+)
 from rra.domain.rules import invented_claims as claims
 from rra.domain.rules.doc_refs import has_internal_id
 from rra.domain.rules.foreign_script import foreign_script_chars
@@ -61,6 +69,7 @@ REASONS: dict[str, str] = {
     "policy_name": "자료에 없는 정책·법령·사업 이름이 들어 있습니다.",
     "superlative": "자료에 없는 내세우는 말이 들어 있습니다.",
     "result": "자료에 없는 결과를 이미 이룬 것처럼 썼습니다.",
+    "reversed": "자료와 반대되는 말입니다.",
     "unrelated": "자료에 없는 내용입니다.",
     "old_number": "자료의 옛 표·그림 번호가 남았습니다.",
     "pointer": "없는 표·그림을 가리킵니다.",
@@ -442,8 +451,13 @@ def sentence_problem(text: str, allowed: Sequence[str], cfg: WritingSettings) ->
         return None  # 원문 그대로 — 인용 표시가 따로 붙는다
     if (why := claims.invented(text, allowed)) is not None:
         return why
-    if result_claims(text, allowed):
+    # 편집 화면의 AI 고치기와 같은 검사(ADR 0134) — 계획을 실적으로, 뜻·조건을 거꾸로, 단위를 다르게
+    if result_claims(text, allowed) or edit_tense.achieved(text, whole):
         return "result"
+    if edit_meaning.flipped(text, whole) or edit_measures.flipped_bounds(text, whole):
+        return "reversed"
+    if edit_measures.wrong(text, allowed):
+        return "number"
     if shared_words(text, allowed) < cfg.min_shared_words:
         return "unrelated"
     return None

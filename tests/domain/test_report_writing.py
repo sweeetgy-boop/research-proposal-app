@@ -106,6 +106,23 @@ def test_sentences_the_source_does_not_say(text, why):
     assert not got.kept and got.dropped[0][1] == why, got
 
 
+@pytest.mark.parametrize(
+    ("source", "text", "why"),
+    [
+        ("감지기를 12곳에 설치할 계획이다.", "감지기를 12곳에 설치하였다.", "result"),
+        ("환기량을 늘리면 온도가 내려간다.", "환기량을 줄이면 온도가 내려간다.", "reversed"),
+        ("절연저항이 10MΩ 이상이면 쓴다.", "절연저항이 10MΩ 이하이면 쓴다.", "reversed"),
+        ("절연저항이 10MΩ 이상이면 쓴다.", "절연저항이 10kΩ 이상이면 쓴다.", "number"),
+        ("점검은 월 1회 한다.", "점검은 주 1회 한다.", "number"),
+        ("감지기를 12곳에 설치할 계획이다.", "감지기를 12곳에 설치할 예정이다.", None),
+        # 단위를 바꿔 적은 것도 받지 않는다 — 보고서의 수는 자료에 적힌 그대로 옮긴다
+        ("점검한 거리는 1.5km였다.", "거리 1,500m를 점검하였다.", "number"),
+    ],
+)
+def test_what_a_sentence_means_must_be_what_the_source_says(source, text, why):
+    assert rw.sentence_problem(text, [source], CFG) == why
+
+
 def test_only_the_bad_sentence_is_lost():
     got = ask("막힘은 석 달 안에 다시 나타났다. 비용은 40% 줄었다.", "p3")
     assert got.kept == ("막힘은 석 달 안에 다시 나타났다.",) and len(got.dropped) == 1

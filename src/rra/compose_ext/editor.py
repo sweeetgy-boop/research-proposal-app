@@ -28,6 +28,7 @@ def build(parts):
         WorkingRejected,
     )
     from rra.application.usecases.edit_document import EditDocument
+    from rra.application.usecases.editor_tools import EditorTools
     from rra.config_loader import render_slots
     from rra.domain.models.plans import PLAN_FORM, PROPOSAL_FORM
     from rra.domain.rules import plan_budget, plans
@@ -48,28 +49,54 @@ def build(parts):
     unknown = sorted(set(cfg.documents) - set(profiles) - {"proposal"})
     if unknown:
         raise ValueError(f"config/editor.yaml documents: 다룰 수 없는 문서 종류 {unknown}")
-    return EditDocument(
-        [
-            ProposalEditor(
-                parts.runs,
-                parts.forms[PROPOSAL_FORM],
-                cfg,
-                body=slots["text"],
-                chosen={f"strategy_{part}": part for part in strategy},
-                strategy=parts.runs.generate.strategy,
-                confirmation=parts.store.load_confirmation,
-                errors=SaveErrors(
-                    raced=(VersionConflict,), closed=(WorkingRejected,), refused=(EditRejected,)
-                ),
-                bullet=slots.get("paragraph_bullet") or "",
+    docs = [
+        ProposalEditor(
+            parts.runs,
+            parts.forms[PROPOSAL_FORM],
+            cfg,
+            body=slots["text"],
+            chosen={f"strategy_{part}": part for part in strategy},
+            strategy=parts.runs.generate.strategy,
+            confirmation=parts.store.load_confirmation,
+            errors=SaveErrors(
+                raced=(VersionConflict,), closed=(WorkingRejected,), refused=(EditRejected,)
             ),
-            FormDocEditor(
-                parts.projects,
-                {k: p for k, p in profiles.items() if k in cfg.documents},
-                cfg,
-                errors=SaveErrors(raced=(DocConflict,), closed=(), refused=(DocRejected,)),
-            ),
-        ],
-        FileEditMemo(parts.store.item_dir),
-        clock=parts.clock,
+            bullet=slots.get("paragraph_bullet") or "",
+        ),
+        FormDocEditor(
+            parts.projects,
+            {k: p for k, p in profiles.items() if k in cfg.documents},
+            cfg,
+            errors=SaveErrors(raced=(DocConflict,), closed=(), refused=(DocRejected,)),
+        ),
+    ]
+    memos = FileEditMemo(parts.store.item_dir)
+    return EditorTools(
+        desk=EditDocument(docs, memos, clock=parts.clock),
+        rewriter=_rewriter(parts, cfg.ai, docs, memos),
+    )
+
+
+def _rewriter(parts, cfg, docs, memos):
+    """고른 문단을 AI 로 고치기 (ADR 0134). 꺼져 있으면 None — 그 주소가 없다."""
+    if not cfg.enabled:
+        return None
+    from rra.adapters.editing import ProposalGrounds
+    from rra.application.usecases.rewrite_passage import RewritePassage
+    from rra.config_loader import review_policy
+
+    fake_llm = None
+    if parts.fake:
+        from rra.adapters.fake.editor import FakeEditorLLM
+
+        fake_llm = FakeEditorLLM()
+    return RewritePassage(
+        docs,
+        memos,
+        [ProposalGrounds(parts.runs, parts.store.load_snapshot)],
+        ask=parts.ask("editor", fake_llm=fake_llm),
+        system=parts.prompts.named("edit_rewrite"),
+        settings=cfg,
+        mark=lambda: parts.new_token(4),
+        send_internal=review_policy(parts.settings)["include_internal"],
     )

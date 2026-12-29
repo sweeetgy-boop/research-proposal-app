@@ -375,6 +375,42 @@ forbidden_modules = ["os", "shutil", "tempfile", "yaml", "zipfile", "rra.applica
                      "rra.domain.models.run"]
 allow_indirect_imports = true
 
+# 연구보고서 만들기 (ADR 0137): 규칙은 순수하고, 쓰는 흐름은 포트로만 바깥을 본다.
+[[tool.importlinter.contracts]]
+name = "final report rules are pure — no file, no clock, no adapter"
+type = "forbidden"
+source_modules = ["rra.domain.models.final_report", "rra.domain.models.final_report_work",
+                  "rra.domain.models.final_report_settings", "rra.domain.rules.report_layout",
+                  "rra.domain.rules.report_notices", "rra.domain.rules.source_refs",
+                  "rra.domain.rules.source_outline", "rra.domain.rules.number_conflicts",
+                  "rra.domain.rules.citation_check", "rra.domain.rules.report_front",
+                  "rra.domain.rules.report_writing", "rra.domain.rules.report_edit",
+                  "rra.domain.rules.report_share"]
+forbidden_modules = ["os", "shutil", "tempfile", "yaml", "time", "datetime", "random", "secrets",
+                     "logging", "zipfile", "httpx", "rra.domain.models.run",
+                     "rra.domain.models.report_upload"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "final report flow knows only ports — never the run manager or another feature"
+type = "forbidden"
+source_modules = ["rra.application.services.final_report_desk",
+                  "rra.application.usecases.plan_report", "rra.application.usecases.compose_report",
+                  "rra.application.ports.source_store", "rra.application.ports.final_report_renderer"]
+forbidden_modules = ["os", "shutil", "tempfile", "yaml", "zipfile", "httpx",
+                     "rra.application.services.run_manager", "rra.application.services.share_desk",
+                     "rra.application.usecases.read_report_hwpx",
+                     "rra.application.usecases.live_search",
+                     "rra.application.ports.repository", "rra.application.ports.embedding"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "final report store only keeps files — never AI, HTTP, database or rendering"
+type = "forbidden"
+source_modules = ["rra.adapters.final_report"]
+forbidden_modules = ["rra.adapters.llm", "rra.adapters.persistence", "rra.adapters.rendering",
+                     "rra.adapters.parsing", "rra.adapters.auth", "rra.adapters.notify", "httpx"]
+
 # 편집 화면(ADR 0132): 저장은 조립이 넘긴 관리자의 기존 길로만 — AI·검색·출력·다른 저장소를 모른다.
 [[tool.importlinter.contracts]]
 name = "editing adapters save only through the managers they are given"
@@ -401,6 +437,28 @@ forbidden_modules = ["rra.application.services", "rra.application.ports.llm",
                      "rra.application.ports.live_search", "rra.domain.models.plans",
                      "rra.domain.rules.plans", "rra.domain.rules.plan_budget",
                      "rra.domain.models.project", "rra.domain.models.run"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "rewrite rules are pure text checks — no I/O, no clock, no AI"
+type = "forbidden"
+source_modules = ["rra.domain.models.edit_rewrite", "rra.domain.rules.edit_rewrite",
+                  "rra.domain.rules.edit_words", "rra.domain.rules.edit_measures",
+                  "rra.domain.rules.edit_tense", "rra.domain.rules.edit_meaning"]
+forbidden_modules = ["os", "shutil", "tempfile", "yaml", "json", "random", "secrets", "time",
+                     "datetime", "logging", "httpx"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "rewrite use case only proposes — it cannot reach anything that saves or searches"
+type = "forbidden"
+source_modules = ["rra.application.usecases.rewrite_passage", "rra.application.ports.edit_ai"]
+forbidden_modules = ["rra.application.usecases.edit_document",
+                     "rra.application.services", "rra.application.ports.repository",
+                     "rra.application.ports.run_store", "rra.application.ports.live_search",
+                     "rra.application.ports.llm", "rra.domain.models.project",
+                     "rra.domain.models.run", "os", "shutil", "tempfile", "yaml", "time", "secrets",
+                     "httpx"]
 allow_indirect_imports = true
 
 [tool.bandit]
