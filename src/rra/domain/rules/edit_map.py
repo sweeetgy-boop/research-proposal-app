@@ -12,8 +12,9 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from itertools import groupby
 from typing import Any
 
 from rra.domain.models.draft import Section
@@ -36,7 +37,7 @@ from rra.domain.models.form import FormSection
 from rra.domain.rules import emphasis
 from rra.domain.rules import forms as form_rules
 from rra.domain.rules.llm_output import clean_sentence
-from rra.domain.rules.versions import Piece, section_from_pieces
+from rra.domain.rules.versions import Piece, dropped_evidence, section_from_pieces
 
 _ID = re.compile(r"s(\d{1,6}):([a-z][a-z0-9_]*):(\d{1,4})")
 BLOCK_CHANGED = "block_changed"
@@ -49,6 +50,14 @@ BLOCK_MESSAGES = {
 _BREAKS = re.compile("\r\n|[\r\x0b\x0c\x1c-\x1e\x85\u2028\u2029]")
 TEXT_CLEANED = "text_cleaned"
 CLEANED_MESSAGE = "글 안의 강조 기호(**)나 자료 출처 표시를 지우고 저장했습니다."
+EVIDENCE_DROPPED = "evidence_dropped"
+EVIDENCE_MESSAGE = (
+    "짧은 문장을 다른 문단에 합치면서 그 문장의 근거 연결이 빠졌습니다. "
+    "근거가 필요하면 확인해 주십시오."
+)
+_BLANK_LINES = re.compile(r"\n{2,}")
+# 정리하면(강조 기호·출처 표시) 줄어드는 글이 있어, 정리하기 전에는 상한의 두 배까지 받는다
+_ROUGH = 2
 _SETTLE_ROUNDS = 3
 
 
@@ -135,15 +144,8 @@ def plain(runs: Iterable[EditRun]) -> str:
 
 def merged_runs(runs: Iterable[EditRun]) -> list[tuple[str, bool]]:
     """이웃한 같은 꾸밈의 조각을 합친 것 — 편집기가 조각을 어떻게 나눠 보내도 같은 값."""
-    out: list[tuple[str, bool]] = []
-    for r in runs:
-        if not r.text:
-            continue
-        if out and out[-1][1] == r.bold:
-            out[-1] = (out[-1][0] + r.text, r.bold)
-        else:
-            out.append((r.text, r.bold))
-    return out
+    groups = groupby((r for r in runs if r.text), key=lambda r: r.bold)
+    return [("".join(r.text for r in same), bold) for bold, same in groups]
 
 
 def fingerprint(blocks: Iterable[EditBlock]) -> list[Any]:
@@ -207,19 +209,30 @@ def _notice(code: str, key: str, block: str, text: str = "", message: str = "") 
 
 def flatten(cell: EditCell, blocks: Iterable[EditBlock]) -> Flat:
     """글 칸(line·lines)의 블록(`own_only` 를 지난 것) → 문단들. 그림은 버리고(보기만), 허용하지
-    않은 제목·목록·표는 문단으로 바꿔 알린다. 문단 안 줄바꿈은 문단 나눔이다."""
+    않은 제목·목록·표는 문단으로 바꿔 알린다. 문단 안 줄바꿈은 문단 나눔이다.
+
+    정리·변환은 글이 길수록 오래 걸리므로 **여기서 먼저** 줄 수·글자 수를 본다(`_Rough`)."""
     out = Flat()
     taken: set[str] = set()
+    steps: dict[str, int] = {}  # 번호 앞부분마다 다음에 줄 순번
+    rough = _Rough(cell)
 
     def add(block: str, runs: Iterable[EditRun], origin: str | None = None) -> None:
         for n, piece in enumerate(_split_lines(runs)):
+            text = plain(piece)
+            if text.strip():
+                rough.add(text)
+            elif n:
+                continue  # 빈 줄 — 저장되지 않는다
             new = block
             source = origin
             if n or block in taken:
                 source = origin or block
-                step = 1
-                while (new := f"n:{block[:60]}:{step}") in taken:
+                head = f"n:{block[:60]}"
+                step = steps.get(head, 1)
+                while (new := f"{head}:{step}") in taken:
                     step += 1
+                steps[head] = step + 1
             taken.add(new)
             out.paragraphs.append(EditParagraph(id=new, runs=piece, split_from=source))
 
@@ -243,29 +256,62 @@ def flatten(cell: EditCell, blocks: Iterable[EditBlock]) -> Flat:
     return out
 
 
-def _split_lines(runs: Iterable[EditRun]) -> list[list[EditRun]]:
-    lines: list[list[EditRun]] = [[]]
+def _split_lines(runs: Iterable[EditRun]) -> Iterator[list[EditRun]]:
+    line: list[EditRun] = []
     for r in runs:
-        parts = _BREAKS.sub("\n", r.text).replace("\t", " ").split("\n")
-        for i, part in enumerate(parts):
+        text = _BREAKS.sub("\n", r.text).replace("\t", " ")
+        for i, part in enumerate(_BLANK_LINES.sub("\n", text).split("\n")):
             if i:
-                lines.append([])
+                yield line
+                line = []
             if part:
-                lines[-1].append(EditRun(text=part, bold=r.bold))
-    return lines
+                line.append(EditRun(text=part, bold=r.bold))
+    yield line
+
+
+class _Rough:
+    """정리하기 전에 보는 크기. 정확한 상한은 정리한 글로 다시 본다(`_check_size`)."""
+
+    def __init__(self, cell: EditCell):
+        self.cell = cell
+        self.now = [
+            plain(b.runs) for b in cell.blocks if isinstance(b, EditParagraph) and not b.locked
+        ]
+        self.lines = self.chars = 0
+
+    def add(self, text: str) -> None:
+        cell, allow = self.cell, self.cell.allow
+        self.lines += 1
+        size = len(" ".join(text.split()))
+        if cell.shape == "line":  # 줄을 띄어쓰기로 이어 문단 하나가 된다
+            self.chars += size + bool(self.chars)
+            size, where = self.chars, 1
+        else:
+            where = self.lines
+            if self.lines > _ROUGH * max(allow.max_blocks, len(self.now)):
+                raise _too_many(cell)
+        if size > _ROUGH * allow.max_chars and text not in self.now:
+            raise _too_long(cell, where, size)
+
+
+def _too_many(cell: EditCell) -> CellRejected:
+    return CellRejected(f"{cell.title}: 문단은 {cell.allow.max_blocks}개까지입니다.")
+
+
+def _too_long(cell: EditCell, number: int, size: int) -> CellRejected:
+    return CellRejected(
+        f"{cell.title}: {number}번째 문단이 너무 깁니다 ({size}자 > {cell.allow.max_chars}자)."
+    )
 
 
 def _check_size(cell: EditCell, texts: Sequence[str]) -> None:
     """상한은 고친 글에만 — 전부터 넘던 문단이 있어도 그 칸의 다른 문단은 고칠 수 있다."""
     now = [plain(b.runs) for b in cell.blocks if isinstance(b, EditParagraph) and not b.locked]
     if len(texts) > max(cell.allow.max_blocks, len(now)):
-        raise CellRejected(f"{cell.title}: 문단은 {cell.allow.max_blocks}개까지입니다.")
+        raise _too_many(cell)
     for i, text in enumerate(texts):
         if len(text) > cell.allow.max_chars and text not in now:
-            raise CellRejected(
-                f"{cell.title}: {i + 1}번째 문단이 너무 깁니다 "
-                f"({len(text)}자 > {cell.allow.max_chars}자)."
-            )
+            raise _too_long(cell, i + 1, len(text))
 
 
 def _bold_phrases(
@@ -396,6 +442,10 @@ def apply_to_sections(
         section = section_from_pieces(base, pieces)
         if section is base:
             continue
+        notices += [
+            _notice(EVIDENCE_DROPPED, key, kept[n].id, clean_sentence(text), EVIDENCE_MESSAGE)
+            for n, text in dropped_evidence(base, pieces)
+        ]
         changed[key] = section
         paragraphs[key] = kept
         for i, piece in enumerate(pieces):

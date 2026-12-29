@@ -7,6 +7,7 @@
 **2026-12-30 바뀐 곳(독립 검토 반영)**: `leftover` 가 목록이 됐다(1·6절) · 저장 응답에 `late`(4절) · 새 알림 `text_cleaned`·`memo_unreadable`·
 `leftover_many`(3·7절) · 413 `edit_too_large`·503 `edit_unavailable`(5절) · 한 요청에 같은 칸 두 번은 422(4절) · `DELETE …/working` 의 `what`·`id`(4절) ·
 `rev` 는 큰 수일 수 있다(4절) · 되돌린 뒤에는 다시 연다(4절).
+**재확인 반영**: 새 알림 `evidence_dropped`(3절) · `DELETE …/working` 의 `id` 는 `what=leftover` 와 함께만, 아니면 422(4절) · ④ 가 불러와 함께 돌려보낸 글은 ④ 의 글로 치지 않는다(6절).
 
 원칙 하나: **저장의 진실은 지금 있는 것뿐이다**(제안서 문장, 작업 문서 `content`). 중립 문서는 주고받는 꼴이고, 편집기(Tiptap)의 JSON·HTML 은 서버로
 오지 않는다.
@@ -61,7 +62,8 @@
 - 새 문단의 번호는 화면이 만든다(`n:` 으로 시작, 40자까지, 한 문서 안에서 겹치지 않게).
 - 문단을 **나누면** 앞 조각은 원래 번호, 뒤 조각은 새 번호 + `"from": "<원래 번호>"`. 조각이 원래 글에 그대로 있으면 근거를 이어받는다(같은 번호를 두 번 보내도 나눔으로 본다).
 - **합치면** 남은 문단의 번호만 보내면 된다 — 사라진 문단의 글이 합친 문단에 그대로 들어 있으면 그 근거도 더해진다. 남은 문단에 **전부터 있던 말**이면
-  합친 것이 아니다(근거를 더하지 않는다). 짧은 문단(공백 포함 10자 미만)은 합쳐도 근거를 잇지 않는다.
+  합친 것이 아니다(근거를 더하지 않는다). 짧은 문단(공백 포함 10자 미만)은 합쳐도 근거를 잇지 않는다 — 그 문단에
+  근거가 있었으면 `evidence_dropped` 로 알린다.
 - 바로 앞 버전의 번호(`s<앞 버전>:…`)로 보내도 마지막 [저장]의 번호 표로 이어 준다. 그래도 응답의 `id_map` 은 바로 적용한다.
 - 번호를 모르는 문단은 글이 같은 원래 문단이 있으면 그것으로 본다(기존 `versions.py` 규칙), 아니면 제안자가 쓴 새 글이다.
 - 문단 안 줄바꿈은 제안서·연구계획서에서 **문단 나눔으로 저장**된다(한 줄 칸은 빈칸 하나로). Shift+Enter 를 새 문단으로 다루는 편이 낫다.
@@ -96,7 +98,8 @@
 `code`: `bold_too_short`·`bold_too_long`·`bold_whole`(문단의 60% 넘음)·`bold_not_first`(문단 안 같은 말의 첫 자리가 아님)·`bold_paragraph_limit`(문단에 2곳)·
 `bold_cell_limit`(칸 전체 문단 수)·`bold_repeated`(문서에서 이미 굵은 구절)·`bold_app_text`(앱이 쓴 문장)·`bold_not_allowed`(그 칸은 굵게 없음)·
 `block_changed`(제목·목록·표를 문단으로 바꿈)·`text_cleaned`(글 안의 `**` 나 자료 출처 표시를 지우고 저장함 — `text` 에 저장된 글의 앞 200자. 화면은 그 문단의
-글을 저장된 글로 바꿔 보이거나 알리기만 한다. 띄어쓰기만 정리한 것은 알리지 않는다). 연구계획서는 한글 파일에 굵게가 나가지 않아 굵게를 받지 않는다.
+글을 저장된 글로 바꿔 보이거나 알리기만 한다. 띄어쓰기만 정리한 것은 알리지 않는다)·`evidence_dropped`(짧은 문단을 합치면서 그 근거 연결이 빠짐 — `block` 은 합친 문단, `text` 는 합쳐진 짧은 글.
+자동 저장에서는 처음 한 번, [저장]에서는 늘 알린다). 연구계획서는 한글 파일에 굵게가 나가지 않아 굵게를 받지 않는다.
 
 ## 4. 주소
 
@@ -107,7 +110,7 @@
 | `GET /v1/editor/{ref}` | | 중립 문서(자동 저장해 둔 글을 얹은 것) |
 | `GET /v1/editor/{ref}?version=N` | | 그 버전의 중립 문서, `editable: false`, 작업 사본 없이 |
 | `PUT /v1/editor/{ref}/working` | `{base_version, base_rev, screen, seq, cells}` | **자동 저장** `{version, rev, saved, late, saved_at, rebased, id_map, notices}` |
-| `DELETE /v1/editor/{ref}/working?base_version=&base_rev=&what=&id=` | | 버리기 `{version, rev}`. `what`: `all`(기본 — 자동 저장해 둔 글과 남은 글 모두)·`working`(자동 저장해 둔 글만)·`leftover`(남은 글만, `id` 를 주면 그 하나만). 번호가 다르면 409 — 보지 못한 글을 지우지 않는다 |
+| `DELETE /v1/editor/{ref}/working?base_version=&base_rev=&what=&id=` | | 버리기 `{version, rev}`. `what`: `all`(기본 — 자동 저장해 둔 글과 남은 글 모두)·`working`(자동 저장해 둔 글만)·`leftover`(남은 글만, `id` 를 주면 그 하나만). `id` 를 `what=leftover` 없이 보내면 422 — 아무것도 지우지 않는다. 번호가 다르면 409 — 보지 못한 글을 지우지 않는다 |
 | `POST /v1/editor/{ref}/versions` | 위와 같음 + `note`(200자) | **[저장]** `{version, rev, saved, late, saved_at, rebased, id_map, notices}` — 같은 내용이면 `saved: false, late: false`, 버전 그대로 |
 | `POST /v1/editor/{ref}/restore` | `{version, base_version, base_rev}` | 그 버전의 내용으로 새 버전 `{version, rev, saved}`. 글이 통째로 바뀌므로 번호 표가 없다 — **화면은 `GET` 으로 다시 연다**. 쓰던 글은 `leftover` 로 간다 |
 
@@ -181,6 +184,7 @@
 
 - 생기는 때: 글이 바뀐 새 버전이 생김 · 되돌리기 · 기존 ④ 화면이 임시 저장을 바꿔 쓰거나 버림(④ 의 새 임시 저장에 없거나 글이 다른 칸) · 설정이 바뀌어 얹을 수 없게 됨.
 - 지금 버전의 글과 같은 칸, 이미 목록에 있는 같은 글은 다시 쌓지 않는다. ④ 화면이 **자기가** 둔 임시 저장을 고치거나 버린 것도 쌓지 않는다.
+  ④ 가 편집 화면의 글을 불러와 그대로 함께 돌려보낸 것은 여전히 편집 화면의 글이다 — 뒤에 ④ 가 빼거나 바꾸면 쌓는다.
 - 20묶음까지. 넘으면 가장 오래된 둘을 한 묶음으로 **합친다**(글은 지우지 않는다) — 이때부터 `notices` 에 `leftover_many`. 서버가 스스로 지우는 일은 없다.
 
 기존 ④ 편집 화면이 임시 저장을 바꾸면 그 글이 여기에도 보인다(같은 작업 사본을 쓴다). 열려 있던 편집 화면의 다음 저장은 409 `working` 이다.

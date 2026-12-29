@@ -5,6 +5,7 @@
 - 변환·판정·충돌 규칙(`domain/rules/edit_{map,cells,conflict}`), 포트 `EditableDocPort` 와 공용 시험, import-linter 계약 3건.
 - 공용 파일: `versions.section_from_pieces`, `emphasis.drop_reason`, `review.SectionReplace`, `RunManager.save_working(marks_changed=)`·`apply_edit_request` 분기,
   `RunStorePort.item_dir`(구현 3개), `guest_cap.FEATURE_PREFIXES` 의 `editor`, `composition._workspace_body_limits`(편집 저장 두 주소의 몸통 상한 — 켰을 때만).
+- 공용 글 정리: `emphasis.extract`·`llm_output.strip_doc_fragments` 의 식을 되돌아가지 않게 바꿨다(결과는 같다) — 짧은 글 하나로 서버가 멈추던 문제는 **운영 중인 ④ 저장에도 있었다**.
 - 공유 점검 시험: 꺼진 기능의 주소(틀이 늘 404)를 "숨긴 경로"로 세지 않게 한 줄, `shared_crawl.SHAPED` 에 `cells`. 편집 화면을 켠 앱으로도 같은 점검을 돌린다.
 
 ## 병합 뒤 메인이 할 일

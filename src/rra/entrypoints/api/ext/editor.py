@@ -45,6 +45,7 @@ UNAVAILABLE = (
     "지금은 저장해 둔 글을 읽거나 쓰지 못합니다. 글은 화면에 그대로 있습니다. "
     "잠시 뒤 다시 해 주십시오."
 )
+ID_ONLY_LEFTOVER = "하나만 버리는 것은 남은 글에서만 됩니다. 아무것도 지우지 않았습니다."
 MAX_REV = 2**53 - 1  # 화면(자바스크립트)이 정확히 나타내는 가장 큰 수
 BAD_CELLS = "보낸 글의 모양을 확인해 주십시오."
 
@@ -195,6 +196,8 @@ def register(app, ctx) -> None:
     ) -> Any:
         async def work():
             owner, rid = await _own(request, ref)
+            if entry and what != "leftover":  # 하나만 지우려던 것이 전부 지우기가 되지 않게
+                raise ApiProblem(422, ID_ONLY_LEFTOVER, code="edit_rejected")
             out = await desk.discard(
                 owner,
                 rid,
