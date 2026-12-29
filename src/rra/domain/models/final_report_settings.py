@@ -1,7 +1,7 @@
 """연구보고서의 설정 — `config/final_report.yaml` (ADR 0137).
 
-`layout` 은 수행기준 제28조·별지 제8호에서 옮긴 **값**이다. 렌더러(한글 파일)와 화면이 같은 것을 읽고,
-코드에는 크기·글꼴·차례를 적지 않는다. 구성을 더하거나 차례를 바꾸는 것은 `components` 의 줄이다.
+`layout` 은 수행기준 제28조·별지 제8호에서 옮긴 **값**이다. 렌더러와 화면이 같은 것을 읽고, 코드에는
+ 크기·글꼴·차례를 적지 않는다. 구성을 더하거나 차례를 바꾸는 것은 `components` 의 줄이다.
 """
 
 from __future__ import annotations
@@ -170,6 +170,9 @@ class WritingSettings(_Config):
     concurrency: int = Field(default=3, ge=1, le=16)  # 장 안에서 동시에 쓰는 묶음
     max_paragraphs: int = Field(default=12, ge=1)  # 답 하나의 문단 수
     max_paragraph_chars: int = Field(default=1500, ge=100)
+    # 문장의 낱말 가운데 근거 글에 있는 것이 이보다 적으면 버린다 — 수도 이름도 없이 지어낸 문장
+    min_shared_words: float = Field(default=0.5, ge=0, le=1)
+    max_jobs: int = Field(default=2, ge=1, le=8)  # 동시에 쓰는 보고서 수
     quote_chars: int = Field(default=25, ge=10, le=200)  # 원문과 이만큼 이어서 같으면 인용
     quote_open: str = "“"
     quote_close: str = "”"
@@ -192,6 +195,13 @@ class RoleLabel(_Config):
     to: Literal["researchers", "advisors"] = "researchers"
 
 
+class ReferenceLabels(_Config):
+    """참고문헌 줄에 넣을 값을 자료에서 찾는 이름표."""
+
+    organization: tuple[str, ...] = ()
+    date: tuple[str, ...] = ()
+
+
 class NumberSettings(_Config):
     enabled: bool = True
     max_conflicts: int = Field(default=200, ge=1)
@@ -209,6 +219,7 @@ class FinalReportSettings(_Config):
     numbers: NumberSettings = NumberSettings()
     front_labels: tuple[FrontLabel, ...] = ()
     role_labels: tuple[RoleLabel, ...] = ()
+    reference_labels: ReferenceLabels = ReferenceLabels()
     layout: ReportLayout
 
     @model_validator(mode="after")

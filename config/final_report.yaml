@@ -30,6 +30,8 @@ writing:
   concurrency: 3
   max_paragraphs: 12
   max_paragraph_chars: 1500
+  min_shared_words: 0.5      # 문장의 낱말 가운데 근거 글에 있는 것이 이보다 적으면 버린다
+  max_jobs: 2                # 동시에 쓰는 보고서 수. 나머지는 차례를 기다린다
   quote_chars: 25            # 원문과 빈칸 없이 이만큼 이어서 같으면 앱이 “ ” 로 묶고 인용으로 표시한다
   quote_open: "“"
   quote_close: "”"
@@ -52,6 +54,10 @@ role_labels:
   - {role: 실무책임자, names: [실무책임자]}
   - {role: 참여연구원, names: [참여연구원, 연구수행자, 연구원]}
   - {role: 자문자, names: [자문위원, 자문자, 자문], to: advisors}
+# 참고문헌에 올린 보고서를 적을 때 — 자료에 있는 것만 적는다
+reference_labels:
+  organization: [수행기관, 연구수행기관, 연구기관, 용역기관, 발행처, 자문기관]
+  date: [발행일, 발간일, 제출일, 제출일자, 발행연도]
 
 # 수행기준 제28조·별지 제8호에서 옮긴 값 (값만 — 규정 문장은 옮기지 않는다)
 layout:
