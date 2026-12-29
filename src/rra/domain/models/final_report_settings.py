@@ -7,9 +7,9 @@
 from __future__ import annotations
 
 import re
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 PageNumbers = Literal["none", "roman", "arabic"]
 # 구성 하나를 무엇으로 채우는가 (렌더러가 아는 짜임). 새 구성은 대개 fields(이름·값 줄)다.
@@ -20,6 +20,7 @@ ComponentBody = Literal[
 ]  # fmt: skip
 Weight = Literal["normal", "bold"]
 Position = Literal["left", "center", "right"]
+Color = Annotated[str, StringConstraints(pattern=r"^#[0-9A-Fa-f]{6}$")]
 
 
 class _Config(BaseModel):
@@ -100,21 +101,58 @@ class Component(_Config):
     notes: tuple[str, ...] = ()  # 늘 적는 글(발행인 등의 주의사항)
 
 
+class CoverGeometry(_Config):
+    """겉표지·속표지의 자리(mm) — 별지 제8호 견본의 치수. 종이의 왼쪽 위에서 잰다.
+    색 띠는 위에서 `band_height_mm` 까지이고 그 아래가 부서명·제목·로고 자리다."""
+
+    band_height_mm: float = Field(gt=0)
+    label_left_mm: float = Field(ge=0)  # 분야 꼬리표
+    label_top_mm: float = Field(ge=0)
+    label_width_mm: float = Field(gt=0)
+    label_height_mm: float = Field(gt=0)
+    number_left_mm: float = Field(ge=0)  # 발간등록번호 상자
+    number_top_mm: float = Field(ge=0)
+    number_width_mm: float = Field(gt=0)
+    number_row_mm: float = Field(gt=0)  # 이름·등록번호·분류번호·Final Report 한 줄씩
+    vertical_left_mm: float = Field(ge=0)  # 세로 영문
+    vertical_top_mm: float = Field(ge=0)
+    vertical_width_mm: float = Field(gt=0)
+    vertical_height_mm: float = Field(gt=0)
+    circles_left_mm: float = Field(ge=0)  # 아랫줄 왼쪽 원
+    circles_bottom_mm: float = Field(ge=0)  # 원 아래에서 띠 끝까지
+    circle_gap_mm: float = Field(ge=0)
+    right_mm: float = Field(ge=0)  # 생산년도·부서명·제목·로고의 오른쪽 여백
+    text_width_mm: float = Field(gt=0)  # 생산년도·부서명·제목 칸의 폭
+    year_bottom_mm: float = Field(ge=0)  # 생산년도 아래에서 띠 끝까지
+    department_top_mm: float = Field(ge=0)  # 띠 끝에서 부서명까지
+    logo_width_mm: float = Field(gt=0)
+    logo_height_mm: float = Field(gt=0)
+    logo_bottom_mm: float = Field(ge=0)
+
+
 class CoverSettings(_Config):
-    colors: dict[str, str] = Field(default_factory=dict)  # 분야 → "#RRGGBB"
+    font: str = ""  # 비면 본문 글꼴. 글꼴 파일은 넣지 않는다(이름만)
+    title_font: str = ""  # 보고서 제목. 비면 표지 글꼴
+    colors: dict[str, Color] = Field(default_factory=dict)  # 분야 → "#RRGGBB"
+    band_text_color: Color = "#FFFFFF"  # 색 띠 위의 글·선
+    label_color: Color = "#000000"  # 분야 꼬리표의 바탕
+    logo_line_color: Color = "#A6A6A6"  # 로고 자리의 점선
+    line_spacing_percent: int = Field(default=120, ge=80, le=400)
     field_labels: dict[str, str] = Field(default_factory=dict)  # 분야 → 왼쪽 위 꼬리표
     kind_labels: dict[str, str] = Field(default_factory=dict)  # final → Final Report
-    vertical_text: dict[str, str] = Field(default_factory=dict)  # final → 세로 영문
+    vertical_text: dict[str, str] = Field(default_factory=dict)  # 분야 → 세로 영문
     label_style: TextStyle = TextStyle(size_pt=17, weight="bold")
     number_box_style: TextStyle = TextStyle(size_pt=10, align="center")
     vertical_style: TextStyle = TextStyle(size_pt=50, weight="bold")
-    year_style: TextStyle = TextStyle(size_pt=24, weight="bold")
-    department_style: TextStyle = TextStyle(size_pt=24, weight="bold")
+    year_style: TextStyle = TextStyle(size_pt=24, weight="bold", align="right")
+    department_style: TextStyle = TextStyle(size_pt=24, weight="bold", align="right")
     title_style: TextStyle = TextStyle(size_pt=32, weight="bold", align="right")
     circles: int = Field(default=3, ge=0, le=10)
     circle_mm: float = Field(default=50, gt=0)
+    number_title: str = "발간등록번호"
     registration_label: str = "등록번호"
     classification_label: str = "분류번호"
+    geometry: CoverGeometry
 
 
 class ReportLayout(_Config):
@@ -128,7 +166,7 @@ class ReportLayout(_Config):
     appendix: HeadingStyle  # "부록 1 : "
     reference_number: str = "{n}."
     page_number: str = "- {page} -"
-    cover: CoverSettings = CoverSettings()
+    cover: CoverSettings
     components: tuple[Component, ...] = Field(min_length=1)
     bibliographic: tuple[ComponentField, ...] = ()
 

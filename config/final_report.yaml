@@ -85,21 +85,53 @@ layout:
   appendix: {number: "부록 {n} :", size_pt: 15, weight: bold}
   reference_number: "{n}."
   page_number: "- {page} -"
+  # 겉표지·속표지 — 별지 제8호 견본. 속표지는 같은 자리에 색 없이 그린다
   cover:
+    font: 휴먼고딕
+    title_font: 휴먼둥근헤드라인
     colors: {management: "#2F5DA8", technology: "#E58FB0"}   # 경영 파란색 · 기술 분홍색 (색조는 앱이 정한 값)
+    band_text_color: "#FFFFFF"
+    label_color: "#000000"
+    logo_line_color: "#A6A6A6"
+    line_spacing_percent: 120      # 견본에 없다 — 앱이 정한 값
     field_labels: {management: 경영연구, technology: 기술연구}
     kind_labels: {final: Final Report, interim: Interim Report}
-    vertical_text: {final: Final Report, interim: Interim Report}
+    vertical_text: {management: Management, technology: Technology}
     label_style: {size_pt: 17, weight: bold}
     number_box_style: {size_pt: 10, align: center}
     vertical_style: {size_pt: 50, weight: bold}
-    year_style: {size_pt: 24, weight: bold}
-    department_style: {size_pt: 24, weight: bold}
+    year_style: {size_pt: 24, align: right}
+    department_style: {size_pt: 24, align: right}
     title_style: {size_pt: 32, weight: bold, align: right}
     circles: 3
     circle_mm: 50
+    number_title: 발간등록번호
     registration_label: 등록번호
     classification_label: 분류번호
+    geometry:                      # mm
+      band_height_mm: 197          # 용지 297 − 아래 100
+      label_left_mm: 3
+      label_top_mm: 3
+      label_width_mm: 37
+      label_height_mm: 12
+      number_left_mm: 15
+      number_top_mm: 17
+      number_width_mm: 57          # 견본의 글은 30 이지만 그림은 57 — 30 에는 번호가 들어가지 않는다
+      number_row_mm: 6.5
+      vertical_left_mm: 25
+      vertical_top_mm: 46
+      vertical_width_mm: 24
+      vertical_height_mm: 135
+      circles_left_mm: 70
+      circles_bottom_mm: 40
+      circle_gap_mm: 5
+      right_mm: 5
+      text_width_mm: 190
+      year_bottom_mm: 5
+      department_top_mm: 10
+      logo_width_mm: 70
+      logo_height_mm: 10
+      logo_bottom_mm: 10
   # 구성의 차례 — 줄을 더하거나 옮기면 그대로 따른다. body 는 채우는 방법, in_toc 는 목차에 적는가
   components:
     - {key: cover, title: 겉표지, body: cover}
