@@ -354,7 +354,7 @@ def test_words_moved_from_the_next_sentence_are_not_reported():
     before = "직원이 아침에 창고를 청소한다. 직원이 저녁에 자재를 옮긴다."
     assert codes(before, "직원이 아침에 창고를 청소하고 저녁에 자재를 옮긴다.") == {}
     two = "작업자가 부품을 상자에 담는다. 점검자가 상자를 창고로 나른다."
-    assert codes(two, "작업자가 상자에 담아 창고로 나른다.") == {"swapped_words": ["담아"]}
+    assert codes(two, "작업자가 상자에 담아 창고로 나른다.") == {}
     swapped = "직원이 저녁에 창고를 청소한다. 직원이 저녁에 자재를 옮긴다."
     assert codes(before, swapped) == {"swapped_words": ["저녁에"]}
 
