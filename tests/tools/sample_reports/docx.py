@@ -165,7 +165,7 @@ def write(
         for name, text in files.items():
             zf.writestr(name, (parts or {}).pop(name, None) or text)
         for name, data in images.items():
-            zf.writestr(f"word/{name}", data)
+            zf.writestr(f"word/{name}", (parts or {}).pop(f"word/{name}", data))
         for name, data in (parts or {}).items():
             zf.writestr(name, data)
     return out.getvalue()

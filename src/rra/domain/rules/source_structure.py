@@ -239,7 +239,12 @@ def _judge(
     seq: _Sequence,
     cfg: StructureSettings,
 ) -> _Head | None:
-    if len(line) > cfg.max_heading_chars or text_rules.is_sentence(line):
+    key = text_rules.squeeze(line)
+    if len(line) > cfg.max_heading_chars:
+        return None
+    if text_rules.is_sentence(line) and (
+        line[-1] in ".。" or (item.basis is None and key not in in_toc)
+    ):  # 문장이다 — "해마다"처럼 우연히 "다"로 끝나는 제목은 파일이 제목이라고 말할 때만
         return None
     if text_rules.caption(line) is not None:
         return None
@@ -249,7 +254,6 @@ def _judge(
         if item.level > cfg.max_stated_level:
             return None  # 깊은 개요 수준은 본문 목록에 쓰는 일이 많다
         basis.append(item.basis)
-    key = text_rules.squeeze(line)
     if key in in_toc:
         basis.append("toc")
     named = key in names or (

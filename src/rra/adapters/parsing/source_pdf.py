@@ -32,6 +32,7 @@ type Box = tuple[float, float, float, float]
 
 MARGIN = 0.12  # 머리말·꼬리말을 찾는 위아래 띠
 CLIP_DPI = 200
+NEAR = 18  # 이만큼(pt) 안에 있는 선·도형은 한 그림으로 본다 (막대 사이의 틈)
 _FOOTNOTE = re.compile(r"^(?:\d{1,3}\)|\*{1,3}\s|\d{1,3}\s+\D)")
 
 
@@ -88,7 +89,7 @@ def _clusters(boxes: list[Box]) -> list[Box]:
         for box in out:
             rest = []
             for other in merged:
-                if _touch(box, other, 12):
+                if _touch(box, other, NEAR):
                     box = _union(box, other)
                 else:
                     rest.append(other)
