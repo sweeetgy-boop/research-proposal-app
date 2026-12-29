@@ -1,5 +1,5 @@
 /** 고른 문단을 AI 로 고치기 (ADR 0134) — 후보와 원문을 견주어 보고 [적용]한 것만 편집기로 넘긴다. 이 패널은 저장하지 않고
- *  편집기의 글도 바꾸지 않는다: [적용]은 `onApply` 로 넘기기만 한다. 넘겨받은 쪽은 문단의 지금 글이 `before` 와 다르면
+ *  편집기의 글도 바꾸지 않는다: [적용]은 `onApply` 로 넘기기만 한다. 넘겨받은 쪽은 문단의 지금 글이 보낸 글(`sent`)과 다르면
  *  바꾸지 말고 까닭을 글로 돌려준다. */
 import * as React from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -13,6 +13,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useAiCall } from "@/lib/useAiCall";
 import { DiffText } from "./DiffText";
+import type { Replacement } from "./passage";
 import { paragraphText, rewriteOptions, rewriteOptionsKey, rewritePassage, type PassageChange, type RewriteBody, type RewriteParagraph } from "./rewriteApi";
 
 export interface RewritePassageIn {
@@ -22,27 +23,24 @@ export interface RewritePassageIn {
   blocks: readonly { kind: string; id: string; locked?: boolean }[];
 }
 
-export interface AppliedChange {
-  /** 바꿀 문단 번호 */
-  id: string;
-  /** AI 에게 보낸 글 — 편집기의 지금 글과 다르면 바꾸지 않는다 */
-  before: string;
-  blocks: RewriteParagraph[];
-}
-
 export interface RewritePanelProps {
   docRef: string;
   version: number;
   rev: number;
   passage: RewritePassageIn | null;
   /** 적용하지 못했으면 화면에 보일 까닭을 돌려준다 */
-  onApply: (cell: string, changes: AppliedChange[]) => string | void;
+  onApply: (cell: string, changes: Replacement[]) => string | void | Promise<string | void>;
+  /** 누르는 순간의 고른 문단 — 조합하던 글자까지 담기게. 없으면 `passage` 를 쓴다 */
+  settle?: () => Promise<RewritePassageIn | null>;
+  /** 보낸 뒤 저장해서 바뀐 문단 번호를 지금 번호로 */
+  currentId?: (id: string) => string;
   onClose: () => void;
 }
 
 const isText = (b: { kind: string; locked?: boolean }): b is RewriteParagraph => b.kind === "paragraph" && !b.locked;
+const textsOf = (p: RewritePassageIn | null) => (p?.blocks ?? []).filter(isText).filter((b) => paragraphText(b).trim());
 
-export default function RewritePanel({ docRef, version, rev, passage, onApply, onClose }: RewritePanelProps) {
+export default function RewritePanel({ docRef, version, rev, passage, onApply, settle, currentId, onClose }: RewritePanelProps) {
   const uid = React.useId();
   const options = useQuery({ queryKey: rewriteOptionsKey, queryFn: rewriteOptions, staleTime: Infinity, retry: false });
   const ai = useAiCall((body: RewriteBody, signal: AbortSignal) => rewritePassage(docRef, body, signal));
@@ -56,7 +54,7 @@ export default function RewritePanel({ docRef, version, rev, passage, onApply, o
 
   const cfg = options.data;
   const action = cfg?.actions.find((a) => a.key === chosen);
-  const blocks = (passage?.blocks ?? []).filter(isText).filter((b) => paragraphText(b).trim());
+  const blocks = textsOf(passage);
   const chars = blocks.reduce((n, b) => n + paragraphText(b).trim().length, 0);
   const tooMuch = !cfg ? "" : blocks.length > cfg.max_paragraphs ? `한 번에 ${cfg.max_paragraphs}개 문단까지 고를 수 있습니다.` : chars > cfg.max_chars ? `고른 글이 너무 깁니다. 한 번에 ${cfg.max_chars}자까지입니다.` : "";
   const canAsk = Boolean(action && blocks.length && !tooMuch && !ai.pending && (!action.instruction || wish.trim()));
@@ -73,13 +71,21 @@ export default function RewritePanel({ docRef, version, rev, passage, onApply, o
     else setAsked(before); // 취소·오류 — 앞서 받은 후보를 그대로 둔다
     window.setTimeout(() => result.current?.focus(), 0);
   };
-  const ask = () => {
-    if (!canAsk || !passage || !action) return;
-    void send({ base_version: version, base_rev: rev, cell: passage.cell, blocks, action: action.key, instruction: action.instruction ? wish.trim() : "" }, passage.title);
+  const ask = async () => {
+    if (!canAsk || !action) return;
+    const from = settle ? await settle() : passage;
+    if (!from || !textsOf(from).length) return;
+    await send({ base_version: version, base_rev: rev, cell: from.cell, blocks: textsOf(from), action: action.key, instruction: action.instruction ? wish.trim() : "" }, from.title);
   };
-  const apply = () => {
-    if (!answer) return;
-    const why = onApply(answer.cell, picked.map((c) => ({ id: c.id, before: c.before, blocks: c.blocks })));
+  const again = () => {
+    if (!asked) return;
+    const blocks = asked.body.blocks.map((b) => ({ ...b, id: currentId?.(b.id) ?? b.id }));
+    void send({ ...asked.body, blocks, base_version: version, base_rev: rev }, asked.title);
+  };
+  const apply = async () => {
+    if (!answer || !asked) return;
+    const sent = new Map(asked.body.blocks.map((b) => [b.id, b]));
+    const why = await onApply(answer.cell, picked.flatMap((c) => (sent.has(c.id) ? [{ sent: sent.get(c.id)!, blocks: c.blocks }] : [])));
     setRefused(why || "");
     if (!why) onClose();
   };
@@ -143,7 +149,7 @@ export default function RewritePanel({ docRef, version, rev, passage, onApply, o
               </div>
             )}
           </fieldset>
-          <Button type="button" disabled={!canAsk} onClick={ask}>
+          <Button type="button" disabled={!canAsk} onClick={() => void ask()}>
             <Sparkles aria-hidden="true" />
             고친 글 받기
           </Button>
@@ -184,11 +190,11 @@ export default function RewritePanel({ docRef, version, rev, passage, onApply, o
           )}
           <div className="flex flex-wrap gap-2">
             {changed.length > 0 && (
-              <Button type="button" disabled={picked.length === 0} onClick={apply}>
+              <Button type="button" disabled={picked.length === 0} onClick={() => void apply()}>
                 적용{changed.length > 1 ? ` (${picked.length}개 문단)` : ""}
               </Button>
             )}
-            <Button type="button" variant="outline" onClick={() => void send({ ...asked.body, base_version: version, base_rev: rev }, asked.title)}>
+            <Button type="button" variant="outline" onClick={again}>
               다시
             </Button>
             <Button type="button" variant="ghost" onClick={onClose}>
@@ -233,21 +239,19 @@ function Change({ change, n, many, sideBySide, on, onToggle }: { change: Passage
         <DiffText parts={change.diff} />
       )}
       {change.notices.length > 0 && (
-        <div>
-          <p className="text-xs font-semibold">확인할 것</p>
-          <ul className="list-disc space-y-0.5 pl-4 text-xs" data-testid="rewrite-notices">
-            {change.notices.map((x) => (
-              <li key={x.code} className="break-words">
-                {x.message}
-                {x.items.length > 0 && <span className="font-medium"> {x.items.join(", ")}</span>}
-              </li>
-            ))}
-          </ul>
-        </div>
+        <ul aria-label="확인할 것" className="space-y-0.5 text-xs" data-testid="rewrite-notices">
+          {change.notices.map((x) => (
+            <li key={x.code} className="break-words">
+              <span className="font-semibold">확인: </span>
+              {x.message}
+              {x.items.length > 0 && <span className="font-medium"> {x.items.join(", ")}</span>}
+            </li>
+          ))}
+        </ul>
       )}
       {change.dropped.length > 0 && (
-        <details className="text-xs">
-          <summary className="cursor-pointer font-semibold">받아들이지 않은 문장 {change.dropped.length}개</summary>
+        <div className="text-xs">
+          <p className="font-semibold">받아들이지 않은 문장 {change.dropped.length}개</p>
           <ul className="mt-1 space-y-1" data-testid="rewrite-dropped">
             {change.dropped.map((d, i) => (
               <li key={i} className="break-words">
@@ -255,7 +259,7 @@ function Change({ change, n, many, sideBySide, on, onToggle }: { change: Passage
               </li>
             ))}
           </ul>
-        </details>
+        </div>
       )}
     </li>
   );

@@ -2,16 +2,16 @@
  *  화면이 다시 그려져도 편집기의 글과 커서, 조합 중인 한글은 건드리지 않는다. */
 import { Editor } from "@tiptap/core";
 import { baseKeymap, toggleMark } from "@tiptap/pm/commands";
-import { redo, undo, undoDepth } from "@tiptap/pm/history";
+import { closeHistory, redo, undo, undoDepth } from "@tiptap/pm/history";
 import { Fragment, Node as PMNode, Slice } from "@tiptap/pm/model";
 import { liftListItem, splitListItem, wrapInList } from "@tiptap/pm/schema-list";
 import { Plugin, PluginKey, Selection, TextSelection, type EditorState, type Transaction } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
-import { pictureKey, type Block, type Cell, type Pictures } from "./api";
-import type { CellHandle, Desk, Marks } from "./desk";
+import { pictureKey, type Block, type Cell, type Pictures, type TextBlock } from "./api";
+import { GONE, type CellHandle, type Desk, type Marks } from "./desk";
 import { fromTiptap } from "./fromTiptap";
 import { readPasted, removedMessage } from "./paste";
-import type { Passage } from "./passage";
+import type { Passage, Replacement } from "./passage";
 import { extensionsFor } from "./schema";
 import { fitted, toNode, toTiptap } from "./toTiptap";
 
@@ -409,6 +409,36 @@ export function createTextCell(host: HTMLElement, cell: Cell, desk: Desk, pictur
       });
       const blocks = fromTiptap(editor.getJSON(), desk.ids, desk.newId).filter((b) => ids.has(b.id));
       return blocks.length ? { cell: cell.key, title: cell.title, blocks, selected: view.state.doc.textBetween(from, to, "\n") } : null;
+    },
+    replace: (changes) => {
+      const now = new Map(fromTiptap(editor.getJSON(), desk.ids, desk.newId).map((b) => [b.id, b]));
+      const at = new Map<string, { node: PMNode; pos: number }>();
+      view.state.doc.forEach((node, pos) => {
+        const id = node.attrs.bid ? desk.ids.current(node.attrs.bid as string) : "";
+        if (id && node.type.name === "paragraph" && !at.has(id)) at.set(id, { node, pos });
+      });
+      const spots: { node: PMNode; pos: number; blocks: Replacement["blocks"] }[] = [];
+      for (const { sent, blocks } of changes) {
+        const id = desk.ids.current(sent.id);
+        const [spot, block] = [at.get(id), now.get(id)];
+        if (!spot || block?.kind !== "paragraph" || JSON.stringify(block.runs) !== JSON.stringify(sent.runs)) return GONE;
+        spots.push({ ...spot, blocks });
+      }
+      if (now.size + spots.reduce((n, s) => n + s.blocks.length - 1, 0) > allow.max_blocks) return `이 칸에는 문단을 ${allow.max_blocks}개까지 둘 수 있어 적용하지 않았습니다.`;
+      const { schema } = view.state;
+      const tr = closeHistory(view.state.tr);
+      // 뒤에서부터 — 앞의 자리가 밀리지 않게. 첫 문단은 원래 번호를, 나머지는 새 번호와 근거를 이어받을 자리(from)를 갖는다
+      for (const { node, pos, blocks } of spots.sort((a, b) => b.pos - a.pos)) {
+        const nodes = fitted(blocks, allow, line, desk.newId).map((b, i) => {
+          const made = PMNode.fromJSON(schema, toNode(b as TextBlock));
+          return made.type.create(i ? { ...made.attrs, bid: desk.newId() } : node.attrs, made.content);
+        });
+        tr.replaceWith(pos, pos + node.nodeSize, nodes);
+        tr.setSelection(Selection.near(tr.doc.resolve(pos + nodes.reduce((n, x) => n + x.nodeSize, 0) - 1), -1));
+      }
+      view.dispatch(tr.scrollIntoView());
+      view.dispatch(closeHistory(view.state.tr)); // 이어서 친 글과 한 묶음이 되지 않게
+      return "";
     },
     remark: (next) => {
       if (desk.cited) view.dispatch(view.state.tr.setMeta(markKey, next).setMeta("addToHistory", false));

@@ -93,7 +93,7 @@ def _rewriter(parts, cfg, docs, memos):
     """고른 문단을 AI 로 고치기 (ADR 0134). 꺼져 있으면 None — 그 주소가 없다."""
     if not cfg.enabled:
         return None
-    from rra.adapters.editing import ProposalGrounds
+    from rra.adapters.editing import ProposalGrounds, WorkDocGrounds
     from rra.application.usecases.rewrite_passage import RewritePassage
     from rra.config_loader import review_policy
 
@@ -105,7 +105,7 @@ def _rewriter(parts, cfg, docs, memos):
     return RewritePassage(
         docs,
         memos,
-        [ProposalGrounds(parts.runs, parts.store.load_snapshot)],
+        [ProposalGrounds(parts.runs, parts.store.load_snapshot), WorkDocGrounds()],
         ask=parts.ask("editor", fake_llm=fake_llm),
         system=parts.prompts.named("edit_rewrite"),
         settings=cfg,

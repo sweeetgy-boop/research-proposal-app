@@ -389,7 +389,8 @@ name = "editor rules and model are pure text mapping — no I/O, no clock"
 type = "forbidden"
 source_modules = ["rra.domain.models.edit_doc", "rra.domain.rules.edit_cells",
                   "rra.domain.rules.edit_map", "rra.domain.rules.edit_conflict",
-                  "rra.domain.rules.edit_slots", "rra.domain.rules.edit_tables"]
+                  "rra.domain.rules.edit_slots", "rra.domain.rules.edit_tables",
+                  "rra.domain.rules.edit_grounds"]
 forbidden_modules = ["os", "shutil", "tempfile", "yaml", "time", "datetime", "logging", "httpx"]
 allow_indirect_imports = true
 

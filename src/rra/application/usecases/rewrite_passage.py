@@ -113,9 +113,10 @@ class RewritePassage:
         self._check_blocks(cell, req.blocks)
         ids = await self._ids(port, owner, ref, base, req)
         origin = next((g for g in self.sources if g.handles(ref)), None)
-        if origin is None and not self.send_internal:
+        found_grounds = await origin.grounds(owner, ref, base) if origin is not None else None
+        if found_grounds is None and not self.send_internal:
             return RewriteResult(cell=cell.key, action=req.action, message=UNKNOWN)
-        cited = await origin.grounds(owner, ref, base) if origin is not None else {}
+        cited = found_grounds or {}
 
         def grounds_of(block: EditParagraph) -> list[Ground]:
             # 번호와 나뉘기 전 문단에 모두 근거가 있으면 둘 다 — 하나만 보면 사내 근거를 놓친다
@@ -220,6 +221,8 @@ class RewritePassage:
             raise CellNotEditable(f"{cell.title}: {cell.reason}")
         if cell.shape not in ("line", "lines"):
             raise CellRejected(f"{cell.title}: 글 칸의 문단만 AI 로 고칠 수 있습니다.")
+        if not cell.allow.ai:
+            raise CellRejected(f"{cell.title}: AI 로 고치지 않는 칸입니다. 직접 고쳐 주십시오.")
         return cell
 
     def _check_blocks(self, cell: EditCell, blocks: Sequence[EditParagraph]) -> None:
@@ -285,13 +288,14 @@ class RewritePassage:
         mine: EditCell,
         private: Callable[[EditParagraph], bool],
     ) -> list[tuple[str, str]]:
-        """다른 글 칸의 앞부분 — 표·서명·성명 칸은 보내지 않는다."""
+        """다른 글 칸의 앞부분 — 표·서명·성명 칸과 AI 에 맡기지 않는 칸은 보내지 않는다."""
         rest = [
             (c.title, "\n".join(texts))
             for c in cells
             if c.key != mine.key
             and c.shape in ("line", "lines")
             and c.state is not CellState.SIGNATURE
+            and c.allow.ai
             and (texts := _plain(b for b in _texts(c) if not private(b)))
         ]
         if not rest or not self.settings.context_chars:

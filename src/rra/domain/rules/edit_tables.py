@@ -308,6 +308,7 @@ def spec_layout(settings: pm.PatentsSettings) -> LayoutOf:
                         max_blocks=settings.max_claims,
                         max_chars=pat.MAX_CLAIM_CHARS,
                         hint=CLAIM_HINT,
+                        ai=False,  # 낱말 하나가 권리 범위를 바꾸고, 나누면 항이 늘어난다
                     )
                 )
             else:

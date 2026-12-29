@@ -134,6 +134,8 @@ class EditAllow(_Model):
     bold: bool = False
     max_blocks: int = Field(default=MAX_BLOCKS, ge=1, le=MAX_BLOCKS)  # 문단 수(표는 행 수)
     max_chars: int = Field(default=4000, ge=1, le=20_000)  # 문단·표 칸 하나의 글자 수
+    # 문단을 AI 로 고칠 수 있는가 — 아니면 단추가 없고, 이 칸의 글은 AI 에게 가지 않는다
+    ai: bool = True
 
 
 class EditCell(_Model):

@@ -23,7 +23,7 @@ export type TextBlock = ParagraphBlock | HeadingBlock | ListBlock;
 export type Block = TextBlock | TableBlock | ChoiceBlock | FigureBlock;
 export type BlockKind = Block["kind"];
 
-export interface Allow { blocks: BlockKind[]; bold: boolean; max_blocks: number; max_chars: number }
+export interface Allow { blocks: BlockKind[]; bold: boolean; max_blocks: number; max_chars: number; /** false = 이 칸의 문단은 AI 로 고치지 않는다 */ ai?: boolean }
 export interface Cell {
   key: string;
   title: string;

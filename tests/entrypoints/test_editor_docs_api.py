@@ -16,7 +16,7 @@ from rra.domain.models.edit_doc import EditorSettings
 from rra.domain.models.patents import REVIEW_BANNER
 from rra.domain.models.project import DocKind
 from rra.domain.rules.patents import DISCLOSURE_BLANK_KEYS, DISCLOSURE_HINTS
-from tests.entrypoints.editor_doc_cases import CASES, PERSONAL, Case
+from tests.entrypoints.editor_doc_cases import CASES, PERSONAL, REPORT_VALUES, Case
 from tests.entrypoints.editor_helpers import (
     body,
     cell,
@@ -619,3 +619,157 @@ async def test_a_report_keeps_its_phase_and_other_cells_as_they_were(c):
     r = await post(c, h, ref, body(doc, {"goal": [para("고친 목표다.")]}))
     assert r.status_code == 422 and "논문 실적" in r.json()["detail"]  # 공용 저장 길과 같은 거절
     assert stored(c, ref)["values"] == values
+
+
+# ── 고른 문단을 AI 로 고치기 (ADR 0134·0136) ──────────────────
+class Asked:
+    """AI 에게 간 글을 적어 두고 가짜 답을 그대로 돌려준다."""
+
+    def __init__(self, ask):
+        self.real, self.prompts = ask.ask, []
+
+    async def __call__(self, prompt, **kw):
+        self.prompts.append(prompt)
+        return await self.real(prompt, **kw)
+
+
+def watch(c, monkeypatch) -> Asked:
+    ask = c._transport.app.state.api_context.services["editor"].rewriter.ask
+    monkeypatch.setattr(ask, "ask", seen := Asked(ask))
+    return seen
+
+
+async def rewrite(c, h, ref, doc, key, **kw):
+    blocks = [b for b in cell(doc, key)["blocks"] if b["kind"] == "paragraph"][:1]
+    data = {"base_version": doc["version"], "base_rev": doc["rev"], "cell": key, "blocks": blocks}
+    data |= {"action": "official", **kw}
+    return await c.post(f"/v1/editor/{ref}/ai/rewrite", headers=h, json=data)
+
+
+def askable(doc) -> str:
+    """AI 로 고칠 수 있는, 글이 있는 첫 칸."""
+    found = (x for x in doc["cells"] if x["shape"] == "lines" and x["blocks"])
+    return next(x["key"] for x in found if x["state"] == "editable" and x["allow"]["ai"])
+
+
+# 그 문단에 이어진 근거가 적혀 있는 종류 — (칸, AI 에게 함께 가는 근거의 글)
+GROUNDED = {
+    "trend_report": ("domestic", "지어낸 자료 나"),
+    "slides": ("period_scope", "배수 상태를 12곳에서 살핀다."),
+    "refined_proposal": ("objective", "점검 방법을 만든다."),
+}
+NO_AI = {
+    "patent_spec": {"claims"},
+    "report": {"lead", "members"},
+    "feasibility_review": {"reviewer", "contact"},
+}
+
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_ai_rewrites_every_text_cell_and_the_result_can_be_saved(c, kind, monkeypatch):
+    """글 칸마다: 후보를 받고, 받는 동안 아무것도 바뀌지 않고, 받은 문단을 그대로 저장할 수 있다."""
+    h, seen = await staff(c), watch(c, monkeypatch)
+    ref = await make(c, h, kind)
+    before = copy.deepcopy(stored(c, ref))
+    doc = await opened(c, h, ref)
+    texted = [x for x in doc["cells"] if x["shape"] in ("line", "lines") and x["blocks"]]
+    can = {x["key"] for x in texted if x["state"] == "editable" and x["allow"]["ai"]}
+    assert can and {x["key"] for x in doc["cells"] if not x["allow"]["ai"]} == NO_AI.get(
+        kind, set()
+    )
+    cells = {}
+    for key in sorted(can):
+        r = await rewrite(c, h, ref, doc, key)
+        assert r.status_code == 200, r.text
+        out = r.json()
+        assert out["status"] == "ok", (key, out)
+        (change,) = out["changes"]
+        assert change["dropped"][0]["text"] == "점검 시간이 50% 줄어든다."  # 지어낸 문장은 버린다
+        assert change["blocks"][0]["id"] == cell(doc, key)["blocks"][0]["id"]
+        cells[key] = [*change["blocks"], *cell(doc, key)["blocks"][1:]]
+    assert len(seen.prompts) >= len(can)
+    assert stored(c, ref) == before
+    r = await post(c, h, ref, body(doc, cells))
+    assert r.status_code == 200, r.text
+    now = await opened(c, h, ref)
+    for key, blocks in cells.items():
+        shown = ["".join(r["text"] for r in b["runs"]) for b in blocks]
+        assert texts(cell(now, key)) == shown
+        marks = [b["mark"] for b in cell(now, key)["blocks"]]
+        assert marks == [b.get("mark", "") for b in cell(doc, key)["blocks"]]  # 출처를 잃지 않는다
+
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_ai_sees_the_grounds_of_the_paragraph(c, kind, monkeypatch):
+    h, seen = await staff(c), watch(c, monkeypatch)
+    content = copy.deepcopy(CASES[kind].content)
+    if kind == "refined_proposal":  # 고쳐 쓴 글과 원문이 다를 때 원문이 근거다
+        content["final"] = {**content["final"], "objective": ["살피는 방법을 마련한다."]}
+    ref = await make(c, h, kind, content)
+    doc = await opened(c, h, ref)
+    key, ground = GROUNDED.get(kind, (None, ""))
+    key = key or askable(doc)
+    assert (await rewrite(c, h, ref, doc, key)).json()["status"] == "ok"
+    assert ('<doc id="g' in seen.prompts[0]) is (kind in GROUNDED)
+    assert ground in seen.prompts[0]
+
+
+async def test_names_and_claims_never_reach_the_ai(c, monkeypatch):
+    """이름·연락처 칸과 청구항은 고쳐 달라고 할 수 없고, 참고 글로도 가지 않는다."""
+    h, seen = await staff(c), watch(c, monkeypatch)
+    report = {"values": {**REPORT_VALUES, "lead": "지어낸 이름", "members": "지어낸 이름들"}}
+    review = copy.deepcopy(CASES["feasibility_review"].content)
+    review["values"] |= {"reviewer": "지어낸 이름", "contact": "지어낸 이름의 자리"}
+    for kind, content, key, asked in (
+        ("report", report, "lead", "goal"),
+        ("feasibility_review", review, "reviewer", "necessity"),
+        ("patent_spec", CASES["patent_spec"].content, "claims", "embodiment"),
+    ):
+        ref = await make(c, h, kind, content)
+        doc = await opened(c, h, ref)
+        r = await rewrite(c, h, ref, doc, key)
+        assert (r.status_code, r.json()["code"]) == (422, "edit_rejected")
+        assert "직접 고쳐 주십시오" in r.json()["detail"] and not seen.prompts
+        assert (await rewrite(c, h, ref, doc, asked)).status_code == 200
+        assert "지어낸 이름" not in seen.prompts[0] and "점검 장치." not in seen.prompts[0]
+        seen.prompts.clear()
+
+
+async def test_without_leave_to_send_internal_text(c, monkeypatch):
+    """사내 자료를 보내지 않는 설정 — 출처가 공개 자료라고 적힌 문장만 보낸다."""
+    h, seen = await staff(c), watch(c, monkeypatch)
+    rewriter = c._transport.app.state.api_context.services["editor"].rewriter
+    monkeypatch.setattr(rewriter, "send_internal", False)
+    for kind in KINDS:
+        ref = await make(c, h, kind)
+        doc = await opened(c, h, ref)
+        out = (await rewrite(c, h, ref, doc, askable(doc))).json()
+        sent = kind == "trend_report"
+        assert (out["status"], bool(seen.prompts)) == ("ok" if sent else "none", sent), kind
+        seen.prompts.clear()
+
+
+def test_a_source_from_our_own_projects_is_internal():
+    from rra.domain.models.edit_doc import EditAllow
+    from rra.domain.models.project import WorkDoc
+    from rra.domain.rules import edit_grounds, edit_slots, edit_tables
+    from rra.domain.rules import trend_report as trend
+
+    case = CASES["trend_report"]
+    entries = copy.deepcopy(case.meta[trend.META_KEY])
+    entries[1] |= {"category": "own", "by": "지어낸 기관", "year": 2024}
+    doc = WorkDoc(
+        id="d-aaaaaaaaaaaa",
+        user="staff:aaaaaaaaaaaa",
+        kind="trend_report",
+        title="지어낸 문서",
+        version=2,
+        content=case.content,
+        meta={trend.META_KEY: entries},
+    )
+    cells = edit_slots.cells(edit_tables.trend_layout(doc), 2, lambda _: EditAllow())
+    found = edit_grounds.grounds_of(doc, cells)
+    own = ("지어낸 자료 나\n지어낸 기관\n2024", True)
+    assert found["s2:domestic:0"] == [own]
+    assert found["s2:domestic:1"] == [("지어낸 자료 다", False)]
+    assert found["s2:summary:0"] == [("지어낸 자료 가", False), own]

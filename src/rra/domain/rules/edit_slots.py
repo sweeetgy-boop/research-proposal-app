@@ -90,6 +90,7 @@ class Slot:
     empty: str = ""  # 비어 있으면 파일에 대신 나가는 글
     max_blocks: int = 0  # 설정보다 좁은 상한 (0 이면 설정대로)
     max_chars: int = 0
+    ai: bool = True  # 문단을 AI 로 고칠 수 있는가
     cleaned: str = edit_map.CLEANED_MESSAGE  # `clean` 이 글을 지웠을 때의 알림
     hint: str = ""  # 저장 규칙이 글을 바꿔 버려 저장하지 않을 때의 안내
 
@@ -181,11 +182,13 @@ def _cell(
         state, reason = CellState.FIXED, edit_cells.UNREADABLE
     shape = edit_cells.shape_of(section)
     limits = allow(shape)
-    narrow = {
+    narrow: dict[str, Any] = {
         name: min(getattr(limits, name), cap)
         for name, cap in (("max_blocks", slot.max_blocks), ("max_chars", slot.max_chars))
         if cap
     }
+    if section.personal or not slot.ai:
+        narrow["ai"] = False
     bullet = section.bullet.strip() if slot.bullet is None else slot.bullet
     return EditCell(
         key=section.key,

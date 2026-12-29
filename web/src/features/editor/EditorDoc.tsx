@@ -1,6 +1,7 @@
 /** 연 문서 한 벌 — 칸을 서식 순서대로 그리고, 저장·실행 취소·나가기를 잇는다. 문서를 새로 열면(최신 열기·되돌리기)
  *  `key` 가 바뀌어 통째로 새로 만들어진다. 그 밖에는 편집기의 글을 다시 넣지 않는다. */
 import * as React from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Lock } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -9,6 +10,8 @@ import { ChoiceCell } from "./ChoiceCell";
 import type { Desk } from "./desk";
 import { drop, sending, shown, stow, type MineCell } from "./kept";
 import { conflictTitle, grouped, madeByApp } from "./model";
+import RewritePanel from "./RewritePanel";
+import { rewriteOptions, rewriteOptionsKey } from "./rewriteApi";
 import { StaticBlocks } from "./StaticBlocks";
 import { TableCell } from "./TableCell";
 import { TextCell } from "./TextCell";
@@ -48,6 +51,8 @@ export function EditorDoc({ doc, desk, pictures, touched, actions }: { doc: Edit
   const [busy, setBusy] = React.useState(false);
   const { session } = desk;
   const { status } = session;
+  const [rewriting, setRewriting] = React.useState(false);
+  const ai = useQuery({ queryKey: rewriteOptionsKey, queryFn: rewriteOptions, staleTime: Infinity, retry: false, enabled: doc.editable });
 
   const save = React.useCallback(async () => {
     if (!session.unversioned || session.halted || desk.shut) return;
@@ -142,14 +147,15 @@ export function EditorDoc({ doc, desk, pictures, touched, actions }: { doc: Edit
   // 한글 조합과 단축키 — 편집기보다 먼저 본다(capture)
   React.useEffect(() => {
     const el = root.current!;
-    const start = () => desk.setComposing(true);
-    const end = () => desk.setComposing(false);
+    const aside = (e: Event) => e.target instanceof Element && !!e.target.closest("[data-aside]"); // AI 고치기의 입력 칸
+    const start = (e: Event) => !aside(e) && desk.setComposing(true);
+    const end = (e: Event) => !aside(e) && desk.setComposing(false);
     const keys = (e: KeyboardEvent) => {
       const apple = /Mac|iPhone|iPad/.test(navigator.userAgent);
       if (!(apple ? e.metaKey : e.ctrlKey) || e.altKey) return;
       // 다른 창이나 위쪽 검색 칸에서 누른 것은 그쪽의 것이다
       const at = e.target instanceof HTMLElement ? e.target : document.body;
-      if (!el.contains(at) && (at.isContentEditable || at.matches("input, textarea, select") || document.querySelector('dialog[open], [role="dialog"]'))) return;
+      if ((!el.contains(at) || at.closest("[data-aside]")) && (at.isContentEditable || at.matches("input, textarea, select") || document.querySelector('dialog[open], [role="dialog"]'))) return;
       const act_ =
         e.code === "KeyZ" ? () => (e.shiftKey ? desk.redo() : desk.undo()) : e.code === "KeyY" && !e.shiftKey ? () => desk.redo() : e.code === "KeyS" && !e.shiftKey ? () => void save() : null;
       if (!act_) return;
@@ -173,7 +179,7 @@ export function EditorDoc({ doc, desk, pictures, touched, actions }: { doc: Edit
   return (
     <div ref={root} className="space-y-4" data-testid="editor-doc">
       <div className="sticky top-16 z-20 space-y-2">
-        <Toolbar desk={desk} busy={busy} readOnly={!doc.editable} onSave={() => void save()} onVersions={actions.onVersions} />
+        <Toolbar desk={desk} busy={busy} readOnly={!doc.editable} rewriting={rewriting} onRewrite={ai.data?.actions.length ? () => setRewriting(!rewriting) : undefined} onSave={() => void save()} onVersions={actions.onVersions} />
         <p role="status" className="sr-only">{spoken}</p>
         {status.kind === "conflict" && (
           <Alert variant="warning" role="alert" data-testid="editor-conflict">
@@ -222,6 +228,20 @@ export function EditorDoc({ doc, desk, pictures, touched, actions }: { doc: Edit
           <Alert variant="destructive" role="alert">
             <span>{status.detail || "저장하지 못했습니다."} 고치면 다시 저장합니다.</span>
           </Alert>
+        )}
+        {rewriting && (
+          <div data-aside className="max-h-[55vh] overflow-y-auto overscroll-contain rounded-xl shadow-card">
+            <RewritePanel
+              docRef={doc.ref}
+              version={session.version}
+              rev={session.rev}
+              passage={desk.rewritable ? desk.passage() : null}
+              settle={() => desk.picked()}
+              currentId={(id) => desk.ids.current(id)}
+              onApply={(key, changes) => desk.replace(key, changes)}
+              onClose={() => setRewriting(false)}
+            />
+          </div>
         )}
         {desk.messages.length > 0 && (
           <Alert variant="info" data-testid="editor-messages">

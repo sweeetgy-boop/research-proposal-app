@@ -4,7 +4,7 @@ import type { Block, CellPatch, EditDoc, Notice, Run, Saved } from "./api";
 import { IdLedger, idMaker, newScreenId } from "./ids";
 import type { MineCell } from "./kept";
 import { plain } from "./model";
-import type { Passage } from "./passage";
+import type { Passage, Replacement } from "./passage";
 import { EditSession, type SessionPort } from "./session";
 import { UndoOrder } from "./undo";
 
@@ -26,12 +26,15 @@ export interface CellHandle {
   /** 서버가 지우고 저장한 글자(`**` 등)를 이 문단에서도 지운다. 보낸 뒤 고쳤으면 그대로 둔다 */
   clean?(block: string, sent: string, stored: string): void;
   passage?(): Passage | null;
+  /** 고른 문단들을 한 번에 바꾼다(실행 취소도 한 번). 하나라도 바꿀 수 없으면 아무것도 바꾸지 않고 까닭을 돌려준다 */
+  replace?(changes: readonly Replacement[]): string;
   /** 문단 뒤에 보일 출처 번호 {지금 번호: 표시} — 글은 건드리지 않는다 */
   remark?(marks: ReadonlyMap<string, string>): void;
 }
 
 const NO_MARKS: Marks = { canBold: false, bold: false, headings: false, lists: false };
 const MAX_MESSAGES = 4;
+export const GONE = "고치는 사이 이 문단의 글이 바뀌어 적용하지 않았습니다. 지금 글로 다시 받아 주십시오.";
 
 export class Desk {
   readonly ids = new IdLedger();
@@ -167,6 +170,27 @@ export class Desk {
   }
   passage(): Passage | null {
     return (this.active && this.cells.get(this.active)?.passage?.()) || null;
+  }
+
+  /** 커서가 있는 칸을 AI 로 고칠 수 있는가. 아직 어느 칸에도 들어가지 않았으면 null */
+  get rewritable(): boolean | null {
+    const cell = this.active && this.doc.cells.find((c) => c.key === this.active);
+    return cell ? (cell.shape === "line" || cell.shape === "lines") && cell.allow.ai !== false : null;
+  }
+  /** 조합을 마치게 한 뒤 고른 문단 */
+  async picked(): Promise<Passage | null> {
+    await this.finishTyping();
+    return this.rewritable ? this.passage() : null;
+  }
+  /** 고친 글 넣기 — 넣지 못했으면 까닭 */
+  async replace(key: string, changes: readonly Replacement[]): Promise<string> {
+    await this.finishTyping();
+    if (this.shut || this.session.status.kind === "gone") return "지금은 이 문서를 고칠 수 없어 적용하지 않았습니다.";
+    if (this.session.status.kind === "conflict") return "다른 화면에서 고친 글이 있어 적용하지 않았습니다. 위의 안내에서 어느 글을 쓸지 먼저 골라 주십시오.";
+    const cell = this.cells.get(key);
+    const why = cell?.replace ? cell.replace(changes) : GONE;
+    if (!why) cell?.focus("keep");
+    return why;
   }
 
   // ── 조합 중인 한글 ───────────────────────────────────

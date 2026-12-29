@@ -27,6 +27,8 @@ function open(doc = docOf(cells()), routes: Record<string, MockRoute> = {}) {
   return { ...ui, ...net, sent };
 }
 
+// jsdom 에는 글자 자리 계산이 없다
+beforeAll(() => void Object.assign(Range.prototype, { getClientRects: () => [], getBoundingClientRect: () => new DOMRect() }));
 afterEach(() => {
   cleanup(); // 화면이 사라지며 보관한 것까지
   for (const k of keptOf("r1")) drop("r1", k.id);
@@ -326,5 +328,62 @@ describe("앱이 만드는 칸", () => {
     mockFetch({ "/v1/editor/r1": () => docOf(cells(), { kind: "report" }) });
     renderWithProviders(<EditorScreen />, { route: { pathname: "/editor/r1", state: { from: "/projects/p-1" } } as never, path: "/editor/:docRef" });
     expect(await screen.findByRole("link", { name: "기존 화면으로" })).toHaveAttribute("href", "/projects/p-1");
+  });
+});
+
+describe("AI로 고치기", () => {
+  const OPTIONS = { actions: [{ key: "official", label: "공문체", description: "", instruction: false }], max_paragraphs: 5, max_chars: 500, max_instruction_chars: 50 };
+  const claims = cellOf("claims", [para("c1", "점검 장치.")], { title: "청구항", allow: { blocks: ["paragraph"], bold: false, max_blocks: 9, max_chars: 100, ai: false } });
+  const answer = { cell: "method", action: "official", status: "ok", message: "", changes: [{ id: "m1", state: "changed", before: "처음 글", blocks: [para("m1", "고친 글")], diff: [{ op: "del", text: "처음" }, { op: "add", text: "고친" }, { op: "same", text: " 글" }], notices: [], dropped: [] }] };
+  const button = () => screen.queryByRole("button", { name: "AI로 고치기" });
+  const enter = (name: string) => act(() => screen.getByRole("textbox", { name: new RegExp(`^${name}`) }).focus());
+
+  it("글 칸에서만 단추가 보인다 — 표·고르는 칸과 서버가 맡기지 않는 칸에서는 숨는다", async () => {
+    open(docOf([...cells(), claims]), { "/v1/editor/ai/actions": OPTIONS });
+    expect(await screen.findByRole("button", { name: "AI로 고치기" })).toBeDisabled(); // 아직 고른 문단이 없다
+    enter("방법");
+    expect(button()).toBeEnabled();
+    enter("청구항");
+    expect(button()).toBeNull();
+    enter("과제명");
+    expect(button()).toBeEnabled();
+    act(() => within(document.querySelector<HTMLElement>('[data-cell="plan"]')!).getAllByRole("textbox")[0]!.focus());
+    expect(button()).toBeNull();
+  });
+  it("꺼져 있거나 고칠 수 없는 문서에는 단추가 없다", async () => {
+    open();
+    await screen.findByTestId("editor-doc");
+    enter("방법");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(button()).toBeNull();
+    cleanup();
+    const { calls } = open(docOf(cells(), { editable: false, reason: "검토 중입니다." }), { "/v1/editor/ai/actions": OPTIONS });
+    await screen.findByTestId("editor-doc");
+    expect(button()).toBeNull();
+    expect(calls.some((c) => String(c.url).includes("/ai/"))).toBe(false);
+  });
+  it("[적용]해야 글이 바뀌고, 패널의 입력 칸에서 누른 실행 취소는 문서를 건드리지 않는다", async () => {
+    const user = userEvent.setup();
+    const wish = { key: "custom", label: "직접 입력", description: "", instruction: true };
+    open(undefined, { "/v1/editor/ai/actions": { ...OPTIONS, actions: [...OPTIONS.actions, wish] }, "/v1/editor/r1/ai/rewrite": answer });
+    await screen.findByRole("button", { name: "AI로 고치기" });
+    enter("방법");
+    await user.click(button()!);
+    const box = screen.getByRole("textbox", { name: /^방법/ });
+    await user.click(await screen.findByRole("button", { name: "공문체" }));
+    await user.click(screen.getByRole("button", { name: "고친 글 받기" }));
+    await screen.findByTestId("rewrite-result");
+    expect(box).toHaveTextContent("처음 글");
+    await user.click(screen.getByRole("button", { name: "적용" }));
+    await waitFor(() => expect(box).toHaveTextContent("고친 글"));
+    expect(screen.queryByTestId("rewrite-panel")).toBeNull();
+    await user.click(button()!);
+    await user.click(await screen.findByRole("button", { name: "직접 입력" }));
+    const own = screen.getByLabelText("고칠 방법");
+    own.focus();
+    await user.keyboard("{Control>}z{/Control}");
+    expect(box).toHaveTextContent("고친 글");
+    await user.click(screen.getByRole("button", { name: "실행 취소" }));
+    expect(box).toHaveTextContent("처음 글");
   });
 });

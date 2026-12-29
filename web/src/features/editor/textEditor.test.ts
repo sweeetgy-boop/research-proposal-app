@@ -244,3 +244,94 @@ describe("출처 번호", () => {
     await vi.waitFor(() => expect(marks(box)).toEqual(["[9]"]));
   });
 });
+
+describe("고친 글 넣기", () => {
+  const A = "s3:method:0";
+  const text = (id: string, t: string, over = {}) => ({ kind: "paragraph" as const, id, runs: [{ text: t, bold: false }], ...over });
+  const lines = (box: HTMLElement) => Array.from(box.querySelectorAll("p"), (p) => p.textContent);
+  const three = () => setup([para(A, "첫 문단"), para("s3:method:1", "둘째 문단"), para("s3:method:2", "셋째 문단")]);
+
+  it("고른 문단만 한 번에 바꾸고, 실행 취소 한 번으로 돌아간다. 첫 문단은 번호를, 나눈 문단은 근거를 잇는다", async () => {
+    const { desk, box, handle } = three();
+    const why = await desk.replace("method", [
+      { sent: text(A, "첫 문단"), blocks: [text(A, "고친 첫 문단"), text("n:ai-1", "나눈 문단", { from: A })] },
+      { sent: text("s3:method:2", "셋째 문단"), blocks: [text("s3:method:2", "고친 셋째")] },
+    ]);
+    expect(why).toBe("");
+    expect(lines(box)).toEqual(["고친 첫 문단", "나눈 문단", "둘째 문단", "고친 셋째"]);
+    const sent = handle.read() as { id: string; from?: string }[];
+    expect(sent.map((b) => b.id)).toEqual([A, expect.stringMatching(/^n:scr:/), "s3:method:1", "s3:method:2"]);
+    expect(sent.map((b) => b.from)).toEqual([undefined, A, undefined, undefined]);
+    expect(desk.session.unsent).toBe(true);
+    desk.undo();
+    expect(lines(box)).toEqual(["첫 문단", "둘째 문단", "셋째 문단"]);
+    expect(desk.canUndo).toBe(false);
+    desk.redo();
+    expect(lines(box)).toHaveLength(4);
+  });
+  it("앞뒤로 친 글과 한 묶음이 되지 않는다", async () => {
+    const { desk, box, view } = setup([para(A, "첫 문단")]);
+    view().dispatch(view().state.tr.insertText("더 ", 1));
+    await desk.replace("method", [{ sent: text(A, "더 첫 문단"), blocks: [text(A, "고친 글")] }]);
+    view().dispatch(view().state.tr.insertText("!", view().state.selection.from));
+    expect(lines(box)).toEqual(["고친 글!"]);
+    desk.undo();
+    expect(lines(box)).toEqual(["고친 글"]);
+    desk.undo();
+    expect(lines(box)).toEqual(["더 첫 문단"]);
+    desk.undo();
+    expect(lines(box)).toEqual(["첫 문단"]);
+  });
+  it.each([
+    ["글이 바뀜", (d: ReturnType<typeof three>) => d.view().dispatch(d.view().state.tr.insertText("!", 1))],
+    ["굵게만 바뀜", (d: ReturnType<typeof three>) => d.view().dispatch(d.view().state.tr.addMark(1, 3, d.view().state.schema.marks.bold!.create()))],
+    ["문단이 없어짐", (d: ReturnType<typeof three>) => d.view().dispatch(d.view().state.tr.delete(0, d.view().state.doc.firstChild!.nodeSize))],
+  ])("하나라도 달라졌으면 아무것도 바꾸지 않고 까닭을 돌려준다 — %s", async (_n, change) => {
+    const it_ = three();
+    change(it_);
+    const before = it_.box.innerHTML;
+    const why = await it_.desk.replace("method", [
+      { sent: text("s3:method:1", "둘째 문단"), blocks: [text("s3:method:1", "고친 둘째")] },
+      { sent: text(A, "첫 문단"), blocks: [text(A, "고친 첫 문단")] },
+    ]);
+    expect(why).toContain("글이 바뀌어 적용하지 않았습니다");
+    expect(it_.box.innerHTML).toBe(before);
+  });
+  it("기다리는 사이 저장해 번호가 바뀌어도 그 문단을 찾는다", async () => {
+    const { desk, box } = setup([para(A, "첫 문단")]);
+    desk.ids.learn({ [A]: "s4:method:0" });
+    expect(await desk.replace("method", [{ sent: text(A, "첫 문단"), blocks: [text(A, "고친 글")] }])).toBe("");
+    expect(lines(box)).toEqual(["고친 글"]);
+    desk.ids.learn({ "s4:method:0": "s5:method:0" });
+    expect(await desk.replace("method", [{ sent: text("s4:method:0", "고친 글"), blocks: [text("s4:method:0", "또 고친 글")] }])).toBe("");
+    expect(lines(box)).toEqual(["또 고친 글"]);
+  });
+  it("칸의 문단 수를 넘기지 않고, 굵게가 없는 칸에는 굵게 없이 넣는다", async () => {
+    const { desk, box } = setup([para(A, "첫 문단")], { allow: { blocks: ["paragraph"], bold: false, max_blocks: 2, max_chars: 100 } });
+    const bold = { kind: "paragraph" as const, id: A, runs: [{ text: "굵은 글", bold: true }] };
+    expect(await desk.replace("method", [{ sent: text(A, "첫 문단"), blocks: [bold, text("n:1", "나"), text("n:2", "다")] }])).toContain("2개까지");
+    expect(lines(box)).toEqual(["첫 문단"]);
+    expect(await desk.replace("method", [{ sent: text(A, "첫 문단"), blocks: [bold] }])).toBe("");
+    expect(box.querySelector("strong")).toBeNull();
+  });
+  it("잠겼거나 부딪힌 동안에는 넣지 않는다", async () => {
+    const { desk, box } = setup([para(A, "첫 문단")]);
+    const change = [{ sent: text(A, "첫 문단"), blocks: [text(A, "고친 글")] }];
+    desk.pause(true);
+    expect(await desk.replace("method", change)).toContain("지금은 이 문서를 고칠 수 없어");
+    desk.pause(false);
+    desk.session.status = { kind: "conflict", conflict: null, detail: "" };
+    expect(await desk.replace("method", change)).toContain("어느 글을 쓸지 먼저");
+    expect(lines(box)).toEqual(["첫 문단"]);
+  });
+  it("조합하던 글자가 담긴 뒤에 견준다", async () => {
+    const { desk, box, view } = setup([para(A, "첫 문단")]);
+    desk.setComposing(true);
+    const done = desk.replace("method", [{ sent: text(A, "첫 문단"), blocks: [text(A, "고친 글")] }]);
+    view().dispatch(view().state.tr.insertText("한", 1));
+    expect(lines(box)).toEqual(["한첫 문단"]);
+    desk.setComposing(false);
+    expect(await done).toContain("글이 바뀌어");
+    expect(lines(box)).toEqual(["한첫 문단"]);
+  });
+});

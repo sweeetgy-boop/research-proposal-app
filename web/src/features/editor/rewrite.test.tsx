@@ -61,7 +61,8 @@ it("고른 문단과 종류를 보내고 차이·알림·받아들이지 않은 
   expect(box.querySelector("del")).toHaveTextContent("체계를 자세히 구축한다.");
   expect(box.querySelector("ins")).toHaveTextContent("체계 구축 예정");
   expect(screen.getByTestId("rewrite-notices")).toHaveTextContent("원래 글에 있던 수가 없어졌습니다. 3곳");
-  expect(screen.getByText("받아들이지 않은 문장 1개")).toBeInTheDocument();
+  expect(screen.getByText("받아들이지 않은 문장 1개")).toBeVisible();
+  expect(container.querySelector("details")).toBeNull(); // 까닭과 알림을 접어 두지 않는다
   expect(screen.getByTestId("rewrite-dropped")).toHaveTextContent("시간이 50% 줄어든다.");
   await waitFor(() => expect(screen.getByRole("heading", { name: "연구 필요성 — 고친 글" })).toHaveFocus());
   expect(onApply).not.toHaveBeenCalled();
@@ -86,11 +87,11 @@ it("[적용]은 고른 문단만 넘기고, 넘겨받은 쪽이 거절하면 까
   await receive();
   await userEvent.click(screen.getByRole("checkbox", { name: "문단 2 적용" }));
   await press("적용 (1개 문단)");
-  expect(onApply).toHaveBeenLastCalledWith("need", [{ id: ONE.id, before: CHANGED.before, blocks: CHANGED.blocks }]);
-  expect(screen.getByRole("alert")).toHaveTextContent("그 사이 글이 바뀌었습니다.");
+  expect(onApply).toHaveBeenLastCalledWith("need", [{ sent: ONE, blocks: CHANGED.blocks }]);
+  expect(await screen.findByRole("alert")).toHaveTextContent("그 사이 글이 바뀌었습니다.");
   expect(onClose).not.toHaveBeenCalled();
   await press("적용 (1개 문단)");
-  expect(onClose).toHaveBeenCalledOnce();
+  await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
 });
 
 it("원래 글을 두는 문단은 고를 수 없고 넘기지도 않는다", async () => {
@@ -100,7 +101,7 @@ it("원래 글을 두는 문단은 고를 수 없고 넘기지도 않는다", as
   expect(screen.getAllByRole("checkbox")).toHaveLength(1);
   expect(screen.getByText("문단 2 — 원래 글을 그대로 둡니다")).toBeInTheDocument();
   await press("적용");
-  expect(onApply.mock.calls[0]![1].map((c) => c.id)).toEqual([ONE.id]);
+  expect(onApply.mock.calls[0]![1].map((c) => c.sent.id)).toEqual([ONE.id]);
 });
 
 it("직접 입력은 적어야 보낼 수 있고 다른 종류에는 싣지 않는다", async () => {
