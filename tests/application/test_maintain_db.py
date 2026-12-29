@@ -8,6 +8,8 @@ from rra.application.usecases.maintain_db import BackupDatabase, ReindexDocument
 
 
 class FakeMaintenance:
+    body = b"sqlite"
+
     def __init__(self):
         self.reindexed = 0
         self.backups: list[Path] = []
@@ -19,7 +21,7 @@ class FakeMaintenance:
     async def backup(self, out):
         path = Path(out)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(b"sqlite")
+        path.write_bytes(self.body)
         self.backups.append(path)
         return path
 
