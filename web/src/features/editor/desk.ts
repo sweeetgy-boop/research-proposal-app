@@ -1,7 +1,9 @@
 /** 편집 화면 한 벌의 가운데 — 칸들(`CellHandle`)과 저장(`EditSession`)·실행 취소 순서를 잇는다. React 밖의 것이라 화면이 다시
  *  그려져도 그대로다. 화면은 `subscribe`/`snapshot` 으로 바뀐 때만 안다. */
-import type { Block, CellPatch, EditDoc, Notice, Saved } from "./api";
+import type { Block, CellPatch, EditDoc, Notice, Run, Saved } from "./api";
 import { IdLedger, idMaker, newScreenId } from "./ids";
+import type { MineCell } from "./kept";
+import { plain } from "./model";
 import type { Passage } from "./passage";
 import { EditSession, type SessionPort } from "./session";
 import { UndoOrder } from "./undo";
@@ -21,6 +23,8 @@ export interface CellHandle {
   block?(to: "list" | "heading"): void;
   /** 나가지 않는 굵게를 푼다. 실제로 풀었으면 true. repeated = 같은 말이 앞에 또 있을 때 뒤의 것만 */
   dropBold?(block: string, phrase: string, repeated: boolean): boolean;
+  /** 서버가 지우고 저장한 글자(`**` 등)를 이 문단에서도 지운다. 보낸 뒤 고쳤으면 그대로 둔다 */
+  clean?(block: string, sent: string, stored: string): void;
   passage?(): Passage | null;
 }
 
@@ -34,8 +38,10 @@ export class Desk {
   /** 화면에 남겨 둔 알림 문구 */
   messages: string[] = [];
   active: string | null = null;
-  /** 이 글을 내려놓기로 했다(최신에 얹음·되돌림·버림) — 화면이 사라질 때 보내지도 보관하지도 않는다 */
+  /** 이미 보관함을 거쳐 내려놓았다 — 화면이 사라질 때 보내지도, 다시 보관하지도 않는다 */
   retired = false;
+  /** 전에 자동 저장만 해 둔 칸 — 이 화면에서 고친 것이 아니다 */
+  private earlier: ReadonlySet<string>;
   private readonly cells = new Map<string, CellHandle>();
   private readonly order: string[];
   private readonly undos = new UndoOrder();
@@ -48,9 +54,10 @@ export class Desk {
   constructor(
     readonly doc: EditDoc,
     port: SessionPort,
-    screen: string = newScreenId(),
+    readonly screen: string = newScreenId(),
   ) {
     this.newId = idMaker(screen);
+    this.earlier = new Set(doc.working?.cells);
     this.order = doc.cells.filter((c) => c.state === "editable").map((c) => c.key);
     this.session = new EditSession({
       port,
@@ -60,9 +67,10 @@ export class Desk {
       working: doc.working !== null,
       read: (keys) => this.read(keys),
       onStatus: () => this.statusChanged(),
-      onSaved: (out, asVersion) => {
+      onSaved: (out, asVersion, sent) => {
         this.ids.learn(out.id_map);
-        this.apply(out.notices, out.id_map);
+        if (asVersion) this.earlier = new Set();
+        this.apply(out.notices, out.id_map, sent);
         this.onSaved(out, asVersion);
       },
     });
@@ -84,9 +92,12 @@ export class Desk {
     this.paused = on;
     this.statusChanged();
   }
+  /** 지금은 글을 바꿀 수 없다 — 입력뿐 아니라 단추와 단축키도 */
+  get shut(): boolean {
+    return this.paused || this.session.status.kind === "locked";
+  }
   private statusChanged(): void {
-    const locked = this.paused || this.session.status.kind === "locked";
-    for (const c of this.cells.values()) c.lock(locked);
+    for (const c of this.cells.values()) c.lock(this.shut);
     this.emit();
   }
   say(message: string): void {
@@ -110,6 +121,15 @@ export class Desk {
       const cell = this.cells.get(key);
       return cell ? [{ key, blocks: cell.read() }] : [];
     });
+  }
+  /** 버전으로 저장하지 않은 내 글 전부 — 충돌에서 "내 글" */
+  mine(): MineCell[] {
+    const own = this.session.mine;
+    return this.read(this.order.filter((k) => own.has(k) || this.earlier.has(k))).map((c) => ({ ...c, own: own.has(c.key) }));
+  }
+  /** 서버에 닿았는지 확실하지 않은 글이 있으면 내 글 전부, 없으면 빈 목록 — 화면을 내려놓을 때 보관할 것 */
+  loose(): MineCell[] {
+    return this.session.unsent || this.session.halted ? this.mine() : [];
   }
   changed(key: string): void {
     this.session.touched(key);
@@ -183,7 +203,7 @@ export class Desk {
     this.settled(() => this.travel("redo"), true);
   }
   private travel(way: "undo" | "redo"): void {
-    if (this.session.status.kind === "locked") return;
+    if (this.shut) return;
     const key = way === "undo" ? this.undos.undo() : this.undos.redo();
     const cell = key ? this.cells.get(key) : undefined;
     if (cell) {
@@ -193,10 +213,10 @@ export class Desk {
     this.emit();
   }
   bold(): void {
-    this.settled(() => this.active && this.cells.get(this.active)?.bold?.(), true);
+    this.settled(() => !this.shut && this.active && this.cells.get(this.active)?.bold?.(), true);
   }
   block(to: "list" | "heading"): void {
-    this.settled(() => this.active && this.cells.get(this.active)?.block?.(to), true);
+    this.settled(() => !this.shut && this.active && this.cells.get(this.active)?.block?.(to), true);
   }
   /** 화면에서 조합을 마치게 한 뒤 — [저장]·되돌리기·버리기 앞에 */
   finishTyping(): Promise<void> {
@@ -204,12 +224,18 @@ export class Desk {
   }
 
   /** 저장하면서 빠진 꾸밈 — 굵게는 풀고 까닭을 보인다. 조합 중이면 끝난 뒤에 */
-  private apply(notices: readonly Notice[], ids: Readonly<Record<string, string>>): void {
+  private apply(notices: readonly Notice[], ids: Readonly<Record<string, string>>, sent: readonly CellPatch[]): void {
+    const runsOf = (n: Notice): readonly Run[] | null => {
+      const block = sent.find((c) => c.key === n.cell)?.blocks.find((b) => b.id === n.block);
+      return block?.kind === "paragraph" ? block.runs : null;
+    };
     if (!notices.length) return;
     this.settled(() => {
       for (const n of notices) {
         if (!n.message) continue;
         const cell = this.cells.get(n.cell);
+        const before = n.code === "text_cleaned" ? runsOf(n) : null;
+        if (before) cell?.clean?.(ids[n.block] ?? n.block, plain(before), n.text);
         const title = this.doc.cells.find((c) => c.key === n.cell)?.title ?? "";
         if (n.code.startsWith("bold_")) {
           const dropped = cell?.dropBold?.(ids[n.block] ?? n.block, n.text, n.code === "bold_not_first");

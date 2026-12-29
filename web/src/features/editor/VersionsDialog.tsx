@@ -3,33 +3,36 @@ import * as React from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { SkeletonBlock } from "@/components/ui/skeleton";
+import { isApiError } from "@/api/client";
 import { ProblemBanner } from "@/components/ProblemBanner";
 import { formatDate } from "@/lib/utils";
 import { listVersions, openDoc, type EditDoc, type VersionLine } from "./api";
 import { StaticBlocks } from "./StaticBlocks";
 
-export function VersionsDialog({ doc, current, unsaved, busy, onClose, onDiscard, onRestore }: { doc: EditDoc; current: number; unsaved: boolean; busy: boolean; onClose: () => void; onDiscard: () => void; onRestore: (version: number) => void }) {
+export function VersionsDialog({ doc, current, unsaved, busy, onClose, onLogin, onDiscard, onRestore }: { doc: EditDoc; current: number; unsaved: boolean; busy: boolean; onClose: () => void; onLogin: (then: () => void) => void; onDiscard: () => void; onRestore: (version: number) => void }) {
   const [lines, setLines] = React.useState<VersionLine[] | null>(null);
   const [error, setError] = React.useState<unknown>(null);
   const [picked, setPicked] = React.useState<number | null>(null);
   const [seen, setSeen] = React.useState<EditDoc | null>(null);
+  const [again, retry] = React.useReducer((n: number) => n + 1, 0);
   React.useEffect(() => {
     let live = true;
+    setError(null);
     listVersions(doc).then((v) => live && setLines(v), (e: unknown) => live && setError(e));
     return () => {
       live = false;
     };
-  }, [doc]);
+  }, [doc, again]);
   React.useEffect(() => {
     if (picked === null) return;
     let live = true;
     setSeen(null);
     setError(null);
-    openDoc(doc.ref, picked).then((d) => live && setSeen(d), (e: unknown) => live && setError(e));
+    openDoc(doc.ref, { version: picked }).then((d) => live && setSeen(d), (e: unknown) => live && setError(e));
     return () => {
       live = false;
     };
-  }, [doc.ref, picked]);
+  }, [doc.ref, picked, again]);
 
   return (
     <Dialog
@@ -57,7 +60,12 @@ export function VersionsDialog({ doc, current, unsaved, busy, onClose, onDiscard
           </Button>
         </div>
       )}
-      {Boolean(error) && <ProblemBanner error={error} className="mb-3" />}
+      {Boolean(error) && (
+        <div className="mb-3 space-y-2">
+          <ProblemBanner error={error} onRetry={retry} />
+          {isApiError(error) && error.status === 401 && <Button size="sm" onClick={() => onLogin(retry)}>다시 로그인</Button>}
+        </div>
+      )}
       {!lines && !error && <SkeletonBlock lines={3} />}
       <ul className="space-y-1" aria-label="버전 목록">
         {lines?.map((v) => (

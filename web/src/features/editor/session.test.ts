@@ -161,6 +161,29 @@ describe("실패", () => {
     expect((await s.save()).ok).toBe(false);
     expect(sent).toHaveLength(1);
   });
+  it("권한이 없다는 답(403)도 로그인이 풀린 것으로 보고 멈춘다", async () => {
+    const { sent, write, s } = setup([problem(403)]);
+    write("a", "글");
+    await pass(120_000);
+    expect([s.status.kind, sent.length]).toEqual(["login", 1]);
+  });
+  it.each([408, 429, 503])("잠깐의 거절(%i)은 받지 않은 칸이 아니다 — 쉬었다가 스스로 다시 보낸다", async (status) => {
+    const { sent, write, s } = setup([problem(status)]);
+    write("a", "글");
+    await pass(IDLE_MS);
+    expect(s.status.kind).toBe("offline");
+    await pass(2_000);
+    expect(sent).toHaveLength(2);
+    expect(s.unsent).toBe(false);
+  });
+  it("떠나는 중에도 보내 달라는 표시(keepalive)는 브라우저 상한보다 작을 때만 — 넘으면 요청이 통째로 거절된다", async () => {
+    const { sent, write } = setup();
+    write("a", "가".repeat(19_000)); // 한글 한 글자 3바이트
+    await pass(IDLE_MS);
+    write("a", "가".repeat(21_000));
+    await pass(IDLE_MS);
+    expect(sent.map((x) => x.keepalive)).toEqual([true, false]);
+  });
   it("다시 로그인하면 이어서 보낸다", async () => {
     const { sent, write, s } = setup([problem(401)]);
     write("a", "글");

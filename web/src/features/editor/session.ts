@@ -49,7 +49,8 @@ export interface SessionOptions {
   working: boolean;
   read: (keys: readonly string[]) => CellPatch[];
   onStatus: () => void;
-  onSaved: (out: Saved, asVersion: boolean) => void;
+  /** sent = 이 요청에 실어 보낸 글 */
+  onSaved: (out: Saved, asVersion: boolean, sent: readonly CellPatch[]) => void;
 }
 
 export type VersionResult = { ok: true; version: number; created: boolean } | { ok: false };
@@ -293,7 +294,7 @@ export class EditSession {
       }
       this.working = asVersion ? false : this.working || keys.length > 0;
       if (this.dirty.size) this.firstAt = Date.now();
-      this.o.onSaved(out, asVersion);
+      this.o.onSaved(out, asVersion, body.cells);
       const refused = [...this.refused.values()][0];
       if (this.sendable.length) this.set({ kind: "dirty" });
       else if (refused) this.set({ kind: "rejected", detail: refused });
@@ -310,7 +311,7 @@ export class EditSession {
   /** 이 요청으로는 아무것도 저장되지 않았다 — 받은 번호를 적용하고 같은 칸을 새 차례로 다시 보낸다 */
   private tooLate(out: Saved, keys: readonly string[]): Saved {
     for (const k of keys) this.dirty.add(k);
-    this.o.onSaved(out, false);
+    this.o.onSaved(out, false, []);
     this.late += 1;
     if (this.late >= LATE_TRIES) {
       this.late = 0;

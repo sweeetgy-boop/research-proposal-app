@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { expectNoRunWord, subnav } from "./helpers";
 import { expectNoInternalIds } from "./helpers-text";
-import { autosaved, boxOf, cellOf, clear, hotkey, hwpxLines, lineEnd, linesOf, makeRun, openEditor, serverDoc, signIn, status, textsIn } from "./helpers-editor";
+import { autosaved, boxOf, cellOf, clear, hotkey, hwpxLines, lineEnd, linesOf, makeRun, oldEdit, openEditor, save, serverDoc, signIn, status, textsIn, write } from "./helpers-editor";
 
 const SHOTS = process.env.RRA_EDITOR_SHOTS ?? "";
 const shot = async (page: Page, name: string) => {
@@ -20,16 +20,6 @@ test.beforeAll(async ({ browser }) => {
 });
 test.beforeEach(async ({ page }) => signIn(page));
 test.afterEach(async ({ page }) => page.unrouteAll({ behavior: "ignoreErrors" }));
-
-const save = async (page: Page) => {
-  await page.getByRole("button", { name: "저장", exact: true }).click();
-  await expect(status(page)).toHaveText("모두 저장됨");
-};
-/** 글 칸에 글을 새로 쓴다 */
-const write = async (page: Page, key: string, text: string) => {
-  await clear(page, key);
-  await page.keyboard.insertText(text);
-};
 
 test("④ 에서 들어와 고치고 저장 → 새 버전 → 이전 버전으로 되돌리기", async ({ page }) => {
   await page.goto(`/runs/${runId}/edit`);
@@ -173,6 +163,7 @@ test("두 화면 충돌 — 내 글은 남고, 비교해서 고른 칸만 최신
   await expect.poll(() => linesOf(page, "utilization")).toEqual(["또 다른 글이다."]);
   await expect(page.getByTestId("editor-mine")).toBeVisible();
   await page.getByRole("button", { name: "내 글 버리기" }).click();
+  await page.getByRole("dialog", { name: "보관한 내 글을 버릴까요?" }).getByRole("button", { name: "버리기" }).click();
   await expect(page.getByTestId("editor-mine")).toBeHidden();
   await other.context().close();
 });
@@ -182,10 +173,7 @@ test("저장하지 않은 이전 글(leftover) — 보이고, 지울 수 있다"
   await write(page, "utilization", "자동 저장만 해 둔 글이다.");
   await autosaved(page);
   // 다른 길로 새 버전이 생긴다 — 기존 편집 주소
-  const { version } = await serverDoc(page, runId);
-  const headers = { "X-RRA-CSRF": await page.evaluate(() => sessionStorage.getItem("rra-csrf") ?? "") };
-  const r = await page.request.post(`/v1/runs/${runId}/edits`, { headers, data: { base_version: version, sections: [{ section: "utilization", texts: ["기존 화면에서 고친 글이다."] }] } });
-  expect(r.ok(), await r.text()).toBeTruthy();
+  await oldEdit(page, runId, "utilization", "기존 화면에서 고친 글이다.");
   await openEditor(page, runId);
   expect(await linesOf(page, "utilization")).toEqual(["기존 화면에서 고친 글이다."]);
   const old = page.getByTestId("editor-leftover");
@@ -198,6 +186,7 @@ test("저장하지 않은 이전 글(leftover) — 보이고, 지울 수 있다"
   await expect.poll(() => linesOf(page, "utilization")).toEqual(["자동 저장만 해 둔 글이다."]);
   expect(await linesOf(page, "expected_standing")).toEqual(["가져오기 전에 쓴 글이다."]);
   await old.getByRole("button", { name: "지우기" }).click();
+  await page.getByRole("dialog", { name: "이전 글을 지울까요?" }).getByRole("button", { name: "지우기" }).click();
   await expect(old).toBeHidden();
   expect((await serverDoc(page, runId)).leftover).toEqual([]);
   // 지운 뒤에도 이어서 고치고 저장할 수 있다

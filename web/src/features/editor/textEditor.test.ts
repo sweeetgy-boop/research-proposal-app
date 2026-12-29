@@ -1,7 +1,9 @@
 /** 글 칸의 편집기 — 나누기·합치기의 번호, 막은 꾸밈, 굵게 풀기, 실행 취소 순서 (ADR 0133). 한글 조합은 e2e(editor-ime.spec.ts). */
 import type { Block, Cell, Saved } from "./api";
-import { Desk } from "./desk";
+import { Desk, type CellHandle } from "./desk";
 import { cellOf, docOf, para } from "./testing";
+import type { EditorView } from "@tiptap/pm/view";
+import { TextSelection } from "@tiptap/pm/state";
 import { createTextCell } from "./textEditor";
 
 const never = { autosave: () => new Promise<Saved>(() => {}), version: () => new Promise<Saved>(() => {}) };
@@ -21,7 +23,8 @@ function setup(blocks: Block[], over: Partial<Cell> = {}) {
     box.dispatchEvent(e);
     return e.defaultPrevented;
   };
-  return { desk, handle, host, box, press, input };
+  const view = () => (box as unknown as { editor: { view: EditorView } }).editor.view;
+  return { desk, handle, host, box, press, input, view };
 }
 // jsdom 에는 글자 자리 계산이 없다
 beforeAll(() => void Object.assign(Range.prototype, { getClientRects: () => [], getBoundingClientRect: () => new DOMRect() }));
@@ -45,7 +48,22 @@ describe("굵게 풀기", () => {
 });
 
 describe("문단 나누기", () => {
-  it("끝에서 나누면 새 번호만, 가운데서 나누면 뒤 조각이 근거를 이어받는다", () => {
+  it("가운데서 나누면 앞 조각이 원래 번호를, 뒤 조각이 새 번호와 근거를 이어받을 자리(from)를 갖는다", () => {
+    const { handle, press, view } = setup([para("s3:method:0", "하나둘")]);
+    handle.focus("start");
+    view().dispatch(view().state.tr.setSelection(TextSelection.create(view().state.doc, 3)));
+    press("Enter");
+    const [front, back] = handle.read();
+    expect(front).toEqual(para("s3:method:0", "하나"));
+    expect(back).toMatchObject({ from: "s3:method:0", runs: [{ text: "둘" }] });
+    expect(back!.id).toMatch(/^n:scr:/);
+    // 뒤 조각을 또 나눠도 근거는 처음 문단의 것
+    const longer = view().state.tr.insertText("셋", 6);
+    view().dispatch(longer.setSelection(TextSelection.create(longer.doc, 6)));
+    press("Enter");
+    expect(handle.read().map((b) => (b.kind === "paragraph" ? (b.from ?? null) : null)).slice(1)).toEqual(["s3:method:0", "s3:method:0"]);
+  });
+  it("끝에서 나누면 새 번호만 — 빈 문단은 보내지 않는다", () => {
     const { handle, press, desk } = setup([para("s3:method:0", "하나")]);
     handle.focus("end");
     press("Enter");
@@ -66,6 +84,71 @@ describe("문단 나누기", () => {
     handle.focus("end");
     press("Enter");
     expect(box.querySelectorAll("p")).toHaveLength(1);
+  });
+});
+
+describe("한글 조합 중", () => {
+  const composing = (box: HTMLElement, on: boolean) => box.dispatchEvent(new CompositionEvent(on ? "compositionstart" : "compositionend", { bubbles: true }));
+  it("문단에 번호를 주지 않는다 — 번호가 바뀐 문단은 다시 그려져 조합이 깨진다", () => {
+    const { view, box } = setup([para("s3:method:0", "하나")]);
+    const paragraph = view().state.schema.nodes.paragraph!;
+    composing(box, true);
+    view().dispatch(view().state.tr.insert(0, paragraph.create({ bid: null, from: null }, view().state.schema.text("새"))));
+    expect(view().state.doc.firstChild!.attrs.bid).toBeNull();
+    composing(box, false);
+  });
+  it("굵게·실행 취소·저장 앞의 기다림은 조합이 끝난 뒤에 한다", async () => {
+    const { desk, handle } = setup([para("a", "글")]);
+    const undo = vi.spyOn(handle, "undo");
+    desk.recorded("method");
+    let done = false;
+    desk.setComposing(true);
+    desk.undo();
+    void desk.finishTyping().then(() => (done = true));
+    await new Promise((r) => setTimeout(r, 80));
+    expect([undo.mock.calls.length, done]).toEqual([0, false]);
+    desk.setComposing(false);
+    await new Promise((r) => setTimeout(r, 80));
+    expect([undo.mock.calls.length, done]).toEqual([1, true]);
+  });
+});
+
+describe("문서를 바꾸는 동안(잠깐 멈춤)", () => {
+  it("단축키로도 글이 바뀌지 않는다", () => {
+    const { desk, handle } = setup([para("a", "글")]);
+    handle.focus("end");
+    handle.bold!();
+    const [undo, bold] = [vi.spyOn(handle, "undo"), vi.spyOn(handle as Required<CellHandle>, "bold")];
+    desk.recorded("method");
+    desk.pause(true);
+    desk.undo();
+    desk.bold();
+    expect([undo.mock.calls.length, bold.mock.calls.length, desk.canUndo]).toEqual([0, 0, true]);
+    desk.pause(false);
+    desk.undo();
+    expect(undo).toHaveBeenCalledOnce();
+  });
+});
+
+describe("서버가 지우고 저장한 글자", () => {
+  const read = (h: { read(): Block[] }) => h.read().map((b) => (b.kind === "paragraph" ? b.runs.map((r) => r.text).join("") : ""));
+  it("그 글자만 지운다 — 사람의 고침도 실행 취소 거리도 아니다", () => {
+    const { handle, desk } = setup([{ kind: "paragraph", id: "a", runs: [{ text: "**별표** 넣은 ", bold: false }, { text: "굵은", bold: true }, { text: " 글 [doc:x]", bold: false }] }]);
+    handle.clean!("a", "**별표** 넣은 굵은 글 [doc:x]", "별표 넣은 굵은 글");
+    expect(handle.read()).toMatchObject([{ runs: [{ text: "별표 넣은 " }, { text: "굵은", bold: true }, { text: " 글" }] }]);
+    expect([desk.canUndo, desk.session.unsent]).toEqual([false, false]);
+  });
+  it("보낸 뒤 고친 문단·지우기만으로 맞지 않는 문단은 그대로 둔다", () => {
+    const { handle } = setup([para("a", "**별표** 글 더 씀")]);
+    handle.clean!("a", "**별표** 글", "별표 글");
+    handle.clean!("a", "**별표** 글 더 씀", "다른 글");
+    expect(read(handle)).toEqual(["**별표** 글 더 씀"]);
+  });
+  it("긴 문단은 알려 준 앞부분까지만", () => {
+    const long = "가나다라마".repeat(60);
+    const { handle } = setup([para("a", `**${long}** 끝**`)]);
+    handle.clean!("a", `**${long}** 끝**`, long.slice(0, 200));
+    expect(read(handle)).toEqual([`${long}** 끝**`]);
   });
 });
 

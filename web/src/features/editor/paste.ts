@@ -27,6 +27,11 @@ function styleMarks(style: string, removed: Set<string>): void {
   if (decl(style, "color") || decl(style, "background-color") || decl(style, "font-family") || decl(style, "font-size")) removed.add("글꼴·글자 색");
 }
 
+/** 그 글에서 보이지 않던 것 — 옮기지 않는다 */
+const hiddenBy = (el: Element, style: string): boolean =>
+  el.hasAttribute("hidden") || decl(style, "display").startsWith("none") || decl(style, "visibility").startsWith("hidden") || decl(style, "mso-hide").startsWith("all");
+const zero = (size: string): boolean => /^0(\.0+)?(px|pt|em|rem|%)?$/.test(size);
+
 /** 이웃한 같은 꾸밈을 합치고 앞뒤 빈칸을 뗀다 */
 function tidy(runs: readonly Run[]): Run[] {
   const out: Run[] = [];
@@ -48,13 +53,19 @@ function readHtml(html: string, removed: Set<string>): Line[] {
   const lines: Line[] = [];
   let open: Line | null = null;
   let lists = 0;
+  const wordLists = new Map<string, number>();
   const start = (as: Partial<Line> = {}) => {
     open = { type: "paragraph", level: 1, ordered: false, list: 0, runs: [], ...as };
     lines.push(open);
   };
-  const walk = (node: Node, bold: boolean, as: Partial<Line>): void => {
+  /** tiny = 글자 크기 0 (안쪽 요소가 크기를 다시 주면 보인다) */
+  const walk = (node: Node, bold: boolean, as: Partial<Line>, tiny = false): void => {
     if (node.nodeType === Node.TEXT_NODE) {
       const text = node.nodeValue ?? "";
+      if (tiny) {
+        if (text.trim()) removed.add("숨은 글");
+        return;
+      }
       if (!open && !text.trim()) return;
       if (!open) start(as);
       open!.runs.push({ text, bold });
@@ -66,12 +77,24 @@ function readHtml(html: string, removed: Set<string>): Line[] {
     if (PICTURES.has(tag)) return void removed.add("그림");
     if (tag === "BR") return void (open = null);
     const style = node.getAttribute("style") ?? "";
+    if (hiddenBy(node, style)) {
+      if (node.textContent?.trim()) removed.add("숨은 글");
+      return;
+    }
+    const list = decl(style, "mso-list");
+    if (list === "ignore") return; // 워드가 글자로 그려 둔 머리표("l", "1.")
     styleMarks(style, removed);
+    const size = decl(style, "font-size");
+    const small = size ? zero(size) : tiny;
     if (TAG_MARKS[tag]) removed.add(TAG_MARKS[tag]);
     if (tag === "A" && node.hasAttribute("href")) removed.add("링크");
     const thick = weight(node, style, bold);
     let inner = as;
-    if (/^H[1-6]$/.test(tag)) inner = { type: "heading", level: Math.min(3, Number(tag[1])) };
+    if (/^l\d+/.test(list)) {
+      const name = list.split(/\s/)[0]!;
+      if (!wordLists.has(name)) wordLists.set(name, ++lists);
+      inner = { type: "item", ordered: false, list: wordLists.get(name)! };
+    } else if (/^H[1-6]$/.test(tag)) inner = { type: "heading", level: Math.min(3, Number(tag[1])) };
     else if (tag === "UL" || tag === "OL") inner = { type: "item", ordered: tag === "OL", list: ++lists };
     else if (tag === "TABLE") {
       removed.add("표");
@@ -81,17 +104,17 @@ function readHtml(html: string, removed: Set<string>): Line[] {
     // 표의 줄은 한 문단 — 칸 사이는 빈칸 하나 (칸 안의 문단 나눔도 빈칸으로)
     if (tag === "TR") {
       open = null;
-      const cells = Array.from(node.children).flatMap((td, i): Run[] => {
-        const text = (td.textContent ?? "").trim();
-        return text ? [{ text: `${i ? " " : ""}${text}`, bold: thick || td.tagName === "TH" }] : [];
-      });
-      start();
-      open!.runs.push(...cells);
-      open = null;
+      const from = lines.length;
+      for (const td of Array.from(node.children)) {
+        walk(td, thick || td.tagName === "TH", {}, small);
+        open = null;
+      }
+      const runs = lines.splice(from).flatMap((l) => [{ text: " ", bold: false }, ...l.runs]);
+      lines.push({ type: "paragraph", level: 1, ordered: false, list: 0, runs });
       return;
     }
     if (block) open = null;
-    for (const child of Array.from(node.childNodes)) walk(child, thick, inner);
+    for (const child of Array.from(node.childNodes)) walk(child, thick, inner, small);
     if (block) open = null;
   };
   walk(body, false, {});

@@ -15,7 +15,9 @@ import type { Passage } from "./passage";
 import { extensionsFor } from "./schema";
 import { fitted, toNode, toTiptap } from "./toTiptap";
 
-/** 저장 응답 때문에 앱이 바꾼 것(굵게 풀기) — 사람의 고침으로 세지 않고 실행 취소에도 넣지 않는다 */
+/** 알림에 실려 오는 저장된 글의 상한 — 이보다 긴 문단은 앞부분만 안다 (계약 3절) */
+const NOTICE_CHARS = 200;
+/** 저장 응답 때문에 앱이 바꾼 것(굵게 풀기·지운 글자) — 사람의 고침으로 세지 않고 실행 취소에도 넣지 않는다 */
 const BY_APP = "editor/by-app";
 const isMac = /Mac|iPhone|iPad/.test(navigator.userAgent);
 const mod = (e: KeyboardEvent) => (isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && !e.altKey;
@@ -358,6 +360,16 @@ export function createTextCell(host: HTMLElement, cell: Cell, desk: Desk, pictur
       view.dispatch(tr.setMeta(BY_APP, true).setMeta("addToHistory", false));
       return true;
     },
+    clean: (block, sent, stored) => {
+      const tr = view.state.tr;
+      view.state.doc.forEach((node, pos) => {
+        const id = node.attrs.bid as string | null;
+        if (!id || !node.isTextblock || desk.ids.current(id) !== block || node.textContent !== sent) return;
+        const gone = missing(sent, stored, stored.length >= NOTICE_CHARS);
+        for (const [from, to] of (gone ?? []).reverse()) tr.delete(pos + 1 + from, pos + 1 + to);
+      });
+      if (tr.docChanged) view.dispatch(tr.setMeta(BY_APP, true).setMeta("addToHistory", false));
+    },
     passage: (): Passage | null => {
       const { from, to } = view.state.selection;
       const ids = new Set<string>();
@@ -370,6 +382,22 @@ export function createTextCell(host: HTMLElement, cell: Cell, desk: Desk, pictur
     },
     destroy: () => editor.destroy(),
   };
+}
+
+/** `text` 에서 지우면 `kept` 가 되는 자리들. 지우기만으로 되지 않으면 null. open = `kept` 는 앞부분뿐 — 그 뒤는 건드리지 않는다 */
+function missing(text: string, kept: string, open: boolean): [number, number][] | null {
+  const out: [number, number][] = [];
+  let k = 0;
+  for (let i = 0; i < text.length && !(open && k === kept.length); i++) {
+    if (text[i] === kept[k]) {
+      k++;
+      continue;
+    }
+    const last = out[out.length - 1];
+    if (last && last[1] === i) last[1] = i + 1;
+    else out.push([i, i + 1]);
+  }
+  return k === kept.length ? out : null;
 }
 
 const isEmpty = (doc: PMNode): boolean => doc.childCount === 1 && doc.firstChild!.isTextblock && doc.firstChild!.content.size === 0;

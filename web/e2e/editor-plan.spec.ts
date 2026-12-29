@@ -13,7 +13,14 @@ test("연구계획서 — 표 칸에 쓰고 저장한 글이 한글 파일에 �
   await page.getByRole("link", { name: "연구계획서로 이어 쓰기" }).click();
   await page.getByRole("button", { name: "이어 쓰기 시작" }).click();
   await expect(page).toHaveURL(/\/plans\/d-[a-z0-9]+$/, { timeout: 60_000 });
-  await page.getByRole("link", { name: "문서 모양으로 고치기" }).click();
+  // 이 화면에서 고치고 저장하지 않은 글은 편집 화면으로 넘어가지 않는다 — 저장한 뒤에만 들어갈 수 있다
+  const link = page.getByRole("link", { name: "문서 모양으로 고치기" });
+  await expect(link).toBeVisible();
+  await page.getByRole("textbox", { name: /최종목표/ }).first().fill("아직 저장하지 않은 목표다.");
+  await expect(link).toBeHidden();
+  await page.getByRole("button", { name: "저장", exact: true }).click();
+  await link.click();
+  await expect(cellOf(page, "final_goal")).toContainText("아직 저장하지 않은 목표다.");
   await expect(page.getByTestId("editor-doc")).toBeVisible();
   const ref = /\/editor\/([^/?#]+)/.exec(page.url())![1]!;
   await expectNoRunWord(page);

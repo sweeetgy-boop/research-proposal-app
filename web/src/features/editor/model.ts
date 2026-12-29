@@ -22,16 +22,51 @@ export function textOf(blocks: readonly Block[]): string {
   return lines.map((l) => l.trim()).filter(Boolean).join("\n");
 }
 
-/** 내 글과 저장된 글이 다른 칸 — 문서의 칸 순서 */
-export interface Difference { key: string; title: string; mine: Block[]; mineText: string; theirs: string }
+/** 이웃한 같은 굵기를 합치고 앞뒤 빈칸을 뗀 것 */
+function bare(runs: readonly Run[]): [string, boolean][] {
+  const out: [string, boolean][] = [];
+  for (const r of runs) {
+    const last = out[out.length - 1];
+    if (last && last[1] === r.bold) last[0] += r.text;
+    else if (r.text) out.push([r.text, r.bold]);
+  }
+  if (out.length) {
+    out[0]![0] = out[0]![0].trimStart();
+    out[out.length - 1]![0] = out[out.length - 1]![0].trimEnd();
+  }
+  return out.filter(([text]) => text);
+}
 
-export function differences(mine: readonly CellPatch[], latest: EditDoc): Difference[] {
+/** 사람이 쓴 것이 같은가 — 글뿐 아니라 굵은 자리, 표의 열과 줄, 고른 항목까지. 문단 번호·그림·앱이 붙인 글은 보지 않는다 */
+export function sameContent(a: readonly Block[], b: readonly Block[]): boolean {
+  return shape(a) === shape(b);
+}
+function shape(blocks: readonly Block[]): string {
+  const out: unknown[] = [];
+  for (const b of blocks) {
+    if (b.kind === "figure" || (b.kind === "paragraph" && b.locked)) continue;
+    if (b.kind === "table") {
+      const rows = b.rows.map((r) => [r.title, ...b.columns.map((c) => (r.cells[c.key] ?? "").trim())]);
+      out.push(...(b.fixed_rows ? rows : rows.filter((r) => r.some(Boolean))));
+    } else if (b.kind === "choice") out.push([...b.selected].sort());
+    else if (b.kind === "list") out.push(["list", b.ordered, b.items.map(bare)]);
+    else if (bare(b.runs).length) out.push([b.kind, b.kind === "heading" ? b.level : 0, bare(b.runs)]);
+  }
+  return JSON.stringify(out);
+}
+
+/** 내 글과 저장된 글이 다른 칸 — 문서의 칸 순서. sameText = 글은 같고 굵기나 표의 자리만 다르다 */
+export interface Difference { cell: Cell; mine: Block[]; mineText: string; sameText: boolean }
+
+/** textOnly = 글만 남은 이전 글 — 굵기가 없으니 글로만 견준다 */
+export function differences(mine: readonly CellPatch[], latest: EditDoc, textOnly = false): Difference[] {
   const byKey = new Map(mine.map((m) => [m.key, m.blocks]));
   return latest.cells.flatMap((cell) => {
     const blocks = byKey.get(cell.key);
     if (!blocks) return [];
-    const [a, b] = [textOf(blocks), textOf(cell.blocks)];
-    return a === b ? [] : [{ key: cell.key, title: cell.title, mine: blocks, mineText: a, theirs: b }];
+    const mineText = textOf(blocks);
+    const sameText = mineText === textOf(cell.blocks);
+    return (textOnly ? sameText : sameContent(blocks, cell.blocks)) ? [] : [{ cell, mine: blocks, mineText, sameText }];
   });
 }
 

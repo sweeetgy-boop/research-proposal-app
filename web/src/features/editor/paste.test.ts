@@ -38,6 +38,26 @@ describe("붙여넣기", () => {
     expect(rich.blocks.map((b) => b.kind)).toEqual(["heading", "list", "paragraph"]);
     expect(rich.removed).toEqual(["표"]);
   });
+  it("보이지 않던 글은 들어오지 않고 알린다 — 크기 0 안에서 크기를 다시 준 글은 보이는 글이다", () => {
+    const hidden = `<p>보임<span style="display:none">하나</span><span style="mso-hide:all">둘</span><span hidden>셋</span><span style="font-size:0;color:white">넷<i style="font-size:11pt">보임</i></span></p>`;
+    const { blocks, removed } = paste(hidden);
+    expect(textOf(blocks)).toBe("보임보임");
+    expect(removed).toContain("숨은 글");
+  });
+  it("워드 목록 — 글자로 그린 머리표는 옮기지 않는다", () => {
+    const html = `<p style='text-indent:-20pt;mso-list:l0 level1 lfo1'><![if !supportLists]><span style='font-family:Wingdings;mso-list:Ignore'>l<span style='font:7.0pt "Times New Roman"'>&nbsp;&nbsp;</span></span><![endif]><span>항목 하나</span></p><p style='mso-list:l0 level1 lfo1'><span style='mso-list:Ignore'>l</span>항목 둘</p>`;
+    const { blocks, removed } = paste(html);
+    expect(textOf(blocks)).toBe("항목 하나\n항목 둘");
+    expect(removed).toContain("목록");
+    expect(paste(html, "", { blocks: ["paragraph", "list"], bold: true }).blocks).toMatchObject([{ kind: "list", items: [{ length: 1 }, { length: 1 }] }]);
+  });
+  it("표 안에서도 스크립트·숨은 글은 빼고, 뺀 그림과 링크를 알리고, 굵게는 남긴다", () => {
+    const html = `<table><tr><td><style>.a{color:red}</style>가<script>alert(1)</script><img src=x></td><td><a href="https://example.com">나</a><br>다</td><td></td><td><p>라</p><p><b>마</b></p></td></tr></table>`;
+    const { blocks, removed } = paste(html);
+    expect(textOf(blocks)).toBe("가 나 다 라 마");
+    expect(bolds(html)).toEqual(["마"]);
+    expect(new Set(removed)).toEqual(new Set(["표", "그림", "링크"]));
+  });
   it("한 줄 칸은 한 문단으로 잇고, 굵게가 없는 칸은 굵게를 뺀다", () => {
     const { blocks, removed } = paste("<p>첫 줄</p><p><b>둘째</b></p>", "", plainOnly, true);
     expect(blocks).toHaveLength(1);

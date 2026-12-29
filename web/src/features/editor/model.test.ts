@@ -1,5 +1,5 @@
 import type { Block, EditDoc } from "./api";
-import { asClipboard, conflictTitle, differences, grouped, leftoverCells, overlay, statusText, textOf } from "./model";
+import { asClipboard, conflictTitle, differences, grouped, leftoverCells, overlay, sameContent, statusText, textOf } from "./model";
 import { cellOf, docOf, para } from "./testing";
 import { UndoOrder, ValueHistory } from "./undo";
 
@@ -17,7 +17,20 @@ describe("글 읽기와 견주기", () => {
   it("글이 다른 칸만 문서 순서로", () => {
     const latest = docOf([cellOf("a", [para("1", "같다")]), cellOf("b", [para("2", "저장된 글")])]);
     const mine = [{ key: "b", blocks: [para("9", "내 글")] }, { key: "a", blocks: [para("8", "같다")] }];
-    expect(differences(mine, latest)).toMatchObject([{ key: "b", mineText: "내 글", theirs: "저장된 글" }]);
+    expect(differences(mine, latest)).toMatchObject([{ cell: { key: "b" }, mineText: "내 글", sameText: false }]);
+  });
+  it("글이 같아도 굵은 자리·표의 열·고른 것이 다르면 다른 글이다 — 번호·이어 붙인 자리·빈 줄·그림은 같은 글이다", () => {
+    const runs = (...r: [string, boolean][]): Block => ({ kind: "paragraph", id: "p", runs: r.map(([text, bold]) => ({ text, bold })) });
+    expect(sameContent([runs(["가", true], ["나", false])], [runs(["가나", false])])).toBe(false);
+    expect(sameContent([runs([" 가", false], ["나 ", false]), runs([" ", false]), figure], [runs(["가나", false])])).toBe(true);
+    if (table.kind !== "table" || choice.kind !== "choice") return;
+    const cells = (what: string, when: string): Block => ({ ...table, rows: [{ key: "x", title: "1년차", cells: { what, when } }] });
+    expect(sameContent([cells("100", "")], [cells("", "100")])).toBe(false);
+    expect(sameContent([choice], [{ ...choice, selected: [] }])).toBe(false);
+    const latest = docOf([cellOf("a", [runs(["가나", false])])]);
+    const mine = [{ key: "a", blocks: [runs(["가", true], ["나", false])] }];
+    expect(differences(mine, latest)).toMatchObject([{ sameText: true }]);
+    expect(differences(mine, latest, true)).toEqual([]); // 글만 남은 이전 글
   });
   it("고른 칸만 얹고, 그림은 최신 것을 두고, 고칠 수 없게 된 칸에는 얹지 않는다", () => {
     const latest = docOf([cellOf("a", [para("1", "저장된 글"), figure]), cellOf("b", [para("2", "둘")]), cellOf("c", [para("3", "셋")], { state: "signature" })]);

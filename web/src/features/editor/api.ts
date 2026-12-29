@@ -1,5 +1,5 @@
 /** 편집 화면 API — 모양은 `docs/contracts/editor.md`(서버 `domain/models/edit_doc.py`). 편집기의 JSON·HTML 은 보내지 않는다. */
-import { rawRequest, request } from "@/api/client";
+import { isApiError, rawRequest, request, type RequestOptions } from "@/api/client";
 
 const V = "/v1";
 const enc = encodeURIComponent;
@@ -79,24 +79,33 @@ export interface Conflict {
 
 const base = (ref: string) => `${V}/editor/${enc(ref)}`;
 
-export const openDoc = (ref: string, version?: number) => request<EditDoc>(`${base(ref)}${version ? `?version=${version}` : ""}`);
+/** 편집 화면의 요청은 로그인이 풀려도(401) 세션을 지우지 않는다 — 지우면 화면이 로그인 창으로 바뀌며 쓰던 글이 내려간다. 화면이
+ *  스스로 "다시 로그인"을 보인다. 서버에 닿지 못한 오류는 브라우저의 영어 문구 대신 우리말로 바꾼다. */
+async function call<T>(path: string, opts: RequestOptions = {}): Promise<T> {
+  try {
+    return await request<T>(path, { keepSessionOn401: true, ...opts });
+  } catch (e) {
+    throw isApiError(e) ? e : new Error("서버에 닿지 않았습니다. 연결을 확인하고 다시 해 보십시오.");
+  }
+}
 
-/** 저장 요청은 로그인이 풀려도(401) 세션을 지우지 않는다 — 지우면 화면이 로그인 창으로 바뀌며 쓰던 글이 사라진다.
- *  편집 화면이 스스로 "다시 로그인"을 보인다. */
+/** first = 화면을 처음 열 때 — 아직 쓴 글이 없으니 로그인이 풀렸으면 보통 화면처럼 로그인부터 */
+export const openDoc = (ref: string, { version, first = false }: { version?: number; first?: boolean } = {}) =>
+  call<EditDoc>(`${base(ref)}${version ? `?version=${version}` : ""}`, { keepSessionOn401: !first });
+
 export const autosave = (ref: string, body: SaveBody, opts: { keepalive?: boolean } = {}) =>
-  request<Saved>(`${base(ref)}/working`, { method: "PUT", body, keepSessionOn401: true, ...opts });
+  call<Saved>(`${base(ref)}/working`, { method: "PUT", body, ...opts });
 export const saveVersion = (ref: string, body: SaveBody) =>
-  request<Saved>(`${base(ref)}/versions`, { method: "POST", body, keepSessionOn401: true });
+  call<Saved>(`${base(ref)}/versions`, { method: "POST", body });
 /** 자동 저장해 둔 글만, 또는 남은 이전 글 하나만 버린다 */
 export const discard = (ref: string, at: { version: number; rev: number }, leftoverId?: string) => {
   const what = leftoverId ? `what=leftover&id=${enc(leftoverId)}` : "what=working";
-  return request<{ version: number; rev: number }>(`${base(ref)}/working?base_version=${at.version}&base_rev=${at.rev}&${what}`, { method: "DELETE", keepSessionOn401: true });
+  return call<{ version: number; rev: number }>(`${base(ref)}/working?base_version=${at.version}&base_rev=${at.rev}&${what}`, { method: "DELETE" });
 };
 export const restoreVersion = (ref: string, version: number, at: { version: number; rev: number }) =>
-  request<{ version: number; rev: number; saved: boolean }>(`${base(ref)}/restore`, {
+  call<{ version: number; rev: number; saved: boolean }>(`${base(ref)}/restore`, {
     method: "POST",
     body: { version, base_version: at.version, base_rev: at.rev },
-    keepSessionOn401: true,
   });
 
 // ── 버전 목록은 기존 주소 (계약 4절) ─────────────────────────
@@ -104,10 +113,10 @@ export interface VersionLine { version: number; at: string; note: string }
 
 export async function listVersions(doc: Pick<EditDoc, "ref" | "kind">): Promise<VersionLine[]> {
   if (doc.kind === "proposal") {
-    const out = await request<{ versions: { version: number; created_at?: string; description?: string; note?: string }[] }>(`${V}/runs/${enc(doc.ref)}/versions`);
+    const out = await call<{ versions: { version: number; created_at?: string; description?: string; note?: string }[] }>(`${V}/runs/${enc(doc.ref)}/versions`);
     return out.versions.map((v) => ({ version: v.version, at: v.created_at ?? "", note: v.description ?? v.note ?? "" })).reverse();
   }
-  const out = await request<{ versions: { version: number; updated_at?: string }[] }>(`${V}/docs/${enc(doc.ref)}/versions`);
+  const out = await call<{ versions: { version: number; updated_at?: string }[] }>(`${V}/docs/${enc(doc.ref)}/versions`);
   return out.versions.map((v) => ({ version: v.version, at: v.updated_at ?? "", note: "" })).sort((a, b) => b.version - a.version);
 }
 
@@ -125,7 +134,7 @@ export async function loadPictures(doc: EditDoc): Promise<Pictures> {
   }
   if (!blocks.some((b) => b.source === "photo")) return out;
   try {
-    const res = await rawRequest(`${V}/runs/${enc(doc.ref)}/photos?version=${doc.version}`);
+    const res = await rawRequest(`${V}/runs/${enc(doc.ref)}/photos?version=${doc.version}`, { keepSessionOn401: true });
     const body = (await res.json()) as { groups?: { id: string; caption_line?: string; caption: string; photos: { url: string | null }[] }[] };
     for (const g of body.groups ?? []) {
       const urls = g.photos.flatMap((p) => (p.url ? [p.url] : []));

@@ -65,6 +65,8 @@ it("남은 이전 글은 모두 보이고 하나씩 지운다 — 알 수 없는
   expect(screen.getByText("서버가 전하는 말입니다.")).toBeVisible();
   expect(within(box).getAllByRole("listitem")).toHaveLength(2);
   await user.click(within(box).getAllByRole("button", { name: "지우기" })[1]!);
+  expect(sent("DELETE")).toHaveLength(0); // 한 번 묻는다
+  await user.click(within(screen.getByRole("dialog", { name: "이전 글을 지울까요?" })).getByRole("button", { name: "지우기" }));
   await waitFor(() => expect(within(box).getAllByRole("listitem")).toHaveLength(1));
   expect(box).toHaveTextContent("나중 글");
   expect(sent("DELETE").map((c) => c.url)).toEqual(["/v1/editor/r1/working?base_version=3&base_rev=0&what=leftover&id=l1"]);
@@ -90,6 +92,85 @@ it("충돌 — 내 글은 남고, 비교해서 고른 칸만 최신 글에 얹�
   await user.click(within(dialog).getByRole("button", { name: "고른 1칸을 최신 글에 얹기" }));
   await waitFor(() => expect(screen.queryByTestId("editor-conflict")).toBeNull());
   expect(screen.getByRole("textbox", { name: "일정표 1번째 줄 내용" })).toHaveValue("조사 내 글");
+  expect(screen.queryByTestId("editor-mine")).toBeNull(); // 얹은 글은 보관할 까닭이 없다
+});
+
+const problem = (status: number, code?: string) => () => new Response(JSON.stringify({ type: "about:blank", title: "오류", status, code, detail: `까닭 ${status}` }), { status, headers: { "content-type": "application/problem+json" } });
+const first = { name: "일정표 1번째 줄 내용" };
+
+it("표를 고친 것을 실행 취소하면 되돌린 글도 자동 저장된다", async () => {
+  const user = userEvent.setup();
+  const { sent } = open();
+  await user.type(await screen.findByRole("textbox", first), "!");
+  await waitFor(() => expect(sent("PUT")).toHaveLength(1), { timeout: 4000 });
+  await user.click(screen.getByRole("button", { name: "실행 취소" }));
+  await waitFor(() => expect(sent("PUT")).toHaveLength(2), { timeout: 4000 });
+  expect(String(sent("PUT")[1]!.init!.body)).toContain('"what":"조사"');
+}, 12_000);
+
+it("되돌리기 — 고치던 글을 먼저 저장하고, 저장하지 못하면 되돌리지 않는다", async () => {
+  const user = userEvent.setup();
+  let save: MockRoute = problem(503);
+  const { sent } = open(undefined, {
+    "/v1/editor/r1/versions": () => (save as () => unknown)(),
+    "/v1/editor/r1/restore": () => ({ version: 5, rev: 0, saved: true }),
+    "/v1/runs/r1/versions": () => ({ versions: [{ version: 2 }, { version: 3 }] }),
+  });
+  await user.type(await screen.findByRole("textbox", first), "!");
+  const back = async () => {
+    await user.click(screen.getByRole("button", { name: "이전 버전" }));
+    await user.click(await screen.findByRole("button", { name: /^v2/ }));
+    await user.click(await screen.findByRole("button", { name: "v2(으)로 되돌리기" }));
+  };
+  await back();
+  expect((await screen.findAllByText(/먼저 저장하지 못해 되돌리지 않았습니다/))[0]).toBeVisible();
+  expect(sent("POST").map((c) => c.url)).toEqual(["/v1/editor/r1/versions"]);
+  save = () => savedAs({ version: 4 });
+  await back();
+  await waitFor(() => expect(sent("POST").map((c) => c.url)).toEqual(["/v1/editor/r1/versions", "/v1/editor/r1/versions", "/v1/editor/r1/restore"]));
+});
+
+it("비교 — 이 화면에서 고친, 지금 고칠 수 있는 칸만 미리 고른다. 고르지 않은 글은 보관함에 남고 버릴 때는 묻는다", async () => {
+  const user = userEvent.setup();
+  let now = docOf(cells(), { working: { saved_at: "", cells: ["kind"] } });
+  open(undefined, { "/v1/editor/r1/versions": problem(409, "edit_conflict"), "/v1/editor/r1": () => now });
+  await user.type(await screen.findByRole("textbox", first), " 내 글");
+  await user.click(screen.getByRole("button", { name: "일정표 줄 더하기" }));
+  await user.type(screen.getByRole("textbox", { name: "일정표 2번째 줄 내용" }), "둘");
+  await user.click(screen.getByRole("button", { name: "저장" }));
+  const theirs = (c: ReturnType<typeof cellOf>) => (c.key === "kind" && kinds.kind === "choice" ? { ...c, blocks: [{ ...kinds, selected: ["b"] }] } : c);
+  now = docOf(cells().map(theirs), { version: 4 });
+  await user.click(within(await screen.findByTestId("editor-conflict")).getByRole("button", { name: "비교하고 고르기" }));
+  const dialog = await screen.findByRole("dialog", { name: "내 글과 저장된 글 비교" });
+  expect(within(dialog).getAllByRole("checkbox").map((c) => (c as HTMLInputElement).checked)).toEqual([true, false]);
+  expect(within(dialog).getAllByTestId("compare-row")[1]).toHaveTextContent("이전에 자동 저장한 글");
+  await user.click(within(dialog).getByRole("button", { name: "고른 1칸을 최신 글에 얹기" }));
+  const box = await screen.findByTestId("editor-mine");
+  expect(box).toHaveTextContent("과제 유형");
+  expect(box).not.toHaveTextContent("일정표");
+  expect(screen.getByRole("radio", { name: "응용" })).toBeChecked(); // 남의 글을 덮지 않았다
+  // 그 칸이 고칠 수 없게 됐으면 고를 자리가 없다
+  now = docOf(cells().map(theirs).map((c) => (c.key === "kind" ? { ...c, state: "computed" as const } : c)), { version: 4 });
+  await user.click(within(box).getByRole("button", { name: "비교하고 고르기" }));
+  const again = await screen.findByRole("dialog", { name: "내 글과 저장된 글 비교" });
+  expect(within(again).queryByRole("checkbox")).toBeNull();
+  expect(within(again).getByRole("button", { name: /최신 글에 얹기/ })).toBeDisabled();
+  await user.click(within(again).getAllByRole("button", { name: "닫기" })[0]!);
+  await user.click(within(box).getByRole("button", { name: "내 글 버리기" }));
+  await user.click(screen.getByRole("button", { name: "그대로 두기" }));
+  expect(screen.getByTestId("editor-mine")).toBeVisible();
+  await user.click(within(box).getByRole("button", { name: "내 글 버리기" }));
+  await user.click(within(screen.getByRole("dialog", { name: "보관한 내 글을 버릴까요?" })).getByRole("button", { name: "버리기" }));
+  expect(screen.queryByTestId("editor-mine")).toBeNull();
+}, 20_000);
+
+it("서버에 닿지 않은 까닭은 우리말로 보인다", async () => {
+  const user = userEvent.setup();
+  open(undefined, { "/v1/runs/r1/versions": () => { throw new TypeError("Failed to fetch"); } });
+  await screen.findByTestId("editor-doc");
+  await user.click(screen.getByRole("button", { name: "이전 버전" }));
+  expect(await screen.findByText(/서버에 닿지 않았습니다/)).toBeVisible();
+  expect(screen.queryByText(/fetch/)).toBeNull();
 });
 
 it("고칠 수 없는 문서는 까닭을 보이고 입력 자리가 없다", async () => {

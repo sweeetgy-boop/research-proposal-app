@@ -4,10 +4,10 @@ import * as React from "react";
 import { Lock } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import type { Cell, CellPatch, EditDoc, Pictures } from "./api";
+import type { Cell, EditDoc, Pictures } from "./api";
 import { ChoiceCell } from "./ChoiceCell";
 import type { Desk } from "./desk";
-import { forget, keepMine } from "./kept";
+import { drop, sending, stow, type MineCell } from "./kept";
 import { conflictTitle, grouped } from "./model";
 import { StaticBlocks } from "./StaticBlocks";
 import { TableCell } from "./TableCell";
@@ -19,11 +19,12 @@ export interface DocActions {
   onWritten: () => void;
   onSaved: (version: number, created: boolean) => void;
   /** 충돌 — 내 글을 들고 비교 화면으로 / 최신만 열기 */
-  onCompare: (mine: CellPatch[]) => void;
-  onLatest: (mine: CellPatch[]) => void;
-  onCopy: (mine: CellPatch[]) => void;
+  onCompare: (mine: MineCell[]) => void;
+  onLatest: () => void;
+  onCopy: (mine: MineCell[]) => void;
   onVersions: () => void;
-  onLogin: (then: () => void) => void;
+  /** 다시 로그인하고 저장을 잇는다 */
+  onLogin: () => void;
   onLeave: (go: string, retry: () => Promise<boolean>) => void;
 }
 
@@ -48,14 +49,8 @@ export function EditorDoc({ doc, desk, pictures, touched, actions }: { doc: Edit
   const { session } = desk;
   const { status } = session;
 
-  /** 이 화면이 고친 칸 전부(자동 저장해 둔 것까지) — 충돌에서 "내 글" */
-  const mine = React.useCallback(() => {
-    const keys = new Set([...session.mine, ...(doc.working?.cells ?? [])]);
-    return desk.read(doc.cells.filter((c) => c.state === "editable" && keys.has(c.key)).map((c) => c.key));
-  }, [desk, doc, session]);
-
   const save = React.useCallback(async () => {
-    if (!session.unversioned || session.halted) return;
+    if (!session.unversioned || session.halted || desk.shut) return;
     setBusy(true);
     try {
       await desk.finishTyping();
@@ -83,15 +78,17 @@ export function EditorDoc({ doc, desk, pictures, touched, actions }: { doc: Edit
     return () => {
       session.stop();
       if (desk.retired) return;
-      const unsent = session.unsent || session.halted;
-      const cells = unsent ? mine() : [];
-      if (cells.length) keepMine(doc.ref, cells);
-      void session.leave().then((ok) => {
-        if (ok && cells.length && !session.halted) forget(doc.ref);
-        if (cells.length) act.current.onWritten();
-      });
+      const kept = stow(desk);
+      if (!kept) return;
+      sending(
+        doc.ref,
+        session.leave().then((ok) => {
+          if (ok && !session.halted) drop(doc.ref, kept);
+          act.current.onWritten();
+        }),
+      );
     };
-  }, [desk, doc.ref, mine, session]);
+  }, [desk, doc.ref, session]);
 
   React.useEffect(() => {
     const warn = (e: BeforeUnloadEvent) => {
@@ -134,6 +131,9 @@ export function EditorDoc({ doc, desk, pictures, touched, actions }: { doc: Edit
     const keys = (e: KeyboardEvent) => {
       const apple = /Mac|iPhone|iPad/.test(navigator.userAgent);
       if (!(apple ? e.metaKey : e.ctrlKey) || e.altKey) return;
+      // 다른 창이나 위쪽 검색 칸에서 누른 것은 그쪽의 것이다
+      const at = e.target instanceof HTMLElement ? e.target : document.body;
+      if (!el.contains(at) && (at.isContentEditable || at.matches("input, textarea, select") || document.querySelector('dialog[open], [role="dialog"]'))) return;
       const act_ =
         e.code === "KeyZ" ? () => (e.shiftKey ? desk.redo() : desk.undo()) : e.code === "KeyY" && !e.shiftKey ? () => desk.redo() : e.code === "KeyS" && !e.shiftKey ? () => void save() : null;
       if (!act_) return;
@@ -168,9 +168,9 @@ export function EditorDoc({ doc, desk, pictures, touched, actions }: { doc: Edit
                 {status.conflict?.cells.length ? ` 바뀐 칸: ${status.conflict.cells.map((c) => c.title).join(", ")}` : ""}
               </AlertDescription>
               <div className="flex flex-wrap gap-2">
-                <Button size="sm" onClick={() => actions.onCompare(mine())}>비교하고 고르기</Button>
-                <Button size="sm" variant="outline" onClick={() => actions.onCopy(mine())}>내 글 복사</Button>
-                <Button size="sm" variant="outline" onClick={() => actions.onLatest(mine())}>최신 글 열기</Button>
+                <Button size="sm" onClick={() => actions.onCompare(desk.mine())}>비교하고 고르기</Button>
+                <Button size="sm" variant="outline" onClick={() => actions.onCopy(desk.mine())}>내 글 복사</Button>
+                <Button size="sm" variant="outline" onClick={() => actions.onLatest()}>최신 글 열기</Button>
               </div>
             </div>
           </Alert>
@@ -187,7 +187,7 @@ export function EditorDoc({ doc, desk, pictures, touched, actions }: { doc: Edit
           <Alert variant="warning" role="alert">
             <div className="flex flex-1 flex-wrap items-center justify-between gap-2">
               <span>로그인이 풀렸습니다. 쓰던 글은 이 화면에 그대로 있습니다 — 다시 로그인하면 이어서 저장합니다.</span>
-              <Button size="sm" onClick={() => actions.onLogin(() => void session.resume())}>다시 로그인</Button>
+              <Button size="sm" onClick={actions.onLogin}>다시 로그인</Button>
             </div>
           </Alert>
         )}
@@ -196,7 +196,7 @@ export function EditorDoc({ doc, desk, pictures, touched, actions }: { doc: Edit
             <div className="flex flex-1 flex-wrap items-center justify-between gap-2">
               <span>{status.detail || "지금은 고칠 수 없습니다."} 쓰던 글은 이 화면에 그대로 있습니다.</span>
               <span className="flex gap-2">
-                <Button size="sm" variant="outline" onClick={() => actions.onCopy(mine())}>내 글 복사</Button>
+                <Button size="sm" variant="outline" onClick={() => actions.onCopy(desk.mine())}>내 글 복사</Button>
                 {status.kind === "locked" && <Button size="sm" onClick={() => void session.resume()}>다시 시도</Button>}
               </span>
             </div>

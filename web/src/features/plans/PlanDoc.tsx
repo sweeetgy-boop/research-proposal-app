@@ -143,7 +143,7 @@ function CheckEditor({ section, value, onChange }: { section: FormSectionOut; va
   );
 }
 
-function PlanView({ doc, sections }: { doc: PlanDocOut; sections: FormSectionOut[] }) {
+function PlanView({ doc, sections, onDirty }: { doc: PlanDocOut; sections: FormSectionOut[]; /** 저장하지 않은 고침이 생기거나 없어졌다 */ onDirty: (dirty: boolean) => void }) {
   const values = doc.content.values ?? {};
   const plan = doc.content.plan;
   const [edits, setEdits] = React.useState<Record<string, string>>({});
@@ -161,6 +161,11 @@ function PlanView({ doc, sections }: { doc: PlanDocOut; sections: FormSectionOut
   const rowTables = sections.filter((s) => s.kind === "table" && ROW_TABLES.includes(s.key));
   const checkCells = sections.filter((s) => s.kind === "choice" && CHECK_KEYS.includes(s.key));
   const changed = Object.keys(edits).length + Object.keys(checks).length + Object.keys(tables).length + (budgetDirty ? 1 : 0);
+
+  React.useEffect(() => {
+    onDirty(changed > 0);
+    return () => onDirty(false);
+  }, [changed, onDirty]);
 
   const runCompute = () => {
     void compute.mutateAsync(budget).then((out) => setBudgetResult(out.result)).catch(() => undefined);
@@ -298,6 +303,7 @@ export default function PlanDoc() {
   const q = usePlanDoc(docId);
   const forms = useForms();
   const doc = q.data?.doc;
+  const [dirty, setDirty] = React.useState(false);
   useCrumbTitle(doc?.title ?? "");
   if (q.isLoading) return <SkeletonBlock className="h-64" />;
   if (!doc) return <ProblemBanner error={q.error ?? new Error("문서를 찾을 수 없습니다.")} />;
@@ -316,7 +322,8 @@ export default function PlanDoc() {
             ? "연구개발과제 평가서(수행기준 별지 제4호서식) 항목으로 미리 점검합니다. 점수는 참고용입니다."
             : "연구계획서(세칙 별지 제3호서식). 제안서에서 옮긴 칸과 AI 초안을 고친 뒤 저장합니다."}
         </p>
-        {!isEval && <EditorLink docRef={docId} />}
+        {/* 여기서 고치고 저장하지 않은 글은 편집 화면으로 넘어가지 않는다 — 저장한 뒤에만 (④ 와 같다) */}
+        {!isEval && !dirty && <EditorLink docRef={docId} />}
       </header>
       {isEval ? (
         doc.content.eval ? (
@@ -329,7 +336,7 @@ export default function PlanDoc() {
       ) : (
         <>
           <ProblemBanner error={forms.error} />
-          <PlanView doc={doc} sections={sections} />
+          <PlanView doc={doc} sections={sections} onDirty={setDirty} />
         </>
       )}
     </div>

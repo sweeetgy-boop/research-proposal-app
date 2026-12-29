@@ -35,6 +35,30 @@ export async function clear(page: Page, key: string) {
   await expect.poll(() => linesOf(page, key)).toEqual([""]);
 }
 
+/** 글 칸에 글을 새로 쓴다 */
+export async function write(page: Page, key: string, text: string) {
+  await clear(page, key);
+  await page.keyboard.insertText(text);
+}
+export async function save(page: Page) {
+  await page.getByRole("button", { name: "저장", exact: true }).click();
+  await expect(status(page)).toHaveText("모두 저장됨");
+}
+/** 같은 사람의 다른 화면 */
+export async function anotherScreen(browser: Browser, ref: string): Promise<Page> {
+  const page = await (await browser.newContext({ locale: "ko-KR" })).newPage();
+  await signIn(page);
+  await openEditor(page, ref);
+  return page;
+}
+/** 편집 화면을 거치지 않고 새 버전이 생긴다(기존 편집 주소) — 자동 저장만 해 둔 글은 남은 이전 글이 된다 */
+export async function oldEdit(page: Page, runId: string, section: string, text: string) {
+  const { version } = await serverDoc(page, runId);
+  const headers = { "X-RRA-CSRF": await page.evaluate(() => sessionStorage.getItem("rra-csrf") ?? "") };
+  const r = await page.request.post(`/v1/runs/${runId}/edits`, { headers, data: { base_version: version, sections: [{ section, texts: [text] }] } });
+  expect(r.ok(), await r.text()).toBeTruthy();
+}
+
 export const status = (page: Page) => page.getByTestId("editor-status");
 export const autosaved = (page: Page) => expect(status(page)).toHaveAttribute("data-state", "auto", { timeout: 15_000 });
 
