@@ -339,3 +339,15 @@ async def test_rewrite_prompt_gets_only_that_sections_captions(repo):
     assert "(사진 2)" in prompt  # 번호는 버전 기준
     assert view.candidate.sentences
     assert store.loads == 0
+
+
+async def test_a_taken_group_number_is_replaced_by_a_fresh_one(repo):
+    """번호는 pg + 16진수 8자 — 저장된 묶음의 번호 꼴이라 자릿수가 바뀌면 안 된다."""
+    mgr, store, _log, _llm, _r, state = await generated(repo)
+    asked = []
+    mgr._new_token = lambda size: asked.append(size) or "ab" * size
+    new = PhotoGroup(
+        id="pgside01", caption="다른 사진", section="method", photos=[Photo(id=store.put(USER))]
+    )
+    change = await mgr.add_photo_group(USER, state.run_id, new, base_version=1, insert_ref=False)
+    assert asked == [4] and "pgabababab" in [g.id for g in change.version.photos]
