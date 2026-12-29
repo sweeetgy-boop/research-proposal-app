@@ -1,5 +1,6 @@
 /** 편집 화면 — 칸의 모양·남은 글·충돌 비교·낭독기 이름표·들어가는 단추 (ADR 0133). 자료는 모두 지어낸 것이다. */
-import { cleanup, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
+import type { EditorView } from "@tiptap/pm/view";
 import userEvent from "@testing-library/user-event";
 import { expectNoA11yViolations, mockFetch, renderWithProviders, type MockRoute } from "@/test/utils";
 import type { Block, SaveBody } from "./api";
@@ -278,5 +279,39 @@ describe("[문서 모양으로 고치기]", () => {
       await new Promise((r) => setTimeout(r, 20));
       expect(screen.queryByTestId("editor-link")).toBeNull();
     }
+  });
+});
+
+describe("앱이 만드는 칸", () => {
+  const cited = (id: string, text: string, mark: string): Block => ({ kind: "paragraph", id, runs: [{ text, bold: false }], mark });
+  const made = (version: number, text: string, list: string, mark: string) =>
+    docOf([cellOf("body", [cited(`s${version}:body:0`, text, mark)], { title: "국내 연구", bullet: "" }), cellOf("sources", [para("x", list)], { title: "출처 목록", state: "fixed", reason: "앱이 만드는 칸입니다.", bullet: "" })], { kind: "trend_report", version });
+
+  it("새 버전으로 저장하면 보기만 하는 칸과 출처 번호를 다시 읽는다 — 고치던 글은 다시 넣지 않는다", async () => {
+    const user = userEvent.setup();
+    let now = made(3, "처음 글", "[1] 가 [2] 나", "[2]");
+    const { calls } = open(now, { "/v1/editor/r1/versions": () => savedAs({ version: 4, id_map: { "s3:body:0": "s4:body:0" } }), "/v1/editor/r1": () => now });
+    const box = await screen.findByRole("textbox", { name: "국내 연구" });
+    const line = box.querySelector("p")!;
+    expect(line.dataset.mark).toBe("[2]");
+    const { view } = (box as unknown as { editor: { view: EditorView } }).editor;
+    act(() => view.dispatch(view.state.tr.insertText("덧붙임", 1))); // jsdom 에서는 편집기에 칠 수 없다
+    now = made(4, "서버가 가진 글", "[1] 나", "[1]");
+    await user.click(screen.getByRole("button", { name: "저장" }));
+    expect(await screen.findByText("[1] 나")).toBeVisible();
+    await waitFor(() => expect(box.querySelector("p")!.dataset.mark).toBe("[1]"));
+    expect(box).toBeInTheDocument(); // 같은 편집기 그대로
+    expect(box).toHaveTextContent("처음 글");
+    expect(box).toHaveTextContent("덧붙임");
+    expect(calls.filter((c) => String(c.url).includes("version=4"))).toHaveLength(1);
+  });
+  it("비워 두면 파일에 대신 나가는 글을 알린다", async () => {
+    open(docOf([cellOf("body", [], { title: "국내 연구", empty: "출처가 확인된 문장이 없습니다." })]));
+    expect(await screen.findByText("비워 두면 파일에는 이렇게 나갑니다: 출처가 확인된 문장이 없습니다.")).toBeVisible();
+  });
+  it("자기 화면이 없는 문서는 온 곳으로 돌아간다", async () => {
+    mockFetch({ "/v1/editor/r1": () => docOf(cells(), { kind: "report" }) });
+    renderWithProviders(<EditorScreen />, { route: { pathname: "/editor/r1", state: { from: "/projects/p-1" } } as never, path: "/editor/:docRef" });
+    expect(await screen.findByRole("link", { name: "기존 화면으로" })).toHaveAttribute("href", "/projects/p-1");
   });
 });

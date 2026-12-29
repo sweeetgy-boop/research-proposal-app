@@ -1,5 +1,5 @@
 import type { Block, EditDoc } from "./api";
-import { asClipboard, conflictTitle, differences, grouped, leftoverCells, overlay, sameContent, statusText, textOf } from "./model";
+import { asClipboard, bulletAttrs, conflictTitle, differences, grouped, leftoverCells, overlay, sameContent, statusText, textOf } from "./model";
 import { cellOf, docOf, para } from "./testing";
 import { UndoOrder, ValueHistory } from "./undo";
 
@@ -84,4 +84,10 @@ describe("실행 취소 순서", () => {
     expect(h.undo("하나")).toBe("");
     expect(h.redo("")).toBe("하나");
   });
+});
+
+it("머리표 — 순서 자리가 있으면 번호로 센다", () => {
+  expect(bulletAttrs("")).toEqual({});
+  expect(bulletAttrs("•")).toEqual({ "data-bullet": "on", style: { "--ed-bullet": '"•"' } });
+  expect(bulletAttrs("【청구항 {n}】")).toEqual({ "data-bullet": "number", style: { "--ed-bullet": '"【청구항 "', "--ed-bullet-after": '"】"' } });
 });

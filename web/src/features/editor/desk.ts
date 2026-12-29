@@ -26,6 +26,8 @@ export interface CellHandle {
   /** 서버가 지우고 저장한 글자(`**` 등)를 이 문단에서도 지운다. 보낸 뒤 고쳤으면 그대로 둔다 */
   clean?(block: string, sent: string, stored: string): void;
   passage?(): Passage | null;
+  /** 문단 뒤에 보일 출처 번호 {지금 번호: 표시} — 글은 건드리지 않는다 */
+  remark?(marks: ReadonlyMap<string, string>): void;
 }
 
 const NO_MARKS: Marks = { canBold: false, bold: false, headings: false, lists: false };
@@ -40,6 +42,8 @@ export class Desk {
   active: string | null = null;
   /** 이미 보관함을 거쳐 내려놓았다 — 화면이 사라질 때 보내지도, 다시 보관하지도 않는다 */
   retired = false;
+  /** 문단 뒤에 출처 번호를 보이는 문서 */
+  readonly cited: boolean;
   /** 전에 자동 저장만 해 둔 칸 — 이 화면에서 고친 것이 아니다 */
   private earlier: ReadonlySet<string>;
   private readonly cells = new Map<string, CellHandle>();
@@ -58,6 +62,7 @@ export class Desk {
   ) {
     this.newId = idMaker(screen);
     this.earlier = new Set(doc.working?.cells);
+    this.cited = doc.cells.some((c) => c.blocks.some((b) => b.kind === "paragraph" && !!b.mark));
     this.order = doc.cells.filter((c) => c.state === "editable").map((c) => c.key);
     this.session = new EditSession({
       port,
@@ -221,6 +226,13 @@ export class Desk {
   /** 화면에서 조합을 마치게 한 뒤 — [저장]·되돌리기·버리기 앞에 */
   finishTyping(): Promise<void> {
     return new Promise((done) => this.settled(done, true));
+  }
+
+  /** 새 버전의 출처 번호로 — 조합 중이면 끝난 뒤에 */
+  remark(doc: EditDoc): void {
+    this.settled(() => {
+      for (const c of doc.cells) this.cells.get(c.key)?.remark?.(new Map(c.blocks.flatMap((b) => (b.kind === "paragraph" ? [[b.id, b.mark ?? ""] as const] : []))));
+    }, false);
   }
 
   /** 저장하면서 빠진 꾸밈 — 굵게는 풀고 까닭을 보인다. 조합 중이면 끝난 뒤에 */

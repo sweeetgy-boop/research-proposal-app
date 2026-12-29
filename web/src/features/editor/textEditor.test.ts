@@ -207,3 +207,40 @@ describe("비신뢰 글", () => {
     expect(handle.read()).toEqual([para("a", "글")]);
   });
 });
+
+describe("출처 번호", () => {
+  const cited = (id: string, text: string, mark: string): Block => ({ kind: "paragraph", id, runs: [{ text, bold: false }], mark });
+  const marks = (box: HTMLElement) => Array.from(box.querySelectorAll("p"), (p) => p.dataset.mark ?? null);
+  it("글이 아니라 문단에 단 표시다 — 보내지 않고, 복사하지도 않고, 고쳐도 남는다", () => {
+    const { handle, box, view, desk } = setup([cited("s3:method:0", "하나", "[1][2]"), para("s3:method:1", "둘")]);
+    expect(marks(box)).toEqual(["[1][2]", null]);
+    expect(box.textContent).toBe("하나둘");
+    view().dispatch(view().state.tr.insertText("!", 3));
+    expect(marks(box)).toEqual(["[1][2]", null]);
+    expect(handle.read()).toEqual([para("s3:method:0", "하나!"), para("s3:method:1", "둘")]);
+    expect(desk.session.unsent).toBe(true);
+  });
+  it("저장한 뒤 서버가 정한 번호로 바꾼다 — 글·커서·실행 취소는 그대로", () => {
+    const { handle, box, press, view, desk } = setup([cited("s3:method:0", "하나둘", "[1]")]);
+    view().dispatch(view().state.tr.setSelection(TextSelection.create(view().state.doc, 3)));
+    press("Enter");
+    expect(marks(box)).toEqual(["[1]", null]);
+    const [front, back] = handle.read();
+    desk.ids.learn({ [front!.id]: "s4:method:0", [back!.id]: "s4:method:1" });
+    const at = view().state.selection.from;
+    desk.remark(docOf([cellOf("method", [cited("s4:method:0", "하나", "[2]"), cited("s4:method:1", "둘", "[2]")])]));
+    expect(marks(box)).toEqual(["[2]", "[2]"]);
+    expect(view().state.selection.from).toBe(at);
+    expect(box.textContent).toBe("하나둘");
+    desk.undo();
+    expect(handle.read()).toMatchObject([{ id: "s4:method:0", runs: [{ text: "하나둘" }] }]);
+  });
+  it("한글을 조합하는 동안에는 기다린다", async () => {
+    const { box, desk } = setup([cited("s3:method:0", "하나", "[1]")]);
+    desk.setComposing(true);
+    desk.remark(docOf([cellOf("method", [cited("s3:method:0", "하나", "[9]")])]));
+    expect(marks(box)).toEqual(["[1]"]);
+    desk.setComposing(false);
+    await vi.waitFor(() => expect(marks(box)).toEqual(["[9]"]));
+  });
+});

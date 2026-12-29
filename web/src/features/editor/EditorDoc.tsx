@@ -4,11 +4,11 @@ import * as React from "react";
 import { Lock } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import type { Cell, EditDoc, Pictures } from "./api";
+import { openDoc, type Cell, type EditDoc, type Pictures } from "./api";
 import { ChoiceCell } from "./ChoiceCell";
 import type { Desk } from "./desk";
 import { drop, sending, shown, stow, type MineCell } from "./kept";
-import { conflictTitle, grouped } from "./model";
+import { conflictTitle, grouped, madeByApp } from "./model";
 import { StaticBlocks } from "./StaticBlocks";
 import { TableCell } from "./TableCell";
 import { TextCell } from "./TextCell";
@@ -66,12 +66,27 @@ export function EditorDoc({ doc, desk, pictures, touched, actions }: { doc: Edit
     for (const key of touched) desk.changed(key);
     shown(doc);
   }, [desk, doc, touched]);
+  /** 새 버전에서 앱이 다시 만든 것 — 볼 수만 있는 칸의 글과 문단 뒤의 출처 번호. 고칠 수 있는 칸의 글은 다시 넣지 않는다 */
+  const [fixed, setFixed] = React.useState<ReadonlyMap<string, Cell>>(new Map());
   React.useEffect(() => {
-    desk.onSaved = (out) => {
+    let here = true;
+    const refresh = async (version: number) => {
+      const now = await openDoc(doc.ref, { version }).catch(() => null);
+      if (!here || !now || version !== session.version) return; // 못 읽으면 전의 것을 그대로 — 다시 열면 보인다
+      setFixed(new Map(now.cells.filter((c) => c.state !== "editable").map((c) => [c.key, c])));
+      desk.remark(now);
+    };
+    let last = doc.version;
+    desk.onSaved = (out, asVersion) => {
       act.current.onWritten();
+      if (asVersion && out.version !== last && madeByApp(doc)) void refresh(out.version);
+      last = out.version;
       if (out.rebased) desk.say("그 사이 그림이나 사진이 바뀌었습니다. 글은 그대로이고, 바뀐 그림은 문서를 다시 열면 보입니다.");
     };
-  }, [desk]);
+    return () => {
+      here = false;
+    };
+  }, [desk, doc, session]);
 
   // 화면을 떠날 때 — 레이아웃 효과라 칸(편집기)이 사라지기 전에 글을 읽는다
   React.useLayoutEffect(() => {
@@ -227,7 +242,7 @@ export function EditorDoc({ doc, desk, pictures, touched, actions }: { doc: Edit
           <section key={`${group}/${i}`} className="space-y-5" aria-label={group || undefined}>
             {group && <h2 className="border-b pb-1 text-lg font-bold">{group}</h2>}
             {cells.map((cell) => (
-              <CellBox key={cell.key} cell={cell} open={doc.editable} desk={desk} pictures={pictures} />
+              <CellBox key={cell.key} cell={(cell.state !== "editable" && fixed.get(cell.key)) || cell} open={doc.editable} desk={desk} pictures={pictures} />
             ))}
           </section>
         ))}

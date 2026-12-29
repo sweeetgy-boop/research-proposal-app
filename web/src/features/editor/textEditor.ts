@@ -95,6 +95,32 @@ function besideText(cell: Cell, pictures: Pictures): Plugin | null {
   });
 }
 
+/** 문단 뒤의 출처 번호 — 편집기의 글이 아니라 문단에 달아 보이는 표시다(모양은 editor.css). 지울 수도 고칠 수도 없고 저장에도
+ *  들어가지 않는다. 나눈 문단의 표시는 저장한 뒤 서버가 정한 대로 보인다. */
+const markKey = new PluginKey<{ marks: ReadonlyMap<string, string>; deco: DecorationSet }>("source-marks");
+function sourceMarks(first: ReadonlyMap<string, string>, desk: Desk): Plugin {
+  const draw = (doc: PMNode, marks: ReadonlyMap<string, string>): DecorationSet => {
+    const out: Decoration[] = [];
+    doc.forEach((node, pos) => {
+      const id = node.attrs.bid as string | null;
+      const mark = id && node.content.size ? (marks.get(id) ?? marks.get(desk.ids.current(id))) : "";
+      if (mark) out.push(Decoration.node(pos, pos + node.nodeSize, { "data-mark": mark }));
+    });
+    return DecorationSet.create(doc, out);
+  };
+  return new Plugin({
+    key: markKey,
+    state: {
+      init: (_, state) => ({ marks: first, deco: draw(state.doc, first) }),
+      apply: (tr, old) => {
+        const marks = (tr.getMeta(markKey) as ReadonlyMap<string, string> | undefined) ?? old.marks;
+        return tr.docChanged || marks !== old.marks ? { marks, deco: draw(tr.doc, marks) } : old;
+      },
+    },
+    props: { decorations: (state) => markKey.getState(state)?.deco },
+  });
+}
+
 /** 번호 없는 문단(모두 지우고 새로 쓴 것)과 같은 번호가 둘인 문단(브라우저가 스스로 나눈 것)에 번호를 준다. 번호가 바뀐 문단은
  *  다시 그려지므로 **한글을 조합하는 동안에는 하지 않고** 다음 변경 때 한다. */
 function numbering(desk: Desk, composing: () => boolean): Plugin {
@@ -269,6 +295,8 @@ export function createTextCell(host: HTMLElement, cell: Cell, desk: Desk, pictur
   const view = editor.view;
   editor.registerPlugin(numbering(desk, () => view.composing));
   if (beside) editor.registerPlugin(beside);
+  const marks = new Map(cell.blocks.flatMap((b) => (b.kind === "paragraph" && b.mark ? [[b.id, b.mark] as const] : [])));
+  if (desk.cited) editor.registerPlugin(sourceMarks(marks, desk));
   onEmpty(isEmpty(editor.state.doc));
 
   // 실행 취소 순서 — 편집기 기록에 새 묶음이 생길 때마다 문서 전체 순서에 한 줄
@@ -381,6 +409,9 @@ export function createTextCell(host: HTMLElement, cell: Cell, desk: Desk, pictur
       });
       const blocks = fromTiptap(editor.getJSON(), desk.ids, desk.newId).filter((b) => ids.has(b.id));
       return blocks.length ? { cell: cell.key, title: cell.title, blocks, selected: view.state.doc.textBetween(from, to, "\n") } : null;
+    },
+    remark: (next) => {
+      if (desk.cited) view.dispatch(view.state.tr.setMeta(markKey, next).setMeta("addToHistory", false));
     },
     destroy: () => editor.destroy(),
   };

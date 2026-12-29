@@ -1,7 +1,7 @@
 /** 보면서 고치는 편집 화면 — `/editor/:docRef` (ADR 0133). 문서를 열고, 비교·이전 버전·나가기 창을 다룬다. */
 import "./editor.css";
 import * as React from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCrumbTitle } from "@/app/crumbTitle";
 import { useDocKinds } from "@/app/useFeatures";
@@ -48,6 +48,7 @@ function Opening({ docRef }: { docRef: string }) {
   const login = useLoginDialog();
   const { toast } = useToast();
   const { open: addressOf } = useDocKinds();
+  const cameFrom = (useLocation().state as { from?: string } | null)?.from;
   const [opened, setOpened] = React.useState<Opened | null>(null);
   const [error, setError] = React.useState<unknown>(null);
   /** 저장된 글과 갈라진 내 글 — 고르거나 버릴 때까지 */
@@ -255,7 +256,7 @@ function Opening({ docRef }: { docRef: string }) {
       </div>
     );
   }
-  const home = doc.kind === "proposal" ? `/runs/${encodeURIComponent(doc.ref)}/edit` : addressOf({ doc_id: doc.ref, kind: doc.kind });
+  const home = doc.kind === "proposal" ? `/runs/${encodeURIComponent(doc.ref)}/edit` : (addressOf({ doc_id: doc.ref, kind: doc.kind }) ?? cameFrom); // 자기 화면이 없는 문서(보고서)는 온 곳으로
   return (
     <div className="mx-auto max-w-4xl space-y-4">
       <header className="flex flex-wrap items-start justify-between gap-2">

@@ -114,27 +114,29 @@ export class Ime {
 }
 
 // ── 한글 파일 ──────────────────────────────────────────────
-/** HWPX(zip) 안의 본문에서 단락마다 글을 읽는다 */
-export function hwpxLines(file: Buffer): string[] {
+/** zip 안에서 이름이 맞는 파일들의 글 */
+function unzip(file: Buffer, wanted: RegExp): string[] {
   const end = file.lastIndexOf(Buffer.from([0x50, 0x4b, 5, 6]));
   let at = file.readUInt32LE(end + 16);
-  const lines: string[] = [];
+  const out: string[] = [];
   for (let n = file.readUInt16LE(end + 10); n > 0; n--) {
     const [size, nameLen, extra, note, start] = [file.readUInt32LE(at + 20), file.readUInt16LE(at + 28), file.readUInt16LE(at + 30), file.readUInt16LE(at + 32), file.readUInt32LE(at + 42)];
-    const name = file.toString("utf8", at + 46, at + 46 + nameLen);
-    if (/^Contents\/section\d+\.xml$/.test(name)) {
+    if (wanted.test(file.toString("utf8", at + 46, at + 46 + nameLen))) {
       const from = start + 30 + file.readUInt16LE(start + 26) + file.readUInt16LE(start + 28);
       const raw = file.subarray(from, from + size);
-      const xml = (file.readUInt16LE(at + 10) === 8 ? zlib.inflateRawSync(raw) : raw).toString("utf8");
-      for (const p of xml.split(/<hp:p[ >]/)) {
-        const text = Array.from(p.matchAll(/<hp:t(?: [^>]*)?>(.*?)<\/hp:t>/gs), (m) => m[1]!.replace(/<[^>]+>/g, "")).join("");
-        lines.push(text.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&amp;/g, "&").trim());
-      }
+      out.push((file.readUInt16LE(at + 10) === 8 ? zlib.inflateRawSync(raw) : raw).toString("utf8"));
     }
     at += 46 + nameLen + extra + note;
   }
-  return lines.filter(Boolean);
+  return out;
 }
+const plainText = (xml: string) => xml.replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&amp;/g, "&");
+const paragraphs = (xml: string, p: string, t: string) =>
+  xml.split(new RegExp(`<${p}[ >]`)).map((one) => Array.from(one.matchAll(new RegExp(`<${t}(?: [^>]*)?>(.*?)</${t}>`, "gs")), (m) => plainText(m[1]!)).join("").trim()).filter(Boolean);
+/** HWPX(zip) 안의 본문에서 단락마다 글을 읽는다 */
+export const hwpxLines = (file: Buffer): string[] => unzip(file, /^Contents\/section\d+\.xml$/).flatMap((xml) => paragraphs(xml, "hp:p", "hp:t"));
+/** PPTX(zip) 안의 슬라이드에서 단락마다 */
+export const pptxLines = (file: Buffer): string[] => unzip(file, /^ppt\/slides\/slide\d+\.xml$/).flatMap((xml) => paragraphs(xml, "a:p", "a:t"));
 
 /** 앱의 단축키 — 화면은 브라우저가 알리는 기기(UA)를 본다. 글 고르기 같은 브라우저 자신의 단축키는 `ControlOrMeta` 를 쓴다 */
 export async function hotkey(page: Page, key: string) {

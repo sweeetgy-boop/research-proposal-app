@@ -127,6 +127,8 @@ def test_what_the_rule_would_erase_is_erased_first_and_told():
         ("text_cleaned", "n:1"),
         ("text_cleaned", "n:2"),
     ]
+    # 화면은 이 글로 바꿔 보인다 — 지운 뒤에 저장된 글이어야 한다
+    assert [n.text for n in made.notices] == ["글이다", ""]
 
 
 def test_sources_follow_and_are_never_invented():

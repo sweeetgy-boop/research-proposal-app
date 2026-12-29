@@ -7,6 +7,7 @@ import * as React from "react";
 import { FilePlus2, FileUp, Lock, Pencil } from "lucide-react";
 import type { DocRef, ProjectRef } from "@/app/feature";
 import { ProblemBanner } from "@/components/ProblemBanner";
+import { EditorLink } from "@/features/editor/EditorLink";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -310,6 +311,7 @@ function PhaseRow({
                 한글 파일 다시 올리기
               </Button>
               <DownloadButton doc={doc} state={download} />
+              <EditorLink docRef={doc.id} />
             </div>
             <DownloadNotes doc={doc} state={download} confirmed={confirmed} />
           </div>

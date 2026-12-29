@@ -287,7 +287,7 @@ def _cleaned(
                     code=edit_map.TEXT_CLEANED,
                     cell=slot.section.key,
                     block=block,
-                    text=text[:200],
+                    text=made[:200],  # 저장된 글 — 화면이 이 글에 맞춘다
                     message=slot.cleaned,
                 )
             )

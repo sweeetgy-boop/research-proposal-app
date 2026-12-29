@@ -7,6 +7,7 @@ import { Link, useNavigate, useParams } from "react-router";
 import { ArrowRight, Download, ListChecks, Plus, Save, Trash2 } from "lucide-react";
 import { useCrumbTitle } from "@/app/crumbTitle";
 import { AiCancelledNote, AiWaiting } from "@/components/AiWaiting";
+import { EditorLink } from "@/features/editor/EditorLink";
 import { ProblemBanner } from "@/components/ProblemBanner";
 import { UntrustedText } from "@/components/UntrustedText";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -70,7 +71,7 @@ function useSave(doc: Doc | undefined) {
   return { ...state, save };
 }
 
-function SaveBar({ dirty, pending, saved, error, onSave, problem }: { dirty: boolean; pending: boolean; saved: boolean; error: unknown; onSave: () => void; problem?: string | null }) {
+function SaveBar({ docRef, dirty, pending, saved, error, onSave, problem }: { docRef: string; dirty: boolean; pending: boolean; saved: boolean; error: unknown; onSave: () => void; problem?: string | null }) {
   return (
     <div className="space-y-2">
       {problem && (
@@ -84,6 +85,7 @@ function SaveBar({ dirty, pending, saved, error, onSave, problem }: { dirty: boo
           <Save aria-hidden="true" />
           {pending ? "저장하는 중…" : "저장"}
         </Button>
+        {!dirty && !pending && <EditorLink docRef={docRef} />}
         {dirty && <span className="text-xs text-muted-foreground">저장하지 않은 고침이 있습니다 — 한글 파일에 들어가지 않습니다</span>}
         {saved && !dirty && (
           <span role="status" className="text-xs text-muted-foreground">
@@ -193,6 +195,7 @@ function PriorArtBody({ doc, view, save }: { doc: Doc; view: PriorArtView; save:
       </section>
       {!ro && (
         <SaveBar
+          docRef={doc.doc_id}
           dirty={dirty}
           {...save}
           onSave={() =>
@@ -263,6 +266,7 @@ function DisclosureBody({ doc, view, save }: { doc: Doc; view: DisclosureView; s
       ))}
       {!ro && (
         <SaveBar
+          docRef={doc.doc_id}
           dirty={dirty}
           {...save}
           onSave={() =>
@@ -449,6 +453,7 @@ function SpecBody({ doc, view, save }: { doc: Doc; view: SpecView; save: Saver }
       </section>
       {!ro && (
         <SaveBar
+          docRef={doc.doc_id}
           dirty={dirty}
           {...save}
           problem={problem}

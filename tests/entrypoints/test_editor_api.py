@@ -542,19 +542,6 @@ async def test_value_the_form_cannot_read_is_shown_locked_not_erased(c):
     assert cell(doc, "effect_technical")["reason"]
 
 
-async def test_other_document_kinds_are_not_supported_yet(app, c):
-    h = await staff(c)
-    ref = await make_plan(c, h)
-    ctx = app.state.api_context
-    owner = ctx.projects.find_doc_owner(ref)
-    pid = ctx.projects.get_doc(owner, ref).project_id
-    other = ctx.projects.create_doc(
-        owner, kind="slides", title="지어낸 발표자료", project_id=pid, content={}, meta={}
-    )
-    r = await c.get(f"/v1/editor/{other.id}", headers=h)
-    assert r.status_code == 422 and r.json()["code"] == "editor_unsupported"
-
-
 # ── 권한 ─────────────────────────────────────────────────
 async def test_only_the_owner(app, c):
     h = await staff(c)

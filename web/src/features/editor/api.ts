@@ -5,7 +5,7 @@ const V = "/v1";
 const enc = encodeURIComponent;
 
 export interface Run { text: string; bold: boolean }
-export interface ParagraphBlock { kind: "paragraph"; id: string; runs: Run[]; from?: string | null; locked?: boolean }
+export interface ParagraphBlock { kind: "paragraph"; id: string; runs: Run[]; from?: string | null; locked?: boolean; /** 문단 뒤에 보이는 출처 번호 — 보기만 */ mark?: string }
 export interface HeadingBlock { kind: "heading"; id: string; level: number; runs: Run[] }
 export interface ListBlock { kind: "list"; id: string; ordered: boolean; items: Run[][] }
 export interface TableRow { key: string; title: string; cells: Record<string, string> }
@@ -31,7 +31,10 @@ export interface Cell {
   state: "editable" | "fixed" | "computed" | "signature";
   reason: string;
   shape: "line" | "lines" | "table" | "choice" | "blank";
+  /** 문단 앞에 파일이 붙이는 것. `{n}` = 문단 순서 */
   bullet?: string;
+  /** 비워 두면 파일에 대신 나가는 글 */
+  empty?: string;
   required: boolean;
   allow: Allow;
   blocks: Block[];
