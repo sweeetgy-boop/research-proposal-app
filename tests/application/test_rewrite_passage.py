@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from types import SimpleNamespace
 
@@ -21,18 +22,19 @@ from rra.application.ports.edit_ai import (
     Ground,
     GroundsPort,
 )
-from rra.application.ports.editable_doc import EditClosed, EditMissing
+from rra.application.ports.editable_doc import EditClosed, EditConflict, EditMissing
 from rra.application.usecases.argon_first import ArgonFirst
-from rra.application.usecases.edit_document import EditConflict
 from rra.application.usecases.rewrite_passage import (
     AI_FAILED,
     PRIVATE,
+    UNKNOWN,
     RewritePassage,
     RewriteRequestIn,
 )
 from rra.domain.models.document import Chunk
 from rra.domain.models.draft import Section, Sentence
 from rra.domain.models.edit_doc import (
+    CellState,
     EditMemo,
     EditParagraph,
     EditRun,
@@ -40,6 +42,7 @@ from rra.domain.models.edit_doc import (
     RewriteSettings,
 )
 from rra.domain.models.run import RetrievalSnapshot
+from rra.domain.models.table_fact import TableFact
 from rra.domain.rules.edit_map import CellNotEditable, CellRejected
 
 ME, REF = "o", "mem-1"
@@ -208,6 +211,88 @@ async def test_internal_grounds_are_not_sent_when_the_setting_forbids():
     assert (await d.ask()).status == "ok"
 
 
+async def test_unknown_origin_is_not_sent_when_the_setting_forbids():
+    """연구계획서처럼 글의 출처를 알려 줄 곳이 없는 문서."""
+    d = Desk([["배수 점검 체계를 구축한다."]], send_internal=False)
+    out = await d.ask()
+    assert (out.status, out.message, d.ai.prompts) == ("none", UNKNOWN, [])
+
+
+async def test_internal_paragraph_of_another_cell_is_not_sent_as_context():
+    found = {"s1:method:0": [Ground("사내", internal=True)]}
+    d = Desk([["배수 점검 체계를 구축한다."]], grounds=found, send_internal=False)
+    assert (await d.ask()).status == "ok" and "99곳" not in d.ai.prompts[0]
+    d = Desk([["배수 점검 체계를 구축한다."]], grounds=found)
+    await d.ask()
+    assert "99곳" in d.ai.prompts[0]
+
+
+async def test_context_is_cut():
+    d = Desk([["배수 점검 체계를 구축한다."]])
+    d.desk.settings = SETTINGS.model_copy(update={"context_chars": 10})
+    await d.ask()
+    assert "다른 칸에" in d.ai.prompts[0] and "99곳" not in d.ai.prompts[0]
+
+
+async def test_signature_cells_are_not_sent():
+    d = Desk([["배수 점검 체계를 구축한다."]])
+    real = d.docs.read
+
+    async def read(*a, **kw):
+        base = await real(*a, **kw)
+        cells = [
+            c.model_copy(update={"state": CellState.SIGNATURE}) if c.key == "method" else c
+            for c in base.doc.cells
+        ]
+        return dataclasses.replace(base, doc=base.doc.model_copy(update={"cells": cells}))
+
+    d.docs.read = read
+    await d.ask()
+    assert "99곳" not in d.ai.prompts[0]
+
+
+def changed_cell(d, **update):
+    """고르는 칸만 바꿔 읽는 문서."""
+    real = d.docs.read
+
+    async def read(*a, **kw):
+        base = await real(*a, **kw)
+        cells = [
+            c.model_copy(update={k: v(c) for k, v in update.items()}) if c.key == "purpose" else c
+            for c in base.doc.cells
+        ]
+        return dataclasses.replace(base, doc=base.doc.model_copy(update={"cells": cells}))
+
+    d.docs.read = read
+
+
+async def test_locked_paragraph_is_refused():
+    d = Desk([["배수 점검 체계를 구축한다."]])
+    lock = {"locked": True}
+    changed_cell(d, blocks=lambda c: [c.blocks[0].model_copy(update=lock), *c.blocks[1:]])
+    with pytest.raises(CellNotEditable, match="앱이 붙이는 글"):
+        await d.ask()
+    assert d.ai.prompts == []
+
+
+async def test_only_text_cells():
+    d = Desk([["배수 점검 체계를 구축한다."]])
+    changed_cell(d, shape=lambda c: "table")
+    with pytest.raises(CellRejected, match="글 칸"):
+        await d.ask()
+    assert d.ai.prompts == []
+
+
+async def test_other_paragraphs_take_up_room():
+    """칸에 문단 셋까지이고 둘이 차 있으면 하나만 더 만들 수 있다."""
+    pieces = ["배수 상태를 살핀다.", "점검 체계를 짓는다.", "체계 구축."]
+    d = Desk([pieces], [pieces])
+    changed_cell(d, allow=lambda c: c.allow.model_copy(update={"max_blocks": 3}))
+    out = await d.ask()
+    assert "too_many" in [n.code for n in out.changes[0].notices]
+    assert "2개까지 나눌 수 있다" in d.ai.prompts[0]
+
+
 async def test_planned_lines_are_not_ground():
     plan = "예상 성과(안): 특허 55건"
     d = Desk([["특허 55건을 내는 배수 점검 체계를 구축한다."]], texts=(BUILD, plan))
@@ -227,8 +312,18 @@ async def test_too_long_is_asked_once_more():
 
 
 async def test_first_answer_is_used_when_the_second_fails():
-    d = Desk([[BUILD + " 배수 상태를 살핀다."]], None)
-    assert (await d.ask()).status == "ok"
+    long = "선로 주변 배수 상태 점검 체계를 살펴 구축한다."
+    d = Desk([[long]], None)
+    out = await d.ask()
+    assert len(d.ai.prompts) == 2 and text(out.changes[0].blocks[0]) == long
+
+
+async def test_second_answer_is_taken_paragraph_by_paragraph():
+    good, long, lie = "배수 점검 체계를 구축한다.", "점검 대상은 모두 역 7곳이다.", "역 90곳이다."
+    d = Desk([[good], [long]], [[lie], ["대상은 역 7곳이다."]])
+    out = await d.ask(para(BUILD), para(OTHER, "s1:purpose:1"))
+    assert [text(c.blocks[0]) for c in out.changes] == [good, "대상은 역 7곳이다."]
+    assert not out.changes[0].dropped  # 다시 받은 답의 지어낸 수는 고르지 않은 답의 것이다
 
 
 @pytest.mark.parametrize("answer", [None, "말", "{}", RuntimeError("비밀 글")])
@@ -310,7 +405,11 @@ def chunk(id_, doc, body, visibility="public"):
     return Chunk(chunk_id=id_, doc_id=doc, ordinal=0, text=body, visibility=visibility)
 
 
-async def grounds_of(scope):
+def fact():
+    return TableFact(doc_id="d2", item="예산", value="77", value_text="77", unit="백만원")
+
+
+async def grounds_of(scope, *, facts=False, lost=False):
     said = [
         Sentence(text="가", evidence=["d1"], origin="llm"),
         Sentence(text="나", evidence=["c2", "d9"], origin="llm"),
@@ -322,8 +421,11 @@ async def grounds_of(scope):
         doc=SimpleNamespace(version=2, cells=cells), raw=SimpleNamespace(sections=found)
     )
     snap = RetrievalSnapshot(
-        query_hash="q", chunks=[chunk("c1", "d1", "첫 자료"), chunk("c2", "d2", "사내", "internal")]
+        query_hash="q",
+        chunks=[chunk("c1", "d1", "첫 자료"), chunk("c2", "d2", "사내", "internal")],
+        facts={"d2": [fact()]} if facts else {},
     )
+    snap = None if lost else snap
 
     class Runs:
         async def status(self, owner, ref):
@@ -331,7 +433,6 @@ async def grounds_of(scope):
 
     port = ProposalGrounds(Runs(), lambda o, r: snap)
     assert port.handles("20260101000000-aaaaaaaa") and not port.handles("d-aaaaaaaaaaaa")
-    assert await ProposalGrounds(Runs(), lambda o, r: None).grounds("o", "r", base) == {}
     return await port.grounds("o", "r", base)
 
 
@@ -346,6 +447,19 @@ async def test_proposal_grounds():
 async def test_guest_proposal_never_sees_internal_grounds():
     out = await grounds_of("public")
     assert "s2:need:1" not in out and [g.text for g in out["s2:line:0"]] == ["첫 자료"]
+
+
+async def test_table_values_follow_their_document():
+    out = await grounds_of("all", facts=True)
+    assert any("77" in g.text and g.internal for g in out["s2:need:1"])
+    out = await grounds_of("public", facts=True)
+    assert "77" not in str(out)
+
+
+async def test_citations_that_cannot_be_checked_count_as_internal():
+    out = await grounds_of("all", lost=True)
+    assert out["s2:need:0"] == [Ground("", internal=True)] and "s2:need:2" not in out
+    assert await grounds_of("public", lost=True) == {}
 
 
 def test_peek_writes_nothing(tmp_path):

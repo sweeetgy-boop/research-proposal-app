@@ -1,7 +1,9 @@
 """제안서 문단의 근거 자료 (ADR 0134) — 문장이 인용한 자료의 글을 초안 때의 검색 기록에서 읽는다.
 
 공용 계정의 제안서에서는 사내(internal) 자료를 뺀다 — 초안을 쓸 때와 같은 범위다. 옛 기록이라 공개
-범위를 모르는 자료는 공개로 본다(기존 규칙과 같다).
+범위를 모르는 자료는 공개로 본다(기존 규칙과 같다). 인용은 했는데
+검색 기록에서 찾을 수 없는 자료는 글 없이 사내로 표시한다 — 사내 자료를 보내지 않는
+설정이면 그 문단을 보내지 않게.
 """
 
 from __future__ import annotations
@@ -28,15 +30,16 @@ class ProposalGrounds:
 
     async def grounds(self, owner: str, ref: str, base: EditBase) -> dict[str, list[Ground]]:
         found = self.snapshot(owner, ref)
-        if found is None:
-            return {}
         public_only = (await self.runs.status(owner, ref)).scope == "public"
         version = base.doc.version
         lines = {c.key for c in base.doc.cells if c.shape == "line"}
         out: dict[str, list[Ground]] = {}
         for section in base.raw.sections:
             for i, ids in enumerate(_cited(section, joined=section.key in lines)):
-                if texts := _texts(found, ids, public_only):
+                texts = _texts(found, ids, public_only) if found is not None else []
+                if ids and not texts and not public_only:
+                    texts = [Ground(text="", internal=True)]  # 무엇을 인용했는지 확인할 수 없다
+                if texts:
                     out[block_id(version, section.key, i)] = texts
         return out
 

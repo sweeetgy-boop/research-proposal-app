@@ -142,7 +142,7 @@ async def test_nobodys_text_disappears_silently(tmp_path, seed):
     ctx = app.state.api_context
     async with client_for(app) as c:
         rid = await drafted(c, await staff(c))
-        w = World(ctx.services["editor"], ctx.runs, ctx.runs.find_owner(rid), rid, rng)
+        w = World(ctx.services["editor"].desk, ctx.runs, ctx.runs.find_owner(rid), rid, rng)
         screens = [Screen("a"), Screen("b")]
         for s in screens:
             await w.open(s)

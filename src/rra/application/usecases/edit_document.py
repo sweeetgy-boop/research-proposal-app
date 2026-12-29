@@ -18,7 +18,6 @@ import asyncio
 import contextlib
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
-from typing import Any
 from weakref import WeakValueDictionary
 
 from rra.application.ports.editable_doc import (
@@ -27,6 +26,7 @@ from rra.application.ports.editable_doc import (
     EditBase,
     EditChange,
     EditClosed,
+    EditConflict,
     EditMemoPort,
     EditMissing,
     EditRaced,
@@ -43,25 +43,6 @@ from rra.domain.models.edit_doc import (
 )
 from rra.domain.rules import edit_conflict, edit_map
 from rra.domain.rules.edit_cells import OLD_VERSION
-
-
-class EditConflict(ValueError):
-    """다른 화면이 먼저 저장했다 — 아무것도 덮어쓰지 않았다."""
-
-    def __init__(
-        self,
-        kind: str,
-        *,
-        version: int,
-        rev: int,
-        base_version: int,
-        saved_at: str = "",
-        by: str = "unknown",
-        cells: Sequence[tuple[str, str]] = (),
-    ):
-        super().__init__("다른 화면에서 고쳤습니다. 내 글은 지우지 않았습니다.")
-        self.kind, self.version, self.rev, self.base_version = kind, version, rev, base_version
-        self.saved_at, self.by, self.cells = saved_at, by, list(cells)
 
 
 @dataclass(frozen=True)
@@ -106,11 +87,7 @@ class EditDocument:
         memos: EditMemoPort,
         *,
         clock: Callable[[], str],
-        rewriter: Any = None,
     ):
-        """rewriter = 고른 문단 고치기(`rewrite_passage`, ADR 0134) — 없으면 그 주소도 없다.
-        저장과는 이어지지 않는다."""
-        self.rewriter = rewriter
         self.docs = list(docs)
         self.memos = memos
         self.clock = clock

@@ -31,21 +31,18 @@ def codes(before, after, **kw):
 @pytest.mark.parametrize(
     ("before", "after", "code"),
     [
-        ("소음이 65dB 이상이면 멈춘다.", "소음이 65dB 이하이면 멈춘다.", "bound_changed"),
         ("재고를 50% 이상 줄인다.", "재고를 50% 줄인다.", "bound_changed"),
         ("재고를 50% 줄인다.", "재고를 50% 이상 줄인다.", "bound_changed"),
         ("사람이 들어가지 않는다.", "사람이 들어간다.", "negation_changed"),
-        ("사람이 들어간다.", "사람이 들어가지 않는다.", "negation_changed"),
         ("쓸 수 있는 자료가 없다.", "쓸 수 있는 자료가 있다.", "negation_changed"),
-        ("재고가 증가한다.", "재고가 감소한다.", "direction_changed"),
-        ("재고가 줄어든다.", "재고가 늘어난다.", "direction_changed"),
+        ("고장이 늘어난다.", "고장 난 부품이 줄어든다.", "direction_changed"),
         ("첫 역 3명, 둘째 역 5명이다.", "첫 역 5명, 둘째 역 3명이다.", "number_order"),
         ("역 40곳을 3일 동안 본다.", "역 40곳을 본다.", "number_lost"),
         ("현장 두 곳에서 시험한다.", "현장에서 시험한다.", "number_lost"),
         ("재고가 줄어들 것으로 기대된다.", "재고가 줄어든다.", "hedge_lost"),
         ("역 다섯 곳을 조사했다.", "역 다섯 곳을 조사할 예정이다.", "done_to_plan"),
         (BUILD, "구축된 점검 체계로 배수 상태를 살핀다.", "tense_unclear"),
-        (BUILD, "선로 주변 배수 상태를 꼼꼼히 살피는 점검 체계를 구축한다.", "new_words"),
+        (BUILD, "선로 주변 배수 상태를 드론으로 살피는 점검 체계를 구축한다.", "new_words"),
     ],
 )
 def test_meaning_changes_are_told(before, after, code):
@@ -266,3 +263,55 @@ def test_settings():
         EditorSettings.model_validate({"ai": {"enabled": True}})
     with pytest.raises(ValueError, match="min_ratio"):
         RewriteAction(label="가", prompt="나", min_ratio=2, max_ratio=1)
+
+
+# ── 다시 받은 답 — 문단마다 나은 쪽 ───────────────────────────
+HALF = RewriteAction(label="짧게", prompt="줄인다", min_ratio=0.1, max_ratio=0.6)
+FIT, LONG = "배수 점검 체계를 구축한다.", "선로 주변 배수 상태를 살피는 점검 체계 구축"
+LIE = "점검 시간이 50% 줄어든다."
+
+
+def pick(first, second, room=10, **kw):
+    two = (src(BUILD), src(BUILD, id_="s1:purpose:1"))
+    a, b = (assess(x, *two, action=HALF, room=room, **kw) for x in (first, second))
+    return ["\n".join(b.runs[0].text for b in c.blocks) for c in rules.better(a, b, room).changes]
+
+
+def test_good_first_answer_survives_a_worse_second():
+    assert pick({0: [FIT], 1: [LONG]}, {0: [LIE], 1: [FIT]}) == [FIT, FIT]
+    assert pick({0: [FIT], 1: [LONG]}, {1: [LIE]}) == [FIT, LONG]
+    assert pick({0: [f"{FIT} {LIE}"], 1: [LONG]}, {0: [FIT], 1: [LONG]}) == [FIT, LONG]
+    other = "점검 체계를 구축한다."
+    assert pick({0: [FIT], 1: [LONG]}, {0: [other], 1: [FIT]}) == [FIT, FIT]  # 같으면 첫 답
+
+
+def test_mixed_answers_never_overflow_the_cell():
+    pieces = ["배수 점검.", "체계 구축."]
+    first, second = {0: pieces, 1: [LONG]}, {0: [LIE], 1: pieces}
+    assert pick(first, second) == ["\n".join(pieces)] * 2
+    got = pick(first, second, room=3)
+    assert sum(t.count("\n") + 1 for t in got) <= 3
+
+
+def test_line_breaks_inside_a_text_split_the_paragraph():
+    (c,) = assess({0: ["배수 상태를 살핀다.\n점검 체계를 구축한다."]}, src(BUILD)).changes
+    assert [b.runs[0].text for b in c.blocks] == ["배수 상태를 살핀다.", "점검 체계를 구축한다."]
+    assert c.blocks[1].split_from == c.id
+
+
+# ── 문장 전체가 같을 때만 그냥 지난다 ──────────────────────────
+def test_only_a_whole_sentence_of_the_original_passes_as_is():
+    s = src("국내 최초로 1,200곳에 도입했다고 보기 어렵다. 점검 체계를 구축할 예정이다.")
+    assert rules.judge("국내 최초로 1,200곳에 도입했다고 보기 어렵다.", s) is None
+    assert rules.judge("국내 최초로 1,200곳에 도입했다.", s) in ("cut", "achieved")
+    assert rules.judge("점검 체계를 구축.", s) == "cut"
+    odd = src("AI·LiDAR 는 ㎍ 단위로 재지 않으며 甲 구간은 뺀다.")
+    assert rules.judge(odd.text, odd) is None
+
+
+def test_new_words_from_the_request_are_marked():
+    ask = "드론으로 살핀다고 써 줘"
+    out = codes(
+        BUILD, "선로 주변 배수 상태를 드론으로 살피는 점검 체계를 구축한다.", instruction=ask
+    )
+    assert out["from_instruction"] == ["드론"] and "new_words" not in out

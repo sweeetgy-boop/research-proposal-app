@@ -24,17 +24,14 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from rra.application.ports.editable_doc import (
     EditClosed,
+    EditConflict,
     EditMissing,
     EditRefused,
     EditUnavailable,
     EditUnsupported,
 )
-from rra.application.usecases.edit_document import (
-    EditConflict,
-    EditDocument,
-    EditRequestIn,
-    EditSaved,
-)
+from rra.application.usecases.edit_document import EditRequestIn, EditSaved
+from rra.application.usecases.editor_tools import EditorTools
 from rra.application.usecases.rewrite_passage import RewriteRequestIn
 from rra.domain.models.edit_doc import MAX_CELLS, CellPatch, EditParagraph
 from rra.domain.models.review import MAX_MEMO_CHARS
@@ -88,7 +85,8 @@ class EditorRewriteIn(_In):
 
 
 def register(app, ctx) -> None:
-    desk: EditDocument = ctx.services["editor"]
+    tools: EditorTools = ctx.services["editor"]
+    desk = tools.desk
     base = f"{ctx.prefix}/editor/{{ref}}"
 
     async def _own(request: Request, ref: str) -> tuple[str, str]:
@@ -176,8 +174,8 @@ def register(app, ctx) -> None:
         except (CellRejected, EditRefused) as exc:
             raise ApiProblem(422, ctx.clean(str(exc)), code="edit_rejected") from None
 
-    if desk.rewriter is not None:
-        _register_rewrite(app, ctx, desk.rewriter, base, _own, _answer)
+    if tools.rewriter is not None:
+        _register_rewrite(app, ctx, tools.rewriter, base, _own, _answer)
 
     @app.get(base)
     async def open_editor(

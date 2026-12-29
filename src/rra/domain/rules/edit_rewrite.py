@@ -4,11 +4,14 @@
 + 그 문단에 이어진 근거 자료다. 문서의 다른 칸은 흐름을 보라고 줄 뿐 허용 글이 아니다. 사용자가 직접
 적은 요청에 든 수·이름은 사용자가 준 자료로 보되 어디서 왔는지 알린다.
 
-- **버린다**(`judge`): 허용 글에 없는 주장(`invented_claims`), 계획이 실적으로 바뀐 말투(`achieved`
-  — 그 문단의 원문하고만 견준다), 원문과 이어지지 않는 문장(`unrelated`), 다른 나라 글자·내부 번호.
-- **알린다**(`notices`): 사라진 수·바뀐 조건(이상/이하)·부정이 생기거나 사라짐·늘고 줄어드는 방향·
-  조심스러운 말이 사라짐·다른 문단이나 근거에서 온 수와 이름·원문에 없던 말. 규칙으로 잡히는 만큼만.
-- 원문에 그대로 있는 문장은 늘 통과한다.
+- **버린다**(`judge`): 허용 글에 없는 주장(`invented_claims`·`edit_meaning.new_claims`), 바뀐
+  수·단위· 주기와 뒤집힌 조건(`edit_measures`), 반대로 된 뜻(`edit_meaning.flipped`), 계획이
+  실적으로 바뀐 말투와 끝이 잘려 예정·부정이 사라진 문장(`edit_tense` — 그 문단의 원문하고만
+  견준다), 원문과 이어지지 않는 문장(`edit_words.unrelated`), 다른 나라 글자·내부 번호.
+- **알린다**(`notices`): 사라진 수·조건·부정·조심스러운 말, 다른 문단이나 근거·직접 입력에서 온
+  말, 원문에 없던 명사. 규칙으로 잡히는 만큼만 — 늘 뜨는 알림은 읽지 않게 되므로 표현만 바뀐 것은
+  알리지 않는다.
+- **문장 전체**가 원문과 같으면 늘 통과한다(일부만 같은 것은 모든 검사를 지난다).
 - 문단은 나눌 수 있지만 합치지 않는다 — 합치면 사라진 문단의 근거가 끊긴다.
 """
 
@@ -28,9 +31,16 @@ from rra.domain.models.edit_rewrite import (
     PassageChange,
     RewriteNotice,
 )
-from rra.domain.rules import edit_map, emphasis, trust
+from rra.domain.rules import (
+    edit_map,
+    edit_meaning,
+    edit_measures,
+    edit_tense,
+    edit_words,
+    emphasis,
+    trust,
+)
 from rra.domain.rules import invented_claims as claims
-from rra.domain.rules import numbers as num_rules
 from rra.domain.rules.doc_refs import has_internal_id
 from rra.domain.rules.foreign_script import foreign_script_chars
 from rra.domain.rules.llm_output import clean_sentence
@@ -42,13 +52,17 @@ MAX_ITEMS = 8  # 알림 하나에 적는 말의 수
 DROP_MESSAGES: dict[str, str] = {
     "source": "원래 글에 없는 출처가 들어 있습니다.",
     "korean_number": "원래 글에 없는 수가 들어 있습니다.",
-    "number": "원래 글에 없는 수이거나 단위가 바뀌었습니다.",
+    "number": "원래 글에 없는 수가 들어 있습니다.",
+    "unit": "수의 단위나 주기, 부호가 원래 글과 다릅니다.",
+    "bound": "이상·이하 같은 조건이 원래 글과 다릅니다.",
+    "flipped": "원래 글과 반대이거나 어긋나는 말입니다.",
+    "cut": "예정·부정하는 말이 잘려 나가 뜻이 달라졌습니다.",
     "org": "원래 글에 없는 기관·회사 이름이 들어 있습니다.",
     "person": "원래 글에 없는 사람 이름이 들어 있습니다.",
     "latin_name": "원래 글에 없는 영문 이름이 들어 있습니다.",
     "url": "원래 글에 없는 인터넷 주소가 들어 있습니다.",
     "policy_name": "원래 글에 없는 정책·법령·사업 이름이 들어 있습니다.",
-    "superlative": "원래 글에 없는 '최초'·'유일' 같은 내세우는 말이 들어 있습니다.",
+    "superlative": "원래 글에 없는 '최초'·'제일' 같은 내세우는 말이 들어 있습니다.",
     "achieved": "앞으로 할 일을 이미 한 일처럼 썼습니다.",
     "unrelated": "원래 글에 없는 내용입니다.",
     "foreign": "다른 나라 글자가 섞였습니다.",
@@ -59,7 +73,7 @@ NOTICE_MESSAGES: dict[str, str] = {
     "sentence_dropped": "받아들이지 않은 문장을 뺀 글입니다. 빠진 내용이 없는지 보십시오.",
     "number_lost": "원래 글에 있던 수가 없어졌습니다.",
     "number_order": "수가 나오는 순서가 바뀌었습니다. 수와 대상이 맞는지 보십시오.",
-    "bound_changed": "수에 붙은 조건(이상·이하 등)이 달라졌습니다.",
+    "bound_changed": "수에 붙은 조건(이상·이하·약 등)이 없어지거나 새로 붙었습니다.",
     "negation_changed": "부정하는 말(않다·없다)의 수가 달라졌습니다. 뜻이 같은지 보십시오.",
     "direction_changed": "늘어난다·줄어든다의 방향이 달라졌습니다.",
     "hedge_lost": "'기대된다·할 수 있다' 같은 조심스러운 말이 없어졌습니다.",
@@ -68,6 +82,7 @@ NOTICE_MESSAGES: dict[str, str] = {
     "from_elsewhere": "이 문단이 아니라 같은 칸의 다른 글이나 근거 자료에 있던 말입니다.",
     "from_instruction": "입력하신 말에서 온 것입니다.",
     "new_words": "원래 글에 없던 말입니다.",
+    "swapped_words": "거의 같은 문장에서 이 말만 바뀌었습니다. 뜻이 같은지 보십시오.",
     "split_grounds": "나뉜 문단에는 근거 표시가 이어지지 않을 수 있습니다.",
     "length_off": "글 길이가 고른 방식과 다릅니다.",
     "too_long": "고친 글이 이 칸에 넣을 수 있는 길이를 넘어 원래 글을 둡니다.",
@@ -119,341 +134,130 @@ def clean_piece(text: str, source: str) -> str:
 
 
 # ── 2. 수와 이름 ───────────────────────────────────────────
-_NATIVE = dict(zip("한 두 세 네 다섯 여섯 일곱 여덟 아홉 열".split(), range(1, 11), strict=True))
-_NATIVE_UNIT = r"(?:배|건|회|개소|개|명|대|곳|가지|번|차례)"
-_NATIVE_FORM = re.compile(rf"(?<![가-힣])({'|'.join(_NATIVE)})\s*({_NATIVE_UNIT})")
-_DIGIT_FORM = re.compile(rf"(?<![\d.,])(\d{{1,2}})\s*({_NATIVE_UNIT})")
-_NAMES = {v: k for k, v in _NATIVE.items()}
-# 같은 것을 세는 말끼리 — "다섯 곳" 을 "다섯 개 역" 으로 써도 같은 수다
-_SAME_UNITS = (("곳", "개소", "개"), ("회", "번", "차례"), ("건", "개"))
-_IDIOM = re.compile(r"한\s*번에|한\s*번\s*더|다시\s*한\s*번")  # 수를 센 말이 아니다
-
-
-def number_forms(text: str) -> str:
-    """같은 수의 다른 표기 — "두 곳" 이 있으면 "2곳"·"두 개", "3대" 가 있으면 "세 대"."""
-    found = [(_NATIVE[m[1]], m[2]) for m in _NATIVE_FORM.finditer(text)]
-    found += [(int(m[1]), m[2]) for m in _DIGIT_FORM.finditer(text)]
-    out: list[str] = []
-    for n, unit in found:
-        units = {unit, *(u for group in _SAME_UNITS if unit in group for u in group)}
-        for u in sorted(units):
-            out.append(f"{n}{u}")
-            if n in _NAMES:
-                out.append(f"{_NAMES[n]} {u}")
-    return " ".join(out)
-
-
-# 수치 대조가 단위로 보지 않는 시간·횟수 말 — "30분" 이 "30초" 가 되는 것을 본다
-_COUNTED = re.compile(
-    r"(\d+(?:,\d{3})*(?:\.\d+)?)\s*(초|분|시간|일|주|개월|달|년|회|번|차례|건|명|곳|개소|개|대|배)"
-    r"(?![가-힣]*\d)"
-)
-
-
-def swapped_units(text: str, pool: Sequence[str]) -> list[str]:
-    """허용 글에 있는 수인데 그 단위로는 없는 것."""
-    text = tidy_numbers(text)
-    known = [(m[1], m[2]) for t in _widened(pool) for m in _COUNTED.finditer(t)]
-    seen = {n for n, _ in known}
-    return [
-        m[0] for m in _COUNTED.finditer(text) if m[1] in seen and (m[1], m[2]) not in set(known)
-    ]
-
-
-_COMMA = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
-_UNIT_GAP = re.compile(r"(?<=\d)\s+(?=(?:[a-zA-Z]{1,4}(?![A-Za-z])|%))")
-
-
-def tidy_numbers(text: str) -> str:
-    """수의 표기만 맞춘 글 — "1,200종"·"65 dB" 와 "1200종"·"65dB" 를 같게 본다."""
-    return _UNIT_GAP.sub("", _COMMA.sub("", text))
-
-
 def _widened(texts: Iterable[str]) -> list[str]:
-    out = [tidy_numbers(t) for t in texts if t]
-    return [*out, *(f for t in out if (f := number_forms(t)))]
+    """허용 글 + 같은 수의 다른 표기 — `invented_claims` 에 넘기는 글."""
+    out = [edit_measures.plain(t) for t in texts if t]
+    return [*out, *(f for t in texts if t and (f := edit_measures.number_forms(t)))]
 
 
 def new_items(text: str, pool: Sequence[str]) -> list[str]:
     """글에 든 수·이름 가운데 pool 에 없는 것."""
-    pool = _widened(pool)
-    hay = claims.squash(" ".join(pool)).lower()
+    hay = claims.squash(" ".join(_widened(pool))).lower()
     named = [
         *claims.source_phrases(text),
-        *claims.korean_numbers(text),
+        *claims.korean_numbers(
+            edit_measures.without_once(
+                edit_measures.IDIOM.sub(" ", edit_measures.plain(text)), " ".join(pool)
+            )
+        ),
         *claims.org_names(text),
         *claims.person_names(text),
         *claims.latin_names(text),
         *claims.urls(text),
-        *claims.policy_names(text),
+        *claims.policy_names(_plain_plan(text, " ".join(pool))),
     ]
-    text = tidy_numbers(text)
-    found = [*claims.unmatched_numbers(text, pool), *swapped_units(text, pool)]
-    found += [n for n in named if claims.squash(n).lower() not in hay]
+    found = [shown for _, shown in edit_measures.wrong(text, pool)]
+    known = [m for t in pool for m in edit_measures.measures(t)]
+    for name in named:  # "한 번" 과 "1회" 는 같은 수다
+        same = edit_measures.measures(name)
+        if claims.squash(name).lower() in hay or (same and edit_measures.all_known(same, known)):
+            continue
+        found.append(name)
     return list(dict.fromkeys(found))[:MAX_ITEMS]
 
 
-def lost_numbers(before: str, after: str) -> list[str]:
-    before = tidy_numbers(before)
-    kept = _widened([after])
-    out = claims.unmatched_numbers(before, kept)
-    hay = claims.squash(" ".join(kept))
-    out += [n for n in claims.korean_numbers(before) if claims.squash(n) not in hay]
-    # "두 곳" 과 "2곳" 처럼 표기만 바뀐 것은 뺀다
-    forms = claims.squash(number_forms(after))
-    units = {m[1]: m[0] for m in _COUNTED.finditer(before)}  # "30" → "30분"
-    out = [units.get(n, n) for n in dict.fromkeys(out) if claims.squash(n) not in forms]
-    return out[:MAX_ITEMS]
+# "구축할 계획"·"중복 구매 축소 계획" — 계획의 이름이 아니라 앞으로 하겠다는 말이다
+_WILL = re.compile(r"([가-힣]+)\s+계획(?=\s*(?:이다|임|입니다|이며|이고|수립|[.,;)]|$))")
+_ACTIONS = frozenset(
+    (
+        "강화 축소 확대 감소 교체 검토 수립 정비 개편 추진 평가 분석 조사 측정 점검 전환 "
+        "설정 보완 관리 "
+        "운영 시험 수집 정리 비교 도출 제시 작성 실험 진단 보급 감축 폐지 통합 조정 배치 "
+        "선정 활용 단축 "
+        "예측 모집 교육 공유 제안 연계 완화 신설 반영"
+    ).split()
+) | frozenset(RESULT_NOUN_VERBS)
 
 
-def _reordered(before: str, after: str) -> bool:
-    a = [c for _, c in num_rules.numbers(before)]
-    b = [c for _, c in num_rules.numbers(after)]
-    both = {c for c in a if a.count(c) == 1 and b.count(c) == 1}
-    return [c for c in a if c in both] != [c for c in b if c in both]
-
-
-# ── 3. 계획 → 실적 ─────────────────────────────────────────
-_VERBS = "|".join(sorted(RESULT_NOUN_VERBS, key=len, reverse=True))
-_PAST = re.compile(
-    r"([가-힣]*?)(하였|했|되었|됐|었|았|였|겼|졌|렸|쳤|냈|났|켰|췄|뤘|꿨|눴|웠|왔|갔|섰|봤|줬|렀|셨)"
-    r"(?=다|음|고|으며|던|습|으나|지만|는데|기에|을)"
-)
-_NOUN_DONE = re.compile(rf"({_VERBS})\s*(함|됨)(?=\s*(?:[.,;)]|$)|\s+(?:및|그리고))")
-_ONGOING = re.compile(rf"({_VERBS})\s*(?:(?:하고|되고)\s*있|중(?:이다|임|입니다|이며|에\s*있))")
-_DONE_WORD = re.compile(
-    r"(완료|완수|달성|성공|획득)"
-    r"(?!\s*[을를이가은는]?\s*(?:목표|계획|예정|추진|위해|위한|위하|후|뒤|시|여부|하|할|한|함|해|했|될|되|된"
-    r"|됨|됐|도|율|률|기준|조건|까지|일|가능|못))"
-)
-# "구축할 계획"·"구축 계획" — 정책·계획의 이름이 아니라 앞으로 하겠다는 말이다
-_WILL = re.compile(rf"(?:([가-힣])|({_VERBS}))\s+계획(?=\s*(?:이다|임|입니다|이며|이고|[.,;)]|$))")
-_FINISHED = re.compile(r"(?<![가-힣])이미(?![가-힣])|마친|마침(?!내)|마치고|끝낸|끝냄|끝난")
-_ADNOMINAL = re.compile(rf"({_VERBS})\s*(?:된|한)(?=\s+(?!뒤|후|다음|경우|상태|때))")
-_PLAN = re.compile(r"예정|계획|목표|하고자|할\s*것|추진")
-# 이룬 물건·상태를 뜻하는 말 — "구축된다" 를 "구축됨" 으로 줄이면 이미 지은 것으로 읽힌다
-_BUILD = frozenset("구축 개발 완료 완성 달성 제작 설치 구현 성공 보급 도입 마련 종료".split())
-
-
-def _done(text: str) -> bool:
-    """이미 한 일을 적은 글인가."""
-    return any(p.search(text) for p in (_PAST, _NOUN_DONE, _DONE_WORD, _FINISHED))
-
-
-def _same_done(stem: str, source: str) -> bool:
-    """원문도 그 말을 지난 일로 썼는가. 원문이 다른 말로 적은 지난 일("마쳤다" → "완료했다")도 받되,
-    그 말이 원문에 앞으로 할 일로 있으면 아니다."""
-    if any(m[1] == stem for m in _PAST.finditer(source)):
-        return True
-    tight = claims.squash(source)
-    if stem and re.search(re.escape(stem) + r"(?:함(?!께)|됨|완료(?![하할되될]|예정|계획))", tight):
-        return True
-    if not _done(source):
-        return False
-    return not (len(stem) >= 2 and stem in tight)
-
-
-def achieved(sentence: str, source: str) -> bool:
-    """앞으로 할 일(원문)을 이미 했거나 하고 있는 일로 썼는가. 원문은 그 문단의 글만 본다 — 옆
-    문단의 "구축했다" 가 이 문단의 "구축한다" 를 허락하지 않는다."""
-    if any(not _same_done(m[1], source) for m in _PAST.finditer(sentence)):
-        return True
-    tight = claims.squash(source)
-    for m in _NOUN_DONE.finditer(sentence):
-        stem, end = m[1], m[2]
-        if _same_done(stem, source):
-            continue
-        if (
-            end == "됨"
-            and stem not in _BUILD
-            and re.search(rf"{stem}(?:된다|됩니다|되고|되는)", tight)
-        ):
-            continue  # "확인된다" → "확인됨"
-        return True
-    for m in _ONGOING.finditer(sentence):
-        if not re.search(rf"{m[1]}(?:하고있|되고있|중)", tight) and not _same_done(m[1], source):
-            return True
-    for m in _DONE_WORD.finditer(sentence):
-        if m[1] not in source and not (m[1] == "완료" and _done(source)):
-            return True
-        if m[1] in source and not _DONE_WORD.search(source) and not _done(source):
-            return True  # "완료할 계획" → "완료"
-    return _FINISHED.search(sentence) is not None and not _done(source)
-
-
-def _tense_unclear(text: str, source: str) -> list[str]:
-    tight = claims.squash(source)
-    return [
-        m[0]
-        for m in _ADNOMINAL.finditer(text)
-        if m[1] in tight
-        and not re.search(rf"{m[1]}(?:된(?!다)|한(?!다))", tight)
-        and not _same_done(m[1], source)
-    ]
-
-
-def _plain_plan(text: str) -> str:
-    """이름을 찾는 검사에 넘길 글 — "…할 계획이다" 를 "…할 예정이다" 로."""
+def _plain_plan(text: str, source: str) -> str:
+    """이름을 찾는 검사에 넘길 글 — "…할 계획이다"·"축소 계획" 을 "… 예정" 으로."""
+    known = edit_words.pairs(claims.squash(source))
 
     def swap(m: re.Match[str]) -> str:
-        final = (ord(m[1]) - 0xAC00) % 28 if m[1] else 8
-        return f"{m[1] or m[2]} 예정" if final == 8 else m[0]  # 8 = 받침 ㄹ
+        word = m[1]
+        final = (ord(word[-1]) - 0xAC00) % 28
+        action = word[-2:] in _ACTIONS or word.endswith("화")
+        action = action and edit_words.pairs(word[:2]) & known
+        return f"{word} 예정" if final == 8 or action or word in _ACTIONS else m[0]  # 8 = 받침 ㄹ
 
     return _WILL.sub(swap, text)
 
 
-# ── 4. 원문에 없던 말 ──────────────────────────────────────
-_WORD = re.compile(r"[가-힣]{2,}|[A-Za-z][A-Za-z0-9\-]+")
-_TAILS = tuple(
-    sorted(
-        (
-            "하도록 하여야 하여 하고 하는 하며 한다 하기 해서 하면 하지 하게 할 한 함 된다 되는 "
-            "되어 되도록 되고 되며 된 될 됨 시킨다 시키는 시켜 시킬 적인 적으로 이다 이며 이고 "
-            "임 입니다 합니다 됩니다 으로써 으로 로써"
-        ).split(),
-        key=len,
-        reverse=True,
-    )
-)
-# 고쳐 쓰는 데 흔히 드는 말 — 새 내용으로 보지 않는다
-_FILLER = frozenset(
-    (
-        "않음 없음 않은 않아 없어 "
-        "지금 대상 합니 입니 됩니 없으 못한 쓰던 쓰지 쓸 줄인 줄어 낮추 모은 어느 언제 자주 "
-        "통해 통하 통한 위해 위한 위하 대해 대한 대하 관한 관해 따라 따른 따르 의해 의한 인해 "
-        "인한 또한 또는 그리고 그러나 이에 이를 이러한 이와 이는 이때 그에 함께 같은 같이 보다 "
-        "더욱 특히 우선 먼저 다음 이후 이전 즉시 현재 앞으로 향후 각각 모두 모든 전체 여러 다양 "
-        "해당 관련 기존 이루 이뤄 있는 있다 있도 있음 있으 있습 없는 없이 하는 한다 하여 하고 "
-        "되는 된다 되어 않는 않도 과정 방식 방법 방안 경우 부분 측면 바탕 기반 중심 내용 사항 "
-        "상황 상태 결과 목적 목표 필요 가능 중요 주요 구체 효과 효율 적극 지속 체계 원활 신속 "
-        "정확 명확 분명 직접 실제 충분 적절 추진 수행 실시 진행 마련 활용 이용 사용 적용 제공 "
-        "확보 개선 향상 강화 지원 도모 기여 예정 계획 하고자 것으 것이 것을 것은 것임 점을 점이 "
-        "때문 만큼 정도 이상 이하 통합 작업 업무 연구 과제 본 연구는 나타 보이 보여 만들 만든 "
-        "만드 줄이 줄여 높이 높여 늘리 늘려 돕는 도움 나누 나눠 살펴 알아 찾아 찾는 쓰는 쓰이 "
-        "쓴다 갖추 갖춘 두고 두는 맞는 맞게 맞추 않고 않으 어렵 어려 쉽게 쉬운 빠르 빠른 빨리"
-    ).split()
-)
+# 우리말로 적힌 기술 이름의 흔한 약어 — 같은 말이다
+_SHORT = {"인공지능": "AI", "사물인터넷": "IoT", "폐쇄회로": "CCTV", "정보통신기술": "ICT"}
 
 
-def _stem(word: str) -> str:
-    word = claims.stem(word)
-    for tail in _TAILS:
-        if word.endswith(tail) and len(word) - len(tail) >= 2:
-            return word[: -len(tail)]
-    return word
-
-
-def _words(text: str) -> list[str]:
-    out = [_stem(w) for w in _WORD.findall(text)]
-    return [w for w in out if len(w) >= 2 and w not in _FILLER and w[:2] not in _FILLER]
-
-
-_VOWELS = {6: 20, 9: 8, 14: 13}  # ㅕ→ㅣ, ㅘ→ㅗ, ㅝ→ㅜ — "막혀·막힌·막히" 를 같은 말로
-
-
-def _loose(ch: str) -> str:
-    """활용에 따라 바뀌는 끝소리를 뗀 글자."""
-    at = ord(ch) - 0xAC00
-    if not 0 <= at < 11172:
-        return ch.lower()
-    lead, vowel = at // 588, at % 588 // 28
-    return chr(0xAC00 + lead * 588 + _VOWELS.get(vowel, vowel) * 28)
-
-
-def _pairs(text: str) -> set[tuple[str, str]]:
-    return {(a.lower(), _loose(b)) for a, b in zip(text, text[1:], strict=False)}
-
-
-def new_words(text: str, pool: Sequence[str]) -> list[str]:
-    """내용 낱말 가운데 앞 두 글자가 pool 의 어디에도 없는 것 (띄어쓰기·활용 무시)."""
-    known = _pairs(claims.squash(" ".join(pool)))
-    return list(dict.fromkeys(w for w in _words(text) if not _pairs(w[:2]) & known))
-
-
-UNRELATED_WORDS = 4  # 내용 낱말이 이만큼은 있어야 "이어지지 않는 문장" 으로 본다
-UNRELATED_SHARE = 0.7
-
-
-def unrelated(text: str, pool: Sequence[str]) -> bool:
-    words = set(_words(text))
-    return (
-        len(words) >= UNRELATED_WORDS and len(new_words(text, pool)) >= len(words) * UNRELATED_SHARE
-    )
+def _names(texts: Sequence[str]) -> str:
+    text = " ".join(texts)
+    return " ".join([text, *(v for k, v in _SHORT.items() if k in text)])
 
 
 # 흔한 기술 이름(LiDAR·YOLO …)도 원문에 없으면 새 내용이다. 단위는 수치 대조가 본다.
-_LATIN = re.compile(r"(?<![A-Za-z\d])[A-Za-z][A-Za-z0-9\-]{2,}")
+_LATIN = re.compile(r"(?<![A-Za-z\d/])[A-Za-z][A-Za-z0-9\-]{1,}")
 _WEB = re.compile(r"(?:https?://|www\.)\S+")
 
 
-# ── 5. 문장 하나의 판정 ────────────────────────────────────
+# ── 3. 문장 하나의 판정 ────────────────────────────────────
+def _bare(text: str) -> str:
+    return claims.squash(text).rstrip(".!?。")
+
+
 def judge(
     sentence: str, source: Source, cell_texts: Sequence[str] = (), instruction: str = ""
 ) -> str | None:
     """받아들이지 않을 까닭(`DROP_MESSAGES` 의 key). 받아들이면 None."""
     if has_internal_id(sentence) or _LABEL.search(sentence):
         return "format"
-    if claims.squash(sentence).rstrip(".") in claims.squash(source.text):
-        return None  # 원문 그대로
+    if _bare(sentence) in {_bare(s) for s in [source.text, *sentences(source.text)]}:
+        return None  # 원문의 문장 그대로 — 일부만 같은 것은 아래 검사를 모두 지난다
     if len(sentence) > MAX_SENTENCE:
         return "long_sentence"
     allowed = [source.text, *cell_texts, *source.grounds]
     given = [*allowed, instruction] if instruction else allowed
     if set(foreign_script_chars(sentence)) - set("".join(given)):
         return "foreign"
-    if achieved(sentence, source.text):
+    if edit_tense.achieved(sentence, source.text):
         return "achieved"
-    # 수·이름은 사용자가 준 것을 받지만 '최초'·'유일' 은 사용자가 시켜도 자료가 있어야 한다
+    if edit_tense.cut(sentence, source.text):
+        return "cut"
+    # 수·이름은 사용자가 준 것을 받지만 '최초'·'제일' 은 사용자가 시켜도 자료가 있어야 한다
     hay = claims.squash(" ".join(allowed))
-    if any(w not in hay for w in claims.superlatives(sentence)):
+    if any(
+        w not in hay for w in claims.superlatives(edit_measures.up_to_known(sentence, allowed))
+    ) or edit_meaning.new_praise(sentence, allowed):
         return "superlative"
-    latin = {w.lower() for w in _LATIN.findall(" ".join(given))}
-    if any(w.lower() not in latin for w in _LATIN.findall(_WEB.sub(" ", sentence))):
-        return "latin_name"
-    if reason := claims.invented(
-        _plain_plan(_IDIOM.sub(" ", tidy_numbers(sentence))), _widened(given)
-    ):
+    if edit_measures.flipped_bounds(sentence, source.text, [*cell_texts, *source.grounds]):
+        return "bound"
+    if edit_meaning.flipped(sentence, source.text, allowed[1:]):
+        return "flipped"
+    if reason := edit_meaning.new_claims(sentence, given):
         return reason
-    if swapped_units(sentence, given):
-        return "number"
-    return "unrelated" if unrelated(sentence, given) else None
-
-
-# ── 6. 뜻이 바뀌었는지 ─────────────────────────────────────
-_NEGATION = re.compile(
-    r"지\s*(?:않|못|아니|말)|않(?=[는은을고으아])|없(?=[다는음이을고으어])|못\s*(?=하|한|했|해)|불가|불필요"
-    r"|아니(?=[다며라고])|아닌|(?<![가-힣])안\s+(?=되|된|하|한)"
-)
-_UP = re.compile(r"증가|늘[리려어린]|높[이여아인]|상승|향상|확대|강화")
-_DOWN = re.compile(r"감소|줄[이여어인]|낮[추춰아춘]|하락|저하|축소|완화|단축|절감")
-_HEDGE = re.compile(r"수\s*있|기대|예상|추정|가능성|전망|우려|것으로\s*보")
-_BOUND = re.compile(
-    r"(\d+(?:,\d{3})*(?:\.\d+)?)\s*(?:[가-힣]{1,3}?|%|[A-Za-z]{1,4})?\s*(이상|이하|초과|미만|이내)"
-)
-
-
-def _bounds(text: str) -> dict[str, str]:
-    return {m[1].replace(",", ""): m[2] for m in _BOUND.finditer(text)}
-
-
-def _bound_changes(before: str, after: str) -> list[str]:
-    a, b = _bounds(before), _bounds(after)
-    here = {m.replace(",", "") for m in re.findall(r"\d+(?:,\d{3})*(?:\.\d+)?", after)}
-    there = {m.replace(",", "") for m in re.findall(r"\d+(?:,\d{3})*(?:\.\d+)?", before)}
-    return [
-        f"{n} {a.get(n, '')}".strip() + " → " + f"{n} {b.get(n, '')}".strip()
-        for n in dict.fromkeys([*a, *b])
-        if n in here and n in there and a.get(n) != b.get(n)
-    ]
-
-
-def _turned(before: str, after: str) -> bool:
-    up, down = bool(_UP.search(before)), bool(_DOWN.search(before))
-    return (up and not down and bool(_DOWN.search(after))) or (
-        down and not up and bool(_UP.search(after))
+    if wrong := edit_measures.wrong(sentence, given):
+        return wrong[0][0]
+    names = _names(given)
+    plain = edit_measures.plain(edit_measures.up_to_known(sentence, allowed))
+    latin = {w.lower() for w in _LATIN.findall(names)}
+    if any(w.lower() not in latin for w in _LATIN.findall(_WEB.sub(" ", plain))):
+        return "url" if claims.urls(sentence) and not claims.latin_names(sentence) else "latin_name"
+    plain = _plain_plan(
+        edit_measures.without_known(edit_measures.IDIOM.sub(" ", plain), given), names
     )
+    if reason := claims.invented(plain, [*_widened(given), names]):
+        return reason
+    return "unrelated" if edit_words.unrelated(sentence, given) else None
 
 
+# ── 4. 사람이 볼 것 ────────────────────────────────────────
 def _notice(code: str, items: Iterable[str] = ()) -> RewriteNotice:
     return RewriteNotice(code=code, message=NOTICE_MESSAGES[code], items=list(items)[:MAX_ITEMS])
 
@@ -463,37 +267,43 @@ def notices(
 ) -> list[RewriteNotice]:
     """받아들인 글에서 사람이 볼 것 — 문단 전체로 견준다."""
     before = source.text
+    known = [before, *cell_texts, *source.grounds]
     out: list[RewriteNotice] = []
-    if lost := lost_numbers(before, after):
+    if lost := edit_measures.lost(before, after):
         out.append(_notice("number_lost", lost))
-    if _reordered(before, after):
+    if edit_measures.reordered(before, after):
         out.append(_notice("number_order"))
-    if changed := _bound_changes(before, after):
+    if changed := edit_measures.bound_changes(before, after):
         out.append(_notice("bound_changed", changed))
-    if len(_NEGATION.findall(before)) != len(_NEGATION.findall(after)):
+    if edit_meaning.negation(before, after):
         out.append(_notice("negation_changed"))
-    if _turned(before, after):
+    if edit_meaning.turned(before, after):
         out.append(_notice("direction_changed"))
-    if _HEDGE.search(before) and not _HEDGE.search(after):
+    if edit_meaning.hedge_lost(before, after):
         out.append(_notice("hedge_lost"))
-    if _done(before) and not _PLAN.search(before) and _PLAN.search(after):
+    if edit_tense.undone(before, after):
         out.append(_notice("done_to_plan"))
-    if unclear := _tense_unclear(after, before):
+    if unclear := edit_tense.unclear(after, before):
         out.append(_notice("tense_unclear", unclear))
-    if fresh := new_items(after, [before]):
-        known = [before, *cell_texts, *source.grounds]
-        mine = new_items(after, known) if instruction else []
-        other = [x for x in fresh if x not in mine]
-        if mine:
-            out.append(_notice("from_instruction", mine))
-        if other:
-            out.append(_notice("from_elsewhere", other))
-    if words := new_words(after, [before, *cell_texts, *source.grounds, instruction]):
+    fresh = new_items(after, [before])
+    given = new_items(after, known) if instruction else []
+    if other := [x for x in fresh if x not in given]:
+        out.append(_notice("from_elsewhere", other))
+    words = edit_words.new_nouns(after, [*_widened(known), _names(known)], before)
+    asked = [w for w in words if instruction and w not in edit_words.new_nouns(w, [instruction])]
+    if mine := list(dict.fromkeys([*given, *asked])):
+        out.append(_notice("from_instruction", mine))
+    words = [w for w in words if w not in asked and not any(w in x for x in mine)]
+    parts = [s for t in known for s in sentences(t)]
+    swapped = [w for s in sentences(after) for w in edit_words.swapped_words(s, parts)]
+    if swapped := [w for w in dict.fromkeys(swapped) if not any(n in w for n in [*words, *mine])]:
+        out.append(_notice("swapped_words", swapped))
+    if words := [w for w in words if not edit_measures.same_cycle(w, known)]:
         out.append(_notice("new_words", words))
     return out
 
 
-# ── 7. 차이 ───────────────────────────────────────────────
+# ── 5. 차이 ───────────────────────────────────────────────
 _TOKEN = re.compile(r"\s+|\S+")
 
 
@@ -525,7 +335,7 @@ def diff(before: str, after: str) -> list[DiffPart]:
     return out
 
 
-# ── 8. AI 의 답 → 후보 ─────────────────────────────────────
+# ── 6. AI 의 답 → 후보 ─────────────────────────────────────
 def label(index: int) -> str:
     return f"p{index + 1}"
 
@@ -555,6 +365,24 @@ def parse(data: Any, count: int) -> dict[int, list[str]] | None:
 class Assessed:
     changes: list[PassageChange] = field(default_factory=list)
     retry: list[str] = field(default_factory=list)  # 다시 시킬 때 덧붙일 말 (길이·문단 수)
+    off: set[int] = field(default_factory=set)  # 그 까닭이 된 문단
+
+
+def better(first: Assessed, second: Assessed, room: int) -> Assessed:
+    """다시 받은 답과 견주어 **문단마다** 나은 쪽 — 다른 문단 때문에 다시 시켰다고 멀쩡한 첫 답을
+    버리지 않는다. 같으면 첫 답. 섞은 문단 수가 칸을 넘으면 통째로 나은 쪽."""
+
+    def score(found: Assessed, i: int) -> tuple[int, int, int]:
+        c = found.changes[i]
+        rank = {"kept": 0, "same": 1, "changed": 2}[c.state]
+        return rank, -len(c.dropped), -(i in found.off)
+
+    every = range(len(first.changes))
+    picks = [second if score(second, i) > score(first, i) else first for i in every]
+    mixed = Assessed(changes=[p.changes[i] for i, p in enumerate(picks)])
+    if sum(len(c.blocks) for c in mixed.changes) <= room:
+        return mixed
+    return max(first, second, key=lambda f: [sum(score(f, i)[n] for i in every) for n in range(3)])
 
 
 def assess(
@@ -572,8 +400,12 @@ def assess(
 ) -> Assessed:
     """검사를 지난 후보. room = 그 자리에 둘 수 있는 문단 수, mark = 새 문단 번호에 넣을 값."""
     out = Assessed()
-    pieces = {i: [p for t in texts if (p := clean_piece(t, sources[i].text))]
-              for i, texts in answer.items()}  # fmt: skip
+    pieces = {
+        i: [
+            p for t in texts for line in t.splitlines() if (p := clean_piece(line, sources[i].text))
+        ]
+        for i, texts in answer.items()
+    }
     crowded = sum(len(pieces.get(i) or [""]) for i in range(len(sources))) > room
     if crowded:
         out.retry.append(f"문단은 모두 합해 {room}개까지입니다. 나누지 마십시오.")
@@ -592,16 +424,19 @@ def assess(
         if len(texts) > max_pieces or (crowded and len(texts) > 1):
             if not crowded:
                 out.retry.append(f"{label(i)}: 한 문단은 {max_pieces}개까지만 나눌 수 있습니다.")
+            out.off.add(i)
             change.notices.append(_notice("too_many"))
             continue
         longest = max(allow.max_chars, len(src.text))
         if any(len(t) > longest for t in texts):
             out.retry.append(f"{label(i)}: 한 문단은 {longest}자까지입니다. 더 짧게 쓰십시오.")
+            out.off.add(i)
             change.notices.append(_notice("too_long"))
             continue
         ratio = sum(map(len, texts)) / max(len(src.text), 1)
         off = not action.min_ratio <= ratio <= action.max_ratio
         if off:
+            out.off.add(i)
             low, high = int(len(src.text) * action.min_ratio), int(len(src.text) * action.max_ratio)
             out.retry.append(f"{label(i)}: 글자 수를 {low}~{high}자로 맞추십시오.")
         kept: list[str] = []
@@ -630,7 +465,7 @@ def assess(
         change.notices += notices(" ".join(kept), src, cell_texts, instruction)
         if len(kept) > 1 and src.grounds:
             change.notices.append(_notice("split_grounds"))
-        if off:
+        if off and not action.min_ratio * 0.9 <= ratio <= action.max_ratio * 1.1:
             change.notices.append(_notice("length_off"))
     return out
 
@@ -660,7 +495,7 @@ def summary(changes: Sequence[PassageChange]) -> tuple[str, str]:
     return "none", NONE_SAME if all(c.state == "same" for c in changes) else NONE_OTHER
 
 
-# ── 9. AI 에게 보내는 글 ───────────────────────────────────
+# ── 7. AI 에게 보내는 글 ───────────────────────────────────
 def _doc(id_: str, text: str) -> str:
     return trust.wrap_untrusted([Chunk(chunk_id=id_, doc_id=id_, ordinal=0, text=text)])
 

@@ -230,7 +230,7 @@
    "blocks": [{"kind": "paragraph", "id": "s3:method:0", "from": null, "locked": false, "runs": [{"text": "점검 체계를 구축한다.", "bold": false}]}],
    "diff": [{"op": "same", "text": "점검 체계를 구축한다."}, {"op": "del", "text": " 역 두 곳에서 해 본다."}],
    "notices": [{"code": "number_lost", "message": "원래 글에 있던 수가 없어졌습니다.", "items": ["두 곳"]}],
-   "dropped": [{"text": "역 5곳에서 시험한다.", "reason": "number", "message": "원래 글에 없는 수이거나 단위가 바뀌었습니다."}]}]}
+   "dropped": [{"text": "역 5곳에서 시험한다.", "reason": "number", "message": "원래 글에 없는 수가 들어 있습니다."}]}]}
 ```
 
 | 칸 | 뜻 |
@@ -240,8 +240,10 @@
 | `blocks` | 그 자리에 들어갈 문단들. 첫 문단이 원래 번호를 잇고, 나뉜 나머지는 새 번호 + `from`. 저장할 때 그대로 보낸다. `changed` 가 아니면 보낸 문단 그대로 |
 | `diff` | 낱말 단위. `same`+`del` 을 이으면 `before`, `same`+`add` 를 이으면 고친 글(문단 사이는 줄바꿈). 화면은 다시 셈하지 않는다 |
 | `notices` | 적용하기 전에 볼 것. 막지 않는다. `message` 와 `items` 를 보인다(`code` 는 보이지 않는다) |
-| `dropped` | 받아들이지 않고 뺀 문장과 까닭 |
+| `dropped` | 받아들이지 않고 뺀 문장과 까닭. 지어낸 수·이름·출처, 바뀐 단위, 뒤집힌 이상·이하와 반대말, 계획을 실적으로 쓴 것, 끝이 잘린 문장. `message` 를 보인다(`reason` 은 보이지 않는다) |
 
 오류는 5절과 같다: 404 · 409 `edit_locked`·`edit_conflict`·`doc_locked` · 422 `cell_not_editable`·`edit_rejected`. AI 의 실패는 오류가 아니라 `status: failed` 다.
 
 [적용]하는 쪽: 편집기의 지금 글이 `before` 와 다르면(그 사이 고쳤으면) 바꾸지 않고 알린다. 바꾼 뒤의 저장은 여느 편집과 같다.
+
+사내 자료를 외부로 보내지 않는 설정(`external_llm.include_internal: false`)이면 사내 자료를 인용한 문단과, 글의 출처를 알 수 없는 문서(연구계획서)는 AI 를 부르지 않고 `status: none` 과 안내를 준다.

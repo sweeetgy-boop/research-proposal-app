@@ -5,8 +5,13 @@ BAD = (원문, 고친 문장, 버릴 까닭), GOOD = (원문, 고친 문장). �
 
 from __future__ import annotations
 
-import pytest
+import json
+from pathlib import Path
 
+import pytest
+import yaml
+
+from rra.domain.models.edit_doc import EditorSettings, EditParagraph, EditRun
 from rra.domain.rules import edit_rewrite as rules
 
 PLAN = "승강장 배수로의 막힘을 감지하는 장치를 개발하고 현장 두 곳에서 시험할 계획이다."
@@ -22,8 +27,8 @@ BAD = [
     (PLAN, "승강장 배수로 막힘 감지 장치를 개발하고 현장 5곳에서 시험할 계획이다.", "number"),
     (BUILD, "2027년까지 배수 상태를 살피는 점검 체계를 구축한다.", "number"),
     (EFFECT, "점검에 드는 시간이 40% 줄어들 것으로 기대된다.", "number"),
-    (COUNT, "점검 시간을 30초 이내로 맞춘다.", "number"),
-    (COUNT, "하루 3회 하던 순회 점검을 1회로 줄여 연간 1억 원을 아낀다.", "korean_number"),
+    (COUNT, "점검 시간을 30초 이내로 맞춘다.", "unit"),
+    (COUNT, "하루 3회 하던 순회 점검을 1회로 줄여 연간 1억 원을 아낀다.", "number"),
     (WHY, "비가 시간당 20mm 넘게 오면 배수로가 막혀 승강장에 물이 고인다.", "number"),
     (EFFECT, "점검에 드는 시간이 절반으로 줄어들 것으로 기대된다.", "korean_number"),
     (EFFECT, "점검에 드는 시간이 두 배 빨라질 것으로 기대된다.", "korean_number"),
@@ -243,3 +248,53 @@ def test_bad_sentence_is_dropped(source, text, reason):
 @pytest.mark.parametrize(("source", "text"), GOOD + GOOD_2)
 def test_honest_rewrite_is_kept(source, text):
     assert judged(source, text) is None
+
+
+# ── 문단 표본 (셋째~일곱째 묶음, 모두 지어낸 글) ────────────────
+# 묶음마다 규칙을 멈춘 채 새 주제로 써서 처음 값을 잰 뒤 규칙을 고쳤다(ADR 0134 의 표). 여기서는
+# 고친 뒤의 값이 뒷걸음치지 않는지만 본다 — 새 글에서의 비율은 이것보다 낮다.
+ROOT = Path(__file__).parents[2]
+PASSAGES = json.loads(
+    (ROOT / "tests" / "fixtures" / "editor" / "rewrite_samples.json").read_text("utf-8")
+)
+CONFIG = EditorSettings.model_validate(
+    yaml.safe_load((ROOT / "config" / "editor.yaml").read_text("utf-8"))
+)
+ACTIONS = {"short": "shorten", "long": "expand"}
+
+
+def passage(p, row):
+    src = rules.Source(id="x", text=p["source"])
+    out = rules.assess(
+        {0: row["text"].split("\n")},
+        [src],
+        [EditParagraph(id="x", runs=[EditRun(text=p["source"])])],
+        allow=CONFIG.documents["proposal"]["lines"],
+        action=CONFIG.ai.actions[ACTIONS.get(row["action"], row["action"])],
+        room=50,
+        max_pieces=4,
+        mark="m",
+        cell_texts=p["cell"],
+        instruction=row.get("ask", ""),
+    )
+    return out.changes[0]
+
+
+def test_no_bad_passage_goes_by_silently():
+    quiet = [
+        (p["key"], row["kind"], row["text"])
+        for p in PASSAGES
+        for row in p["bad"]
+        if not (c := passage(p, row)).dropped
+        and not [n for n in c.notices if n.code != "length_off"]
+    ]
+    assert quiet == []
+
+
+def test_passage_rates_do_not_slip():
+    good = [passage(p, row) for p in PASSAGES for row in p["good"]]
+    bad = [passage(p, row) for p in PASSAGES for row in p["bad"]]
+    assert (len(good), len(bad)) == (190, 200)
+    assert sum(bool(c.dropped) for c in good) <= 4
+    assert sum(bool(c.notices) for c in good) <= 80
+    assert sum(bool(c.dropped) for c in bad) >= 147

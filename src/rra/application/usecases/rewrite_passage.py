@@ -2,7 +2,7 @@
 
 순서: 문서를 읽고 고칠 수 있는 칸인지 본다 → 화면의 글(아직 저장하지 않은 글)과 그 칸의 글·이어진
 근거 자료를 모은다 → AI → 검사와 차이(`rules/edit_rewrite`). 길이·문단 수가 맞지 않으면 한 번만 다시
-시킨다. 권한(자기 문서)은 부르는 쪽(REST)이 먼저 본다.
+시키고 문단마다 나은 답을 고른다. 권한(자기 문서)은 부르는 쪽(REST)이 먼저 본다.
 
 번호: 고친 글은 화면에만 놓이므로 자동 저장 번호(`base_rev`)가 달라도 거절하지 않는다 — 적용한 글이
 저장될 때 충돌을 본다. 버전이 다르면 그 칸의 글이 같을 때만 받는다(문단 번호로 근거를 찾아야 한다).
@@ -22,8 +22,12 @@ from rra.application.ports.edit_ai import (
     Ground,
     GroundsPort,
 )
-from rra.application.ports.editable_doc import EditBase, EditClosed, EditMissing
-from rra.application.usecases.edit_document import EditConflict
+from rra.application.ports.editable_doc import (
+    EditBase,
+    EditClosed,
+    EditConflict,
+    EditMissing,
+)
 from rra.domain.models.edit_doc import (
     CellState,
     EditBlock,
@@ -42,6 +46,7 @@ from rra.domain.rules.planned_lines import drop_planned, is_planned
 logger = logging.getLogger("rra.editor.rewrite")
 
 AI_FAILED = "AI 의 답을 받지 못했습니다. 원래 글은 그대로입니다. 잠시 뒤 다시 해 주십시오."
+UNKNOWN = "이 문서는 어느 글이 사내 자료에서 왔는지 알 수 없어 AI 로 보내지 않습니다."
 PRIVATE = "사내 자료가 근거인 문단이라 AI 로 보내지 않습니다."
 RETRY = "[다시 — 직전 답이 아래에 어긋났음] 같은 규칙으로 처음부터 다시 쓰십시오."
 
@@ -70,7 +75,8 @@ class RewritePassage:
         send_internal: bool = True,
     ):
         """mark = 새 문단 번호에 넣을 임의의 짧은 글(영문·숫자). send_internal 이 꺼져 있으면 사내
-        자료를 인용한 문단은 AI 에게 보내지 않는다."""
+        자료를 인용한 문단은 AI 에게 보내지 않는다. 글의 출처를 알려 줄 `GroundsPort` 가 없는
+        문서(연구계획서)는 어느 글이 사내에서 왔는지 가릴 수 없으므로 통째로 보내지 않는다."""
         self.docs, self.memos, self.sources = list(docs), memos, list(grounds)
         self.ask, self.system, self.settings = ask, system, settings
         self.mark, self.send_internal = mark, send_internal
@@ -105,7 +111,10 @@ class RewritePassage:
         cell = self._cell(cells, req)
         self._check_blocks(cell, req.blocks)
         ids = await self._ids(port, owner, ref, base, req)
-        cited = await self._cited(owner, ref, base)
+        origin = next((g for g in self.sources if g.handles(ref)), None)
+        if origin is None and not self.send_internal:
+            return RewriteResult(cell=cell.key, action=req.action, message=UNKNOWN)
+        cited = await origin.grounds(owner, ref, base) if origin is not None else {}
 
         def grounds_of(block: EditParagraph) -> list[Ground]:
             keys = [block.id, block.split_from or ""]
@@ -167,7 +176,7 @@ class RewritePassage:
         if found.retry:
             again = await self._answer("\n".join([prompt, RETRY, *found.retry]), len(sources))
             if again is not None:
-                found = assess(again)
+                found = rules.better(found, assess(again), room)  # 문단마다 나은 쪽
         status, message = rules.summary(found.changes)
         dropped = [d.reason for c in found.changes for d in c.dropped]
         logger.info(  # 글은 남기지 않는다
@@ -265,10 +274,6 @@ class RewritePassage:
                 cells=[(c.key, c.title) for c in base.doc.cells if c.key in changed],
             )
         return edit_conflict.moved_ids(base.doc.cells, req.base_version, now)
-
-    async def _cited(self, owner: str, ref: str, base: EditBase) -> dict[str, list[Ground]]:
-        port = next((g for g in self.sources if g.handles(ref)), None)
-        return await port.grounds(owner, ref, base) if port is not None else {}
 
     def _context(
         self,

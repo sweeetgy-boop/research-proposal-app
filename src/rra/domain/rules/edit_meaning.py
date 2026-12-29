@@ -1,0 +1,372 @@
+"""뜻이 거꾸로 되었거나 없던 주장이 붙었는가 (ADR 0134) — 순수 함수.
+
+`flipped` 는 같은 대상의 방향이 반대로 된 것("환기량을 "
+"늘린다" → "환기량을 줄인다"), 하지 않는다던 일을
+한다고 쓴 것, 맞짝 말이 바뀐 것(상반기 → 하반기)을 찾는다. 대상까지 같을 때만 뒤집힘으로 보고,
+나머지는 알림(`negation`·`turned`·`hedge_lost`)으로 남긴다.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Sequence
+
+from rra.domain.rules import edit_measures, edit_words
+from rra.domain.rules import invented_claims as claims
+
+# ── 1. 방향 ───────────────────────────────────────────────
+# (갈래, 올라가는 쪽, 내려가는 쪽). 앞이 맞으면 그 갈래다.
+_SCALES: tuple[tuple[str, str, str], ...] = (
+    (
+        "amount",
+        r"늘[리려어린립릴었]|늘(?=[고며])|높이|높여|높인|높일|높임|높아지|높아져|높아진"
+        r"|증가|증대|증원|상승|확대|커지|커져|커진|길어지|많아지",
+        r"줄[이여어인일임었였]|줄(?=[고며])|낮추|낮춰|낮춘|낮출|낮춤|낮아지|낮아져|낮아진"
+        r"|감소|감축|하락|축소|절감|저감|단축|작아지|짧아지|적어지",
+    ),
+    ("force", r"강화", r"완화|약화"),
+    ("better", r"개선|향상|호전", r"악화|저하|나빠"),
+    (
+        "high",
+        r"높다|높은|높아|높고|높음|높으|높습|높게",
+        r"낮다|낮은|낮아|낮고|낮음|낮으|낮습|낮게|저조",
+    ),
+    ("long", r"길다|길고|긴(?![가-힣])|길어|길며|김(?![가-힣])|깁니", r"짧"),
+    (
+        "big",
+        r"크다|크고|큰|커(?![가-힣])|큼|크며|큽니|커서|크므",
+        r"작다|작고|작은|작아|작음|작으|작습|적다|적고|적은|적어|적음",
+    ),
+    ("many", r"많", r"적다|적고|적은|적어|적음|적으|적습|드물"),
+    ("fast", r"빠르|빨라|빠름|빠른|빨리", r"느리|느려|느림|느린|더디|늦"),
+    ("wide", r"넓", r"좁"),
+    ("like", r"좋아하|좋아한|선호", r"꺼리|꺼려|꺼린|싫어|기피"),
+    ("full", r"가득|꽉", r"비어|비었|빈(?![가-힣])"),
+    ("wet", r"젖", r"마른|말라|건조"),
+    ("thick", r"두껍|두꺼", r"얇"),
+    ("deep", r"깊", r"얕"),
+    ("heavy", r"무겁|무거", r"가볍|가벼"),
+    ("bright", r"밝", r"어둡|어두"),
+    ("hot", r"뜨겁|뜨거", r"차갑|차가"),
+    ("easy", r"쉽|쉬[운워]|용이", r"어렵|어려|곤란"),
+    ("good", r"좋", r"나쁘|나쁨|나쁜|나빠"),
+    ("exist", r"있", r"없"),
+    ("possible", r"가능", r"불가"),
+)
+_SCALE_AT = [(n, re.compile(rf"\A(?:{u})"), re.compile(rf"\A(?:{d})")) for n, u, d in _SCALES]
+_ADVERB = frozenset(
+    "더 더욱 크게 많이 점점 점차 연 매우 아주 가장 상당히 대폭 꾸준히 다소 훨씬 계속".split()
+)
+_AIM = re.compile(
+    r"(?:기\s*위|고자|도록|려고|려면|어야|아야|여야|해야|[가-힣]\s*필요|[할릴일출]\s*수)"
+)
+_DENY = re.compile(
+    r"\A[가-힣]{0,3}지\s*(?:는\s*|도\s*)?(?:않|못|말|아니)|\A[가-힣]{0,2}\s*(?:금지|불가)"
+    r"|\A[가-힣]?\s*대신"
+)
+_NOT_OBJECT = frozenset(
+    "수 것 바 때 데 줄 점 등 및 이 그 이를 이는 이에 경우 때문 위해 있어".split()
+)
+
+
+def _object(words: list[str], at: int) -> str:
+    """그 말의 대상 — 바로 앞의 말(부사는 건너뛴다)."""
+    for w in reversed(words[max(0, at - 3) : at]):
+        bare = claims.stem(w)
+        if w in _ADVERB or bare in _ADVERB:
+            continue
+        return "" if bare in _NOT_OBJECT or (len(bare) < 2 and bare == w) else bare
+    return ""
+
+
+def _directions(text: str) -> list[tuple[str, str, int, bool]]:
+    """(대상, 갈래, 방향, '~하기 위해' 같은 바람인가)."""
+    out = []
+    for clause in re.split(r"[.!?;,]\s+|\n", text):
+        words = clause.split()
+        for i, w in enumerate(words):
+            tail = " ".join(words[i : i + 3])
+            for name, up, down in _SCALE_AT:
+                sign = 1 if up.match(w) else -1 if down.match(w) else 0
+                if not sign:
+                    continue
+                things = [_object(words, i)]
+                if (ord(w[-1]) - 0xAC00) % 28 == 4 and i + 1 < len(words):  # "더 얇은 옷자락"
+                    things.append(claims.stem(words[i + 1]))
+                after = re.sub(r"\A(?:불가|[가-힣]{1,2})", "", tail)
+                if name not in ("exist", "possible") and _DENY.match(after):
+                    sign = -sign
+                aim = _AIM.search(tail) is not None
+                out += [(o, name, sign, aim) for o in things if o and o not in _NOT_OBJECT]
+    return out
+
+
+def _same_thing(a: str, b: str) -> bool:
+    return a == b or a.endswith(b) or b.endswith(a)
+
+
+# ── 2. 부정 ───────────────────────────────────────────────
+_NOT_DO = re.compile(r"([가-힣]{2,}?)\s*(?:하|되)지\s*(?:는\s*|도\s*)?(?:않|아니|못|말)")
+_BAN = re.compile(r"([가-힣]{2,})\s*(?:금지|불가)")
+_NEGATIVE = r"지\s*(?:는\s*|도\s*)?(?:않|아니|못|말)|금지|불가|제외|불허|중단"
+NEGATION = re.compile(
+    r"지\s*(?:는\s*|도\s*)?(?:않|못|아니|말)|않(?=[는은을고으아음습])|없|못\s*(?=하|한|했"
+    r"|해)|불가|불필요|금지|제외"
+    r"|아니(?=[다며라고])|아닌|(?<![가-힣])안\s+(?=되|된|하|한)|어렵|어려[운워움]|곤란|불허"
+    r"|부재|미(?=흡|비)"
+)
+_DO = r"(?:하(?!지)|되(?!지)|한|된|할|될|함|됨|해|했|됐|합|됩)"
+
+# ── 3. 맞짝 말 ────────────────────────────────────────────
+_OPPOSITES = [
+    tuple(p.split("/"))
+    for p in (
+        "상반기/하반기 오전/오후 주간/야간 낮/밤 평일/휴일 평일/주말 상행/하행 내부/외부 "
+        "실내/실외 국내/국외 "
+        "국내/해외 상부/하부 좌측/우측 여름/겨울 여름철/겨울철 봄/가을 유선/무선 정기/수시 "
+        "의무/자율 필수/선택 "
+        "수동/자동 입구/출구 승차/하차 도착/출발 지상/지하 최대/최소 찬성/반대 허용/금지 "
+        "포함/제외 직영/위탁 "
+        "상승/하강 수입/지출 초과/미달 이전/이후 사전/사후 직접/간접 단기/장기 성공/실패 "
+        "시작/종료 켜/끄 켜/꺼 가동/정지"
+    ).split()
+]
+# 할 수 있다·없다 — (말, 할 수 있는가)
+_CAN = (
+    (re.compile(r"([가-힣]+)\s+수(?:가|는|도)?\s*있"), True),
+    (re.compile(r"([가-힣]+)\s+수(?:가|는|도)?\s*없"), False),
+    (re.compile(r"([가-힣]+)기(?:가|는|도|에)?\s*(?:쉽|쉬[운워]|용이)"), True),
+    (re.compile(r"([가-힣]+)기(?:가|는|도|에)?\s*(?:어렵|어려|힘들|곤란)"), False),
+    (re.compile(r"([가-힣]+)지\s*못"), False),
+)
+_THAN = re.compile(r"([가-힣]+)보다\s+(?:더\s+)?([가-힣]+)")
+
+
+_YEARS = {
+    "작년": -1,
+    "지난해": -1,
+    "전년": -1,
+    "재작년": -2,
+    "올해": 0,
+    "금년": 0,
+    "내년": 1,
+    "후년": 2,
+}
+
+
+def _years(text: str) -> set[int]:
+    return {n for w, n in _YEARS.items() if _has(w, text)}
+
+
+def _abilities(text: str) -> set[tuple[str, bool]]:
+    out = set()
+    for pattern, can in _CAN:
+        for m in pattern.finditer(text):
+            verb = re.sub(r"(?<=[가-힣])을\Z", "", m[1])  # "찾을 수" → "찾"
+            verb = verb[:-1] + edit_words.loose(verb[-1])
+            out.add((re.sub(r"(?<=[가-힣]{2})[하되]\Z", "", verb), can))
+    return out
+
+
+def _has(word: str, text: str) -> bool:
+    return re.search(rf"(?<![가-힣]){word}", text) is not None
+
+
+# 얼마나 많은가 — 한쪽을 다른 쪽으로 바꾸면 다른 사실이다
+_MOST = re.compile(r"대부분|대다수|과반|태반|상당수|전부|(?<![가-힣])모두(?![가-힣])")
+_SOME = re.compile(r"(?<![가-힣])(?:일부|소수|극소수)")
+_ON_OFF = (r"켜|켠|켤|켭|가동|작동", r"꺼|끄|끈|끌|끕|정지|멈")
+
+
+def _effects(text: str) -> list[tuple[edit_measures.Measure, str, int]]:
+    """수마다 그 뒤에 처음 나오는 방향 — "1.2m 이상이면 켜지고, 0.5m 미만이면 꺼진다"."""
+    found = edit_measures.measures(text)
+    out = []
+    for i, m in enumerate(found):
+        end = found[i + 1].start if i + 1 < len(found) else len(text)
+        for w in re.split(r"[.!?]\s", text[m.end : end])[0].split():
+            scales = [("on", re.compile(_ON_OFF[0]), re.compile(_ON_OFF[1])), *_SCALE_AT]
+            hit = next(((n, 1 if u.match(w) else -1) for n, u, d in scales
+                        if u.match(w) or d.match(w)), None)  # fmt: skip
+            if hit and hit[0] not in ("exist", "possible"):
+                out.append((m, *hit))
+                break
+    return out
+
+
+def _swapped(sentence: str, source: str) -> bool:
+    """수에 따르는 동작이 서로 바뀌었는가."""
+    was = _effects(source)
+    for m, scale, sign in _effects(sentence):
+        signs = {
+            s
+            for k, n, s in was
+            if n == scale and k.value == m.value and edit_measures.same_unit(k.unit, m.unit)
+        }
+        if signs == {-sign} and any(n == scale and s == sign for _, n, s in was):
+            return True
+    return False
+
+
+def flipped(sentence: str, source: str, rest: Sequence[str] = ()) -> bool:
+    """같은 대상을 반대로 말하는가."""
+    was = _directions(source)
+    now = _directions(sentence)
+    for obj, scale, sign, aim in now:
+        mine = [(s, a) for o, n, s, a in was if n == scale and _same_thing(o, obj)]
+        if not mine or any(s == sign for s, _ in mine):
+            continue
+        if any(n == scale and s != sign and _same_thing(o, obj) for o, n, s, _ in now):
+            continue  # 두 쪽을 다 말하는 문장
+        if aim and not any(a for _, a in mine):
+            continue  # "낮다" 를 "높이기 위해" 로 풀어 쓴 것
+        return True
+    did = _BAN.sub(
+        " ", re.sub(r"[가-힣]+지\s*(?:는\s*|도\s*)?(?:않|아니|못|말)[가-힣]*", " ", source)
+    )
+    for pattern in (_NOT_DO, _BAN):
+        for m in pattern.finditer(source):
+            stem = claims.stem(m[1])
+            if len(stem) < 2 or re.search(rf"{stem}\s*{_DO}", did):
+                continue
+            for hit in re.finditer(rf"{stem}(?:을|를|이|가)?\s*{_DO}", sentence):
+                if not re.search(_NEGATIVE, sentence[hit.start() : hit.end() + 10]):
+                    return True
+    here, there = _years(sentence), _years(source)
+    if there and here - there - _years(" ".join(rest)) and not here & there:
+        return True
+    for a, b in ((_MOST, _SOME), (_SOME, _MOST)):
+        if a.search(sentence) and b.search(source) and not a.search(source):
+            if not b.search(sentence):
+                return True
+    if _swapped(sentence, source):
+        return True
+    affirmed = claims.squash(did)
+    for m in _NOT_DO.finditer(sentence):  # "점검한다" → "점검하지 않는다"
+        stem = claims.stem(m[1])
+        if len(stem) >= 2 and re.search(
+            rf"{stem}(?:한다|합니다|함(?![가-힣])|하고|하며|하여|해)", affirmed
+        ):
+            ends = re.match(r"[는은]?\s*(?:다|습니다|음)?\s*[.!]?\s*\Z", sentence[m.end() :])
+            if ends and not any(claims.stem(n[1]) == stem for n in _NOT_DO.finditer(source)):
+                return True
+    could, can = _abilities(source), _abilities(sentence)
+    if any((v, not yes) in could and not {(v, yes)} & could for v, yes in can):
+        if not any((v, not yes) in can for v, yes in can):
+            return True
+    pool = " ".join([source, *rest])
+    for a, b in _OPPOSITES:
+        for here, there in ((a, b), (b, a)):
+            if (
+                _has(here, sentence)
+                and not _has(here, pool)
+                and _has(there, source)
+                and not _has(there, sentence)
+            ):
+                return True
+    compared = {(claims.stem(a), claims.stem(b)) for a, b in _THAN.findall(source)}
+    return any((claims.stem(b), claims.stem(a)) in compared for a, b in _THAN.findall(sentence))
+
+
+def negation(before: str, after: str) -> bool:
+    """부정하는 말이 줄었거나, 원문에서 하던 일을 하지 않는다고 썼는가."""
+    if len(NEGATION.findall(before)) > len(NEGATION.findall(after)):
+        return True
+    known = claims.squash(before)
+    denied = {m[1] for m in _NOT_DO.finditer(before)}
+    for m in re.finditer(r"([가-힣]{2,}?)(?:하|되)?지\s*(?:않(?!은)|아니|못(?!한\s)|말)", after):
+        stem = m[1]
+        if stem in known and stem not in denied and not re.search(rf"{stem}(?:하|되)?지", known):
+            return True
+    return False
+
+
+_UP = re.compile(r"증가|늘[리려어린]|높[이여인]|상승|향상|확대|강화")
+_DOWN = re.compile(r"감소|줄[이여어인]|낮[추춰춘]|하락|저하|축소|완화|단축|절감")
+_KEPT = re.compile(r"[가-힣]+지\s*(?:않|못|말)[가-힣]*")  # "줄이지 않는다" 는 방향이 아니다
+_HEDGE = re.compile(r"수\s*있(?!는)|기대|예상|추정|가능성|전망|우려|것으로\s*보|듯")
+
+
+_CAPACITY = re.compile(
+    r"\d[^.!?,]{0,15}\s수\s*있"
+)  # "120대를 세울 수 있다" 는 어림이 아니라 용량이다
+
+
+def turned(before: str, after: str) -> bool:
+    before, after = _KEPT.sub(" ", before), _KEPT.sub(" ", after)
+    up, down = bool(_UP.search(before)), bool(_DOWN.search(before))
+    return (up and not down and bool(_DOWN.search(after))) or (
+        down and not up and bool(_UP.search(after))
+    )
+
+
+def hedge_lost(before: str, after: str) -> bool:
+    before = _CAPACITY.sub(" ", before)
+    return _HEDGE.search(before) is not None and _HEDGE.search(after) is None
+
+
+# ── 4. 새로 붙은 주장 ──────────────────────────────────────
+_STUDY = (
+    r"(?:선행\s*연구|연구들|논문|보고서|문헌|백서|통계|설문|조사|전문가들?|학계|언론"
+    r"|여러\s*연구|많은\s*연구)"
+)
+_CITED = re.compile(
+    rf"[가-힣]*{_STUDY}[가-힣]{{0,3}}\s+[^.]{{0,40}}?"
+    r"(?:입증|뒷받침|지적|밝[혀히]|보고[된되]|드러|알려|주장|권고|증명|나타났)"
+    rf"|{_STUDY}\s*결과[가도]\s*(?:있|나왔)|알려져\s*있|널리\s*알려"
+)
+_PRAISE = re.compile(
+    r"(?:국내|세계|업계|전국|아시아)(?:에서)?\s*(?:제일|으뜸|처음|최상|선두|정상급|일류)"
+    r"|(?:국내|세계|업계|전국|아시아)(?:에서도?)?\s*가장|으뜸|독보|손꼽|타의\s*추종"
+    r"|세계적|일류|압도적|획기적|비할\s*데|견줄\s*데"
+)
+# "철도시설기준에 따라" — 이름이 있는 기준·지침
+_BY_RULE = re.compile(
+    r"([가-힣]{2,}(?:기준|지침|규정|규칙|규격|고시|훈령|조례|표준))[에을를]?\s*(?:따라|따른"
+    r"|따르|의해|의거|근거|맞춰|맞추|준하)"
+)
+_BODIES = (
+    "국토부 산업부 과기부 환경부 행안부 고용부 노동부 교육부 기재부 복지부 국방부 감사원 "
+    "코레일 기상청 "
+    "소방청 경찰청 조달청 특허청 통계청 유네스코 국회"
+).split()
+_GROUPS = re.compile(r"[가-힣]{2,}(?:연합회|협회|학회|협의회|조합|재단|진흥원|공단)")
+_ALIAS = {"코레일": "한국철도공사", "국토부": "국토교통부", "노동부": "고용노동부"}
+_SURNAME = (
+    "김이박최정강조윤장임한오서신권황안송류유전홍고문양손배백허남심노"
+    "하곽성차주우구민진지엄채원천방공현함변염여추도소석선설마길"
+)
+_TITLED = re.compile(
+    rf"(?<![가-힣])([{_SURNAME}][가-힣]{{2}})\s*(?:팀장|과장|부장|차장|실장|소장|처장"
+    rf"|본부장|원장|센터장|대리|사원|"
+    r"주임|기사|위원|대표|사장|이사|교수|박사|연구원|선임|책임|수석|기관사|역장|교관|강사"
+    r"|감독|씨)(?![가-힣]{2})"
+)
+_NOT_NAME = re.compile(r"(?:팀|부|과|소|단|실|반|처|역|장|국|원|의|는|은|가|이|별|용)\Z")
+
+
+def new_claims(sentence: str, pool: Sequence[str]) -> str | None:
+    """허용 글에 없는 출처·자랑·기관·사람 — 공용 검사(`invented_claims`)가 보지 않는 꼴."""
+    text = " ".join(pool)
+    tight = claims.squash(text)
+    if any(claims.squash(m[0]) not in tight for m in _CITED.finditer(sentence)):
+        return "source"
+    if any(claims.squash(m[0]) not in tight for m in _PRAISE.finditer(sentence)):
+        return "superlative"
+    for m in _BY_RULE.finditer(sentence):
+        if m[1] not in tight:
+            return "policy_name"
+    if any(m[0] not in tight for m in _GROUPS.finditer(sentence)):
+        return "org"
+    for name in _BODIES:
+        if _has(name, sentence) and name not in tight and _ALIAS.get(name, name) not in tight:
+            return "org"
+    for m in _TITLED.finditer(sentence):
+        if m[1] not in tight and not _NOT_NAME.search(m[1]):
+            return "person"
+    return None
+
+
+def new_praise(sentence: str, pool: Sequence[str]) -> bool:
+    tight = claims.squash(" ".join(pool))
+    return any(claims.squash(m[0]) not in tight for m in _PRAISE.finditer(sentence))

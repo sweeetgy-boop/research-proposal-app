@@ -28,6 +28,7 @@ def build(parts):
         WorkingRejected,
     )
     from rra.application.usecases.edit_document import EditDocument
+    from rra.application.usecases.editor_tools import EditorTools
     from rra.config_loader import render_slots
     from rra.domain.models.plans import PLAN_FORM, PROPOSAL_FORM
     from rra.domain.rules import plan_budget, plans
@@ -69,8 +70,9 @@ def build(parts):
         ),
     ]
     memos = FileEditMemo(parts.store.item_dir)
-    return EditDocument(
-        docs, memos, clock=parts.clock, rewriter=_rewriter(parts, cfg.ai, docs, memos)
+    return EditorTools(
+        desk=EditDocument(docs, memos, clock=parts.clock),
+        rewriter=_rewriter(parts, cfg.ai, docs, memos),
     )
 
 
