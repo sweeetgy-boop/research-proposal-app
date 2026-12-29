@@ -2066,6 +2066,177 @@
    "trust": "untrusted"
   }
  },
+ "proposal": {
+  "/v1/shares/docs/{doc_id}": {
+   "can": {
+    "comment": true,
+    "edit_body": false,
+    "manage": false,
+    "resolve": false
+   },
+   "comment_max_chars": 2000,
+   "doc": {
+    "has_hwpx": false,
+    "id": "d-000000000001",
+    "kind": "proposal",
+    "kind_label": "제안서",
+    "title": "ZQ0001K ZQ0004K",
+    "updated_at": "2026-12-28T00:00:00+00:00"
+   },
+   "items": [
+    {
+     "choices": [],
+     "figures": [],
+     "group": "1. 연구개요",
+     "key": "title",
+     "photos": [],
+     "sentences": [
+      {
+       "bold": [],
+       "text": "ZQ0001K"
+      },
+      {
+       "bold": [],
+       "text": "ZQ0004K"
+      }
+     ],
+     "title": "연구과제명"
+    },
+    {
+     "choices": [
+      "응용연구"
+     ],
+     "figures": [],
+     "group": "1. 연구개요",
+     "key": "task_type",
+     "photos": [],
+     "sentences": [],
+     "title": "과제유형"
+    },
+    {
+     "choices": [],
+     "figures": [
+      {
+       "caption": "그림 3. ZQ0148K",
+       "image": "/v1/shares/docs/d-000000000001/images/000000000000000000000001"
+      }
+     ],
+     "group": "2. 연구배경 및 목적(제안사유)",
+     "key": "tech_importance",
+     "photos": [
+      {
+       "after": 1,
+       "aspect": 1.333333,
+       "block_share": 1.0,
+       "caption": "ZQ0181K",
+       "cells": [
+        [
+         [
+          "photo",
+          0
+         ],
+         [
+          "arrow",
+          null
+         ],
+         [
+          "photo",
+          1
+         ]
+        ]
+       ],
+       "columns": [
+        [
+         "photo",
+         0.475
+        ],
+        [
+         "arrow",
+         0.05
+        ],
+        [
+         "photo",
+         0.475
+        ]
+       ],
+       "kind": "sequence",
+       "number": 1,
+       "photos": [
+        {
+         "image": "/v1/shares/docs/d-000000000001/images/000000000000000000000002",
+         "label": "① ZQ0182K · ZQ0183K"
+        },
+        {
+         "image": "/v1/shares/docs/d-000000000001/images/000000000000000000000003",
+         "label": "② ZQ0184K · ZQ0185K"
+        }
+       ]
+      }
+     ],
+     "sentences": [
+      {
+       "bold": [],
+       "text": "ZQ0015K"
+      },
+      {
+       "bold": [],
+       "text": "ZQ0018K"
+      }
+     ],
+     "title": "기술적 중요도"
+    },
+    {
+     "choices": [],
+     "figures": [],
+     "group": "2. 연구배경 및 목적(제안사유)",
+     "key": "objective",
+     "photos": [],
+     "sentences": [
+      {
+       "bold": [],
+       "text": "ZQ0022K"
+      },
+      {
+       "bold": [],
+       "text": "ZQ0025K"
+      }
+     ],
+     "title": "연구목적"
+    },
+    {
+     "choices": [],
+     "figures": [],
+     "group": "5. 특이사항",
+     "key": "overlap_review",
+     "photos": [],
+     "sentences": [
+      {
+       "bold": [],
+       "text": "ZQ0029K"
+      },
+      {
+       "bold": [],
+       "text": "ZQ0032K"
+      }
+     ],
+     "title": "특이사항"
+    },
+    {
+     "group": "",
+     "key": "whole",
+     "text": "",
+     "title": "문서 전체"
+    }
+   ],
+   "level": "comment",
+   "level_label": "의견 쓰기",
+   "memo_max_chars": 20,
+   "notices": [],
+   "role": "commenter",
+   "role_label": "공유받은 문서 · 의견 쓰기",
+   "trust": "untrusted"
+  }
+ },
  "refined_proposal": {
   "/v1/docs/{doc_id}": {
    "doc": {
