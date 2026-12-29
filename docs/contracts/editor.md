@@ -4,6 +4,10 @@
 주소는 `src/rra/entrypoints/api/ext/editor.py`, 설정은 `config/editor.yaml`. 스위치가 꺼져 있으면 아래 주소는 모두 404 이고 `/healthz features.editor`
 가 `false` 다. 지금 되는 문서는 **제안서**와 **연구계획서** 둘이다.
 
+**2026-12-30 바뀐 곳(독립 검토 반영)**: `leftover` 가 목록이 됐다(1·6절) · 저장 응답에 `late`(4절) · 새 알림 `text_cleaned`·`memo_unreadable`·
+`leftover_many`(3·7절) · 413 `edit_too_large`·503 `edit_unavailable`(5절) · 한 요청에 같은 칸 두 번은 422(4절) · `DELETE …/working` 의 `what`·`id`(4절) ·
+`rev` 는 큰 수일 수 있다(4절) · 되돌린 뒤에는 다시 연다(4절).
+
 원칙 하나: **저장의 진실은 지금 있는 것뿐이다**(제안서 문장, 작업 문서 `content`). 중립 문서는 주고받는 꼴이고, 편집기(Tiptap)의 JSON·HTML 은 서버로
 오지 않는다.
 
@@ -22,7 +26,7 @@
   "editable": true, "reason": "",
   "notices": [],
   "working": {"saved_at": "2026-12-30T10:15:00+09:00", "cells": ["objective"]},
-  "leftover": null,
+  "leftover": [],
   "cells": [
     {
       "key": "objective", "title": "연구목적", "group": "2. 연구배경 및 목적(제안사유)",
@@ -38,9 +42,11 @@
 }
 ```
 
+`kind_label` 은 문서 종류의 화면 이름이다(그대로 보인다 — 화면에 종류 이름표를 두지 않는다). `kind` 는 갈래를 나눌 때만 쓴다.
+
 | 블록 `kind` | 칸 | 뜻 |
 |---|---|---|
-| `paragraph` | `id`·`runs`·`from?`·`locked?` | 한글 파일의 단락 하나(제안서는 문장 한 개 = "○ " 단락 하나). **"○ " 는 글에 넣지 않는다** — 화면이 붙여 보인다. `locked: true` 는 앱이 뒤에 붙이는 글(제안자 특이사항) — 보기만 |
+| `paragraph` | `id`·`runs`·`from?`·`locked?` | 한글 파일의 단락 하나(제안서는 문장 한 개 = "○ " 단락 하나). **"○ " 는 글에 넣지 않는다** — 화면이 붙여 보인다. `locked: true` 는 앱이 뒤에 붙이는 글(제안자 특이사항) — 보기만. 서버는 자기가 준 잠긴 문단의 번호만 잠긴 것으로 본다 — 다른 문단에 `locked: true` 를 붙여 보내면 보통 글로 저장한다 |
 | `heading` | `id`·`level`(1~3)·`runs` | 지금 두 문서에는 허용한 칸이 없다(보내면 문단으로 바뀐다). K2 가 쓴다 |
 | `list` | `id`·`ordered`·`items`(runs 목록) | 위와 같다 |
 | `table` | `id`·`columns[{key,title}]`·`rows[{key,title,cells{열 key: 글}}]`·`fixed_rows`·`max_rows` | `fixed_rows` 면 행이 정해진 표 — 더하거나 지울 수 없고 `key` 로 맞춘다. 아니면 순서대로 `max_rows` 까지. 칸의 글은 문자열(줄바꿈 가능, 꾸밈 없음) |
@@ -54,7 +60,9 @@
 - 서버가 준 번호는 `s<버전>:<칸>:<순서>` 다. **화면은 뜻을 풀지 말고 그대로 돌려보낸다** — 그 문단의 근거·출처·검토 표시가 이 번호로 이어진다.
 - 새 문단의 번호는 화면이 만든다(`n:` 으로 시작, 40자까지, 한 문서 안에서 겹치지 않게).
 - 문단을 **나누면** 앞 조각은 원래 번호, 뒤 조각은 새 번호 + `"from": "<원래 번호>"`. 조각이 원래 글에 그대로 있으면 근거를 이어받는다(같은 번호를 두 번 보내도 나눔으로 본다).
-- **합치면** 남은 문단의 번호만 보내면 된다 — 사라진 문단의 글이 합친 문단에 그대로 들어 있으면 그 근거도 더해진다.
+- **합치면** 남은 문단의 번호만 보내면 된다 — 사라진 문단의 글이 합친 문단에 그대로 들어 있으면 그 근거도 더해진다. 남은 문단에 **전부터 있던 말**이면
+  합친 것이 아니다(근거를 더하지 않는다). 짧은 문단(공백 포함 10자 미만)은 합쳐도 근거를 잇지 않는다.
+- 바로 앞 버전의 번호(`s<앞 버전>:…`)로 보내도 마지막 [저장]의 번호 표로 이어 준다. 그래도 응답의 `id_map` 은 바로 적용한다.
 - 번호를 모르는 문단은 글이 같은 원래 문단이 있으면 그것으로 본다(기존 `versions.py` 규칙), 아니면 제안자가 쓴 새 글이다.
 - 문단 안 줄바꿈은 제안서·연구계획서에서 **문단 나눔으로 저장**된다(한 줄 칸은 빈칸 하나로). Shift+Enter 를 새 문단으로 다루는 편이 낫다.
 
@@ -75,7 +83,8 @@
 ## 3. 허용 꾸밈
 
 칸마다 `allow` — 한글 파일로 나가는 것만(`config/editor.yaml`). 붙여 넣은 글을 화면이 먼저 깎고, 서버도 한 번 더 깎아 `notices` 로 알린다.
-글이 길면 자르지 않고 422 로 돌려준다.
+글이 길면 자르지 않고 422 로 돌려준다. **전부터 상한을 넘던 문단·문단 수**는 그대로 둘 수 있다 — 그 칸의 다른 문단을 고쳐 저장할 수 있고, 긴 문단 자체를
+고칠 때만 상한을 본다(문단 수는 지금보다 늘릴 때만).
 
 **굵게**는 화면에서 막지 않고 **까닭을 돌려준다**. 저장한 뒤 화면·한글 파일에 실제로 나가는 굵게는 하나(`emphasis.shown_all`)이고, 거기서 빠지는 구절이
 `notices` 에 온다. 화면은 그 구절의 굵게를 풀고 `message` 를 보인다.
@@ -86,7 +95,8 @@
 
 `code`: `bold_too_short`·`bold_too_long`·`bold_whole`(문단의 60% 넘음)·`bold_not_first`(문단 안 같은 말의 첫 자리가 아님)·`bold_paragraph_limit`(문단에 2곳)·
 `bold_cell_limit`(칸 전체 문단 수)·`bold_repeated`(문서에서 이미 굵은 구절)·`bold_app_text`(앱이 쓴 문장)·`bold_not_allowed`(그 칸은 굵게 없음)·
-`block_changed`(제목·목록·표를 문단으로 바꿈). 연구계획서는 한글 파일에 굵게가 나가지 않아 굵게를 받지 않는다.
+`block_changed`(제목·목록·표를 문단으로 바꿈)·`text_cleaned`(글 안의 `**` 나 자료 출처 표시를 지우고 저장함 — `text` 에 저장된 글의 앞 200자. 화면은 그 문단의
+글을 저장된 글로 바꿔 보이거나 알리기만 한다. 띄어쓰기만 정리한 것은 알리지 않는다). 연구계획서는 한글 파일에 굵게가 나가지 않아 굵게를 받지 않는다.
 
 ## 4. 주소
 
@@ -96,13 +106,15 @@
 |---|---|---|
 | `GET /v1/editor/{ref}` | | 중립 문서(자동 저장해 둔 글을 얹은 것) |
 | `GET /v1/editor/{ref}?version=N` | | 그 버전의 중립 문서, `editable: false`, 작업 사본 없이 |
-| `PUT /v1/editor/{ref}/working` | `{base_version, base_rev, screen, seq, cells}` | **자동 저장** `{version, rev, saved, saved_at, rebased, id_map, notices}` |
-| `DELETE /v1/editor/{ref}/working?base_version=&base_rev=` | | 저장하지 않은 고침 버리기 `{version, rev}`. `leftover` 도 지운다 |
-| `POST /v1/editor/{ref}/versions` | 위와 같음 + `note`(200자) | **[저장]** `{version, rev, saved, saved_at, rebased, id_map, notices}` — 같은 내용이면 `saved: false`, 버전 그대로 |
-| `POST /v1/editor/{ref}/restore` | `{version, base_version, base_rev}` | 그 버전의 내용으로 새 버전 `{version, rev, saved}` |
+| `PUT /v1/editor/{ref}/working` | `{base_version, base_rev, screen, seq, cells}` | **자동 저장** `{version, rev, saved, late, saved_at, rebased, id_map, notices}` |
+| `DELETE /v1/editor/{ref}/working?base_version=&base_rev=&what=&id=` | | 버리기 `{version, rev}`. `what`: `all`(기본 — 자동 저장해 둔 글과 남은 글 모두)·`working`(자동 저장해 둔 글만)·`leftover`(남은 글만, `id` 를 주면 그 하나만). 번호가 다르면 409 — 보지 못한 글을 지우지 않는다 |
+| `POST /v1/editor/{ref}/versions` | 위와 같음 + `note`(200자) | **[저장]** `{version, rev, saved, late, saved_at, rebased, id_map, notices}` — 같은 내용이면 `saved: false, late: false`, 버전 그대로 |
+| `POST /v1/editor/{ref}/restore` | `{version, base_version, base_rev}` | 그 버전의 내용으로 새 버전 `{version, rev, saved}`. 글이 통째로 바뀌므로 번호 표가 없다 — **화면은 `GET` 으로 다시 연다**. 쓰던 글은 `leftover` 로 간다 |
 
 - `cells`: `[{"key": "objective", "blocks": [ … ]}]` — **지금 버전에서 달라진 칸만** 보낸다(칸은 통째로). 보내지 않은 칸은 자동 저장해 둔 것이 그대로다.
-  `versions` 의 `cells` 는 비워도 된다(자동 저장해 둔 것을 버전으로).
+  `versions` 의 `cells` 는 비워도 된다(자동 저장해 둔 것을 버전으로). 한 요청에 같은 칸을 두 번 넣으면 422 — 아무것도 저장되지 않는다.
+- 몸통은 `config/editor.yaml max_body_bytes`(6 MB)까지 — 글 칸 하나를 허용한 만큼 가득 채워도 들어간다. 넘으면 413 `edit_too_large`: 칸을 나눠 자동 저장한 뒤
+  `versions` 를 빈 `cells` 로 보낸다. 작업 문서는 문서 전체 상한(`projects.yaml max_doc_bytes`)이 따로 있어 [저장]이 422 일 수 있다.
 - 버전 목록·비교는 기존 주소: 제안서 `GET /v1/runs/{id}/versions`·`/versions/diff`, 작업 문서 `GET /v1/docs/{id}/versions`. 되돌리기도 제안서는 기존
   복원(`RunManager.revert`), 작업 문서는 옛 내용을 기존 저장 규칙에 통과시켜 새 버전으로 남긴다. 기록은 지워지지 않는다.
 - 응답에는 문서 내용이 없다. **저장 응답이 와도 편집기 내용을 다시 넣지 않는다**(한글 조합이 깨진다). `id_map`(`{옛 번호: 새 번호}`)으로 번호만 바꾸고,
@@ -113,17 +125,24 @@
 `screen` 은 화면을 열 때 만드는 임의 글자(40자까지), `seq` 는 그 화면이 보낼 때마다 1씩 느는 수다(자동 저장·[저장] 공용).
 
 - 응답의 `rev` 를 다음 `base_rev` 로 쓴다. 응답을 잃어 옛 `base_rev` 를 보내도, 그 뒤의 저장이 모두 **같은 `screen`** 것이면 받는다.
-- 늦게 도착한 옛 저장(`seq` 가 이미 받은 것보다 크지 않음)은 버리고 지금 번호를 돌려준다(`saved: false`, 덮어쓰지 않는다).
+- `seq` 가 이미 받은 것보다 크지 않은 저장(늦게 도착한 것·같은 요청의 재시도)은 받지 않고 `saved: false, late: true` 로 지금 번호를 돌려준다.
+  **`late: true` 는 "이 요청으로는 아무것도 저장하지 않았다"** 는 뜻이다. 화면은 받은 `version`·`rev`·`id_map` 을 적용하고, 지금 화면의 글을 **새 `seq`** 로 다시
+  보낸다([저장]이었으면 [저장]으로) — 이미 들어간 글이면 `saved: false, late: false` 로 끝나므로 두 번 저장되지 않는다. [저장] 단추의 "저장됐습니다"는 `late: false` 일 때만.
+- `saved: false, late: false` 는 "지금 버전과 같은 글이라 새 버전이 없다"는 뜻이다(잃은 것이 없다).
+- 늦은 저장이라도 그 사이 **다른 화면의 새 버전**이 생겼으면 409 다(자기 화면의 마지막 [저장]으로 이어질 때만 위 응답이 온다).
+- `rev` 는 1씩 느는 수가 아닐 수 있다(기록 파일을 새로 만들면 아주 큰 수에서 시작한다 — `Number.MAX_SAFE_INTEGER` 안). 견주거나 계산하지 말고 그대로 돌려보낸다.
 
 ## 5. 오류 (problem+json)
 
 | 상태·`code` | 언제 | 화면이 할 일 |
 |---|---|---|
-| 409 `edit_conflict` | 다른 화면이 먼저 저장(버전 또는 자동 저장) | 아래 |
-| 409 `edit_locked` | 작성·검토 중이거나 이전 양식 | `detail` 을 보이고 읽기 전용. 내 글은 지우지 않는다 |
+| 409 `edit_conflict` | 다른 화면이 먼저 저장(버전 또는 자동 저장), AI 다시 쓰기가 **끝나** 글이 바뀜 | 아래 |
+| 409 `edit_locked` | 작성·다시 쓰기·검토가 **도는 중**이거나 이전 양식 | `detail` 을 보이고 읽기 전용. 내 글은 지우지 않는다 |
 | 409 `doc_locked` | 이 버전이 모르는 문서(ADR 0108) | 기존과 같다 |
 | 422 `cell_not_editable` | 고칠 수 없는 칸을 바꿔 보냄 | `detail` = 칸 이름과 까닭. 아무것도 저장되지 않는다 |
 | 422 `edit_rejected` | 칸·표·선택의 꼴이 맞지 않음, 글이 너무 김, 문서의 저장 규칙이 거절 | `detail` 을 보인다 |
+| 413 `edit_too_large` | 몸통이 상한을 넘음(4절) | `detail` 을 보이고 칸을 나눠 보낸다 |
+| 503 `edit_unavailable` | 자동 저장 기록을 읽거나 쓰지 못함(디스크 등) | 글을 쥔 채 잠시 뒤 다시 보낸다. 아무것도 저장되지 않았다 |
 | 422 `editor_unsupported` | 아직 이 화면에서 못 여는 문서 종류 | 기존 화면으로 |
 | 404 | 남의 것·없는 것·스위치 꺼짐 | |
 
@@ -147,22 +166,32 @@
 | 그림 그리는 중 | 고칠 수 있다. `notices` 에 `figures_drawing` | 안내만 |
 | 1차·최종 검토 중, 처음 작성 중 | 열면 `editable: false`, 저장은 409 `edit_locked`. 자동 저장해 둔 글은 남는다 | 끝나면 다시 연다 |
 | 자동 저장해 둔 글이 있을 때 최종 검토·마무리 | 기존 규칙대로 시작이 거절된다(먼저 저장하거나 버린다) — 굵게만 바꾼 것도 같다 | |
-| 전체·일부 다시 쓰기, 검토 의견 반영, 다른 화면의 편집 저장 | 글이 바뀌었으므로 409 `edit_conflict` | 위 5절 |
+| 전체·일부·섹션 다시 쓰기 | 도는 동안은 409 `edit_locked`(열면 `editable: false`), 끝나 글이 바뀌면 409 `edit_conflict`(`by: "ai"`) | 위 5절 |
+| 검토 의견 반영, 다른 화면의 편집 저장 | 글이 바뀌었으므로 409 `edit_conflict` | 위 5절 |
 | 최종 검토를 받은 뒤 고쳐 저장 | 기존대로 "최종 검토 이후 수정" 건수가 오른다 | |
 
-글이 바뀐 새 버전이 생기면 자동 저장해 둔 옛 글은 버리지 않고 `leftover` 로 돌려준다 — 화면은 "저장하지 않은 이전 글이 있습니다" 와 함께 보이고, `DELETE …/working` 으로 지운다.
+### 남은 글(`leftover`)
+
+자동 저장해 둔 글을 더는 문서 위에 얹을 수 없게 되면 버리지 않고 `leftover` 목록에 쌓는다(새 것 먼저, 없으면 `[]`). 화면은 "저장하지 않은 이전 글이 있습니다" 와 함께 보이고,
+사용자가 지울 때 `DELETE …/working?what=leftover&id=…` 를 부른다.
 
 ```json
-"leftover": {"base_version": 3, "saved_at": "…", "cells": [{"key": "method", "title": "연구 방법 및 주요내용", "text": "문단마다 한 줄"}]}
+"leftover": [{"id": "l12", "base_version": 3, "saved_at": "…", "cells": [{"key": "method", "title": "연구 방법 및 주요내용", "text": "문단마다 한 줄"}]}]
 ```
 
-기존 ④ 편집 화면이 임시 저장을 바꾸면 그 글이 여기에도 보인다(같은 작업 사본을 쓴다).
+- 생기는 때: 글이 바뀐 새 버전이 생김 · 되돌리기 · 기존 ④ 화면이 임시 저장을 바꿔 쓰거나 버림(④ 의 새 임시 저장에 없거나 글이 다른 칸) · 설정이 바뀌어 얹을 수 없게 됨.
+- 지금 버전의 글과 같은 칸, 이미 목록에 있는 같은 글은 다시 쌓지 않는다. ④ 화면이 **자기가** 둔 임시 저장을 고치거나 버린 것도 쌓지 않는다.
+- 20묶음까지. 넘으면 가장 오래된 둘을 한 묶음으로 **합친다**(글은 지우지 않는다) — 이때부터 `notices` 에 `leftover_many`. 서버가 스스로 지우는 일은 없다.
+
+기존 ④ 편집 화면이 임시 저장을 바꾸면 그 글이 여기에도 보인다(같은 작업 사본을 쓴다). 열려 있던 편집 화면의 다음 저장은 409 `working` 이다.
 
 ## 7. 저장되는 자리
 
 - 제안서: 버전·임시 저장 파일의 꼴은 그대로다. 작업 문서: `content` 의 꼴은 그대로다.
 - 새 파일 하나 — 그 제안서·문서 폴더 안의 `editor_working.json`(번호 `rev`·자동 저장해 둔 칸·남은 글). 옛 코드는 이 파일을 모르고 지나간다. 폴더와 함께
   백업되고 지워진다.
+- 그 파일이 깨졌으면 `editor_working.json.corrupt-<시각>` 으로 남기고 읽을 수 있는 데까지 살려 새로 시작한다 — `notices` 에 `memo_unreadable` 이 다음 [저장]·버리기까지 온다.
+  저장된 버전에는 영향이 없다. 잠깐 읽지 못한 것(디스크 오류)은 깨진 것이 아니다 — 503.
 
 ## 8. KE-C·KE-D 가 쓰는 자리
 
