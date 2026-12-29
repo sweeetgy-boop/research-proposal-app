@@ -44,7 +44,8 @@ class MemoryShelf:
         self.stores.add(store)
 
     def add_photo(self, store, rel, src):
-        new = store / rel not in self.files
+        stored, body = self.files.get(store / rel), self.files.get(src)
+        new = stored is None or (body is not None and len(stored) < len(body))
         if new:
             self.files[store / rel] = self.files[src]
         return new, len(self.files[store / rel])

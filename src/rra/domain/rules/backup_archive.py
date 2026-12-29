@@ -70,6 +70,22 @@ def stray_photos(stored: Iterable[str], listed: Collection[str]) -> list[str]:
     return [rel for rel in stored if rel not in listed]
 
 
+def is_torn(stored: int, source: int) -> bool:
+    """창고의 사진이 복사하다 끊긴 것인가(바이트 수). 사진은 한 번 쓰면 바뀌지 않으므로 끊긴 것만
+    원본보다 작다. 원본이 더 작으면 상한 쪽은 원본이다 — 창고 것을 덮으면 안 된다."""
+    return stored < source
+
+
+def restorable(stored: int | None, listed: int) -> str:
+    """복원할 창고 사진의 상태 — `ok`, `missing`(없음·링크), `short`(목록보다 작음 — 끊긴 것),
+    `larger`(목록보다 큼 — 끊긴 채 적힌 뒤 다음 백업이 온전히 다시 복사한 것, 되살린다)."""
+    if stored is None:
+        return "missing"
+    if stored == listed:
+        return "ok"
+    return "short" if stored < listed else "larger"
+
+
 def is_scratch(name: str) -> bool:
     """락 파일·쓰는 중인 임시 파일이면 True (묶음에 넣지 않는다)."""
     return name.endswith(_SCRATCH_SUFFIXES)

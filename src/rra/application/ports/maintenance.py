@@ -78,11 +78,14 @@ class BackupShelfPort(Protocol):
         ...
 
     def open_store(self, store: Path) -> None:
-        """사진 창고 폴더를 만든다(있으면 그대로). 권한은 늘 700."""
+        """사진 창고 폴더를 만든다(있으면 그대로). 권한은 늘 700. 앞선 백업이 끊기며 남긴
+        조각을 치운다."""
         ...
 
     def add_photo(self, store: Path, rel: str, src: Path) -> tuple[bool, int]:
-        """창고에 없으면 복사한다(폴더 700, 파일 600). (새로 복사했는가, 창고 파일의 바이트)."""
+        """창고에 없거나 끊긴 것(원본보다 작음)이면 복사한다(폴더 700, 파일 600). 끝까지 된 것만
+        제 이름을 얻고, 원본이 없어진 창고 사진은 건드리지 않는다.
+        (복사했는가, 창고 파일의 바이트)."""
         ...
 
     def write_listing(self, listing: Path, rows: Sequence[tuple[str, int]]) -> None:

@@ -887,6 +887,16 @@ def cmd_db_restore(args: argparse.Namespace) -> int:
             f"  사진: {report.photos.get('files', 0)}장, {report.photos.get('bytes', 0):,}바이트"
             + (f", 창고에 없음 {missing}장" if missing else "")
         )
+        if short := report.photos.get("short", 0):
+            _eprint(
+                f"목록과 크기가 다른 사진 {short}장 — 백업하다 끊긴 것으로 보여 되살리지 "
+                "않았습니다."
+            )
+        if larger := report.photos.get("larger", 0):
+            _eprint(
+                f"목록과 크기가 다른 사진 {larger}장 — 목록을 적은 뒤 다시 복사한 것으로 보여 "
+                "되살렸습니다."
+            )
     if report.notifications:  # 알림함·알림 설정 (ADR 0093) — 이전 사본에는 없다
         print(
             f"  알림 폴더: 파일 {report.notifications.get('files', 0)}개, "
