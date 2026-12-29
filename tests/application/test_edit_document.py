@@ -7,12 +7,17 @@ import asyncio
 import pytest
 
 from rra.adapters.editing import InMemoryEditableDoc, InMemoryEditMemo
-from rra.application.ports.editable_doc import EditClosed, EditMissing
+from rra.application.ports.editable_doc import (
+    EditClosed,
+    EditMissing,
+    EditRefused,
+    EditUnavailable,
+)
 from rra.application.usecases.edit_document import EditConflict, EditDocument, EditRequestIn
 from rra.domain.models.draft import Section, Sentence
 from rra.domain.models.edit_doc import CellPatch, EditParagraph, EditRun
 from rra.domain.rules import edit_map
-from rra.domain.rules.edit_map import CellNotEditable
+from rra.domain.rules.edit_map import CellNotEditable, CellRejected
 
 ME, REF = "o", "mem-1"
 
@@ -154,15 +159,15 @@ async def test_autosaved_text_moves_or_is_left_over(d):
     await d.desk.autosave(ME, REF, edit(doc, "내 글이다."))
     d.port.add(ME, REF, sections("첫 글이다.", "둘째 글이다."))
     moved = await d.open()
-    assert moved.version == 2 and moved.working is not None and moved.leftover is None
+    assert moved.version == 2 and moved.working is not None and moved.leftover == []
     assert await d.text() == "내 글이다."
     d.port.add(ME, REF, sections("AI 가 새로 쓴 글이다."))
     left = await d.open()
     assert left.working is None and await d.text() == "AI 가 새로 쓴 글이다."
-    assert [c.text for c in left.leftover.cells] == ["내 글이다."]
+    assert [c.text for c in left.leftover[0].cells] == ["내 글이다."]
     out = await d.desk.discard(ME, REF, base_version=left.version, base_rev=left.rev)
     gone = await d.open()
-    assert gone.leftover is None and gone.rev == out.rev
+    assert gone.leftover == [] and gone.rev == out.rev
 
 
 # ── 같은 화면의 재시도 ──────────────────────────────────────
@@ -172,7 +177,7 @@ async def test_retry_after_a_lost_answer(d):
     out = await d.desk.autosave(ME, REF, edit(doc, "나 글이다.", screen="a", seq=2))
     assert out.saved and await d.text() == "나 글이다."
     late = await d.desk.autosave(ME, REF, edit(doc, "가 글이다.", screen="a", seq=1))
-    assert late.saved is False and await d.text() == "나 글이다."
+    assert (late.saved, late.late) == (False, True) and await d.text() == "나 글이다."
 
 
 async def test_saved_version_retry_does_not_make_two(d):
@@ -226,7 +231,7 @@ async def test_restore_keeps_history_and_my_text(d):
     assert back.version == 3 and back.saved
     now = await d.open()
     assert now.rev == back.rev and await d.text() == "첫 글이다.\n둘째 글이다."
-    assert [c.text for c in now.leftover.cells] == ["저장 안 한 글이다."]
+    assert [c.text for c in now.leftover[0].cells] == ["저장 안 한 글이다."]
     assert edit_map.text_of((await d.open(2)).cell("purpose").blocks) == "고친 글이다."
 
 
@@ -242,4 +247,136 @@ async def test_autosaved_text_the_settings_no_longer_allow_is_left_over(d):
     await d.desk.autosave(ME, REF, edit(doc, "제법 길게 적어 둔 글이다."))
     d.port.allow = d.port.allow.model_copy(update={"max_chars": 5})
     seen = await d.open()
-    assert seen.working is None and seen.leftover.cells[0].text == "제법 길게 적어 둔 글이다."
+    assert seen.working is None and seen.leftover[0].cells[0].text == "제법 길게 적어 둔 글이다."
+
+
+# ── 늦은 저장이 남의 글을 덮지 않는다 ───────────────────────────
+async def test_retry_after_someone_elses_version_is_a_conflict(d):
+    doc = await d.open()
+    first = edit(doc, "A 의 글이다.", screen="a", seq=5)
+    await d.desk.save(ME, REF, first)  # 응답을 잃었다
+    d.port.add(ME, REF, sections("B 의 글이다."))
+    with pytest.raises(EditConflict) as e:
+        await d.desk.save(ME, REF, first)
+    assert (e.value.kind, e.value.version) == ("version", 3)
+    # 그 사이 글이 처음과 같아졌어도 봐주지 않는다 — A 의 글은 거기 없다
+    d.port.add(ME, REF, sections("첫 글이다.", "둘째 글이다."))
+    with pytest.raises(EditConflict):
+        await d.desk.save(ME, REF, first)
+
+
+async def test_save_that_lost_the_race_to_autosave_is_told_apart(d):
+    doc = await d.open()
+    await d.desk.autosave(ME, REF, edit(doc, "쓴 글이다.", screen="a", seq=2))
+    out = await d.desk.save(ME, REF, edit(doc, "쓴 글이다.", screen="a", seq=1))
+    assert (out.saved, out.late, out.version) == (False, True, 1)
+    out = await d.desk.save(ME, REF, edit(doc, "쓴 글이다.", screen="a", seq=3))
+    assert (out.saved, out.late, out.version) == (True, False, 2)
+    again = req(await d.open(), screen="a", seq=4)
+    out = await d.desk.save(ME, REF, again)
+    assert (out.saved, out.late) == (False, False)  # 같은 글
+
+
+async def test_old_paragraph_numbers_still_carry_evidence(d):
+    doc = await d.open()
+    out = await d.desk.save(ME, REF, edit(doc, "방법 고침이다.", key="method"))
+    late_ids = patch("purpose", ("s1:purpose:0", "번호를 못 바꾸고 고친 글이다."))
+    now = EditRequestIn(base_version=out.version, base_rev=out.rev, cells=[late_ids])
+    await d.desk.save(ME, REF, now)
+    assert (await d.port.read(ME, REF)).raw[0].sentences[0].evidence == ["d0"]
+
+
+async def test_same_cell_twice_is_refused(d):
+    doc = await d.open()
+    twice = req(doc, patch("purpose", ("n:1", "하나")), patch("purpose", ("n:2", "둘")))
+    with pytest.raises(CellRejected):
+        await d.desk.autosave(ME, REF, twice)
+    assert (await d.open()).working is None
+
+
+# ── 버리기 ───────────────────────────────────────────────
+async def test_discard_does_not_remove_what_the_screen_has_not_seen(d):
+    doc = await d.open()
+    await d.desk.autosave(ME, REF, edit(doc, "다른 화면의 글이다.", screen="b", seq=1))
+    for what in ("all", "working", "leftover"):
+        with pytest.raises(EditConflict):
+            await d.desk.discard(ME, REF, base_version=1, base_rev=doc.rev, what=what)
+    assert await d.text() == "다른 화면의 글이다."
+
+
+# ── 차례 ─────────────────────────────────────────────────
+async def test_requests_for_one_document_take_turns(d, monkeypatch):
+    """읽기와 쓰기 사이에 다른 요청이 끼어들 틈이 있어도 하나만 들어간다."""
+    real = d.port.read
+
+    async def slow(*a, **kw):
+        out = await real(*a, **kw)
+        await asyncio.sleep(0)
+        return out
+
+    monkeypatch.setattr(d.port, "read", slow)
+    doc = await d.open()
+    d.port.add(ME, REF, sections("첫 글이다.", "둘째 글이다."))  # 기록을 읽은 뒤 옛 버전도 읽게
+    done = await asyncio.gather(
+        *(d.desk.autosave(ME, REF, edit(doc, f"{i} 글이다.", screen=f"w{i}", seq=1)) for i in "ab"),
+        return_exceptions=True,
+    )
+    assert sum(isinstance(x, EditConflict) for x in done) == 1
+
+
+# ── 한쪽만 써졌을 때 ─────────────────────────────────────────
+class Flaky(InMemoryEditMemo):
+    """n 번째 쓰기부터 실패한다 (None 이면 멀쩡)."""
+
+    left: int | None = None
+
+    def save(self, owner, ref, memo):
+        if self.left is not None:
+            if self.left == 0:
+                raise EditUnavailable("x")
+            self.left -= 1
+        super().save(owner, ref, memo)
+
+
+async def test_version_saved_but_record_not_written(d):
+    d.memos = d.desk.memos = Flaky()
+    doc = await d.open()
+    held = await d.desk.autosave(ME, REF, edit(doc, "쓰는 글이다.", screen="a", seq=1))
+    doc = doc.model_copy(update={"rev": held.rev})
+    d.memos.left = 1  # 먼저 쓰는 기록은 되고, 버전 뒤의 기록이 안 된다
+    ask = edit(doc, "고친 글이다.", screen="a", seq=2)
+    out = await d.desk.save(ME, REF, ask)
+    assert (out.version, out.saved) == (2, True)
+    d.memos.left = None
+    seen = await d.open()
+    assert (seen.version, seen.rev, seen.working, seen.leftover) == (2, out.rev, None, [])
+    again = await d.desk.save(ME, REF, ask)  # 응답도 잃었다면
+    assert (again.version, again.late) == (2, True) and again.id_map == out.id_map
+    on = await d.desk.autosave(ME, REF, edit(seen, "이어 쓴 글이다.", screen="a", seq=3))
+    assert on.saved and not on.late
+
+
+async def test_record_not_written_at_all_changes_nothing(d):
+    d.memos = d.desk.memos = Flaky()
+    doc = await d.open()
+    d.memos.left = 0
+    for work in (d.desk.autosave, d.desk.save):
+        with pytest.raises(EditUnavailable):
+            await work(ME, REF, edit(doc, "글이다.", screen="a", seq=1))
+    d.memos.left = None
+    assert (await d.open()).version == 1
+    out = await d.desk.save(ME, REF, edit(doc, "글이다.", screen="a", seq=1))
+    assert out.saved
+
+
+async def test_refused_save_puts_the_record_back(d, monkeypatch):
+    doc = await d.open()
+
+    async def refuse(*a, **kw):
+        raise EditRefused("규칙")
+
+    monkeypatch.setattr(d.port, "save", refuse)
+    with pytest.raises(EditRefused):
+        await d.desk.save(ME, REF, edit(doc, "글이다."))
+    now = await d.open()
+    assert now.working is None and now.rev == doc.rev

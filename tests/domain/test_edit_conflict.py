@@ -56,21 +56,66 @@ def test_number_never_goes_back():
     assert rules.set_aside(saved, {}, 3).rev == 2  # 남길 글이 없으면 버전만
 
 
-def test_leftover_text_is_kept():
+CELLS = {k: EditCell(key=k, title=t) for k, t in (("purpose", "목적"), ("method", "방법"))}
+
+
+def said(memo):
+    return [[(c.key, c.text) for c in x.cells] for x in memo.leftover]
+
+
+def test_leftover_text_piles_up():
     memo = write(EditMemo(base_version=1), "남은 글")
-    left = rules.set_aside(memo, {"purpose": EditCell(key="purpose", title="목적")}, 2)
-    assert left.cells == {} and left.leftover is not None
-    assert (left.leftover.cells[0].title, left.leftover.cells[0].text) == ("목적", "남은 글")
+    memo = rules.set_aside(memo, CELLS, 2)
+    assert memo.cells == {} and memo.leftover[0].cells[0].title == "목적"
+    memo = rules.set_aside(write(memo, "둘째 글"), CELLS, 3)
+    assert said(memo) == [[("purpose", "둘째 글")], [("purpose", "남은 글")]]  # 새 것 먼저
+    again = rules.set_aside(write(memo, "남은 글"), CELLS, 4)
+    assert said(again) == said(memo)  # 이미 있는 글
+    now = {"purpose": EditCell(key="purpose", blocks=blocks("셋째 글"))}
+    assert said(rules.set_aside(write(memo, "셋째 글"), now, 4)) == said(memo)  # 지금 버전의 글
 
 
-def test_moved_ids_change_only_the_version():
-    cell = EditCell(key="purpose", blocks=blocks(id_="s2:purpose:0"))
-    ids = rules.moved_ids([cell], 1, 2)
-    assert ids == {"s1:purpose:0": "s2:purpose:0"}
-    memo = rules.moved(write(EditMemo(), "가"), ids, 2)
-    assert memo.cells["purpose"][0].id == "s2:purpose:0" and memo.rev == 1
+def test_full_pile_merges_the_oldest_and_loses_nothing():
+    memo = EditMemo()
+    for i in range(rules.MAX_LEFTOVER + 5):
+        memo = rules.set_aside(write(memo, f"글 {i}"), CELLS, i)
+    assert len(memo.leftover) == rules.MAX_LEFTOVER
+    assert len({x.id for x in memo.leftover}) == rules.MAX_LEFTOVER
+    every = [c.text for x in memo.leftover for c in x.cells]
+    assert every == [f"글 {i}" for i in reversed(range(rules.MAX_LEFTOVER + 5))]
+    assert [n.code for n in rules.notices(memo)] == ["leftover_many"]
 
 
-def test_memo_reads_newer_files():
-    memo = EditMemo.model_validate({"rev": 3, "something_new": 1})
-    assert memo.rev == 3
+def take(memo, text, key="method", saved="t"):
+    return rules.taken_over(memo, {key: blocks(text)}, CELLS, 1, saved)
+
+
+def test_old_screens_working_copy_does_not_wipe_mine():
+    memo = write(EditMemo(), "내 글")
+    memo = take(memo, "④ 의 글")
+    assert list(memo.cells) == ["method"] and said(memo) == [[("purpose", "내 글")]]
+    assert said(take(write(memo, "내 새 글"), "④ 의 다른 글", "purpose"))[0] == [
+        ("purpose", "내 새 글")
+    ]
+    memo = take(memo, "④ 가 이어 쓴 글")  # ④ 가 제 글을 고친 것은 쌓지 않는다
+    assert said(memo) == [[("purpose", "내 글")]]
+    assert said(rules.dropped_outside(memo, CELLS, 1)) == said(memo)
+
+
+def test_bold_only_cell_survives_the_old_screen():
+    now = {"purpose": EditCell(key="purpose", blocks=blocks("글"))}
+    bold = [EditParagraph(id="s1:purpose:0", runs=[EditRun(text="글", bold=True)])]
+    memo = rules.written(EditMemo(), {"purpose": bold}, version=1, now=NOW)
+    memo = rules.taken_over(memo, {"method": blocks("④")}, now, 1, "t")
+    assert set(memo.cells) == {"purpose", "method"} and memo.leftover == []
+
+
+def test_clearing_only_what_was_asked():
+    memo = rules.set_aside(write(EditMemo(), "하나"), CELLS, 1)
+    memo = write(rules.set_aside(write(memo, "둘"), CELLS, 1), "쓰는 글")
+    one = rules.cleared(memo, 1, what="leftover", entry=memo.leftover[0].id)
+    assert said(one) == [[("purpose", "하나")]] and one.cells and one.rev == memo.rev + 1
+    assert rules.cleared(memo, 1, what="leftover").leftover == []
+    assert said(rules.cleared(memo, 1, what="working")) == said(memo)
+    every = rules.cleared(memo, 1)
+    assert (every.cells, every.leftover) == ({}, [])

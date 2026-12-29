@@ -19,7 +19,7 @@ from rra.domain.models.edit_doc import (
 )
 from rra.domain.models.form import FormSection
 from rra.domain.rules import edit_map, emphasis
-from rra.domain.rules.edit_map import CellNotEditable, CellRejected
+from rra.domain.rules.edit_map import CellNotEditable, CellRejected, apply_to_sections
 from rra.domain.rules.versions import Piece, section_from_pieces
 
 A = "배수로가 막혀 노반이 내려앉는 일이 되풀이되고 있다."
@@ -217,13 +217,63 @@ def test_headings_lists_tables_become_paragraphs_with_notice():
 
 
 def test_figures_and_locked_text_are_ignored():
-    sections = base()
-    blocks = [
-        EditFigure(id="g:f1"),
-        *cells_of(sections)["method"].blocks,
-        EditParagraph(id="r:0", runs=[EditRun(text="덧붙인 글")], locked=True),
-    ]
-    assert edit(sections, {"method": blocks}).sections[1] is sections[1]
+    sections, cells = base(), cells_of(base())
+    app = EditParagraph(id="r:0", runs=[EditRun(text="덧붙인 글")], locked=True)
+    cells["method"].blocks.append(app)
+    blocks = [EditFigure(id="g:f1"), *cells["method"].blocks]
+    done = apply_to_sections(sections, 3, cells, {"method": blocks})
+    assert done.sections[1] is sections[1]
+    done = apply_to_sections(sections, 3, cells, {"method": [para("n:1", "고친 글이다."), app]})
+    assert [s.text for s in done.sections[1].sentences] == ["고친 글이다."]
+
+
+def test_locked_mark_from_the_screen_is_not_trusted():
+    fake = EditParagraph(id="n:1", runs=[EditRun(text="잠긴 척한 글")], locked=True)
+    done = edit(base(), {"method": [fake]})
+    assert [s.text for s in done.sections[1].sentences] == ["잠긴 척한 글"]
+    assert not done.cells["method"][0].locked
+    cell = cells_of(base())["method"].model_copy(update={"state": "fixed", "reason": "볼 수만"})
+    with pytest.raises(CellNotEditable):
+        edit_map.check_patches({"method": cell}, {"method": [*cell.blocks, fake]})
+
+
+def test_text_already_over_the_limit_does_not_block_other_edits():
+    long = "가" * 21_000
+    sections = [Section(key="method", sentences=[Sentence(text=t) for t in (long, "둘", "셋")])]
+    blocks = [para("s3:method:0", long), para("s3:method:1", "고침"), para("s3:method:2", "셋")]
+    small = {"max_chars": 30, "max_blocks": 2}
+    done = edit(sections, {"method": blocks}, **small)
+    assert [s.text for s in done.sections[0].sentences] == [long, "고침", "셋"]
+    with pytest.raises(CellRejected, match="너무 깁니다"):
+        edit(sections, {"method": [para("s3:method:0", long + "나"), *blocks[1:]]}, **small)
+    with pytest.raises(CellRejected, match="문단은 3개까지|문단은 2개까지"):
+        edit(sections, {"method": [*blocks, para("n:1", "넷")]}, **small)
+
+
+def test_cleaned_text_is_told():
+    done = edit(base(), {"method": [para("n:1", "x**2 + y**2 = r**2 이다"), para("n:2", "a  b ")]})
+    told = [(n.code, n.block, n.text) for n in done.notices]
+    assert told == [("text_cleaned", "n:1", done.sections[1].sentences[0].text)]
+    assert "**" not in told[0][2]
+
+
+def test_words_that_were_already_there_are_not_a_merge():
+    short, long = "점검 비용을 크게 절감함", "현장 시험으로 점검 비용을 크게 절감함을 확인함"
+    rows = [Sentence(text=short, evidence=["A"]), Sentence(text=long, evidence=["B"])]
+    sections = [Section(key="method", sentences=rows)]
+    done = edit(sections, {"method": [para("s3:method:1", "두 번의 " + long)]})
+    assert done.sections[0].sentences[0].evidence == ["B"]
+    done = edit(sections, {"method": [para("s3:method:1", f"{long} {short}")]})  # 정말 합쳤다
+    assert done.sections[0].sentences[0].evidence == ["B", "A"]
+
+
+def test_short_sentence_found_by_chance_gives_no_evidence():
+    rows = [Sentence(text="비용 절감.", evidence=["A"]), Sentence(text="시험한다.", evidence=["B"])]
+    done = edit(
+        [Section(key="method", sentences=rows)],
+        {"method": [para("s3:method:1", "시험으로 비용 절감 효과를 본다.")]},
+    )
+    assert done.sections[0].sentences[0].evidence == ["B"]
 
 
 def test_choice_block_in_a_text_cell_is_rejected():

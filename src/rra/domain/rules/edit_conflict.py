@@ -6,7 +6,8 @@
   응답을 잃어 옛 `base_rev` 로 다시 보내도, 그 뒤의 저장이 모두 같은 화면 것이면 받는다. 늦게
   도착한 옛 저장(순번이 이미 받은 것 이하)은 버린다.
 - 새 버전이 생겼는데 고칠 수 있는 칸의 글이 그대로면(그림이 붙음 …) 기록을 새 버전 위로 옮긴다
-  (`moved`). 글이 다르면 남은 글(`leftover`)로 두고 비운다(`set_aside`) — 버리지 않는다.
+  (`moved`). 글이 다르면 남은 글(`leftover`)에 쌓고 비운다(`set_aside`) — 버리지 않는다. 상한을
+  넘으면 가장 오래된 두 묶음을 합친다. 지우는 것은 사람의 버리기(`cleared`)뿐이다.
 """
 
 from __future__ import annotations
@@ -19,15 +20,18 @@ from rra.domain.models.edit_doc import (
     EditCell,
     EditLeftover,
     EditMemo,
+    EditNotice,
     LastSave,
     LeftoverCell,
 )
 from rra.domain.rules.edit_map import block_id, renumber, text_of
 
+MAX_LEFTOVER = 20  # 남은 글 묶음 수 — 넘으면 오래된 것끼리 합친다
+
 
 class Turn(StrEnum):
     TAKE = "take"  # 받는다
-    LATE = "late"  # 같은 화면의 늦게 도착한 옛 저장 — 버린다
+    LATE = "late"  # 같은 화면의 늦게 도착한 옛 저장·재시도 — 받지 않고 그렇게 알린다
     CONFLICT = "conflict"  # 다른 화면이 먼저 저장했다
 
 
@@ -70,6 +74,9 @@ def written(
             "rev": memo.rev + 1 if changed else memo.rev,
             "base_version": version,
             "cells": now_cells,
+            "outside": {
+                k: t for k, t in memo.outside.items() if text_of(now_cells.get(k, [])) == t
+            },
             "saved_at": now if changed else memo.saved_at,
         }
     )
@@ -92,6 +99,8 @@ def stored(
             "rev": memo.rev + 1,
             "base_version": version,
             "cells": {},
+            "outside": {},
+            "broken": False,
             "saved_at": now,
             "last_save": LastSave(
                 screen=screen, from_version=from_version, version=version, id_map=dict(ids)
@@ -109,43 +118,108 @@ def set_aside(memo: EditMemo, cells: Mapping[str, EditCell], version: int) -> Ed
     """자동 저장해 둔 칸을 남은 글로 옮기고 비운다. 남길 것이 없으면 버전만 맞춘다."""
     if not memo.cells:
         return memo.model_copy(update={"base_version": version})
-    left = EditLeftover(
-        base_version=memo.base_version,
-        saved_at=memo.saved_at,
-        cells=[
-            LeftoverCell(key=k, title=cells[k].title if k in cells else "", text=text_of(blocks))
-            for k, blocks in memo.cells.items()
-        ],
-    )
-    return _emptied(memo, version, left)
+    return _emptied(memo, version, _piled(memo, list(memo.cells), cells))
 
 
-def cleared(memo: EditMemo, version: int) -> EditMemo:
-    """버리기 — 자동 저장해 둔 칸과 남은 글을 모두 비운다."""
-    return _emptied(memo, version, None)
+def dropped_outside(memo: EditMemo, cells: Mapping[str, EditCell], version: int) -> EditMemo:
+    """기존 ④ 화면이 임시 저장을 버렸다 — ④ 가 둔 글은 그대로 버려지고, 이 화면에서 쓴 글은 남은
+    글로 간다."""
+    keys = [k for k, v in memo.cells.items() if text_of(v) != memo.outside.get(k)]
+    return _emptied(memo, version, _piled(memo, keys, cells))
 
 
 def taken_over(
-    memo: EditMemo, cells: Mapping[str, Sequence[EditBlock]], version: int, saved_at: str
+    memo: EditMemo,
+    theirs: Mapping[str, Sequence[EditBlock]],
+    cells: Mapping[str, EditCell],
+    version: int,
+    saved_at: str,
 ) -> EditMemo:
     """기존 ④ 화면이 임시 저장을 바꿨다 — 그 글을 이어받고 번호를 올린다(열려 있던 편집 화면은
-    충돌로 안다)."""
-    out = _emptied(memo, version, memo.leftover)
-    return out.model_copy(
-        update={"cells": {k: list(v) for k, v in cells.items()}, "saved_at": saved_at}
+    충돌로 안다). 거기 없거나 글이 다른 우리 칸은 남은 글로 간다(④ 가 전에 둔 글을 고친 것은
+    아니다). 굵게만 바꾼 칸은 ④ 의 파일에 나타나지 않으므로 그대로 둔다."""
+    now = {k: text_of(c.blocks) for k, c in cells.items()}
+    kept = {k: v for k, v in memo.cells.items() if k not in theirs and text_of(v) == now.get(k, "")}
+    lost = [
+        k
+        for k, v in memo.cells.items()
+        if k not in kept
+        and (k not in theirs or text_of(theirs[k]) != text_of(v))
+        and text_of(v) != memo.outside.get(k)
+    ]
+    return _emptied(memo, version, _piled(memo, lost, cells)).model_copy(
+        update={
+            "cells": kept | {k: list(v) for k, v in theirs.items()},
+            "outside": {k: text_of(v) for k, v in theirs.items()},
+            "saved_at": saved_at,
+        }
     )
 
 
-def _emptied(memo: EditMemo, version: int, leftover: EditLeftover | None) -> EditMemo:
+def cleared(memo: EditMemo, version: int, *, what: str = "all", entry: str = "") -> EditMemo:
+    """사람이 버린다 — `what`: all(자동 저장해 둔 글과 남은 글)·working·leftover(`entry` 가 있으면
+    그 묶음만)."""
+    rest = [x for x in memo.leftover if entry and x.id != entry]
+    if what == "leftover":
+        return memo.model_copy(update={"rev": memo.rev + 1, "leftover": rest, "broken": False})
+    left = memo.leftover if what == "working" else []
+    return _emptied(memo, version, left).model_copy(update={"broken": False})
+
+
+def notices(memo: EditMemo) -> list[EditNotice]:
+    """기록에 대해 화면에 알릴 것."""
+    out: list[EditNotice] = []
+    if memo.broken:
+        out.append(
+            EditNotice(
+                code="memo_unreadable",
+                message="자동 저장해 둔 글의 일부를 읽지 못했습니다. 저장된 버전은 그대로이고, "
+                "읽지 못한 기록은 서버에 따로 남겨 두었습니다.",
+            )
+        )
+    if len(memo.leftover) >= MAX_LEFTOVER:
+        out.append(
+            EditNotice(
+                code="leftover_many",
+                message="저장하지 않은 이전 글이 많이 쌓였습니다. 확인하고 필요 없는 것은 지워 "
+                "주십시오.",
+            )
+        )
+    return out
+
+
+def _piled(memo: EditMemo, keys: Sequence[str], cells: Mapping[str, EditCell]) -> list:
+    """남은 글 목록에 `keys` 칸을 한 묶음으로 더한 것. 지금 버전과 같은 글·이미 있는 글은 뺀다."""
+    have = {(c.key, c.text) for x in memo.leftover for c in x.cells}
+    add = []
+    for key in keys:
+        text, cell = text_of(memo.cells[key]), cells.get(key)
+        if not text or (key, text) in have or (cell and text_of(cell.blocks) == text):
+            continue
+        add.append(LeftoverCell(key=key, title=cell.title if cell else "", text=text))
+    if not add:
+        return list(memo.leftover)
+    new = EditLeftover(
+        id=f"l{memo.rev}", base_version=memo.base_version, saved_at=memo.saved_at, cells=add
+    )
+    pile = [new, *memo.leftover]
+    while len(pile) > MAX_LEFTOVER:
+        oldest = pile.pop()
+        pile[-1] = pile[-1].model_copy(update={"cells": [*pile[-1].cells, *oldest.cells]})
+    return pile
+
+
+def _emptied(memo: EditMemo, version: int, leftover: Sequence[EditLeftover]) -> EditMemo:
     return memo.model_copy(
         update={
             "rev": memo.rev + 1,
             "base_version": version,
             "cells": {},
+            "outside": {},
             "saved_at": "",
             "screen": "",
             "screen_from": 0,
-            "leftover": leftover,
+            "leftover": list(leftover),
         }
     )
 

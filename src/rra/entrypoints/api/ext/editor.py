@@ -14,7 +14,7 @@ ref 는 제안서 번호 또는 작업 문서 번호. **자기 것만** — 소�
 
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import HTTPException, Query, Request
 from fastapi.responses import JSONResponse
@@ -24,6 +24,7 @@ from rra.application.ports.editable_doc import (
     EditClosed,
     EditMissing,
     EditRefused,
+    EditUnavailable,
     EditUnsupported,
 )
 from rra.application.usecases.edit_document import (
@@ -40,10 +41,15 @@ from rra.entrypoints.api.context import ApiProblem
 
 NOT_FOUND = "문서를 찾을 수 없습니다."
 UNSUPPORTED = "이 문서는 아직 이 화면에서 고칠 수 없습니다. 기존 화면에서 열어 주십시오."
+UNAVAILABLE = (
+    "지금은 저장해 둔 글을 읽거나 쓰지 못합니다. 글은 화면에 그대로 있습니다. "
+    "잠시 뒤 다시 해 주십시오."
+)
+MAX_REV = 2**53 - 1  # 화면(자바스크립트)이 정확히 나타내는 가장 큰 수
 BAD_CELLS = "보낸 글의 모양을 확인해 주십시오."
 
 Version = Annotated[int, Field(ge=0, le=100_000)]
-Rev = Annotated[int, Field(ge=0, le=10_000_000)]
+Rev = Annotated[int, Field(ge=0, le=MAX_REV)]
 
 
 class _In(BaseModel):
@@ -112,6 +118,7 @@ def register(app, ctx) -> None:
             "version": out.version,
             "rev": out.rev,
             "saved": out.saved,
+            "late": out.late,
             "saved_at": out.saved_at,
             "rebased": out.rebased,
             "id_map": out.id_map,
@@ -147,6 +154,8 @@ def register(app, ctx) -> None:
             raise HTTPException(404, NOT_FOUND) from None
         except EditClosed as exc:
             raise ApiProblem(409, str(exc), code="edit_locked") from None
+        except EditUnavailable:
+            raise ApiProblem(503, UNAVAILABLE, code="edit_unavailable") from None
         except EditUnsupported:
             raise ApiProblem(422, UNSUPPORTED, code="editor_unsupported") from None
         except CellNotEditable as exc:
@@ -180,11 +189,20 @@ def register(app, ctx) -> None:
         request: Request,
         ref: str,
         base_version: int = Query(ge=0, le=100_000),
-        base_rev: int = Query(ge=0, le=10_000_000),
+        base_rev: int = Query(ge=0, le=MAX_REV),
+        what: Literal["all", "working", "leftover"] = "all",
+        entry: str = Query(default="", alias="id", max_length=40, pattern=r"^[A-Za-z0-9_-]*$"),
     ) -> Any:
         async def work():
             owner, rid = await _own(request, ref)
-            out = await desk.discard(owner, rid, base_version=base_version, base_rev=base_rev)
+            out = await desk.discard(
+                owner,
+                rid,
+                base_version=base_version,
+                base_rev=base_rev,
+                what=what,
+                entry=entry,
+            )
             return {"version": out.version, "rev": out.rev}
 
         return await _answer(work())

@@ -4192,6 +4192,8 @@ def _workspace_body_limits(settings: Settings) -> list[tuple[str, tuple[str, ...
     - 새 기능의 파일 올리기 규약: 기능 접두어 아래 `files` 구간으로 끝나는 POST·PUT
       (예 `POST /v1/refine/files`, `PUT /v1/docs/{id}/files/{이름}`)는 `max_file_bytes` + 여유.
     """
+    from rra.config_loader import feature_config
+    from rra.domain.models.edit_doc import EditorSettings
     from rra.domain.rules.guest_cap import FEATURE_PREFIXES
 
     cfg = projects_config(settings)
@@ -4199,7 +4201,17 @@ def _workspace_body_limits(settings: Settings) -> list[tuple[str, tuple[str, ...
     doc_detail = f"문서 내용이 너무 큽니다 (상한 {cfg.max_doc_bytes // 1024} KB)."
     file_detail = f"파일이 너무 큽니다 (상한 {cfg.max_file_bytes // (1024 * 1024)} MB)."
     prefixes = "|".join(FEATURE_PREFIXES)
+    editor = feature_config(settings, "editor", EditorSettings)
+    editing = (
+        r"/v1/editor/[^/]+/(?:working|versions)",
+        ("PUT", "POST"),
+        editor.max_body_bytes,
+        f"한 번에 보낸 글이 너무 큽니다 (상한 {editor.max_body_bytes // (1024 * 1024)} MB). "
+        "항목을 나눠 저장해 주십시오.",
+        "edit_too_large",
+    )
     return [
+        *([editing] if editor.enabled else []),  # 보면서 고치는 편집 화면 (ADR 0132)
         (r"/v1/docs/[^/]+", ("PUT",), cfg.max_doc_bytes + slack, doc_detail, "doc_too_large"),
         (
             r"/v1/projects/[^/]+/docs",
@@ -4563,6 +4575,7 @@ _FEATURE_BACKUP_DIRS: dict[str, tuple[str, str]] = {
     "patents": ("patents", "filing"),  # 특허 출원 완료 표시 (ADR 0104 덧붙임)
     "promo": ("promo", ""),  # 원문공개 확인 목록 (ADR 0106 덧붙임)
     "outcomes": ("outcomes", "fields"),  # 확인한 과제 분야 (ADR 0122)
+    "ratings": ("ratings", ""),  # 한 줄 평가 (ADR 0131) — 지문 비밀 ratings_key/ 는 넣지 않는다
 }
 
 

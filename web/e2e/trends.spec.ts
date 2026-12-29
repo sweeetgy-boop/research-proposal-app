@@ -10,6 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { expectNoRunWord, loginStaff, mainNav } from "./helpers";
 import { expectNoInternalIds } from "./helpers-text";
+import { expectBoxNeverCovers } from "./helpers-ratings";
 
 const SHOTS = process.env.RRA_TRENDS_SHOTS ?? "";
 const TOPIC = "궤도 틀림 자동 감지";
@@ -90,6 +91,7 @@ test.describe("넓은 화면", () => {
     const head = fs.readFileSync(file).subarray(0, 40).toString("latin1");
     expect(head.startsWith("PK")).toBe(true);
     expect(head).toContain("mimetype");
+    await expectBoxNeverCovers(page);
 
     // 내 보고서 목록에 남는다
     await nav.getByRole("link", { name: "연구동향보고서" }).click();

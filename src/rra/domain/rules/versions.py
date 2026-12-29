@@ -76,7 +76,7 @@ class Piece:
     bold: tuple[str, ...] | None = None
 
 
-MIN_MERGED_CHARS = 4  # 이보다 짧은 문장은 다른 글 속에 우연히 들어 있을 수 있다
+MIN_MERGED_CHARS = 10  # 이보다 짧은 문장은 다른 글 속에 우연히 들어 있을 수 있다
 
 
 def section_from_pieces(section: Section, pieces: Sequence[Piece]) -> Section:
@@ -87,7 +87,8 @@ def section_from_pieces(section: Section, pieces: Sequence[Piece]) -> Section:
     - 나눈 뒤 조각: 글이 원래 문장에 그대로 있으면 근거를 이어받고, 아니면 제안자가 쓴 새 문장.
     - ref 를 모르는 문단: 같은 글의 남은 문장이 있으면 그것(`section_from_texts` 와 같다), 아니면
       새 문장(proposer_input, 근거 없음).
-    - 사라진 문장의 글이 고친·새 문단에 그대로 들어 있으면(합침) 그 근거를 더한다.
+    - 사라진 문장의 글이 고친·새 문단에 그대로 들어 있으면(합침) 그 근거를 더한다. 그 문단에 전부터
+      있던 말이면 합친 것이 아니다 — 남의 근거가 붙지 않게.
     """
     old = section.sentences
     keys = [_match_key(s.text) for s in old]
@@ -127,8 +128,9 @@ def section_from_pieces(section: Section, pieces: Sequence[Piece]) -> Section:
         origin: SentenceOrigin = "proposer_input"
         if prev is not None and found is not None and (not found[1] or key in keys[found[0]]):
             evidence, origin = list(prev.evidence), "proposer_edit"
+        before = keys[found[0]] if found is not None else ""
         for i in lost:
-            if keys[i] in key and (found is None or i != found[0]):
+            if (found is None or i != found[0]) and key.count(keys[i]) > before.count(keys[i]):
                 evidence += [e for e in old[i].evidence if e not in evidence]
                 origin = "proposer_edit"
         out.append(Sentence(text=p.text, evidence=evidence, origin=origin, bold=list(p.bold or ())))

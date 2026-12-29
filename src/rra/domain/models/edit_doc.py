@@ -16,8 +16,11 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-MAX_TEXT = 20_000  # 글 조각 하나 (칸별 상한은 config/editor.yaml — 이것은 요청 크기 방어)
-MAX_BLOCKS = 400
+# 요청 크기의 방어선. 저장된 글은 이 안에 늘 들어와야 한다(넘으면 문서가 열리지 않는다) — 사람이
+# 지킬 칸별 상한은 config/editor.yaml, 몸통 전체는 max_body_bytes.
+MAX_TEXT = 1_000_000  # 글 조각 하나
+MAX_SENT_BLOCKS = 5000  # 칸 하나의 블록·문단 하나의 조각
+MAX_BLOCKS = 400  # 설정이 허용할 수 있는 문단 수
 MAX_ROWS = 400
 MAX_CELLS = 64
 
@@ -43,7 +46,7 @@ class EditRun(_Model):
     bold: bool = False
 
 
-Runs = Annotated[list[EditRun], Field(max_length=MAX_BLOCKS)]
+Runs = Annotated[list[EditRun], Field(max_length=MAX_SENT_BLOCKS)]
 
 
 class EditParagraph(_Model):
@@ -66,7 +69,7 @@ class EditList(_Model):
     kind: Literal["list"] = "list"
     id: BlockId
     ordered: bool = False
-    items: list[Runs] = Field(default_factory=list, max_length=MAX_BLOCKS)
+    items: list[Runs] = Field(default_factory=list, max_length=MAX_SENT_BLOCKS)
 
 
 class EditColumn(_Model):
@@ -112,7 +115,7 @@ class EditFigure(_Model):
     kind: Literal["figure"] = "figure"
     id: BlockId
     source: Literal["figure", "photo"] = "figure"
-    caption: str = Field(default="", max_length=2000)
+    caption: str = Field(default="", max_length=MAX_TEXT)
     figure_id: str = Field(default="", max_length=80)
 
 
@@ -128,7 +131,7 @@ class EditAllow(_Model):
     blocks: list[BlockKind] = Field(default_factory=lambda: ["paragraph"])
     bold: bool = False
     max_blocks: int = Field(default=MAX_BLOCKS, ge=1, le=MAX_BLOCKS)  # 문단 수(표는 행 수)
-    max_chars: int = Field(default=4000, ge=1, le=MAX_TEXT)  # 문단·표 칸 하나의 글자 수
+    max_chars: int = Field(default=4000, ge=1, le=20_000)  # 문단·표 칸 하나의 글자 수
 
 
 class EditCell(_Model):
@@ -165,8 +168,9 @@ class LeftoverCell(_Model):
 
 
 class EditLeftover(_Model):
-    """글이 바뀐 새 버전이 생겨 얹지 못한, 저장하지 않은 이전 글."""
+    """지금 문서 위에 얹지 못한, 저장하지 않은 이전 글 한 묶음."""
 
+    id: str = ""
     base_version: int
     saved_at: str = ""
     cells: list[LeftoverCell] = Field(default_factory=list)
@@ -189,7 +193,7 @@ class EditDoc(_Model):
     reason: str = ""
     notices: list[EditNotice] = Field(default_factory=list)
     working: EditWorking | None = None
-    leftover: EditLeftover | None = None
+    leftover: list[EditLeftover] = Field(default_factory=list)  # 새 것 먼저
     cells: list[EditCell] = Field(default_factory=list)
 
     def cell(self, key: str) -> EditCell | None:
@@ -200,7 +204,7 @@ class CellPatch(_Model):
     """화면이 보내는 칸 하나 — 칸을 통째로."""
 
     key: CellKey
-    blocks: list[EditBlock] = Field(default_factory=list, max_length=MAX_BLOCKS)
+    blocks: list[EditBlock] = Field(default_factory=list, max_length=MAX_SENT_BLOCKS)
 
 
 # ── 서버에만 있는 것 ────────────────────────────────────────
@@ -228,8 +232,10 @@ class EditMemo(BaseModel):
     screen: str = ""  # 마지막으로 저장한 화면
     screen_from: int = 0  # 그 화면이 이어서 저장하기 시작한 번호
     seq: int = 0  # 그 화면이 보낸 마지막 순번
-    leftover: EditLeftover | None = None
+    leftover: list[EditLeftover] = Field(default_factory=list)  # 새 것 먼저
     last_save: LastSave | None = None
+    outside: dict[str, str] = Field(default_factory=dict)  # 기존 ④ 화면에서 이어받은 {칸: 글}
+    broken: bool = False  # 기록 파일이 깨져 새로 시작했다 — 다음 [저장]·버리기까지 알린다
 
 
 # ── 설정 ──────────────────────────────────────────────────
@@ -237,6 +243,8 @@ class EditorSettings(_Model):
     """`config/editor.yaml`. documents = {문서 종류: {칸 모양: 허용 꾸밈}}."""
 
     enabled: bool = False
+    # 저장 요청 몸통의 상한 — 글 칸 하나를 허용한 만큼 가득 채워도 들어가야 한다
+    max_body_bytes: int = Field(default=6 * 1024 * 1024, ge=64 * 1024, le=20 * 1024 * 1024)
     documents: dict[str, dict[Literal["line", "lines", "table", "choice"], EditAllow]] = Field(
         default_factory=dict
     )
@@ -245,6 +253,20 @@ class EditorSettings(_Model):
     @classmethod
     def _none_is_default(cls, data: Any) -> Any:
         return {} if data is None else data
+
+    @model_validator(mode="after")
+    def _body_holds_a_full_cell(self) -> EditorSettings:
+        for kind, shapes in self.documents.items():
+            for shape in ("line", "lines"):
+                allow = shapes.get(shape)  # type: ignore[call-overload]
+                need = (
+                    allow.max_blocks * (allow.max_chars * 3 + 200) if allow else 0
+                )  # 한글 3바이트
+                if need > self.max_body_bytes:
+                    raise ValueError(
+                        f"config/editor.yaml max_body_bytes: {kind}.{shape} 한 칸({need})보다 작다"
+                    )
+        return self
 
     def allow(self, kind: str, shape: Shape) -> EditAllow:
         found = self.documents.get(kind, {}).get(shape)  # type: ignore[call-overload]

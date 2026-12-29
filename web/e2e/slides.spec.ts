@@ -9,6 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createRun, expectNoRunWord, loginStaff } from "./helpers";
 import { expectNoInternalIds } from "./helpers-text";
+import { expectBoxNeverCovers } from "./helpers-ratings";
 
 const SHOTS = process.env.RRA_SLIDES_SHOTS ?? "";
 const ARTICLE_27 = ["연구기간 및 연구범위", "연구과제 수행 방법", "연구성과에 대한 실용화 방안", "관계부서의 협조가 필요한 사항"];
@@ -90,6 +91,7 @@ test("과제 폴더 → 착수보고회 발표자료 → 글머리 고치기 →
   expect(download.suggestedFilename()).toMatch(/\.pptx$/);
   const file = await download.path();
   expect(fs.readFileSync(file).subarray(0, 2).toString("latin1")).toBe("PK");
+  await expectBoxNeverCovers(page);
 
   // 과제 폴더에 발표자료가 달린다
   await page.goto(`/projects/${projectId}`);

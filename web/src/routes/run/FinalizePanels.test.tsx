@@ -12,6 +12,7 @@ import { mockFetch, problem, renderWithProviders } from "@/test/utils";
 import type { FeatureManifest, PanelSlotProps } from "@/app/feature";
 import { RegistryProvider } from "@/app/RegistryProvider";
 import { buildRegistry } from "@/app/registry";
+import { dropRatings, takeRating } from "@/features/ratings/ask";
 import Finalize from "./Finalize";
 import RunLayout from "./RunLayout";
 import draftFx from "@/test/fixtures/draft.json";
@@ -211,6 +212,19 @@ describe("⑥ 최종 마무리 — 별첨 알림", () => {
     const status = screen.getByText(/v3 파일 생성/);
     expect(status).toHaveTextContent("렌더 점검 알림 3건");
     expect(status).not.toHaveTextContent("별첨");
+  });
+
+  it("내려받은 뒤에만 제안서로 평가 신호를 보낸다 — 실패하면 묻지 않는다 (ADR 0131)", async () => {
+    dropRatings();
+    const answers = [() => problem(500, "실패"), finalizeResponse({ ...checkFx })];
+    show(NONE, { [`/v1/runs/${id}/finalize`]: () => answers.shift()!() });
+    const button = await screen.findByRole("button", { name: /HWPX 내려받기/ });
+    await userEvent.click(button);
+    await waitFor(() => expect(answers).toHaveLength(1));
+    await waitFor(() => expect(screen.getByRole("button", { name: /HWPX 내려받기/ })).toBeEnabled());
+    expect(takeRating()).toBeUndefined();
+    await userEvent.click(screen.getByRole("button", { name: /HWPX 내려받기/ }));
+    await waitFor(() => expect(takeRating()).toEqual({ source: "run", id }));
   });
 
   it("별첨이 없는 응답이면 종전 문구 그대로", async () => {

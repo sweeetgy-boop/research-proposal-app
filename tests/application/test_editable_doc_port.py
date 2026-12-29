@@ -3,20 +3,23 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from typing import Any
 
 import pytest
 
 from rra.adapters.editing import FileEditMemo, InMemoryEditableDoc, InMemoryEditMemo
+from rra.adapters.editing import memo as memo_file
 from rra.application.ports.editable_doc import (
     EditableDocPort,
     EditMemoPort,
     EditMissing,
     EditRaced,
+    EditUnavailable,
 )
 from rra.domain.models.draft import Section, Sentence
-from rra.domain.models.edit_doc import EditMemo, EditParagraph, EditRun
+from rra.domain.models.edit_doc import EditLeftover, EditMemo, EditParagraph, EditRun, LeftoverCell
 from rra.domain.rules import edit_map
 from tests.entrypoints.editor_helpers import PLAN_VALUES, drafted, editor_app
 from tests.entrypoints.test_projects_api import client_for, staff
@@ -202,4 +205,58 @@ def test_file_memo_is_private_and_survives_a_broken_file(tmp_path):
     path = tmp_path / "editor_working.json"
     assert path.stat().st_mode & 0o777 == 0o600
     path.write_text("{", "utf-8")
-    assert memos.load("o", "r") == EditMemo()
+    found = memos.load("o", "r")
+    assert found.broken and found.cells == {}
+    assert found.rev > 1_000_000_000_000  # 전에 준 번호와 겹치지 않는다
+    assert memos.load("o", "r") == found  # 새 번호가 바로 적혔다
+    assert [p.read_text("utf-8") for p in tmp_path.glob("*.corrupt-*")] == ["{"]
+
+
+def test_file_memo_saves_the_readable_part(tmp_path):
+    memos = FileEditMemo(lambda owner, ref: tmp_path)
+    good = [EditParagraph(id="n:1", runs=[EditRun(text="살릴 글")])]
+    memos.save("o", "r", EditMemo(rev=7, cells={"purpose": good, "method": good}, screen="a"))
+    path = tmp_path / "editor_working.json"
+    data = json.loads(path.read_text("utf-8"))
+    data["cells"]["method"][0]["kind"] = "nothing"
+    path.write_text(json.dumps(data), "utf-8")
+    found = memos.load("o", "r")
+    assert found.cells == {"purpose": good} and found.broken and found.rev > 7
+    assert found.screen == "" and len(list(tmp_path.glob("*.corrupt-*"))) == 1
+
+
+def test_file_memo_reads_what_a_newer_version_wrote(tmp_path):
+    memos = FileEditMemo(lambda owner, ref: tmp_path)
+    left = EditLeftover(id="l1", base_version=1, cells=[LeftoverCell(key="purpose", text="글")])
+    memo = EditMemo(rev=7, cells={"purpose": new("글"), "method": new("글")}, leftover=[left])
+    memos.save("o", "r", memo)
+    path = tmp_path / "editor_working.json"
+    data = json.loads(path.read_text("utf-8"))
+    data["new"] = data["leftover"][0]["new"] = data["leftover"][0]["cells"][0]["new"] = 1
+    for blocks in data["cells"].values():
+        blocks[0]["new"] = blocks[0]["runs"][0]["new"] = {"a": 1}
+    path.write_text(json.dumps(data), "utf-8")
+    assert memos.load("o", "r") == memo and not list(tmp_path.glob("*.corrupt-*"))
+
+
+def test_file_memo_read_error_is_not_an_empty_record(tmp_path, monkeypatch):
+    memos = FileEditMemo(lambda owner, ref: tmp_path)
+    memos.save("o", "r", EditMemo(rev=3))
+
+    def fail(*a):
+        raise OSError(24, "too many open files")
+
+    monkeypatch.setattr(memo_file, "read_json", fail)
+    with pytest.raises(EditUnavailable):
+        memos.load("o", "r")
+    monkeypatch.setattr(memo_file, "write_json", fail)
+    with pytest.raises(EditUnavailable):
+        memos.save("o", "r", EditMemo())
+    monkeypatch.undo()
+    assert memos.load("o", "r").rev == 3
+
+
+def test_store_without_folders_keeps_the_record_in_memory():
+    memos = FileEditMemo(lambda owner, ref: None)
+    memos.save("o", "r", EditMemo(rev=3))
+    assert memos.load("o", "r").rev == 3
