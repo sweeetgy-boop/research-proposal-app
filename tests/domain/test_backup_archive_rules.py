@@ -10,8 +10,10 @@ from rra.domain.rules.backup_archive import (
     extra_file,
     inside_store,
     is_scratch,
+    is_torn,
     listing_file,
     notifications_file,
+    restorable,
     runs_file,
     safe_relpath,
     sidecar,
@@ -109,3 +111,8 @@ def test_photo_store_paths_and_strays():
     assert inside_store("local/runs/r/a.jpg")
     assert not any(inside_store(rel) for rel in ("../a.jpg", "a/../../b", "/a.jpg"))
     assert stray_photos(["a", "b", "c"], {"b"}) == ["a", "c"] and stray_photos([], {"b"}) == []
+
+
+def test_torn_and_restorable_photos():
+    assert is_torn(1, 2) and not is_torn(2, 2) and not is_torn(3, 2)
+    assert [restorable(size, 2) for size in (None, 1, 2, 3)] == ["missing", "short", "ok", "larger"]
