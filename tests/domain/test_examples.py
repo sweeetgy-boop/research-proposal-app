@@ -171,6 +171,8 @@ def test_view_is_neutral_and_marked():
     assert [(o.label, o.checked) for o in by["유형"].options] == [("가", False), ("나", True)]
     assert by["사람"].table.rows == (("책임", ""),)
     assert by["사람"].table.row_titles is False
+    assert by["사람"].note == "성명: 비워 둠"  # 비워 두는 열의 안내
+    assert by["금액"].note == ""
     # 정해진 행이 있는 표는 행 이름이 첫 열
     assert by["금액"].table.columns == ("구분", "금액")
     assert by["금액"].table.rows == (("장비", ""), ("여비", "10"))

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 
 import pytest
 
@@ -72,6 +73,7 @@ async def test_list_and_bundle(tmp_path):
         await staff(c)
         rows = (await c.get("/v1/examples")).json()["examples"]
         assert [r["id"] for r in rows] == ["platform-lighting"]
+        assert "지어낸" in rows[0]["summary"]
         assert MARK in rows[0]["title"] and rows[0]["mark"] == MARK
         labels = ["연구과제 제안서", "타당성 검토서", "연구계획서", "예상 성과(안)"]
         assert [d["label"] for d in rows[0]["documents"]] == labels
@@ -118,6 +120,26 @@ async def test_broken_file_only_breaks_the_example(tmp_path, caplog):
             assert r.json()["detail"].startswith("예시를 불러오지 못했습니다")
             assert "yaml" not in r.text and "title" not in r.json()["detail"]
     assert "examples.unreadable" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "text", ["sections: 2027-02-30", "sections: !!int xx", "sections: " + "[" * 5000, "키: ["]
+)
+async def test_second_broken_bundle_does_not_hide_the_good_one(tmp_path, text):
+    settings = make_settings(tmp_path)
+    good = settings.config_dir / "examples" / "platform-lighting"
+    broken = good.with_name("a-broken")  # 이름순으로 먼저 읽힌다
+    shutil.copytree(good, broken)
+    (broken / "proposal.yaml").write_text(text, encoding="utf-8")
+    from rra.composition import build_api
+
+    async with client_for(build_api(settings)) as c:
+        await staff(c)
+        r = await c.get("/v1/examples")
+        assert r.status_code == 200, r.text
+        assert [e["id"] for e in r.json()["examples"]] == ["platform-lighting"]
+        assert (await c.get(EXAMPLE)).status_code == 200
+        assert (await c.get("/v1/examples/a-broken")).status_code == 503
 
 
 # ── 섞이지 않는다 ───────────────────────────────────────────

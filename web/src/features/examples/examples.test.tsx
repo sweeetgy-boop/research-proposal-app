@@ -33,7 +33,7 @@ const EXAMPLE: Example = {
         section("과제명", { text: "시험 과제" }),
         section("연구목적", { group: "2. 내용", kind: "paragraphs", lines: ["첫 문단", "<b>둘째</b>"] }),
         section("과제유형", { group: "2. 내용", kind: "choice", options: [{ label: "기초", checked: false }, { label: "응용", checked: true }] }),
-        section("금액", { kind: "table", table: { columns: ["구분", "금액"], rows: [["장비", "10"]], row_titles: true } }),
+        section("금액", { kind: "table", table: { columns: ["구분", "금액"], rows: [["장비", "10"]], row_titles: true }, note: "성명: 비워 둡니다" }),
         section("서명", { kind: "blank", note: "서명 칸이라 비워 둡니다" }),
       ],
     },
@@ -67,6 +67,7 @@ describe("예시 보기 화면", () => {
     expect(screen.getByText("기초").closest("li")).toHaveTextContent("기초 — 고르지 않음");
     const table = within(screen.getByRole("region", { name: "금액 표" }));
     expect(table.getByRole("rowheader", { name: "장비" })).toBeInTheDocument();
+    expect(screen.getByText("성명: 비워 둡니다")).toBeInTheDocument(); // 표와 함께
     expect(screen.getByText("서명 칸이라 비워 둡니다")).toBeInTheDocument();
     await expectNoA11yViolations(container);
   });

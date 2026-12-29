@@ -45,6 +45,7 @@ async function readAll(page: Page, width: number) {
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
     const mark = main.getByTestId("example-mark");
     await expect(mark).toBeInViewport({ ratio: 1 });
+    expect((await mark.boundingBox())!.height, "표시 띠가 본문을 많이 가린다").toBeLessThanOrEqual(72);
     const covered = await mark.evaluate((el) => {
       const box = el.getBoundingClientRect();
       return !el.contains(document.elementFromPoint(box.left + 24, box.top + 4));

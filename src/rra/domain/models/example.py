@@ -90,7 +90,7 @@ class ExampleSection(_Model):
     lines: tuple[str, ...] = ()
     table: ExampleTable | None = None
     options: tuple[ExampleOption, ...] = ()
-    note: str = ""  # 빈칸일 때 보일 문구
+    note: str = ""  # 빈칸(표는 비워 둔 열)의 안내 문구
 
 
 class ExampleDocView(_Model):

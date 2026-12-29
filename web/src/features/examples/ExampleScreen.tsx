@@ -47,13 +47,14 @@ function DataTable({ table, label }: { table: ExampleTable; label: string }) {
 }
 
 function SectionBody({ section }: { section: ExampleSection }) {
-  if (section.note) return <p className="text-sm italic text-muted-foreground">{section.note}</p>;
+  const note = section.note && <p className="text-sm italic text-muted-foreground">{section.note}</p>;
+  if (note && !section.table) return note;
   if (section.kind === "choice") {
     return (
       <ul className="flex flex-wrap gap-x-5 gap-y-1.5 text-sm">
         {section.options.map((o) => (
           <li key={o.label} className={o.checked ? "flex items-center gap-1.5 font-semibold" : "flex items-center gap-1.5 text-muted-foreground"}>
-            {o.checked ? <SquareCheckBig aria-hidden="true" className="size-4 text-primary" /> : <Square aria-hidden="true" className="size-4" />}
+            {o.checked ? <SquareCheckBig aria-hidden="true" className="size-4 shrink-0 text-primary" /> : <Square aria-hidden="true" className="size-4 shrink-0" />}
             {o.label}
             <span className="sr-only">{o.checked ? " — 고름" : " — 고르지 않음"}</span>
           </li>
@@ -77,6 +78,7 @@ function SectionBody({ section }: { section: ExampleSection }) {
         </ul>
       )}
       {section.table && <DataTable table={section.table} label={section.title} />}
+      {note}
     </div>
   );
 }
@@ -135,10 +137,10 @@ function ExampleView({ example }: { example: Example }) {
       <div
         role="note"
         data-testid="example-mark"
-        className="sticky top-16 z-20 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-warning/30 bg-apricot px-4 py-2.5 text-sm text-foreground"
+        className="sticky top-16 z-20 rounded-lg border border-warning/30 bg-apricot px-3 py-1.5 text-xs text-foreground sm:flex sm:items-center sm:gap-3 sm:px-4 sm:py-2.5 sm:text-sm"
       >
-        <strong className="whitespace-nowrap rounded-md bg-card px-2 py-0.5 text-apricot-foreground">{example.mark}</strong>
-        <span className="min-w-0 flex-1 basis-60">{example.notice}</span>
+        <strong className="mr-1.5 whitespace-nowrap rounded-md bg-card px-1.5 text-apricot-foreground sm:mr-0 sm:px-2 sm:py-0.5">{example.mark}</strong>
+        <span className="min-w-0 sm:flex-1">{example.notice}</span>
       </div>
       <Tabs label="예시 문서" items={docs.map((d) => ({ id: d.kind, label: d.label }))} value={picked?.kind ?? ""} onChange={open} />
       {docs.map((d) => (

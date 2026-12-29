@@ -247,6 +247,25 @@ def test_budget_is_computed_by_the_app_rule(source, plan, proposal, settings):
     assert [r["rate"] for r in plan["staff"]] == [r["rate"] for r in labor]
 
 
+def test_equipment_and_schedule_match_the_proposal(plan, proposal):
+    """제안서 본문의 수량·기간 = 계획서의 장비 수량·일정의 달 수."""
+    method = " ".join(proposal["method"])
+    said = {
+        item: re.search(rf"{item} (\d+)[개대]", method).group(1)
+        for item in ("조도 센서", "제어기", "수집 장치")
+    }
+    bought = {r["item"]: r["quantity"] for r in plan["cost_equipment"]}
+    assert len(bought) == len(said)
+    for item, count in said.items():
+        assert [q for name, q in bought.items() if name.endswith(item)] == [count], item
+    months = {r["content"]: sum(k.startswith("m") for k in r) for r in plan["schedule"]}
+    measure = re.search(r"(\d+)개월 동안 자리별 밝기와 이용 현황을 측정", method).group(1)
+    trial = re.search(r"시험 장치를 (\d+)개월 동안 운영", method).group(1)
+    assert months["자리별 밝기와 이용 현황 측정"] == int(measure)
+    assert months["시험 장치 운영과 효과 비교"] == int(trial)
+    assert f"{trial}개월 운영" in plan["yearly_goals"][0]["content"]
+
+
 def test_activity_basis_text_multiplies_to_its_amount(plan):
     for row in [*plan["cost_activity"], *plan["cost_indirect"]]:
         factors = re.findall(r"([\d,]+)(?:명|회|부|천원)", row["basis"])
@@ -315,6 +334,10 @@ def test_chosen_outcomes_are_in_the_plan(picked_outcomes, plan, proposal):
 
 
 # ── 지어낸 것임이 드러나는가 ─────────────────────────────────
+def test_summary_says_it_is_invented(source):
+    assert "지어낸" in source.summary
+
+
 def test_other_projects_and_departments_say_they_are_invented(overlap, plan, proposal):
     assert all(r.title.startswith("지어낸 다른 과제") for r in overlap)
     names = [plan[k] for k in ("dept_proposer", "dept_cooperating", "dept_user")]

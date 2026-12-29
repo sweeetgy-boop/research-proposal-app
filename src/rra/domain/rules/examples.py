@@ -159,7 +159,9 @@ def _section(
     if form_rules.is_empty(section, value):
         return ExampleSection(**base, kind="text", note=cfg.empty_note)
     if section.kind == "table":
-        return ExampleSection(**base, kind="table", table=_table(section, value))
+        blanks = [c.title for c in section.columns if c.key in cfg.blank_columns]
+        note = f"{'·'.join(blanks)}: {cfg.blank_note}" if blanks else ""
+        return ExampleSection(**base, kind="table", table=_table(section, value), note=note)
     if section.kind == "paragraphs":
         return ExampleSection(**base, kind="paragraphs", lines=tuple(value))
     return ExampleSection(**base, kind="text", text=value)

@@ -18,7 +18,7 @@ export interface ExampleSection {
   lines: string[];
   table: ExampleTable | null;
   options: { label: string; checked: boolean }[];
-  /** 빈칸일 때 보일 문구 */
+  /** 빈칸(표는 비워 둔 열)의 안내 문구 */
   note: string;
 }
 export interface ExampleDoc {
