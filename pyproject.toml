@@ -339,6 +339,42 @@ forbidden_modules = ["rra.application.services", "rra.application.ports.llm",
                      "rra.application.ports.source", "rra.application.ports.live_search",
                      "rra.domain.models.project", "rra.domain.models.run"]
 
+[[tool.importlinter.contracts]]
+name = "report source reader never calls AI, HTTP or the stores"
+type = "forbidden"
+source_modules = ["rra.adapters.parsing.source_reader", "rra.adapters.parsing._source_worker",
+                  "rra.adapters.parsing._source_common", "rra.adapters.parsing._source_han",
+                  "rra.adapters.parsing._source_images", "rra.adapters.parsing._source_numbering",
+                  "rra.adapters.parsing.source_hwpx", "rra.adapters.parsing.source_hwp",
+                  "rra.adapters.parsing.source_docx", "rra.adapters.parsing.source_pdf",
+                  "rra.adapters.parsing._source_pdf"]
+forbidden_modules = ["rra.adapters.llm", "rra.adapters.runs", "rra.adapters.persistence",
+                     "rra.adapters.photos", "rra.adapters.auth", "rra.adapters.rendering",
+                     "rra.adapters.notify", "rra.adapters.vision", "httpx"]
+
+[[tool.importlinter.contracts]]
+name = "report source rules are pure — no file, no clock, no feature"
+type = "forbidden"
+source_modules = ["rra.domain.models.source_doc", "rra.domain.models.source_raw",
+                  "rra.domain.models.source_settings", "rra.domain.rules.scan_check",
+                  "rra.domain.rules.source_messages", "rra.domain.rules.source_page",
+                  "rra.domain.rules.source_script", "rra.domain.rules.source_lines",
+                  "rra.domain.rules.source_structure", "rra.domain.rules.source_text"]
+forbidden_modules = ["os", "shutil", "tempfile", "yaml", "time", "datetime", "logging", "zipfile",
+                     "httpx", "rra.domain.models.project", "rra.domain.models.run",
+                     "rra.domain.models.report_upload", "rra.domain.rules.report_upload"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "report source flow knows only its port"
+type = "forbidden"
+source_modules = ["rra.application.usecases.read_sources", "rra.application.ports.source_reader"]
+forbidden_modules = ["os", "shutil", "tempfile", "yaml", "zipfile", "rra.application.services",
+                     "rra.application.ports.llm", "rra.application.ports.repository",
+                     "rra.application.ports.run_store", "rra.domain.models.project",
+                     "rra.domain.models.run"]
+allow_indirect_imports = true
+
 # 편집 화면(ADR 0132): 저장은 조립이 넘긴 관리자의 기존 길로만 — AI·검색·출력·다른 저장소를 모른다.
 [[tool.importlinter.contracts]]
 name = "editing adapters save only through the managers they are given"
