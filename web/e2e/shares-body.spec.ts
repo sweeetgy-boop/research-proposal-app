@@ -111,8 +111,9 @@ const BODY: Record<string, string[]> = {
 };
 const NOTICE: Record<string, string[]> = {
   prior_art: [ATTORNEY],
-  invention_disclosure: [ATTORNEY],
-  patent_spec: [ATTORNEY],
+  invention_disclosure: [ATTORNEY, "작성자가 직접 적는 칸입니다"],
+  patent_spec: [ATTORNEY, "도면은 작성자가 직접 그립니다"],
+  expected_outcomes: ["문서 주인이 고른 것만"],
   // 같은 과제에 특허 문서가 있고 출원 완료 표시가 없다 → 출원 전 주의
   promo: ["홍보 단계: 시작", "공개 확인 전입니다", "출원 전"],
   slides: ["초안 — 내용을 확인한 뒤 쓰십시오"],

@@ -8,6 +8,7 @@ import pytest
 from rra.domain.models.shares import WHOLE_KEY, ShareItem
 from rra.domain.rules import share_items as reading
 from rra.domain.rules import shares as rules
+from rra.domain.rules.budget_estimate import EstimateRejected
 from rra.domain.rules.budget_share import share_items
 from tests.domain.test_budget_appendix import FULL, MIXED, PARTIAL, SETTINGS
 
@@ -194,8 +195,15 @@ def test_a_given_whole_item_does_not_double_the_whole_item():
 
 
 @pytest.mark.parametrize("broken", [[], "글", {"budget": "글"}, {"budget": {"none": 3}}])
-def test_broken_content_opens_as_an_empty_estimate(broken):
-    assert [i.key for i in share_items(broken, SETTINGS)] == KEYS
+def test_broken_content_is_rejected_not_shown_as_an_empty_estimate(broken):
+    """공유 화면은 이 예외를 "본문을 읽지 못했습니다" 로 보인다 (ADR 0127)."""
+    with pytest.raises(EstimateRejected):
+        share_items(broken, SETTINGS)
+
+
+@pytest.mark.parametrize("empty", [None, {}, {"budget": {}}])
+def test_an_empty_estimate_keeps_its_items(empty):
+    assert [i.key for i in share_items(empty, SETTINGS)] == KEYS
 
 
 def test_every_item_key_can_carry_a_comment_and_the_whole_item_is_last():

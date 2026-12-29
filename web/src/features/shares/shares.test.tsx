@@ -222,7 +222,7 @@ describe("공유 문서 화면", () => {
   });
 
   it("머리 안내 — 있으면 모두 보이고, 없으면 상자가 없다", async () => {
-    const notices = ["변리사 검토용 초안 — 출원 서류로 바로 쓰지 마십시오", "도면은 직접 그려 주십시오"];
+    const notices = ["변리사 검토용 초안 — 출원 서류로 바로 쓰지 마십시오", "도면은 작성자가 직접 그립니다"];
     const first = open(`/shares/docs/${DID}`, { [`/v1/shares/docs/${DID}`]: view({ notices }) });
     const box = await screen.findByTestId("share-notices");
     expect([...box.querySelectorAll("li")].map((li) => li.textContent)).toEqual(notices);

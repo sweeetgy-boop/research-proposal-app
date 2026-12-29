@@ -123,4 +123,39 @@ async def test_a_broken_reader_shows_no_body(people, monkeypatch):  # noqa: F811
     monkeypatch.setitem(share_items.READERS, "slides", broken)
     r = await p.b.get(f"/v1/shares/docs/{ids['doc_id']}")
     assert r.status_code == 200 and [i["key"] for i in r.json()["items"]] == ["whole"]
-    assert "ZQ" not in r.text
+    assert r.json()["notices"] == [share_items.UNREADABLE] and "ZQ" not in r.text
+
+
+UNREADABLE_DOCS = {
+    "prior_art": {"patents": "비밀 글"},
+    "patent_spec": {"claims": "비밀 글"},
+    "budget_estimate": {"budget": "비밀 글"},
+    "research_plan": {"values": "비밀 글"},
+    "expected_outcomes": {"candidates": "비밀 글"},
+}
+
+
+@pytest.mark.parametrize("kind", sorted(UNREADABLE_DOCS))
+async def test_an_unreadable_document_says_so_to_everyone(people, kind):  # noqa: F811
+    """받은 사람의 문서는 이미 걸러져 깨진 칸이 사라져 있다 — 그래도 빈 문서로 읽지 않는다."""
+    p = people
+    _, ids, _ = await share(p, kind)
+    owner = p.ctx.projects.find_doc_owner(ids["doc_id"])
+    stored = p.ctx.projects.store.load_doc(owner, ids["doc_id"])
+    p.ctx.projects.store.save_doc(stored.model_copy(update={"content": UNREADABLE_DOCS[kind]}))
+    url = f"/v1/shares/docs/{ids['doc_id']}"
+    for client, headers in ((p.b, p.hb), (p.a, p.ha), (p.admin, AUTH)):
+        r = await client.get(url, headers=headers)
+        assert r.status_code == 200 and "비밀" not in r.text
+        assert r.json()["notices"] == ["본문을 읽지 못했습니다"]
+        assert [i["key"] for i in r.json()["items"]] == ["whole"]
+
+
+async def test_control_characters_never_reach_the_notices(people):  # noqa: F811
+    p = people
+    source = {"doc_id": "own-1", "title": "지어낸\x1b[31m 배수 연구", "year": 2024}
+    meta = {"promo_source": source, "promo_stage": {"stage": "final"}}
+    _, ids, _ = await share(p, "promo", meta=meta)
+    notices = (await p.b.get(f"/v1/shares/docs/{ids['doc_id']}")).json()["notices"]
+    assert any("지어낸[31m 배수 연구" in n for n in notices)
+    assert "\x1b" not in "".join(notices)

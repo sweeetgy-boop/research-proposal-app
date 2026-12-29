@@ -20,6 +20,7 @@ NONE_KEY = "chosen"
 NONE_TITLE = "예상 성과(안)"
 NONE_CHOSEN = "고른 성과 없음"
 SOURCE_KEY = "basis_source"
+PAGE_NOTICE = "예상 성과(안)입니다. 문서 주인이 고른 것만 보이고, 확정된 성과가 아닙니다."
 SHARED_NOTICE = (
     "공유받은 예상 성과(안)입니다. 문서 주인이 고른 것만 보이고, 확정된 성과가 아닙니다."
 )

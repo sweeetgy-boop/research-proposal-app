@@ -160,22 +160,21 @@ class ShareDesk:
     # ── 본문 ───────────────────────────────────────────────
     def body(self, doc: WorkDoc, services: Mapping[str, Any] | None = None) -> SharedBody:
         """공유 문서 화면의 본문 — 주인·관리자가 열어도 **받은 사람이 보는 그대로**(허용 목록을
-        지난 것, ADR 0125·0127). `services` 는 지금 상태로 정하는 안내(`notices`)에 준다.
-        거르거나 읽지 못하면 본문 없이('문서 전체'만)."""
+        지난 것, ADR 0125·0127). 볼 수 있는지는 부르는 쪽이 `ctx.read_doc` 로 먼저 정한다.
+        받은 사람의 `doc` 은 이미 걸러져 깨진 모양을 알 수 없으므로 저장된 문서에서 다시 읽는다.
+        `services` 는 지금 상태로 정하는 안내(`notices`)에 준다. 거르거나 읽지 못하면 까닭 한 줄과
+        '문서 전체'만."""
         try:
-            seen = shared_view.shared_doc(doc, self.forms)
-            own = self.readers.get(doc.kind)
-            if own is not None:
-                body = SharedBody(share_items.finish(own(seen.content)))
-            else:
-                body = share_items.read(seen, self.forms)
+            stored = self.projects.get_doc(doc.user, doc.id)
+            body = share_items.open_body(stored, self.forms, self.readers.get(doc.kind))
             live = self.notices.get(doc.kind)
             if live is not None:  # 주인·과제는 거르기 전 문서에서 — 안내 글만 나간다
-                body = body._replace(notices=(*body.notices, *live.lines(doc, services or {})))
+                lines = live.lines(stored, services or {})
+                body = body._replace(notices=(*body.notices, *lines))
             return body
         except Exception as exc:  # noqa: BLE001 — 읽지 못한 본문은 내보내지 않는다
             logger.warning("shares.body_failed kind=%s error=%s", doc.kind, type(exc).__name__)
-            return SharedBody(share_items.finish([]))
+            return share_items.unreadable()
 
     def items(self, doc: WorkDoc) -> list[ShareItem]:
         return self.body(doc).items

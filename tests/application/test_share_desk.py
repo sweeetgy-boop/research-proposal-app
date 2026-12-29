@@ -253,9 +253,15 @@ def test_live_notices_come_after_the_stored_ones_and_failures_close_the_body():
         title="t",
         content={"stage": "final", "kinds": ["news"], "news": news},
     )
+
+    class Projects:
+        def get_doc(self, user, doc_id):
+            assert (user, doc_id) == (doc.user, doc.id)
+            return doc
+
     desk = ShareDesk(
         None,
-        None,
+        Projects(),
         None,
         None,
         SharesSettings(enabled=True),
@@ -266,4 +272,6 @@ def test_live_notices_come_after_the_stored_ones_and_failures_close_the_body():
     assert body.notices[0] == "홍보 단계: 종료" and body.notices[-1] == "안내 주의"
     assert desk.body(doc).notices[-1] == "안내 없음"
     closed = desk.body(doc, {"broken": True})
-    assert closed.notices == () and [i.key for i in closed.items] == ["whole"]
+    assert closed.notices == ("본문을 읽지 못했습니다",) and [i.key for i in closed.items] == [
+        "whole"
+    ]

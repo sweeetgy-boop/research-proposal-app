@@ -7,8 +7,11 @@ import pytest
 from rra.composition import build_forms
 from rra.domain.models.budget import DOC_KIND as BUDGET
 from rra.domain.models.form import FormSpec
+from rra.domain.models.patents import REVIEW_BANNER
 from rra.domain.models.project import WorkDoc
 from rra.domain.models.shares import WHOLE_KEY, ShareItem
+from rra.domain.models.slides import NO_CONTENT
+from rra.domain.rules import patents as patent_rules
 from rra.domain.rules import share_items as reading
 from rra.domain.rules import shared_view as sv
 from rra.domain.rules.shares import is_item_key
@@ -57,7 +60,7 @@ def doc_of(kind: str, content: dict, *, meta: dict | None = None, form_id=None) 
 
 def read(kind: str, content: dict, **kw) -> reading.SharedBody:
     """화면과 같은 길 — 허용 목록을 지난 뒤에 읽는다."""
-    return reading.read(sv.shared_doc(doc_of(kind, content, **kw), FORMS), FORMS)
+    return reading.open_body(doc_of(kind, content, **kw), FORMS)
 
 
 def table(body: reading.SharedBody) -> list[tuple[str, str, str, str]]:
@@ -73,17 +76,75 @@ def test_every_shareable_kind_has_a_reader():
     assert set(map(str, reading.READERS)) == kinds - needs_settings
 
 
+FORM_KINDS = {"feasibility_review", "plan_self_eval", "research_plan", "report"}
+BROKEN = {  # 종류마다 본문 칸의 모양이 깨진 문서
+    **{kind: {"values": 3} for kind in FORM_KINDS},
+    "refined_proposal": {"final": "비밀 글"},
+    "self_check": {"check": ["비밀 글"]},
+    "expected_outcomes": {"candidates": "비밀 글"},
+    "trend_report": {"sections": "비밀 글"},
+    "prior_art": {"patents": "비밀 글"},
+    "invention_disclosure": {"values": "비밀 글"},
+    "patent_spec": {"claims": "비밀 글"},
+    "slides": {"slides": ["비밀 글"]},
+    "promo": {"kinds": "비밀 글"},
+}
+
+
 @pytest.mark.parametrize("kind", sorted(map(str, reading.READERS)))
-@pytest.mark.parametrize("broken", [{}, {"values": 3}, {"sections": "글", "slides": [1]}])
-def test_broken_content_opens_without_an_error(kind, broken):
-    body = read(kind, broken, meta={"promo_stage": "글", "trends_catalog": 3})
-    assert body.items[-1].key == WHOLE_KEY
-    assert all(is_item_key(i.key) for i in body.items)
+def test_broken_content_is_unreadable_not_empty(kind):
+    """깨진 문서를 빈 문서로 읽으면 "찾은 선행 특허가 없습니다" 같은 틀린 안내가 나간다."""
+    contents = [BROKEN[kind]] if kind in FORM_KINDS else [BROKEN[kind], {}, {"zz": "비밀 글"}]
+    for content in contents:
+        with pytest.raises(reading.Unreadable) as caught:
+            read(kind, content)
+        assert "비밀" not in str(caught.value)
 
 
-def test_a_kind_without_a_reader_shows_nothing():
-    body = reading.read(doc_of("not_yet_a_kind", {"text": "숨은 글"}), FORMS)
-    assert table(body) == [] and body.notices == ()
+def test_an_empty_but_readable_document_is_not_called_unreadable():
+    for kind in sorted(FORM_KINDS):  # 항목 이름과 빈 글 — 화면이 빈 항목으로 접는다
+        body = read(kind, {"values": {}})
+        assert table(body) and body.notices == ()
+    body = read("promo", {"stage": "final", "kinds": []})
+    assert table(body) == [] and body.notices[-1] == reading.NOTHING_YET
+
+
+def test_readable_documents_keep_their_nothing_found_line():
+    assert patent_rules.NO_PATENTS in read("prior_art", {"patents": []}).notices
+
+
+def test_broken_meta_the_text_depends_on_is_unreadable():
+    with pytest.raises(reading.Unreadable):  # 단계를 모르면 '종료' 로 보이면 안 된다
+        read("promo", PROMO, meta={"promo_stage": "글"})
+    source = {"n": 1, "ref": "a", "title": "지어낸 자료"}
+    with pytest.raises(reading.Unreadable):  # 대조할 원본 목록이 없다
+        read("trend_report", {"sources": [source]}, meta={"trends_catalog": 3})
+
+
+def test_a_kind_without_a_reader_is_unreadable():
+    with pytest.raises(reading.Unreadable):
+        reading.read(doc_of("not_yet_a_kind", {"text": "숨은 글"}), FORMS)
+
+
+def test_the_unreadable_page_has_one_line_and_the_whole_item():
+    body = reading.unreadable()
+    assert table(body) == [] and body.notices == ("본문을 읽지 못했습니다",)
+
+
+def test_wording_fits_every_reader():
+    """주인·받은 사람·관리자가 같은 글을 본다 — 한쪽에만 맞는 말을 쓰지 않는다."""
+    slide = {"key": "a", "title": "협조", "placeholder": NO_CONTENT}
+    bodies = [
+        read("prior_art", {"patents": []}),
+        read("invention_disclosure", {"values": {"problem": ["물이 고인다."]}}),
+        read("patent_spec", {"claims": []}),
+        read("expected_outcomes", {"candidates": []}),
+        read("slides", {"slides": [slide]}),
+    ]
+    text = "\n".join(str(b) for b in bodies)
+    assert "공유받은" not in text and "주십시오" not in text.replace(REVIEW_BANNER, "")
+    assert "작성자가 직접 적는 칸입니다" in text and "작성자가 직접 채우는 칸입니다" in text
+    assert "도면은 작성자가 직접 그립니다" in text and "문서 주인이 고른 것만" in text
 
 
 # ── 서식 문서 ───────────────────────────────────────────────
@@ -282,7 +343,7 @@ def test_slides_show_bullets_table_and_basis():
             "- 조사\n- 분석\n[표] 추진일정 — 앞쪽 행만\n내용: 조사 · 비율: 30\n내용: 분석\n"
             "근거: 연구계획서 — 최종 목표 / 표: 추진일정 · 직접 적은 글머리 1개",
         ),
-        ("cooperation", "슬라이드 3", "협조", "직접 채워 주십시오\n근거 문서 없음"),
+        ("cooperation", "슬라이드 3", "협조", "작성자가 직접 채우는 칸입니다\n근거 문서 없음"),
     ]
     assert body.notices[0] == "초안 — 내용을 확인한 뒤 쓰십시오"
 
@@ -381,6 +442,15 @@ def test_too_many_items_are_gathered_in_the_last_one():
     assert "제목198\n글198" in rest.text and rest.text.endswith("제목299\n글299")
     full = items[: reading.MAX_ITEMS - 1]
     assert [i.key for i in reading.finish(full)] == [*(i.key for i in full), WHOLE_KEY]
+
+
+def test_a_made_up_key_never_takes_the_key_of_another_item():
+    keys = ["item_3", "Bad Key", "item_2", "goal", "goal", "item_5", "item_5x"]
+    out = reading.finish(ShareItem(key=k, title="t", text=k) for k in keys)[:-1]
+    got = [i.key for i in out]
+    assert len(set(got)) == len(got) and all(is_item_key(k) for k in got)
+    kept = {i.key: i.text for i in out}
+    assert all(kept[k] == k for k in ("item_3", "item_2", "goal", "item_5", "item_5x"))
 
 
 def test_odd_and_repeated_keys_keep_their_text():

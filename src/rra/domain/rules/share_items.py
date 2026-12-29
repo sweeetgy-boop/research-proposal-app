@@ -1,6 +1,6 @@
 """공유 문서 화면(`/shares/docs/…`)의 본문 읽기 — 문서 종류마다 규칙 하나 (ADR 0127). 순수 함수.
 
-    body = read(shared_doc(doc, forms), forms)   # → SharedBody(items, notices)
+    body = open_body(stored_doc, forms)   # → SharedBody(items, notices), 못 읽으면 Unreadable
 
 - **받는 것은 허용 목록(`shared_view.shared_doc`, ADR 0125)을 지난 문서뿐이다.** 여기서 거르지
   않는다 — 허용한 글을 빠짐없이 옮겨 적는 일만 한다. 주인·관리자의 공유 화면도 같은 문서를 읽는다
@@ -9,6 +9,11 @@
   글을 옮기지 않으면 `tests/entrypoints/test_share_items_api.py` 가 실패한다.
 - 항목 key 에 의견이 달린다: 내용이 바뀌어도 되도록 같은 key(서식 항목·구획·슬라이드 key, 특허의
   지문). 청구항·영상 장면은 번호가 key 라 앞의 것을 지우면 뒤의 의견이 한 칸씩 밀려 보인다.
+- 모양이 깨진 문서는 빈 화면이나 "찾은 것이 없습니다" 로 보이지 않게 `Unreadable` — 화면은
+  "본문을 읽지 못했습니다" 한 줄(`unreadable`). 거른 뒤에는 깨진 칸이 사라져 알 수 없으므로 저장된
+  문서로 본다. 안내에는 저장된 글을 싣지 않는다.
+- 글은 보는 사람(주인·받은 사람·관리자)과 무관하게 맞아야 한다 — "공유받은 …", "직접 적어
+  주십시오" 처럼 한쪽에만 맞는 말은 이 화면의 말로 바꾼다.
 - `notices` 는 머리에 늘 보이는 안내(초안 표시·변리사 검토용·홍보 단계) — 의견을 달지 않는다.
 - 길면 자르되 조용히 자르지 않는다: 항목 글은 "이하 줄임 — n자가 더 있습니다", 항목 수가 넘치면
   나머지를 마지막 항목 하나에 모은다.
@@ -20,14 +25,18 @@ import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any, NamedTuple
 
+from pydantic import BaseModel
+
 from rra.domain.models import patents as pm
 from rra.domain.models import slides as sm
 from rra.domain.models import trend_report as tm
 from rra.domain.models.form import FormSection, FormSpec
+from rra.domain.models.outcomes import OutcomesContent
 from rra.domain.models.project import DocKind, WorkDoc
 from rra.domain.models.promo import KIND_LABELS as PROMO_LABELS
+from rra.domain.models.promo import PromoContent, StageMeta
 from rra.domain.models.shares import WHOLE_KEY, WHOLE_TITLE, ShareItem
-from rra.domain.rules import outcomes_share, promo, promo_stages
+from rra.domain.rules import outcomes_share, promo, promo_stages, shared_view
 from rra.domain.rules import patents as patent_rules
 from rra.domain.rules import slides as slide_rules
 from rra.domain.rules import trend_report as trend_rules
@@ -38,9 +47,15 @@ MAX_ITEMS = 200  # 공유 보기 화면의 본문 항목 수 상한
 MAX_ITEM_TEXT = 20_000  # 항목 하나의 글자 수 상한(서식 렌더러와 같다)
 CUT_LINE = "이하 줄임"
 REST_KEY = "rest"
+UNREADABLE = "본문을 읽지 못했습니다"
+NOTHING_YET = "아직 적은 내용이 없습니다"
 SEP = " · "
 
 Forms = Mapping[str, FormSpec]
+
+
+class Unreadable(ValueError):
+    """저장된 모양이 깨져 본문을 읽을 수 없다 — 메시지에 저장된 글을 싣지 않는다."""
 
 
 class SharedBody(NamedTuple):
@@ -49,6 +64,7 @@ class SharedBody(NamedTuple):
 
 
 Reader = Callable[[WorkDoc, Forms], SharedBody]
+OwnReader = Callable[[Mapping[str, Any] | None], list[ShareItem]]
 
 
 # ── 글 조각 ─────────────────────────────────────────────────
@@ -185,7 +201,7 @@ def _self_check(doc: WorkDoc, _forms: Forms) -> SharedBody:
 
 # ── 예상 성과(안) ───────────────────────────────────────────
 def _outcomes(doc: WorkDoc, _forms: Forms) -> SharedBody:
-    return SharedBody(outcomes_share.share_items(doc.content), (outcomes_share.SHARED_NOTICE,))
+    return SharedBody(outcomes_share.share_items(doc.content), (outcomes_share.PAGE_NOTICE,))
 
 
 # ── 연구동향보고서 ──────────────────────────────────────────
@@ -223,6 +239,10 @@ def _trend(doc: WorkDoc, _forms: Forms) -> SharedBody:
 
 
 # ── 특허 문서 3종 ───────────────────────────────────────────
+INVENTOR_NOTE = "발명자·기여도는 작성자가 직접 적는 칸입니다 — 앱이 채우지 않습니다."
+DRAWINGS_NOTE = "도면은 작성자가 직접 그립니다 — 앱은 도면을 만들지 않습니다."
+
+
 def _patent_source(source: pm.PatentSource, title: str) -> ShareItem:
     label = patent_rules.SOURCE_LABELS.get(source.origin, "")
     return ShareItem(key="project", title=title, text=_source(label, source.title))
@@ -266,7 +286,7 @@ def _disclosure(doc: WorkDoc, _forms: Forms) -> SharedBody:
             _patent_source(content.source, "바탕 과제"),
             *form_items(patent_rules.DISCLOSURE_FORM, values),
         ],
-        (pm.REVIEW_BANNER, *patent_rules.disclosure_notices(content, None)),
+        (pm.REVIEW_BANNER, pm.FORM_NOTE, INVENTOR_NOTE),
     )
 
 
@@ -297,7 +317,7 @@ def _spec(doc: WorkDoc, _forms: Forms) -> SharedBody:
             for c in content.claims
         ),
     ]
-    return SharedBody(items, (pm.REVIEW_BANNER, *patent_rules.spec_notices(content, None)))
+    return SharedBody(items, (pm.REVIEW_BANNER, DRAWINGS_NOTE))
 
 
 # ── 보고회 발표자료 ─────────────────────────────────────────
@@ -309,6 +329,9 @@ def _slide_table(table: sm.SlideTable) -> list[str]:
         for row in table.rows
     ]
     return [head, *(r for r in rows if r)] if any(rows) else [head, SEP.join(table.columns)]
+
+
+ASK_WRITER = ("직접 채워 주십시오", "작성자가 직접 채우는 칸입니다")
 
 
 def _slides(doc: WorkDoc, _forms: Forms) -> SharedBody:
@@ -328,7 +351,7 @@ def _slides(doc: WorkDoc, _forms: Forms) -> SharedBody:
                 title=slide.title,
                 text=_lines(
                     *(f"- {b.text}" for b in slide.bullets if b.text.strip()),
-                    slide.placeholder if not slide.bullets else "",
+                    slide.placeholder.replace(*ASK_WRITER) if not slide.bullets else "",
                     *(_slide_table(slide.table) if slide.table is not None else ()),
                     slide_rules.notes_of(slide),
                 ),
@@ -425,11 +448,15 @@ def _rest(items: Sequence[ShareItem]) -> ShareItem:
 def finish(items: Iterable[ShareItem]) -> list[ShareItem]:
     """읽은 항목 → 화면에 보낼 항목. 맨 끝은 늘 '문서 전체'(문서 전체에 다는 의견의 자리)."""
     out: list[ShareItem] = []
+    rows = [i for i in items if i.key != WHOLE_KEY]
+    given = {i.key for i in rows}
     used = {WHOLE_KEY, REST_KEY}
-    for n, item in enumerate((i for i in items if i.key != WHOLE_KEY), 1):
+    for n, item in enumerate(rows, 1):
         key = item.key
         if not is_item_key(key) or key in used:  # 깨진 저장 값 — 글은 버리지 않는다
             key = f"item_{n}"
+            while key in used or key in given:  # 다른 항목이 쓰는 key 는 뺏지 않는다
+                key += "x"
         used.add(key)
         out.append(item.model_copy(update={"key": key}))
     if len(out) > MAX_ITEMS - 1:
@@ -438,8 +465,69 @@ def finish(items: Iterable[ShareItem]) -> list[ShareItem]:
     return [*out, ShareItem(key=WHOLE_KEY, title=WHOLE_TITLE)]
 
 
-def read(doc: WorkDoc, forms: Forms) -> SharedBody:
-    """허용 목록을 지난 문서 → 화면의 본문. 읽는 규칙이 없는 종류는 본문 없이."""
-    reader = READERS.get(doc.kind)
-    body = reader(doc, forms) if reader is not None else SharedBody([])
-    return SharedBody(finish(body.items), tuple(n for n in body.notices if n))
+# 모양을 확인할 저장 모델 — 기능 화면이 쓰는 것과 같다(거기서도 깨진 문서는 빈 문서로 열린다)
+_MODELS: dict[str, type[BaseModel]] = {
+    DocKind.EXPECTED_OUTCOMES: OutcomesContent,
+    DocKind.TREND_REPORT: tm.ReportContent,
+    DocKind.PRIOR_ART: pm.PriorArtContent,
+    DocKind.INVENTION_DISCLOSURE: pm.DisclosureContent,
+    DocKind.PATENT_SPEC: pm.SpecContent,
+    DocKind.SLIDES: sm.SlidesContent,
+    DocKind.PROMO: PromoContent,
+}
+# 그 밖의 종류에서 본문이 든 칸
+_BODY_KEYS: dict[str, str] = {DocKind.SELF_CHECK: "check", DocKind.REFINED_PROPOSAL: "final"}
+
+
+def _valid(model: type[BaseModel], value: Any) -> None:
+    try:
+        model.model_validate(value)
+    except ValueError:
+        raise Unreadable(model.__name__) from None  # 원래 예외에는 저장된 글이 들어 있다
+
+
+def check_readable(doc: WorkDoc) -> None:
+    """저장된 문서의 모양이 깨졌으면 `Unreadable`."""
+    model = _MODELS.get(doc.kind)
+    if model is not None:
+        if not set(doc.content) & set(model.model_fields):  # 아는 칸이 하나도 없다
+            raise Unreadable("empty")
+        _valid(model, doc.content)
+    elif doc.kind in _BODY_KEYS:
+        if not isinstance(doc.content.get(_BODY_KEYS[doc.kind]), Mapping):
+            raise Unreadable("body")
+    elif not isinstance(doc.content.get("values", {}), Mapping):  # 내용 없이 붙인 보고서는 된다
+        raise Unreadable("values")
+    if doc.kind == DocKind.PROMO and promo.STAGE_META_KEY in doc.meta:
+        _valid(StageMeta, doc.meta[promo.STAGE_META_KEY])  # 단계 표시가 틀리면 안 된다
+    if doc.kind == DocKind.TREND_REPORT and doc.content.get("sources"):
+        if not trend_rules.read_catalog(doc.meta):  # 대조할 원본 목록이 없으면 문장이 모두 빠진다
+            raise Unreadable("catalog")
+
+
+def read(doc: WorkDoc, forms: Forms, own: OwnReader | None = None) -> SharedBody:
+    """허용 목록을 지난 문서 → 화면의 본문. `own` 은 설정이 필요한 종류의 읽는 법(내용만 받는다)."""
+    if own is not None:
+        body = SharedBody(own(doc.content))
+    elif (reader := READERS.get(doc.kind)) is not None:
+        body = reader(doc, forms)
+    else:
+        raise Unreadable("kind")
+    notices = tuple(n for n in body.notices if n)
+    if not body.items:  # 읽었지만 빈 문서 — 까닭 없는 빈 화면을 내지 않는다
+        notices = (*notices, NOTHING_YET)
+    return SharedBody(finish(body.items), notices)
+
+
+def open_body(doc: WorkDoc, forms: Forms, own: OwnReader | None = None) -> SharedBody:
+    """저장된 문서 → 모양 확인 → 허용 목록(ADR 0125) → 읽기. 화면의 본문은 이 길로만 나간다."""
+    if own is None:
+        check_readable(doc)
+    else:
+        own(doc.content)  # 모양이 깨졌으면 여기서 예외 — 거른 뒤에는 빈 문서로 보인다
+    return read(shared_view.shared_doc(doc, forms), forms, own)
+
+
+def unreadable() -> SharedBody:
+    """읽지 못한 문서의 화면 — 까닭 한 줄과 '문서 전체'(의견의 자리)."""
+    return SharedBody(finish([]), (UNREADABLE,))
