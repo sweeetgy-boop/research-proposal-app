@@ -63,6 +63,15 @@ def test_time_grows_with_the_size(unit, ended):
     assert large < 0.02 or large < small * 12
 
 
+@pytest.mark.parametrize("unit", ["가", "구축", "을", "하고", "연구"])
+def test_plain_answer_to_a_solid_source(unit):
+    """띄어쓰기 없이 이어진 원문에 멀쩡한 답 — 답이 짧아 버려지지 않고 원문을 끝까지 읽는다."""
+    answer = "배수로 점검 체계를 2곳에 구축할 계획이다."
+    small, _ = spent((unit * SMALL)[:SMALL], answer)
+    large, _ = spent((unit * LARGE)[:LARGE], answer)
+    assert large < 0.05 or large < small * 12
+
+
 @pytest.mark.parametrize(
     "line",
     ["{i}건은 {n}명이 본다. ", "제{i}구간은 {n}mm 이상이면 갈고 {i}일마다 살핀다. "],
