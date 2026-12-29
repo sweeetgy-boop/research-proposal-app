@@ -70,6 +70,7 @@ FEATURE_PREFIXES: tuple[str, ...] = (
     "promo",
     "reports",
     "budget",
+    "editor",
     "ratings",
 )
 AI_SEGMENT = "ai"

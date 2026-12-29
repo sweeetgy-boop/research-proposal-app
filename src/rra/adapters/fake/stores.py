@@ -221,6 +221,9 @@ class InMemoryRunStore(InMemoryProjectDocs):
     def load_candidates(self, user, run_id):
         return self._candidates.get((user, run_id))
 
+    def item_dir(self, user, ref):
+        return None  # 메모리 저장소 — 폴더가 없다
+
     def save_working(self, user, run_id, data):
         self._working[(user, run_id)] = dict(data)
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
 from rra.domain.models import (
@@ -248,3 +249,9 @@ class RunStorePort(Protocol):
     def load_doc_file(self, user: str, doc_id: str, name: str) -> bytes | None: ...
 
     def list_doc_files(self, user: str, doc_id: str) -> list[str]: ...
+
+    # 편집 화면의 자동 저장 기록 (ADR 0132) — 기능이 제 파일 하나를 두는 자리
+    def item_dir(self, user: str, ref: str) -> Path | None:
+        """제안서 또는 작업 문서의 폴더(번호 꼴로 가린다). 없는 것이면 RunNotFound·DocNotFound,
+        폴더가 없는 저장소(메모리)면 None."""
+        ...

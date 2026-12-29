@@ -235,6 +235,8 @@ async def test_every_v1_route_is_probed_with_the_shared_document(people, monkeyp
         (method, r.path): r.endpoint
         for r in p.app.routes
         if r.path.startswith("/v1") and hasattr(r, "endpoint")
+        # 스위치가 꺼진 기능의 주소는 틀이 늘 404 로 답한다(`ext.block_prefixes`) — 볼 것이 없다
+        and r.endpoint.__qualname__ != "block_prefixes.<locals>.gone"
         for method in (r.methods or ()) - {"HEAD"}
     }
     listed = {

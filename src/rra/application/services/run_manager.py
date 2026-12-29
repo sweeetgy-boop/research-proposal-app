@@ -92,6 +92,7 @@ from rra.domain.models.outline import Outline
 from rra.domain.models.review import (
     EditRequest,
     EvidenceDecisionRequest,
+    SectionReplace,
     parse_sentence_id,
     sentence_id,
 )
@@ -1564,15 +1565,18 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
             await self.get_version(user, run_id, a), await self.get_version(user, run_id, b)
         )
 
-    async def save_working(self, user: str, run_id: str, data: dict[str, Any]) -> bool:
+    async def save_working(
+        self, user: str, run_id: str, data: dict[str, Any], *, marks_changed: bool = False
+    ) -> bool:
         """④ 임시 저장(autosave) — 서버 작업 사본. 편집 가능한 상태에서만. 저장했으면 True.
 
         지금 버전과 같은 글이면(편집 칸을 열었다 닫음·고쳤다 되돌림) 사본을 두지 않고, 있던 사본도
-        지운다 — "저장하지 않은 임시 편집" 으로 ⑤ 최종 검토·⑥ 마무리를 막지 않는다."""
+        지운다 — "저장하지 않은 임시 편집" 으로 ⑤ 최종 검토·⑥ 마무리를 막지 않는다. 글은 같고 굵게만
+        바뀐 편집은 이 파일로는 가릴 수 없어 부르는 쪽(편집 화면)이 `marks_changed` 로 알린다."""
         state = await self.status(user, run_id)
         if not review_flow.can_edit(state.status):
             raise WorkingRejected(review_flow.hint(state.status, "edit"))
-        if self._working_is_noop(user, run_id, state, data):
+        if not marks_changed and self._working_is_noop(user, run_id, state, data):
             self.store.clear_working(user, run_id)
             return False
         self.store.save_working(user, run_id, {**data, "saved_at": self._clock()})
@@ -3642,6 +3646,9 @@ def apply_edit_request(
         sec = by_key.get(edit.section)
         if sec is None:
             raise EditRejected(f"그런 섹션이 없습니다: {edit.section}")
+        if isinstance(edit, SectionReplace):  # 편집 화면 (ADR 0132) — 이어받기를 마친 문장
+            by_key[edit.section] = sec.model_copy(update={"sentences": list(edit.sentences)})
+            continue
         if edit.order is not None:
             try:
                 sec = reorder(sec, edit.order)
