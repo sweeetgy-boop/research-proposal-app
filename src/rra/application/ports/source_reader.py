@@ -7,11 +7,11 @@
 
 일부만 못 읽은 것(글자를 읽을 수 없는 쪽·못 옮긴 그림)은 실패가 아니다 — `SourceDoc.issues`·`lost`.
 
-code (`READ_CODES`): `empty` 빈 파일 | `unsupported` 다루지 않는 형식 | `old_format` 옛 형식(DOC 등) |
-`mismatch` 확장자와 내용이 다름 | `encrypted` 암호 | `distribution` 배포용 한글 문서 | `damaged` 깨짐 |
-`unsafe` zip 안의 경로·XML 선언이 위험함 | `too_large` 크기 상한 | `too_many_pages` 쪽 수 상한 |
-`timeout` 시간 상한 | `scanned` 모든 쪽의 글자를 읽을 수 없음 | `no_text` 글이 없음 |
-`busy` 차례가 오지 않음 | `unreadable` 그 밖.
+code (`READ_CODES`): `empty` 빈 파일 | `unsupported` 다루지 않는 형식 | `old_format` 옛 형식 |
+`mismatch` 확장자와 내용이 다름 | `encrypted` 암호 | `distribution` 배포용 한글 문서 |
+`damaged` 깨짐 | `unsafe` zip 안의 경로·XML 선언이 위험함 | `too_large` 크기 상한 |
+`too_many_pages` 쪽 수 상한 | `timeout` 시간 상한 | `scanned` 모든 쪽의 글자를 읽을 수 없음 |
+`no_text` 글이 없음 | `busy` 차례가 오지 않음 | `unreadable` 그 밖.
 """
 
 from __future__ import annotations

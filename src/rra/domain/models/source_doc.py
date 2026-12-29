@@ -39,6 +39,7 @@ LostReason = Literal[
     "over_budget",  # 그림이 너무 많거나 다시 담을 시간이 모자란다
     "linked",  # 파일 안에 없고 바깥을 가리킨다
     "chart",  # 문서 프로그램 안에서 그린 차트
+    "drawing",  # 문서 프로그램의 도형으로 그린 그림
     "embedded_object",  # 다른 프로그램의 개체
     "not_found",  # 제목(캡션)은 있는데 표·그림을 찾지 못했다
 ]
