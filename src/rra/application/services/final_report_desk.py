@@ -73,6 +73,7 @@ JOB_ID_BYTES = 6
 SAVE_TRIES = 5
 
 BUSY = "지금 이 보고서를 쓰고 있습니다. 끝나거나 멈춘 뒤에 다시 해 주십시오."
+KEPT_BY_HAND = "직접 고친 장은 그대로 두었습니다. 다시 쓰려면 그 장을 골라 주십시오."
 NO_OUTLINE = "목차를 먼저 확정해 주십시오."
 NO_SOURCES = "자료를 먼저 올려 주십시오."
 LIMIT_REACHED = "한 번에 쓸 수 있는 양을 넘어 멈췄습니다. 이어서 쓰면 남은 장부터 씁니다."
@@ -455,13 +456,17 @@ class FinalReportDesk:
         if now.work.outline is None:
             raise ReportRejected(NO_OUTLINE)
         every = {c.id: c for c in now.report.chapters}
+        mine: list[str] = []
         if chapters is None:
-            todo = [c.id for c in now.report.chapters if c.status != "written"]
+            left = [c for c in now.report.chapters if c.status != "written"]
+            # 목차가 바뀌어 다시 쓸 장이라도 사람이 고친 글이 있으면 고르지 않는 한 덮지 않는다
+            mine = [c.id for c in left if _edited(c)]
+            todo = [c.id for c in left if not _edited(c)]
         else:
             if any(c not in every for c in chapters):
                 raise ReportRejected("목차에 없는 장입니다. 새로 불러와 주십시오.")
             todo = [c for c in every if c in set(chapters)]
-        return self._start(owner, doc_id, "write", todo)
+        return self._start(owner, doc_id, "write", todo, mine)
 
     def rewrite_numbers(self, owner: str, doc_id: str) -> ReportJob:
         """고른 숫자에 걸린 문단만 다시 쓴다."""
@@ -470,7 +475,9 @@ class FinalReportDesk:
             raise ReportRejected("다시 쓸 문단이 없습니다.")
         return self._start(owner, doc_id, "numbers", [])
 
-    def _start(self, owner: str, doc_id: str, kind: JobKind, chapters: list[str]) -> ReportJob:
+    def _start(
+        self, owner: str, doc_id: str, kind: JobKind, chapters: list[str], kept: Sequence[str] = ()
+    ) -> ReportJob:
         if self._runner.is_running(job_key(doc_id)):
             raise ReportBusy(BUSY)
         claim = self.store.claim(owner, doc_id)
@@ -481,6 +488,8 @@ class FinalReportDesk:
             id=self._new_token(JOB_ID_BYTES),
             kind=kind,
             chapters=chapters,
+            skipped=list(kept),
+            message=KEPT_BY_HAND if kept else "",
             started_at=now,
             updated_at=now,
         )
@@ -612,7 +621,7 @@ class FinalReportDesk:
     ) -> None:
         """본문이 모두 끝난 뒤 — 부록·참고문헌·실용화 추진제안서·요약문. 사람이 고친 것은 둔다."""
         now = self._open(run.owner, run.doc_id)
-        if any(c.status not in ("written",) for c in now.report.chapters):
+        if any(c.status != "written" and not _edited(c) for c in now.report.chapters):
             return
         run.note(current="around", step=0, steps=0)
         page = self.settings.layout.page
@@ -802,6 +811,10 @@ def _mb(size: int) -> str:
 
 def _chapter(report: FinalReport, cid: str) -> Chapter | None:
     return next((c for c in report.chapters if c.id == cid), None)
+
+
+def _edited(chapter: Chapter) -> bool:
+    return _by_hand(b for s in chapter.sections for b in s.blocks)
 
 
 def _by_hand(blocks: Iterable[Any]) -> bool:

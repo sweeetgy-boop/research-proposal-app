@@ -358,6 +358,30 @@ async def test_writing_again_does_not_undo_what_the_user_wrote_around(env):
     assert report.summary.content
 
 
+async def test_a_new_outline_does_not_overwrite_what_the_user_wrote(env):
+    did = await env.ready()
+    env.desk.write(ME, did)
+    await env.done(did)
+
+    def change(content):
+        for c in content["chapters"][1:3]:
+            c["sections"][0]["blocks"][0]["text"] = f"내가 고친 {c['id']}"
+
+    env.edit(did, change)
+    plan = (await env.desk.outline(ME, did)).plan.model_copy(deep=True)
+    moved = plan.chapters[1].sections[0].units.pop()
+    plan.chapters[2].sections[0].units.append(moved)
+    await env.desk.confirm(ME, did, base_version=env.version(did), plan=plan)
+    assert [c.status for c in env.report(did).chapters][1:3] == ["planned", "planned"]
+    env.desk.write(ME, did)
+    job = await env.done(did)
+    assert job.status == "done" and job.skipped == ["c2", "c3"] and "직접" in job.message
+    assert {"내가 고친 c2", "내가 고친 c3"} <= set(texts(env.report(did)))
+    env.desk.write(ME, did, ["c2"])  # 고르면 다시 쓴다
+    assert (await env.done(did)).done == ["c2"]
+    assert "내가 고친 c2" not in texts(env.report(did))
+
+
 async def test_a_paragraph_the_user_changed_is_not_rewritten_for_a_number(env):
     did = await env.ready()
     env.desk.write(ME, did)
