@@ -1,4 +1,4 @@
-/** 고른 문단을 AI 로 고치기 — 모양은 `docs/contracts/editor.md` 8절(서버 `domain/models/edit_rewrite.py`).
+/** 고른 문단을 AI 로 고치기 — 모양은 `docs/contracts/editor.md` 9절(서버 `domain/models/edit_rewrite.py`).
  *  후보·차이·알림은 모두 서버가 준 것을 그대로 보인다. 화면에서 다시 셈하지 않는다. 저장하지 않는다. */
 import { request } from "@/api/client";
 

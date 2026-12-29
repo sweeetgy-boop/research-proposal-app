@@ -267,9 +267,9 @@ class RewriteSettings(_Model):
     context_chars: int = Field(default=3000, ge=0, le=20_000)  # 함께 보이는 다른 칸의 글
     ground_chars: int = Field(default=1500, ge=0, le=10_000)  # 근거 자료 하나에서 보이는 글
     max_tokens: int = Field(default=8000, ge=500, le=8192)
-    actions: dict[
-        Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,29}$")], RewriteAction
-    ] = Field(default_factory=dict)
+    actions: dict[Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,29}$")], RewriteAction] = Field(
+        default_factory=dict
+    )
 
     @model_validator(mode="after")
     def _has_actions(self) -> RewriteSettings:
