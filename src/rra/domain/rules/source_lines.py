@@ -25,9 +25,9 @@ _NO_SPACE_AFTER = frozenset("([{〈《「『【〔")
 # 글 사이에 있던 것의 자리 (한글·워드). 파일의 글에는 없는 글자다
 SEEN = "\x1e"  # 보이는 것이 있었다 — 그림·도형·글상자
 GONE = "\x1f"  # 보이지 않는 것이 있었다 — 지운 글·숨긴 글·각주 표시
-_DIGITS_BEFORE = re.compile(r"[\d.,\-−–±]$")
+_DIGIT_BEFORE = re.compile(r"[\d.,\-−–±]")
 _DIGITS_AFTER = re.compile(r"[.,]?\d")
-_GAP = re.compile(r"[ \x1e\x1f]*[\x1e\x1f][ \x1e\x1f]*")
+_GAP = re.compile(r"[ \x1e\x1f]+")
 
 
 @dataclass(frozen=True)
@@ -45,9 +45,12 @@ def settle(text: str) -> tuple[str, int]:
 
     def fill(m: re.Match[str]) -> str:
         nonlocal doubts
+        if SEEN not in m[0] and GONE not in m[0]:
+            return m[0]
         if SEEN in m[0] or " " in m[0]:
             return " "
-        if _DIGITS_BEFORE.search(text, 0, m.start()) and _DIGITS_AFTER.match(text, m.end()):
+        before = m.start() > 0 and _DIGIT_BEFORE.match(text, m.start() - 1)
+        if before and _DIGITS_AFTER.match(text, m.end()):
             doubts += 1
             return " "
         return ""

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from rra.domain.models.source_raw import PageStat, StructureSettings
@@ -108,6 +110,14 @@ def margin(texts: list[str], top: bool = True, place: float = 40) -> list[source
 def kinds(texts: list[str], **more) -> list[str | None]:
     found = source_page.running(margin(texts, **more), len(texts))
     return [found.get((n, n)) for n in range(1, len(texts) + 1)]
+
+
+def test_long_text_does_not_take_long():
+    """자리마다 앞의 글을 다시 훑지 않는다."""
+    for text in ("1\x1f" * 100_000, " " * 100_000 + "가\x1f"):
+        start = time.process_time()
+        source_lines.settle(text)
+        assert time.process_time() - start < 5  # 훑으면 1분이 넘는다
 
 
 def test_chapter_titles_are_not_a_header():

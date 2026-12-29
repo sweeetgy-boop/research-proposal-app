@@ -10,6 +10,7 @@ import random
 import pytest
 
 from rra.adapters.parsing import _source_pdf as geo
+from rra.adapters.parsing import source_pdf
 from tests.adapters.test_source_formats import BODY, old_hangul, wp
 from tests.adapters.test_source_pdf_shapes import LONG, Paper, cells
 from tests.adapters.test_source_shapes import (
@@ -192,6 +193,17 @@ def test_numbers_that_almost_touch_across_a_line_stay_in_their_cells():
     paper.text(130.2 - paper.face.text_length("1,234", 10), 297, "1,234", 10)
     paper.text(131.7, 297, "5,678", 10)
     assert cells(paper.read()) == [[["가", "나"], ["1,234", "5,678"]]]
+    # 파일이 두 수를 한 줄로 적었어도 — 빈칸 없이 자리만 벌어져 있다
+    chars = [{"c": c, "bbox": (5 * n + 2 * (n > 2), 0, 5 * n + 5 + 2 * (n > 2), 10)}
+             for n, c in enumerate("123456")]  # fmt: skip
+    line = {"dir": (1, 0), "spans": [{"size": 10, "chars": chars}]}
+    boxes = [((0, 0, 16, 10), []), ((16, 0, 32, 10), [])]
+    parts, over = source_pdf._split(line, [((0, 0, 32, 10), boxes)])
+    assert ["".join(c["c"] for s in p["spans"] for c in s["chars"]) for p in parts.values()] == [
+        "123",
+        "456",
+    ]
+    assert over == 0
 
 
 @pytest.mark.parametrize("shift", [0.0, 0.3])
