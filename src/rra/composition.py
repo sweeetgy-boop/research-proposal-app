@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
+from rra.adapters import system
 
 from rra.config_loader import (
     CREDENTIALS,
@@ -198,7 +199,7 @@ def build_repository(embedding, settings: Settings | None = None):
 
 def build_db_maintenance(settings: Settings | None = None, *, repo=None):
     """DB 유지보수 유스케이스 (재색인, 백업). repo 를 주면 그대로 쓴다(테스트용)."""
-    from rra.adapters.backup import BackupFiles
+    from rra.adapters.backup import BackupFiles, BackupShelf
     from rra.application.usecases.maintain_db import BackupDatabase, ReindexDocuments
 
     settings = settings or load_settings()
@@ -207,6 +208,8 @@ def build_db_maintenance(settings: Settings | None = None, *, repo=None):
     photos = build_photo_store(settings)
     sweep = build_photo_sweep(settings, store=photos)
     return ReindexDocuments(repo), BackupDatabase(
+        shelf=BackupShelf(),  # 사본 옆 파일·사진 창고·보관 정리 (ADR 0139)
+        clock=system.local_now,
         repo,
         extra_files=[*_korail_web_backup_files(settings), *_form_template_backup_files(settings)],
         photos=photos,  # 현황 사진(ADR 0086): 창고 photos/ + 사본별 목록
