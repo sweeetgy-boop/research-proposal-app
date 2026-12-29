@@ -349,41 +349,49 @@ def test_paragraph_numbers_stay_unique_when_ids_repeat():
     assert ids[0] == "n:1" and len(set(ids)) == 5
 
 
+def quickest(work):
+    """세 번 가운데 가장 빠른 CPU 시간 — 재는 동안 메모리 정리가 끼면 값이 몇 배로 튄다."""
+    best = 9e9
+    gc.collect()
+    gc.disable()
+    try:
+        for _ in range(3):
+            start = time.process_time()
+            work()
+            best = min(best, time.process_time() - start)
+    finally:
+        gc.enable()
+    return best
+
+
+# 절대 시간 대신 크기를 4배로 늘렸을 때의 비율 — 비례하면 4배, 제곱이면 16배다. 가운데서 가른다
+def in_proportion(small, large):
+    return large < 9 * small + 0.1
+
+
 @pytest.mark.parametrize(
     "fill", ["*" * 4000, "가\n" + "\n" * 3998, "가 ** " * 800, "(출처: a:b," * 400]
 )
 def test_largest_cell_takes_time_in_proportion(fill):
-    """상한까지 채운 칸(4,000자 × 200문단). 절대 시간 대신 100문단일 때와의 비율 — 제곱이면 4배."""
+    """상한까지 채운 칸(4,000자 × 200문단)."""
     sections = base()
     cells = cells_of(sections, max_chars=4000, max_blocks=200)
 
     def seconds(n):
         blocks = [para(f"n:{i}", fill) for i in range(n)]
-        best = 9e9
-        for _ in range(3):
-            start = time.process_time()
-            apply_to_sections(sections, 3, cells, {"method": blocks})
-            best = min(best, time.process_time() - start)
-        return best
+        return quickest(lambda: apply_to_sections(sections, 3, cells, {"method": blocks}))
 
-    assert seconds(200) < 3 * seconds(100) + 0.05
+    assert in_proportion(seconds(50), seconds(200))
 
 
 def test_numbering_many_lines_takes_time_in_proportion():
     cell = cells_of(base(), shape="line", max_chars=20_000)["method"]
 
     def seconds(n):
-        # 메모리 수집은 앞선 시험이 남긴 객체 수만큼 걸리고 긴 쪽에만 매번 낀다 — 재는 동안만 멈춘다
-        gc.collect()
-        gc.disable()
-        try:
-            start = time.process_time()
-            edit_map.flatten(cell, [para("n:1", "가\n" * n)])
-            return time.process_time() - start
-        finally:
-            gc.enable()
+        block = para("n:1", "가\n" * n)
+        return quickest(lambda: edit_map.flatten(cell, [block]))
 
-    assert min(seconds(16_000) for _ in range(3)) < 3 * min(seconds(8_000) for _ in range(3)) + 0.05
+    assert in_proportion(seconds(4_000), seconds(16_000))
 
 
 def test_choice_block_in_a_text_cell_is_rejected():
