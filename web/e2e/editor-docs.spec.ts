@@ -57,6 +57,12 @@ async function sameEverywhere(page: Page, ref: string, file: string) {
   }
   return lines;
 }
+/** docs/history/screens 에 두는 그림 — RRA_EDITOR_SHOTS 를 줄 때만 */
+const shot = async (page: Page, name: string) => {
+  if (!process.env.RRA_EDITOR_SHOTS) return;
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: path.join(process.env.RRA_EDITOR_SHOTS, `${name}.png`), fullPage: true });
+};
 const SAID = " 화면에서 이어 쓴 말이다.";
 
 test("연구동향보고서 — 출처 번호는 문단에 붙어 다니고, 출처 없는 새 문장은 까닭과 함께 저장되지 않는다", async ({ page }) => {
@@ -92,6 +98,7 @@ test("연구동향보고서 — 출처 번호는 문단에 붙어 다니고, 출
   await add(page, key, SAID);
   await save(page);
   const lines = await sameEverywhere(page, ref, `/v1/trends/${ref}/hwpx`);
+  await shot(page, "2026-12-30-editor-docs-trend");
   // 화면의 문단 + 번호 = 파일의 줄
   for (const p of await boxOf(page, key).locator(":scope > p").all()) expect(lines.join("\n")).toContain(`${(await p.textContent())!.trim()} ${await p.getAttribute("data-mark")}`);
 
@@ -139,6 +146,7 @@ test("특허 문서 셋 — 발명자 칸은 잠겨 있고, 저장하면 부호 
   await save(page);
   await expect(cellOf(page, "check")).toContainText("987"); // 보기만 하는 점검 칸이 저장한 글로 다시 보인다
   const file = await sameEverywhere(page, spec, `/v1/patents/${spec}/hwpx`);
+  await shot(page, "2026-12-30-editor-docs-spec");
   const count = await boxOf(page, "claims").locator(":scope > p").count();
   expect(file).toContain(`【청구항 ${count}】 제1항에 있어서, 화면에서 더한 덮개를 둔 장치.`);
 });
