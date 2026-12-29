@@ -33,6 +33,7 @@ import { downloadBlob } from "./download";
 import { BackLink, card, NoticeList, td, th } from "./parts";
 import { SelfEvalView } from "./SelfEvalView";
 import { FeaturePanels } from "@/app/FeaturePanels";
+import { EditorLink } from "@/features/editor/EditorLink";
 
 const MAX_CELL_CHARS = 20_000;
 
@@ -313,6 +314,7 @@ export default function PlanDoc() {
             ? "연구개발과제 평가서(수행기준 별지 제4호서식) 항목으로 미리 점검합니다. 점수는 참고용입니다."
             : "연구계획서(세칙 별지 제3호서식). 제안서에서 옮긴 칸과 AI 초안을 고친 뒤 저장합니다."}
         </p>
+        {!isEval && <EditorLink docRef={docId} />}
       </header>
       {isEval ? (
         doc.content.eval ? (

@@ -26,6 +26,8 @@ export interface Problem {
   detail: string;
   /** 화면이 동작을 가를 때만 오는 열거값(예: mode_changed — ② 과제안 갈래 전환). 문구는 detail·lib/labels */
   code?: string;
+  /** 409 `edit_conflict` 에만 — 누가 무엇을 먼저 고쳤는가 (계약 editor.md 5절). 읽는 쪽이 모양을 확인한다 */
+  conflict?: object;
 }
 
 export type SessionKind = "admin" | "staff" | "guest";

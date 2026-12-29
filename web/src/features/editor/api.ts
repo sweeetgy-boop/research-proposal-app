@@ -1,0 +1,138 @@
+/** 편집 화면 API — 모양은 `docs/contracts/editor.md`(서버 `domain/models/edit_doc.py`). 편집기의 JSON·HTML 은 보내지 않는다. */
+import { rawRequest, request } from "@/api/client";
+
+const V = "/v1";
+const enc = encodeURIComponent;
+
+export interface Run { text: string; bold: boolean }
+export interface ParagraphBlock { kind: "paragraph"; id: string; runs: Run[]; from?: string | null; locked?: boolean }
+export interface HeadingBlock { kind: "heading"; id: string; level: number; runs: Run[] }
+export interface ListBlock { kind: "list"; id: string; ordered: boolean; items: Run[][] }
+export interface TableRow { key: string; title: string; cells: Record<string, string> }
+export interface TableBlock {
+  kind: "table";
+  id: string;
+  columns: { key: string; title: string }[];
+  rows: TableRow[];
+  fixed_rows: boolean;
+  max_rows: number;
+}
+export interface ChoiceBlock { kind: "choice"; id: string; options: { key: string; label: string }[]; multiple: boolean; selected: string[] }
+export interface FigureBlock { kind: "figure"; id: string; source: "figure" | "photo"; caption: string; figure_id: string }
+export type TextBlock = ParagraphBlock | HeadingBlock | ListBlock;
+export type Block = TextBlock | TableBlock | ChoiceBlock | FigureBlock;
+export type BlockKind = Block["kind"];
+
+export interface Allow { blocks: BlockKind[]; bold: boolean; max_blocks: number; max_chars: number }
+export interface Cell {
+  key: string;
+  title: string;
+  group: string;
+  state: "editable" | "fixed" | "computed" | "signature";
+  reason: string;
+  shape: "line" | "lines" | "table" | "choice" | "blank";
+  bullet?: string;
+  required: boolean;
+  allow: Allow;
+  blocks: Block[];
+}
+export interface Notice { code: string; cell: string; block: string; text: string; message: string }
+export interface Leftover { id: string; base_version: number; saved_at: string; cells: { key: string; title: string; text: string }[] }
+export interface EditDoc {
+  ref: string;
+  kind: string;
+  kind_label: string;
+  title: string;
+  version: number;
+  rev: number;
+  saved_at: string;
+  editable: boolean;
+  reason: string;
+  notices: Notice[];
+  working: { saved_at: string; cells: string[] } | null;
+  /** 더는 문서 위에 얹을 수 없게 된 자동 저장 글 — 새 것 먼저 */
+  leftover: Leftover[];
+  cells: Cell[];
+}
+
+export interface CellPatch { key: string; blocks: Block[] }
+export interface SaveBody { base_version: number; base_rev: number; screen: string; seq: number; cells: CellPatch[] }
+export interface Saved {
+  version: number;
+  rev: number;
+  saved: boolean;
+  /** true = 늦게 닿아 이 요청으로는 아무것도 저장하지 않았다 */
+  late: boolean;
+  saved_at: string;
+  rebased: boolean;
+  id_map: Record<string, string>;
+  notices: Notice[];
+}
+export interface Conflict {
+  kind: "version" | "working";
+  version: number;
+  rev: number;
+  saved_at: string;
+  by: "person" | "ai" | "unknown";
+  cells: { key: string; title: string }[];
+}
+
+const base = (ref: string) => `${V}/editor/${enc(ref)}`;
+
+export const openDoc = (ref: string, version?: number) => request<EditDoc>(`${base(ref)}${version ? `?version=${version}` : ""}`);
+
+/** 저장 요청은 로그인이 풀려도(401) 세션을 지우지 않는다 — 지우면 화면이 로그인 창으로 바뀌며 쓰던 글이 사라진다.
+ *  편집 화면이 스스로 "다시 로그인"을 보인다. */
+export const autosave = (ref: string, body: SaveBody, opts: { keepalive?: boolean } = {}) =>
+  request<Saved>(`${base(ref)}/working`, { method: "PUT", body, keepSessionOn401: true, ...opts });
+export const saveVersion = (ref: string, body: SaveBody) =>
+  request<Saved>(`${base(ref)}/versions`, { method: "POST", body, keepSessionOn401: true });
+/** 자동 저장해 둔 글만, 또는 남은 이전 글 하나만 버린다 */
+export const discard = (ref: string, at: { version: number; rev: number }, leftoverId?: string) => {
+  const what = leftoverId ? `what=leftover&id=${enc(leftoverId)}` : "what=working";
+  return request<{ version: number; rev: number }>(`${base(ref)}/working?base_version=${at.version}&base_rev=${at.rev}&${what}`, { method: "DELETE", keepSessionOn401: true });
+};
+export const restoreVersion = (ref: string, version: number, at: { version: number; rev: number }) =>
+  request<{ version: number; rev: number; saved: boolean }>(`${base(ref)}/restore`, {
+    method: "POST",
+    body: { version, base_version: at.version, base_rev: at.rev },
+    keepSessionOn401: true,
+  });
+
+// ── 버전 목록은 기존 주소 (계약 4절) ─────────────────────────
+export interface VersionLine { version: number; at: string; note: string }
+
+export async function listVersions(doc: Pick<EditDoc, "ref" | "kind">): Promise<VersionLine[]> {
+  if (doc.kind === "proposal") {
+    const out = await request<{ versions: { version: number; created_at?: string; description?: string; note?: string }[] }>(`${V}/runs/${enc(doc.ref)}/versions`);
+    return out.versions.map((v) => ({ version: v.version, at: v.created_at ?? "", note: v.description ?? v.note ?? "" })).reverse();
+  }
+  const out = await request<{ versions: { version: number; updated_at?: string }[] }>(`${V}/docs/${enc(doc.ref)}/versions`);
+  return out.versions.map((v) => ({ version: v.version, at: v.updated_at ?? "", note: "" })).sort((a, b) => b.version - a.version);
+}
+
+// ── 그림·사진 (보기만) ────────────────────────────────────
+/** 화면에 보일 그림·사진 — 주소와 설명 줄. 그림을 받지 못하면 설명만 보인다 */
+export interface Picture { urls: string[]; caption: string }
+export type Pictures = ReadonlyMap<string, Picture>;
+export const pictureKey = (b: Pick<FigureBlock, "source" | "figure_id">) => `${b.source}/${b.figure_id}`;
+
+export async function loadPictures(doc: EditDoc): Promise<Pictures> {
+  const out = new Map<string, Picture>();
+  const blocks = doc.cells.flatMap((c) => c.blocks).filter((b): b is FigureBlock => b.kind === "figure");
+  for (const b of blocks) {
+    if (b.source === "figure") out.set(pictureKey(b), { urls: [`${V}/runs/${enc(doc.ref)}/figures/${enc(b.figure_id)}/image?version=${doc.version}`], caption: b.caption });
+  }
+  if (!blocks.some((b) => b.source === "photo")) return out;
+  try {
+    const res = await rawRequest(`${V}/runs/${enc(doc.ref)}/photos?version=${doc.version}`);
+    const body = (await res.json()) as { groups?: { id: string; caption_line?: string; caption: string; photos: { url: string | null }[] }[] };
+    for (const g of body.groups ?? []) {
+      const urls = g.photos.flatMap((p) => (p.url ? [p.url] : []));
+      out.set(pictureKey({ source: "photo", figure_id: g.id }), { urls, caption: g.caption_line || g.caption });
+    }
+  } catch {
+    /* 사진을 못 받아도 글은 고칠 수 있다 — 설명만 보인다 */
+  }
+  return out;
+}
