@@ -9,20 +9,26 @@
 기능 데이터 묶음(`<stem>.<이름>.tar.gz`, ADR 0102)도 같은 구현으로 붙는다 — 이름과 데이터 폴더 안
 상대 경로는 조립이 정한다(오류·건의 접수 `feedback` → `feedback/reports`, 기한 알림 보낸 기록
 `deadlines` → `deadlines`). 복원은 `<대상>/data/<상대 경로>/` 로 푼다.
+
+`files`(BackupFilesPort, ADR 0129)를 주면 한 폴더에 백업은 한 번에 하나만 돌고, DB 사본은 옆 파일
+까지 다 된 맨 끝에 `.sqlite` 이름을 얻으며, 보관 수 정리는 잘못된 사본부터 지운다. 방금 만든
+사본이 온전하지 않으면(원본 자료 손상) 온전한 옛 사본은 하나도 지우지 않는다.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
 import shutil
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from rra.application.ports.backup_watch import BackupBusy, BackupFilesPort
 from rra.application.ports.maintenance import (
     ArchiveRejected,
     BackupRestorePort,
@@ -39,6 +45,7 @@ from rra.domain.rules.backup_archive import (
     sidecar,
     valid_feature_archive,
 )
+from rra.domain.rules.backup_schedule import to_remove
 
 _STAMP = re.compile(r"^(?P<stem>.+)-\d{8}-\d{6}\.sqlite$")
 
@@ -78,6 +85,7 @@ class BackupReport:
     notifications: dict[str, int] = field(default_factory=dict)
     # 기능 데이터 묶음(ADR 0102): {이름: {"files", "bytes", "skipped"}} — 건수만
     features: dict[str, dict[str, int]] = field(default_factory=dict)
+    whole: bool = True  # 방금 만든 사본이 온전한가 (files 가 있고 날짜 이름일 때만 본다)
 
 
 class ReindexDocuments:
@@ -102,8 +110,12 @@ class BackupDatabase:
         runs: RunArchivePort | None = None,
         notifications: RunArchivePort | None = None,
         feature_archives: Mapping[str, FeatureArchive] | None = None,
+        files: BackupFilesPort | None = None,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ):
         self.db = db
+        self.files = files
+        self._sleep = sleep
         self.clock = clock
         self.extra_files = [Path(p) for p in extra_files]  # 사본 옆에 같이 두는 작은 기록 파일
         # 현황 사진 — 창고 하나(photos/, 없는 것만 복사) + 사본마다 목록(<stem>.photos.json)
@@ -115,13 +127,46 @@ class BackupDatabase:
         # 기능 데이터 묶음 — 사본마다 <stem>.<이름>.tar.gz (ADR 0102, 같은 묶기·풀기 구현)
         self.feature_archives = _checked(feature_archives)
 
-    async def __call__(self, out: str | Path, *, keep: int = 7, stem: str = "rra") -> BackupReport:
+    async def __call__(
+        self, out: str | Path, *, keep: int = 7, stem: str = "rra", wait_seconds: float = 600
+    ) -> BackupReport:
+        """같은 폴더에 다른 백업이 돌고 있으면 wait_seconds 까지 기다리고, 넘으면 BackupBusy."""
         target = Path(out)
+        named = target.suffix == ".sqlite"
+        # 사람이 정한 이름은 회전도 조각 치우기도 없다. 날짜 꼴 이름은 정기 사본과 같은 무리다
+        if self.files is None or (named and not _STAMP.match(target.name)):
+            return await self._safely(target, keep=keep, stem=stem)
+        folder = target.parent if named else target
+        waited = 0.0
+        while not self.files.acquire(folder):
+            if waited >= wait_seconds:
+                raise BackupBusy
+            await self._sleep(1)
+            waited += 1
+        try:
+            return await self._safely(target, keep=keep, stem=stem)
+        finally:
+            self.files.release()
+
+    async def _safely(self, target: Path, *, keep: int, stem: str) -> BackupReport:
         if target.suffix != ".sqlite":
             target = target / f"{stem}-{self.clock():%Y%m%d-%H%M%S}.sqlite"
+        if self.files is None:
+            return await self._run(target, target, keep=keep)
+        part = self.files.start(target)
+        try:
+            return await self._run(target, part, keep=keep)
+        except BaseException:
+            self.files.discard(target)
+            raise
+
+    async def _run(self, path: Path, part: Path, *, keep: int) -> BackupReport:
+        """part 는 DB 사본을 먼저 만드는 이름 — 옆 파일까지 되면 path 가 된다."""
         if self.before is not None:
             self.before()
-        path = await self.db.backup(target)
+        made = await self.db.backup(part)
+        if self.files is None:
+            path = made
         extras = self._copy_extras(path)
         photos: dict[str, int] = {}
         if self.photos is not None:
@@ -144,6 +189,8 @@ class BackupDatabase:
             packed = feature.archive.pack(archive)
             features[name] = {k: packed.get(k, 0) for k in ("files", "bytes", "skipped")}
             extras.append(archive)
+        if self.files is not None:
+            self.files.publish(made, path, extras)
         m = _STAMP.match(path.name)
         if m is None or keep <= 0:
             return BackupReport(
@@ -162,7 +209,10 @@ class BackupDatabase:
             ),
             key=lambda p: p.name,
         )
-        removed = family[:-keep] if len(family) > keep else []
+        whole = self.files.is_whole if self.files is not None else (lambda _path: True)
+        judged = [(p.name, whole(p)) for p in family]
+        names = to_remove(judged, keep, current=path.name)
+        removed = [p for p in family if p.name in names]
         for old in removed:
             old.unlink()
             for side in old.parent.glob(f"{old.stem}.*"):  # 그 사본에 딸린 기록 파일도
@@ -172,6 +222,7 @@ class BackupDatabase:
             photos["pruned"] = self._prune_photos(path.parent)
         return BackupReport(
             path=path,
+            whole=(path.name, False) not in judged,
             kept=[p for p in family if p not in removed],
             removed=removed,
             extras=extras,

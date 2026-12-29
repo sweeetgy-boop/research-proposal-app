@@ -9,6 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createRun, expectNoRunWord, loginGuest, loginStaff } from "./helpers";
 import { expectNoInternalIds } from "./helpers-text";
+import { expectBoxNeverCovers } from "./helpers-ratings";
 
 const SHOTS = process.env.RRA_PLANS_SHOTS ?? "";
 
@@ -92,6 +93,7 @@ test("과제 폴더 → 연구계획서로 이어 쓰기 → 연구개발비 표
   await page.getByRole("button", { name: "한글 파일 내려받기" }).click();
   const file = await (await downloadPromise).path();
   expect(fs.readFileSync(file).subarray(0, 2).toString("latin1")).toBe("PK");
+  await expectBoxNeverCovers(page);
 
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByTestId("plan-budget")).toBeVisible();
@@ -113,6 +115,8 @@ test("과제 폴더 → 연구계획서로 이어 쓰기 → 연구개발비 표
   await expectNoRunWord(page);
   await expectNoInternalIds(page);
   await shot(page, "plans-self-eval");
+  await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "한글 파일 내려받기" }).click()]);
+  await expectBoxNeverCovers(page);
   await page.setViewportSize({ width: 390, height: 844 });
   await noOverflow(page);
 

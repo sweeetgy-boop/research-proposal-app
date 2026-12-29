@@ -13,6 +13,7 @@ import { useCrumbTitle } from "@/app/crumbTitle";
 import { cn } from "@/lib/utils";
 import { downloadPptx, useSaveSlides, useSlides, type SlideOut, type SlidesView } from "./api";
 import { basisLine, changedSlides, draftsOf, isDirty, placeholderShown, type Drafts } from "./model";
+import { askRating } from "@/features/ratings/ask";
 import { BackLink, card } from "./parts";
 
 function downloadBlob(blob: Blob, filename: string) {
@@ -165,6 +166,7 @@ export default function SlidesDoc() {
     try {
       const { blob, filename } = await downloadPptx(view.doc_id);
       downloadBlob(blob, filename);
+      askRating({ source: "doc", id: view.doc_id });
     } catch (e) {
       setDownloadError(e);
     } finally {

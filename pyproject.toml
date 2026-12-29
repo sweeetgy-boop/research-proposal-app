@@ -231,6 +231,25 @@ type = "forbidden"
 source_modules = ["rra.application.usecases.plans"]
 forbidden_modules = ["rra.application.usecases.budget"]
 
+# 한 줄 평가(ADR 0131): 누가 답했는지 저장하지 않는다 — 평가 저장소는 문서·계정 저장소를 읽을 수
+# 없고, 평가의 흐름·규칙은 문서 저장소·다른 기능의 흐름을 모른다(문서 종류 이름만 받는다).
+[[tool.importlinter.contracts]]
+name = "rating store never reads documents, accounts or calls AI"
+type = "forbidden"
+source_modules = ["rra.adapters.ratings"]
+forbidden_modules = ["rra.adapters.runs", "rra.adapters.persistence", "rra.adapters.llm",
+                     "rra.adapters.rendering", "rra.adapters.sources", "rra.adapters.photos",
+                     "rra.adapters.auth", "rra.adapters.usage", "httpx"]
+
+[[tool.importlinter.contracts]]
+name = "rating flow knows no document store and no other feature"
+type = "forbidden"
+source_modules = ["rra.application.usecases.rate_document", "rra.application.ports.rating_store",
+                  "rra.domain.rules.ratings", "rra.domain.models.rating"]
+forbidden_modules = ["rra.application.services", "rra.application.ports.run_store",
+                     "rra.application.ports.repository", "rra.application.ports.llm",
+                     "rra.application.usecases.usage_stats", "rra.domain.models.usage_stats"]
+
 # 제안서 공유(ADR 0128): 공유 규칙·포트·창구는 제안서를 만들고 고치는 서비스와 다른 기능의 유스케이스를
 # 부르지 않는다 — 제안서는 읽기 포트로만. 읽는 어댑터는 AI·검색·알림에 닿지 않는다.
 [[tool.importlinter.contracts]]
@@ -249,6 +268,22 @@ type = "forbidden"
 source_modules = ["rra.adapters.runs.shared_proposals"]
 forbidden_modules = ["rra.adapters.llm", "rra.adapters.sources", "rra.adapters.persistence",
                      "rra.adapters.auth", "rra.adapters.notify", "rra.adapters.shares", "httpx"]
+
+[[tool.importlinter.contracts]]
+name = "backup watch adapters never read documents, call AI or send mail"
+type = "forbidden"
+source_modules = ["rra.adapters.backup"]
+forbidden_modules = ["rra.adapters.runs", "rra.adapters.persistence", "rra.adapters.llm",
+                     "rra.adapters.rendering", "rra.adapters.sources", "rra.adapters.photos",
+                     "rra.adapters.auth", "rra.adapters.notify", "httpx"]
+
+[[tool.importlinter.contracts]]
+name = "backup watch flow and rules touch files only through ports"
+type = "forbidden"
+source_modules = ["rra.application.services.backup_watch", "rra.application.ports.backup_watch",
+                  "rra.domain.rules.backup_schedule"]
+forbidden_modules = ["os", "shutil", "tempfile", "yaml", "subprocess", "sqlite3", "fcntl",
+                     "rra.application.usecases.maintain_db"]
 
 [[tool.importlinter.contracts]]
 name = "share body rules build text only — no I/O, no clock"

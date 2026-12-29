@@ -11,6 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { expectNoRunWord, loginStaff, mainNav } from "./helpers";
 import { expectNoInternalIds } from "./helpers-text";
+import { expectBoxNeverCovers } from "./helpers-ratings";
 
 const SHOTS = process.env.RRA_PROMO_SHOTS ?? "";
 const TITLE = "선로 배수 상태 영상 판독 연구 (가짜)";
@@ -108,6 +109,7 @@ test.describe("넓은 화면", () => {
     const head = fs.readFileSync(await download.path()).subarray(0, 40).toString("latin1");
     expect(head.startsWith("PK")).toBe(true);
     expect(head).toContain("mimetype");
+    await expectBoxNeverCovers(page);
 
     // 내 홍보문 목록에 남는다
     await nav.getByRole("link", { name: "연구과제 홍보문" }).click();

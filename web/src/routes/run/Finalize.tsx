@@ -19,6 +19,7 @@ import { UntrustedText } from "@/components/UntrustedText";
 import { useToast } from "@/components/ui/toast";
 import { sectionTitle } from "@/lib/sections";
 import { canFinalize } from "@/lib/runSteps";
+import { askRating } from "@/features/ratings/ask";
 import { FeaturePanels } from "@/app/FeaturePanels";
 
 /** 점검 응답에 실려 오는 별첨 결과(ADR 0116) — 별첨이 없는 제안서의 응답에는 이 칸이 없다 */
@@ -170,6 +171,7 @@ export default function Finalize() {
       a.click();
       a.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      askRating({ source: "run", id });
       setLastCheck({ count: out.check?.count ?? 0, version: out.version, ...appendixInfo(out.check) });
       toast(`${out.filename} 을 내려받았습니다.`, "success");
       refetch();

@@ -9,6 +9,7 @@ import path from "node:path";
 import zlib from "node:zlib";
 import { createRun, expectNoRunWord, loginStaff, mainNav } from "./helpers";
 import { expectNoInternalIds } from "./helpers-text";
+import { expectBoxNeverCovers } from "./helpers-ratings";
 
 const SHOTS = process.env.RRA_PATENTS_SHOTS ?? "";
 const BANNER = "변리사 검토용 초안 — 출원 서류로 바로 쓰지 마십시오";
@@ -53,6 +54,7 @@ async function downloadAndRead(page: Page): Promise<{ name: string; texts: strin
     page.waitForEvent("download"),
     page.getByRole("button", { name: "한글 파일 내려받기" }).click(),
   ]);
+  await expectBoxNeverCovers(page); // 조사서·신고서·명세서 화면마다
   const file = await download.path();
   return { name: download.suggestedFilename(), texts: sectionTexts(file) };
 }

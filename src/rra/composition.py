@@ -198,6 +198,7 @@ def build_repository(embedding, settings: Settings | None = None):
 
 def build_db_maintenance(settings: Settings | None = None, *, repo=None):
     """DB 유지보수 유스케이스 (재색인, 백업). repo 를 주면 그대로 쓴다(테스트용)."""
+    from rra.adapters.backup import BackupFiles
     from rra.application.usecases.maintain_db import BackupDatabase, ReindexDocuments
 
     settings = settings or load_settings()
@@ -215,6 +216,7 @@ def build_db_maintenance(settings: Settings | None = None, *, repo=None):
         notifications=build_notifications_archive(settings),
         # 기능 데이터 묶음 <stem>.<이름>.tar.gz — 오류·건의 접수·기한 알림 기록 (ADR 0102)
         feature_archives=build_feature_archives(settings),
+        files=BackupFiles(),  # 한 번에 하나·끝까지 된 것만 제 이름 (ADR 0129)
     )
 
 
@@ -2762,6 +2764,7 @@ def build_api(
 ):
     """FastAPI 앱. 토큰이 없으면 ApiTokenMissing (G: 인증 필수). RRA_FAKE_LLM=1 이면 가짜 부품."""
     from rra.adapters.security import client_ip
+    from rra.compose_ext._backup import build_backup_watch
     from rra.entrypoints.api import create_app
     from rra.entrypoints.api.app import SessionAuth
 
@@ -2863,6 +2866,7 @@ def build_api(
         list_forms=build_list_forms(settings, forms=forms, renderer=form_renderer),
         notifier=parts.notifier,
         daily_jobs=parts.daily_jobs,
+        backup_watch=build_backup_watch(settings, notifier=parts.notifier),
         extensions=extensions,
         route_ext_package=route_ext_package,
         today=parts.today,
@@ -4559,6 +4563,7 @@ _FEATURE_BACKUP_DIRS: dict[str, tuple[str, str]] = {
     "patents": ("patents", "filing"),  # 특허 출원 완료 표시 (ADR 0104 덧붙임)
     "promo": ("promo", ""),  # 원문공개 확인 목록 (ADR 0106 덧붙임)
     "outcomes": ("outcomes", "fields"),  # 확인한 과제 분야 (ADR 0122)
+    "ratings": ("ratings", ""),  # 한 줄 평가 (ADR 0131) — 지문 비밀 ratings_key/ 는 넣지 않는다
 }
 
 
