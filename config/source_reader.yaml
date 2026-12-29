@@ -1,0 +1,44 @@
+# 보고서 파일 읽기 (ADR 0135) — HWPX·HWP·글자 PDF·DOCX 를 한 가지 모양(SourceDoc)으로 읽는다. 화면은 없다 —
+# 다른 기능이 `compose_ext/_sources.source_reader(parts)` 로 가져다 쓴다. 끄면(enabled: false) 그 기능은 파일을 읽지 못한다.
+enabled: true
+
+# 상한 — 파일은 격리 자식 프로세스에서만 연다(보안 B). 넘으면 까닭을 적은 문구로 거절한다.
+max_file_mb: 100            # 파일 하나
+max_unpacked_mb: 400        # HWPX·DOCX 의 압축을 푼 전체 크기
+max_xml_mb: 60              # 글이 든 항목 하나를 푼 크기
+max_pages: 600              # PDF 쪽 수
+max_text_chars: 3000000     # 글자 수 — 넘으면 거기까지 읽고 알린다
+timeout_sec: 240            # 파일 하나를 읽는 시간
+memory_mb: 1536             # 자식의 메모리 (리눅스에서만 강제된다)
+
+# 그림 — 자식이 다시 담는다(촬영 위치·주석은 따라오지 않는다)
+max_images: 300
+max_image_mb: 40            # 그림 하나를 푼 크기
+images_total_mb: 80         # 다시 담은 그림 전체 — 넘은 그림은 "못 옮긴 것"으로 남는다
+image_max_side_px: 2400
+image_max_pixels: 60000000
+png_max_mb: 3               # 이보다 큰 PNG 는 JPEG 로 담는다
+jpeg_quality: 90
+
+# 동시 실행 — 다른 올리기 기능의 상한과 따로다 (ADR 0113)
+max_parallel: 2
+queue_wait_sec: 60
+
+# 조각 가르기 — 제목·목차·캡션·스캔본 판정
+structure:
+  # 빈칸을 뺀 글이 이것과 같으면 목차 쪽의 제목
+  toc_titles: [
+    목차, 차례, 표목차, 표차례, 그림목차, 그림차례, 사진목차, contents, tableofcontents, listoftables, listoffigures
+  ]
+  # 번호가 없어도 장으로 보는 이름
+  heading_names: [
+    제출문, 요약문, 요약, 초록, 서론, 결론, 맺음말, 머리말, 참고문헌, 부록, 서지자료
+  ]
+  max_heading_chars: 80     # 이보다 긴 줄은 제목으로 보지 않는다
+  max_caption_chars: 200
+  max_stated_level: 4       # 이보다 깊은 개요 수준은 목록으로 본다
+  font_gap: 1.5             # 본문보다 이만큼(pt) 큰 글자면 크기로 제목을 본다
+  min_page_chars: 20        # 읽을 수 있는 글자가 이보다 적고 그림이 큰 쪽은 스캔본으로 본다
+  min_picture_share: 0.5
+  min_unread_chars: 80      # 글자로 보이는 그림 조각이 이만큼의 글자 자리를 덮으면 읽지 못한 글로 본다
+  whole_scan_ratio: 0.7     # 읽을 수 없는 쪽이 이만큼이면 파일 전체를 읽지 않는다
