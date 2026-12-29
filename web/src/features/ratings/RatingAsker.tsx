@@ -57,9 +57,13 @@ export default function RatingAsker() {
   };
 
   return (
-    <div aria-live="polite">
-      {shown && <Box key={`${shown.target.source}:${shown.target.id}`} {...shown} onClose={close} />}
-    </div>
+    <>
+      {/* 상자 높이만큼 화면 끝을 늘린다 — 맨 아래 단추가 상자에 가려도 더 내려서 누를 수 있게(좁은 화면은 상자가 위쪽) */}
+      {shown && <div aria-hidden="true" data-testid="rating-space" className="hidden h-80 sm:block print:hidden" />}
+      <div aria-live="polite">
+        {shown && <Box key={`${shown.target.source}:${shown.target.id}`} {...shown} onClose={close} />}
+      </div>
+    </>
   );
 }
 
@@ -74,8 +78,7 @@ function Box({ target, prompt, onClose }: Shown & { onClose: () => void }) {
     void sendAnswer(target, null, null).catch(() => undefined);
     onClose();
   };
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submit = async () => {
     if (!choice || sending) return;
     setSending(true);
     try {
@@ -96,7 +99,8 @@ function Box({ target, prompt, onClose }: Shown & { onClose: () => void }) {
       data-testid="rating-box"
       className="fixed inset-x-3 top-16 z-40 rounded-xl border bg-card p-4 text-card-foreground shadow-pop sm:inset-x-auto sm:bottom-[calc(var(--stepnav-h)+1rem)] sm:left-4 sm:top-auto sm:w-80 lg:left-56 print:hidden"
     >
-      <form onSubmit={(e) => void submit(e)} className="space-y-3">
+      {/* form 을 쓰지 않는다 — 어느 화면에나 뜨는 상자라 그 화면의 form 과 섞이지 않게 */}
+      <div className="space-y-3">
         <div className="flex items-start justify-between gap-2">
           <h2 id={`${id}-q`} className="text-sm font-semibold">
             <span className="block text-xs font-normal text-muted-foreground">방금 받은 {prompt.kind_label}</span>
@@ -126,6 +130,9 @@ function Box({ target, prompt, onClose }: Shown & { onClose: () => void }) {
               step={0.1}
               value={hours}
               onChange={(e) => setHours(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void submit();
+              }}
               aria-describedby={`${id}-u`}
               className="w-28"
             />
@@ -144,11 +151,11 @@ function Box({ target, prompt, onClose }: Shown & { onClose: () => void }) {
           <Button variant="ghost" size="sm" onClick={skip}>
             건너뛰기
           </Button>
-          <Button type="submit" size="sm" disabled={!choice || sending}>
+          <Button size="sm" disabled={!choice || sending} onClick={() => void submit()}>
             보내기
           </Button>
         </div>
-      </form>
+      </div>
     </section>
   );
 }

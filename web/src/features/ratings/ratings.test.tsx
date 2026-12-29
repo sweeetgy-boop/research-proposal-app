@@ -59,6 +59,8 @@ describe("물음 상자", () => {
     const { container } = renderWithProviders(<RatingAsker />);
     await screen.findByText("도움이 됐나요?");
     await expectNoA11yViolations(container);
+    expect(container.querySelector("form")).toBeNull(); // 그 화면의 form 과 섞이지 않게
+    expect(screen.getByTestId("rating-space")).toBeInTheDocument(); // 맨 아래 단추를 가리지 않게
     expect(screen.getByRole("button", { name: "보내기" })).toBeDisabled();
     await userEvent.click(screen.getByRole("radio", { name: "보통" }));
     await userEvent.type(screen.getByLabelText("직접 썼다면 걸렸을 시간(선택)"), "12");
