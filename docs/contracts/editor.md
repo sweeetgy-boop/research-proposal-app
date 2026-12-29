@@ -195,6 +195,53 @@
 
 ## 8. KE-C·KE-D 가 쓰는 자리
 
-- KE-C(AI 고치기): `EditDocument.open(…)` 이 준 칸의 문단을 읽어 후보만 돌려준다. 주소는 `/v1/editor/{ref}/ai/…`. 저장하지 않는다 — 화면에 적용한 글은 위 자동 저장으로 온다.
+- KE-C(AI 고치기): 9절. 저장하지 않는다 — 화면에 적용한 글은 위 자동 저장으로 온다.
 - KE-D(다른 문서): `EditableDocPort` 구현을 하나 더하고 `config/editor.yaml documents` 에 그 종류의 허용 꾸밈을 적는다. 서식이 있는 작업 문서는
   `FormDocEditor` 에 저장 규칙 상수(앱 칸·계산 칸·비워 두는 칸)를 주면 된다(`compose_ext/editor.py` 의 `profiles` 한 줄). 포트 시험(`tests/application/test_editable_doc_port.py`)에 한 줄을 더한다.
+
+## 9. 고른 문단을 AI 로 고치기 (ADR 0134)
+
+**아무것도 저장하지 않는다.** 후보와 차이만 준다. 자기 문서만(공유받은 사람은 404). 화면을 떠나거나 [취소]하면 요청을 끊는다 — 서버가 AI 호출을 멈춘다(499). 공용 계정의 AI 사용량으로 센다.
+
+`GET /v1/editor/ai/actions` — 고치는 방식과 상한. `config/editor.yaml ai` 의 것이라 화면에 적어 두지 않는다.
+
+```json
+{"actions": [{"key": "shorten", "label": "짧게", "description": "뜻은 그대로 두고 군더더기를 덜어 냅니다.", "instruction": false},
+             {"key": "custom", "label": "직접 입력", "description": "어떻게 고칠지 직접 적습니다.", "instruction": true}],
+ "max_paragraphs": 10, "max_chars": 4000, "max_instruction_chars": 300}
+```
+
+`POST /v1/editor/{ref}/ai/rewrite`
+
+```json
+{"base_version": 3, "base_rev": 7, "cell": "method", "action": "official", "instruction": "",
+ "blocks": [{"kind": "paragraph", "id": "s3:method:0", "runs": [{"text": "점검 체계를 구축한다. 역 두 곳에서 해 본다."}]}]}
+```
+
+- `blocks` = 고른 문단의 **지금 화면의 글**(저장하지 않은 글도 된다). 글 칸(`line`·`lines`)의 문단만. 잠긴 문단·예상 성과(안) 줄은 받지 않는다. `from` 이 있으면 함께 보낸다(근거를 찾는다).
+- `instruction` 은 `instruction: true` 인 방식에서만 쓰고 비면 422. 다른 방식에 적은 것은 보지 않는다.
+- `base_rev` 가 서버와 달라도 된다(저장하지 않으므로). `base_version` 이 옛 것이면 그 칸의 글이 같을 때만 되고, 다르면 409 `edit_conflict`(5절).
+
+응답 200:
+
+```json
+{"cell": "method", "action": "official", "status": "ok", "message": "",
+ "changes": [{"id": "s3:method:0", "state": "changed", "before": "점검 체계를 구축한다. 역 두 곳에서 해 본다.",
+   "blocks": [{"kind": "paragraph", "id": "s3:method:0", "from": null, "locked": false, "runs": [{"text": "점검 체계를 구축한다.", "bold": false}]}],
+   "diff": [{"op": "same", "text": "점검 체계를 구축한다."}, {"op": "del", "text": " 역 두 곳에서 해 본다."}],
+   "notices": [{"code": "number_lost", "message": "원래 글에 있던 수가 없어졌습니다.", "items": ["두 곳"]}],
+   "dropped": [{"text": "역 5곳에서 시험한다.", "reason": "number", "message": "원래 글에 없는 수이거나 단위가 바뀌었습니다."}]}]}
+```
+
+| 칸 | 뜻 |
+|---|---|
+| `status` | `ok` 적용할 것이 있다 · `none` 받아들일 글이 없다(`message` 를 보인다) · `failed` AI 가 답하지 못했다(`message`, `changes` 는 빈 목록) |
+| `state` | `changed` · `same` 고칠 것이 없었다 · `kept` 원래 글을 둔다 |
+| `blocks` | 그 자리에 들어갈 문단들. 첫 문단이 원래 번호를 잇고, 나뉜 나머지는 새 번호 + `from`. 저장할 때 그대로 보낸다. `changed` 가 아니면 보낸 문단 그대로 |
+| `diff` | 낱말 단위. `same`+`del` 을 이으면 `before`, `same`+`add` 를 이으면 고친 글(문단 사이는 줄바꿈). 화면은 다시 셈하지 않는다 |
+| `notices` | 적용하기 전에 볼 것. 막지 않는다. `message` 와 `items` 를 보인다(`code` 는 보이지 않는다) |
+| `dropped` | 받아들이지 않고 뺀 문장과 까닭 |
+
+오류는 5절과 같다: 404 · 409 `edit_locked`·`edit_conflict`·`doc_locked` · 422 `cell_not_editable`·`edit_rejected`. AI 의 실패는 오류가 아니라 `status: failed` 다.
+
+[적용]하는 쪽: 편집기의 지금 글이 `before` 와 다르면(그 사이 고쳤으면) 바꾸지 않고 알린다. 바꾼 뒤의 저장은 여느 편집과 같다.
