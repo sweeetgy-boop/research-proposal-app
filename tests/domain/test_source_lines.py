@@ -31,6 +31,13 @@ def test_script_needs_something_before_it():
     assert source_script.write("1", "super", before=False) == "1"
 
 
+def test_numbers_that_are_not_scripts():
+    for text in ("6", "-12", "123", "1,2", "주1)"):
+        assert source_script.plausible(text)
+    for text in ("2024", "1,234", "5.2"):
+        assert not source_script.plausible(text)
+
+
 def test_script_by_place():
     assert source_script.by_place(6.5, 95, 11, 100) == "super"
     assert source_script.by_place(6.5, 102, 11, 100) == "sub"
@@ -115,6 +122,7 @@ def test_header_with_a_page_number():
 
 def test_numbers_that_do_not_follow_the_pages_are_text():
     assert kinds([f"합계 1,{200 + 37 * n}" for n in range(6)]) == [None] * 6
+    assert kinds([f"합계 1,{200 + n}" for n in range(1, 7)]) == [None] * 6  # 쪽을 따라 느는 듯해도
     assert kinds([f"건수 {n}" for n in (34, 35, 41, 34, 60)]) == [None] * 5
 
 

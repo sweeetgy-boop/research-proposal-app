@@ -505,6 +505,19 @@ def test_hwp_group_keeps_every_part():
     assert told(found) == {"cropped_picture": 1}
 
 
+@pytest.mark.parametrize(("wide", "more"), [(20000, "loose_shapes"), (1200, "small_pictures")])
+def test_hwp_things_left_out_are_told(wide, more):
+    """묶음 안의 글 없는 도형과, 글 사이의 작은 그림."""
+    parts = hwp.record("ctrl", 1, hwp._object("gso ", wide, wide))
+    parts += hwp.record("component", 2, hwp._ctrl("$con") * 2 + b"\0" * 40)
+    parts += hwp.record("component", 3, hwp._ctrl("$pic") * 2 + b"\0" * 40)
+    parts += hwp.record("picture", 4, b"\0" * 71 + struct.pack("<H", 1) + b"\0" * 8)
+    parts += hwp.record("component", 3, hwp._ctrl("$rec") * 2 + b"\0" * 40)
+    text = hwp._utf("값은 12") + hwp._inline(11, "gso ") + hwp._utf("34 이다")
+    found = old_hangul(hwp._para(0, text, controls=parts), hwp._para(0, hwp._utf(BODY)))
+    assert texts(found) == ["값은 12 34 이다", BODY] and told(found)[more] == 1
+
+
 @pytest.mark.parametrize("turned", [False, True])
 def test_hwp_landscape_paper(turned):
     text, controls = hwp._setup(1, 1)

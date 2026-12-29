@@ -82,6 +82,24 @@ def test_line_ends_are_word_ends_unless_the_file_keeps_spaces(spaced, cut):
     assert (line[-3:] + line[:3] in text) is cut
 
 
+def test_number_that_goes_on_in_a_line_set_further_in():
+    paper = Paper()
+    paper.lines(120, [LONG[0] + "모두 1,234,"])
+    paper.text(100, 140, "567건이었다.")
+    found = paper.read().doc
+    assert texts(found) == [LONG[0] + "모두 1,234,567건이었다."]
+    assert told(found) == {"split_number": 1}
+
+
+def test_number_that_may_be_cut_by_the_end_of_a_page():
+    paper = Paper()
+    paper.lines(720, [LONG[0], LONG[1][:-6] + " 19"])
+    paper.new()
+    paper.lines(100, ["92. 다음 줄은 목록처럼 보인다", *LONG])
+    found = paper.read().doc
+    assert "19 " in " ".join(texts(found)) and told(found)["split_number"] == 1
+
+
 def draw(paper: Paper, y: float, *parts: tuple[str, float, float], x: float = 71) -> None:
     """(글, 크기, 올린 만큼) 을 이어 쓴다."""
     for text, size, up in parts:
@@ -105,6 +123,13 @@ def test_exponent_longer_than_its_base():
     paper.body()
     draw(paper, 300, ("10", 11, 0), ("-12", 6.5, 4.5))
     assert "10⁻¹²" in texts(paper.read().doc)[1]
+    letter = {"font": "body", "flags": 0}
+    spans = [
+        {**letter, "text": "10", "size": 11, "origin": (0, 100), "bbox": (0, 90, 12, 102)},
+        {**letter, "text": "-12", "size": 6.5, "origin": (12, 95), "bbox": (12, 89, 22, 96)},
+    ]
+    line = geo.read_line({"spans": spans}, 0, 595, 842)
+    assert (line.text, line.size, line.base) == ("10⁻¹²", 11, 100)  # 글자가 많은 쪽이 첨자다
 
 
 @pytest.mark.parametrize(("big", "small"), [(24, 10), (24, 13), (20, 14)])
@@ -114,7 +139,7 @@ def test_small_number_beside_a_big_one_is_not_a_script(big, small):
     draw(paper, 300, ("고장 87", big, 0), ("2024", small, 8))
     found = paper.read().doc
     text = " ".join(texts(found)[1:])
-    assert "87 2024" in text and "²" not in text
+    assert "87 2024" in text and "²" not in text and told(found)["split_number"] == 1
 
 
 @pytest.mark.parametrize(("words", "script"), [("a" * 12, True), ("a" * 13, False)])
@@ -148,6 +173,25 @@ def test_number_wider_than_its_cell_stays_whole():
     found = paper.read()
     assert cells(found) == [[["금액", "비율"], ["1,234,567,890", "3.2"], ["2,345", "4.5"]]]
     assert told(found.doc) == {"cell_overflow": 1}
+
+
+def test_number_that_spills_over_the_left_line_of_its_cell():
+    paper = Paper()
+    paper.body()
+    paper.grid(260, [["", "금액"], ["", ""]], wide=60)
+    paper.text(186 - paper.face.text_length("1,234,567,890", 10), 297, "1,234,567,890", 10)
+    found = paper.read()
+    assert cells(found) == [[["", "금액"], ["", "1,234,567,890"]]]
+    assert told(found.doc) == {"cell_overflow": 1}
+
+
+def test_numbers_that_almost_touch_across_a_line_stay_in_their_cells():
+    paper = Paper()
+    paper.body()
+    paper.grid(260, [["가", "나"], ["", ""]], wide=60)
+    paper.text(130.2 - paper.face.text_length("1,234", 10), 297, "1,234", 10)
+    paper.text(131.7, 297, "5,678", 10)
+    assert cells(paper.read()) == [[["가", "나"], ["1,234", "5,678"]]]
 
 
 @pytest.mark.parametrize("shift", [0.0, 0.3])
@@ -190,6 +234,18 @@ def test_long_table_without_lines_is_read_row_by_row(times):
     assert [(x.kind, x.reason, x.page) for x in found.lost] == [("table", "not_found", 1)]
 
 
+def test_end_of_two_columns_with_a_short_right_side():
+    """오른쪽 단이 몇 줄뿐이어도 단의 너비를 채운 글이면 두 단이다."""
+    paper = Paper()
+    line = "점검 기록을 모아 막힌 자리를 가려 본다 "
+    paper.lines(120, [f"{line}{n}" for n in range(100, 120)], 60, 10)
+    paper.lines(120, [f"{line}{n}" for n in range(120, 126)], 310, 10)
+    text = " ".join(texts(paper.read().doc))
+    assert [text.index(str(n)) for n in range(100, 126)] == sorted(
+        text.index(str(n)) for n in range(100, 126)
+    )
+
+
 def test_small_picture_between_numbers():
     paper = Paper()
     paper.body()
@@ -221,9 +277,9 @@ def test_album_of_photos_with_short_words():
     for n in range(4):
         if n:
             paper.new()
-        for top, words in ((120, f"현장 전경 {n}"), (460, f"배수로 {n}")):
-            paper.image((60, top, 535, top + 280), picture(300 + n, 200))
-            paper.text(200, top + 298, words)
+        for top, words in ((100, f"현장 전경 {n}"), (440, f"배수로 {n}")):
+            paper.image((60, top, 535, top + 317), picture(300 + n, 200))
+            paper.text(200, top + 330, words)
     paper.new()
     paper.body()
     found = paper.read().doc
@@ -259,6 +315,17 @@ def test_docx_deleted_and_hidden_text_between_numbers():
     found = word(between(gone) + between(run("9", "<w:vanish/>"))).doc
     assert texts(found) == ["값은 12 34 이다"] * 2
     assert told(found) == {"split_number": 2, "hidden_text": 1}
+
+
+def test_docx_text_under_a_merged_cell_is_told():
+    def cell(merge: str, inner: str) -> str:
+        return f"<w:tc><w:tcPr>{merge}</w:tcPr>{inner}</w:tc>"
+
+    first = cell('<w:vMerge w:val="restart"/>', wp("가")) + cell("", wp("1"))
+    for under, more in ((wp("숨은 99"), {"hidden_text": 1}), ("<w:p/>", {})):
+        second = cell("<w:vMerge/>", under) + cell("", wp("2"))
+        found = word(f"<w:tbl><w:tr>{first}</w:tr><w:tr>{second}</w:tr></w:tbl>{wp(BODY)}").doc
+        assert told(found) == more
 
 
 def test_docx_raised_by_position():

@@ -301,7 +301,9 @@ def test_contents_with_page_numbers_far_right_is_not_two_columns():
     for n in range(14):
         paper.text(71, 150 + 24 * n, f"{n + 1}. 지어낸 절의 이름")
         paper.text(500, 150 + 24 * n, str(n + 1))
-    whole = " ".join([*texts(paper.read().doc), *(a.text for a in paper.read().doc.asides)])
+    found = paper.read().doc
+    whole = " ".join([*texts(found), *(a.text for a in found.asides)])
+    assert not found.lost  # 선 없는 표가 아니다
     assert "지어낸 절의 이름 1 " in whole and whole.endswith("지어낸 절의 이름 14")
 
 

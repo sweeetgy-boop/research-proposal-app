@@ -492,20 +492,12 @@ def arrange(page: Page, pieces: list[Line]) -> None:
     left = [p for p in pieces if p.box[2] <= middle + 4]
     right = [p for p in pieces if p.box[0] >= middle - 4]
     across = [p for p in pieces if p.box[2] > middle + 4 and p.box[0] < middle - 4]
-    weight = [sum(len(p.text.strip()) for p in side) for side in (left, right)]
-    many = min(len(left), len(right)) >= MANY
-    if (
-        min(len(left), len(right)) < FEW
-        or len(across) > 0.15 * len(pieces)
-        or min(weight) < 0.4 * max(weight)
-    ):
+    few, many = min(len(left), len(right)) < FEW, min(len(left), len(right)) >= MANY
+    crossed = few or len(across) > 0.15 * len(pieces)
+    if crossed or (not _filled(left, right, middle) and (not many or _paired(left, right))):
+        # 두 단이 아니다. 확실하지 않아도 줄 차례로 읽는다 — 선 없는 표라면 이름과 값의 짝이 남는다
         page.loose = many and _paired(left, right) and not _page_numbers(right)
         page.lines = rows(pieces)
-        return
-    if not _filled(left, right, middle) and (not many or _paired(left, right)):
-        # 두 단이 아니라 선 없는 표다. 확실하지 않아도 표로 본다 — 줄 차례로 읽으면 이름과 값의 짝이
-        # 남는다
-        page.lines, page.loose = rows(pieces), many
         return
 
     def side(box: Box) -> int:  # 0 왼쪽 · 1 오른쪽 · 2 걸침
