@@ -36,6 +36,7 @@ PARSERS = {
     "staff_csv": "rra.adapters.auth._roster_worker:extract_csv",
     "photo_intake": "rra.adapters.photos._intake_worker",  # 현황 사진 다시 인코딩 (ADR 0086)
     "report_hwpx": "rra.adapters.parsing._report_worker",  # 별지 제6호 — 단락·표 짜임 (ADR 0110)
+    "source_doc": "rra.adapters.parsing._source_worker",  # 보고서 네 형식 → 한 가지 모양 (ADR 0135)
 }
 TEST_PARSERS = {
     "_test_echo",
