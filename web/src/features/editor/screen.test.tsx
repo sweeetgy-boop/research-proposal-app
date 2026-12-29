@@ -305,6 +305,19 @@ describe("앱이 만드는 칸", () => {
     expect(box).toHaveTextContent("덧붙임");
     expect(calls.filter((c) => String(c.url).includes("version=4"))).toHaveLength(1);
   });
+  it("저장한 뒤 서버에서 그 칸이 보기만 하는 칸이 돼도, 열어 둔 편집기를 빼앗지 않는다", async () => {
+    const user = userEvent.setup();
+    let now = made(3, "처음 글", "[1] 가", "[1]");
+    open(now, { "/v1/editor/r1/versions": () => savedAs({ version: 4, id_map: { "s3:body:0": "s4:body:0" } }), "/v1/editor/r1": () => now });
+    const box = await screen.findByRole("textbox", { name: "국내 연구" });
+    const { view } = (box as unknown as { editor: { view: EditorView } }).editor;
+    act(() => view.dispatch(view.state.tr.insertText("덧붙임", 1)));
+    now = { ...made(4, "", "없음", ""), cells: made(4, "", "없음", "").cells.map((c) => ({ ...c, state: "fixed" as const })) };
+    await user.click(screen.getByRole("button", { name: "저장" }));
+    expect(await screen.findByText("없음")).toBeVisible();
+    expect(box).toBeInTheDocument();
+    expect(box).toHaveTextContent("덧붙임처음 글");
+  });
   it("비워 두면 파일에 대신 나가는 글을 알린다", async () => {
     open(docOf([cellOf("body", [], { title: "국내 연구", empty: "출처가 확인된 문장이 없습니다." })]));
     expect(await screen.findByText("비워 두면 파일에는 이렇게 나갑니다: 출처가 확인된 문장이 없습니다.")).toBeVisible();

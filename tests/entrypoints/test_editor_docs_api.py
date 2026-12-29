@@ -13,7 +13,9 @@ import json
 import pytest
 
 from rra.domain.models.edit_doc import EditorSettings
+from rra.domain.models.patents import REVIEW_BANNER
 from rra.domain.models.project import DocKind
+from rra.domain.rules.patents import DISCLOSURE_BLANK_KEYS, DISCLOSURE_HINTS
 from tests.entrypoints.editor_doc_cases import CASES, PERSONAL, Case
 from tests.entrypoints.editor_helpers import (
     body,
@@ -254,6 +256,33 @@ async def test_locked_cells_are_refused_with_the_reason(c, kind):
             assert r.status_code == 422 and r.json()["code"] == "cell_not_editable", (key, r.text)
             assert cell(doc, key)["reason"] in r.json()["detail"]
     assert stored(c, ref) == CASES[kind].content
+
+
+async def test_locked_cells_speak_in_the_words_of_their_feature(c):
+    h = await staff(c)
+    for kind in ("prior_art", "invention_disclosure", "patent_spec"):
+        doc = await opened(c, h, await make(c, h, kind))
+        assert texts(cell(doc, "banner"))[0] == REVIEW_BANNER
+    doc = await opened(c, h, await make(c, h, "invention_disclosure"))
+    for key in DISCLOSURE_BLANK_KEYS:
+        assert cell(doc, key)["reason"] == DISCLOSURE_HINTS[key]
+
+
+async def test_restoring_brings_back_the_cells_not_what_was_chosen_outside(c):
+    """되돌리기는 칸의 글만 — 그 뒤에 고른 중간·완료는 지금 것 그대로다."""
+    h = await staff(c)
+    ref = await make(c, h, "report")
+    first = texts(cell(await opened(c, h, ref), "goal"))
+    now = copy.deepcopy(CASES["report"].content) | {"report_phase": "final"}
+    now["values"]["goal"] = ["나중에 바꾼 목표다."]
+    r = await c.put(f"/v1/docs/{ref}", headers=h, json={"base_version": 1, "content": now})
+    assert r.status_code == 200, r.text
+    doc = await opened(c, h, ref)
+    move = {"version": 1, "base_version": doc["version"], "base_rev": doc["rev"]}
+    r = await c.post(f"/v1/editor/{ref}/restore", headers=h, json=move)
+    assert r.status_code == 200, r.text
+    assert texts(cell(await opened(c, h, ref), "goal")) == first
+    assert stored(c, ref)["report_phase"] == "final"
 
 
 # ── ④ 저장 규칙 ───────────────────────────────────────────

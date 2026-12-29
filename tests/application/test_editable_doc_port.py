@@ -17,6 +17,7 @@ from rra.application.ports.editable_doc import (
     EditMemoPort,
     EditMissing,
     EditRaced,
+    EditRefused,
     EditUnavailable,
 )
 from rra.domain.models.draft import Section, Sentence
@@ -172,6 +173,16 @@ async def test_save_makes_one_new_version_and_shows_what_was_promised(case):
     assert edit_map.same_text(promised.cells, after.doc.cells)
     old = await case.port.read(case.owner, case.ref, base.doc.version)  # 이전 버전은 그대로
     assert edit_map.same_text(old.doc.cells, base.doc.cells)
+
+
+async def test_a_work_document_is_never_saved_without_its_rules(case):
+    if case.guard is None:  # 제안서는 자기 저장 길(RunManager)이 규칙이다
+        return
+    case.guard = None
+    before = (await case.port.read(case.owner, case.ref)).doc.version
+    with pytest.raises(EditRefused):
+        await save(case, "규칙을 지나지 않은 글이다.")
+    assert (await case.port.read(case.owner, case.ref)).doc.version == before
 
 
 async def test_stale_base_is_a_race_not_an_overwrite(case):
