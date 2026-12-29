@@ -4,7 +4,7 @@ import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { expectNoRunWord } from "./helpers";
 import { expectNoInternalIds } from "./helpers-text";
-import { autosaved, boxOf, cellOf, hwpxLines, Ime, lineEnd, lineStart, linesOf, makeRun, move, openEditor, pptxLines, save, serverDoc, signIn, textsIn } from "./helpers-editor";
+import { aiButton, autosaved, boxOf, cellOf, fixByAi, hwpxLines, Ime, lineEnd, lineStart, linesOf, makeRun, move, openEditor, pptxLines, save, serverDoc, signIn, textsIn } from "./helpers-editor";
 
 const FIXTURES = path.resolve(import.meta.dirname, "fixtures");
 let runId = "";
@@ -96,17 +96,23 @@ test("연구동향보고서 — 출처 번호는 문단에 붙어 다니고, 출
   await expect(boxOf(page, key).locator(":scope > p").nth(1)).toHaveAttribute("data-mark", mark!);
   expect((await linesOf(page, key)).slice(0, 2).join("").replace(/\s/g, "")).toBe(before[0]!.replace(/\s/g, ""));
   await add(page, key, SAID);
+  const cited = await boxOf(page, key).locator(":scope > p").last().getAttribute("data-mark");
+  await fixByAi(page, key); // 고친 뒤에도 출처를 잃지 않는다
+  await expect(boxOf(page, key).locator(":scope > p").last()).toHaveAttribute("data-mark", cited!);
   await save(page);
+  await expect(boxOf(page, key).locator(":scope > p").last()).toHaveAttribute("data-mark", cited!);
   const lines = await sameEverywhere(page, ref, `/v1/trends/${ref}/hwpx`);
   await shot(page, "2026-12-30-editor-docs-trend");
   // 화면의 문단 + 번호 = 파일의 줄
   for (const p of await boxOf(page, key).locator(":scope > p").all()) expect(lines.join("\n")).toContain(`${(await p.textContent())!.trim()} ${await p.getAttribute("data-mark")}`);
 
+  await boxOf(page, key).locator(":scope > p").last().click();
+  await lineEnd(page);
   await page.keyboard.press("Enter");
   await page.keyboard.insertText("출처 없이 새로 쓴 문장이다.");
   await page.getByRole("button", { name: "저장", exact: true }).click();
   await expect(page.getByRole("alert").filter({ hasText: "출처 번호가 없는 문장" })).toBeVisible();
-  expect(textsIn(await serverDoc(page, ref), key).join()).toContain(SAID.trim());
+  expect(textsIn(await serverDoc(page, ref), key).join()).toContain("화면에서 이어 쓴 말이");
 });
 
 test("특허 문서 셋 — 발명자 칸은 잠겨 있고, 저장하면 부호 점검이 다시 돌고, 청구항 번호는 화면과 파일이 같다", async ({ page }) => {
@@ -119,18 +125,21 @@ test("특허 문서 셋 — 발명자 칸은 잠겨 있고, 저장하면 부호 
   const prior = await enter(page);
   await expect(cellOf(page, "banner")).toContainText("변리사 검토용 초안");
   await add(page, "summary", SAID);
+  await fixByAi(page, "summary");
   await cellOf(page, "comparisons").getByRole("textbox").first().fill("화면에서 적은 공통점");
+  await expect(aiButton(page)).toHaveCount(0); // 표 칸에는 없다
   await save(page);
   const lines = await sameEverywhere(page, prior, `/v1/patents/${prior}/hwpx`);
   expect(lines[0]).toContain("변리사 검토용 초안");
 
   await page.getByRole("link", { name: "기존 화면으로" }).click();
-  await expect(page.getByLabel("요약 (한 줄에 한 문장)")).toHaveValue(/화면에서 이어 쓴 말이다\./);
+  await expect(page.getByLabel("요약 (한 줄에 한 문장)")).toHaveValue(/화면에서 이어 쓴 말이다/);
   await page.getByRole("button", { name: "직무발명 신고서 초안 만들기" }).click();
   await expect(page.getByText("2. 직무발명 신고서 초안", { exact: true })).toBeVisible({ timeout: 60_000 });
   const disclosure = await enter(page);
   await expect(cellOf(page, "inventors")).toHaveAttribute("data-state", /fixed|signature/);
   await add(page, "solution", SAID);
+  await fixByAi(page, "solution");
   await save(page);
   await sameEverywhere(page, disclosure, `/v1/patents/${disclosure}/hwpx`);
 
@@ -138,8 +147,10 @@ test("특허 문서 셋 — 발명자 칸은 잠겨 있고, 저장하면 부호 
   await page.getByRole("button", { name: /명세서.*만들기$/ }).click();
   await expect(page.getByTestId("reference-signs").or(page.getByText(/^3\. 명세서/)).first()).toBeVisible({ timeout: 60_000 });
   const spec = await enter(page);
+  await fixByAi(page, "embodiment");
   await add(page, "embodiment", " 덮개(987)를 둔다.");
   await boxOf(page, "claims").locator(":scope > p").last().click();
+  await expect(aiButton(page)).toHaveCount(0); // 청구항은 AI 에 맡기지 않는다
   await lineEnd(page);
   await page.keyboard.press("Enter");
   await page.keyboard.insertText("제1항에 있어서, 화면에서 더한 덮개를 둔 장치.");
@@ -163,6 +174,7 @@ test("홍보문 — 문의처는 잠겨 있고, 요약문에 없는 수치는 �
   const ref = await enter(page);
   await expect(cellOf(page, "press_contact")).toHaveAttribute("data-state", "signature");
   await add(page, "press_body", SAID);
+  await fixByAi(page, "press_body");
   await save(page);
   await sameEverywhere(page, ref, `/v1/promo/${ref}/hwpx`);
   await add(page, "press_body", " 시간이 87% 줄었다.");
@@ -180,6 +192,7 @@ test("발표자료 — 슬라이드마다 글머리 칸, 표는 보기만, PPTX 
   await boxOf(page, "cooperation").click();
   await (await Ime.on(page)).type("현장 부서와 날을 맞춘다");
   await add(page, "method", " 덧붙임");
+  await fixByAi(page, "method");
   await save(page);
   const lines = await sameEverywhere(page, ref, `/v1/slides/${ref}/pptx`);
   expect(lines).toContain("• 현장 부서와 날을 맞춘다");
@@ -200,6 +213,7 @@ test("다듬는 제안서 — 고친 글은 '직접 고침'으로 남고 제안�
   const ref = await enter(page);
   await expect(cellOf(page, "proposer_name")).toHaveAttribute("data-state", "signature");
   await add(page, "tech_importance", SAID);
+  await fixByAi(page, "tech_importance");
   await save(page);
   await sameEverywhere(page, ref, `/v1/refine/${ref}/hwpx`);
   await page.getByRole("link", { name: "기존 화면으로" }).click();
@@ -215,6 +229,9 @@ test("타당성 검토서 — 확정 등급 칸은 잠겨 있다", async ({ page
   const ref = await enter(page);
   await expect(cellOf(page, "grade")).not.toHaveAttribute("data-state", "editable");
   await add(page, "necessity", SAID);
+  await fixByAi(page, "necessity");
+  await boxOf(page, "reviewer").click();
+  await expect(aiButton(page)).toHaveCount(0); // 이름 칸의 글은 AI 로 보내지 않는다
   await save(page);
   await sameEverywhere(page, ref, `/v1/docs/${ref}/hwpx`);
 });
@@ -229,6 +246,7 @@ test("보고서 — 과제 폴더에서 들어가 고치고, 온 곳으로 돌�
   const ref = await enter(page);
   await boxOf(page, "goal").click();
   await (await Ime.on(page)).type("화면에서 쓴 목표다.");
+  const [goal] = await fixByAi(page, "goal");
   await cellOf(page, "conduct_method").getByRole("checkbox").first().check();
   const papers = cellOf(page, "papers");
   await papers.getByRole("button", { name: /줄 더하기$/ }).click();
@@ -243,5 +261,5 @@ test("보고서 — 과제 폴더에서 들어가 고치고, 온 곳으로 돌�
   await expect(page).toHaveURL(new RegExp(`/projects/${projectId}$`));
   // 다시 열어도 저장한 글이다
   await openEditor(page, ref);
-  expect(await linesOf(page, "goal")).toEqual(["화면에서 쓴 목표다."]);
+  expect(await linesOf(page, "goal")).toEqual([goal]);
 });

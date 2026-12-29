@@ -230,7 +230,7 @@ export function EditorDoc({ doc, desk, pictures, touched, actions }: { doc: Edit
           </Alert>
         )}
         {rewriting && (
-          <div data-aside className="max-h-[55vh] overflow-y-auto overscroll-contain rounded-xl shadow-card">
+          <div data-aside className="relative max-h-[55vh] overflow-y-auto overscroll-contain rounded-xl shadow-card">
             <RewritePanel
               docRef={doc.ref}
               version={session.version}

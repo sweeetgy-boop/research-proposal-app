@@ -59,6 +59,31 @@ export async function oldEdit(page: Page, runId: string, section: string, text: 
   expect(r.ok(), await r.text()).toBeTruthy();
 }
 
+/** 커서가 있는 문단을 AI 로 고쳐 받는다 (가짜 AI 는 끝맺음만 바꾸고 지어낸 문장을 하나 붙인다) */
+export const aiButton = (page: Page) => page.getByRole("button", { name: "AI로 고치기" });
+export async function askAi(page: Page, action = "공문체") {
+  if ((await aiButton(page).getAttribute("aria-expanded")) !== "true") await aiButton(page).click();
+  const panel = page.getByTestId("rewrite-panel");
+  await panel.getByRole("button", { name: action }).click();
+  await panel.getByRole("button", { name: "고친 글 받기" }).click();
+  await expect(panel.getByTestId("rewrite-result")).toBeVisible({ timeout: 15_000 });
+  return panel;
+}
+/** 칸의 마지막 문단을 AI 로 고쳐 적용한다 — 적용하기 전에는 글이 그대로다. 적용한 뒤의 글을 돌려준다 */
+export async function fixByAi(page: Page, key: string): Promise<string[]> {
+  await boxOf(page, key).locator(":scope > p").last().click();
+  const before = await linesOf(page, key);
+  const panel = await askAi(page);
+  await expect(panel.getByTestId("rewrite-dropped")).toContainText("점검 시간이 50% 줄어든다.");
+  expect(await linesOf(page, key)).toEqual(before);
+  await panel.getByRole("button", { name: "적용", exact: true }).click();
+  await expect(panel).toBeHidden();
+  const after = await linesOf(page, key);
+  expect(after.slice(0, -1)).toEqual(before.slice(0, -1));
+  expect(after.at(-1)).not.toBe(before.at(-1));
+  return after;
+}
+
 export const status = (page: Page) => page.getByTestId("editor-status");
 export const autosaved = (page: Page) => expect(status(page)).toHaveAttribute("data-state", "auto", { timeout: 15_000 });
 

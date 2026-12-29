@@ -69,7 +69,11 @@ export default function RewritePanel({ docRef, version, rev, passage, onApply, s
     const out = await ai.run(body);
     if (out) setOff(new Set());
     else setAsked(before); // 취소·오류 — 앞서 받은 후보를 그대로 둔다
-    window.setTimeout(() => result.current?.focus(), 0);
+    window.setTimeout(() => {
+      // 고친 글을 패널 맨 위로 — 편집 화면에서는 패널이 자기 안에서 구른다
+      result.current?.closest("[data-aside]")?.scrollTo?.({ top: result.current.offsetTop - 12 });
+      result.current?.focus({ preventScroll: true });
+    }, 0);
   };
   const ask = async () => {
     if (!canAsk || !action) return;
@@ -188,7 +192,7 @@ export default function RewritePanel({ docRef, version, rev, passage, onApply, s
               {refused}
             </p>
           )}
-          <div className="flex flex-wrap gap-2">
+          <div className="sticky bottom-0 flex flex-wrap gap-2 bg-card py-2">
             {changed.length > 0 && (
               <Button type="button" disabled={picked.length === 0} onClick={() => void apply()}>
                 적용{changed.length > 1 ? ` (${picked.length}개 문단)` : ""}
