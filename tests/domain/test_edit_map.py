@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import time
 
 import pytest
@@ -372,9 +373,15 @@ def test_numbering_many_lines_takes_time_in_proportion():
     cell = cells_of(base(), shape="line", max_chars=20_000)["method"]
 
     def seconds(n):
-        start = time.process_time()
-        edit_map.flatten(cell, [para("n:1", "가\n" * n)])
-        return time.process_time() - start
+        # 메모리 수집은 앞선 시험이 남긴 객체 수만큼 걸리고 긴 쪽에만 매번 낀다 — 재는 동안만 멈춘다
+        gc.collect()
+        gc.disable()
+        try:
+            start = time.process_time()
+            edit_map.flatten(cell, [para("n:1", "가\n" * n)])
+            return time.process_time() - start
+        finally:
+            gc.enable()
 
     assert min(seconds(16_000) for _ in range(3)) < 3 * min(seconds(8_000) for _ in range(3)) + 0.05
 
