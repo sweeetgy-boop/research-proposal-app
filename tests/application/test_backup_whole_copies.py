@@ -1,5 +1,7 @@
 """백업이 도중에 끊겨도 반쪽 사본이 제 이름으로 남지 않는다 · 한 번에 하나 · 회전 (ADR 0129)."""
 
+from datetime import datetime, timedelta
+
 import pytest
 
 from rra.adapters.backup import BackupFiles
@@ -98,3 +100,41 @@ async def test_rotation_keeps_whole_copies_over_broken_ones(tmp_path):
     report = await backup(tmp_path, keep=4)
     assert [p.name for p in report.removed] == ["rra-20261222-033000.sqlite"]
     assert not list(tmp_path.glob("rra-20261222*")) and len(report.kept) == 4
+
+
+async def test_dated_name_given_by_hand_shares_the_lock(tmp_path):
+    held = set()
+    other = FakeBackupFiles(held)
+    assert other.acquire(tmp_path)
+    backup = BackupDatabase(FakeMaintenance(), files=FakeBackupFiles(held))
+    with pytest.raises(BackupBusy):
+        await backup(tmp_path / "rra-20261225-033000.sqlite", wait_seconds=0)
+    await backup(tmp_path / "snap.sqlite", wait_seconds=0)  # 다른 이름은 회전도 잠금도 없다
+    other.release()
+    await backup(tmp_path / "rra-20261225-033000.sqlite", wait_seconds=0)
+    assert other.acquire(tmp_path)
+
+
+async def test_damaged_source_never_eats_the_whole_copies_and_recovers(tmp_path):
+    good = [f"rra-202612{day}-033000.sqlite" for day in range(11, 18)]
+    for name in good:
+        (tmp_path / name).write_bytes(b"good")
+    db = FakeMaintenance()
+    now = datetime(2026, 12, 18, 3, 30)
+
+    def clock():
+        nonlocal now
+        now += timedelta(hours=1)
+        return now
+
+    backup = BackupDatabase(db, files=FakeBackupFiles(), clock=clock)
+    db.body = b"bad"
+    for _ in range(10):
+        report = await backup(tmp_path, keep=7)
+        assert not report.whole and report.path.exists()  # 사본은 남긴다
+        names = sorted(p.name for p in tmp_path.glob("rra-*.sqlite"))
+        assert names[:7] == good and len(names) == 8
+    db.body = b"good"
+    report = await backup(tmp_path, keep=7)
+    left = sorted(tmp_path.glob("rra-*.sqlite"))
+    assert report.whole and len(left) == 7 and all(p.read_bytes() == b"good" for p in left)

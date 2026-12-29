@@ -1,5 +1,7 @@
 """백업 폴더 읽기·잠금·명령·상태 파일 (ADR 0129) — 임시 폴더의 실제 SQLite·실제 프로세스."""
 
+import asyncio
+import contextlib
 import gzip
 import os
 import sqlite3
@@ -33,7 +35,7 @@ def make_copy(folder, stamp, *, runs=True):
 
 async def test_copies_are_judged_by_content(tmp_path):
     bk = tmp_path / "bk"
-    folder = BackupFolder(bk, db=tmp_path / "rra.sqlite")
+    folder = BackupFolder(bk, db=tmp_path / "rra.sqlite", files=BackupFiles())
     assert await folder.copies() == []
     make_copy(bk, "20261220-033000")
     make_copy(bk, "20261221-033000").write_bytes(b"")  # 0바이트
@@ -71,11 +73,11 @@ async def test_copies_are_judged_by_content(tmp_path):
 async def test_space_counts_the_whole_set(tmp_path):
     db = tmp_path / "rra.sqlite"
     db.write_bytes(b"x" * 10)
-    folder = BackupFolder(tmp_path / "none" / "bk", db=db)
+    folder = BackupFolder(tmp_path / "none" / "bk", db=db, files=BackupFiles())
     free, size = await folder.space()
     assert free > 0 and size == 10
     copy = make_copy(tmp_path / "bk", "20261220-033000")
-    _, size = await BackupFolder(tmp_path / "bk", db=db).space()
+    _, size = await BackupFolder(tmp_path / "bk", db=db, files=BackupFiles()).space()
     assert size > copy.stat().st_size + 5000
 
 
@@ -125,3 +127,51 @@ def test_state_file_round_trip_and_garbage(tmp_path):
     assert store.load() == WatchState()
     store.path.write_text('{"later_field": 1}')
     assert store.load() == WatchState()
+
+
+async def test_space_first_sweeps_what_a_killed_backup_left(tmp_path):
+    bk = tmp_path / "bk"
+    make_copy(bk, "20261220-033000")
+    part = bk / ".rra-20261221-033000.sqlite.part"
+    part.write_bytes(b"x")
+    other = BackupFiles()
+    folder = BackupFolder(bk, db=tmp_path / "rra.sqlite", files=BackupFiles())
+    assert other.acquire(bk)
+    part.write_bytes(b"x")
+    await folder.space()
+    assert part.exists()  # 돌고 있는 백업의 것이다
+    other.release()
+    await folder.space()
+    assert not part.exists() and other.acquire(bk)
+
+
+async def test_cancelled_command_leaves_no_child(tmp_path):
+    mark = tmp_path / "pid"
+    code = (
+        "import os,sys,time;from pathlib import Path;p=Path(sys.argv[1]);"
+        "t=p.with_suffix('.t');t.write_text(str(os.getpid()));t.rename(p);time.sleep(60)"
+    )
+    run = CommandBackup([sys.executable, "-c", code, str(mark)], env=dict(os.environ)).run(50)
+    task = asyncio.create_task(run)
+    for _ in range(2000):
+        if mark.exists():
+            break
+        await asyncio.sleep(0.01)
+    pid = int(mark.read_text())
+    task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
+    alive = True
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        alive = False
+    assert not alive
+
+
+def test_whole_means_readable_to_the_end(tmp_path):
+    hollow = make_copy(tmp_path / "bk", "20261224-033000")
+    assert BackupFiles().is_whole(hollow)
+    size = hollow.stat().st_size
+    hollow.write_bytes(hollow.read_bytes()[:4096] + bytes(size - 4096))
+    assert is_whole_copy(hollow) and not BackupFiles().is_whole(hollow)

@@ -23,7 +23,8 @@ class BackupFolderPort(Protocol):
         ...
 
     async def space(self) -> tuple[int, int]:
-        """(남은 바이트, 새 사본 하나의 어림 바이트)."""
+        """(남은 바이트, 새 사본 하나의 어림 바이트). 앞서 끊긴 백업의 조각을 먼저 치운다 — 다른
+        백업이 돌고 있으면 두고 잰다."""
         ...
 
 
@@ -66,5 +67,5 @@ class BackupFilesPort(Protocol):
         ...
 
     def is_whole(self, path: Path) -> bool:
-        """사본이 온전한가(빠른 검사)."""
+        """사본이 온전한가 — 끝까지 읽어 본다(깊은 검사)."""
         ...

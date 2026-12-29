@@ -95,10 +95,10 @@ def test_days_older_than_the_kept_copies_are_unknown_not_missing():
 
 
 def test_retry_interval():
-    assert rules.may_try(None, d(28), CFG)
-    assert not rules.may_try(d(28, 9, 0), d(28, 9, 59), CFG)
-    assert rules.may_try(d(28, 9, 0, 0), d(28, 10, 0, 0), CFG)
-    assert rules.may_try(d(29), d(28), CFG)  # 시계가 되돌아갔다
+    assert rules.may_try(WatchState(), d(28), CFG)
+    assert not rules.may_try(WatchState(tried_at=d(28, 9, 0)), d(28, 9, 59), CFG)
+    assert rules.may_try(WatchState(tried_at=d(28, 9, 0, 0)), d(28, 10, 0, 0), CFG)
+    assert rules.may_try(WatchState(tried_at=d(29)), d(28), CFG)  # 시계가 되돌아갔다
 
 
 def test_space_needs_room_for_the_copy_and_the_reserve():
@@ -111,7 +111,7 @@ def test_rotation_drops_broken_copies_before_whole_ones():
     family = [("a", True), ("b", True), ("c", False), ("d", False), ("e", True)]
     assert rules.to_remove(family, 4, current="e") == ["c"]
     assert rules.to_remove(family, 2, current="e") == ["a", "c", "d"]
-    assert rules.to_remove([("a", True), ("b", False)], 1, current="b") == ["a"]
+    assert rules.to_remove([("a", True), ("b", False)], 1, current="b") == []
     assert rules.to_remove(family, 5, current="e") == rules.to_remove(family, 0, current="e") == []
 
 
@@ -136,3 +136,47 @@ def test_settings_reject_unknown_keys_and_bad_clock():
     for bad in ({"run_at": "25:00"}, {"keep": 0}, {"typo": 1}):
         with pytest.raises(ValidationError):
             BackupSettings(**bad)
+
+
+def test_damaged_copies_are_retried_once_a_day():
+    state = WatchState(tried_at=d(28, 9), tried_why="damaged")
+    assert not rules.may_try(state, d(29, 8, 59), CFG)
+    assert rules.may_try(state, d(29, 9), CFG)
+    assert [rules.every_text(m) for m in (60, 1440, 2880)] == [
+        "60분마다",
+        "하루에 한 번",
+        "2일에 한 번",
+    ]
+
+
+def test_a_damaged_new_copy_never_costs_a_whole_old_one():
+    good = [(f"{n:02d}", True) for n in range(7)]
+    new = ("20", False)
+    assert rules.to_remove([*good, new], 7, current="20") == []
+    assert rules.to_remove([*good, ("18", False), ("19", False), new], 7, current="20") == [
+        "18",
+        "19",
+    ]
+    assert rules.to_remove([("00", True), new], 1, current="20") == []
+
+
+def test_why_there_is_no_usable_copy():
+    old = copies(d(27))
+    assert rules.why_no_copy(old, old) == "failed"
+    assert rules.why_no_copy(old, copies(d(27), d(28), broken=(d(28),))) == "damaged"
+    broken = copies(d(27), broken=(d(27),))
+    assert rules.why_no_copy(broken, broken) == "failed"  # 전부터 있던 것
+
+
+def test_waiting_for_another_backup():
+    assert rules.waiting_since(WatchState(), d(28)) == d(28)
+    assert rules.waiting_since(WatchState(busy_since=d(27)), d(28)) == d(27)
+    assert rules.waiting_since(WatchState(busy_since=d(29)), d(28)) == d(28)
+    assert not rules.stuck(d(28, 9, 0), d(28, 9, 59), CFG)
+    assert rules.stuck(d(28, 9, 0), d(28, 10, 0), CFG)
+
+
+@pytest.mark.parametrize("name", ["seen", "tried_at", "busy_since"])
+def test_a_time_with_a_zone_is_dropped(name):
+    state = WatchState.model_validate({name: "2026-12-20T03:30:00Z", "missed": ["2026-12-20"]})
+    assert getattr(state, name) is None and state.missed == [date(2026, 12, 20)]

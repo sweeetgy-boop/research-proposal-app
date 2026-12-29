@@ -11,7 +11,8 @@
 `deadlines` → `deadlines`). 복원은 `<대상>/data/<상대 경로>/` 로 푼다.
 
 `files`(BackupFilesPort, ADR 0129)를 주면 한 폴더에 백업은 한 번에 하나만 돌고, DB 사본은 옆 파일
-까지 다 된 맨 끝에 `.sqlite` 이름을 얻으며, 보관 수 정리는 잘못된 사본부터 지운다.
+까지 다 된 맨 끝에 `.sqlite` 이름을 얻으며, 보관 수 정리는 잘못된 사본부터 지운다. 방금 만든
+사본이 온전하지 않으면(원본 자료 손상) 온전한 옛 사본은 하나도 지우지 않는다.
 """
 
 from __future__ import annotations
@@ -84,6 +85,7 @@ class BackupReport:
     notifications: dict[str, int] = field(default_factory=dict)
     # 기능 데이터 묶음(ADR 0102): {이름: {"files", "bytes", "skipped"}} — 건수만
     features: dict[str, dict[str, int]] = field(default_factory=dict)
+    whole: bool = True  # 방금 만든 사본이 온전한가 (files 가 있고 날짜 이름일 때만 본다)
 
 
 class ReindexDocuments:
@@ -130,10 +132,13 @@ class BackupDatabase:
     ) -> BackupReport:
         """같은 폴더에 다른 백업이 돌고 있으면 wait_seconds 까지 기다리고, 넘으면 BackupBusy."""
         target = Path(out)
-        if target.suffix == ".sqlite" or self.files is None:
+        named = target.suffix == ".sqlite"
+        # 사람이 정한 이름은 회전도 조각 치우기도 없다. 날짜 꼴 이름은 정기 사본과 같은 무리다
+        if self.files is None or (named and not _STAMP.match(target.name)):
             return await self._safely(target, keep=keep, stem=stem)
+        folder = target.parent if named else target
         waited = 0.0
-        while not self.files.acquire(target):
+        while not self.files.acquire(folder):
             if waited >= wait_seconds:
                 raise BackupBusy
             await self._sleep(1)
@@ -205,7 +210,8 @@ class BackupDatabase:
             key=lambda p: p.name,
         )
         whole = self.files.is_whole if self.files is not None else (lambda _path: True)
-        names = to_remove([(p.name, whole(p)) for p in family], keep, current=path.name)
+        judged = [(p.name, whole(p)) for p in family]
+        names = to_remove(judged, keep, current=path.name)
         removed = [p for p in family if p.name in names]
         for old in removed:
             old.unlink()
@@ -216,6 +222,7 @@ class BackupDatabase:
             photos["pruned"] = self._prune_photos(path.parent)
         return BackupReport(
             path=path,
+            whole=(path.name, False) not in judged,
             kept=[p for p in family if p not in removed],
             removed=removed,
             extras=extras,

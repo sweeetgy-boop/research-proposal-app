@@ -4,9 +4,11 @@
 import asyncio
 import plistlib
 import shutil
+import sqlite3
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import pytest
 import yaml
 
 from rra.adapters.notify import FileAdminInbox
@@ -33,7 +35,9 @@ def test_config_matches_the_scheduled_job():
     assert args[args.index("--out") + 1] == f"{job['WorkingDirectory']}/{cfg.folder}"
 
 
-async def test_missed_backup_is_made_told_and_restores(tmp_path, monkeypatch):
+@pytest.fixture
+async def settings(tmp_path, monkeypatch):
+    """임시 폴더의 실제 자료 — 백업 명령을 따로 띄운 프로세스로 돌릴 수 있게."""
     # 백업 명령은 임베딩 패키지가 깔려 있는지만 보고 불러오지 않는다. CI 에는 없으므로 불러오면
     # 실패하는 대역을 자식 프로세스에 보인다.
     stub = tmp_path / "stub/sentence_transformers"
@@ -56,7 +60,10 @@ async def test_missed_backup_is_made_told_and_restores(tmp_path, monkeypatch):
     await repo.upsert([doc], [Chunk(chunk_id="own:1#0", doc_id="own:1", ordinal=0, text="배수로")])
     (tmp_path / "runs/staff-a/r1").mkdir(parents=True)
     (tmp_path / "runs/staff-a/r1/state.json").write_text("{}")
+    return settings
 
+
+async def test_missed_backup_is_made_told_and_restores(settings, tmp_path):
     watch = build_backup_watch(settings, notifier=build_notifier(settings))
     assert await watch.check() == "ok"  # 새 설치 — 사본이 하나도 없다
     folder = tmp_path / "data/backups"
@@ -82,6 +89,46 @@ async def test_missed_backup_is_made_told_and_restores(tmp_path, monkeypatch):
     report = build_db_restore(settings)(copies[-1], tmp_path / "back")
     assert report.tables["documents"] == 1 and report.complete
     assert (tmp_path / "back/runs/staff-a/r1/state.json").read_text() == "{}"
+
+
+async def test_damaged_database_keeps_the_whole_copies(settings, tmp_path):
+    """색인 한 줄이 사라진 DB — 백업은 되지만 사본이 온전하지 않다. 보관 수를 3 으로 줄여 본다."""
+    path = tmp_path / "config/backup.yaml"
+    path.write_text(path.read_text("utf-8").replace("keep: 7", "keep: 3"))
+    watch = build_backup_watch(settings, notifier=build_notifier(settings))
+    assert watch.runner.command[-2:] == ["--keep", "3"]
+    assert await watch.check() == "ok"
+    folder = tmp_path / "data/backups"
+    (first,) = folder.glob("rra-*.sqlite")
+    good = [f"rra-{datetime.now() - timedelta(days=n):%Y%m%d}-000000" for n in (4, 3, 2)]
+    for file in list(folder.glob(f"{first.stem}.*")):
+        for stem in good:
+            shutil.copy2(file, folder / file.name.replace(first.stem, stem))
+        file.unlink()
+    shutil.rmtree(tmp_path / "data/backup_watch")
+    conn = sqlite3.connect(tmp_path / "data/rra.sqlite")
+    conn.execute("DELETE FROM chunks_fts_data WHERE id > 10")
+    conn.commit()
+
+    watch = build_backup_watch(settings, notifier=build_notifier(settings))
+    now = datetime.now()
+    for day in range(4):
+        watch.now = lambda day=day: now + timedelta(days=day)
+        assert await watch.check() == "damaged"
+        stems = {p.stem for p in folder.glob("rra-*.sqlite")}
+        assert set(good) <= stems and len(stems) == 4
+        await asyncio.sleep(1.1)  # 사본 이름이 초 단위다
+    titles = [n.title for n in FileAdminInbox(tmp_path / "data/notifications").items("admin")]
+    assert any("자료 점검이 필요합니다" in t for t in titles)
+
+    conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES ('rebuild')")
+    conn.commit()
+    conn.close()
+    shutil.rmtree(tmp_path / "data/backup_watch")
+    watch = build_backup_watch(settings, notifier=build_notifier(settings))
+    assert await watch.check() == "ok"
+    assert all(c.whole for c in await watch.folder.copies())
+    assert len(list(folder.glob("rra-*.sqlite"))) == 3
 
 
 async def test_lifespan_starts_and_stops_the_watch_and_fake_mode_has_none(tmp_path, monkeypatch):

@@ -826,6 +826,11 @@ def cmd_db_backup(args: argparse.Namespace) -> int:
         _eprint("같은 폴더에 다른 백업이 돌고 있어 하지 않았습니다.")
         return BUSY_EXIT
     print(f"백업: {report.path} (보관 {len(report.kept)}벌, 삭제 {len(report.removed)}벌)")
+    if not report.whole:  # 사본은 남긴다 — 배포·되돌리기가 이 까닭으로 멈추지 않게 종료 코드는 0
+        _eprint(
+            "이 사본은 온전하지 않습니다 — 자료 점검이 필요합니다. "
+            "온전한 옛 사본은 지우지 않았습니다."
+        )
     for extra in report.extras:
         print(f"  + {extra.name}")
     if report.photos:  # 현황 사진 (ADR 0086) — 건수만

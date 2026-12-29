@@ -29,7 +29,7 @@ def real_folder(tmp_path, ats):
         conn.commit()
         conn.close()
         stem.with_name(f"{stem.name}.runs.tar.gz").write_bytes(gzip.compress(b"x"))
-    return BackupFolder(tmp_path, db=tmp_path / "rra.sqlite")
+    return BackupFolder(tmp_path, db=tmp_path / "rra.sqlite", files=BackupFiles())
 
 
 @pytest.mark.parametrize("make", [real_folder, lambda _path, ats: FakeBackupFolder(ats)])

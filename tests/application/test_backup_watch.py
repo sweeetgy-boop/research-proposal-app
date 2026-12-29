@@ -7,7 +7,7 @@ import pytest
 
 from rra.application.services.backup_watch import LOOP_KEY, BackupWatch
 from rra.domain.models.notification import Delivery
-from rra.domain.rules.backup_schedule import BackupSettings
+from rra.domain.rules.backup_schedule import BackupSettings, WatchState
 from tests.fakes import FakeTaskRunner
 from tests.fakes_backup import FakeBackupFolder, FakeBackupRunner, MemoryWatchState
 
@@ -188,3 +188,67 @@ async def test_loop_checks_at_once_survives_an_error_and_stops():
     await watch.stop()
     assert not tasks.is_running(LOOP_KEY)
     await watch.stop()
+
+
+async def test_damaged_copy_is_told_as_such_and_retried_once_a_day():
+    w = World(24, now=d(25, 9))
+
+    def made():
+        w.folder.ats.append(w.now)
+        w.folder.damaged.add(w.now)
+
+    good, w.runner.made = w.runner.made, made
+    assert await w.watch().check() == "damaged"
+    assert "사본이 온전하지 않습니다 — 자료 점검이 필요합니다" in w.sent[0].title
+    assert "하루에 한 번" in w.sent[0].title
+    for _ in range(23):
+        w.now += timedelta(hours=1)
+        assert await w.watch().check() == "waiting"
+    assert w.runs == 1
+    w.now += timedelta(hours=1)
+    assert await w.watch().check() == "damaged" and w.runs == 2
+    w.runner.made = good  # 자료를 고쳤다
+    w.now += timedelta(days=1)
+    assert await w.watch().check() == "ok" and "마쳤습니다" in w.sent[-1].title
+    assert await w.watch().check() == "fine"
+
+
+async def test_a_backup_that_never_ends_is_told_once():
+    w = World(24, now=d(25, 9))
+    w.runner.result = "busy"
+    seen = []
+    for _ in range(8):  # 앱을 다시 띄워도 기다린 시각은 이어진다
+        assert await w.watch().check() == "busy"
+        seen.append(len(w.sent))
+        w.now += timedelta(minutes=30)
+    assert seen == [0, 0, 1, 1, 1, 1, 1, 1]
+    assert "다른 백업이 끝나지 않고 있습니다" in w.sent[0].title
+    w.runner.result = "ok"
+    assert await w.watch().check() == "ok" and len(w.sent) == 2
+    assert w.state.saved.busy_since is None
+
+
+async def test_another_reason_is_told_but_each_only_once():
+    w = World(24, now=d(25, 9))
+    for why in ("failed", "timeout", "failed", "timeout"):
+        w.runner.result = why
+        await w.watch().check()
+        w.now += timedelta(minutes=60)
+    assert w.runs == 4 and len(w.sent) == 2
+
+
+async def test_no_copy_at_all_is_told_once_while_failing():
+    w = World(now=d(25, 9))
+    w.runner.result = "failed"
+    for _ in range(3):
+        await w.watch().check()
+        w.now += timedelta(minutes=60)
+    assert w.runs == 3 and len(w.sent) == 1 and "하나도 없었습니다" in w.sent[0].title
+    assert w.state.saved.told_none
+
+
+async def test_days_noted_while_the_clock_was_ahead_are_dropped():
+    w = World(24, now=d(25, 9))
+    w.state.saved = WatchState(seen=d(24), missed=[date(2026, 12, 30)])
+    assert await w.watch().check() == "ok"
+    assert "12월 25일." in w.sent[0].title and "30일" not in w.sent[0].title

@@ -13,7 +13,7 @@ import re
 from collections.abc import Sequence
 from pathlib import Path
 
-from rra.adapters.backup.folder import is_whole_copy
+from rra.adapters.backup.folder import reads_through
 
 try:  # POSIX 만 — 없으면 잠금 없이 돈다
     import fcntl
@@ -72,7 +72,7 @@ class BackupFiles:
 
     def start(self, path: Path) -> Path:
         if path.exists():
-            raise FileExistsError("backup copy exists")
+            raise FileExistsError("같은 이름의 사본이 이미 있습니다")
         return path.with_name(f".{path.name}.part")
 
     def publish(self, part: Path, path: Path, extras: Sequence[Path]) -> None:
@@ -88,4 +88,4 @@ class BackupFiles:
             path.with_name(f".{path.name}.part").unlink(missing_ok=True)
 
     def is_whole(self, path: Path) -> bool:
-        return is_whole_copy(path)
+        return reads_through(path)

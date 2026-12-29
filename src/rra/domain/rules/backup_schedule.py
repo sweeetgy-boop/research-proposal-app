@@ -43,6 +43,8 @@ class BackupSettings(BaseModel):
     check_minutes: int = Field(default=30, ge=1, le=720)
     retry_minutes: int = Field(default=60, ge=1, le=1440)
     timeout_minutes: int = Field(default=20, ge=1, le=240)
+    damaged_retry_minutes: int = Field(default=1440, ge=1, le=10080)
+    busy_minutes: int = Field(default=60, ge=1, le=1440)
     min_free_mb: int = Field(default=2048, ge=0)
 
     @field_validator("run_at")
@@ -78,7 +80,16 @@ class WatchState(BaseModel):
     none_left: bool = False  # 온전한 사본이 하나도 없었다(아직 알리지 않았다)
     told: list[date] = Field(default_factory=list)  # 백업하지 못했다고 이미 알린 날
     told_none: bool = False
+    told_why: list[str] = Field(default_factory=list)  # 이미 알린 까닭 — 까닭마다 한 번
     tried_at: datetime | None = None  # 마지막으로 실패한 시각
+    tried_why: str = ""  # 그때의 까닭 — 다시 해 보는 간격이 다르다
+    busy_since: datetime | None = None  # 다른 백업 때문에 기다리기 시작한 시각
+
+    @field_validator("seen", "tried_at", "busy_since")
+    @classmethod
+    def _wall_clock(cls, value: datetime | None) -> datetime | None:
+        """시간대가 붙은 값은 앱이 적은 것이 아니다 — 벽시계와 견줄 수 없으므로 버린다."""
+        return None if value is None or value.tzinfo is not None else value
 
     @property
     def open(self) -> bool:
@@ -114,11 +125,43 @@ def judge(
     return Verdict(last, tuple(missed), last < slot(due_day) - EARLY)
 
 
-def may_try(tried_at: datetime | None, now: datetime, cfg: BackupSettings) -> bool:
+def retry_every(why: str, cfg: BackupSettings) -> int:
+    """다시 해 보는 간격(분). 사본이 온전하지 않으면 원본 자료가 손상된 것이라 자주 해도 같다."""
+    if why == "busy":
+        return cfg.check_minutes
+    return cfg.damaged_retry_minutes if why == "damaged" else cfg.retry_minutes
+
+
+def may_try(state: WatchState, now: datetime, cfg: BackupSettings) -> bool:
     """실패한 뒤 다시 해 볼 때가 됐는가 (시계가 되돌아가 앞날로 적혀 있으면 바로)."""
-    if tried_at is None or tried_at > now:
+    if state.tried_at is None or state.tried_at > now:
         return True
-    return now - tried_at >= timedelta(minutes=cfg.retry_minutes)
+    return now - state.tried_at >= timedelta(minutes=retry_every(state.tried_why, cfg))
+
+
+def waiting_since(state: WatchState, now: datetime) -> datetime:
+    """다른 백업을 기다리기 시작한 시각 — 처음이거나 앞날로 적혀 있으면 지금."""
+    return now if state.busy_since is None or state.busy_since > now else state.busy_since
+
+
+def stuck(since: datetime, now: datetime, cfg: BackupSettings) -> bool:
+    """다른 백업이 끝나지 않는 것으로 볼 만큼 기다렸는가."""
+    return now - since >= timedelta(minutes=cfg.busy_minutes)
+
+
+def why_no_copy(before: Iterable[BackupCopy], after: Iterable[BackupCopy]) -> str:
+    """백업은 끝났다는데 쓸 만한 새 사본이 없다 — 온전하지 않은 사본이 새로 생겼으면 damaged."""
+    had = {c.name for c in before}
+    return "damaged" if any(c.name not in had and not c.whole for c in after) else "failed"
+
+
+def is_news(state: WatchState, why: str) -> bool:
+    """못 했다고 알릴 새 소식이 있는가 — 새로 빠진 날, 사본이 하나도 없음, 새 까닭."""
+    return bool(
+        set(state.missed) - set(state.told)
+        or (state.none_left and not state.told_none)
+        or why not in state.told_why
+    )
 
 
 def enough_space(free: int, size: int, cfg: BackupSettings) -> bool:
@@ -128,11 +171,15 @@ def enough_space(free: int, size: int, cfg: BackupSettings) -> bool:
 
 def to_remove(family: Sequence[tuple[str, bool]], keep: int, *, current: str) -> list[str]:
     """보관 수를 넘은 만큼 지울 사본 이름 — [(이름, 온전함)]. **잘못된 사본부터**, 그다음 오래된
-    것부터. 방금 만든 사본(current)은 지우지 않는다."""
+    것부터. 방금 만든 사본(current)은 지우지 않는다. **current 가 온전하지 않으면 온전한 옛 사본은
+    하나도 지우지 않는다** — 잘못된 사본끼리만 자리를 바꾸므로 보관 수보다 하나까지만 늘어난다."""
     extra = len(family) - keep
     if keep <= 0 or extra <= 0:
         return []
-    order = sorted((whole, name) for name, whole in family if name != current)
+    spare_whole = (current, False) in family
+    order = sorted(
+        (whole, name) for name, whole in family if name != current and not (whole and spare_whole)
+    )
     return sorted(name for _, name in order[:extra])
 
 
@@ -142,6 +189,8 @@ WHY = {
     "disk": "저장 공간이 모자랍니다",
     "timeout": "정한 시간 안에 끝나지 않았습니다",
     "failed": "백업 중에 오류가 났습니다",
+    "damaged": "사본이 온전하지 않습니다 — 자료 점검이 필요합니다",
+    "busy": "다른 백업이 끝나지 않고 있습니다",
 }
 
 
@@ -174,8 +223,15 @@ def done_text(state: WatchState, last: datetime) -> str:
     return f"{_what(state)} {last.month}월 {last.day}일 {last:%H:%M}에 백업을 마쳤습니다."
 
 
+def every_text(minutes: int) -> str:
+    """ "60분마다", "하루에 한 번", "2일에 한 번"."""
+    if minutes % 1440:
+        return f"{minutes}분마다"
+    return "하루에 한 번" if minutes == 1440 else f"{minutes // 1440}일에 한 번"
+
+
 def failed_text(state: WatchState, why: str, cfg: BackupSettings) -> str:
     return (
         f"{_what(state)} 지금 백업하지 못했습니다 — {WHY.get(why, WHY['failed'])}. "
-        f"{cfg.retry_minutes}분마다 다시 하고, 되면 알립니다."
+        f"{every_text(retry_every(why, cfg))} 다시 하고, 되면 알립니다."
     )

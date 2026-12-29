@@ -3,7 +3,10 @@
 - 정기 백업(launchd)은 그대로다. 여기서는 빠졌을 때만 같은 백업을 한 번 한다. 배포로 앱을 다시
   띄워도 최근 정기 시각 뒤의 온전한 사본이 있으면 아무것도 하지 않는다.
 - 관리자 알림: 바로 백업했으면 한 번(빠진 날 + 백업한 시각). 못 했으면 처음 한 번과 된 뒤 한 번 —
-  사이의 재시도는 알리지 않는다(못 하는 동안 새로 빠진 날이 생기면 그날 한 번 더).
+  사이의 재시도는 알리지 않는다(못 하는 동안 새로 빠진 날이 생기거나 까닭이 달라지면 한 번 더).
+- 만든 사본이 온전하지 않으면(원본 자료 손상) 따로 알리고 하루에 한 번만 다시 한다.
+- 다른 백업이 돌고 있으면 기다린다. `busy_minutes` 가 지나도 끝나지 않으면 한 번 알린다 — 그
+  프로세스를 끝내지는 않는다.
 - 알림을 관리자 알림함에 넣지 못했으면 다음 확인 때 다시 넣는다. 알림 기능이 꺼져 있어도 백업은
   한다.
 - 상태는 파일과 메모리 양쪽에 둔다 — 저장 공간이 차서 파일을 못 써도 떠 있는 동안은 되풀이해
@@ -22,7 +25,7 @@ from rra.application.ports.notifier import NotifierPort
 from rra.application.ports.task_runner import TaskRunner
 from rra.domain.models.notification import MailNote, Notification
 from rra.domain.rules import backup_schedule as rules
-from rra.domain.rules.backup_schedule import BackupSettings, WatchState
+from rra.domain.rules.backup_schedule import BackupCopy, BackupSettings, WatchState
 
 logger = logging.getLogger("rra.backup")
 LOOP_KEY = "backup-watch"
@@ -57,11 +60,13 @@ class BackupWatch:
 
     async def check(self) -> str:
         """한 번 살펴본다. fine(할 일 없음)·filled(빠진 날이 이미 채워져 알림만)·waiting(다시 해 볼
-        때가 아님)·busy(다른 백업이 도는 중)·ok·disk·failed·timeout."""
+        때가 아님)·busy(다른 백업이 도는 중)·ok·disk·failed·timeout·
+        damaged(사본이 온전하지 않음)."""
         if self._state is None:
             self._state = self.store.load()
         now = self.now()
-        verdict = rules.judge(await self.folder.copies(), now, self.cfg, seen=self._state.seen)
+        copies = await self.folder.copies()
+        verdict = rules.judge(copies, now, self.cfg, seen=self._state.seen)
         today = now.date()  # 시계가 앞으로 갔던 때 적힌 앞날은 버린다
         state = self._state.model_copy(
             update={
@@ -75,16 +80,19 @@ class BackupWatch:
         if not verdict.due and verdict.last is not None:
             return await self._close(state, verdict.last, "filled" if state.open else "fine")
         self._save(state)
-        if not rules.may_try(state.tried_at, now, self.cfg):
+        if not rules.may_try(state, now, self.cfg):
             return "waiting"
-        result, last = await self._backup(now)
+        result, last = await self._backup(copies)
         if last is not None:
             return await self._close(state, last, "ok")
-        if result != "busy":
-            await self._tell_failed(state, result, now)
+        if result == "busy":
+            await self._wait_for_other(state, now)
+        else:
+            tried = {"tried_at": now, "tried_why": result, "busy_since": None}
+            await self._tell_failed(state.model_copy(update=tried), result)
         return result
 
-    async def _backup(self, now: datetime) -> tuple[str, datetime | None]:
+    async def _backup(self, before: list[BackupCopy]) -> tuple[str, datetime | None]:
         """(결과, 새로 생긴 온전한 사본의 시각). 끝났다는 말만 믿지 않고 사본을 다시 본다."""
         free, size = await self.folder.space()
         if not rules.enough_space(free, size, self.cfg):
@@ -92,9 +100,10 @@ class BackupWatch:
         result = await self.runner.run(self.cfg.timeout_minutes * 60)
         if result != "ok":
             return result, None
-        after = rules.judge(await self.folder.copies(), self.now(), self.cfg, seen=None)
+        copies = await self.folder.copies()
+        after = rules.judge(copies, self.now(), self.cfg, seen=None)
         if after.last is None or after.due:
-            return "failed", None
+            return rules.why_no_copy(before, copies), None
         return "ok", after.last
 
     async def _close(self, state: WatchState, last: datetime, result: str) -> str:
@@ -104,14 +113,23 @@ class BackupWatch:
         self._save(WatchState(seen=last))
         return result
 
-    async def _tell_failed(self, state: WatchState, why: str, now: datetime) -> None:
+    async def _wait_for_other(self, state: WatchState, now: datetime) -> None:
+        state = state.model_copy(update={"busy_since": rules.waiting_since(state, now)})
+        if rules.stuck(state.busy_since, now, self.cfg):
+            await self._tell_failed(state, "busy")
+        else:
+            self._save(state)
+
+    async def _tell_failed(self, state: WatchState, why: str) -> None:
         logger.warning("backup.watch.failed reason=%s days=%d", why, len(state.missed))
-        state = state.model_copy(update={"tried_at": now})
-        new = set(state.missed) - set(state.told) or (state.none_left and not state.told_none)
-        if new and await self._notify(rules.failed_text(state, why, self.cfg)):
-            state = state.model_copy(
-                update={"told": list(state.missed), "told_none": state.none_left}
-            )
+        text = rules.failed_text(state, why, self.cfg)
+        if rules.is_news(state, why) and await self._notify(text):
+            told = {
+                "told": list(state.missed),
+                "told_none": state.none_left,
+                "told_why": [*state.told_why, *({why} - set(state.told_why))],
+            }
+            state = state.model_copy(update=told)
         self._save(state)
 
     async def _notify(self, text: str) -> bool:

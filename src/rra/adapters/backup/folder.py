@@ -17,6 +17,7 @@ import zlib
 from datetime import datetime
 from pathlib import Path
 
+from rra.application.ports.backup_watch import BackupFilesPort
 from rra.domain.rules.backup_archive import RUNS_SUFFIX
 from rra.domain.rules.backup_schedule import BackupCopy
 
@@ -46,8 +47,10 @@ def is_whole_copy(copy: Path) -> bool:
     return packed and size > 0 and page * int.from_bytes(head[28:32], "big") == size
 
 
-def _reads_through(copy: Path) -> bool:
-    """깊은 검사."""
+def reads_through(copy: Path) -> bool:
+    """깊은 검사(빠른 검사도 함께) — 못 읽으면 온전하지 않은 것."""
+    if not is_whole_copy(copy):
+        return False
     try:
         conn = sqlite3.connect(f"{copy.resolve().as_uri()}?mode=ro&immutable=1", uri=True)
         try:
@@ -64,7 +67,8 @@ def _reads_through(copy: Path) -> bool:
 
 
 class BackupFolder:
-    def __init__(self, folder: Path, *, db: Path) -> None:
+    def __init__(self, folder: Path, *, db: Path, files: BackupFilesPort) -> None:
+        self.files = files
         self.folder, self.db = Path(folder), Path(db)
         self._deep: dict[tuple, bool] = {}
 
@@ -93,7 +97,7 @@ class BackupFolder:
             if whole and not proven:
                 stats = [p.stat() for p in (path, _runs_of(path))]
                 key = (path.name, *((s.st_size, s.st_mtime_ns) for s in stats))
-                whole = self._deep[key] if key in self._deep else _reads_through(path)
+                whole = self._deep[key] if key in self._deep else reads_through(path)
                 seen[key] = whole
                 proven = whole
             rows.append(BackupCopy(path.name, at, whole))
@@ -101,6 +105,8 @@ class BackupFolder:
         return rows
 
     def _space(self) -> tuple[int, int]:
+        if self.folder.is_dir() and self.files.acquire(self.folder):  # 잡으면 조각을 치운다
+            self.files.release()
         place = self.folder
         while not place.exists():
             place = place.parent

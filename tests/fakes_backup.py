@@ -8,13 +8,16 @@ from rra.domain.rules.backup_schedule import BackupCopy, WatchState
 
 class FakeBackupFolder:
     def __init__(self, ats=(), *, free=1 << 40, size=1000):
+        self.damaged = set()
         self.ats, self.free, self.size = list(ats), free, size
         self.broken = False
 
     async def copies(self):
         if self.broken:
             raise OSError
-        return [BackupCopy(f"rra-{a:%Y%m%d-%H%M%S}.sqlite", a, True) for a in self.ats]
+        return [
+            BackupCopy(f"rra-{a:%Y%m%d-%H%M%S}.sqlite", a, a not in self.damaged) for a in self.ats
+        ]
 
     async def space(self):
         return self.free, self.size
