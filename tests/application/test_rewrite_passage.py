@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -44,6 +45,7 @@ from rra.domain.models.edit_doc import (
 )
 from rra.domain.models.run import RetrievalSnapshot
 from rra.domain.models.table_fact import TableFact
+from rra.domain.rules import edit_rewrite as rules
 from rra.domain.rules.edit_map import CellNotEditable, CellRejected
 
 ME, REF = "o", "mem-1"
@@ -198,6 +200,36 @@ async def test_grounds_belong_to_their_paragraph():
     assert (await d.ask()).status == "none" and "128곳" not in d.ai.prompts[0]
     d = Desk(answer, grounds=found)  # 나눈 문단은 나온 문단의 근거를 본다
     assert (await d.ask(para(BUILD, "n:1", split_from="s1:purpose:0"))).status == "ok"
+
+
+async def test_own_grounds_and_those_before_the_split_both_count():
+    """번호에도 `from` 에도 근거가 있으면 둘 다 본다 — 하나만 보면 사내 근거를 놓친다."""
+    found = {
+        "s1:purpose:0": [Ground("점검 대상 128곳")],
+        "s1:purpose:1": [Ground("사내 자료 글", internal=True)],
+    }
+    picked = para(BUILD, "s1:purpose:0", split_from="s1:purpose:1")
+    d = Desk([["배수 점검 체계를 구축한다."]], grounds=found)
+    assert (await d.ask(picked)).status == "ok"
+    assert "128곳" in d.ai.prompts[0] and "사내 자료 글" in d.ai.prompts[0]
+    d = Desk([["배수 점검 체계를 구축한다."]], grounds=found, send_internal=False)
+    assert ((await d.ask(picked)).message, d.ai.prompts) == (PRIVATE, [])
+
+
+async def test_checking_never_holds_the_server(monkeypatch):
+    """글 검사는 몇 초가 걸릴 수 있다 — 첫 답도 두 번째 답도 서버의 스레드 밖에서 본다."""
+    seen, real = [], rules.assess
+
+    def assess(*args, **kw):
+        seen.append(threading.get_ident())
+        return real(*args, **kw)
+
+    monkeypatch.setattr(rules, "assess", assess)
+    long = "배수 점검 체계를 구축한다. " * 400
+    d = Desk([[long]], [["배수 점검 체계를 구축한다."]])
+    await d.ask()
+    assert len(d.ai.prompts) == 2 and len(seen) >= 2
+    assert threading.get_ident() not in seen
 
 
 async def test_only_the_part_of_a_ground_that_was_sent_counts():
@@ -418,9 +450,9 @@ def fact():
     return TableFact(doc_id="d2", item="예산", value="77", value_text="77", unit="백만원")
 
 
-async def grounds_of(scope, *, facts=False, lost=False):
+async def grounds_of(scope, *, facts=False, lost=False, cited=("d1",)):
     said = [
-        Sentence(text="가", evidence=["d1"], origin="llm"),
+        Sentence(text="가", evidence=list(cited), origin="llm"),
         Sentence(text="나", evidence=["c2", "d9"], origin="llm"),
         Sentence(text="다", evidence=[], origin="llm"),
     ]
@@ -448,9 +480,10 @@ async def grounds_of(scope, *, facts=False, lost=False):
 async def test_proposal_grounds():
     out = await grounds_of("all")
     assert [g.text for g in out["s2:need:0"]] == ["첫 자료"]
-    assert out["s2:need:1"] == [Ground("사내", internal=True)]
+    # "d9" 는 검색 기록에 없다 — 일부만 못 찾아도 무엇을 인용했는지 모르므로 사내로 본다
+    assert out["s2:need:1"] == [Ground("사내", internal=True), Ground("", internal=True)]
     assert "s2:need:2" not in out
-    assert [g.text for g in out["s2:line:0"]] == ["첫 자료", "사내"]  # 한 줄 칸은 문단 하나
+    assert [g.text for g in out["s2:line:0"]] == ["첫 자료", "사내", ""]  # 한 줄 칸은 문단 하나
 
 
 async def test_guest_proposal_never_sees_internal_grounds():
@@ -482,6 +515,15 @@ async def test_citations_that_cannot_be_checked_count_as_internal():
     out = await grounds_of("all", lost=True)
     assert out["s2:need:0"] == [Ground("", internal=True)] and "s2:need:2" not in out
     assert await grounds_of("public", lost=True) == {}
+
+
+async def test_one_missing_citation_makes_the_paragraph_internal():
+    out = await grounds_of("all", cited=["d1", "d9"])
+    assert out["s2:need:0"] == [Ground("첫 자료"), Ground("", internal=True)]
+    assert await grounds_of("public", cited=["d1", "d9"]) == {
+        "s2:need:0": [Ground("첫 자료")],
+        "s2:line:0": [Ground("첫 자료")],
+    }
 
 
 def test_peek_writes_nothing(tmp_path):

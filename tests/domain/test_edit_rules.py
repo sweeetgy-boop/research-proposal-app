@@ -241,3 +241,120 @@ def test_measure_reading():
     (m,) = edit_measures.measures("하루 평균 1,200건")
     assert (m.value, m.unit, m.per) == (1200, "건", "day")
     assert edit_measures.measures("차량 2차로를 지난다")[0].unit != "ord"
+
+
+# ── 한두 군데만 바뀐 문장 ──────────────────────────────────
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("작업 전에 전원을 차단한다.", "작업 후에 전원을 차단한다."),
+        ("작업을 마친 뒤 문을 연다.", "작업을 마치기 전 문을 연다."),
+        ("작업 전 구간을 살핀다.", "작업 후 구간을 살핀다."),
+        ("점검을 마친 뒤 전원을 넣는다.", "전원을 넣은 뒤 점검을 마친다."),
+        ("앞쪽 차량부터 살핀다.", "뒤쪽 차량부터 살핀다."),
+        ("점검을 먼저 하고 청소한다.", "점검을 나중에 하고 청소한다."),
+        ("측정값은 매우 정확하다.", "측정값은 매우 부정확하다."),
+        ("작업을 완료한 역을 표시한다.", "작업을 미완료한 역을 표시한다."),
+        ("비상등이 위험할 때 켜진다.", "비상등이 안전할 때 켜진다."),
+        ("벨이 울리면 문을 닫는다.", "벨이 울리면 문을 연다."),
+    ],
+)
+def test_order_and_denying_prefix_are_dropped(before, after):
+    assert judge(before, after) == "flipped"
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("출발하기 전에 제동을 점검한다.", "제동을 점검한 뒤 출발한다."),
+        ("작업이 끝난 후 장비를 점검한다.", "작업이 끝난 뒤 장비를 점검한다."),
+        ("고장이 난 뒤에 고친다.", "고장이 난 다음에 수리한다."),
+        ("전 직원이 교육을 받는다.", "모든 직원이 교육을 받는다."),
+        ("열차가 계속 멈춘다.", "열차가 계속하여 정지한다."),
+        ("이수하지 않은 직원은 제외한다.", "미이수 직원은 제외한다."),
+        ("문이 열리면 경보가 울린다.", "문이 개방되면 경보가 울린다."),
+    ],
+)
+def test_same_order_in_other_words_is_kept(before, after):
+    assert judge(before, after) is None
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("창고 문을 잠근다.", "창고 문을 푼다."),
+        ("밤에 환풍기를 돌린다.", "낮에 환풍기를 돌린다."),
+        ("물이 차면 펌프가 돈다.", "물이 빠지면 펌프가 돈다."),
+        ("하차 뒤에 청소를 시작한다.", "하차 전에 청소를 시작한다."),
+        ("균열은 대체로 해롭다.", "균열은 대체로 이롭다."),
+        ("측정값은 일정하다.", "측정값은 불일정하다."),
+        ("이 약품은 물에 녹는다.", "이 약품은 물에 뜬다."),
+        ("현장 직원이 먼저 신고한다.", "현장 직원이 나중에 신고한다."),
+        ("표지는 앞에 붙인다.", "표지는 뒤에 붙인다."),
+        ("이 구간은 평탄하다.", "이 구간은 가파르다."),
+        ("승인된 부품만 쓴다.", "미승인된 부품만 쓴다."),
+        ("전기를 넣기 전에 덮개를 닫는다.", "전기를 넣은 뒤 덮개를 닫는다."),
+        ("습도는 결과에 영향을 준다.", "습도는 결과에 도움을 준다."),
+        ("관리자가 기록을 지운다.", "관리자가 기록을 남긴다."),
+        ("시험은 실내에서 한다.", "시험은 실외에서 한다."),
+        ("새 방식은 기존 방식과 비슷하다.", "새 방식은 기존 방식과 다르다."),
+        ("정비 이전에 사진을 찍는다.", "정비 이후에 사진을 찍는다."),
+        ("두 신호가 동시에 켜진다.", "두 신호가 번갈아 켜진다."),
+        ("검사에 합격한 부품을 단다.", "검사에 불합격한 부품을 단다."),
+        ("내년에 자료를 모으고 분석 도구를 만든다.", "자료 확보·분석 도구 제작"),
+    ],
+)
+def test_one_changed_word_is_never_silent(before, after):
+    """처음 쟀을 때 조용히 지나간 것이 없던 표본 — 짧은 문장에서 한 군데만 바꿨다."""
+    assert judge(before, after) or codes(before, after)
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("고장이 난 후 원인을 찾는다.", "고장이 난 뒤 원인을 찾는다."),
+        ("부품 수를 줄여 비용을 낮춘다.", "부품 수를 줄이고 비용을 낮춘다."),
+        ("기록을 살펴 원인을 찾는다.", "기록을 점검하여 원인을 찾는다."),
+        ("온도를 매일 재는 장치를 단다.", "온도를 매일 측정하는 장치를 단다."),
+        ("청소 도구를 바꾸는 방법을 찾는다.", "청소 도구를 교체하는 방법을 찾는다."),
+        ("표지판이 어두워 보기 어렵다.", "표지판이 어두워 보기 곤란하다."),
+        ("직원이 문을 닫은 후 이동한다.", "직원이 문을 닫은 뒤 이동합니다."),
+        ("사고가 늘어 점검을 강화한다.", "사고가 증가하여 점검을 강화한다."),
+        ("전등을 고치는 데 하루가 걸린다.", "전등을 수리하는 데 하루가 걸린다."),
+    ],
+)
+def test_same_word_and_ending_are_not_reported(before, after):
+    assert judge(before, after) is None and codes(before, after) == {}
+
+
+def test_words_are_one_line():
+    """바뀐 말과 없던 말은 한 줄로 알린다."""
+    found = codes("센서가 온도를 천천히 잰다.", "센서가 습도를 빠르게 잰다.")
+    assert len(found) <= 1
+    both = codes("펌프가 물을 퍼낸다. 표지를 붙인다.", "펌프가 흙을 밀어낸다. 형광판을 붙인다.")
+    assert "new_words" in both and "swapped_words" not in both
+
+
+# ── 이어 주는 말 앞의 완료 명사 ─────────────────────────────
+PLAN_TWO = "올해 예측 방법을 만들고, 내년에 두 역에 적용한다."
+
+
+@pytest.mark.parametrize("link", [" 및 ", " 그리고 ", "·", "와 ", ", ", " 또는 "])
+def test_done_noun_before_a_link_is_dropped(link):
+    assert judge(PLAN_TWO, f"예측 방법 확보{link}두 역 적용") == "achieved"
+    assert judge(PLAN_TWO, f"예측 방법 구축함{link}두 역 적용") is not None
+
+
+def test_planned_noun_before_a_link_is_kept():
+    assert judge(PLAN_TWO, "예측 방법 확보 및 두 역 적용 예정") is None
+
+
+# ── 앞으로의 일이라는 말 ───────────────────────────────────
+def test_lost_future_is_reported_in_bullets_only():
+    before = "운영 시간을 조정하는 방안을 제안하고자 한다."
+    assert "will_lost" in codes(before, "운영 시간을 조정하는 방안을 제안")
+    assert "will_lost" not in codes(before, "운영 시간을 조정하는 방안을 제안한다.")
+    assert "will_lost" not in codes(before, "운영 시간 조정 방안 제안 예정")
+    later = "도면을 옮기면 찾는 시간이 줄어들 것이다."
+    assert "will_lost" in codes(later, "도면을 옮기면 찾는 시간 감소")
+    assert "will_lost" not in codes("새로 산 것이다.", "새로 산 것")

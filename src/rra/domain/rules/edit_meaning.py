@@ -32,7 +32,22 @@ _SCALES: tuple[tuple[str, str, str], ...] = (
         r"높다|높은|높아|높고|높음|높으|높습|높게",
         r"낮다|낮은|낮아|낮고|낮음|낮으|낮습|낮게|저조",
     ),
-    ("long", r"길다|길고|긴(?![가-힣])|길어|길며|김(?![가-힣])|깁니", r"짧"),
+    (
+        "long",
+        r"길다|길고|긴(?![가-힣])|길어|길며|김(?![가-힣])|깁니|오래|오랜|장시간",
+        r"짧|잠깐|금방|단시간",
+    ),
+    ("open", r"열(?=[어고면며리려린림릴지])|열었|연다|여는(?![가-힣])|엽니|개방", r"닫|폐쇄"),
+    ("danger", r"위험(?=[하한할해])", r"안전(?=[하한할해])"),
+    ("enough", r"충분", r"부족|모자라"),
+    ("strong", r"강(?=[하한할해])", r"약(?=[하한할해])"),
+    ("price", r"비싸|비싼", r"싸다|싸고|싸며|싼(?![가-힣])|저렴"),
+    ("often", r"자주|잦|빈번", r"가끔|드물|드문|이따금"),
+    (
+        "stop",
+        r"멈추|멈춘|멈춤|멈출|멈춰|중단|정지",
+        r"계속(?:한다|합니다|하고|하며|함|된다|됩니다|됨|한(?![가-힣]))|재개",
+    ),
     (
         "big",
         r"크다|크고|큰|커(?![가-힣])|큼|크며|큽니|커서|크므",
@@ -130,7 +145,9 @@ _OPPOSITES = [
         "수동/자동 입구/출구 승차/하차 도착/출발 지상/지하 최대/최소 찬성/반대 허용/금지 "
         "포함/제외 직영/위탁 "
         "상승/하강 수입/지출 초과/미달 이전/이후 사전/사후 직접/간접 단기/장기 성공/실패 "
-        "시작/종료 켜/끄 켜/꺼 가동/정지"
+        "시작/종료 켜/끄 켜/꺼 가동/정지 먼저/나중 앞쪽/뒤쪽 앞면/뒷면 앞부분/뒷부분 앞문/뒷문 "
+        "앞칸/뒤칸 앞에/뒤에 앞의/뒤의 앞바퀴/뒷바퀴 왼쪽/오른쪽 위쪽/아래쪽 전방/후방 전반/후반 "
+        "유인/무인 유료/무료 유상/무상 유해/무해"
     ).split()
 ]
 # 할 수 있다·없다 — (말, 할 수 있는가)
@@ -154,6 +171,76 @@ _YEARS = {
     "내년": 1,
     "후년": 2,
 }
+
+
+# ── 전·후 ─────────────────────────────────────────────────
+_WHEN = re.compile(r"(전|직전|이전|후|직후|이후|뒤|다음)(?:에|에는|에도|에야|의|까지|부터)?[.,]?\Z")
+# "전 구간"·"전 직원" 의 "전" 은 모두라는 말이다
+_WHOLE = re.compile(r"구간|직원|역|노선|차량|과정|설비|부서|기간|시설|호선|공정|분야")
+
+
+def _orders(text: str) -> list[tuple[str, bool, frozenset[str]]]:
+    """(기준이 되는 말, 그보다 앞인가, 그때 하는 일의 말들)."""
+    out = []
+    for part in re.split(r"[.!?;]\s+|\n", text):
+        words = part.split()
+        for i, w in enumerate(words[1:], 1):
+            m = _WHEN.match(w)
+            if not m or (w == "전" and i + 1 < len(words) and _WHOLE.match(words[i + 1])):
+                continue
+            prev = words[i - 1]
+            if m[1] == "다음" and (ord(prev[-1]) - 0xAC00) % 28 != 4:
+                continue
+            act = frozenset(_act(x) for x in words[i + 1 :])
+            out.append((_act(prev), m[1].endswith("전"), act))
+    return out
+
+
+def _act(word: str) -> str:
+    """활용을 뗀 앞머리 — "넣은"·"넣는다" 가 같다."""
+    bare = re.sub(r"[.,]\Z", "", word)
+    return edit_words.root(re.sub(r"(?<=[가-힣])(?:은|는다|는|을|를|기|고|다)\Z", "", bare))
+
+
+_ALONE = re.compile(r"(?=(?<!\S)(\S+) (전|후|뒤) (\S+))")
+
+
+def _order_flipped(sentence: str, source: str) -> bool:
+    """전과 후가 바뀌었는가 — 같은 일의 전 ↔ 후, 또는 두 일의 차례가 서로 바뀜. "출발하기 전에
+    점검한다" 와 "점검한 뒤 출발한다" 는 같은 말이다."""
+    for m in _ALONE.finditer(sentence):  # "작업 전 구간" → "작업 후 구간" — 앞뒤 말이 그대로다
+        turned = ("후", "뒤") if m[2] == "전" else ("전",)
+        if any(f"{m[1]} {w} {m[3]}" in source for w in turned):
+            return True
+    was = _orders(source)
+    for key, before, act in _orders(sentence):
+        same = [b for k, b, _ in was if k == key]
+        if same and before not in same:
+            return True
+        if not same and any(
+            b == before and k in act and key in rest and k != key for k, b, rest in was
+        ):
+            return True
+    return False
+
+
+# ── 부정하는 앞가지 ────────────────────────────────────────
+_PREFIXED = re.compile(r"(?<![가-힣])[부불미비무]([가-힣]{2,})")
+
+
+def _prefix_flipped(sentence: str, source: str, pool: str) -> bool:
+    """ "정확하다" ↔ "부정확하다", "완료" ↔ "미완료". "이수하지 않은" → "미이수" 는 같은 말이다."""
+    for here, there in ((sentence, source), (source, sentence)):
+        for m in _PREFIXED.finditer(here):
+            rest = re.sub(r"(?<=[가-힣]{2})(?:하|한|할|함|해|히|적|자).*\Z", "", claims.stem(m[1]))
+            if len(rest) < 2 or _has(m[0][0] + rest, there):
+                continue
+            if here is sentence and _has(m[0][0] + rest, pool):
+                continue
+            bare = [x for x in re.finditer(rf"(?<![가-힣]){rest}[^.,]{{0,8}}", there)]
+            if bare and not any(NEGATION.search(x[0]) for x in bare) and not _has(rest, here):
+                return True
+    return False
 
 
 def _years(text: str) -> set[int]:
@@ -242,7 +329,9 @@ def flipped(sentence: str, source: str, rest: Sequence[str] = ()) -> bool:
         if a.search(sentence) and b.search(source) and not a.search(source):
             if not b.search(sentence):
                 return True
-    if _swapped(sentence, source):
+    if _swapped(sentence, source) or _order_flipped(sentence, source):
+        return True
+    if _prefix_flipped(sentence, source, " ".join([source, *rest])):
         return True
     affirmed = claims.squash(did)
     for m in _NOT_DO.finditer(sentence):  # "점검한다" → "점검하지 않는다"

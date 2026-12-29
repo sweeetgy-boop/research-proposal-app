@@ -296,5 +296,8 @@ def test_passage_rates_do_not_slip():
     bad = [passage(p, row) for p in PASSAGES for row in p["bad"]]
     assert (len(good), len(bad)) == (190, 200)
     assert sum(bool(c.dropped) for c in good) <= 4
-    assert sum(bool(c.notices) for c in good) <= 80
+    # 한두 군데만 바뀐 문장은 바뀐 말을 늘 보인다(ADR 0134) — 알림이 많은 대신 말의 알림은 한 줄이다
+    assert sum(bool(c.notices) for c in good) <= 128
+    words = {"new_words", "swapped_words"}
+    assert all(sum(n.code in words for n in c.notices) <= 1 for c in [*good, *bad])
     assert sum(bool(c.dropped) for c in bad) >= 147

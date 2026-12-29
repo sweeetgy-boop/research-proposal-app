@@ -37,8 +37,8 @@ class ProposalGrounds:
         for section in base.raw.sections:
             for i, ids in enumerate(_cited(section, joined=section.key in lines)):
                 texts = _texts(found, ids, public_only) if found is not None else []
-                if ids and not texts and not public_only:
-                    texts = [Ground(text="", internal=True)]  # 무엇을 인용했는지 확인할 수 없다
+                if not public_only and any(e not in _known(found) for e in ids):
+                    texts.append(Ground(text="", internal=True))  # 무엇을 인용했는지 알 수 없다
                 if texts:
                     out[block_id(version, section.key, i)] = texts
         return out
@@ -48,6 +48,10 @@ def _cited(section: Section, *, joined: bool) -> list[list[str]]:
     """문단마다 인용한 자료 번호. 한 줄 칸은 문장이 여럿이어도 문단 하나다."""
     per = [[normalize_evidence_id(e) for e in s.evidence] for s in section.sentences]
     return [list(dict.fromkeys(e for ids in per for e in ids))] if joined else per
+
+
+def _known(found: RetrievalSnapshot | None) -> set[str]:
+    return {x for c in found.chunks for x in (c.chunk_id, c.doc_id)} if found else set()
 
 
 def _texts(found: RetrievalSnapshot, ids: list[str], public_only: bool) -> list[Ground]:

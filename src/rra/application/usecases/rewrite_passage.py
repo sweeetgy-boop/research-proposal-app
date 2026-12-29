@@ -118,8 +118,9 @@ class RewritePassage:
         cited = await origin.grounds(owner, ref, base) if origin is not None else {}
 
         def grounds_of(block: EditParagraph) -> list[Ground]:
-            keys = [block.id, block.split_from or ""]
-            return next((cited[k] for x in keys if (k := ids.get(x, x)) in cited), [])
+            # 번호와 나뉘기 전 문단에 모두 근거가 있으면 둘 다 — 하나만 보면 사내 근거를 놓친다
+            keys = dict.fromkeys(ids.get(x, x) for x in (block.id, block.split_from or ""))
+            return list(dict.fromkeys(g for k in keys for g in cited.get(k, [])))
 
         def private(block: EditParagraph) -> bool:
             return not self.send_internal and any(g.internal for g in grounds_of(block))

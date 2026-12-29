@@ -77,13 +77,14 @@ NOTICE_MESSAGES: dict[str, str] = {
     "bound_changed": "수에 붙은 조건(이상·이하·약 등)이 없어지거나 새로 붙었습니다.",
     "negation_changed": "부정하는 말(않다·없다)의 수가 달라졌습니다. 뜻이 같은지 보십시오.",
     "direction_changed": "늘어난다·줄어든다의 방향이 달라졌습니다.",
+    "will_lost": "'~할 것이다·~하고자 한다' 같은 앞으로의 일이라는 말이 없어졌습니다.",
     "hedge_lost": "'기대된다·할 수 있다' 같은 조심스러운 말이 없어졌습니다.",
     "done_to_plan": "이미 한 일을 앞으로 할 일처럼 썼습니다.",
     "tense_unclear": "이미 한 일로 읽힐 수 있는 말이 있습니다.",
     "from_elsewhere": "이 문단이 아니라 같은 칸의 다른 글이나 근거 자료에 있던 말입니다.",
     "from_instruction": "입력하신 말에서 온 것입니다.",
-    "new_words": "원래 글에 없던 말입니다.",
-    "swapped_words": "거의 같은 문장에서 이 말만 바뀌었습니다. 뜻이 같은지 보십시오.",
+    "new_words": "원래 글에 없던 말입니다. 뜻이 같은지 보십시오.",
+    "swapped_words": "문장에서 이 말이 바뀌었습니다. 뜻이 같은지 보십시오.",
     "split_grounds": "나뉜 문단에는 근거 표시가 이어지지 않을 수 있습니다.",
     "length_off": "글 길이가 고른 방식과 다릅니다.",
     "too_long": "고친 글이 이 칸에 넣을 수 있는 길이를 넘어 원래 글을 둡니다.",
@@ -293,6 +294,8 @@ def notices(
         out.append(_notice("direction_changed"))
     if edit_meaning.hedge_lost(before, after):
         out.append(_notice("hedge_lost"))
+    if edit_tense.will_lost(before, after):
+        out.append(_notice("will_lost"))
     if edit_tense.undone(before, after):
         out.append(_notice("done_to_plan"))
     if unclear := edit_tense.unclear(after, before):
@@ -307,11 +310,16 @@ def notices(
         out.append(_notice("from_instruction", mine))
     words = [w for w in words if w not in asked and not any(w in x for x in mine)]
     parts = [s for t in known for s in sentences(t)]
-    swapped = [w for s in sentences(after) for w in edit_words.swapped_words(s, parts)]
-    if swapped := [w for w in dict.fromkeys(swapped) if not any(n in w for n in [*words, *mine])]:
+    swapped = [w for s in sentences(after) for w in edit_words.swapped_words(s, parts, before)]
+    swapped = [w for w in dict.fromkeys(swapped) if not any(n in w for n in [*words, *mine])]
+    words = [w for w in words if not edit_measures.same_cycle(w, known)]
+    if any(n.code == "negation_changed" for n in out):  # 이미 따로 알렸다
+        swapped = [w for w in swapped if not edit_words.denial(w)]
+    # 말에 대한 알림은 문단에 한 줄이다 — 두 줄로 나누면 읽지 않고 지나친다
+    if words:
+        out.append(_notice("new_words", [*words, *swapped]))
+    elif swapped:
         out.append(_notice("swapped_words", swapped))
-    if words := [w for w in words if not edit_measures.same_cycle(w, known)]:
-        out.append(_notice("new_words", words))
     return out
 
 

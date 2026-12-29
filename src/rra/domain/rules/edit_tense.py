@@ -22,7 +22,9 @@ _BUILD = frozenset("구축 개발 완료 완성 달성 제작 설치 구현 성�
 # 되풀이하는 일 — 원문이 지금의 일이면 "~하고 있다" 로 써도 같은 뜻이다
 _ACTIVITY = frozenset("수행 실시 시행 확인 운영 관리 사용 활용 가동 점검 이용".split())
 
-_NOUN_DONE = re.compile(rf"({VERBS})\s*(함|됨)(?=\s*(?:[.,;)]|$)|\s+(?:및|그리고))")
+# 명사로 끊은 자리 — 개조식의 끝과 이어 주는 말 앞을 같은 경계로 본다
+_STOP = r"(?=\s*(?:[.,;)·ㆍ]|$)|\s+(?:및|그리고|또는)(?![가-힣])|[과와]\s)"
+_NOUN_DONE = re.compile(rf"({VERBS})\s*(함|됨){_STOP}")
 _ONGOING = re.compile(
     rf"({VERBS}|{'|'.join(sorted(_ACTIVITY))})\s*"
     r"(?:(?:하고|되고)\s*있|중(?:이다|임|입니다|이며|인\s|에\s*있|\s*(?:[.,;)]|$)))"
@@ -34,7 +36,8 @@ _DONE_WORD = re.compile(
     r"|함|해|했|될|되|된"
     r"|됨|됐|도|율|률|기준|조건|까지|일|가능|못))"
 )
-_GOT = re.compile(r"(확보|입증)(?=\s*(?:[.,;)]|$))")  # 개조식 끝의 "방법 확보"
+_GOT = re.compile(rf"(확보|입증){_STOP}")  # 개조식 끝의 "방법 확보"
+_SAID = re.compile(r"다\s*[.]?\s*$")  # 풀어 쓴 끝맺음
 _FINISHED = re.compile(
     r"(?<![가-힣])이미(?![가-힣])|(?:마친|끝낸|끝난|끝마친)(?!\s*(?:뒤|후|다음|직후))"
     r"|마침(?!내)|마치고|끝냄|[을를]\s*거친(?=\s)"
@@ -236,8 +239,12 @@ def achieved(sentence: str, source: str) -> bool:
     for m in _KNOWN_FACT.finditer(flat):
         if _final_n(m[1]) and not was(re.sub(r"[한된]\Z", "", m[1]), m.start()):
             return True
-    if any(m[1] not in tight and not was(m[1], m.start()) for m in _GOT.finditer(flat)):
-        return True
+    for m in _GOT.finditer(flat):
+        rest = flat[m.end() :].lstrip()
+        if rest[:1] not in (".", ",", ";", ")", "") and (PLAN.search(rest) or _SAID.search(rest)):
+            continue  # "방법 확보 및 적용 예정"·"방법 확보와 적용을 검토한다"
+        if m[1] not in tight and not was(m[1], m.start()):
+            return True
     if any(claims.squash(m[0]) not in tight for m in _HELD.finditer(flat)):
         return True
     for m in _FINISHED.finditer(flat):
@@ -283,6 +290,18 @@ def unclear(text: str, source: str) -> list[str]:
         out += [m[0] for m in _TURNS_OUT.finditer(flat) if m[1] not in tight]
     out += [m[0] for m in _EFFECT.finditer(flat) if claims.squash(m[0]) not in tight]
     return list(dict.fromkeys(out))
+
+
+_WILL = re.compile(r"고자\s*(?:하|한|함|합)|[가-힣]\s*것(?:이다|임|입니다)")
+
+
+def will_lost(before: str, after: str) -> bool:
+    """ "~할 것이다"·"~하고자 한다" 를 개조식으로 줄이며 앞으로의 일이라는 말이 사라졌는가."""
+    if not any("고자" in m[0] or (ord(m[0][0]) - 0xAC00) % 28 == 8 for m in _WILL.finditer(before)):
+        return False  # 8 = 받침 ㄹ
+    if PLAN.search(after) or re.search(r"기대|예상|전망|필요", after):
+        return False
+    return any(not _SAID.search(s) for s in _SENTENCE.split(after) if s.strip())
 
 
 def undone(before: str, after: str) -> bool:

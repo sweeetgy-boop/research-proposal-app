@@ -299,55 +299,143 @@ def _swapped(before: list[str], after: list[str]) -> set[int]:
     return out
 
 
-NEARLY_SAME = 0.75  # 원문의 문장과 이만큼 같으면 "한 군데만 바꾼 문장" 으로 본다
+NEARLY_SAME = 0.5  # 낱말의 이만큼이 같은 문장끼리 짝짓는다 — 네 낱말 가운데 둘이 바뀐 것까지
+FEW_SPOTS = 2  # 이만큼의 자리까지만 바뀐 문장은 바뀐 말을 늘 보인다
+FEW_WORDS = 3  # 이보다 많은 말을 새로 썼으면 "한두 군데" 가 아니다
 
 
-def swapped_words(sentence: str, source: Sequence[str]) -> list[str]:
-    """원문의 한 문장과 거의 같은데 **한 군데**만 다른 문장에서 바뀐 말. 한 낱말만 바꿔 뜻을 뒤집은
-    것("늦게" → "빨리")은 낱말표로 다 알 수 없으므로, 이런 문장은 바뀐 말을 그대로 보여 준다. 여러
-    군데를 고친 문장에서는 보지 않는다 — 거기서는 표현을 바꾼 것이 대부분이라 늘 뜨는 알림이
-    된다."""
+def swapped_words(sentence: str, source: Sequence[str], own: str = "") -> list[str]:
+    """원문의 한 문장에서 **한두 군데**만 바뀌었으면 그 바뀐 말. 한 낱말만 바꿔 뜻을 뒤집은
+    것("닫는다" → "연다")은 낱말표로 다 알 수 없으므로 문장이 짧든 길든 그대로 보인다.
+    조사·어미만 바뀐 것과 `SAME` 에 적은 같은 말만 뺀다. 여러 말을 새로 쓴 문장은 여기서 보지
+    않는다. own(그 문단)의 다른 문장에 있던 말은 다른 것이 모두 그대로일 때만 보인다 — 두
+    문장을 이은 것과 가르려는 것이다."""
     mine = WORD.findall(sentence)
     b = _roots(sentence)
     size, had = len(b), Counter(b)
-    best: list[tuple[int, int, set[str]]] = []
+    best: tuple[str, ...] | None = None
+    ops: list[tuple[str, int, int, int, int]] = []
+    theirs: list[str] = []
     top = 0.0
-    for a in dict.fromkeys(map(_roots, source)):
+    for text in dict.fromkeys(source):
+        a = _roots(text)
         # 같은 낱말의 수로 먼저 거른다 — 문장끼리 모두 견주면 문장이 많을 때 느리다
-        limit = max(top, NEARLY_SAME) * (len(a) + size) / 2
-        if min(len(a), size) <= limit or (had & Counter(a)).total() <= limit:
+        if 2 * (had & Counter(a)).total() < max(top, NEARLY_SAME) * (len(a) + size):
             continue
         match = SequenceMatcher(None, a, b, autojunk=False)
-        if match.ratio() <= max(top, NEARLY_SAME):
-            continue
-        ops = [o for o in match.get_opcodes() if o[0] != "equal"]
-        top, best = match.ratio(), [(j1, j2, set(a[i1:i2])) for _, i1, i2, j1, j2 in ops]
-    if len(best) != 1:
+        if match.ratio() > top and match.ratio() >= NEARLY_SAME:
+            top, best = match.ratio(), a
+            ops, theirs = match.get_opcodes(), WORD.findall(text)
+    if best is None:
         return []
-    start, end, gone = best[0]
-    if not gone and not _DENIAL.search(" ".join(mine[start:end])):
-        return []  # 끼워 넣은 말은 `new_nouns` 가 본다
-    changed = [mine[k] for k in range(start, end) if b[k] not in gone]
-    return [w for w in changed if stem(w) not in _PLAIN_SWAP and w not in _PLAIN_SWAP]
+    lone = sum(op[0] != "equal" for op in ops) == 1
+    near = set() if lone else set(_roots(own))
+    out: list[str] = []
+    spots = 0
+    for op, i1, i2, j1, j2 in ops:
+        gone, come = theirs[i1:i2], mine[j1:j2]
+        if op == "equal":  # 앞 두 글자가 같은 다른 이름 — "승강기" → "승강장"
+            fresh = [y for x, y in zip(gone, come, strict=True) if _other_name(x, y)]
+        elif op == "insert":  # 끼워 넣은 다른 말은 `new_nouns` 가 본다
+            fresh = [w for w in come if denial(w)]
+        else:
+            fresh = [
+                w
+                for k, w in enumerate(come, j1)
+                if b[k] not in best
+                and b[k] not in near
+                and not _plain_word(w)
+                and not any(_same(x, w) for x in gone)
+            ]
+        out += fresh
+        spots += bool(fresh)
+    return out if spots <= FEW_SPOTS and len(out) <= FEW_WORDS else []
+
+
+def denial(word: str) -> bool:
+    return _DENIAL.search(word) is not None
+
+
+def _other_name(old: str, new: str) -> bool:
+    x, y = noun(old), noun(new)
+    return min(len(x), len(y)) >= 3 and not x.startswith(y) and not y.startswith(x)
 
 
 _DENIAL = re.compile(r"(?<![가-힣])(?:않|못|안(?![가-힣]))")
 _PLAIN_SWAP = frozenset(
     (
-        "이 그 및 또 또한 이에 이를 그리고 그래서 그러나 하며 하고 한다 하는 하여 해 위해 "
-        "위한 때 경우 시 후 뒤 "
-        "있다 있는 있으며 있고 있어 있음 있습니다 것이다 것으로 수 본 등 더 지금 지금은 "
+        "이 그 및 또 또한 이에 이를 그리고 그래서 하며 하고 한다 하는 하여 해 위해 "
+        "위한 때 경우 시 "
+        "있다 있는 있으며 있고 있어 있음 있습니다 것이다 것으로 수 본 등 지금 지금은 "
         "현재 되는 된다 됩니다 "
-        "합니다 함 됨 하고자 고자 이다 입니다 대한 통해 따라 따른 의한"
+        "합니다 함 됨 하고자 고자 예정 계획 때문 "
+        "실정 결과 바탕 발생 소요 이다 입니다 대한 통해 따라 따른 의한"
     ).split()
+)
+# 바꿔 써도 같은 말 — 한 줄이 한 묶음, 말의 첫머리로 견준다. 뜻이 조금이라도 달라지면 넣지 않는다
+SAME = tuple(
+    tuple(line.split())
+    for line in (
+        "후 뒤 다음",
+        "줄이 줄인 줄일 줄여 줄어 줄었 감소 축소 저감 감축",
+        "늘리 늘린 늘릴 늘려 늘어 늘었 증가 확대",
+        "낮추 낮춘 낮출 낮춰 낮아 저하",
+        "높이 높인 높일 높여 향상",
+        "늦 지연",
+        "만들 만든 마련 제작",
+        "모으 모은 모아 모았 수집",
+        "바꾸 바꾼 바꿀 바꿔 바뀌 교체 변경",
+        "재는 재어 재고 잰다 측정",
+        "살피 살핀 살필 살펴 점검",
+        "고치 고친 고쳐 수리 보수",
+        "알리 알린 알려 통보",
+        "넘는 넘지 넘으 넘어 초과",
+        "쓰는 쓰고 쓴다 사용 이용 활용",
+        "육안 눈으",
+        "매년 해마",
+        "매월 매달 달마",
+        "매일 날마",
+        "예정 계획",
+        "예상 기대",
+        "까닭 이유 원인 때문 기인",
+        "밑돌 아래 미만",
+        "안에 내에 이내",
+        "걸어 도보",
+        "어렵 어려 곤란",
+        "없다 없는 없음 없습 불가",
+        "승객 이용객",
+        "않 못 아니 안 없",
+        "작성 기록",
+        "열리 열려 개방",
+        "닫히 닫혀 폐쇄",
+        "부족 모자라",
+        "멈추 멈춘 멈춤 멈춰 정지",
+        "찍는 찍은 찍어 촬영",
+    )
 )
 
 
+def _same(old: str, new: str) -> bool:
+    return head(stem(old)) == head(stem(new)) or any(
+        old.startswith(group) and new.startswith(group) for group in SAME
+    )
+
+
+# 뜻이 없는 풀이말의 활용 — "있으므로"·"되고"·"하고자"
+_AUXILIARY = re.compile(
+    r"(?:있|되|된|됩|됨|하[고여며는였]|합니|이[다며]|입니|것[이으])[가-힣]{0,3}\Z"
+)
+
+
+def _plain_word(word: str) -> bool:
+    return word in _PLAIN_SWAP or _AUXILIARY.match(word) is not None or stem(word) in _PLAIN_SWAP
+
+
 @lru_cache(maxsize=4096)
-def _root(word: str) -> str:
+def root(word: str) -> str:
     return head(stem(word))
 
 
 @lru_cache(maxsize=1024)
 def _roots(text: str) -> tuple[str, ...]:
-    return tuple(_root(w) for w in WORD.findall(text))
+    return tuple(root(w) for w in WORD.findall(text))
