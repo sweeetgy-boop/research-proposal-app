@@ -18,7 +18,6 @@ def build(parts):
         FileEditMemo,
         FormDocEditor,
         FormDocProfile,
-        InMemoryEditMemo,
         ProposalEditor,
         SaveErrors,
     )
@@ -49,7 +48,6 @@ def build(parts):
     unknown = sorted(set(cfg.documents) - set(profiles) - {"proposal"})
     if unknown:
         raise ValueError(f"config/editor.yaml documents: 다룰 수 없는 문서 종류 {unknown}")
-    item_dir = getattr(parts.store, "item_dir", None)  # 가짜 모드의 저장소에는 폴더가 없다
     return EditDocument(
         [
             ProposalEditor(
@@ -71,6 +69,6 @@ def build(parts):
                 errors=SaveErrors(raced=(DocConflict,), closed=(), refused=(DocRejected,)),
             ),
         ],
-        FileEditMemo(item_dir) if item_dir is not None else InMemoryEditMemo(),
+        FileEditMemo(parts.store.item_dir),
         clock=parts.clock,
     )

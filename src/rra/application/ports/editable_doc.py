@@ -37,6 +37,10 @@ class EditRefused(ValueError):
     """기존 저장 규칙이 받지 않았다 — 메시지는 화면 문구."""
 
 
+class EditUnavailable(RuntimeError):
+    """자동 저장 기록을 지금 읽거나 쓰지 못한다(디스크 등) — 깨진 것이 아니다. 잠시 뒤 다시."""
+
+
 @dataclass(frozen=True)
 class EditBase:
     """저장된 버전 하나. `doc` 은 작업 사본을 얹지 않은 것, `raw` 는 구현만 아는 원본."""
@@ -128,7 +132,10 @@ class EditMemoPort(Protocol):
     """자동 저장 기록 — 제안서·문서 폴더의 새 파일 하나."""
 
     def load(self, owner: str, ref: str) -> EditMemo:
-        """없으면 빈 기록. 깨진 파일도 빈 기록(저장된 버전에는 영향이 없다)."""
+        """없으면 빈 기록. 깨졌으면 원본을 따로 남기고 살릴 수 있는 데까지 살린 기록(`broken`) —
+        번호는 전에 준 어떤 번호와도 겹치지 않는다. 읽지 못하면(디스크 오류) EditUnavailable."""
         ...
 
-    def save(self, owner: str, ref: str, memo: EditMemo) -> None: ...
+    def save(self, owner: str, ref: str, memo: EditMemo) -> None:
+        """쓰지 못하면 EditUnavailable."""
+        ...

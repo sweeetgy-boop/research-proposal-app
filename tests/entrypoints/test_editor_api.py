@@ -284,7 +284,8 @@ async def test_old_screen_and_new_screen_share_one_working_copy(c):
     assert (await c.delete(f"/v1/runs/{rid}/draft/working", headers=h)).status_code == 204
     gone = await opened(c, h, rid)
     assert gone["working"] is None
-    assert [x["text"] for x in gone["leftover"]["cells"]] == ["옛 화면에서 쓴 글이다."]
+    # ④ 가 제 글을 버린 것은 버린 것이고, 여기서 쓴 글은 ④ 가 지우지 못한다
+    assert [x["text"] for e in gone["leftover"] for x in e["cells"]] == ["새 화면에서 쓴 글이다."]
 
 
 async def test_conflicts_carry_what_the_screen_needs(c):
@@ -853,3 +854,64 @@ async def assert_plan_file(c, h, ref, how: str):
                         assert o["label"] in whole
     goals = [i for t in texts(cell(doc, "final_goal")) for i, ln in enumerate(lines) if t in ln]
     assert goals == sorted(goals) and len(goals) == 3
+
+
+# ── 큰 글·전부터 긴 글·기록 오류 ──────────────────────────────
+async def test_a_cell_as_large_as_allowed_fits_and_more_is_told(c):
+    h = await staff(c)
+    rid = await drafted(c, h)
+    doc = await opened(c, h, rid)
+    allow = cell(doc, "method")["allow"]
+    full = [para(f"{i:04d}" + "가" * 3000, f"n:{i}") for i in range(allow["max_blocks"])]
+    r = await put(c, h, rid, body(doc, {"method": full}))
+    assert r.status_code == 200, r.text
+    assert len(texts(cell(await opened(c, h, rid), "method"))) == allow["max_blocks"]
+    huge = {"content-length": str(7 * 1024 * 1024), "content-type": "application/json"}
+    for method, tail in (("PUT", "working"), ("POST", "versions")):
+        r = await c.request(
+            method, f"/v1/editor/{rid}/{tail}", headers={**h, **huge}, content=b"{}"
+        )
+        assert (r.status_code, r.json()["code"]) == (413, "edit_too_large")
+        assert "나눠" in r.json()["detail"]
+
+
+async def test_document_with_very_long_text_opens_and_the_rest_can_be_edited(c):
+    h = await staff(c)
+    long = "나" * 21_000
+    ref = await make_plan(c, h, {**PLAN_VALUES, "effect_other": [long, "짧은 글"]})
+    doc = await opened(c, h, ref)
+    blocks = cell(doc, "effect_other")["blocks"]
+    blocks[1]["runs"] = [{"text": "고친 짧은 글"}]
+    r = await post(c, h, ref, body(doc, {"effect_other": blocks}))
+    assert r.status_code == 200, r.text
+    assert texts(cell(await opened(c, h, ref), "effect_other")) == [long, "고친 짧은 글"]
+
+
+async def test_unreadable_record_is_told_and_disk_error_is_503(tmp_path, monkeypatch):
+    app = rollback._build(editor_settings(tmp_path), tmp_path)
+    async with client_for(app) as c:
+        h = await staff(c)
+        ref = await make_plan(c, h)
+        doc = await opened(c, h, ref)
+        mine = body(doc, {"final_goal": [para("자동 저장한 목표.")]}, screen="a", seq=1)
+        assert (await put(c, h, ref, mine)).status_code == 200
+
+        def fail(*a):
+            raise OSError(24, "too many open files")
+
+        with monkeypatch.context() as m:
+            m.setattr("rra.adapters.editing.memo.read_json", fail)
+            r = await put(c, h, ref, mine)
+            assert (r.status_code, r.json()["code"]) == (503, "edit_unavailable")
+        assert (await opened(c, h, ref))["working"]["cells"] == ["final_goal"]
+
+        path = rollback.doc_dir(tmp_path, ref) / "editor_working.json"
+        path.write_bytes(path.read_bytes()[:-30])
+        now = await opened(c, h, ref)
+        assert [n["code"] for n in now["notices"]] == ["memo_unreadable"]
+        r = await put(c, h, ref, {**mine, "seq": 2, "base_rev": 1})  # 옛 번호를 쥔 화면
+        assert r.status_code == 409
+        assert (await post(c, h, ref, body(now, {"final_goal": [para("다시 쓴 목표.")]}))).json()[
+            "saved"
+        ]
+        assert (await opened(c, h, ref))["notices"] == []

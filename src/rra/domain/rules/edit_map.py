@@ -45,6 +45,10 @@ BLOCK_MESSAGES = {
     "list": "이 칸에는 목록을 둘 수 없어 문단으로 바꿨습니다.",
     "table": "이 칸에는 표를 둘 수 없어 문단으로 바꿨습니다.",
 }
+# 줄바꿈으로 치는 글자 — 저장 규칙(`str.splitlines`)과 같아야 문단 수가 어긋나지 않는다
+_BREAKS = re.compile("\r\n|[\r\x0b\x0c\x1c-\x1e\x85\u2028\u2029]")
+TEXT_CLEANED = "text_cleaned"
+CLEANED_MESSAGE = "글 안의 강조 기호(**)나 자료 출처 표시를 지우고 저장했습니다."
 _SETTLE_ROUNDS = 3
 
 
@@ -104,7 +108,23 @@ def _own_blocks(blocks: Iterable[EditBlock]) -> list[EditBlock]:
     ]
 
 
+def own_only(cell: EditCell, blocks: Iterable[EditBlock]) -> list[EditBlock]:
+    """화면이 보낸 블록에서 앱이 덧붙인 글을 뺀 것. 잠긴 글인지는 **서버가 준 번호로만** 본다 —
+    다른 문단에 `locked` 가 붙어 오면 보통 글이다(말없이 버리지 않는다)."""
+    app = {b.id for b in cell.blocks if isinstance(b, EditParagraph) and b.locked}
+    return [
+        b.model_copy(update={"locked": False}) if isinstance(b, EditParagraph) and b.locked else b
+        for b in blocks
+        if b.id not in app
+    ]
+
+
 # ── 글 조각 ───────────────────────────────────────────────
+def _letters(text: str) -> str:
+    """띄어쓰기를 뺀 글 — 정리로 글자가 없어졌는지 볼 때."""
+    return "".join(text.split())
+
+
 def runs_of(text: str, phrases: Iterable[str] = ()) -> list[EditRun]:
     return [EditRun(text=t, bold=b) for t, b in emphasis.segments(text, phrases) if t]
 
@@ -186,8 +206,8 @@ def _notice(code: str, key: str, block: str, text: str = "", message: str = "") 
 
 
 def flatten(cell: EditCell, blocks: Iterable[EditBlock]) -> Flat:
-    """글 칸(line·lines)의 블록 → 문단들. 그림·앱이 덧붙인 글은 버리고(보기만), 허용하지 않은
-    제목·목록·표는 문단으로 바꿔 알린다. 문단 안 줄바꿈은 문단 나눔이다."""
+    """글 칸(line·lines)의 블록(`own_only` 를 지난 것) → 문단들. 그림은 버리고(보기만), 허용하지
+    않은 제목·목록·표는 문단으로 바꿔 알린다. 문단 안 줄바꿈은 문단 나눔이다."""
     out = Flat()
     taken: set[str] = set()
 
@@ -204,7 +224,7 @@ def flatten(cell: EditCell, blocks: Iterable[EditBlock]) -> Flat:
             out.paragraphs.append(EditParagraph(id=new, runs=piece, split_from=source))
 
     for b in blocks:
-        if isinstance(b, EditFigure) or (isinstance(b, EditParagraph) and b.locked):
+        if isinstance(b, EditFigure):
             continue
         if isinstance(b, EditParagraph):
             add(b.id, b.runs, b.split_from)
@@ -226,7 +246,7 @@ def flatten(cell: EditCell, blocks: Iterable[EditBlock]) -> Flat:
 def _split_lines(runs: Iterable[EditRun]) -> list[list[EditRun]]:
     lines: list[list[EditRun]] = [[]]
     for r in runs:
-        parts = r.text.replace("\r\n", "\n").replace("\r", "\n").replace("\t", " ").split("\n")
+        parts = _BREAKS.sub("\n", r.text).replace("\t", " ").split("\n")
         for i, part in enumerate(parts):
             if i:
                 lines.append([])
@@ -236,10 +256,12 @@ def _split_lines(runs: Iterable[EditRun]) -> list[list[EditRun]]:
 
 
 def _check_size(cell: EditCell, texts: Sequence[str]) -> None:
-    if len(texts) > cell.allow.max_blocks:
+    """상한은 고친 글에만 — 전부터 넘던 문단이 있어도 그 칸의 다른 문단은 고칠 수 있다."""
+    now = [plain(b.runs) for b in cell.blocks if isinstance(b, EditParagraph) and not b.locked]
+    if len(texts) > max(cell.allow.max_blocks, len(now)):
         raise CellRejected(f"{cell.title}: 문단은 {cell.allow.max_blocks}개까지입니다.")
     for i, text in enumerate(texts):
-        if len(text) > cell.allow.max_chars:
+        if len(text) > cell.allow.max_chars and text not in now:
             raise CellRejected(
                 f"{cell.title}: {i + 1}번째 문단이 너무 깁니다 "
                 f"({len(text)}자 > {cell.allow.max_chars}자)."
@@ -330,6 +352,7 @@ def apply_to_sections(
     wanted: dict[tuple[str, int], list[str]] = {}  # 이번에 정한 굵게 (칸, 문장 순서)
     for key, blocks in patches.items():
         cell = cells[key]
+        blocks = own_only(cell, blocks)
         if fingerprint(blocks) == fingerprint(cell.blocks):
             continue  # 손대지 않은 칸
         base = by_key.get(key) or Section(key=key, sentences=[])
@@ -343,7 +366,10 @@ def apply_to_sections(
         kept: list[EditParagraph] = []
         found: list[EditNotice] = []
         for p in own:
-            text = clean_sentence(plain(p.runs))
+            raw = plain(p.runs)
+            text = clean_sentence(raw)
+            if _letters(text) != _letters(raw):
+                found.append(_notice(TEXT_CLEANED, key, p.id, text, CLEANED_MESSAGE))
             if not text:
                 continue
             ref = parse_id(p.id, version, key)
@@ -526,6 +552,7 @@ def apply_to_values(
     notices: list[EditNotice] = []
     for key, blocks in patches.items():
         cell, section = cells[key], sections[key]
+        blocks = own_only(cell, blocks)
         if fingerprint(blocks) == fingerprint(cell.blocks):
             continue
         if section.kind == "table":
@@ -589,11 +616,13 @@ def _table_value(
     table = next((b for b in own if isinstance(b, EditTable)), None)
     known = {c.key for c in section.columns}
     rows = table.rows if table is not None else []
+    now = next(b for b in cell.blocks if isinstance(b, EditTable))
+    old = {v for r in now.rows for v in _row_values(r).values()}  # 전부터 긴 칸은 그대로 둘 수 있다
     for n, row in enumerate(rows):
         if any(k not in known for k in row.cells):
             raise CellRejected(f"{cell.title}: 표의 열이 서식과 다릅니다.")
         for text in row.cells.values():
-            if len(text) > cell.allow.max_chars:
+            if len(text) > cell.allow.max_chars and text.strip() not in old:
                 raise CellRejected(
                     f"{cell.title}: {n + 1}번째 줄의 칸 하나가 너무 깁니다 "
                     f"({len(text)}자 > {cell.allow.max_chars}자)."
@@ -606,9 +635,8 @@ def _table_value(
         value = [by_key.get(k, {}) for k in order]
     else:
         value = [v for r in rows if (v := _row_values(r))]
-        if len(value) > cell.allow.max_blocks:
+        if len(value) > max(cell.allow.max_blocks, len(now.rows)):
             raise CellRejected(f"{cell.title}: 줄은 {cell.allow.max_blocks}개까지입니다.")
-    now = next(b for b in cell.blocks if isinstance(b, EditTable))
     made = [
         EditRow(key=r.key, title=r.title, cells=value[i]) for i, r in enumerate(section.rows)
     ] or [EditRow(key=f"r{i}", cells=v) for i, v in enumerate(value)]
@@ -643,8 +671,9 @@ def check_patches(
         cell = cells.get(key)
         if cell is None:
             raise CellRejected("이 문서에 없는 칸입니다. 새로 불러온 뒤 다시 저장해 주십시오.")
+        blocks = own_only(cell, blocks)
         if cell.editable:
-            out[key] = list(blocks)
+            out[key] = blocks
         elif fingerprint(blocks) != fingerprint(cell.blocks):
             raise CellNotEditable(f"{cell.title}: {cell.reason}")
     return out
@@ -673,6 +702,7 @@ __all__ = [
     "check_patches",
     "fingerprint",
     "id_map",
+    "own_only",
     "parse_id",
     "renumber",
     "same_text",
