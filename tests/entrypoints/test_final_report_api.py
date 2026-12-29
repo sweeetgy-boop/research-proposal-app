@@ -6,6 +6,7 @@ import asyncio
 import io
 import json
 import zipfile
+from dataclasses import replace
 
 import pytest
 
@@ -278,3 +279,65 @@ async def test_switched_off_means_not_found(tmp_path):
         assert (await c.get("/healthz")).json()["features"]["final_report"] is False
         r = await c.post("/v1/final-reports?project_id=p-000000000000", json={}, headers=h)
         assert r.status_code == 404
+
+
+async def test_values_found_in_the_files_go_in_only_when_chosen(app):
+    report = replace(
+        content.small(),
+        items=(
+            content.P("연구기간 : 지어낸 한 해"),
+            content.P("연구책임자 : 홍길동"),
+            *content.small().items,
+        ),
+    )
+    async with client_for(app) as c:
+        h = await staff(c)
+        _, doc = await new_report(c, h)
+        r = await upload(c, h, doc["doc_id"], "가.hwpx", write("hwpx", report))
+        doc = r.json()["final_report"]
+        found = {f["key"]: f for f in doc["found"]}
+        assert found["period"]["value"] == "지어낸 한 해" and "홍길동" in str(found)
+        assert doc["report"]["front"]["period"] == "" and not doc["report"]["front"]["researchers"]
+        body = {"base_version": doc["version"], "accept": [found["period"]["id"]]}
+        r = await c.post(f"/v1/final-reports/{doc['doc_id']}/found", json=body, headers=h)
+        front = r.json()["final_report"]["report"]["front"]
+        assert front["period"] == "지어낸 한 해" and not front["researchers"]
+
+
+async def test_a_file_over_the_limit_is_refused_before_it_is_read(tmp_path):
+    app = make_app(tmp_path, {"max_file_bytes: 104857600": "max_file_bytes: 2097152"})
+    async with client_for(app) as c:
+        h = await staff(c)
+        _, doc = await new_report(c, h)
+        # 다른 경로의 상한(64 KB)보다 크고 이 경로의 상한보다 작은 파일은 들어온다
+        r = await upload(c, h, doc["doc_id"], "가.pdf", b"x" * 1_500_000)
+        assert r.status_code == 422
+        r = await upload(c, h, doc["doc_id"], "가.pdf", b"x" * 2_300_000)
+        assert r.status_code == 413 and "2 MB" in r.json()["detail"]
+
+
+def test_reports_being_written_are_counted_before_a_restart(tmp_path, monkeypatch, capsys):
+    """배포 전 확인(`rra runs active`)이 뒤에서 쓰는 연구보고서도 센다."""
+    from rra.adapters.final_report.source_store import FileSourceStore
+    from rra.entrypoints import cli
+    from rra.settings import Settings
+
+    settings = Settings(
+        _env_file=None, runs_dir=tmp_path / "runs", db_path=tmp_path / "x.sqlite", fake_llm=True
+    )
+
+    def folder(user, doc_id):
+        path = settings.runs_dir / user / "_docs" / doc_id
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def count() -> tuple[int, int]:
+        assert cli.main(["runs", "active", "--json"]) == cli.EXIT_OK
+        out = json.loads(capsys.readouterr().out)
+        return out["count"], out["final_reports"]
+
+    monkeypatch.setattr("rra.composition.load_settings", lambda: settings)
+    claim = FileSourceStore(folder).claim("staff-1", "d-000000000001")
+    assert count() == (1, 1)
+    claim.release()
+    assert count() == (0, 0)

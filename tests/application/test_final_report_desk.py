@@ -24,10 +24,9 @@ from rra.application.services.run_titles import StoredRuns
 from rra.application.usecases.argon_first import ArgonFirst
 from rra.application.usecases.compose_report import ComposeReport
 from rra.application.usecases.plan_report import PlanReport
-from rra.composition import load_settings
+from rra.composition import load_settings, projects_config
 from rra.config_loader import feature_config
 from rra.domain.models.final_report_settings import FinalReportSettings
-from rra.domain.models.project import ProjectSettings
 from rra.domain.models.source_doc import SourceRead, SourceResult
 from tests.tools.report_docs import doc
 
@@ -87,7 +86,7 @@ class Env:
         self.projects = ProjectManager(
             store,
             StoredRuns(store),
-            settings=ProjectSettings(),
+            settings=projects_config(load_settings()),
             clock=lambda: "2026-12-30T00:00:00+00:00",
             today=lambda: date(2026, 12, 30),
             new_token=lambda _size: next(tokens),
@@ -395,6 +394,21 @@ async def test_no_outline_no_writing(env):
         await env.desk.propose(ME, did)
     with pytest.raises(ReportRejected, match="목차"):
         env.desk.write(ME, did)
+
+
+async def test_a_report_too_big_to_keep_says_so(env):
+    did = await env.ready()
+    small = env.projects.settings.model_copy(
+        update={"max_doc_bytes_by_kind": {"final_report": env.projects.settings.max_doc_bytes}}
+    )
+    size = len(json.dumps(env.doc(did).content, ensure_ascii=False).encode())
+    env.projects.settings = small.model_copy(
+        update={"max_doc_bytes_by_kind": {"final_report": size + 200}}
+    )
+    env.desk.write(ME, did)
+    job = await env.done(did)
+    assert job.status == "failed" and "너무" in job.message
+    assert env.report(did).chapters  # 있던 것은 그대로
 
 
 async def test_two_reports_at_most(tmp_path):

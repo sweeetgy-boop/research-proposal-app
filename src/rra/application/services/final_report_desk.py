@@ -63,6 +63,7 @@ from rra.domain.rules import (
     report_writing,
     source_outline,
 )
+from rra.domain.rules.project_docs import DocRejected
 from rra.domain.rules.source_refs import one_line
 
 logger = logging.getLogger("rra.final_report")
@@ -533,6 +534,9 @@ class FinalReportDesk:
                 raise
         except (DocNotFound, DocUnreadable, DocLocked):  # 쓰는 사이 문서를 지웠다
             logger.info("final_report.gone doc=%s", doc_id)
+        except DocRejected as exc:  # 너무 커서 저장하지 못한 장 — 문구는 화면에 그대로 보인다
+            logger.warning("final_report.failed doc=%s error=DocRejected", doc_id)
+            run.end("failed", str(exc))
         except Exception as exc:  # noqa: BLE001 — 사유 이름만. 글을 로그에 남기지 않는다
             logger.warning("final_report.failed doc=%s error=%s", doc_id, type(exc).__name__)
             message = (
