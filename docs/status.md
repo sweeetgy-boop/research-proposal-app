@@ -234,6 +234,11 @@ CI backend pass(1분), detect pass, web skipping. 깨끗한 클론(.env·data �
 등 몇 종류는 공유 화면에 본문이 거의 보이지 않는다(전부터), 실제 launchd 로 되돌려 본 적은 없다. 연구비 값이 있는 사내 자료는 910건(0원 37건 제외).
 운영 c0ee2ca(2026-12-26 14:17) — 문서 14종을 실제로 공유해 확인, 화면에 없는 칸 0.
 
+**공지 전 마무리 — L단계 (2026-12-30, #288·#289·#291~#293)** — 공유 화면에 14종의 본문이 항목으로 보인다(ADR 0127). 제안서 공유와 항목별 의견은 꺼 둔 채
+배포한 뒤 독립 노출 시험을 거쳐 켠다(ADR 0128). 정기 백업이 빠지면 앱이 채우고 관리자에게 알리며, 손상된 사본이 온전한 옛 사본을 밀어내지 않는다(ADR 0129).
+홈 [예시 보기]의 지어낸 과제(ADR 0130), 내려받은 뒤 한 번 묻는 한 줄 평가(ADR 0131 — 합계만, 답 한 건도 되짚을 수 없게). 남은 것: 맥미니는 암호화가 켜져 있어
+정전 뒤 사람이 잠금을 풀어야 앱이 뜬다(전원 설정은 소유자 결정), 실제 launchd 로 되돌려 본 적은 없다.
+
 **남은 사람 입력**: API 키(KIPRIS Plus·NTIS 소속기관 등록 뒤 과제검색/연구보고서·ScienceON client_id/키/기기별 MAC),
 `.env RRA_OPENALEX_MAILTO` 값(polite pool), `config/templates/korail_strategy.yaml` 전략체계 목록, 연구과제 공고문
 (`data/inbox/notice/`), Mac mini 에 launchd 4종 실제 등록(`deploy/README.md` 설치 순서) + 첫 `rra ingest --source openalex --full`,

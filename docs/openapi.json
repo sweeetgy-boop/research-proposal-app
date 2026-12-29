@@ -5569,6 +5569,67 @@
         }
       }
     },
+    "/v1/examples": {
+      "get": {
+        "summary": "List Examples",
+        "operationId": "list_examples_v1_examples_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response List Examples V1 Examples Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/examples/{example_id}": {
+      "get": {
+        "summary": "Get Example",
+        "operationId": "get_example_v1_examples__example_id__get",
+        "parameters": [
+          {
+            "name": "example_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Example Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Example V1 Examples  Example Id  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/feasibility/files": {
       "post": {
         "summary": "Upload Route",
@@ -7667,6 +7728,98 @@
         }
       }
     },
+    "/v1/ratings/ask": {
+      "post": {
+        "summary": "Ask",
+        "operationId": "ask_v1_ratings_ask_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RatingsAskIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Ask V1 Ratings Ask Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/ratings/answer": {
+      "post": {
+        "summary": "Answer",
+        "operationId": "answer_v1_ratings_answer_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RatingsAnswerIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/ratings": {
+      "get": {
+        "summary": "Summary",
+        "operationId": "summary_v1_admin_ratings_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/refine/files": {
       "post": {
         "summary": "Upload Route",
@@ -8311,6 +8464,54 @@
                   "additionalProperties": true,
                   "title": "Response Shared Doc V1 Shares Docs  Doc Id  Get"
                 }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/shares/docs/{doc_id}/images/{key}": {
+      "get": {
+        "summary": "Shared Image",
+        "description": "제안서 본문에 든 그림·사진 한 장 — 본문과 같은 권한, 지금 버전에 든 것만(ADR 0128).",
+        "operationId": "shared_image_v1_shares_docs__doc_id__images__key__get",
+        "parameters": [
+          {
+            "name": "doc_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Doc Id"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 64,
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
               }
             }
           },
@@ -13208,6 +13409,79 @@
         ],
         "title": "ProposalRequest",
         "description": "제안자 입력. G: 길이 상한은 도메인에서 강제.\n\n개인정보(제안자·부서장 성명·직급·연락처)는 여기 두지 않는다 — run 폴더(request.json)에\n저장되기 때문이다. 그 값은 렌더 시점에만 ProposerInfo 로 받는다 (models/proposer.py)."
+      },
+      "RatingsAnswerIn": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "run",
+              "doc"
+            ],
+            "title": "Source"
+          },
+          "id": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Id"
+          },
+          "choice": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Choice"
+          },
+          "hours": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hours"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "source",
+          "id"
+        ],
+        "title": "RatingsAnswerIn"
+      },
+      "RatingsAskIn": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "run",
+              "doc"
+            ],
+            "title": "Source"
+          },
+          "id": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "source",
+          "id"
+        ],
+        "title": "RatingsAskIn"
       },
       "RecommendMoreIn": {
         "properties": {
