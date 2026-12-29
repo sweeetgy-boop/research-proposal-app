@@ -600,6 +600,29 @@ async def test_shared_reader_gets_nothing_from_the_editor(people):  # noqa: F811
     assert leaks(replies, m, secrets) == []
 
 
+async def test_shared_proposal_does_not_open_the_editor(tmp_path):
+    """제안서 공유(ADR 0128)를 켜고 의견 쓰기로 공유해도 편집 화면은 주인만 연다."""
+    from rra.composition import build_api
+
+    settings = editor_settings(tmp_path)
+    path = settings.config_dir / "shares.yaml"
+    path.write_text(re.sub(r"(proposals:\n  enabled: )false", r"\1true", path.read_text("utf-8")))
+    app = build_api(settings, sse_poll_sec=0.01)
+    async with client_for(app) as a, client_for(app) as b:
+        ha, hb = await staff(a), await staff(b, "E2E-0002")
+        rid = await drafted(a, ha)
+        give = {"doc_id": rid, "staff_no": "E2E-0002", "level": "comment"}
+        r = await a.post("/v1/shares", headers=ha, json=give)
+        assert r.status_code == 201, r.text
+        for url in (f"/v1/editor/{rid}", f"/v1/editor/{rid}?version=1"):
+            assert (await b.get(url, headers=hb)).status_code == 404
+        doc = await opened(a, ha, rid)
+        edit = body(doc, {"objective": [para("남이 쓴 글이다.")]})
+        assert (await put(b, hb, rid, edit)).status_code == 404
+        assert (await post(b, hb, rid, edit)).status_code == 404
+        assert (await opened(a, ha, rid)) == doc
+
+
 def test_free_bodies_with_the_editor_on(app):
     """스위치를 켤 때(KE-B) `FREE_BODIES` 에 더할 두 줄 — 표 칸의 글이지 문서 번호가 아니다."""
     rows = "body.cells[].blocks[].rows[].cells"
