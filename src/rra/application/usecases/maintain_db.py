@@ -10,8 +10,8 @@
 상대 경로는 조립이 정한다(오류·건의 접수 `feedback` → `feedback/reports`, 기한 알림 보낸 기록
 `deadlines` → `deadlines`). 복원은 `<대상>/data/<상대 경로>/` 로 푼다.
 
-`files`(BackupFilesPort, ADR 0129)를 주면 한 폴더에 백업은 한 번에 하나만 돌고, DB 사본은 옆 파일까지
-다 된 맨 끝에 `.sqlite` 이름을 얻으며, 보관 수 정리는 잘못된 사본부터 지운다.
+`files`(BackupFilesPort, ADR 0129)를 주면 한 폴더에 백업은 한 번에 하나만 돌고, DB 사본은 옆 파일
+까지 다 된 맨 끝에 `.sqlite` 이름을 얻으며, 보관 수 정리는 잘못된 사본부터 지운다.
 """
 
 from __future__ import annotations
