@@ -20,7 +20,7 @@ _MESSAGES: dict[str, str] = {
     "table_shape": "칸의 자리가 맞지 않아 빈칸을 더하거나 합친 칸을 줄인 표가 {n}개 있습니다. "
     "원본과 견주어 확인해 주십시오: {names}",
     "table_too_wide": "칸이 너무 많아 표로 넣지 못하고 글로 적은 표가 {n}개 있습니다: {names}",
-    "quote_without_source": "출처를 적지 못한 인용 문단이 {n}곳 있습니다. "
+    "quote_without_source": "출처를 적지 못한 인용 문단·표·그림이 {n}곳 있습니다. "
     "참고문헌에 그 자료가 있는지 확인해 주십시오.",
     "blank_fields": "빈칸으로 둔 항목이 {n}개 있습니다: {names}",
     "fixed_text": "규정 견본의 정해진 문구는 앱이 넣지 않습니다. 직접 적어 주십시오: {names}",

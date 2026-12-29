@@ -97,7 +97,7 @@ layout:
     field_labels: {management: 경영연구, technology: 기술연구}
     kind_labels: {final: Final Report, interim: Interim Report}
     vertical_text: {management: Management, technology: Technology}
-    label_style: {size_pt: 17, weight: bold}
+    label_style: {size_pt: 17, weight: bold, align: center}
     number_box_style: {size_pt: 10, align: center}
     vertical_style: {size_pt: 50, weight: bold}
     year_style: {size_pt: 24, align: right}
@@ -116,7 +116,7 @@ layout:
       label_height_mm: 12
       number_left_mm: 15
       number_top_mm: 17
-      number_width_mm: 57          # 견본의 글은 30 이지만 그림은 57 — 30 에는 번호가 들어가지 않는다
+      number_width_mm: 62          # 견본의 글은 30, 그림은 57 — 등록번호가 한 줄에 들어가게 앱이 정했다
       number_row_mm: 6.5
       vertical_left_mm: 25
       vertical_top_mm: 46
