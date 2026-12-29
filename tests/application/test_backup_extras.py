@@ -3,6 +3,7 @@
 from datetime import datetime
 from pathlib import Path
 
+from rra.adapters.backup import BackupShelf
 from rra.application.usecases.maintain_db import BackupDatabase
 
 
@@ -24,7 +25,10 @@ async def test_backup_copies_extra_files_and_prunes_them_with_old_copies(tmp_pat
     manifest.write_text('{"native_id": "x"}\n')
     ticks = iter([datetime(2026, 10, 27, 3, 30), datetime(2026, 10, 28, 3, 30)])
     backup = BackupDatabase(
-        _Db(), clock=lambda: next(ticks), extra_files=[index, manifest, root / "missing"]
+        _Db(),
+        clock=lambda: next(ticks),
+        extra_files=[index, manifest, root / "missing"],
+        shelf=BackupShelf(),
     )
     out = tmp_path / "backups"
     out.mkdir()

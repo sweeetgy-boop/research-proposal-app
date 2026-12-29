@@ -20,6 +20,7 @@ import re
 
 import pytest
 
+from rra.adapters import system
 from rra.adapters.logging.file_run_log import check_manifest
 from rra.application.ports.auth import BudgetExhausted
 from rra.application.ports.llm import RateLimited
@@ -175,6 +176,7 @@ def manager(gen, *, slot=None, run_slot=None, reviewer=None, first_pass=True, pu
         run_slot=run_slot,
         first_pass=first_pass,
         generate_public=public,
+        new_token=system.new_token,
     )
     return mgr, log
 

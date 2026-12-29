@@ -12,18 +12,16 @@
 from __future__ import annotations
 
 import asyncio
-import os
-import tempfile
 from collections.abc import AsyncIterator, Callable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
-from pathlib import Path
-from typing import IO
+from datetime import datetime
 
 from rra.application.ports import RunNotFound, RunStorePort
+from rra.application.ports.clock import Clock
 from rra.application.ports.photos import (
     PhotoIntakePort,
     PhotoRejected,
+    PhotoSpoolPort,
     PhotoStorePort,
     PhotoUploadLogPort,
     StoredPhoto,
@@ -49,10 +47,6 @@ class PhotoProblemError(Exception):
         self.problem = item
 
 
-def _utcnow() -> datetime:
-    return datetime.now(UTC)
-
-
 @dataclass(frozen=True)
 class StagedView:
     meta: StoredPhoto
@@ -69,12 +63,12 @@ class PhotoStaging:
         log: PhotoUploadLogPort,
         settings: PhotoSettings,
         *,
-        tmp_dir: Path | None = None,
-        clock: Callable[[], datetime] = _utcnow,
+        spool: PhotoSpoolPort,
+        clock: Clock,  # UTC
     ):
         self.store, self.intake, self.log = store, intake, log
         self.settings = settings
-        self.tmp_dir = Path(tmp_dir) if tmp_dir is not None else None
+        self.spool = spool
         self._clock = clock
 
     def expires_at(self, meta: StoredPhoto) -> datetime | None:
@@ -96,19 +90,11 @@ class PhotoStaging:
             raise PhotoProblemError(refusal)
         self.log.record(user, now)  # 이 시도부터 센다 (실패해도)
 
-    def _spool(self) -> IO[bytes]:
-        if self.tmp_dir is not None:
-            for folder in (self.tmp_dir.parent, self.tmp_dir):
-                folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-                os.chmod(folder, 0o700)
-        # 이름 없는 임시 파일 — POSIX 에서는 만들자마자 unlink 된다
-        return tempfile.TemporaryFile(dir=self.tmp_dir, buffering=0)  # noqa: SIM115 — fd 를 자식에 넘긴다
-
     async def upload(self, user: str, size: int, body: AsyncIterator[bytes]) -> StagedView:
         """검사 → 몸통을 임시 파일로(상한을 넘으면 413) → 판별 → 격리 다시 인코딩 → 저장."""
         await self.check(user, size)
         cap = self.settings.max_upload_bytes
-        with self._spool() as spool:
+        with self.spool.take() as spool:
             total = 0
             async for chunk in body:
                 total += len(chunk)
@@ -176,9 +162,7 @@ class SweepPhotos:
     소유자의
     run 폴더가 없으면 판단하지 않고 남긴다. 그 소유자의 run 목록이 있고 그 run 만 없을 때 지운다."""
 
-    def __init__(
-        self, store: PhotoStorePort, runs: RunStorePort, *, clock: Callable[[], datetime] = _utcnow
-    ):
+    def __init__(self, store: PhotoStorePort, runs: RunStorePort, *, clock: Clock):  # UTC
         self.store, self.runs, self._clock = store, runs, clock
 
     def alive(self) -> Callable[[str, str], bool]:

@@ -19,10 +19,9 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
-from datetime import date
 from typing import Any
 
+from rra.application.ports.clock import Today
 from rra.application.ports.patent_filing_store import FilingStoreUnreadable, PatentFilingStorePort
 from rra.application.ports.run_store import ProjectNotFound, ProjectUnreadable
 from rra.domain.models.patent_filing import FilingStatus
@@ -39,7 +38,7 @@ class PatentFiling:
         projects: Any,  # ProjectManager (동기 메서드)
         *,
         project_store: Any = None,  # RunStorePort — 저장된(정리 전) 과제 파일의 연결 종류를 읽는다
-        today: Callable[[], date] = date.today,
+        today: Today,
     ) -> None:
         self.store = store
         self.projects = projects

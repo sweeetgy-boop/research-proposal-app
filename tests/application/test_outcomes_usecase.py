@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from rra.adapters import system
 from rra.application.usecases.argon_first import ArgonFirst
 from rra.application.usecases.outcomes import (
     NotAPlan,
@@ -200,6 +201,7 @@ def make(llm=None, *, live=None, repo=None, remote_internal=True, values=None, r
         floor=RelevanceFloor(min_per_source=0),
         clock=lambda: NOW,
         remote_internal=remote_internal,
+        today=system.today,
     )
     desk.scopes = scopes
     return desk, projects

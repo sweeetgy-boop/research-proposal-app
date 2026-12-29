@@ -14,6 +14,7 @@ from rra.application.services.notification_center import (
 from rra.domain.models.notification import MailFailure, Notification, NotifyPrefs
 from rra.domain.models.principal import Principal
 from rra.domain.rules import notify as rules
+from tests.ids import new_notification_id
 
 ME, OTHER = "staff-0123456789ab", "staff-ffffffffffff"
 STAFF = Principal(kind="staff", id="staff:0123456789ab")
@@ -39,7 +40,14 @@ def make(setup=None, ready=False):
 
 
 def note(title, user=ME) -> Notification:
-    return Notification(audience="user", user=user, kind="share", title=title, link="/projects")
+    return Notification(
+        id=new_notification_id(),
+        audience="user",
+        user=user,
+        kind="share",
+        title=title,
+        link="/projects",
+    )
 
 
 def test_inbox_is_newest_first_with_unread_count():
@@ -97,8 +105,12 @@ def test_prefs_of_non_staff_never_show_an_address():
 
 def test_admin_overview_has_names_and_counts_only():
     center, _, admin = make()
-    first = Notification(audience="admin", kind="feedback", title="건의 1", link="/admin")
-    second = Notification(audience="admin", kind="system", title="안내", link="/admin")
+    first = Notification(
+        id=new_notification_id(), audience="admin", kind="feedback", title="건의 1", link="/admin"
+    )
+    second = Notification(
+        id=new_notification_id(), audience="admin", kind="system", title="안내", link="/admin"
+    )
     admin.add(rules.ADMIN_BOX, first, keep=10)
     admin.add(rules.ADMIN_BOX, second, keep=10)
     admin.record(

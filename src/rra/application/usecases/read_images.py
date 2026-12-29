@@ -15,9 +15,9 @@ import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from typing import Any
 
+from rra.application.ports.clock import Clock
 from rra.application.ports.vision import (
     ImageSnapshotPort,
     OcrPort,
@@ -94,7 +94,7 @@ class ReadImages:
         photo_rule: PhotoRule | None = None,
         concurrency: int = 1,  # 동시에 처리할 이미지 수 — Gemini 제한기(동시 4·분당 60)와 맞춘다
         clock: Callable[[], float] = time.monotonic,
-        now: Callable[[], datetime] = lambda: datetime.now(UTC),
+        now: Clock,  # UTC
     ):
         self.snapshot, self.store = snapshot, store
         self.ocr, self.reader = ocr, reader

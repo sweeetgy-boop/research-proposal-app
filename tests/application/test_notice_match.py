@@ -2,6 +2,7 @@
 
 from datetime import date
 
+from rra.adapters import system
 from rra.application.usecases.notice_match import NoticeMatcher
 from rra.domain.models import Chunk, Document, ProposalRequest
 from rra.domain.rules.retrieval_scope import OVERLAP_EXCLUDED_DOC_TYPES, overlap_candidates
@@ -80,7 +81,7 @@ async def test_returns_open_notices_only_top3_sorted_by_similarity():
 
 
 async def test_empty_without_notices():
-    assert await NoticeMatcher(InMemoryRepository())(REQ) == []
+    assert await NoticeMatcher(InMemoryRepository(), today=system.today)(REQ) == []
 
 
 def test_notices_never_enter_overlap_judgement():

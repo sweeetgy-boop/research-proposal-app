@@ -17,10 +17,10 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Mapping
-from datetime import UTC, datetime
+from collections.abc import Mapping
 from typing import Any
 
+from rra.application.ports.clock import Stamp
 from rra.application.ports.refined_renderer import RefinedProposalRendererPort
 from rra.application.usecases.read_proposal_hwpx import ReadProposalHwpx
 from rra.domain.models.document import Chunk
@@ -50,10 +50,6 @@ class NotRefineDoc(ValueError):
     """다듬는 문서가 아니거나 내용을 읽을 수 없다."""
 
 
-def _now() -> str:
-    return datetime.now(UTC).isoformat(timespec="seconds")
-
-
 def _title(name: str) -> str:
     name = " ".join((name or "").split()) or "제목 없는 제안서"
     text = f"문서 다듬기 — {name}"
@@ -72,7 +68,7 @@ class RefineDesk:
         renderer: RefinedProposalRendererPort | None,
         settings: RefineSettings,
         limits: Mapping[str, int] | None = None,  # 항목 key → 글자 수 상한 (rules.char_limits)
-        clock: Callable[[], str] = _now,
+        clock: Stamp,
     ):
         self.projects, self.read_hwpx = projects, read_hwpx
         self.spec, self.ask, self.system = spec, ask, system

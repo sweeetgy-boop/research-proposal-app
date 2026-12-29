@@ -14,7 +14,6 @@
 
 from __future__ import annotations
 
-import secrets
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -44,6 +43,7 @@ MailError = Literal[
 ]
 
 ID_PREFIX = "n-"
+ID_BYTES = 8
 MAX_TITLE = 200
 MAX_LINK = 300
 MAX_MAIL_SUBJECT = 120
@@ -51,9 +51,10 @@ MAX_MAIL_LINES = 40
 MAX_MAIL_LINE = 500
 
 
-def new_notification_id() -> str:
-    """`n-<16자 소문자 16진수>` — 알림함 안에서 한 건을 가리키는 번호."""
-    return f"{ID_PREFIX}{secrets.token_hex(8)}"
+def notification_id(token: str) -> str:
+    """`n-<16자 소문자 16진수>` — 알림함 안에서 한 건을 가리키는 번호. 임의 글자(`ID_BYTES` 바이트의
+    16진수)는 밖에서 받는다."""
+    return f"{ID_PREFIX}{token}"
 
 
 class MailNote(BaseModel):
@@ -69,7 +70,7 @@ class MailNote(BaseModel):
 class Notification(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    id: str = Field(default_factory=new_notification_id)
+    id: str = ""  # 비우면 알림을 받는 쪽(NotifyRouter)이 붙인다
     audience: Audience
     user: str | None = None  # 받는 사람의 소유자 키(가명). 관리자 알림은 None
     kind: NotificationKind

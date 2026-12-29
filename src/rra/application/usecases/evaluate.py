@@ -34,6 +34,7 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
+from rra.application.ports.clock import Clock
 from rra.application.ports.reranker import rerank_stats
 from rra.domain.models import ProposalRequest
 from rra.domain.models.proposer import ProposerInfo
@@ -386,6 +387,7 @@ class EvaluateQuality:
         *,
         label: str,
         pipeline: Mapping[str, Any],
+        now: Clock,  # 서버의 벽시계 — 기록의 시각
         user: str = "local",
         model: str | None = None,
         review_model: str | None = None,
@@ -406,7 +408,7 @@ class EvaluateQuality:
         self.user, self.model, self.review_model = user, model, review_model
         self.rss_sampler, self.reranker = rss_sampler, reranker
         self.keywords = keywords or KeywordRule()
-        self._clock = clock
+        self._clock, self._now = clock, now
         self.expected = {k: list(v) for k, v in (expected or {}).items()}
         self.final_review, self.finalize = final_review, finalize
         self.department, self.verify_hwpx = department, verify_hwpx
@@ -449,7 +451,7 @@ class EvaluateQuality:
             pipeline=self.pipeline,
             ideas=out,
             total_seconds=round(self._clock() - started, 1),
-            started_at=time.strftime("%Y-%m-%dT%H:%M:%S"),
+            started_at=f"{self._now():%Y-%m-%dT%H:%M:%S}",
             model=self.model,
             review_model=self.review_model,
             max_rss_mb=max(rss) if rss else None,

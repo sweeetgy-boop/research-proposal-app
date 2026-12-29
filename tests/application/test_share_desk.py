@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import pytest
 
+from rra.adapters import system
 from rra.adapters.fake.auth import FAKE_STAFF, ScriptedAuthStore
 from rra.adapters.shares import FileShareStore
 from rra.application.ports import DocNotFound
@@ -14,6 +15,7 @@ from rra.domain.models.project import WorkDoc
 from rra.domain.models.shares import SharesSettings
 from rra.domain.rules import auth_policy
 from rra.domain.rules.shares import ShareRejected
+from tests.ids import new_comment_id, new_share_id
 
 OWNER_NO, OTHER_NO = FAKE_STAFF
 AUTH = ScriptedAuthStore()
@@ -64,6 +66,7 @@ def desk(tmp_path, notifier=None, docs=None) -> ShareDesk:
         notifier,
         SharesSettings(),
         clock=lambda: "2026-12-21T00:00:00+00:00",
+        new_token=system.new_token,
     )
 
 
@@ -160,12 +163,29 @@ async def test_sweep_is_cheap_at_six_hundred_docs(tmp_path):
     store = FileShareStore(tmp_path / "shares")
     for i, d in enumerate(docs):
         store.save_comment(
-            ShareComment(doc_id=d.id, item_key="whole", author=owner, body="메모", doc_owner=owner)
+            ShareComment(
+                id=new_comment_id(),
+                doc_id=d.id,
+                item_key="whole",
+                author=owner,
+                body="메모",
+                doc_owner=owner,
+            )
         )
         if i % 2 == 0:
-            store.save_share(Share(doc_id=d.id, owner=owner, recipient="staff-bbbbbbbbbbbb", seq=1))
+            store.save_share(
+                Share(
+                    id=new_share_id(),
+                    doc_id=d.id,
+                    owner=owner,
+                    recipient="staff-bbbbbbbbbbbb",
+                    seq=1,
+                )
+            )
     alive = Docs(*docs[:550])  # 50개는 지워졌다
-    d = ShareDesk(store, alive, AUTH, None, SharesSettings(), clock=lambda: "")
+    d = ShareDesk(
+        store, alive, AUTH, None, SharesSettings(), clock=lambda: "", new_token=system.new_token
+    )
     started = clock.perf_counter()
     assert d.sweep(force=True) == 50
     took = clock.perf_counter() - started
@@ -187,6 +207,7 @@ async def test_project_field_sweeps_only_once_per_interval(tmp_path):
         SharesSettings(sweep_interval_seconds=60),
         clock=lambda: "",
         monotonic=lambda: now[0],
+        new_token=system.new_token,
     )
     owner = d.role(DOC, OWNER)
     await d.add_comment(owner, item_key="whole", body="메모")
@@ -267,6 +288,7 @@ def test_live_notices_come_after_the_stored_ones_and_failures_close_the_body():
         SharesSettings(enabled=True),
         clock=lambda: "",
         notices={"promo": _Notice()},
+        new_token=system.new_token,
     )
     body = desk.body(doc, {"state": "주의"})
     assert body.notices[0] == "홍보 단계: 종료" and body.notices[-1] == "안내 주의"

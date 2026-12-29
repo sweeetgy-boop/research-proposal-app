@@ -13,9 +13,9 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from typing import Any
 
+from rra.application.ports.clock import Stamp
 from rra.application.ports.notifier import InboxPort, MailFailureLogPort, PrefsPort
 from rra.domain.models.notification import MailFailure, Notification, NotifyPrefs
 from rra.domain.models.principal import Principal
@@ -54,10 +54,6 @@ class AdminOverview:
     failures: list[MailFailure] = field(default_factory=list)  # 최근 것이 앞
 
 
-def _utcnow() -> str:
-    return datetime.now(UTC).isoformat()
-
-
 class NotificationCenter:
     def __init__(
         self,
@@ -68,7 +64,7 @@ class NotificationCenter:
         failures: MailFailureLogPort,
         setup: rules.MailSetup,
         mail_ready: Callable[[], bool],
-        clock: Callable[[], str] = _utcnow,
+        clock: Stamp,
     ) -> None:
         self.inbox, self.prefs, self.admin_inbox = inbox, prefs, admin_inbox
         self.failures, self.setup, self.clock = failures, setup, clock

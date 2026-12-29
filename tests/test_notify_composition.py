@@ -10,6 +10,7 @@ import pytest
 from rra.settings import Settings
 from tests.entrypoints.test_notifications_api import SMTP_ENV
 from tests.entrypoints.test_projects_api import make_settings
+from tests.ids import new_notification_id
 
 
 @pytest.fixture(autouse=True)
@@ -109,7 +110,13 @@ async def test_real_mode_stores_under_the_data_folder(tmp_path):
     from rra.domain.models.notification import Notification
 
     router = build_notifier(real_settings(tmp_path))
-    note = Notification(audience="user", user="staff-0123456789ab", kind="system", title="안내")
+    note = Notification(
+        id=new_notification_id(),
+        audience="user",
+        user="staff-0123456789ab",
+        kind="system",
+        title="안내",
+    )
     out = await router.notify(note)
     assert [(d.channel, d.status, d.reason) for d in out] == [
         ("inapp", "sent", ""),

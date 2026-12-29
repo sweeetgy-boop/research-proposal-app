@@ -95,7 +95,7 @@ FULL = {
 async def test_full_form_is_done_with_only_expected_warnings(req, repo):
     req = req.model_copy(update={"policy_basis": "제4차 국가철도망 구축계획 — 철도 디지털 전환"})
     llm = by_key(FULL)
-    draft = await make(llm, repo, strategy=CATALOG)(req)
+    draft = await make(llm, repo, strategy=CATALOG)(req, draft_id="d-1")
     assert [s.key for s in draft.sections] == RULES.order
     assert draft.template == "korail_rnd_proposal_v2024"
     assert draft.section("task_type").choices == ["development"]

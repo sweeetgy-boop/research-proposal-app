@@ -42,10 +42,10 @@ import asyncio
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import date
 from typing import Any
 
 from rra.application.ports import DocumentRepository
+from rra.application.ports.clock import Today
 from rra.application.ports.run_store import DocNotFound, ProjectNotFound, ProjectUnreadable
 from rra.application.services.project_manager import SavedDoc
 from rra.application.usecases.argon_first import FAILURE_REASONS
@@ -186,7 +186,7 @@ class OutcomeDesk:
         floor: RelevanceFloor | None = None,
         keywords: KeywordRule | None = None,
         clock: Callable[[], str],
-        today: Callable[[], date] = date.today,
+        today: Today,
         remote_internal: bool = True,
         project_store: Any = None,  # RunStorePort — `chose_patent` 가 저장된 과제 연결을 본다
         kinds_system: str = "",  # 특허·논문 밖의 종류의 지시문

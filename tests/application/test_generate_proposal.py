@@ -34,7 +34,7 @@ def make(llm, repo, rules, prompts=None):
 async def test_happy_path(req, repo, rules):
     llm = FakeLLM([_llm_json("문제 서술", []), _llm_json("선행연구 요약", ["alio:1#0"])])
     prompts = FakePromptLibrary()
-    draft = await make(llm, repo, rules, prompts)(req)
+    draft = await make(llm, repo, rules, prompts)(req, draft_id="d-1")
     assert prompts.asked == KEYS  # 섹션 프롬프트를 포트로만 가져온다
     assert "[problem] 섹션 작성 지시" in llm.calls[0]
     assert draft.section("prior_work").sentences[0].evidence == ["alio:1#0"]
@@ -43,14 +43,14 @@ async def test_happy_path(req, repo, rules):
 async def test_injected_evidence_is_dropped_and_lint_fails(req, repo, rules):
     llm = FakeLLM([_llm_json("문제", []), _llm_json("주입된 문장", ["evil:1"])])
     with pytest.raises(DraftInvalid) as e:
-        await make(llm, repo, rules)(req)
+        await make(llm, repo, rules)(req, draft_id="d-1")
     assert e.value.dropped and e.value.problems[0].code == "missing"
 
 
 async def test_non_json_output_rejected(req, repo, rules):
     llm = FakeLLM(["자유 텍스트 응답", "또 자유 텍스트"])
     with pytest.raises(DraftInvalid):
-        await make(llm, repo, rules)(req)
+        await make(llm, repo, rules)(req, draft_id="d-1")
 
 
 # ── 단계 ─────────────────────────────────────────────────
@@ -323,7 +323,7 @@ async def test_snapshot_carries_table_facts_and_numbers_lint_uses_them(req, repo
     llm = FakeLLM(
         [_llm_json("문제", []), _llm_json("설비는 1,501대이고 9,999대 추가", ["alio:1#0"])]
     )
-    draft = await make(llm, repo, number_rules)(req)
+    draft = await make(llm, repo, number_rules)(req, draft_id="d-1")
     codes = [(p.code, p.message) for p in gen.lint_draft(draft, snap)]
     assert codes == [
         ("unsupported_number", "입력·근거에 없는 수치 9,999대: 설비는 1,501대이고 9,999대 추가")

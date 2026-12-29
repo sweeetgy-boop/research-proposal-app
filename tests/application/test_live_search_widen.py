@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 
+from rra.adapters import system
 from rra.adapters.persistence.file_cache import FileCache
 from rra.adapters.runs import AsyncioTaskRunner
 from rra.application.usecases.live_search import LiveKeywordMaker, LiveSearch
@@ -122,6 +123,7 @@ def live(sources, *, scorer, config=None, cache=None, repo=None) -> LiveSearch:
         keywords=maker,
         cache=cache,
         scorer=scorer,
+        wall_clock=system.unix_time,
     )
 
 

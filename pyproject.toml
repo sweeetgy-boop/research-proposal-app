@@ -69,7 +69,10 @@ type = "forbidden"
 source_modules = ["rra.domain"]
 forbidden_modules = ["rra.application", "rra.adapters", "rra.entrypoints", "rra.composition",
                      "rra.compose_ext", "rra.config_loader", "rra.settings",
-                     "httpx", "sqlite3", "openai", "yaml", "fastapi", "mcp", "streamlit"]
+                     "httpx", "sqlite3", "openai", "yaml", "fastapi", "mcp", "streamlit",
+                     # 파일·프로세스·네트워크·임의 번호 (ADR 0139). 부르는 것까지는 tests/test_inner_layers.py
+                     "os", "shutil", "tempfile", "glob", "fcntl", "io", "gzip", "tarfile", "zipfile",
+                     "subprocess", "socket", "urllib", "secrets", "uuid", "time"]
 
 [[tool.importlinter.contracts]]
 name = "application depends only on domain"
@@ -77,7 +80,19 @@ type = "forbidden"
 source_modules = ["rra.application"]
 forbidden_modules = ["rra.adapters", "rra.entrypoints", "rra.composition", "rra.compose_ext",
                      "rra.config_loader", "rra.settings", "httpx", "sqlite3", "openai", "fastapi",
-                     "mcp", "streamlit"]
+                     "mcp", "streamlit", "yaml",
+                     # 파일·프로세스·네트워크·임의 번호 (ADR 0139). 부르는 것까지는 tests/test_inner_layers.py
+                     "os", "shutil", "tempfile", "glob", "fcntl", "io", "gzip", "tarfile", "zipfile",
+                     "subprocess", "socket", "urllib", "secrets", "uuid"]
+
+# 시계·임의 번호·전략체계 설정 파일 어댑터 (ADR 0139) — 다른 어댑터·AI·네트워크를 모른다.
+[[tool.importlinter.contracts]]
+name = "system clock and strategy file adapters stand alone"
+type = "forbidden"
+source_modules = ["rra.adapters.system", "rra.adapters.strategy"]
+forbidden_modules = ["rra.application", "rra.domain", "rra.adapters.llm", "rra.adapters.sources",
+                     "rra.adapters.persistence", "rra.adapters.runs", "rra.adapters.backup",
+                     "rra.adapters.photos", "httpx", "socket", "urllib", "sqlite3"]
 
 [[tool.importlinter.contracts]]
 name = "adapters never import usecases or entrypoints"

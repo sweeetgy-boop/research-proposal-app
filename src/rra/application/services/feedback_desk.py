@@ -15,13 +15,19 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Any
 
+from rra.application.ports.clock import NewToken, Stamp
 from rra.application.ports.feedback_store import FeedbackStorePort
-from rra.domain.models.feedback import FeedbackReport, FeedbackStatus, FeedbackView
+from rra.domain.models.feedback import (
+    ID_BYTES,
+    FeedbackReport,
+    FeedbackStatus,
+    FeedbackView,
+    feedback_id,
+)
 from rra.domain.models.notification import Notification
 from rra.domain.rules import feedback as rules
 
@@ -49,12 +55,8 @@ class Accepted:
     notified: bool
 
 
-def _now(clock: Callable[[], str]) -> datetime:
-    text = clock()
-    try:
-        at = datetime.fromisoformat(text)
-    except (TypeError, ValueError):
-        return datetime.now(UTC)
+def _utc(stamp: str) -> datetime:
+    at = datetime.fromisoformat(stamp)
     return at if at.tzinfo is not None else at.replace(tzinfo=UTC)
 
 
@@ -66,13 +68,15 @@ class FeedbackDesk:
         settings: rules.FeedbackSettings,
         *,
         version: str = "",
-        clock: Callable[[], str],
+        clock: Stamp,
+        new_token: NewToken,  # 접수 번호
     ) -> None:
         self.store = store
         self.notifier = notifier  # NotifierPort (None 이면 알리지 않는다)
         self.settings = settings
         self.version = version
         self.clock = clock
+        self._new_token = new_token
         self._lock = asyncio.Lock()  # 같은 프로세스 안의 접수 간격 판정과 저장을 한 번에 하나씩
 
     # ── 접수 ───────────────────────────────────────────────
@@ -95,7 +99,7 @@ class FeedbackDesk:
         masked = rules.mask_path(path)
         account = rules.account_kind(principal_kind)
         async with self._lock:
-            now = _now(self.clock)
+            now = _utc(self.clock())
             key = rules.intake_key(owner, account, session)
             sent = await asyncio.to_thread(self.store.times_of, key)
             blocked = rules.intake_block(sent, now, self.settings)
@@ -106,6 +110,7 @@ class FeedbackDesk:
                 logger.info("feedback.throttled account=%s reason=%s", account, blocked)
                 raise FeedbackThrottled(blocked, rules.retry_after(blocked, self.settings))
             report = FeedbackReport(
+                id=feedback_id(self._new_token(ID_BYTES)),
                 kind=checked_kind,
                 text=body,
                 screen=rules.screen_name(screen, masked),

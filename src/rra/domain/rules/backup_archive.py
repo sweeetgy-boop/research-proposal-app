@@ -3,13 +3,14 @@
 기능 데이터 묶음(ADR 0102): 조립이 이름 붙인 폴더마다 `<사본 stem>.<이름>.tar.gz`
 (오류·건의 접수 `feedback`, 기한 알림 보낸 기록 `deadlines` …).
 
-순수 함수만. 파일 I/O 는 adapters/runs/archive.py·adapters/persistence/restore.py.
+순수 함수만. 파일 I/O 는 adapters/backup·adapters/runs/archive.py·adapters/persistence/restore.py.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Collection
+from collections.abc import Collection, Iterable
+from datetime import datetime
 from pathlib import PurePosixPath
 
 RUNS_SUFFIX = "runs.tar.gz"  # <사본 stem>.runs.tar.gz — run 폴더 묶음
@@ -25,6 +26,48 @@ _RESERVED = frozenset({"runs", "notifications", "photos", "sqlite"})
 
 # 묶지 않는 run 폴더 파일 — 락(살아 있는 실행 표시)과 원자적 쓰기의 임시 파일
 _SCRATCH_SUFFIXES = (".lock", ".tmp")
+
+_COPY = re.compile(r"^(?P<stem>.+)-\d{8}-\d{6}\.sqlite$")  # 정기 사본 <stem>-YYYYMMDD-HHMMSS.sqlite
+
+
+def copy_file(stem: str, at: datetime) -> str:
+    """정기 사본의 파일 이름 `<stem>-YYYYMMDD-HHMMSS.sqlite`."""
+    return f"{stem}-{at:%Y%m%d-%H%M%S}.sqlite"
+
+
+def copy_family(name: str) -> str | None:
+    """날짜 꼴 사본 이름의 stem — 같은 stem 끼리 보관 수를 센다. 사람이 정한 이름이면 None."""
+    found = _COPY.match(name)
+    return found.group("stem") if found else None
+
+
+def runs_file(copy_stem: str) -> str:
+    return f"{copy_stem}.{RUNS_SUFFIX}"
+
+
+def notifications_file(copy_stem: str) -> str:
+    return f"{copy_stem}.{NOTIFICATIONS_SUFFIX}"
+
+
+def listing_file(copy_stem: str) -> str:
+    """이 사본의 사진 목록 이름."""
+    return f"{copy_stem}.{PHOTOS_SUFFIX}"
+
+
+def extra_file(copy_stem: str, folder: str, name: str) -> str:
+    """사본 옆 기록 파일 이름 `<사본 stem>.<원본 부모 폴더>.<파일명>`."""
+    return f"{copy_stem}.{folder}.{name}"
+
+
+def inside_store(rel: str) -> bool:
+    """사진의 상대 경로가 창고 밖을 가리키지 않는가."""
+    path = PurePosixPath(rel)
+    return ".." not in path.parts and not path.is_absolute()
+
+
+def stray_photos(stored: Iterable[str], listed: Collection[str]) -> list[str]:
+    """남은 사본 목록 어디에도 없는 창고 파일 — 보관하는 동안은 지운 제안서의 사진도 남는다."""
+    return [rel for rel in stored if rel not in listed]
 
 
 def is_scratch(name: str) -> bool:

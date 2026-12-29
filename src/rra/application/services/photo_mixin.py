@@ -18,7 +18,6 @@
 from __future__ import annotations
 
 import asyncio
-import secrets
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
@@ -245,7 +244,7 @@ class PhotoMixin:
 
     def _new_group_id(self, taken: set[str]) -> str:
         while True:
-            gid = "pg" + secrets.token_hex(4)
+            gid = "pg" + self._new_token(4)  # type: ignore[attr-defined]
             if gid not in taken:
                 return gid
 

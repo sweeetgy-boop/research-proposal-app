@@ -4,6 +4,7 @@ import logging
 
 import pytest
 
+from rra.adapters import system
 from rra.adapters.auth import FileAuthStore, RosterReader
 from rra.application.usecases.login import Login
 from rra.entrypoints import cli
@@ -54,7 +55,7 @@ def test_import_then_pad_replace_and_login(store, tmp_path, capsys, caplog):
     assert code == cli.EXIT_OK and "방식: 목록 교체" in out
     assert "등록(신규): 1, 이미 있음: 2, 목록에서 빠짐: 1" in out and "7자리 3건" in out
     assert "--pad" not in out and store.staff_count() == 3
-    login = Login(store)
+    login = Login(store, clock=system.unix_time)
     assert login.staff("00-123-46").principal.kind == "staff"  # 0 복원 + 하이픈 무시
 
 

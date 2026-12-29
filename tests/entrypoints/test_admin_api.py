@@ -11,6 +11,7 @@ from rra.domain.models.notification import MailNote, Notification
 from tests.entrypoints.test_api import AUTH
 from tests.entrypoints.test_notifications_api import ADDRESS, SMTP_ENV, owner_key
 from tests.entrypoints.test_projects_api import client_for, guest, make_app, make_settings, staff
+from tests.ids import new_notification_id
 
 NAMES = list(SMTP_ENV)
 
@@ -24,6 +25,7 @@ def no_mail_env(monkeypatch):
 
 def admin_note(title="오류 또는 건의 — 초안 화면", actor="staff-0123456789ab") -> Notification:
     return Notification(
+        id=new_notification_id(),
         audience="admin",
         kind="feedback",
         title=title,

@@ -11,6 +11,7 @@ import asyncio
 
 import pytest
 
+from rra.adapters import system
 from rra.adapters.logging.file_run_log import check_manifest
 from rra.application.services import RunManager
 from rra.application.services.run_manager import EditRejected, FinalizeRejected
@@ -193,6 +194,7 @@ async def test_restart_marks_interrupted_job_failed_and_cards_offer_redraw(repo)
         clock=lambda: "2026-10-28T10:05:00+00:00",
         renderer=mgr.renderer,
         figures=mgr.figures,
+        new_token=system.new_token,
     )
     st = await fresh.status(USER, rid)
     assert st.figures_status == "failed" and st.step("figures").status == "error"

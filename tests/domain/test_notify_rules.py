@@ -21,6 +21,7 @@ from rra.domain.models.notification import (
 )
 from rra.domain.models.principal import Principal
 from rra.domain.rules import notify as rules
+from tests.ids import new_notification_id
 
 GOOD = "fixture-not-a-person-01@korail.com"
 STAFF = "staff-0123456789ab"
@@ -30,7 +31,7 @@ NOT_READY = rules.MailSetup(ready=False, admin_ready=False, missing=rules.MAIL_S
 
 def user_note(**over) -> Notification:
     base = dict(audience="user", user=STAFF, kind="deadline", title="확인", link="/projects")
-    return Notification(**{**base, **over})
+    return Notification(**{"id": new_notification_id(), **base, **over})
 
 
 # ── 주소 ───────────────────────────────────────────────────
@@ -220,7 +221,13 @@ def test_throttle_boundary_is_sixty_seconds():
 
 def test_throttle_is_counted_per_recipient_or_sender():
     assert rules.throttle_key(user_note()) == f"user:{STAFF}"
-    admin = Notification(audience="admin", kind="feedback", title="건의", actor="guest-demo")
+    admin = Notification(
+        id=new_notification_id(),
+        audience="admin",
+        kind="feedback",
+        title="건의",
+        actor="guest-demo",
+    )
     assert rules.throttle_key(admin) == "admin:guest-demo"
     assert rules.throttle_key(admin.model_copy(update={"actor": None})) == "admin:-"
 
@@ -249,7 +256,9 @@ def test_user_mail_route():
 
 
 def test_admin_mail_route():
-    admin = Notification(audience="admin", kind="feedback", title="건의", actor=STAFF)
+    admin = Notification(
+        id=new_notification_id(), audience="admin", kind="feedback", title="건의", actor=STAFF
+    )
     assert rules.mail_route(admin, None, READY) == rules.MailDecision(True)
     assert rules.mail_route(admin, None, NOT_READY).reason == "mail_not_ready"
     only_smtp = rules.MailSetup(ready=True, admin_ready=False, missing=("FEEDBACK_EMAIL_TO",))
@@ -296,7 +305,7 @@ def test_notification_shape_problems():
     assert rules.problem(user_note(title="  \n ")) == "title"
     assert rules.problem(user_note(id="../x")) == "id"
     assert rules.problem(user_note(actor="A B")) == "actor"
-    admin = Notification(audience="admin", kind="system", title="안내")
+    admin = Notification(id=new_notification_id(), audience="admin", kind="system", title="안내")
     assert rules.problem(admin) is None
     assert rules.problem(admin.model_copy(update={"user": STAFF})) == "user"
 

@@ -33,7 +33,7 @@ def make(tmp_path, known=("promo.confirm",)):
         StoredRuns(store),
         clock=lambda: next(stamps),
         today=lambda: TODAY,
-        token=lambda: next(tokens),
+        new_token=lambda _size: next(tokens),
         known_caps=known,
     )
     return manager, store

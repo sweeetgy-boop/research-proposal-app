@@ -25,7 +25,6 @@ import logging
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
 from typing import Any
 
 from pydantic import ValidationError
@@ -44,6 +43,7 @@ from rra.application.ports import (
     TaskRunner,
 )
 from rra.application.ports.auth import BudgetExhausted, DailyBudgetPort
+from rra.application.ports.clock import NewToken, Stamp
 from rra.application.ports.photos import PhotoStorePort
 from rra.application.ports.renderer import RenderRejected
 from rra.application.services.edit_ai import EditAIMixin
@@ -359,10 +359,6 @@ class DraftView:
     photos: list[Any] = field(default_factory=list)  # 현황 사진 묶음 (ADR 0086, PhotoGroup)
 
 
-def _utcnow() -> str:
-    return datetime.now(UTC).isoformat(timespec="seconds")
-
-
 def _cleaned(section: Section) -> Section:
     """문장 텍스트만 정리(clean_sentence). 개수·순서·근거·origin 은 그대로(lint 인덱스 유지)."""
     return section.model_copy(
@@ -383,9 +379,10 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
         run_log: RunLogPort,
         runner: TaskRunner,
         *,
+        clock: Stamp,
+        new_token: NewToken,  # 사진 묶음의 번호
         max_queued: int = 3,
         model: str | None = None,
-        clock: Callable[[], str] = _utcnow,
         renderer: RendererPort | None = None,
         line_limits: Mapping[str, int] | None = None,
         reviewer: ReviewDraft | None = None,
@@ -438,7 +435,7 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
         self.renderer = renderer
         self.max_queued = max_queued
         self.model = model
-        self._clock = clock
+        self._clock, self._new_token = clock, new_token
 
     # ── 제출·재개 ─────────────────────────────────────────
     async def submit(
