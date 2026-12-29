@@ -12,12 +12,17 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from rra.domain.models.outcomes import NO_SIMILAR, ORIGIN_LABELS, SimilarRef
 from rra.domain.models.shares import ShareItem
 from rra.domain.rules.outcomes import BRANCH_LABELS, read_content
 
 NONE_KEY = "chosen"
 NONE_TITLE = "예상 성과(안)"
 NONE_CHOSEN = "고른 성과 없음"
+SOURCE_KEY = "basis_source"
+SHARED_NOTICE = (
+    "공유받은 예상 성과(안)입니다. 문서 주인이 고른 것만 보이고, 확정된 성과가 아닙니다."
+)
 
 
 # 받은 사람에게 **남길 칸** — 여기 없는 칸(근거 글·검색 기록·버린 수·물은 종류·짐작한 분야·체크와
@@ -51,7 +56,21 @@ def shared_content(content: Mapping[str, Any] | None) -> dict[str, Any]:
 
 
 def _block(title: str, facts: list[tuple[str, str]]) -> str:
-    return "\n".join([f"「{title}」", *(f"{name}: {text}" for name, text in facts if text)])
+    rows = (
+        f"{name}:{text}" if text[0] == "\n" else f"{name}: {text}" for name, text in facts if text
+    )
+    return "\n".join([f"「{title}」", *rows])
+
+
+def _similar(refs: list[SimilarRef]) -> str:
+    """비슷한 기존 건 — 한 줄에 하나(제목·기관·연도·자료원, 링크는 다음 줄)."""
+    if not refs:
+        return NO_SIMILAR
+    rows = []
+    for r in refs:
+        line = " · ".join(p for p in (r.title, r.by, str(r.year or ""), r.source_label) if p)
+        rows.append(f"\n- {line}" + (f"\n  {r.url}" if r.url else ""))
+    return "".join(rows)
 
 
 def share_items(content: Mapping[str, Any] | None) -> list[ShareItem]:
@@ -60,7 +79,13 @@ def share_items(content: Mapping[str, Any] | None) -> list[ShareItem]:
     kinds: dict[str, tuple[str, list[str]]] = {}
     for c in read.candidates:
         if c.id in first:
-            facts = [("나온 곳", ", ".join(c.basis_titles)), ("차이점", c.difference)]
+            facts = [
+                ("나온 곳", ", ".join(c.basis_titles)),
+                ("쓸 부서", c.department),
+                ("적용 대상", c.target),
+                ("비슷한 기존 건", _similar(c.similar)),
+                ("차이점", c.difference if c.similar else ""),
+            ]
             row = kinds.setdefault(c.branch, (BRANCH_LABELS[c.branch], []))
             row[1].append(_block(c.title, facts))
     for k in read.more:
@@ -71,9 +96,11 @@ def share_items(content: Mapping[str, Any] | None) -> list[ShareItem]:
                 ("적용 대상", k.target),
             ]
             kinds.setdefault(k.kind, (k.kind_label, []))[1].append(_block(k.title, facts))
-    if not kinds:
-        return [ShareItem(key=NONE_KEY, title=NONE_TITLE, text=NONE_CHOSEN)]
-    return [
+    items = [
         ShareItem(key=key, title=label, text="\n\n".join(rows))
         for key, (label, rows) in kinds.items()
-    ]
+    ] or [ShareItem(key=NONE_KEY, title=NONE_TITLE, text=NONE_CHOSEN)]
+    if read.source.title:
+        text = f"{ORIGIN_LABELS[read.source.origin]} 「{read.source.title}」"
+        items.append(ShareItem(key=SOURCE_KEY, title="바탕 글", text=text))
+    return items

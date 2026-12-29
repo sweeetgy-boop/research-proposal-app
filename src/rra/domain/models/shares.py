@@ -7,7 +7,7 @@
 - `ShareComment`: 문서의 항목(`item_key` — 서식 항목 key 또는 기능이 정한 구획 key, 문서 전체는
   `whole`)에 달린 의견 한 건. 쓴 사람은 소유자 키(`author`)와 그때의 순번(`author_seq` — 0 = 문서
   주인)으로 적는다(공유를 거둬도 이름표가 바뀌지 않게). 해결 표시는 `resolved_at`·`resolved_by`.
-- `ShareItem`: 공유 보기 화면에 그리는 본문 한 항목(읽기 전용) — `rules/shares.body_items` 가
+- `ShareItem`: 공유 보기 화면에 그리는 본문 한 항목(읽기 전용) — `rules/share_items` 가
   만든다.
 - `SharesSettings`: `config/shares.yaml`.
 

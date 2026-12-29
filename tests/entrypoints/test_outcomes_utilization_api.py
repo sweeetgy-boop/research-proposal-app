@@ -342,7 +342,8 @@ async def test_shared_body_shows_only_chosen_outcomes(app, client):
         assert not any(t in r.text for t in everything.values())
         assert (await choose(client, h, view, ["patent-1", "manual-1"])).status_code == 200
         r = await other.get(url, headers=ho)
-        assert [i["key"] for i in r.json()["items"]] == ["patent", "manual", "whole"]
+        keys = [i["key"] for i in r.json()["items"]]
+        assert keys == ["patent", "manual", "basis_source", "whole"]
         assert r.json()["items"][-1]["text"] == ""
         text = r.text
         hidden = {t for i, t in everything.items() if i not in ("patent-1", "manual-1")}
