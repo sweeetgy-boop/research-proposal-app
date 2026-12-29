@@ -2,13 +2,13 @@
 
 서버(KE-A)·웹(KE-B)·AI 고치기(KE-C)·나머지 문서(KE-D)가 서로 기다리지 않게 먼저 정한 것. 모델은 `src/rra/domain/models/edit_doc.py`,
 주소는 `src/rra/entrypoints/api/ext/editor.py`, 설정은 `config/editor.yaml`. 스위치가 꺼져 있으면 아래 주소는 모두 404 이고 `/healthz features.editor`
-가 `false` 다. 되는 문서는 제안서·연구계획서와 작업 문서 아홉 종류(9절)다.
+가 `false` 다. 되는 문서는 제안서·연구계획서와 작업 문서 아홉 종류(10절)다.
 
 **2026-12-30 바뀐 곳(독립 검토 반영)**: `leftover` 가 목록이 됐다(1·6절) · 저장 응답에 `late`(4절) · 새 알림 `text_cleaned`·`memo_unreadable`·
 `leftover_many`(3·7절) · 413 `edit_too_large`·503 `edit_unavailable`(5절) · 한 요청에 같은 칸 두 번은 422(4절) · `DELETE …/working` 의 `what`·`id`(4절) ·
 `rev` 는 큰 수일 수 있다(4절) · 되돌린 뒤에는 다시 연다(4절).
 **재확인 반영**: 새 알림 `evidence_dropped`(3절) · `DELETE …/working` 의 `id` 는 `what=leftover` 와 함께만, 아니면 422(4절) · ④ 가 불러와 함께 돌려보낸 글은 ④ 의 글로 치지 않는다(6절).
-**나머지 문서(ADR 0136)**: 문단에 `mark`, 칸에 `empty`(1절) · 새 알림 `claim_shifted`(3절) · 9절.
+**나머지 문서(ADR 0136)**: 문단에 `mark`, 칸에 `empty`(1절) · 새 알림 `claim_shifted`(3절) · 10절.
 
 원칙 하나: **저장의 진실은 지금 있는 것뿐이다**(제안서 문장, 작업 문서 `content`). 중립 문서는 주고받는 꼴이고, 편집기(Tiptap)의 JSON·HTML 은 서버로
 오지 않는다.
@@ -201,10 +201,59 @@
 
 ## 8. AI 고치기·다른 문서가 쓰는 자리
 
-- KE-C(AI 고치기): `EditDocument.open(…)` 이 준 칸의 문단을 읽어 후보만 돌려준다. 주소는 `/v1/editor/{ref}/ai/…`. 저장하지 않는다 — 화면에 적용한 글은 위 자동 저장으로 온다.
-- 다른 문서: 9절. 작업 문서가 아닌 것(새 저장 방식)만 `EditableDocPort` 구현을 더하고 포트 시험(`tests/application/test_editable_doc_port.py`)에 한 줄을 넣는다.
+- AI 고치기: 9절. 저장하지 않는다 — 화면에 적용한 글은 위 자동 저장으로 온다.
+- 다른 문서: 10절. 작업 문서가 아닌 것(새 저장 방식)만 `EditableDocPort` 구현을 더하고 포트 시험(`tests/application/test_editable_doc_port.py`)에 한 줄을 넣는다.
 
-## 9. 작업 문서의 칸 (ADR 0136)
+## 9. 고른 문단을 AI 로 고치기 (ADR 0134)
+
+**아무것도 저장하지 않는다.** 후보와 차이만 준다. 자기 문서만(공유받은 사람은 404). 화면을 떠나거나 [취소]하면 요청을 끊는다 — 서버가 AI 호출을 멈춘다(499). 공용 계정의 AI 사용량으로 센다.
+
+`GET /v1/editor/ai/actions` — 고치는 방식과 상한. `config/editor.yaml ai` 의 것이라 화면에 적어 두지 않는다.
+
+```json
+{"actions": [{"key": "shorten", "label": "짧게", "description": "뜻은 그대로 두고 군더더기를 덜어 냅니다.", "instruction": false},
+             {"key": "custom", "label": "직접 입력", "description": "어떻게 고칠지 직접 적습니다.", "instruction": true}],
+ "max_paragraphs": 10, "max_chars": 4000, "max_instruction_chars": 300}
+```
+
+`POST /v1/editor/{ref}/ai/rewrite`
+
+```json
+{"base_version": 3, "base_rev": 7, "cell": "method", "action": "official", "instruction": "",
+ "blocks": [{"kind": "paragraph", "id": "s3:method:0", "runs": [{"text": "점검 체계를 구축한다. 역 두 곳에서 해 본다."}]}]}
+```
+
+- `blocks` = 고른 문단의 **지금 화면의 글**(저장하지 않은 글도 된다). 글 칸(`line`·`lines`)의 문단만. 잠긴 문단·예상 성과(안) 줄은 받지 않는다. `from` 이 있으면 함께 보낸다(근거를 찾는다).
+- `instruction` 은 `instruction: true` 인 방식에서만 쓰고 비면 422. 다른 방식에 적은 것은 보지 않는다.
+- `base_rev` 가 서버와 달라도 된다(저장하지 않으므로). `base_version` 이 옛 것이면 그 칸의 글이 같을 때만 되고, 다르면 409 `edit_conflict`(5절).
+
+응답 200:
+
+```json
+{"cell": "method", "action": "official", "status": "ok", "message": "",
+ "changes": [{"id": "s3:method:0", "state": "changed", "before": "점검 체계를 구축한다. 역 두 곳에서 해 본다.",
+   "blocks": [{"kind": "paragraph", "id": "s3:method:0", "from": null, "locked": false, "runs": [{"text": "점검 체계를 구축한다.", "bold": false}]}],
+   "diff": [{"op": "same", "text": "점검 체계를 구축한다."}, {"op": "del", "text": " 역 두 곳에서 해 본다."}],
+   "notices": [{"code": "number_lost", "message": "원래 글에 있던 수가 없어졌습니다.", "items": ["두 곳"]}],
+   "dropped": [{"text": "역 5곳에서 시험한다.", "reason": "number", "message": "원래 글에 없는 수가 들어 있습니다."}]}]}
+```
+
+| 칸 | 뜻 |
+|---|---|
+| `status` | `ok` 적용할 것이 있다 · `none` 받아들일 글이 없다(`message` 를 보인다) · `failed` AI 가 답하지 못했다(`message`, `changes` 는 빈 목록) |
+| `state` | `changed` · `same` 고칠 것이 없었다 · `kept` 원래 글을 둔다 |
+| `blocks` | 그 자리에 들어갈 문단들. 첫 문단이 원래 번호를 잇고, 나뉜 나머지는 새 번호 + `from`. 저장할 때 그대로 보낸다. `changed` 가 아니면 보낸 문단 그대로 |
+| `diff` | 낱말 단위. `same`+`del` 을 이으면 `before`, `same`+`add` 를 이으면 고친 글(문단 사이는 줄바꿈). 화면은 다시 셈하지 않는다 |
+| `notices` | 적용하기 전에 볼 것. 막지 않는다. `message` 와 `items` 를 보인다(`code` 는 보이지 않는다) |
+| `dropped` | 받아들이지 않고 뺀 문장과 까닭. 지어낸 수·이름·출처, 바뀐 단위, 뒤집힌 이상·이하와 반대말, 계획을 실적으로 쓴 것, 끝이 잘린 문장. `message` 를 보인다(`reason` 은 보이지 않는다) |
+
+오류는 5절과 같다: 404 · 409 `edit_locked`·`edit_conflict`·`doc_locked` · 422 `cell_not_editable`·`edit_rejected`. AI 의 실패는 오류가 아니라 `status: failed` 다.
+
+[적용]하는 쪽: 편집기의 지금 글이 `before` 와 다르면(그 사이 고쳤으면) 바꾸지 않고 알린다. 바꾼 뒤의 저장은 여느 편집과 같다.
+
+사내 자료를 외부로 보내지 않는 설정(`external_llm.include_internal: false`)이면 사내 자료를 인용한 문단과, 글의 출처를 알 수 없는 문서(연구계획서)는 AI 를 부르지 않고 `status: none` 과 안내를 준다.
+
+## 10. 작업 문서의 칸 (ADR 0136)
 
 칸 표는 `src/rra/domain/rules/edit_tables.py`, 여는 종류와 허용 꾸밈은 `config/editor.yaml documents`. 저장은 공용 `PUT /v1/docs/{id}` 와 같은 길
 (`entrypoints/api/doc_content.checked_content` — 글자 정리 → 서식 값 → 그 기능의 저장 규칙 → 보고서 규칙)을 지난다. 거절 문구는 422 `edit_rejected` 의 `detail` 이다.

@@ -58,7 +58,7 @@ async def proposal(tmp_path):
         rid = await drafted(c, await staff(c))
         ctx = app.state.api_context
         owner = ctx.runs.find_owner(rid)
-        port = next(d for d in ctx.services["editor"].docs if d.handles(rid))
+        port = next(d for d in ctx.services["editor"].desk.docs if d.handles(rid))
         yield Case(port, owner, rid, "tech_importance")
 
 
@@ -75,7 +75,7 @@ def work_doc(kind: str, cell: str, content, *, form_id=None, meta=None, keeps=Fa
             content=copy.deepcopy(content),
             meta=copy.deepcopy(meta or {}),
         )
-        port = next(d for d in ctx.services["editor"].docs if d.handles(doc.id))
+        port = next(d for d in ctx.services["editor"].desk.docs if d.handles(doc.id))
 
         def guard(now, content):
             return ctx.guard_content(now.kind, now, content, None)

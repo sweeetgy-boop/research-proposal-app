@@ -243,10 +243,51 @@ class EditMemo(BaseModel):
 
 
 # ── 설정 ──────────────────────────────────────────────────
+class RewriteAction(_Model):
+    """AI 고치기의 요청 종류 하나 — `config/editor.yaml ai.actions.<key>` (ADR 0134)."""
+
+    label: str = Field(min_length=1, max_length=20)  # 단추 이름
+    description: str = Field(default="", max_length=120)  # 화면의 한 줄 설명
+    prompt: str = Field(min_length=1, max_length=1000)  # AI 에게 주는 지시
+    instruction: bool = False  # 사용자가 요청을 직접 적는 종류
+    # 고친 글 길이 / 원래 글 길이 — 벗어나면 한 번 다시 시키고, 그래도면 알린다
+    min_ratio: float = Field(default=0.0, ge=0.0, le=5.0)
+    max_ratio: float = Field(default=3.0, gt=0.0, le=5.0)
+
+    @model_validator(mode="after")
+    def _ordered(self) -> RewriteAction:
+        if self.min_ratio >= self.max_ratio:
+            raise ValueError("editor.yaml ai.actions: min_ratio 는 max_ratio 보다 작아야 한다")
+        return self
+
+
+class RewriteSettings(_Model):
+    """고른 문단을 AI 로 고치기 — `config/editor.yaml ai`. 구획이 없으면 꺼짐."""
+
+    enabled: bool = False
+    max_paragraphs: int = Field(default=10, ge=1, le=50)  # 한 번에 고르는 문단 수
+    max_chars: int = Field(default=4000, ge=100, le=8000)  # 고른 글 전체의 글자 수
+    max_instruction_chars: int = Field(default=300, ge=20, le=1000)
+    max_pieces: int = Field(default=4, ge=1, le=10)  # 문단 하나를 나눌 수 있는 수
+    context_chars: int = Field(default=3000, ge=0, le=20_000)  # 함께 보이는 다른 칸의 글
+    ground_chars: int = Field(default=1500, ge=0, le=10_000)  # 근거 자료 하나에서 보이는 글
+    max_tokens: int = Field(default=8000, ge=500, le=8192)
+    actions: dict[Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,29}$")], RewriteAction] = Field(
+        default_factory=dict
+    )
+
+    @model_validator(mode="after")
+    def _has_actions(self) -> RewriteSettings:
+        if self.enabled and not self.actions:
+            raise ValueError("config/editor.yaml ai.actions: 켜려면 요청 종류가 하나는 있어야 한다")
+        return self
+
+
 class EditorSettings(_Model):
     """`config/editor.yaml`. documents = {문서 종류: {칸 모양: 허용 꾸밈}}."""
 
     enabled: bool = False
+    ai: RewriteSettings = Field(default_factory=RewriteSettings)
     # 저장 요청 몸통의 상한 — 글 칸 하나를 허용한 만큼 가득 채워도 들어가야 한다
     max_body_bytes: int = Field(default=6 * 1024 * 1024, ge=64 * 1024, le=20 * 1024 * 1024)
     documents: dict[str, dict[Literal["line", "lines", "table", "choice"], EditAllow]] = Field(
