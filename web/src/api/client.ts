@@ -37,6 +37,7 @@ async function toProblem(res: Response): Promise<Problem> {
         status: typeof body.status === "number" ? body.status : res.status,
         detail: typeof body.detail === "string" ? body.detail : fallback.detail,
         ...(typeof body.code === "string" ? { code: body.code } : {}),
+        ...(body.conflict && typeof body.conflict === "object" ? { conflict: body.conflict } : {}),
       };
     }
   } catch {
@@ -53,6 +54,8 @@ export interface RequestOptions {
   keepSessionOn401?: boolean;
   /** 몸통을 JSON 으로 바꾸지 않고 그대로 보낸다 (사진 올리기 — 계약 site-photos 5절, application/octet-stream) */
   rawBody?: Blob;
+  /** 화면을 떠나는 중에도 요청을 끝까지 보낸다 (편집 화면의 자동 저장 — 브라우저 상한 64KB) */
+  keepalive?: boolean;
 }
 
 export async function rawRequest(path: string, opts: RequestOptions = {}): Promise<Response> {
@@ -70,6 +73,7 @@ export async function rawRequest(path: string, opts: RequestOptions = {}): Promi
     body: opts.rawBody !== undefined ? opts.rawBody : opts.body === undefined ? undefined : JSON.stringify(opts.body),
     credentials: "same-origin",
     signal: opts.signal ?? null,
+    ...(opts.keepalive ? { keepalive: true } : {}),
   });
   if (!res.ok) {
     const problem = await toProblem(res);

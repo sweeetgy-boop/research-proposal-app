@@ -25,6 +25,26 @@ export default tseslint.config(
     },
   },
   {
+    // 편집기 라이브러리는 편집 화면 폴더에서만 (ADR 0133) — 다른 화면은 features/editor 의 링크만 쓴다.
+    // 편집기를 바꿔도 이 폴더만 고치면 되게, 첫 화면 묶음에 섞이지 않게.
+    files: ["**/*.{ts,tsx}"],
+    ignores: ["src/features/editor/**"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            { group: ["@tiptap/*", "prosemirror-*"], message: "편집기 라이브러리는 src/features/editor 안에서만 쓴다 (ADR 0133)." },
+            {
+              group: ["@/features/editor/*", "!@/features/editor/EditorLink"],
+              message: "편집 화면 밖에서는 EditorLink 만 쓴다 — 나머지는 편집기를 함께 끌고 들어온다 (ADR 0133).",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     // shadcn 식 variant 상수를 같은 파일에서 내보낸다 (fast refresh 경고 제외)
     files: ["src/components/ui/*.tsx", "src/features/versions/DiffView.tsx"],
     rules: { "react-refresh/only-export-components": "off" },
