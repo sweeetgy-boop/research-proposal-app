@@ -87,6 +87,7 @@ def test_run_store_implementations_cover_the_project_and_doc_methods():
         "save_doc_file",
         "load_doc_file",
         "list_doc_files",
+        "item_dir",
     ]
     assert set(added) <= set(port_methods(RunStorePort))
     for impl in (FileRunStore, FakeModeStore, TestDouble):

@@ -324,5 +324,33 @@ forbidden_modules = ["rra.application.services", "rra.application.ports.llm",
                      "rra.application.ports.source", "rra.application.ports.live_search",
                      "rra.domain.models.project", "rra.domain.models.run"]
 
+# 편집 화면(ADR 0132): 저장은 조립이 넘긴 관리자의 기존 길로만 — AI·검색·출력·다른 저장소를 모른다.
+[[tool.importlinter.contracts]]
+name = "editing adapters save only through the managers they are given"
+type = "forbidden"
+source_modules = ["rra.adapters.editing"]
+forbidden_modules = ["rra.adapters.runs.file_run_store", "rra.adapters.persistence", "rra.adapters.llm",
+                     "rra.adapters.rendering", "rra.adapters.sources", "rra.adapters.photos",
+                     "rra.adapters.auth", "rra.adapters.notify", "httpx", "sqlite3"]
+
+[[tool.importlinter.contracts]]
+name = "editor rules and model are pure text mapping — no I/O, no clock"
+type = "forbidden"
+source_modules = ["rra.domain.models.edit_doc", "rra.domain.rules.edit_cells",
+                  "rra.domain.rules.edit_map", "rra.domain.rules.edit_conflict"]
+forbidden_modules = ["os", "shutil", "tempfile", "yaml", "time", "datetime", "logging", "httpx"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "editor use case knows documents only through its port"
+type = "forbidden"
+source_modules = ["rra.application.usecases.edit_document", "rra.application.ports.editable_doc"]
+forbidden_modules = ["rra.application.services", "rra.application.ports.llm",
+                     "rra.application.ports.repository", "rra.application.ports.run_store",
+                     "rra.application.ports.live_search", "rra.domain.models.plans",
+                     "rra.domain.rules.plans", "rra.domain.rules.plan_budget",
+                     "rra.domain.models.project", "rra.domain.models.run"]
+allow_indirect_imports = true
+
 [tool.bandit]
 exclude_dirs = ["tests", ".venv"]

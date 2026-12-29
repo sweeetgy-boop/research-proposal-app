@@ -13,7 +13,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from .draft import Section
+from .draft import Section, Sentence
 from .figure import Figure
 from .photo import PhotoGroup
 
@@ -313,6 +313,15 @@ class SectionEdit(BaseModel):
     texts: list[str] = Field(default_factory=list)
     text: str | None = Field(default=None, max_length=20_000)
     order: list[str] | None = None  # 순서만 바꿀 때: 기존 문장 id 목록
+
+
+class SectionReplace(SectionEdit):
+    """편집 화면(ADR 0132)의 섹션 편집 — 이어받기를 마친 문장 목록으로 통째로 바꾼다.
+
+    **REST·MCP 가 받는 모양이 아니다**(`EditRequest.sections` 는 `SectionEdit` 로만 읽는다).
+    서버 안에서 `versions.section_from_pieces` 가 지금 버전의 문장에서 만든 것만 싣는다."""
+
+    sentences: list[Sentence] = Field(default_factory=list)
 
 
 class EditRequest(BaseModel):
