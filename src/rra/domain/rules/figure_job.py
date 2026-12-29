@@ -15,6 +15,7 @@ from datetime import datetime
 
 from rra.domain.models.figure import Figure, display_name
 from rra.domain.models.figure_job import FigureJob, FigureSlot
+from rra.domain.models.review import DraftVersion
 from rra.domain.rules.figures import next_figure_id
 
 ACTIVE_JOB: frozenset[str] = frozenset({"pending", "drawing"})
@@ -151,6 +152,16 @@ def merge_figures(version_figures: Sequence[Figure], job_figures: Sequence[Figur
     have = {f.id for f in version_figures}
     extra = [f for f in job_figures if f.id not in have]
     return [*version_figures, *sorted(extra, key=lambda f: f.id)]
+
+
+def with_job(version: DraftVersion, job: FigureJob | None) -> DraftVersion:
+    """버전 + 아직 버전 파일에 채우지 않은 작업 그림 (그리는 중·끝났지만 채우기 전)."""
+    if job is None or job.applied or not job.figures or version.version < job.base_version:
+        return version
+    merged = merge_figures(version.figures, job.figures)
+    if len(merged) == len(version.figures):
+        return version
+    return version.model_copy(update={"figures": merged})
 
 
 def open_slots(job: FigureJob | None) -> list[FigureSlot]:

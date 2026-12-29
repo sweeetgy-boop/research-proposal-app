@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from rra.domain.models.shares import Share, ShareComment
 from rra.domain.rules.project_ids import is_doc_id
 
@@ -13,7 +15,8 @@ from rra.domain.rules.project_ids import is_doc_id
 class MemoryShareStore:
     """ShareStorePort."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, is_id: Callable[[object], bool] = is_doc_id) -> None:
+        self._is_id = is_id
         self._shares: list[Share] = []
         self._comments: dict[str, list[ShareComment]] = {}
 
@@ -34,10 +37,10 @@ class MemoryShareStore:
         return found
 
     def comments(self, doc_id: str) -> list[ShareComment]:
-        return list(self._comments.get(doc_id, [])) if is_doc_id(doc_id) else []
+        return list(self._comments.get(doc_id, [])) if self._is_id(doc_id) else []
 
     def save_comment(self, comment: ShareComment) -> None:
-        if not is_doc_id(comment.doc_id):
+        if not self._is_id(comment.doc_id):
             raise ValueError("문서 번호의 꼴이 맞지 않습니다.")
         rows = self._comments.setdefault(comment.doc_id, [])
         for index, row in enumerate(rows):

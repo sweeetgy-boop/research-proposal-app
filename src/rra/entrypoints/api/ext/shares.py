@@ -14,6 +14,11 @@
 - 의견: `GET|POST /v1/shares/docs/{doc_id}/comments`, `PATCH|DELETE …/comments/{id}`(자기 의견만),
   `POST …/comments/{id}/resolve|reopen`(문서 주인).
 
+제안서(ADR 0128, `proposals.enabled`)도 같은 경로에 제안서 번호를 넣는다 — 판정·저장·알림은
+`ProposalDesk` 가 한다. 그림·사진은 `GET …/docs/{doc_id}/images/{key}`(본문과 같은 권한, 지금 버전에
+든 것만). 꺼져 있으면 제안서 번호는 종전처럼 없는 문서다(404). `/v1/runs…` 는 받은 사람에게 열리지
+않는다.
+
 받은 사람의 본문 고치기·지우기·버전 목록은 과제 폴더 틀이 막는다(`ctx.read_doc` 는 지금 버전만
 연다) — 이 모듈은 본문을 고치는 경로를 두지 않는다. 사번은 요청 몸통에서만 읽고 응답·로그에 남기지
 않는다.
@@ -21,9 +26,10 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
-from fastapi import HTTPException, Query, Request, Response
+from fastapi import HTTPException, Path, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from rra.application.ports.share_store import STORE_UNREADABLE, ShareStoreUnreadable
@@ -34,10 +40,14 @@ from rra.application.services.share_desk import (
     ShareThrottled,
 )
 from rra.domain.models.project import kind_label
+from rra.domain.models.run import is_valid_run_id
+from rra.domain.models.shared_proposal import SharedProposal
 from rra.domain.models.shares import WHOLE_KEY, ShareComment, ShareItem
 from rra.domain.rules import shares as rules
 from rra.domain.rules.shares import ShareRejected
+from rra.entrypoints.api.context import DOC_NOT_FOUND
 
+IMAGE_NOT_FOUND = "그림을 찾을 수 없습니다."
 ADMIN_READ_ONLY = "관리자는 공유와 의견을 읽기만 할 수 있습니다."
 
 
@@ -129,22 +139,54 @@ def register(app, ctx) -> None:
 
     # 과제 폴더 틀에 꽂는다 — 공유받은 사람에게 지금 버전의 본문(과 한글 파일)만 열린다
     ctx.add_doc_access("shares", svc.readable)
-    ctx.add_project_field("shares", svc.project_summary)
+    proposals = svc.proposals
+    ctx.features["share_proposals"] = proposals is not None  # 화면이 읽는 스위치 (/healthz)
+
+    def _summary(project, who):
+        out = svc.project_summary(project, who)
+        if out is None or proposals is None:
+            return out
+        return {**out, **(proposals.project_summary(project, who) or {})}
+
+    ctx.add_project_field("shares", _summary)
+
+    def _desk(r: DocRole):
+        return proposals if isinstance(r.doc, SharedProposal) else svc
+
+    def _proposal_role(request: Request, run_id: str, *, shared: bool) -> DocRole:
+        who = ctx.who(request)
+        doc = proposals.open(run_id, who, shared=shared)
+        r = proposals.role(doc, who) if doc is not None else None
+        if r is None or not r.can("read"):
+            raise HTTPException(404, DOC_NOT_FOUND)
+        return r
+
+    def _is_proposal(doc_id: str) -> bool:
+        return proposals is not None and is_valid_run_id(doc_id)
 
     def _role(request: Request, doc_id: str) -> DocRole:
         ctx.require_staff(request)
+        if _is_proposal(doc_id):
+            return _proposal_role(request, doc_id, shared=True)
         view = ctx.read_doc(request, doc_id)  # 남의 것·없는 것·공유받지 않은 것은 404
         return svc.role(view.doc, ctx.who(request))
 
     def _owner_role(request: Request, doc_id: str) -> DocRole:
         ctx.require_staff(request)
+        if _is_proposal(doc_id):
+            return _proposal_role(request, doc_id, shared=False)
         _, doc = ctx.own_doc(request, doc_id)  # 문서 주인과 관리자만, 그 밖은 404
         return svc.role(doc, ctx.who(request))
 
+    def _comment_out(r: DocRole, c: ShareComment) -> dict[str, Any]:
+        desk = _desk(r)
+        return comment_view(ctx, r, c, desk.items(r.doc), desk.memos(r))
+
     def _comments_out(r: DocRole) -> dict[str, Any]:
-        items = svc.items(r.doc)
-        memos = svc.memos(r)
-        rows = [comment_view(ctx, r, c, items, memos) for c in svc.comments(r)]
+        desk = _desk(r)
+        items = desk.items(r.doc)
+        memos = desk.memos(r)
+        rows = [comment_view(ctx, r, c, items, memos) for c in desk.comments(r)]
         return {
             "doc_id": r.doc.id,
             "comments": rows,
@@ -156,7 +198,7 @@ def register(app, ctx) -> None:
     async def create_share(request: Request, response: Response, body: SharesCreateIn):
         r = _owner_role(request, body.doc_id)
         try:
-            share, created = await svc.share(
+            share, created = await _desk(r).share(
                 r, staff_no=body.staff_no, level=body.level, memo=body.memo
             )
         except (ShareRejected, ShareForbidden, ShareThrottled) as exc:
@@ -169,7 +211,7 @@ def register(app, ctx) -> None:
     async def list_shares(request: Request, doc_id: str = Query(max_length=40)) -> dict[str, Any]:
         r = _owner_role(request, doc_id)
         try:
-            shares = svc.owner_shares(r)
+            shares = _desk(r).owner_shares(r)
         except ShareForbidden as exc:
             raise _fail(exc) from None
         return {
@@ -179,10 +221,18 @@ def register(app, ctx) -> None:
             "can_manage": r.can("manage"),
         }
 
+    def _find_share(share_id: str):
+        try:
+            return svc.get_share(share_id)
+        except ShareNotFound:
+            if proposals is None:
+                raise
+            return proposals.get_share(share_id)
+
     def _share_role(request: Request, share_id: str) -> DocRole:
         ctx.require_staff(request)
         try:
-            share = svc.get_share(share_id)
+            share = _find_share(share_id)
         except ShareNotFound as exc:
             raise _fail(exc) from None
         return _owner_role(request, share.doc_id)
@@ -191,7 +241,7 @@ def register(app, ctx) -> None:
     async def patch_share(request: Request, share_id: str, body: SharesPatchIn):
         r = _share_role(request, share_id)
         try:
-            share = svc.update_share(r, share_id, level=body.level, memo=body.memo)
+            share = _desk(r).update_share(r, share_id, level=body.level, memo=body.memo)
         except (ShareRejected, ShareForbidden, ShareNotFound) as exc:
             raise _fail(exc) from None
         return {"share": share_view(ctx, share)}
@@ -200,7 +250,7 @@ def register(app, ctx) -> None:
     async def delete_share(request: Request, share_id: str) -> Response:
         r = _share_role(request, share_id)
         try:
-            svc.revoke(r, share_id)
+            _desk(r).revoke(r, share_id)
         except (ShareForbidden, ShareNotFound) as exc:
             raise _fail(exc) from None
         return Response(status_code=204)
@@ -209,6 +259,9 @@ def register(app, ctx) -> None:
     async def received(request: Request) -> dict[str, Any]:
         who = ctx.require_staff(request)
         rows = svc.received(who)
+        if proposals is not None:
+            rows += proposals.received(who)
+            rows.sort(key=lambda x: (x.share.created_at, x.share.id), reverse=True)
         return {
             "docs": [
                 {
@@ -232,17 +285,59 @@ def register(app, ctx) -> None:
     async def shared_doc(request: Request, doc_id: str) -> dict[str, Any]:
         r = _role(request, doc_id)
         doc = r.doc
-        body = svc.body(doc, ctx.services)
+        body = _desk(r).body(doc, ctx.services)
+        items = [item.model_dump() for item in body.items]
+        if isinstance(doc, SharedProposal):  # 문장·그림·사진이 든 항목 + 문서 전체
+            items = [*_proposal_items(doc), *(i for i in items if i["key"] == WHOLE_KEY)]
         return {
-            "doc": {
-                "id": doc.id,
-                "title": ctx.clean(doc.title),
-                "kind": doc.kind,
-                "kind_label": kind_label(doc.kind),
-                "version": doc.version,
-                "updated_at": doc.updated_at,
-                "has_hwpx": svc.has_hwpx(doc),
-            },
+            **_head(r),
+            "notices": ctx.clean_data(list(body.notices)),
+            "items": ctx.clean_data(items),
+        }
+
+    def _proposal_items(doc: SharedProposal) -> list[dict[str, Any]]:
+        """제안서의 본문 항목 — 그림·사진의 열쇠는 이 문서의 그림 주소로 바꾼다."""
+        at = f"{base}/docs/{doc.id}/images/"
+        return [
+            {
+                **item,
+                "figures": [{**f, "image": at + f["image"]} for f in item["figures"]],
+                "photos": [
+                    {**g, "photos": [{**p, "image": at + p["image"]} for p in g["photos"]]}
+                    for g in item["photos"]
+                ],
+            }
+            for item in doc.items
+        ]
+
+    @app.get(f"{base}/docs/{{doc_id}}/images/{{key}}")
+    async def shared_image(
+        request: Request, doc_id: str, key: str = Path(max_length=64)
+    ) -> Response:
+        """제안서 본문에 든 그림·사진 한 장 — 본문과 같은 권한, 지금 버전에 든 것만(ADR 0128)."""
+        r = _role(request, doc_id)
+        found = None
+        if isinstance(r.doc, SharedProposal):
+            found = await asyncio.to_thread(proposals.image, r, key)
+        if found is None:
+            raise HTTPException(404, IMAGE_NOT_FOUND)
+        data, mime = found
+        return Response(data, media_type=mime, headers={"cache-control": "private, no-store"})
+
+    def _head(r: DocRole) -> dict[str, Any]:
+        doc = r.doc
+        head = {
+            "id": doc.id,
+            "title": ctx.clean(doc.title),
+            "kind": doc.kind,
+            "kind_label": kind_label(doc.kind),
+            "updated_at": doc.updated_at,
+            "has_hwpx": _desk(r).has_hwpx(doc),
+        }
+        if not isinstance(doc, SharedProposal):  # 제안서의 버전 번호는 보내지 않는다
+            head["version"] = doc.version
+        return {
+            "doc": head,
             "role": r.role,
             "role_label": rules.ROLE_LABELS.get(r.role, ""),
             "level": r.share.level if r.share else None,
@@ -253,8 +348,6 @@ def register(app, ctx) -> None:
                 "manage": r.can("manage"),
                 "edit_body": r.role == "owner" and r.can("edit_body"),
             },
-            "notices": ctx.clean_data(list(body.notices)),
-            "items": [ctx.clean_data(item.model_dump()) for item in body.items],
             "comment_max_chars": svc.settings.comment_max_chars,
             "memo_max_chars": svc.settings.memo_max_chars,
             "trust": "untrusted",
@@ -277,10 +370,10 @@ def register(app, ctx) -> None:
         if r.role == "admin":
             raise HTTPException(403, ADMIN_READ_ONLY)
         try:
-            c = await svc.add_comment(r, item_key=body.item_key, body=body.body)
+            c = await _desk(r).add_comment(r, item_key=body.item_key, body=body.body)
         except (ShareRejected, ShareForbidden) as exc:
             raise _fail(exc) from None
-        return {"comment": comment_view(ctx, r, c, svc.items(r.doc), svc.memos(r))}
+        return {"comment": _comment_out(r, c)}
 
     @app.patch(f"{comments}/{{comment_id}}")
     async def edit_comment(
@@ -288,16 +381,16 @@ def register(app, ctx) -> None:
     ):
         r = _role(request, doc_id)
         try:
-            c = svc.edit_comment(r, comment_id, body=body.body)
+            c = _desk(r).edit_comment(r, comment_id, body=body.body)
         except (ShareRejected, ShareForbidden, ShareNotFound) as exc:
             raise _fail(exc) from None
-        return {"comment": comment_view(ctx, r, c, svc.items(r.doc), svc.memos(r))}
+        return {"comment": _comment_out(r, c)}
 
     @app.delete(f"{comments}/{{comment_id}}", status_code=204)
     async def delete_comment(request: Request, doc_id: str, comment_id: str) -> Response:
         r = _role(request, doc_id)
         try:
-            svc.delete_comment(r, comment_id)
+            _desk(r).delete_comment(r, comment_id)
         except (ShareForbidden, ShareNotFound) as exc:
             raise _fail(exc) from None
         return Response(status_code=204)
@@ -305,10 +398,10 @@ def register(app, ctx) -> None:
     async def _resolve(request: Request, doc_id: str, comment_id: str, resolved: bool):
         r = _role(request, doc_id)
         try:
-            c = await svc.resolve(r, comment_id, resolved=resolved)
+            c = await _desk(r).resolve(r, comment_id, resolved=resolved)
         except (ShareForbidden, ShareNotFound) as exc:
             raise _fail(exc) from None
-        return {"comment": comment_view(ctx, r, c, svc.items(r.doc), svc.memos(r))}
+        return {"comment": _comment_out(r, c)}
 
     @app.post(f"{comments}/{{comment_id}}/resolve")
     async def resolve_comment(request: Request, doc_id: str, comment_id: str):

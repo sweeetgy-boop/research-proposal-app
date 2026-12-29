@@ -52,13 +52,7 @@ class FigureJobMixin:
 
     def _merge_job_figures(self, user: str, run_id: str, version: DraftVersion) -> DraftVersion:
         """버전 + 아직 버전 파일에 채우지 않은 작업 그림 (그리는 중·끝났지만 채우기 전)."""
-        job = self._figure_job(user, run_id)
-        if job is None or job.applied or not job.figures or version.version < job.base_version:
-            return version
-        merged = job_rules.merge_figures(version.figures, job.figures)
-        if len(merged) == len(version.figures):
-            return version
-        return version.model_copy(update={"figures": merged})
+        return job_rules.with_job(version, self._figure_job(user, run_id))
 
     def _figures_busy(self, user: str, run_id: str) -> bool:
         job = self._figure_job(user, run_id)

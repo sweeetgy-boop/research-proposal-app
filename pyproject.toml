@@ -250,6 +250,25 @@ forbidden_modules = ["rra.application.services", "rra.application.ports.run_stor
                      "rra.application.ports.repository", "rra.application.ports.llm",
                      "rra.application.usecases.usage_stats", "rra.domain.models.usage_stats"]
 
+# 제안서 공유(ADR 0128): 공유 규칙·포트·창구는 제안서를 만들고 고치는 서비스와 다른 기능의 유스케이스를
+# 부르지 않는다 — 제안서는 읽기 포트로만. 읽는 어댑터는 AI·검색·알림에 닿지 않는다.
+[[tool.importlinter.contracts]]
+name = "proposal shares reach proposals only through the read port"
+type = "forbidden"
+source_modules = ["rra.domain.models.shared_proposal", "rra.domain.rules.shared_proposal",
+                  "rra.application.ports.shared_proposals",
+                  "rra.application.services.proposal_shares", "rra.application.services.share_desk"]
+forbidden_modules = ["rra.application.usecases", "rra.application.services.run_manager",
+                     "rra.application.services.project_manager",
+                     "rra.application.services.figure_job"]
+
+[[tool.importlinter.contracts]]
+name = "shared proposal reader never calls AI, HTTP or other stores"
+type = "forbidden"
+source_modules = ["rra.adapters.runs.shared_proposals"]
+forbidden_modules = ["rra.adapters.llm", "rra.adapters.sources", "rra.adapters.persistence",
+                     "rra.adapters.auth", "rra.adapters.notify", "rra.adapters.shares", "httpx"]
+
 [[tool.importlinter.contracts]]
 name = "share body rules build text only — no I/O, no clock"
 type = "forbidden"

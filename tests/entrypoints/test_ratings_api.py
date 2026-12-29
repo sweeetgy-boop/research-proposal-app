@@ -100,19 +100,23 @@ async def test_proposals_and_guest_accounts(app):
         assert totals["proposal"].waiting.counts == {"good": 1}
 
 
-async def test_other_people_and_admin_are_not_asked(app):
+async def test_other_people_and_admin_are_not_asked(tmp_path):
+    from tests.entrypoints.test_shared_proposal_api import build
+    from tests.entrypoints.test_shared_proposal_api import new_run as drafted_run
+
+    app = build(tmp_path)  # 제안서 공유까지 켠 앱
     async with client_for(app) as mine, client_for(app) as other, client_for(app) as anon:
         h = await staff(mine)
         doc = await new_doc(mine, h)
-        run = new_run(app, await owner_key(app, mine, h))
+        run = {"source": "run", "id": await drafted_run(mine, h)}
         h2 = await staff(other, "E2E-0002")
         # 공유받은 사람도 주인이 아니다 — 남의 문서와 같은 404
-        shared = await mine.post(
-            "/v1/shares",
-            headers=h,
-            json={"doc_id": doc["id"], "staff_no": "E2E-0002", "level": "comment"},
-        )
-        assert shared.status_code == 201, shared.text
+        for target in (doc, run):  # 작업 문서도 제안서도 공유한다
+            body = {"doc_id": target["id"], "staff_no": "E2E-0002", "level": "comment"}
+            shared = await mine.post("/v1/shares", headers=h, json=body)
+            assert shared.status_code == 201, shared.text
+            read = await other.get(f"/v1/shares/docs/{target['id']}", headers=h2)
+            assert read.status_code == 200, read.text  # 읽을 수는 있다
         for target in (doc, run):
             for url in (ASK, ANSWER):
                 assert (await other.post(url, headers=h2, json=target)).status_code == 404
