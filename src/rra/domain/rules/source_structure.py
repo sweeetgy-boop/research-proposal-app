@@ -677,13 +677,14 @@ def attach_images(
 
 
 def bulk(doc: SourceDoc) -> tuple[str, int]:
-    """(본문 글 전체, 그림 수) — 쪽을 모르는 형식의 스캔본 판정에 쓴다."""
+    """(본문 글 전체, 파일에 든 그림 수) — 쪽을 모르는 형식의 스캔본 판정에 쓴다."""
     texts: list[str] = []
     for block in doc.blocks:
         texts.append(block.text)
         if block.table is not None:
             texts.extend(cell.text for cell in block.table.cells)
-    return " ".join(texts), sum(b.kind == "figure" for b in doc.blocks)
+    pictures = [b for b in doc.blocks if b.figure is not None and b.figure.image is not None]
+    return " ".join(texts), len(pictures)
 
 
 def consistent(doc: SourceDoc, images: Mapping[str, SourceImage]) -> bool:

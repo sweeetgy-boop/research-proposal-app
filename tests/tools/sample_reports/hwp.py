@@ -13,6 +13,8 @@ _LOOKS = sorted(_han.SIZES)
 TAGS = {
     "bin": 18,
     "char": 21,
+    "numbering": 23,
+    "bullet": 24,
     "shape": 25,
     "style": 26,
     "para": 66,
@@ -68,13 +70,13 @@ def _para(
     look: int = 0,
     outline: int = 0,
     page_break: bool = False,
+    shape: int | None = None,
     lines: list[tuple[int, int, int]] | None = None,
     controls: bytes = b"",
 ) -> bytes:
     body = text + struct.pack("<H", 13)
-    head = struct.pack(
-        "<IIHBBHHHI", len(body) // 2, 0, outline, 0, 4 if page_break else 0, 1, 0, 1, 0
-    )
+    flags, ref = 4 if page_break else 0, outline if shape is None else shape
+    head = struct.pack("<IIHBBHHHI", len(body) // 2, 0, ref, 0, flags, 1, 0, 1, 0)
     segs = b"".join(
         struct.pack("<IiiiiiiiI", at, top, high, high, high, 0, 0, _han.BODY_WIDTH, 393216)
         for at, top, high in lines or []
@@ -166,8 +168,10 @@ def write(
     pages_off: int = 0,
     flags: int = 1,
     body: bytes | None = None,
+    info: bytes = b"",
 ) -> bytes:
-    """pages_off 는 요약 정보의 쪽 수를 어긋나게, flags 는 문서 속성(1 압축·2 암호·4 배포용)."""
+    """pages_off 는 요약 정보의 쪽 수를 어긋나게, flags 는 문서 속성(1 압축·2 암호·4 배포용).
+    body·info 는 본문을 바꾸고 문서 정보에 레코드를 더한다."""
     images: list[bytes] = []
     out, paras = b"", _han.paragraphs(report)
     for n, para in enumerate(paras):
@@ -208,7 +212,7 @@ def write(
     header = b"HWP Document File".ljust(32, b"\0") + struct.pack("<II", 0x05010001, flags)
     streams = {
         "FileHeader": header.ljust(256, b"\0"),
-        "DocInfo": pack(_doc_info(len(images))),
+        "DocInfo": pack(_doc_info(len(images)) + info),
         "BodyText/Section0": pack(out if body is None else body),
         "\x05HwpSummaryInformation": _summary(paras[-1].page + pages_off),
     }

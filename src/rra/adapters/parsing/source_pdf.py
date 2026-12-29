@@ -32,6 +32,7 @@ type Box = tuple[float, float, float, float]
 
 MARGIN = 0.12  # 머리말·꼬리말을 찾는 위아래 띠
 CLIP_DPI = 200
+MAX_LABELS = 600  # 그림 위의 글이 이보다 많으면 그림 속 글이 아니라 본문이다
 NEAR = 18  # 이만큼(pt) 안에 있는 선·도형은 한 그림으로 본다 (막대 사이의 틈)
 _FOOTNOTE = re.compile(r"^(?:\d{1,3}\)|\*{1,3}\s|\d{1,3}\s+\D)")
 
@@ -330,6 +331,8 @@ class _Reader:
             groups = [*rest, (joined, refs)]
         for box, refs in groups:
             over = [p for p in pieces if _inside(box, (p.box[0] + p.box[2]) / 2, p.middle)]
+            if sum(len(p.text) for p in over) > MAX_LABELS:
+                over = []  # 글 뒤에 깐 바탕 그림이다 — 글은 본문이다
             alone = len(refs) == 1 and refs[0] and not over
             name = f"xref:{refs[0]}" if alone else _clip_name(out.number, box)
             figure = RawFigure(self.ctx.key(), image=name, page=out.number, drawn=not alone)
@@ -381,11 +384,12 @@ class _Reader:
                 if _inside(box, (p.box[0] + p.box[2]) / 2, p.middle)
                 and not any(p is q for q, _ in labels)
             ]
-            if sum(len(p.text) for p in over) > 600:
+            if sum(len(p.text) for p in over) > MAX_LABELS:
                 continue  # 글을 두른 테두리다
-            for p in over:
-                box = _union(box, p.box)
-            pieces = [p for p in pieces if p not in over]
+            if captioned:  # 그림 제목이 없으면 그림인지 확실하지 않다 — 글을 본문에도 남긴다
+                for p in over:
+                    box = _union(box, p.box)
+                pieces = [p for p in pieces if p not in over]
             figure = RawFigure(
                 self.ctx.key(), image=_clip_name(out.number, box), page=out.number, drawn=True
             )
