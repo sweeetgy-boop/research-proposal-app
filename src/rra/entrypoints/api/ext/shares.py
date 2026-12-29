@@ -155,9 +155,10 @@ def register(app, ctx) -> None:
     def _proposal_role(request: Request, run_id: str, *, shared: bool) -> DocRole:
         who = ctx.who(request)
         doc = proposals.open(run_id, who, shared=shared)
-        if doc is None:
+        r = proposals.role(doc, who) if doc is not None else None
+        if r is None or not r.can("read"):
             raise HTTPException(404, DOC_NOT_FOUND)
-        return proposals.role(doc, who)
+        return r
 
     def _is_proposal(doc_id: str) -> bool:
         return proposals is not None and is_valid_run_id(doc_id)

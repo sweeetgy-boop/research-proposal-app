@@ -9,12 +9,13 @@ from rra.adapters.fake.shared_proposals import MemoryProposals
 from rra.adapters.fake.shares import MemoryShareStore
 from rra.application.ports import DocNotFound, DocUnreadable
 from rra.application.services.proposal_shares import ProposalDesk, ProposalDocs
+from rra.domain.models import Principal
 from rra.domain.models.run import is_valid_run_id
 from rra.domain.models.shares import Share, SharesSettings
 from rra.domain.rules import shared_proposal as rules
 from tests.domain.test_shared_proposal import CURRENT, FORM, RUN, stored
 
-OWNER = "staff-aaaaaaaaaaaa"
+OWNER, RECEIVER, THIRD = (f"staff-{c * 12}" for c in "abc")
 
 
 @pytest.fixture
@@ -26,7 +27,7 @@ def port():
 
 def desk(port, current=lambda: CURRENT) -> ProposalDesk:
     store = MemoryShareStore(is_id=is_valid_run_id)
-    store.save_share(Share(doc_id=RUN, owner=OWNER, recipient="staff-bbbbbbbbbbbb", seq=1))
+    store.save_share(Share(doc_id=RUN, owner=OWNER, recipient=RECEIVER, seq=1))
     docs = ProposalDocs(port, FORM, current)
     return ProposalDesk(store, docs, None, None, SharesSettings(), clock=lambda: "")
 
@@ -66,3 +67,20 @@ def test_only_pictures_in_the_body_are_asked_for(port):
         port.pictures[(OWNER, RUN, image.ref)] = (b"x", "image/png")
         assert docs.image(doc, key) == (b"x", "image/png")
         assert docs.image(doc, image.ref) is None
+
+
+def test_only_the_owner_the_receiver_and_the_admin_open_it(port):
+    """남에게 걸린 공유로는 열리지 않는다 — 공유받지 않은 제3의 직원, 공용 계정."""
+    d = desk(port)
+
+    def seat(kind, name):
+        return Principal(kind=kind, id=name)
+
+    owner, receiver, third = (seat("staff", n) for n in (OWNER, RECEIVER, THIRD))
+    for who in (owner, receiver, seat("admin", "admin")):
+        doc = d.open(RUN, who, shared=True)
+        assert doc is not None and d.role(doc, who).can("read")
+    assert d.open(RUN, receiver, shared=False) is None  # 관리 경로
+    for who in (third, seat("guest", "guest-1")):
+        assert d.open(RUN, who, shared=True) is None
+        assert not d.role(d.projects.get_doc(OWNER, RUN), who).can("read")
