@@ -34,6 +34,9 @@ from tests.entrypoints.test_shared_view_api import (
     people,  # noqa: F401 — 픽스처
     share,
 )
+from tests.entrypoints.test_shared_view_api import (  # 편집 화면을 켠 앱으로 같은 점검을 한 번 더
+    test_every_v1_route_is_probed_with_the_shared_document as test_probe_with_the_editor_on,  # noqa: F401
+)
 from tests.form_helpers import body_paragraphs, tables
 
 ROUTES = {
