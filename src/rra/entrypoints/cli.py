@@ -1517,13 +1517,12 @@ def cmd_strategy_draft(args: argparse.Namespace) -> int:
 
 def cmd_strategy_promote(args: argparse.Namespace) -> int:
     """초안 → 확정 파일 복사 (백업 유지) + strategy.yaml source: confirmed. 사람만 실행한다."""
-    from rra.application.usecases.strategy_catalog import promote_strategy
-    from rra.composition import load_settings
+    from rra.composition import build_strategy_promote, load_settings
     from rra.config_loader import STRATEGY_DRAFT_FILE, STRATEGY_FILE
 
     settings = load_settings()
     base = Path(settings.config_dir)
-    report = promote_strategy(
+    report = build_strategy_promote()(
         base / STRATEGY_DRAFT_FILE, base / STRATEGY_FILE, base / "strategy.yaml"
     )
     print(

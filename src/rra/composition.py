@@ -252,6 +252,14 @@ def build_db_restore(settings: Settings | None = None):
         feature_archives=build_feature_archives(settings),
     )
 
+def build_strategy_promote():
+    """`rra strategy promote` — 전략체계 초안을 확정 파일로 (사람만 실행한다)."""
+    from rra.adapters.strategy import StrategyFiles
+    from rra.application.usecases.strategy_catalog import PromoteStrategy
+
+    return PromoteStrategy(StrategyFiles(), system.local_now)
+
+
 
 def build_reclassify(settings: Settings | None = None, *, repo=None):
     """자료 분류 이주 (`rra db reclassify`, ADR 0040). 임베딩을 쓰지 않는다."""

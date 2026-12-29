@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from datetime import datetime
 from typing import Any
 
 from rra.domain.models import StrategyCatalog
@@ -98,3 +99,28 @@ def build_strategy_draft(
     if not directions:
         raise ValueError("표에서 경영목표·전략과제를 찾지 못했습니다.")
     return draft
+
+
+# ── 초안 확정 (`rra strategy promote`) ─────────────────────
+def promotable(data: Any) -> StrategyCatalog:
+    """초안 파일의 값 → 확정할 목록. 꼴이 어긋나거나 전략방향이 없으면 ValueError."""
+    data = data or {}
+    catalog = StrategyCatalog.model_validate(
+        {"source": data.get("source") or "", "directions": data.get("directions") or []}
+    )
+    if not catalog.directions:
+        raise ValueError("초안에 전략방향이 없습니다 — 확정할 것이 없습니다.")
+    return catalog
+
+
+def backup_name(name: str, at: datetime) -> str:
+    """앞서 확정한 파일을 남기는 이름."""
+    return f"{name}.bak-{at:%Y%m%d-%H%M%S}"
+
+
+def confirmed_source(at: datetime) -> str:
+    """strategy.yaml 의 새 내용 — 확정한 목록을 쓴다."""
+    return (
+        "# 전략체계 목록의 출처 — draft | confirmed. `rra strategy promote` 가 confirmed 로 바꿨다 "
+        f"({at:%Y-%m-%d}).\nsource: confirmed\n"
+    )
