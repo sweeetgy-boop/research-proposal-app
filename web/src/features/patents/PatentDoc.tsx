@@ -33,6 +33,7 @@ import {
   type SpecView,
 } from "./api";
 import { claimDrafts, linesToText, nextStep, sectionTexts, specDraft, specProblem, textToLines, type ClaimDraft } from "./model";
+import { askRating } from "@/features/ratings/ask";
 import { card, NoticeList, ReviewBanner, StepBar } from "./parts";
 
 function downloadBlob(blob: Blob, filename: string) {
@@ -512,6 +513,7 @@ function DownloadButton({ doc }: { doc: Doc }) {
     try {
       const file = await downloadHwpx(doc.doc_id);
       downloadBlob(file.blob, file.filename);
+      askRating({ source: "doc", id: doc.doc_id });
       setState({ pending: false, error: null });
     } catch (e) {
       setState({ pending: false, error: e });

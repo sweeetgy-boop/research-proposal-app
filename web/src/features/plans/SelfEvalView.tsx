@@ -8,6 +8,7 @@ import { UntrustedText } from "@/components/UntrustedText";
 import { cn } from "@/lib/utils";
 import { downloadHwpx, type PlanDocOut, type SelfEval } from "./api";
 import { referenceTotal } from "./model";
+import { askRating } from "@/features/ratings/ask";
 import { downloadBlob } from "./download";
 import { card, NoticeList, td, th } from "./parts";
 
@@ -20,6 +21,7 @@ export function SelfEvalView({ doc, result }: { doc: PlanDocOut; result: SelfEva
     try {
       const out = await downloadHwpx(doc.id);
       downloadBlob(out.blob, out.filename);
+      askRating({ source: "doc", id: doc.id });
     } catch (e) {
       setError(e);
     } finally {

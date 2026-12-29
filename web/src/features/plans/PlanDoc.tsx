@@ -29,6 +29,7 @@ import {
 } from "./api";
 import { BudgetEditor } from "./BudgetEditor";
 import { budgetOf, CHECK_KEYS, editableSections, mergeValues, PLAN_FORM, ROW_TABLES, SELF_EVAL_KIND, toggleKey, toKeys, toText } from "./model";
+import { askRating } from "@/features/ratings/ask";
 import { downloadBlob } from "./download";
 import { BackLink, card, NoticeList, td, th } from "./parts";
 import { SelfEvalView } from "./SelfEvalView";
@@ -181,6 +182,7 @@ function PlanView({ doc, sections }: { doc: PlanDocOut; sections: FormSectionOut
     try {
       const out = await downloadHwpx(doc.id);
       downloadBlob(out.blob, out.filename);
+      askRating({ source: "doc", id: doc.id });
     } catch (err) {
       setDownloadError(err);
     } finally {

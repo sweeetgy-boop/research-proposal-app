@@ -14,6 +14,7 @@ import { Input } from "@/components/ui/input";
 import { SkeletonBlock } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/components/ui/toast";
+import { askRating } from "@/features/ratings/ask";
 import { useAiCall } from "@/lib/useAiCall";
 import {
   downloadHwpx,
@@ -240,6 +241,7 @@ function ReportView({ report }: { report: Report }) {
       a.click();
       a.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      askRating({ source: "doc", id: report.doc_id });
       toast(`${out.filename} 을 내려받았습니다.`, "success");
     } catch (e) {
       setDownloadError(e);
