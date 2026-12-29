@@ -24,6 +24,8 @@ export interface RatingSummary {
   choices: RatingChoice[];
   /** 답이 적은 종류에 수 대신 보이는 글 */
   few_label: string;
+  /** 몇 건 단위로 갱신되는지 */
+  update_note: string;
   rows: { kind: string; label: string; counts: Record<string, number> | null; total: number | null; average_hours: number | null }[];
 }
 

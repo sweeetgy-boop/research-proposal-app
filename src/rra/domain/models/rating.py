@@ -1,8 +1,8 @@
 """문서 한 줄 평가 (ADR 0131) — "도움이 됐나요?"와 "직접 썼다면 걸렸을 시간".
 
-저장하는 것은 종류·달마다의 합계(`RatingTally`)뿐이다. 이 모듈의 모델에는 소유자 키·문서 번호·
-제목·답한 시각이 들어갈 자리가 없다. "문서마다 한 번"은 합계와 따로 둔 표시(문서 번호의 지문)로
-지킨다 — 표시에는 답이 없다.
+저장하는 것은 종류마다의 합계(`RatingBox`)뿐이다. 이 모듈의 모델에는 소유자 키·문서 번호·제목·
+답한 시각이 들어갈 자리가 없다. "문서마다 한 번"은 합계와 따로 둔 표시(문서 번호의 지문)로 지킨다 —
+표시에는 답이 없다.
 """
 
 from __future__ import annotations
@@ -14,8 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from rra.domain.models.project import is_known_kind
 
 KEY_PATTERN = r"[a-z][a-z0-9_]{0,39}"
-MONTH_PATTERN = r"\d{4}-(0[1-9]|1[0-2])"
-MIN_SHOWN = 5  # 설정으로도 이보다 적은 답을 보이게 할 수 없다
+MIN_SHOWN = 5  # 설정으로도 이보다 작은 묶음을 보이게 할 수 없다
 
 
 class RatingChoice(BaseModel):
@@ -65,7 +64,7 @@ class RatingAnswer:
 
 
 class RatingTally(BaseModel):
-    """한 종류의 한 달 합계."""
+    """답 여러 건의 합계."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -81,16 +80,26 @@ class RatingTally(BaseModel):
         return value
 
 
-# {달 "2026-12": {문서 종류: 합계}}
-RatingTotals = dict[str, dict[str, RatingTally]]
+class RatingBox(BaseModel):
+    """한 종류의 합계 둘. 새 답은 `waiting` 에 모였다가 묶음(`min_shown`)이 차면 `shown` 으로
+    옮겨진다 — 화면은 `shown` 만 본다. 선택지 건수와 시간은 따로 찬다."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    shown: RatingTally = Field(default_factory=RatingTally)
+    waiting: RatingTally = Field(default_factory=RatingTally)
+
+
+# {문서 종류: 합계}
+RatingTotals = dict[str, RatingBox]
 
 
 @dataclass(frozen=True)
 class RatingRow:
-    """관리자 화면의 한 줄. 답이 적으면 `counts`·`total` 이 None 이다("5건 미만"만 보인다)."""
+    """관리자 화면의 한 줄. 아직 한 묶음도 안 찼으면 `counts`·`total` 이 None 이다("5건 미만")."""
 
     kind: str
     label: str
     counts: dict[str, int] | None
     total: int | None
-    average_hours: float | None  # 시간을 적은 답이 적으면 None
+    average_hours: float | None  # 시간을 적은 답이 한 묶음 차기 전이면 None

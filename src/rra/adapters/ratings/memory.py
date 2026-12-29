@@ -2,8 +2,20 @@
 
 from __future__ import annotations
 
+import secrets
+
 from rra.domain.models.rating import RatingAnswer, RatingTotals
 from rra.domain.rules import ratings as rules
+
+
+class MemoryRatingKey:
+    """RatingSecretPort — 앱이 도는 동안만 쓰는 비밀."""
+
+    def __init__(self) -> None:
+        self._value = secrets.token_bytes(32)
+
+    def secret(self) -> bytes:
+        return self._value
 
 
 class MemoryRatingStore:
@@ -26,8 +38,8 @@ class MemoryRatingStore:
         self._closed.add(mark)
         return True
 
-    def add(self, month: str, kind: str, answer: RatingAnswer) -> None:
-        self._totals = rules.add(self._totals, month, kind, answer)
+    def add(self, kind: str, answer: RatingAnswer, *, batch: int) -> None:
+        self._totals = rules.add(self._totals, kind, answer, batch=batch)
 
     def totals(self) -> RatingTotals:
-        return {month: dict(rows) for month, rows in self._totals.items()}
+        return dict(self._totals)

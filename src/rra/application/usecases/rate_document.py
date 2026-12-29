@@ -12,10 +12,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from datetime import date
-
-from rra.application.ports.rating_store import RatingStorePort, RatingStoreUnavailable
+from rra.application.ports.rating_store import (
+    RatingSecretPort,
+    RatingStorePort,
+    RatingStoreUnavailable,
+)
 from rra.application.ports.usage_sources import TrialAccountsPort
 from rra.domain.models.rating import RatingRow, RatingsSettings
 from rra.domain.rules import ratings as rules
@@ -27,18 +28,21 @@ class RateDocument:
         store: RatingStorePort,
         settings: RatingsSettings,
         *,
-        today: Callable[[], date],
+        keys: RatingSecretPort,
         trial: TrialAccountsPort | None = None,
     ) -> None:
         self.store, self.settings = store, settings
-        self._today, self._trial = today, trial
+        self._keys, self._trial = keys, trial
+
+    def _mark(self, source: str, doc_id: str) -> str:
+        return rules.mark_of(self._keys.secret(), source, doc_id)
 
     def ask(self, source: str, doc_id: str, kind: str, *, is_admin: bool) -> bool:
         """지금 물어도 되면 True — 그 문서에는 이번 한 번뿐이다."""
         if not rules.may_ask(self.settings, kind, is_admin=is_admin):
             return False
         try:
-            return self.store.claim(rules.mark_of(source, doc_id))
+            return self.store.claim(self._mark(source, doc_id))
         except RatingStoreUnavailable:
             return False
 
@@ -58,12 +62,12 @@ class RateDocument:
         if not rules.may_ask(self.settings, kind, is_admin=is_admin):
             return
         try:
-            first = self.store.close(rules.mark_of(source, doc_id))
+            first = self.store.close(self._mark(source, doc_id))
             if not first or found is None:
                 return
             if self._trial is not None and self._trial.is_test_owner(owner):
                 return
-            self.store.add(rules.month_of(self._today()), kind, found)
+            self.store.add(kind, found, batch=self.settings.min_shown)
         except RatingStoreUnavailable:
             return
 

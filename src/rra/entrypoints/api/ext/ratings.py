@@ -5,7 +5,8 @@
   `{ask: false}`.
 - `POST /v1/ratings/answer` `{source, id, choice, hours}` — `choice: null` 은 건너뛰기. 답했는지·
   건너뛰었는지·이미 받았는지와 관계없이 같은 응답 `{ok: true}`. 고를 수 없는 답·범위 밖 시간은 422.
-- `GET /v1/admin/ratings` — 관리자 토큰만. 종류별 합계뿐(답이 적은 종류는 수 없이 "5건 미만").
+- `GET /v1/admin/ratings` — 관리자 토큰만. 종류별 합계뿐(5건 단위로 갱신, 그 전에는
+  수 없이 "5건 미만").
 
 문서 번호는 주소가 아니라 본문으로 받는다 — 접근 로그에 어느 문서의 평가인지 남지 않는다.
 """
@@ -103,6 +104,7 @@ def register(app, ctx) -> None:
             "hours_label": cfg.hours_label,
             "choices": [c.model_dump() for c in cfg.choices],
             "few_label": rules.few_label(cfg),
+            "update_note": rules.update_note(cfg),
             "rows": [
                 {
                     "kind": r.kind,

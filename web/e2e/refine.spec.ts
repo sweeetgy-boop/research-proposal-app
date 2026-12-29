@@ -8,6 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expectNoRunWord, loginGuest, loginStaff, mainNav } from "./helpers";
 import { expectNoInternalIds } from "./helpers-text";
+import { expectBoxNeverCovers } from "./helpers-ratings";
 
 const SHOTS = process.env.RRA_REFINE_SHOTS ?? "";
 /** 시험 안에서 만든 가짜 제안서(tests/fakes_refine.refine_hwpx — 지어낸 글, 일부러 문제를 넣었다) */
@@ -113,6 +114,7 @@ test("올리기 → 항목별 비교 → 보완 초안 → 받아들이기·직�
   expect(download.suggestedFilename()).toMatch(/\.hwpx$/);
   const file = await download.path();
   expect(fs.readFileSync(file).subarray(0, 2).toString("latin1")).toBe("PK");
+  await expectBoxNeverCovers(page);
 
   // 좁은 화면 — 비교 화면·목록이 넘치지 않는다
   await page.setViewportSize({ width: 390, height: 844 });

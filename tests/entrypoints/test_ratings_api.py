@@ -22,7 +22,7 @@ from tests.entrypoints.test_projects_api import (
 
 ASK, ANSWER, ADMIN = "/v1/ratings/ask", "/v1/ratings/answer", "/v1/admin/ratings"
 # 내려받을 파일이 없어 묻지 않는 종류 — 새 문서 종류는 config/ratings.yaml kinds 나 여기에 적는다
-NOT_ASKED = {"expected_outcomes", "budget_estimate"}
+NOT_ASKED = {"expected_outcomes", "budget_estimate", "self_check"}
 
 
 @pytest.fixture
@@ -97,7 +97,7 @@ async def test_proposals_and_guest_accounts(app):
         assert got["ask"] is True and got["kind_label"] == "제안서"
         await c.post(ANSWER, headers=h, json={**run, "choice": "good"})
         totals = app.state.api_context.services["ratings"].store.totals()
-        assert totals["2026-12"]["proposal"].counts == {"good": 1}
+        assert totals["proposal"].waiting.counts == {"good": 1}
 
 
 async def test_other_people_and_admin_are_not_asked(app):
@@ -148,9 +148,23 @@ async def test_admin_sees_only_totals_by_kind(app):
             "total": 5,
             "average_hours": 3.0,
         }
+        # 다른 계정의 여섯째 답 — 앞서 본 것과 견줘도 아무것도 바뀌지 않는다
+        async with client_for(app) as other:
+            h2 = await guest(other)
+            doc = await new_doc(other, h2)
+            await other.post(ASK, headers=h2, json=doc)
+            await other.post(ANSWER, headers=h2, json={**doc, "choice": "poor", "hours": 77})
+        assert (await rows(adm))["report"] == row
         body = (await adm.get(ADMIN, headers=AUTH)).json()
         assert body["few_label"] == "5건 미만"
-        assert set(body) == {"question", "hours_label", "choices", "few_label", "rows"}
+        assert set(body) == {
+            "question",
+            "hours_label",
+            "choices",
+            "few_label",
+            "update_note",
+            "rows",
+        }
         assert (await c.get(ADMIN)).status_code == 403
 
 
@@ -203,10 +217,10 @@ def test_real_wiring_uses_the_data_folder_and_the_login_store(tmp_path):
     parts = SimpleNamespace(
         settings=settings,
         fake=False,
-        today=None,
         feature_config=lambda n, m: feature_config(settings, n, m),
         data_dir=lambda k: feature_data_dir(settings, k),
     )
     desk = ratings.build(parts)
     assert desk.store.root == tmp_path / "data" / "ratings"
+    assert desk._keys.root == tmp_path / "data" / "ratings_key"
     assert desk._trial.is_test_owner("staff-aaaaaaaaaaaa") is False

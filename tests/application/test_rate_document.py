@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import date
-
 import pytest
 
-from rra.adapters.ratings import MemoryRatingStore
+from rra.adapters.ratings import MemoryRatingKey, MemoryRatingStore
 from rra.application.ports.rating_store import RatingStoreUnavailable
 from rra.application.usecases.rate_document import RateDocument
 from rra.domain.models.rating import RatingsSettings
@@ -28,9 +26,7 @@ class Trial:
 
 
 def desk(store=None) -> RateDocument:
-    return RateDocument(
-        store or MemoryRatingStore(), CFG, today=lambda: date(2026, 12, 29), trial=Trial()
-    )
+    return RateDocument(store or MemoryRatingStore(), CFG, keys=MemoryRatingKey(), trial=Trial())
 
 
 def answer(d, choice="good", hours=None, *, owner="staff-a", is_admin=False, doc=DOC):
@@ -43,7 +39,7 @@ def test_asks_once_and_counts_once():
     assert d.ask(*DOC, is_admin=False) is False
     answer(d, hours=3)
     answer(d, "poor")  # 두 번째 답은 세지 않는다
-    tally = d.store.totals()["2026-12"]["slides"]
+    tally = d.store.totals()["slides"].waiting
     assert tally.counts == {"good": 1} and tally.hours_sum == 3
 
 
@@ -67,7 +63,7 @@ def test_wrong_hours_can_be_corrected():
     with pytest.raises(RatingRejected):
         answer(d, hours=0)
     answer(d, hours=2)
-    assert d.store.totals()["2026-12"]["slides"].hours_count == 1
+    assert d.store.totals()["slides"].waiting.hours_count == 1
 
 
 def test_test_accounts_are_asked_but_not_counted():
@@ -98,3 +94,14 @@ def test_broken_store_never_blocks_the_document():
     answer(d)
     with pytest.raises(RatingStoreUnavailable):
         d.summary()
+
+
+def test_no_secret_means_no_question():
+    class NoKey:
+        def secret(self):
+            raise RatingStoreUnavailable("key")
+
+    d = RateDocument(MemoryRatingStore(), CFG, keys=NoKey())
+    assert d.ask(*DOC, is_admin=False) is False
+    answer(d)
+    assert d.store.totals() == {} and d.summary()[0].counts is None

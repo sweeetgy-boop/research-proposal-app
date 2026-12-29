@@ -6,7 +6,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { expectNoRunWord, login, loginStaff } from "./helpers";
+import { createRun, expectNoRunWord, login, loginStaff, waitFiguresDone } from "./helpers";
+import { expectBoxNeverCovers } from "./helpers-ratings";
 import { expectNoInternalIds } from "./helpers-text";
 
 const SHOTS = process.env.RRA_RATINGS_SHOTS ?? "";
@@ -61,14 +62,24 @@ test("내려받은 뒤 한 번만 묻는다 — 답하기, 관리자 합계", as
   await expectNoRunWord(page);
   await expectNoInternalIds(page);
   await noOverflow(page);
+  await expectBoxNeverCovers(page);
   await shot(page, "ratings-box");
 
   await box(page).getByRole("radio", { name: "예" }).check();
-  await box(page).getByLabel("직접 썼다면 걸렸을 시간(선택)").pressSequentially("16", { delay: 20 });
+  // 덜 적은 수는 비운 것으로 보내지 않고 알린다
+  const hours = box(page).getByLabel("직접 썼다면 걸렸을 시간(선택)");
+  await hours.pressSequentially("1e", { delay: 20 });
+  await box(page).getByRole("button", { name: "보내기" }).click();
+  await expect(box(page).getByRole("alert")).toContainText("숫자로 적어 주십시오");
+  await hours.press("Backspace");
+  await hours.pressSequentially("6", { delay: 20 });
   const answered = page.waitForResponse((r) => r.url().endsWith("/v1/ratings/answer"));
   await box(page).getByRole("button", { name: "보내기" }).click();
-  expect((await answered).status()).toBe(200);
+  const sent = await answered;
+  expect(sent.status()).toBe(200);
+  expect(sent.request().postDataJSON()).toMatchObject({ choice: "good", hours: 16 });
   await expect(box(page)).toHaveCount(0);
+  expect(await page.evaluate(() => document.activeElement !== document.body), "닫은 뒤 초점").toBe(true);
   expect(await downloadAndAsk(page, button)).toBe(false);
   await expect(box(page)).toHaveCount(0);
 
@@ -78,6 +89,7 @@ test("내려받은 뒤 한 번만 묻는다 — 답하기, 관리자 합계", as
   await admin.goto("/admin?tab=ratings");
   const table = admin.getByTestId("ratings-table");
   await expect(table.getByRole("row", { name: /특허 명세서/ })).toContainText("5건 미만");
+  await expect(admin.getByText("5건 모일 때마다 갱신됩니다")).toBeVisible();
   await noOverflow(admin);
   await shot(admin, "ratings-admin");
   await context.close();
@@ -94,4 +106,35 @@ test("좁은 화면(390px) — 건너뛰어도 다시 묻지 않는다", async (
   await box(page).getByRole("button", { name: "건너뛰기" }).click();
   await expect(box(page)).toHaveCount(0);
   expect(await downloadAndAsk(page, button)).toBe(false);
+});
+
+test("⑥ 최종 마무리 — 제안서를 내려받은 뒤에 한 번 묻는다", async ({ page }) => {
+  test.setTimeout(240_000);
+  await loginStaff(page, STAFF);
+  const id = await createRun(page);
+  await waitFiguresDone(page, id);
+  const csrf = await page.evaluate(() => sessionStorage.getItem("rra-csrf") ?? "");
+  expect((await page.request.post(`/v1/runs/${id}/final-review`, { headers: { "X-RRA-CSRF": csrf }, data: {} })).status()).toBe(202);
+  await expect
+    .poll(async () => ((await (await page.request.get(`/v1/runs/${id}`)).json()) as { status: string }).status, { timeout: 60_000 })
+    .toBe("final_reviewed");
+  await page.goto(`/runs/${id}/finalize`);
+  const asks: number[] = [];
+  page.on("request", (r) => void (r.url().endsWith("/v1/ratings/ask") && asks.push(1)));
+  const finalize = async () => {
+    const file = page.waitForEvent("download");
+    await page.getByRole("button", { name: "HWPX 내려받기" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "그대로 진행" }).click({ timeout: 3_000 }).catch(() => undefined);
+    await file;
+  };
+  expect(asks).toEqual([]);
+  await finalize();
+  await expect(box(page).getByText("방금 받은 제안서")).toBeVisible();
+  await expectBoxNeverCovers(page);
+  await box(page).getByRole("button", { name: "건너뛰기" }).click();
+  await expect(box(page)).toHaveCount(0);
+  const again = page.waitForResponse((r) => r.url().endsWith("/v1/ratings/ask"));
+  await finalize();
+  expect(await (await again).json()).toEqual({ ask: false });
+  await expect(box(page)).toHaveCount(0);
 });

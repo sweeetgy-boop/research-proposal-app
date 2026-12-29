@@ -1,6 +1,6 @@
 # 문서 한 줄 평가 (ADR 0131) — 문서를 마무리하거나 내려받은 뒤 문서마다 한 번만 묻는다.
 # 끄면(enabled: false) /v1/ratings·/v1/admin/ratings 아래는 404, 물음 상자와 관리자 탭이 숨는다.
-# 답은 종류·달마다 합계로만 더한다 — 누가·언제·어느 문서에 답했는지는 저장하지 않는다(data/ratings/).
+# 답은 종류마다 합계로만 더한다 — 누가·언제·어느 문서에 답했는지는 저장하지 않는다(data/ratings/).
 enabled: true
 question: 도움이 됐나요?
 choices:                    # key 는 합계 파일에 적히는 이름 — 쓰기 시작한 뒤에는 바꾸지 않는다(label 은 바꿔도 된다)
@@ -9,11 +9,10 @@ choices:                    # key 는 합계 파일에 적히는 이름 — 쓰�
   - {key: poor, label: 아니오}
 hours_label: 직접 썼다면 걸렸을 시간(선택)
 max_hours: 1000             # 이보다 큰 시간은 받지 않는다 (시간 단위)
-min_shown: 5                # 답이 이보다 적은 종류는 관리자 화면에 "5건 미만"으로만 (5 보다 작게 둘 수 없다)
+min_shown: 5                # 관리자 화면의 수는 답이 이만큼 모일 때마다 바뀐다. 그 전에는 "5건 미만" (5 보다 작게 둘 수 없다)
 kinds:                      # 묻는 문서 종류 — 마무리하거나 파일로 내려받는 것
   - proposal
   - feasibility_review
-  - self_check
   - research_plan
   - plan_self_eval
   - refined_proposal

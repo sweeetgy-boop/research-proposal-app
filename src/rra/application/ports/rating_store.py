@@ -26,8 +26,15 @@ class RatingStorePort(Protocol):
         """물은 문서의 답(또는 건너뜀)을 처음 받으면 True. 묻지 않았거나 이미 받았으면 False."""
         ...
 
-    def add(self, month: str, kind: str, answer: RatingAnswer) -> None:
-        """그 달·그 종류의 합계에 더한다."""
+    def add(self, kind: str, answer: RatingAnswer, *, batch: int) -> None:
+        """그 종류의 합계에 더한다. 보이는 합계는 `batch` 건이 모일 때만 바뀐다(규칙은 domain)."""
         ...
 
     def totals(self) -> RatingTotals: ...
+
+
+@runtime_checkable
+class RatingSecretPort(Protocol):
+    def secret(self) -> bytes:
+        """지문을 만드는 서버 비밀(없으면 만든다). 쓸 수 없으면 RatingStoreUnavailable."""
+        ...

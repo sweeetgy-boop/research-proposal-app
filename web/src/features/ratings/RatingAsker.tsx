@@ -1,5 +1,6 @@
 /** 물음 상자 (ADR 0131) — 화면 틀이 `globalButtons` 로 그린다. 문서 하나씩, 화면을 막지 않는 작은 상자로 묻는다.
- *  초점을 옮기지 않고, 평가가 실패해도 알리지 않는다(고쳐 보낼 수 있는 잘못된 시간만 알린다). */
+ *  뜰 때 초점을 옮기지 않고(상자 안에서 닫으면 있던 자리로 돌려준다), 평가가 실패해도 알리지 않는다(고쳐 보낼 수
+ *  있는 잘못된 시간만 알린다). */
 import * as React from "react";
 import { X } from "lucide-react";
 import { isApiError } from "@/api/client";
@@ -9,6 +10,8 @@ import { Label } from "@/components/ui/label";
 import { useSessionEpoch } from "@/features/notifications/sessionTag";
 import { claimPrompt, sendAnswer, type RatingPrompt } from "./api";
 import { dropRatings, onAskRating, takeRating, type RatingTarget } from "./ask";
+
+const BAD_HOURS = "시간을 숫자로 적어 주십시오. 비워 두어도 됩니다.";
 
 interface Shown {
   target: RatingTarget;
@@ -58,8 +61,8 @@ export default function RatingAsker() {
 
   return (
     <>
-      {/* 상자 높이만큼 화면 끝을 늘린다 — 맨 아래 단추가 상자에 가려도 더 내려서 누를 수 있게(좁은 화면은 상자가 위쪽) */}
-      {shown && <div aria-hidden="true" data-testid="rating-space" className="hidden h-80 sm:block print:hidden" />}
+      {/* 상자가 차지한 높이만큼 화면 끝을 늘린다 — 상자는 늘 아래쪽이라, 가린 것은 더 내리면 모두 상자 위로 나온다 */}
+      {shown && <div aria-hidden="true" data-testid="rating-space" className="h-[26rem] sm:h-[22rem] print:hidden" />}
       <div aria-live="polite">
         {shown && <Box key={`${shown.target.source}:${shown.target.id}`} {...shown} onClose={close} />}
       </div>
@@ -73,13 +76,29 @@ function Box({ target, prompt, onClose }: Shown & { onClose: () => void }) {
   const [hours, setHours] = React.useState("");
   const [sending, setSending] = React.useState(false);
   const [problem, setProblem] = React.useState<string | null>(null);
+  const box = React.useRef<HTMLElement>(null);
+  const hoursInput = React.useRef<HTMLInputElement>(null);
+  const cameFrom = React.useRef<Element | null>(null); // 상자에 들어오기 전 초점 — null 이면 들어온 적이 없다
 
+  const close = () => {
+    const now = document.activeElement;
+    const inside = !!cameFrom.current && (!now || now === document.body || !!box.current?.contains(now));
+    onClose();
+    if (!inside) return; // 이미 다른 곳에서 일하고 있다
+    const back = cameFrom.current;
+    if (back instanceof HTMLElement && back !== document.body && back.isConnected) back.focus({ preventScroll: true });
+    if (document.activeElement !== back || back === document.body) document.getElementById("main")?.focus({ preventScroll: true });
+  };
   const skip = () => {
     void sendAnswer(target, null, null).catch(() => undefined);
-    onClose();
+    close();
   };
   const submit = async () => {
     if (!choice || sending) return;
+    if (hoursInput.current?.validity.badInput) {
+      setProblem(BAD_HOURS); // 덜 적은 수("1e")는 브라우저가 빈 값으로 준다 — 비운 것으로 보내지 않는다
+      return;
+    }
     setSending(true);
     try {
       await sendAnswer(target, choice, hours.trim() === "" ? null : Number(hours));
@@ -90,14 +109,18 @@ function Box({ target, prompt, onClose }: Shown & { onClose: () => void }) {
         return;
       }
     }
-    onClose();
+    close();
   };
 
   return (
     <section
+      ref={box}
+      onFocus={(e) => {
+        if (!cameFrom.current) cameFrom.current = e.relatedTarget ?? document.body;
+      }}
       aria-labelledby={`${id}-q`}
       data-testid="rating-box"
-      className="fixed inset-x-3 top-16 z-40 rounded-xl border bg-card p-4 text-card-foreground shadow-pop sm:inset-x-auto sm:bottom-[calc(var(--stepnav-h)+1rem)] sm:left-4 sm:top-auto sm:w-80 lg:left-56 print:hidden"
+      className="fixed inset-x-3 bottom-[calc(var(--stepnav-h)+4.25rem)] z-40 rounded-xl border bg-card p-4 text-card-foreground shadow-pop sm:inset-x-auto sm:bottom-[calc(var(--stepnav-h)+1rem)] sm:left-4 sm:w-80 lg:left-56 print:hidden"
     >
       {/* form 을 쓰지 않는다 — 어느 화면에나 뜨는 상자라 그 화면의 form 과 섞이지 않게 */}
       <div className="space-y-3">
@@ -122,6 +145,7 @@ function Box({ target, prompt, onClose }: Shown & { onClose: () => void }) {
           <Label htmlFor={`${id}-h`}>{prompt.hours_label}</Label>
           <div className="flex items-center gap-2">
             <Input
+              ref={hoursInput}
               id={`${id}-h`}
               type="number"
               inputMode="decimal"

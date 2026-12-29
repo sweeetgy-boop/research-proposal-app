@@ -1,4 +1,4 @@
-/** 관리자 화면의 "한 줄 평가" 탭 (ADR 0131) — 문서 종류별 합계만. 답이 적은 종류는 서버가 수를 주지 않는다. */
+/** 관리자 화면의 "한 줄 평가" 탭 (ADR 0131) — 문서 종류별 합계만. 서버가 묶음(5건) 단위로만 갱신해 준다. */
 import { ProblemBanner } from "@/components/ProblemBanner";
 import { SkeletonBlock } from "@/components/ui/skeleton";
 import { useRatingSummary } from "./api";
@@ -15,7 +15,8 @@ export default function RatingsTab() {
           한 줄 평가
         </h2>
         <p className="text-xs text-muted-foreground">
-          문서를 내려받은 사람에게 문서마다 한 번 물은 답의 종류별 합계입니다. 누가 답했는지는 저장하지 않고, 답이 적은 종류는 수를 보이지 않습니다.
+          문서를 내려받은 사람에게 문서마다 한 번 물은 답의 종류별 합계입니다. 누가 답했는지는 저장하지 않습니다.
+          {q.data && ` ${q.data.update_note}`}
         </p>
       </div>
       {q.isLoading ? (

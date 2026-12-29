@@ -10,6 +10,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRun, expectNoRunWord, loginGuest, loginStaff, mainNav } from "./helpers";
 import { expectNoInternalIds } from "./helpers-text";
+import { expectBoxNeverCovers } from "./helpers-ratings";
 
 const SHOTS = process.env.RRA_FEAS_SHOTS ?? "";
 /** 시험 안에서 만든 가짜 제안서(tests/fakes_feasibility.proposal_hwpx — 지어낸 글) */
@@ -82,6 +83,7 @@ test("사번 계정 — 검토서 만들기 → 참고 제안·4개 기준 표·
   expect(download.suggestedFilename()).toMatch(/\.hwpx$/);
   const file = await download.path();
   expect(fs.readFileSync(file).subarray(0, 2).toString("latin1")).toBe("PK");
+  await expectBoxNeverCovers(page);
 
   // 좁은 화면 — 검토서가 넘치지 않는다
   await page.setViewportSize({ width: 390, height: 844 });
