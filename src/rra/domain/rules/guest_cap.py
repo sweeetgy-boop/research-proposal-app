@@ -71,6 +71,7 @@ FEATURE_PREFIXES: tuple[str, ...] = (
     "reports",
     "budget",
     "editor",
+    "ratings",
 )
 AI_SEGMENT = "ai"
 _FEATURE = re.compile(rf"/v1/(?:{'|'.join(FEATURE_PREFIXES)})((?:/[^/]+)*)")

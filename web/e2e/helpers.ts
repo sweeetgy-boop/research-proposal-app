@@ -83,7 +83,8 @@ export async function goPrecheck(page: Page, button = page.getByRole("button", {
   const popup = policyPopup(page);
   await expect(popup.or(page.getByRole("heading", { name: /유사과제 확인/ }).first())).toBeVisible();
   if (await popup.isVisible()) await popup.getByRole("button", { name: "나중에 넣기" }).click();
-  await expect(page).toHaveURL(/\/new\/precheck$/);
+  // 갓 뜬 서버의 첫 확인은 재순위 모델을 읽느라 10초를 넘길 수 있다(화면은 "유사과제를 찾는 중입니다")
+  await expect(page).toHaveURL(/\/new\/precheck$/, { timeout: 60_000 });
 }
 
 /** 그림 백그라운드 작업(ADR 0045)이 끝날 때까지 기다린다 — 가짜 그림은 장마다 RRA_FAKE_FIGURE_DELAY 초라,

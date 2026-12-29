@@ -20,6 +20,7 @@ import { SkeletonBlock } from "@/components/ui/skeleton";
 import { TabPanel, Tabs } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/components/ui/toast";
+import { askRating } from "@/features/ratings/ask";
 import { useAiCall } from "@/lib/useAiCall";
 import { confirmPromo, downloadHwpx, redraft, savePromo, usePromo, usePromoStored, type Promo, type PromoEdit, type PromoKind } from "./api";
 import { PatentNoticeView } from "./PatentNoticeView";
@@ -356,6 +357,7 @@ function PromoView({ promo }: { promo: Promo }) {
       a.click();
       a.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      askRating({ source: "doc", id: promo.doc_id });
       toast(`${out.filename} 을 내려받았습니다.`, "success");
     } catch (e) {
       setDownloadError(e);
