@@ -247,5 +247,23 @@ source_modules = ["rra.application.services.backup_watch", "rra.application.port
 forbidden_modules = ["os", "shutil", "tempfile", "yaml", "subprocess", "sqlite3", "fcntl",
                      "rra.application.usecases.maintain_db"]
 
+[[tool.importlinter.contracts]]
+name = "example files adapter reads files only"
+type = "forbidden"
+source_modules = ["rra.adapters.examples"]
+forbidden_modules = ["rra.adapters.runs", "rra.adapters.persistence", "rra.adapters.llm",
+                     "rra.adapters.sources", "rra.adapters.rendering", "rra.adapters.photos",
+                     "rra.adapters.auth", "rra.adapters.notify", "httpx", "sqlite3"]
+
+[[tool.importlinter.contracts]]
+name = "examples know no store, search or AI port and no other feature"
+type = "forbidden"
+source_modules = ["rra.domain.models.example", "rra.domain.rules.examples",
+                  "rra.application.ports.example_library", "rra.application.usecases.examples"]
+forbidden_modules = ["rra.application.services", "rra.application.ports.llm",
+                     "rra.application.ports.repository", "rra.application.ports.run_store",
+                     "rra.application.ports.source", "rra.application.ports.live_search",
+                     "rra.domain.models.project", "rra.domain.models.run"]
+
 [tool.bandit]
 exclude_dirs = ["tests", ".venv"]

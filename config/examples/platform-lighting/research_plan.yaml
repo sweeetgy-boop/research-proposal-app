@@ -1,0 +1,112 @@
+# 연구계획서 (서식 등록 bylaw_annex03) — 지어낸 글. 연구과제명 칸은 양식에 "연구"가 인쇄돼 있어 끝의 "연구"를 뺀다.
+# 금액은 모두 천원이고 앱의 계산 규칙(내부인건비 = 대표호봉(월) × 연구기간 × 참여율)으로 맞췄다.
+values:
+  project_title: "[지어낸 예시] 승강장 조명 밝기 자동 조절 방법"
+  importance_economic:
+    - "승강장 조명은 열차가 없는 시간에도 같은 밝기로 켜져 있어 줄일 수 있는 전력이 계속 쓰임."
+  importance_technical:
+    - "승강장 조명은 열차가 없는 시간에도 같은 밝기로 켜져 있어 전력을 계속 사용함."
+    - "시간표에 맞춰 켜고 끄는 지금 방식은 열차 지연과 날씨에 따른 바깥 밝기 변화를 반영하지 못함."
+    - "승강장은 자리마다 밝기가 달라 한 곳에서 잰 값으로는 어두운 자리가 생기는지 알기 어려움."
+    - "조도 센서와 열차 접근 정보를 함께 쓰면 필요한 때와 자리만 밝게 유지할 수 있음."
+  importance_other:
+    - "승강장의 어두운 자리를 줄이면 승객이 느끼는 안전과 편의를 높일 수 있음."
+  prior_research:
+    - {content: 지어낸 다른 과제 — 대합실 조명 점등 시간 조정 연구 (사내 과제)}
+    - {content: 지어낸 다른 과제 — 승강장 안내 방송 음량 자동 조절 연구 (사내 과제)}
+    - {content: 지어낸 다른 과제 — 역사 냉난방 전력 사용 분석 연구 (사내 과제)}
+  overlap_reason: "유사과제 검색 결과 3건 가운데 확인이 필요한 과제 0건, 유사함으로 본 과제 1건 — 「지어낸 다른 과제 — 대합실 조명 점등 시간 조정 연구」"
+  differentiation:
+    - "겹치는 과제는 시간표에 따른 점등 시간만 다루었으나, 본 연구는 자리별 밝기와 열차 접근 정보를 함께 써서 밝기를 조절함."
+  final_goal:
+    - "승강장 이용 상황과 바깥 밝기에 따라 조명 밝기를 자동으로 조절하는 방법을 개발함."
+    - "시험 승강장 2곳에서 조명 전력 사용량을 20% 이상 줄이면서 정한 최저 밝기를 지키는지 확인함."
+  yearly_goals:
+    - year: 1차년도
+      goal: 시험 승강장 2곳에서 조명 전력 사용량을 20% 이상 줄임.
+      content: 자리별 밝기 측정, 밝기를 3단계로 바꾸는 규칙 설계, 시험 장치 제작과 4개월 운영
+      scope: 시험 승강장 2곳의 조명
+  dept_proposer: 예시연구처
+  dept_cooperating: 예시시설처
+  dept_user: 예시역무처
+  staff:
+    - {role: 연구책임자, affiliation: 예시연구처, rank: 책임연구원, work: 연구 총괄과 밝기 조절 규칙 설계, rate: "30"}
+    - {role: 참여연구원, affiliation: 예시연구처, rank: 연구원, work: 밝기 측정과 시험 장치 운영, rate: "50"}
+    - {role: 외부연구원, affiliation: 지어낸 외부 기관, rank: 연구원, work: 측정 자료 분석과 분석 프로그램 작성, rate: "50"}
+  cooperation:
+    - "조명 분야 외부 전문가 3명에게 시험 설계와 시험 결과를 한 차례씩 모두 2회 자문받음."
+  effect_economic:
+    - "시험 승강장의 조명 전력 사용량을 20% 이상 줄여 역사 운영 비용을 낮출 수 있음."
+  effect_technical:
+    - "조도 센서와 열차 접근 정보를 함께 쓰는 밝기 조절 방법을 확보할 수 있음."
+    - "자리별 밝기 자료를 쌓아 조명 교체 시기를 판단하는 데 활용할 수 있음."
+    - "예상 성과(안): 특허 「자리별 밝기와 열차 접근 정보를 함께 쓰는 승강장 조명 밝기 조절 방법」"
+    - "예상 성과(안): 컴퓨터 프로그램 「승강장 밝기 분석 프로그램」"
+    - "예상 성과(안): 규정·업무기준 「승강장 조명 밝기 조절 업무기준(안)」"
+  effect_other:
+    - "승강장의 어두운 자리를 줄여 승객이 느끼는 안전과 편의를 높일 수 있음."
+  task_type: [applied]
+  utilization_methods: [regulation, facility_method, software, other]
+  utilization_plan:
+    - "승강장 조명 밝기 조절 업무기준(안)을 시험 승강장에 먼저 적용한 뒤 적용 범위를 넓힘."
+    - "승강장 밝기 분석 프로그램을 조명 관리 업무에 제공함."
+    - "시험에서 확인한 밝기 조절 방법을 승강장 조명 설비의 운영 방법을 고치는 데 활용함."
+  dissemination:
+    - "시험 결과를 역사 시설 담당자에게 설명하고 밝기 조절 방법을 교육함."
+    - "예상 성과(안): 특허 「자리별 밝기와 열차 접근 정보를 함께 쓰는 승강장 조명 밝기 조절 방법」 출원 검토"
+    - "예상 성과(안): 컴퓨터 프로그램 「승강장 밝기 분석 프로그램」 등록·제공 검토"
+    - "예상 성과(안): 규정·업무기준 「승강장 조명 밝기 조절 업무기준(안)」 제·개정 검토"
+  period: 2027.01.01 ~ 2027.12.31
+  schedule:
+    - {content: 자리별 밝기와 이용 현황 측정, weight: "20", m01: ■, m02: ■, m03: ■, cost: "15,400"}
+    - {content: 밝기 조절 규칙 설계, weight: "20", m03: ■, m04: ■, m05: ■, cost: "15,400"}
+    - {content: 시험 장치 제작, weight: "25", m05: ■, m06: ■, m07: ■, cost: "19,250"}
+    - {content: 시험 장치 운영과 효과 비교, weight: "25", m08: ■, m09: ■, m10: ■, m11: ■, cost: "19,250"}
+    - {content: 업무기준(안)과 분석 프로그램 정리, weight: "10", m11: ■, m12: ■, cost: "7,700"}
+  progress:
+    monthly: {m01: "5", m02: "5", m03: "10", m04: "10", m05: "10", m06: "10", m07: "15", m08: "5", m09: "5", m10: "10", m11: "10", m12: "5"}
+    cumulative: {m01: "5", m02: "10", m03: "20", m04: "30", m05: "40", m06: "50", m07: "65", m08: "70", m09: "75", m10: "85", m11: "95", m12: "100"}
+    cost: {m01: "3,850", m02: "3,850", m03: "7,700", m04: "7,700", m05: "7,700", m06: "7,700", m07: "11,550", m08: "3,850", m09: "3,850", m10: "7,700", m11: "7,700", m12: "3,850"}
+  budget_total:
+    labor_internal: {year1: "42,000", sum: "42,000"}
+    labor_external: {year1: "18,000", sum: "18,000"}
+    labor_subtotal: {year1: "60,000", sum: "60,000"}
+    direct_equipment: {year1: "10,000", sum: "10,000"}
+    direct_activity: {year1: "5,000", sum: "5,000"}
+    direct_subtotal: {year1: "15,000", sum: "15,000"}
+    commissioned: {year1: "0", sum: "0"}
+    indirect: {year1: "2,000", sum: "2,000"}
+    total: {year1: "77,000", sum: "77,000"}
+  budget_year:
+    labor_internal: {amount: "42,000"}
+    labor_external: {amount: "18,000"}
+    labor_subtotal: {amount: "60,000"}
+    direct_equipment: {amount: "10,000"}
+    direct_activity: {amount: "5,000"}
+    direct_subtotal: {amount: "15,000"}
+    commissioned: {amount: "0"}
+    indirect: {amount: "2,000"}
+    total: {amount: "77,000"}
+  cost_period: "12"
+  cost_labor_internal:
+    - {kind: 연구책임자, series: 연구직, rank: 책임연구원, base: "5,000", rate: "30", amount: "18,000"}
+    - {kind: 참여연구원, series: 연구직, rank: 연구원, base: "4,000", rate: "50", amount: "24,000"}
+  cost_labor_external:
+    - {kind: 외부연구원, series: 연구직, rank: 연구원, base: "3,000", rate: "50", amount: "18,000"}
+  cost_equipment:
+    - {kind: 재료, item: 조도 센서, spec: 승강장 천장용, unit: 개, quantity: "20", price: "150", amount: "3,000"}
+    - {kind: 장비, item: 조명 제어기, spec: 3단계 밝기 조절용, unit: 대, quantity: "10", price: "400", amount: "4,000"}
+    - {kind: 장비, item: 데이터 수집 장치, spec: 시험 승강장용, unit: 대, quantity: "2", price: "1,500", amount: "3,000"}
+  cost_activity:
+    domestic_travel: {basis: 시험 승강장 방문 2명 × 12회 × 100천원, amount: "2,400"}
+    conference: {basis: 학회 참가 2명 × 1회 × 300천원, amount: "600"}
+    printing: {basis: 보고서 인쇄 50부 × 10천원, amount: "500"}
+    advisory: {basis: 외부 전문가 자문 3명 × 2회 × 250천원, amount: "1,500"}
+  cost_indirect:
+    - {item: 철도 과학 체험 교실, basis: "체험 교실 2회 × 1,000천원", amount: "2,000"}
+sections:
+  - group: 앱 화면에만 보이는 참고 (한글 파일에는 없음)
+    title: 연구개발비 표를 읽는 법
+    lines:
+      - "금액은 모두 천원임. 내부인건비는 대표호봉(월) × 연구기간(개월) × 참여율로 셈함."
+      - "제안서의 소요예산 35,000천원은 총계 77,000천원에서 지급하지 않는 내부인건비 42,000천원을 뺀 금액임."
