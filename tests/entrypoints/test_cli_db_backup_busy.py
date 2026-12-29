@@ -1,13 +1,30 @@
 """`rra db backup` — 다른 백업이 도는 동안과 온전하지 않은 사본 (ADR 0129)."""
 
+import signal
 import time
 from pathlib import Path
+
+import pytest
 
 from rra.adapters.backup import BackupFiles
 from rra.composition import build_db_maintenance
 from rra.entrypoints import cli
 from rra.settings import Settings
 from tests.entrypoints.test_cli_db_restore import Repo
+
+
+@pytest.fixture(autouse=True)
+def _limit():
+    """기다리지 않기가 깨지면 명령이 10분을 기다린다 — 그 전에 실패시킨다."""
+
+    def late(*_):
+        raise AssertionError("명령이 기다리고 있다")
+
+    before = signal.signal(signal.SIGALRM, late)
+    signal.setitimer(signal.ITIMER_REAL, 20)
+    yield
+    signal.setitimer(signal.ITIMER_REAL, 0)
+    signal.signal(signal.SIGALRM, before)
 
 
 class Hollow(Repo):

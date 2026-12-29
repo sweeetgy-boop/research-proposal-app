@@ -6,7 +6,9 @@ from __future__ import annotations
 import pytest
 
 from rra.domain.models.shares import WHOLE_KEY, ShareItem
+from rra.domain.rules import share_items as reading
 from rra.domain.rules import shares as rules
+from rra.domain.rules.budget_estimate import EstimateRejected
 from rra.domain.rules.budget_share import share_items
 from tests.domain.test_budget_appendix import FULL, MIXED, PARTIAL, SETTINGS
 
@@ -184,21 +186,7 @@ def test_indirect_note_is_shown():
 
 def _own(text: str, key: str = "detail_x") -> list[ShareItem]:
     own = [ShareItem(key=key, title="비목", text=text)]
-    return rules.body_items(kind="x", content={}, form=None, own_items=own)
-
-
-def test_long_items_are_cut_between_lines():
-    line = "1. 센서 · 금액 1,234,567천원"
-    cut = _own("\n".join([line] * 2000))[0].text
-    lines = cut.split("\n")
-    assert len(cut) <= rules.MAX_ITEM_TEXT and len(cut) > rules.MAX_ITEM_TEXT - 100
-    assert lines[-1] == "이하 줄임" and set(lines[:-1]) == {line}
-    fits = "가" * rules.MAX_ITEM_TEXT
-    assert _own(fits)[0].text == fits  # 꼭 상한이면 그대로
-    assert _own(fits + "나")[0].text == "이하 줄임"  # 한 줄이 상한을 넘으면 그 줄을 싣지 않는다
-    # 꼭 맞아떨어지는 줄은 남긴다
-    head = "나" * (rules.MAX_ITEM_TEXT - len("이하 줄임") - 1)
-    assert _own(f"{head}\n{'다' * 50}")[0].text == f"{head}\n이하 줄임"
+    return reading.finish(own)
 
 
 def test_a_given_whole_item_does_not_double_the_whole_item():
@@ -207,18 +195,20 @@ def test_a_given_whole_item_does_not_double_the_whole_item():
 
 
 @pytest.mark.parametrize("broken", [[], "글", {"budget": "글"}, {"budget": {"none": 3}}])
-def test_broken_content_opens_as_an_empty_estimate(broken):
-    assert [i.key for i in share_items(broken, SETTINGS)] == KEYS
+def test_broken_content_is_rejected_not_shown_as_an_empty_estimate(broken):
+    """공유 화면은 이 예외를 "본문을 읽지 못했습니다" 로 보인다 (ADR 0127)."""
+    with pytest.raises(EstimateRejected):
+        share_items(broken, SETTINGS)
 
 
-def test_body_items_uses_the_given_items_and_keeps_the_whole_item():
+@pytest.mark.parametrize("empty", [None, {}, {"budget": {}}])
+def test_an_empty_estimate_keeps_its_items(empty):
+    assert [i.key for i in share_items(empty, SETTINGS)] == KEYS
+
+
+def test_every_item_key_can_carry_a_comment_and_the_whole_item_is_last():
     own = share_items({"budget": FULL}, SETTINGS)
-    items = rules.body_items(
-        kind="budget_estimate", content={"budget": FULL}, form=None, own_items=own
-    )
+    items = reading.finish(own)
     assert [i.key for i in items] == [*KEYS, WHOLE_KEY]
     assert items[-1].title == "문서 전체" and items[-1].text == ""
     assert all(rules.is_item_key(i.key) for i in items)
-    # 넘긴 항목이 없어도 본문의 글 칸을 모으지 않는다
-    bare = rules.body_items(kind="x", content={"text": "숨은 글"}, form=None, own_items=[])
-    assert [(i.key, i.text) for i in bare] == [(WHOLE_KEY, "")]

@@ -2,15 +2,19 @@
 실제 알림함, 그리고 복원까지."""
 
 import asyncio
+import errno
+import os
 import plistlib
 import shutil
 import sqlite3
 from datetime import datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
 
+from rra.adapters.backup import BackupFiles
 from rra.adapters.notify import FileAdminInbox
 from rra.compose_ext._backup import build_backup_watch
 from rra.composition import build_api, build_db_restore, build_notifier, build_repository
@@ -129,6 +133,43 @@ async def test_damaged_database_keeps_the_whole_copies(settings, tmp_path):
     assert await watch.check() == "ok"
     assert all(c.whole for c in await watch.folder.copies())
     assert len(list(folder.glob("rra-*.sqlite"))) == 3
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root 는 권한을 보지 않는다")
+@pytest.mark.parametrize("what", ["lock", "dir500", "dir000", "full"])
+async def test_backup_folder_trouble_is_told_once(settings, tmp_path, monkeypatch, what):
+    """잠금 파일·폴더 권한이 없거나 디스크가 꽉 차 잠금 파일을 못 만든다 — 알린다."""
+    folder = tmp_path / "data/backups"
+    folder.mkdir()
+    old = datetime.now() - timedelta(days=2)
+    copy = folder / f"rra-{old:%Y%m%d}-033000.sqlite"
+    shutil.copy2(tmp_path / "data/rra.sqlite", copy)
+    if what == "lock":
+        (folder / ".backup.lock").touch()
+        (folder / ".backup.lock").chmod(0)
+    elif what == "full":
+
+        def acquire(self, _folder):
+            raise OSError(errno.ENOSPC, "full")
+
+        monkeypatch.setattr(BackupFiles, "acquire", acquire)
+        monkeypatch.setattr(
+            shutil, "disk_usage", lambda _p: SimpleNamespace(total=1, used=1, free=0)
+        )
+    else:
+        folder.chmod(0o500 if what == "dir500" else 0)
+    watch = build_backup_watch(settings, notifier=build_notifier(settings))
+    now = datetime.now()
+    try:
+        got = []
+        for turn in range(4):
+            watch.now = lambda turn=turn: now + timedelta(minutes=30 * turn)
+            got.append(await watch.check())
+    finally:
+        folder.chmod(0o700)
+    assert got == [("disk" if what == "full" else "failed"), "waiting"] * 2
+    notes = FileAdminInbox(tmp_path / "data/notifications").items("admin")
+    assert len(notes) == 1 and "못했습니다" in notes[0].title
 
 
 async def test_lifespan_starts_and_stops_the_watch_and_fake_mode_has_none(tmp_path, monkeypatch):

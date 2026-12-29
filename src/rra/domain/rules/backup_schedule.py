@@ -93,7 +93,7 @@ class WatchState(BaseModel):
 
     @property
     def open(self) -> bool:
-        return bool(self.missed) or self.none_left
+        return bool(self.missed) or self.none_left or bool(self.told_why)
 
 
 def judge(
@@ -216,11 +216,16 @@ def days_text(days: Iterable[date]) -> str:
 def _what(state: WatchState) -> str:
     if state.missed:
         return f"정기 백업이 빠졌습니다: {days_text(state.missed)}."
-    return "정기 백업 사본이 하나도 없었습니다."
+    if state.none_left:
+        return "정기 백업 사본이 하나도 없었습니다."
+    return "정기 백업이 있는지 확인하지 못했습니다."
 
 
 def done_text(state: WatchState, last: datetime) -> str:
-    return f"{_what(state)} {last.month}월 {last.day}일 {last:%H:%M}에 백업을 마쳤습니다."
+    when = f"{last.month}월 {last.day}일 {last:%H:%M}"
+    if not state.missed and not state.none_left:  # 못 보던 폴더를 다시 읽었다 — 빠진 날은 없었다
+        return f"정기 백업을 다시 확인했습니다. 마지막 백업은 {when}입니다."
+    return f"{_what(state)} {when}에 백업을 마쳤습니다."
 
 
 def every_text(minutes: int) -> str:

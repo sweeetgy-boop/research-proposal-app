@@ -52,6 +52,11 @@ NONE_FOUND = "추천할 예상 성과가 없습니다(근거 부족)"
 
 # 추천의 출처 — 앱 제안서(run) / 연구계획서 문서 / ② 의 지금 입력
 Origin = Literal["run", "plan", "idea"]
+ORIGIN_LABELS: dict[str, str] = {
+    "run": "제안서",
+    "plan": "연구계획서",
+    "idea": "유사과제 확인 단계의 입력",
+}
 
 MAX_PER_BRANCH = MAX_SEARCHED  # 소유자 요구 "각 0~5개" — 설정은 이보다 크게 둘 수 없다
 MAX_SIMILAR = 3  # 비슷한 기존 건 1~3건

@@ -9,6 +9,7 @@
   프로세스를 끝내지는 않는다.
 - 알림을 관리자 알림함에 넣지 못했으면 다음 확인 때 다시 넣는다. 알림 기능이 꺼져 있어도 백업은
   한다.
+- 폴더를 살피거나 자리를 재다가 오류가 나도 "못 했다"로 다뤄 알린다 — 말없이 넘어가지 않는다.
 - 상태는 파일과 메모리 양쪽에 둔다 — 저장 공간이 차서 파일을 못 써도 떠 있는 동안은 되풀이해
   알리지 않는다.
 """
@@ -48,13 +49,22 @@ class BackupWatch:
         self.notifier, self.cfg = notifier, cfg
         self.tasks, self._sleep, self.now = tasks, sleep, now
         self._state: WatchState | None = None
+        self._unsaved = False  # 파일에 못 적었다 — 메모리에만 있다
+
+    def _load(self) -> WatchState:
+        try:
+            return self.store.load()
+        except Exception as exc:  # noqa: BLE001 — 못 읽으면 처음부터 본다
+            logger.warning("backup.watch.state_failed error=%s", type(exc).__name__)
+            return WatchState()
 
     def _save(self, state: WatchState) -> None:
-        if state == self._state:
+        if state == self._state and not self._unsaved:
             return
-        self._state = state
+        self._state, self._unsaved = state, True
         try:
             self.store.save(state)
+            self._unsaved = False
         except Exception as exc:  # noqa: BLE001 — 기록을 못 해도 백업은 한다
             logger.warning("backup.watch.state_failed error=%s", type(exc).__name__)
 
@@ -63,9 +73,16 @@ class BackupWatch:
         때가 아님)·busy(다른 백업이 도는 중)·ok·disk·failed·timeout·
         damaged(사본이 온전하지 않음)."""
         if self._state is None:
-            self._state = self.store.load()
+            self._state = self._load()
         now = self.now()
-        copies = await self.folder.copies()
+        try:
+            copies = await self.folder.copies()
+        except Exception as exc:  # noqa: BLE001 — 폴더를 못 읽는다. 빠졌는지 모르니 알린다
+            logger.warning("backup.watch.folder_failed error=%s", type(exc).__name__)
+            if not rules.may_try(self._state, now, self.cfg):
+                return "waiting"
+            await self._failed(self._state, "failed", now)
+            return "failed"
         verdict = rules.judge(copies, now, self.cfg, seen=self._state.seen)
         today = now.date()  # 시계가 앞으로 갔던 때 적힌 앞날은 버린다
         state = self._state.model_copy(
@@ -88,12 +105,18 @@ class BackupWatch:
         if result == "busy":
             await self._wait_for_other(state, now)
         else:
-            tried = {"tried_at": now, "tried_why": result, "busy_since": None}
-            await self._tell_failed(state.model_copy(update=tried), result)
+            await self._failed(state, result, now)
         return result
 
     async def _backup(self, before: list[BackupCopy]) -> tuple[str, datetime | None]:
         """(결과, 새로 생긴 온전한 사본의 시각). 끝났다는 말만 믿지 않고 사본을 다시 본다."""
+        try:
+            return await self._run_backup(before)
+        except Exception as exc:  # noqa: BLE001 — 자리를 못 재거나 새 사본을 못 읽는다
+            logger.warning("backup.watch.folder_failed error=%s", type(exc).__name__)
+            return "failed", None
+
+    async def _run_backup(self, before: list[BackupCopy]) -> tuple[str, datetime | None]:
         free, size = await self.folder.space()
         if not rules.enough_space(free, size, self.cfg):
             return "disk", None
@@ -119,6 +142,10 @@ class BackupWatch:
             await self._tell_failed(state, "busy")
         else:
             self._save(state)
+
+    async def _failed(self, state: WatchState, why: str, now: datetime) -> None:
+        tried = {"tried_at": now, "tried_why": why, "busy_since": None}
+        await self._tell_failed(state.model_copy(update=tried), why)
 
     async def _tell_failed(self, state: WatchState, why: str) -> None:
         logger.warning("backup.watch.failed reason=%s days=%d", why, len(state.missed))

@@ -190,6 +190,7 @@
    "level",
    "level_label",
    "memo_max_chars",
+   "notices",
    "role",
    "role_label",
    "trust"
@@ -332,6 +333,7 @@
    "level",
    "level_label",
    "memo_max_chars",
+   "notices",
    "role",
    "role_label",
    "trust"
@@ -420,6 +422,7 @@
    "level",
    "level_label",
    "memo_max_chars",
+   "notices",
    "role",
    "role_label",
    "trust"
@@ -538,6 +541,7 @@
    "level",
    "level_label",
    "memo_max_chars",
+   "notices",
    "role",
    "role_label",
    "trust"
@@ -667,6 +671,7 @@
    "level",
    "level_label",
    "memo_max_chars",
+   "notices",
    "role",
    "role_label",
    "trust"
@@ -782,6 +787,7 @@
    "level",
    "level_label",
    "memo_max_chars",
+   "notices",
    "role",
    "role_label",
    "trust"
@@ -912,6 +918,7 @@
    "level",
    "level_label",
    "memo_max_chars",
+   "notices",
    "role",
    "role_label",
    "trust"
@@ -1045,6 +1052,7 @@
    "level",
    "level_label",
    "memo_max_chars",
+   "notices",
    "role",
    "role_label",
    "trust"
@@ -1140,6 +1148,7 @@
    "level",
    "level_label",
    "memo_max_chars",
+   "notices",
    "role",
    "role_label",
    "trust"
@@ -1274,6 +1283,7 @@
    "level",
    "level_label",
    "memo_max_chars",
+   "notices",
    "role",
    "role_label",
    "trust"
@@ -1578,6 +1588,7 @@
    "level",
    "level_label",
    "memo_max_chars",
+   "notices",
    "role",
    "role_label",
    "trust"
@@ -1674,6 +1685,7 @@
    "level",
    "level_label",
    "memo_max_chars",
+   "notices",
    "role",
    "role_label",
    "trust"
@@ -1772,6 +1784,7 @@
    "level",
    "level_label",
    "memo_max_chars",
+   "notices",
    "role",
    "role_label",
    "trust"
@@ -1917,6 +1930,7 @@
    "level",
    "level_label",
    "memo_max_chars",
+   "notices",
    "role",
    "role_label",
    "trust"

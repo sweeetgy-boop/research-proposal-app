@@ -1,12 +1,11 @@
-"""공유와 의견 규칙 (ADR 0103) — 권한 표 전체·받는 사람 확인·글 정리·이름표·본문 항목.
+"""공유와 의견 규칙 (ADR 0103) — 권한 표 전체·받는 사람 확인·글 정리·이름표.
 자료는 지어낸 것."""
 
 from __future__ import annotations
 
 import pytest
 
-from rra.domain.models.form import FormSpec
-from rra.domain.models.shares import WHOLE_KEY, Share, ShareComment
+from rra.domain.models.shares import WHOLE_KEY, Share, ShareComment, ShareItem
 from rra.domain.rules import shares as rules
 from rra.domain.rules.shares import ShareRejected
 
@@ -208,91 +207,10 @@ def test_notice_title_keeps_one_short_line():
 
 
 # ── 본문 항목 ───────────────────────────────────────────────
-FORM = FormSpec.model_validate(
-    {
-        "id": "test_form",
-        "number": "시험 서식",
-        "name": "시험 문서",
-        "sections": [
-            {"key": "title", "title": "과제명", "kind": "text", "group": "일반"},
-            {"key": "purpose", "title": "목적", "kind": "paragraphs"},
-            {
-                "key": "plan",
-                "title": "일정",
-                "kind": "table",
-                "columns": [{"key": "step", "title": "단계"}, {"key": "when", "title": "시기"}],
-            },
-            {
-                "key": "type",
-                "title": "구분",
-                "kind": "choice",
-                "options": [{"key": "a", "label": "기본"}, {"key": "b", "label": "수시"}],
-            },
-            {"key": "sign", "title": "서명", "kind": "blank"},
-        ],
-    }
-)
-
-
-def test_body_items_of_a_form_doc_skip_blank_items_and_end_with_whole():
-    values = {
-        "title": "선로 배수 개선",
-        "purpose": ["배수를 고친다", "침하를 줄인다"],
-        "plan": [{"step": "조사", "when": "1분기"}, {"step": "", "when": ""}],
-        "type": ["b"],
-        "sign": "적으면 안 되는 칸",
-    }
-    items = rules.body_items(kind="report", content={"values": values}, form=FORM)
-    assert [i.key for i in items] == ["title", "purpose", "plan", "type", WHOLE_KEY]
-    text = {i.key: i.text for i in items}
-    assert text["purpose"] == "배수를 고친다\n침하를 줄인다"
-    assert text["plan"] == "단계: 조사 · 시기: 1분기"
-    assert text["type"] == "수시"
-    assert items[0].group == "일반" and items[-1].title == "문서 전체" and items[-1].text == ""
-    assert "적으면 안 되는 칸" not in str(items)
-
-
-def test_body_items_tolerate_odd_stored_values():
-    values = {"title": ["가", "나"], "purpose": "한 줄", "plan": "표가 아님", "type": "zz"}
-    text = {
-        i.key: i.text for i in rules.body_items(kind="x", content={"values": values}, form=FORM)
-    }
-    assert text == {"title": "가 나", "purpose": "한 줄", "plan": "", "type": "", WHOLE_KEY: ""}
-
-
-def test_body_items_of_sections_and_of_other_docs():
-    content = {
-        "sections": [
-            {"key": "summary", "sentences": [{"text": "요약 하나"}, {"text": "요약 둘"}]},
-            {"key": "Bad Key", "sentences": [{"text": "버린다"}]},
-            {"key": "domestic", "sentences": []},
-        ]
-    }
-    items = rules.body_items(
-        kind="trend_report", content=content, form=None, section_titles={"summary": "요약"}
-    )
-    assert [(i.key, i.title, i.text) for i in items] == [
-        ("summary", "요약", "요약 하나\n요약 둘"),
-        ("domestic", "구획", ""),
-        (WHOLE_KEY, "문서 전체", ""),
-    ]
-    other = rules.body_items(
-        kind="expected_outcomes",
-        content={"candidates": [{"title": "특허 후보", "note": "버린다"}, {"text": "논문 후보"}]},
-        form=None,
-    )
-    assert [(i.key, i.text) for i in other] == [(WHOLE_KEY, "특허 후보\n논문 후보")]
-    refined = rules.body_items(
-        kind="refined_proposal",
-        content={"final": {"title": "다듬은 과제명"}, "original": {"title": "옛 과제명"}},
-        form=None,
-        proposal_form=FORM,
-    )
-    assert refined[0].text == "다듬은 과제명"
 
 
 def test_check_item_accepts_only_items_of_the_doc():
-    items = rules.body_items(kind="report", content={"values": {}}, form=FORM)
+    items = [ShareItem(key="purpose", title="목적"), ShareItem(key=WHOLE_KEY, title="문서 전체")]
     assert rules.check_item(items, "purpose") == "purpose"
     assert rules.check_item(items, WHOLE_KEY) == WHOLE_KEY
     for bad in ("sign", "nope", "", None, "../x"):

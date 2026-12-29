@@ -19,7 +19,8 @@ class BackupBusy(Exception):
 @runtime_checkable
 class BackupFolderPort(Protocol):
     async def copies(self) -> list[BackupCopy]:
-        """정기 백업 폴더의 사본 — 이름만 보지 않고 온전한지까지 본다. 폴더가 없으면 빈 목록."""
+        """정기 백업 폴더의 사본 — 이름만 보지 않고 온전한지까지 본다. 폴더가 없으면 빈
+        목록, 있는데 못 읽으면 OSError."""
         ...
 
     async def space(self) -> tuple[int, int]:

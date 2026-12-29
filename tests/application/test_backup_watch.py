@@ -172,16 +172,16 @@ async def test_loop_checks_at_once_survives_an_error_and_stops():
             await asyncio.Event().wait()
         await asyncio.sleep(0)
 
-    w.folder.broken = True
     from rra.adapters.runs import AsyncioTaskRunner
 
     tasks = AsyncioTaskRunner()
     watch = w.watch(tasks=tasks, sleep=sleep)
+    clock, watch.now = watch.now, None  # 뜻밖의 오류
     watch.start()
     watch.start()  # 두 번 불러도 하나
     assert w.runs == 0  # 앱이 뜨는 것을 붙잡지 않는다
     await asyncio.sleep(0)
-    w.folder.broken = False
+    watch.now = clock
     for _ in range(20):
         await asyncio.sleep(0)
     assert naps == [1800, 1800] and w.runs == 1
@@ -252,3 +252,42 @@ async def test_days_noted_while_the_clock_was_ahead_are_dropped():
     w.state.saved = WatchState(seen=d(24), missed=[date(2026, 12, 30)])
     assert await w.watch().check() == "ok"
     assert "12월 25일." in w.sent[0].title and "30일" not in w.sent[0].title
+
+
+@pytest.mark.parametrize("step", ["broken", "unmeasured"])
+async def test_folder_error_is_told_once_and_the_recovery_too(step):
+    w = World(24, now=d(25, 9))
+    setattr(w.folder, step, True)
+    w.state.fails = True  # 상태도 못 적는다
+    watch = w.watch()
+    got = []
+    for _ in range(6):
+        got.append(await watch.check())
+        w.now += timedelta(minutes=30)
+    assert got == ["failed", "waiting"] * 3 and w.runs == 0 and len(w.sent) == 1
+    assert "하지 못했습니다" in w.sent[0].title or "확인하지 못했습니다" in w.sent[0].title
+    assert "하나도 없었습니다" not in w.sent[0].title
+    setattr(w.folder, step, False)
+    w.state.fails = False
+    assert await watch.check() == "ok" and len(w.sent) == 2
+    assert w.state.saved.seen == w.folder.ats[-1]  # 다시 적을 수 있게 되면 적는다
+
+
+async def test_folder_readable_again_with_nothing_missed():
+    w = World(24, now=d(24, 9))
+    w.folder.broken = True
+    assert await w.watch().check() == "failed"
+    w.folder.broken = False
+    assert await w.watch().check() == "filled" and w.runs == 0
+    assert w.sent[1].title == "정기 백업을 다시 확인했습니다. 마지막 백업은 12월 24일 03:30입니다."
+    assert await w.watch().check() == "fine" and len(w.sent) == 2
+
+
+async def test_unreadable_state_starts_over():
+    w = World(24, now=d(25, 9))
+
+    def load():
+        raise PermissionError
+
+    w.state.load = load
+    assert await w.watch().check() == "ok" and len(w.sent) == 1

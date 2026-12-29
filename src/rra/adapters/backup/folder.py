@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import gzip
 import re
 import shutil
@@ -79,8 +80,9 @@ class BackupFolder:
         return await asyncio.to_thread(self._space)
 
     def _named(self) -> list[tuple[datetime, Path]]:
+        """폴더를 못 읽으면 OSError — glob 은 말없이 빈 목록을 내서 "사본이 없다"로 보인다."""
         out = []
-        for path in self.folder.glob("rra-*.sqlite") if self.folder.is_dir() else ():
+        for path in self.folder.iterdir() if self.folder.is_dir() else ():
             found = _NAME.fullmatch(path.name)
             if found is None or path.is_symlink() or not path.is_file():
                 continue
@@ -105,8 +107,9 @@ class BackupFolder:
         return rows
 
     def _space(self) -> tuple[int, int]:
-        if self.folder.is_dir() and self.files.acquire(self.folder):  # 잡으면 조각을 치운다
-            self.files.release()
+        with contextlib.suppress(OSError):  # 조각은 못 치워도 크기는 잰다
+            if self.folder.is_dir() and self.files.acquire(self.folder):  # 잡으면 치운다
+                self.files.release()
         place = self.folder
         while not place.exists():
             place = place.parent

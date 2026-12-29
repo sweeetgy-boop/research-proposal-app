@@ -663,6 +663,7 @@
    "level": "comment",
    "level_label": "의견 쓰기",
    "memo_max_chars": 20,
+   "notices": [],
    "role": "commenter",
    "role_label": "공유받은 문서 · 의견 쓰기",
    "trust": "untrusted"
@@ -834,7 +835,7 @@
     {
      "group": "",
      "key": "patent",
-     "text": "「ZQ0007K」\n나온 곳: ZQ0009K\n차이점: ZQ0015K",
+     "text": "「ZQ0007K」\n나온 곳: ZQ0009K\n쓸 부서: ZQ0017K\n적용 대상: ZQ0018K\n비슷한 기존 건:\n- ZQ0010K · ZQ0011K · 730100012 · ZQ0013K\n  https://example.com/ZQ0014K\n차이점: ZQ0015K",
      "title": "특허"
     },
     {
@@ -842,6 +843,12 @@
      "key": "manual",
      "text": "「ZQ0032K」\n나온 곳: ZQ0034K\n쓸 부서: ZQ0036K\n적용 대상: ZQ0037K",
      "title": "ZQ0031K"
+    },
+    {
+     "group": "",
+     "key": "basis_source",
+     "text": "제안서 「ZQ0003K」",
+     "title": "바탕 글"
     },
     {
      "group": "",
@@ -853,6 +860,9 @@
    "level": "comment",
    "level_label": "의견 쓰기",
    "memo_max_chars": 20,
+   "notices": [
+    "예상 성과(안)입니다. 문서 주인이 고른 것만 보이고, 확정된 성과가 아닙니다."
+   ],
    "role": "commenter",
    "role_label": "공유받은 문서 · 의견 쓰기",
    "trust": "untrusted"
@@ -1022,6 +1032,7 @@
    "level": "comment",
    "level_label": "의견 쓰기",
    "memo_max_chars": 20,
+   "notices": [],
    "role": "commenter",
    "role_label": "공유받은 문서 · 의견 쓰기",
    "trust": "untrusted"
@@ -1229,14 +1240,85 @@
    "items": [
     {
      "group": "",
+     "key": "project",
+     "text": "제안서 「ZQ0006K」",
+     "title": "바탕 과제"
+    },
+    {
+     "group": "발명의 내용",
+     "key": "invention_title",
+     "text": "ZQ0010K",
+     "title": "발명의 명칭"
+    },
+    {
+     "group": "발명의 내용",
+     "key": "tech_field",
+     "text": "ZQ0011K",
+     "title": "기술 분야"
+    },
+    {
+     "group": "발명의 내용",
+     "key": "background",
+     "text": "ZQ0012K",
+     "title": "배경기술"
+    },
+    {
+     "group": "발명의 내용",
+     "key": "problem",
+     "text": "ZQ0013K",
+     "title": "해결하려는 과제"
+    },
+    {
+     "group": "발명의 내용",
+     "key": "solution",
+     "text": "ZQ0014K",
+     "title": "과제의 해결 수단"
+    },
+    {
+     "group": "발명의 내용",
+     "key": "effects",
+     "text": "ZQ0016K",
+     "title": "발명의 효과"
+    },
+    {
+     "group": "발명의 내용",
+     "key": "embodiment",
+     "text": "ZQ0015K",
+     "title": "실시 예"
+    },
+    {
+     "group": "관련 정보",
+     "key": "prior_art",
+     "text": "ZQ0017K",
+     "title": "선행기술 조사 결과"
+    },
+    {
+     "group": "관련 정보",
+     "key": "related_project",
+     "text": "ZQ0018K",
+     "title": "관련 과제"
+    },
+    {
+     "group": "관련 정보",
+     "key": "disclosure_status",
+     "text": "ZQ0019K",
+     "title": "공개 여부"
+    },
+    {
+     "group": "",
      "key": "whole",
-     "text": "ZQ0006K",
+     "text": "",
      "title": "문서 전체"
     }
    ],
    "level": "comment",
    "level_label": "의견 쓰기",
    "memo_max_chars": 20,
+   "notices": [
+    "변리사 검토용 초안 — 출원 서류로 바로 쓰지 마십시오",
+    "사내 직무발명 신고서 양식 원본이 없어 일반적인 직무발명 신고 항목으로 정리했습니다. 사내 양식과 항목이 다를 수 있습니다.",
+    "발명자·기여도는 작성자가 직접 적는 칸입니다 — 앱이 채우지 않습니다."
+   ],
    "role": "commenter",
    "role_label": "공유받은 문서 · 의견 쓰기",
    "trust": "untrusted"
@@ -1422,14 +1504,84 @@
    "items": [
     {
      "group": "",
+     "key": "project",
+     "text": "제안서 「ZQ0006K」",
+     "title": "바탕 과제"
+    },
+    {
+     "group": "발명의 설명",
+     "key": "tech_field",
+     "text": "ZQ0008K",
+     "title": "기술 분야"
+    },
+    {
+     "group": "발명의 설명",
+     "key": "background",
+     "text": "ZQ0009K",
+     "title": "배경기술"
+    },
+    {
+     "group": "발명의 설명",
+     "key": "problem",
+     "text": "ZQ0010K",
+     "title": "해결하려는 과제"
+    },
+    {
+     "group": "발명의 설명",
+     "key": "solution",
+     "text": "ZQ0011K",
+     "title": "과제의 해결 수단"
+    },
+    {
+     "group": "발명의 설명",
+     "key": "effects",
+     "text": "ZQ0012K",
+     "title": "발명의 효과"
+    },
+    {
+     "group": "발명의 설명",
+     "key": "drawings",
+     "text": "ZQ0013K",
+     "title": "도면의 간단한 설명"
+    },
+    {
+     "group": "발명의 설명",
+     "key": "embodiment",
+     "text": "ZQ0014K",
+     "title": "발명을 실시하기 위한 구체적인 내용"
+    },
+    {
+     "group": "발명의 설명",
+     "key": "reference_signs",
+     "text": "10: ZQ0015K",
+     "title": "부호의 설명"
+    },
+    {
+     "group": "청구범위",
+     "key": "claim_1",
+     "text": "ZQ0016K",
+     "title": "청구항 1"
+    },
+    {
+     "group": "청구범위",
+     "key": "claim_2",
+     "text": "제1항에 있어서, ZQ0017K",
+     "title": "청구항 2"
+    },
+    {
+     "group": "",
      "key": "whole",
-     "text": "ZQ0006K\nZQ0015K\nZQ0016K\nZQ0017K",
+     "text": "",
      "title": "문서 전체"
     }
    ],
    "level": "comment",
    "level_label": "의견 쓰기",
    "memo_max_chars": 20,
+   "notices": [
+    "변리사 검토용 초안 — 출원 서류로 바로 쓰지 마십시오",
+    "도면은 작성자가 직접 그립니다 — 앱은 도면을 만들지 않습니다."
+   ],
    "role": "commenter",
    "role_label": "공유받은 문서 · 의견 쓰기",
    "trust": "untrusted"
@@ -1578,6 +1730,7 @@
    "level": "comment",
    "level_label": "의견 쓰기",
    "memo_max_chars": 20,
+   "notices": [],
    "role": "commenter",
    "role_label": "공유받은 문서 · 의견 쓰기",
    "trust": "untrusted"
@@ -1591,7 +1744,7 @@
       {
        "common": "ZQ0024K",
        "difference": "ZQ0025K",
-       "ref": "a1b2c3d4e5f6"
+       "ref": "aaaabbbbcccc"
       }
      ],
      "patents": [
@@ -1599,7 +1752,7 @@
        "applicant": "ZQ0019K",
        "gist": "ZQ0020K",
        "number": "ZQ0017K",
-       "ref": "a1b2c3d4e5f6",
+       "ref": "aaaabbbbcccc",
        "source_label": "ZQ0022K",
        "title": "ZQ0018K",
        "url": "https://example.com/ZQ0023K",
@@ -1645,7 +1798,7 @@
        "no": 1,
        "no_comparison": false,
        "number": "ZQ0017K",
-       "ref": "a1b2c3d4e5f6",
+       "ref": "aaaabbbbcccc",
        "source_label": "ZQ0022K",
        "title": "ZQ0018K",
        "url": "https://example.com/ZQ0023K",
@@ -1692,14 +1845,36 @@
    "items": [
     {
      "group": "",
+     "key": "project",
+     "text": "제안서 「ZQ0006K」",
+     "title": "조사 대상 과제"
+    },
+    {
+     "group": "",
+     "key": "summary",
+     "text": "ZQ0010K",
+     "title": "조사 대상 기술 요약"
+    },
+    {
+     "group": "선행 특허 1",
+     "key": "patent_aaaabbbbcccc",
+     "text": "출원번호: ZQ0017K\n출원인: ZQ0019K\n자료원: ZQ0022K · 730100021\n링크: https://example.com/ZQ0023K\n요지: ZQ0020K\n공통점: ZQ0024K\n차이점: ZQ0025K",
+     "title": "ZQ0018K"
+    },
+    {
+     "group": "",
      "key": "whole",
-     "text": "ZQ0006K\nZQ0018K",
+     "text": "",
      "title": "문서 전체"
     }
    ],
    "level": "comment",
    "level_label": "의견 쓰기",
    "memo_max_chars": 20,
+   "notices": [
+    "변리사 검토용 초안 — 출원 서류로 바로 쓰지 마십시오",
+    "요청한 시점(2026-12-20 10:02)에 찾은 특허로 만든 초안입니다."
+   ],
    "role": "commenter",
    "role_label": "공유받은 문서 · 의견 쓰기",
    "trust": "untrusted"
@@ -1836,15 +2011,56 @@
    },
    "items": [
     {
+     "group": "보도자료",
+     "key": "press_title",
+     "text": "ZQ0001K",
+     "title": "제목"
+    },
+    {
+     "group": "보도자료",
+     "key": "press_subtitle",
+     "text": "ZQ0002K",
+     "title": "부제"
+    },
+    {
+     "group": "보도자료",
+     "key": "press_body",
+     "text": "ZQ0003K",
+     "title": "본문"
+    },
+    {
+     "group": "사내 소식",
+     "key": "news_title",
+     "text": "ZQ0004K",
+     "title": "제목"
+    },
+    {
+     "group": "사내 소식",
+     "key": "news_body",
+     "text": "ZQ0005K",
+     "title": "본문"
+    },
+    {
+     "group": "영상 대본",
+     "key": "video_scene_1",
+     "text": "화면: ZQ0006K\n자막: ZQ0007K\n내레이션: ZQ0008K",
+     "title": "장면 1"
+    },
+    {
      "group": "",
      "key": "whole",
-     "text": "ZQ0001K\nZQ0004K",
+     "text": "",
      "title": "문서 전체"
     }
    ],
    "level": "comment",
    "level_label": "의견 쓰기",
    "memo_max_chars": 20,
+   "notices": [
+    "홍보 단계: 시작",
+    "초안 — 홍보 담당 확인 전 배포하지 마십시오",
+    "근거: 연구계획서 「ZQ0018K」"
+   ],
    "role": "commenter",
    "role_label": "공유받은 문서 · 의견 쓰기",
    "trust": "untrusted"
@@ -2098,6 +2314,7 @@
    "level": "comment",
    "level_label": "의견 쓰기",
    "memo_max_chars": 20,
+   "notices": [],
    "role": "commenter",
    "role_label": "공유받은 문서 · 의견 쓰기",
    "trust": "untrusted"
@@ -2470,6 +2687,7 @@
    "level": "comment",
    "level_label": "의견 쓰기",
    "memo_max_chars": 20,
+   "notices": [],
    "role": "commenter",
    "role_label": "공유받은 문서 · 의견 쓰기",
    "trust": "untrusted"
@@ -3059,6 +3277,7 @@
    "level": "comment",
    "level_label": "의견 쓰기",
    "memo_max_chars": 20,
+   "notices": [],
    "role": "commenter",
    "role_label": "공유받은 문서 · 의견 쓰기",
    "trust": "untrusted"
@@ -3139,15 +3358,48 @@
    },
    "items": [
     {
+     "group": "평가 기준",
+     "key": "criterion_scope",
+     "text": "참고 판단: ZQ0038K\nZQ0039K\n근거 항목: ZQ0041K",
+     "title": "1. ZQ0037K"
+    },
+    {
+     "group": "필수 기재사항",
+     "key": "required_title",
+     "text": "ZQ0044K\n빈 항목: ZQ0047K",
+     "title": "ZQ0043K"
+    },
+    {
+     "group": "AI 의견",
+     "key": "necessity",
+     "text": "- ZQ0060K",
+     "title": "연구필요성"
+    },
+    {
+     "group": "AI 의견",
+     "key": "rd_cost",
+     "text": "- ZQ0063K",
+     "title": "연구개발비 소요"
+    },
+    {
+     "group": "AI 의견",
+     "key": "advice",
+     "text": "- ZQ0066K",
+     "title": "보완 권고"
+    },
+    {
      "group": "",
      "key": "whole",
-     "text": "ZQ0060K\nZQ0063K\nZQ0066K",
+     "text": "",
      "title": "문서 전체"
     }
    ],
    "level": "comment",
    "level_label": "의견 쓰기",
    "memo_max_chars": 20,
+   "notices": [
+    "충족 여부와 의견은 AI의 참고 판단입니다."
+   ],
    "role": "commenter",
    "role_label": "공유받은 문서 · 의견 쓰기",
    "trust": "untrusted"
@@ -3233,15 +3485,31 @@
    },
    "items": [
     {
+     "group": "슬라이드 1",
+     "key": "cover",
+     "text": "ZQ0001K\n착수보고회 발표자료",
+     "title": "표지"
+    },
+    {
+     "group": "슬라이드 2",
+     "key": "goal",
+     "text": "- ZQ0007K\n[표] ZQ0009K\nZQ0011K: ZQ0013K · ZQ0012K: ZQ0014K\n근거: 연구계획서 — ZQ0005K / 표: ZQ0009K",
+     "title": "ZQ0002K"
+    },
+    {
      "group": "",
      "key": "whole",
-     "text": "ZQ0001K\nZQ0002K\nZQ0005K\nZQ0007K\nZQ0009K",
+     "text": "",
      "title": "문서 전체"
     }
    ],
    "level": "comment",
    "level_label": "의견 쓰기",
    "memo_max_chars": 20,
+   "notices": [
+    "초안 — 내용을 확인한 뒤 쓰십시오",
+    "세칙 제27조(착수보고회) · 세칙 제27조 제1항의 항목 순서"
+   ],
    "role": "commenter",
    "role_label": "공유받은 문서 · 의견 쓰기",
    "trust": "untrusted"
@@ -3390,7 +3658,7 @@
        "by": "ZQ0034K",
        "category": "domestic",
        "n": 1,
-       "ref": "a1b2c3d4e5f6",
+       "ref": "aaaabbbbcccc",
        "source_label": "ZQ0036K",
        "title": "ZQ0033K",
        "url": "https://example.com/ZQ0037K",
@@ -3430,39 +3698,57 @@
    "items": [
     {
      "group": "",
+     "key": "topic",
+     "text": "ZQ0001K",
+     "title": "주제"
+    },
+    {
+     "group": "",
+     "key": "keywords",
+     "text": "ZQ0002K",
+     "title": "키워드"
+    },
+    {
+     "group": "",
      "key": "summary",
-     "text": "ZQ0010K",
+     "text": "ZQ0010K [1]",
      "title": "요약"
     },
     {
-     "group": "",
+     "group": "2. 국내외 연구 동향",
      "key": "domestic",
-     "text": "",
+     "text": "근거가 확인된 내용이 없습니다",
      "title": "국내 연구"
     },
     {
-     "group": "",
+     "group": "2. 국내외 연구 동향",
      "key": "foreign",
-     "text": "",
+     "text": "근거가 확인된 내용이 없습니다",
      "title": "국외 연구"
     },
     {
      "group": "",
      "key": "patents",
-     "text": "",
+     "text": "근거가 확인된 내용이 없습니다",
      "title": "주요 특허"
     },
     {
      "group": "",
      "key": "own",
-     "text": "",
+     "text": "AI 서술을 만들지 못했습니다 — 찾은 자료의 목록만 보입니다\n- ZQ0038K · ZQ0039K · 730100040 · ZQ0041K",
      "title": "사내 관련 과제"
     },
     {
      "group": "",
      "key": "implications",
-     "text": "",
+     "text": "근거가 확인된 내용이 없습니다",
      "title": "시사점"
+    },
+    {
+     "group": "",
+     "key": "sources",
+     "text": "[1] ZQ0033K · ZQ0034K · 730100035 · ZQ0036K\nhttps://example.com/ZQ0037K",
+     "title": "출처 목록"
     },
     {
      "group": "",
@@ -3474,6 +3760,9 @@
    "level": "comment",
    "level_label": "의견 쓰기",
    "memo_max_chars": 20,
+   "notices": [
+    "요청한 시점(2026-12-20 10:02)에 찾은 자료로 만든 초안입니다."
+   ],
    "role": "commenter",
    "role_label": "공유받은 문서 · 의견 쓰기",
    "trust": "untrusted"

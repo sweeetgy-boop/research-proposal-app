@@ -10,7 +10,7 @@ class FakeBackupFolder:
     def __init__(self, ats=(), *, free=1 << 40, size=1000):
         self.damaged = set()
         self.ats, self.free, self.size = list(ats), free, size
-        self.broken = False
+        self.broken = self.unmeasured = False
 
     async def copies(self):
         if self.broken:
@@ -20,6 +20,8 @@ class FakeBackupFolder:
         ]
 
     async def space(self):
+        if self.unmeasured:
+            raise PermissionError
         return self.free, self.size
 
 
