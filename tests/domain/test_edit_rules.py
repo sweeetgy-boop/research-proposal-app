@@ -143,9 +143,9 @@ def test_past_of_one_sentence_does_not_open_the_others():
 
 
 def test_past_of_another_paragraph_does_not_open_this_one():
-    near = ["역 두 곳에 배수로 점검 체계를 구축했다."]
-    before = "배수로 점검 체계를 구축한다."
-    assert judge(before, "배수로 점검 체계를 구축했다.", cell_texts=near) == "achieved"
+    near = ["지난해 역 두 곳에 감지기를 설치했다."]
+    after = "지난해 역 두 곳에 점검 체계를 설치했다."
+    assert judge("신호 설비 점검 체계를 구축한다.", after, cell_texts=near) == "achieved"
 
 
 @pytest.mark.parametrize(
