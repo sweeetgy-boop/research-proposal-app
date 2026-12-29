@@ -3,6 +3,9 @@
     <데이터 폴더>/shares/shares.json              공유 목록 {"shares": [...]}
     <데이터 폴더>/shares/comments/<문서 id>.json   그 문서의 의견 {"comments": [...]}
 
+제안서 공유(ADR 0128)는 같은 꼴의 파일을 `shares/proposals/` 에 따로 둔다 — 앞선 버전의 정리가
+모르는 번호의 공유를 지우지 못하게.
+
 폴더 700·파일 600, 같은 폴더의 임시 파일에 쓰고 바꿔치기(쓰다 멈춰도 옛 파일이 남는다),
 읽고-고쳐-쓰기는 폴더 잠금(flock) 안에서 한다. 사번 원문은 없다(받는 사람·쓴 사람은 소유자 키). 이
 버전이 읽지 못하는 줄은 목록에서만 빠지고 다음에 쓸 때도 그대로 남는다.
@@ -21,7 +24,7 @@ import json
 import logging
 import os
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -73,8 +76,9 @@ def _ensure_dir(path: Path) -> Path:
 class FileShareStore:
     """ShareStorePort — `root` 는 기능 전용 폴더(`data/shares`)."""
 
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, *, is_id: Callable[[object], bool] = is_doc_id) -> None:
         self.root = Path(root)
+        self._is_id = is_id  # 파일 이름에 쓰는 문서 번호의 꼴 (제안서 공유는 제안서 번호)
 
     # ── 파일 ───────────────────────────────────────────────
     @contextlib.contextmanager
@@ -149,7 +153,7 @@ class FileShareStore:
         return self.root / SHARES_FILE
 
     def _comments_path(self, doc_id: str) -> Path | None:
-        if not is_doc_id(doc_id):
+        if not self._is_id(doc_id):
             return None
         return self.root / COMMENTS_DIR / f"{doc_id}.json"
 
@@ -221,7 +225,7 @@ class FileShareStore:
             if not folder.is_dir():
                 return []
             names = sorted(p.name for p in folder.iterdir())
-        return [n[: -len(".json")] for n in names if n.endswith(".json") and is_doc_id(n[:-5])]
+        return [n[: -len(".json")] for n in names if n.endswith(".json") and self._is_id(n[:-5])]
 
     def drop_doc(self, doc_id: str) -> None:
         with _disk("write"), self._locked():

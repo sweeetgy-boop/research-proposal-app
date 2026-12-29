@@ -90,12 +90,21 @@ class ShareItem(BaseModel):
     group: str = ""
 
 
+class ProposalSharesSettings(BaseModel):
+    """제안서(초안) 공유 스위치 (ADR 0128) — 작업 문서 공유(`enabled`)가 켜져 있어야 뜻이 있다."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = False
+
+
 class SharesSettings(BaseModel):
     """`config/shares.yaml`."""
 
     model_config = ConfigDict(extra="forbid")
 
     enabled: bool = True
+    proposals: ProposalSharesSettings = Field(default_factory=ProposalSharesSettings)
     comment_max_chars: int = Field(default=2000, ge=10, le=MAX_COMMENT)  # 의견 글 상한
     max_shares_per_doc: int = Field(default=20, ge=1, le=200)  # 문서 하나를 공유할 수 있는 사람 수
     max_comments_per_doc: int = Field(default=500, ge=10, le=10_000)  # 문서 하나의 의견 수

@@ -15,7 +15,8 @@ import { downloadBlob } from "@/features/plans/download";
 import { cn } from "@/lib/utils";
 import { downloadSharedHwpx, type SharedDocView, useComments, useSharedDoc } from "./api";
 import { CommentThread } from "./CommentThread";
-import { ADMIN_NOTE, commentsByItem, openCount, OWNER_NOTE, READ_ONLY_NOTE, RECEIVED_PATH, splitItems, WHOLE_KEY } from "./model";
+import { ADMIN_NOTE, commentsByItem, isProposalItem, openCount, OWNER_NOTE, PROPOSAL_OWNER_NOTE, READ_ONLY_NOTE, RECEIVED_PATH, splitItems, WHOLE_KEY } from "./model";
+import { ProposalBody } from "./ProposalBody";
 import { ShareManager } from "./ShareManager";
 
 const card = "rounded-xl border bg-card p-4 shadow-card sm:p-5";
@@ -48,7 +49,8 @@ function DownloadButton({ docId }: { docId: string }) {
 
 function Header({ view }: { view: SharedDocView }) {
   const kinds = useDocKinds();
-  const editAt = view.can.edit_body ? kinds.open({ doc_id: view.doc.id, kind: view.doc.kind, source: "doc" }) : null;
+  const proposal = view.doc.kind === "proposal";
+  const editAt = view.can.edit_body ? kinds.open({ doc_id: view.doc.id, kind: view.doc.kind, source: proposal ? "run" : "doc" }) : null;
   const recipient = view.role === "viewer" || view.role === "commenter";
   return (
     <header className={`${card} space-y-3`}>
@@ -62,7 +64,7 @@ function Header({ view }: { view: SharedDocView }) {
       </div>
       {view.role === "owner" && (
         <p className="rounded-lg border border-dashed px-3 py-2 text-sm" data-testid="owner-note">
-          {OWNER_NOTE}
+          {proposal ? PROPOSAL_OWNER_NOTE : OWNER_NOTE}
         </p>
       )}
       {view.role === "admin" && (
@@ -82,7 +84,7 @@ function Header({ view }: { view: SharedDocView }) {
         {editAt && (
           <Link to={editAt} className={cn(buttonVariants({ variant: "outline", size: "sm" }))}>
             <PencilLine aria-hidden="true" />
-            문서 화면에서 고치기
+            {proposal ? "제안서 화면에서 고치기" : "문서 화면에서 고치기"}
           </Link>
         )}
       </div>
@@ -110,7 +112,9 @@ export default function SharedDoc() {
           {item.group && !whole ? <span className="mr-1 text-xs font-normal text-muted-foreground">{item.group}</span> : null}
           {item.title}
         </h3>
-        {item.text ? (
+        {isProposalItem(item) ? (
+          <ProposalBody item={item} />
+        ) : item.text ? (
           <UntrustedText as="p" className="break-words text-sm leading-relaxed" text={item.text} />
         ) : !whole ? (
           <p className="text-sm text-muted-foreground">(비어 있음)</p>
@@ -143,27 +147,33 @@ export default function SharedDoc() {
           <ShareManager docId={view.doc.id} memoMax={view.memo_max_chars} />
         </section>
       )}
-      <section className={`${card} space-y-1`} aria-labelledby="shared-body-title">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 id="shared-body-title" className="text-lg font-bold tracking-tight">
-            본문과 의견
-          </h2>
-          <p className="text-sm text-muted-foreground" data-testid="comment-count">
-            의견 {rows.length}건 · 열린 의견 {openCount(rows)}건
-          </p>
-        </div>
-        <ProblemBanner error={comments.error} onRetry={() => comments.refetch()} />
-        <ol className="divide-y">
-          {shown.filter((i) => i.key !== WHOLE_KEY).map(renderItem)}
-        </ol>
-        {empty.length > 0 && (
-          <details className="rounded-lg border px-3 py-2" data-testid="empty-items">
-            <summary className="min-h-9 cursor-pointer py-1.5 text-sm text-muted-foreground">비어 있는 항목 {empty.length}개 보기</summary>
-            <ol className="divide-y">{empty.map(renderItem)}</ol>
-          </details>
-        )}
-        <ol>{shown.filter((i) => i.key === WHOLE_KEY).map(renderItem)}</ol>
-      </section>
+      {view.notice ? (
+        <p className={`${card} text-sm`} role="status" data-testid="share-notice">
+          {view.notice}
+        </p>
+      ) : (
+        <section className={`${card} space-y-1`} aria-labelledby="shared-body-title">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 id="shared-body-title" className="text-lg font-bold tracking-tight">
+              본문과 의견
+            </h2>
+            <p className="text-sm text-muted-foreground" data-testid="comment-count">
+              의견 {rows.length}건 · 열린 의견 {openCount(rows)}건
+            </p>
+          </div>
+          <ProblemBanner error={comments.error} onRetry={() => comments.refetch()} />
+          <ol className="divide-y">
+            {shown.filter((i) => i.key !== WHOLE_KEY).map(renderItem)}
+          </ol>
+          {empty.length > 0 && (
+            <details className="rounded-lg border px-3 py-2" data-testid="empty-items">
+              <summary className="min-h-9 cursor-pointer py-1.5 text-sm text-muted-foreground">비어 있는 항목 {empty.length}개 보기</summary>
+              <ol className="divide-y">{empty.map(renderItem)}</ol>
+            </details>
+          )}
+          <ol>{shown.filter((i) => i.key === WHOLE_KEY).map(renderItem)}</ol>
+        </section>
+      )}
     </div>
   );
 }
