@@ -53,3 +53,34 @@
 
 python-pptx 의 나머지 의존성(lxml·pillow·typing-extensions)은 C단계 전부터 `uv.lock` 에 있던 것이다(새로 들어온 것은 python-pptx·XlsxWriter 둘).
 
+
+## 4. Tiptap · ProseMirror — 보면서 고치는 편집 화면 (K1, ADR 0133, 2026-12-30)
+
+웹 화면(`web/`)의 편집기 라이브러리다. 직접 쓰는 것은 `@tiptap/core`·`@tiptap/pm` 둘이고 나머지는 그 의존성이다. 모두 **MIT**(각 꾸러미 `package.json`
+`license`), 공식 npm 저장소에서 받은 고정 버전(`web/package-lock.json`)이다.
+
+| 꾸러미 | 버전 | 라이선스 |
+|---|---|---|
+| @tiptap/core | 3.35.3 | MIT |
+| @tiptap/pm | 3.35.3 | MIT |
+| orderedmap | 2.1.1 | MIT |
+| prosemirror-changeset | 2.5.1 | MIT |
+| prosemirror-commands | 1.7.3 | MIT |
+| prosemirror-dropcursor | 1.8.4 | MIT |
+| prosemirror-gapcursor | 1.4.1 | MIT |
+| prosemirror-history | 1.5.3 | MIT |
+| prosemirror-inputrules | 1.7.0 | MIT |
+| prosemirror-keymap | 1.2.3 | MIT |
+| prosemirror-model | 1.26.0 | MIT |
+| prosemirror-schema-list | 1.6.1 | MIT |
+| prosemirror-state | 1.4.4 | MIT |
+| prosemirror-tables | 1.8.5 | MIT |
+| prosemirror-transform | 1.14.0 | MIT |
+| prosemirror-view | 1.46.0 | MIT |
+| rope-sequence | 1.3.4 | MIT |
+| w3c-keyname | 2.2.8 | MIT |
+
+- 쓰는 곳: `web/src/features/editor/` 뿐이다(eslint `no-restricted-imports`). 편집 화면을 열 때만 받는 파일에 들어가고, 첫 화면에는 없다.
+- 조건: 저작권·허가 문구 보존(MIT). 브라우저로 나가는 묶음 파일에 들어간다.
+- 쓰지 않는 것: Tiptap 의 유료(Pro)·클라우드·AI·함께 고치기 꾸러미. 글은 이 앱 서버로만 가고 Tiptap 회사의 서비스에 연결하지 않는다. 이런 꾸러미가 들어오거나, 버전이
+  이 표와 어긋나거나, MIT 가 아닌 것이 섞이면 `web/src/features/editor/packages.test.ts` 가 실패한다 — **버전을 올릴 때 이 표를 함께 고친다.**

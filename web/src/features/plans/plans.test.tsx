@@ -210,6 +210,22 @@ describe("연구계획서 화면", () => {
     await expectNoA11yViolations(container);
   });
 
+  it("[문서 모양으로 고치기]는 저장하지 않은 고침이 없을 때만 — 그 글은 편집 화면으로 넘어가지 않는다", async () => {
+    const put = (init?: RequestInit) => ({ doc: planDoc({ version: 2, content: (JSON.parse(String(init!.body)) as { content: PlanDocOut["content"] }).content }), saved: true });
+    mockFetch({
+      "/v1/docs/d-aaaaaaaaaaaa": (init?: RequestInit) => (init?.method === "PUT" ? put(init) : { doc: planDoc() }),
+      "/v1/forms": { forms: [FORM] },
+      "/healthz": { status: "ok", features: { editor: true } },
+    });
+    renderWithProviders(<PlanDoc />, { route: "/plans/d-aaaaaaaaaaaa", path: "/plans/:docId" });
+    const user = userEvent.setup();
+    expect(await screen.findByTestId("editor-link")).toBeVisible();
+    await user.click(await screen.findByRole("button", { name: "내부인건비 줄 더하기" }));
+    expect(screen.queryByTestId("editor-link")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "저장" }));
+    expect(await screen.findByTestId("editor-link")).toBeVisible();
+  });
+
   it("연구기간 칸 — 과제 날짜로 앱이 채운 칸 표시, 사람이 고칠 수 있다", async () => {
     const form: FormOut = {
       ...FORM,
