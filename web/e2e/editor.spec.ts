@@ -238,7 +238,6 @@ test("끊김 — 이어 쓸 수 있고, 다시 이어지면 저장된다. 나가
 
   // 저절로 다시 잇기
   await page.route("**/v1/editor/**", (route) => route.abort("internetdisconnected"));
-  await lineEnd(page);
   await boxOf(page, "strategy_alignment").click();
   await page.keyboard.insertText("새");
   await expect(status(page)).toHaveAttribute("data-state", "offline", { timeout: 10_000 });
