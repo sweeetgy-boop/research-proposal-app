@@ -14,10 +14,11 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
+from rra.application.ports.clock import Stamp
 from rra.application.usecases.argon_first import ArgonFirst
 from rra.domain.models import Chunk, Section
 from rra.domain.models.review import sentence_id
@@ -35,12 +36,6 @@ REASON_LABELS: dict[str, str] = {
 }
 
 
-def _utcnow() -> str:
-    from datetime import UTC, datetime
-
-    return datetime.now(UTC).isoformat(timespec="seconds")
-
-
 async def _done(value: dict[str, Any]) -> dict[str, Any]:
     return value
 
@@ -48,7 +43,7 @@ async def _done(value: dict[str, Any]) -> dict[str, Any]:
 @dataclass
 class LocalReviewSuggester:
     ask: ArgonFirst
-    clock: Callable[[], str] = field(default=_utcnow)
+    clock: Stamp
     concurrency: int = 4
 
     async def suggest_one(

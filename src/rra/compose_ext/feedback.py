@@ -29,4 +29,11 @@ def build(parts):
 
         store = FileFeedbackStore(parts.data_dir("feedback") / REPORTS_DIR)
     version = parts.version.get("short", "") if isinstance(parts.version, dict) else ""
-    return FeedbackDesk(store, parts.notifier, cfg, version=str(version or ""), clock=parts.clock)
+    return FeedbackDesk(
+        store,
+        parts.notifier,
+        cfg,
+        version=str(version or ""),
+        clock=parts.clock,
+        new_token=parts.new_token,
+    )

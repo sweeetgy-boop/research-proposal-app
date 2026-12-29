@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 
 import pytest
 
+from rra.adapters import system
 from rra.application.usecases.purge_runs import PurgeRuns
 from tests.fakes import InMemoryRunStore
 
@@ -63,4 +64,4 @@ def test_unparseable_timestamps_are_kept():
 
 def test_retention_must_be_positive():
     with pytest.raises(ValueError):
-        PurgeRuns(InMemoryRunStore(), 0)
+        PurgeRuns(InMemoryRunStore(), 0, clock=system.utc_now)

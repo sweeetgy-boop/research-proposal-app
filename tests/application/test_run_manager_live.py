@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 
+from rra.adapters import system
 from rra.adapters.logging import check_manifest
 from rra.adapters.runs import AsyncioTaskRunner
 from rra.application.services import RunManager
@@ -57,6 +58,7 @@ async def test_run_reuses_precheck_session_and_records_summary(req):
         AsyncioTaskRunner(),
         sources={"openalex": src},
         keywords=LiveKeywordMaker(primary=FakeLLM([KW])),
+        wall_clock=system.unix_time,
     )
     before = await live.prepare("local", req)  # ② precheck 가 먼저 돌린 세션
     assert before.doc_ids == ["openalex:W1"]
@@ -80,6 +82,7 @@ async def test_run_reuses_precheck_session_and_records_summary(req):
         FakeTaskRunner(),
         clock=lambda: "2026-10-28T00:00:00+00:00",
         live_search=live,
+        new_token=system.new_token,
     )
     state = await mgr.submit("local", req)
     state = await mgr.wait("local", state.run_id)
@@ -104,7 +107,15 @@ async def test_run_without_live_search_is_unchanged(req):
     rules = LintRules(required_sections=KEYS, evidence_required=[])
     gen = GenerateProposal(FakeLLM([_sentence("a")] * 4), repo, FakePromptLibrary(), rules, KEYS)
     log = FakeRunLog()
-    mgr = RunManager(gen, InMemoryRunStore(), FakeSlot(), log, FakeTaskRunner())
+    mgr = RunManager(
+        gen,
+        InMemoryRunStore(),
+        FakeSlot(),
+        log,
+        FakeTaskRunner(),
+        clock=system.utc_stamp,
+        new_token=system.new_token,
+    )
     state = await mgr.submit("local", req)
     state = await mgr.wait("local", state.run_id)
     assert state.live_search is None and state.live_doc_ids == []

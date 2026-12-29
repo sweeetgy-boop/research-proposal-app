@@ -10,6 +10,7 @@ import httpx
 import pytest
 from pydantic import SecretStr
 
+from rra.adapters import system
 from rra.settings import Settings
 from tests.entrypoints.test_api import AUTH, TOKEN
 
@@ -191,6 +192,7 @@ async def test_original_terms_are_the_ones_the_first_view_actually_used():
         sources={"ntis": Empty()},
         keywords=LiveKeywordMaker(primary=llm),
         user_terms=True,
+        wall_clock=system.unix_time,
     )
     a = make_assistant()
     sessions = SessionStore()

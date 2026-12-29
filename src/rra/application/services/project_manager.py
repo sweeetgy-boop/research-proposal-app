@@ -24,10 +24,9 @@
 
 from __future__ import annotations
 
-import secrets
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import date
 from typing import Any, Protocol
 
 from rra.application.ports import (
@@ -37,6 +36,7 @@ from rra.application.ports import (
     ProjectUnreadable,
     RunStorePort,
 )
+from rra.application.ports.clock import NewToken, Stamp, Today
 from rra.domain.models.project import Project, ProjectSettings, WorkDoc
 from rra.domain.rules import doc_lock as lock_rules
 from rra.domain.rules import project_docs as rules
@@ -129,16 +129,7 @@ class RevertReport:
     unreadable: int = 0  # 읽지 못해 건드리지 않은 과제 파일
 
 
-def _utcnow() -> str:
-    return datetime.now(UTC).isoformat(timespec="seconds")
-
-
-def _today() -> date:
-    return datetime.now().date()
-
-
-def _token() -> str:
-    return secrets.token_hex(6)
+ID_BYTES = 6  # 과제·문서 번호의 임의 글자 — 16진수 12자
 
 
 class ProjectManager:
@@ -147,10 +138,10 @@ class ProjectManager:
         store: RunStorePort,
         runs: RunCatalog | None = None,
         *,
+        clock: Stamp,
+        today: Today,
+        new_token: NewToken,  # 과제·문서 번호
         settings: ProjectSettings | None = None,
-        clock: Callable[[], str] = _utcnow,
-        today: Callable[[], date] = _today,
-        token: Callable[[], str] = _token,
         known_caps: Iterable[str] = (),
     ):
         self.store = store
@@ -158,7 +149,7 @@ class ProjectManager:
         self.settings = settings or ProjectSettings()
         self._clock = clock
         self._today = today
-        self._token = token
+        self._new_token = new_token
         self._known: frozenset[str] = frozenset(known_caps)
         self._off: frozenset[str] = frozenset()
 
@@ -365,7 +356,7 @@ class ProjectManager:
             raise ProjectRejected(f"과제는 {self.settings.max_projects}건까지 만들 수 있습니다.")
         while True:
             project = rules.new_project(
-                project_id(self._token()),
+                project_id(self._new_token(ID_BYTES)),
                 user,
                 title,
                 self._clock(),
@@ -436,7 +427,7 @@ class ProjectManager:
         """새 작업 문서. project_id 를 주면 그 과제에 단다(없는 과제면 ProjectNotFound)."""
         project = self._load_project(user, project_id) if project_id else None
         while True:
-            did = doc_id(self._token())
+            did = doc_id(self._new_token(ID_BYTES))
             try:
                 self.store.load_doc(user, did)
             except DocNotFound:

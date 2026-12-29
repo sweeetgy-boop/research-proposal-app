@@ -31,10 +31,10 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date
 from typing import Any
 
 from rra.application.ports import DocumentRepository
+from rra.application.ports.clock import Today
 from rra.application.ports.patent_renderer import PatentRendererPort
 from rra.application.usecases.argon_first import FAILURE_REASONS, reason_label
 from rra.domain.models import Chunk, Document
@@ -115,7 +115,7 @@ class PatentDesk:
         keywords: KeywordRule | None = None,
         renderer: PatentRendererPort | None = None,
         clock: Callable[[], str],
-        today: Callable[[], date] = date.today,
+        today: Today,
         remote_internal: bool = True,
         filing: Any = None,  # PatentFiling — [특허 출원 완료] 표시 (E1)
     ):

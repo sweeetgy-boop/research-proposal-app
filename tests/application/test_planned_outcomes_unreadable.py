@@ -33,7 +33,7 @@ def env(tmp_path):
         settings=ProjectSettings(),
         clock=lambda: "2026-12-25T00:00:00+00:00",
         today=lambda: date(2026, 12, 25),
-        token=lambda: next(tokens),
+        new_token=lambda _size: next(tokens),
     )
     desk = OutcomeDesk.__new__(OutcomeDesk)  # 목록과 설정만 쓴다
     desk.projects, desk.settings = manager, OutcomesSettings()

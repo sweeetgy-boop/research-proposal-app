@@ -5,6 +5,7 @@ import json
 
 import pytest
 
+from rra.adapters import system
 from rra.application.ports import RunBusy, RunNotFound
 from rra.application.services import QueueFull, RunManager, RunNotResumable
 from rra.application.usecases.generate_proposal import GenerateProposal
@@ -56,6 +57,7 @@ def build(repo, llm, *, store=None, slot=None, log=None, required=None, **kw):
         FakeTaskRunner(),
         model="local-14b",
         clock=lambda: "2026-01-01T00:00:00+00:00",
+        new_token=system.new_token,
         **kw,
     ), store
 
@@ -318,7 +320,15 @@ def build_form(repo, llm, store=None):
     )
     gen = GenerateProposal(llm, repo, FakePromptLibrary(), rules, CHOICE_KEYS)
     store = store or InMemoryRunStore()
-    mgr = RunManager(gen, store, FakeSlot(), FakeRunLog(), FakeTaskRunner(), clock=lambda: "t")
+    mgr = RunManager(
+        gen,
+        store,
+        FakeSlot(),
+        FakeRunLog(),
+        FakeTaskRunner(),
+        clock=lambda: "t",
+        new_token=system.new_token,
+    )
     return mgr, store
 
 
@@ -409,7 +419,13 @@ async def test_warnings_alone_leave_the_run_done(repo, req):
     llm = FakeLLM([sentence("제목")])
     gen = GenerateProposal(llm, repo, FakePromptLibrary(), rules, rules.order)
     mgr = RunManager(
-        gen, InMemoryRunStore(), FakeSlot(), FakeRunLog(), FakeTaskRunner(), clock=lambda: "t"
+        gen,
+        InMemoryRunStore(),
+        FakeSlot(),
+        FakeRunLog(),
+        FakeTaskRunner(),
+        clock=lambda: "t",
+        new_token=system.new_token,
     )
     final = await run_to_end(mgr, req)
     assert final.status == "drafted"
@@ -598,7 +614,15 @@ async def test_nothing_to_confirm_is_an_empty_confirmation(repo, req):
     )
     gen = GenerateProposal(FakeLLM([choice(["software"])]), repo, FakePromptLibrary(), rules, keys)
     store = InMemoryRunStore()
-    mgr = RunManager(gen, store, FakeSlot(), FakeRunLog(), FakeTaskRunner(), clock=lambda: "t")
+    mgr = RunManager(
+        gen,
+        store,
+        FakeSlot(),
+        FakeRunLog(),
+        FakeTaskRunner(),
+        clock=lambda: "t",
+        new_token=system.new_token,
+    )
     mgr.renderer = FakeRenderer()
     rid = (await run_to_end(mgr, req)).run_id
     done = await mgr.finalize(USER, rid)

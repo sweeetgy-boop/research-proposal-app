@@ -25,8 +25,9 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime
+from datetime import datetime
 
+from rra.application.ports.clock import Clock, NewToken
 from rra.application.ports.notifier import (
     InboxPort,
     MailFailureLogPort,
@@ -35,14 +36,17 @@ from rra.application.ports.notifier import (
     PrefsPort,
 )
 from rra.application.ports.task_runner import TaskRunner
-from rra.domain.models.notification import Delivery, MailFailure, Notification, NotifyPrefs
+from rra.domain.models.notification import (
+    ID_BYTES,
+    Delivery,
+    MailFailure,
+    Notification,
+    NotifyPrefs,
+    notification_id,
+)
 from rra.domain.rules import notify as rules
 
 logger = logging.getLogger("rra.notify")
-
-
-def _utcnow() -> datetime:
-    return datetime.now(UTC)
 
 
 async def _no_sleep(_seconds: float) -> None:
@@ -65,7 +69,8 @@ class NotifyRouter:
         settings: rules.NotifySettings | None = None,
         app_url: str = "",
         admin_to: str | None = None,
-        clock: Callable[[], datetime] = _utcnow,
+        clock: Clock,  # UTC
+        new_token: NewToken,  # 알림 번호 — 만든 기능이 비워 둔 것
         sleep: Callable[[float], Awaitable[None]] = _no_sleep,
     ) -> None:
         self.inbox, self.prefs, self.admin_inbox = inbox, prefs, admin_inbox
@@ -75,6 +80,7 @@ class NotifyRouter:
         self.app_url = rules.clean_app_url(app_url)
         self._admin_to = admin_to if rules.is_mail_address(admin_to) else None
         self.clock, self._sleep = clock, sleep
+        self._new_token = new_token
         # 묶음 제한 — {받는 쪽 단위: 마지막으로 보낸 시각}
         self._last_mail: dict[str, datetime] = {}
         self._last_ok: dict[str, datetime] = {}  # {받는 쪽 단위: 마지막으로 실제로 보낸 시각}
@@ -106,6 +112,9 @@ class NotifyRouter:
         if not isinstance(notification, Notification):
             logger.warning("notify.refused reason=type")
             return [Delivery(channel="inapp", status="failed", reason="invalid")]
+        if not notification.id:
+            token = self._new_token(ID_BYTES)
+            notification = notification.model_copy(update={"id": notification_id(token)})
         admin = notification.audience == "admin"
         box_channel = "admin" if admin else "inapp"
         why = rules.problem(notification)

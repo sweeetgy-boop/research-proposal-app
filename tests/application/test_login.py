@@ -4,6 +4,7 @@ import hashlib
 
 import pytest
 
+from rra.adapters import system
 from rra.application.ports import AuthStorePort, StaffImportResult
 from rra.application.usecases.login import Login, LoginFailed
 from rra.domain.rules.auth_policy import LOGIN_FAILED_MESSAGE, LockoutPolicy, LoginGuard
@@ -228,7 +229,9 @@ def test_account_lock_failure_carries_scope_without_account_identity():
 
 def test_lock_state_reports_only_the_real_guest_account_as_an_enum():
     """`/healthz login` — 등록된 공용 계정이 잠겼을 때만 locked. 없는 아이디 잠금은 ok 그대로."""
-    assert Login(FakeAuthStore(staff={"K-1"})).lock_state() == {"guest": "ok"}  # 공용 계정 없음
+    assert Login(FakeAuthStore(staff={"K-1"}), clock=system.unix_time).lock_state() == {
+        "guest": "ok"
+    }  # 공용 계정 없음
     login = Login(FakeAuthStore(guest=("team", "pw-secret-1")), clock=lambda: 10.0)
     for _ in range(5):
         with pytest.raises(LoginFailed):

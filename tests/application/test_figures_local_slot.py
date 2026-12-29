@@ -14,6 +14,7 @@ import contextlib
 import json
 import re
 
+from rra.adapters import system
 from rra.application.services import RunManager
 from rra.application.usecases.figures import FigureConfig, MakeFigures
 from rra.application.usecases.generate_proposal import GenerateProposal
@@ -172,6 +173,7 @@ def _manager(*, remote, slot, figures, run_slot=None):
         max_queued=5,
         run_slot=run_slot,
         figures=figures,
+        new_token=system.new_token,
     )
 
 

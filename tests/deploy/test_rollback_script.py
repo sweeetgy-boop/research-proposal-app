@@ -594,6 +594,7 @@ def test_copy_uses_the_database_launchd_uses(prod, tmp_path):
 
 async def test_copy_of_a_real_database_in_use_survives_the_next_cleanup(tmp_path):
     """앱이 열어 둔 진짜 DB(FTS5·벡터·WAL)를 복사하고, 그 뒤의 정리가 어느 쪽도 해치지 않는다."""
+    from rra.adapters.backup import BackupShelf
     from rra.adapters.persistence import SQLiteDocumentRepository
     from rra.application.usecases.maintain_db import BackupDatabase
     from tests.adapters.test_sqlite_repo import make_chunks, make_docs
@@ -606,11 +607,15 @@ async def test_copy_of_a_real_database_in_use_survives_the_next_cleanup(tmp_path
     folder = tmp_path / "data/backups-predeploy"
     for day in (1, 2):
         clock = datetime(2026, 1, day)
-        await BackupDatabase(repo, clock=lambda clock=clock: clock)(folder, keep=2)
+        await BackupDatabase(repo, clock=lambda clock=clock: clock, shelf=BackupShelf())(
+            folder, keep=2
+        )
     copy = rollback_check.copy_db(plist, tmp_path)
     count = "SELECT count(*) FROM documents"
     assert sqlite3.connect(copy).execute(count).fetchone() == (len(make_docs()),)
-    report = await BackupDatabase(repo, clock=lambda: datetime(2026, 1, 3))(folder, keep=2)
+    report = await BackupDatabase(repo, clock=lambda: datetime(2026, 1, 3), shelf=BackupShelf())(
+        folder, keep=2
+    )
     assert [p.name for p in report.removed] == ["rra-20260101-000000.sqlite"]
     assert copy.exists()
 

@@ -7,15 +7,12 @@
 
 from __future__ import annotations
 
-import shutil
-from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path
 
-import yaml
-
-from rra.domain.models import StrategyCatalog
+from rra.application.ports.clock import Clock
+from rra.application.ports.strategy_files import StrategyFilesPort
+from rra.domain.rules.strategy_draft import backup_name, confirmed_source, promotable
 
 
 @dataclass(frozen=True)
@@ -26,34 +23,24 @@ class PromoteReport:
     tasks: int
 
 
-def promote_strategy(
-    draft: Path,
-    target: Path,
-    strategy_cfg: Path,
-    *,
-    clock: Callable[[], datetime] = datetime.now,
-) -> PromoteReport:
-    if not draft.is_file():
-        raise FileNotFoundError(f"초안 파일이 없습니다: {draft.name} (rra strategy draft)")
-    data = yaml.safe_load(draft.read_text(encoding="utf-8")) or {}
-    catalog = StrategyCatalog.model_validate(
-        {"source": data.get("source") or "", "directions": data.get("directions") or []}
-    )
-    if not catalog.directions:
-        raise ValueError("초안에 전략방향이 없습니다 — 확정할 것이 없습니다.")
-    backup = None
-    if target.is_file():
-        backup = target.with_name(f"{target.name}.bak-{clock():%Y%m%d-%H%M%S}")
-        shutil.copyfile(target, backup)
-    shutil.copyfile(draft, target)
-    strategy_cfg.write_text(
-        "# 전략체계 목록의 출처 — draft | confirmed. `rra strategy promote` 가 confirmed 로 바꿨다 "
-        f"({clock():%Y-%m-%d}).\nsource: confirmed\n",
-        encoding="utf-8",
-    )
-    return PromoteReport(
-        target=target,
-        backup=backup,
-        directions=len(catalog.directions),
-        tasks=sum(len(d.tasks) for d in catalog.directions),
-    )
+@dataclass(frozen=True)
+class PromoteStrategy:
+    files: StrategyFilesPort
+    clock: Clock  # 서버의 벽시계 — 백업 이름과 바꾼 날짜
+
+    def __call__(self, draft: Path, target: Path, strategy_cfg: Path) -> PromoteReport:
+        if not self.files.has_file(draft):
+            raise FileNotFoundError(f"초안 파일이 없습니다: {draft.name} (rra strategy draft)")
+        catalog = promotable(self.files.read(draft))
+        backup = None
+        if self.files.has_file(target):
+            backup = target.with_name(backup_name(target.name, self.clock()))
+            self.files.copy(target, backup)
+        self.files.copy(draft, target)
+        self.files.write(strategy_cfg, confirmed_source(self.clock()))
+        return PromoteReport(
+            target=target,
+            backup=backup,
+            directions=len(catalog.directions),
+            tasks=sum(len(d.tasks) for d in catalog.directions),
+        )

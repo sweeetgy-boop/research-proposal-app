@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import pytest
 
+from rra.adapters import system
 from rra.adapters.fake.shared_proposals import MemoryProposals
 from rra.adapters.fake.shares import MemoryShareStore
 from rra.application.ports import DocNotFound, DocUnreadable
@@ -14,6 +15,7 @@ from rra.domain.models.run import is_valid_run_id
 from rra.domain.models.shares import Share, SharesSettings
 from rra.domain.rules import shared_proposal as rules
 from tests.domain.test_shared_proposal import CURRENT, FORM, RUN, stored
+from tests.ids import new_share_id
 
 OWNER, RECEIVER, THIRD = (f"staff-{c * 12}" for c in "abc")
 
@@ -27,9 +29,11 @@ def port():
 
 def desk(port, current=lambda: CURRENT) -> ProposalDesk:
     store = MemoryShareStore(is_id=is_valid_run_id)
-    store.save_share(Share(doc_id=RUN, owner=OWNER, recipient=RECEIVER, seq=1))
+    store.save_share(Share(id=new_share_id(), doc_id=RUN, owner=OWNER, recipient=RECEIVER, seq=1))
     docs = ProposalDocs(port, FORM, current)
-    return ProposalDesk(store, docs, None, None, SharesSettings(), clock=lambda: "")
+    return ProposalDesk(
+        store, docs, None, None, SharesSettings(), clock=lambda: "", new_token=system.new_token
+    )
 
 
 def test_sweep_removes_only_what_is_gone(port):

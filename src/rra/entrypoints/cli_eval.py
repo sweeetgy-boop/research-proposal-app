@@ -188,9 +188,10 @@ def cmd_run(args: argparse.Namespace) -> int:
     if sealed and args.seed is not None and args.seed != cfg.sealed_seed:
         _eprint("--sealed 는 seed 를 받지 않습니다 (eval.yaml sealed_seed 고정).")
         return EXIT_USAGE
-    from rra.application.usecases.eval_problems import today_seed
+    from rra.application.usecases.eval_problems import day_seed
 
-    seed = cfg.sealed_seed if sealed else (args.seed if args.seed is not None else today_seed())
+    asked = args.seed if args.seed is not None else day_seed(date.today())
+    seed = cfg.sealed_seed if sealed else asked
     repeats = (
         args.repeats if args.repeats is not None else (cfg.l1.repeats if args.suite == "l1" else 1)
     )
@@ -253,14 +254,14 @@ def _run_l2(args: argparse.Namespace, settings: Any, cfg: Any, results: Any) -> 
     """l2 = 기존 `rra eval --label …`(cli.cmd_eval, 골든셋 + 초안)을 그대로 돌린 뒤 EvalResult 로
     담고
     사람 확인 표본(run id)을 뽑는다."""
-    from rra.application.usecases.eval_problems import today_seed
+    from rra.application.usecases.eval_problems import day_seed
     from rra.application.usecases.evaluate_suite import l2_from_quality
     from rra.composition import build_version_info
     from rra.config_loader import eval_config_flags
     from rra.entrypoints import cli
     from rra.entrypoints.views_eval import summary_line
 
-    seed = args.seed if args.seed is not None else today_seed()
+    seed = args.seed if args.seed is not None else day_seed(date.today())
     label = args.label or f"l2-{seed}"
     tmp = (
         Path(args.out).with_suffix(".quality.json")

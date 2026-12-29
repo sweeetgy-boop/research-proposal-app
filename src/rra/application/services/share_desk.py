@@ -24,17 +24,21 @@ from dataclasses import dataclass
 from typing import Any
 
 from rra.application.ports import DocNotFound, DocUnreadable
+from rra.application.ports.clock import NewToken, Stamp
 from rra.application.ports.share_notices import ShareNoticePort
 from rra.application.ports.share_store import ShareStorePort, ShareStoreUnreadable
 from rra.domain.models import Principal
 from rra.domain.models.notification import Notification
 from rra.domain.models.project import Project, WorkDoc, kind_label
 from rra.domain.models.shares import (
+    ID_BYTES,
     Share,
     ShareComment,
     ShareItem,
     ShareLevel,
     SharesSettings,
+    comment_id,
+    share_id,
 )
 from rra.domain.rules import auth_policy, share_items, shared_view
 from rra.domain.rules import shares as rules
@@ -106,7 +110,8 @@ class ShareDesk:
         notifier: Any,
         settings: SharesSettings,
         *,
-        clock: Callable[[], str],
+        clock: Stamp,
+        new_token: NewToken,  # 공유·의견 번호
         forms: dict[str, Any] | None = None,
         monotonic: Callable[[], float] = time.monotonic,
         readers: Mapping[str, Callable[[Mapping[str, Any] | None], list[ShareItem]]] | None = None,
@@ -119,6 +124,7 @@ class ShareDesk:
         self.notifier = notifier
         self.settings = settings
         self.clock = clock
+        self._new_token = new_token
         self.forms = forms or {}
         self.readers = readers or {}  # 설정이 필요한 종류(산출내역) → 읽는 함수(내용만 받는다)
         self.notices = dict(notices or {})  # 문서 종류 → 지금 상태로 정하는 안내
@@ -239,6 +245,7 @@ class ShareDesk:
             raise ShareRejected(TOO_MANY_SHARES.format(n=self.settings.max_shares_per_doc))
         seq = rules.seq_for(target, shares, self.store.comments(r.doc.id))
         share = Share(
+            id=share_id(self._new_token(ID_BYTES)),
             doc_id=r.doc.id,
             owner=r.doc.user,
             recipient=target,
@@ -420,6 +427,7 @@ class ShareDesk:
             raise ShareRejected(TOO_MANY_COMMENTS.format(n=self.settings.max_comments_per_doc))
         now = self.clock()
         comment = ShareComment(
+            id=comment_id(self._new_token(ID_BYTES)),
             doc_id=r.doc.id,
             item_key=key,
             author=r.viewer,

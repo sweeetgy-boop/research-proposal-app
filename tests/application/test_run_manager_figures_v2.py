@@ -7,6 +7,7 @@ import json
 
 import pytest
 
+from rra.adapters import system
 from rra.application.services import RunManager
 from rra.application.services.run_manager import EditRejected
 from rra.application.usecases.figures import FigureConfig, MakeFigures
@@ -106,6 +107,7 @@ def make_manager(repo, argon=None, renderer=None):
         clock=lambda: "2026-10-28T10:00:00+00:00",
         renderer=renderer or FakeRenderer(),
         figures=figures,
+        new_token=system.new_token,
     )
 
 

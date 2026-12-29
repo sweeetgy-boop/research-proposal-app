@@ -38,7 +38,6 @@ import hashlib
 import json
 import logging
 import time
-import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
@@ -1477,7 +1476,7 @@ class GenerateProposal:
             )
         return problems
 
-    async def __call__(self, req: ProposalRequest) -> Draft:
+    async def __call__(self, req: ProposalRequest, *, draft_id: str) -> Draft:
         snapshot = await self.retrieve_sections(req, await self.retrieve(req))
         sections: list[Section] = []
         dropped: list[str] = []
@@ -1485,7 +1484,7 @@ class GenerateProposal:
             composed = await self.compose_section(key, req, snapshot)
             sections.append(composed.section)
             dropped.extend(composed.dropped)
-        draft, problems = self.finalize(uuid.uuid4().hex[:12], req, snapshot, sections)
+        draft, problems = self.finalize(draft_id, req, snapshot, sections)
         if has_errors(problems):
             raise DraftInvalid(problems, dropped)
         return draft

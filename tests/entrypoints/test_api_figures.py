@@ -8,6 +8,7 @@ import json
 import httpx
 import pytest
 
+from rra.adapters import system
 from rra.application.services import ProposalAssistant, RunManager
 from rra.application.usecases.figures import FigureConfig, MakeFigures
 from rra.application.usecases.generate_proposal import GenerateProposal
@@ -91,6 +92,7 @@ def build():
         clock=lambda: "2026-10-28T10:00:00+00:00",
         renderer=FakeRenderer(),
         figures=figures,
+        new_token=system.new_token,
     )
     assistant = ProposalAssistant(
         PrecheckOverlap(repo, own=OwnUnit(org="korail", departments=frozenset({"철도연구원"}))),

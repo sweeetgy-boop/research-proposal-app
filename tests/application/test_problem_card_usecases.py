@@ -7,6 +7,7 @@ import asyncio
 import copy
 import json
 
+from rra.adapters import system
 from rra.application.usecases.argon_first import ArgonFirst
 from rra.application.usecases.diagnose_problem import DiagnoseProblem
 from rra.application.usecases.edit_problem_card import CardDisabled, EditProblemCard
@@ -81,7 +82,9 @@ def diagnosis(llm, *, config=ON, local=None, **kw) -> DiagnoseProblem:
 
 def editor(llm=None, *, config=ON, **kw) -> EditProblemCard:
     ask = ArgonFirst(None, llm) if llm is not None else None
-    return EditProblemCard(config, FakePromptLibrary(), ask=ask, axis=ProblemAxisRule(), **kw)
+    return EditProblemCard(
+        config, FakePromptLibrary(), ask=ask, axis=ProblemAxisRule(), now=system.utc_stamp, **kw
+    )
 
 
 def base_card() -> ProblemCard:

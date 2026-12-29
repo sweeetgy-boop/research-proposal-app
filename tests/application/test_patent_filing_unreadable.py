@@ -56,7 +56,7 @@ def env(tmp_path):
         settings=ProjectSettings(),
         clock=Clock(),
         today=lambda: TODAY,
-        token=lambda: next(tokens),
+        new_token=lambda _size: next(tokens),
     )
     marks = FilePatentFilingStore(tmp_path / "data" / "patents" / "filing")
     filing = PatentFiling(marks, manager, project_store=store, today=lambda: TODAY)

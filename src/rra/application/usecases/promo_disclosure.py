@@ -32,11 +32,11 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import date
 from typing import Any
 
+from rra.application.ports.clock import Today
 from rra.application.ports.promo_disclosure import (
     AlioItemsPort,
     DisclosureEvidencePort,
@@ -126,7 +126,7 @@ class DisclosureDesk:
         disclosure_ok: DisclosureOkPort,
         evidence: DisclosureEvidencePort,
         alio_items: AlioItemsPort | None = None,
-        today: Callable[[], date] = date.today,
+        today: Today,
         reset_marks: DisclosureResetPort | None = None,
     ):
         self.settings = settings
