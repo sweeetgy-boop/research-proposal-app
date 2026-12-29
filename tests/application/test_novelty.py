@@ -9,6 +9,7 @@ import time
 
 import pytest
 
+from rra.adapters import system
 from rra.application.usecases.live_search import LiveKeywordMaker, LiveSearch
 from rra.application.usecases.novel_contract import AnalogySearch, NoveltyCheck
 from rra.application.usecases.novelty import (
@@ -130,6 +131,7 @@ def _wide_live(sources, *, repo, availability=None, base=None, widening=None):
         sources={s.source: s for s in sources},
         keywords=LiveKeywordMaker(primary=FakeLLM([KW_JSON] * 5)),
         availability=availability,
+        wall_clock=system.unix_time,
     )
 
 
@@ -259,6 +261,7 @@ async def test_widening_sends_more_queries():
         FakeTaskRunner(),
         sources={"scienceon": src},
         keywords=LiveKeywordMaker(primary=FakeLLM([kw])),
+        wall_clock=system.unix_time,
     )
     await live.prepare("u", _req())
     assert len(src.calls[0][0]) == 5
@@ -268,6 +271,7 @@ async def test_widening_sends_more_queries():
         FakeTaskRunner(),
         sources={"scienceon": (src2 := Source("scienceon", "ko", [_doc("scienceon:A1")]))},
         keywords=LiveKeywordMaker(primary=FakeLLM([kw])),
+        wall_clock=system.unix_time,
     )
     await narrow.prepare("u", _req())
     assert len(src2.calls[0][0]) == 3  # 기존 설정(max_queries 기본 3)은 그대로
@@ -431,6 +435,7 @@ async def test_analogy_live_uses_problem_queries_and_marks_live():
         sources={"scienceon": ko, "openalex": en},
         keywords=maker,
         keyword_cache=False,
+        wall_clock=system.unix_time,
     )
 
     async def base_keywords(req):
@@ -457,10 +462,24 @@ async def test_analogy_live_uses_problem_queries_and_marks_live():
 
 async def test_analogy_live_requires_problem_keyword_instance():
     repo = Repo()
-    plain = LiveSearch(_base_cfg(), repo, FakeTaskRunner(), sources={}, keywords=LiveKeywordMaker())
+    plain = LiveSearch(
+        _base_cfg(),
+        repo,
+        FakeTaskRunner(),
+        sources={},
+        keywords=LiveKeywordMaker(),
+        wall_clock=system.unix_time,
+    )
     with pytest.raises(ValueError):
         ProblemAnalogySearch(repo, live=plain)
-    cached = LiveSearch(_base_cfg(), repo, FakeTaskRunner(), sources={}, keywords=ProblemKeywords())
+    cached = LiveSearch(
+        _base_cfg(),
+        repo,
+        FakeTaskRunner(),
+        sources={},
+        keywords=ProblemKeywords(),
+        wall_clock=system.unix_time,
+    )
     with pytest.raises(ValueError):  # keyword_cache=True 면 평소 키워드를 가져다 쓴다
         ProblemAnalogySearch(repo, live=cached)
 
@@ -476,6 +495,7 @@ async def test_analogy_stored_only_when_live_off_and_keyword_failure():
         sources={},
         keywords=maker,
         keyword_cache=False,
+        wall_clock=system.unix_time,
     )
 
     async def broken(req):
@@ -534,6 +554,7 @@ async def test_keywords_for_uses_cache_and_keyword_cache_flag():
         sources={},
         keywords=LiveKeywordMaker(primary=llm),
         cache=cache,
+        wall_clock=system.unix_time,
     )
     first = await live.keywords_for(_req())
     second = await live.keywords_for(_req())
@@ -548,6 +569,7 @@ async def test_keywords_for_uses_cache_and_keyword_cache_flag():
         keywords=maker,
         keyword_cache=False,
         cache=cache,
+        wall_clock=system.unix_time,
     )
     own = await other.keywords_for(_req())
     assert own.origin == "rule" and "철도역사" not in " ".join(own.ko)

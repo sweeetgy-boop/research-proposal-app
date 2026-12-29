@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import stat
 
+from rra.adapters import system
 from rra.adapters.auth import FileAuthStore
 from rra.adapters.fake.auth import FAKE_STAFF, ScriptedAuthStore
 from rra.adapters.logging.recommend_metrics import JsonlRecommendMetrics
@@ -85,7 +86,7 @@ def test_login_sets_principal_test_only_for_marked_staff(tmp_path):
     store.add_staff(REAL_NO)
     store.add_staff(TEST_NO, test=True)
     store.set_guest("team", "pw-secret-99")
-    login = Login(store)
+    login = Login(store, clock=system.unix_time)
     tested = login.staff(TEST_NO).principal
     normal = login.staff(REAL_NO).principal
     assert tested.kind == "staff" and tested.test is True
@@ -95,7 +96,7 @@ def test_login_sets_principal_test_only_for_marked_staff(tmp_path):
     assert auth_policy.admin_principal().test is False
     assert Principal(kind="staff", id="staff:ab12cd34ef56").test is False  # 기본값
 
-    fake = Login(FakeAuthStore(staff={REAL_NO}, test={TEST_NO}))
+    fake = Login(FakeAuthStore(staff={REAL_NO}, test={TEST_NO}), clock=system.unix_time)
     assert fake.staff(TEST_NO).principal.test is True
     assert fake.staff(REAL_NO).principal.test is False
 

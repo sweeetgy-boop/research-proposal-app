@@ -5,6 +5,7 @@ from pathlib import Path
 
 from rra.entrypoints import cli
 from rra.settings import Settings
+from tests.ids import new_notification_id
 
 
 class Repo:
@@ -69,7 +70,11 @@ def test_backup_and_restore_carry_the_notifications_folder(monkeypatch, capsys, 
     monkeypatch.setattr("rra.composition.build_db_maintenance", lambda s: real(s, repo=Repo()))
     inbox = FileInbox(tmp_path / "data" / "notifications")
     inbox.add(
-        staff, Notification(audience="user", user=staff, kind="deadline", title="알림"), keep=9
+        staff,
+        Notification(
+            id=new_notification_id(), audience="user", user=staff, kind="deadline", title="알림"
+        ),
+        keep=9,
     )
     inbox.save_prefs(staff, NotifyPrefs(email=address))
 

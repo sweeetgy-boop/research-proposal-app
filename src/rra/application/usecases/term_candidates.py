@@ -7,10 +7,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from datetime import date
 from typing import Any
 
+from rra.application.ports.clock import Today
 from rra.application.ports.table_facts import CorpusAccessPort
 from rra.domain.rules.keywords import KeywordRule
 from rra.domain.rules.term_candidates import (
@@ -37,7 +36,7 @@ class ExtractTermCandidates:
         rule: KeywordRule,
         *,
         config: CandidateConfig | None = None,
-        today: Callable[[], date] = date.today,
+        today: Today,
     ):
         self.repo, self.rule, self.config, self.today = (
             repo,

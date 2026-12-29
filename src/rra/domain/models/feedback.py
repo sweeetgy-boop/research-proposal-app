@@ -14,7 +14,6 @@
 
 from __future__ import annotations
 
-import secrets
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -24,15 +23,17 @@ AccountKind = Literal["staff", "guest", "admin"]  # 사번 계정 | 공용 계�
 FeedbackStatus = Literal["new", "seen", "done"]  # 새 접수 | 확인함 | 처리함
 
 ID_PREFIX = "f-"
+ID_BYTES = 8
 MAX_TEXT = 2000  # 내용의 상한(설정으로 더 줄일 수 있다) — 이보다 긴 값은 모델이 받지 않는다
 MAX_SCREEN = 60
 MAX_PATH = 200
 MAX_VERSION = 40
 
 
-def new_feedback_id() -> str:
-    """`f-<16자 소문자 16진수>` — 접수 한 건을 가리키는 번호(관리자 화면의 상태 바꾸기에 쓴다)."""
-    return f"{ID_PREFIX}{secrets.token_hex(8)}"
+def feedback_id(token: str) -> str:
+    """`f-<16자 소문자 16진수>` — 접수 한 건을 가리키는 번호(관리자 화면의 상태 바꾸기에 쓴다).
+    임의 글자(`ID_BYTES` 바이트의 16진수)는 밖에서 받는다."""
+    return f"{ID_PREFIX}{token}"
 
 
 class FeedbackView(BaseModel):
@@ -54,7 +55,6 @@ class FeedbackView(BaseModel):
 class FeedbackReport(FeedbackView):
     """저장하는 접수 한 건 = 밖으로 나가는 값 + 보낸 사람의 소유자 키."""
 
-    id: str = Field(default_factory=new_feedback_id)
     owner: str  # 소유자 키(가명) — 접수 간격·메일 묶음 제한용. 밖으로 내보내지 않는다
     # 접수 간격을 세는 키 — 사번·관리자는 소유자 키와 같고(빈 값), 공용 계정은 소유자 키 + 세션
     # 쿠키의 해시 앞 16자(`rules.feedback.intake_key`). 세션 원문은 저장하지 않는다.

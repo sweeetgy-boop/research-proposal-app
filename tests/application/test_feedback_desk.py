@@ -7,6 +7,7 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
+from rra.adapters import system
 from rra.adapters.fake.feedback import MemoryFeedbackStore
 from rra.adapters.feedback import FileFeedbackStore
 from rra.application.ports.feedback_store import FeedbackStorePort
@@ -14,6 +15,7 @@ from rra.application.services.feedback_desk import FeedbackDesk, FeedbackThrottl
 from rra.domain.models.feedback import FeedbackReport
 from rra.domain.models.notification import Delivery
 from rra.domain.rules import feedback as rules
+from tests.ids import new_feedback_id
 
 OWNER = "staff-0123456789ab"
 T0 = datetime(2026, 12, 20, 0, 0, tzinfo=UTC)
@@ -54,6 +56,7 @@ def desk(store=None, notifier=None, **settings) -> tuple[FeedbackDesk, Clock]:
             rules.FeedbackSettings(**settings),
             version="abc1234",
             clock=clock,
+            new_token=system.new_token,
         ),
         clock,
     )
@@ -192,6 +195,7 @@ def store(request, tmp_path):
 
 def make(i: int, owner: str = OWNER) -> FeedbackReport:
     return FeedbackReport(
+        id=new_feedback_id(),
         kind="bug",
         text=f"지어낸 내용 {i}",
         screen="홈",

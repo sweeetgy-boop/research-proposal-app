@@ -8,6 +8,7 @@ import json
 
 import pytest
 
+from rra.adapters import system
 from rra.application.ports import RunBusy
 from rra.application.services import QueueFull, RunManager
 from rra.application.services.run_manager import (
@@ -165,6 +166,7 @@ def build(
         review_auto=auto,
         max_queued=max_queued,
         pipeline=pipeline,
+        new_token=system.new_token,
     )
     return mgr, store, log
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+from rra.adapters import system
 from rra.application.services import ProposalAssistant, RunManager
 from rra.application.usecases.generate_proposal import GenerateProposal
 from rra.application.usecases.precheck_overlap import PrecheckOverlap
@@ -185,6 +186,7 @@ def make_assistant(
         FakeTaskRunner(),
         clock=lambda: "2026-01-01T00:00:00+00:00",
         renderer=FakeRenderer(),
+        new_token=system.new_token,
     )
     return ProposalAssistant(
         PrecheckOverlap(repo, own=own),

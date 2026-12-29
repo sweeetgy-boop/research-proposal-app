@@ -11,6 +11,7 @@ import json
 
 import pytest
 
+from rra.adapters import system
 from rra.adapters.logging.file_run_log import check_manifest
 from rra.application.ports.auth import BudgetExhausted
 from rra.application.services import RunManager
@@ -167,7 +168,15 @@ async def test_run_manager_records_fallback_in_state_step_and_manifest(req, repo
     remote = FakeLLM([js("대체 선행", ["alio:1#0"])])
     uc = make(local, repo, remote)
     log = FakeRunLog()
-    mgr = RunManager(uc, InMemoryRunStore(), FakeSlot(), log, FakeTaskRunner(), clock=lambda: "t")
+    mgr = RunManager(
+        uc,
+        InMemoryRunStore(),
+        FakeSlot(),
+        log,
+        FakeTaskRunner(),
+        clock=lambda: "t",
+        new_token=system.new_token,
+    )
     state = await mgr.submit(USER, req)
     final = await mgr.wait(USER, state.run_id)
     assert final.status == "drafted" and final.failed_sections == []

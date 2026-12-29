@@ -6,6 +6,7 @@ import pytest
 
 pytest.importorskip("mcp", reason="mcp extras 미설치")
 
+from rra.adapters import system
 from rra.application.usecases.precheck_overlap import PrecheckOverlap  # noqa: E402
 from rra.entrypoints.mcp import server as srv  # noqa: E402
 from rra.entrypoints.mcp.tools import RraTools, ToolInputError  # noqa: E402
@@ -156,7 +157,15 @@ def write_server(docs, chunks):
         LintRules(required_sections=keys, evidence_required=["prior_work"]),
         keys,
     )
-    mgr = RunManager(gen, InMemoryRunStore(), FakeSlot(), FakeRunLog(), FakeTaskRunner())
+    mgr = RunManager(
+        gen,
+        InMemoryRunStore(),
+        FakeSlot(),
+        FakeRunLog(),
+        FakeTaskRunner(),
+        clock=system.utc_stamp,
+        new_token=system.new_token,
+    )
     return srv.build_server(RraTools(PrecheckOverlap(repo), repo), RraRunTools(mgr)), mgr
 
 
@@ -287,7 +296,14 @@ def form_server(docs, chunks):
     store = InMemoryRunStore()
     gen = GenerateProposal(FakeLLM(answers), repo, FakePromptLibrary(), rules, keys)
     mgr = RunManager(
-        gen, store, FakeSlot(), FakeRunLog(), FakeTaskRunner(), renderer=FakeRenderer()
+        gen,
+        store,
+        FakeSlot(),
+        FakeRunLog(),
+        FakeTaskRunner(),
+        renderer=FakeRenderer(),
+        clock=system.utc_stamp,
+        new_token=system.new_token,
     )
     server = srv.build_server(RraTools(PrecheckOverlap(repo), repo), RraRunTools(mgr))
     return server, mgr, store

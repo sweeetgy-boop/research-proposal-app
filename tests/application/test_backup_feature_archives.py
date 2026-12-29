@@ -11,6 +11,8 @@ from datetime import date, datetime
 
 import pytest
 
+from rra.adapters import system
+from rra.adapters.backup import BackupShelf
 from rra.adapters.deadlines import FileDeadlineNoticeLog
 from rra.adapters.feedback import FileFeedbackStore
 from rra.adapters.persistence.restore import FileBackupRestore
@@ -19,6 +21,7 @@ from rra.application.ports import ArchiveRejected
 from rra.application.usecases.maintain_db import BackupDatabase, FeatureArchive, RestoreBackup
 from rra.domain.models.feedback import FeedbackReport
 from tests.application.test_backup_runs import SqliteMaintenance
+from tests.ids import new_feedback_id
 
 OWNER = "staff-0123456789ab"
 DAY = date(2026, 12, 19)
@@ -34,6 +37,7 @@ def seed(data):
     for i, kind in enumerate(("bug", "idea")):
         store.add(
             FeedbackReport(
+                id=new_feedback_id(),
                 kind=kind,
                 text=f"지어낸 접수 {i}",
                 screen="홈",
@@ -65,6 +69,7 @@ def backup_for(data, runs, ticks, **kw):
         clock=lambda: next(ticks),
         runs=TarRunArchive(runs),
         feature_archives=features(data),
+        shelf=BackupShelf(),
         **kw,
     )
 
@@ -153,6 +158,7 @@ async def test_copy_from_before_this_change_restores_without_feature_folders(tmp
         SqliteMaintenance(),
         clock=lambda: datetime(2026, 12, 1, 3, 30),
         runs=TarRunArchive(runs),
+        shelf=BackupShelf(),
     )
     report = await old(tmp_path / "bk")
     assert report.features == {}
@@ -213,6 +219,8 @@ def test_reserved_or_odd_feature_names_are_refused(tmp_path, name):
         BackupDatabase(
             SqliteMaintenance(),
             feature_archives={name: FeatureArchive(TarRunArchive(tmp_path), "x")},
+            shelf=BackupShelf(),
+            clock=system.local_now,
         )
 
 

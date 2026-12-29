@@ -15,9 +15,9 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Callable
-from datetime import date
 from typing import Any
 
+from rra.application.ports.clock import Today
 from rra.application.ports.outcome_field_store import OutcomeFieldStorePort
 from rra.application.ports.run_store import ProjectNotFound
 from rra.domain.models.project import Project
@@ -35,7 +35,7 @@ class OutcomeFields:
         store: OutcomeFieldStorePort,
         *,
         project_store: Any,  # RunStorePort — `load_project`·`project_ids`
-        today: Callable[[], date] = date.today,
+        today: Today,
         clock: Callable[[], float] = time.monotonic,
         sweep_seconds: float = SWEEP_SECONDS,
     ) -> None:

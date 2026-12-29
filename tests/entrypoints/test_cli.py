@@ -4,6 +4,8 @@ import json
 
 import pytest
 
+from rra.adapters import system
+from rra.adapters.backup import BackupShelf
 from rra.domain.models import OverlapAlert
 from rra.entrypoints import cli
 
@@ -490,7 +492,14 @@ def run_env(monkeypatch, docs, chunks):
         rules = LintRules(required_sections=GEN_KEYS, evidence_required=["prior_work"])
         gen = GenerateProposal(llm, repo, FakePromptLibrary(), rules, GEN_KEYS)
         return RunManager(
-            gen, store, FakeSlot(), FakeRunLog(), FakeTaskRunner(), reviewer=env["reviewer"]
+            gen,
+            store,
+            FakeSlot(),
+            FakeRunLog(),
+            FakeTaskRunner(),
+            reviewer=env["reviewer"],
+            clock=system.utc_stamp,
+            new_token=system.new_token,
         )
 
     def use(responses, **kw):
@@ -686,6 +695,8 @@ def form_env(monkeypatch, docs, chunks):
             FakeTaskRunner(),
             renderer=renderer,
             line_limits={"proposer.name": 2},  # 렌더 전 점검: 한 줄 칸 초과 알림 (제목은 제한 없음)
+            clock=system.utc_stamp,
+            new_token=system.new_token,
         )
 
     env["use"] = lambda responses: env.__setitem__("llm", ClosingLLM(responses))
@@ -1003,7 +1014,10 @@ def test_reindex_and_db_backup_commands(monkeypatch, capsys, tmp_path):
     monkeypatch.setattr("rra.composition.load_settings", lambda: None)
     monkeypatch.setattr(
         "rra.composition.build_db_maintenance",
-        lambda settings: (ReindexDocuments(Maint()), BackupDatabase(Maint())),
+        lambda settings: (
+            ReindexDocuments(Maint()),
+            BackupDatabase(Maint(), shelf=BackupShelf(), clock=system.local_now),
+        ),
     )
     assert cli.main(["reindex"]) == cli.EXIT_OK
     assert (

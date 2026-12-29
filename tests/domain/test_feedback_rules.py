@@ -8,10 +8,11 @@ from datetime import UTC, date, datetime, timedelta
 import pytest
 from pydantic import ValidationError
 
-from rra.domain.models.feedback import MAX_TEXT, FeedbackReport, FeedbackView, new_feedback_id
+from rra.domain.models.feedback import MAX_TEXT, FeedbackReport, FeedbackView
 from rra.domain.models.notification import MAX_MAIL_LINE, MAX_MAIL_LINES
 from rra.domain.rules import feedback as rules
 from rra.domain.rules import notify as notify_rules
+from tests.ids import new_feedback_id
 
 NOW = datetime(2026, 12, 20, 3, 0, tzinfo=UTC)  # 한국 12:00
 SET = rules.FeedbackSettings(min_interval_seconds=10, per_day=3)
@@ -156,7 +157,9 @@ def test_mail_note_takes_only_the_view_without_owner():
         FeedbackView(**{**view().model_dump(), "owner": "staff-0123456789ab"})
     with pytest.raises(ValidationError):
         FeedbackView(**{**view().model_dump(), "intake": "guest-e2e#0123"})
-    report = FeedbackReport(**{**view().model_dump(), "owner": "staff-0123456789ab"})
+    report = FeedbackReport(
+        **{"id": new_feedback_id(), **view().model_dump(), "owner": "staff-0123456789ab"}
+    )
     body = "\n".join([*(n := rules.mail_note(report.view())).lines, n.subject])
     assert "staff-0123456789ab" not in body and "0123456789ab" not in body
 
@@ -255,7 +258,14 @@ def test_settings_reject_unknown_keys_and_bounds():
 
 # ── 목록·건수 ──────────────────────────────────────────────
 def report(at: str, kind="bug", **over) -> FeedbackReport:
-    return FeedbackReport(**{**view(kind=kind, created_at=at).model_dump(), "owner": "x", **over})
+    return FeedbackReport(
+        **{
+            "id": new_feedback_id(),
+            **view(kind=kind, created_at=at).model_dump(),
+            "owner": "x",
+            **over,
+        }
+    )
 
 
 def test_count_by_kind_uses_korean_dates_inclusive():

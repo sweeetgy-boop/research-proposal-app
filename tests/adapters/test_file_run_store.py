@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from rra.adapters import system
 from rra.adapters.logging import FileRunLog
 from rra.adapters.runs import AsyncioTaskRunner, FileRunStore, FlockPool, FlockSlot
 from rra.application.ports import RunBusy, RunNotFound
@@ -168,6 +169,7 @@ def test_run_log_writes_manifest_next_to_state(store, req, tmp_path):
 CHILD = textwrap.dedent("""
     import asyncio, json, sys
     from pathlib import Path
+    from rra.adapters import system
     from rra.adapters.logging import FileRunLog
     from rra.adapters.runs import AsyncioTaskRunner, FileRunStore, FlockSlot
     from rra.application.services import RunManager
@@ -190,7 +192,8 @@ CHILD = textwrap.dedent("""
         gen = GenerateProposal(HangOnThird(ans), InMemoryRepository(), FakePromptLibrary(),
                                LintRules(required_sections=keys), keys)
         mgr = RunManager(gen, FileRunStore(root), FlockSlot(root / ".generate.lock"),
-                         FileRunLog(root), AsyncioTaskRunner())
+                         FileRunLog(root), AsyncioTaskRunner(),
+                         clock=system.utc_stamp, new_token=system.new_token)
         req = ProposalRequest(current_state="a", root_cause="b", limitation="c", goal="d")
         st = await mgr.submit("local", req)
         print(st.run_id, flush=True)
@@ -231,6 +234,8 @@ async def test_process_killed_mid_run_is_resumed_from_files(tmp_path):
         FlockSlot(root / ".generate.lock", poll_sec=0.02),
         FileRunLog(root),
         AsyncioTaskRunner(),
+        clock=system.utc_stamp,
+        new_token=system.new_token,
     )
 
     state = await mgr.status("local", run_id)

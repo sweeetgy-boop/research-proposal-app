@@ -2,6 +2,7 @@
 
 import json
 
+from rra.adapters import system
 from rra.adapters.vision.store import MemoryVisionStore
 from rra.application.usecases.read_images import ReadImages
 from rra.domain.rules.image_filter import ImageFilterConfig
@@ -33,6 +34,7 @@ def build(snapshot, *, reader, ocr, store=None, cap=2000, **kw):
         filter_config=ImageFilterConfig(),
         cap=cap,
         clock=iter(range(0, 10_000)).__next__,
+        now=system.utc_now,
         **kw,
     )
 

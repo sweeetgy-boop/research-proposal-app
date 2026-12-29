@@ -7,6 +7,7 @@ LiveSearch 는 고치지 않는다 — 세션은 (소유자, 입력 글), 24시�
 
 from pathlib import Path
 
+from rra.adapters import system
 from rra.adapters.persistence.file_cache import FileCache
 from rra.adapters.runs import AsyncioTaskRunner
 from rra.application.usecases.live_search import LiveSearch
@@ -41,6 +42,7 @@ def setup(tmp_path: Path):
         keywords=card_keywords,
         keyword_cache=False,  # 유추 검색 인스턴스와 같다 — 입력 글 키의 키워드 캐시를 쓰지 않는다
         cache=FileCache(tmp_path / "cache", ttl_sec=24 * 3600),
+        wall_clock=system.unix_time,
     )
     return live, srcs
 

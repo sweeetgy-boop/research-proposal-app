@@ -11,6 +11,7 @@ from datetime import datetime
 
 import pytest
 
+from rra.adapters.backup import BackupShelf
 from rra.adapters.notify import FileAdminInbox, FileInbox, FileJobState
 from rra.adapters.persistence.restore import FileBackupRestore
 from rra.adapters.runs.archive import TarRunArchive
@@ -19,6 +20,7 @@ from rra.application.usecases.maintain_db import BackupDatabase, RestoreBackup
 from rra.domain.models.notification import JobRun, MailFailure, Notification, NotifyPrefs
 from rra.domain.rules.notify import ADMIN_BOX
 from tests.application.test_backup_runs import SqliteMaintenance
+from tests.ids import new_notification_id
 
 STAFF = "staff-0123456789ab"
 ADDRESS = "fixture-not-a-person-01@korail.com"
@@ -31,13 +33,29 @@ def mode(path) -> int:
 def seed(root):
     """알림함 2건(하나는 읽음)·알림 설정·관리자 알림·메일 실패 기록·하루 일 기록."""
     inbox, admin = FileInbox(root), FileAdminInbox(root)
-    first = Notification(audience="user", user=STAFF, kind="deadline", title="지어낸 기한 알림")
-    second = Notification(audience="user", user=STAFF, kind="share", title="지어낸 공유 알림")
+    first = Notification(
+        id=new_notification_id(),
+        audience="user",
+        user=STAFF,
+        kind="deadline",
+        title="지어낸 기한 알림",
+    )
+    second = Notification(
+        id=new_notification_id(),
+        audience="user",
+        user=STAFF,
+        kind="share",
+        title="지어낸 공유 알림",
+    )
     inbox.add(STAFF, first, keep=10)
     inbox.add(STAFF, second, keep=10)
     inbox.mark_read(STAFF, [first.id], "2026-12-19T01:00:00+00:00")
     inbox.save_prefs(STAFF, NotifyPrefs(email=ADDRESS, mail_off=True))
-    admin.add(ADMIN_BOX, Notification(audience="admin", kind="feedback", title="건의"), keep=10)
+    admin.add(
+        ADMIN_BOX,
+        Notification(id=new_notification_id(), audience="admin", kind="feedback", title="건의"),
+        keep=10,
+    )
     admin.record(
         MailFailure(at="2026-12-19T00:00:00+00:00", audience="user", kind="share", error="tls"),
         keep=10,
@@ -52,6 +70,7 @@ def backup_for(live, runs, ticks):
         clock=lambda: next(ticks),
         runs=TarRunArchive(runs),
         notifications=TarRunArchive(live),
+        shelf=BackupShelf(),
     )
 
 
@@ -101,7 +120,11 @@ async def test_backup_then_restore_brings_back_inbox_prefs_and_admin_box(tmp_pat
     assert len(files) == 5 and all(mode(p) == 0o600 for p in files)
     # 되살린 폴더에서 그대로 이어 쓴다
     inbox.add(
-        STAFF, Notification(audience="user", user=STAFF, kind="system", title="새 알림"), keep=10
+        STAFF,
+        Notification(
+            id=new_notification_id(), audience="user", user=STAFF, kind="system", title="새 알림"
+        ),
+        keep=10,
     )
     assert len(inbox.items(STAFF)) == 3
 
@@ -139,6 +162,7 @@ async def test_copy_from_before_this_change_restores_without_notifications(tmp_p
         SqliteMaintenance(),
         clock=lambda: datetime(2026, 12, 1, 3, 30),
         runs=TarRunArchive(runs),
+        shelf=BackupShelf(),
     )
     report = await old(tmp_path / "bk")
     assert report.notifications == {}

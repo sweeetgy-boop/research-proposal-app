@@ -51,7 +51,6 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import date
 from typing import Any
 
 from rra.application.ports import (
@@ -60,6 +59,7 @@ from rra.application.ports import (
     ProjectNotFound,
     ProjectUnreadable,
 )
+from rra.application.ports.clock import Today
 from rra.application.ports.promo_renderer import PromoRendererPort
 from rra.application.ports.run_store import RunNotFound
 from rra.application.usecases.argon_first import FAILURE_REASONS
@@ -140,7 +140,7 @@ class PromoDesk:
         proposal_values: Any = None,  # ProposalValues — 없으면 제안서를 자료로 쓰지 않는다
         forms: Mapping[str, FormSpec] | None = None,
         clock: Callable[[], str] | None = None,
-        today: Callable[[], date] = date.today,
+        today: Today,
         disclosure: DisclosureDesk | None = None,  # 원문공개 확인(관리자 목록·켬/끔·채우기)
     ):
         self.settings = settings

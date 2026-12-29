@@ -35,9 +35,8 @@ logger = logging.getLogger("rra.eval")
 RuleCheck = Callable[[ProposalRequest], Awaitable[bool]]  # True = 규칙 판정이 차단
 
 
-def today_seed(day: date | None = None) -> int:
-    d = day or date.today()
-    return d.year * 10000 + d.month * 100 + d.day
+def day_seed(day: date) -> int:
+    return day.year * 10000 + day.month * 100 + day.day
 
 
 class ProblemGenerator:

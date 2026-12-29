@@ -18,6 +18,7 @@ from rra.domain.rules.notify import DailySettings
 from tests.entrypoints.test_notifications_api import SMTP_ENV
 from tests.entrypoints.test_projects_api import make_settings
 from tests.fakes import FakeMailSender, FakeTaskRunner
+from tests.ids import new_notification_id
 
 
 @pytest.fixture(autouse=True)
@@ -112,6 +113,7 @@ async def test_shutdown_cancels_mail_still_waiting_and_records_it(tmp_path, monk
 
     router._sleep = never
     note = Notification(
+        id=new_notification_id(),
         audience="admin",
         kind="feedback",
         title="건의",

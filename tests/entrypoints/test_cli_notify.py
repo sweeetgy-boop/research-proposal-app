@@ -7,12 +7,14 @@ from datetime import datetime
 
 import pytest
 
+from rra.adapters import system
 from rra.adapters.fake.notify import MemoryJobState
 from rra.adapters.notify import FileJobState
 from rra.domain.models.notification import JobRun
 from rra.entrypoints import cli, cli_notify
 from tests.entrypoints.test_notifications_api import SMTP_ENV
 from tests.entrypoints.test_projects_api import make_settings
+from tests.ids import new_notification_id
 
 
 @pytest.fixture
@@ -124,11 +126,15 @@ async def test_run_daily_waits_for_mail_retries():
         tasks=FakeTaskRunner(),
         setup=MailSetup(True, True),
         admin_to="fixture-admin@example.com",
+        clock=system.utc_now,
+        new_token=system.new_token,
     )
     jobs = DailyJobs(MemoryJobState(), now=lambda: datetime(2026, 12, 19, 9, 0))
 
     async def job(today):
-        await router.notify(Notification(audience="admin", kind="system", title="안내"))
+        await router.notify(
+            Notification(id=new_notification_id(), audience="admin", kind="system", title="안내")
+        )
 
     jobs.add("deadlines", job)
     result = await cli_notify.run_daily(jobs, router, None)

@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from rra.adapters import system
 from rra.application.services.scoped_repository import PublicOnlyRepository
 from rra.application.usecases.argon_first import ArgonFirst
 from rra.application.usecases.trend_report import TrendReports
@@ -221,6 +222,7 @@ def make(
         own=OWN,
         clock=lambda: NOW,
         remote_internal=remote_internal,
+        today=system.today,
     )
     svc.scopes = scopes  # 저장소를 받은 주체(자료 범위) — 시험에서 본다
     return svc, projects, repo
