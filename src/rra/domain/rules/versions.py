@@ -4,6 +4,9 @@
   proposer_input, 근거 없음) · 삭제 · 순서 변경(order). 버리지 않고 lint 는 알림만 (유스케이스).
 - 섹션 전체: 문장 목록(texts) 또는 통문(text → split_sentences)으로 바꾼다. 같은 문장(정리 뒤
   같은 글)은 근거·출처를 이어받고, 새 문장은 proposer_input.
+- 문단 단위(`section_from_pieces`, 편집 화면 ADR 0132): 문단이 어느 문장에서 왔는지(ref)를 알 때의
+  섹션 편집. 위 둘과 같은 이어받기에 나눔·합침을 더한 것 — 원래 글이 그대로 남은 조각·합친 문단은
+  그 문장의 근거를 잃지 않는다.
 - 비교(diff): 두 버전의 섹션·문장 단위 차이(added·removed·moved). 같은 내용 저장은 새 버전을
   만들지 않는다(same_content).
 """
@@ -11,7 +14,8 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 
 from rra.domain.models import Section, Sentence
 from rra.domain.models.draft import SentenceOrigin
@@ -58,6 +62,78 @@ def section_from_texts(
             out.append(prev.model_copy(update={"text": text}))
         else:
             out.append(Sentence(text=text, evidence=[], origin=new_origin))
+    return section.model_copy(update={"sentences": out})
+
+
+@dataclass(frozen=True)
+class Piece:
+    """편집 화면의 문단 하나. `ref` = 이 문단이 온 원래 문장 순서(모르면 None), `split` = 나눈 뒤
+    조각, `bold` = 굵게 할 구절(None 이면 저장된 것 그대로)."""
+
+    text: str
+    ref: int | None = None
+    split: bool = False
+    bold: tuple[str, ...] | None = None
+
+
+MIN_MERGED_CHARS = 4  # 이보다 짧은 문장은 다른 글 속에 우연히 들어 있을 수 있다
+
+
+def section_from_pieces(section: Section, pieces: Sequence[Piece]) -> Section:
+    """문단 목록 → 섹션. 바뀐 것이 없으면 **받은 섹션 객체 그대로**, 바뀌지 않은 문단은 저장된 문장
+    객체 그대로다(근거·출처·굵게가 한 글자도 달라지지 않는다).
+
+    - 원래 문장을 고친 문단: 근거 유지, origin=proposer_edit (문장 편집 manual 과 같다).
+    - 나눈 뒤 조각: 글이 원래 문장에 그대로 있으면 근거를 이어받고, 아니면 제안자가 쓴 새 문장.
+    - ref 를 모르는 문단: 같은 글의 남은 문장이 있으면 그것(`section_from_texts` 와 같다), 아니면
+      새 문장(proposer_input, 근거 없음).
+    - 사라진 문장의 글이 고친·새 문단에 그대로 들어 있으면(합침) 그 근거를 더한다.
+    """
+    old = section.sentences
+    keys = [_match_key(s.text) for s in old]
+    kept = [p for p in pieces if p.text]
+    claimed: dict[int, int] = {}  # 원래 문장 → 그것을 이어받은 문단
+    source: list[tuple[int, bool] | None] = [None] * len(kept)  # (원래 문장, 나눈 조각인가)
+    for n, p in enumerate(kept):
+        if p.ref is None or not 0 <= p.ref < len(old):
+            continue
+        if p.split or p.ref in claimed:
+            source[n] = (p.ref, True)
+        else:
+            claimed[p.ref] = n
+            source[n] = (p.ref, False)
+    for n, p in enumerate(kept):
+        if source[n] is not None:
+            continue
+        key = _match_key(p.text)
+        same = next((i for i, k in enumerate(keys) if k == key and i not in claimed), None)
+        if same is not None:
+            claimed[same] = n
+            source[n] = (same, False)
+    lost = [i for i in range(len(old)) if i not in claimed and len(keys[i]) >= MIN_MERGED_CHARS]
+    out: list[Sentence] = []
+    for n, p in enumerate(kept):
+        found = source[n]
+        prev = old[found[0]] if found is not None else None
+        if prev is not None and found is not None and not found[1]:
+            if p.text == clean_sentence(prev.text):
+                if p.bold is None or list(p.bold) == list(prev.bold):
+                    out.append(prev)
+                else:
+                    out.append(prev.model_copy(update={"bold": list(p.bold)}))
+                continue
+        key = _match_key(p.text)
+        evidence: list[str] = []
+        origin: SentenceOrigin = "proposer_input"
+        if prev is not None and found is not None and (not found[1] or key in keys[found[0]]):
+            evidence, origin = list(prev.evidence), "proposer_edit"
+        for i in lost:
+            if keys[i] in key and (found is None or i != found[0]):
+                evidence += [e for e in old[i].evidence if e not in evidence]
+                origin = "proposer_edit"
+        out.append(Sentence(text=p.text, evidence=evidence, origin=origin, bold=list(p.bold or ())))
+    if len(out) == len(old) and all(a is b for a, b in zip(out, old, strict=True)):
+        return section
     return section.model_copy(update={"sentences": out})
 
 
