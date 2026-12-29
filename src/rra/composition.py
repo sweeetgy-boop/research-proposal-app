@@ -2323,7 +2323,8 @@ def active_report_jobs(settings: Settings) -> int:
     (ADR 0137)."""
     from rra.adapters.final_report.source_store import active_locks
 
-    return active_locks(Path(settings.runs_dir))
+    # 제안서와 같은 자리에서 찾는다(`build_run_manager`)
+    return active_locks(Path(data_path(settings, settings.runs_dir, only_prefixed=True)))
 
 
 def build_run_manager(

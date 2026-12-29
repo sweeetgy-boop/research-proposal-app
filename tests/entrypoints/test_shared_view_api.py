@@ -270,13 +270,16 @@ FREE_BODIES = {
     ("POST", "/v1/plans/{doc_id}/budget"): ["body.budget"],
     # {보고서 번호: 단계} — 부르는 사람의 과제에 있는 보고서만 받는다(`save_report_phases`)
     ("POST", "/v1/promo/ai/draft"): ["body.report_phases"],
-    ("PUT", "/v1/final-reports/{doc_id}"): ["body.content"],
     ("PUT", "/v1/refine/{doc_id}/decisions"): ["body.decisions"],
+}
+# 꺼진 채 나가는 기능 — 이 파일의 앱은 켜고 본다 (ADR 0137)
+FREE_BODIES_SWITCHED_ON = {
+    ("PUT", "/v1/final-reports/{doc_id}"): ["body.content"],
 }
 
 
 async def test_bodies_without_named_fields_are_listed(people):
-    assert free_bodies(people.app) == FREE_BODIES, (
+    assert free_bodies(people.app) == FREE_BODIES | FREE_BODIES_SWITCHED_ON, (
         "본문에 이름 없는 칸(dict)이 있으면 공유 점검이 문서 번호를 넣어 볼 수 없습니다. "
         "칸을 이름과 형이 있는 모델로 바꾸십시오. 문서를 여는 번호로 쓰지 않는 내용 칸이면 "
         "FREE_BODIES 에 적습니다."

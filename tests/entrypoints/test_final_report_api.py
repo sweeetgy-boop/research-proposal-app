@@ -7,6 +7,7 @@ import io
 import json
 import zipfile
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 
@@ -337,7 +338,24 @@ def test_reports_being_written_are_counted_before_a_restart(tmp_path, monkeypatc
         return out["count"], out["final_reports"]
 
     monkeypatch.setattr("rra.composition.load_settings", lambda: settings)
+    # 제안서 쪽은 test_cli.py 가 본다 — 진짜로 조립하면 임베딩 패키지가 있어야 한다(CI 에는 없다)
+    runs = SimpleNamespace(list_all_runs=lambda limit=50: [])
+    monkeypatch.setattr("rra.composition.build_run_manager", lambda *a, **k: runs)
     claim = FileSourceStore(folder).claim("staff-1", "d-000000000001")
     assert count() == (1, 1)
     claim.release()
     assert count() == (0, 0)
+
+
+def test_a_runs_folder_inside_the_data_folder_is_found(tmp_path):
+    """`runs_dir` 가 data/ 아래면 제안서와 같이 데이터 폴더로 옮겨 찾는다."""
+    from rra.adapters.final_report.source_store import FileSourceStore
+    from rra.composition import active_report_jobs
+    from rra.settings import Settings
+
+    settings = Settings(_env_file=None, data_dir=tmp_path / "store", runs_dir="data/runs")
+    root = tmp_path / "store" / "runs" / "staff-1" / "_docs" / "d-000000000001"
+    root.mkdir(parents=True)
+    claim = FileSourceStore(lambda user, doc_id: root).claim("staff-1", "d-000000000001")
+    assert active_report_jobs(settings) == 1
+    claim.release()
