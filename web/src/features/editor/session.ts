@@ -103,6 +103,10 @@ export class EditSession {
   get unsent(): boolean {
     return this.dirty.size > 0 || this.inFlight !== null;
   }
+  /** 이 화면의 저장이 `doc` 을 읽은 뒤에 더 갔거나 가는 중인가 */
+  ahead(doc: { version: number; rev: number }): boolean {
+    return this.inFlight !== null || this.version > doc.version || this.rev > doc.rev;
+  }
   private get sendable(): string[] {
     return [...this.dirty].filter((k) => !this.refused.has(k));
   }

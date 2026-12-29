@@ -1,5 +1,5 @@
 /** 사람이 쓴 글은 사람이 버리겠다고 고르기 전에는 어디에서도 사라지지 않는다 (ADR 0133 보관함). 가짜 모드. */
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Route } from "@playwright/test";
 import { anotherScreen, autosaved, boxOf, hotkey, lineEnd, lineStart, linesOf, makeRun, move, oldEdit, openEditor, save, serverDoc, signIn, status, textsIn, write } from "./helpers-editor";
 
 let id = "";
@@ -252,4 +252,173 @@ test("서버가 지우고 저장한 글자(**)는 화면에서도 지워진다 �
   await page.keyboard.insertText("이다.");
   await autosaved(page);
   await expect.poll(() => onServer(page, "objective")).toEqual(["별표를 넣은 글이다.", "다음 문단이다."]);
+});
+
+/** 응답을 늦춘다 — 서버에는 늦게 닿는다 */
+const late = (ms: number) => async (r: Route) => {
+  await new Promise((done) => setTimeout(done, ms));
+  await r.continue().catch(() => undefined);
+};
+
+test("서버가 글을 다듬어 저장해도 방금 친 띄어쓰기는 남는다", async ({ page }) => {
+  await openEditor(page, id);
+  await write(page, "objective", "**별** 표 ");
+  await autosaved(page);
+  await expect.poll(() => linesOf(page, "objective")).toEqual(["별 표 "]);
+  await page.keyboard.insertText("다음말");
+  await autosaved(page);
+  await expect.poll(() => onServer(page, "objective")).toEqual(["별 표 다음말"]);
+});
+
+test("비교를 기다리는 동안 다른 칸에 쓴 글이 자동 저장돼도, 얹은 뒤 내 저장과 부딪히지 않는다", async ({ page, browser }) => {
+  await openEditor(page, id);
+  const other = await anotherScreen(browser, id);
+  await theySave(other, "utilization", "다른 화면이 먼저 쓴 활용이다.");
+  await write(page, "utilization", "보관했다가 얹을 활용이다.");
+  await conflict(page);
+  await latest(page);
+  await page.route(`**/v1/editor/${id}`, async (r) => {
+    const response = await r.fetch();
+    await new Promise((done) => setTimeout(done, 2500));
+    await r.fulfill({ response }).catch(() => undefined);
+  });
+  await kept(page).getByRole("button", { name: "비교하고 고르기" }).click();
+  await write(page, "method", "기다리는 동안 쓴 방법이다.");
+  await expect(compare(page)).toBeVisible();
+  await compare(page).getByRole("button", { name: "고른 1칸을 최신 글에 얹기" }).click();
+  await expect.poll(() => linesOf(page, "utilization"), { timeout: 20_000 }).toEqual(["보관했다가 얹을 활용이다."]);
+  await autosaved(page);
+  expect(await linesOf(page, "method")).toEqual(["기다리는 동안 쓴 방법이다."]);
+  await expect(page.getByTestId("editor-conflict")).toBeHidden();
+  await expect(kept(page)).toBeHidden();
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  expect(await onServer(page, "method")).toEqual(["기다리는 동안 쓴 방법이다."]);
+  expect(await onServer(page, "utilization")).toEqual(["보관했다가 얹을 활용이다."]);
+  await other.context().close();
+});
+
+test("비교하는 동안 고른 칸의 저장된 글이 또 바뀌면 얹지 않고 다시 견준다", async ({ page, browser }) => {
+  await openEditor(page, id);
+  const other = await anotherScreen(browser, id);
+  await theySave(other, "utilization", "남의 첫째 글이다.");
+  await write(page, "utilization", "내가 얹을 글이다.");
+  await conflict(page);
+  await page.getByRole("button", { name: "비교하고 고르기" }).first().click();
+  await expect(compare(page)).toContainText("남의 첫째 글이다.");
+  await theySave(other, "utilization", "남의 둘째 글이다.");
+  await compare(page).getByRole("button", { name: "고른 1칸을 최신 글에 얹기" }).click();
+  await expect(compare(page)).toContainText("남의 둘째 글이다.");
+  await compare(page).getByRole("button", { name: "고른 1칸을 최신 글에 얹기" }).click();
+  await expect.poll(() => linesOf(page, "utilization")).toEqual(["내가 얹을 글이다."]);
+  await other.context().close();
+});
+
+for (const [name, wait] of [["기다려 주는 시간 안에", 8_000], ["먼저 연 뒤에", 19_000]] as const) {
+  test(`떠나며 보낸 저장이 ${name} 닿아도 다시 연 화면이 그 글을 잇는다`, async ({ page }) => {
+    test.setTimeout(90_000);
+    await page.goto(`/runs/${id}/edit`);
+    await page.getByTestId("editor-link").click();
+    await expect(page.getByTestId("editor-doc")).toBeVisible();
+    await page.route("**/v1/editor/*/working", late(wait));
+    await write(page, "objective", `늦게 닿는 글이다 ${wait}.`);
+    await page.goBack();
+    await expect(page).toHaveURL(/\/edit$/);
+    await page.goForward();
+    await expect(page.getByText("앞서 쓰던 글을 저장하고 있습니다")).toBeVisible();
+    await expect(page.getByTestId("editor-doc")).toBeVisible({ timeout: 25_000 });
+    await page.unroute("**/v1/editor/*/working");
+    await write(page, "method", `새 화면에서 쓴 방법이다 ${wait}.`);
+    await expect.poll(() => linesOf(page, "objective"), { timeout: 20_000 }).toEqual([`늦게 닿는 글이다 ${wait}.`]);
+    await autosaved(page);
+    await expect(page.getByTestId("editor-conflict")).toBeHidden();
+    await expect(kept(page)).toBeHidden();
+    expect(await onServer(page, "objective")).toEqual([`늦게 닿는 글이다 ${wait}.`]);
+    expect(await onServer(page, "method")).toEqual([`새 화면에서 쓴 방법이다 ${wait}.`]);
+  });
+}
+
+test("서버가 받지 않은 칸이 있어도 저장하지 않은 고침을 버릴 수 있고, 버린 글은 보관하지 않는다", async ({ page }) => {
+  await openEditor(page, id);
+  const before = await linesOf(page, "method");
+  await write(page, "method", "나".repeat(4100));
+  await expect(status(page)).toHaveAttribute("data-state", "rejected", { timeout: 15_000 });
+  await page.getByRole("button", { name: "이전 버전" }).click();
+  await page.getByRole("button", { name: "저장하지 않은 고침 버리기" }).click();
+  await page.getByRole("dialog", { name: "저장하지 않은 고침을 버릴까요?" }).getByRole("button", { name: "버리기" }).click();
+  await expect(page.getByText("저장하지 않은 고침을 버렸습니다.").first()).toBeVisible();
+  const now = await linesOf(page, "method");
+  expect(now.join("")).not.toContain("나나나");
+  expect(now.length).toBeGreaterThanOrEqual(Math.min(1, before.length));
+  await expect(kept(page)).toBeHidden();
+  await expect(status(page)).toHaveAttribute("data-state", "clean");
+});
+
+test("서버가 받지 않은 칸이 있으면 되돌리지 않고 그 까닭을 말한다", async ({ page }) => {
+  await openEditor(page, id);
+  await write(page, "method", "나".repeat(4100));
+  await expect(status(page)).toHaveAttribute("data-state", "rejected", { timeout: 15_000 });
+  await page.getByRole("button", { name: "이전 버전" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: /^v1 / }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "v1(으)로 되돌리기" }).click();
+  await expect(page.getByText(/먼저 저장하지 못해 되돌리지 않았습니다\. .*4100자/).first()).toBeVisible();
+  expect((await linesOf(page, "method"))[0]).toHaveLength(4100);
+});
+
+test("사진을 받는 동안 이어 쓴 글도 보관된다", async ({ page, browser }) => {
+  await openEditor(page, id);
+  const other = await anotherScreen(browser, id);
+  await theySave(other, "utilization", "사진을 기다리는 시험의 활용이다.");
+  await write(page, "method", "사진 앞의 방법이다.");
+  await conflict(page);
+  await page.route(`**/v1/editor/${id}`, async (r) => {
+    const response = await r.fetch();
+    const doc = (await response.json()) as { cells: { blocks: object[] }[] };
+    doc.cells.at(-1)!.blocks.push({ kind: "figure", id: "p:x", source: "photo", caption: "현황", figure_id: "x" });
+    await r.fulfill({ response, json: doc });
+  });
+  let release = () => {};
+  const slow = new Promise<void>((done) => (release = done));
+  const asked = page.waitForRequest("**/photos?version=*");
+  await page.route("**/photos?version=*", async (r) => {
+    await slow;
+    await r.fulfill({ json: { groups: [] } });
+  });
+  await page.getByRole("button", { name: "최신 글 열기" }).click();
+  await asked;
+  await boxOf(page, "method").locator("p").first().click();
+  await lineEnd(page);
+  await page.keyboard.insertText(" 사진을 기다리며 쓴 말.");
+  release();
+  await expect(page.getByTestId("editor-conflict")).toBeHidden();
+  await kept(page).getByRole("button", { name: "비교하고 고르기" }).click();
+  await expect(compare(page)).toContainText("사진 앞의 방법이다. 사진을 기다리며 쓴 말.");
+  await other.context().close();
+});
+
+test("되돌리는 동안에는 [저장] 단추도 단축키도 저장을 보내지 않는다", async ({ page }) => {
+  await openEditor(page, id);
+  await write(page, "objective", "되돌리기 앞의 목적이다.");
+  await save(page);
+  let saves = 0;
+  page.on("request", (r) => (saves += r.method() === "POST" && r.url().endsWith("/versions") ? 1 : 0));
+  await page.getByRole("button", { name: "이전 버전" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: /^v1 / }).click();
+  let release = () => {};
+  const slow = new Promise<void>((done) => (release = done));
+  const asked = page.waitForRequest("**/restore");
+  await page.route("**/restore", async (r) => {
+    await slow;
+    await r.continue();
+  });
+  await page.getByRole("dialog").getByRole("button", { name: "v1(으)로 되돌리기" }).click();
+  await asked;
+  await page.getByRole("dialog").getByRole("button", { name: "닫기" }).last().click();
+  await boxOf(page, "objective").click();
+  await page.keyboard.insertText("되돌리는 중에 친 말");
+  await hotkey(page, "s");
+  await expect(page.getByRole("button", { name: "저장", exact: true })).toBeDisabled();
+  expect(await linesOf(page, "objective")).toEqual(["되돌리기 앞의 목적이다."]);
+  release();
+  await expect(page.getByText(/v1의 내용으로 새 버전을 만들었습니다/).first()).toBeVisible();
+  expect(saves).toBe(0);
 });

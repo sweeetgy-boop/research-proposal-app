@@ -62,7 +62,7 @@ export function Toolbar({ desk, busy, readOnly, onSave, onVersions }: { desk: De
           <History aria-hidden="true" />
           이전 버전
         </Button>
-        <Button size="sm" onMouseDown={keep} onClick={onSave} disabled={busy || readOnly || session.halted || !session.unversioned} title={combo("S")}>
+        <Button size="sm" onMouseDown={keep} onClick={onSave} disabled={busy || readOnly || desk.shut || session.halted || !session.unversioned} title={combo("S")}>
           <Save aria-hidden="true" />
           {busy ? "저장하는 중" : "저장"}
         </Button>

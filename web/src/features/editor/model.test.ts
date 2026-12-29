@@ -23,6 +23,11 @@ describe("글 읽기와 견주기", () => {
     const runs = (...r: [string, boolean][]): Block => ({ kind: "paragraph", id: "p", runs: r.map(([text, bold]) => ({ text, bold })) });
     expect(sameContent([runs(["가", true], ["나", false])], [runs(["가나", false])])).toBe(false);
     expect(sameContent([runs([" 가", false], ["나 ", false]), runs([" ", false]), figure], [runs(["가나", false])])).toBe(true);
+    // 가운데만 굵은 글 — 앞뒤 조각이 같아도 굵은 자리가 다르면 다른 글
+    const middle = [runs(["가나", false], ["다라", true], ["마바", false])];
+    expect(sameContent(middle, [runs(["가나다라마바", false])])).toBe(false);
+    expect(sameContent(middle, [runs(["가나다", false], ["라마", true], ["바", false])])).toBe(false);
+    expect(sameContent(middle, [runs(["가", false], ["나", false], ["다", true], ["라", true], ["마바", false])])).toBe(true);
     if (table.kind !== "table" || choice.kind !== "choice") return;
     const cells = (what: string, when: string): Block => ({ ...table, rows: [{ key: "x", title: "1년차", cells: { what, when } }] });
     expect(sameContent([cells("100", "")], [cells("", "100")])).toBe(false);

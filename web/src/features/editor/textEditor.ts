@@ -399,7 +399,10 @@ function missing(text: string, kept: string, open: boolean): [number, number][] 
     if (last && last[1] === i) last[1] = i + 1;
     else out.push([i, i + 1]);
   }
-  return k === kept.length ? out : null;
+  if (k !== kept.length) return null;
+  // 서버는 끝과 겹친 빈칸도 다듬는다. 화면에서는 빈칸을 지우지 않는다 — 방금 친 띄어쓰기가 사라져 다음 말이 앞말에 붙는다
+  const end = text.trimEnd().length;
+  return out.map(([from, to]): [number, number] => (to === text.length ? [from, Math.min(to, end)] : [from, to])).filter(([from, to]) => text.slice(from, to).trim() !== "");
 }
 
 const isEmpty = (doc: PMNode): boolean => doc.childCount === 1 && doc.firstChild!.isTextblock && doc.firstChild!.content.size === 0;

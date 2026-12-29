@@ -144,6 +144,17 @@ describe("서버가 지우고 저장한 글자", () => {
     handle.clean!("a", "**별표** 글 더 씀", "다른 글");
     expect(read(handle)).toEqual(["**별표** 글 더 씀"]);
   });
+  it("빈칸뿐인 자리는 지우지 않는다 — 방금 친 띄어쓰기와 겹친 빈칸이 남아 다음 말이 붙지 않는다", () => {
+    const after = (sent: string, stored: string) => {
+      const { handle } = setup([para("a", sent)]);
+      handle.clean!("a", sent, stored);
+      return read(handle)[0];
+    };
+    expect(after("**별** 표 ", "별 표")).toBe("별 표 ");
+    expect(after("**별**  두칸  글", "별 두칸 글")).toBe("별  두칸  글");
+    expect(after("글 [doc:x] ", "글")).toBe("글 "); // 출처 표시는 지우고 끝의 빈칸은 둔다
+    expect(after("앞 [doc:x] 뒤", "앞 뒤")).toBe("앞 뒤");
+  });
   it("긴 문단은 알려 준 앞부분까지만", () => {
     const long = "가나다라마".repeat(60);
     const { handle } = setup([para("a", `**${long}** 끝**`)]);
