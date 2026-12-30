@@ -14,6 +14,7 @@ import { relativeEdited } from "@/features/home/runView";
 import { useProject } from "@/features/projects/api";
 import { useAiCall } from "@/lib/useAiCall";
 import { makeReport, useReports, useReportStored, type ReportIn, type TrendRow } from "./api";
+import { TrendTabs } from "./TrendTabs";
 import { inputProblem, KEYWORD_MAX, parseKeywords, TOPIC_MAX } from "./model";
 
 function NewReportForm({ projectId }: { projectId: string }) {
@@ -128,6 +129,7 @@ export default function TrendList() {
           못한 문장은 넣지 않습니다. 자료를 미리 모아 두지 않고 요청한 시점에 찾습니다.
         </p>
       </div>
+      <TrendTabs />
       <NewReportForm projectId={projectId} />
       <h2 className="pt-2 text-lg font-semibold">내 보고서</h2>
       {q.isPending && <SkeletonBlock lines={3} />}

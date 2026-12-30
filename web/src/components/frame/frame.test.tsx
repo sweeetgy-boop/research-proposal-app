@@ -35,6 +35,7 @@ describe("경로 표시 crumbsFor", () => {
   it("서버가 과제 폴더를 껐으면 목록 칸은 종전 내 제안서", () => {
     const off = { features: { projects: false } };
     expect(crumbsFor("/runs/abc/draft", "t", off).at(-3)).toEqual({ label: "내 제안서", to: "/runs" });
+    expect(crumbsFor("/trends/periodicals").map((c) => c.label)).toEqual(["Research Studio", "연구정보실", "연구동향보고서", "주간·월간"]);
     expect(crumbsFor("/runs", null, off).map((c) => c.label)).toEqual(["Research Studio", "연구작업실", "내 제안서"]);
     // 켜져 있으면(스위치 칸이 없는 옛 서버 포함) 내 과제
     expect(crumbsFor("/runs/abc/draft", "t", { features: { projects: true } }).at(-3)?.to).toBe("/projects");
