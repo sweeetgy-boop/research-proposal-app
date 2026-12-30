@@ -176,6 +176,82 @@ async def test_a_check_that_goes_away_is_told_once_and_again_on_save(c):
     assert [n["code"] for n in saved["notices"]] == ["check_dropped"]
 
 
+@pytest.mark.parametrize("how", ["whole", "sentence", "reworded", "split", "merged"])
+async def test_a_number_chosen_after_the_text_was_moved_is_still_told(c, how):
+    """숫자가 든 글을 편집 화면에서 옮기거나 고친 뒤 다른 숫자를 고른다 — 남은 자리를 모두 말하고,
+    사람이 고친 글은 덮지 않는다."""
+    h = await staff(c)
+    doc_id = await ready(c, h)
+    base = f"/v1/final-reports/{doc_id}"
+    await finish(c, h, doc_id)
+    now = await view(c, h, doc_id)
+    one = next(n for n in now["number_conflicts"] if n["sure"])
+    first, other = (s["value"] for s in one["sides"][:2])
+
+    async def choose(value: str) -> dict:
+        body = {"base_version": (await view(c, h, doc_id))["version"], "value": value}
+        r = await c.put(f"{base}/numbers/{one['id']}", json=body, headers=h)
+        assert r.status_code == 200, r.text
+        await finish(c, h, doc_id, "numbers")
+        return await view(c, h, doc_id)
+
+    def with_first(v: dict) -> dict[str, str]:
+        return {b["id"]: b["text"] for b in blocks(v)
+                if b["kind"] == "paragraph" and first in b["text"]}  # fmt: skip
+
+    now = await choose(first)
+    old = next(iter(with_first(now)))
+    doc = await opened(c, h, doc_id)
+    here = next(x for x in doc["cells"] if old in x["places"])
+    section = here["key"].split(".")[0]
+    there = next(
+        x
+        for x in reversed(doc["cells"])
+        if re.match(r"s\d", x["key"]) and x["places"] and x["key"].split(".")[0] != section
+    )
+    b = next(b for b in here["blocks"] if b["id"] == here["places"][old])
+    text = "".join(r["text"] for r in b["runs"])
+    head, said = text.split(". ", 1)
+    rest = [x for x in here["blocks"] if x is not b]
+    at = here["blocks"].index(b)
+    sent = {
+        "whole": {here["key"]: rest, there["key"]: [*there["blocks"], para(text, "n:1")]},
+        "sentence": {
+            here["key"]: [*rest[:at], para(head + ".", b["id"]), *rest[at:]],
+            there["key"]: [*there["blocks"], para(said, "n:1")],
+        },
+        "reworded": {
+            here["key"]: [*rest[:at], para(text.replace("확인한", "살핀"), b["id"]), *rest[at:]]
+        },
+        "split": {
+            here["key"]: [
+                *rest[:at], para(head + ".", b["id"]),
+                para(said, "n:1", split_from=b["id"]), *rest[at:],
+            ]
+        },
+        "merged": {
+            here["key"]: rest,
+            there["key"]: [
+                para("".join(r["text"] for r in there["blocks"][0]["runs"]) + " " + text,
+                     there["blocks"][0]["id"]),
+                *there["blocks"][1:],
+            ],
+        },
+    }[how]  # fmt: skip
+    r = await post(c, h, doc_id, body(doc, sent))
+    assert r.status_code == 200, r.text
+    mine = {
+        k: v for k, v in with_first(await view(c, h, doc_id)).items() if v != with_first(now).get(k)
+    }
+    assert len(mine) == 1
+
+    now = await choose(other)
+    [item] = [n for n in now["number_conflicts"] if n["id"] == one["id"]]
+    left = with_first(now)
+    assert mine.items() <= left.items()  # 사람이 옮기거나 고친 글은 그대로다
+    assert set(left) <= {p["paragraph"] for p in item["left"]} and item["applied"] is False
+
+
 async def test_a_deleted_paragraph_put_back_finds_its_source_or_says_so(c):
     """지운 채 저장한 뒤 다시 붙인 글 — 화면이 저장할 때와 같은 앞 판을 본다."""
     h = await staff(c)
