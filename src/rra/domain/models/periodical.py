@@ -141,9 +141,11 @@ class NewsItem(_Model):
     summary: str = Field(default="", max_length=1000)  # 비어 있으면 요약하지 못한 것
     facts: list[Fact] = Field(default_factory=list, max_length=1000)
     also: list[OtherPlace] = Field(default_factory=list, max_length=20)
-    # 자료의 글에 있던 내세우는 말과 기관 이름 — 글에 없던 말인지 알리는 데만 쓴다
-    terms: list[Annotated[str, Field(max_length=60)]] = Field(default_factory=list, max_length=200)
-    retitled: bool = False  # 담당자가 제목을 고쳤다 — 다시 찾아도 고친 제목을 둔다
+    # 찾은 자료의 글에 있던 내세우는 말과 기관 이름 — 글에 없던 말인지 알리는 데만 쓴다. 직접 넣은
+    # 기사는 담지 않는다
+    terms: list[Annotated[str, Field(max_length=60)]] = Field(default_factory=list, max_length=30)
+    retitled: bool = False  # 담당자가 제목에서 말을 뺐다 — 다시 찾아도 고친 제목을 둔다
+    title_before: str = Field(default="", max_length=1000)  # 빼기 전의 제목. 사람 이름은 ○○○
 
 
 class LaneResult(_Model):

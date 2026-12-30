@@ -26,7 +26,7 @@ async function rewrite(page: Page, section: Section, text: string) {
   await page.getByRole("radiogroup", { name: `${section} 문장 1 처리` }).getByText("직접 수정", { exact: true }).click();
   await box(page, section).fill(text);
 }
-const json = async (page: Page, path: string) => (await page.request.get(`/v1/runs/${path}`)).json();
+const json = async (page: Page, path: string) => (await page.request.get(`/v1/runs/${path}`, { maxRetries: 3 })).json();
 const textOf = async (page: Page, path: string) => JSON.stringify(await json(page, path));
 const autosaved = (page: Page) => page.waitForResponse((r) => r.request().method() === "PUT" && r.url().includes("/draft/working"));
 const save = (page: Page) => page.getByRole("button", { name: "새 버전으로 저장" }).click();

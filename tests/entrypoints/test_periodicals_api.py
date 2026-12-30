@@ -245,7 +245,7 @@ async def test_an_article_pasted_by_hand(app):
         entry["base_version"] = got["version"]
         twice = ok(await c.post(f"{url}/ai/items", headers=h, json=entry), 422)
         assert twice["code"] == "same_entry"
-        entry |= {"replace": True, "title": "홍길동 사장, 새 노선 발표"}
+        entry |= {"replace": True, "title": "홍길동 가상공사 사장, 새 노선 발표"}
         got = ok(await c.post(f"{url}/ai/items", headers=h, json=entry), 201)
         assert [i["id"] for i in got["items"]] == [item["id"]]
         assert "item_title" in {p["code"] for p in got["problems"]}

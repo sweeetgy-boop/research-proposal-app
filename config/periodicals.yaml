@@ -28,8 +28,12 @@ find:
   seconds_per_source: 90    # 자료원은 이 안에 받은 데까지 돌려준다
   same_title_days: 3        # 제목이 같으면 발행일이 이만큼 차이 나도 한 소식
   summary_batch: 8
-  # 두 제목 가운데 하나에만 있으면 합치지 않는 말 — "개통" 과 "개통 연기" 는 다른 소식이다
+  # 소식의 뜻을 바꾸는 말 — 두 제목 가운데 하나에만 있으면 "같은 소식일 수 있음" 을 알리지 않고, 출처
+  # 제목을 고칠 때 뺄 수 없다
   turned_words: [연기, 중단, 취소, 철회, 재개, 무산, 재추진, 보류, 유보, 백지화, 번복, 정정, 해명, 반박, 지연, 폐지, 변경, 재검토]
+  # 그 밖에 출처 제목에서 뺄 수 없는 말
+  held_words: [부결, 미정, 검토, 계획, 예정, 추진, 요청, 건의, 제안, 목표, 전망, 예상, 기대, 가능, 우려, 의혹, 논란, 실패, 거부, 반대, 불가, 제외,
+    일부, 최대, 최소, 시험, 시범, 시연, 실증, 모의, 조사, 주장, 앞두, 앞둔]
 
 entry:                      # 담당자가 직접 넣는 자료 — 앱은 그 링크를 열지 않는다. 본문은 저장하지 않는다
   max_text_chars: 20000
@@ -156,9 +160,9 @@ conditions:
     label: 최대
     reach: 16
     limit: true
-    before: [최대, 최고, 최댓값, 'up to', maximum]
+    before: [최대, 최고, 최댓값, 많게는, 'up to', 'as long as', 'as much as', 'as many as', maximum]
     after: [최댓값]
-    accept_attached: [까지, 이내, 이하]
+    accept_attached: [까지, 이내, 이하, 넘지 않]
   - id: about
     label: 약
     reach: 6
@@ -179,38 +183,38 @@ conditions:
     limit: true
     before: [최소, 적어도, 'at least', 'more than', over]
     attached: [이상, 넘는, 넘게, 넘을, 넘어, 초과, 웃도, 'or more']
-    accept_attached: [넘]
+    accept_attached: [넘었, 넘은, 넘고, 넘긴, 넘겼, 넘기]
   - id: or_less
     label: 이하
     reach: 10
     limit: true
     before: ['less than', 'at most', within]
-    attached: [이하, 이내, 미만, 못 미치, 밑도, 'or less']
-    accept_before: [최대, 최고]
+    attached: [이하, 이내, 미만, 못 미치, 밑도, 넘지 않, 넘지 못, 'or less']
+    accept_before: [최대, 최고, 많게는]
     accept_attached: [까지, 안에]
   - id: planned
     label: 예정
     reach: 24
     ahead: true
-    before: ['will', planned, expected, 'plans to', 'plan to', 'aims to', 'due to open', 'set to']
-    after: [예정, ㄹ 계획, ㄹ 방침, ㄹ 전망, ㄹ 것으로, 계획이다, 계획을 밝, 계획을 세, 기로 했, 기로 한, 기로 하, 기로 합의, 기로 결정, 겠다고, 겠다는, will, planned, expected]
-    accept: [계획, 목표, 추진, 앞두, 방침, 전망, 예상, 기대, 겠다]
+    before: ['will', planned, expected, 'plans to', 'plan to', 'aims to', 'hopes to', 'hope to', proposes, proposed, 'due to open', 'set to']
+    after: [예정, ㄹ 계획, ㄹ 방침, ㄹ 전망, ㄹ 것으로, 계획이다, 계획을 밝, 계획을 세, 기로 했, 기로 한, 기로 하, 기로 합의, 기로 결정, 겠다고, 겠다는, 검토 중, 검토하고 있, 검토한다, 검토하기로, 요청했, 요청한, 요청할, 요청하기로, 건의했, 제안했, 추진한다, 추진 중, 추진하고 있, 추진하기로, 앞두, 앞둔, will, planned, expected, proposed]
+    accept: [계획, 목표, 추진, 앞두, 앞둔, 방침, 전망, 예상, 기대, 겠다, 검토, 요청, 건의, 제안]
   - id: trial
     label: 시험
     reach: 40
-    before: [시연, 시범, 시험 결과, 시험에서, 시험 운행, 시험운행, 실험 결과, 실험에서, 실증, 'in trials', 'in tests', 'in testing', tests showed, trials showed, demonstration]
-    after: [시연, 시범, 시험에서, 시험 결과, 실험에서, 실험 결과, 'in trials', 'in tests', demonstration, demonstrated]
-    accept: [시험, 실험]
+    before: [시연, 시범, 시험 결과, 시험에서, 시험 운행, 시험운행, 실험 결과, 실험에서, 실증, 실험실, 시제품, laboratory, lab, prototype, prototypes, 'in trials', 'in tests', 'in testing', tests showed, trials showed, demonstration]
+    after: [시연, 시범, 시험에서, 시험 결과, 실험에서, 실험 결과, 실험실, 시제품, 'in trials', 'in tests', 'in the laboratory', 'in the lab', 'in a laboratory', 'in a lab', demonstration, demonstrated]
+    accept: [시험, 실험, 시제품]
   - id: simulated
     label: 모의 계산
-    reach: 24
-    before: [시뮬레이션, 모의, 이론, 해석 결과, 해석에서, 계산상, simulation, simulations, simulated, theoretical, theoretically, 'in theory']
-    after: [시뮬레이션, 모의실험, 모의시험, 이론값, 이론상, simulation, simulations, 'in theory']
-    accept: [계산, 추정]
+    reach: 40
+    before: [시뮬레이션, 모의, 이론, 해석 결과, 해석에서, 계산상, 가상 환경, 수치 해석, numerical, numerically, 'virtual environment', simulation, simulations, simulated, theoretical, theoretically, 'in theory']
+    after: [시뮬레이션, 모의실험, 모의시험, 이론값, 이론상, 가상 환경, simulation, simulations, 'in theory', 'in a virtual environment']
+    accept: [계산, 추정, 해석]
   - id: claimed
     label: 발표
     reach: 20
     whole: true
     before: [발표에 따르면, 자체 발표, claims, claimed, 'according to']
-    after: [주장, claims, claimed]
-    accept: [발표, 밝혔, 밝힌, 보고, 따르면]
+    after: [주장, 설명했, 'claims', claimed, 'in a statement']
+    accept: [발표, 밝혔, 밝힌, 보고, 따르면, 설명, 전했, 말했]

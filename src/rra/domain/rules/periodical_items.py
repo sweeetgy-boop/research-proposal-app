@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from dataclasses import field as dc_field
@@ -22,17 +23,20 @@ from rra.domain.models.periodical import (
 )
 from rra.domain.models.periodical_settings import PeriodicalSettings
 from rra.domain.rules import periodical_period as periods
-from rra.domain.rules.invented_claims import org_names
-from rra.domain.rules.periodical_names import boasts, people
-from rra.domain.rules.periodical_numbers import facts_in, unknown_numbers
+from rra.domain.rules.periodical_names import boasts, hidden, orgs, people
+from rra.domain.rules.periodical_numbers import facts_in, lost_conditions
 
 MIN_TITLE = 8  # 이보다 짧은 제목("인사 발령")은 같아도 같은 소식이라 하지 않는다
 MAX_ALSO = 20
+MAX_TERMS = 30
+MAX_TOLD = 10
 MIN_NEAR = 12  # 한 제목이 다른 제목에 통째로 들었을 때 같은 보도자료로 보는 가장 짧은 길이
 MIN_BODY = 200  # 글로 견줄 때의 가장 짧은 글
 SAME_BODY = 0.8  # 짧은 쪽 글의 이만큼이 다른 쪽에도 있으면 같은 글
 _SHINGLE = 8
 _LOOSE = re.compile(r"[\W_]+")
+# 제목에서 뜻이 없는 부호 — 수의 점과 부호("1.5배"·"-3%"), 물음표는 뜻이 있다
+_MARKS = re.compile(r"(?<!\d)\.|\.(?!\d)|[-–—~∼](?!\d)|[^\w.%?+\-–—~∼℃°]|_")
 _DOI = re.compile(r"\b10\.\d{4,9}/[^\s?#]+")
 _LINK = re.compile(r"https?://(?:www\.)?([^/?#\s]+)([^?#\s]*)(\?[^#\s]*)?(?:#\S*)?", re.IGNORECASE)
 
@@ -63,7 +67,8 @@ def page_key(url: str) -> str:
 
 
 def _title(title: str) -> str:
-    return _LOOSE.sub("", title).casefold()
+    """견줄 때의 제목 — 띄어쓰기·따옴표·괄호·쉼표만 다르면 같다."""
+    return _MARKS.sub("", unicodedata.normalize("NFKC", title)).casefold()
 
 
 def _links(item: FoundItem | NewsItem) -> set[str]:
@@ -103,20 +108,23 @@ class Sameness:
             and _days_near(a, b, self.days)
         )
 
-    def reprinted(self, a: FoundItem, b: FoundItem) -> bool:
-        """여러 부처가 함께 낸 보도자료 — 제목이 조금씩 다르다. 한 제목이 다른 제목에 통째로 들었고
-        수가 같거나, 글이 거의 같으면 한 소식이다. 한 기관이 한 곳에 잇달아 낸 글과, 한쪽 제목에만
-        "연기"·"철회" 같은 말이 있는 글은 서로 다른 글로 본다."""
+    def may_be_same(self, a: FoundItem | NewsItem, b: FoundItem | NewsItem) -> bool:
+        """여러 부처가 함께 낸 보도자료일 수 있는가 — 한 제목이 다른 제목에 통째로 들었거나 글이
+        거의 같다. 합치지 않고 알리기만 한다: 뜻이 다른 소식을 잃는 것이 겹치는 것보다 나쁘다."""
+        if entered_by_hand(a) or entered_by_hand(b) or self.same(a, b):
+            return False
         if not {a.lane, b.lane} <= self.titled or not _days_near(a, b, self.days):
             return False
-        if (a.source, a.outlet) == (b.source, b.outlet):
+        if (a.source, a.outlet) == (b.source, b.outlet):  # 한 기관이 잇달아 낸 다른 글
             return False
         short, long = sorted((_title(a.title), _title(b.title)), key=len)
         if re.findall(r"\d+", short) != re.findall(r"\d+", long):
             return False
         if any((w in short) != (w in long) for w in self.turned):
             return False
-        return (len(short) >= MIN_NEAR and short in long) or _same_body(a.text, b.text)
+        if len(short) >= MIN_NEAR and short in long:
+            return True
+        return isinstance(a, FoundItem) and isinstance(b, FoundItem) and _same_body(a.text, b.text)
 
 
 def same_page(a: FoundItem | NewsItem, b: FoundItem | NewsItem) -> bool:
@@ -175,14 +183,7 @@ def choose(
                 result.no_date += 1
             elif not periods.within(found.published, period):
                 result.outside += 1
-            elif twin := next(
-                (
-                    k
-                    for k in (*kept, *mine)
-                    if alike.same(k.item, found) or alike.reprinted(k.item, found)
-                ),
-                None,
-            ):
+            elif twin := next((k for k in (*kept, *mine) if alike.same(k.item, found)), None):
                 result.merged += 1
                 _merge(twin, found)
             else:
@@ -196,6 +197,17 @@ def choose(
         result.over = len(mine) - result.found
         results.append(result)
     return kept, results
+
+
+def look_alikes(items: Sequence[FoundItem | NewsItem], alike: Sameness) -> list[str]:
+    """합치지 않았지만 같은 소식일 수 있는 짝 — 화면에 보일 말."""
+    return [
+        "같은 소식일 수 있습니다. 하나만 쓸지 확인해 주십시오:"
+        f" {hidden(a.title)[:60]}({a.outlet}) · {hidden(b.title)[:60]}({b.outlet})"
+        for n, a in enumerate(items)
+        for b in items[n + 1 :]
+        if alike.may_be_same(a, b)
+    ][:MAX_TOLD]
 
 
 def _in_turn(rows: Sequence[Sequence[Chosen]]) -> Iterable[Chosen]:
@@ -240,8 +252,8 @@ def news_item(c: Chosen, summary: str, field: str, cfg: PeriodicalSettings) -> N
 def terms_in(*texts: str) -> list[str]:
     """글에 있는 내세우는 말과 기관 이름 — 사람 이름은 담지 않는다."""
     whole = "\n".join(texts)
-    found = [*boasts(whole), *org_names(whole)]
-    return [t for t in dict.fromkeys(found) if len(t) <= 60 and not people(t)][:200]
+    found = [*boasts(whole), *orgs(whole)]
+    return [t for t in dict.fromkeys(found) if len(t) <= 60][:MAX_TERMS]
 
 
 def joined(
@@ -280,8 +292,8 @@ def joined(
                 n += 1
             continue
         update: dict[str, object] = {"id": before.id, "summary": item.summary or before.summary}
-        if before.retitled:
-            update |= {"title": before.title, "retitled": True}
+        if before.retitled and hidden(item.title) == before.title_before:  # 원래 제목이 그대로다
+            update |= {k: getattr(before, k) for k in ("title", "retitled", "title_before")}
         items.append(item.model_copy(update=update))
     items += [o for o in old if o.origin == "entered" or o.id in keep]
     return issue.model_copy(
@@ -385,7 +397,6 @@ def entered(
         url=entry.url.strip(),
         summary=summary,
         facts=facts_in(entry.title, text, conditions=cfg.conditions) if text else [],
-        terms=terms_in(entry.title, text),
     )
     told = []
     twin = next(
@@ -421,19 +432,64 @@ def entered(
 NAMED_TITLE = "제목에 사람 이름이 있습니다. 출처 제목에서 이름을 빼야 확정할 수 있습니다."
 
 
-def retitled(issue: Issue, item_id: str, title: str) -> Issue | None:
-    """출처 제목을 고친다 — 사람 이름을 빼는 길. 이름이 남았거나 없던 수가 들면 거절한다."""
+_APART = re.compile(r"(?:(?<!\d)\.|\.(?!\d)|[\s,·…'\"“”‘’「」『』《》〈〉()\[\]:;])+")
+_NOT = re.compile(r"안\Z|못|않|없|아니|아닌|\?")
+_ROLE = re.compile(
+    r"(?:장|장관|차관|위원|의원|이사|대표|대통령|총리)(?:은|는|이|가|의|과|와|도)?\Z"
+)
+
+
+def _words(title: str) -> list[str]:
+    return [w for w in _APART.split(re.sub(r"(?<=\d),(?=\d)", "", title)) if w]
+
+
+def _taken_out(before: list[str], after: list[str]) -> list[str] | None:
+    """`before` 에서 빠진 낱말. `after` 가 그 차례대로의 일부가 아니면 None."""
+    gone, rest = [], list(after)
+    for word in before:
+        if rest and word == rest[0]:
+            rest.pop(0)
+        else:
+            gone.append(word)
+    return None if rest else gone
+
+
+def retitled(issue: Issue, item_id: str, title: str, cfg: PeriodicalSettings) -> Issue | None:
+    """출처 제목에서 사람 이름과 직함을 뺀다. 새 말을 넣거나 차례를 바꿀 수 없고, 수와 뜻을 바꾸는
+    말("연기"·"검토"·"최대")은 뺄 수 없다."""
     old = next((i for i in issue.items if i.id == item_id), None)
     if old is None:
         return None
     title = " ".join(title.split())
-    if not title:
+    if not _words(title):
         raise EntryRejected("제목을 적어 주십시오.")
     if names := people(title):
         raise EntryRejected(f"사람 이름은 적지 않습니다: {', '.join(names)}")
-    if new := unknown_numbers(title, [old.title]):
-        raise EntryRejected(f"원래 제목에 없던 수가 있습니다: {', '.join(new)}")
-    done = old.model_copy(update={"title": title, "retitled": True})
+    original = old.title_before or old.title
+    gone = _taken_out(_words(original), _words(title))
+    if gone is None:
+        raise EntryRejected(
+            "원래 제목에서 말을 빼는 것만 할 수 있습니다. 없던 말을 넣거나 차례를 바꿀 수 없습니다."
+        )
+    held = (*cfg.find.turned_words, *cfg.find.held_words)
+    told = [
+        w
+        for w in gone
+        if any(c.isdigit() for c in w)
+        or _NOT.search(w)
+        or (any(t in w for t in held) and not _ROLE.search(w))
+    ]
+    if told:
+        raise EntryRejected(f"뜻이 달라지는 말은 뺄 수 없습니다: {', '.join(told)}")
+    if lost_conditions(title, facts_in(original, conditions=cfg.conditions), cfg.conditions):
+        raise EntryRejected("수에 붙은 조건은 뺄 수 없습니다.")
+    done = old.model_copy(
+        update={
+            "title": title,
+            "retitled": bool(gone),
+            "title_before": hidden(original) if gone else "",
+        }
+    )
     return issue.model_copy(update={"items": [done if i is old else i for i in issue.items]})
 
 
