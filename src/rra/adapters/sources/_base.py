@@ -84,8 +84,20 @@ class BlockedURL(ValueError):
     """허용목록·SSRF 규칙 위반. 재시도하지 않는다."""
 
 
+class UnreachableHost(BlockedURL):
+    """이름이 풀리지 않거나 사설 주소로 풀린다 — 접속이 끊겼을 때도 여기로 온다."""
+
+
 class FetchError(RuntimeError):
-    """상태 코드·크기·형식 오류. 메시지에는 비밀 제거된 URL 만 넣는다 (D)."""
+    """상태 코드·크기·형식 오류. 메시지에는 비밀 제거된 URL 만 넣는다 (D).
+
+    `status` 는 받은 상태 코드, `transport` 는 답을 받지 못한 까닭("timeout"·"connection") —
+    둘 다 없으면 답은 받았으나 쓸 수 없는 것이다(형식·크기)."""
+
+    def __init__(self, message: str = "", *, status: int | None = None, transport: str = ""):
+        super().__init__(message)
+        self.status = status
+        self.transport = transport
 
 
 class RateLimited(FetchError):
@@ -156,7 +168,7 @@ def check_url(url: str, allowed: set[str], *, resolver: Resolver = resolves_priv
     if not host_allowed(url, allowed):
         raise BlockedURL(f"허용목록에 없는 호스트입니다: {safe}")
     if resolver(parts.hostname or ""):
-        raise BlockedURL(f"사설·루프백 주소로 해석되는 호스트입니다: {safe}")
+        raise UnreachableHost(f"사설·루프백 주소로 해석되는 호스트입니다: {safe}")
     return url
 
 
@@ -286,7 +298,8 @@ class GuardedClient:
             except TRANSPORT_ERRORS as exc:
                 if attempt >= self.retries:
                     safe = strip_secrets(str(target))
-                    raise FetchError(f"{type(exc).__name__}: {safe}") from None
+                    why = "timeout" if isinstance(exc, httpx.TimeoutException) else "connection"
+                    raise FetchError(f"{type(exc).__name__}: {safe}", transport=why) from None
                 await self._sleep(self._retry_delay(attempt, None))
                 attempt += 1
                 continue
@@ -302,7 +315,7 @@ class GuardedClient:
                 attempt += 1
                 continue
             if status != 200:
-                raise FetchError(f"HTTP {status}: {safe}")
+                raise FetchError(f"HTTP {status}: {safe}", status=status)
             return headers, body, safe
 
     async def _fetch(
