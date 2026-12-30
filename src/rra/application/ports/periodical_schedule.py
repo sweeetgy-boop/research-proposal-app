@@ -4,12 +4,19 @@ from __future__ import annotations
 
 from typing import Protocol, runtime_checkable
 
+from rra.application.ports.run_store import RunClaim
 from rra.domain.models.periodical import ScheduledTry
 
 
 @runtime_checkable
 class PeriodicalSchedulePort(Protocol):
     """읽지 못하면 `PeriodicalUnreadable` — 해 본 적 없는 것으로 치지 않는다."""
+
+    def hold(self) -> RunClaim | None:
+        """예약 실행은 한 번에 하나 — 다른 실행이 잡고 있으면 None. 프로세스가 죽으면 풀린다."""
+        ...
+
+    def held(self) -> bool: ...
 
     def tries(self) -> list[ScheduledTry]: ...
 
@@ -21,6 +28,12 @@ class PeriodicalSchedulePort(Protocol):
     def finish(self, found: ScheduledTry) -> None:
         """그 차례의 결과를 고쳐 적는다."""
         ...
+
+    def warned_on(self) -> str:
+        """기록을 읽지 못한다고 관리자에게 마지막으로 알린 날(ISO). 없거나 읽지 못하면 ""."""
+        ...
+
+    def warned(self, day: str) -> None: ...
 
     def watchers(self) -> list[str]:
         """초안 알림을 켠 사람의 소유자 키. 응답과 로그에 내지 않는다."""

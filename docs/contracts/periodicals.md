@@ -60,6 +60,18 @@
 
 흐름표에서 줄이 없는 주는 까닭을 나눠 적는다(`wording.empty_week`·`unlisted_week`·`skipped_week`). 재료가 된 주간호와 모으지 않은 주는 마지막 쪽 "읽기 전에"에 나온다.
 
+## 예약 (`compose_ext/periodical_schedule`)
+| 주소 | 누가 | 무엇 |
+|---|---|---|
+| `GET /v1/periodicals/schedule` | 직원·관리자 | `{kinds: [{kind, label, enabled, next_at, last}], can_watch, watching}`. `last` 는 `{issue, label, at, result, result_label, cost_usd}` 또는 null, `next_at` 은 한국 시간 ISO(꺼져 있으면 null) |
+| `PUT /v1/periodicals/notify` `{on}` | 사번 계정 | 초안 알림 받기 — 자기 것만. 응답 `{on}` |
+
+- `/about` 의 `notify` 는 사번 계정에만 있다. 없으면 화면이 칸을 보이지 않는다.
+- `result`: `running` · `made` · `existed`(이미 있음) · `taken`(담당자가 이어받음) · `no_items` · `cost_cap` · `failed`. 화면에는 `result_label` 을 쓴다.
+- 예약이 만든 호의 만든 사람 자리는 `schedule` 이다.
+- 월간 예약은 확정한 주간호가 없는 주를 새로 찾는다. 어느 주인지는 호의 `advice` 에 있다(단추로 만든 월간도 같다).
+- 명령은 `rra periodicals run-due`. 실패나 비용 상한이면 종료 코드 1. 예약 기록을 읽지 못해도 1이고, 다른 실행이 도는 중이면 그렇게 적고 0이다.
+
 ## 자료와 견주기 (`periodicals.yaml compare.enabled`)
 고치는 모양의 한 호에만 `compare` 가 있다(읽는 모양에는 없다).
 
@@ -112,7 +124,8 @@
 | `CoverPainterPort` | `paint(brief)` | 한 장씩. 못 그리면 `PainterFailed` |
 | `PeriodicalPagesPort`·`PeriodicalPrinterPort`·`PeriodicalHwpxPort` | `html`·`missing`, `pdf`, `render` | `PeriodicalSheet` 의 글을 옮기기만 한다. 넘친 칸은 `Printed.overflows` |
 | `PeriodicalStorePort` | 호·판·그림·일 | 저장 번호 견주기, 호수는 한 번만 |
-| `PeriodicalSchedulePort` | 예약 차례 기록·알림 받을 사람 | `begin` 은 차례마다 한 번만 참 |
+| `PeriodicalSchedulePort` | 예약 차례 기록·알림 받을 사람 | `begin` 은 차례마다 한 번만 참. `hold` 는 한 실행만 |
+| `ServerWorkPort` | 백업·배포가 도는지 | 보기만 한다. 알 수 없으면 없는 것으로 |
 
 `WriterFailed`·`PainterFailed` 의 글은 "…니다."·"…십시오." 로 끝나는 우리말 문장일 때만 화면에 보인다. 그 밖(영문·숫자·따온 글)은 정해진 말로 바뀐다.
 

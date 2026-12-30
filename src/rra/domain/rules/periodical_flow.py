@@ -282,7 +282,8 @@ def thin(content: Content, cfg: PeriodicalSettings) -> list[str]:
 
 def advice(issue: Issue, cfg: PeriodicalSettings) -> list[str]:
     """확정을 막지 않고 담당자에게 알리는 것."""
-    out = []
+    refilled = month.refilled(issue) if issue.kind == "monthly" else ""
+    out = [refilled] if refilled else []
     content = issue.content
     if content is not None:
         out += thin(content, cfg)

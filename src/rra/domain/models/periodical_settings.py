@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -213,6 +214,11 @@ class ScheduleSettings(_Config):
     monthly: ScheduleSlot = ScheduleSlot(weekday="wed")
     max_cost_usd: float = Field(default=1.0, gt=0, le=100, allow_inf_nan=False)  # 한 번 실행에
     catch_up_days: int = Field(default=6, ge=0, le=31)  # 놓친 차례를 늦게라도 하는 날수
+    starts_on: date | None = None  # 이 날보다 앞선 차례는 놓친 것으로 치지 않는다
+    source_retries: int = Field(default=2, ge=0, le=5)  # 연결하지 못한 자료원을 다시 묻는 횟수
+    retry_minutes: float = Field(default=5, ge=0, le=30)
+    limit_minutes: float = Field(default=60, gt=0, le=240)  # 한 차례의 시간 상한
+    wait_minutes: float = Field(default=60, ge=0, le=240)  # 백업·배포가 끝나기를 기다리는 상한
 
 
 class Wording(_Config):

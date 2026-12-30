@@ -61,6 +61,7 @@ from rra.domain.rules import periodical_items as found_items
 from rra.domain.rules import periodical_layout as layout
 from rra.domain.rules import periodical_month as month
 from rra.domain.rules import periodical_period as periods
+from rra.domain.rules.periodical_schedule import may_watch
 from rra.domain.rules.periodical_text import TextRejected
 from rra.entrypoints.api.cancellable import cancel_on_disconnect
 from rra.entrypoints.api.context import STAFF_ONLY, ApiProblem
@@ -339,7 +340,12 @@ def register(app, ctx) -> None:
     async def periodical_about(request: Request) -> dict[str, Any]:
         who = ctx.require_login(request)
         cfg = desk.settings
-        return {
+        board = ctx.services.get("periodical_schedule")
+        notify: dict[str, Any] = {}  # 없으면 화면이 [초안 알림 받기]를 보이지 않는다
+        if board is not None and may_watch(who):
+            with contextlib.suppress(PeriodicalUnreadable):
+                notify = {"notify": board.watching(ctx.owner_key(request))}
+        return notify | {
             "can_make": flow.allows(who, "make"),
             "kinds": [
                 {

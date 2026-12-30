@@ -166,10 +166,11 @@ def body_for(tail: str) -> dict:
         "/plan": {"picks": []},
         "/content": {"content": {"kind": "weekly"}},
         "/proposals": {"slot": "lead.meaning", "checked": True},
+        "/notify": {"on": True},
         "/compared": {"keys": ["0" * 16], "checked": True},
     }
     plain = ("", "/ai/find", "/ai/plan", "/ai/write", "/ai/topics", "/ai/cover", "/ai/compare")
-    plain = (*plain, "/stop", "/check")
+    plain = (*plain, "/stop", "/check", "/notify")
     return ({} if tail in plain else {"base_version": 1}) | bodies.get(tail, {})
 
 
@@ -177,7 +178,7 @@ async def test_every_write_is_refused_to_guests_and_strangers(app):
     async with client_for(app) as c, client_for(app) as anon:
         g = await guest(c)
         found = writes(app)
-        assert len(found) == 21
+        assert len(found) == 22
         for method, path in found:
             tail = path.removeprefix(BASE).removeprefix("/{issue_id}").replace("{item}", "n1")
             url = path.replace("{issue_id}", "weekly-20261207").replace("{item}", "n1")
