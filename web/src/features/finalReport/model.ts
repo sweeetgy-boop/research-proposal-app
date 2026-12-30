@@ -165,6 +165,14 @@ export function withoutCheck(report: Report, paragraph: string, check: Check): R
 }
 
 /** 읽는 차례로 처음 나오는 견주어 볼 문단 — [그 문장으로 가기]에 쓴다 */
+/** 편집 화면에서 제목이 있는 자리 (`?at=`) */
+export const titlePlace = (id: string): string => (id === "front" ? "front.title" : id);
+/** 그 부분에서 처음 고칠 자리 — 장은 첫 절부터(서론·결론의 제목은 고칠 수 없다) */
+export function partPlace(id: string, view: ReportView): string {
+  if (id === "references") return referencesOf(view)[0]?.id ?? "references";
+  return view.report.chapters.find((c) => c.id === id)?.sections[0]?.id ?? titlePlace(id);
+}
+
 export function firstChecked(report: Report): string | null {
   const blocks: Block[] = [
     ...Object.values(report.summary).flat(),

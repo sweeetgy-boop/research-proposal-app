@@ -96,6 +96,21 @@ def test_only_a_person_can_take_the_mark_off(marked):
     assert notes(turned)
 
 
+def test_choosing_another_value_forgets_what_was_taken_off(marked):
+    """9곳을 골랐을 때 "11곳" 을 보고 지웠어도, 7곳을 고르면 그 문장을 다시 본다."""
+    sides = [*SIDES, {"value": "7곳", "refs": [TWO]}]
+
+    def chose(value: str, **more) -> ReportWork:
+        item = NumberConflict(id="n1", item="배수로가 막힌 역", sides=sides, chosen=value)
+        return ReportWork(number_conflicts=[item], **more)
+
+    made, _ = marked
+    looked, kept = nm.mark(made, bare(made), chose("9곳"), chose("9곳"), edited=True)
+    assert notes(looked) == [] and kept.dismissed
+    again, now = nm.mark(looked, looked, kept, chose("7곳", dismissed=kept.dismissed))
+    assert notes(again) == [(SAID, NUMBER_LEFT)] and not now.dismissed
+
+
 def test_what_a_person_took_off_is_kept_as_a_fingerprint_only(marked):
     made, now = marked
     _, kept = nm.mark(made, bare(made), now, now, edited=True)
@@ -234,6 +249,16 @@ def test_a_title_with_the_other_number_is_told():
     made = with_table("9곳", chapter="배수로가 막힌 역 11곳")
     assert no.titles(made, now) == [("c1", "11곳", "9곳")]
     assert [n.code for n in no.notices(made, now)] == ["number_titles"]
+
+
+def test_the_cover_and_a_short_title_are_told():
+    item = NumberConflict(id="n1", item="셋째 해의 배수로 막힘 건수", chosen="56건", sides=[
+        {"value": "52건", "refs": [ONE]}, {"value": "56건", "refs": [TWO]}])  # fmt: skip
+    now = ReportWork(number_conflicts=[item])
+    made = with_table("56건", chapter="막힘 52건")
+    made = made.model_copy(update={"front": made.front.model_copy(update={"title": "막힘 52건"})})
+    assert no.titles(made, now) == [("front", "52건", "56건"), ("c1", "52건", "56건")]
+    assert no.titles(with_table("56건", chapter="응답 52건"), now) == []
 
 
 def test_paragraph_model_is_not_changed_when_nothing_differs():

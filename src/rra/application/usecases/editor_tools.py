@@ -5,8 +5,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from typing import Any
 
+from rra.application.ports.editable_doc import OwnSavePort
 from rra.application.usecases.edit_document import EditDocument
 from rra.application.usecases.rewrite_passage import RewritePassage
 
@@ -15,3 +18,11 @@ from rra.application.usecases.rewrite_passage import RewritePassage
 class EditorTools:
     desk: EditDocument
     rewriter: RewritePassage | None = None  # None 이면 AI 로 고치는 주소도 없다
+    # 제 저장 길이 있는 문서 종류 → 그 기능의 서비스. 기능끼리 서로를 만들지 않으므로 앱이 뜰 때
+    # `connect` 로 잇는다. None 이면(그 기능이 꺼져 있으면) 그 종류는 열리지 않는다
+    owned: dict[str, OwnSavePort | None] = field(default_factory=dict)
+
+    def connect(self, services: Mapping[str, Any]) -> None:
+        """기능 이름은 문서 종류와 같다."""
+        for kind in self.owned:
+            self.owned[kind] = services.get(kind)

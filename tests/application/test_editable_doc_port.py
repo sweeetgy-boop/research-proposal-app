@@ -23,8 +23,10 @@ from rra.application.ports.editable_doc import (
 from rra.domain.models.draft import Section, Sentence
 from rra.domain.models.edit_doc import EditLeftover, EditMemo, EditParagraph, EditRun, LeftoverCell
 from rra.domain.rules import edit_map
+from tests.domain.test_edit_report import CONTENT as REPORT
 from tests.entrypoints.editor_doc_cases import CASES as WORK_DOCS
 from tests.entrypoints.editor_helpers import PLAN_VALUES, drafted, editor_app
+from tests.entrypoints.test_final_report_api import make_app as report_app
 from tests.entrypoints.test_projects_api import client_for, staff
 
 
@@ -62,9 +64,11 @@ async def proposal(tmp_path):
         yield Case(port, owner, rid, "tech_importance")
 
 
-def work_doc(kind: str, cell: str, content, *, form_id=None, meta=None, keeps=False):
+def work_doc(
+    kind: str, cell: str, content, *, form_id=None, meta=None, keeps=False, app=editor_app
+):
     async def make(tmp_path):
-        ctx = editor_app(tmp_path).state.api_context
+        ctx = app(tmp_path).state.api_context
         owner = "staff:aaaaaaaaaaaa"
         doc = ctx.projects.create_doc(
             owner,
@@ -99,6 +103,8 @@ CELLS = {
 }
 CASES = {
     "memory": memory,
+    # 저장은 그 기능의 서비스가 한다 (`OwnSavePort`)
+    "final_report": work_doc("final_report", "s2.0", REPORT, app=report_app),
     "proposal": proposal,
     "plan": work_doc(
         "research_plan", "final_goal", {"values": PLAN_VALUES}, form_id="bylaw_annex03"

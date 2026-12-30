@@ -3,7 +3,7 @@ import * as React from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { BrowserRouter, Link, Route, Routes } from "react-router";
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { useLeaveGuard } from "./useLeaveGuard";
+import { askedToLeave, useLeaveGuard } from "./useLeaveGuard";
 
 const MARK = "rraLeaveGuard";
 const stacked = () => !!(history.state as Record<string, unknown> | null)?.[MARK];
@@ -106,6 +106,47 @@ test("묻는 동안 저장이 끝나면 창을 닫고, 다시 고쳐도 저절�
   press("고치기");
   expect(dialog()).toBeNull();
   expect(stacked()).toBe(true);
+});
+
+test("떠나기로 한 뒤의 뒤로 가기는 다시 묻지 않는다", async () => {
+  back();
+  await waitFor(() => expect(dialog()).not.toBeNull());
+  let asked = 0;
+  const seen = new MutationObserver(() => void (dialog() && asked++));
+  press("떠나기");
+  seen.observe(document.body, { childList: true, subtree: true });
+  await screen.findByRole("link", { name: "쓰러 가기" });
+  await settle();
+  seen.disconnect();
+  expect(asked).toBe(0);
+});
+
+test("코드로 옮기는 곳도 먼저 묻는다 — 쓰던 것이 없으면 묻지 않는다", async () => {
+  let asked = false;
+  act(() => void (asked = askedToLeave("/other")));
+  expect(asked).toBe(true);
+  expect(dialog()).not.toBeNull();
+  press("떠나기");
+  await screen.findByRole("heading", { name: "다른 화면입니다" });
+  expect(askedToLeave("/before")).toBe(false);
+});
+
+test("이 창에서 처음 연 화면이면 뒤로 가서 떠날 때 홈으로 간다", async () => {
+  cleanup();
+  await new Promise((r) => setTimeout(r, 60));
+  history.pushState({}, "", "/write"); // 라우터가 매긴 차례가 없는 칸 — 새 창에서 바로 연 것
+  render(
+    <BrowserRouter>
+      <Routes>
+        <Route path="/" element={<h1>홈</h1>} />
+        <Route path="/write" element={<Writing />} />
+      </Routes>
+    </BrowserRouter>,
+  );
+  back();
+  await waitFor(() => expect(dialog()).not.toBeNull());
+  press("떠나기");
+  await screen.findByRole("heading", { name: "홈" });
 });
 
 test("⌘·Ctrl·Shift 클릭은 새 창이므로 묻지 않는다", () => {

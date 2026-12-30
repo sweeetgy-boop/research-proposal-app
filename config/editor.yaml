@@ -8,8 +8,9 @@ enabled: true
 max_body_bytes: 6291456              # 6 MB
 
 # 여기에 적은 종류만 이 화면에서 열린다(칸 표는 domain/rules/edit_tables.py — 표가 없는 종류를 적으면 앱이 뜨지 않는다).
-# 적지 않은 종류: 연구개발비 산출내역(계산 문서 — 자기 편집기), 예상 성과(고르는 문서), 자가 점검 두 가지(점검 결과),
-# 연구보고서 final_report(자기 편집 규칙, ADR 0137).
+# 적지 않은 종류: 연구개발비 산출내역(계산 문서 — 자기 편집기), 예상 성과(고르는 문서), 자가 점검 두 가지(점검 결과).
+# 연구보고서 final_report 는 저장도 그 기능의 규칙으로 한다(ADR 0137) — config/final_report.yaml 이 꺼져 있으면
+# 여기 적혀 있어도 열리지 않는다.
 # 글자 수·문단 수는 그 문서의 저장 규칙이 받는 만큼이다 — 넓혀 적어도 저장 규칙이 거절한다.
 #
 # 문서 종류마다 칸 모양별로 허용하는 꾸밈 — **한글 파일로 나가는 것만** 적는다.
@@ -60,6 +61,11 @@ documents:
   slides:
     lines: {blocks: [paragraph], bold: false, max_blocks: 8, max_chars: 200}
     table: {blocks: [table], max_blocks: 30, max_chars: 2000}
+
+  final_report:                      # 문단·표 칸 하나에 5,000자(rules/report_edit) — 굵은 글씨를 만드는 길이 없다
+    line: {blocks: [paragraph], bold: false, max_blocks: 1, max_chars: 1000}
+    lines: {blocks: [paragraph], bold: false, max_blocks: 400, max_chars: 5000}
+    table: {blocks: [table], max_blocks: 400, max_chars: 5000}
 
 # 고른 문단을 AI 로 고치기 (ADR 0134) — 후보와 차이만 돌려주고 아무것도 저장하지 않는다.
 # 요청 종류를 더하거나 빼는 것은 actions 에서만 한다(코드·화면은 이 목록을 그대로 쓴다).

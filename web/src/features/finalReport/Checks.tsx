@@ -6,8 +6,9 @@ import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/toast";
 import { Ask } from "./Ask";
 import { checkCitations, type CheckResult, type Conflict, type Displaced, type FoundValue, type Missing, type OwnView, useAcceptFound, useChooseNumber, useDropDisplaced, useJobAction } from "./api";
+import { EditHere } from "./EditHere";
 import { focusOn, focusSoon, useNextFocus } from "./focus";
-import { MISSING_LABEL, missingGroups, type Names, objectName, placeName, titleName, titleNote } from "./model";
+import { MISSING_LABEL, missingGroups, type Names, objectName, placeName, titleName, titleNote, titlePlace } from "./model";
 import type { Opened } from "./SourcePane";
 
 interface Props {
@@ -35,7 +36,7 @@ const LINK = "inline-block min-h-8 break-words py-1 text-left text-xs text-prima
 
 const FEW = 5;
 /** 고른 숫자로 바뀌지 않고 남은 자리 — 어느 장·절의 어느 문장인지. 자리를 누르면 그 문단으로 간다 */
-function LeftPlaces({ c, view, onPlace }: { c: Conflict } & Pick<Props, "view" | "onPlace">) {
+function LeftPlaces({ c, view, locked, onPlace }: { c: Conflict } & Pick<Props, "view" | "locked" | "onPlace">) {
   const [all, setAll] = React.useState(false);
   const left = c.left ?? [];
   if (left.length === 0) return null;
@@ -55,6 +56,7 @@ function LeftPlaces({ c, view, onPlace }: { c: Conflict } & Pick<Props, "view" |
               <UntrustedText text={[x.chapter, x.section].filter(Boolean).join(" — ") || "그 문단으로"} />
             </button>
             {x.sentence.trim() ? <UntrustedText as="p" className="break-words" text={x.sentence} /> : <p className="text-muted-foreground">이 자리가 비어 있습니다.</p>}
+            {view.numbers_pending === 0 && <EditHere view={view} at={x.paragraph} name={x.sentence.slice(0, 40) || "비어 있는 자리"} locked={locked} />}
             {(x.chosen || x.value) && (
               <UntrustedText as="p" className="break-words text-xs text-muted-foreground" text={[x.chosen && `고른 값 ${x.chosen}`, x.value && `남은 값 ${x.value}`].filter(Boolean).join(" · ")} />
             )}
@@ -71,7 +73,7 @@ function LeftPlaces({ c, view, onPlace }: { c: Conflict } & Pick<Props, "view" |
 }
 
 /** 표·그림과 제목에 남은 고르지 않은 숫자 — [고른 숫자로 다시 쓰기]가 고치지 않는다. 안내 글은 서버의 것이다 */
-function OutsideText({ view, names, onPlace }: Pick<Props, "view" | "names" | "onPlace">) {
+function OutsideText({ view, names, locked, onPlace }: Pick<Props, "view" | "names" | "locked" | "onPlace">) {
   const titles = view.title_notices ?? [];
   const objects = new Map<string, string[]>();
   for (const n of view.object_notices ?? []) objects.set(n.id, [...(objects.get(n.id) ?? []), n.text]);
@@ -92,6 +94,7 @@ function OutsideText({ view, names, onPlace }: Pick<Props, "view" | "names" | "o
               <li key={i} className="py-1">
                 {place(t.id, titleName(t.id, view, names))}
                 <UntrustedText as="p" className="break-words text-xs text-muted-foreground" text={titleNote(t)} />
+                <EditHere view={view} at={titlePlace(t.id)} name={titleName(t.id, view, names)} locked={locked} />
               </li>
             ))}
           </ul>
@@ -182,7 +185,7 @@ function ConflictRow({ c, view, locked, onSource, onPlace }: { c: Conflict } & P
           )}
         </div>
       </fieldset>
-      <LeftPlaces c={c} view={view} onPlace={onPlace} />
+      <LeftPlaces c={c} view={view} locked={locked} onPlace={onPlace} />
       <ProblemBanner error={choose.error} />
     </li>
   );

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from rra.composition import load_settings
@@ -132,7 +134,6 @@ def test_what_a_sentence_means_must_be_what_the_source_says(source, text, why):
         ("절연저항이 10MΩ 이상이면 쓴다.", "절연저항이 10MΩ 이하이면 쓴다.", "bound"),
         ("절연저항이 10MΩ 이상이면 쓴다.", "절연저항이 10kΩ 이상이면 쓴다.", "number"),
         ("점검은 월 1회 한다.", "점검은 주 1회 한다.", "number"),
-        ("점검한 거리는 1.5km였다.", "점검한 거리는 1,500m였다.", "number"),
         ("이틀을 쉬면 피로가 풀렸다.", "하루를 쉬면 피로가 풀렸다.", "number"),
         ("점검은 5년 뒤에 한다.", "점검은 5년마다 한다.", "bound"),
         ("문 고무는 4년을 쓰지 못했다.", "문 고무는 4년을 썼다.", "negation"),
@@ -267,6 +268,22 @@ def test_a_sure_mark_of_the_text_goes_on_to_the_summary():
     [(_, [doubt])] = got.checks
     assert doubt.sure and rw.report_checks.DOUBTS["computed"] in rw.report_checks.reason([doubt])
     assert not summary_check("비가 온 뒤 막힘이 늘었다.", body, body, ((first, why),)).checks
+
+
+@pytest.mark.parametrize("code", ["far", "scope", "orphan", "ai_new", "uncompared", "bound"])
+def test_every_mark_of_the_text_goes_on_to_the_summary(code):
+    """갈래를 고르지 않는다 — 의심이든, 견주는 AI 가 단 것이든, 견주지 못한 것이든."""
+    first, second = "막힘은 모두 봄에 늘었다.", "점검은 가을에 하였다."
+    doubt = rw.Doubt(code, first, label="원문에 없는 내용입니다." if code == "ai_new" else "")
+    why = rw.report_checks.reason([doubt])
+    body = f"{first} {second}"
+    got = summary_check("막힘은 봄에 늘었다고 한다.", body, body, ((first, why),))
+    [(_, found)] = got.checks
+    said = rw.report_checks.reason([d for d in found if d.code != "scope"])
+    assert (doubt.label or rw.report_checks.DOUBTS[code]) in said
+    # 두 문장을 이어 줄인 것도 잇는다
+    both = "점검은 가을에 하였고 막힘은 늘었다."
+    assert summary_check(both, body, body, ((first, why),)).checks
 
 
 def test_morning_is_not_evening():
@@ -561,3 +578,192 @@ def test_which_study_is_not_left_vague():
 def test_the_summary_is_asked_for_one_sentence_a_line():
     assert "한 줄에 한 문장씩" in rw.write_prompt("요약문", "연구내용", BODY, (), CFG, summary=True)
     assert "한 줄에 한 문장씩" not in rw.write_prompt("가", "나", BODY, (), CFG)
+
+
+# ── 셈·단위·표기 (36번) ─────────────────────────────────────
+@pytest.mark.parametrize(
+    ("source", "text"),
+    [
+        ("창고에는 하루 70상자가 오고 그중 50상자가 나간다.", "창고에는 하루 20상자가 남는다."),
+        ("역 80곳 중 28곳에 의자가 없다.", "역의 35%에 의자가 없다."),
+        ("직원 900명의 30%가 교육을 받았다.", "직원 270명이 교육을 받았다."),
+        ("바닥재는 1m에 5만 원이고 깔 길이는 200m이다.", "바닥재를 까는 값은 1,000만 원이다."),
+        ("고치기 전 3분 20초, 고친 뒤 2분이 걸렸다.", "고친 뒤 80초 줄었다."),
+        ("작업 6시간의 절반은 준비에 든다.", "준비에 3시간이 든다."),
+        ("판의 폭은 3m, 길이는 20m이다.", "판의 넓이는 60㎡이다."),
+        ("점검은 분기마다 한 번 한다.", "점검은 1년에 네 차례 한다."),
+        ("상자 36개를 살피니 27개가 젖어 있었다.", "상자의 4분의 3이 젖어 있었다."),
+        ("이용자의 4분의 1이 어린이이다.", "이용자의 25%가 어린이이다."),
+        ("이용자의 72%는 쉽다고 하였다.", "이용자 10명 중 7명 이상이 쉽다고 하였다."),
+        ("전등 하나에 18만 원이 들고 55개를 바꾸었다.", "전등값은 990만 원이 들었다."),
+        ("전기료는 달마다 30만 원 줄었다.", "전기료는 한 해에 360만 원 줄었다."),
+        ("응답자 100명 중 60명이 찬성하였다.", "응답자의 절반 이상이 찬성하였다."),
+        ("응답자 100명 중 40명이 찬성하였다.", "찬성한 응답자는 절반 미만이었다."),
+    ],
+)
+def test_what_follows_from_the_numbers_is_kept_and_marked(source, text):
+    assert rw.sentence_problem(text, [source]) is None
+    assert "computed" in [d.code for d in rw.doubts(text, [source], CFG) if d.sure]
+
+
+@pytest.mark.parametrize(
+    ("source", "text"),
+    [
+        ("창고에는 하루 70상자가 오고 그중 50상자가 나간다.", "창고에는 하루 25상자가 남는다."),
+        ("직원 900명의 30%가 교육을 받았다.", "직원 300명이 교육을 받았다."),
+        ("바닥재는 1m에 5만 원이고 깔 길이는 200m이다.", "바닥재를 까는 값은 900만 원이다."),
+        ("점검은 분기마다 한 번 한다.", "점검은 1년에 다섯 차례 한다."),
+        ("응답자 100명 중 40명이 찬성하였다.", "응답자의 절반 이상이 찬성하였다."),
+        ("응답자 100명 중 60명이 찬성하였다.", "국토연구소에 따르면 응답자의 60%가 찬성하였다."),
+        ("응답자 100명 중 60명이 찬성하였다.", "이 역은 국내 최초로 찬성을 얻었다."),
+        ("기온은 30도였고 습도는 60%였다.", "기온은 18도였다."),
+        ("의자 30개를 새로 두기로 하였다.", "의자 30개는 푸른마을계획으로 새로 두었다."),
+        ("이용자의 4분의 1이 어린이이다.", "이용자의 4분의 3이 어린이이다."),
+        ("이용자의 62%는 쉽다고 하였다.", "이용자 10명 중 7명 이상이 쉽다고 하였다."),
+        ("전등 하나에 18만 원이 들고 55개를 바꾸었다.", "전등값은 900만 원이 들었다."),
+        ("전기료는 달마다 30만 원 줄었다.", "전기료는 한 해에 300만 원 줄었다."),
+    ],
+)
+def test_what_does_not_follow_is_still_dropped(source, text):
+    assert rw.sentence_problem(text, [source]) is not None
+
+
+LOOSE = CFG.model_copy(update={"same_value_mark": False})
+
+
+@pytest.mark.parametrize(
+    ("source", "text"),
+    [
+        ("점검한 거리는 1.5km였다.", "점검한 거리는 1,500m였다."),
+        ("약품은 2리터를 쓴다.", "약품은 2,000mL를 쓴다."),
+        ("통의 크기는 200리터이다.", "통의 크기는 0.2㎥이다."),
+        ("관의 두께는 8cm이다.", "관의 두께는 80mm이다."),
+        ("이용객은 3만 4천 명이다.", "이용객은 34,000명이다."),
+        ("물의 온도는 5도로 유지한다.", "물의 온도는 5℃로 유지한다."),
+        ("시험은 1년 6개월 동안 하였다.", "시험은 1.5년 동안 하였다."),
+        ("비율은 30%이다.", "비율은 30퍼센트이다."),
+        ("조사한 역 12곳에 물이 새었다.", "조사한 12개 역에 물이 새었다."),
+        ("점검은 주 2회 한다.", "점검은 1주일에 2회 한다."),
+        ("승강기는 1분에 60m를 오른다.", "승강기는 초당 1m를 오른다."),
+        ("비가 시간당 30mm 왔다.", "비가 한 시간에 3cm 왔다."),
+        # 말로 적은 수라도 앞 버전이 표시하거나 버리던 것
+        ("상자는 매주 두 차례 비운다.", "상자는 한 주에 두 번 비운다."),
+        ("상자는 매주 두 차례 비운다.", "상자는 1주일에 2회 비운다."),
+        ("점검표는 세 항목이다.", "점검표는 세 가지 항목이다."),
+        ("거르개를 반년 넘게 쓴 곳이 있다.", "거르개를 6개월 넘게 쓴 곳이 있다."),
+        ("연간 이용객은 500명이다.", "이용객은 1년에 500명이다."),
+    ],
+)
+def test_the_same_value_in_other_letters_is_kept_and_told_softly(source, text):
+    """소유자의 조건: 숫자·단위는 글자 단위로 견주고, 다르면 버리지 말고 표시한다. 값이 같으므로
+    틀렸다고 하지 않는다."""
+    assert rw.sentence_problem(text, [source]) is None
+    found = [d for d in rw.doubts(text, [source], CFG) if d.sure]
+    assert [d.code for d in found] == ["written"]
+    said = rw.report_checks.reason(found)
+    assert "숫자나 단위를 원문과 다르게 적었습니다." in said and "다릅니다" not in said
+    # 설정 한 칸으로 푼다 — 버리게 되지는 않는다
+    assert not [d for d in rw.doubts(text, [source], LOOSE) if d.sure]
+
+
+@pytest.mark.parametrize(
+    ("source", "text"),
+    [
+        ("이용객은 1200명이다.", "이용객은 1,200 명이다."),
+        ("소음은 78dB이다.", "소음은 78 dB이다."),
+        ("막힘은 두 건이다.", "막힘은 2건이다."),
+        ("시험은 석 달 하였다.", "시험은 3개월 하였다."),
+        ("장치를 1년 동안 살폈다.", "장치를 1년간 살폈다."),
+        ("비가 시간당 30mm 왔다.", "비가 한 시간에 30mm 왔다."),
+        ("소음이 60dB 미만이면 쓴다.", "소음이 60dB 아래로 내려가면 쓴다."),
+        ("단추를 누르면 점검이 시작된다.", "단추를 한 번 누르면 점검이 시작된다."),
+        ("소음의 최댓값은 78dB이었다.", "소음의 최고값은 78dB이었다."),
+        ("의자 30개를 새로 두기로 하였다.", "의자 30개를 새로 둘 계획이다."),
+    ],
+)
+def test_the_same_letters_and_plain_words_are_not_marked(source, text):
+    assert rw.sentence_problem(text, [source]) is None
+    assert not [d for d in rw.doubts(text, [source], CFG) if d.sure]
+
+
+def test_a_wrong_number_is_not_told_softly():
+    codes = [d.code for d in rw.doubts("거리는 90m이다.", ["거리는 0.9km, 폭은 90cm이다."], CFG)]
+    assert "number" in codes and "written" not in codes
+
+
+@pytest.mark.parametrize(
+    ("source", "text", "code"),
+    [
+        ("약품은 2리터를 쓴다.", "약품은 200mL를 쓴다.", None),
+        ("소음은 78dB이었다.", "소음의 최댓값은 78dB이었다.", "extreme"),
+        ("소음의 최솟값은 61dB이었다.", "소음의 최댓값은 61dB이었다.", "extreme"),
+        ("소음이 60dB 이상이면 쉰다.", "소음이 60dB 아래면 쉰다.", "bound"),
+        ("이동은 점검 시간의 절반이다.", "이동은 점검 시간의 절반에 못 미친다.", "bound"),
+        ("연간 이용객은 500명이다.", "하루 이용객은 500명이다.", "cycle"),
+        ("이용객은 새 표지에 만족하였다. 직원은 불만을 말하였다.", "직원이 만족하였다.", "far"),
+    ],
+)
+def test_looking_alike_is_not_the_same(source, text, code):
+    if code is None:
+        assert rw.sentence_problem(text, [source]) == "number"
+    else:
+        assert code in [d.code for d in rw.doubts(text, [source], CFG)]
+
+
+def test_the_basis_is_shown_as_the_source_writes_it():
+    source = "고치기 전 3분 20초, 고친 뒤 2분이 걸렸다."
+    [d] = [d for d in rw.doubts("고친 뒤 80초 줄었다.", [source], CFG) if d.code == "computed"]
+    assert d.mine == "80초" and set(d.theirs.split(", ")) == {"3분 20초", "2분"}
+
+
+@pytest.mark.parametrize(
+    ("sources", "text", "ok"),
+    [
+        # 다른 조각의 수끼리는 문장이 바탕의 수를 말했을 때만
+        (["가 역은 40곳이다.", "나 역은 25곳이다."], "역의 차이는 15곳이다.", False),
+        (["가 역은 40곳이다.", "나 역은 25곳이다."], "나 역은 40곳보다 15곳 적다.", True),
+        # 다른 문장의 비율은 그 전체의 것인지 알 수 없다
+        (["직원은 900명이다. 응답자의 30%가 찬성하였다."], "찬성한 직원은 270명이다.", False),
+        # 온도·소리는 나누지 않는다
+        (["낮은 30도, 밤은 15도였다."], "낮의 온도는 밤의 2배였다.", False),
+        (["낮은 30도, 밤은 15도였다."], "낮이 밤보다 15도 높았다.", True),
+        # 수가 많은 자리에서 우연히 맞는 짝
+        (["참가자는 12명, 19명, 33명, 48명, 60명, 77명이었다."], "참가자는 7명 늘었다.", False),
+        (["참가자는 12명, 19명, 33명, 48명, 60명, 77명이었다."],
+         "참가자는 12명에서 7명 늘었다.", True),
+    ],
+)  # fmt: skip
+def test_a_chance_match_is_not_trusted(sources, text, ok):
+    assert (rw.sentence_problem(text, sources) is None) is ok
+
+
+def test_two_sentences_run_together_keep_the_mark_of_either():
+    first, second = "막힘은 모두 봄에 늘었다.", "점검은 가을에 낡은 사다리로 하였다."
+    body = f"{first} {second}"
+    why = rw.report_checks.reason([rw.report_checks.Doubt("orphan", first)])
+    said = "점검은 가을에 낡은 사다리로 하였고 막힘은 늘었다."
+    [(_, found)] = summary_check(said, body, body, ((first, why),)).checks
+    assert rw.report_checks.DOUBTS["orphan"] in rw.report_checks.reason(found)
+    # 표시가 붙지 않은 문장만 줄인 것에는 붙지 않는다
+    alone = summary_check("점검은 가을에 낡은 사다리로 하였다.", body, body, ((first, why),))
+    assert not any("carried" in d.code for _, ds in alone.checks for d in ds)
+
+
+def test_a_year_that_the_source_does_not_say_is_not_read_as_the_same():
+    assert rw.sentence_problem("이용객은 1년 동안 500명이다.", ["이용객은 500명이다."]) == "number"
+
+
+def test_a_limit_is_a_largest_value_but_a_boast_is_not():
+    limit = "수레에는 300kg까지 실을 수 있다."
+    assert not rw.doubts("수레에는 최대 300kg을 실을 수 있다.", [limit], CFG)
+    noise = "새 설비의 소음은 78dB이었다."
+    assert rw.sentence_problem("최고 설비의 소음은 78dB이었다.", [noise]) == "superlative"
+
+
+def test_a_big_table_is_looked_through_quickly():
+    """수가 1,200개인 자리 — 모든 짝을 보면 한 문장에 30초가 넘게 걸렸다."""
+    table = [" ".join(f"{10_000 + 37 * n * n + k}건" for n in range(300)) for k in range(4)]
+    text = "막힘은 1234건이고 점검은 777건, 접수는 555건, 처리는 333건이다."
+    began = time.perf_counter()
+    assert rw.sentence_problem(text, table) is not None
+    assert time.perf_counter() - began < 5

@@ -9852,9 +9852,9 @@
         "properties": {
           "key": {
             "type": "string",
-            "maxLength": 40,
+            "maxLength": 60,
             "minLength": 1,
-            "pattern": "^[a-z][a-z0-9_]*$",
+            "pattern": "^[a-z][a-z0-9_.\\-]*$",
             "title": "Key"
           },
           "blocks": {
@@ -10862,7 +10862,7 @@
               "$ref": "#/components/schemas/CellPatch"
             },
             "type": "array",
-            "maxItems": 64,
+            "maxItems": 2000,
             "title": "Cells"
           },
           "note": {
@@ -10913,7 +10913,7 @@
               "$ref": "#/components/schemas/CellPatch"
             },
             "type": "array",
-            "maxItems": 64,
+            "maxItems": 2000,
             "title": "Cells"
           }
         },

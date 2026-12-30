@@ -10,11 +10,13 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Eyebrow } from "@/components/ui/eyebrow";
 import { SkeletonBlock } from "@/components/ui/skeleton";
+import { useToast } from "@/components/ui/toast";
 import { useLeaveGuard } from "@/lib/useLeaveGuard";
 import { cn } from "@/lib/utils";
 import { isActive, type OwnView, type ReportView, type ReadView, useAbout, useProgress, useReport } from "./api";
 import { Checks } from "./Checks";
 import { Download } from "./Download";
+import { keptOutlines, outlineText } from "./keptOutlines";
 import { firstChecked, hasText, namesOf, partsOf, partWith } from "./model";
 import { OutlineEditor } from "./OutlineEditor";
 import { Progress } from "./Progress";
@@ -85,7 +87,17 @@ function useNoStrayDrop() {
 }
 
 /** 저장하지 않은 목차나 올리던 파일을 두고 떠날 때 */
-function Leaving({ outline, uploads }: { outline: boolean; uploads: number }) {
+function Leaving({ docId, outline, uploads }: { docId: string; outline: boolean; uploads: number }) {
+  const { toast } = useToast();
+  const copy = async () => {
+    const mine = keptOutlines.get(docId);
+    try {
+      await navigator.clipboard.writeText(mine ? outlineText(mine.edited) : "");
+      toast("고친 목차를 복사했습니다.", "success");
+    } catch {
+      toast("복사하지 못했습니다.", "error");
+    }
+  };
   const { asking, leave, stay } = useLeaveGuard(outline || uploads > 0);
   return (
     <Dialog
@@ -103,7 +115,14 @@ function Leaving({ outline, uploads }: { outline: boolean; uploads: number }) {
     >
       <ul className="list-disc space-y-1 pl-5 text-sm">
         {uploads > 0 && <li>아직 올리지 못한 파일이 {uploads}개 있습니다. 지금 나가면 올리기를 멈춥니다.</li>}
-        {outline && <li>고친 목차를 저장하지 않았습니다. 이 창을 닫지 않는 동안만 보관합니다.</li>}
+        {outline && (
+          <li>
+            고친 목차를 저장하지 않았습니다. 이 창을 닫거나 로그아웃하면 사라집니다.{" "}
+            <button type="button" className="min-h-8 underline underline-offset-2" onClick={() => void copy()}>
+              목차 복사
+            </button>
+          </li>
+        )}
       </ul>
     </Dialog>
   );
@@ -183,7 +202,7 @@ function Own({ view }: { view: OwnView }) {
           <Versions view={view} locked={locked} open={touched.versions ?? false} />
         </Step>
       </div>
-      <Leaving outline={dirty} uploads={uploads} />
+      <Leaving docId={view.doc_id} outline={dirty} uploads={uploads} />
       {opened && <SourcePane docId={view.doc_id} sources={sources} opened={opened} onClose={close} />}
     </div>
   );

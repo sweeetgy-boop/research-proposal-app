@@ -96,14 +96,14 @@ function besideText(cell: Cell, pictures: Pictures): Plugin | null {
 }
 
 /** 문단 뒤의 출처 번호 — 편집기의 글이 아니라 문단에 달아 보이는 표시다(모양은 editor.css). 지울 수도 고칠 수도 없고 저장에도
- *  들어가지 않는다. 나눈 문단의 표시는 저장한 뒤 서버가 정한 대로 보인다. */
+ *  들어가지 않는다. 나눈 문단의 표시는 저장한 뒤 서버가 정한 대로 보인다. blanks = 채워야 할 빈 문단 — 비어 있어도 표시를 보인다. */
 const markKey = new PluginKey<{ marks: ReadonlyMap<string, string>; deco: DecorationSet }>("source-marks");
-function sourceMarks(first: ReadonlyMap<string, string>, desk: Desk): Plugin {
+function sourceMarks(first: ReadonlyMap<string, string>, desk: Desk, blanks: ReadonlySet<string>): Plugin {
   const draw = (doc: PMNode, marks: ReadonlyMap<string, string>): DecorationSet => {
     const out: Decoration[] = [];
     doc.forEach((node, pos) => {
       const id = node.attrs.bid as string | null;
-      const mark = id && node.content.size ? (marks.get(id) ?? marks.get(desk.ids.current(id))) : "";
+      const mark = id && (node.content.size || blanks.has(id)) ? (marks.get(id) ?? marks.get(desk.ids.current(id))) : "";
       if (mark) out.push(Decoration.node(pos, pos + node.nodeSize, { "data-mark": mark }));
     });
     return DecorationSet.create(doc, out);
@@ -296,7 +296,8 @@ export function createTextCell(host: HTMLElement, cell: Cell, desk: Desk, pictur
   editor.registerPlugin(numbering(desk, () => view.composing));
   if (beside) editor.registerPlugin(beside);
   const marks = new Map(cell.blocks.flatMap((b) => (b.kind === "paragraph" && b.mark ? [[b.id, b.mark] as const] : [])));
-  if (desk.cited) editor.registerPlugin(sourceMarks(marks, desk));
+  const blanks = new Set(cell.blocks.flatMap((b) => (b.kind === "paragraph" && b.mark && !b.runs.some((r) => r.text) ? [b.id] : [])));
+  if (desk.cited) editor.registerPlugin(sourceMarks(marks, desk, blanks));
   onEmpty(isEmpty(editor.state.doc));
 
   // 실행 취소 순서 — 편집기 기록에 새 묶음이 생길 때마다 문서 전체 순서에 한 줄
@@ -349,6 +350,17 @@ export function createTextCell(host: HTMLElement, cell: Cell, desk: Desk, pictur
       // 굵게를 켜 두고 아직 치지 않은 자리 — 이어 친 글도 굵게
       if (view.state.selection.empty && on !== undefined && on !== boldHere(view.state)) bold(view);
       view.focus();
+    },
+    goTo: (block) => {
+      let found: number | null = null;
+      view.state.doc.forEach((node, pos) => {
+        const id = node.attrs.bid as string | null;
+        if (id && (id === block || desk.ids.current(id) === block)) found = pos + node.nodeSize - 1;
+      });
+      if (found === null) return false;
+      view.dispatch(view.state.tr.setSelection(Selection.near(view.state.doc.resolve(found), -1)));
+      view.focus();
+      return true;
     },
     lock: (locked) => {
       if (editor.isEditable === locked) editor.setEditable(!locked, false);

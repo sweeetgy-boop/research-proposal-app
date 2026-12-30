@@ -2,7 +2,7 @@
 
 칸 판정에 쓰는 상수는 기존 규칙 모듈의 것을 그대로 넘긴다 — 제안서는 렌더 설정(slots.yaml), 연구
 계획서는 저장 규칙(`rules/plans`·`rules/plan_budget`). 여기서 칸 이름을 새로 적지 않는다.
-그 밖의 작업 문서는 칸 표(`rules/edit_tables`, ADR 0136).
+그 밖의 작업 문서는 칸 표(`rules/edit_tables`, ADR 0136), 연구보고서는 `rules/edit_report`.
 문서를 더할 때는 `profiles` 에 한 줄과 `config/editor.yaml documents` 의 한 구획.
 """
 
@@ -21,6 +21,7 @@ def build(parts):
         ProposalEditor,
         SaveErrors,
     )
+    from rra.application.services.final_report_desk import ReportBusy, ReportRejected
     from rra.application.services.project_manager import DocConflict, DocRejected
     from rra.application.services.run_manager import (
         EditRejected,
@@ -30,15 +31,20 @@ def build(parts):
     from rra.application.usecases.edit_document import EditDocument
     from rra.application.usecases.editor_tools import EditorTools
     from rra.config_loader import render_slots
+    from rra.domain.models.final_report_settings import FinalReportSettings
     from rra.domain.models.patents import PatentsSettings
     from rra.domain.models.plans import PLAN_FORM, PROPOSAL_FORM
     from rra.domain.rules import edit_tables as tables
-    from rra.domain.rules import plan_budget, plans, refine
+    from rra.domain.rules import plan_budget, plans, refine, report_edit
     from rra.domain.rules.edit_cells import CellRules
+    from rra.domain.rules.edit_report import final_report_layout
 
     slots = render_slots(parts.settings)
     strategy = (slots.get("choice") or {}).get("strategy_alignment") or {}
     registered = {spec.doc_kind: spec for spec in parts.forms.values()}  # 서식 등록이 정한 짝
+    report = parts.feature_config("final_report", FinalReportSettings)
+    # 저장할 때 확인할 숫자·판의 이름까지 고치는 종류 — 그 기능의 서비스가 저장한다(앱이 뜰 때 이음)
+    owned = dict.fromkeys(cfg.documents.keys() & {"final_report"})
     profiles = {
         "research_plan": tables.form_layout(
             parts.forms[PLAN_FORM],
@@ -57,6 +63,7 @@ def build(parts):
         "patent_spec": tables.spec_layout(parts.feature_config("patents", PatentsSettings)),
         "promo": tables.promo_layout,
         "slides": tables.slides_layout,
+        "final_report": final_report_layout(report.layout, report.outline),
     }
     unknown = sorted(set(cfg.documents) - set(profiles) - {"proposal"})
     if unknown:
@@ -79,13 +86,19 @@ def build(parts):
             parts.projects,
             {k: p for k, p in profiles.items() if k in cfg.documents},
             cfg,
-            errors=SaveErrors(raced=(DocConflict,), closed=(), refused=(DocRejected,)),
+            errors=SaveErrors(
+                raced=(DocConflict,),
+                closed=(ReportBusy,),
+                refused=(DocRejected, ReportRejected, report_edit.EditRejected),
+            ),
+            owned=owned,
         ),
     ]
     memos = FileEditMemo(parts.store.item_dir)
     return EditorTools(
         desk=EditDocument(docs, memos, clock=parts.clock),
         rewriter=_rewriter(parts, cfg.ai, docs, memos),
+        owned=owned,
     )
 
 

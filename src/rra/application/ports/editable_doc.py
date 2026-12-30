@@ -151,6 +151,29 @@ class EditableDocPort(Protocol):
 
 
 @runtime_checkable
+class OwnSavePort(Protocol):
+    """저장할 때 제 기록도 함께 고치는 문서(연구보고서의 확인할 숫자·판의 이름)의 저장 길. 그 기능의
+    서비스가 그대로 지킨다. 결과에서는 `version` 만 쓴다."""
+
+    def closed(self, owner: str, ref: str) -> str:
+        """지금 고칠 수 없는 까닭(화면 문구). 고칠 수 있으면 빈 글."""
+        ...
+
+    def earlier(self, doc: Any, /) -> Any:
+        """저장된 앞 판에서 글을 찾는 것 — 그 종류의 칸 표(`Layout.settle`)만 뜻을 안다. 저장할 때와
+        같은 답이 미리 보여야 한다."""
+        ...
+
+    def save(
+        self, owner: str, ref: str, /, *, base_version: int, content: Mapping[str, Any]
+    ) -> Any:
+        """기다리는 지점이 없다 — `closed` 를 본 뒤 저장까지 다른 일이 끼어들지 않는다."""
+        ...
+
+    async def restore(self, owner: str, ref: str, /, *, base_version: int, version: int) -> Any: ...
+
+
+@runtime_checkable
 class EditMemoPort(Protocol):
     """자동 저장 기록 — 제안서·문서 폴더의 새 파일 하나."""
 

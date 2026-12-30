@@ -43,6 +43,7 @@ writing:
   max_paragraphs: 12
   max_paragraph_chars: 1500
   mark_shared_words: 0.3     # 이보다 적으면 남기되 "원문과 견주어 보십시오" 로 표시한다
+  same_value_mark: true      # 값이 같아도 숫자·단위를 원문과 다른 글자로 적으면(2리터 ↔ 2,000mL) 표시한다. 소유자가 정한 것
   max_jobs: 2                # 동시에 쓰는 보고서 수. 나머지는 차례를 기다린다
   max_waiting: 10            # 기다리는 보고서 수. 넘으면 "잠시 뒤 다시" 로 받지 않는다
   quote_chars: 25            # 원문과 빈칸 없이 이만큼 이어서 같으면 앱이 “ ” 로 묶고 인용으로 표시한다

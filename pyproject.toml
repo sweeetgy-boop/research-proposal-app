@@ -457,7 +457,7 @@ type = "forbidden"
 source_modules = ["rra.domain.models.edit_doc", "rra.domain.rules.edit_cells",
                   "rra.domain.rules.edit_map", "rra.domain.rules.edit_conflict",
                   "rra.domain.rules.edit_slots", "rra.domain.rules.edit_tables",
-                  "rra.domain.rules.edit_grounds"]
+                  "rra.domain.rules.edit_grounds", "rra.domain.rules.edit_report"]
 forbidden_modules = ["os", "shutil", "tempfile", "yaml", "time", "datetime", "logging", "httpx"]
 allow_indirect_imports = true
 
@@ -469,7 +469,8 @@ forbidden_modules = ["rra.domain.rules.edit_tables", "rra.domain.rules.trend_rep
                      "rra.domain.rules.patents", "rra.domain.rules.promo",
                      "rra.domain.rules.slides", "rra.domain.rules.refine",
                      "rra.domain.rules.feasibility", "rra.domain.rules.report_phase",
-                     "rra.domain.rules.plans", "rra.domain.rules.plan_budget"]
+                     "rra.domain.rules.plans", "rra.domain.rules.plan_budget",
+                     "rra.domain.rules.edit_report", "rra.domain.rules.report_edit"]
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
