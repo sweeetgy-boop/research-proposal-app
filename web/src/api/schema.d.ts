@@ -2105,40 +2105,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/editor/ai/actions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Editor Rewrite Actions */
-        get: operations["editor_rewrite_actions_v1_editor_ai_actions_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/editor/{ref}/ai/rewrite": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Rewrite Editor Passage */
-        post: operations["rewrite_editor_passage_v1_editor__ref__ai_rewrite_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/editor/{ref}": {
         parameters: {
             query?: never;
@@ -4161,24 +4127,6 @@ export interface components {
             base_version: number;
             /** Base Rev */
             base_rev: number;
-        };
-        /** EditorRewriteIn */
-        EditorRewriteIn: {
-            /** Base Version */
-            base_version: number;
-            /** Base Rev */
-            base_rev: number;
-            /** Cell */
-            cell: string;
-            /** Blocks */
-            blocks: components["schemas"]["EditParagraph"][];
-            /** Action */
-            action: string;
-            /**
-             * Instruction
-             * @default
-             */
-            instruction?: string;
         };
         /** EditorVersionIn */
         EditorVersionIn: {
@@ -10482,61 +10430,6 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    editor_rewrite_actions_v1_editor_ai_actions_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-        };
-    };
-    rewrite_editor_passage_v1_editor__ref__ai_rewrite_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                ref: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["EditorRewriteIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

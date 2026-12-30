@@ -90,8 +90,10 @@ def make_settings(
     if projects_yaml is not None:
         (config / "projects.yaml").write_text(projects_yaml, encoding="utf-8")
     for name in turn_on:
+        name, _, part = name.partition(".")  # "editor.ai" = 그 파일의 ai 구획
         path = config / f"{name}.yaml"
-        text, count = re.subn(r"(?m)^enabled: false\b", "enabled: true", path.read_text("utf-8"))
+        at = rf"(?m)^({part}:\n  enabled:) false\b" if part else r"(?m)^(enabled:) false\b"
+        text, count = re.subn(at, r"\1 true", path.read_text("utf-8"))
         assert count == 1, f"{name}: 켤 스위치가 없습니다"
         path.write_text(text, encoding="utf-8")
     if core_only:

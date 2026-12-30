@@ -5569,73 +5569,6 @@
         }
       }
     },
-    "/v1/editor/ai/actions": {
-      "get": {
-        "summary": "Editor Rewrite Actions",
-        "operationId": "editor_rewrite_actions_v1_editor_ai_actions_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "title": "Response Editor Rewrite Actions V1 Editor Ai Actions Get"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/editor/{ref}/ai/rewrite": {
-      "post": {
-        "summary": "Rewrite Editor Passage",
-        "operationId": "rewrite_editor_passage_v1_editor__ref__ai_rewrite_post",
-        "parameters": [
-          {
-            "name": "ref",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Ref"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/EditorRewriteIn"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "title": "Response Rewrite Editor Passage V1 Editor  Ref  Ai Rewrite Post"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/v1/editor/{ref}": {
       "get": {
         "summary": "Open Editor",
@@ -10844,56 +10777,6 @@
           "base_rev"
         ],
         "title": "EditorRestoreIn"
-      },
-      "EditorRewriteIn": {
-        "properties": {
-          "base_version": {
-            "type": "integer",
-            "maximum": 100000.0,
-            "minimum": 0.0,
-            "title": "Base Version"
-          },
-          "base_rev": {
-            "type": "integer",
-            "maximum": 9007199254740991.0,
-            "minimum": 0.0,
-            "title": "Base Rev"
-          },
-          "cell": {
-            "type": "string",
-            "maxLength": 80,
-            "title": "Cell"
-          },
-          "blocks": {
-            "items": {
-              "$ref": "#/components/schemas/EditParagraph"
-            },
-            "type": "array",
-            "maxItems": 50,
-            "title": "Blocks"
-          },
-          "action": {
-            "type": "string",
-            "maxLength": 80,
-            "title": "Action"
-          },
-          "instruction": {
-            "type": "string",
-            "maxLength": 2000,
-            "title": "Instruction",
-            "default": ""
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "base_version",
-          "base_rev",
-          "cell",
-          "blocks",
-          "action"
-        ],
-        "title": "EditorRewriteIn"
       },
       "EditorVersionIn": {
         "properties": {

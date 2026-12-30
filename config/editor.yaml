@@ -1,6 +1,6 @@
 # 보면서 고치는 편집 화면 (ADR 0132, 계약 docs/contracts/editor.md).
 # false 로 바꾸고 API 를 다시 시작하면 꺼진다 — /v1/editor 주소는 404, 웹의 들어가는 단추도 사라지고, 저장된 글과
-# 다른 화면은 그대로다. 아래 ai.enabled 만 끄면 편집 화면은 남고 [AI로 고치기]만 사라진다.
+# 다른 화면은 그대로다. [AI로 고치기]는 아래 ai.enabled 로 따로 켜고 끈다(지금은 꺼 둔다).
 enabled: true
 
 # 저장 요청 몸통의 상한(바이트) — 이 화면의 저장 두 주소에만 쓴다. 글 칸 하나를 아래 상한까지 가득 채운 것보다
@@ -68,7 +68,7 @@ documents:
 #   min_ratio·max_ratio: 고친 글 길이 ÷ 원래 글 길이 — 벗어나면 한 번 다시 시키고, 그래도면 화면에 알린다
 # 지어낸 수치·기관·출처·실적 말투를 막는 검사는 종류와 관계없이 똑같다 (domain/rules/edit_rewrite.py).
 ai:
-  enabled: true                      # 위의 enabled 가 꺼져 있으면 이것도 꺼진다
+  enabled: false                     # 켜기 전 — 실제 AI 로 잰 결과가 기준에 못 미쳤다(ADR 0136). 켜도 위의 enabled 가 꺼져 있으면 꺼진다
   max_paragraphs: 10                 # 한 번에 고르는 문단 수
   max_chars: 4000                    # 고른 글 전체의 글자 수
   max_instruction_chars: 300         # 직접 적는 요청의 글자 수
