@@ -19,7 +19,7 @@ from rra.domain.models import slides as sl
 from rra.domain.models.edit_doc import CellState
 from rra.domain.models.form import FormColumn, FormRow, FormSection, FormSpec
 from rra.domain.models.project import WorkDoc
-from rra.domain.models.trend_report import ReportContent
+from rra.domain.models.trend_report import ReportContent, TrendSection
 from rra.domain.rules import edit_cells, refine, report_phase
 from rra.domain.rules import forms as form_rules
 from rra.domain.rules import patent_terms as terms
@@ -30,6 +30,7 @@ from rra.domain.rules import trend_report as trend
 from rra.domain.rules.edit_cells import CellRules
 from rra.domain.rules.edit_slots import (
     TEXTS,
+    Clean,
     Codec,
     Layout,
     Note,
@@ -79,11 +80,16 @@ UNREADABLE = Layout(content={}, slots=(), readable=False)
 
 
 # ── 서식 값을 그대로 두는 문서 ───────────────────────────────
-def form_slots(sections: Sequence[FormSection], rules: CellRules, at: str = "values") -> list[Slot]:
+def form_slots(
+    sections: Sequence[FormSection],
+    rules: CellRules,
+    at: str = "values",
+    clean: Clean | None = None,
+) -> list[Slot]:
     out: list[Slot] = []
     for section in sections:
         state, reason = edit_cells.form_cell(section, rules)
-        out.append(Slot(section, path=(at, section.key), state=state, reason=reason))
+        out.append(Slot(section, path=(at, section.key), state=state, reason=reason, clean=clean))
     return out
 
 
@@ -149,7 +155,7 @@ def trend_layout(doc: WorkDoc) -> Layout:
         part = parts.get(section.key)  # type: ignore[call-overload]
         if part is None:
             slots.append(_fixed(section, shown[section.key]))
-        elif not part.sentences:
+        elif not part.sentences and not _emptied(content, part):
             slots.append(_fixed(section, shown[section.key], NO_SENTENCES))
         else:
             slots.append(
@@ -167,6 +173,12 @@ def trend_layout(doc: WorkDoc) -> Layout:
         carry=("sections", "sources"),
         own_ground=True,
     )
+
+
+def _emptied(content: ReportContent, part: TrendSection) -> bool:
+    """사람이 문장을 모두 지운 구획 — 다시 열어도 잠기지 않는다. 자료를 찾지 못했거나 AI 가 실패한
+    구획은 처음부터 글이 없던 것이라 볼 수만 있다."""
+    return content.edited and part.status == "no_grounded"
 
 
 def _when_empty(content: ReportContent, key: str) -> str:
@@ -237,7 +249,7 @@ def disclosure_layout(doc: WorkDoc) -> Layout:
         content={**content, "values": pat.disclosure_shown(parsed)},
         slots=(
             _notice([pm.REVIEW_BANNER, *pat.disclosure_notices(parsed, None)]),
-            *form_slots(pat.DISCLOSURE_FORM.sections, rules),
+            *form_slots(pat.DISCLOSURE_FORM.sections, rules, clean=_one_line),
         ),
         carry=("values",),
     )
@@ -252,6 +264,9 @@ def _write_claims(raw: Any, value: Any, origins: Sequence[Origin]) -> Written:
     notes: list[Note] = []
     for n, (line, origin) in enumerate(zip(value, origins, strict=True), start=1):
         kind, refers, text = pat.read_claim(line)
+        was = old[origin.ref] if origin.ref is not None and not origin.split else None
+        if refers is None and was is not None and was.kind == "dependent" and not was.refers:
+            kind = "dependent"  # 인용이 비어 있던 종속항 — 독립항으로 바꾸지 않는다(규칙이 알린다)
         out.append({"n": n, "kind": kind, "refers": refers, "text": text})
         before = old[origin.ref].refers if origin.ref is not None else None
         if refers is not None and refers == before and moved.get(refers) != refers:

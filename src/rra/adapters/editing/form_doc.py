@@ -29,10 +29,10 @@ from rra.domain.rules import edit_cells, edit_map, edit_slots
 from rra.domain.rules.edit_slots import Layout
 from rra.domain.rules.project_ids import is_doc_id
 
-ALTERED = "{cells}: 이 글은 저장하면 내용이 달라져 저장하지 않았습니다. {hint}"
+ALTERED = "저장하면 글이 달라져 저장하지 않았습니다 — {what} {hint}"
 ALTERED_HINT = "글을 고친 뒤 다시 저장해 주십시오."
 NOT_RESTORED = (
-    "이 버전으로 되돌리면 달라지는 칸이 있어 되돌리지 않았습니다({cells}). "
+    "이 버전으로 되돌리면 글이 달라져 되돌리지 않았습니다 — {what} "
     "이전 버전을 열어 필요한 글을 옮겨 주십시오."
 )
 OTHER_DRAFT = (
@@ -120,9 +120,10 @@ class FormDocEditor:
         altered = self._differs(self.show(base, change).cells, base.raw, checked)
         if altered:
             slots = self.profiles[base.doc.kind](base.raw).slots
-            hints = [s.hint for s in slots if s.hint and s.section.key in altered]
+            keys = {c.key for c, _ in altered}
+            hints = [s.hint for s in slots if s.hint and s.section.key in keys]
             hint = hints[0] if hints else ALTERED_HINT
-            raise EditRefused(ALTERED.format(cells=", ".join(altered.values()), hint=hint))
+            raise EditRefused(ALTERED.format(what=edit_slots.altered(altered), hint=hint))
         return self._store(owner, ref, base, checked)
 
     async def restore(
@@ -150,7 +151,7 @@ class FormDocEditor:
         checked = self._checked(judged, content, guard)
         lost = self._differs(old.doc.cells, base.raw, checked)
         if lost:
-            raise EditRefused(NOT_RESTORED.format(cells=", ".join(lost.values())))
+            raise EditRefused(NOT_RESTORED.format(what=edit_slots.altered(lost)))
         return self._store(owner, ref, base, checked)
 
     def _checked(
@@ -162,11 +163,13 @@ class FormDocEditor:
 
     def _differs(
         self, wanted: Sequence[EditCell], doc: WorkDoc, content: dict[str, Any]
-    ) -> dict[str, str]:
-        """저장 규칙을 지난 뒤 글이 달라지는 고칠 수 있는 칸 {key: 이름}."""
+    ) -> list[tuple[EditCell, EditCell]]:
+        """저장 규칙을 지난 뒤 글이 달라지는 고칠 수 있는 칸 — (쓴 칸, 저장될 칸)."""
         after = self._cells(doc.model_copy(update={"content": content}))
         gone = edit_map.changed_cells(after, wanted)
-        return {c.key: c.title for c in wanted if c.key in gone}
+        made = {c.key: c for c in after}
+        empty: dict[str, Any] = {"blocks": []}
+        return [(c, made.get(c.key) or c.model_copy(update=empty)) for c in wanted if c.key in gone]
 
     def _store(self, owner: str, ref: str, base: EditBase, checked: dict[str, Any]) -> int:
         try:

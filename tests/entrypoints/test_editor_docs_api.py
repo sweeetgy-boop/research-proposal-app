@@ -12,7 +12,8 @@ import json
 
 import pytest
 
-from rra.domain.models.edit_doc import EditorSettings
+from rra.application.ports.editable_doc import EditRefused
+from rra.domain.models.edit_doc import EditorSettings, EditParagraph, EditRun
 from rra.domain.models.patents import REVIEW_BANNER
 from rra.domain.models.project import DocKind
 from rra.domain.rules.patents import DISCLOSURE_BLANK_KEYS, DISCLOSURE_HINTS
@@ -20,13 +21,14 @@ from tests.entrypoints.editor_doc_cases import CASES, PERSONAL, REPORT_VALUES, C
 from tests.entrypoints.editor_helpers import (
     body,
     cell,
+    drafted,
     editor_app,
     editor_settings,
     opened,
     para,
     texts,
 )
-from tests.entrypoints.test_editor_api import hwpx_lines, post, put
+from tests.entrypoints.test_editor_api import hwpx_lines, make_plan, post, put
 from tests.entrypoints.test_projects_api import client_for, guest, staff
 
 # 편집 화면을 열지 않는 종류와 까닭 (ADR 0136)
@@ -309,6 +311,125 @@ async def test_what_the_rules_refuse_is_said_in_their_words(c, kind, refused):
     assert (await opened(c, h, ref))["version"] == 1
 
 
+# ── ④-2 눈에 잘 안 보이는 글자 ─────────────────────────────
+UNSEEN = {
+    "두 칸": "가  나",
+    "NBSP": "가\u00a0나",
+    "탭": "가\t나",
+    "줄바꿈": "가\n나",
+    "앞뒤": " 가 나 ",
+}
+
+
+async def write_in(c, h, ref, key: str, odd: str) -> None:
+    """칸 하나의 있는 글 뒤에 이어 적고 자동 저장·[저장] 한다 — 거절이 없고 다시 연 글이 같다."""
+    doc = await opened(c, h, ref)
+    x = cell(doc, key)
+    blocks = copy.deepcopy(x["blocks"])
+    if x["shape"] == "table":
+        if not blocks[0]["rows"]:
+            blocks[0]["rows"] = [{"cells": {}}]
+        row, name = blocks[0]["rows"][0]["cells"], blocks[0]["columns"][-1]["key"]
+        row[name] = (row.get(name) or "말") + odd
+        sent = [row[name]]
+    else:
+        own = [b for b in blocks if b["kind"] == "paragraph" and not b["locked"]]
+        if not own:
+            own = [para("말")]
+            blocks = own + blocks
+        first = "".join(r["text"] for r in own[0]["runs"])
+        own[0]["runs"] = [{"text": first + odd}]
+        sent = ["".join(r["text"] for r in b["runs"]) for b in own]
+    r = await put(c, h, ref, body(doc, {key: blocks}))
+    assert r.status_code == 200, (key, odd, r.text)
+    doc = await opened(c, h, ref)
+    r = await post(c, h, ref, body(doc))
+    assert r.status_code == 200, (key, odd, r.text)
+    assert r.json()["saved"], (key, odd)
+    now = cell(await opened(c, h, ref), key)
+    got = said(now) if now["shape"] == "table" else texts(now)
+    whole = "".join("".join(got).split())
+    assert "".join("".join(sent).split()) in whole, (key, odd, got)  # 빈칸 말고는 그대로
+
+
+@pytest.mark.parametrize("name", UNSEEN)
+@pytest.mark.parametrize("kind", KINDS)
+async def test_odd_spaces_never_stop_a_save(c, kind, name):
+    h = await staff(c)
+    for key in sorted(CASES[kind].editable):
+        ref = await make(c, h, kind)
+        if cell(await opened(c, h, ref), key)["shape"] != "choice" and key != "reference_signs":
+            if name == "줄바꿈" and key in CASES[kind].no_new:
+                continue  # 줄바꿈은 문단 나눔 — 출처 없는 새 문장이라 규칙이 까닭을 말하며 거절한다
+            await write_in(c, h, ref, key, UNSEEN[name])
+
+
+async def test_the_refusal_says_which_cell_and_what_would_change(c, monkeypatch):
+    """규칙이 글을 바꿔 버리면 저장하지 않는다 — 어느 칸의 무엇이 달라지는지 말한다."""
+    h = await staff(c)
+    ref = await make(c, h, "invention_disclosure")
+    ctx = c._transport.app.state.api_context
+    name, rule = ctx.doc_guards["invention_disclosure"]
+
+    def alters(doc, content, who):
+        out = copy.deepcopy(rule(doc, content, who))
+        lines = out["values"]["solution"]
+        out["values"]["solution"] = [t.replace("센터미터", "cm") for t in lines]
+        return out
+
+    monkeypatch.setitem(ctx.doc_guards, "invention_disclosure", (name, alters))
+    doc = await opened(c, h, ref)
+    text = [para("배수로의 물 높이를 오 센터미터 단위로 나누어 살핀다.")]
+    r = await post(c, h, ref, body(doc, {"solution": text}))
+    assert r.status_code == 422, r.text
+    said_ = r.json()["detail"]
+    assert cell(doc, "solution")["title"] in said_ and "센터미터" in said_ and "“" in said_
+    assert "cm" in said_ and "solution" not in said_
+    assert stored(c, ref) == CASES["invention_disclosure"].content
+    # 되돌리기도 같다 — 규칙이 이전 버전의 글을 바꿔 버리면 되돌리지 않는다
+    monkeypatch.setitem(ctx.doc_guards, "invention_disclosure", (name, rule))
+    assert (await post(c, h, ref, body(doc, {"solution": text}))).json()["version"] == 2
+    doc = await opened(c, h, ref)
+    r = await post(c, h, ref, body(doc, {"solution": [para("수위를 잰다.")]}))
+    assert r.json()["version"] == 3
+    monkeypatch.setitem(ctx.doc_guards, "invention_disclosure", (name, alters))
+    kept = stored(c, ref)
+    now = await opened(c, h, ref)
+    move = {"version": 2, "base_version": 3, "base_rev": now["rev"]}
+    r = await c.post(f"/v1/editor/{ref}/restore", headers=h, json=move)
+    assert r.status_code == 422 and "되돌리지 않았습니다" in r.json()["detail"], r.text
+    assert cell(doc, "solution")["title"] in r.json()["detail"] and "cm" in r.json()["detail"]
+    assert stored(c, ref) == kept
+
+
+async def test_nothing_is_saved_without_the_rule_of_its_kind(c):
+    """저장 규칙을 넘겨받지 못하면 저장도 되돌리기도 하지 않는다."""
+    h = await staff(c)
+    ref = await make(c, h, "slides")
+    ctx = c._transport.app.state.api_context
+    desk, owner = ctx.services["editor"].desk, ctx.projects.find_doc_owner(ref)
+    editor = next(d for d in desk.docs if d.handles(ref))
+    base = await editor.read(owner, ref)
+    key = sorted(CASES["slides"].editable)[0]
+    blocks = [EditParagraph(id="n:1", runs=[EditRun(text="새 글머리다.")])]
+    change = editor.convert(base, {key: blocks})
+    assert change.cells
+    with pytest.raises(EditRefused):
+        await editor.save(owner, ref, base, change)
+    with pytest.raises(EditRefused):
+        await editor.restore(owner, ref, base, 1)
+    assert stored(c, ref) == CASES["slides"].content
+
+
+@pytest.mark.parametrize("name", UNSEEN)
+async def test_odd_spaces_in_the_proposal_and_the_plan(c, name):
+    h = await staff(c)
+    for ref in (await drafted(c, h), await make_plan(c, h)):
+        for x in (await opened(c, h, ref))["cells"]:
+            if x["state"] == "editable" and x["shape"] != "choice":
+                await write_in(c, h, ref, x["key"], UNSEEN[name])
+
+
 # ── ⑤ 충돌 ────────────────────────────────────────────────
 @pytest.mark.parametrize("kind", KINDS)
 async def test_a_stale_screen_is_told_not_overwritten(c, kind):
@@ -489,6 +610,25 @@ async def test_a_version_from_before_a_remake_is_not_restored_in_part(c):
     assert stored(c, ref) == content
 
 
+async def test_an_emptied_section_is_not_locked(c):
+    """구획을 비워 저장해도 다시 열면 고칠 수 있는 칸이다 — 처음부터 글이 없던 구획만 잠긴다."""
+    h = await staff(c)
+    ref = await make(c, h, "trend_report")
+    for key in ("domestic", "summary", "implications"):
+        doc = await opened(c, h, ref)
+        r = await post(c, h, ref, body(doc, {key: []}))
+        assert r.status_code == 200 and r.json()["saved"], r.text
+        now = await opened(c, h, ref)
+        x = cell(now, key)
+        assert x["state"] == "editable" and x["blocks"] == [] and x["empty"], key
+        assert by_state(now, "fixed") == CASES["trend_report"].locked
+    # 비운 채 다시 [저장]하면 바뀐 것이 없고, 출처를 모르는 글은 전과 같은 말로 거절한다
+    r = await post(c, h, ref, body(now, {"domestic": []}))
+    assert r.status_code == 200 and r.json()["saved"] is False
+    r = await post(c, h, ref, body(now, {"domestic": [para("출처를 모르는 글이다.")]}))
+    assert r.status_code == 422 and "출처 번호가 없는 문장" in r.json()["detail"]
+
+
 # ── 청구항 ────────────────────────────────────────────────
 async def test_claims_keep_their_reference_and_say_when_numbers_move(c):
     h = await staff(c)
@@ -524,6 +664,36 @@ async def test_pasted_claim_numbers_are_dropped_and_told(c):
         "refers": 1,
         "text": "덮개를 둔 장치.",
     }
+
+
+async def test_a_dependent_claim_without_a_reference_is_not_made_independent(c):
+    """인용이 비어 있는 종속항(옛 자료) — 다른 항을 고쳐도 말없이 독립항이 되지 않는다. 저장 규칙이
+    어느 항인지 말하고, 인용을 적거나 그 문단을 새로 쓰면 저장된다."""
+    h = await staff(c)
+    content = copy.deepcopy(CASES["patent_spec"].content)
+    content["claims"][2]["refers"] = None
+    ref = await make(c, h, "patent_spec", content)
+    doc = await opened(c, h, ref)
+    one, two, three = cell(doc, "claims")["blocks"]
+    first = {**one, "runs": [{"text": "감지부와 덮개를 둔 점검 장치."}]}
+    r = await post(c, h, ref, body(doc, {"claims": [first, two, three]}))
+    assert r.status_code == 422 and "청구항 3번" in r.json()["detail"], r.text
+    assert stored(c, ref) == content
+    cited_ = {**three, "runs": [{"text": "제2항에 있어서, 값을 알리는 점검 장치."}]}
+    r = await post(c, h, ref, body(doc, {"claims": [first, two, cited_]}))
+    assert r.status_code == 200, r.text
+    assert [(x["kind"], x["refers"]) for x in stored(c, ref)["claims"]] == [
+        ("independent", None),
+        ("dependent", 1),
+        ("dependent", 2),
+    ]
+    # 인용이 있던 종속항에서 사람이 인용을 지우면 독립항이다
+    doc = await opened(c, h, ref)
+    one, two, three = cell(doc, "claims")["blocks"]
+    free = {**three, "runs": [{"text": "값을 알리는 점검 장치."}]}
+    r = await post(c, h, ref, body(doc, {"claims": [one, two, free]}))
+    assert r.status_code == 200, r.text
+    assert stored(c, ref)["claims"][2]["kind"] == "independent"
 
 
 async def test_the_sign_check_runs_again_on_save(c):

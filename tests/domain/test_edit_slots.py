@@ -7,7 +7,7 @@ import copy
 import pytest
 
 from rra.composition import build_forms
-from rra.domain.models.edit_doc import CellState, EditAllow, EditParagraph, EditRun
+from rra.domain.models.edit_doc import CellState, EditAllow, EditCell, EditParagraph, EditRun
 from rra.domain.models.form import FormColumn, FormRow, FormSection
 from rra.domain.models.patents import PatentsSettings
 from rra.domain.models.project import WorkDoc
@@ -242,3 +242,54 @@ def test_a_claim_line_reads_back_as_written(line, want):
 )
 def test_other_ways_of_citing_are_not_guessed(line):
     assert pat.read_claim(line)[:2] == ("independent", None)
+
+
+# ── 무엇이 달라지는지 말하기 ────────────────────────────────
+def lines_cell(*lines: str, title="목적") -> EditCell:
+    blocks = [p(t, f"n:{i}") for i, t in enumerate(lines)]
+    return EditCell(key="goal", title=title, state=CellState.EDITABLE, shape="lines", blocks=blocks)
+
+
+@pytest.mark.parametrize(
+    ("wrote", "made", "says"),
+    [
+        (("가  나",), ("가 나",), "목적: “가  나” 부근의 띄어쓰기가 바뀝니다."),
+        (("물이 5센티 찬다",), ("물이 5cm 찬다",),
+         "목적: “물이 5센티 찬다”이(가) “물이 5cm 찬다”(으)로 바뀝니다."),
+        (("첫째다.", "둘째다."), ("첫째다.",), "목적: “둘째다.”이(가) 빠집니다."),
+        (("첫째다.",), (), "목적: “첫째다.”이(가) 빠집니다."),
+        (("가",), ("가", "나"), "목적: 줄이나 꾸밈이 바뀝니다."),
+        (("앞말이 아주아주 길게 이어지는 문장의 끝이 다",),
+         ("앞말이 아주아주 길게 이어지는 문장의 끝이다",),
+         "목적: “…이어지는 문장의 끝이 다” 부근의 띄어쓰기가 바뀝니다."),
+    ],
+)  # fmt: skip
+def test_it_says_what_would_change(wrote, made, says):
+    assert slots.altered([(lines_cell(*wrote), lines_cell(*made))]) == says
+
+
+def test_many_changed_cells_are_counted_not_listed():
+    pair = (lines_cell("가"), lines_cell("나"))
+    said = slots.altered([pair] * (slots.MAX_TOLD + 2))
+    assert said.count("목적:") == slots.MAX_TOLD and said.endswith("그 밖에 2칸")
+
+
+def test_a_one_line_value_is_squeezed_before_it_is_shown_as_saved():
+    """한 줄 항목은 값의 모양이 띄어쓰기를 하나로 만든다 — 저장한 뒤 알게 되지 않게 먼저 맞춘다."""
+    section = FormSection(key="title", title="제목", kind="text")
+    layout = Layout(content={"title": "가"}, slots=(Slot(section, path=("title",)),))
+    done = run(layout, {"title": [p("가  나\u00a0 다")]})
+    assert done.content["title"] == "가 나 다"
+    assert [b.runs[0].text for b in done.cells["title"]] == ["가 나 다"]
+    assert done.notices == []
+
+
+def test_the_same_bullet_keeps_its_stored_item():
+    """글만 고치는 목록 — 같은 글은 저장된 항목(딸린 값까지)이고 바뀐 글만 새 항목이다."""
+    raw = [
+        {"text": "가", "basis": "p1"},
+        {"text": "가", "basis": "p2"},
+        {"text": "나", "basis": "p3"},
+    ]
+    made = slots.TEXTS.write(raw, ["나", "가", "다", "가"], []).raw
+    assert made == [raw[2], raw[0], {"text": "다"}, raw[1]]

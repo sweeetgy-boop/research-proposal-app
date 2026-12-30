@@ -274,16 +274,22 @@ def _origins(blocks: Sequence[EditBlock], version: int, key: str) -> list[Origin
     return out
 
 
+def _one_line(_: str, text: str) -> str:
+    """한 줄 항목의 값(`forms.normalize_value`)과 같은 띄어쓰기."""
+    return " ".join(text.split())
+
+
 def _cleaned(
     slot: Slot, value: Any, blocks: Sequence[EditBlock]
 ) -> tuple[Any, list[EditBlock], list[EditNotice]]:
     """저장 규칙이 지울 것을 먼저 지운다 — 화면에 약속한 글과 저장된 글이 같도록."""
-    if slot.clean is None or slot.section.kind in ("choice", "blank"):
+    rule = slot.clean or (_one_line if slot.section.kind == "text" else None)
+    if rule is None or slot.section.kind in ("choice", "blank"):
         return value, list(blocks), []
     notices: list[EditNotice] = []
 
     def clean(column: str, text: str, block: str) -> str:
-        made = slot.clean(column, text)  # type: ignore[misc]
+        made = rule(column, text)
         if len(edit_map.letters(made)) < len(edit_map.letters(text)):
             notices.append(
                 EditNotice(
@@ -313,6 +319,46 @@ def _cleaned(
             kept.append(b.model_copy(update={"runs": edit_map.runs_of(text)}))
     texts = [edit_map.plain(b.runs) for b in kept if isinstance(b, EditParagraph)]
     return (texts if slot.section.kind == "paragraphs" else " ".join(texts)), kept, notices
+
+
+# ── 달라지는 글 ────────────────────────────────────────────
+_NEAR = 12  # 달라지는 자리 앞뒤로 보일 글자 수
+MAX_TOLD = 3
+
+
+def altered(cells: Sequence[tuple[EditCell, EditCell]]) -> str:
+    """저장하면 글이 달라지는 칸과 **무엇이 달라지는지** — (쓴 칸, 저장될 칸) 들."""
+    told = [f"{a.title}: {_difference(a, b)}" for a, b in cells[:MAX_TOLD]]
+    if len(cells) > MAX_TOLD:
+        told.append(f"그 밖에 {len(cells) - MAX_TOLD}칸")
+    return " / ".join(told)
+
+
+def _difference(wanted: EditCell, made: EditCell) -> str:
+    was, now = (edit_map.text_of(c.blocks).splitlines() for c in (wanted, made))
+    if len(now) < len(was) and (gone := [line for line in was if line not in now]):
+        return f"“{_near(gone[0], 0, 0)}”이(가) 빠집니다."
+    for a, b in zip(was, now, strict=False):
+        if a == b:
+            continue
+        start = next((i for i, (x, y) in enumerate(zip(a, b, strict=False)) if x != y), None)
+        start = min(len(a), len(b)) if start is None else start
+        if edit_map.letters(a) == edit_map.letters(b):
+            return f"“{_near(a, start, start)}” 부근의 띄어쓰기가 바뀝니다."
+        tail = 0
+        while tail < min(len(a), len(b)) - start and a[-1 - tail] == b[-1 - tail]:
+            tail += 1
+        return (
+            f"“{_near(a, start, len(a) - tail)}”이(가) “{_near(b, start, len(b) - tail)}”(으)로 "
+            "바뀝니다."
+        )
+    return "줄이나 꾸밈이 바뀝니다."
+
+
+def _near(text: str, start: int, end: int) -> str:
+    """달라지는 자리와 그 앞뒤 — 잘린 쪽에 말줄임표."""
+    left, right = max(0, start - _NEAR), min(len(text), min(end, start + 2 * _NEAR) + _NEAR)
+    return "…" * (left > 0) + text[left:right].strip() + "…" * (right < len(text))
 
 
 # ── 딸린 값이 있는 꼴 ──────────────────────────────────────
@@ -385,6 +431,7 @@ __all__ = [
     "SlotMissing",
     "SlotsEdit",
     "Written",
+    "altered",
     "apply",
     "cells",
     "filled",
