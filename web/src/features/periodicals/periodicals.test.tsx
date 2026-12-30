@@ -338,6 +338,7 @@ describe("만드는 화면", () => {
     made_from: [],
     plan: null,
     cover_work: { topics: [{ id: "t1", title: "주제", subtitle: "", reason: "", palette: "" }], topic: "t1", title: "옛 제목", subtitle: "", image: "", palette: "", strip: null, images: [], drawn: 0 },
+    cover_suggested: false,
     pictures_left: 6,
     cost: { pictures_usd: 0, pictures: 0, unpriced_pictures: 0, text_usd: 0, unpriced_calls: 0 },
     content: weekly,
@@ -433,6 +434,27 @@ describe("만드는 화면", () => {
     expect(calls.filter((c) => c.url.endsWith("/ai/compare"))).toHaveLength(1);
     expect(screen.getByRole("button", { name: "멈추기" })).toBeEnabled();
     screen.getAllByRole("checkbox", { name: /원문을 보고 맞는 것을/ }).forEach((c) => expect(c).toBeDisabled());
+  });
+
+  it("찾은 소식의 요약은 출처 목록의 그 자리로 간다 — 다시 물을 수는 없다", async () => {
+    await open({ [url]: { ...comparing([compared("unread", { slot: "items.n1", label: "소식의 요약", text: "지어낸 요약이다", sources: ["n1"] })]), picks: ["n1"] } });
+    await go(/확정하고 발행/);
+    const box = screen.getByRole("region", { name: "원문과 견주기" });
+    expect(box).toHaveTextContent("원문을 다시 읽지 못해 이 요약과만 견주었습니다. 원문을 직접 확인해 주십시오.");
+    expect(within(box).queryByRole("list", { name: "다르다고 본 까닭" })).toBeNull();
+    expect(within(box).queryByRole("button", { name: /다시 견주기/ })).toBeNull();
+    await userEvent.click(within(box).getByRole("button", { name: "출처 보기 — 소식의 요약" }));
+    await waitFor(() => expect(document.activeElement?.id).toBe("slot-items_n1"));
+    expect(screen.getByTestId("step-edit")).toBeVisible();
+    expect(screen.getByRole("textbox", { name: /자료의 제목/ })).toHaveValue("지어낸 자료");
+  });
+  it("AI 가 미리 채운 표지 제목은 고르기 전이라고 알린다", async () => {
+    const said = /AI가 첫 후보로 채워 둔 제목입니다/;
+    await open({ [url]: { ...making, cover_suggested: true, cover_work: { ...making.cover_work, topic: "" } } });
+    await go(/표지 고르기/);
+    expect(screen.getByText(said)).toBeVisible();
+    await userEvent.type(within(screen.getByTestId("step-cover")).getByLabelText("제목"), "새");
+    expect(screen.queryByText(said)).toBeNull();
   });
 
   it("저장하지 않은 글이 있으면 확정도 AI 제안 확인도 할 수 없다", async () => {

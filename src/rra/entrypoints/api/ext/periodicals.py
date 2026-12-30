@@ -238,6 +238,7 @@ def _maker(prefix: str, issue: Issue, desk: Any, can_make: bool) -> dict[str, An
         "made_from": [m.model_dump(mode="json") for m in issue.made_from],
         "plan": issue.plan.model_dump(mode="json") if issue.plan else None,
         "cover_work": cover,
+        "cover_suggested": flow.title_suggested(issue.cover),
         "pictures_left": flow.pictures_left(issue, cfg),
         "cost": {
             "pictures_usd": spent,

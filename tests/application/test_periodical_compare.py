@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from rra.adapters.fake.periodicals import FakePeriodicalSource
 from rra.application.ports.llm_cost import CostTally
 from rra.application.ports.periodical_rewrite import PeriodicalRewritePort
 from rra.application.ports.periodical_writer import Spending
@@ -24,6 +25,7 @@ from rra.domain.models.periodical_content import NewsRow, Sentence, WeeklyConten
 from rra.domain.rules import periodical_compare as rules
 from rra.domain.rules import periodical_flow as flow
 from rra.domain.rules import periodical_text as texts
+from rra.domain.rules.periodical_compare_plant import is_planted
 from rra.domain.rules.periodical_items import Entry
 from rra.domain.rules.report_checks import Doubt
 from tests.periodicals import OWNER, desk, news, ready, settings
@@ -33,15 +35,20 @@ ON = CFG.model_copy(update={"compare": CFG.compare.model_copy(update={"enabled":
 
 
 class Compare:
-    """글에 든 말로 답을 정한다."""
+    """글에 든 말로 답을 정한다. 앱이 끼운 글은 알아챈다 — `fooled` 면 그것도 같다고 한다."""
 
-    def __init__(self, wrong=(), silent=()):
+    def __init__(self, wrong=(), silent=(), fooled=False):
         self.wrong, self.silent, self.calls = tuple(wrong), tuple(silent), []
+        self.fooled, self.planted = fooled, []
 
     async def compare(self, items):
-        self.calls.append(items)
+        self.calls.append([i for i in items if not is_planted(i)])
+        self.planted += [i.sentence for i in items if is_planted(i)]
         out = {}
         for n, i in enumerate(items):
+            if is_planted(i):
+                out[n] = [] if self.fooled else [Doubt("ai_negation", "", "")]
+                continue
             if any(w in i.sentence for w in self.silent):
                 continue
             bad = any(w in i.sentence for w in self.wrong)
@@ -163,7 +170,11 @@ async def test_a_turned_sentence_is_rewritten_once_and_the_true_one_stays(kind, 
     def answer(prompt):
         rows = re.findall(r'<s id="(s\d+)"[^>]*>(?:<b>.*?</b> )?(.*?)</s>', prompt)
         found = [{"kind": kind, "mine": turned, "quote": source}]
-        return {"answers": [{"s": i, "found": found if t == turned else []} for i, t in rows]}
+        return {
+            "answers": [
+                {"s": i, "found": [] if t in ("가상 소식", source) else found} for i, t in rows
+            ]
+        }
 
     fix = Voice(lambda prompt: {"answers": [{"s": "s1", "text": source}]})
     base = texts.ground([news(1, source), news(2, "다른 소식이다.")], CFG)
@@ -265,7 +276,8 @@ def on_desk(compare, rewrite=None, meter=None, **more):
 async def test_a_written_issue_is_compared_and_only_the_cover_is_left():
     d = on_desk(compare := Compare())
     i = await ready(d)
-    assert len(compare.calls) == 1 and i.compared and {c.state for c in i.compared} == {"same"}
+    assert len(compare.calls) == 2  # 고른 소식의 요약, 쓴 글
+    assert i.compared and {c.state for c in i.compared} == {"same"}
     with pytest.raises(CannotFix) as e:
         await d.fix(OWNER, i.id, base_version=i.version)
     assert [p.code for p in e.value.problems] == ["compare_needed"]
@@ -408,3 +420,90 @@ async def test_a_summary_not_compared_waits_for_the_person():
 def test_the_parts_fit_their_ports():
     assert isinstance(real_compare(dict), SentenceComparePort)
     assert isinstance(RewritePeriodicalTexts(Voice(dict), "", 1), PeriodicalRewritePort)
+
+
+# ── 끼운 글과 다시 읽지 못한 본문 ──────────────────────────
+async def test_an_ai_that_says_all_the_same_is_not_believed():
+    done = await (c := comparer(compare := Compare(fooled=True))).written(
+        content("모든 곳이 썼다."), BASE, Spending()
+    )
+    assert {r.state for r in done.results.values()} == {"unknown"} and compare.planted
+    assert bodies(done.content) == ["모든 곳이 썼다."] and c.counts.distrusted == 1
+    d = on_desk(compare := Compare(fooled=True))
+    i = await ready(d)
+    assert {c.state for c in i.compared} == {"unknown"}
+    shown = f"{i.model_dump_json()} {d.store.job(i.id)} {d.compared(i)}"
+    assert compare.planted and not any(t in shown for t in compare.planted)
+    with pytest.raises(CannotFix) as e:
+        await d.fix(OWNER, i.id, base_version=i.version)
+    assert not any(t in str(e.value.problems) for t in compare.planted)
+
+
+async def test_a_sentence_after_one_that_was_left_out_is_asked_again():
+    row = content("모든 곳이 썼다.").news[0]
+    row.body.append(Sentence(text="그래서 공구를 써 보았다.", sources=["n1"]))
+    c = comparer(compare := Compare(["모든"]))
+    done = await c.written(WeeklyContent(news=[row]), BASE, Spending())
+    assert bodies(done.content) == ["그래서 공구를 써 보았다."]
+    assert compare.sentences[-1] == ["그래서 공구를 써 보았다."]
+    assert all(q.key in done.results for q in rules.questions(done.content, BASE))
+
+
+class Unreadable(FakePeriodicalSource):
+    async def read(self, item):
+        return ""
+
+
+async def test_what_could_not_be_read_again_is_told_and_waits_for_the_person():
+    d = on_desk(Compare(), sources={"fake": Unreadable()})
+    i = await ready(d)
+    rows = [r for r in d.compared(i)[0] if r.result.state == "unread"]
+    assert rows and all(r.slot.startswith("items.") and r.label == "소식의 요약" for r in rows)
+    await d.do(OWNER, i.id, Step("compare"))
+    i = d.get(i.id)
+    with pytest.raises(CannotFix) as e:
+        await d.fix(OWNER, i.id, base_version=i.version)
+    assert len(e.value.problems) == len(rows)
+    assert all("본문을 다시 읽지 못해 요약과만" in p.text for p in e.value.problems)
+    i = d.confirm_compared(
+        OWNER, i.id, base_version=i.version, keys=[r.key for r in rows], checked=True
+    )
+    assert (await d.fix(OWNER, i.id, base_version=i.version)).status == "fixed"
+    job = await on_and_write(d, i)
+    assert any(f"{len(rows)}건" in n and "다시 읽지 못해" in n for n in job.notices)
+
+
+async def on_and_write(d, i):
+    d = on_desk(Compare(), sources={"fake": Unreadable()})
+    i = await ready(d)
+    return await d.do(OWNER, i.id, Step("write", replace=True))
+
+
+async def test_the_summaries_of_picked_items_are_compared_with_the_body_before_writing():
+    base = await ready(on_desk(Compare()))
+    said = {x.id: x.summary for x in base.items if x.id in base.picks and x.summary}
+    first, *_ = said.values()
+    # 한 번 다시 써도 다르면 비운다
+    d = on_desk(compare := Compare([first]), Rewrite(lambda t: first))
+    i = await ready(d)
+    picked = {x for x in compare.sentences[0]}
+    assert picked == set(said.values())  # 고른 소식만, 글보다 먼저
+    assert first not in {x.summary for x in i.items if x.id in i.picks}
+    job = await d.do(OWNER, i.id, Step("write", replace=True))
+    assert first not in str(job.notices)
+    # 다시 쓴 요약이 맞으면 그것을 남긴다
+    d = on_desk(Compare([first]), Rewrite(lambda t: "지어낸 안전 지침은 기록 방식도 정했다."))
+    i = await ready(d)
+    assert "지어낸 안전 지침은 기록 방식도 정했다." in {x.summary for x in i.items}
+    # 답이 없으면 담당자가 본다
+    d = on_desk(Compare(silent=[first]))
+    i = await ready(d)
+    assert first in {r.text for r in d.compared(i)[0] if r.slot.startswith("items.")}
+
+
+async def test_the_counts_for_measuring():
+    c = comparer(Compare(["모든"]), Rewrite(lambda t: "모든 곳이다."), Meter(0.02))
+    await c.written(content("모든 정비소가 썼다."), BASE, Spending())
+    n = c.counts
+    assert (n.asked, n.different, n.rewritten, n.dropped, n.unknown) == (3, 2, 1, 1, 0)
+    assert (n.packs, n.distrusted) == (2, 0) and n.usd == pytest.approx(0.06)

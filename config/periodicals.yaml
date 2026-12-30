@@ -6,10 +6,11 @@ masthead: 철도 연구동향
 department: 철도연구원 기술연구처
 
 lanes:                      # 갈래 — 찾는 차례이자, 두 갈래에 걸친 자료가 남는 차례
-  - {id: news, label: 뉴스·정책, reprinted: true}  # 여러 부처가 함께 낸 보도자료를 하나로
-  - {id: domestic, label: 국내 연구}
-  - {id: overseas, label: 국외 연구, abroad: true}  # 마지막 쪽에 "해외 기관의 수치" 를 밝힌다
-  - {id: patent, label: 특허}
+  # share: 기본 선택에서 먼저 채우는 몫(있을 때). max_picks: 기본 선택의 상한 — 사람은 더 고를 수 있다
+  - {id: news, label: 뉴스·정책, share: 0.6, reprinted: true}  # 여러 부처가 함께 낸 보도자료를 하나로
+  - {id: domestic, label: 국내 연구, max_picks: 2}
+  - {id: overseas, label: 국외 연구, max_picks: 2, abroad: true}  # 마지막 쪽에 "해외 기관의 수치" 를 밝힌다
+  - {id: patent, label: 특허, max_picks: 1}
 
 fields:                     # 분야 — 분야별 소식의 차례. keywords 는 분야 가르기에 쓴다. 찾는 말은 자료원의 options 에 있다
   - {id: policy, label: 정책, keywords: [철도 정책, 철도 계획, 기본계획, 예비타당성, 개정, 지원사업, railway policy, rail policy, rulemaking]}
@@ -157,6 +158,13 @@ find:
   seconds_per_source: 90    # 자료원은 이 안에 받은 데까지 돌려준다
   same_title_days: 3        # 제목이 같으면 발행일이 이만큼 차이 나도 한 소식
   summary_batch: 8
+  summarize: 30             # 규칙 점수로 추린 이만큼만 요약한다. 나머지는 제목·링크 — 고르면 글을 쓸 때 요약한다
+  # 제목에 이 말이 있으면 먼저 본다
+  ahead: [사고조사, 종합대책, 종합계획, 기본계획, near miss, accident, investigation, derailment]
+  # 제목에 이 말이 있으면 행정 공고로 보아 뒤로 돌린다
+  behind: [docket, miscellaneous, qualification, certification, hours of service, petition,
+           request to amend, amendments to, information collection, comment period, 설명회, 채용, 입찰, 인사발령,
+           공청회, 説明会, パブリックコメント]
   # 소식의 뜻을 바꾸는 말 — 두 제목 가운데 하나에만 있으면 "같은 소식일 수 있음" 을 알리지 않고, 출처
   # 제목을 고칠 때 뺄 수 없다
   turned_words: [연기, 중단, 취소, 철회, 재개, 무산, 재추진, 보류, 유보, 백지화, 번복, 정정, 해명, 반박, 지연, 폐지, 변경, 재검토]
@@ -170,6 +178,7 @@ entry:                      # 담당자가 직접 넣는 자료 — 앱은 그 �
 
 weekly:
   highlights: 3
+  news: 5                   # 분야별 소식의 건수. 한눈에·핵심 기사에 나온 소식은 다시 싣지 않는다
   palette: navy
   default_image: periodicals/cover3d.jpg
   cover_title_chars: 7      # 한 줄에 한글 7자(빈칸 포함)까지 들어간다. 없으면 text 의 값
@@ -201,10 +210,20 @@ schedule:                   # 예약 실행 — 한국 시간. 기간이 끝난 
 
 text:
   sentence_chars: 120
+  highlight_chars: 100      # 한눈에 한 건의 본문 — 세 건이 한 쪽에 들어가는 길이
+  news_chars: 130           # 분야별 소식 한 건의 본문
   copied_chars: 30          # 요약이 본문과 이만큼 그대로 겹치면 버린다 (띄어쓰기 빼고)
   word_chars: 6             # 큰 숫자 대신 쓰는 낱말
   cover_title_chars: 10
   cover_subtitle_chars: 30
+
+# 쓴 글과 고친 글의 뜻을 자료와 견주는 AI — 켜면 견주지 않은 글이 있는 호는 확정하지 못한다
+compare:
+  enabled: false            # 실제 AI 로 재 본 뒤에 켠다
+  batch_chars: 60000        # 한 번에 보내는 자료와 글
+  batch_sentences: 40       # 주간호는 한두 번에 끝난다
+  max_calls: 4              # 넘은 글은 "견주지 못함"
+  source_chars: 8000        # 자료 하나의 글 — 넘치면 글과 겹치는 문단을 고른다
 
 ai:                         # AI 에게 보이는 자료의 양(글자 수). 늘리면 비용도 는다
   summary_chars: 2500       # 요약할 때 소식 하나의 글
@@ -213,14 +232,6 @@ ai:                         # AI 에게 보이는 자료의 양(글자 수). 늘
   facts: 30                 # 소식 하나에서 보이는 수
   prompt_chars: 60000       # 한 번에 보내는 자료 모두 — 넘으면 뒤쪽 소식은 제목만 보인다
   spares: 2                 # 검사에서 빠질 것에 대비해 더 받는 후보
-
-# 쓴 글과 고친 글의 뜻을 자료와 견주는 AI — 켜면 견주지 않은 글이 있는 호는 확정하지 못한다
-compare:
-  enabled: false            # 실제 AI 로 재 본 뒤에 켠다
-  batch_chars: 60000        # 한 번에 보내는 자료와 글
-  batch_sentences: 40       # 주간호는 한두 번에 끝난다
-  max_calls: 4              # 넘은 글은 "견주지 못함"
-  source_chars: 20000       # 자료 하나의 글
 
 cover:
   topics: 3
@@ -316,9 +327,9 @@ conditions:
     accept_attached: [까지, 이내, 이하, 넘지 않]
   - id: about
     label: 약
-    reach: 6
+    reach: 16
     limit: true
-    before: [약, 대략, about, approximately, around]
+    before: [약, 대략, about, approximately, around, nearly, almost, roughly]
     attached: [가량, 정도, 안팎, 남짓, 쯤, 내외]
     accept_attached: [여]
   - id: goal

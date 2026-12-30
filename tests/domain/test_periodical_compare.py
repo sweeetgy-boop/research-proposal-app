@@ -28,6 +28,7 @@ from rra.domain.models.periodical_diagram import (
     Side,
 )
 from rra.domain.rules import periodical_compare as rules
+from rra.domain.rules import periodical_compare_pack as packing
 from rra.domain.rules import periodical_flow as flow
 from rra.domain.rules import periodical_text as texts
 from rra.domain.rules import report_compare
@@ -161,16 +162,19 @@ def test_replacing_changes_only_the_named_text():
     assert rules.replaced(content, BASE, {figure: ""}).highlights[0].figure == BigFigure()
 
 
+def said_of(q, base, limit=1000):
+    return packing.Sources([q], base).within(limit)["n1"][1]
+
+
 def test_the_body_is_used_only_when_it_was_just_read():
     q = by_text(weekly(), "대기 시간이 7분이 되었다.")
-    ((_, stored),) = rules.evidence(q.sources, BASE, 1000)
+    stored = said_of(q, BASE)
     assert ITEM.summary in stored and "본문" not in stored and "12분" in stored
     fresh = texts.ground([ITEM, OTHER], CFG, {"n1": "지어낸 본문이다."})
-    ((_, body),) = rules.evidence(q.sources, fresh, 1000)
+    body = said_of(q, fresh)
     assert "본문: 지어낸 본문이다." in body and "요약" not in body
     # 지문은 저장된 것으로만 센다 — 다시 읽지 않고도 같은 글인지 안다
     assert by_text(weekly(), q.text, fresh).key == q.key
-    assert len(rules.evidence(q.sources, fresh, 10)[0][1]) == 10
 
 
 def test_conditions_of_a_number_are_told_to_the_reader():
@@ -188,15 +192,24 @@ def test_the_key_changes_with_the_text_or_the_source():
     assert by_text(weekly(), "대기 시간이 7분이 되었다.", later).key != key
 
 
-def test_a_sentence_that_points_back_is_asked_again_when_the_one_before_changes():
+def test_every_later_sentence_of_the_paragraph_is_asked_again_when_one_before_changes():
     content = weekly()
     keys = {q.text: q.key for q in asked(content)}
     body = [s("다른 앞 문장이다."), *content.lead.body[1:], s("값은 그대로다.")]
     lead = content.lead.model_copy(update={"body": body})
     now = {q.text: q.key for q in asked(content.model_copy(update={"lead": lead}))}
     assert now["이는 전보다 짧다."] != keys["이는 전보다 짧다."]
-    first = {q.text: q.key for q in asked(weekly())}
-    assert first["승강장 넓히기"] == keys["승강장 넓히기"]
+    assert now["승강장 넓히기"] == keys["승강장 넓히기"]
+    # 바로 앞이 아니어도 — "두 곳 모두" 는 둘 앞의 글까지 받는다
+    more = [s("한 곳이다."), s("또 한 곳이다."), s("두 곳 모두 줄었다.")]
+    was = asked_body(content, more)["두 곳 모두 줄었다."]
+    assert asked_body(content, [s("먼 곳이다."), *more[1:]])["두 곳 모두 줄었다."].key != was.key
+    assert was.before == "한 곳이다. 또 한 곳이다."
+
+
+def asked_body(content, body):
+    lead = content.lead.model_copy(update={"body": body})
+    return {q.text: q for q in asked(content.model_copy(update={"lead": lead}))}
 
 
 def test_text_without_a_known_source_is_not_asked():
@@ -315,7 +328,7 @@ def test_proposals_and_two_sources_are_marked_in_the_question():
     q = next(q for q in asked(weekly()) if q.look)
     two = rules.Question("k", "x", "두 곳의 일이다.", ("n1", "n2"))
     shown = report_compare.prompt(
-        [rules.asked_item(x, BASE, 999) for x in (q, two)], rules.LOOK_FOR
+        packing.packs([q, two], BASE, CFG.compare)[0].items, rules.LOOK_FOR
     )
     assert 'look="proposal"' in shown and 'look="mixed"' in shown
 

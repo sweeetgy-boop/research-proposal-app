@@ -282,6 +282,10 @@ def diagram_texts(d: Diagram) -> list[str]:
     return [d.title, d.caption, d.condition, *labels, *notes]
 
 
+def diagram_values(d: Diagram) -> list[Measure]:
+    return [v for v in _parts(d)[3] if v.value]
+
+
 def diagram_problem(d: Diagram, base: Ground, cfg: PeriodicalSettings, slot: str) -> Problem | None:
     """사람·AI 의 도해에 함께 보는 것 — 출처, 값, 틀의 크기, 글에 든 수."""
     if not d.sources:
@@ -334,11 +338,19 @@ def bar_size(m: Measure) -> float | None:
     return float(found[0].raw)
 
 
-def _ai_diagram(d: Diagram | None, base: Ground, cfg: PeriodicalSettings) -> Diagram | None:
+def ai_diagram(d: Diagram | None, base: Ground, cfg: PeriodicalSettings) -> Diagram | None:
+    """AI 의 도해 — 지어낸 말까지 보고 걸리면 None."""
     if d is None or diagram_problem(d, base, cfg, "") is not None:
         return None
     allowed = base.allowed(d.sources)
-    texts = (t for t in diagram_texts(d) if t)
+    # "보강 공사: 계획" 의 조건 말은 이름이 아니다 — 빼고 본다
+    known = {w for c in base.conditions for w in (c.label, *c.words)}
+    where, colon, condition = d.condition.partition(":")
+    if colon and all(w.strip() in known for w in re.split(r"[,·]", condition)):
+        d_read = d.model_copy(update={"condition": where})
+    else:
+        d_read = d
+    texts = (t for t in diagram_texts(d_read) if t)
     limit = cfg.text.sentence_chars
     return (
         None
@@ -542,7 +554,7 @@ def checked(
         return kept
 
     def diagram(slot: str, d: Diagram | None) -> Diagram | None:
-        kept = _ai_diagram(d, base, cfg)
+        kept = ai_diagram(d, base, cfg)
         if d is not None and kept is None:
             dropped.append((slot, "diagram"))
         return kept

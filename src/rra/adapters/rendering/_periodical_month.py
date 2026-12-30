@@ -54,12 +54,15 @@ def _flow(sheet: PeriodicalSheet, flow: MonthFlow) -> str:
 
 
 def _week(sheet: PeriodicalSheet, w: WeekRow) -> str:
-    lines = "".join(
-        f'<div class="day{" strong" if line.strong else ""}"><b>{T.day_name(w, line)}</b>'
-        f"<span>{said(sheet, [line.text])}</span></div>"
-        for line in w.lines
-        if line.text.text.strip()
-    ) or f'<div class="none">{esc(sheet.empty_week)}</div>'
+    lines = (
+        "".join(
+            f'<div class="day{" strong" if line.strong else ""}"><b>{T.day_name(w, line)}</b>'
+            f"<span>{said(sheet, [line.text])}</span></div>"
+            for line in w.lines
+            if line.text.text.strip()
+        )
+        or f'<div class="none">{esc(sheet.empty_week)}</div>'
+    )
     return (
         f'<div class="week" data-slot="flow.{w.start.isoformat()}"><div class="when">'
         f'<div class="se">{T.week_name(w)}</div><div class="range">{T.week_range(w)}</div></div>'

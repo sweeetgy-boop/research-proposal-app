@@ -78,9 +78,7 @@ class PeriodicalPages:
         for family, weight in FILES:
             chars = some if weight == 500 else every
             data = data_uri("font/ttf", self._fonts.cut(family, weight, chars))
-            out.append(
-                f"@font-face{{font-family:'{family}';font-weight:{weight};src:url({data})}}"
-            )
+            out.append(f"@font-face{{font-family:'{family}';font-weight:{weight};src:url({data})}}")
         return "".join(out)
 
     # ── 쪽 ────────────────────────────────────────────────
@@ -169,5 +167,3 @@ def _news(sheet: PeriodicalSheet, rows: Sequence[NewsRow]) -> str:
         head = f"<b>{esc(sheet.notes_heading)}</b> " if sheet.notes_heading else ""
         out.append(f'<p class="notes" data-slot="notes">{head}{lines}</p>')
     return "".join(out)
-
-

@@ -73,7 +73,7 @@ def comparer(parts, cfg):
 
 
 def cost_meter(parts):
-    """LLMCostMeterPort — 글쓰기와 같은 단가표로 잰다."""
+    """LLMCostMeterPort — 견주기와 다시 쓰기에 든 돈."""
     from rra.composition import build_llm_cost_meter
 
     return build_llm_cost_meter(parts.settings)

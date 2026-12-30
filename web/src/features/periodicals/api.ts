@@ -32,7 +32,7 @@ export type LaneResult = Seen<"LaneResult">;
 export type CoverImage = Seen<"CoverImage"> & { url: string };
 export type CoverWork = Omit<Seen<"Cover">, "images" | "strip"> & { images: CoverImage[]; strip: Strip | null };
 /** 자료와 뜻이 다르거나 견주지 못한 글 하나 */
-export type CompareRow = Pick<Seen<"Compared">, "key" | "confirmed" | "found"> & { slot: string; label: string; text: string; by: "ai" | "person"; state: "different" | "unknown"; /** 견준 소식의 번호 */ sources: string[] };
+export type CompareRow = Pick<Seen<"Compared">, "key" | "confirmed" | "found"> & { slot: string; label: string; text: string; by: "ai" | "person"; /** unread: 본문을 다시 읽지 못해 요약과만 견주었다 */ state: "different" | "unknown" | "unread"; /** 견준 소식의 번호 */ sources: string[] };
 export type Entry = Omit<Schemas["PeriodicalEntryIn"], "base_version" | "replace">;
 export type CoverChange = Omit<Schemas["PeriodicalCoverIn"], "base_version">;
 
@@ -112,6 +112,8 @@ export type MakeIssue = Head & {
   made_from: { issue: string; number: number | null; edition: number }[];
   plan: Plan | null;
   cover_work: CoverWork;
+  /** 제목이 AI 의 첫 후보 그대로다 — 담당자가 고르거나 고쳐 써야 확정된다 */
+  cover_suggested: boolean;
   pictures_left: number;
   cost: { pictures_usd: number; pictures: number; unpriced_pictures: number; text_usd: number; unpriced_calls: number };
   content: Content | null;

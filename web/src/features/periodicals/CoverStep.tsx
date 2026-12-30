@@ -59,6 +59,7 @@ function Titles({ issue, about, busy, onDirty }: Omit<StepProps, "goTo">) {
       <h3 id={slotId("cover.title")} tabIndex={-1} className="font-bold outline-none">
         표지 제목
       </h3>
+      {issue.cover_suggested && !draft.dirty && <p className="text-sm font-semibold">AI가 첫 후보로 채워 둔 제목입니다. 위에서 표지 주제를 고르거나 제목을 고쳐 써야 확정할 수 있습니다.</p>}
       <div className="grid gap-3 sm:grid-cols-2">
         {row("title", "제목", titleLimit(about, issue.kind))}
         {row("subtitle", "부제", about.limits.cover_subtitle)}

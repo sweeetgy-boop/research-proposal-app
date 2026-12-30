@@ -133,9 +133,9 @@ export function Maker({ issue, about }: { issue: MakeIssue; about: About }) {
     requestAnimationFrame(() => document.getElementById("step-title")?.focus());
   };
   const goToProblem = (p: Pick<Problem, "slot" | "code">) => {
-    setStep(stepOfSlot(p.slot, p.code));
+    setStep(stepOfSlot(p.slot, p.code, issue.items));
     requestAnimationFrame(() => {
-      const el = document.getElementById(anchorOf(p.slot, p.code)) ?? document.getElementById("step-title");
+      const el = document.getElementById(anchorOf(p.slot, p.code, issue.items)) ?? document.getElementById("step-title");
       el?.closest("details")?.setAttribute("open", "");
       el?.scrollIntoView?.({ block: "center" });
       el?.focus({ preventScroll: true });

@@ -9,7 +9,7 @@ import { Card } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Act, BUSY } from "./Act";
 import { useCompared, useJobAction, type CompareRow, type Item, type MakeIssue, type Problem } from "./api";
-import { usd, webLink } from "./model";
+import { isEntered, usd, webLink } from "./model";
 import { Refused } from "./Unsaved";
 
 export const UNSAVED = "저장하지 않은 내용이 있습니다. 먼저 저장해 주십시오.";
@@ -50,7 +50,8 @@ function Origins({ items }: { items: Item[] }) {
 }
 
 function Finding({ row, items, onGo, children }: { row: CompareRow; items: Item[]; onGo: () => void; children: React.ReactNode }) {
-  const entered = row.slot.startsWith("items.");
+  const summary = row.slot.startsWith("items.");
+  const go = !summary ? "고치러 가기" : isEntered(row.slot, "compare_", items) ? "넣은 자료 보기" : "출처 보기";
   return (
     <li className="space-y-2 py-3 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -58,14 +59,17 @@ function Finding({ row, items, onGo, children }: { row: CompareRow; items: Item[
           <UntrustedText text={row.label} />
           {row.by === "person" && <Badge variant="secondary">직접 고친 글</Badge>}
           {row.state === "unknown" && <Badge variant="warning">견주지 못함</Badge>}
+          {row.state === "unread" && <Badge variant="warning">요약과만 견줌</Badge>}
         </p>
-        <Button size="sm" variant="outline" aria-label={`${entered ? "넣은 자료 보기" : "고치러 가기"} — ${row.label}`} onClick={onGo}>
-          {entered ? "넣은 자료 보기" : "고치러 가기"}
+        <Button size="sm" variant="outline" aria-label={`${go} — ${row.label}`} onClick={onGo}>
+          {go}
         </Button>
       </div>
       <UntrustedText as="p" className="break-words text-base leading-relaxed" text={row.text} />
       {row.state === "unknown" ? (
         <p>견주지 못했습니다. 원문을 직접 확인해 주십시오.</p>
+      ) : row.state === "unread" ? (
+        <p>원문을 다시 읽지 못해 이 요약과만 견주었습니다. 원문을 직접 확인해 주십시오.</p>
       ) : (
         <ul className="space-y-2" aria-label="다르다고 본 까닭">
           {row.found.map((f, i) => (
@@ -95,7 +99,7 @@ export function Compare({ issue, busy, unsaved, goToProblem }: { issue: MakeIssu
   const done = rows.filter((r) => r.confirmed);
   // 글이나 자료가 바뀌면 줄의 열쇠도 바뀐다 — 앞의 표시가 새 글로 이어지지 않는다
   const chosen = [...new Set(open.map((r) => r.key))].filter((k) => ticked.includes(k));
-  // 넣은 기사의 본문은 저장하지 않아 다시 물을 수 없다
+  // 본문은 저장하지 않아 요약은 다시 물을 수 없다
   const again = open.some((r) => r.state === "unknown" && !r.slot.startsWith("items."));
   const off = busy || confirm.isPending;
   const save = (keys: string[], checked: boolean) => confirm.mutate({ base_version: issue.version, keys, checked }, { onSuccess: () => setTicked((old) => old.filter((k) => !keys.includes(k))) });

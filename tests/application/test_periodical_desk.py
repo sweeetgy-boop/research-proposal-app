@@ -34,6 +34,7 @@ from rra.application.services.periodical_desk import (
 )
 from rra.domain.models.periodical import Overflow, PeriodicalJob, SourceFailure
 from rra.domain.models.periodical_content import Sentence
+from rra.domain.rules import periodical_flow as flow
 from rra.domain.rules.periodical_items import Entry
 from rra.domain.rules.periodical_text import TextRejected
 from tests.periodicals import JPEG, OWNER, desk, ready, settings
@@ -231,6 +232,25 @@ async def with_topic(d):
     i = d.get(i.id)
     change = CoverChange(topic=i.cover.topics[0].id)
     return d.set_cover(OWNER, i.id, base_version=i.version, change=change)
+
+
+async def test_the_first_topic_fills_the_title_until_a_person_chooses():
+    d = desk()
+    i = await found(d)
+    await d.do(OWNER, i.id, Step("topics"))
+    i = d.get(i.id)
+    first = i.cover.topics[0]
+    assert (i.cover.title, i.cover.subtitle) == (first.title, first.subtitle) and not i.cover.topic
+    codes = {p.code for p in flow.fix_problems(i, d.settings)}
+    assert "cover_suggested" in codes and "no_cover_title" not in codes
+    done = d.set_cover(OWNER, i.id, base_version=i.version, change=CoverChange(topic=first.id))
+    assert "cover_suggested" not in {p.code for p in flow.fix_problems(done, d.settings)}
+    # 사람이 쓴 제목은 주제를 다시 찾아도 그대로다
+    done = d.set_cover(
+        OWNER, i.id, base_version=done.version, change=CoverChange(topic="", title="가상 점검")
+    )
+    await d.do(OWNER, i.id, Step("topics"))
+    assert d.get(i.id).cover.title == "가상 점검"
 
 
 async def test_two_pictures_at_a_time_and_six_at_most():

@@ -25,7 +25,15 @@ from rra.domain.models.periodical_diagram import (
 WIDTH = 1040.0
 # 색 묶음의 이름 — 작은 글에는 `_text` 를 쓴다. ground 는 그림이 놓인 바탕
 Ink = Literal[
-    "ink", "body", "muted", "accent", "accent_text", "second", "second_text", "line", "soft",
+    "ink",
+    "body",
+    "muted",
+    "accent",
+    "accent_text",
+    "second",
+    "second_text",
+    "line",
+    "soft",
     "ground",
 ]
 Anchor = Literal["start", "middle", "end"]
@@ -200,7 +208,30 @@ def _principle(pen: _Pen, rows: Sequence[PrincipleRow]) -> float:
 
 
 # ── 전후 비교 ─────────────────────────────────────────────
+def _word_boxes(pen: _Pen, d: BeforeAfter, width: float) -> float:
+    """값이 없는 전후 비교 — 이름을 크게 쓴 두 칸과 그 사이의 화살표."""
+    wide = (width - _MIDST) / 2
+    made = [
+        (
+            pen.lines(s.label, wide - 48, 34, 900, True),
+            [x for line in s.lines for x in pen.lines(line, wide - 48, 22, 400)],
+        )
+        for s in (d.before, d.after)
+    ]
+    tall = max(62 + 42 * len(name) + 32 * len(notes) for name, notes in made)
+    places: tuple[tuple[float, Ink], ...] = ((0.0, "muted"), (width - wide, "accent"))
+    for (name, notes), (x, ink) in zip(made, places, strict=True):
+        pen.shapes.append(Box(x, 0, wide, tall, "line", 4, True))
+        pen.shapes.append(Box(x, 0, wide, 6, ink))
+        y = pen.write(name, x + wide / 2, 56, 42, 34, 900, "ink", "middle", serif=True)
+        pen.write(notes, x + wide / 2, y, 32, 22, 400, "body", "middle")
+    pen.arrow(width / 2 - 26, width / 2 + 26, tall / 2, "accent", 6)
+    return tall + 3
+
+
 def _before_after(pen: _Pen, d: BeforeAfter, width: float) -> float:
+    if not (d.before.measure.value or d.after.measure.value):
+        return _word_boxes(pen, d, width)
     room = (width - _MIDST) / 2
     made = [_side(pen, side, room) for side in (d.before, d.after)]
     tall = max(big for big, _ in made)
@@ -315,7 +346,8 @@ def _bars(pen: _Pen, d: Bars) -> float:
     most = max((a for a in amounts if a), default=0.0)
     texts = [_value_text(b.measure.value, b.measure.unit) for b in d.bars]
     longest = max((pen.width_of(t, 28, 700, False) for t in texts), default=0.0)
-    room = max(min(_BAR_ROOM, WIDTH - _BAR_LEFT - 14 - longest), 200.0)
+    # 브라우저가 잰 글 폭은 글꼴 표의 것보다 조금 넓다 — 여유가 없으면 1~2px 넘친다
+    room = max(min(_BAR_ROOM, WIDTH - _BAR_LEFT - 14 - 1.05 * longest), 200.0)
     y = 0.0
     for bar, amount, text in zip(d.bars, amounts, texts, strict=True):
         label = pen.lines(bar.label, _LABEL_ROOM, 25, 700)

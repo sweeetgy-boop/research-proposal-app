@@ -193,7 +193,7 @@ test("주간 한 벌 — 자료 찾기부터 확정과 다시 고치기까지", 
   await source.getByRole("textbox").fill(`${wasTitle} 고침`);
   await source.getByRole("button", { name: /^제목 고치기/ }).click();
   await expect(source).toContainText("원래 제목에서 말을 빼는 것만 할 수 있습니다.");
-  const shorter = wasTitle.replace(" 제동", "");
+  const shorter = wasTitle.replace(/ \S+$/, ""); // 끝 낱말을 뺀다 — 어느 소식이 먼저 오든
   expect(shorter).not.toBe(wasTitle);
   await source.getByRole("textbox").fill(shorter);
   await source.getByRole("button", { name: /^제목 고치기/ }).click();

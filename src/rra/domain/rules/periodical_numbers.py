@@ -20,6 +20,7 @@ from rra.domain.models.periodical_diagram import Measure
 from rra.domain.models.periodical_settings import ConditionSpec
 from rra.domain.rules import edit_measures
 from rra.domain.rules import invented_claims as claims
+from rra.domain.rules import periodical_values as values
 
 MAX_FACTS = 1000
 _SPLIT = re.compile(r"([-±]?\d.*?[\d십백천만억조]?)\s*([^\d십백천만억조\s,.][^\d]*)?")
@@ -160,7 +161,7 @@ def _en_date(m: re.Match[str]) -> str:
 def canonical(text: str) -> str:
     """수의 적는 법만 한 꼴로 맞춘 글. 다른 글은 그대로다."""
     text = re.sub(r"\d[\d,]{40,}", lambda m: m[0][:40], text)  # 수로 읽을 수 없는 숫자 더미
-    text = text.translate(_SAME_SIZE)
+    text = values.in_korean(text.translate(_SAME_SIZE))
     for wide, digits in _WIDE.items():
         text = text.replace(wide, digits)
     text = _ROMAN_AT.sub(lambda m: str(_ROMAN[m[1]]), text)
@@ -283,12 +284,23 @@ _DAY_OF = re.compile(r"(?:(\d{4})년\s?)?(?<!\d)(\d{1,2})월\s?(\d{1,2})일(?!�
 _FIGURES_OF = re.compile(r"\d자릿수")
 
 
+_IMPERIAL = re.compile(
+    r"\d\s?(?:mph|mi|miles?|ft|feet|foot|in|inch(?:es)?|yd|yards?|lbs?|pounds?|°F|acres?)(?:\||$)",
+    re.IGNORECASE,
+)
+
+
 def facts_in(*texts: str, conditions: Sequence[ConditionSpec] = ()) -> list[Fact]:
     """글에 있는 수와 단위, 조건 — 겹치지 않게. 같은 수라도 조건이 다르면 따로 담는다."""
     out: dict[tuple[str, tuple[str, ...]], Fact] = {}
-    for text in map(canonical, texts):
+    for text in (canonical(values.plain(t or "")) for t in texts):
+        last: tuple[str, int, list[str]] = ("", 0, [])
         for shown, start, end, room in _numbers(text):
             found = _conditions(text, start, end, room, conditions)
+            # "around 62 mph (100 km/h)" — 괄호에 바꿔 적은 같은 양에도 앞의 조건이 걸린다
+            if _IMPERIAL.search(f"{last[0]}|{shown}") and text[last[1] : start].strip() == "(":
+                found += [c for c in last[2] if c not in found]
+            last = (shown, end, found)
             if (shown, tuple(found)) not in out:
                 out[shown, tuple(found)] = Fact(text=shown, measure=split(shown), conditions=found)
             if len(out) >= MAX_FACTS:
@@ -578,6 +590,18 @@ def _conditions(
     return [c.id for c in specs if _has(c, text, ("", start, end, room))]
 
 
+_YEARS = re.compile(
+    r"(\d{4}년)(?:\s?\d{1,2}월)?\s?(?:부터|에서|~|∼|～|–)\s?(\d{4}년)(?:\s?\d{1,2}월)?(?:까지)?"
+)
+
+
+def _counted_years(text: str, facts: Sequence[Fact]) -> list[tuple[int, int]]:
+    """ "2021년부터 2026년 9월까지" — 자료가 두 해를 모두 조건 없이도 적었으면 집계 기간의 연도다.
+    같은 해에 하기로 한 다른 일의 "예정" 을 여기에 묻지 않는다."""
+    plain = {f.text for f in facts if not f.conditions}
+    return [m.span() for m in _YEARS.finditer(text) if m[1] in plain and m[2] in plain]
+
+
 def lost_conditions(
     text: str, facts: Iterable[Fact], specs: Sequence[ConditionSpec], near: str = ""
 ) -> list[tuple[str, str]]:
@@ -588,12 +612,16 @@ def lost_conditions(
     하나만 갖춰도 된다. 조건 없이도 한 번 나왔다는 까닭으로 봐주지는 않는다 — 어느 쪽을 옮긴 것인지
     알 수 없다."""
     by_id = {c.id: c for c in specs}
+    facts = list(facts)
     bound = [f for f in facts if any(c in by_id for c in f.conditions)]
     if not bound:
         return []
     text, near = canonical(text), canonical(near)
     out: list[tuple[str, str]] = []
+    counted = _counted_years(text, facts)
     for span in _numbers(text):
+        if any(low <= span[1] < high for low, high in counted):
+            continue
         missing = [
             [c for c in f.conditions if c in by_id and not _said(by_id[c], text, span, near)]
             for f in bound

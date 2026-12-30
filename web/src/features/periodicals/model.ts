@@ -74,19 +74,20 @@ export const factsLine = (item: Item, about: About): string =>
     })
     .join(", ");
 
-/** 직접 넣은 기사의 요약 — 고치지 못하고 빼거나 다시 넣는다 */
-const isEntered = (slot: string, code: string) => slot.startsWith("items.") && code.startsWith("compare_");
+/** 직접 넣은 기사의 요약 — 고치지 못하고 빼거나 다시 넣는다. 찾은 소식의 요약은 출처 목록에서 원문을 본다 */
+export const isEntered = (slot: string, code: string, items: Pick<Item, "id" | "origin">[]) =>
+  code.startsWith("compare_") && items.some((i) => i.origin === "entered" && slot === `items.${i.id}`);
 /** 문제의 자리 → 고칠 수 있는 단계 */
-export function stepOfSlot(slot: string, code: string): StepKey {
+export function stepOfSlot(slot: string, code: string, items: Pick<Item, "id" | "origin">[] = []): StepKey {
   if (code === "no_picks") return "pick";
   if (slot.startsWith("cover.")) return "cover";
-  if (isEntered(slot, code)) return "find";
+  if (isEntered(slot, code, items)) return "find";
   return "edit";
 }
 export const slotId = (slot: string) => `slot-${slot.replace(/[^\w-]/g, "_")}`;
 export const enteredId = (item: string) => slotId(`entered.${item}`);
 /** 그 문제를 고칠 칸의 id */
-export const anchorOf = (slot: string, code: string) => (isEntered(slot, code) ? enteredId(slot.slice("items.".length)) : slotId(slot));
+export const anchorOf = (slot: string, code: string, items: Pick<Item, "id" | "origin">[] = []) => (isEntered(slot, code, items) ? enteredId(slot.slice("items.".length)) : slotId(slot));
 
 export const emptyMeasure = (): Measure => ({ value: "", unit: "" });
 export const newSentence = (sources: string[] = []): Sentence => ({ text: "", sources, by: "person", bold: [] });
