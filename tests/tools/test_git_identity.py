@@ -1151,20 +1151,28 @@ def test_backend_gate_passes_only_when_every_needed_job_succeeded(tmp_path: Path
 
 
 def test_web_gate_passes_only_when_web_jobs_succeeded(tmp_path: Path):
-    """모음 job web 도 같은 함정이 없는지 실제로 돌려 본다(web/ 가 없으면 통과는 종전 그대로)."""
-    (step,) = _ci()["jobs"]["web"]["steps"]
+    """모음 job web 의 run 글도 실제로 돌린다(web/ 가 없으면 통과는 종전 그대로).
+
+    여섯 job 의 모든 조합(4^6)은 오래 걸려 둘씩의 모든 조합을 본다(하나만 어긋난 경우 포함).
+    """
+    web = _ci()["jobs"]["web"]
+    (step,) = web["steps"]
+    needs = [name for name in web["needs"] if name != "detect"]
+    assert len(needs) == 6
+    combos = {
+        tuple({one: a, two: b}.get(name, "success") for name in needs)
+        for one, two in itertools.combinations(needs, 2)
+        for a, b in itertools.product(RESULTS, repeat=2)
+    } | {(result,) * len(needs) for result in RESULTS}
     wrong = []
     for has_web in ("true", "false", ""):
-        for check, e2e in itertools.product(RESULTS, repeat=2):
-            values = {
-                "needs.detect.outputs.web": has_web,
-                "needs.web-check.result": check,
-                "needs.web-e2e.result": e2e,
-            }
+        for combo in combos:
+            values = {f"needs.{n}.result": r for n, r in zip(needs, combo, strict=True)}
+            values["needs.detect.outputs.web"] = has_web
             done = _run_step(_fill(step["run"], values), tmp_path)
-            expected = has_web != "true" or (check == "success" and e2e == "success")
+            expected = has_web != "true" or all(result == "success" for result in combo)
             if (done.returncode == 0) != expected:
-                wrong.append((has_web, check, e2e, done.returncode))
+                wrong.append((has_web, combo, done.returncode))
     assert wrong == []
 
 

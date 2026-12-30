@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { TOKEN, login, subnav } from "./helpers";
+import { TOKEN, createRun, login, subnav, waitFiguresDone } from "./helpers";
 
 test("키보드만으로 로그인 → 입력 → 유사과제 확인 → 다음", async ({ page }) => {
   // 로그인 전 ① 입력 주소 → 그 자리에 로그인 창(포커스는 창 안 사번 칸)
@@ -69,14 +69,14 @@ test("키보드만으로 로그인 → 입력 → 유사과제 확인 → 다음
 
 test("Esc 로 대화상자 닫기 (버전 복원 확인창)", async ({ page }) => {
   await login(page);
-  // 가장 최근 제안서로 바로 간다 (목록 화면은 내 과제 — 제안서 번호를 보이지 않는다)
-  const listed = (await (await page.request.get("/v1/runs?limit=1")).json()) as { runs: { run_id: string }[] };
-  test.skip(listed.runs.length === 0, "앞 테스트가 만든 run 이 필요");
-  await page.goto(`/runs/${listed.runs[0]!.run_id}`);
+  // 자기 제안서를 만든다 — 다른 시험이 남긴 제안서에 기대면 그 시험이 다른 조각(ADR 0141)에서 돌 때 말없이 건너뛴다
+  const id = await createRun(page);
+  await waitFiguresDone(page, id); // 그림이 붙어 v2 가 생겨야 v1 으로 복원할 수 있다
+  await page.goto(`/runs/${id}`);
   await subnav(page, "버전·비교").click();
   const restore = page.getByRole("button", { name: /v1 으로 복원/ });
   await page.getByRole("heading", { name: /버전 \d+개/ }).waitFor();
-  test.skip((await restore.count()) === 0 || !(await restore.isEnabled()), "복원 가능한 상태가 아님");
+  await expect(restore).toBeEnabled();
   await restore.click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible();
