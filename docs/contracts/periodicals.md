@@ -43,6 +43,23 @@
 - `slots`: 자리 이름 → 화면 이름. `problems[].slot` 과 PDF 의 `data-slot` 이 같은 이름이다.
 - 응답의 글은 비신뢰다(`trust: untrusted`).
 
+## 월간의 흐름
+1. `POST ""` `{kind: "monthly", day}` → `weeks` 에 그 달의 주가 차례대로 있다.
+
+   ```json
+   {"start": "2027-01-04", "end": "2027-01-10", "label": "2027년 1월 1주", "issue": "확정한 주간호의 id, 없으면 빈칸",
+    "number": 3, "edition": 1,
+    "state": "fixed|draft|none", "choice": "|find|skip"}
+   ```
+
+   `fixed` 만 재료가 된다. `draft`(만들었지만 확정하지 않음)와 `none`(없음)은 `choice` 를 골라야 한다: `find` = 그 주의 자료를 새로 찾기, `skip` = 빼고 진행. 하나라도 비면 `ai/find` 가 422 `weeks`.
+2. `POST /{id}/ai/find` → 확정한 주간호가 고른 소식은 모두, 새로 찾은 주에서는 주마다 기본 선택만 `picks` 에 든다. `more: true` 로 더 찾은 것은 후보로만 온다. 담당자가 뺀 소식은 다시 찾아도 고르지 않는다.
+3. `POST /{id}/ai/plan` → `plan {highlights, topics, picks, topic}`. `picks` 의 처음 값은 첫 심층 후보를 말하는 핵심이 맨 앞이다. `topic` 은 비어 있다. 담당자가 `PUT /{id}/plan` 으로 고른다.
+4. `POST /{id}/ai/write` → 여섯 묶음을 따로 쓴다: 이달의 핵심, 한 달의 흐름, 심층 주제 앞쪽·뒤쪽, 분야별 소식, 시사점과 과제 제안. 일부가 실패해도 `job.status` 는 `done` 이고, 어느 묶음을 쓰지 못했는지와 앞의 글을 그대로 둔 묶음이 `job.notices` 에 있다. 한 묶음도 쓰지 못했을 때만 `failed` 다. 심층 주제의 소식이 고른 소식에 하나도 없으면 `failed` — 후보를 다시 만든다.
+5. 쪽에 넘쳐 내린 글은 `job.notices` 에 "한 달의 흐름 2027년 1월 1주 1건" 처럼 칸과 건수로 온다. 고른 소식(`picks`)은 그대로다. 덜어도 넘치면 글을 그대로 두고 `problems` 가 칸을 알린다.
+
+흐름표에서 줄이 없는 주는 까닭을 나눠 적는다(`wording.empty_week`·`unlisted_week`·`skipped_week`). 재료가 된 주간호와 모으지 않은 주는 마지막 쪽 "읽기 전에"에 나온다.
+
 ## 자료와 견주기 (`periodicals.yaml compare.enabled`)
 고치는 모양의 한 호에만 `compare` 가 있다(읽는 모양에는 없다).
 

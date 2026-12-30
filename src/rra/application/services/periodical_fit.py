@@ -55,15 +55,20 @@ async def _month(
 ) -> tuple[Issue, list[str]]:
     """월간 — 고른 소식은 그대로 두고 칸에서만 내린다. 어느 칸에서 내렸는지 알린다."""
     before, notices = issue.content, []
+    first: Sequence[Overflow] | None = None
+    over: Sequence[Overflow] = ()
     try:
         for _ in range(MONTH_ROUNDS):
             over = (await measure(issue)).overflows
+            first = over if first is None else first
             less = month_fit.lighter(issue.content, over) if over else None
             if less is None:
                 break
             issue = issue.model_copy(update={"content": less})
     except PrintFailed:
         notices.append(NOT_MEASURED)
+    whole = month_fit.restored(before, issue.content, first or (), over)
+    issue = issue.model_copy(update={"content": whole})
     if down := month_fit.lowered(before, issue.content):
         notices.append(f"쪽에 넘쳐 내린 글이 있습니다: {', '.join(down)}. 다시 넣을 수 있습니다.")
     return issue, notices

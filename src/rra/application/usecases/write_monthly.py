@@ -103,13 +103,13 @@ class WriteMonthly(WritePeriodical):
         if request.period.kind != "monthly":
             return await super().write(request, spending=spending)
         m = self._month(request, spending)
-        failed: dict[str, str] = {}
+        failed: dict[str, WriterFailed] = {}
 
         async def part(name: str, ask: Awaitable[dict[str, object]]) -> dict[str, object]:
             try:
                 return await ask
             except WriterFailed as e:  # 비용 상한도 — 뒤의 묶음은 부르지 않고 멈춘다
-                failed[name] = str(e)
+                failed[name] = e
                 logger.warning("periodical.month_part_failed kind=%s", type(e).__name__)
                 return {}
 
@@ -125,9 +125,9 @@ class WriteMonthly(WritePeriodical):
         done |= await part(parts.NEWS, self._news(m))
         done |= await part(parts.IDEAS, self._ideas(m))
         if not done:
-            raise WriterFailed(next(iter(failed.values())))
-        for why in dict.fromkeys(failed.values()):
-            names = ", ".join(n for n in parts.PARTS if failed.get(n) == why)
+            raise next(iter(failed.values()))
+        for why in dict.fromkeys(map(str, failed.values())):
+            names = ", ".join(n for n in parts.PARTS if n in failed and str(failed[n]) == why)
             request.tell(f"쓰지 못한 묶음: {names}. {why}")
         return MonthlyContent(**done)
 
@@ -363,11 +363,14 @@ class WriteMonthly(WritePeriodical):
         compare = "\n".join(f"- {i}: {', '.join(found)} ({when})" for i, when, found in rows)
         limits = parts.says_limits(m.topic.items, m.request.texts, own.limit_words)
 
+        drew: list[Diagram] = []
+
         def read(said: Mapping[str, Any]) -> dict[str, object] | None:
             drawn = answers.diagrams(said.get("diagrams"), m.items)
             notes = month_answers.notes(said.get("notes"))
             if not drawn and not notes:
                 return None
+            drew.extend(drawn)  # 다시 부탁한 답에 도해가 없어도 앞의 도해는 남는다
             return {
                 "diagrams": self._drawings(drawn, m.base),
                 "dark": month_answers.note(said.get("dark"), "dark"),
@@ -387,9 +390,10 @@ class WriteMonthly(WritePeriodical):
             f"[도해의 틀]\n{prompts.frames(cfg)}",
             *([f"[견줄 수] 이 가운데 같은 것을 잰 수로 bars 를 낸다\n{compare}"] if rows else []),
         ]
-        return await self._part(
+        made = await self._part(
             m, self._prompts.figures, head, items, read, look, full=m.topic.items
         )
+        return made | {"diagrams": self._drawings(drew, m.base)}
 
     def _drawings(self, found: Sequence[Diagram], base: texts.Ground) -> list[Diagram]:
         """검사를 지난 것에서 밝은 바탕에 놓을 하나와 어두운 상자의 전후 비교 하나."""

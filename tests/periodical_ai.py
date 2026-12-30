@@ -9,6 +9,7 @@ from pathlib import Path
 import yaml
 
 from rra.adapters.llm.cost_meter import LLMCostMeter, note
+from rra.application.usecases.write_monthly import MonthlyPrompts, WriteMonthly
 from rra.application.usecases.write_periodical import WritePeriodical, WriterVoices
 from rra.domain.models.llm_price import PriceTable, TokenPrice
 from rra.domain.models.periodical import NewsItem, SourceDate
@@ -56,3 +57,11 @@ def writer(llm, cfg: PeriodicalSettings = CFG) -> WritePeriodical:
     prices = PriceTable(models={"m": TokenPrice(input=4, output=20)})
     voices = WriterVoices(llm, llm, llm, *(["지시"] * 5))
     return WritePeriodical(voices, LLMCostMeter(prices), cfg)
+
+
+def monthly_writer(llm, cfg: PeriodicalSettings = CFG) -> WriteMonthly:
+    prices = PriceTable(models={"m": TokenPrice(input=4, output=20)})
+    voices = WriterVoices(llm, llm, llm, *(["지시"] * 5))
+    names = ("glance", "flow", "stages", "figures", "news", "ideas")
+    asks = MonthlyPrompts(rules="지킬 것", **{n: f"묶음 {n}" for n in names})
+    return WriteMonthly(voices, asks, LLMCostMeter(prices), cfg)

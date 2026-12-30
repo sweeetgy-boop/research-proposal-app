@@ -409,3 +409,14 @@ def test_running_issues_are_counted_before_a_deploy(tmp_path):
     (folder / "periodicals.yaml").write_text(on, encoding="utf-8")
     claim.release()
     assert active_periodical_jobs(settings) == 0
+
+
+async def test_a_month_tells_fixed_weeks_from_open_drafts(app):
+    async with client_for(app) as c:
+        h = await staff(c)
+        starts = [w["start"] for w in (await opened(c, h, "monthly"))["weeks"]]
+        ok(await c.post(BASE, headers=h, json={"kind": "weekly", "day": starts[1]}), 201)
+        again = await c.post(BASE, headers=h, json={"kind": "monthly", "day": starts[1]})
+        weeks = ok(again)["weeks"]
+        assert [w["state"] for w in weeks[:3]] == ["none", "draft", "none"]
+        assert not any(w["issue"] or w["edition"] for w in weeks)

@@ -22,33 +22,49 @@ from rra.domain.models.periodical_content import (
 from rra.domain.rules import periodical_layout as layout
 from rra.domain.rules.periodical_fit import shorter_highlights
 
+# 쪽마다 덜어 내는 칸 — 도해 안의 글만 넘친 것은 글을 덜어도 그대로다
+_NAMES = {
+    2: ("highlights",),
+    3: ("flow",),
+    4: ("deep.title", "deep.body", "deep.stages"),
+    5: ("deep.dark", "deep.notes"),
+    6: ("news",),
+    7: ("insights", "proposals"),
+    8: ("sources", "notes"),
+}
 
-def _page(slots: set[str], page: int, *names: str) -> bool:
-    return f"page.{page}" in slots or any(
-        s == n or s.startswith(f"{n}.") for s in slots for n in names
-    )
+
+def _pages(overflows: Iterable[Overflow]) -> set[int]:
+    slots = {o.slot for o in overflows}
+    return {
+        page
+        for page, names in _NAMES.items()
+        if f"page.{page}" in slots
+        or any(s == n or s.startswith(f"{n}.") for s in slots for n in names)
+    }
 
 
 def lighter(content: MonthlyContent, overflows: Iterable[Overflow]) -> MonthlyContent | None:
     """넘친 쪽마다 한 걸음 덜어 낸 내용. 덜 것이 없으면 None."""
-    slots = {o.slot for o in overflows}
+    overflows = list(overflows)
+    slots, pages = {o.slot for o in overflows}, _pages(overflows)
     update: dict[str, object] = {}
-    if _page(slots, 2, "highlights") and (less := shorter_highlights(content.highlights)):
+    if 2 in pages and (less := shorter_highlights(content.highlights)):
         update["highlights"] = less
-    if _page(slots, 3, "flow") and (flow := _less_flow(content.flow, slots)):
+    if 3 in pages and (flow := _less_flow(content.flow, slots)):
         update["flow"] = flow
     deep = content.deep
-    if _page(slots, 4, "deep.title", "deep.body", "deep.stages"):
+    if 4 in pages:
         deep = _less_front(deep, slots)
-    if _page(slots, 5, "deep.dark", "deep.notes"):
+    if 5 in pages:
         deep = _less_back(deep)
     if deep is not content.deep:
         update["deep"] = deep
-    if _page(slots, 6, "news"):
+    if 6 in pages:
         update |= _less_news(content, alone=False)
-    elif _page(slots, 8, "sources", "notes"):  # 출처의 줄은 가리키는 글이 없어져야 준다
+    elif 8 in pages:  # 출처의 줄은 가리키는 글이 없어져야 준다
         update |= _less_news(content, alone=True)
-    if _page(slots, 7, "insights", "proposals"):
+    if 7 in pages:
         if len(content.insights) > 1:
             update["insights"] = content.insights[:-1]
         elif len(content.proposals) > 1:
@@ -125,6 +141,33 @@ def _less_news(content: MonthlyContent, *, alone: bool) -> dict[str, object]:
     )
     left = [r for r in content.news if r is not gone]
     return {"news": [r.model_copy(update={"id": f"r{n}"}) for n, r in enumerate(left, 1)]}
+
+
+def restored(
+    before: MonthlyContent,
+    after: MonthlyContent,
+    first: Iterable[Overflow],
+    left: Iterable[Overflow],
+) -> MonthlyContent:
+    """덜어도 넘침이 남은 쪽은 덜기 전으로 — 담당자가 온전한 글을 보고 고친다."""
+    pages, began = _pages(left), _pages(first)
+    update: dict[str, object] = {}
+    if 2 in pages:
+        update["highlights"] = before.highlights
+    if 3 in pages:
+        update["flow"] = before.flow
+    deep = {}
+    if 4 in pages:
+        deep |= {"body": before.deep.body, "stages": before.deep.stages}
+    if 5 in pages:
+        deep |= {"dark": before.deep.dark, "notes": before.deep.notes}
+    if deep:
+        update["deep"] = after.deep.model_copy(update=deep)
+    if 6 in pages or (8 in pages and 6 not in began):
+        update["news"] = before.news
+    if 7 in pages:
+        update |= {"insights": before.insights, "proposals": before.proposals}
+    return after.model_copy(update=update)
 
 
 def lowered(before: MonthlyContent, after: MonthlyContent) -> list[str]:

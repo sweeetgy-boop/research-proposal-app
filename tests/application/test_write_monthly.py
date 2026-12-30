@@ -1,0 +1,199 @@
+"""월간호의 글쓰기 — 가짜 AI 로만, 글은 모두 지어낸 것이다."""
+
+from datetime import date
+
+import pytest
+
+from rra.application.ports.llm import Stalled
+from rra.application.ports.periodical_writer import (
+    PeriodicalWriterPort,
+    Spending,
+    WriteRequest,
+    WriterFailed,
+)
+from rra.application.usecases import write_monthly as use
+from rra.domain.models.periodical import MonthPlan, SourceDate, Suggestion
+from rra.domain.models.periodical_content import MonthlyContent
+from rra.domain.rules import periodical_month_parts as parts
+from rra.domain.rules import periodical_text as texts
+from tests.periodical_ai import CALL, CFG, MONTH, ScriptedLLM, item, monthly_writer
+
+
+def on(n, day, text, **update):
+    when = SourceDate(raw=f"2027-01-{day:02}", value=date(2027, 1, day), precision="day")
+    return item(n, text, f"지어낸 {'가나다라마바'[n]} 소식", published=when, **update)
+
+
+ITEMS = [
+    on(1, 5, "가상 노선의 점검 시간이 90분에서 35분으로 줄었다."),
+    on(2, 13, "시험용 차량이 시연에서 최대 130km로 달렸다.", field="vehicle"),
+    on(3, 20, "레일 마모를 사진으로 재는 방법을 다뤘다. 다만 비가 오면 재기 어렵다."),
+    on(4, 21, "가상 역의 승강장 문을 새로 달았다.", field="safety"),
+]
+TEXTS = {i.id: i.summary for i in ITEMS}
+PLAN = MonthPlan(
+    highlights=[
+        Suggestion(id="h1", title="빨라진 시험 차량", items=["n2"]),
+        Suggestion(id="h2", title="짧아진 점검", items=["n1"]),
+    ],
+    topics=[Suggestion(id="d1", title="점검을 사람 대신 기계가", items=["n1", "n3"])],
+    picks=["h1", "h2"],
+    topic="d1",
+)
+
+
+def said(text, *ids, **more):
+    return {"text": text, "sources": list(ids), **more}
+
+
+GLANCE = {
+    "highlights": [
+        {"pick": "h2", "figure": {"fact": "n1.f2", "word": "점검"},
+         "title": said("짧아진 점검", "n1"), "body": [said("점검 시간이 35분으로 줄었다.", "n1")]},
+        {"pick": "h1", "figure": {"fact": "", "word": "차량"},
+         "title": said("달린 시험 차량", "n2"),
+         "body": [said("시험용 차량이 시연에서 달렸다.", "n2")]},
+    ]
+}  # fmt: skip
+STAGES = {
+    "titles": [said("점검은 기계가, 판단은 사람이", "n1")],
+    "body": [said("가상 노선의 점검 시간이 줄었다.", "n1", bold="점검 시간")],
+    "stages": [
+        {"name": "재기", "note": "사진으로 잰다",
+         "cases": [{"name": "레일", **said("레일 마모를 사진으로 재는 방법을 다뤘다.", "n3")}]},
+    ],
+}  # fmt: skip
+SIDES = {"before": {"label": "이전", "fact": "n1.f1"}, "after": {"label": "이후", "fact": "n1.f2"}}
+STEPS = [{"label": "찍기", "note": "사진"}, {"label": "재기", "note": "마모"}]
+FIGURES = {
+    "diagrams": [
+        {"kind": "flow", "title": "재는 차례", "sources": ["n3"], "steps": STEPS},
+        {"kind": "before_after", "title": "달라진 시간", "sources": ["n1"], **SIDES},
+    ],
+    "dark": {"title": said("줄어든 시간", "n1"), "body": [said("점검 시간이 줄었다.", "n1")]},
+    "notes": [
+        {"title": said("비 오는 날의 한계", "n3"), "body": [said("비가 오면 재기 어렵다.", "n3")],
+         "limit": True},
+    ],
+}  # fmt: skip
+FLOW = {
+    "lead": [said("점검과 차량의 소식이 있었다.", "n1", "n2")],
+    "weeks": [
+        {"week": "w1", "lines": [{"item": "n1", "text": "점검 시간이 줄었다", "strong": True}]},
+        {"week": "w2", "lines": [{"item": "n2", "text": "시험용 차량이 시연에서 달렸다"}]},
+        {"week": "w3", "lines": [{"item": "n4", "text": "가상 역의 승강장 문을 새로 달았다"},
+                                 {"item": "n3", "text": "레일 마모를 사진으로 쟀다"}]},
+    ],
+}  # fmt: skip
+NEWS = {
+    "news": [
+        {"item": "n2", "title": "달린 시험 차량", "body": ["시험용 차량이 시연에서 달렸다."]},
+        {"item": "n4", "title": "새 승강장 문", "body": ["가상 역의 승강장 문을 새로 달았다."]},
+    ]
+}
+IDEAS = {
+    "insights": [said("사진으로 재는 방법을 살펴볼 만하다.", "n3", bold="사진으로")],
+    "proposals": [
+        {"title": "사진으로 마모를 재는 방법", "basis": [said("레일 마모를 사진으로 쟀다.", "n3")],
+         "work": "여러 노선에서 재 본다.", "use": "점검에 쓴다."},
+    ],
+}  # fmt: skip
+ALL = (GLANCE, STAGES, FIGURES, FLOW, NEWS, IDEAS)
+
+
+async def write(*answers, plan=PLAN, items=ITEMS, spending=None, cfg=CFG):
+    llm, told = ScriptedLLM(*answers), []
+    request = WriteRequest(MONTH, items, texts=TEXTS, plan=plan, tell=told.append)
+    spending = spending or Spending()
+    got = await monthly_writer(llm, cfg).write(request, spending=spending)
+    return got, llm, told
+
+
+async def test_a_month_survives_the_checks_part_by_part():
+    assert isinstance(monthly_writer(ScriptedLLM()), PeriodicalWriterPort)
+    spending = Spending()
+    got, llm, told = await write(*ALL, spending=spending)
+    assert isinstance(got, MonthlyContent) and all(parts.written(got).values()) and told == []
+    done, dropped = texts.checked(got, texts.ground(ITEMS, CFG, TEXTS), CFG)
+    assert dropped == [] and parts.written(done) == parts.written(got)
+    assert len(llm.prompts) == 6 and spending.spent_usd == pytest.approx(6 * CALL)
+    # 심층 주제의 소식이 첫 줄이고 강조한다
+    assert [h.title.sources for h in got.highlights] == [["n1"], ["n2"]] and got.accent == "h1"
+    assert [d.kind for d in got.deep.diagrams] == ["flow", "before_after"]
+    assert got.deep.notes[0].limit and got.deep.field == "track"
+    lines = [[x.text.sources[0] for x in w.lines] for w in got.flow.weeks]
+    assert lines == [["n1"], ["n2"], ["n3", "n4"], []]  # 날짜 차례
+    assert [r.title.sources for r in got.news] == [["n2"], ["n4"]]  # 심층에 쓴 것은 빠진다
+
+
+async def test_one_failed_part_leaves_the_others():
+    got, _, told = await write(GLANCE, STAGES, FIGURES, Stalled("늦다"), NEWS, IDEAS)
+    assert [p for p, have in parts.written(got).items() if not have] == [parts.FLOW]
+    assert len(told) == 1 and parts.FLOW in told[0]
+    got, llm, told = await write(GLANCE, "글", "글", FLOW, NEWS, IDEAS)
+    empty = [p for p, have in parts.written(got).items() if not have]
+    assert empty == [parts.STAGES, parts.FIGURES] and len(llm.prompts) == 6  # 뒤쪽은 묻지 않는다
+    assert parts.STAGES in told[0] and parts.FIGURES in told[0]
+
+
+async def test_nothing_written_at_all_is_a_failure():
+    with pytest.raises(WriterFailed):
+        await write(*[Stalled("늦다")] * 6)
+
+
+async def test_the_cost_cap_stops_the_later_parts():
+    spending = Spending(limit_usd=1.5 * CALL)
+    got, llm, told = await write(*ALL, spending=spending)
+    assert len(llm.prompts) == 2 and got.highlights and got.deep.body
+    assert "상한" in told[0] and parts.IDEAS in told[0]
+
+
+async def test_what_the_answer_missed_is_filled_from_what_is_stored():
+    wrong = {**GLANCE["highlights"][0], "body": [said("점검 시간이 7분으로 줄었다.", "n1")]}
+    glance = {"highlights": [wrong]}
+    flow = {"lead": [], "weeks": FLOW["weeks"][:1]}
+    news = {"news": NEWS["news"][:1]}
+    got, llm, _ = await write(glance, glance, STAGES, FIGURES, flow, flow, news, IDEAS)
+    assert "빠진 줄이 있다: h1" in llm.prompts[1] and "빠진 줄이 있다: w2, w3" in llm.prompts[5]
+    assert [h.title.text for h in got.highlights] == ["짧아진 점검", "빨라진 시험 차량"]
+    assert "7분" not in got.model_dump_json()
+    assert [len(w.lines) for w in got.flow.weeks] == [1, 1, 1, 0]
+    assert [r.title.sources for r in got.news] == [["n2"], ["n4"]]
+
+
+async def test_a_limit_in_the_sources_is_asked_for_once_more():
+    bare = {**FIGURES, "notes": [{**FIGURES["notes"][0], "limit": False}]}
+    got, llm, _ = await write(GLANCE, STAGES, bare, FIGURES, FLOW, NEWS, IDEAS)
+    assert use.NO_LIMIT in llm.prompts[3] and got.deep.notes[0].limit
+
+
+async def test_a_better_answer_without_a_drawing_keeps_the_first_drawing():
+    fast = {"title": said("달린 차량", "n2"), "body": [said("차량이 130km로 달렸다.", "n2")]}
+    bare = {**FIGURES, "dark": fast, "notes": [{**FIGURES["notes"][0], "limit": False}]}
+    undrawn = {**FIGURES, "diagrams": []}
+    got, _, _ = await write(GLANCE, STAGES, bare, undrawn, FLOW, NEWS, IDEAS)
+    assert got.deep.notes[0].limit and got.deep.dark.title.text == "줄어든 시간"  # 나아진 답
+    assert [d.kind for d in got.deep.diagrams] == ["flow", "before_after"]
+
+
+async def test_when_every_title_is_turned_down_the_chosen_topic_is_the_title():
+    stages = {**STAGES, "titles": [said("점검은 7분, 판단은 사람이", "n1")]}
+    got, _, _ = await write(GLANCE, stages, *ALL[2:])
+    assert "".join(got.deep.title.text.split()) == "점검을사람대신기계가"
+    assert got.deep.title.sources == ["n1", "n3"]
+
+
+async def test_the_topic_must_still_be_among_the_items():
+    with pytest.raises(WriterFailed, match="심층 주제"):
+        await write(*ALL, items=ITEMS[1:2] + ITEMS[3:])
+    with pytest.raises(WriterFailed, match="심층 주제"):
+        await write(*ALL, plan=None)
+
+
+async def test_a_topic_left_out_of_a_full_glance_is_told():
+    own = CFG.monthly.model_copy(update={"highlights": 1})
+    plan = PLAN.model_copy(update={"picks": ["h1"]})
+    glance = {"highlights": GLANCE["highlights"][1:]}
+    cfg = CFG.model_copy(update={"monthly": own})
+    got, _, told = await write(glance, *ALL[1:], plan=plan, cfg=cfg)
+    assert told == [use.TOPIC_LEFT_OUT] and [h.title.sources for h in got.highlights] == [["n2"]]

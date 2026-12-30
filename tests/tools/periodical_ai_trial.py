@@ -4,6 +4,10 @@
         --day 2026-12-21 [--limit-usd 1.0] [--picks 8] [--images 0] [--topic 1] \
         [--compare] [--pdf] [--fake]
 
+월간은 `--kind monthly [--weeklies <폴더>]` — 폴더 안의 `issue.json` 들(이 도구의 주간 결과)을
+확정한 주간호로 넣어 재료로 삼고, 빠진 주는 `--items` 의 자료에서 새로 찾는다. 하나도 없어도 된다.
+주간호의 소식도 글은 `--items` 에서 다시 읽으므로 주간을 만들 때 쓴 자료를 모두 넣는다.
+
 진짜 흐름(`PeriodicalDesk`)으로 찾기 → 글 → 표지 주제 → (`--images 1` 이상이면) 그림까지 간다.
 규칙이 버린 문장의 수, 단계마다의 시간과 비용을 찍는다. 글 내용은 찍지 않고 결과 폴더에만 둔다.
 
@@ -47,7 +51,14 @@ from rra.application.services.periodical_desk import CoverChange, PeriodicalDesk
 from rra.compose_ext import _periodical_ai, _periodical_parts
 from rra.composition import build_ask, build_prompt_library
 from rra.config_loader import feature_config
-from rra.domain.models.periodical import FoundItem, Issue, NewsItem, SourceDate, SourceFind
+from rra.domain.models.periodical import (
+    FoundItem,
+    Issue,
+    NewsItem,
+    SourceDate,
+    SourceFind,
+    WeekChoice,
+)
 from rra.domain.models.periodical_settings import PeriodicalSettings
 from rra.domain.rules.periodical_period import period_of
 from rra.settings import load_settings
@@ -119,6 +130,7 @@ def desk(args: argparse.Namespace, rows: list[dict]) -> tuple[PeriodicalDesk, Ti
         update={
             "find": cfg.find.model_copy(update={"default_picks": args.picks}),
             "cover": cfg.cover.model_copy(update={"per_round": max(1, args.images)}),
+            "monthly": cfg.monthly.model_copy(update={"enabled": True}),
             "compare": cfg.compare.model_copy(update={"enabled": args.compare}),
         }
     )
@@ -160,23 +172,57 @@ def desk(args: argparse.Namespace, rows: list[dict]) -> tuple[PeriodicalDesk, Ti
         default_covers=covers,
         runner=AsyncioTaskRunner(),
         clock=utc_stamp,
-        today=lambda: args.day + timedelta(days=40),
+        today=lambda: args.day + timedelta(days=80),
         new_token=new_token,
         comparer=comparer,
     )
     return made, comparer
 
 
+def _put_weeklies(made: PeriodicalDesk, folder: Path) -> int:
+    """폴더의 주간 결과를 확정한 주간호로 — 쪽은 만들지 않는다. 같은 주가 둘이면 앞의 것."""
+    found = [
+        Issue.model_validate_json(p.read_text(encoding="utf-8"))
+        for p in sorted(folder.rglob("issue.json"))
+    ]
+    store, n = made.store, 0
+    for issue in sorted(found, key=lambda i: i.period.start):
+        fresh = issue.model_copy(
+            update={"status": "draft", "published": 0, "edition": 1, "number": None, "version": 1}
+        )
+        if issue.kind != "weekly" or not store.create(fresh)[1]:
+            continue
+        number = store.reserve_number(issue.id, "weekly")
+        store.fix(fresh.model_copy(update={"number": number}), b"", base_version=1)
+        n += 1
+    return n
+
+
+def _open(made: PeriodicalDesk, args: argparse.Namespace) -> Issue:
+    issue, _ = made.open(OWNER, args.kind, args.day)
+    if args.kind == "weekly":
+        return issue
+    used = _put_weeklies(made, args.weeklies) if args.weeklies else 0
+    weeks = [WeekChoice(start=w.start, choice="find") for w in made.week_choices(issue)]
+    print(f"확정한 주간호로 넣은 것 {used}건, 새로 찾을 주 {len(weeks)}주")
+    return made.choose_weeks(OWNER, issue.id, base_version=issue.version, weeks=weeks)
+
+
 async def trial(args: argparse.Namespace) -> int:
     rows = json.loads(Path(args.items).read_text(encoding="utf-8"))
     print(f"자료 {len(rows)}건, 글이 있는 것 {sum(bool(r.get('text')) for r in rows)}건")
     (made, comparer), out = desk(args, rows), Path(args.out)
-    issue, _ = made.open(OWNER, "weekly", args.day)
+    issue = _open(made, args)
     spending = Spending(limit_usd=args.limit_usd)
-    kinds = ["find", "write", "topics", *(["paint"] if args.images else [])]
+    kinds = ["find", *(["plan"] if args.kind == "monthly" else []), "write", "topics"]
+    kinds += ["paint"] if args.images else []
     kinds += ["compare"] if comparer else []
     for kind in kinds:
-        if kind == "write" and args.lead:
+        if kind == "write" and args.kind == "monthly":  # 첫 심층 주제와 기본 핵심으로
+            now = made.get(issue.id)
+            chosen = {"picks": now.plan.picks, "topic": now.plan.topics[0].id}
+            made.choose_plan(OWNER, issue.id, base_version=now.version, **chosen)
+        elif kind == "write" and args.lead:
             now = made.get(issue.id)
             lead = next((i.id for i in now.items if args.lead in i.title), "")
             if not lead:
@@ -231,7 +277,9 @@ def main(argv: list[str] | None = None) -> int:
     ask = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
     ask.add_argument("--items", required=True)
     ask.add_argument("--out", required=True)
-    ask.add_argument("--day", required=True, type=date.fromisoformat, help="그 주의 아무 날")
+    ask.add_argument("--day", required=True, type=date.fromisoformat, help="그 주나 달의 아무 날")
+    ask.add_argument("--kind", choices=("weekly", "monthly"), default="weekly")
+    ask.add_argument("--weeklies", type=Path, help="주간 결과의 폴더 — 월간의 재료")
     ask.add_argument("--limit-usd", type=float, default=1.0)
     ask.add_argument("--picks", type=int, default=8)
     ask.add_argument("--lead", default="", help="핵심 기사로 정할 소식의 제목에 든 말")
@@ -249,7 +297,7 @@ def main(argv: list[str] | None = None) -> int:
         print("결과 폴더가 비어 있지 않습니다. 새 폴더를 주십시오.", file=sys.stderr)
         return 2
     out.mkdir(parents=True, exist_ok=True)
-    args.out, args.day = out, period_of("weekly", args.day).start
+    args.out, args.day = out, period_of(args.kind, args.day).start
     logging.basicConfig(level=logging.WARNING, format="%(name)s %(message)s")
     return asyncio.run(trial(args))
 
