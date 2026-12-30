@@ -8,7 +8,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Protocol, runtime_checkable
 
@@ -59,6 +59,8 @@ class WriteRequest:
     texts: Mapping[str, str] = field(default_factory=dict, repr=False)  # 소식 id → 다시 읽은 글
     lead: str = ""  # 핵심 기사로 고른 소식. 비면 고른다
     plan: MonthPlan | None = None  # 월간 — 고른 핵심과 심층 주제
+    # 일부를 쓰지 못했을 때 화면에 보일 말 — 쓴 데까지는 돌려준다
+    tell: Callable[[str], None] = field(default=lambda _said: None, repr=False)
 
 
 @runtime_checkable

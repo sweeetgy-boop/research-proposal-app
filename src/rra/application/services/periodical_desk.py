@@ -66,7 +66,7 @@ from rra.domain.models.periodical import (
     Strip,
     WeekChoice,
 )
-from rra.domain.models.periodical_content import Content, MonthlyContent, WeeklyContent
+from rra.domain.models.periodical_content import Content, MonthlyContent
 from rra.domain.models.periodical_settings import PeriodicalSettings
 from rra.domain.models.periodical_sheet import PeriodicalSheet
 from rra.domain.rules import periodical_choice as choice
@@ -76,6 +76,7 @@ from rra.domain.rules import periodical_flow as flow
 from rra.domain.rules import periodical_items as found_items
 from rra.domain.rules import periodical_layout as layout
 from rra.domain.rules import periodical_month as month
+from rra.domain.rules import periodical_month_parts as parts
 from rra.domain.rules import periodical_period as periods
 from rra.domain.rules import periodical_spans as spans
 from rra.domain.rules import periodical_text as texts
@@ -255,6 +256,10 @@ class PeriodicalDesk:
             if published:
                 out[issue_id] = self.store.edition(issue_id, published)
         return out
+
+    def unfixed_weeks(self, period: Period) -> set[str]:
+        """그 달의 주간호 가운데 만들었지만 아직 확정하지 않은 것 — 알리기만 하고 쓰지 않는다."""
+        return set(month.week_ids(period)) & set(self.store.ids()) - set(self.fixed_weeks(period))
 
     def week_choices(self, issue: Issue) -> list[WeekChoice]:
         """확정한 주간호가 없는 주와 고른 것. 월간이 아니면 빈 목록."""
@@ -756,6 +761,7 @@ class PeriodicalDesk:
     async def _find(self, owner: str, issue: Issue, step: Step, run: _Run) -> str:
         items: list[NewsItem] = []
         lanes: list[LaneResult] = []
+        choices: list[WeekChoice] = []
         update: dict[str, Any] = {}
         wanted = [issue.period]
         if issue.kind == "monthly":
@@ -771,6 +777,7 @@ class PeriodicalDesk:
                 wanted = [
                     periods.period_of("weekly", w.start) for w in choices if w.choice == "find"
                 ]
+        collected = len(items)
         for period in wanted:
             new, found = await self._search(issue, period, items, run)
             items += new
@@ -782,7 +789,7 @@ class PeriodicalDesk:
         have = {i.id for i in done.items}
         picks = [p for p in issue.picks if p in have]
         if issue.kind == "monthly":
-            picks = [i.id for i in done.items]
+            picks = month.picks(done, issue, collected, len(items), choices, self.settings)
         update["picks"] = picks or flow.default_picks(done, self.settings)
         if issue.lead not in have:
             update["lead"] = ""
@@ -926,7 +933,8 @@ class PeriodicalDesk:
         plan = texts.usable_plan(got, self._ground(issue), self.settings)
         if not plan.highlights or not plan.topics:
             raise WriterFailed("쓸 수 있는 후보를 받지 못했습니다. 다시 눌러 주십시오.")
-        self._save(issue, owner, plan=plan)
+        picks = parts.default_picks(plan, cfg.highlights)
+        self._save(issue, owner, plan=plan.model_copy(update={"picks": picks}))
         return "핵심과 심층 주제의 후보를 만들었습니다."
 
     async def _write(self, owner: str, issue: Issue, _step: Step, run: _Run) -> str:
@@ -936,6 +944,7 @@ class PeriodicalDesk:
             zip([i.id for i in items], await asyncio.gather(*map(self._read, items)), strict=True)
         )
         items = await self._summarized(items, read, run)
+        before = issue.content
         marks: list[Compared] = []
         if self._comparer:
             items, marks = await self._summaries_checked(items, read, run)
@@ -944,7 +953,12 @@ class PeriodicalDesk:
         run.note(message="글을 쓰고 있습니다.", done=len(items))
         got = await self._writer.write(
             WriteRequest(
-                period=issue.period, items=items, texts=read, lead=issue.lead, plan=issue.plan
+                period=issue.period,
+                items=items,
+                texts=read,
+                lead=issue.lead,
+                plan=issue.plan,
+                tell=run.notices.append,
             ),
             spending=run.spending,
         )
@@ -957,7 +971,9 @@ class PeriodicalDesk:
             logger.info("periodical.dropped issue=%s n=%d", issue.id, len(dropped))
         if self._comparer:
             done, issue = await self._matched(done, issue, read, run, marks)
-        if not done.highlights and not done.news:
+        if isinstance(done, MonthlyContent):
+            done = self._parts_kept(done, issue, before, run)
+        elif not done.highlights and not done.news:
             raise WriterFailed("출처로 확인되는 글을 받지 못했습니다. 다시 눌러 주십시오.")
         content = texts.trimmed(done, self.settings)
         if isinstance(content, MonthlyContent):
@@ -970,14 +986,25 @@ class PeriodicalDesk:
             issue.model_copy(update={"content": content}), self._printed, self.settings.first_lanes
         )
         run.notices += told
-        if isinstance(done_issue.content, WeeklyContent) and (
-            bare := spans.missing(done_issue.content, read)
-        ):
+        if bare := spans.missing(done_issue.content, read):
             said = ", ".join(dict.fromkeys(f"{where} {n}({p})" for where, n, p in bare))
             run.notices.append(f"집계 기간 없이 쓴 수가 있습니다. 기간을 적어 주십시오: {said}")
         saved = self._save(done_issue, owner)
         run.notices += flow.advice(saved, self.settings)
         return "글을 썼습니다."
+
+    def _parts_kept(
+        self, done: MonthlyContent, issue: Issue, before: Content | None, run: _Run
+    ) -> MonthlyContent:
+        """받지 못했거나 검사에서 모두 빠진 쪽 묶음은 앞에 쓴 글을 그대로 둔다."""
+        if not any(parts.written(done).values()):
+            raise WriterFailed("출처로 확인되는 글을 받지 못했습니다. 다시 눌러 주십시오.")
+        done, kept, empty = parts.filled(done, before)
+        if kept:
+            run.notices.append(f"새로 쓰지 못해 앞의 글을 그대로 두었습니다: {', '.join(kept)}")
+        if empty:
+            run.notices.append(f"글이 없는 칸이 있습니다: {', '.join(empty)}. 다시 눌러 주십시오.")
+        return done
 
     async def _same_as_body(
         self, item: FoundItem, summary: str, spending: Spending

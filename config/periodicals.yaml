@@ -193,7 +193,13 @@ monthly:
   diagrams: 2
   notes: 2
   proposals: 3
-  palette: teal
+  week_lines: 3             # 흐름표 한 주의 줄. 5주인 달에 두 줄짜리 소식이 셋씩이면 넘친다 — 뒤의 줄을 내리고 알린다
+  news_per_field: 2
+  deep_items: 8             # 심층 주제를 쓸 때 보이는 소식과, 소식 하나의 글자 수 (늘리면 비용도 는다)
+  deep_chars: 5000
+  # 자료에 이런 말이 있는데 한계를 쓰지 않았으면 한 번 더 부탁한다
+  limit_words: [한계, 다만, 그러나, 반면, 떨어졌, 낮아졌, 어렵다, 과제로 남, however, limitation, limited to,
+    drawback, worse, did not]
   default_image: periodicals/depot3d.jpg
   strip: {x: 0.5, y: 0.82}
 

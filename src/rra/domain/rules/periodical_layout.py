@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator, Mapping
 
-from rra.domain.models.periodical import Issue, LaneResult, NewsItem
+from rra.domain.models.periodical import Issue, LaneResult, NewsItem, Period
 from rra.domain.models.periodical_content import (
     AiProposal,
     Content,
@@ -218,6 +218,11 @@ def reading_notes(issue: Issue, numbers: Mapping[str, int], cfg: PeriodicalSetti
     items = {i.id: i for i in issue.items}
     out = [words.period_note.format(range=periods.range_label(issue.period))]
     if issue.kind == "monthly":  # 주간은 빈 갈래를 소식 자리에 적는다
+        if made := "·".join(str(m.number) for m in issue.made_from if m.number):
+            out.append(words.made_from.format(numbers=f"제{made}호"))
+        if skipped := skipped_weeks(issue):
+            names = "·".join(periods.label(w).split()[-1] for w in skipped)
+            out.append(words.skipped_weeks.format(names=names))
         have = {items[i].lane for i in numbers}
         asked = {r.lane for r in issue.lanes if _reached(r)}
         lanes = [x for x in cfg.lanes if x.id not in have]
@@ -244,6 +249,26 @@ def reading_notes(issue: Issue, numbers: Mapping[str, int], cfg: PeriodicalSetti
         if isinstance(p, AiProposal) and p.checked and p.sentences:
             out.append(words.proposal_checked.format(heading=p.heading or words.meaning))
     return [*out, words.cover_note]
+
+
+def skipped_weeks(issue: Issue) -> list[Period]:
+    """확정한 주간호가 없어 빼기로 한 주."""
+    gone = {w.start for w in issue.weeks if w.choice == "skip"}
+    gone -= {p.start for m in issue.made_from if (p := periods.period_of_id(m.issue))}
+    return [w for w in periods.weeks_of(issue.period) if w.start in gone]
+
+
+def week_notes(issue: Issue, cfg: PeriodicalSettings) -> dict[str, str]:
+    """흐름표에서 줄이 없는 까닭 — 모으지 않은 주와 싣지 않은 주를 "확인된 소식 없음" 이라 하지
+    않는다. 뺀 주라도 달 전체에서 더 찾은 소식이 있으면 모으지 않은 것이 아니다."""
+    skipped = {w.start for w in skipped_weeks(issue)}
+    out = {}
+    for w in periods.weeks_of(issue.period):
+        if any(periods.within(i.published, w) for i in issue.items):
+            out[w.start.isoformat()] = cfg.wording.unlisted_week
+        elif w.start in skipped:
+            out[w.start.isoformat()] = cfg.wording.skipped_week
+    return out
 
 
 def _reached(result: LaneResult) -> bool:
@@ -285,6 +310,7 @@ def sheet(issue: Issue, cfg: PeriodicalSettings) -> PeriodicalSheet:
         ],
         meaning_heading=cfg.wording.meaning,
         empty_week=cfg.wording.empty_week if monthly else "",
+        week_notes=week_notes(issue, cfg) if monthly else {},
         proposal_note=cfg.wording.proposal_note if monthly and content.proposals else "",
         notes_heading=cfg.wording.notes_heading,
         notes=reading_notes(issue, numbers, cfg),

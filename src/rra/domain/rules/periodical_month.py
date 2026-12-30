@@ -15,6 +15,8 @@ from rra.domain.models.periodical import (
     WeekChoice,
 )
 from rra.domain.models.periodical_content import DayLine, MonthlyContent, WeekRow
+from rra.domain.models.periodical_settings import PeriodicalSettings
+from rra.domain.rules import periodical_choice as choice
 from rra.domain.rules import periodical_items as found_items
 from rra.domain.rules import periodical_period as periods
 
@@ -58,6 +60,28 @@ def collect(
             lanes[lane.lane] = add_lane(lanes.get(lane.lane), lane)
     made = [MadeFrom(issue=w.id, number=w.number, edition=w.edition) for w in weeklies]
     return items, list(lanes.values()), made
+
+
+def picks(
+    done: Issue,
+    before: Issue,
+    collected: int,
+    found: int,
+    weeks: Sequence[WeekChoice],
+    cfg: PeriodicalSettings,
+) -> list[str]:
+    """글감 — 확정한 주간호가 고른 소식(`done.items` 의 앞 `collected` 건) 모두와, 새로 찾은 소식(그
+    뒤로 `found` 건까지)에서는 빠진 주마다의 기본 선택. 담당자가 뺀 것은 다시 넣지 않는다."""
+    fresh = done.items[collected:found]
+    auto = [i.id for i in done.items[:collected]]
+    for w in weeks:
+        if w.choice == "find":
+            week = periods.period_of("weekly", w.start)
+            own = [i for i in fresh if periods.within(i.published, week)]
+            auto += choice.default_picks(own, cfg)
+    have, seen = {i.id for i in done.items}, {i.id for i in before.items}
+    kept = [p for p in before.picks if p in have]
+    return kept + [i for i in auto if not (before.picks and i in seen) and i not in kept]
 
 
 def _again(a: NewsItem, b: NewsItem, alike: found_items.Sameness) -> bool:

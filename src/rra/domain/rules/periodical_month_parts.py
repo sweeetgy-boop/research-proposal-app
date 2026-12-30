@@ -1,0 +1,156 @@
+"""월간호의 쪽 묶음 (ADR 0147) — 무엇을 어느 묶음에 보이고, 한 묶음이 비면 어떻게 하는가. 순수 함수.
+
+묶음은 따로 묻는다: 하나가 실패해도 나머지가 남는다. 이미 쓴 글이 있으면 실패한 묶음은 앞의 글을
+그대로 둔다. 심층 주제의 앞뒤 쪽은 섞지 않는다 — 주제가 다를 수 있다.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Iterable, Mapping, Sequence
+
+from rra.domain.models.periodical import MonthPlan, NewsItem, Period, Suggestion
+from rra.domain.models.periodical_content import MonthlyContent, NoteBlock
+from rra.domain.rules import periodical_period as periods
+
+GLANCE, FLOW, STAGES, FIGURES, NEWS, IDEAS = PARTS = (
+    "이달의 핵심",
+    "한 달의 흐름",
+    "심층 주제 앞쪽",
+    "심층 주제 뒤쪽",
+    "분야별 소식",
+    "시사점과 과제 제안",
+)
+
+
+# ── 핵심과 심층 주제 ─────────────────────────────────────
+def _nearest(rows: Sequence[Suggestion], topic: Suggestion) -> Suggestion | None:
+    """심층 주제와 바탕 소식이 가장 많이 겹치는 핵심. 하나도 겹치지 않으면 None."""
+    shared = [(len(set(r.items) & set(topic.items)), -n) for n, r in enumerate(rows)]
+    most, at = max(shared, default=(0, 0))
+    return rows[-at] if most else None
+
+
+def topic_first(rows: Sequence[Suggestion], topic: Suggestion | None) -> list[Suggestion]:
+    """심층 주제를 말하는 핵심이 첫 줄에 — 나머지는 그 차례대로."""
+    first = _nearest(rows, topic) if topic else None
+    return list(rows) if first is None else [first, *(r for r in rows if r is not first)]
+
+
+def default_picks(plan: MonthPlan, most: int) -> list[str]:
+    """담당자가 고르기 전의 핵심 — 첫 심층 주제를 말하는 것이 반드시 든다."""
+    return [h.id for h in topic_first(plan.highlights, next(iter(plan.topics), None))[:most]]
+
+
+def glance(plan: MonthPlan, most: int) -> tuple[list[Suggestion], bool]:
+    """(2쪽에 실을 차례, 심층 주제가 그 안에 있는가). 고른 핵심에 심층 주제가 없으면 자리가 남을
+    때만 주제를 첫 줄로 넣는다 — 담당자가 고른 것을 빼지 않는다."""
+    topic = chosen_topic(plan)
+    rows = [h for h in plan.highlights if h.id in plan.picks][:most]
+    if topic is None or _nearest(rows, topic):
+        return topic_first(rows, topic), topic is not None
+    return ([topic, *rows], True) if len(rows) < most else (rows, False)
+
+
+def chosen_topic(plan: MonthPlan) -> Suggestion | None:
+    return next((t for t in plan.topics if t.id == plan.topic), None)
+
+
+def known_only(plan: MonthPlan, items: Mapping[str, NewsItem]) -> MonthPlan:
+    """지금 고른 소식만 가리키게 — 후보를 낸 뒤에 소식을 빼거나 다시 찾았을 수 있다."""
+
+    def kept(rows: Iterable[Suggestion]) -> list[Suggestion]:
+        done = (r.model_copy(update={"items": [i for i in r.items if i in items]}) for r in rows)
+        return [r for r in done if r.items]
+
+    return plan.model_copy(
+        update={"highlights": kept(plan.highlights), "topics": kept(plan.topics)}
+    )
+
+
+# ── 묶음마다의 바탕 소식 ──────────────────────────────────
+def deep_items(topic: Suggestion, items: Sequence[NewsItem], most: int) -> list[NewsItem]:
+    """심층 주제의 바탕 — 주제가 가리킨 소식이 먼저, 다음이 같은 분야의 소식."""
+    own = [i for i in items if i.id in topic.items]
+    own.sort(key=lambda i: topic.items.index(i.id))
+    fields = {i.field for i in own if i.field}
+    near = [i for i in items if i.id not in topic.items and i.field in fields]
+    return [*own, *near][: max(most, len(own))]
+
+
+def by_week(period: Period, items: Sequence[NewsItem]) -> dict[str, tuple[Period, list[NewsItem]]]:
+    """주의 표식("w1") → (그 주, 그 주에 나온 소식). 날을 모르는 소식은 어느 주에도 넣지 않는다."""
+    return {
+        f"w{n}": (week, [i for i in items if periods.within(i.published, week)])
+        for n, week in enumerate(periods.weeks_of(period), 1)
+    }
+
+
+def news_items(
+    items: Sequence[NewsItem], first: Sequence[str], deep: Sequence[str], per_field: int
+) -> list[NewsItem]:
+    """6쪽에 실을 소식 — 심층 주제에 나온 것은 빼고 분야마다 `per_field` 건까지. 핵심에 오른 소식
+    (`first`)이 먼저다: 2쪽의 줄이 이 쪽으로 이어진다."""
+    rest = [i for i in items if i.id not in deep]
+    rest.sort(key=lambda i: i.id not in first)  # 같으면 받은 차례
+    seen: Counter[str] = Counter()
+    out = []
+    for i in rest:
+        seen[i.field] += 1
+        if seen[i.field] <= per_field:
+            out.append(i)
+    return out
+
+
+def says_limits(items: Iterable[str], texts: Mapping[str, str], words: Sequence[str]) -> bool:
+    """한계나 반대되는 결과를 말하는 자료가 있어 보이는가 — 없는데 지어내지 않게 물음에만 쓴다."""
+    said = " ".join(texts.get(i, "") for i in items).casefold()
+    return any(w.casefold() in said for w in words)
+
+
+def best_notes(notes: Sequence[NoteBlock], most: int) -> list[NoteBlock]:
+    """`most` 개까지 — 한계를 말하는 것은 반드시 남긴다. 차례는 받은 그대로."""
+    kept = sorted(notes, key=lambda n: not n.limit)[:most]
+    return [n for n in notes if any(n is k for k in kept)]
+
+
+# ── 비어 버린 묶음 ────────────────────────────────────────
+def written(content: MonthlyContent) -> dict[str, bool]:
+    """묶음마다 글이 있는가."""
+    deep = content.deep
+    return {
+        GLANCE: bool(content.highlights),
+        FLOW: any(w.lines for w in content.flow.weeks),
+        STAGES: bool(deep.title.text and deep.body),
+        FIGURES: bool(deep.diagrams or deep.notes or deep.dark.title.text),
+        NEWS: bool(content.news),
+        IDEAS: bool(content.insights or content.proposals),
+    }
+
+
+def filled(new: MonthlyContent, old: object) -> tuple[MonthlyContent, list[str], list[str]]:
+    """(쓸 내용, 앞의 글을 그대로 둔 묶음, 비어 있는 묶음)."""
+    have = written(new)
+    empty = [p for p in PARTS if not have[p]]
+    before = written(old) if isinstance(old, MonthlyContent) else {}
+    if not (empty and any(before.values())):
+        return new, [], empty
+    update: dict[str, object] = {}
+    kept = []
+    if STAGES in empty and before[STAGES]:
+        update["deep"] = old.deep
+        kept += [p for p in (STAGES, FIGURES) if before[p]]
+    for part, names in (
+        (GLANCE, ("highlights", "accent")),
+        (FLOW, ("flow",)),
+        (NEWS, ("news",)),
+        (IDEAS, ("insights", "proposals")),
+    ):
+        if part in empty and before[part]:
+            update |= {n: getattr(old, n) for n in names}
+            kept.append(part)
+    if kept:
+        update["hand_edited"] = old.hand_edited
+    done = new.model_copy(update=update)
+    now = written(done)
+    return done, [p for p in PARTS if p in kept], [p for p in PARTS if not now[p]]

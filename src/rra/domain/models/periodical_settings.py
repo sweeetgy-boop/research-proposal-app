@@ -139,6 +139,12 @@ class MonthlySettings(_KindSettings):
     diagrams: int = Field(default=2, ge=1, le=4)
     notes: int = Field(default=2, ge=0, le=6)
     proposals: int = Field(default=3, ge=1, le=10)
+    week_lines: int = Field(default=3, ge=1, le=10)  # 흐름표 한 주의 줄
+    news_per_field: int = Field(default=2, ge=1, le=10)  # 분야별 소식 — 분야마다
+    deep_items: int = Field(default=8, ge=1, le=40)  # 심층 주제를 쓸 때 보이는 소식
+    deep_chars: int = Field(default=5000, ge=500, le=40_000)  # 그때 소식 하나의 글
+    # 자료에 이런 말이 있으면 한계나 반대되는 결과를 한 번 더 부탁한다
+    limit_words: tuple[str, ...] = ()
 
 
 class EntrySettings(_Config):
@@ -215,6 +221,10 @@ class Wording(_Config):
     not_reached: str = "{period} 자료를 확인하지 못함"  # 물은 자료원이 모두 실패했다
     not_picked: str = "{period} 고른 소식 없음"
     empty_week: str = "확인된 소식 없음"  # 월간 흐름표에서 소식이 없는 주
+    unlisted_week: str = "고른 소식 없음"  # 〃 소식은 있는데 싣지 않은 주
+    skipped_week: str = "이 주의 자료는 모으지 않음"  # 〃 확정한 주간호가 없어 빼기로 한 주
+    made_from: str = "확정한 주간호({numbers})의 소식을 모아 다시 썼습니다."
+    skipped_weeks: str = "자료를 모으지 않은 주: {names}."
     meaning: str = "우리 연구원에 주는 의미"
     proposal_checked: str = "‘{heading}’은 AI 제안을 담당자가 확인한 것입니다."
     cover_note: str = "표지 그림은 내용을 표현한 삽화로, 실제 장비나 열차가 아닙니다."

@@ -262,7 +262,7 @@ class _Body:
             for w in flow.weeks
             for day, text in (
                 [(T.day_name(w, x), self.said([x.text])) for x in w.lines if x.text.text.strip()]
-                or [("", self.sheet.empty_week)]
+                or [("", self.sheet.empty_line(w.start))]
             )
         ], (22, 12, 66))  # fmt: skip
         field = T.field(self.sheet, deep.field)

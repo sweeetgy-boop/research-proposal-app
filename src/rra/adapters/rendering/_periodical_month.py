@@ -61,7 +61,7 @@ def _week(sheet: PeriodicalSheet, w: WeekRow) -> str:
             for line in w.lines
             if line.text.text.strip()
         )
-        or f'<div class="none">{esc(sheet.empty_week)}</div>'
+        or f'<div class="none">{esc(sheet.empty_line(w.start))}</div>'
     )
     return (
         f'<div class="week" data-slot="flow.{w.start.isoformat()}"><div class="when">'

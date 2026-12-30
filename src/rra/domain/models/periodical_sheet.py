@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from datetime import date
+
 from pydantic import BaseModel, ConfigDict, Field
 
 from rra.domain.models.periodical import IssueKind, Strip
@@ -54,6 +56,11 @@ class PeriodicalSheet(_Model):
     sources: list[SheetSource] = Field(default_factory=list)
     meaning_heading: str = ""
     empty_week: str = ""  # 월간 흐름표에서 소식이 없는 주
+    week_notes: dict[str, str] = Field(default_factory=dict)  # 주의 월요일 → 다르게 적을 말
     proposal_note: str = ""  # 월간 7쪽 아래
     notes_heading: str = ""
     notes: list[str] = Field(default_factory=list)  # 마지막 쪽의 "읽기 전에"
+
+    def empty_line(self, week: date) -> str:
+        """흐름표에서 줄이 없는 주에 적는 말."""
+        return self.week_notes.get(week.isoformat(), self.empty_week)

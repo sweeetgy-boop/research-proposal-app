@@ -206,6 +206,7 @@ def _maker(prefix: str, issue: Issue, desk: Any, can_make: bool) -> dict[str, An
     weeks = desk.fixed_weeks(issue.period) if issue.kind == "monthly" else {}
     choices = {w.start: w.choice for w in desk.week_choices(issue)}
     names = month.week_ids(issue.period) if issue.kind == "monthly" else {}
+    unfixed = desk.unfixed_weeks(issue.period) if names else set()
     cover = issue.cover.model_dump(mode="json")
     for image in cover["images"]:
         image["url"] = _image_url(prefix, issue, image["sha"])
@@ -234,6 +235,8 @@ def _maker(prefix: str, issue: Issue, desk: Any, can_make: bool) -> dict[str, An
                 "label": periods.label(week),
                 "issue": name if name in weeks else "",
                 "number": weeks[name].number if name in weeks else None,
+                "edition": weeks[name].edition if name in weeks else None,
+                "state": "fixed" if name in weeks else "draft" if name in unfixed else "none",
                 "choice": choices.get(week.start, ""),
             }
             for name, week in names.items()
