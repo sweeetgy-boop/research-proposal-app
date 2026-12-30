@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 
 from rra.domain.models.periodical_settings import Palette
@@ -19,6 +20,19 @@ VIEWS = (
     "Wide view from above, the object small enough to be seen whole.",
     "Three-quarter view from the right, strong rim light from behind.",
 )
+# 그림에 넣지 않는 것. "surface"·"unbranded" 처럼 낱말 속에 든 것은 아니다
+_BANNED = re.compile(
+    r"\b(?:people|persons?|humans?|men|man(?!-made)|wom[ae]n|child(?:ren)?|crowds?|workers?|engineers?"
+    r"|inspectors?|technicians?|operators?|drivers?|passengers?|commuters?|crews?|staff|faces?"
+    r"|hands|portraits?|texts?|letters?|lettering|words?|numbers|numerals|captions?|labels?|signs?"
+    r"|signage|signboards?|billboards?|posters?|banners?|logos?|emblems?|trademarks?|brand(?:s|ed)?(?!-new)"
+    r"|liver(?:y|ies)|flags?|accidents?|disasters?|fires?|flames?|flaming|burn(?:s|ing|ed|t)?"
+    r"|smoke|explosions?|explod\w+|crash\w*|collisions?|collid\w+|derail\w*|wreck\w*"
+    r"|injur\w+|wounded|blood|victims?|casualt\w+|dead|deaths?)\b"
+    r"|사람|인물|얼굴|작업자|승객|기관사|글자|글씨|문구|간판|표지판|로고|상표|깃발"
+    r"|사고|화재|불길|불꽃|불타|폭발|충돌|추돌|탈선|부상|피해자",
+    re.IGNORECASE,
+)
 _HUES = (
     (0.03, "red"),
     (0.065, "red-orange"),
@@ -33,6 +47,11 @@ _HUES = (
     (0.94, "pink"),
     (1.01, "red"),
 )
+
+
+def drawable(scene: str) -> bool:
+    """그려도 되는 장면인가 — 사람·글자·상표·사고가 나오지 않는다."""
+    return bool(scene.strip()) and not _BANNED.search(scene)
 
 
 def color_name(color: str) -> str:

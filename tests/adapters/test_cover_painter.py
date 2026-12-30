@@ -123,3 +123,54 @@ async def test_failures(kw, text):
     with pytest.raises(PainterFailed) as e:
         await painter(**kw).paint(BRIEF)
     assert str(e.value) == text
+
+
+async def cost_of_failure(made) -> float:
+    with pytest.raises(PainterFailed) as e:
+        await made.paint(BRIEF)
+    return e.value.cost_usd
+
+
+async def test_a_picture_thrown_away_is_still_paid():
+    real = (2000 * 1.5 + 1680 * 30) / 1e6
+    small = picture((100, 150))
+    assert await cost_of_failure(painter(small)) == pytest.approx(real)
+    assert await cost_of_failure(painter(small, usage={})) == 0.07
+    assert await cost_of_failure(painter(b"")) == pytest.approx(real)  # 그림이 빈 답
+    assert await cost_of_failure(painter(status=400)) == 0
+    assert await cost_of_failure(painter(budget=NoBudget())) == 0
+
+
+@pytest.mark.parametrize(
+    ("error", "paid"), [(httpx.ReadError, 0.07), (httpx.ReadTimeout, 0.07), (httpx.ConnectError, 0)]
+)
+async def test_a_picture_cut_while_reading_is_estimated(error, paid):
+    made = painter()
+    sent = made._images._client
+
+    def cut(request):
+        raise error("cut", request=request)
+
+    made._images._client = httpx.AsyncClient(transport=httpx.MockTransport(cut))
+    assert await cost_of_failure(made) == paid
+    bad = httpx.MockTransport(lambda r: httpx.Response(200, text="<html>"))
+    made._images._client = httpx.AsyncClient(transport=bad)
+    assert await cost_of_failure(made) == 0.07
+    await sent.aclose()
+
+
+async def test_the_cut_try_is_added_to_the_picture_that_came():
+    made = painter()
+    good, tries = made._images._client._transport, []
+
+    def once(request):
+        tries.append(1)
+        if len(tries) == 1:
+            raise httpx.ReadError("cut", request=request)
+        return good.handler(request)
+
+    made._images.attempts = 2
+    made._images._client = httpx.AsyncClient(transport=httpx.MockTransport(once))
+    got = await made.paint(BRIEF)
+    assert got.cost_usd == pytest.approx(0.07 + (2000 * 1.5 + 1680 * 30) / 1e6)
+    assert painting.ESTIMATED in got.notices

@@ -16,6 +16,7 @@ from rra.domain.rules import periodical_choice as choice
 from rra.domain.rules import periodical_items as found_items
 from rra.domain.rules import periodical_layout as layout
 from rra.domain.rules import periodical_month as month
+from rra.domain.rules import periodical_relations as relations
 from rra.domain.rules import periodical_text as texts
 from rra.domain.rules.periodical_names import people
 
@@ -88,7 +89,7 @@ def pictures_left(issue: Issue, cfg: PeriodicalSettings) -> int:
 def cost(issue: Issue) -> tuple[float, int]:
     """(지금까지 든 표지 비용, 단가를 몰라 넣지 못한 장수)."""
     known = [i.cost_usd for i in issue.cover.images if i.cost_usd is not None]
-    return round(sum(known), 4), issue.cover.drawn - len(known)
+    return round(sum(known) + issue.cover.lost_usd, 4), issue.cover.drawn - len(known)
 
 
 def picked(issue: Issue) -> list[NewsItem]:
@@ -231,6 +232,14 @@ def title_problems(issue: Issue) -> list[Problem]:
     ]
 
 
+def nearly_empty(content: Content | None) -> bool:
+    """핵심 기사(월간은 심층 주제)나 한눈에의 글이 하나도 없는가 — 썼다고 할 수 없다."""
+    if content is None or not content.highlights:
+        return True
+    main = content.lead if isinstance(content, WeeklyContent) else content.deep
+    return not (main.title.text and main.body)
+
+
 def thin(content: Content, cfg: PeriodicalSettings) -> list[str]:
     """구성이 모자란 곳. 자료가 적은 때도 있으므로 막지 않는다."""
     own = cfg.weekly if isinstance(content, WeeklyContent) else cfg.monthly
@@ -241,6 +250,8 @@ def thin(content: Content, cfg: PeriodicalSettings) -> list[str]:
             out.append(f"{name}: {most}가지 가운데 {n}가지만 있습니다.")
 
     few("핵심 소식", len(content.highlights), own.highlights)
+    if (n := len(content.highlights)) > own.highlights:
+        out.append(f"핵심 소식이 {own.highlights}가지보다 많은 {n}가지입니다. 줄여 주십시오.")
     empty = []
     if isinstance(content, WeeklyContent):
         if not content.lead.figure_note:
@@ -289,6 +300,11 @@ def advice(issue: Issue, cfg: PeriodicalSettings) -> list[str]:
             )
         elif content.highlights and not set(written) & set(content.highlights[0].title.sources):
             out.append("핵심 기사의 소식이 ‘이번 주 한눈에’의 첫 줄에 없습니다.")
+    if isinstance(content, WeeklyContent) and not relations.note_tells(content.lead):
+        out.append(
+            f"핵심 기사의 큰 숫자({content.lead.figure.measure.text}) 아래 설명이 그 수를 말하지"
+            " 않습니다. 설명이나 숫자를 고쳐 주십시오."
+        )
     if isinstance(content, MonthlyContent) and content.deep.title.text:
         if not any(note.limit for _, note in layout.notes_of(content.deep)):
             out.append(cfg.wording.no_limits)

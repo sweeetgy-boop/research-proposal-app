@@ -6,6 +6,7 @@ import httpx
 import pytest
 
 from rra.adapters.llm.cost_meter import LLMCostMeter
+from rra.adapters.llm.errors import LLMError, LLMResponseInvalid, LLMStalled
 from rra.adapters.llm.openai_compat import OpenAICompatLLM, RetryPolicy
 from rra.application.ports.llm_cost import LLMCostMeterPort
 from rra.domain.models.llm_price import PriceTable, TokenPrice
@@ -100,3 +101,40 @@ async def test_two_places_at_once_do_not_mix():
         return tally.calls
 
     assert await asyncio.gather(work(1), work(3)) == [1, 3]
+
+
+async def test_calls_stopped_by_the_wait_limit_are_estimated():
+    async def slow(request):
+        await asyncio.sleep(30)
+
+    with METER.measure() as tally:
+        with pytest.raises(LLMStalled):
+            await llm(slow, stall_seconds=0.02, stall_retries=1).complete("가")
+    assert (tally.calls, tally.estimated) == (2, 2)
+    assert tally.usd > 2 * 500 * 20 / 1e6
+
+
+@pytest.mark.parametrize(
+    ("error", "paid"),
+    [
+        (httpx.ReadError, 2),
+        (httpx.RemoteProtocolError, 2),
+        (httpx.ConnectError, 0),  # 보내지 못했다
+        (httpx.ConnectTimeout, 0),
+    ],
+)
+async def test_a_line_cut_while_reading_is_estimated(error, paid):
+    def handler(request):
+        raise error("cut", request=request)
+
+    with METER.measure() as tally:
+        with pytest.raises(LLMError):
+            await llm(handler).complete("가")
+    assert (tally.calls, tally.estimated) == (paid, paid)
+
+
+async def test_an_answer_that_is_not_json_is_estimated():
+    with METER.measure() as tally:
+        with pytest.raises(LLMResponseInvalid):
+            await llm(lambda r: httpx.Response(200, text="<html>")).complete("가")
+    assert (tally.calls, tally.estimated) == (1, 1) and tally.usd > 0

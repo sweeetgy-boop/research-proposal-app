@@ -395,6 +395,11 @@ class WritePeriodical:
             " 이 수를 넣은 문장을 쓴다."
             for title, number in relations.unsaid(page.highlights)
         ]
+        if not relations.note_tells(page.lead):
+            told.append(
+                f"큰 숫자 {page.lead.figure.measure.text}: `figure_note` 가 이 수를 말하지 않는다."
+                " 이 수를 넣어 무엇인지 말하는 문장을 쓴다."
+            )
         return told + [
             f"{where}: “{said}” — 자료에서는 누군가의 설명이다. 기관이 그렇게 설명했다고 쓴다."
             for where, said in relations.unattributed(page, request.texts)
@@ -433,8 +438,12 @@ class WritePeriodical:
             raise WriterFailed(NOT_CONNECTED)
         for text in (prompt, f"{prompt}\n\n{AGAIN}"):
             spending.check()
-            said = parse_object(await self._send(llm, system, text, spending))
-            value = read(said) if said is not None else None
+            got = await self._send(llm, system, text, spending)
+            try:
+                said = parse_object(got)
+                value = read(said) if said is not None else None
+            except RecursionError:  # 지나치게 깊은 답 — 형식이 틀린 답일 뿐이다
+                value = None
             if value is not None:
                 wrong = look(value) if look else []
                 if not wrong:

@@ -8,6 +8,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
+import httpx
+
 from rra.adapters.llm.errors import LLMResponseInvalid
 
 JSON_OBJECT_FORMAT = {"type": "json_object"}
@@ -110,6 +112,21 @@ def extract_content(data: Any) -> str:
     if not isinstance(content, str):
         raise LLMResponseInvalid("choices[0].message.content 가 문자열이 아닙니다.")
     return content
+
+
+_NOT_SENT = (
+    httpx.ConnectError,
+    httpx.ConnectTimeout,
+    httpx.PoolTimeout,
+    httpx.ProxyError,
+    httpx.LocalProtocolError,
+    httpx.UnsupportedProtocol,
+)
+
+
+def maybe_billed(exc: Exception) -> bool:
+    """답을 받지 못했지만 요청은 갔을 수 있는가 — 갔으면 청구되었을 수 있다 (ADR 0147)."""
+    return not isinstance(exc, _NOT_SENT)
 
 
 def is_response_format_error(status_code: int, body: str) -> bool:

@@ -1,6 +1,12 @@
 /* 정기 보고서의 쪽 모양 (ADR 0147). 크기·여백은 소유자 견본의 값(폭 1240 = 210mm), 색은 색 묶음의 변수.
-   PDF 와 화면이 함께 쓴다. 글이 넘쳐도 글자를 줄이는 규칙을 두지 않는다. */
+   PDF 와 화면이 함께 쓴다. 글이 넘쳐도 글자를 줄이는 규칙을 두지 않는다(큰 숫자만 정해 둔 한 단계). */
 @page{size:210mm 297mm;margin:0}
+/* 큰 숫자: 견본의 크기(-big)와 한 단계 작은 크기(-less), 칸의 폭(-room). 칸에 들어가는 쪽을 앱이 고르고,
+   작은 크기로도 넘치면 넘침으로 알린다(`_periodical_big.py` 가 이 값을 읽는다). */
+:root{--unit-gap:8px;
+--week-big:122px;--week-big-gap:-5px;--week-less:98px;--week-less-gap:-4px;--week-unit:32px;--week-room:330px;
+--month-big:88px;--month-big-gap:-4px;--month-less:74px;--month-less-gap:-3px;--month-unit:28px;--month-room:326px;
+--fact-big:78px;--fact-big-gap:-3px;--fact-less:64px;--fact-less-gap:-2px;--fact-unit:36px;--fact-room:400px}
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:'Noto Sans KR';color:var(--ink);word-break:keep-all;overflow-wrap:break-word;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 a{color:inherit;text-decoration:none}
@@ -29,14 +35,14 @@ h2{letter-spacing:-3px;font-size:64px}
 /* 2쪽 한눈에 */
 .strip{position:absolute;left:0;right:0;top:112px;height:400px;background-size:cover;background-position:var(--strip)}
 .glance-title{margin-bottom:36px}
-.row{display:grid;grid-template-columns:330px 1fr;gap:44px;padding:42px 0;border-top:1px solid var(--line);align-items:start}
+.row{display:grid;grid-template-columns:var(--week-room) 1fr;gap:44px;padding:42px 0;border-top:1px solid var(--line);align-items:start}
 .row>*,.item>*,.pair>*{min-width:0}
-.big{line-height:1}
-.big .se{font-size:122px;letter-spacing:-5px}
-.big .se,.fact-value{white-space:nowrap}
+.big{line-height:1;white-space:nowrap}
+.big .se{font-size:var(--week-big);letter-spacing:var(--week-big-gap)}
+.big.less .se{font-size:var(--week-less);letter-spacing:var(--week-less-gap)}
 .big.word .se{font-size:60px;letter-spacing:-3px;line-height:1.3}
 .big.strong .se{color:var(--accent)}
-.big .unit{font-size:32px;font-weight:700;margin-left:8px}
+.big .unit{font-size:var(--week-unit);font-weight:700;margin-left:var(--unit-gap)}
 .row h3{font-size:35px;line-height:1.35;letter-spacing:-1px}
 .row p{font-size:25px;line-height:1.65;margin-top:12px;color:var(--body)}
 .more{white-space:nowrap}
@@ -49,11 +55,12 @@ h2{letter-spacing:-3px;font-size:64px}
 .caption{font-weight:400;font-size:21px;color:var(--muted)}
 .condition{font-size:22px;color:var(--muted);margin:-18px 0 26px}
 .card svg{display:block;width:100%;height:auto}
-.pair{display:grid;grid-template-columns:400px 1fr;gap:50px;margin-top:44px}
+.pair{display:grid;grid-template-columns:var(--fact-room) 1fr;gap:50px;margin-top:44px}
 .pair.one{grid-template-columns:1fr}
 .fact{border-top:4px solid var(--accent);padding-top:20px}
-.fact-value{font-size:78px;letter-spacing:-3px;line-height:1.1}
-.fact-unit{font-size:36px;font-family:'Noto Sans KR';letter-spacing:0}
+.fact-value{font-size:var(--fact-big);letter-spacing:var(--fact-big-gap);line-height:1.1;white-space:nowrap}
+.fact-value.less{font-size:var(--fact-less);letter-spacing:var(--fact-less-gap)}
+.fact-unit{font-size:var(--fact-unit);margin-left:var(--unit-gap);font-family:'Noto Sans KR';letter-spacing:0}
 .fact p{font-size:22px;line-height:1.6;color:var(--body);margin-top:10px}
 .meaning{border-top:4px solid var(--dark);padding-top:20px}
 .meaning-title{font-size:29px;font-weight:800}
@@ -86,11 +93,12 @@ h2{letter-spacing:-3px;font-size:64px}
 .monthly .sub{top:350px;font-size:30px}
 .monthly .strip{top:110px;height:350px}
 .monthly .glance-title{margin-bottom:26px}
-.monthly .row{grid-template-columns:326px 1fr;gap:40px;padding:31px 0}
+.monthly .row{grid-template-columns:var(--month-room) 1fr;gap:40px;padding:31px 0}
 .monthly .big{padding-top:4px}
-.monthly .big .se{font-size:88px;letter-spacing:-4px}
+.monthly .big .se{font-size:var(--month-big);letter-spacing:var(--month-big-gap)}
+.monthly .big.less .se{font-size:var(--month-less);letter-spacing:var(--month-less-gap)}
 .monthly .big.word .se{font-size:50px;letter-spacing:-2px}
-.monthly .big .unit{font-size:28px}
+.monthly .big .unit{font-size:var(--month-unit)}
 .monthly .row h3{font-size:31px}
 .monthly .row p{font-size:24.5px;line-height:1.62;margin-top:8px}
 .lead{font-size:26px;line-height:1.72;color:var(--body);margin:20px 0 34px}
@@ -184,7 +192,7 @@ sup,.lane,.caption,.tag{font-size:12px}
 .pair{margin-top:8px}
 .row>*+*,.item>*+*{margin-top:10px}
 .meaning{margin-top:24px}
-.big .se,.fact-value{font-size:56px;letter-spacing:-2px}
+.big .se,.big.less .se,.fact-value,.fact-value.less{font-size:56px;letter-spacing:-2px}
 .big.word .se{font-size:34px}
 .big .unit,.fact-unit{font-size:18px}
 .card{padding:16px 14px;margin-top:20px}
@@ -208,7 +216,7 @@ sup,.lane,.caption,.tag{font-size:12px}
 .monthly .row{padding:18px 0}
 .monthly .row h3{font-size:19px}
 .monthly .row p,.lead,.day,.none,.news p,.asides p,.part,.monthly .dark .told{font-size:16px;line-height:1.7}
-.monthly .big .se{font-size:52px;letter-spacing:-2px}
+.monthly .big .se,.monthly .big.less .se{font-size:52px;letter-spacing:-2px}
 .monthly .big.word .se{font-size:34px}
 .monthly .big .unit{font-size:18px}
 .lead,.deep-title+.lead{margin:14px 0 22px}

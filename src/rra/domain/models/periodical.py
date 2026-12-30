@@ -201,6 +201,7 @@ class Cover(_Model):
     subtitle: str = Field(default="", max_length=120)
     images: list[CoverImage] = Field(default_factory=list, max_length=60)
     image: str = Field(default="", pattern=r"^(?:|default|[0-9a-f]{64})$")
+    lost_usd: float = Field(default=0, ge=0)  # 받지 못했거나 쓸 수 없어 버린 그림의 비용
     drawn: int = 0  # 그려 받은 장수 — 판이 바뀌어도 이어 센다
     palette: str = Field(default="", max_length=40)  # 색 묶음(설정 palettes[].id). 비면 기본
     strip: Strip | None = None

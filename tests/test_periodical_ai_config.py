@@ -52,6 +52,15 @@ def test_no_key_no_painter_and_a_key_makes_one(tmp_path):
     assert made._images.budget is not None
 
 
+def test_covers_and_proposal_figures_count_in_two_files(tmp_path):
+    from rra.composition import build_image_generator
+
+    s = settings(tmp_path, gemini_api_key="test-key")
+    cover, figure = build_cover_painter(s, [])._images.budget, build_image_generator(s).budget
+    assert cover.path.name == "periodical_image_budget.json" != figure.path.name
+    assert cover.path != figure.path and cover.limit == 30
+
+
 def test_the_helper_never_uses_the_local_model(tmp_path):
     from rra.adapters.fake.periodicals import FakePeriodicalWriter
     from rra.compose_ext import _periodical_ai as made
