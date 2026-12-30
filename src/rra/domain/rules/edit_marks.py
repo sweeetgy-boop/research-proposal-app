@@ -3,7 +3,8 @@
 - **버린다**: 허용 글(고른 문단 + 같은 칸의 글 + 그 문단의 근거 + 사용자의 요청) 어디에도 없는 수·
   기관·출처·사람 이름(법령·제품 이름과 인터넷 주소도 이것으로 본다)과, 글이 아닌 것(내부 표식·다른
   나라 글자).
-- **표시한다**: 그 밖의 모두. 수·단위·짝·부정·조건·계획과 실적·기관·출처가 다르면 **확실**하다.
+- **표시한다**: 그 밖의 모두. 수·단위·짝·부정·조건·계획과 실적·기관·출처가 다른 것 가운데
+  규칙이 알아보는 꼴은 **확실**하다.
   말투·표현·이음이 달라졌을 뿐인 것만 **의심**이다 — 의심은 견주는 AI 가 뜻이 같다고 하면 보이지
   않는다 (`edit_compare`). AI 는 확실한 표시를 지우지도, 문장을 버리지도 못한다.
 """
@@ -469,7 +470,12 @@ def marks(
         add("cut", True)
     if boast := _boasts(edit_measures.up_to_known(sentence, allowed), allowed):
         add("superlative", True, boast)
-    if edit_meaning.flipped(sentence, text, allowed[1:]) or edit_meaning.denied(sentence, text):
+    flat, plain = edit_swaps.undone(sentence), edit_swaps.undone(text)
+    if (
+        edit_meaning.flipped(flat, plain, allowed[1:])
+        or edit_meaning.denied(flat, plain)
+        or edit_swaps.vanished(sentence, text)
+    ):
         add("flipped", True)
     known = {w.lower() for w in _LATIN.findall(names(given))}
     latin = _LATIN.findall(_WEB.sub(" ", edit_measures.plain(sentence)))
@@ -528,8 +534,11 @@ def whole_marks(
     if other := [x for x in fresh if x not in given]:
         out.append(Mark("from_elsewhere", True, tuple(other)))
     for code, found in (
-        ("number_order", edit_measures.reordered(before, after)),
-        ("negation_changed", edit_meaning.negation(before, after)),
+        ("number_order", _reordered(before, after)),
+        (
+            "negation_changed",
+            edit_meaning.negation(edit_swaps.undone(before), edit_swaps.undone(after)),
+        ),
         ("direction_changed", edit_meaning.turned(before, after)),
         ("hedge_lost", edit_meaning.hedge_lost(before, after)),
         ("will_lost", edit_tense.will_lost(before, after)),
@@ -538,6 +547,21 @@ def whole_marks(
         if found:
             out.append(Mark(code, True))
     return out
+
+
+def _reordered(before: str, after: str) -> bool:
+    """수의 짝이 바뀌었는가. 문장의 차례만 바꾼 것은 아니다 — 고친 문장마다 그 수가 모두 가장
+    가까운 원문 문장 하나에 같은 차례로 있으면 짝은 그대로다."""
+    if not edit_measures.reordered(before, after):
+        return False
+    whole = {bare(s): s for s in sentences(before)}
+    known = edit_measures.measures(before)
+    for s in sentences(after):
+        src = whole.get(bare(s)) or nearest(s, before)
+        mine = [m for m in edit_measures.measures(s) if any(k.value == m.value for k in known)]
+        if not edit_measures.all_known(mine, [src]) or edit_measures.reordered(src, s):
+            return True
+    return False
 
 
 def word_marks(
@@ -550,7 +574,7 @@ def word_marks(
     parts = [s for t in known for s in sentences(t)]
     after = " ".join(kept)
     given = new_items(after, known) if instruction else []
-    denied = edit_meaning.negation(before, after)
+    denied = edit_meaning.negation(edit_swaps.undone(before), edit_swaps.undone(after))
     mine: list[str] = list(given)
     out: list[list[Mark]] = []
     for sentence in kept:

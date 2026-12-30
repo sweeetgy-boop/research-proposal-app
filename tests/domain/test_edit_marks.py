@@ -172,3 +172,12 @@ def test_result_is_only_doubted_when_the_source_also_tells_the_past():
 def test_man_inside_another_word_is_not_a_limit(text):
     """ "미만"·"불만"·"5만"·"~지만" 의 "만" 은 한정이 아니다."""
     assert edit_meaning.limits("뚜껑을 둔다.", text) == []
+
+
+def test_adnominal_result_is_sure_unless_the_sentence_is_a_plan():
+    def found(after):
+        source = marks.Source(id="x", text="막힘 감지기를 개발하고 두 곳에서 시험한다.")
+        return {m.sure for m in marks.marks(after, source) if m.code == "tense_unclear"}
+
+    assert found("개발한 막힘 감지기를 두 곳에 둔다.") == {True}
+    assert found("개발한 막힘 감지기를 두 곳에서 시험할 계획이다.") == {False}

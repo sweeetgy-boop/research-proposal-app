@@ -38,12 +38,19 @@ class Act:
     key: str
     denied: bool
     about: frozenset[str]  # 그 일 앞에 놓인 말들
+    topic: str = ""  # 그 가운데 "~은·~가" 가 붙은 첫 말
 
 
 def _key(token: str) -> str:
     """활용을 뗀 일의 이름 — "켜고"·"켠다", "바꾸고"·"바꾼다"·"바꿨다" 가 같다."""
     stem = _VERB.sub("", token) or token[:1]
     return edit_words.loose(stem) if len(stem) == 1 else stem[0] + edit_words.loose(stem[1])
+
+
+def _is_act(word: str, about: Sequence[str]) -> bool:
+    if word == "재고":  # "낮에 재고" 는 재는 일이고 "재고 5개" 는 물건이다
+        return bool(about) and re.search(r"(?:에|을|를|로)\Z", about[-1]) is not None
+    return word not in _NOT_VERB
 
 
 @lru_cache(maxsize=256)
@@ -54,10 +61,10 @@ def acts(text: str) -> tuple[Act, ...]:
         for token in _DENIED.sub(r"\1지않\2", sentence).split():
             bare = token.rstrip(".,")
             if bare.endswith("지않"):
-                out.append(Act(_key(bare[:-2] + "고"), True, _heads(about)))
+                out.append(Act(_key(bare[:-2] + "고"), True, _heads(about), _topic(about)))
                 about = []
-            elif _VERB.search(token) and len(bare) >= 2 and bare not in _NOT_VERB:
-                out.append(Act(_key(bare), False, _heads(about)))
+            elif _VERB.search(token) and len(bare) >= 2 and _is_act(bare, about):
+                out.append(Act(_key(bare), False, _heads(about), _topic(about)))
                 about = []
             else:
                 about.append(token)
@@ -68,29 +75,72 @@ def _heads(tokens: Sequence[str]) -> frozenset[str]:
     return frozenset(edit_words.head(claims.stem(t)) for t in tokens if re.match(r"[가-힣\d]", t))
 
 
+def _topic(tokens: Sequence[str]) -> str:
+    found = (t for t in tokens if re.search(r"[가-힣]{2,}(?:은|는|이|가)\Z", t))
+    return edit_words.head(claims.stem(next(found, ""))) if tokens else ""
+
+
+def _crossed(was: dict, now: dict) -> bool:
+    """같은 이름 둘에 딸린 말이 서로 바뀌었는가."""
+    both = [k for k in was if k in now]
+    for i, u in enumerate(both):
+        for v in both[i + 1 :]:
+            kept = len(now[u] & was[u]) + len(now[v] & was[v])
+            if len(now[u] & was[v]) + len(now[v] & was[u]) > kept:
+                return True
+    return False
+
+
 def swapped(before: str, after: str) -> bool:
     """두 일의 대상·조건이 서로 바뀌었는가 — "넘으면 끊고 아래면 켠다" → "넘으면 켜고 "
     "아래면 끊는다".
     일과 대상이 함께 자리를 옮긴 것은 같은 말이다."""
 
-    def once(text: str) -> dict[tuple[str, bool], Act]:
-        found: dict[tuple[str, bool], list[Act]] = {}
-        for a in acts(text):
-            found.setdefault((a.key, a.denied), []).append(a)
-        return {k: v[0] for k, v in found.items() if len(v) == 1}
-
     pairs = {(m[1], m[2]) for m in _THAN.finditer(before)}
     if any((m[2], m[1]) in pairs for m in _THAN.finditer(after)):
         return True
-    was, now = once(before), once(after)
-    both = [k for k in was if k in now]
-    for i, u in enumerate(both):
-        for v in both[i + 1 :]:
-            kept = len(now[u].about & was[u].about) + len(now[v].about & was[v].about)
-            crossed = len(now[u].about & was[v].about) + len(now[v].about & was[u].about)
-            if crossed > kept:
-                return True
-    return False
+
+    def once(rows: list[tuple]) -> dict:
+        found: dict = {}
+        for name, words in rows:
+            found.setdefault(name, []).append(words)
+        return {k: v[0] for k, v in found.items() if k and len(v) == 1}
+
+    def verbs(text: str) -> dict:
+        return once([((a.key, a.denied), a.about) for a in acts(text)])
+
+    def topics(text: str) -> dict:  # "소음은 낮에 재고 진동은 밤에 잰다" — 같은 일을 두 번 말한 글
+        return once(
+            [
+                (a.topic, (a.about - {a.topic}) | {f"{a.key} {a.denied}"})
+                for a in acts(text)
+                if a.topic
+            ]
+        )
+
+    return _crossed(verbs(before), verbs(after)) or _crossed(topics(before), topics(after))
+
+
+# "균열은 조사하지 않았다" → "균열은 없었다" — 하지 않은 것과 없는 것은 다르다
+_UNDONE = re.compile(r"([가-힣]{2,}?)(?:하|되)?지\s*(?:는\s*)?(?:않|못)")
+_NONE = re.compile(r"(?<![가-힣])없(?=[었다음는고으])")
+
+
+_NEVER = re.compile(r"([가-힣]{2,})(한|된)\s+적(?:은|이|도)?\s+없")
+
+
+def undone(text: str) -> str:
+    """ "조사한 적이 없다" 를 "조사하지 않다" 꼴로 — 같은 부정이다."""
+    return _NEVER.sub(lambda m: f"{m[1]}{'하' if m[2] == '한' else '되'}지 않", text)
+
+
+def vanished(sentence: str, source: str) -> bool:
+    """원문은 하지 않았다고 했을 뿐인데 없다고 썼는가. "조사가 없었다" 는 같다."""
+    skipped = [m[1] for m in _UNDONE.finditer(source)]
+    none = _NONE.search(sentence)
+    if none is None or not skipped or _NONE.search(source):
+        return False
+    return not any(w in sentence[: none.start()] for w in skipped)
 
 
 # ── 2. 때 ─────────────────────────────────────────────────
@@ -160,17 +210,34 @@ def recounted(sentence: str, pool: Sequence[str]) -> list[str]:
     return out
 
 
+_LOOSE = re.compile(r"(?:모두|총|약|각각|합쳐|전체|나머지)\Z")
+
+
 def _at_site(text: str, m: edit_measures.Measure) -> bool:
-    return _SITE.search(text[max(0, m.start - 12) : m.end + 8]) is not None
+    """**세는 것**이 장소인가 — 바로 뒤에 이어진 이름("5개 역")이거나 바로 앞의 말("지점 5개")이다.
+    가까이에 장소 말이 있다는 것만으로는 아니다("승강장 조명 1,150개")."""
+    after = re.match(r"(?:의)?\s+([가-힣]+)", text[m.end : m.end + 20])
+    if after and _SITE.search(claims.stem(after[1])):
+        return True
+    words = [w for w in text[max(0, m.start - 30) : m.start].split() if not _LOOSE.search(w)]
+    if not words or re.search(r"(?:에|에서|로)\Z|[.,]\Z", words[-1]):
+        return False
+    last = claims.stem(words[-1])
+    return any(s.end() == len(last) for s in _SITE.finditer(last))
 
 
 _WORDS = dict(zip("두 세 네 다섯 여섯 일곱 여덟 아홉 열".split(), range(2, 11), strict=True))
 _SPELLED = re.compile(rf"(?<![가-힣])({'|'.join(_WORDS)})\s+([가-힣]{{1,8}})")
 
 
+_ONE = re.compile(r"(?<![가-힣])하나(?=[의를은가씩]|에|\s|[.,]|$)")
+
+
 def spelled(text: str) -> str:
     """단위 없이 센 말의 다른 표기 — "두 역" 이 있으면 "두 곳"·"2개 역" 도 있는 수다."""
     out: list[str] = []
+    if _ONE.search(text):  # "바퀴 하나의 값" = "바퀴 1개 값"
+        out += [f"{n} {u}" for u in ("개", "명", "대", "곳") for n in ("한", 1)]
     for m in _SPELLED.finditer(text):
         if edit_measures.measures(m[0]):
             continue
@@ -244,6 +311,7 @@ def conditions(text: str) -> str:
 _UNTIL = re.compile(r"[가-힣]{0,2}?\s*까지")  # "5권까지" — 모르는 단위
 _FROM = re.compile(r"부터|에서|~")
 _HELD_BEFORE = re.compile(r"최대|한도|상한|능력|용량|많아야|길어야|~\s*$")
+# 앞의 두 조각이 겹쳐 되돌아가며 맞춘다 — 수 바로 뒤 짧은 조각(14자)에만 쓰고 긴 글에는 쓰지 않는다
 _HELD_AFTER = re.compile(
     r"[가-힣]{0,2}?\s*(?:까지|이하|이내|미만|내(?=[에로\s])|안(?=[에으\s])|말(?![가-힣])|이\s*한도"
     r"|[가-힣]*\s*(?:한도|목표|완료|이전|전에|넘지|못))"
