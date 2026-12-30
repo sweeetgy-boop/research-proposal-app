@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import random
+
 import pytest
 
 from rra.domain.models.final_report_settings import WritingSettings
@@ -140,6 +142,9 @@ def test_numbers_and_negation_come_first_and_the_rest_are_counted():
     [
         ("시설의 점검을 해마다 한다.", "스마트점검 계획을 세웠다."),
         ("시설의 점검을 해마다 한다.", "푸른시설 전략에 따라 점검한다."),
+        ("시설의 점검을 해마다 한다.", "스마트시설 프로젝트를 시작했다."),
+        ("시설의 점검을 해마다 한다.", "푸른시설 로드맵에 따라 점검한다."),
+        ("시설의 점검을 해마다 한다.", "안심시설 프로그램으로 점검한다."),
     ],
 )
 def test_a_plan_name_not_in_the_source_is_never_quiet(source, sentence):
@@ -165,6 +170,81 @@ def test_a_price_written_with_places_is_kept_and_marked():
 )
 def test_ordinary_words_are_not_read_as_units(text, units):
     assert [m.unit for m in number_words.measures(text)] == units
+
+
+_NATIVE = {2: "두", 3: "세", 4: "네", 5: "다섯", 6: "여섯", 7: "일곱", 8: "여덟", 9: "아홉",
+           11: "열한", 12: "열두", 20: "스무"}  # fmt: skip
+
+
+def _placed(thing: str, unit: str, a: int, place: str, b: int, form: tuple[str, str]) -> str:
+    """ "장비 6대를 세 구간에 두었다." """
+    much = f"{a}{unit}" if form[0] == "digit" else f"{_NATIVE[a]} {unit}"
+    end = "을" if (ord(unit) - 0xAC00) % 28 else "를"
+    where = {"digit": f"{b}개 {place}", "word": f"{_NATIVE[b]} {place}", "after": f"{place} {b}곳"}
+    return f"{thing} {much}{end} {where[form[1]]}에 두었다."
+
+
+@pytest.mark.parametrize("source_form", ["digit", "word", "after"])
+@pytest.mark.parametrize("own_form", ["digit", "word", "after"])
+def test_a_number_of_another_thing_never_passes_quietly(source_form, own_form):
+    """서로 바꾼 두 수는 꼭 표시하고, 꼴만 바꾼 옳은 문장에는 확실한 표시를 붙이지 않는다."""
+    rnd = random.Random(f"{source_form}{own_form}")
+    for _ in range(80):
+        thing, unit = rnd.choice([("장비", "대"), ("감지기", "개"), ("상담원", "명")])
+        place = rnd.choice(["구간", "역", "노선", "창고", "공원"])
+        a, b = rnd.sample(sorted(_NATIVE), 2)
+        kinds = [rnd.choice(["digit", "word"]) for _ in range(2)]
+        source = _placed(thing, unit, a, place, b, (kinds[0], source_form))
+        swapped = _placed(thing, unit, b, place, a, (kinds[1], own_form))
+        assert rw.sentence_problem(swapped, [source]) or codes(swapped, source), (source, swapped)
+        right = _placed(thing, unit, a, place, b, (kinds[1], own_form))
+        assert rw.sentence_problem(right, [source]) is None, (source, right)
+        sure = [d.code for d in rw.doubts(right, [source], CFG) if d.sure and d.code != "written"]
+        assert not sure, (source, right)
+
+
+@pytest.mark.parametrize(
+    ("source", "sentence", "marked"),
+    [
+        ("장비 6대를 3개 구간에 두었다.", "장비를 여섯 구간에 두었다.", True),
+        ("전국 11개 역 가운데 3곳이 막혔다.", "세 역이 막혔다.", False),
+        ("일곱 역을 살폈다. 그중 셋이 막혔다.", "세 역이 막혔다.", False),
+        (
+            "전철기 180대를 보았다. 갑자기 멈춘 7대는 멀쩡했다.",
+            "멈춘 전철기 7대는 멀쩡했다.",
+            False,
+        ),
+        ("표지판 40개 중 휜 것은 9개였다.", "휜 표지판 9개를 찾았다.", False),
+        ("상자 여섯 개를 샀다.", "열 상자를 샀다.", True),
+    ],
+)
+def test_whose_number_it_is(source, sentence, marked):
+    assert ("number" in codes(sentence, source)) is marked
+
+
+@pytest.mark.parametrize("unit", "팀 단계 등급 세트 가구 층 칸 줄 편성 쌍".split())
+def test_a_noun_that_is_its_own_unit(unit):
+    forms = [f"3개 {unit}", f"세 {unit}", f"세 개 {unit}"]
+    for a in forms:
+        for b in forms:
+            source, sentence = f"점검은 {a}에서 하였다.", f"점검은 {b}에서 하였다."
+            assert not set(codes(sentence, source)) - {"written"}, (a, b)
+        wrong = f"점검은 네 {unit}에서 하였다."
+        assert "number" in codes(wrong, f"점검은 {a}에서 하였다."), a
+
+
+@pytest.mark.parametrize(
+    "tail", "마다 까지 부터 에서만 뿐 별로 씩 조차 밖에 에서도 보다는 처럼 에서만큼은".split()
+)
+def test_whatever_follows_the_noun(tail):
+    source = "막힘은 일곱 구간에서 났다."
+    assert not {"number", "count"} & set(codes(f"막힘은 일곱 구간{tail} 있었다.", source))
+    assert "number" in codes(f"막힘은 세 구간{tail} 있었다.", source)
+
+
+def test_nouns_that_only_share_the_first_letters_are_different():
+    assert counted_nouns.odd("세 문의를 받았다.", ["일곱 문을 달았다."])[0] == "count"
+    assert counted_nouns.odd("세 구간을 보았다.", ["일곱 구두를 보았다."])[0] == "count"
 
 
 def test_digits_on_a_bare_noun_not_in_the_source_are_dropped_as_before():

@@ -301,11 +301,17 @@ def _places(m: re.Match[str]) -> str:
     return str(int(m[1]) * 1000 + int(m[2]) * 100 + int(m[3] or 0) * 10)
 
 
+# "3개 팀" = "세 팀" — 제 이름이 곧 세는 말인 것. 분기는 "3분기"(셋째 분기)가 따로 있어 뺀다
+_OWN_UNIT = re.compile(rf"(?<=\d)\s*개\s*(?=(?:팀|단계|등급|세트|가구|층|칸|줄|편성|쌍){_END})")
+
+
+_OWN_UNIT_WORD = re.compile(_OWN_UNIT.pattern.replace(r"\d", "[한두세네섯곱덟홉열]"))  # "세 개 팀"
 _STEPS: tuple[tuple[re.Pattern[str], Callable[[re.Match[str]], str]], ...] = (
     (_PLACES, _places),
     (_CLOCK, _clock),
     (_CLOCK_WORD, _clock),
     (_NOON, lambda m: "0시" if m[1] == "자정" else "12시"),
+    (_OWN_UNIT_WORD, lambda m: " "),
     (_PAIR, lambda m: "{}~{}".format(*_PAIRS[m[1]])),
     (_NATIVE, _native),
     (_SINO, _sino),
@@ -313,6 +319,7 @@ _STEPS: tuple[tuple[re.Pattern[str], Callable[[re.Match[str]], str]], ...] = (
     (_YEARS, lambda m: f"{m[1]}년"),
     (_HALF, _half),
     (_SPAN, _span),
+    (_OWN_UNIT, lambda m: ""),
     (_KINDS, lambda m: "종류"),
     (_LITER, _liter),
     (_HALF_YEAR, lambda m: "6개월"),
@@ -342,7 +349,7 @@ def _apply(
 
 
 _HINT = re.compile(
-    r"[십백천만]|[한두세석네넉섯곱덟홉열스른흔쉰순든너댓]|속|당|반|시|자정|정오|해|퍼센트|프로|분|개월|리터|도로|종이"
+    r"[십백천만]|[한두세석네넉섯곱덟홉열스른흔쉰순든너댓]|속|당|반|시|자정|정오|해|퍼센트|프로|분|개월|리터|도로|종이|개"
 )
 
 

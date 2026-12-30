@@ -36,6 +36,15 @@ _NOT_NOUN = re.compile(
 )
 _SAME_KIND = ("개", "곳", "명", "대", "")  # 이름씨를 세는 단위 — "막힘 3건" 의 3은 역의 수가 아니다
 _COUNTER = re.compile(r"(?:의)?\s+(?:(?:새|주요|큰|작은)\s+)?(?P<noun>[가-힣]{1,12})")
+_TAKES = re.compile(r"[을를이가은는]\s*\Z")  # "감지기를 6개" — 앞의 이름씨를 센 수다
+# 이름씨가 아닌 앞말 — "재니 9대가"·"멈춘 7대"·"않는 것이 22개". 무엇의 수인지 거기서는 모른다
+_NO_NOUN = re.compile(
+    r"(?:[니면고서여아어한된던는춘린난든진친쓴단운른])\Z|\A(?:것|이|그|결과|평균|곳|수)[이은을의]?\Z"
+)
+_ALONE = re.compile(
+    r"(?<![가-힣])(하나|둘|셋|넷|다섯|여섯|일곱|여덟|아홉|열)(?=(?:이|은|을|만|에|의|뿐|도|과)(?![가-힣]))"
+)
+_SHORT = {"하나": "한", "둘": "두", "셋": "세", "넷": "네"}
 _BEFORE = re.compile(r"(?P<noun>[가-힣]{1,12})\s+(?:(?:모두|약|총|각각|전체|단)\s+)?\Z")
 _SENTENCE = re.compile(r"(?<=[^\d\s][.!?])\s+")
 _ITEM = r"[가-힣A-Za-z0-9]+(?:\s[가-힣A-Za-z0-9]+){0,2}?"
@@ -55,19 +64,37 @@ class Counted:
 
 
 _COPULA = re.compile(r"(?:이다|이었다|였다|이며|이고|이었고|였고|이었으나|였으나)\Z")
-_PARTICLE = tuple("가은는이도로만의에와과을를")
+# 이름씨 뒤가 조사로 시작하면 그 뒤에 무엇이 이어지든 같은 이름씨다("구간에서만큼은")
+_TAIL = re.compile(
+    r"(?:에|은|는|이|가|을|를|의|와|과|로|으로|도|만|마다|까지|부터|뿐|별|씩|조차|밖에|보다|처럼|라|커녕"
+    r"|대로|들|였|입니|당|마저|쯤|정도|하고|며|고|란|든|간)"
+)
+# 첫 글자만 같은 다른 낱말 — "회의"·"회로"
+_OTHER_WORDS = frozenset(
+    "회의 회로 사이 사과 차로 가로 기도 문의 도로 대로 수도 지도 창가 길이".split()
+)
 
 
+@lru_cache(maxsize=4096)
 def _same(a: str, b: str) -> bool:
-    """같은 이름씨인가. "창가에"·"창가 가운데" 처럼 조사로 보이는 끝 글자 하나는 봐준다."""
-    short, long = sorted((a, b), key=len)
-    return a == b or (len(long) - len(short) == 1 and long == short + long[-1:]
-                      and long.endswith(_PARTICLE))  # fmt: skip
+    """같은 이름씨인가 — 같은 앞머리 뒤에 남는 것이 양쪽 다 없거나 조사로 시작한다."""
+    if a == b:
+        return True
+    most = next(
+        (i for i, (x, y) in enumerate(zip(a, b, strict=False)) if x != y), min(len(a), len(b))
+    )
+    for size in range(most, 0, -1):
+        if size == 1 and (a[:2] in _OTHER_WORDS or b[:2] in _OTHER_WORDS):
+            return False
+        if all(not t or _TAIL.match(t) for t in (a[size:], b[size:])):
+            return True
+    return False
 
 
 @lru_cache(maxsize=4096)
 def _noun(token: str) -> str:
-    return claims.stem(_COPULA.sub("", token) or token)
+    """이다 꼴만 뗀 말 — 조사는 `_same` 이 본다."""
+    return _COPULA.sub("", token) or token
 
 
 def _value(word: str) -> Fraction | None:
@@ -106,8 +133,40 @@ def _pairs(sentence: str) -> frozenset[tuple[Fraction, str]]:
     return frozenset(out)
 
 
-def _numbers(sentence: str) -> set[Fraction]:
-    return {m.raw for m in number_words.measures(sentence) if m.unit in _SAME_KIND}
+@lru_cache(maxsize=1024)
+def _free(sentence: str) -> frozenset[Fraction]:
+    """어느 이름씨를 셌는지 바로 옆에 적히지 않은 수 — "11개 역 가운데 3곳". "장비 6대를 3개 구간에"
+    의 6은 장비의 수이고 3은 구간의 수라서 여기 들지 않는다."""
+    out = {_value(_SHORT.get(m[1], m[1])) for m in _ALONE.finditer(sentence)}
+    for m in number_words.measures(sentence):
+        if m.unit not in _SAME_KIND or not m.unit:
+            continue
+        after = _COUNTER.match(sentence, m.end)
+        if after and not _NOT_NOUN.match(after["noun"]) and not after["noun"].endswith("다"):
+            continue
+        before = _BEFORE.search(sentence[: m.start])
+        if before and not (_NOT_NOUN.match(before["noun"]) or _NO_NOUN.search(before["noun"])):
+            if m.unit != "곳" or not _TAIL.match(before["noun"][-1]):
+                if not _TAIL.match(before["noun"][-1]) or _TAKES.search(before["noun"]):
+                    continue
+        out.add(m.raw)
+    return frozenset(n for n in out if n is not None)
+
+
+@lru_cache(maxsize=1024)
+def _told(sentence: str) -> tuple[Counted, ...]:
+    """단위를 붙여 센 것 — "6개 구간"·"구간 6곳"."""
+    out = []
+    for m in number_words.measures(sentence):
+        if m.unit not in _SAME_KIND or not m.unit:
+            continue
+        after = _COUNTER.match(sentence, m.end)
+        before = _BEFORE.search(sentence[: m.start])
+        if after and not _NOT_NOUN.match(after["noun"]) and sentence[m.end] == " ":
+            out.append(Counted(m.raw, _noun(after["noun"]), m.shown, m.start, True))
+        elif before and not _NOT_NOUN.match(before["noun"]):
+            out.append(Counted(m.raw, _noun(before["noun"]), m.shown, m.start, True))
+    return tuple(out)
 
 
 def _lists(text: str) -> set[int]:
@@ -119,9 +178,12 @@ def _kinds(noun: str, text: str) -> int:
     return len(set(re.findall(rf"([가-힣A-Za-z0-9]+)\s+(?:[가-힣]+)?{re.escape(noun)}", text)))
 
 
+_HANGUL = re.compile(r"[가-힣]+")
+
+
 def odd(sentence: str, allowed: Sequence[str]) -> tuple[str, str, str] | None:
     """(갈래, 쓴 말, 원문의 말). 원문에 있는 짝이면 없다."""
-    mine = bare(sentence)
+    mine = (*bare(sentence), *_told(sentence))
     if not mine:
         return None
     parts = [s for t in allowed for s in _SENTENCE.split(t) if s.strip()]
@@ -130,8 +192,10 @@ def odd(sentence: str, allowed: Sequence[str]) -> tuple[str, str, str] | None:
     for c in mine:
         if any(n == c.n and _same(noun, c.noun) for n, noun in pairs):
             continue
-        near = [s for s in parts if c.noun in s]
-        if any(c.n in _numbers(s) for s in near):  # "11개 역 가운데 3곳" 을 "세 역" 으로
+        near = [s for s in parts if any(_same(w, c.noun) for w in _HANGUL.findall(s))]
+        # "전철기 180대를 … 멈춘 7대는" — 받아 말하는 다음 문장까지
+        after = [b for a, b in zip(parts, parts[1:], strict=False) if a in near]
+        if any(c.n in _free(s) for s in (*near, *after)):  # "11개 역 가운데 3곳" 을 "세 역" 으로
             continue
         other = next((s for (_, noun), s in pairs.items() if _same(noun, c.noun)), None)
         if other is not None:
@@ -139,6 +203,6 @@ def odd(sentence: str, allowed: Sequence[str]) -> tuple[str, str, str] | None:
         if c.doubtful or weak is not None or c.n in _lists(sentence[c.start :]):
             continue
         text = " ".join(allowed)
-        told = c.n in _lists(text) or c.n == _kinds(c.noun, text)
+        told = c.n in _lists(text) or c.n == _kinds(claims.stem(c.noun), text)
         weak = ("counted" if told else "count", c.shown, near[0] if near else "")
     return weak

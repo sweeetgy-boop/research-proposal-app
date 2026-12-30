@@ -421,10 +421,13 @@ def aligned(sentence: str, allowed: Sequence[str]) -> tuple[str, list[str]]:
 
 def plain_counts(text: str) -> str:
     """단위 없이 센 수를 단위와 함께 — "두 역" 은 "2개 역", "석 달" 은 "3개월" 이다."""
-    return ". ".join(
+    short = [
         f"{_ONES[m[1]]}개월" if text[m.end()] == "달" else f"{_ONES[m[1]]}개. {_ONES[m[1]]}곳"
         for m in _BARE_COUNT.finditer(text)
-    )
+    ]
+    # "열두 역"·"스무 창가"
+    more = [f"{c.n}개. {c.n}곳" for c in counted_nouns.bare(text) if c.n > 10 and not c.doubtful]
+    return ". ".join([*short, *more])
 
 
 # ── 3. 부정 ───────────────────────────────────────────────

@@ -739,6 +739,12 @@ _VERBAL = re.compile(
 _PLAN_NAME = re.compile(r"([가-힣]+)\s*(계획|방안|대책|사업|전략)")
 
 
+# 버리는 검사는 위의 것만 보고, 표시는 이름처럼 쓰는 다른 말도 본다
+_PLAN_MARK = re.compile(
+    r"([가-힣]+)\s*(계획|방안|대책|사업|전략|프로젝트|로드맵|프로그램|캠페인|시책|마스터플랜|이니셔티브)"
+)
+
+
 def unfounded(text: str, allowed: Sequence[str]) -> str | None:
     """제목처럼 짧은 글에 자료에 없는 것이 있는가 — 낱말이 얼마나 겹치는지는 보지 않는다."""
     if foreign_script_chars(text) and not foreign_script_chars(" ".join(allowed)):
@@ -871,7 +877,7 @@ def _plan_names(text: str, allowed: Sequence[str]) -> str | None:
     """자료에 없는 계획·사업의 이름. 앞이나 뒤 두 글자만 자료에 있는 이름은 버리지 않는 대신
     꼭 알린다."""
     hay = claims.squash(" ".join(allowed))
-    for m in _PLAN_NAME.finditer(text):
+    for m in _PLAN_MARK.finditer(text):
         name = claims.stem(m[1])
         if len(name) > 2 and name not in hay and not _VERBAL.search(m[1]):
             return m[0]
