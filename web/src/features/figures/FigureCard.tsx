@@ -131,7 +131,8 @@ export function FigureCard({ runId, figure, baseVersion, disabled, readOnly, ver
           <img src={baselineSrc} alt={`${name} 밑그림`} loading="lazy" style={{ aspectRatio: aspect }} className="mt-2 w-full rounded border bg-white object-contain" />
         </details>
       </CardContent>
-      <CardFooter className="gap-1">
+      {/* 좁은 화면에서는 오른쪽을 비운다 — 떠 있는 [오류·건의]가 이 단추들을 가리지 않고 설 자리(ADR 0098) */}
+      <CardFooter className="gap-1 pr-12 sm:pr-5">
         {!figure.confirmed && (
           <Button size="sm" onClick={() => run({ action: "confirm" })} disabled={off} aria-label={`${name} 확인함`}>
             <Check aria-hidden="true" />
