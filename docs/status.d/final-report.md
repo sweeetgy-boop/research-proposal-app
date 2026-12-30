@@ -7,7 +7,6 @@
 
 ## 병합 뒤 메인이 할 일
 - `CLAUDE.md`·`docs/status.md`·ADR 목록.
-- 한글 파일(ADR 0138)이 병합되면 `compose_ext/final_report.py` 의 `NoReportRenderer` 를 그 렌더러로 바꾼다.
 - 편집 화면의 나머지 문서(ADR 0136)가 병합되면 `final_report` 의 칸을 그 표에 더한다.
 
 ## 켜기 전에 사람이 확인할 것

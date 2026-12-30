@@ -14,7 +14,7 @@ ADR 0138(K2-C), 화면은 다음 PR 이다. 스위치 `config/final_report.yaml 
 | ports | `source_store.py` · `final_report_renderer.py`(ADR 0138) | 올린 파일·그림·작업 기록 보관 · 한글 파일 |
 | usecases | `plan_report.py` · `compose_report.py` | 목차 제안 · 장·요약문 쓰기 (AI 는 기존 `ArgonFirst`) |
 | services | `final_report_desk.py` | 만들기·올리기·저장·뒤에서 도는 작업 |
-| adapters | `adapters/final_report/{source_store,no_renderer}.py` · `adapters/fake/final_report.py` | 문서 폴더 저장(파일·메모리) · 아직 없는 렌더러의 자리 · 가짜 AI·렌더러 |
+| adapters | `adapters/final_report/source_store.py` · `adapters/fake/final_report.py` | 문서 폴더 저장(파일·메모리) · 가짜 AI. 한글 파일은 ADR 0138 의 렌더러(가짜 모드에서도) |
 | 조립·주소 | `compose_ext/final_report.py` · `api/ext/final_report.py` · `config/final_report.yaml` | |
 
 AI 포트를 새로 만들지 않았다 — 이미 있는 `LLMPort` 와 `ArgonFirst`(외부 먼저, 실패하면 로컬)로 충분했다.
@@ -70,6 +70,10 @@ AI 포트를 새로 만들지 않았다 — 이미 있는 `LLMPort` 와 `ArgonFi
   표는 줄과 칸을 바꿀 수 없고 그림은 바꿔 넣을 수 없다. 서론이 처음, 결론이 끝이다.
 - 잠금 표식 `final_report.sources`(ADR 0108). 공유는 허용 목록(ADR 0125)만 — 출처는 글로 푼 것뿐이고 조각 번호·파일 이름·확인할 숫자·빠진 것은
   나가지 않는다. 내용 상한은 이 종류만 8 MB(`projects.yaml max_doc_bytes_by_kind`).
+
+### 한글 파일
+- 내려받기는 ADR 0138 의 렌더러를 쓴다(가짜 모드에서도). 올리기부터 내려받기까지 한 뒤, 그 파일을 보고서 읽기(ADR 0135)로 다시 읽어 화면의 글·표·
+  그림·출처·참고문헌과 같은지 보는 시험을 둔다. 알림은 그 렌더러의 `content_notices` 에, 뺀 자료를 근거로 쓴 곳의 수를 더한 것이다.
 
 ## 측정 (이 맥, 지어낸 자료)
 300쪽쯤 되는 자료 둘(조각 1,488개·21만 자씩, 표 280개씩): 올리기 0.3초(파일 읽기 제외), 목차 0.1초, 쓰기 5초(가짜 AI, 82회 호출), 저장 0.5초, 내용 2.1 MB.

@@ -29,7 +29,7 @@ def note(refs: Sequence[Ref], numbers: Mapping[str, int], titles: Mapping[str, s
     """출처 글 — 참고문헌 번호로, 아직 참고문헌이 없으면 자료의 제목으로."""
     if not refs:
         return ""
-    if text := citation(refs, numbers):
+    if text := citation(refs, numbers).text:
         return text
     if solved := [r.heading for r in refs if not r.source and r.heading]:
         return solved[0]  # 이미 글로 푼 것(`shared`)
@@ -179,7 +179,10 @@ def labels(layout: ReportLayout) -> dict[str, dict[str, str]]:
     return {
         "front": {**_FRONT, **_PEOPLE},
         "summary": dict(_SUMMARY),
-        "bibliographic": {f.key: f.label for f in layout.bibliographic},
+        # 번호까지 든 이름("(1) …") — 한글 파일과 같다
+        "bibliographic": {
+            key: label for key, label, _ in report_layout.bibliographic(FinalReport(), layout)
+        },
     }
 
 

@@ -1,21 +1,16 @@
-"""가짜 연구보고서 AI 와 한글 파일 (ADR 0137, RRA_FAKE_LLM=1) — 외부 호출 없이.
+"""가짜 연구보고서 AI (ADR 0137, RRA_FAKE_LLM=1) — 외부 호출 없이.
 
 - 목차: 받은 단위를 제목의 첫 자리(장)끼리 모은다.
 - 쓰기: 조각마다 첫 두 문장을 문단으로. 검사가 버리는 문단도 하나 섞는다 — 화면의 "들어가지 못한
   것"을 가짜 모드에서도 보이게.
 - 자료 글에 "AI 실패 시험" 이 있으면 JSON 이 아닌 답.
-- `FakeReportRenderer` 는 HWPX 가 아니라 번호를 붙인 글을 담은 작은 zip 이다.
 """
 
 from __future__ import annotations
 
 import asyncio
-import io
 import json
 import re
-import zipfile
-
-from rra.application.ports.final_report_renderer import RenderedReport
 
 FAIL_MARK = "AI 실패 시험"
 INVENTED = "점검 정확도가 987% 향상되었다."
@@ -101,24 +96,3 @@ class FakeReportLLM:
         if texts:  # 검사가 버린다
             out.append({"text": INVENTED, "refs": [texts[0][0]]})
         return out[:12]
-
-
-class FakeReportRenderer:
-    def render(self, report, layout, numbered, images) -> RenderedReport:
-        lines = [report.front.title]
-        for chapter in report.chapters:
-            lines.append(f"{numbered.headings.get(chapter.id, '')} {chapter.title}")
-            for section in chapter.sections:
-                lines.append(f"{numbered.headings.get(section.id, '')} {section.title}")
-                for b in section.blocks:
-                    if b.kind == "paragraph":
-                        lines.append(numbered.text(b.text))
-                    else:
-                        lines.append(f"{numbered.captions.get(b.id, '')} {b.title}")
-        out = io.BytesIO()
-        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
-            z.writestr("mimetype", "application/hwp+zip")
-            z.writestr("Preview/PrvText.txt", "\n".join(lines))
-            for sha in images:
-                z.writestr(f"BinData/{sha}", b"")
-        return RenderedReport(out.getvalue())

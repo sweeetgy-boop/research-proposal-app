@@ -12,7 +12,7 @@ from datetime import date
 
 import pytest
 
-from rra.adapters.fake.final_report import FAIL_MARK, FakeReportLLM, FakeReportRenderer
+from rra.adapters.fake.final_report import FAIL_MARK, FakeReportLLM
 from rra.adapters.final_report.source_store import FileSourceStore
 from rra.adapters.runs import AsyncioTaskRunner, FileRunStore
 from rra.application.ports import DocNotFound
@@ -40,6 +40,7 @@ from rra.domain.models.source_doc import (
     SourceResult,
 )
 from rra.domain.rules import report_status
+from tests.fakes_final_report import FakeFinalReportRenderer
 from tests.tools.report_docs import doc, table
 
 ME = "u1"
@@ -113,7 +114,7 @@ class Env:
             read=Reader(self.docs),
             plan=PlanReport(ask, "", self.cfg.outline),
             compose=ComposeReport(ask, "", self.cfg),
-            renderer=FakeReportRenderer(),
+            renderer=FakeFinalReportRenderer(),
             runner=self.runner,
             clock=lambda: "2026-12-30T00:00:00+00:00",
             new_token=lambda _size: "job1",

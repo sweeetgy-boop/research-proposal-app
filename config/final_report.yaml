@@ -5,7 +5,7 @@
 enabled: false
 staff_only: true            # 공용 계정은 여러 사람이 함께 써서 올린 원본을 "주인만" 볼 수 없다
 organization: 한국철도공사 철도연구원
-about: 올린 자문·용역보고서의 내용으로 연구보고서 초안을 씁니다. 문단마다 어느 자료에서 왔는지 남깁니다.
+about: 연구완료보고서(별지 제6호)와 다른 문서입니다. 올린 자문·용역보고서의 내용으로 연구보고서(최종보고서) 초안을 쓰고, 문단마다 어느 자료에서 왔는지 남깁니다.
 formats: [hwpx, hwp, pdf, docx]
 max_sources: 10             # 보고서 하나에 올리는 파일 수
 max_file_bytes: 104857600   # 파일 하나 — 100 MB (source_reader.yaml max_file_mb 와 같게)
