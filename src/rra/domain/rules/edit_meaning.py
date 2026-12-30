@@ -118,6 +118,26 @@ def _directions(text: str) -> list[tuple[str, str, int, bool]]:
     return out
 
 
+def poles(text: str) -> set[tuple[str, int]]:
+    """글에 든 방향 — (갈래, 방향). 대상을 보지 않는다. 짧은 구절끼리 견줄 때 쓴다."""
+    words = text.split()
+    out = set()
+    for i, w in enumerate(words):
+        after = re.sub(r"\A(?:불가|[가-힣]{1,2})", "", " ".join(words[i : i + 3]))
+        for name, up, down in _SCALE_AT:
+            sign = 1 if up.match(w) else -1 if down.match(w) else 0
+            if sign:
+                denied = name not in ("exist", "possible") and _DENY.match(after)
+                out.add((name, -sign if denied else sign))
+    return out
+
+
+def opposed(a: str, b: str) -> bool:
+    """맞짝 말이 서로 바뀌었는가 — "오전" ↔ "오후"."""
+    pairs = [*_OPPOSITES, *((y, x) for x, y in _OPPOSITES)]
+    return any(x in a and y in b and y not in a and x not in b for x, y in pairs)
+
+
 def _same_thing(a: str, b: str) -> bool:
     return a == b or a.endswith(b) or b.endswith(a)
 
@@ -300,6 +320,11 @@ def _swapped(sentence: str, source: str) -> bool:
 
 def flipped(sentence: str, source: str, rest: Sequence[str] = ()) -> bool:
     """같은 대상을 반대로 말하는가."""
+    return bool(flip_reason(sentence, source, rest))
+
+
+def flip_reason(sentence: str, source: str, rest: Sequence[str] = ()) -> str:
+    """반대로 말한다고 본 까닭(없으면 빈 글) — 편집 화면은 까닭에 따라 확실한지를 가린다."""
     was = _directions(source)
     now = _directions(sentence)
     for obj, scale, sign, aim in now:
@@ -310,7 +335,7 @@ def flipped(sentence: str, source: str, rest: Sequence[str] = ()) -> bool:
             continue  # 두 쪽을 다 말하는 문장
         if aim and not any(a for _, a in mine):
             continue  # "낮다" 를 "높이기 위해" 로 풀어 쓴 것
-        return True
+        return "direction"
     did = _BAN.sub(
         " ", re.sub(r"[가-힣]+지\s*(?:는\s*|도\s*)?(?:않|아니|못|말)[가-힣]*", " ", source)
     )
@@ -321,18 +346,18 @@ def flipped(sentence: str, source: str, rest: Sequence[str] = ()) -> bool:
                 continue
             for hit in re.finditer(rf"{stem}(?:을|를|이|가)?\s*{_DO}", sentence):
                 if not re.search(_NEGATIVE, sentence[hit.start() : hit.end() + 10]):
-                    return True
+                    return "done"
     here, there = _years(sentence), _years(source)
     if there and here - there - _years(" ".join(rest)) and not here & there:
-        return True
+        return "year"
     for a, b in ((_MOST, _SOME), (_SOME, _MOST)):
         if a.search(sentence) and b.search(source) and not a.search(source):
             if not b.search(sentence):
-                return True
+                return "most"
     if _swapped(sentence, source) or _order_flipped(sentence, source):
-        return True
+        return "effect" if _swapped(sentence, source) else "order"
     if _prefix_flipped(sentence, source, " ".join([source, *rest])):
-        return True
+        return "prefix"
     affirmed = claims.squash(did)
     for m in _NOT_DO.finditer(sentence):  # "점검한다" → "점검하지 않는다"
         stem = claims.stem(m[1])
@@ -341,11 +366,11 @@ def flipped(sentence: str, source: str, rest: Sequence[str] = ()) -> bool:
         ):
             ends = re.match(r"[는은]?\s*(?:다|습니다|음)?\s*[.!]?\s*\Z", sentence[m.end() :])
             if ends and not any(claims.stem(n[1]) == stem for n in _NOT_DO.finditer(source)):
-                return True
+                return "denied"
     could, can = _abilities(source), _abilities(sentence)
     if any((v, not yes) in could and not {(v, yes)} & could for v, yes in can):
         if not any((v, not yes) in can for v, yes in can):
-            return True
+            return "able"
     pool = " ".join([source, *rest])
     for a, b in _OPPOSITES:
         for here, there in ((a, b), (b, a)):
@@ -355,9 +380,10 @@ def flipped(sentence: str, source: str, rest: Sequence[str] = ()) -> bool:
                 and _has(there, source)
                 and not _has(there, sentence)
             ):
-                return True
+                return "opposite"
     compared = {(claims.stem(a), claims.stem(b)) for a, b in _THAN.findall(source)}
-    return any((claims.stem(b), claims.stem(a)) in compared for a, b in _THAN.findall(sentence))
+    turned = any((claims.stem(b), claims.stem(a)) in compared for a, b in _THAN.findall(sentence))
+    return "than" if turned else ""
 
 
 def negation(before: str, after: str) -> bool:

@@ -34,6 +34,22 @@ async def test_the_first_draft_never_overflows():
     assert {i.id for i in done.items} == {i.id for i in whole.items}  # 후보로는 남는다
 
 
+async def test_sentences_come_back_when_cutting_them_did_not_help():
+    """큰 숫자가 넘친 것은 문장을 덜어도 그대로다."""
+    _, whole, _ = await _written()
+    first = whole.content.highlights[0]
+    two = first.model_copy(update={"body": [*first.body, *first.body]})
+    rows = [two, *whole.content.highlights[1:]]
+    content = whole.content.model_copy(update={"highlights": rows})
+    long = whole.model_copy(update={"content": content})
+
+    async def stuck(_issue):
+        return Printed(b"", (Overflow(slot="highlights.h1"),))
+
+    done, told = await service.fitted(long, stuck)
+    assert done.content.highlights == rows and not any("덜어" in t for t in told)
+
+
 async def test_a_page_that_cannot_be_measured_is_said():
     _, whole, _ = await _written()
 

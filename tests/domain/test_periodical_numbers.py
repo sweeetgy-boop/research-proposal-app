@@ -87,3 +87,49 @@ def test_contrast_is_the_wcag_ratio():
 def test_palette_falls_back_to_a_known_one():
     assert palette_of(CFG.palettes, "", "gone", "teal").id == "teal"
     assert palette_of(CFG.palettes, "gone").id == CFG.palettes[0].id
+
+
+@pytest.mark.parametrize(
+    ("said", "unit"),
+    [
+        ("받침 6본이지만", "본"), ("받침 6본뿐이다", "본"), ("받침 6본까지", "본"),
+        ("4차원 모형", "차원"), ("2차 시험", "차"), ("1호기이며", "호기"), ("5단계로", "단계"),
+        ("5량이다", "량"), ("3종류였다", "종류"), ("4인치이다", "인치"), ("7마리였다", "마리"),
+        ("가상 시설을 쓰는 3 장애인", "장애인"),
+    ],
+)  # fmt: skip
+def test_the_unit_is_the_word_without_its_ending(said, unit):
+    assert [f.measure.unit for f in facts_in(f"가상 역은 {said} 새로 바꿨다.")] == [unit]
+
+
+def test_an_ending_does_not_make_a_new_number():
+    assert unknown_numbers("받침은 모두 6본이지만 튼튼하다.", ["6본"]) == []
+    assert unknown_numbers("받침은 모두 9본이지만 튼튼하다.", ["6본"])
+    assert unknown_numbers("4차 모형을 만들었다.", ["4차원"])
+
+
+@pytest.mark.parametrize(
+    ("source", "label"),
+    [
+        ("Noise fell by 23% in laboratory tests.", "시험"),
+        ("Noise fell by 23% in field trials.", "시험"),
+        ("Noise fell by 23% during early track tests.", "시험"),
+        ("In laboratory tests, cost fell by 41%, and noise fell by 23%.", "시험"),
+        ("In field trials, noise fell by 23%.", "시험"),
+        ("현장 시험에서는, 소음이 23% 줄었다.", "시험"),
+        ("In simulations, noise fell by 23%.", "모의 계산"),
+    ],
+)
+def test_where_a_result_was_seen_binds_the_whole_sentence(source, label):
+    assert lost("소음이 23% 줄었다.", source) == [label]
+    where = "시험에서는" if label == "시험" else "모의 계산에서는"
+    assert lost(f"{where} 소음이 23% 줄었다.", source) == []
+
+
+def test_an_opening_about_something_else_binds_nothing():
+    for source in (
+        "In the city, noise fell by 23%.",
+        "The laboratory, opened in 2026, is large. Noise fell by 23%.",
+        "In 2026 tests ended. In service, noise fell by 23%.",
+    ):
+        assert lost("소음이 23% 줄었다.", source) == []

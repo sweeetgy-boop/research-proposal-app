@@ -11,6 +11,7 @@ from collections.abc import Sequence
 from html import escape, unescape
 
 from rra.adapters.rendering import _periodical_text as T
+from rra.adapters.rendering._periodical_big import BigNumbers
 from rra.adapters.rendering._report_xml import clean
 from rra.adapters.rendering.image_clean import JPEG, strip_metadata
 from rra.application.ports.periodical_print import PrintFailed
@@ -91,14 +92,18 @@ def cover(sheet: PeriodicalSheet) -> str:
     )
 
 
-def glance(sheet: PeriodicalSheet, rows: Sequence[Highlight]) -> str:
+def glance(sheet: PeriodicalSheet, rows: Sequence[Highlight], big: BigNumbers) -> str:
     made = []
+    numbers = [T.figure(h.figure) for h in rows if h.figure.measure.value]
+    less = big.less("week" if sheet.kind == "weekly" else "month", numbers)
     accent = sheet.accent or (rows[0].id if rows else "")
     for h in rows:
         value, unit = T.figure(h.figure)
         more = T.leads_to(sheet, h) if sheet.kind == "weekly" else ""  # 월간 견본에는 없다
         body = said(sheet, h.body, [*h.title.sources, h.figure.item])
-        shape = (" strong" if h.id == accent else "") + ("" if h.figure.measure.value else " word")
+        shape = (" strong" if h.id == accent else "") + (
+            (" less" if less else "") if h.figure.measure.value else " word"
+        )
         made.append(
             f'<div class="row" data-slot="highlights.{h.id}"><div class="big{shape}" data-fit>'
             f'<span class="se">{esc(value)}</span><span class="unit">{esc(unit)}</span></div>'

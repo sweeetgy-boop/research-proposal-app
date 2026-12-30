@@ -13,6 +13,7 @@ from rra.domain.models.edit_doc import EditAllow, EditParagraph, EditRun, Rewrit
 from rra.domain.rules import edit_compare, edit_marks, edit_rewrite
 
 ALLOW = EditAllow(blocks=["paragraph"], max_blocks=10, max_chars=9000)
+SAME_ALL = edit_compare.Compared(same=frozenset(edit_compare.KINDS))  # 모두 따져 보고 같다고 한 답
 ACTION = RewriteAction(label="고치기", prompt="고친다", min_ratio=0.0, max_ratio=5.0)
 
 
@@ -25,7 +26,7 @@ def agreed(before: str, after: str) -> tuple[list[str], list[str]]:
         allow=ALLOW, action=ACTION, room=10, max_pieces=4, mark="t",
     )  # fmt: skip
     asked = edit_compare.questions(found, [source])
-    edit_compare.settle(found, asked, {n: [] for n in range(len(asked))}, [source])
+    edit_compare.settle(found, asked, {n: SAME_ALL for n in range(len(asked))}, [source])
     change = found.changes[0]
     return [d.reason for d in change.dropped], [n.code for n in change.notices]
 
@@ -54,7 +55,6 @@ DROPPED = [
 # 버리지는 않아도 알림이 남는다
 KEPT = [
     ("센 수", "봄과 가을에 물길을 조사한다.", "물길을 1차, 2차로 나누어 조사한다."),
-    ("센 수", "상행선과 하행선에서 각각 한 번씩 잰다.", "상행선과 하행선에서 총 두 차례 잰다."),
     ("세는 단위", "맨홀 뚜껑 1,150개를 살폈다.", "맨홀 뚜껑 1,150곳을 살폈다."),
     ("세는 단위", "민원 200건을 분류한다.", "민원 200개를 분류한다."),
     ("수의 짝", "부품 1,150개를 살펴 37개를 바꾸었다.", "부품 37개를 살펴 1,150개를 바꾸었다."),
@@ -99,6 +99,8 @@ KEPT = [
 
 # 같은 말이다 — 버리지도 않고 늘 남는 알림도 없다
 SAME = [
+    # 나란히 든 둘을 센 것 — 같은 뜻은 어느 단계로도 띄우지 않는다(ADR 0148)
+    ("상행선과 하행선에서 각각 한 번씩 잰다.", "상행선과 하행선에서 총 두 차례 잰다."),
     ("두 역에서 물의 양을 잰다.", "역 두 곳에서 물의 양을 잰다."),
     ("두 역에서 물의 양을 잰다.", "2개 역에서 물의 양을 잰다."),
     ("다섯 곳에서 물의 양을 잰다.", "다섯 개 역에서 물의 양을 잰다."),

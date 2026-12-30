@@ -28,6 +28,8 @@ export interface Problem {
   code?: string;
   /** 409 `edit_conflict` 에만 — 누가 무엇을 먼저 고쳤는가 (계약 editor.md 5절). 읽는 쪽이 모양을 확인한다 */
   conflict?: object;
+  /** 거절한 까닭이 여럿일 때 자리마다 하나씩 (계약 periodicals.md "거절"). 읽는 쪽이 모양을 안다 */
+  problems?: unknown[];
 }
 
 export type SessionKind = "admin" | "staff" | "guest";

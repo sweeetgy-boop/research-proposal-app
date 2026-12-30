@@ -484,3 +484,80 @@ async def test_the_weekly_cover_title_has_its_own_limit():
     assert refused(lambda: title("가" * 8)) == "too_long"
     assert title("가" * 7).cover.title == "가" * 7
     assert d.settings.cover_title_chars("monthly") == 10
+
+
+# ── 그림의 장수·비용·장면 ─────────────────────────────────
+async def test_a_failure_in_between_does_not_make_a_seventh_picture():
+    class Third(FakeCoverPainter):
+        asked = 0
+
+        async def paint(self, brief):
+            Third.asked += 1
+            if Third.asked == 3:
+                raise PainterFailed("그림을 받지 못했습니다.", 0.05)
+            return await super().paint(brief)
+
+    d = desk(painter=Third(JPEG))
+    i = await with_topic(d)
+    for drawn in (2, 3, 5, 6):
+        await d.do(OWNER, i.id, Step("paint"))
+        assert d.get(i.id).cover.drawn == drawn
+    assert refused(lambda: d.start(OWNER, i.id, Step("paint"))) == "no_pictures"
+    now = d.get(i.id)
+    assert Third.asked == 7 and now.cover.lost_usd == 0.05
+    assert flow.cost(now) == (pytest.approx(0.35), 0)
+
+
+async def test_only_scenes_that_may_be_drawn_reach_the_painter():
+    class Keeps(FakeCoverPainter):
+        briefs = []
+
+        async def paint(self, brief):
+            Keeps.briefs.append(brief)
+            return await super().paint(brief)
+
+    d = desk(painter=Keeps(JPEG))
+    for scenes in (["a worker at a pier", "a model of one pier"], ["a crash", "사람 얼굴"], []):
+        i = await with_topic(d)
+        topics = [t.model_copy(update={"scenes": scenes}) for t in i.cover.topics]
+        cover = i.cover.model_copy(update={"topics": topics, "drawn": 0})
+        d._save(i, OWNER, cover=cover)
+        assert (await d.do(OWNER, i.id, Step("paint"))).status == "done"
+    good, banned, plain = Keeps.briefs[0], Keeps.briefs[2], Keeps.briefs[4]
+    assert good.scene == "a model of one pier" and good.summaries
+    assert banned.scene == "" and banned.title and not banned.summaries and not banned.reason
+    assert plain.scene == "" and plain.summaries
+
+
+# ── 거의 빈 글 ───────────────────────────────────────────
+@pytest.mark.parametrize("gone", ["lead", "highlights"])
+async def test_a_nearly_empty_page_does_not_replace_the_old_one(gone):
+    class Thin(FakePeriodicalWriter):
+        thin = False
+
+        async def write(self, request, *, spending):
+            got = await super().write(request, spending=spending)
+            if not Thin.thin:
+                return got
+            blank = {"lead": type(got.lead)(), "highlights": []}
+            return got.model_copy(update={gone: blank[gone]})
+
+    d = desk(writer=Thin())
+    i = await found(d)
+    assert (await d.do(OWNER, i.id, Step("write"))).status == "done"
+    before = d.get(i.id).content
+    Thin.thin = True
+    job = await d.do(OWNER, i.id, Step("write", replace=True))
+    assert job.status == "failed" and "앞의 글은 그대로" in job.message
+    assert d.get(i.id).content == before
+
+
+async def test_more_lines_than_the_page_holds_are_told_and_kept():
+    d = desk()
+    i = await ready(d)
+    lines = i.content.highlights
+    most = d.settings.weekly.highlights
+    extra = [lines[0].model_copy(update={"id": f"x{n}"}) for n in range(most + 1)]
+    more = i.model_copy(update={"content": i.content.model_copy(update={"highlights": extra})})
+    assert any(f"{most + 1}가지입니다" in t for t in flow.advice(more, d.settings))
+    assert not any("가지입니다" in t for t in flow.advice(i, d.settings))

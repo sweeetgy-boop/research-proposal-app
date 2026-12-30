@@ -30,7 +30,7 @@ from rra.domain.models.edit_rewrite import (
     PassageChange,
     RewriteNotice,
 )
-from rra.domain.rules import edit_asks, edit_map, edit_marks, emphasis, trust
+from rra.domain.rules import edit_asks, edit_levels, edit_map, edit_marks, emphasis, trust
 from rra.domain.rules.edit_marks import MAX_ITEMS, Mark, Source, calm, flat, judge, sentences
 from rra.domain.rules.llm_output import clean_sentence
 
@@ -82,7 +82,7 @@ def mark_up(
     calmed = [calm(s) for s in kept]
     asked, words = edit_marks.word_marks(calmed, source, cell_texts, instruction)
     each = [
-        (*edit_marks.marks(s, source, cell_texts, instruction), *w)
+        (*edit_marks.marks(s, source, cell_texts, instruction, " ".join(calmed)), *w)
         for s, w in zip(calmed, words, strict=True)
     ]
     whole = edit_marks.whole_marks(" ".join(calmed), source, cell_texts, instruction)
@@ -97,6 +97,7 @@ def notice(
 ) -> RewriteNotice:
     return RewriteNotice(
         code=code,
+        level=edit_levels.level_of(code),
         message=message or NOTICE_MESSAGES[code],
         items=list(dict.fromkeys(items))[:MAX_ITEMS],
         spots=[NoticeSpot(before=b, after=a) for b, a in dict.fromkeys(spots) if b or a][

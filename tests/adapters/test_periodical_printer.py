@@ -139,6 +139,37 @@ def test_a_number_wider_than_its_place_is_named():
 
 
 @chromium
+@pytest.mark.parametrize("value, unit, less, over", [
+    ("300", "건", False, False),
+    ("12.4", "만㎡", False, False),
+    ("234.5", "km", True, False),  # 견본 크기로는 단위가 칸을 넘는다
+    ("61.7조", "원", False, False),
+    ("153.7조", "원", True, False),
+    ("12", "개 주제", False, False),
+    ("1,234.5", "만㎡", True, True),
+])  # fmt: skip
+def test_a_number_and_its_unit_stay_together_one_step_smaller_or_named(value, unit, less, over):
+    whole = content()
+    for figure in (whole.highlights[0].figure, whole.lead.figure):
+        figure.measure.value, figure.measure.unit = value, unit
+    page = sheet(content=whole)
+    glance = PAGES.html(page, picture()).split('data-page="2"')[1].split('data-page="3"')[0]
+    # 나란한 숫자는 크기가 같다
+    numbers = sum(bool(h.figure.measure.value) for h in whole.highlights)
+    assert glance.count(" less") == (numbers if less else 0)
+    made = run(ChromiumPrinter(), PAGES.html(page, picture()))
+    assert ("highlights.h1" in {o.slot for o in made.overflows}) is over
+    with pymupdf.open(stream=made.pdf) as doc:
+        lines = [x for b in doc[1].get_text("dict")["blocks"] for x in b.get("lines", [])]
+    small = unit if "조" not in value else "조원"
+    tops = [s["bbox"] for x in lines for s in x["spans"] if s["text"].strip() == small]
+    big = [s["bbox"] for x in lines for s in x["spans"]
+           if s["text"].strip() == value.rstrip("조") and s["size"] > 30]  # fmt: skip
+    tops.sort(key=lambda box: box[1])
+    assert tops and big and big[0][1] < tops[0][1] < tops[0][3] <= big[0][3]
+
+
+@chromium
 def test_the_longest_text_of_a_full_page_is_named_with_the_pushed_out_one():
     """앞의 글이 길면 넘치는 것은 뒤의 칸이다 — 줄일 칸을 함께 알린다."""
     long = said("길게 이어 적은 지어낸 문장이 뒤의 칸을 밀어낸다. " * 18, "n1")

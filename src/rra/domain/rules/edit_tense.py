@@ -179,6 +179,10 @@ def clauses(text: str, reported: bool = False) -> list[Clause]:
     return out
 
 
+def sentences(text: str) -> list[str]:
+    return [s for s in _SENTENCE.split(text) if s.strip()] or [text]
+
+
 def _nearest(part: str, source: list[Clause]) -> set[str]:
     """가장 가까운 절(겹치는 낱말이 가장 많은 절)들의 시제. 겹치는 말이 없으면 빈 모음."""
     mine = edit_words.heads(part)
