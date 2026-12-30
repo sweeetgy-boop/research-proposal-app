@@ -18,6 +18,7 @@ from rra.domain.rules.edit_report import (
     MERGED,
     NOT_BODY,
     SOURCE_GONE,
+    SOURCE_MIXED,
     final_report_layout,
 )
 
@@ -208,13 +209,17 @@ def test_merged_paragraphs_keep_both_sources_and_the_check():
 
 def test_a_changed_sentence_in_a_merge_is_told_and_the_rest_keeps_its_source():
     """낱말 하나를 고치며 합쳤다 — 남은 문장의 출처는 따라오고, 고친 문장의 표시는 알린다."""
-    now = cells(doc())["s2.0"].blocks
-    whole = f"{edit_map.plain(now[0].runs)} {SECOND.replace('여섯', '일곱')}"
-    done = edit({"s2.0": [p(whole, now[0].id)]})
+    more = " 살핀 사람마다 적은 것을 한데 모아 다시 견주어 보았다."
+
+    def longer(content):
+        section(content)[1]["text"] += more
+
+    now = cells(doc(longer))["s2.0"].blocks
+    whole = f"{edit_map.plain(now[0].runs)} {SECOND.replace('여섯', '일곱')}{more}"
+    done = edit({"s2.0": [p(whole, now[0].id)]}, longer)
     made = section(done.content)[0]
     assert (made["refs"], made["checks"]) == ([ref(1), ref(2)], [])
     assert [(n.message, n.text) for n in done.notices] == [(CHECK_GONE, CHECK["text"])]
-    assert guarded(done.content).model_dump(mode="json") == done.content
 
 
 def test_a_single_sentence_changed_while_it_moves_is_told_twice():
@@ -244,8 +249,39 @@ def test_a_checked_sentence_dropped_while_the_rest_is_merged_is_told():
     now = cells(doc())["s2.0"].blocks
     whole = f"{edit_map.plain(now[0].runs)} {SECOND.split('. ')[1]}"
     done = edit({"s2.0": [p(whole, now[0].id)]})
-    assert section(done.content)[0]["refs"] == [ref(1), ref(2)]
-    assert [(n.block, n.message) for n in done.notices] == [(now[0].id, CHECK_GONE)]
+    assert section(done.content)[0]["refs"] == [ref(1)]  # 짧은 문장 하나로는 확실하지 않다
+    assert [(n.block, n.message) for n in done.notices] == [
+        (now[0].id, SOURCE_GONE), (now[0].id, CHECK_GONE),
+    ]  # fmt: skip
+
+
+def test_new_words_beside_a_moved_paragraph_are_told():
+    """출처는 문단에 달린다 — 함께 새로 쓴 글까지 그 출처에서 온 것처럼 보이지 않게."""
+    now = cells(doc())["s2.0"].blocks
+    done = edit({"s2.0": [now[0]], "s2.1": [p(f"{SECOND} 내가 새로 적은 말이다.")]})
+    made = section(done.content)[3]
+    assert (made["refs"], made["checks"]) == ([ref(2)], [CHECK])
+    assert [(n.code, n.message) for n in done.notices] == [("evidence_mixed", SOURCE_MIXED)]
+
+
+def test_what_came_back_is_shown_before_it_is_saved():
+    """지운 문단을 다시 붙였다 — 저장하기 전에도 저장한 뒤와 같은 출처와 알림이다."""
+    before = FinalReport.model_validate(doc().content)
+    past = report_edit.Earlier(lambda: [before])
+
+    def without(content):
+        section(content).pop(1)
+
+    made = doc(without)
+    now = cells(made)
+    sent = {"s2.0": [*now["s2.0"].blocks, p(SECOND)], "s2.1": [p("표 다음의 글이다.")]}
+    done = edit_slots.apply(MADE(made), 1, now, sent, past)
+    back = section(done.content)[2]
+    assert (back["text"], back["refs"], back["checks"]) == (SECOND, [ref(2)], [CHECK])
+    current = FinalReport.model_validate(made.content)
+    assert report_edit.guard(current, done.content, CFG, past).model_dump(mode="json") == (
+        done.content
+    )
 
 
 def test_a_deleted_paragraph_like_its_edited_neighbour_has_nothing_to_tell():
@@ -395,3 +431,14 @@ def test_unreadable_or_twice_numbered_reports_are_not_opened():
     twice = copy.deepcopy(made.content)
     twice["references"][0]["id"] = "s2"
     assert not MADE(made.model_copy(update={"content": twice})).readable
+
+
+def test_a_short_sentence_typed_with_a_table_number_stays_as_typed():
+    """다른 문단의 짧은 문장과 우연히 같다 — 그 문단의 표식을 가져오지 않는다."""
+
+    def short(content):
+        section(content)[0]["text"] = "{{표:t1}} 같다."
+
+    shown = edit_map.plain(cells(doc(short))["s2.0"].blocks[0].runs)
+    done = edit({"s2.1": [p(f"새로 쓴 글이다. {shown}")]}, short)
+    assert section(done.content)[4]["text"].endswith(shown)

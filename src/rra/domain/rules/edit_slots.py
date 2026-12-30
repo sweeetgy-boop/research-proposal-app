@@ -75,7 +75,7 @@ class Codec:
 
 
 Settle = Callable[
-    [dict[str, Any], Mapping[str, tuple[str, str]]], tuple[Any, Mapping[str, list[Note]]]
+    [dict[str, Any], Mapping[str, tuple[str, str]], Any], tuple[Any, Mapping[str, list[Note]]]
 ]
 PLAIN = Codec(read=lambda raw: raw, write=lambda raw, value, origins: Written(value))
 
@@ -123,7 +123,7 @@ class Layout:
     carry: tuple[str, ...] | None = None
     own_ground: bool = False  # 되돌릴 글의 근거가 그 버전 안에 있다(출처 번호·원래 글)
     # 고친 칸을 모두 놓은 뒤 칸 사이의 일을 맞춘다.
-    # (내용, 칸마다 (전, 뒤) 글) → (내용, 칸마다 알림)
+    # (내용, 칸마다 (전, 뒤) 글, 앞 판 찾기) → (내용, 칸마다 알림)
     settle: Settle | None = None
     same: tuple[str, ...] = ()  # 이 값이 다른 버전으로는 되돌리지 않는다
 
@@ -258,6 +258,7 @@ def apply(
     version: int,
     now: Mapping[str, EditCell],
     patches: Mapping[str, Sequence[EditBlock]],
+    earlier: Any = None,
 ) -> SlotsEdit:
     """고친 칸만 제자리에 놓은 내용. 고칠 수 없는 칸·표에 없는 칸은 지금 값 그대로다."""
     slots = {s.key: s for s in layout.slots if s.path and s.key in now and now[s.key].editable}
@@ -286,7 +287,7 @@ def apply(
         notices += _told(key, blocks, written.notes)
     if out and layout.settle is not None:
         texts = {k: (edit_map.text_of(now[k].blocks), edit_map.text_of(b)) for k, b in out.items()}
-        content, notes = layout.settle(dict(content), texts)
+        content, notes = layout.settle(dict(content), texts, earlier)
         for key, blocks in out.items():
             out[key] = _marked(blocks, slots[key].codec.marks(_raw(content, slots[key])))
             notices += _told(key, blocks, notes.get(key, ()))

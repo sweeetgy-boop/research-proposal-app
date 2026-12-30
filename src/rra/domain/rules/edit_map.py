@@ -56,8 +56,9 @@ EVIDENCE_MESSAGE = (
     "근거가 필요하면 확인해 주십시오."
 )
 CHECK_DROPPED = "check_dropped"
+EVIDENCE_MIXED = "evidence_mixed"
 # 그 일이 생긴 저장에만 알리는 것 — 칸을 고치는 동안 자동 저장할 때마다 되풀이하지 않는다
-TOLD_ONCE = frozenset({EVIDENCE_DROPPED, CHECK_DROPPED})
+TOLD_ONCE = frozenset({EVIDENCE_DROPPED, CHECK_DROPPED, EVIDENCE_MIXED})
 _BLANK_LINES = re.compile(r"\n{2,}")
 # 정리하면(강조 기호·출처 표시) 줄어드는 글이 있어, 정리하기 전에는 상한의 두 배까지 받는다
 _ROUGH = 2

@@ -15,7 +15,10 @@ from rra.domain.models.final_report import FinalReport
 from rra.domain.rules import edit_map, edit_slots, report_edit
 from tests.domain.test_edit_report import CFG, MADE, allow, doc, ref
 
-ROUNDS = 3000
+ROUNDS = 4000
+# 보고서마다 되풀이되는 말 — 넷에 하나는 이것이다 (원래 글에도, 사람이 새로 쓴 글에도)
+_COMMON = ("배수로", "두 가지", "비가 왔다.", "결과는 다음과 같다.", "점검 결과를 정리하였다.",
+           "자세한 내용은 부록에 실었다.", "이를 바탕으로 방안을 세웠다.")  # fmt: skip
 CELLS = ("s2.0", "s2.1", "s5.0", "a1.0", "practical.0")
 _WHAT = ("배수로", "펌프", "감지기", "점검표", "기록지", "덮개", "전원함", "안내판", "받침대")
 _HOW = (
@@ -70,6 +73,8 @@ class Page:
 
     def sentence(self) -> str:
         r = self.rng
+        if r.random() < 0.25:
+            return r.choice(_COMMON)
         extra = f" {r.choice(_WHAT)} {r.randint(2, 99)}곳도 함께 보았고" if r.random() < 0.4 else ""
         what = f"{r.choice(_WHAT)} {r.randint(2, 99)}개를"
         return f"{what} {r.choice(_HOW)}{extra} {r.choice(_DID)}."
@@ -78,11 +83,8 @@ class Page:
         out = []
         self.counts[key] = []
         for i in range(self.rng.randint(1, 4)):
-            n, seen = self.rng.randint(1, 4), {s for s, _, _ in self.first}
-            texts: list[str] = []
-            while len(texts) < n:
-                if (s := self.sentence()) not in seen and s not in texts:
-                    texts.append(s)
+            n = self.rng.randint(1, 4)
+            texts = [self.sentence() for _ in range(n)]
             refs = [ref(len(self.first) + 1)]
             marked = [self.rng.random() < 0.5 for _ in texts]
             self.first += [(t, refs, m) for t, m in zip(texts, marked, strict=True)]
@@ -114,7 +116,7 @@ class Page:
             if items := self.cells[key]:
                 self.rng.choice(
                     [self.split, self.merge, self.merge, self.move, self.move, self.change,
-                     self.change, self.drop, self.remove, self.add]
+                     self.change, self.drop, self.remove, self.add, self.write]
                 )(items, self.rng.randrange(len(items)))  # fmt: skip
 
     def new_id(self) -> str:
@@ -142,7 +144,7 @@ class Page:
     def change(self, items: list[Item], n: int) -> None:
         said = self.rng.choice(items[n].said)
         words = said.text.split()
-        words[self.rng.randrange(len(words) - 1)] = self.rng.choice(("몇몇", "다른", "새"))
+        words[self.rng.randrange(max(1, len(words) - 1))] = self.rng.choice(("몇몇", "다른", "새"))
         said.text, said.whole = " ".join(words), False
 
     def drop(self, items: list[Item], n: int) -> None:
@@ -153,11 +155,20 @@ class Page:
         items.pop(n)
 
     def add(self, items: list[Item], n: int) -> None:
-        items[n].said.append(Said(f"내가 {self.rng.randint(100, 999)}번째로 보탠 말이다."))
+        items[n].said.append(self.mine())
+
+    def write(self, items: list[Item], n: int) -> None:
+        """문단을 새로 쓴다."""
+        said = [self.mine() for _ in range(self.rng.randint(1, 3))]
+        items.insert(n + 1, Item(said, self.new_id()))
+
+    def mine(self) -> Said:
+        if self.rng.random() < 0.25:
+            return Said(self.rng.choice(_COMMON))
+        return Said(f"내가 {self.rng.randint(100, 999)}번째로 보탠 말이다.")
 
     # ── 견주기 ────────────────────────────────────────────
-    def silent(self) -> Counter[str]:
-        """말없이 잃은 것의 수 — 그리고 견준 수(`checks`·`sources`)."""
+    def result(self) -> Counter[str]:
         sent = {
             key: [
                 EditParagraph(id=i.id, runs=[EditRun(text=i.text)], split_from=i.split)
@@ -165,51 +176,82 @@ class Page:
             ]
             for key, items in self.cells.items()
         }
-        layout = MADE(self.made)
-        done = edit_slots.apply(layout, 1, self.now, sent)
+        done = edit_slots.apply(MADE(self.made), 1, self.now, sent)
         saved = report_edit.guard(FinalReport.model_validate(self.made.content), done.content, CFG)
         assert saved.model_dump(mode="json") == done.content  # 미리 보인 것이 저장된다
         after = edit_slots.cells(
             MADE(self.made.model_copy(update={"content": done.content})), 2, allow
         )
-        found = {c.key: list(c.places) for c in after}
+        places = {c.key: list(c.places) for c in after}
         kept = {p.id: p for _, p in report_edit.report_layout.paragraphs(saved)}
-        told = {(n.code, n.text) for n in done.notices}
+        self.owns = {
+            b.id: name
+            for c in self.now.values()
+            for name, b in zip(c.places, c.blocks, strict=False)
+        }
+        self.grounds = {
+            p.id: p.refs
+            for _, p in report_edit.report_layout.paragraphs(
+                FinalReport.model_validate(self.made.content)
+            )
+        }
         out: Counter[str] = Counter()
         for key, items in self.cells.items():
-            for item, name in zip(items, found[key], strict=True):
-                p = kept[name]
-                assert p.text == item.text
-                if all(s.was is None for s in item.said) and item.id.startswith("n:"):
-                    assert not p.refs and not p.checks
-                for s in item.said:
-                    if s.was is None:
-                        continue
-                    text, refs, marked = self.first[s.was]
-                    out["sources"] += 1
-                    have = [r.model_dump(mode="json") for r in p.refs]
-                    if not all(r in have for r in refs):
-                        out["source_missing" if s.whole else "source_changed"] += 1
-                        out["source_silent"] += (edit_map.EVIDENCE_DROPPED, text) not in told
-                    if marked:
-                        out["checks"] += 1
-                        if s.whole:
-                            out["check_silent"] += all(c.text != text for c in p.checks)
-                        else:
-                            out["check_silent"] += (edit_map.CHECK_DROPPED, text) not in told
+            if [i.text for i in items] == [edit_map.plain(b.runs) for b in self.now[key].blocks]:
+                continue  # 같은 글끼리 자리만 바꿨다 — 고친 것이 없는 칸이다
+            for item, name in zip(items, places[key], strict=True):
+                assert kept[name].text == item.text
+                self._judge(item, kept[name], done.notices, out)
         return out
 
+    def _judge(self, item: Item, p, notices, out: Counter[str]) -> None:
+        have = [r.model_dump(mode="json") for r in p.refs]
+        own = [r.model_dump(mode="json") for r in self.grounds.get(self.owns.get(item.id, ""), [])]
+        from_old = [s for s in item.said if s.was is not None]
+        true = own + [r for s in from_old for r in self.first[s.was][1]]
+        out["wrong_source"] += any(r not in true for r in have)
+        if not from_old and item.id.startswith("n:"):
+            out["only_mine"] += 1
+            out["only_mine_with_source"] += bool(have or p.checks)
+        mine = [n for n in notices if n.block == item.id]
+        gone = {n.text for n in notices if n.code == edit_map.CHECK_DROPPED}
+        if any(r not in own for r in have) and any(
+            s.was is None and s.text[-1] == "." for s in item.said
+        ):
+            out["mixed"] += 1
+            out["mixed_silent"] += all(n.code != edit_map.EVIDENCE_MIXED for n in mine)
+        for s in from_old:
+            text, refs, marked = self.first[s.was]
+            if not s.whole and len(text) < 20:
+                out["short_reworded"] += 1  # 짧은 말의 낱말을 바꾼 것은 새로 쓴 글과 가릴 수 없다
+                continue
+            out["sources"] += 1
+            if not all(r in have for r in refs):
+                out["source_told"] += 1
+                # 마침표가 없는 말은 붙어 있는 문장과 한 문장으로 알린다
+                out["source_silent"] += not any(
+                    n.code == edit_map.EVIDENCE_DROPPED and (text in n.text or text[-1] != ".")
+                    for n in mine
+                )
+            elif item.id.startswith("n:"):
+                out["source_linked"] += 1
+            if marked:
+                out["checks"] += 1
+                stays = any(c.text == text for c in p.checks)
+                out["check_silent"] += not stays and text not in gone
 
-def test_random_edits_never_lose_a_source_or_a_check_in_silence():
+
+def test_random_edits_neither_invent_nor_silently_lose_a_source():
     total: Counter[str] = Counter()
+    bad = ("wrong_source", "only_mine_with_source", "source_silent", "check_silent", "mixed_silent")
     for seed in range(ROUNDS):
         page = Page(seed)
         page.edit()
-        one = page.silent()
-        assert not one["check_silent"] and not one["source_silent"], (seed, one)
-        assert not one["source_missing"], (seed, one)  # 그대로 옮긴 문장은 늘 이어진다
+        one = page.result()
+        assert not any(one[k] for k in bad), (seed, one)
         total += one
-    assert total["checks"] > 10_000 and total["sources"] > 20_000
+    assert total["checks"] > 10_000 and total["sources"] > 20_000 and total["only_mine"] > 500
+    assert total["source_linked"] > 2 * total["source_told"]  # 알리기만 하고 잇지 않는 것이 아니다
 
 
 def test_the_same_page_put_back_changes_nothing():

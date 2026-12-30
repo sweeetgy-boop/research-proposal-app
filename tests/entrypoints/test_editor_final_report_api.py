@@ -176,6 +176,57 @@ async def test_a_check_that_goes_away_is_told_once_and_again_on_save(c):
     assert [n["code"] for n in saved["notices"]] == ["check_dropped"]
 
 
+async def test_a_deleted_paragraph_put_back_finds_its_source_or_says_so(c):
+    """지운 채 저장한 뒤 다시 붙인 글 — 화면이 저장할 때와 같은 앞 판을 본다."""
+    h = await staff(c)
+    doc_id = await make(c, h)
+
+    async def patch(*said: str) -> tuple[dict, dict]:
+        """칸을 이 글들로 — 있는 글은 번호를 그대로, 없는 글은 새 문단으로."""
+        doc = await opened(c, h, doc_id)
+        have = dict(zip(texts(cell(doc, "s2.0")), cell(doc, "s2.0")["blocks"], strict=True))
+        return doc, {"s2.0": [have.get(t) or para(t, f"n:{n}") for n, t in enumerate(said)]}
+
+    async def save(*said: str) -> list[dict]:
+        doc, sent = await patch(*said)
+        r = await post(c, h, doc_id, body(doc, sent))
+        assert r.status_code == 200, r.text
+        return r.json()["notices"]
+
+    def refs(text: str) -> list[dict]:
+        return next(b["refs"] for b in body_of(stored(c, doc_id)) if b.get("text") == text)
+
+    async def reword(old: str, new: str) -> None:
+        doc = await opened(c, h, doc_id)
+        now = cell(doc, "s2.0")["blocks"]
+        said = texts(cell(doc, "s2.0"))
+        blocks = [para(new, b["id"]) if t == old else b for t, b in zip(said, now, strict=True)]
+        assert old in said
+        r = await post(c, h, doc_id, body(doc, {"s2.0": blocks}))
+        assert r.status_code == 200, r.text
+
+    first = texts(cell(await opened(c, h, doc_id), "s2.0"))[0]
+    await save(first)
+    assert await save(first, SECOND) == []
+    assert refs(SECOND) == [ref(2)]
+    # 그 뒤에 고친 글도 찾는다
+    later = "비가 온 뒤에 펌프 곁의 물이 빠지는 데 걸린 시간을 다시 재었다."
+    await reword(SECOND, later)
+    await save(first)
+    await save(first, later)
+    assert refs(later) == [ref(2)]
+    # 짧은 글은 새로 쓴 것과 가릴 수 없다 — 저장하기 전에 말한다
+    short = "비가 왔다."
+    await reword(later, short)
+    await save(first)
+    doc, sent = await patch(first, short)
+    kept = (await put(c, h, doc_id, body(doc, sent))).json()
+    assert [(n["code"], n["text"]) for n in kept["notices"]] == [("evidence_dropped", short)]
+    r = await post(c, h, doc_id, body(doc | {"rev": kept["rev"]}, sent))
+    assert r.status_code == 200, r.text
+    assert refs(short) == []
+
+
 async def test_filling_the_waiting_paragraph(c):
     h = await staff(c)
     doc_id = await make(c, h)

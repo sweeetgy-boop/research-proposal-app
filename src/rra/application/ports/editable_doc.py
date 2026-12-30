@@ -155,6 +155,11 @@ class OwnSavePort(Protocol):
         """지금 고칠 수 없는 까닭(화면 문구). 고칠 수 있으면 빈 글."""
         ...
 
+    def earlier(self, doc: Any, /) -> Any:
+        """저장된 앞 판에서 글을 찾는 것 — 그 종류의 칸 표(`Layout.settle`)만 뜻을 안다. 저장할 때와
+        같은 답이 미리 보여야 한다."""
+        ...
+
     def save(
         self, owner: str, ref: str, /, *, base_version: int, content: Mapping[str, Any]
     ) -> Any:

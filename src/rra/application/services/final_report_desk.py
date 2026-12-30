@@ -196,6 +196,7 @@ class FinalReportDesk:
         self._slots = asyncio.Semaphore(settings.writing.max_jobs)
         self._uploads: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
         self._last_source: dict[str, int] = {}
+        self._earlier: tuple[tuple[str, int], report_edit.Earlier] | None = None
         self._started: set[str] = set()  # 뒤에서 돌거나 차례를 기다리는 문서
 
     # ── 문서 ─────────────────────────────────────────────
@@ -291,11 +292,19 @@ class FinalReportDesk:
         """받을 수 있게 고친 내용 — 출처는 지금 판에서, 실행 취소로 되돌아온 것은 저장된 앞 판에서
         잇는다."""
         current = report_edit.read(doc.content)
-        earlier: Iterable[FinalReport] = ()
-        if report_edit.strangers(current, content):
-            versions = self.projects.doc_versions(doc.user, doc.id)
-            earlier = (report_edit.read(d.content) for d in reversed(versions))
-        return report_edit.guard(current, content, self.settings, earlier)
+        return report_edit.guard(current, content, self.settings, self.earlier(doc))
+
+    def earlier(self, doc: WorkDoc) -> report_edit.Earlier:
+        """저장된 앞 판 (`OwnSavePort`) — 쓸 때 읽고, 같은 판을 고치는 동안은 다시 읽지 않는다."""
+        key = (doc.id, doc.version)
+        if self._earlier is None or self._earlier[0] != key:
+
+            def load() -> Iterable[FinalReport]:
+                versions = self.projects.doc_versions(doc.user, doc.id)
+                return (report_edit.read(d.content) for d in reversed(versions))
+
+            self._earlier = (key, report_edit.Earlier(load))
+        return self._earlier[1]
 
     def versions(self, owner: str, doc_id: str) -> list[tuple[WorkDoc, str]]:
         """저장된 판과 그 이름 — 새것부터. 지금 판도 넣는다."""

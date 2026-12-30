@@ -13,7 +13,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
 
 from pydantic import ValidationError
@@ -47,7 +47,6 @@ from rra.domain.rules import (
     report_share,
 )
 from rra.domain.rules.edit_slots import Codec, Layout, Note, Origin, Path, Settle, Slot, Written
-from rra.domain.rules.report_moves import MIN_MOVED
 
 FIXED_TITLE = "첫 장과 마지막 장의 제목은 정해져 있어 볼 수만 있습니다."
 TOO_BIG = "표가 커서 이 화면에서는 고칠 수 없습니다."
@@ -57,9 +56,18 @@ CHECK_GONE = (
     "고친 문장에 있던 '견주어 볼 곳' 표시가 없어졌습니다. 고친 글이 원문과 맞는지 확인해 주십시오."
 )
 SOURCE_GONE = (
-    "옮기거나 나누면서 글을 고쳐 원래 출처를 잇지 못했습니다. 출처가 필요하면 고치지 않은 채 옮겨 "
-    "먼저 저장한 뒤 고쳐 주십시오."
+    "원래 있던 문장을 옮긴 것인지 새로 쓴 글인지 가릴 수 없어 출처를 잇지 않았습니다. 출처가 "
+    "필요하면 문단을 고치지 않은 채 통째로 옮겨 먼저 저장한 뒤 고쳐 주십시오."
 )
+SOURCE_MIXED = (
+    "옮겨 온 글의 출처를 이 문단에 이었습니다. 함께 새로 쓴 글은 그 출처에서 온 것이 아니니, "
+    "구별이 필요하면 문단을 나누어 주십시오."
+)
+SAID = {
+    "check": (edit_map.CHECK_DROPPED, CHECK_GONE),
+    "source": (edit_map.EVIDENCE_DROPPED, SOURCE_GONE),
+    "mixed": (edit_map.EVIDENCE_MIXED, SOURCE_MIXED),
+}
 NOT_BODY = (
     "본문 문단이 아닌 칸으로 옮긴 글에는 출처와 '견주어 볼 곳' 표시가 이어지지 않습니다. 원문과 "
     "맞는지 확인해 주십시오."
@@ -94,7 +102,9 @@ class _Said:
         # 표식이 든 문장 — 다른 칸으로 옮겨도 가리키던 표·그림을 가리킨다
         said = {s for t in texts if "{{" in t for s in report_moves.sentences(t) if "{{" in s}
         self.pointed = {
-            shown: s for s in sorted(said) if len(shown := _flat(self.shown(s))) >= MIN_MOVED
+            shown: s
+            for s in sorted(said)
+            if len(shown := _flat(self.shown(s))) >= report_moves.PIECE
         }
 
     def back(self, text: str, *was: str) -> str:
@@ -440,26 +450,26 @@ def _settled(before: FinalReport) -> Settle:
     알린다."""
 
     def settle(
-        content: dict[str, Any], texts: Mapping[str, tuple[str, str]]
+        content: dict[str, Any], texts: Mapping[str, tuple[str, str]], earlier: Any = None
     ) -> tuple[dict[str, Any], dict[str, list[Note]]]:
         try:
-            made, moves = report_edit.follow(before, report_edit.read(content))
+            after = report_edit.read(content)
         except ValidationError:
             return content, {}  # 저장 규칙이 까닭을 말한다
-        spots = _spots(made)
-        paragraphs = [p for _, p in report_layout.paragraphs(made)]
+        after = _numbered(before, after, earlier)
+        spots = _spots(after)
         runs = {key for key, _ in spots.values()}
         other = {key: t for key, t in texts.items() if key not in runs}
+        made, lost = report_edit.follow(before, after, other, earlier)
+        lost += _rewritten(before, [p for _, p in report_layout.paragraphs(made)], lost)
         notes: dict[str, list[Note]] = {}
-        lost = [*moves.lost(paragraphs, other), *_rewritten(before, paragraphs)]
         told: set[tuple[str, bool]] = set()
         for x in lost:
             key, index = spots.get(x.at, (x.at, 0))
             if x.at not in spots and (key, True) in told:
                 continue  # 문단이 아닌 칸에는 한 번만
             told.add((key, x.at not in spots))
-            code = edit_map.CHECK_DROPPED if x.check else edit_map.EVIDENCE_DROPPED
-            said = CHECK_GONE if x.check else SOURCE_GONE
+            code, said = SAID[x.kind]
             said = said if x.at in spots else NOT_BODY
             notes.setdefault(key, []).append(Note(index, code, said, x.text))
         return made.model_dump(mode="json"), notes
@@ -467,13 +477,38 @@ def _settled(before: FinalReport) -> Settle:
     return settle
 
 
-def _rewritten(before: FinalReport, made: Sequence[Paragraph]) -> Iterator[report_moves.Lost]:
+def _numbered(
+    before: FinalReport, after: FinalReport, earlier: report_edit.Earlier | None
+) -> FinalReport:
+    """앞 판에서 쓰던 번호를 새 문단에 다시 주지 않는다 — 번호가 같으면 되돌아온 것으로 본다."""
+    if earlier is None:
+        return after
+    here, taken = report_edit.all_ids(before), report_edit.all_ids(after)
+    new: dict[str, Block | list[Paragraph]] = {}
+    for _, p in report_layout.paragraphs(after):
+        if p.id in here or p.id not in earlier.past.ids:
+            continue
+        head, _, n = p.id.rpartition("-")
+        count = int(n)
+        while (name := f"{head}-{count}") in taken or name in earlier.past.ids:
+            count += 1
+        taken.add(name)
+        new[p.id] = p.model_copy(update={"id": name})
+    return report_edit.replace_paragraphs(after, new) if new else after
+
+
+def _rewritten(
+    before: FinalReport, made: Sequence[Paragraph], told: Sequence[report_moves.Lost]
+) -> list[report_moves.Lost]:
     """나눈 조각을 아주 다른 글로 바꾼 것 — 번호가 원래 문단에서 왔다(`_Run._id`)."""
     was = {p.id: p for _, p in report_layout.paragraphs(before)}
+    done = {x.at for x in told if x.kind == "source"}
+    out = []
     for p in made:
         old = was.get(p.id.rpartition("-")[0])
-        if p.id not in was and old is not None and old.refs and not p.refs:
-            yield report_moves.Lost(p.id, old.text, check=False)
+        if p.id not in was and p.id not in done and old is not None and old.refs and not p.refs:
+            out.append(report_moves.Lost(p.id, old.text, "source"))
+    return out
 
 
 def _spots(report: FinalReport) -> dict[str, tuple[str, int]]:

@@ -116,7 +116,9 @@ class FormDocEditor:
 
     def convert(self, base: EditBase, cells: Mapping[str, Sequence[EditBlock]]) -> EditChange:
         layout = self.profiles[base.doc.kind](base.raw)
-        done = edit_slots.apply(layout, base.doc.version, base.cells(), cells)
+        own = self.owned.get(base.doc.kind)
+        earlier = own.earlier(base.raw) if own is not None else None
+        done = edit_slots.apply(layout, base.doc.version, base.cells(), cells, earlier)
         return EditChange(cells=done.cells, notices=done.notices, payload=done.content)
 
     def show(self, base: EditBase, change: EditChange) -> EditDoc:
