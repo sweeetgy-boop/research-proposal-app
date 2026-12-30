@@ -222,6 +222,24 @@ source_modules = ["rra.adapters.parsing.report_hwpx", "rra.adapters.parsing._rep
 forbidden_modules = ["rra.adapters.llm", "rra.adapters.runs", "rra.adapters.persistence",
                      "rra.adapters.photos", "rra.adapters.auth", "rra.adapters.rendering", "httpx"]
 
+# 정기 보고서의 자료원(ADR 0147): 받은 글이 AI·저장소·다른 기능으로 새지 않는다. 자료원끼리도 모른다.
+[[tool.importlinter.contracts]]
+name = "periodical sources never reach AI, the stores or other features"
+type = "forbidden"
+source_modules = ["rra.adapters.sources.periodical"]
+forbidden_modules = ["rra.adapters.llm", "rra.adapters.persistence", "rra.adapters.runs",
+                     "rra.adapters.photos", "rra.adapters.auth", "rra.adapters.rendering",
+                     "rra.adapters.fake", "rra.application", "sqlite3"]
+
+[[tool.importlinter.contracts]]
+name = "periodical sources are independent of each other"
+type = "independence"
+modules = ["rra.adapters.sources.periodical.federal_register",
+           "rra.adapters.sources.periodical.govuk", "rra.adapters.sources.periodical.kipris",
+           "rra.adapters.sources.periodical.korea_kr", "rra.adapters.sources.periodical.mlit",
+           "rra.adapters.sources.periodical.molit", "rra.adapters.sources.periodical.openalex",
+           "rra.adapters.sources.periodical.orr"]
+
 [[tool.importlinter.contracts]]
 name = "appendix renderer takes bytes and the neutral model only"
 type = "forbidden"
