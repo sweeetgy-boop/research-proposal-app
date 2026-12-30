@@ -53,20 +53,34 @@ class Palette(_Config):
 
 
 class ConditionSpec(_Config):
-    """수에 붙는 조건 말 하나. 자료의 수에 이런 말이 붙어 있으면 그 수의 조건이고, 그 수를 쓴
-    문장에도 그 말들이나 `accept` 가운데 하나가 있어야 한다."""
+    """수에 붙는 조건 말 하나. 자료의 수에 `before`·`attached`·`after` 의 말이 붙어 있으면 그 수의
+    조건이고, 그 수를 쓴 문장에도 이 말들이나 `accept*` 가 그 수와 같은 절에 있어야 한다.
+
+    "ㄹ 계획" 처럼 ㄹ 로 시작하는 말은 "줄일 계획"·"할 계획" 을 모두 가리킨다."""
 
     id: Key
     label: str = Field(min_length=1, max_length=20)
     before: tuple[str, ...] = ()  # 수 앞 `reach` 글자 안의 말 "최대"
     attached: tuple[str, ...] = ()  # 수 바로 뒤의 말 "이상"
     after: tuple[str, ...] = ()  # 수 뒤 `reach` 글자 안의 말 "개통 예정"
-    accept: tuple[str, ...] = ()
+    accept: tuple[str, ...] = ()  # 글에서는 이 말도 된다 — 같은 절의 어디든
+    accept_before: tuple[str, ...] = ()  # 〃 — 수 앞 `reach` 글자 안
+    accept_attached: tuple[str, ...] = ()  # 〃 — 수 바로 뒤 "120km까지"
     reach: int = Field(default=10, ge=1, le=60)
+    limit: bool = False  # 바로 그 수를 가리켜야 하는 말 — "최대 규모의 시험에서 120km" 는 아니다
+    ahead: bool = False  # 앞으로의 일 — 끝난 일로 적으면 빠진 것이다
+    whole: bool = False  # 문장 끝의 말이 문장 전체에 걸린다 "…했다고 밝혔다"
 
     @property
     def words(self) -> tuple[str, ...]:
-        return (*self.before, *self.attached, *self.after, *self.accept)
+        return (
+            *self.before,
+            *self.attached,
+            *self.after,
+            *self.accept,
+            *self.accept_before,
+            *self.accept_attached,
+        )
 
 
 class FieldSpec(_Config):
@@ -97,6 +111,8 @@ class FindSettings(_Config):
     summarize: int = Field(default=30, ge=1, le=300)  # 규칙 점수로 추려 요약하는 건수
     ahead: tuple[str, ...] = ()  # 제목에 이 말이 있으면 먼저 본다
     behind: tuple[str, ...] = ()  # 제목에 이 말이 있으면 행정 공고 — 다른 것이 없을 때만 고른다
+    # 제목 하나에만 이런 말이 있으면 뒤에 바뀐 소식이다 — 합치지 않는다
+    turned_words: tuple[str, ...] = ()
 
 
 class _KindSettings(_Config):
@@ -135,6 +151,7 @@ class TextSettings(_Config):
     sentence_chars: int = Field(default=120, ge=20, le=400)
     highlight_chars: int = Field(default=100, ge=40, le=600)  # 한눈에 한 건의 본문
     news_chars: int = Field(default=130, ge=40, le=600)  # 분야별 소식 한 건의 본문
+    copied_chars: int = Field(default=30, ge=10, le=200)  # 본문과 이만큼 그대로 겹치면 베낀 것
     word_chars: int = Field(default=6, ge=1, le=20)  # 큰 숫자 대신 쓰는 낱말
     cover_title_chars: int = Field(default=10, ge=3, le=40)
     cover_subtitle_chars: int = Field(default=30, ge=5, le=100)

@@ -2,13 +2,19 @@
 
 자료의 글에서 남기는 것은 수와 단위, 그 수에 붙은 조건 말("최대·약·이상·예정")뿐이다. 쓸 때와 확정할
 때 같은 `facts` 로 재므로, 쓸 때 지난 글이 확정할 때 걸리지 않는다.
+
+글마다 다르게 적는 수는 한 꼴로 고쳐 읽는다(`_numbers`): "$1.5 billion" 은 "15억 달러",
+"320 km/h" 는 "시속 320km", "two stations" 는 "2 stations", "⑤건" 은 "5건", "Ⅲ단계" 는 "3단계".
 """
 
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Iterable, Sequence
+from datetime import date
 from fractions import Fraction
+from functools import lru_cache
 
 from rra.domain.models.periodical import Fact
 from rra.domain.models.periodical_diagram import Measure
@@ -19,46 +25,224 @@ from rra.domain.rules import periodical_values as values
 
 MAX_FACTS = 1000
 _SPLIT = re.compile(r"([-±]?\d.*?[\d십백천만억조]?)\s*([^\d십백천만억조\s,.][^\d]*)?")
-_STOP = re.compile(r"[,.;:()\n·]")
-# 영문 자료의 수를 우리말로 옮겨 적은 꼴 — 뜻이 꼭 같은 것만
+_NUM = r"\d[\d,]*(?:\.\d+)?"
+
+
+# ── 한 꼴로 고쳐 읽기 ─────────────────────────────────────
 _BIG = re.compile(
-    r"([$€£])?\s?(\d[\d,]*(?:\.\d+)?)\s?(thousand|million|billion|trillion|bn)\b", re.IGNORECASE
+    rf"(?:US|A|HK)?([$€£¥])\s?({_NUM})\s?(thousand|million|billion|trillion|bn|tn|m|k)?(?![A-Za-z])"
+    rf"|(?<![\w.,])({_NUM})\s?(thousand|million|billion|trillion|bn)\b"
+    r"(?:\s(dollars|euros|pounds|won|yen)\b)?",
+    re.IGNORECASE,
 )
-_SIZE = {
-    "thousand": 10**3,
-    "million": 10**6,
-    "billion": 10**9,
-    "bn": 10**9,
-    "trillion": 10**12,
+_SIZE = {"": 1, "k": 10**3, "thousand": 10**3, "m": 10**6, "million": 10**6, "bn": 10**9,
+         "billion": 10**9, "tn": 10**12, "trillion": 10**12}  # fmt: skip
+_MONEY = {"$": "달러", "€": "유로", "£": "파운드", "¥": "엔", "dollars": "달러", "euros": "유로",
+          "pounds": "파운드", "won": "원", "yen": "엔"}  # fmt: skip
+_SPEED = re.compile(rf"({_NUM})\s?(?:km/h|㎞/h|kph|kmph|km/hr|km per hour)(?![A-Za-z])", re.I)
+
+_COUNTED = r"(?=[\s-](?!of\b|or\b|and\b|to\b|in\b|by\b|more\b|other\b)[a-z]{3,})"
+_WORDS = dict(
+    zip(
+        "one two three four five six seven eight nine ten eleven twelve".split(),
+        range(1, 13),
+        strict=True,
+    )
+)
+_NATIVE = {"열한": 11, "열두": 12, "열세": 13, "열네": 14, "열다섯": 15, "스무": 20}
+_WORD_AT = re.compile(rf"\b({'|'.join(_WORDS)})\b{_COUNTED}", re.IGNORECASE)
+_NATIVE_AT = re.compile(
+    rf"(?<![가-힣])({'|'.join(_NATIVE)})(?=\s?(?:배|건|회|개|명|사람|대|곳|가지|번|차례|달|주|시간))"
+)
+_ROMAN = {"I": 1, "II": 2, "III": 3, "IV": 4, "V": 5, "VI": 6, "VII": 7, "VIII": 8, "IX": 9,
+          "X": 10}  # fmt: skip
+_ROMAN_AT = re.compile(
+    rf"(?<![A-Za-z0-9])({'|'.join(sorted(_ROMAN, key=len, reverse=True))})"
+    r"(?=\s?(?:단계|차|기(?![가-힣])|호|급|등급|유형))"
+)
+_PHASE = re.compile(r"\b(?:phase|stage)\s(\d+|I{1,3}|IV|VI{0,3}|IX|X)\b", re.IGNORECASE)
+_EN_UNITS = {
+    "분": "minutes?|mins?", "시간": "hours?|hrs?", "초": "seconds?|secs?", "일": "days?",
+    "주": "weeks?", "개월": "months?", "년": "years?", "%": r"per\s?cent",
+    "%포인트": "percentage points?",
+    "km": "kilomet(?:er|re)s?", "m": "met(?:er|re)s?", "mm": "millimet(?:er|re)s?",
+    "cm": "centimet(?:er|re)s?", "톤": "tons?|tonnes?", "kg": "kilograms?",
+    "명": "people|persons?|passengers?|workers?|employees|engineers",
+    "곳": "stations?|sites?|locations?", "번째": "(?<=\\d)(?:st|nd|rd|th)",
+}  # fmt: skip
+_EN_AT = [
+    (ko, re.compile(rf"(?<=\d)[\s-]?(?:{en})(?![A-Za-z])", re.IGNORECASE))
+    for ko, en in _EN_UNITS.items()
+]
+_MONTHS = {
+    name: n
+    for n, names in enumerate(
+        "january|jan february|feb march|mar april|apr may june|jun july|jul august|aug "
+        "september|sept|sep october|oct november|nov december|dec".split(),
+        1,
+    )
+    for name in names.split("|")
 }
-_MONEY = {"$": " 달러", "€": " 유로", "£": " 파운드"}
-_PER_HOUR = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s?(?:km/h|kph|kmph)\b", re.IGNORECASE)
+_MONTH = "|".join(sorted(_MONTHS, key=len, reverse=True))
+_EN_DATE = re.compile(
+    rf"\b(?:(\d{{1,2}})(?:st|nd|rd|th)?\s)?({_MONTH})\.?"
+    r"(?:\s(\d{1,2})(?:st|nd|rd|th)?(?!\d))?(?:,?\s(\d{4}))?\b",
+    re.IGNORECASE,
+)
+_DOTTED = re.compile(r"(?<![\d.])(\d{4})([-./])\s?(\d{1,2})\2\s?(\d{1,2})(?!\d)\.?")
+_FIGURES = re.compile(r"(?<![가-힣])(한|두|세|네|\d)\s*자릿?\s*수")  # "두 자릿수"
+_TRILLION = re.compile(  # "1.2조" — "근로기준법 1조" 의 조는 아니다
+    rf"({_NUM})조(?!\s*[\d원달유파엔])(?=(?<=\.\d조)|(?<=\.\d\d조)|\s*(?:[.,)]|$|규모|투[입자]))"
+)
+_RANGE = re.compile(r"\s?(?:~|∼|〜|～|–|—|-|→|에서|부터|to|and)\s?")
+_SCALED = re.compile(rf"[-±]?{_NUM}\s?[십백천]?")
+
+# 동그라미 숫자·전각 숫자·로마 숫자
+_SAME_SIZE = str.maketrans(
+    {c: unicodedata.normalize("NFKC", c) for c in "①②③④⑤⑥⑦⑧⑨❶❷❸❹❺❻❼❽❾０１２３４５６７８９％"}
+    | {"❶": "1", "❷": "2", "❸": "3", "❹": "4", "❺": "5", "❻": "6", "❼": "7", "❽": "8", "❾": "9"}
+    | {chr(0x2160 + n): str(n + 1) for n in range(9)}
+    | {chr(0x2170 + n): str(n + 1) for n in range(9)}
+)
+_WIDE = {"Ⅹ": "10", "Ⅺ": "11", "Ⅻ": "12", **{chr(0x2469 + n): str(n + 10) for n in range(11)}}
 
 
-def facts_in(*texts: str, conditions: Sequence[ConditionSpec] = ()) -> list[Fact]:
-    """글에 있는 수와 단위, 조건 — 겹치지 않게. 같은 수라도 조건이 다르면 따로 담는다."""
-    out: dict[tuple[str, tuple[str, ...]], Fact] = {}
-    for text in (values.in_korean(values.plain(t or "")) for t in texts):
-        for shown, start, end, room in _numbers(text):
-            shown = values.counted(text, shown, end)
-            found = _conditions(text, start, end, room, conditions)
-            if shown and (shown, tuple(found)) not in out:
-                out[shown, tuple(found)] = Fact(text=shown, measure=split(shown), conditions=found)
-            if len(out) >= MAX_FACTS:
-                return list(out.values())
-    return list(out.values())
+def _ko_big(m: re.Match[str]) -> str:
+    """ "$1.5 billion" → "15억 달러"."""
+    number, size = m[2] or m[4], (m[3] or m[5] or "").lower()
+    money = _MONEY.get((m[1] or m[6] or "").lower(), "")
+    whole = Fraction(number.replace(",", "")) * _SIZE[size]
+    if whole.denominator != 1:
+        return m[0]
+    left, parts = int(whole), []
+    for step, name in ((10**12, "조"), (10**8, "억"), (10**4, "만"), (1, "")):
+        count, left = divmod(left, step)
+        if count:
+            parts.append(f"{count}{name}")
+    return f"{' '.join(parts) or '0'} {money}".strip()
 
 
-def _numbers(text: str) -> list[tuple[str, int, int, tuple[int, int]]]:
-    """(표기, 시작, 끝, 조건을 찾을 수 있는 범위) — 범위는 옆의 수를 넘지 않는다."""
-    spans = [(" ".join(m.shown.split())[:60], m.start, m.end) for m in edit_measures.measures(text)]
-    for m in claims.KOREAN_NUMBER.finditer(text):
-        if not any(s < m.end() and m.start() < e for _, s, e in spans):
-            spans.append((" ".join(m[0].split())[:60], m.start(), m.end()))
-    spans += [(_korean_big(m), m.start(), m.end()) for m in _BIG.finditer(text)]
-    spans += [(f"시속 {m[1]}km", m.start(), m.end()) for m in _PER_HOUR.finditer(text)]
+_FRACTION = re.compile(r"\b(one|two|three|a)[\s-](third|quarter|fifth)s?\b", re.IGNORECASE)
+_PARTS = {"a": 1, "one": 1, "two": 2, "three": 3, "third": 3, "quarter": 4, "fifth": 5}
+
+
+def _ko_fraction(m: re.Match[str]) -> str:
+    return f"{_PARTS[m[2].lower()]}분의 {_PARTS[m[1].lower()]}"
+
+
+def _en_date(m: re.Match[str]) -> str:
+    day, year = m[1] or m[3], m[4]
+    if not (day or year):  # "may" 처럼 달이 아닐 수 있다
+        return m[0]
+    said = [f"{year}년"] if year else []
+    said.append(f"{_MONTHS[m[2].lower()]}월")
+    return " ".join([*said, f"{int(day)}일"] if day else said)
+
+
+@lru_cache(maxsize=512)
+def canonical(text: str) -> str:
+    """수의 적는 법만 한 꼴로 맞춘 글. 다른 글은 그대로다."""
+    text = re.sub(r"\d[\d,]{40,}", lambda m: m[0][:40], text)  # 수로 읽을 수 없는 숫자 더미
+    text = values.in_korean(text.translate(_SAME_SIZE))
+    for wide, digits in _WIDE.items():
+        text = text.replace(wide, digits)
+    text = _ROMAN_AT.sub(lambda m: str(_ROMAN[m[1]]), text)
+    text = _PHASE.sub(lambda m: f"{_ROMAN.get(m[1].upper(), m[1])}단계", text)
+    text = _NATIVE_AT.sub(lambda m: str(_NATIVE[m[1]]), text)
+    text = _FIGURES.sub(
+        lambda m: f"{ {'한': 1, '두': 2, '세': 3, '네': 4}.get(m[1], m[1]) }자릿수", text
+    )
+    text = _DOTTED.sub(lambda m: f"{m[1]}년 {int(m[3])}월 {int(m[4])}일", text)
+    text = _TRILLION.sub(r"\1조 원", text)
+    text = re.sub(r"(?<![가-힣])한 해 전", "지난해", text)
+    text = re.sub(r"(?<![가-힣])한 번 (?=충전)", "", text)  # "on a single charge"
+    if not re.search(r"[A-Za-z$€£¥㎞]", text):
+        return text
+    text = _FRACTION.sub(_ko_fraction, text)
+    text = _EN_DATE.sub(_en_date, text)
+    text = _WORD_AT.sub(lambda m: str(_WORDS[m[1].lower()]), text)
+    text = _BIG.sub(_ko_big, text)
+    text = _SPEED.sub(
+        lambda m: m[0] if text[: m.start()].endswith("시속 ") else f"시속 {m[1]}km", text
+    )
+    for ko, at in _EN_AT:
+        text = at.sub(ko, text)
+    return text
+
+
+# ── 수 읽기 ───────────────────────────────────────────────
+_TAIL = re.compile(r"([가-힣]+)|\s([가-힣]+|[A-Za-z]{2,})|([A-Za-z%°]+)")
+_ENDING = re.compile(
+    r"(?:은|는|이|가|을|를|의|에|에서|도|와|과|로|으로|만|부터|까지|보다|이며|며|이고|고|이다|다"
+    r"|입니다|이라|라|인|이란|이었다|였다|에는|에도|씩|쯤|가량|정도|여|이상|이하|미만|초과|이내)+"
+)
+
+
+_COINS = ("파운드", "엔", "위안", "루블", "루피", "프랑")
+
+
+def _yearlike(n: Fraction) -> bool:
+    return n.denominator == 1 and 1900 <= n <= 2100
+
+
+def _tail(text: str, m: edit_measures.Measure) -> tuple[str, str]:
+    """단위를 모르는 수의 바로 뒷말 — (낱말, 붙은 글 그대로). "90마리가" → 마리."""
+    if m.unit or not (at := _TAIL.match(text, m.end)):
+        return "", ""
+    if at[2] and (_yearlike(m.raw) or (m.value >= 10**4 and claims.stem(at[2]) not in _COINS)):
+        return "", ""  # "2030 계획"·"3만 돌파"
+    word = at[1] or at[2] or at[3] or ""
+    if _ENDING.fullmatch(word):
+        return "", ""
+    word = claims.stem(word)[:10]
+    return word, (" " if at[2] else "") + word
+
+
+def _ranged(text: str, found: Sequence[edit_measures.Measure], n: int) -> str:
+    """ "2026~2030년" 의 2026 처럼 뒤의 수와 단위를 함께 쓰는 수의 단위."""
+    m = found[n]
+    if m.unit or n + 1 == len(found):
+        return ""
+    after = found[n + 1]
+    if not after.unit or _RANGE.fullmatch(text[m.end : after.start]) is None:
+        return ""
+    unit = _SCALED.sub("", after.shown, count=1).strip()
+    if m.value >= 10**4:  # "2,000억~1조 원"
+        unit = re.sub(r"^[만억조].*?(?=[^\s\d만억조,.천백십])", "", unit)
+    return unit
+
+
+_Span = tuple[str, int, int, tuple[int, int]]
+
+
+@lru_cache(maxsize=512)
+def _numbers(text: str) -> tuple[_Span, ...]:
+    """`canonical` 글의 수 — (표기, 시작, 끝, 조건을 찾을 수 있는 범위). 범위는 옆의 수를 넘지
+    않는다."""
+    found = edit_measures.measures(text)
+    spans: list[tuple[str, int, int]] = []
+    dates = [(m.start(), m.end()) for m in _DAY_OF.finditer(text)]
+    spans += [(" ".join(text[s:e].split()), s, e) for s, e in dates]
+    for n, m in enumerate(found):
+        if any(s <= m.start and m.end <= e for s, e in dates):
+            continue
+        shown, end, start = " ".join(m.shown.split()), m.end, m.start
+        if unit := _ranged(text, found, n):
+            shown += unit
+        elif not m.unit and (about := _ABOUT.match(text, m.end)):  # "30여 명" — "여" 는 조건이다
+            shown += about[1]
+        elif said := _tail(text, m)[1]:
+            shown += said
+            end += len(said)
+        if text[:start].endswith("시속 ") and m.unit == "length":
+            shown, start = f"시속 {shown}", start - 3
+        spans.append((shown[:60], start, end))
+    for at in (_FIGURES_OF, claims.KOREAN_NUMBER):
+        for m in at.finditer(text):
+            if not any(s < m.end() and m.start() < e for _, s, e in spans):
+                spans.append((" ".join(m[0].split())[:60], m.start(), m.end()))
     spans.sort(key=lambda s: (s[1], s[2]))
-    return [
+    return tuple(
         (
             shown,
             start,
@@ -69,64 +253,272 @@ def _numbers(text: str) -> list[tuple[str, int, int, tuple[int, int]]]:
             ),
         )
         for shown, start, end in spans
-    ]
+    )
 
 
-def _korean_big(m: re.Match[str]) -> str:
-    """ "$1.5 billion" → "15억 달러"."""
-    whole = Fraction(m[2].replace(",", "")) * _SIZE[m[3].lower()]
-    if whole.denominator != 1:
-        return ""
-    left, parts = int(whole), []
-    for size, name in ((10**12, "조"), (10**8, "억"), (10**4, "만"), (1, "")):
-        count, left = divmod(left, size)
-        if count:
-            parts.append(f"{count}{name}")
-    return (" ".join(parts) + _MONEY.get(m[1] or "", ""))[:60]
+_ABOUT = re.compile(r"여\s?(명|곳|개|건|대|종|회|년|시간|일|개월|개국|km|톤|원|배)")
+_DAY_OF = re.compile(r"(?:(\d{4})년\s?)?(?<!\d)(\d{1,2})월\s?(\d{1,2})일(?!간)")
+_FIGURES_OF = re.compile(r"\d자릿수")
+
+
+def facts_in(*texts: str, conditions: Sequence[ConditionSpec] = ()) -> list[Fact]:
+    """글에 있는 수와 단위, 조건 — 겹치지 않게. 같은 수라도 조건이 다르면 따로 담는다."""
+    out: dict[tuple[str, tuple[str, ...]], Fact] = {}
+    for text in (canonical(values.plain(t or "")) for t in texts):
+        for shown, start, end, room in _numbers(text):
+            found = _conditions(text, start, end, room, conditions)
+            if (shown, tuple(found)) not in out:
+                out[shown, tuple(found)] = Fact(text=shown, measure=split(shown), conditions=found)
+            if len(out) >= MAX_FACTS:
+                return list(out.values())
+    return list(out.values())
 
 
 def split(shown: str) -> Measure:
-    """ "7만 km" → 7만 · km. 나눌 수 없으면("월 1회"·"절반") 통째로 값이다."""
+    """ "7만 km" → 7만 · km. 나눌 수 없으면("월 1회"·"절반"·"1월 6일") 통째로 값이다."""
     m = _SPLIT.fullmatch(shown)
-    if m is None or len(m[1]) > 30 or len(m[2] or "") > 20:
+    if m is None or len(m[1]) > 30 or len(m[2] or "") > 20 or _DAY_OF.fullmatch(shown):
         return Measure(value=shown[:30])
     return Measure(value=m[1].strip(), unit=(m[2] or "").strip())
 
 
 def same_measure(a: Measure, b: Measure) -> bool:
-    """띄어쓰기와 자릿점만 다르면 같은 값이다."""
-    return _squash(a.value + a.unit) == _squash(b.value + b.unit)
+    """띄어쓰기·자릿점이나 적는 법("시속 320km"·"320 km/h")만 다르면 같은 값이다."""
+    if _squash(a.text) == _squash(b.text):
+        return True
+    said = canonical(a.text)
+    whole = [n for n in _numbers(said) if (n[1], n[2]) == (0, len(said))]
+    return bool(whole) and _same_number(whole[0][0], (b.text,))
 
 
 def _squash(text: str) -> str:
     return re.sub(r"[\s,]", "", text)
 
 
+# ── 견주기 ────────────────────────────────────────────────
+# 셀 때 쓰는 말. 자료에 단위가 없거나 모르는 영문이면("12 trains") 이 가운데 무엇으로 세어도 된다
+_COUNTS = frozenset("곳 개 건 명 대 량 편성 종 회 칸 층 쪽 팀 단계 호선 등급 세 ord".split())
+
+
+def _alike(text: str, m: edit_measures.Measure, hay: str, k: edit_measures.Measure) -> bool:
+    if m.unit and k.unit:
+        return m.value == k.value and edit_measures.same_unit(m.unit, k.unit)
+    if m.raw != k.raw:
+        return False
+    if _yearlike(m.raw) and {m.unit, k.unit} <= {"", "year"}:
+        return True
+    if m.value >= 10**8 and {m.unit, k.unit} == {"", "원"}:  # "1조 2,000억"
+        return True
+    theirs = _tail(hay, k)[0]
+    foreign = not theirs or theirs.isascii()
+    if m.unit:
+        return not k.unit and foreign and m.unit in _COUNTS
+    if k.unit:
+        return False
+    ours = _tail(text, m)[0]
+    return ours[:2] == theirs[:2] or (bool(theirs) and foreign and bool(ours))
+
+
+@lru_cache(maxsize=128)
+def _pool(allowed: tuple[str, ...]) -> dict[Fraction, list[tuple[str, edit_measures.Measure]]]:
+    out: dict[Fraction, list[tuple[str, edit_measures.Measure]]] = {}
+    for text in allowed:
+        for shown, *_ in _numbers(text):
+            for k in edit_measures.measures(shown):
+                for n in {k.raw, k.value}:
+                    out.setdefault(n, []).append((shown, k))
+    return out
+
+
+def _same_number(shown: str, allowed: tuple[str, ...]) -> bool:
+    """이 수가 허용 글에 있는가 — 값과 단위가 모두 같아야 한다. 셀 수 없는 어림("수백 명")은 글자
+    그대로 있어야 한다."""
+    if claims.squash(shown) in {claims.squash(n) for a in allowed for n, *_ in _numbers(a)}:
+        return True
+    read = edit_measures.measures(shown)
+    pool = _pool(allowed)
+    return bool(read) and all(
+        any(_alike(shown, m, hay, k) for n in {m.raw, m.value} for hay, k in pool.get(n, ()))
+        for m in read
+    )
+
+
+# 발행일의 날은 날짜로 쓴 때만 안다 — "6일 개통했다" 는 되고 "6일 걸렸다" 는 안 된다
+_DAY_AT = re.compile(r"(?<![\d.,월])(?<!월\s)(\d{1,2})일(?=[\s,(]|자\s|에\s|부터\s)([^.\n]{0,40})")
+_LASTING = re.compile(
+    r"(?:자|에|부터)?[\s,]*(?:간|동안|만에|이내|이상|이하|째|뒤|후|전|정도|가량|마다|씩|안에|넘|걸|소요"
+    r"|연장|단축|지연|늦|빨|앞당|일찍|줄|늘|차이|남|이어|계속|쉬|머물|더|덜|연속|내내|짜리|치)"
+)
+_HAPPENED = re.compile(
+    r"발표|밝혔|밝힌|공개|개통|개최|열[렸린었]|시작|착수|체결|확정|선정|고시|공고|보도|전했|알렸"
+    r"|내놓|내놨|시행|출범|배포|의결|통과|오전|오후|현지|개정|승인|맺었|마쳤|나왔|실렸|게재|출원"
+)
+
+
+def _without_days(text: str, days: Sequence[date], hay: str) -> str:
+    """자료의 날짜로 확인되는 날짜를 지운 글."""
+    full = {(d.month, d.day) for d in days}
+    full |= {(int(m[2]), int(m[3])) for m in _DAY_OF.finditer(hay)}
+
+    def whole(m: re.Match[str]) -> str:
+        year = f"{m[1]}년" if m[1] else ""
+        return year if (int(m[2]), int(m[3])) in full else m[0]
+
+    def alone(m: re.Match[str]) -> str:
+        known = int(m[1]) in {d for _, d in full}
+        if known and not _LASTING.match(m[2]) and _HAPPENED.search(m[2]):
+            return " " + m[2]
+        return m[0]
+
+    return _DAY_AT.sub(alone, _DAY_OF.sub(whole, text))
+
+
+def unknown_numbers(text: str, allowed: Sequence[str], days: Sequence[date] = ()) -> list[str]:
+    """글에 있으나 허용 글에 없는 수. `days` 는 자료의 발행일."""
+    pool = tuple(canonical(a) for a in allowed if a)
+    text = _without_days(canonical(text), days, "\n".join(pool))
+    out = [shown for _, shown in edit_measures.wrong(_plain_units(text), pool)]
+    out += [
+        n for n, *_ in _numbers(edit_measures.IDIOM.sub(" ", text)) if not _same_number(n, pool)
+    ]
+    seen: list[str] = []
+    for n in out:  # 같은 수를 두 꼴로 말하지 않는다 ("90"·"90마리")
+        if not any(claims.squash(n) in claims.squash(x) for x in seen):
+            seen = [x for x in seen if claims.squash(x) not in claims.squash(n)] + [n]
+    return seen
+
+
+def _plain_units(text: str) -> str:
+    """범위의 앞 수("2026~2030년")에도 단위를 붙인 글."""
+    out, last = [], 0
+    found = edit_measures.measures(text)
+    for n, m in enumerate(found):
+        if unit := _ranged(text, found, n):
+            out += [text[last : m.end], unit]
+            last = m.end
+    return "".join([*out, text[last:]])
+
+
+def without_numbers(text: str) -> str:
+    """수를 지운 글 — 이미 견준 수를 다른 검사가 다시 보지 않게."""
+    text = canonical(text)
+    out = list(text)
+    for _, start, end, _ in _numbers(text):
+        out[start:end] = " " * (end - start)
+    return "".join(out)
+
+
 # ── 조건 ─────────────────────────────────────────────────
-def _has(word: str, text: str) -> bool:
-    """영문은 낱말째, 한글은 낱말의 첫머리에서("계약" 의 "약" 은 아니다)."""
+_STOP = re.compile(r"[,.;:()\n·](?!\d)")
+_SENTENCE = re.compile(r"[.!?](?:\s|$)|\n")
+# 절이 바뀌는 이음말. "사고 "·"보고 " 같은 이름씨는 아니다
+_JOINT = re.compile(
+    r"(?:[았었였했됐렸쳤졌갔왔났]고|(?<=[가-힣])(?:하고|되고|이고|있고|없고|줄고|늘고|며|지만|는데)|으나)"
+    r"[\s,]+"
+)
+# 아직 끝나지 않은 일이 이어지는 꼴 — "30% 줄이고 2곳을 늘릴 계획이다" 는 둘 다 계획이다
+_GOING_ON = re.compile(r"(?<![았었였했됐렸쳤졌갔왔났사])(?:고|며|거나|면서)[\s,]+")
+_DONE = re.compile(r"[았었였했됐렸쳤졌갔왔났뤘뒀꿨](?:다|고|으며|습니다|지만|는데)")
+_DECIDED = re.compile(
+    r"(?:정|확정|발표|제시|설정|수립|마련|공개|확인|소개|언급|보고)했|세웠|잡았|밝혔|내놨|내놓았|내걸었"
+    r"|담았|삼았|말했|전했|나왔"
+)
+_SPREADS = re.compile(r"(?:에서는?|결과|상|따르면)[\s,]")
+_BEST = re.compile(
+    r"(?:세계|국내|아시아|유럽|업계|역대|사상|전국)\s*$"
+)  # "세계 최대" 는 한도가 아니다
+_ELSEWHERE = re.compile(r"(?:의|에서|에서는|에|으로|규모|수준)\s")  # "최대 규모의 시험에서 120km"
+
+
+def _found(word: str, text: str) -> re.Match[str] | None:
+    """영문은 낱말째, 한글은 낱말의 첫머리에서("계약" 의 "약" 은 아니다). "ㄹ 계획" 은 "줄일 계획"·
+    "할 계획" 처럼 앞말이 ㄹ 로 끝나는 꼴."""
+    if word.startswith("ㄹ"):
+        rest = r"\s*".join(map(re.escape, word[1:].split()))
+        for m in re.finditer(rf"([가-힣])\s*{rest}", text):
+            if (ord(m[1]) - 0xAC00) % 28 == 8:
+                return m
+        return None
     tail = r"(?![A-Za-z])" if word[-1].isascii() else ""
-    return re.search(rf"(?<![A-Za-z가-힣]){re.escape(word)}{tail}", text, re.IGNORECASE) is not None
+    return re.search(rf"(?<![A-Za-z가-힣]){re.escape(word)}{tail}", text, re.IGNORECASE)
+
+
+def _inside(word: str, text: str) -> bool:
+    """뒤에 오는 말은 낱말 가운데여도 된다 — "감축하기로 했다"."""
+    return (
+        _found(word, text) is not None
+        if word[0] == "ㄹ" or word.isascii()
+        else re.sub(r"\s", "", word) in re.sub(r"\s", "", text)
+    )
+
+
+def _before(text: str, start: int, floor: int, reach: int) -> str:
+    cut = max(floor, start - reach)
+    said = _STOP.split(text[cut:start])[-1]
+    cut = start - len(said)
+    if cut > 0 and said[:1].strip() and text[cut - 1].isalpha():  # 낱말의 가운데에서 자르지 않는다
+        said = "가" + said
+    return said
+
+
+def _bound(word: str, before: str, limit: bool) -> bool:
+    """수 앞의 조건 말. `limit` 은 바로 그 수를 가리켜야 하는 말("최대"). 절이 바뀌었으면
+    "시험에서"·"시험 결과" 처럼 뒤의 절에도 걸리는 꼴만."""
+    m = _found(word, before)
+    if m is None:
+        return False
+    if not limit:
+        over = _JOINT.search(before, m.end())
+        return over is None or _SPREADS.search(before[m.start() : over.start()]) is not None
+    return not _BEST.search(before[: m.start()]) and not _ELSEWHERE.search(before[m.end() :])
+
+
+def _next_to(words: Iterable[str], after: str) -> bool:
+    near = after.lstrip()
+    bare = re.sub(r"^[을를가]\s*", "", near)
+    return any(x.startswith(w) for w in words for x in (near, bare))
+
+
+def _going_on(text: str, end: int, reach: int) -> str:
+    """수 뒤의 글 — 다음 수나 이음말에서 멈추되, 끝나지 않은 일이 이어지면 문장 끝까지."""
+    whole = _SENTENCE.split(text[end : end + 160])[0]
+    m = _GOING_ON.search(whole)
+    if m and m.start() <= reach and not _DONE.search(whole[: m.start()]):
+        return whole[m.end() :]
+    return ""
+
+
+def _rest(text: str, end: int) -> str:
+    """문장의 남은 글 — "ran 148 km in 2 hours in tests" 의 끝말은 앞의 수 모두에 걸린다."""
+    return _SENTENCE.split(text[end : end + 200])[0]
+
+
+def _has(c: ConditionSpec, text: str, span: _Span) -> bool:
+    """이 수에 조건 `c` 가 붙어 있는가. 자료를 읽을 때와 글을 볼 때 같은 잣대를 쓴다."""
+    _, start, end, room = span
+    after = _STOP.split(text[end : min(room[1], end + c.reach)])[0]
+    return (
+        (
+            any(_bound(w, _before(text, start, room[0], c.reach), c.limit) for w in c.before)
+            and not (c.ahead and _over(text, start, end))
+        )
+        or _next_to(c.attached, after)
+        or any(_inside(w, after) for w in c.after)
+        or any(_inside(w, _rest(text, end)) for w in c.after if w.startswith("in "))
+        or (c.ahead and any(_inside(w, _going_on(text, end, c.reach)) for w in c.after))
+    )
+
+
+def _over(text: str, start: int, end: int) -> bool:
+    """이미 끝난 일로 적었는가 — "목표를 30%로 정했다" 는 아니다."""
+    clause, at = _clause(text, start, end)
+    return bool(_DONE.search(clause[at:])) and not _DECIDED.search(clause[at:])
 
 
 def _conditions(
     text: str, start: int, end: int, room: tuple[int, int], specs: Sequence[ConditionSpec]
 ) -> list[str]:
-    out = []
-    for c in specs:
-        before = _STOP.split(text[max(room[0], start - c.reach) : start])[-1]
-        cut = start - len(before)
-        if cut > 0 and before[:1].strip():  # 낱말의 가운데에서 자르지 않는다
-            before = "가" * (text[cut - 1].isalpha()) + before
-        after = _STOP.split(text[end : min(room[1], end + c.reach)])[0]
-        near = after.lstrip()
-        if (
-            any(_has(w, before) for w in c.before)
-            or any(near.startswith(w) for w in c.attached)
-            or any(w in after for w in c.after)
-        ):
-            out.append(c.id)
-    return out
+    return [c.id for c in specs if _has(c, text, ("", start, end, room))]
 
 
 def lost_conditions(
@@ -135,49 +527,72 @@ def lost_conditions(
     """글의 수에서 빠진 조건 — [(표기, 조건 이름)]. `near` 는 그 수와 함께 읽히는 글(큰 숫자
     옆의 제목).
 
-    자료에 같은 수가 조건을 달고 여러 번 나오면 그 가운데 하나만 갖춰도 된다. 조건 없이도 한 번
-    나왔다는 까닭으로 봐주지는 않는다 — 어느 쪽을 옮긴 것인지 알 수 없다."""
+    조건 말은 그 수와 같은 절에 있어야 한다. 자료에 같은 수가 조건을 달고 여러 번 나오면 그 가운데
+    하나만 갖춰도 된다. 조건 없이도 한 번 나왔다는 까닭으로 봐주지는 않는다 — 어느 쪽을 옮긴 것인지
+    알 수 없다."""
     by_id = {c.id: c for c in specs}
     bound = [f for f in facts if any(c in by_id for c in f.conditions)]
     if not bound:
         return []
-    said = f"{text}\n{near}"
+    text, near = canonical(text), canonical(near)
     out: list[tuple[str, str]] = []
-    for m in _numbers(text):
-        missing: list[list[str]] = []
-        for f in bound:
-            if _squash(f.text) != _squash(m[0]) and edit_measures.wrong(m[0], [f.text]):
-                continue
-            if not edit_measures.measures(m[0]) and _squash(f.text) != _squash(m[0]):
-                continue
-            missing.append(
-                [c for c in f.conditions if c in by_id and not _said(by_id[c], said, text, m)]
-            )
+    for span in _numbers(text):
+        missing = [
+            [c for c in f.conditions if c in by_id and not _said(by_id[c], text, span, near)]
+            for f in bound
+            if _same_number(span[0], (canonical(f.text),))
+        ]
         if missing and all(missing):
             fewest = min(missing, key=len)
-            out += [(m[0], by_id[c].label) for c in fewest if (m[0], by_id[c].label) not in out]
+            lost = [(span[0], by_id[c].label) for c in fewest]
+            out += [x for x in lost if x not in out]
     return out
 
 
-def _said(c: ConditionSpec, said: str, text: str, m: tuple) -> bool:
-    if text[m[2] : m[2] + 1] == "여" and "여" in c.accept:  # "30여 명"
+def _said(c: ConditionSpec, text: str, span: _Span, near: str) -> bool:
+    _, start, end, room = span
+    if _has(c, text, span) or _next_to(c.accept_attached, text[end:]):
         return True
+    if any(_bound(w, _before(text, start, room[0], c.reach), True) for w in c.accept_before):
+        return True
+    for other in _numbers(near):  # 곁의 글에도 그 수가 있으면 거기서 본다
+        if _squash(other[0]) == _squash(span[0]) and _said(c, near, other, ""):
+            return True
+    if near and any(_bound(w, near, c.limit) for w in (*c.before, *c.accept_before)):
+        return True
+    words = (*c.accept, *(() if c.limit else (*c.before, *c.after)))
+    if near and any(_inside(w, near) for w in words):
+        return True
+    clause, at = _clause(text, start, end)
+    if c.whole:
+        clause, at = _sentence(text, start)
+    if c.ahead:  # 앞으로의 일 — 이미 끝난 일로 적었으면 "계획에 따라" 가 앞에 있어도 빠진 것이다
+        if any(_inside(w, clause[at:]) for w in words) or any(
+            _inside(w, _going_on(text, end, 60)) for w in words
+        ):
+            return True
+        return not _over(text, start, end) and any(_inside(w, clause[:at]) for w in words)
+    if any(_inside(w, clause) for w in words):
+        return True
+    lead = _sentence(text, start)[0][: _sentence(text, start)[1]]  # "시험 결과 …했고 30% 줄었다"
     return any(
-        w in said if len(w) > 1 and not w.isascii() else _has(w, said) for w in c.words if w != "여"
+        re.search(rf"{re.escape(w)}[가-힣]{{0,4}}(?:에서|에서는|\s?결과|상)[\s,]", lead)
+        for w in words
     )
 
 
-def unknown_numbers(text: str, allowed: Sequence[str]) -> list[str]:
-    """글에 있으나 허용 글에 없는 수."""
+def _sentence(text: str, start: int) -> tuple[str, int]:
+    """그 수가 든 문장과, 그 안에서 수가 시작하는 자리."""
+    low = max((m.end() for m in _SENTENCE.finditer(text) if m.end() <= start), default=0)
+    high = next((m.start() for m in _SENTENCE.finditer(text) if m.start() >= start), len(text))
+    return text[low:high], start - low
 
-    def known(n: str) -> bool:
-        """ "두 번" ↔ "2회". 셀 수 없는 어림("수백 명")은 자료에 그대로 있어야 한다."""
-        read = edit_measures.measures(n)
-        return bool(read) and edit_measures.all_known(read, allowed)
 
-    hay = claims.squash(" ".join(allowed))
-    korean = [
-        n for n in claims.korean_numbers(text) if claims.squash(n) not in hay and not known(n)
-    ]
-    found = [shown for _, shown in edit_measures.wrong(text, allowed)]
-    return list(dict.fromkeys([*found, *korean]))
+def _clause(text: str, start: int, end: int) -> tuple[str, int]:
+    low, high = 0, len(text)
+    for m in (*_STOP.finditer(text), *_JOINT.finditer(text)):
+        if m.end() <= start:
+            low = max(low, m.end())
+        elif m.start() >= end:
+            high = min(high, m.end())
+    return text[low:high], start - low

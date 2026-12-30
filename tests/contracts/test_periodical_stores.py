@@ -205,6 +205,18 @@ def test_an_unknown_part_in_todays_shape_is_a_broken_file(files):
     assert "later" not in str(told.value) and str(files.root) not in str(told.value)
 
 
+def test_a_disk_error_leaves_no_path_behind(files):
+    """화면의 글에도, 로그가 따라가는 원인에도 폴더 이름이 없다."""
+    files.create(week())
+    path = files.root / W1 / "issue.json"
+    path.unlink()
+    path.mkdir()
+    with pytest.raises(PeriodicalUnreadable) as told:
+        files.get(W1)
+    assert told.value.__cause__ is None and told.value.__suppress_context__
+    assert str(files.root) not in str(told.value)
+
+
 def test_numbers_are_not_given_twice_when_the_ledger_is_lost(files):
     fixed(files, files.create(week())[0])
     files.create(week(12))

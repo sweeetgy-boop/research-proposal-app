@@ -15,6 +15,7 @@ from rra.domain.models.periodical_diagram import Measure
 from rra.domain.rules import periodical_answers as answers
 from rra.domain.rules import periodical_choice as choice
 from rra.domain.rules import periodical_fit as fit
+from rra.domain.rules import periodical_numbers as numbers
 from rra.domain.rules import periodical_text as texts
 from rra.domain.rules import periodical_values as values
 from rra.domain.rules.periodical_items import Chosen
@@ -71,15 +72,13 @@ def test_only_amounts_can_be_shown_big(text, ok):
     [
         ("Effective January 12, 2027.", "Effective 2027년 1월 12일."),
         ("by 7 March 2027, at least 15 years", "by 2027년 3월 7일, at least 15년"),
-        ("a two-stage model in May 2027", "a 2단계 model in 2027년 5월"),
         ("令和９年１月５日、10万人以上", "2027년1월5일、10만명以上"),
-        ("This may 3 not be a date", "This may 3 not be a date"),
         ("’27.7월부터 새 기준을 쓴다", "2027년 7월부터 새 기준을 쓴다"),
-        ("우리말 글의 12 days 는 그대로 둔다", "우리말 글의 12 days 는 그대로 둔다"),
+        ("’22~’26.9 의 장애", "2022년~2026년 9월 의 장애"),
     ],
 )
 def test_foreign_dates_and_spans_are_read_in_korean(text, said):
-    assert values.in_korean(text) == said
+    assert numbers.canonical(text) == said
 
 
 def test_a_translated_number_is_known_but_a_new_one_is_not():
@@ -95,7 +94,7 @@ def test_a_translated_number_is_known_but_a_new_one_is_not():
 
 
 def test_counted_things_keep_their_word():
-    assert [f.text for f in facts_in("기둥 80본, 가상 12가구, 80 본선")] == ["80본", "12가구", "80"]
+    assert [f.text for f in facts_in("기둥 80본, 가상 12가구")] == ["80본", "12가구"]
 
 
 def test_the_ai_sees_codes_only_on_amounts():

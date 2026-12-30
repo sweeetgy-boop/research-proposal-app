@@ -36,6 +36,8 @@ find:
   behind: [docket, miscellaneous, qualification, certification, hours of service, petition,
            request to amend, amendments to, information collection, comment period, 설명회, 채용, 입찰, 인사발령,
            공청회, 説明会, パブリックコメント]
+  # 두 제목 가운데 하나에만 있으면 합치지 않는 말 — "개통" 과 "개통 연기" 는 다른 소식이다
+  turned_words: [연기, 중단, 취소, 철회, 재개, 무산, 재추진, 보류, 유보, 백지화, 번복, 정정, 해명, 반박, 지연, 폐지, 변경, 재검토]
 
 entry:                      # 담당자가 직접 넣는 자료 — 앱은 그 링크를 열지 않는다. 본문은 저장하지 않는다
   max_text_chars: 20000
@@ -72,6 +74,7 @@ text:
   sentence_chars: 120
   highlight_chars: 100      # 한눈에 한 건의 본문 — 세 건이 한 쪽에 들어가는 길이
   news_chars: 130           # 분야별 소식 한 건의 본문
+  copied_chars: 30          # 요약이 본문과 이만큼 그대로 겹치면 버린다 (띄어쓰기 빼고)
   word_chars: 6             # 큰 숫자 대신 쓰는 낱말
   cover_title_chars: 10
   cover_subtitle_chars: 30
@@ -164,15 +167,70 @@ palettes:
     on_dark: '#FFFFFF'
     dark_accent: '#FF9B85'
 
-# 수에 붙는 조건 말. 자료의 수에 이런 말이 붙어 있으면(before·after 는 reach 글자 안, attached 는 바로 뒤 —
-# 쉼표·마침표와 다른 수를 넘지 않는다) 그 수를 쓰는 문장에도 이 말이나 accept 가 있어야 한다. 빠지면
-# 확정 전에 알리고 확정을 막는다.
+# 수에 붙는 조건 말. 자료의 수에 before(수 앞 reach 글자 안)·attached(바로 뒤)·after(수 뒤 reach 글자 안)의
+# 말이 붙어 있으면 그 수의 조건이고, 그 수를 쓰는 문장에도 이 말이나 accept* 가 **그 수와 같은 절에** 있어야
+# 한다. 빠지면 확정을 막는다. limit = 바로 그 수를 가리켜야 하는 말, ahead = 앞으로의 일(끝난 일로 적으면 빠진
+# 것), whole = 문장 전체에 걸리는 말. "ㄹ 계획" 은 "줄일 계획"·"할 계획" 을 모두 가리킨다.
 conditions:
-  - {id: at_most, label: 최대, reach: 8, before: [최대, 최고, 최댓값, 'up to', maximum], after: [최댓값], accept: [까지, 이내, 이하]}
-  - {id: about, label: 약, reach: 6, before: [약, 대략, about, approximately, around], attached: [가량, 정도, 안팎, 남짓, 쯤], accept: [여]}
-  - {id: goal, label: 목표, reach: 14, before: [목표, target, goal], after: [목표, target, goal], accept: [계획, 예정, 하기로, 추진]}
-  - {id: or_more, label: 이상, reach: 10, before: ['at least', 'more than', over], attached: [이상, 넘는, 넘게, 초과, 'or more'], accept: [넘]}
-  - {id: or_less, label: 이하, reach: 10, before: ['less than', 'at most', within], attached: [이하, 이내, 미만, 'or less'], accept: [까지, 안에, 못 미치]}
-  - {id: planned, label: 예정, reach: 16, before: ['will be', planned, expected], after: [예정, 할 계획, planned, expected], accept: [계획, 목표, 하기로, 추진, 앞두]}
-  - {id: trial, label: 시연, reach: 14, before: [시연, 시범, 'in trials', demonstration], after: [시연, 시범, 'in trials', demonstration, demonstrated], accept: [시험, 실증]}
-  - {id: claimed, label: 발표, reach: 20, before: [발표에 따르면, 자체 발표, claims, claimed, 'according to'], after: [주장, claims, claimed], accept: [발표, 밝혔, 밝힌, 보고, 따르면]}
+  - id: at_most
+    label: 최대
+    reach: 16
+    limit: true
+    before: [최대, 최고, 최댓값, 'up to', maximum]
+    after: [최댓값]
+    accept_attached: [까지, 이내, 이하]
+  - id: about
+    label: 약
+    reach: 6
+    limit: true
+    before: [약, 대략, about, approximately, around]
+    attached: [가량, 정도, 안팎, 남짓, 쯤, 내외]
+    accept_attached: [여]
+  - id: goal
+    label: 목표
+    reach: 16
+    ahead: true
+    before: [목표, target, goal]
+    after: [목표, target, goal]
+    accept: [ㄹ 계획, 계획, 예정, 기로 했, 기로 하, 기로 한, 추진, 겠다]
+  - id: or_more
+    label: 이상
+    reach: 10
+    limit: true
+    before: [최소, 적어도, 'at least', 'more than', over]
+    attached: [이상, 넘는, 넘게, 넘을, 넘어, 초과, 웃도, 'or more']
+    accept_attached: [넘]
+  - id: or_less
+    label: 이하
+    reach: 10
+    limit: true
+    before: ['less than', 'at most', within]
+    attached: [이하, 이내, 미만, 못 미치, 밑도, 'or less']
+    accept_before: [최대, 최고]
+    accept_attached: [까지, 안에]
+  - id: planned
+    label: 예정
+    reach: 24
+    ahead: true
+    before: ['will', planned, expected, 'plans to', 'plan to', 'aims to', 'due to open', 'set to']
+    after: [예정, ㄹ 계획, ㄹ 방침, ㄹ 전망, ㄹ 것으로, 계획이다, 계획을 밝, 계획을 세, 기로 했, 기로 한, 기로 하, 기로 합의, 기로 결정, 겠다고, 겠다는, will, planned, expected]
+    accept: [계획, 목표, 추진, 앞두, 방침, 전망, 예상, 기대, 겠다]
+  - id: trial
+    label: 시험
+    reach: 40
+    before: [시연, 시범, 시험 결과, 시험에서, 시험 운행, 시험운행, 실험 결과, 실험에서, 실증, 'in trials', 'in tests', 'in testing', tests showed, trials showed, demonstration]
+    after: [시연, 시범, 시험에서, 시험 결과, 실험에서, 실험 결과, 'in trials', 'in tests', demonstration, demonstrated]
+    accept: [시험, 실험]
+  - id: simulated
+    label: 모의 계산
+    reach: 24
+    before: [시뮬레이션, 모의, 이론, 해석 결과, 해석에서, 계산상, simulation, simulations, simulated, theoretical, theoretically, 'in theory']
+    after: [시뮬레이션, 모의실험, 모의시험, 이론값, 이론상, simulation, simulations, 'in theory']
+    accept: [계산, 추정]
+  - id: claimed
+    label: 발표
+    reach: 20
+    whole: true
+    before: [발표에 따르면, 자체 발표, claims, claimed, 'according to']
+    after: [주장, claims, claimed]
+    accept: [발표, 밝혔, 밝힌, 보고, 따르면]

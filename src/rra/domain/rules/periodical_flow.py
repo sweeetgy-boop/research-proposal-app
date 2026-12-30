@@ -13,15 +13,17 @@ from rra.domain.models.periodical_sheet import PeriodicalSheet
 from rra.domain.models.principal import Principal
 from rra.domain.rules import periodical_choice as choice
 from rra.domain.rules import periodical_layout as layout
+from rra.domain.rules import periodical_month as month
 from rra.domain.rules import periodical_text as texts
+from rra.domain.rules.periodical_names import people
 
 Action = Literal["see_fixed", "see_draft", "make"]
-_MAKERS = ("staff", "admin")
 _ALLOWED: dict[Action, tuple[str, ...]] = {
-    "see_fixed": ("guest", *_MAKERS),
-    "see_draft": _MAKERS,
-    "make": _MAKERS,  # 만들기·고치기·확정·다시 고치기
+    "see_fixed": ("guest", "staff", "admin"),
+    "see_draft": ("staff", "admin"),
+    "make": ("staff",),  # 만들기·고치기·확정·다시 고치기 — 관리자 토큰은 보기만
 }
+SCHEDULE_OWNER = "schedule"  # 예약 실행이 만든 호의 `created_by` — 어느 사람의 소유자 키도 아니다
 
 FIXED = "확정한 호입니다. 고치려면 [다시 고치기]를 눌러 주십시오."
 NOT_FIXED = "아직 확정하지 않은 호입니다."
@@ -185,6 +187,12 @@ def fix_problems(
         for p in texts.recheck(issue.content, issue.cover, base, cfg)
         if (p.code, p.slot) not in skip
     ]
+    if isinstance(issue.content, MonthlyContent):
+        names = layout.slots(issue.content)
+        for slot, text in month.misplaced(issue.content, issue, base.items):
+            told = texts.problem("week", slot, text)
+            out.append(told.model_copy(update={"label": names.get(slot, "한 달의 흐름")}))
+    out += title_problems(issue)
     if not issue.picks:
         out.insert(0, Problem(code="no_picks", text=NO_PICKS))
     if not issue.cover.image:
@@ -196,10 +204,69 @@ def fix_problems(
     return out + overflow_problems(issue, overflows)
 
 
+def title_problems(issue: Issue) -> list[Problem]:
+    """마지막 쪽에 찍힐 출처 제목의 사람 이름 — 자리는 `items.<번호>`."""
+    printed = texts.cited_items(issue.content) & set(issue.picks)
+    return [
+        texts.problem("item_title", f"items.{i.id}", i.title, found=", ".join(names)).model_copy(
+            update={"label": "출처 제목"}
+        )
+        for i in issue.items
+        if (i.id in printed or i.origin == "entered" and i.id in issue.picks)
+        and (names := people(i.title))
+    ]
+
+
+def thin(content: Content, cfg: PeriodicalSettings) -> list[str]:
+    """구성이 모자란 곳. 자료가 적은 때도 있으므로 막지 않는다."""
+    own = cfg.weekly if isinstance(content, WeeklyContent) else cfg.monthly
+    out = []
+
+    def few(name: str, n: int, most: int) -> None:
+        if n < most:
+            out.append(f"{name}: {most}가지 가운데 {n}가지만 있습니다.")
+
+    few("핵심 소식", len(content.highlights), own.highlights)
+    empty = []
+    if isinstance(content, WeeklyContent):
+        if not content.lead.figure_note:
+            empty.append("핵심 기사 큰 숫자의 설명")
+        if not content.lead.meaning.heading:
+            empty.append("우리 연구원에 주는 의미의 제목")
+    else:
+        deep = content.deep
+        few("심층 주제의 단계", len(deep.stages), cfg.monthly.stages)
+        few("심층 주제의 도해", len(deep.diagrams), cfg.monthly.diagrams)
+        few("심층 주제의 짧은 글", len(deep.notes), cfg.monthly.notes)
+        if not content.insights:
+            out.append("시사점이 없습니다.")
+        if not content.proposals:
+            out.append("과제 제안이 없습니다.")
+        if not content.flow.lead:
+            empty.append("한 달의 흐름의 첫 글")
+        empty += [f"{s.name}의 설명" for s in deep.stages if s.name and not s.note]
+        if not (deep.dark.title.text or deep.dark.body):
+            empty.append("심층 주제의 어두운 상자")
+    if not content.news:
+        empty.append("분야별 소식")
+    if empty:
+        out.append(f"비어 있는 칸: {', '.join(empty)}")
+    return out
+
+
 def advice(issue: Issue, cfg: PeriodicalSettings) -> list[str]:
     """확정을 막지 않고 담당자에게 알리는 것."""
     out = []
     content = issue.content
+    if content is not None:
+        out += thin(content, cfg)
+    names = layout.slots(content) if content is not None else {}
+    base = texts.ground(picked(issue), cfg)
+    out += [
+        f"{names.get(slot) or _COVER.get(slot, '글')}: 자료에서 찾지 못한 말입니다(‘{word}’)."
+        " 맞는지 확인해 주십시오."
+        for slot, word in texts.unsupported(content, issue.cover, base)
+    ]
     if isinstance(content, MonthlyContent) and content.deep.title.text:
         if not any(note.limit for _, note in layout.notes_of(content.deep)):
             out.append(cfg.wording.no_limits)
@@ -207,6 +274,9 @@ def advice(issue: Issue, cfg: PeriodicalSettings) -> list[str]:
     if bare:
         out.append(f"요약하지 못한 소식 {len(bare)}건은 제목만 보고 씁니다.")
     return out
+
+
+_COVER = {"cover.title": "표지 제목", "cover.subtitle": "표지 부제"}
 
 
 def missing_glyphs(sheet: PeriodicalSheet, chars: Iterable[str]) -> list[str]:

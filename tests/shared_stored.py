@@ -158,6 +158,8 @@ def _missing(model: type[BaseModel], rows: list[Any], path: str) -> Iterable[str
     rows = [r for r in rows if isinstance(r, Mapping)]
     out: list[str] = []
     for name, info in model.model_fields.items():
+        if info.exclude:  # 저장되지 않는 칸 (만드는 동안만 나르는 값)
+            continue
         here = f"{path}.{name}"
         values = [r[name] for r in rows if r.get(name) is not None]
         nested, leaf = _parts(info.annotation)

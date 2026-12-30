@@ -37,7 +37,6 @@ from rra.domain.models.periodical_settings import Palette, PeriodicalSettings
 from rra.domain.rules import periodical_answers as answers
 from rra.domain.rules import periodical_choice as choice
 from rra.domain.rules import periodical_fit as fit
-from rra.domain.rules import periodical_foreign as foreign
 from rra.domain.rules import periodical_period as periods
 from rra.domain.rules import periodical_prompts as prompts
 from rra.domain.rules import periodical_text as texts
@@ -62,6 +61,7 @@ SAFER = (
     "수는 하나까지, 자료의 글자 그대로. 법·규정·계획·대책의 이름과 회사 이름은 빼고 무엇을 "
     "하는지만 말한다."
 )
+SHORTER = "\n[다시] 직전 답의 제목은 길거나 소식에 없는 말이 있어 버려졌다. 더 짧고 쉽게 쓴다."
 AGAIN = "[형식 교정] 직전 답은 형식이 틀렸습니다. 설명 없이 지시한 JSON 객체 하나만 내십시오."
 
 
@@ -127,11 +127,13 @@ class WritePeriodical:
 
     def _sound(self, summary: str, item: FoundItem) -> str:
         """검사에 남는 앞 문장들 — 뒤 문장 하나 때문에 요약이 통째로 버려지지 않게."""
-        limit, text = 2 * self._cfg.text.sentence_chars, foreign.allowed(item.text)
+        limit, chars = 2 * self._cfg.text.sentence_chars, self._cfg.text.copied_chars
         kept = ""
         for part in summary.replace(". ", ".\n").split("\n"):
             more = f"{kept} {part.strip()}".strip()
-            if not texts.summary_or_blank(more, item.title, item.outlet, text, limit):
+            if not texts.summary_or_blank(
+                more, item.title, item.outlet, item.text, limit, chars
+            ):
                 break
             kept = more
         return kept
@@ -171,7 +173,7 @@ class WritePeriodical:
             raise WriterFailed(NOTHING)
         first = items[0].id
         head = (
-            f"[고를 수] {min(2 * len(items), 2 * n)}개 — 소식마다 둘씩, {first} 의 후보를 먼저\n"
+            f"[고를 수] {min(3 * len(items), 3 * n)}개 — 소식마다 셋씩, {first} 의 후보를 먼저\n"
             f"[길이] 제목 {self._cfg.cover_title_chars(period.kind)}자까지(빈칸 포함), "
             f"부제 {text.cover_subtitle_chars}자까지\n"
             f"[색 묶음] {prompts.palette_list(palettes)}"
@@ -180,10 +182,21 @@ class WritePeriodical:
         def read(said: Mapping[str, Any]) -> list[CoverTopic] | None:
             return answers.cover_topics(said.get("topics")) or None
 
-        got = await self._choose(self._voices.topics_prompt, head, period, items, read, spending)
+        voice, base = self._voices.topics_prompt, texts.ground(items, cfg)
+
+        async def ask(more: str) -> list[CoverTopic]:
+            got = await self._choose(voice, head + more, period, items, read, spending)
+            return [t for t in got if t.items and texts.usable_topics([t], base, cfg, period.kind)]
+
+        good = await ask("")
+        if not any(first in t.items for t in good):  # 핵심 기사의 후보가 모두 걸렸다 — 한 번만 더
+            try:
+                good = [*await ask(SHORTER), *good]
+            except CostCapReached:
+                raise
+            except WriterFailed:
+                logger.warning("periodical.topics_again_failed")
         # 검사에 남는 것 가운데 소식마다 하나씩, 핵심 기사의 것을 앞으로
-        base = texts.ground(items, cfg)
-        good = [t for t in got if t.items and texts.usable_topics([t], base, cfg, period.kind)]
         good.sort(key=lambda t: first not in t.items)
         out: list[CoverTopic] = []
         for t in good:

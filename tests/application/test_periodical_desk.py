@@ -164,6 +164,26 @@ async def test_a_number_that_is_not_in_the_source_is_not_saved():
     assert d.get(i.id) == i
 
 
+@pytest.mark.parametrize("bad", [{1}, {2}, {1, 2}], ids=["앞", "호수를 찍은 뒤", "둘 다"])
+async def test_overflow_is_seen_before_and_after_the_number_is_printed(bad):
+    class Nth(FakePeriodicalPrinter):
+        asked = 0
+
+        async def pdf(self, html):
+            Nth.asked += 1
+            got = await super().pdf(html)
+            over = (Overflow(slot="lead.body", by_px=12),) if Nth.asked in bad else ()
+            return replace(got, overflows=over)
+
+    d = desk(printer=Nth())
+    i = await ready(d)
+    Nth.asked = 0
+    with pytest.raises(CannotFix) as told:
+        await d.fix(OWNER, i.id, base_version=i.version)
+    assert [p.code for p in told.value.problems] == ["overflow"]
+    assert Nth.asked == min(bad) and d.get(i.id) == i
+
+
 async def test_overflowing_text_blocks_publishing():
     class Overflowing(FakePeriodicalPrinter):
         async def pdf(self, html):
@@ -178,6 +198,30 @@ async def test_overflowing_text_blocks_publishing():
     now = d.get(i.id)
     assert (now.status, now.number, now.version) == ("draft", None, i.version)
     assert d.store.claim(i.id)  # 붙잡은 것을 놓았다
+
+
+async def test_a_name_in_a_text_or_a_title_blocks_publishing():
+    d = desk()
+    i = await ready(d)
+    named = i.content.model_copy(deep=True)
+    named.highlights[0].body[0].text = "홍길동 연구원이 만들었다."
+    d.store.save(i.model_copy(update={"content": named}), base_version=i.version)
+    now = d.get(i.id)
+    with pytest.raises(CannotFix) as told:
+        await d.fix(OWNER, i.id, base_version=now.version)
+    assert "person" in {p.code for p in told.value.problems}
+
+    d = desk()
+    i = await ready(d)
+    entry = replace(ENTRY, title="홍길동 가상공사 사장, 새 노선 발표")
+    i, item, notices = await d.enter(OWNER, i.id, entry, base_version=i.version)
+    assert any("사람 이름" in n for n in notices)
+    with pytest.raises(CannotFix) as told:
+        await d.fix(OWNER, i.id, base_version=i.version)
+    assert [p.code for p in told.value.problems] == ["item_title"]
+    title = "가상공사, 새 노선 발표"
+    i = d.retitle(OWNER, i.id, item.id, title, base_version=i.version)
+    assert (await d.fix(OWNER, i.id, base_version=i.version)).number == 1
 
 
 # ── 표지 ─────────────────────────────────────────────────
@@ -308,6 +352,43 @@ async def test_a_crash_says_nothing_of_its_text(caplog):
     job = await d.do(OWNER, i.id, Step("write"))
     assert job.status == "failed"
     assert "비밀" not in job.model_dump_json() + caplog.text and "RuntimeError" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "text", ["Traceback: /Users/x", "비밀스러운 본문의 조각", "HTTP 500 응답입니다."]
+)
+async def test_the_words_of_an_adapter_error_are_not_shown(text):
+    class Failing(FakePeriodicalWriter):
+        async def write(self, request, *, spending):
+            raise WriterFailed(text)
+
+    d = desk(writer=Failing())
+    i = await found(d)
+    job = await d.do(OWNER, i.id, Step("write"))
+    assert job.status == "failed" and text not in job.model_dump_json()
+    d._writer = FakePeriodicalWriter()
+
+
+async def test_closing_goes_on_when_one_source_fails():
+    closed = []
+
+    class Closing(FakePeriodicalSource):
+        async def aclose(self):
+            closed.append(self)
+            raise RuntimeError("닫지 못함")
+
+    await desk(sources={"a": Closing(), "b": Closing()}).aclose()
+    assert len(closed) == 2
+
+
+async def test_only_the_too_long_summary_is_blanked():
+    class Long(FakePeriodicalWriter):
+        async def summarize(self, items, *, spending):
+            got = await super().summarize(items, spending=spending)
+            return [replace(got[0], summary="짧은 문장이다. " * 200), *got[1:]]
+
+    i = await found(desk(writer=Long()))
+    assert {bool(x.summary) for x in i.items} == {True, False}
 
 
 # ── 직접 넣기 ────────────────────────────────────────────

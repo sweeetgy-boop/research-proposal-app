@@ -94,6 +94,21 @@ async def test_news_is_what_the_front_pages_did_not_say():
     assert [len(s.text) for s in got.news[1].body] == [102]
 
 
+async def test_topics_are_asked_once_more_when_the_lead_has_none():
+    def told(*rows):
+        keys = ("title", "items")
+        return {"topics": [dict(zip(keys, (t, [i]), strict=True)) for t, i in rows]}
+
+    ask = dict(n=3, palettes=CFG.palettes)
+    long, short = ("글자 수를 훌쩍 넘기는 제목", "n1"), ("짧은 점검", "n1")
+    llm = ScriptedLLM(told(long, ("시험 차량", "n2")), told(short))
+    got = await writer(llm).topics(WEEK, ITEMS, spending=Spending(), **ask)
+    assert [t.title for t in got] == ["짧은 점검", "시험 차량"] and use.SHORTER in llm.prompts[1]
+    llm = ScriptedLLM(told(long, ("시험 차량", "n2")), "엉뚱한 답", "엉뚱한 답")
+    got = await writer(llm).topics(WEEK, ITEMS, spending=Spending(), **ask)
+    assert [t.title for t in got] == ["시험 차량"]
+
+
 async def test_a_row_that_fails_the_check_is_filled_or_left_out():
     more = [*ITEMS, item(4, "가상 설비를 다뤘다.", title="架空の設備")]
     row = {"title": "7배 빨라진 점검", "body": ["설비를 다뤘다."]}
