@@ -103,6 +103,30 @@ _TAILS = (
 )
 
 
+def hidden(text: str) -> str:
+    """사람 이름을 ○○○ 로 가린 글."""
+    for name in people(text):
+        text = text.replace(name, "○○○")
+    return text
+
+
+# ── 기관 이름 ─────────────────────────────────────────────
+_COMPANY = re.compile(
+    r"(?:㈜|\(주\)|（주）|주식회사)\s?([가-힣A-Za-z0-9]{2,20})|([가-힣A-Za-z0-9]{2,20})\s?(?:㈜|\(주\)|（주）)"
+)
+_SUFFIX = re.compile(
+    r"(?:부|청|처|국|공단|공사|연구원|연구소|위원회|연맹|기구|협회|학회|대학교|대학|재단|센터|은행|공기업"
+    r"|그룹|회사|(?:기술|과학|개발|평가|정보|교육|관리|시험|분석|인증|표준|산업|환경|진흥)원)\Z"
+)
+
+
+def orgs(text: str) -> list[str]:
+    """꼬리말이나 회사 표시로 아는 기관 이름만 — "○○이 개발한" 의 ○○ 은 사람일 수 있어 뺀다."""
+    found = [claims.stem(m[1] or m[2]) for m in _COMPANY.finditer(text)]
+    found += [n for n in claims.org_names(text) if _SUFFIX.search(n)]
+    return list(dict.fromkeys(n for n in found if not people(n)))
+
+
 # ── 내세우는 말 ───────────────────────────────────────────
 _BOAST = re.compile(
     r"(?:세계|국내|아시아|업계|사상|전국)?\s?(?:최초|유일|처음)|유례\s?없|독보적|전례\s?없"

@@ -22,7 +22,7 @@
 | `POST /{id}/ai/write` | 직원 | `{replace}` | 202. 고친 글이 있으면 `replace` 없이는 422 `hand_written` |
 | `POST /{id}/ai/topics`·`/ai/cover` | 직원 | | 202. 표지 주제 후보 3개·그림 2장 |
 | `POST /{id}/ai/items` | 직원 | `{base_version, url, title, outlet, published, lane, field, why, text, replace?}` | 201. 직접 넣기. 응답에 `entered`(번호)·`notices`. 늘 따로 한 줄이다. 같은 주소(#조각까지)를 이미 넣었으면 422 `same_entry` — `replace: true` 로 다시 보내면 그 번호의 것을 바꾼다 |
-| `PUT /{id}/items/{n}` | 직원 | `{base_version, title}` | 출처 제목 고치기. 사람 이름이 남거나 원래 제목에 없던 수가 들면 422 `entry_rejected`. 고친 제목은 다시 찾아도 남는다(`items[].retitled`) |
+| `PUT /{id}/items/{n}` | 직원 | `{base_version, title}` | 출처 제목에서 사람 이름과 직함 빼기. 새 제목의 낱말은 모두 원래 제목에 있고 차례가 같아야 한다. 이름이 남거나, 없던 말을 넣거나, 수나 뜻을 바꾸는 말("연기"·"검토")을 빼면 422 `entry_rejected`. `items[].retitled`·`title_before`(빼기 전의 제목, 이름은 ○○○). 그쪽이 제목을 바꾸지 않는 한 다시 찾아도 남고, 확정 전 알림에 "출처 제목을 고침"으로 나온다 |
 | `DELETE /{id}/items/{n}?base_version=` | 직원 | | 직접 넣은 자료 빼기 |
 | `PUT /{id}/picks` | 직원 | `{base_version, picks, lead}` | 소식 고르기 |
 | `PUT /{id}/weeks` | 직원 | `{base_version, weeks: [{start, choice: ""\|find\|skip}]}` | 빠진 주 |

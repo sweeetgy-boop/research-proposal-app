@@ -106,8 +106,9 @@ class FindSettings(_Config):
     seconds_per_source: float = Field(default=90, gt=0, le=600)
     same_title_days: int = Field(default=3, ge=0, le=31)  # 제목이 같으면 이 안의 것을 한 소식으로
     summary_batch: int = Field(default=8, ge=1, le=50)
-    # 제목 하나에만 이런 말이 있으면 뒤에 바뀐 소식이다 — 합치지 않는다
+    # 제목 하나에만 이런 말이 있으면 뒤에 바뀐 다른 소식이다
     turned_words: tuple[str, ...] = ()
+    held_words: tuple[str, ...] = ()
 
 
 class _KindSettings(_Config):

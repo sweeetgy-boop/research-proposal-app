@@ -449,8 +449,10 @@ class PeriodicalDesk:
     def retitle(
         self, owner: str, issue_id: str, item: str, title: str, *, base_version: int
     ) -> Issue:
-        """출처 제목을 고친다 — 마지막 쪽에 사람 이름이 찍히지 않게."""
-        done = found_items.retitled(self._for_person(issue_id, base_version), item, title)
+        """출처 제목에서 사람 이름과 직함을 뺀다 — 마지막 쪽에 찍히지 않게."""
+        done = found_items.retitled(
+            self._for_person(issue_id, base_version), item, title, self.settings
+        )
         if done is None:
             raise PeriodicalNotFound("없는 자료입니다.")
         return self._save(done, owner)
@@ -776,6 +778,7 @@ class PeriodicalDesk:
             for n, c in enumerate(chosen)
             if (twin := next((o for o in old if found_items.same_page(o, c.item)), None))
         }
+        run.notices += found_items.look_alikes([*have, *(c.item for c in chosen)], alike)
         fresh = [n for n in range(len(chosen)) if n not in known]
         run.note(message="찾은 자료를 요약하고 있습니다.", done=0, total=len(fresh))
         summaries: dict[int, ItemSummary | None] = {}
@@ -891,7 +894,8 @@ class PeriodicalDesk:
             raise WriterFailed(FAILED)
         done, dropped = texts.checked(got, self._ground(issue, read), self.settings)
         if dropped:
-            run.notices.append(f"출처로 확인되지 않은 글 {len(dropped)}곳을 뺐습니다.")
+            where = flow.left_out(done, (slot for slot, _ in dropped))
+            run.notices.append(f"출처로 확인되지 않은 글을 뺐습니다: {where}")
             logger.info("periodical.dropped issue=%s n=%d", issue.id, len(dropped))
         if not done.highlights and not done.news:
             raise WriterFailed("출처로 확인되는 글을 받지 못했습니다. 다시 눌러 주십시오.")

@@ -102,7 +102,7 @@ def test_one_source_does_not_fill_the_lane():
     assert [k.item.source for k in kept] == ["a", "b", "a"] and lanes[0].over == 3
 
 
-def test_a_joint_release_under_other_titles_is_one():
+def test_a_joint_release_under_other_titles_is_told_not_merged():
     body = "".join(
         f"가상 노선 {n}구간의 점검 방식을 바꾸는 계획을 함께 밝혔다. "
         for n in "가나다라마바사아자차카타파하"
@@ -113,8 +113,26 @@ def test_a_joint_release_under_other_titles_is_one():
         found("새 점검 계획으로 더 안전하게", outlet="다 부처", source="b", text="머리글. " + body),
         found("안전한 철도를 위해 힘을 모은다", outlet="라 부처", source="b", text=body),
     )  # fmt: skip
-    assert len(kept) == 2 and lanes[0].merged == 2
-    assert {len(k.also) for k in kept} == {1}
+    assert len(kept) == 4 and lanes[0].merged == 0
+    told = items.look_alikes([k.item for k in kept], ALIKE)
+    assert len(told) == 2 and "가 부처" in told[0] and "라 부처" in told[1]
+
+
+@pytest.mark.parametrize(
+    ("other", "n"),
+    [
+        ("「지어낸 노선」 고장, 1.5배 줄어", 1),  # 띄어쓰기·괄호·쉼표만 다르다
+        ("지어낸 노선 고장 15배 줄어", 2),
+        ("지어낸 노선 고장 1.5배 줄어?", 2),
+        ("지어낸 노선 고장 1.5배 줄어들 듯", 2),
+        ("지어낸 노선 고장 -1.5배 줄어", 2),
+    ],
+)
+def test_only_an_equal_title_is_merged(other, n):
+    kept, _ = choose(
+        found("지어낸 노선 고장 1.5배 줄어", outlet="가 부처"), found(other, outlet="나 부처")
+    )
+    assert len(kept) == n
 
 
 @pytest.mark.parametrize(
@@ -257,29 +275,63 @@ def test_names_in_a_source_title_must_be_taken_out():
     assert items.NAMED_TITLE in told
     assert [(p.code, p.slot) for p in flow.title_problems(done)] == [("item_title", "items.n1")]
     assert "item_title" in {p.code for p in flow.fix_problems(done, CFG)}
-    for bad in ("홍길동 사장, 새 노선 발표", "새 노선 4곳 발표", "  "):
+    for bad in (
+        "홍길동 사장, 새 노선 발표",
+        "가상공사, 새 노선 4곳 발표",
+        "가상공사, 새 노선 발표",  # 수를 뺐다
+        "가상공사, 낡은 노선 3곳 발표",
+        "새 노선 3곳, 가상공사 발표",  # 차례를 바꿨다
+        "  ",
+        "…",
+    ):
         with pytest.raises(items.EntryRejected):
-            items.retitled(done, item.id, bad)
-    better = items.retitled(done, item.id, "가상공사, 새 노선 3곳 발표")
+            items.retitled(done, item.id, bad, CFG)
+    better = items.retitled(done, item.id, "가상공사, 새 노선 3곳 발표", CFG)
     assert flow.title_problems(better) == []
-    assert items.retitled(done, "n9", "제목") is None
+    assert better.items[0].title_before == "○○○ 가상공사 사장, 새 노선 3곳 발표"
+    assert any("출처 제목을 고침" in t for t in flow.advice(better, CFG))
+    assert "홍길동" not in better.model_dump_json()
+    again = items.retitled(better, item.id, "가상공사 사장, 새 노선 3곳 발표", CFG)
+    assert again.items[0].title == "가상공사 사장, 새 노선 3곳 발표"  # 뺀 말을 되돌린다
+    assert items.retitled(done, "n9", "제목", CFG) is None
+
+
+@pytest.mark.parametrize(
+    ("word", "ok"),
+    [("연기", 0), ("취소", 0), ("검토", 0), ("부결", 0), ("미정", 0), ("일부", 0), ("안", 0),
+     ("못", 0), ("없어", 0), ("최대", 0), ("앞둔", 0), ("홍길동", 1), ("검토위원장", 1),
+     ("안전", 1)],
+)  # fmt: skip
+def test_a_word_that_turns_the_news_stays_in_the_title(word, ok):
+    old = issue(items=[news(1, title=f"가상공사 새 노선 {word} 소식")], next_item=2)
+    if ok:
+        assert items.retitled(old, "n1", "가상공사 새 노선 소식", CFG).items[0].retitled
+    else:
+        with pytest.raises(items.EntryRejected, match=word):
+            items.retitled(old, "n1", "가상공사 새 노선 소식", CFG)
 
 
 def test_a_corrected_title_stays_when_found_again():
-    old = issue(items=[news(1, title="고친 제목이다", retitled=True)], picks=["n1"], next_item=2)
-    done = items.joined(old, [news(9, url="https://example.org/1")], [], "now", ALIKE, ["n1"])
-    assert [(i.id, i.title) for i in done.items] == [("n1", "고친 제목이다")]
+    before = "가상공사 홍길동 사장 새 노선 발표"
+    old = issue(items=[news(1, title=before)], picks=["n1"], next_item=2)
+    old = items.retitled(old, "n1", "가상공사 새 노선 발표", CFG)
+    # 그쪽이 제목을 바꿨으면("연기") 고친 제목으로 덮지 않는다
+    for title, kept in ((before, "가상공사 새 노선 발표"), (f"{before} 연기", f"{before} 연기")):
+        found_now = [news(9, title=title, url="https://example.org/1")]
+        done = items.joined(old, found_now, [], "now", ALIKE, ["n1"])
+        assert [(i.id, i.title, i.retitled) for i in done.items] == [("n1", kept, kept != title)]
 
 
 # ── 같은 소식인가 ────────────────────────────────────────
 @pytest.mark.parametrize("word", ["연기", "중단", "취소", "철회", "재개", "무산", "재추진", "보류"])
 def test_news_that_turned_is_other_news(word):
     title = "지어낸 노선의 둘째 구간 개통식 개최"
-    for after, n in ((word, 2), ("안내", 1)):
+    for after, told in ((word, 0), ("안내", 1)):
         kept, _ = choose(
             found(title, outlet="가 부처"), found(f"{title} {after}", outlet="나 부처")
         )
-        assert len(kept) == n, after
+        assert len(kept) == 2
+        assert len(items.look_alikes([k.item for k in kept], ALIKE)) == told, after
 
 
 @pytest.mark.parametrize("lane", ["patent", "domestic", "overseas"])
@@ -529,10 +581,37 @@ def test_boasts_that_are_not_in_the_source_are_told_not_blocked():
     assert any("표지 제목" in t and "유일" in t for t in flow.advice(full(cover=cover), CFG))
 
 
+def test_a_shortened_title_does_not_back_a_boast():
+    title = "세계 가상연구원 최초 점검 장치 소개"
+    old = full(items=[BASE.items["n1"], news(2, "레일을 새로 놓았다.", title=title)])
+    shorter = items.retitled(old, "n2", "세계 최초 점검 장치 소개", CFG)
+    now = weekly()
+    now.highlights[0].body = [s("세계 최초로 레일을 놓았다.", "n2")]
+    done = texts.edited(weekly(), now, BASE, CFG)
+    told = flow.advice(shorter.model_copy(update={"content": done}), CFG)
+    assert any("자료에서 찾지 못한 말" in t and "세계 최초" in t for t in told)
+
+
 def test_the_terms_of_an_article_hold_no_names():
     assert items.terms_in("홍길동 가상공사 사장은 세계 최초로 가상연구원과 놓았다고 했다.") == [
         "세계 최초", "가상공사", "가상연구원",
     ]  # fmt: skip
+    # 꼬리말이 없는 이름은 사람일 수 있다. 회사 표시가 있으면 회사다
+    assert items.terms_in(
+        "홍길동이 개발한 장치를 임꺽정과 함께 살폈다. ㈜가상기술이 만들었다."
+    ) == ["가상기술"]
+    many = " ".join(f"{a}{b}가상공단" for a in "가나다라마바" for b in "가나다라마바사")
+    assert len(items.terms_in(many)) == 30
+    _, item, _ = items.entered(issue(), entry(), "", "", CFG)
+    assert item.terms == []  # 직접 넣은 기사는 담지 않는다
+
+
+def test_the_place_of_a_dropped_text_is_told():
+    now = weekly()
+    slot = f"highlights.{now.highlights[0].id}"
+    assert flow.left_out(now, [slot, "lead.body", "lead.body", "news.r9"]) == (
+        "한눈에 1번째 소식 1곳, 핵심 기사 글 2곳, 실리지 않은 분야별 소식 1곳"
+    )
 
 
 def test_a_thin_issue_is_told_not_blocked():

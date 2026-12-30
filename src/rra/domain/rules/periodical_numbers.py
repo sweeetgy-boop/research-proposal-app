@@ -12,11 +12,10 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections.abc import Iterable, Sequence
-from datetime import date
 from fractions import Fraction
 from functools import lru_cache
 
-from rra.domain.models.periodical import Fact
+from rra.domain.models.periodical import Fact, SourceDate
 from rra.domain.models.periodical_diagram import Measure
 from rra.domain.models.periodical_settings import ConditionSpec
 from rra.domain.rules import edit_measures
@@ -49,6 +48,12 @@ _WORDS = dict(
     )
 )
 _NATIVE = {"열한": 11, "열두": 12, "열세": 13, "열네": 14, "열다섯": 15, "스무": 20}
+# "five of the nine" 은 5 와 9, "a dozen" 은 12
+_OUT_OF = re.compile(
+    rf"\b({'|'.join(_WORDS)})\s(?:out\s)?of\s(?:the\s|its\s|their\s)?({'|'.join(_WORDS)})\b",
+    re.IGNORECASE,
+)
+_DOZEN = re.compile(r"\b(half\s)?(?:(two|three|four)|an?)\s(dozen)\b", re.IGNORECASE)
 _WORD_AT = re.compile(rf"\b({'|'.join(_WORDS)})\b{_COUNTED}", re.IGNORECASE)
 _NATIVE_AT = re.compile(
     rf"(?<![가-힣])({'|'.join(_NATIVE)})(?=\s?(?:배|건|회|개|명|사람|대|곳|가지|번|차례|달|주|시간))"
@@ -87,6 +92,15 @@ _EN_DATE = re.compile(
     rf"\b(?:(\d{{1,2}})(?:st|nd|rd|th)?\s)?({_MONTH})\.?"
     r"(?:\s(\d{1,2})(?:st|nd|rd|th)?(?!\d))?(?:,?\s(\d{4}))?\b",
     re.IGNORECASE,
+)
+# 날 없이 쓴 달 — "may"·"march" 는 여느 말이기도 하므로 첫 글자가 대문자이고 앞말이 있을 때만
+_EN_MONTH = re.compile(
+    r"\b([Ii]n|[Ss]ince|[Uu]ntil|[Bb]y|[Ff]rom|[Tt]he|[Ll]ast|[Nn]ext|[Tt]his|[Ee]arly|[Ll]ate|[Mm]id)"
+    r"[\s-]"
+    rf"({'|'.join(n.capitalize() for n in sorted(_MONTHS, key=len, reverse=True))})\b(?!\s?\d)"
+)
+_MODEL_SCALE = re.compile(
+    r"(?<![\d:])1\s?:\s?(\d{1,4})(?=[\s-]?(?:scale|축척|축소|모형|크기))", re.IGNORECASE
 )
 _DOTTED = re.compile(r"(?<![\d.])(\d{4})([-./])\s?(\d{1,2})\2\s?(\d{1,2})(?!\d)\.?")
 _FIGURES = re.compile(r"(?<![가-힣])(한|두|세|네|\d)\s*자릿?\s*수")  # "두 자릿수"
@@ -129,6 +143,10 @@ def _ko_fraction(m: re.Match[str]) -> str:
     return f"{_PARTS[m[2].lower()]}분의 {_PARTS[m[1].lower()]}"
 
 
+def _ko_dozen(m: re.Match[str]) -> str:
+    return "6" if m[1] else str(12 * _WORDS.get((m[2] or "one").lower(), 1))
+
+
 def _en_date(m: re.Match[str]) -> str:
     day, year = m[1] or m[3], m[4]
     if not (day or year):  # "may" 처럼 달이 아닐 수 있다
@@ -155,10 +173,14 @@ def canonical(text: str) -> str:
     text = _TRILLION.sub(r"\1조 원", text)
     text = re.sub(r"(?<![가-힣])한 해 전", "지난해", text)
     text = re.sub(r"(?<![가-힣])한 번 (?=충전)", "", text)  # "on a single charge"
+    text = _MODEL_SCALE.sub(r"\1분의 1", text)
     if not re.search(r"[A-Za-z$€£¥㎞]", text):
         return text
     text = _FRACTION.sub(_ko_fraction, text)
     text = _EN_DATE.sub(_en_date, text)
+    text = _EN_MONTH.sub(lambda m: f"{m[1]} {_MONTHS[m[2].lower()]}월", text)
+    text = _DOZEN.sub(_ko_dozen, text)
+    text = _OUT_OF.sub(lambda m: f"{_WORDS[m[1].lower()]} of {_WORDS[m[2].lower()]}", text)
     text = _WORD_AT.sub(lambda m: str(_WORDS[m[1].lower()]), text)
     text = _BIG.sub(_ko_big, text)
     text = _SPEED.sub(
@@ -166,7 +188,8 @@ def canonical(text: str) -> str:
     )
     for ko, at in _EN_AT:
         text = at.sub(ko, text)
-    return text
+    # "over 18 months" 는 그동안이지 18개월이 넘는다는 뜻이 아니다
+    return re.sub(rf"\bover(?=\s(?:the\s\w+\s)?{_NUM}(?:개월|년|주|일|시간|분|초))", "during", text)
 
 
 # ── 수 읽기 ───────────────────────────────────────────────
@@ -296,7 +319,9 @@ def _squash(text: str) -> str:
 
 # ── 견주기 ────────────────────────────────────────────────
 # 셀 때 쓰는 말. 자료에 단위가 없거나 모르는 영문이면("12 trains") 이 가운데 무엇으로 세어도 된다
-_COUNTS = frozenset("곳 개 건 명 대 량 편성 종 회 칸 층 쪽 팀 단계 호선 등급 세 ord".split())
+_COUNTS = frozenset(
+    "곳 개 건 명 대 량 편성 종 회 칸 층 쪽 팀 단계 호선 등급 세 장 편 권 척 쌍 문 점 ord".split()
+)
 
 
 def _alike(text: str, m: edit_measures.Measure, hay: str, k: edit_measures.Measure) -> bool:
@@ -354,28 +379,57 @@ _HAPPENED = re.compile(
 )
 
 
-def _without_days(text: str, days: Sequence[date], hay: str) -> str:
-    """자료의 날짜로 확인되는 날짜를 지운 글."""
-    full = {(d.month, d.day) for d in days}
-    full |= {(int(m[2]), int(m[3])) for m in _DAY_OF.finditer(hay)}
+# 발행 연·월은 발표했다는 뜻으로 쓴 때만 안다 — "2027년부터 운행한다"·"1월 개통한다고 밝혔다" 의
+# 때는 자료에 있어야 한다
+_MONTH_AT = re.compile(
+    r"(?<!\d)(?:(\d{4})년(?:\s?(\d{1,2})월)?|(\d{1,2})월)(?!\s?\d)(?=[\s,(]|에\s)([^.\n]{0,40})"
+)
+_TOLD = re.compile(
+    r"발표(?:했|한|됐|된)|밝혔|밝힌|공개(?:했|한|됐|된)|보도(?:했|한|됐|된)|내놓|내놨|배포(?:했|한|됐)"
+    r"|고시(?:했|한|됐|된)|공고(?:했|한|됐|된)|게재|실렸|실린|전했|알렸|발간(?:했|한|됐|된)|출원(?:했|한|됐|된)"
+)
+_PLANNED = re.compile(
+    r"개통|완공|준공|시행|도입|운행|착공|시작|목표|예정|계획|까지|이후|이전|전망|완료|투입|투자|가동|상용"
+    r"|[다라]고|겠|적용|교체|출시|설치|건설|확대|기준|실적"
+)
+
+
+def _without_dates(text: str, dates: Sequence[SourceDate], hay: str) -> str:
+    """발행일과 자료의 날짜로 확인되는 날짜를 지운 글."""
+    known = {(d.value.year, d.value.month, d.value.day) for d in dates if d.precision == "day"}
+    months = {(d.value.year, d.value.month) for d in dates}
+    found = [(m[1], int(m[2]), int(m[3])) for m in _DAY_OF.finditer(hay)]
+    full = {(m, d) for _, m, d in known} | {(m, d) for _, m, d in found}
 
     def whole(m: re.Match[str]) -> str:
-        year = f"{m[1]}년" if m[1] else ""
-        return year if (int(m[2]), int(m[3])) in full else m[0]
+        month, day = int(m[2]), int(m[3])
+        if (month, day) not in full:
+            return m[0]
+        return "" if not m[1] or (int(m[1]), month, day) in known else f"{m[1]}년"
 
     def alone(m: re.Match[str]) -> str:
-        known = int(m[1]) in {d for _, d in full}
-        if known and not _LASTING.match(m[2]) and _HAPPENED.search(m[2]):
+        said = int(m[1]) in {d for _, d in full}
+        if said and not _LASTING.match(m[2]) and _HAPPENED.search(m[2]):
             return " " + m[2]
         return m[0]
 
-    return _DAY_AT.sub(alone, _DAY_OF.sub(whole, text))
+    def published(m: re.Match[str]) -> str:
+        year, month = m[1] and int(m[1]), (m[2] or m[3]) and int(m[2] or m[3])
+        said = any(year in (None, y) and month in (None, n) for y, n in months)
+        told = _TOLD.search(m[4])
+        if said and told and not _PLANNED.search(m[4][: told.start()]):
+            return " " + m[4]
+        return m[0]
+
+    return _MONTH_AT.sub(published, _DAY_AT.sub(alone, _DAY_OF.sub(whole, text)))
 
 
-def unknown_numbers(text: str, allowed: Sequence[str], days: Sequence[date] = ()) -> list[str]:
-    """글에 있으나 허용 글에 없는 수. `days` 는 자료의 발행일."""
+def unknown_numbers(
+    text: str, allowed: Sequence[str], dates: Sequence[SourceDate] = ()
+) -> list[str]:
+    """글에 있으나 허용 글에 없는 수. `dates` 는 자료의 발행일(날이나 달까지 아는 것)."""
     pool = tuple(canonical(a) for a in allowed if a)
-    text = _without_days(canonical(text), days, "\n".join(pool))
+    text = _without_dates(canonical(text), dates, "\n".join(pool))
     out = [shown for _, shown in edit_measures.wrong(_plain_units(text), pool)]
     out += [
         n for n, *_ in _numbers(edit_measures.IDIOM.sub(" ", text)) if not _same_number(n, pool)
@@ -496,6 +550,10 @@ def _has(c: ConditionSpec, text: str, span: _Span) -> bool:
     """이 수에 조건 `c` 가 붙어 있는가. 자료를 읽을 때와 글을 볼 때 같은 잣대를 쓴다."""
     _, start, end, room = span
     after = _STOP.split(text[end : min(room[1], end + c.reach)])[0]
+    if c.whole:  # "업체 발표에 따르면, …" 은 쉼표를 넘어 문장 모두에 걸린다
+        sentence, at = _sentence(text, start)
+        if any(_found(w, sentence[:at]) for w in c.before):
+            return True
     return (
         (
             any(_bound(w, _before(text, start, room[0], c.reach), c.limit) for w in c.before)

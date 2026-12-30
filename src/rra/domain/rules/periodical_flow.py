@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -12,6 +13,7 @@ from rra.domain.models.periodical_content import Content, MonthlyContent, Weekly
 from rra.domain.models.periodical_settings import PeriodicalSettings
 from rra.domain.models.periodical_sheet import PeriodicalSheet
 from rra.domain.models.principal import Principal
+from rra.domain.rules import periodical_items as found_items
 from rra.domain.rules import periodical_layout as layout
 from rra.domain.rules import periodical_month as month
 from rra.domain.rules import periodical_text as texts
@@ -284,7 +286,31 @@ def advice(issue: Issue, cfg: PeriodicalSettings) -> list[str]:
     bare = [i for i in picked(issue) if not i.summary]
     if bare:
         out.append(f"요약하지 못한 소식 {len(bare)}건은 제목만 보고 씁니다.")
-    return out
+    out += [
+        f"출처 제목을 고침: ‘{i.title_before[:80]}’ → ‘{i.title[:80]}’"
+        for i in picked(issue)
+        if i.retitled
+    ]
+    return out + found_items.look_alikes(picked(issue), found_items.sameness(cfg))
+
+
+def left_out(content: Content, dropped: Iterable[str]) -> str:
+    """뺀 글이 어느 칸의 것인지("핵심 기사 글 2곳") — `content` 는 빼고 남은 내용."""
+    names = layout.slots(content)
+    said = Counter(
+        names.get(slot) or _GONE.get(slot.partition(".")[0], "그 밖의 글") for slot in dropped
+    )
+    return ", ".join(f"{name} {n}곳" for name, n in said.items())
+
+
+# 글이 하나도 남지 않아 칸째 사라진 자리
+_GONE = {
+    "highlights": "한눈에 실리지 않은 소식",
+    "news": "실리지 않은 분야별 소식",
+    "proposals": "실리지 않은 과제 제안",
+    "flow": "한 달의 흐름",
+    "deep": "심층 주제",
+}
 
 
 _COVER = {"cover.title": "표지 제목", "cover.subtitle": "표지 부제"}
