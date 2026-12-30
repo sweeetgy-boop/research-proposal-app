@@ -270,7 +270,9 @@ class WritingSettings(_Config):
     concurrency: int = Field(default=3, ge=1, le=16)  # 장 안에서 동시에 쓰는 묶음
     max_paragraphs: int = Field(default=12, ge=1)  # 답 하나의 문단 수
     max_paragraph_chars: int = Field(default=1500, ge=100)
-    # 문장의 낱말 가운데 근거 글에 있는 것이 이보다 적으면 버린다 — 수도 이름도 없이 지어낸 문장
+    # 문장의 낱말 가운데 근거 글에 있는 비율 — 앞의 것보다 적으면 버리고(지어낸 문장), 뒤의 것보다
+    # 적으면 "원문과 견주어 보십시오" 로 표시한다
+    drop_shared_words: float = Field(default=0.3, ge=0, le=1)
     min_shared_words: float = Field(default=0.5, ge=0, le=1)
     max_jobs: int = Field(default=2, ge=1, le=8)  # 동시에 쓰는 보고서 수
     quote_chars: int = Field(default=25, ge=10, le=200)  # 원문과 이만큼 이어서 같으면 인용

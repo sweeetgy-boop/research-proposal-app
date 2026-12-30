@@ -99,6 +99,7 @@ class NumberConflict(_Model):
     unit: str = ""
     sides: list[NumberSide] = Field(default_factory=list)
     sure: bool = True  # False 면 같은 항목인지 확실하지 않다 — 알리기만 하고 문장을 막지 않는다
+    hidden: bool = False  # 목록에 보이지 못한 것 — 그 숫자를 쓴 문장에 표시만 한다
     chosen: str | None = None  # sides 가운데 사용자가 고른 value
 
 

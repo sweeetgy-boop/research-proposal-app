@@ -4,6 +4,7 @@ AI 에는 절 하나에 배정한 자료 조각만 보낸다. 답의 문단은 *
 - 묶음 밖의 표식, 지어낸 수·이름·출처(`invented_claims`), 자료에 없는 결과형 표현, 근거와 말이
   이어지지 않는 문장, 옛 표 번호를 옮긴 문장은 떨어진다. 한 번 다시 쓰게 하고, 그래도 떨어지면 그
   문장만 뺀 뒤 무엇이 왜 빠졌는지 남긴다.
+- 자료에 있는 것을 다르게 적었을지 모르는 문장은 남기고 표시한다(`report_checks`).
 - 자료마다 숫자가 다른 항목을 말한 문장은 쓰지 않고 "확인 필요" 자리를 둔다.
 - 표·그림은 AI 를 거치지 않는다. 원본 그대로 처음 가리킨 문단 뒤에, 가리킨 문단이 없으면 절 끝에
   둔다.
@@ -18,6 +19,7 @@ from typing import Any
 
 from rra.domain.models.final_report import (
     Block,
+    CheckNote,
     FigureBlock,
     FinalReport,
     Paragraph,
@@ -30,11 +32,10 @@ from rra.domain.models.final_report_work import Missing, NumberConflict, SourceU
 from rra.domain.models.source_doc import SourceBlock, SourceDoc
 from rra.domain.rules import (
     citation_check,
-    edit_meaning,
     edit_measures,
-    edit_tense,
     number_conflicts,
     planned_lines,
+    report_checks,
     trust,
 )
 from rra.domain.rules import invented_claims as claims
@@ -42,7 +43,6 @@ from rra.domain.rules.doc_refs import has_internal_id
 from rra.domain.rules.foreign_script import foreign_script_chars
 from rra.domain.rules.llm_output import clean_sentence
 from rra.domain.rules.report_layout import POINTER
-from rra.domain.rules.slides import result_claims
 from rra.domain.rules.source_outline import OBJECT_KINDS, TEXT_KINDS, Placed
 from rra.domain.rules.source_refs import key_of, one_line, ref_of, split_key, strip_pointers
 
@@ -70,7 +70,6 @@ REASONS: dict[str, str] = {
     "policy_name": "자료에 없는 정책·법령·사업 이름이 들어 있습니다.",
     "superlative": "자료에 없는 내세우는 말이 들어 있습니다.",
     "result": "자료에 없는 결과를 이미 이룬 것처럼 썼습니다.",
-    "reversed": "자료와 반대되는 말입니다.",
     "cut": "자료의 문장을 가운데에서 잘라 뜻이 달라졌습니다.",
     "unrelated": "자료에 없는 내용입니다.",
     "old_number": "자료의 옛 표·그림 번호가 남았습니다.",
@@ -382,6 +381,7 @@ class Checked:
     sources: tuple[str, ...] = ()  # 인용을 가릴 원문
     dropped: tuple[tuple[str, str], ...] = ()  # (문장, 까닭)
     waiting: tuple[tuple[str, tuple[str, ...]], ...] = ()  # (문장, 확인할 숫자 id)
+    checks: tuple[tuple[str, tuple[str, ...]], ...] = ()  # (남긴 문장, 견주어 볼 까닭)
 
 
 def _refs_of(cited: Iterable[Passage]) -> tuple[Ref, ...]:
@@ -416,7 +416,10 @@ def check(
     kept: list[str] = []
     dropped: list[tuple[str, str]] = []
     waiting: list[tuple[str, tuple[str, ...]]] = []
+    checks: list[tuple[str, tuple[str, ...]]] = []
+    lost = False  # 바로 앞 문장이 빠졌다
     for sentence in _SENTENCE.split(raw):
+        before, lost = lost, True
         if any(m[0] not in pointed for m in POINTER.finditer(sentence)):
             dropped.append((sentence, "pointer"))
             continue
@@ -430,6 +433,13 @@ def check(
             dropped.append((sentence, why))
         else:
             kept.append(sentence)
+            lost = False
+            found = doubts(bare, allowed, cfg)
+            if before and report_checks.linking(bare):
+                found.insert(0, "orphan")
+            found += number_conflicts.doubt(bare, blocks, conflicts)
+            if found:
+                checks.append((sentence, tuple(found)))
     return Checked(
         raw,
         tuple(kept),
@@ -437,6 +447,7 @@ def check(
         tuple(p.text for p in cited.values() if not p.pointer),
         tuple(dropped),
         tuple(waiting),
+        tuple(checks),
     )
 
 
@@ -455,18 +466,49 @@ def sentence_problem(text: str, allowed: Sequence[str], cfg: WritingSettings) ->
         return None  # 원문의 온 문장 그대로 — 인용 표시가 따로 붙는다
     if _cut(text, allowed):
         return "cut"
-    if (why := claims.invented(text, allowed)) is not None:
+    if (why := _invented(text, allowed)) is not None:
         return why
-    # 편집 화면의 AI 고치기와 같은 검사(ADR 0134) — 계획을 실적으로, 뜻·조건을 거꾸로, 단위를 다르게
-    if result_claims(text, allowed) or edit_tense.achieved(text, whole):
+    if report_checks.made_up_result(text, allowed):
         return "result"
-    if edit_meaning.flipped(text, whole) or edit_measures.flipped_bounds(text, whole):
-        return "reversed"
-    if edit_measures.wrong(text, allowed):
-        return "number"
-    if shared_words(text, allowed) < cfg.min_shared_words:
+    if _support(text, allowed) < cfg.drop_shared_words:
         return "unrelated"
     return None
+
+
+# "시범 설치 계획을" — 계획의 이름이 아니라 자료에 있는 일의 계획이다
+_PLAN_NAME = re.compile(r"([가-힣]+)\s*(계획|방안|대책|사업|전략)")
+
+
+def _invented(text: str, allowed: Sequence[str]) -> str | None:
+    """자료 어디에도 없는 수·이름·출처. 자료에 있는 수를 다른 꼴로 적은 것("두 번" → "2회")은
+    아니다 — 그런 것은 `report_checks` 가 표시한다."""
+    if any(why == "number" for why, _ in edit_measures.wrong(text, allowed)):
+        return "number"
+    hay = claims.squash(" ".join(allowed))
+    there = [n for t in allowed for n in edit_measures.measures(t)]
+    known = {n.raw for n in there} | {(n.value, n.unit) for n in there}
+    said = edit_measures.IDIOM.sub(" ", text)
+    if "%" in hay:  # "절반이 넘는 57%" — 비율을 말로 옮긴 것
+        said = said.replace("절반", " ")
+    out = list(said)
+    for m in edit_measures.measures(said):
+        if m.raw in known or (m.value, m.unit) in known:  # "1.5km" → "1,500m"
+            out[m.start : m.end] = " " * (m.end - m.start)
+    said = _PLAN_NAME.sub(
+        lambda m: f"{m[1]} 일" if m[1][:2] in hay or claims.stem(m[1])[-2:] in hay else m[0],
+        "".join(out),
+    )
+    return claims.invented(said, allowed)
+
+
+def doubts(text: str, allowed: Sequence[str], cfg: WritingSettings) -> list[str]:
+    """버리지 않고 사람이 원문과 견주게 할 까닭 (`report_checks.DOUBTS` 의 key)."""
+    if _whole_sentence(text, allowed):
+        return []
+    out = report_checks.doubts(text, allowed)
+    if not out and _support(text, allowed) < cfg.min_shared_words:
+        out.append("far")
+    return out
 
 
 def _bare(text: str) -> str:
@@ -498,6 +540,11 @@ def _tail(m: re.Match[str]) -> bool:
     return bool(before) and (
         _WORDY.match(before[-1]) is not None or re.search(r"\d[.,]$", before) is not None
     )
+
+
+def _support(text: str, allowed: Sequence[str]) -> float:
+    """근거 글과 이어지는 정도 — 활용한 말까지 센 것과 내용 낱말만 센 것 가운데 큰 쪽."""
+    return max(shared_words(text, allowed), report_checks.share(text, allowed))
 
 
 def shared_words(text: str, allowed: Sequence[str]) -> float:
@@ -538,11 +585,32 @@ def to_paragraphs(
         text, quoted = citation_check.mark_quotes(
             " ".join(checked.kept), checked.sources, cfg.quote_chars, marks
         )
-        out.append(Paragraph(id=f"{prefix}-{start}", text=text, refs=refs, quote=quoted))
+        out.append(
+            Paragraph(
+                id=f"{prefix}-{start}",
+                text=text,
+                refs=refs,
+                quote=quoted,
+                checks=_notes(text, checked.checks, marks),
+            )
+        )
     needs = list(dict.fromkeys(i for _, ids in checked.waiting for i in ids))
     if needs:
         pid = f"{prefix}-{start + len(out)}"
         out.append(Paragraph(id=pid, refs=refs, needs=[f"number:{i}" for i in needs]))
+    return out
+
+
+def _notes(
+    text: str, checks: Iterable[tuple[str, tuple[str, ...]]], marks: tuple[str, str]
+) -> list[CheckNote]:
+    """견주어 볼 문장 — 따옴표를 넣은 뒤의 글자 그대로 적는다(화면이 그 문장을 찾는다)."""
+    gap = f"[{re.escape(''.join(marks))}]*"
+    out = []
+    for sentence, codes in checks:
+        found = re.search(gap.join(map(re.escape, sentence)), text)
+        shown = found[0] if found else sentence
+        out.append(CheckNote(text=shown, reason=report_checks.reason(codes)))
     return out
 
 

@@ -47,6 +47,7 @@ from rra.domain.models.final_report_work import (
     Displaced,
     JobKind,
     Missing,
+    NumberConflict,
     ReportJob,
     ReportPlan,
     ReportWork,
@@ -297,7 +298,7 @@ class FinalReportDesk:
                             "sources": [*work.sources, entry],
                             "next_source": int(sid.removeprefix("src")) + 1,
                             "outline_draft": None,
-                            **self._looked(work, found),
+                            **self._looked(latest, found),
                         }
                     )
 
@@ -387,20 +388,24 @@ class FinalReportDesk:
         return entry, doc
 
     def _look(self, docs: Mapping[str, SourceDoc]) -> dict[str, Any]:
-        numbers = self.settings.numbers
         return {
-            "number_conflicts": number_conflicts.find(docs, numbers.max_conflicts)
-            if numbers.enabled
+            "number_conflicts": number_conflicts.find(docs)
+            if self.settings.numbers.enabled
             else [],
             "found": report_front.find(docs, self.settings),
         }
 
-    @staticmethod
-    def _looked(work: ReportWork, found: Mapping[str, Any]) -> dict[str, Any]:
-        old = work.number_conflicts
-        return {**found, "number_conflicts": number_conflicts.keep_choices(
-            found["number_conflicts"], old
-        )}  # fmt: skip
+    def _looked(self, now: Opened, found: Mapping[str, Any]) -> dict[str, Any]:
+        new = number_conflicts.keep_choices(found["number_conflicts"], now.work.number_conflicts)
+        return {**found, "number_conflicts": self._ranked(now.report, new)}
+
+    def _ranked(self, report: FinalReport, found: Sequence[NumberConflict]) -> list[NumberConflict]:
+        """본문이 쓴 숫자부터 보인다. 상한을 넘은 것은 숨기지만 버리지 않는다."""
+        said = [
+            (p.text, [(r.source, r.block) for r in p.refs])
+            for _, p in report_layout.paragraphs(report)
+        ]
+        return number_conflicts.arrange(found, said, self.settings.numbers.max_conflicts)
 
     async def drop_source(self, owner: str, doc_id: str, source: str) -> WorkDoc:
         async with self._lock(doc_id):
@@ -427,7 +432,7 @@ class FinalReportDesk:
                         "outline_draft": None,
                         "outline": outline,
                         "missing": [m for m in work.missing if m.source != source],
-                        **self._looked(work, found),
+                        **self._looked(latest, found),
                     }
                 )
 
@@ -818,9 +823,10 @@ class FinalReportDesk:
             new["summary"] = ReportSummary(**parts)
             new = _fitted(report, new, fresh)
             places = {"practical", *(f"summary.{k}" for k in ReportSummary.model_fields)}
-            return report.model_copy(update=new), _merge_missing(
-                work, places, [*practical.missing, *dropped]
-            )
+            report = report.model_copy(update=new)
+            ranked = self._ranked(report, work.number_conflicts)
+            work = work.model_copy(update={"number_conflicts": ranked})
+            return report, _merge_missing(work, places, [*practical.missing, *dropped])
 
         self._apply(run.owner, run.doc_id, change, "write", run.job.id)
 

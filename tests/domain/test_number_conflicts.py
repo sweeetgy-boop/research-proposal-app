@@ -18,6 +18,10 @@ def said(text: str):
     return doc(*HEAD, text)
 
 
+def said2(*texts: str):
+    return doc(*HEAD, *texts)
+
+
 def test_same_item_with_other_numbers():
     [c] = find(said("셋째 해의 막힘 건수는 52건이다."), said("셋째 해의 막힘 건수는 56건이다."))
     assert c.sure and [s.value for s in c.sides] == ["52건", "56건"] and c.chosen is None
@@ -38,9 +42,57 @@ def test_not_a_conflict(a, b):
     assert find(said(a), said(b)) == []
 
 
-def test_one_file_alone_never_conflicts():
-    a = doc(*HEAD, "막힘 건수는 52건이다.", "막힘 건수는 56건이다.")
-    assert nc.find({"src1": a}) == []
+def test_inside_one_file():
+    """같은 자리의 분명한 항목은 다른 숫자, 짧은 항목이나 다른 자리의 것은 확실하지 않다."""
+    [c] = nc.find(
+        {"src1": said2("셋째 해의 막힘 건수는 52건이다.", "셋째 해의 막힘 건수는 56건이다.")}
+    )
+    assert c.sure and [r.source for s in c.sides for r in s.refs] == ["src1", "src1"]
+    [c] = nc.find({"src1": said2("막힘 건수는 52건이다.", "막힘 건수는 56건이다.")})
+    assert not c.sure
+    far = doc(*HEAD, "셋째 해 막힘 건수는 52건이다.", "2. 맺음", "셋째 해 막힘 건수는 56건이다.")
+    [c] = nc.find({"src1": far})
+    assert not c.sure
+    # 한 문단 안의 두 수는 앞뒤를 견준 것이기 쉽다
+    assert nc.find({"src1": said("막힘 건수는 52건이다. 막힘 건수는 30건이다.")}) == []
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "values"),
+    [
+        ("셋째 해에 막힘이 52건 발생했다.", "셋째 해에 막힘이 56건 발생했다.", ["52건", "56건"]),
+        ("배수로 47곳에서 막힘이 생겼다.", "배수로 52곳에서 막힘이 생겼다.", ["47곳", "52곳"]),
+        ("막힘 건수: 52건", "막힘 건수: 56건", ["52건", "56건"]),
+        ("접착력은 12.4MPa이다.", "접착력은 14.2MPa이다.", ["12.4MPa", "14.2MPa"]),
+    ],
+)
+def test_other_ways_of_saying_a_number(a, b, values):
+    [c] = find(said(a), said(b))
+    assert [s.value for s in c.sides] == values
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "교체 전 막힘 건수는 52건, 교체 후 막힘 건수는 30건이다.",
+        "2024년 막힘 건수는 52건이고 2025년 막힘 건수는 56건이다.",
+        "막힘은 312곳 가운데 47곳이고 부식은 9곳이다.",
+        "새 방식의 비용은 18.5% 낮았고 옛 방식의 비용은 3% 높았다.",
+    ],
+)
+def test_the_same_text_twice_is_never_a_conflict(text):
+    assert find(said(text), said(text)) == []
+
+
+def test_a_cell_and_the_text_that_tells_it():
+    grid = table("연도별 막힘", [["해", "막힘(건)", "부식(건)"], ["첫째 해", "41", "9"]])
+    cells = doc(*HEAD, grid)
+    [c] = find(cells, said("첫째 해의 막힘은 56건이다."))
+    assert c.sure and [s.value for s in c.sides] == ["41", "56건"]
+    assert find(cells, said("첫째 해의 막힘은 41건이다.")) == []
+    assert find(cells, said("첫째 해의 부식은 9건이다.")) == []
+    assert find(cells, said("첫째 해의 교체는 30건이다.")) == []  # 표에 없는 항목
+    assert find(cells, said("첫째 해의 막힘은 56%이다.")) == []  # 다른 단위
 
 
 def test_repeated_words_of_other_chapters_are_other_items():
@@ -88,12 +140,24 @@ def test_involved_needs_the_source_and_the_value():
     assert nc.involved("셋째 해는 56건이다.", here, [chosen]) == ([], [])
     unsure = c.model_copy(update={"sure": False})
     assert nc.involved("셋째 해는 52건이다.", here, [unsure]) == ([], [])
+    assert nc.doubt("셋째 해는 52건이다.", here, [unsure]) == ["unsure_number"]
+    assert nc.doubt("셋째 해는 줄었다.", here, [unsure]) == []
 
 
-def test_limit():
+def test_over_the_limit_is_told_and_marked():
     a = doc(*HEAD, *[f"{x} 자리의 막힘 건수는 5{i}건이다." for i, x in enumerate("가나다")])
     b = doc(*HEAD, *[f"{x} 자리의 막힘 건수는 9{i}건이다." for i, x in enumerate("가나다")])
-    assert len(find(a, b, limit=2)) == 2
+    found = find(a, b)
+    assert len(found) == 3
+    last = found[2]
+    here = [("src1", last.sides[0].refs[0].block)]
+    text = f"막힘 건수는 {last.sides[0].value}이다."
+    shown = nc.arrange(found, [], 2)
+    assert [c.hidden for c in shown] == [False, False, True] and shown[2].id == last.id
+    assert nc.involved(text, here, shown) == ([], [])  # 막지 않고
+    assert nc.doubt(text, here, shown) == ["hidden_number"]  # 표시한다
+    # 본문이 쓴 숫자가 먼저다
+    assert nc.arrange(found, [(text, here)], 2)[0].id == last.id
 
 
 def test_a_number_keeps_its_id_when_sources_come_and_go():

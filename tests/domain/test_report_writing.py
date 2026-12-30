@@ -110,17 +110,46 @@ def test_sentences_the_source_does_not_say(text, why):
     ("source", "text", "why"),
     [
         ("감지기를 12곳에 설치할 계획이다.", "감지기를 12곳에 설치하였다.", "result"),
-        ("환기량을 늘리면 온도가 내려간다.", "환기량을 줄이면 온도가 내려간다.", "reversed"),
-        ("절연저항이 10MΩ 이상이면 쓴다.", "절연저항이 10MΩ 이하이면 쓴다.", "reversed"),
-        ("절연저항이 10MΩ 이상이면 쓴다.", "절연저항이 10kΩ 이상이면 쓴다.", "number"),
-        ("점검은 월 1회 한다.", "점검은 주 1회 한다.", "number"),
+        ("감지기를 12곳에 설치할 계획이다.", "감지기를 13곳에 설치할 계획이다.", "number"),
         ("감지기를 12곳에 설치할 계획이다.", "감지기를 12곳에 설치할 예정이다.", None),
-        # 단위를 바꿔 적은 것도 받지 않는다 — 보고서의 수는 자료에 적힌 그대로 옮긴다
-        ("점검한 거리는 1.5km였다.", "거리 1,500m를 점검하였다.", "number"),
     ],
 )
 def test_what_a_sentence_means_must_be_what_the_source_says(source, text, why):
     assert rw.sentence_problem(text, [source], CFG) == why
+
+
+@pytest.mark.parametrize(
+    ("source", "text", "why"),
+    [
+        ("환기량을 늘리면 온도가 내려간다.", "환기량을 줄이면 온도가 내려간다.", "reversed"),
+        ("절연저항이 10MΩ 이상이면 쓴다.", "절연저항이 10MΩ 이하이면 쓴다.", "bound"),
+        ("절연저항이 10MΩ 이상이면 쓴다.", "절연저항이 10kΩ 이상이면 쓴다.", "number"),
+        ("점검은 월 1회 한다.", "점검은 주 1회 한다.", "number"),
+        ("점검한 거리는 1.5km였다.", "점검한 거리는 1,500m였다.", "number"),
+        ("이틀을 쉬면 피로가 풀렸다.", "하루를 쉬면 피로가 풀렸다.", "number"),
+        ("점검은 5년 뒤에 한다.", "점검은 5년마다 한다.", "bound"),
+        ("문 고무는 4년을 쓰지 못했다.", "문 고무는 4년을 썼다.", "negation"),
+        ("시험은 어려웠다.", "시험을 하였다.", "negation"),
+        ("흠이 다시 생기지 않았다.", "흠이 다시 생기지 못했다.", "negation"),
+        ("새 받침은 헌 받침보다 가볍다.", "헌 받침은 새 받침보다 가볍다.", "compare"),
+        (
+            "고장은 판독부에서 가장 많았고 투입부가 다음이다.",
+            "고장은 투입부에서 가장 많았다.",
+            "compare",
+        ),
+        ("상담의 41%는 환불 문의였다.", "고객의 41%는 환불 문의였다.", "pair"),
+        ("가구간은 13mm이고 나구간은 7mm이다.", "가구간은 7mm이고 나구간은 13mm이다.", "pair"),
+        ("막힘은 봄에 늘었다.", "막힘은 모두 봄에 늘었다.", "scope"),
+        ("점검은 두 번 하도록 정하였다.", "점검은 두 번 하였다.", "rule"),
+        ("지상은 1m, 터널에서는 신호가 자주 끊겼다.", "지상에서는 신호가 자주 끊겼다.", "subject"),
+        ("배수 능력이 떨어졌다.", "배수 능력이 회복되었다.", "said"),
+    ],
+)
+def test_what_may_differ_from_the_source_is_kept_and_marked(source, text, why):
+    """자료에 있는 것을 다르게 적었을지 모르는 문장은 버리지 않는다 — 사람이 원문과 견준다."""
+    assert rw.sentence_problem(text, [source], CFG) is None
+    assert why in rw.doubts(text, [source], CFG)
+    assert rw.doubts(source, [source], CFG) == []
 
 
 def test_only_the_bad_sentence_is_lost():

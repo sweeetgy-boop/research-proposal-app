@@ -196,6 +196,7 @@ def report_view(
                 ],
             }
             for c in work.number_conflicts
+            if not c.hidden  # 넘친 수는 missing 의 안내로
         ],
         "numbers_pending": len(report_status.number_targets(now.report, work.number_conflicts)),
         "checks_pending": report_status.checks_pending(now.report),

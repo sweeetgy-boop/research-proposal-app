@@ -36,6 +36,10 @@ SAVED_BY: dict[SavedBy, str] = {
     "restore": "이전 판으로 되돌리기",
 }
 BEFORE = {"write": "다시 쓰기 전", "numbers": "고른 숫자로 다시 쓰기 전"}
+HIDDEN = (
+    "자료마다 다른 숫자가 {n}건 더 있어 목록에 다 보이지 못했습니다. 본문이 쓴 숫자부터 보였고, "
+    "나머지 숫자를 쓴 문장에는 표시를 붙입니다."
+)
 DISPLACED = "직접 쓴 글이 본문에서 빠졌습니다. 글은 지우지 않고 따로 남겨 두었습니다."
 
 
@@ -85,6 +89,8 @@ def notices(report: FinalReport, work: ReportWork) -> list[Missing]:
         for where, p, _ in number_targets(report, work.number_conflicts)
         if not p.text.strip() and not known & set(_ids(p))
     ]
+    if hidden := sum(c.hidden for c in work.number_conflicts):
+        out.append(Missing(kind="text", reason=HIDDEN.format(n=hidden)))
     out += [Missing(kind="text", reason=n.message) for n in dropped_notices(report, work)]
     return out + [Missing(kind="text", reason=DISPLACED, name=d.title) for d in work.displaced]
 
