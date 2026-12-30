@@ -208,7 +208,7 @@ def build_db_maintenance(settings: Settings | None = None, *, repo=None):
     sweep = build_photo_sweep(settings, store=photos)
     return ReindexDocuments(repo), BackupDatabase(
         repo,
-        shelf=BackupShelf(),  # 사본 옆 파일·사진 창고·보관 정리 (ADR 0139)
+        shelf=BackupShelf(clock=system.utc_now),  # 사본 옆 파일·사진 창고·보관 정리 (ADR 0139)
         clock=system.local_now,
         extra_files=[*_korail_web_backup_files(settings), *_form_template_backup_files(settings)],
         photos=photos,  # 현황 사진(ADR 0086): 창고 photos/ + 사본별 목록

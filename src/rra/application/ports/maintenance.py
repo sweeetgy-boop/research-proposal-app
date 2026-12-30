@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, NamedTuple, Protocol, runtime_checkable
 
 from rra.domain.models import Document
 
@@ -60,6 +60,14 @@ class RunArchivePort(Protocol):
         ...
 
 
+class StoredCopy(NamedTuple):
+    """창고에 사진 하나를 둔 결과."""
+
+    copied: bool
+    bytes: int  # 창고 파일의 크기
+    doubtful: bool = False  # 창고 것이 사진 기록(`<id>.json`)과 맞지 않는다
+
+
 @runtime_checkable
 class BackupShelfPort(Protocol):
     """사본 폴더의 파일 일 (ADR 0139) — 옆 파일·사진 창고·보관 정리. 구현은
@@ -78,11 +86,14 @@ class BackupShelfPort(Protocol):
         ...
 
     def open_store(self, store: Path) -> None:
-        """사진 창고 폴더를 만든다(있으면 그대로). 권한은 늘 700."""
+        """사진 창고 폴더를 만든다(있으면 그대로). 권한은 늘 700. 앞선 백업이 끊기며 남긴
+        조각을 치운다(방금 생긴 것은 둔다)."""
         ...
 
-    def add_photo(self, store: Path, rel: str, src: Path) -> tuple[bool, int]:
-        """창고에 없으면 복사한다(폴더 700, 파일 600). (새로 복사했는가, 창고 파일의 바이트)."""
+    def add_photo(self, store: Path, rel: str, src: Path) -> StoredCopy:
+        """창고에 없으면 복사한다(폴더 700, 파일 600). 이미 있으면
+        `backup_archive.stored_photo_action` 이 정한 대로 — 끊긴 것만 원본으로 덮는다. 끝까지 된
+        것만 제 이름을 얻고, 원본이 없어진 창고 사진은 건드리지 않는다."""
         ...
 
     def write_listing(self, listing: Path, rows: Sequence[tuple[str, int]]) -> None:
@@ -118,6 +129,14 @@ class BackupRestorePort(Protocol):
 
     def size_of(self, path: Path) -> int | None:
         """일반 파일의 바이트 수. 없거나 링크·폴더면 None."""
+        ...
+
+    def read_record(self, path: Path) -> bytes | None:
+        """사진 옆 기록(`<id>.json`)의 글. 없거나 링크이거나 기록으로 보기엔 크면 None."""
+        ...
+
+    def sha256_of(self, path: Path) -> str:
+        """파일 내용의 지문 (링크 거절)."""
         ...
 
     def prepare(self, to: Path) -> None:

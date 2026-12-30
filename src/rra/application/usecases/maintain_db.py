@@ -23,6 +23,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -45,6 +46,9 @@ from rra.domain.rules.backup_archive import (
     inside_store,
     listing_file,
     notifications_file,
+    photo_record,
+    record_beside,
+    restorable,
     runs_file,
     safe_relpath,
     sidecar,
@@ -228,22 +232,24 @@ class BackupDatabase:
         )
 
     def _copy_photos(self, path: Path, photos: PhotoStorePort) -> tuple[Path, dict[str, int]]:
-        """제안서 사진 파일을 창고(사본 폴더의 photos/)에 같은 상대 경로로, 없는 것만 복사하고 이
-        사본의
-        목록(상대 경로·크기)을 남긴다. 사진 파일은 바뀌지 않으므로 날마다 통째로 복사하지 않는다."""
+        """제안서 사진 파일을 창고(사본 폴더의 photos/)에 같은 상대 경로로, 없거나 끊긴 것만
+        복사하고 이 사본의 목록(상대 경로·크기)을 남긴다. 사진 파일은 바뀌지 않으므로 날마다
+        통째로 복사하지 않는다."""
         store = path.parent / PHOTO_STORE
         self.shelf.open_store(store)
         rows: list[tuple[str, int]] = []
-        copied = 0
+        copied = doubtful = 0
         for rel, src in photos.backup_files():
             if not inside_store(rel):
                 continue
-            new, size = self.shelf.add_photo(store, rel, src)
-            copied += new
-            rows.append((rel, size))
+            kept = self.shelf.add_photo(store, rel, src)
+            copied += kept.copied
+            doubtful += kept.doubtful
+            rows.append((rel, kept.bytes))
         listing = path.parent / listing_file(path.stem)
         self.shelf.write_listing(listing, rows)
-        return listing, {"copied": copied, "files": len(rows)}
+        count = {"copied": copied, "files": len(rows)}
+        return listing, count | ({"doubtful": doubtful} if doubtful else {})
 
     def _prune_photos(self, folder: Path) -> int:
         """남은 사본 목록 어디에도 없는 창고 파일을 지운다 (7벌 동안은 지운 제안서의 사진도
@@ -275,7 +281,7 @@ class RestoreReport:
     db: Path
     tables: dict[str, int] = field(default_factory=dict)  # 표별 행 수
     runs: dict[str, int] = field(default_factory=dict)  # {"runs", "files", "bytes"}
-    photos: dict[str, int] = field(default_factory=dict)  # {"files", "bytes", "missing"}
+    photos: dict[str, int] = field(default_factory=dict)  # files·bytes·missing·short·larger·damaged
     notifications: dict[str, int] = field(default_factory=dict)  # {"files", "bytes"} (ADR 0093)
     # 기능 데이터 묶음(ADR 0102): {이름: {"files", "bytes"}} — 그 묶음이 없던 사본이면 비어 있다
     features: dict[str, dict[str, int]] = field(default_factory=dict)
@@ -283,8 +289,9 @@ class RestoreReport:
 
     @property
     def complete(self) -> bool:
-        """run 묶음이 있었고 사진 목록의 파일이 모두 되살아났는지."""
-        return bool(self.runs) and not self.photos.get("missing", 0)
+        """run 묶음이 있었고 사진 목록의 파일이 모두 온전히 되살아났는지."""
+        lost = sum(self.photos.get(state, 0) for state in ("missing", "short", "damaged"))
+        return bool(self.runs) and not lost
 
 
 class RestoreBackup:
@@ -361,14 +368,19 @@ class RestoreBackup:
         )
 
     def _restore_photos(self, listing: Path, store: Path, dest: Path) -> dict[str, int]:
-        files = size = missing = 0
+        size = 0
+        count = {"ok": 0, "missing": 0, "short": 0, "larger": 0, "damaged": 0}
         for rel, expected in self.files.read_listing(listing):
             if not safe_relpath(rel):
                 raise ArchiveRejected("unsafe_path")
             src = store / rel
-            if self.files.size_of(src) != expected:
-                missing += 1
-                continue
-            size += self.files.copy_file(src, dest / rel)
-            files += 1
-        return {"files": files, "bytes": size, "missing": missing}
+            beside = record_beside(rel)
+            record = photo_record(self.files.read_record(store / beside)) if beside else None
+            state = restorable(
+                self.files.size_of(src), expected, record, partial(self.files.sha256_of, src)
+            )
+            count[state] += 1
+            if state in ("ok", "larger", "damaged"):
+                size += self.files.copy_file(src, dest / rel)
+        files = count.pop("ok") + count["larger"] + count["damaged"]
+        return {"files": files, "bytes": size, **count}

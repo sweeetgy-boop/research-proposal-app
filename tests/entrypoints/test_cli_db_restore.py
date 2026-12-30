@@ -1,8 +1,10 @@
 """`rra db backup` → `rra db restore` (ADR 0087) — 명령 출력·종료 코드·덮어쓰기 거절."""
 
+import json
 import sqlite3
 from pathlib import Path
 
+from rra.adapters.runs.archive import TarRunArchive
 from rra.entrypoints import cli
 from rra.settings import Settings
 from tests.ids import new_notification_id
@@ -159,3 +161,41 @@ def test_feature_archive_lines_show_the_label(capsys):
     cli._print_feature_archives({"shares": {"files": 3, "bytes": 1200}})
     out = capsys.readouterr().out
     assert out == "  공유·의견: 파일 3개, 1,200바이트\n" and "shares" not in out
+
+
+def test_restore_warns_about_photos_of_another_size_and_goes_on(monkeypatch, capsys, tmp_path):
+    """목록과 크기가 다른 사진 (ADR 0139) — 작으면(끊긴 것) 빼고 종료 코드 1, 크면 되살리고 0."""
+    monkeypatch.setattr(
+        "rra.composition.load_settings",
+        lambda: Settings(_env_file=None, data_dir=tmp_path / "data", runs_dir=tmp_path / "runs"),
+    )
+    folder, stem = tmp_path / "bk", "rra-20261201-033000"
+    (folder / "photos").mkdir(parents=True)
+    sqlite3.connect(folder / f"{stem}.sqlite").execute("CREATE TABLE t (x)").connection.close()
+    (tmp_path / "runs/local/r1").mkdir(parents=True)
+    (tmp_path / "runs/local/r1/state.json").write_text("{}")
+    TarRunArchive(tmp_path / "runs").pack(folder / f"{stem}.runs.tar.gz")
+    rows = [{"path": "a.jpg", "bytes": 3}]
+    (folder / f"{stem}.photos.json").write_text(json.dumps({"files": rows}))
+
+    def restore(body: bytes, to: str):
+        (folder / "photos/a.jpg").write_bytes(body)
+        source = str(folder / f"{stem}.sqlite")
+        code = cli.main(["db", "restore", "--from", source, "--to", str(tmp_path / to)])
+        said = capsys.readouterr()
+        return code, said.out, said.err
+
+    code, out, err = restore(b"abc", "same")
+    assert code == cli.EXIT_OK and "사진: 1장" in out and err == ""
+    code, out, err = restore(b"a", "short")
+    assert code == cli.EXIT_ERROR and "사진: 0장" in out and "창고에 없음" not in out
+    assert "크기가 다른 사진 1장" in err and "되살리지 않았습니다" in err
+    assert (tmp_path / "short/runs/local/r1/state.json").exists()  # 복원은 계속한다
+    code, out, err = restore(b"abcdef", "larger")
+    assert code == cli.EXIT_OK and "사진: 1장" in out
+    assert "크기가 다른 사진 1장" in err and "되살렸습니다" in err
+    truth = {"bytes": 3, "sha256": "a" * 64}
+    (folder / "photos/a.json").write_text(json.dumps(truth))
+    code, out, err = restore(b"abc", "damaged")
+    assert code == cli.EXIT_ERROR and "사진: 1장" in out
+    assert "내용이 다른 사진 1장" in err and "확인해 주십시오" in err

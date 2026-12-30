@@ -45,6 +45,9 @@ ROUTES = {
     ("DELETE", "/v1/editor/{ref}/working"),
     ("POST", "/v1/editor/{ref}/versions"),
     ("POST", "/v1/editor/{ref}/restore"),
+    # 고른 문단을 AI 로 고치기 (ADR 0134) — 시험은 test_editor_rewrite_api.py
+    ("GET", "/v1/editor/ai/actions"),
+    ("POST", "/v1/editor/{ref}/ai/rewrite"),
 }
 
 
@@ -121,7 +124,9 @@ def test_routes_are_plain_calls(app):
     for method, path in ROUTES:
         if method == "POST":
             real = path.replace("{ref}", "20260101000000-aaaaaaaa")
-            assert guest_cap.is_plain_post(real) and not guest_cap.is_ai_call("POST", real)
+            ai = "/ai/" in path
+            assert guest_cap.is_ai_call("POST", real) is ai
+            assert guest_cap.is_plain_post(real) is not ai
 
 
 def test_unknown_document_kind_in_the_settings_is_refused(tmp_path):
@@ -604,7 +609,7 @@ async def test_shared_reader_gets_nothing_from_the_editor(people):  # noqa: F811
     from tests.entrypoints.shared_crawl import crawl
 
     replies = await crawl(people.app, people.b, people.hb, ids)
-    mine = [r for r in replies if r.path.startswith("/v1/editor")]
+    mine = [r for r in replies if r.path.startswith("/v1/editor/{ref}")]
     assert mine and {r.status for r in mine} <= {404, 422}
     assert leaks(replies, m, secrets) == []
 

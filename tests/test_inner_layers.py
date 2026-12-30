@@ -2,7 +2,9 @@
 
 import-linter 는 어떤 모듈을 부르는지만 본다. `pathlib`·`datetime` 은 값(경로·날짜)으로 쓰므로
 막을 수 없어, 여기서 구문 트리로 부르는 것까지 본다 — 별칭(`import x as y`),
-기본값(`clock=datetime.now`), `from x import y`, 변수에 담아 쓰는 것, `getattr` 의 이름 글자도.
+기본값(`clock=datetime.now`), `from x import y`, 변수에 담아 쓰는 것, 다른 모듈을 거친 것
+(`pathlib.os`), `getattr` 의 이름 글자도. 실수로 나올 꼴을 잡는 것이고, 일부러 숨긴 꼴(글자를 이어
+붙인 이름, `type(x)` 로 얻은 클래스, 함수를 거쳐 받은 모듈 …)까지 막지는 않는다.
 
 봐주는 파일 목록은 없다. 걸리면 포트로 옮긴다(시각·번호는 `application/ports/clock`).
 """
@@ -10,7 +12,10 @@ import-linter 는 어떤 모듈을 부르는지만 본다. `pathlib`·`datetime`
 from __future__ import annotations
 
 import ast
+import functools
+import importlib
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
@@ -20,7 +25,8 @@ SRC = Path(__file__).parents[1] / "src" / "rra"
 # 프로세스·시각·임의 번호를 다루는 것(os·shutil·io·secrets·uuid·subprocess·yaml …)은 넣지 않는다.
 PURE = {
     "__future__", "calendar", "collections", "contextlib", "copy", "dataclasses", "datetime",
-    "decimal", "difflib", "enum", "hashlib", "hmac", "html", "ipaddress", "itertools", "json",
+    "decimal", "difflib", "enum", "fractions", "functools", "hashlib", "hmac", "html",
+    "ipaddress", "itertools", "json",
     "math", "pathlib", "pydantic", "pydantic_core", "random", "re", "statistics", "typing",
     "unicodedata",
 }  # fmt: skip
@@ -42,9 +48,17 @@ TOUCHES = {
     "iterdir", "glob", "rglob", "walk", "exists", "is_file", "is_dir", "is_symlink", "is_mount",
     "is_socket", "is_fifo", "is_block_device", "is_char_device", "is_junction", "stat", "lstat",
     "chmod", "lchmod", "symlink_to", "hardlink_to", "readlink", "samefile", "expanduser", "cwd",
-    "home",
+    "home", "rename",
 }  # fmt: skip
-ASYNC_IO = ("create_subprocess", "open_", "start_", "create_connection", "create_server")
+PATH_METHODS = {"open", "rename", "replace", "resolve", "absolute", "owner", "group"}
+ASYNC_IO = (
+    "subprocess",
+    "create_subprocess",
+    "open_",
+    "start_",
+    "create_connection",
+    "create_server",
+)
 
 
 def _dotted(node: ast.expr, names: dict[str, str]) -> str:
@@ -54,6 +68,8 @@ def _dotted(node: ast.expr, names: dict[str, str]) -> str:
     if isinstance(node, ast.Attribute):
         head = _dotted(node.value, names)
         return f"{head}.{node.attr}" if head else ""
+    if isinstance(node, ast.NamedExpr):  # (t := time).time()
+        return _dotted(node.value, names)
     return ""
 
 
@@ -70,15 +86,52 @@ def _names(tree: ast.AST) -> dict[str, str]:
                 names[a.asname or a.name] = f"{node.module}.{a.name}"
     for _ in range(3):  # when = datetime → when.now  (담아 둔 것을 다시 담은 것까지)
         for node in ast.walk(tree):
-            if isinstance(node, ast.Assign) and (found := _dotted(node.value, names)):
-                names.update({t.id: found for t in node.targets if isinstance(t, ast.Name)})
+            for target, value in _bound(node):
+                if found := _dotted(value, names):
+                    names[target] = found
     return names
+
+
+def _bound(node: ast.AST) -> list[tuple[str, ast.expr]]:
+    """이름에 담는 모든 꼴 — `a = b = x`, `a, b = x, y`, `a: T = x`, `(a := x)`, 인자의 기본값."""
+    pairs: list[tuple[ast.expr, ast.expr | None]] = []
+    if isinstance(node, ast.Assign):
+        pairs = [(t, node.value) for t in node.targets]
+    elif isinstance(node, ast.AnnAssign | ast.NamedExpr):
+        pairs = [(node.target, node.value)]
+    elif isinstance(node, ast.arguments):
+        plain = [*node.posonlyargs, *node.args]
+        given = list(zip(reversed(plain), reversed(node.defaults), strict=False))
+        given += zip(node.kwonlyargs, node.kw_defaults, strict=True)
+        return [(arg.arg, value) for arg, value in given if value is not None]
+    out: list[tuple[str, ast.expr]] = []
+    while pairs:
+        target, value = pairs.pop()
+        if isinstance(target, ast.Name) and value is not None:
+            out.append((target.id, value))
+        elif isinstance(target, ast.Tuple | ast.List) and isinstance(value, ast.Tuple | ast.List):
+            pairs += zip(target.elts, value.elts, strict=False)
+    return out
+
+
+@functools.cache
+def _borrowed(module: str, name: str) -> bool:
+    """남의 모듈을 거쳐 얻는 것인가 — `pathlib.os`·`logging.time`. 제 하위 모듈은 아니다."""
+    found = getattr(importlib.import_module(module), name, None)
+    own = isinstance(found, ModuleType) and found.__name__.startswith(f"{module}.")
+    return isinstance(found, ModuleType) and not own
 
 
 def _bad_name(dotted: str) -> bool:
     head, _, rest = dotted.partition(".")
     if dotted in NOW:
         return True
+    if rest and head in PURE | {"asyncio", "logging", "weakref"}:
+        if _borrowed(head, rest.split(".")[0]):
+            return True
+    if head == "pathlib":  # Path.open 을 부르지 않고 넘긴 것
+        kind, _, method = rest.partition(".")
+        return not kind.startswith("Pure") and method in PATH_METHODS
     if head == "time":
         return bool(rest) and dotted not in ELAPSED
     if head == "random":  # 씨앗을 받은 Random 만 (아래에서 인자를 본다)
@@ -95,29 +148,70 @@ def _bad_call(node: ast.Call, names: dict[str, str]) -> bool:
     args = len(node.args) + len(node.keywords)
     if dotted == "random.Random":
         first = [*node.args, *(k.value for k in node.keywords)][:1]
-        return not first or (isinstance(first[0], ast.Constant) and first[0].value is None)
+        starred = any(isinstance(a, ast.Starred) for a in first)  # Random(*[])
+        return (
+            not first or starred or (isinstance(first[0], ast.Constant) and first[0].value is None)
+        )
     if isinstance(node.func, ast.Name) and node.func.id == "getattr" and len(node.args) > 1:
         name = node.args[1]
         return isinstance(name, ast.Constant) and name.value in TOUCHES | {"open", "now", "today"}
     if not isinstance(node.func, ast.Attribute):
         return False
     match node.func.attr:
-        case "open" | "rename":
+        case "open":
             return True
         case "resolve" | "absolute" | "owner":  # 인자 없는 것은 Path 의 것
             return args == 0
         case "replace":  # str.replace 는 인자 둘, datetime.replace 는 이름 붙은 인자
             one = len(node.args) == 1 and not isinstance(node.args[0], ast.Starred)
-            return one and not node.keywords
-        case "astimezone":  # 인자가 없으면 서버의 시간대를 읽는다
-            return args == 0
+            return (one and not node.keywords) or any(k.arg == "target" for k in node.keywords)
+        case "astimezone":  # 인자가 없거나 None 이면 서버의 시간대를 읽는다
+            given = [*node.args, *(k.value for k in node.keywords)]
+            return all(isinstance(a, ast.Constant) and a.value is None for a in given)
+        case "timestamp":  # 시간대 없는 시각을 초로 바꾸면 서버의 시간대를 읽는다
+            return not _aware(node.func.value, names)
     return False
+
+
+def _aware(node: ast.expr, names: dict[str, str]) -> bool:
+    """시간대를 그 자리에서 붙인 시각인가 — `datetime(…, tzinfo=UTC)`·`.replace(tzinfo=UTC)`·
+    `.astimezone(UTC)`. 변수나 `strptime` 은 글만 보고 알 수 없으니 붙인 뒤에 쓰게 한다."""
+    if not isinstance(node, ast.Call):
+        return False
+    zone = [k.value for k in node.keywords if k.arg in ("tzinfo", "tz")]
+    if _dotted(node.func, names) == "datetime.datetime":
+        zone += node.args[7:8]
+    elif not isinstance(node.func, ast.Attribute) or node.func.attr not in (
+        "replace",
+        "astimezone",
+    ):
+        return False
+    elif node.func.attr == "astimezone":
+        zone += node.args
+    return any(not (isinstance(z, ast.Constant) and z.value is None) for z in zone)
+
+
+def _conditions(tree: ast.AST) -> set[int]:
+    """참·거짓으로만 쓰는 자리 — 여기의 `state.open` 은 파일을 여는 것이 아니라 값이다."""
+    found: list[ast.expr] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.If | ast.IfExp | ast.While | ast.Assert):
+            found.append(node.test)
+        elif isinstance(node, ast.comprehension):
+            found += node.ifs
+        elif isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+            found.append(node.operand)
+    for node in found:  # 늘어나는 목록을 그대로 돈다
+        if isinstance(node, ast.BoolOp):
+            found += node.values
+    return {id(node) for node in found}
 
 
 def touches(source: str, layer: str) -> list[str]:
     """그 층에서 하면 안 되는 일 — `줄: 글`."""
     tree = ast.parse(source)
     names = _names(tree)
+    conditions = _conditions(tree)
     found: list[tuple[int, str]] = []
     for node in ast.walk(tree):
         bad = False
@@ -130,11 +224,16 @@ def touches(source: str, layer: str) -> list[str]:
                 layer == "application"
                 and all(f"{node.module}.{a.name}" in ELAPSED for a in node.names)
             )
-            bad = bad or any(_bad_name(f"{node.module}.{a.name}") for a in node.names)
+            bad = bad or any(
+                a.name == "*" or _bad_name(f"{node.module}.{a.name}") for a in node.names
+            )
         elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
             bad = node.id in BUILTINS and node.id not in names or _bad_name(names.get(node.id, ""))
         elif isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load):
-            bad = node.attr in TOUCHES or _bad_name(_dotted(node, names))
+            bad = node.attr in TOUCHES | {"run_in_executor"} or _bad_name(_dotted(node, names))
+            bad = bad or (node.attr == "open" and id(node) not in conditions)
+            if node.attr in ("now", "utcnow", "today"):  # 넣어 받은 시계(self.now)만 된다
+                bad = not (isinstance(node.value, ast.Name) and node.value.id == "self")
         elif isinstance(node, ast.Call):
             bad = _bad_call(node, names)
         if bad:
@@ -216,6 +315,41 @@ import asyncio; asyncio.create_subprocess_exec("ls")
 from asyncio import create_subprocess_exec
 import logging; logging.FileHandler("a")
 from logging import FileHandler
+from datetime import date, datetime; a, b = date, datetime; x = b.fromtimestamp(0)
+import random; pick: object = random; x = pick.random()
+import time; x = (t := time).time()
+import random; f = lambda r=random: r.random()
+import random; f = lambda *, r=random: r.random()
+def f(a, when=__import__): return when
+from datetime import *
+from pathlib import *
+from rra.domain.models import *
+from pathlib import Path; f = map(Path.open, [])
+from pathlib import Path; f = Path.rename
+from pathlib import Path; Path("a").replace(target="b")
+def f(at): return at.astimezone(None)
+def f(at): return at.astimezone(tz=None)
+from datetime import datetime; x = datetime(2026, 1, 1).timestamp()
+from datetime import datetime; x = datetime(2026, 1, 1, tzinfo=None).timestamp()
+import pathlib; x = pathlib.os.getcwd()
+from pathlib import os
+import contextlib; x = contextlib.os
+import calendar; x = calendar.datetime
+import logging; x = logging.time
+def f(loop, fn): return loop.run_in_executor(None, fn)
+import asyncio; x = asyncio.subprocess
+from asyncio import subprocess
+def f(row): return row.now()
+def f(self): return self.clock.today()
+f = lambda when: when.now
+from datetime import datetime; x = datetime.strptime("2026", "%Y").timestamp()
+from datetime import datetime; x = datetime.fromisoformat("2026-12-30").timestamp()
+from datetime import datetime; d = datetime(2026, 1, 1); x = d.timestamp()
+def f(at): return at.replace(tzinfo=None).timestamp()
+f = lambda p: p.rename
+f = lambda p: p.open
+def f(p): return p.open if p else None
+import random; x = random.Random(*[])
 """.strip().splitlines()
 
 FINE = """
@@ -231,6 +365,15 @@ x = "a-b".replace(*("-", ""))
 import re; x = re.match("a", "a").group()
 f = lambda self: self.now()
 f = lambda job, rows: job.resolve(rows)
+f = lambda state: 1 if state.open else 2
+def f(a, b): return [c for c in a if b and not c.open]
+from datetime import UTC; f = lambda at: at.astimezone(UTC).timestamp()
+from datetime import UTC; f = lambda at: at.replace(tzinfo=UTC).timestamp()
+from datetime import UTC, datetime; x = datetime(2026, 1, 1, tzinfo=UTC).timestamp()
+import collections; x = collections.abc.Sequence
+from dataclasses import replace; f = lambda row: replace(row, target=1)
+from pathlib import PurePosixPath; f = PurePosixPath.with_name
+a, b = 1, 2
 """.strip().splitlines()
 
 

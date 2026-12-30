@@ -112,7 +112,14 @@ async def test_restore_reproduces_db_runs_and_photos_from_one_copy(tmp_path):
     assert got.complete
     assert got.tables == {"documents": 3}
     assert got.runs == {"runs": 1, "files": 2, "bytes": got.runs["bytes"]}
-    assert got.photos == {"files": 1, "bytes": 12, "missing": 0}
+    assert got.photos == {
+        "files": 1,
+        "bytes": 12,
+        "missing": 0,
+        "short": 0,
+        "larger": 0,
+        "damaged": 0,
+    }
 
     # run 기록이 가리키는 사진이 제자리에 있다
     request = json.loads((to / "runs/local/r1/request.json").read_text())
