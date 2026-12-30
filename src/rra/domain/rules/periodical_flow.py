@@ -1,0 +1,264 @@
+"""정기 보고서의 흐름 (ADR 0147) — 누가 무엇을, 지금 어디까지, 확정할 수 있는가. 순수 함수."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import date
+from typing import Literal
+
+from rra.domain.models.periodical import DEFAULT_COVER, Issue, NewsItem, Overflow, Problem
+from rra.domain.models.periodical_content import Content, MonthlyContent, WeeklyContent
+from rra.domain.models.periodical_settings import PeriodicalSettings
+from rra.domain.models.principal import Principal
+from rra.domain.rules import periodical_layout as layout
+from rra.domain.rules import periodical_text as texts
+
+Action = Literal["see_fixed", "see_draft", "make"]
+_MAKERS = ("staff", "admin")
+_ALLOWED: dict[Action, tuple[str, ...]] = {
+    "see_fixed": ("guest", *_MAKERS),
+    "see_draft": _MAKERS,
+    "make": _MAKERS,  # 만들기·고치기·확정·다시 고치기
+}
+
+FIXED = "확정한 호입니다. 고치려면 [다시 고치기]를 눌러 주십시오."
+NOT_FIXED = "아직 확정하지 않은 호입니다."
+NO_PICKS = "먼저 소식을 골라 주십시오."
+UNKNOWN_PICK = "이 호에 없는 소식입니다. 화면을 새로 고쳐 주십시오."
+NO_TOPIC = "먼저 표지 주제를 골라 주십시오."
+NO_PICTURES_LEFT = (
+    "이 호에서 그릴 수 있는 {max}장을 모두 그렸습니다. 그린 그림이나 기본 표지를 골라 주십시오."
+)
+
+
+def allows(who: Principal, action: Action) -> bool:
+    return who.kind in _ALLOWED[action]
+
+
+@dataclass(frozen=True)
+class Step:
+    key: str
+    label: str
+    state: Literal["done", "now", "todo"]
+
+
+_STEPS = (
+    ("period", "기간 고르기"),
+    ("find", "자료 찾기"),
+    ("pick", "소식 고르기"),
+    ("cover", "표지 고르기"),
+    ("edit", "고치기"),
+    ("fix", "확정하고 발행"),
+)
+_MONTHLY = {"find": "주간호 모으기", "pick": "핵심과 심층 주제 고르기"}
+
+
+def steps(issue: Issue) -> list[Step]:
+    """여섯 단계 — 저장하지 않고 내용에서 안다. 하지 않은 첫 단계가 '지금'이다."""
+    plan = issue.plan
+    names = [(k, _MONTHLY.get(k, x) if issue.kind == "monthly" else x) for k, x in _STEPS]
+    done = {
+        "period": True,
+        "find": bool(issue.found_at),
+        "pick": bool(plan and plan.picks and plan.topic)
+        if issue.kind == "monthly"
+        else bool(issue.picks),
+        "cover": bool(issue.cover.image and issue.cover.title),
+        "edit": issue.content is not None and not text_problems(issue),
+        "fix": issue.status == "fixed",
+    }
+    if done["fix"]:
+        return [Step(k, label, "done") for k, label in names]
+    now = next((k for k, _ in names if not done[k]), "fix")
+    return [
+        Step(k, label, "now" if k == now else "done" if done[k] else "todo") for k, label in names
+    ]
+
+
+def pictures_left(issue: Issue, cfg: PeriodicalSettings) -> int:
+    return max(0, cfg.cover.max_images - issue.cover.drawn)
+
+
+def cost(issue: Issue) -> tuple[float, int]:
+    """(지금까지 든 표지 비용, 단가를 몰라 넣지 못한 장수)."""
+    known = [i.cost_usd for i in issue.cover.images if i.cost_usd is not None]
+    return round(sum(known), 4), issue.cover.drawn - len(known)
+
+
+def picked(issue: Issue) -> list[NewsItem]:
+    """고른 차례대로 — 글의 바탕으로 쓸 수 있는 소식."""
+    order = {i: n for n, i in enumerate(issue.picks)}
+    return sorted((i for i in issue.items if i.id in order), key=lambda i: order[i.id])
+
+
+def next_number(taken: Mapping[int, str], issue_id: str) -> int:
+    """이 호의 호수 — 이미 잡은 번호가 있으면 그것, 없으면 가장 큰 번호의 다음."""
+    own = [n for n, owner in taken.items() if owner == issue_id]
+    return min(own) if own else max(taken, default=0) + 1
+
+
+def default_picks(issue: Issue, cfg: PeriodicalSettings) -> list[str]:
+    """사람이 고르기 전의 기본 선택 — 갈래를 돌아가며 요약이 있는 새 소식부터."""
+    lanes = [
+        sorted(
+            (i for i in issue.items if i.lane == lane.id and i.summary),
+            key=lambda i: (bool(i.facts), i.published.value or date.min),
+            reverse=True,
+        )
+        for lane in cfg.lanes
+    ]
+    turn = [
+        row[n].id for n in range(max(map(len, lanes), default=0)) for row in lanes if n < len(row)
+    ]
+    return turn[: cfg.find.default_picks]
+
+
+# ── 확정할 수 있는가 ─────────────────────────────────────
+class _Problems:
+    def __init__(self, names: Mapping[str, str]):
+        self.names = names
+        self.found: list[Problem] = []
+
+    def add(self, code: str, slot: str, text: str) -> None:
+        if not any(p.code == code and p.slot == slot for p in self.found):
+            name = self.names.get(slot, "")
+            self.found.append(Problem(code=code, slot=slot, label=name, text=text.format(at=name)))
+
+    def need(self, slot: str, value: object) -> None:
+        if not value:
+            self.add("empty", slot, "{at}: 비어 있습니다.")
+
+
+def text_problems(issue: Issue) -> list[Problem]:
+    """글에서 확정을 막는 것 — 출처 없음, 빈 자리, 확인하지 않은 제안. 수와 조건은
+    `periodical_text.recheck` 가 본다."""
+    content = issue.content
+    if content is None:
+        return [Problem(code="no_content", text="아직 글을 쓰지 않았습니다.")]
+    out = _Problems(layout.slots(content))
+    picks = set(issue.picks)
+    for slot, text, sources in layout.sentences_of(content):
+        if not text:
+            continue
+        if not sources:
+            out.add("no_source", slot, "{at}: 출처 없는 글이 있습니다.")
+        elif not set(sources) <= picks:
+            out.add("dropped_source", slot, "{at}: 지금은 고르지 않은 소식을 가리킵니다.")
+    if not content.highlights:
+        out.add("empty", "page.2", "한눈에 실을 소식이 없습니다.")
+    for h in content.highlights:
+        slot = f"highlights.{h.id}"
+        out.need(slot, h.title.text and h.body)
+        if not (h.figure.measure.value or h.figure.word):
+            out.add("empty_figure", slot, "{at}: 큰 숫자나 낱말이 비어 있습니다.")
+    if isinstance(content, WeeklyContent):
+        lead = content.lead
+        out.need("lead.title", lead.title.text)
+        out.need("lead.body", lead.body)
+        out.need("lead.diagram", lead.diagram)
+        out.need("lead.figure", lead.figure.measure.value or lead.figure.word)
+        out.need("lead.meaning", lead.meaning.sentences)
+    else:
+        deep = content.deep
+        out.need("flow", any(w.lines for w in content.flow.weeks))
+        out.need("deep.title", deep.title.text)
+        out.need("deep.body", deep.body)
+        for stage in deep.stages:
+            out.need(f"deep.stages.{stage.id}", stage.name and stage.cases)
+        if not deep.diagrams:
+            out.add("empty", "page.5", "심층 주제의 도해가 없습니다.")
+        for slot, note in layout.notes_of(deep):
+            if slot != "deep.dark" or note.title.text or note.body:
+                out.need(slot, note.title.text and note.body)
+        for p in content.proposals:
+            out.need(f"proposals.{p.id}", p.title and p.basis and p.work and p.use)
+    for row in content.news:
+        out.need(f"news.{row.id}", row.title.text and row.body)
+    for slot, p in layout.proposals_of(content):
+        if layout.proposal_text(p) and not p.checked:
+            out.add("unchecked", slot, "AI 제안을 아직 확인하지 않았습니다: {at}")
+    return out.found
+
+
+def fix_problems(
+    issue: Issue, cfg: PeriodicalSettings, overflows: Iterable[Overflow] = ()
+) -> list[Problem]:
+    """확정할 수 없는 까닭 모두. 비면 확정할 수 있다."""
+    out = text_problems(issue)
+    base = texts.ground(picked(issue), cfg)
+    skip = {(p.code, p.slot) for p in out} | {
+        ("unknown_source", p.slot) for p in out if p.code == "dropped_source"
+    }
+    out += [
+        p
+        for p in texts.recheck(issue.content, issue.cover, base, cfg)
+        if (p.code, p.slot) not in skip
+    ]
+    if not issue.picks:
+        out.insert(0, Problem(code="no_picks", text=NO_PICKS))
+    if not issue.cover.image:
+        text = "표지 그림을 고르지 않았습니다. 기본 표지를 골라도 됩니다."
+        out.append(Problem(code="no_cover", slot="cover.image", label="표지 그림", text=text))
+    if not issue.cover.title:
+        text = "표지 제목이 비어 있습니다."
+        out.append(Problem(code="no_cover_title", slot="cover.title", label="표지 제목", text=text))
+    return out + overflow_problems(issue, overflows)
+
+
+def advice(issue: Issue, cfg: PeriodicalSettings) -> list[str]:
+    """확정을 막지 않고 담당자에게 알리는 것."""
+    out = []
+    content = issue.content
+    if isinstance(content, MonthlyContent) and content.deep.title.text:
+        if not any(note.limit for _, note in layout.notes_of(content.deep)):
+            out.append(cfg.wording.no_limits)
+    bare = [i for i in picked(issue) if not i.summary]
+    if bare:
+        out.append(f"요약하지 못한 소식 {len(bare)}건은 제목만 보고 씁니다.")
+    return out
+
+
+def overflow_problems(issue: Issue, overflows: Iterable[Overflow]) -> list[Problem]:
+    names = layout.slots(issue.content) if issue.content else {}
+    return [
+        Problem(
+            code="overflow",
+            slot=o.slot,
+            label=names.get(o.slot, ""),
+            text=f"{names.get(o.slot, '글')}: 칸을 넘칩니다. 글을 줄여 주십시오.",
+        )
+        for o in overflows
+    ]
+
+
+def knows_image(issue: Issue, image: str) -> bool:
+    return image in ("", DEFAULT_COVER) or any(i.sha == image for i in issue.cover.images)
+
+
+def reopened(issue: Issue) -> Issue:
+    """같은 호수의 다음 판. 확정본은 그대로 남는다."""
+    return issue.model_copy(
+        update={"status": "draft", "edition": issue.published + 1, "fixed_at": ""}
+    )
+
+
+def clean_picks(issue: Issue, picks: Sequence[str]) -> list[str] | None:
+    """고른 소식 — 겹친 것은 하나로. 이 호에 없는 것이 있으면 None."""
+    have = {i.id for i in issue.items}
+    out = list(dict.fromkeys(picks))
+    return out if set(out) <= have else None
+
+
+def confirmed(issue: Issue, slot: str, checked: bool) -> Content | None:
+    """AI 제안 하나의 확인 표시를 바꾼 내용. 그런 제안이 없거나 비었으면 None."""
+    content = issue.content
+    found = dict(layout.proposals_of(content)).get(slot)
+    if content is None or found is None or not layout.proposal_text(found):
+        return None
+    done = found.model_copy(update={"checked": checked})
+    if isinstance(content, WeeklyContent):
+        lead = content.lead.model_copy(update={"meaning": done})
+        return content.model_copy(update={"lead": lead})
+    rows = [done if p.id == found.id else p for p in content.proposals]
+    return content.model_copy(update={"proposals": rows})

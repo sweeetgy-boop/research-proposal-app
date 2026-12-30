@@ -1,0 +1,29 @@
+"""예약 실행의 기록과 알림 받을 사람 (ADR 0147). 정하는 규칙과 실행은 다른 자리에 있다."""
+
+from __future__ import annotations
+
+from typing import Protocol, runtime_checkable
+
+from rra.domain.models.periodical import ScheduledTry
+
+
+@runtime_checkable
+class PeriodicalSchedulePort(Protocol):
+    """읽지 못하면 `PeriodicalUnreadable` — 해 본 적 없는 것으로 치지 않는다."""
+
+    def tries(self) -> list[ScheduledTry]: ...
+
+    def begin(self, found: ScheduledTry) -> bool:
+        """이 차례를 해 보았다고 적는다. 이미 있으면 적지 않고 False — 두 프로세스가 함께 시작해도
+        하나만 True."""
+        ...
+
+    def finish(self, found: ScheduledTry) -> None:
+        """그 차례의 결과를 고쳐 적는다."""
+        ...
+
+    def watchers(self) -> list[str]:
+        """초안 알림을 켠 사람의 소유자 키. 응답과 로그에 내지 않는다."""
+        ...
+
+    def watch(self, owner: str, on: bool) -> None: ...
