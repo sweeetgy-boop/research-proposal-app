@@ -13,6 +13,7 @@ from rra.domain.models.periodical_content import Content, MonthlyContent, Weekly
 from rra.domain.models.periodical_settings import PeriodicalSettings
 from rra.domain.models.periodical_sheet import PeriodicalSheet
 from rra.domain.models.principal import Principal
+from rra.domain.rules import periodical_compare as compare
 from rra.domain.rules import periodical_items as found_items
 from rra.domain.rules import periodical_layout as layout
 from rra.domain.rules import periodical_month as month
@@ -205,7 +206,7 @@ def fix_problems(
         for slot, text in month.misplaced(issue.content, issue, base.items):
             told = texts.problem("week", slot, text)
             out.append(told.model_copy(update={"label": names.get(slot, "한 달의 흐름")}))
-    out += title_problems(issue)
+    out += title_problems(issue) + compare.problems(issue, base, cfg)
     if not issue.picks:
         out.insert(0, Problem(code="no_picks", text=NO_PICKS))
     if not issue.cover.image:

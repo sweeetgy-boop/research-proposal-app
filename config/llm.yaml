@@ -162,6 +162,10 @@ stages:
   # 고친 문단을 원래 글과 견주기 (editor.yaml ai.compare, ADR 0145) = 이름표 fast. 로컬이 대신하지 않는다.
   # 사람이 화면에서 기다리므로 짧게 — 넘으면 규칙이 찾은 것을 모두 보인다
   editor_compare: {provider: gemini, tier: fast, max_tokens: 4000, wait: {seconds: 25, retries: 0}}
+  # 정기 보고서의 글을 자료와 견주기와, 다르다고 한 글을 한 번 다시 쓰기 (periodicals.yaml compare, ADR 0147)
+  # = 이름표 main. 로컬이 대신하지 않는다 — 답이 없으면 "견주지 못함" 이고 사람이 확인한다
+  periodical_compare: {provider: gemini, max_tokens: 12000, wait: {seconds: 90, retries: 1}}
+  periodical_rewrite: {provider: gemini, max_tokens: 6000, wait: {seconds: 60, retries: 1}}
   # [G] 그림 명세·기법 고르기·[말로 고치기] = 가벼운 이름표, 실패하면 main, 그래도 실패하면 아래 figures(로컬)
   figure_spec:
     provider: gemini

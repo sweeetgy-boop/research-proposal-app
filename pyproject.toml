@@ -556,6 +556,33 @@ forbidden_modules = ["rra.application.usecases", "rra.application.services.run_m
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
+name = "periodical compare rules are pure — no I/O, no clock, no AI"
+type = "forbidden"
+source_modules = ["rra.domain.rules.periodical_compare"]
+forbidden_modules = ["os", "shutil", "tempfile", "yaml", "random", "secrets", "time", "logging",
+                     "httpx"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "periodical compare knows only its ports — no store, no other use case"
+type = "forbidden"
+source_modules = ["rra.application.services.periodical_compare",
+                  "rra.application.usecases.rewrite_periodical_texts",
+                  "rra.application.ports.periodical_rewrite"]
+forbidden_modules = ["rra.application.usecases.compare_sentences",
+                     "rra.application.usecases.rewrite_passage",
+                     "rra.application.services.periodical_desk",
+                     "rra.application.services.run_manager",
+                     "rra.application.services.project_manager",
+                     "rra.application.ports.llm", "rra.application.ports.repository",
+                     "rra.application.ports.run_store", "rra.application.ports.live_search",
+                     "rra.application.ports.periodical_store",
+                     "rra.application.ports.periodical_source",
+                     "rra.domain.models.run", "rra.domain.models.project", "os", "shutil",
+                     "tempfile", "yaml", "time", "secrets", "httpx"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
 name = "periodical store never reaches AI, HTTP or rendering"
 type = "forbidden"
 source_modules = ["rra.adapters.periodicals"]

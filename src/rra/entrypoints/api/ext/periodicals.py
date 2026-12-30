@@ -10,10 +10,10 @@
 만들기 — 사번 계정만(관리자 토큰은 보기만). AI·검색·그림을 부르는 것은 `/ai/` 아래이고
 202 로 바로 돌아온다
 - POST /v1/periodicals `{kind, day}`
-- POST /v1/periodicals/{id}/ai/find|plan|write|topics|cover
+- POST /v1/periodicals/{id}/ai/find|plan|write|topics|cover|compare
 - POST /v1/periodicals/{id}/ai/items                직접 넣는 자료 한 건(끝날 때까지 기다린다)
 - PUT · DELETE /v1/periodicals/{id}/items/{item}   출처 제목 고치기 · 직접 넣은 자료 빼기
-- PUT  /v1/periodicals/{id}/picks|weeks|plan|cover|content · /proposals
+- PUT  /v1/periodicals/{id}/picks|weeks|plan|cover|content · /proposals · /compared
 - GET  /v1/periodicals/{id}/progress · POST …/stop
 - POST /v1/periodicals/{id}/check|fix|reopen        확정 = 발행
 
@@ -139,6 +139,13 @@ class PeriodicalProposalIn(_Versioned):
     checked: bool
 
 
+class PeriodicalComparedIn(_Versioned):
+    keys: list[Annotated[str, Field(pattern=r"^[0-9a-f]{16}$")]] = Field(
+        min_length=1, max_length=500
+    )
+    checked: bool
+
+
 class PeriodicalEntryIn(_Versioned):
     url: str = Field(max_length=2000)
     title: str = Field(min_length=1, max_length=1000)
@@ -203,6 +210,7 @@ def _maker(prefix: str, issue: Issue, desk: Any, can_make: bool) -> dict[str, An
     for image in cover["images"]:
         image["url"] = _image_url(prefix, issue, image["sha"])
     job = desk.progress(issue.id)
+    rows, left = desk.compared(issue)
     return {
         **_head(prefix, issue),
         "editable": can_make and issue.status == "draft",
@@ -244,6 +252,23 @@ def _maker(prefix: str, issue: Issue, desk: Any, can_make: bool) -> dict[str, An
         "content": issue.content.model_dump(mode="json") if issue.content else None,
         "slots": layout.slots(issue.content) if issue.content else {},
         "problems": [p.model_dump() for p in flow.fix_problems(issue, cfg)],
+        "compare": {
+            "enabled": cfg.compare.enabled,
+            "needed": left,
+            "rows": [
+                {
+                    "key": r.key,
+                    "slot": r.slot,
+                    "label": r.label,
+                    "text": r.text,
+                    "by": r.by,
+                    "state": r.result.state,
+                    "found": [f.model_dump() for f in r.result.found],
+                    "confirmed": r.result.confirmed,
+                }
+                for r in rows
+            ],
+        },
         "advice": flow.advice(issue, cfg),
         "job": _job(job),
         "trust": "untrusted",
@@ -485,6 +510,10 @@ def register(app, ctx) -> None:
     async def periodical_paint(request: Request, issue_id: IssueIdIn) -> dict[str, Any]:
         return begin(request, issue_id, Step("paint"))
 
+    @app.post(f"{base}/{{issue_id}}/ai/compare", status_code=202)
+    async def periodical_compare(request: Request, issue_id: IssueIdIn) -> dict[str, Any]:
+        return begin(request, issue_id, Step("compare"))
+
     @app.post(f"{base}/{{issue_id}}/ai/items", status_code=201)
     async def periodical_enter(
         request: Request, issue_id: IssueIdIn, body: PeriodicalEntryIn
@@ -597,6 +626,15 @@ def register(app, ctx) -> None:
             issue = desk.confirm(
                 owner, issue_id, body.slot, base_version=body.base_version, checked=body.checked
             )
+        return view(issue)
+
+    @app.put(f"{base}/{{issue_id}}/compared")
+    async def periodical_compared(
+        request: Request, issue_id: IssueIdIn, body: PeriodicalComparedIn
+    ) -> dict[str, Any]:
+        owner = maker(request)
+        with told():
+            issue = desk.confirm_compared(owner, issue_id, **body.model_dump())
         return view(issue)
 
     # ── 확정 ─────────────────────────────────────────────

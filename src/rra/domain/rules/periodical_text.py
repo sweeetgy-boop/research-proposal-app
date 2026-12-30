@@ -450,6 +450,9 @@ def _walk(content: Content, do: _Pass) -> Content:
     )
 
 
+Pass, through = _Pass, _walk  # 뜻을 견주는 `periodical_compare` 도 같은 길로 훑는다
+
+
 def _days(do: _Pass, slot: str, lines: Sequence[DayLine]) -> list[DayLine]:
     done = [x.model_copy(update={"text": do.one(slot, x.text)}) for x in lines]
     return [x for x in done if x.text.text]

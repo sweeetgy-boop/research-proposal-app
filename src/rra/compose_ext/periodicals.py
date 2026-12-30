@@ -44,6 +44,7 @@ def build(parts):
         clock=parts.clock,
         today=parts.today,
         new_token=parts.new_token,
+        comparer=outer.comparer(parts, cfg),
     )
 
 
