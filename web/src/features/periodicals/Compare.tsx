@@ -69,7 +69,7 @@ function Finding({ row, items, onGo, children }: { row: CompareRow; items: Item[
       {row.state === "unknown" ? (
         <p>견주지 못했습니다. 원문을 직접 확인해 주십시오.</p>
       ) : row.state === "unread" ? (
-        <p>원문을 다시 읽지 못해 이 요약과만 견주었습니다. 원문을 직접 확인해 주십시오.</p>
+        <p>이 소식은 원문을 다시 읽지 못해 요약과만 견주었습니다. 원문을 직접 확인해 주십시오.</p>
       ) : (
         <ul className="space-y-2" aria-label="다르다고 본 까닭">
           {row.found.map((f, i) => (

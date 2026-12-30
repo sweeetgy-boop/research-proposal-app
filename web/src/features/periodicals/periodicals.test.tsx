@@ -440,7 +440,7 @@ describe("만드는 화면", () => {
     await open({ [url]: { ...comparing([compared("unread", { slot: "items.n1", label: "소식의 요약", text: "지어낸 요약이다", sources: ["n1"] })]), picks: ["n1"] } });
     await go(/확정하고 발행/);
     const box = screen.getByRole("region", { name: "원문과 견주기" });
-    expect(box).toHaveTextContent("원문을 다시 읽지 못해 이 요약과만 견주었습니다. 원문을 직접 확인해 주십시오.");
+    expect(box).toHaveTextContent("이 소식은 원문을 다시 읽지 못해 요약과만 견주었습니다. 원문을 직접 확인해 주십시오.");
     expect(within(box).queryByRole("list", { name: "다르다고 본 까닭" })).toBeNull();
     expect(within(box).queryByRole("button", { name: /다시 견주기/ })).toBeNull();
     await userEvent.click(within(box).getByRole("button", { name: "출처 보기 — 소식의 요약" }));
