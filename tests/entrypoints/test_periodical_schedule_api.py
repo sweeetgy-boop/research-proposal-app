@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import re
+from datetime import date
 
 import pytest
 
 from rra.adapters.periodicals.file_store import FilePeriodicalSchedule
 from rra.composition import build_auth_store, build_scheduled_drafts
 from rra.domain.models.periodical import ScheduledTry
+from rra.domain.rules import periodical_flow as flow
 from rra.domain.rules.auth_policy import run_user, staff_principal
 from rra.entrypoints import cli, cli_periodicals
 from tests.entrypoints.test_api import AUTH
@@ -69,6 +71,22 @@ async def test_the_schedule_shows_the_last_result_in_words(app):
     assert (week["enabled"], week["next_at"]) == (False, None)  # 설정의 예약은 꺼져 있다
     assert week["last"]["result"] == "cost_cap" and "비용" in week["last"]["result_label"]
     assert week["last"]["label"] and month["last"] is None
+
+
+async def test_a_draft_made_by_the_schedule_is_marked_until_it_is_published(app):
+    desk = app.state.api_context.services["periodicals"]
+    issue, _ = desk.open(flow.SCHEDULE_OWNER, "weekly", date(2026, 11, 30))
+    async with client_for(app) as c:
+        h = await staff(c)
+        mine = ok(await c.post(BASE, headers=h, json={"kind": "weekly", "day": "2026-12-07"}), 201)
+        assert mine["scheduled"] is False
+        assert ok(await c.get(f"{BASE}/{issue.id}", headers=h))["scheduled"] is True
+        r = await c.get(BASE, headers=h)
+        marks = {row["id"]: row["scheduled"] for row in ok(r)["issues"]}
+        assert marks == {issue.id: True, mine["id"]: False} and flow.SCHEDULE_OWNER not in {
+            v for row in r.json()["issues"] for v in row.values()
+        }
+    assert not flow.scheduled(issue.model_copy(update={"published": 1}))
 
 
 async def test_switched_off_the_addresses_are_gone(tmp_path):

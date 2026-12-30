@@ -57,6 +57,12 @@ export function pictureOffer({ limits }: About, left: number): string {
   const n = Math.min(limits.pictures_per_round ?? 0, left);
   return n ? `한 번에 ${n}장${limits.picture_usd ? `, 약 ${usd(n * limits.picture_usd)}` : ""}` : "";
 }
+/** 한국 시간으로 — "2031. 3. 17. (월) 05:30". 읽을 수 없으면 빈칸 */
+export function kstTime(at: string | null): string {
+  const day = new Date(at ?? "");
+  if (Number.isNaN(day.getTime())) return "";
+  return day.toLocaleString("ko-KR", { timeZone: "Asia/Seoul", year: "numeric", month: "numeric", day: "numeric", weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+}
 export const usd = (n: number): string => `$${n.toFixed(2)}`;
 
 /** 그 소식에서 확인된 수 — 조건까지 */
@@ -68,13 +74,20 @@ export const factsLine = (item: Item, about: About): string =>
     })
     .join(", ");
 
+/** 직접 넣은 기사의 요약 — 고치지 못하고 빼거나 다시 넣는다. 찾은 소식의 요약은 출처 목록에서 원문을 본다 */
+export const isEntered = (slot: string, code: string, items: Pick<Item, "id" | "origin">[]) =>
+  code.startsWith("compare_") && items.some((i) => i.origin === "entered" && slot === `items.${i.id}`);
 /** 문제의 자리 → 고칠 수 있는 단계 */
-export function stepOfSlot(slot: string, code: string): StepKey {
+export function stepOfSlot(slot: string, code: string, items: Pick<Item, "id" | "origin">[] = []): StepKey {
   if (code === "no_picks") return "pick";
   if (slot.startsWith("cover.")) return "cover";
+  if (isEntered(slot, code, items)) return "find";
   return "edit";
 }
 export const slotId = (slot: string) => `slot-${slot.replace(/[^\w-]/g, "_")}`;
+export const enteredId = (item: string) => slotId(`entered.${item}`);
+/** 그 문제를 고칠 칸의 id */
+export const anchorOf = (slot: string, code: string, items: Pick<Item, "id" | "origin">[] = []) => (isEntered(slot, code, items) ? enteredId(slot.slice("items.".length)) : slotId(slot));
 
 export const emptyMeasure = (): Measure => ({ value: "", unit: "" });
 export const newSentence = (sources: string[] = []): Sentence => ({ text: "", sources, by: "person", bold: [] });

@@ -431,6 +431,11 @@ class PeriodicalDesk:
             raise PeriodicalRejected("없는 제안입니다.", "unknown_item")
         return self._save(issue, owner, content=done)
 
+    @property
+    def picture_usd(self) -> float | None:
+        """표지 그림 한 장의 예상 비용. 그릴 수 없거나 단가를 모르면 None."""
+        return self._painter.usd_each if self._painter else None
+
     def compared(self, issue: Issue) -> tuple[list[compare.Row], int]:
         """(다르거나 견주지 못한 글, 아직 견주지 않은 글의 수)."""
         if not self.settings.compare.enabled or issue.content is None:

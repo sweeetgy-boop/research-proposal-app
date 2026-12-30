@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 from rra.domain.models.periodical import (
+    Compared,
     Cover,
     LaneResult,
     MonthPlan,
@@ -26,7 +27,7 @@ from model_spec import spec_text  # noqa: E402
 SENT = (ext.PeriodicalEntryIn, ext.PeriodicalCoverIn)
 SEEN = (
     WeeklyContent, MonthlyContent, NewsItem, LaneResult, Cover, MonthPlan, PeriodicalJob,
-    Problem, Palette,
+    Problem, Palette, Compared,
 )  # fmt: skip
 
 

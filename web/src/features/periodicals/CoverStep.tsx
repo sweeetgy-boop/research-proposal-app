@@ -59,13 +59,14 @@ function Titles({ issue, about, busy, onDirty }: Omit<StepProps, "goTo">) {
       <h3 id={slotId("cover.title")} tabIndex={-1} className="font-bold outline-none">
         표지 제목
       </h3>
+      {issue.cover_suggested && !draft.dirty && <p className="text-sm font-semibold">AI가 첫 후보로 채워 둔 제목입니다. 위에서 표지 주제를 고르거나 제목을 고쳐 써야 확정할 수 있습니다.</p>}
       <div className="grid gap-3 sm:grid-cols-2">
         {row("title", "제목", titleLimit(about, issue.kind))}
         {row("subtitle", "부제", about.limits.cover_subtitle)}
       </div>
       <Clashes draft={draft} place={([key]) => NAMES[key as keyof typeof NAMES] ?? "표지 제목"} why="쓰는 동안 저장된 제목이 바뀌었습니다. 주제를 고르면 그 주제의 제목이 들어갑니다. 어느 것으로 할지 정하면 저장할 수 있습니다." />
       {problemsOf(save.error).length ? <ProblemList problems={problemsOf(save.error)} /> : <Refused error={save.error} mine />}
-      <Act variant="outline" why={!busy && draft.clashes.length > 0 && "겹친 칸을 먼저 정해 주십시오."} disabled={!draft.dirty || busy || draft.saving} onClick={() => void draft.save()}>
+      <Act variant="outline" why={!busy && draft.clashes.length > 0 && "겹친 칸을 먼저 정해 주십시오."} disabled={!draft.dirty || busy} pending={draft.saving} onClick={() => void draft.save()}>
         제목 저장
       </Act>
     </Card>

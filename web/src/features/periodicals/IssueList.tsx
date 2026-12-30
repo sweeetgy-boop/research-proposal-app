@@ -2,18 +2,19 @@
 import * as React from "react";
 import { Link, useNavigate } from "react-router";
 import { BookOpen, Plus } from "lucide-react";
+import { useIsAdmin } from "@/auth/useSession";
 import { EmptyState } from "@/components/EmptyState";
 import { ProblemBanner } from "@/components/ProblemBanner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { SkeletonBlock } from "@/components/ui/skeleton";
 import { TrendTabs } from "@/features/trends/TrendTabs";
-import { useAbout, useIssues, useNotify, useOpenIssue, usePeriods, type About, type BrokenRow, type Kind, type Row } from "./api";
+import { useAbout, useIssues, useOpenIssue, usePeriods, type About, type BrokenRow, type Kind, type Row } from "./api";
 import { CoverArt } from "./CoverArt";
+import { Schedule } from "./Schedule";
 
 function NewIssue({ about }: { about: About }) {
   const [kind, setKind] = React.useState<Kind>(about.kinds[0]?.id ?? "weekly");
@@ -72,19 +73,6 @@ function NewIssue({ about }: { about: About }) {
   );
 }
 
-function Notify({ on }: { on: boolean }) {
-  const set = useNotify();
-  return (
-    <div>
-      <label className="flex min-h-10 items-center gap-2 text-sm">
-        <Checkbox checked={on} disabled={set.isPending} onChange={(e) => set.mutate(e.target.checked)} />
-        초안 알림 받기 — 자동으로 만든 초안이 준비되면 알립니다
-      </label>
-      <ProblemBanner error={set.error} />
-    </div>
-  );
-}
-
 function IssueCard({ row }: { row: Row }) {
   const name = [row.kind_label, row.period_label].join(" ");
   return (
@@ -97,7 +85,7 @@ function IssueCard({ row }: { row: Row }) {
             {row.number ? ` 제${row.number}호` : ""}
           </span>
           <span className="block text-sm text-muted-foreground">{row.range_label}</span>
-          {row.working && <Badge variant="warning">{row.published ? "다시 고치는 중" : "만드는 중"}</Badge>}
+          {row.working && <Badge variant="warning">{row.published ? "다시 고치는 중" : row.scheduled ? "자동으로 만든 초안" : "만드는 중"}</Badge>}
         </span>
       </Link>
     </li>
@@ -109,6 +97,7 @@ export default function IssueList() {
   const list = useIssues();
   const [kind, setKind] = React.useState<Kind | "">("");
   const making = about.data?.can_make === true;
+  const admin = useIsAdmin(); // 만들지는 못해도 예약의 결과는 본다
   const rows = list.data ?? [];
   const broken = rows.filter((r): r is BrokenRow => r.unreadable === true);
   const issues = rows.filter((r): r is Row => !r.unreadable);
@@ -123,7 +112,7 @@ export default function IssueList() {
       <TrendTabs />
       <ProblemBanner error={about.error} onRetry={() => void about.refetch()} />
       {making && about.data && <NewIssue about={about.data} />}
-      {making && about.data?.notify !== undefined && <Notify on={about.data.notify} />}
+      {(making || admin) && <Schedule issues={rows.map((r) => r.id)} />}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-lg font-semibold">지난 호</h2>
         {kinds.length > 1 && (

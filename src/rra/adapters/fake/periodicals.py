@@ -339,6 +339,7 @@ class FakeCoverPainter:
 
     def __init__(self, base: bytes, *, cost_usd: float = 0.05):
         self._base, self._cost = base, cost_usd
+        self.usd_each = cost_usd
 
     async def paint(self, brief: CoverBrief) -> PaintedCover:
         note = f"fake {brief.variant}".encode()
