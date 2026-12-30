@@ -443,3 +443,67 @@ async def test_openalex_never_gives_author_names():
     got = await find("openalex", Site(change=answer))
     assert got.items[0].text == "Wear fell by 12%."
     assert "Gaon" not in "".join(i.model_dump_json() + i.text for i in got.items)
+
+
+@pytest.mark.parametrize("name", [n for n in NAMES if ROWS[n][0].check_robots])
+async def test_robots_is_looked_at_again_when_sent_on(name):
+    def answer(request):
+        if request.url.path == "/closed/page":
+            return httpx.Response(200, text="closed")
+        return httpx.Response(302, headers={"location": "/closed/page"})
+
+    site = Site(robots="User-agent: *\nDisallow: /closed/\n", change=answer)
+    got = await find(name, site)
+    assert [f.reason for f in got.failed] == ["refused"]
+    assert "/closed/page" not in [u.path for u in site.urls]
+
+
+async def test_sent_on_to_an_open_place_is_followed():
+    """국토교통부처럼 같은 주소로 한 번 넘기는 곳은 따라간다."""
+    sent = []
+
+    def answer(request):
+        if "lst.jsp" in request.url.path and not sent:
+            sent.append(1)
+            return httpx.Response(307, headers={"location": str(request.url)})
+        return None
+
+    got = await find("molit", Site(robots="User-agent: *\nDisallow: /closed/\n", change=answer))
+    assert sent and len(got.items) == 4 and not got.failed
+
+
+@pytest.mark.parametrize("name", NAMES)
+async def test_a_source_stays_on_its_own_site(name):
+    """앱이 허용한 다른 자료원의 주소라도, 이 자료원이 넘겨받아 가지는 않는다."""
+    other = next(h for n in NAMES for h in ROWS[n][0].hosts if h not in ROWS[name][0].hosts)
+    site = Site(
+        change=lambda r: httpx.Response(302, headers={"location": f"https://{other}/elsewhere"})
+    )
+    source = make(name, site)
+    assert source.client.allowed == set(source.hosts)
+    got = await source.find(FIRST[name], WEEK, ())
+    assert [f.reason for f in got.failed] == ["refused"]
+    assert other not in {u.host for u in site.urls}
+
+
+async def test_papers_and_patents_always_have_a_number():
+    """같은 논문·특허는 주소의 DOI·출원번호로 합친다 — DOI 가 없으면 OpenAlex 의 번호다."""
+
+    def answer(request):
+        data = json.loads(text("openalex.json"))
+        data["results"][0]["doi"] = "https://doi.org/10.9999/GAON.1"  # 대소문자는 하나로
+        data["results"][1]["doi"] = None
+        return httpx.Response(200, json=data)
+
+    got = await find("openalex", Site(change=answer))
+    assert [i.url for i in got.items] == [
+        "https://doi.org/10.9999/gaon.1",
+        "https://openalex.org/W2",
+        "https://doi.org/10.9999/gaon.3",
+    ]
+    dashed = text("kipris.xml").replace("1020250000001", "10-2025-0000001")
+    got = await find("kipris", Site(body=dashed))
+    assert [i.url for i in got.items] == [
+        "https://doi.org/10.8080/1020250000001",
+        "https://doi.org/10.8080/1020250000002",
+    ]

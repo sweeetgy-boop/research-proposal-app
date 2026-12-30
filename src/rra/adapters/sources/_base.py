@@ -193,7 +193,10 @@ class GuardedClient:
         clock: Callable[[], float] = time.monotonic,
         user_agent: str = USER_AGENT,
         accept: str = "application/json",
+        check_hop: Callable[[str], None] | None = None,
     ):
+        """`check_hop` 은 넘겨받은 주소로 가기 전에 부른다 — 막으려면 예외를 낸다(robots.txt 등)."""
+        self._check_hop = check_hop
         self.allowed = {d.strip().lower().rstrip(".") for d in allowed if d.strip()}
         self.max_redirects = max_redirects
         self.max_response_bytes = max_response_bytes
@@ -342,6 +345,8 @@ class GuardedClient:
             ) as resp:
                 if resp.has_redirect_location:
                     target = target.join(resp.headers["location"])
+                    if self._check_hop is not None:
+                        self._check_hop(str(target))
                     method, content = "GET", None  # 리다이렉트 뒤는 GET (폼은 다시 보내지 않음)
                     continue  # 다음 hop 도 check_url 을 다시 거친다
                 body = await self._read_capped(resp, target)

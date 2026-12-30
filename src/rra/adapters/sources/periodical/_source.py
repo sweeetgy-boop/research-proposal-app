@@ -144,7 +144,9 @@ class PeriodicalSource(Generic[O]):  # noqa: UP046 — 다른 모듈과 같은 T
             clock=clock,
             user_agent=USER_AGENT,
             accept=ACCEPT,
+            check_hop=self._hop,
         )
+        self._asking: tuple[str, Robots] | None = None  # 지금 묻는 곳과 그 robots.txt
         self._turn = asyncio.Lock()  # 한 자료원에는 한 번에 하나씩만 묻는다
         self._robots: dict[str, tuple[float, Robots]] = {}
 
@@ -210,11 +212,24 @@ class PeriodicalSource(Generic[O]):  # noqa: UP046 — 다른 모듈과 같은 T
         """간격을 지키고 robots.txt 를 본 뒤 받는다."""
         async with self._turn:
             if self.check_robots:
-                rules = await self._rules(urlsplit(url).hostname or "")
+                host = urlsplit(url).hostname or ""
+                rules = await self._rules(host)
                 if not rules.allowed(str(httpx.URL(url, params=params) if params else url)):
                     raise Trouble("refused")
-            _headers, body, _url = await self.client.get_raw(url, params)
+                self._asking = (host, rules)
+            try:
+                _headers, body, _url = await self.client.get_raw(url, params)
+            finally:
+                self._asking = None
             return body
+
+    def _hop(self, url: str) -> None:
+        """넘겨받은 주소도 robots.txt 가 막은 자리면 가지 않는다. 규칙을 읽지 않은 다른 곳도."""
+        if self._asking is None:  # robots.txt 자체이거나, robots.txt 를 보지 않는 API
+            return
+        host, rules = self._asking
+        if urlsplit(url).hostname != host or not rules.allowed(url):
+            raise Trouble("refused")
 
     async def html(self, url: str, params: Params = None) -> str:
         return (await self.get(url, params)).decode("utf-8", "replace")

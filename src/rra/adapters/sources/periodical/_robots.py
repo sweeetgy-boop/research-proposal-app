@@ -9,11 +9,19 @@ from __future__ import annotations
 import re
 from urllib.parse import urlsplit
 
+# 이보다 크면 다 읽지 못한 것이다 — 막은 자리를 놓칠 수 있으므로 모두 막은 것으로 본다
+MAX_CHARS = 512 * 1024
+MAX_RULES = 5000
+MAX_PATTERN = 2000
+
 
 class Robots:
     def __init__(self, text: str, *, user_agent: str):
         self.rules: list[tuple[str, bool]] = []
         self.delay: float | None = None
+        self.too_big = len(text) > MAX_CHARS
+        if self.too_big:
+            return
         self._read(text, user_agent.split("/")[0].strip().lower())
 
     def _read(self, text: str, agent: str) -> None:
@@ -41,7 +49,13 @@ class Robots:
             elif value:
                 self.rules.append((value, key == "allow"))
 
+        self.too_big = len(self.rules) > MAX_RULES or any(
+            len(p) > MAX_PATTERN for p, _ in self.rules
+        )
+
     def allowed(self, url: str) -> bool:
+        if self.too_big:
+            return False
         parts = urlsplit(url)
         target = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
         hits = [(len(p), ok) for p, ok in self.rules if _matches(p, target)]
@@ -49,6 +63,18 @@ class Robots:
 
 
 def _matches(pattern: str, target: str) -> bool:
+    """조각을 앞에서부터 차례로 찾는다. 남이 쓴 `*` 를 정규식으로 옮기면 몇 개만 이어져도 멈춘다."""
     end = pattern.endswith("$")
-    body = ".*".join(re.escape(p) for p in pattern.removesuffix("$").split("*"))
-    return re.match(body + ("$" if end else ""), target) is not None
+    first, *rest = pattern.removesuffix("$").split("*")
+    if not target.startswith(first):
+        return False
+    at = len(first)
+    if not rest:
+        return not end or at == len(target)
+    last = rest.pop() if end else ""
+    for piece in rest:
+        found = target.find(piece, at)
+        if found < 0:
+            return False
+        at = found + len(piece)
+    return target.endswith(last) and len(target) - len(last) >= at

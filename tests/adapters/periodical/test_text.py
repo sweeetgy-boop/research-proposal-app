@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import time
 from datetime import date
 
 import pytest
 
 from rra.adapters.sources.periodical._attachments import Attached, in_order
-from rra.adapters.sources.periodical._robots import Robots
+from rra.adapters.sources.periodical._robots import MAX_CHARS, MAX_PATTERN, MAX_RULES, Robots
 from rra.adapters.sources.periodical._text import (
     clean_english,
     clean_japanese,
@@ -114,3 +115,48 @@ FALSE = ["철도금", "열차단"]
 )
 def test_is_about(title, body, kept):
     assert is_about(title, body, RAIL, FALSE) is kept
+
+
+def rules(*disallow):
+    return Robots("User-agent: *\n" + "\n".join(f"Disallow: {p}" for p in disallow), user_agent="x")
+
+
+@pytest.mark.parametrize(
+    ("pattern", "path", "blocked"),
+    [
+        ("/a", "/abc", True),
+        ("/a$", "/abc", False),
+        ("/a$", "/a", True),
+        ("/a*c", "/a-b-c-d", True),
+        ("/a*c$", "/a-c-d", False),
+        ("/a*c$", "/a-c-c", True),
+        ("/ab*bc$", "/abc", False),  # 앞뒤 조각이 같은 글자를 나눠 쓰지 않는다
+        ("/ab*bc$", "/abbc", True),
+        ("*.pdf$", "/x/y.pdf", True),
+        ("*.pdf$", "/x/y.pdf?z", False),
+        ("/*?id=*&p=", "/v?id=3&p=1", True),
+        ("/*?id=*&p=", "/v?p=1&id=3", False),
+        ("/a*", "/a", True),
+        ("/a*$", "/abc", True),
+        ("/a**b", "/a-b", True),
+        ("/a.c", "/abc", False),  # 정규식이 아니다
+    ],
+)
+def test_robots_pattern(pattern, path, blocked):
+    assert rules(pattern).allowed("https://a.kr" + path) is not blocked
+
+
+def test_robots_many_stars_do_not_stall():
+    slow = rules(*["/" + "*a" * 900 + "b$"] * 50)
+    begun = time.perf_counter()
+    assert slow.allowed("https://a.kr/" + "a" * 2000)
+    assert time.perf_counter() - begun < 2
+
+
+def test_robots_too_big_to_trust_is_refused():
+    url = "https://a.kr/open"
+    assert rules(*["/x"] * MAX_RULES).allowed(url)
+    assert not rules(*["/x"] * (MAX_RULES + 1)).allowed(url)
+    assert rules("/" + "x" * (MAX_PATTERN - 1)).allowed(url)
+    assert not rules("/" + "x" * MAX_PATTERN).allowed(url)
+    assert not rules("/x", "#" * MAX_CHARS).allowed(url)
