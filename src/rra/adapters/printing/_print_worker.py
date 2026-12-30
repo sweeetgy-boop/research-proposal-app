@@ -27,7 +27,7 @@ ARGS = [
 # 넘친 칸 — 쪽 본문의 아래끝(바닥글 위 24), 오른쪽 여백(90), 한 줄이어야 하는 글, 칸보다 넓은 큰 글,
 # 도해 밖으로 나간 글. 1px 까지는 봐준다
 MEASURE = """() => {
-  const over = new Map();
+  const over = new Map(), BOX = '.card,.sources,.box';
   const add = (slot, by) => { if (by > 1) over.set(slot, Math.max(over.get(slot) || 0, by)); };
   const boxes = (el) => {
     const out = [], walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
@@ -39,8 +39,8 @@ MEASURE = """() => {
     return out;
   };
   const bottom = (el) => Math.max(0, ...boxes(el).map((b) => b.bottom),
-    ...[...el.querySelectorAll('.card,.sources')].map((c) => c.getBoundingClientRect().bottom),
-    el.matches('.card,.sources') ? el.getBoundingClientRect().bottom : 0);
+    ...[...el.querySelectorAll(BOX)].map((c) => c.getBoundingClientRect().bottom),
+    el.matches(BOX) ? el.getBoundingClientRect().bottom : 0);
   for (const page of document.querySelectorAll('.p')) {
     const p = page.getBoundingClientRect(), foot = page.querySelector('.pf');
     for (const el of page.querySelectorAll('[data-slot]')) {

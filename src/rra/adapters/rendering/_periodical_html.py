@@ -1,0 +1,100 @@
+"""쪽 HTML 의 공용 조각 (ADR 0147) — 주간과 월간이 함께 쓴다.
+
+글은 `esc` 를 거쳐서만 들어간다(보안 F).
+"""
+
+from __future__ import annotations
+
+import base64
+import re
+from collections.abc import Sequence
+from html import escape, unescape
+
+from rra.adapters.rendering import _periodical_text as T
+from rra.adapters.rendering.image_clean import JPEG, strip_metadata
+from rra.application.ports.periodical_print import PrintFailed
+from rra.domain.models.periodical_content import Highlight, Sentence
+from rra.domain.models.periodical_sheet import PeriodicalSheet
+
+_WEB = re.compile(r"https?://", re.I)
+_TAG = re.compile(r"<[^>]*>")
+
+
+def esc(value: str) -> str:
+    return escape(value, quote=True)
+
+
+def data_uri(kind: str, data: bytes) -> str:
+    return f"data:{kind};base64,{base64.b64encode(data).decode('ascii')}"
+
+
+def picture(data: bytes) -> str:
+    kind = "image/jpeg" if data.startswith(JPEG) else "image/png"
+    try:
+        return data_uri(kind, strip_metadata(data))
+    except ValueError:
+        raise PrintFailed("표지 그림을 읽지 못했습니다. 다른 그림을 골라 주십시오.") from None
+
+
+def text_of(body: str) -> str:
+    """HTML 에 찍히는 글자들 (이스케이프를 푼 것)."""
+    return unescape(_TAG.sub(" ", body))
+
+
+def page(sheet: PeriodicalSheet, number: int, body: str, *, top: str = "",
+         strip: bool = False) -> str:  # fmt: skip
+    band = '<div class="strip art"></div>' if strip else ""
+    return (
+        f'<section class="p" data-page="{number}"><div class="rh"><span>{esc(T.running(sheet))}'
+        f"</span><span>{esc(sheet.period_label)}</span></div>{band}"
+        f'<div class="b {top}" data-end>{body}</div>'
+        f'<div class="pf">{esc(sheet.department)}</div><div class="pn">{number}</div></section>'
+    )
+
+
+def link(text: str, url: str) -> str:
+    """http·https 만 잇는다."""
+    if not _WEB.match(url):
+        return esc(text)
+    return f'<a href="{esc(url)}" target="_blank" rel="noopener noreferrer">{esc(text)}</a>'
+
+
+def title(text: str) -> str:
+    """제목은 담당자가 줄을 나눌 수 있다. 휴대전화에서는 줄을 잇는다."""
+    return ' <br class="wide">'.join(esc(x.strip()) for x in text.splitlines() if x.strip())
+
+
+def sup(mark: str) -> str:
+    return f" <sup>{esc(mark)}</sup>" if mark else ""
+
+
+def said(sheet: PeriodicalSheet, sentences: Sequence[Sentence]) -> str:
+    return " ".join(esc(m.text) + sup(m.mark) for m in T.marked(sheet, sentences))
+
+
+def cover(sheet: PeriodicalSheet) -> str:
+    return (
+        '<section class="p cover art" data-page="1"><div class="shade"></div>'
+        f'<div class="mast"><b>{esc(sheet.masthead)}</b><span>{esc(T.cover_right(sheet))}</span>'
+        '</div><div class="rule"></div>'
+        f'<h1 class="se" data-slot="cover.title" data-line>{esc(sheet.cover_title)}</h1>'
+        f'<div class="sub" data-slot="cover.subtitle" data-line>{esc(sheet.cover_subtitle)}</div>'
+        f'<div class="foot"><b>{esc(sheet.department)}</b><span>{esc(sheet.range_label)}</span>'
+        "</div></section>"
+    )
+
+
+def glance(sheet: PeriodicalSheet, rows: Sequence[Highlight]) -> str:
+    made = []
+    accent = sheet.accent or (rows[0].id if rows else "")
+    for h in rows:
+        value, unit = T.figure(h.figure)
+        more = T.leads_to(sheet, h) if sheet.kind == "weekly" else ""  # 월간 견본에는 없다
+        shape = (" strong" if h.id == accent else "") + ("" if h.figure.measure.value else " word")
+        made.append(
+            f'<div class="row" data-slot="highlights.{h.id}"><div class="big{shape}" data-fit>'
+            f'<span class="se">{esc(value)}</span><span class="unit">{esc(unit)}</span></div>'
+            f"<div><h3>{esc(h.title.text)}</h3><p>{said(sheet, h.body)}"
+            f"{f' <b class="more">{more}</b>' if more else ''}</p></div></div>"
+        )
+    return f'<h2 class="se glance-title">{T.glance(sheet)}</h2>' + "".join(made)

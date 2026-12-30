@@ -2,7 +2,7 @@
 
 글의 폭은 부르는 쪽이 글꼴로 재어 준다(`TextWidth`). 칸보다 긴 글은 줄을 나누고 줄이 늘면 그림이
 아래로 길어진다 — 글자를 줄이거나 자르지 않고, 어떤 값을 넣어도 겹치지 않는다. 길어진 그림이
-쪽을 넘는지는 인쇄가 잰다. 폭은 늘 1040 이다.
+쪽을 넘는지는 인쇄가 잰다. 폭은 1040 이고, 전후 비교만 놓일 상자의 폭에 맞춘다.
 """
 
 from __future__ import annotations
@@ -43,6 +43,7 @@ class Words:
     ink: Ink
     anchor: Anchor = "start"
     serif: bool = False
+    spacing: float = 0  # 글자 사이
 
 
 @dataclass(frozen=True)
@@ -79,12 +80,14 @@ class Drawing:
     width: float = WIDTH
 
 
-def draw(diagram: Diagram, width_of: TextWidth) -> Drawing:
+def draw(diagram: Diagram, width_of: TextWidth, width: float = WIDTH) -> Drawing:
+    """`width` 는 전후 비교에만 쓴다. 나머지 틀은 1040 자리에서 그린다."""
     pen = _Pen(width_of)
+    if isinstance(diagram, BeforeAfter):
+        height = _before_after(pen, diagram, width)
+        return Drawing(height, tuple(pen.shapes), width)
     if isinstance(diagram, Principle):
         height = _principle(pen, diagram.rows)
-    elif isinstance(diagram, BeforeAfter):
-        height = _before_after(pen, diagram)
     elif isinstance(diagram, Flow):
         height = _flow(pen, diagram)
     else:
@@ -197,17 +200,17 @@ def _principle(pen: _Pen, rows: Sequence[PrincipleRow]) -> float:
 
 
 # ── 전후 비교 ─────────────────────────────────────────────
-def _before_after(pen: _Pen, d: BeforeAfter) -> float:
-    room, half = 470.0, 235.0
+def _before_after(pen: _Pen, d: BeforeAfter, width: float) -> float:
+    room = (width - _MIDST) / 2
     made = [_side(pen, side, room) for side in (d.before, d.after)]
     tall = max(big for big, _ in made)
     ends = []
-    places: tuple[tuple[float, Ink], ...] = ((half, "ink"), (WIDTH - half, "accent"))
+    places: tuple[tuple[float, Ink], ...] = ((room / 2, "ink"), (width - room / 2, "accent"))
     for (_, parts), (centre, ink) in zip(made, places, strict=True):
         ends.append(_write_side(pen, parts, centre, tall, ink))
     if tall:
-        pen.arrow(490, 550, tall / 2 + 4, "accent", 5)
-    return max(ends) + 12
+        pen.arrow(width / 2 - 24, width / 2 + 24, tall / 2 + 4, "accent", 5)
+    return max(ends)
 
 
 @dataclass(frozen=True)
@@ -219,36 +222,39 @@ class _SideText:
     lines: list[str]
 
 
-_VALUE, _UNIT = 104.0, 44.0
+_VALUE, _UNIT, _TIGHT, _MIDST = 104.0, 44.0, -5.0, 70.0
+
+
+def _value_width(pen: _Pen, text: str) -> float:
+    return pen.width_of(text, _VALUE, 900, True) + _TIGHT * len(text)
 
 
 def _side(pen: _Pen, side: Side, room: float) -> tuple[float, _SideText]:
-    values = pen.lines(side.measure.value, room, _VALUE, 900, True)
+    values = wrap(side.measure.value, room, lambda s: _value_width(pen, s))
     unit = side.measure.unit if values else ""
-    both = pen.width_of(values[-1], _VALUE, 900, True) if values else 0
-    beside = both + 12 + pen.width_of(unit, _UNIT, 700, False) <= room
-    units = [] if beside else pen.lines(unit, room, _UNIT, 700)
-    label = pen.lines(side.label, room, 27, 800)
-    lines = [x for line in side.lines for x in pen.lines(line, room, 22, 400)]
+    both = _value_width(pen, values[-1]) if values else 0
+    beside = both + 4 + pen.width_of(unit, _UNIT, 900, True) <= room
+    units = [] if beside else pen.lines(unit, room, _UNIT, 900, True)
+    label = pen.lines(side.label, room, 22, 400)
+    lines = [x for line in side.lines for x in pen.lines(line, room, 20, 400)]
     height = 114.0 * len(values) + 56.0 * len(units)
     return height, _SideText(values, unit if beside else "", units, label, lines)
 
 
 def _write_side(pen: _Pen, t: _SideText, centre: float, tall: float, ink: Ink) -> float:
-    y = 92.0
+    y = 101.0
     for n, line in enumerate(t.values):
         last = n == len(t.values) - 1 and t.unit
-        wide = pen.width_of(line, _VALUE, 900, True)
-        extra = 12 + pen.width_of(t.unit, _UNIT, 700, False) if last else 0
+        wide = _value_width(pen, line)
+        extra = 4 + pen.width_of(t.unit, _UNIT, 900, True) if last else 0
         left = centre - (wide + extra) / 2
-        pen.write([line], left, y, 0, _VALUE, 900, ink, serif=True)
+        pen.shapes.append(Words(left, y, line, _VALUE, 900, ink, serif=True, spacing=_TIGHT))
         if last:
-            pen.write([t.unit], left + wide + 12, y, 0, _UNIT, 700, ink)
+            pen.write([t.unit], left + wide + 4, y, 0, _UNIT, 900, ink, serif=True)
         y += 114
-    pen.write(t.units, centre, y - 48, 56, _UNIT, 700, ink, "middle")
-    y = tall + 34
-    y = pen.write(t.label, centre, y, 36, 27, 800, "ink", "middle")
-    return pen.write(t.lines, centre, y, 32, 22, 400, "body", "middle") - 24
+    pen.write(t.units, centre, y - 48, 56, _UNIT, 900, ink, "middle", serif=True)
+    y = pen.write(t.label, centre, tall + 26, 32, 22, 400, "body", "middle")
+    return pen.write(t.lines, centre, y, 30, 20, 400, "muted", "middle") - 24
 
 
 # ── 흐름 ──────────────────────────────────────────────────

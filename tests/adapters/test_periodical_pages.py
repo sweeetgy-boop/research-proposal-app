@@ -9,11 +9,22 @@ from rra.adapters.rendering.periodical_svg import to_png, to_svg
 from rra.application.ports.periodical_print import PeriodicalPagesPort, PrintFailed
 from rra.domain.models.periodical_diagram import Bar, Bars, BeforeAfter, Measure, Side
 from rra.domain.rules.periodical_drawing import draw
-from tests.periodical_sample import CONFIG, FONTS, PAGES, content, picture, said, settings, sheet
+from tests.periodical_sample import (
+    CONFIG,
+    FONTS,
+    PAGES,
+    content,
+    month,
+    month_sheet,
+    picture,
+    said,
+    settings,
+    sheet,
+)
 
 
 def body_of(page):
-    return page.split("<body>", 1)[1]
+    return page.split("<body ", 1)[1]
 
 
 @pytest.fixture(scope="module")
@@ -74,8 +85,8 @@ def test_text_cannot_become_markup():
 
 
 def test_colours_come_only_from_the_chosen_palette():
-    assert not re.search(r"#(?!fff\b)[0-9a-fA-F]{3,6}\b",
-                         (CONFIG / "periodicals/pages.css").read_text("utf-8"))  # fmt: skip
+    css = (CONFIG / "periodicals/pages.css").read_text("utf-8")
+    assert not re.search(r"#(?!fff\b)[0-9a-fA-F]{3,6}\b|rgba?\(\d", css)
     for palette in settings().palettes:
         page = PAGES.html(sheet(palette=palette), picture())
         assert f"--accent:{palette.accent};" in page
@@ -119,3 +130,52 @@ def test_the_dark_box_uses_the_light_letters():
     dark = inks(palette, dark=True)
     assert dark["ink"] == palette.on_dark and dark["accent_text"] == palette.dark_accent
     assert set(dark) == set(inks(palette))
+
+
+# ── 월간 ─────────────────────────────────────────────────
+@pytest.fixture(scope="module")
+def monthly():
+    return body_of(PAGES.html(month_sheet(), picture()))
+
+
+def test_the_month_has_eight_pages_and_the_named_slots(monthly):
+    pages = re.findall(r'<section class="p[^"]*" data-page="(\d)"', monthly)
+    assert pages == [str(n) for n in range(1, 9)]
+    slots = set(re.findall(r'data-slot="([^"]+)"', monthly))
+    assert slots == {
+        "cover.title", "cover.subtitle", *(f"highlights.m{n}" for n in range(5)), "flow",
+        *(f"flow.{d}" for d in ("2030-12-30", "2031-01-06", "2031-01-13", "2031-01-20",
+                                "2031-01-27")),
+        "deep.title", "deep.body", *(f"deep.stages.s{n}" for n in (1, 2, 3, 4)), "deep.diagram1",
+        "deep.diagram2", "deep.dark", "deep.notes.a1", "deep.notes.a2", "news.r1", "news.r2",
+        "insights", "proposals.p1", "proposals.p2", "proposals.p3", "sources", "notes",
+    }  # fmt: skip
+
+
+def test_the_flow_names_weeks_by_their_thursday_and_other_months_days(monthly):
+    weeks = re.findall(r'<div class="se">(\d)주</div>', monthly)
+    assert weeks == ["1", "2", "3", "4", "5"]
+    assert "<b>12/30</b>" in monthly and "<b>1일</b>" in monthly  # 앞 달의 날은 달까지
+    assert "12. 30.~1. 5." in monthly
+
+
+def test_the_comparison_goes_into_the_dark_box_with_its_condition(monthly):
+    dark = monthly.split('<div class="dark box">')[1].split('<div class="asides">')[0]
+    assert "다시 재 본 값" in dark and "지어낸 비교 · 시연 결과" in dark
+    assert settings().palettes[1].dark_accent in dark
+    assert "최댓값" in monthly.split('<div class="dark box">')[0]
+
+
+def test_only_unchecked_project_ideas_are_marked_as_from_ai(monthly):
+    assert monthly.count("AI 제안") == 1
+    assert "제안은 지어낸 의견이다." in monthly
+
+
+def test_news_are_grouped_by_field_in_the_configured_order(monthly):
+    fields = re.findall(r'<div class="group"><div class="field">([^<]+)', monthly)
+    assert fields == ["차량", "궤도·토목"]
+
+
+def test_an_empty_month_is_still_eight_pages():
+    empty = body_of(PAGES.html(month_sheet(type(month())(), sources=[], notes=[]), picture()))
+    assert empty.count('<section class="p') == 8 and 'class="dark box"' not in empty

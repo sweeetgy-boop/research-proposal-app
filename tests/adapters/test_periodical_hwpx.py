@@ -9,7 +9,7 @@ from PIL import Image
 
 from rra.adapters.rendering.periodical_hwpx import PeriodicalHwpx, cover_picture
 from rra.application.ports.periodical_print import PeriodicalHwpxPort, PrintFailed
-from tests.periodical_sample import FONTS, content, picture, sheet
+from tests.periodical_sample import FONTS, content, month_sheet, picture, sheet
 
 HWPX = PeriodicalHwpx(FONTS)
 
@@ -62,3 +62,11 @@ def test_the_cover_fills_a4_whatever_the_picture_is(size):
 def test_a_broken_cover_is_told_in_plain_words():
     with pytest.raises(PrintFailed, match="표지 그림"):
         HWPX.render(sheet(), b"GIF89a")
+
+
+def test_the_month_has_every_part():
+    texts, images = read(HWPX.render(month_sheet(), picture()))
+    assert len(images) == 3  # 표지, 막대, 비교
+    for word in ("이달의 핵심 다섯 가지", "한 달의 흐름", "12/30", "1. 단계 1", "다시 재 본 값",
+                 "분야별 소식", "근거: 근거 글. [1]", "1. 지어낸 과제 1 (AI 제안)"):  # fmt: skip
+        assert word in texts[1], word

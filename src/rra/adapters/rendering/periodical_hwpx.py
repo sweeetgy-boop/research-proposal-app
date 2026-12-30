@@ -16,13 +16,20 @@ from PIL import Image
 from rra.adapters.rendering import _periodical_text as T
 from rra.adapters.rendering import _report_package as package
 from rra.adapters.rendering._periodical_fonts import PeriodicalFonts
-from rra.adapters.rendering._periodical_look import inks
+from rra.adapters.rendering._periodical_look import inks, shade
 from rra.adapters.rendering._report_xml import Cell, Look, Para, Shapes, Writer, hu, section_setup
 from rra.adapters.rendering.periodical_svg import rasterize, to_png, words
 from rra.application.ports.periodical_print import PrintFailed
 from rra.application.ports.renderer import RenderRejected
 from rra.domain.models.final_report_settings import PageSettings
-from rra.domain.models.periodical_content import LeadArticle, Sentence, WeeklyContent
+from rra.domain.models.periodical_content import (
+    LeadArticle,
+    MonthlyContent,
+    NewsRow,
+    NoteBlock,
+    Sentence,
+    WeeklyContent,
+)
 from rra.domain.models.periodical_diagram import Diagram
 from rra.domain.models.periodical_sheet import PeriodicalSheet
 from rra.domain.rules.periodical_drawing import Words, draw
@@ -43,13 +50,15 @@ class PeriodicalHwpx:
 
     def render(self, sheet: PeriodicalSheet, cover: bytes) -> bytes:
         content = sheet.content
-        if not isinstance(content, WeeklyContent):
-            raise PrintFailed("월간 보고서의 한글 파일은 아직 만들 수 없습니다.")
         page = _Body(sheet, self._fonts, self._font)
         page.cover(cover)
         page.glance()
-        page.lead(content.lead)
-        page.news(content)
+        if isinstance(content, WeeklyContent):
+            page.lead(content.lead)
+            page.news(content.news)
+        else:
+            page.month(content)
+        page.ending()
         try:
             return page.file()
         except RenderRejected as exc:
@@ -73,28 +82,33 @@ def cover_picture(sheet: PeriodicalSheet, cover: bytes, fonts: PeriodicalFonts) 
 
     def line(x: float, y: float, text: str, size: float, weight: int, *, end: bool = False,
              serif: bool = False, tight: float = 0) -> str:  # fmt: skip
-        return words(Words(x, y, text, size, weight, "ground", "end" if end else "start", serif),
-                        "#FFFFFF", tight)  # fmt: skip
+        side = "end" if end else "start"
+        return words(Words(x, y, text, size, weight, "ground", side, serif, tight), "#FFFFFF")
 
+    if sheet.kind == "weekly":
+        head, under = (84, 341, sheet.cover_title, 148), (92, 412, sheet.cover_subtitle, 31)
+        stops = ((0, 0.5), (0.34, 0), (0.78, 0), (1, 0.86))
+    else:
+        head, under = (85, 314, sheet.cover_title, 124), (92, 383, sheet.cover_subtitle, 30)
+        stops = ((0, 0.72), (0.24, 0.25), (0.34, 0), (0.82, 0), (1, 0.88))
     lines = [
         line(90, 135, sheet.masthead, 46, 700, tight=-1),
         line(1150, 135, T.cover_right(sheet), 25, 400, end=True),
-        line(84, 341, sheet.cover_title, 148, 900, serif=True, tight=-7),
-        line(92, 412, sheet.cover_subtitle, 31, 500),
+        line(*head, 900, serif=True, tight=-7),
+        line(*under, 500),
         line(90, 1672, sheet.department, 26, 700),
         line(1150, 1672, sheet.range_label, 26, 400, end=True),
     ]
-    stops = ((0, "#040C1C", 0.5), (0.34, "#040C1C", 0), (0.78, "#040C1C", 0), (1, "#040A16", 0.86))
-    shade = "".join(
-        f'<stop offset="{at}" stop-color="{color}" stop-opacity="{alpha}"/>'
-        for at, color, alpha in stops
+    color = f"rgb{shade(sheet.palette)}"
+    fade = "".join(
+        f'<stop offset="{at}" stop-color="{color}" stop-opacity="{alpha}"/>' for at, alpha in stops
     )
     raw = io.BytesIO()
     art.save(raw, "PNG")
     inside = base64.b64encode(raw.getvalue()).decode("ascii")
     svg = (
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {_WIDE} {_HIGH}" width="{_WIDE}" '
-        f'height="{_HIGH}"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1">{shade}'
+        f'height="{_HIGH}"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1">{fade}'
         f'</linearGradient></defs><image width="{_WIDE}" height="{_HIGH}" '
         f'href="data:image/png;base64,{inside}"/><rect width="100%" height="100%" fill="url(#g)"/>'
         f'<rect x="90" y="158" width="1060" height="1" fill="#FFFFFF" opacity="0.45"/>'
@@ -183,10 +197,11 @@ class _Body:
 
     def glance(self) -> None:
         self.sections.append((_INNER, []))
-        self.put(T.GLANCE[self.sheet.kind], self.h1)
+        self.put(T.glance(self.sheet), self.h1)
         rows = []
         for h in self.sheet.content.highlights:
-            text = " ".join(x for x in (self.said(h.body), T.leads_to(self.sheet, h)) if x)
+            more = T.leads_to(self.sheet, h) if self.sheet.kind == "weekly" else ""
+            text = " ".join(x for x in (self.said(h.body), more) if x)
             rows.append((" ".join(x for x in T.figure(h.figure) if x), h.title.text, text))
         self.table(("핵심", "소식", "내용"), rows, (20, 28, 52))
 
@@ -218,16 +233,65 @@ class _Body:
             width, high = round(width * limit / high), limit
         self.picture("png", data, width, high, self.object)
 
-    def news(self, content: WeeklyContent) -> None:
+    def month(self, content: MonthlyContent) -> None:
+        flow, deep = content.flow, content.deep
+        self.put(T.FLOW, self.h1, new_page=True)
+        self.put(self.said(flow.lead), self.body)
+        self.table(("주", "날짜", "소식"), [
+            (f"{T.week_name(w)}\n{T.week_range(w)}", T.day_name(w, x), self.said([x.text]))
+            for w in flow.weeks for x in w.lines
+        ], (22, 12, 66))  # fmt: skip
+        field = T.field(self.sheet, deep.field)
+        self.put(f"{T.DEEP} · {field}" if field else T.DEEP, self.kicker, new_page=True)
+        self.put(" ".join(deep.title.text.split()), self.h2)
+        self.put(self.said(deep.body), self.body)
+        for n, stage in enumerate(deep.stages, 1):
+            self.put(f"{n}. {stage.name}", self.h3)
+            self.put(stage.note, self.small)
+            for case in stage.cases:
+                self.put(": ".join(x for x in (case.name, self.said([case.text])) if x), self.body)
+        light, dark = T.split_dark(deep)
+        for _, d in light:
+            self.diagram(d)
+        self.aside(deep.dark)
+        if dark is not None:
+            self.diagram(dark[1])
+        for note in deep.notes:
+            self.aside(note)
+        groups = T.by_field(self.sheet, content.news)
+        self.put(T.NEWS, self.h1, new_page=True)
+        self.table(("분야", "소식", "내용"), [
+            (name if not n else "", r.title.text, self.said(r.body))
+            for name, rows in groups for n, r in enumerate(rows)
+        ], (18, 30, 52))  # fmt: skip
+        self.put(T.PROPOSALS, self.h1, new_page=True)
+        self.put(self.said(content.insights), self.body)
+        for n, p in enumerate(content.proposals, 1):
+            self.put(f"{n}. {p.title}" + ("" if p.checked else f" ({T.AI_TAG})"), self.h3)
+            for name, text in ((T.BASIS, self.said(p.basis)), (T.WORK, p.work), (T.USE, p.use)):
+                if text:
+                    self.put(f"{name}: {text}", self.body)
+        self.put(self.sheet.proposal_note, self.small)
+
+    def aside(self, note: NoteBlock) -> None:
+        mark = "" if note.body else T.mark(self.sheet, note.title.sources)
+        self.put(f"{note.title.text} {mark}".strip(), self.h3)
+        self.put(self.said(note.body), self.body)
+
+    def news(self, news: Sequence[NewsRow]) -> None:
         self.put(T.NEWS, self.h1, new_page=True)
         rows = []
-        for row in content.news:
+        for row in news:
             names = (T.field(self.sheet, row.field), T.lane(self.sheet, row))
             rows.append(("\n".join(x for x in names if x), row.title.text, self.said(row.body)))
         rows += [(g.label, g.text, "") for g in self.sheet.gaps]
         self.table(("분야", "소식", "내용"), rows, (18, 30, 52))
+
+    def ending(self) -> None:
+        """출처와 "읽기 전에"."""
         if self.sheet.sources:
-            self.put(T.SOURCES, self.h3)
+            monthly = self.sheet.kind == "monthly"
+            self.put(T.SOURCES, self.h1 if monthly else self.h3, new_page=monthly)
         for s in self.sheet.sources:
             self.put(f"[{s.number}] {s.text}" + (f"\n{s.url}" if s.url else ""), self.source)
         if self.sheet.notes:

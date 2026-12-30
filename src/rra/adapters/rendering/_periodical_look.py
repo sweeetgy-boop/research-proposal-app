@@ -12,7 +12,14 @@ _COLORS = ("paper", "box", "dark", "ink", "body", "muted", "accent", "accent_tex
 
 def css(palette: Palette, strip: Strip) -> str:
     colors = "".join(f"--{k.replace('_', '-')}:{getattr(palette, k)};" for k in _COLORS)
+    colors += f"--shade:{','.join(map(str, shade(palette)))};"
     return f":root{{{colors}--strip:{strip.x:.1%} {strip.y:.1%}}}"
+
+
+def shade(palette: Palette) -> tuple[int, int, int]:
+    """표지 그림 위에 까는 그늘 — 어두운 상자의 색보다 더 어둡게."""
+    r, g, b = (round(int(palette.dark[i : i + 2], 16) * 0.4) for i in (1, 3, 5))
+    return r, g, b
 
 
 def inks(palette: Palette, *, dark: bool = False) -> dict[Ink, str]:

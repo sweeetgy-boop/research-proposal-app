@@ -18,7 +18,7 @@ import pytest
 from rra.adapters.fake.periodical_print import FakePeriodicalPrinter
 from rra.adapters.printing.chromium import MESSAGES, ChromiumPrinter, default_browsers
 from rra.application.ports.periodical_print import PeriodicalPrinterPort, PrintFailed
-from tests.periodical_sample import PAGES, content, picture, said, sheet
+from tests.periodical_sample import PAGES, content, month, month_sheet, picture, said, sheet
 
 HAS = any(default_browsers().glob("chromium_headless_shell-*"))
 REQUIRED = os.environ.get("RRA_REQUIRE_BROWSER") == "1"
@@ -78,6 +78,23 @@ def test_overflowing_places_are_named():
     slots = _slots(sheet(cover_title=title, content=content(lead=lead)))
     assert {"cover.title", "page.3"} <= set(slots) and "page.2" not in slots
     assert slots["page.3"] > 100
+
+
+@chromium
+@pytest.mark.parametrize("weeks", [4, 5])
+def test_a_month_of_four_or_five_weeks_fits_in_eight_pages(weeks):
+    made = run(ChromiumPrinter(), PAGES.html(month_sheet(month(weeks)), picture()))
+    assert made.overflows == ()
+    with pymupdf.open(stream=io.BytesIO(made.pdf), filetype="pdf") as doc:
+        assert len(doc) == 8
+
+
+@chromium
+def test_an_overflowing_month_names_the_place():
+    long = month()
+    long.proposals[2].work = "길게 이어 적은 지어낸 할 일이다. " * 30
+    slots = _slots(month_sheet(long))
+    assert {"proposals.p3", "page.7"} <= set(slots) and "page.6" not in slots
 
 
 @chromium

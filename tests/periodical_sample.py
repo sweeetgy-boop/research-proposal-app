@@ -1,9 +1,10 @@
-"""지어낸 주간 보고서 한 부 — 쪽·인쇄·한글 파일 시험이 함께 쓴다 (ADR 0147).
+"""지어낸 주간·월간 보고서 한 부씩 — 쪽·인쇄·한글 파일 시험이 함께 쓴다 (ADR 0147).
 실제 기사·기관이 아니다."""
 
 from __future__ import annotations
 
 import io
+from datetime import date, timedelta
 from pathlib import Path
 
 import yaml
@@ -14,13 +15,30 @@ from rra.adapters.rendering.periodical_pages import PeriodicalPages
 from rra.domain.models.periodical_content import (
     AiProposal,
     BigFigure,
+    DayLine,
+    DeepArticle,
     Highlight,
     LeadArticle,
+    MonthFlow,
+    MonthlyContent,
     NewsRow,
+    NoteBlock,
+    ProjectProposal,
     Sentence,
+    Stage,
+    StageCase,
     WeeklyContent,
+    WeekRow,
 )
-from rra.domain.models.periodical_diagram import Measure, Principle, PrincipleRow
+from rra.domain.models.periodical_diagram import (
+    Bar,
+    Bars,
+    BeforeAfter,
+    Measure,
+    Principle,
+    PrincipleRow,
+    Side,
+)
 from rra.domain.models.periodical_settings import PeriodicalSettings
 from rra.domain.models.periodical_sheet import PeriodicalSheet, SheetGap, SheetSource
 
@@ -106,3 +124,57 @@ def sheet(**changes: object) -> PeriodicalSheet:
         notes=["표지 그림은 내용을 표현한 삽화입니다."],
     )  # fmt: skip
     return base.model_copy(update=changes)
+
+
+def month(weeks: int = 5, **changes: object) -> MonthlyContent:
+    """2031년 1월호(다섯 주) 또는 2월호(네 주)."""
+    first = date(2030, 12, 30) if weeks == 5 else date(2031, 2, 3)
+    flow = []
+    for n in range(weeks):
+        start = first + timedelta(days=7 * n)
+        lines = [DayLine(day=start + timedelta(days=d), strong=not d,
+                         text=said(f"지어낸 소식 {n}-{d}", "n1")) for d in range(4)]  # fmt: skip
+        flow.append(WeekRow(start=start, end=start + timedelta(days=6), lines=lines))
+    stages = [
+        Stage(id=f"s{n}", name=f"단계 {n}", note="지어낸 설명", cases=[
+            StageCase(name="가상 사례", text=said("지어낸 시험이다.", "n1")) for _ in range(3)
+        ]) for n in range(1, 5)
+    ]  # fmt: skip
+    percent = [Measure(value=v, unit="%") for v in ("30", "15", "99~100", "80")]
+    deep = DeepArticle(
+        field="vehicle", title=said("사람과\n기계"), body=[said("지어낸 글이다.", "n2")],
+        stages=stages,
+        diagrams=[
+            Bars(title="지어낸 막대", condition="최댓값", sources=["n1"],
+                 bars=[Bar(label="하나", note="작은 글", measure=percent[0]),
+                       Bar(label="둘", measure=percent[1])]),
+            BeforeAfter(title="지어낸 비교", condition="시연 결과", sources=["n2"],
+                        before=Side(label="처음", measure=percent[2]),
+                        after=Side(label="다시", measure=percent[3])),
+        ],
+        dark=NoteBlock(id="dark", title=said("다시 재 본 값"), body=[said("지어낸 글.", "n2")]),
+        notes=[NoteBlock(id=f"a{n}", title=said(f"짧은 글 {n}"), body=[said("지어낸 글.", "n1")])
+               for n in (1, 2)],
+    )  # fmt: skip
+    highlights = (content().highlights * 2)[:5]
+    base = MonthlyContent(
+        highlights=[h.model_copy(update={"id": f"m{n}"}) for n, h in enumerate(highlights)],
+        flow=MonthFlow(lead=[said("지어낸 한 달이다.", "n1")], weeks=flow), deep=deep,
+        news=content().news, insights=[said("지어낸 시사점이다.", "n1")],
+        proposals=[
+            ProjectProposal(id=f"p{n}", title=f"지어낸 과제 {n}", basis=[said("근거 글.", "n1")],
+                            work="지어낸 할 일", use="지어낸 쓰임", checked=n > 1)
+            for n in (1, 2, 3)
+        ],
+    )  # fmt: skip
+    return base.model_copy(update=changes)
+
+
+def month_sheet(made: MonthlyContent | None = None, **changes: object) -> PeriodicalSheet:
+    cfg = settings()
+    base = {
+        "kind": "monthly", "kind_label": "월간", "period_label": "2031년 1월호",
+        "palette": cfg.palettes[1], "strip": cfg.monthly.strip, "accent": "m0",
+        "content": made or month(), "gaps": [], "proposal_note": "제안은 지어낸 의견이다.",
+    }  # fmt: skip
+    return sheet(**(base | changes))

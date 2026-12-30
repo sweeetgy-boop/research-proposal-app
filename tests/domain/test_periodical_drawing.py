@@ -32,7 +32,7 @@ def words(drawing):
 
 
 def area(w):
-    wide = width_of(w.text, w.size, w.weight, w.serif)
+    wide = width_of(w.text, w.size, w.weight, w.serif) + w.spacing * len(w.text)
     left = w.x - {"start": 0, "middle": wide / 2, "end": wide}[w.anchor]
     return left, w.y - w.size * 0.78, left + wide, w.y + w.size * 0.12
 
@@ -112,6 +112,8 @@ def test_nothing_overlaps_whatever_the_values_are(kind):
     rng = random.Random(147)
     for _ in range(150):
         check(draw(_random(kind, rng), width_of))
+        if kind == "before_after":  # 월간의 어두운 상자 안
+            check(draw(_random(kind, rng), width_of, 956))
 
 
 def test_no_letter_is_dropped_when_lines_are_split():

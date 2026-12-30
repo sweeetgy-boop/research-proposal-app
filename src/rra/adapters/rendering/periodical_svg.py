@@ -46,9 +46,9 @@ def _shape(s: Words | Box | Stroke | Head, inks: Mapping[Ink, str]) -> str:
     )
 
 
-def words(s: Words, color: str, spacing: float = 0) -> str:
+def words(s: Words, color: str) -> str:
     family = SERIF if s.serif else SANS
-    tight = f' letter-spacing="{spacing:g}"' if spacing else ""
+    tight = f' letter-spacing="{s.spacing:g}"' if s.spacing else ""
     return (
         f'<text x="{s.x:g}" y="{s.y:g}" font-family="{family}" font-size="{s.size:g}" '
         f'font-weight="{s.weight}" text-anchor="{s.anchor}"{tight} fill="{color}">'
