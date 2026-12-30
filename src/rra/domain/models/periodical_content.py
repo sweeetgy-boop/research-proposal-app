@@ -106,7 +106,8 @@ class AheadLine(_Model):
 class FieldPage(_Model):
     """분야 한 쪽 — 주간과 월간이 같은 틀을 쓴다. 빈 칸은 찍지 않는다."""
 
-    field: str = Field(max_length=40)  # 설정 field_pages.fields 의 id
+    field: BlockId  # 설정 field_pages.fields 의 id
+    label: str = Field(default="", max_length=30)  # 그때의 분야 이름 — 저장할 때 서버가 적는다
     summary: Sentence = Field(default_factory=Sentence)
     figure: BigFigure = Field(default_factory=BigFigure)
     figure_note: list[Sentence] = Field(default_factory=list, max_length=5)
@@ -115,6 +116,7 @@ class FieldPage(_Model):
     diagram: Diagram | None = None
     others: list[NewsRow] = Field(default_factory=list, max_length=10)
     elsewhere: list[SeenElsewhere] = Field(default_factory=list, max_length=10)
+    # past·ahead 는 자리만 두었다 — 자료와 견주는 규칙이 생길 때까지 저장을 받지 않는다
     past: list[PastNews] = Field(default_factory=list, max_length=5)
     ahead: list[AheadLine] = Field(default_factory=list, max_length=5)
     meaning: AiProposal | None = None  # 자료가 없는 분야에는 쓰지 않는다

@@ -88,7 +88,18 @@ class ConditionSpec(_Config):
 class FieldSpec(_Config):
     id: Key
     label: str = Field(min_length=1, max_length=30)
+    about: str = Field(default="", max_length=300)  # 무엇을 담는가 — 화면의 도움말
     keywords: tuple[str, ...] = ()  # 검색어와 분야 가르기에 쓴다 (우리말·영문)
+
+
+class FieldPagesSettings(_Config):
+    """분야마다 한 쪽씩 싣는 모양(ADR 0149). 켜면 새로 만드는 호부터다 — 이미 만든 호는 저절로
+    바뀌지 않는다."""
+
+    enabled: bool = False
+    fields: tuple[Key, ...] = Field(default=(), max_length=9)  # `fields` 의 id. 차례가 쪽의 차례
+    tags: tuple[Key, ...] = ()  # `fields` 의 id 가운데 쪽 대신 꼬리표로 다는 것
+    others: int = Field(default=4, ge=0, le=10)  # 그 밖의 소식
 
 
 class SourceSpec(_Config):
@@ -282,6 +293,10 @@ class Wording(_Config):
         "과제 제안은 공개 자료를 바탕으로 한 의견입니다. 추진 전에 담당 부서의 자료 보유 여부와 "
         "기존 과제와의 중복을 확인해야 합니다."
     )
+    # 분야 한 쪽 — {period} 는 "이번 주"·"이달", {names} 는 자료원
+    field_not_asked: str = "{period} 이 분야의 자료를 찾지 않음"
+    field_searched: str = "찾아본 자료원: {names}."
+    field_failed: str = "연결하지 못한 자료원: {names}."
     no_limits: str = "한계나 반대되는 결과를 자료에서 찾지 못했습니다."
 
 
@@ -301,6 +316,7 @@ class PeriodicalSettings(_Config):
     department: str = Field(default="", max_length=60)
     lanes: tuple[LaneSpec, ...] = ()
     fields: tuple[FieldSpec, ...] = ()
+    field_pages: FieldPagesSettings = FieldPagesSettings()
     home_names: dict[str, str] = Field(default_factory=dict)  # 영어 자료의 국내 도시 → 우리말 이름
     sources: tuple[SourceSpec, ...] = ()
     find: FindSettings = FindSettings()
@@ -341,6 +357,12 @@ class PeriodicalSettings(_Config):
         lanes = {lane.id for lane in self.lanes}
         if unknown := {x for s in self.sources for x in s.lanes} - lanes:
             raise ValueError(f"자료원에 모르는 갈래가 있습니다: {sorted(unknown)}")
+        own, known = self.field_pages, {f.id for f in self.fields}
+        named = [*own.fields, *own.tags]
+        if len(set(named)) != len(named) or set(named) - known:
+            raise ValueError("분야 쪽의 분야와 꼬리표는 fields 에 있는 것을 한 번씩 적습니다.")
+        if own.enabled and not own.fields:
+            raise ValueError("분야 쪽의 분야가 하나 이상 있어야 합니다.")
         palettes = {"", *(p.id for p in self.palettes)}
         if {self.weekly.palette, self.monthly.palette} - palettes:
             raise ValueError("기본 색 묶음이 palettes 에 없습니다.")
