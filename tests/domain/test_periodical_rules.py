@@ -192,9 +192,7 @@ def test_items_outside_the_period_are_told_on_the_last_page(published, outside, 
     done, item = items.entered(issue(), entry(published=published), "", "", CFG)
     assert item.outside is outside
     content = WeeklyContent(highlights=[Highlight(id="h1", title=s("소식이다", item.id))])
-    made = layout.sheet(done.model_copy(update={"content": content}), CFG)
-    assert made.empty_week == "확인된 소식 없음" and layout.sheet(full(), CFG).empty_week == ""
-    said = made.notes
+    said = layout.sheet(done.model_copy(update={"content": content}), CFG).notes
     assert any(note in n for n in said) if note else not any("[1]" in n for n in said)
 
 
@@ -438,3 +436,9 @@ def test_the_app_writes_the_weeks_of_the_flow_table():
     assert [w.start.isoformat() for w in done.flow.weeks] == [
         "2026-11-30", "2026-12-07", "2026-12-14", "2026-12-21", "2026-12-28",
     ]  # fmt: skip
+
+
+def test_only_the_month_has_words_for_a_week_without_news():
+    assert CFG.wording.empty_week == "확인된 소식 없음"
+    assert layout.sheet(issue("monthly"), CFG).empty_week == CFG.wording.empty_week
+    assert layout.sheet(full(), CFG).empty_week == ""
