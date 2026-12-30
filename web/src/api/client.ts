@@ -60,7 +60,8 @@ export interface RequestOptions {
 }
 
 export async function rawRequest(path: string, opts: RequestOptions = {}): Promise<Response> {
-  if (leaveIfTaken()) return new Promise<never>(() => undefined); // 비우고 떠나는 창, 다른 탭에서 로그아웃했거나 다른 사람이 로그인한 창 — 앞사람의 요청이 다음 사람의 이름으로 가지 않게
+  const taken = leaveIfTaken();
+  if (taken === true || (taken && (await taken))) return new Promise<never>(() => undefined); // 비우고 떠나는 창, 다른 탭에서 로그아웃했거나 다른 사람이 로그인한 창 — 앞사람의 요청이 다음 사람의 이름으로 가지 않게
   const method = (opts.method ?? "GET").toUpperCase();
   const headers: Record<string, string> = { accept: "application/json, application/problem+json" };
   if (opts.rawBody !== undefined) headers["content-type"] = "application/octet-stream";

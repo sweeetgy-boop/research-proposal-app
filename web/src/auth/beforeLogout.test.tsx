@@ -49,6 +49,22 @@ it("다른 탭의 글을 저장하게 하고 답을 기다린다. 저장하지 �
   expect(await me.settled()).toBe("elsewhere");
 });
 
+it("제 물음에 스스로 답하지 않는다 — 탭이 하나뿐이면 다른 탭에 남았다고 하지 않는다", async () => {
+  let fine = false; // 첫 번은 저장하지 못하고 그 뒤에는 된다
+  const save = vi.fn(() => Promise.resolve(fine));
+  const only = await tab(save);
+  expect(await only.othersSettled()).toBe(true);
+  expect(save).not.toHaveBeenCalled();
+  expect(await only.settled()).toBe("here");
+  fine = true;
+  expect(await only.settled()).toBe("ok");
+});
+
+it("로그인이 풀린 탭도 저장하지 못한 글이 있으면 답한다", async () => {
+  await tab(() => Promise.resolve(false), false);
+  expect(await (await tab(undefined, false)).othersSettled()).toBe(false);
+});
+
 it("이 탭의 글이 저장되지 않으면 이 탭이라고 답한다. 창 닫기를 붙잡는 화면도 그렇다", async () => {
   const me = await tab(() => Promise.resolve(false));
   expect(await me.settled()).toBe("here");
@@ -79,6 +95,21 @@ it("같은 사번이 다른 탭에서 다시 로그인하면 이 탭도 새 세�
   };
   await login("새 세션", "aa");
   expect([old.getCsrf(), old.takenElsewhere()]).toEqual(["새 세션", false]);
+  await login("공용", "");
+  expect([old.getCsrf(), old.takenElsewhere()]).toEqual(["새 세션", true]);
   await login("남의 세션", "bb");
   expect([old.getCsrf(), old.takenElsewhere()]).toEqual(["새 세션", true]);
+});
+
+it("공용 계정은 다른 탭의 공용 로그인을 이어받지 않는다", async () => {
+  vi.resetModules();
+  const [before, old] = [await import("./beforeLogout"), await import("./session")];
+  old.setSession("앞", "guest", "공용 계정", null);
+  before.answerOtherTabs();
+  vi.resetModules();
+  const [later, session] = [await import("./beforeLogout"), await import("./session")];
+  session.setSession("뒤", "guest", "공용 계정", null);
+  later.tellLogin();
+  await new Promise((r) => setTimeout(r, 5));
+  expect([old.getCsrf(), old.takenElsewhere()]).toEqual(["앞", true]);
 });

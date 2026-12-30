@@ -6,7 +6,6 @@ import { TabPanel, Tabs } from "@/components/ui/tabs";
 import { ProblemBanner } from "@/components/ProblemBanner";
 import { login } from "@/api/endpoints";
 import { othersSettled } from "@/auth/beforeLogout";
-import { othersMayBeOpen } from "@/auth/session";
 import type { SessionIn } from "@/api/types";
 
 type Tab = "staff" | "guest";
@@ -63,7 +62,7 @@ export function LoginForm({ onSuccess, autoFocus = true }: { onSuccess?: () => v
         : { kind: "guest", id: guestId.trim(), password };
     setBusy(true);
     setError(null);
-    if (!warned && othersMayBeOpen() && !(await othersSettled())) {
+    if (!warned && !(await othersSettled())) {
       setWarned(true);
       setBusy(false);
       return;

@@ -1,8 +1,8 @@
 /** 경로별 호출 함수 — docs/openapi.json 28 경로 중 화면이 쓰는 것. */
 import { rawRequest, request } from "./client";
 import { tellLogin } from "@/auth/beforeLogout";
-import { emptyWindow, keepSettings, leaveWindow } from "@/auth/leave";
-import { endLogin, leftBySomeoneElse, setSession } from "@/auth/session";
+import { emptyPending, keepSettings, leaveWindow } from "@/auth/leave";
+import { endLogin, getCsrf, leftBySomeoneElse, setPendingLogout, setSession } from "@/auth/session";
 import { filenameFromDisposition } from "./endpoints-format";
 import type {
   ClarifyOut,
@@ -64,27 +64,48 @@ export async function login(body: SessionIn | string): Promise<SessionOut> {
 export const getSession = () => request<SessionInfo>(`${V}/session`);
 export const getHealth = () => request<HealthOut>("/healthz");
 
-const endOnServer = () => request<void>(`${V}/session`, { method: "DELETE", keepalive: true }).catch(() => undefined);
+/** 서버의 로그인을 끊는다 → 끊겼으면(이미 끊겨 있었어도) true. 창을 비운 뒤에도 부르므로 csrf 를 받아 쓴다 */
+export async function endOnServer(csrf: string | null): Promise<boolean> {
+  const ask = (method: string) =>
+    fetch(`${V}/session`, { method, keepalive: true, credentials: "same-origin", headers: { accept: "application/json", ...(csrf ? { "x-rra-csrf": csrf } : {}) } });
+  const end = async () => {
+    try {
+      const out = await ask("DELETE");
+      if (out.ok || out.status === 401) return true;
+      return (await ask("GET")).status === 401;
+    } catch {
+      return false;
+    }
+  };
+  return Promise.race([end(), new Promise<boolean>((done) => setTimeout(() => done(false), LOGOUT_WAIT_MS))]);
+}
 
 /** [로그아웃]을 누른 뒤에는 저장을 기다리는 동안 주소를 옮기거나 창을 닫아도 로그아웃된다 → 그만두는 함수(저장하지 못한 글이 있어 물을 때) */
 export function logoutOnExit(): () => void {
   const go = () => {
-    void endOnServer(); // 머리말의 csrf 를 지우기 전에 보낸다
+    const csrf = getCsrf();
+    void endOnServer(csrf);
     endLogin();
-    emptyWindow();
+    emptyPending(csrf);
   };
   window.addEventListener("pagehide", go, { once: true });
   return () => window.removeEventListener("pagehide", go);
 }
 
-/** 로그아웃 — 서버에 닿지 않아도 이 창은 비우고 `to` 를 새로 연다. 저장하지 않은 글은 부르는 쪽이 먼저 묻는다 */
+/** 로그아웃 — 창을 비우고 `to` 를 새로 연다. 서버에 닿지 못했으면 새 페이지가 그렇다고 말하고 다시 시도한다(`LogoutGate`).
+ *  저장하지 않은 글은 부르는 쪽이 먼저 묻는다 */
 export async function logout(to = "/"): Promise<void> {
+  const csrf = getCsrf();
   const putBack = keepSettings(); // 서버의 답이 브라우저 저장소를 지운다(Clear-Site-Data)
   endLogin();
-  const tooLong = new Promise((done) => setTimeout(done, LOGOUT_WAIT_MS));
-  window.addEventListener("pagehide", emptyWindow, { once: true }); // 답을 기다리는 동안 떠나도 남기지 않는다
-  await Promise.race([endOnServer(), tooLong]);
-  leaveWindow(to, putBack);
+  const early = () => emptyPending(csrf); // 답을 기다리는 동안 떠나면 다음 페이지가 이어서 끊는다
+  window.addEventListener("pagehide", early, { once: true });
+  const done = await endOnServer(csrf);
+  window.removeEventListener("pagehide", early);
+  leaveWindow(to, () => {
+    putBack();
+    if (!done) setPendingLogout(csrf);
+  });
 }
 
 // ── 자료원·검색·사전 점검 ──────────────────────

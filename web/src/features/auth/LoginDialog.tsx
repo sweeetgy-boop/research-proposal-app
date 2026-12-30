@@ -4,7 +4,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { logout, logoutOnExit } from "@/api/endpoints";
 import { Button } from "@/components/ui/button";
 import { settled } from "@/auth/beforeLogout";
-import { isLoggedIn, windowOwner } from "@/auth/session";
+import { firstLoginHere, isLoggedIn, windowOwner } from "@/auth/session";
 import { useLoggedIn } from "@/auth/useSession";
 import { LOGIN_DESCRIPTION } from "./LoginCard";
 import { LoginForm } from "./LoginForm";
@@ -21,6 +21,9 @@ export function LoginDialog({ open, onClose, onSuccess }: { open: boolean; onClo
   return (
     <Dialog open={open} onClose={onClose} title="로그인" description={LOGIN_DESCRIPTION}>
       {open && owner && <p className="mb-3 text-sm text-muted-foreground">{OWNER_NOTE[owner]}</p>}
+      {open && firstLoginHere() && (
+        <p className="mb-3 text-sm text-muted-foreground">다른 탭에 쓰던 글이 있으면 먼저 저장하거나 복사해 두십시오. 로그인하면 그 탭의 글은 지워질 수 있습니다.</p>
+      )}
       {open && <LoginForm onSuccess={onSuccess} />}
     </Dialog>
   );

@@ -3,7 +3,7 @@
  *  쿠키는 탭이 함께 쓰므로 한 탭의 로그아웃은 모든 탭의 로그아웃이다 — 다른 탭에도 저장하게 하고 답을 기다린다. */
 import * as React from "react";
 import { hasLeft } from "./leave";
-import { followLogin, isLoggedIn, loginNews, type LoginNews } from "./session";
+import { followLogin, loginNews, type LoginNews } from "./session";
 
 /** 저장하고, 남김없이 닿았으면 true */
 type Save = () => Promise<boolean>;
@@ -12,7 +12,7 @@ const WAIT_MS = 4_000;
 /** 열려 있는 다른 탭이 "여기 있다"고 답하는 시간. 잠든 탭은 답하지 않는다 — 깨어날 때 비운다 */
 const PRESENT_MS = 250;
 const CHANNEL = "rra-before-logout";
-type Message = { ask: string } | { to: string; from: string; ok?: boolean } | { news: LoginNews };
+type Message = { ask: string; by: string } | { to: string; from: string; ok?: boolean } | { news: LoginNews };
 
 export function useBeforeLogout(save: Save): void {
   const now = React.useRef(save);
@@ -28,6 +28,8 @@ export function useBeforeLogout(save: Save): void {
 
 const tooLong = (ms: number) => new Promise<boolean>((done) => setTimeout(() => done(false), ms));
 const newId = () => Math.random().toString(36).slice(2);
+/** 이 탭 — 말길은 같은 탭의 다른 채널에도 닿으므로 제 물음에 스스로 답하지 않게 */
+const TAB = newId();
 
 /** 이 탭 — 모두 저장했고 붙잡는 화면도 없으면 true. 오래 걸리면 저장하지 못한 것으로 본다 */
 async function here(): Promise<boolean> {
@@ -55,7 +57,7 @@ export async function othersSettled(): Promise<boolean> {
         look();
       }, PRESENT_MS);
     });
-    channel.postMessage({ ask } satisfies Message);
+    channel.postMessage({ ask, by: TAB } satisfies Message);
     return await Promise.race([all, tooLong(PRESENT_MS + WAIT_MS + 500)]);
   } finally {
     channel.close();
@@ -81,11 +83,10 @@ export function tellLogin(): void {
 export function answerOtherTabs(): void {
   if (typeof BroadcastChannel === "undefined") return;
   const channel = new BroadcastChannel(CHANNEL);
-  const from = newId();
   channel.onmessage = ({ data }: MessageEvent<Message>) => {
     if ("news" in data) return followLogin(data.news);
-    if (!("ask" in data) || hasLeft() || (!isLoggedIn() && saves.size === 0)) return;
-    channel.postMessage({ to: data.ask, from } satisfies Message);
-    void here().then((ok) => channel.postMessage({ to: data.ask, from, ok } satisfies Message));
+    if (!("ask" in data) || data.by === TAB || hasLeft()) return;
+    channel.postMessage({ to: data.ask, from: TAB } satisfies Message);
+    void here().then((ok) => channel.postMessage({ to: data.ask, from: TAB, ok } satisfies Message));
   };
 }

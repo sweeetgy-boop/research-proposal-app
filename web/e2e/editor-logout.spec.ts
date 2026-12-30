@@ -10,6 +10,12 @@ let title = "";
 test.beforeAll(async ({ browser }) => {
   test.setTimeout(120_000);
   id = await makeRun(browser);
+  const page = await browser.newPage({ locale: "ko-KR" }); // 제목은 여기서 — 한 시험만 돌리거나 작업자가 새로 떠도 비지 않게
+  await signIn(page);
+  await openEditor(page, id);
+  title = (await page.getByRole("heading", { level: 1 }).innerText()).trim();
+  expect(title.length).toBeGreaterThan(4);
+  await page.close();
 });
 test.afterEach(async ({ page }) => page.unrouteAll({ behavior: "ignoreErrors" }));
 
@@ -59,8 +65,6 @@ async function leaveTraces(page: Page) {
   await page.locator(`a[href="/projects/${mine.project.id}"]`).first().click();
   await expect(page).toHaveURL(new RegExp(`/projects/${mine.project.id}`));
   await expect(page.locator(`a[href^="/runs/${id}"]`).first()).toBeVisible();
-  title = (await page.getByRole("heading", { level: 1 }).innerText()).trim();
-  expect(title.length).toBeGreaterThan(4);
   await page.locator(`a[href^="/runs/${id}"]`).first().click();
   await expect(page).toHaveURL(new RegExp(`/runs/${id}`));
   await page.locator(`a[href="/runs/${id}/edit"]`).first().click();
@@ -183,7 +187,7 @@ test("로그아웃은 브라우저의 저장소와 캐시도 지우게 하고, �
   expect(await response.headerValue("clear-site-data")).toBe('"cache", "storage"');
   await expect(page.getByLabel("로그인 전")).toBeVisible();
   console.log(`logout ms: ${Date.now() - from}`);
-  expect(await page.evaluate(() => ({ ...localStorage }))).toEqual({ "rra-theme": "dark" });
+  expect(await page.evaluate(() => ({ ...localStorage }))).toEqual({ "rra-seen": "1", "rra-theme": "dark" });
   await expect(page.getByRole("button", { name: "밝은 테마로 바꾸기" })).toBeVisible();
   await signIn(page);
   await page.reload();
@@ -248,6 +252,8 @@ test("서버에 닿지 않은 글이 있으면 로그아웃하기 전에 묻는�
   await logout(page);
   const ask = page.getByRole("dialog", { name: "저장하지 못한 글이 있습니다" });
   await expect(ask).toBeVisible({ timeout: 15_000 });
+  await expect(ask).not.toContainText("다른 탭"); // 탭은 하나뿐이다
+  await expect(page.getByText("로그아웃하는 중입니다")).toHaveCount(0); // 가림이 남지 않는다
   await ask.getByRole("button", { name: "머물기" }).click();
   await expect(ask).toBeHidden();
   expect(await linesOf(page, "objective")).toEqual(["닿지 않은 글이다."]);
@@ -295,4 +301,64 @@ test("로그아웃하자마자 [로그인]을 눌러도 창이 사라지지 않�
   await fillStaff(dialog(page), "E2E-0001");
   await expect(page.getByLabel("로그인 종류: 직원")).toBeVisible();
   await expect(dialog(page)).toBeHidden();
+});
+
+test("서버의 로그인을 끊지 못하면 로그아웃된 것처럼 보이지 않는다 — 비우고, 새로 고쳐도 알리며, 다시 시도하면 끝난다", async ({ page }) => {
+  await signIn(page);
+  await fillIdea(page, IDEA);
+  await page.route("**/v1/session", (r) => (r.request().method() === "DELETE" ? r.abort("internetdisconnected") : r.continue()));
+  await logout(page);
+  const failed = page.getByRole("heading", { name: "로그아웃을 끝내지 못했습니다" });
+  await expect(failed).toBeVisible();
+  await watch(page, "끊지 못한 창");
+  await page.goto("/projects");
+  await expect(failed).toBeVisible();
+  await expect(page.getByLabel("로그인 전")).toHaveCount(0);
+  await page.unroute("**/v1/session");
+  await page.getByRole("button", { name: "다시 시도" }).click();
+  await expect(page.getByLabel("로그인 전")).toBeVisible();
+  expect((await page.request.get("/v1/session")).status()).toBe(401);
+});
+
+test("접속이 만료된 뒤 로그인할 때 다른 탭에 저장하지 못한 글이 있으면 먼저 알린다 — 글 내용은 보이지 않는다", async ({ page }) => {
+  await signIn(page);
+  const editor = await openTab(page, `/editor/${id}`);
+  await expect(editor.getByTestId("editor-doc")).toBeVisible();
+  await page.bringToFront();
+  await expire(page);
+  await write(editor, "objective", `${TEXT} 만료된 뒤에 쓴 글이다.`);
+  await page.bringToFront();
+  await fillStaff(dialog(page), "E2E-0001");
+  const warned = dialog(page).getByRole("alert").filter({ hasText: "다른 탭에 저장하지 못한 글이 있습니다" });
+  await expect(warned).toBeVisible({ timeout: 15_000 });
+  await expect(dialog(page)).not.toContainText(TEXT);
+  expect(await linesOf(editor, "objective")).toEqual([`${TEXT} 만료된 뒤에 쓴 글이다.`]); // 아직 지우지 않았다
+  await dialog(page).getByRole("button", { name: "로그인", exact: true }).click();
+  await expect(page.getByLabel("로그인 종류: 직원")).toBeVisible();
+  await expect(editor.getByRole("status").filter({ hasText: "이 창을 비웠습니다" })).toBeVisible();
+  await watch(editor, "다른 탭");
+});
+
+const rewritten = (page: Page) => page.getByRole("textbox", { name: /문장 1 직접 수정/ }).first();
+/** ④ 직접 수정에서 첫 문장을 고친다 */
+const rewriteFirst = async (page: Page, text: string) => {
+  await page.goto(`/runs/${id}/edit`);
+  await page.getByRole("radiogroup", { name: "2-나 연구목적 문장 1 처리" }).getByText("직접 수정", { exact: true }).click();
+  await rewritten(page).fill(text);
+};
+test("④ 직접 수정 — 고치자마자 로그아웃해도 임시 저장이 남고, 접속이 만료돼도 같은 사번이면 이어 쓴다", async ({ page }) => {
+  await signIn(page);
+  await rewriteFirst(page, "만료되기 전에 고친 글이다.");
+  await page.context().clearCookies();
+  await expect(dialog(page)).toBeVisible({ timeout: 15_000 }); // 임시 저장이 401 을 받는다
+  await fillStaff(dialog(page), "E2E-0002");
+  await expect(rewritten(page)).toHaveValue("만료되기 전에 고친 글이다.");
+  await rewritten(page).fill("나가기 직전에 고친 글이다.");
+  await logout(page);
+  await expect(page.getByLabel("로그인 전")).toBeVisible();
+  await signIn(page);
+  const left = await (await page.request.get(`/v1/runs/${id}/draft/working`)).text();
+  expect(left).toContain("나가기 직전에 고친 글이다.");
+  await page.goto(`/runs/${id}/edit`);
+  await page.getByRole("button", { name: "버리기" }).click();
 });

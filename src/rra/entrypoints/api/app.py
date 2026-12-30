@@ -695,7 +695,13 @@ def create_app(
         """현재 로그인 종류만 (가명 ID·사번 없음) + 열려 있는 로그인 방식."""
         who = _who(request)
         options = login.status() if login is not None else {}
-        return {"kind": who.kind, "label": auth_policy.kind_label(who.kind), **options}
+        # 화면이 쥔 csrf 가 이 쿠키의 세션 것인가 — 창이 아직 자기 로그인의 것인지 (ADR 0142)
+        mine = (
+            session_auth.sessions.get(request.cookies.get("rra_session")) if session_auth else None
+        )
+        current = mine is not None and mine.csrf == request.headers.get("x-rra-csrf")
+        label = auth_policy.kind_label(who.kind)
+        return {"kind": who.kind, "label": label, "current": current, **options}
 
     @app.delete(f"/{API_VERSION}/session", status_code=204)
     async def session_logout(request: Request) -> Response:

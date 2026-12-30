@@ -6,8 +6,17 @@ import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { mockFetch, problem } from "@/test/utils";
 
 /** 모듈이 상태를 쥐므로(떠난 창은 되돌아오지 않는다) 시험마다 새로 읽는다 */
+const heard: (() => void)[] = [];
 async function fresh() {
   vi.resetModules();
+  // 앞 모듈이 걸어 둔 것이 남아 있으면 같은 사건을 함께 듣는다 — 시험이 끝나면 뗀다
+  for (const on of [window, document]) {
+    const add = on.addEventListener.bind(on) as typeof window.addEventListener;
+    vi.spyOn(on, "addEventListener").mockImplementation(((...a: Parameters<typeof add>) => {
+      add(...a);
+      heard.push(() => on.removeEventListener(...(a as [string, EventListener])));
+    }) as never);
+  }
   const leave = await import("./leave");
   const session = await import("./session");
   const api = await import("@/api/endpoints");
@@ -20,10 +29,13 @@ const revive = (persisted = true) => window.dispatchEvent(Object.assign(new Even
 const answer = (account: string | null, kind = "staff") => ({ "/v1/session": { csrf: `c-${account}`, expires_in: 1, kind, label: "직원", account } });
 
 beforeEach(() => {
+  window.name = "";
   sessionStorage.clear();
   localStorage.clear();
 });
 afterEach(() => {
+  vi.restoreAllMocks();
+  for (const off of heard.splice(0)) off();
   document.documentElement.style.display = "";
   vi.unstubAllGlobals();
 });
@@ -51,11 +63,11 @@ describe("로그아웃", () => {
     localStorage.setItem("rra-theme", "dark");
     localStorage.setItem("rra-menu-collapsed", '["info"]');
     const out = api.logout("/");
-    expect(localStorage.getItem(session.SHARED_KEY)).toBeNull(); // 다른 탭은 이것을 보고 비운다
+    expect(localStorage.getItem(session.SHARED_KEY)).toBe("-"); // 다른 탭은 이것을 보고 비운다
     localStorage.clear(); // Clear-Site-Data
     answerNow(new Response(null, { status: 204 }));
     await out;
-    expect({ ...localStorage }).toEqual({ "rra-theme": "dark", "rra-menu-collapsed": '["info"]' });
+    expect({ ...localStorage }).toEqual({ "rra-theme": "dark", "rra-menu-collapsed": '["info"]', "rra-seen": "1" });
   });
 
   it("저장을 기다리는 동안 주소를 옮기거나 창을 닫아도 로그아웃된다. 멈추고 묻게 되면 그만둔다", async () => {
@@ -72,8 +84,25 @@ describe("로그아웃", () => {
     pagehide();
     expect(calls).toHaveLength(1);
     expect(calls[0]).toMatchObject({ init: { method: "DELETE", keepalive: true, headers: { "x-rra-csrf": "t" } } });
-    expect(sessionStorage.length).toBe(0);
-    expect(localStorage.getItem(session.SHARED_KEY)).toBeNull();
+    expect({ ...sessionStorage }).toEqual({ "rra-logout-pending": "t" }); // 다음 페이지가 끝났는지 확인한다
+    expect(localStorage.getItem(session.SHARED_KEY)).toBe("-");
+  });
+
+  it("서버가 답하지 않으면 5초까지만 기다린다", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => undefined)));
+    const { api, went, session } = await fresh();
+    session.setSession("t", "staff", "직원", "aa");
+    vi.useFakeTimers();
+    try {
+      void api.logout("/");
+      await vi.advanceTimersByTimeAsync(4_900);
+      expect(went).toEqual([]);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(went).toEqual(["/"]);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(sessionStorage.getItem("rra-logout-pending")).toBe("t");
   });
 
   it("서버의 답을 기다리는 동안 떠나도 남기지 않는다", async () => {
@@ -82,16 +111,24 @@ describe("로그아웃", () => {
     session.setSession("t", "staff", "직원", "aa");
     void api.logout("/");
     pagehide();
-    expect(sessionStorage.length).toBe(0);
+    expect({ ...sessionStorage }).toEqual({ "rra-logout-pending": "t" });
   });
 
-  it("서버에 닿지 않아도 이 창은 비운다", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("offline")));
+  it.each([
+    ["끊김", () => Promise.reject(new TypeError("offline")), "t"],
+    ["거절", (m: string) => Promise.resolve(new Response(null, { status: m === "GET" ? 200 : 403 })), "t"],
+    ["서버 오류", (m: string) => Promise.resolve(new Response(null, { status: m === "GET" ? 200 : 500 })), "t"],
+    ["이미 끊겨 있음", () => Promise.resolve(new Response(null, { status: 401 })), null],
+    ["거절됐지만 로그인은 없음", (m: string) => Promise.resolve(new Response(null, { status: m === "GET" ? 401 : 403 })), null],
+  ])("서버의 로그인을 끊지 못해도 이 창은 비우고, 다음 페이지가 이어서 끊게 남긴다 — %s", async (_n, answer, pending) => {
+    vi.stubGlobal("fetch", vi.fn((_url: string, init: RequestInit) => answer(init.method!)));
     const { api, went, session } = await fresh();
+    pagehide();
     session.setSession("t", "staff", "직원", "aa");
+    sessionStorage.setItem("rra-idea", "글");
     await api.logout("/");
     expect(went).toEqual(["/"]);
-    expect(sessionStorage.length).toBe(0);
+    expect({ ...sessionStorage }).toEqual(pending ? { "rra-logout-pending": pending } : {});
   });
 
   it("떠나는 창은 요청을 보내지 않고, 창 닫기도 붙잡지 않는다", async () => {
@@ -178,9 +215,29 @@ describe("여러 탭", () => {
 
   it("다른 탭에서 로그아웃하면 이 탭도 비우고 홈을 새로 연다", async () => {
     const { went } = await mine();
-    elsewhere(null);
+    elsewhere("-");
     expect(went).toEqual(["/"]);
     expect(sessionStorage.length).toBe(0);
+  });
+
+  it.each([
+    ["세션이 이 창의 것이면 그대로 두고 번호만 다시 적는다", { current: true }, false],
+    ["다른 세션이면 비운다", { current: false }, true],
+    ["끊겨 있으면 비운다", null, true],
+  ])("localStorage 만 지워졌으면 서버에 묻는다 — %s. 묻는 동안 요청은 기다린다", async (_n, body, leaves) => {
+    const { calls } = mockFetch({ "/v1/session": () => body ?? problem(401, "인증 필요"), "/healthz": { status: "ok" } });
+    const { went, api, session } = await mine();
+    const before = localStorage.getItem("rra-login");
+    elsewhere(null);
+    let got = false;
+    void api.getHealth().then(() => (got = true));
+    await waitFor(() => expect(leaves ? went : got).toEqual(leaves ? ["/"] : true));
+    expect(calls.map((c) => c.url)).toEqual(leaves ? ["/v1/session"] : ["/v1/session", "/healthz"]);
+    expect(calls[0]!.init?.headers).toMatchObject({ "x-rra-csrf": "t" });
+    if (leaves) return;
+    expect(went).toEqual([]);
+    expect(localStorage.getItem("rra-login")).toBe(before);
+    expect([sessionStorage.getItem("rra-idea"), session.getCsrf()]).toEqual(["이 탭의 글", "t"]);
   });
 
   it.each([["다른 사번", "aa", "bb/1", true], ["같은 사번", "aa", "aa/1", false], ["공용 계정", null, "?/1", true]])("다른 탭에서 %s이 로그인하면", async (_n, account, now, leaves) => {
@@ -199,7 +256,7 @@ describe("여러 탭", () => {
     await Promise.resolve();
     expect([calls.length, one.went]).toEqual([0, ["/"]]);
     const two = await mine();
-    localStorage.removeItem("rra-login");
+    localStorage.setItem("rra-login", "-");
     document.dispatchEvent(new Event("visibilitychange"));
     expect(two.went).toEqual(["/"]);
   });
@@ -223,7 +280,71 @@ describe("여러 탭", () => {
     session.setSession("t", "staff", "직원", "aa");
     localStorage.setItem("rra-theme", "dark");
     await api.logout();
-    expect({ ...localStorage }).toEqual({ "rra-theme": "dark" });
+    expect({ ...localStorage }).toEqual({ "rra-theme": "dark", "rra-seen": "1" });
+  });
+});
+
+describe("저장소가 온전하지 않은 브라우저", () => {
+  const breaks = (store: Storage, how: { get?: boolean; set?: (key: string) => boolean }) => {
+    const real = Object.getPrototypeOf(store) as Storage;
+    const { setItem, getItem } = real;
+    vi.spyOn(real, "setItem").mockImplementation(function (this: Storage, k: string, v: string) {
+      if (this === store && (how.set?.(k) ?? true)) throw new DOMException("꽉 참", "QuotaExceededError");
+      setItem.call(this, k, v);
+    });
+    if (how.get)
+      vi.spyOn(real, "getItem").mockImplementation(function (this: Storage, k: string) {
+        if (this === store) throw new DOMException("막힘", "SecurityError");
+        return getItem.call(this, k);
+      });
+  };
+  afterEach(() => vi.restoreAllMocks());
+  it.each([
+    ["localStorage 읽기만", () => breaks(localStorage, {})],
+    ["localStorage 막힘", () => breaks(localStorage, { get: true })],
+    ["sessionStorage 읽기만", () => breaks(sessionStorage, {})],
+    ["sessionStorage 막힘", () => breaks(sessionStorage, { get: true })],
+    ["둘 다 읽기만", () => (breaks(localStorage, {}), breaks(sessionStorage, {}))],
+    ["일부 열쇠만", () => breaks(sessionStorage, { set: (k) => k !== "rra-csrf" })],
+    ["옛 로그인 번호가 남은 채 쓸 수 없음", () => (localStorage.setItem("rra-login", "bb/1"), breaks(localStorage, {}))],
+  ])("%s — 로그인하자마자 비워지지 않고, 새로 고쳐도 되풀이해 열지 않으며, 로그아웃할 수 있다", async (_n, broken) => {
+    const { calls } = mockFetch({ ...answer("aa"), "/healthz": {} });
+    broken();
+    const one = await fresh();
+    one.leave.watchWindow();
+    await one.api.login({ kind: "staff", staff_no: "x" });
+    await one.api.getHealth();
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(one.went).toEqual([]);
+    expect(one.session.getCsrf()).toBe("c-aa");
+    const two = await fresh();
+    two.leave.watchWindow();
+    revive(false);
+    expect(two.went.length).toBeLessThanOrEqual(1);
+    await one.api.logout();
+    expect(calls.some((c) => c.init?.method === "DELETE")).toBe(true);
+    expect(one.went).toEqual(["/"]);
+  });
+
+  it("비워도 되살아나는 저장소면 두 번까지만 스스로 열고, 비운 채 멈춰 새로 고침을 권한다", async () => {
+    const went: string[] = [];
+    document.body.innerHTML = "<p>앞사람의 글</p>";
+    for (let i = 0; i < 4; i++) {
+      sessionStorage.setItem("rra-csrf", "심은 값");
+      localStorage.setItem("rra-login", "bb/1");
+      const all = await fresh();
+      expect(all.leave.leaveIfTaken()).toBe(true);
+      went.push(...all.went);
+    }
+    expect(went).toEqual(["/", "/"]);
+    expect(document.body.textContent).not.toContain("앞사람의 글");
+    expect(screen.getByRole("alert")).toHaveTextContent("이 창을 비웠습니다.");
+    expect(document.documentElement.style.display).toBe("");
+    const last = await fresh();
+    last.leave.page.replace = (to) => void went.push(to);
+    screen.getByRole("button", { name: "새로 고침" }).click();
+    expect(window.name).toBe("");
+    document.body.replaceChildren();
   });
 });
 
@@ -246,7 +367,8 @@ it("새로 열어도 남는 저장소는 sessionStorage 와 정해진 localStora
   const files = readdirSync(src, { recursive: true, encoding: "utf8" }).filter((f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f) && !f.startsWith("test/"));
   const using = (word: RegExp) => files.filter((f) => word.test(readFileSync(path.join(src, f), "utf8").replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, ""))).sort();
   expect(using(/\blocalStorage\b/)).toEqual(["app/menuCollapse.ts", "auth/leave.ts", "auth/session.ts", "components/ThemeToggle.tsx"]); // 메뉴 묶음 이름·테마·지금 로그인의 번호만 — 글은 두지 않는다
-  expect(using(/\bindexedDB\b|\bcaches\.|window\.name\b|document\.cookie\b|serviceWorker\b|history\.(push|replace)State/)).toEqual([]);
+  expect(using(/\bindexedDB\b|\bcaches\.|document\.cookie\b|serviceWorker\b|history\.(push|replace)State/)).toEqual([]);
+  expect(using(/window\.name\b/)).toEqual(["auth/leave.ts"]); // 스스로 새로 연 시각만
 });
 
 it("다시 읽었는데 403·404 면 전에 받은 내용을 버린다. 그 밖의 오류면 그대로 둔다", async () => {

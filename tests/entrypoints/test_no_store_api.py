@@ -46,6 +46,40 @@ async def test_every_api_answer_is_no_store_and_only_logout_clears_the_browser(a
         assert (await c.get("/healthz")).headers["cache-control"] == "no-store"
 
 
+def test_nothing_outside_v1_carries_what_people_wrote(app):
+    """내용을 주는 경로는 /v1 아래에만 — 그 밖은 화면 파일과 상태뿐이다."""
+    outside = {r.path for r in app.routes if not r.path.startswith("/v1")}
+    assert outside <= {"/healthz", "/", "/{path:path}"}, "새 경로는 /v1 아래에 둔다 (no-store)"
+
+
+async def test_the_browser_is_cleared_only_by_a_logout_that_worked():
+    app = FastAPI()
+
+    @app.api_route("/v1/{path:path}", methods=["GET", "POST", "DELETE"])
+    async def answer(path: str, status: int) -> Response:
+        return Response(status_code=status)
+
+    app.add_middleware(SecurityHeadersMiddleware)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as c:
+        for method, path, status in [
+            (m, p, s)
+            for m in ("GET", "POST", "DELETE")
+            for p in ("session", "docs/d-1")
+            for s in (200, 204, 401, 403, 500)
+        ]:
+            r = await c.request(method, f"/v1/{path}?status={status}")
+            cleared = "clear-site-data" in r.headers
+            assert cleared == ((method, path, status) == ("DELETE", "session", 204))
+
+
+async def test_a_window_can_ask_whether_the_session_is_still_its_own(app):
+    async with client_for(app) as c:
+        headers = await staff(c)
+        assert (await c.get("/v1/session", headers=headers)).json()["current"] is True
+        assert (await c.get("/v1/session", headers={"X-RRA-CSRF": "x"})).json()["current"] is False
+        assert (await c.get("/v1/session")).json()["current"] is False
+
+
 async def test_a_route_cannot_loosen_the_cache_rule():
     """그림·한글 파일·SSE 처럼 라우트가 스스로 적은 값도 덮는다. 화면 파일은 매번 확인만 한다."""
     app = FastAPI()
