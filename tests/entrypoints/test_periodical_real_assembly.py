@@ -32,6 +32,8 @@ def cut_off(monkeypatch):
         raise OSError("시험에서는 바깥에 연결하지 않는다")
 
     monkeypatch.setattr(socket.socket, "connect", refuse)
+    # 임베딩 모델은 선택 꾸러미라 CI 에 없다 — 이 시험이 보는 것은 AI 부품의 이음이다
+    monkeypatch.setattr(composition, "build_embedding", lambda settings=None: FakeEmbedding())
     return tried
 
 

@@ -84,6 +84,11 @@ def steps(issue: Issue) -> list[Step]:
     ]
 
 
+def scheduled(issue: Issue) -> bool:
+    """예약 실행이 만든, 아직 한 번도 확정하지 않은 초안."""
+    return issue.created_by == SCHEDULE_OWNER and not issue.published
+
+
 def pictures_left(issue: Issue, cfg: PeriodicalSettings) -> int:
     return max(0, cfg.cover.max_images - issue.cover.drawn)
 

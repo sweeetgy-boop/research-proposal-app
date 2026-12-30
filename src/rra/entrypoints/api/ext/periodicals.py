@@ -212,6 +212,7 @@ def _maker(prefix: str, issue: Issue, desk: Any, can_make: bool) -> dict[str, An
         **_head(prefix, issue),
         "editable": can_make and issue.status == "draft",
         "version": issue.version,
+        "scheduled": flow.scheduled(issue),
         "steps": [{"key": s.key, "label": s.label, "state": s.state} for s in flow.steps(issue)],
         "lanes": [r.model_dump(mode="json") for r in issue.lanes],
         "items": [
@@ -265,6 +266,7 @@ def _maker(prefix: str, issue: Issue, desk: Any, can_make: bool) -> dict[str, An
                     "state": r.result.state,
                     "found": [f.model_dump() for f in r.result.found],
                     "confirmed": r.result.confirmed,
+                    "sources": list(r.sources),
                 }
                 for r in rows
             ],
@@ -372,6 +374,8 @@ def register(app, ctx) -> None:
                 "word": cfg.text.word_chars,
                 "entry_text": cfg.entry.max_text_chars,
                 "pictures": cfg.cover.max_images,
+                "pictures_per_round": cfg.cover.per_round,
+                **({"picture_usd": each} if (each := desk.picture_usd) else {}),
                 "month_highlights": cfg.monthly.highlights,
             },
         }
@@ -419,6 +423,7 @@ def register(app, ctx) -> None:
                 )
                 if making:
                     row["working"] = issue.status == "draft"
+                    row["scheduled"] = flow.scheduled(issue)
                 rows.append(row)
         return {"issues": ctx.clean_data(rows)}
 

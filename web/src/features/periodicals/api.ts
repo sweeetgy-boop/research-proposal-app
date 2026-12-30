@@ -31,6 +31,8 @@ export type Strip = Seen<"Strip">;
 export type LaneResult = Seen<"LaneResult">;
 export type CoverImage = Seen<"CoverImage"> & { url: string };
 export type CoverWork = Omit<Seen<"Cover">, "images" | "strip"> & { images: CoverImage[]; strip: Strip | null };
+/** 자료와 뜻이 다르거나 견주지 못한 글 하나 */
+export type CompareRow = Pick<Seen<"Compared">, "key" | "confirmed" | "found"> & { slot: string; label: string; text: string; by: "ai" | "person"; /** unread: 본문을 다시 읽지 못해 요약과만 견주었다 */ state: "different" | "unknown" | "unread"; /** 견준 소식의 번호 */ sources: string[] };
 export type Entry = Omit<Schemas["PeriodicalEntryIn"], "base_version" | "replace">;
 export type CoverChange = Omit<Schemas["PeriodicalCoverIn"], "base_version">;
 
@@ -40,8 +42,6 @@ interface Named {
 }
 export interface About {
   can_make: boolean;
-  /** 초안이 되면 알림을 받는가 — 예약 실행이 생기기 전의 서버는 보내지 않는다(그러면 단추를 숨긴다) */
-  notify?: boolean;
   kinds: (Named & { id: Kind; palette: string; strip: Strip })[];
   lanes: Named[];
   fields: Named[];
@@ -75,8 +75,8 @@ interface Head {
   subtitle: string;
   cover: string;
 }
-/** `working` 은 직원에게만 — 고치는 중인 판이 있다 */
-export type Row = Head & { edition_url: string; working?: boolean; unreadable?: false };
+/** `working`(고치는 중인 판이 있다)과 `scheduled`(예약이 만든, 아직 확정한 적 없는 초안)는 직원과 관리자에게만 */
+export type Row = Head & { edition_url: string; working?: boolean; scheduled?: boolean; unreadable?: false };
 /** 읽지 못한 호 — 목록에서 사라지지 않게 */
 export interface BrokenRow {
   id: string;
@@ -106,6 +106,7 @@ export type Plan = Seen<"MonthPlan">;
 export type MakeIssue = Head & {
   editable: boolean;
   version: number;
+  scheduled: boolean;
   steps: StepRow[];
   lanes: LaneResult[];
   items: Item[];
@@ -115,11 +116,15 @@ export type MakeIssue = Head & {
   made_from: { issue: string; number: number | null; edition: number }[];
   plan: Plan | null;
   cover_work: CoverWork;
+  /** 제목이 AI 의 첫 후보 그대로다 — 담당자가 고르거나 고쳐 써야 확정된다 */
+  cover_suggested: boolean;
   pictures_left: number;
   cost: { pictures_usd: number; pictures: number; unpriced_pictures: number; text_usd: number; unpriced_calls: number };
   content: Content | null;
   slots: Record<string, string>;
   problems: Problem[];
+  /** `needed` = 아직 견주지 않은 글의 수 */
+  compare: { enabled: boolean; needed: number; rows: CompareRow[] };
   advice: string[];
   job: Job | null;
 };
@@ -144,6 +149,7 @@ export async function download(id: string, kind: FileKind, edition: number | nul
 export const issueKeys = {
   all: ["periodicals"] as const,
   about: ["periodicals", "about"] as const,
+  schedule: ["periodicals", "schedule"] as const,
   list: ["periodicals", "list"] as const,
   periods: (kind: Kind) => ["periodicals", "periods", kind] as const,
   one: (id: string, edition: number | null) => ["periodicals", "one", id, edition ?? 0] as const,
@@ -269,17 +275,26 @@ export const useDropItem = (id: string) =>
   );
 export const useRetitle = (id: string) =>
   useChange(id, ({ item, ...body }: { item: string; base_version: number; title: string }, signal) => request<MakeIssue>(`${at(id)}/items/${encodeURIComponent(item)}`, { method: "PUT", body, signal }));
+export const useCompared = (id: string) => useChange(id, (b: { base_version: number; keys: string[]; checked: boolean }, signal) => put(id, "compared", b, signal));
 const fixKey = (id: string) => ["periodicals", "fix", id] as const;
 export const useFix = (id: string) => useChange(id, (body: { base_version: number }, signal) => request<MakeIssue>(`${at(id)}/fix`, { method: "POST", body, signal }), { mutationKey: fixKey(id), limit: FIX_MS });
 /** 확정하는 중 — 끝나면 이 화면이 읽기로 바뀐다. 그동안 쓴 글은 갈 곳이 없어 칸을 잠근다 */
 export const useFixing = (id: string): boolean => useIsMutating({ mutationKey: fixKey(id) }) > 0;
 export const useReopen = (id: string) => useChange(id, (body: { base_version: number }, signal) => request<MakeIssue>(`${at(id)}/reopen`, { method: "POST", body, signal }));
 
+export interface Scheduled {
+  kind: Kind;
+  label: string;
+  enabled: boolean;
+  next_at: string | null;
+  last: { issue: string; label: string; at: string; result: string; result_label: string; cost_usd: number } | null;
+}
+export const useSchedule = () => useQuery({ queryKey: issueKeys.schedule, queryFn: () => request<{ kinds: Scheduled[]; can_watch: boolean; watching: boolean }>(`${V}/schedule`), staleTime: 0 });
 export function useNotify() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (on: boolean) => request<unknown>(`${V}/notify`, { method: "PUT", body: { on } }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: issueKeys.about }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: issueKeys.schedule }),
   });
 }
 
@@ -318,7 +333,7 @@ export function useEnter(id: string) {
 }
 
 /** 뒤에서 도는 일 — 시작하면 바로 돌아오고 진행은 `useProgress` 가 읽는다 */
-export type JobAction = { do: "find"; more?: boolean } | { do: "write"; replace?: boolean } | { do: "plan" | "topics" | "cover" | "stop" };
+export type JobAction = { do: "find"; more?: boolean } | { do: "write"; replace?: boolean } | { do: "plan" | "topics" | "cover" | "compare" | "stop" };
 export function useJobAction(id: string) {
   const qc = useQueryClient();
   return useMutation({

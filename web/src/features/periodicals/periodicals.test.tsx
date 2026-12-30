@@ -46,11 +46,20 @@ const row = {
   edition_url: "",
   working: true,
 };
-const show = (more: object, issues: object[] = [row]) => {
+const schedule = {
+  kinds: [
+    { kind: "weekly", label: "주간", enabled: true, next_at: "2031-03-17T05:30:00+09:00", last: { issue: row.id, label: "2031년 3월 2주", at: "2031-03-09T20:30:00Z", result: "made", result_label: "초안을 만들었습니다", cost_usd: 0.314 } },
+    { kind: "monthly", label: "월간", enabled: false, next_at: null, last: { issue: "monthly-203102", label: "2031년 2월", at: "", result: "failed", result_label: "끝내지 못했습니다", cost_usd: 0 } },
+  ],
+  can_watch: true,
+  watching: false,
+};
+const show = (more: object, issues: object[] = [row], plan: object = schedule) => {
   mockFetch({
     "/healthz": { status: "ok", features: { periodicals: true } },
     "/v1/periodicals/about": about(more),
     "/v1/periodicals/periods": { periods: [] },
+    "/v1/periodicals/schedule": plan,
     "/v1/periodicals": { issues },
   });
   return renderWithProviders(<IssueList />, { route: "/trends/periodicals" });
@@ -63,20 +72,51 @@ describe("목록", () => {
     const list = await screen.findByRole("list", { name: "지난 호 목록" });
     expect(within(list).getByRole("link", { name: /주간 2031년 3월 2주 제7호/ })).toHaveAttribute("href", "/trends/periodicals/weekly-20310310");
     expect(within(list).getByText("다시 고치는 중")).toBeInTheDocument();
-    // 알림을 받는 길이 없는 서버에서는 단추도 없다
-    expect(screen.queryByText(/초안 알림 받기/)).toBeNull();
     await expectNoA11yViolations(container);
   });
   it("그 밖의 사람은 읽기만 한다", async () => {
-    show({ can_make: false, notify: true }, [{ ...row, working: undefined }]);
+    show({ can_make: false }, [{ ...row, working: undefined }]);
     await screen.findByRole("list", { name: "지난 호 목록" });
     expect(screen.queryByRole("heading", { name: "새 호 만들기" })).toBeNull();
     expect(screen.queryByText("다시 고치는 중")).toBeNull();
     expect(screen.queryByText(/초안 알림 받기/)).toBeNull();
   });
-  it("알림을 받는 길이 생기면 단추가 보인다", async () => {
-    show({ notify: false });
-    expect(await screen.findByRole("checkbox", { name: /초안 알림 받기/ })).not.toBeChecked();
+  it("예약의 다음 시각(한국 시간)과 지난 결과를 보이고, 있는 호로만 잇는다", async () => {
+    const { container } = show({}, [{ ...row, published: 0, scheduled: true }]);
+    const box = await screen.findByRole("region", { name: "자동으로 만드는 초안" });
+    expect(box).toHaveTextContent(/다음: 2031\. 3\. 17\. \(월\) 05:30/);
+    expect(box).toHaveTextContent(/초안을 만들었습니다 \(2031\. 3\. 10\. \(월\) 05:30, AI 비용 \$0\.31\)/);
+    expect(box).toHaveTextContent(/꺼져 있습니다.*2031년 2월 — 끝내지 못했습니다/);
+    await waitFor(() => expect(within(box).getAllByRole("link")).toHaveLength(1));
+    expect(within(box).getByRole("checkbox", { name: /초안 알림 받기/ })).not.toBeChecked();
+    const list = await screen.findByRole("list", { name: "지난 호 목록" });
+    expect(within(list).getByText("자동으로 만든 초안")).toBeInTheDocument();
+    await expectNoA11yViolations(container);
+  });
+  it("비용 상한에 닿아 멈춘 것과 실패는 눈에 띄고, 만든 것은 아니다", async () => {
+    const kind = (result: string, label: string) => ({ ...schedule.kinds[0]!, last: { ...schedule.kinds[0]!.last, result, result_label: label } });
+    show({}, [row], { ...schedule, kinds: [kind("cost_cap", "비용 상한에 닿아 멈췄습니다"), kind("failed", "끝내지 못했습니다"), kind("made", "초안을 만들었습니다")] });
+    const bold = async (label: RegExp) => (await screen.findByText(label)).classList.contains("text-destructive");
+    expect([await bold(/비용 상한에 닿아/), await bold(/끝내지 못했습니다/), await bold(/초안을 만들었습니다/)]).toEqual([true, true, false]);
+  });
+  it("알림을 켜고 끄는 동안에도 초점이 그 칸에 남고, 두 번 보내지 않는다", async () => {
+    show({});
+    const box = await screen.findByRole("checkbox", { name: /초안 알림 받기/ });
+    let sent = 0;
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", (...a: Parameters<typeof fetch>) => (a[1]?.method === "PUT" ? (sent++, new Promise<Response>(() => {})) : real(...a)));
+    await userEvent.click(box);
+    await waitFor(() => expect(box).toHaveAttribute("aria-disabled", "true"));
+    expect(document.activeElement).toBe(box);
+    await userEvent.click(box);
+    expect(sent).toBe(1);
+  });
+  it("관리자는 예약의 결과를 보지만 알림을 켤 수 없고, 그 밖의 사람에게는 묻지도 않는다", async () => {
+    setSession("t", "admin", "관리자", "aa");
+    show({ can_make: false }, [row], { ...schedule, can_watch: false });
+    await screen.findByRole("region", { name: "자동으로 만드는 초안" });
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    clearSession();
   });
   it("읽지 못한 호는 사라지지 않고 개수로 알린다", async () => {
     show({}, [{ id: "weekly-20310303", unreadable: true }]);
@@ -323,11 +363,13 @@ describe("만드는 화면", () => {
     made_from: [],
     plan: null,
     cover_work: { topics: [{ id: "t1", title: "주제", subtitle: "", reason: "", palette: "" }], topic: "t1", title: "옛 제목", subtitle: "", image: "", palette: "", strip: null, images: [], drawn: 0 },
+    cover_suggested: false,
     pictures_left: 6,
     cost: { pictures_usd: 0, pictures: 0, unpriced_pictures: 0, text_usd: 0, unpriced_calls: 0 },
     content: weekly,
     slots: { "lead.title": "핵심 기사 제목", "lead.body": "핵심 기사 글", "lead.meaning": "우리 연구원에 주는 의미" },
-    problems: [],
+    problems: [] as object[],
+    compare: { enabled: false, needed: 0, rows: [] as object[] },
     advice: [],
     job: null,
   };
@@ -369,6 +411,161 @@ describe("만드는 화면", () => {
     expect(within(rows[2]!).getByRole("radio", { name: "빼고 진행" })).toBeChecked();
     expect(screen.getByRole("button", { name: "다시 찾기" })).toBeDisabled();
     expect(screen.getByText("빠진 주를 먼저 정해 주십시오.")).toBeInTheDocument();
+  });
+  const compared = (state: string, more: object = {}) => ({
+    key: "a".repeat(16),
+    slot: "lead.title",
+    label: "핵심 기사 제목",
+    text: "지어낸 제목이다",
+    by: "ai",
+    state,
+    confirmed: false,
+    found: state === "different" ? [{ kind: "part", text: "일부의 일일 수 있습니다.", mine: "모두", theirs: "" }] : [],
+    sources: ["n1", "n2"],
+    ...more,
+  });
+  const comparing = (rows: object[], needed = 0) => ({
+    ...making,
+    problems: [{ code: "compare_different", text: "여기에는 보이지 않는 까닭", slot: "lead.title", label: "핵심 기사 제목", quote: "", key: "a".repeat(16) }],
+    items: [
+      { id: "n1", title: "지어낸 자료", url: "https://example.com/a", origin: "found", published: {}, also: [], facts: [] },
+      { id: "n2", title: "주소가 이상한 자료", url: "javascript:alert(1)", origin: "entered", published: {}, also: [], facts: [] },
+    ],
+    compare: { enabled: true, needed, rows },
+  });
+  it("견주기가 꺼져 있으면 아무것도 보이지 않는다", async () => {
+    await open();
+    await go(/확정하고 발행/);
+    expect(screen.queryByText(/견주기/)).toBeNull();
+  });
+  it("다른 글과 견주지 못한 글을 까닭·자료와 함께 보이고, 표시한 줄만 확인한다", async () => {
+    const rows = [compared("different"), compared("unknown", { key: "b".repeat(16), slot: "items.n2", label: "넣은 기사의 요약", text: "지어낸 요약이다", sources: ["n2"] }), compared("different", { key: "c".repeat(16), confirmed: true, text: "이미 본 글이다" })];
+    const calls = await open({ [url]: comparing(rows), [`${url}/compared`]: () => ({ ...comparing([]), problems: [], version: 4 }) });
+    await go(/확정하고 발행/);
+    const box = screen.getByRole("region", { name: "원문과 견주기" });
+    const list = within(box).getByRole("list", { name: "확인할 글" });
+    expect(list).toHaveTextContent("일부의 일일 수 있습니다.");
+    expect(list).toHaveTextContent("짚은 구절 없음. 원문을 확인해 주십시오.");
+    expect(list).toHaveTextContent("견주지 못했습니다. 원문을 직접 확인해 주십시오.");
+    expect(within(list).getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["https://example.com/a"]);
+    // 같은 까닭을 두 번 적지 않지만, 확정은 막힌다
+    expect(within(screen.getByTestId("step-fix")).queryByText("여기에는 보이지 않는 까닭")).toBeNull();
+    expect(fixButton()).toHaveAccessibleDescription("원문과 견주기를 마치면 누를 수 있습니다.");
+    // 넣은 기사의 본문은 저장하지 않아 다시 물을 수 없다. 한꺼번에 고르는 단추도 없다
+    expect(within(box).queryByRole("button", { name: /다시 견주기|AI로 견주기|모두/ })).toBeNull();
+    await expectNoA11yViolations(box);
+    await userEvent.click(within(list).getByRole("checkbox", { name: /넣은 기사의 요약/ }));
+    await userEvent.click(within(box).getByRole("button", { name: "표시한 1곳 확인함" }));
+    await within(box).findByText("모두 견주었습니다. 더 확인할 글이 없습니다.");
+    const sent = calls.filter((c) => c.url.endsWith("/compared")).map((c) => JSON.parse(String(c.init?.body)));
+    expect(sent).toEqual([{ base_version: 3, keys: ["b".repeat(16)], checked: true }]);
+    expect(fixButton()).toBeEnabled();
+  });
+  it("넣은 기사는 자료 단계의 그 자리로, 답을 받지 못한 글은 다시 견준다", async () => {
+    const rows = [compared("unknown"), compared("unknown", { key: "b".repeat(16), slot: "items.n2", label: "넣은 기사의 요약" })];
+    let job: object | null = null;
+    const calls = await open({
+      [url]: comparing(rows),
+      [`${url}/progress`]: () => ({ version: 3, job }),
+      [`${url}/ai/compare`]: () => ({ job: (job = { id: "j", kind: "compare", status: "running", done: 0, total: 2, message: "", notices: [], cost_usd: 0.04 }) }),
+    });
+    await go(/확정하고 발행/);
+    await userEvent.click(screen.getByRole("button", { name: "넣은 자료 보기 — 넣은 기사의 요약" }));
+    await waitFor(() => expect(document.activeElement).toHaveTextContent("주소가 이상한 자료"));
+    expect(screen.getByTestId("step-find")).toBeVisible();
+    await go(/확정하고 발행/);
+    await userEvent.click(screen.getByRole("button", { name: "견주지 못한 글 다시 견주기" }));
+    expect(await screen.findByText("이 일에 든 AI 비용 $0.04")).toBeInTheDocument();
+    expect(calls.filter((c) => c.url.endsWith("/ai/compare"))).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "멈추기" })).toBeEnabled();
+    screen.getAllByRole("checkbox", { name: /원문을 보고 맞는 것을/ }).forEach((c) => expect(c).toBeDisabled());
+  });
+
+  it("확인하면 남은 첫 줄로, 확인을 취소하면 그 줄로, 다 없어지면 제목으로 초점이 간다", async () => {
+    let rows = [compared("different"), compared("different", { key: "b".repeat(16), label: "핵심 기사 글", text: "둘째 글이다" })];
+    let version = 3;
+    const calls = await open({
+      [url]: comparing(rows),
+      [`${url}/compared`]: (init?: RequestInit) => {
+        const { keys, checked } = JSON.parse(String(init?.body)) as { keys: string[]; checked: boolean };
+        rows = rows.map((r) => (keys.includes(r.key) ? { ...r, confirmed: checked } : r));
+        return { ...comparing(rows), problems: [], version: ++version };
+      },
+    });
+    await go(/확정하고 발행/);
+    const box = screen.getByRole("region", { name: "원문과 견주기" });
+    const confirm = async (name: RegExp) => {
+      await userEvent.click(within(box).getByRole("checkbox", { name }));
+      await userEvent.click(within(box).getByRole("button", { name: "표시한 1곳 확인함" }));
+    };
+    await confirm(/핵심 기사 제목/);
+    await waitFor(() => expect(document.activeElement).toHaveTextContent("둘째 글이다"));
+    await confirm(/핵심 기사 글/);
+    await waitFor(() => expect(document.activeElement).toHaveTextContent(/^원문과 견주기$/));
+    await userEvent.click(within(box).getByText("확인한 글 2곳"));
+    await userEvent.click(within(box).getByRole("button", { name: "확인 취소 — 핵심 기사 글" }));
+    await waitFor(() => expect(document.activeElement).toHaveTextContent("둘째 글이다"));
+    expect(document.activeElement?.tagName).toBe("LI");
+    expect(within(box).getByRole("list", { name: "확인할 글" })).not.toHaveTextContent("지어낸 제목이다");
+    const sent = calls.filter((c) => c.url.endsWith("/compared")).map((c) => JSON.parse(String(c.init?.body)));
+    expect(sent.at(-1)).toEqual({ base_version: 5, keys: ["b".repeat(16)], checked: false });
+  });
+  it("저장하지 않은 글이 있으면 견주지 않는다", async () => {
+    await open({ [url]: comparing([], 1) });
+    await go(/고치기/);
+    fireEvent.change(screen.getAllByDisplayValue("지어낸 글이다.")[0]!, { target: { value: "고친 글이다." } });
+    await go(/확정하고 발행/);
+    const ask = screen.getByRole("button", { name: "AI로 견주기" });
+    expect(ask).toBeDisabled();
+    expect(ask).toHaveAccessibleDescription("저장하지 않은 내용이 있습니다. 먼저 저장해 주십시오.");
+  });
+  it("저장이 늦으면 까닭을 적고, 그동안 다시 눌리지 않으며 초점이 남는다", async () => {
+    vi.useFakeTimers();
+    try {
+      const press = vi.fn();
+      renderWithProviders(<Act pending onClick={press}>저장</Act>);
+      const button = screen.getByRole("button", { name: "저장" });
+      button.focus();
+      fireEvent.click(button);
+      expect(press).not.toHaveBeenCalled();
+      const slow = "저장하고 있습니다. 서버의 답이 늦어 기다리는 중입니다.";
+      expect(screen.queryByText(slow)).toBeNull();
+      act(() => vi.advanceTimersByTime(3_000));
+      expect(screen.getByText(slow)).toBeVisible();
+      expect(document.activeElement).toBe(button);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("그사이 다른 곳에서 고쳤으면 표시를 지우고 다시 표시하라고 한다", async () => {
+    await open({ [url]: comparing([compared("different")]), [`${url}/compared`]: new Response(JSON.stringify({ status: 409, detail: "", code: "version_conflict" }), { status: 409, headers: { "content-type": "application/problem+json" } }) });
+    await go(/확정하고 발행/);
+    const box = screen.getByRole("region", { name: "원문과 견주기" });
+    await userEvent.click(within(box).getByRole("checkbox"));
+    await userEvent.click(within(box).getByRole("button", { name: "표시한 1곳 확인함" }));
+    expect(await within(box).findByRole("alert")).toHaveTextContent("다시 표시하고 눌러 주십시오.");
+    expect(within(box).getByRole("checkbox")).not.toBeChecked();
+  });
+
+  it("찾은 소식의 요약은 출처 목록의 그 자리로 간다 — 다시 물을 수는 없다", async () => {
+    await open({ [url]: { ...comparing([compared("unread", { slot: "items.n1", label: "소식의 요약", text: "지어낸 요약이다", sources: ["n1"] })]), picks: ["n1"] } });
+    await go(/확정하고 발행/);
+    const box = screen.getByRole("region", { name: "원문과 견주기" });
+    expect(box).toHaveTextContent("이 소식은 원문을 다시 읽지 못해 요약과만 견주었습니다. 원문을 직접 확인해 주십시오.");
+    expect(within(box).queryByRole("list", { name: "다르다고 본 까닭" })).toBeNull();
+    expect(within(box).queryByRole("button", { name: /다시 견주기/ })).toBeNull();
+    await userEvent.click(within(box).getByRole("button", { name: "출처 보기 — 소식의 요약" }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("textbox", { name: /자료의 제목/ })));
+    expect(screen.getByTestId("step-edit")).toBeVisible();
+    expect(screen.getByRole("textbox", { name: /자료의 제목/ })).toHaveValue("지어낸 자료");
+  });
+  it("AI 가 미리 채운 표지 제목은 고르기 전이라고 알린다", async () => {
+    const said = /AI가 첫 후보로 채워 둔 제목입니다/;
+    await open({ [url]: { ...making, cover_suggested: true, cover_work: { ...making.cover_work, topic: "" } } });
+    await go(/표지 고르기/);
+    expect(screen.getByText(said)).toBeVisible();
+    await userEvent.type(within(screen.getByTestId("step-cover")).getByLabelText("제목"), "새");
+    expect(screen.queryByText(said)).toBeNull();
   });
 
   it("저장하지 않은 글이 있으면 확정도 AI 제안 확인도 할 수 없다", async () => {

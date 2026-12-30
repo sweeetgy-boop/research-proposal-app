@@ -18,7 +18,7 @@ import { codeOf, problemText, useDropItem, useEnter, useJobAction, useWeeks, typ
 import { ItemText } from "./Items";
 import type { StepProps } from "./Maker";
 import { keptOf, useKeep } from "./kept";
-import { failuresOf, laneLine, labelOf, weekLine } from "./model";
+import { enteredId, failuresOf, laneLine, labelOf, weekLine } from "./model";
 import { Refused } from "./Unsaved";
 
 function Weeks({ issue, busy }: { issue: MakeIssue; busy: boolean }) {
@@ -179,7 +179,7 @@ function Entered({ issue, about, busy }: { issue: MakeIssue; about: About; busy:
       <h3 className="font-bold">직접 넣은 자료 {rows.length}건</h3>
       <ul className="divide-y" aria-label="직접 넣은 자료">
         {rows.map((i) => (
-          <li key={i.id} className="flex items-start justify-between gap-3 py-3">
+          <li key={i.id} id={enteredId(i.id)} tabIndex={-1} className="flex items-start justify-between gap-3 py-3">
             <ItemText item={i} about={about} />
             <Button size="sm" variant="ghost" disabled={busy || drop.isPending} aria-label={`빼기 — ${i.title}`} onClick={() => drop.mutate({ item: i.id, base_version: issue.version })}>
               빼기

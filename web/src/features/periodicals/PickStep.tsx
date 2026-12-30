@@ -75,7 +75,7 @@ export function PickStep({ issue, about, busy, onDirty, goTo, unsavedText }: Ste
           <span className="self-center text-sm font-semibold" role="status">
             {now.picks.length}건 고름{dirty ? " · 저장 전" : ""}
           </span>
-          <Act variant="outline" why={busy ? dirty && BUSY : draft.clashes.length > 0 && "겹친 칸을 먼저 정해 주십시오."} disabled={!dirty || draft.saving} onClick={() => void draft.save()}>
+          <Act variant="outline" why={busy ? dirty && BUSY : draft.clashes.length > 0 && "겹친 칸을 먼저 정해 주십시오."} disabled={!dirty} pending={draft.saving} onClick={() => void draft.save()}>
             고르기 저장
           </Act>
           <WriteButton issue={issue} busy={busy} unsavedText={unsavedText} why={now.picks.length === 0 && "소식을 하나 이상 골라 주십시오."} before={draft.save} />

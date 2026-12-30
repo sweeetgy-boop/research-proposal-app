@@ -10,7 +10,7 @@
 
 | 주소 | 권한 | 보내는 것 | 하는 일 |
 |---|---|---|---|
-| `GET /about` | 모두 | | 종류·갈래·분야·자료원·색·글자 수 상한, `can_make`. `kinds` 에 처음 색 묶음(`palette`)과 머리 띠 자리(`strip`) |
+| `GET /about` | 모두 | | 종류·갈래·분야·자료원·색·글자 수 상한, `can_make`. `limits.pictures_per_round`(한 번에 그리는 장수)와 `picture_usd`(한 장의 예상 비용, 그릴 수 없으면 없음). `kinds` 에 처음 색 묶음(`palette`)과 머리 띠 자리(`strip`) |
 | `GET /periods?kind=` | 보기 | | 끝난 기간, 가장 새것부터(첫째가 기본값) |
 | `GET ""` | 모두 | | 지난 호 목록. 보기 권한에는 고치는 중인 호와, 읽지 못한 호(`{id, unreadable: true}`)도 |
 | `POST ""` | 직원 | `{kind, day}` | 새 호 201, 이미 있으면 그 호 200 |
@@ -68,7 +68,7 @@
 
 - `/about` 의 `notify` 는 사번 계정에만 있다. 없으면 화면이 칸을 보이지 않는다.
 - `result`: `running` · `made` · `existed`(이미 있음) · `taken`(담당자가 이어받음) · `no_items` · `no_weeklies`(확정된 주간호가 없어 월간호만 만들어 둠) · `cost_cap` · `failed`. 화면에는 `result_label` 을 쓴다.
-- 예약이 만든 호의 만든 사람 자리는 `schedule` 이다.
+- 예약이 만든 호의 만든 사람 자리는 `schedule` 이다. 그 자리는 응답에 없고, 보기 권한에만 `scheduled`(예약이 만들고 아직 확정한 적 없는 초안)를 준다 — 목록의 줄과 고치는 모양의 한 호.
 - 월간 예약은 확정된 주간호만 쓰고 자료원에 묻지 않는다. 확정되지 않은 주의 `choice` 는 빈칸으로 남는다. 담당자가 `PUT /{id}/weeks` 로 고른 뒤 `ai/find` → `ai/write` 로 잇는다. 고친 글이 있으면 `ai/write` 가 422 `hand_written` 이고 `replace: true` 일 때만 새로 쓴다. 담당자가 새로 찾은 주는 `advice` 에 있다.
 - 비용 상한에 닿은 월간은 이미 쓴 묶음을 저장한다. 비어 있는 묶음은 `advice` 와 알림함의 글에 "글이 없는 묶음: …" 으로 있다.
 - 명령은 `rra periodicals run-due`. 실패나 비용 상한이면 종료 코드 1. 예약 기록을 읽지 못해도 1이고, 다른 실행이 도는 중이면 그렇게 적고 0이다.
@@ -80,7 +80,8 @@
 {"enabled": true, "needed": 2,
  "rows": [{"key": "16자리", "slot": "lead.title", "label": "핵심 기사 제목", "text": "글", "by": "ai|person",
            "state": "different|unknown|unread", "confirmed": false,
-           "found": [{"kind": "part", "text": "까닭(화면에 그대로)", "mine": "글의 구절", "theirs": "자료의 구절"}]}]}
+           "found": [{"kind": "part", "text": "까닭(화면에 그대로)", "mine": "글의 구절", "theirs": "자료의 구절"}],
+           "sources": ["견준 소식의 번호"]}]}
 ```
 
 - `needed`: 아직 견주지 않은 글의 수. 0 이 아니면 `[자료와 견주기]` = `POST /{id}/ai/compare` 를 부르고 `progress` 를 기다린다. 확정 전 점검을 열 때 화면이 저절로 불러도 된다 — 새로 볼 글이 없으면 AI 를 부르지 않는다.
@@ -107,6 +108,8 @@
 | 422 | `same_entry` | 같은 주소의 기사를 이미 넣었다 — 바꿀지 묻는다 |
 | 422 | `period kind monthly_off weeks no_picks no_plan no_topic no_pictures no_painter compare_off no_content hand_written fixed not_fixed too_many unknown_item` | 지금 할 수 없는 일 |
 | 503 | `print_failed` | 파일을 만들지 못했다 |
+
+`cover_suggested`: 표지 제목이 AI 의 첫 후보 그대로다. 담당자가 주제를 고르거나 제목을 고쳐 써야 풀린다.
 
 확정을 막는 것(`problems[].code`): `no_picks no_content no_cover no_cover_title cover_suggested unchecked no_source unknown_source dropped_source number condition person figure word diagram_value diagram_shape week item_title overflow compare_needed compare_different compare_unknown`
 - `week`(자리 `flow.<월요일>`): 흐름표에서 그 주의 소식이 아니거나 그 달에 없는 주의 줄. 저장할 때도 422 `text_rejected`.

@@ -86,7 +86,7 @@ def test_unusable_pictures(bad):
 
 async def test_paints_and_prices():
     made = painter()
-    assert isinstance(made, CoverPainterPort)
+    assert isinstance(made, CoverPainterPort) and made.usd_each == CFG.price.estimate_usd
     got = await made.paint(BRIEF)
     assert got.cost_usd == pytest.approx((2000 * 1.5 + 1680 * 30) / 1e6)
     assert got.notices == () and got.data[:2] == b"\xff\xd8"

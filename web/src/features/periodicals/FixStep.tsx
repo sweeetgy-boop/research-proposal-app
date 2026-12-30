@@ -7,12 +7,13 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Ask } from "@/features/finalReport/Ask";
 import { Act, BUSY } from "./Act";
+import { Compare, UNSAVED } from "./Compare";
 import { codeOf, problemsOf, useCheck, useFix, type Problem } from "./api";
 import type { StepProps } from "./Maker";
 import { ProblemList } from "./ProblemList";
 import { Refused } from "./Unsaved";
 
-export function FixStep({ issue, busy, unsaved, goToProblem }: StepProps & { unsaved: boolean; goToProblem: (p: Problem) => void }) {
+export function FixStep({ issue, busy, unsaved, goToProblem }: StepProps & { unsaved: boolean; goToProblem: (p: Pick<Problem, "slot" | "code">) => void }) {
   const check = useCheck(issue.id);
   const fix = useFix(issue.id);
   const [asking, setAsking] = React.useState(false);
@@ -21,12 +22,15 @@ export function FixStep({ issue, busy, unsaved, goToProblem }: StepProps & { uns
   const checked = check.data && at === issue.version ? check.data : null;
   const refused = codeOf(fix.error) === "cannot_fix" && fix.variables?.base_version === issue.version ? problemsOf(fix.error) : [];
   const problems = checked?.problems ?? (refused.length ? refused : issue.problems);
+  // 견준 결과는 까닭과 자료를 나란히 보이는 칸이 따로 있다
+  const others = issue.compare.enabled ? problems.filter((p) => !p.code.startsWith("compare_")) : problems;
   const advice = checked?.advice ?? issue.advice;
-  const why = busy && !fix.isPending ? BUSY : unsaved ? "저장하지 않은 내용이 있습니다. 먼저 저장해 주십시오." : problems.length > 0 && "위의 것을 모두 고치면 누를 수 있습니다.";
+  const why = busy && !fix.isPending ? BUSY : unsaved ? UNSAVED : problems.length > 0 && (others.length ? "위의 것을 모두 고치면 누를 수 있습니다." : "원문과 견주기를 마치면 누를 수 있습니다.");
   return (
     <div className="space-y-4">
       <p className="text-sm text-muted-foreground">확정할 때 모든 수와 조건을 출처와 다시 견주고, 칸을 넘친 글이 있는지 봅니다. 하나라도 있으면 확정되지 않습니다.</p>
-      <ProblemList problems={problems} onGo={goToProblem} label="확정을 막는 것" />
+      {issue.compare.enabled && issue.content && <Compare issue={issue} busy={busy} unsaved={unsaved} goToProblem={goToProblem} />}
+      <ProblemList problems={others} onGo={goToProblem} label="확정을 막는 것" />
       {advice.length > 0 && (
         <Alert variant="warning">
           <AlertDescription>

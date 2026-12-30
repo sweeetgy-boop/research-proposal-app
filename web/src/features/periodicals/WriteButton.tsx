@@ -2,7 +2,7 @@
 import { PenLine } from "lucide-react";
 import { Ask } from "@/features/finalReport/Ask";
 import { Act, BUSY } from "./Act";
-import { codeOf, useJobAction, type MakeIssue } from "./api";
+import { codeOf, problemText, useJobAction, type MakeIssue } from "./api";
 import { Refused } from "./Unsaved";
 
 export function WriteButton({ issue, busy, why, before, unsavedText }: { issue: MakeIssue; busy: boolean; why?: string | false; /** 쓰기 전에 저장할 것 */ before?: () => Promise<boolean>; unsavedText: boolean }) {
@@ -20,7 +20,7 @@ export function WriteButton({ issue, busy, why, before, unsavedText }: { issue: 
       </Act>
       {asking ? (
         <Ask label="다시 쓰기 확인" yes="새로 쓰기" onYes={() => void write(true)} onNo={() => action.reset()}>
-          직접 고친 글이 있습니다. 새로 쓰면 고친 글이 사라집니다.
+          {problemText(action.error)}
         </Ask>
       ) : (
         <Refused error={action.error} />
