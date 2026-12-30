@@ -1,0 +1,57 @@
+"""주간·월간 정기 보고서 조립 (ADR 0147). 스위치는 `config/periodicals.yaml enabled`, 월간은
+`monthly.enabled` 도 켜야 한다. 저장은 `data/periodicals/`(가짜 모드는 메모리)."""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+
+NEEDS_PROJECTS = False  # 과제와 무관하다 — 부서의 간행물이다
+
+logger = logging.getLogger("rra.periodical")
+
+
+def build(parts):
+    from rra.domain.models.periodical_settings import PeriodicalSettings
+
+    cfg = parts.feature_config("periodicals", PeriodicalSettings)
+    if not cfg.enabled:
+        return None
+    from rra.application.services.periodical_desk import PeriodicalDesk
+    from rra.compose_ext import _periodical_parts as outer
+
+    folder = Path(parts.settings.config_dir)
+    covers = {
+        "weekly": (folder / cfg.weekly.default_image).read_bytes(),
+        "monthly": (folder / cfg.monthly.default_image).read_bytes(),
+    }
+    writer = outer.writer(parts, cfg)
+    if writer is None:
+        logger.warning("periodicals.not_ready part=writer")
+        return None
+    pages, printer, hwpx = outer.printing(parts, cfg)
+    return PeriodicalDesk(
+        settings=cfg,
+        store=_store(parts),
+        sources=outer.sources(parts, cfg),
+        writer=writer,
+        painter=outer.painter(parts, cfg, covers),
+        pages=pages,
+        printer=printer,
+        hwpx=hwpx,
+        default_covers=covers,
+        runner=parts.tasks,
+        clock=parts.clock,
+        today=parts.today,
+        new_token=parts.new_token,
+    )
+
+
+def _store(parts):
+    if parts.fake:
+        from rra.adapters.periodicals.memory_store import MemoryPeriodicalStore
+
+        return MemoryPeriodicalStore()
+    from rra.adapters.periodicals.file_store import FilePeriodicalStore
+
+    return FilePeriodicalStore(parts.data_dir("periodicals"))

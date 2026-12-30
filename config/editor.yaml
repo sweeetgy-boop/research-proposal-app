@@ -82,6 +82,13 @@ ai:
   context_chars: 3000                # 흐름을 보라고 함께 주는 다른 칸의 글 (사실의 근거로는 쓰지 못한다)
   ground_chars: 1500                 # 문단에 이어진 근거 자료 하나에서 주는 글
   max_tokens: 8000
+  # 고친 글을 원래 글과 견주는 AI (llm.yaml stages.editor_compare, ADR 0145). 규칙의 의심은 이 AI 가 다르다고 할 때만
+  # 보인다. 글자로 견주어 확실한 표시는 지우지 못하고, 문장을 버리지도 못한다. 끄거나 답이 없으면 의심이 모두 보인다
+  compare:
+    enabled: true
+    batch_chars: 9000                # 한 번에 보내는 원래 글과 고친 글(글자)
+    batch_sentences: 20
+    max_calls: 4                     # 한 번 고칠 때의 상한. 묶음은 한꺼번에 묻는다. 보통은 1번이다
   actions:
     shorten:
       label: 짧게
