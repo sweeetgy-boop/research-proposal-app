@@ -197,7 +197,8 @@ const keep = (name: string, found: Record<string, string | null>) => {
   write(name, found);
   expect(Object.entries(found).filter(([, mark]) => mark).map(([screen, mark]) => `${screen}: ${mark}`), name).toEqual([]);
 };
-const storage = (page: Page) => page.evaluate(() => JSON.stringify({ ...sessionStorage, ...localStorage })).then((x) => MARK.exec(x)?.[0] ?? null);
+// rra-csrf 는 로그인마다 달라지는 임의 글자라 우연히 표식과 겹칠 수 있다 — 글이 아니므로 뺀다
+const storage = (page: Page) => page.evaluate(() => JSON.stringify({ ...sessionStorage, ...localStorage, "rra-csrf": "" })).then((x) => MARK.exec(x)?.[0] ?? null);
 
 async function openAll(page: Page) {
   await signIn(page);
