@@ -20,6 +20,7 @@ from rra.domain.rules import (
     edit_meaning,
     edit_measures,
     edit_names,
+    edit_same,
     edit_swaps,
     edit_tense,
     edit_words,
@@ -69,6 +70,7 @@ MARK_MESSAGES: dict[str, str] = {
     "number_order": "수가 나오는 순서가 바뀌었습니다. 수와 대상이 맞는지 보십시오.",
     "negation_changed": "부정하는 말(않다·없다)의 수가 달라졌습니다. 뜻이 같은지 보십시오.",
     "direction_changed": "늘어난다·줄어든다의 방향이 달라졌습니다.",
+    "now_to_plan": "늘 하는 일이나 정해진 일을 앞으로 할 계획처럼 썼습니다.",
     "will_lost": "'~할 것이다·~하고자 한다' 같은 앞으로의 일이라는 말이 없어졌습니다.",
     "hedge_lost": "'기대된다·할 수 있다' 같은 조심스러운 말이 없어졌습니다.",
     "done_to_plan": "이미 한 일을 지금 하거나 앞으로 할 일처럼 썼습니다.",
@@ -216,7 +218,7 @@ def names(texts: Sequence[str]) -> str:
 def new_items(text: str, pool: Sequence[str]) -> list[str]:
     """글에 든 수·이름 가운데 pool 에 없는 것."""
     hay = claims.squash(" ".join(widened(pool))).lower()
-    text, _ = _uncounted(text, pool)
+    text, _ = _uncounted(_one_each(text, pool), pool)
     named = [
         *claims.source_phrases(text),
         *claims.korean_numbers(
@@ -405,7 +407,11 @@ def _given(source: Source, cell_texts: Sequence[str], instruction: str) -> list[
 
 def _known(source: Source, cell_texts: Sequence[str]) -> list[str]:
     texts = [source.text, *cell_texts, *source.grounds]
-    return [*texts, *(f for t in texts if t and (f := edit_swaps.spelled(t)))]
+    return [*texts, *_other_forms(texts)]
+
+
+def _other_forms(texts: Iterable[str]) -> list[str]:
+    return [f for t in texts if t for f in (edit_swaps.spelled(t), edit_same.forms(t)) if f]
 
 
 def judge(
@@ -434,6 +440,7 @@ def judge(
     text = edit_measures.without_known(
         edit_measures.IDIOM.sub(" ", edit_measures.plain(text)), given
     )
+    text = _one_each(text, given)
     pool = widened(given)
     hay = claims.squash(" ".join(pool))
     # "세 종류" — 공용 검사가 모르는 단위. "한 명이" 의 "한" 은 수를 말한 것이 아닐 때가 많다
@@ -447,11 +454,27 @@ def judge(
     return "number" if claims.unmatched_numbers(text, pool) else None
 
 
+_ONE_EACH = re.compile(r"(?<![가-힣])하나씩|(?<![가-힣\d])(?:한|1)\s?[가-힣]{1,2}씩")
+_ONE_OF = re.compile(r"(?<![가-힣\d])(?:한|1)\s?(?:개소|[가-힣])(?=씩|[을를이가은는]?\s)")
+
+
+def _one_each(text: str, given: Sequence[str]) -> str:
+    """ "줄마다 하나씩" → "줄마다 한 대씩" — 하나씩 두는 것을 달리 센 말. 나누어 준다는 말("씩·
+    마다·간격")이 고친 문장에도 있을 때만이다."""
+    if not any(_ONE_EACH.search(t) for t in given) or not re.search(r"씩|마다|간격", text):
+        return text
+    return _ONE_OF.sub("  ", text)
+
+
 # ── 4. 표시할 것 — 문장마다 ────────────────────────────────
 def marks(
-    sentence: str, source: Source, cell_texts: Sequence[str] = (), instruction: str = ""
+    sentence: str,
+    source: Source,
+    cell_texts: Sequence[str] = (),
+    instruction: str = "",
+    after: str = "",
 ) -> list[Mark]:
-    """받아들인 문장 하나에서 볼 것."""
+    """받아들인 문장 하나에서 볼 것. after = 고친 문단 전체(없으면 이 문장)."""
     if _is_original(sentence, source.text):
         return []
     sentence = calm(sentence)
@@ -468,42 +491,42 @@ def marks(
     if unit:
         add("unit", True, unit)
     if wrong := edit_measures.flipped_bounds(
-        edit_swaps.conditions(sentence),
-        edit_swaps.conditions(text),
-        [edit_swaps.conditions(t) for t in allowed[1:]],
+        edit_same.told(sentence),
+        edit_same.told(text),
+        [edit_same.told(t) for t in allowed[1:]],
     ):
-        add("bound", True, wrong)
+        add("bound", edit_same.bound_firm(sentence, text, wrong), wrong)
     begun = edit_swaps.begun(sentence, text)
     if begun or edit_tense.achieved(sentence, text, reported=True):
-        add("achieved", True, begun)
+        add("achieved", bool(begun) or edit_same.planned(sentence, text), begun)
+    if edit_same.scheduled(sentence, text):
+        add("now_to_plan", False)
     if edit_swaps.reopened(sentence, text):
         add("done_to_plan", True)
     if edit_tense.cut(sentence, text):
         add("cut", True)
     if boast := _boasts(edit_measures.up_to_known(sentence, allowed), allowed):
         add("superlative", True, boast)
-    flat, plain = edit_swaps.undone(sentence), edit_swaps.undone(text)
-    if (
-        edit_meaning.flipped(flat, plain, allowed[1:])
-        or edit_meaning.denied(flat, plain)
-        or edit_swaps.vanished(sentence, text)
-    ):
-        add("flipped", True)
+    if turned := edit_same.flip(sentence, text, allowed[1:], calm(after) or sentence):
+        add("flipped", turned == "sure")
     known = {w.lower() for w in _LATIN.findall(names(given))}
     latin = _LATIN.findall(_WEB.sub(" ", edit_measures.plain(sentence)))
     if tech := [w for w in latin if w.lower() not in known]:
         add("tech_name", True, dict.fromkeys(tech))
     if edit_words.unrelated(sentence, given):
-        add("unrelated", True)
+        add("unrelated", False)
     for m in _names(sentence, given)[1]:
         add(m.code, m.sure, m.items)
     if much := edit_swaps.amounts(sentence, given):
         add("amount", True, much)
-    if counted := _uncounted(sentence, given)[1]:
-        add("counted", True, dict.fromkeys(counted))
+    if counted := _uncounted(sentence, given)[1]:  # 원문을 세어 맞은 것만 여기에 온다
+        add("counted", False, dict.fromkeys(counted))
     if unclear := edit_tense.unclear(sentence, text, reported=True):
         # "개발한 장치를 시험할 계획이다" — 그 문장이 앞으로 할 일을 말하면 차례를 말한 것일 수 있다
-        add("tense_unclear", edit_tense.PLAN.search(sentence) is None, unclear)
+        # 원문이 이미 효과를 말하면 "효과가 있다" 와 "효과가 나타난다" 는 같은 말일 수 있다
+        firm = edit_tense.PLAN.search(sentence) is None
+        firm = firm and not ("효과" in text and all("효과" in x for x in unclear))
+        add("tense_unclear", firm, unclear)
     for code, found in (
         ("limit_changed", edit_meaning.limits(nearest(sentence, text), sentence)),
         ("force_changed", edit_meaning.force(nearest(sentence, text), sentence)),
@@ -518,6 +541,8 @@ def marks(
 def _boasts(sentence: str, allowed: Sequence[str]) -> list[str]:
     hay = claims.squash(" ".join(allowed))
     found = [w for w in claims.superlatives(sentence) if w not in hay and w != "첫번째"]
+    if "최대" in found and edit_same.limited(sentence, allowed):
+        found.remove("최대")
     return [*found, *edit_meaning.praises(sentence, allowed)]
 
 
@@ -529,51 +554,97 @@ def whole_marks(
     before = source.text
     known = _known(source, cell_texts)
     out: list[Mark] = []
-    if lost := edit_measures.lost(before, after):
-        where = next((s for s in sentences(before) if lost[0] in s), "")
-        out.append(Mark("number_lost", True, tuple(lost), where))
-    changed = edit_measures.bound_changes(
-        edit_swaps.conditions(before), edit_swaps.conditions(after)
-    )
-    if changed := list(dict.fromkeys([*changed, *edit_swaps.until(before, after)])):
-        out.append(Mark("bound_changed", True, tuple(changed)))
+
+    def add(code: str, sure: bool, items: Iterable[str] = (), at: str = "", now: str = "") -> None:
+        """at·now = 나란히 볼 원문과 고친 글. 하나만 알면 다른 쪽은 가장 가까운 문장이다."""
+        at = at or (nearest(now, before) if now else "")
+        now = now or (nearest(at, after) if at else "")
+        out.append(Mark(code, sure, tuple(items), at, now))
+
+    lost = edit_measures.lost(before, after)
+    if lost := [x for x in lost if not edit_same.still_there(x, after)]:
+        out.append(Mark("number_lost", True, tuple(lost), _with(lost[0], before)))
+    changed = edit_measures.bound_changes(edit_same.told(before), edit_same.told(after))
+    if changed := list(
+        dict.fromkeys([*changed, *edit_swaps.until(edit_same.told(before), edit_same.told(after))])
+    ):
+        at = _with(changed[0], before)
+        add(
+            "bound_changed",
+            edit_same.bound_firm(after, before, changed),
+            changed,
+            at,
+            "" if at else _with(changed[0], after),
+        )
     if limit := edit_swaps.unlimited(before, after):
-        out.append(Mark("limit_changed", True, tuple(limit)))
+        at = _with(limit[0], before)
+        firm = not edit_same.turned_about(after, before)
+        add("limit_changed", firm, limit, at, "" if at else _with(limit[0], after))
     if edit_swaps.swapped(before, after):
-        out.append(Mark("swapped_pair", True))
-    fresh = new_items(after, [before, edit_swaps.spelled(before)])
+        add("swapped_pair", True, (), *_furthest(before, after))
+    fresh = new_items(after, [before, *_other_forms([before])])
     given = new_items(after, known) if instruction else []
     if other := [x for x in fresh if x not in given]:
-        out.append(Mark("from_elsewhere", True, tuple(other)))
-    for code, found in (
-        ("number_order", _reordered(before, after)),
-        (
+        add("from_elsewhere", True, other, now=_with(other[0], after))
+    firm, value = edit_same.pairs(before, after)
+    if firm == "sure" or edit_measures.reordered(before, after):
+        if firm:
+            add("number_order", firm == "sure", (), now=_holding(value, after))
+    if turned := edit_same.negation(before, after):
+        denial = next((s for s in sentences(before) if edit_meaning.NEGATION.search(s)
+                       and not edit_meaning.NEGATION.search(nearest(s, after))), "")  # fmt: skip
+        add(
             "negation_changed",
-            edit_meaning.negation(edit_swaps.undone(before), edit_swaps.undone(after)),
-        ),
-        ("direction_changed", edit_meaning.turned(before, after)),
-        ("hedge_lost", edit_meaning.hedge_lost(before, after)),
-        ("will_lost", edit_tense.will_lost(before, after)),
-        ("done_to_plan", edit_tense.undone(before, after)),
-    ):
-        if found:
-            out.append(Mark(code, True))
+            turned == "sure",
+            (),
+            *((denial,) if denial else _furthest(before, after)),
+        )
+    if edit_meaning.turned(before, after):
+        add("direction_changed", False, (), *_furthest(before, after))
+    if edit_meaning.hedge_lost(before, after):
+        at = next((s for s in sentences(before) if edit_meaning.hedge_lost(s, after)), "")
+        if firm := edit_same.hedge(before, after):
+            add("hedge_lost", firm == "sure", (), at)
+    if edit_tense.will_lost(before, after):
+        add("will_lost", True, (), *_furthest(before, after))
+    if edit_tense.undone(before, after):
+        now = next((s for s in sentences(after) if edit_tense.undone(before, s)), "")
+        add("done_to_plan", True, (), now=now)
     return out
 
 
-def _reordered(before: str, after: str) -> bool:
-    """수의 짝이 바뀌었는가. 문장의 차례만 바꾼 것은 아니다 — 고친 문장마다 그 수가 모두 가장
-    가까운 원문 문장 하나에 같은 차례로 있으면 짝은 그대로다."""
-    if not edit_measures.reordered(before, after):
-        return False
-    whole = {bare(s): s for s in sentences(before)}
-    known = edit_measures.measures(before)
-    for s in sentences(after):
-        src = whole.get(bare(s)) or nearest(s, before)
-        mine = [m for m in edit_measures.measures(s) if any(k.value == m.value for k in known)]
-        if not edit_measures.all_known(mine, [src]) or edit_measures.reordered(src, s):
-            return True
-    return False
+def _with(item: str, text: str) -> str:
+    """그 말(또는 그 말의 수)이 든 문장."""
+    found = next((s for s in sentences(text) if item in s), "")
+    number = re.search(r"\d[\d,.]*|(?<![가-힣])[두세네]\s", item)
+    if found or number is None:
+        return found
+    return next((s for s in sentences(text) if number[0] in s), "")
+
+
+def _holding(value: tuple | None, text: str) -> str:
+    """그 수가 든 문장."""
+    return next(
+        (
+            s
+            for s in sentences(text)
+            if any((m.value, m.unit) == value for m in edit_measures.measures(s))
+        ),
+        "",
+    )  # fmt: skip
+
+
+def _furthest(before: str, after: str) -> tuple[str, str]:
+    """(원문, 고친 글) — 고친 문장 가운데 원문과 겹치는 말의 몫이 가장 적은 것."""
+    whole = {bare(s) for s in sentences(before)}
+    changed = [s for s in sentences(after) if bare(s) not in whole]
+
+    def kept(s: str) -> float:
+        mine = edit_words.heads(s)
+        return len(mine & edit_words.heads(nearest(s, before))) / max(len(mine), 1)
+
+    now = min(changed, key=kept, default="")
+    return (nearest(now, before) if now else ""), now
 
 
 def word_marks(
@@ -582,7 +653,7 @@ def word_marks(
     """(입력에서 온 말, 문장마다 새 말·바뀐 말). 말에 대한 의심은 문장에 하나다."""
     before = source.text
     known = [before, *cell_texts, *source.grounds]
-    pool = [*widened(known), names(known)]
+    pool = [*widened(known), names(known), *_other_forms(known)]
     parts = [s for t in known for s in sentences(t)]
     after = " ".join(kept)
     given = new_items(after, known) if instruction else []

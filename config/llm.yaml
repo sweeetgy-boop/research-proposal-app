@@ -146,8 +146,9 @@ stages:
   # 편집 화면의 고른 문단 고치기(ADR 0134, config/editor.yaml ai) = 이름표 main. 실패하면 clarify(로컬)가 대신한다
   editor: {provider: gemini, max_tokens: 8000, wait: {seconds: 60, retries: 1}}
   # 고친 문단을 원래 글과 견주기 (editor.yaml ai.compare, ADR 0145) = 이름표 fast. 로컬이 대신하지 않는다.
-  # 사람이 화면에서 기다리므로 짧게 — 넘으면 규칙이 찾은 것을 모두 보인다
-  editor_compare: {provider: gemini, tier: fast, max_tokens: 4000, wait: {seconds: 25, retries: 0}}
+  # 사람이 화면에서 기다리므로 짧게 — 두 번 다 넘으면 규칙이 찾은 것을 모두 보인다. 보통 4초이고, 멈춘 호출은
+  # 오래 기다려도 오지 않으므로 25초 한 번 대신 13초씩 두 번 묻는다
+  editor_compare: {provider: gemini, tier: fast, max_tokens: 4000, wait: {seconds: 13, retries: 1}}
   # [G] 그림 명세(JSON) 작성 = 로컬 모델. 교정 재요청 1회 뒤에도 실패하면 compose.fallback 과 같은 provider 가 대신 쓴다
   figures: {max_tokens: 1500}
 

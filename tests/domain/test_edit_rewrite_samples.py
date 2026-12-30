@@ -12,6 +12,7 @@ import pytest
 import yaml
 
 from rra.domain.models.edit_doc import EditorSettings, EditParagraph, EditRun
+from rra.domain.rules import edit_compare
 from rra.domain.rules import edit_rewrite as rules
 from tests.edit_verdict import verdict
 
@@ -243,8 +244,13 @@ def test_enough_samples():
 
 @pytest.mark.parametrize(("source", "text", "reason"), BAD + BAD_2)
 def test_bad_sentence_is_caught(source, text, reason):
-    """버리거나(수·기관·출처·사람), AI 가 지울 수 없는 표시를 단다."""
-    assert judged(source, text) == reason
+    """버리거나(수·기관·출처·사람), AI 의 답 하나로 조용히 지워지지 않는 표시를 단다."""
+    found = judged(source, text)
+    if found is None:
+        src = rules.Source(id="s", text=source)
+        assert reason in held(rules.mark_up(rules.sentences(text), src))
+    else:
+        assert found == reason
 
 
 @pytest.mark.parametrize(("source", "text"), GOOD + GOOD_2)
@@ -285,7 +291,14 @@ def passage(p, row):
 def sure(marked):
     """견주는 AI 가 지울 수 없는 표시 — 입력한 말에서 온 것은 안내일 뿐이다."""
     each = [m for ms in marked.each for m in ms]
-    return {m.code for m in [*each, *marked.whole] if m.sure} - {"from_instruction"}
+    kept = {m.code for m in [*each, *marked.whole] if m.sure}
+    return kept - {"from_instruction"}
+
+
+def held(marked):
+    """sure 와, 콕 집어 "같다" 고 해야 지워지는 의심(ADR 0146)."""
+    each = [m for ms in marked.each for m in ms]
+    return {m.code for m in [*each, *marked.whole] if m.sure or edit_compare.guarded(m)}
 
 
 def test_no_bad_passage_goes_by_silently():
@@ -308,7 +321,7 @@ def test_passage_rates_do_not_slip():
     # 옳은 글에 늘 남는 표시(AI 가 못 지운다) — 다른 문단에서 온 수, 없어진 수, 부정하는 말의 수
     assert sum(bool(sure(m)) for _, m in good) <= 26
     # 나쁜 글: 버렸거나 늘 남는 표시가 있는 것. 나머지는 의심이라 견주는 AI 가 가린다
-    assert sum(bool(c.dropped) or bool(sure(m)) for c, m in bad) >= 190
+    assert sum(bool(c.dropped) or bool(held(m)) for c, m in bad) >= 190
     for _, m in [*good, *bad]:
         words = {"new_words", "swapped_words"}
         seen = rules.told([*(x for ms in m.each for x in ms), *m.whole])

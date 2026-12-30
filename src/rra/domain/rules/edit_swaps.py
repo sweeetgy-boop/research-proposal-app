@@ -53,6 +53,13 @@ def _is_act(word: str, about: Sequence[str]) -> bool:
     return word not in _NOT_VERB
 
 
+def is_verb(word: str) -> bool:
+    """이어지거나 끝맺은 일의 꼴인가 — "살펴"·"보고"(광고·창고는 아니다)."""
+    bare = word.rstrip(".,")
+    linked = _VERB.search(word) or re.search(r"[가-힣][아어여펴려쳐]\Z", bare)
+    return bare not in _NOT_VERB and bool(linked)
+
+
 @lru_cache(maxsize=256)
 def acts(text: str) -> tuple[Act, ...]:
     out: list[Act] = []
@@ -351,8 +358,8 @@ def unlimited(before: str, after: str) -> list[str]:
             if len(word) < 2 or _NOT_ONLY.search(word):
                 continue
             stem = re.escape(word)
-            spots = list(re.finditer(rf"(?<![가-힣]){stem}(\S{{0,2}})", there))
-            if spots and not any(re.match(r"만|뿐|밖", s[1]) for s in spots):
+            spots = list(re.finditer(rf"(?<![가-힣]){stem}(\S{{0,3}})", there))
+            if spots and not any(re.match(r"(?:으?로|에|에서)?(?:만|뿐|밖)", s[1]) for s in spots):
                 out.append(m[0])
     return list(dict.fromkeys(out))
 

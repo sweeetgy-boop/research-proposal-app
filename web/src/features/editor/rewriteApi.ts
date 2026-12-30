@@ -9,7 +9,9 @@ export interface RewriteOptions { actions: RewriteAction[]; max_paragraphs: numb
 export interface DiffPart { op: "same" | "add" | "del"; text: string }
 /** 견주어 볼 자리 — 한쪽에만 있는 말이면 다른 쪽은 빈 글 */
 export interface NoticeSpot { before: string; after: string }
-export interface RewriteNotice { code: string; message: string; items: string[]; spots: NoticeSpot[] }
+/** warn 뜻이 바뀌었을 수 있다 · faint 말이 더해지거나 빠졌거나 결만 다르다 — 단계는 서버가 정한다 */
+export type NoticeLevel = "warn" | "faint";
+export interface RewriteNotice { code: string; level: NoticeLevel; message: string; items: string[]; spots: NoticeSpot[] }
 export interface DroppedSentence { text: string; reason: string; message: string }
 export interface PassageChange {
   id: string;

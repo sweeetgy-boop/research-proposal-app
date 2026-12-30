@@ -36,6 +36,8 @@ test("차이·버린 까닭이 모두 보이고 [적용]한 문단만 바뀐다.
   await expect(panel.locator("ins").first()).toBeVisible();
   await expect(panel.getByTestId("rewrite-dropped")).toContainText("“점검 시간이 50% 줄어든다.” — 원래 글에 없는 수가 들어 있습니다.");
   await expect(panel.locator("details")).toHaveCount(0);
+  // 뜻이 바뀌었을 수 있는 것과 말만 달라진 것이 따로 보인다
+  await expect(panel.getByTestId("rewrite-faint").first()).toContainText("말의 결이 다릅니다.");
   // 받자마자 차이와 [적용]이 함께 보인다
   await expect(panel.getByTestId("rewrite-change").first().locator("ins")).toBeInViewport();
   await expect(apply(page)).toBeInViewport();

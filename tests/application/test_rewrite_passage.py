@@ -47,8 +47,8 @@ from rra.domain.models.run import RetrievalSnapshot
 from rra.domain.models.table_fact import TableFact
 from rra.domain.rules import edit_asks
 from rra.domain.rules import edit_rewrite as rules
+from rra.domain.rules.edit_compare import KINDS, Compared, Found
 from rra.domain.rules.edit_map import CellNotEditable, CellRejected
-from rra.domain.rules.report_checks import Doubt
 
 ME, REF = "o", "mem-1"
 BUILD = "선로 주변 배수 상태를 살피는 점검 체계를 구축한다."
@@ -554,7 +554,8 @@ class Compare:
         self.asked.append(list(items))
         if self.said is None:
             return {}
-        return {i: list(dict(self.said).get(i, [])) for i in range(len(items))}
+        said = dict(self.said)
+        return {i: Compared(tuple(said.get(i, ())), frozenset(KINDS)) for i in range(len(items))}
 
 
 SWAPPED = "선로 주변 배수 상태를 살피는 관리 체계를 구축한다."
@@ -572,9 +573,9 @@ async def test_doubts_are_shown_only_when_the_ai_sees_a_difference():
     out = await Desk([[SWAPPED]], compare=same).ask(**ask)
     assert told(out) == []
     assert len(same.asked) == 1  # 한 번 고칠 때 한 번 묻는다
-    said = [Doubt("ai_target", "", "", "대상이 다릅니다.")]
+    said = [Found("target", "관리 체계를", "점검 체계를")]
     out = await Desk([[SWAPPED]], compare=Compare({0: said})).ask(**ask)
-    assert {"swapped_words", "ai_target"} <= set(told(out))
+    assert told(out) == ["ai_target"]  # 규칙의 의심은 AI 가 짚은 자리로 바뀐다
 
 
 async def test_no_answer_from_the_comparing_ai_still_gives_the_text():
