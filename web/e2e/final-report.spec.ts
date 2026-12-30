@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { expectNoRunWord, loginGuest, loginStaff } from "./helpers";
+import { expectNoRunWord, login, loginGuest, loginStaff } from "./helpers";
 import { expectBoxNeverCovers } from "./helpers-ratings";
 import { expectNoInternalIds } from "./helpers-text";
 
@@ -132,7 +132,7 @@ test("올리기 → 목차 → 쓰기 → 닫았다 다시 열기 → 숫자 고
   const radio = numbers.locator(`#number-${conflict.id}`).getByRole("radio", { name: pick, exact: true });
   await radio.click();
   await expect(radio).toBeChecked();
-  await expect(numbers).toContainText("아직 본문에 넣지 않은 숫자 1개");
+  await expect(numbers).toContainText(/다시 쓸 문단 \d+곳/);
   await numbers.getByRole("button", { name: "고른 숫자로 다시 쓰기" }).click();
   await expect.poll(async () => (await viewOf(again, docId)).number_conflicts[0]!.applied, WRITING).toBe(true);
   await expect(numbers).toContainText("본문에 들어갔습니다.", WRITING);
@@ -162,7 +162,16 @@ test("올리기 → 목차 → 쓰기 → 닫았다 다시 열기 → 숫자 고
   // 6. 한글 파일
   const wait = again.waitForEvent("download");
   await again.getByRole("button", { name: "한글 파일 내려받기" }).click();
-  expect((await wait).suggestedFilename()).toMatch(/\.hwpx$/);
+  const got = await wait;
+  expect(got.suggestedFilename()).toMatch(/\.hwpx$/);
+  const bytes = fs.readFileSync(await got.path());
+  expect(bytes.length).toBeGreaterThan(20_000);
+  expect(bytes.subarray(0, 4).toString("latin1")).toBe("PK\u0003\u0004");
+  expect(bytes.subarray(30, 57).toString("latin1")).toBe("mimetypeapplication/hwp+zip");
+  // 만들 때의 알림은 서버의 글 그대로
+  const { notices } = (await (await again.request.get(`${api(docId)}/hwpx/notices`)).json()) as { notices: { message: string }[] };
+  expect(notices.length).toBeGreaterThan(0);
+  for (const n of notices) await expect(again.getByTestId("hwpx-notices")).toContainText(n.message);
   await expectBoxNeverCovers(again);
   await shot(again, "6-file");
 });
@@ -230,6 +239,72 @@ test("공유받은 사람 — 출처는 글로만, 원본·원문 조각은 열�
   for (const url of ["sources/src1/file", "sources/src1/blocks/b0003", "progress", "outline"]) expect((await other.page.request.get(`${api(docId)}/${url}`)).status(), url).toBe(404);
   await owner.context.close();
   await other.context.close();
+});
+
+type Body = { version: number; report: { chapters: { id: string; sections: { blocks: { id: string; kind: string; text?: string }[] }[] }[] } };
+
+test("직접 고친 글 — 장을 새로 쓰면 '자리를 잃은 글'에 남고, 이전 판으로 되돌린다. 관리자는 읽기만", async ({ browser }) => {
+  test.setTimeout(240_000);
+  const owner = await staffPage(browser, "E2E-0002");
+  const { page } = owner;
+  const docId = await written(page);
+  const now = (await viewOf(page, docId)) as unknown as Body;
+  const chapter = now.report.chapters[1]!;
+  const mine = "직접 고쳐 넣은 문장이다.";
+  chapter.sections[0]!.blocks.find((b) => b.kind === "paragraph")!.text = mine;
+  const put = await page.request.put(api(docId), { headers: await headers(page), data: { base_version: now.version, content: now.report } });
+  expect(put.ok(), await put.text()).toBeTruthy();
+
+  await page.reload();
+  await page.getByLabel("볼 곳").selectOption({ index: 3 });
+  const part = page.getByTestId("report-part");
+  await expect(part).toContainText(mine);
+  await expect(part.getByText("직접 고침")).toHaveCount(1);
+
+  // 이 장만 새로 쓴다 — 직접 고친 글은 지워지지 않는다
+  await page.getByTestId(`chapter-${chapter.id}`).getByRole("button", { name: /^이 장만 쓰기/ }).click();
+  const confirm = page.getByRole("alertdialog", { name: "장 쓰기 확인" });
+  await expect(confirm).toContainText("'자리를 잃은 글'에 남으며");
+  await confirm.getByRole("button", { name: "쓰기", exact: true }).click();
+  await expect(jobText(page)).toContainText("쓰는 중");
+  await expect(jobText(page)).toHaveText("끝났습니다", WRITING);
+  await expect(part).not.toContainText(mine);
+  const lost = page.getByTestId("check-displaced");
+  await expect(lost).toContainText(mine);
+  await shot(page, "8-displaced");
+
+  // 이전 판 — 한 번 더 묻고 되돌린다
+  const versions = page.getByTestId("step-versions");
+  await versions.getByRole("button", { name: "이전 판" }).click();
+  const before = versions.getByRole("listitem").filter({ hasText: "다시 쓰기 전" }).first();
+  await before.getByRole("button", { name: /^이 판으로 되돌리기/ }).click();
+  await shot(page, "8-versions");
+  await fits(page);
+  await clean(page);
+  await before.getByRole("button", { name: "되돌리기", exact: true }).click();
+  await expect(part).toContainText(mine);
+  await expect(versions.getByText("지금 판")).toBeVisible();
+
+  // 지우기는 한 번 더 묻는다
+  await lost.getByRole("button", { name: /^지우기/ }).first().click();
+  await expect(lost).toBeVisible();
+  await lost.getByRole("button", { name: "정말 지우기" }).click();
+  await expect(lost).toBeHidden();
+
+  // 관리자 — 읽기만
+  const context = await browser.newContext({ baseURL: test.info().project.use.baseURL, locale: "ko-KR" });
+  const admin = await context.newPage();
+  await login(admin);
+  await admin.goto(`/final-reports/${docId}`);
+  await expect(admin.getByText("다른 사람의 문서입니다. 읽기만 할 수 있습니다.")).toBeVisible();
+  await admin.getByLabel("볼 곳").selectOption({ index: 3 });
+  await expect(admin.getByTestId("report-part")).toContainText(mine);
+  await expect(admin.getByRole("button", { name: /원문|원본|쓰기|되돌리기|확인했습니다/ })).toHaveCount(0);
+  await fits(admin);
+  await clean(admin);
+  for (const url of ["versions", "progress", "outline"]) expect((await admin.request.get(`${api(docId)}/${url}`)).status(), url).toBe(404);
+  await context.close();
+  await owner.context.close();
 });
 
 test("공용 계정 — 단추를 숨기지 않고 까닭을 보인다", async ({ page }) => {

@@ -238,8 +238,15 @@ describe("확인할 것", () => {
     await userEvent.click(within(box).getByRole("radio", { name: "15건" }));
     await waitFor(() => expect(bodyOf(sent(calls, "PUT", `${AT}/numbers/n1`)[0])).toEqual({ base_version: 5, value: "15건" }));
     expect(await within(box).findByText("아직 본문에 들어가지 않았습니다.")).toBeInTheDocument();
-    expect(within(box).getByText("아직 본문에 넣지 않은 숫자 1개")).toBeInTheDocument();
+    expect(within(box).getByText("다시 쓸 문단 1곳")).toBeInTheDocument();
     await userEvent.click(within(box).getByRole("button", { name: "고른 숫자로 다시 쓰기" }));
+    await waitFor(() => expect(sent(calls, "POST", `${AT}/ai/numbers`)).toHaveLength(1));
+  });
+  it("다른 숫자가 없어졌어도 비워 둔 자리가 남으면 다시 쓸 수 있다", async () => {
+    const { calls } = open({ ...OWN, number_conflicts: [], numbers_pending: 2 }, { [`${AT}/ai/numbers`]: { job: job({ kind: "numbers" }) } });
+    const box = await screen.findByTestId("check-numbers");
+    expect(box).toHaveTextContent("다시 쓸 문단 2곳");
+    await userEvent.click(within(box).getByRole("button", { name: "비워 둔 자리 다시 쓰기" }));
     await waitFor(() => expect(sent(calls, "POST", `${AT}/ai/numbers`)).toHaveLength(1));
   });
   it("찾은 값도 미리 고르지 않는다", async () => {

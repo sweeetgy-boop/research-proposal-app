@@ -76,7 +76,9 @@ function ConflictRow({ c, view, locked, onSource }: { c: Conflict } & Props) {
 function Numbers(props: Props) {
   const { view, locked } = props;
   const job = useJobAction(view.doc_id);
-  if (view.number_conflicts.length === 0) return <p className="text-sm text-muted-foreground">자료끼리 다른 숫자를 찾지 못했습니다.</p>;
+  const none = view.number_conflicts.length === 0;
+  // 자료를 빼 다른 숫자가 없어졌어도 비워 둔 자리는 다시 써야 채워진다
+  if (none && view.numbers_pending === 0) return <p className="text-sm text-muted-foreground">자료끼리 다른 숫자를 찾지 못했습니다.</p>;
   return (
     <>
       {locked && <p className="text-sm">{LOCKED}</p>}
@@ -87,9 +89,9 @@ function Numbers(props: Props) {
       </ul>
       <div className="flex flex-wrap items-center gap-2">
         <Button disabled={locked || job.isPending || view.numbers_pending === 0} onClick={() => job.mutate({ do: "numbers" })}>
-          고른 숫자로 다시 쓰기
+          {none ? "비워 둔 자리 다시 쓰기" : "고른 숫자로 다시 쓰기"}
         </Button>
-        {view.numbers_pending > 0 && <span className="text-sm">아직 본문에 넣지 않은 숫자 {view.numbers_pending}개</span>}
+        {view.numbers_pending > 0 && <span className="text-sm">다시 쓸 문단 {view.numbers_pending}곳</span>}
       </div>
       <ProblemBanner error={job.error} />
     </>

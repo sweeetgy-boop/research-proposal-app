@@ -11,16 +11,11 @@ import type { components } from "./schema";
 
 type Schemas = components["schemas"];
 /** 응답에는 기본값이 있는 칸도 늘 들어 있다 */
-type Filled<T> = T extends (infer U)[] ? Filled<U>[] : T extends object ? { [K in keyof T]-?: Filled<Exclude<T[K], undefined>> } & Coming<T> : T;
-/** 계약 12번에서 더한 칸 — 서버가 올라와 `schema.d.ts` 를 다시 만들면 이 타입은 지운다 */
-type Coming<T> = T extends { kind: "paragraph" } ? { checks: Check[] } : T extends { kind: "table" } | { kind: "figure" } ? { origin: "source" | "user" } : unknown;
+type Filled<T> = T extends (infer U)[] ? Filled<U>[] : T extends object ? { [K in keyof T]-?: Filled<Exclude<T[K], undefined>> } : T;
 type Seen<K extends keyof Schemas> = Filled<Schemas[K]>;
 
 /** 원문과 견주어 볼 문장과 까닭(서버의 글) */
-export interface Check {
-  text: string;
-  reason: string;
-}
+export type Check = Seen<"CheckNote">;
 /** 목차를 바꾸면서 자리를 잃은, 사람이 고친 글 */
 export interface Displaced {
   id: string;
