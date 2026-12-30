@@ -1,6 +1,7 @@
 """[G] 제안서 그림 유스케이스 — 명세(JSON) → 밑그림(SVG→PNG) → Nano Banana Pro 1회 → 채택.
 
-- 명세는 Argon(review 단계 provider, 예산 래퍼 경유)이 먼저 JSON 스키마대로 쓰고, 오류·429·예산·
+- 명세는 외부 모델(figure_spec 단계, 예산 래퍼 경유 — 가벼운 이름표면 실패 때 main 이 한 번
+  대신한다, ADR 0146)이 먼저 JSON 스키마대로 쓰고, 오류·429·예산·
   끝내 형식 실패면 로컬 모델이 쓴다(2026-10-28 [2]). 모델마다 형식·검사 실패면 교정 재요청 1회.
   끝내 실패면 그 그림은 만들지 않는다. 명세를 쓴 모델은 `Figure.spec_model`.
 - [말로 고치기]는 그림을 편집하지 않는다 — 요청 → **명세 변경**(Argon, 실패면 로컬; 생성과 같은
@@ -53,6 +54,7 @@ from rra.application.ports.llm import LLMPort
 from rra.application.ports.prompt_library import PromptLibraryPort
 from rra.application.ports.vision import OcrPort
 from rra.application.usecases.figure_techniques import TechniqueSteps
+from rra.application.usecases.model_turns import LOCAL_TIER, Seat, seats_of, take_turns
 from rra.domain.models.draft import Section
 from rra.domain.models.figure import (
     FIGURE_KINDS,
@@ -195,10 +197,15 @@ class MakeFigures(TechniqueSteps):
     ocr: OcrPort | None = None  # [23] Nano Banana 그림 글자 크기 어림 (없으면 밑그림 값)
     image_size: Callable[[bytes], tuple[int, int]] | None = None  # [23] 그림 픽셀 (폭, 높이)
     clock: Callable[[], str] | None = None
-    argon: LLMPort | None = None  # 명세·명세 변경을 먼저 맡는 외부 모델 (review 단계, 예산 래퍼)
+    # 명세·명세 변경을 먼저 맡는 외부 모델 (figure_spec 단계, 예산 래퍼)
+    argon: LLMPort | None = None
     argon_model: str = "argon"
     local_model: str = "local"
     fallback_model: str = "fallback"
+    tier: str | None = None  # argon 자리의 이름표 칸 (llm.yaml stages.figure_spec.tier)
+    backup: LLMPort | None = None  # argon 을 대신할 외부 모델 (backup_tier, ADR 0146)
+    backup_model: str = "backup"
+    backup_tier: str | None = None
     local_slot: GenerationSlot | None = None  # 로컬 모델 한 번에 하나 (RunManager.slot 과 같은 락)
     catalog: TechniqueCatalog = field(default_factory=TechniqueCatalog)  # [11] 분석 기법 20종
     input_labels: Mapping[str, str] = field(default_factory=dict)  # 입력 칸 → 화면 이름 (출처 표시)
@@ -209,13 +216,18 @@ class MakeFigures(TechniqueSteps):
             return self.local_slot.acquire()
         return contextlib.nullcontext()
 
-    def _chain(self) -> list[tuple[str, LLMPort]]:
-        chain: list[tuple[str, LLMPort]] = []
-        if self.argon is not None:
-            chain.append((self.argon_model, self.argon))
-        chain.append((self.local_model, self.llm))
+    def _chain(self) -> list[Seat]:
+        chain = seats_of(
+            remote=self.argon,
+            remote_model=self.argon_model,
+            tier=self.tier,
+            backup=self.backup,
+            backup_model=self.backup_model,
+            backup_tier=self.backup_tier,
+        )
+        chain.append(Seat(self.local_model, self.llm, tier=LOCAL_TIER))
         if self.fallback_llm is not None:
-            chain.append((self.fallback_model, self.fallback_llm))
+            chain.append(Seat(self.fallback_model, self.fallback_llm, remote=True))
         return chain
 
     async def _ask(
@@ -228,40 +240,50 @@ class MakeFigures(TechniqueSteps):
         local_held: bool = False,
         final_check: Callable[[str], tuple[Any, str | None]] | None = None,
     ) -> _Attempt:
-        """Argon → 로컬(→ 대체) 순서로 묻는다. 모델마다 1회 + 형식·검사 실패면 교정 재요청 1회.
+        """외부(→ 대신할 외부) → 로컬(→ 대체) 순서로 묻는다(`model_turns`). 모델마다 1회 +
+        형식·검사 실패면 교정 재요청 1회.
         예외(오류·429·예산)나 끝내 실패면 다음 모델. "skip" 답이면 멈춘다. 예외 메시지는 남기지
         않는다(제안 내용이 섞일 수 있다). final_check: 교정 재요청 답의 검사(규칙 대체 — 칸 글자를
         온전한 낱말 묶음으로 바꾸기 — 를 함께 한다). 없으면 check."""
         out = _Attempt()
-        answered: str | None = None  # 먼저 답한 모델의 거절 사유 (Argon 의 사유가 더 쓸모 있다)
-        for i, (label, llm) in enumerate(self._chain()):
-            reason: str | None = None
-            try:
-                async with self._gate(llm, local_held):
-                    raw = await llm.complete(prompt, system=system, json_mode=True)
+        answered: list[str] = []  # 답은 했지만 거절된 사유 (먼저 답한 모델의 사유가 더 쓸모 있다)
+        chain = self._chain()
+
+        async def attempt(seat: Seat) -> tuple[Any, str | None]:
+            async with self._gate(seat.llm, local_held):
+                raw = await seat.llm.complete(prompt, system=system, json_mode=True)
+                out.calls += 1
+                value, reason = check(raw)
+                if value is None and reason != "skip":
+                    if reason:
+                        answered.append(reason)
+                    out.retries += 1
+                    hint = correction(raw, reason)
+                    raw = await seat.llm.complete(
+                        f"{prompt}\n\n{hint}", system=system, json_mode=True
+                    )
                     out.calls += 1
-                    value, reason = check(raw)
-                    if value is None and reason != "skip":
-                        out.retries += 1
-                        hint = correction(raw, reason)
-                        raw = await llm.complete(
-                            f"{prompt}\n\n{hint}", system=system, json_mode=True
-                        )
-                        out.calls += 1
-                        value, reason = (final_check or check)(raw)
-            except Exception as exc:  # 예산·네트워크·429 — 사유 코드만
-                code = type(exc).__name__
-                logger.info("figure.llm_failed model=%s error=%s", label, code)
-                answered = answered or reason
-                out.reason = answered or code
-                continue
-            if value is not None:
-                out.value, out.model, out.fallback, out.reason = value, label, i > 0, None
-                return out
-            answered = answered or reason
-            out.reason = answered
-            if reason == "skip":
-                return out
+                    if reason:
+                        answered.pop()  # 교정 답의 사유로 갈음한다
+                    value, reason = (final_check or check)(raw)
+            if value is None and reason:
+                answered.append(reason)
+            return value, reason
+
+        def on_error(seat: Seat, exc: Exception) -> str:  # 예산·네트워크·429 — 사유 코드만
+            code = type(exc).__name__
+            logger.info("figure.llm_failed model=%s error=%s", seat.label, code)
+            return code
+
+        turn = await take_turns(
+            chain, attempt, settled=("skip",), on_error=on_error, stage="figure_spec"
+        )
+        out.value = turn.value
+        if turn.value is not None and turn.seat is not None:
+            out.model = turn.seat.label
+            out.fallback = turn.seat is not chain[0] and not turn.seat.backup
+        else:
+            out.reason = answered[0] if answered else turn.reason
         return out
 
     # ── 계획 ─────────────────────────────────────────────

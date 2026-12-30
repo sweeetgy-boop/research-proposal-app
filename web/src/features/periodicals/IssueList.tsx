@@ -85,7 +85,7 @@ function Notify({ on }: { on: boolean }) {
   );
 }
 
-function IssueCard({ row, making }: { row: Row; making: boolean }) {
+function IssueCard({ row }: { row: Row }) {
   const name = [row.kind_label, row.period_label].join(" ");
   return (
     <li>
@@ -97,7 +97,7 @@ function IssueCard({ row, making }: { row: Row; making: boolean }) {
             {row.number ? ` 제${row.number}호` : ""}
           </span>
           <span className="block text-sm text-muted-foreground">{row.range_label}</span>
-          {making && row.working && <Badge variant="warning">{row.published ? "다시 고치는 중" : "만드는 중"}</Badge>}
+          {row.working && <Badge variant="warning">{row.published ? "다시 고치는 중" : "만드는 중"}</Badge>}
         </span>
       </Link>
     </li>
@@ -149,7 +149,7 @@ export default function IssueList() {
       {shown.length > 0 && (
         <ul aria-label="지난 호 목록" className="grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 lg:grid-cols-5">
           {shown.map((r) => (
-            <IssueCard key={r.id} row={r} making={making} />
+            <IssueCard key={r.id} row={r} />
           ))}
         </ul>
       )}

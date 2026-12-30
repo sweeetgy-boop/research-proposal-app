@@ -34,8 +34,11 @@ function Reopen({ id, version }: { id: string; version: number }) {
   );
 }
 
-function Reader({ issue, edition }: { issue: Issue; edition: number | null }) {
+function Reader({ issue, edition, canMake }: { issue: Issue; edition: number | null; canMake: boolean }) {
   const making = isMaking(issue);
+  const draft = making && issue.status === "draft";
+  // 아직 글이 없으면 보일 쪽도 없다
+  const empty = draft && !issue.content;
   const others = Array.from({ length: issue.published }, (_, i) => i + 1).filter((n) => n !== issue.edition);
   return (
     <div className="space-y-4">
@@ -50,9 +53,14 @@ function Reader({ issue, edition }: { issue: Issue; edition: number | null }) {
           {issue.edition > 1 ? ` · ${issue.edition}판` : ""}
         </p>
       </div>
-      <Files id={issue.id} edition={edition} />
-      {making && <Reopen id={issue.id} version={issue.version} />}
-      <Pages src={pagesUrl(issue.id, { edition, version: issue.version })} title={`${issue.kind_label} ${issue.period_label} 쪽 보기`} className="mx-auto max-w-4xl" />
+      {draft && (
+        <p role="status" className="rounded-lg border p-3 text-sm">
+          만드는 중인 호입니다. 이 계정은 보기만 할 수 있습니다. 고치고 확정하는 일은 직원 계정으로 합니다.{empty && " 아직 쓴 글이 없습니다."}
+        </p>
+      )}
+      {!empty && <Files id={issue.id} edition={edition} />}
+      {making && !draft && canMake && <Reopen id={issue.id} version={issue.version} />}
+      {!empty && <Pages src={pagesUrl(issue.id, { edition, version: issue.version })} title={`${issue.kind_label} ${issue.period_label} 쪽 보기`} className="mx-auto max-w-4xl" />}
       {others.length > 0 && (
         <p className="flex flex-wrap gap-3 text-sm">
           다른 판:
@@ -83,7 +91,7 @@ export default function IssueScreen() {
       </Link>
       {(issue.isPending || about.isPending) && <SkeletonBlock lines={6} />}
       <ProblemBanner error={issue.error ?? about.error} onRetry={() => void Promise.all([issue.refetch(), about.refetch()])} />
-      {data && about.data && (isMaking(data) && data.editable && !edition ? <Maker key={data.id} issue={data} about={about.data} /> : <Reader issue={data} edition={edition} />)}
+      {data && about.data && (isMaking(data) && data.editable && !edition ? <Maker key={data.id} issue={data} about={about.data} /> : <Reader issue={data} edition={edition} canMake={about.data.can_make} />)}
     </div>
   );
 }

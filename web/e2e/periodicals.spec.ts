@@ -132,12 +132,23 @@ test("주간 한 벌 — 자료 찾기부터 확정과 다시 고치기까지", 
   await expect(entry.getByText("자료를 넣었습니다.")).toBeVisible(DONE);
   await expect(entry.getByText("조사 기간 밖의 자료입니다. 마지막 쪽에 밝힙니다.")).toBeVisible();
   await expect(page.getByRole("list", { name: "직접 넣은 자료" })).toContainText("지어낸 신문 기사 하나");
+  // 같은 주소를 다시 넣으면 바꿀지 묻는다
+  await entry.getByLabel("제목").fill("지어낸 신문 기사 고침");
+  await entry.getByLabel("링크").fill("https://example.org/paper/1");
+  await entry.getByLabel("매체").fill("가상 신문");
+  await entry.getByLabel("발행일").fill("2020-01-01");
+  await entry.getByLabel("참고할 본문").fill("지어낸 노선이 역 3곳을 고쳤다. 다른 말은 없었다.");
+  await entry.getByRole("button", { name: "자료 넣기" }).click();
+  await entry.getByRole("alertdialog", { name: "같은 기사 확인" }).getByRole("button", { name: "새로 넣은 것으로 바꾸기" }).click();
+  await expect(entry.getByText("새로 넣은 것으로 바꿨습니다.")).toBeVisible(DONE);
+  await expect(page.getByRole("list", { name: "직접 넣은 자료" }).getByRole("listitem")).toHaveCount(1);
+  await expect(page.getByRole("list", { name: "직접 넣은 자료" })).toContainText("지어낸 신문 기사 고침");
   await clean(page);
   await shot(page, "02-자료-찾기");
 
   // 고르기 — 까닭이 단추 옆에 있고, 쓰기가 고른 것을 먼저 저장한다
   await step(page, /소식 고르기/);
-  await page.getByRole("checkbox", { name: "싣기 — 지어낸 신문 기사 하나" }).check();
+  await page.getByRole("checkbox", { name: "싣기 — 지어낸 신문 기사 고침" }).check();
   await page.getByRole("listitem").filter({ hasText: "가상 노선의 야간 점검 방식 개편" }).getByLabel("핵심 기사로").check();
   await expect(page.getByText(/건 고름 · 저장 전/)).toBeVisible();
   await clean(page);
@@ -170,6 +181,14 @@ test("주간 한 벌 — 자료 찾기부터 확정과 다시 고치기까지", 
   await expect(page.locator("iframe")).toHaveAttribute("sandbox", "allow-popups allow-popups-to-escape-sandbox");
   await clean(page);
   await shot(page, "05-고치기", false);
+
+  // 출처의 제목 — 바로 저장하고 쪽에 찍힌다
+  await page.locator("summary", { hasText: "출처의 제목" }).click();
+  const source = page.getByRole("list", { name: "출처의 제목" }).getByRole("listitem").first();
+  const wasTitle = await source.getByRole("textbox").inputValue();
+  await source.getByRole("textbox").fill(`${wasTitle} 고침`);
+  await source.getByRole("button", { name: /^제목 고치기/ }).click();
+  await expect(pages.locator("body")).toContainText(`${wasTitle} 고침`);
 
   // 확인하지 않은 AI 제안이 확정을 막고, [고치러 가기]가 그 칸을 연다
   await step(page, /확정하고 발행/);

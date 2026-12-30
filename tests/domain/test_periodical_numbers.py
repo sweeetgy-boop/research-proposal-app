@@ -26,7 +26,7 @@ def lost(text: str, source: str, near: str = "") -> list[str]:
         ("3시간 이상 걸린다.", "3시간 걸린다.", "3시간 넘게 걸린다.", "이상"),
         ("오차는 5mm 이내다.", "오차는 5mm다.", "오차는 5mm 이하다.", "이하"),
         ("2030년 개통할 예정이다.", "2030년에 개통했다.", "2030년 개통 예정이다.", "예정"),
-        ("시연에서 120km로 달렸다.", "120km로 달렸다.", "시연에서 120km로 달렸다.", "시연"),
+        ("시연에서 120km로 달렸다.", "120km로 달렸다.", "시연에서 120km로 달렸다.", "시험"),
         ("It ran at up to 600 km/h.", "시속 600km로 달렸다.", "최대 시속 600km로 달렸다.", "최대"),
         ("The target is $300 million.", "3억 달러를 쓴다.", "3억 달러가 목표다.", "목표"),
     ],
@@ -59,6 +59,10 @@ def test_a_big_figure_takes_the_condition_from_the_words_beside_it():
 )
 def test_numbers_that_are_not_in_the_source(text, found):
     assert unknown_numbers(text, [f.text for f in facts_in("600km를 달렸다.")]) == found
+
+
+def test_a_heap_of_digits_does_not_break_the_reading():
+    assert facts_in("번호 " + "1" * 20_000) and facts_in("1," * 10_000)
 
 
 def test_facts_hold_only_the_number_not_the_words_around_it():

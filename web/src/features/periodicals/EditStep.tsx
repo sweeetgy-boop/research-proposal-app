@@ -6,11 +6,12 @@ import { UntrustedText } from "@/components/UntrustedText";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Act, BUSY } from "./Act";
-import { pagesUrl, problemsOf, useProposal, type Content, type Highlight, type Item, type MakeIssue, type Monthly, type NewsRow, type NoteBlock, type Weekly } from "./api";
+import { pagesUrl, problemsOf, useProposal, useRetitle, type Content, type Highlight, type Item, type MakeIssue, type Monthly, type NewsRow, type NoteBlock, type Weekly } from "./api";
 import { DiagramFields, Figure, One, Rows, Sentences, Text } from "./Fields";
 import type { StepProps } from "./Maker";
 import { newNews, newProposalId, newSentence, pickedItems, slotId, textsIn } from "./model";
@@ -144,6 +145,70 @@ function News({ rows, items, set }: { rows: NewsRow[]; items: Item[]; set: SetLi
           </Select>
         </div>
       )}
+    </Group>
+  );
+}
+
+/** 마지막 쪽에 찍히는 출처의 제목 — 사람 이름이 들었으면 여기서 뺀다. 한 줄씩 바로 저장한다 */
+function SourceTitle({ item, onDirty }: { item: Item; onDirty: StepProps["onDirty"] }) {
+  const { issue, busy } = React.useContext(Here)!;
+  const put = useRetitle(issue.id);
+  const [mine, setMine] = React.useState<string | null>(null);
+  const uid = React.useId();
+  const now = mine ?? item.title;
+  const dirty = now !== item.title;
+  React.useEffect(() => {
+    onDirty(`title-${item.id}`, dirty);
+    return () => onDirty(`title-${item.id}`, false);
+  }, [item.id, dirty, onDirty]);
+  const problems = issue.problems.filter((p) => p.slot === `items.${item.id}`);
+  return (
+    <li className="space-y-1.5 py-3">
+      <Label htmlFor={uid}>
+        <UntrustedText text={[item.outlet, item.date_label].filter(Boolean).join(" · ")} />
+        <span className="sr-only"> 자료의 제목</span>
+      </Label>
+      <span id={slotId(`items.${item.id}`)} tabIndex={-1} className="block outline-none">
+        {problems.map((p, i) => (
+          <UntrustedText key={i} as="p" className="text-sm font-medium text-destructive" text={p.text} />
+        ))}
+      </span>
+      <div className="flex gap-2">
+        <Input id={uid} value={now} maxLength={1000} disabled={busy} onChange={(e) => setMine(e.target.value)} />
+        <Button
+          variant="outline"
+          aria-label={`제목 고치기 — ${item.title}`}
+          disabled={busy || !dirty || !now.trim() || put.isPending}
+          onClick={() => put.mutate({ item: item.id, title: now, base_version: issue.version }, { onSuccess: () => setMine((m) => (m === now ? null : m)) })}
+        >
+          고치기
+        </Button>
+      </div>
+      <ProblemBanner error={put.error} />
+    </li>
+  );
+}
+
+function SourceTitles({ items, onDirty }: { items: Item[]; onDirty: StepProps["onDirty"] }) {
+  const { issue } = React.useContext(Here)!;
+  const bad = issue.problems.filter((p) => p.slot.startsWith("items.")).length;
+  if (!items.length) return null;
+  return (
+    <Group title="출처">
+      <details className="rounded-lg border bg-card">
+        <summary className="flex min-h-11 cursor-pointer flex-wrap items-center gap-2 px-3 py-2 font-semibold">
+          출처의 제목
+          {bad > 0 && <Badge variant="destructive">고칠 것 {bad}</Badge>}
+        </summary>
+        <div className="border-t p-3">
+          <p className="text-sm text-muted-foreground">마지막 쪽에 찍힙니다. 사람 이름이 들어 있으면 빼 주십시오. 원래 제목에 없던 수는 넣을 수 없습니다.</p>
+          <ul className="divide-y" aria-label="출처의 제목">
+            {items.map((i) => (
+              <SourceTitle key={i.id} item={i} onDirty={onDirty} />
+            ))}
+          </ul>
+        </div>
+      </details>
     </Group>
   );
 }
@@ -318,7 +383,7 @@ function Clashes({ draft }: { draft: Draft }) {
   );
 }
 
-export function EditStep({ issue, busy, goTo, draft, shown }: StepProps & { draft: Draft; shown: boolean }) {
+export function EditStep({ issue, busy, goTo, draft, shown, onDirty }: StepProps & { draft: Draft; shown: boolean }) {
   const items = React.useMemo(() => pickedItems(issue), [issue]);
   const picked = React.useMemo(() => ({ items, off: busy }), [items, busy]);
   const here = React.useMemo(() => ({ issue, busy, dirty: draft.dirty }), [issue, busy, draft.dirty]);
@@ -347,6 +412,7 @@ export function EditStep({ issue, busy, goTo, draft, shown }: StepProps & { draf
             <Highlights rows={c.highlights} accent={c.accent} set={(change) => edit((x) => ({ ...x, highlights: change(x.highlights) }))} setAccent={(accent) => edit((x) => ({ ...x, accent }))} />
             {c.kind === "weekly" ? <WeeklyFields content={c} edit={edit} /> : <MonthlyFields content={c} edit={edit} />}
             <News rows={c.news} items={spare} set={(change) => edit((x) => ({ ...x, news: change(x.news) }))} />
+            <SourceTitles items={items} onDirty={onDirty} />
             <div className="sticky bottom-0 z-10 space-y-2 border-t bg-background py-3">
               <Clashes draft={draft} />
               {refused.length ? <ProblemList problems={refused} label="저장하지 못한 까닭" /> : <ProblemBanner error={draft.error} />}

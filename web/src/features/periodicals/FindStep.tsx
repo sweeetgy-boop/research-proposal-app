@@ -13,8 +13,9 @@ import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useAiCall } from "@/lib/useAiCall";
+import { Ask } from "@/features/finalReport/Ask";
 import { Act, BUSY } from "./Act";
-import { useDropItem, useEnter, useJobAction, useWeeks, type About, type Entry, type MakeIssue, type Week } from "./api";
+import { codeOf, problemText, useDropItem, useEnter, useJobAction, useWeeks, type About, type Entry, type MakeIssue, type Week } from "./api";
 import { ItemText } from "./Items";
 import type { StepProps } from "./Maker";
 import { failuresOf, laneLine, labelOf } from "./model";
@@ -67,18 +68,22 @@ function EntryForm({ issue, about, busy, onDirty }: Omit<StepProps, "goTo">) {
   const [form, setForm] = React.useState<Entry>(BLANK);
   const [said, setSaid] = React.useState<string[] | null>(null);
   const enter = useEnter(issue.id);
-  const call = useAiCall((body: Entry & { base_version: number }, signal) => enter(body, signal));
+  const call = useAiCall((body: Entry & { base_version: number; replace: boolean }, signal) => enter(body, signal));
   const uid = React.useId();
   const dirty = Object.values(form).some((v) => v.trim());
   React.useEffect(() => onDirty("entry", dirty), [dirty, onDirty]);
-  const set = (key: keyof Entry) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => setForm((f) => ({ ...f, [key]: e.target.value }));
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const set = (key: keyof Entry) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
+    if (key === "url") call.reset(); // 주소를 바꾸면 '이미 넣은 기사' 물음도 옛것이다
+    setForm((f) => ({ ...f, [key]: e.target.value }));
+  };
+  // 같은 주소를 이미 넣었으면 서버가 막고, 그때만 바꿀지 묻는다
+  const again = codeOf(call.error) === "same_entry";
+  const send = async (replace: boolean) => {
     setSaid(null);
-    const out = await call.run({ ...form, lane: form.lane || first, base_version: issue.version });
+    const out = await call.run({ ...form, lane: form.lane || first, base_version: issue.version, replace });
     if (!out) return;
     setForm({ ...BLANK, lane: form.lane });
-    setSaid(["자료를 넣었습니다.", ...out.notices]);
+    setSaid([replace ? "새로 넣은 것으로 바꿨습니다." : "자료를 넣었습니다.", ...out.notices]);
   };
   const line = (key: "url" | "title" | "outlet" | "published" | "why", label: string, extra: React.InputHTMLAttributes<HTMLInputElement> = {}) => (
     <div className="space-y-1.5">
@@ -88,7 +93,11 @@ function EntryForm({ issue, about, busy, onDirty }: Omit<StepProps, "goTo">) {
   );
   return (
     <Card className="p-4">
-      <form onSubmit={(e) => void submit(e)} className="space-y-3" aria-label="자료 직접 넣기">
+      <form onSubmit={(e) => {
+          e.preventDefault();
+          if (!again) void send(false);
+        }}
+        className="space-y-3" aria-label="자료 직접 넣기">
         <div>
           <h3 className="font-bold">자료 직접 넣기</h3>
           <p className="text-sm text-muted-foreground">신문 기사처럼 앱이 찾지 못하는 자료를 넣습니다. 붙여 넣은 본문은 요약하고 수를 확인하는 데만 쓰고 저장하지 않습니다.</p>
@@ -128,7 +137,13 @@ function EntryForm({ issue, about, busy, onDirty }: Omit<StepProps, "goTo">) {
           </p>
         </div>
         {line("why", "기간 밖의 자료라면 넣는 까닭 (선택)", { maxLength: 100 })}
-        <ProblemBanner error={call.error} />
+        {again ? (
+          <Ask label="같은 기사 확인" yes="새로 넣은 것으로 바꾸기" disabled={busy} onYes={() => void send(true)} onNo={call.reset}>
+            <UntrustedText text={problemText(call.error)} />
+          </Ask>
+        ) : (
+          <ProblemBanner error={call.error} />
+        )}
         <AiWaiting pending={call.pending} elapsed={call.elapsed} onCancel={call.cancel} what="요약" />
         <AiCancelledNote show={call.cancelled} />
         {said && (
@@ -138,7 +153,7 @@ function EntryForm({ issue, about, busy, onDirty }: Omit<StepProps, "goTo">) {
             ))}
           </div>
         )}
-        {!call.pending && (
+        {!call.pending && !again && (
           <Act type="submit" variant="outline" why={busy && BUSY}>
             자료 넣기
           </Act>

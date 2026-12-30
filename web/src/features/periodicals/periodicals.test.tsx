@@ -8,6 +8,7 @@ import { expectNoA11yViolations, mockFetch, problem, renderWithProviders } from 
 import { Act } from "./Act";
 import type { About, Content, LaneResult, MakeIssue } from "./api";
 import IssueList from "./IssueList";
+import IssueScreen from "./IssueScreen";
 import { laneLine, merge, titleLimit, webLink, withText } from "./model";
 import { Pages } from "./Pages";
 import { useDraft } from "./useDraft";
@@ -64,7 +65,7 @@ describe("목록", () => {
     await expectNoA11yViolations(container);
   });
   it("그 밖의 사람은 읽기만 한다", async () => {
-    show({ can_make: false, notify: true });
+    show({ can_make: false, notify: true }, [{ ...row, working: undefined }]);
     await screen.findByRole("list", { name: "지난 호 목록" });
     expect(screen.queryByRole("heading", { name: "새 호 만들기" })).toBeNull();
     expect(screen.queryByText("다시 고치는 중")).toBeNull();
@@ -92,6 +93,29 @@ describe("탭", () => {
     if (n) await screen.findByRole("link", { name: "주간·월간" });
     await act(async () => {});
     expect(screen.queryAllByRole("navigation")).toHaveLength(n);
+  });
+});
+
+describe("보기만 하는 계정", () => {
+  const open = (more: object) => {
+    const { calls } = mockFetch({
+      "/healthz": { status: "ok", features: { periodicals: true } },
+      "/v1/periodicals/about": about({ can_make: false }),
+      "/v1/periodicals/weekly-20310310": { ...row, editable: false, version: 3, content: null, ...more },
+    });
+    renderWithProviders(<IssueScreen />, { route: "/trends/periodicals/weekly-20310310", path: "/trends/periodicals/:id" });
+    return calls;
+  };
+  it("글이 없는 초안은 까닭만 보이고 고칠 단추가 없다", async () => {
+    open({});
+    expect(await screen.findByText(/이 계정은 보기만 할 수 있습니다.*아직 쓴 글이 없습니다/)).toBeInTheDocument();
+    expect(screen.queryByTitle(/쪽 보기/)).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+  it("글이 있으면 쪽을 보고, 확정본에도 [다시 고치기]가 없다", async () => {
+    open({ status: "fixed", content: { kind: "weekly" } });
+    expect(await screen.findByTitle(/쪽 보기/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "다시 고치기" })).toBeNull();
   });
 });
 

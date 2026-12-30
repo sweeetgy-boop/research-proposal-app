@@ -23,7 +23,7 @@ export type Diagram = Seen<"BeforeAfter"> | Seen<"Flow"> | Seen<"Principle"> | S
 export type Highlight = Seen<"Highlight">;
 export type NewsRow = Seen<"NewsRow">;
 export type NoteBlock = Seen<"NoteBlock">;
-export type Item = Seen<"NewsItem"> & { date_label: string; source_line: string };
+export type Item = Omit<Seen<"NewsItem">, "terms"> & { date_label: string; source_line: string };
 export type Problem = Seen<"Problem">;
 export type Job = Seen<"PeriodicalJob">;
 export type Palette = Seen<"Palette">;
@@ -31,7 +31,7 @@ export type Strip = Seen<"Strip">;
 export type LaneResult = Seen<"LaneResult">;
 export type CoverImage = Seen<"CoverImage"> & { url: string };
 export type CoverWork = Omit<Seen<"Cover">, "images" | "strip"> & { images: CoverImage[]; strip: Strip | null };
-export type Entry = Omit<Schemas["PeriodicalEntryIn"], "base_version">;
+export type Entry = Omit<Schemas["PeriodicalEntryIn"], "base_version" | "replace">;
 export type CoverChange = Omit<Schemas["PeriodicalCoverIn"], "base_version">;
 
 interface Named {
@@ -213,6 +213,8 @@ export const useDropItem = (id: string) =>
   useChange(id, ({ item, base_version }: { item: string; base_version: number }) =>
     request<MakeIssue>(`${at(id)}/items/${encodeURIComponent(item)}?base_version=${base_version}`, { method: "DELETE" }),
   );
+export const useRetitle = (id: string) =>
+  useChange(id, ({ item, ...body }: { item: string; base_version: number; title: string }) => request<MakeIssue>(`${at(id)}/items/${encodeURIComponent(item)}`, { method: "PUT", body }));
 export const useFix = (id: string) => useChange(id, (base_version: number) => request<MakeIssue>(`${at(id)}/fix`, { method: "POST", body: { base_version } }));
 export const useReopen = (id: string) => useChange(id, (base_version: number) => request<MakeIssue>(`${at(id)}/reopen`, { method: "POST", body: { base_version } }));
 
@@ -246,7 +248,7 @@ export function useOpenIssue() {
 export type Entered = MakeIssue & { entered: string; notices: string[] };
 export function useEnter(id: string) {
   const qc = useQueryClient();
-  return async (body: Entry & { base_version: number }, signal: AbortSignal) => {
+  return async (body: Entry & { base_version: number; replace: boolean }, signal: AbortSignal) => {
     try {
       const { entered, notices, ...issue } = await request<Entered>(`${at(id)}/ai/items`, { method: "POST", body, signal });
       qc.setQueryData(issueKeys.one(id, null), issue);
@@ -276,4 +278,6 @@ export function useJobAction(id: string) {
 
 /** 거절에 함께 온 까닭들 */
 export const problemsOf = (e: unknown): Problem[] => (isApiError(e) ? ((e.problem.problems ?? []) as Problem[]) : []);
+/** 거절의 말 — 물음에 그대로 쓴다 */
+export const problemText = (e: unknown): string => (isApiError(e) ? (e.problem.detail ?? "") : "");
 export const codeOf = (e: unknown): string => (isApiError(e) ? (e.problem.code ?? "") : "");

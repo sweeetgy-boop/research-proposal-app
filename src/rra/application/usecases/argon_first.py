@@ -11,7 +11,12 @@ provider — 일일 예산 래퍼·공유 호출 제한기는 조립이 씌운�
 
 사유 코드(REASON_LABELS): error·rate_limit·budget = 호출 실패, invalid = 형식 오류(교정 뒤에도),
 filtered = 규칙에 걸러짐(근거·정책명·수치 검사로 전부 폐기), empty = 해당 없음(모델이 "없음" 이라고
-답함), off = 꺼져 있음. 예외 메시지는 남기지 않는다(제안 내용이 섞일 수 있다).
+답함), off = 꺼져 있음.
+
+이름표를 나눈 단계(llm.yaml `tier: light` + `backup_tier: main`, ADR 0146)는 외부 자리가 둘이다 —
+가벼운 모델이 오류를 내거나 쓸 것이 없는 답(filtered·empty)을 내면 main 이 한 번 대신한다. 그 판단은
+`model_turns.take_turns` 한 곳에 있고 기능 코드는 모른다. 누가 답했는지는 `AskResult.made_by`.
+예외 메시지는 남기지 않는다(제안 내용이 섞일 수 있다).
 """
 
 from __future__ import annotations
@@ -26,6 +31,7 @@ from typing import Any, Generic, TypeVar
 from rra.application.ports import LLMPort
 from rra.application.ports.auth import BudgetExhausted
 from rra.application.ports.llm import RateLimited, Stalled
+from rra.application.usecases.model_turns import LOCAL_TIER, Seat, seats_of, take_turns
 
 logger = logging.getLogger("rra.argon_first")
 
@@ -45,6 +51,8 @@ REASON_LABELS: dict[str, str] = {
 }
 FAILURE_REASONS = frozenset({"error", "rate_limit", "budget", "invalid", "no_llm", "timeout"})
 
+SETTLED = frozenset({"empty", "filtered"})  # 오류가 아닌 답 — 로컬에 다시 묻지 않는다
+
 
 def reason_label(code: str | None) -> str | None:
     return None if code is None else REASON_LABELS.get(code, REASON_LABELS["error"])
@@ -60,7 +68,9 @@ def call_failure(exc: BaseException) -> str:
     return "error"
 
 
-# check(raw) → (값, 사유). 값이 None 이면 사유: "invalid"(교정 재요청) | "filtered" | "empty"
+# check(raw) → (값, 사유). 값이 None 이면 사유: "invalid"(교정 재요청) | "filtered" | "empty".
+# 값과 사유("filtered"|"empty")를 함께 주면 "보일 결과는 있지만 쓸 것이 없다" — 대신할 모델이 있으면
+# 그쪽에 묻고, 없으면 그 값을 그대로 쓴다
 Check = Callable[[str], tuple[Any, str | None]]
 
 
@@ -72,6 +82,8 @@ class AskResult(Generic[T]):  # noqa: UP046 — 다른 모듈과 같은 Generic 
     reason: str | None = None  # 값이 없을 때 사유 코드
     calls: int = 0  # 실제 호출 수 (원격 + 로컬)
     remote_calls: int = 0
+    # 답을 낸 모델의 이름표·이름·대신했는지 (문서 meta 용, 화면에 내지 않는다). 모두 오류면 None
+    made_by: dict[str, Any] | None = None
 
     @property
     def reason_label(self) -> str | None:
@@ -102,13 +114,23 @@ class ArgonFirst:
         "[형식 교정 — 직전 응답은 형식 오류였음] "
         "설명·코드블록 없이 지시한 JSON 객체 하나만 내십시오."
     )
+    tier: str | None = None  # argon 자리의 이름표 칸 (llm.yaml stages.<단계>.tier)
+    backup: LLMPort | None = None  # argon 을 대신할 외부 모델 (stages.<단계>.backup_tier)
+    backup_model: str = "backup"
+    backup_tier: str | None = None
+    stage: str = ""  # 로그용
 
-    def _chain(self) -> list[tuple[str, LLMPort, bool]]:
-        chain: list[tuple[str, LLMPort, bool]] = []
-        if self.argon is not None:
-            chain.append((self.argon_model, self.argon, True))
+    def _chain(self) -> list[Seat]:
+        chain = seats_of(
+            remote=self.argon,
+            remote_model=self.argon_model,
+            tier=self.tier,
+            backup=self.backup,
+            backup_model=self.backup_model,
+            backup_tier=self.backup_tier,
+        )
         if self.local is not None:
-            chain.append((self.local_model, self.local, False))
+            chain.append(Seat(self.local_model, self.local, tier=LOCAL_TIER))
         return chain
 
     def _gate(self, remote: bool) -> AbstractAsyncContextManager[None]:
@@ -133,51 +155,49 @@ class ArgonFirst:
         if not chain:
             out.reason = "no_llm"
             return out
-        for i, (label, llm, remote) in enumerate(chain):
-            text = prompt if remote or local_prompt is None else local_prompt
-            reason: str | None = None
-            try:
-                async with self._gate(remote):
-                    raw = await llm.complete(
-                        text, system=system, max_tokens=max_tokens, json_mode=True
-                    )
-                    out.calls += 1
-                    out.remote_calls += int(remote)
-                    value, reason = check(raw)
-                    if value is None and reason == "invalid":
-                        raw = await llm.complete(
-                            f"{text}\n\n{self.correction}",
-                            system=system,
-                            max_tokens=max_tokens,
-                            json_mode=True,
-                        )
-                        out.calls += 1
-                        out.remote_calls += int(remote)
-                        value, reason = check(raw)
-            except BudgetExhausted as exc:  # 보내지 않았다 — 호출 수에 넣지 않는다
-                reason = call_failure(exc)
-                logger.info("argon_first.failed model=%s reason=%s", label, reason)
-                out.reason = out.reason if out.reason in ("empty", "filtered") else reason
-                continue
-            except Exception as exc:  # 네트워크·429·서버 오류 — 사유 코드만
-                out.calls += 1
-                out.remote_calls += int(remote)
-                reason = call_failure(exc)
-                code = getattr(exc, "code", None)  # 어댑터 예외 분류(auth·quota…, ADR 0055)
-                logger.info(
-                    "argon_first.failed model=%s reason=%s kind=%s error=%s",
-                    label,
-                    reason,
-                    code if isinstance(code, str) and code.isascii() else "-",
-                    type(exc).__name__,
+
+        async def attempt(seat: Seat) -> tuple[Any, str | None]:
+            text = prompt if seat.remote or local_prompt is None else local_prompt
+
+            async def once(body: str) -> tuple[Any, str | None]:
+                raw = await seat.llm.complete(
+                    body, system=system, max_tokens=max_tokens, json_mode=True
                 )
-                out.reason = out.reason if out.reason in ("empty", "filtered") else reason
-                continue
-            if value is not None:
-                out.value, out.model, out.fallback, out.reason = value, label, i > 0, None
-                return out
-            out.reason = reason or "invalid"
-            if reason in ("empty", "filtered"):  # 오류가 아니다 — 다른 모델에 다시 묻지 않는다
-                out.model = label
-                return out
+                out.calls += 1
+                out.remote_calls += int(seat.remote)
+                return check(raw)
+
+            async with self._gate(seat.remote):
+                value, reason = await once(text)
+                if value is None and reason == "invalid":
+                    value, reason = await once(f"{text}\n\n{self.correction}")
+            return value, reason or (None if value is not None else "invalid")
+
+        def on_error(seat: Seat, exc: Exception) -> str:
+            reason = call_failure(exc)
+            if isinstance(exc, BudgetExhausted):  # 보내지 않았다 — 호출 수에 넣지 않는다
+                logger.info("argon_first.failed model=%s reason=%s", seat.label, reason)
+                return reason
+            out.calls += 1  # 네트워크·429·서버 오류 — 사유 코드만
+            out.remote_calls += int(seat.remote)
+            code = getattr(exc, "code", None)  # 어댑터 예외 분류(auth·quota…, ADR 0055)
+            logger.info(
+                "argon_first.failed model=%s reason=%s kind=%s error=%s",
+                seat.label,
+                reason,
+                code if isinstance(code, str) and code.isascii() else "-",
+                type(exc).__name__,
+            )
+            return reason
+
+        turn = await take_turns(
+            chain, attempt, settled=SETTLED, on_error=on_error, stage=self.stage
+        )
+        out.value, out.reason = turn.value, turn.reason
+        if turn.seat is not None:
+            out.model = turn.seat.label
+            out.fallback = (
+                turn.value is not None and not turn.seat.remote and turn.seat is not chain[0]
+            )
+            out.made_by = turn.seat.record()
         return out

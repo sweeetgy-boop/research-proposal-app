@@ -10,8 +10,10 @@ AI 글은 걸린 문장을 **버리고**(`checked`), 사람이 고친 글은 저
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import date
 
 from rra.domain.models.periodical import (
     Cover,
@@ -46,7 +48,13 @@ from rra.domain.rules import invented_claims as claims
 from rra.domain.rules import periodical_layout as layout
 from rra.domain.rules.foreign_script import has_foreign_script
 from rra.domain.rules.llm_output import clean_sentence
-from rra.domain.rules.periodical_numbers import lost_conditions, same_measure, unknown_numbers
+from rra.domain.rules.periodical_names import boasts, people
+from rra.domain.rules.periodical_numbers import (
+    lost_conditions,
+    same_measure,
+    unknown_numbers,
+    without_numbers,
+)
 
 # 화면에 보이는 까닭. 여기 없는 갈래는 invented_claims 의 것 — 모두 "자료에 없는 말"
 WHY = {
@@ -59,6 +67,8 @@ WHY = {
     "diagram_value": "도해의 값이 출처에 없습니다: {found}",
     "diagram_shape": "도해의 칸 수나 글자 수가 틀에 맞지 않습니다.",
     "condition": "자료의 ‘{label}’ 조건이 빠졌습니다: {found}",
+    "week": "흐름표의 이 주에 나온 소식이 아닙니다. 그 소식이 나온 주로 옮겨 주십시오.",
+    "item_title": "출처 제목에 사람 이름이 있습니다: {found}. 제목에서 이름을 빼 주십시오.",
     "twice": "같은 자리가 두 번 들어 있습니다.",
     "kind": "주간과 월간의 내용이 섞였습니다.",
 }
@@ -88,14 +98,23 @@ class Ground:
         return [f for i in sources if i in self.items for f in self.items[i].facts]
 
     def numbers(self, sources: Iterable[str]) -> list[str]:
-        """수를 견줄 글 — 소식의 `facts` 와 발행일뿐이다. 요약은 AI 가 쓴 것이라 넣지 않는다."""
+        """수를 견줄 글 — 소식의 `facts` 와 발행 연·월뿐이다. 요약은 AI 가 쓴 것이라 넣지 않는다.
+        발행일의 날은 `days` 로 따로 준다: "6일 개통했다" 는 되고 "6일 걸렸다" 는 안 된다."""
         sources = list(sources)
-        days = [self.items[i].published for i in sources if i in self.items]
+        dates = [self.items[i].published for i in sources if i in self.items]
         return [f.text for f in self.facts(sources)] + [
-            f"{d.value.year}년 {d.value.month}월" + (f" {d.value.day}일" * (d.precision == "day"))
-            for d in days
+            f"{d.value.year}년 {d.value.month}월"
+            for d in dates
             if d.value and d.precision in ("day", "month")
         ]
+
+    def days(self, sources: Iterable[str]) -> list[date]:
+        dates = [self.items[i].published for i in sources if i in self.items]
+        return [d.value for d in dates if d.value and d.precision == "day"]
+
+    def unknown(self, text: str, sources: Sequence[str]) -> list[str]:
+        """글의 수 가운데 이 소식들에 없는 것."""
+        return unknown_numbers(text, self.numbers(sources), self.days(sources))
 
     def allowed(self, sources: Sequence[str]) -> list[str]:
         out: list[str] = []
@@ -115,7 +134,7 @@ def ground(
     return Ground({i.id: i for i in items}, texts or {}, names, cfg.conditions)
 
 
-def _problem(code: str, slot: str, quote: str = "", **said: object) -> Problem:
+def problem(code: str, slot: str, quote: str = "", **said: object) -> Problem:
     return Problem(code=code, slot=slot, quote=quote[:200], text=WHY[code].format(**said))
 
 
@@ -123,13 +142,13 @@ def _problem(code: str, slot: str, quote: str = "", **said: object) -> Problem:
 def person_problem(text: str, sources: Sequence[str], base: Ground, slot: str) -> Problem | None:
     """누가 썼든 남길 수 없는 글 — 출처 없음, 출처에 없는 수, 사람 이름."""
     if not sources:
-        return _problem("no_source", slot, text)
+        return problem("no_source", slot, text)
     if any(s not in base.items for s in sources):
-        return _problem("unknown_source", slot, text)
-    if wrong := unknown_numbers(text, base.numbers(sources)):
-        return _problem("number", slot, text, found=", ".join(wrong))
-    if names := claims.person_names(text):
-        return _problem("person", slot, text, found=", ".join(names))
+        return problem("unknown_source", slot, text)
+    if wrong := base.unknown(text, sources):
+        return problem("number", slot, text, found=", ".join(wrong))
+    if names := people(text):
+        return problem("person", slot, text, found=", ".join(names))
     return None
 
 
@@ -137,7 +156,7 @@ def condition_problems(
     text: str, sources: Sequence[str], base: Ground, slot: str, near: str = ""
 ) -> list[Problem]:
     lost = lost_conditions(text, base.facts(sources), base.conditions, near)
-    return [_problem("condition", slot, text, found=n, label=label) for n, label in lost]
+    return [problem("condition", slot, text, found=n, label=label) for n, label in lost]
 
 
 def ai_reason(text: str, sources: Sequence[str], base: Ground, limit: int) -> str | None:
@@ -146,26 +165,57 @@ def ai_reason(text: str, sources: Sequence[str], base: Ground, limit: int) -> st
         return "no_source"
     if any(s not in base.items for s in sources):
         return "unknown_source"
-    if unknown_numbers(text, base.numbers(sources)):
+    if base.unknown(text, sources):
         return "number"
-    return claim_reason(text, base.allowed(sources), base.names, limit)
+    return claim_reason(text, base.allowed(sources), base.names, limit, base.days(sources))
 
 
-def claim_reason(text: str, allowed: Sequence[str], names: Sequence[str], limit: int) -> str | None:
+def claim_reason(
+    text: str,
+    allowed: Sequence[str],
+    names: Sequence[str],
+    limit: int,
+    days: Sequence[date] = (),
+) -> str | None:
     if len(text) > limit:
         return "long"
     if has_foreign_script(text):
         return "foreign"
-    if claims.person_names(text):  # 자료에 있는 이름이어도 쓰지 않는다
+    if people(text):  # 자료에 있는 이름이어도 쓰지 않는다
         return "person"
-    if unknown_numbers(text, allowed):
+    if unknown_numbers(text, allowed, days):
         return "number"
+    text = without_numbers(text)  # 수는 위에서 보았다
+    if any(w in t for t in allowed for w in _LIMITS):
+        text = _BOUND.sub("", text)
+    # "줄일 계획이다" 의 계획은 이름이 아니다
+    text = _WILL.sub(lambda m: m[1] if (ord(m[1]) - 0xAC00) % 28 == 8 else m[0], text)
     return claims.invented(text, allowed, terms=names)
 
 
-def summary_or_blank(summary: str, title: str, outlet: str, text: str, limit: int) -> str:
-    """요약 한 편 — 문장마다 보고 걸린 문장이 있으면 통째로 비운다(앞뒤가 어긋나지 않게)."""
+_WILL = re.compile(r"([가-힣])\s계획")
+_LIMITS = ("최대", "최고", "이내", "이하", "까지", "up to", "maximum")
+_BOUND = re.compile(r"(?:최대|최고)(?=\s{2})")  # 수에 붙은 "최대" — 빠졌는지는 조건 검사가 본다
+
+
+MAX_SUMMARY = 1000  # NewsItem.summary
+
+
+def copied(said: str, text: str, title: str, chars: int) -> bool:
+    """본문을 길게 그대로 옮겼는가 — 띄어쓰기는 보지 않는다. 제목과 겹치는 것은 괜찮다."""
+    said, text, title = (re.sub(r"\s", "", t) for t in (said, text, title))
+    runs = (said[i : i + chars] for i in range(len(said) - chars + 1))
+    return any(run in text and run not in title for run in runs)
+
+
+def summary_or_blank(
+    summary: str, title: str, outlet: str, text: str, limit: int, chars: int = 30
+) -> str:
+    """요약 한 편 — 문장마다 보고 걸린 문장이 있으면 통째로 비운다(앞뒤가 어긋나지 않게). 너무
+    길거나 본문을 베낀 것도 비운다."""
     summary = clean_sentence(summary)
+    if len(summary) > MAX_SUMMARY or copied(summary, text, title, chars):
+        return ""
     allowed = [t for t in (title, outlet, text) if t]
     for part in (p.strip() for p in summary.replace(". ", ".\n").split("\n")):
         if part and claim_reason(part, allowed, (), limit) is not None:
@@ -178,18 +228,18 @@ def figure_problem(fig: BigFigure, base: Ground, slot: str, limit: int) -> Probl
     if not (fig.measure.value or fig.word):
         return None
     if not fig.item:
-        return _problem("no_source", slot)
+        return problem("no_source", slot)
     if (item := base.items.get(fig.item)) is None:
-        return _problem("unknown_source", slot)
+        return problem("unknown_source", slot)
     if fig.measure.value:
         if any(same_measure(fig.measure, f.measure) for f in item.facts):
             return None
-        return _problem("figure", slot, fig.measure.text, found=fig.measure.text)
+        return problem("figure", slot, fig.measure.text, found=fig.measure.text)
     has_number = edit_measures.measures(fig.word) or claims.korean_numbers(fig.word)
     if len(fig.word) > limit or has_number or any(c.isdigit() for c in fig.word):
-        return _problem("word", slot, limit=limit)
-    if names := claims.person_names(fig.word):
-        return _problem("person", slot, found=", ".join(names))
+        return problem("word", slot, limit=limit)
+    if names := people(fig.word):
+        return problem("person", slot, found=", ".join(names))
     return None
 
 
@@ -238,17 +288,17 @@ def diagram_texts(d: Diagram) -> list[str]:
 def diagram_problem(d: Diagram, base: Ground, cfg: PeriodicalSettings, slot: str) -> Problem | None:
     """사람·AI 의 도해에 함께 보는 것 — 출처, 값, 틀의 크기, 글에 든 수."""
     if not d.sources:
-        return _problem("no_source", slot)
+        return problem("no_source", slot)
     if any(s not in base.items for s in d.sources):
-        return _problem("unknown_source", slot)
+        return problem("unknown_source", slot)
     count, labels, notes, values = _parts(d)
     spec = cfg.diagrams.get(d.kind)
     if spec is None or not _fits(d, spec, count, labels, notes, values):
-        return _problem("diagram_shape", slot)
+        return problem("diagram_shape", slot)
     facts = [f.measure for s in d.sources for f in base.items[s].facts]
     for v in values:
         if v.value and not any(same_measure(v, f) for f in facts):
-            return _problem("diagram_value", slot, d.title, found=v.text)
+            return problem("diagram_value", slot, d.title, found=v.text)
     for text in (d.title, d.caption, d.condition, *labels, *notes):
         if text and (p := person_problem(text, d.sources, base, slot)):
             return p
@@ -293,7 +343,11 @@ def _ai_diagram(d: Diagram | None, base: Ground, cfg: PeriodicalSettings) -> Dia
     allowed = base.allowed(d.sources)
     texts = (t for t in diagram_texts(d) if t)
     limit = cfg.text.sentence_chars
-    return None if any(claim_reason(t, allowed, base.names, limit) for t in texts) else d
+    return (
+        None
+        if any(claim_reason(t, allowed, base.names, limit, base.days(d.sources)) for t in texts)
+        else d
+    )
 
 
 # ── 내용 전체를 한 번에 훑기 ──────────────────────────────
@@ -517,7 +571,7 @@ def checked(
                 "notes": [n for n in deep.notes if n.title.text or n.body],
             }
         )
-    return done.model_copy(update=update), dropped
+    return done.model_copy(update={**update, "hand_edited": False}), dropped
 
 
 def edited(
@@ -526,10 +580,10 @@ def edited(
     """사람이 고친 내용. 바뀐 글만 보고, 걸리면 `TextRejected`. 글이 바뀐 AI 제안은 확인이 풀린다 —
     `checked` 를 직접 보내는 것은 듣지 않는다."""
     if current is not None and current.kind != submitted.kind:
-        raise TextRejected([_problem("kind", "")])
+        raise TextRejected([problem("kind", "")])
     problems: list[Problem] = []
     if twice := _repeated(submitted):
-        problems.append(_problem("twice", twice))
+        problems.append(problem("twice", twice))
     before: dict[tuple[str, tuple[str, ...]], str] = {}
     figures: list[BigFigure] = []
     diagrams: list[Diagram] = []
@@ -578,7 +632,20 @@ def edited(
     )
     if problems:
         raise TextRejected(problems)
-    return done
+    before_it = _bare(current) if current is not None else _bare(type(done)())
+    touched = _bare(done) != before_it or bool(current and current.hand_edited)
+    return done.model_copy(update={"hand_edited": touched})
+
+
+def _bare(content: Content) -> object:
+    """사람이 고칠 수 있는 것 모두 — 서버가 적는 표시만 뺀다."""
+
+    def strip(x: object) -> object:
+        if isinstance(x, dict):
+            return {k: strip(v) for k, v in x.items() if k not in ("by", "checked", "hand_edited")}
+        return [strip(v) for v in x] if isinstance(x, list) else x
+
+    return strip(content.model_dump(mode="json"))
 
 
 def _signature(p: AiProposal | ProjectProposal) -> tuple:
@@ -659,11 +726,55 @@ def _repeated(content: Content) -> str:
 
 
 def person_wrote(content: Content | None) -> bool:
-    """사람이 고친 문장이 있는가 — AI 로 다시 쓰면 사라진다."""
-    before: dict[tuple[str, tuple[str, ...]], str] = {}
-    if content is not None:
-        _walk(content, _collect(before, [], [], set()))
-    return any(by == "person" for (text, _), by in before.items() if text)
+    """사람이 고친 것이 있는가 — 글이든 도해든 줄의 차례든, AI 로 다시 쓰면 사라진다."""
+    return content is not None and content.hand_edited
+
+
+# ── 자료에 없던 말 (막지 않고 알린다) ─────────────────────
+def unsupported(content: Content | None, cover: Cover, base: Ground) -> list[tuple[str, str]]:
+    """내세우는 말("세계 최초")과 기관 이름 가운데 자료에서 찾지 못한 것 — [(자리, 말)]. AI 문장은
+    쓸 때 자료의 글과 견주었으므로 사람이 고친 글만 본다."""
+    out: list[tuple[str, str]] = []
+
+    def look(slot: str, text: str, sources: Iterable[str]) -> None:
+        items = [base.items[i] for i in sources if i in base.items]
+        hay = claims.squash(
+            " ".join(
+                [*base.names, *(t for i in items for t in (*i.terms, i.title, i.outlet, i.summary))]
+                + [a.outlet for i in items for a in i.also]
+            )
+        )
+        for word in (*boasts(text), *claims.org_names(text)):
+            known = claims.squash(word) in hay or claims.stem(word) in hay
+            if not known and (slot, word) not in out:
+                out.append((slot, word))
+
+    def lines(slot: str, found: list[Sentence]) -> list[Sentence]:
+        for s in found:
+            if s.by == "person":
+                look(slot, s.text, s.sources)
+        return found
+
+    def figure(slot: str, fig: BigFigure, _near: str) -> BigFigure:
+        look(slot, fig.word, [fig.item])
+        return fig
+
+    def diagram(slot: str, d: Diagram | None) -> Diagram | None:
+        for text in diagram_texts(d) if d else ():
+            look(slot, text, d.sources)
+        return d
+
+    def free(slot: str, text: str, sources: list[str]) -> str:
+        look(slot, text, sources)
+        return text
+
+    if content is not None and content.hand_edited:
+        _walk(content, _Pass(lines, figure, diagram, free, lambda _slot, p: p))
+    topic = next((t for t in cover.topics if t.id == cover.topic), None)
+    for slot, text in (("cover.title", cover.title), ("cover.subtitle", cover.subtitle)):
+        if topic is None or text not in (topic.title, topic.subtitle):
+            look(slot, text, topic.items if topic else list(base.items))
+    return out
 
 
 # ── 표지 글 ──────────────────────────────────────────────
@@ -676,10 +787,10 @@ def cover_problems(cover: Cover, base: Ground, *, conditions: bool = False) -> l
     out: list[Problem] = []
     both = f"{cover.title}\n{cover.subtitle}"
     for slot, text in (("cover.title", cover.title), ("cover.subtitle", cover.subtitle)):
-        if wrong := unknown_numbers(text, base.numbers(sources)):
-            out.append(_problem("number", slot, text, found=", ".join(wrong)))
-        if names := claims.person_names(text):
-            out.append(_problem("person", slot, text, found=", ".join(names)))
+        if wrong := base.unknown(text, sources):
+            out.append(problem("number", slot, text, found=", ".join(wrong)))
+        if names := people(text):
+            out.append(problem("person", slot, text, found=", ".join(names)))
         if conditions:
             out += condition_problems(text, sources, base, slot, both)
     return out

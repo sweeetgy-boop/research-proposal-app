@@ -1,4 +1,4 @@
-/** 만든 파일 — 고치지 않는다. `npm run gen:periodicals` (scripts/periodical_schema.py) · 명세 8b9ca707c6385ced */
+/** 만든 파일 — 고치지 않는다. `npm run gen:periodicals` (scripts/periodical_schema.py) · 명세 ab634159b1b75781 */
 export type paths = Record<string, never>;
 export type webhooks = Record<string, never>;
 export interface components {
@@ -205,6 +205,8 @@ export interface components {
             accent?: string;
             deep?: components["schemas"]["DeepArticle"];
             flow?: components["schemas"]["MonthFlow"];
+            /** @default false */
+            hand_edited?: boolean;
             highlights?: components["schemas"]["Highlight"][];
             insights?: components["schemas"]["Sentence"][];
             /**
@@ -232,10 +234,13 @@ export interface components {
             /** @default false */
             outside?: boolean;
             published: components["schemas"]["SourceDate"];
+            /** @default false */
+            retitled?: boolean;
             /** @default  */
             source?: string | "";
             /** @default  */
             summary?: string;
+            terms?: string[];
             title: string;
             /** @default  */
             url?: string;
@@ -304,6 +309,8 @@ export interface components {
             lane: string;
             outlet: string;
             published: string;
+            /** @default false */
+            replace?: boolean;
             /** @default  */
             text?: string;
             title: string;
@@ -467,6 +474,8 @@ export interface components {
         WeeklyContent: {
             /** @default  */
             accent?: string;
+            /** @default false */
+            hand_edited?: boolean;
             highlights?: components["schemas"]["Highlight"][];
             /**
              * @default weekly
