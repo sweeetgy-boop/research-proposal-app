@@ -20,6 +20,7 @@ from pathlib import Path
 from rra.adapters.rendering import _periodical_text as T
 from rra.adapters.rendering._periodical_fonts import FILES, PeriodicalFonts
 from rra.adapters.rendering._periodical_look import css, inks
+from rra.adapters.rendering._report_xml import clean
 from rra.adapters.rendering.image_clean import JPEG, strip_metadata
 from rra.adapters.rendering.periodical_svg import to_svg
 from rra.application.ports.periodical_print import PrintFailed
@@ -44,7 +45,7 @@ _ASCII = "".join(map(chr, range(0x20, 0x7F)))
 
 
 def _e(value: str) -> str:
-    return escape(value, quote=True)
+    return escape(clean(value), quote=True)
 
 
 def _data(kind: str, data: bytes) -> str:
@@ -101,17 +102,17 @@ class PeriodicalPages:
         value, unit = T.figure(lead.figure)
         field = T.field(sheet, lead.field)
         kicker = f"{T.LEAD} · {field}" if field else T.LEAD
+        body = _said(sheet, lead.body, lead.title.sources)
         out = [
             f'<div class="k">{_e(kicker)}</div>',
             f'<h2 class="se lead-title" data-slot="lead.title">{_title(lead.title.text)}</h2>',
-            f'<p class="lead-body" data-slot="lead.body">{_sentences(sheet, lead.body)}</p>',
+            f'<p class="lead-body" data-slot="lead.body">{body}</p>',
         ]
         if lead.diagram is not None:
             out.append(self._diagram(sheet, lead.diagram))
         left = right = ""
         if value or lead.figure_note:
-            mark = T.mark(sheet, [lead.figure.item]) if lead.figure.item else ""
-            note = _sentences(sheet, lead.figure_note) or (_sup(mark) if mark else "")
+            note = _said(sheet, lead.figure_note, [lead.figure.item])
             left = (
                 f'<div class="fact" data-slot="lead.figure"><div class="se fact-value" data-fit>'
                 f'{_e(value)}<span class="fact-unit">{_e(" " + unit) if unit else ""}</span></div>'
@@ -181,11 +182,12 @@ def _glance(sheet: PeriodicalSheet, rows: Sequence[Highlight]) -> str:
     for h in rows:
         value, unit = T.figure(h.figure)
         more = T.leads_to(sheet, h)
+        body = _said(sheet, h.body, [*h.title.sources, h.figure.item])
         shape = (" strong" if h.id == accent else "") + ("" if h.figure.measure.value else " word")
         made.append(
             f'<div class="row" data-slot="highlights.{h.id}"><div class="big{shape}" data-fit>'
             f'<span class="se">{_e(value)}</span><span class="unit">{_e(unit)}</span></div>'
-            f"<div><h3>{_e(h.title.text)}</h3><p>{_sentences(sheet, h.body)}"
+            f"<div><h3>{_e(h.title.text)}</h3><p>{body}"
             f"{f' <b class="more">{more}</b>' if more else ''}</p></div></div>"
         )
     return f'<h2 class="se glance-title">{T.GLANCE[sheet.kind]}</h2>' + "".join(made)
@@ -196,10 +198,11 @@ def _news(sheet: PeriodicalSheet, rows: Sequence[NewsRow]) -> str:
     for row in rows:
         lane = T.lane(sheet, row)
         under = f'<div class="lane">{_e(lane)}</div>' if lane else ""
+        body = _said(sheet, row.body, row.title.sources)
         out.append(
             f'<div class="item" data-slot="news.{row.id}"><div><div class="field">'
             f"{_e(T.field(sheet, row.field))}</div>{under}</div>"
-            f"<div><h3>{_e(row.title.text)}</h3><p>{_sentences(sheet, row.body)}</p></div></div>"
+            f"<div><h3>{_e(row.title.text)}</h3><p>{body}</p></div></div>"
         )
     if sheet.gaps:
         lines = "".join(
@@ -236,5 +239,14 @@ def _sup(mark: str) -> str:
 
 
 def _sentences(sheet: PeriodicalSheet, sentences: Sequence[Sentence]) -> str:
-    return " ".join(_e(m.text) + _sup(m.mark) for m in T.marked(sheet, sentences))
+    """굵게 할 구절은 이스케이프한 뒤에 감싼다."""
+    return " ".join(
+        "".join(f"<b>{_e(t)}</b>" if bold else _e(t) for t, bold in m.pieces) + _sup(m.mark)
+        for m in T.marked(sheet, sentences)
+    )
+
+
+def _said(sheet: PeriodicalSheet, sentences: Sequence[Sentence], above: Sequence[str]) -> str:
+    """글과, 그 위의 제목·큰 숫자(`above`)의 출처 가운데 글에 없는 번호."""
+    return _sentences(sheet, sentences) + _sup(T.rest(sheet, above, sentences))
 

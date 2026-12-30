@@ -293,7 +293,8 @@ def _flow(pen: _Pen, d: Flow) -> float:
 
 # ── 막대 ──────────────────────────────────────────────────
 _LABEL_ROOM, _BAR_LEFT, _BAR_ROOM, _BAR = 330.0, 354.0, 600.0, 54.0
-_NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
+# 쉼표는 세 자리마다일 때만 — "1,5" 를 15 로 읽지 않는다
+_NUMBER = re.compile(r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?")
 
 
 def _amount(value: str) -> float | None:

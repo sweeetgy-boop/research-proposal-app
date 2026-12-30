@@ -3,10 +3,13 @@
 import re
 
 import pytest
+from defusedxml import ElementTree
 
 from rra.adapters.rendering._periodical_look import inks
+from rra.adapters.rendering._periodical_text import split_bold
 from rra.adapters.rendering.periodical_svg import to_png, to_svg
 from rra.application.ports.periodical_print import PeriodicalPagesPort, PrintFailed
+from rra.domain.models.periodical_content import Sentence
 from rra.domain.models.periodical_diagram import Bar, Bars, BeforeAfter, Measure, Side
 from rra.domain.rules.periodical_drawing import draw
 from tests.periodical_sample import CONFIG, FONTS, PAGES, content, picture, said, settings, sheet
@@ -24,7 +27,7 @@ def html():
 def test_the_port_and_the_four_pages(html):
     assert isinstance(PAGES, PeriodicalPagesPort)
     assert re.findall(r'<section class="p[^"]*" data-page="(\d)"', html) == ["1", "2", "3", "4"]
-    assert "주간 · 제7호 · 2031년 3월 2주" in html
+    assert ">주간\u00a0 제7호\u00a0 2031년 3월 2주<" in html
 
 
 def test_nothing_outside_the_file_is_called(html):
@@ -73,6 +76,57 @@ def test_text_cannot_become_markup():
     assert "<img" not in page and page.count("&lt;img") >= 2
 
 
+def test_letters_that_xml_forbids_are_dropped_everywhere():
+    """줄바꿈·탭 말고 쓸 수 없는 글자가 어디에 있어도 쪽과 도해가 만들어진다."""
+    bad = "가\x00나\x07다\ufffe라"
+    lead = content().lead
+    lead.title.text = lead.diagram.title = lead.diagram.rows[0].name = lead.body[0].text = bad
+    page = body_of(PAGES.html(sheet(cover_title=bad, masthead=bad, content=content(lead=lead)),
+                              picture()))  # fmt: skip
+    assert page.count("가나다라") >= 5
+    assert not re.search("[\x00-\x08\ufffe]", page)
+    svg = to_svg(draw(lead.diagram, FONTS.width), inks(settings().palettes[0]), bad)
+    ElementTree.fromstring(svg)
+    assert to_png(draw(lead.diagram, FONTS.width), inks(settings().palettes[0]), FONTS)
+
+
+def test_the_body_and_its_bold_words_are_escaped():
+    bad = "<script>a()</script> & 굵은 <i>말</i> 끝"
+    lead = content().lead
+    lead.body = [Sentence(text=bad, sources=["n1"], bold=["굵은 <i>말</i>"])]
+    page = body_of(PAGES.html(sheet(content=content(lead=lead)), picture()))
+    assert (
+        "&lt;script&gt;a()&lt;/script&gt; &amp; <b>굵은 &lt;i&gt;말&lt;/i&gt;</b> 끝 <sup>[1]</sup>"
+        in page
+    )
+    assert "<script" not in page and "<i>" not in page
+
+
+@pytest.mark.parametrize("bold, made", [
+    (["나다"], [("가", False), ("나다", True), ("라 나다", False)]),  # 처음 나온 곳만
+    (["없는 말", ""], [("가나다라 나다", False)]),
+    (["나다", "다라"], [("가", False), ("나다", True), ("라 나다", False)]),  # 겹치면 앞의 것
+    (["라", "가"], [("가", True), ("나다", False), ("라", True), (" 나다", False)]),
+])  # fmt: skip
+def test_bold_words_split_the_sentence(bold, made):
+    assert list(split_bold("가나다라 나다", bold)) == made
+
+
+def test_a_source_of_the_title_or_the_number_is_never_lost():
+    """글이 비었거나 글이 다른 출처만 말해도 제목·큰 숫자의 번호를 찍는다."""
+    rows = content().news
+    rows[0].title.sources, rows[0].body = ["n1"], []
+    top = content().highlights
+    top[1].figure.item = "n1"  # 글은 n2 만 말한다
+    lead = content().lead.model_copy(update={"figure_note": []})
+    lead.figure.item = "n2"
+    page = body_of(PAGES.html(
+        sheet(content=content(news=rows, highlights=top, lead=lead)), picture()))  # fmt: skip
+    assert '<h3>가상 열차 소식</h3><p> <sup>[1]</sup></p>' in page
+    assert "거리다. <sup>[2]</sup> <sup>[1]</sup>" in page
+    assert "<p> <sup>[2]</sup></p></div>" in page.split('data-slot="lead.figure"')[1]
+
+
 def test_colours_come_only_from_the_chosen_palette():
     assert not re.search(r"#(?!fff\b)[0-9a-fA-F]{3,6}\b",
                          (CONFIG / "periodicals/pages.css").read_text("utf-8"))  # fmt: skip
@@ -102,7 +156,7 @@ def _side(label, value):
 
 
 @pytest.mark.parametrize("diagram", [
-    BeforeAfter(before=_side("전", "99"), after=_side("후", "81")),
+    BeforeAfter(before=_side("전", "64"), after=_side("후", "37")),
     Bars(bars=[Bar(label="하나", note="작은 글", measure=Measure(value="3", unit="%"))]),
 ])  # fmt: skip
 def test_diagrams_become_a_safe_svg_and_a_png(diagram):

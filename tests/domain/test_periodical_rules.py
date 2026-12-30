@@ -363,6 +363,10 @@ def test_what_keeps_an_issue_from_being_fixed():
     assert codes(full(picks=[])) == {"no_picks", "dropped_source"}
     assert codes(full(content=None)) == {"no_content"}
     assert codes(full(), [Overflow(slot="lead.body", by_px=3)]) == {"overflow"}
+    pushed = Overflow(slot="lead.meaning", by_px=3, longest="lead.body")
+    alone = Overflow(slot="lead.body", by_px=3, longest="lead.body")
+    told = [p.text for p in flow.overflow_problems(full(), [pushed, alone])]
+    assert "가장 긴 칸은 ‘핵심 기사 글’" in told[0] and "가장 긴" not in told[1]
     now = weekly()
     now.lead.meaning.checked = False
     assert codes(full(content=now)) == {"unchecked"}

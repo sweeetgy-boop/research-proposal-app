@@ -60,9 +60,14 @@ plist 의 경로는 `/Users/chan/projects/research-proposal-app` 로 채워져 �
 ### 정기 보고서 PDF (ADR 0147)
 
 - `com.rra.api.plist` 의 `PLAYWRIGHT_BROWSERS_PATH` 가 위에서 받은 폴더를 가리켜야 한다. 이미 등록된 서비스에 이 값을 더할
-  때는 다시 시작만으로 읽히지 않는다 — plist 를 `~/Library/LaunchAgents/` 에 다시 복사하고 내렸다가 다시 등록한다.
+  때는 다시 시작만으로 읽히지 않는다 — plist 를 `~/Library/LaunchAgents/` 에 다시 복사하고(다른 plist 처럼 경로의 계정을 맞춘다)
+  내렸다가 다시 등록한다.
+  ```bash
+  launchctl bootout gui/$(id -u)/com.rra.api
+  launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.rra.api.plist
+  ```
 - 크로미움은 PDF 를 찍을 때만 떴다가 내려간다(한 번에 하나). 없거나 뜨지 않으면 앱은 그대로 돌고, PDF 만 "프로그램이
-  없습니다"로 알린다.
+  없습니다"로 알린다. `tools/deploy.sh` 는 스위치가 켜져 있는데 크로미움이 없으면 한 줄로 알린다(배포는 막지 않는다).
 - 순서: 패키지(`uv pip install -e ".[server]"`) → 크로미움 → plist → 배포. 스위치는 `config/periodicals.yaml`.
 
 ### 알림 메일 (ADR 0093)

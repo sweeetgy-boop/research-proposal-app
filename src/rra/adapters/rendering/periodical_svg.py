@@ -1,4 +1,5 @@
-"""도해의 배치(`rules/periodical_drawing`) → SVG 글과 PNG (ADR 0147). 글은 모두 이스케이프한다."""
+"""도해의 배치(`rules/periodical_drawing`) → SVG 글과 PNG (ADR 0147). 글은 모두 XML 에 쓸 수 없는
+글자를 지우고 이스케이프한다."""
 
 from __future__ import annotations
 
@@ -9,6 +10,8 @@ from xml.sax.saxutils import escape, quoteattr  # nosec B406 — 만들기만 �
 
 from rra.adapters.figures.png import svg_to_png
 from rra.adapters.rendering._periodical_fonts import FILES, SANS, SERIF, PeriodicalFonts
+from rra.adapters.rendering._report_xml import clean
+from rra.application.ports.periodical_print import PrintFailed
 from rra.domain.rules.periodical_drawing import Box, Drawing, Head, Ink, Stroke, Words
 
 PNG_WIDTH = 2080  # 한글 파일에 넣는 그림 — 본문 폭 160mm 에서 330dpi
@@ -24,7 +27,7 @@ def to_svg(
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {drawing.width:g} '
         f'{drawing.height:g}" width="{drawing.width:g}" height="{drawing.height:g}" role="img" '
-        f"aria-label={quoteattr(label)}>{body}</svg>"
+        f"aria-label={quoteattr(clean(label))}>{body}</svg>"
     )
 
 
@@ -52,7 +55,7 @@ def words(s: Words, color: str, spacing: float = 0) -> str:
     return (
         f'<text x="{s.x:g}" y="{s.y:g}" font-family="{family}" font-size="{s.size:g}" '
         f'font-weight="{s.weight}" text-anchor="{s.anchor}"{tight} fill="{color}">'
-        f"{escape(s.text)}</text>"
+        f"{escape(clean(s.text))}</text>"
     )
 
 
@@ -73,4 +76,7 @@ def rasterize(svg: str, chars: str, fonts: PeriodicalFonts, *, zoom: float,
             path = Path(folder) / name.removesuffix(".gz")
             path.write_bytes(fonts.cut(family, weight, needed))
             files.append(path)
-        return svg_to_png(svg, font_files=files, zoom=zoom, max_bytes=max_bytes)
+        try:
+            return svg_to_png(svg, font_files=files, zoom=zoom, max_bytes=max_bytes)
+        except ValueError:
+            raise PrintFailed("한글 파일에 넣을 그림을 만들지 못했습니다.") from None

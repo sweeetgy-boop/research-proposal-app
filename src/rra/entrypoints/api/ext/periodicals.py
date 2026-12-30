@@ -319,7 +319,8 @@ def register(app, ctx) -> None:
             "palettes": [p.model_dump() for p in cfg.palettes],
             "conditions": [{"id": c.id, "label": c.label} for c in cfg.conditions],
             "limits": {
-                "cover_title": cfg.text.cover_title_chars,
+                "cover_title": cfg.cover_title_chars("monthly"),
+                "cover_title_weekly": cfg.cover_title_chars("weekly"),
                 "cover_subtitle": cfg.text.cover_subtitle_chars,
                 "word": cfg.text.word_chars,
                 "entry_text": cfg.entry.max_text_chars,

@@ -56,10 +56,10 @@ def check(drawing):
 
 def test_the_rail_picture_has_the_sample_geometry():
     rows = [
-        PrincipleRow(name="더울 때", note="설명", state="상태", arrows="in", shape="bent",
+        PrincipleRow(name="첫째", note="설명", state="상태", arrows="in", shape="bent",
                      tone="warm"),
-        PrincipleRow(name="보통", note="설명"),
-        PrincipleRow(name="추울 때", note="설명", state="상태", arrows="out", shape="gap",
+        PrincipleRow(name="둘째", note="설명"),
+        PrincipleRow(name="셋째", note="설명", state="상태", arrows="out", shape="gap",
                      tone="cool"),
     ]  # fmt: skip
     made = draw(Principle(rows=rows), width_of)
@@ -73,7 +73,7 @@ def test_the_rail_picture_has_the_sample_geometry():
             "H1010") in paths  # fmt: skip
     assert "M250 425 H618 M642 425 H1010" in paths and "M270 34 H400" in paths
     by_text = {w.text: w for w in words(made)}
-    name = by_text["더울 때"]
+    name = by_text["첫째"]
     assert (name.y, name.size, name.weight) == (88, 31, 800)
     assert name.ink == "accent_text"  # 작은 글에는 글자용 색
     check(made)
@@ -82,7 +82,7 @@ def test_the_rail_picture_has_the_sample_geometry():
 TEXTS = ["", "짧음", "두 낱말", "지어낸 긴 설명을 여러 줄이 되도록 이어 적은 글입니다 " * 3,
          "띄어쓰기없이아주길게이어붙인낱말" * 3,
          "Supercalifragilisticexpialidocious" * 2]  # fmt: skip
-VALUES = ["", "7", "1,234.5", "99~100", "123,456,789,012", "약 18"]
+VALUES = ["", "7", "1,234.5", "41~47", "123,456,789,012", "약 63"]
 UNITS = ["", "%", "km", "지어낸 아주 긴 단위의 이름"]
 
 
@@ -127,17 +127,19 @@ def _bars(*pairs):
 
 
 def test_bars_are_as_long_as_their_values():
-    assert _bars(("30", "%"), ("15", "%"), ("0", "%")) == [600, 300]
+    assert _bars(("48", "%"), ("24", "%"), ("0", "%")) == [600, 300]
     assert _bars(("1,000", "km"), ("250", "km"))[1] * 4 == pytest.approx(
         _bars(("1,000", "km"), ("250", "km"))[0]
     )
 
 
 @pytest.mark.parametrize("pairs", [
-    (("30", "%"), ("15", "km")),  # 단위가 다르다
-    (("30", "%"), ("10~20", "%")),  # 범위
-    (("30", "%"), ("-5", "%")),
+    (("48", "%"), ("24", "km")),  # 단위가 다르다
+    (("48", "%"), ("12~36", "%")),  # 범위
+    (("48", "%"), ("-5", "%")),
     (("없음", ""), ("3", "")),
+    (("1,5", ""), ("3", "")),  # 쉼표가 세 자리마다가 아니다 — 15 로 읽지 않는다
+    (("1234,567", ""), ("3", "")),
 ])  # fmt: skip
 def test_values_that_cannot_be_compared_get_no_bars(pairs):
     assert _bars(*pairs) == []

@@ -98,6 +98,8 @@ class _KindSettings(_Config):
     palette: str = ""  # 기본 색 묶음. 비면 palettes 의 첫째
     default_image: str = "periodicals/cover3d.jpg"  # 기본 표지 — 설정 폴더 기준
     strip: Strip = Strip()  # 머리 띠의 기본 자리
+    # 표지 제목의 글자 수. 0 이면 text.cover_title_chars — 표지의 글자 크기가 호의 종류마다 다르다
+    cover_title_chars: int = Field(default=0, ge=0, le=40)
 
 
 class WeeklySettings(_KindSettings):
@@ -211,6 +213,10 @@ class PeriodicalSettings(_Config):
     palettes: tuple[Palette, ...] = ()
     conditions: tuple[ConditionSpec, ...] = ()
     wording: Wording = Wording()
+
+    def cover_title_chars(self, kind: str) -> int:
+        own = self.weekly if kind == "weekly" else self.monthly
+        return own.cover_title_chars or self.text.cover_title_chars
 
     @model_validator(mode="after")
     def _consistent(self) -> PeriodicalSettings:
