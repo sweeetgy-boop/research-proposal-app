@@ -1,6 +1,6 @@
 /** 글 칸의 편집기 — 나누기·합치기의 번호, 막은 꾸밈, 굵게 풀기, 실행 취소 순서 (ADR 0133). 한글 조합은 e2e(editor-ime.spec.ts). */
 import type { Block, Cell, Saved } from "./api";
-import { Desk, type CellHandle } from "./desk";
+import { Desk, landIn, spotIn, type CellHandle } from "./desk";
 import { cellOf, docOf, para } from "./testing";
 import type { EditorView } from "@tiptap/pm/view";
 import { TextSelection } from "@tiptap/pm/state";
@@ -8,9 +8,9 @@ import { createTextCell } from "./textEditor";
 
 const never = { autosave: () => new Promise<Saved>(() => {}), version: () => new Promise<Saved>(() => {}) };
 
-function setup(blocks: Block[], over: Partial<Cell> = {}) {
+function setup(blocks: Block[], over: Partial<Cell> = {}, landing: ReturnType<Desk["spot"]> = null) {
   const cell = cellOf("method", blocks, over);
-  const desk = new Desk(docOf([cell]), never, "scr");
+  const desk = new Desk(docOf([cell]), never, "scr", landing);
   const host = document.createElement("div");
   document.body.append(host);
   const handle = createTextCell(host, cell, desk, new Map(), { labelledBy: "a", describedBy: "b" }, () => {});
@@ -44,6 +44,30 @@ describe("굵게 풀기", () => {
     expect(box.querySelector("p")!.firstElementChild?.tagName).toBe("STRONG");
     expect(desk.canUndo).toBe(false); // 앱이 푼 것은 사람의 고침이 아니다
     expect(desk.session.unsent).toBe(false);
+  });
+});
+
+describe("새로 그린 화면의 커서", () => {
+  it("고른 자리를 잇고, 글이 짧아졌으면 끝으로 간다. 커서가 없던 칸은 자리도 없다", () => {
+    const one = setup([para("s3:method:0", "하나둘셋")]);
+    expect(one.desk.spot()).toBeNull();
+    one.handle.focus("start");
+    one.view().dispatch(one.view().state.tr.setSelection(TextSelection.create(one.view().state.doc, 2, 4)));
+    const spot = one.desk.spot();
+    expect(spot).toEqual({ key: "method", at: { from: 2, to: 4 } });
+    for (const [text, from, to] of [["하나둘셋", 2, 4], ["하", 2, 2]] as const) {
+      const two = setup([para("s3:method:0", text)], {}, spot);
+      expect(document.activeElement).toBe(two.box);
+      expect(two.view().state.selection).toMatchObject({ from, to });
+    }
+  });
+  it("표의 입력 자리도 — 몇 번째 자리의 어느 글자였는지", () => {
+    document.body.innerHTML = "<div><textarea>가나</textarea><textarea>다라마</textarea></div>";
+    const box = document.body.firstElementChild as HTMLElement;
+    expect(spotIn(box, "textarea")).toBeNull();
+    landIn(box, "textarea", { nth: 1, from: 1, to: 2 });
+    expect(document.activeElement).toBe(box.lastElementChild);
+    expect(spotIn(box, "textarea")).toEqual({ nth: 1, from: 1, to: 2 });
   });
 });
 

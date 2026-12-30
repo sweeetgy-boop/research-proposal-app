@@ -10,6 +10,22 @@ import { UndoOrder } from "./undo";
 
 export interface Marks { canBold: boolean; bold: boolean; headings: boolean; lists: boolean }
 
+/** 칸 안의 자리. nth = 표·선택 칸의 몇 번째 입력 자리인가 */
+export interface Spot { from: number; to: number; nth?: number }
+
+/** 입력 자리가 여럿인 칸(표·선택)의 자리 */
+export function spotIn(box: HTMLElement | null, inputs: string): Spot | null {
+  const at = document.activeElement;
+  const nth = [...(box?.querySelectorAll<HTMLElement>(inputs) ?? [])].findIndex((x) => x === at);
+  if (nth < 0) return null;
+  return at instanceof HTMLTextAreaElement ? { nth, from: at.selectionStart, to: at.selectionEnd } : { nth, from: 0, to: 0 };
+}
+export function landIn(box: HTMLElement | null, inputs: string, { nth = 0, from, to }: Spot): void {
+  const el = box?.querySelectorAll<HTMLElement>(inputs)[nth];
+  el?.focus({ preventScroll: true });
+  if (el instanceof HTMLTextAreaElement) el.setSelectionRange(from, to);
+}
+
 /** 칸 하나 — 글 칸(편집기)·표·선택이 같은 약속을 지킨다 */
 export interface CellHandle {
   key: string;
@@ -18,6 +34,10 @@ export interface CellHandle {
   redo(): void;
   focus(where: "start" | "end" | "keep"): void;
   lock(locked: boolean): void;
+  /** 커서가 이 칸에 있으면 그 자리, 없으면 null */
+  spot(): Spot | null;
+  /** 화면을 새로 그린 뒤 같은 자리로 — 이어 치던 글쇠가 갈 곳을 잃지 않게 */
+  land(at: Spot): void;
   marks?(): Marks;
   bold?(): void;
   block?(to: "list" | "heading"): void;
@@ -62,6 +82,8 @@ export class Desk {
     readonly doc: EditDoc,
     port: SessionPort,
     readonly screen: string = newScreenId(),
+    /** 앞 화면에서 커서가 있던 자리 */
+    private readonly landing: { key: string; at: Spot } | null = null,
   ) {
     this.newId = idMaker(screen);
     this.earlier = new Set(doc.working?.cells);
@@ -120,6 +142,7 @@ export class Desk {
   // ── 칸 ─────────────────────────────────────────────
   add(handle: CellHandle): () => void {
     this.cells.set(handle.key, handle);
+    if (this.landing?.key === handle.key) handle.land(this.landing.at);
     return () => {
       if (this.cells.get(handle.key) === handle) this.cells.delete(handle.key);
     };
@@ -164,6 +187,14 @@ export class Desk {
       }
     }
     return false;
+  }
+  /** 지금 커서가 있는 칸과 자리 */
+  spot(): { key: string; at: Spot } | null {
+    for (const [key, cell] of this.cells) {
+      const at = cell.spot();
+      if (at) return { key, at };
+    }
+    return null;
   }
   get marks(): Marks {
     return (this.active && this.cells.get(this.active)?.marks?.()) || NO_MARKS;

@@ -337,6 +337,39 @@ for (const [name, wait] of [["기다려 주는 시간 안에", 8_000], ["먼저 
   });
 }
 
+test("앞 화면의 저장이 닿아 화면을 새로 그려도 커서가 그 자리에 남아 이어 칠 수 있다", async ({ page }) => {
+  test.setTimeout(90_000);
+  await openEditor(page, id);
+  await write(page, "method", "이어 쓸 문장이다.");
+  await save(page);
+  await page.goto(`/runs/${id}/edit`);
+  await page.getByTestId("editor-link").click();
+  await expect(page.getByTestId("editor-doc")).toBeVisible();
+  let arrive = () => {};
+  const held = new Promise<void>((done) => (arrive = done));
+  await page.route("**/v1/editor/*/working", async (r) => {
+    await held;
+    await r.continue().catch(() => undefined);
+  });
+  await write(page, "objective", "뒤늦게 닿은 글이다.");
+  await page.goBack();
+  await expect(page).toHaveURL(/\/edit$/);
+  await page.goForward();
+  await expect(page.getByTestId("editor-doc")).toBeVisible({ timeout: 25_000 }); // 기다리다 먼저 연 화면
+  expect(await linesOf(page, "objective")).not.toEqual(["뒤늦게 닿은 글이다."]);
+  await boxOf(page, "method").click();
+  await lineEnd(page);
+  await page.keyboard.press("ArrowLeft"); // 마침표 앞
+  arrive();
+  await expect.poll(() => linesOf(page, "objective"), { timeout: 20_000 }).toEqual(["뒤늦게 닿은 글이다."]);
+  await expect(boxOf(page, "method")).toBeFocused();
+  await page.keyboard.insertText(" 그리고 더 쓴다"); // 칸을 다시 누르지 않는다
+  await autosaved(page);
+  expect(await onServer(page, "method")).toEqual(["이어 쓸 문장이다 그리고 더 쓴다."]);
+  expect(await onServer(page, "objective")).toEqual(["뒤늦게 닿은 글이다."]);
+  await expect(kept(page)).toBeHidden();
+});
+
 test("서버가 받지 않은 칸이 있어도 저장하지 않은 고침을 버릴 수 있고, 버린 글은 보관하지 않는다", async ({ page }) => {
   await openEditor(page, id);
   const before = await linesOf(page, "method");

@@ -338,6 +338,13 @@ export function createTextCell(host: HTMLElement, cell: Cell, desk: Desk, pictur
       view.dispatch(view.state.tr.setSelection(where === "end" ? Selection.atEnd(view.state.doc) : where === "start" ? Selection.atStart(view.state.doc) : view.state.selection).scrollIntoView());
       view.focus();
     },
+    spot: () => (view.hasFocus() ? { from: view.state.selection.from, to: view.state.selection.to } : null),
+    land: ({ from, to }) => {
+      const { doc, tr } = view.state;
+      const at = (pos: number) => doc.resolve(Math.min(pos, doc.content.size));
+      view.dispatch(tr.setSelection(TextSelection.between(at(from), at(to))));
+      view.focus();
+    },
     lock: (locked) => {
       if (editor.isEditable === locked) editor.setEditable(!locked, false);
     },

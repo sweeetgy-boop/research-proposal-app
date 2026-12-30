@@ -64,7 +64,7 @@ function Opening({ docRef }: { docRef: string }) {
   /** 화면의 글을 바꾸는 **유일한 길**. `lay` 는 최신 글 위에 얹을 칸. 기다릴 것을 다 기다린 뒤, 바꾸기 직전에 지금 화면의 저장 안
    *  된 글을 보관함에 넣는다 — 기다리는 동안 이어 쓴 글까지. 최신 글은 여기서 읽는다: 읽는 사이 이 화면의 자동 저장이 또 갔으면
    *  읽은 글이 이미 옛것이라, 그대로 열면 자기 저장과 부딪힌다 */
-  const show = React.useCallback(async (read: () => Promise<EditDoc>, lay?: Lay) => {
+  const show = React.useCallback(async (read: () => Promise<EditDoc>, given?: Lay | ((now: Desk) => Lay)) => {
     const now = desk.current;
     const live = () => now !== null && !now.retired && !now.session.halted;
     let latest: EditDoc;
@@ -83,6 +83,8 @@ function Opening({ docRef }: { docRef: string }) {
       now?.pause(false);
       throw e;
     }
+    // 얹을 것을 사람이 고른 것이 아니면(잇기) 기다리는 동안 이어 쓴 글까지, 바꾸기 직전의 글로
+    const lay = typeof given === "function" ? now ? given(now) : undefined : given;
     const before = lay?.seen.cells;
     if (lay && before?.some((c) => lay.keys.has(c.key) && !sameContent(c.blocks, latest.cells.find((x) => x.key === c.key)?.blocks ?? []))) {
       now?.pause(false);
@@ -91,12 +93,13 @@ function Opening({ docRef }: { docRef: string }) {
       return;
     }
     const old = desk.current;
+    const spot = old?.spot() ?? null;
     if (old && !old.retired) {
       stow(old);
       old.retired = true;
     }
     const { doc, changed } = lay ? overlay(latest, lay.mine, lay.keys) : { doc: latest, changed: [] };
-    desk.current = new Desk(doc, { autosave: (body, opts) => autosave(doc.ref, body, opts), version: (body) => saveVersion(doc.ref, body) });
+    desk.current = new Desk(doc, { autosave: (body, opts) => autosave(doc.ref, body, opts), version: (body) => saveVersion(doc.ref, body) }, undefined, spot);
     setLeftover(doc.leftover);
     setOpened({ doc, desk: desk.current, pictures, touched: changed });
   }, [toast]);
@@ -117,7 +120,7 @@ function Opening({ docRef }: { docRef: string }) {
     if (!now || now.retired) return;
     const server = await openDoc(docRef);
     if (server.version <= now.session.version && server.rev <= now.session.rev) return;
-    await show(() => openDoc(docRef), { mine: now.mine(), keys: new Set(now.session.mine), seen: now.doc, old: false });
+    await show(() => openDoc(docRef), (at) => ({ mine: at.mine(), keys: new Set(at.session.mine), seen: at.doc, old: false }));
   }, [docRef, show]);
   React.useEffect(() => {
     let here = true;
