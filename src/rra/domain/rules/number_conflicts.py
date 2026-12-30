@@ -434,6 +434,7 @@ class _Said:
     core: frozenset[str]
     extra: frozenset[str]
     marks: frozenset[str]
+    size: float  # 값의 크기 — 자릿수만 견준다
 
 
 _ANY = "?"  # 무엇을 재는지 말하지 않았다
@@ -451,8 +452,11 @@ def _kind_of(text: str, unit: str) -> str:
 
 def _said(s: Stated) -> _Said:
     """줄 이름과 칸 이름("진동", "기준값")은 자료마다 달리 나누어 적는다 — 함께 읽는다."""
+    size = abs(float(s.value))
     if s.near:
-        return _Said(s, s.kind or _ANY, s.words, _about(" ".join((s.before, *s.titles))), s.marks)
+        return _Said(
+            s, s.kind or _ANY, s.words, _about(" ".join((s.before, *s.titles))), s.marks, size
+        )
     parts = s.item.split(" — ", 1)
     if s.cell is None:
         what, title = parts[-1], ""
@@ -466,6 +470,7 @@ def _said(s: Stated) -> _Said:
         _about(what),
         _about(around),
         s.marks if s.cell is None else frozenset(_YEAR.findall(f"{title} {what}")),
+        size,
     )
 
 
@@ -564,7 +569,7 @@ def _alike(x: _Said, y: _Said) -> int:
     if a.source == b.source or x.marks != y.marks:
         return 0
     if a.near or b.near:
-        if a.unit in _COUNTS or b.unit in _COUNTS or _far_apart(a, b):
+        if a.unit in _COUNTS or b.unit in _COUNTS or _far_apart(x, y):
             return 0  # 무엇을 센 것인지 이름이 없으면 단위만 같은 남이다
         return int(_fits(x, y) if a.near else _fits(y, x))
     if x.kind != y.kind:
@@ -573,7 +578,7 @@ def _alike(x: _Said, y: _Said) -> int:
         return 0  # 이름이 같은 것은 앞에서 자리까지 보고 가렸다
     if not (_same_unit(a.unit, b.unit) or {a.unit, b.unit} <= _PLACES):
         return 0
-    if _far_apart(a, b):
+    if _far_apart(x, y):
         return 0
     less, more = (x, y) if len(x.core) <= len(y.core) else (y, x)
     if not less.core:  # "높이" 뿐이면 같은 자리에서 말할 때만
@@ -588,9 +593,8 @@ def _alike(x: _Said, y: _Said) -> int:
 FAR = 10  # 같은 항목을 이만큼 달리 적는 일은 드물다 — 이름이 같을 때만 견준다
 
 
-def _far_apart(a: Stated, b: Stated) -> bool:
-    low, high = sorted((abs(a.value), abs(b.value)))
-    return high >= low * FAR
+def _far_apart(x: _Said, y: _Said) -> bool:
+    return x.size >= y.size * FAR or y.size >= x.size * FAR
 
 
 def _same_family(x: _Said, y: _Said) -> bool:
