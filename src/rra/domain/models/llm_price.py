@@ -39,7 +39,7 @@ class PeriodicalImageSettings(_Config):
     aspect: str = Field(default="2:3", pattern=r"^\d{1,2}:\d{1,2}$")
     price: ImagePrice
     daily_cap: int = Field(default=30, ge=1, le=1000)  # 하루에 부르는 횟수
-    budget_counter: str = "data/cache/periodical_image_budget.json"
+    budget_counter: str = ""  # 비면 위치 표(config_loader)의 기본 자리
 
 
 class Cost(NamedTuple):

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import colorsys
 from collections.abc import Sequence
 
 from rra.domain.models.periodical_settings import Palette
@@ -37,7 +36,16 @@ _HUES = (
 def color_name(color: str) -> str:
     """'#F2A65A' → 'orange #F2A65A' — 그림 모델은 코드보다 이름을 잘 따른다."""
     r, g, b = (int(color[i : i + 2], 16) / 255 for i in (1, 3, 5))
-    hue, light, vivid = colorsys.rgb_to_hls(r, g, b)
+    high, low = max(r, g, b), min(r, g, b)
+    span, light = high - low, (high + low) / 2
+    hue = 0.0
+    if span:
+        side = (
+            (g - b) / span if high == r else (b - r) / span + 2 if high == g else (r - g) / span + 4
+        )
+        hue = side / 6 % 1
+    # HLS 의 채도 — 아주 어두운 색도 물든 정도로 본다
+    vivid = span / (2 * min(light, 1 - light)) if span else 0.0
     name = "grey" if vivid < 0.1 else next(n for top, n in _HUES if hue < top)
     tone = "very dark " if light < 0.2 else "dark " if light < 0.35 else ""
     return f"{tone}{name} {color}"
