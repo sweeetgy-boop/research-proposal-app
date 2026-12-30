@@ -51,7 +51,7 @@ describe("⑤ 최종 검토 — 저장하지 않은 편집", () => {
     const post = calls.find((c) => c.url.endsWith("/versions") && c.init?.method === "POST")!;
     expect(JSON.parse(String(post.init!.body))).toMatchObject({
       sentences: [],
-      sections: [{ section: "method", texts: ["고친 문장 하나.", "고친 문장 둘."] }],
+      sections: [{ section: "method", texts: ["고친 문장 하나.", "고친 문장 둘."], text: null }],
       base_version: runFx.draft_version,
     });
     const order = calls.filter((c) => c.init?.method === "POST").map((c) => c.url.split("/").pop());

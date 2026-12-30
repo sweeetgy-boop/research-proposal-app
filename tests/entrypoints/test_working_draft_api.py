@@ -123,3 +123,49 @@ def test_working_copy_comparison_rule():
     )
     assert not working_changes_nothing(sections, [{"section": "nope", "texts": []}])
     assert not working_changes_nothing(sections, ["method"])  # 모르는 모양은 편집으로 본다
+
+
+async def _saved_texts(c, rid) -> dict[str, list[str]]:
+    draft = (await c.get(f"/v1/runs/{rid}/draft", headers=AUTH)).json()
+    return {s["key"]: [x["text"] for x in s["sentences"]] for s in draft["sections"]}
+
+
+def _whole(draft: dict, **changed: list[str]) -> list[dict]:
+    """④ 의 임시 저장 — 고치지 않은 칸까지 모든 칸의 글을 싣는다"""
+    return [
+        {
+            "section": sec["key"],
+            "texts": changed.get(sec["key"], [s["text"] for s in sec["sentences"]]),
+        }
+        for sec in draft["sections"]
+    ]
+
+
+async def test_an_old_screen_that_sends_blank_text_beside_the_sentences_loses_nothing(client):
+    """⑤ [저장하고 검토 요청]이 `text: ""` 를 함께 보내 모든 칸이 빈 글로 저장됐다 (2026-12-30).
+    고치기 전에 열어 둔 화면은 계속 그렇게 보내므로 서버도 지킨다."""
+    rid, draft = await _drafted(client)
+    before = await _saved_texts(client, rid)
+    assert sum(1 for v in before.values() if v) > 2
+    sections = _whole(draft, method=["고친 방법 문장."])
+    body = {
+        "sections": [{**s, "text": "", "order": None} for s in sections],
+        "note": "임시 편집 저장",
+        "base_version": 1,
+    }
+    r = await client.post(f"/v1/runs/{rid}/versions", json=body, headers=AUTH)
+    assert r.status_code == 200, r.text
+    assert await _saved_texts(client, rid) == {**before, "method": ["고친 방법 문장."]}
+
+
+async def test_one_section_can_be_emptied_but_not_the_whole_proposal(client):
+    rid, draft = await _drafted(client)
+    before = await _saved_texts(client, rid)
+    nothing = {"sections": [{"section": k, "text": ""} for k in before], "base_version": 1}
+    r = await client.post(f"/v1/runs/{rid}/versions", json=nothing, headers=AUTH)
+    assert r.status_code == 409 and "모든 칸" in r.json()["detail"]
+    assert await _saved_texts(client, rid) == before
+    one = {"sections": [{"section": "method", "texts": [], "text": ""}], "base_version": 1}
+    r = await client.post(f"/v1/runs/{rid}/versions", json=one, headers=AUTH)
+    assert r.status_code == 200, r.text
+    assert await _saved_texts(client, rid) == {**before, "method": []}
