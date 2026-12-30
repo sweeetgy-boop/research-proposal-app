@@ -94,7 +94,7 @@ doc_type `report`, raw.kind national_rnd_report). `rra sources check --source nt
 | `uk_raib` | `www.gov.uk` Atom → `/api/content/…` | 없음 | OGL v3 |
 | `uk_orr` | `www.orr.gov.uk/rss.xml` (최신 10건뿐) | 없음 | OGL(로고 제외) |
 | `openalex` | `api.openalex.org/works` | 선택 `RRA_OPENALEX_API_KEY` | CC0 |
-| `kipris` | `plus.kipris.or.kr` `getAdvancedSearch`(`openDate`·`registerDate` 기간) | `RRA_KIPRIS_KEY` | 활용신청. **기간 질의는 실제 응답 미확인** |
+| `kipris` | `plus.kipris.or.kr` `getAdvancedSearch`(`openDate`·`registerDate` 기간) | `RRA_KIPRIS_KEY` | 활용신청. 기간 질의는 2026-12-21~27 로 실제 확인(60건, 12초). 낱말로만 온 것은 제목·요약이 철도를 말할 때만 싣는다 |
 
 - 국토교통부는 첫 요청에 쿠키를 주고 같은 주소로 넘긴다 — 받은 쿠키를 돌려주면 된다. 첨부 HWPX 는 10 MB 안팎도 있어 느리다.
 - 연방관보의 문서 쪽(HTML)은 자동 접근을 사람 확인으로 넘긴다 — 받지 않고 API 의 요약만 쓴다.

@@ -146,3 +146,54 @@ def clean_english(text: str) -> str:
 def has_any(title: str, words: Sequence[str]) -> bool:
     low = "".join(title.split()).casefold()
     return any("".join(w.split()).casefold() in low for w in words if w.strip())
+
+
+# ── 철도 이야기인가 ──────────────────────────────────────
+# 낱말 뒤에 붙어 한 덩이가 되는 말 — "철도 차량, 선박 등" 의 "차량"
+_TAIL = (
+    r"(?:\s?(?:차량|산업|분야|시설|교통|운송|터널|교량|건설|공사)"
+    r"|\s(?:tunnels?|bridges?|lines?|tracks?|systems?|vehicles?|networks?|infrastructure|stations?))?"
+)
+_MARK = r"(?:[,，、·ㆍ/]|\s(?:및|또는|and|or)\s)"
+_LIST_BEFORE = re.compile(rf"{_MARK}\s*(?:(?:및|또는|and|or)\s+)?$", re.IGNORECASE)
+_LIST_AFTER = re.compile(rf"{_TAIL}(?:\s*{_MARK}|\s?등(?![가-힣]{{2}})|\s?etc\b)", re.IGNORECASE)
+_LIST_MORE = re.compile(rf"{_MARK}|\s등(?:[의에을과\s]|$)|\setc\b", re.IGNORECASE)
+_NEAR = 30
+
+
+def mentions(text: str, words: Sequence[str], lookalikes: Sequence[str] = ()) -> bool:
+    """글이 `words` 를 뚜렷이 말하는가. "자동차, 철도, 선박 등" 처럼 늘어놓은 이름은 치지 않는다.
+    `lookalikes` 는 글자만 같은 다른 말("열차단"·"철도금")이다."""
+    text = " ".join(text.split())
+    for other in lookalikes:
+        text = text.replace(other, "■")
+    wanted = [
+        rf"\b{re.escape(w)}(?:s|ways?|roads?)?\b" if w.isascii() else re.escape(w)
+        for w in words
+        if w.strip()
+    ]
+    if not wanted:
+        return False
+    found = re.finditer("|".join(wanted), text, re.IGNORECASE)
+    return any(not _listed(text, m.start(), m.end()) for m in found)
+
+
+def _listed(text: str, start: int, end: int) -> bool:
+    """이름을 늘어놓은 자리인가 — 앞뒤가 모두 쉼표·"및"·"등" 이거나, 한쪽 너머에 더 이어진다."""
+    before = _LIST_BEFORE.search(text[:start])
+    after = _LIST_AFTER.match(text, end)
+    if before and after:
+        return True
+    if after:
+        return bool(
+            _LIST_MORE.search(re.split(r"[.。]", text[after.end() : after.end() + _NEAR])[0])
+        )
+    if before:
+        left = text[max(0, before.start() - _NEAR) : before.start()]
+        return bool(_LIST_MORE.search(re.split(r"[.。]", left)[-1]))
+    return False
+
+
+def is_about(title: str, body: str, words: Sequence[str], lookalikes: Sequence[str] = ()) -> bool:
+    """제목에 있거나, 글이 뚜렷이 말한다. 낱말로 찾은 답에서 스치기만 한 것을 거른다."""
+    return mentions(title + " ", words, lookalikes) or mentions(body, words, lookalikes)

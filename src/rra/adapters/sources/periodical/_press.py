@@ -16,7 +16,6 @@ MAX_TRIES = 2  # 한 글에서 열어 보는 첨부의 수
 
 
 class PressOptions(SourceOptions):
-    rail_words: tuple[str, ...] = ()  # 제목에 있으면 철도 소식
     max_pages: int = Field(default=5, ge=1, le=50)
     max_file_mb: float = Field(default=30, gt=0, le=200)
 

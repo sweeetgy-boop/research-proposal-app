@@ -30,6 +30,7 @@ from rra.adapters.sources._base import (
     resolves_private,
 )
 from rra.adapters.sources.periodical._robots import Robots
+from rra.adapters.sources.periodical._text import is_about
 from rra.domain.models.periodical import FailReason, FoundItem, NewsItem, Period, SourceFind
 from rra.domain.models.periodical_settings import FieldSpec, SourceSpec
 
@@ -52,6 +53,9 @@ class SourceOptions(BaseModel):
     max_items: int = Field(default=60, ge=1, le=1000)
     text_seconds: float = Field(default=40, ge=0, le=600)  # 글 읽기에 쓰는 시간의 몫
     text_chars: int = Field(default=8000, ge=200, le=50_000)
+    # 낱말로 찾은 답은 제목·요약이 이 말을 뚜렷이 할 때만 싣는다(`_text.is_about`). 비면 안 거른다
+    rail_words: tuple[str, ...] = ()
+    lookalikes: tuple[str, ...] = ()  # 글자만 같은 다른 말
     skip_words: tuple[str, ...] = ()  # 제목에 있으면 뺀다
 
 
@@ -193,6 +197,10 @@ class PeriodicalSource(Generic[O]):  # noqa: UP046 — 다른 모듈과 같은 T
     # ── 도구 ──
     def item(self, lane: str, **values) -> FoundItem:
         return FoundItem(source=self.id, lane=lane, **{"outlet": self.label, **values})
+
+    def about_rail(self, title: str, body: str) -> bool:
+        o = self.options
+        return not o.rail_words or is_about(title, body, o.rail_words, o.lookalikes)
 
     async def get(self, url: str, params: Params = None) -> bytes:
         """간격을 지키고 robots.txt 를 본 뒤 받는다."""

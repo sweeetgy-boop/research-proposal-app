@@ -1,8 +1,10 @@
 """KIPRIS Plus 특허·실용신안 — 공개일이나 등록일이 기간 안인 것.
 
 항목별 검색(`getAdvancedSearch`)에 `openDate`·`registerDate` 를 "YYYYMMDD~YYYYMMDD" 로 준다.
-공식 명세로만 확인했고 **실제 응답으로는 아직 확인하지 못했다**(키가 있는 서버에서 첫 호출 때
-확인한다). 그래서 답으로 온 날짜를 다시 보고 기간 밖이면 버린다. 출원일은 발행일로 쓰지 않는다.
+2026-12-21~27 로 실제로 물어 날짜 질의와 답의 모양을 확인했다(60건). 답으로 온 날짜는 다시 보고 기간
+밖이면 버린다. 출원일은 발행일로 쓰지 않는다.
+분류(`ipc`)로 온 것은 그대로 싣는다. 낱말(`words`)은 본문 어디에 스쳐도 걸리므로, 그렇게만 온 것은
+제목이나 요약이 철도를 뚜렷이 말할 때만 싣는다.
 발명자 칸은 읽지 않고, 출원인은 기관 이름만 글에 남긴다.
 """
 
@@ -29,6 +31,7 @@ from rra.domain.models.periodical import FoundItem
 API = "https://plus.kipris.or.kr/kipo-api/kipi/patUtiModInfoSearchSevice/getAdvancedSearch"
 # (요청 칸, 응답 칸, 매체로 적는 이름)
 KINDS = (("openDate", "openDate", "공개특허공보"), ("registerDate", "registerDate", "등록특허공보"))
+OWNERS = "출원인: "
 _LINK = re.compile(r"https://doi\.org/10\.8080/(\d{13})")
 _OK = frozenset({"", "0", "00", "000", "20"})  # 20 = 결과 없음
 _NO_RIGHT = frozenset({"30", "31", "32"})  # 등록되지 않은 키·기한 지남·주소
@@ -84,7 +87,7 @@ class KiprisPeriodSource(PeriodicalSource[KiprisOptions]):
         if has_any(doc.title, self.options.skip_words):
             return None
         owners = ", ".join(doc.raw["applicants"])
-        head = f"출원인: {owners}\n" if owners else ""
+        head = f"{OWNERS}{owners}\n" if owners else ""
         return self.item(
             lane,
             title=doc.title,
@@ -93,6 +96,13 @@ class KiprisPeriodSource(PeriodicalSource[KiprisOptions]):
             url=f"https://doi.org/10.8080/{doc.application_no}",
             text=cut(head + (doc.abstract or ""), self.options.text_chars),
         )
+
+    def _rail(self, item: FoundItem) -> bool:
+        """출원인 줄은 보지 않는다 — 이름에 "철도"가 든 기관의 다른 특허가 걸린다."""
+        body = item.text
+        if body.startswith(OWNERS):
+            body = body.partition("\n")[2]
+        return self.about_rail(item.title, body)
 
     async def _ask(self, params: dict[str, Any]) -> tuple[list[dict[str, str]], int]:
         if self._key is None:
@@ -123,6 +133,8 @@ class KiprisPeriodSource(PeriodicalSource[KiprisOptions]):
                     )
                     for rec in rows:
                         item = self.normalize(lane, rec, answer_cell, outlet)
+                        if item and "word" in topic and not self._rail(item):
+                            continue  # 다른 질의(분류)로 오면 그때 싣는다
                         if item and item.url not in seen and inside(item, period):
                             seen.add(item.url)
                             got.items.append(item)

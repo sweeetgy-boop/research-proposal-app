@@ -117,9 +117,11 @@ class OpenAlexPeriodSource(PeriodicalSource[OpenAlexOptions]):
         asks.append([*base, *core, f"title_and_abstract.search:{search_expr(o.words)}"])
         seen: set[str] = set()
         for filters in asks:
-            await self._collect(lane, ",".join(filters), got, seen)
+            await self._collect(lane, ",".join(filters), got, seen, by_word=filters is asks[-1])
 
-    async def _collect(self, lane: str, filters: str, got: Got, seen: set[str]) -> None:
+    async def _collect(
+        self, lane: str, filters: str, got: Got, seen: set[str], *, by_word: bool
+    ) -> None:
         page, received = 1, 0
         while True:
             data = await self._json(
@@ -137,7 +139,10 @@ class OpenAlexPeriodSource(PeriodicalSource[OpenAlexOptions]):
                 raise bad_answer()
             for work in rows:
                 key = str(work.get("id")) if isinstance(work, dict) else ""
-                if key and key not in seen and (item := self.normalize(lane, work)):
+                if not key or key in seen or not (item := self.normalize(lane, work)):
+                    continue
+                # 낱말로 온 것은 초록에 스치기만 해도 걸린다. 철도 학술지의 것은 그대로 싣는다
+                if not by_word or self.about_rail(item.title, item.text):
                     seen.add(key)
                     got.items.append(item)
             received += len(rows)

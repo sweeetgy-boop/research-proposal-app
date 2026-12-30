@@ -117,6 +117,8 @@ sources:
       words: [railway, railroad, high-speed rail, rail transit, urban rail, light rail, metro system,
               metro station, metro line, metro train, subway, maglev, hyperloop, rail vehicle,
               wheel-rail, train control system, pantograph-catenary]
+      rail_words: [rail, tram, metro, subway, underground railway, light rail, high-speed train,
+                   maglev, hyperloop, rolling stock, wheelset, bogie, catenary, pantograph]
       journals:             # 철도 학술지 — 검색어에 걸리지 않아도 받는다
         - 2210-9706         # Journal of Rail Transport Planning & Management
         - 0954-4097         # IMechE Part F: Journal of Rail and Rapid Transit
@@ -136,6 +138,9 @@ sources:
       max_items: 300
       ipc: [B61B, B61C, B61D, B61F, B61G, B61H, B61K, B61L, E01B]
       words: [철도]
+      # 낱말로만 온 특허는 제목이나 요약에 이 말이 뚜렷할 때만 싣는다("자동차, 철도, 선박 등" 은 치지 않는다)
+      rail_words: [철도, 열차, 전동차, 지하철, 고속철, 트램, 전차선, 침목, 분기기, 팬터그래프, 스크린도어, 승강장]
+      lookalikes: [철도금, 강철도, 열차단, 열차폐, 전동차단, 지하철근]   # 글자만 같은 다른 말
   - id: korail
     label: 한국철도공사 보도자료
     lanes: [news]

@@ -13,6 +13,7 @@ from rra.adapters.sources.periodical._text import (
     clean_japanese,
     clean_korean,
     cut,
+    is_about,
     source_date,
 )
 from tests.periodical_sites import text
@@ -85,3 +86,31 @@ def test_files_in_order():
     names = ["붙임 사진.hwpx", "보도자료.pdf", "보도자료(과).hwpx", "표.xlsx", "보도자료.hwp"]
     got = [f.name for f in in_order([Attached(n, n) for n in names])]
     assert got == ["보도자료(과).hwpx", "보도자료.hwp", "보도자료.pdf", "붙임 사진.hwpx"]
+
+
+RAIL = ["철도", "열차", "rail", "metro"]
+FALSE = ["철도금", "열차단"]
+
+
+@pytest.mark.parametrize(
+    ("title", "body", "kept"),
+    [
+        ("가온 철도차량 및 이의 제어 방법", "", True),
+        ("가온 장치", "본 발명은 열차의 제동 거리를 줄인다.", True),
+        ("가온 장치", "철도 차량에 쓰는 장치에 관한 것이다.", True),
+        ("가온 장치", "자동차, 철도, 선박 등에 쓴다. 특히 철도 신호에 맞춘 장치다.", True),
+        ("가온 전극", "자동차, 철도, 선박 등에 쓰는 전지의 전극이다.", False),
+        ("가온 수지", "항공기, 자동차 및 철도 차량 등의 내장재로 쓴다.", False),
+        ("가온 수지", "철도, 항공 등 여러 분야에 쓴다.", False),
+        ("가온 용접", "선박·철도·교량의 용접을 자동으로 한다.", False),
+        ("가온 단열재", "열차단 성능이 높고 철도금 층을 둔다.", False),
+        ("가온 전극", "", False),
+        ("Imaginary railway study", "", True),
+        ("Blast design", "Used for tunnels, railways, and mines.", False),
+        ("Blast design", "Costs of roads, railways and tunnels fell.", False),
+        ("Blast design", "A railway tunnel was excavated, and dust fell.", True),
+        ("Trailing edges", "Guardrail and derailleur parts.", False),
+    ],
+)
+def test_is_about(title, body, kept):
+    assert is_about(title, body, RAIL, FALSE) is kept

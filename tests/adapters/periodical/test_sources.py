@@ -373,3 +373,19 @@ async def test_kipris_codes(code, reason):
     body = f"<response><header><resultCode>{code}</resultCode></header></response>"
     got = await find("kipris", Site(body=body))
     assert [f.reason for f in got.failed] == [reason]
+
+
+async def test_kipris_word_answers_must_be_about_rail():
+    """분류로 온 것은 그대로, 낱말로만 온 것은 제목·요약을 본다. 출원인 이름은 치지 않는다."""
+    rail = {"rail_words": ["철도"]}
+    assert len((await find("kipris", options=rail)).items) == 2  # 분류 질의로도 온다
+    assert (await find("kipris", options={**rail, "ipc": []})).items == []
+    got = await find("kipris", options={"rail_words": ["분기기"], "ipc": []})
+    assert titles(got) == ["가온 분기기 장치"]
+
+
+async def test_openalex_word_answers_must_be_about_rail():
+    got = await find("openalex", options={"rail_words": ["metro"]})
+    assert titles(got) == ["Imaginary metro station study"]
+    got = await find("openalex", options={"rail_words": ["metro"], "journals": ["0000-0001"]})
+    assert len(got.items) == 3  # 철도 학술지의 것은 거르지 않는다
