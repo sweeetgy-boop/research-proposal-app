@@ -684,6 +684,8 @@ export interface WorkingSection {
 export interface WorkingOut {
   run_id: string;
   notice: string;
+  /** 이 글의 표식 — 바꾸거나 지울 때 함께 보낸다 (ADR 0143) */
+  mark?: string;
   working: {
     sections: WorkingSection[];
     note: string;

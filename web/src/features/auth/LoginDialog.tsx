@@ -78,6 +78,12 @@ export function LoginDialogProvider({ children }: { children: React.ReactNode })
     },
     [goOut],
   );
+  /** 지우고 나간다 — 누르는 즉시 창을 닫고 한 번만 보낸다 */
+  const leave = () => {
+    if (!asking || loggingOut.current) return;
+    setAsking(null);
+    void goOut(asking.path);
+  };
   const isLoggingOut = React.useCallback(() => loggingOut.current, []);
 
   const wantsLogin = (location.state as { login?: boolean } | null)?.login === true;
@@ -108,7 +114,7 @@ export function LoginDialogProvider({ children }: { children: React.ReactNode })
           로그아웃하는 중입니다…
         </div>
       )}
-      {asking && <LogoutAsk left={asking.left} onLeave={() => void goOut(asking.path)} onStay={() => setAsking(null)} />}
+      {asking && <LogoutAsk left={asking.left} onLeave={leave} onStay={() => setAsking(null)} />}
     </LoginDialogContext.Provider>
   );
 }

@@ -38,11 +38,9 @@ async function here(): Promise<boolean> {
   return (await Promise.race([all, tooLong(WAIT_MS)])) && window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
 }
 
-/** 다른 탭 — 열린 탭이 모두 저장했다고 답하면 true */
-export const othersSettled = async (): Promise<boolean> => (await askOthers()).ok;
-
-/** ok = 모두 저장했다. idea = 새 제안서에 쓰던 글이 있는 탭이 있다 */
-async function askOthers(): Promise<{ ok: boolean; idea: boolean }> {
+/** 다른 탭에 물은 답. ok = 모두 저장했다. idea = 새 제안서에 쓰던 글이 있는 탭이 있다 */
+export interface Others { ok: boolean; idea: boolean }
+export async function askOthers(): Promise<Others> {
   if (typeof BroadcastChannel === "undefined") return { ok: true, idea: false };
   let idea = false;
   const channel = new BroadcastChannel(CHANNEL);

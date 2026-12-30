@@ -1,14 +1,10 @@
 import { LocalSuggestionCard, LocalVerdictBadge } from "@/features/draft/LocalReview";
 import * as React from "react";
-import { useBeforeLogout } from "@/auth/beforeLogout";
-import { isLoggedIn } from "@/auth/session";
-import { keepEdit, takeEdit } from "@/features/draft/keptEdit";
 import { useNavigate, useSearchParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { CloudOff, CloudUpload, Landmark, MessageCircleQuestion, Save, Wand2 } from "lucide-react";
 import { useRunContext } from "./useRunContext";
-import { keys, useDraft, useDraftReview, useFinalReview, useSaveVersion, useVersion, useWorking } from "@/api/hooks";
-import { deleteWorking, putWorking } from "@/api/endpoints";
+import { keys, useDraftReview, useFinalReview } from "@/api/hooks";
 import { isApiError } from "@/api/client";
 import { DraftEditor } from "@/features/draft/DraftEditor";
 import { SectionRewrite } from "@/features/rewrite/SectionRewrite";
@@ -17,7 +13,9 @@ import { FigureList } from "@/features/figures/FigureList";
 import { AddFigureDialog } from "@/features/figures/AddFigureDialog";
 import { FigureJobBanner } from "@/features/figures/FigureJobBanner";
 import { figuresDrawing, slotsFor } from "@/features/figures/figureJob";
-import { countChanges, emptyEditState, fromWorking, isDirty, toEditRequest, toWorking, usableRevisions, type EditState } from "@/features/draft/editModel";
+import { countChanges, usableRevisions } from "@/features/draft/editModel";
+import { LeftEdits, NewerVersion, OtherWorking } from "@/features/draft/OtherWindow";
+import { useRunEdit } from "@/features/draft/useRunEdit";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -37,25 +35,25 @@ import { useRunPhotos } from "@/features/photos/RunPhotos";
 import { EditorLink } from "@/features/editor/EditorLink";
 
 const EDITABLE = new Set(["drafted", "editing", "final_reviewed"]);
-type SaveState = { kind: "idle" } | { kind: "saving" } | { kind: "saved"; at: string } | { kind: "error"; error: unknown };
 
+/** 다른 제안서로 이어지면 새 화면이다 — 앞 제안서에서 쓰던 글이 뒤 제안서에 저장되지 않게 */
 export default function Edit() {
+  const { run } = useRunContext();
+  return <EditRun key={run.run_id} />;
+}
+
+function EditRun() {
   const { run, refetch } = useRunContext();
   const id = run.run_id;
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { toast } = useToast();
-  const draft = useDraft(id);
-  const current = draft.data?.version ?? null;
-  const version = useVersion(id, current);
   const draftReview = useDraftReview(id);
   const finalReview = useFinalReview(id, run.flow.final_reviews > 0);
-  const working = useWorking(id);
-  const save = useSaveVersion(id);
-  const [state, setState] = React.useState<EditState>(emptyEditState);
-  const [autosave, setAutosave] = React.useState<SaveState>({ kind: "idle" });
+  const [saving, setSaving] = React.useState(false);
+  const [saveError, setSaveError] = React.useState<unknown>(null);
+  /** 저장이 409 로 막혔다 — 다른 창이 먼저 저장했거나 지금은 고칠 수 없는 상태 */
   const [conflict, setConflict] = React.useState<unknown>(null);
-  const [offeredWorking, setOfferedWorking] = React.useState(false);
   const [rewriteKey, setRewriteKey] = React.useState<string | null>(null);
   const [questionsKey, setQuestionsKey] = React.useState<string | null>(null);
   const [policyOpen, setPolicyOpen] = React.useState(false);
@@ -76,13 +74,14 @@ export default function Edit() {
     () => usableRevisions([...(finalReview.data?.comments ?? []), ...(draftReview.data?.comments ?? [])]),
     [finalReview.data, draftReview.data],
   );
-  const sections = version.data?.sections ?? [];
-  const dirty = isDirty(state);
+  const edit = useRunEdit(id, editable, revisions);
+  const { draft, version, current, shown, sections, dirty, state, autosave, left, newer } = edit;
+  const busy = dirty || left.length > 0; // 고치던 글이 있으면 새 버전을 만드는 다른 동작을 막는다
   const policyBlocked = !editable
     ? run.legacy
       ? "예전 방식으로 만든 제안서는 조회만 됩니다"
       : "검토 중이거나 마무리된 제안서라 지금은 넣을 수 없습니다 — 마무리된 제안서는 ⑥ 최종 마무리에서 다시 연 뒤 넣으십시오"
-    : dirty
+    : busy
       ? "저장하지 않은 편집이 있어 고를 수 없습니다 — 먼저 [새 버전으로 저장] 하십시오"
       : undefined;
   /** 2-가-(1) 머리의 [정책 근거 넣기·바꾸기] — 편집할 수 없을 때도 보인다(누르면 이유). 비어 있으면 주 색 */
@@ -100,15 +99,15 @@ export default function Edit() {
     groups: photoGroupsOf(version.data?.photos ?? draft.data?.photos),
     sections,
     editable,
-    dirty: dirty || run.flow.has_working,
+    dirty: busy || run.flow.has_working,
     onApplied: (out) => {
-      if (out.created) setState(emptyEditState());
+      if (out.created) edit.clear();
       refetch();
       qc.invalidateQueries({ queryKey: editAiKeys.changes(id) });
     },
   });
   // 그림 동작은 새 버전을 만든다 — 저장하지 않은 편집이 있으면 기준 버전이 어긋나므로 막는다
-  const figuresDisabled = !editable || dirty;
+  const figuresDisabled = !editable || busy;
   const onFigureApplied = (v: number) => {
     // 그림 확인·추천 그림 결정은 상태 표시 — 버전이 그대로면 새 버전 없이 표시만 저장 (항목 21)
     toast(v === current ? "확인 표시를 저장했습니다 (새 버전 없음)" : `v${v} 으로 저장했습니다 (그림)`, "success");
@@ -117,75 +116,20 @@ export default function Edit() {
     qc.invalidateQueries({ queryKey: editAiKeys.changes(id) });
   };
 
-  // 임시 저장(autosave): 편집이 바뀌고 1.5초 뒤 서버 작업 사본에 쓴다 (localStorage 없음).
-  React.useEffect(() => {
-    if (!editable || !dirty || current === null || sections.length === 0) return;
-    const t = window.setTimeout(async () => {
-      setAutosave({ kind: "saving" });
-      try {
-        const out = await putWorking(id, toWorking(sections, state, current, revisions));
-        // saved false = 지금 버전과 같은 글(편집 칸만 열었다) — 서버가 사본을 두지 않는다
-        setAutosave(out.saved ? { kind: "saved", at: new Date().toISOString() } : { kind: "idle" });
-        qc.invalidateQueries({ queryKey: keys.run(id) }); // ⑤·⑥ 의 "임시 편집 있음" 표시가 바로 맞게
-      } catch (error) {
-        setAutosave({ kind: "error", error });
-      }
-    }, 1500);
-    return () => window.clearTimeout(t);
-  }, [state, dirty, editable, id, current, sections, revisions]);
-
-  // 1.5초를 기다리지 않고 로그아웃해도 임시 저장이 남게
-  useBeforeLogout(async () => {
-    if (editable && dirty && current !== null && sections.length > 0) await putWorking(id, toWorking(sections, state, current, revisions));
-    return true;
-  });
-
-  // 로그인이 풀려 화면이 내려가도 고치던 글을 잃지 않게 (다른 화면으로 갈 때는 서버의 임시 저장이 맡는다)
-  const latest = React.useRef({ state, current });
-  React.useLayoutEffect(() => {
-    latest.current = { state, current };
-  });
-  React.useEffect(
-    () => () => {
-      const { state: mine, current: base } = latest.current;
-      if (!isLoggedIn() && isDirty(mine) && base !== null) keepEdit(id, { state: mine, version: base });
-    },
-    [id],
-  );
-  const loaded = version.data !== undefined;
-  React.useEffect(() => {
-    if (current === null || !loaded) return;
-    const mine = takeEdit(id);
-    if (mine?.version === current) setState(mine.state);
-    else if (mine) toast("그 사이 새 버전이 생겨 고치던 글을 이어 붙이지 못했습니다. 임시 저장이 있으면 불러오십시오.", "error");
-  }, [id, current, loaded, toast]);
-
-  // 고쳤다가 되돌려 바뀐 것이 없어지면 서버에 남긴 사본도 지운다 — 안 그러면 ⑤ 최종 검토가 "저장하지 않은
-  // 임시 편집" 으로 막힌다 (2026-12-14)
-  React.useEffect(() => {
-    if (dirty || autosave.kind !== "saved") return;
-    setAutosave({ kind: "idle" });
-    void deleteWorking(id)
-      .catch(() => undefined)
-      .then(() => {
-        qc.invalidateQueries({ queryKey: keys.working(id) });
-        qc.invalidateQueries({ queryKey: keys.run(id) });
-      });
-  }, [dirty, autosave.kind, id, qc]);
-
-  const applyWorking = () => {
-    if (working.data) setState(fromWorking(working.data.working, sections));
-    setOfferedWorking(true);
-  };
-  const discardWorking = async () => {
-    setOfferedWorking(true);
+  const [moving, setMoving] = React.useState(false);
+  const move = async () => {
+    setConflict(null);
+    setMoving(true);
     try {
-      await deleteWorking(id);
-      qc.invalidateQueries({ queryKey: keys.working(id) });
+      await edit.move();
     } catch {
-      /* ignore */
+      toast("최신 버전을 불러오지 못했습니다. 고친 글은 그대로 있습니다. 잠시 뒤 다시 눌러 주십시오.", "error");
+    } finally {
+      setMoving(false);
     }
   };
+  const applyWorking = () =>
+    void edit.loadWorking().catch(() => toast("임시 저장을 불러오지 못했습니다. 잠시 뒤 다시 눌러 주십시오.", "error"));
 
   /** [새 버전으로 저장] — 항상 누를 수 있다. 저장하지 않은 편집이 있으면 새 버전으로 저장한 뒤, 없으면 바로
    *  "최종 검토로 넘어갈까요?" 를 묻는다(바로 저장된 변경 — 그림·근거·정책 근거·보완 메모 — 도 변경으로 센다). */
@@ -196,29 +140,27 @@ export default function Edit() {
       setSaveAsk(serverTotal > 0 ? { kind: "already", version: current } : { kind: "none", version: null });
       return;
     }
+    setSaving(true);
+    setSaveError(null);
     try {
-      const out = await save.mutateAsync(toEditRequest(state, current, revisions));
-      setState(emptyEditState());
-      setAutosave({ kind: "idle" });
+      const out = await edit.save();
       refetch();
       qc.invalidateQueries({ queryKey: editAiKeys.changes(id) });
-      if (out.version === current) setSaveAsk(serverTotal > 0 ? { kind: "already", version: current } : { kind: "none", version: null });
+      if (out.more) toast(`v${out.version} 으로 저장했습니다. 그 뒤에 쓴 글은 아직 저장 전입니다.`, "success"); // 쓰는 중이라 창으로 막지 않는다
+      else if (out.version === shown) setSaveAsk(serverTotal > 0 ? { kind: "already", version: current } : { kind: "none", version: null });
       else {
         toast(`v${out.version} 으로 저장했습니다.`, "success");
         setSaveAsk({ kind: "saved", version: out.version });
       }
     } catch (e) {
       if (isApiError(e) && e.status === 409) setConflict(e);
+      else setSaveError(e);
+    } finally {
+      setSaving(false);
     }
   };
 
-  const reloadLatest = async () => {
-    setConflict(null);
-    setState(emptyEditState());
-    await qc.invalidateQueries({ queryKey: keys.run(id) });
-  };
-
-  if (draft.isPending || (current !== null && version.isPending)) {
+  if (draft.isPending || (shown !== null && version.isPending)) {
     return (
       <div className="space-y-4" aria-busy="true">
         <SkeletonBlock lines={2} />
@@ -233,10 +175,10 @@ export default function Edit() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="text-lg font-semibold">④ 직접 수정 — v{current} 기준</h2>
+          <h2 className="text-lg font-semibold">④ 직접 수정 — v{shown} 기준</h2>
           <p className="text-sm text-muted-foreground">문장마다 원문 유지·수정안 사용·직접 수정·삭제·뒤에 추가를 고르고 저장하면 새 버전이 됩니다. AI 다시 쓰기·보완 질문은 누를 때만 AI를 부릅니다(실패하면 로컬 모델).</p>
           <div className="mt-2 flex flex-wrap items-center gap-2">
-            {editable && !dirty && <EditorLink docRef={id} />}
+            {editable && !busy && <EditorLink docRef={id} />}
             <AddFigureDialog runId={id} baseVersion={current ?? 0} disabled={figuresDisabled || figuresDrawing(run)} onApplied={onFigureApplied} />
             {editable && dirty && <span className="text-xs text-muted-foreground">그림은 편집을 저장한 뒤 바꿀 수 있습니다.</span>}
             {photos.enabled && photos.lockNote && <span className="text-xs text-muted-foreground">{photos.lockNote}</span>}
@@ -275,17 +217,17 @@ export default function Edit() {
         </Alert>
       )}
 
-      {editable && working.data && !offeredWorking && !dirty && (
+      {edit.offered && (
         <Alert variant="info">
           <CloudUpload aria-hidden="true" />
           <div className="flex-1">
-            <AlertTitle>임시 저장이 있습니다 ({formatDate(working.data.working.saved_at)})</AlertTitle>
+            <AlertTitle>임시 저장이 있습니다 ({formatDate(edit.offered.saved_at)})</AlertTitle>
             <AlertDescription>저장하지 않은 편집이 서버에 남아 있습니다. 불러오면 섹션 통문으로 복원됩니다.</AlertDescription>
             <div className="mt-2 flex gap-2">
               <Button size="sm" onClick={applyWorking}>
                 불러오기
               </Button>
-              <Button size="sm" variant="outline" onClick={discardWorking}>
+              <Button size="sm" variant="outline" onClick={() => void edit.dropWorking()}>
                 버리기
               </Button>
             </div>
@@ -293,7 +235,10 @@ export default function Edit() {
         </Alert>
       )}
 
-      <ProblemBanner error={save.error && !(isApiError(save.error) && save.error.status === 409) ? save.error : null} />
+      {newer && left.length === 0 && <NewerVersion version={current ?? 0} base={shown ?? 0} busy={moving} onMove={() => void move()} />}
+      <LeftEdits left={left} disabled={!editable} onChoose={edit.choose} />
+      {edit.other && <OtherWorking other={edit.other} sections={sections} onReplace={edit.replaceOther} />}
+      <ProblemBanner error={saveError} />
 
       <FigureJobBanner run={run} ready={figures.length} baseVersion={current ?? 0} disabled={figuresDisabled} onApplied={onFigureApplied} />
 
@@ -302,7 +247,7 @@ export default function Edit() {
         annotations={version.data?.annotations ?? []}
         revisions={revisions}
         state={state}
-        onChange={setState}
+        onChange={edit.setState}
         disabled={!editable}
         sectionTools={(sec) =>
           editable && sec.key !== "title" ? (
@@ -337,8 +282,8 @@ export default function Edit() {
               runId={id}
               suggestion={sugg}
               baseVersion={current ?? 0}
-              disabled={!editable || dirty || run.flow.has_working}
-              disabledReason={dirty || run.flow.has_working ? "저장하지 않은 편집이 있어 먼저 저장하십시오." : undefined}
+              disabled={!editable || busy || run.flow.has_working}
+              disabledReason={busy || run.flow.has_working ? "저장하지 않은 편집이 있어 먼저 저장하십시오." : undefined}
             />
           ) : null;
         }}
@@ -372,12 +317,11 @@ export default function Edit() {
         runId={id}
         sectionKey={rewriteKey}
         baseVersion={current ?? 0}
-        dirty={dirty}
+        dirty={busy}
         onClose={() => setRewriteKey(null)}
         onApplied={(v) => {
           setRewriteKey(null);
-          setState(emptyEditState());
-          setAutosave({ kind: "idle" });
+          edit.clear();
           toast(v === current ? "바뀐 내용이 없어 새 버전을 만들지 않았습니다." : `AI 다시 쓰기를 v${v} 으로 반영했습니다.`, "success");
           refetch();
           qc.invalidateQueries({ queryKey: editAiKeys.changes(id) });
@@ -427,14 +371,14 @@ export default function Edit() {
             maxLength={200}
             placeholder="저장 메모 (선택, 200자)"
             className="sm:placeholder:text-transparent"
-            onChange={(e) => setState({ ...state, note: e.target.value })}
+            onChange={(e) => edit.setState({ ...state, note: e.target.value })}
             disabled={!editable}
           />
         </div>
         <ChangeCount local={countChanges(state)} server={changes.data} />
-        <Button className="max-sm:ml-auto" onClick={doSave} disabled={!editable || save.isPending}>
+        <Button className="max-sm:ml-auto" onClick={doSave} disabled={!editable || saving || left.length > 0}>
           <Save aria-hidden="true" />
-          {save.isPending ? "저장 중…" : "새 버전으로 저장"}
+          {saving ? "저장 중…" : "새 버전으로 저장"}
         </Button>
       </div>
 
@@ -452,18 +396,18 @@ export default function Edit() {
       <Dialog
         open={conflict !== null}
         onClose={() => setConflict(null)}
-        title="다른 곳에서 먼저 저장되었습니다"
+        title={newer ? "다른 곳에서 먼저 저장되었습니다" : "저장하지 못했습니다"}
         description={isApiError(conflict) ? conflict.problem.detail : undefined}
         footer={
           <>
             <Button variant="outline" onClick={() => setConflict(null)}>
               닫기
             </Button>
-            <Button onClick={reloadLatest}>최신 버전 불러오기</Button>
+            {newer && <Button onClick={() => void move()}>최신 버전으로 옮기기</Button>}
           </>
         }
       >
-        <p className="text-sm">기준 버전이 바뀌어 이 편집을 그대로 저장할 수 없습니다. 최신 버전을 불러오면 지금 편집은 버려집니다 (임시 저장은 서버에 남습니다).</p>
+        <p className="text-sm">고친 글은 이 화면에 그대로 있습니다.{newer && " 최신 버전으로 옮기면 두 창이 함께 고친 칸만 묻습니다."}</p>
       </Dialog>
     </div>
   );

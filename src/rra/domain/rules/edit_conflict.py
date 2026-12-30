@@ -163,6 +163,28 @@ def taken_over(
     )
 
 
+def left_behind(
+    memo: EditMemo,
+    theirs: Mapping[str, Sequence[EditBlock]],
+    cells: Mapping[str, EditCell],
+    written_on: int,
+    saved_at: str,
+) -> EditMemo:
+    """기존 ④ 화면이 옛 버전을 고쳐 둔 글 — 그 사이 저장된 글을 덮지 않게 얹지 않고 남은 글로
+    둔다. 여기서 쓰던 글은 그대로다."""
+    from_them = memo.model_copy(
+        update={
+            "cells": {k: list(v) for k, v in theirs.items()},
+            "base_version": written_on,
+            "saved_at": saved_at,
+        }
+    )
+    pile = _piled(from_them, list(theirs), cells)
+    if pile == memo.leftover:
+        return memo
+    return memo.model_copy(update={"rev": memo.rev + 1, "leftover": pile})
+
+
 def cleared(memo: EditMemo, version: int, *, what: str = "all", entry: str = "") -> EditMemo:
     """사람이 버린다 — `what`: all(자동 저장해 둔 글과 남은 글)·working·leftover(`entry` 가 있으면
     그 묶음만)."""

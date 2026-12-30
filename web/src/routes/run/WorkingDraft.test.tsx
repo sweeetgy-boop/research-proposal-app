@@ -16,6 +16,7 @@ const withWorking = { ...runFx, flow: { ...runFx.flow, has_working: true } };
 const working = {
   run_id: id,
   notice: "",
+  mark: "m1",
   working: { sections: [{ section: "method", texts: ["고친 문장 하나.", "고친 문장 둘."] }], note: "", base_version: runFx.draft_version, saved_at: "2026-12-14T05:00:00+00:00" },
 };
 
@@ -48,13 +49,14 @@ describe("⑤ 최종 검토 — 저장하지 않은 편집", () => {
     expect(screen.getByRole("button", { name: /최종 검토 요청$/ })).toBeDisabled(); // 위 단추는 그대로 막혀 있다
     await userEvent.click(within(notice).getByRole("button", { name: "저장하고 검토 요청" }));
     await waitFor(() => expect(calls.some((c) => c.url.endsWith("/final-review") && c.init?.method === "POST")).toBe(true));
-    const post = calls.find((c) => c.url.endsWith("/versions") && c.init?.method === "POST")!;
+    const post = calls.find((c) => c.url.includes("/versions") && c.init?.method === "POST")!;
     expect(JSON.parse(String(post.init!.body))).toMatchObject({
       sentences: [],
       sections: [{ section: "method", texts: ["고친 문장 하나.", "고친 문장 둘."], text: null }],
       base_version: runFx.draft_version,
     });
-    const order = calls.filter((c) => c.init?.method === "POST").map((c) => c.url.split("/").pop());
+    expect(post.url).toContain("seen=m1"); // 이 화면이 본 임시 저장만 지운다
+    const order = calls.filter((c) => c.init?.method === "POST").map((c) => c.url.split("?")[0]!.split("/").pop());
     expect(order).toEqual(["versions", "final-review"]); // 저장이 먼저
   });
 
@@ -75,8 +77,29 @@ describe("⑤ 최종 검토 — 저장하지 않은 편집", () => {
     const notice = await screen.findByTestId("working-notice");
     await userEvent.click(within(notice).getByRole("button", { name: "버리고 검토 요청" }));
     await waitFor(() => expect(calls.some((c) => c.url.endsWith("/final-review") && c.init?.method === "POST")).toBe(true));
-    expect(calls.some((c) => c.url.endsWith("/draft/working") && c.init?.method === "DELETE")).toBe(true);
-    expect(calls.some((c) => c.url.endsWith("/versions") && c.init?.method === "POST")).toBe(false);
+    expect(calls.some((c) => c.url.includes("/draft/working") && c.init?.method === "DELETE")).toBe(true);
+    expect(calls.some((c) => c.url.includes("/versions") && c.init?.method === "POST")).toBe(false);
+  });
+
+  it("그 사이 다른 창이 임시 저장을 바꿔 [버리기]가 막히면 까닭을 보이고 다시 읽는다", async () => {
+    let reads = 0;
+    const { calls } = mockFetch({
+      [`/v1/runs/${id}`]: withWorking,
+      [`/v1/runs/${id}/draft/working`]: (init?: RequestInit) => {
+        if (init?.method === "DELETE")
+          return new Response(JSON.stringify({ title: "상태 충돌", status: 409, detail: "다른 창에서 임시 저장한 글이 있습니다.", code: "working_conflict" }), { status: 409, headers: { "content-type": "application/problem+json" } });
+        reads += 1;
+        return { ...working, mark: `m${reads}` };
+      },
+    });
+    mount();
+    const discard = async () => userEvent.click(within(await screen.findByTestId("working-notice")).getByRole("button", { name: "버리고 검토 요청" }));
+    await discard();
+    expect(await screen.findByText(/다른 창에서 임시 저장한 글이 있습니다/)).toBeInTheDocument();
+    await waitFor(() => expect(reads).toBeGreaterThan(1));
+    await discard();
+    await waitFor(() => expect(calls.filter((c) => c.init?.method === "DELETE").map((c) => c.url.split("seen=")[1])).toEqual(["m1", expect.not.stringMatching(/^m1$/)]));
+    expect(calls.some((c) => c.url.includes("/final-review") && c.init?.method === "POST")).toBe(false);
   });
 
   it("저장이 거부되면 검토를 요청하지 않고 사유를 보인다", async () => {
@@ -101,6 +124,6 @@ describe("⑤ 최종 검토 — 저장하지 않은 편집", () => {
     mount();
     expect(await screen.findByRole("button", { name: /최종 검토 요청$/ })).toBeEnabled();
     expect(screen.queryByTestId("working-notice")).toBeNull();
-    expect(calls.some((c) => c.url.endsWith("/draft/working"))).toBe(false);
+    expect(calls.some((c) => c.url.includes("/draft/working"))).toBe(false);
   });
 });

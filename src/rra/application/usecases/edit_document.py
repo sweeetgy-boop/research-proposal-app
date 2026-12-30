@@ -321,14 +321,15 @@ class EditDocument:
             if old is not None and edit_map.same_text(old.doc.cells, base.doc.cells):
                 ids = edit_conflict.moved_ids(base.doc.cells, memo.base_version, now)
                 memo = edit_conflict.moved(memo, ids, now)
-                rebased = True  # 새 버전이 기존 임시 저장을 지웠다 — 다시 둔다
+                rebased = True  # 새 버전이 기존 임시 저장을 지웠으면 다시 둔다
             elif old is not None and (done := self._absorbed(port, old, memo, base)):
                 memo = done
             else:
                 memo = edit_conflict.set_aside(memo, base.cells(), now)
-        if rebased and base.doc.editable:
+        gone = rebased and base.doc.editable and not await port.outside(owner, ref, base)
+        if gone:
             await port.mirror(owner, ref, base, port.convert(base, memo.cells))
-        elif not rebased and port.shares_working:
+        elif port.shares_working:
             memo = await self._with_outside(port, owner, ref, base, memo)
         try:
             port.convert(base, memo.cells)
@@ -347,6 +348,13 @@ class EditDocument:
             if not memo.cells:
                 return memo
             return edit_conflict.dropped_outside(memo, base.cells(), base.doc.version)
+        if outside.late_from:
+            memo = edit_conflict.left_behind(
+                memo, outside.cells, base.cells(), outside.late_from, outside.saved_at
+            )
+            if base.doc.editable:  # 옮겼으니 그 자리에는 여기서 쓰던 글만 둔다
+                await port.mirror(owner, ref, base, port.convert(base, memo.cells))
+            return memo
         theirs = {k: edit_map.text_of(v) for k, v in outside.cells.items()}
         text = {c.key: edit_map.text_of(c.blocks) for c in base.doc.cells}
         ours = {

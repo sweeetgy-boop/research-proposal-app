@@ -3,6 +3,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expectNoA11yViolations } from "@/test/utils";
 import { resetIdea, updateIdea, updateRequest } from "@/features/idea/store";
+import type { ProblemCard } from "@/api/types-problem-card";
 import { ideaText } from "@/features/idea/draftText";
 import type { Leftovers } from "@/auth/beforeLogout";
 import { LogoutAsk } from "./LogoutAsk";
@@ -29,6 +30,14 @@ it("쓰던 글을 칸 이름과 함께 모은다. 빈 칸뿐이거나 제안서�
   expect(ideaText()).toBe("간편 입력\n간편 글\n\n해결 목표\n목표 글\n\n예산과목\n과목\n\n금액(천원)\n50\n\n무엇이 급합니까?\n답 글\n\n현황 사진 설명\n사진 글\n\n현황 사진 이름표\n이름");
   resetIdea(); // 제안서를 만들면 화면이 부른다
   expect(ideaText()).toBe("");
+});
+
+it("'핵심 문제' 카드는 제안자가 고친 줄만 모은다", () => {
+  const ai = { value: "x", origin: "ai" };
+  const code = (origin: string) => ({ code: "B61", origin });
+  const card = { function_ko: { ...ai, origin: "user" }, causes: [ai], contradiction: ai, ipc: [code("ai"), code("user")], science_class: [] };
+  updateIdea({ problemCard: card as unknown as ProblemCard, cardLines: { function: "고친 기능", cause: "AI 원인", contradiction: "AI 모순", codes: "고친 분류" } });
+  expect(ideaText()).toBe("핵심 문제 — 기능 문장\n고친 기능\n\n핵심 문제 — 분류\n고친 분류");
 });
 
 it("복사하고 나간다. 복사가 거절되면 나가지 않고 알린다", async () => {

@@ -126,6 +126,62 @@ test("③ 접속 만료 뒤 다른 사번 — 앞사람의 글이 비워진다",
   }
 });
 
+/** 로그아웃과 주소 옮기기가 겹친다 — 어느 답이 늦어도 가려던 주소에 로그인 전 화면이 열리고, 다른 탭의 일로 여기지 않는다.
+ *  after = [로그아웃]을 누르고 주소를 옮기기까지, 나머지는 그 요청이 서버에 닿기까지 (밀리초). 로그아웃은 DELETE 뒤 약 0.3초
+ *  (Clear-Site-Data)에 끝나 홈으로 간다 — 그 순간과 몇 ms 안에 겹치는 시각은 앱이 정할 수 없어 넣지 않는다 (ADR 0142 남는 한계) */
+for (const [after, NEW, DELETE, GET] of [
+  [50, 0, 0, 0], [50, 700, 0, 0], [50, 700, 250, 400], [50, 700, 600, 0], [50, 0, 700, 700], [50, 1500, 900, 300],
+  [350, 0, 700, 0], [900, 700, 0, 700], [350, 700, 500, 0], [350, 1500, 300, 900],
+] as const)
+  test(`로그아웃하고 ${after}ms 뒤 주소를 옮긴다 — 늦춤 /new ${NEW} · DELETE ${DELETE} · GET ${GET}`, async ({ page }) => {
+    await signIn(page);
+    const late = (ms: number) => async (route: Route) => {
+      await new Promise((done) => setTimeout(done, ms));
+      await route.continue().catch(() => undefined);
+    };
+    await page.route("**/new", late(NEW));
+    await page.route("**/v1/session", (route) => late(route.request().method() === "DELETE" ? DELETE : route.request().method() === "GET" ? GET : 0)(route));
+    const shown: string[] = [];
+    page.on("framenavigated", (f) => f === page.mainFrame() && shown.push(new URL(f.url()).pathname));
+    await logout(page);
+    await page.waitForTimeout(after);
+    await page.goto("/new");
+    await expect(dialog(page)).toBeVisible();
+    await page.waitForTimeout(1_000); // 늦은 답이 온 뒤에도 그대로다
+    await expect(dialog(page)).toBeVisible();
+    await expect(page.getByText(/다른 탭에서 로그아웃했거나/)).toHaveCount(0);
+    expect(shown.at(-1)).toBe("/new");
+    const [server, csrf] = [await page.context().cookies(), await page.evaluate(() => sessionStorage.getItem("rra-csrf"))];
+    expect([server.filter((c) => c.name === "rra_session").length, csrf]).toEqual([0, null]); // 서버의 로그인도 끊겼다
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await signIn(page); // 다시 로그인하면 그대로 쓸 수 있다
+    await expect(page.getByLabel("로그인 종류: 직원")).toBeVisible();
+  });
+
+test("로그아웃하는 창의 저장소가 답보다 먼저 지워져도 다른 탭의 일로 읽지 않고 가려던 주소를 연다", async ({ page }) => {
+  await signIn(page);
+  await page.route("**/new", async (route) => {
+    await new Promise((done) => setTimeout(done, 1_500));
+    await route.continue().catch(() => undefined);
+  });
+  await page.route("**/v1/session", (route) => (route.request().method() === "DELETE" ? undefined : route.continue())); // 답이 오지 않는다
+  const asked = page.waitForRequest((r) => r.method() === "DELETE" && r.url().endsWith("/v1/session"));
+  await logout(page);
+  await asked;
+  // 브라우저가 Clear-Site-Data 를 따른 것과 같다 — 주소를 옮기는 동안(새 주소의 답은 1.5초 뒤) 일어난다
+  await page.evaluate(() => {
+    setTimeout(() => {
+      localStorage.clear();
+      window.dispatchEvent(new StorageEvent("storage", { key: null }));
+    }, 400);
+  });
+  await page.goto("/new");
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  await expect(dialog(page)).toBeVisible();
+  await expect(page).toHaveURL(/\/new$/);
+  await expect(page.getByText(/다른 탭에서 로그아웃했거나/)).toHaveCount(0);
+});
+
 /** 같은 로그인으로 다른 탭을 연다(탭 복제처럼 이 창의 저장소가 따라간다) */
 const openTab = async (page: Page, to: string) => {
   const [tab] = await Promise.all([page.waitForEvent("popup"), page.evaluate((x) => void window.open(x), to)]);
@@ -387,6 +443,8 @@ const rewriteFirst = async (page: Page, text: string) => {
 };
 test("④ 직접 수정 — 고치자마자 로그아웃해도 임시 저장이 남고, 접속이 만료돼도 같은 사번이면 이어 쓴다", async ({ page }) => {
   await signIn(page);
+  // 앞 시험이 편집 화면에 남긴 임시 저장을 치운다 — 있으면 덮지 않고 묻는다 (ADR 0143)
+  await page.evaluate((rid) => fetch(`/v1/runs/${rid}/draft/working`, { method: "DELETE", headers: { "x-rra-csrf": sessionStorage.getItem("rra-csrf") ?? "" } }), id);
   await rewriteFirst(page, "만료되기 전에 고친 글이다.");
   await page.context().clearCookies();
   await expect(dialog(page)).toBeVisible({ timeout: 15_000 }); // 임시 저장이 401 을 받는다

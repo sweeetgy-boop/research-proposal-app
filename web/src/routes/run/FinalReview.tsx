@@ -72,12 +72,13 @@ export default function FinalReview() {
     setWorkingBusy("save");
     setWorkingError(null);
     try {
-      await saveVersion(id, workingToRequest(w, run.draft_version));
+      await saveVersion(id, workingToRequest(w, run.draft_version), working.data?.mark);
       await refreshAfterWorking();
       setCancelled(false);
       start.mutate();
     } catch (e) {
       setWorkingError(e);
+      void refreshAfterWorking(); // 다른 창이 바꿨으면 지금 남아 있는 것을 다시 읽는다
     } finally {
       setWorkingBusy(null);
     }
@@ -87,12 +88,13 @@ export default function FinalReview() {
     setWorkingBusy("discard");
     setWorkingError(null);
     try {
-      await deleteWorking(id);
+      await deleteWorking(id, working.data?.mark);
       await refreshAfterWorking();
       setCancelled(false);
       start.mutate();
     } catch (e) {
       setWorkingError(e);
+      void refreshAfterWorking(); // 다른 창이 바꿨으면 지금 남아 있는 것을 다시 읽는다
     } finally {
       setWorkingBusy(null);
     }
