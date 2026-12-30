@@ -227,12 +227,76 @@ def test_a_copied_sentence_brings_nothing():
     assert moving(copied)[1].refs == []
 
 
-def test_a_short_or_new_text_brings_nothing():
+def test_a_moved_sentence_brings_its_source_among_new_words():
+    """옮긴 문장이 그대로면 앞뒤에 새로 쓴 말이 붙어도 출처와 표시가 따라간다."""
+
     def rewritten(b, _):
         b[0]["text"] = "짧게."
         b.insert(1, {"kind": "paragraph", "id": "n1", "text": LONG + " 새로 지은 말이다."})
 
-    assert moving(rewritten)[1].refs == []
+    old, new = moving(rewritten)[:2]
+    assert new.refs == old.refs != [] and [c.text for c in new.checks] == [LONG]
+
+
+def test_a_sentence_copied_out_of_a_paragraph_that_changed_brings_nothing():
+    def copied(b, _):
+        b[0]["text"] += " 덧붙인 말이다."
+        b.insert(1, {"kind": "paragraph", "id": "n1", "text": LONG})
+
+    old, new = moving(copied)[:2]
+    assert (new.refs, new.checks) == ([], []) and [c.text for c in old.checks] == [LONG]
+
+
+def test_a_piece_cut_in_the_middle_of_a_sentence_keeps_the_source():
+    def cut(b, _):
+        b[0]["text"] = LONG[:12]
+        b.insert(1, {"kind": "paragraph", "id": "n1", "text": LONG[12:]})
+
+    assert moving(cut)[1].refs == moving(cut)[0].refs != []
+
+
+@pytest.mark.parametrize("checked", [True, False])
+def test_a_short_sentence_moves_with_what_it_had(checked):
+    """짧아도 문장이 통째로 같으면 옮긴 것이다."""
+    data = NOW.model_dump(mode="json")
+    blocks = data["chapters"][0]["sections"][0]["blocks"]
+    notes = [{"text": "비가 왔다.", "reason": "x"}] if checked else []
+    blocks[0] |= {"text": "비가 왔다.", "quote": False, "bold": [], "checks": notes}
+    now = FinalReport.model_validate(data)
+    blocks[0] = {"kind": "paragraph", "id": "n1", "text": "새로 쓴 말이다. 비가 왔다."}
+    made = first(report_edit.guard(now, data, CFG))[0]
+    assert made.refs == first(now)[0].refs and len(made.checks) == len(notes)
+
+
+def test_the_same_check_is_not_kept_twice():
+    """같은 문장과 표시가 있는 두 문단을 합쳤다."""
+    data = NOW.model_dump(mode="json")
+    blocks = data["chapters"][0]["sections"][0]["blocks"]
+    blocks[0] |= {"text": LONG, "quote": False, "bold": [], "checks": CHECKS}
+    blocks[1] |= {"text": LONG, "needs": [], "checks": CHECKS}
+    now = FinalReport.model_validate(data)
+    blocks.pop(1)
+    blocks[0]["text"] = f"{LONG} {LONG}"
+    assert len(first(report_edit.guard(now, data, CFG))[0].checks) == 1
+
+
+def test_a_changed_or_new_sentence_brings_nothing():
+    def rewritten(b, _):
+        b[0]["text"] = "짧게."
+        b.insert(1, {"kind": "paragraph", "id": "n1", "text": LONG.replace("막힘", "넘침")})
+
+    new = moving(rewritten)[1]
+    assert (new.refs, new.checks) == ([], [])
+
+
+def test_spaces_do_not_part_a_sentence_from_its_check():
+    def spaced(b, _):
+        b[0]["text"] = "뒷말이다."
+        text = LONG.replace("비가 온", "비 가  온")
+        b.insert(1, {"kind": "paragraph", "id": "n1", "text": text})
+
+    [check] = moving(spaced)[1].checks
+    assert "비 가  온" in check.text
 
 
 def test_sent_sources_and_checks_of_a_new_paragraph_are_not_taken():
@@ -282,3 +346,62 @@ def test_a_short_paragraph_inside_a_new_one_is_not_a_merge():
     blocks = base["chapters"][0]["sections"][0]["blocks"]
     blocks[0] = {"kind": "paragraph", "id": "n1", "text": "비가 온 뒤의 점검을 새로 썼다."}
     assert first(report_edit.guard(now, base, CFG))[0].refs == []
+
+
+def test_a_paragraph_that_came_back_brings_its_check():
+    """되돌아온 문단의 표시는 화면이 보낸 것이 아니라 앞 판의 것이다."""
+    whole = NOW.model_dump(mode="json")
+    blocks = whole["chapters"][0]["sections"][0]["blocks"]
+    blocks[0] |= {"text": LONG, "quote": False, "bold": [], "checks": CHECKS}
+    before = FinalReport.model_validate(whole)
+    blocks.pop(0)
+    now = FinalReport.model_validate(whole)
+    blocks.insert(0, {"kind": "paragraph", "id": "u1-1", "text": LONG, "origin": "user"})
+    assert first(report_edit.guard(now, whole, CFG, [before]))[0].checks == first(before)[0].checks
+
+
+# ── 다른 절에 놓인 문단 ──────────────────────────────────────
+def two_sections() -> dict:
+    data = NOW.model_dump(mode="json")
+    chapter = {"id": "c9", "title": "본문", "status": "written", "sections": [
+        {"id": "s9", "title": "나", "blocks": [
+            {"kind": "paragraph", "id": "p9", "text": LONG, "refs": [REF], "checks": CHECKS}]},
+        {"id": "s8", "title": "다", "blocks": []},
+    ]}  # fmt: skip
+    data["chapters"].insert(1, chapter)
+    return data
+
+
+@pytest.mark.parametrize("new_id", ["p9", "u1-1"])
+@pytest.mark.parametrize("home", [(0, 0), (1, 1)])
+def test_a_paragraph_put_in_another_section_is_the_users_and_is_not_lost(new_id, home):
+    """글은 고치지 않았어도 옮긴 것은 사람이다 — 그 장을 다시 쓰면 빠진 글로 남는다."""
+    data = two_sections()
+    now = FinalReport.model_validate(data)
+    moved = data["chapters"][1]["sections"][0]["blocks"].pop() | {"id": new_id}
+    data["chapters"][home[0]]["sections"][home[1]]["blocks"].append(moved)
+    made = report_edit.guard(now, data, CFG, [now])
+    chapter = made.chapters[home[0]]
+    p = chapter.sections[home[1]].blocks[-1]
+    assert (p.id, p.text, p.origin) == (new_id, LONG, "user")
+    assert p.refs and [c.text for c in p.checks] == [LONG]
+    assert report_edit.edited(chapter)
+    assert report_edit.guard(made, made.model_dump(mode="json"), CFG, [made, now]) == made
+    empty = [s.model_copy(update={"blocks": []}) for s in chapter.sections]
+    again = report_edit.replace_chapter(made, chapter.model_copy(update={"sections": empty}))
+    gone = report_edit.displaced(made, again, ["s1", "s8", "s9"])
+    assert any(LONG in text for _, text in gone)
+
+
+def test_a_paragraph_moved_within_its_section_is_still_the_apps():
+    made = first(edited(lambda b, d: b.insert(3, b.pop(0))))
+    assert next(b for b in made if b.id == "p1").origin == "ai"
+
+
+def test_a_copy_of_a_paragraph_is_the_users():
+    data = two_sections()
+    now = FinalReport.model_validate(data)
+    blocks = data["chapters"][1]["sections"][0]["blocks"]
+    blocks.append({"kind": "paragraph", "id": "u1-1", "text": LONG})
+    made = report_edit.guard(now, data, CFG, [now]).chapters[1].sections[0].blocks
+    assert [b.origin for b in made] == ["ai", "user"]

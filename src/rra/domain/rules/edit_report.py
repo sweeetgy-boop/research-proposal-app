@@ -13,7 +13,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from typing import Any
 
 from pydantic import ValidationError
@@ -38,8 +38,16 @@ from rra.domain.models.final_report_settings import OutlineSettings, ReportLayou
 from rra.domain.models.final_report_work import META_KEY, ReportWork
 from rra.domain.models.form import FormColumn, FormRow, FormSection
 from rra.domain.models.project import WorkDoc
-from rra.domain.rules import edit_cells, edit_map, report_edit, report_layout, report_share
-from rra.domain.rules.edit_slots import Codec, Layout, Note, Origin, Path, Slot, Written
+from rra.domain.rules import (
+    edit_cells,
+    edit_map,
+    report_edit,
+    report_layout,
+    report_moves,
+    report_share,
+)
+from rra.domain.rules.edit_slots import Codec, Layout, Note, Origin, Path, Settle, Slot, Written
+from rra.domain.rules.report_moves import MIN_MOVED
 
 FIXED_TITLE = "첫 장과 마지막 장의 제목은 정해져 있어 볼 수만 있습니다."
 TOO_BIG = "표가 커서 이 화면에서는 고칠 수 없습니다."
@@ -49,8 +57,12 @@ CHECK_GONE = (
     "고친 문장에 있던 '견주어 볼 곳' 표시가 없어졌습니다. 고친 글이 원문과 맞는지 확인해 주십시오."
 )
 SOURCE_GONE = (
-    "나눈 문단의 글이 원래 글과 달라 출처를 잇지 못했습니다. 출처가 필요하면 나눈 그대로 먼저 "
-    "저장한 뒤 고쳐 주십시오."
+    "옮기거나 나누면서 글을 고쳐 원래 출처를 잇지 못했습니다. 출처가 필요하면 고치지 않은 채 옮겨 "
+    "먼저 저장한 뒤 고쳐 주십시오."
+)
+NOT_BODY = (
+    "본문 문단이 아닌 칸으로 옮긴 글에는 출처와 '견주어 볼 곳' 표시가 이어지지 않습니다. 원문과 "
+    "맞는지 확인해 주십시오."
 )
 WAITS = {True: "확인 필요 — 직접 고쳐 주십시오.", False: "확인 필요 — 자료마다 숫자가 다릅니다."}
 MAX_MARK = 400
@@ -77,11 +89,18 @@ def _flat(text: str) -> str:
 class _Said:
     """저장된 글 ↔ 보이는 글 — 표·그림을 가리키는 표식만 다르다."""
 
-    def __init__(self, numbered: report_layout.Numbered):
+    def __init__(self, numbered: report_layout.Numbered, texts: Iterable[str] = ()):
         self.shown = numbered.text
+        # 표식이 든 문장 — 다른 칸으로 옮겨도 가리키던 표·그림을 가리킨다
+        said = {s for t in texts if "{{" in t for s in report_moves.sentences(t) if "{{" in s}
+        self.pointed = {
+            shown: s for s in sorted(said) if len(shown := _flat(self.shown(s))) >= MIN_MOVED
+        }
 
     def back(self, text: str, *was: str) -> str:
         """고친 글에서 `was`(있던 글)의 표식을 되돌린다. 사람이 새로 적은 번호는 글 그대로다."""
+        for shown, stored in self.pointed.items():
+            text = text.replace(shown, stored)
         marks: dict[str, list[str]] = {}
         for old in was:
             for m in report_layout.POINTER.finditer(old):
@@ -222,15 +241,10 @@ class _Run:
             stored = self.said.back(text, *([was.text] if was else []), *texts)
             new.append(Paragraph(id=self._id(was, taken), text=stored, origin="user"))
         known = {p.id: p for p in old}
-        moved = report_edit.Moved(old, new)
-        made = [
-            p if p is known.get(p.id) else report_edit.kept(p, known.get(p.id), moved) for p in new
-        ]
-        notes = [*self._lost_checks(old, made), *self._lost_sources(old, made, origins)]
         dumped = [
-            own[old.index(p)] if known.get(p.id) is p else p.model_dump(mode="json") for p in made
+            own[old.index(p)] if known.get(p.id) is p else p.model_dump(mode="json") for p in new
         ]
-        return Written([*before, *dumped, *after], notes)
+        return Written([*before, *dumped, *after])  # 출처와 표시는 칸을 모두 놓은 뒤에(`_settled`)
 
     def _id(self, was: Paragraph | None, taken: set[str]) -> str:
         """나눈 조각은 원래 번호에, 새 문단은 이 칸의 이름에 순번을 붙인다."""
@@ -239,27 +253,6 @@ class _Run:
             n += 1
         taken.add(name)
         return name
-
-    @staticmethod
-    def _lost_checks(old: Sequence[Paragraph], new: Sequence[Paragraph]) -> Iterator[Note]:
-        """문단은 남았는데 고치며 없어진 표시 — 문단을 지웠으면 알릴 것이 없다."""
-        left = {(c.text, c.reason) for p in new for c in p.checks}
-        spot = {p.id: n for n, p in enumerate(new)}
-        for p in old:
-            if p.id not in spot:
-                continue
-            for c in p.checks:
-                if (c.text, c.reason) not in left:
-                    yield Note(spot[p.id], edit_map.CHECK_DROPPED, CHECK_GONE, c.text)
-
-    @staticmethod
-    def _lost_sources(
-        old: Sequence[Paragraph], new: Sequence[Paragraph], origins: Sequence[Origin]
-    ) -> Iterator[Note]:
-        for n, (p, o) in enumerate(zip(new, origins, strict=True)):
-            if o.split and o.ref is not None and o.ref < len(old) and old[o.ref].refs:
-                if not p.refs:
-                    yield Note(n, edit_map.EVIDENCE_DROPPED, SOURCE_GONE, p.text)
 
     def codec(self) -> Codec:
         return Codec(read=self.read, write=self.write, marks=self.marks)
@@ -277,7 +270,7 @@ class _Cells:
     ):
         self.report, self.layout, self.outline = report, layout, outline
         self.numbered = report_layout.number(report, layout)
-        self.said = _Said(self.numbered)
+        self.said = _Said(self.numbered, (p.text for _, p in report_layout.paragraphs(report)))
         self.notes = report_share.notes(report, work.sources)
         self.labels = report_share.labels(layout)
         self.taken = report_edit.all_ids(report)
@@ -436,6 +429,69 @@ def final_report_layout(
         slots = _Cells(report, work, layout, outline).all()
         if len({s.key for s in slots}) != len(slots):  # 번호가 겹친 문서는 저장할 수도 없다
             return Layout(content={}, slots=(), readable=False)
-        return Layout(content=report.model_dump(mode="json"), slots=slots)
+        return Layout(content=report.model_dump(mode="json"), slots=slots, settle=_settled(report))
 
     return made
+
+
+# ── 칸을 모두 놓은 뒤 ───────────────────────────────────────
+def _settled(before: FinalReport) -> Settle:
+    """출처와 표시를 문서 전체에서 잇는다(다른 칸으로 옮긴 글도). 잇지 못한 것은 그 자리에
+    알린다."""
+
+    def settle(
+        content: dict[str, Any], texts: Mapping[str, tuple[str, str]]
+    ) -> tuple[dict[str, Any], dict[str, list[Note]]]:
+        try:
+            made, moves = report_edit.follow(before, report_edit.read(content))
+        except ValidationError:
+            return content, {}  # 저장 규칙이 까닭을 말한다
+        spots = _spots(made)
+        paragraphs = [p for _, p in report_layout.paragraphs(made)]
+        runs = {key for key, _ in spots.values()}
+        other = {key: t for key, t in texts.items() if key not in runs}
+        notes: dict[str, list[Note]] = {}
+        lost = [*moves.lost(paragraphs, other), *_rewritten(before, paragraphs)]
+        told: set[tuple[str, bool]] = set()
+        for x in lost:
+            key, index = spots.get(x.at, (x.at, 0))
+            if x.at not in spots and (key, True) in told:
+                continue  # 문단이 아닌 칸에는 한 번만
+            told.add((key, x.at not in spots))
+            code = edit_map.CHECK_DROPPED if x.check else edit_map.EVIDENCE_DROPPED
+            said = CHECK_GONE if x.check else SOURCE_GONE
+            said = said if x.at in spots else NOT_BODY
+            notes.setdefault(key, []).append(Note(index, code, said, x.text))
+        return made.model_dump(mode="json"), notes
+
+    return settle
+
+
+def _rewritten(before: FinalReport, made: Sequence[Paragraph]) -> Iterator[report_moves.Lost]:
+    """나눈 조각을 아주 다른 글로 바꾼 것 — 번호가 원래 문단에서 왔다(`_Run._id`)."""
+    was = {p.id: p for _, p in report_layout.paragraphs(before)}
+    for p in made:
+        old = was.get(p.id.rpartition("-")[0])
+        if p.id not in was and old is not None and old.refs and not p.refs:
+            yield report_moves.Lost(p.id, old.text, check=False)
+
+
+def _spots(report: FinalReport) -> dict[str, tuple[str, int]]:
+    """문단의 번호 → (칸의 이름, 그 칸의 몇째 문단). `_Cells` 가 붙인 이름과 같다."""
+    parts: list[tuple[str, Sequence[Block]]] = [
+        (f"summary.{key}", getattr(report.summary, key))
+        for key in type(report.summary).model_fields
+    ]
+    bodies = [(s.id, s.blocks) for c in report.chapters for s in c.sections]
+    bodies += [("practical", report.practical), *((a.id, a.blocks) for a in report.appendices)]
+    for home, blocks in bodies:
+        run: list[Block] = []
+        order = 0
+        for b in blocks:
+            if isinstance(b, Paragraph):
+                run.append(b)
+            else:
+                parts.append((f"{home}.{order}", run))
+                run, order = [], order + 1
+        parts.append((f"{home}.{order}", run))
+    return {p.id: (key, n) for key, items in parts for n, p in enumerate(items)}

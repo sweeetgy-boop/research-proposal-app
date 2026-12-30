@@ -16,6 +16,7 @@ from rra.domain.rules import edit_map, edit_slots, report_edit
 from rra.domain.rules.edit_report import (
     CHECK_GONE,
     MERGED,
+    NOT_BODY,
     SOURCE_GONE,
     final_report_layout,
 )
@@ -203,6 +204,88 @@ def test_merged_paragraphs_keep_both_sources_and_the_check():
     assert made[0]["refs"] == [ref(1), ref(2)] and made[0]["checks"] == [CHECK]
     assert [b["id"] for b in made[:2]] == ["p1", "p3"] and not done.notices
     assert guarded(done.content).model_dump(mode="json") == done.content
+
+
+def test_a_changed_sentence_in_a_merge_is_told_and_the_rest_keeps_its_source():
+    """낱말 하나를 고치며 합쳤다 — 남은 문장의 출처는 따라오고, 고친 문장의 표시는 알린다."""
+    now = cells(doc())["s2.0"].blocks
+    whole = f"{edit_map.plain(now[0].runs)} {SECOND.replace('여섯', '일곱')}"
+    done = edit({"s2.0": [p(whole, now[0].id)]})
+    made = section(done.content)[0]
+    assert (made["refs"], made["checks"]) == ([ref(1), ref(2)], [])
+    assert [(n.message, n.text) for n in done.notices] == [(CHECK_GONE, CHECK["text"])]
+    assert guarded(done.content).model_dump(mode="json") == done.content
+
+
+def test_a_single_sentence_changed_while_it_moves_is_told_twice():
+    def one(content):
+        section(content)[1]["text"] = CHECK["text"]
+
+    now = cells(doc(one))["s2.0"].blocks
+    said = CHECK["text"].replace("여섯", "일곱")
+    done = edit({"s2.0": [now[0]], "s2.1": [p(said), *cells(doc(one))["s2.1"].blocks]}, one)
+    assert {(n.cell, n.block, n.message) for n in done.notices} == {
+        ("s2.1", "n:1", CHECK_GONE), ("s2.1", "n:1", SOURCE_GONE),
+    }  # fmt: skip
+
+
+def test_a_paragraph_cut_and_put_in_another_cell_keeps_everything():
+    now = cells(doc())
+    said = texts(now["s2.0"])
+    done = edit({"s2.0": [now["s2.0"].blocks[2]], "a1.0": [p(said[0]), p(said[1], "n:2")]})
+    made = done.content["appendices"][0]["blocks"]
+    assert [b["text"] for b in made] == [FIRST, SECOND]  # 표를 가리키는 표식도 그대로
+    assert [b["refs"] for b in made] == [[ref(1)], [ref(2)]] and made[1]["checks"] == [CHECK]
+    assert "⚠" in done.cells["a1.0"][1].mark and not done.notices
+    assert guarded(done.content).model_dump(mode="json") == done.content
+
+
+def test_a_checked_sentence_dropped_while_the_rest_is_merged_is_told():
+    now = cells(doc())["s2.0"].blocks
+    whole = f"{edit_map.plain(now[0].runs)} {SECOND.split('. ')[1]}"
+    done = edit({"s2.0": [p(whole, now[0].id)]})
+    assert section(done.content)[0]["refs"] == [ref(1), ref(2)]
+    assert [(n.block, n.message) for n in done.notices] == [(now[0].id, CHECK_GONE)]
+
+
+def test_a_deleted_paragraph_like_its_edited_neighbour_has_nothing_to_tell():
+    """닮은 글은 전부터 그 자리에 있던 것이다 — 옮긴 흔적이 아니다."""
+
+    def alike(content):
+        section(content)[0]["text"] = SECOND.replace("여섯", "아홉")
+
+    now = cells(doc(alike))["s2.0"].blocks
+    said = edit_map.plain(now[0].runs) + " 덧붙인 말이다."
+    assert edit({"s2.0": [p(said, now[0].id)]}, alike).notices == []
+
+
+def test_a_sentence_moved_into_a_table_is_told():
+    now = cells(doc())
+    table = now["t1"].blocks[0]
+    rows = [r.model_copy(deep=True) for r in table.rows]
+    rows[2].cells["c2"] = SECOND
+    sent = {"s2.0": now["s2.0"].blocks[:1], "t1": [table.model_copy(update={"rows": rows})]}
+    done = edit(sent)
+    assert [(n.cell, n.message) for n in done.notices] == [("t1", NOT_BODY)]
+
+
+def test_a_paragraph_split_twice_gets_numbers_of_its_own():
+    now = cells(doc())["s2.0"].blocks
+    head, tail = SECOND.split(". ")
+    sent = [now[0], p(head + ".", now[1].id), p("장비 여섯 대를", "n:1", split_from=now[1].id),
+            p(tail, "n:2", split_from=now[1].id)]  # fmt: skip
+    made = section(edit({"s2.0": sent}).content)
+    assert [b["id"] for b in made[:4]] == ["p1", "p2", "p2-1", "p2-2"]
+
+
+def test_the_notice_points_at_the_paragraph_after_one_before_it_is_gone():
+    now = cells(doc())["s2.0"].blocks
+    done = edit({"s2.0": [p(SECOND.replace("여섯", "일곱"), now[1].id)]})
+    assert [(n.block, n.message) for n in done.notices] == [(now[1].id, CHECK_GONE)]
+
+
+def test_no_text_of_a_report_goes_to_the_ai_of_this_screen():
+    assert not any(c.allow.ai for c in cells(doc()).values() if c.editable)
 
 
 def test_words_already_there_do_not_bring_a_source():

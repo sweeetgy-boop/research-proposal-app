@@ -74,6 +74,9 @@ class Codec:
     marks: Callable[[Any], list[str]] = lambda raw: []
 
 
+Settle = Callable[
+    [dict[str, Any], Mapping[str, tuple[str, str]]], tuple[Any, Mapping[str, list[Note]]]
+]
 PLAIN = Codec(read=lambda raw: raw, write=lambda raw, value, origins: Written(value))
 
 
@@ -119,6 +122,9 @@ class Layout:
     # 되돌리기: 이전 버전에서 가져오는 내용의 이름들(None 이면 전부 — 저장 규칙이 고른다)
     carry: tuple[str, ...] | None = None
     own_ground: bool = False  # 되돌릴 글의 근거가 그 버전 안에 있다(출처 번호·원래 글)
+    # 고친 칸을 모두 놓은 뒤 칸 사이의 일을 맞춘다.
+    # (내용, 칸마다 (전, 뒤) 글) → (내용, 칸마다 알림)
+    settle: Settle | None = None
     same: tuple[str, ...] = ()  # 이 값이 다른 버전으로는 되돌리지 않는다
 
 
@@ -277,17 +283,27 @@ def apply(
             continue
         content = put(content, slot.path, written.raw)
         out[key] = _marked(blocks, slot.codec.marks(written.raw))
-        notices += [
-            EditNotice(
-                code=n.code,
-                cell=key,
-                block=blocks[n.index].id,
-                text=n.text[:200],
-                message=n.message,
-            )
-            for n in written.notes
-        ]
+        notices += _told(key, blocks, written.notes)
+    if out and layout.settle is not None:
+        texts = {k: (edit_map.text_of(now[k].blocks), edit_map.text_of(b)) for k, b in out.items()}
+        content, notes = layout.settle(dict(content), texts)
+        for key, blocks in out.items():
+            out[key] = _marked(blocks, slots[key].codec.marks(_raw(content, slots[key])))
+            notices += _told(key, blocks, notes.get(key, ()))
     return SlotsEdit(content=dict(content), cells=out, notices=notices)
+
+
+def _told(key: str, blocks: Sequence[EditBlock], notes: Sequence[Note]) -> list[EditNotice]:
+    return [
+        EditNotice(
+            code=n.code,
+            cell=key,
+            block=blocks[n.index].id if blocks else "",
+            text=n.text[:200],
+            message=n.message,
+        )
+        for n in notes
+    ]
 
 
 def _with_gaps(now: Sequence[EditBlock], sent: Sequence[EditBlock]) -> list[EditBlock]:
