@@ -34,6 +34,17 @@ class SheetGap(_Model):
     text: str
 
 
+class SheetField(_Model):
+    """분야 한 쪽의 머리. 글은 `content.field_pages` 의 같은 차례에 있다."""
+
+    field: str  # 설정의 id
+    number: int  # 1부터
+    label: str
+    page: int  # 쪽 번호
+    empty: str = ""  # 고른 소식이 없을 때만 — 찾지 않음·찾았지만 없음·연결하지 못함
+    searched: str = ""  # 찾아본 자료원 한 줄
+
+
 class PeriodicalSheet(_Model):
     kind: IssueKind
     masthead: str  # 제호
@@ -52,6 +63,10 @@ class PeriodicalSheet(_Model):
     lane_labels: dict[str, str] = Field(default_factory=dict)
     field_labels: dict[str, str] = Field(default_factory=dict)
     pages: dict[str, int] = Field(default_factory=dict)  # '한눈에' 줄의 id → 이어지는 쪽
+    layout: str = ""  # Issue.layout
+    fields: list[SheetField] = Field(default_factory=list)
+    see: dict[str, int] = Field(default_factory=dict)  # "lead"·"deep" → 쪽 번호
+    related: dict[str, str] = Field(default_factory=dict)  # 소식 id → "전기·차량"
     gaps: list[SheetGap] = Field(default_factory=list)
     sources: list[SheetSource] = Field(default_factory=list)
     meaning_heading: str = ""
