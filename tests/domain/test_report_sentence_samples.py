@@ -5,6 +5,8 @@
 
 `advice` 는 `good` 가운데 원문의 사실에서 끌어낸 제안이다 — 틀린 문장은 아니지만 원문에 없으므로
 "원문에는 없는 제안입니다" 가 늘 붙어야 한다. 옳은 문장의 표시는 이것을 뺀 것으로 센다.
+셈한 값도 같다 — 전에는 버리던 문장을 "자료의 숫자로 셈한 값입니다" 로 표시하고 남기므로
+`computed` 에 따로 센다. 둘을 더한 수는 ADR 에 적는다. set7 뒤의 묶음은 셈한 문장이 일부러 많다.
 
 **규칙만의 값이다.** 표시는 확실한 것과 의심으로 나뉜다. 의심은 견주는 AI(`report_compare`)가 같다고
 하면 보이지 않는다. 뜻을 읽어야 아는 것(일부↔전체, 말의 방향, 원문에 없는 대상)은 AI 에 넘겼으므로
@@ -30,21 +32,26 @@ CFG = WritingSettings()
 #          알림 없이 남은 틀린 문장의 위 끝)
 NOW = {
     "reviewer": (45, 3, 9, 4),
-    # 셈한 값 하나와 낱말이 겹치지 않는 문장 하나 — 버리던 옳은 문장을 이제 표시하고 남긴다
-    "set1": (60, 1, 14, 7),
-    "set2": (30, 2, 7, 13),
-    "set3": (30, 0, 7, 10),
-    "set4": (30, 1, 5, 14),
-    "set5": (30, 1, 6, 11),
-    "set6": (30, 0, 5, 20),
+    "set1": (60, 0, 14, 7),
+    "set2": (30, 1, 7, 13),
+    "set3": (30, 0, 7, 9),
+    "set4": (30, 1, 5, 13),
+    "set5": (30, 1, 6, 10),
+    "set6": (30, 0, 5, 19),
+    "set7": (39, 1, 8, 0),
+    "set8": (32, 0, 6, 1),
+    "set9": (29, 4, 8, 2),
+    # 규칙을 고정한 뒤에 쓴 묶음 — 처음 잰 값은 28
+    "set10": (29, 2, 8, 6),
 }
 
 
 class Rates(NamedTuple):
     good: int
     kept: int
-    sure: int  # 확실한 표시가 붙은 옳은 문장 (제안 제외)
+    sure: int  # 확실한 표시가 붙은 옳은 문장 (제안·셈한 값 제외)
     marked: int  # 의심까지
+    computed: int  # "자료의 숫자로 셈한 값" 이 붙은 옳은 문장 — 버리던 것을 표시하고 남긴다
     untold: int  # 제안인데 "원문에는 없는 제안" 이 붙지 않은 것
     bad: int
     quiet: int  # 알림 없이 남은 틀린 문장
@@ -65,7 +72,7 @@ def measure(name: str) -> Rates:
     quiet = [c for c in bad if set(c.kept) - {s for s, _ in c.checks}]
     advice = {rw._clean(t) for t in data["advice"]}
     found = [
-        ({d.code for _, ds in c.checks for d in ds}, any(d.sure for _, ds in c.checks for d in ds))
+        [d for _, ds in c.checks for d in ds]
         for c in kept
         if not advice & set(c.kept)
     ]
@@ -73,8 +80,9 @@ def measure(name: str) -> Rates:
     return Rates(
         len(good),
         len(kept),
-        sum(sure for _, sure in found),
-        sum(bool(codes) for codes, _ in found),
+        sum(any(d.sure for d in ds if d.code != "computed") for ds in found),
+        sum(any(d.code != "computed" for d in ds) for ds in found),
+        sum(any(d.code == "computed" for d in ds) for ds in found),
         len(advice) - sum(any(d.code == "advice" for _, ds in c.checks for d in ds) for c in told),
         len(bad),
         len(quiet),

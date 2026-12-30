@@ -1,6 +1,7 @@
 """쓴 문장을 원문과 한 번 더 견주기 (ADR 0137) — 확실한 표시는 지우지 않는다.
 
-AI 의 답을 받지 못하거나 상한에 닿으면 규칙의 표시만 남기고 그 사실을 알린다. 이미 쓴 글을 버리거나
+AI 의 답을 받지 못하거나 상한에 닿으면 규칙의 표시를 남기고, 견주지 못한 문장이 있는 문단마다
+"원문과 견주지 못했습니다" 를 한 번 표시하고, 장마다 그 사실을 알린다. 이미 쓴 글을 버리거나
 작업을 멈추지 않는다(멈춤은 그대로 위로 간다). 잇달아 답이 없으면
 그 작업의 남은 견주기는 묻지 않는다 — 장마다 기다림이 쌓이지 않게.
 """
@@ -50,6 +51,8 @@ class CompareReport:
         groups = rules.batches(items, self._cfg)
         asked = groups[: self._cfg.max_calls_per_chapter]
 
+        answered: set[int] = set()
+
         async def one(group: list[int]) -> int | None:
             """답하지 않은 문장의 수. 답을 아예 받지 못했으면 None."""
             async with gate:
@@ -58,10 +61,17 @@ class CompareReport:
                 found = await self._one([items[n] for n in group], budget)
             for k, doubts in (found or {}).items():
                 at, item = spots[group[k]]
+                answered.add(group[k])
                 out[at] = writing.settle(out[at], item.sentence, doubts, keep)
             return len(group) - len(found) if found is not None else None
 
         left = await together(one(g) for g in asked)
+        silent: dict[int, set[str]] = {}
+        for n, (at, item) in enumerate(spots):
+            if n not in answered:
+                silent.setdefault(at, set()).add(item.sentence)
+        for at, sentences in silent.items():
+            out[at] = writing.not_compared(out[at], sentences)
         if any(n is None for n in left) and budget.silent >= self._cfg.stop_after_silent:
             return out, [Missing(kind="text", reason=STOPPED, name=name, where=where)]
         if any(n is None for n in left):

@@ -47,3 +47,36 @@ def test_positions_and_shown_are_those_of_the_text():
 )
 def test_a_chosen_number_is_found_however_it_is_written(text, value):
     assert nc.has(text, value) and not nc.has(text, "9곳")
+
+
+# 수로 시작하는 것처럼 보이는 보통 낱말 — 단위 뒤에 다른 말이 이어진다
+_WORDS = [
+    *(
+        "세분화 백분율 열분해 만회하였다 만회를 구분 만족 백업 천장 일부 이상 삼각 사회 "
+        "오류 육안 칠판 구간 십자 열차 열화 한계 두께 세척 네트워크 만일 천명 백미 십분 "
+        "백신 일대 천연 세대 만년 오차 이층 삼면 사건 구조 팔각 "
+    ).split(),
+    *(
+        "두 일정,세 분류,열 분석,두 건물,세 개선,한 대안,네 번호,두 대비,열 배출,"
+        "열 회수,두 일을,세 분이,두 해석,한 층위,세 종단,두 배치,네 칸막이,열 개선,"
+        "두 명칭,세 회사,"
+    ).strip(",").split(","),
+]
+
+
+@pytest.mark.parametrize("word", _WORDS)
+def test_ordinary_words_are_not_numbers(word):
+    text = f"이번 {word} 때문이다."
+    assert nw.plain(text) == text and not nw.measures(text)
+
+
+@pytest.mark.parametrize(
+    ("said", "value", "unit"),
+    [("두 건", 2, "건"), ("세 차례", 3, "회"), ("열 명", 10, "명"), ("만 회", 10000, "회"),
+     ("백 명", 100, "명"), ("사십 건", 40, "건"), ("열두 대", 12, "대"), ("넉 달", 4, "month"),
+     ("스무 개", 20, "개"), ("2분 10초", 130, "time"), ("1년 6개월", 18, "month")],
+)  # fmt: skip
+@pytest.mark.parametrize("tail", ["", "이", "을", "이었다", "에서", "까지", "만"])
+def test_real_numbers_are_still_read(said, value, unit, tail):
+    [m] = nw.measures(f"막힘은 {said}{tail} 나왔다.")
+    assert (m.value, m.unit) == (value, unit) and m.shown == said
