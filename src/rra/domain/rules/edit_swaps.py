@@ -230,14 +230,9 @@ _WORDS = dict(zip("두 세 네 다섯 여섯 일곱 여덟 아홉 열".split(), 
 _SPELLED = re.compile(rf"(?<![가-힣])({'|'.join(_WORDS)})\s+([가-힣]{{1,8}})")
 
 
-_ONE = re.compile(r"(?<![가-힣])하나(?=[의를은가씩]|에|\s|[.,]|$)")
-
-
 def spelled(text: str) -> str:
     """단위 없이 센 말의 다른 표기 — "두 역" 이 있으면 "두 곳"·"2개 역" 도 있는 수다."""
     out: list[str] = []
-    if _ONE.search(text):  # "바퀴 하나의 값" = "바퀴 1개 값"
-        out += [f"{n} {u}" for u in ("개", "명", "대", "곳") for n in ("한", 1)]
     for m in _SPELLED.finditer(text):
         if edit_measures.measures(m[0]):
             continue
