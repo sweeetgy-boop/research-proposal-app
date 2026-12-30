@@ -182,13 +182,19 @@ test("주간 한 벌 — 자료 찾기부터 확정과 다시 고치기까지", 
   await clean(page);
   await shot(page, "05-고치기", false);
 
-  // 출처의 제목 — 바로 저장하고 쪽에 찍힌다
+  // 출처의 제목 — 말을 빼는 것만 된다. 바로 저장하고 쪽에 찍힌다
   await page.locator("summary", { hasText: "출처의 제목" }).click();
   const source = page.getByRole("list", { name: "출처의 제목" }).getByRole("listitem").first();
   const wasTitle = await source.getByRole("textbox").inputValue();
   await source.getByRole("textbox").fill(`${wasTitle} 고침`);
   await source.getByRole("button", { name: /^제목 고치기/ }).click();
-  await expect(pages.locator("body")).toContainText(`${wasTitle} 고침`);
+  await expect(source).toContainText("원래 제목에서 말을 빼는 것만 할 수 있습니다.");
+  const shorter = wasTitle.replace(" 제동", "");
+  expect(shorter).not.toBe(wasTitle);
+  await source.getByRole("textbox").fill(shorter);
+  await source.getByRole("button", { name: /^제목 고치기/ }).click();
+  await expect(source).toContainText(`빼기 전: ${wasTitle}`);
+  await expect(pages.locator("body")).toContainText(shorter);
 
   // 확인하지 않은 AI 제안이 확정을 막고, [고치러 가기]가 그 칸을 연다
   await step(page, /확정하고 발행/);
