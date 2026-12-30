@@ -896,9 +896,6 @@ class PeriodicalDesk:
         choices: list[WeekChoice] = []
         update: dict[str, Any] = {}
         wanted: list[tuple[Period, periods.Span]] = [(issue.period, issue.period)]
-        if issue.as_of:  # 달이 끝난 뒤에 다시 찾으면 기준 시각이 필요 없다
-            over = periods.ended(issue.period, self.today())
-            update["as_of"] = "" if over else self.clock()
         if issue.kind == "monthly":
             weeks = self.fixed_weeks(issue.period)
             items, lanes, made = month.collect(
@@ -915,8 +912,11 @@ class PeriodicalDesk:
                 spans = periods.weeks_of(issue.period)
                 wanted = [(w.whole, w) for w in spans if w.start in find]
         collected = len(items)
+        answered: set[date] = set()  # 자료원이 하나라도 답한 날들의 끝
         for period, span in wanted:
             new, found = await self._search(issue, period, span, items, run)
+            if any(set(x.asked) - {f.source for f in x.failed} for x in found):
+                answered.add(span.end)
             items += new
             lanes = month.add_lanes(lanes, found)
         keep = set(issue.picks) if issue.kind == "weekly" else texts.cited_items(issue.content)
@@ -929,11 +929,23 @@ class PeriodicalDesk:
             picks = month.picks(done, issue, collected, len(items), choices, self.settings)
             update["compared"] = compare.carried(done, weeks.values())
         update["picks"] = picks or flow.default_picks(done, self.settings)
+        if issue.as_of:
+            made_of = {m.issue for m in update.get("made_from", ())}
+            update["as_of"] = self._as_of_now(issue, answered, made_of)
         if issue.lead not in have:
             update["lead"] = ""
         saved = self._save(done, owner, **update)
         run.notices += self._lane_notices(saved.lanes)
         return f"자료 {len(saved.items)}건을 모았습니다." if saved.items else NOTHING_FOUND
+
+    def _as_of_now(self, issue: Issue, answered: set[date], made_of: set[str]) -> str:
+        """자료를 모은 뒤의 기준 시각. 달이 끝난 뒤에는 마지막 주까지 모았을 때만 지운다 — 그 주를
+        새로 찾아 답을 받았거나, 그 주의 확정한 주간호를 썼을 때."""
+        if not periods.ended(issue.period, self.today()):
+            return self.clock() if answered else issue.as_of
+        weeks = month.week_ids(issue.period)
+        last = {name for name, w in weeks.items() if w.end == issue.period.end}
+        return "" if issue.period.end in answered or last & made_of else issue.as_of
 
     async def _search(
         self,
