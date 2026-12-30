@@ -660,6 +660,23 @@ async def test_a_table_the_user_moved_or_changed_stays_so(env):
     assert env.report(did).chapters[2].status == "written"
 
 
+async def test_a_table_the_user_changed_in_place_is_not_put_back(env):
+    env.docs[b"t"] = TABLED
+    did = await written(env, b"t")
+
+    def change(content):
+        for b in content["chapters"][1]["sections"][0]["blocks"]:
+            if b["kind"] == "table":
+                b["rows"][1][1]["text"] = "42"
+
+    env.edit(did, change)
+    env.desk.write(ME, did, ["c2"])
+    assert (await env.done(did)).done == ["c2"]
+    [(home, found)] = tables(env.report(did))
+    assert home == "c2" and found.rows[1][1].text == "42" and found.refs
+    assert env.work(did).displaced == []
+
+
 async def test_a_table_that_loses_its_place_can_be_copied_out(env):
     env.docs[b"t"] = TABLED
     did = await written(env, b"t")

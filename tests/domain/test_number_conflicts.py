@@ -106,4 +106,5 @@ def test_a_number_keeps_its_id_when_sources_come_and_go():
     [one] = nc.find({"src1": a, "src2": b})
     many = nc.find({"src3": more[0], "src4": more[1], "src5": b, "src6": a})
     assert len(many) == 2 and len({c.id for c in many}) == 2
-    assert one.id in {c.id for c in many}
+    assert [c.id for c in many if c.item == one.item] == [one.id]
+    assert many[0].id != one.id  # 차례가 바뀌어도 같다
