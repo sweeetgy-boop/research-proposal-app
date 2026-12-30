@@ -130,6 +130,30 @@ test("마지막 글자를 쥔 채 멈춤 — 그대로 두고, 자동 저장은 
   await joined(page, ["처음 문장이다.앞한글"]);
 });
 
+test("서버가 다듬는 글(겹친 빈칸)을 쥔 채 자동 저장됨 — 남이 바꾼 글로 보지 않고, 끝나면 묻지 않고 그린다", async ({ page }) => {
+  await base(page, "처음 문장이다.");
+  const arrive = await reopened(page, proposal());
+  await boxOf(page, "method").click();
+  await lineEnd(page);
+  await tag(page, "method");
+  await page.keyboard.insertText(" 두  칸 ");
+  const ime = await Ime.on(page);
+  await ime.compose("ㅎ");
+  await ime.compose("하");
+  arrive();
+  await landed(page);
+  await expect.poll(async () => textsIn(await serverDoc(page, run), "method"), { timeout: 15_000 }).toEqual(["처음 문장이다. 두 칸 하"]);
+  await ime.commit("한");
+  await drawn(page, "method");
+  await expect(page.getByRole("dialog")).toBeHidden();
+  expect(await linesOf(page, "objective")).toEqual([LATE]);
+  await expect(cellOf(page, "objective").locator("[contenteditable=true]")).toHaveCount(1);
+  await ime.type("글");
+  await autosaved(page);
+  expect(textsIn(await serverDoc(page, run), "method")).toEqual(["처음 문장이다. 두 칸 한글"]);
+  await expect(page.getByTestId("editor-conflict")).toBeHidden();
+});
+
 test("조합 중 초점을 잃음 — 치던 글자는 그 칸에 남고, 옮겨 간 칸에서 이어 친다", async ({ page }) => {
   await base(page, "처음 문장이다.");
   const arrive = await reopened(page, proposal());

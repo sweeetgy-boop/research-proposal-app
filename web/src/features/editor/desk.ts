@@ -184,8 +184,10 @@ export class Desk {
     this.outdated = new Set(moved);
     this.statusChanged();
   }
-  /** 이 화면이 마지막으로 안 서버의 글 — 연 글에 이 화면의 저장이 넣은 것까지 */
+  /** 이 화면이 마지막으로 안 서버의 글 — 연 글에 이 화면의 저장이 넣은 것까지. 저장했어도 번호가 그대로면 서버의 글은 연 글 그대로다
+   *  (다듬으니 같은 글이었다) */
   known(): EditDoc {
+    if (this.session.version === this.doc.version && this.session.rev === this.doc.rev) return this.doc;
     return { ...this.doc, cells: this.doc.cells.map((c) => ({ ...c, blocks: [...(this.landed.get(c.key) ?? c.blocks)] })) };
   }
   /** 버전으로 저장하지 않은 내 글 전부 — 충돌에서 "내 글" */
@@ -305,11 +307,15 @@ export class Desk {
   }
 
   // ── 동작 ───────────────────────────────────────────
+  /** 되돌릴 차례인 칸이 있고, 옛 글이 되어 잠긴 칸이 아니다 */
+  private free(key: string | null): boolean {
+    return key !== null && !this.outdated.has(key);
+  }
   get canUndo(): boolean {
-    return this.undos.canUndo;
+    return this.free(this.undos.last);
   }
   get canRedo(): boolean {
-    return this.undos.canRedo;
+    return this.free(this.undos.next);
   }
   undo(): void {
     this.settled(() => this.travel("undo"), true);
@@ -318,7 +324,7 @@ export class Desk {
     this.settled(() => this.travel("redo"), true);
   }
   private travel(way: "undo" | "redo"): void {
-    if (this.shut || this.outdated.size) return;
+    if (!(way === "undo" ? this.canUndo : this.canRedo) || this.shut) return;
     const key = way === "undo" ? this.undos.undo() : this.undos.redo();
     const cell = key ? this.cells.get(key) : undefined;
     if (cell) {

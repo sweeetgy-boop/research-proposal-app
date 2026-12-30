@@ -70,7 +70,7 @@ describe("실행 취소 순서", () => {
     expect([u.undo(), u.undo(), u.undo()]).toEqual(["b", "a", null]);
     expect(u.redo()).toBe("a");
     u.push("c");
-    expect(u.canRedo).toBe(false);
+    expect([u.last, u.next]).toEqual(["c", null]);
     expect([u.undo(), u.undo()]).toEqual(["c", "a"]);
   });
   it("표 — 같은 칸을 이어 치면 한 묶음", () => {

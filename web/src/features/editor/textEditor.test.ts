@@ -1,7 +1,7 @@
 /** 글 칸의 편집기 — 나누기·합치기의 번호, 막은 꾸밈, 굵게 풀기, 실행 취소 순서 (ADR 0133). 한글 조합은 e2e(editor-ime.spec.ts). */
 import type { Block, Cell, Saved } from "./api";
-import { Desk, landIn, spotIn, type CellHandle } from "./desk";
-import { cellOf, docOf, para } from "./testing";
+import { Desk, GONE, landIn, spotIn, type CellHandle } from "./desk";
+import { cellOf, docOf, para, savedAs } from "./testing";
 import type { EditorView } from "@tiptap/pm/view";
 import { TextSelection } from "@tiptap/pm/state";
 import { createTextCell } from "./textEditor";
@@ -231,6 +231,15 @@ describe("한글 조합 중", () => {
       await pass(70);
       expect(came()).toBe(true);
     });
+    it("패널을 닫으면 곧 — 다시 조합할 때까지 기다리지 않는다", async () => {
+      const { desk, ask, came } = watch();
+      desk.setAside(true);
+      ask();
+      await pass(100);
+      desk.setAside(false);
+      await pass(0);
+      expect(came()).toBe(true);
+    });
     it("조합하지 않으면 바로", async () => {
       const { ask, came, desk } = watch();
       desk.setComposing(false); // 조합 없이 초점만 나갔다
@@ -270,9 +279,36 @@ describe("앞 화면에서 보낸 내 저장이 뒤늦게 닿았을 때(follow)"
     expect(made.session.rev).toBe(1);
     expect(made.session.working).toBe(true);
     expect(locks).toEqual({ method: false, other: true });
-    made.undo(); // 새로 그리면 실행 취소 기록이 없다 — 그 직전에 되돌려 어긋나지 않게
-    expect(undo).not.toHaveBeenCalled();
+    made.undo();
+    expect(undo).toHaveBeenCalledOnce(); // 옛 글이 되지 않은 칸은 그대로 되돌린다
     made.session.stop();
+  });
+  it("옛 글이 된 칸은 실행 취소도 AI 고친 글도 받지 않는다 — 단추도 꺼진다", async () => {
+    const { made, undo } = desk();
+    const replace = vi.fn(() => "");
+    made.add({ key: "other", read: () => [para("s3:other:0", "옛 글")], undo, redo: undo, focus: () => {}, lock: () => {}, spot: () => null, land: () => {}, replace } as CellHandle);
+    made.recorded("other");
+    expect(made.canUndo).toBe(true);
+    made.follow(two("방법", "늦게 닿은 글"));
+    expect(made.canUndo).toBe(false);
+    made.undo();
+    expect(undo).not.toHaveBeenCalled();
+    expect(await made.replace("other", [])).toContain("적용하지 않았습니다");
+    expect(replace).not.toHaveBeenCalled();
+    expect(await made.replace("method", [])).toBe(GONE); // 다른 칸은 그 칸이 답한다
+  });
+  it("내가 이미 저장한 글은 남이 바꾼 것으로 보지 않는다", async () => {
+    const sent = [para("s3:method:0", "x")];
+    for (const [rev, seen] of [[1, "x"], [0, "방법"]] as const) {
+      const made = new Desk(two("방법", "옛 글", 0), { ...never, autosave: () => Promise.resolve(savedAs({ rev })) }, "scr");
+      made.add({ key: "method", read: () => sent, lock: () => {} } as unknown as CellHandle);
+      made.changed("method");
+      await made.session.flush();
+      // rev 0 = 서버가 다듬으니 연 글과 같았다
+      made.follow(two(seen, "늦게 닿은 글", 2));
+      expect(made.session.rev).toBe(2);
+      made.session.stop();
+    }
   });
   it("고치던 칸이 바뀌었거나 새 버전이 생겼으면 잇지 않는다 — 부딪힌 것으로 알려 견주게 한다", () => {
     for (const server of [two("남의 방법", "옛 글"), { ...two("방법", "늦게 닿은 글"), version: 4 }]) {

@@ -29,8 +29,8 @@ const LEAVE_WAIT_MS = 4_000;
 const REOPEN_WAIT_MS = 15_000;
 /** 화면을 바꾸는 사이 내 자동 저장이 또 갔으면 다시 읽는 횟수 */
 const SHOW_TRIES = 3;
-/** 뒤늦게 닿은 저장을 이으려다 읽지 못했으면 다시 읽기까지 */
-const REJOIN_RETRY_MS = 3_000;
+/** 뒤늦게 닿은 저장을 이으려다 읽지 못했으면 다시 읽기까지 — 처음은 곧, 그 뒤로는 천천히 */
+const REJOIN_RETRY_MS = [500, 3_000] as const;
 
 interface Opened { doc: EditDoc; desk: Desk; pictures: Pictures; touched: readonly string[] }
 /** 무엇을 최신 글과 견주는가. old = 서버에 글만 남은 이전 글 */
@@ -39,6 +39,12 @@ interface Comparing { latest: EditDoc; mine: readonly MineCell[]; old: boolean }
 interface Lay { mine: readonly MineCell[]; keys: ReadonlySet<string>; seen: EditDoc; old: boolean }
 /** 되돌릴 수 없는 버리기 앞의 물음 */
 interface Asking { title: string; text: string; yes: string; go: () => void }
+
+/** `keys` 가운데 두 글 사이에 바뀐 칸이 있는가 */
+function moved(from: EditDoc, to: EditDoc, keys: ReadonlySet<string>): boolean {
+  const now = new Map(to.cells.map((c) => [c.key, c.blocks]));
+  return from.cells.some((c) => keys.has(c.key) && !sameContent(c.blocks, now.get(c.key) ?? []));
+}
 
 export default function EditorScreen() {
   const { docRef = "" } = useParams();
@@ -68,8 +74,7 @@ function Opening({ docRef }: { docRef: string }) {
    *  기다림 없이 한 번에 그린다(flushSync) — 그리는 사이에 친 글쇠가 사라진 칸으로 가지 않게 */
   const draw = React.useCallback((latest: EditDoc, pictures: Pictures, lay?: Lay) => {
     const old = desk.current;
-    const now = new Map(latest.cells.map((c) => [c.key, c.blocks]));
-    if (lay?.seen.cells.some((c) => lay.keys.has(c.key) && !sameContent(c.blocks, now.get(c.key) ?? []))) {
+    if (lay && moved(lay.seen, latest, lay.keys)) {
       old?.pause(false);
       toast("그 사이 고른 칸의 저장된 글이 또 바뀌었습니다. 다시 비교해 주십시오.", "info");
       setComparing({ latest, mine: lay.mine, old: lay.old });
@@ -130,12 +135,16 @@ function Opening({ docRef }: { docRef: string }) {
     if (!now) return;
     const { session } = now;
     const gone = () => !wanted() || desk.current !== now || now.retired;
-    await session.turn();
-    const server = await openDoc(docRef);
-    if (gone() || (server.version <= session.version && server.rev <= session.rev)) return;
-    now.follow(server);
-    for (;;) {
+    let behind = false;
+    for (let failed = 0; ; ) {
       try {
+        if (!behind) {
+          await session.turn();
+          const server = await openDoc(docRef);
+          if (gone() || (server.version <= session.version && server.rev <= session.rev)) return;
+          now.follow(server);
+          behind = true;
+        }
         await now.quiet();
         await session.turn();
         if (gone()) return;
@@ -143,10 +152,16 @@ function Opening({ docRef }: { docRef: string }) {
         const pictures = await loadPictures(latest);
         await now.quiet();
         if (gone()) return;
-        if (session.halted || !session.ahead(latest)) return draw(latest, pictures, { mine: now.moving(), keys: new Set(session.mine), seen: now.known(), old: false });
-      } catch {
-        if (gone()) return;
-        await new Promise((r) => setTimeout(r, REJOIN_RETRY_MS));
+        if (!session.halted && session.ahead(latest)) continue;
+        const mine = now.moving();
+        if (!session.latest(latest) && moved(now.known(), latest, session.mine)) {
+          session.clash();
+          return setComparing({ latest, mine, old: false });
+        }
+        return draw(latest, pictures, { mine, keys: new Set(session.mine), seen: latest, old: false });
+      } catch (e) {
+        if (gone() || (isApiError(e) && e.status === 404)) return;
+        await new Promise((r) => setTimeout(r, REJOIN_RETRY_MS[failed++ ? 1 : 0]));
       }
     }
   }, [docRef, draw]);

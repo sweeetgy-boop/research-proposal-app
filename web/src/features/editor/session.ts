@@ -116,6 +116,15 @@ export class EditSession {
     this.working = true;
     return true;
   }
+  /** 이 화면의 저장 뒤로 아무도 쓰지 않았다 — 서버의 글이 화면과 달라도 서버가 다듬은 내 글이다 */
+  latest(doc: { version: number; rev: number }): boolean {
+    return this.version === doc.version && this.rev === doc.rev;
+  }
+  /** 내가 고치던 칸이 서버에서도 바뀌었다 — 고를 때까지 멈추고 까닭을 보인다 */
+  clash(): void {
+    this.disarm();
+    if (this.status.kind !== "conflict") this.set({ kind: "conflict", conflict: null, detail: "" });
+  }
   private get sendable(): string[] {
     return [...this.dirty].filter((k) => !this.refused.has(k));
   }
