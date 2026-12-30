@@ -1405,7 +1405,7 @@ OCR 에도 있을 때만 확인, 나머지는 "[판독 확인 필요]" 표식·�
 에 url·page_url·image_type·status·unconfirmed_numbers) → `rra vision ingest`.
 캐시는 해시별(`data/korail_web/ocr/`, `vision_cache/`, 실패 포함 — 같은 해시는 다시 부르지 않는다), 기록
 `vision_log.jsonl`(hash·url·time·status·provider·model — 키·본문 없음). 공용 Gemini 제한기
-(`adapters/llm/rate_limiter.py`: provider 당 동시 4·분당 60·429 지수 백오프+Retry-After, 프로세스 내)는
+(`adapters/llm/rate_limiter.py`: provider 당 동시 4·분당 60·429 지수 백오프+Retry-After(멈춤은 모델마다, §4.48), 프로세스 내)는
 `build_llm`·`build_vision_reader` 가 같은 provider 에 같은 객체를 붙인다. 설정 `config/vision.yaml`, `llm.yaml stages.vision`·
 `providers.gemini.rate`. 측정 `rra vision sample`(종류별 30건 나란히 + 구조화 성공률·숫자 대조 통과율·장당 시간·호출 수).
 
@@ -1898,3 +1898,12 @@ DocumentTables=DB 본문) → `usecases/extract_facts.ExtractTableFacts` → `Ta
   AI 응답은 JSON 만·검색 집합 대조, 올린 HWPX 는 격리 자식 파서(보안 B), 한글 파일은 보안 F 재파싱. 문서 종류마다 저장 규칙(`ctx.add_doc_guard`) —
   공용 경로로 만들기 422, 앱이 정한 칸은 사람이 바꾸지 못한다. AI 글 검사: `invented_claims.invented` — 연구계획서·예상 성과·문서 다듬기·특허·발표자료·홍보문,
   `numbers.unsupported_numbers`(+`grounding`) — 타당성 검토서·연구동향보고서. 확정·서명·등급 칸은 서식의 `blank` 로 늘 빈칸.
+
+### 4.48 작업 수준에 따른 모델 이름표와 대신하기 (2026-12-30, ADR 0146)
+
+- 이름표 `light` 를 쓰는 단계: `figure_spec`·`slides`·`promo`·`refine`(`config/llm.yaml stages.<단계> {tier, backup_tier, wait, backup_wait}`). 그 밖은 main·fast 그대로.
+- 흐름: `composition.build_backup` 이 대신할 모델을 만들고 → `ArgonFirst`·`MakeFigures._ask` 가 자리(`model_turns.Seat`)를 light → main → 로컬로 놓고 → `take_turns` 가 넘길지 정한다.
+  기능의 `check(raw) → (값, 사유)` 가 유일한 입력이다. `(값, 사유)` 는 "보일 결과는 있지만 쓸 것이 없음" — 대신할 자리가 있을 때만 넘긴다.
+- 기록은 `meta.ai_model`(`domain/rules/ai_record`)·`Figure.spec_model`·로그 `rra.model_turns`. 화면과 공유받은 사람에게는 나가지 않는다. 주인의 응답에는 있다 — `GET /v1/docs/{id}` 의 `meta` 와 그림의 `spec_model`(종전처럼).
+- 어댑터: `max_tokens_factor`(추론 토큰 여유)·`cache_write`(Gemini 단계만, 거절되거나 까닭 모를 400 이면 한 번 빼고 다시 보냄).
+- 429: 동시 실행·분당 상한은 provider 가 함께 쓰고 멈춤은 모델마다(`RateLimiter.for_model`, 그림 모델도). `backup_tier` 가 있는 앞 자리는 429 이거나 멈춰 있으면 기다리지 않고 바로 main 에 넘긴다(`hand_over_on_429`).

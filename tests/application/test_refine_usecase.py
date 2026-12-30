@@ -73,10 +73,13 @@ class FakeProjects:
     def save_file(self, owner, doc_id, name, data):
         self.files[(doc_id, name)] = data
 
-    def save_doc(self, owner, doc_id, *, base_version, content):
+    def save_doc(self, owner, doc_id, *, base_version, content, meta=None):
         doc = self.docs[doc_id]
         assert base_version == doc.version
-        doc = doc.model_copy(update={"content": content, "version": doc.version + 1})
+        update = {"content": content, "version": doc.version + 1}
+        if meta is not None:
+            update["meta"] = dict(meta)
+        doc = doc.model_copy(update=update)
         self.docs[doc_id] = doc
         return Saved(doc)
 
@@ -201,3 +204,28 @@ async def test_no_model_and_redraft_clears_accepts(spec):
     doc = await desk.draft("u1", doc)  # 다시 받으면 '받아들임' 은 지운다
     decisions = desk.content(doc).decisions
     assert set(decisions) == {"tech_importance"}
+
+
+async def test_a_draft_with_nothing_usable_is_written_by_the_backup(spec):
+    """모든 문장이 규칙에 걸린 답은 대신할 모델에 묻고, 기록은 meta 에만 남긴다 (ADR 0146)."""
+    bad = ScriptLLM({"items": [{"key": "objective", "sentences": ["정확도 99%를 달성함."]}]})
+    good = ScriptLLM({"items": [{"key": "objective", "sentences": ["방법을 개발함."]}]})
+    desk, _ = desk_for(spec, bad)
+    desk.ask = ArgonFirst(
+        None,
+        bad,
+        argon_model="m-light",
+        tier="light",
+        backup=good,
+        backup_model="m-main",
+        backup_tier="main",
+    )
+    doc = await desk.draft("u1", await desk.upload("u1", b"PK\x03\x04x"))
+    draft = desk.content(doc).draft
+    assert draft.items["objective"].value == ["방법을 개발함."] and draft.model == "remote"
+    assert doc.meta["ai_model"] == {"tier": "main", "model": "m-main", "backup": True}
+    assert "made_by" not in doc.content["draft"]
+    # 대신할 모델이 없으면 종전처럼 사유가 붙은 결과를 그대로 보인다
+    desk.ask = ArgonFirst(None, bad)
+    alone = desk.content(await desk.draft("u1", doc)).draft
+    assert alone.status == "ok" and alone.dropped > 0 and not alone.items["objective"].value

@@ -15,7 +15,7 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -157,6 +157,8 @@ class AiOutcome(BaseModel):
     called: bool = True
     ok: bool = True
     reason: str | None = None
+    # 답을 낸 모델(이름표·대신했는지) — 내용에는 저장하지 않고 meta 로 옮긴다 (rules/ai_record)
+    made_by: dict[str, Any] | None = Field(default=None, exclude=True, repr=False)
 
 
 class SlidesContent(BaseModel):
