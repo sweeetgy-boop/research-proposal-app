@@ -42,6 +42,7 @@ class Doc:
     version: int = 1
     title: str = ""
     project_id: str = "p-aaaaaaaaaaaa"
+    meta: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -68,6 +69,7 @@ class FakeProjects:
             form_id=None,
             content=kwargs["content"],
             updated_at="",
+            meta=kwargs.get("meta") or {},
         )
 
     def save_doc(self, owner, doc_id, *, base_version, content):
@@ -237,3 +239,26 @@ async def test_save_and_pptx(forms):
     assert deck.notice == "초안 — 내용을 확인한 뒤 쓰십시오"
     with pytest.raises(rules.SlidesInputError):
         d.pptx(Doc("d-x", "report", None, {}, ""))
+
+
+async def test_who_wrote_is_kept_in_meta_not_in_the_content(forms):
+    """규칙에 모두 걸린 초안은 main 이 대신하고, 그 기록은 meta 에만 (ADR 0146)."""
+    projects = FakeProjects(
+        docs=[Doc("d-1", "research_plan", "bylaw_annex03", {"values": PLAN}, "2026-12-01")]
+    )
+    bad = answer({"cooperation": [("고장 탐지율 98% 달성", "cooperation-1")]})
+    good = answer({"cooperation": [("가상 전기처 협조", "cooperation-1")]})
+    d = desk(forms, projects, FakeProposalValues({}))
+    d.ask = ArgonFirst(
+        None,
+        FakeLLM([bad]),
+        argon_model="m-light",
+        tier="light",
+        backup=FakeLLM([good]),
+        backup_model="m-main",
+        backup_tier="main",
+    )
+    doc = await d.draft("staff-x", "p-aaaaaaaaaaaa", "kickoff")
+    assert doc.meta["ai_model"] == {"tier": "main", "model": "m-main", "backup": True}
+    assert "made_by" not in json.dumps(doc.content) and "m-main" not in json.dumps(doc.content)
+    assert rules.read_content(doc.content).ai.ok

@@ -298,3 +298,27 @@ async def test_edit_falls_back_to_the_draft_text_when_the_summary_is_closed():
     assert ok.doc.version == 2
     with pytest.raises(rules.PromoInputError, match="수치"):
         await desk.save_edit(OWNER, ok.doc, base_version=2, edits={"press": {"body": ["13곳."]}})
+
+
+async def test_who_wrote_is_kept_in_meta_and_replaced_on_redraft():
+    desk, *_ = make()
+
+    def split(light, main):
+        return ArgonFirst(
+            None,
+            light,
+            argon_model="m-light",
+            tier="light",
+            backup=main,
+            backup_model="m-main",
+            backup_tier="main",
+        )
+
+    desk.ask = split(FakeLLM(fail_at={0}), FakeLLM([GOOD]))
+    doc = await desk.create(OWNER, source_ref="alio:own-ok", kinds=["press"])
+    assert doc.meta["ai_model"] == {"tier": "main", "model": "m-main", "backup": True}
+    assert "m-main" not in str(doc.content)
+    desk.ask = split(FakeLLM([GOOD]), FakeLLM())
+    saved = await desk.redraft(OWNER, doc, base_version=doc.version)
+    assert saved.doc.meta["ai_model"] == {"tier": "light", "model": "m-light", "backup": False}
+    assert rules.read_source(saved.doc.meta).doc_id == "alio:own-ok"

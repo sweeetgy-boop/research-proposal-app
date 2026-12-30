@@ -81,6 +81,7 @@ from rra.domain.rules import doc_lock
 from rra.domain.rules import promo as rules
 from rra.domain.rules import promo_stages as stages
 from rra.domain.rules import report_phase as report_rules
+from rra.domain.rules.ai_record import with_ai_record
 from rra.domain.rules.llm_output import parse_object
 from rra.domain.rules.project_stage import stage_of
 from rra.domain.rules.trend_report import owner_principal
@@ -396,7 +397,7 @@ class PromoDesk:
                 kinds,
                 drafts,
                 DropCounts() if failed else last["drops"],
-                AiOutcome(ok=not failed, reason=result.reason),
+                AiOutcome(ok=not failed, reason=result.reason, made_by=result.made_by),
                 stage=stage,
             )
         drafts, drops = result.value
@@ -407,9 +408,8 @@ class PromoDesk:
             drops.total,
             caution,
         )  # 글은 남기지 않는다
-        return rules.new_content(
-            kinds, drafts, drops, AiOutcome(ok=True, reason=result.reason), stage=stage
-        )
+        ai = AiOutcome(ok=True, reason=result.reason, made_by=result.made_by)
+        return rules.new_content(kinds, drafts, drops, ai, stage=stage)
 
     async def _with_plan_terms(
         self,
@@ -509,7 +509,10 @@ class PromoDesk:
                 title=rules.doc_title(source.title, "final"),
                 project_id=project_id,
                 content=content.model_dump(mode="json"),
-                meta={**rules.source_meta(source), **rules.stage_meta_dump(meta)},
+                meta=with_ai_record(
+                    {**rules.source_meta(source), **rules.stage_meta_dump(meta)},
+                    content.ai.made_by,
+                ),
             )
         if source_ref:
             raise rules.PromoInputError(stages.SUMMARY_WITH_STAGE)
@@ -552,7 +555,10 @@ class PromoDesk:
             project_id=project.id,
             content=content.model_dump(mode="json"),
             meta=doc_lock.with_needs(
-                {**rules.source_meta(PromoSource(title=title)), **rules.stage_meta_dump(meta)},
+                with_ai_record(
+                    {**rules.source_meta(PromoSource(title=title)), **rules.stage_meta_dump(meta)},
+                    content.ai.made_by,
+                ),
                 CONFIRM_CAP,  # 과제 문서로 만든 홍보문은 모두 공개 확인 뒤에만 내려받는다
             ),
         )
@@ -611,7 +617,9 @@ class PromoDesk:
             doc.id,
             base_version=base_version,
             content=content.model_dump(mode="json"),
-            meta=rules.with_confirm({**(doc.meta or {}), **extra}, None),
+            meta=rules.with_confirm(
+                with_ai_record({**(doc.meta or {}), **extra}, content.ai.made_by), None
+            ),
         )
 
     async def edit_basis(self, owner: str, doc: Any) -> tuple[str, list[str]]:

@@ -216,7 +216,8 @@ class TechniqueSteps:
             picks = tech_rules.parse_picks(data, catalog, limit=slots, exclude=exclude)
             if picks is None:
                 return None, "schema"
-            return picks, None
+            # 고른 기법이 없음 = 쓸 것이 없는 답 — 대신할 모델이 있으면 한 번 더 묻는다
+            return picks, None if picks.picks else "empty"
 
         def correction(raw: str, reason: str | None) -> str:
             return (
