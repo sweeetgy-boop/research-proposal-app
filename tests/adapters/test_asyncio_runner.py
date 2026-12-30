@@ -56,6 +56,30 @@ async def test_failure_propagates_through_wait_and_clears():
     assert not runner.is_running("a")
 
 
+async def test_a_finished_job_makes_room_at_once():
+    """작업이 끝을 알리고 끝난 바로 그 차례 — 목록에서 빼는 콜백은 아직 돌지 않았다."""
+    runner, told, let = AsyncioTaskRunner(), asyncio.Event(), asyncio.Event()
+
+    async def first():
+        await asyncio.sleep(0)
+        told.set()  # 기다리던 쪽이 콜백보다 먼저 깨어난다
+
+    async def second():
+        await let.wait()
+        return "둘째"
+
+    runner.submit("a", first())
+    await told.wait()
+    assert "a" in runner._tasks  # 이 시험이 보려는 틈이 맞다
+    assert not runner.is_running("a") and len(runner) == 0
+    runner.submit("a", second())
+    await asyncio.sleep(0)  # 첫 작업의 늦은 콜백이 돈다 — 둘째를 목록에서 지우지 않는다
+    assert runner.is_running("a") and len(runner) == 1
+    waiting = asyncio.ensure_future(runner.wait("a"))
+    let.set()
+    assert await waiting == "둘째"
+
+
 def test_submit_outside_a_loop_is_an_error():
     runner = AsyncioTaskRunner()
 
