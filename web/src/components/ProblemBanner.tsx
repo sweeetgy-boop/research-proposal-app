@@ -2,6 +2,7 @@ import { TriangleAlert } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { isApiError } from "@/api/client";
+import { errorText } from "@/lib/netError";
 import { problemTitle } from "@/lib/problemTitle";
 import { LockedNotice } from "@/components/LockedNotice";
 import { lockedDetail } from "@/lib/lockedDoc";
@@ -28,7 +29,7 @@ export function ProblemBanner({
     detail = error.problem.detail;
   } else if (error instanceof Error) {
     title = "연결 오류";
-    detail = error.message === "Failed to fetch" ? "서버에 연결할 수 없습니다." : error.message;
+    detail = errorText(error);
   }
   return (
     <Alert variant="destructive" role="alert" className={className}>

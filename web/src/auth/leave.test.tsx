@@ -440,7 +440,8 @@ it("새로 열어도 남는 저장소는 sessionStorage 와 정해진 localStora
   const files = readdirSync(src, { recursive: true, encoding: "utf8" }).filter((f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f) && !f.startsWith("test/"));
   const using = (word: RegExp) => files.filter((f) => word.test(readFileSync(path.join(src, f), "utf8").replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, ""))).sort();
   expect(using(/\blocalStorage\b/)).toEqual(["app/menuCollapse.ts", "auth/leave.ts", "auth/session.ts", "components/ThemeToggle.tsx"]); // 메뉴 묶음 이름·테마·지금 로그인의 번호만 — 글은 두지 않는다
-  expect(using(/\bindexedDB\b|\bcaches\.|document\.cookie\b|serviceWorker\b|history\.(push|replace)State/)).toEqual([]);
+  expect(using(/\bindexedDB\b|\bcaches\.|document\.cookie\b|serviceWorker\b/)).toEqual([]);
+  expect(using(/history\.(push|replace)State/)).toEqual(["lib/useLeaveGuard.ts"]); // 같은 주소를 한 칸 더 쌓을 뿐 — 글을 싣지 않는다
   expect(using(/window\.name\b/)).toEqual(["auth/leave.ts"]); // 스스로 새로 연 시각만
 });
 
