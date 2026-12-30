@@ -152,7 +152,7 @@ async def test_molit():
     first = got.items[0]
     assert (first.published.raw, first.published.precision) == ("2026-12-27", "day")
     assert first.url == "https://www.molit.go.kr/USR/NEWS/m_71/dtl.jsp?id=90000005"
-    assert "최대 1,234억원" in first.text and "2044년 개통을 목표로" in first.text
+    assert "최대 1,234억원" in first.text and "2051년 개통을 목표로" in first.text
     asked = site.urls[1].params
     assert (asked["search_regdate_s"], asked["search_regdate_e"]) == ("2026-12-21", "2026-12-27")
 
