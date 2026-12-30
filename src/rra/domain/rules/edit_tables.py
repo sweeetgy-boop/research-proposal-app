@@ -47,6 +47,14 @@ LayoutOf = Callable[[WorkDoc], Layout]
 NO_SENTENCES = (
     "출처가 확인된 문장이 없는 구획입니다. 연구동향보고서 화면에서 출처를 골라 적을 수 있습니다."
 )
+NO_SOURCE_HERE = (
+    "이 화면에서는 출처를 새로 달 수 없습니다 — 이전 버전으로 되돌리거나 연구동향보고서 화면에서 "
+    "문장과 출처를 고르십시오. 이 칸의 글을 지우면 다른 칸의 고침은 저장됩니다."
+)
+EMPTIED = (
+    "비어 있는 구획이 있습니다 — {titles}. 여기에 새로 쓴 글은 출처가 없어 저장되지 않습니다. "
+    "이전 버전으로 되돌리거나 연구동향보고서 화면에서 고르십시오."
+)
 FROM_MATERIALS = "검색 결과와 과제에서 앱이 가져온 칸이라 볼 수만 있습니다."
 CHECKED_AGAIN = "저장할 때마다 앱이 다시 점검하는 칸입니다."
 NO_PATENT_ROWS = "대비할 선행 특허가 없습니다."
@@ -151,6 +159,7 @@ def trend_layout(doc: WorkDoc) -> Layout:
     shown = trend.hwpx_values(content, catalog)
     parts = {s.key: s for s in content.sections}
     slots: list[Slot] = []
+    emptied: list[str] = []
     for section in trend.REPORT_FORM.sections:
         part = parts.get(section.key)  # type: ignore[call-overload]
         if part is None:
@@ -158,6 +167,8 @@ def trend_layout(doc: WorkDoc) -> Layout:
         elif not part.sentences and not _emptied(content, part):
             slots.append(_fixed(section, shown[section.key], NO_SENTENCES))
         else:
+            if not part.sentences:
+                emptied.append(section.title)
             slots.append(
                 Slot(
                     section,
@@ -165,6 +176,7 @@ def trend_layout(doc: WorkDoc) -> Layout:
                     codec=SOURCED,
                     clean=lambda _, text: trend.clean_text(text),
                     empty=_when_empty(content, section.key),
+                    refused=NO_SOURCE_HERE,
                 )
             )
     return Layout(
@@ -172,6 +184,7 @@ def trend_layout(doc: WorkDoc) -> Layout:
         slots=tuple(slots),
         carry=("sections", "sources"),
         own_ground=True,
+        notices=(EMPTIED.format(titles=", ".join(emptied)),) if emptied else (),
     )
 
 

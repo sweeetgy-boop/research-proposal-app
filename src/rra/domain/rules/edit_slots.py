@@ -9,7 +9,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -93,6 +93,7 @@ class Slot:
     ai: bool = True  # 문단을 AI 로 고칠 수 있는가
     cleaned: str = edit_map.CLEANED_MESSAGE  # `clean` 이 글을 지웠을 때의 알림
     hint: str = ""  # 저장 규칙이 글을 바꿔 버려 저장하지 않을 때의 안내
+    refused: str = ""  # 저장 규칙이 이 칸의 글을 거절했을 때 덧붙일 말 — 이 화면에서 할 수 있는 일
 
 
 @dataclass(frozen=True)
@@ -102,10 +103,19 @@ class Layout:
     content: Mapping[str, Any]
     slots: tuple[Slot, ...]
     readable: bool = True
+    notices: tuple[str, ...] = ()  # 문서를 열 때 위에 보일 안내
     # 되돌리기: 이전 버전에서 가져오는 내용의 이름들(None 이면 전부 — 저장 규칙이 고른다)
     carry: tuple[str, ...] | None = None
     own_ground: bool = False  # 되돌릴 글의 근거가 그 버전 안에 있다(출처 번호·원래 글)
     same: tuple[str, ...] = ()  # 이 값이 다른 버전으로는 되돌리지 않는다
+
+
+def advice(layout: Layout, keys: Collection[str], message: str) -> str:
+    """거절 문구가 가리키는 고친 칸의 덧붙일 말 — 문구에 칸 이름이 없으면 덧붙이지 않는다."""
+    for slot in layout.slots:
+        if slot.refused and slot.section.key in keys and f"'{slot.section.title}'" in message:
+            return slot.refused
+    return ""
 
 
 # ── 자리 ──────────────────────────────────────────────────

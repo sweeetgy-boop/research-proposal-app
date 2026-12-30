@@ -23,7 +23,13 @@ from rra.application.ports.editable_doc import (
     Outside,
 )
 from rra.application.ports.run_store import DocNotFound
-from rra.domain.models.edit_doc import EditBlock, EditCell, EditDoc, EditorSettings
+from rra.domain.models.edit_doc import (
+    EditBlock,
+    EditCell,
+    EditDoc,
+    EditNotice,
+    EditorSettings,
+)
 from rra.domain.models.project import WorkDoc, kind_label
 from rra.domain.rules import edit_cells, edit_map, edit_slots
 from rra.domain.rules.edit_slots import Layout
@@ -76,6 +82,7 @@ class FormDocEditor:
                 saved_at=doc.updated_at,
                 editable=layout.readable,
                 reason="" if layout.readable else edit_cells.UNREADABLE_DOC,
+                notices=[EditNotice(code="layout_note", message=m) for m in layout.notices],
                 cells=self._cells(doc, layout),
             ),
             raw=doc,
@@ -116,7 +123,12 @@ class FormDocEditor:
         note: str = "",  # noqa: ARG002 — 작업 문서의 버전에는 메모 칸이 없다
         guard: ContentGuard | None = None,
     ) -> int:
-        checked = self._checked(base.raw, change.payload, guard)
+        try:
+            checked = self._checked(base.raw, change.payload, guard)
+        except EditRefused as exc:
+            layout = self.profiles[base.doc.kind](base.raw)
+            more = edit_slots.advice(layout, change.cells, str(exc))
+            raise EditRefused(f"{exc} {more}".rstrip()) from None
         altered = self._differs(self.show(base, change).cells, base.raw, checked)
         if altered:
             slots = self.profiles[base.doc.kind](base.raw).slots

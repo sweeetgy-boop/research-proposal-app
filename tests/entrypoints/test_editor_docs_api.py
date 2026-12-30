@@ -630,6 +630,32 @@ async def test_an_emptied_section_is_not_locked(c):
     assert r.status_code == 422 and "출처 번호가 없는 문장" in r.json()["detail"]
 
 
+async def test_an_emptied_section_says_where_to_fill_it_and_what_it_holds_back(c):
+    """비운 구획에 쓴 글은 [저장]을 막는다 — 어느 칸 때문인지, 어디서 고치는지 말한다."""
+    h = await staff(c)
+    ref = await make(c, h, "trend_report")
+    doc = await opened(c, h, ref)
+    assert doc["notices"] == []
+    assert (await post(c, h, ref, body(doc, {"domestic": []}))).status_code == 200
+    doc = await opened(c, h, ref)
+    title = cell(doc, "domestic")["title"]
+    assert [title in n["message"] for n in doc["notices"]] == [True]
+    assert "이전 버전으로 되돌리거나 연구동향보고서 화면에서" in doc["notices"][0]["message"]
+    other = cell(doc, "summary")["blocks"]
+    other[0]["runs"] = [{"text": "다른 칸을 고쳤다.", "bold": False}]
+    both = {"domestic": [para("출처를 모르는 글이다.")], "summary": other}
+    r = await c.put(f"/v1/editor/{ref}/working", json=body(doc, both), headers=h)
+    assert r.status_code == 200, r.text  # 자동 저장은 두 칸 다
+    now = await opened(c, h, ref)
+    r = await post(c, h, ref, body(now, {}))
+    assert r.status_code == 422
+    said_ = r.json()["detail"]
+    assert f"'{title}'" in said_ and "연구동향보고서 화면에서" in said_ and "지우면" in said_
+    r = await post(c, h, ref, body(now, {"domestic": []}))  # 그 칸을 비우면 다른 칸이 저장된다
+    assert r.status_code == 200 and r.json()["saved"], r.text
+    assert texts(cell(await opened(c, h, ref), "summary"))[0] == "다른 칸을 고쳤다."
+
+
 # ── 청구항 ────────────────────────────────────────────────
 async def test_claims_keep_their_reference_and_say_when_numbers_move(c):
     h = await staff(c)
