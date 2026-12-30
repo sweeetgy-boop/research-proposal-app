@@ -8,6 +8,6 @@ export const cellOf = (key: string, blocks: Block[], over: Partial<Cell> = {}): 
 });
 export const docOf = (cells: Cell[], over: Partial<EditDoc> = {}): EditDoc => ({
   ref: "r1", kind: "proposal", kind_label: "제안서", title: "지어낸 과제", version: 3, rev: 0, saved_at: "2026-12-30T10:00:00+09:00",
-  editable: true, reason: "", notices: [], working: null, leftover: [], cells, ...over,
+  editable: true, ai: true, reason: "", notices: [], working: null, leftover: [], cells, ...over,
 });
 export const savedAs = (over: Partial<Saved> = {}): Saved => ({ version: 3, rev: 1, saved: true, late: false, saved_at: "2026-12-30T10:01:00+09:00", rebased: false, id_map: {}, notices: [], ...over });

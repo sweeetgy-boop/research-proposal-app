@@ -25,7 +25,7 @@
   "version": 3,
   "rev": 7,
   "saved_at": "2026-12-30T10:12:00+09:00",
-  "editable": true, "reason": "",
+  "editable": true, "ai": false, "reason": "",
   "notices": [],
   "working": {"saved_at": "2026-12-30T10:15:00+09:00", "cells": ["objective"]},
   "leftover": [],
@@ -78,6 +78,7 @@
 
 `state` 와 화면에 그대로 보일 `reason`. 서식 등록(`config/forms`)·렌더 설정·기존 저장 규칙의 상수에서 판정한다 — 화면에 목록을 두지 않는다.
 
+| `notes` | 직접 적은 요청 가운데 따르지 않은 것(없는 수·출처·내세우는 말, 완료로 바꾸기)과 부탁한 길이와의 차이. 한 줄씩 그대로 보인다 |
 | `state` | 뜻 | `reason` 의 예 |
 |---|---|---|
 | `editable` | 고칠 수 있다 | (빈 글) |
@@ -215,7 +216,7 @@
 - AI 고치기: 9절. 저장하지 않는다 — 화면에 적용한 글은 위 자동 저장으로 온다.
 - 다른 문서: 10절. 작업 문서가 아닌 것(새 저장 방식)만 `EditableDocPort` 구현을 더하고 포트 시험(`tests/application/test_editable_doc_port.py`)에 한 줄을 넣는다.
 
-## 9. 고른 문단을 AI 로 고치기 (ADR 0134)
+## 9. 고른 문단을 AI 로 고치기 (ADR 0134·0145)
 
 **아무것도 저장하지 않는다.** 후보와 차이만 준다. 자기 문서만(공유받은 사람은 404). 화면을 떠나거나 [취소]하면 요청을 끊는다 — 서버가 AI 호출을 멈춘다(499). 공용 계정의 AI 사용량으로 센다.
 
@@ -241,11 +242,12 @@
 응답 200:
 
 ```json
-{"cell": "method", "action": "official", "status": "ok", "message": "",
+{"cell": "method", "action": "official", "status": "ok", "message": "", "notes": [],
  "changes": [{"id": "s3:method:0", "state": "changed", "before": "점검 체계를 구축한다. 역 두 곳에서 해 본다.",
    "blocks": [{"kind": "paragraph", "id": "s3:method:0", "from": null, "locked": false, "runs": [{"text": "점검 체계를 구축한다.", "bold": false}]}],
    "diff": [{"op": "same", "text": "점검 체계를 구축한다."}, {"op": "del", "text": " 역 두 곳에서 해 본다."}],
-   "notices": [{"code": "number_lost", "message": "원래 글에 있던 수가 없어졌습니다.", "items": ["두 곳"]}],
+   "notices": [{"code": "number_lost", "message": "원래 글에 있던 수가 없어졌습니다.", "items": ["두 곳"],
+     "spots": [{"before": "역 두 곳에서 해 본다.", "after": ""}]}],
    "dropped": [{"text": "역 5곳에서 시험한다.", "reason": "number", "message": "원래 글에 없는 수가 들어 있습니다."}]}]}
 ```
 
@@ -255,8 +257,10 @@
 | `state` | `changed` · `same` 고칠 것이 없었다 · `kept` 원래 글을 둔다 |
 | `blocks` | 그 자리에 들어갈 문단들. 첫 문단이 원래 번호를 잇고, 나뉜 나머지는 새 번호 + `from`. 저장할 때 그대로 보낸다. `changed` 가 아니면 보낸 문단 그대로 |
 | `diff` | 낱말 단위. `same`+`del` 을 이으면 `before`, `same`+`add` 를 이으면 고친 글(문단 사이는 줄바꿈). 화면은 다시 셈하지 않는다 |
-| `notices` | 적용하기 전에 볼 것. 막지 않는다. `message` 와 `items` 를 보인다(`code` 는 보이지 않는다) |
-| `dropped` | 받아들이지 않고 뺀 문장과 까닭. 지어낸 수·이름·출처, 바뀐 단위, 뒤집힌 이상·이하와 반대말, 계획을 실적으로 쓴 것, 끝이 잘린 문장. `message` 를 보인다(`reason` 은 보이지 않는다) |
+| `notices` | 적용하기 전에 볼 것. 막지 않는다. `message`·`items` 와 `spots`(원래 글과 고친 글의 자리 — 한쪽에만 있으면 다른 쪽은 빈 글)를 보인다(`code` 는 보이지 않는다) |
+| `dropped` | 받아들이지 않고 뺀 문장과 까닭. 허용 글 어디에도 없는 수·기관·출처·사람 이름(법령·제품 이름, 인터넷 주소 포함)과 글이 아닌 것뿐이다. 그 밖의 다름은 버리지 않고 `notices` 로 알린다. `message` 를 보인다(`reason` 은 보이지 않는다) |
+
+`notices` 는 두 갈래다. 수·단위·짝·부정·조건·계획과 실적·기관·출처가 다른 것 가운데 규칙이 알아보는 꼴은 늘 보인다. 말투와 표현이 달라졌을 뿐인 의심은 견주는 AI(`stages.editor_compare`)가 다르다고 한 문장에서만 보인다. 그 AI 가 답하지 않으면 의심을 모두 보이고 견주지 못했다고 적는다.
 
 오류는 5절과 같다: 404 · 409 `edit_locked`·`edit_conflict`·`doc_locked` · 422 `cell_not_editable`·`edit_rejected`. AI 의 실패는 오류가 아니라 `status: failed` 다.
 

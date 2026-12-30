@@ -509,7 +509,10 @@ name = "rewrite rules are pure text checks — no I/O, no clock, no AI"
 type = "forbidden"
 source_modules = ["rra.domain.models.edit_rewrite", "rra.domain.rules.edit_rewrite",
                   "rra.domain.rules.edit_words", "rra.domain.rules.edit_measures",
-                  "rra.domain.rules.edit_tense", "rra.domain.rules.edit_meaning"]
+                  "rra.domain.rules.edit_tense", "rra.domain.rules.edit_meaning",
+                  "rra.domain.rules.edit_marks", "rra.domain.rules.edit_compare",
+                  "rra.domain.rules.edit_asks", "rra.domain.rules.edit_names",
+                  "rra.domain.rules.edit_swaps"]
 forbidden_modules = ["os", "shutil", "tempfile", "yaml", "json", "random", "secrets", "time",
                      "datetime", "logging", "httpx"]
 allow_indirect_imports = true
@@ -557,6 +560,30 @@ type = "forbidden"
 source_modules = ["rra.adapters.periodicals"]
 forbidden_modules = ["rra.adapters.llm", "rra.adapters.figures", "rra.adapters.rendering",
                      "rra.adapters.sources", "httpx", "PIL"]
+
+# 견주는 AI(ADR 0145): 고치는 유스케이스는 포트만 알고, 견주는 유스케이스는 문서를 모른다.
+[[tool.importlinter.contracts]]
+name = "rewrite and compare use cases meet only at the port"
+type = "forbidden"
+source_modules = ["rra.application.usecases.rewrite_passage"]
+forbidden_modules = ["rra.application.usecases.compare_sentences",
+                     "rra.application.usecases.compare_report"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "sentence compare knows only the ask port — no document, no store, no other use case"
+type = "forbidden"
+source_modules = ["rra.application.usecases.compare_sentences",
+                  "rra.application.ports.sentence_compare"]
+forbidden_modules = ["rra.application.usecases.compare_report",
+                     "rra.application.usecases.rewrite_passage",
+                     "rra.application.usecases.edit_document",
+                     "rra.application.usecases.report_calls",
+                     "rra.application.services", "rra.application.ports.editable_doc",
+                     "rra.application.ports.repository", "rra.application.ports.run_store",
+                     "rra.application.ports.source_store", "rra.application.ports.llm",
+                     "rra.domain.models.run", "rra.domain.models.project", "os", "shutil",
+                     "tempfile", "yaml", "time", "secrets", "httpx"]
 allow_indirect_imports = true
 
 [tool.bandit]

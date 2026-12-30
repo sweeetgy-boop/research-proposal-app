@@ -299,6 +299,31 @@ describe("차례와 떠나기", () => {
     expect(s.catchUp({ version: 3, rev: 9 })).toBe(false);
     expect(s.rev).toBe(6);
   });
+  it("latest — 이 화면의 저장 뒤로 아무도 쓰지 않았을 때만 참이다", async () => {
+    const { s, write } = setup();
+    write("a", "글");
+    await pass(IDLE_MS); // rev 6
+    expect(s.latest({ version: 3, rev: 6 })).toBe(true);
+    expect(s.latest({ version: 3, rev: 5 })).toBe(false);
+    expect(s.latest({ version: 3, rev: 7 })).toBe(false);
+    expect(s.latest({ version: 4, rev: 6 })).toBe(false);
+  });
+  it("clash — 잡아 둔 자동 저장까지 멈추고 고를 때까지 보내지 않는다. 이미 부딪힌 까닭은 지우지 않는다", async () => {
+    const { s, sent, write } = setup([problem(409, "edit_conflict", { conflict: { version: 4, rev: 0, cells: [] } })]);
+    write("a", "글");
+    s.clash();
+    await pass(LONGEST_MS);
+    expect(sent).toHaveLength(0);
+    expect(s.status).toEqual({ kind: "conflict", conflict: null, detail: "" });
+    expect(s.unsent).toBe(true);
+    const other = setup([problem(409, "edit_conflict", { conflict: { version: 4, rev: 0, cells: [] } })]);
+    other.write("a", "글");
+    await pass(IDLE_MS);
+    const was = other.s.status;
+    expect(was).toMatchObject({ kind: "conflict", conflict: { version: 4 } });
+    other.s.clash();
+    expect(other.s.status).toBe(was);
+  });
   it("화면을 떠나면 앞의 요청이 끝난 뒤 남은 글을 보낸다 — 떠나는 때의 글로", async () => {
     const slow = held();
     const { s, write, sent } = setup([slow.reply]);
