@@ -95,6 +95,11 @@ class InMemoryProjectDocs:
         found = self._pd()["versions"].get(self._doc_key(user, doc_id), {}).get(version)
         return found.model_copy(deep=True) if found is not None else None
 
+    def drop_doc_version(self, user: str, doc_id: str, version: int) -> None:
+        key = self._doc_key(user, doc_id)
+        if self._pd()["docs"][key].version != version:
+            self._pd()["versions"].get(key, {}).pop(version, None)
+
     def delete_doc(self, user: str, doc_id: str) -> None:
         key = self._doc_key(user, doc_id)
         table = self._pd()

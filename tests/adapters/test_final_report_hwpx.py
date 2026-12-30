@@ -14,7 +14,7 @@ from PIL import Image
 
 from rra.adapters.parsing.source_reader import SandboxSourceReader
 from rra.adapters.rendering import _report_package as package
-from rra.adapters.rendering import _report_table
+from rra.adapters.rendering import _report_table, _report_xml
 from rra.adapters.rendering.final_report_hwpx import FinalReportHwpxRenderer
 from rra.application.ports.renderer import RenderRejected
 from rra.domain.models.final_report import (
@@ -820,3 +820,18 @@ async def test_reader_gets_back_every_text_table_figure_and_number(made):
 
 def test_picture_helper_is_deterministic():
     assert picture(1) == picture(1)
+
+
+def test_every_row_of_a_table_too_wide_to_draw_is_written(cfg):
+    columns = cfg.tables.max_columns + 1
+    rows = [[ReportCell(text=f"{row}{n}") for n in range(columns)] for row in "가나"]
+    rows[1][0] = ReportCell(text="두 줄\n글")
+    file, told = render(cfg, report_of(TableBlock(id="t1", title="넓음", rows=rows)))
+    lines = [words(p) for p in file.all("p") if " | " in words(p)]
+    assert len(lines) == 2 and lines[1].startswith("두 줄 글 | 나1 | ")
+    assert lines[1].endswith(f"나{columns - 1}") and "table_too_wide" in told
+
+
+def test_very_long_text_is_not_cut():
+    text = "가\x00\t나\x0b" * 60_000
+    assert _report_xml.clean(text) == "가 나\n" * 60_000

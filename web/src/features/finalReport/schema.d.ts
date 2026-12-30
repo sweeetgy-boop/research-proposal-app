@@ -1,4 +1,4 @@
-/** 만든 파일 — 고치지 않는다. `npm run gen:final-report` (scripts/final_report_schema.py) · 명세 6f71a9b62b751a6b */
+/** 만든 파일 — 고치지 않는다. `npm run gen:final-report` (scripts/final_report_schema.py) · 명세 9b2dcd3365b7e7e9 */
 export type paths = Record<string, never>;
 export type webhooks = Record<string, never>;
 export interface components {
@@ -170,6 +170,10 @@ export interface components {
         NumberConflict: {
             /** @default null */
             chosen?: string | null;
+            /** @default false */
+            cleared?: boolean;
+            /** @default false */
+            hidden?: boolean;
             id: string;
             item: string;
             sides?: components["schemas"]["NumberSide"][];

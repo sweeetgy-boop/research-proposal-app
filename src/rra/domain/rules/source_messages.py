@@ -93,6 +93,11 @@ def issue(code: str, *, pages: Sequence[int] = (), count: int = 0) -> str:
             f"글자가 그림으로 들어 있어 읽을 수 없는 쪽이 있습니다({where}쪽). 그 쪽의 글은 옮기지 "
             "못했습니다. 원본을 확인해 주십시오."
         )
+    if code == "no_body":
+        return (
+            "본문에서 글자를 찾지 못했습니다. 그림만 옮길 수 있습니다 — 글이 그림으로 들어 있는 "
+            "파일이면 글자가 있는 파일로 다시 올려 주십시오."
+        )
     if code == "truncated":
         return "글이 너무 많아 뒷부분을 읽지 못했습니다. 나누어 올려 주십시오."
     if code == "tables_skipped":

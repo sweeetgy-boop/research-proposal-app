@@ -252,6 +252,13 @@ class OutlineSettings(_Config):
     intro_title: str = "서론"
     intro_sections: tuple[str, ...] = ("연구목적 및 배경", "연구내용 및 범위", "연구수행 방법")
     conclusion_title: str = "결론"
+    conclusion_section: str = "요약 및 결론"  # 결론에 쓸 자료가 없을 때 두는 절
+    appendix_title: str = "부록"  # 자료의 부록에 이름이 없을 때
+    # 자료의 장 이름 — 이것이면 새 보고서의 서론·결론으로 모은다
+    intro_titles: tuple[str, ...] = ()
+    conclusion_titles: tuple[str, ...] = ()
+    # 서론의 절마다, 자료의 절 제목에 이 말이 있으면 그 절로 (intro_sections 와 같은 차례)
+    intro_hints: tuple[tuple[str, ...], ...] = ()
     max_chapters: int = Field(default=20, ge=2, le=100)
     max_sections: int = Field(default=60, ge=1, le=500)  # 장 하나
     max_title_chars: int = Field(default=120, ge=10, le=500)
@@ -267,15 +274,33 @@ class WritingSettings(_Config):
     chunk_chars: int = Field(default=7000, ge=500)  # 호출 하나에 보내는 자료 글
     max_calls_per_section: int = Field(default=12, ge=1)  # 절 하나의 묶음 수. 넘으면 자르고 알린다
     max_calls: int = Field(default=400, ge=1)  # 보고서 한 번 쓰는 데
+    stop_after_silent: int = Field(default=2, ge=1)  # AI 가 잇달아 답하지 않으면 멈출 장·문단의 수
     concurrency: int = Field(default=3, ge=1, le=16)  # 장 안에서 동시에 쓰는 묶음
     max_paragraphs: int = Field(default=12, ge=1)  # 답 하나의 문단 수
+    max_summary_sentences: int = Field(default=15, ge=1)  # 요약문 한 칸의 문장 수
+    swap_passages: int = Field(default=4, ge=1)  # 고른 숫자로 문장 하나를 바꿀 때 보는 조각 수
     max_paragraph_chars: int = Field(default=1500, ge=100)
-    # 문장의 낱말 가운데 근거 글에 있는 것이 이보다 적으면 버린다 — 수도 이름도 없이 지어낸 문장
-    min_shared_words: float = Field(default=0.5, ge=0, le=1)
+    # 문장의 낱말 가운데 근거 글에 있는 비율 — 앞의 것보다 적으면 버리고(지어낸 문장), 뒤의 것보다
+    # 적으면 표시한다. 쉬운 말을 한자어로 옮기면 겹치는 말이 크게 준다
+    mark_shared_words: float = Field(default=0.3, ge=0, le=1)
     max_jobs: int = Field(default=2, ge=1, le=8)  # 동시에 쓰는 보고서 수
+    max_waiting: int = Field(default=10, ge=0)  # 차례를 기다리는 보고서 수. 넘으면 받지 않는다
     quote_chars: int = Field(default=25, ge=10, le=200)  # 원문과 이만큼 이어서 같으면 인용
     quote_open: str = "“"
     quote_close: str = "”"
+
+
+class CompareSettings(_Config):
+    """쓴 문장을 원문과 한 번 더 견주는 AI — 규칙이 확실하다고 한 표시는 지우지 못한다."""
+
+    enabled: bool = True
+    batch_chars: int = Field(default=9000, ge=500)  # 한 번에 보내는 원문과 문장
+    batch_sentences: int = Field(default=20, ge=1, le=200)
+    max_calls_per_chapter: int = Field(default=12, ge=1)  # 넘으면 남은 문장은 규칙만으로 본다
+    # 이만큼 잇달아 답이 없으면 그 작업의 남은 견주기를 건너뛰고 알린다
+    stop_after_silent: int = Field(default=2, ge=1)
+    # 요약문에서도 AI 가 같다고 한 의심을 지운다. false 면 모두 보인다(확실한 표시는 늘 남는다)
+    clears_summary_doubts: bool = True
 
 
 class FrontLabel(_Config):
@@ -305,6 +330,10 @@ class ReferenceLabels(_Config):
 class NumberSettings(_Config):
     enabled: bool = True
     max_conflicts: int = Field(default=200, ge=1)
+    # 값만 같은 수가 그 항목의 것인지 AI 에 묻는다. 끄거나 답이 없으면 표시가 남는다
+    target_enabled: bool = True
+    target_batch: int = Field(default=20, ge=1, le=100)
+    max_target_calls: int = Field(default=8, ge=1)
 
 
 class FinalReportSettings(_Config):
@@ -312,12 +341,14 @@ class FinalReportSettings(_Config):
     staff_only: bool = True  # 공용 계정은 여러 사람이 함께 써서 원본을 "주인만" 볼 수 없다
     organization: str = ""
     about: str = ""  # 화면의 안내 문장
+    title_label: str = "연구과제명"  # 자료에서 찾은 제목을 보일 때의 이름
     formats: tuple[Literal["hwpx", "hwp", "pdf", "docx"], ...] = ("hwpx", "hwp", "pdf", "docx")
     max_sources: int = Field(default=10, ge=1, le=50)
-    max_file_bytes: int = Field(default=100 * 1024 * 1024, ge=1024)
-    max_total_bytes: int = Field(default=400 * 1024 * 1024, ge=1024)
+    max_file_bytes: int = Field(default=60 * 1024 * 1024, ge=1024)
+    max_total_bytes: int = Field(default=150 * 1024 * 1024, ge=1024)
     outline: OutlineSettings = OutlineSettings()
     writing: WritingSettings = WritingSettings()
+    compare: CompareSettings = CompareSettings()
     numbers: NumberSettings = NumberSettings()
     front_labels: tuple[FrontLabel, ...] = ()
     role_labels: tuple[RoleLabel, ...] = ()
