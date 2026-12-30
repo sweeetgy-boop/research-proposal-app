@@ -1,0 +1,31 @@
+{
+ "description": "Documents \u2026",
+ "count": 2,
+ "total_pages": 1,
+ "results": [
+  {
+   "document_number": "2026-90001",
+   "title": "Imaginary Trainset Standards",
+   "type": "Rule",
+   "abstract": "This final rule sets standards for speeds up to 123 mph.",
+   "action": "Final rule.",
+   "dates": "This rule is effective February 22, 2027.",
+   "effective_on": "2027-02-22",
+   "comments_close_on": null,
+   "publication_date": "2026-12-23",
+   "html_url": "https://www.federalregister.gov/documents/2026/12/23/2026-90001/imaginary-trainset-standards"
+  },
+  {
+   "document_number": "2026-90002",
+   "title": "Imaginary Wheel Defect Rule",
+   "type": "Proposed Rule",
+   "abstract": null,
+   "action": "Notice of proposed rulemaking (NPRM).",
+   "dates": null,
+   "effective_on": null,
+   "comments_close_on": "2027-01-21",
+   "publication_date": "2026-12-22",
+   "html_url": "https://www.federalregister.gov/documents/2026/12/22/2026-90002/imaginary-wheel"
+  }
+ ]
+}
