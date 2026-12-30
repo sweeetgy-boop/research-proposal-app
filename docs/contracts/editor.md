@@ -268,7 +268,7 @@
 | `report` | 별지 제6호의 글·선택·표 | 서명 |
 | `feasibility_review` | 글 칸 | 확정 등급·사유 등 비워 두는 칸 |
 | `refined_proposal` | 최종 글(고치면 "직접 고침") | 제안자 정보 |
-| `trend_report` | 문장이 있는 구획(출처 번호는 `mark`) | 주제·찾은 자료원·출처 목록, 문장이 없는 구획 |
+| `trend_report` | 문장이 있는 구획(출처 번호는 `mark`) | 주제·찾은 자료원·출처 목록, 만들 때부터 문장이 없는 구획(사람이 비운 구획은 고칠 수 있다) |
 | `prior_art` | 요약, 대비 표 | 검색 결과 표 등 앱이 가져온 칸 |
 | `invention_disclosure` | 글 칸 | 앱 칸, 발명자·기여도 등 사람이 적는 칸 |
 | `patent_spec` | 명세서 글, 부호 표, 청구항 | 부호·청구항 점검 |
@@ -277,6 +277,6 @@
 
 - 청구항 문단은 인용을 글 앞에 적는다: "제2항에 있어서, …". 앞의 번호("【청구항 3】")는 화면이 붙이고, 글에 적으면 지운다(`text_cleaned`).
 - [저장]이 새 버전을 만들면 `state` 가 `editable` 이 아닌 칸과 `mark` 가 바뀔 수 있다 — `GET ?version=<새 버전>` 으로 그것만 다시 읽는다.
-- 열지 않는 종류: `budget_estimate`·`expected_outcomes`·`self_check`·`plan_self_eval` — 422 `editor_unsupported`.
+- 열지 않는 종류: `budget_estimate`·`expected_outcomes`·`self_check`·`plan_self_eval`·`final_report` — 422 `editor_unsupported`.
 - 문서를 더하려면: `edit_tables` 에 표 하나, `compose_ext/editor.py profiles` 한 줄, `config/editor.yaml documents` 한 구획, 그 화면에 `EditorLink` 한 줄,
   `tests/entrypoints/editor_doc_cases.CASES` 한 줄(빠지면 시험이 실패한다).

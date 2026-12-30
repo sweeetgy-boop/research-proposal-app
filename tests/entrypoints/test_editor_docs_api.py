@@ -37,6 +37,7 @@ NOT_OPENED = {
     DocKind.EXPECTED_OUTCOMES: "글이 아니라 고르는 문서",
     DocKind.SELF_CHECK: "점검 결과",
     DocKind.PLAN_SELF_EVAL: "점검 결과",
+    DocKind.FINAL_REPORT: "주인만 보는 자료와 자기 편집 규칙이 있다 (ADR 0137)",
 }
 KINDS = sorted(CASES)
 
