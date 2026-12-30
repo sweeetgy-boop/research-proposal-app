@@ -27,6 +27,10 @@ from rra.domain.rules.periodical_numbers import MAX_FACTS, facts_in
 
 MIN_TITLE = 8  # 이보다 짧은 제목("인사 발령")은 같아도 같은 소식이라 하지 않는다
 MAX_ALSO = 20
+MIN_NEAR = 12  # 한 제목이 다른 제목에 통째로 들었을 때 같은 보도자료로 보는 가장 짧은 길이
+MIN_BODY = 200  # 글로 견줄 때의 가장 짧은 글
+SAME_BODY = 0.8  # 짧은 쪽 글의 이만큼이 다른 쪽에도 있으면 같은 글
+_SHINGLE = 8
 _LOOSE = re.compile(r"[\W_]+")
 _LINK = re.compile(r"https?://(?:www\.)?([^/?#\s]+)([^?#\s]*)(\?[^#\s]*)?(?:#\S*)?", re.IGNORECASE)
 
@@ -50,21 +54,61 @@ def _title(title: str) -> str:
     return _LOOSE.sub("", title).casefold()
 
 
-def same(a: FoundItem | NewsItem, b: FoundItem | NewsItem, days: int) -> bool:
-    if (link := link_key(a.url)) and link == link_key(b.url):
-        return True
-    title = _title(a.title)
-    if len(title) < MIN_TITLE or title != _title(b.title):
-        return False
+def _links(item: FoundItem | NewsItem) -> set[str]:
+    also = item.also if isinstance(item, NewsItem) else []
+    return {k for url in (item.url, *(a.url for a in also)) if (k := link_key(url))}
+
+
+def _days_near(a: FoundItem | NewsItem, b: FoundItem | NewsItem, days: int) -> bool:
     x, y = a.published.value, b.published.value
     return x is not None and y is not None and abs((x - y).days) <= days
+
+
+def same(a: FoundItem | NewsItem, b: FoundItem | NewsItem, days: int) -> bool:
+    if _links(a) & _links(b):
+        return True
+    title = _title(a.title)
+    return len(title) >= MIN_TITLE and title == _title(b.title) and _days_near(a, b, days)
+
+
+def reprinted(a: FoundItem, b: FoundItem, days: int) -> bool:
+    """여러 부처가 함께 낸 보도자료 — 제목이 조금씩 다르다. 한 제목이 다른 제목에 통째로 들었고 수가
+    같거나, 글이 거의 같으면 한 소식이다. 한 기관이 한 곳에 잇달아 낸 글은 서로 다른 글로 본다."""
+    if (a.source, a.outlet) == (b.source, b.outlet) or not _days_near(a, b, days):
+        return False
+    short, long = sorted((_title(a.title), _title(b.title)), key=len)
+    if re.findall(r"\d+", short) != re.findall(r"\d+", long):
+        return False
+    return (len(short) >= MIN_NEAR and short in long) or _same_body(a.text, b.text)
+
+
+def _same_body(a: str, b: str) -> bool:
+    a, b = _LOOSE.sub("", a), _LOOSE.sub("", b)
+    if min(len(a), len(b)) < MIN_BODY:
+        return False
+    x, y = ({t[i : i + _SHINGLE] for i in range(len(t) - _SHINGLE + 1)} for t in (a, b))
+    return len(x & y) >= SAME_BODY * min(len(x), len(y))
+
+
+def field_score(item: FoundItem, settings: PeriodicalSettings) -> int:
+    """분야 검색어에 얼마나 걸렸나 — 낱말마다 한 번, 제목에 있으면 두 번으로 친다."""
+    title, text = item.title.casefold(), item.text.casefold()
+    words = {w.casefold() for f in settings.fields for w in f.keywords}
+    return sum(2 if _has(title, w) else int(_has(text, w)) for w in words)
+
+
+def _has(text: str, word: str) -> bool:
+    # 영문은 낱말의 첫머리에서만 — "trail" 안의 "rail" 은 치지 않는다
+    return bool(re.search(rf"\b{re.escape(word)}", text)) if word.isascii() else word in text
 
 
 def choose(
     finds: Mapping[str, Sequence[SourceFind]], period: Period, settings: PeriodicalSettings
 ) -> tuple[list[Chosen], list[LaneResult]]:
     """갈래마다 찾은 것에서 기간 안의 것만, 같은 소식은 하나로. 갈래 사이에 겹치면 설정에서 앞선
-    갈래에 남긴다. 상한에 걸릴 때 한 자료원이 자리를 다 차지하지 않게 자료원을 돌아가며 담는다."""
+    갈래에 남긴다. 상한을 넘으면 분야 검색어에 많이 걸린 것부터, 한 자료원이 자리를 다 차지하지
+    않게 자료원을 돌아가며 담는다."""
+    days, most = settings.find.same_title_days, settings.find.max_items_per_lane
     kept: list[Chosen] = []
     results: list[LaneResult] = []
     for lane in settings.lanes:
@@ -75,26 +119,37 @@ def choose(
             failed=[f for r in rows for f in r.failed],
             capped=list(dict.fromkeys(s for r in rows for s in r.capped)),
         )
-        for found in _in_turn([r.items for r in rows]):
+        mine: list[Chosen] = []
+        for found in (i for r in rows for i in r.items):
             if not periods.dated_well(found.published):
                 result.no_date += 1
             elif not periods.within(found.published, period):
                 result.outside += 1
             elif twin := next(
-                (k for k in kept if same(k.item, found, settings.find.same_title_days)), None
+                (
+                    k
+                    for k in (*kept, *mine)
+                    if same(k.item, found, days)
+                    or (lane.reprinted and reprinted(k.item, found, days))
+                ),
+                None,
             ):
                 result.merged += 1
                 _merge(twin, found)
-            elif result.found >= settings.find.max_items_per_lane:
-                result.over += 1
             else:
-                result.found += 1
-                kept.append(Chosen(found.model_copy(update={"lane": lane.id}), []))
+                mine.append(Chosen(found.model_copy(update={"lane": lane.id}), []))
+        mine.sort(key=lambda c: -field_score(c.item, settings))  # 같으면 자료원이 준 차례
+        by_source: dict[str, list[Chosen]] = {}
+        for c in mine:
+            by_source.setdefault(c.item.source, []).append(c)
+        kept += list(_in_turn(list(by_source.values())))[:most]
+        result.found = min(len(mine), most)
+        result.over = len(mine) - result.found
         results.append(result)
     return kept, results
 
 
-def _in_turn(rows: Sequence[Sequence[FoundItem]]) -> Iterable[FoundItem]:
+def _in_turn(rows: Sequence[Sequence[Chosen]]) -> Iterable[Chosen]:
     for i in range(max((len(r) for r in rows), default=0)):
         for row in rows:
             if i < len(row):
@@ -108,7 +163,7 @@ def _merge(twin: Chosen, other: FoundItem) -> None:
     place = OtherPlace(outlet=other.outlet, url=other.url)
     if (
         place not in twin.also
-        and link_key(other.url) != link_key(twin.item.url)
+        and not (_links(other) & _links(twin.item))
         and len(twin.also) < MAX_ALSO
     ):
         twin.also.append(place)

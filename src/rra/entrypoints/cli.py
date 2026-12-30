@@ -799,6 +799,7 @@ _FEATURE_ARCHIVE_LABELS = {
     "promo": "원문공개 확인",
     "outcomes": "과제 분야",
     "ratings": "한 줄 평가 합계",
+    "periodicals": "정기 보고서",
 }
 
 
@@ -1777,7 +1778,12 @@ def cmd_generate(args: argparse.Namespace) -> int:
 
 def cmd_runs_active(args: argparse.Namespace) -> int:
     """모든 사용자의 대기·실행 중 run (배포 전 확인, tools/deploy.sh). 출력은 run_id·상태·시각."""
-    from rra.composition import active_report_jobs, build_run_manager, load_settings
+    from rra.composition import (
+        active_periodical_jobs,
+        active_report_jobs,
+        build_run_manager,
+        load_settings,
+    )
     from rra.domain.models.run import ACTIVE
     from rra.domain.rules.figure_job import ACTIVE_JOB
 
@@ -1789,12 +1795,14 @@ def cmd_runs_active(args: argparse.Namespace) -> int:
 
     active = [s for s in states if s.status in ACTIVE or drawing(s)]
     reports = active_report_jobs(load_settings())  # 뒤에서 쓰는 연구보고서 (ADR 0137)
+    periodicals = active_periodical_jobs(load_settings())  # 정기 보고서 (ADR 0147)
     if args.json:
         print(
             json.dumps(
                 {
-                    "count": len(active) + reports,
+                    "count": len(active) + reports + periodicals,
                     "final_reports": reports,
+                    "periodicals": periodicals,
                     "runs": [
                         {
                             "run_id": s.run_id,
@@ -1808,10 +1816,12 @@ def cmd_runs_active(args: argparse.Namespace) -> int:
                 ensure_ascii=False,
             )
         )
-    elif active or reports:
-        print(f"대기·실행 중인 생성: {len(active) + reports}건")
+    elif active or reports or periodicals:
+        print(f"대기·실행 중인 생성: {len(active) + reports + periodicals}건")
         if reports:
             print(f"  쓰는 중인 연구보고서 {reports}건")
+        if periodicals:
+            print(f"  만드는 중인 정기 보고서 {periodicals}건")
         for s in active:
             note = " (그림 그리는 중)" if drawing(s) else ""
             print(f"  {s.run_id}  {s.status}{note}  {s.created_at}")

@@ -6,7 +6,7 @@ masthead: 철도 연구동향
 department: 철도연구원 기술연구처
 
 lanes:                      # 갈래 — 찾는 차례이자, 두 갈래에 걸친 자료가 남는 차례
-  - {id: news, label: 뉴스·정책}
+  - {id: news, label: 뉴스·정책, reprinted: true}  # 여러 부처가 함께 낸 보도자료를 하나로
   - {id: domestic, label: 국내 연구}
   - {id: overseas, label: 국외 연구, abroad: true}  # 마지막 쪽에 "해외 기관의 수치" 를 밝힌다
   - {id: patent, label: 특허}
@@ -25,7 +25,7 @@ sources: []
 
 find:
   max_items_per_lane: 40
-  seconds_per_source: 60
+  seconds_per_source: 90    # 자료원은 이 안에 받은 데까지 돌려준다
   same_title_days: 3        # 제목이 같으면 발행일이 이만큼 차이 나도 한 소식
   summary_batch: 8
 

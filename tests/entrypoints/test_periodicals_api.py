@@ -1,0 +1,274 @@
+"""주간·월간 정기 보고서 REST (ADR 0147) — 가짜 모드 앱. 소식과 글은 지어낸 것이다."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+
+import pytest
+
+from rra.config_loader import feature_config
+from rra.domain.models.periodical_settings import PeriodicalSettings
+from tests.entrypoints.test_api import AUTH
+from tests.entrypoints.test_projects_api import client_for, guest, make_app, make_settings, staff
+
+BASE = "/v1/periodicals"
+ENTRY = {
+    "url": "https://example.org/a",
+    "title": "지어낸 신문의 기사",
+    "outlet": "가상 신문",
+    "published": "2026-12-08",
+    "lane": "news",
+}
+
+
+@pytest.fixture
+def app(tmp_path):
+    return make_app(tmp_path, turn_on=("periodicals", "periodicals.monthly"))
+
+
+def ok(r, status=200) -> dict:
+    assert r.status_code == status, r.text
+    return r.json()
+
+
+async def waited(c, h, issue_id: str) -> dict:
+    for _ in range(1000):
+        job = ok(await c.get(f"{BASE}/{issue_id}/progress", headers=h))["job"]
+        if job["status"] not in ("queued", "running", "stopping"):
+            assert job["status"] == "done", job
+            return ok(await c.get(f"{BASE}/{issue_id}", headers=h))
+        await asyncio.sleep(0.01)
+    raise AssertionError("끝나지 않습니다")
+
+
+async def opened(c, h, kind="weekly") -> dict:
+    period = ok(await c.get(f"{BASE}/periods?kind={kind}", headers=h))["periods"][0]
+    return ok(await c.post(BASE, headers=h, json={"kind": kind, "day": period["start"]}), 201)
+
+
+async def made(c, h, kind="weekly") -> dict:
+    """그 종류의 가장 새 기간을 확정하기 직전까지."""
+    one = await opened(c, h, kind)
+    url = f"{BASE}/{one['id']}"
+
+    async def ran(step: str, body: dict | None = None) -> dict:
+        ok(await c.post(f"{url}/ai/{step}", headers=h, json=body or {}), 202)
+        return await waited(c, h, one["id"])
+
+    async def put(what: str, now: dict, **body) -> dict:
+        body = {"base_version": now["version"], **body}
+        return ok(await c.put(f"{url}/{what}", headers=h, json=body))
+
+    if kind == "monthly":
+        weeks = [{"start": w["start"], "choice": "find"} for w in one["weeks"] if not w["issue"]]
+        one = await put("weeks", one, weeks=weeks)
+    one = await ran("find")
+    assert one["items"] and one["picks"]
+    if kind == "monthly":
+        plan = (one := await ran("plan"))["plan"]
+        one = await put("plan", one, picks=plan["picks"], topic=plan["topics"][0]["id"])
+    await ran("write")
+    one = await ran("topics")
+    one = await put("cover", one, topic=one["cover_work"]["topics"][0]["id"])
+    one = await ran("cover")
+    assert one["pictures_left"] == 4 and one["cost"]["pictures"] == 2
+    one = await put("cover", one, image=one["cover_work"]["images"][0]["sha"])
+    for p in [p for p in one["problems"] if p["code"] == "unchecked"]:
+        one = await put("proposals", one, slot=p["slot"], checked=True)
+    return one
+
+
+async def fixed(c, h, kind="weekly") -> dict:
+    one = await made(c, h, kind)
+    url = f"{BASE}/{one['id']}"
+    assert ok(await c.post(f"{url}/check", headers=h))["problems"] == []
+    return ok(await c.post(f"{url}/fix", headers=h, json={"base_version": one["version"]}))
+
+
+async def test_it_is_merged_switched_off(tmp_path):
+    cfg = feature_config(make_settings(tmp_path), "periodicals", PeriodicalSettings)
+    assert not cfg.enabled and not cfg.monthly.enabled
+    assert not cfg.schedule.weekly.enabled and not cfg.schedule.monthly.enabled
+    (tmp_path / "off").mkdir()
+    async with client_for(make_app(tmp_path / "off")) as c:
+        assert (await c.get("/healthz")).json()["features"]["periodicals"] is False
+        assert (await c.get(BASE, headers=await staff(c))).status_code == 404
+
+
+@pytest.mark.parametrize("kind", ["weekly", "monthly"])
+async def test_an_issue_from_finding_to_publishing(app, kind):
+    async with client_for(app) as c, client_for(app) as reader:
+        h = await staff(c)
+        assert (await c.get("/healthz")).json()["features"]["periodicals"] is True
+        done = await fixed(c, h, kind)
+        assert (done["status"], done["number"], done["editable"]) == ("fixed", 1, False)
+        # 공용 계정 — 확정본만, 종이에 찍힌 글만
+        g = await guest(reader)
+        (row,) = ok(await reader.get(BASE, headers=g))["issues"]
+        assert "working" not in row
+        url = f"{BASE}/{done['id']}"
+        seen = ok(await reader.get(url, headers=g))
+        hidden = {"items", "cost", "job", "cover_work", "picks", "lanes", "problems", "version"}
+        assert not set(seen) & hidden and seen["sheet"]["sources"]
+        for tail, head in (("pdf", b"%PDF"), ("hwpx", b"PK"), ("pages", b"<!DOCTYPE")):
+            r = await reader.get(f"{url}/{tail}", headers=g)
+            assert r.status_code == 200 and r.content.startswith(head), tail
+            assert "no-store" in r.headers["cache-control"]
+        assert "default-src 'none'" in r.headers["content-security-policy"]
+        assert (await reader.get(seen["cover"], headers=g)).content.startswith(b"\xff\xd8")
+        images = [i["url"] for i in done["cover_work"]["images"]]
+        other = next(u for u in images if u != done["cover"])
+        assert (await reader.get(other, headers=g)).status_code == 404  # 고르지 않은 그림
+
+
+async def test_drafts_are_for_staff_only(app):
+    async with client_for(app) as c, client_for(app) as reader, client_for(app) as colleague:
+        one = await made(c, await staff(c))
+        g = await guest(reader)
+        assert ok(await reader.get(BASE, headers=g))["issues"] == []
+        url = f"{BASE}/{one['id']}"
+        for path in (url, f"{url}/pdf", f"{url}/pages", f"{url}/hwpx", one["cover"]):
+            assert (await reader.get(path, headers=g)).status_code == 404, path
+        assert (await reader.get(f"{url}/progress", headers=g)).status_code == 403
+        await staff(colleague, "E2E-0002")  # 다른 직원은 이어서 고칠 수 있다
+        assert ok(await colleague.get(url))["editable"] is True
+
+
+def writes(app) -> list[tuple[str, str]]:
+    paths = app.openapi()["paths"]
+    return [
+        (method.upper(), path)
+        for path, methods in paths.items()
+        if path.startswith(BASE)
+        for method in methods
+        if method != "get"
+    ]
+
+
+async def test_every_write_is_refused_to_guests_and_strangers(app):
+    bodies = {
+        "": {"kind": "weekly", "day": "2026-12-07"},
+        "/ai/items": ENTRY,
+        "/picks": {"picks": []},
+        "/weeks": {"weeks": []},
+        "/plan": {"picks": []},
+        "/content": {"content": {"kind": "weekly"}},
+        "/proposals": {"slot": "lead.meaning", "checked": True},
+    }
+    plain = ("", "/ai/find", "/ai/plan", "/ai/write", "/ai/topics", "/ai/cover", "/stop", "/check")
+    async with client_for(app) as c, client_for(app) as anon:
+        g = await guest(c)
+        found = writes(app)
+        assert len(found) == 18
+        for method, path in found:
+            tail = path.removeprefix(BASE).removeprefix("/{issue_id}")
+            url = path.replace("{issue_id}", "weekly-20261207").replace("{item}", "n1")
+            body = ({} if tail in plain else {"base_version": 1}) | bodies.get(tail, {})
+            more = {"json": body, "params": {"base_version": 1}}
+            r = await c.request(method, url, headers=g, **more)
+            assert r.status_code == 403, (method, path, r.text)
+            assert (await anon.request(method, url, **more)).status_code in (401, 403), path
+        for path in (BASE, f"{BASE}/about", f"{BASE}/weekly-20261207"):
+            assert (await anon.get(path)).status_code == 401
+
+
+def test_calls_that_ask_ai_are_under_ai(app):
+    from rra.domain.rules.guest_cap import FEATURE_PREFIXES
+
+    assert "periodicals" in FEATURE_PREFIXES
+    under = {p.rsplit("/ai/")[1] for _, p in writes(app) if "/ai/" in p}
+    assert under == {"find", "plan", "write", "topics", "cover", "items"}
+
+
+async def test_no_answer_names_a_person(app):
+    async with client_for(app) as c:
+        h = await staff(c)
+        done = await fixed(c, h)
+        url = f"{BASE}/{done['id']}"
+        for path in (BASE, url, f"{url}?edition=1", f"{url}/progress", f"{BASE}/about"):
+            text = (await c.get(path, headers=h)).text
+            assert not re.search(r"staff[:_]|created_by|updated_by|owner|E2E-", text), path
+
+
+async def test_conflicts_and_refusals_are_told_apart(app):
+    async with client_for(app) as c:
+        h = await staff(c)
+        one = await made(c, h)
+        url, now = f"{BASE}/{one['id']}", one["version"]
+
+        async def told(what: str, status: int, method="PUT", **body) -> dict:
+            return ok(await c.request(method, f"{url}/{what}", headers=h, json=body), status)
+
+        old = await told("picks", 409, base_version=1, picks=one["picks"])
+        assert old["code"] == "version_conflict"
+        content = json.loads(json.dumps(one["content"]))
+        first = content["highlights"][0]
+        first["body"] = [{"text": "98765건이 늘었다.", "sources": first["title"]["sources"]}]
+        bad = await told("content", 422, base_version=now, content=content)
+        assert bad["code"] == "text_rejected"
+        assert "98765건" in bad["problems"][0]["text"] and bad["problems"][0]["slot"]
+        none = await told("picks", 200, base_version=now, picks=[])
+        no = await told("fix", 409, "POST", base_version=none["version"])
+        assert no["code"] == "cannot_fix"
+        assert "no_picks" in {p["code"] for p in no["problems"]}
+        for bad_id in ("weekly-20260105", "x", "..%2Fx"):
+            assert (await c.get(f"{BASE}/{bad_id}", headers=h)).status_code in (404, 422)
+
+
+async def test_an_article_pasted_by_hand(app):
+    text = "가상 노선의 점검이 최대 90분 걸린다. 비밀스러운 뒷이야기도 있다."
+    async with client_for(app) as c:
+        h = await staff(c)
+        one = await opened(c, h)
+        url = f"{BASE}/{one['id']}"
+        entry = {**ENTRY, "text": text, "base_version": one["version"]}
+        got = ok(await c.post(f"{url}/ai/items", headers=h, json=entry), 201)
+        (item,) = got["items"]
+        assert item["origin"] == "entered" and got["entered"] == item["id"]
+        assert text not in (await c.get(url, headers=h)).text
+        entry |= {"url": "javascript:x", "base_version": got["version"]}
+        bad = ok(await c.post(f"{url}/ai/items", headers=h, json=entry), 422)
+        assert bad["code"] == "entry_rejected"
+        at = {"base_version": got["version"]}
+        gone = await c.delete(f"{url}/items/{item['id']}", headers=h, params=at)
+        assert ok(gone)["items"] == []
+
+
+async def test_a_new_edition_does_not_hide_the_published_one(app):
+    async with client_for(app) as c, client_for(app) as reader:
+        h = await staff(c)
+        done = await fixed(c, h)
+        url = f"{BASE}/{done['id']}"
+        at = {"base_version": done["version"]}
+        again = ok(await c.post(f"{url}/reopen", headers=h, json=at))
+        change = {"base_version": again["version"], "title": "새로 고치는 제목"}
+        ok(await c.put(f"{url}/cover", headers=h, json=change))
+        (row,) = ok(await c.get(BASE, headers=h))["issues"]
+        assert row["working"] is True and row["title"] == done["title"]
+        g = await guest(reader)
+        for path in (url, f"{url}/pages", BASE):
+            assert "새로 고치는" not in (await reader.get(path, headers=g)).text
+        assert (await reader.get(f"{url}?edition=2", headers=g)).status_code == 404
+        assert (await reader.get(f"{url}?edition=1", headers=g)).status_code == 200
+
+
+async def test_admin_token_can_make(app):
+    async with client_for(app) as c:
+        assert ok(await c.get(f"{BASE}/about", headers=AUTH))["can_make"] is True
+
+
+def test_running_issues_are_counted_before_a_deploy(tmp_path):
+    from rra.adapters.periodicals.file_store import FilePeriodicalStore
+    from rra.composition import active_periodical_jobs
+    from rra.settings import Settings
+    from tests.periodicals import issue
+
+    settings = Settings(_env_file=None, data_dir=tmp_path / "data")
+    assert active_periodical_jobs(settings) == 0
+    store = FilePeriodicalStore(tmp_path / "data" / "periodicals")
+    claim = store.claim(store.create(issue())[0].id)
+    assert active_periodical_jobs(settings) == 1
+    claim.release()
+    assert active_periodical_jobs(settings) == 0

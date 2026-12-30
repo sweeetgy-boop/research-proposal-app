@@ -1,0 +1,339 @@
+"""정기 보고서의 흐름 (ADR 0147) — 가짜 자료·AI·그림·인쇄. 글은 지어낸 것이다."""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import replace
+from datetime import date
+
+import pytest
+
+from rra.adapters.fake.periodicals import (
+    FakeCoverPainter,
+    FakeDownSource,
+    FakePeriodicalPrinter,
+    FakePeriodicalSource,
+    FakePeriodicalWriter,
+)
+from rra.adapters.periodicals.memory_store import MemoryPeriodicalStore
+from rra.application.ports.periodical_cover import CoverPainterPort, PainterFailed
+from rra.application.ports.periodical_print import (
+    PeriodicalHwpxPort,
+    PeriodicalPagesPort,
+    PeriodicalPrinterPort,
+)
+from rra.application.ports.periodical_source import PeriodicalSourcePort
+from rra.application.ports.periodical_store import PeriodicalConflict
+from rra.application.ports.periodical_writer import PeriodicalWriterPort, Spending, WriterFailed
+from rra.application.services.periodical_desk import (
+    CannotFix,
+    CoverChange,
+    PeriodicalBusy,
+    PeriodicalRejected,
+    Step,
+)
+from rra.domain.models.periodical import Overflow, PeriodicalJob, SourceFailure
+from rra.domain.models.periodical_content import Sentence
+from rra.domain.rules.periodical_items import Entry
+from rra.domain.rules.periodical_text import TextRejected
+from tests.periodicals import JPEG, OWNER, desk, ready, settings
+
+DAY = date(2027, 1, 5)
+ENTRY = Entry(
+    url="https://example.org/a",
+    title="지어낸 신문의 기사",
+    outlet="가상 신문",
+    published="2027-01-06",
+    lane="news",
+    text="가상 노선의 점검이 최대 90분 걸린다. 비밀스러운 뒷이야기도 있다.",
+)
+
+
+def test_the_fakes_keep_the_ports():
+    d = desk()
+    for made, port in (
+        (d._writer, PeriodicalWriterPort),
+        (d._painter, CoverPainterPort),
+        (d._pages, PeriodicalPagesPort),
+        (d._printer, PeriodicalPrinterPort),
+        (d._hwpx, PeriodicalHwpxPort),
+        *((s, PeriodicalSourcePort) for s in d.sources.values()),
+    ):
+        assert isinstance(made, port)
+
+
+async def found(d):
+    i, _ = d.open(OWNER, "weekly", DAY)
+    await d.do(OWNER, i.id, Step("find"))
+    return d.get(i.id)
+
+
+def refused(act) -> str:
+    with pytest.raises(PeriodicalRejected) as told:
+        act()
+    return told.value.code
+
+
+async def test_a_week_from_finding_to_publishing():
+    d = desk()
+    i = await ready(d)
+    assert (await d.check(i.id)).problems == []
+    done = await d.fix(OWNER, i.id, base_version=i.version)
+    assert (done.status, done.number, done.published) == ("fixed", 1, 1)
+    assert await d.pdf(done) == d.store.pdf(i.id, 1)
+    assert any(f.source == "fake_down" for lane in done.lanes for f in lane.failed)
+    again = d.reopen(OWNER, i.id, base_version=done.version)
+    assert (again.status, again.edition) == ("draft", 2)
+    assert d.published(i.id) == done
+    second = await d.fix(OWNER, i.id, base_version=again.version)
+    assert (second.number, second.published) == (1, 2)
+
+
+async def test_a_month_gathers_its_fixed_weeks():
+    d = desk()
+    week = await ready(d)
+    await d.fix(OWNER, week.id, base_version=week.version)
+    month = await ready(d, "monthly")
+    done = await d.fix(OWNER, month.id, base_version=month.version)
+    assert (done.id, done.number) == ("monthly-202701", 1)
+    assert [m.issue for m in done.made_from] == [week.id]
+    assert len(done.content.flow.weeks) == 4 and done.content.flow.weeks[0].issue == "제1호"
+
+
+def test_a_month_waits_until_missing_weeks_are_decided():
+    d = desk()
+    month, _ = d.open(OWNER, "monthly", DAY)
+    assert refused(lambda: d.start(OWNER, month.id, Step("find"))) == "weeks"
+
+
+def test_only_ended_periods_and_switched_on_kinds():
+    assert refused(lambda: desk().open(OWNER, "weekly", date(2027, 2, 1))) == "period"
+    cfg = settings()
+    cfg = cfg.model_copy(update={"monthly": cfg.monthly.model_copy(update={"enabled": False})})
+    assert refused(lambda: desk(settings=cfg).open(OWNER, "monthly", DAY)) == "monthly_off"
+
+
+async def test_steps_out_of_turn_are_refused():
+    d = desk()
+    i, _ = d.open(OWNER, "weekly", DAY)
+    for kind, code in (("write", "no_picks"), ("paint", "no_picks"), ("plan", "kind")):
+        assert refused(lambda k=kind: d.start(OWNER, i.id, Step(k))) == code
+    await found(d)
+    assert refused(lambda: d.start(OWNER, i.id, Step("paint"))) == "no_topic"
+
+
+async def test_nothing_found_is_said_not_made_up():
+    i = await found(desk(sources={"fake_down": FakeDownSource()}))
+    assert i.items == [] and i.picks == []
+    assert all(lane.failed for lane in i.lanes if lane.asked)
+
+
+async def test_what_came_before_a_source_timed_out_is_kept():
+    class Late(FakePeriodicalSource):
+        async def find(self, lane, period, fields):
+            got = await super().find(lane, period, fields)
+            late = SourceFailure(source=self.id, reason="timeout")
+            return got.model_copy(update={"failed": [late]})
+
+    i = await found(desk(sources={"fake": Late()}))
+    assert i.items and all(lane.failed for lane in i.lanes if lane.asked)
+
+
+async def test_hand_written_text_is_not_written_over():
+    d = desk()
+    i = await ready(d)
+    content = i.content.model_copy(deep=True)
+    first = content.highlights[0]
+    first.body = [Sentence(text="직접 고친 글이다.", sources=first.title.sources)]
+    i = d.edit(OWNER, i.id, base_version=i.version, content=content)
+    assert refused(lambda: d.start(OWNER, i.id, Step("write"))) == "hand_written"
+    assert (await d.do(OWNER, i.id, Step("write", replace=True))).status == "done"
+
+
+async def test_a_number_that_is_not_in_the_source_is_not_saved():
+    d = desk()
+    i = await ready(d)
+    content = i.content.model_copy(deep=True)
+    first = content.highlights[0]
+    first.body = [Sentence(text="98765건이 늘었다.", sources=first.title.sources)]
+    with pytest.raises(TextRejected):
+        d.edit(OWNER, i.id, base_version=i.version, content=content)
+    change = CoverChange(title="98765건의 변화")
+    with pytest.raises(TextRejected):
+        d.set_cover(OWNER, i.id, base_version=i.version, change=change)
+    assert d.get(i.id) == i
+
+
+async def test_overflowing_text_blocks_publishing():
+    class Overflowing(FakePeriodicalPrinter):
+        async def pdf(self, html):
+            got = await super().pdf(html)
+            return replace(got, overflows=(Overflow(slot="lead.body", by_px=12),))
+
+    d = desk(printer=Overflowing())
+    i = await ready(d)
+    with pytest.raises(CannotFix) as told:
+        await d.fix(OWNER, i.id, base_version=i.version)
+    assert [p.code for p in told.value.problems] == ["overflow"]
+    now = d.get(i.id)
+    assert (now.status, now.number, now.version) == ("draft", None, i.version)
+    assert d.store.claim(i.id)  # 붙잡은 것을 놓았다
+
+
+# ── 표지 ─────────────────────────────────────────────────
+async def with_topic(d):
+    i = await found(d)
+    await d.do(OWNER, i.id, Step("topics"))
+    i = d.get(i.id)
+    change = CoverChange(topic=i.cover.topics[0].id)
+    return d.set_cover(OWNER, i.id, base_version=i.version, change=change)
+
+
+async def test_two_pictures_at_a_time_and_six_at_most():
+    d = desk()
+    i = await with_topic(d)
+    for n in (2, 4, 6):
+        assert (await d.do(OWNER, i.id, Step("paint"))).status == "done"
+        assert d.get(i.id).cover.drawn == n
+    assert refused(lambda: d.start(OWNER, i.id, Step("paint"))) == "no_pictures"
+    images = d.get(i.id).cover.images
+    assert len({x.sha for x in images}) == 6
+    assert sum(x.cost_usd for x in images) == pytest.approx(0.3)
+
+
+async def test_a_failed_picture_is_not_counted_and_the_default_remains():
+    class Once(FakeCoverPainter):
+        async def paint(self, brief):
+            if brief.variant > 1:
+                raise PainterFailed("그림을 받지 못했습니다.")
+            return await super().paint(brief)
+
+    d = desk(painter=Once(JPEG))
+    i = await with_topic(d)
+    job = await d.do(OWNER, i.id, Step("paint"))
+    assert job.status == "done" and job.notices == ["그림을 받지 못했습니다."]
+    assert d.get(i.id).cover.drawn == 1
+    assert (await d.do(OWNER, i.id, Step("paint"))).status == "failed"
+    i = d.get(i.id)
+    i = d.set_cover(OWNER, i.id, base_version=i.version, change=CoverChange(image="default"))
+    assert d.cover_image(i) == JPEG
+
+
+async def test_without_a_painter_the_default_cover_is_used():
+    d = desk(painter=None)
+    i = await with_topic(d)
+    assert refused(lambda: d.start(OWNER, i.id, Step("paint"))) == "no_painter"
+
+
+# ── 뒤에서 도는 일 ────────────────────────────────────────
+class Slow(FakePeriodicalWriter):
+    def __init__(self):
+        super().__init__()
+        self.asked = asyncio.Event()
+
+    async def summarize(self, items, *, spending):
+        self.asked.set()
+        await asyncio.Event().wait()
+
+
+async def settled():
+    for _ in range(50):
+        await asyncio.sleep(0)
+
+
+async def test_while_a_job_runs_nobody_else_writes_and_stop_works():
+    writer = Slow()
+    d = desk(writer=writer)
+    i, _ = d.open(OWNER, "weekly", DAY)
+    d.start(OWNER, i.id, Step("find"))
+    await writer.asked.wait()
+    with pytest.raises(PeriodicalBusy):
+        d.start(OWNER, i.id, Step("find"))
+    with pytest.raises(PeriodicalBusy):
+        d.pick(OWNER, i.id, base_version=d.get(i.id).version, picks=[], lead="")
+    assert d.stop(i.id).status == "stopping"
+    await settled()
+    assert d.progress(i.id).status == "stopped" and d.store.claim(i.id)
+
+
+async def test_stopping_before_it_begins_frees_the_issue():
+    d = desk(writer=Slow())
+    i, _ = d.open(OWNER, "weekly", DAY)
+    d.start(OWNER, i.id, Step("find"))
+    d.stop(i.id)
+    await settled()
+    assert d.progress(i.id).status == "stopped" and d.store.claim(i.id)
+
+
+async def test_a_job_cut_off_by_a_restart_is_told():
+    d = desk()
+    i, _ = d.open(OWNER, "weekly", DAY)
+    d.store.save_job(i.id, PeriodicalJob(id="j", kind="find", status="running"))
+    job = d.progress(i.id)
+    assert job.status == "interrupted" and "다시" in job.message
+    assert (await d.do(OWNER, i.id, Step("find"))).status == "done"
+
+
+async def test_the_cost_limit_stops_the_run():
+    d = desk()
+    i = await found(d)
+    job = await d.do(OWNER, i.id, Step("write"), spending=Spending(limit_usd=1, spent_usd=1))
+    assert job.status == "failed" and "상한" in job.message
+    assert d.get(i.id).content is None
+
+
+async def test_what_was_spent_on_a_failure_remains():
+    class Failing(FakePeriodicalWriter):
+        async def write(self, request, *, spending):
+            spending.add(0.25)
+            spending.add(None)
+            raise WriterFailed("답을 받지 못했습니다.")
+
+    d = desk(writer=Failing())
+    before = await found(d)
+    job = await d.do(OWNER, before.id, Step("write"))
+    now = d.get(before.id)
+    assert (job.status, job.cost_usd) == ("failed", 0.25)
+    assert now.text_cost_usd - before.text_cost_usd == pytest.approx(0.25)
+    assert now.unpriced_calls == before.unpriced_calls + 1
+
+
+async def test_a_crash_says_nothing_of_its_text(caplog):
+    class Broken(FakePeriodicalWriter):
+        async def write(self, request, *, spending):
+            raise RuntimeError("비밀스러운 본문")
+
+    d = desk(writer=Broken())
+    i = await found(d)
+    job = await d.do(OWNER, i.id, Step("write"))
+    assert job.status == "failed"
+    assert "비밀" not in job.model_dump_json() + caplog.text and "RuntimeError" in caplog.text
+
+
+# ── 직접 넣기 ────────────────────────────────────────────
+async def test_an_entered_article_is_summarized_but_not_kept():
+    store = MemoryPeriodicalStore()
+    d = desk(store=store)
+    i, _ = d.open(OWNER, "weekly", DAY)
+    done, item, _ = await d.enter(OWNER, i.id, ENTRY, base_version=i.version)
+    assert [f.text for f in item.facts] == ["90분"] and done.picks == [item.id]
+    assert ENTRY.text not in store.get(i.id).model_dump_json()
+    gone = d.remove_entry(OWNER, i.id, item.id, base_version=done.version)
+    assert gone.items == [] and gone.picks == []
+
+
+async def test_nobody_else_saves_while_an_entry_is_read():
+    class Meanwhile(FakePeriodicalWriter):
+        async def summarize(self, items, *, spending):
+            now = d.get(i.id)
+            with pytest.raises(PeriodicalBusy):
+                d.pick(OWNER, i.id, base_version=now.version, picks=[], lead="")
+            return await super().summarize(items, spending=spending)
+
+    d = desk()
+    i = await found(d)
+    d._writer = Meanwhile()
+    done, item, _ = await d.enter(OWNER, i.id, ENTRY, base_version=i.version)
+    assert set(done.picks) == {*i.picks, item.id}
+    with pytest.raises(PeriodicalConflict):
+        await d.enter(OWNER, i.id, ENTRY, base_version=i.version)
