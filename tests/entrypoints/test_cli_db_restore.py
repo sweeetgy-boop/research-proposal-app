@@ -194,3 +194,8 @@ def test_restore_warns_about_photos_of_another_size_and_goes_on(monkeypatch, cap
     code, out, err = restore(b"abcdef", "larger")
     assert code == cli.EXIT_OK and "사진: 1장" in out
     assert "크기가 다른 사진 1장" in err and "되살렸습니다" in err
+    truth = {"bytes": 3, "sha256": "a" * 64}
+    (folder / "photos/a.json").write_text(json.dumps(truth))
+    code, out, err = restore(b"abc", "damaged")
+    assert code == cli.EXIT_ERROR and "사진: 1장" in out
+    assert "내용이 다른 사진 1장" in err and "확인해 주십시오" in err

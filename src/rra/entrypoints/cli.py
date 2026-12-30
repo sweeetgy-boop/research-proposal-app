@@ -840,6 +840,11 @@ def cmd_db_backup(args: argparse.Namespace) -> int:
             f"목록 {report.photos.get('files', 0)}개"
             + (f", 창고 정리 {report.photos['pruned']}개" if "pruned" in report.photos else "")
         )
+        if doubtful := report.photos.get("doubtful", 0):
+            _eprint(
+                f"기록과 맞지 않는 사진 {doubtful}장 — 원본과 백업을 확인해 주십시오. 백업에 있던 "
+                "것은 덮지 않았습니다."
+            )
     if report.runs:  # run 폴더 묶음 (ADR 0087) — 건수만
         print(
             f"  run 폴더: {report.runs.get('runs', 0)}개, 파일 {report.runs.get('files', 0)}개, "
@@ -889,13 +894,18 @@ def cmd_db_restore(args: argparse.Namespace) -> int:
         )
         if short := report.photos.get("short", 0):
             _eprint(
-                f"목록과 크기가 다른 사진 {short}장 — 백업하다 끊긴 것으로 보여 되살리지 "
+                f"목록이나 기록과 크기가 다른 사진 {short}장 — 백업하다 끊긴 것으로 보여 되살리지 "
                 "않았습니다."
             )
         if larger := report.photos.get("larger", 0):
             _eprint(
                 f"목록과 크기가 다른 사진 {larger}장 — 목록을 적은 뒤 다시 복사한 것으로 보여 "
                 "되살렸습니다."
+            )
+        if damaged := report.photos.get("damaged", 0):
+            _eprint(
+                f"기록과 내용이 다른 사진 {damaged}장 — 상한 것일 수 있습니다. 되살렸으니 열어서 "
+                "확인해 주십시오."
             )
     if report.notifications:  # 알림함·알림 설정 (ADR 0093) — 이전 사본에는 없다
         print(
