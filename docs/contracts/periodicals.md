@@ -49,6 +49,7 @@
 - `/about` 의 `notify` 는 사번 계정에만 있다. 없으면 화면이 칸을 보이지 않는다.
 - `result`: `running` · `made` · `existed`(이미 있음) · `taken`(담당자가 이어받음) · `no_items` · `cost_cap` · `failed`. 화면에는 `result_label` 을 쓴다.
 - 예약이 만든 호의 만든 사람 자리는 `schedule` 이다.
+- 월간 예약은 확정한 주간호가 없는 주를 새로 찾는다. 어느 주인지는 호의 `advice` 에 있다(단추로 만든 월간도 같다).
 - 명령은 `rra periodicals run-due`. 실패나 비용 상한이면 종료 코드 1.
 
 ## 거절

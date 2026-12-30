@@ -13,6 +13,7 @@ from rra.domain.models.periodical_settings import PeriodicalSettings
 from rra.domain.models.periodical_sheet import PeriodicalSheet
 from rra.domain.models.principal import Principal
 from rra.domain.rules import periodical_layout as layout
+from rra.domain.rules import periodical_month as month
 from rra.domain.rules import periodical_text as texts
 
 Action = Literal["see_fixed", "see_draft", "make"]
@@ -209,7 +210,8 @@ def fix_problems(
 
 def advice(issue: Issue, cfg: PeriodicalSettings) -> list[str]:
     """확정을 막지 않고 담당자에게 알리는 것."""
-    out = []
+    refilled = month.refilled(issue) if issue.kind == "monthly" else ""
+    out = [refilled] if refilled else []
     content = issue.content
     if isinstance(content, MonthlyContent) and content.deep.title.text:
         if not any(note.limit for _, note in layout.notes_of(content.deep)):

@@ -12,6 +12,7 @@ from rra.application.services.scheduled_drafts import ScheduleBoard, ScheduledDr
 from rra.domain.models.notification import Delivery
 from rra.domain.models.periodical import ScheduledTry, SourceFailure, SourceFind
 from rra.domain.models.periodical_settings import ScheduleSettings, ScheduleSlot
+from rra.domain.rules import periodical_flow as flow
 from rra.domain.rules.periodical_schedule import KST, SCHEDULE_OWNER
 from tests.periodicals import (
     OWNER,
@@ -190,6 +191,7 @@ async def test_the_cost_cap_stops_before_the_next_call_and_keeps_what_was_made()
     assert issue.items and not issue.cover.topics
     [note] = drafts.notifier.sent
     assert note.letter == "periodical_unfinished" and note.link.endswith(W)
+    assert "비용 상한" in note.title  # 알림함에만 — 메일은 letter 의 글이다
 
 
 async def test_a_failed_step_keeps_the_steps_before_it():
@@ -319,18 +321,53 @@ async def monthly(weeks=(5, 12, 19)):
     return made(desk=d, now=WEDNESDAY)
 
 
-async def test_a_monthly_uses_fixed_weeklies_and_leaves_the_missing_week_to_a_person():
+async def test_a_monthly_uses_fixed_weeklies_and_finds_the_missing_week():
     drafts = await monthly()
-    done = await drafts.run()
-    assert results(done) == [(M, "made")]
+    asked = []
+    find = FakePeriodicalSource.find
+
+    async def seen(lane, period, fields):
+        asked.append(period.start.day)
+        return await find(source, lane, period, fields)
+
+    source = drafts.desk.sources["fake"]
+    source.find = seen
+    assert results(await drafts.run()) == [(M, "made")]
+    assert set(asked) == {25}  # 확정한 주간호가 있는 주는 다시 찾지 않는다
     issue = drafts.desk.get(M)
     assert len(issue.made_from) == 3 and issue.plan.picks and issue.plan.topic
-    [missing] = drafts.desk.week_choices(issue)
-    assert (missing.start.day, missing.choice) == (25, "")
+    assert any(i.published.value.day >= 25 for i in issue.items)
+    said = "4주는 확정한 주간호가 없어 자료를 새로 찾았습니다."
+    assert said in flow.advice(issue, drafts.desk.settings)
 
 
-async def test_a_month_without_any_fixed_weekly_makes_nothing():
+async def test_a_month_without_any_fixed_weekly_finds_every_week():
     drafts = await monthly(weeks=())
+    assert results(await drafts.run()) == [(M, "made")]
+    issue = drafts.desk.get(M)
+    assert issue.made_from == []
+    assert len({(i.published.value.day - 4) // 7 for i in issue.items}) == 4
+    assert flow.advice(issue, drafts.desk.settings)[0].startswith("1주·2주·3주·4주는")
+
+
+async def test_a_month_of_fixed_weeklies_only_asks_nothing_and_says_nothing():
+    drafts = await monthly(weeks=(5, 12, 19, 26))
+    drafts.desk.sources = {"fake_down": FakeDownSource()}
+    assert results(await drafts.run()) == [(M, "made")] and drafts.slept == []
+    assert not any("새로 찾" in a for a in flow.advice(drafts.desk.get(M), drafts.desk.settings))
+
+
+async def test_a_missing_week_is_asked_again_when_the_network_is_late():
+    drafts = await monthly()
+    drafts.desk.sources = {"fake": SlowNetwork()}
+    assert results(await drafts.run()) == [(M, "made")] and drafts.slept == [300]
+    issue = drafts.desk.get(M)
+    assert set(issue.picks) == {i.id for i in issue.items}
+
+
+async def test_a_month_with_no_news_at_all_leaves_no_empty_issue():
+    drafts = await monthly(weeks=())
+    drafts.desk.sources = {"fake": Empty()}
     assert results(await drafts.run()) == [(M, "no_items")]
     assert drafts.desk.store.ids() == []
 

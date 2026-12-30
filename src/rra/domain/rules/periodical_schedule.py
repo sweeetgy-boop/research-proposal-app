@@ -27,10 +27,12 @@ from rra.domain.models.periodical import (
 from rra.domain.models.periodical_settings import PeriodicalSettings, ScheduleSlot
 from rra.domain.models.principal import Principal
 from rra.domain.rules import periodical_period as periods
+from rra.domain.rules.notify import LETTER_TEXT
 
 KST = timezone(timedelta(hours=9))
 EARLY = timedelta(seconds=30)  # launchd 가 시계를 맞추다 조금 일찍 불러도 그 차례로 본다
-SCHEDULE_OWNER = "schedule"  # 예약이 만든 호의 만든 사람 자리
+# 예약이 만든 호의 만든 사람 자리. #331 이 합쳐지면 이 줄을 지우고 periodical_flow 의 것을 쓴다
+SCHEDULE_OWNER = "schedule"
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 LIST_LINK = "/trends/periodicals"
 
@@ -43,7 +45,7 @@ RESULT_LABELS: dict[TryResult, str] = {
     "cost_cap": "AI 비용 상한에 닿아 멈췄습니다",
     "failed": "끝내지 못했습니다",
 }
-# 메일과 알림함의 글은 셋뿐이다. 까닭은 화면에서 본다. 여기 없는 결과는 알리지 않는다
+# 메일의 글은 셋뿐이고 까닭이 없다. 여기 없는 결과는 알리지 않는다
 _LETTERS: dict[TryResult, Letter] = {
     "made": "periodical_ready",
     "no_items": "periodical_nothing",
@@ -141,6 +143,13 @@ def nothing_found(lanes: Sequence[LaneResult]) -> TryResult:
 
 def letter(result: TryResult) -> Letter | None:
     return _LETTERS.get(result)
+
+
+def inbox_title(result: TryResult) -> str:
+    """앱 안 알림함의 글 — 비용 상한이면 까닭도 적는다. 메일은 `letter` 의 글로 나간다."""
+    if result == "cost_cap":
+        return "정기 보고서 초안이 AI 비용 상한에 닿아 멈췄습니다. 화면에서 이어 만들 수 있습니다."
+    return LETTER_TEXT[_LETTERS[result]]
 
 
 def link(issue: str, exists: bool) -> str:

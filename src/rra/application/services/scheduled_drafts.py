@@ -42,7 +42,6 @@ from rra.domain.models.periodical import (
 from rra.domain.models.periodical_settings import PeriodicalSettings
 from rra.domain.rules import periodical_flow as flow
 from rra.domain.rules import periodical_schedule as rules
-from rra.domain.rules.notify import LETTER_TEXT
 
 logger = logging.getLogger("rra.periodical")
 Sleep = Callable[[float], Awaitable[None]]
@@ -155,18 +154,17 @@ class ScheduledDrafts:
             return "existed"
         monthly = issue.kind == "monthly"
         if monthly:
-            self._weeks(issue, "skip")
+            self._find_missing_weeks(issue)
         if stopped := await self._step(name, Step("find"), spending):
             return stopped
         issue = self._mine(name)
-        if not monthly:
+        if not monthly or issue.weeks:  # 주간호만 모은 달은 다시 물을 자료원이 없다
             if stopped := await self._ask_again(name, spending):
                 return stopped
             issue = self._mine(name)
         if not issue.items:
             return rules.nothing_found(issue.lanes)
         if monthly:
-            self._weeks(issue, "")  # 빠진 주를 어떻게 할지는 담당자가 고른다
             if stopped := await self._step(name, Step("plan"), spending):
                 return stopped
             issue = self._mine(name)
@@ -194,7 +192,7 @@ class ScheduledDrafts:
             if stopped := await self._step(issue_id, Step("find"), spending):
                 return stopped
             issue = self._mine(issue_id)
-            if issue.items:  # 새로 온 것까지 놓고 기본 선택을 다시 한다
+            if issue.kind == "weekly" and issue.items:  # 새로 온 것까지 놓고 기본 선택을 다시 한다
                 self.desk.pick(
                     rules.SCHEDULE_OWNER,
                     issue_id,
@@ -204,9 +202,9 @@ class ScheduledDrafts:
                 )
         return None
 
-    def _weeks(self, issue: Issue, choice: str) -> None:
-        """확정한 주간호가 없는 주 — 예약은 새로 찾지 않고 뺀다."""
-        weeks = [WeekChoice(start=w.start, choice=choice) for w in self.desk.week_choices(issue)]
+    def _find_missing_weeks(self, issue: Issue) -> None:
+        """확정한 주간호가 없는 주는 그 주의 자료를 새로 찾게 한다. 하나도 없으면 모든 주다."""
+        weeks = [WeekChoice(start=w.start, choice="find") for w in self.desk.week_choices(issue)]
         self.desk.choose_weeks(
             rules.SCHEDULE_OWNER, issue.id, base_version=issue.version, weeks=weeks
         )
@@ -291,7 +289,7 @@ class ScheduledDrafts:
             note = Notification(
                 audience="admin",
                 kind="system",
-                title=LETTER_TEXT[letter],
+                title=rules.inbox_title(found.result),
                 link=rules.link(found.issue, found.issue in self.desk.store.ids()),
                 letter=letter,
             )
