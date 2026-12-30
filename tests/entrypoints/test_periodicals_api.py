@@ -116,7 +116,15 @@ async def test_an_issue_from_finding_to_publishing(app, kind):
             r = await reader.get(f"{url}/{tail}", headers=g)
             assert r.status_code == 200 and r.content.startswith(head), tail
             assert "no-store" in r.headers["cache-control"]
-        assert "default-src 'none'" in r.headers["content-security-policy"]
+        # 쪽 보기만 우리 화면의 iframe 에 뜬다. 스크립트는 어디서도 돌지 않는다
+        csp = r.headers["content-security-policy"]
+        assert "default-src 'none'" in csp and "frame-ancestors 'self'" in csp
+        assert "sandbox " in csp and "script" not in csp
+        assert r.headers["x-frame-options"] == "SAMEORIGIN"
+        for other in (url, f"{url}/pdf", f"{BASE}/weekly-20200106/pages"):
+            r = await reader.get(other, headers=g)
+            assert r.headers["x-frame-options"] == "DENY", other
+            assert "frame-ancestors 'none'" in r.headers["content-security-policy"]
         assert (await reader.get(seen["cover"], headers=g)).content.startswith(b"\xff\xd8")
         images = [i["url"] for i in done["cover_work"]["images"]]
         other = next(u for u in images if u != done["cover"])

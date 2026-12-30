@@ -18,6 +18,8 @@ const rewrite = (name, pattern, to) => {
 rewrite("editor.yaml", /^enabled: *\S+/m, `enabled: ${process.argv[3] !== "off"}`);
 rewrite("editor.yaml", /^(ai:\n {2}enabled:) *\S+/m, "$1 true");
 rewrite("final_report.yaml", /^enabled: *\S+/m, "enabled: true");
+rewrite("periodicals.yaml", /^enabled: *\S+/m, "enabled: true");
+rewrite("periodicals.yaml", /^(monthly:\n {2}enabled:) *\S+/m, "$1 true");
 fs.copyFileSync(path.join(root, "tests/fixtures/hwpx/proposal_form_like.hwpx"), path.join(config, "templates/proposal_korail.hwpx"));
 
 const bin = path.resolve(root, process.env.RRA_BIN ?? ".venv/bin/rra");

@@ -1,0 +1,285 @@
+/** 주간·월간 정기 보고서 (ADR 0147) — 가짜 자료·가짜 AI, 스위치를 켠 설정 사본의 서버(`editor-server.mjs`).
+ *  - 주간 한 벌: 기간 → 자료(직접 넣기·연결 안 된 자료원) → 고르기 → 글 → 표지 → 고치기 → 확정 → 다시 고치기
+ *  - 월간 한 벌: 빠진 주 → 핵심·심층 → 글 → 확정
+ *  - 휴대전화: 공용 계정이 표지 목록에서 읽고 내려받기
+ *  호는 기간마다 하나라 시험마다 다른 기간을 쓴다. RRA_PERIODICAL_SHOTS=<폴더> 이면 화면을 캡처한다. */
+import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
+import fs from "node:fs";
+import path from "node:path";
+import { expectNoRunWord, loginGuest } from "./helpers";
+import { signIn } from "./helpers-editor";
+import { expectNoInternalIds } from "./helpers-text";
+
+const SHOTS = process.env.RRA_PERIODICAL_SHOTS ?? "";
+const DONE = { timeout: 60_000 };
+
+async function shot(page: Page, name: string, fullPage = true) {
+  if (!SHOTS) return;
+  fs.mkdirSync(SHOTS, { recursive: true });
+  if (fullPage) await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: path.join(SHOTS, `${name}.png`), fullPage });
+}
+/** 내부 이름·모델 이름이 없고 가로로 넘치지 않는다 */
+async function clean(page: Page) {
+  await expectNoRunWord(page);
+  await expectNoInternalIds(page);
+  expect(await page.locator("main").innerText()).not.toMatch(/gemini|carbon|banana|나노 바나나|\bn\d+\b|lead\.|highlights\.|undefined|NaN/i);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), "가로 넘침").toBeLessThanOrEqual(0);
+}
+const job = (page: Page) => page.getByTestId("job").getByRole("status");
+const finished = (page: Page, name: string) => expect(job(page)).toHaveText(`${name} — 끝났습니다`, DONE);
+const step = (page: Page, name: RegExp) => page.getByRole("navigation", { name: "만드는 단계" }).getByRole("button", { name }).click();
+/** 글 칸을 연다 — 다시 부르면 닫히지 않게 */
+async function openSlot(page: Page, name: string) {
+  const box = page.locator("details", { has: page.locator("summary", { hasText: name }) }).first();
+  if ((await box.getAttribute("open")) === null) await box.locator("summary").click();
+  return box;
+}
+
+/** 새 호를 연다. `nth` 는 새것부터 몇 번째 기간인가 */
+async function begin(page: Page, kind: string, nth: number): Promise<string> {
+  await page.goto("/trends");
+  await page.getByRole("navigation", { name: "연구동향보고서의 종류" }).getByRole("link", { name: "주간·월간" }).click();
+  await expect(page.getByRole("heading", { name: "새 호 만들기" })).toBeVisible();
+  await page.getByLabel("종류", { exact: true }).selectOption({ label: kind });
+  const period = page.getByLabel("기간", { exact: true });
+  await expect(period.locator("option").first()).toHaveAttribute("value", kind === "주간" ? /^weekly/ : /^monthly/);
+  await period.selectOption({ index: nth });
+  await page.getByRole("button", { name: /이 기간으로 시작|있는 호 열기/ }).click();
+  await expect(page).toHaveURL(/\/trends\/periodicals\/(weekly|monthly)-\d+$/);
+  return page.url().split("/").pop()!;
+}
+
+/** 고르면 바로 저장하는 칸 — 표시는 저장을 보낸 뒤에 바뀐다 */
+async function choose(radio: Locator) {
+  await radio.click();
+  await expect(radio).toBeChecked();
+}
+
+/** 표지 — 주제를 받아 고르고 그림을 그려 고른다 */
+async function cover(page: Page, draw: boolean) {
+  await step(page, /표지 고르기/);
+  await page.getByRole("button", { name: "AI에게 주제 후보 받기" }).click();
+  await finished(page, "표지 주제 찾기");
+  const topics = page.getByRole("group", { name: "표지 주제 고르기" }).getByRole("radio");
+  await expect(topics).not.toHaveCount(0);
+  await choose(topics.first());
+  await expect(page.getByTestId("step-cover").getByLabel("제목", { exact: true })).not.toHaveValue("");
+  const pictures = page.getByRole("group", { name: "표지 그림 고르기" });
+  if (draw) {
+    await page.getByRole("button", { name: "AI로 그림 그리기" }).click();
+    await finished(page, "표지 그림 그리기");
+    await expect(page.getByTestId("picture-cost")).toContainText("지금까지 2장 그림 · 최대 6장 · 남은 4장 · 그림 비용 $0.10");
+    await expect(pictures.getByRole("radio")).toHaveCount(3);
+    await choose(pictures.getByRole("radio").first());
+  } else {
+    await choose(pictures.getByRole("radio", { name: /기본 표지/ }));
+  }
+  await expect(page.getByTestId("strip")).toBeVisible();
+}
+
+async function confirmAll(page: Page, name: string) {
+  const box = await openSlot(page, name);
+  await choose(box.getByLabel("읽고 확인했습니다"));
+}
+
+async function publish(page: Page) {
+  await step(page, /확정하고 발행/);
+  await page.getByRole("button", { name: "넘친 칸까지 점검하기" }).click();
+  await expect(page.getByText("점검했습니다. 막는 것이 없습니다.")).toBeVisible(DONE);
+  await page.getByTestId("step-fix").getByRole("button", { name: "확정하고 발행" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "확정하고 발행" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toContainText(/제\d+호/, DONE);
+}
+
+/** 화면을 거치지 않고 확정한 주간호 하나 */
+async function published(browser: Browser, nth: number): Promise<string> {
+  const page = await (await browser.newContext({ locale: "ko-KR" })).newPage();
+  await signIn(page);
+  const id = await begin(page, "주간", nth);
+  await page.getByTestId("step-find").getByRole("button", { name: "자료 찾기", exact: true }).click();
+  await finished(page, "자료 찾기");
+  await step(page, /소식 고르기/);
+  await page.getByRole("button", { name: "글과 도해 초안 쓰기" }).click();
+  await finished(page, "글과 도해 초안 쓰기");
+  await cover(page, false);
+  await step(page, /고치기/);
+  await confirmAll(page, "우리 연구원에 주는 의미");
+  await publish(page);
+  await page.context().close();
+  return id;
+}
+
+test("주간 한 벌 — 자료 찾기부터 확정과 다시 고치기까지", async ({ page }) => {
+  test.setTimeout(180_000);
+  await signIn(page);
+  await begin(page, "주간", 1);
+
+  // 자료 — 연결하지 못한 자료원은 "없음"과 다르게 말한다
+  await page.getByTestId("step-find").getByRole("button", { name: "자료 찾기", exact: true }).click();
+  await finished(page, "자료 찾기");
+  await expect(page.getByText("연결하지 못한 자료원이 있습니다. 자료가 없는 것이 아닙니다.")).toBeVisible();
+  const entry = page.getByRole("form", { name: "자료 직접 넣기" });
+  await entry.getByLabel("제목").fill("지어낸 신문 기사 하나");
+  await entry.getByLabel("링크").fill("https://example.org/paper/1");
+  await entry.getByLabel("매체").fill("가상 신문");
+  await entry.getByLabel("발행일").fill("2020-01-01");
+  await entry.getByLabel("참고할 본문").fill("지어낸 노선이 역 3곳을 고쳤다. 다른 말은 없었다.");
+  // 넣다 만 채 떠나면 묻는다
+  await page.getByRole("link", { name: "주간·월간 목록" }).click();
+  await page.getByRole("button", { name: "머물기" }).click();
+  await entry.getByRole("button", { name: "자료 넣기" }).click();
+  await expect(entry.getByText("자료를 넣었습니다.")).toBeVisible(DONE);
+  await expect(entry.getByText("조사 기간 밖의 자료입니다. 마지막 쪽에 밝힙니다.")).toBeVisible();
+  await expect(page.getByRole("list", { name: "직접 넣은 자료" })).toContainText("지어낸 신문 기사 하나");
+  // 같은 주소를 다시 넣으면 바꿀지 묻는다
+  await entry.getByLabel("제목").fill("지어낸 신문 기사 고침");
+  await entry.getByLabel("링크").fill("https://example.org/paper/1");
+  await entry.getByLabel("매체").fill("가상 신문");
+  await entry.getByLabel("발행일").fill("2020-01-01");
+  await entry.getByLabel("참고할 본문").fill("지어낸 노선이 역 3곳을 고쳤다. 다른 말은 없었다.");
+  await entry.getByRole("button", { name: "자료 넣기" }).click();
+  await entry.getByRole("alertdialog", { name: "같은 기사 확인" }).getByRole("button", { name: "새로 넣은 것으로 바꾸기" }).click();
+  await expect(entry.getByText("새로 넣은 것으로 바꿨습니다.")).toBeVisible(DONE);
+  await expect(page.getByRole("list", { name: "직접 넣은 자료" }).getByRole("listitem")).toHaveCount(1);
+  await expect(page.getByRole("list", { name: "직접 넣은 자료" })).toContainText("지어낸 신문 기사 고침");
+  await clean(page);
+  await shot(page, "02-자료-찾기");
+
+  // 고르기 — 까닭이 단추 옆에 있고, 쓰기가 고른 것을 먼저 저장한다
+  await step(page, /소식 고르기/);
+  await page.getByRole("checkbox", { name: "싣기 — 지어낸 신문 기사 고침" }).check();
+  await page.getByRole("listitem").filter({ hasText: "가상 노선의 야간 점검 방식 개편" }).getByLabel("핵심 기사로").check();
+  await expect(page.getByText(/건 고름 · 저장 전/)).toBeVisible();
+  await clean(page);
+  await shot(page, "03-소식-고르기");
+  await page.getByRole("button", { name: "글과 도해 초안 쓰기" }).click();
+  await finished(page, "글과 도해 초안 쓰기");
+
+  await cover(page, true);
+  const strip = page.getByLabel("위아래");
+  await strip.focus();
+  await strip.press("ArrowUp");
+  await expect(page.getByLabel("그림 1")).toBeEnabled();
+  await clean(page);
+  await shot(page, "04-표지");
+
+  // 고치기 — 출처에 없는 수는 거절되고 쓰던 글은 남는다
+  await step(page, /고치기/);
+  const body = await openSlot(page, "핵심 기사 글");
+  const text = body.getByLabel("글", { exact: true });
+  const first = await text.inputValue();
+  await text.fill(`${first} 길이는 777km다.`);
+  await page.getByRole("button", { name: "저장", exact: true }).click();
+  await expect(page.getByRole("list", { name: "저장하지 못한 까닭" })).toContainText("777");
+  await expect(text).toHaveValue(`${first} 길이는 777km다.`);
+  await text.fill(`${first} 담당자가 고친 문장이다.`);
+  await page.getByRole("button", { name: "저장", exact: true }).click();
+  await expect(page.getByText("모두 저장됨")).toBeVisible();
+  const pages = page.frameLocator('iframe[title$="쪽 보기"]');
+  await expect(pages.locator("body")).toContainText("담당자가 고친 문장이다.");
+  await expect(page.locator("iframe")).toHaveAttribute("sandbox", "allow-popups allow-popups-to-escape-sandbox");
+  await clean(page);
+  await shot(page, "05-고치기", false);
+
+  // 출처의 제목 — 말을 빼는 것만 된다. 바로 저장하고 쪽에 찍힌다
+  await page.locator("summary", { hasText: "출처의 제목" }).click();
+  const source = page.getByRole("list", { name: "출처의 제목" }).getByRole("listitem").first();
+  const wasTitle = await source.getByRole("textbox").inputValue();
+  await source.getByRole("textbox").fill(`${wasTitle} 고침`);
+  await source.getByRole("button", { name: /^제목 고치기/ }).click();
+  await expect(source).toContainText("원래 제목에서 말을 빼는 것만 할 수 있습니다.");
+  const shorter = wasTitle.replace(" 제동", "");
+  expect(shorter).not.toBe(wasTitle);
+  await source.getByRole("textbox").fill(shorter);
+  await source.getByRole("button", { name: /^제목 고치기/ }).click();
+  await expect(source).toContainText(`빼기 전: ${wasTitle}`);
+  await expect(pages.locator("body")).toContainText(shorter);
+
+  // 확인하지 않은 AI 제안이 확정을 막고, [고치러 가기]가 그 칸을 연다
+  await step(page, /확정하고 발행/);
+  await expect(page.getByTestId("step-fix").getByRole("button", { name: "확정하고 발행" })).toBeDisabled();
+  await page.getByRole("button", { name: "고치러 가기 — 우리 연구원에 주는 의미" }).click();
+  await expect(page.getByLabel("읽고 확인했습니다")).toBeVisible();
+  await confirmAll(page, "우리 연구원에 주는 의미");
+  await publish(page);
+  await clean(page);
+  const [pdf] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "PDF 내려받기" }).click()]);
+  expect(pdf.suggestedFilename()).toMatch(/\.pdf$/);
+
+  // 다시 고치는 동안 확정본은 그대로 있다. 사람이 고친 글은 한 번 더 묻고 지운다
+  await page.getByRole("button", { name: "다시 고치기" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "다시 고치기" }).click();
+  await expect(page.getByText("다른 사람에게는 1판이 보입니다.")).toBeVisible();
+  await step(page, /소식 고르기/);
+  await page.getByRole("button", { name: "글과 도해 다시 쓰기" }).click();
+  const ask = page.getByRole("alertdialog", { name: "다시 쓰기 확인" });
+  await expect(ask).toContainText("직접 고친 글이 있습니다.");
+  await ask.getByRole("button", { name: "그대로 두기" }).click();
+  await page.getByRole("link", { name: "발행한 판 보기" }).click();
+  await expect(page.getByRole("button", { name: "한글 파일 내려받기" })).toBeVisible();
+});
+
+test("월간 한 벌 — 빠진 주를 정하고 핵심과 심층 주제를 골라 확정한다", async ({ page }) => {
+  test.setTimeout(180_000);
+  await signIn(page);
+  await begin(page, "월간", 1);
+  const collect = page.getByTestId("step-find").getByRole("button", { name: "주간호 모으기" });
+  await expect(collect).toBeDisabled();
+  await expect(page.getByText("빠진 주를 먼저 정해 주십시오.")).toBeVisible();
+  const weeks = page.getByRole("list", { name: "이 달의 주" }).getByRole("listitem");
+  const n = await weeks.count();
+  expect(n).toBeGreaterThanOrEqual(4);
+  for (let i = 0; i < n; i++) {
+    const radio = weeks.nth(i).getByRole("radio", { name: i === 0 ? "비워 두기" : "자료를 새로 찾기" });
+    if (!(await radio.count())) continue; // 다른 시험이 확정한 주
+    await choose(radio);
+    await page.waitForLoadState("networkidle");
+  }
+  await collect.click();
+  await finished(page, "자료 찾기");
+  await clean(page);
+  await shot(page, "07-월간-모으기");
+
+  await step(page, /핵심과 심층 주제 고르기/);
+  await page.getByRole("button", { name: "AI에게 후보 받기" }).click();
+  await finished(page, "핵심과 심층 주제 고르기");
+  const picks = page.getByRole("group", { name: /이달의 핵심/ }).getByRole("checkbox");
+  for (let i = 0; i < 5; i++) await picks.nth(i).check();
+  await expect(picks.nth(5)).toBeDisabled();
+  await page.getByRole("group", { name: "심층 주제 하나" }).getByRole("radio").first().check();
+  await clean(page);
+  await shot(page, "08-월간-핵심-고르기");
+  await page.getByRole("button", { name: "글과 도해 초안 쓰기" }).click();
+  await finished(page, "글과 도해 초안 쓰기");
+
+  await cover(page, false);
+  await step(page, /고치기/);
+  await confirmAll(page, "과제 제안 1");
+  await clean(page);
+  await shot(page, "09-월간-고치기", false);
+  await publish(page);
+  await page.getByRole("link", { name: "주간·월간 목록" }).click();
+  await expect(page.getByRole("list", { name: "지난 호 목록" })).toContainText("월간");
+  await clean(page);
+  await shot(page, "01-목록");
+});
+
+test("휴대전화 — 공용 계정이 표지 목록에서 읽고 내려받는다. 만들기는 없다", async ({ browser, page }) => {
+  test.setTimeout(180_000);
+  const id = await published(browser, 9);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await loginGuest(page);
+  await page.goto("/trends/periodicals");
+  await expect(page.getByRole("list", { name: "지난 호 목록" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "새 호 만들기" })).toHaveCount(0);
+  await clean(page);
+  await shot(page, "06-휴대전화-목록");
+  await page.locator(`a[href="/trends/periodicals/${id}"]`).click();
+  await expect(page.frameLocator("iframe").locator("body")).toContainText("가상 노선");
+  await expect(page.getByRole("button", { name: "다시 고치기" })).toHaveCount(0);
+  await clean(page);
+  await shot(page, "06-휴대전화-읽기", false);
+  const [file] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "한글 파일 내려받기" }).click()]);
+  expect(file.suggestedFilename()).toMatch(/\.hwpx$/);
+});

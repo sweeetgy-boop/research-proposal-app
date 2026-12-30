@@ -9,7 +9,7 @@ const PORT = Number(process.env.RRA_E2E_PORT ?? 8010);
 const ONLY = process.env.RRA_E2E_ONLY ?? "";
 const EDITOR_PORT = Number(process.env.RRA_E2E_EDITOR_PORT ?? (ONLY === "editor" ? PORT : PORT + 1));
 /** 스위치를 켠 설정 사본이 필요한 시험 — 편집 화면과 연구보고서(ADR 0133·0140) */
-const EDITOR_SPECS = /(editor|final-report)(-.*)?\.spec\.ts$/;
+const EDITOR_SPECS = /(editor|final-report|periodicals)(-.*)?\.spec\.ts$/;
 const RRA_BIN = process.env.RRA_BIN ?? ".venv/bin/rra"; // 저장소 루트 기준 (webServer 가 cd .. 한 뒤 실행)
 const TOKEN = process.env.RRA_E2E_TOKEN ?? "e2e-token-1234";
 const FIGURE_DELAY = process.env.RRA_FAKE_FIGURE_DELAY ?? "3";
