@@ -8,9 +8,11 @@
 
 from __future__ import annotations
 
+import json
 import re
-from collections.abc import Collection, Iterable
-from datetime import datetime
+from collections.abc import Callable, Collection, Iterable
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 from pathlib import PurePosixPath
 
 RUNS_SUFFIX = "runs.tar.gz"  # <사본 stem>.runs.tar.gz — run 폴더 묶음
@@ -27,6 +29,8 @@ _RESERVED = frozenset({"runs", "notifications", "photos", "sqlite"})
 # 묶지 않는 run 폴더 파일 — 락(살아 있는 실행 표시)과 원자적 쓰기의 임시 파일
 _SCRATCH_SUFFIXES = (".lock", ".tmp")
 
+FRESH_PIECE = timedelta(minutes=1)  # 이보다 새 조각은 다음 백업이 본다
+_SHA256 = re.compile(r"[0-9a-f]{64}")
 _COPY = re.compile(r"^(?P<stem>.+)-\d{8}-\d{6}\.sqlite$")  # 정기 사본 <stem>-YYYYMMDD-HHMMSS.sqlite
 
 
@@ -76,14 +80,77 @@ def is_torn(stored: int, source: int) -> bool:
     return stored < source
 
 
-def restorable(stored: int | None, listed: int) -> str:
-    """복원할 창고 사진의 상태 — `ok`, `missing`(없음·링크), `short`(목록보다 작음 — 끊긴 것),
-    `larger`(목록보다 큼 — 끊긴 채 적힌 뒤 다음 백업이 온전히 다시 복사한 것, 되살린다)."""
+@dataclass(frozen=True)
+class PhotoRecord:
+    """사진 옆 `<id>.json` 에 적힌 원래의 크기와 내용 지문."""
+
+    bytes: int
+    sha256: str
+
+    def fits(self, size: int | None, digest: Callable[[], str]) -> bool:
+        """그 파일이 원래의 것인가. 크기가 같을 때만 내용을 읽는다."""
+        return size == self.bytes and digest() == self.sha256
+
+
+def record_beside(rel: str) -> str | None:
+    """사진의 기록이 있을 자리. 사진이 아니면(기록 자신 등) None."""
+    path = PurePosixPath(rel)
+    return str(path.with_suffix(".json")) if path.suffix in (".jpg", ".png") else None
+
+
+def photo_record(body: bytes | None) -> PhotoRecord | None:
+    """기록 읽기. 없거나 깨졌으면 None — 그때는 크기만 견준다."""
+    try:
+        row = json.loads(body or b"")
+        size, sha = row["bytes"], row["sha256"]
+    except (ValueError, TypeError, KeyError, RecursionError):
+        return None
+    if type(size) is not int or size <= 0 or not isinstance(sha, str):
+        return None
+    return PhotoRecord(size, sha) if _SHA256.fullmatch(sha) else None
+
+
+def stored_photo_action(
+    stored: int,
+    source: int | None,
+    record: PhotoRecord | None,
+    *,
+    stored_digest: Callable[[], str],
+    source_digest: Callable[[], str],
+) -> str:
+    """창고에 이미 있는 사진을 어떻게 하나 — `keep`, `copy`(원본으로 덮는다), `doubt`(둘 다 원래의
+    것이 아니다, 창고 것을 두고 알린다). 기록이 있으면 기록과 맞는 쪽을 믿는다. 내용은 두 크기가
+    다를 때만 읽는다 — 날마다 모든 사진을 읽지 않는다."""
+    if record is None:
+        return "copy" if source is not None and is_torn(stored, source) else "keep"
+    if source is None or stored == source:
+        return "keep" if stored == record.bytes else "doubt"
+    if record.fits(stored, stored_digest):
+        return "keep"
+    return "copy" if record.fits(source, source_digest) else "doubt"
+
+
+def restorable(
+    stored: int | None,
+    listed: int,
+    record: PhotoRecord | None = None,
+    digest: Callable[[], str] = str,
+) -> str:
+    """복원할 창고 사진의 상태 — `ok`, `missing`(없음·링크), `short`(목록이나 기록보다 작음 — 끊긴
+    것), `larger`(목록보다 큼 — 끊긴 채 적힌 뒤 다음 백업이 온전히 다시 복사한 것, 되살린다),
+    `damaged`(기록과 내용이 다름 — 하나뿐인 사본일 수 있어 되살리고 알린다)."""
     if stored is None:
         return "missing"
-    if stored == listed:
+    if record is not None and not record.fits(stored, digest):
+        return "short" if stored < record.bytes else "damaged"
+    if stored == listed or (record is not None and stored < listed):
         return "ok"
     return "short" if stored < listed else "larger"
+
+
+def is_fresh_piece(written: datetime, now: datetime) -> bool:
+    """방금 생긴 조각인가 — 만들고 나서 잠그기까지의 틈이라 아직 잠기지 않았을 수 있다."""
+    return now - written < FRESH_PIECE
 
 
 def is_scratch(name: str) -> bool:
