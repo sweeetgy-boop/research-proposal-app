@@ -1,4 +1,4 @@
-"""통계의 집계 기간 (ADR 0147) — "2021~2026년 장애 300건" 을 "최근 300건" 으로 옮기지 않게.
+"""통계의 집계 기간 (ADR 0147) — "2011~2014년 장애 300건" 을 "최근 300건" 으로 옮기지 않게.
 순수 함수.
 
 막지 않는다: 어느 수까지 그 기간의 것인지는 글의 짜임으로 어림한 것이라, 글을 쓸 때 한 번 더
@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 
 from rra.domain.models.periodical_content import WeeklyContent
 from rra.domain.models.periodical_diagram import Measure
@@ -45,7 +45,7 @@ def periods_of(text: str) -> list[tuple[Measure, str]]:
 def comparable(text: str) -> tuple[str, list[str]]:
     """막대로 견줄 만한 수 — (기간, 수들). 같은 기간을 센 같은 단위의 수, 없으면 해마다의 수.
 
-    비율이 있으면 비율을 준다: "총 300건 중 120건(40%), 60건(20%)" 의 건수에는 전체가 섞여 있다."""
+    비율이 있으면 비율을 준다: "총 250건 중 110건(44%), 70건(28%)" 의 건수에는 전체가 섞여 있다."""
     groups: dict[tuple[str, str], list[str]] = {}
     for m, period in periods_of(text):
         rows = groups.setdefault((period, m.unit), [])
@@ -63,6 +63,34 @@ def comparable(text: str) -> tuple[str, list[str]]:
             if len(best) > 1:
                 return "해마다", list(best.values())
     return "", []
+
+
+def ratios(text: str) -> set[str]:
+    """한 문단에 둘 이상 함께 적힌 비율 — 기간이 없어도 서로 견줄 수 있다."""
+    out: set[str] = set()
+    for part in plain(text).split("\n"):
+        rows = {_tight(f.measure) for f in facts_in(part) if f.measure.unit == "%"}
+        out |= rows if len(rows) > 1 else set()
+    return out
+
+
+def _tight(m: Measure) -> str:
+    return m.text.replace(" ", "")
+
+
+def compare_order(text: str) -> Callable[[Measure], int]:
+    """수를 AI 에게 보낼 차례(작은 것부터): 견줄 짝, 같은 문단의 비율, 기간이 있는 수, 나머지."""
+    pairs = {r.split()[-1] for r in comparable(text)[1]}
+    shares, counted = ratios(text), [m for m, _ in periods_of(text)]
+
+    def rank(m: Measure) -> int:
+        if _tight(m) in pairs:
+            return 0
+        if _tight(m) in shares:
+            return 1
+        return 2 if any(same_measure(m, c) for c in counted) else 3
+
+    return rank
 
 
 def says_period(text: str) -> bool:

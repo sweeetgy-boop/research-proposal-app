@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections.abc import Iterable, Sequence
+from dataclasses import replace
 from fractions import Fraction
 from functools import lru_cache
 
@@ -201,11 +202,43 @@ _ENDING = re.compile(
 )
 
 
+# 세는 말에 붙는 풀이말과 토 — "6본이지만" 의 단위는 "본" 이다. 이름씨의 끝일 수 있는 것("장애인"·
+# "길이")은 앞이 한 글자일 때만 뗀다.
+_ATTACHED = re.compile(
+    r"(?<=[가-힣])(?:"
+    r"이(?:지만|며|고|라고|라는|라서|라며|라|어서|었[가-힣]{1,3}|므로|거나|면|니|자|던|란|든|냐|래|기|지|다)"
+    r"|(?<=[가-힣]{2})였[가-힣]{1,3}"
+    r"|뿐(?:이다|만|인|이며|이고|이었다)?|부터(?:는|도)?|까지(?:는|도|만)?|에서(?:만|는|도)?|보다|마다"
+    r"|씩|짜리|처럼|밖에|조차|마저|만(?:이|을|에|의|으로)|이상|이하|미만|초과|이내"
+    r"|(?<=^[가-힣])(?:인데|인|임)"
+    r")$"
+)
+
+
+def _unit_word(word: str, attached: bool) -> str:
+    """ "본이지만" → "본", "마리가" → "마리"."""
+    if attached and (bare := _ATTACHED.sub("", word)) != word:
+        return bare
+    return claims.stem(word)
+
+
 _COINS = ("파운드", "엔", "위안", "루블", "루피", "프랑")
 
 
 def _yearlike(n: Fraction) -> bool:
     return n.denominator == 1 and 1900 <= n <= 2100
+
+
+_LONGER = {"차": "원", "인": "치"}  # "3차원"·"4인치" 는 순서도 사람 수도 아니다
+
+
+def _measures(text: str) -> tuple[edit_measures.Measure, ...]:
+    return tuple(
+        replace(m, unit="", per="", value=m.raw, shown=m.shown[:-1].strip(), end=m.end - 1)
+        if (more := _LONGER.get(m.shown[-1:])) and text.startswith(more, m.end)
+        else m
+        for m in edit_measures.measures(text)
+    )
 
 
 def _tail(text: str, m: edit_measures.Measure) -> tuple[str, str]:
@@ -217,7 +250,7 @@ def _tail(text: str, m: edit_measures.Measure) -> tuple[str, str]:
     word = at[1] or at[2] or at[3] or ""
     if _ENDING.fullmatch(word):
         return "", ""
-    word = claims.stem(word)[:10]
+    word = _unit_word(word, bool(at[1]))[:10]
     return word, (" " if at[2] else "") + word
 
 
@@ -242,7 +275,7 @@ _Span = tuple[str, int, int, tuple[int, int]]
 def _numbers(text: str) -> tuple[_Span, ...]:
     """`canonical` 글의 수 — (표기, 시작, 끝, 조건을 찾을 수 있는 범위). 범위는 옆의 수를 넘지
     않는다."""
-    found = edit_measures.measures(text)
+    found = _measures(text)
     spans: list[tuple[str, int, int]] = []
     dates = [(m.start(), m.end()) for m in _DAY_OF.finditer(text)]
     spans += [(" ".join(text[s:e].split()), s, e) for s, e in dates]
@@ -297,7 +330,7 @@ def facts_in(*texts: str, conditions: Sequence[ConditionSpec] = ()) -> list[Fact
         last: tuple[str, int, list[str]] = ("", 0, [])
         for shown, start, end, room in _numbers(text):
             found = _conditions(text, start, end, room, conditions)
-            # "around 62 mph (100 km/h)" — 괄호에 바꿔 적은 같은 양에도 앞의 조건이 걸린다
+            # "around 55 mph (88 km/h)" — 괄호에 바꿔 적은 같은 양에도 앞의 조건이 걸린다
             if _IMPERIAL.search(f"{last[0]}|{shown}") and text[last[1] : start].strip() == "(":
                 found += [c for c in last[2] if c not in found]
             last = (shown, end, found)
@@ -360,7 +393,7 @@ def _pool(allowed: tuple[str, ...]) -> dict[Fraction, list[tuple[str, edit_measu
     out: dict[Fraction, list[tuple[str, edit_measures.Measure]]] = {}
     for text in allowed:
         for shown, *_ in _numbers(text):
-            for k in edit_measures.measures(shown):
+            for k in _measures(shown):
                 for n in {k.raw, k.value}:
                     out.setdefault(n, []).append((shown, k))
     return out
@@ -371,7 +404,7 @@ def _same_number(shown: str, allowed: tuple[str, ...]) -> bool:
     그대로 있어야 한다."""
     if claims.squash(shown) in {claims.squash(n) for a in allowed for n, *_ in _numbers(a)}:
         return True
-    read = edit_measures.measures(shown)
+    read = _measures(shown)
     pool = _pool(allowed)
     return bool(read) and all(
         any(_alike(shown, m, hay, k) for n in {m.raw, m.value} for hay, k in pool.get(n, ()))
@@ -456,7 +489,7 @@ def unknown_numbers(
 def _plain_units(text: str) -> str:
     """범위의 앞 수("2026~2030년")에도 단위를 붙인 글."""
     out, last = [], 0
-    found = edit_measures.measures(text)
+    found = _measures(text)
     for n, m in enumerate(found):
         if unit := _ranged(text, found, n):
             out += [text[last : m.end], unit]
@@ -488,6 +521,12 @@ _DECIDED = re.compile(
     r"(?:정|확정|발표|제시|설정|수립|마련|공개|확인|소개|언급|보고)했|세웠|잡았|밝혔|내놨|내놓았|내걸었"
     r"|담았|삼았|말했|전했|나왔"
 )
+# 문장을 여는 말 — "In laboratory tests, …", "현장 시험에서는, …"
+_OPENING = re.compile(
+    r"\s*(?:(?:in|during|under|on|at|after|based on)\s[^,;:]{1,80}"
+    r"|[^,;:]{1,40}(?:에서는?|결과)),\s",
+    re.IGNORECASE,
+)
 _SPREADS = re.compile(r"(?:에서는?|결과|상|따르면)[\s,]")
 _BEST = re.compile(
     r"(?:세계|국내|아시아|유럽|업계|역대|사상|전국)\s*$"
@@ -497,7 +536,7 @@ _ELSEWHERE = re.compile(r"(?:의|에서|에서는|에|으로|규모|수준)\s") 
 
 def _found(word: str, text: str) -> re.Match[str] | None:
     """영문은 낱말째, 한글은 낱말의 첫머리에서("계약" 의 "약" 은 아니다). "ㄹ 계획" 은 "줄일 계획"·
-    "할 계획" 처럼 앞말이 ㄹ 로 끝나는 꼴."""
+    "할 계획" 처럼 앞말이 ㄹ 로 끝나는 꼴. "in * tests" 의 * 는 사이에 낀 두 낱말까지."""
     if word.startswith("ㄹ"):
         rest = r"\s*".join(map(re.escape, word[1:].split()))
         for m in re.finditer(rf"([가-힣])\s*{rest}", text):
@@ -505,7 +544,8 @@ def _found(word: str, text: str) -> re.Match[str] | None:
                 return m
         return None
     tail = r"(?![A-Za-z])" if word[-1].isascii() else ""
-    return re.search(rf"(?<![A-Za-z가-힣]){re.escape(word)}{tail}", text, re.IGNORECASE)
+    said = re.escape(word).replace(r"\ \*\ ", r"\s(?:[A-Za-z-]+\s){0,2}")
+    return re.search(rf"(?<![A-Za-z가-힣]){said}{tail}", text, re.IGNORECASE)
 
 
 def _inside(word: str, text: str) -> bool:
@@ -566,6 +606,11 @@ def _has(c: ConditionSpec, text: str, span: _Span) -> bool:
         sentence, at = _sentence(text, start)
         if any(_found(w, sentence[:at]) for w in c.before):
             return True
+    if c.opening:
+        sentence, at = _sentence(text, start)
+        head = _OPENING.match(sentence[:at])
+        if head and any(_found(w, head[0]) for w in c.before):
+            return True
     return (
         (
             any(_bound(w, _before(text, start, room[0], c.reach), c.limit) for w in c.before)
@@ -596,7 +641,7 @@ _YEARS = re.compile(
 
 
 def _counted_years(text: str, facts: Sequence[Fact]) -> list[tuple[int, int]]:
-    """ "2021년부터 2026년 9월까지" — 자료가 두 해를 모두 조건 없이도 적었으면 집계 기간의 연도다.
+    """"2011년부터 2014년 2월까지" — 자료가 두 해를 모두 조건 없이도 적었으면 집계 기간의 연도다.
     같은 해에 하기로 한 다른 일의 "예정" 을 여기에 묻지 않는다."""
     plain = {f.text for f in facts if not f.conditions}
     return [m.span() for m in _YEARS.finditer(text) if m[1] in plain and m[2] in plain]

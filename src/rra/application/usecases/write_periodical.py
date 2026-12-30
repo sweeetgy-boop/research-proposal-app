@@ -40,12 +40,15 @@ from rra.domain.models.periodical_content import (
     Sentence,
     WeeklyContent,
 )
+from rra.domain.models.periodical_diagram import Diagram
 from rra.domain.models.periodical_settings import Palette, PeriodicalSettings
 from rra.domain.rules import periodical_answers as answers
 from rra.domain.rules import periodical_choice as choice
 from rra.domain.rules import periodical_fit as fit
 from rra.domain.rules import periodical_period as periods
+from rra.domain.rules import periodical_plans as plans
 from rra.domain.rules import periodical_prompts as prompts
+from rra.domain.rules import periodical_relations as relations
 from rra.domain.rules import periodical_spans as spans
 from rra.domain.rules import periodical_text as texts
 from rra.domain.rules.llm_output import parse_object
@@ -70,7 +73,7 @@ SAFER = (
     "하는지만 말한다."
 )
 SHORTER = "\n[다시] 직전 답의 제목은 길거나 소식에 없는 말이 있어 버려졌다. 더 짧고 쉽게 쓴다."
-MISSED = "[다시] 직전 답에 아래 문제가 있었다. 그 수를 쓰는 글에 빠진 말을 넣어 전체를 다시 쓴다."
+MISSED = "[다시] 직전 답에 아래 문제가 있었다. 그 글에 빠진 말을 넣어 전체를 다시 쓴다."
 NO_DRAWING = "쓸 수 있는 도해가 없었다. 자료에 있는 짧은 말로만, 이름을 지어내지 말고 다시 만든다."
 AGAIN = "[형식 교정] 직전 답은 형식이 틀렸습니다. 설명 없이 지시한 JSON 객체 하나만 내십시오."
 
@@ -222,6 +225,8 @@ class WritePeriodical:
         highlights, rows, chosen = await self._page(request, items, base, spending)
         lead = items[chosen]
         article = await self._lead(request, lead, items, base, spending)
+        if not (highlights and chosen in highlights[0].title.sources):
+            highlights = [*self._from_article(article, base), *highlights]
         shown = {s for h in highlights[: self._cfg.weekly.highlights] for s in h.title.sources}
         rest = [i for i in request.items if i is not lead and i.id not in shown]
         made = [self._row(rows.get(i.id), i, base) for i in rest]
@@ -229,7 +234,7 @@ class WritePeriodical:
         limits, room = self._cfg.text, self._cfg.text.news_chars
         return WeeklyContent(
             highlights=[
-                h.model_copy(update={"body": fit.short_body(h.body, limits.highlight_chars)})
+                fit.short_highlight(h, limits.highlight_chars)
                 for h in highlights
             ],
             lead=article,
@@ -238,6 +243,14 @@ class WritePeriodical:
                 for n, r in enumerate(news, 1)
             ],
         )
+
+    def _from_article(self, article: LeadArticle, base: texts.Ground) -> list[Highlight]:
+        """'한눈에' 첫 줄에 쓸 핵심 기사의 글이 없을 때 — 기사의 제목과 첫 문장으로."""
+        title = article.title.model_copy(update={"text": " ".join(article.title.text.split())})
+        body = relations.body_for(article)
+        row = Highlight(id="h1", figure=article.figure, title=title, body=body)
+        done, _ = texts.checked(WeeklyContent(highlights=[row]), base, self._cfg)
+        return [h for h in done.highlights if h.title.text and h.body]
 
     def _row(self, said: NewsRow | None, item: NewsItem, base: texts.Ground) -> NewsRow | None:
         """검사에 남는 소식 한 칸. 걸린 제목이나 글은 저장된 것으로 채우고,
@@ -273,7 +286,8 @@ class WritePeriodical:
             f"[길이] 한 문장 {cfg.text.sentence_chars}자까지, 낱말 {cfg.text.word_chars}자까지, "
             f"한눈에의 본문은 합쳐 {cfg.text.highlight_chars}자까지, "
             f"분야별 소식의 본문은 합쳐 {cfg.text.news_chars}자까지\n"
-            f"[핵심 기사] {f'{lead} 로 정했다' if lead else '하나를 고른다'}\n\n"
+            f"[핵심 기사] {f'{lead} 로 정했다' if lead else '하나를 고른다'}"
+            " — 이 소식이 한눈에의 첫 줄이다\n\n"
             f"[소식]\n{prompts.item_list(request.items, cfg, request.texts)}"
         )
 
@@ -299,8 +313,9 @@ class WritePeriodical:
         # 검사에 그대로 남는 것을 앞으로 — 뒤의 예비 후보가 빈자리를 채운다
         kept, _ = texts.checked(WeeklyContent(highlights=found), base, cfg)
         whole = {h.id for h in kept.highlights if h.title.text and h.body}
-        good = choice.spread([h for h in found if h.id in whole], items)
-        return [*good, *(h for h in found if h.id not in whole)], rows, chosen
+        good = choice.spread([h for h in found if h.id in whole], items, chosen)
+        rest = [h for h in found if h.id not in whole and chosen not in h.title.sources]
+        return [*good, *rest], rows, chosen
 
     async def _lead(
         self,
@@ -313,8 +328,12 @@ class WritePeriodical:
         cfg = self._cfg
         shown = prompts.item_list(request.items, cfg, request.texts, full=(lead.id,))
         when, rows = spans.comparable(request.texts.get(lead.id, ""))
+        codes = prompts.codes_of(lead, rows)
+        if len(codes) < len(rows):
+            logger.warning("periodical.compare_lost n=%d", len(rows) - len(codes))
+            rows = rows if len(codes) > 1 else []
         side_by_side = (
-            f"[견줄 수] {', '.join(rows)} ({when}) — 첫 도해 후보는 이 수를 견주는 bars 다\n"
+            f"[견줄 수] {', '.join(codes)} ({when}) — 첫 도해 후보는 이 수를 견주는 bars 다\n"
             if rows
             else ""
         )
@@ -326,6 +345,8 @@ class WritePeriodical:
             f"{side_by_side}\n[소식]\n{shown}"
         )
 
+        drew: list[Diagram] = []  # 다시 부탁한 답에 도해가 없어도 앞의 도해는 남는다
+
         def read(said: Mapping[str, Any]) -> LeadArticle | None:
             found = answers.lead(said, lead, items)
             if not found.title.text or not found.body:
@@ -336,7 +357,8 @@ class WritePeriodical:
                     found = found.model_copy(update={"title": t.model_copy(update={"text": text})})
                     break
             drawn = answers.diagrams(said.get("diagrams"), items)
-            fits = [d for d in drawn if texts.ai_diagram(d, base, cfg)]
+            fits = [good for d in drawn if (good := texts.ai_diagram(d, base, cfg))]
+            drew.extend(fits)
             best = min(fits, key=answers.plainness, default=None)
             return found.model_copy(update={"diagram": best})
 
@@ -349,16 +371,38 @@ class WritePeriodical:
             return told
 
         v = self._voices
-        return await self._ask(v.write, v.lead_prompt, prompt, read, spending, look)
+        got = await self._ask(v.write, v.lead_prompt, prompt, read, spending, look)
+        if got.diagram is None and drew:
+            got = got.model_copy(update={"diagram": min(drew, key=answers.plainness)})
+        return got
 
     def _left_out(
         self, page: WeeklyContent, request: WriteRequest, base: texts.Ground
     ) -> list[str]:
-        """수에서 빠뜨린 조건과 집계 기간 — 한 번 더 부탁할 말."""
+        """수에서 빠뜨린 조건과 집계 기간, 제목에서 빠뜨린 계획 — 한 번 더 부탁할 말."""
         lost = [p for p in texts.recheck(page, Cover(), base, self._cfg) if p.code == "condition"]
-        return [f"{p.text} — “{p.quote}”" for p in lost] + [
+        told = [f"{p.text} — “{p.quote}”" for p in lost]
+        told += [
             f"{where}: ‘{number}’ 은(는) {period} 의 집계다. 이 기간을 함께 적는다."
             for where, number, period in spans.missing(page, request.texts)
+        ]
+        told += [
+            f"{where}의 제목 ‘{title}’: 자료에서는 계획·예정인 일이다. 제목에도 드러낸다."
+            for where, title in plans.missing(page, request.texts)
+        ]
+        told += [
+            f"‘{title}’의 큰 숫자 {number}: 제목이나 본문이 이 수가 무엇인지 말하지 않는다."
+            " 이 수를 넣은 문장을 쓴다."
+            for title, number in relations.unsaid(page.highlights)
+        ]
+        if not relations.note_tells(page.lead):
+            told.append(
+                f"큰 숫자 {page.lead.figure.measure.text}: `figure_note` 가 이 수를 말하지 않는다."
+                " 이 수를 넣어 무엇인지 말하는 문장을 쓴다."
+            )
+        return told + [
+            f"{where}: “{said}” — 자료에서는 누군가의 설명이다. 기관이 그렇게 설명했다고 쓴다."
+            for where, said in relations.unattributed(page, request.texts)
         ]
 
     async def _choose(
@@ -394,8 +438,12 @@ class WritePeriodical:
             raise WriterFailed(NOT_CONNECTED)
         for text in (prompt, f"{prompt}\n\n{AGAIN}"):
             spending.check()
-            said = parse_object(await self._send(llm, system, text, spending))
-            value = read(said) if said is not None else None
+            got = await self._send(llm, system, text, spending)
+            try:
+                said = parse_object(got)
+                value = read(said) if said is not None else None
+            except RecursionError:  # 지나치게 깊은 답 — 형식이 틀린 답일 뿐이다
+                value = None
             if value is not None:
                 wrong = look(value) if look else []
                 if not wrong:

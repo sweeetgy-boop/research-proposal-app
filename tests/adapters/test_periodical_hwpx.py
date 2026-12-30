@@ -36,7 +36,7 @@ def test_the_cover_is_one_picture_and_the_inside_is_text(made):
     assert isinstance(HWPX, PeriodicalHwpxPort)
     assert len(texts) == 2 and not texts[0].strip()
     assert len(images) == 2  # 표지와 도해
-    for word in ("이번 주 한눈에", "300 km", "보이지 않는 틈을 찾는다", "[1, 2]", "AI 제안",
+    for word in ("이번 주 한눈에", "300km", "보이지 않는 틈을 찾는다", "[1, 2]", "AI 제안",
                  "이번 주 확인된 자료 없음", "가상신문, 지어낸 기사", "읽기 전에"):  # fmt: skip
         assert word in texts[1], word
 
@@ -52,7 +52,7 @@ def test_the_big_number_has_its_source_even_without_a_note():
     lead = content().lead.model_copy(update={"figure_note": []})
     lead.figure.item = "n2"
     texts, _ = read(HWPX.render(sheet(content=content(lead=lead)), picture()))
-    assert "42 개 [2]" in texts[1]
+    assert "42개 [2]" in texts[1]
 
 
 def test_news_without_a_body_keeps_its_source():

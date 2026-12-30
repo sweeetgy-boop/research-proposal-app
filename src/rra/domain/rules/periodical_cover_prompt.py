@@ -2,20 +2,36 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 
 from rra.domain.models.periodical_settings import Palette
 from rra.domain.rules.trust import escape_untrusted
 
 STORY_CHARS = 1500  # 그림 하나의 주제를 알기에 넉넉하고, 보내는 상한(6,000자) 안이다
+SCENE_CHARS = 300
+NO_SCENE = "(not given: choose the object yourself)"
 # 같은 주제라도 차례마다 다른 그림이 나오게
 VIEWS = (
     "Three-quarter view from slightly above, the object turned to the left.",
-    "Low angle close to the ground, the object seen from the front and leading into depth.",
-    "Side view with the object cut open or partly shown as a thin wireframe.",
+    "Eye-level view straight from the front, calm and symmetrical.",
+    "Low angle close to the ground, the object leading into depth.",
     "Close-up on the one detail that matters most, the rest falling into shadow.",
     "Wide view from above, the object small enough to be seen whole.",
     "Three-quarter view from the right, strong rim light from behind.",
+)
+# 그림에 넣지 않는 것. "surface"·"unbranded" 처럼 낱말 속에 든 것은 아니다
+_BANNED = re.compile(
+    r"\b(?:people|persons?|humans?|men|man(?!-made)|wom[ae]n|child(?:ren)?|crowds?|workers?|engineers?"
+    r"|inspectors?|technicians?|operators?|drivers?|passengers?|commuters?|crews?|staff|faces?"
+    r"|hands|portraits?|texts?|letters?|lettering|words?|numbers|numerals|captions?|labels?|signs?"
+    r"|signage|signboards?|billboards?|posters?|banners?|logos?|emblems?|trademarks?|brand(?:s|ed)?(?!-new)"
+    r"|liver(?:y|ies)|flags?|accidents?|disasters?|fires?|flames?|flaming|burn(?:s|ing|ed|t)?"
+    r"|smoke|explosions?|explod\w+|crash\w*|collisions?|collid\w+|derail\w*|wreck\w*"
+    r"|injur\w+|wounded|blood|victims?|casualt\w+|dead|deaths?)\b"
+    r"|사람|인물|얼굴|작업자|승객|기관사|글자|글씨|문구|간판|표지판|로고|상표|깃발"
+    r"|사고|화재|불길|불꽃|불타|폭발|충돌|추돌|탈선|부상|피해자",
+    re.IGNORECASE,
 )
 _HUES = (
     (0.03, "red"),
@@ -31,6 +47,11 @@ _HUES = (
     (0.94, "pink"),
     (1.01, "red"),
 )
+
+
+def drawable(scene: str) -> bool:
+    """그려도 되는 장면인가 — 사람·글자·상표·사고가 나오지 않는다."""
+    return bool(scene.strip()) and not _BANNED.search(scene)
 
 
 def color_name(color: str) -> str:
@@ -60,12 +81,14 @@ def cover_prompt(
     summaries: Sequence[str],
     palette: Palette | None,
     variant: int,
+    scene: str = "",
 ) -> str:
     said = [t.strip() for t in (title, subtitle, reason, *summaries) if t.strip()]
     fill = {
         "{ground}": color_name(palette.dark) if palette else "very dark blue",
         "{accent}": color_name(palette.dark_accent) if palette else "warm orange",
         "{view}": VIEWS[(max(1, variant) - 1) % len(VIEWS)],
+        "{scene}": escape_untrusted(scene.strip()[:SCENE_CHARS]) or NO_SCENE,
         # 자료의 글은 맨 나중에 — 그 안에 "{view}" 가 있어도 바뀌지 않게
         "{story}": escape_untrusted("\n".join(said)[:STORY_CHARS]),
     }

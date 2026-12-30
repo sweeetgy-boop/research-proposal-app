@@ -76,10 +76,14 @@ from rra.domain.rules import periodical_flow as flow
 from rra.domain.rules import periodical_items as found_items
 from rra.domain.rules import periodical_layout as layout
 from rra.domain.rules import periodical_month as month
+from rra.domain.rules import periodical_pairs as pairs
 from rra.domain.rules import periodical_period as periods
+from rra.domain.rules import periodical_plans as plans
+from rra.domain.rules import periodical_relations as relations
 from rra.domain.rules import periodical_spans as spans
 from rra.domain.rules import periodical_text as texts
 from rra.domain.rules.periodical_colors import palette_of
+from rra.domain.rules.periodical_cover_prompt import drawable
 
 logger = logging.getLogger("rra.periodical")
 
@@ -88,6 +92,12 @@ INTERRUPTED = "작업이 끊겼습니다. 저장된 데까지는 남아 있으�
 STOPPED = "멈췄습니다."
 FAILED = "작업을 끝내지 못했습니다. 잠시 뒤 다시 눌러 주십시오."
 HAND_WRITTEN = "직접 고친 글이 있습니다. 다시 쓰면 고친 글이 사라집니다."
+PAID_ANYWAY = "쓰지 못한 그림의 비용도 넣었습니다."
+NEARLY_EMPTY = (
+    "출처로 확인되는 핵심 기사나 한눈에의 글을 받지 못했습니다. 앞의 글은 그대로 두었습니다."
+    " 다시 눌러 주십시오."
+)
+LINES_STAY = "‘이번 주 한눈에’에서 고친 줄은 남습니다."
 NOTHING_FOUND = "이 기간에 확인된 자료가 없습니다."
 MONTHLY_OFF = "월간 보고서는 아직 쓸 수 없습니다."
 WRONG_KIND = "이 종류의 보고서에는 없는 단계입니다."
@@ -612,7 +622,9 @@ class PeriodicalDesk:
             if monthly and not (plan and plan.picks and plan.topic):
                 raise PeriodicalRejected("먼저 이달의 핵심과 심층 주제를 골라 주십시오.", "no_plan")
             if not step.replace and texts.person_wrote(issue.content):
-                raise PeriodicalRejected(HAND_WRITTEN, "hand_written")
+                raise PeriodicalRejected(
+                    HAND_WRITTEN if monthly else f"{HAND_WRITTEN} {LINES_STAY}", "hand_written"
+                )
         if step.kind == "paint":
             if self._painter is None:
                 raise PeriodicalRejected(PAINT_FAILED, "no_painter")
@@ -964,6 +976,22 @@ class PeriodicalDesk:
             off = month.misplaced(content, issue, {i.id: i for i in issue.items})
             if off:
                 run.notices.append(f"흐름표에서 날짜와 주가 맞지 않는 글 {len(off)}곳을 뺐습니다.")
+        if isinstance(content, WeeklyContent) and isinstance(issue.content, WeeklyContent):
+            content, kept = fit.with_own_lines(content, issue.content)
+            if kept:
+                run.notices.append(
+                    f"‘이번 주 한눈에’에서 직접 고친 {kept}줄은 그대로 두었습니다."
+                    " 핵심 기사와 맞는지 확인해 주십시오."
+                )
+        if isinstance(content, WeeklyContent):
+            fields = {f.id: f.label for f in self.settings.fields}
+            words = {i.id: fields[i.field] for i in issue.items if i.field in fields}
+            big = content.lead.figure.measure.text
+            content = relations.settled(relations.word_instead(content, words), read)
+            if big and not content.lead.figure.measure.value:
+                run.notices.append(
+                    f"핵심 기사의 큰 숫자({big})가 무엇인지 말하는 글이 없어 그 칸을 비웠습니다."
+                )
         content = self._placed(content, issue)
         run.note(message="쪽에 맞는지 재고 있습니다.")
         done_issue, told = await fitted(
@@ -975,6 +1003,15 @@ class PeriodicalDesk:
         ):
             said = ", ".join(dict.fromkeys(f"{where} {n}({p})" for where, n, p in bare))
             run.notices.append(f"집계 기간 없이 쓴 수가 있습니다. 기간을 적어 주십시오: {said}")
+        if isinstance(done_issue.content, WeeklyContent) and (
+            bold := plans.missing(done_issue.content, read)
+        ):
+            said = ", ".join(f"{where} ‘{title}’" for where, title in bold)
+            run.notices.append(f"계획을 한 일처럼 읽을 수 있는 제목입니다. 확인해 주십시오: {said}")
+        if isinstance(done_issue.content, WeeklyContent):
+            run.notices += _doubts(done_issue.content, read)
+        if flow.nearly_empty(done_issue.content):
+            raise WriterFailed(NEARLY_EMPTY)
         saved = self._save(done_issue, owner)
         run.notices += flow.advice(saved, self.settings)
         return "글을 썼습니다."
@@ -1130,6 +1167,11 @@ class PeriodicalDesk:
                 got = await self._painter.paint(self._brief(issue, topic))
             except PainterFailed as e:
                 run.notices.append(_shown(e, NOT_DRAWN))
+                if e.cost_usd:
+                    lost = round(issue.cover.lost_usd + e.cost_usd, 6)
+                    cover = issue.cover.model_copy(update={"lost_usd": lost})
+                    issue = self._save(issue, owner, cover=cover)
+                    run.notices.append(PAID_ANYWAY)
                 continue
             sha = self.store.put_image(issue.id, got.data)
             image = CoverImage(
@@ -1151,13 +1193,19 @@ class PeriodicalDesk:
         items = {i.id: i for i in issue.items}
         cfg = self.settings
         own = cfg.weekly if issue.kind == "weekly" else cfg.monthly
+        # 전에 저장한 주제에도 못 그릴 장면이 있을 수 있다. 남는 장면이 없으면 주제 이름만으로
+        scenes = [s for s in topic.scenes if drawable(s)]
+        told = bool(scenes) or not topic.scenes
         return CoverBrief(
             title=issue.cover.title or topic.title,
             subtitle=issue.cover.subtitle or topic.subtitle,
-            reason=topic.reason,
-            summaries=[items[i].summary or items[i].title for i in topic.items if i in items],
+            reason=topic.reason if told else "",
+            summaries=[items[i].summary or items[i].title for i in topic.items if i in items]
+            if told
+            else [],
             palette=palette_of(cfg.palettes, issue.cover.palette, topic.palette, own.palette),
             variant=issue.cover.drawn + 1,
+            scene=scenes[issue.cover.drawn % len(scenes)] if scenes else "",
         )
 
 
@@ -1192,6 +1240,24 @@ def _cost(issue: Issue, used: Spending) -> dict[str, Any]:
         "text_cost_usd": round(issue.text_cost_usd + used.spent_usd, 6),
         "unpriced_calls": issue.unpriced_calls + used.unpriced,
     }
+
+
+def _doubts(content: WeeklyContent, read: Mapping[str, str]) -> list[str]:
+    """자료의 짜임과 다를 수 있는 문장 — 막지 않고 알린다."""
+    out = [
+        f"{where}: 자료가 까닭으로 잇지 않은 두 일을 ‘{link}’로 이은 것 같습니다."
+        f" 확인해 주십시오: “{said}”"
+        for where, link, said in relations.unjoined(content, read)
+    ]
+    out += [
+        f"도해: 자료에서는 ‘{name}’의 값이 아닌 것 같습니다({value})."
+        " 이름과 값이 바뀌지 않았는지 확인해 주십시오."
+        for name, value in pairs.swapped(content.lead.diagram, read)
+    ]
+    return out + [
+        f"{where}: 자료에서는 누군가의 설명인 글입니다. 누구의 설명인지 적어 주십시오: “{said}”"
+        for where, said in relations.unattributed(content, read)
+    ]
 
 
 def _with_image(cover: Cover, image: CoverImage) -> Cover:
