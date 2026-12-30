@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import json
+from types import SimpleNamespace
 
 import httpx
 import pytest
 from pydantic import SecretStr
 
+from rra.adapters.llm import image_gen
 from rra.adapters.llm.image_gen import GeminiImageGenerator
+from rra.adapters.llm.openai_compat import OpenAICompatLLM
 from rra.adapters.llm.rate_limiter import RateLimiter, limiter_for, reset_registry
 from rra.composition import build_ask, build_llm, build_review_budget
 from rra.config_loader import llm_config
@@ -160,3 +163,65 @@ async def test_image_backoff_goes_back_to_the_start_after_a_success():
     )
     await gen._post("https://generativelanguage.googleapis.com/x", {})
     assert lane.consecutive_429 == 0 and not replies
+
+
+# ── 취소 — 어느 길로 나가도 함께 쓰는 자리가 돌아온다 ─────
+GOOGLE = "https://generativelanguage.googleapis.com/v1beta"
+
+
+class _SlowBody(httpx.AsyncByteStream):
+    def __init__(self, reached: asyncio.Event):
+        self.reached = reached
+
+    async def __aiter__(self):
+        yield b"{"
+        self.reached.set()
+        await asyncio.Event().wait()
+
+
+def _caller(kind: str, where: str, reached: asyncio.Event, limiter: RateLimiter):
+    """(보내는 일, 쉬는 함수) — where 에서 멈춰 서서 reached 를 켠다."""
+
+    async def handler(request):
+        if where == "sending":
+            reached.set()
+            await asyncio.Event().wait()
+        if where == "reading":
+            return httpx.Response(200, stream=_SlowBody(reached))
+        if where == "lost":
+            raise httpx.ConnectError("끊김")
+        return httpx.Response(503, text="busy")
+
+    async def rest(_):
+        reached.set()
+        await asyncio.Event().wait()
+
+    common = dict(allowed_hosts=["generativelanguage.googleapis.com"], limiter=limiter)
+    common["transport"] = httpx.MockTransport(handler)
+    if kind == "image":
+        gen = GeminiImageGenerator(base_url=GOOGLE, api_key="k", model="img", **common)
+        return gen._post(f"{GOOGLE}/x", {}), rest
+    llm = OpenAICompatLLM(
+        f"{GOOGLE}/openai", "m", provider="gemini", api_key="k", sleep=rest, **common
+    )
+    return llm.complete("p"), rest
+
+
+@pytest.mark.parametrize("where", ["sending", "reading", "resting", "lost"])
+@pytest.mark.parametrize("kind", ["image", "text"])
+async def test_a_cancelled_call_gives_its_slot_back_exactly_once(kind, where, monkeypatch):
+    shared = RateLimiter(concurrency=2, per_minute=0)
+    for _ in range(3):  # 자리보다 많이 취소해도 남는다
+        reached = asyncio.Event()
+        call, rest = _caller(kind, where, reached, shared.for_model(kind))
+        with monkeypatch.context() as m:
+            if kind == "image":
+                m.setattr(image_gen, "asyncio", SimpleNamespace(sleep=rest))
+            task = asyncio.create_task(call)
+            await asyncio.wait_for(reached.wait(), 2)
+            held = 0 if where in ("resting", "lost") else 1  # 쉬는 동안에는 쥐지 않는다
+            assert shared._sem()._value == 2 - held
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        assert shared._sem()._value == 2  # 덜 돌려주지도, 두 번 돌려주지도 않는다

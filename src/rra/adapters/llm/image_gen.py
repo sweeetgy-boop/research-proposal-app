@@ -213,64 +213,65 @@ class GeminiImageGenerator:
         last: LLMError | None = None
         for attempt in range(self.attempts):
             await self.limiter.acquire()
-            try:
-                self.calls += 1
-                resp = await self._client.post(
-                    url,
-                    json=body,
-                    headers={"x-goog-api-key": self._key, "content-type": "application/json"},
-                )
-            except httpx.HTTPError as exc:
-                if isinstance(exc, httpx.TimeoutException):
-                    last = LLMTimeout(f"이미지 생성 응답 시간 초과 ({type(exc).__name__})")
-                else:
-                    last = LLMError(
-                        f"이미지 생성 요청 실패: {type(exc).__name__}", code="connection"
+            wait: float | None = None
+            try:  # 어느 길로 나가도(취소 포함) 자리를 한 번 돌려준다
+                try:
+                    self.calls += 1
+                    resp = await self._client.post(
+                        url,
+                        json=body,
+                        headers={"x-goog-api-key": self._key, "content-type": "application/json"},
                     )
-                self.limiter.release()
-                await asyncio.sleep(self._backoff(attempt))
-                continue
-            try:
-                status = resp.status_code
-                if status == 200:
-                    if len(resp.content) > MAX_RESPONSE_BYTES:
-                        raise LLMResponseInvalid(
-                            "이미지 응답이 상한을 넘습니다.", http_status=status
-                        )
-                    self.limiter.note_success()  # 429 연속 횟수는 모델마다 — 스스로 되돌린다
-                    try:
-                        return resp.json()
-                    except ValueError as exc:
-                        raise LLMResponseInvalid(
-                            "이미지 응답이 JSON 이 아닙니다.", http_status=status
-                        ) from exc
-                codes = _payload.error_codes(resp.text, [self._key])
-                where: dict[str, Any] = {
-                    "http_status": status,
-                    "api_status": codes.status,
-                    "api_reason": codes.reason,
-                }
-                # 401/403·키 무효 400(Google API_KEY_INVALID): 재시도 없음, 본문·키 노출 없음
-                if status in (401, 403) or _payload.is_key_invalid(status, resp.text, codes):
-                    raise LLMAuthError(f"이미지 생성 인증 실패 ({status}).", **where)
-                if status in _RETRY_STATUS:
-                    wait = parse_retry_after(resp.headers.get("retry-after"))
-                    if status == 429:
-                        self.limiter.note_429(wait)
-                        if _payload.is_quota_exhausted(resp.text, codes):
-                            last = LLMQuotaExceeded(f"이미지 생성 할당량 소진 ({status}).", **where)
-                        else:
-                            last = LLMRateLimited(
-                                f"이미지 생성 호출 한도 초과 ({status}).", **where
-                            )
+                except httpx.HTTPError as exc:
+                    if isinstance(exc, httpx.TimeoutException):
+                        last = LLMTimeout(f"이미지 생성 응답 시간 초과 ({type(exc).__name__})")
                     else:
                         last = LLMError(
-                            f"이미지 생성 일시 실패 ({status}).",
-                            code="server" if status >= 500 else "http",
-                            **where,
+                            f"이미지 생성 요청 실패: {type(exc).__name__}", code="connection"
                         )
                 else:
-                    raise LLMError(f"이미지 생성 실패 ({status}).", code="http", **where)
+                    status = resp.status_code
+                    if status == 200:
+                        if len(resp.content) > MAX_RESPONSE_BYTES:
+                            raise LLMResponseInvalid(
+                                "이미지 응답이 상한을 넘습니다.", http_status=status
+                            )
+                        self.limiter.note_success()  # 429 연속 횟수는 모델마다 — 스스로 되돌린다
+                        try:
+                            return resp.json()
+                        except ValueError as exc:
+                            raise LLMResponseInvalid(
+                                "이미지 응답이 JSON 이 아닙니다.", http_status=status
+                            ) from exc
+                    codes = _payload.error_codes(resp.text, [self._key])
+                    where: dict[str, Any] = {
+                        "http_status": status,
+                        "api_status": codes.status,
+                        "api_reason": codes.reason,
+                    }
+                    # 401/403·키 무효 400(Google API_KEY_INVALID): 재시도 없음, 본문·키 노출 없음
+                    if status in (401, 403) or _payload.is_key_invalid(status, resp.text, codes):
+                        raise LLMAuthError(f"이미지 생성 인증 실패 ({status}).", **where)
+                    if status in _RETRY_STATUS:
+                        wait = parse_retry_after(resp.headers.get("retry-after"))
+                        if status == 429:
+                            self.limiter.note_429(wait)
+                            if _payload.is_quota_exhausted(resp.text, codes):
+                                last = LLMQuotaExceeded(
+                                    f"이미지 생성 할당량 소진 ({status}).", **where
+                                )
+                            else:
+                                last = LLMRateLimited(
+                                    f"이미지 생성 호출 한도 초과 ({status}).", **where
+                                )
+                        else:
+                            last = LLMError(
+                                f"이미지 생성 일시 실패 ({status}).",
+                                code="server" if status >= 500 else "http",
+                                **where,
+                            )
+                    else:
+                        raise LLMError(f"이미지 생성 실패 ({status}).", code="http", **where)
             finally:
                 self.limiter.release()
             # 자리를 내놓고 쉰다 — 동시 실행 자리는 글 단계와 함께 쓴다
