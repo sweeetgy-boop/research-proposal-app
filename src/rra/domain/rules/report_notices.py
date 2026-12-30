@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
@@ -24,6 +25,13 @@ _MESSAGES: dict[str, str] = {
     "needs_hand": "고른 숫자로 다시 쓰지 못한 문단이 {n}곳 있습니다. 직접 적어 주십시오.",
     "number_left": "고르지 않은 숫자를 쓴 문장이 {n}곳 남아 있습니다. 표시한 문장을 고른 숫자와 "
     "견주어 고쳐 주십시오.",
+    "number_open": "자료마다 다른 숫자를 쓴 문장이 {n}곳 있습니다. 어느 숫자가 맞는지 고른 뒤 고른 "
+    "숫자로 다시 쓰기를 눌러 주십시오.",
+    "number_derived": "고르지 않은 숫자로 셈한 것일 수 있는 문장이 {n}곳 있습니다. 표시한 문장의 "
+    "나머지·비율을 고른 숫자로 다시 셈해 주십시오.",
+    "number_objects": "고르지 않은 숫자가 든 표·그림이 {n}개 있습니다. 자료의 것이라 고치지 않고 "
+    "그 아래에 고른 숫자를 적었습니다.",
+    "number_titles": "고르지 않은 숫자가 든 제목이 {n}개 있습니다. 직접 고쳐 주십시오.",
     "checks_left": "원문과 견주어 볼 표시가 {n}곳 남아 있습니다.",
     "untitled": "자료에 제목이 없어 제목을 비워 둔 표·그림이 {n}개 있습니다. 직접 적어 주십시오.",
     "chapter_failed": "다 쓰지 못한 장이 {n}개 있습니다. 지금까지 쓴 것만 넣었습니다: {names}",
@@ -53,7 +61,15 @@ _MESSAGES: dict[str, str] = {
     "font_name": "글꼴은 이름만 적었습니다({names}). 이 글꼴이 없는 컴퓨터에서는 다른 글꼴로 "
     "보이고 쪽이 달라질 수 있습니다.",
 }
+NUMBER_OPEN = "자료마다 다른 숫자입니다. 어느 숫자가 맞는지 골라 주십시오."
+NUMBER_DERIVED = "고르지 않은 숫자로 셈한 값일 수 있습니다. 고른 숫자로 다시 셈해 보십시오."
 NUMBER_LEFT = "고르지 않은 숫자가 남아 있습니다. 고른 숫자와 견주어 보십시오."
+# 저장할 때 앱이 맞추는 숫자 표시(`number_marks`) → 알림. 나머지 표시와 따로 센다
+_NUMBER_MARKS = {
+    NUMBER_LEFT: "number_left",
+    NUMBER_OPEN: "number_open",
+    NUMBER_DERIVED: "number_derived",
+}
 CODES = tuple(_MESSAGES)
 MAX_NAMES = 12
 _NAME_CHARS = 60  # 알림에 적는 이름 하나의 길이
@@ -128,8 +144,12 @@ def _empty(p: Paragraph) -> bool:
 
 
 def left_notices(report: FinalReport) -> list[RenderNotice]:
-    n = sum(c.reason == NUMBER_LEFT for _, p in paragraphs(report) for c in p.checks)
-    return [notice("number_left", n)] if n else []
+    every = Counter(c.reason for _, p in paragraphs(report) for c in p.checks)
+    return [notice(code, every[why]) for why, code in _NUMBER_MARKS.items() if every[why]]
+
+
+def _other_checks(texts: Iterable[Paragraph]) -> int:
+    return sum(c.reason not in _NUMBER_MARKS for p in texts for c in p.checks)
 
 
 def content_notices(
@@ -157,7 +177,7 @@ def content_notices(
         notice("needs_check", sum(_empty(p) and "hand" not in p.needs for p in texts)),
         notice("needs_hand", sum("hand" in p.needs for p in texts)),
         *left_notices(report),
-        notice("checks_left", sum(c.reason != NUMBER_LEFT for p in texts for c in p.checks)),
+        notice("checks_left", _other_checks(texts)),
         notice(
             "untitled",
             sum(

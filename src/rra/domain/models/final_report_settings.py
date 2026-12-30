@@ -282,7 +282,6 @@ class WritingSettings(_Config):
     max_paragraph_chars: int = Field(default=1500, ge=100)
     # 문장의 낱말 가운데 근거 글에 있는 비율 — 앞의 것보다 적으면 버리고(지어낸 문장), 뒤의 것보다
     # 적으면 표시한다. 쉬운 말을 한자어로 옮기면 겹치는 말이 크게 준다
-    drop_shared_words: float = Field(default=0.15, ge=0, le=1)
     mark_shared_words: float = Field(default=0.3, ge=0, le=1)
     max_jobs: int = Field(default=2, ge=1, le=8)  # 동시에 쓰는 보고서 수
     max_waiting: int = Field(default=10, ge=0)  # 차례를 기다리는 보고서 수. 넘으면 받지 않는다
@@ -298,6 +297,8 @@ class CompareSettings(_Config):
     batch_chars: int = Field(default=9000, ge=500)  # 한 번에 보내는 원문과 문장
     batch_sentences: int = Field(default=20, ge=1, le=200)
     max_calls_per_chapter: int = Field(default=12, ge=1)  # 넘으면 남은 문장은 규칙만으로 본다
+    # 이만큼 잇달아 답이 없으면 그 작업의 남은 견주기를 건너뛰고 알린다
+    stop_after_silent: int = Field(default=2, ge=1)
     # 요약문에서도 AI 가 같다고 한 의심을 지운다. false 면 모두 보인다(확실한 표시는 늘 남는다)
     clears_summary_doubts: bool = True
 
@@ -329,6 +330,10 @@ class ReferenceLabels(_Config):
 class NumberSettings(_Config):
     enabled: bool = True
     max_conflicts: int = Field(default=200, ge=1)
+    # 값만 같은 수가 그 항목의 것인지 AI 에 묻는다. 끄거나 답이 없으면 표시가 남는다
+    target_enabled: bool = True
+    target_batch: int = Field(default=20, ge=1, le=100)
+    max_target_calls: int = Field(default=8, ge=1)
 
 
 class FinalReportSettings(_Config):

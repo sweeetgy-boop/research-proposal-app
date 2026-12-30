@@ -14,7 +14,7 @@ import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
 
 from rra.domain.models.outcomes import BasisItem
-from rra.domain.rules.invented_claims import NOT_ORG, invented, stem
+from rra.domain.rules.invented_claims import NOT_ORG, invented, is_part, stem
 from rra.domain.rules.outcome_text import TITLE_STOPWORDS, clean_text
 
 MAX_QUOTE_CHARS = 200
@@ -121,21 +121,11 @@ _NOT_DEPARTMENT: frozenset[str] = NOT_ORG | frozenset(
     "한국 미국 영국 중국 외국 각국 근처 거래처 발주처 수요처 사용처 활용처 적용처 납품처 구매처 "
     "판매처 설치처 문의처 연락처".split()
 )
-# "○○부"는 용접부·이음부·분기부처럼 부위인 때가 많다 — 하는 일로 끝나는 앞말일 때만 부서로 본다
-_WORK_BEFORE_BU = re.compile(
-    r"(?:영업|기획|총무|인사|재무|회계|홍보|안전|시설|전기|신호|통신|차량|운전|수송|물류|관제|운영|관리"
-    r"|기술|연구|개발|사업|경영|감사|품질|환경|건설|토목|건축|정비|계약|자재|정보|지원|교육)부$"
-)
 # 부서를 가리키는 일반어 — 활용 부서 칸에 있어도 부서 이름이 아니다
 _ROLE_WORDS: frozenset[str] = frozenset(
     "담당 담당자 담당부서 부서 현업 현업부서 관련부서 해당부서 유관부서 소관부서 주관부서".split()
 )
 _SPLIT = re.compile(r"\s*[,，、;/]\s*|\s+및\s+")
-
-
-def is_part(word: str) -> bool:
-    """ "용접부"·"이음부"처럼 부위를 가리키는 말 — 부서가 아니다."""
-    return word.endswith("부") and not word.endswith("본부") and not _WORK_BEFORE_BU.search(word)
 
 
 def part_words(text: str, source: SourceText) -> list[str]:

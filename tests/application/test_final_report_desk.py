@@ -32,7 +32,7 @@ from rra.application.usecases.plan_report import PlanReport
 from rra.composition import load_settings, projects_config
 from rra.config_loader import feature_config
 from rra.domain.models.final_report_settings import FinalReportSettings
-from rra.domain.models.final_report_work import Missing
+from rra.domain.models.final_report_work import Missing, ReportWork
 from rra.domain.models.source_doc import (
     Aside,
     SourceBlock,
@@ -790,7 +790,7 @@ async def test_a_number_that_no_longer_differs_lets_its_empty_place_be_written(e
     env.docs[b"c"] = doc("1. 지붕", "지붕의 물받이는 두 해마다 갈았다.", title="셋째 자료")
     did = await written(env, b"a", b"b")
     number = env.number(did)
-    assert [n for _, _, n in report_status.number_targets(env.report(did), [])]
+    assert [n for _, _, n in report_status.number_targets(env.report(did), ReportWork())]
     await env.desk.add_source(ME, did, "c.hwpx", b"c")
     assert env.number(did) == number  # 자료를 더해도 같은 항목은 같은 번호
     # 둘째 자료를 근거로 쓰지 않게 하고 뺀다
@@ -1081,7 +1081,7 @@ async def test_rewriting_for_a_number_sends_only_the_chosen_side(env):
     assert (await env.done(did)).status == "done"
     assert asked and all("56건" in p and "52건" not in p for p in asked)
     [c] = env.work(did).number_conflicts
-    assert report_status.applied_numbers(env.report(did), [c]) == {c.id}
+    assert report_status.applied_numbers(env.report(did), env.work(did)) == {c.id}
 
 
 async def test_what_cannot_be_filled_is_left_to_the_user_once(env):
@@ -1094,17 +1094,18 @@ async def test_what_cannot_be_filled_is_left_to_the_user_once(env):
     env.desk.rewrite_numbers(ME, did)
     job = await env.done(did)
     assert job.status == "done" and "직접" in job.message
-    report, conflicts = env.report(did), env.work(did).number_conflicts
-    assert not report_status.number_targets(report, conflicts)
+    report, work = env.report(did), env.work(did)
+    conflicts = work.number_conflicts
+    assert not report_status.number_targets(report, work)
     # 채우지 못한 자리가 있으면 끝난 것으로 세지 않고, 그 자리를 알려 준다
-    assert report_status.applied_numbers(report, conflicts) == set()
-    [(number, places)] = report_status.left_places(report, conflicts).items()
+    assert report_status.applied_numbers(report, work) == set()
+    [(number, places)] = report_status.left_places(report, work).items()
     assert number == conflicts[0].id and places and all(p.sentence == "" for p in places)
     with pytest.raises(ReportRejected):
         env.desk.rewrite_numbers(ME, did)
     # 다른 쪽을 고르면 다시 쓸 수 있다
     env.desk.choose_number(ME, did, conflicts[0].id, base_version=env.version(did), value="52건")
-    assert report_status.number_targets(env.report(did), env.work(did).number_conflicts)
+    assert report_status.number_targets(env.report(did), env.work(did))
 
 
 async def test_no_answer_does_not_leave_a_number_to_the_user(env):
@@ -1114,7 +1115,7 @@ async def test_no_answer_does_not_leave_a_number_to_the_user(env):
     env.desk.rewrite_numbers(ME, did)
     job = await env.done(did)
     assert job.status == "failed" and env.report(did) == before
-    assert report_status.number_targets(before, env.work(did).number_conflicts)
+    assert report_status.number_targets(before, env.work(did))
 
 
 # ── 견주는 AI ──────────────────────────────────────────────
@@ -1243,13 +1244,13 @@ async def test_unchoosing_empties_the_text_when_asked(env):
     report, work = env.report(did), env.work(did)
     assert any("56건" in t for t in texts(report))
     assert any("남아" in m.reason for m in report_status.notices(report, work))
-    assert report_status.number_targets(report, work.number_conflicts)
+    assert report_status.number_targets(report, work)
     calls = env.llm.calls
     env.desk.rewrite_numbers(ME, did)
     assert (await env.done(did)).status == "done" and env.llm.calls == calls
     report, work = env.report(did), env.work(did)
     assert not any("56건" in t for t in texts(report))
-    assert not report_status.number_targets(report, work.number_conflicts)
+    assert not report_status.number_targets(report, work)
     env.desk.choose_number(ME, did, number, base_version=env.version(did), value="56건")
     env.desk.rewrite_numbers(ME, did)
     await env.done(did)

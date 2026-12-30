@@ -66,7 +66,9 @@ async def test_a_joined_sentence_is_asked_again_and_mended():
     [p] = summary.purpose
     assert not why and p.text == "비 온 뒤 막힘이 늘었다."
     assert [r.source for r in p.refs] == ["src1"]
-    assert {system for system, _ in llm.asked} == {"요약"}  # 본문 그대로인 문장은 견주지 않는다
+    # 본문 그대로인 문장은 견주지 않는다 — 딴 문단을 가리켜 낱말이 겹치지 않는 문장만 묻는다
+    [judged] = [prompt for system, prompt in llm.asked if system == "견주기"]
+    assert judged.count("<s ") == 1 and "낡은 받침에서" in judged and 'look="new"' in judged
     assert summary.content  # 되풀이뿐이어도 칸을 비우지는 않는다
 
 

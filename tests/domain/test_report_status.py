@@ -13,7 +13,6 @@ from rra.domain.models.final_report_work import (
     Saved,
 )
 from rra.domain.rules import report_status as rs
-from rra.domain.rules.report_notices import NUMBER_LEFT, left_notices
 
 
 @pytest.mark.parametrize(
@@ -49,9 +48,9 @@ def conflict(cid: str, chosen: str | None = None) -> NumberConflict:
 
 def test_a_chosen_number_is_applied_only_when_nothing_waits_for_it():
     waiting = report({"needs": ["number:n1", "number:n2"]})
-    both = [conflict("n1", "52건"), conflict("n2")]
+    both = ReportWork(number_conflicts=[conflict("n1", "52건"), conflict("n2")])
     assert rs.number_targets(waiting, both) == [] and rs.applied_numbers(waiting, both) == set()
-    ready = [conflict("n1", "52건"), conflict("n2", "3건")]
+    ready = ReportWork(number_conflicts=[conflict("n1", "52건"), conflict("n2", "3건")])
     assert [i for _, _, i in rs.number_targets(waiting, ready)] == [["n1", "n2"]]
     assert rs.applied_numbers(waiting, ready) == set()
     assert rs.applied_numbers(report({"text": "글"}), ready) == {"n1", "n2"}
@@ -104,36 +103,3 @@ def test_what_rests_on_each_source_is_counted_once_per_block():
         "src1": {"paragraphs": 1, "objects": 0},
         "src2": {"paragraphs": 1, "objects": 1},
     }
-
-
-def test_an_unchosen_number_is_marked_once_and_not_again_after_the_user_looked():
-    one = {"source": "src1", "block": "b1"}
-    said = "배수로가 막힌 역은 11곳이다."
-    other = "점검한 날은 11일이었다."
-    before = report({"id": "p1", "text": f"{said} {other}", "refs": [one]})
-    sides = [{"value": "11곳", "refs": [one]},
-             {"value": "9곳", "refs": [{"source": "src2", "block": "b1"}]}]  # fmt: skip
-    was = [NumberConflict(id="n1", item="배수로가 막힌 역", sides=sides)]
-    now = [was[0].model_copy(update={"chosen": "9곳"})]
-    marked = rs.mark_left_over(before, before, was, now)
-    [p] = marked.chapters[0].sections[0].blocks
-    assert [(n.text, n.reason) for n in p.checks] == [(said, NUMBER_LEFT)]
-    assert [n.code for n in left_notices(marked)] == ["number_left"]
-    assert any("고르지 않은 숫자" in m.reason
-               for m in rs.notices(marked, ReportWork(number_conflicts=now)))  # fmt: skip
-    left = {"n1": [rs.LeftPlace("s1", "p1", said, "11곳")]}
-    assert rs.left_places(marked, now) == left and rs.applied_numbers(marked, now) == set()
-    by_hand = rs.left_to_hand(before.chapters[0].sections[0].blocks[0], ["n1"], now)
-    tried = rs.mark_left_over(before, report(by_hand.model_dump()), was, now)
-    assert rs.left_places(tried, now) == left  # 다시 쓰지 못한 문장도 한 번만
-    assert rs.left_places(before, now) == {}
-    # 사용자가 확인하고 지운 표시는 다음 저장에 되살아나지 않는다
-    assert rs.mark_left_over(before, before, now, now) == before
-    # 고친 글에는 다시 본다 — 고치면 표시가 없어지고, 다른 문단에 새로 적으면 생긴다
-    fixed = report({"id": "p1", "text": "배수로가 막힌 역은 9곳이다.", "refs": [one],
-                    "checks": [n.model_dump() for n in p.checks]})  # fmt: skip
-    [q] = rs.mark_left_over(marked, fixed, now, now).chapters[0].sections[0].blocks
-    assert q.checks == []
-    assert left_notices(rs.mark_left_over(fixed, before, now, now))
-    # 고르기를 거두면 표시도 거둔다
-    assert not left_notices(rs.mark_left_over(marked, marked, now, was))

@@ -32,6 +32,7 @@ from rra.application.usecases.compose_report import Again, ComposeReport, placea
 from rra.application.usecases.plan_report import PlanReport
 from rra.application.usecases.read_sources import ReadSources
 from rra.application.usecases.report_calls import Budget, CallLimit, together
+from rra.application.usecases.sort_numbers import Sorted, SortNumbers
 from rra.domain.models.final_report import (
     Appendix,
     Chapter,
@@ -64,6 +65,8 @@ from rra.domain.rules import (
     citation_check,
     doc_lock,
     number_conflicts,
+    number_marks,
+    number_objects,
     report_edit,
     report_front,
     report_layout,
@@ -73,6 +76,7 @@ from rra.domain.rules import (
     source_outline,
 )
 from rra.domain.rules.project_docs import DocRejected
+from rra.domain.rules.report_swap import Apart
 from rra.domain.rules.source_refs import one_line
 
 logger = logging.getLogger("rra.final_report")
@@ -94,6 +98,12 @@ NOT_ALL = "{n}곳을 다 쓰지 못했습니다: {why}. 이어서 쓰면 그곳�
 NO_NUMBERS = (
     "문단 {n}곳은 AI 의 답을 받지 못해 다시 쓰지 못했습니다: {why}. 고른 숫자로 다시 쓰기를 한 번 "
     "더 눌러 주십시오."
+)
+NOT_TOLD = "어느 항목의 숫자인지 AI 의 답을 받지 못했습니다"
+ONLY_OTHERS = "바꿀 문장이 없습니다. 값만 같고 다른 것을 센 수여서 표시를 뗐습니다."
+NOTHING_TO_REWRITE = "다시 쓸 문단이 없습니다."
+BY_HAND_ONLY = (
+    "앱이 다시 쓸 수 있는 문단은 없습니다. 고르지 않은 숫자로 표시한 {n}곳을 직접 고쳐 주십시오."
 )
 LIMIT_REACHED = "한 번에 쓸 수 있는 양을 넘어 멈췄습니다. 이어서 쓰면 남은 장부터 씁니다."
 INTERRUPTED = "앱이 다시 켜져 중단됐습니다. 이어서 쓰면 남은 장부터 씁니다."
@@ -176,7 +186,9 @@ class FinalReportDesk:
         runner: TaskRunner,
         clock: Stamp,
         new_token: NewToken,
+        sorter: SortNumbers | None = None,
     ):
+        self._sorter = sorter
         self.settings, self.projects, self.store = settings, projects, store
         self._read, self._plan, self._compose = read, plan, compose
         self._renderer, self._runner = renderer, runner
@@ -217,12 +229,13 @@ class FinalReportDesk:
         by: SavedBy,
         job: str = "",
         fresh: Collection[str] = (),
+        seen: Sequence[NumberConflict] | None = None,
     ) -> WorkDoc:
-        """fresh: 앱이 새로 쓴 자리(`report_marks`)."""
+        """fresh: 앱이 새로 쓴 자리(`report_marks`). seen: 되돌린 판의 숫자 목록."""
         if report_layout.duplicate_ids(report):  # 번호와 가리키기가 어긋나고 한글 파일도 못 만든다
             raise ReportRejected(report_edit.TWICE)
-        report = report_status.mark_left_over(
-            now.report, report, now.work.number_conflicts, work.number_conflicts
+        report, work = number_marks.mark(
+            now.report, report, now.work, work, edited=by == "edit", fresh=fresh, seen=seen
         )
         title = one_line(report.front.title)[:200] or now.doc.title
         if by not in ("edit", "restore"):
@@ -305,11 +318,16 @@ class FinalReportDesk:
                     "outline": source_outline.without_sources(outline, have) if outline else None,
                     "last_parts": _last_parts(now),
                     "wrote": old.work.wrote,
+                    "dismissed": {},  # 되돌린 글은 다시 본다
+                    "others": old.work.others,
                     "outline_draft": None,  # 되돌린 판의 확정한 목차가 보이게
                     "missing": [m for m in old.work.missing if not m.source or m.source in have],
                 }
             )
-            return self._save(owner, now, old.report, work, base_version, "restore")
+            return self._save(
+                owner, now, old.report, work, base_version, "restore",
+                seen=old.work.number_conflicts,
+            )  # fmt: skip
 
     def _idle(self, owner: str, doc_id: str) -> None:
         if self.writing(owner, doc_id):
@@ -698,8 +716,10 @@ class FinalReportDesk:
     def rewrite_numbers(self, owner: str, doc_id: str) -> ReportJob:
         """고른 숫자에 걸린 문단만 다시 쓴다."""
         now = self._open(owner, doc_id)
-        if not report_status.number_targets(now.report, now.work.number_conflicts):
-            raise ReportRejected("다시 쓸 문단이 없습니다.")
+        if not report_status.rewritable(now.report, now.work):
+            left = number_marks.left_places(now.report, now.work)
+            n = len({(p.paragraph, p.sentence) for places in left.values() for p in places})
+            raise ReportRejected(BY_HAND_ONLY.format(n=n) if n else NOTHING_TO_REWRITE)
         return self._start(owner, doc_id, "numbers", [])
 
     def _start(
@@ -906,7 +926,7 @@ class FinalReportDesk:
         practical = await self._compose.practical(
             source_outline.Placed("practical", chosen, ()), spots, docs, conflicts, run.budget
         )
-        summary, dropped, unsaid = await self._compose.summary(now.report, run.budget)
+        summary, dropped, unsaid = await self._compose.summary(now.report, run.budget, docs)
         before = report_marks.places(now.report)
         wrote: set[str] = set()
         kept_by_hand: list[str] = []
@@ -962,15 +982,49 @@ class FinalReportDesk:
             return _changed(latest, latest.work.model_copy(update={"number_conflicts": ranked}))
 
         self._apply(run.owner, run.doc_id, order, "write", run.job.id)
+        # 고르기 앞에 미리 가려 둔다 — 고르자마자 옳은 자리에만 표시가 붙는다
+        await self._sort(run, docs, chosen_only=False)
         if kept_by_hand:
             run.note(message=f"{run.job.message} {KEPT_AROUND}".strip())
         return practical.why or unsaid
 
-    async def _numbers(self, run: _Run) -> None:
+    async def _sort(
+        self, run: _Run, docs: Mapping[str, SourceDoc], *, chosen_only: bool
+    ) -> tuple[set[tuple[str, str, str]], bool]:
+        """값만 같은 수가 어느 항목의 것인지 AI 에 묻고, 다른 대상의 것은 적어 둔다. (끝내 알 수
+        없는 (문단, 문장, 항목 id), 답이 없어서인가). 자료에서부터 같은 항목임이 확실하던 것은 묻지
+        못했어도 여느 때처럼 바꾼다."""
         now = self._open(run.owner, run.doc_id)
-        docs = await self.docs(run.owner, run.doc_id, now.work)
-        conflicts = now.work.number_conflicts
-        targets = report_status.number_targets(now.report, conflicts)
+        found = await asyncio.to_thread(
+            number_marks.unclear, now.report, now.work, chosen_only=chosen_only
+        )
+        if not found:
+            return set(), False
+        got = Sorted() if self._sorter is None else await self._sorter(found, docs, run.budget)
+        if got.other:
+
+            def change(latest: Opened) -> tuple[FinalReport, ReportWork] | None:
+                return _changed(latest, number_marks.with_others(latest.work, got.other))
+
+            by: SavedBy = "write" if run.job.kind == "write" else "numbers"
+            self._apply(run.owner, run.doc_id, change, by, run.job.id)
+        known = {id(u) for u in (*got.same, *got.other)}
+        left = {
+            (u.paragraph, u.sentence, u.conflict.id)
+            for u in found
+            if id(u) not in known and not u.conflict.sure
+        }
+        return left, got.silent
+
+    async def _numbers(self, run: _Run) -> None:
+        docs = await self.docs(
+            run.owner, run.doc_id, self._open(run.owner, run.doc_id).work
+        )
+        unsure, unasked = await self._sort(run, docs, chosen_only=True)
+        waiting = {pid for pid, _, _ in unsure} if unasked else set()
+        now = self._open(run.owner, run.doc_id)
+        conflicts = number_conflicts.picked(now.work.number_conflicts)
+        targets = report_status.number_targets(now.report, now.work)
         units = source_outline.all_units(docs, self.settings.outline)
         spots = source_outline.placed(now.work.outline or ReportPlan(), units, docs)
         objects = placeable(spots, docs, self.settings.layout.page)
@@ -981,11 +1035,14 @@ class FinalReportDesk:
         lost: list[str] = []
 
         async def ask(where: str, paragraph: Paragraph, ids: Sequence[str]) -> Again | None:
-            if paragraph.origin == "user" or open_ids & set(ids):
+            if paragraph.origin == "user" or open_ids & set(ids) or paragraph.id in waiting:
                 return None
             return await self._compose.again(
                 paragraph, where, *titles.get(where, ("", "")), objects, docs, conflicts,
-                ids, run.budget,
+                ids, run.budget, Apart(
+                    frozenset(number_marks.skipped(paragraph, now.work)),
+                    frozenset((s, i) for pid, s, i in unsure if pid == paragraph.id),
+                ),
             )  # fmt: skip
 
         size = self.settings.writing.concurrency
@@ -997,6 +1054,10 @@ class FinalReportDesk:
                 answers += await together(ask(*t) for t in targets[n : n + size])
             got, made, notes = answers[n], None, ()
             rest = False
+            if paragraph.id in waiting:  # 어느 항목의 수인지 묻지 못했다 — 다음에 다시 묻는다
+                lost.append(NOT_TOLD)
+                run.step()
+                continue
             unset = [i for i in ids if i in open_ids]
             if unset:  # 고르지 않음으로 되돌린 숫자 — AI 없이 그 문장만 비운다
                 made = report_status.emptied(
@@ -1014,7 +1075,9 @@ class FinalReportDesk:
             run.step()
             if made is None or rest:  # 되풀이해 부르지 않는다 — 직접 고칠 자리로 남긴다
                 left += 1
-                made = report_status.left_to_hand(made or paragraph, ids, conflicts)
+                made = report_status.left_to_hand(
+                    made or paragraph, ids, conflicts, number_marks.skipped(paragraph, now.work)
+                )
 
             def change(
                 latest: Opened,
@@ -1031,6 +1094,8 @@ class FinalReportDesk:
                 return report_edit.replace_paragraphs(latest.report, {old.id: new}), work
 
             self._apply(run.owner, run.doc_id, change, "numbers", run.job.id)
+        if not targets:  # 표시하던 수가 모두 다른 대상의 것이었다
+            run.note(message=ONLY_OTHERS)
         if left:
             run.note(message=f"문단 {left}곳은 다시 쓰지 못했습니다. 직접 고쳐 주십시오.")
         if lost:
@@ -1048,8 +1113,9 @@ class FinalReportDesk:
     async def render(self, owner: str, doc_id: str) -> RenderedReport:
         """한글 파일 — 저장된 지금 버전 그대로. 출처는 참고문헌 번호와 쪽으로만 나온다."""
         now, layout = self._open(owner, doc_id), self.settings.layout
-        report = now.report
-        more = report_status.file_notices(report, now.work)
+        more = report_status.file_notices(now.report, now.work)
+        # 자료의 표는 고치지 않고, 고른 숫자와 다르다는 것을 그 아래에 적는다
+        report = number_objects.noted(now.report, number_objects.lines(now.report, now.work))
 
         def make() -> RenderedReport:
             images = {}

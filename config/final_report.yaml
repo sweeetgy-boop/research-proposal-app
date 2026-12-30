@@ -42,7 +42,6 @@ writing:
   max_summary_sentences: 15          # 요약문 한 칸의 문장 수 — 문장마다 본문 문단 하나를 근거로
   max_paragraphs: 12
   max_paragraph_chars: 1500
-  drop_shared_words: 0.15    # 문장의 낱말 가운데 근거 글에 있는 것이 이보다 적으면 버린다
   mark_shared_words: 0.3     # 이보다 적으면 남기되 "원문과 견주어 보십시오" 로 표시한다
   max_jobs: 2                # 동시에 쓰는 보고서 수. 나머지는 차례를 기다린다
   max_waiting: 10            # 기다리는 보고서 수. 넘으면 "잠시 뒤 다시" 로 받지 않는다
@@ -59,10 +58,15 @@ compare:
   batch_sentences: 20        # 문장마다 답을 받는다 — 많이 주면 드문 틀린 문장을 지나친다
   clears_summary_doubts: true  # 요약문에서도 AI 가 같다고 한 의심은 보이지 않는다
   max_calls_per_chapter: 12  # 넘으면 남은 문장은 규칙만으로 본다
+  stop_after_silent: 2       # 잇달아 이만큼 답이 없으면 그 작업의 남은 견주기를 건너뛰고 알린다
 
 numbers:
   enabled: true
   max_conflicts: 200
+  # 값만 같은 수가 그 항목의 것인지 AI(final_report_compare 단계)에 묻는다. 끄거나 답이 없으면 표시가 남는다
+  target_enabled: true
+  target_batch: 20           # 한 번에 묻는 문장 수
+  max_target_calls: 8        # 작업 하나에서 묻는 횟수
 
 # 앞붙이 값을 자료에서 찾는 이름표 — "이름 : 값" 줄이나 표의 이름 칸 옆. 찾은 값은 사용자가 확인해야 들어간다.
 front_labels:

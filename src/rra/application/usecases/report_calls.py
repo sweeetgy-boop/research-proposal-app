@@ -18,6 +18,7 @@ class Budget:
 
     left: int
     used: int = 0
+    silent: int = 0  # 견주는 AI 가 잇달아 답하지 않은 수 — 본문을 쓰는 AI 와 따로 센다
 
     def take(self) -> None:
         if self.left <= 0:

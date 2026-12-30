@@ -32,6 +32,9 @@ class FakeReportLLM:
             return "응답을 만들지 못했습니다"
         if "[견줄 문장]" in prompt:
             return json.dumps({"answers": self._differences(prompt)}, ensure_ascii=False)
+        if "[볼 문장]" in prompt:  # 값만 같은 수 — 모두 그 항목의 수라고 한다
+            asked = re.findall(r'<s id="(s\d+)"', prompt)
+            return json.dumps({"answers": [{"s": s, "same": "yes"} for s in asked]})
         if "[자료 목록]" in prompt:
             return json.dumps(self._outline(prompt), ensure_ascii=False)
         return json.dumps({"paragraphs": self._paragraphs(prompt)}, ensure_ascii=False)

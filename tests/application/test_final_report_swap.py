@@ -14,7 +14,7 @@ from rra.composition import load_settings
 from rra.config_loader import feature_config
 from rra.domain.models.final_report import CheckNote, Paragraph, Ref
 from rra.domain.models.final_report_settings import FinalReportSettings
-from rra.domain.models.final_report_work import NumberConflict, NumberSide
+from rra.domain.models.final_report_work import NumberConflict, NumberSide, ReportWork
 from rra.domain.rules import report_status, report_swap
 from tests.tools.report_docs import doc
 
@@ -122,7 +122,8 @@ async def test_what_does_not_say_the_number_stays_to_the_letter(where):
         # 바꾸지 못한 문장은 사람에게 알린다
         for s in now:
             assert s not in LOSERS or any(n.text == s for n in new.checks), seed
-        assert not report_status.number_targets(_report(new), [CONFLICT]), seed
+        work = ReportWork(number_conflicts=[CONFLICT])
+        assert not report_status.number_targets(_report(new), work), seed
         changed += new.text != p.text
     assert changed > 100
 
@@ -188,3 +189,34 @@ async def test_a_neighbour_from_the_unchosen_side_is_marked_not_removed():
     assert [(n.text, n.reason) for n in got.paragraph.checks if n.text != GOOD] == [
         (how, report_swap.BESIDE)
     ]
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "ok"),
+    [
+        ("셋째 해의 막힘 건수는 52건이다.", "셋째 해의 막힘 건수는 56건이다.", True),
+        ("셋째 해의 막힘 건수는 52건으로 크게 늘었다.", "셋째 해의 막힘 건수는 56건이다.", False),
+        ("셋째 해의 막힘 건수는 52건 이상이다.", "셋째 해의 막힘 건수는 56건이다.", False),
+        ("비가 오면 셋째 해의 막힘 건수는 52건이다.", "셋째 해의 막힘 건수는 56건이다.", False),
+        ("셋째 해의 막힘 건수는 약 52건이다.", "셋째 해의 막힘 건수는 56건이다.", False),
+        (
+            "18곳에서 셋째 해의 막힘 건수는 52건이다.",
+            "여러 곳에서 셋째 해의 막힘 건수는 56건이다.",
+            False,
+        ),
+        (
+            "셋째 해의 막힘 건수는 52건으로 크게 늘었다.",
+            "셋째 해의 막힘 건수는 56건으로 크게 늘었다.",
+            True,
+        ),
+    ],
+)
+def test_changing_the_number_must_not_lose_the_rest(old, new, ok):
+    spot = report_swap.Spot(0, len(old), old, ("n1",))
+    blocks = [("src2", refs("src2")[0].block)]
+    assert report_swap.fits(spot, new, blocks, [CONFLICT]) is ok
+
+
+def test_a_quoted_sentence_ends_at_its_closing_mark():
+    text = "그는 “막힘이 늘었다.” 셋째 해의 막힘 건수는 52건이다."
+    assert split(text) == ["그는 “막힘이 늘었다.”", "셋째 해의 막힘 건수는 52건이다."]

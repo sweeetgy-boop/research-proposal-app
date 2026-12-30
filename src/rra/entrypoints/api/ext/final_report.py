@@ -57,7 +57,14 @@ from rra.application.services.final_report_desk import (
 from rra.application.services.project_manager import DocConflict, DocRejected
 from rra.domain.models.final_report_work import ReportPlan
 from rra.domain.models.project import kind_label
-from rra.domain.rules import report_edit, report_layout, report_share, report_status
+from rra.domain.rules import (
+    number_marks,
+    number_objects,
+    report_edit,
+    report_layout,
+    report_share,
+    report_status,
+)
 from rra.domain.rules.project_docs import GuardRejected, ProjectRejected
 from rra.domain.rules.run_title import safe_title
 from rra.domain.rules.shared_view import shared_doc, shared_response
@@ -149,7 +156,7 @@ def _left_places(now: Any, shown: Any, labels: Any) -> dict[str, list[dict[str, 
     names |= {f"summary.{k}": (report_share.SUMMARY, name) for k, name in labels["summary"].items()}
     names["practical"] = (report_share.PRACTICAL, "")
     chosen = {c.id: c.chosen for c in now.work.number_conflicts}
-    found = report_status.left_places(now.report, now.work.number_conflicts)
+    found = number_marks.left_places(now.report, now.work)
     return {
         i: [
             {
@@ -201,7 +208,7 @@ def report_view(
     titles = {s.id: s.title or s.name for s in work.sources}
     marks = report_share.notes(now.report, work.sources)
     used = report_status.used_counts(now.report)
-    applied = report_status.applied_numbers(now.report, work.number_conflicts)
+    applied = report_status.applied_numbers(now.report, work)
     left = _left_places(now, shown, view["labels"])
     missing = [*report_status.notices(now.report, work), *work.missing]
     view |= {
@@ -236,7 +243,16 @@ def report_view(
             for c in work.number_conflicts
             if not c.hidden  # 넘친 수는 missing 의 안내로
         ],
-        "numbers_pending": len(report_status.number_targets(now.report, work.number_conflicts)),
+        "numbers_pending": len(report_status.rewritable(now.report, work)),
+        "object_notices": [
+            {"id": i, "text": t}
+            for i, every in number_objects.lines(now.report, work).items()
+            for t in every
+        ],
+        "title_notices": [
+            {"id": i, "value": lost, "chosen": chosen}
+            for i, lost, chosen in number_objects.titles(now.report, work)
+        ],
         "checks_pending": report_status.checks_pending(now.report),
         "missing": [m.model_dump(mode="json") for m in missing],
         "displaced": [d.model_dump(mode="json") for d in work.displaced],

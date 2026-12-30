@@ -33,8 +33,10 @@ from rra.domain.models.final_report_work import Missing, NumberConflict, SourceU
 from rra.domain.models.source_doc import SourceBlock, SourceDoc
 from rra.domain.rules import (
     citation_check,
+    computed_numbers,
     edit_measures,
     number_conflicts,
+    number_words,
     planned_lines,
     report_checks,
     trust,
@@ -87,7 +89,6 @@ REASONS: dict[str, str] = {
     "policy_name": "자료에 없는 정책·법령·사업 이름이 들어 있습니다.",
     "superlative": "자료에 없는 내세우는 말이 들어 있습니다.",
     "cut": "자료의 문장을 가운데에서 잘라 뜻이 달라졌습니다.",
-    "unrelated": "자료에 없는 내용입니다.",
     "old_number": "자료의 옛 표·그림 번호가 남았습니다.",
     "pointer": "없는 표·그림을 가리킵니다.",
     "number_choice": "고르지 않은 쪽의 숫자를 썼습니다.",
@@ -168,6 +169,8 @@ class Passage:
     chapter: str = ""  # 요약문의 근거일 때 — 그 문단의 장
     quoted: tuple[str, ...] = ()  # 그 문단에서 원본 자료를 온 문장 그대로 옮긴 것
     more: tuple[Ref, ...] = ()  # 쓴 본문을 근거로 삼을 때(요약문) — 그 문단의 나머지 출처
+    origin: tuple[str, ...] = ()  # 요약문: 그 문단이 바탕으로 삼은 자료의 글
+    marked: tuple[tuple[str, str], ...] = ()  # 요약문: 그 문단에 붙은 (문장, 까닭)
 
 
 @dataclass(frozen=True)
@@ -542,9 +545,7 @@ def check(
             waiting.append((sentence, tuple(wait)))
         elif wrong:
             dropped.append((sentence, "number_choice"))
-        elif (why := sentence_problem(bare, allowed, cfg)) is not None and not (
-            why == "unrelated" and bare != sentence and _POINTING.search(sentence)
-        ):
+        elif (why := sentence_problem(bare, allowed)) is not None:
             dropped.append((sentence, why))
         else:
             kept.append(sentence)
@@ -582,16 +583,32 @@ def check_summary(
         return Checked(answer.text, dropped=((answer.text, "several_refs"),))
     made = check(answer, bundle, conflicts, cfg)
     marks = dict(made.checks)
+    ground = next((p for p in bundle.passages if p.code in answer.refs), None)
+    evidence = made.evidence
+    for sentence in made.kept if ground else ():
+        have = {d.code for d in marks.get(sentence, ())}
+        more = [d for d in report_checks.against_origin(sentence, ground.origin)
+                if d.code not in have]  # fmt: skip
+        if any(not d.sure for d in more):  # 견주는 AI 도 원문을 보아야 가릴 수 있다
+            evidence = (*evidence, *_origin_evidence(ground))
+        more += report_checks.carried(sentence, ground.text, ground.marked)
+        if more:
+            marks[sentence] = (*marks.get(sentence, ()), *more)
     for n, sentence in enumerate(made.kept):
         if report_checks.dangling(sentence) and (not n or made.dropped):
             marks[sentence] = (Doubt("dangling", sentence), *marks.get(sentence, ()))
-    ground = next((p for p in bundle.passages if p.code in answer.refs), None)
     return replace(
         made,
+        evidence=tuple(dict(evidence).items()),
         checks=tuple((s, marks[s]) for s in made.kept if marks.get(s)),
         chapter=ground.chapter if ground else "",
         quoted=ground.quoted if ground else (),
     )
+
+
+def _origin_evidence(ground: Passage) -> list[tuple[str, str]]:
+    keys = [key_of(r.source, r.block) for r in (ground.ref, *ground.more)]
+    return [(k, t) for k, t in zip(keys, ground.origin, strict=False) if t]
 
 
 def without_repeats(checked: Iterable[Checked], said: set[str]) -> list[Checked]:
@@ -675,8 +692,9 @@ def settle(checked: Checked, sentence: str, answer: Sequence[Doubt], keep: bool 
     return replace(checked, checks=tuple((k, old[k]) for k in checked.kept if old.get(k)))
 
 
-def sentence_problem(text: str, allowed: Sequence[str], cfg: WritingSettings) -> str | None:
-    """근거 글로만 본 문장의 문제 — 없으면 None."""
+def sentence_problem(text: str, allowed: Sequence[str]) -> str | None:
+    """근거 글로만 본 문장의 문제 — 없으면 None. 겹치는 낱말이 없다는 것만으로는 버리지 않는다:
+    "밤일" 을 "야간작업" 으로 옮긴 문장도 그렇다. `doubts` 가 의심으로 두고 견주는 AI 가 본다."""
     if len(text) > MAX_SENTENCE:
         return "long_sentence"
     whole = " ".join(allowed)
@@ -690,11 +708,7 @@ def sentence_problem(text: str, allowed: Sequence[str], cfg: WritingSettings) ->
         return None  # 원문의 온 문장 그대로 — 인용 표시가 따로 붙는다
     if _cut(text, allowed):
         return "cut"
-    if (why := _invented(text, allowed)) is not None:
-        return why
-    if _support(text, allowed) < cfg.drop_shared_words:
-        return "unrelated"
-    return None
+    return _invented(text, allowed)
 
 
 # "시범 설치 계획을" — 계획의 이름이 아니라 자료에 있는 일의 계획이다
@@ -712,6 +726,25 @@ def unfounded(text: str, allowed: Sequence[str]) -> str | None:
 
 
 def _invented(text: str, allowed: Sequence[str]) -> str | None:
+    """`_made_up` 을 있는 그대로 먼저 보고, 걸리면 말로 적은 수·부위 이름·셈한 수를 풀어 다시."""
+    why = _made_up(text, allowed)
+    if why in _BY_NUMBER:
+        text, allowed = number_words.plain(text), [number_words.plain(t) for t in allowed]
+        why = _made_up(text, allowed)
+    if why in _BY_NUMBER and (found := computed_numbers.found(text, allowed)):
+        text = computed_numbers.without(text, found)
+        why = _made_up(text, allowed)
+    if why == "org":  # "용접부" 는 부서가 아니라 부위다
+        why = _made_up(_PART.sub(lambda m: f"{m[1]} 부위" if claims.is_part(m[0]) else m[0], text),
+                       allowed)  # fmt: skip
+    return why
+
+
+_BY_NUMBER = ("number", "korean_number")
+_PART = re.compile(r"([가-힣]+)부(?=(?:에서|에는|에도|에|의|를|는|가|와|도|로|만)?(?![가-힣]))")
+
+
+def _made_up(text: str, allowed: Sequence[str]) -> str | None:
     """자료 어디에도 없는 수·이름·출처. 자료에 있는 수를 다른 꼴로 적은 것("두 번" → "2회")은
     아니다 — 그런 것은 `report_checks` 가 표시한다."""
     allowed = [*allowed, report_checks.plain_counts(" ".join(allowed))]
@@ -742,6 +775,13 @@ def doubts(text: str, allowed: Sequence[str], cfg: WritingSettings) -> list[Doub
     if _whole_sentence(text, allowed):
         return []
     out = report_checks.doubts(text, allowed)
+    said, given = number_words.plain(text), [number_words.plain(t) for t in allowed]
+    if _made_up(said, given) in _BY_NUMBER and (found := computed_numbers.found(said, given)):
+        rest = computed_numbers.without(said, found)
+        if not any(d.code == "number" for d in report_checks.doubts(rest, given)):
+            out = [d for d in out if d.code != "number"]
+        m, a, b = found[0]
+        out.insert(0, Doubt("computed", m.shown, f"{a.shown}, {b.shown}"))
     if not out and _support(text, allowed) < cfg.mark_shared_words:
         out.append(Doubt("far", text, " ".join(allowed), sure=False))
     return out
@@ -932,11 +972,26 @@ def _is_blank(p: Paragraph | None) -> bool:
     return p is not None and bool(p.needs) and not p.text.strip()
 
 
+def _origin(ref: Ref, docs: Mapping[str, SourceDoc]) -> str:
+    doc = docs.get(ref.source)
+    block = doc.block(ref.block) if doc is not None else None
+    if block is None:
+        return ""
+    if block.kind in OBJECT_KINDS:
+        return " ".join(table_text(block, object_title(block, doc))[1])
+    return one_line(block.text)
+
+
 def summary_passages(
-    report: FinalReport, chapters: Iterable[str], limit: int, skip: Collection[str] = ()
+    report: FinalReport,
+    chapters: Iterable[str],
+    limit: int,
+    skip: Collection[str] = (),
+    docs: Mapping[str, SourceDoc] | None = None,
 ) -> list[Passage]:
     """요약문의 근거 — 다 쓴 본문의 문단. 길면 절마다 앞 문단부터 고르게 담는다. 그 문단이 바탕으로
-    삼은 자료를 이름으로 삼는다 — 요약문에서도 자료의 구별을 잃지 않게. skip: 넣지 않을 절."""
+    삼은 자료를 이름으로 삼는다 — 요약문에서도 자료의 구별을 잃지 않게. skip: 넣지 않을 절.
+    docs: 있으면 그 문단이 바탕으로 삼은 원문도 함께 담는다(AI 에 보내지 않고 검사에만 쓴다)."""
     want = set(chapters)
     rows = [
         (n, c.id, p, _is_blank(before))
@@ -977,6 +1032,8 @@ def summary_passages(
             more=tuple(p.refs[1:]),
             chapter=cid,
             quoted=_quoted_whole(p.text),
+            origin=tuple(_origin(r, docs) for r in p.refs) if docs else (),
+            marked=tuple((n.text, n.reason) for n in p.checks),
         )  # fmt: skip
         for k, (_, cid, p, text) in enumerate(sorted(kept, key=lambda r: r[0]), 1)
     ]

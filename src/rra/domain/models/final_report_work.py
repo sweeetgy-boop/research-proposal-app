@@ -171,6 +171,9 @@ class ReportWork(_Model):
     # 자리 → 앱이 마지막으로 쓴 내용의 지문(`rules/report_marks`). 지금과 다르면 사람이 고친 것이다
     wrote: dict[str, str] = Field(default_factory=dict)
     saved: Saved | None = None
+    # 문단 id → 문장의 지문(`rules/number_marks`). 글은 적지 않는다
+    dismissed: dict[str, list[str]] = Field(default_factory=dict)  # 사람이 지운 숫자 표시
+    others: dict[str, list[str]] = Field(default_factory=dict)  # 다른 대상의 수라고 가린 문장
 
 
 class ReportJob(_Model):

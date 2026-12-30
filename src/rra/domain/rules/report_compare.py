@@ -37,7 +37,8 @@ KINDS: dict[str, str] = {
 # 규칙이 의심한 갈래(`report_checks.UNSURE`) → 꼭 따져 볼 갈래
 LOOK_FOR: dict[str, str] = {
     "pair": "pair", "reversed": "converse", "compare": "converse", "result": "new", "far": "new",
-    "scope": "part", "rule": "force", "tense": "force", "mixed": "mixed", "orphan": "refer",
+    "scope": "part", "rule": "force", "tense": "force", "plan": "force",
+    "mixed": "mixed", "orphan": "refer",
     "negation": "negation", "bound": "bound", "cause": "cause",
 }  # fmt: skip
 MIN_QUOTE = 4  # 따온 구절의 글자 수(빈칸 빼고) — "점검" 같은 낱말 하나로는 견줄 수 없다

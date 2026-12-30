@@ -231,6 +231,19 @@ NOT_ORG: frozenset[str] = frozenset(
         "담당연구원 소속연구원 박사후연구원 학생연구원 신진연구원 초빙연구원 연구원 "
     ).split()
 )
+# "○○부"는 용접부·이음부·분기부처럼 부위인 때가 많다 — 하는 일로 끝나는 앞말일 때만 부서로 본다
+_WORK_BEFORE_BU = re.compile(
+    r"(?:영업|기획|총무|인사|재무|회계|홍보|안전|시설|전기|신호|통신|차량|운전|수송|물류|관제|운영|관리"
+    r"|기술|연구|개발|사업|경영|감사|품질|환경|건설|토목|건축|정비|계약|자재|정보|지원|교육)부$"
+)
+
+
+def is_part(word: str) -> bool:
+    """ "용접부"·"이음부"처럼 부위를 가리키는 말 — 부서가 아니다. 이 검사(`invented`)는 스스로 쓰지
+    않는다 — 부위를 이름으로 보지 않을 기능이 부른다."""
+    return word.endswith("부") and not word.endswith("본부") and not _WORK_BEFORE_BU.search(word)
+
+
 _CORP_MARK = re.compile(r"㈜|\(주\)|（주）|주식회사")
 ACRONYM = re.compile(r"(?<![A-Za-z])[A-Z][A-Z0-9]{1,}(?![a-z])")
 # 흔한 기술 약어 — 기관 이름이 아니다(원문에 없어도 다듬은 문장에 남는다)

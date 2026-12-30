@@ -7,8 +7,9 @@ import random
 import pytest
 
 from rra.domain.models.final_report import Chapter, FinalReport, Paragraph, Ref, Section
+from rra.domain.models.final_report_work import ReportWork
 from rra.domain.rules import number_conflicts as nc
-from rra.domain.rules import report_status
+from rra.domain.rules import number_marks
 from tests.tools.report_docs import doc, table
 
 HEAD = ("1. 배수로 점검", "1.1 해마다의 건수")
@@ -286,7 +287,26 @@ def test_no_place_of_the_other_number_stays_silent():
         rng.shuffle(paragraphs)
         section = Section(id="s1", blocks=paragraphs)
         before = FinalReport(chapters=[Chapter(id="c1", sections=[section])])
-        after = report_status.mark_left_over(before, before, conflicts, picked)
+        was = ReportWork(number_conflicts=conflicts)
+        now = ReportWork(number_conflicts=picked)
+        after, _ = number_marks.mark(before, before, was, now)
         for p in after.chapters[0].sections[0].blocks:
             assert bool(p.checks) is (not nc.has(p.text, chosen)), (seed, p.text)
     assert found > 250
+
+
+def test_a_repeated_place_joins_the_item_it_repeats():
+    """표가 글의 값들을 다시 말하면 새 항목이 아니라 그 항목의 자리다 — 자리를 잃으면 표를 근거로 쓴
+    문장에 표시가 붙지 않는다."""
+
+    def one(n: int):
+        rows = [["해", "막힘 건수"], ["셋째 해", str(n)]]
+        told = table("해마다의 막힘 건수(건)", rows)
+        return doc("1. 배수로", f"셋째 해의 막힘 건수는 {n}건이다.", told)
+
+    docs = {"src1": one(52), "src2": one(56)}
+    [found] = nc.find(docs)
+    places = {(r.source, r.block) for s in found.sides for r in s.refs}
+    assert places == {
+        (k, b.id) for k, d in docs.items() for b in d.blocks if b.kind in ("paragraph", "table")
+    }

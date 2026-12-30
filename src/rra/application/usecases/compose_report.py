@@ -339,7 +339,10 @@ class ComposeReport:
 
     # ── 요약문 ───────────────────────────────────────────
     async def summary(
-        self, report: FinalReport, budget: Budget
+        self,
+        report: FinalReport,
+        budget: Budget,
+        docs: Mapping[str, SourceDoc] | None = None,
     ) -> tuple[ReportSummary, list[Missing], str]:
         """(요약문, 빠진 것, 답을 받지 못한 까닭). 제목·기간은 확인한 값,
         나머지 셋은 다 쓴 본문만 근거로."""
@@ -372,7 +375,7 @@ class ComposeReport:
 
         async def one(key: str, label: str, guide: str) -> None:
             skip = aim if key == "content" else ()
-            passages = rules.summary_passages(report, ranges[key], cfg.chunk_chars, skip)
+            passages = rules.summary_passages(report, ranges[key], cfg.chunk_chars, skip, docs)
             where, name = f"summary.{key}", f"요약문 — {label}"
             found[key] = []
             if not passages:
@@ -418,6 +421,7 @@ class ComposeReport:
         conflicts: Sequence[NumberConflict],
         ids: Sequence[str],
         budget: Budget,
+        apart: report_swap.Apart | None = None,
     ) -> Again:
         """고른 값으로 다시 — 글이 있으면 걸린 문장만 바꾸고, 빈 자리면 문단 하나를 쓴다. 고른 값이
         적힌 조각을 앞에 더하고, 고르지 않은 값이 적힌 조각은 뺀다(거기 딸린 집계 방법이나 견줌이
@@ -462,7 +466,7 @@ class ComposeReport:
                     return Again(filled, notes=tuple(notes))
             return Again()
 
-        spots, left = report_swap.spots(paragraph, ids, conflicts)
+        spots, left = report_swap.spots(paragraph, ids, conflicts, apart)
 
         async def one(spot: report_swap.Spot) -> tuple[rules.Checked | None, str, list[Missing]]:
             old = report_swap.masked(spot, conflicts)

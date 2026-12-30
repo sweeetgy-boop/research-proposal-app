@@ -13,7 +13,7 @@
 - 이름을 말하지 않은 수("4.5mm/s 이상이면 멈춘다", "교체까지 여섯 주")는 같은 문장·앞 문장·제목에서
   대상을 찾아, 다른 자료의 그 항목과 견준다. 이것도 언제나 확실하지 않다.
 - 단위를 바꾸어 같은 값, "약 1,200" 과 "1,234" 처럼 어림으로 맞는 값은 다른 숫자가 아니다.
-- 수와 단위는 `edit_measures` 로 읽는다(붙여 쓴 영문 단위·"47곳").
+- 수와 단위는 `number_words` 로 읽는다(붙여 쓴 영문 단위·"47곳"·"열한 곳"·"세 해"·"초당 4.5mm").
   앱은 어느 것이 맞는지 고르지 않는다.
 - 목록에는 본문이 쓴 것부터 `limit` 개를 보이고, 나머지는 `hidden` 으로 남겨 문장에 표시한다.
 """
@@ -26,16 +26,19 @@ from collections import Counter
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
+from functools import lru_cache
 
 from rra.domain.models.final_report import Ref
 from rra.domain.models.final_report_work import NumberConflict, NumberSide
 from rra.domain.models.source_doc import SourceBlock, SourceDoc
-from rra.domain.rules import edit_measures
+from rra.domain.rules import edit_measures, number_words
 from rra.domain.rules.edit_measures import Measure
 from rra.domain.rules.invented_claims import stem
 from rra.domain.rules.source_refs import bare_title, one_line, ref_of
 
-_SENTENCE = re.compile(r"(?<=[^\d\s][.!?])\s+")
+# 문장 사이 — "…하였다.” 다음" 처럼 닫는 따옴표·괄호 뒤도 문장의 끝이다
+SENTENCE_GAP = re.compile(r"(?<=[^\d\s][.!?])\s+|(?<=[^\d\s][.!?][”’\"')\]）」』])\s+")
+_SENTENCE = SENTENCE_GAP
 _ABOUT = re.compile(r"(?:약|대략|거의)\s*\Z")
 _ABOUT_AFTER = re.compile(r"\s*(?:여\s|가량|정도|내외|안팎)")
 _FILL = re.compile(r"(?:\s*(?:약|대략|거의|총|모두|각각|평균))*\s*\Z")
@@ -195,7 +198,7 @@ def _in_text(source: str, block: SourceBlock) -> Iterable[Stated]:
     before = ""
     for sentence in _SENTENCE.split(one_line(block.text)):
         last, before = before, sentence
-        for m in edit_measures.measures(sentence):
+        for m in number_words.measures(sentence):
             item = _item(sentence, m)
             if m.unit in _UNCOUNTED or (m.native and m.raw < 3):
                 continue
@@ -280,14 +283,14 @@ def _in_table(source: str, block: SourceBlock, title: str, common: str = "") -> 
         row, col, text = names[r], heads[c], one_line(cell.text)
         if not row or not col or names.count(row) > 1 or heads.count(col) > 1:
             continue
-        found = edit_measures.measures(text)
+        found = number_words.measures(text)
         if len(found) != 1 or _tight(found[0].shown) != _tight(text):
             continue
         value, unit = found[0].value, found[0].unit
         # "건수(건)" — 단위는 칸이나 줄의 이름에, 아니면 표 옆에
         named = _HEAD_UNIT.search(col) or _HEAD_UNIT.search(row)
         if not unit and (worn := named[1] if named else common):
-            worded = edit_measures.measures(f"{text}{worn}")
+            worded = number_words.measures(f"{text}{worn}")
             if len(worded) == 1:
                 value, unit = worded[0].value, worded[0].unit
         yield Stated(
@@ -751,13 +754,32 @@ def _like_unit(a: str, b: str) -> bool:
 def has(text: str, value: str) -> bool:
     """글에 그 값이 있는가 — 표의 "52" 를 "52건" 으로 쓴 것도. 단위가 양쪽에 있으면 단위도 같아야
     한다("9곳" 은 "9%" 가 아니다)."""
-    want = edit_measures.measures(value)
-    have = edit_measures.measures(text)
+    want = number_words.measures(value)
+    have = number_words.measures(text)
     return any(
         w.value == h.value and _like_unit(w.unit, h.unit) if w.unit and h.unit else w.raw == h.raw
         for w in want
         for h in have
     )
+
+
+@lru_cache(maxsize=4096)
+def _amounts(text: str) -> frozenset[Fraction]:
+    """단위를 보지 않은 수 — `has` 를 부르기 전에 볼 것이 있는지 싸게 가른다."""
+    return frozenset(v for m in number_words.measures(text) for v in (m.value, m.raw))
+
+
+def mentioned(text: str, conflicts: Iterable[NumberConflict]) -> list[NumberConflict]:
+    """그 글에 어느 쪽 값이든 있을 수 있는 항목."""
+    here = _amounts(text)
+    if not here:
+        return []
+    return [
+        c
+        for c in conflicts
+        if any(not here.isdisjoint(_amounts(s.value)) for s in c.sides)
+        or (c.chosen and not here.isdisjoint(_amounts(c.chosen)))
+    ]
 
 
 def tells(sentence: str, before: str, conflict: NumberConflict) -> bool:
@@ -774,24 +796,81 @@ def lost_values(conflicts: Iterable[NumberConflict], ids: Collection[str]) -> li
     return [s.value for c in mine for s in c.sides if s.value != c.chosen]
 
 
-def left_over(
-    text: str, before: str, blocks: Collection[tuple[str, str]], conflicts: Iterable[NumberConflict]
-) -> bool:
-    return any(True for _ in left_values(text, before, blocks, conflicts))
+# 재는 것이 뚜렷이 다른 말 — "높이 90cm" 와 "폭 90cm" 는 같은 수가 아니다. "기준"·"주기" 는 무엇의
+# 기준인지 말하지 않으므로 넣지 않는다
+_PLAIN_KINDS = frozenset(
+    "높이 길이 너비 폭 두께 깊이 간격 거리 면적 무게 속도 온도 습도 압력 전압 전류 농도 용량"
+    "".split()
+)
+
+
+def concerns(sentence: str, before: str, c: NumberConflict) -> bool | None:
+    """그 문장의 수가 그 항목의 수인가 — True 항목의 말이 모두 있다 · False 재는 것이 다르다 ·
+    None 글자로는 알 수 없다."""
+    name = c.item.split(" — ", 1)[-1]
+    want = {k for k, names in _KINDS.items() if k in _PLAIN_KINDS and any(n in name for n in names)}
+    if want:
+        said = {k for k in _PLAIN_KINDS if any(n in sentence for n in _KINDS[k])}
+        if said and not said & want:
+            return False
+    words = _about(name) or _words(name)
+    here, near = _words(sentence), _words(before)
+
+    def told(w: str, said: Iterable[str]) -> bool:
+        return any(w == s or len(s) > 1 and (w in s or s in w) for s in said)
+
+    mine = [w for w in words if told(w, here)]
+    if len(words) > 1 and mine and all(w in mine or told(w, near) for w in words):
+        return True
+    return None
+
+
+def _cited(side: NumberSide, blocks: Collection[tuple[str, str]]) -> bool:
+    return any((r.source, r.block) in blocks for r in side.refs)
 
 
 def left_values(
-    text: str, before: str, blocks: Collection[tuple[str, str]], conflicts: Iterable[NumberConflict]
-) -> Iterator[tuple[str, str]]:
-    """같은 대상의 것으로 말한 고르지 않은 값 — (항목 id, 값). 그 항목의 말이 있거나, 그 값이 적힌
-    조각을 근거로 삼았다. 자료에서 짝을 찾지 못한 자리도 여기서 잡는다."""
-    for c in conflicts:
-        lost = [s for s in c.sides if c.chosen is not None and s.value != c.chosen]
-        for side in lost:
-            if has(text, side.value) and not has(c.chosen or "", side.value):
-                cited = any((r.source, r.block) in blocks for r in side.refs)
-                if cited or tells(text, before, c):
-                    yield c.id, side.value
+    text: str, before: str, blocks: Collection[tuple[str, str]], c: NumberConflict
+) -> Iterator[str]:
+    """고른 항목의 것으로 말한 고르지 않은 값. 그 항목의 말이 있거나, 그 값이 적힌 조각을 근거로
+    삼았다. 자료에서 짝을 찾지 못한 자리도 여기서 잡는다. 재는 것이 다르면 아니다."""
+    for side in c.sides if c.chosen is not None else ():
+        if side.value == c.chosen or not has(text, side.value) or has(c.chosen or "", side.value):
+            continue
+        if _cited(side, blocks) or tells(text, before, c):
+            if concerns(text, before, c) is not False:
+                yield side.value
+
+
+def uses(text: str, before: str, blocks: Collection[tuple[str, str]], c: NumberConflict) -> bool:
+    """고르지 않은 항목의 숫자를 썼는가 — 이미 쓴 문장에 표시할 때. 그 값이 적힌 조각을 근거로
+    그 항목을 말하거나, 근거가 달라도 항목의 말이 모두 있을 때."""
+    return any(
+        has(text, s.value)
+        and ((_cited(s, blocks) and tells(text, before, c)) or concerns(text, before, c) is True)
+        for s in c.sides
+    )
+
+
+def maybe(text: str, before: str, blocks: Collection[tuple[str, str]], c: NumberConflict) -> bool:
+    """표시가 붙을 문장인데(고르기 앞이면 붙을 수 있는데) 그 항목의 수인지 글자로는 모르는가."""
+    return (
+        any(
+            s.value != c.chosen
+            and has(text, s.value)
+            and (_cited(s, blocks) or tells(text, before, c))
+            for s in c.sides
+        )
+        and concerns(text, before, c) is None
+    )
+
+
+def picked(conflicts: Iterable[NumberConflict]) -> list[NumberConflict]:
+    """고른 뒤에 쓸 목록 — 사용자가 골랐으면 같은 항목이라고 본 것이다."""
+    return [
+        c.model_copy(update={"sure": True}) if c.chosen is not None and not c.sure else c
+        for c in conflicts
+    ]
 
 
 def _near(

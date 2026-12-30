@@ -372,9 +372,9 @@ def sent_home(before: FinalReport, new: FinalReport, homes: Mapping[str, str]) -
 
 
 def replace_paragraphs(
-    report: FinalReport, new: Mapping[str, Paragraph | list[Paragraph]]
+    report: FinalReport, new: Mapping[str, Block | list[Paragraph]]
 ) -> FinalReport:
-    """번호가 같은 본문 문단을 바꾼다. 하나를 여럿으로 나눌 수도 있다."""
+    """번호가 같은 문단·표·그림을 바꾼다. 문단 하나를 여럿으로 나눌 수도 있다."""
 
     def swap(items: Iterable[Any]) -> list[Any]:
         out: list[Any] = []
@@ -396,6 +396,9 @@ def replace_paragraphs(
                 for c in report.chapters
             ],
             "practical": swap(report.practical),
+            "appendices": [
+                a.model_copy(update={"blocks": swap(a.blocks)}) for a in report.appendices
+            ],
             "summary": ReportSummary(
                 **{k: swap(getattr(report.summary, k)) for k in ReportSummary.model_fields}
             ),

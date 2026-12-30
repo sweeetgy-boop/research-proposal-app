@@ -4,7 +4,8 @@
   꺼진다.
 - 원본·조각·그림·작업 기록은 그 문서의 폴더(`adapters/final_report/source_store`).
 - AI 는 `parts.ask("final_report")` — 지시문 `final_report_outline.md`·`final_report_write.md`,
-  쓴 문장을 원문과 견주는 AI 는 `parts.ask("final_report_compare")`·`final_report_compare.md`.
+  쓴 문장을 원문과 견주는 AI 는 `parts.ask("final_report_compare")`·`final_report_compare.md`,
+  값만 같은 수를 가리는 AI 도 같은 단계로 묻는다(`final_report_target.md`).
 - 한글 파일은 `adapters/rendering/final_report_hwpx`(ADR 0138) — 가짜 모드에서도 진짜로 만든다.
 """
 
@@ -30,6 +31,7 @@ def build(parts):
     from rra.application.usecases.compare_report import CompareReport
     from rra.application.usecases.compose_report import ComposeReport
     from rra.application.usecases.plan_report import PlanReport
+    from rra.application.usecases.sort_numbers import SortNumbers
 
     fake_llm = None
     if parts.fake:
@@ -42,6 +44,11 @@ def build(parts):
         # 로컬 모델은 대신하지 않는다 — 틀린 표시가 옳은 문장에 쏟아진다. 실패하면 규칙만으로 마친다
         judge = replace(parts.ask("final_report_compare", fake_llm=fake_llm), local=None)
         compare = CompareReport(judge, parts.prompts.named("final_report_compare"), cfg.compare)
+    sorter = None
+    if cfg.numbers.target_enabled:
+        judge = replace(parts.ask("final_report_compare", fake_llm=fake_llm), local=None)
+        sorter = SortNumbers(judge, parts.prompts.named("final_report_target"), cfg.numbers,
+                             cfg.compare.stop_after_silent)  # fmt: skip
     return FinalReportDesk(
         settings=cfg,
         projects=parts.projects,
@@ -59,4 +66,5 @@ def build(parts):
         runner=parts.tasks,
         clock=parts.clock,
         new_token=parts.new_token,
+        sorter=sorter,
     )

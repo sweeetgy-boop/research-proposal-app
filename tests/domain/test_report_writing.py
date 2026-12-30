@@ -94,7 +94,6 @@ def test_a_paragraph_without_or_with_unknown_refs_is_dropped():
         ("막힘은 석 달 안에 40% 다시 나타났다.", "number"),
         ("막힘은 두 배 다시 나타났다.", "korean_number"),
         ("가나다연구원은 막힘이 석 달 안에 다시 나타난다고 했다.", "org"),
-        ("새로운 재료를 바르면 바람이 줄고 소음도 사라진다.", "unrelated"),
         ("막힘은 표 1-1과 같이 다시 나타났다.", "old_number"),
         ("막힘은 {{표:o-src9-b0001}}과 같다.", "pointer"),
         ("막힘은 <b>다시</b> 나타났다.", "format"),
@@ -123,7 +122,7 @@ def test_sentences_the_source_does_not_say(text, why):
     ],
 )
 def test_what_a_sentence_means_must_be_what_the_source_says(source, text, why):
-    assert rw.sentence_problem(text, [source], CFG) == why
+    assert rw.sentence_problem(text, [source]) == why
 
 
 @pytest.mark.parametrize(
@@ -155,9 +154,76 @@ def test_what_a_sentence_means_must_be_what_the_source_says(source, text, why):
 )
 def test_what_may_differ_from_the_source_is_kept_and_marked(source, text, why):
     """자료에 있는 것을 다르게 적었을지 모르는 문장은 버리지 않는다 — 사람이 원문과 견준다."""
-    assert rw.sentence_problem(text, [source], CFG) is None
+    assert rw.sentence_problem(text, [source]) is None
     assert why in [d.code for d in rw.doubts(text, [source], CFG)]
     assert rw.doubts(source, [source], CFG) == []
+
+
+def test_a_sentence_without_shared_words_is_doubted_not_dropped():
+    """같은 뜻의 다른 낱말일 수 있다 — 견주는 AI 가 보고, 답이 없으면 표시가 남는다."""
+    said = "새로운 재료를 바르면 바람이 줄고 소음도 사라진다."
+    got = ask(said, "p3")
+    [(text, [doubt])] = got.checks
+    assert got.kept == (said,) and text == said and (doubt.code, doubt.sure) == ("far", False)
+    [(_, item)] = rw.to_compare([got])
+    assert item.look == ("far",)
+    assert not rw.settle(got, said, []).checks and rw.settle(got, said, [doubt]).checks
+
+
+@pytest.mark.parametrize(
+    ("source", "text"),
+    [
+        ("받침은 네 해 반 동안 쓸 수 있었다.", "받침은 4.5년 동안 쓸 수 있었다."),
+        ("야간에는 한두 명이 근무한다.", "야간에는 1~2명이 근무한다."),
+        ("바람이 초속 8미터를 넘으면 멈춘다.", "바람이 8m/s를 넘으면 멈춘다."),
+        ("점검은 밤 11시에 시작한다.", "점검은 23시에 시작한다."),
+        ("덮개는 용접한 자리에서 갈라졌다.", "덮개는 용접부에서 갈라졌다."),
+    ],
+)
+def test_another_way_to_write_the_same_thing_is_not_made_up(source, text):
+    assert rw.sentence_problem(text, [source]) is None
+    assert "number" not in [d.code for d in rw.doubts(text, [source], CFG)]
+
+
+def test_a_made_up_department_is_still_dropped():
+    source = "덮개를 새것으로 갈았다."
+    assert rw.sentence_problem("덮개는 시설안전부에서 갈았다.", [source]) == "org"
+
+
+@pytest.mark.parametrize(
+    ("text", "why"),
+    [
+        ("막힌 곳은 18곳 가운데 11곳이고 나머지 7곳은 깨끗했다.", None),  # 차이
+        ("막힌 곳은 18곳의 61%였다.", None),  # 비율, 반올림
+        ("막힌 곳은 18곳의 61.1%였다.", None),
+        ("막힌 곳은 18곳의 62%였다.", "number"),  # 셈이 맞지 않는다
+        ("깨끗한 곳은 8곳이었다.", "number"),
+        ("깨끗한 곳은 7명이었다.", "number"),  # 단위가 다르다
+    ],
+)
+def test_a_computed_value_is_marked_and_a_wrong_one_is_dropped(text, why):
+    source = "조사한 18곳 가운데 11곳이 막혀 있었다."
+    assert rw.sentence_problem(text, [source]) == why
+    found = [d for d in rw.doubts(text, [source], CFG) if d.code == "computed"]
+    assert bool(found) is (why is None) and all(d.sure for d in found)
+
+
+@pytest.mark.parametrize(
+    ("source", "text", "marked"),
+    [
+        ("전담 조를 두는 것이 좋다.", "전담 조를 둘 계획이다.", True),
+        ("해마다 두 번 살펴야 한다.", "해마다 두 번 살피기로 하였다.", True),
+        ("내년에 전담 조를 둘 예정이다.", "내년에 전담 조를 둘 계획이다.", False),
+        ("전담 조를 두는 것이 좋다.", "전담 조를 두는 것이 바람직하다.", False),
+    ],
+)
+def test_advice_written_as_a_plan_is_marked(source, text, marked):
+    assert ("plan" in [d.code for d in rw.doubts(text, [source], CFG)]) is marked
+
+
+def test_morning_is_not_evening():
+    found = rw.doubts("점검은 오후 5시에 시작한다.", ["점검은 오전 5시에 시작한다."], CFG)
+    assert [d.sure for d in found if d.code == "number"] == [True]
 
 
 def test_only_the_bad_sentence_is_lost():

@@ -22,7 +22,13 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import lru_cache
 
-from rra.domain.rules import edit_meaning, edit_measures, edit_tense, edit_words
+from rra.domain.rules import (
+    edit_meaning,
+    edit_measures,
+    edit_tense,
+    edit_words,
+    number_words,
+)
 from rra.domain.rules import invented_claims as claims
 
 LOOK = "원문과 견주어 보십시오."
@@ -40,6 +46,8 @@ DOUBTS: dict[str, str] = {
     "tense": "이미 한 일인지 앞으로 할 일인지 원문과 다를 수 있습니다.",
     "mixed": "서로 다른 자료의 내용을 하나로 이었을 수 있습니다.",
     "advice": "원문에는 없는 제안입니다.",
+    "plan": "권하거나 제안한 것을 정해진 계획으로 적었을 수 있습니다.",
+    "computed": "자료의 숫자로 셈한 값입니다.",
     "dangling": "무엇을 받는 말인지 이 글에서는 알 수 없습니다.",
     "whose": "어느 자료의 조사인지 알 수 없습니다.",
     "orphan": "바로 앞 문장이 빠져 무엇을 말하는지 달라졌을 수 있습니다.",
@@ -49,6 +57,7 @@ DOUBTS: dict[str, str] = {
 # 말의 꼴로 짐작하는 갈래 — 옳은 문장에도 붙는다
 UNSURE = frozenset("pair reversed compare result far scope rule tense mixed orphan".split())
 MAX_REASONS = 2
+CARRY_SHARE = 0.5  # 요약 문장의 낱말 가운데 본문의 그 문장에 있는 것
 SHOWN = 70  # 까닭에 보이는 구절의 길이
 
 
@@ -101,7 +110,7 @@ _EMPTY = frozenset(
 
 
 @lru_cache(maxsize=4096)
-def _head(token: str) -> str:
+def head(token: str) -> str:
     """활용·조사를 뗀 견줌 말. "A구간"·"B구간" 은 다른 말이다."""
     if re.match(r"[A-Za-z0-9]", token):
         return claims.stem(token).lower()
@@ -110,7 +119,7 @@ def _head(token: str) -> str:
 
 def _heads(text: str) -> list[str]:
     return [
-        _head(t)
+        head(t)
         for t in _TOKEN.findall(text)
         if not re.fullmatch(r"\d+", t) and claims.stem(t) not in _EMPTY and len(t) > 1
     ]
@@ -219,7 +228,7 @@ def _numbers(sentence: str) -> tuple[_Number, ...]:
                 frozenset(_heads(text[m.end : _next(found, i, len(text))])),
                 _RULE.search(text[a:b]) is not None,
                 _CHANGE.match(text, m.end) is not None,
-                _head(found_base[1]) if (found_base := _BASE.search(text, a, m.start)) else "",
+                head(found_base[1]) if (found_base := _BASE.search(text, a, m.start)) else "",
                 _WHOLE.match(text, m.end) is not None,
                 when[1].replace("후", "뒤") if (when := _WHEN.match(text, m.end)) else "",
                 edge[1] if (edge := _EDGE.match(text, m.end)) else "",
@@ -336,8 +345,8 @@ _PER_ONE = re.compile(r"(?<![가-힣\d])(?:한|1)\s*(시간|분|초)(?:에|마�
 
 def same_counts(text: str) -> str:
     """같은 수를 달리 적은 것을 한 꼴로 — "세 해" 는 "3년", "한 시간에 30mm" 는 "시간당 30mm"."""
-    text = _YEARS.sub(lambda m: f"{_ONES[m[1]]}년", text)
-    return _PER_ONE.sub(lambda m: f"{m[1]}당 ", text)
+    text = _PER_ONE.sub(lambda m: f"{m[1]}당 ", _YEARS.sub(lambda m: f"{_ONES[m[1]]}년", text))
+    return number_words.plain(text)
 
 
 def plain_counts(text: str) -> str:
@@ -370,7 +379,7 @@ def _denied(text: str) -> dict[tuple[str, str], str]:
     out = {}
     for m in _NOT.finditer(text):
         kind = _KINDS.get(m["not"] or m["none"], "어렵")
-        out[_head(m["word"] + "다" if m["ji"] else m["word"])[:2], kind] = m[0]
+        out[head(m["word"] + "다" if m["ji"] else m["word"])[:2], kind] = m[0]
     return out
 
 
@@ -497,7 +506,7 @@ def _compares(text: str) -> list[tuple[frozenset[str], frozenset[str], str]]:
     out = []
     for s in _SENTENCE.split(text):
         for m in _THAN.finditer(s):
-            topics = {_head(t[1]) for t in _TOPIC.finditer(s) if t.start() != m.start()}
+            topics = {head(t[1]) for t in _TOPIC.finditer(s) if t.start() != m.start()}
             words = s[: m.start()].split()
             if m[1][0].isdigit() and words:  # "유인 역의 21초보다" — 견준 것은 수의 임자다
                 other = " ".join(words[-2:])
@@ -631,9 +640,9 @@ _ONGOING = re.compile(r"([가-힣]{1,8})(?<!정하)고\s*있")
 
 
 def _tense_doubt(sentence: str, allowed: Sequence[str], source: str) -> Doubt | None:
-    now = {_head(m[1]) for m in _ONGOING.finditer(source)}
+    now = {head(m[1]) for m in _ONGOING.finditer(source)}
     for m in _ONGOING.finditer(sentence):
-        if _head(m[1]) not in now:
+        if head(m[1]) not in now:
             return Doubt("tense", _clause_at(sentence, m[0]), "")
     if not edit_tense.PLAN.search(source):
         return None
@@ -684,6 +693,74 @@ def doubts(sentence: str, allowed: Sequence[str]) -> list[Doubt]:
     return [known.get(d.code, d) for d in left]
 
 
+def _clock_doubt(sentence: str, allowed: Sequence[str]) -> Doubt | None:
+    """오전과 오후를 바꾸어 적었는가 — 수만 보면 같다."""
+    mine = number_words.clocks(sentence)[0]
+    if not mine:
+        return None
+    named, bare = number_words.clocks(" ".join(allowed))
+    for hour in mine - named - bare:
+        if (hour + 12) % 24 in named:
+            near = (_nearest(sentence, _sentences(allowed)) or [""])[0]
+            return Doubt("number", sentence, near)
+    return None
+
+
+# 정해진 앞일 — "할 계획이다"·"하기로 하였다"
+_FIRM = re.compile(
+    r"[가-힣]\s*(?:계획|예정|방침)(?:이다|입니다|이며|이고|임)|기로\s*(?:하였|했|한다|결정|정하)|기로\s*한\s"
+    r"|(?:할|될)\s*것이다"
+)
+_URGED = re.compile(
+    r"야\s*(?:한다|하며|하고|할|합니다)|필요|바람직|(?:것|편)이\s*(?:좋|낫|알맞)|권[하고장한]|제안|제언"
+)
+
+
+def _plan_doubt(sentence: str, allowed: Sequence[str]) -> Doubt | None:
+    """권하거나 제안한 것("…하는 것이 좋다"·"…을 세운다")을 정해진 계획으로 적었는가. 원문이 뚜렷이
+    권하는 말이면 확실하고, 사실처럼 적은 말이면 의심이다."""
+    there = [c for t in allowed for c in _clauses(t)]
+    for part in _clauses(sentence):
+        if not _FIRM.search(part):
+            continue
+        near = _nearest(part, there)
+        if not near or any(_FIRM.search(c) or edit_tense.PLAN.search(c) for c in near):
+            continue
+        return Doubt("plan", part, near[0], sure=all(_URGED.search(c) for c in near))
+    return None
+
+
+def against_origin(sentence: str, origin: Sequence[str]) -> list[Doubt]:
+    """본문을 줄인 문장을 본문이 바탕으로 삼은 원문과도 — 수의 경계·부정·한정만(원문의 다른
+    말까지 견주면 줄인 문장마다 걸린다). 본문이 원문과 달라진 것을 요약문이 이어받을 때 잡는다."""
+    same, plain = same_counts(sentence), [same_counts(t) for t in origin]
+    found = [d for d in _number_doubts(same, plain) if d.code == "bound"]
+    if (denied := _negation_doubt(same, plain)) is not None:
+        found.append(denied)
+    if (scope := _scope_doubt(same, " ".join(plain))) is not None:
+        found.append(scope)
+    return settled(found)
+
+
+# 요약문이 이어받을 본문의 표시 — 문장의 자리(앞 문장·이어 붙인 차례) 때문에 붙은 것은 아니다
+_CARRIED = tuple(
+    "number bound negation advice plan computed unsure_number hidden_number".split()
+)
+
+
+def carried(sentence: str, text: str, marks: Sequence[tuple[str, str]]) -> list[Doubt]:
+    """본문에서 확실한 표시가 붙은 문장을 줄인 것이면 그 표시도 잇는다."""
+    out = []
+    for marked, why in marks:
+        if not any(DOUBTS[c] in why for c in _CARRIED):
+            continue
+        near = share(sentence, [marked])
+        others = [share(sentence, [s]) for s in _SENTENCE.split(text) if s != marked]
+        if near >= CARRY_SHARE and near >= max(others, default=0):
+            out.append(Doubt("carried", label=why.removeprefix(LOOK).strip()))
+    return out[:1]
+
+
 def _doubts(sentence: str, allowed: Sequence[str]) -> list[Doubt]:
     source = " ".join(t for t in allowed if t)
     there = [c for t in allowed for c in _clauses(t)]
@@ -701,6 +778,8 @@ def _doubts(sentence: str, allowed: Sequence[str]) -> list[Doubt]:
     out.append(_compare_doubt(sentence, allowed) or _most_doubt(sentence, allowed))
     out.append(_scope_doubt(sentence, source))
     out.append(_rule_doubt(sentence, allowed))
+    out.append(_plan_doubt(sentence, allowed))
+    out.append(_clock_doubt(sentence, allowed))
     if made_up_result(sentence, allowed):
         out.append(Doubt("result", sentence, near))
     if not _no_claim(sentence):

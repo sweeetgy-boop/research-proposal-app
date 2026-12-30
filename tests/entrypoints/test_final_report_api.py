@@ -554,6 +554,65 @@ async def test_places_the_chosen_number_did_not_reach_are_listed(app):
         assert item()["applied"] is (item()["left"] == [] and doc["numbers_pending"] == 0)
 
 
+async def test_a_table_and_a_title_with_the_other_number_are_told(app):
+    """표는 고치지 않는다. 그 아래의 안내는 저장하지 않지만 한글 파일에는 나간다."""
+    async with client_for(app) as c, client_for(app) as b:
+        h, hb = await staff(c), await staff(b, OTHER)
+        doc_id = await ready(c, h)
+        base = f"/v1/final-reports/{doc_id}"
+        await finish(c, h, doc_id)
+        doc = await view(c, h, doc_id)
+        one = next(n for n in doc["number_conflicts"] if n["sure"])
+        lost, won = (s["value"] for s in one["sides"][:2])
+        item = one["item"].split(" — ")[-1]
+
+        async def choose(value: str | None) -> dict:
+            body = {"base_version": doc["version"], "value": value}
+            r = await c.put(f"{base}/numbers/{one['id']}", json=body, headers=h)
+            assert r.status_code == 200, r.text
+            return r.json()["final_report"]
+
+        report = doc["report"]
+        section = report["chapters"][1]["sections"][0]
+        section["title"] = f"{item} {lost}"
+        rows = [[{"text": "구분"}, {"text": "값"}], [{"text": item}, {"text": lost}]]
+        section["blocks"].append({"kind": "table", "id": "mine-t", "title": "모음", "rows": rows})
+        body = {"base_version": doc["version"], "content": report}
+        r = await c.put(base, json=body, headers=h)
+        doc = r.json()["final_report"]
+        assert doc["object_notices"] == [] and doc["title_notices"] == []
+
+        doc = await choose(won)
+        [line] = [n["text"] for n in doc["object_notices"] if n["id"] == "mine-t"]
+        assert lost in line and won in line and "고른 숫자와 다릅니다" in line
+        assert {"id": section["id"], "value": lost, "chosen": won} in doc["title_notices"]
+        assert "고른 숫자와 다릅니다" not in json.dumps(doc["report"], ensure_ascii=False)
+
+        async def in_file() -> bool:
+            cfg = feature_config(load_settings(), "source_reader", SourceReaderSettings)
+            data = (await c.get(f"{base}/hwpx", headers=h)).content
+            read = ReadSources(SandboxSourceReader(cfg))
+            [found] = await read([SourceFile(name="가.hwpx", data=data)])
+            text = " ".join(b.text for b in found.read.doc.blocks)
+            text += " ".join(a.text for a in found.read.doc.asides)
+            return "".join(line.split()) in "".join(text.split())
+
+        assert await in_file()
+        told = (await c.get(f"{base}/hwpx/notices", headers=h)).json()["notices"]
+        said = " ".join(n["message"] for n in told)
+        assert "숫자가 든 표·그림이" in said and "숫자가 든 제목이" in said
+
+        # 공유받은 사람에게는 이 칸도, 사람이 지운 표시의 기록도 나가지 않는다
+        body = {"doc_id": doc_id, "staff_no": OTHER, "level": "view"}
+        assert (await c.post("/v1/shares", json=body, headers=h)).status_code in (200, 201)
+        seen = (await b.get(base, headers=hb)).json()["final_report"]
+        assert not {"object_notices", "title_notices", "dismissed", "others"} & set(seen)
+
+        doc = await choose(lost)
+        assert not [n for n in doc["object_notices"] if n["id"] == "mine-t"]
+        assert not await in_file()
+
+
 async def test_earlier_versions_over_http(app):
     async with client_for(app) as a, client_for(app) as b:
         h, hb = await staff(a), await staff(b, OTHER)
