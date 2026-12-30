@@ -592,7 +592,7 @@ source_modules = ["rra.domain.models.periodical", "rra.domain.models.periodical_
                   "rra.domain.rules.periodical_flow", "rra.domain.rules.periodical_items",
                   "rra.domain.rules.periodical_layout", "rra.domain.rules.periodical_month",
                   "rra.domain.rules.periodical_names", "rra.domain.rules.periodical_numbers",
-                  "rra.domain.rules.periodical_period",
+                  "rra.domain.rules.periodical_period", "rra.domain.rules.periodical_schedule",
                   "rra.domain.rules.periodical_text"]
 forbidden_modules = ["os", "shutil", "tempfile", "yaml", "random", "secrets", "time", "logging",
                      "httpx"]
@@ -607,6 +607,49 @@ forbidden_modules = ["rra.application.usecases", "rra.application.services.run_m
                      "rra.application.ports.llm", "rra.application.ports.repository",
                      "rra.application.ports.live_search", "rra.domain.models.project",
                      "rra.domain.models.run"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "scheduled drafts use the desk, the notifier and their own ports only"
+type = "forbidden"
+source_modules = ["rra.application.services.scheduled_drafts",
+                  "rra.application.ports.server_work", "rra.application.ports.periodical_schedule"]
+forbidden_modules = ["rra.application.usecases", "rra.application.services.run_manager",
+                     "rra.application.services.project_manager",
+                     "rra.application.services.notify_router",
+                     "rra.application.ports.llm", "rra.application.ports.repository",
+                     "rra.application.ports.live_search", "rra.application.ports.auth",
+                     "rra.domain.models.project",
+                     "rra.domain.models.run", "os", "shutil", "subprocess", "secrets", "httpx"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "periodical compare rules are pure — no I/O, no clock, no AI"
+type = "forbidden"
+source_modules = ["rra.domain.rules.periodical_compare",
+                  "rra.domain.rules.periodical_compare_pack",
+                  "rra.domain.rules.periodical_compare_plant"]
+forbidden_modules = ["os", "shutil", "tempfile", "yaml", "random", "secrets", "time", "logging",
+                     "httpx"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "periodical compare knows only its ports — no store, no other use case"
+type = "forbidden"
+source_modules = ["rra.application.services.periodical_compare",
+                  "rra.application.usecases.rewrite_periodical_texts",
+                  "rra.application.ports.periodical_rewrite"]
+forbidden_modules = ["rra.application.usecases.compare_sentences",
+                     "rra.application.usecases.rewrite_passage",
+                     "rra.application.services.periodical_desk",
+                     "rra.application.services.run_manager",
+                     "rra.application.services.project_manager",
+                     "rra.application.ports.llm", "rra.application.ports.repository",
+                     "rra.application.ports.run_store", "rra.application.ports.live_search",
+                     "rra.application.ports.periodical_store",
+                     "rra.application.ports.periodical_source",
+                     "rra.domain.models.run", "rra.domain.models.project", "os", "shutil",
+                     "tempfile", "yaml", "time", "secrets", "httpx"]
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
@@ -659,6 +702,45 @@ forbidden_modules = ["rra.application.usecases.compare_report",
                      "rra.application.ports.source_store", "rra.application.ports.llm",
                      "rra.domain.models.run", "rra.domain.models.project", "os", "shutil",
                      "tempfile", "yaml", "time", "secrets", "httpx"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "periodical AI rules are pure — prompts, answers and prices touch no I/O, clock or AI"
+type = "forbidden"
+source_modules = ["rra.domain.models.llm_price", "rra.domain.rules.llm_price",
+                  "rra.domain.rules.periodical_answers", "rra.domain.rules.periodical_prompts",
+                  "rra.domain.rules.periodical_cover_prompt",
+                  "rra.domain.rules.periodical_choice", "rra.domain.rules.periodical_fit",
+                  "rra.domain.rules.periodical_values", "rra.domain.rules.periodical_spans",
+                  "rra.domain.rules.periodical_plans",
+                  "rra.domain.rules.periodical_pairs",
+                  "rra.domain.rules.periodical_relations"]
+forbidden_modules = ["os", "shutil", "tempfile", "yaml", "random", "secrets", "time", "logging",
+                     "httpx"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "periodical writer only writes — no store, search or picture"
+type = "forbidden"
+source_modules = ["rra.application.usecases.write_periodical", "rra.application.ports.llm_cost"]
+forbidden_modules = ["rra.application.services", "rra.application.ports.periodical_store",
+                     "rra.application.ports.periodical_cover", "rra.application.ports.figures",
+                     "rra.application.ports.repository", "rra.application.ports.run_store",
+                     "rra.application.ports.live_search", "rra.domain.models.project",
+                     "rra.domain.models.run", "os", "shutil", "tempfile", "yaml", "time", "secrets",
+                     "httpx"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "periodical cover painter never reads documents, issues or proposals"
+type = "forbidden"
+source_modules = ["rra.adapters.llm.cover_painter", "rra.adapters.llm.cover_image",
+                  "rra.adapters.llm.cost_meter"]
+forbidden_modules = ["rra.application.services", "rra.application.usecases",
+                     "rra.application.ports.periodical_store", "rra.application.ports.repository",
+                     "rra.application.ports.run_store", "rra.domain.models.project",
+                     "rra.domain.models.run", "rra.domain.models.photo", "rra.adapters.persistence",
+                     "rra.adapters.photos", "rra.adapters.figures"]
 allow_indirect_imports = true
 
 [tool.bandit]

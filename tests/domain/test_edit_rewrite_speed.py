@@ -3,7 +3,8 @@
 모두 `assess` 로 잰다 — 실제 입구이고, 판정·알림·차이를 모두 지난다. CPU 시간으로, 글이 네 배일
 때의 비율을 본다: 비례하면 4배, 제곱이면 16배, 되풀이가 겹친 정규식이면 끝나지 않는다. 짧게 끝나면
 비율을 보지 않는다(지금은 모두 0.2초 안, 고치기 전에는 1~7초). 짧은 문장이 아주 많은 글은 공용
-검사가 문장마다 허용 글을 다시 훑어 1~2초가 걸린다 — 상한 글자 수에서의 시간만 본다.
+검사가 문장마다 허용 글을 다시 훑어 상한 글자 수에서 1~3초가 걸리고 제곱보다 조금 느리게 는다(약
+10배) — 제곱을 넘지 않는지만 본다. 초로 재면 CI 기계의 빠르기에 따라 실패한다.
 """
 
 from __future__ import annotations
@@ -110,9 +111,10 @@ def test_many_different_numbers(line):
     def text(size: int) -> str:
         return "".join(line.format(i=i, n=i * 7) for i in range(1, size))[:size]
 
+    small, _ = spent(text(SMALL), text(SMALL).replace("다.", "는 것이다."))
     large, out = spent(text(LARGE), text(LARGE).replace("다.", "는 것이다."))
     assert out.changes[0].state == "changed"
-    assert large < 8
+    assert large < small * (LARGE / SMALL) ** 2
 
 
 def test_splitting_a_solid_run_never_changes_the_text():

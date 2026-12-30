@@ -17,6 +17,7 @@
 - 프로세스가 끝날 때(`close`) 보내는 중인 메일은 잠깐 기다리고, 남은 것(다시 보내기를 기다리는 것
   등)은 취소하며 실패 기록에 `cancelled` 로 남긴다.
 - 직원에게 가는 메일의 제목·본문은 `rules.user_mail(앱 주소)` — 알림 내용이 들어가지 않는다.
+  `letter` 를 단 알림은 `rules.letter_mail` 의 정해진 글과 그 화면의 주소다.
 - 로그에는 알림 종류·갈래·사유(열거값)만 남긴다. 주소·제목·본문·소유자 키는 남기지 않는다.
 """
 
@@ -165,6 +166,8 @@ class NotifyRouter:
         return decision
 
     def _text(self, notification: Notification) -> tuple[str, str]:
+        if notification.letter:
+            return rules.letter_mail(notification.letter, self.app_url, notification.link)
         if notification.audience == "admin":
             return rules.admin_mail(notification.mail, self.app_url)
         return rules.user_mail(self.app_url)  # 알림 내용은 넘기지 않는다

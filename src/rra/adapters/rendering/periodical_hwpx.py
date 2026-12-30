@@ -221,7 +221,7 @@ class _Body:
             above = [*h.title.sources, h.figure.item]
             more = T.leads_to(self.sheet, h) if self.sheet.kind == "weekly" else ""
             text = self.said(h.body, above, more)
-            rows.append((" ".join(x for x in T.figure(h.figure) if x), h.title.text, text))
+            rows.append(("".join(T.figure(h.figure)), h.title.text, text))
         self.table(("핵심", "소식", "내용"), rows, (20, 28, 52))
 
     def lead(self, lead: LeadArticle) -> None:
@@ -231,7 +231,7 @@ class _Body:
         self.put(self.said(lead.body, lead.title.sources), self.body)
         if lead.diagram is not None:
             self.diagram(lead.diagram)
-        if value := " ".join(x for x in T.figure(lead.figure) if x):
+        if value := "".join(T.figure(lead.figure)):
             self.put(f"{value} {T.mark(self.sheet, [lead.figure.item])}".rstrip(), self.big)
         self.put(self.said(lead.figure_note), self.body)
         if lead.meaning.sentences:
@@ -303,7 +303,7 @@ class _Body:
 
     @staticmethod
     def named(name: str, text: Pieces) -> Pieces:
-        """"이름: 글" — 글이 없으면 이름만 남지 않게 비운다."""
+        """ "이름: 글" — 글이 없으면 이름만 남지 않게 비운다."""
         return ((f"{name}: ", False), *text) if name and text else text
 
     def news(self, news: Sequence[NewsRow]) -> None:
@@ -311,8 +311,13 @@ class _Body:
         rows = []
         for row in news:
             names = (T.field(self.sheet, row.field), T.lane(self.sheet, row))
-            rows.append(("\n".join(x for x in names if x), row.title.text,
-                         self.said(row.body, row.title.sources)))
+            rows.append(
+                (
+                    "\n".join(x for x in names if x),
+                    row.title.text,
+                    self.said(row.body, row.title.sources),
+                )
+            )
         rows += [(g.label, g.text, "") for g in self.sheet.gaps]
         self.table(("분야", "소식", "내용"), rows, (18, 30, 52))
 
@@ -341,4 +346,3 @@ class _Body:
         data = package.build(self.shapes.render(len(made)), made, self.images, preview)
         package.verify(data, self.w.texts)
         return data
-

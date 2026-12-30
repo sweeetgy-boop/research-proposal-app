@@ -144,3 +144,12 @@ def test_metrics_row_and_file_write_test_key_only_for_test_sessions(tmp_path):
     lines = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines()]
     assert tuple(lines[0]) == FIELDS and tuple(lines[2]) == FIELDS
     assert tuple(lines[1]) == (*FIELDS, "test") and lines[1]["test"] is True
+
+
+def test_a_removed_staff_number_is_no_longer_a_known_owner(tmp_path):
+    store = FileAuthStore(tmp_path / "auth")
+    store.add_staff(REAL_NO)
+    owner = store._owner_key(store.verify_staff(REAL_NO))
+    assert store.is_staff_owner(owner) and not store.is_staff_owner("staff-없음")
+    store.remove_staff(REAL_NO)
+    assert not store.is_staff_owner(owner)

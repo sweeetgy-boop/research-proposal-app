@@ -44,6 +44,7 @@ from rra.domain.rules import periodical_layout as layout
 from rra.domain.rules import periodical_month as month
 from rra.domain.rules import periodical_period as periods
 from rra.domain.rules import periodical_text as texts
+from rra.domain.rules.periodical_numbers import facts_in
 from tests.periodicals import dated, issue, news, settings
 
 CFG = settings()
@@ -784,3 +785,16 @@ def test_only_the_month_has_words_for_a_week_without_news():
     assert CFG.wording.empty_week == "확인된 소식 없음"
     assert layout.sheet(issue("monthly"), CFG).empty_week == CFG.wording.empty_week
     assert layout.sheet(full(), CFG).empty_week == ""
+
+
+def test_a_dropped_trial_from_an_english_source_blocks_fixing():
+    text = "In laboratory tests, cost fell by 41%, and noise fell by 23%."
+    facts = facts_in(text, conditions=CFG.conditions)
+    issue = full()
+    items = [i.model_copy(update={"summary": "", "facts": facts}) for i in issue.items]
+    for said, blocked in (("소음이 23% 줄었다.", True), ("시험에서 소음이 23% 줄었다.", False)):
+        now = weekly()
+        now.lead.body = [s(said, "n1")]
+        made = issue.model_copy(update={"items": items, "content": now})
+        told = {(p.code, p.slot) for p in flow.fix_problems(made, CFG)}
+        assert (("condition", "lead.body") in told) is blocked

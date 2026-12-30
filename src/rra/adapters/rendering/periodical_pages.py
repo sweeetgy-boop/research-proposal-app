@@ -15,6 +15,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from rra.adapters.rendering import _periodical_text as T
+from rra.adapters.rendering._periodical_big import BigNumbers
 from rra.adapters.rendering._periodical_fonts import FILES, PeriodicalFonts
 from rra.adapters.rendering._periodical_html import (
     cover,
@@ -78,24 +79,23 @@ class PeriodicalPages:
         for family, weight in FILES:
             chars = some if weight == 500 else every
             data = data_uri("font/ttf", self._fonts.cut(family, weight, chars))
-            out.append(
-                f"@font-face{{font-family:'{family}';font-weight:{weight};src:url({data})}}"
-            )
+            out.append(f"@font-face{{font-family:'{family}';font-weight:{weight};src:url({data})}}")
         return "".join(out)
 
     # ── 쪽 ────────────────────────────────────────────────
     def _pages(self, sheet: PeriodicalSheet) -> list[str]:
         content = sheet.content
+        big = BigNumbers(self._fonts, self._css.read_text("utf-8"))
         if not isinstance(content, WeeklyContent):
-            return month_pages(sheet, content, self._svg)
+            return month_pages(sheet, content, self._svg, big)
         return [
             cover(sheet),
-            page(sheet, 2, glance(sheet, content.highlights), top="under-strip", strip=True),
-            page(sheet, 3, self._lead(sheet, content.lead)),
+            page(sheet, 2, glance(sheet, content.highlights, big), top="under-strip", strip=True),
+            page(sheet, 3, self._lead(sheet, content.lead, big)),
             page(sheet, 4, _news(sheet, content.news)),
         ]
 
-    def _lead(self, sheet: PeriodicalSheet, lead: LeadArticle) -> str:
+    def _lead(self, sheet: PeriodicalSheet, lead: LeadArticle, big: BigNumbers) -> str:
         value, unit = T.figure(lead.figure)
         field = T.field(sheet, lead.field)
         kicker = f"{T.LEAD} · {field}" if field else T.LEAD
@@ -110,9 +110,10 @@ class PeriodicalPages:
         left = right = ""
         if value or lead.figure_note:
             note = said(sheet, lead.figure_note, [lead.figure.item])
+            less = " less" if big.less("fact", [(value, unit)]) else ""
             left = (
-                f'<div class="fact" data-slot="lead.figure"><div class="se fact-value" data-fit>'
-                f'{esc(value)}<span class="fact-unit">{esc(" " + unit) if unit else ""}</span>'
+                f'<div class="fact" data-slot="lead.figure"><div class="se fact-value{less}"'
+                f' data-fit>{esc(value)}<span class="fact-unit">{esc(unit)}</span>'
                 f"</div><p>{note}</p></div>"
             )
         if lead.meaning.sentences:
@@ -169,5 +170,3 @@ def _news(sheet: PeriodicalSheet, rows: Sequence[NewsRow]) -> str:
         head = f"<b>{esc(sheet.notes_heading)}</b> " if sheet.notes_heading else ""
         out.append(f'<p class="notes" data-slot="notes">{head}{lines}</p>')
     return "".join(out)
-
-

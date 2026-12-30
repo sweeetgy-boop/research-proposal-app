@@ -17,6 +17,8 @@
   키 무효는 `gemini`(텍스트·띠) 에도 올리고, 그림 성공은 `gemini` 가 key_invalid 일 때만 ok 로
   되돌린다. 그림의 할당량·응답 없음은 `gemini` 를 바꾸지 않는다
   (domain/rules/llm_status.text_status_from_image).
+- 정기 보고서의 표지(ADR 0147)는 `paint` 로 부른다 — 참고 그림 여러 장, 캐시 없음, 사용량을 함께
+  돌려준다. 제안서 그림의 요청·캐시·상한은 그대로다(tests/adapters/test_image_gen_pinned.py).
 - 응답 시간 기록(`*.latency.jsonl`)은 그림 경로에 없다 — 일일 상한 카운터만 쓴다.
 """
 
@@ -28,7 +30,7 @@ import hashlib
 import json
 import logging
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -53,6 +55,7 @@ from rra.domain.rules import llm_status
 
 logger = logging.getLogger("rra.llm.image")
 
+Lost = Callable[[Mapping[str, Any]], None]
 ALLOWED_MIME = frozenset({"image/png", "image/jpeg", "image/webp"})
 MAX_REFERENCE_BYTES = 6 * 1024 * 1024
 MAX_PROMPT_CHARS = 6000
@@ -68,6 +71,32 @@ def native_base_url(base_url: str) -> str:
     if value.endswith("/openai"):
         value = value[: -len("/openai")]
     return value
+
+
+def _body(
+    prompt: str, images: Sequence[tuple[bytes, str]], aspect: str, size: str
+) -> dict[str, Any]:
+    pictures = [
+        {"inline_data": {"mime_type": mime, "data": base64.b64encode(image).decode("ascii")}}
+        for image, mime in images
+    ]
+    return {
+        "contents": [{"parts": [{"text": prompt}, *pictures]}],
+        "generationConfig": {
+            "responseModalities": ["IMAGE", "TEXT"],
+            "imageConfig": {"aspectRatio": aspect, "imageSize": size},
+        },
+    }
+
+
+def _without_drafts(data: Any) -> Any:
+    """생각하는 동안의 중간 그림(`thought`)을 뺀 응답."""
+    try:
+        first = data["candidates"][0]
+        parts = [p for p in first["content"]["parts"] if not p.get("thought")]
+    except (KeyError, IndexError, TypeError, AttributeError):
+        return data  # 결과가 없는 까닭은 `_extract` 가 말한다
+    return {"candidates": [{**first, "content": {"parts": parts}}]}
 
 
 class GeminiImageGenerator:
@@ -144,48 +173,64 @@ class GeminiImageGenerator:
     async def _call(
         self, prompt: str, image: bytes, mime: str, aspect: str, size: str
     ) -> ImageResult:
-        if mime not in ALLOWED_MIME:
-            raise LLMError(f"지원하지 않는 이미지 형식입니다: {mime}", code="not_sent")
-        if not image or len(image) > MAX_REFERENCE_BYTES:
-            raise LLMError("참고 이미지가 비었거나 상한을 넘습니다.", code="not_sent")
-        if len(prompt) > MAX_PROMPT_CHARS:
-            raise LLMError("프롬프트가 상한을 넘습니다.", code="not_sent")
+        self._check(prompt, [(image, mime)])
         key = self._cache_key(prompt, image, aspect, size)
         cached = self._cache_get(key)
         if cached is not None:
             return cached
-        if self.budget is not None and not self.budget.try_spend():
-            raise ImageBudgetExhausted("오늘 그림 호출 상한에 이르렀습니다.")
-        body = {
-            "contents": [
-                {
-                    "parts": [
-                        {"text": prompt},
-                        {
-                            "inline_data": {
-                                "mime_type": mime,
-                                "data": base64.b64encode(image).decode("ascii"),
-                            }
-                        },
-                    ]
-                }
-            ],
-            "generationConfig": {
-                "responseModalities": ["IMAGE", "TEXT"],
-                "imageConfig": {"aspectRatio": aspect, "imageSize": size},
-            },
-        }
-        url = f"{self.base_url}/models/{self.model}:generateContent"
-        data = await self._post(url, body)
+        self._spend()
+        data = await self._post(self._url(), _body(prompt, [(image, mime)], aspect, size))
         result = self._extract(data)
         self._cache_put(key, result)
         return result
 
-    async def _post(self, url: str, body: dict[str, Any]) -> dict[str, Any]:
+    async def paint(
+        self,
+        prompt: str,
+        references: Sequence[tuple[bytes, str]],
+        *,
+        aspect: str,
+        size: str,
+        lost: Lost | None = None,
+    ) -> tuple[ImageResult, dict[str, Any]]:
+        """참고 그림(내용, 형식)을 함께 보내 한 장. 둘째 값은 응답의 usageMetadata — 비용을 셈한다.
+        같은 프롬프트로도 매번 새로 그린다. 보냈지만 그림을 받지 못한 요청마다 `lost` 를 그
+        usageMetadata(모르면 빈 것)로 부른다 — 청구되었을 수 있다."""
+        self._check(prompt, references)
+        self._spend()
+        data = await self._post(self._url(), _body(prompt, references, aspect, size), lost)
+        usage = data.get("usageMetadata") if isinstance(data, dict) else None
+        usage = usage if isinstance(usage, dict) else {}
+        try:
+            return self._extract(_without_drafts(data)), usage
+        except LLMError:
+            if lost is not None:
+                lost(usage)
+            raise
+
+    def _check(self, prompt: str, images: Sequence[tuple[bytes, str]]) -> None:
+        for image, mime in images:
+            if mime not in ALLOWED_MIME:
+                raise LLMError(f"지원하지 않는 이미지 형식입니다: {mime}", code="not_sent")
+            if not image or len(image) > MAX_REFERENCE_BYTES:
+                raise LLMError("참고 이미지가 비었거나 상한을 넘습니다.", code="not_sent")
+        if len(prompt) > MAX_PROMPT_CHARS:
+            raise LLMError("프롬프트가 상한을 넘습니다.", code="not_sent")
+
+    def _spend(self) -> None:
+        if self.budget is not None and not self.budget.try_spend():
+            raise ImageBudgetExhausted("오늘 그림 호출 상한에 이르렀습니다.")
+
+    def _url(self) -> str:
+        return f"{self.base_url}/models/{self.model}:generateContent"
+
+    async def _post(
+        self, url: str, body: dict[str, Any], lost: Lost | None = None
+    ) -> dict[str, Any]:
         """요청 1건(재시도 포함). 끝나면 연결 상태를 기록하고, 실패면 경고 한 줄을 남긴다
         (텍스트 호출과 같은 분류·같은 줄, ADR 0055 덧붙임)."""
         try:
-            data = await self._post_with_retry(url, body)
+            data = await self._post_with_retry(url, body, lost)
         except LLMError as exc:
             logger.warning(
                 _payload.FAILURE_LOG, *_payload.failure_args(self.provider, self.stage, exc)
@@ -209,7 +254,9 @@ class GeminiImageGenerator:
         except (OSError, ValueError) as exc:
             logger.debug("figure.status_failed err=%s", type(exc).__name__)
 
-    async def _post_with_retry(self, url: str, body: dict[str, Any]) -> dict[str, Any]:
+    async def _post_with_retry(
+        self, url: str, body: dict[str, Any], lost: Lost | None = None
+    ) -> dict[str, Any]:
         last: LLMError | None = None
         for attempt in range(self.attempts):
             await self.limiter.acquire()
@@ -223,6 +270,8 @@ class GeminiImageGenerator:
                         headers={"x-goog-api-key": self._key, "content-type": "application/json"},
                     )
                 except httpx.HTTPError as exc:
+                    if lost is not None and _payload.maybe_billed(exc):
+                        lost({})
                     if isinstance(exc, httpx.TimeoutException):
                         last = LLMTimeout(f"이미지 생성 응답 시간 초과 ({type(exc).__name__})")
                     else:
@@ -233,13 +282,17 @@ class GeminiImageGenerator:
                     status = resp.status_code
                     if status == 200:
                         if len(resp.content) > MAX_RESPONSE_BYTES:
+                            if lost is not None:
+                                lost({})
                             raise LLMResponseInvalid(
                                 "이미지 응답이 상한을 넘습니다.", http_status=status
                             )
                         self.limiter.note_success()  # 429 연속 횟수는 모델마다 — 스스로 되돌린다
                         try:
                             return resp.json()
-                        except ValueError as exc:
+                        except (ValueError, RecursionError) as exc:
+                            if lost is not None:
+                                lost({})
                             raise LLMResponseInvalid(
                                 "이미지 응답이 JSON 이 아닙니다.", http_status=status
                             ) from exc

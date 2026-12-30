@@ -166,8 +166,11 @@ def body_for(tail: str) -> dict:
         "/plan": {"picks": []},
         "/content": {"content": {"kind": "weekly"}},
         "/proposals": {"slot": "lead.meaning", "checked": True},
+        "/notify": {"on": True},
+        "/compared": {"keys": ["0" * 16], "checked": True},
     }
-    plain = ("", "/ai/find", "/ai/plan", "/ai/write", "/ai/topics", "/ai/cover", "/stop", "/check")
+    plain = ("", "/ai/find", "/ai/plan", "/ai/write", "/ai/topics", "/ai/cover", "/ai/compare")
+    plain = (*plain, "/stop", "/check", "/notify")
     return ({} if tail in plain else {"base_version": 1}) | bodies.get(tail, {})
 
 
@@ -175,7 +178,7 @@ async def test_every_write_is_refused_to_guests_and_strangers(app):
     async with client_for(app) as c, client_for(app) as anon:
         g = await guest(c)
         found = writes(app)
-        assert len(found) == 19
+        assert len(found) == 22
         for method, path in found:
             tail = path.removeprefix(BASE).removeprefix("/{issue_id}").replace("{item}", "n1")
             url = path.replace("{issue_id}", "weekly-20261207").replace("{item}", "n1")
@@ -192,7 +195,72 @@ def test_calls_that_ask_ai_are_under_ai(app):
 
     assert "periodicals" in FEATURE_PREFIXES
     under = {p.rsplit("/ai/")[1] for _, p in writes(app) if "/ai/" in p}
-    assert under == {"find", "plan", "write", "topics", "cover", "items"}
+    assert under == {"find", "plan", "write", "topics", "cover", "items", "compare"}
+
+
+async def test_a_changed_meaning_is_shown_and_confirmed(tmp_path):
+    app = make_app(tmp_path, turn_on=("periodicals", "periodicals.compare"))
+    async with client_for(app) as c:
+        h = await staff(c)
+        one = await made(c, h)
+        url = f"{BASE}/{one['id']}"
+        assert one["compare"]["enabled"] and one["compare"]["needed"] == 1  # 표지 글
+
+        async def compared() -> dict:
+            ok(await c.post(f"{url}/ai/compare", headers=h, json={}), 202)
+            return await waited(c, h, one["id"])
+
+        now = await compared()
+        assert now["compare"] == {"enabled": True, "needed": 0, "rows": []}
+        content = now["content"]
+        content["lead"]["title"]["text"] = "점검 방식이 거꾸로 되었다"
+        content["news"][0]["title"]["text"] = "모르는 지침"
+        body = {"base_version": now["version"], "content": content}
+        now = ok(await c.put(f"{url}/content", headers=h, json=body))
+        assert now["compare"]["needed"] == 2
+        assert "compare_needed" in {p["code"] for p in now["problems"]}
+        now = await compared()
+        rows = {r["slot"]: r for r in now["compare"]["rows"]}
+        assert {k: r["state"] for k, r in rows.items()} == {
+            "lead.title": "different",
+            "news.r1": "unknown",
+        }
+        row = rows["lead.title"]
+        assert row["by"] == "person" and row["label"] == "핵심 기사 제목" and not row["confirmed"]
+        assert set(row["found"][0]) == {"kind", "text", "mine", "theirs"}
+        assert set(row["sources"]) <= {i["id"] for i in now["items"]} and row["sources"]
+        problem = next(p for p in now["problems"] if p["code"] == "compare_different")
+        assert problem["key"] == row["key"]
+        version = {"base_version": now["version"]}
+        r = await c.post(f"{url}/fix", headers=h, json=version)
+        assert r.status_code == 409 and r.json()["code"] == "cannot_fix"
+        r = await c.put(f"{url}/compared", headers=h,
+                        json={**version, "keys": ["0" * 16], "checked": True})  # fmt: skip
+        assert (r.status_code, r.json()["code"]) == (422, "unknown_item")
+        body = {**version, "keys": [r["key"] for r in rows.values()], "checked": True}
+        now = ok(await c.put(f"{url}/compared", headers=h, json=body))
+        assert now["problems"] == [] and all(r["confirmed"] for r in now["compare"]["rows"])
+        ok(await c.post(f"{url}/fix", headers=h, json={"base_version": now["version"]}))
+        read = ok(await c.get(f"{url}?edition=1", headers=h))
+        assert "compare" not in read  # 읽는 사람에게는 견준 기록이 없다
+
+
+async def test_about_tells_how_many_pictures_and_how_much(app):
+    async with client_for(app) as c:
+        limits = ok(await c.get(f"{BASE}/about", headers=AUTH))["limits"]
+        assert (limits["pictures_per_round"], limits["picture_usd"]) == (2, 0.05)
+        app.state.api_context.services["periodicals"]._painter = None
+        limits = ok(await c.get(f"{BASE}/about", headers=AUTH))["limits"]
+        assert "picture_usd" not in limits
+
+
+async def test_comparing_is_refused_while_it_is_off(app):
+    async with client_for(app) as c:
+        h = await staff(c)
+        one = await made(c, h)
+        assert one["compare"] == {"enabled": False, "needed": 0, "rows": []}
+        r = await c.post(f"{BASE}/{one['id']}/ai/compare", headers=h, json={})
+        assert (r.status_code, r.json()["code"]) == (422, "compare_off")
 
 
 async def test_no_answer_names_a_person(app):

@@ -75,6 +75,14 @@ class MemoryPeriodicalStore:
             self._current(issue.id, base_version)
             return self._put(issue, version=base_version + 1)
 
+    def discard(self, issue_id: str, *, base_version: int) -> None:
+        with self._lock:
+            now = self._current(issue_id, base_version)
+            if now.items or now.published or any(i == issue_id for i, _ in self._images):
+                raise PeriodicalConflict("내용이 있는 호는 없앨 수 없습니다.")
+            del self._issues[issue_id]
+            self._jobs.pop(issue_id, None)
+
     def fix(self, issue: Issue, pdf: bytes, *, base_version: int) -> Issue:
         with self._lock:
             now = self._current(issue.id, base_version)
@@ -146,6 +154,17 @@ class MemoryPeriodicalSchedule:
     def __init__(self) -> None:
         self._tries: dict[str, ScheduledTry] = {}
         self._watchers: set[str] = set()
+        self._warned = ""
+        self._held: set[str] = set()
+
+    def hold(self) -> _Claim | None:
+        if self._held:
+            return None
+        self._held.add("schedule")
+        return _Claim(self._held, "schedule")
+
+    def held(self) -> bool:
+        return bool(self._held)
 
     def tries(self) -> list[ScheduledTry]:
         return list(self._tries.values())
@@ -155,6 +174,12 @@ class MemoryPeriodicalSchedule:
 
     def finish(self, found: ScheduledTry) -> None:
         self._tries[found.issue] = found
+
+    def warned_on(self) -> str:
+        return self._warned
+
+    def warned(self, day: str) -> None:
+        self._warned = day
 
     def watchers(self) -> list[str]:
         return sorted(self._watchers)

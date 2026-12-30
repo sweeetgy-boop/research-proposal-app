@@ -133,7 +133,7 @@ def test_a_source_of_the_title_or_the_number_is_never_lost():
     lead.figure.item = "n2"
     page = body_of(PAGES.html(
         sheet(content=content(news=rows, highlights=top, lead=lead)), picture()))  # fmt: skip
-    assert '<h3>가상 열차 소식</h3><p> <sup>[1]</sup></p>' in page
+    assert "<h3>가상 열차 소식</h3><p> <sup>[1]</sup></p>" in page
     assert "거리다. <sup>[2]</sup> <sup>[1]</sup>" in page
     assert "<p> <sup>[2]</sup></p></div>" in page.split('data-slot="lead.figure"')[1]
 

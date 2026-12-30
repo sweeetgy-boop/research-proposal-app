@@ -200,6 +200,14 @@ class FileAuthStore:
     def test_staff_count(self) -> int:
         return len(self._load_test())
 
+    def is_staff_owner(self, owner_key: str) -> bool:
+        """소유자 키가 지금 등록된 사번의 것인가. 지운 사번은 False. 답은 참·거짓뿐이다."""
+        found = False
+        for h in self._load_staff():  # 전부 비교 — is_test_staff 와 같은 방식
+            if secrets.compare_digest(self._owner_key(h).encode(), str(owner_key).encode()):
+                found = True
+        return found
+
     def is_test_owner(self, owner_key: str) -> bool:
         """소유자 키(`staff-<가명 12자>`, run 폴더 이름)가 시험 계정의 것인가 — 지금 시험 표시된
         사번이거나, 시험 표시된 채 지운 사번(`retired_test_owners.json`)이면 True. 사용 실적 집계

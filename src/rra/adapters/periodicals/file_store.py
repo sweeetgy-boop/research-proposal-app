@@ -6,6 +6,7 @@
     <root>/<호>/covers/<sha256>.jpg
     <root>/<호>/job.json · .job.lock     뒤에서 도는 일
     <root>/schedule.json · watchers.json 예약 실행의 기록, 알림을 켠 사람
+    <root>/schedule_warned.json          기록을 읽지 못한다고 마지막으로 알린 날
 
 폴더 700·파일 600. 읽고 고쳐 쓰는 일은 `<root>/.lock` 안에서 한다 — 다른 프로세스와도 겹치지 않는다.
 """
@@ -87,13 +88,13 @@ class _Root:
         finally:
             os.close(fd)
 
-    def _json(self, path: Path) -> Any:
-        """없으면 None."""
+    def _json(self, path: Path, missing: Any = None) -> Any:
+        """없으면 `missing`."""
         with _disk():
             try:
                 return read_json(path)
             except FileNotFoundError:
-                return None
+                return missing
             except ValueError:
                 raise PeriodicalUnreadable(BROKEN) from None
 
@@ -157,6 +158,19 @@ class FilePeriodicalStore(_Root):
             saved = issue.model_copy(update={"version": base_version + 1})
             self._write(self._dir(issue.id) / "issue.json", _dump(saved))
             return saved
+
+    def discard(self, issue_id: str, *, base_version: int) -> None:
+        with self._locked():
+            now, folder = self._current(issue_id, base_version), self._dir(issue_id)
+            with _disk():
+                if (
+                    now.items
+                    or now.published
+                    or any((folder / name).exists() for name in ("versions", "covers"))
+                ):
+                    raise PeriodicalConflict("내용이 있는 호는 없앨 수 없습니다.")
+                (folder / "issue.json").unlink()
+                (folder / "job.json").unlink(missing_ok=True)
 
     def fix(self, issue: Issue, pdf: bytes, *, base_version: int) -> Issue:
         with self._locked():
@@ -269,9 +283,11 @@ class FilePeriodicalStore(_Root):
 
 
 def active_issues(root: Path) -> list[str]:
-    """지금 뒤에서 일이 도는 호 — 배포가 재시작하기 전에 본다."""
+    """지금 뒤에서 일이 도는 호 — 배포가 재시작하기 전에 본다. 예약 실행은 걸음 사이에 잡은 호가
+    없을 때도 하나로 센다."""
     store = FilePeriodicalStore(root)
-    return [i for i in store.ids() if store.alive(i)]
+    running = [i for i in store.ids() if store.alive(i)]
+    return running or (["schedule"] if FilePeriodicalSchedule(root).held() else [])
 
 
 class FilePeriodicalSchedule(_Root):
@@ -286,12 +302,20 @@ class FilePeriodicalSchedule(_Root):
             return done
 
     def _part(self, name: str, key: str) -> dict:
-        data = self._json(self.root / name)
-        if data is None:
-            return {}
+        data = self._json(self.root / name, {key: {}})  # 파일은 있는데 null 이면 깨진 것이다
         if not isinstance(data, dict) or not isinstance(data.get(key), dict):
             raise PeriodicalUnreadable(BROKEN)
         return data[key]
+
+    def hold(self) -> FileLockClaim | None:
+        with _disk():
+            ensure_dir(self.root)
+            fd = try_lock(self.root / ".schedule.lock")
+        return None if fd is None else FileLockClaim(fd)
+
+    def held(self) -> bool:
+        with _disk():
+            return is_locked(self.root / ".schedule.lock")
 
     def tries(self) -> list[ScheduledTry]:
         rows = self._part("schedule.json", "tries")
@@ -312,6 +336,16 @@ class FilePeriodicalSchedule(_Root):
             return True
 
         self._change("schedule.json", "tries", put)
+
+    def warned_on(self) -> str:
+        try:
+            data = self._json(self.root / "schedule_warned.json")
+        except PeriodicalUnreadable:
+            return ""
+        return str(data.get("day", "")) if isinstance(data, dict) else ""
+
+    def warned(self, day: str) -> None:
+        self._write(self.root / "schedule_warned.json", {"format": 1, "day": day})
 
     def watchers(self) -> list[str]:
         return sorted(self._part("watchers.json", "owners"))

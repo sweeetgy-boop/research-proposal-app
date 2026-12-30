@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Protocol
 
 from rra.adapters.rendering import _periodical_text as T
+from rra.adapters.rendering._periodical_big import BigNumbers
 from rra.adapters.rendering._periodical_html import (
     cover,
     esc,
@@ -32,10 +33,12 @@ class DrawSvg(Protocol):
     def __call__(self, sheet: PeriodicalSheet, d: Diagram, *, dark: bool = False) -> str: ...
 
 
-def month_pages(sheet: PeriodicalSheet, c: MonthlyContent, svg: DrawSvg) -> list[str]:
+def month_pages(
+    sheet: PeriodicalSheet, c: MonthlyContent, svg: DrawSvg, big: BigNumbers
+) -> list[str]:
     return [
         cover(sheet),
-        page(sheet, 2, glance(sheet, c.highlights), top="under-strip", strip=True),
+        page(sheet, 2, glance(sheet, c.highlights, big), top="under-strip", strip=True),
         page(sheet, 3, _flow(sheet, c.flow)),
         page(sheet, 4, _stages(sheet, c.deep)),
         page(sheet, 5, _figures(sheet, c.deep, svg)),
@@ -54,12 +57,15 @@ def _flow(sheet: PeriodicalSheet, flow: MonthFlow) -> str:
 
 
 def _week(sheet: PeriodicalSheet, w: WeekRow) -> str:
-    lines = "".join(
-        f'<div class="day{" strong" if line.strong else ""}"><b>{T.day_name(w, line)}</b>'
-        f"<span>{said(sheet, [line.text])}</span></div>"
-        for line in w.lines
-        if line.text.text.strip()
-    ) or f'<div class="none">{esc(sheet.empty_week)}</div>'
+    lines = (
+        "".join(
+            f'<div class="day{" strong" if line.strong else ""}"><b>{T.day_name(w, line)}</b>'
+            f"<span>{said(sheet, [line.text])}</span></div>"
+            for line in w.lines
+            if line.text.text.strip()
+        )
+        or f'<div class="none">{esc(sheet.empty_week)}</div>'
+    )
     return (
         f'<div class="week" data-slot="flow.{w.start.isoformat()}"><div class="when">'
         f'<div class="se">{T.week_name(w)}</div><div class="range">{T.week_range(w)}</div></div>'

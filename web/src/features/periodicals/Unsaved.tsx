@@ -41,11 +41,11 @@ export function Clashes<T>({ draft, place, names = () => undefined, why = "그�
 }
 
 /** 거절된 까닭. 다른 곳에서 먼저 고쳤으면 화면은 이미 새 내용이라 "새로 고치라"고 하지 않는다. `mine` = 쓰던 것이 남아 있는 칸 */
-export function Refused({ error, mine = false, again = "한 번 보고 다시 저장해 주십시오." }: { error: unknown; mine?: boolean; /** 쓰던 것이 있을 때 다음에 할 일 */ again?: string }) {
+export function Refused({ error, mine = false, again = mine ? "한 번 보고 다시 저장해 주십시오." : "다시 눌러 주십시오." }: { error: unknown; mine?: boolean; /** 다음에 할 일 */ again?: string }) {
   if (error instanceof NoAnswer) {
     return (
       <Alert variant="destructive" role="alert">
-        <AlertDescription>서버가 답하지 않아 저장하지 못했습니다. {mine ? `쓰던 것은 그대로 있습니다. 연결을 확인하고, ${again}` : "연결을 확인하고 다시 눌러 주십시오."}</AlertDescription>
+        <AlertDescription>서버가 답하지 않아 저장하지 못했습니다. {mine ? `쓰던 것은 그대로 있습니다. 연결을 확인하고, ${again}` : `연결을 확인하고, ${again}`}</AlertDescription>
       </Alert>
     );
   }
@@ -55,7 +55,7 @@ export function Refused({ error, mine = false, again = "한 번 보고 다시 �
       <AlertDescription>
         {mine
           ? `아직 저장하지 못했습니다. 그사이 다른 곳에서 이 호를 고쳐, 그 내용을 이 화면에 합쳐 놓았습니다. 쓰던 것은 그대로 있습니다. ${again}`
-          : "그사이 다른 곳에서 이 호를 고쳐 방금 누른 것은 저장하지 못했습니다. 화면은 이미 새 내용입니다. 다시 눌러 주십시오."}
+          : `그사이 다른 곳에서 이 호를 고쳐 방금 누른 것은 저장하지 못했습니다. 화면은 이미 새 내용입니다. ${again}`}
       </AlertDescription>
     </Alert>
   );

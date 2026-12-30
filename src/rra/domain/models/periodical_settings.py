@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -24,6 +25,8 @@ class LaneSpec(_Config):
     id: Key
     label: str = Field(min_length=1, max_length=30)
     abroad: bool = False  # 해외 자료 — 마지막 쪽에 "해외 기관의 수치" 를 밝힌다
+    share: float = Field(default=0, ge=0, le=1)  # 기본 선택에서 먼저 채우는 몫
+    max_picks: int = Field(default=0, ge=0, le=100)  # 기본 선택의 상한. 0 이면 없다
     reprinted: bool = False  # 같은 글이 제목만 조금 달리 여러 기관에서 나오는 갈래
 
 
@@ -67,6 +70,7 @@ class ConditionSpec(_Config):
     reach: int = Field(default=10, ge=1, le=60)
     limit: bool = False  # 바로 그 수를 가리켜야 하는 말 — "최대 규모의 시험에서 120km" 는 아니다
     ahead: bool = False  # 앞으로의 일 — 끝난 일로 적으면 빠진 것이다
+    opening: bool = False  # 문장을 여는 말이면 쉼표를 넘어 걸린다 "In field trials, …"
     whole: bool = False  # 문장 끝의 말이 문장 전체에 걸린다 "…했다고 밝혔다"
 
     @property
@@ -106,6 +110,9 @@ class FindSettings(_Config):
     seconds_per_source: float = Field(default=90, gt=0, le=600)
     same_title_days: int = Field(default=3, ge=0, le=31)  # 제목이 같으면 이 안의 것을 한 소식으로
     summary_batch: int = Field(default=8, ge=1, le=50)
+    summarize: int = Field(default=30, ge=1, le=300)  # 규칙 점수로 추려 요약하는 건수
+    ahead: tuple[str, ...] = ()  # 제목에 이 말이 있으면 먼저 본다
+    behind: tuple[str, ...] = ()  # 제목에 이 말이 있으면 행정 공고 — 다른 것이 없을 때만 고른다
     # 제목 하나에만 이런 말이 있으면 뒤에 바뀐 다른 소식이다
     turned_words: tuple[str, ...] = ()
     held_words: tuple[str, ...] = ()
@@ -121,6 +128,7 @@ class _KindSettings(_Config):
 
 class WeeklySettings(_KindSettings):
     highlights: int = Field(default=3, ge=1, le=10)
+    news: int = Field(default=5, ge=1, le=30)  # 분야별 소식의 건수 — 넘치면 더 내린다
 
 
 class MonthlySettings(_KindSettings):
@@ -144,10 +152,23 @@ class EntrySettings(_Config):
 
 class TextSettings(_Config):
     sentence_chars: int = Field(default=120, ge=20, le=400)
+    highlight_chars: int = Field(default=100, ge=40, le=600)  # 한눈에 한 건의 본문
+    news_chars: int = Field(default=130, ge=40, le=600)  # 분야별 소식 한 건의 본문
     copied_chars: int = Field(default=30, ge=10, le=200)  # 본문과 이만큼 그대로 겹치면 베낀 것
     word_chars: int = Field(default=6, ge=1, le=20)  # 큰 숫자 대신 쓰는 낱말
     cover_title_chars: int = Field(default=10, ge=3, le=40)
     cover_subtitle_chars: int = Field(default=30, ge=5, le=100)
+
+
+class AiSettings(_Config):
+    """AI 에게 보이는 자료의 양."""
+
+    summary_chars: int = Field(default=2500, ge=200, le=20_000)  # 요약할 때 소식 하나의 글
+    lead_chars: int = Field(default=8000, ge=500, le=40_000)  # 핵심 기사를 쓸 때 소식 하나의 글
+    brief_chars: int = Field(default=1200, ge=0, le=20_000)  # 짧은 소식을 쓸 때 소식 하나의 글
+    facts: int = Field(default=30, ge=1, le=200)  # 소식 하나에서 보이는 수
+    prompt_chars: int = Field(default=60_000, ge=5_000, le=110_000)  # 한 번에 보내는 자료 모두
+    spares: int = Field(default=2, ge=0, le=5)  # 검사에서 빠질 것에 대비해 더 받는 후보
 
 
 class CoverSettings(_Config):
@@ -187,6 +208,11 @@ class ScheduleSettings(_Config):
     monthly: ScheduleSlot = ScheduleSlot(weekday="wed")
     max_cost_usd: float = Field(default=1.0, gt=0, le=100, allow_inf_nan=False)  # 한 번 실행에
     catch_up_days: int = Field(default=6, ge=0, le=31)  # 놓친 차례를 늦게라도 하는 날수
+    starts_on: date | None = None  # 이 날보다 앞선 차례는 놓친 것으로 치지 않는다
+    source_retries: int = Field(default=2, ge=0, le=5)  # 연결하지 못한 자료원을 다시 묻는 횟수
+    retry_minutes: float = Field(default=5, ge=0, le=30)
+    limit_minutes: float = Field(default=60, gt=0, le=240)  # 한 차례의 시간 상한
+    wait_minutes: float = Field(default=60, ge=0, le=240)  # 백업·배포가 끝나기를 기다리는 상한
 
 
 class Wording(_Config):
@@ -214,6 +240,16 @@ class Wording(_Config):
     no_limits: str = "한계나 반대되는 결과를 자료에서 찾지 못했습니다."
 
 
+class PeriodicalCompareSettings(_Config):
+    """글을 자료와 한 번 더 견주는 AI — 수와 조건 말로는 알 수 없는 뜻을 본다."""
+
+    enabled: bool = False
+    batch_chars: int = Field(default=60_000, ge=5_000)  # 한 번에 보내는 자료와 글
+    batch_sentences: int = Field(default=40, ge=2, le=200)
+    max_calls: int = Field(default=4, ge=1, le=20)  # 넘은 글은 "견주지 못함" 이다
+    source_chars: int = Field(default=8_000, ge=1_000)  # 자료 하나의 글 — 넘치면 문단을 고른다
+
+
 class PeriodicalSettings(_Config):
     enabled: bool = False
     masthead: str = Field(default="철도 연구동향", max_length=40)
@@ -225,6 +261,8 @@ class PeriodicalSettings(_Config):
     weekly: WeeklySettings = WeeklySettings()
     monthly: MonthlySettings = MonthlySettings()
     text: TextSettings = TextSettings()
+    compare: PeriodicalCompareSettings = PeriodicalCompareSettings()
+    ai: AiSettings = AiSettings()
     cover: CoverSettings = CoverSettings()
     entry: EntrySettings = EntrySettings()
     schedule: ScheduleSettings = ScheduleSettings()
@@ -232,6 +270,11 @@ class PeriodicalSettings(_Config):
     palettes: tuple[Palette, ...] = ()
     conditions: tuple[ConditionSpec, ...] = ()
     wording: Wording = Wording()
+
+    @property
+    def first_lanes(self) -> frozenset[str]:
+        """먼저 싣는 갈래 — 몫이 있는 갈래."""
+        return frozenset(x.id for x in self.lanes if x.share)
 
     def cover_title_chars(self, kind: str) -> int:
         own = self.weekly if kind == "weekly" else self.monthly

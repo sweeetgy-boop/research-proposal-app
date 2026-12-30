@@ -282,6 +282,10 @@ def diagram_texts(d: Diagram) -> list[str]:
     return [d.title, d.caption, d.condition, *labels, *notes]
 
 
+def diagram_values(d: Diagram) -> list[Measure]:
+    return [v for v in _parts(d)[3] if v.value]
+
+
 def diagram_problem(d: Diagram, base: Ground, cfg: PeriodicalSettings, slot: str) -> Problem | None:
     """사람·AI 의 도해에 함께 보는 것 — 출처, 값, 틀의 크기, 글에 든 수."""
     if not d.sources:
@@ -334,17 +338,40 @@ def bar_size(m: Measure) -> float | None:
     return float(found[0].raw)
 
 
-def _ai_diagram(d: Diagram | None, base: Ground, cfg: PeriodicalSettings) -> Diagram | None:
-    if d is None or diagram_problem(d, base, cfg, "") is not None:
+def ai_diagram(d: Diagram | None, base: Ground, cfg: PeriodicalSettings) -> Diagram | None:
+    """AI 의 도해 — 지어낸 말까지 보고 걸리면 None. 없어도 되는 작은 설명은 그것만 비운다."""
+    if d is None:
         return None
-    allowed = base.allowed(d.sources)
-    texts = (t for t in diagram_texts(d) if t)
-    limit = cfg.text.sentence_chars
-    return (
-        None
-        if any(claim_reason(t, allowed, base.names, limit, base.dates(d.sources)) for t in texts)
-        else d
-    )
+    allowed, dates = base.allowed(d.sources), base.dates(d.sources)
+
+    def bad(text: str) -> bool:
+        return bool(
+            text and claim_reason(text, allowed, base.names, cfg.text.sentence_chars, dates)
+        )
+
+    if bad(d.caption):
+        d = d.model_copy(update={"caption": ""})
+    for key in ("steps", "bars"):
+        if parts := getattr(d, key, None):
+            kept = [p.model_copy(update={"note": ""}) if bad(p.note) else p for p in parts]
+            d = d.model_copy(update={key: kept})
+    if diagram_problem(d, base, cfg, "") is not None:
+        return None
+    read = d.model_copy(update={"condition": _named(d.condition, base)})
+    return None if any(bad(t) for t in diagram_texts(read)) else d
+
+
+def _named(condition: str, base: Ground) -> str:
+    """"보강 공사: 계획 / 시험: 예정" 의 조건 말은 이름이 아니다 — 빼고 이름만 남긴다."""
+    known = {w for c in base.conditions for w in (c.label, *c.words)}
+    if condition.removeprefix("모두 ") in known:
+        return ""
+    out = []
+    for part in re.split(r"\s/\s|,\s(?=[^,:/]+:)", condition):
+        where, colon, said = part.partition(":")
+        plain_word = colon and all(w.strip() in known for w in re.split(r"[,·]", said))
+        out.append(where if plain_word else part)
+    return " / ".join(out)
 
 
 # ── 내용 전체를 한 번에 훑기 ──────────────────────────────
@@ -450,6 +477,9 @@ def _walk(content: Content, do: _Pass) -> Content:
     )
 
 
+Pass, through = _Pass, _walk  # 뜻을 견주는 `periodical_compare` 도 같은 길로 훑는다
+
+
 def _days(do: _Pass, slot: str, lines: Sequence[DayLine]) -> list[DayLine]:
     done = [x.model_copy(update={"text": do.one(slot, x.text)}) for x in lines]
     return [x for x in done if x.text.text]
@@ -539,7 +569,7 @@ def checked(
         return kept
 
     def diagram(slot: str, d: Diagram | None) -> Diagram | None:
-        kept = _ai_diagram(d, base, cfg)
+        kept = ai_diagram(d, base, cfg)
         if d is not None and kept is None:
             dropped.append((slot, "diagram"))
         return kept

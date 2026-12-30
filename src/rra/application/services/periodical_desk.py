@@ -14,7 +14,7 @@ import asyncio
 import logging
 import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Any
 
@@ -42,9 +42,12 @@ from rra.application.ports.periodical_writer import (
 )
 from rra.application.ports.run_store import RunClaim
 from rra.application.ports.task_runner import TaskRunner
+from rra.application.services.periodical_compare import PeriodicalComparer
+from rra.application.services.periodical_fit import fitted
 from rra.domain.models.periodical import (
     ACTIVE_JOB,
     DEFAULT_COVER,
+    Compared,
     Cover,
     CoverImage,
     CoverTopic,
@@ -63,16 +66,24 @@ from rra.domain.models.periodical import (
     Strip,
     WeekChoice,
 )
-from rra.domain.models.periodical_content import Content, MonthlyContent
+from rra.domain.models.periodical_content import Content, MonthlyContent, WeeklyContent
 from rra.domain.models.periodical_settings import PeriodicalSettings
 from rra.domain.models.periodical_sheet import PeriodicalSheet
+from rra.domain.rules import periodical_choice as choice
+from rra.domain.rules import periodical_compare as compare
+from rra.domain.rules import periodical_fit as fit
 from rra.domain.rules import periodical_flow as flow
 from rra.domain.rules import periodical_items as found_items
 from rra.domain.rules import periodical_layout as layout
 from rra.domain.rules import periodical_month as month
+from rra.domain.rules import periodical_pairs as pairs
 from rra.domain.rules import periodical_period as periods
+from rra.domain.rules import periodical_plans as plans
+from rra.domain.rules import periodical_relations as relations
+from rra.domain.rules import periodical_spans as spans
 from rra.domain.rules import periodical_text as texts
 from rra.domain.rules.periodical_colors import palette_of
+from rra.domain.rules.periodical_cover_prompt import drawable
 
 logger = logging.getLogger("rra.periodical")
 
@@ -81,6 +92,12 @@ INTERRUPTED = "작업이 끊겼습니다. 저장된 데까지는 남아 있으�
 STOPPED = "멈췄습니다."
 FAILED = "작업을 끝내지 못했습니다. 잠시 뒤 다시 눌러 주십시오."
 HAND_WRITTEN = "직접 고친 글이 있습니다. 다시 쓰면 고친 글이 사라집니다."
+PAID_ANYWAY = "쓰지 못한 그림의 비용도 넣었습니다."
+NEARLY_EMPTY = (
+    "출처로 확인되는 핵심 기사나 한눈에의 글을 받지 못했습니다. 앞의 글은 그대로 두었습니다."
+    " 다시 눌러 주십시오."
+)
+LINES_STAY = "‘이번 주 한눈에’에서 고친 줄은 남습니다."
 NOTHING_FOUND = "이 기간에 확인된 자료가 없습니다."
 MONTHLY_OFF = "월간 보고서는 아직 쓸 수 없습니다."
 WRONG_KIND = "이 종류의 보고서에는 없는 단계입니다."
@@ -88,6 +105,9 @@ PAINT_FAILED = "표지 그림을 그리지 못했습니다. 기본 표지로 발
 NOT_SUMMARIZED = "일부 자료를 요약하지 못했습니다."
 NOT_DRAWN = "그림 한 장을 그리지 못했습니다."
 JOB_ID_BYTES = 8
+NOT_READ = "본문을 다시 읽지 못해 요약과만 견준 소식이 {n}건 있습니다. 확정하기 전에 확인합니다."
+COMPARE_OFF = "자료와 견주기가 꺼져 있습니다."
+NOT_COMPARED = "자료와 견주지 못한 글이 {n}곳 있습니다. 확정하기 전에 확인해 주십시오."
 SOURCE_GRACE = 10  # 초 — 자료원이 스스로 멈추기를 기다리는 여유
 
 
@@ -185,6 +205,7 @@ class PeriodicalDesk:
         clock: Stamp,
         today: Today,
         new_token: NewToken,
+        comparer: PeriodicalComparer | None = None,
     ):
         self.settings = settings
         self.store = store
@@ -199,6 +220,7 @@ class PeriodicalDesk:
         self._default_covers = dict(default_covers)
         self._runner = runner
         self._new_token = new_token
+        self._comparer = comparer if settings.compare.enabled else None
         self._claims: dict[str, RunClaim] = {}
 
     # ── 읽기 ─────────────────────────────────────────────
@@ -408,6 +430,28 @@ class PeriodicalDesk:
             raise PeriodicalRejected("없는 제안입니다.", "unknown_item")
         return self._save(issue, owner, content=done)
 
+    @property
+    def picture_usd(self) -> float | None:
+        """표지 그림 한 장의 예상 비용. 그릴 수 없거나 단가를 모르면 None."""
+        return self._painter.usd_each if self._painter else None
+
+    def compared(self, issue: Issue) -> tuple[list[compare.Row], int]:
+        """(다르거나 견주지 못한 글, 아직 견주지 않은 글의 수)."""
+        if not self.settings.compare.enabled or issue.content is None:
+            return [], 0
+        rows, left = compare.review(issue, self._ground(issue))
+        return rows, len(left)
+
+    def confirm_compared(
+        self, owner: str, issue_id: str, *, base_version: int, keys: Sequence[str], checked: bool
+    ) -> Issue:
+        """담당자가 자료를 보고 맞다고 한 글 — 글이나 자료가 바뀌면 확인이 풀린다."""
+        issue = self._for_person(issue_id, base_version)
+        done = compare.confirmed(issue, self._ground(issue), keys, checked)
+        if done is None:
+            raise PeriodicalRejected("없는 글입니다. 화면을 새로 고쳐 주십시오.", "unknown_item")
+        return self._save(issue, owner, compared=done)
+
     # ── 직접 넣는 자료 ────────────────────────────────────
     async def enter(
         self, owner: str, issue_id: str, entry: found_items.Entry, *, base_version: int
@@ -418,7 +462,7 @@ class PeriodicalDesk:
         published = found_items.entry_checked(entry, self.settings)
         found_items.entered_before(issue, entry)
         with self._claimed(issue_id):
-            spending, notices = Spending(), []
+            spending, notices, unknown = Spending(), [], False
             summary = ItemSummary(summary="")
             if entry.text.strip():
                 item = FoundItem(
@@ -434,6 +478,11 @@ class PeriodicalDesk:
                     summary = (await self._summaries([item], spending))[0] or summary
                 except WriterFailed:
                     pass
+                if summary.summary and self._comparer:
+                    said, state = await self._same_as_body(item, summary.summary, spending)
+                    summary, unknown = replace(summary, summary=said), state == "unknown"
+                    if unknown:
+                        notices.append("요약을 본문과 견주지 못했습니다. 확인해 주십시오.")
                 if not summary.summary:
                     notices.append("요약하지 못했습니다. 제목과 본문의 수만 담았습니다.")
             else:
@@ -444,7 +493,8 @@ class PeriodicalDesk:
             notices += told
             if added.outside:
                 notices.append("조사 기간 밖의 자료입니다. 마지막 쪽에 밝힙니다.")
-            saved = self._save(done, owner, **_cost(done, spending))
+            marks = compare.with_summary(done, added, unknown)
+            saved = self._save(done, owner, compared=marks, **_cost(done, spending))
         return saved, added, notices
 
     def retitle(
@@ -567,12 +617,19 @@ class PeriodicalDesk:
             return
         if not issue.picks:
             raise PeriodicalRejected(flow.NO_PICKS, "no_picks")
+        if step.kind == "compare":
+            if self._comparer is None:
+                raise PeriodicalRejected(COMPARE_OFF, "compare_off")
+            if issue.content is None:
+                raise PeriodicalRejected("아직 글을 쓰지 않았습니다.", "no_content")
         if step.kind == "write":
             plan = issue.plan
             if monthly and not (plan and plan.picks and plan.topic):
                 raise PeriodicalRejected("먼저 이달의 핵심과 심층 주제를 골라 주십시오.", "no_plan")
             if not step.replace and texts.person_wrote(issue.content):
-                raise PeriodicalRejected(HAND_WRITTEN, "hand_written")
+                raise PeriodicalRejected(
+                    HAND_WRITTEN if monthly else f"{HAND_WRITTEN} {LINES_STAY}", "hand_written"
+                )
         if step.kind == "paint":
             if self._painter is None:
                 raise PeriodicalRejected(PAINT_FAILED, "no_painter")
@@ -671,9 +728,11 @@ class PeriodicalDesk:
             "write": self._write,
             "topics": self._topics,
             "paint": self._paint,
+            "compare": self._compare,
         }
         status: JobStatus = "failed"
         message = FAILED
+        estimated = spending.estimated
         try:
             message = await steps[step.kind](owner, self._editable(issue_id), step, run)
             status = "done"
@@ -694,6 +753,8 @@ class PeriodicalDesk:
         finally:
             try:
                 self._keep_cost(owner, issue_id, spending, before)
+                if n := spending.estimated - estimated:
+                    run.notices.append(f"AI 비용 가운데 {n}번은 어림한 값입니다.")
                 run.note(status=status, message=message)
             except (PeriodicalUnreadable, PeriodicalConflict) as e:
                 logger.error("periodical.unsaved step=%s kind=%s", step.kind, type(e).__name__)
@@ -780,7 +841,12 @@ class PeriodicalDesk:
             if (twin := next((o for o in old if found_items.same_page(o, c.item)), None))
         }
         run.notices += found_items.look_alikes([*have, *(c.item for c in chosen)], alike)
-        fresh = [n for n in range(len(chosen)) if n not in known]
+        unread = [n for n in range(len(chosen)) if n not in known]
+        fresh = choice.to_summarize(chosen, unread, cfg)
+        if later := sum(bool(chosen[n].item.text.strip()) for n in unread) - len(fresh):
+            run.notices.append(
+                f"{later}건은 요약하지 않고 제목만 보입니다. 고르면 글을 쓸 때 요약합니다."
+            )
         run.note(message="찾은 자료를 요약하고 있습니다.", done=0, total=len(fresh))
         summaries: dict[int, ItemSummary | None] = {}
         size = cfg.find.summary_batch
@@ -802,7 +868,9 @@ class PeriodicalDesk:
             if said is not None and not said.related:
                 unrelated += 1
                 continue
-            field_id = c.item.field or (said.field if said else "")
+            field_id = c.item.field or (
+                said.field if said else choice.guess_field(c.item.title, c.item.text, cfg)
+            )
             out.append(found_items.news_item(c, said.summary if said else "", field_id, cfg))
         if unrelated:
             run.notices.append(f"철도 연구와 관련이 없어 보이는 {unrelated}건은 뺐습니다.")
@@ -884,6 +952,12 @@ class PeriodicalDesk:
         read = dict(
             zip([i.id for i in items], await asyncio.gather(*map(self._read, items)), strict=True)
         )
+        items = await self._summarized(items, read, run)
+        marks: list[Compared] = []
+        if self._comparer:
+            items, marks = await self._summaries_checked(items, read, run)
+        by_id = {i.id: i for i in items}
+        issue = issue.model_copy(update={"items": [by_id.get(i.id, i) for i in issue.items]})
         run.note(message="글을 쓰고 있습니다.", done=len(items))
         got = await self._writer.write(
             WriteRequest(
@@ -898,6 +972,8 @@ class PeriodicalDesk:
             where = flow.left_out(done, (slot for slot, _ in dropped))
             run.notices.append(f"출처로 확인되지 않은 글을 뺐습니다: {where}")
             logger.info("periodical.dropped issue=%s n=%d", issue.id, len(dropped))
+        if self._comparer:
+            done, issue = await self._matched(done, issue, read, run, marks)
         if not done.highlights and not done.news:
             raise WriterFailed("출처로 확인되는 글을 받지 못했습니다. 다시 눌러 주십시오.")
         content = texts.trimmed(done, self.settings)
@@ -905,10 +981,147 @@ class PeriodicalDesk:
             off = month.misplaced(content, issue, {i.id: i for i in issue.items})
             if off:
                 run.notices.append(f"흐름표에서 날짜와 주가 맞지 않는 글 {len(off)}곳을 뺐습니다.")
+        if isinstance(content, WeeklyContent) and isinstance(issue.content, WeeklyContent):
+            content, kept = fit.with_own_lines(content, issue.content)
+            if kept:
+                run.notices.append(
+                    f"‘이번 주 한눈에’에서 직접 고친 {kept}줄은 그대로 두었습니다."
+                    " 핵심 기사와 맞는지 확인해 주십시오."
+                )
+        if isinstance(content, WeeklyContent):
+            fields = {f.id: f.label for f in self.settings.fields}
+            words = {i.id: fields[i.field] for i in issue.items if i.field in fields}
+            big = content.lead.figure.measure.text
+            content = relations.settled(relations.word_instead(content, words), read)
+            if big and not content.lead.figure.measure.value:
+                run.notices.append(
+                    f"핵심 기사의 큰 숫자({big})가 무엇인지 말하는 글이 없어 그 칸을 비웠습니다."
+                )
         content = self._placed(content, issue)
-        saved = self._save(issue, owner, content=content)
+        run.note(message="쪽에 맞는지 재고 있습니다.")
+        done_issue, told = await fitted(
+            issue.model_copy(update={"content": content}), self._printed, self.settings.first_lanes
+        )
+        run.notices += told
+        if isinstance(done_issue.content, WeeklyContent) and (
+            bare := spans.missing(done_issue.content, read)
+        ):
+            said = ", ".join(dict.fromkeys(f"{where} {n}({p})" for where, n, p in bare))
+            run.notices.append(f"집계 기간 없이 쓴 수가 있습니다. 기간을 적어 주십시오: {said}")
+        if isinstance(done_issue.content, WeeklyContent) and (
+            bold := plans.missing(done_issue.content, read)
+        ):
+            said = ", ".join(f"{where} ‘{title}’" for where, title in bold)
+            run.notices.append(f"계획을 한 일처럼 읽을 수 있는 제목입니다. 확인해 주십시오: {said}")
+        if isinstance(done_issue.content, WeeklyContent):
+            run.notices += _doubts(done_issue.content, read)
+        if flow.nearly_empty(done_issue.content):
+            raise WriterFailed(NEARLY_EMPTY)
+        saved = self._save(done_issue, owner)
         run.notices += flow.advice(saved, self.settings)
         return "글을 썼습니다."
+
+    async def _same_as_body(
+        self, item: FoundItem, summary: str, spending: Spending
+    ) -> tuple[str, str]:
+        """직접 넣는 기사 — 넣는 그때에만 본문이 있다. (남길 요약, 상태)."""
+        about = item.model_dump(include={"source", "lane", "title", "outlet", "published", "url"})
+        entered = NewsItem(id="n1", summary=summary, **about)
+        return (await self._comparer.summaries([entered], {"n1": item.text}, spending))["n1"]
+
+    async def _summaries_checked(
+        self, items: list[NewsItem], read: Mapping[str, str], run: _Run
+    ) -> tuple[list[NewsItem], list[Compared]]:
+        """고른 소식의 요약을 글을 쓰기 전에 본문과 견준다 — (소식들, 담당자가 볼 표시). 나중에 고친
+        글은 이 요약과 견준다."""
+        run.note(message="소식의 요약을 본문과 견주고 있습니다.")
+        got = await self._comparer.summaries(items, read, run.spending)
+        out, marks, emptied = [], [], 0
+        for i in items:
+            said, state = got.get(i.id, (i.summary, ""))
+            emptied += state == "different"
+            now = i.model_copy(update={"summary": said})
+            out.append(now)
+            if state == "unknown":
+                marks.append(compare.item_mark(now, "unknown"))
+            elif i.summary and not state and i.origin != "entered":  # 넣은 기사는 넣을 때 견주었다
+                marks.append(compare.item_mark(now, "unread"))
+        if emptied:
+            run.notices.append(f"요약이 본문과 달라 비운 소식이 {emptied}건 있습니다.")
+        return out, marks
+
+    async def _matched(
+        self,
+        content: Content,
+        issue: Issue,
+        read: Mapping[str, str],
+        run: _Run,
+        marked: Sequence[Compared],
+    ) -> tuple[Content, Issue]:
+        """막 쓴 글의 뜻을 자료와 견준다 — (남은 글, 결과를 적은 호)."""
+        run.note(message="쓴 글을 자료와 견주고 있습니다.")
+        got = await self._comparer.written(content, self._ground(issue, read), run.spending)
+        if got.dropped:
+            where = flow.left_out(got.content, got.dropped)
+            run.notices.append(f"자료와 뜻이 달라 뺀 글이 있습니다: {where}")
+        base = self._ground(issue)
+        have = [got.results.get(q.key) for q in compare.questions(got.content, base)]
+        if unknown := sum(r is not None and r.state == "unknown" for r in have):
+            run.notices.append(NOT_COMPARED.format(n=unknown))
+        by_hand = {i.id for i in issue.items if i.origin == "entered"}
+        marks = [*got.results.values(), *marked, *(c for c in issue.compared if c.item in by_hand)]
+        issue = issue.model_copy(update={"content": got.content, "compared": marks})
+        issue = issue.model_copy(update={"compared": compare.kept(issue, base, {})})
+        unread = [r for r in compare.review(issue, base)[0] if r.result.state == "unread"]
+        if unread:
+            run.notices.append(NOT_READ.format(n=len(unread)))
+        return got.content, issue
+
+    async def _compare(self, owner: str, issue: Issue, _step: Step, run: _Run) -> str:
+        """확정하기 전 — 아직 견주지 않은 글만 저장된 자료와 견준다. 글은 바꾸지 않는다."""
+        base = self._ground(issue)
+        asked = compare.to_ask(issue, base)
+        run.note(message="고친 글을 자료와 견주고 있습니다.", total=len(asked))
+        new = await self._comparer.ask(asked, base, run.spending)
+        saved = self._save(issue, owner, compared=compare.kept(issue, base, new))
+        look = sum(not r.result.confirmed for r in compare.review(saved, base)[0])
+        if not look:
+            return "자료와 뜻이 다른 글을 찾지 못했습니다."
+        return f"확인할 글이 {look}곳 있습니다."
+
+    async def _summarized(
+        self, items: list[NewsItem], read: Mapping[str, str], run: _Run
+    ) -> list[NewsItem]:
+        """찾을 때 요약하지 않은 소식을 골랐으면 이제 요약한다."""
+        late = [i for i in items if not i.summary and read.get(i.id, "").strip()]
+        if not late:
+            return items
+        found = [
+            FoundItem(
+                source=i.source,
+                lane=i.lane,
+                title=i.title,
+                outlet=i.outlet,
+                published=i.published,
+                url=i.url,
+                text=read[i.id],
+            )
+            for i in late
+        ]
+        try:
+            got = await self._summaries(found, run.spending)
+        except WriterFailed as e:  # 제목과 본문만으로 쓴다
+            run.notices.append(str(e))
+            return items
+        said = {i.id: s for i, s in zip(late, got, strict=True) if s is not None}
+        return [
+            i.model_copy(
+                update={"summary": said[i.id].summary, "field": said[i.id].field or i.field}
+            )
+            if i.id in said
+            else i
+            for i in items
+        ]
 
     async def _read(self, item: NewsItem) -> str:
         source = self.sources.get(item.source)
@@ -927,7 +1140,7 @@ class PeriodicalDesk:
         run.note(message="표지 주제를 찾고 있습니다.")
         got = await self._writer.topics(
             issue.period,
-            flow.picked(issue),
+            fit.cover_items(issue),
             n=cfg.cover.topics,
             palettes=cfg.palettes,
             spending=run.spending,
@@ -939,7 +1152,11 @@ class PeriodicalDesk:
         kept = [t for t in old if t.id == issue.cover.topic]
         last = max((int(t.id[1:]) for t in old), default=0)
         new = [t.model_copy(update={"id": f"t{last + n}"}) for n, t in enumerate(new, 1)]
-        self._save(issue, owner, cover=issue.cover.model_copy(update={"topics": [*kept, *new]}))
+        update: dict[str, object] = {"topics": [*kept, *new]}
+        if not issue.cover.title or flow.title_suggested(issue.cover):
+            # 첫 후보로 초안의 제목을 채운다. 담당자가 골라야 확정된다
+            update |= {"title": new[0].title, "subtitle": new[0].subtitle}
+        self._save(issue, owner, cover=issue.cover.model_copy(update=update))
         return f"표지 주제 후보 {len(new)}개를 만들었습니다."
 
     async def _paint(self, owner: str, issue: Issue, _step: Step, run: _Run) -> str:
@@ -955,6 +1172,11 @@ class PeriodicalDesk:
                 got = await self._painter.paint(self._brief(issue, topic))
             except PainterFailed as e:
                 run.notices.append(_shown(e, NOT_DRAWN))
+                if e.cost_usd:
+                    lost = round(issue.cover.lost_usd + e.cost_usd, 6)
+                    cover = issue.cover.model_copy(update={"lost_usd": lost})
+                    issue = self._save(issue, owner, cover=cover)
+                    run.notices.append(PAID_ANYWAY)
                 continue
             sha = self.store.put_image(issue.id, got.data)
             image = CoverImage(
@@ -976,13 +1198,19 @@ class PeriodicalDesk:
         items = {i.id: i for i in issue.items}
         cfg = self.settings
         own = cfg.weekly if issue.kind == "weekly" else cfg.monthly
+        # 전에 저장한 주제에도 못 그릴 장면이 있을 수 있다. 남는 장면이 없으면 주제 이름만으로
+        scenes = [s for s in topic.scenes if drawable(s)]
+        told = bool(scenes) or not topic.scenes
         return CoverBrief(
             title=issue.cover.title or topic.title,
             subtitle=issue.cover.subtitle or topic.subtitle,
-            reason=topic.reason,
-            summaries=[items[i].summary or items[i].title for i in topic.items if i in items],
+            reason=topic.reason if told else "",
+            summaries=[items[i].summary or items[i].title for i in topic.items if i in items]
+            if told
+            else [],
             palette=palette_of(cfg.palettes, issue.cover.palette, topic.palette, own.palette),
             variant=issue.cover.drawn + 1,
+            scene=scenes[issue.cover.drawn % len(scenes)] if scenes else "",
         )
 
 
@@ -1017,6 +1245,24 @@ def _cost(issue: Issue, used: Spending) -> dict[str, Any]:
         "text_cost_usd": round(issue.text_cost_usd + used.spent_usd, 6),
         "unpriced_calls": issue.unpriced_calls + used.unpriced,
     }
+
+
+def _doubts(content: WeeklyContent, read: Mapping[str, str]) -> list[str]:
+    """자료의 짜임과 다를 수 있는 문장 — 막지 않고 알린다."""
+    out = [
+        f"{where}: 자료가 까닭으로 잇지 않은 두 일을 ‘{link}’로 이은 것 같습니다."
+        f" 확인해 주십시오: “{said}”"
+        for where, link, said in relations.unjoined(content, read)
+    ]
+    out += [
+        f"도해: 자료에서는 ‘{name}’의 값이 아닌 것 같습니다({value})."
+        " 이름과 값이 바뀌지 않았는지 확인해 주십시오."
+        for name, value in pairs.swapped(content.lead.diagram, read)
+    ]
+    return out + [
+        f"{where}: 자료에서는 누군가의 설명인 글입니다. 누구의 설명인지 적어 주십시오: “{said}”"
+        for where, said in relations.unattributed(content, read)
+    ]
 
 
 def _with_image(cover: Cover, image: CoverImage) -> Cover:

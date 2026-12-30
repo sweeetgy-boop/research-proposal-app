@@ -3,48 +3,8 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { loginGuest } from "./helpers";
 import { Ime, signIn } from "./helpers-editor";
+import { api, bodyOf, job, make, nav, step, stored } from "./helpers-periodicals";
 
-const V = "/v1/periodicals";
-interface Sentence { text: string }
-interface Issue {
-  id: string;
-  version: number;
-  status: string;
-  picks: string[];
-  items: { id: string }[];
-  cover_work: { title: string; subtitle: string; topics: { id: string; title: string }[]; strip: { x: number; y: number } | null };
-  content: { lead: { title: Sentence; body: Sentence[] } };
-}
-
-async function api<T = Issue>(page: Page, method: string, path: string, data?: object): Promise<T> {
-  const csrf = await page.evaluate(() => sessionStorage.getItem("rra-csrf") ?? "");
-  const r = await page.request.fetch(V + path, { method, headers: { "X-RRA-CSRF": csrf }, ...(data && { data }) });
-  expect(r.ok(), `${method} ${path} ${await r.text()}`).toBeTruthy();
-  return (await r.json()) as T;
-}
-const stored = (page: Page, id: string) => api(page, "GET", `/${id}`);
-const bodyOf = (issue: Issue) => issue.content.lead.body.map((s) => s.text).join("|");
-async function job(page: Page, id: string, what: string) {
-  await api(page, "POST", `/${id}/ai/${what}`, {});
-  await expect.poll(async () => (await api<{ job: { status: string } }>(page, "GET", `/${id}/progress`)).job.status, { timeout: 60_000 }).toBe("done");
-}
-/** 글까지 쓴 호 하나. `ready` 면 바로 확정할 수 있게 */
-async function make(page: Page, nth: number, ready = false): Promise<string> {
-  const { periods } = await api<{ periods: { start: string }[] }>(page, "GET", "/periods?kind=weekly");
-  const { id } = await api(page, "POST", "", { kind: "weekly", day: periods[nth]!.start });
-  for (const what of ["find", "write", "topics"]) await job(page, id, what);
-  if (ready) {
-    let d = await stored(page, id);
-    d = await api(page, "PUT", `/${id}/cover`, { base_version: d.version, topic: d.cover_work.topics[0]!.id });
-    d = await api(page, "PUT", `/${id}/cover`, { base_version: d.version, image: "default" });
-    await api(page, "PUT", `/${id}/proposals`, { base_version: d.version, slot: "lead.meaning", checked: true });
-  }
-  await page.goto(`/trends/periodicals/${id}`);
-  await expect(nav(page)).toBeVisible();
-  return id;
-}
-const nav = (page: Page) => page.getByRole("navigation", { name: "만드는 단계" });
-const step = (page: Page, name: RegExp) => nav(page).getByRole("button", { name }).click();
 /** 핵심 기사 글의 첫 문장 칸 */
 async function lead(page: Page) {
   await step(page, /고치기/);
@@ -313,6 +273,7 @@ test("동료가 확정해도 쓰던 글이 남고, 다시 고치기로 이어 �
   expect(d.content.lead.body[0]!.text).toBe(`${first} 내가 길게 쓴 문장이다.`);
 
   await api(page, "PUT", `/${id}/proposals`, { base_version: d.version, slot: "lead.meaning", checked: true });
+  await job(page, id, "compare");
   await page.reload();
   const fix = await hold(page, "/fix");
   await step(page, /확정하고 발행/);
