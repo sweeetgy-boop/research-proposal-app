@@ -1035,13 +1035,15 @@ def test_db_backup_says_how_many_photos_match_no_record(monkeypatch, capsys, tmp
 
     async def backup(out, **_):
         photos = {"copied": 0, "files": 2, "doubtful": 1}
-        return BackupReport(path=tmp_path / "rra.sqlite", photos=photos)
+        names = ["제안서 r1 · 사진 p1"]
+        return BackupReport(path=tmp_path / "rra.sqlite", photos=photos, doubtful=names)
 
     monkeypatch.setattr("rra.composition.load_settings", lambda: None)
     monkeypatch.setattr("rra.composition.build_db_maintenance", lambda settings: (None, backup))
     assert cli.main(["db", "backup", "--out", str(tmp_path / "bk")]) == cli.EXIT_OK
     out, err = capsys.readouterr()
     assert "목록 2개" in out and "기록과 맞지 않는 사진 1장" in err
+    assert "제안서 r1 · 사진 p1" in err and "p1" not in out
 
 
 def test_llm_check_provider_gemini_without_key_is_a_usage_error(monkeypatch, capsys):

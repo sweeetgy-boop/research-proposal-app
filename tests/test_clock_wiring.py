@@ -26,6 +26,7 @@ WIRED = {
     ("NotificationCenter", "clock", "utc_stamp_exact"),
     ("NotifyRouter", "clock", "utc_now"),
     ("NotifyRouter", "new_token", "new_token"),
+    ("PhotoAuditWatch", "now", "local_now"),
     ("PhotoStaging", "clock", "utc_now"),
     ("ProjectManager", "clock", "utc_stamp"),
     ("ProjectManager", "new_token", "new_token"),

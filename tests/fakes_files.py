@@ -10,7 +10,13 @@ from pathlib import Path, PurePath
 import yaml
 
 from rra.application.ports.maintenance import StoredCopy
-from rra.domain.rules.backup_archive import photo_record, record_beside, stored_photo_action
+from rra.domain.rules.backup_archive import (
+    DOUBT_FILE,
+    photo_record,
+    record_beside,
+    stored_photo_action,
+    stored_record_action,
+)
 
 
 class MemoryShelf:
@@ -54,6 +60,8 @@ class MemoryShelf:
         record = next(filter(None, records), None)
         action = "copy"
         if stored is not None:
+            sizes = len(stored), None if body is None else len(body)
+            pair = lambda: (photo_record(stored), photo_record(body))  # noqa: E731
             action = stored_photo_action(
                 len(stored),
                 None if body is None else len(body),
@@ -61,6 +69,8 @@ class MemoryShelf:
                 stored_digest=lambda: sha256(stored).hexdigest(),
                 source_digest=lambda: sha256(body).hexdigest(),
             )
+            if rel.endswith(".json"):
+                action = stored_record_action(*sizes, records=pair)
         if action == "copy":
             self.files[store / rel] = self.files[src]
         size = len(self.files[store / rel])
@@ -70,6 +80,10 @@ class MemoryShelf:
     def write_listing(self, listing, rows):
         self.log.append(f"list {listing.name}")
         self.listings[listing] = list(rows)
+
+    def note_doubtful(self, folder, count):
+        if count or folder / DOUBT_FILE in self.files:
+            self.files[folder / DOUBT_FILE] = f'{{"doubtful": {count}}}'.encode()
 
     def listed_photos(self, folder):
         found = [rows for p, rows in self.listings.items() if p.parent == folder]

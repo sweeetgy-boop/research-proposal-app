@@ -291,6 +291,8 @@ cd ~/projects/research-proposal-app && uv pip install -e ".[server]" && tools/de
   관리자 알림을 보낸다(`config/backup.yaml` — 정기 시각·보관 수는 `com.rra.backup.plist` 와 같아야 한다). 같은 폴더의 백업은 한 번에 하나만 돈다.
   "사본이 온전하지 않습니다" 알림은 DB 가 손상됐다는 뜻이다 — 온전한 옛 사본은 지워지지 않으니 자료를 점검한다. "다른 백업이 끝나지 않고 있습니다"
   는 멈춘 `rra db backup` 프로세스를 사람이 확인하라는 뜻이다(앱은 끝내지 않는다).
+- 주간 사진 점검(ADR 0144): 일요일 새벽(04:30~07:00)에 원본과 백업의 사진을 처음 저장한 기록과 견주어 다르면 관리자에게 알린다. 고치지 않는다
+  (`config/photo_audit.yaml`, 상태 `data/photo_audit/state.json`). 마지막 점검은 관리자 화면 알림 탭에 있다.
 - 되살리기(ADR 0087): `rra db restore --from data/backups/rra-YYYYMMDD-HHMMSS.sqlite --to <빈 폴더>` — 운영 데이터는 건드리지 않고
   `<빈 폴더>/data/rra.sqlite`·`data/photos/`·`data/notifications/`·`data/feedback/reports/`·`data/deadlines/`·`data/shares/`·`runs/`(과제 `_projects/`·작업 문서 `_docs/` 포함)·`extras/`(양식 원본 등)로 푼다. 출력의 표·행 수, run 폴더·파일 수, 사진 장수를 확인하고
   (사진이 창고에 없으면 종료 코드 1), `RRA_DATA_DIR=<빈 폴더>/data RRA_RUNS_DIR=<빈 폴더>/runs` 로 띄워 본다. 운영으로 되돌릴 때는 API 를

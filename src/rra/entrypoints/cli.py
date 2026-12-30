@@ -811,6 +811,12 @@ def _print_feature_archives(features: dict[str, dict[str, int]]) -> None:
         )
 
 
+def _print_photo_names(names: list[str]) -> None:
+    """제안서 번호와 사진 번호 — 명령 출력에만."""
+    for name in names:
+        _eprint(f"  - {name}")
+
+
 def cmd_db_backup(args: argparse.Namespace) -> int:
     """VACUUM INTO 사본. --out 이 폴더면 rra-YYYYMMDD-HHMMSS.sqlite 로 저장, 보관 --keep 벌."""
     from rra.application.ports.backup_watch import BUSY_EXIT, BackupBusy
@@ -845,6 +851,7 @@ def cmd_db_backup(args: argparse.Namespace) -> int:
                 f"기록과 맞지 않는 사진 {doubtful}장 — 원본과 백업을 확인해 주십시오. 백업에 있던 "
                 "것은 덮지 않았습니다."
             )
+            _print_photo_names(report.doubtful)
     if report.runs:  # run 폴더 묶음 (ADR 0087) — 건수만
         print(
             f"  run 폴더: {report.runs.get('runs', 0)}개, 파일 {report.runs.get('files', 0)}개, "
@@ -895,8 +902,9 @@ def cmd_db_restore(args: argparse.Namespace) -> int:
         if short := report.photos.get("short", 0):
             _eprint(
                 f"목록이나 기록과 크기가 다른 사진 {short}장 — 백업하다 끊긴 것으로 보여 되살리지 "
-                "않았습니다."
+                "않았습니다. 백업 창고에는 남아 있습니다."
             )
+            _print_photo_names(report.bad_photos.get("short", []))
         if larger := report.photos.get("larger", 0):
             _eprint(
                 f"목록과 크기가 다른 사진 {larger}장 — 목록을 적은 뒤 다시 복사한 것으로 보여 "
@@ -907,6 +915,7 @@ def cmd_db_restore(args: argparse.Namespace) -> int:
                 f"기록과 내용이 다른 사진 {damaged}장 — 상한 것일 수 있습니다. 되살렸으니 열어서 "
                 "확인해 주십시오."
             )
+            _print_photo_names(report.bad_photos.get("damaged", []))
     if report.notifications:  # 알림함·알림 설정 (ADR 0093) — 이전 사본에는 없다
         print(
             f"  알림 폴더: 파일 {report.notifications.get('files', 0)}개, "
