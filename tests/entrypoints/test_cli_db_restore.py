@@ -170,16 +170,16 @@ def test_restore_warns_about_photos_of_another_size_and_goes_on(monkeypatch, cap
         lambda: Settings(_env_file=None, data_dir=tmp_path / "data", runs_dir=tmp_path / "runs"),
     )
     folder, stem = tmp_path / "bk", "rra-20261201-033000"
-    (folder / "photos").mkdir(parents=True)
+    (folder / "photos/local/runs/r1").mkdir(parents=True)
     sqlite3.connect(folder / f"{stem}.sqlite").execute("CREATE TABLE t (x)").connection.close()
     (tmp_path / "runs/local/r1").mkdir(parents=True)
     (tmp_path / "runs/local/r1/state.json").write_text("{}")
     TarRunArchive(tmp_path / "runs").pack(folder / f"{stem}.runs.tar.gz")
-    rows = [{"path": "a.jpg", "bytes": 3}]
+    rows = [{"path": "local/runs/r1/a.jpg", "bytes": 3}]
     (folder / f"{stem}.photos.json").write_text(json.dumps({"files": rows}))
 
     def restore(body: bytes, to: str):
-        (folder / "photos/a.jpg").write_bytes(body)
+        (folder / "photos/local/runs/r1/a.jpg").write_bytes(body)
         source = str(folder / f"{stem}.sqlite")
         code = cli.main(["db", "restore", "--from", source, "--to", str(tmp_path / to)])
         said = capsys.readouterr()
@@ -190,12 +190,14 @@ def test_restore_warns_about_photos_of_another_size_and_goes_on(monkeypatch, cap
     code, out, err = restore(b"a", "short")
     assert code == cli.EXIT_ERROR and "사진: 0장" in out and "창고에 없음" not in out
     assert "크기가 다른 사진 1장" in err and "되살리지 않았습니다" in err
+    assert "백업 창고에는 남아 있습니다" in err and "제안서 r1 · 사진 a" in err
     assert (tmp_path / "short/runs/local/r1/state.json").exists()  # 복원은 계속한다
     code, out, err = restore(b"abcdef", "larger")
     assert code == cli.EXIT_OK and "사진: 1장" in out
     assert "크기가 다른 사진 1장" in err and "되살렸습니다" in err
     truth = {"bytes": 3, "sha256": "a" * 64}
-    (folder / "photos/a.json").write_text(json.dumps(truth))
+    (folder / "photos/local/runs/r1/a.json").write_text(json.dumps(truth))
     code, out, err = restore(b"abc", "damaged")
     assert code == cli.EXIT_ERROR and "사진: 1장" in out
     assert "내용이 다른 사진 1장" in err and "확인해 주십시오" in err
+    assert "제안서 r1 · 사진 a" in err and "local" not in err

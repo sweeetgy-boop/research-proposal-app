@@ -20,6 +20,8 @@ RUNS_SUFFIX = "runs.tar.gz"  # <사본 stem>.runs.tar.gz — run 폴더 묶음
 NOTIFICATIONS_SUFFIX = "notifications.tar.gz"
 PHOTOS_SUFFIX = "photos.json"  # <사본 stem>.photos.json — 사진 창고 목록 (ADR 0086)
 PHOTO_STORE = "photos"  # 사본 폴더 안의 사진 창고 이름
+# 마지막 백업이 찾은, 기록과 맞지 않는 사진 수 {"doubtful": n} — 앱이 읽어 알린다 (ADR 0144)
+DOUBT_FILE = ".photo-check.json"
 ARCHIVE_EXT = ".tar.gz"  # 기능 데이터 묶음 <사본 stem>.<이름>.tar.gz (ADR 0102)
 
 # 기능 묶음 이름 — 소문자로 시작하는 소문자·숫자·밑줄. 이미 쓰는 사본 옆 이름과 겹치면 안 된다.
@@ -80,6 +82,9 @@ def is_torn(stored: int, source: int) -> bool:
     return stored < source
 
 
+type Records = Callable[[], tuple[PhotoRecord | None, PhotoRecord | None]]  # (창고 것, 원본 것)
+
+
 @dataclass(frozen=True)
 class PhotoRecord:
     """사진 옆 `<id>.json` 에 적힌 원래의 크기와 내용 지문."""
@@ -130,6 +135,29 @@ def stored_photo_action(
     return "copy" if record.fits(source, source_digest) else "doubt"
 
 
+def stored_record_action(stored: int, source: int | None, *, records: Records) -> str:
+    """창고에 이미 있는 **기록 파일**을 어떻게 하나 (`stored_photo_action` 과 같은 답). 읽히는 창고
+    기록은 덮지 않는다 — 기록을 잃으면 다음 백업이 온전한 사진까지 덮을 수 있다. 내용은 두 크기가
+    다를 때만 읽는다."""
+    if source is None or stored == source:
+        return "keep"
+    kept, live = records()
+    if kept is not None:
+        return "keep" if kept == live else "doubt"
+    return "copy" if live is not None or is_torn(stored, source) else "keep"
+
+
+def photo_label(rel: str) -> str:
+    """명령 출력에만 쓰는 이름 — 제안서 번호와 사진 번호(소유자는 넣지 않는다)."""
+    path = PurePosixPath(rel)
+    return f"제안서 {path.parent.name} · 사진 {path.stem}"
+
+
+def photo_labels(rels: Iterable[str]) -> list[str]:
+    """사진과 옆 기록은 한 장으로 센다."""
+    return list(dict.fromkeys(map(photo_label, rels)))
+
+
 def restorable(
     stored: int | None,
     listed: int,
@@ -149,8 +177,9 @@ def restorable(
 
 
 def is_fresh_piece(written: datetime, now: datetime) -> bool:
-    """방금 생긴 조각인가 — 만들고 나서 잠그기까지의 틈이라 아직 잠기지 않았을 수 있다."""
-    return now - written < FRESH_PIECE
+    """방금 생긴 조각인가 — 만들고 나서 잠그기까지의 틈이라 아직 잠기지 않았을 수 있다. 시계가
+    되돌아가 먼 앞날로 적힌 것은 새것이 아니다."""
+    return abs(now - written) < FRESH_PIECE
 
 
 def is_scratch(name: str) -> bool:

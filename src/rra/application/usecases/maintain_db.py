@@ -46,6 +46,7 @@ from rra.domain.rules.backup_archive import (
     inside_store,
     listing_file,
     notifications_file,
+    photo_labels,
     photo_record,
     record_beside,
     restorable,
@@ -93,6 +94,8 @@ class BackupReport:
     notifications: dict[str, int] = field(default_factory=dict)
     # 기능 데이터 묶음(ADR 0102): {이름: {"files", "bytes", "skipped"}} — 건수만
     features: dict[str, dict[str, int]] = field(default_factory=dict)
+    # 기록과 맞지 않는 사진 — 명령 출력용 이름(제안서 번호·사진 번호)
+    doubtful: list[str] = field(default_factory=list)
     whole: bool = True  # 방금 만든 사본이 온전한가 (files 가 있고 날짜 이름일 때만 본다)
 
 
@@ -179,8 +182,9 @@ class BackupDatabase:
             path = made
         extras = self._copy_extras(path)
         photos: dict[str, int] = {}
+        doubtful: list[str] = []
         if self.photos is not None:
-            listing, photos = self._copy_photos(path, self.photos)
+            listing, photos, doubtful = self._copy_photos(path, self.photos)
             extras.append(listing)
         runs: dict[str, int] = {}
         if self.runs is not None:
@@ -201,6 +205,8 @@ class BackupDatabase:
             extras.append(archive)
         if self.files is not None:
             self.files.publish(made, path, extras)
+        if self.photos is not None:
+            self.shelf.note_doubtful(path.parent, len(doubtful))
         report = BackupReport(
             path=path,
             extras=extras,
@@ -208,6 +214,7 @@ class BackupDatabase:
             runs=runs,
             notifications=notifications,
             features=features,
+            doubtful=doubtful,
         )
         stem = copy_family(path.name)
         if stem is None or keep <= 0:
@@ -231,25 +238,28 @@ class BackupDatabase:
             removed=removed,
         )
 
-    def _copy_photos(self, path: Path, photos: PhotoStorePort) -> tuple[Path, dict[str, int]]:
+    def _copy_photos(
+        self, path: Path, photos: PhotoStorePort
+    ) -> tuple[Path, dict[str, int], list[str]]:
         """제안서 사진 파일을 창고(사본 폴더의 photos/)에 같은 상대 경로로, 없거나 끊긴 것만
         복사하고 이 사본의 목록(상대 경로·크기)을 남긴다. 사진 파일은 바뀌지 않으므로 날마다
         통째로 복사하지 않는다."""
         store = path.parent / PHOTO_STORE
         self.shelf.open_store(store)
         rows: list[tuple[str, int]] = []
-        copied = doubtful = 0
+        copied, wrong = 0, []
         for rel, src in photos.backup_files():
             if not inside_store(rel):
                 continue
             kept = self.shelf.add_photo(store, rel, src)
             copied += kept.copied
-            doubtful += kept.doubtful
+            wrong += [rel] if kept.doubtful else []
             rows.append((rel, kept.bytes))
         listing = path.parent / listing_file(path.stem)
         self.shelf.write_listing(listing, rows)
         count = {"copied": copied, "files": len(rows)}
-        return listing, count | ({"doubtful": doubtful} if doubtful else {})
+        doubtful = photo_labels(wrong)
+        return listing, count | ({"doubtful": len(doubtful)} if doubtful else {}), doubtful
 
     def _prune_photos(self, folder: Path) -> int:
         """남은 사본 목록 어디에도 없는 창고 파일을 지운다 (7벌 동안은 지운 제안서의 사진도
@@ -282,6 +292,8 @@ class RestoreReport:
     tables: dict[str, int] = field(default_factory=dict)  # 표별 행 수
     runs: dict[str, int] = field(default_factory=dict)  # {"runs", "files", "bytes"}
     photos: dict[str, int] = field(default_factory=dict)  # files·bytes·missing·short·larger·damaged
+    # 되살리지 못했거나 상한 사진 {상태: 명령 출력용 이름} — short·damaged
+    bad_photos: dict[str, list[str]] = field(default_factory=dict)
     notifications: dict[str, int] = field(default_factory=dict)  # {"files", "bytes"} (ADR 0093)
     # 기능 데이터 묶음(ADR 0102): {이름: {"files", "bytes"}} — 그 묶음이 없던 사본이면 비어 있다
     features: dict[str, dict[str, int]] = field(default_factory=dict)
@@ -333,6 +345,7 @@ class RestoreBackup:
         tables = self.files.check_db(db)
         runs: dict[str, int] = {}
         photos: dict[str, int] = {}
+        bad: dict[str, list[str]] = {}
         notifications: dict[str, int] = {}
         features: dict[str, dict[str, int]] = {}
         extras: list[Path] = []
@@ -344,7 +357,8 @@ class RestoreBackup:
             if kind[0] == "runs":
                 runs = self.runs.unpack(side, to / "runs")
             elif kind[0] == "photos":
-                photos = self._restore_photos(side, folder / PHOTO_STORE, to / "data" / "photos")
+                store, dest = folder / PHOTO_STORE, to / "data" / "photos"
+                photos, bad = self._restore_photos(side, store, dest)
             elif kind[0] == "notifications" and self.notifications is not None:
                 unpacked = self.notifications.unpack(side, to / "data" / "notifications")
                 notifications = {k: unpacked.get(k, 0) for k in ("files", "bytes")}
@@ -362,13 +376,17 @@ class RestoreBackup:
             tables=tables,
             runs=runs,
             photos=photos,
+            bad_photos=bad,
             notifications=notifications,
             features=features,
             extras=extras,
         )
 
-    def _restore_photos(self, listing: Path, store: Path, dest: Path) -> dict[str, int]:
+    def _restore_photos(
+        self, listing: Path, store: Path, dest: Path
+    ) -> tuple[dict[str, int], dict[str, list[str]]]:
         size = 0
+        bad: dict[str, list[str]] = {"short": [], "damaged": []}
         count = {"ok": 0, "missing": 0, "short": 0, "larger": 0, "damaged": 0}
         for rel, expected in self.files.read_listing(listing):
             if not safe_relpath(rel):
@@ -380,7 +398,10 @@ class RestoreBackup:
                 self.files.size_of(src), expected, record, partial(self.files.sha256_of, src)
             )
             count[state] += 1
+            if state in bad:
+                bad[state].append(rel)
             if state in ("ok", "larger", "damaged"):
                 size += self.files.copy_file(src, dest / rel)
         files = count.pop("ok") + count["larger"] + count["damaged"]
-        return {"files": files, "bytes": size, **count}
+        names = {state: photo_labels(rels) for state, rels in bad.items() if rels}
+        return {"files": files, "bytes": size, **count}, names

@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import logging
 import os
 import re
 import shutil
@@ -22,18 +23,22 @@ from rra.adapters import system
 from rra.application.ports.clock import Clock
 from rra.application.ports.maintenance import StoredCopy
 from rra.domain.rules.backup_archive import (
+    DOUBT_FILE,
     PHOTOS_SUFFIX,
     PhotoRecord,
     is_fresh_piece,
     photo_record,
     record_beside,
     stored_photo_action,
+    stored_record_action,
 )
 
 try:  # POSIX 만 — 없으면 살아 있는 복사를 가리지 못하므로 조각을 치우지 않는다
     import fcntl
 except ImportError:  # pragma: no cover
     fcntl = None  # type: ignore[assignment]
+
+logger = logging.getLogger("rra.backup")
 
 DIR_MODE = 0o700
 FILE_MODE = 0o600
@@ -76,13 +81,18 @@ class BackupShelf:
         record = _record(src, dest)
         if dest.exists():
             stored = dest.stat().st_size
-            action = stored_photo_action(
-                stored,
-                _size(src),
-                record,
-                stored_digest=lambda: _digest(dest),
-                source_digest=lambda: _digest(src),
-            )
+            if dest.suffix == ".json":
+                action = stored_record_action(
+                    stored, _size(src), records=lambda: (_read_record(dest), _read_record(src))
+                )
+            else:
+                action = stored_photo_action(
+                    stored,
+                    _size(src),
+                    record,
+                    stored_digest=lambda: _digest(dest),
+                    source_digest=lambda: _digest(src),
+                )
             if action != "copy":
                 return StoredCopy(False, stored, action == "doubt")
         for parent in reversed(dest.relative_to(store).parents[:-1]):
@@ -95,6 +105,18 @@ class BackupShelf:
         files = [{"path": rel, "bytes": size} for rel, size in rows]
         listing.write_text(json.dumps({"files": files}, ensure_ascii=False), encoding="utf-8")
         os.chmod(listing, FILE_MODE)
+
+    def note_doubtful(self, folder: Path, count: int) -> None:
+        path = folder / DOUBT_FILE
+        if not count and not path.exists():
+            return
+        part = path.with_name(f"{path.name}.part")
+        try:
+            part.write_text(json.dumps({"doubtful": count}), encoding="utf-8")
+            os.chmod(part, FILE_MODE)
+            os.replace(part, path)
+        except OSError as exc:  # 사본은 이미 됐다 — 알림을 못 이을 뿐이다
+            logger.warning("backup.photo_note_failed error=%s", type(exc).__name__)
 
     def listed_photos(self, folder: Path) -> set[str] | None:
         wanted: set[str] = set()
@@ -142,9 +164,14 @@ def _record(*photos: Path) -> PhotoRecord | None:
         beside = record_beside(photo.name)
         if beside is None:
             return None
-        with contextlib.suppress(OSError), (photo.parent / beside).open("rb") as f:
-            if record := photo_record(f.read(_MAX_RECORD)):
-                return record
+        if record := _read_record(photo.parent / beside):
+            return record
+    return None
+
+
+def _read_record(path: Path) -> PhotoRecord | None:
+    with contextlib.suppress(OSError), path.open("rb") as f:
+        return photo_record(f.read(_MAX_RECORD))
     return None
 
 

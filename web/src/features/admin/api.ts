@@ -33,6 +33,8 @@ export interface AdminOverview {
   notifications: { enabled: boolean; items: NotificationItem[]; unread: number; total: number };
   mail_failures: { count: number; recent: MailFailureRow[] };
   daily_jobs: DailyJobRow[];
+  /** 주간 사진 점검의 마지막 결과 한 줄 (ADR 0144). 꺼져 있으면 null */
+  photo_check?: string | null;
 }
 export interface TestResult {
   stored: boolean;

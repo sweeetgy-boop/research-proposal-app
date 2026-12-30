@@ -1,24 +1,30 @@
-"""따라잡기 상태 파일 (ADR 0129) — 날짜와 시각만. 못 읽으면 처음부터(마지막 사본부터 다시 본다)."""
+"""살펴보는 일의 상태 파일 — 빠진 백업 따라잡기(ADR 0129), 주간 사진 점검(ADR 0144). 날짜와 시각,
+건수만. 못 읽으면 처음부터."""
 
 from __future__ import annotations
 
 import os
 from pathlib import Path
 
+from pydantic import BaseModel
+
 from rra.domain.rules.backup_schedule import WatchState
+from rra.domain.rules.photo_audit import PhotoAuditState
 
 
-class FileWatchState:
+class _StateFile[State: BaseModel]:
+    kind: type[State]
+
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
 
-    def load(self) -> WatchState:
+    def load(self) -> State:
         try:
-            return WatchState.model_validate_json(self.path.read_bytes())
+            return self.kind.model_validate_json(self.path.read_bytes())
         except (OSError, ValueError):
-            return WatchState()
+            return self.kind()
 
-    def save(self, state: WatchState) -> None:
+    def save(self, state: State) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         os.chmod(self.path.parent, 0o700)
         tmp = self.path.with_name(f".{self.path.name}.tmp")
@@ -28,3 +34,11 @@ class FileWatchState:
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp, self.path)
+
+
+class FileWatchState(_StateFile[WatchState]):
+    kind = WatchState
+
+
+class FilePhotoAuditState(_StateFile[PhotoAuditState]):
+    kind = PhotoAuditState

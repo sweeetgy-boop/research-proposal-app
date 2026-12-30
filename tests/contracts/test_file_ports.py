@@ -326,3 +326,57 @@ def test_photos_of_the_same_size_are_never_read(tmp_path, monkeypatch):
     monkeypatch.setattr(shelf_module.hashlib, "file_digest", lambda *_: pytest.fail("읽었다"))
     kept = shelf.add_photo(tmp_path / "photos", "a.jpg", tmp_path / "live/a.jpg")
     assert kept == (False, 6, False)
+
+
+RECORDS = {  # 창고 기록, 원본 기록 → 창고에 남는 것, 복사했는가, 알리는가
+    "source_broke_longer": (record(GOOD), b"{" * 500, record(GOOD), False, True),
+    "source_broke_shorter": (record(GOOD), b"{", record(GOOD), False, True),
+    "stored_torn": (record(GOOD)[:20], record(GOOD), record(GOOD), True, False),
+    "stored_broke_longer": (b"{" * 500, record(GOOD), record(GOOD), True, False),
+    "both_broken": (b"{", b"{{{", b"{{{", True, False),
+    "same_meaning": (record(GOOD), record(GOOD) + b"\n", record(GOOD), False, False),
+    "source_gone": (record(GOOD), None, record(GOOD), False, False),
+}
+
+
+@pytest.mark.parametrize("case", RECORDS)
+@pytest.mark.parametrize("make", [real_shelf, fake_shelf])
+def test_a_readable_stored_record_is_never_overwritten(tmp_path, make, case):
+    stored, source, left, copied, doubtful = RECORDS[case]
+    store, live = tmp_path / "bk/photos", tmp_path / "live"
+    given = {store / "a.json": stored, live / "a.json": source}
+    shelf, read = make({path: body for path, body in given.items() if body is not None})
+    shelf.open_store(store)
+    kept = shelf.add_photo(store, "a.json", live / "a.json")
+    assert kept == (copied, len(left), doubtful) and read(store / "a.json") == left
+
+
+@pytest.mark.parametrize("make", [real_shelf, fake_shelf])
+def test_whole_photo_survives_a_broken_source_night_after_night(tmp_path, make):
+    """원본의 사진과 기록이 함께 상했다 — 전에는 첫날 기록이, 이튿날 사진이 덮였다."""
+    store, live = tmp_path / "bk/photos", tmp_path / "live"
+    files = {store / "a.jpg": GOOD, store / "a.json": record(GOOD)}
+    shelf, read = make(files | {live / "a.jpg": GOOD * 2, live / "a.json": b"?" * 500})
+    shelf.open_store(store)
+    for _ in range(3):
+        for name in ("a.jpg", "a.json"):
+            shelf.add_photo(store, name, live / name)
+    assert read(store / "a.jpg") == GOOD and read(store / "a.json") == record(GOOD)
+
+
+@pytest.mark.parametrize("make", [real_shelf, fake_shelf])
+def test_doubtful_count_is_left_for_the_app(tmp_path, make):
+    shelf, read = make({tmp_path / "x": b""})
+    note = tmp_path / ".photo-check.json"
+    shelf.note_doubtful(tmp_path, 0)
+    assert read(note) is None  # 문제가 없으면 파일도 없다
+    for count in (2, 0):
+        shelf.note_doubtful(tmp_path, count)
+        assert json.loads(read(note)) == {"doubtful": count}
+
+
+def test_doubtful_note_never_breaks_a_backup(tmp_path):
+    shelf = BackupShelf()
+    shelf.note_doubtful(tmp_path / "none", 1)
+    shelf.note_doubtful(tmp_path, 1)
+    assert mode(tmp_path / ".photo-check.json") == 0o600
