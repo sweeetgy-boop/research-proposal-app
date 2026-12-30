@@ -53,6 +53,7 @@ class PeriodicalSheet(_Model):
     gaps: list[SheetGap] = Field(default_factory=list)
     sources: list[SheetSource] = Field(default_factory=list)
     meaning_heading: str = ""
+    empty_week: str = ""  # 월간 흐름표에서 소식이 없는 주
     proposal_note: str = ""  # 월간 7쪽 아래
     notes_heading: str = ""
     notes: list[str] = Field(default_factory=list)  # 마지막 쪽의 "읽기 전에"

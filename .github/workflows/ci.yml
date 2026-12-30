@@ -67,7 +67,14 @@ jobs:
         run: |
           uv venv --python 3.12 .venv
           uv pip install --python .venv/bin/python -e ".[dev]"
+      - name: 크로미움 (정기 보고서 PDF 시험, ADR 0147)
+        # 샌드박스를 켠 채 돌린다 — 우분투 러너는 사용자 이름 공간을 막아 두어 이 job 에서만 연다.
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          .venv/bin/python -m playwright install --with-deps --only-shell chromium
       - name: pytest (unit·contracts, parallel)
+        env:
+          RRA_REQUIRE_BROWSER: "1"   # 브라우저가 없으면 건너뛰지 않고 실패한다
         run: >-
           .venv/bin/python -m pytest -q -p no:cacheprovider -n auto
           tests/domain tests/application tests/adapters tests/contracts tests/deploy

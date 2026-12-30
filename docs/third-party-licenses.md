@@ -84,3 +84,31 @@ python-pptx 의 나머지 의존성(lxml·pillow·typing-extensions)은 C단계 
 - 조건: 저작권·허가 문구 보존(MIT). 브라우저로 나가는 묶음 파일에 들어간다.
 - 쓰지 않는 것: Tiptap 의 유료(Pro)·클라우드·AI·함께 고치기 꾸러미. 글은 이 앱 서버로만 가고 Tiptap 회사의 서비스에 연결하지 않는다. 이런 꾸러미가 들어오거나, 버전이
   이 표와 어긋나거나, MIT 가 아닌 것이 섞이면 `web/src/features/editor/packages.test.ts` 가 실패한다 — **버전을 올릴 때 이 표를 함께 고친다.**
+
+## 5. 정기 보고서의 PDF — Playwright·크로미움·Noto 글꼴·fontTools (ADR 0147)
+
+| 항목 | 버전 | 라이선스 | 쓰는 곳 |
+|---|---|---|---|
+| playwright (파이썬) | 1.64.1 (`uv.lock`) | Apache-2.0 | 인쇄 자식 프로세스 `src/rra/adapters/printing/_print_worker.py` 에서만 |
+| ↳ greenlet · pyee | 3.5.6 · 14.0.0 | MIT AND PSF-2.0 · MIT | playwright 의 의존성 |
+| Chrome Headless Shell | Playwright 1.64.1 이 받는 판(1248) | BSD-3-Clause 와 함께 담긴 여러 라이선스(설치 폴더의 `LICENSE.headless_shell`) | PDF 를 찍을 때만 뜬다 |
+| fontTools | 4.67.0 (`uv.lock`) | MIT | 쓰는 글자만 떼어 넣기, `tools/build_periodical_fonts.py` |
+| Noto Sans KR 400·500·700·900 | google/fonts `ofl/notosanskr` | OFL-1.1 (`config/periodicals/fonts/OFL-notosanskr.txt`) | PDF·화면·도해 |
+| Noto Serif KR 900 | google/fonts `ofl/notoserifkr` | OFL-1.1 (`config/periodicals/fonts/OFL-notoserifkr.txt`) | 제목·큰 숫자 |
+
+- **저장소에 담는 것은 글꼴뿐이다.** 굵기를 고정하고 글자를 줄인 것이라 원본과 다르다. OFL 전문을 옆에 두었고, 글꼴만 따로
+  팔지 않는다. Noto Sans KR 의 글꼴 정보에는 "Reserved Font Name 'Source'" 가 적혀 있다 — 이름에 Source 를 쓰지 않는다.
+- PDF 에 글꼴을 넣는 것은 OFL 이 허락한다. PDF 자체는 OFL 의 대상이 아니다.
+- 크로미움은 서버에 받아 두고 실행만 한다. 저장소에도, 사용자가 받는 파일에도 들어가지 않는다.
+
+## 6. PyMuPDF — PDF 읽기
+
+| 항목 | 내용 |
+|---|---|
+| 쓰는 곳 | 올린 PDF 와 공시 원문의 글 읽기(`src/rra/adapters/parsing/`·`adapters/sources/`)와 PDF 속 그림 꺼내기(`adapters/vision/`), 시험에서 만든 PDF 확인. 정기 보고서의 PDF 를 **만드는 데에는 쓰지 않는다** |
+| 라이선스 | **AGPL-3.0 또는 Artifex 상용** 가운데 하나(꾸러미 METADATA "Dual Licensed") |
+| 설치 | 선택 의존성 `sources`(→ 운영 묶음 `server`). 저장소에는 이름만 있다 |
+
+- 전부터 쓰고 있었으나 이 문서에 빠져 있어 2026-12-31 에 적는다.
+- AGPL 은 프로그램을 나눠 주지 않아도 **네트워크로 쓰게 하면** 그 사용자에게 소스를 받을 길을 주라고 한다(제13조). 이 앱의
+  소스는 공개 저장소에 있다. 이 조건을 다 채우는지, 상용 라이선스가 필요한지는 **소유자가 아직 정하지 않았다.**

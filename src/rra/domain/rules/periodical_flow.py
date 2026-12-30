@@ -340,7 +340,12 @@ def overflow_problems(issue: Issue, overflows: Iterable[Overflow]) -> list[Probl
             code="overflow",
             slot=o.slot,
             label=names.get(o.slot, ""),
-            text=f"{names.get(o.slot, '글')}: 칸을 넘칩니다. 글을 줄여 주십시오.",
+            text=f"{names.get(o.slot, '글')}: 칸을 넘칩니다. 글을 줄여 주십시오."
+            + (
+                f" 이 쪽에서 가장 긴 칸은 ‘{names[o.longest]}’입니다."
+                if o.longest in names and o.longest != o.slot
+                else ""
+            ),
         )
         for o in overflows
     ]

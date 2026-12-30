@@ -853,13 +853,13 @@ def recheck(
 
 
 def usable_topics(
-    topics: Iterable[CoverTopic], base: Ground, cfg: PeriodicalSettings
+    topics: Iterable[CoverTopic], base: Ground, cfg: PeriodicalSettings, kind: str = ""
 ) -> list[CoverTopic]:
     """바탕 소식이 확인된 주제 후보만. 이유는 화면에만 보이는 글이라 지어낸 주장만 지운다."""
     out = []
     for t in topics:
         title, subtitle = clean_sentence(t.title), clean_sentence(t.subtitle)
-        if not title or len(title) > cfg.text.cover_title_chars:
+        if not title or len(title) > cfg.cover_title_chars(kind):
             continue
         if any(ai_reason(x, t.items, base, 200) for x in (title, subtitle) if x):
             continue

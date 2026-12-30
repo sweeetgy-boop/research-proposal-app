@@ -14,7 +14,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useAiCall } from "@/lib/useAiCall";
 import { DiffText } from "./DiffText";
 import type { Replacement } from "./passage";
-import { paragraphText, rewriteOptions, rewriteOptionsKey, rewritePassage, type NoticeSpot, type PassageChange, type RewriteBody, type RewriteParagraph } from "./rewriteApi";
+import { paragraphText, rewriteOptions, rewriteOptionsKey, rewritePassage, type NoticeSpot, type PassageChange, type RewriteNotice, type RewriteBody, type RewriteParagraph } from "./rewriteApi";
 
 export interface RewritePassageIn {
   cell: string;
@@ -251,20 +251,8 @@ function Change({ change, n, many, sideBySide, on, onToggle }: { change: Passage
       ) : (
         <DiffText parts={change.diff} />
       )}
-      {change.notices.length > 0 && (
-        <ul aria-label="확인할 것" className="space-y-0.5 text-xs" data-testid="rewrite-notices">
-          {change.notices.map((x) => (
-            <li key={x.code} className="break-words">
-              <span className="font-semibold">확인: </span>
-              {x.message}
-              {x.items.length > 0 && <span className="font-medium"> {x.items.join(", ")}</span>}
-              {x.spots.map((s, i) => (
-                <Spot key={i} {...s} />
-              ))}
-            </li>
-          ))}
-        </ul>
-      )}
+      <Notices label="확인할 것" id="rewrite-notices" rows={change.notices.filter((x) => x.level !== "faint")} />
+      <Notices label="말만 달라진 곳" id="rewrite-faint" faint rows={change.notices.filter((x) => x.level === "faint")} />
       {change.dropped.length > 0 && (
         <div className="text-xs">
           <p className="font-semibold">받아들이지 않은 문장 {change.dropped.length}개</p>
@@ -278,6 +266,28 @@ function Change({ change, n, many, sideBySide, on, onToggle }: { change: Passage
         </div>
       )}
     </li>
+  );
+}
+
+/** 한 단계의 알림 — 단계는 서버가 준 것이다. 옅은 표시도 접어 두지 않는다 */
+function Notices({ label, id, rows, faint = false }: { label: string; id: string; rows: RewriteNotice[]; faint?: boolean }) {
+  if (rows.length === 0) return null;
+  return (
+    <div className={faint ? "text-xs text-muted-foreground" : "text-xs"}>
+      {faint && <p>{label}</p>}
+      <ul aria-label={label} className="space-y-0.5" data-testid={id}>
+        {rows.map((x) => (
+          <li key={x.code} className="break-words">
+            {!faint && <span className="font-semibold">확인: </span>}
+            {x.message}
+            {x.items.length > 0 && <span className="font-medium"> {x.items.join(", ")}</span>}
+            {x.spots.map((s, i) => (
+              <Spot key={i} {...s} />
+            ))}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
