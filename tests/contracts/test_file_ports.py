@@ -3,8 +3,11 @@
 import fcntl
 import json
 import os
+import signal
 import stat
 import tempfile
+from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 
 import pytest
 
@@ -18,6 +21,20 @@ from rra.application.ports.strategy_files import StrategyFilesPort
 from tests.fakes_files import FakeSpool, MemoryShelf, MemoryStrategyFiles
 
 OLD, NEW = "rra-20261201-033000", "rra-20261202-033000"
+
+
+@pytest.fixture
+def no_waiting():
+    """잠금을 기다리다 끝없이 멈추면 10초에 실패로 끝낸다."""
+
+    def stop(*_):
+        pytest.fail("잠금을 기다리고 있다")
+
+    before = signal.signal(signal.SIGALRM, stop)
+    signal.alarm(10)
+    yield
+    signal.alarm(0)
+    signal.signal(signal.SIGALRM, before)
 
 
 def mode(path):
@@ -61,10 +78,10 @@ def test_photo_store(tmp_path, make):
     shelf.open_store(store)
     shelf.open_store(store)
     assert shelf.has_store(store) and shelf.stored_photos(store) == []
-    assert shelf.add_photo(store, "u/runs/r/b.jpg", tmp_path / "live/a.jpg") == (True, 3)
-    assert shelf.add_photo(store, "u/runs/r/a.jpg", tmp_path / "live/a.jpg") == (True, 3)
+    assert shelf.add_photo(store, "u/runs/r/b.jpg", tmp_path / "live/a.jpg")[:2] == (True, 3)
+    assert shelf.add_photo(store, "u/runs/r/a.jpg", tmp_path / "live/a.jpg")[:2] == (True, 3)
     # 이미 있는 것은 다시 복사하지 않는다 (사진 파일은 바뀌지 않는다)
-    assert shelf.add_photo(store, "u/runs/r/a.jpg", tmp_path / "bk/x") == (False, 3)
+    assert shelf.add_photo(store, "u/runs/r/a.jpg", tmp_path / "bk/x")[:2] == (False, 3)
     assert shelf.stored_photos(store) == ["u/runs/r/a.jpg", "u/runs/r/b.jpg"]
     shelf.write_listing(tmp_path / f"bk/{OLD}.photos.json", [("u/runs/r/a.jpg", 3)])
     shelf.write_listing(tmp_path / f"bk/{NEW}.photos.json", [("u/runs/r/c.jpg", 1)])
@@ -175,9 +192,9 @@ def test_a_torn_photo_is_copied_again_but_never_a_better_one(tmp_path, make):
         }
     )
     shelf.open_store(store)
-    assert shelf.add_photo(store, "torn.jpg", live / "torn.jpg") == (True, 6)
-    assert shelf.add_photo(store, "gone.jpg", live / "gone.jpg") == (False, 4)
-    assert shelf.add_photo(store, "good.jpg", live / "good.jpg") == (False, 6)
+    assert shelf.add_photo(store, "torn.jpg", live / "torn.jpg")[:2] == (True, 6)
+    assert shelf.add_photo(store, "gone.jpg", live / "gone.jpg")[:2] == (False, 4)
+    assert shelf.add_photo(store, "good.jpg", live / "good.jpg")[:2] == (False, 6)
     left = [read(store / f"{name}.jpg") for name in ("torn", "gone", "good")]
     assert left == [b"abcdef", b"gone", b"abcdef"]
 
@@ -219,15 +236,19 @@ def test_photo_is_on_disk_before_it_gets_its_name(tmp_path, monkeypatch):
     assert steps == [("sync", 6), ("name", 6)]
 
 
-def test_next_backup_clears_only_dead_pieces_of_its_own(tmp_path):
+def test_next_backup_clears_only_dead_pieces_of_its_own(tmp_path, no_waiting):
     store = tmp_path / "photos"
     dead, alive = ".a.jpg.abcd1234.copying", ".b.jpg.abcd1234.copying"
     others = ["a.jpg.copying", ".b.copying", ".c.jpg.abcd1234.part", "d.jpg"]
-    shelf, _read = real_shelf({store / f"u/runs/r/{n}": b"x" for n in (dead, alive, *others)})
+    real_shelf({store / f"u/runs/r/{n}": b"x" for n in (dead, alive, *others)})
     outside = tmp_path / "outside"
     outside.write_bytes(b"x")
     link = store / ".c.jpg.abcd1234.copying"
     link.symlink_to(outside)
+    now = datetime.now(UTC)
+    BackupShelf(clock=lambda: now).open_store(store)  # 방금 생긴 것 — 아직 잠그기 전일 수 있다
+    assert (store / "u/runs/r" / dead).exists()
+    shelf = BackupShelf(clock=lambda: now + timedelta(minutes=2))
     with (store / "u/runs/r" / alive).open("rb") as f:  # 다른 백업이 쓰는 중
         fcntl.flock(f, fcntl.LOCK_EX)
         shelf.open_store(store)
@@ -250,3 +271,58 @@ def test_spool_file_lives_in_the_data_folder(tmp_path, monkeypatch):
     monkeypatch.setattr(tempfile, "TemporaryFile", make)
     PhotoSpool(tmp_path / "photos/tmp").take().close()
     assert asked == [tmp_path / "photos/tmp"]
+
+
+def record(body: bytes) -> bytes:
+    return json.dumps({"bytes": len(body), "sha256": sha256(body).hexdigest()}).encode()
+
+
+GOOD = b"abcdef"
+ACTIONS = {  # 창고 것, 원본, 기록 → 창고에 남는 것, 복사했는가, 알리는가
+    "torn": (b"abc", GOOD, GOOD, GOOD, True, False),
+    "source_grew": (GOOD, b"abcdef??", GOOD, GOOD, False, False),
+    "source_shrank": (GOOD, b"ab", GOOD, GOOD, False, False),
+    "stored_grew": (b"abcdef??", GOOD, GOOD, GOOD, True, False),
+    "both_wrong": (b"abc", b"abcdef??", GOOD, b"abc", False, True),
+    "both_torn_alike": (b"abc", b"xyz", GOOD, b"abc", False, True),
+    "same_size_is_not_read": (b"abcdeX", GOOD, GOOD, b"abcdeX", False, False),
+    "source_gone_torn": (b"abc", None, GOOD, b"abc", False, True),
+    "source_gone_whole": (GOOD, None, GOOD, GOOD, False, False),
+    "new_from_a_bad_source": (None, b"abc", GOOD, b"abc", True, True),
+    "no_record": (b"abc", GOOD, None, GOOD, True, False),
+}
+
+
+@pytest.mark.parametrize("beside", ["live", "bk/photos"])
+@pytest.mark.parametrize("case", ACTIONS)
+@pytest.mark.parametrize("make", [real_shelf, fake_shelf])
+def test_the_record_beside_a_photo_decides(tmp_path, make, case, beside):
+    """창고 것이 기록과 맞으면 덮지 않고, 원본이 맞을 때만 덮는다. 둘 다 아니면 두고 알린다."""
+    stored, source, truth, left, copied, doubtful = ACTIONS[case]
+    store, live = tmp_path / "bk/photos", tmp_path / "live"
+    given = {
+        store / "a.jpg": stored,
+        live / "a.jpg": source,
+        tmp_path / beside / "a.json": truth and record(truth),
+    }
+    if beside != "live":  # 원본의 기록이 깨졌으면 창고의 기록을 본다
+        given[live / "a.json"] = b"{"
+    shelf, read = make({path: body for path, body in given.items() if body is not None})
+    store.parent.mkdir(exist_ok=True)
+    shelf.open_store(store)
+    assert shelf.add_photo(store, "a.jpg", live / "a.jpg") == (copied, len(left), doubtful)
+    assert read(store / "a.jpg") == left
+
+
+def test_photos_of_the_same_size_are_never_read(tmp_path, monkeypatch):
+    """날마다 모든 사진의 지문을 셈하지 않는다."""
+    shelf, _read = real_shelf(
+        {
+            tmp_path / "photos/a.jpg": GOOD,
+            tmp_path / "live/a.jpg": GOOD,
+            tmp_path / "live/a.json": record(GOOD),
+        }
+    )
+    monkeypatch.setattr(shelf_module.hashlib, "file_digest", lambda *_: pytest.fail("읽었다"))
+    kept = shelf.add_photo(tmp_path / "photos", "a.jpg", tmp_path / "live/a.jpg")
+    assert kept == (False, 6, False)
