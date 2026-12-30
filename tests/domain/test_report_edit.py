@@ -257,3 +257,28 @@ def test_a_paragraph_that_came_back_with_another_number_is_the_old_one():
     )
     made = first(report_edit.guard(now, cut, CFG, [before]))[0]
     assert made.refs == first(before)[0].refs and made.origin == "ai"
+
+
+def test_a_check_moves_even_when_the_paragraph_has_no_source():
+    def split(b, _):
+        b[0] |= {"text": "뒷말이다."}
+        b.insert(1, {"kind": "paragraph", "id": "n1", "text": LONG})
+
+    base = NOW.model_dump(mode="json")
+    base["chapters"][0]["sections"][0]["blocks"][0] |= {
+        "text": f"{LONG} 뒷말이다.", "quote": False, "bold": [], "checks": CHECKS, "refs": []
+    }  # fmt: skip
+    now = FinalReport.model_validate(base)
+    split(base["chapters"][0]["sections"][0]["blocks"], base)
+    assert [c.text for c in first(report_edit.guard(now, base, CFG))[1].checks] == [LONG]
+
+
+def test_a_short_paragraph_inside_a_new_one_is_not_a_merge():
+    """짧은 말은 다른 글 속에 우연히 들어 있을 수 있다 — 출처를 지어 붙이지 않는다."""
+    base = NOW.model_dump(mode="json")
+    base["chapters"][0]["sections"][0]["blocks"][0] |= {"text": "비", "quote": False, "bold": []}
+    now = FinalReport.model_validate(base)
+    assert first(now)[0].refs
+    blocks = base["chapters"][0]["sections"][0]["blocks"]
+    blocks[0] = {"kind": "paragraph", "id": "n1", "text": "비가 온 뒤의 점검을 새로 썼다."}
+    assert first(report_edit.guard(now, base, CFG))[0].refs == []
