@@ -147,6 +147,8 @@ async def test_staff_login_sets_cookie_and_session_reports_kind_only():
         assert all(
             s.who.kind == "staff" and STAFF_A not in s.who.id for s in sessions._sessions.values()
         )
+        owner = next(iter(sessions._sessions.values())).who.id.removeprefix("staff:")
+        assert len(body["account"]) == 12 and body["account"] != owner  # 뜻 없는 표식 (ADR 0142)
         csrf = body["csrf"]
         r = await c.request("DELETE", "/v1/session", headers={"X-RRA-CSRF": csrf})
         assert r.status_code == 204

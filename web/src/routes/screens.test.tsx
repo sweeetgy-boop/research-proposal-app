@@ -29,13 +29,14 @@ afterEach(() => {
 
 describe("로그인", () => {
   const FAILED = "사번 또는 아이디·비밀번호를 확인하세요";
+  // 계정 표식을 같게 둔다 — 다르면 창을 비우고 새로 연다(auth/leave.test)
   function sessionMock() {
     return mockFetch({
       "/v1/session": (init?: RequestInit) => {
         const body = JSON.parse(String(init?.body)) as { kind: string; token?: string; staff_no?: string; id?: string; password?: string };
-        if (body.kind === "token") return body.token === "good" ? { csrf: "c1", expires_in: 10, kind: "admin", label: "관리자" } : problem(401, "인증 토큰이 맞지 않습니다.");
-        if (body.kind === "staff") return body.staff_no === "K-0001" ? { csrf: "c2", expires_in: 10, kind: "staff", label: "직원" } : problem(401, FAILED);
-        return body.id === "team" && body.password === "pw" ? { csrf: "c3", expires_in: 10, kind: "guest", label: "공용 계정" } : problem(401, FAILED);
+        if (body.kind === "token") return body.token === "good" ? { csrf: "c1", expires_in: 10, kind: "admin", label: "관리자", account: "aa" } : problem(401, "인증 토큰이 맞지 않습니다.");
+        if (body.kind === "staff") return body.staff_no === "K-0001" ? { csrf: "c2", expires_in: 10, kind: "staff", label: "직원", account: "aa" } : problem(401, FAILED);
+        return body.id === "team" && body.password === "pw" ? { csrf: "c3", expires_in: 10, kind: "guest", label: "공용 계정", account: "aa" } : problem(401, FAILED);
       },
     });
   }

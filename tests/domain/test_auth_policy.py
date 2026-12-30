@@ -27,6 +27,14 @@ def test_pseudonyms_and_run_user_keys():
     )
 
 
+def test_account_mark_reveals_neither_digest_nor_pseudonym():
+    mark = ap.account_mark(DIGEST)
+    assert mark == ap.account_mark(DIGEST.upper()) and len(mark) == ap.MARK_HEX
+    assert mark not in DIGEST and mark not in ap.staff_pseudonym(DIGEST)
+    # 가명 ID(앞 12자)가 같아도 표식은 다르다 — 가명 ID 만으로는 만들 수 없다
+    assert mark != ap.account_mark(DIGEST[:12] + "1" * 52)
+
+
 def test_daily_limits_by_kind_and_day():
     assert ap.daily_run_limit(Principal(kind="guest", id="guest:g")) == 10
     assert ap.daily_run_limit(Principal(kind="staff", id="staff:ab12cd34ef56")) == 20

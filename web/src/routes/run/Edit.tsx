@@ -1,5 +1,8 @@
 import { LocalSuggestionCard, LocalVerdictBadge } from "@/features/draft/LocalReview";
 import * as React from "react";
+import { useBeforeLogout } from "@/auth/beforeLogout";
+import { isLoggedIn } from "@/auth/session";
+import { keepEdit, takeEdit } from "@/features/draft/keptEdit";
 import { useNavigate, useSearchParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { CloudOff, CloudUpload, Landmark, MessageCircleQuestion, Save, Wand2 } from "lucide-react";
@@ -130,6 +133,32 @@ export default function Edit() {
     }, 1500);
     return () => window.clearTimeout(t);
   }, [state, dirty, editable, id, current, sections, revisions]);
+
+  // 1.5초를 기다리지 않고 로그아웃해도 임시 저장이 남게
+  useBeforeLogout(async () => {
+    if (editable && dirty && current !== null && sections.length > 0) await putWorking(id, toWorking(sections, state, current, revisions));
+    return true;
+  });
+
+  // 로그인이 풀려 화면이 내려가도 고치던 글을 잃지 않게 (다른 화면으로 갈 때는 서버의 임시 저장이 맡는다)
+  const latest = React.useRef({ state, current });
+  React.useLayoutEffect(() => {
+    latest.current = { state, current };
+  });
+  React.useEffect(
+    () => () => {
+      const { state: mine, current: base } = latest.current;
+      if (!isLoggedIn() && isDirty(mine) && base !== null) keepEdit(id, { state: mine, version: base });
+    },
+    [id],
+  );
+  const loaded = version.data !== undefined;
+  React.useEffect(() => {
+    if (current === null || !loaded) return;
+    const mine = takeEdit(id);
+    if (mine?.version === current) setState(mine.state);
+    else if (mine) toast("그 사이 새 버전이 생겨 고치던 글을 이어 붙이지 못했습니다. 임시 저장이 있으면 불러오십시오.", "error");
+  }, [id, current, loaded, toast]);
 
   // 고쳤다가 되돌려 바뀐 것이 없어지면 서버에 남긴 사본도 지운다 — 안 그러면 ⑤ 최종 검토가 "저장하지 않은
   // 임시 편집" 으로 막힌다 (2026-12-14)
