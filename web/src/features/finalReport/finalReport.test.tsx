@@ -242,14 +242,14 @@ describe("확인할 것", () => {
     await userEvent.click(within(box).getByRole("button", { name: "이 숫자로 — 막힘 건수" }));
     await waitFor(() => expect(bodyOf(sent(calls, "PUT", `${AT}/numbers/n1`)[0])).toEqual({ base_version: 5, value: "15건" }));
     expect(await within(box).findByText("아직 본문에 들어가지 않았습니다.")).toBeInTheDocument();
-    expect(within(box).getByText("다시 쓸 문단 1곳")).toBeInTheDocument();
+    expect(within(box).getByText("다시 쓰거나 살펴볼 문단 1곳")).toBeInTheDocument();
     await userEvent.click(within(box).getByRole("button", { name: "고른 숫자로 다시 쓰기" }));
     await waitFor(() => expect(sent(calls, "POST", `${AT}/ai/numbers`)).toHaveLength(1));
   });
   it("다른 숫자가 없어졌어도 비워 둔 자리가 남으면 다시 쓸 수 있다", async () => {
     const { calls } = open({ ...OWN, number_conflicts: [], numbers_pending: 2 }, { [`${AT}/ai/numbers`]: { job: job({ kind: "numbers" }) } });
     const box = await screen.findByTestId("check-numbers");
-    expect(box).toHaveTextContent("다시 쓸 문단 2곳");
+    expect(box).toHaveTextContent("다시 쓰거나 살펴볼 문단 2곳");
     await userEvent.click(within(box).getByRole("button", { name: "고른 숫자로 다시 쓰기" }));
     await waitFor(() => expect(sent(calls, "POST", `${AT}/ai/numbers`)).toHaveLength(1));
   });
@@ -366,7 +366,7 @@ describe("원문과 견주어 볼 문장", () => {
       [AT]: (init?: RequestInit) => ({ final_report: init?.method === "PUT" ? { ...viewWith([other]), version: 6, checks_pending: 40 } : view }),
     });
     const pending = await screen.findByTestId("checks-pending");
-    expect(pending).toHaveTextContent("41개 남았습니다");
+    expect(pending).toHaveTextContent("41곳 남았습니다");
     await userEvent.click(within(pending).getByRole("button", { name: "그 문장으로 가기" }));
     const box = await screen.findByTestId("checked-p1");
     const marks = box.querySelectorAll("mark");
@@ -377,7 +377,7 @@ describe("원문과 견주어 볼 문장", () => {
     await userEvent.click(within(box).getAllByRole("button", { name: /^견주어 볼 원문 보기/ })[0]!);
     expect(await within(await screen.findByTestId("source-pane")).findByText("원문의 구절")).toBeInTheDocument();
     await userEvent.click(within(box).getAllByRole("button", { name: /^확인했습니다/ })[0]!);
-    await waitFor(() => expect(screen.getByTestId("checks-pending")).toHaveTextContent("40개"));
+    await waitFor(() => expect(screen.getByTestId("checks-pending")).toHaveTextContent("40곳"));
     const puts = sent(calls, "PUT", AT);
     expect(puts).toHaveLength(1);
     // 표시 하나 말고는 받은 내용 그대로

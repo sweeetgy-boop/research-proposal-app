@@ -91,7 +91,7 @@ export const OWN: OwnView = {
   outline_ready: true,
   number_conflicts: [
     {
-      id: "n1", item: "막힘 건수", sure: false, chosen: null, applied: false, hidden: false, cleared: false,
+      id: "n1", item: "막힘 건수", sure: false, chosen: null, applied: false,
       sides: [
         { value: "12건", note: "[1, 4쪽]", refs: [ref("src1", "b0003", 4)] },
         { value: "15건", note: "[2, 9쪽]", refs: [ref("src2", "b0009", 9)] },

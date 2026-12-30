@@ -1,6 +1,6 @@
 /** 연구보고서 화면의 순수 함수 — 코드의 화면 이름과 목차를 옮기는 손놀림(보낼 꼴)뿐이다.
  *  번호·진행률·불일치·출처·목차의 규칙은 서버가 정한다(ADR 0137) — 여기서 셈하거나 판정하지 않는다. */
-import type { Block, Check, Job, Missing, NumberRow, Outline, OwnView, Paragraph, Plan, PlanSection, ReferenceRow, Report, ReportView, SourceEntry, Unit } from "./api";
+import type { Block, Check, Job, Missing, NumberRow, Outline, OwnView, Paragraph, Plan, PlanSection, ReferenceRow, Report, ReportView, SourceEntry, TitleNotice, Unit } from "./api";
 
 export const KIND = "final_report";
 export const STAFF_ONLY = "사번 계정에서 쓸 수 있습니다.";
@@ -86,6 +86,14 @@ export function placeName(where: string, view: ReportView, names: Names): string
   return "";
 }
 
+/** 고르지 않은 숫자가 남은 제목의 화면 이름 */
+export function titleName(id: string, view: ReportView, names: Names): string {
+  return id === "front" ? `표지 제목 — ${view.report.front.title}` : placeName(id, view, names) || "제목";
+}
+export const titleNote = (t: Pick<TitleNotice, "value" | "chosen">): string => [t.value && `남은 값 ${t.value}`, t.chosen && `고른 값 ${t.chosen}`].filter(Boolean).join(" · ");
+/** 표·그림의 화면 이름 */
+export const objectName = (id: string, names: Names): string => names.get(id)?.caption || "이름 없는 표·그림";
+
 // ── 본문 나누기 ─────────────────────────────────────────────
 export type PartId = string;
 export interface Part {
@@ -107,6 +115,7 @@ export function partsOf(view: ReportView, names: Names): Part[] {
 /** 문단·절이 든 부분 — [자리로 가기]에 쓴다 */
 export function partWith(report: Report, id: string): PartId | null {
   const has = (blocks: Block[]) => blocks.some((b) => b.id === id);
+  if (id === "front") return "front";
   if (id.startsWith("summary.") || Object.values(report.summary).some(has)) return "summary";
   if (id === "practical" || has(report.practical)) return "practical";
   const chapter = report.chapters.find((c) => c.id === id || c.sections.some((s) => s.id === id || has(s.blocks)));

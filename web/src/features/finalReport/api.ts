@@ -48,7 +48,18 @@ export interface LeftPlace {
   value: string;
 }
 /** `left` 는 서버가 주지 않을 수 있다(없으면 남은 자리가 없다고 본다) */
-export type Conflict = Omit<Seen<"NumberConflict">, "sides" | "unit"> & { applied: boolean; left?: LeftPlace[]; sides: (Seen<"NumberSide"> & { note: string })[] };
+export type Conflict = Omit<Seen<"NumberConflict">, "sides" | "unit" | "hidden" | "cleared"> & { applied: boolean; left?: LeftPlace[]; sides: (Seen<"NumberSide"> & { note: string })[] };
+/** 고르지 않은 값이 든 표·그림 — 그 아래에 보일 한 줄. 저장하지 않는 서버의 글이다 */
+export interface ObjectNotice {
+  id: string;
+  text: string;
+}
+/** 고르지 않은 값이 든 제목 — 장·절·부록의 id, 표지 제목은 `front` */
+export interface TitleNotice {
+  id: string;
+  value: string;
+  chosen: string | null;
+}
 export type Job = Seen<"ReportJob"> & { progress: { done: number; total: number; percent: number } };
 export type NewReport = Schemas["FinalReportNewIn"];
 
@@ -104,7 +115,12 @@ export interface OwnView extends BaseView {
   sources: SourceEntry[];
   outline_ready: boolean;
   number_conflicts: Conflict[];
+  /** 다시 쓰거나 AI 가 같은 대상인지 가려 볼 문단의 수 */
   numbers_pending: number;
+  /** 옛 서버에는 없다 */
+  object_notices?: ObjectNotice[];
+  title_notices?: TitleNotice[];
+  /** 표시가 붙은 문단의 수 */
   checks_pending: number;
   displaced: Displaced[];
   missing: Missing[];

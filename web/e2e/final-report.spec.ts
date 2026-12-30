@@ -44,7 +44,7 @@ async function fits(page: Page, widths = [1280, 390, 360]) {
 }
 const headers = async (page: Page) => ({ "X-RRA-CSRF": await page.evaluate(() => sessionStorage.getItem("rra-csrf") ?? "") });
 const api = (docId: string) => `/v1/final-reports/${docId}`;
-type View = { version: number; outline_ready: boolean; number_conflicts: { id: string; item: string; chosen: string | null; applied: boolean; sides: { value: string }[] }[]; numbers_pending: number };
+type View = { version: number; outline_ready: boolean; number_conflicts: { id: string; item: string; chosen: string | null; applied: boolean; sides: { value: string }[] }[]; numbers_pending: number; object_notices: { id: string; text: string }[]; title_notices: { id: string; value: string }[] };
 const viewOf = async (page: Page, docId: string) => ((await (await page.request.get(api(docId))).json()) as { final_report: View }).final_report;
 
 /** 과제 폴더에서 화면으로 시작한다 */
@@ -143,10 +143,19 @@ test("올리기 → 목차 → 쓰기 → 닫았다 다시 열기 → 숫자 고
   await again.keyboard.press("Enter");
   await expect(again.locator(`#number-${conflict.id}`)).toBeFocused();
   await expect(radio).toBeChecked();
-  await expect(numbers).toContainText(/다시 쓸 문단 \d+곳/);
+  await expect(numbers).toContainText(/다시 쓰거나 살펴볼 문단 \d+곳/);
   await numbers.getByRole("button", { name: "고른 숫자로 다시 쓰기" }).click();
   await expect.poll(async () => (await viewOf(again, docId)).number_conflicts[0]!.applied, WRITING).toBe(true);
   await expect(numbers).toContainText("본문에 들어갔습니다.", WRITING);
+  // 다시 쓰기가 고치지 않는 표·그림과 제목 — 서버가 센 것이 그대로 보인다
+  const now = await viewOf(again, docId);
+  expect(now.object_notices.length).toBeGreaterThan(0);
+  const outside = numbers.getByTestId("outside-text");
+  for (const n of now.object_notices) await expect(outside).toContainText(n.text);
+  await outside.getByRole("button").first().click();
+  const table = again.locator(`[id="b-${now.object_notices[0]!.id}"]`);
+  await expect(table).toBeFocused();
+  await expect(table).toContainText(now.object_notices[0]!.text);
 
   // 출처 점검 — 서버가 센 수
   await expect(again.getByTestId("check-missing")).toContainText("987%");

@@ -7,7 +7,7 @@ import { useToast } from "@/components/ui/toast";
 import { Ask } from "./Ask";
 import { checkCitations, type CheckResult, type Conflict, type Displaced, type FoundValue, type Missing, type OwnView, useAcceptFound, useChooseNumber, useDropDisplaced, useJobAction } from "./api";
 import { focusOn, focusSoon, useNextFocus } from "./focus";
-import { MISSING_LABEL, missingGroups, type Names, placeName } from "./model";
+import { MISSING_LABEL, missingGroups, type Names, objectName, placeName, titleName, titleNote } from "./model";
 import type { Opened } from "./SourcePane";
 
 interface Props {
@@ -46,7 +46,7 @@ function LeftPlaces({ c, view, onPlace }: { c: Conflict } & Pick<Props, "view" |
         {c.chosen === null ? "전에 고른 숫자가 남은 곳" : "고른 숫자로 바뀌지 않은 곳"} {left.length}곳
       </p>
       <p className="text-xs text-muted-foreground">
-        {view.numbers_pending > 0 ? "먼저 아래 [고른 숫자로 다시 쓰기]를 눌러 주십시오." : "다시 써도 바뀌지 않은 곳입니다. 그 문단에서 확인해 주십시오."}
+        {view.numbers_pending > 0 ? "먼저 아래 [고른 숫자로 다시 쓰기]를 눌러 주십시오." : "다시 쓰기로는 바꿀 수 없는 곳입니다. 그 문단에서 직접 고치거나 확인해 주십시오."}
       </p>
       <ul aria-labelledby={title} className="divide-y">
         {(all ? left : left.slice(0, FEW)).map((x, i) => (
@@ -65,6 +65,53 @@ function LeftPlaces({ c, view, onPlace }: { c: Conflict } & Pick<Props, "view" |
         <Button variant="ghost" size="sm" onClick={() => setAll(true)}>
           나머지 {left.length - FEW}곳 보기
         </Button>
+      )}
+    </div>
+  );
+}
+
+/** 표·그림과 제목에 남은 고르지 않은 숫자 — [고른 숫자로 다시 쓰기]가 고치지 않는다. 안내 글은 서버의 것이다 */
+function OutsideText({ view, names, onPlace }: Pick<Props, "view" | "names" | "onPlace">) {
+  const titles = view.title_notices ?? [];
+  const objects = new Map<string, string[]>();
+  for (const n of view.object_notices ?? []) objects.set(n.id, [...(objects.get(n.id) ?? []), n.text]);
+  if (titles.length === 0 && objects.size === 0) return null;
+  const place = (id: string, name: string) => (
+    <button type="button" className="min-h-8 break-words text-left text-xs underline underline-offset-2" onClick={() => onPlace(id)}>
+      <UntrustedText text={name} />
+    </button>
+  );
+  return (
+    <div className="space-y-3 rounded-md border border-warning/60 px-3 py-2 text-sm" data-testid="outside-text">
+      {titles.length > 0 && (
+        <div>
+          <p id="left-titles" className="font-medium">고르지 않은 숫자가 든 제목 {titles.length}곳</p>
+          <p className="text-xs text-muted-foreground">앱이 제목을 바꾸지 않습니다. 직접 고쳐 주십시오.</p>
+          <ul aria-labelledby="left-titles" className="divide-y">
+            {titles.map((t, i) => (
+              <li key={i} className="py-1">
+                {place(t.id, titleName(t.id, view, names))}
+                <UntrustedText as="p" className="break-words text-xs text-muted-foreground" text={titleNote(t)} />
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {objects.size > 0 && (
+        <div>
+          <p id="left-objects" className="font-medium">고르지 않은 숫자가 든 표·그림 {objects.size}개</p>
+          <p className="text-xs text-muted-foreground">원문의 표와 그림은 바꾸지 않습니다. 아래 안내가 한글 파일의 표·그림 밑에도 들어갑니다.</p>
+          <ul aria-labelledby="left-objects" className="divide-y">
+            {[...objects].map(([id, texts]) => (
+              <li key={id} className="py-1">
+                {place(id, objectName(id, names))}
+                {texts.map((t, i) => (
+                  <UntrustedText key={i} as="p" className="break-words text-xs text-muted-foreground" text={t} />
+                ))}
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
     </div>
   );
@@ -146,7 +193,7 @@ function Numbers(props: Props) {
   const job = useJobAction(view.doc_id);
   const none = view.number_conflicts.length === 0;
   // 자료를 빼 다른 숫자가 없어졌어도 비워 둔 자리는 다시 써야 채워진다
-  if (none && view.numbers_pending === 0) return <p className="text-sm text-muted-foreground">자료끼리 다른 숫자를 찾지 못했습니다.</p>;
+  if (none && view.numbers_pending === 0 && !view.title_notices?.length && !view.object_notices?.length) return <p className="text-sm text-muted-foreground">자료끼리 다른 숫자를 찾지 못했습니다.</p>;
   return (
     <>
       {locked && <p className="text-sm">{LOCKED}</p>}
@@ -159,9 +206,10 @@ function Numbers(props: Props) {
         <Button disabled={locked || job.isPending || view.numbers_pending === 0} onClick={() => job.mutate({ do: "numbers" })}>
           고른 숫자로 다시 쓰기
         </Button>
-        {view.numbers_pending > 0 && <span className="text-sm">다시 쓸 문단 {view.numbers_pending}곳</span>}
+        {view.numbers_pending > 0 && <span className="text-sm">다시 쓰거나 살펴볼 문단 {view.numbers_pending}곳</span>}
       </div>
       <ProblemBanner error={job.error} />
+      <OutsideText {...props} />
     </>
   );
 }

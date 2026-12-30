@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { type Block, type Check, type FigureBlock, imageUrl, type Paragraph, type ReportView, type TableBlock, useSaveContent } from "./api";
-import { type Names, needsOf, type Part, piecesOf, referencesOf, withNumbers, withoutCheck } from "./model";
+import { type Names, needsOf, type Part, piecesOf, referencesOf, titleNote, withNumbers, withoutCheck } from "./model";
 import type { Opened } from "./SourcePane";
 
 interface Shared {
@@ -147,7 +147,24 @@ function Notes({ block, names }: { block: TableBlock | FigureBlock; names: Names
   return block.notes.map((n, i) => <UntrustedText key={i} as="p" className="break-words text-xs text-muted-foreground" text={`주: ${withNumbers(n, names)}`} />);
 }
 
-function TableView({ t, names, onSource }: { t: TableBlock } & Shared) {
+/** 고르지 않은 숫자가 든 표·그림의 안내 — 주인에게만 온다. 표의 주석(`notes`)이 아니라 저장하지 않는 글이다 */
+function ObjectNotices({ id, view }: { id: string; view: ReportView }) {
+  const mine = view.editable ? (view.object_notices ?? []).filter((n) => n.id === id) : [];
+  return mine.map((n, i) => <Warning key={i} text={n.text} />);
+}
+/** 고르지 않은 숫자가 든 제목의 안내 */
+function TitleNotices({ id, view }: { id: string; view: ReportView }) {
+  const mine = view.editable ? (view.title_notices ?? []).filter((n) => n.id === id) : [];
+  return mine.map((n, i) => <Warning key={i} text={`${id === "front" ? "표지 제목" : "제목"}에 고르지 않은 숫자가 있습니다. 직접 고쳐 주십시오. ${titleNote(n)}`} />);
+}
+const Warning = ({ text }: { text: string }) => (
+  <p className="break-words text-left text-xs font-normal" data-testid="number-left">
+    <TriangleAlert className="mr-1 inline size-3.5 text-warning" aria-hidden="true" />
+    <UntrustedText text={text} />
+  </p>
+);
+
+function TableView({ t, view, names, onSource }: { t: TableBlock } & Shared) {
   return (
     <figure id={`b-${t.id}`} tabIndex={-1} className="space-y-1">
       <figcaption className="text-center text-sm font-medium">
@@ -172,6 +189,7 @@ function TableView({ t, names, onSource }: { t: TableBlock } & Shared) {
         </table>
       </div>
       <Notes block={t} names={names} />
+      <ObjectNotices id={t.id} view={view} />
       <div className="text-center">
         {onSource && t.origin === "user" && <Mine />}
         <Note block={t} onSource={onSource} />
@@ -193,6 +211,7 @@ function FigureView({ f, view, names, onSource }: { f: FigureBlock } & Shared) {
         <UntrustedText text={caption} />
       </figcaption>
       <Notes block={f} names={names} />
+      <ObjectNotices id={f.id} view={view} />
       {onSource && f.origin === "user" && <Mine />}
       <Note block={f} onSource={onSource} />
     </figure>
@@ -243,6 +262,7 @@ function PartView({ part, ...shared }: { part: Part } & Shared) {
         <h4 id={`b-${s.id}`} tabIndex={-1} className="break-words pt-2 text-base font-semibold">
           {names.get(s.id)?.heading || s.title}
         </h4>
+        <TitleNotices id={s.id} view={view} />
         {s.blocks.length === 0 ? <p className="text-sm text-muted-foreground">아직 쓴 글이 없습니다.</p> : <Blocks blocks={s.blocks} {...shared} />}
       </section>
     ));
@@ -284,7 +304,7 @@ export function ReportBody({ parts, part, onPart, onCheck, ...shared }: { parts:
         {shared.view.editable && shared.view.checks_pending > 0 && (
           <div data-testid="checks-pending" className="flex flex-wrap items-center gap-2 rounded-lg border border-warning/60 px-3 py-2 text-sm">
             <TriangleAlert className="size-4 shrink-0" aria-hidden="true" />
-            <span className="min-w-0">원문과 견주어 볼 문장이 {shared.view.checks_pending}개 남았습니다.</span>
+            <span className="min-w-0">확인할 문장이 든 문단이 {shared.view.checks_pending}곳 남았습니다.</span>
             <Button variant="outline" size="sm" onClick={onCheck}>
               그 문장으로 가기
             </Button>
@@ -300,10 +320,11 @@ export function ReportBody({ parts, part, onPart, onCheck, ...shared }: { parts:
             ))}
           </Select>
         </div>
-        <article className="space-y-3" data-testid="report-part" aria-labelledby={`${id}-title`}>
-          <h3 id={`${id}-title`} className="break-words text-lg font-bold">
+        <article className="space-y-3" data-testid="report-part" aria-labelledby={`b-${now.id}`}>
+          <h3 id={`b-${now.id}`} tabIndex={-1} className="break-words text-lg font-bold">
             {now.title}
           </h3>
+          <TitleNotices id={now.id} view={shared.view} />
           <PartView part={now} {...shared} />
         </article>
       </div>

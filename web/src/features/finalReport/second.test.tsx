@@ -364,7 +364,7 @@ describe("숫자 정하기", () => {
     await userEvent.click(within(at).getByRole("button", { name: "고르지 않음으로 — 막힘 건수" }));
     await waitFor(() => expect(bodyOf(sent(calls, "PUT", PUT)[0])).toEqual({ base_version: 5, value: null }));
     expect(await screen.findByText(left)).toBeVisible();
-    expect(within(at).getByText("다시 쓸 문단 2곳")).toBeInTheDocument();
+    expect(within(at).getByText("다시 쓰거나 살펴볼 문단 2곳")).toBeInTheDocument();
     expect(within(at).getByRole("button", { name: "고른 숫자로 다시 쓰기" })).toBeEnabled();
   });
   it("바뀌지 않고 남은 자리를 장·절과 문장, 고른 값과 남은 값으로 보이고, 누르면 그 문단으로 간다 — 요약문도, 빈 자리도", async () => {
@@ -374,7 +374,7 @@ describe("숫자 정하기", () => {
     open(chosen("12건", { left }));
     const list = within(await box()).getByTestId("left-n1");
     expect(list).toHaveTextContent("고른 숫자로 바뀌지 않은 곳 3곳");
-    expect(list).toHaveTextContent("다시 써도 바뀌지 않은 곳입니다.");
+    expect(list).toHaveTextContent("다시 쓰기로는 바꿀 수 없는 곳입니다.");
     const rows = within(list).getAllByRole("listitem");
     expect(rows[0]).toHaveTextContent("요약문 — 연구결과요약에서도 15건이다.고른 값 12건 · 남은 값 15건");
     expect(rows[2]).toHaveTextContent("이 자리가 비어 있습니다.고른 값 12건");
@@ -396,6 +396,48 @@ describe("숫자 정하기", () => {
     open(chosen("12건", { applied: true, left: [] }));
     expect(await box()).toHaveTextContent("본문에 들어갔습니다.");
     expect(screen.queryByTestId("left-n1")).toBeNull();
+  });
+  const notices = {
+    object_notices: [{ id: "t1", text: "주: 서버의 안내 하나" }, { id: "t1", text: "주: 서버의 안내 둘" }, { id: "f1", text: "주: 그림의 안내" }],
+    title_notices: [{ id: "front", value: "52건", chosen: "49건" }, { id: "c2", value: "15건", chosen: "12건" }, { id: "s1", value: "9건", chosen: null }],
+  };
+  it("표·그림과 제목에 남은 숫자 — 목록에 서버의 글로 보이고, 누르면 그 자리로 간다. 표 밑과 제목 밑에도 보인다", async () => {
+    open({ ...chosen("12건", { left: [] }), ...notices });
+    const list = within(await box()).getByTestId("outside-text");
+    expect(list).toHaveTextContent("고르지 않은 숫자가 든 제목 3곳");
+    expect(list).toHaveTextContent("고르지 않은 숫자가 든 표·그림 2개");
+    expect(list).toHaveTextContent("주: 서버의 안내 하나주: 서버의 안내 둘");
+    const go = (name: string) => userEvent.click(within(list).getByRole("button", { name }));
+    const left = (id: string) => within(document.getElementById(id)!.closest("figure, section, article") as HTMLElement).getAllByTestId("number-left").map((x) => x.textContent);
+    await go("<표 1-1> 막힘 건수");
+    await waitFor(() => expect(document.getElementById("b-t1")).toHaveFocus());
+    expect(left("b-t1")).toEqual(["주: 서버의 안내 하나", "주: 서버의 안내 둘"]);
+    expect(left("b-f1")).toEqual(["주: 그림의 안내"]);
+    await go("1. 목적");
+    await waitFor(() => expect(document.getElementById("b-s1")).toHaveFocus());
+    expect(left("b-s1")[0]).toBe("제목에 고르지 않은 숫자가 있습니다. 직접 고쳐 주십시오. 남은 값 9건");
+    await go("제2장 결론");
+    await waitFor(() => expect(document.getElementById("b-c2")).toHaveFocus());
+    expect(left("b-c2")).toEqual(["제목에 고르지 않은 숫자가 있습니다. 직접 고쳐 주십시오. 남은 값 15건 · 고른 값 12건"]);
+    await go("표지 제목 — 지어낸 점검 연구");
+    await waitFor(() => expect(document.getElementById("b-front")).toHaveFocus());
+    expect(left("b-front")).toEqual(["표지 제목에 고르지 않은 숫자가 있습니다. 직접 고쳐 주십시오. 남은 값 52건 · 고른 값 49건"]);
+  });
+  it("표·제목의 안내는 갈린 숫자가 모두 정리돼도 남으면 보이고, 없거나 옛 서버면 없다. [확인했습니다]는 안내를 표의 주석으로 저장하지 않는다", async () => {
+    const first = open({ ...OWN, ...notices, number_conflicts: [] });
+    expect(within(await box()).getByTestId("outside-text")).toBeInTheDocument();
+    first.unmount();
+    const second = open({ ...OWN, number_conflicts: [] });
+    expect(await box()).toHaveTextContent("자료끼리 다른 숫자를 찾지 못했습니다.");
+    expect(screen.queryByTestId("outside-text")).toBeNull();
+    second.unmount();
+    const reason = "자료마다 다른 숫자입니다. 어느 숫자가 맞는지 골라 주십시오.";
+    const { calls } = open({ ...withBlocks([{ ...para("p1", "막힘은 15건이다.", []), checks: [{ text: "막힘은 15건이다.", reason }] }]), ...notices });
+    const body = await showPart("제1장 서론");
+    expect(within(body).getByText(reason)).toBeInTheDocument();
+    await userEvent.click(within(body).getByRole("button", { name: /^확인했습니다/ }));
+    await waitFor(() => expect(sent(calls, "PUT", AT)).toHaveLength(1));
+    expect(String(sent(calls, "PUT", AT)[0]!.init!.body)).not.toContain("서버의 안내");
   });
   it("쓰는 동안에는 고를 수 없지만 원문은 볼 수 있고 Esc 로 닫는다", async () => {
     open(OWN, { ...WRITING, [`${AT}/sources/src1/blocks/b0003`]: PIECE });
