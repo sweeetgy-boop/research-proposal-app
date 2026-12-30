@@ -108,7 +108,9 @@ describe("자료", () => {
       },
     });
     const zone = await screen.findByTestId("drop-zone");
-    fireEvent.drop(zone, { dataTransfer: { files: [new File(["1"], "스캔.docx"), new File(["2"], "나.docx")] } });
+    // 두 번에 나눠 놓아도 한 번에 하나씩
+    fireEvent.drop(zone, { dataTransfer: { files: [new File(["1"], "스캔.docx")] } });
+    fireEvent.drop(zone, { dataTransfer: { files: [new File(["2"], "나.docx")] } });
     expect(await screen.findByText(/올리지 못했습니다 — 스캔한 문서라 글자를 읽을 수 없습니다\./)).toBeInTheDocument();
     const list = await screen.findByRole("list", { name: "올린 자료" });
     expect(within(list).getByText("그림 1개를 옮기지 못했습니다.")).toBeInTheDocument();
