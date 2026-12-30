@@ -32,6 +32,7 @@ from rra.adapters.rendering._periodical_html import (
 )
 from rra.adapters.rendering._periodical_look import css, inks
 from rra.adapters.rendering._periodical_month import month_pages
+from rra.adapters.rendering._periodical_sources import SourceLines
 from rra.adapters.rendering.periodical_svg import to_svg
 from rra.domain.models.periodical_content import (
     LeadArticle,
@@ -85,9 +86,10 @@ class PeriodicalPages:
     # ── 쪽 ────────────────────────────────────────────────
     def _pages(self, sheet: PeriodicalSheet) -> list[str]:
         content = sheet.content
-        big = BigNumbers(self._fonts, self._css.read_text("utf-8"))
+        look = self._css.read_text("utf-8")
+        big = BigNumbers(self._fonts, look)
         if not isinstance(content, WeeklyContent):
-            return month_pages(sheet, content, self._svg, big)
+            return month_pages(sheet, content, self._svg, big, SourceLines(self._fonts, look))
         return [
             cover(sheet),
             page(sheet, 2, glance(sheet, content.highlights, big), top="under-strip", strip=True),

@@ -22,6 +22,10 @@ from rra.adapters.fake.periodical_print import FakePeriodicalPrinter
 from rra.adapters.printing import _print_worker
 from rra.adapters.printing.chromium import MESSAGES, ChromiumPrinter, default_browsers
 from rra.application.ports.periodical_print import PeriodicalPrinterPort, PrintFailed
+from rra.application.services.periodical_fit import fitted
+from rra.domain.rules import periodical_layout as layout
+from tests import periodical_full_month as full
+from tests.periodical_ai import CFG
 from tests.periodical_sample import (
     PAGES,
     content,
@@ -112,7 +116,7 @@ def test_a_day_of_another_month_stays_on_one_line_and_the_line_ends_above_the_fo
     px = 1240 / 595.3
     with pymupdf.open(stream=io.BytesIO(pdf), filetype="pdf") as doc:
         page = doc[2]
-        days = page.search_for("11/30")
+        days = page.search_for("11월 30일")
         news = [page.search_for(f"지어낸 소식 {n}-0")[0] for n in range(weeks)]
         lowest = max(d["rect"].y1 for d in page.get_drawings() if d["rect"].height * px < 1700)
         foot = page.search_for("가상 부서")[0].y0
@@ -366,3 +370,54 @@ def test_the_weekly_limit_is_what_fits_the_cover():
     most = settings().cover_title_chars("weekly")
     assert "cover.title" not in _slots(sheet(cover_title="뷁" * most))
     assert "cover.title" in _slots(sheet(cover_title="뷁" * (most + 1)))
+
+
+# ── 가득 찬 월간호 ────────────────────────────────────────
+@chromium
+@pytest.mark.parametrize("stages, count", [(4, 18), (3, 18), (4, 22)])
+def test_a_full_month_fits_without_losing_more_than_it_must(stages, count):
+    """덜어 낸 뒤에도 자리를 채운다 — 다섯 핵심, 소식 열 건, 상자마다 사례 둘 이상, "읽기 전에"."""
+    printer, seen = ChromiumPrinter(), []
+
+    async def measure(issue):
+        seen.append(await printer.pdf(PAGES.html(layout.sheet(issue, CFG), picture())))
+        return seen[-1]
+
+    issue = full.issue(full.content(stages=stages, last=count), count=count)
+
+    async def go():
+        done, _ = await fitted(issue, measure)
+        return done.content, await measure(done)
+
+    done, last = asyncio.run(go())
+    assert last.overflows == () and len(seen) <= 20
+    # 사이가 먼저 줄어 덜 것이 없는 쪽, 소식의 뒤 문장만 덜면 되는 쪽
+    first = {o.slot: o.by_px for o in seen[0].overflows}
+    assert not first.keys() & {"page.2", "page.3", "page.8", "notes"} and first["page.6"] < 150
+    assert len(done.highlights) == 5 and all(h.body for h in done.highlights)
+    assert len(done.news) == 10 and {r.field for r in done.news} == set(full.FIELDS)
+    assert min(len(s.cases) for s in done.deep.stages) >= 2 and len(done.proposals) == 3
+    assert all(w.lines for w in done.flow.weeks)
+    with pymupdf.open(stream=last.pdf, filetype="pdf") as doc:
+        px = 1240 / 595.3
+        for number, words in ((2, ["58"]), (8, ["읽기 전에", "실제 장비나"])):
+            foot = doc[number - 1].search_for("철도연구원 기술연구처")[-1].y0
+            for word in words:
+                assert (foot - doc[number - 1].search_for(word)[0].y1) * px > 10, word
+
+
+@chromium
+def test_a_source_number_never_starts_a_line():
+    whole = full.issue()
+    for n, h in enumerate(whole.content.highlights):  # 줄 끝에 닿는 길이를 여러 가지로
+        h.body = h.body[:1]
+        h.body[0].text = "가상 기관이 설비를 고치고 재어 본 결과를 내놓았다" + "가" * n + "."
+    pdf = run(ChromiumPrinter(), PAGES.html(layout.sheet(whole, CFG), picture())).pdf
+    with pymupdf.open(stream=pdf, filetype="pdf") as doc:
+        lines = [x for b in doc[1].get_text("dict")["blocks"] for x in b.get("lines", [])]
+    said = ["".join(s["text"] for s in x["spans"]).strip() for x in lines]
+    tops = [x["bbox"][1] for x in lines]
+    for n, text in enumerate(said):
+        if text.startswith("["):
+            near = [m for m, t in enumerate(tops) if m != n and abs(t - tops[n]) < 8]
+            assert any(lines[m]["bbox"][0] < lines[n]["bbox"][0] and "가" in said[m] for m in near)

@@ -55,6 +55,7 @@ from rra.domain.rules.periodical_numbers import (
     unknown_numbers,
     without_numbers,
 )
+from rra.domain.rules.periodical_values import tight_units
 
 # 화면에 보이는 까닭. 여기 없는 갈래는 invented_claims 의 것 — 모두 "자료에 없는 말"
 WHY = {
@@ -528,12 +529,12 @@ def bold_in(text: str, phrases: Iterable[str]) -> list[str]:
 
 
 def _clean(s: Sentence) -> Sentence:
-    text = clean_sentence(s.text)
+    text = tight_units(clean_sentence(s.text))
     return s.model_copy(
         update={
             "text": text,
             "sources": list(dict.fromkeys(s.sources)),
-            "bold": bold_in(text, s.bold),
+            "bold": bold_in(text, map(tight_units, s.bold)),
         }
     )
 
@@ -556,7 +557,7 @@ def checked(
         return out
 
     def free(slot: str, text: str, sources: list[str]) -> str:
-        text = clean_sentence(text)
+        text = tight_units(clean_sentence(text))
         if text and (why := ai_reason(text, sources, base, 2 * cfg.text.sentence_chars)):
             dropped.append((slot, why))
             return ""

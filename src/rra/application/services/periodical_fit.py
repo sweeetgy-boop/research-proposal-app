@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Collection, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 
 from rra.application.ports.periodical_print import Printed, PrintFailed
 from rra.domain.models.periodical import Issue, Overflow
@@ -12,6 +12,7 @@ from rra.domain.rules import periodical_month_fit as month_fit
 
 MAX_ROUNDS = 12
 MONTH_ROUNDS = 40  # 여덟 쪽 — 한 번에 넘친 쪽마다 하나씩 던다
+MORE_ROUNDS = 14  # 남은 자리에 다시 넣어 재는 번수 — 한 번에 쪽마다 하나씩
 NOT_MEASURED = "쪽을 넘치는지 재지 못했습니다. 미리보기에서 확인해 주십시오."
 
 
@@ -55,20 +56,53 @@ async def _month(
 ) -> tuple[Issue, list[str]]:
     """월간 — 고른 소식은 그대로 두고 칸에서만 내린다. 어느 칸에서 내렸는지 알린다."""
     before, notices = issue.content, []
-    first: Sequence[Overflow] | None = None
     over: Sequence[Overflow] = ()
     try:
         for _ in range(MONTH_ROUNDS):
             over = (await measure(issue)).overflows
-            first = over if first is None else first
             less = month_fit.lighter(issue.content, over) if over else None
             if less is None:
                 break
             issue = issue.model_copy(update={"content": less})
+        whole = month_fit.restored(before, issue.content, over)
+        issue = await _refilled(before, issue.model_copy(update={"content": whole}), measure, over)
     except PrintFailed:
         notices.append(NOT_MEASURED)
-    whole = month_fit.restored(before, issue.content, first or (), over)
-    issue = issue.model_copy(update={"content": whole})
     if down := month_fit.lowered(before, issue.content):
         notices.append(f"쪽에 넘쳐 내린 글이 있습니다: {', '.join(down)}. 다시 넣을 수 있습니다.")
     return issue, notices
+
+
+async def _refilled(
+    before: MonthlyContent,
+    issue: Issue,
+    measure: Callable[[Issue], Awaitable[Printed]],
+    left: Sequence[Overflow],
+) -> Issue:
+    """덜고 나서 자리가 남은 쪽에 내린 글을 하나씩 다시 넣는다 — 한 걸음이 필요한 것보다 크거나,
+    뒤에 덜린 글 때문에 앞에서 내린 것이 다시 들어갈 수 있다. 재다가 실패하면 넣기 전의 것."""
+    tried: set[str] = set()
+    known = {o.slot for o in left}  # 덜어도 넘친 곳 — 넣어서 넘친 것이 아니다
+    for _ in range(MORE_ROUNDS):
+        now = issue.content
+        step: dict[int, month_fit.Offer] = {}
+        for offer in month_fit.offers(before, now):
+            if offer.key not in tried:
+                step.setdefault(offer.page, offer)
+        if not step:
+            break
+        tried |= {o.key for o in step.values()}
+        try:
+            over = (await measure(issue.model_copy(update={"content": _put(now, step)}))).overflows
+        except PrintFailed:
+            break
+        bad = month_fit.refused(list(step.values()), now, [o for o in over if o.slot not in known])
+        good = {page: o for page, o in step.items() if o not in bad}
+        issue = issue.model_copy(update={"content": _put(now, good)})
+    return issue
+
+
+def _put(content: MonthlyContent, step: Mapping[int, month_fit.Offer]) -> MonthlyContent:
+    for offer in step.values():
+        content = offer.put(content)
+    return content

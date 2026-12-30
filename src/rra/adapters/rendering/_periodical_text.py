@@ -106,12 +106,21 @@ def week_range(week: WeekRow) -> str:
     return f"{a.month}. {a.day}.~{b.month}. {b.day}."
 
 
+def _own_month(week: WeekRow, line: DayLine) -> bool:
+    return line.day is None or line.day.month == (week.start + timedelta(days=3)).month
+
+
+def other_month(weeks: Sequence[WeekRow]) -> bool:
+    """앞뒤 달의 날이 있는가 — 있으면 날짜 칸을 넓힌다."""
+    return any(not _own_month(w, x) for w in weeks for x in w.lines)
+
+
 def day_name(week: WeekRow, line: DayLine) -> str:
-    """그 달의 날이면 "14일", 앞뒤 달의 날이면 "11/30"."""
+    """그 달의 날이면 "14일", 앞뒤 달의 날이면 "11월 30일"."""
     if line.day is None:
         return ""
-    own = line.day.month == (week.start + timedelta(days=3)).month
-    return f"{line.day.day}일" if own else f"{line.day.month}/{line.day.day}"
+    own = _own_month(week, line)
+    return f"{line.day.day}일" if own else f"{line.day.month}월 {line.day.day}일"
 
 
 def by_field(sheet: PeriodicalSheet, rows: Sequence[NewsRow]) -> list[tuple[str, list[NewsRow]]]:

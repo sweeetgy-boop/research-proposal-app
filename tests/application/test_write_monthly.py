@@ -79,10 +79,10 @@ FIGURES = {
 FLOW = {
     "lead": [said("점검과 차량의 소식이 있었다.", "n1", "n2")],
     "weeks": [
-        {"week": "w1", "lines": [{"item": "n1", "text": "점검 시간이 줄었다", "strong": True}]},
-        {"week": "w2", "lines": [{"item": "n2", "text": "시험용 차량이 시연에서 달렸다"}]},
-        {"week": "w3", "lines": [{"item": "n4", "text": "가상 역의 승강장 문을 새로 달았다"},
-                                 {"item": "n3", "text": "레일 마모를 사진으로 쟀다"}]},
+        {"week": "w1", "lines": [{"item": "n1", "text": "점검 시간 단축", "strong": True}]},
+        {"week": "w2", "lines": [{"item": "n2", "text": "시험용 차량 시연"}]},
+        {"week": "w3", "lines": [{"item": "n4", "text": "가상 역의 새 승강장 문 설치"},
+                                 {"item": "n3", "text": "사진으로 레일 마모 재기"}]},
     ],
 }  # fmt: skip
 NEWS = {
@@ -221,3 +221,66 @@ async def test_a_topic_left_out_of_a_full_glance_is_told():
     cfg = CFG.model_copy(update={"monthly": own})
     got, _, told = await write(glance, *ALL[1:], plan=plan, cfg=cfg)
     assert told == [use.TOPIC_LEFT_OUT] and [h.title.sources for h in got.highlights] == [["n2"]]
+
+
+# ── 길이와 말투 ───────────────────────────────────────────
+async def test_what_would_not_fit_is_asked_for_once_more():
+    long = {**GLANCE["highlights"][0], "title": said("가상 노선의 점검을 짧게 하는 " * 2, "n1")}
+    glance = {"highlights": [long, GLANCE["highlights"][1]]}
+    got, llm, _ = await write(glance, glance, *ALL[1:])
+    assert "h2 의 제목" in llm.prompts[1]
+    assert got.highlights[0].title.text == "짧아진 점검"  # 그래도 길면 고른 핵심의 제목
+    basis = [said("레일 마모를 사진으로 쟀다. " * 5, "n3"), said("레일 마모를 다뤘다.", "n3")]
+    ideas = {**IDEAS, "proposals": [{**IDEAS["proposals"][0], "basis": basis}]}
+    got, llm, _ = await write(*ALL[:5], ideas, ideas)
+    assert "p1 의 근거" in llm.prompts[6] and len(got.proposals[0].basis) == 1
+
+
+async def test_the_lines_of_the_flow_end_in_a_noun_and_may_carry_the_day_it_happened():
+    texts_ = TEXTS | {"n2": "1월 14일 시험용 차량이 시연에서 달렸다."}
+
+    def flow(text, day):
+        week = {"week": "w2", "lines": [{"item": "n2", "text": text, "day": day, "strong": True}]}
+        first = {"week": "w1", "lines": [{**FLOW["weeks"][0]["lines"][0], "day": "2027-01-06"}]}
+        third = {"week": "w3", "lines": [{**FLOW["weeks"][2]["lines"][0], "strong": True}]}
+        return {**FLOW, "weeks": [first, week, third]}
+
+    verb, noun = flow("시험용 차량이 달렸다", ""), flow("시험용 차량 시연", "2027-01-14")
+    llm = ScriptedLLM(GLANCE, STAGES, FIGURES, verb, noun, NEWS, IDEAS)
+    request = WriteRequest(MONTH, ITEMS, texts=texts_, plan=PLAN, today=date(2027, 1, 20))
+    got = await monthly_writer(llm).write(request, spending=Spending())
+    assert "“시험용 차량이 달렸다”" in llm.prompts[4]
+    assert all("[쓰는 날] 2027-01-20" in p for p in llm.prompts)
+    first, second, third, _ = (w.lines[0] for w in [*got.flow.weeks[:3], got.flow.weeks[0]])
+    assert (second.day, second.happened) == (date(2027, 1, 14), True)
+    assert (first.day, first.happened) == (None, False)  # 자료에 없는 날
+    # 굵은 줄은 온 달에 둘 — 심층 주제와 핵심의 소식부터
+    assert [x.strong for x in (first, second, third)] == [True, True, False]
+
+
+async def test_a_short_piece_left_with_only_a_title_is_asked_for_again():
+    body = [said("모두 99곳에서 쟀다.", "n3")]
+    empty = {"title": said("지어낸 한계", "n3"), "body": body, "limit": True}
+    bad = {**FIGURES, "notes": [empty]}
+    _, llm, _ = await write(GLANCE, STAGES, bad, FIGURES, FLOW, NEWS, IDEAS)
+    assert "짧은 글 ‘지어낸 한계’" in llm.prompts[3]
+
+
+async def test_the_sources_are_trimmed_before_writing():
+    own = CFG.monthly.model_copy(update={"sources": 5})
+    more = [on(5, 22, "가상 역을 고쳤다.", field="safety")]
+    items = [*ITEMS, *more, on(4, 23, "가상 문을 고쳤다.", field="safety").model_copy(
+        update={"id": "n6"})]  # fmt: skip
+    _, llm, told = await write(*ALL, items=items, cfg=CFG.model_copy(update={"monthly": own}))
+    assert told == [use.FEWER_ITEMS.format(all=6, n=5)]
+    assert not any("가상 문을 고쳤다" in p for p in llm.prompts)
+
+
+async def test_the_dark_box_needs_two_values_and_bars_take_every_number():
+    empty = {
+        "before": {"label": "이전", "fact": "", "lines": ["점검 시간"]},
+        "after": {"label": "이후", "fact": "", "lines": ["줄었다"]},
+    }
+    diagrams = [FIGURES["diagrams"][0], {**FIGURES["diagrams"][1], **empty}]
+    got, _, _ = await write(GLANCE, STAGES, {**FIGURES, "diagrams": diagrams}, *ALL[3:])
+    assert [d.kind for d in got.deep.diagrams] == ["flow"]

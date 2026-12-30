@@ -12,6 +12,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from rra.domain.models.periodical import MonthPlan, NewsItem, Period, Suggestion
 from rra.domain.models.periodical_content import MonthlyContent, NoteBlock
 from rra.domain.rules import periodical_period as periods
+from rra.domain.rules.periodical_values import showable
 
 GLANCE, FLOW, STAGES, FIGURES, NEWS, IDEAS = PARTS = (
     "이달의 핵심",
@@ -100,6 +101,49 @@ def news_items(
         if seen[i.field] <= per_field:
             out.append(i)
     return out
+
+
+def within_sources(
+    items: Sequence[NewsItem],
+    period: Period,
+    first: Sequence[str],
+    deep: Sequence[str],
+    per_field: int,
+    most: int,
+) -> list[NewsItem]:
+    """출처의 줄이 한 쪽에 들게 `most` 건까지 — 심층 주제와 핵심의 소식은 다 두고, 주마다 하나,
+    분야마다 하나를 먼저 채운다."""
+    if len(items) <= most:
+        return list(items)
+    kept = list(dict.fromkeys([*deep, *first]))
+    most = max(most, len(kept))
+    for _, rows in by_week(period, items).values():
+        if rows and not any(i.id in kept for i in rows):
+            kept.append(rows[0].id)
+    for n in range(1, per_field + 1):
+        kept += [i.id for i in news_items(items, first, deep, n)]
+    kept += [i.id for i in items]
+    chosen = set(list(dict.fromkeys(kept))[:most])
+    return [i for i in items if i.id in chosen]
+
+
+def _side_by_side(item: NewsItem) -> int:
+    """단위가 같은 수가 가장 많이 몇 개인가 — 막대로 견줄 것이 있는지의 어림."""
+    units: dict[str, set[str]] = {}
+    for f in item.facts:
+        if f.measure.unit and showable(f.measure):
+            units.setdefault(f.measure.unit, set()).add(f.measure.value)
+    return max(map(len, units.values()), default=0)
+
+
+def numbers_first(plan: MonthPlan, items: Mapping[str, NewsItem]) -> MonthPlan:
+    """견줄 수가 셋 이상인 심층 주제를 앞에, 다음이 둘인 것 — 뒤쪽의 도해가 비지 않게. 같으면
+    받은 차례(중요한 차례)."""
+
+    def rank(t: Suggestion) -> int:
+        return -min(3, max((_side_by_side(items[i]) for i in t.items if i in items), default=0))
+
+    return plan.model_copy(update={"topics": sorted(plan.topics, key=rank)})
 
 
 def says_limits(items: Iterable[str], texts: Mapping[str, str], words: Sequence[str]) -> bool:

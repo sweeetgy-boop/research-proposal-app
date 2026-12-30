@@ -194,6 +194,13 @@ monthly:
   notes: 2
   proposals: 3
   week_lines: 3             # 흐름표 한 주의 줄. 5주인 달에 두 줄짜리 소식이 셋씩이면 넘친다 — 뒤의 줄을 내리고 알린다
+  strong_lines: 2           # 흐름표에서 굵게 찍는 줄 — 온 달에
+  title_chars: 24           # 핵심의 제목 — 한 줄에 드는 길이
+  highlight_chars: 68       # 핵심의 본문 — 두 줄. 이 길이라야 다섯이 한 쪽에 든다
+  news_chars: 80            # 분야별 소식의 본문 — 두 줄
+  basis_chars: 80           # 과제 제안의 근거 — 두 줄. 이 길이라야 셋이 한 쪽에 든다
+  sources: 20               # 한 호의 출처. 고른 소식이 더 많으면 쓰기 전에 추린다(주·분야마다 하나는 남긴다)
+  summarize: 12             # 새로 찾는 주마다 요약하는 건수 — 비용의 큰 몫이다. 0 이면 find.summarize
   news_per_field: 2
   deep_items: 8             # 심층 주제를 쓸 때 보이는 소식과, 소식 하나의 글자 수 (늘리면 비용도 는다)
   deep_chars: 5000

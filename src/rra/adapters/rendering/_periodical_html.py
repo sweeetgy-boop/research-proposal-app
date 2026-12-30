@@ -66,8 +66,12 @@ def title(text: str) -> str:
     return ' <br class="wide">'.join(esc(x.strip()) for x in text.splitlines() if x.strip())
 
 
+AIR = '<i class="air"></i>'  # 쪽이 차면 줄어드는 사이 (`pages.css` 의 .fill)
+
+
 def sup(mark: str) -> str:
-    return f" <sup>{esc(mark)}</sup>" if mark else ""
+    """출처 번호 — 앞 낱말과 같은 줄에 (줄지도 끊기지도 않는 빈칸)."""
+    return f"\u00a0<sup>{esc(mark)}</sup>" if mark else ""
 
 
 def said(sheet: PeriodicalSheet, sentences: Sequence[Sentence], above: Sequence[str] = ()) -> str:
@@ -105,7 +109,8 @@ def glance(sheet: PeriodicalSheet, rows: Sequence[Highlight], big: BigNumbers) -
             (" less" if less else "") if h.figure.measure.value else " word"
         )
         made.append(
-            f'<div class="row" data-slot="highlights.{h.id}"><div class="big{shape}" data-fit>'
+            (AIR if sheet.kind == "monthly" else "")
+            + f'<div class="row" data-slot="highlights.{h.id}"><div class="big{shape}" data-fit>'
             f'<span class="se">{esc(value)}</span><span class="unit">{esc(unit)}</span></div>'
             f"<div><h3>{esc(h.title.text)}</h3><p>{body}"
             f"{f' <b class="more">{more}</b>' if more else ''}</p></div></div>"

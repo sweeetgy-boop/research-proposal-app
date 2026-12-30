@@ -7,6 +7,10 @@
 --week-big:122px;--week-big-gap:-5px;--week-less:98px;--week-less-gap:-4px;--week-unit:32px;--week-room:330px;
 --month-big:88px;--month-big-gap:-4px;--month-less:74px;--month-less-gap:-3px;--month-unit:28px;--month-room:326px;
 --fact-big:78px;--fact-big-gap:-3px;--fact-less:64px;--fact-less-gap:-2px;--fact-unit:36px;--fact-room:400px}
+/* 월간 마지막 쪽의 출처와 "읽기 전에" — `_periodical_sources.py` 가 읽어 긴 제목을 몇 줄로 적을지 정한다.
+   -room 은 출처 제목 아래부터 바닥글까지, -least 는 줄 사이가 가장 좁을 때, -rest 는 안내 상자의 글 밖 높이. */
+:root{--source-size:22.5px;--source-wide:984px;--source-line:33.75px;--source-least:14px;--source-room:1388px;
+--reading-size:22px;--reading-wide:970px;--reading-line:39.6px;--reading-rest:142px}
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:'Noto Sans KR';color:var(--ink);word-break:keep-all;overflow-wrap:break-word;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 a{color:inherit;text-decoration:none}
@@ -86,6 +90,13 @@ h2{letter-spacing:-3px;font-size:64px}
 .monthly .b{top:138px}
 .monthly .b.under-strip{top:500px}
 .monthly h2{line-height:1.22}
+/* 쪽이 차면 글자가 아니라 사이가 준다: .air 는 견본의 여백에서 가장 좁은 여백까지 */
+.monthly .fill{bottom:106px;display:flex;flex-direction:column}
+.fill>*{flex:none}
+.monthly .fill .air{flex:0 1 62px;min-height:32px;position:relative}
+.air:before{content:"";position:absolute;left:0;right:0;top:50%;border-top:1px solid var(--line)}
+.monthly h2+.air,.source-list>.air:first-child{flex-basis:31px;min-height:16px}
+.monthly h2+.air:before,.source-list>.air:first-child:before{top:0}
 .monthly sup{font-size:.68em}
 .monthly .k{margin-bottom:12px}
 .monthly .shade{background:linear-gradient(180deg,rgba(var(--shade),.72),rgba(var(--shade),.25) 24%,rgba(var(--shade),0) 34%,rgba(var(--shade),0) 82%,rgba(var(--shade),.88))}
@@ -93,7 +104,7 @@ h2{letter-spacing:-3px;font-size:64px}
 .monthly .sub{top:350px;font-size:30px}
 .monthly .strip{top:110px;height:350px}
 .monthly .glance-title{margin-bottom:26px}
-.monthly .row{grid-template-columns:var(--month-room) 1fr;gap:40px;padding:31px 0}
+.monthly .row{grid-template-columns:var(--month-room) 1fr;gap:40px;padding:0;border:0}
 .monthly .big{padding-top:4px}
 .monthly .big .se{font-size:var(--month-big);letter-spacing:var(--month-big-gap)}
 .monthly .big.less .se{font-size:var(--month-less);letter-spacing:var(--month-less-gap)}
@@ -103,12 +114,13 @@ h2{letter-spacing:-3px;font-size:64px}
 .monthly .row p{font-size:24.5px;line-height:1.62;margin-top:8px}
 .lead{font-size:26px;line-height:1.72;color:var(--body);margin:20px 0 34px}
 
-h2+.weeks{margin-top:40px}
+h2+.weeks>.week:first-child{margin-top:40px}
 .name{font-size:33px;font-weight:800}
 /* 3쪽 흐름 — 다섯 주까지 한 쪽 */
-.week{display:grid;grid-template-columns:200px 34px 1fr;gap:22px;min-height:268px}
-.lead+.weeks{margin-top:38px}
-.week:nth-child(5){min-height:150px}
+.weeks{display:contents}
+.week{display:grid;grid-template-columns:200px 34px 1fr;gap:22px}
+.monthly .fill .week{flex:0 1 268px}
+.monthly .fill .week:nth-child(5){flex-basis:150px}
 .week>*{min-width:0}
 .when{text-align:right;padding-top:2px}
 .when .se{font-size:40px;letter-spacing:-2px}
@@ -119,6 +131,7 @@ h2+.weeks{margin-top:40px}
 .week:nth-child(5) .dot:before{bottom:26px} /* 바닥글에 닿지 않게 */
 .days{padding-bottom:26px}
 .day{display:grid;grid-template-columns:88px 1fr;font-size:27px;line-height:1.6;margin-bottom:10px}
+.other .day{grid-template-columns:146px 1fr}
 .day span{color:var(--body);min-width:0}
 .day>b{white-space:nowrap}
 .none{font-size:27px;line-height:1.6;color:var(--muted)}
@@ -128,7 +141,11 @@ h2+.weeks{margin-top:40px}
 .deep-title{font-size:72px}
 .deep-title+.lead{margin:22px 0 32px}
 .stages{display:grid;grid-template-columns:1fr 1fr;gap:26px}
-.stage{background:var(--box);border-top:7px solid var(--second);padding:26px 26px 24px;min-height:470px;min-width:0}
+.monthly .fill .stages{flex:0 1 966px}
+/* 상자가 홀수면 마지막 것이 두 칸을 쓰고 사례를 옆으로 놓는다 */
+.stages.odd>.stage:last-child{grid-column:1/-1}
+.odd>.stage:last-child .cases{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:26px}
+.stage{background:var(--box);border-top:7px solid var(--second);padding:26px 26px 24px;min-width:0}
 .stage.late{border-color:var(--accent)}
 .stage .number{font-size:54px;line-height:1;color:var(--second)}
 .stage.late .number{color:var(--accent)}
@@ -150,10 +167,10 @@ h2+.weeks{margin-top:40px}
 .asides p{font-size:25px;line-height:1.7;color:var(--body);margin-top:10px}
 /* 6쪽 분야별 소식 */
 .monthly .news-title{margin-bottom:30px}
-.group{display:grid;grid-template-columns:190px 1fr;gap:34px;padding:33px 0 27px;border-top:1px solid var(--line)}
+.group{display:grid;grid-template-columns:190px 1fr;gap:34px;padding:0}
 .group>*{min-width:0}
 .monthly .field{font-size:27px;color:var(--second-text);padding-top:0}
-.news{margin-bottom:17px}
+.news+.news{margin-top:17px}
 .news>b{font-size:28px;letter-spacing:-.5px}
 .news p{font-size:24.5px;line-height:1.65;color:var(--body);margin-top:5px}
 /* 7쪽 과제 제안 */
@@ -167,11 +184,15 @@ h2+.weeks{margin-top:40px}
 .monthly .notes{margin-top:0}
 /* 8쪽 출처 */
 .sources-head{margin-bottom:34px}
-.source-list{border-top:1px solid var(--line)}
-.source-list>div{display:grid;grid-template-columns:62px 1fr;font-size:22.5px;line-height:1.5;padding:12.5px 0;border-bottom:1px solid var(--line)}
+.source-list{display:contents}
+.source{display:grid;grid-template-columns:62px 1fr;font-size:var(--source-size);line-height:var(--source-line)}
+.monthly .fill .source-list>.air{flex:0 1 26px;min-height:13px}
+.monthly .fill .source-list>.air:first-child{flex-basis:13px;min-height:7px}
+.monthly .fill .source-list+.air{flex-basis:44px;min-height:24px}
+.source-list+.air:before{top:12px}
 .source-list b{color:var(--second-text)}
 .source-list span{min-width:0;overflow-wrap:anywhere}
-.reading{background:var(--dark);color:var(--on-dark);padding:36px 44px;margin-top:44px;font-size:22px;line-height:1.8}
+.reading{background:var(--dark);color:var(--on-dark);padding:36px 44px;font-size:var(--reading-size);line-height:var(--reading-line)}
 .reading b{font-size:26px}
 
 /* 화면에서 종이보다 좁으면 흐르는 보기 — 인쇄에는 걸리지 않는다 */
@@ -213,7 +234,9 @@ sup,.lane,.caption,.tag{font-size:12px}
 .monthly .strip{height:36vw}
 .monthly .cover h1{font-size:min(10vw,72px)}
 .monthly h2,.monthly .deep-title{font-size:30px}
-.monthly .row{padding:18px 0}
+.monthly .fill{display:block}
+.monthly .fill .air{height:32px}
+.monthly .fill .source-list .air{height:14px}
 .monthly .row h3{font-size:19px}
 .monthly .row p,.lead,.day,.none,.news p,.asides p,.part,.monthly .dark .told{font-size:16px;line-height:1.7}
 .monthly .big .se,.monthly .big.less .se{font-size:52px;letter-spacing:-2px}
@@ -221,25 +244,25 @@ sup,.lane,.caption,.tag{font-size:12px}
 .monthly .big .unit{font-size:18px}
 .lead,.deep-title+.lead{margin:14px 0 22px}
 .name,.stage .name,.asides .name,.proposal .name,.news>b{font-size:18px;letter-spacing:0}
-.week,.week:nth-child(5){display:block;min-height:0;border-top:1px solid var(--line);padding:16px 0}
+.week{display:block;border-top:1px solid var(--line);padding:16px 0}
 .when{display:flex;align-items:baseline;gap:10px;margin-bottom:8px}
 .when .se{font-size:24px}
-.range,.stage .note,.source-list>div,.reading,.monthly .notes,.monthly .condition{font-size:14px}
+.range,.stage .note,.source,.reading,.monthly .notes,.monthly .condition{font-size:14px}
 .dot{display:none}
 .days{padding:0}
-.day{grid-template-columns:52px 1fr;margin-bottom:6px}
+.odd>.stage:last-child .cases{display:block}
+.day,.other .day{grid-template-columns:52px 1fr;margin-bottom:6px}
 .stages,.asides,.group{grid-template-columns:1fr;gap:16px}
-.stage{min-height:0;padding:18px}
+.stage{padding:18px}
 .stage .number,.proposal .number{font-size:36px}
 .case{font-size:15px}
 .figure svg{width:100%;margin-bottom:32px}
 .dark,.reading{padding:22px 18px}
 .asides{margin-top:32px}
-.group{padding:20px 0 8px}
 .monthly .field{font-size:16px}
 .proposal{padding:18px;grid-template-columns:32px 1fr;gap:10px}
 .part{grid-template-columns:1fr}
-.source-list>div{grid-template-columns:44px 1fr}
+.source{grid-template-columns:44px 1fr;line-height:1.6}
 .reading b{font-size:17px}
 }
 /* 휴대전화: 도해의 작은 글이 13px 아래로 줄지 않게 하고 옆으로 밀어 본다 */

@@ -13,6 +13,7 @@ from rra.domain.models.periodical_content import DeepArticle, Sentence
 from rra.domain.rules import periodical_layout as layout
 from rra.domain.rules import periodical_month as month
 from rra.domain.rules import periodical_month_parts as parts
+from tests import periodical_full_month as full
 from tests import periodicals as T
 from tests.periodical_sample import month as month_content
 
@@ -182,3 +183,18 @@ def test_a_swapped_name_in_a_monthly_drawing_is_told():
     wrong = {"n1": "가상 노선은 24%, 지어낸 구간은 48%였다."}
     assert not any("도해" in t for t in _doubts(made, right))
     assert sum("도해" in t for t in _doubts(made, wrong)) == 2
+
+
+async def test_room_left_after_cutting_is_filled_again():
+    """사례 한 줄은 글 한 문장보다 크다 — 상자를 줄이고 남은 자리에 앞서 던 문장이 돌아온다."""
+
+    async def measure(i):
+        deep = i.content.deep
+        a, b, c, d = (len(s.cases) for s in deep.stages)
+        high = 45 * len(deep.body) + 70 * (max(a, b) + max(c, d))
+        over = [Overflow(slot="page.4", by_px=high - 435)] if high > 435 else []
+        return Printed(pdf=b"", overflows=tuple(over))
+
+    done, told = await service.fitted(full.issue(), measure)
+    assert [len(s.cases) for s in done.content.deep.stages] == [2, 2, 2, 2]
+    assert len(done.content.deep.body) == 3 and "심층 주제 글 1문장" in " ".join(told)

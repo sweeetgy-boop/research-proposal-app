@@ -94,6 +94,7 @@ class DayLine(_Model):
     day: date | None = None  # 발행일. 달까지만 아는 자료는 비운다
     text: Sentence = Field(default_factory=Sentence)
     strong: bool = False  # 중요한 소식 — 굵게
+    happened: bool = False  # day 가 발행일이 아니라 자료에 적힌 그 일이 일어난 날이다
 
 
 class WeekRow(_Model):

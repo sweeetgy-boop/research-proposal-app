@@ -570,3 +570,42 @@ async def test_the_counts_for_measuring():
     n = c.counts
     assert (n.asked, n.different, n.rewritten, n.dropped, n.unknown) == (3, 2, 1, 1, 0)
     assert (n.packs, n.distrusted) == (2, 0) and n.usd == pytest.approx(0.06)
+
+
+class Loose(FakePeriodicalWriter):
+    """첫 문장이 앞말을 받거나 본문이 빈 월간호를 쓴다."""
+
+    async def write(self, request, *, spending):
+        got = await super().write(request, spending=spending)
+        row, *rest = got.news
+        first = row.body[0]
+        row = row.model_copy(
+            update={"body": [first.model_copy(update={"text": f"또한 {first.text}"})]}
+        )
+        notes = [n.model_copy(update={"body": []}) for n in got.deep.notes]
+        deep = got.deep.model_copy(update={"notes": notes})
+        return got.model_copy(update={"news": [row, *rest], "deep": deep})
+
+
+class Leaning(FakePeriodicalWriter):
+    """둘째 문장이 첫 문장을 받는 소식."""
+
+    async def write(self, request, *, spending):
+        got = await super().write(request, spending=spending)
+        row, *rest = got.news
+        first = row.body[0]
+        more = first.model_copy(update={"text": f"또한 이번에 {first.text}"})
+        bad = first.model_copy(update={"text": f"모든 {first.text}"})
+        return got.model_copy(
+            update={"news": [row.model_copy(update={"body": [bad, more]}), *rest]}
+        )
+
+
+@pytest.mark.parametrize("writer", [Loose(), Leaning()])
+async def test_a_month_polished_after_writing_has_nothing_left_to_compare(writer):
+    d = on_desk(Compare(["모든"]), writer=writer)
+    i = await ready(d, "monthly")
+    assert i.content.news and not i.content.news[0].body[0].text.startswith("또한")
+    assert all(n.body for n in i.content.deep.notes)
+    _, left = d.compared(i)
+    assert left == 1  # 표지만

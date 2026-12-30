@@ -70,3 +70,15 @@ def in_korean(text: str) -> str:
     while (done := _JP_AFTER.sub(lambda m: names[m[1]], out)) != out:  # "7万人" 은 두 번
         out = done
     return out
+
+
+# 뒤에 글자가 이어지면 단위가 아니다 ("3 members")
+_APART = re.compile(
+    r"(?<=\d) +(?=(?:%p?|％|℃|°C|㎞|㎡|㎜|km/h|km|mm|cm|m/s|m|kg|kWh|MWh|GWh|kW|MW|GW|kV|kHz|MHz"
+    r"|GHz|Hz|dB|kN|MPa|ms)(?![A-Za-z²³]))"
+)
+
+
+def tight_units(text: str) -> str:
+    """기호로 적는 단위는 수에 붙인다 — "3.7 %" 와 "3.7%" 가 한 호에 섞이지 않게."""
+    return _APART.sub("", text)

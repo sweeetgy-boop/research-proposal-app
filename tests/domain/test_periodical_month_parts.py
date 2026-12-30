@@ -149,8 +149,8 @@ def test_every_page_of_a_month_can_be_made_shorter():
         assert (steps > 0) == (n != 8), n  # 소식이 모두 다른 글에도 쓰여 출처는 줄지 않는다
         assert all(parts.written(content).values()), n
         assert bool(fit.lowered(whole, content)) == (steps > 0)
-        assert fit.restored(whole, content, slots, slots) == whole
-        assert fit.restored(whole, content, slots, []) == content
+        assert (fit.restored(whole, content, slots) == whole) == (n != 8 or not steps)
+        assert fit.restored(whole, content, []) == content
     assert fit.lighter(whole, over("deep.diagram1", "cover.title")) is None
 
 
@@ -193,3 +193,10 @@ def test_the_weekly_checks_read_the_monthly_pages_too():
     assert ("한 달의 흐름", line.text.text) in periodical_plans.missing(whole, read)
     assert ("심층 주제", "250건", "2011~2014년") in periodical_spans.missing(whole, read)
     assert [w for w, _ in periodical_relations.unattributed(whole, read)] == ["심층 주제"]
+
+
+def test_topics_with_numbers_to_put_side_by_side_come_first():
+    said = ("가상 역을 고쳤다.", "가상 문은 20%, 창은 30%, 벽은 4%다.", "길은 20분, 창은 30분이다.")
+    items = {f"n{n}": item(n, text) for n, text in enumerate(said, 1)}
+    plan = MonthPlan(topics=[pick("d1", "n1"), pick("d2", "n3"), pick("d3", "n2")])
+    assert [t.id for t in parts.numbers_first(plan, items).topics] == ["d3", "d2", "d1"]

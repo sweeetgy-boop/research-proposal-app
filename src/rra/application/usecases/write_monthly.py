@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from rra.application.ports.llm_cost import LLMCostMeterPort
@@ -33,13 +33,15 @@ from rra.domain.models.periodical_content import (
     Sentence,
     WeekRow,
 )
-from rra.domain.models.periodical_diagram import BeforeAfter, Diagram
+from rra.domain.models.periodical_diagram import Bars, BeforeAfter, Diagram
 from rra.domain.models.periodical_settings import PeriodicalSettings
 from rra.domain.rules import periodical_answers as answers
 from rra.domain.rules import periodical_fit as fit
+from rra.domain.rules import periodical_month as month
 from rra.domain.rules import periodical_month_answers as month_answers
 from rra.domain.rules import periodical_month_parts as parts
 from rra.domain.rules import periodical_period as periods
+from rra.domain.rules import periodical_plans as plans
 from rra.domain.rules import periodical_prompts as prompts
 from rra.domain.rules import periodical_spans as spans
 from rra.domain.rules import periodical_text as texts
@@ -53,7 +55,17 @@ TOPIC_LEFT_OUT = (
 )
 MISSED_ROWS = "빠진 줄이 있다: {names}. 빠뜨리지 않는다."
 NO_LIMIT = "한계나 반대되는 결과를 말한 소식이 있어 보인다. 있으면 notes 하나를 그것으로 쓴다."
+FEWER_ITEMS = "출처가 한 쪽에 들도록 고른 소식 {all}건 가운데 {n}건으로 썼습니다."
+LONG = "{name} 의 {what}: {n}자다. {most}자까지로 줄여 다시 쓴다."
+NOT_NOUN = "흐름표의 줄은 명사로 끝낸다(‘… 개통’, ‘… 계획 발표’): “{said}”"
+UNEVEN = "흐름표에서는 앞으로의 일인데 끝난 일로 썼다: “{said}”"
+NO_BODY = (
+    "짧은 글 ‘{title}’ 의 본문이 자료로 확인되지 않아 빠진다. 그 소식에 있는 말로만 다시 쓴다."
+)
+MORE_BARS = "bars 의 막대가 {n}개뿐이다. [견줄 수] 의 수를 모두 막대로 그린다."
 NO_STAGES = "상자가 없다. 소식이 말한 갈래로 나눈다."
+
+LEAD_CHARS, WORK_CHARS, USE_CHARS = 90, 75, 45  # 견본의 줄 수 — 넘으면 한 번 줄여 달라고 한다
 
 
 @dataclass(frozen=True)
@@ -142,7 +154,15 @@ class WriteMonthly(WritePeriodical):
         glance, has_topic = parts.glance(plan, self._cfg.monthly.highlights)
         if not has_topic:
             request.tell(TOPIC_LEFT_OUT)
-        base = texts.ground(request.items, self._cfg, request.texts)
+        own = self._cfg.monthly
+        front = [i for s in glance for i in s.items]
+        kept = parts.within_sources(
+            request.items, request.period, front, topic.items, own.news_per_field, own.sources
+        )
+        if len(kept) < len(request.items):
+            request.tell(FEWER_ITEMS.format(all=len(request.items), n=len(kept)))
+        request, items = replace(request, items=kept), {i.id: i for i in kept}
+        base = texts.ground(kept, self._cfg, request.texts)
         return _Month(request, spending, base, items, glance, topic)
 
     async def _part(
@@ -169,6 +189,7 @@ class WriteMonthly(WritePeriodical):
         said = [
             f"[호] {periods.label(m.request.period)}",
             f"[조건 말] {prompts.condition_list(cfg)}",
+            *self._today(m.request),
             *head,
         ]
         return await self._ask(
@@ -179,6 +200,18 @@ class WriteMonthly(WritePeriodical):
             m.spending,
             look,
         )
+
+    @staticmethod
+    def _today(request: WriteRequest) -> list[str]:
+        """달이 끝나기 전에 만드는 초안 — 아직 일어나지 않은 일을 끝난 일로 쓰지 않게."""
+        if request.today is None or request.today > request.period.end:
+            return []
+        return [f"[쓰는 날] {request.today.isoformat()} — 이 날 뒤의 일은 아직 일어나지 않았다"]
+
+    @staticmethod
+    def _long(name: str, what: str, said: str, most: int) -> list[str]:
+        n = len(said)
+        return [LONG.format(name=name, what=what, n=n, most=most)] if n > most else []
 
     def _lost(self, m: _Month, made: dict[str, object]) -> list[str]:
         """수에서 빠뜨린 조건과 집계 기간."""
@@ -197,7 +230,7 @@ class WriteMonthly(WritePeriodical):
 
     # ── 2쪽 ──────────────────────────────────────────────
     async def _glance(self, m: _Month) -> dict[str, object]:
-        chars = self._cfg.text.highlight_chars
+        chars, wide = self._cfg.monthly.highlight_chars, self._cfg.monthly.title_chars
         rows = "\n".join(
             f"- {s.id}: {escape_untrusted(s.title)} ({', '.join(s.items)})" for s in m.glance
         )
@@ -211,11 +244,15 @@ class WriteMonthly(WritePeriodical):
             have = {h.id for h in made["highlights"]}
             gone = [s.id for s in m.glance if s.id not in have]
             told = [MISSED_ROWS.format(names=", ".join(gone))] if gone else []
+            for h in made["highlights"]:
+                told += self._long(h.id, "제목", h.title.text, wide)
+                told += self._long(h.id, "본문", " ".join(s.text for s in h.body), chars)
             return told + self._lost(m, made)
 
         head = [
             self._sentence_chars(
-                f"낱말 {self._cfg.text.word_chars}자까지, 본문은 합쳐 {chars}자까지"
+                f"낱말 {self._cfg.text.word_chars}자까지, 제목 {wide}자까지, "
+                f"본문은 합쳐 {chars}자까지"
             ),
             f"[고른 핵심]\n{rows}",
         ]
@@ -234,11 +271,11 @@ class WriteMonthly(WritePeriodical):
         row = said or Highlight(id="h1", figure=answers.figure({}, m.items, items[0].id))
         done, _ = texts.checked(MonthlyContent(highlights=[row]), m.base, self._cfg)
         kept = next(iter(done.highlights), row.model_copy(update={"title": Sentence(), "body": []}))
-        title = (
-            kept.title
-            if kept.title.text
-            else self._first([Sentence(text=pick.title, sources=pick.items)], m.base)
-        )
+        # 두 줄이 될 제목은 고른 핵심의 제목이 더 짧을 때만 바꾼다
+        given = self._first([Sentence(text=pick.title, sources=pick.items)], m.base)
+        long = len(kept.title.text) > self._cfg.monthly.title_chars
+        shorter = given.text and len(given.text) < len(kept.title.text)
+        title = given if not kept.title.text or (long and shorter) else kept.title
         body = (
             kept.body
             or [
@@ -282,12 +319,18 @@ class WriteMonthly(WritePeriodical):
             got = {w.start: w.lines for w in made["flow"].weeks}
             gone = [w for w, (week, rows) in weeks.items() if rows and not got[week.start]]
             told = [MISSED_ROWS.format(names=", ".join(gone))] if gone else []
+            lines = [x.text.text for rows in got.values() for x in rows]
+            told += [NOT_NOUN.format(said=x) for x in lines if plans.ends_as_verb(x)]
+            told += self._long(
+                "lead", "글", " ".join(s.text for s in made["flow"].lead), LEAD_CHARS
+            )
+            told += [UNEVEN.format(said=x) for _, x in plans.uneven(MonthlyContent(**made))]
             return told + self._lost(m, made)
 
         head = [
-            self._sentence_chars("흐름표의 한 줄은 45자까지"),
+            self._sentence_chars(f"lead 는 합쳐 {LEAD_CHARS}자까지, 흐름표의 한 줄은 45자까지"),
             f"[주마다 줄 수] {own.week_lines}",
-            f"[굵은 줄] {len(weeks)}",
+            f"[굵은 줄] {own.strong_lines}",
             f"[주마다의 소식]\n{listed}",
         ]
         made = await self._part(m, self._prompts.flow, head, shown, read, look, brief=True)
@@ -295,23 +338,49 @@ class WriteMonthly(WritePeriodical):
         lines = {
             week.start: self._week_lines(got[week.start], rows, m) for week, rows in weeks.values()
         }
-        return {"flow": flow(made["flow"].lead, lines)}
+        lead = fit.short_body(made["flow"].lead, LEAD_CHARS)
+        return {"flow": flow(lead, self._few_strong(lines, m))}
 
     def _week_lines(
         self, said: Sequence[DayLine], items: Sequence[NewsItem], m: _Month
     ) -> list[DayLine]:
         """검사에 남는 줄을 날짜 차례로. 소식이 있는 주가 비면 저장된 제목이나 요약으로 한 줄 —
         "확인된 소식 없음" 이라고 찍히지 않게."""
-        kept = [x for x in said if self._passes(x.text.text, x.text.sources, m.base)]
+        kept = [
+            self._dated(x, m) for x in said if self._passes(x.text.text, x.text.sources, m.base)
+        ]
         if not kept:
             first = sorted(items, key=lambda i: i.id not in m.front)
             stored = (s for i in first for s in (_as_summarized(i).title, *_as_summarized(i).body))
             text = self._first(stored, m.base)
             kept = [DayLine(text=text)] if text.text else []
         kept = sorted(kept, key=lambda x: not x.strong)[: self._cfg.monthly.week_lines]
-        strong = next((x for x in kept if x.strong), None)
-        kept = [x.model_copy(update={"strong": x is strong}) for x in kept]
-        return sorted(kept, key=lambda x: m.items[x.text.sources[0]].published.value)
+        return sorted(kept, key=lambda x: x.day or m.items[x.text.sources[0]].published.value)
+
+    @staticmethod
+    def _dated(line: DayLine, m: _Month) -> DayLine:
+        """그 일이 일어난 날은 그 소식의 글에 적힌 것만 — 아니면 앱이 발행일을 적는다."""
+        read = "\n".join(m.request.texts.get(i, "") for i in line.text.sources)
+        if line.day and line.happened and month.names_day(read, line.day):
+            return line
+        return line.model_copy(update={"day": None, "happened": False})
+
+    def _few_strong(
+        self, weeks: Mapping[Any, list[DayLine]], m: _Month
+    ) -> dict[Any, list[DayLine]]:
+        """굵은 줄은 온 달에 몇 개만 — 심층 주제와 핵심에 오른 소식의 것부터, 한 주에 하나."""
+        order = [*m.topic.items, *m.front]
+
+        def rank(line: DayLine) -> int:
+            return min((order.index(i) for i in line.text.sources if i in order), default=999)
+
+        firsts = [min(rows, key=rank) for rows in (
+            [x for x in lines if x.strong] for lines in weeks.values()) if rows]  # fmt: skip
+        kept = sorted(firsts, key=rank)[: self._cfg.monthly.strong_lines]
+        return {
+            week: [x.model_copy(update={"strong": any(x is k for k in kept)}) for x in lines]
+            for week, lines in weeks.items()
+        }
 
     # ── 4·5쪽 ────────────────────────────────────────────
     def _deep_items(self, m: _Month) -> list[NewsItem]:
@@ -379,6 +448,19 @@ class WriteMonthly(WritePeriodical):
 
         def look(made: dict[str, object]) -> list[str]:
             told = [] if made["diagrams"] else [NO_DRAWING]
+            most = max((len(r[2]) for r in rows), default=0)
+            told += [
+                MORE_BARS.format(n=len(d.bars))
+                for d in made["diagrams"]
+                if isinstance(d, Bars) and len(d.bars) < 3 <= most
+            ]
+            made_only = MonthlyContent(deep=DeepArticle(notes=made["notes"]))
+            left, _ = texts.checked(made_only, m.base, cfg)
+            told += [
+                NO_BODY.format(title=n.title.text)
+                for n in made["notes"]
+                if not any(x.id == n.id and x.body for x in left.deep.notes)
+            ]
             if limits and not any(n.limit for n in (made["dark"], *made["notes"])):
                 told.append(NO_LIMIT)
             return told + self._lost(m, {"deep": DeepArticle(**made)})
@@ -396,16 +478,23 @@ class WriteMonthly(WritePeriodical):
         return made | {"diagrams": self._drawings(drew, m.base)}
 
     def _drawings(self, found: Sequence[Diagram], base: texts.Ground) -> list[Diagram]:
-        """검사를 지난 것에서 밝은 바탕에 놓을 하나와 어두운 상자의 전후 비교 하나."""
+        """검사를 지난 것에서 밝은 바탕에 놓을 하나와 어두운 상자의 전후 비교 하나. 어두운 상자는
+        견준 두 값이 있을 때만 쓴다 — 없으면 밝은 바탕에 다른 틀을 하나 더."""
         fits = [d for d in found if texts.ai_diagram(d, base, self._cfg)]
         light = [d for d in fits if not isinstance(d, BeforeAfter)]
-        dark = [d for d in fits if isinstance(d, BeforeAfter)]
-        best = [min(rows, key=answers.plainness) for rows in (light, dark) if rows]
+        light.sort(key=lambda d: (answers.plainness(d), -len(d.bars) if isinstance(d, Bars) else 0))
+        sides = [d for d in fits if isinstance(d, BeforeAfter)]
+        dark = [d for d in sides if answers.plainness(d) == 0]
+        if dark:
+            best = [*light[:1], *dark[:1]]
+        else:
+            other = [d for d in light[1:] if d.kind != light[0].kind]
+            best = [*light[:1], *other[:1]] or sides[:1]
         return best[: self._cfg.monthly.diagrams]
 
     # ── 6·7쪽 ────────────────────────────────────────────
     async def _news(self, m: _Month) -> dict[str, object]:
-        chars = self._cfg.text.news_chars
+        chars = self._cfg.monthly.news_chars
         deep = [i for i in m.topic.items if i in m.items]
         per_field = self._cfg.monthly.news_per_field
         items = parts.news_items(m.request.items, m.front, deep, per_field)
@@ -431,7 +520,7 @@ class WriteMonthly(WritePeriodical):
         }
 
     async def _ideas(self, m: _Month) -> dict[str, object]:
-        most = self._cfg.monthly.proposals
+        most, chars = self._cfg.monthly.proposals, self._cfg.monthly.basis_chars
         ids = dict.fromkeys([*m.topic.items, *m.front])
 
         def read(said: Mapping[str, Any]) -> dict[str, object] | None:
@@ -442,8 +531,23 @@ class WriteMonthly(WritePeriodical):
             return {"insights": insights, "proposals": found[:most]}
 
         def look(made: dict[str, object]) -> list[str]:
-            return self._lost(m, made)
+            told = []
+            for p in made["proposals"]:
+                told += self._long(p.id, "근거", " ".join(s.text for s in p.basis), chars)
+                told += self._long(p.id, "할 일", p.work, WORK_CHARS)
+                told += self._long(p.id, "쓰임", p.use, USE_CHARS)
+            return told + self._lost(m, made)
 
-        head = [self._sentence_chars("할 일과 쓰임은 저마다 120자까지"), f"[제안 수] {most}"]
+        head = [
+            self._sentence_chars(
+                f"근거는 합쳐 {chars}자까지, 할 일은 {WORK_CHARS}자까지, 쓰임은 {USE_CHARS}자까지"
+            ),
+            f"[제안 수] {most}",
+        ]
         items = [m.items[i] for i in ids]
-        return await self._part(m, self._prompts.ideas, head, items, read, look)
+        made = await self._part(m, self._prompts.ideas, head, items, read, look)
+        proposals = [
+            p.model_copy(update={"basis": fit.short_body(p.basis, chars)})
+            for p in made["proposals"]
+        ]
+        return made | {"proposals": proposals}

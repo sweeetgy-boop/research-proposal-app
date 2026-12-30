@@ -96,9 +96,10 @@ def chosen(rows: Sequence[Row], n: int, cfg: PeriodicalSettings, *, capped: bool
 
 
 def to_summarize(
-    found: Sequence[Chosen], fresh: Sequence[int], cfg: PeriodicalSettings
+    found: Sequence[Chosen], fresh: Sequence[int], cfg: PeriodicalSettings, most: int = 0
 ) -> list[int]:
-    """`fresh` 가운데 요약할 것 — 나머지는 제목과 링크만 보이고, 고르면 글을 쓸 때 요약한다."""
+    """`fresh` 가운데 요약할 것 `most` 건(0 이면 find.summarize) — 나머지는 제목과 링크만
+    보이고, 고르면 글을 쓸 때 요약한다."""
     rows = [
         Row(
             lane=c.item.lane,
@@ -112,7 +113,7 @@ def to_summarize(
         if c.item.text.strip()
     ]
     have = [i for i in fresh if found[i].item.text.strip()]
-    return sorted(have[i] for i in chosen(rows, cfg.find.summarize, cfg, capped=False))
+    return sorted(have[i] for i in chosen(rows, most or cfg.find.summarize, cfg, capped=False))
 
 
 def default_picks(items: Sequence[NewsItem], cfg: PeriodicalSettings) -> list[str]:

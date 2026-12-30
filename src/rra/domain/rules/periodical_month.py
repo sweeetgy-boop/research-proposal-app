@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Collection, Mapping, Sequence
 from datetime import date
 
@@ -125,9 +126,13 @@ def add_lanes(a: Sequence[LaneResult], b: Sequence[LaneResult]) -> list[LaneResu
 
 
 def with_weeks(
-    content: MonthlyContent, issue: Issue, items: Mapping[str, NewsItem]
+    content: MonthlyContent,
+    issue: Issue,
+    items: Mapping[str, NewsItem],
+    known: Collection[tuple[date, str]] = (),
 ) -> MonthlyContent:
-    """흐름표의 주·주간호 번호·날짜는 앱이 적는다 — 글을 쓴 쪽이 적어 온 것은 쓰지 않는다. 그 주의
+    """흐름표의 주·주간호 번호·날짜는 앱이 적는다 — 글을 쓴 쪽이 적어 온 것은 쓰지 않는다. 날짜는
+    발행일이고, 그 일이 일어난 날은 자료에서 확인한 것(`known` — `event_days`)만 쓴다. 그 주의
     소식이 아닌 줄은 뺀다(사람이 고친 글은 그 전에 `misplaced` 로 거절한다)."""
     numbers = {m.issue: m.number for m in issue.made_from}
     rows = {w.start: w for w in content.flow.weeks}
@@ -141,13 +146,50 @@ def with_weeks(
                 end=week.end,
                 issue=f"제{number}호" if number else "",
                 lines=[
-                    x.model_copy(update={"day": _day(x, week, items)})
+                    x.model_copy(update=_dated(x, week, items, known))
                     for x in (row.lines if row else ())
                     if not _elsewhere(x, week, items)
                 ],
             )
         )
     return content.model_copy(update={"flow": content.flow.model_copy(update={"weeks": weeks})})
+
+
+def event_days(content: object) -> set[tuple[date, str]]:
+    """자료에서 확인한 "그 일이 일어난 날" — (날, 소식)."""
+    if not isinstance(content, MonthlyContent):
+        return set()
+    lines = [x for w in content.flow.weeks for x in w.lines if x.happened and x.day]
+    return {(x.day, i) for x in lines for i in x.text.sources}
+
+
+def _dated(
+    line: DayLine,
+    week: Period,
+    items: Mapping[str, NewsItem],
+    known: Collection[tuple[date, str]],
+) -> dict[str, object]:
+    own = line.happened and any((line.day, i) in known for i in line.text.sources)
+    if own and week.start <= line.day <= week.end:
+        return {}
+    return {"day": _day(line, week, items), "happened": False}
+
+
+_MONTHS = ("january", "february", "march", "april", "may", "june", "july", "august", "september",
+           "october", "november", "december")  # fmt: skip
+
+
+def names_day(text: str, day: date) -> bool:
+    """자료가 이 날을 적었는가 — "1월 14일"·"2031. 1. 14."·"14 January". 해를 적었으면 그 해라야."""
+    y, m, d = day.year, day.month, day.day
+    name = rf"{_MONTHS[m - 1][:3]}(?:{_MONTHS[m - 1][3:]})?\.?"
+    pattern = (
+        rf"(?:(\d{{4}})년\s*)?(?<!\d){m}월\s*{d}일(?!간|\s?동안)"
+        rf"|(?<!\d)(\d{{4}})\s?[.\-/]\s?0?{m}\s?[.\-/]\s?0?{d}(?!\d)"
+        rf"|\b{name}\s+{d}(?!\d)(?:,?\s+(\d{{4}}))?|(?<!\d){d}\s+{name}(?:\s+(\d{{4}}))?"
+    )
+    found = re.finditer(pattern, text, re.IGNORECASE)
+    return any(all(year in (None, str(y)) for year in f.groups()) for f in found)
 
 
 def _days(line: DayLine, items: Mapping[str, NewsItem]) -> list[date]:

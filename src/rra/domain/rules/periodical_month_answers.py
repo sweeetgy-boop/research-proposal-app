@@ -35,6 +35,13 @@ def highlights(value: Any, chosen: Sequence[Suggestion], items: Items) -> dict[s
     return out
 
 
+def _day(value: Any) -> date | None:
+    try:
+        return date.fromisoformat(answers.text(value, 10))
+    except ValueError:
+        return None
+
+
 def flow_lines(value: Any, weeks: Mapping[str, tuple[date, Items]]) -> dict[date, list[DayLine]]:
     """주의 월요일 → 줄들. `weeks` 는 주의 표식("w1") → (월요일, 그 주의 소식). 다른 주의 소식을
     적은 줄은 읽지 않는다."""
@@ -50,7 +57,11 @@ def flow_lines(value: Any, weeks: Mapping[str, tuple[date, Items]]) -> dict[date
             if item in own and item not in seen and said:
                 seen.add(item)
                 text = Sentence(text=said, sources=[item])
-                out[start].append(DayLine(text=text, strong=line.get("strong") is True))
+                day = _day(line.get("day"))
+                out[start].append(
+                    DayLine(text=text, strong=line.get("strong") is True, day=day,
+                            happened=day is not None)
+                )  # fmt: skip
     return out
 
 

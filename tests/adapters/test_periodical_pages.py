@@ -9,7 +9,7 @@ from rra.adapters.rendering._periodical_look import inks
 from rra.adapters.rendering._periodical_text import split_bold
 from rra.adapters.rendering.periodical_svg import to_png, to_svg
 from rra.application.ports.periodical_print import PeriodicalPagesPort, PrintFailed
-from rra.domain.models.periodical_content import Sentence
+from rra.domain.models.periodical_content import NoteBlock, Sentence
 from rra.domain.models.periodical_diagram import Bar, Bars, BeforeAfter, Measure, Side
 from rra.domain.rules.periodical_drawing import draw
 from tests.periodical_sample import (
@@ -107,8 +107,8 @@ def test_the_body_and_its_bold_words_are_escaped():
     lead.body = [Sentence(text=bad, sources=["n1"], bold=["굵은 <i>말</i>"])]
     page = body_of(PAGES.html(sheet(content=content(lead=lead)), picture()))
     assert (
-        "&lt;script&gt;a()&lt;/script&gt; &amp; <b>굵은 &lt;i&gt;말&lt;/i&gt;</b> 끝 <sup>[1]</sup>"
-        in page
+        "&lt;script&gt;a()&lt;/script&gt; &amp; <b>굵은 &lt;i&gt;말&lt;/i&gt;</b>"
+        " 끝\u00a0<sup>[1]</sup>" in page
     )
     assert "<script" not in page and "<i>" not in page
 
@@ -133,9 +133,9 @@ def test_a_source_of_the_title_or_the_number_is_never_lost():
     lead.figure.item = "n2"
     page = body_of(PAGES.html(
         sheet(content=content(news=rows, highlights=top, lead=lead)), picture()))  # fmt: skip
-    assert "<h3>가상 열차 소식</h3><p> <sup>[1]</sup></p>" in page
-    assert "거리다. <sup>[2]</sup> <sup>[1]</sup>" in page
-    assert "<p> <sup>[2]</sup></p></div>" in page.split('data-slot="lead.figure"')[1]
+    assert "<h3>가상 열차 소식</h3><p>\u00a0<sup>[1]</sup></p>" in page
+    assert "거리다.\u00a0<sup>[2]</sup>\u00a0<sup>[1]</sup>" in page
+    assert "<p>\u00a0<sup>[2]</sup></p></div>" in page.split('data-slot="lead.figure"')[1]
 
 
 def test_colours_come_only_from_the_chosen_palette():
@@ -209,7 +209,7 @@ def test_the_month_has_eight_pages_and_the_named_slots(monthly):
 def test_the_flow_names_weeks_by_their_thursday_and_other_months_days(monthly):
     weeks = re.findall(r'<div class="se">(\d)주</div>', monthly)
     assert weeks == ["1", "2", "3", "4", "5"]
-    assert "<b>12/30</b>" in monthly and "<b>1일</b>" in monthly  # 앞 달의 날은 달까지
+    assert "<b>12월 30일</b>" in monthly and "<b>1일</b>" in monthly  # 앞 달의 날은 달까지
     assert "12. 30.~1. 5." in monthly
 
 
@@ -242,3 +242,12 @@ def test_a_week_without_news_says_so(monthly):
 def test_an_empty_month_is_still_eight_pages():
     empty = body_of(PAGES.html(month_sheet(type(month())(), sources=[], notes=[]), picture()))
     assert empty.count('<section class="p') == 8 and 'class="dark box"' not in empty
+
+
+def test_a_month_without_a_dark_piece_or_notes_draws_no_empty_box():
+    made = month()
+    made.deep.dark, made.deep.notes = NoteBlock(id="dark"), []
+    made.deep.diagrams = made.deep.diagrams[:1]
+    page = body_of(PAGES.html(month_sheet(made), picture()))
+    back = page.split('data-page="5"')[1].split('data-page="6"')[0]
+    assert 'data-slot="deep.dark"' not in back and "<h3></h3>" not in back

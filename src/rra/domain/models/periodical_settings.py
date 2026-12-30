@@ -141,6 +141,15 @@ class MonthlySettings(_KindSettings):
     notes: int = Field(default=2, ge=0, le=6)
     proposals: int = Field(default=3, ge=1, le=10)
     week_lines: int = Field(default=3, ge=1, le=10)  # 흐름표 한 주의 줄
+    strong_lines: int = Field(default=2, ge=0, le=10)  # 흐름표에서 굵게 찍는 줄 — 온 달에
+    title_chars: int = Field(default=24, ge=10, le=60)  # 핵심의 제목 — 한 줄
+    highlight_chars: int = Field(default=68, ge=30, le=300)  # 핵심의 본문 — 두 줄
+    news_chars: int = Field(default=80, ge=30, le=300)  # 분야별 소식의 본문 — 두 줄
+    basis_chars: int = Field(default=80, ge=30, le=300)  # 과제 제안의 근거 — 두 줄
+    # 한 호의 출처 — 넘으면 글을 쓰기 전에 추린다. 마지막 쪽에 "읽기 전에" 와 함께 드는 수
+    sources: int = Field(default=20, ge=5, le=60)
+    # 새로 찾는 주마다 요약하는 건수. 0 이면 find.summarize
+    summarize: int = Field(default=0, ge=0, le=300)
     news_per_field: int = Field(default=2, ge=1, le=10)  # 분야별 소식 — 분야마다
     deep_items: int = Field(default=8, ge=1, le=40)  # 심층 주제를 쓸 때 보이는 소식
     deep_chars: int = Field(default=5000, ge=500, le=40_000)  # 그때 소식 하나의 글

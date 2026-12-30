@@ -1,4 +1,4 @@
-/** 만든 파일 — 고치지 않는다. `npm run gen:periodicals` (scripts/periodical_schema.py) · 명세 2c000538f9450a7f */
+/** 만든 파일 — 고치지 않는다. `npm run gen:periodicals` (scripts/periodical_schema.py) · 명세 fe3412b02e9d92af */
 export type paths = Record<string, never>;
 export type webhooks = Record<string, never>;
 export interface components {
@@ -112,6 +112,8 @@ export interface components {
         DayLine: {
             /** @default null */
             day?: string | null;
+            /** @default false */
+            happened?: boolean;
             /** @default false */
             strong?: boolean;
             text?: components["schemas"]["Sentence"];
