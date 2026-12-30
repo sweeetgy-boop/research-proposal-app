@@ -22,8 +22,9 @@ from rra.domain.models.periodical import (
 )
 from rra.domain.models.periodical_settings import PeriodicalSettings
 from rra.domain.rules import periodical_period as periods
-from rra.domain.rules.invented_claims import person_names
-from rra.domain.rules.periodical_numbers import MAX_FACTS, facts_in
+from rra.domain.rules.invented_claims import org_names
+from rra.domain.rules.periodical_names import boasts, people
+from rra.domain.rules.periodical_numbers import facts_in, unknown_numbers
 
 MIN_TITLE = 8  # 이보다 짧은 제목("인사 발령")은 같아도 같은 소식이라 하지 않는다
 MAX_ALSO = 20
@@ -32,6 +33,7 @@ MIN_BODY = 200  # 글로 견줄 때의 가장 짧은 글
 SAME_BODY = 0.8  # 짧은 쪽 글의 이만큼이 다른 쪽에도 있으면 같은 글
 _SHINGLE = 8
 _LOOSE = re.compile(r"[\W_]+")
+_DOI = re.compile(r"\b10\.\d{4,9}/[^\s?#]+")
 _LINK = re.compile(r"https?://(?:www\.)?([^/?#\s]+)([^?#\s]*)(\?[^#\s]*)?(?:#\S*)?", re.IGNORECASE)
 
 
@@ -45,9 +47,19 @@ class Chosen:
 
 
 def link_key(url: str) -> str:
-    """견줄 때의 주소 — http/https, www, 끝의 빗금은 다르게 보지 않는다."""
+    """견줄 때의 주소 — http/https, www, 끝의 빗금은 다르게 보지 않는다. DOI(특허의 출원번호도 이
+    꼴로 온다)는 어느 곳을 거친 주소든 같다."""
     m = _LINK.fullmatch(url.strip())
-    return f"{m[1].lower()}{m[2].rstrip('/')}{m[3] or ''}" if m else ""
+    if m is None:
+        return ""
+    if doi := _DOI.search(m[2]):
+        return f"doi:{doi[0].rstrip('/').lower()}"
+    return f"{m[1].lower()}{m[2].rstrip('/')}{m[3] or ''}"
+
+
+def page_key(url: str) -> str:
+    """직접 넣은 기사의 주소 — 한 쪽에 기사가 여럿이면 #조각으로 나뉘므로 조각까지 견준다."""
+    return f"{link_key(url)}#{url.strip().partition('#')[2]}"
 
 
 def _title(title: str) -> str:
@@ -64,22 +76,60 @@ def _days_near(a: FoundItem | NewsItem, b: FoundItem | NewsItem, days: int) -> b
     return x is not None and y is not None and abs((x - y).days) <= days
 
 
-def same(a: FoundItem | NewsItem, b: FoundItem | NewsItem, days: int) -> bool:
-    if _links(a) & _links(b):
-        return True
-    title = _title(a.title)
-    return len(title) >= MIN_TITLE and title == _title(b.title) and _days_near(a, b, days)
+def entered_by_hand(item: FoundItem | NewsItem) -> bool:
+    return isinstance(item, NewsItem) and item.origin == "entered"
 
 
-def reprinted(a: FoundItem, b: FoundItem, days: int) -> bool:
-    """여러 부처가 함께 낸 보도자료 — 제목이 조금씩 다르다. 한 제목이 다른 제목에 통째로 들었고 수가
-    같거나, 글이 거의 같으면 한 소식이다. 한 기관이 한 곳에 잇달아 낸 글은 서로 다른 글로 본다."""
-    if (a.source, a.outlet) == (b.source, b.outlet) or not _days_near(a, b, days):
-        return False
-    short, long = sorted((_title(a.title), _title(b.title)), key=len)
-    if re.findall(r"\d+", short) != re.findall(r"\d+", long):
-        return False
-    return (len(short) >= MIN_NEAR and short in long) or _same_body(a.text, b.text)
+@dataclass(frozen=True)
+class Sameness:
+    """같은 소식인가. 논문과 특허는 번호(주소·DOI)로만 안다 — 제목이 같아도 다른 글일 수 있다.
+    직접 넣은 기사는 어느 것과도 같다고 하지 않는다: 다른 매체의 글에 그 출처가 붙지 않게."""
+
+    days: int
+    titled: frozenset[str]  # 제목으로도 견주는 갈래
+    turned: tuple[str, ...]
+
+    def same(self, a: FoundItem | NewsItem, b: FoundItem | NewsItem) -> bool:
+        if entered_by_hand(a) or entered_by_hand(b):
+            return False
+        return bool(_links(a) & _links(b)) or self.same_title(a, b)
+
+    def same_title(self, a: FoundItem | NewsItem, b: FoundItem | NewsItem) -> bool:
+        title = _title(a.title)
+        return (
+            {a.lane, b.lane} <= self.titled
+            and len(title) >= MIN_TITLE
+            and title == _title(b.title)
+            and _days_near(a, b, self.days)
+        )
+
+    def reprinted(self, a: FoundItem, b: FoundItem) -> bool:
+        """여러 부처가 함께 낸 보도자료 — 제목이 조금씩 다르다. 한 제목이 다른 제목에 통째로 들었고
+        수가 같거나, 글이 거의 같으면 한 소식이다. 한 기관이 한 곳에 잇달아 낸 글과, 한쪽 제목에만
+        "연기"·"철회" 같은 말이 있는 글은 서로 다른 글로 본다."""
+        if not {a.lane, b.lane} <= self.titled or not _days_near(a, b, self.days):
+            return False
+        if (a.source, a.outlet) == (b.source, b.outlet):
+            return False
+        short, long = sorted((_title(a.title), _title(b.title)), key=len)
+        if re.findall(r"\d+", short) != re.findall(r"\d+", long):
+            return False
+        if any((w in short) != (w in long) for w in self.turned):
+            return False
+        return (len(short) >= MIN_NEAR and short in long) or _same_body(a.text, b.text)
+
+
+def same_page(a: FoundItem | NewsItem, b: FoundItem | NewsItem) -> bool:
+    """주소가 같은 찾은 자료 — 전의 요약을 그대로 쓸 수 있다."""
+    return not entered_by_hand(a) and bool(link_key(a.url)) and link_key(a.url) == link_key(b.url)
+
+
+def sameness(cfg: PeriodicalSettings) -> Sameness:
+    return Sameness(
+        cfg.find.same_title_days,
+        frozenset(x.id for x in cfg.lanes if x.reprinted),
+        cfg.find.turned_words,
+    )
 
 
 def _same_body(a: str, b: str) -> bool:
@@ -108,7 +158,7 @@ def choose(
     """갈래마다 찾은 것에서 기간 안의 것만, 같은 소식은 하나로. 갈래 사이에 겹치면 설정에서 앞선
     갈래에 남긴다. 상한을 넘으면 분야 검색어에 많이 걸린 것부터, 한 자료원이 자리를 다 차지하지
     않게 자료원을 돌아가며 담는다."""
-    days, most = settings.find.same_title_days, settings.find.max_items_per_lane
+    alike, most = sameness(settings), settings.find.max_items_per_lane
     kept: list[Chosen] = []
     results: list[LaneResult] = []
     for lane in settings.lanes:
@@ -120,7 +170,7 @@ def choose(
             capped=list(dict.fromkeys(s for r in rows for s in r.capped)),
         )
         mine: list[Chosen] = []
-        for found in (i for r in rows for i in r.items):
+        for found in (i.model_copy(update={"lane": lane.id}) for r in rows for i in r.items):
             if not periods.dated_well(found.published):
                 result.no_date += 1
             elif not periods.within(found.published, period):
@@ -129,15 +179,14 @@ def choose(
                 (
                     k
                     for k in (*kept, *mine)
-                    if same(k.item, found, days)
-                    or (lane.reprinted and reprinted(k.item, found, days))
+                    if alike.same(k.item, found) or alike.reprinted(k.item, found)
                 ),
                 None,
             ):
                 result.merged += 1
                 _merge(twin, found)
             else:
-                mine.append(Chosen(found.model_copy(update={"lane": lane.id}), []))
+                mine.append(Chosen(found, []))
         mine.sort(key=lambda c: -field_score(c.item, settings))  # 같으면 자료원이 준 차례
         by_source: dict[str, list[Chosen]] = {}
         for c in mine:
@@ -184,7 +233,15 @@ def news_item(c: Chosen, summary: str, field: str, cfg: PeriodicalSettings) -> N
         summary=summary,
         facts=facts_in(item.title, item.text, conditions=cfg.conditions),
         also=c.also,
+        terms=terms_in(item.title, item.text),
     )
+
+
+def terms_in(*texts: str) -> list[str]:
+    """글에 있는 내세우는 말과 기관 이름 — 사람 이름은 담지 않는다."""
+    whole = "\n".join(texts)
+    found = [*boasts(whole), *org_names(whole)]
+    return [t for t in dict.fromkeys(found) if len(t) <= 60 and not people(t)][:200]
 
 
 def joined(
@@ -192,26 +249,40 @@ def joined(
     new: Sequence[NewsItem],
     lanes: Sequence[LaneResult],
     found_at: str,
-    days: int,
+    alike: Sameness,
     keep: Collection[str],
 ) -> Issue:
-    """새로 모은 소식을 호에 담는다. 전의 것과 같은 소식은 번호를 잇고, 직접 넣은 것과 `keep`(고른
-    소식)은 이번에 나오지 않았어도 남긴다 — 이미 쓴 문장이 가리키는 번호가 사라지지 않게."""
+    """새로 모은 소식을 호에 담는다. 전의 것과 주소가 같으면 번호를 잇고, 직접 넣은 것과 `keep`(고른
+    소식)은 이번에 나오지 않았어도 남긴다 — 이미 쓴 문장이 가리키는 번호가 사라지지 않게. 같은
+    소식이라도 다른 매체의 글이면 고른 소식의 출처를 바꾸지 않는다."""
     old = list(issue.items)
     items: list[NewsItem] = []
     n = issue.next_item
     for item in new:
-        before = next((o for o in old if same(o, item, days)), None)
+        if entered_by_hand(item):  # 주간호에 직접 넣은 기사가 월간으로 온 것
+            page = page_key(item.url)
+            twin = next((o for o in old if entered_by_hand(o) and page_key(o.url) == page), None)
+            if twin is not None:
+                old.remove(twin)
+                items.append(twin)
+                continue
+        before = next((o for o in old if alike.same(o, item)), None)
         if before is None:
             items.append(item.model_copy(update={"id": f"n{n}"}))
             n += 1
             continue
         old.remove(before)
-        if before.origin == "entered":  # 담당자가 넣은 글에서 뽑은 것을 지우지 않는다
-            items.append(before)
+        if link_key(before.url) != link_key(item.url):  # 같은 소식을 다른 곳에서
+            if before.id in keep:
+                items.append(before)
+            else:
+                items.append(item.model_copy(update={"id": f"n{n}"}))
+                n += 1
             continue
-        summary = item.summary or before.summary
-        items.append(item.model_copy(update={"id": before.id, "summary": summary}))
+        update: dict[str, object] = {"id": before.id, "summary": item.summary or before.summary}
+        if before.retitled:
+            update |= {"title": before.title, "retitled": True}
+        items.append(item.model_copy(update=update))
     items += [o for o in old if o.origin == "entered" or o.id in keep]
     return issue.model_copy(
         update={"items": items, "lanes": list(lanes), "next_item": n, "found_at": found_at}
@@ -221,6 +292,10 @@ def joined(
 # ── 담당자가 직접 넣는 자료 ───────────────────────────────
 class EntryRejected(ValueError):
     """넣을 수 없는 자료. 글은 화면에 그대로 보인다."""
+
+    def __init__(self, text: str, code: str = "entry_rejected"):
+        super().__init__(text)
+        self.code = code
 
 
 @dataclass(frozen=True)
@@ -235,6 +310,7 @@ class Entry:
     field: str = ""
     why: str = ""
     text: str = dc_field(default="", repr=False)
+    replace: bool = False  # 같은 주소의 기사를 이미 넣었으면 그것을 바꾼다
 
 
 _DAY = re.compile(r"(\d{4})\s?[-./년]\s?(\d{1,2})(?:\s?[-./월]\s?(\d{1,2})\s?[.일]?|\s?[.월])?")
@@ -266,22 +342,38 @@ def entry_checked(entry: Entry, cfg: PeriodicalSettings) -> SourceDate:
         raise EntryRejected("분야를 다시 골라 주십시오.")
     if len(entry.text) > cfg.entry.max_text_chars:
         raise EntryRejected(f"참고 본문은 {cfg.entry.max_text_chars:,}자까지 넣을 수 있습니다.")
-    if names := person_names(f"{entry.outlet}\n{entry.why}"):
+    if names := people(f"{entry.outlet}\n{entry.why}"):
         raise EntryRejected(f"사람 이름은 적지 않습니다: {', '.join(names)}")
     return entry_date(entry.published)
 
 
+def entered_before(issue: Issue, entry: Entry) -> NewsItem | None:
+    """같은 주소로 이미 넣은 기사. 있는데 바꾸겠다고 하지 않았으면 거절한다."""
+    old = next(
+        (i for i in issue.items if entered_by_hand(i) and page_key(i.url) == page_key(entry.url)),
+        None,
+    )
+    if old is not None and not entry.replace:
+        raise EntryRejected(
+            f"같은 주소의 기사를 이미 넣었습니다: {old.title[:60]}. 새로 넣은 것으로 바꿀지 골라"
+            " 주십시오.",
+            "same_entry",
+        )
+    return old
+
+
 def entered(
     issue: Issue, entry: Entry, summary: str, field: str, cfg: PeriodicalSettings
-) -> tuple[Issue, NewsItem]:
-    """직접 넣은 자료를 호에 담고 고른 것으로 한다. 이미 있는 소식이면 그 번호에 본문에서 뽑은 것을
-    더한다. 본문이 없으면 `facts` 도 없다."""
+) -> tuple[Issue, NewsItem, list[str]]:
+    """직접 넣은 자료를 호에 담고 고른 것으로 한다. 늘 따로 한 줄이다 — 찾은 자료와 같은 소식으로
+    보여도 합치지 않고 알리기만 한다. 본문이 없으면 `facts` 도 없다. 셋째 값은 알릴 말."""
     published = entry_checked(entry, cfg)
-    facts = (
-        facts_in(entry.title, entry.text, conditions=cfg.conditions) if entry.text.strip() else []
-    )
+    old = entered_before(issue, entry)
+    if old is None and sum(map(entered_by_hand, issue.items)) >= cfg.entry.max_items:
+        raise EntryRejected(f"직접 넣는 자료는 한 호에 {cfg.entry.max_items}건까지입니다.")
+    text = entry.text if entry.text.strip() else ""
     item = NewsItem(
-        id=f"n{issue.next_item}",
+        id=old.id if old else f"n{issue.next_item}",
         origin="entered",
         outside=not periods.within(published, issue.period),
         why=entry.why.strip(),
@@ -292,28 +384,57 @@ def entered(
         published=published,
         url=entry.url.strip(),
         summary=summary,
-        facts=facts,
+        facts=facts_in(entry.title, text, conditions=cfg.conditions) if text else [],
+        terms=terms_in(entry.title, text),
     )
-    twin = next((i for i in issue.items if same(i, item, cfg.find.same_title_days)), None)
-    if twin is not None and twin.origin == "found":
-        more = [f for f in facts if f not in twin.facts]
-        item = twin.model_copy(
-            update={"facts": [*twin.facts, *more][:MAX_FACTS], "summary": summary or twin.summary}
-        )
-    elif twin is not None:
-        item = item.model_copy(update={"id": twin.id})
-    elif sum(i.origin == "entered" for i in issue.items) >= cfg.entry.max_items:
-        raise EntryRejected(f"직접 넣는 자료는 한 호에 {cfg.entry.max_items}건까지입니다.")
-    items = [item if i is twin else i for i in issue.items]
-    if twin is None:
-        items.append(item)
-    return issue.model_copy(
-        update={
-            "items": items,
-            "next_item": issue.next_item + (twin is None),
-            "picks": list(dict.fromkeys([*issue.picks, item.id])),
-        }
-    ), item
+    told = []
+    twin = next(
+        (
+            i
+            for i in issue.items
+            if i is not old
+            and (
+                _links(i) & _links(item)
+                or (_title(i.title) == _title(item.title) and len(_title(item.title)) >= MIN_TITLE)
+            )
+        ),
+        None,
+    )
+    if twin is not None:
+        told.append(f"이미 있는 자료와 같은 소식일 수 있습니다: {twin.outlet}, {twin.title[:60]}")
+    if people(item.title):
+        told.append(NAMED_TITLE)
+    items = [item if i is old else i for i in issue.items] + [item] * (old is None)
+    return (
+        issue.model_copy(
+            update={
+                "items": items,
+                "next_item": issue.next_item + (old is None),
+                "picks": list(dict.fromkeys([*issue.picks, item.id])),
+            }
+        ),
+        item,
+        told,
+    )
+
+
+NAMED_TITLE = "제목에 사람 이름이 있습니다. 출처 제목에서 이름을 빼야 확정할 수 있습니다."
+
+
+def retitled(issue: Issue, item_id: str, title: str) -> Issue | None:
+    """출처 제목을 고친다 — 사람 이름을 빼는 길. 이름이 남았거나 없던 수가 들면 거절한다."""
+    old = next((i for i in issue.items if i.id == item_id), None)
+    if old is None:
+        return None
+    title = " ".join(title.split())
+    if not title:
+        raise EntryRejected("제목을 적어 주십시오.")
+    if names := people(title):
+        raise EntryRejected(f"사람 이름은 적지 않습니다: {', '.join(names)}")
+    if new := unknown_numbers(title, [old.title]):
+        raise EntryRejected(f"원래 제목에 없던 수가 있습니다: {', '.join(new)}")
+    done = old.model_copy(update={"title": title, "retitled": True})
+    return issue.model_copy(update={"items": [done if i is old else i for i in issue.items]})
 
 
 def without_entry(issue: Issue, item_id: str) -> Issue | None:
