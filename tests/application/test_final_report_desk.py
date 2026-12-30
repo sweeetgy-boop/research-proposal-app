@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import random
+import threading
 import time
 from datetime import date
 
@@ -29,7 +31,15 @@ from rra.application.usecases.plan_report import PlanReport
 from rra.composition import load_settings, projects_config
 from rra.config_loader import feature_config
 from rra.domain.models.final_report_settings import FinalReportSettings
-from rra.domain.models.source_doc import SourceDoc, SourceRead, SourceResult
+from rra.domain.models.final_report_work import Missing
+from rra.domain.models.source_doc import (
+    SourceBlock,
+    SourceDoc,
+    SourceImage,
+    SourceRead,
+    SourceResult,
+)
+from rra.domain.rules import report_status
 from tests.tools.report_docs import doc, table
 
 ME = "u1"
@@ -139,6 +149,13 @@ class Env:
             await asyncio.sleep(0.001)
         raise AssertionError("기다리던 때가 오지 않았습니다")
 
+    def work(self, did: str):
+        return open_doc(self.doc(did)).work
+
+    def number(self, did: str) -> str:
+        [found] = self.work(did).number_conflicts
+        return found.id
+
     def edit(self, did: str, change) -> None:
         content = self.doc(did).content
         content = json.loads(json.dumps(content))
@@ -167,7 +184,7 @@ async def test_the_way_through(env):
     assert [c.title for c in report.chapters] == ["서론", "배수로", "난간", "조명", "결론"]
     assert "" in texts(report)  # 숫자를 고르기 전의 빈 자리
     assert not any("52건" in t or "56건" in t for t in texts(report))
-    env.desk.choose_number(ME, did, "n1", base_version=env.version(did), value="56건")
+    env.desk.choose_number(ME, did, env.number(did), base_version=env.version(did), value="56건")
     env.desk.rewrite_numbers(ME, did)
     assert (await env.done(did)).status == "done"
     # 56건을 말하는 자료의 문단은 채워지고, 52건을 말하는 문단에 56건을 지어 넣지 않는다
@@ -388,7 +405,7 @@ async def test_a_paragraph_the_user_changed_is_not_rewritten_for_a_number(env):
     did = await env.ready()
     env.desk.write(ME, did)
     await env.done(did)
-    env.desk.choose_number(ME, did, "n1", base_version=env.version(did), value="56건")
+    env.desk.choose_number(ME, did, env.number(did), base_version=env.version(did), value="56건")
 
     def change(content):
         for s in content["chapters"][1]["sections"]:
@@ -411,7 +428,7 @@ async def test_an_old_version_is_refused(env):
     with pytest.raises(DocConflict):
         env.desk.save(ME, did, base_version=old, content=content)
     with pytest.raises(DocConflict):
-        env.desk.choose_number(ME, did, "n1", base_version=old, value="52건")
+        env.desk.choose_number(ME, did, env.number(did), base_version=old, value="52건")
 
 
 async def test_no_outline_no_writing(env):
@@ -514,3 +531,419 @@ async def test_two_thick_books(env):
     ]
     assert len(objects) == 560  # 표는 하나도 잃지 않는다
     assert took < 60, took  # 이 맥에서 5초 안팎 — 자료가 커질 때 갑자기 느려지는 것만 막는다
+
+
+# ── 사람이 쓴 글은 어떤 바꾸기에도 없어지지 않는다 ────────────────────
+def paragraph(pid: str, text: str) -> dict:
+    return {"kind": "paragraph", "id": pid, "text": text}
+
+
+async def written(env, *data) -> str:
+    did = await env.ready(*data)
+    env.desk.write(ME, did)
+    assert (await env.done(did)).status == "done"
+    return did
+
+
+async def test_a_new_outline_never_gives_an_old_number_to_a_new_place(env):
+    did = await written(env)
+    old = {i for c in env.report(did).chapters[1:-1] for i in (c.id, *(s.id for s in c.sections))}
+    env.edit(did, lambda c: c["chapters"][1]["sections"][0]["blocks"].append(
+        paragraph("mine", "배수로에 관해 내가 쓴 글")
+    ))  # fmt: skip
+    plan = env.work(did).outline.model_copy(deep=True)
+    gone = plan.chapters.pop(1)
+    plan.chapters.insert(1, gone.model_copy(deep=True, update={"id": "", "title": "새 장"}))
+    plan.chapters[1].sections[0].id = ""
+    await env.desk.confirm(ME, did, base_version=env.version(did), plan=plan)
+    new = env.report(did).chapters[1]
+    assert not {new.id, new.sections[0].id} & old
+    assert "배수로에 관해 내가 쓴 글" not in texts(env.report(did))
+    [lost] = env.work(did).displaced
+    assert lost.text == "배수로에 관해 내가 쓴 글" and "배수로" in lost.title
+    # 다시 써도 남아 있고, 사용자가 지울 때만 없어진다
+    env.desk.write(ME, did)
+    await env.done(did)
+    assert env.work(did).displaced == [lost]
+    env.desk.drop_displaced(ME, did, lost.id)
+    assert env.work(did).displaced == []
+    with pytest.raises(DocNotFound):
+        env.desk.drop_displaced(ME, did, lost.id)
+
+
+async def test_proposing_again_gives_new_numbers_except_to_the_same_places(env):
+    did = await written(env)
+    before = env.work(did).outline
+    env.docs[b"c"] = doc("1. 지붕", "지붕의 물받이는 두 해마다 갈았다.")
+    await env.desk.add_source(ME, did, "c.hwpx", b"c")
+    await env.desk.propose(ME, did)
+    draft = env.work(did).outline_draft
+    was = {c.title: c for c in before.chapters}
+    for c in draft.chapters:
+        same = c.title in was
+        assert (c.id == was[c.title].id) if same else c.id not in {x.id for x in before.chapters}
+    assert "지붕" in [c.title for c in draft.chapters]
+    await env.desk.confirm(ME, did, base_version=env.version(did), plan=draft)
+    states = {c.title: c.status for c in env.report(did).chapters}
+    assert states["지붕"] == "planned" and states["난간"] == "written"
+
+
+async def test_a_number_the_app_never_gave_is_a_new_line(env):
+    did = await env.ready()
+    plan = env.work(did).outline.model_copy(deep=True)
+    plan.chapters[1].id = "c900"
+    await env.desk.confirm(ME, did, base_version=env.version(did), plan=plan)
+    assert env.work(did).outline.chapters[1].id == "c6"
+
+
+async def test_a_section_added_in_the_editor_survives_rewriting_and_a_new_outline(env):
+    did = await written(env)
+    env.edit(did, lambda c: c["chapters"][1]["sections"].append(
+        {"id": "s90", "title": "더한 절", "level": 1, "blocks": [paragraph("mine", "더한 절의 글")]}
+    ))  # fmt: skip
+    env.desk.write(ME, did, ["c2"])
+    await env.done(did)
+    assert env.report(did).chapters[1].sections[-1].title == "더한 절"
+    assert "더한 절의 글" in texts(env.report(did))
+    plan = env.work(did).outline
+    await env.desk.confirm(ME, did, base_version=env.version(did), plan=plan)
+    assert [d.text for d in env.work(did).displaced] == ["더한 절의 글"]
+    assert "더한 절" in env.work(did).displaced[0].title
+
+
+async def test_choosing_a_chapter_to_rewrite_keeps_what_the_user_wrote_aside(env):
+    did = await written(env)
+    env.edit(did, lambda c: c["chapters"][2]["sections"][0]["blocks"][0].update(text="내 문장"))
+    env.desk.write(ME, did, ["c3"])
+    await env.done(did)
+    assert "내 문장" not in texts(env.report(did))
+    assert [d.text for d in env.work(did).displaced] == ["내 문장"]
+
+
+TABLED = doc(
+    "1. 배수로",
+    "배수로의 건수를 해마다 세어 표로 적었다.",
+    table("해마다의 건수", [["해", "건수"], ["첫해", "41"], ["둘째 해", "47"]]),
+    "2. 난간",
+    "난간은 바닷바람이 닿는 곳에서 먼저 상했다.",
+    title="표가 든 자료",
+)
+
+
+def tables(report) -> list[tuple[str, object]]:
+    return [
+        (c.id, b) for c in report.chapters for s in c.sections for b in s.blocks
+        if b.kind == "table"
+    ]  # fmt: skip
+
+
+async def test_a_table_the_user_moved_or_changed_stays_so(env):
+    env.docs[b"t"] = TABLED
+    did = await written(env, b"t")
+    [(home, _)] = tables(env.report(did))
+    assert home == "c2"
+
+    def move(content):
+        blocks = content["chapters"][1]["sections"][0]["blocks"]
+        [found] = [b for b in blocks if b["kind"] == "table"]
+        blocks.remove(found)
+        found["rows"][1][1]["text"] = "42"
+        content["chapters"][2]["sections"][0]["blocks"].append(found)
+
+    env.edit(did, move)
+    for cid in ("c2", "c3"):
+        env.desk.write(ME, did, [cid])
+        assert (await env.done(did)).status == "done"
+        [(_, found)] = tables(env.report(did))
+        assert found.rows[1][1].text == "42" and found.origin == "user"
+    assert env.report(did).chapters[2].status == "written"
+
+
+async def test_a_table_that_loses_its_place_can_be_copied_out(env):
+    env.docs[b"t"] = TABLED
+    did = await written(env, b"t")
+
+    def change(content):
+        for b in content["chapters"][1]["sections"][0]["blocks"]:
+            if b["kind"] == "table":
+                b["rows"][1][1]["text"] = "42"
+
+    env.edit(did, change)
+    plan = env.work(did).outline.model_copy(deep=True)
+    plan.chapters.pop(1)
+    await env.desk.confirm(ME, did, base_version=env.version(did), plan=plan)
+    [lost] = env.work(did).displaced
+    assert "첫해 | 42\n둘째 해 | 47" in lost.text
+
+
+async def test_the_same_number_twice_is_never_saved(env, monkeypatch):
+    did = await env.ready()
+    before = env.version(did)
+    monkeypatch.setattr(desk_module.report_edit, "fit", lambda blocks, taken: list(blocks))
+
+    def clash(report, chapter, homes=None):
+        twice = [paragraph("p1", "가"), paragraph("p1", "나")]
+        data = report.model_dump(mode="json")
+        data["chapters"][0]["sections"][0]["blocks"] = twice
+        return type(report).model_validate(data)
+
+    monkeypatch.setattr(desk_module.report_edit, "replace_chapter", clash)
+    env.desk.write(ME, did)
+    job = await env.done(did)
+    assert job.status == "failed" and "두 번" in job.message
+    assert texts(env.report(did)) == [] and env.version(did) >= before
+
+
+# ── 빈 답 ──────────────────────────────────────────────
+async def test_an_empty_answer_never_wipes_what_was_there(env):
+    did = await written(env)
+    before = env.report(did)
+
+    async def nothing(*_a, **_k):
+        return '{"paragraphs": []}'
+
+    env.llm.complete = nothing
+    env.desk.write(ME, did, ["c2"])
+    job = await env.done(did)
+    after = env.report(did)
+    assert job.failed == ["c2"] and after.chapters == before.chapters
+    assert (after.summary, after.practical) == (before.summary, before.practical)
+    assert any(m.where == "c2" and "그대로" in m.reason for m in env.work(did).missing)
+
+
+async def test_an_empty_answer_for_one_section_keeps_that_section(env):
+    env.docs[b"c"] = doc(
+        "1. 배수로", "1.1 가", "가 절의 배수로 글이다.", "1.2 나", "나 절의 배수로 글이다.",
+        title="절이 둘인 자료",
+    )  # fmt: skip
+    did = await written(env, b"c")
+    old = env.report(did).chapters[1]
+    real = env.llm.complete
+
+    async def half(prompt, **k):
+        return '{"paragraphs": []}' if "나 절의" in prompt else await real(prompt, **k)
+
+    env.llm.complete = half
+    env.desk.write(ME, did, [old.id])
+    await env.done(did)
+    new = env.report(did).chapters[1]
+    assert [s.blocks for s in new.sections if s.title.endswith("나")] == [
+        s.blocks for s in old.sections if s.title.endswith("나")
+    ]
+    kept = [m for m in env.work(did).missing if "그대로" in m.reason]
+    assert [m.where for m in kept] == [old.sections[-1].id]
+
+
+# ── 확인할 숫자 ───────────────────────────────────────────
+async def test_a_number_that_no_longer_differs_lets_its_empty_place_be_written(env):
+    env.docs[b"c"] = doc("1. 지붕", "지붕의 물받이는 두 해마다 갈았다.", title="셋째 자료")
+    did = await written(env, b"a", b"b")
+    number = env.number(did)
+    assert [n for _, _, n in report_status.number_targets(env.report(did), [])]
+    await env.desk.add_source(ME, did, "c.hwpx", b"c")
+    assert env.number(did) == number  # 자료를 더해도 같은 항목은 같은 번호
+    # 둘째 자료를 근거로 쓰지 않게 하고 뺀다
+    env.edit(did, lambda c: [
+        s.update(blocks=[b for b in s["blocks"] if all(r["source"] != "src2" for r in b["refs"])])
+        for x in c["chapters"] for s in x["sections"]
+    ])  # fmt: skip
+    env.edit(did, lambda c: c.update(practical=[], summary={}, references=[]))
+    await env.desk.drop_source(ME, did, "src2")
+    work = env.work(did)
+    assert work.number_conflicts == []
+    assert any("숫자" in m.reason for m in report_status.notices(env.report(did), work))
+    env.desk.rewrite_numbers(ME, did)
+    assert (await env.done(did)).status == "done"
+    assert any("52건" in t for t in texts(env.report(did))) and "" not in texts(env.report(did))
+
+
+# ── 올리기를 끊으면 ─────────────────────────────────────────
+async def test_an_upload_cut_off_leaves_nothing_and_its_number_is_not_used_again(env):
+    did = env.desk.create(ME, env.pid, title="", kind="final", field="technology").id
+    real, started = env.desk._keep, threading.Event()
+
+    def slow(*a):
+        started.set()
+        time.sleep(0.05)
+        return real(*a)
+
+    env.desk._keep = slow
+    cut = asyncio.create_task(env.desk.add_source(ME, did, "가.hwpx", b"a"))
+    while not started.is_set():
+        await asyncio.sleep(0.001)
+    cut.cancel()
+    next_one = asyncio.create_task(env.desk.add_source(ME, did, "나.hwpx", b"b"))
+    with pytest.raises(asyncio.CancelledError):
+        await cut
+    await next_one
+    [source] = env.work(did).sources
+    assert (source.id, source.name) == ("src2", "나.hwpx")
+    found = env.desk.store.source(ME, did, "src2")
+    assert "56건" in str(found) and "52건" not in str(found)
+    assert env.desk.store.source(ME, did, "src1") is None
+    assert not [p for p in env.root.rglob("*") if "making" in p.name or p.name == "src1"]
+
+
+async def test_dropping_a_source_takes_its_pictures_but_not_shared_ones(env):
+    def pictured(*names: str) -> SourceRead:
+        blocks = list(doc("글이다.").blocks)
+        for n, name in enumerate(names):
+            blocks.append(SourceBlock.model_validate(
+                {"id": f"b9{n:02d}", "kind": "figure", "figure": {"image": name}}
+            ))  # fmt: skip
+        size = {"media_type": "image/png", "width": 1, "height": 1}
+        images = {n: SourceImage(data=n.encode(), **size) for n in names}
+        return SourceRead(doc=doc("글이다.").model_copy(update={"blocks": blocks}), images=images)
+
+    reads = {b"1": pictured("one", "both"), b"2": pictured("both")}
+
+    async def read(files):
+        return [SourceResult(name=f.name, read=reads[f.data]) for f in files]
+
+    env.desk._read = read
+    did = env.desk.create(ME, env.pid, title="", kind="final", field="technology").id
+    for data in reads:
+        await env.desk.add_source(ME, did, "가.hwpx", data)
+    one, both = (hashlib.sha256(x).hexdigest() for x in (b"one", b"both"))
+    assert env.desk.store.image(ME, did, one)
+    await env.desk.drop_source(ME, did, "src1")
+    assert env.desk.store.image(ME, did, one) is None
+    assert env.desk.store.image(ME, did, both) == b"both"
+
+
+# ── 말없이 빠지지 않는다 ─────────────────────────────────────
+async def test_what_was_left_out_is_told(tmp_path):
+    env = Env(tmp_path, max_calls_per_section=1, chunk_chars=300)
+    env.docs[b"c"] = doc(
+        "1. 배수로", *(f"배수로의 {n}째 글은 물길을 따라 길게 이어진다." * 6 for n in "가나다라마"),
+        title="긴 자료",
+    )  # fmt: skip
+    did = await env.ready(b"c")
+    env.desk.write(ME, did)
+    await env.done(did)
+    assert any("뒤쪽은 쓰지 못했습니다" in m.reason for m in env.work(did).missing)
+
+
+async def test_passages_the_ai_did_not_use_are_counted(env):
+    did = await env.ready()
+    real = env.llm.complete
+
+    async def lazy(prompt, **k):
+        got = json.loads(await real(prompt, **k))
+        if "paragraphs" in got:
+            got["paragraphs"] = got["paragraphs"][:1]
+        return json.dumps(got, ensure_ascii=False)
+
+    env.llm.complete = lazy
+    env.desk.write(ME, did)
+    await env.done(did)
+    assert any("곳을 본문에 쓰지 않았습니다" in m.reason for m in env.work(did).missing)
+
+
+async def test_a_table_that_could_not_be_placed_is_told(env, monkeypatch):
+    env.docs[b"t"] = TABLED
+    did = await env.ready(b"t")
+    lost = Missing(kind="table", reason="놓을 곳이 없습니다.", name="해마다의 건수")
+    monkeypatch.setattr(desk_module.report_writing, "lost_objects", lambda *_a: [lost])
+    env.desk.write(ME, did)
+    await env.done(did)
+    assert lost in env.work(did).missing
+
+
+async def test_dropping_a_source_drops_what_was_said_about_it(env):
+    did = await env.ready()
+    env.docs[b"c"] = doc("글이다.")
+    await env.desk.add_source(ME, did, "c.hwpx", b"c")
+
+    def note(latest):
+        lines = [Missing(kind="text", reason="빠짐", source=s) for s in ("src1", "src3")]
+        return latest.report, latest.work.model_copy(update={"missing": lines})
+
+    env.desk._apply(ME, did, note, "write")
+    await env.desk.drop_source(ME, did, "src3")
+    assert [m.source for m in env.work(did).missing] == ["src1"]
+
+
+async def test_the_users_appendix_and_practical_plan_are_not_rewritten(env):
+    env.docs[b"c"] = doc(
+        "1. 배수로",
+        "배수로의 물길을 따라 적은 글이다.",
+        "부록 1. 세어 본 것",
+        "세어 본 까닭을 적은 글이다.",
+    )
+    did = await written(env, b"c")
+    assert env.report(did).appendices
+
+    def change(content):
+        content["appendices"][0]["blocks"][0]["text"] = "내가 고친 부록"
+        content["practical"] = [paragraph("mine", "내가 쓴 추진제안")]
+
+    env.edit(did, change)
+    env.desk.write(ME, did, ["c2"])
+    await env.done(did)
+    report = env.report(did)
+    assert report.appendices[0].blocks[0].text == "내가 고친 부록"
+    assert [p.text for p in report.practical] == ["내가 쓴 추진제안"]
+
+
+# ── 이전 판 ─────────────────────────────────────────────
+async def test_an_earlier_version_comes_back_as_a_new_one(env):
+    did = await written(env)
+    env.edit(did, lambda c: c["chapters"][2]["sections"][0]["blocks"][0].update(text="내 문장"))
+    mine = env.version(did)
+    env.desk.write(ME, did, ["c3"])
+    await env.done(did)
+    assert "내 문장" not in texts(env.report(did))
+    listed = {d.version: label for d, label in env.desk.versions(ME, did)}
+    assert listed[mine] == "다시 쓰기 전 (직접 저장)" and next(iter(listed)) == env.version(did)
+    assert listed[1] == "보고서 만들기" and "목차 확정" in " ".join(listed.values())
+    last = env.version(did)
+    await env.desk.restore(ME, did, base_version=last, version=mine)
+    assert env.version(did) == last + 1 and "내 문장" in texts(env.report(did))
+    await env.desk.restore(ME, did, base_version=last + 1, version=last)  # 되돌리기도 되돌린다
+    assert "내 문장" not in texts(env.report(did))
+    with pytest.raises(DocConflict):
+        await env.desk.restore(ME, did, base_version=last, version=mine)
+    with pytest.raises(DocNotFound):
+        await env.desk.restore(ME, did, base_version=env.version(did), version=9999)
+    env.llm.delay = 0.05
+    env.desk.write(ME, did, ["c3"])
+    with pytest.raises(ReportBusy):
+        await env.desk.restore(ME, did, base_version=env.version(did), version=mine)
+    env.desk.stop(ME, did)
+    await env.done(did)
+
+
+async def test_going_back_over_a_new_outline_brings_the_old_outline_too(env):
+    did = await written(env)
+    old, before = env.version(did), env.report(did)
+    plan = env.work(did).outline.model_copy(deep=True)
+    plan.chapters.pop(1)
+    await env.desk.confirm(ME, did, base_version=old, plan=plan)
+    await env.desk.restore(ME, did, base_version=env.version(did), version=old)
+    assert env.report(did) == before
+    assert [c.id for c in env.work(did).outline.chapters] == [c.id for c in before.chapters]
+    env.desk.write(ME, did, ["c2"])
+    assert (await env.done(did)).status == "done"
+
+
+async def test_going_back_to_a_dropped_source_says_so(env):
+    did = await written(env, b"a", b"b")
+    old = env.version(did)
+
+    def clear(content):
+        for c in content["chapters"]:
+            for s in c["sections"]:
+                s["blocks"] = [paragraph(f"x-{s['id']}", "직접 쓴 글")]
+        content.update(practical=[], summary={}, references=[])
+
+    env.edit(did, clear)
+    await env.desk.drop_source(ME, did, "src2")
+    await env.desk.restore(ME, did, base_version=env.version(did), version=old)
+    work, report = env.work(did), env.report(did)
+    assert [s.id for s in work.sources] == ["src1"]
+    assert "src2" not in work.outline.model_dump_json()
+    assert any("뺀 자료" in m.reason for m in report_status.notices(report, work))
+    assert any("뺀 자료" in n.message for n in (await env.desk.render(ME, did)).notices)
+    env.desk.write(ME, did, ["c4"])  # 없는 자료를 찾다가 넘어지지 않는다
+    assert (await env.done(did)).status == "done"

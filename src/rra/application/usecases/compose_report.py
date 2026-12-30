@@ -30,6 +30,7 @@ from rra.domain.rules.source_refs import key_of, split_key
 
 NO_MATERIAL = "이 절에 쓸 자료를 고르지 않았습니다. 목차에서 자료를 고르거나 직접 적어 주십시오."
 TOO_LONG = "자료가 길어 뒤쪽은 쓰지 못했습니다. 절을 나누어 다시 써 주십시오."
+NOTHING_LEFT = "쓸 수 있는 글을 받지 못했습니다. 이 장을 다시 쓰거나 직접 적어 주십시오."
 SUMMARY_PARTS = (
     ("purpose", "연구목적", "연구의 목적과 필요성을 쓴다"),
     ("content", "연구내용", "무엇을 어떻게 연구했는지 쓴다"),
@@ -62,12 +63,18 @@ class Part:
     asked: int = 0
     failed: int = 0  # AI 의 답을 받지 못한 묶음
 
+    @property
+    def empty(self) -> bool:
+        """물었는데 쓸 글이 하나도 남지 않았다 (빈 답·모두 버림·답 없음)."""
+        return self.asked > 0 and not any(isinstance(b, Paragraph) for b in self.blocks)
+
 
 @dataclass
 class ChapterResult:
     chapter: Chapter
     missing: list[Missing]
     ok: bool
+    empty: frozenset[str] = frozenset()  # 자료가 있는데 글이 남지 않은 절
 
 
 class ComposeReport:
@@ -101,8 +108,8 @@ class ComposeReport:
             )
             for n, s in enumerate(plan.sections)
         )  # fmt: skip
-        asked, failed = sum(p.asked for p in parts), sum(p.failed for p in parts)
-        ok = not asked or failed < asked
+        asked = [p for p in parts if p.asked]
+        ok = not asked or not all(p.empty for p in asked)
         return ChapterResult(
             Chapter(
                 id=plan.id,
@@ -115,6 +122,7 @@ class ComposeReport:
             ),
             [m for p in parts for m in p.missing],
             ok,
+            frozenset(s.id for s, p in zip(plan.sections, parts, strict=True) if p.empty),
         )
 
     async def practical(
@@ -202,6 +210,8 @@ class ComposeReport:
                     block=over[0].block,
                 )  # fmt: skip
             )
+        if out.empty and not out.failed:
+            out.missing.append(Missing(kind="text", reason=NOTHING_LEFT, name=title, where=sid))
         if unused := _unused(found, over, checked, out.failed):
             reason = (
                 f"이 절의 자료 {len(found) - len(over)}곳 가운데 {len(unused)}곳을 본문에 쓰지 "

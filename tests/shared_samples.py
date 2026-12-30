@@ -180,6 +180,7 @@ def _report_text(block_id: str) -> dict[str, Any]:
         "quote": False,
         "origin": "ai",
         "needs": [S],
+        "checks": [{"text": S, "reason": S}],
     }
 
 
@@ -192,6 +193,7 @@ def _report_table(block_id: str) -> dict[str, Any]:
         "rows": [[cell, cell]],
         "notes": [S],
         "refs": _REPORT_REFS,
+        "origin": "user",
     }
 
 
@@ -909,6 +911,7 @@ SAMPLES: dict[str, Sample] = {
                                     "height_mm": 730.1,
                                     "notes": [S],
                                     "refs": [_REPORT_REF],
+                                    "origin": "user",
                                 },
                             ],
                         }
@@ -974,6 +977,9 @@ SAMPLES: dict[str, Sample] = {
                     }
                 ],
                 "next_source": N,
+                "last_parts": {"c": N},
+                "displaced": [{"id": "d1", "title": S, "text": S}],
+                "saved": {"version": N, "by": "edit", "job": S},
             }
         },
         shown=(

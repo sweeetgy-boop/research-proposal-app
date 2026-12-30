@@ -19,6 +19,7 @@ from rra.domain.models.final_report import (
     Chapter,
     FigureBlock,
     FinalReport,
+    Origin,
     Paragraph,
     Reference,
     ReportSummary,
@@ -26,7 +27,7 @@ from rra.domain.models.final_report import (
     TableBlock,
 )
 from rra.domain.models.final_report_settings import FinalReportSettings
-from rra.domain.models.final_report_work import PlanChapter, ReportPlan
+from rra.domain.models.final_report_work import PlanChapter, PlanSection, ReportPlan
 from rra.domain.rules import report_layout
 from rra.domain.rules.source_outline import tight
 
@@ -38,6 +39,7 @@ class EditRejected(ValueError):
     """받지 않은 고침 — 글은 화면에 그대로 보인다."""
 
 
+TWICE = "같은 번호의 문단이나 표가 두 번 들어 있습니다. 새로 불러와 주십시오."
 BAD_SHAPE = "보고서의 모양이 올바르지 않습니다. 새로 불러온 뒤 다시 고쳐 주십시오."
 
 
@@ -53,7 +55,7 @@ def guard(
     except ValidationError:
         raise EditRejected(BAD_SHAPE) from None
     if report_layout.duplicate_ids(new):
-        raise EditRejected("같은 번호의 문단이나 표가 두 번 들어 있습니다. 새로 불러와 주십시오.")
+        raise EditRejected(TWICE)
     old = _Old(current)
     _shape(current, new, cfg)
     chapters = [
@@ -143,7 +145,7 @@ class _Old:
         bold = [b for b in new.bold if b and b in new.text]
         if not isinstance(was, Paragraph):
             fixed = {"refs": [], "quote": False, "origin": "user", "needs": [], "bold": bold}
-            return new.model_copy(update=fixed)
+            return new.model_copy(update={**fixed, "checks": []})
         same = was.text == new.text
         return new.model_copy(
             update={
@@ -153,6 +155,8 @@ class _Old:
                 "origin": was.origin if same else "user",
                 # 숫자를 고르지 않고 직접 적었으면 확인할 것이 없다
                 "needs": [] if new.text.strip() else was.needs,
+                # 확인한 줄은 빼고 보낸다. 그 문장을 고쳤으면 견줄 것이 없다
+                "checks": [c for c in was.checks if c in new.checks and c.text in new.text],
             }
         )
 
@@ -160,12 +164,12 @@ class _Old:
         _long(new.title, *new.notes, *(c.text for row in new.rows for c in row))
         was = self.known.get(new.id)
         if not isinstance(was, TableBlock):
-            return new.model_copy(update={"refs": []})
+            return new.model_copy(update={"refs": [], "origin": "user"})
         if _form(new) != _form(was):
             raise EditRejected(
                 "자료에서 온 표는 칸의 글만 고칠 수 있습니다. 줄과 칸은 그대로 두십시오."
             )
-        return new.model_copy(update={"refs": was.refs})
+        return new.model_copy(update={"refs": was.refs, "origin": _origin(was, new)})
 
     def _figure(self, new: FigureBlock) -> FigureBlock:
         _long(new.title, *new.notes)
@@ -173,12 +177,20 @@ class _Old:
         if not isinstance(was, FigureBlock):
             raise EditRejected("그림은 올린 자료에서만 가져옵니다.")
         keep = {k: getattr(was, k) for k in ("image", "width_mm", "height_mm", "refs")}
-        return new.model_copy(update=keep)
+        return new.model_copy(update={**keep, "origin": _origin(was, new)})
 
     def reference(self, new: Reference) -> Reference:
         _long(new.text)
         was = self.refs.get(new.id)
         return new.model_copy(update={"source_id": was.source_id if was else None})
+
+
+def _origin(was: TableBlock | FigureBlock, new: TableBlock | FigureBlock) -> Origin:
+    def said(b: TableBlock | FigureBlock) -> tuple[Any, ...]:
+        rows = b.rows if isinstance(b, TableBlock) else []
+        return b.title, b.notes, [[c.text for c in row] for row in rows]
+
+    return "user" if said(new) != said(was) else was.origin
 
 
 def _form(table: TableBlock) -> list[list[tuple[int, int]]]:
@@ -191,9 +203,134 @@ def _long(*texts: str) -> None:
 
 
 # ── 앱이 바꿀 때 ───────────────────────────────────────────
-def replace_chapter(report: FinalReport, chapter: Chapter) -> FinalReport:
-    return report.model_copy(
-        update={"chapters": [chapter if c.id == chapter.id else c for c in report.chapters]}
+def by_hand(blocks: Iterable[Block]) -> bool:
+    """사람이 쓰거나 고친 문단·표·그림이 있는가."""
+    return any(b.origin == "user" for b in blocks)
+
+
+def edited(chapter: Chapter) -> bool:
+    return any(by_hand(s.blocks) for s in chapter.sections)
+
+
+def all_ids(report: FinalReport) -> set[str]:
+    ids = {p.id for _, p in report_layout.paragraphs(report)}
+    ids |= {b.id for b in report_layout.reading_blocks(report)} | {a.id for a in report.appendices}
+    return ids | {i for c in report.chapters for i in (c.id, *(s.id for s in c.sections))}
+
+
+def fit(blocks: Iterable[Block], taken: set[str]) -> list[Any]:
+    """앱이 새로 쓴 것을 문서에 넣을 수 있게 — 이미 다른 자리에 있는 표·그림은 빼고(그 자리를
+    지킨다), 겹치는 문단에는 새 번호를 준다. taken 에 쓴 번호를 더한다."""
+    out: list[Any] = []
+    for b in blocks:
+        if b.id in taken:
+            if not isinstance(b, Paragraph):
+                continue
+            head, n = b.id.rpartition("-")[0] or b.id, 1
+            while (name := f"{head}-{n}") in taken:
+                n += 1
+            b = b.model_copy(update={"id": name})
+        taken.add(b.id)
+        out.append(b)
+    return out
+
+
+def replace_chapter(
+    report: FinalReport, chapter: Chapter, homes: Mapping[str, str] | None = None
+) -> FinalReport:
+    """앱이 쓴 장을 넣는다. homes: 표·그림의 id → 목차에서 정한 절(부록) id.
+
+    - 편집에서 고친 제목·표와 편집에서 더한 절은 남긴다.
+    - 사람이 다른 장으로 옮긴 표·그림은 옮긴 자리를 지킨다. 다만 곧 다시 쓸 장에 남은 것은 옛 목차의
+      자리이므로 새 자리로 온다."""
+    old = next(c for c in report.chapters if c.id == chapter.id)
+    names = {s.id: s for s in old.sections}
+    fixed = {
+        b.id: b
+        for b in report_layout.reading_blocks(report)
+        if not isinstance(b, Paragraph) and b.origin == "user"
+    }
+    objects = {b.id for s in chapter.sections for b in s.blocks if not isinstance(b, Paragraph)}
+    others = [
+        c if c.id == old.id or c.status == "written" or edited(c) else _without(c, objects)
+        for c in report.chapters
+    ]
+    added = _added(old, {s.id for s in chapter.sections})
+    rest = report.model_copy(
+        update={
+            "chapters": [
+                c if c.id != old.id else c.model_copy(update={"sections": [s for _, s in added]})
+                for c in others
+            ]
+        }
+    )
+    taken = all_ids(rest) | {s.id for s in chapter.sections}
+    sections = [
+        s.model_copy(
+            update={
+                "title": names[s.id].title if s.id in names else s.title,
+                "blocks": fit((fixed.get(b.id, b) for b in s.blocks), taken),
+            }
+        )
+        for s in chapter.sections
+    ]
+    for after, section in added:
+        spot = next((n for n, s in enumerate(sections) if s.id == after), -1)
+        sections.insert(spot + 1, section)
+    made = chapter.model_copy(update={"title": old.title, "sections": sections})
+    new = rest.model_copy(
+        update={"chapters": [made if c.id == old.id else c for c in rest.chapters]}
+    )
+    return sent_home(report, new, homes or {})
+
+
+def _added(chapter: Chapter, planned: set[str]) -> list[tuple[str, Section]]:
+    """(바로 앞 절의 id, 편집에서 더한 절)."""
+    befores = ["", *(s.id for s in chapter.sections)]
+    return [(b, s) for b, s in zip(befores, chapter.sections, strict=False) if s.id not in planned]
+
+
+def _without(chapter: Chapter, ids: set[str]) -> Chapter:
+    return chapter.model_copy(
+        update={
+            "sections": [
+                s.model_copy(update={"blocks": [b for b in s.blocks if b.id not in ids]})
+                for s in chapter.sections
+            ]
+        }
+    )
+
+
+def sent_home(before: FinalReport, new: FinalReport, homes: Mapping[str, str]) -> FinalReport:
+    """바꾸면서 문서 어디에도 없게 된 자료의 표·그림을 목차에서 정한 자리로 돌려보낸다. 그 자리의
+    장을 다시 쓸 참이면 그때 들어간다."""
+    have = all_ids(new)
+    lost: dict[str, list[Block]] = {}
+    for b in report_layout.reading_blocks(before):
+        if b.id not in have and not isinstance(b, Paragraph) and (home := homes.get(b.id)):
+            lost.setdefault(home, []).append(b)
+    if not lost:
+        return new
+    return new.model_copy(
+        update={
+            "chapters": [
+                c.model_copy(
+                    update={
+                        "sections": [
+                            s.model_copy(update={"blocks": [*s.blocks, *lost.get(s.id, ())]})
+                            for s in c.sections
+                        ]
+                    }
+                )
+                if c.status == "written" or edited(c)
+                else c
+                for c in new.chapters
+            ],
+            "appendices": [
+                a.model_copy(update={"blocks": [*a.blocks, *lost.get(a.id, ())]})
+                for a in new.appendices
+            ],
+        }
     )
 
 
@@ -223,25 +360,84 @@ def replace_paragraphs(report: FinalReport, new: Mapping[str, Paragraph]) -> Fin
     )
 
 
-def follow_plan(report: FinalReport, plan: ReportPlan, before: ReportPlan | None) -> FinalReport:
-    """확정한 목차에 맞춘 내용. 이미 있는 절의 글은 남긴다. 절이나 쓸 자료가 바뀐 장은 다시 쓸 장
-    (`planned`)이 된다."""
+def follow_plan(
+    report: FinalReport,
+    plan: ReportPlan,
+    before: ReportPlan | None,
+    homes: Mapping[str, str] | None = None,
+) -> FinalReport:
+    """확정한 목차에 맞춘 내용. 이어지는 절(번호가 같은 절 — 앱은 번호를 되쓰지 않는다)의 글은
+    남긴다. 절이나 쓸 자료가 바뀐 장은 다시 쓸 장(`planned`)이 된다. 빠진 사람 글은 `displaced`."""
     was = {c.id: c for c in report.chapters}
     blocks = {s.id: s.blocks for c in report.chapters for s in c.sections}
     same = {c.id: _stuff(c) for c in before.chapters} if before else {}
+    shown = {c.id: c.title for c in report.chapters}
+    shown |= {s.id: s.title for c in report.chapters for s in c.sections}
+    listed = {c.id: c.title for c in before.chapters} if before else {}
+    listed |= {s.id: s.title for c in before.chapters for s in c.sections} if before else {}
+
+    def title(line: PlanChapter | PlanSection) -> str:
+        """목차에서 바꾸지 않은 제목이면 편집 화면에서 고친 제목을 그대로 둔다."""
+        return shown.get(line.id, line.title) if listed.get(line.id) == line.title else line.title
+
     chapters = [
         Chapter(
             id=c.id,
-            title=c.title,
+            title=title(c),
             sections=[
-                Section(id=s.id, title=s.title, level=s.level, blocks=blocks.get(s.id, []))
+                Section(id=s.id, title=title(s), level=s.level, blocks=blocks.get(s.id, []))
                 for s in c.sections
             ],
             status=was[c.id].status if c.id in was and same.get(c.id) == _stuff(c) else "planned",
         )
         for c in plan.chapters
     ]
-    return report.model_copy(update={"chapters": chapters})
+    new = report.model_copy(update={"chapters": chapters})
+    return sent_home(report, new, homes or {})
+
+
+def displaced(
+    before: FinalReport,
+    new: FinalReport,
+    planned: Iterable[str],
+    sources: Mapping[str, str] | None = None,
+) -> list[tuple[str, str]]:
+    """바꾸면서 본문에서 빠진 사람 글 — (있던 자리의 제목, 글). planned: 옛 목차에 있던 절.
+    편집에서 더한 절이 통째로 빠지면 그 절의 글 모두. sources: 자료 id → 이름(그림이 어느 자료의
+    것인지 적는다)."""
+    now = {b.id: b for b in report_layout.reading_blocks(new)}
+    stays = {s.id for c in new.chapters for s in c.sections} | set(planned)
+    out = []
+    for c in before.chapters:
+        for s in c.sections:
+            gone = [
+                b
+                for b in s.blocks
+                if (b.origin == "user" or s.id not in stays) and _words(now.get(b.id)) != _words(b)
+            ]
+            if text := "\n".join(t for b in gone if (t := _copy(b, sources or {}))):
+                out.append((" — ".join(t for t in (c.title, s.title) if t), text))
+    return out
+
+
+def _copy(b: Block, sources: Mapping[str, str]) -> str:
+    """옮겨 적을 수 있는 글 — 표는 줄마다 한 줄, 칸은 " | " 로."""
+    if not isinstance(b, FigureBlock):
+        return _words(b)
+    where = next((sources.get(r.source, "") for r in b.refs), "")
+    return f"[그림] {b.title or '제목 없음'}" + (f" — {where}" if where else "")
+
+
+def _words(b: Block | None) -> str:
+    """블록의 글."""
+    if b is None:
+        return ""
+    if isinstance(b, Paragraph):
+        return b.text.strip()
+    rows = b.rows if isinstance(b, TableBlock) else []
+    cells = (" | ".join(" ".join(c.text.split()) for c in row) for row in rows)
+    lines = [b.title, *cells, *b.notes]
+    return "\n".join(t for t in lines if t.strip())
 
 
 def _stuff(chapter: PlanChapter) -> list[tuple[str, tuple[str, ...], tuple[str, ...]]]:

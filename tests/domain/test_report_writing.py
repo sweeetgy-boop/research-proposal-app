@@ -168,7 +168,7 @@ def test_a_number_nobody_chose_leaves_an_empty_place():
     made = rw.to_paragraphs(got, "p-s", 1, CFG)
     assert [(p.text, p.needs) for p in made] == [
         ("막힘은 비 온 뒤에 늘었다.", []),
-        ("", ["number:n1"]),
+        ("", [f"number:{conflicts[0].id}"]),
     ]
     other = [c.model_copy(update={"chosen": "56건"}) for c in conflicts]
     assert rw.check(answer, found, other, CFG).dropped[0][1] == "number_choice"
@@ -238,3 +238,35 @@ def test_summary_rests_on_the_written_text_and_keeps_its_sources():
     [p] = rw.summary_passages(report, ["c1"], 1000)
     assert p.text == "막힘이 줄었다." and (p.ref, *p.more) == tuple(refs)
     assert rw.summary_passages(report, ["c1"], 3) == []
+
+
+# ── 원문 그대로인 문장 ───────────────────────────────────────
+@pytest.mark.parametrize(
+    ("source", "answer"),
+    [
+        ("막힘은 모두 312곳에서 확인하였다.", "12곳에서 확인하였다."),
+        ("정확도는 18.5% 늘었다.", "8.5% 늘었다."),
+        ("효과가 충분하지 않았다고 보기는 어렵다.", "효과가 충분하지 않았다."),
+        ("막힘은 줄었다. 물길은 넓혔다고 볼 수 없다.", "물길은 넓혔다."),
+    ],
+)
+def test_a_piece_of_a_sentence_is_not_the_sentence(source, answer):
+    docs = {"src1": doc("1. 배수로", source)}
+    found = rw.Bundle(tuple(rw.passages_of(["src1:b0002"], docs, [])))
+    got = rw.check(rw.Answer(answer, ("p1",)), found, (), CFG)
+    assert got.dropped and not got.kept
+
+
+def test_two_passages_are_not_joined_into_one_sentence():
+    docs = {"src1": doc("1. 배수로", "막힘은 난간보다", "배수로에서 73건 많았다.")}
+    found = rw.Bundle(tuple(rw.passages_of(["src1:b0002", "src1:b0003"], docs, [])))
+    joined = "막힘은 난간보다 배수로에서 73건 많았다."
+    assert not any(rw._whole_sentence(joined, p.text) for p in found.passages)
+
+
+def test_the_whole_sentence_goes_through():
+    source = "살펴본 결과 막힘은 73건으로 크게 줄었다. 물길은 넓혔다."
+    docs = {"src1": doc("1. 배수로", source)}
+    found = rw.Bundle(tuple(rw.passages_of(["src1:b0002"], docs, [])))
+    got = rw.check(rw.Answer(source, ("p1",)), found, (), CFG)
+    assert not got.dropped and got.kept

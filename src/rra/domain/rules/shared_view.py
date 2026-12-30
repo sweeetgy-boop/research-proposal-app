@@ -424,7 +424,8 @@ RESPONSES: dict[str, dict[str, Any]] = {
         **_COMMON,
         **_texts("kind_label"),
         "report": WHOLE,  # `shared_doc` 이 거른 내용
-        "numbers": [_texts("id", "number", "heading", "caption", "inline")],
+        "numbers": [_texts("id", "number", "heading", "caption", "inline", "text")],
+        "labels": {"front": WHOLE, "summary": WHOLE, "bibliographic": WHOLE},  # 설정의 칸 이름
         "notes": [_texts("id", "text")],
     },
     "slides": {

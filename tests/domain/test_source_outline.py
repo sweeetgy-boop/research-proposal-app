@@ -164,3 +164,38 @@ def test_objects_follow_their_unit_unless_moved():
     moved = so.placed(so.check(plan, UNITS, DOCS, CFG), UNITS, DOCS)
     assert moved[sid].objects == ()
     assert key in moved[plan.chapters[2].sections[0].id].objects
+
+
+# ── 번호는 되쓰지 않는다 ───────────────────────────────────────
+def test_new_lines_get_numbers_never_used_before():
+    plan = ok_plan().model_copy(deep=True)
+    plan.chapters[1].id = plan.chapters[1].sections[0].id = ""
+    out = so.check(plan, UNITS, DOCS, CFG, {"c": 40, "s": 70})
+    assert (out.chapters[1].id, out.chapters[1].sections[0].id) == ("c41", "s71")
+
+
+def test_a_renewed_plan_keeps_only_numbers_of_the_same_lines():
+    before = ok_plan()
+    other = before.model_copy(deep=True)
+    other.chapters[1].sections[0].units.reverse()
+    other.chapters[1].sections[0].units.append(other.chapters[2].sections[0].units.pop())
+    out = so.renewed(other, before, so.last_parts({}, so.plan_ids(before)))
+    assert out.chapters[0] == before.chapters[0]
+    assert out.chapters[1].sections[0].id not in so.plan_ids(before)
+    assert out.chapters[2].sections[0].id not in so.plan_ids(before)
+
+
+def test_too_many_proposed_chapters_are_cut_and_told():
+    cfg = CFG.model_copy(update={"max_chapters": 3})
+    body = [
+        PlanChapter(id="", title=t, sections=[PlanSection(id="", title=t, units=[unit(u)])])
+        for t, u in (("가", "해마다의 건수"), ("나", "난간"))
+    ]
+    out = so.arrange(ReportPlan(chapters=body), UNITS, DOCS, cfg)
+    assert [c.title for c in out.chapters] == ["서론", "가", "결론"]
+    assert unit("난간") in [u.id for u in so.leftovers(out, UNITS, DOCS)[0]]
+
+
+def test_lines_of_a_dropped_source_go():
+    out = so.without_sources(ok_plan(), {"src1"})
+    assert "src2:" not in out.model_dump_json() and "src1:" in out.model_dump_json()

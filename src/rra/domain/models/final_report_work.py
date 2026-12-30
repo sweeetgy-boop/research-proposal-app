@@ -124,6 +124,28 @@ class FoundValue(_Model):
     ref: Ref
 
 
+class Displaced(_Model):
+    """목차를 바꾸거나 장을 골라 다시 써서 본문에서 빠진, 사람이 쓴 글."""
+
+    id: str
+    title: str  # 있던 장·절의 제목
+    text: str
+
+
+SavedBy = Literal[
+    "edit", "make", "source", "drop_source", "propose", "outline", "number", "front", "write",
+    "numbers", "displaced", "restore",
+]  # fmt: skip
+
+
+class Saved(_Model):
+    """이 버전이 왜 생겼는가. 버전 번호가 다르면 그 뒤에 사람이 저장한 것이다."""
+
+    version: int
+    by: SavedBy
+    job: str = ""  # 뒤에서 쓴 것이면 그 작업의 번호
+
+
 class ReportWork(_Model):
     sources: list[SourceEntry] = Field(default_factory=list)
     outline_draft: ReportPlan | None = None
@@ -132,6 +154,10 @@ class ReportWork(_Model):
     missing: list[Missing] = Field(default_factory=list)
     found: list[FoundValue] = Field(default_factory=list)
     next_source: int = 1  # 뺀 파일의 번호를 다시 쓰지 않는다
+    # 목차 번호의 갈래(c·s·a) → 마지막으로 쓴 수. 없어진 장·절의 번호를 다시 쓰지 않는다
+    last_parts: dict[str, int] = Field(default_factory=dict)
+    displaced: list[Displaced] = Field(default_factory=list)
+    saved: Saved | None = None
 
 
 class ReportJob(_Model):

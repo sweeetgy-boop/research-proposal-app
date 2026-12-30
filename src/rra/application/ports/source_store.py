@@ -27,18 +27,24 @@ class SourceStorePort(Protocol):
     def put_source(
         self, user: str, doc_id: str, source: str, name: str, data: bytes, doc: SourceDoc
     ) -> None:
-        """원본과 읽은 조각. name 은 확장자를 보는 데만 쓴다."""
+        """원본과 읽은 조각 — 둘 다 다 쓴 뒤에야 그 번호로 보인다. name 은 확장자를 보는 데만 쓴다.
+        번호는 부르는 쪽이 올리기마다 새로 뽑는다. 같은 번호가 있으면 목록에 오르지 못한 채 남은
+        것이므로 통째로 바꾼다."""
         ...
 
     def drop_source(self, user: str, doc_id: str, source: str) -> None:
-        """없으면 아무 일도 없다. 그림은 남는다(다른 자료나 옛 버전이 쓸 수 있다)."""
+        """없으면 아무 일도 없다. 그림은 `drop_image` 로 따로 지운다(다른 곳이 쓸 수 있다)."""
         ...
 
     def source(self, user: str, doc_id: str, source: str) -> SourceDoc | None: ...
 
     def original(self, user: str, doc_id: str, source: str) -> bytes | None: ...
 
-    def put_image(self, user: str, doc_id: str, sha: str, data: bytes) -> None: ...
+    def put_image(self, user: str, doc_id: str, sha: str, data: bytes) -> bool:
+        """새로 넣었으면 True, 이미 있던 그림이면 False."""
+        ...
+
+    def drop_image(self, user: str, doc_id: str, sha: str) -> None: ...
 
     def image(self, user: str, doc_id: str, sha: str) -> bytes | None: ...
 

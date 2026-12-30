@@ -10,7 +10,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Mapping, Sequence
+import re
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -24,10 +25,11 @@ from rra.domain.models.final_report_work import (
     UnitRole,
 )
 from rra.domain.models.source_doc import SourceBlock, SourceDoc
-from rra.domain.rules.source_refs import bare_title, key_of, one_line
+from rra.domain.rules.source_refs import bare_title, key_of, one_line, split_key
 
 TEXT_KINDS = ("paragraph", "list_item")
 OBJECT_KINDS = ("table", "figure")
+_PART = re.compile(r"([csa])(\d{1,9})")
 _INTRO = ("서론", "머리말", "개요", "연구개요", "과업개요", "연구의개요")
 _END = ("결론", "맺음말", "결론및제언", "결론및향후과제", "요약및결론", "제언")
 # 서론의 절 이름과 자료의 절 이름을 잇는 말 — 설정의 차례(목적·내용·방법)와 같다
@@ -303,37 +305,110 @@ class _Fresh:
         return out
 
 
-def with_ids(plan: ReportPlan) -> ReportPlan:
-    """빈 id 를 채운다 — 이미 있는 id 는 그대로(확정한 뒤 고쳐도 쓴 장을 알아본다)."""
-    used = {c.id for c in plan.chapters} | {s.id for c in plan.chapters for s in c.sections}
-    used |= {a.id for a in plan.appendices}
-    counts = {"c": 0, "s": 0, "a": 0}
+def plan_ids(plan: ReportPlan | None) -> list[str]:
+    if plan is None:
+        return []
+    return [
+        *(i for c in plan.chapters for i in (c.id, *(s.id for s in c.sections))),
+        *(a.id for a in plan.appendices),
+    ]
+
+
+def last_parts(last: Mapping[str, int], ids: Iterable[str]) -> dict[str, int]:
+    """갈래마다 지금까지 쓴 가장 큰 번호."""
+    out = dict(last)
+    for i in ids:
+        if m := _PART.fullmatch(i):
+            out[m[1]] = max(out.get(m[1], 0), int(m[2]))
+    return out
+
+
+def with_ids(plan: ReportPlan, last: Mapping[str, int] | None = None) -> ReportPlan:
+    """빈 id 를 채운다 — 이미 있는 id 는 그대로(확정한 뒤 고쳐도 쓴 장을 알아본다).
+    last: 이 문서에서 이미 쓴 번호. 지운 장의 번호를 새 장에 주면 옛 글이 새 제목 아래로 간다."""
+    counts = last_parts(last or {}, plan_ids(plan))
 
     def fresh(kind: str) -> str:
-        while True:
-            counts[kind] += 1
-            if (name := f"{kind}{counts[kind]}") not in used:
-                used.add(name)
-                return name
+        counts[kind] = counts.get(kind, 0) + 1
+        return f"{kind}{counts[kind]}"
 
+    return _reid(plan, lambda kind, old, *_: old or fresh(kind))
+
+
+def _reid(plan: ReportPlan, name: Callable[..., str]) -> ReportPlan:
+    """번호를 다시 붙인다 — name(갈래, 지금 번호, 장, 절)."""
     return plan.model_copy(
         update={
             "chapters": [
                 c.model_copy(
                     update={
-                        "id": c.id or fresh("c"),
+                        "id": name("c", c.id, c),
                         "sections": [
-                            s.model_copy(update={"id": s.id or fresh("s")}) for s in c.sections
+                            s.model_copy(update={"id": name("s", s.id, c, s)}) for s in c.sections
                         ],
                     }
                 )
                 for c in plan.chapters
             ],
             "appendices": [
-                a.model_copy(update={"id": a.id or fresh("a")}) for a in plan.appendices
+                a.model_copy(update={"id": name("a", a.id, a)}) for a in plan.appendices
             ],
         }
     )
+
+
+def only_known(plan: ReportPlan, known: Collection[str]) -> ReportPlan:
+    """앱이 준 적 없는 번호는 비운다 — 새 줄로 본다."""
+    return _reid(plan, lambda _kind, old, *_: old if old in known else "")
+
+
+def renewed(plan: ReportPlan, before: ReportPlan | None, last: Mapping[str, int]) -> ReportPlan:
+    """새로 제안한 목차의 번호 — 모두 새로 뽑는다. 확정한 목차와 제목·자료가 모두 같은 절만
+    그 번호를 이어 쓴다(쓴 글이 그대로 맞는 자리다)."""
+    old: dict[Any, str] = {}
+    for c in before.chapters if before else ():
+        old.setdefault(("c", tight(c.title)), c.id)
+        for s in c.sections:
+            old.setdefault(_line(c, s), s.id)
+    left = dict(old)
+
+    def same(_kind: str, _old: str, c: Any, s: PlanSection | None = None) -> str:
+        if not isinstance(c, PlanChapter):
+            return ""
+        return left.pop(("c", tight(c.title)) if s is None else _line(c, s), "")
+
+    return with_ids(_reid(plan, same), last)
+
+
+def without_sources(plan: ReportPlan, keep: Collection[str]) -> ReportPlan:
+    """뺀 자료를 가리키는 줄을 지운 목차."""
+
+    def left(keys: Iterable[str]) -> list[str]:
+        return [k for k in keys if split_key(k)[0] in keep]
+
+    return plan.model_copy(
+        update={
+            "chapters": [
+                c.model_copy(
+                    update={
+                        "sections": [
+                            s.model_copy(
+                                update={"units": left(s.units), "objects": left(s.objects)}
+                            )
+                            for s in c.sections
+                        ]
+                    }
+                )
+                for c in plan.chapters
+            ],
+            "appendices": [a.model_copy(update={"units": left(a.units)}) for a in plan.appendices],
+            "practical": left(plan.practical),
+        }
+    )
+
+
+def _line(chapter: PlanChapter, s: PlanSection) -> tuple[Any, ...]:
+    return "s", tight(chapter.title), tight(s.title), tuple(s.units), tuple(s.objects)
 
 
 def check(
@@ -341,6 +416,7 @@ def check(
     units: Sequence[SourceUnit],
     docs: Mapping[str, SourceDoc],
     cfg: OutlineSettings,
+    used_numbers: Mapping[str, int] | None = None,
 ) -> ReportPlan:
     """사용자가 보낸 목차 — 고치지 않고, 규칙에 어긋나면 PlanRejected."""
     if len(plan.chapters) < 2:
@@ -382,7 +458,8 @@ def check(
         raise PlanRejected(f"제목은 {cfg.max_title_chars}자까지입니다.")
     roles: list[Any] = ["intro", *["body"] * (len(plan.chapters) - 2), "conclusion"]
     chapters = [c.model_copy(update={"role": r}) for c, r in zip(plan.chapters, roles, strict=True)]
-    return with_ids(plan.model_copy(update={"chapters": chapters, "by": "user", "note": ""}))
+    made = plan.model_copy(update={"chapters": chapters, "by": "user", "note": ""})
+    return with_ids(made, used_numbers)
 
 
 def _take(ids: Iterable[str], known: Collection[str], used: set[str], what: str) -> None:

@@ -6,6 +6,7 @@ import stat
 
 import pytest
 
+from rra.adapters.final_report import source_store as module
 from rra.adapters.final_report.source_store import (
     FileSourceStore,
     InMemorySourceStore,
@@ -58,6 +59,36 @@ def test_putting_again_replaces_everything(store):
     store.put_source(ME, DOC, "src1", "나.pdf", b"new", doc("새 글"))
     assert store.original(ME, DOC, "src1") == b"new"
     assert store.source(ME, DOC, "src1") == doc("새 글")
+
+
+def test_a_source_cut_off_while_written_leaves_nothing(tmp_path, monkeypatch):
+    store, real = FileSourceStore(folder(tmp_path)), module.write_bytes
+
+    def full(path, data):
+        if path.name == "read.json":
+            raise OSError("disk full")
+        real(path, data)
+
+    monkeypatch.setattr(module, "write_bytes", full)
+    with pytest.raises(SourceStoreError):
+        store.put_source(ME, DOC, "src1", "가.hwpx", b"x", doc("글이다."))
+    assert store.source(ME, DOC, "src1") is None
+    assert not [p for p in tmp_path.rglob("*") if "src1" in p.name]
+
+
+def test_an_upload_does_not_bring_a_deleted_document_back(tmp_path):
+    store = FileSourceStore(lambda user, doc_id: tmp_path / "gone")
+    with pytest.raises(SourceStoreError):
+        store.put_source(ME, DOC, "src1", "가.hwpx", b"x", doc("글이다."))
+    with pytest.raises(SourceStoreError):
+        store.put_image(ME, DOC, SHA, b"x")
+    assert not (tmp_path / "gone").exists()
+
+
+def test_a_picture_is_new_only_once(store):
+    assert store.put_image(ME, DOC, SHA, b"x") and not store.put_image(ME, DOC, SHA, b"x")
+    store.drop_image(ME, DOC, SHA)
+    assert store.image(ME, DOC, SHA) is None
 
 
 def test_drop(store):

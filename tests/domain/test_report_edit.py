@@ -133,3 +133,58 @@ def test_a_new_outline_keeps_text_and_asks_to_rewrite_only_changed_chapters():
     other = report_edit.follow_plan(NOW, plan(("src1:b0002",)), plan())
     assert [c.status for c in other.chapters] == ["planned", "written"]
     assert first(other) == first(NOW)
+
+
+# ── 견주어 볼 문장 ─────────────────────────────────────────
+NOTES = [{"text": "“옮긴 글”이다.", "reason": "원문과 견주어 보십시오"}]
+
+
+def test_a_confirmed_note_goes_without_making_the_text_the_users():
+    data = NOW.model_dump(mode="json")
+    data["chapters"][0]["sections"][0]["blocks"][0]["checks"] = NOTES
+    now = FinalReport.model_validate(data)
+    assert report_edit.guard(now, data, CFG) == now
+    data["chapters"][0]["sections"][0]["blocks"][0]["checks"] = []
+    p = first(report_edit.guard(now, data, CFG))[0]
+    was = first(now)[0]
+    assert p == was.model_copy(update={"checks": []})
+
+
+def test_notes_are_not_taken_from_the_screen_and_go_with_the_sentence():
+    assert first(edited(lambda b, d: b[0].update(checks=NOTES)))[0].checks == []
+    data = NOW.model_dump(mode="json")
+    p = data["chapters"][0]["sections"][0]["blocks"][0]
+    p["checks"] = NOTES
+    now = FinalReport.model_validate(data)
+    p["text"] += " 덧붙인 글이다."
+    assert len(first(report_edit.guard(now, data, CFG))[0].checks) == 1
+    p["text"] = "다른 글이다."
+    assert first(report_edit.guard(now, data, CFG))[0].checks == []
+
+
+def test_a_changed_or_new_table_is_the_users():
+    def change(b, d):
+        b[2]["rows"][0][0]["text"] = "8"
+        b.append({"kind": "table", "id": "t9", "title": "내 표", "rows": [[{"text": "1"}]]})
+
+    out = first(edited(change))
+    assert [b.origin for b in out if b.kind == "table"] == ["user", "user"]
+    assert first(edited(lambda b, d: b[2].update(origin="user")))[2].origin == "source"
+
+
+# ── 번호 ──────────────────────────────────────────────
+def test_fit_keeps_moved_tables_and_renames_paragraphs():
+    p, t = first(NOW)[0], first(NOW)[2]
+    taken = {"p-s1-1", "t1"}
+    out = report_edit.fit([p.model_copy(update={"id": "p-s1-1"}), t, p], taken)
+    assert [b.id for b in out] == ["p-s1-2", "p1"] and {"p-s1-2", "p1"} <= taken
+
+
+def test_displaced_names_the_picture_and_its_source():
+    f = first(NOW)[3].model_copy(update={"origin": "user", "title": "내 그림"})
+    section = NOW.chapters[0].sections[0].model_copy(update={"blocks": [f]})
+    chapter = NOW.chapters[0].model_copy(update={"sections": [section]})
+    before = NOW.model_copy(update={"chapters": [chapter]})
+    empty = NOW.model_copy(update={"chapters": []})
+    [(title, text)] = report_edit.displaced(before, empty, ["s1"], {"src1": "첫째 자료"})
+    assert title == "서론 — 가" and text == "[그림] 내 그림 — 첫째 자료"
