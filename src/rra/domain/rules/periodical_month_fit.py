@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 
 from rra.domain.models.periodical import Overflow
@@ -60,14 +60,17 @@ def _by_ai(*rows: Sentence) -> bool:
     return all(s.by == "ai" for s in rows)
 
 
-def lighter(content: MonthlyContent, overflows: Iterable[Overflow]) -> MonthlyContent | None:
-    """넘친 쪽마다 한 걸음 덜어 낸 내용. 덜 것이 없으면 None."""
+def lighter(
+    content: MonthlyContent, overflows: Iterable[Overflow], held: Collection[str] = ()
+) -> MonthlyContent | None:
+    """넘친 쪽마다 한 걸음 덜어 낸 내용. 덜 것이 없으면 None. `held`(주간호의 핵심 기사)의 흐름표
+    줄은 내리지 않는다."""
     overflows = list(overflows)
     slots, pages = {o.slot for o in overflows}, _pages(overflows)
     update: dict[str, object] = {}
     if 2 in pages and (less := shorter_highlights(content.highlights)):
         update["highlights"] = less
-    if 3 in pages and (flow := _less_flow(content.flow, slots)):
+    if 3 in pages and (flow := _less_flow(content.flow, slots, held)):
         update["flow"] = flow
     deep = content.deep
     if 4 in pages:
@@ -81,18 +84,22 @@ def lighter(content: MonthlyContent, overflows: Iterable[Overflow]) -> MonthlyCo
     if 7 in pages:
         update |= _less_ideas(content)
     if 8 in pages and not update.keys() & {"flow", "news"}:
-        update |= _less_sources(content)
+        update |= _less_sources(content, held)
     return content.model_copy(update=update) if update else None
 
 
-def _less_flow(flow: MonthFlow, slots: set[str]) -> MonthFlow | None:
+def _less_flow(flow: MonthFlow, slots: set[str], held: Collection[str]) -> MonthFlow | None:
     """줄이 가장 많은 주의 뒤 줄 하나 — 넘쳤다고 한 주가 먼저, 중요한 줄은 나중에."""
-    rows = [w for w in flow.weeks if len(w.lines) > 1 and any(_by_ai(x.text) for x in w.lines)]
+
+    def free(x: DayLine) -> bool:
+        return _by_ai(x.text) and not set(x.text.sources) & set(held)
+
+    rows = [w for w in flow.weeks if len(w.lines) > 1 and any(map(free, w.lines))]
     if not rows:
         lead = _cut(flow.lead)
         return flow.model_copy(update={"lead": lead}) if lead else None
     week = max(rows, key=lambda w: (f"flow.{w.start.isoformat()}" in slots, len(w.lines)))
-    mine = [n for n, x in enumerate(week.lines) if _by_ai(x.text)]
+    mine = [n for n, x in enumerate(week.lines) if free(x)]
     gone = max(mine, key=lambda n: (not week.lines[n].strong, n))
     lines = [x for n, x in enumerate(week.lines) if n != gone]
     done = week.model_copy(update={"lines": lines})
@@ -195,7 +202,7 @@ def _less_ideas(content: MonthlyContent) -> dict[str, object]:
     return {}
 
 
-def _less_sources(content: MonthlyContent) -> dict[str, object]:
+def _less_sources(content: MonthlyContent, held: Collection[str]) -> dict[str, object]:
     """출처의 줄을 줄인다 — 가리키는 글이 하나뿐인 출처의 글을 내려야 준다. 흐름표의 굵지 않은
     줄이 먼저, 다음이 둘 이상인 분야의 소식. 주와 분야의 마지막 하나는 내리지 않는다."""
     times = Counter(
@@ -204,7 +211,8 @@ def _less_sources(content: MonthlyContent) -> dict[str, object]:
     for week in sorted(content.flow.weeks, key=lambda w: -len(w.lines)):
         for line in reversed(week.lines):
             alone = any(times[i] == 1 for i in line.text.sources)
-            if len(week.lines) > 1 and alone and not line.strong and _by_ai(line.text):
+            kept = line.strong or set(line.text.sources) & set(held)
+            if len(week.lines) > 1 and alone and not kept and _by_ai(line.text):
                 left = week.model_copy(update={"lines": [x for x in week.lines if x is not line]})
                 weeks = [left if w is week else w for w in content.flow.weeks]
                 return {"flow": content.flow.model_copy(update={"weeks": weeks})}

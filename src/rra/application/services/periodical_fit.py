@@ -69,10 +69,11 @@ async def _month(
     """월간 — 고른 소식은 그대로 두고 칸에서만 내린다. 어느 칸에서 내렸는지 알린다."""
     before, notices = issue.content, []
     over: Sequence[Overflow] = ()
+    held = {i.id for i in issue.items if i.weight == 2}  # 주간호의 핵심 기사
     try:
         for _ in range(MONTH_ROUNDS):
             over = (await measure(issue)).overflows
-            less = month_fit.lighter(issue.content, over) if over else None
+            less = month_fit.lighter(issue.content, over, held) if over else None
             if less is None:
                 break
             issue = issue.model_copy(update={"content": less})

@@ -314,6 +314,7 @@ def advice(issue: Issue, cfg: PeriodicalSettings) -> list[str]:
     content = issue.content
     if gone := month_parts.unwritten(content):
         out.append(gone)
+    out += [f"주간호의 핵심 기사 ‘{i.title[:60]}’: {why}." for i, why in month.unused_leads(issue)]
     if content is not None:
         out += thin(content, cfg)
     names = layout.slots(content) if content is not None else {}

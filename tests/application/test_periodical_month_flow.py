@@ -9,7 +9,7 @@ from rra.application.ports.periodical_print import Printed
 from rra.application.services import periodical_fit as service
 from rra.application.services.periodical_desk import PeriodicalRejected, Step, _doubts
 from rra.domain.models.periodical import Overflow
-from rra.domain.models.periodical_content import DeepArticle, Sentence
+from rra.domain.models.periodical_content import DeepArticle, MonthlyContent, NewsRow, Sentence
 from rra.domain.rules import periodical_flow as flow
 from rra.domain.rules import periodical_layout as layout
 from rra.domain.rules import periodical_month as month
@@ -345,3 +345,55 @@ async def test_a_month_never_compared_says_so():
     i = await T.ready(d, "monthly")
     assert flow.NOT_COMPARED in d.advice(i)
     assert flow.NOT_COMPARED not in d.advice(await T.ready(d, "weekly"))
+
+
+class ForgetsLeads(FakePeriodicalWriter):
+    """핵심 후보에서 앞의 소식 둘을 빠뜨리고, 심층 주제도 후보에 없는 소식으로 낸다."""
+
+    async def plan(self, *args, **more):
+        got = await super().plan(*args, **more)
+        rows = got.highlights[-1:]
+        return got.model_copy(update={"highlights": rows})
+
+
+async def test_the_lead_of_a_fixed_week_is_in_the_month():
+    d = T.desk(writer=ForgetsLeads())
+    week = await fixed_week(d)
+    lead = next(i for i in week.items if i.id in week.content.lead.title.sources)
+    i = await gathered(d, "skip")
+    (own,) = [x for x in i.items if x.weight == 2]
+    assert own.url == lead.url
+    await d.do(T.OWNER, i.id, Step("plan"))
+    plan = d.get(i.id).plan
+    first = next(h for h in plan.highlights if h.id == plan.picks[0])
+    assert own.id in {x for h in plan.highlights if h.id in plan.picks for x in h.items}
+    assert set(plan.topics[0].items) & set(first.items)  # 심층 주제도 핵심에 있다
+
+
+async def test_the_pages_are_fitted_without_losing_a_lead():
+    d = T.desk()
+    whole = await T.ready(d, "monthly")
+    at = next(n for n, w in enumerate(whole.content.flow.weeks) if w.lines)
+    row = whole.content.flow.weeks[at]
+    ids = [i.id for i in whole.items[:3]]
+    one = row.lines[0]
+    row.lines = [
+        one.model_copy(update={"strong": n == 0, "text": Sentence(text=f"줄 {n}", sources=[x])})
+        for n, x in enumerate(ids)
+    ]
+    items = [i.model_copy(update={"weight": 2 * (i.id == ids[2])}) for i in whole.items]
+
+    async def measure(issue):
+        now = issue.content.flow.weeks[at].lines
+        return Printed(b"", (Overflow(slot=f"flow.{row.start}"),) if len(now) > 1 else ())
+
+    done, _ = await service.fitted(whole.model_copy(update={"items": items}), measure)
+    assert [x.text.sources for x in done.content.flow.weeks[at].lines] == [[ids[2]]]
+
+
+async def test_a_lost_width_or_time_is_told_after_writing():
+    content = MonthlyContent(
+        news=[NewsRow(id="r1", lane="news", title=Sentence(text="시간 30분 단축", sources=["n1"]))]
+    )
+    told = _doubts(content, {"n1": "가상 구간의 시간이 80분에서 30분으로 줄었다."})
+    assert len(told) == 1 and "달라진 폭이 아니라" in told[0] and "30분" in told[0]

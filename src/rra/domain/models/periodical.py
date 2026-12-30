@@ -146,6 +146,8 @@ class NewsItem(_Model):
     terms: list[Annotated[str, Field(max_length=60)]] = Field(default_factory=list, max_length=30)
     retitled: bool = False  # 담당자가 제목에서 말을 뺐다 — 다시 찾아도 고친 제목을 둔다
     title_before: str = Field(default="", max_length=1000)  # 빼기 전의 제목. 사람 이름은 ○○○
+    # 확정한 주간호에서 온 소식의 무게 — 2 그 주의 핵심 기사, 1 '이번 주 한눈에', 0 나머지
+    weight: int = Field(default=0, ge=0, le=2)
 
 
 class LaneResult(_Model):

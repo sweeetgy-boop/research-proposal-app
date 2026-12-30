@@ -21,8 +21,8 @@ from rra.domain.models.periodical_content import (
     NewsRow,
     Sentence,
 )
-from rra.domain.models.periodical_diagram import Diagram, Measure
-from rra.domain.rules.periodical_values import showable
+from rra.domain.models.periodical_diagram import Bars, Diagram, Measure
+from rra.domain.rules.periodical_values import one_sign, showable
 
 _FACT = re.compile(r"(n[1-9]\d*)\.f([1-9]\d*)")
 _PARTS = re.compile(r"\s/\s|,\s(?=[^,:/]+:)")  # 조건을 칸마다 적은 줄의 이음
@@ -100,6 +100,7 @@ def _fact(code: Any, items: Items) -> tuple[str, Measure]:
     if m is None or item is None or int(m[2]) > len(item.facts):
         return "", Measure()
     value = item.facts[int(m[2]) - 1].measure
+    value = value.model_copy(update={"unit": one_sign(value.unit)})
     return item.id, value if showable(value) else Measure()
 
 
@@ -194,8 +195,19 @@ def diagrams(value: Any, items: Items) -> list[Diagram]:
             continue
         if found.kind == "bars" and sum(bool(b.measure.value) for b in found.bars) < 2:
             continue
-        out.append(found.model_copy(update={"condition": _condition(found, items)}))
+        found = found.model_copy(update={"condition": _condition(found, items)})
+        out.append(_one_note(found) if isinstance(found, Bars) else found)
     return out
+
+
+def _one_note(d: Bars) -> Bars:
+    """막대마다 같은 작은 글은 설명 줄에 한 번만."""
+    notes = {b.note for b in d.bars}
+    if len(d.bars) < 2 or len(notes) != 1 or not (note := notes.pop()):
+        return d
+    caption = d.caption if note in d.caption else " · ".join(x for x in (d.caption, note) if x)
+    bars = [b.model_copy(update={"note": ""}) for b in d.bars]
+    return d.model_copy(update={"bars": bars, "caption": caption})
 
 
 def plainness(d: Diagram) -> int:

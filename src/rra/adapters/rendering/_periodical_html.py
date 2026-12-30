@@ -22,8 +22,15 @@ _WEB = re.compile(r"https?://", re.I)
 _TAG = re.compile(r"<[^>]*>")
 
 
+# 수와 단위 사이의 빈칸에서 줄을 바꾸지 않는다 — "28.25 / km"
+_SPLIT = re.compile(
+    r"(?<=\d) (?=[만억조천]|km|㎞|㎡|m²|mm|㎜|cm|kg|kV|kW|MW|MPa|Hz|[%％℃]"
+    r"|시간|분|초|개|건|명|곳|대|배|원|회|량|편성|호선|년|월|일|m\b)"
+)
+
+
 def esc(value: str) -> str:
-    return escape(clean(value), quote=True)
+    return escape(_SPLIT.sub("\u00a0", clean(value)), quote=True)
 
 
 def data_uri(kind: str, data: bytes) -> str:

@@ -69,7 +69,9 @@ def test_what_each_page_is_written_from():
     both = pick("d1", "n4", "n3")
     assert [i.id for i in parts.deep_items(both, items, 1)] == ["n4", "n3"]  # 주제의 것은 다
     rows = parts.news_items(items, first=["n5"], deep=["n4"], per_field=2)
-    assert [i.id for i in rows] == ["n5", "n1", "n2"]
+    assert [i.id for i in rows] == ["n1", "n2", "n3"]  # 새 소식이 먼저다
+    rows = parts.news_items(items, first=["n1", "n5"], deep=["n4"], per_field=2)
+    assert [i.id for i in rows] == ["n2", "n3", "n1"]
 
 
 def test_items_go_to_the_week_they_came_out_in():
@@ -240,7 +242,19 @@ def test_topics_with_numbers_to_put_side_by_side_come_first():
     said = ("가상 역을 고쳤다.", "가상 문은 20%, 창은 30%, 벽은 4%다.", "길은 20분, 창은 30분이다.")
     items = {f"n{n}": item(n, text) for n, text in enumerate(said, 1)}
     plan = MonthPlan(topics=[pick("d1", "n1"), pick("d2", "n3"), pick("d3", "n2")])
-    assert [t.id for t in parts.numbers_first(plan, items).topics] == ["d3", "d2", "d1"]
+    assert [t.id for t in parts.topics_in_order(plan, items, {"news"}).topics] == ["d3", "d2", "d1"]
+    # 연구와 정책이 함께 있는 주제가 수보다 먼저다
+    items["n4"] = item(4, "가상 논문이다.", lane="overseas")
+    mixed = plan.model_copy(update={"topics": [*plan.topics, pick("d4", "n1", "n4")]})
+    assert parts.topics_in_order(mixed, items, {"news"}).topics[0].id == "d4"
+
+
+def test_the_first_topic_is_always_among_the_highlights():
+    assert parts.with_first_topic(PLAN) == PLAN
+    lone = PLAN.model_copy(update={"topics": [pick("d1", "n9")]})
+    got = parts.with_first_topic(lone)
+    assert [(h.id, h.items) for h in got.highlights][0] == ("h4", ["n9"])
+    assert parts.default_picks(got, 2) == ["h4", "h1"]
 
 
 # ── 확정 전 점검에서 알리는 것 ────────────────────────────
@@ -255,9 +269,7 @@ def test_what_is_wrong_with_a_month_is_told_before_it_is_fixed():
     bars = whole.deep.diagrams[0]
     bars.bars[0].measure = Measure(value="3", unit="곳")
     assert "막대가 그려지지 않습니다" in told(whole)
-    whole.proposals = [
-        whole.proposals[0].model_copy(update={"id": f"p{n}"}) for n in range(1, 5)
-    ]
+    whole.proposals = [whole.proposals[0].model_copy(update={"id": f"p{n}"}) for n in range(1, 5)]
     assert "3건보다 많은 4건" in told(whole)
     issue = full.issue(whole)
     issue.items[0].summary = whole.deep.body[0].text

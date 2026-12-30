@@ -24,6 +24,7 @@ from rra.domain.models.periodical_sheet import PeriodicalSheet, SheetGap, SheetS
 from rra.domain.rules import periodical_month as month
 from rra.domain.rules import periodical_period as periods
 from rra.domain.rules.periodical_colors import palette_of
+from rra.domain.rules.periodical_names import unnamed
 
 NO_NUMBER = "호수 미정"
 INSIGHTS = "시사점"
@@ -176,7 +177,7 @@ def slots(content: Content) -> dict[str, str]:
 
 
 def source_line(item: NewsItem) -> str:
-    parts = (item.outlet, item.title, periods.date_label(item.published))
+    parts = (item.outlet, unnamed(item.title), periods.date_label(item.published))
     return ", ".join(p for p in parts if p)
 
 
@@ -239,6 +240,9 @@ def reading_notes(issue: Issue, numbers: Mapping[str, int], cfg: PeriodicalSetti
         if skipped := skipped_weeks(issue):
             names = "·".join(periods.label(w).split()[-1] for w in skipped)
             out.append(words.skipped_weeks.format(names=names))
+        if searched := searched_weeks(issue):
+            names = "·".join(periods.label(w).split()[-1] for w in searched)
+            out.append(words.searched_weeks.format(names=names))
         if waiting := month.waiting(issue):
             names = "·".join(periods.label(w).split()[-1] for w in waiting)
             out.append(words.waiting_weeks.format(names=names))
@@ -248,9 +252,11 @@ def reading_notes(issue: Issue, numbers: Mapping[str, int], cfg: PeriodicalSetti
         fields = {items[i].field for i in numbers}
         if isinstance(content, MonthlyContent):
             fields |= {r.field for r in content.news} | {content.deep.field}
+        found = {r.lane for r in issue.lanes if r.found} | {i.lane for i in issue.items}
         for text, names in (
-            (words.not_searched, [x.label for x in lanes if x.id not in asked]),
-            (words.empty_lanes, [x.label for x in lanes if x.id in asked]),
+            (words.not_searched, [x.label for x in lanes if x.id not in asked | found]),
+            (words.empty_lanes, [x.label for x in lanes if x.id in asked - found]),
+            (words.unused_lanes, [x.label for x in lanes if x.id in found]),
             (words.empty_fields, [x.label for x in cfg.fields if x.id not in fields]),
         ):
             if names:
@@ -277,6 +283,13 @@ def skipped_weeks(issue: Issue) -> list[Period]:
     gone = {w.start for w in issue.weeks if w.choice == "skip"}
     gone -= {p.start for m in issue.made_from if (p := periods.period_of_id(m.issue))}
     return [w for w in periods.weeks_of(issue.period) if w.start in gone]
+
+
+def searched_weeks(issue: Issue) -> list[Period]:
+    """주간호가 없어 자료를 새로 찾은 주 — 그 뒤에 주간호로 모았으면 아니다."""
+    looked = {w.start for w in issue.weeks if w.choice == "find" and w.looked}
+    looked -= {p.start for m in issue.made_from if (p := periods.period_of_id(m.issue))}
+    return [w for w in periods.weeks_of(issue.period) if w.start in looked]
 
 
 def week_notes(issue: Issue, cfg: PeriodicalSettings) -> dict[str, str]:

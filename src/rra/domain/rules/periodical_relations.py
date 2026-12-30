@@ -100,6 +100,24 @@ _NOT_BIG = re.compile(
 _AMOUNT = re.compile(r"[\d.,]+\s?[조억만천]*")
 
 
+def _said_amount(
+    rows: Sequence[Sentence], read: Mapping[str, str], out: Measure | None = None
+) -> BigFigure | None:
+    """글이 말하고 자료에도 있는, 크게 찍을 수 있는 첫 수. `out` 과 같은 수는 뺀다."""
+    for s in rows:
+        for item in s.sources:
+            known = facts_in(read.get(item, ""))
+            for f in facts_in(s.text):
+                m = f.measure
+                if not m.unit or _NOT_BIG.search(m.unit) or not _AMOUNT.fullmatch(m.value):
+                    continue
+                if out and out.value and same_measure(m, out):
+                    continue
+                if any(same_measure(k.measure, m) for k in known):
+                    return BigFigure(item=item, measure=m)
+    return None
+
+
 def _explained(lead: LeadArticle, read: Mapping[str, str]) -> LeadArticle:
     """큰 숫자와 그 설명을 맞춘다: 그 수를 말하는 본문의 문장 → 설명이나 본문이 말하는 다른 수 →
     둘 다 비운다. 사람이 쓴 설명은 두고 본다."""
@@ -114,15 +132,9 @@ def _explained(lead: LeadArticle, read: Mapping[str, str]) -> LeadArticle:
         if tells(s, measure):
             return lead.model_copy(update={"figure_note": plain(s)})
     for s in (*lead.figure_note, *lead.body):
-        for item in s.sources:
-            known = facts_in(read.get(item, ""))
-            for f in facts_in(s.text):
-                m = f.measure
-                if not m.unit or _NOT_BIG.search(m.unit) or not _AMOUNT.fullmatch(m.value):
-                    continue
-                if any(same_measure(k.measure, m) for k in known):
-                    big = BigFigure(item=item, measure=m, word=lead.figure.word)
-                    return lead.model_copy(update={"figure": big, "figure_note": plain(s)})
+        if big := _said_amount([s], read):
+            big = big.model_copy(update={"word": lead.figure.word})
+            return lead.model_copy(update={"figure": big, "figure_note": plain(s)})
     return lead.model_copy(update={"figure": BigFigure(), "figure_note": []})
 
 
@@ -134,15 +146,27 @@ def body_for(article: LeadArticle) -> list[Sentence]:
     return article.body[:1]
 
 
-def word_instead[C: (WeeklyContent, MonthlyContent)](content: C, words: Mapping[str, str]) -> C:
-    """글이 말하지 않는 큰 숫자는 낱말로 바꾼다. `words` 는 낱말이 없을 때 쓸 소식의 분야 이름.
-    사람이 고친 줄은 두고 본다."""
+def word_instead[C: (WeeklyContent, MonthlyContent)](
+    content: C,
+    words: Mapping[str, str],
+    read: Mapping[str, str] | None = None,
+    gone: Mapping[str, Measure] | None = None,
+) -> C:
+    """글이 말하지 않는 큰 숫자는 낱말로 바꾼다. 빈 자리는 그 줄의 글이 말하는 다른 수, 없으면
+    낱말로 채운다(`gone` 은 자료와 달라 뺀 수 — 다시 넣지 않는다). `words` 는 낱말이 없을 때 쓸
+    소식의 분야 이름. 사람이 고친 줄은 두고 본다."""
     rows = []
     for h in content.highlights:
-        if not says_figure(h) and all(s.by == "ai" for s in (h.title, *h.body)):
+        empty = not (h.figure.measure.value or h.figure.word)
+        by_ai = all(s.by == "ai" for s in (h.title, *h.body))
+        out = (gone or {}).get(h.id, Measure())
+        if empty and by_ai and (big := _said_amount([*h.body, h.title], read or {}, out)):
+            h = h.model_copy(update={"figure": big})
+        elif (empty or not says_figure(h)) and by_ai:
             word = h.figure.word or next((words[i] for i in h.title.sources if i in words), "")
             if word:
-                figure = h.figure.model_copy(update={"measure": Measure(), "word": word})
+                item = h.figure.item or next(iter(h.title.sources), "")
+                figure = BigFigure(item=item, word=word)
                 h = h.model_copy(update={"figure": figure})
         rows.append(h)
     return content.model_copy(update={"highlights": rows})

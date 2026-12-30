@@ -15,12 +15,18 @@ from rra.domain.models.periodical import (
     Period,
     WeekChoice,
 )
-from rra.domain.models.periodical_content import DayLine, MonthlyContent, WeekRow
+from rra.domain.models.periodical_content import (
+    DayLine,
+    MonthlyContent,
+    WeeklyContent,
+    WeekRow,
+)
 from rra.domain.models.periodical_settings import PeriodicalSettings
 from rra.domain.rules import periodical_choice as choice
 from rra.domain.rules import periodical_items as found_items
 from rra.domain.rules import periodical_period as periods
 
+UNPROVEN = "쓴 글이 자료로 확인되지 않아 빠졌습니다"
 UNDECIDED = "확정한 주간호가 없는 주가 있습니다. 주마다 새로 찾을지 빼고 진행할지 골라 주십시오."
 WAITING = (
     "아직 확정되지 않은 주가 있습니다: {names}. 새로 찾을지 빼고 진행할지 고르거나 그 주의 "
@@ -121,10 +127,16 @@ def collect(
     items: list[NewsItem] = []
     lanes: dict[str, LaneResult] = {}
     for week in sorted(weeklies, key=lambda w: w.period.start):
+        weights = _weights(week)
         for item in week.items:
             if item.id not in week.picks:
                 continue
-            item = item.model_copy(update={"outside": not periods.within(item.published, period)})
+            item = found_items.nameless(item)  # 전에 확정한 호의 제목
+            update = {
+                "outside": not periods.within(item.published, period),
+                "weight": weights.get(item.id, 0),
+            }
+            item = item.model_copy(update=update)
             at = next((n for n, i in enumerate(items) if _again(i, item, alike)), None)
             if at is None:
                 items.append(item)
@@ -134,6 +146,39 @@ def collect(
             lanes[lane.lane] = add_lane(lanes.get(lane.lane), lane)
     made = [MadeFrom(issue=w.id, number=w.number, edition=w.edition) for w in weeklies]
     return items, list(lanes.values()), made
+
+
+def _weights(week: Issue) -> dict[str, int]:
+    """그 주간호가 소식마다 둔 무게 — 핵심 기사, 다음이 '이번 주 한눈에'."""
+    if not isinstance(week.content, WeeklyContent):
+        return {}
+    out = {i: 1 for h in week.content.highlights for i in h.title.sources}
+    lead = week.content.lead.title.sources or [week.lead]
+    return out | {i: 2 for i in lead if i}
+
+
+def unused_leads(issue: Issue) -> list[tuple[NewsItem, str]]:
+    """이달의 핵심이나 흐름표에 실리지 않은 주간호의 핵심 기사와 그 까닭."""
+    content, plan = issue.content, issue.plan
+    if not isinstance(content, MonthlyContent):
+        return []
+    front = {i for h in content.highlights for s in (h.title, *h.body) for i in s.sources}
+    flow = {i for w in content.flow.weeks for x in w.lines for i in x.text.sources}
+    chosen = {i for h in plan.highlights if h.id in plan.picks for i in h.items} if plan else set()
+    chosen |= {i for t in plan.topics if t.id == plan.topic for i in t.items} if plan else set()
+    lowered = {i for x in issue.lowered if x.line for i in x.line.text.sources}
+    out = []
+    for item in (i for i in issue.items if i.weight == 2):
+        if item.id not in issue.picks:
+            out.append((item, "고른 소식에서 빠져 있습니다"))
+            continue
+        if content.highlights and item.id not in front:
+            why = UNPROVEN if item.id in chosen else "고르지 않았습니다"
+            out.append((item, f"이달의 핵심에 없습니다({why})"))
+        if any(w.lines for w in content.flow.weeks) and item.id not in flow:
+            why = "쪽이 넘쳐 내렸습니다" if item.id in lowered else UNPROVEN
+            out.append((item, f"흐름표에 없습니다({why})"))
+    return out
 
 
 def picks(
@@ -172,7 +217,12 @@ def _merged(a: NewsItem, b: NewsItem) -> NewsItem:
     if found_items.link_key(a.url) != found_items.link_key(b.url):
         also.append(OtherPlace(outlet=b.outlet, url=b.url))
     also = [x for n, x in enumerate(also) if x not in also[:n]]
-    return a.model_copy(update={"also": also[: found_items.MAX_ALSO], "field": a.field or b.field})
+    update = {
+        "also": also[: found_items.MAX_ALSO],
+        "field": a.field or b.field,
+        "weight": max(a.weight, b.weight),
+    }
+    return a.model_copy(update=update)
 
 
 def add_lane(a: LaneResult | None, b: LaneResult) -> LaneResult:

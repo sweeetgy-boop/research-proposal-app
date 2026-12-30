@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from collections.abc import Collection, Iterable, Mapping, Sequence
 
@@ -14,6 +15,8 @@ from rra.domain.models.periodical_content import MonthlyContent, NoteBlock
 from rra.domain.rules import periodical_period as periods
 from rra.domain.rules.periodical_values import amount, showable
 
+LEAD_OF_WEEK = "확정한 주간호의 핵심 기사입니다."
+_HANGUL = re.compile("[가-힣]")
 GLANCE, FLOW, STAGES, FIGURES, NEWS, IDEAS = PARTS = (
     "이달의 핵심",
     "한 달의 흐름",
@@ -99,10 +102,10 @@ def by_week(period: Period, items: Sequence[NewsItem]) -> dict[str, tuple[Period
 def news_items(
     items: Sequence[NewsItem], first: Sequence[str], deep: Sequence[str], per_field: int
 ) -> list[NewsItem]:
-    """6쪽에 실을 소식 — 심층 주제에 나온 것은 빼고 분야마다 `per_field` 건까지. 핵심에 오른 소식
-    (`first`)이 먼저다: 2쪽의 줄이 이 쪽으로 이어진다."""
+    """6쪽에 실을 소식 — 심층 주제에 나온 것은 빼고 분야마다 `per_field` 건까지. 새 소식이 먼저고,
+    2쪽에 이미 실은 소식(`first`)은 그 분야에 다른 것이 모자랄 때만 다시 싣는다."""
     rest = [i for i in items if i.id not in deep]
-    rest.sort(key=lambda i: i.id not in first)  # 같으면 받은 차례
+    rest.sort(key=lambda i: i.id in first)  # 같으면 받은 차례
     seen: Counter[str] = Counter()
     out = []
     for i in rest:
@@ -119,16 +122,22 @@ def within_sources(
     deep: Sequence[str],
     per_field: int,
     most: int,
+    least: int = 1,
 ) -> list[NewsItem]:
-    """출처의 줄이 한 쪽에 들게 `most` 건까지 — 심층 주제와 핵심의 소식은 다 두고, 주마다 하나,
-    분야마다 하나를 먼저 채운다."""
+    """출처의 줄이 한 쪽에 들게 `most` 건까지 — 주간호의 핵심 기사, 심층 주제와 핵심의 소식은 다
+    두고, 주마다 `least` 건, 주간의 '한눈에', 분야마다 하나를 먼저 채운다."""
     if len(items) <= most:
         return list(items)
-    kept = list(dict.fromkeys([*deep, *first]))
+    weekly = sorted((i for i in items if i.weight), key=lambda i: -i.weight)
+    leads = [i.id for i in weekly if i.weight == 2]
+    kept = list(dict.fromkeys([*leads, *deep, *first]))
     most = max(most, len(kept))
-    for _, rows in by_week(period, items).values():
-        if rows and not any(i.id in kept for i in rows):
-            kept.append(rows[0].id)
+    for n in range(1, least + 1):  # 주마다 하나씩, 그다음 둘째
+        for _, rows in by_week(period, items).values():
+            rows = sorted(rows, key=lambda i: -i.weight)
+            if sum(i.id in kept for i in rows) < min(n, len(rows)):
+                kept.append(next(i.id for i in rows if i.id not in kept))
+    kept += [i.id for i in weekly]
     for n in range(1, per_field + 1):
         kept += [i.id for i in news_items(items, first, deep, n)]
     kept += [i.id for i in items]
@@ -145,14 +154,54 @@ def _side_by_side(item: NewsItem) -> int:
     return max(map(len, units.values()), default=0)
 
 
-def numbers_first(plan: MonthPlan, items: Mapping[str, NewsItem]) -> MonthPlan:
-    """견줄 수가 셋 이상인 심층 주제를 앞에, 다음이 둘인 것 — 뒤쪽의 도해가 비지 않게. 같으면
-    받은 차례(중요한 차례)."""
+def topics_in_order(
+    plan: MonthPlan, items: Mapping[str, NewsItem], policy: Collection[str]
+) -> MonthPlan:
+    """연구·기술 소식과 정책 소식(`policy` 갈래)이 함께 받치는 심층 주제를 앞에 — 연구동향지다.
+    다음이 견줄 수가 많은 것(셋까지, 뒤쪽의 도해가 비지 않게), 같으면 받은 차례."""
 
-    def rank(t: Suggestion) -> int:
-        return -min(3, max((_side_by_side(items[i]) for i in t.items if i in items), default=0))
+    def rank(t: Suggestion) -> tuple[bool, int]:
+        own = [items[i] for i in t.items if i in items]
+        mixed = len({i.lane in policy for i in own}) == 2
+        return not mixed, -min(3, max(map(_side_by_side, own), default=0))
 
     return plan.model_copy(update={"topics": sorted(plan.topics, key=rank)})
+
+
+def weighed(plan: MonthPlan, items: Sequence[NewsItem]) -> MonthPlan:
+    """핵심 후보를 주간의 무게(핵심 기사 > 한눈에 > 나머지)대로, 같으면 받은 차례로. AI 가 빠뜨린
+    주간호의 핵심 기사는 저장된 제목으로 넣는다."""
+    weights = {i.id: i.weight for i in items}
+    have = {i for h in plan.highlights for i in h.items}
+    last = max((int(h.id[1:]) for h in plan.highlights), default=0)
+    missed = [i for i in items if i.weight == 2 and i.id not in have]
+    added = [
+        Suggestion(id=f"h{last + n}", title=_headline(i), reason=LEAD_OF_WEEK, items=[i.id])
+        for n, i in enumerate(missed, 1)
+    ]
+    rows = sorted(
+        [*plan.highlights, *added],
+        key=lambda h: -max((weights.get(i, 0) for i in h.items), default=0),
+    )
+    return plan.model_copy(update={"highlights": rows[:20]})
+
+
+def _headline(item: NewsItem) -> str:
+    """우리말 제목, 없으면 요약의 첫 문장."""
+    first = item.summary.split(". ")[0].rstrip(". ")
+    said = item.title if _HANGUL.search(item.title) or not first else first
+    return said if len(said) <= 100 else f"{said[:99]}…"
+
+
+def with_first_topic(plan: MonthPlan) -> MonthPlan:
+    """첫 심층 주제를 말하는 핵심 후보가 없으면 그 주제로 하나를 맨 앞에 — 심층 주제가 이달의
+    핵심에 없는 호가 되지 않게."""
+    topic = next(iter(plan.topics), None)
+    if topic is None or _nearest(plan.highlights, topic):
+        return plan
+    last = max((int(h.id[1:]) for h in plan.highlights), default=0)
+    own = topic.model_copy(update={"id": f"h{last + 1}"})
+    return plan.model_copy(update={"highlights": [own, *plan.highlights][:20]})
 
 
 def says_limits(items: Iterable[str], texts: Mapping[str, str], words: Sequence[str]) -> bool:

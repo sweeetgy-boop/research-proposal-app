@@ -1,4 +1,4 @@
-/** 만든 파일 — 고치지 않는다. `npm run gen:periodicals` (scripts/periodical_schema.py) · 명세 7dd0e01fa89cb41b */
+/** 만든 파일 — 고치지 않는다. `npm run gen:periodicals` (scripts/periodical_schema.py) · 명세 a9e2f8712af27750 */
 export type paths = Record<string, never>;
 export type webhooks = Record<string, never>;
 export interface components {
@@ -273,6 +273,8 @@ export interface components {
             title_before?: string;
             /** @default  */
             url?: string;
+            /** @default 0 */
+            weight?: number;
             /** @default  */
             why?: string;
         };

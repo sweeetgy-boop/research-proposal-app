@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Mapping
 
 from rra.domain.models.periodical_diagram import Measure
 
@@ -112,6 +113,33 @@ _APART = re.compile(
 )
 
 
+_ONE_SIGN = str.maketrans({"㎞": "km", "㎜": "mm", "㎝": "cm", "㎏": "kg", "％": "%"})
+
+
+def one_sign(text: str) -> str:
+    return text.translate(_ONE_SIGN)
+
+
 def tight_units(text: str) -> str:
-    """기호로 적는 단위는 수에 붙인다 — "3.7 %" 와 "3.7%" 가 한 호에 섞이지 않게."""
-    return _APART.sub("", text)
+    """기호로 적는 단위는 수에 붙이고 한 꼴로 — "3.7 %" 와 "3.7%", "㎞" 와 "km" 가 한 호에 섞이지
+    않게."""
+    return _APART.sub("", one_sign(text))
+
+
+_RAIL = r"(?:Metropolitan |Urban |City )?(?:Metro|Subway|Railway|Rapid Transit|Urban Railway)"
+
+
+def in_home_names(text: str, names: Mapping[str, str]) -> str:
+    """영어 자료의 국내 노선을 우리말로 — "Seoul Subway Line 9" → "서울 지하철 9호선". 노선 번호가
+    있는 것만 바꾼다("Seoul Metro" 는 회사 이름일 수 있다)."""
+    for name, ours in names.items():
+        no = r"Line\s(?:No\.?\s?)?(\d{1,2})(?![\d.])"
+        text = re.sub(
+            rf"\b{re.escape(name)}\s(?:{_RAIL}\s)?(?:System\s)?{no}", rf"{ours} \1호선", text
+        )
+        text = re.sub(
+            rf"\b{no}\s(?:of|in|on)\s(?:the\s)?{re.escape(name)}(?:\s{_RAIL})?\b",
+            rf"{ours} \1호선",
+            text,
+        )
+    return text

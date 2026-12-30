@@ -719,6 +719,7 @@ source_modules = ["rra.domain.models.llm_price", "rra.domain.rules.llm_price",
                   "rra.domain.rules.periodical_values", "rra.domain.rules.periodical_spans",
                   "rra.domain.rules.periodical_plans",
                   "rra.domain.rules.periodical_pairs", "rra.domain.rules.periodical_days",
+                  "rra.domain.rules.periodical_changes",
                   "rra.domain.rules.periodical_originals",
                   "rra.domain.rules.periodical_relations"]
 forbidden_modules = ["os", "shutil", "tempfile", "yaml", "random", "secrets", "time", "logging",

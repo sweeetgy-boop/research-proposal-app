@@ -21,6 +21,15 @@ fields:                     # 분야 — 분야별 소식의 차례. keywords �
   - {id: operation, label: 운영, keywords: [열차 운행, 배차, 다이어그램, 개통, 혼잡, 운임, 역사, train timetable, train scheduling, railway operation]}
   - {id: ai_data, label: AI·데이터, keywords: [인공지능, 디지털 트윈, 빅데이터, 자율주행 열차, railway machine learning, railway digital twin]}
 
+# 영어 자료에 나온 국내 도시철도의 이름 — 노선 번호와 함께 나올 때 우리말로 바꾼다("○호선")
+home_names:
+  Seoul: 서울 지하철
+  Busan: 부산 도시철도
+  Daegu: 대구 도시철도
+  Incheon: 인천 도시철도
+  Gwangju: 광주 도시철도
+  Daejeon: 대전 도시철도
+
 # 자료원 — 줄을 더하거나 enabled 만 바꾸면 된다. adapter 는 조립이 아는 이름(compose_ext/_periodical_sources),
 # options 는 그 어댑터가 읽는다(모르는 칸이면 시작할 때 오류). 새 주소는 security.yaml allowed_domains 에도 적는다.
 #   interval_sec 요청 사이 간격 · max_items 한 번에 받는 상한 · text_seconds 글 읽기에 쓰는 시간의 몫
@@ -164,7 +173,9 @@ find:
   # 제목에 이 말이 있으면 행정 공고로 보아 뒤로 돌린다
   behind: [docket, miscellaneous, qualification, certification, hours of service, petition,
            request to amend, amendments to, information collection, comment period, 설명회, 채용, 입찰, 인사발령,
-           공청회, 説明会, パブリックコメント]
+           공청회, 説明会, パブリックコメント,
+           # 사람의 움직임을 알리는 자료 — 괄호까지 적는다("자동정비"·"경부고속"·"인사이트" 가 걸리지 않게)
+           '동정]', ' 동정', '인사]', '부고]', 인사 발령, 승진 인사, 임원 인사]
   # 소식의 뜻을 바꾸는 말 — 두 제목 가운데 하나에만 있으면 "같은 소식일 수 있음" 을 알리지 않고, 출처
   # 제목을 고칠 때 뺄 수 없다
   turned_words: [연기, 중단, 취소, 철회, 재개, 무산, 재추진, 보류, 유보, 백지화, 번복, 정정, 해명, 반박, 지연, 폐지, 변경, 재검토]
@@ -196,6 +207,7 @@ monthly:
   notes: 2
   proposals: 3
   week_lines: 3             # 흐름표 한 주의 줄. 5주인 달에 두 줄짜리 소식이 셋씩이면 넘친다 — 뒤의 줄을 내리고 알린다
+  week_lines_least: 2       # 그 주의 소식이 있으면 이만큼은 싣는다
   strong_lines: 2           # 흐름표에서 굵게 찍는 줄 — 온 달에
   title_chars: 24           # 핵심의 제목 — 한 줄에 드는 길이
   highlight_chars: 68       # 핵심의 본문 — 두 줄. 이 길이라야 다섯이 한 쪽에 든다

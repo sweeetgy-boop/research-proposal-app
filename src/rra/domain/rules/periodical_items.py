@@ -23,8 +23,9 @@ from rra.domain.models.periodical import (
 )
 from rra.domain.models.periodical_settings import PeriodicalSettings
 from rra.domain.rules import periodical_period as periods
-from rra.domain.rules.periodical_names import boasts, hidden, orgs, people
+from rra.domain.rules.periodical_names import boasts, hidden, orgs, people, unnamed
 from rra.domain.rules.periodical_numbers import facts_in, lost_conditions
+from rra.domain.rules.periodical_values import in_home_names
 
 MIN_TITLE = 8  # 이보다 짧은 제목("인사 발령")은 같아도 같은 소식이라 하지 않는다
 MAX_ALSO = 20
@@ -67,8 +68,8 @@ def page_key(url: str) -> str:
 
 
 def _title(title: str) -> str:
-    """견줄 때의 제목 — 띄어쓰기·따옴표·괄호·쉼표만 다르면 같다."""
-    return _MARKS.sub("", unicodedata.normalize("NFKC", title)).casefold()
+    """견줄 때의 제목 — 띄어쓰기·따옴표·괄호·쉼표만 다르면 같다. 저장할 때 뺀 이름은 보지 않는다."""
+    return _MARKS.sub("", unicodedata.normalize("NFKC", unnamed(title))).casefold()
 
 
 def _links(item: FoundItem | NewsItem) -> set[str]:
@@ -231,9 +232,10 @@ def _merge(twin: Chosen, other: FoundItem) -> None:
 
 
 def news_item(c: Chosen, summary: str, field: str, cfg: PeriodicalSettings) -> NewsItem:
-    """저장할 소식 — 번호는 `joined` 가 준다."""
+    """저장할 소식 — 번호는 `joined` 가 준다. 제목의 사람 이름은 여기서 뺀다."""
     item = c.item
-    return NewsItem(
+    said = [in_home_names(t, cfg.home_names) for t in (item.title, item.text)]
+    done = NewsItem(
         id="n1",
         source=item.source,
         lane=item.lane,
@@ -243,10 +245,20 @@ def news_item(c: Chosen, summary: str, field: str, cfg: PeriodicalSettings) -> N
         published=item.published,
         url=item.url,
         summary=summary,
-        facts=facts_in(item.title, item.text, conditions=cfg.conditions),
+        facts=facts_in(*said, conditions=cfg.conditions),
         also=c.also,
-        terms=terms_in(item.title, item.text),
+        terms=terms_in(*said),
     )
+    return nameless(done)
+
+
+def nameless(item: NewsItem) -> NewsItem:
+    """제목에서 사람 이름을 뺀 소식 — 이름이 없으면 그대로."""
+    title = unnamed(item.title)
+    if title == item.title:
+        return item
+    before = item.title_before or hidden(item.title)
+    return item.model_copy(update={"title": title, "retitled": True, "title_before": before})
 
 
 def terms_in(*texts: str) -> list[str]:
@@ -276,7 +288,7 @@ def joined(
             twin = next((o for o in old if entered_by_hand(o) and page_key(o.url) == page), None)
             if twin is not None:
                 old.remove(twin)
-                items.append(twin)
+                items.append(twin.model_copy(update={"weight": item.weight}))
                 continue
         before = next((o for o in old if alike.same(o, item)), None)
         if before is None:
@@ -286,13 +298,14 @@ def joined(
         old.remove(before)
         if link_key(before.url) != link_key(item.url):  # 같은 소식을 다른 곳에서
             if before.id in keep:
-                items.append(before)
+                items.append(before.model_copy(update={"weight": item.weight}))
             else:
                 items.append(item.model_copy(update={"id": f"n{n}"}))
                 n += 1
             continue
         update: dict[str, object] = {"id": before.id, "summary": item.summary or before.summary}
-        if before.retitled and hidden(item.title) == before.title_before:  # 원래 제목이 그대로다
+        was = item.title_before or hidden(item.title)
+        if before.retitled and was == before.title_before:  # 원래 제목이 그대로다
             update |= {k: getattr(before, k) for k in ("title", "retitled", "title_before")}
         items.append(item.model_copy(update=update))
     items += [o for o in old if o.origin == "entered" or o.id in keep]
@@ -439,6 +452,9 @@ _ROLE = re.compile(
 )
 
 
+_NTH_ROLE = re.compile(r"제[1-9](?:차관|부지사|부시장)")
+
+
 def _words(title: str) -> list[str]:
     return [w for w in _APART.split(re.sub(r"(?<=\d),(?=\d)", "", title)) if w]
 
@@ -475,7 +491,7 @@ def retitled(issue: Issue, item_id: str, title: str, cfg: PeriodicalSettings) ->
     told = [
         w
         for w in gone
-        if any(c.isdigit() for c in w)
+        if (any(c.isdigit() for c in w) and not _NTH_ROLE.match(w))
         or _NOT.search(w)
         or (any(t in w for t in held) and not _ROLE.search(w))
     ]

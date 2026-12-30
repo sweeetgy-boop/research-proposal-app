@@ -70,6 +70,7 @@ from rra.domain.models.periodical_content import Content, MonthlyContent, Weekly
 from rra.domain.models.periodical_diagram import Diagram
 from rra.domain.models.periodical_settings import PeriodicalSettings
 from rra.domain.models.periodical_sheet import PeriodicalSheet
+from rra.domain.rules import periodical_changes as changes
 from rra.domain.rules import periodical_choice as choice
 from rra.domain.rules import periodical_compare as compare
 from rra.domain.rules import periodical_days as days
@@ -89,6 +90,7 @@ from rra.domain.rules import periodical_spans as spans
 from rra.domain.rules import periodical_text as texts
 from rra.domain.rules.periodical_colors import palette_of
 from rra.domain.rules.periodical_cover_prompt import drawable
+from rra.domain.rules.periodical_values import in_home_names
 
 logger = logging.getLogger("rra.periodical")
 
@@ -1022,9 +1024,11 @@ class PeriodicalDesk:
             spending=run.spending,
         )
         plan = texts.usable_plan(got, self._ground(issue), self.settings)
-        plan = parts.numbers_first(plan, {i.id: i for i in issue.items})
+        policy = {x.id for x in self.settings.lanes if x.reprinted}
+        plan = parts.topics_in_order(plan, {i.id: i for i in issue.items}, policy)
         if not plan.highlights or not plan.topics:
             raise WriterFailed("쓸 수 있는 후보를 받지 못했습니다. 다시 눌러 주십시오.")
+        plan = parts.with_first_topic(parts.weighed(plan, flow.picked(issue)))
         picks = parts.default_picks(plan, cfg.highlights)
         self._save(issue, owner, plan=plan.model_copy(update={"picks": picks}))
         return "핵심과 심층 주제의 후보를 만들었습니다."
@@ -1072,6 +1076,7 @@ class PeriodicalDesk:
             limit = self.settings.text.sentence_chars
             own = polish.stored(items, self._ground(issue, read), limit)
             done, bare = polish.standing(done, own)
+        figures = {h.id: h.figure.measure for h in done.highlights}
         if self._comparer:
             done, issue = await self._matched(done, issue, read, run, marks)
         if monthly:
@@ -1102,7 +1107,7 @@ class PeriodicalDesk:
                 )
         fields = {f.id: f.label for f in self.settings.fields}
         words = {i.id: fields[i.field] for i in issue.items if i.field in fields}
-        content = relations.word_instead(content, words)
+        content = relations.word_instead(content, words, read, figures)
         if isinstance(content, MonthlyContent):
             content = polish.openings(relations.month_settled(content, read))
             if have is not None:  # 이미 쓴 글은 위의 손질을 지나지 않는다
@@ -1143,6 +1148,12 @@ class PeriodicalDesk:
                 for where, said in plans.uneven(done_issue.content)
             ]
         run.notices += _doubts(done_issue.content, read)
+        by_id = {i.id: i for i in items}
+        run.notices += [
+            f"{where}: 자료가 앞일로 적은 일입니다. ‘…할 예정이라고 밝혔다’처럼"
+            f" 고쳐 주십시오: “{said}”"
+            for where, said in changes.mistimed(done_issue.content, read, by_id, issue.period)
+        ]
         run.notices += [
             f"자료가 앞일로 적은 날이 이 호의 기간 안입니다. 그대로 되었는지 다시 봐 주십시오:"
             f" ‘{title[:60]}’의 “{said}”"
@@ -1289,7 +1300,7 @@ class PeriodicalDesk:
             return ""
         try:
             async with asyncio.timeout(self.settings.find.seconds_per_source):
-                return await source.read(item)
+                return in_home_names(await source.read(item), self.settings.home_names)
         except Exception as e:  # 요약과 facts 만으로 쓴다
             logger.warning("periodical.read source=%s kind=%s", source.id, type(e).__name__)
             return ""
@@ -1423,6 +1434,11 @@ def _doubts(content: Content, read: Mapping[str, str]) -> list[str]:
         " 이름과 값이 바뀌지 않았는지 확인해 주십시오."
         for drawn in _diagrams(content)
         for name, value in pairs.swapped(drawn, read)
+    ]
+    out += [
+        f"{where}: {value}은(는) 달라진 폭이 아니라 앞이나 뒤의 값인 것 같습니다."
+        f" 확인해 주십시오: “{said}”"
+        for where, said, value in changes.misread(content, read)
     ]
     return out + [
         f"{where}: 자료에서는 누군가의 설명인 글입니다. 누구의 설명인지 적어 주십시오: “{said}”"

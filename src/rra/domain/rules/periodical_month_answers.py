@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from datetime import date
 from typing import Any
@@ -115,3 +116,18 @@ def proposals(value: Any) -> list[ProjectProposal]:
         if p.title and p.basis and p.work and p.use:
             out.append(p)
     return out
+
+
+_TOLD_TWICE = re.compile(r"\s?(?:예정|계획)\s(?:발표|공개)$")
+_TELLS = re.compile(r"(?:발표|공개|개최|고시|공고|시행|개통|착공|준공|출범|배포|실시)$")
+
+
+def plainly_told(line: DayLine) -> DayLine:
+    """ "성과 공개 예정 발표" 처럼 겹친 말은 "성과 공개 예고" 로."""
+    text = line.text.text.rstrip(" .")
+    m = _TOLD_TWICE.search(text)
+    if m is None or not _TELLS.search(text[: m.start()]):
+        return line
+    return line.model_copy(
+        update={"text": line.text.model_copy(update={"text": f"{text[: m.start()]} 예고"})}
+    )

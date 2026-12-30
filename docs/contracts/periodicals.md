@@ -19,7 +19,7 @@
 | `GET /{id}/images/{sha\|default}` | 모두 | | 표지 그림(JPEG). 공용 계정은 확정본에 쓴 것만 |
 | `POST /{id}/ai/find` | 직원 | `{more}` | 202. `more` = 월간에서 달 전체를 더 찾기 |
 | `POST /{id}/ai/plan` | 직원 | | 202. 월간의 핵심·심층 후보 |
-| `POST /{id}/ai/write` | 직원 | `{replace}` | 202. 고친 글이 있으면 `replace` 없이는 422 `hand_written` |
+| `POST /{id}/ai/write` | 직원 | `{replace, fill}` | 202. 고친 글이 있으면 `replace` 없이는 422 `hand_written`. `fill: true` 는 월간에서 비어 있는 묶음(응답의 `to_write`)만 이어 쓴다 |
 | `POST /{id}/ai/topics`·`/ai/cover` | 직원 | | 202. 표지 주제 후보 3개·그림 2장 |
 | `POST /{id}/ai/compare` | 직원 | | 202. 아직 견주지 않은 글만 자료와 견준다. 글은 바꾸지 않는다 |
 | `POST /{id}/ai/items` | 직원 | `{base_version, url, title, outlet, published, lane, field, why, text, replace?}` | 201. 직접 넣기. 응답에 `entered`(번호)·`notices`. 늘 따로 한 줄이다. 같은 주소(#조각까지)를 이미 넣었으면 422 `same_entry` — `replace: true` 로 다시 보내면 그 번호의 것을 바꾼다 |
@@ -27,6 +27,8 @@
 | `DELETE /{id}/items/{n}?base_version=` | 직원 | | 직접 넣은 자료 빼기 |
 | `PUT /{id}/picks` | 직원 | `{base_version, picks, lead}` | 소식 고르기 |
 | `PUT /{id}/weeks` | 직원 | `{base_version, weeks: [{start, choice: ""\|find\|skip}]}` | 빠진 주 |
+| `PUT /{id}/weeks/kept` | 직원 | `{base_version, issues}` | 모은 뒤 바뀐 주간호(1~6개)를 그대로 두기 |
+| `PUT /{id}/lowered` | 직원 | `{base_version, piece}` | `piece` = `lowered[].id`. 쪽을 맞추느라 내린 글 되찾기 |
 | `PUT /{id}/plan` | 직원 | `{base_version, picks, topic}` | 월간 핵심·심층 |
 | `PUT /{id}/cover` | 직원 | `{base_version, topic?, title?, subtitle?, image?, palette?, strip?}` | 보낸 칸만 바꾼다 |
 | `PUT /{id}/content` | 직원 | `{base_version, content}` | 글 고치기(내용 전체) |
@@ -53,10 +55,10 @@
    ```
 
    `fixed` 만 재료가 된다. `draft`(만들었지만 확정하지 않음)와 `none`(없음)은 `choice` 를 골라야 한다: `find` = 그 주의 자료를 새로 찾기, `skip` = 빼고 진행. 하나라도 비면 `ai/find` 가 422 `weeks`. 예약이 만든 초안에는 고르지 않은 주가 빈칸으로 남아 있을 수 있고, 그동안 `problems` 에 `weeks` 가 있어 확정되지 않는다. `find` 로 고르기만 하고 아직 찾지 않은 주도 같다.
-2. `POST /{id}/ai/find` → 확정한 주간호가 고른 소식은 모두, 새로 찾은 주에서는 주마다 기본 선택만 `picks` 에 든다. `more: true` 로 더 찾은 것은 후보로만 온다. 담당자가 뺀 소식은 다시 찾아도 고르지 않는다.
+2. `POST /{id}/ai/find` → 확정한 주간호가 고른 소식은 모두, 새로 찾은 주에서는 주마다 기본 선택만 `picks` 에 든다. `more: true` 로 더 찾은 것은 후보로만 온다. 담당자가 뺀 소식은 다시 찾아도 고르지 않는다. `items[].weight` 는 주간호에서의 무게다: 2 핵심 기사, 1 한눈에, 0 그 밖. 모은 뒤 주간호가 바뀌면 `made_from[].changed` 에 까닭이 있다 — 다시 모으거나 `PUT /{id}/weeks/kept` 로 그대로 둔다(`kept: true`).
 3. `POST /{id}/ai/plan` → `plan {highlights, topics, picks, topic}`. `picks` 의 처음 값은 첫 심층 후보를 말하는 핵심이 맨 앞이다. `topic` 은 비어 있다. 담당자가 `PUT /{id}/plan` 으로 고른다.
-4. `POST /{id}/ai/write` → 여섯 묶음을 따로 쓴다: 이달의 핵심, 한 달의 흐름, 심층 주제 앞쪽·뒤쪽, 분야별 소식, 시사점과 과제 제안. 일부가 실패해도 `job.status` 는 `done` 이고, 어느 묶음을 쓰지 못했는지와 앞의 글을 그대로 둔 묶음이 `job.notices` 에 있다. 심층 주제(앞쪽)나 이달의 핵심이 끝내 비면 `failed` 이고 저장하지 않는다(다시 쓸 때 앞의 글이 있으면 그것으로 채운 뒤에 본다). 심층 주제의 소식이 고른 소식에 하나도 없으면 `failed` — 후보를 다시 만든다.
-5. 쪽에 넘쳐 내린 글은 `job.notices` 에 "한 달의 흐름 2027년 1월 1주 1건" 처럼 칸과 건수로 온다. 고른 소식(`picks`)은 그대로다. 덜어도 넘치면 글을 그대로 두고 `problems` 가 칸을 알린다.
+4. `POST /{id}/ai/write` → 여섯 묶음을 따로 쓴다: 이달의 핵심, 한 달의 흐름, 심층 주제 앞쪽·뒤쪽, 분야별 소식, 시사점과 과제 제안. 일부가 실패해도 `job.status` 는 `done` 이고, 어느 묶음을 쓰지 못했는지와 앞의 글을 그대로 둔 묶음이 `job.notices` 에 있다. 모자란 묶음은 `to_write` 에 있고, 비어 있지 않으면 `fill: true` 로 그것만 이어 쓴다. 심층 글이 지금 고른 주제의 것이 아니면 `problems` 에 `other_topic` 이 있어 확정되지 않는다. 심층 주제(앞쪽)나 이달의 핵심이 끝내 비면 `failed` 이고 저장하지 않는다(다시 쓸 때 앞의 글이 있으면 그것으로 채운 뒤에 본다). 심층 주제의 소식이 고른 소식에 하나도 없으면 `failed` — 후보를 다시 만든다.
+5. 쪽에 넘쳐 내린 글은 `job.notices` 에 "한 달의 흐름 2027년 1월 1주 1건" 처럼 칸과 건수로 온다. 고른 소식(`picks`)은 그대로다. 내린 글은 `lowered [{id, label, text}]` 에 남고 하나씩 되찾는다. 사람이 고친 글과 주간호의 핵심 기사 줄은 내리지 않는다. 덜어도 넘치면 글을 그대로 두고 `problems` 가 칸을 알린다.
 
 흐름표에서 줄이 없는 주는 까닭을 나눠 적는다(`wording.empty_week`·`unlisted_week`·`skipped_week`·`waiting_week` "아직 확정되지 않은 주"). 재료가 된 주간호와 모으지 않은 주는 마지막 쪽 "읽기 전에"에 나온다.
 

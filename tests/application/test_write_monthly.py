@@ -123,7 +123,7 @@ async def test_a_month_survives_the_checks_part_by_part():
     assert got.deep.notes[0].limit and got.deep.field == "track"
     lines = [[x.text.sources[0] for x in w.lines] for w in got.flow.weeks]
     assert lines == [["n1"], ["n2"], ["n3", "n4"], []]  # 날짜 차례
-    assert [r.title.sources for r in got.news] == [["n2"], ["n4"]]  # 심층에 쓴 것은 빠진다
+    assert [r.title.sources for r in got.news] == [["n4"], ["n2"]]  # 새 소식이 먼저다
 
 
 async def test_one_failed_part_leaves_the_others():
@@ -157,8 +157,8 @@ async def test_what_the_answer_missed_is_filled_from_what_is_stored():
     assert "빠진 줄이 있다: h1" in llm.prompts[1] and "빠진 줄이 있다: w2, w3" in llm.prompts[5]
     assert [h.title.text for h in got.highlights] == ["짧아진 점검", "빨라진 시험 차량"]
     assert "7분" not in got.model_dump_json()
-    assert [len(w.lines) for w in got.flow.weeks] == [1, 1, 1, 0]
-    assert [r.title.sources for r in got.news] == [["n2"], ["n4"]]
+    assert [len(w.lines) for w in got.flow.weeks] == [1, 1, 2, 0]
+    assert [r.title.sources for r in got.news] == [["n4"], ["n2"]]
 
 
 async def test_a_limit_in_the_sources_is_asked_for_once_more():
@@ -309,3 +309,48 @@ async def test_a_highlight_names_only_the_items_it_stands_on():
     more = {**GLANCE["highlights"][0], "body": [said("점검 시간이 줄었다.", "n1", "n2")]}
     got, _, _ = await write({"highlights": [more, GLANCE["highlights"][1]]}, *ALL[1:])
     assert got.highlights[0].body[0].sources == ["n1"]
+
+
+async def test_the_lead_of_a_week_always_has_a_line_of_its_own():
+    items = [i.model_copy(update={"weight": 2}) if i.id == "n4" else i for i in ITEMS]
+    short = {**FLOW, "weeks": [*FLOW["weeks"][:2], {"week": "w3", "lines": [
+        {"item": "n3", "text": "사진으로 레일 마모 재기", "strong": True}]}]}  # fmt: skip
+    got, llm, _ = await write(GLANCE, STAGES, FIGURES, short, short, NEWS, IDEAS, items=items)
+    assert "w3 에 n4" in llm.prompts[4] and "w3 의 소식이 더 있다" in llm.prompts[4]
+    assert "주간호에서: 그 주의 핵심 기사" in llm.prompts[3]
+    assert [x.text.sources for x in got.flow.weeks[2].lines] == [["n3"], ["n4"]]
+    # 한 줄만 실을 수 있어도 핵심 기사가 남는다
+    own = CFG.monthly.model_copy(update={"week_lines": 1, "week_lines_least": 1})
+    cfg = CFG.model_copy(update={"monthly": own})
+    got, _, _ = await write(
+        GLANCE, STAGES, FIGURES, short, short, NEWS, IDEAS, items=items, cfg=cfg
+    )
+    assert [x.text.sources for x in got.flow.weeks[2].lines] == [["n4"]]
+
+
+async def test_two_values_in_the_dark_box_are_drawn_big():
+    text = "가상 노선의 점검 시간이 80분에서 35분으로 줄었다."
+    texts_ = {**TEXTS, "n1": text}
+    items = [on(1, 6, text), *ITEMS[1:]]
+    bare = {**FIGURES, "diagrams": FIGURES["diagrams"][:1],
+            "dark": {"title": said("줄어든 시간", "n1"), "body": [said(text, "n1")]}}  # fmt: skip
+    llm = ScriptedLLM(GLANCE, STAGES, bare, bare, FLOW, NEWS, IDEAS)
+    request = WriteRequest(MONTH, items, texts=texts_, plan=PLAN, tell=[].append)
+    got = await monthly_writer(llm, CFG).write(request, spending=Spending())
+    assert "n1: 80분 → 35분" in llm.prompts[2] and "before_after 가 없다" in llm.prompts[3]
+    dark = got.deep.diagrams[-1]
+    assert (dark.kind, dark.before.measure.text, dark.after.measure.text) == (
+        "before_after", "80 분", "35 분")  # fmt: skip
+
+
+async def test_a_width_told_wrong_is_asked_again():
+    text = "가상 노선의 점검 시간이 80분에서 35분으로 줄었다."
+    wrong = {"highlights": [{**GLANCE["highlights"][0], "title": said("점검 35분 단축", "n1")},
+                            GLANCE["highlights"][1]]}  # fmt: skip
+    llm = ScriptedLLM(wrong, *ALL)
+    request = WriteRequest(
+        MONTH, [on(1, 6, text), *ITEMS[1:]], texts={**TEXTS, "n1": text}, plan=PLAN,
+        tell=[].append,
+    )  # fmt: skip
+    await monthly_writer(llm, CFG).write(request, spending=Spending())
+    assert "줄거나 늘어난 폭이 아니라" in llm.prompts[1]

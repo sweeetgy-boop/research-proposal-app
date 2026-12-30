@@ -36,6 +36,7 @@ from rra.domain.models.periodical_content import (
 from rra.domain.models.periodical_diagram import Bars, BeforeAfter, Diagram
 from rra.domain.models.periodical_settings import PeriodicalSettings
 from rra.domain.rules import periodical_answers as answers
+from rra.domain.rules import periodical_changes as changes
 from rra.domain.rules import periodical_fit as fit
 from rra.domain.rules import periodical_month as month
 from rra.domain.rules import periodical_month_answers as month_answers
@@ -63,6 +64,20 @@ NO_BODY = (
     "짧은 글 ‘{title}’ 의 본문이 자료로 확인되지 않아 빠진다. 그 소식에 있는 말로만 다시 쓴다."
 )
 MORE_BARS = "bars 의 막대가 {n}개뿐이다. [견줄 수] 의 수를 모두 막대로 그린다."
+WRONG_CHANGE = (
+    "{where}: “{said}” 의 {value} 은(는) 줄거나 늘어난 폭이 아니라 앞이나 뒤의 값이다."
+    " ‘{value}(으)로 줄었다’처럼 쓰거나 자료가 말한 폭을 쓴다."
+)
+WRONG_TIME = (
+    "{where}: “{said}” — 자료는 이 일을 앞일로 적었다."
+    " ‘…할 예정이라고 밝혔다’처럼 쓰고 제목도 맞춘다."
+)
+NO_SIDES = (
+    "before_after 가 없다. 자료가 스스로 견준 앞뒤의 값이 있다: {pairs}."
+    " 두 값을 `fact` 로 적어 낸다."
+)
+NO_LEAD = "{week} 에 {item} 이(가) 없다. 그 주의 핵심 기사는 반드시 한 줄로 쓴다."
+FEW_LINES = "{week} 의 소식이 더 있다. 다른 소식으로 {n}줄은 쓴다."
 NO_STAGES = "상자가 없다. 소식이 말한 갈래로 나눈다."
 
 LEAD_CHARS, WORK_CHARS, USE_CHARS = 90, 75, 45  # 견본의 줄 수 — 넘으면 한 번 줄여 달라고 한다
@@ -96,6 +111,18 @@ class _Month:
     def front(self) -> list[str]:
         """핵심에 오른 소식."""
         return list(dict.fromkeys(i for s in self.glance for i in s.items))
+
+
+def _stored_lines(item: NewsItem) -> list[Sentence]:
+    """흐름표의 줄로 쓸 저장된 글 — 우리말 제목이 먼저, 외국어 제목은 요약 다음."""
+    row = _as_summarized(item)
+    ours = any("가" <= c <= "힣" for c in item.title)
+    return [row.title, *row.body] if ours else [*row.body, row.title]
+
+
+def _leads(rows: Sequence[NewsItem]) -> list[str]:
+    """그 주의 핵심 기사였던 소식."""
+    return [i.id for i in rows if i.weight == 2]
 
 
 class WriteMonthly(WritePeriodical):
@@ -162,7 +189,13 @@ class WriteMonthly(WritePeriodical):
         front = [i for s in glance for i in s.items]
         front += sorted(texts.cited_items(request.have) & set(items))  # 이미 쓴 글의 출처도 남긴다
         kept = parts.within_sources(
-            request.items, request.period, front, topic.items, own.news_per_field, own.sources
+            request.items,
+            request.period,
+            front,
+            topic.items,
+            own.news_per_field,
+            own.sources,
+            own.week_lines_least,
         )
         if len(kept) < len(request.items):
             request.tell(FEWER_ITEMS.format(all=len(request.items), n=len(kept)))
@@ -220,8 +253,17 @@ class WriteMonthly(WritePeriodical):
         return [LONG.format(name=name, what=what, n=n, most=most)] if n > most else []
 
     def _lost(self, m: _Month, made: dict[str, object]) -> list[str]:
-        """수에서 빠뜨린 조건과 집계 기간."""
-        return self._left_out(MonthlyContent(**made), m.request, m.base)
+        """수에서 빠뜨린 조건과 집계 기간, 잘못 옮긴 폭과 때."""
+        page, read = MonthlyContent(**made), m.request.texts
+        told = self._left_out(page, m.request, m.base)
+        told += [
+            WRONG_CHANGE.format(where=where, said=said, value=value)
+            for where, said, value in changes.misread(page, read)
+        ]
+        return told + [
+            WRONG_TIME.format(where=where, said=said)
+            for where, said in changes.mistimed(page, read, m.items, m.request.period)
+        ]
 
     def _sentence_chars(self, more: str) -> str:
         return f"[길이] 한 문장 {self._cfg.text.sentence_chars}자까지, {more}"
@@ -325,6 +367,11 @@ class WriteMonthly(WritePeriodical):
             got = {w.start: w.lines for w in made["flow"].weeks}
             gone = [w for w, (week, rows) in weeks.items() if rows and not got[week.start]]
             told = [MISSED_ROWS.format(names=", ".join(gone))] if gone else []
+            for w, (week, rows) in weeks.items():
+                have = {i for x in got[week.start] for i in x.text.sources}
+                told += [NO_LEAD.format(week=w, item=i) for i in _leads(rows) if i not in have]
+                if got[week.start] and len(got[week.start]) < min(own.week_lines_least, len(rows)):
+                    told.append(FEW_LINES.format(week=w, n=own.week_lines_least))
             lines = [x.text.text for rows in got.values() for x in rows]
             told += [NOT_NOUN.format(said=x) for x in lines if plans.ends_as_verb(x)]
             told += self._long(
@@ -335,7 +382,7 @@ class WriteMonthly(WritePeriodical):
 
         head = [
             self._sentence_chars(f"lead 는 합쳐 {LEAD_CHARS}자까지, 흐름표의 한 줄은 45자까지"),
-            f"[주마다 줄 수] {own.week_lines}",
+            f"[주마다 줄 수] {own.week_lines_least}~{own.week_lines}",
             f"[굵은 줄] {own.strong_lines}",
             f"[주마다의 소식]\n{listed}",
         ]
@@ -353,14 +400,23 @@ class WriteMonthly(WritePeriodical):
         """검사에 남는 줄을 날짜 차례로. 소식이 있는 주가 비면 저장된 제목이나 요약으로 한 줄 —
         "확인된 소식 없음" 이라고 찍히지 않게."""
         kept = [
-            self._dated(x, m) for x in said if self._passes(x.text.text, x.text.sources, m.base)
+            self._dated(x, m)
+            for x in map(month_answers.plainly_told, said)
+            if self._passes(x.text.text, x.text.sources, m.base)
         ]
-        if not kept:
-            first = sorted(items, key=lambda i: i.id not in m.front)
-            stored = (s for i in first for s in (_as_summarized(i).title, *_as_summarized(i).body))
-            text = self._first(stored, m.base)
-            kept = [DayLine(text=text)] if text.text else []
-        kept = sorted(kept, key=lambda x: not x.strong)[: self._cfg.monthly.week_lines]
+        own, leads = self._cfg.monthly, _leads(items)
+        have = {i for x in kept for i in x.text.sources}
+        for i in sorted(items, key=lambda i: (-i.weight, i.id not in m.front)):
+            enough = len(kept) >= own.week_lines_least and i.id not in leads
+            if i.id in have or enough:
+                continue
+            text = self._first(_stored_lines(i), m.base)
+            kept += [DayLine(text=text)] if text.text else []
+
+        def later(x: DayLine) -> tuple[bool, bool]:
+            return not set(x.text.sources) & set(leads), not x.strong
+
+        kept = sorted(kept, key=later)[: own.week_lines]
         return sorted(kept, key=lambda x: x.day or m.items[x.text.sources[0]].published.value)
 
     @staticmethod
@@ -436,6 +492,12 @@ class WriteMonthly(WritePeriodical):
         rows = [(i.id, *spans.comparable(m.request.texts.get(i.id, ""))) for i in items]
         rows = [r for r in rows if r[2]][:2]
         compare = "\n".join(f"- {i}: {', '.join(found)} ({when})" for i, when, found in rows)
+        sides = [
+            (i, f"{a.text} → {b.text}")
+            for i in m.topic.items
+            for a, b in changes.pairs(m.request.texts.get(i, ""))
+            if not (a.rest or b.rest)
+        ][:3]
         limits = parts.says_limits(m.topic.items, m.request.texts, own.limit_words)
 
         drew: list[Diagram] = []
@@ -455,6 +517,8 @@ class WriteMonthly(WritePeriodical):
         def look(made: dict[str, object]) -> list[str]:
             told = [] if made["diagrams"] else [NO_DRAWING]
             most = max((len(r[2]) for r in rows), default=0)
+            if sides and not any(isinstance(d, BeforeAfter) for d in made["diagrams"]):
+                told.append(NO_SIDES.format(pairs=", ".join(f"{i} {said}" for i, said in sides)))
             told += [
                 MORE_BARS.format(n=len(d.bars))
                 for d in made["diagrams"]
@@ -476,11 +540,20 @@ class WriteMonthly(WritePeriodical):
             self._sentence_chars("짧은 글의 본문은 합쳐 130자까지"),
             f"[짧은 글 수] {own.notes}",
             f"[도해의 틀]\n{prompts.frames(cfg)}",
+            *(
+                [f"[앞뒤의 값] 이것으로 before_after 를 낸다\n{side_rows}"]
+                if (side_rows := "\n".join(f"- {i}: {said}" for i, said in sides))
+                else []
+            ),
             *([f"[견줄 수] 이 가운데 같은 것을 잰 수로 bars 를 낸다\n{compare}"] if rows else []),
         ]
         made = await self._part(
             m, self._prompts.figures, head, items, read, look, full=m.topic.items
         )
+        # 어두운 상자의 글이 앞뒤의 값을 말하는데 도해가 없으면 그 두 값을 크게 보인다
+        dark = made["dark"]
+        if own_two := changes.two_values(dark.body, dark.title.text):
+            drew.append(own_two)
         return made | {"diagrams": self._drawings(drew, m.base)}
 
     def _drawings(self, found: Sequence[Diagram], base: texts.Ground) -> list[Diagram]:

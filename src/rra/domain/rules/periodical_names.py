@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 
 from rra.domain.rules import invented_claims as claims
 
@@ -22,18 +23,25 @@ _TITLES = (
 # 이름이 아닌 말 뒤에도 흔한 직함 — "국내 시장"·"대표 사례"·"감사 결과". 더 가려서 본다
 _LOOSE = "시장|대표|이사|감사|위원장|위원|국장|실장|단장|센터장|소장|기자|지사|군수"
 _AFTER = r"(?=(?:은|는|이|가|을|를|의|과|와|도|에게|께서|님|측|등|으로|로)?(?![가-힣]))"
+_JOSA = r"(?:은|는|이|가|을|를|의|과|와|도|에게|께서)(?![가-힣])"
 _NAME = (
     rf"(?<![가-힣A-Za-z])([{_FAMILY}][가-힣]{{2}}|(?:남궁|황보|제갈|선우|독고|사공)[가-힣]{{1,2}})"
 )
 # 직함 앞에 기관이나 지역이 끼기도 한다 — "홍길동 가상공사 사장"·"홍길동 서울시장"
 _PLACE = r"(?:[가-힣]{1,12}(?:부|청|처|공사|공단|그룹|회사|원|협회|학회|은행|건설|철도)\s?)"
-_CALLED = re.compile(rf"{_NAME}(?:\s?|\s{_PLACE})({_TITLES}){_AFTER}")
+_NTH = r"(?:제\s?[1-9일이]\s?)?"  # "제2차관"
+_NOW = r"(?:신임|전임|전|현|前|現)\s?"
+_CALLED = re.compile(rf"{_NAME}(?:\s?|\s{_NOW}|\s{_PLACE}){_NTH}({_TITLES}){_AFTER}")
+# 동정 자료의 제목은 이름으로 시작한다 — 부처 안의 직함("철도국장"·"정책관")도 본다
+_MOVES = re.compile(
+    rf"동정\s?[\])】〕]\s*{_NAME}\s[가-힣]{{0,10}}(?:국장|실장|단장|과장|차관보|정책관|심의관|대변인){_AFTER}"
+)
 _CALLED_LOOSE = re.compile(
     rf"{_NAME}\s(?:{_PLACE}|[가-힣]{{2,3}}(?=시장|군수))?({_LOOSE})"
     r"(?=(?:은|는|이|가|을|를|의|과|와|도|에게|께서|님)?(?:[,.()\n]|$)|(?:은|는|이|가|께서|의|과|와|에게)\s)"
 )
 _SHORT = re.compile(
-    rf"(?<![가-힣A-Za-z])([{_FAMILY}][가-힣])\s(부사장|사장|장관|차관|청장|부회장|회장|의원|도지사){_AFTER}"
+    rf"(?<![가-힣A-Za-z])([{_FAMILY}][가-힣])\s{_NTH}(부사장|사장|장관|차관|청장|부회장|회장|의원|도지사){_AFTER}"
 )
 _CALLED_FIRST = re.compile(
     rf"(?:{_TITLES})\s([{_FAMILY}][가-힣]{{2}})(?=(?:은|는|이|가|을|를|의|과|와|도)?(?:[\s,()]|$))"
@@ -83,7 +91,9 @@ def people(text: str) -> list[str]:
         if not noun and name[1:] not in _TAILS and not _MARKET.match(text, m.end()):
             out.append(name)
     out += [m[1] for m in _SHORT.finditer(text) if m[1] not in _NOT_SHORT]
-    out += [m[1] for m in _CALLED_FIRST.finditer(text) if m[1] not in _NOT_NAME]
+    for m in (*_CALLED_FIRST.finditer(text), *_MOVES.finditer(text)):
+        if m[1] not in _NOT_NAME:
+            out.append(m[1])
     return list(dict.fromkeys(out))
 
 
@@ -108,6 +118,18 @@ def hidden(text: str) -> str:
     for name in people(text):
         text = text.replace(name, "○○○")
     return text
+
+
+@lru_cache(maxsize=2048)
+def unnamed(title: str) -> str:
+    """사람 이름을 뺀 제목 — "[차관동정] 홍길동 제2차관, …" 은 "[차관동정] 제2차관, …" 으로. 뺀
+    자리가 어색해지는 꼴("사장 홍길동은")은 ○○○ 로 가린다."""
+    if not (names := people(title)):
+        return title
+    for name in names:
+        title = re.sub(rf"(?<![가-힣]){name}\s?(?=[가-힣])(?!{_JOSA})", "", title)
+        title = re.sub(rf"\s?(?<![가-힣]){name}(?![가-힣])", "", title)
+    return hidden(" ".join(title.split()))
 
 
 # ── 기관 이름 ─────────────────────────────────────────────

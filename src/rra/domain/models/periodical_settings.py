@@ -156,6 +156,7 @@ class MonthlySettings(_KindSettings):
     notes: int = Field(default=2, ge=0, le=6)
     proposals: int = Field(default=3, ge=1, le=10)
     week_lines: int = Field(default=3, ge=1, le=10)  # 흐름표 한 주의 줄
+    week_lines_least: int = Field(default=2, ge=1, le=10)  # 소식이 있으면 한 주에 이만큼은
     strong_lines: int = Field(default=2, ge=0, le=10)  # 흐름표에서 굵게 찍는 줄 — 온 달에
     title_chars: int = Field(default=24, ge=10, le=60)  # 핵심의 제목 — 한 줄
     highlight_chars: int = Field(default=68, ge=30, le=300)  # 핵심의 본문 — 두 줄
@@ -259,6 +260,7 @@ class Wording(_Config):
     waiting_week: str = "아직 확정되지 않은 주"  # 〃 담당자가 아직 정하지 않은 주
     made_from: str = "확정한 주간호({numbers})의 소식을 모아 다시 썼습니다."
     skipped_weeks: str = "자료를 모으지 않은 주: {names}."
+    searched_weeks: str = "{names}는 주간호가 없어 자료를 새로 찾았습니다."
     waiting_weeks: str = "아직 확정되지 않은 주: {names}."
     meaning: str = "우리 연구원에 주는 의미"
     proposal_checked: str = "‘{heading}’은 AI 제안을 담당자가 확인한 것입니다."
@@ -267,6 +269,7 @@ class Wording(_Config):
     period_note: str = "{range}에 공개된 자료를 모았습니다."
     not_searched: str = "이번 호에서 찾지 않은 갈래: {names}."
     empty_lanes: str = "확인된 자료가 없는 갈래: {names}."
+    unused_lanes: str = "자료는 찾았으나 싣지 않은 갈래: {names}."
     empty_fields: str = "실은 소식이 없는 분야: {names}."
     outside: str = "{number}{eun} 조사 기간 밖({date})에 나온 자료입니다."
     unsure_date: str = "{number}{eun} 발행일을 {date}까지만 확인했습니다."
@@ -294,6 +297,7 @@ class PeriodicalSettings(_Config):
     department: str = Field(default="", max_length=60)
     lanes: tuple[LaneSpec, ...] = ()
     fields: tuple[FieldSpec, ...] = ()
+    home_names: dict[str, str] = Field(default_factory=dict)  # 영어 자료의 국내 도시 → 우리말 이름
     sources: tuple[SourceSpec, ...] = ()
     find: FindSettings = FindSettings()
     weekly: WeeklySettings = WeeklySettings()
