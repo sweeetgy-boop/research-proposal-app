@@ -38,7 +38,12 @@ export interface Cell {
   required: boolean;
   allow: Allow;
   blocks: Block[];
+  /** 표에서 합쳐진 칸 — 왼쪽 위 자리와 크기 */
+  spans?: Span[];
+  /** 문서 안 요소의 번호 → 이 칸의 문단 번호 */
+  places?: Record<string, string>;
 }
+export interface Span { row: number; col: number; rows: number; cols: number }
 export interface Notice { code: string; cell: string; block: string; text: string; message: string }
 export interface Leftover { id: string; base_version: number; saved_at: string; cells: { key: string; title: string; text: string }[] }
 export interface EditDoc {
@@ -129,11 +134,17 @@ export interface Picture { urls: string[]; caption: string }
 export type Pictures = ReadonlyMap<string, Picture>;
 export const pictureKey = (b: Pick<FigureBlock, "source" | "figure_id">) => `${b.source}/${b.figure_id}`;
 
+const FIGURE_AT: Record<string, (doc: EditDoc, id: string) => string> = {
+  proposal: (doc, id) => `${V}/runs/${enc(doc.ref)}/figures/${enc(id)}/image?version=${doc.version}`,
+  final_report: (doc, id) => `${V}/final-reports/${enc(doc.ref)}/images/${enc(id)}`,
+};
+
 export async function loadPictures(doc: EditDoc): Promise<Pictures> {
   const out = new Map<string, Picture>();
   const blocks = doc.cells.flatMap((c) => c.blocks).filter((b): b is FigureBlock => b.kind === "figure");
   for (const b of blocks) {
-    if (b.source === "figure") out.set(pictureKey(b), { urls: [`${V}/runs/${enc(doc.ref)}/figures/${enc(b.figure_id)}/image?version=${doc.version}`], caption: b.caption });
+    const url = b.source === "figure" && b.figure_id ? FIGURE_AT[doc.kind]?.(doc, b.figure_id) : undefined;
+    if (b.source === "figure") out.set(pictureKey(b), { urls: url ? [url] : [], caption: b.caption });
   }
   if (!blocks.some((b) => b.source === "photo")) return out;
   try {

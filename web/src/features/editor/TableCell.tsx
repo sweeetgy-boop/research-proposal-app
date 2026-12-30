@@ -5,7 +5,7 @@ import { Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { Cell, TableBlock, TableRow } from "./api";
 import { landIn, spotIn, type Desk } from "./desk";
-import { emptyNote } from "./model";
+import { emptyNote, mergedIn } from "./model";
 import { readPasted, removedMessage } from "./paste";
 import { ValueHistory } from "./undo";
 
@@ -85,6 +85,7 @@ export function TableCell({ cell, block, desk, describedBy }: { cell: Cell; bloc
 
   const full = !block.fixed_rows && shape.length >= Math.min(block.max_rows, cell.allow.max_blocks);
   const named = shape.some((r) => r.title);
+  const merged = mergedIn(cell.spans);
   const headCell = "border bg-muted px-2 py-1.5 text-left text-sm font-semibold";
   const name = (r: Row, i: number, column: string) => `${cell.title} ${r.title || `${i + 1}번째 줄`} ${column}`;
   return (
@@ -102,8 +103,8 @@ export function TableCell({ cell, block, desk, describedBy }: { cell: Cell; bloc
             {shape.map((r, i) => (
               <tr key={r.uid}>
                 {named && <th scope="row" className={headCell}>{r.title}</th>}
-                {block.columns.map((c) => (
-                  <td key={c.key} className="min-w-24 border p-0 align-top">
+                {block.columns.map((c, j) => merged.get(`${i},${j}`) !== null && (
+                  <td key={c.key} {...merged.get(`${i},${j}`)} className="min-w-24 border p-0 align-top">
                     <textarea
                       rows={1}
                       lang="ko"

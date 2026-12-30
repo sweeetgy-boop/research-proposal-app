@@ -39,7 +39,7 @@ from rra.domain.rules import forms as form_rules
 from rra.domain.rules.llm_output import clean_sentence
 from rra.domain.rules.versions import Piece, dropped_evidence, section_from_pieces
 
-_ID = re.compile(r"s(\d{1,6}):([a-z][a-z0-9_]*):(\d{1,4})")
+_ID = re.compile(r"s(\d{1,6}):([a-z][a-z0-9_.\-]*):(\d{1,4})")
 BLOCK_CHANGED = "block_changed"
 BLOCK_MESSAGES = {
     "heading": "이 칸에는 제목을 둘 수 없어 문단으로 바꿨습니다.",
@@ -55,6 +55,10 @@ EVIDENCE_MESSAGE = (
     "짧은 문장을 다른 문단에 합치면서 그 문장의 근거 연결이 빠졌습니다. "
     "근거가 필요하면 확인해 주십시오."
 )
+CHECK_DROPPED = "check_dropped"
+EVIDENCE_MIXED = "evidence_mixed"
+# 그 일이 생긴 저장에만 알리는 것 — 칸을 고치는 동안 자동 저장할 때마다 되풀이하지 않는다
+TOLD_ONCE = frozenset({EVIDENCE_DROPPED, CHECK_DROPPED, EVIDENCE_MIXED})
 _BLANK_LINES = re.compile(r"\n{2,}")
 # 정리하면(강조 기호·출처 표시) 줄어드는 글이 있어, 정리하기 전에는 상한의 두 배까지 받는다
 _ROUGH = 2
@@ -161,7 +165,7 @@ def fingerprint(blocks: Iterable[EditBlock]) -> list[Any]:
             out.append(("list", b.ordered, [merged_runs(i) for i in b.items]))
         elif isinstance(b, EditHeading):
             out.append(("heading", b.level, merged_runs(b.runs)))
-        else:
+        elif plain(b.runs).strip():  # 비어 있는 문단은 글이 아니다
             out.append(("paragraph", merged_runs(b.runs)))
     return out
 
@@ -541,16 +545,17 @@ def _dropped_bold(
 
 
 # ── 서식 값 ↔ 블록 ────────────────────────────────────────
-def value_blocks(section: FormSection, value: Any, version: int) -> list[EditBlock]:
+def value_blocks(section: FormSection, value: Any, version: int, key: str = "") -> list[EditBlock]:
     """서식 항목 값(`forms.normalize_value` 의 모양) → 블록. 빈 글 칸은 블록이 없고, 표·선택 칸은
-    비어 있어도 칸의 틀(열·행·선택지)을 준다."""
-    first = block_id(version, section.key, 0)
+    비어 있어도 칸의 틀(열·행·선택지)을 준다. key 는 칸의 이름이 항목의 것과 다를 때만."""
+    key = key or section.key
+    first = block_id(version, key, 0)
     if section.kind == "text":
         text = str(value or "")
         return [EditParagraph(id=first, runs=runs_of(text))] if text else []
     if section.kind == "paragraphs":
         return [
-            EditParagraph(id=block_id(version, section.key, i), runs=runs_of(str(line)))
+            EditParagraph(id=block_id(version, key, i), runs=runs_of(str(line)))
             for i, line in enumerate(value or [])
         ]
     if section.kind == "choice":

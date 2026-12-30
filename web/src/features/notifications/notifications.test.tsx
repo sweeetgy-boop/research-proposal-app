@@ -10,6 +10,7 @@ import { expectNoA11yViolations, mockFetch, problem, renderWithProviders } from 
 import type { NotificationItem, NotifyPrefs } from "./api";
 import { feature } from "./feature";
 import { badgeText, bellLabel, isWorkMail, safeLink, whenText } from "./model";
+import { useLeaveGuard } from "@/lib/useLeaveGuard";
 import { NotificationBell } from "./NotificationBell";
 
 const ADDRESS = "fixture-not-a-person-01@korail.com";
@@ -295,4 +296,18 @@ describe("알림 설정", () => {
     expect(screen.queryByRole("heading", { name: "알림 설정" })).toBeNull();
     expect(calls.filter((c) => c.url.startsWith("/v1/notifications"))).toEqual([]);
   });
+});
+
+it("쓰던 것이 있는 화면에서는 알림을 눌러도 먼저 묻는다", async () => {
+  function Writing() {
+    const { asking, leave } = useLeaveGuard(true);
+    return asking ? <button onClick={leave}>떠나기</button> : <p>쓰는 화면</p>;
+  }
+  mockFetch({ "/v1/notifications": { items: [SECOND], unread: 0, total: 1 } });
+  renderWithProviders(<><NotificationBell /><Routes><Route path="/write" element={<Writing />} /><Route path="*" element={<p>다른 화면</p>} /></Routes></>, { route: "/write" });
+  await userEvent.click(await screen.findByRole("button", { name: /^알림/ }));
+  await userEvent.click(await screen.findByRole("button", { name: new RegExp(SECOND.title) }));
+  expect(screen.queryByText("다른 화면")).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "떠나기" }));
+  expect(await screen.findByText("다른 화면")).toBeInTheDocument();
 });

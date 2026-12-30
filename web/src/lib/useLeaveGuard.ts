@@ -15,6 +15,8 @@ export function leavingTo(event: MouseEvent): string | null {
 
 const BACK = -1;
 const MARK = "rraLeaveGuard";
+/** 라우터가 칸마다 매긴 차례 — 0 이면 이 앱에서 처음 연 화면이다 */
+const firstHere = () => !(history.state as { idx?: number } | null)?.idx;
 const marked = () => !!(history.state as Record<string, unknown> | null)?.[MARK];
 /** 같은 화면의 두 칸을 오갈 때 브라우저가 옛 자리로 스크롤을 되돌리지 않게 한다 */
 const scroll = (mode: ScrollRestoration) => {
@@ -24,6 +26,15 @@ const stack = () => {
   scroll("manual");
   history.pushState({ ...(history.state as object | null), [MARK]: true }, "");
 };
+
+/** 지금 묻고 있는 화면 — 링크가 아니라 코드로 옮기는 곳(알림 등)이 먼저 물어보게 */
+let asker: ((to: string) => void) | null = null;
+/** 떠나도 되는지 화면이 묻기로 했으면 true — 부른 쪽은 옮기지 않는다 */
+export function askedToLeave(to: string): boolean {
+  if (!asker || new URL(to, location.href).pathname === location.pathname) return false;
+  asker(to);
+  return true;
+}
 
 export interface LeaveGuard {
   /** 물어야 하는지 — 확인 창을 연다 */
@@ -38,9 +49,13 @@ export function useLeaveGuard(active: boolean): LeaveGuard {
   /** 쌓아 둔 칸을 앱이 스스로 빼는 중 — 사람이 누른 뒤로 가기가 아니다 */
   const undoing = React.useRef(false);
   const on = React.useRef(false);
+  /** 사람이 떠나기로 했다 — 그 뒤로 가기를 다시 묻지 않는다 */
+  const going = React.useRef(false);
   React.useEffect(() => {
     if (!active) return;
     on.current = true;
+    going.current = false;
+    asker = setTo;
     if (!marked()) {
       undoing.current = false;
       stack();
@@ -54,7 +69,7 @@ export function useLeaveGuard(active: boolean): LeaveGuard {
       setTo(next);
     };
     const pop = () => {
-      if (marked()) return;
+      if (marked() || going.current) return;
       if (undoing.current) stack();
       else setTo(BACK);
       undoing.current = false;
@@ -68,6 +83,7 @@ export function useLeaveGuard(active: boolean): LeaveGuard {
       document.removeEventListener("click", click, true);
       // 물을 것이 없어졌으면 쌓아 둔 칸을 뺀다 — 뒤로 가기를 두 번 누르게 하지 않는다. 이미 다른 곳으로 갔으면 표시가 없다
       on.current = false;
+      asker = null;
       setTo(null); // 물을 것이 없어졌으면 열려 있던 창도 닫는다
       setTimeout(() => {
         if (on.current) return;
@@ -86,7 +102,9 @@ export function useLeaveGuard(active: boolean): LeaveGuard {
     },
     leave: () => {
       setTo(null);
-      if (to === BACK) void navigate(BACK);
+      going.current = to !== null;
+      // 이 창에서 처음 연 화면이면 돌아갈 곳이 없다 — 홈으로
+      if (to === BACK) void (firstHere() ? navigate("/", { replace: true }) : navigate(BACK));
       else if (to) void navigate(to, { replace: marked() });
     },
   };

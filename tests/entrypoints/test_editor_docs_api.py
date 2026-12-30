@@ -37,7 +37,6 @@ NOT_OPENED = {
     DocKind.EXPECTED_OUTCOMES: "글이 아니라 고르는 문서",
     DocKind.SELF_CHECK: "점검 결과",
     DocKind.PLAN_SELF_EVAL: "점검 결과",
-    DocKind.FINAL_REPORT: "주인만 보는 자료와 자기 편집 규칙이 있다 (ADR 0137)",
 }
 KINDS = sorted(CASES)
 
@@ -137,7 +136,8 @@ def test_every_kind_is_in_the_table(tmp_path):
     opened_kinds = set(
         feature_config(editor_settings(tmp_path), "editor", EditorSettings).documents
     )
-    assert opened_kinds - {"proposal", "research_plan"} == set(CASES)  # 앞의 둘은 자기 시험이 있다
+    # 이 셋은 자기 시험이 있다 (test_editor_api·test_editor_final_report_api)
+    assert opened_kinds - {"proposal", "research_plan", "final_report"} == set(CASES)
     assert opened_kinds | set(NOT_OPENED) == set(DocKind)
     assert not opened_kinds & set(NOT_OPENED)
 

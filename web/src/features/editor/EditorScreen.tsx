@@ -2,7 +2,7 @@
 import "./editor.css";
 import * as React from "react";
 import { flushSync } from "react-dom";
-import { Link, useLocation, useNavigate, useParams } from "react-router";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCrumbTitle } from "@/app/crumbTitle";
 import { useDocKinds } from "@/app/useFeatures";
@@ -21,6 +21,7 @@ import { Desk } from "./desk";
 import { EditorDoc, type DocActions } from "./EditorDoc";
 import { drop, pending, sent, stow, useKept, type MineCell } from "./kept";
 import { asClipboard, clock, leftoverCells, overlay, sameContent, textOf } from "./model";
+import { type Place, placeOf } from "./places";
 import { VersionsDialog } from "./VersionsDialog";
 
 /** 떠나기 전에 마지막 저장을 기다리는 상한 */
@@ -46,6 +47,16 @@ function moved(from: EditDoc, to: EditDoc, keys: ReadonlySet<string>): boolean {
   return from.cells.some((c) => keys.has(c.key) && !sameContent(c.blocks, now.get(c.key) ?? []));
 }
 
+/** 그 칸으로 내려가 커서를 둔다. 볼 수만 있는 칸이면 칸에 초점을 둔다 */
+function reach(desk: Desk, place: Place): void {
+  const box = document.querySelector<HTMLElement>(`[data-cell="${CSS.escape(place.key)}"]`);
+  if (!box) return;
+  if (!desk.goTo(place)) box.focus({ preventScroll: true });
+  const at = window.getSelection()?.focusNode;
+  const line = at && box.contains(at) ? (at instanceof Element ? at : at.parentElement) : null;
+  (line?.closest("p") ?? box).scrollIntoView?.({ block: "center" });
+}
+
 export default function EditorScreen() {
   const { docRef = "" } = useParams();
   return <Opening key={docRef} docRef={docRef} />;
@@ -57,7 +68,12 @@ function Opening({ docRef }: { docRef: string }) {
   const login = useLoginDialog();
   const { toast } = useToast();
   const { open: addressOf } = useDocKinds();
-  const cameFrom = (useLocation().state as { from?: string } | null)?.from;
+  const { state: here } = useLocation() as { state: { from?: string } | null };
+  const cameFrom = here?.from;
+  const [params, setParams] = useSearchParams();
+  const at = params.get("at");
+  /** 찾아온 자리가 이 문서에 없다 */
+  const [lost, setLost] = React.useState(false);
   const [opened, setOpened] = React.useState<Opened | null>(null);
   const [error, setError] = React.useState<unknown>(null);
   /** 저장된 글과 갈라진 내 글 — 고르거나 버릴 때까지 */
@@ -172,6 +188,15 @@ function Opening({ docRef }: { docRef: string }) {
       here = false;
     };
   }, [docRef, load, rejoin]);
+
+  // 자리로 바로 가기 — 문서를 그린 뒤 그 칸에 커서를 두고 주소에서 지운다(새로 고침·뒤로 가기로 다시 뛰지 않게)
+  React.useEffect(() => {
+    if (at === null || !opened) return;
+    const place = placeOf(opened.doc, at);
+    setLost(place === null);
+    if (place) reach(opened.desk, place);
+    setParams((now) => (now.delete("at"), now), { replace: true, state: here });
+  }, [at, here, opened, setParams]);
 
   const doc = opened?.doc ?? null;
   useCrumbTitle(doc?.title);
@@ -316,6 +341,11 @@ function Opening({ docRef }: { docRef: string }) {
           </Link>
         )}
       </header>
+      {lost && (
+        <Alert variant="info" role="status">
+          <span>찾는 자리가 없어졌습니다. 맨 위에서 열었습니다.</span>
+        </Alert>
+      )}
       {!doc.editable && (
         <Alert variant="warning">
           <span>{doc.reason || "지금은 고칠 수 없습니다."}</span>

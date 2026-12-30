@@ -4,6 +4,7 @@ import * as React from "react";
 import { Bell, Settings } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { useLoggedIn } from "@/auth/useSession";
+import { askedToLeave } from "@/lib/useLeaveGuard";
 import { cn } from "@/lib/utils";
 import { NOTIFY_ROOT, useMarkAllRead, useMarkRead, useNotifications, type NotificationItem } from "./api";
 import { badgeText, bellLabel, safeLink, whenText } from "./model";
@@ -47,7 +48,8 @@ function Panel({ onClose }: { onClose: () => void }) {
   const open = (item: NotificationItem) => {
     if (!item.read) read.mutate(item.id);
     onClose();
-    void navigate(safeLink(item.link));
+    const to = safeLink(item.link);
+    if (!askedToLeave(to)) void navigate(to); // 쓰던 것이 있는 화면은 떠나기 전에 묻는다
   };
   return (
     <div

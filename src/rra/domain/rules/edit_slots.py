@@ -19,8 +19,10 @@ from rra.domain.models.edit_doc import (
     EditAllow,
     EditBlock,
     EditCell,
+    EditFigure,
     EditNotice,
     EditParagraph,
+    EditSpan,
     EditTable,
     Shape,
 )
@@ -72,6 +74,9 @@ class Codec:
     marks: Callable[[Any], list[str]] = lambda raw: []
 
 
+Settle = Callable[
+    [dict[str, Any], Mapping[str, tuple[str, str]], Any], tuple[Any, Mapping[str, list[Note]]]
+]
 PLAIN = Codec(read=lambda raw: raw, write=lambda raw, value, origins: Written(value))
 
 
@@ -81,6 +86,7 @@ class Slot:
 
     section: FormSection
     path: Path = ()
+    name: str = ""  # 칸의 이름이 항목의 key 와 다를 때 (문서 안 요소의 번호)
     value: Any = None
     state: CellState = CellState.EDITABLE
     reason: str = ""
@@ -94,6 +100,15 @@ class Slot:
     cleaned: str = edit_map.CLEANED_MESSAGE  # `clean` 이 글을 지웠을 때의 알림
     hint: str = ""  # 저장 규칙이 글을 바꿔 버려 저장하지 않을 때의 안내
     refused: str = ""  # 저장 규칙이 이 칸의 글을 거절했을 때 덧붙일 말 — 이 화면에서 할 수 있는 일
+    # 비어 있는 문단이 뜻을 갖는 칸(채워야 할 자리) — `codec` 이 "" 로 읽고, 보내지 않아도 남는다
+    gaps: bool = False
+    figures: tuple[EditFigure, ...] = ()  # 칸 끝에 보이는 그림 — 보기만
+    spans: tuple[EditSpan, ...] = ()  # 표의 합쳐진 칸
+    names: tuple[str, ...] = ()  # 문단마다 문서 안의 번호 (바로 가기)
+
+    @property
+    def key(self) -> str:
+        return self.name or self.section.key
 
 
 @dataclass(frozen=True)
@@ -107,13 +122,16 @@ class Layout:
     # 되돌리기: 이전 버전에서 가져오는 내용의 이름들(None 이면 전부 — 저장 규칙이 고른다)
     carry: tuple[str, ...] | None = None
     own_ground: bool = False  # 되돌릴 글의 근거가 그 버전 안에 있다(출처 번호·원래 글)
+    # 고친 칸을 모두 놓은 뒤 칸 사이의 일을 맞춘다.
+    # (내용, 칸마다 (전, 뒤) 글, 앞 판 찾기) → (내용, 칸마다 알림)
+    settle: Settle | None = None
     same: tuple[str, ...] = ()  # 이 값이 다른 버전으로는 되돌리지 않는다
 
 
 def advice(layout: Layout, keys: Collection[str], message: str) -> str:
     """거절 문구가 가리키는 고친 칸의 덧붙일 말 — 문구에 칸 이름이 없으면 덧붙이지 않는다."""
     for slot in layout.slots:
-        if slot.refused and slot.section.key in keys and f"'{slot.section.title}'" in message:
+        if slot.refused and slot.key in keys and f"'{slot.section.title}'" in message:
             return slot.refused
     return ""
 
@@ -168,9 +186,9 @@ def cells(layout: Layout, version: int, allow: Callable[[Shape], EditAllow]) -> 
     return [_cell(layout, slot, version, allow) for slot in layout.slots]
 
 
-def _raw(layout: Layout, slot: Slot) -> Any:
+def _raw(content: Any, slot: Slot) -> Any:
     try:
-        return get(layout.content, slot.path)
+        return get(content, slot.path)
     except SlotMissing:
         return None
 
@@ -179,10 +197,12 @@ def _cell(
     layout: Layout, slot: Slot, version: int, allow: Callable[[Shape], EditAllow]
 ) -> EditCell:
     section, state, reason = slot.section, slot.state, slot.reason
-    raw = _raw(layout, slot) if slot.path else slot.value
+    raw = _raw(layout.content, slot) if slot.path else slot.value
     marks: list[str] = []
     try:
-        value = form_rules.normalize_value(section, slot.codec.read(raw) if slot.path else raw)
+        value = slot.codec.read(raw) if slot.path else raw
+        if not slot.gaps:
+            value = form_rules.normalize_value(section, value)
         if slot.path and raw:
             marks = slot.codec.marks(raw)
         if marks and len(marks) != len(value):
@@ -200,8 +220,9 @@ def _cell(
     if section.personal or not slot.ai:
         narrow["ai"] = False
     bullet = section.bullet.strip() if slot.bullet is None else slot.bullet
+    blocks = _marked(edit_map.value_blocks(section, value, version, slot.key), marks)
     return EditCell(
-        key=section.key,
+        key=slot.key,
         title=section.title,
         group=section.group,
         state=state,
@@ -211,7 +232,9 @@ def _cell(
         required=section.required,
         empty=slot.empty,
         allow=limits.model_copy(update=narrow) if narrow else limits,
-        blocks=_marked(edit_map.value_blocks(section, value, version), marks),
+        blocks=[*blocks, *slot.figures],
+        spans=list(slot.spans),
+        places={name: b.id for name, b in zip(slot.names, blocks, strict=False)},
     )
 
 
@@ -235,13 +258,10 @@ def apply(
     version: int,
     now: Mapping[str, EditCell],
     patches: Mapping[str, Sequence[EditBlock]],
+    earlier: Any = None,
 ) -> SlotsEdit:
     """고친 칸만 제자리에 놓은 내용. 고칠 수 없는 칸·표에 없는 칸은 지금 값 그대로다."""
-    slots = {
-        s.section.key: s
-        for s in layout.slots
-        if s.path and s.section.key in now and now[s.section.key].editable
-    }
+    slots = {s.key: s for s in layout.slots if s.path and s.key in now and now[s.key].editable}
     done = edit_map.apply_to_values(
         {k: s.section for k, s in slots.items()},
         version,
@@ -252,25 +272,59 @@ def apply(
     out: dict[str, list[EditBlock]] = {}
     notices = list(done.notices)
     for key, value in done.values.items():
-        slot, raw = slots[key], _raw(layout, slots[key])
+        slot = slots[key]
+        raw = _raw(content, slot)  # 같은 목록을 나눠 맡은 칸이 있어 앞의 고침 위에 놓는다
         value, blocks, cleaned = _cleaned(slot, value, done.cells[key])
+        if slot.gaps:
+            blocks = _with_gaps(now[key].blocks, blocks)
+            value = [edit_map.plain(b.runs) for b in blocks if isinstance(b, EditParagraph)]
         notices += cleaned
         written = slot.codec.write(raw, value, _origins(blocks, version, key))
         if written.raw == raw:
             continue
         content = put(content, slot.path, written.raw)
         out[key] = _marked(blocks, slot.codec.marks(written.raw))
-        notices += [
-            EditNotice(
-                code=n.code,
-                cell=key,
-                block=blocks[n.index].id,
-                text=n.text[:200],
-                message=n.message,
-            )
-            for n in written.notes
-        ]
+        notices += _told(key, blocks, written.notes)
+    if out and layout.settle is not None:
+        texts = {k: (edit_map.text_of(now[k].blocks), edit_map.text_of(b)) for k, b in out.items()}
+        content, notes = layout.settle(dict(content), texts, earlier)
+        for key, blocks in out.items():
+            out[key] = _marked(blocks, slots[key].codec.marks(_raw(content, slots[key])))
+            notices += _told(key, blocks, notes.get(key, ()))
     return SlotsEdit(content=dict(content), cells=out, notices=notices)
+
+
+def _told(key: str, blocks: Sequence[EditBlock], notes: Sequence[Note]) -> list[EditNotice]:
+    return [
+        EditNotice(
+            code=n.code,
+            cell=key,
+            block=blocks[n.index].id if blocks else "",
+            text=n.text[:200],
+            message=n.message,
+        )
+        for n in notes
+    ]
+
+
+def _with_gaps(now: Sequence[EditBlock], sent: Sequence[EditBlock]) -> list[EditBlock]:
+    """채우지 않은 빈 문단을 있던 자리에 — 화면은 빈 문단을 보내지 않는다."""
+    out = list(sent)
+    before: list[str] = []
+    for b in now:
+        if not isinstance(b, EditParagraph):
+            continue
+        if edit_map.plain(b.runs).strip() or any(x.id == b.id for x in out):
+            before.append(b.id)
+            continue
+        spots = [
+            n
+            for n, x in enumerate(out, start=1)
+            if x.id in before or (isinstance(x, EditParagraph) and x.split_from in before)
+        ]
+        out.insert(max(spots, default=0), b)
+        before.append(b.id)
+    return out
 
 
 def _origins(blocks: Sequence[EditBlock], version: int, key: str) -> list[Origin]:
@@ -304,7 +358,7 @@ def _cleaned(
             notices.append(
                 EditNotice(
                     code=edit_map.TEXT_CLEANED,
-                    cell=slot.section.key,
+                    cell=slot.key,
                     block=block,
                     text=made[:200],  # 저장된 글 — 화면이 이 글에 맞춘다
                     message=slot.cleaned,

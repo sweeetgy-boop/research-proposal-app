@@ -9,8 +9,9 @@
 - POST   /v1/editor/{ref}/ai/rewrite    고친 글의 후보와 차이 — 저장하지 않는다
 
 ref 는 제안서 번호 또는 작업 문서 번호. **자기 것만** — 소유 확인은 기존 `own_run`·`own_doc`
-(남의 것·없는 것·공유받은 것은 404, 잠긴 문서는 409). 작업 문서는 공용 경로와 같은 저장 규칙
-(`ctx.guard_content`)을 거친다. AI 는 `/ai/rewrite` 만 부른다(끊으면 멈춘다).
+(남의 것·없는 것·공유받은 것은 404, 잠긴 문서는 409, 주인만 고치는 종류는 관리자도 404).
+작업 문서는 공용 경로와 같은 저장 규칙(`ctx.guard_content`)을 거친다.
+AI 는 `/ai/rewrite` 만 부른다(끊으면 멈춘다).
 409 충돌은 `conflict` 에 지금 버전·번호를 싣는다.
 """
 
@@ -36,6 +37,7 @@ from rra.application.usecases.rewrite_passage import RewriteRequestIn
 from rra.domain.models.edit_doc import MAX_CELLS, CellPatch, EditParagraph
 from rra.domain.models.review import MAX_MEMO_CHARS
 from rra.domain.rules.edit_map import CellNotEditable, CellRejected
+from rra.domain.rules.project_docs import OWNER_ONLY_KINDS
 from rra.domain.rules.project_ids import is_doc_id
 from rra.entrypoints.api.cancellable import cancel_on_disconnect
 from rra.entrypoints.api.context import ApiProblem
@@ -88,13 +90,17 @@ class EditorRewriteIn(_In):
 
 def register(app, ctx) -> None:
     tools: EditorTools = ctx.services["editor"]
+    tools.connect(ctx.services)
     desk = tools.desk
     base = f"{ctx.prefix}/editor/{{ref}}"
 
     async def _own(request: Request, ref: str) -> tuple[str, str]:
         """(소유자 키, 번호) — 기존 소유 확인 그대로."""
         if is_doc_id(ref):
-            return ctx.own_doc(request, ref)[0], ref
+            owner, doc = ctx.own_doc(request, ref)
+            if doc.kind in OWNER_ONLY_KINDS and owner != ctx.owner_key(request):
+                raise HTTPException(404, NOT_FOUND)
+            return owner, ref
         return await ctx.own_run(request, ref)
 
     def _cells(cells: list[CellPatch]) -> list[CellPatch]:

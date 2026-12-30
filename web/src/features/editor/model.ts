@@ -1,5 +1,5 @@
 /** 편집 화면의 순수 함수 — 칸의 글 읽기·견주기·상태 문구. 칸을 고칠 수 있는지·굵게가 나가는지는 서버가 정한다. */
-import type { Block, Cell, CellPatch, Conflict, EditDoc, Leftover, Run, TableRow } from "./api";
+import type { Block, Cell, CellPatch, Conflict, EditDoc, Leftover, Run, Span, TableRow } from "./api";
 import type { Status } from "./session";
 import type * as React from "react";
 
@@ -7,6 +7,16 @@ export const plain = (runs: readonly Run[]): string => runs.map((r) => r.text).j
 
 const rowLine = (row: TableRow, columns: readonly { key: string }[]) =>
   [row.title, ...columns.map((c) => (row.cells[c.key] ?? "").trim())].filter(Boolean).join(" · ");
+
+/** 합쳐진 표 — 자리("줄,열") → 크기. 가려진 자리는 null 이라 그리지 않는다 */
+export function mergedIn(spans: readonly Span[] | undefined): ReadonlyMap<string, { rowSpan: number; colSpan: number } | null> {
+  const out = new Map<string, { rowSpan: number; colSpan: number } | null>();
+  for (const s of spans ?? []) {
+    for (let r = 0; r < s.rows; r++) for (let c = 0; c < s.cols; c++) out.set(`${s.row + r},${s.col + c}`, null);
+    out.set(`${s.row},${s.col}`, { rowSpan: s.rows, colSpan: s.cols });
+  }
+  return out;
+}
 
 /** 칸의 글만 — 문단·목록 항목·표 줄마다 한 줄. 견주기와 [내 글 복사]에 쓴다 */
 export function textOf(blocks: readonly Block[]): string {
