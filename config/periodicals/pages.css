@@ -108,10 +108,13 @@ h2+.weeks{margin-top:40px}
 .dot{position:relative}
 .dot:before{content:"";position:absolute;left:15px;top:18px;bottom:-18px;width:3px;background:var(--line)}
 .dot i{position:absolute;left:5px;top:16px;width:23px;height:23px;border-radius:50%;background:var(--second);border:5px solid var(--paper);box-shadow:0 0 0 2px var(--second)}
+.week:nth-child(5) .dot:before{bottom:26px} /* 바닥글에 닿지 않게 */
 .days{padding-bottom:26px}
-.day{display:grid;grid-template-columns:74px 1fr;font-size:27px;line-height:1.6;margin-bottom:10px}
+.day{display:grid;grid-template-columns:88px 1fr;font-size:27px;line-height:1.6;margin-bottom:10px}
 .day span{color:var(--body);min-width:0}
-.day.strong b{color:var(--accent-text)}
+.day>b{white-space:nowrap}
+.none{font-size:27px;line-height:1.6;color:var(--muted)}
+.day.strong>b{color:var(--accent-text)}
 .day.strong span{color:var(--ink);font-weight:700}
 /* 4·5쪽 심층 주제 */
 .deep-title{font-size:72px}
@@ -143,7 +146,7 @@ h2+.weeks{margin-top:40px}
 .group>*{min-width:0}
 .monthly .field{font-size:27px;color:var(--second-text);padding-top:0}
 .news{margin-bottom:17px}
-.news b{font-size:28px;letter-spacing:-.5px}
+.news>b{font-size:28px;letter-spacing:-.5px}
 .news p{font-size:24.5px;line-height:1.65;color:var(--body);margin-top:5px}
 /* 7쪽 과제 제안 */
 .proposal{background:var(--box);border:1px solid var(--line);padding:36px 38px;margin-bottom:28px;display:grid;grid-template-columns:70px 1fr;gap:20px}
@@ -151,7 +154,7 @@ h2+.weeks{margin-top:40px}
 .proposal .number{font-size:60px;color:var(--accent);line-height:1}
 .proposal .name{font-size:31px;letter-spacing:-1px}
 .part{display:grid;grid-template-columns:96px 1fr;font-size:24.5px;line-height:1.65;margin-top:11px}
-.part b{color:var(--second-text)}
+.part>b{color:var(--second-text)}
 .part span{color:var(--body);min-width:0}
 .monthly .notes{margin-top:0}
 /* 8쪽 출처 */
@@ -204,12 +207,12 @@ sup,.lane,.caption,.tag{font-size:12px}
 .monthly h2,.monthly .deep-title{font-size:30px}
 .monthly .row{padding:18px 0}
 .monthly .row h3{font-size:19px}
-.monthly .row p,.lead,.day,.news p,.asides p,.part,.monthly .dark .told{font-size:16px;line-height:1.7}
+.monthly .row p,.lead,.day,.none,.news p,.asides p,.part,.monthly .dark .told{font-size:16px;line-height:1.7}
 .monthly .big .se{font-size:52px;letter-spacing:-2px}
 .monthly .big.word .se{font-size:34px}
 .monthly .big .unit{font-size:18px}
 .lead,.deep-title+.lead{margin:14px 0 22px}
-.name,.stage .name,.asides .name,.proposal .name,.news b{font-size:18px;letter-spacing:0}
+.name,.stage .name,.asides .name,.proposal .name,.news>b{font-size:18px;letter-spacing:0}
 .week,.week:nth-child(5){display:block;min-height:0;border-top:1px solid var(--line);padding:16px 0}
 .when{display:flex;align-items:baseline;gap:10px;margin-bottom:8px}
 .when .se{font-size:24px}

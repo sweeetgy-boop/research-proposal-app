@@ -1,6 +1,6 @@
 """인쇄 자식 프로세스 (ADR 0147) — 표준 입력의 HTML 을 크로미움으로 찍어 표준 출력에 낸다.
 
-    출력 = JSON 한 줄 {"ok": true, "overflows": [[칸, 넘친 길이], …]} + PDF 바이트
+    출력 = JSON 한 줄 {"ok": true, "overflows": [[칸, 넘친 길이, 가장 긴 칸], …]} + PDF 바이트
            또는 {"ok": false, "error": "<까닭>"}
 
 부모(`chromium.py`)가 최소 환경 변수만 주고 띄운다. 문서 하나 말고는 어떤 요청도 보내지 않으며,
@@ -27,7 +27,7 @@ ARGS = [
 # 넘친 칸 — 쪽 본문의 아래끝(바닥글 위 24), 오른쪽 여백(90), 한 줄이어야 하는 글, 칸보다 넓은 큰 글,
 # 도해 밖으로 나간 글. 1px 까지는 봐준다
 MEASURE = """() => {
-  const over = new Map(), BOX = '.card,.sources,.box';
+  const over = new Map(), longest = new Map(), BOX = '.card,.sources,.box';
   const add = (slot, by) => { if (by > 1) over.set(slot, Math.max(over.get(slot) || 0, by)); };
   const boxes = (el) => {
     const out = [], walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
@@ -66,10 +66,24 @@ MEASURE = """() => {
     const body = page.querySelector('[data-end]');
     if (!body || !foot) continue;
     const limit = foot.getBoundingClientRect().top - 24;
-    add('page.' + page.dataset.page, bottom(body) - limit);
-    for (const el of body.querySelectorAll('[data-slot]')) add(el.dataset.slot, bottom(el) - limit);
+    // 줄일 수 있는 글 칸 가운데 가장 긴 것 — 도해·출처·안내와 다른 칸을 품은 칸은 뺀다
+    let tall = 0, most = '';
+    for (const el of body.querySelectorAll('[data-slot]')) {
+      if (el.querySelector('svg,[data-slot]')) continue;
+      if (['sources', 'notes'].includes(el.dataset.slot)) continue;
+      const high = el.getBoundingClientRect().height;
+      if (high > tall) { tall = high; most = el.dataset.slot; }
+    }
+    const past = (slot, el) => {
+      const by = bottom(el) - limit;
+      add(slot, by);
+      if (by > 1) longest.set(slot, most);
+    };
+    past('page.' + page.dataset.page, body);
+    for (const el of body.querySelectorAll('[data-slot]')) past(el.dataset.slot, el);
   }
-  return [...over].map(([slot, by]) => [slot, Math.round(by * 10) / 10]);
+  return [...over].map(([slot, by]) => [slot, Math.round(by * 10) / 10,
+    longest.get(slot) || '']);
 }"""
 
 
@@ -125,7 +139,10 @@ def run(html: str, *, sandbox: bool = True) -> tuple[list[Any], bytes]:
 
 def main() -> int:
     options = json.loads(sys.argv[1]) if len(sys.argv) > 1 else {}
-    os.nice(int(options.get("nice", 5)))
+    try:
+        os.nice(int(options.get("nice", 5)))
+    except OSError:  # 차례를 양보하지 못해도 찍는다
+        pass
     out = sys.stdout.buffer
     try:
         html = sys.stdin.buffer.read().decode("utf-8")

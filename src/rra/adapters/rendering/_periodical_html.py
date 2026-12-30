@@ -1,6 +1,6 @@
 """쪽 HTML 의 공용 조각 (ADR 0147) — 주간과 월간이 함께 쓴다.
 
-글은 `esc` 를 거쳐서만 들어간다(보안 F).
+글은 `esc` 를 거쳐서만 들어간다(보안 F) — 쓸 수 없는 글자를 지우고 이스케이프한다.
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ from collections.abc import Sequence
 from html import escape, unescape
 
 from rra.adapters.rendering import _periodical_text as T
+from rra.adapters.rendering._report_xml import clean
 from rra.adapters.rendering.image_clean import JPEG, strip_metadata
 from rra.application.ports.periodical_print import PrintFailed
 from rra.domain.models.periodical_content import Highlight, Sentence
@@ -21,7 +22,7 @@ _TAG = re.compile(r"<[^>]*>")
 
 
 def esc(value: str) -> str:
-    return escape(value, quote=True)
+    return escape(clean(value), quote=True)
 
 
 def data_uri(kind: str, data: bytes) -> str:
@@ -68,8 +69,14 @@ def sup(mark: str) -> str:
     return f" <sup>{esc(mark)}</sup>" if mark else ""
 
 
-def said(sheet: PeriodicalSheet, sentences: Sequence[Sentence]) -> str:
-    return " ".join(esc(m.text) + sup(m.mark) for m in T.marked(sheet, sentences))
+def said(sheet: PeriodicalSheet, sentences: Sequence[Sentence], above: Sequence[str] = ()) -> str:
+    """글과 출처 번호. 굵게 할 구절은 이스케이프한 뒤에 감싼다. `above` 는 위의 제목·큰 숫자의
+    출처 — 글에 없는 번호를 끝에 더한다."""
+    body = " ".join(
+        "".join(f"<b>{esc(t)}</b>" if bold else esc(t) for t, bold in m.pieces) + sup(m.mark)
+        for m in T.marked(sheet, sentences)
+    )
+    return body + sup(T.rest(sheet, above, sentences))
 
 
 def cover(sheet: PeriodicalSheet) -> str:
@@ -90,11 +97,12 @@ def glance(sheet: PeriodicalSheet, rows: Sequence[Highlight]) -> str:
     for h in rows:
         value, unit = T.figure(h.figure)
         more = T.leads_to(sheet, h) if sheet.kind == "weekly" else ""  # 월간 견본에는 없다
+        body = said(sheet, h.body, [*h.title.sources, h.figure.item])
         shape = (" strong" if h.id == accent else "") + ("" if h.figure.measure.value else " word")
         made.append(
             f'<div class="row" data-slot="highlights.{h.id}"><div class="big{shape}" data-fit>'
             f'<span class="se">{esc(value)}</span><span class="unit">{esc(unit)}</span></div>'
-            f"<div><h3>{esc(h.title.text)}</h3><p>{said(sheet, h.body)}"
+            f"<div><h3>{esc(h.title.text)}</h3><p>{body}"
             f"{f' <b class="more">{more}</b>' if more else ''}</p></div></div>"
         )
     return f'<h2 class="se glance-title">{T.glance(sheet)}</h2>' + "".join(made)

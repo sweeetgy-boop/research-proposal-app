@@ -12,9 +12,11 @@ import asyncio
 import json
 import logging
 import os
+import shutil
 import signal
 import sys
 import tempfile
+import time
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -29,6 +31,8 @@ _BOOT = (
     "import sys, runpy; sys.path.insert(0, sys.argv.pop(1)); "
     "runpy.run_module(sys.argv.pop(1), run_name='__main__', alter_sys=True)"
 )
+HOME = "rra-print-"  # 자식의 임시 폴더. 끝나면 지운다
+STALE_SEC = 3600.0
 MAX_HTML = 40 * 1024 * 1024
 MAX_PDF = 40 * 1024 * 1024
 MESSAGES = {
@@ -50,6 +54,18 @@ def default_browsers() -> Path:
     return Path.home() / base / "ms-playwright"
 
 
+def sweep() -> None:
+    """찍는 중에 서버가 꺼져 남은 임시 폴더를 지운다. 다른 서버가 지금 찍고 있는 것은 두도록
+    한 시간이 지난 내 것만."""
+    for left in Path(tempfile.gettempdir()).glob(f"{HOME}*"):
+        try:
+            told = left.lstat()
+            if told.st_uid == os.getuid() and time.time() - told.st_mtime > STALE_SEC:
+                shutil.rmtree(left, ignore_errors=True)  # 바로 가기는 따라가지 않는다
+        except OSError:
+            continue
+
+
 class ChromiumPrinter:
     """`sandbox` 를 끄는 것은 이름 공간을 막아 둔 리눅스(CI)뿐이다."""
 
@@ -57,6 +73,7 @@ class ChromiumPrinter:
                  queue_wait_sec: float = 60.0, sandbox: bool = True,
                  command: Sequence[str] = ()):  # fmt: skip
         """`command` 는 자식의 명령줄 — 시험이 다른 자식을 넣을 때만 쓴다."""
+        sweep()
         self._browsers = browsers
         self._timeout = timeout_sec
         root = str(Path(rra.__file__).resolve().parent.parent)
@@ -85,7 +102,7 @@ class ChromiumPrinter:
         }  # fmt: skip
 
     async def _run(self, data: bytes) -> bytes:
-        with tempfile.TemporaryDirectory(prefix="rra-print-", ignore_cleanup_errors=True) as home:
+        with tempfile.TemporaryDirectory(prefix=HOME, ignore_cleanup_errors=True) as home:
             child = await asyncio.create_subprocess_exec(
                 *self._command,
                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
@@ -119,7 +136,9 @@ def _read(raw: bytes) -> Printed:
         if not told["ok"]:
             code = str(told.get("error"))
             raise _failed(code if code in MESSAGES else "crashed")
-        overflows = tuple(Overflow(slot=slot, by_px=by) for slot, by in told["overflows"])
+        overflows = tuple(
+            Overflow(slot=slot, by_px=by, longest=most) for slot, by, most in told["overflows"]
+        )
     except (ValueError, KeyError, TypeError):
         raise _failed("crashed") from None
     if not pdf.startswith(b"%PDF-"):

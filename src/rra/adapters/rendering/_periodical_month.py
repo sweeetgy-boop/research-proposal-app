@@ -58,7 +58,8 @@ def _week(sheet: PeriodicalSheet, w: WeekRow) -> str:
         f'<div class="day{" strong" if line.strong else ""}"><b>{T.day_name(w, line)}</b>'
         f"<span>{said(sheet, [line.text])}</span></div>"
         for line in w.lines
-    )
+        if line.text.text.strip()
+    ) or f'<div class="none">{esc(sheet.empty_week)}</div>'
     return (
         f'<div class="week" data-slot="flow.{w.start.isoformat()}"><div class="when">'
         f'<div class="se">{T.week_name(w)}</div><div class="range">{T.week_range(w)}</div></div>'
@@ -74,7 +75,7 @@ def _stages(sheet: PeriodicalSheet, deep: DeepArticle) -> str:
     return (
         f'<div class="k">{esc(kicker)}</div>'
         f'<h2 class="se deep-title" data-slot="deep.title">{title(deep.title.text)}</h2>'
-        f'<p class="lead" data-slot="deep.body">{said(sheet, deep.body)}</p>'
+        f'<p class="lead" data-slot="deep.body">{said(sheet, deep.body, deep.title.sources)}</p>'
         f'<div class="stages">{boxes}</div>'
     )
 
@@ -110,8 +111,7 @@ def _figures(sheet: PeriodicalSheet, deep: DeepArticle, svg: DrawSvg) -> str:
     if deep.notes:
         rows = "".join(
             f'<div data-slot="deep.notes.{n.id}"><div class="name">{esc(n.title.text)}'
-            f"{'' if n.body else sup(T.mark(sheet, n.title.sources))}</div>"
-            f"<p>{said(sheet, n.body)}</p></div>"
+            f"</div><p>{said(sheet, n.body, n.title.sources)}</p></div>"
             for n in deep.notes
         )
         out.append(f'<div class="asides">{rows}</div>')
@@ -129,10 +129,9 @@ def _figure_head(sheet: PeriodicalSheet, d: Diagram, *, small: bool = False) -> 
 def _dark_note(sheet: PeriodicalSheet, note: NoteBlock) -> str:
     if not note.title.text and not note.body:
         return ""
-    body = said(sheet, note.body)
-    mark = "" if note.body else sup(T.mark(sheet, note.title.sources))
+    body = said(sheet, note.body, note.title.sources)
     return (
-        f'<div data-slot="deep.dark"><div class="name">{esc(note.title.text)}{mark}</div>'
+        f'<div data-slot="deep.dark"><div class="name">{esc(note.title.text)}</div>'
         f"{f'<p class="told">{body}</p>' if body else ''}</div>"
     )
 
@@ -142,7 +141,7 @@ def _news(sheet: PeriodicalSheet, c: MonthlyContent) -> str:
     for name, rows in T.by_field(sheet, c.news):
         items = "".join(
             f'<div class="news" data-slot="news.{r.id}"><b>{esc(r.title.text)}</b>'
-            f"<p>{said(sheet, r.body)}</p></div>"
+            f"<p>{said(sheet, r.body, r.title.sources)}</p></div>"
             for r in rows
         )
         field = f'<div class="field">{esc(name)}</div>'

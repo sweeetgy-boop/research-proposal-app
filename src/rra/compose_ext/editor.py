@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from rra.domain.models.edit_doc import EditorSettings
 
 
@@ -107,14 +109,31 @@ def _rewriter(parts, cfg, docs, memos):
     if not cfg.enabled:
         return None
     from rra.adapters.editing import ProposalGrounds, WorkDocGrounds
+    from rra.application.usecases.compare_sentences import CompareSentences
     from rra.application.usecases.rewrite_passage import RewritePassage
     from rra.config_loader import review_policy
+    from rra.domain.models.final_report_settings import CompareSettings
+    from rra.domain.rules import edit_compare
 
     fake_llm = None
     if parts.fake:
         from rra.adapters.fake.editor import FakeEditorLLM
 
         fake_llm = FakeEditorLLM()
+    compare = None
+    if cfg.compare.enabled:
+        # 로컬 모델은 대신하지 않는다 — 틀린 표시가 옳은 문장에 쏟아진다(연구보고서와 같다)
+        compare = CompareSentences(
+            replace(parts.ask("editor_compare", fake_llm=fake_llm), local=None),
+            parts.prompts.named("edit_compare"),
+            CompareSettings(
+                batch_chars=cfg.compare.batch_chars,
+                batch_sentences=cfg.compare.batch_sentences,
+                max_calls_per_chapter=cfg.compare.max_calls,
+            ),
+            kinds=edit_compare.KINDS,
+            look_for=edit_compare.LOOK_FOR,
+        )
     return RewritePassage(
         docs,
         memos,
@@ -124,4 +143,5 @@ def _rewriter(parts, cfg, docs, memos):
         settings=cfg,
         mark=lambda: parts.new_token(4),
         send_internal=review_policy(parts.settings)["include_internal"],
+        compare=compare,
     )

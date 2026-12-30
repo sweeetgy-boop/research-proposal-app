@@ -14,7 +14,18 @@ import time
 import pytest
 
 from rra.domain.models.edit_doc import EditAllow, EditParagraph, EditRun, RewriteAction
-from rra.domain.rules import edit_meaning, edit_measures, edit_rewrite, edit_tense, edit_words
+from rra.domain.rules import (
+    edit_asks,
+    edit_compare,
+    edit_marks,
+    edit_meaning,
+    edit_measures,
+    edit_names,
+    edit_rewrite,
+    edit_swaps,
+    edit_tense,
+    edit_words,
+)
 
 ALLOW = EditAllow(blocks=["paragraph"], bold=True, max_blocks=10, max_chars=9000)
 ACTION = RewriteAction(label="고치기", prompt="고친다", min_ratio=0.0, max_ratio=5.0)
@@ -31,7 +42,11 @@ def no_collection():
 
 
 def forget():
-    for module in (edit_meaning, edit_measures, edit_rewrite, edit_tense, edit_words):
+    modules = (
+        edit_marks, edit_meaning, edit_measures, edit_names, edit_rewrite, edit_swaps, edit_tense,
+        edit_words,
+    )  # fmt: skip
+    for module in modules:
         for made in vars(module).values():
             if hasattr(made, "cache_clear"):
                 made.cache_clear()
@@ -116,3 +131,17 @@ def test_diff_of_one_repeated_word():
     assert time.thread_time() - start < 2
     assert "".join(p.text for p in parts if p.op != "add") == before
     assert "".join(p.text for p in parts if p.op != "del") == after
+
+
+@pytest.mark.parametrize("unit", [*UNITS, "출처를 ", "빼 ", "넣어 ", "200자로 ", "완료로 "])
+def test_asks_and_questions_take_little_time(unit):
+    text = (unit * LARGE)[:LARGE]
+    _, found = spent(text, text + " 새로운 말을 넣는다.")
+    source = edit_rewrite.Source(id="s1:x:0", text=text)
+    forget()
+    start = time.thread_time()
+    edit_compare.questions(found, [source], [text])
+    edit_asks.unfollowed(text[:500], text, text, [text])
+    edit_asks.facts(text[:500])
+    edit_asks.length_note(text[:500], text, text)
+    assert time.thread_time() - start < 1.0

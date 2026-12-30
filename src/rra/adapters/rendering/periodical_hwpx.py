@@ -38,6 +38,7 @@ FONT = "함초롬돋움"  # 한/글에 든 글꼴 — 글꼴 파일은 넣지 �
 _WIDE, _HIGH = 1240, 1754
 MAX_PIXELS = 40_000_000
 _SPACING = 160
+Pieces = tuple[tuple[str, bool], ...]  # (글, 굵게)
 _COVER = PageSettings(top_mm=0, bottom_mm=0, left_mm=0, right_mm=0, header_mm=0, footer_mm=0,
                       gutter_mm=0)  # fmt: skip
 _INNER = PageSettings(top_mm=20, bottom_mm=15, left_mm=20, right_mm=20, header_mm=10, footer_mm=10,
@@ -155,14 +156,18 @@ class _Body:
               before: int = 0, after: int = 0, keep: bool = False, outline: int = 0,
               spacing: int = _SPACING) -> Look:  # fmt: skip
         para = Para(align, spacing, 0, 0, before, after, keep, outline)
-        return Look(
-            self.shapes.para(para), self.shapes.char(size, bold=bold, color=color, font=self.font)
-        )
+
+        def char(heavy: bool) -> str:
+            return self.shapes.char(size, bold=heavy, color=color, font=self.font)
+
+        return Look(self.shapes.para(para), char(bold), bold=char(True))
 
     # ── 조각 ──────────────────────────────────────────────
-    def put(self, text: str, look: Look, *, new_page: bool = False) -> None:
-        if text.strip():
-            self.sections[-1][1].append(self.w.paragraph(text, look, new_page=new_page))
+    def put(self, text: str | Pieces, look: Look, *, new_page: bool = False) -> None:
+        pieces = ((text, False),) if isinstance(text, str) else text
+        if any(t.strip() for t, _ in pieces):
+            runs = self.w.runs(pieces, look)
+            self.sections[-1][1].append(self.w.raw(runs, look, new_page=new_page))
 
     def picture(self, ext: str, data: bytes, width: int, height: int, look: Look) -> None:
         name = f"BIN{len(self.images) + 1:04d}"
@@ -171,7 +176,7 @@ class _Body:
             name, width, height, look, caption="", caption_look=look, above=False, room=width
         ))  # fmt: skip
 
-    def table(self, head: Sequence[str], rows: Sequence[Sequence[str]],
+    def table(self, head: Sequence[str], rows: Sequence[Sequence[str | Pieces]],
               shares: Sequence[int]) -> None:  # fmt: skip
         if not rows:
             return
@@ -180,13 +185,26 @@ class _Body:
         cells = [Cell(0, c, 1, 1, (t,), self.cell_head, fill=True, head=True)
                  for c, t in enumerate(head)]  # fmt: skip
         for r, row in enumerate(rows, 1):
-            cells += [Cell(r, c, 1, 1, tuple(t.split("\n")), looks[c]) for c, t in enumerate(row)]
+            for c, t in enumerate(row):
+                if isinstance(t, str):
+                    cells.append(Cell(r, c, 1, 1, tuple(t.split("\n")), looks[c]))
+                else:
+                    whole = "".join(x for x, _ in t)
+                    cells.append(Cell(r, c, 1, 1, (whole,), looks[c], pieces=t))
         self.sections[-1][1].append(
             self.w.table(cells, len(rows) + 1, widths, self.cell, spacing=150)
         )
 
-    def said(self, sentences: Sequence[Sentence]) -> str:
-        return " ".join(f"{m.text} {m.mark}".strip() for m in T.marked(self.sheet, sentences))
+    def said(self, sentences: Sequence[Sentence], above: Sequence[str] = (),
+             more: str = "") -> Pieces:  # fmt: skip
+        """글과 출처 번호. `above` 는 위의 제목·큰 숫자의 출처, `more` 는 끝에 붙는 말."""
+        out: list[tuple[str, bool]] = []
+        for m in T.marked(self.sheet, sentences):
+            out += [*m.pieces, (f" {m.mark} " if m.mark else " ", False)]
+        tail = " ".join(x for x in (T.rest(self.sheet, above, sentences), more) if x)
+        if not tail and out:  # 끝의 빈칸
+            out[-1] = (out[-1][0].rstrip(), False)
+        return tuple(p for p in [*out, (tail, False)] if p[0])
 
     # ── 쪽 ────────────────────────────────────────────────
     def cover(self, art: bytes) -> None:
@@ -200,8 +218,9 @@ class _Body:
         self.put(T.glance(self.sheet), self.h1)
         rows = []
         for h in self.sheet.content.highlights:
+            above = [*h.title.sources, h.figure.item]
             more = T.leads_to(self.sheet, h) if self.sheet.kind == "weekly" else ""
-            text = " ".join(x for x in (self.said(h.body), more) if x)
+            text = self.said(h.body, above, more)
             rows.append((" ".join(x for x in T.figure(h.figure) if x), h.title.text, text))
         self.table(("핵심", "소식", "내용"), rows, (20, 28, 52))
 
@@ -209,10 +228,11 @@ class _Body:
         field = T.field(self.sheet, lead.field)
         self.put(f"{T.LEAD} · {field}" if field else T.LEAD, self.kicker, new_page=True)
         self.put(" ".join(lead.title.text.split()), self.h2)
-        self.put(self.said(lead.body), self.body)
+        self.put(self.said(lead.body, lead.title.sources), self.body)
         if lead.diagram is not None:
             self.diagram(lead.diagram)
-        self.put(" ".join(x for x in T.figure(lead.figure) if x), self.big)
+        if value := " ".join(x for x in T.figure(lead.figure) if x):
+            self.put(f"{value} {T.mark(self.sheet, [lead.figure.item])}".rstrip(), self.big)
         self.put(self.said(lead.figure_note), self.body)
         if lead.meaning.sentences:
             tag = "" if lead.meaning.checked else f" ({T.AI_TAG})"
@@ -238,18 +258,22 @@ class _Body:
         self.put(T.FLOW, self.h1, new_page=True)
         self.put(self.said(flow.lead), self.body)
         self.table(("주", "날짜", "소식"), [
-            (f"{T.week_name(w)}\n{T.week_range(w)}", T.day_name(w, x), self.said([x.text]))
-            for w in flow.weeks for x in w.lines
+            (f"{T.week_name(w)}\n{T.week_range(w)}", day, text)
+            for w in flow.weeks
+            for day, text in (
+                [(T.day_name(w, x), self.said([x.text])) for x in w.lines if x.text.text.strip()]
+                or [("", self.sheet.empty_week)]
+            )
         ], (22, 12, 66))  # fmt: skip
         field = T.field(self.sheet, deep.field)
         self.put(f"{T.DEEP} · {field}" if field else T.DEEP, self.kicker, new_page=True)
         self.put(" ".join(deep.title.text.split()), self.h2)
-        self.put(self.said(deep.body), self.body)
+        self.put(self.said(deep.body, deep.title.sources), self.body)
         for n, stage in enumerate(deep.stages, 1):
             self.put(f"{n}. {stage.name}", self.h3)
             self.put(stage.note, self.small)
             for case in stage.cases:
-                self.put(": ".join(x for x in (case.name, self.said([case.text])) if x), self.body)
+                self.put(self.named(case.name, self.said([case.text])), self.body)
         light, dark = T.split_dark(deep)
         for _, d in light:
             self.diagram(d)
@@ -261,29 +285,34 @@ class _Body:
         groups = T.by_field(self.sheet, content.news)
         self.put(T.NEWS, self.h1, new_page=True)
         self.table(("분야", "소식", "내용"), [
-            (name if not n else "", r.title.text, self.said(r.body))
+            (name if not n else "", r.title.text, self.said(r.body, r.title.sources))
             for name, rows in groups for n, r in enumerate(rows)
         ], (18, 30, 52))  # fmt: skip
         self.put(T.PROPOSALS, self.h1, new_page=True)
         self.put(self.said(content.insights), self.body)
         for n, p in enumerate(content.proposals, 1):
             self.put(f"{n}. {p.title}" + ("" if p.checked else f" ({T.AI_TAG})"), self.h3)
-            for name, text in ((T.BASIS, self.said(p.basis)), (T.WORK, p.work), (T.USE, p.use)):
-                if text:
-                    self.put(f"{name}: {text}", self.body)
+            self.put(self.named(T.BASIS, self.said(p.basis)), self.body)
+            for name, text in ((T.WORK, p.work), (T.USE, p.use)):
+                self.put(self.named(name, ((text, False),) if text else ()), self.body)
         self.put(self.sheet.proposal_note, self.small)
 
     def aside(self, note: NoteBlock) -> None:
-        mark = "" if note.body else T.mark(self.sheet, note.title.sources)
-        self.put(f"{note.title.text} {mark}".strip(), self.h3)
-        self.put(self.said(note.body), self.body)
+        self.put(note.title.text, self.h3)
+        self.put(self.said(note.body, note.title.sources), self.body)
+
+    @staticmethod
+    def named(name: str, text: Pieces) -> Pieces:
+        """"이름: 글" — 글이 없으면 이름만 남지 않게 비운다."""
+        return ((f"{name}: ", False), *text) if name and text else text
 
     def news(self, news: Sequence[NewsRow]) -> None:
         self.put(T.NEWS, self.h1, new_page=True)
         rows = []
         for row in news:
             names = (T.field(self.sheet, row.field), T.lane(self.sheet, row))
-            rows.append(("\n".join(x for x in names if x), row.title.text, self.said(row.body)))
+            rows.append(("\n".join(x for x in names if x), row.title.text,
+                         self.said(row.body, row.title.sources)))
         rows += [(g.label, g.text, "") for g in self.sheet.gaps]
         self.table(("분야", "소식", "내용"), rows, (18, 30, 52))
 

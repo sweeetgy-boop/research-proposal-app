@@ -69,10 +69,10 @@ def rail() -> Principle:
     return Principle(
         title="지어낸 원리 그림", caption="(시험용)", condition="지어낸 조건", sources=["n1"],
         rows=[
-            PrincipleRow(name="더울 때", note="지어낸 설명", state="누르는 힘 → 휨",
+            PrincipleRow(name="첫째 상태", note="지어낸 설명", state="지어낸 까닭 → 지어낸 결과",
                          arrows="in", shape="bent", tone="warm"),
-            PrincipleRow(name="보통 때", note="힘이 없음"),
-            PrincipleRow(name="추울 때", note="지어낸 설명", state="당기는 힘 → 벌어짐",
+            PrincipleRow(name="둘째 상태", note="지어낸 설명"),
+            PrincipleRow(name="셋째 상태", note="지어낸 설명", state="다른 까닭 → 다른 결과",
                          arrows="out", shape="gap", tone="cool"),
         ],
     )  # fmt: skip
@@ -90,7 +90,7 @@ def content(**changes: object) -> WeeklyContent:
         ],
         lead=LeadArticle(
             field="track", title=said("보이지 않는\n틈을 찾는다"), body=[body, body],
-            diagram=rail(), figure=figure("18", "kN"), figure_note=[said("지어낸 값이다.", "n1")],
+            diagram=rail(), figure=figure("42", "개"), figure_note=[said("지어낸 값이다.", "n1")],
             meaning=AiProposal(id="meaning", sentences=[said("지어낸 제안을 검토한다.", "n1")]),
         ),
         news=[
@@ -140,7 +140,7 @@ def month(weeks: int = 5, **changes: object) -> MonthlyContent:
             StageCase(name="가상 사례", text=said("지어낸 시험이다.", "n1")) for _ in range(3)
         ]) for n in range(1, 5)
     ]  # fmt: skip
-    percent = [Measure(value=v, unit="%") for v in ("30", "15", "99~100", "80")]
+    percent = [Measure(value=v, unit="%") for v in ("48", "24", "41~47", "63")]
     deep = DeepArticle(
         field="vehicle", title=said("사람과\n기계"), body=[said("지어낸 글이다.", "n2")],
         stages=stages,
@@ -175,6 +175,7 @@ def month_sheet(made: MonthlyContent | None = None, **changes: object) -> Period
     base = {
         "kind": "monthly", "kind_label": "월간", "period_label": "2031년 1월호",
         "palette": cfg.palettes[1], "strip": cfg.monthly.strip, "accent": "m0",
-        "content": made or month(), "gaps": [], "proposal_note": "제안은 지어낸 의견이다.",
+        "content": made or month(), "gaps": [],
+        "empty_week": "지어낸 소식 없음", "proposal_note": "제안은 지어낸 의견이다.",
     }  # fmt: skip
     return sheet(**(base | changes))

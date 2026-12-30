@@ -25,6 +25,8 @@ class Sentence(_Model):
     text: str = Field(default="", max_length=1000)
     sources: list[ItemId] = Field(default_factory=list, max_length=20)
     by: Literal["ai", "person"] = "ai"  # 저장할 때 서버가 적는다
+    # 굵게 찍을 구절 — `text` 에 그대로 있는 것만, 두 곳까지(`rules/periodical_text.bold_in`)
+    bold: list[Annotated[str, Field(max_length=100)]] = Field(default_factory=list, max_length=20)
 
 
 class BigFigure(_Model):

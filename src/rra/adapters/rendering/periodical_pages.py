@@ -99,17 +99,17 @@ class PeriodicalPages:
         value, unit = T.figure(lead.figure)
         field = T.field(sheet, lead.field)
         kicker = f"{T.LEAD} · {field}" if field else T.LEAD
+        body = said(sheet, lead.body, lead.title.sources)
         out = [
             f'<div class="k">{esc(kicker)}</div>',
             f'<h2 class="se lead-title" data-slot="lead.title">{title(lead.title.text)}</h2>',
-            f'<p class="lead-body" data-slot="lead.body">{said(sheet, lead.body)}</p>',
+            f'<p class="lead-body" data-slot="lead.body">{body}</p>',
         ]
         if lead.diagram is not None:
             out.append(self._diagram(sheet, lead.diagram))
         left = right = ""
         if value or lead.figure_note:
-            mark = T.mark(sheet, [lead.figure.item]) if lead.figure.item else ""
-            note = said(sheet, lead.figure_note) or (sup(mark) if mark else "")
+            note = said(sheet, lead.figure_note, [lead.figure.item])
             left = (
                 f'<div class="fact" data-slot="lead.figure"><div class="se fact-value" data-fit>'
                 f'{esc(value)}<span class="fact-unit">{esc(" " + unit) if unit else ""}</span>'
@@ -146,11 +146,12 @@ def _news(sheet: PeriodicalSheet, rows: Sequence[NewsRow]) -> str:
     out = [f'<h2 class="se news-title">{T.NEWS}</h2>']
     for row in rows:
         lane = T.lane(sheet, row)
+        body = said(sheet, row.body, row.title.sources)
         under = f'<div class="lane">{esc(lane)}</div>' if lane else ""
         out.append(
             f'<div class="item" data-slot="news.{row.id}"><div><div class="field">'
             f"{esc(T.field(sheet, row.field))}</div>{under}</div>"
-            f"<div><h3>{esc(row.title.text)}</h3><p>{said(sheet, row.body)}</p></div></div>"
+            f"<div><h3>{esc(row.title.text)}</h3><p>{body}</p></div></div>"
         )
     if sheet.gaps:
         lines = "".join(

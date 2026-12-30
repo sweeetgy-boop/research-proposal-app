@@ -1898,3 +1898,8 @@ DocumentTables=DB 본문) → `usecases/extract_facts.ExtractTableFacts` → `Ta
   AI 응답은 JSON 만·검색 집합 대조, 올린 HWPX 는 격리 자식 파서(보안 B), 한글 파일은 보안 F 재파싱. 문서 종류마다 저장 규칙(`ctx.add_doc_guard`) —
   공용 경로로 만들기 422, 앱이 정한 칸은 사람이 바꾸지 못한다. AI 글 검사: `invented_claims.invented` — 연구계획서·예상 성과·문서 다듬기·특허·발표자료·홍보문,
   `numbers.unsupported_numbers`(+`grounding`) — 타당성 검토서·연구동향보고서. 확정·서명·등급 칸은 서식의 `blank` 로 늘 빈칸.
+
+### 4.50 주간·월간 정기 보고서 (2026-12-31, ADR 0147)
+- 배치: 모양 `domain/models/periodical*`, 규칙 `domain/rules/periodical_{period,items,numbers,colors,layout,month,text,flow}`, 포트 `application/ports/periodical_{store,source,writer,cover,print,schedule}`,
+  흐름 `application/services/periodical_desk.py`, 보관함 `adapters/periodicals/`, 조립 `compose_ext/periodicals.py`·`_periodical_parts.py`, 주소 `entrypoints/api/ext/periodicals.py`.
+- 과제 폴더와 무관하다(`NEEDS_PROJECTS = False`). 버튼(`start`)과 예약(`do`)이 같은 걸음을 밟는다. 계약은 `docs/contracts/periodicals.md`.

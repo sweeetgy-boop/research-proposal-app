@@ -1,0 +1,291 @@
+"""종이에 찍을 글을 정한다 (ADR 0147) — 출처 번호, 쪽, 빈 갈래, 자리 이름. 순수 함수."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterator, Mapping
+
+from rra.domain.models.periodical import Issue, LaneResult, NewsItem
+from rra.domain.models.periodical_content import (
+    AiProposal,
+    Content,
+    DeepArticle,
+    Highlight,
+    MonthlyContent,
+    NewsRow,
+    NoteBlock,
+    ProjectProposal,
+    Sentence,
+    WeeklyContent,
+)
+from rra.domain.models.periodical_diagram import Diagram
+from rra.domain.models.periodical_settings import PeriodicalSettings
+from rra.domain.models.periodical_sheet import PeriodicalSheet, SheetGap, SheetSource
+from rra.domain.rules import periodical_period as periods
+from rra.domain.rules.periodical_colors import palette_of
+
+NO_NUMBER = "호수 미정"
+LEAD_PAGE = {"weekly": 3, "monthly": 4}
+NEWS_PAGE = {"weekly": 4, "monthly": 6}
+_HANGUL = re.compile("[가-힣]")
+
+
+Piece = tuple[str, str, list[str]]  # (자리, 글, 바탕 소식)
+
+
+def sentences_of(content: Content) -> Iterator[Piece]:
+    """찍는 차례대로. 도해와 큰 숫자도 바탕 소식이 있어 함께 센다."""
+    for h in content.highlights:
+        yield from _highlight(h)
+    if isinstance(content, WeeklyContent):
+        lead = content.lead
+        yield _said("lead.title", lead.title)
+        yield from (_said("lead.body", s) for s in lead.body)
+        yield from _drawn("lead.diagram", lead.diagram)
+        yield "lead.figure", lead.figure.measure.text or lead.figure.word, _one(lead.figure.item)
+        yield from (_said("lead.figure", s) for s in lead.figure_note)
+        yield from (_said("lead.meaning", s) for s in lead.meaning.sentences)
+        for row in content.news:
+            yield from _row(row)
+        return
+    yield from (_said("flow", s) for s in content.flow.lead)
+    for w in content.flow.weeks:
+        yield from (_said(f"flow.{w.start.isoformat()}", line.text) for line in w.lines)
+    deep = content.deep
+    yield _said("deep.title", deep.title)
+    yield from (_said("deep.body", s) for s in deep.body)
+    for stage in deep.stages:
+        yield from (_said(f"deep.stages.{stage.id}", c.text) for c in stage.cases)
+    for n, d in enumerate(deep.diagrams, 1):
+        yield from _drawn(f"deep.diagram{n}", d)
+    for slot, note in notes_of(deep):
+        yield _said(slot, note.title)
+        yield from (_said(slot, s) for s in note.body)
+    for row in content.news:
+        yield from _row(row)
+    yield from (_said("insights", s) for s in content.insights)
+    for p in content.proposals:
+        yield from (_said(f"proposals.{p.id}", s) for s in p.basis)
+
+
+def _said(slot: str, s: Sentence) -> Piece:
+    return slot, s.text, s.sources
+
+
+def _one(item: str) -> list[str]:
+    return [item] if item else []
+
+
+def _drawn(slot: str, d: Diagram | None) -> Iterator[Piece]:
+    if d is not None:
+        yield slot, d.title or "도해", d.sources
+
+
+def _highlight(h: Highlight) -> Iterator[Piece]:
+    slot = f"highlights.{h.id}"
+    yield slot, h.figure.measure.text or h.figure.word, _one(h.figure.item)
+    yield _said(slot, h.title)
+    yield from (_said(slot, s) for s in h.body)
+
+
+def _row(row: NewsRow) -> Iterator[Piece]:
+    yield _said(f"news.{row.id}", row.title)
+    yield from (_said(f"news.{row.id}", s) for s in row.body)
+
+
+def notes_of(deep: DeepArticle) -> list[tuple[str, NoteBlock]]:
+    """심층 주제 뒤쪽의 짧은 글 — 어두운 상자가 먼저."""
+    return [("deep.dark", deep.dark), *((f"deep.notes.{n.id}", n) for n in deep.notes)]
+
+
+def proposals_of(content: Content | None) -> list[tuple[str, AiProposal | ProjectProposal]]:
+    """AI 제안 — (자리, 제안)."""
+    if content is None:
+        return []
+    if isinstance(content, WeeklyContent):
+        return [("lead.meaning", content.lead.meaning)]
+    return [(f"proposals.{p.id}", p) for p in content.proposals]
+
+
+def proposal_text(p: AiProposal | ProjectProposal) -> str:
+    """제안에 적힌 글 모두 — 비었는지와 바뀌었는지를 본다."""
+    if isinstance(p, AiProposal):
+        parts = [p.heading, *(s.text for s in p.sentences)] if p.sentences else []
+    else:
+        parts = [p.title, *(s.text for s in p.basis), p.work, p.use]
+    return "\n".join(t for t in parts if t)
+
+
+def numbering(content: Content, items: Mapping[str, NewsItem]) -> dict[str, int]:
+    """소식 id → 찍는 번호. 처음 나오는 차례로 1부터 — 없는 소식은 세지 않는다."""
+    cited = (i for _, text, sources in sentences_of(content) if text for i in sources)
+    return {i: n for n, i in enumerate(dict.fromkeys(i for i in cited if i in items), 1)}
+
+
+def slots(content: Content) -> dict[str, str]:
+    """자리 이름 → 화면에 보이는 이름."""
+    out = {"cover.title": "표지 제목", "cover.subtitle": "표지 부제"}
+    for n, h in enumerate(content.highlights, 1):
+        out[f"highlights.{h.id}"] = f"한눈에 {n}번째 소식"
+    if isinstance(content, WeeklyContent):
+        out |= {
+            "lead.title": "핵심 기사 제목",
+            "lead.body": "핵심 기사 글",
+            "lead.diagram": "핵심 기사 도해",
+            "lead.figure": "핵심 기사 큰 숫자",
+            "lead.meaning": "우리 연구원에 주는 의미",
+        }
+        pages = 4
+    else:
+        out["flow"] = "한 달의 흐름"
+        for w in content.flow.weeks:
+            week = periods.period_of("weekly", w.start)
+            out[f"flow.{w.start.isoformat()}"] = f"한 달의 흐름 {periods.label(week)}"
+        deep = content.deep
+        out |= {"deep.title": "심층 주제 제목", "deep.body": "심층 주제 글"}
+        for n, stage in enumerate(deep.stages, 1):
+            out[f"deep.stages.{stage.id}"] = f"심층 주제 단계 {n}"
+        for n, _ in enumerate(deep.diagrams, 1):
+            out[f"deep.diagram{n}"] = f"심층 주제 도해 {n}"
+        for n, (slot, _) in enumerate(notes_of(deep)):
+            out[slot] = f"심층 주제 짧은 글 {n}" if n else "심층 주제 어두운 상자"
+        out["insights"] = "시사점"
+        for n, p in enumerate(content.proposals, 1):
+            out[f"proposals.{p.id}"] = f"과제 제안 {n}"
+        pages = 8
+    for n, row in enumerate(content.news, 1):
+        out[f"news.{row.id}"] = f"분야별 소식 {n}번째"
+    out |= {"sources": "출처", "notes": "마지막 쪽의 안내"}
+    return out | {f"page.{n}": f"{n}쪽" for n in range(1, pages + 1)}
+
+
+def source_line(item: NewsItem) -> str:
+    parts = (item.outlet, item.title, periods.date_label(item.published))
+    return ", ".join(p for p in parts if p)
+
+
+def _pages(content: Content) -> dict[str, int]:
+    """'한눈에' 의 소식이 이어지는 쪽 — 핵심 기사가 먼저, 다음이 분야별 소식."""
+    lead: set[str] = set()
+    news: set[str] = set()
+    for slot, text, sources in sentences_of(content):
+        if text and slot.startswith(("lead.", "deep.")):
+            lead.update(sources)
+        elif text and slot.startswith("news."):
+            news.update(sources)
+    out: dict[str, int] = {}
+    for h in content.highlights:
+        own = {i for _, _, sources in _highlight(h) for i in sources}
+        if own & lead:
+            out[h.id] = LEAD_PAGE[content.kind]
+        elif own & news:
+            out[h.id] = NEWS_PAGE[content.kind]
+    return out
+
+
+def lane_note(result: LaneResult | None, picked: bool, kind: str, cfg: PeriodicalSettings) -> str:
+    """고른 소식이 없는 갈래에 적는 말. 못 찾은 것과 확인하지 못한 것을 나눈다."""
+    if picked:
+        return ""
+    words = cfg.wording
+    if result is None or not set(result.asked) - {f.source for f in result.failed}:
+        note = words.not_reached if result is None or not result.found else words.not_picked
+    else:
+        note = words.not_picked if result.found else words.nothing_found
+    return note.format(period=periods.THIS[kind])
+
+
+def gaps(issue: Issue, cfg: PeriodicalSettings) -> list[SheetGap]:
+    picked = {i.lane for i in issue.items if i.id in issue.picks}
+    results = {r.lane: r for r in issue.lanes}
+    out = []
+    for lane in cfg.lanes:
+        text = lane_note(results.get(lane.id), lane.id in picked, issue.kind, cfg)
+        if text:
+            out.append(SheetGap(lane=lane.id, label=lane.label, text=text))
+    return out
+
+
+def _eun(number: int) -> str:
+    """번호 뒤의 은/는 — "[2]는", "[3]은"."""
+    return "는" if number % 10 in (2, 4, 5, 9) else "은"
+
+
+def reading_notes(issue: Issue, numbers: Mapping[str, int], cfg: PeriodicalSettings) -> list[str]:
+    """마지막 쪽의 "읽기 전에" — 언제의 자료인지, 찾지 않은 것, 기간 밖의 자료, 표지는 삽화."""
+    words = cfg.wording
+    content = issue.content
+    items = {i.id: i for i in issue.items}
+    out = [words.period_note.format(range=periods.range_label(issue.period))]
+    if issue.kind == "monthly":  # 주간은 빈 갈래를 소식 자리에 적는다
+        have = {items[i].lane for i in numbers}
+        asked = {r.lane for r in issue.lanes if _reached(r)}
+        lanes = [x for x in cfg.lanes if x.id not in have]
+        fields = {r.field for r in content.news} if isinstance(content, MonthlyContent) else set()
+        for text, names in (
+            (words.not_searched, [x.label for x in lanes if x.id not in asked]),
+            (words.empty_lanes, [x.label for x in lanes if x.id in asked]),
+            (words.empty_fields, [x.label for x in cfg.fields if x.id not in fields]),
+        ):
+            if names:
+                out.append(text.format(names="·".join(names)))
+    for i, n in numbers.items():
+        item = items[i]
+        if item.outside:
+            may = periods.may_be_within(item.published, issue.period)
+            said = (words.unsure_date if may else words.outside).format(
+                number=f"[{n}]", eun=_eun(n), date=periods.date_label(item.published)
+            )
+            out.append(f"{said} {item.why}".strip())
+    abroad = {x.id for x in cfg.lanes if x.abroad}
+    if any(items[i].lane in abroad or not _HANGUL.search(items[i].title) for i in numbers):
+        out.append(words.abroad)
+    for _, p in proposals_of(content):
+        if isinstance(p, AiProposal) and p.checked and p.sentences:
+            out.append(words.proposal_checked.format(heading=p.heading or words.meaning))
+    return [*out, words.cover_note]
+
+
+def _reached(result: LaneResult) -> bool:
+    return bool(set(result.asked) - {f.source for f in result.failed}) or result.found > 0
+
+
+def sheet(issue: Issue, cfg: PeriodicalSettings) -> PeriodicalSheet:
+    """찍을 한 부. 글을 아직 쓰지 않았으면 빈 쪽이다."""
+    content = issue.content
+    if content is None:
+        content = WeeklyContent() if issue.kind == "weekly" else MonthlyContent()
+    items = {i.id: i for i in issue.items}
+    numbers = numbering(content, items)
+    own = cfg.weekly if issue.kind == "weekly" else cfg.monthly
+    ids = [h.id for h in content.highlights]
+    monthly = isinstance(content, MonthlyContent)
+    return PeriodicalSheet(
+        kind=issue.kind,
+        masthead=cfg.masthead,
+        kind_label=periods.KIND_LABELS[issue.kind],
+        issue_label=f"제{issue.number}호" if issue.number else NO_NUMBER,
+        period_label=periods.label(issue.period),
+        range_label=periods.range_label(issue.period),
+        department=cfg.department,
+        cover_title=issue.cover.title,
+        cover_subtitle=issue.cover.subtitle,
+        palette=palette_of(cfg.palettes, issue.cover.palette, own.palette),
+        strip=issue.cover.strip or own.strip,
+        accent=content.accent if content.accent in ids else next(iter(ids), ""),
+        content=content,
+        numbers=numbers,
+        lane_labels={x.id: x.label for x in cfg.lanes},
+        field_labels={x.id: x.label for x in cfg.fields},
+        pages=_pages(content),
+        gaps=[] if monthly else gaps(issue, cfg),
+        sources=[
+            SheetSource(number=n, item=i, text=source_line(items[i]), url=items[i].url)
+            for i, n in numbers.items()
+        ],
+        meaning_heading=cfg.wording.meaning,
+        empty_week=cfg.wording.empty_week if monthly else "",
+        proposal_note=cfg.wording.proposal_note if monthly and content.proposals else "",
+        notes_heading=cfg.wording.notes_heading,
+        notes=reading_notes(issue, numbers, cfg),
+    )

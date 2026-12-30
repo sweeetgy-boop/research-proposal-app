@@ -1,0 +1,260 @@
+"""정기 보고서 보관함·예약 기록의 계약 — 파일과 메모리가 같은 시험을 지난다 (ADR 0147)."""
+
+from __future__ import annotations
+
+import json
+import os
+import stat
+
+import pytest
+
+from rra.adapters.periodicals.file_store import (
+    FilePeriodicalSchedule,
+    FilePeriodicalStore,
+    active_issues,
+)
+from rra.adapters.periodicals.memory_store import MemoryPeriodicalSchedule, MemoryPeriodicalStore
+from rra.application.ports.periodical_schedule import PeriodicalSchedulePort
+from rra.application.ports.periodical_store import (
+    PeriodicalConflict,
+    PeriodicalNotFound,
+    PeriodicalReadOnly,
+    PeriodicalStorePort,
+    PeriodicalUnreadable,
+)
+from rra.domain.models.periodical import PeriodicalJob, ScheduledTry
+from tests.periodicals import issue, news
+
+W1, W2 = "weekly-20270104", "weekly-20270111"
+
+
+def week(day: int = 5, **update):
+    from datetime import date
+
+    return issue(day=date(2027, 1, day), **update)
+
+
+@pytest.fixture(params=["file", "memory"])
+def store(request, tmp_path):
+    found = FilePeriodicalStore(tmp_path / "p") if request.param == "file" else (
+        MemoryPeriodicalStore()
+    )  # fmt: skip
+    assert isinstance(found, PeriodicalStorePort)
+    return found
+
+
+def fixed(store, i, pdf=b"%PDF 1"):
+    number = store.reserve_number(i.id, i.kind)
+    return store.fix(i.model_copy(update={"number": number}), pdf, base_version=i.version)
+
+
+def test_one_issue_per_period(store):
+    first, new = store.create(week(created_by="a"))
+    again, twice = store.create(week(created_by="b"))
+    assert new and not twice and again == first and store.ids() == [W1]
+    for bad in ("weekly-20270118", "../x"):
+        with pytest.raises(PeriodicalNotFound):
+            store.get(bad)
+
+
+def test_a_save_on_an_old_version_is_refused(store):
+    i, _ = store.create(week())
+    saved = store.save(i.model_copy(update={"items": [news(1)]}), base_version=1)
+    assert saved.version == 2 and store.get(W1) == saved
+    with pytest.raises(PeriodicalConflict):
+        store.save(i, base_version=1)
+    assert store.get(W1) == saved
+
+
+def test_numbers_follow_each_other_and_stay_with_their_issue(store):
+    a, b = store.create(week())[0], store.create(week(12))[0]
+    assert store.reserve_number(b.id, "weekly") == 1  # 먼저 확정한 쪽이 1호
+    assert store.reserve_number(a.id, "weekly") == 2
+    assert store.reserve_number(b.id, "weekly") == 1
+    monthly = store.create(issue("monthly"))[0]
+    assert store.reserve_number(monthly.id, "monthly") == 1
+
+
+def test_editions_remain_as_they_were_fixed(store):
+    done = fixed(store, store.create(week())[0])
+    assert (done.status, done.published, done.number) == ("fixed", 1, 1)
+    again = store.save(
+        done.model_copy(update={"status": "draft", "edition": 2, "items": [news(1)]}),
+        base_version=done.version,
+    )
+    assert store.edition(W1, 1).items == [] and store.pdf(W1, 1) == b"%PDF 1"
+    with pytest.raises(PeriodicalNotFound):
+        store.edition(W1, 2)
+    second = fixed(store, again, b"%PDF 2")
+    assert (second.number, second.published) == (1, 2)
+    assert (store.pdf(W1, 1), store.pdf(W1, 2)) == (b"%PDF 1", b"%PDF 2")
+
+
+def test_fixing_needs_the_reserved_number_and_the_next_edition(store):
+    i, _ = store.create(week())
+    with pytest.raises(PeriodicalConflict):
+        store.fix(i.model_copy(update={"number": 7}), b"x", base_version=1)
+    number = store.reserve_number(W1, "weekly")
+    with pytest.raises(PeriodicalConflict):
+        store.fix(i.model_copy(update={"number": number, "edition": 2}), b"x", base_version=1)
+    assert store.get(W1).published == 0
+
+
+def test_pictures_and_jobs(store):
+    store.create(week())
+    sha = store.put_image(W1, b"picture")
+    assert store.put_image(W1, b"picture") == sha and store.image(W1, sha) == b"picture"
+    for bad in ("0" * 64, "../../x"):
+        with pytest.raises(PeriodicalNotFound):
+            store.image(W1, bad)
+    assert store.job(W1) is None
+    store.save_job(W1, PeriodicalJob(id="j", kind="find"))
+    assert store.job(W1).kind == "find"
+
+
+def test_one_worker_per_issue(store):
+    store.create(week())
+    claim = store.claim(W1)
+    assert claim and store.alive(W1) and store.claim(W1) is None
+    assert not store.alive(W2)
+    claim.release()
+    claim.release()
+    assert not store.alive(W1) and store.claim(W1)
+
+
+@pytest.fixture(params=["file", "memory"])
+def schedule(request, tmp_path):
+    found = (
+        FilePeriodicalSchedule(tmp_path / "p")
+        if request.param == "file"
+        else MemoryPeriodicalSchedule()
+    )
+    assert isinstance(found, PeriodicalSchedulePort)
+    return found
+
+
+def test_a_turn_is_tried_once(schedule):
+    assert schedule.tries() == []
+    assert schedule.begin(ScheduledTry(issue=W1, at="1"))
+    assert not schedule.begin(ScheduledTry(issue=W1, at="2"))
+    schedule.finish(ScheduledTry(issue=W1, at="1", result="failed"))
+    assert not schedule.begin(ScheduledTry(issue=W1, at="3"))
+    assert [(t.issue, t.result) for t in schedule.tries()] == [(W1, "failed")]
+
+
+def test_watchers_turn_on_and_off(schedule):
+    schedule.watch("b", True)
+    schedule.watch("a", True)
+    schedule.watch("a", True)
+    assert schedule.watchers() == ["a", "b"]
+    schedule.watch("a", False)
+    schedule.watch("zz", False)
+    assert schedule.watchers() == ["b"]
+
+
+# ── 파일만의 약속 ────────────────────────────────────────
+@pytest.fixture
+def files(tmp_path):
+    return FilePeriodicalStore(tmp_path / "p")
+
+
+def test_only_the_owner_can_read_the_files(files):
+    fixed(files, files.create(week())[0])
+    files.put_image(W1, b"x")
+    files.save_job(W1, PeriodicalJob(id="j", kind="find"))
+    FilePeriodicalSchedule(files.root).watch("a", True)
+    for path in (files.root, *files.root.rglob("*")):
+        mode = stat.S_IMODE(path.stat().st_mode)
+        assert mode == (0o700 if path.is_dir() else 0o600), path.name
+
+
+def test_a_broken_issue_is_never_overwritten(files):
+    files.create(week())
+    path = files.root / W1 / "issue.json"
+    path.write_text("{", encoding="utf-8")
+    for act in (
+        lambda: files.get(W1),
+        lambda: files.create(week()),
+        lambda: files.save(week(), base_version=1),
+    ):
+        with pytest.raises(PeriodicalUnreadable):
+            act()
+    assert path.read_text() == "{" and files.ids() == [W1]
+
+
+def test_a_newer_shape_can_be_read_but_not_saved(files):
+    files.create(week(items=[news(1)]))
+    path = files.root / W1 / "issue.json"
+    data = json.loads(path.read_text())
+    data |= {"format": 2, "later": 1}
+    data["items"][0]["later"] = {"x": 1}
+    path.write_text(json.dumps(data), encoding="utf-8")
+    seen = files.get(W1)
+    assert seen.items[0].id == "n1"
+    with pytest.raises(PeriodicalReadOnly):
+        files.save(seen, base_version=1)
+    assert json.loads(path.read_text()) == data
+
+
+def test_an_unknown_part_in_todays_shape_is_a_broken_file(files):
+    files.create(week())
+    path = files.root / W1 / "issue.json"
+    path.write_text(json.dumps(json.loads(path.read_text()) | {"later": 1}))
+    with pytest.raises(PeriodicalUnreadable) as told:
+        files.get(W1)
+    assert "later" not in str(told.value) and str(files.root) not in str(told.value)
+
+
+def test_numbers_are_not_given_twice_when_the_ledger_is_lost(files):
+    fixed(files, files.create(week())[0])
+    files.create(week(12))
+    ledger = files.root / "numbers.json"
+    ledger.unlink()
+    assert files.reserve_number(W2, "weekly") == 2
+    ledger.unlink()
+    (files.root / W1 / "issue.json").write_text("{")
+    with pytest.raises(PeriodicalUnreadable):  # 1호가 누구 것인지 알 수 없다
+        files.reserve_number(W2, "weekly")
+    ledger.write_text("[")
+    with pytest.raises(PeriodicalUnreadable):
+        files.reserve_number(W2, "weekly")
+
+
+def test_dying_while_fixing_leaves_it_unfixed(files, monkeypatch):
+    i = files.create(week())[0]
+    write = files._write
+
+    def dies(path, data):
+        if path.name == "issue.json":
+            raise PeriodicalUnreadable("꺼짐")
+        write(path, data)
+
+    monkeypatch.setattr(files, "_write", dies)
+    with pytest.raises(PeriodicalUnreadable):
+        fixed(files, i)
+    monkeypatch.undo()
+    assert files.get(W1).status == "draft"
+    with pytest.raises(PeriodicalNotFound):
+        files.pdf(W1, 1)
+    assert fixed(files, files.get(W1), b"%PDF again").number == 1
+    assert files.pdf(W1, 1) == b"%PDF again"
+
+
+def test_links_are_not_followed(files, tmp_path):
+    files.create(week())
+    secret = tmp_path / "secret"
+    secret.write_text("{}")
+    path = files.root / W1 / "issue.json"
+    path.unlink()
+    os.symlink(secret, path)
+    with pytest.raises(PeriodicalUnreadable):
+        files.get(W1)
+
+
+def test_running_issues_are_counted_for_the_deploy(files):
+    assert active_issues(files.root) == []
+    files.create(week())
+    claim = files.claim(W1)
+    assert active_issues(files.root) == [W1]
+    claim.release()
+    assert active_issues(files.root) == []

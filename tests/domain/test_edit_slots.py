@@ -293,3 +293,23 @@ def test_the_same_bullet_keeps_its_stored_item():
     ]
     made = slots.TEXTS.write(raw, ["나", "가", "다", "가"], []).raw
     assert made == [raw[2], raw[0], {"text": "다"}, raw[1]]
+
+
+# ── 거절된 까닭에 덧붙일 말 ──────────────────────────────────────
+def test_advice_is_only_for_the_changed_cell_the_message_names():
+    def slot(key, title, refused):
+        return Slot(FormSection(key=key, title=title, kind="paragraphs"), (key,), refused=refused)
+
+    layout = Layout(
+        {},
+        (slot("a", "요약", "요약 안내"), slot("b", "시사점", "시사점 안내"), slot("c", "목록", "")),
+    )
+    said = "'시사점' 칸의 글을 저장할 수 없습니다."
+    assert slots.advice(layout, ["a", "b"], said) == "시사점 안내"
+    for keys, message in (
+        (["a"], said),  # 고치지 않은 칸
+        (["a", "b"], "저장할 수 없습니다."),  # 어느 칸인지 말하지 않았다
+        (["b"], "시사점을 저장할 수 없습니다."),  # 칸 이름은 따옴표 안에 있다
+        (["c"], "'목록' 칸"),  # 덧붙일 말이 없는 칸
+    ):
+        assert slots.advice(layout, keys, message) == ""

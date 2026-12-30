@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -23,6 +23,8 @@ class _Config(BaseModel):
 class LaneSpec(_Config):
     id: Key
     label: str = Field(min_length=1, max_length=30)
+    abroad: bool = False  # 해외 자료 — 마지막 쪽에 "해외 기관의 수치" 를 밝힌다
+    reprinted: bool = False  # 같은 글이 제목만 조금 달리 여러 기관에서 나오는 갈래
 
 
 class Palette(_Config):
@@ -49,15 +51,20 @@ class Palette(_Config):
 
 
 class ConditionSpec(_Config):
-    """수에 붙는 조건 말 하나. 자료의 수 앞 `before` 글자·뒤 `after` 글자 안에 `find` 가 있으면 그
-    수의 조건이고, 그 수를 쓴 문장에는 `find` 나 `accept` 가운데 하나가 있어야 한다."""
+    """수에 붙는 조건 말 하나. 자료의 수에 이런 말이 붙어 있으면 그 수의 조건이고, 그 수를 쓴
+    문장에도 그 말들이나 `accept` 가운데 하나가 있어야 한다."""
 
     id: Key
     label: str = Field(min_length=1, max_length=20)
-    find: tuple[str, ...] = Field(min_length=1)
+    before: tuple[str, ...] = ()  # 수 앞 `reach` 글자 안의 말 "최대"
+    attached: tuple[str, ...] = ()  # 수 바로 뒤의 말 "이상"
+    after: tuple[str, ...] = ()  # 수 뒤 `reach` 글자 안의 말 "개통 예정"
     accept: tuple[str, ...] = ()
-    before: int = Field(default=0, ge=0, le=60)
-    after: int = Field(default=0, ge=0, le=60)
+    reach: int = Field(default=10, ge=1, le=60)
+
+    @property
+    def words(self) -> tuple[str, ...]:
+        return (*self.before, *self.attached, *self.after, *self.accept)
 
 
 class FieldSpec(_Config):
@@ -80,8 +87,9 @@ class SourceSpec(_Config):
 
 
 class FindSettings(_Config):
+    default_picks: int = Field(default=8, ge=1, le=100)  # 사람이 고르기 전의 기본 선택
     max_items_per_lane: int = Field(default=40, ge=1, le=300)
-    seconds_per_source: float = Field(default=60, gt=0, le=600)
+    seconds_per_source: float = Field(default=90, gt=0, le=600)
     same_title_days: int = Field(default=3, ge=0, le=31)  # 제목이 같으면 이 안의 것을 한 소식으로
     summary_batch: int = Field(default=8, ge=1, le=50)
 
@@ -90,6 +98,8 @@ class _KindSettings(_Config):
     palette: str = ""  # 기본 색 묶음. 비면 palettes 의 첫째
     default_image: str = "periodicals/cover3d.jpg"  # 기본 표지 — 설정 폴더 기준
     strip: Strip = Strip()  # 머리 띠의 기본 자리
+    # 표지 제목의 글자 수. 0 이면 text.cover_title_chars — 표지의 글자 크기가 호의 종류마다 다르다
+    cover_title_chars: int = Field(default=0, ge=0, le=40)
 
 
 class WeeklySettings(_KindSettings):
@@ -141,12 +151,33 @@ class DiagramSpec(_Config):
     note_chars: int = Field(default=30, ge=1, le=200)
 
 
+Weekday = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+
+
+class ScheduleSlot(_Config):
+    """기간이 끝난 뒤 처음 오는 그 요일·시각(한국 시간)에 초안을 만든다."""
+
+    enabled: bool = False
+    weekday: Weekday = "mon"
+    at: str = Field(default="05:30", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+
+
+class ScheduleSettings(_Config):
+    """예약 실행 — 초안까지만 만든다. 그림·확정은 사람이 한다."""
+
+    weekly: ScheduleSlot = ScheduleSlot()
+    monthly: ScheduleSlot = ScheduleSlot(weekday="wed")
+    max_cost_usd: float = Field(default=1.0, gt=0, le=100, allow_inf_nan=False)  # 한 번 실행에
+    catch_up_days: int = Field(default=6, ge=0, le=31)  # 놓친 차례를 늦게라도 하는 날수
+
+
 class Wording(_Config):
     """종이와 화면에 찍히는 정해진 말. {period} 는 "이번 주"·"이달"."""
 
     nothing_found: str = "{period} 확인된 자료 없음"
     not_reached: str = "{period} 자료를 확인하지 못함"  # 물은 자료원이 모두 실패했다
     not_picked: str = "{period} 고른 소식 없음"
+    empty_week: str = "확인된 소식 없음"  # 월간 흐름표에서 소식이 없는 주
     meaning: str = "우리 연구원에 주는 의미"
     proposal_checked: str = "‘{heading}’은 AI 제안을 담당자가 확인한 것입니다."
     cover_note: str = "표지 그림은 내용을 표현한 삽화로, 실제 장비나 열차가 아닙니다."
@@ -155,8 +186,8 @@ class Wording(_Config):
     not_searched: str = "이번 호에서 찾지 않은 갈래: {names}."
     empty_lanes: str = "확인된 자료가 없는 갈래: {names}."
     empty_fields: str = "실은 소식이 없는 분야: {names}."
-    outside: str = "{number}은 조사 기간 밖({date})에 나온 자료입니다."
-    unsure_date: str = "{number}은 발행일을 {date}까지만 확인했습니다."
+    outside: str = "{number}{eun} 조사 기간 밖({date})에 나온 자료입니다."
+    unsure_date: str = "{number}{eun} 발행일을 {date}까지만 확인했습니다."
     abroad: str = "해외 기관의 수치는 해당 기관이 밝힌 값입니다."
     proposal_note: str = (
         "과제 제안은 공개 자료를 바탕으로 한 의견입니다. 추진 전에 담당 부서의 자료 보유 여부와 "
@@ -178,10 +209,15 @@ class PeriodicalSettings(_Config):
     text: TextSettings = TextSettings()
     cover: CoverSettings = CoverSettings()
     entry: EntrySettings = EntrySettings()
+    schedule: ScheduleSettings = ScheduleSettings()
     diagrams: dict[DiagramKind, DiagramSpec] = Field(default_factory=dict)
     palettes: tuple[Palette, ...] = ()
     conditions: tuple[ConditionSpec, ...] = ()
     wording: Wording = Wording()
+
+    def cover_title_chars(self, kind: str) -> int:
+        own = self.weekly if kind == "weekly" else self.monthly
+        return own.cover_title_chars or self.text.cover_title_chars
 
     @model_validator(mode="after")
     def _consistent(self) -> PeriodicalSettings:

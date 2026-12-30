@@ -6,10 +6,11 @@ import pytest
 
 from rra.domain.rules import edit_meaning, edit_measures, edit_tense, edit_words
 from rra.domain.rules import edit_rewrite as rules
+from tests.edit_verdict import verdict
 
 
 def judge(before, after, **kw):
-    return rules.judge(after, rules.Source(id="x", text=before), **kw)
+    return verdict(before, after, **kw)
 
 
 def codes(before, after):
@@ -36,7 +37,7 @@ def codes(before, after):
         ("성공률이 15% 올랐다.", "성공률이 15%p 올랐다."),
     ],
 )
-def test_changed_unit_is_dropped(before, after):
+def test_changed_unit_is_caught(before, after):
     assert judge(before, after) in ("unit", "number")  # 억 → 조 는 다른 수다
     assert judge(before, before.replace("이다.", "임.")) is None
 
@@ -65,7 +66,7 @@ def test_same_value_in_other_words_is_kept(before, after):
     "after",
     ["세 사람이 함께 민다.", "사흘이 걸린다.", "열에 하나는 고장이다.", "비율은 30%이다."],
 )
-def test_new_number_is_dropped(after):
+def test_new_number_is_caught(after):
     assert judge("두 사람이 함께 밀며 이틀이 걸린다. 일부는 고장이다.", after) == "number"
 
 
@@ -84,7 +85,7 @@ def test_new_number_is_dropped(after):
         ),
     ],
 )
-def test_reversed_bound_is_dropped(before, after):
+def test_reversed_bound_is_caught(before, after):
     assert judge(before, after) == "bound"
 
 
@@ -132,7 +133,7 @@ PLAN = "진단 방법을 개발하고 현장에 적용하는 방안을 마련하
         "진단 방안을 검토한 결과 효과가 있었다.",
     ],
 )
-def test_plan_told_as_done_is_dropped(after):
+def test_plan_told_as_done_is_caught(after):
     assert judge(PLAN, after) == "achieved"
 
 
@@ -170,7 +171,7 @@ def test_present_and_conditional_are_not_results(before, after):
         ("모든 역에 두지 않는다.", "모든 역에 두."),
     ],
 )
-def test_cut_tail_is_dropped(before, after):
+def test_cut_tail_is_caught(before, after):
     assert edit_tense.cut(after, before)
     assert not edit_tense.cut(before, before)
 
@@ -191,7 +192,7 @@ def test_cut_tail_is_dropped(before, after):
         ("2m이면 켜지고 1m이면 꺼진다.", "2m이면 꺼지고 1m이면 켜진다."),
     ],
 )
-def test_reversed_meaning_is_dropped(before, after):
+def test_reversed_meaning_is_caught(before, after):
     assert judge(before, after) == "flipped"
     assert not edit_meaning.flipped(before, before)
 
@@ -206,12 +207,12 @@ def test_replacing_instead_of_is_not_a_reversal():
     [
         ("국내 제일의 점검 체계를 구축한다.", "superlative"),
         ("여러 연구에서 입증된 점검 체계를 구축한다.", "source"),
-        ("철도시설기준에 따라 점검 체계를 구축한다.", "policy_name"),
+        ("철도시설기준에 따라 점검 체계를 구축한다.", "law"),
         ("한국점검기술협회와 점검 체계를 구축한다.", "org"),
         ("김가나 팀장이 점검 체계를 구축한다.", "person"),
     ],
 )
-def test_new_claim_is_dropped(after, reason):
+def test_new_claim_is_caught(after, reason):
     assert judge("점검 체계를 구축한다.", after) == reason
 
 
@@ -259,7 +260,7 @@ def test_measure_reading():
         ("벨이 울리면 문을 닫는다.", "벨이 울리면 문을 연다."),
     ],
 )
-def test_order_and_denying_prefix_are_dropped(before, after):
+def test_order_and_denying_prefix_are_caught(before, after):
     assert judge(before, after) == "flipped"
 
 
@@ -364,7 +365,7 @@ PLAN_TWO = "올해 예측 방법을 만들고, 내년에 두 역에 적용한다
 
 
 @pytest.mark.parametrize("link", [" 및 ", " 그리고 ", "·", "와 ", ", ", " 또는 "])
-def test_done_noun_before_a_link_is_dropped(link):
+def test_done_noun_before_a_link_is_caught(link):
     assert judge(PLAN_TWO, f"예측 방법 확보{link}두 역 적용") == "achieved"
     assert judge(PLAN_TWO, f"예측 방법 구축함{link}두 역 적용") is not None
 

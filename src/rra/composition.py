@@ -2327,6 +2327,14 @@ def active_report_jobs(settings: Settings) -> int:
     return active_locks(Path(data_path(settings, settings.runs_dir, only_prefixed=True)))
 
 
+def active_periodical_jobs(settings: Settings) -> int:
+    """뒤에서 도는 정기 보고서 작업의 수 (ADR 0147) — `rra runs active` 가 함께 센다."""
+    from rra.adapters.periodicals.file_store import active_issues
+    from rra.config_loader import feature_data_dir
+
+    return len(active_issues(feature_data_dir(settings, "periodicals")))
+
+
 def build_run_manager(
     settings: Settings | None = None,
     *,
@@ -4650,6 +4658,7 @@ _FEATURE_BACKUP_DIRS: dict[str, tuple[str, str]] = {
     "promo": ("promo", ""),  # 원문공개 확인 목록 (ADR 0106 덧붙임)
     "outcomes": ("outcomes", "fields"),  # 확인한 과제 분야 (ADR 0122)
     "ratings": ("ratings", ""),  # 한 줄 평가 (ADR 0131) — 지문 비밀 ratings_key/ 는 넣지 않는다
+    "periodicals": ("periodicals", ""),  # 주간·월간 정기 보고서 (ADR 0147)
 }
 
 

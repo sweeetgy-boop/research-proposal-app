@@ -22,7 +22,7 @@ class _Model(BaseModel):
 
 
 class Measure(_Model):
-    """출처에 있는 값 하나 — 글자 그대로("600"·"km"). 셈하거나 환산하지 않는다."""
+    """출처에 있는 값 하나 — 글자 그대로("42"·"km"). 셈하거나 환산하지 않는다."""
 
     value: str = Field(default="", max_length=30)
     unit: str = Field(default="", max_length=20)
@@ -69,9 +69,9 @@ class Flow(_Diagram):
 class PrincipleRow(_Model):
     """원리의 한 상태 — 왼쪽에 이름과 설명, 오른쪽에 모양과 화살표, 그 위에 상태."""
 
-    name: Line = ""  # "더울 때"
-    note: Line = ""  # "늘어나려는 힘"
-    state: Line = ""  # "누르는 힘 → 옆으로 휘어질 위험"
+    name: Line = ""  # "상태 이름"
+    note: Line = ""  # 이름 아래의 작은 글
+    state: Line = ""  # 화살표 위의 글
     arrows: Literal["none", "in", "out", "left", "right"] = "none"  # in: 가운데로 모임
     shape: Literal["straight", "bent", "gap"] = "straight"  # 곧음·휨·벌어짐
     tone: Literal["neutral", "warm", "cool"] = "neutral"

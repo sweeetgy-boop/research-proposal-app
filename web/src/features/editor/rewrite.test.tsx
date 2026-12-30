@@ -28,12 +28,12 @@ const CHANGED: PassageChange = {
     { op: "del", text: "체계를 자세히 구축한다." },
     { op: "add", text: "체계 구축 예정" },
   ],
-  notices: [{ code: "number_lost", message: "원래 글에 있던 수가 없어졌습니다.", items: ["3곳"] }],
+  notices: [{ code: "number_lost", message: "원래 글에 있던 수가 없어졌습니다.", items: ["3곳"], spots: [{ before: "현장 3곳에서", after: "" }] }],
   dropped: [{ text: "시간이 50% 줄어든다.", reason: "number", message: "원래 글에 없는 수이거나 단위가 바뀌었습니다." }],
 };
-const KEPT: PassageChange = { id: TWO.id, state: "kept", before: "현장 두 곳에서 시험한다.", blocks: [TWO], diff: [], notices: [{ code: "not_answered", message: "이 문단은 고친 글을 받지 못했습니다.", items: [] }], dropped: [] };
+const KEPT: PassageChange = { id: TWO.id, state: "kept", before: "현장 두 곳에서 시험한다.", blocks: [TWO], diff: [], notices: [{ code: "not_answered", message: "이 문단은 고친 글을 받지 못했습니다.", items: [], spots: [] }], dropped: [] };
 const SECOND: PassageChange = { ...KEPT, state: "changed", blocks: [para(TWO.id, "현장 2곳 시험")], diff: [{ op: "add", text: "현장 2곳 시험" }], notices: [] };
-const result = (...changes: PassageChange[]): RewriteResult => ({ cell: "need", action: "shorten", status: "ok", message: "", changes });
+const result = (...changes: PassageChange[]): RewriteResult => ({ cell: "need", action: "shorten", status: "ok", message: "", notes: [], changes });
 const URL_ = "/v1/editor/run-1/ai/rewrite";
 
 function show(answer: unknown, over: Partial<RewritePanelProps> = {}) {
@@ -68,6 +68,23 @@ it("고른 문단과 종류를 보내고 차이·알림·받아들이지 않은 
   expect(onApply).not.toHaveBeenCalled();
   expect(container.textContent).not.toMatch(/number_lost|not_answered|shorten|gemini|argon/i);
   await expectNoA11yViolations(container);
+});
+
+it("알림은 바뀐 자리를 원래 글과 나란히 보이고, 따르지 않은 요청을 한 줄로 말한다", async () => {
+  const notes = ["출처를 새로 넣지 않았습니다. 원래 글과 근거 자료에 없는 출처는 지어낼 수 없습니다."];
+  const { container } = show({ ...result(CHANGED), notes });
+  await receive();
+  const spot = screen.getByTestId("rewrite-spot");
+  expect(spot).toHaveTextContent("원래 글 “현장 3곳에서”");
+  expect(spot).toHaveTextContent("고친 글 없음"); // 빠진 말
+  expect(screen.getByRole("list", { name: "요청에 대한 안내" })).toHaveTextContent(notes[0]!);
+  await expectNoA11yViolations(container);
+});
+
+it("따로 말할 것이 없으면 안내 자리가 없다", async () => {
+  show(result(CHANGED));
+  await receive();
+  expect(screen.queryByTestId("rewrite-notes")).toBeNull();
 });
 
 it("나란히 보기는 원래 글과 고친 글을 굵은 글씨까지 보인다", async () => {
