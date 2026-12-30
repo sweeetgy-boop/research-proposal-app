@@ -15,6 +15,8 @@ from rra.domain.models.edit_doc import EditParagraph, _Model
 DiffOp = Literal["same", "add", "del"]
 # changed 고친 글이 있다 · same 고칠 것이 없었다 · kept 받아들일 글이 없어 원래 글을 둔다
 ChangeState = Literal["changed", "same", "kept"]
+# warn 뜻이 바뀌었을 수 있다 · faint 말이 더해지거나 빠졌거나 결만 다르다 (`rules/edit_levels`)
+NoticeLevel = Literal["warn", "faint"]
 
 
 class DiffPart(_Model):
@@ -33,6 +35,7 @@ class RewriteNotice(_Model):
     """고친 글을 적용하기 전에 볼 것 — 막지는 않는다."""
 
     code: str
+    level: NoticeLevel = "warn"
     message: str
     items: list[str] = Field(default_factory=list)
     spots: list[NoticeSpot] = Field(default_factory=list)

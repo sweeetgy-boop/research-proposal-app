@@ -35,10 +35,12 @@ class FakeEditorLLM:
 
 
 def compared(prompt: str) -> dict:
-    """견주기의 답 — 원래 글에 없던 "정리함" 만 다르다고 한다."""
+    """견주기의 답 — 원래 글에 없던 "정리함" 은 새 내용, "할 계획임" 은 결만 다른 말이라고 한다."""
     rows = []
     for sid, text in _ASKED.findall(prompt):
         found = [{"kind": "new", "mine": "정리함", "quote": ""}] if "정리함" in text else []
+        if "할 계획임" in text:
+            found.append({"kind": "nuance", "mine": "할 계획임", "quote": "한다"})
         rows.append({"s": sid, "found": found})
     return {"answers": rows}
 
