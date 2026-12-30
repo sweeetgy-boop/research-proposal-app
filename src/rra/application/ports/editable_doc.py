@@ -83,10 +83,14 @@ class EditChange:
 
 @dataclass(frozen=True)
 class Outside:
-    """기존 화면이 같은 자리에 둔 임시 저장. `cells` 는 지금 버전과 다른 칸."""
+    """기존 화면이 같은 자리에 둔 임시 저장. `cells` 는 지금 버전과 다른 칸.
+
+    `late_from` 이 있으면 그 사이 글이 바뀐 옛 버전(그 번호)을 고친 것이라 지금 글 위에 얹지
+    않는다 — `cells` 는 그 버전에서 고친 칸이다."""
 
     cells: dict[str, list[EditBlock]]
     saved_at: str = ""
+    late_from: int = 0
 
 
 @runtime_checkable

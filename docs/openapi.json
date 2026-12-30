@@ -1330,7 +1330,7 @@
       },
       "post": {
         "summary": "Save Route",
-        "description": "④ 저장 — 편집을 반영한 새 버전 vN(메모 선택). 같은 내용이면 현재 버전을 그대로 돌려준다.\nbase_version 이 현재와 다르면 409. 저장하면 임시 사본(working)을 지운다.",
+        "description": "④ 저장 — 편집을 반영한 새 버전 vN(메모 선택). 같은 내용이면 현재 버전을 그대로 돌려준다.\nbase_version 이 현재와 다르면 409. 저장하면 임시 사본(working)을 지운다 — `seen` 과\n다른 사본은 다른 창의 글이라 둔다.",
         "operationId": "save_route_v1_runs__run_id__versions_post",
         "parameters": [
           {
@@ -1340,6 +1340,23 @@
             "schema": {
               "type": "string",
               "title": "Run Id"
+            }
+          },
+          {
+            "name": "seen",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 40
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Seen"
             }
           }
         ],
@@ -1622,7 +1639,7 @@
       },
       "put": {
         "summary": "Working Put Route",
-        "description": "④ 임시 저장(autosave) — 서버 작업 사본. 버전이 아니다. 편집 가능한 상태에서만.",
+        "description": "④ 임시 저장(autosave) — 서버 작업 사본. 버전이 아니다. 편집 가능한 상태에서만.\n저장된 사본이 `seen`(이 창이 아는 표식)과 다르면 덮지 않고 409 `code=working_conflict`.",
         "operationId": "working_put_route_v1_runs__run_id__draft_working_put",
         "parameters": [
           {
@@ -1632,6 +1649,23 @@
             "schema": {
               "type": "string",
               "title": "Run Id"
+            }
+          },
+          {
+            "name": "seen",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 40
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Seen"
             }
           }
         ],
@@ -1681,6 +1715,23 @@
             "schema": {
               "type": "string",
               "title": "Run Id"
+            }
+          },
+          {
+            "name": "seen",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 40
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Seen"
             }
           }
         ],

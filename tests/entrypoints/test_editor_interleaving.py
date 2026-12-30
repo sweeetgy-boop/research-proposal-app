@@ -32,6 +32,7 @@ OPS = {
     "old_save": 3,
     "old_working": 4,
     "old_loaded": 4,
+    "old_late": 4,
     "old_discard": 1,
     "figure": 3,
 }
@@ -125,6 +126,18 @@ class World:
             await self.runs.save_working(
                 self.owner, self.ref, {**data, "base_version": state.draft_version}
             )
+        elif (
+            op == "old_late"
+        ):  # 다른 창이 새 버전을 만든 줄 모르고 옛 버전을 고치던 ④ 창 (ADR 0143)
+            old = await self.runs.get_version(
+                self.owner, self.ref, self.rng.randint(1, state.draft_version)
+            )
+            self.old_own.add((key, said))
+            texts = {s.key: [x.text for x in s.sentences] for s in old.sections} | {key: [said]}
+            data = {"sections": [{"section": k, "texts": v} for k, v in texts.items()]}
+            await self.runs.save_working(
+                self.owner, self.ref, {**data, "base_version": old.version}
+            )
         else:
             edits = [SectionEdit(section=key, texts=[said])]
             await self.runs.apply_edits(
@@ -183,7 +196,7 @@ async def test_nobodys_text_disappears_silently(tmp_path, seed):
                 await w.open(s)
             elif op == "figure":
                 await w.figure()
-                may = w.old_own  # 새 버전은 ④ 의 임시 저장을 지운다 — 편집 화면이 없을 때와 같다
+                may = set()  # 글이 같은 새 버전은 누구의 글도 지우지 않는다 (ADR 0143)
             elif op.startswith("old_"):
                 await w.old_screen(op)
                 may = w.old_own

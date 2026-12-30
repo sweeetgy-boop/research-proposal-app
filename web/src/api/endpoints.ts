@@ -1,7 +1,7 @@
 /** 경로별 호출 함수 — docs/openapi.json 28 경로 중 화면이 쓰는 것. */
 import { rawRequest, request } from "./client";
 import { tellLogin } from "@/auth/beforeLogout";
-import { emptyPending, keepSettings, leaveWindow } from "@/auth/leave";
+import { emptyPending, keepSettings, leaveAfterLogout, leaveWindow, startEnding, watchExit } from "@/auth/leave";
 import { endLogin, getCsrf, leftBySomeoneElse, setPendingLogout, setSession } from "@/auth/session";
 import { filenameFromDisposition } from "./endpoints-format";
 import type {
@@ -82,7 +82,9 @@ export async function endOnServer(csrf: string | null): Promise<boolean> {
 
 /** [로그아웃]을 누른 뒤에는 저장을 기다리는 동안 주소를 옮기거나 창을 닫아도 로그아웃된다 → 그만두는 함수(저장하지 못한 글이 있어 물을 때) */
 export function logoutOnExit(): () => void {
+  watchExit();
   const go = () => {
+    startEnding();
     const csrf = getCsrf();
     void endOnServer(csrf);
     endLogin();
@@ -96,13 +98,14 @@ export function logoutOnExit(): () => void {
  *  저장하지 않은 글은 부르는 쪽이 먼저 묻는다 */
 export async function logout(to = "/"): Promise<void> {
   const csrf = getCsrf();
+  startEnding();
   const putBack = keepSettings(); // 서버의 답이 브라우저 저장소를 지운다(Clear-Site-Data)
   endLogin();
   const early = () => emptyPending(csrf); // 답을 기다리는 동안 떠나면 다음 페이지가 이어서 끊는다
   window.addEventListener("pagehide", early, { once: true });
   const done = await endOnServer(csrf);
   window.removeEventListener("pagehide", early);
-  leaveWindow(to, () => {
+  leaveAfterLogout(to, () => {
     putBack();
     if (!done) setPendingLogout(csrf);
   });
@@ -143,20 +146,22 @@ export const getDraftReview = (id: string) =>
   request<ReviewOut>(`${V}/runs/${enc(id)}/draft-review`);
 export const getOutline = (id: string) => request<OutlineOut>(`${V}/runs/${enc(id)}/outline`);
 export const getVersions = (id: string) => request<VersionsOut>(`${V}/runs/${enc(id)}/versions`);
-export const saveVersion = (id: string, body: EditRequest) =>
-  request<VersionOut>(`${V}/runs/${enc(id)}/versions`, { method: "POST", body });
+/** `seen` = 이 창이 아는 임시 저장의 표식 — 다르면 서버가 다른 창의 글로 보고 덮지도 지우지도 않는다 (ADR 0143) */
+const seenBy = (seen?: string) => (seen === undefined ? "" : `?seen=${enc(seen)}`);
+export const saveVersion = (id: string, body: EditRequest, seen?: string) =>
+  request<VersionOut>(`${V}/runs/${enc(id)}/versions${seenBy(seen)}`, { method: "POST", body });
 export const getDiff = (id: string, from: number, to: number) =>
   request<DiffOut>(`${V}/runs/${enc(id)}/versions/diff?from=${from}&to=${to}`);
 export const restoreVersion = (id: string, version: number) =>
   request<VersionOut>(`${V}/runs/${enc(id)}/versions/${version}/restore`, { method: "POST" });
 export const getWorking = (id: string) => request<WorkingOut>(`${V}/runs/${enc(id)}/draft/working`);
-export const putWorking = (id: string, body: WorkingIn) =>
-  request<{ run_id: string; saved: boolean }>(`${V}/runs/${enc(id)}/draft/working`, {
+export const putWorking = (id: string, body: WorkingIn, seen?: string) =>
+  request<{ run_id: string; saved: boolean; mark?: string }>(`${V}/runs/${enc(id)}/draft/working${seenBy(seen)}`, {
     method: "PUT",
     body,
   });
-export const deleteWorking = (id: string) =>
-  request<void>(`${V}/runs/${enc(id)}/draft/working`, { method: "DELETE" });
+export const deleteWorking = (id: string, seen?: string) =>
+  request<void>(`${V}/runs/${enc(id)}/draft/working${seenBy(seen)}`, { method: "DELETE" });
 export const startFinalReview = (id: string) =>
   request<RunState>(`${V}/runs/${enc(id)}/final-review`, { method: "POST" });
 export const getFinalReview = (id: string, round?: number) =>

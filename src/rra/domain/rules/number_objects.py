@@ -16,6 +16,7 @@ from rra.domain.rules.source_refs import one_line
 
 LINE = "이 {word}의 값은 고른 숫자와 다릅니다({source}{lost}, 고른 숫자 {chosen})."
 _NAME = 40
+COVER = "front"  # 표지 제목
 
 
 def _grid(table: TableBlock) -> Iterator[tuple[str, str]]:
@@ -93,17 +94,28 @@ def lines(report: FinalReport, work: ReportWork) -> dict[str, list[str]]:
     return out
 
 
+def _in_title(
+    title: str, conflicts: Sequence[NumberConflict]
+) -> Iterator[tuple[NumberConflict, str]]:
+    """제목은 줄여 적는다("막힘 52건") — 항목의 말이 하나만 있어도 그 항목으로 본다. 알리기만 하고
+    고치지 않으므로 넓게 잡는다."""
+    for c in number_conflicts.mentioned(title, conflicts):
+        if number_conflicts.tells(title, "", c):
+            for value in number_conflicts.left_values(title, "", (), c):
+                yield c, value
+
+
 def titles(report: FinalReport, work: ReportWork) -> list[tuple[str, str, str]]:
-    """제목에 남은 것 — (장·절·부록의 id, 고르지 않은 값, 고른 값)."""
+    """제목에 남은 것 — (장·절·부록의 id 나 표지면 `COVER`, 고르지 않은 값, 고른 값)."""
     conflicts = _chosen(work)
-    rows = [(c.id, c.title) for c in report.chapters]
+    rows = [(COVER, report.front.title), *((c.id, c.title) for c in report.chapters)]
     rows += [(s.id, s.title) for c in report.chapters for s in c.sections]
     rows += [(a.id, a.title) for a in report.appendices]
     return [
         (i, lost, c.chosen or "")
         for i, title in rows
         if title and conflicts and number_words.measures(title)
-        for c, lost in _in([(title, "")], "", set(), conflicts)
+        for c, lost in _in_title(title, conflicts)
     ]
 
 

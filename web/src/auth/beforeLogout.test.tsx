@@ -53,7 +53,7 @@ it("제 물음에 스스로 답하지 않는다 — 탭이 하나뿐이면 다�
   let fine = false; // 첫 번은 저장하지 못하고 그 뒤에는 된다
   const save = vi.fn(() => Promise.resolve(fine));
   const only = await tab(save);
-  expect(await only.othersSettled()).toBe(true);
+  expect((await only.askOthers()).ok).toBe(true);
   expect(save).not.toHaveBeenCalled();
   expect((await only.leftovers()).unsaved).toBe("here");
   fine = true;
@@ -62,7 +62,7 @@ it("제 물음에 스스로 답하지 않는다 — 탭이 하나뿐이면 다�
 
 it("로그인이 풀린 탭도 저장하지 못한 글이 있으면 답한다", async () => {
   await tab(() => Promise.resolve(false), false);
-  expect(await (await tab(undefined, false)).othersSettled()).toBe(false);
+  expect((await (await tab(undefined, false)).askOthers()).ok).toBe(false);
 });
 
 it("이 탭의 글이 저장되지 않으면 이 탭이라고 답한다. 창 닫기를 붙잡는 화면도 그렇다", async () => {
@@ -121,7 +121,7 @@ it("새 제안서에 쓰던 글이 이 탭에 있는지, 다른 탭에 있는지
   sessionStorage.clear(); // 저장소는 탭마다 따로다
   const me = await tab();
   expect(await me.leftovers()).toEqual({ unsaved: null, idea: "elsewhere" });
-  expect(await me.othersSettled()).toBe(true); // 로그인할 때의 물음은 저장하지 못한 글만 본다
+  expect(await me.askOthers()).toEqual({ ok: true, idea: true }); // 로그인할 때도 알린다
   await write("  ");
   expect((await me.leftovers()).idea).toBe("elsewhere");
   await write("내 목표");

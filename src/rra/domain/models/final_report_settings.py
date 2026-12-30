@@ -283,6 +283,8 @@ class WritingSettings(_Config):
     # 문장의 낱말 가운데 근거 글에 있는 비율 — 앞의 것보다 적으면 버리고(지어낸 문장), 뒤의 것보다
     # 적으면 표시한다. 쉬운 말을 한자어로 옮기면 겹치는 말이 크게 준다
     mark_shared_words: float = Field(default=0.3, ge=0, le=1)
+    # 값이 같아도 숫자나 단위를 원문과 다른 글자로 적었으면("2리터" ↔ "2,000mL") 표시한다
+    same_value_mark: bool = True
     max_jobs: int = Field(default=2, ge=1, le=8)  # 동시에 쓰는 보고서 수
     max_waiting: int = Field(default=10, ge=0)  # 차례를 기다리는 보고서 수. 넘으면 받지 않는다
     quote_chars: int = Field(default=25, ge=10, le=200)  # 원문과 이만큼 이어서 같으면 인용

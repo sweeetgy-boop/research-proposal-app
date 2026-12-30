@@ -181,7 +181,7 @@ export default function Versions() {
         open={confirm !== null}
         onClose={() => setConfirm(null)}
         title={`v${confirm} 으로 복원`}
-        description="그 버전의 내용으로 새 버전을 만듭니다. 기존 버전은 지워지지 않습니다."
+        description="그 버전의 내용으로 새 버전을 만듭니다. 기존 버전은 지워지지 않습니다. 저장하지 않은 임시 저장은 다른 창의 것도 지워집니다."
         footer={
           <>
             <Button variant="outline" onClick={() => setConfirm(null)}>취소</Button>

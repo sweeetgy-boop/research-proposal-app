@@ -23,7 +23,7 @@ from collections import OrderedDict
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -47,6 +47,7 @@ from rra.application.services.run_manager import (
     FeedbackRejected,
     FinalizeRejected,
     RewriteRejected,
+    WorkingConflict,
     WorkingRejected,
 )
 from rra.application.usecases.login import LoginFailed
@@ -90,6 +91,7 @@ from rra.domain.rules.similar_choice import (
     session_key,
 )
 from rra.domain.rules.trust import UNTRUSTED_NOTICE
+from rra.domain.rules.working_copy import CONFLICT_CODE, mark
 from rra.entrypoints.api.cancellable import CANCELLED_STATUS, ClientCancelled, cancel_on_disconnect
 from rra.entrypoints.api.choice_dedupe import ChoiceDedupe
 from rra.entrypoints.api.context import ApiContext, ApiProblem
@@ -180,6 +182,8 @@ USER_ROWS_MAX = 200  # 고친 검색어로 본 표시용 행 메모 수 (ADR 008
 HWPX_MEDIA_TYPE = "application/hwp+zip"
 PROBLEM_JSON = "application/problem+json"
 SSE_MAX_SEC = 30 * 60
+# 창이 아는 임시 저장의 표식 (ADR 0143) — 없으면 견주지 않는다
+Seen = Annotated[str | None, Query(max_length=40)]
 _TITLES = {
     400: "잘못된 요청",
     401: "인증 필요",
@@ -478,6 +482,10 @@ def create_app(
     async def _cancelled(_req: Request, _exc: ClientCancelled) -> JSONResponse:
         # 브라우저는 이미 떠났다 — 받을 사람은 없지만 접근 로그에 499 로 남는다
         return problem_response(CANCELLED_STATUS, "요청을 취소했습니다.")
+
+    @app.exception_handler(WorkingConflict)
+    async def _working_conflict(_req: Request, exc: WorkingConflict) -> JSONResponse:
+        return problem_response(409, str(exc), code=CONFLICT_CODE)
 
     @app.exception_handler(ApiProblem)
     async def _api_problem(_req: Request, exc: ApiProblem) -> JSONResponse:
@@ -1729,10 +1737,12 @@ def create_app(
             raise HTTPException(404, "검토 결과가 없습니다.")
         return await _review_out(owner, rid, review)
 
-    async def _save(request: Request, run_id: str, body: EditRequest) -> dict[str, Any]:
+    async def _save(
+        request: Request, run_id: str, body: EditRequest, seen: str | None = None
+    ) -> dict[str, Any]:
         rid = _run_id(run_id)
         try:
-            version = await manager.apply_edits(*await _own(request, rid), body)
+            version = await manager.apply_edits(*await _own(request, rid), body, seen=seen)
             state = await manager.status(*await _own(request, rid))
         except RunNotFound as exc:
             raise HTTPException(404, "제안서를 찾을 수 없습니다.") from exc
@@ -1751,10 +1761,13 @@ def create_app(
         return await _save(request, run_id, body)
 
     @app.post(f"/{API_VERSION}/runs/{{run_id}}/versions")
-    async def save_route(request: Request, run_id: str, body: EditRequest) -> dict[str, Any]:
+    async def save_route(
+        request: Request, run_id: str, body: EditRequest, seen: Seen = None
+    ) -> dict[str, Any]:
         """④ 저장 — 편집을 반영한 새 버전 vN(메모 선택). 같은 내용이면 현재 버전을 그대로 돌려준다.
-        base_version 이 현재와 다르면 409. 저장하면 임시 사본(working)을 지운다."""
-        return await _save(request, run_id, body)
+        base_version 이 현재와 다르면 409. 저장하면 임시 사본(working)을 지운다 — `seen` 과
+        다른 사본은 다른 창의 글이라 둔다."""
+        return await _save(request, run_id, body, seen)
 
     @app.get(f"/{API_VERSION}/runs/{{run_id}}/draft/working")
     async def working_get_route(request: Request, run_id: str) -> dict[str, Any]:
@@ -1763,24 +1776,33 @@ def create_app(
         except RunNotFound as exc:
             raise HTTPException(404, "제안서를 찾을 수 없습니다.") from exc
         # 임시 저장이 없는 것은 오류가 아니다 — 200 + working null (화면이 열 때마다 묻는다)
-        return {"run_id": run_id, "notice": UNTRUSTED_NOTICE, "working": working}
+        return {
+            "run_id": run_id,
+            "notice": UNTRUSTED_NOTICE,
+            "working": working,
+            "mark": mark(working),
+        }
 
     @app.put(f"/{API_VERSION}/runs/{{run_id}}/draft/working")
-    async def working_put_route(request: Request, run_id: str, body: WorkingIn) -> dict[str, Any]:
-        """④ 임시 저장(autosave) — 서버 작업 사본. 버전이 아니다. 편집 가능한 상태에서만."""
+    async def working_put_route(
+        request: Request, run_id: str, body: WorkingIn, seen: Seen = None
+    ) -> dict[str, Any]:
+        """④ 임시 저장(autosave) — 서버 작업 사본. 버전이 아니다. 편집 가능한 상태에서만.
+        저장된 사본이 `seen`(이 창이 아는 표식)과 다르면 덮지 않고 409 `code=working_conflict`."""
+        data = body.model_dump()
         try:
-            saved = await manager.save_working(*await _own(request, run_id), body.model_dump())
+            saved = await manager.save_working(*await _own(request, run_id), data, seen=seen)
         except RunNotFound as exc:
             raise HTTPException(404, "제안서를 찾을 수 없습니다.") from exc
         except WorkingRejected as exc:
             raise HTTPException(409, str(exc)) from exc
         # saved false = 지금 버전과 같은 글이라 사본을 두지 않았다(있던 사본은 지움)
-        return {"run_id": run_id, "saved": saved is not False}
+        return {"run_id": run_id, "saved": saved, "mark": mark(data) if saved else ""}
 
     @app.delete(f"/{API_VERSION}/runs/{{run_id}}/draft/working", status_code=204)
-    async def working_delete_route(request: Request, run_id: str) -> Response:
+    async def working_delete_route(request: Request, run_id: str, seen: Seen = None) -> Response:
         try:
-            await manager.discard_working(*await _own(request, run_id))
+            await manager.discard_working(*await _own(request, run_id), seen=seen)
         except RunNotFound as exc:
             raise HTTPException(404, "제안서를 찾을 수 없습니다.") from exc
         return Response(status_code=204)
