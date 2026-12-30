@@ -62,6 +62,7 @@ from rra.domain.rules import project_docs as doc_rules
 from rra.domain.rules import report_phase as report_rules
 from rra.domain.rules.project_docs import UNSET, last_updated
 from rra.domain.rules.run_title import safe_title
+from rra.domain.rules.shared_view import shared_doc
 from rra.entrypoints.api.context import (
     DOC_NOT_FOUND,
     PROJECT_NOT_FOUND,
@@ -161,6 +162,13 @@ def register(app: FastAPI, ctx: ApiContext, *, list_forms: Any | None = None) ->
             latest=latest,
             shared=shared,
         )
+
+    def _for_reader(request: Request, owner: str, doc: WorkDoc) -> WorkDoc:
+        """주인만 보는 칸이 있는 문서를 관리자가 열면 공유받은 사람과 같은 칸만."""
+        if doc.kind in doc_rules.OWNER_ONLY_KINDS and owner != ctx.owner_key(request):
+            seen = shared_doc(doc, ctx.forms)
+            return seen.model_copy(update={"project_id": doc.project_id})
+        return doc
 
     def _content(form: FormSpec | None, content: dict[str, Any] | None) -> dict[str, Any] | None:
         """저장할 내용 — 글자는 clean 을 거치고, 서식이 있는 문서의 값은 서식 모양으로 맞춘다."""
@@ -310,13 +318,16 @@ def register(app: FastAPI, ctx: ApiContext, *, list_forms: Any | None = None) ->
         if version is not None:  # 옛 버전은 소유자(와 관리자)만
             owner, doc = ctx.own_doc(request, doc_id, version=version)
             latest = ctx.own_doc(request, doc_id)[1].version
-            return {"doc": _doc_out(owner, doc, latest=latest)}
+            return {"doc": _doc_out(owner, _for_reader(request, owner, doc), latest=latest)}
         view = ctx.read_doc(request, doc_id)  # 지금 버전 — 공유받은 사람에게도 열린다
-        return {"doc": _doc_out(view.owner, view.doc, shared=view.shared)}
+        found = view.doc if view.shared else _for_reader(request, view.owner, view.doc)
+        return {"doc": _doc_out(view.owner, found, shared=view.shared)}
 
     @app.put(f"{base}/docs/{{doc_id}}")
     async def save_doc_route(request: Request, doc_id: str, body: DocSaveIn) -> dict[str, Any]:
         owner, doc = ctx.own_doc(request, doc_id)
+        if doc.kind in doc_rules.OWNER_ONLY_KINDS and owner != ctx.owner_key(request):
+            raise HTTPException(404, DOC_NOT_FOUND)
         content = _content(_form(doc), body.content)
         if content is not None:  # 기능이 정한 저장 규칙(`ctx.add_doc_guard`)
             content = _content(

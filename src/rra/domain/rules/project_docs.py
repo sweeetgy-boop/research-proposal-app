@@ -36,6 +36,8 @@ from rra.domain.rules.project_ids import project_id_for_run
 UNTITLED_PROJECT = "제목 미정"
 DATE_MIN = date(2000, 1, 1)
 DATE_MAX = date(2100, 12, 31)
+# 올린 파일 이름·근거 자리가 든 문서 — 관리자에게도 공유와 같은 칸만, 고치기는 주인만
+OWNER_ONLY_KINDS = frozenset({"final_report"})
 MAX_CONTENT_DEPTH = 32  # 문서 내용(JSON)의 겹침 깊이 상한
 
 Access = Literal["owner", "shared"]

@@ -29,7 +29,7 @@ from __future__ import annotations
 import re
 from datetime import date
 from enum import StrEnum
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -58,6 +58,7 @@ class DocKind(StrEnum):
     PROMO = "promo"
     REPORT = "report"
     BUDGET_ESTIMATE = "budget_estimate"
+    FINAL_REPORT = "final_report"
 
 
 DOC_KIND_LABEL: dict[str, str] = {
@@ -76,6 +77,7 @@ DOC_KIND_LABEL: dict[str, str] = {
     DocKind.PROMO: "연구과제 홍보문",
     DocKind.REPORT: "보고서",
     DocKind.BUDGET_ESTIMATE: "연구개발비 산출내역(안)",
+    DocKind.FINAL_REPORT: "연구보고서(최종보고서)",
 }
 UNKNOWN_KIND_LABEL = "문서"
 
@@ -264,5 +266,12 @@ class ProjectSettings(BaseModel):
     max_projects: int = Field(default=500, ge=1, le=10_000)  # 한 사람의 과제 수
     max_docs_per_project: int = Field(default=MAX_DOCS_PER_PROJECT, ge=1, le=1000)
     max_doc_bytes: int = Field(default=1_048_576, ge=1024, le=16 * 1_048_576)  # 문서 내용(JSON)
+    # 종류마다 따로 두는 상한 — 연구보고서는 책 한 권이라 1 MB 에 들지 않는다 (ADR 0137)
+    max_doc_bytes_by_kind: dict[str, Annotated[int, Field(ge=1024, le=16 * 1_048_576)]] = Field(
+        default_factory=dict
+    )
     max_file_bytes: int = Field(default=20 * 1_048_576, ge=1024, le=200 * 1_048_576)  # 첨부 한 개
     max_files_per_doc: int = Field(default=20, ge=1, le=200)
+
+    def doc_bytes(self, kind: str) -> int:
+        return self.max_doc_bytes_by_kind.get(kind, self.max_doc_bytes)

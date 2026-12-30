@@ -1,7 +1,8 @@
 """넣은 수 = 읽은 수, 아니면 알림 (ADR 0135) — 모양을 섞어 무작위로 만든 파일로 스스로 찾는다.
 
 두 성질을 본다. ① 파일에 넣은 수의 목록과 읽은 수의 목록이 같거나, 그 파일에 수가 확실하지 않다는
-알림이 있다. ② 넣은 낱말은 본문·칸·따로 둔 글 어딘가에 있거나, 뺐다는 알림이 있다. 씨앗은 고정이다.
+알림이 있다. 달라진 수는 알린 건수를 넘지 않고, 새로 읽힌 수는 넣은 수의 조각이다. ② 넣은 낱말은
+본문·칸·따로 둔 글 어딘가에 있거나, 뺐다는 알림이 있다. 씨앗은 고정이다.
 알림을 아무 데나 달면 ①이 뜻을 잃으므로, 확실한 모양만 넣은 짝수 씨앗은 알림 없이 맞아야 한다.
 """
 
@@ -42,6 +43,7 @@ class Made:
     data: bytes = b""
     numbers: list[str] = field(default_factory=list)
     words: list[str] = field(default_factory=list)
+    marks: set[str] = field(default_factory=set)  # 각주 번호 — 짝을 못 찾으면 본문에 첨자로 남는다
     calm: bool = False
 
 
@@ -97,23 +99,36 @@ def everything(doc: SourceDoc) -> list[str]:
     return [*out, *(a.text for a in doc.asides)]
 
 
+def _piece(number: str, lost: Counter[str]) -> bool:
+    """읽은 새 수가 넣은 수의 조각인가."""
+    return any(number.strip("-") in put for put in lost)
+
+
 def check(fmt: str, make, part: int, clean_share: float = 1.0) -> None:
-    wrong, missing, clean = [], [], 0
+    wrong, missing, untold, invented, clean = [], [], [], [], 0
     seeds = range(part * SEEDS // PARTS, (part + 1) * SEEDS // PARTS)
     for seed in seeds:
         made: Made = make(seed)
         doc = look(fmt, made.data)
-        texts, told = everything(doc), {i.code for i in doc.issues}
+        texts, told = everything(doc), {i.code: i.count for i in doc.issues}
         want = Counter(made.numbers)
         got = Counter(n.replace("−", "-") for t in texts for n in _NUMBER.findall(t))
         same = want == got
-        clean += made.calm and same and not told & NUMBERS_TOLD
-        if not same and not told & NUMBERS_TOLD:
+        clean += made.calm and same and not told.keys() & NUMBERS_TOLD
+        if not same and not told.keys() & NUMBERS_TOLD:
             wrong.append((seed, dict(want - got), dict(got - want), texts))
+        lost, new = want - got, got - want
+        times = sum(told.get(code, 0) for code in NUMBERS_TOLD)
+        if times and lost.total() > times:
+            untold.append((seed, times, dict(lost), dict(new)))
+        if strange := [n for n in new if n not in made.marks and not _piece(n, lost)]:
+            invented.append((seed, strange, dict(lost)))
         whole = "".join("".join(texts).split())
         if (gone := [w for w in made.words if w not in whole]) and "hidden_text" not in told:
             missing.append((seed, gone, texts))
     assert not wrong, f"알림 없이 수가 바뀐 파일 {len(wrong)}: {wrong[:3]}"
+    assert not untold, f"알린 것보다 많이 바뀐 파일 {len(untold)}: {untold[:3]}"
+    assert not invented, f"넣은 적 없는 수 {len(invented)}: {invented[:3]}"
     assert not missing, f"말없이 빠진 글 {len(missing)}: {missing[:3]}"
     calm = sum(seed % 2 == 0 for seed in seeds)
     assert clean >= clean_share * calm, f"알림 없이 맞은 파일이 {clean}/{calm} 뿐이다"
@@ -626,6 +641,7 @@ class Printed(Maker):
         self.paragraph()
         x = self.text(71, self.y, f"{self.word()} {self.word()}")
         self.text(x, self.y - 4.5, "1", 6.5)
+        self.made.marks.add("¹")
         for n in (1, 2):
             text = f"{n} {self.word()} {self.number()} {self.word()} {self.number()}"
             self.made.numbers.append(str(n))

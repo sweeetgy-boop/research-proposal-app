@@ -1,0 +1,669 @@
+"""연구보고서 본문 쓰기 — 근거 묶기와 문단 검증 (ADR 0137). 순수 함수.
+
+AI 에는 절 하나에 배정한 자료 조각만 보낸다. 답의 문단은 **그 문단이 적은 조각의 글로만** 검사한다.
+- 묶음 밖의 표식, 지어낸 수·이름·출처(`invented_claims`), 자료에 없는 결과형 표현, 근거와 말이
+  이어지지 않는 문장, 옛 표 번호를 옮긴 문장은 떨어진다. 한 번 다시 쓰게 하고, 그래도 떨어지면 그
+  문장만 뺀 뒤 무엇이 왜 빠졌는지 남긴다.
+- 자료마다 숫자가 다른 항목을 말한 문장은 쓰지 않고 "확인 필요" 자리를 둔다.
+- 표·그림은 AI 를 거치지 않는다. 원본 그대로 처음 가리킨 문단 뒤에, 가리킨 문단이 없으면 절 끝에
+  둔다.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from typing import Any
+
+from rra.domain.models.final_report import (
+    Block,
+    FigureBlock,
+    FinalReport,
+    Paragraph,
+    Ref,
+    ReportCell,
+    TableBlock,
+)
+from rra.domain.models.final_report_settings import PageSettings, WritingSettings
+from rra.domain.models.final_report_work import Missing, NumberConflict, SourceUnit
+from rra.domain.models.source_doc import SourceBlock, SourceDoc
+from rra.domain.rules import (
+    citation_check,
+    edit_meaning,
+    edit_measures,
+    edit_tense,
+    number_conflicts,
+    planned_lines,
+    trust,
+)
+from rra.domain.rules import invented_claims as claims
+from rra.domain.rules.doc_refs import has_internal_id
+from rra.domain.rules.foreign_script import foreign_script_chars
+from rra.domain.rules.llm_output import clean_sentence
+from rra.domain.rules.report_layout import POINTER
+from rra.domain.rules.slides import result_claims
+from rra.domain.rules.source_outline import OBJECT_KINDS, TEXT_KINDS, Placed
+from rra.domain.rules.source_refs import key_of, one_line, ref_of, split_key, strip_pointers
+
+MAX_SENTENCE = 600
+_SENTENCE = re.compile(r"(?<=[^\d\s][.!?])\s+")
+_CODE = re.compile(r"\s*[\[(<]\s*/?\s*(?:p|refs?\s*[=:]?)?\s*\"?p\d+(?:\s*,\s*p\d+)*\"?\s*[\])>]")
+# "표 2-1"·"<그림 3>". "대표 3명"·"표 2개" 는 번호가 아니다
+_OLD_NUMBER = re.compile(
+    r"[<\[(]?\s*(?<![가-힣A-Za-z])(표|그림)\s*(\d+(?:\s*[-.–]\s*\d+)*)(?!\d|\s*(?:개|장|건|점|가지))"
+    r"\s*[>\])]?"
+)
+_WORDS = re.compile(r"[가-힣]{2,}")
+_WORDY = re.compile(r"[가-힣A-Za-z0-9%℃]")
+
+REASONS: dict[str, str] = {
+    "no_refs": "근거로 삼은 자료를 적지 않았습니다.",
+    "unknown_ref": "올린 자료에 없는 근거를 적었습니다.",
+    "source": "자료에 없는 출처가 들어 있습니다.",
+    "korean_number": "자료에 없는 수가 들어 있습니다.",
+    "number": "자료에 없는 수가 들어 있습니다.",
+    "org": "자료에 없는 기관·회사 이름이 들어 있습니다.",
+    "person": "자료에 없는 사람 이름이 들어 있습니다.",
+    "latin_name": "자료에 없는 영문 이름이 들어 있습니다.",
+    "url": "자료에 없는 인터넷 주소가 들어 있습니다.",
+    "policy_name": "자료에 없는 정책·법령·사업 이름이 들어 있습니다.",
+    "superlative": "자료에 없는 내세우는 말이 들어 있습니다.",
+    "result": "자료에 없는 결과를 이미 이룬 것처럼 썼습니다.",
+    "reversed": "자료와 반대되는 말입니다.",
+    "cut": "자료의 문장을 가운데에서 잘라 뜻이 달라졌습니다.",
+    "unrelated": "자료에 없는 내용입니다.",
+    "old_number": "자료의 옛 표·그림 번호가 남았습니다.",
+    "pointer": "없는 표·그림을 가리킵니다.",
+    "number_choice": "고르지 않은 쪽의 숫자를 썼습니다.",
+    "foreign": "다른 나라 글자가 섞였습니다.",
+    "format": "글이 아닌 표시가 섞였습니다.",
+    "long_sentence": "문장이 너무 길어 확인하지 못했습니다.",
+}
+
+
+def reason_text(code: str) -> str:
+    return REASONS.get(code, "자료에 없는 내용입니다.")
+
+
+# ── 1. 표와 그림 ───────────────────────────────────────────
+def object_id(key: str) -> str:
+    """ "src1:b0014" → "o-src1-b0014". 같은 자료면 늘 같다."""
+    return "o-" + key.replace(":", "-")
+
+
+def pointer(block: SourceBlock, key: str) -> str:
+    word = "표" if block.kind == "table" else "그림"
+    return "{{" + word + ":" + object_id(key) + "}}"
+
+
+def object_title(block: SourceBlock, doc: SourceDoc) -> str:
+    caption = doc.block(block.caption) if block.caption else None
+    if caption is None:
+        return ""
+    return one_line(caption.label.title if caption.label is not None else caption.text)
+
+
+def object_block(key: str, doc: SourceDoc, page: PageSettings) -> TableBlock | FigureBlock | None:
+    """자료의 표·그림 → 새 보고서의 블록 (글자 그대로). 그림을 옮기지 못했으면 None."""
+    source, bid = split_key(key)
+    block = doc.block(bid)
+    if block is None:
+        return None
+    title, refs = object_title(block, doc), [ref_of(source, block)]
+    if block.table is not None:
+        rows: list[list[ReportCell]] = [[] for _ in range(block.table.rows)]
+        for cell in sorted(block.table.cells, key=lambda c: (c.row, c.col)):
+            if cell.row < len(rows):
+                made = ReportCell(
+                    text=cell.text,
+                    rowspan=cell.row_span,
+                    colspan=cell.col_span,
+                    header=cell.row == 0,
+                )
+                rows[cell.row].append(made)
+        return TableBlock(id=object_id(key), title=title, rows=rows, refs=refs)
+    fig = block.figure
+    if fig is None or not fig.image or not fig.width or not fig.height:
+        return None
+    # 150 dpi 로 본 크기를 본문 폭과 쪽의 절반 높이 안에 맞춘다
+    wide, high = fig.width * 25.4 / 150, fig.height * 25.4 / 150
+    fit = min(1.0, page.text_width_mm / wide, page.text_height_mm * 0.5 / high)
+    return FigureBlock(
+        id=object_id(key),
+        title=title,
+        image=fig.image,
+        width_mm=round(wide * fit, 1),
+        height_mm=round(high * fit, 1),
+        refs=refs,
+    )
+
+
+# ── 2. 근거 ────────────────────────────────────────────────
+@dataclass(frozen=True)
+class Passage:
+    code: str  # AI 에 보이는 짧은 표식 "p3" — 이 절 안에서만
+    source: str
+    block: str
+    text: str  # AI 에 보이는 글 (표는 줄마다)
+    allowed: tuple[str, ...]  # 검사에 쓰는 글
+    ref: Ref
+    pointer: str = ""  # 표·그림이면 본문에서 가리키는 글
+    title: str = ""
+    more: tuple[Ref, ...] = ()  # 쓴 본문을 근거로 삼을 때(요약문) — 그 문단의 나머지 출처
+
+
+@dataclass(frozen=True)
+class Bundle:
+    passages: tuple[Passage, ...]
+
+    def by_code(self) -> dict[str, Passage]:
+        return {p.code: p for p in self.passages}
+
+
+_UNIT_IN_HEAD = re.compile(r"[(（\[]\s*(?:단위\s*[:：]\s*)?([^()（）\[\]]{1,12})\s*[)）\]]")
+_UNIT_WORDS = (("건수", "건"), ("횟수", "회"), ("개소", "개소"), ("인원", "명"), ("비율", "%"),
+               ("비중", "%"), ("율", "%"), ("금액", "원"), ("대수", "대"))  # fmt: skip
+_NUMBER_CELL = re.compile(r"[-−]?[\d,]+(?:\.\d+)?")
+
+
+def _unit(head: str) -> str:
+    if m := _UNIT_IN_HEAD.search(head):
+        return m[1].strip()
+    bare = head.strip()
+    return next((u for word, u in _UNIT_WORDS if bare.endswith(word)), "")
+
+
+def table_text(block: SourceBlock, title: str) -> tuple[str, tuple[str, ...]]:
+    """(AI 에 보이는 글, 검사에 쓰는 글 — 줄·칸 이름의 단위를 붙인 숫자까지)."""
+    table = block.table
+    if table is None:
+        return "", ()
+    rows: dict[int, list[str]] = {}
+    grid = {(c.row, c.col): one_line(c.text) for c in table.cells}
+    units: list[str] = []
+    for (r, c), text in sorted(grid.items()):
+        rows.setdefault(r, []).append(text or "-")
+        if r and c and _NUMBER_CELL.fullmatch(text):
+            heads = [grid.get((0, c), ""), grid.get((r, 0), ""), title]
+            if unit := next((u for h in heads if (u := _unit(h))), ""):
+                units.append(f"{text}{unit}")
+    lines = [" | ".join(cells) for _, cells in sorted(rows.items())]
+    return "\n".join(lines), (" ".join(grid.values()), title, " ".join(units))
+
+
+def _norm(number: str) -> str:
+    return re.sub(r"\s*[-.–]\s*", ".", number)
+
+
+def _labels(source: str, doc: SourceDoc) -> dict[tuple[str, str], str]:
+    """(표|그림, 옛 번호) → 조각."""
+    out: dict[tuple[str, str], str] = {}
+    for b in doc.blocks:
+        if b.kind == "caption" and b.label is not None and b.label.number and b.targets:
+            word = "표" if b.label.kind == "table" else "그림"
+            out.setdefault((word, _norm(b.label.number)), key_of(source, b.targets[0]))
+    return out
+
+
+def _repoint(text: str, labels: Mapping[tuple[str, str], str], ids: Mapping[str, str]) -> str:
+    """자료의 "표 2-1" → 새 보고서에서 그 표를 가리키는 글. 옮기지 않은 표면 "자료의 표"."""
+
+    def swap(m: re.Match[str]) -> str:
+        key = labels.get((m[1], _norm(m[2])))
+        if key is None:
+            return m[0]
+        lead = " " if m[0][:1].isspace() else ""
+        return lead + ids.get(key, f"자료의 {m[1]}")
+
+    return _OLD_NUMBER.sub(swap, text)
+
+
+def passages(spot: Placed, docs: Mapping[str, SourceDoc], objects: Iterable[str]) -> list[Passage]:
+    """절 하나의 근거 — 자료 차례대로. objects: 새 보고서에 실제로 놓이는 표·그림."""
+    blocks = {sid: {b.id: b for b in doc.blocks} for sid, doc in docs.items()}
+    ids: dict[str, str] = {}
+    for key in objects:
+        sid, bid = split_key(key)
+        if (block := blocks.get(sid, {}).get(bid)) is not None:
+            ids[key] = pointer(block, key)
+    labels = {sid: _labels(sid, doc) for sid, doc in docs.items()}
+    out: list[Passage] = []
+    seen: set[str] = set()
+
+    def add(source: str, block: SourceBlock) -> None:
+        key = key_of(source, block.id)
+        if key in seen:
+            return
+        seen.add(key)
+        code, ref = f"p{len(out) + 1}", ref_of(source, block)
+        if block.kind in TEXT_KINDS:
+            kept = planned_lines.drop_planned(block.text)
+            text = _repoint(one_line(kept if isinstance(kept, str) else ""), labels[source], ids)
+            if text:
+                out.append(Passage(code, source, block.id, text, (strip_pointers(text),), ref))
+        elif key in ids:
+            title = object_title(block, docs[source])
+            text, allowed = table_text(block, title)
+            allowed = allowed or (title,)
+            out.append(Passage(code, source, block.id, text, allowed, ref, ids[key], title))
+
+    here = set(spot.objects)
+    for unit in spot.units:
+        for bid in unit.blocks:
+            block = blocks[unit.source].get(bid)
+            if block is None:
+                continue
+            if block.kind in OBJECT_KINDS and key_of(unit.source, bid) not in here:
+                continue  # 다른 절로 옮긴 표
+            if block.kind in (*TEXT_KINDS, *OBJECT_KINDS):
+                add(unit.source, block)
+    for key in spot.objects:
+        sid, bid = split_key(key)
+        if (found := blocks.get(sid, {}).get(bid)) is not None:
+            add(sid, found)
+    return out
+
+
+def bundles(found: Sequence[Passage], cfg: WritingSettings) -> tuple[list[Bundle], list[Passage]]:
+    """(보낼 묶음들, 상한을 넘어 보내지 못한 것). 조각 하나가 묶음보다 길면 그것만으로 한 묶음."""
+    out: list[list[Passage]] = []
+    size = 0
+    for n, p in enumerate(found):
+        if not out or size + len(p.text) > cfg.chunk_chars:
+            if len(out) >= cfg.max_calls_per_section:
+                return [Bundle(tuple(b)) for b in out], list(found[n:])
+            out.append([])
+            size = 0
+        out[-1].append(p)
+        size += len(p.text)
+    return [Bundle(tuple(b)) for b in out], []
+
+
+# ── 3. 묻는 글 ─────────────────────────────────────────────
+_TAG = re.compile(r"<(?=\s*/?\s*[A-Za-z])")
+
+
+def _safe(text: str) -> str:
+    """자료의 글이 묶음의 표시(`<p id=…>`)를 닫거나 흉내 내지 못하게."""
+    return _TAG.sub("‹", trust.escape_untrusted(text))
+
+
+def _passage_lines(found: Iterable[Passage], cap: int) -> list[str]:
+    lines = []
+    for p in found:
+        text = _safe(p.text[:cap])
+        if p.pointer:
+            title = _safe(p.title)
+            lines.append(f'<p id="{p.code}" point="{p.pointer}">{title}\n{text}</p>')
+        else:
+            lines.append(f'<p id="{p.code}">{text}</p>')
+    return lines
+
+
+def _near(conflicts: Iterable[NumberConflict], bundle: Bundle) -> list[NumberConflict]:
+    mine = {(p.source, p.block) for p in bundle.passages}
+    return [
+        c for c in conflicts if any((r.source, r.block) in mine for s in c.sides for r in s.refs)
+    ]
+
+
+def write_prompt(
+    chapter: str,
+    section: str,
+    bundle: Bundle,
+    conflicts: Sequence[NumberConflict],
+    cfg: WritingSettings,
+    only: Sequence[str] | None = None,
+) -> str:
+    """only: 숫자를 고른 뒤 그 항목의 문장만 다시 쓸 때. 빈 목록이면 항목 없이 문단 하나만."""
+    parts = [f"[장] {chapter}\n[절] {section}"]
+    if only:
+        lines = _safe("\n".join(f"- {item}" for item in only))
+        parts.append(f"[이 항목을 말하는 문단 하나만 쓴다]\n{lines}")
+    elif only is not None:
+        parts.append("[문단 하나만 쓴다]")
+    chosen = [f"- {c.item}: {c.chosen}" for c in _near(conflicts, bundle) if c.chosen is not None]
+    if chosen:
+        head = "[정한 숫자 — 자료마다 다르지만 이것으로 쓴다]\n"
+        parts.append(head + _safe("\n".join(chosen)))
+    parts.append("[자료]\n" + "\n".join(_passage_lines(bundle.passages, cfg.chunk_chars)))
+    parts.append(f"문단은 {cfg.max_paragraphs}개까지, 하나에 {cfg.max_paragraph_chars}자까지 쓴다.")
+    return "\n\n".join(parts)
+
+
+def again_prompt(prompt: str, failed: Sequence[Checked]) -> str:
+    lines = []
+    for n, c in enumerate(failed, 1):
+        why = " ".join(dict.fromkeys(reason_text(r) for _, r in c.dropped))
+        lines.append(f'{n}. "{_safe(c.raw[:800])}" — {why}')
+    head = "[다시 쓸 문단 — 까닭을 고쳐 같은 차례로 이것만 다시 쓴다]\n"
+    return f"{prompt}\n\n{head}" + "\n".join(lines)
+
+
+# ── 4. 답 검사 ─────────────────────────────────────────────
+@dataclass(frozen=True)
+class Answer:
+    text: str
+    refs: tuple[str, ...]
+
+
+def read_answers(data: Any, cfg: WritingSettings) -> list[Answer] | None:
+    if not isinstance(data, Mapping) or not isinstance(data.get("paragraphs"), list):
+        return None
+    out = []
+    for item in data["paragraphs"][: cfg.max_paragraphs]:
+        if not isinstance(item, Mapping) or not isinstance(item.get("text"), str):
+            continue
+        refs = item.get("refs")
+        codes = tuple(r for r in refs if isinstance(r, str)) if isinstance(refs, list) else ()
+        if text := _clean(item["text"]):
+            out.append(Answer(text[: cfg.max_paragraph_chars * 2], codes))
+    return out
+
+
+def _clean(text: str) -> str:
+    """기호와 표식을 뗀 글. 표·그림을 가리키는 글은 그대로 둔다."""
+    held: list[str] = []
+
+    def hold(m: re.Match[str]) -> str:
+        held.append("{{" + m[1] + ":" + m[2] + "}}")
+        return f"⟦{len(held) - 1}⟧"
+
+    out = clean_sentence(_CODE.sub("", POINTER.sub(hold, re.sub("[⟦⟧“”]", "", text))))
+    return one_line(re.sub(r"⟦(\d+)⟧", lambda m: held[int(m[1])], out))
+
+
+@dataclass(frozen=True)
+class Checked:
+    raw: str
+    kept: tuple[str, ...] = ()
+    refs: tuple[Ref, ...] = ()
+    sources: tuple[str, ...] = ()  # 인용을 가릴 원문
+    dropped: tuple[tuple[str, str], ...] = ()  # (문장, 까닭)
+    waiting: tuple[tuple[str, tuple[str, ...]], ...] = ()  # (문장, 확인할 숫자 id)
+
+
+def _refs_of(cited: Iterable[Passage]) -> tuple[Ref, ...]:
+    out: dict[tuple[str, str], Ref] = {}
+    for p in cited:
+        for ref in (p.ref, *p.more):
+            out.setdefault((ref.source, ref.block), ref)
+    return tuple(out.values())
+
+
+def check(
+    answer: Answer,
+    bundle: Bundle,
+    conflicts: Sequence[NumberConflict],
+    cfg: WritingSettings,
+) -> Checked:
+    known = bundle.by_code()
+    points = {p.pointer: p for p in bundle.passages if p.pointer}
+    # 자료의 글이 다른 절의 표를 가리키면 그 가리킴도 쓸 수 있다
+    pointed = set(points) | {m[0] for p in bundle.passages for m in POINTER.finditer(p.text)}
+    raw = answer.text
+    if not answer.refs:
+        return Checked(raw, dropped=((raw, "no_refs"),))
+    if any(c not in known for c in answer.refs):
+        return Checked(raw, dropped=((raw, "unknown_ref"),))
+    cited = {c: known[c] for c in answer.refs}
+    for m in POINTER.finditer(raw):  # 가리킨 표는 근거이기도 하다
+        if (found := points.get(m[0])) is not None:
+            cited.setdefault(found.code, found)
+    allowed = [t for p in cited.values() for t in p.allowed if t]
+    blocks = [(p.source, p.block) for p in cited.values()]
+    kept: list[str] = []
+    dropped: list[tuple[str, str]] = []
+    waiting: list[tuple[str, tuple[str, ...]]] = []
+    for sentence in _SENTENCE.split(raw):
+        if any(m[0] not in pointed for m in POINTER.finditer(sentence)):
+            dropped.append((sentence, "pointer"))
+            continue
+        bare = strip_pointers(sentence)
+        wait, wrong = number_conflicts.involved(bare, blocks, conflicts)
+        if wait:
+            waiting.append((sentence, tuple(wait)))
+        elif wrong:
+            dropped.append((sentence, "number_choice"))
+        elif (why := sentence_problem(bare, allowed, cfg)) is not None:
+            dropped.append((sentence, why))
+        else:
+            kept.append(sentence)
+    return Checked(
+        raw,
+        tuple(kept),
+        _refs_of(cited.values()),
+        tuple(p.text for p in cited.values() if not p.pointer),
+        tuple(dropped),
+        tuple(waiting),
+    )
+
+
+def sentence_problem(text: str, allowed: Sequence[str], cfg: WritingSettings) -> str | None:
+    """근거 글로만 본 문장의 문제 — 없으면 None."""
+    if len(text) > MAX_SENTENCE:
+        return "long_sentence"
+    whole = " ".join(allowed)
+    if foreign_script_chars(text) and not foreign_script_chars(whole):
+        return "foreign"
+    if has_internal_id(text) or re.search(r"</?[a-z]", text):
+        return "format"
+    if _OLD_NUMBER.search(text):
+        return "old_number"
+    if _whole_sentence(text, allowed):
+        return None  # 원문의 온 문장 그대로 — 인용 표시가 따로 붙는다
+    if _cut(text, allowed):
+        return "cut"
+    if (why := claims.invented(text, allowed)) is not None:
+        return why
+    # 편집 화면의 AI 고치기와 같은 검사(ADR 0134) — 계획을 실적으로, 뜻·조건을 거꾸로, 단위를 다르게
+    if result_claims(text, allowed) or edit_tense.achieved(text, whole):
+        return "result"
+    if edit_meaning.flipped(text, whole) or edit_measures.flipped_bounds(text, whole):
+        return "reversed"
+    if edit_measures.wrong(text, allowed):
+        return "number"
+    if shared_words(text, allowed) < cfg.min_shared_words:
+        return "unrelated"
+    return None
+
+
+def _bare(text: str) -> str:
+    return claims.squash(text).rstrip(".!?")
+
+
+def _whole_sentence(text: str, allowed: Sequence[str]) -> bool:
+    """근거 글 **하나** 안의 온 문장과 같은가. 앞이나 뒤가 잘린 것은 온 문장이 아니다."""
+    want = _bare(text)
+    return bool(want) and any(want == _bare(s) for t in allowed for s in _SENTENCE.split(t))
+
+
+def _cut(text: str, allowed: Sequence[str]) -> bool:
+    """원문의 낱말이나 수 가운데에서 잘라 낸 글인가 — "…않았다고 보기는 어렵다" → "…않았다",
+    "312곳" → "12곳". 어절 사이에서 끊은 것은 아니다."""
+    want = _bare(text)
+    if len(want) < 5:
+        return False
+    found = [
+        m
+        for t in allowed
+        for m in re.finditer(r"\s*".join(map(re.escape, want)), one_line(t))
+    ]  # fmt: skip
+    return bool(found) and all(_WORDY.match(m.string, m.end()) or _tail(m) for m in found)
+
+
+def _tail(m: re.Match[str]) -> bool:
+    before = m.string[: m.start()]
+    return bool(before) and (
+        _WORDY.match(before[-1]) is not None or re.search(r"\d[.,]$", before) is not None
+    )
+
+
+def shared_words(text: str, allowed: Sequence[str]) -> float:
+    """문장의 낱말 가운데 근거 글에 (어간이) 있는 비율."""
+    hay = claims.squash(" ".join(allowed))
+    words = [w for w in (claims.stem(x) for x in _WORDS.findall(text)) if len(w) >= 2]
+    if not words:
+        return 1.0
+    return sum(w[:2] in hay if len(w) <= 3 else w[:3] in hay for w in words) / len(words)
+
+
+# ── 5. 블록으로 ────────────────────────────────────────────
+@dataclass
+class Written:
+    blocks: list[Block] = field(default_factory=list)
+    missing: list[Missing] = field(default_factory=list)
+
+
+def _readable(text: str) -> str:
+    """화면에 보일 문장 — `{{표:…}}` 는 "표" 로."""
+    return " ".join(POINTER.sub(r"\1", text).split())[:200]
+
+
+def dropped_lines(checked: Checked, where: str) -> list[Missing]:
+    return [
+        Missing(kind="sentence", reason=reason_text(why), name=_readable(text), where=where)
+        for text, why in checked.dropped
+    ]
+
+
+def to_paragraphs(
+    checked: Checked, prefix: str, start: int, cfg: WritingSettings
+) -> list[Paragraph]:
+    out: list[Paragraph] = []
+    refs = list(checked.refs)
+    if checked.kept:
+        marks = (cfg.quote_open, cfg.quote_close)
+        text, quoted = citation_check.mark_quotes(
+            " ".join(checked.kept), checked.sources, cfg.quote_chars, marks
+        )
+        out.append(Paragraph(id=f"{prefix}-{start}", text=text, refs=refs, quote=quoted))
+    needs = list(dict.fromkeys(i for _, ids in checked.waiting for i in ids))
+    if needs:
+        pid = f"{prefix}-{start + len(out)}"
+        out.append(Paragraph(id=pid, refs=refs, needs=[f"number:{i}" for i in needs]))
+    return out
+
+
+def assemble(
+    section: str,
+    checked: Sequence[Checked],
+    objects: Sequence[TableBlock | FigureBlock],
+    cfg: WritingSettings,
+) -> Written:
+    """문단 사이에 표·그림을 놓는다 — 처음 가리킨 문단 뒤, 가리킨 문단이 없으면 절 끝."""
+    out = Written()
+    left = {o.id: o for o in objects}
+    count = 1
+    for c in checked:
+        made = to_paragraphs(c, f"p-{section}", count, cfg)
+        count += len(made)
+        out.blocks.extend(made)
+        out.missing += dropped_lines(c, section)
+        for m in POINTER.finditer(" ".join(p.text for p in made)):
+            if (found := left.pop(m[2], None)) is not None:
+                out.blocks.append(found)
+    out.blocks.extend(left.values())
+    return out
+
+
+def fill(paragraph: Paragraph, checked: Checked, cfg: WritingSettings) -> Paragraph | None:
+    """숫자를 고른 뒤 다시 쓴 글을 "확인 필요" 자리에 넣는다. 쓸 글이 없으면 None."""
+    made = to_paragraphs(replace(checked, waiting=()), "p-x", 1, cfg)
+    return made[0].model_copy(update={"id": paragraph.id}) if made else None
+
+
+def passages_of(
+    keys: Iterable[str], docs: Mapping[str, SourceDoc], objects: Iterable[str]
+) -> list[Passage]:
+    """정해진 조각만 — 문단 하나를 다시 쓸 때."""
+    units = []
+    shown = []
+    for key in keys:
+        source, bid = split_key(key)
+        units.append(SourceUnit(id=key, source=source, title="", blocks=[bid]))
+        shown.append(key)
+    known = set(objects)
+    spot = Placed("", tuple(units), tuple(k for k in shown if k in known))
+    return passages(spot, docs, known)
+
+
+def summary_passages(report: FinalReport, chapters: Iterable[str], limit: int) -> list[Passage]:
+    """요약문의 근거 — 다 쓴 본문의 문단. 길면 절마다 앞 문단부터 고르게 담는다."""
+    want = set(chapters)
+    rows = [
+        (n, s, p)
+        for c in report.chapters
+        if c.id in want
+        for s, section in enumerate(c.sections)
+        for n, p in enumerate(b for b in section.blocks if isinstance(b, Paragraph) and b.text)
+        if p.refs and p.origin != "source"
+    ]
+    rows = [(n, i, p) for i, (n, _, p) in enumerate(rows)]
+    size, kept = 0, []
+    for _n, i, p in sorted(rows, key=lambda r: r[:2]):
+        text = " ".join(t for t in _SENTENCE.split(p.text) if not POINTER.search(t))
+        if not text or size + len(text) > limit:
+            continue
+        size += len(text)
+        kept.append((i, p, re.sub("[“”]", "", text)))
+    return [
+        Passage(f"p{k}", "report", p.id, text, (text,), p.refs[0], more=tuple(p.refs[1:]))
+        for k, (_, p, text) in enumerate(sorted(kept, key=lambda r: r[0]), 1)
+    ]
+
+
+def source_blocks(
+    spot: Placed, docs: Mapping[str, SourceDoc], page: PageSettings, prefix: str
+) -> list[Block]:
+    """부록 — AI 를 거치지 않고 자료의 글을 그대로."""
+    out: list[Block] = []
+    for unit in spot.units:
+        doc = docs[unit.source]
+        for bid in unit.blocks:
+            key, block = key_of(unit.source, bid), doc.block(bid)
+            if block is None:
+                continue
+            if block.kind in TEXT_KINDS and block.text.strip():
+                text = " ".join(t for t in (block.marker, one_line(block.text)) if t)
+                refs = [ref_of(unit.source, block)]
+                pid = f"p-{prefix}-{len(out) + 1}"
+                out.append(Paragraph(id=pid, text=text, refs=refs, origin="source"))
+            elif block.kind in OBJECT_KINDS and key in spot.objects:
+                if (made := object_block(key, doc, page)) is not None:
+                    out.append(made)
+    return out
+
+
+_LOST: dict[str, str] = {
+    "vector_format": "다른 프로그램의 그림 형식이라 옮기지 못했습니다.",
+    "damaged": "그림 자료가 깨져 있습니다.",
+    "too_large": "그림이 너무 큽니다.",
+    "over_budget": "그림이 너무 많아 옮기지 못했습니다.",
+    "linked": "그림이 파일 안에 들어 있지 않습니다.",
+    "chart": "문서 프로그램에서 그린 차트라 옮기지 못했습니다.",
+    "drawing": "문서 프로그램의 도형으로 그린 그림이라 옮기지 못했습니다.",
+    "embedded_object": "다른 프로그램의 개체라 옮기지 못했습니다.",
+    "not_found": "제목은 있지만 표나 그림을 찾지 못했습니다.",
+}
+_LOST_TAIL = " 원본을 보고 직접 넣어 주십시오."
+
+
+def lost_objects(docs: Mapping[str, SourceDoc], spots: Iterable[Placed]) -> list[Missing]:
+    """자료에서 옮기지 못한 표·그림 — 이름과 까닭, 새 보고서에서 놓일 자리."""
+    where = {
+        key_of(u.source, b): spot.section for spot in spots for u in spot.units for b in u.blocks
+    }
+    return [
+        Missing(
+            kind=x.kind,
+            reason=_LOST.get(x.reason, "옮기지 못했습니다.") + _LOST_TAIL,
+            name=one_line(x.name) or ("이름 없는 표" if x.kind == "table" else "이름 없는 그림"),
+            source=sid,
+            block=x.block,
+            where=where.get(key_of(sid, x.block), "") if x.block else "",
+        )
+        for sid, doc in docs.items()
+        for x in doc.lost
+    ]

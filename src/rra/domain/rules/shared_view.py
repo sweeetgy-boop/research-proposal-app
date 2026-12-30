@@ -24,10 +24,12 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from typing import Any
 
+from pydantic import ValidationError
+
 from rra.domain.models.form import FormSection, FormSpec
 from rra.domain.models.plans import ACTIVITY_KEYS
 from rra.domain.models.project import DocKind, WorkDoc
-from rra.domain.rules import outcomes_share
+from rra.domain.rules import outcomes_share, report_share
 from rra.domain.rules import patents as patent_rules
 from rra.domain.rules import trend_report as trend_rules
 from rra.domain.rules.proposal_values import PERSONAL_KEYS
@@ -312,6 +314,17 @@ def _budget(doc: WorkDoc, _forms: Forms) -> tuple[Body, Body]:
     return {"budget": budget}, {}
 
 
+def _final_report(doc: WorkDoc, _forms: Forms) -> tuple[Body, Body]:
+    """보고서의 글·표·그림과 앞붙이. 올린 파일의 목록·조각 번호·목차·확인할 숫자·빠진 것은 주인의 것
+    — 출처는 글로 푼 것만(`report_share`)."""
+    if not doc.content:
+        return {}, {}
+    try:
+        return report_share.shared(doc.content, doc.meta), {}
+    except ValidationError:  # 모르는 칸이 든 문서는 통째로 닫는다
+        return {}, {}
+
+
 RULES: dict[str, Rule] = {
     DocKind.FEASIBILITY_REVIEW: _form_doc,
     DocKind.SELF_CHECK: _self_check,
@@ -327,6 +340,7 @@ RULES: dict[str, Rule] = {
     DocKind.PROMO: _promo,
     DocKind.REPORT: _form_doc,
     DocKind.BUDGET_ESTIMATE: _budget,
+    DocKind.FINAL_REPORT: _final_report,
 }
 # 공유할 수 없는 종류 — 제안서는 작업 문서가 아니다(공유 기능이 없다)
 NOT_SHARED: frozenset[str] = frozenset({DocKind.PROPOSAL})
@@ -405,6 +419,14 @@ RESPONSES: dict[str, dict[str, Any]] = {
             "reference_signs": [_texts("sign", "name")],
             "claims": [_texts("n", "kind", "refers", "text", "line")],
         },
+    },
+    "final_report": {
+        **_COMMON,
+        **_texts("kind_label"),
+        "report": WHOLE,  # `shared_doc` 이 거른 내용
+        "numbers": [_texts("id", "number", "heading", "caption", "inline", "text")],
+        "labels": {"front": WHOLE, "summary": WHOLE, "bibliographic": WHOLE},  # 설정의 칸 이름
+        "notes": [_texts("id", "text")],
     },
     "slides": {
         **_COMMON,
