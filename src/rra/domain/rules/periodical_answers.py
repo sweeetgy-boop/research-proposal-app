@@ -129,8 +129,16 @@ def two_lines(title: str) -> str:
     return f"{a},\n{b}" if comma and len(a) >= 4 and len(b) >= 4 else title
 
 
+def lead_titles(row: Mapping[str, Any], part: int = 15) -> list[Sentence]:
+    """제목 후보 — 두 줄에 들어가는 것(토막마다 `part` 자까지)을 앞으로."""
+    given = row.get("titles")
+    found = [sentence(t) for t in (given if isinstance(given, list) else [])[:5]]
+    found = [t for t in (*found, sentence(row.get("title"))) if t.text]
+    return sorted(found, key=lambda t: max(map(len, two_lines(t.text).split("\n"))) > part)
+
+
 def lead(row: Mapping[str, Any], item: NewsItem, items: Items) -> LeadArticle:
-    title = sentence(row.get("title"))
+    title = next(iter(lead_titles(row)), Sentence())
     meaning = row.get("meaning") if isinstance(row.get("meaning"), dict) else {}
     return LeadArticle(
         field=item.field,

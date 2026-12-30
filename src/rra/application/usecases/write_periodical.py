@@ -310,8 +310,13 @@ class WritePeriodical:
             found = answers.lead(said, lead, items)
             if not found.title.text or not found.body:
                 return None
+            for t in answers.lead_titles(said):  # 검사를 지나는 첫 제목
+                if texts.ai_reason(t.text, t.sources, base, cfg.text.sentence_chars) is None:
+                    text = answers.two_lines(t.text)
+                    found = found.model_copy(update={"title": t.model_copy(update={"text": text})})
+                    break
             drawn = answers.diagrams(said.get("diagrams"), items)
-            fits = (d for d in drawn if texts.diagram_problem(d, base, cfg, "") is None)
+            fits = (d for d in drawn if texts.ai_diagram(d, base, cfg))
             return found.model_copy(update={"diagram": next(fits, None)})
 
         v = self._voices

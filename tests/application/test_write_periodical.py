@@ -94,6 +94,22 @@ async def test_news_is_what_the_front_pages_did_not_say():
     assert [len(s.text) for s in got.news[1].body] == [102]
 
 
+async def test_a_drawing_with_an_invented_claim_gives_way_to_the_next():
+    bad = {**LEAD["diagrams"][1], "title": "세계 최초로 줄인 시간"}
+    flow = {"kind": "flow", "title": "점검의 차례", "sources": ["n1"],
+            "steps": [{"label": "이전", "fact": "n1.f1"}, {"label": "이후"}]}  # fmt: skip
+    flow["condition"] = "가상 방향: 계획"  # 조건 말을 계획의 이름으로 읽지 않는다
+    got, _, _ = await write(PAGE, {**LEAD, "diagrams": [bad, flow]})
+    assert got.lead.diagram.kind == "flow"
+
+
+async def test_the_first_title_that_fits_two_lines_and_the_checks_is_used():
+    names = ("점검 시간이 길던 가상의 선로를, 아주 짧게 살피는 새 방법으로 모두 바꾼다",
+             "길던 점검, 7분에 끝낸다", "길던 점검, 짧게 끝낸다")  # fmt: skip
+    got, _, _ = await write(PAGE, {**LEAD, "titles": [said(t, "n1") for t in names]})
+    assert got.lead.title.text == "길던 점검,\n짧게 끝낸다"
+
+
 async def test_topics_are_asked_once_more_when_the_lead_has_none():
     def told(*rows):
         keys = ("title", "items")
