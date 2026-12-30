@@ -69,7 +69,8 @@ export function crumbsFor(pathname: string, runTitle?: string | null, ctx: Crumb
   // 기능이 등록한 화면 — 묶음 › (그 기능의 메뉴) › 화면
   const hit = matchFeatureRoute(registry, path);
   if (hit) {
-    const menu = menus.find((m) => m.featureId === hit.route.featureId)?.entry;
+    // 메뉴 없는 기능은 주소가 그 아래에 있는 메뉴의 것이다(연구동향보고서 › 주간·월간)
+    const menu = (menus.find((m) => m.featureId === hit.route.featureId) ?? menus.find((m) => m.entry.to && m.entry.to !== "/" && path.startsWith(`${m.entry.to}/`)))?.entry;
     const group = menu ? groupOfSlot(menu.slot) : null;
     const head: Crumb[] =
       group && group.to !== "/"

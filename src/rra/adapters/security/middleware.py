@@ -26,6 +26,17 @@ SPA_CSP = (
     "font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; "
     "form-action 'self'"
 )
+# 앱이 만든 온전한 HTML 쪽 — 우리 화면의 iframe 안에서 본다(ADR 0147). 이 주소의 200 응답만 다르다.
+# 스크립트·바깥 주소·양식을 막고, 새 창으로 열어도 sandbox 라 앱의 쿠키·저장소에 닿지 못한다.
+PAGES_PATH = re.compile(r"/v1/periodicals/[a-z]+-\d+/pages")
+PAGES_HEADERS: dict[str, str] = {
+    "content-security-policy": (
+        "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; "
+        "frame-ancestors 'self'; base-uri 'none'; form-action 'none'; "
+        "sandbox allow-popups allow-popups-to-escape-sandbox"
+    ),
+    "x-frame-options": "SAMEORIGIN",
+}
 SECURITY_HEADERS: dict[str, str] = {
     "content-security-policy": API_CSP,
     "x-frame-options": "DENY",
@@ -134,7 +145,7 @@ class SecurityHeadersMiddleware:
 
     CSP 는 경로별: /v1·/healthz 는 default-src 'none', 그 밖(정적 SPA)은 같은 출처만·인라인 없음.
     여기 적은 헤더는 라우트가 붙인 같은 이름의 헤더를 **덮는다** — /v1 응답은 라우트가 무엇을 적든
-    no-store 다.
+    no-store 다. 다른 것은 쪽 보기(`PAGES_PATH`) 하나뿐이고 그 헤더도 여기서 정한다.
     """
 
     def __init__(self, app: ASGIApp, headers: dict[str, str] | None = None, spa_csp: str = SPA_CSP):
@@ -153,11 +164,14 @@ class SecurityHeadersMiddleware:
             headers["cache-control"] = "no-cache"
 
         logout = scope.get("method") == "DELETE" and path == SESSION_PATH
+        pages = PAGES_PATH.fullmatch(path) is not None
 
         async def send_with_headers(message: Message) -> None:
             if message["type"] == "http.response.start":
                 if logout and message["status"] == 204:
                     headers.update(LOGOUT_HEADERS)
+                if pages and message["status"] == 200:
+                    headers.update(PAGES_HEADERS)
                 ours = {k.encode("latin-1") for k in headers}  # 응답 헤더의 이름은 bytes 다
                 raw = [(k, v) for k, v in message.get("headers", []) if k.lower() not in ours]
                 raw.extend((k.encode("latin-1"), v.encode("latin-1")) for k, v in headers.items())

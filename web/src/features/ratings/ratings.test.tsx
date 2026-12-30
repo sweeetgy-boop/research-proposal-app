@@ -42,7 +42,12 @@ describe("내려받는 자리", () => {
     const silent = downloads.filter(([, text]) => !text.includes("askRating(")).map(([path]) => path);
     // download.ts 는 파일을 넘기는 도우미일 뿐이다(부르는 화면이 신호를 보낸다)
     // finalReport/Sources.tsx 는 사용자가 올린 원본을 도로 받는 자리다 — 앱이 만든 문서가 아니라 묻지 않는다
-    expect(silent.filter((p) => !p.startsWith("/src/features/shares/")).sort()).toEqual(["/src/features/finalReport/Sources.tsx", "/src/features/plans/download.ts"]);
+    // periodicals/Files.tsx 는 로그인한 모두가 읽는 간행물이다 — 주인이 없어 주인에게만 묻는 평가의 대상이 아니다
+    expect(silent.filter((p) => !p.startsWith("/src/features/shares/")).sort()).toEqual([
+      "/src/features/finalReport/Sources.tsx",
+      "/src/features/periodicals/Files.tsx",
+      "/src/features/plans/download.ts",
+    ]);
     expect(downloads.length).toBeGreaterThanOrEqual(12);
   });
 

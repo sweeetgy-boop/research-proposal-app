@@ -13,7 +13,8 @@
     "e2e": "playwright test",
     "lighthouse": "node scripts/lighthouse.mjs",
     "gen:api": "openapi-typescript ../docs/openapi.json -o src/api/schema.d.ts --default-non-nullable=false",
-    "gen:final-report": "node scripts/gen-final-report.mjs"
+    "gen:final-report": "node scripts/gen-models.mjs final-report final_report_schema.py finalReport",
+    "gen:periodicals": "node scripts/gen-models.mjs periodicals periodical_schema.py periodicals"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.90.0",
