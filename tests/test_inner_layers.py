@@ -51,6 +51,11 @@ TOUCHES = {
     "home", "rename",
 }  # fmt: skip
 PATH_METHODS = {"open", "rename", "replace", "resolve", "absolute", "owner", "group"}
+ZONE_AT = {  # 시간대를 받는 자리(이름 없이 줄 때 몇 번째 인자인가)
+    "datetime.datetime": 7,
+    "datetime.datetime.fromtimestamp": 1,
+    "datetime.datetime.combine": 2,
+}
 ASYNC_IO = (
     "subprocess",
     "create_subprocess",
@@ -179,8 +184,9 @@ def _aware(node: ast.expr, names: dict[str, str]) -> bool:
     if not isinstance(node, ast.Call):
         return False
     zone = [k.value for k in node.keywords if k.arg in ("tzinfo", "tz")]
-    if _dotted(node.func, names) == "datetime.datetime":
-        zone += node.args[7:8]
+    dotted = _dotted(node.func, names)
+    if dotted in ZONE_AT:
+        zone += node.args[ZONE_AT[dotted] :][:1]
     elif not isinstance(node.func, ast.Attribute) or node.func.attr not in (
         "replace",
         "astimezone",
@@ -189,6 +195,17 @@ def _aware(node: ast.expr, names: dict[str, str]) -> bool:
     elif node.func.attr == "astimezone":
         zone += node.args
     return any(not (isinstance(z, ast.Constant) and z.value is None) for z in zone)
+
+
+def _zoned(tree: ast.AST, names: dict[str, str]) -> set[int]:
+    """시간대를 준 `datetime.fromtimestamp(초, UTC)` — 받은 값을 바꿀 뿐 시계를 읽지 않는다."""
+    return {
+        id(node.func)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and _dotted(node.func, names) == "datetime.datetime.fromtimestamp"
+        and _aware(node, names)
+    }
 
 
 def _conditions(tree: ast.AST) -> set[int]:
@@ -212,9 +229,12 @@ def touches(source: str, layer: str) -> list[str]:
     tree = ast.parse(source)
     names = _names(tree)
     conditions = _conditions(tree)
+    zoned = _zoned(tree, names)
     found: list[tuple[int, str]] = []
     for node in ast.walk(tree):
         bad = False
+        if id(node) in zoned:
+            continue
         if isinstance(node, ast.Import):
             bad = any(a.name.split(".")[0] not in ALLOWED[layer] for a in node.names)
         elif isinstance(node, ast.ImportFrom):
@@ -346,6 +366,13 @@ from datetime import datetime; x = datetime.strptime("2026", "%Y").timestamp()
 from datetime import datetime; x = datetime.fromisoformat("2026-12-30").timestamp()
 from datetime import datetime; d = datetime(2026, 1, 1); x = d.timestamp()
 def f(at): return at.replace(tzinfo=None).timestamp()
+from datetime import datetime; f = lambda s: datetime.fromtimestamp(s, None).timestamp()
+from datetime import datetime; f = lambda s: datetime.fromtimestamp(s, tz=None)
+from datetime import datetime; f = lambda s: datetime.fromtimestamp(s).timestamp()
+from datetime import datetime; f = lambda d, t: datetime.combine(d, t).timestamp()
+from datetime import datetime; f = lambda d, t: datetime.combine(d, t, None).timestamp()
+from datetime import datetime; f = lambda d, t: datetime.combine(d, t, tzinfo=None).timestamp()
+from datetime import UTC, date; f = lambda s: date.fromtimestamp(s)
 f = lambda p: p.rename
 f = lambda p: p.open
 def f(p): return p.open if p else None
@@ -370,6 +397,10 @@ def f(a, b): return [c for c in a if b and not c.open]
 from datetime import UTC; f = lambda at: at.astimezone(UTC).timestamp()
 from datetime import UTC; f = lambda at: at.replace(tzinfo=UTC).timestamp()
 from datetime import UTC, datetime; x = datetime(2026, 1, 1, tzinfo=UTC).timestamp()
+from datetime import UTC, datetime; f = lambda s: datetime.fromtimestamp(s, UTC).timestamp()
+from datetime import UTC, datetime as d; f = lambda s: d.fromtimestamp(s, tz=UTC)
+import datetime as d; f = lambda a, t: d.datetime.combine(a, t, tzinfo=d.UTC).timestamp()
+from datetime import UTC, datetime; f = lambda d, t: datetime.combine(d, t, UTC).timestamp()
 import collections; x = collections.abc.Sequence
 from dataclasses import replace; f = lambda row: replace(row, target=1)
 from pathlib import PurePosixPath; f = PurePosixPath.with_name

@@ -207,3 +207,14 @@ describe("관리자 화면", () => {
     expect(screen.getByRole("button", { name: "다시 시도" })).toBeInTheDocument();
   });
 });
+
+it("사진 점검의 마지막 결과를 보인다 — 꺼져 있으면 칸이 없다", async () => {
+  const line = "2027년 1월 3일 04:31 · 사진 12장 · 이상 없음";
+  const { unmount } = open("/admin", { "/v1/admin/overview": { ...EMPTY, photo_check: line } });
+  expect(await screen.findByRole("heading", { name: "사진 점검" })).toBeInTheDocument();
+  expect(screen.getByText(line)).toBeInTheDocument();
+  unmount();
+  open("/admin", { "/v1/admin/overview": { ...EMPTY, photo_check: null } });
+  expect(await screen.findByRole("heading", { name: /관리자 알림함/ })).toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: "사진 점검" })).toBeNull();
+});

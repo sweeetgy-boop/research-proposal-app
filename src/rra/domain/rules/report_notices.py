@@ -23,8 +23,8 @@ _MESSAGES: dict[str, str] = {
     "needs_check": "자료마다 다른 숫자 때문에 비워 둔 문단이 {n}곳 있습니다. "
     "숫자를 고른 뒤 고른 숫자로 다시 쓰기를 누르면 채웁니다.",
     "needs_hand": "고른 숫자로 다시 쓰지 못한 문단이 {n}곳 있습니다. 직접 적어 주십시오.",
-    "number_left": "고르지 않은 숫자를 쓴 문장이 {n}곳 남아 있습니다. 표시한 문장을 고른 숫자와 "
-    "견주어 고쳐 주십시오.",
+    "number_left": "고르지 않은 숫자를 쓴 것으로 보이는 문장이 {n}곳 남아 있습니다. 표시한 문장을 "
+    "고른 숫자와 견주어 고쳐 주십시오.",
     "number_open": "자료마다 다른 숫자를 쓴 문장이 {n}곳 있습니다. 어느 숫자가 맞는지 고른 뒤 고른 "
     "숫자로 다시 쓰기를 눌러 주십시오.",
     "number_derived": "고르지 않은 숫자로 셈한 것일 수 있는 문장이 {n}곳 있습니다. 표시한 문장의 "
@@ -64,9 +64,12 @@ _MESSAGES: dict[str, str] = {
 NUMBER_OPEN = "자료마다 다른 숫자입니다. 어느 숫자가 맞는지 골라 주십시오."
 NUMBER_DERIVED = "고르지 않은 숫자로 셈한 값일 수 있습니다. 고른 숫자로 다시 셈해 보십시오."
 NUMBER_LEFT = "고르지 않은 숫자가 남아 있습니다. 고른 숫자와 견주어 보십시오."
+# 옮겨 온 문장 — 그 숫자가 맞는지는 사람이 안다
+NUMBER_MOVED = "고르지 않은 숫자일 수 있습니다. 이 숫자인지 확인해 주십시오."
 # 저장할 때 앱이 맞추는 숫자 표시(`number_marks`) → 알림. 나머지 표시와 따로 센다
 _NUMBER_MARKS = {
     NUMBER_LEFT: "number_left",
+    NUMBER_MOVED: "number_left",
     NUMBER_OPEN: "number_open",
     NUMBER_DERIVED: "number_derived",
 }
@@ -144,8 +147,8 @@ def _empty(p: Paragraph) -> bool:
 
 
 def left_notices(report: FinalReport) -> list[RenderNotice]:
-    every = Counter(c.reason for _, p in paragraphs(report) for c in p.checks)
-    return [notice(code, every[why]) for why, code in _NUMBER_MARKS.items() if every[why]]
+    every = Counter(_NUMBER_MARKS.get(c.reason) for _, p in paragraphs(report) for c in p.checks)
+    return [notice(c, every[c]) for c in dict.fromkeys(_NUMBER_MARKS.values()) if every[c]]
 
 
 def _other_checks(texts: Iterable[Paragraph]) -> int:

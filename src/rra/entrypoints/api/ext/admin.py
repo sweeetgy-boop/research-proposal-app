@@ -38,7 +38,9 @@ MAIL_RESULT = {
 MAIL_RESULT_OTHER = "메일은 보내지 않았습니다."
 
 
-def overview_view(ctx: Any, view: AdminOverview, jobs: list[dict[str, str]]) -> dict[str, Any]:
+def overview_view(
+    ctx: Any, view: AdminOverview, jobs: list[dict[str, str]], photo_check: str | None
+) -> dict[str, Any]:
     return {
         "mail": {
             "ready": view.setup.ready,
@@ -68,6 +70,7 @@ def overview_view(ctx: Any, view: AdminOverview, jobs: list[dict[str, str]]) -> 
             }
             for row in jobs
         ],
+        "photo_check": photo_check,  # 주간 사진 점검의 마지막 결과 (꺼져 있으면 null)
     }
 
 
@@ -78,7 +81,7 @@ def register(app, ctx) -> None:
     @app.get(f"{base}/overview")
     async def overview(request: Request) -> dict[str, Any]:
         ctx.require_admin(request)
-        return overview_view(ctx, desk.overview(), desk.job_rows())
+        return overview_view(ctx, desk.overview(), desk.job_rows(), desk.photo_line())
 
     @app.post(f"{base}/notifications/test")
     async def send_test(request: Request) -> dict[str, Any]:

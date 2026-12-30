@@ -162,9 +162,14 @@ class AdminDesk:
     """관리자 화면 틀이 읽는 것 — 알림 기능이 꺼져 있어도(center 가 None) 화면은 열린다."""
 
     def __init__(
-        self, *, center: NotificationCenter | None, setup: rules.MailSetup, jobs: Any = None
+        self,
+        *,
+        center: NotificationCenter | None,
+        setup: rules.MailSetup,
+        jobs: Any = None,
+        photo_check: Callable[[], str] | None = None,  # 주간 사진 점검의 마지막 결과 (ADR 0144)
     ) -> None:
-        self.center, self.setup, self.jobs = center, setup, jobs
+        self.center, self.setup, self.jobs, self.photo_check = center, setup, jobs, photo_check
 
     def overview(self) -> AdminOverview:
         if self.center is None:
@@ -176,6 +181,10 @@ class AdminDesk:
 
     def mark_all_read(self) -> int:
         return self.center.admin_mark_all_read() if self.center is not None else 0
+
+    def photo_line(self) -> str | None:
+        """마지막 사진 점검 한 줄. 점검이 꺼져 있으면 None."""
+        return self.photo_check() if self.photo_check is not None else None
 
     def job_rows(self) -> list[dict[str, str]]:
         """하루 한 번 할 일의 마지막 실행 [{label, date, status}] — 내부 이름은 주지 않는다."""

@@ -324,6 +324,18 @@ forbidden_modules = ["os", "shutil", "tempfile", "yaml", "subprocess", "sqlite3"
                      "rra.application.usecases.maintain_db"]
 
 [[tool.importlinter.contracts]]
+name = "photo audit only reads — it cannot reach photo or backup writers, AI or HTTP"
+type = "forbidden"
+source_modules = ["rra.adapters.backup.photo_audit", "rra.application.services.photo_audit_watch",
+                  "rra.application.ports.photo_audit", "rra.domain.rules.photo_audit"]
+forbidden_modules = ["rra.adapters.backup.shelf", "rra.adapters.backup.files",
+                     "rra.adapters.backup.command", "rra.adapters.photos",
+                     "rra.adapters.persistence", "rra.adapters.llm", "rra.adapters.sources",
+                     "rra.application.ports.photos", "rra.application.ports.maintenance",
+                     "rra.application.usecases", "shutil", "tempfile", "subprocess", "sqlite3",
+                     "socket", "urllib", "httpx"]
+
+[[tool.importlinter.contracts]]
 name = "share body rules build text only — no I/O, no clock"
 type = "forbidden"
 source_modules = ["rra.domain.rules.share_items", "rra.domain.rules.shared_view"]

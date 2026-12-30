@@ -2796,6 +2796,7 @@ def build_api(
     """FastAPI 앱. 토큰이 없으면 ApiTokenMissing (G: 인증 필수). RRA_FAKE_LLM=1 이면 가짜 부품."""
     from rra.adapters.security import client_ip
     from rra.compose_ext._backup import build_backup_watch
+    from rra.compose_ext._photo_audit import build_photo_audit
     from rra.entrypoints.api import create_app
     from rra.entrypoints.api.app import SessionAuth
 
@@ -2898,6 +2899,7 @@ def build_api(
         notifier=parts.notifier,
         daily_jobs=parts.daily_jobs,
         backup_watch=build_backup_watch(settings, notifier=parts.notifier),
+        photo_audit=build_photo_audit(settings, notifier=parts.notifier, store=manager.store),
         extensions=extensions,
         route_ext_package=route_ext_package,
         today=parts.today,
@@ -4586,6 +4588,7 @@ def build_admin_desk(settings: Settings | None = None, *, notifier=None, daily_j
     """관리자 화면 틀이 읽는 것(AdminDesk) — `config/admin.yaml enabled: false` 면 None.
     알림이 꺼져 있어도 열린다(메일 설정 상태만 보인다)."""
     from rra.application.services.notification_center import AdminDesk
+    from rra.compose_ext._photo_audit import build_photo_check_line
     from rra.config_loader import feature_config
     from rra.domain.rules.notify import AdminSettings
 
@@ -4594,7 +4597,9 @@ def build_admin_desk(settings: Settings | None = None, *, notifier=None, daily_j
         return None
     center = build_notification_center(notifier)
     setup = center.setup if center is not None else build_mail_setup(settings)
-    return AdminDesk(center=center, setup=setup, jobs=daily_jobs)
+    return AdminDesk(
+        center=center, setup=setup, jobs=daily_jobs, photo_check=build_photo_check_line(settings)
+    )
 
 
 def build_notify_status(settings: Settings | None = None) -> dict[str, Any]:

@@ -174,6 +174,18 @@ function Jobs({ rows }: { rows: AdminOverview["daily_jobs"] }) {
   );
 }
 
+function PhotoCheck({ text }: { text: string }) {
+  return (
+    <section aria-labelledby="admin-photos-title" className={card}>
+      <h2 id="admin-photos-title" className="text-base font-semibold">
+        사진 점검
+      </h2>
+      <p className="mt-1 text-sm text-muted-foreground">일주일에 한 번 원본과 백업의 사진을 처음 저장한 기록과 견줍니다. 다르면 알리기만 합니다.</p>
+      <p className="mt-3 text-sm">{text}</p>
+    </section>
+  );
+}
+
 export default function NotifyTab() {
   const q = useOverview();
   if (q.isLoading) return <SkeletonBlock lines={5} />;
@@ -186,6 +198,7 @@ export default function NotifyTab() {
       <TestSend enabled={data.notifications.enabled} />
       <Failures data={data.mail_failures} />
       <Jobs rows={data.daily_jobs} />
+      {data.photo_check && <PhotoCheck text={data.photo_check} />}
     </div>
   );
 }

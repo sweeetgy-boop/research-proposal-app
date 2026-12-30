@@ -12,6 +12,9 @@ import draftFx from "@/test/fixtures/draft.json";
 import runFx from "@/test/fixtures/run_drafted.json";
 import version1 from "@/test/fixtures/version1.json";
 
+// 자동 저장(1.5초)을 실제로 여러 번 기다린다 — 느린 CI 에서는 기본 5초가 모자란다
+vi.setConfig({ testTimeout: 20_000 });
+
 const id = runFx.run_id;
 const KEY = version1.sections[0]!.key;
 type Copy = { sections: { section: string; texts: string[] }[]; note: string; base_version: number };

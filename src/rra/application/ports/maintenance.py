@@ -100,6 +100,11 @@ class BackupShelfPort(Protocol):
         """사본의 사진 목록 [(상대 경로, 바이트)] (600)."""
         ...
 
+    def note_doubtful(self, folder: Path, count: int) -> None:
+        """이 폴더의 마지막 백업이 찾은 "기록과 맞지 않는 사진" 수를 적는다 — 앱이 읽어 관리자에게
+        알린다(ADR 0144). 못 적어도 예외를 내지 않는다."""
+        ...
+
     def listed_photos(self, folder: Path) -> set[str] | None:
         """폴더에 있는 모든 목록의 상대 경로. 하나라도 못 읽으면 None."""
         ...

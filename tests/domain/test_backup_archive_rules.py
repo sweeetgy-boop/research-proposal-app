@@ -15,6 +15,7 @@ from rra.domain.rules.backup_archive import (
     is_torn,
     listing_file,
     notifications_file,
+    photo_labels,
     photo_record,
     record_beside,
     restorable,
@@ -151,5 +152,11 @@ def test_record_is_read_only_for_photos():
 
 def test_fresh_piece():
     now = datetime(2026, 12, 30, 3, 30)
-    ages = [timedelta(seconds=s) for s in (-5, 0, 59, 60)]
-    assert [is_fresh_piece(now - age, now) for age in ages] == [True, True, True, False]
+    ages = [timedelta(seconds=s) for s in (-3600, -60, -5, 0, 59, 60)]
+    fresh = [is_fresh_piece(now - age, now) for age in ages]
+    assert fresh == [False, False, True, True, True, False]  # 먼 앞날로 적힌 것은 새것이 아니다
+
+
+def test_photo_names_for_the_command_have_no_owner():
+    rels = [f"staff-a/runs/r1/a.{ext}" for ext in ("jpg", "json")] + ["staff-a/runs/r2/b.png"]
+    assert photo_labels(rels) == ["제안서 r1 · 사진 a", "제안서 r2 · 사진 b"]

@@ -12,6 +12,7 @@ from rra.domain.rules import number_target, report_status
 from rra.domain.rules.report_notices import (
     NUMBER_DERIVED,
     NUMBER_LEFT,
+    NUMBER_MOVED,
     NUMBER_OPEN,
     left_notices,
 )
@@ -265,3 +266,171 @@ def test_paragraph_model_is_not_changed_when_nothing_differs():
     p = Paragraph(id="p1", text="점검을 하였다.")
     made = FinalReport(chapters=[Chapter(id="c1", sections=[Section(id="s1", blocks=[p])])])
     assert nm.mark(made, made, work(), work("9곳"))[0] == made
+
+
+# ── 옮긴 짧은 문장 ────────────────────────────────────────────
+SHORT = "모두 11곳이다."
+HOST = "봄에는 나무를 심었다."
+STILL = {"a": [{"text": SAID, "reason": NUMBER_LEFT}]}  # 사람이 지우지 않은 표시
+
+
+def page(*rows: tuple[str, str, dict | None], checks: dict | None = None) -> FinalReport:
+    """(번호, 글, 근거)의 문단들."""
+    blocks = [
+        {"kind": "paragraph", "id": i, "text": t, "refs": [r] if r else [],
+         "checks": (checks or {}).get(i, [])}
+        for i, t, r in rows
+    ]  # fmt: skip
+    section = {"id": "s1", "title": "절", "blocks": blocks}
+    return FinalReport.model_validate({"chapters": [{"id": "c1", "sections": [section]}]})
+
+
+def edit(before: FinalReport, after: FinalReport, w: ReportWork) -> tuple[FinalReport, ReportWork]:
+    return nm.mark(before, after, w, w, edited=True)
+
+
+def left(made: FinalReport, w: ReportWork) -> list[tuple[str, str]]:
+    return [(x.paragraph, x.sentence) for x in nm.left_places(made, w).get("n1", ())]
+
+
+def start(w: ReportWork) -> tuple[FinalReport, ReportWork]:
+    first = page(("a", f"{SAID} {SHORT}", ONE), ("b", HOST, None))
+    return nm.mark(first, first, ReportWork(), w)
+
+
+def test_a_moved_sentence_is_told_when_the_number_is_chosen_later():
+    before, w = start(work())
+    made, w = edit(before, page(("a", SAID, ONE), ("b", f"{HOST} {SHORT}", None)), w)
+    assert SHORT not in str(w.moved)  # 글은 적지 않는다
+    done = w.model_copy(update={"number_conflicts": [conflict("9곳")]})
+    made, done = nm.mark(made, made, w, done)
+    assert notes(made, 1) == [(SHORT, NUMBER_MOVED)]
+    assert left(made, done) == [("a", SAID), ("b", SHORT)]
+    assert [(n.code, n.count) for n in left_notices(made)] == [("number_left", 2)]
+    # 고른 값을 바꾸면 그 값은 이제 옳다. 다시 돌리면 다시 붙는다
+    flip = done.model_copy(update={"number_conflicts": [conflict("11곳")]})
+    right, flip = nm.mark(made, made, done, flip)
+    assert notes(right, 1) == [] and left(right, flip) == []
+    again, _ = nm.mark(right, right, flip, done)
+    assert notes(again, 1) == [(SHORT, NUMBER_MOVED)]
+
+
+def test_a_mark_already_on_the_sentence_moves_with_it():
+    before, w = start(work("9곳"))
+    note = [{"text": SHORT, "reason": NUMBER_LEFT}]
+    after = page(("a", SAID, ONE), ("c", SHORT, None), checks={"c": note})
+    made, w = edit(before, after, w)
+    assert notes(made, 1) == [(SHORT, NUMBER_LEFT)] and ("c", SHORT) in left(made, w)
+    # 한 번 더 옮겨도, 앱이 다른 일로 저장해도 남는다
+    made, w = edit(made, page(("a", SAID, ONE), ("d", SHORT, None)), w)
+    made, w = nm.mark(made, made, w, w)
+    assert ("d", SHORT) in left(made, w) and "c" not in w.moved
+
+
+def test_a_number_not_chosen_yet_keeps_its_mark_after_a_move():
+    before, w = start(work("9곳"))
+    before, w = nm.mark(before, before, w, w.model_copy(update=dict(work())))  # 고르기를 거뒀다
+    assert (SHORT, NUMBER_OPEN) in notes(before)
+    note = {"c": [{"text": SHORT, "reason": NUMBER_OPEN}]}
+    made, _ = edit(before, page(("a", SAID, ONE), ("c", SHORT, None), checks=note), w)
+    assert notes(made, 1) == [(SHORT, NUMBER_OPEN)]
+
+
+def test_what_a_person_looked_at_stays_quiet_after_a_move():
+    before, w = start(work("9곳"))
+    quiet, w = edit(before, bare(before), w)
+    assert left(quiet, w) == []
+    made, w = edit(quiet, page(("a", SAID, ONE), ("c", SHORT, None)), w)
+    assert notes(made, 1) == [] and left(made, w) == []
+
+
+def test_a_sentence_of_another_thing_is_not_told_after_a_move():
+    before, w = start(work("9곳"))
+    [found] = [u for u in nm.unclear(before, w) if u.sentence == SHORT]
+    before, w = nm.mark(before, before, w, nm.with_others(w, [found]))
+    after = page(("a", SAID, ONE), ("c", SHORT, None), checks=STILL)
+    made, w = edit(before, after, w)
+    assert left(made, w) == [("a", SAID)] and "c" not in w.moved
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "모두 11건이다.",
+        "모두 11%이다.",
+        "표지판은 11곳에 새로 세웠다.",
+        "나무는 11그루이다.",
+        "모두 9곳이다.",
+    ],
+)
+def test_the_same_value_written_anew_is_not_told(text):
+    """옮긴 문장이 아니면 값이 같아도 알리지 않는다 — 단위나 대상이 다른 우연히 같은 수."""
+    before, w = start(work("9곳"))
+    after = page(("a", SAID, ONE), ("b", f"{HOST} {text}", None), checks=STILL)
+    made, w = edit(before, after, w)
+    assert left(made, w) == [("a", SAID)]
+
+
+def test_a_sentence_the_app_wrote_anew_forgets_the_move():
+    before, w = start(work("9곳"))
+    made, w = edit(before, page(("a", SAID, ONE), ("c", SHORT, None)), w)
+    _, again = nm.mark(made, made, w, w, fresh=["s1"])
+    assert "c" not in again.moved
+
+
+def test_the_memory_of_erased_sentences_is_bounded():
+    many = {nm.GONE: [str(n) for n in range(nm.MAX_GONE + 50)]}
+    before, w = start(work("9곳", moved=many))
+    _, w = edit(before, page(("a", SAID, ONE), ("b", HOST, None)), w)
+    assert len(w.moved[nm.GONE]) == nm.MAX_GONE
+    assert w.moved[nm.GONE][-1] == nm.carried(SHORT, "n1")
+
+
+@pytest.mark.parametrize(
+    ("erased", "text", "told"),
+    [
+        ("11곳이다.", "표지판은 11곳이다.", False),
+        ("11곳이다.", "안내문(표지판)11곳이다.", False),
+        ("11곳이다.", "11곳이다.", True),
+        ("11곳이다.", "“나무를 심었다.”11곳이다.", True),
+        (SHORT, "표지판은 모두 11곳이다.", False),
+        (SHORT, "나무를 심었다.모두 11곳이다.", True),
+        (SHORT, "나무를 심었다.모두 11곳이다.꽃도 심었다.", True),
+    ],
+)
+def test_the_end_of_a_new_sentence_is_not_a_moved_one(erased, text, told):
+    """지운 문장과 끝만 같은 새 문장은 옮긴 것이 아니다."""
+    first = page(("a", f"{SAID} {erased}", ONE), ("b", HOST, None))
+    before, w = nm.mark(first, first, ReportWork(), work("9곳"))
+    after = page(("a", SAID, ONE), ("b", HOST, None), ("c", text, None), checks=STILL)
+    made, w = edit(before, after, w)
+    assert (("c", text) in left(made, w)) is told
+
+
+def test_a_copy_is_told_even_when_the_first_stays():
+    before, w = start(work("9곳"))
+    after = page(
+        ("a", f"{SAID} {SHORT}", ONE), ("b", f"{HOST} {SHORT}", None),
+        checks={"a": [n.model_dump() for n in before.chapters[0].sections[0].blocks[0].checks]},
+    )  # fmt: skip
+    made, w = edit(before, after, w)
+    assert left(made, w) == [("a", SAID), ("a", SHORT), ("b", SHORT)]
+
+
+def test_the_same_sentence_that_was_already_there_is_not_a_moved_one():
+    """옮겨 온 것이 아니라 그 문단에 전부터 있던 같은 글이다."""
+    first = page(("a", f"{SAID} {SHORT}", ONE), ("b", f"{HOST} {SHORT}", None))
+    before, w = nm.mark(first, first, ReportWork(), work("9곳"))
+    after = page(("a", SAID, ONE), ("b", f"여름은 길었다. {SHORT}", None), checks=STILL)
+    made, w = edit(before, after, w)
+    assert left(made, w) == [("a", SAID)] and "b" not in w.moved
+
+
+def test_the_memory_follows_the_sentence_and_no_more():
+    before, w = start(work("9곳"))
+    cut, w = edit(before, page(("a", SAID, ONE), ("b", HOST, None)), w)
+    assert w.moved == {nm.GONE: [nm.carried(SHORT, "n1")]}
+    put, w = edit(cut, page(("a", SAID, ONE), ("b", f"{HOST} {SHORT}", None)), w)
+    assert w.moved == {"b": [nm.carried(SHORT, "n1")]}  # 다시 나타났으니 기다리지 않는다
+    _, w = edit(put, page(("a", SAID, ONE), ("b", HOST, None)), w)
+    assert "b" not in w.moved  # 그 문단에서 사라졌다
