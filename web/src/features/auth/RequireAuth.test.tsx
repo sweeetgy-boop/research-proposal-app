@@ -57,7 +57,7 @@ function renderApp(route: string) {
 }
 
 function sessionOk() {
-  return mockFetch({ "/v1/session": { csrf: "c9", expires_in: 10, kind: "staff", label: "직원" } });
+  return mockFetch({ "/v1/session": { csrf: "c9", expires_in: 10, kind: "staff", label: "직원", account: "aa" } });
 }
 
 describe("화면 안 로그인", () => {
@@ -88,7 +88,7 @@ describe("화면 안 로그인", () => {
   });
 
   it("로그인돼 있으면 창 없이 바로 이동", async () => {
-    setSession("c1", "staff", "직원");
+    setSession("c1", "staff", "직원", "aa");
     renderApp("/");
     await userEvent.click(screen.getByRole("button", { name: "내 제안서 열기" }));
     expect(await screen.findByText("내 제안서 목록")).toBeInTheDocument();

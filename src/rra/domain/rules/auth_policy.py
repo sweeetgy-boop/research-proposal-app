@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import ipaddress
 import re
 from collections import deque
@@ -22,6 +23,8 @@ from rra.domain.models.principal import Principal
 
 LOGIN_FAILED_MESSAGE = "사번 또는 아이디·비밀번호를 확인하세요"
 STAFF_PREFIX = "staff:"
+ADMIN_MARK = "admin"  # 관리 토큰은 하나 — 가릴 사람이 없다
+MARK_HEX = 12
 GUEST_PREFIX = "guest:"
 ADMIN_ID = "admin:local"
 ADMIN_RUN_USER = "local"
@@ -71,6 +74,14 @@ def staff_pseudonym(digest_hex: str) -> str:
     if not _HEX12.match(head):
         raise ValueError("HMAC 다이제스트 형식이 올바르지 않습니다.")
     return f"{STAFF_PREFIX}{head}"
+
+
+def account_mark(digest_hex: str) -> str:
+    """같은 사번이 다시 로그인했는지 화면이 가리는 뜻 없는 표식 (ADR 0142).
+
+    비밀 키로 만든 다이제스트 **전체**를 한 번 더 해시한다 — 표식으로 사번·가명 ID(다이제스트 앞
+    12자)를 되짚을 수 없고, 가명 ID 를 알아도 표식을 만들 수 없다."""
+    return hashlib.sha256(f"account-mark:{digest_hex.lower()}".encode()).hexdigest()[:MARK_HEX]
 
 
 def guest_principal(guest_id: str) -> Principal:

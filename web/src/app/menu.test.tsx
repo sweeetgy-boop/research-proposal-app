@@ -50,7 +50,7 @@ function shown(nav: HTMLElement): string[] {
 }
 
 beforeEach(() => {
-  localStorage.clear();
+  localStorage.removeItem("rra-menu-collapsed"); // 모두 지우면 "다른 탭에서 로그아웃한 창"이 되어 화면을 비운다 (ADR 0142)
   reloadMenuCollapse();
   onFeedback.mockClear();
 });

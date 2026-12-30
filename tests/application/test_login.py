@@ -242,3 +242,14 @@ def test_lock_state_reports_only_the_real_guest_account_as_an_enum():
             login.guest("team", "nope")
     assert login.lock_state() == {"guest": "locked"}
     assert set(login.lock_state()) == {"guest"}  # 아이디·횟수·시간 없음
+
+
+def test_account_mark_tells_the_same_account_apart_and_never_for_the_shared_one():
+    """화면이 '같은 사람이 다시 로그인했는가' 를 가리는 표식 (ADR 0142)."""
+    login = Login(
+        FakeAuthStore(staff={"K-1", "K-2"}, guest=("team", "pw-secret-1")), clock=system.unix_time
+    )
+    first, again, other = login.staff("K-1"), login.staff(" K1 "), login.staff("K-2")
+    assert first.mark == again.mark != other.mark
+    assert login.token(True).mark not in (None, first.mark, other.mark)
+    assert login.guest("team", "pw-secret-1").mark is None  # 여럿이 쓴다 — 늘 다른 사람
