@@ -12,7 +12,7 @@ import { Act, BUSY } from "./Act";
 import { defaultCoverUrl, problemsOf, useCover, useJobAction, type CoverChange, type Strip } from "./api";
 import { CoverArt } from "./CoverArt";
 import type { StepProps } from "./Maker";
-import { slotId, usd } from "./model";
+import { slotId, usd, titleLimit } from "./model";
 import { ProblemList } from "./ProblemList";
 
 const CARD = "relative cursor-pointer rounded-lg border p-3 text-sm has-checked:border-primary has-checked:ring-2 has-checked:ring-primary/30 has-focus-visible:outline-2 has-focus-visible:outline-ring";
@@ -40,7 +40,7 @@ function Titles({ issue, about, busy, save, onDirty }: Omit<StepProps, "goTo"> &
           onChange={(e) => setMine({ from: stored, title: now.title, subtitle: now.subtitle, [key]: e.target.value })}
         />
         <p id={`${uid}-${key}-n`} className={cn("text-xs text-muted-foreground", over && "font-semibold text-destructive")}>
-          {now[key].length}/{max}자{over && " — 글자를 줄여 주십시오"}
+          {now[key].length}/{max}자(빈칸 포함){over && " — 글자를 줄여 주십시오"}
         </p>
       </div>
     );
@@ -51,7 +51,7 @@ function Titles({ issue, about, busy, save, onDirty }: Omit<StepProps, "goTo"> &
         표지 제목
       </h3>
       <div className="grid gap-3 sm:grid-cols-2">
-        {row("title", "제목", about.limits.cover_title)}
+        {row("title", "제목", titleLimit(about, issue.kind))}
         {row("subtitle", "부제", about.limits.cover_subtitle)}
       </div>
       <ProblemList problems={problemsOf(save.error)} />

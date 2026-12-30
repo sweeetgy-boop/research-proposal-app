@@ -48,7 +48,8 @@ export interface About {
   sources: (Named & { enabled: boolean })[];
   palettes: Palette[];
   conditions: Named[];
-  limits: { cover_title: number; cover_subtitle: number; word: number; entry_text: number; pictures: number; month_highlights: number };
+  /** 주간의 표지 글자가 더 커서 제목 상한이 따로 있다(`cover_title_weekly`) */
+  limits: { cover_title: number; cover_title_weekly?: number; cover_subtitle: number; word: number; entry_text: number; pictures: number; month_highlights: number };
 }
 export interface PeriodRow {
   id: string;

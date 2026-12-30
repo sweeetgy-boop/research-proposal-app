@@ -1,5 +1,5 @@
 /** 화면의 낱말과 글 합치기. 무엇이 맞고 틀린지는 서버가 정한다 — 여기서 다시 셈하지 않는다. */
-import type { About, Content, Item, Job, LaneResult, MakeIssue, Measure, NewsRow, Sentence, StepKey } from "./api";
+import type { About, Content, Item, Job, Kind, LaneResult, MakeIssue, Measure, NewsRow, Sentence, StepKey } from "./api";
 
 export const JOB_NAME: Record<Job["kind"], string> = {
   find: "자료 찾기",
@@ -45,6 +45,9 @@ export function laneLine(lane: LaneResult): string {
   const partly = lane.failed.length ? " — 확인하지 못한 자료원이 있음" : "";
   return `${lane.found}건${partly}${left.length ? ` (뺀 것: ${left.map(([n, why]) => `${why} ${n}`).join(", ")})` : ""}`;
 }
+
+/** 표지 제목의 글자 수 상한 — 빈칸도 센다 */
+export const titleLimit = ({ limits }: About, kind: Kind): number => (kind === "weekly" ? limits.cover_title_weekly : undefined) ?? limits.cover_title;
 
 /** 화면에 거는 주소는 http·https 만 */
 export const webLink = (url: string): string | null => (/^https?:\/\//i.test(url) ? url : null);

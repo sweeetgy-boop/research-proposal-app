@@ -6,9 +6,9 @@ import type * as React from "react";
 import { TrendTabs } from "@/features/trends/TrendTabs";
 import { expectNoA11yViolations, mockFetch, problem, renderWithProviders } from "@/test/utils";
 import { Act } from "./Act";
-import type { Content, LaneResult, MakeIssue } from "./api";
+import type { About, Content, LaneResult, MakeIssue } from "./api";
 import IssueList from "./IssueList";
-import { laneLine, merge, webLink, withText } from "./model";
+import { laneLine, merge, titleLimit, webLink, withText } from "./model";
 import { Pages } from "./Pages";
 import { useDraft } from "./useDraft";
 
@@ -114,6 +114,12 @@ describe("낱말", () => {
     expect(laneLine(lane({}))).toBe("0건");
     expect(laneLine(lane({ failed }))).toBe("확인하지 못함");
     expect(laneLine(lane({ asked: ["a", "b"], failed }))).toBe("0건 — 확인하지 못한 자료원이 있음");
+  });
+  it("표지 제목의 상한은 종류에 맞는 것을 쓰고, 따로 없으면 함께 쓴다", () => {
+    const of = (limits: object) => ({ limits }) as unknown as About;
+    expect(titleLimit(of({ cover_title: 10, cover_title_weekly: 7 }), "weekly")).toBe(7);
+    expect(titleLimit(of({ cover_title: 10, cover_title_weekly: 7 }), "monthly")).toBe(10);
+    expect(titleLimit(of({ cover_title: 10 }), "weekly")).toBe(10);
   });
   it("웹 주소만 링크가 되고, 글에서 사라진 굵은 구절은 빠진다", () => {
     expect(webLink("javascript:alert(1)")).toBeNull();
