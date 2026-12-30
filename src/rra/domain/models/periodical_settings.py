@@ -129,6 +129,17 @@ class TextSettings(_Config):
     cover_subtitle_chars: int = Field(default=30, ge=5, le=100)
 
 
+class AiSettings(_Config):
+    """AI 에게 보이는 자료의 양."""
+
+    summary_chars: int = Field(default=2500, ge=200, le=20_000)  # 요약할 때 소식 하나의 글
+    lead_chars: int = Field(default=8000, ge=500, le=40_000)  # 핵심 기사를 쓸 때 소식 하나의 글
+    brief_chars: int = Field(default=1200, ge=0, le=20_000)  # 짧은 소식을 쓸 때 소식 하나의 글
+    facts: int = Field(default=30, ge=1, le=200)  # 소식 하나에서 보이는 수
+    prompt_chars: int = Field(default=60_000, ge=5_000, le=110_000)  # 한 번에 보내는 자료 모두
+    spares: int = Field(default=2, ge=0, le=5)  # 검사에서 빠질 것에 대비해 더 받는 후보
+
+
 class CoverSettings(_Config):
     topics: int = Field(default=3, ge=1, le=10)
     per_round: int = Field(default=2, ge=1, le=4)
@@ -203,6 +214,7 @@ class PeriodicalSettings(_Config):
     weekly: WeeklySettings = WeeklySettings()
     monthly: MonthlySettings = MonthlySettings()
     text: TextSettings = TextSettings()
+    ai: AiSettings = AiSettings()
     cover: CoverSettings = CoverSettings()
     entry: EntrySettings = EntrySettings()
     schedule: ScheduleSettings = ScheduleSettings()

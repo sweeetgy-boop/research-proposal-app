@@ -64,6 +64,14 @@ text:
   cover_title_chars: 10
   cover_subtitle_chars: 30
 
+ai:                         # AI 에게 보이는 자료의 양(글자 수). 늘리면 비용도 는다
+  summary_chars: 2500       # 요약할 때 소식 하나의 글
+  lead_chars: 8000          # 핵심 기사를 쓸 때 소식 하나의 글
+  brief_chars: 1200         # 짧은 소식을 쓸 때 소식 하나의 글
+  facts: 30                 # 소식 하나에서 보이는 수
+  prompt_chars: 60000       # 한 번에 보내는 자료 모두 — 넘으면 뒤쪽 소식은 제목만 보인다
+  spares: 2                 # 검사에서 빠질 것에 대비해 더 받는 후보
+
 cover:
   topics: 3
   per_round: 2

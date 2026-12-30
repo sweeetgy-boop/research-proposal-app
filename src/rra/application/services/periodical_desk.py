@@ -639,6 +639,7 @@ class PeriodicalDesk:
         }
         status: JobStatus = "failed"
         message = FAILED
+        estimated = spending.estimated
         try:
             message = await steps[step.kind](owner, self._editable(issue_id), step, run)
             status = "done"
@@ -656,6 +657,8 @@ class PeriodicalDesk:
         finally:
             try:
                 self._keep_cost(owner, issue_id, spending, before)
+                if n := spending.estimated - estimated:
+                    run.notices.append(f"AI 비용 가운데 {n}번은 어림한 값입니다.")
                 run.note(status=status, message=message)
             except (PeriodicalUnreadable, PeriodicalConflict) as e:
                 logger.error("periodical.unsaved step=%s kind=%s", step.kind, type(e).__name__)

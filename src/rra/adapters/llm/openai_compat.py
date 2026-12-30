@@ -24,7 +24,7 @@ from typing import Any, Literal
 
 import httpx
 
-from rra.adapters.llm import _endpoint, _payload
+from rra.adapters.llm import _endpoint, _payload, cost_meter
 from rra.adapters.llm.errors import (
     LLMAuthError,
     LLMError,
@@ -339,6 +339,10 @@ class OpenAICompatLLM:
         except LLMError as exc:
             self._note_failure(exc)
             raise
+        except asyncio.CancelledError:
+            cost_meter.note(self.provider, payload)
+            raise
+        cost_meter.note(self.provider, payload, data)
         self._note_status(llm_status.OK)
         return data
 
@@ -367,6 +371,7 @@ class OpenAICompatLLM:
             try:
                 resp = await self._post(payload)
             except _Stall:
+                cost_meter.note(self.provider, payload)
                 # 대기 상한: 종전 재시도 횟수와 따로 센다 — 처음 1번 + stall_retries 번만 보내고
                 # 기다림 없이 바로 다시 보낸다
                 # (사용자가 기다리는 전체 시간을 상한 × (1+재시도)로 묶는다)
@@ -379,6 +384,7 @@ class OpenAICompatLLM:
                 attempt -= 1  # 대기 상한 재시도는 일반 재시도 횟수를 쓰지 않는다
                 continue
             except httpx.TimeoutException as exc:
+                cost_meter.note(self.provider, payload)
                 last = LLMTimeout(f"LLM 응답 시간 초과 ({type(exc).__name__})")
             except httpx.TransportError as exc:
                 last = LLMError(
