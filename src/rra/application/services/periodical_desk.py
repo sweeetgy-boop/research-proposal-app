@@ -1,0 +1,964 @@
+"""정기 보고서를 만드는 흐름 (ADR 0147).
+
+기간 → 자료 찾기 → 소식 고르기 → 표지 → 고치기 → 확정(= 발행). 월간은 앞의 두 걸음이 주간호 모으기와
+핵심·심층 주제 고르기다. 화면의 단추(`start`)와 예약 실행(`do`)이 같은 걸음을 밟는다.
+
+- AI·검색·그림은 뒤에서 도는 일이고 호마다 하나다. 도는 동안 사람의 저장은 받지 않는다.
+- 걸음마다 저장하므로 중간에 끊기면 그 앞까지 남는다. 끊긴 일은 저절로 다시 돌지 않는다.
+- 자료의 글과 직접 넣은 본문은 메모리에만 있다. 로그에는 호 번호와 까닭의 갈래만 적는다.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import date
+from typing import Any
+
+from rra.application.ports.clock import NewToken, Stamp, Today
+from rra.application.ports.periodical_cover import CoverBrief, CoverPainterPort, PainterFailed
+from rra.application.ports.periodical_print import (
+    PeriodicalHwpxPort,
+    PeriodicalPagesPort,
+    PeriodicalPrinterPort,
+    Printed,
+)
+from rra.application.ports.periodical_source import PeriodicalSourcePort
+from rra.application.ports.periodical_store import (
+    PeriodicalConflict,
+    PeriodicalNotFound,
+    PeriodicalStorePort,
+    PeriodicalUnreadable,
+)
+from rra.application.ports.periodical_writer import (
+    ItemSummary,
+    PeriodicalWriterPort,
+    Spending,
+    WriteRequest,
+    WriterFailed,
+)
+from rra.application.ports.run_store import RunClaim
+from rra.application.ports.task_runner import TaskRunner
+from rra.domain.models.periodical import (
+    ACTIVE_JOB,
+    DEFAULT_COVER,
+    Cover,
+    CoverImage,
+    CoverTopic,
+    FoundItem,
+    Issue,
+    IssueKind,
+    JobKind,
+    JobStatus,
+    LaneResult,
+    NewsItem,
+    Period,
+    PeriodicalJob,
+    Problem,
+    SourceFailure,
+    SourceFind,
+    Strip,
+    WeekChoice,
+)
+from rra.domain.models.periodical_content import Content, MonthlyContent
+from rra.domain.models.periodical_settings import PeriodicalSettings
+from rra.domain.models.periodical_sheet import PeriodicalSheet
+from rra.domain.rules import periodical_flow as flow
+from rra.domain.rules import periodical_items as found_items
+from rra.domain.rules import periodical_layout as layout
+from rra.domain.rules import periodical_month as month
+from rra.domain.rules import periodical_period as periods
+from rra.domain.rules import periodical_text as texts
+from rra.domain.rules.periodical_colors import palette_of
+
+logger = logging.getLogger("rra.periodical")
+
+BUSY = "지금 이 호에서 작업을 하고 있습니다. 끝난 뒤 다시 해 주십시오."
+INTERRUPTED = "작업이 끊겼습니다. 저장된 데까지는 남아 있으니 다시 눌러 주십시오."
+STOPPED = "멈췄습니다."
+FAILED = "작업을 끝내지 못했습니다. 잠시 뒤 다시 눌러 주십시오."
+HAND_WRITTEN = "직접 고친 글이 있습니다. 다시 쓰면 고친 글이 사라집니다."
+NOTHING_FOUND = "이 기간에 확인된 자료가 없습니다."
+MONTHLY_OFF = "월간 보고서는 아직 쓸 수 없습니다."
+WRONG_KIND = "이 종류의 보고서에는 없는 단계입니다."
+PAINT_FAILED = "표지 그림을 그리지 못했습니다. 기본 표지로 발행할 수 있습니다."
+JOB_ID_BYTES = 8
+
+
+class PeriodicalRejected(ValueError):
+    """지금 할 수 없는 일. 글은 화면에 그대로 보인다."""
+
+    def __init__(self, text: str, code: str = "rejected"):
+        super().__init__(text)
+        self.code = code
+
+
+class PeriodicalBusy(Exception):
+    """이 호에서 다른 일이 돌고 있다."""
+
+    def __init__(self) -> None:
+        super().__init__(BUSY)
+
+
+class CannotFix(Exception):
+    """확정할 수 없다 — `problems` 에 까닭 모두."""
+
+    def __init__(self, problems: Sequence[Problem]):
+        super().__init__("아직 확정할 수 없습니다.")
+        self.problems = list(problems)
+
+
+@dataclass(frozen=True)
+class Step:
+    """뒤에서 도는 일 하나의 부탁."""
+
+    kind: JobKind
+    more: bool = False  # 월간 — 주간에 없던 자료도 이 달 전체에서 더 찾는다
+    replace: bool = False  # 사람이 고친 글이 있어도 다시 쓴다
+
+
+@dataclass(frozen=True)
+class Checked:
+    problems: list[Problem]
+    advice: list[str]
+
+
+@dataclass(frozen=True)
+class CoverChange:
+    """표지에서 고치는 것 — None 은 그대로 둔다."""
+
+    topic: str | None = None
+    title: str | None = None
+    subtitle: str | None = None
+    image: str | None = None
+    palette: str | None = None
+    strip: Strip | None = None
+
+
+@dataclass
+class _Run:
+    """도는 일 하나 — 진행을 적고 비용을 센다."""
+
+    desk: PeriodicalDesk
+    issue_id: str
+    job: PeriodicalJob
+    spending: Spending
+    notices: list[str] = field(default_factory=list)
+
+    def note(self, **update: Any) -> None:
+        stored = self.desk.store.job(self.issue_id)
+        if stored is not None and stored.id == self.job.id and stored.status == "stopping":
+            update.setdefault("status", "stopping")
+        update |= {
+            "notices": list(dict.fromkeys(self.notices))[:50],
+            "cost_usd": round(self.spending.spent_usd, 6),
+            "updated_at": self.desk.clock(),
+        }
+        self.job = self.job.model_copy(update=update)
+        self.desk.store.save_job(self.issue_id, self.job)
+
+    def stopping(self) -> bool:
+        stored = self.desk.store.job(self.issue_id)
+        return stored is not None and stored.status == "stopping"
+
+
+class PeriodicalDesk:
+    def __init__(
+        self,
+        *,
+        settings: PeriodicalSettings,
+        store: PeriodicalStorePort,
+        sources: Mapping[str, PeriodicalSourcePort],
+        writer: PeriodicalWriterPort,
+        painter: CoverPainterPort | None,
+        pages: PeriodicalPagesPort,
+        printer: PeriodicalPrinterPort,
+        hwpx: PeriodicalHwpxPort,
+        default_covers: Mapping[IssueKind, bytes],
+        runner: TaskRunner,
+        clock: Stamp,
+        today: Today,
+        new_token: NewToken,
+    ):
+        self.settings = settings
+        self.store = store
+        self.sources = dict(sources)
+        self.clock = clock
+        self.today = today
+        self._writer = writer
+        self._painter = painter
+        self._pages = pages
+        self._printer = printer
+        self._hwpx = hwpx
+        self._default_covers = dict(default_covers)
+        self._runner = runner
+        self._new_token = new_token
+        self._claims: dict[str, RunClaim] = {}
+
+    # ── 읽기 ─────────────────────────────────────────────
+    def _need_kind(self, kind: IssueKind) -> None:
+        if kind == "monthly" and not self.settings.monthly.enabled:
+            raise PeriodicalRejected(MONTHLY_OFF, "monthly_off")
+
+    def get(self, issue_id: str) -> Issue:
+        return self.store.get(issue_id)
+
+    def published(self, issue_id: str, edition: int | None = None) -> Issue:
+        """확정본 — 판을 주지 않으면 가장 새것. 없으면 `PeriodicalNotFound`."""
+        return self.store.edition(issue_id, edition or self.store.get(issue_id).published)
+
+    def issues(self) -> list[tuple[str, Issue | None]]:
+        """있는 호 모두, 새것부터. 읽지 못한 호는 None — 목록에서 사라지지 않게."""
+        out: list[tuple[str, Issue | None]] = []
+        for issue_id in self.store.ids():
+            try:
+                out.append((issue_id, self.store.get(issue_id)))
+            except PeriodicalUnreadable:
+                logger.warning("periodical.unreadable issue=%s", issue_id)
+                out.append((issue_id, None))
+            except PeriodicalNotFound:
+                continue
+        return out
+
+    def periods(self, kind: IssueKind, n: int = 12) -> list[tuple[Period, bool]]:
+        """고를 수 있는 끝난 기간과, 이미 만든 호가 있는지. 첫째가 기본."""
+        self._need_kind(kind)
+        have = set(self.store.ids())
+        return [(p, periods.issue_id(p) in have) for p in periods.recent(kind, self.today(), n)]
+
+    def fixed_weeks(self, period: Period) -> dict[str, Issue]:
+        """그 달의 확정한 주간호 — 가장 새 확정본."""
+        have = set(self.store.ids())
+        out = {}
+        for issue_id in month.week_ids(period):
+            if issue_id not in have:
+                continue
+            published = self.store.get(issue_id).published
+            if published:
+                out[issue_id] = self.store.edition(issue_id, published)
+        return out
+
+    def week_choices(self, issue: Issue) -> list[WeekChoice]:
+        """확정한 주간호가 없는 주와 고른 것. 월간이 아니면 빈 목록."""
+        if issue.kind != "monthly":
+            return []
+        return month.choices(issue, self.fixed_weeks(issue.period))
+
+    # ── 만들기와 사람의 저장 ───────────────────────────────
+    def open(self, owner: str, kind: IssueKind, day: date) -> tuple[Issue, bool]:
+        """그 날이 든 기간의 호. 이미 있으면 있는 것을 준다."""
+        self._need_kind(kind)
+        try:
+            period = periods.period_of(kind, day)
+        except periods.PeriodRejected as e:
+            raise PeriodicalRejected(str(e), "period") from None
+        if not periods.ended(period, self.today()):
+            raise PeriodicalRejected(periods.NOT_OVER, "period")
+        now = self.clock()
+        return self.store.create(
+            Issue(
+                id=periods.issue_id(period),
+                period=period,
+                created_by=owner,
+                updated_by=owner,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+
+    def _editable(self, issue_id: str) -> Issue:
+        issue = self.store.get(issue_id)
+        self._need_kind(issue.kind)
+        if issue.status == "fixed":
+            raise PeriodicalRejected(flow.FIXED, "fixed")
+        return issue
+
+    def _for_person(self, issue_id: str, base_version: int) -> Issue:
+        issue = self._editable(issue_id)
+        if self.store.alive(issue_id):
+            raise PeriodicalBusy
+        if issue.version != base_version:
+            raise PeriodicalConflict("그사이 다른 곳에서 고쳤습니다. 화면을 새로 고쳐 주십시오.")
+        return issue
+
+    def _save(self, issue: Issue, owner: str, **update: Any) -> Issue:
+        changed = issue.model_copy(
+            update={**update, "updated_by": owner, "updated_at": self.clock()}
+        )
+        return self.store.save(changed, base_version=issue.version)
+
+    def pick(
+        self, owner: str, issue_id: str, *, base_version: int, picks: Sequence[str], lead: str
+    ) -> Issue:
+        issue = self._for_person(issue_id, base_version)
+        chosen = flow.clean_picks(issue, picks)
+        if chosen is None or (lead and lead not in chosen):
+            raise PeriodicalRejected(flow.UNKNOWN_PICK, "unknown_item")
+        return self._save(issue, owner, picks=chosen, lead=lead)
+
+    def choose_weeks(
+        self, owner: str, issue_id: str, *, base_version: int, weeks: Sequence[WeekChoice]
+    ) -> Issue:
+        """월간 — 빠진 주를 새로 찾을지 뺄지."""
+        issue = self._monthly(self._for_person(issue_id, base_version))
+        known = {w.start for w in periods.weeks_of(issue.period)}
+        if any(w.start not in known for w in weeks):
+            raise PeriodicalRejected("이 달에 없는 주입니다.", "period")
+        return self._save(issue, owner, weeks=list({w.start: w for w in weeks}.values()))
+
+    def choose_plan(
+        self, owner: str, issue_id: str, *, base_version: int, picks: Sequence[str], topic: str
+    ) -> Issue:
+        """월간 — 이달의 핵심과 심층 주제."""
+        issue = self._monthly(self._for_person(issue_id, base_version))
+        plan = issue.plan
+        picks = list(dict.fromkeys(picks))
+        if (
+            plan is None
+            or not set(picks) <= {h.id for h in plan.highlights}
+            or (topic and topic not in {t.id for t in plan.topics})
+        ):
+            raise PeriodicalRejected(
+                "후보에 없는 것을 골랐습니다. 화면을 새로 고쳐 주십시오.", "unknown_item"
+            )
+        most = self.settings.monthly.highlights
+        if len(picks) > most:
+            raise PeriodicalRejected(f"핵심은 {most}가지까지 고를 수 있습니다.", "too_many")
+        return self._save(
+            issue, owner, plan=plan.model_copy(update={"picks": picks, "topic": topic})
+        )
+
+    def _monthly(self, issue: Issue) -> Issue:
+        if issue.kind != "monthly":
+            raise PeriodicalRejected(WRONG_KIND, "kind")
+        return issue
+
+    def set_cover(
+        self, owner: str, issue_id: str, *, base_version: int, change: CoverChange
+    ) -> Issue:
+        issue = self._for_person(issue_id, base_version)
+        cover, update = issue.cover, {}
+        if change.topic is not None:
+            topic = next((t for t in cover.topics if t.id == change.topic), None)
+            if topic is None and change.topic:
+                raise PeriodicalRejected("없는 주제입니다.", "unknown_item")
+            update["topic"] = change.topic
+            if topic is not None:  # 고른 후보의 글과 색에서 시작한다. 함께 보낸 것이 먼저다
+                update |= {
+                    "title": topic.title,
+                    "subtitle": topic.subtitle,
+                    "palette": topic.palette or cover.palette,
+                }
+        if change.image is not None and not flow.knows_image(issue, change.image):
+            raise PeriodicalRejected("이 호에 없는 그림입니다.", "unknown_item")
+        if change.palette and change.palette not in {p.id for p in self.settings.palettes}:
+            raise PeriodicalRejected("없는 색 묶음입니다.", "unknown_item")
+        for key in ("title", "subtitle", "image", "palette", "strip"):
+            if (value := getattr(change, key)) is not None:
+                update[key] = " ".join(value.split()) if isinstance(value, str) else value
+        cover = cover.model_copy(update=update)
+        limits = self.settings.text
+        if (cover.title != issue.cover.title and len(cover.title) > limits.cover_title_chars) or (
+            cover.subtitle != issue.cover.subtitle
+            and len(cover.subtitle) > limits.cover_subtitle_chars
+        ):
+            raise PeriodicalRejected(
+                f"표지 제목은 {limits.cover_title_chars}자, 부제는 {limits.cover_subtitle_chars}자"
+                "까지 적을 수 있습니다.",
+                "too_long",
+            )
+        if (cover.title, cover.subtitle) != (issue.cover.title, issue.cover.subtitle):
+            if found := texts.cover_problems(cover, self._ground(issue)):
+                raise texts.TextRejected(found)
+        return self._save(issue, owner, cover=cover)
+
+    def _ground(self, issue: Issue, read: Mapping[str, str] | None = None) -> texts.Ground:
+        return texts.ground(flow.picked(issue), self.settings, read)
+
+    def edit(self, owner: str, issue_id: str, *, base_version: int, content: Content) -> Issue:
+        issue = self._for_person(issue_id, base_version)
+        if content.kind != issue.kind:
+            raise PeriodicalRejected(WRONG_KIND, "kind")
+        done = texts.edited(issue.content, content, self._ground(issue), self.settings)
+        return self._save(issue, owner, content=self._placed(done, issue))
+
+    def _placed(self, content: Content, issue: Issue) -> Content:
+        if isinstance(content, MonthlyContent):
+            return month.with_weeks(content, issue, {i.id: i for i in issue.items})
+        return content
+
+    def confirm(
+        self, owner: str, issue_id: str, proposal: str, *, base_version: int, checked: bool
+    ) -> Issue:
+        """AI 제안을 확인했다는 표시 — `proposal` 은 자리 이름(`lead.meaning`·`proposals.<id>`)."""
+        issue = self._for_person(issue_id, base_version)
+        done = flow.confirmed(issue, proposal, checked)
+        if done is None:
+            raise PeriodicalRejected("없는 제안입니다.", "unknown_item")
+        return self._save(issue, owner, content=done)
+
+    # ── 직접 넣는 자료 ────────────────────────────────────
+    async def enter(
+        self, owner: str, issue_id: str, entry: found_items.Entry, *, base_version: int
+    ) -> tuple[Issue, NewsItem, list[str]]:
+        """담당자가 넣은 자료 한 건. 링크는 열지 않고 본문은 요약과 수에만 쓴다. 요약하지 못해도
+        자료는 담는다."""
+        issue = self._for_person(issue_id, base_version)
+        published = found_items.entry_checked(entry, self.settings)
+        with self._claimed(issue_id):
+            spending, notices = Spending(), []
+            summary = ItemSummary(summary="")
+            if entry.text.strip():
+                item = FoundItem(
+                    source="entered",
+                    lane=entry.lane,
+                    title=entry.title.strip(),
+                    outlet=entry.outlet.strip(),
+                    published=published,
+                    url=entry.url.strip(),
+                    text=entry.text,
+                )
+                try:
+                    summary = (await self._summaries([item], spending))[0] or summary
+                except WriterFailed:
+                    pass
+                if not summary.summary:
+                    notices.append("요약하지 못했습니다. 제목과 본문의 수만 담았습니다.")
+            else:
+                notices.append("참고 본문이 없어 이 소식을 바탕으로 한 글에는 수를 쓸 수 없습니다.")
+            done, added = found_items.entered(
+                issue, entry, summary.summary, summary.field, self.settings
+            )
+            if added.outside:
+                notices.append("조사 기간 밖의 자료입니다. 마지막 쪽에 밝힙니다.")
+            saved = self._save(done, owner, **_cost(done, spending))
+        return saved, added, notices
+
+    def remove_entry(self, owner: str, issue_id: str, item: str, *, base_version: int) -> Issue:
+        done = found_items.without_entry(self._for_person(issue_id, base_version), item)
+        if done is None:
+            raise PeriodicalNotFound("직접 넣은 자료가 아닙니다.")
+        return self._save(done, owner)
+
+    # ── 확정 ─────────────────────────────────────────────
+    async def check(self, issue_id: str) -> Checked:
+        """확정하기 전에 볼 것 모두 — 저장하지 않는다."""
+        issue = self.store.get(issue_id)
+        overflows = ()
+        if issue.content is not None:
+            overflows = (await self._printed(issue)).overflows
+        return Checked(
+            flow.fix_problems(issue, self.settings, overflows), flow.advice(issue, self.settings)
+        )
+
+    async def fix(self, owner: str, issue_id: str, *, base_version: int) -> Issue:
+        """확정 = 발행. 문제가 하나라도 있으면 `CannotFix` 이고 호수를 쓰지 않는다."""
+        issue = self._for_person(issue_id, base_version)
+        with self._claimed(issue_id):
+            if issue.version != self.store.get(issue_id).version:
+                raise PeriodicalConflict(BUSY)
+            if found := flow.fix_problems(issue, self.settings):
+                raise CannotFix(found)
+            if found := flow.overflow_problems(issue, (await self._printed(issue)).overflows):
+                raise CannotFix(found)
+            now = self.clock()
+            issue = issue.model_copy(
+                update={
+                    "number": self.store.reserve_number(issue_id, issue.kind),
+                    "fixed_at": now,
+                    "updated_at": now,
+                    "updated_by": owner,
+                }
+            )
+            printed = await self._printed(issue)  # 호수가 찍힌 것
+            if found := flow.overflow_problems(issue, printed.overflows):
+                raise CannotFix(found)
+            fixed = self.store.fix(issue, printed.pdf, base_version=base_version)
+        logger.info("periodical.fixed issue=%s edition=%d", issue_id, fixed.edition)
+        return fixed
+
+    def reopen(self, owner: str, issue_id: str, *, base_version: int) -> Issue:
+        """다음 판을 고치기 시작한다. 확정본은 그대로 보인다."""
+        issue = self.store.get(issue_id)
+        self._need_kind(issue.kind)
+        if issue.status != "fixed":
+            raise PeriodicalRejected(flow.NOT_FIXED, "not_fixed")
+        if issue.version != base_version:
+            raise PeriodicalConflict("그사이 다른 곳에서 고쳤습니다. 화면을 새로 고쳐 주십시오.")
+        return self._save(flow.reopened(issue), owner)
+
+    # ── 출력 ─────────────────────────────────────────────
+    def cover_image(self, issue: Issue, name: str = "") -> bytes:
+        name = name or issue.cover.image or DEFAULT_COVER
+        if name == DEFAULT_COVER:
+            return self._default_covers[issue.kind]
+        return self.store.image(issue.id, name)
+
+    def _sheet(self, issue: Issue) -> tuple[PeriodicalSheet, bytes]:
+        return layout.sheet(issue, self.settings), self.cover_image(issue)
+
+    async def html(self, issue: Issue) -> str:
+        return await asyncio.to_thread(self._pages.html, *self._sheet(issue))
+
+    async def _printed(self, issue: Issue) -> Printed:
+        return await self._printer.pdf(await self.html(issue))
+
+    async def pdf(self, issue: Issue) -> bytes:
+        """확정본은 확정한 때의 파일, 고치는 중인 호는 지금 찍는다."""
+        if issue.status == "fixed":
+            return self.store.pdf(issue.id, issue.edition)
+        return (await self._printed(issue)).pdf
+
+    async def hwpx(self, issue: Issue) -> bytes:
+        return await asyncio.to_thread(self._hwpx.render, *self._sheet(issue))
+
+    # ── 뒤에서 도는 일 ────────────────────────────────────
+    def _claimed(self, issue_id: str) -> _Held:
+        claim = self.store.claim(issue_id)
+        if claim is None:
+            raise PeriodicalBusy
+        return _Held(claim)
+
+    def _ready(self, issue: Issue, step: Step) -> None:
+        """시작하기 전에 거절할 것."""
+        monthly = issue.kind == "monthly"
+        if step.kind == "plan" and not monthly:
+            raise PeriodicalRejected(WRONG_KIND, "kind")
+        if step.kind == "find":
+            if monthly and any(not w.choice for w in self.week_choices(issue)):
+                raise PeriodicalRejected(month.UNDECIDED, "weeks")
+            return
+        if not issue.picks:
+            raise PeriodicalRejected(flow.NO_PICKS, "no_picks")
+        if step.kind == "write":
+            plan = issue.plan
+            if monthly and not (plan and plan.picks and plan.topic):
+                raise PeriodicalRejected("먼저 이달의 핵심과 심층 주제를 골라 주십시오.", "no_plan")
+            if not step.replace and texts.person_wrote(issue.content):
+                raise PeriodicalRejected(HAND_WRITTEN, "hand_written")
+        if step.kind == "paint":
+            if self._painter is None:
+                raise PeriodicalRejected(PAINT_FAILED, "no_painter")
+            if not issue.cover.topic:
+                raise PeriodicalRejected(flow.NO_TOPIC, "no_topic")
+            if not flow.pictures_left(issue, self.settings):
+                most = self.settings.cover.max_images
+                raise PeriodicalRejected(flow.NO_PICTURES_LEFT.format(max=most), "no_pictures")
+
+    def _begin(self, issue_id: str, step: Step) -> tuple[PeriodicalJob, RunClaim]:
+        self.progress(issue_id)  # 끊긴 일을 정리한다
+        self._ready(self._editable(issue_id), step)
+        claim = self.store.claim(issue_id)
+        if claim is None:
+            raise PeriodicalBusy
+        now = self.clock()
+        job = PeriodicalJob(
+            id=self._new_token(JOB_ID_BYTES), kind=step.kind, started_at=now, updated_at=now
+        )
+        try:
+            self.store.save_job(issue_id, job)
+        except BaseException:
+            claim.release()
+            raise
+        return job, claim
+
+    def start(self, owner: str, issue_id: str, step: Step) -> PeriodicalJob:
+        """뒤에서 시작하고 바로 돌아온다."""
+        if self._runner.is_running(_key(issue_id)):
+            raise PeriodicalBusy
+        job, claim = self._begin(issue_id, step)
+        self._claims[issue_id] = claim
+        try:
+            self._runner.submit(
+                _key(issue_id), self._execute(owner, issue_id, step, job, claim, Spending())
+            )
+        except BaseException:
+            claim.release()
+            raise
+        return job
+
+    async def do(
+        self, owner: str, issue_id: str, step: Step, *, spending: Spending | None = None
+    ) -> PeriodicalJob:
+        """끝날 때까지 기다린다 — 예약 실행이 같은 걸음을 차례로 밟는다."""
+        job, claim = self._begin(issue_id, step)
+        return await self._execute(owner, issue_id, step, job, claim, spending or Spending())
+
+    def progress(self, issue_id: str) -> PeriodicalJob | None:
+        job = self.store.job(issue_id)
+        if job is None or job.status not in ACTIVE_JOB:
+            return job
+        if not self._runner.is_running(_key(issue_id)) and (
+            claim := self._claims.pop(issue_id, None)
+        ):
+            claim.release()  # 시작하기도 전에 취소된 일은 스스로 놓지 못한다
+        if self.store.alive(issue_id):
+            return job
+        job = self.store.job(issue_id) or job  # 그사이 끝났을 수 있다
+        if job.status not in ACTIVE_JOB:
+            return job
+        stopped = job.status == "stopping"
+        job = job.model_copy(
+            update={
+                "status": "stopped" if stopped else "interrupted",
+                "message": STOPPED if stopped else INTERRUPTED,
+                "updated_at": self.clock(),
+            }
+        )
+        self.store.save_job(issue_id, job)
+        return job
+
+    def stop(self, issue_id: str) -> PeriodicalJob | None:
+        job = self.progress(issue_id)
+        if job is None or job.status not in ACTIVE_JOB:
+            return job
+        job = job.model_copy(update={"status": "stopping", "updated_at": self.clock()})
+        self.store.save_job(issue_id, job)
+        self._runner.cancel(_key(issue_id))
+        return job
+
+    async def _execute(
+        self,
+        owner: str,
+        issue_id: str,
+        step: Step,
+        job: PeriodicalJob,
+        claim: RunClaim,
+        spending: Spending,
+    ) -> PeriodicalJob:
+        run = _Run(self, issue_id, job, spending)
+        before = Spending(None, spending.spent_usd, spending.unpriced)
+        steps: dict[JobKind, Callable[[str, Issue, Step, _Run], Awaitable[str]]] = {
+            "find": self._find,
+            "plan": self._plan,
+            "write": self._write,
+            "topics": self._topics,
+            "paint": self._paint,
+        }
+        status: JobStatus = "failed"
+        message = FAILED
+        try:
+            message = await steps[step.kind](owner, self._editable(issue_id), step, run)
+            status = "done"
+        except (WriterFailed, PainterFailed, PeriodicalRejected) as e:
+            message = str(e) or FAILED
+            logger.warning("periodical.failed step=%s kind=%s", step.kind, type(e).__name__)
+        except asyncio.CancelledError:
+            status = "stopped" if run.stopping() else "interrupted"
+            message = STOPPED if status == "stopped" else INTERRUPTED
+            raise
+        except (
+            Exception
+        ) as e:  # 뒤에서 도는 일이 까닭 없이 사라지지 않게. 글에는 내용이 있을 수 있다
+            logger.error("periodical.crashed step=%s kind=%s", step.kind, type(e).__name__)
+        finally:
+            try:
+                self._keep_cost(owner, issue_id, spending, before)
+                run.note(status=status, message=message)
+            except (PeriodicalUnreadable, PeriodicalConflict) as e:
+                logger.error("periodical.unsaved step=%s kind=%s", step.kind, type(e).__name__)
+            finally:
+                self._claims.pop(issue_id, None)
+                claim.release()
+        return run.job
+
+    def _keep_cost(self, owner: str, issue_id: str, now: Spending, before: Spending) -> None:
+        used = Spending(None, now.spent_usd - before.spent_usd, now.unpriced - before.unpriced)
+        if used.spent_usd or used.unpriced:
+            issue = self.store.get(issue_id)
+            self._save(issue, owner, **_cost(issue, used))
+
+    # ── 자료 찾기 ─────────────────────────────────────────
+    async def _find(self, owner: str, issue: Issue, step: Step, run: _Run) -> str:
+        items: list[NewsItem] = []
+        lanes: list[LaneResult] = []
+        update: dict[str, Any] = {}
+        wanted = [issue.period]
+        if issue.kind == "monthly":
+            weeks = self.fixed_weeks(issue.period)
+            items, lanes, made = month.collect(
+                list(weeks.values()), self.settings.find.same_title_days
+            )
+            choices = month.choices(issue, weeks)
+            if any(not w.choice for w in choices):  # 그사이 확정이 풀릴 수는 없지만 늘 수는 있다
+                raise PeriodicalRejected(month.UNDECIDED, "weeks")
+            update = {"made_from": made, "weeks": choices}
+            if not step.more:
+                wanted = [
+                    periods.period_of("weekly", w.start) for w in choices if w.choice == "find"
+                ]
+        for period in wanted:
+            new, found = await self._search(issue, period, items, run)
+            items += new
+            lanes = month.add_lanes(lanes, found)
+        keep = set(issue.picks) if issue.kind == "weekly" else texts.cited_items(issue.content)
+        done = found_items.joined(
+            issue, items, lanes, self.clock(), self.settings.find.same_title_days, keep
+        )
+        have = {i.id for i in done.items}
+        picks = [p for p in issue.picks if p in have]
+        if issue.kind == "monthly":
+            picks = [i.id for i in done.items]
+        update["picks"] = picks or flow.default_picks(done, self.settings)
+        if issue.lead not in have:
+            update["lead"] = ""
+        saved = self._save(done, owner, **update)
+        run.notices += self._lane_notices(saved.lanes)
+        return f"자료 {len(saved.items)}건을 모았습니다." if saved.items else NOTHING_FOUND
+
+    async def _search(
+        self, issue: Issue, period: Period, have: Sequence[NewsItem], run: _Run
+    ) -> tuple[list[NewsItem], list[LaneResult]]:
+        cfg = self.settings
+        asks = [
+            (lane.id, source)
+            for lane in cfg.lanes
+            for source in self.sources.values()
+            if lane.id in source.lanes
+        ]
+        run.note(message="자료를 찾고 있습니다.", done=0, total=len(asks))
+        finished = 0
+
+        async def ask(lane: str, source: PeriodicalSourcePort) -> SourceFind:
+            nonlocal finished
+            found = await self._asked(lane, source, period)
+            finished += 1
+            run.note(done=finished)
+            return found
+
+        answers = await asyncio.gather(*(ask(lane, source) for lane, source in asks))
+        finds: dict[str, list[SourceFind]] = {}
+        for (lane, _), found in zip(asks, answers, strict=True):
+            finds.setdefault(lane, []).append(found)
+        chosen, lanes = found_items.choose(finds, period, cfg)
+        days = cfg.find.same_title_days
+        old = [*have, *(i for i in issue.items if i.summary)]
+        chosen = [c for c in chosen if not any(found_items.same(h, c.item, days) for h in have)]
+        known = {
+            n: twin
+            for n, c in enumerate(chosen)
+            if (twin := next((o for o in old if found_items.same(o, c.item, days)), None))
+        }
+        fresh = [n for n in range(len(chosen)) if n not in known]
+        run.note(message="찾은 자료를 요약하고 있습니다.", done=0, total=len(fresh))
+        summaries: dict[int, ItemSummary | None] = {}
+        size = cfg.find.summary_batch
+        for at in range(0, len(fresh), size):
+            batch = fresh[at : at + size]
+            try:
+                got = await self._summaries([chosen[n].item for n in batch], run.spending)
+            except WriterFailed as e:
+                run.notices.append(str(e))
+                got = [None] * len(batch)
+            summaries |= dict(zip(batch, got, strict=True))
+            run.note(done=at + len(batch))
+        out, unrelated = [], 0
+        for n, c in enumerate(chosen):
+            if twin := known.get(n):
+                out.append(found_items.news_item(c, twin.summary, twin.field, cfg))
+                continue
+            said = summaries.get(n)
+            if said is not None and not said.related:
+                unrelated += 1
+                continue
+            field_id = c.item.field or (said.field if said else "")
+            out.append(found_items.news_item(c, said.summary if said else "", field_id, cfg))
+        if unrelated:
+            run.notices.append(f"철도 연구와 관련이 없어 보이는 {unrelated}건은 뺐습니다.")
+        return out, lanes
+
+    async def _asked(self, lane: str, source: PeriodicalSourcePort, period: Period) -> SourceFind:
+        try:
+            async with asyncio.timeout(self.settings.find.seconds_per_source):
+                return await source.find(lane, period, self.settings.fields)
+        except TimeoutError:
+            reason = "timeout"
+        except Exception as e:  # 한 자료원의 잘못이 다른 자료원을 막지 않게
+            logger.warning("periodical.source source=%s kind=%s", source.id, type(e).__name__)
+            reason = "bad_answer"
+        return SourceFind(
+            asked=[source.id], failed=[SourceFailure(source=source.id, reason=reason)]
+        )
+
+    async def _summaries(
+        self, items: Sequence[FoundItem], spending: Spending
+    ) -> list[ItemSummary | None]:
+        """AI 요약 — 자료에 없는 말이 든 요약은 비운다."""
+        got = await self._writer.summarize(items, spending=spending)
+        if len(got) != len(items):
+            raise WriterFailed("요약을 받지 못했습니다.")
+        fields = {f.id for f in self.settings.fields}
+        limit = self.settings.text.sentence_chars * 2
+        return [
+            None
+            if said is None
+            else ItemSummary(
+                summary=texts.summary_or_blank(
+                    said.summary, item.title, item.outlet, item.text, limit
+                ),
+                field=said.field if said.field in fields else "",
+                related=said.related,
+            )
+            for item, said in zip(items, got, strict=True)
+        ]
+
+    def _lane_notices(self, lanes: Sequence[LaneResult]) -> list[str]:
+        labels = {s.id: s.label for s in self.settings.sources}
+        failed = dict.fromkeys(labels.get(f.source, f.source) for r in lanes for f in r.failed)
+        capped = dict.fromkeys(labels.get(s, s) for r in lanes for s in r.capped)
+        out = [f"{name}: 자료를 확인하지 못했습니다." for name in failed]
+        out += [f"{name}: 자료가 많아 앞의 것만 받았습니다." for name in capped]
+        if no_date := sum(r.no_date for r in lanes):
+            out.append(f"발행일을 다 알 수 없는 {no_date}건은 뺐습니다. 직접 넣을 수 있습니다.")
+        if over := sum(r.over for r in lanes):
+            out.append(f"갈래마다 두는 상한을 넘은 {over}건은 뺐습니다.")
+        return out
+
+    # ── 쓰기 ─────────────────────────────────────────────
+    async def _plan(self, owner: str, issue: Issue, _step: Step, run: _Run) -> str:
+        cfg = self.settings.monthly
+        run.note(message="이달의 핵심과 심층 주제를 고르고 있습니다.")
+        got = await self._writer.plan(
+            issue.period,
+            flow.picked(issue),
+            highlights=cfg.highlights,
+            topics=cfg.topics,
+            spending=run.spending,
+        )
+        plan = texts.usable_plan(got, self._ground(issue), self.settings)
+        if not plan.highlights or not plan.topics:
+            raise WriterFailed("쓸 수 있는 후보를 받지 못했습니다. 다시 눌러 주십시오.")
+        self._save(issue, owner, plan=plan)
+        return "핵심과 심층 주제의 후보를 만들었습니다."
+
+    async def _write(self, owner: str, issue: Issue, _step: Step, run: _Run) -> str:
+        items = flow.picked(issue)
+        run.note(message="고른 소식을 다시 읽고 있습니다.", total=len(items))
+        read = dict(
+            zip([i.id for i in items], await asyncio.gather(*map(self._read, items)), strict=True)
+        )
+        run.note(message="글을 쓰고 있습니다.", done=len(items))
+        got = await self._writer.write(
+            WriteRequest(
+                period=issue.period, items=items, texts=read, lead=issue.lead, plan=issue.plan
+            ),
+            spending=run.spending,
+        )
+        if got.kind != issue.kind:
+            raise WriterFailed(FAILED)
+        done, dropped = texts.checked(got, self._ground(issue, read), self.settings)
+        if dropped:
+            run.notices.append(f"출처로 확인되지 않은 글 {len(dropped)}곳을 뺐습니다.")
+            logger.info("periodical.dropped issue=%s n=%d", issue.id, len(dropped))
+        if not done.highlights and not done.news:
+            raise WriterFailed("출처로 확인되는 글을 받지 못했습니다. 다시 눌러 주십시오.")
+        content = self._placed(texts.trimmed(done, self.settings), issue)
+        saved = self._save(issue, owner, content=content)
+        run.notices += flow.advice(saved, self.settings)
+        return "글을 썼습니다."
+
+    async def _read(self, item: NewsItem) -> str:
+        source = self.sources.get(item.source)
+        if source is None:
+            return ""
+        try:
+            async with asyncio.timeout(self.settings.find.seconds_per_source):
+                return await source.read(item)
+        except Exception as e:  # 요약과 facts 만으로 쓴다
+            logger.warning("periodical.read source=%s kind=%s", source.id, type(e).__name__)
+            return ""
+
+    # ── 표지 ─────────────────────────────────────────────
+    async def _topics(self, owner: str, issue: Issue, _step: Step, run: _Run) -> str:
+        cfg = self.settings
+        run.note(message="표지 주제를 찾고 있습니다.")
+        got = await self._writer.topics(
+            issue.period,
+            flow.picked(issue),
+            n=cfg.cover.topics,
+            palettes=cfg.palettes,
+            spending=run.spending,
+        )
+        new = texts.usable_topics(got, self._ground(issue), cfg)
+        if not new:
+            raise WriterFailed("쓸 수 있는 주제를 받지 못했습니다. 다시 눌러 주십시오.")
+        old = issue.cover.topics
+        kept = [t for t in old if t.id == issue.cover.topic]
+        last = max((int(t.id[1:]) for t in old), default=0)
+        new = [t.model_copy(update={"id": f"t{last + n}"}) for n, t in enumerate(new, 1)]
+        self._save(issue, owner, cover=issue.cover.model_copy(update={"topics": [*kept, *new]}))
+        return f"표지 주제 후보 {len(new)}개를 만들었습니다."
+
+    async def _paint(self, owner: str, issue: Issue, _step: Step, run: _Run) -> str:
+        cfg = self.settings
+        if self._painter is None:
+            raise PainterFailed(PAINT_FAILED)
+        topic = next(t for t in issue.cover.topics if t.id == issue.cover.topic)
+        n = min(cfg.cover.per_round, flow.pictures_left(issue, cfg))
+        drawn = 0
+        for at in range(n):
+            run.note(message="표지 그림을 그리고 있습니다.", done=at, total=n)
+            try:
+                got = await self._painter.paint(self._brief(issue, topic))
+            except PainterFailed as e:
+                run.notices.append(str(e))
+                continue
+            sha = self.store.put_image(issue.id, got.data)
+            image = CoverImage(
+                sha=sha,
+                topic=topic.id,
+                width=got.width,
+                height=got.height,
+                cost_usd=got.cost_usd,
+                notices=list(got.notices),
+                created_at=self.clock(),
+            )
+            issue = self._save(issue, owner, cover=_with_image(issue.cover, image))
+            drawn += 1
+        if not drawn:
+            raise PainterFailed(PAINT_FAILED)
+        return f"표지 그림 {drawn}장을 그렸습니다."
+
+    def _brief(self, issue: Issue, topic: CoverTopic) -> CoverBrief:
+        items = {i.id: i for i in issue.items}
+        cfg = self.settings
+        own = cfg.weekly if issue.kind == "weekly" else cfg.monthly
+        return CoverBrief(
+            title=issue.cover.title or topic.title,
+            subtitle=issue.cover.subtitle or topic.subtitle,
+            reason=topic.reason,
+            summaries=[items[i].summary or items[i].title for i in topic.items if i in items],
+            palette=palette_of(cfg.palettes, issue.cover.palette, topic.palette, own.palette),
+            variant=issue.cover.drawn + 1,
+        )
+
+
+class _Held:
+    """`with` 로 잡은 호 — 나오면 놓는다."""
+
+    def __init__(self, claim: RunClaim):
+        self._claim = claim
+
+    def __enter__(self) -> None:
+        return None
+
+    def __exit__(self, *_: object) -> None:
+        self._claim.release()
+
+
+def _key(issue_id: str) -> str:
+    return f"periodical:{issue_id}"
+
+
+def _cost(issue: Issue, used: Spending) -> dict[str, Any]:
+    return {
+        "text_cost_usd": round(issue.text_cost_usd + used.spent_usd, 6),
+        "unpriced_calls": issue.unpriced_calls + used.unpriced,
+    }
+
+
+def _with_image(cover: Cover, image: CoverImage) -> Cover:
+    images = [i for i in cover.images if i.sha != image.sha] + [image]
+    return cover.model_copy(update={"images": images, "drawn": cover.drawn + 1})

@@ -82,7 +82,7 @@ LeadAgency·ManagerName(읽지 않음)·AgencyDetailProjectNumber. 어댑터 `ad
 doc_type `report`, raw.kind national_rnd_report). `rra sources check --source ntis_reports` ok(철도 궤도 202건).
 
 ## 5. 정기 보고서의 자료원 (ADR 0147)
-담당자가 [자료 찾기]를 누를 때만 부른다. 목록·간격·상한·이용 조건은 `config/periodicals.yaml sources`, 어댑터는
+담당자가 [자료 찾기]를 누르거나 예약된 때만 부른다. 목록·간격·상한·이용 조건은 `config/periodicals.yaml sources`, 어댑터는
 `adapters/sources/periodical/`, 조립은 `compose_ext/_periodical_sources.py`. 받은 글은 저장·캐시·로그에 남기지 않는다.
 
 | id | 부르는 곳 | 키 | 이용 조건(확인 2026-12-30) |

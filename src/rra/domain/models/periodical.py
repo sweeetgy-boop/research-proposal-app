@@ -128,9 +128,8 @@ class NewsItem(_Model):
 
     id: ItemId  # 이 호 안에서 바뀌지 않는 번호. 문장이 이것을 가리킨다
     origin: Literal["found", "entered"] = "found"
-    outside: bool = (
-        False  # 기간 안에 나왔다고 확인되지 않은 것 — 직접 넣은 것만. 마지막 쪽에 밝힌다
-    )
+    # 기간 안에 나왔다고 확인되지 않은 것 — 직접 넣은 것만. 마지막 쪽에 밝힌다
+    outside: bool = False
     why: str = Field(default="", max_length=100)  # 기간 밖인데 넣은 까닭(담당자가 적는다, 선택)
     source: Key | Literal[""] = ""  # 직접 넣은 것은 빈칸
     lane: Key
@@ -248,8 +247,18 @@ class PeriodicalJob(_Model):
     total: int = 0
     message: str = ""  # 화면에 그대로 보이는 말
     notices: list[str] = Field(default_factory=list, max_length=50)
+    cost_usd: float = 0  # 이 일에 든 글쓰기 비용
     started_at: str = ""
     updated_at: str = ""
+
+
+# ── 예약 실행 ────────────────────────────────────────────
+class ScheduledTry(_Model):
+    """예약 실행이 해 본 차례 하나 — 실패해도 같은 차례를 저절로 다시 하지 않는다."""
+
+    issue: IssueId
+    at: str = ""
+    result: Literal["running", "made", "existed", "no_items", "cost_cap", "failed"] = "running"
 
 
 # ── 호 ───────────────────────────────────────────────────
@@ -271,7 +280,7 @@ class Issue(_Model):
     lanes: list[LaneResult] = Field(default_factory=list, max_length=20)
     items: list[NewsItem] = Field(default_factory=list, max_length=2000)
     next_item: int = Field(default=1, ge=1)
-    picks: list[ItemId] = Field(default_factory=list, max_length=200)
+    picks: list[ItemId] = Field(default_factory=list, max_length=1000)
     lead: ItemId | Literal[""] = ""  # 핵심 기사로 고른 소식. 비우면 AI 가 고른다
     cover: Cover = Field(default_factory=Cover)
     content: Content | None = None
@@ -279,6 +288,9 @@ class Issue(_Model):
     made_from: list[MadeFrom] = Field(default_factory=list, max_length=6)
     weeks: list[WeekChoice] = Field(default_factory=list, max_length=6)  # 빠진 주
     plan: MonthPlan | None = None
+    # 글쓰기에 든 비용의 합. 단가를 모르는 호출은 세기만 한다
+    text_cost_usd: float = Field(default=0, ge=0)
+    unpriced_calls: int = Field(default=0, ge=0)
 
     @property
     def kind(self) -> IssueKind:

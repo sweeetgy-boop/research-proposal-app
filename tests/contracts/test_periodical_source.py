@@ -10,6 +10,8 @@ from __future__ import annotations
 import httpx
 import pytest
 
+from rra.adapters.fake.periodicals import FakeDownSource
+from rra.adapters.fake.periodicals import FakePeriodicalSource as FakeAppSource
 from rra.application.ports.periodical_source import PeriodicalSourcePort
 from rra.domain.models.periodical import FoundItem, NewsItem, SourceDate
 from tests.fakes_periodical_source import FakePeriodicalSource
@@ -85,3 +87,14 @@ async def test_reading_again(name):
     assert await source.read(item)
     assert await source.read(item.model_copy(update={"source": "someone_else"})) == ""
     assert await build(name, error=httpx.ConnectError("down")).read(item) == ""
+
+
+async def test_app_fakes_keep_the_contract():
+    """가짜 모드의 자료원 — 하나는 늘 찾고, 하나는 늘 연결되지 않는다."""
+    works, down = FakeAppSource(), FakeDownSource()
+    got = await works.find("news", WEEK, ())
+    assert isinstance(works, PeriodicalSourcePort) and got.asked == [works.id] and not got.failed
+    assert got.items and {(i.source, i.lane) for i in got.items} == {(works.id, "news")}
+    got = await down.find(down.lanes[0], WEEK, ())
+    assert isinstance(down, PeriodicalSourcePort) and got.items == []
+    assert [f.source for f in got.failed] == [down.id]
