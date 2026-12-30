@@ -5,7 +5,7 @@ import { UntrustedText } from "@/components/UntrustedText";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { type Block, type FigureBlock, imageUrl, type Paragraph, type ReportView, type TableBlock } from "./api";
-import { type Names, type Part, withNumbers } from "./model";
+import { type Names, type Part, referencesOf, withNumbers } from "./model";
 import type { Opened } from "./SourcePane";
 
 interface Shared {
@@ -161,16 +161,13 @@ function PartView({ part, ...shared }: { part: Part } & Shared) {
   if (part.id === "practical") return <Blocks blocks={r.practical} {...shared} />;
   if (part.id === "references") {
     // 번호와 차례는 서버가 준 목록(numbers)의 것 — 출처의 "[2, 4쪽]" 과 같은 번호다
-    const texts = new Map(r.references.map((x) => [x.id, x.text]));
     return (
       <ul className="space-y-1.5 text-sm">
-        {view.numbers
-          .filter((n) => texts.has(n.id))
-          .map((n) => (
-            <li key={n.id} className="break-words">
-              {n.number} <UntrustedText text={texts.get(n.id)} />
-            </li>
-          ))}
+        {referencesOf(view).map((n) => (
+          <li key={n.id} className="break-words">
+            {n.number} <UntrustedText text={n.text} />
+          </li>
+        ))}
       </ul>
     );
   }

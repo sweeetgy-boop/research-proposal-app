@@ -317,10 +317,14 @@ describe("한글 파일", () => {
 
 describe("공유받은 사람", () => {
   it("본문과 출처 글만 — 원문·자료·확인·쓰기가 없고 그 주소를 부르지 않는다 (axe 0)", async () => {
-    const { calls, container } = open(SHARED);
+    // 공유 응답의 참고문헌 id 는 저장된 번호가 아니라 차례다 — 본문의 목록과 이으면 글이 뒤바뀐다
+    const numbers = SHARED.numbers.map((n) => ("text" in n ? { ...n, id: n.id === "r2" ? "r1" : "r2" } : n));
+    const { calls, container } = open({ ...SHARED, numbers });
     await userEvent.selectOptions(await screen.findByLabelText("볼 곳"), "제1장 서론");
     expect(screen.getByText("[1, 4쪽]")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /원문/ })).toBeNull();
+    await userEvent.selectOptions(screen.getByLabelText("볼 곳"), "참고문헌");
+    expect(within(screen.getByTestId("report-part")).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["1. 먼저 책", "2. 나중 책"]);
     expect(screen.queryByRole("button", { name: /숫자 고르기|알림 먼저 보기/ })).toBeNull();
     for (const id of ["sources", "outline", "write", "checks"]) expect(screen.queryByTestId(`step-${id}`)).toBeNull();
     expect(calls.map((c) => c.url).filter((u) => u.startsWith(AT) && u !== AT)).toEqual([]);

@@ -66,8 +66,8 @@ const base: Omit<SharedView, "shared"> = {
     { id: "s2", number: "1.", heading: "1. 요약", caption: "", inline: "" },
     { id: "t1", number: "1-1", heading: "", caption: "<표 1-1> 막힘 건수", inline: "<표 1-1>" },
     { id: "f1", number: "1-1", heading: "", caption: "[그림 1-1] 추이", inline: "[그림 1-1]" },
-    { id: "r2", number: "1.", heading: "", caption: "", inline: "" },
-    { id: "r1", number: "2.", heading: "", caption: "", inline: "" },
+    { id: "r2", number: "1.", text: "먼저 책" },
+    { id: "r1", number: "2.", text: "나중 책" },
   ],
   notes: [
     { id: "p1", text: "[1, 4쪽]" },

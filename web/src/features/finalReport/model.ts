@@ -1,6 +1,6 @@
 /** 연구보고서 화면의 순수 함수 — 코드의 화면 이름과 목차를 옮기는 손놀림(보낼 꼴)뿐이다.
  *  번호·진행률·불일치·출처·목차의 규칙은 서버가 정한다(ADR 0137) — 여기서 셈하거나 판정하지 않는다. */
-import type { Block, Job, Missing, NumberRow, Outline, OwnView, Plan, PlanSection, Report, ReportView, Unit } from "./api";
+import type { Block, Job, Missing, NumberRow, Outline, OwnView, Plan, PlanSection, ReferenceRow, Report, ReportView, Unit } from "./api";
 
 export const KIND = "final_report";
 export const STAFF_ONLY = "사번 계정에서 쓸 수 있습니다.";
@@ -44,7 +44,9 @@ export function chapterState(id: string, saved: Report["chapters"][number]["stat
 
 // ── 서버가 준 번호 찾기 ─────────────────────────────────────
 export type Names = ReadonlyMap<string, NumberRow>;
-export const namesOf = (view: Pick<ReportView, "numbers">): Names => new Map(view.numbers.map((n) => [n.id, n]));
+export const namesOf = (view: Pick<ReportView, "numbers">): Names => new Map(view.numbers.flatMap((n) => ("text" in n ? [] : [[n.id, n] as const])));
+/** 참고문헌 — 번호도 차례도 서버의 것. 공유 응답의 id 는 저장된 번호와 달라 본문의 목록과 잇지 않는다 */
+export const referencesOf = (view: Pick<ReportView, "numbers">): ReferenceRow[] => view.numbers.filter((n) => "text" in n);
 
 const POINTER = /\{\{\s*(표|그림)\s*:\s*([a-z][a-z0-9_-]{0,39})\s*\}\}/g;
 /** 글 속의 표·그림 자리에 서버가 매긴 번호를 넣는다. 가리킨 것이 없어졌으면 번호를 지어내지 않는다 */
@@ -74,7 +76,7 @@ export function partsOf(view: ReportView, names: Names): Part[] {
     { id: "summary", title: "요약문" },
     ...r.chapters.map((c) => ({ id: c.id, title: names.get(c.id)?.heading || c.title })),
     ...(r.practical.length ? [{ id: "practical", title: "실용화 추진제안서" }] : []),
-    ...(r.references.length ? [{ id: "references", title: "참고문헌" }] : []),
+    ...(referencesOf(view).length ? [{ id: "references", title: "참고문헌" }] : []),
     ...r.appendices.map((a) => ({ id: a.id, title: names.get(a.id)?.heading || a.title })),
   ];
 }

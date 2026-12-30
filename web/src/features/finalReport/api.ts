@@ -50,6 +50,12 @@ export interface NumberRow {
   caption: string;
   inline: string;
 }
+/** 참고문헌 한 줄 — `numbers` 안에 번호 차례대로 들어 있다 */
+export interface ReferenceRow {
+  id: string;
+  number: string;
+  text: string;
+}
 export interface Labels {
   front: Record<string, string>;
   summary: Record<string, string>;
@@ -63,7 +69,7 @@ interface BaseView {
   updated_at: string;
   editable: boolean;
   report: Report;
-  numbers: NumberRow[];
+  numbers: (NumberRow | ReferenceRow)[];
   notes: { id: string; text: string }[];
   labels: Labels;
 }
