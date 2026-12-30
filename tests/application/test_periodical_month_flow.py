@@ -7,9 +7,10 @@ import pytest
 from rra.adapters.fake.periodicals import FakePeriodicalWriter
 from rra.application.ports.periodical_print import Printed
 from rra.application.services import periodical_fit as service
-from rra.application.services.periodical_desk import Step, _doubts
+from rra.application.services.periodical_desk import PeriodicalRejected, Step, _doubts
 from rra.domain.models.periodical import Overflow
 from rra.domain.models.periodical_content import DeepArticle, Sentence
+from rra.domain.rules import periodical_flow as flow
 from rra.domain.rules import periodical_layout as layout
 from rra.domain.rules import periodical_month as month
 from rra.domain.rules import periodical_month_parts as parts
@@ -198,3 +199,149 @@ async def test_room_left_after_cutting_is_filled_again():
     done, told = await service.fitted(full.issue(), measure)
     assert [len(s.cases) for s in done.content.deep.stages] == [2, 2, 2, 2]
     assert len(done.content.deep.body) == 3 and "심층 주제 글 1문장" in " ".join(told)
+
+
+# ── 모자란 묶음만 이어 쓰기 ───────────────────────────────
+class Counting(FakePeriodicalWriter):
+    """처음에는 뒤의 묶음을 쓰지 못한다. 무엇을 물었는지 센다."""
+
+    def __init__(self, *missing):
+        self.missing, self.asked = missing, []
+
+    async def write(self, request, *, spending):
+        self.asked.append(list(request.parts))
+        spending.add(0.3)
+        got = await super().write(request, spending=spending)
+        have = [p for p in request.parts or parts.PARTS if p not in self.missing]
+        self.missing = ()
+        return parts.only(got, have) if got.kind == "monthly" else got
+
+
+async def test_writing_on_fills_only_what_is_missing_and_counts_its_cost():
+    writer = Counting(parts.NEWS, parts.IDEAS)
+    d = T.desk(writer=writer)
+    i = await gathered(d)
+    await d.do(T.OWNER, i.id, Step("plan"))
+    i = d.get(i.id)
+    i = d.choose_plan(
+        T.OWNER, i.id, base_version=i.version, picks=i.plan.picks, topic=i.plan.topics[0].id
+    )
+    await d.do(T.OWNER, i.id, Step("write"))
+    first = d.get(i.id)
+    assert parts.to_write(first.content, first.plan) == [parts.NEWS, parts.IDEAS]
+    # 그사이 사람이 고친 글도 그대로 남는다
+    mine = first.content.model_copy(deep=True)
+    mine.flow.lead[0].text = "가상 노선의 이야기가 이어진 달이다."
+    now = d.edit(T.OWNER, i.id, base_version=first.version, content=mine)
+    job = await d.do(T.OWNER, i.id, Step("write", fill=True))
+    assert job.status == "done", job.message
+    after = d.get(i.id)
+    assert writer.asked == [[], [parts.NEWS, parts.IDEAS]]
+    assert after.content.news and after.content.proposals and after.content.hand_edited
+    assert after.content.flow == now.content.flow and after.content.deep == now.content.deep
+    assert after.text_cost_usd == pytest.approx(first.text_cost_usd + 0.3, abs=0.02)
+    with pytest.raises(PeriodicalRejected) as no:
+        d.start(T.OWNER, i.id, Step("write", fill=True))
+    assert no.value.code == "nothing_left"
+
+
+async def test_nothing_new_leaves_the_month_as_it_was():
+    writer = Counting(parts.NEWS)
+    d = T.desk(writer=writer)
+    i = await gathered(d)
+    await d.do(T.OWNER, i.id, Step("plan"))
+    i = d.get(i.id)
+    d.choose_plan(
+        T.OWNER, i.id, base_version=i.version, picks=i.plan.picks, topic=i.plan.topics[0].id
+    )
+    await d.do(T.OWNER, i.id, Step("write"))
+    before, writer.missing = d.get(i.id), (parts.NEWS,)
+    job = await d.do(T.OWNER, i.id, Step("write", fill=True))
+    assert job.status == "failed" and d.get(i.id).content == before.content
+
+
+async def test_the_deep_pages_of_another_topic_stop_the_fixing_until_they_are_written():
+    d = T.desk(writer=(writer := Counting()))
+    i = await T.ready(d, "monthly")
+    other = next(t for t in i.plan.topics if t.id != i.plan.topic)
+    i = d.choose_plan(T.OWNER, i.id, base_version=i.version, picks=i.plan.picks, topic=other.id)
+    assert ("other_topic", "deep.title") in {(p.code, p.slot) for p in flow.text_problems(i)}
+    mine = i.content.model_copy(deep=True)
+    mine.insights[0].text = "가상 노선의 차례를 살펴볼 만하다."
+    i = d.edit(T.OWNER, i.id, base_version=i.version, content=mine)
+    with pytest.raises(PeriodicalRejected) as no:
+        d.start(T.OWNER, i.id, Step("write", fill=True))
+    assert no.value.code == "hand_written"
+    await d.do(T.OWNER, i.id, Step("write", fill=True, replace=True))
+    after = d.get(i.id)
+    assert writer.asked[-1] == [parts.STAGES, parts.FIGURES]
+    assert after.content.deep.about == other.title
+    assert after.content.insights == i.content.insights  # 다른 쪽에서 고친 글은 남는다
+    assert "other_topic" not in {p.code for p in flow.text_problems(after)}
+
+
+# ── 재료로 쓴 주간호가 바뀌면 ─────────────────────────────
+async def test_a_week_that_changed_after_it_was_gathered_is_told_until_it_is_settled():
+    d = T.desk()
+    week = await fixed_week(d)
+    i = await gathered(d, "skip")
+    assert d.changed_weeks(i) == {}
+    week = d.reopen(T.OWNER, week.id, base_version=week.version)
+    assert "다시 고치는 중" in d.changed_weeks(i)[week.id]
+    assert any("바뀌었습니다" in t and "1판" in t for t in d.advice(i))
+    i = d.keep_weeks(T.OWNER, i.id, base_version=i.version, issues=[week.id])
+    assert d.changed_weeks(i) == {} and i.made_from[0].edition == 1
+    with pytest.raises(PeriodicalRejected):
+        d.keep_weeks(T.OWNER, i.id, base_version=i.version, issues=[week.id])
+    # 그대로 두기로 한 뒤에 또 바뀌면 다시 알린다
+    await d.fix(T.OWNER, week.id, base_version=week.version)
+    assert "새 판(2판)" in d.changed_weeks(i)[week.id]
+    await d.do(T.OWNER, i.id, Step("find"))
+    i = d.get(i.id)
+    assert d.changed_weeks(i) == {} and i.made_from[0].edition == 2
+
+
+# ── 쪽에 맞추느라 내린 글 ─────────────────────────────────
+async def test_what_came_down_is_kept_and_put_back_by_hand():
+    d = T.desk()
+    i = await T.ready(d, "monthly")
+    whole = i.model_copy(update={"content": full.content(), "items": full.items(18)})
+
+    async def measure(issue):
+        over = len(issue.content.insights) > 1
+        return Printed(b"", (Overflow(slot="page.7"),) if over else ())
+
+    done, told = await service.fitted(whole, measure)
+    assert done.lowered and "[고치기]" in told[0]
+    base = {"content": done.content, "lowered": done.lowered, "items": whole.items}
+    i = d._save(i, T.OWNER, **base, picks=[x.id for x in whole.items])
+    piece = next(x for x in i.lowered if x.slot == "insights")
+    after = d.put_back(T.OWNER, i.id, piece.id, base_version=i.version)
+    assert len(after.content.insights) == len(i.content.insights) + 1
+    assert piece.id not in {x.id for x in after.lowered}
+    with pytest.raises(PeriodicalRejected):
+        d.put_back(T.OWNER, i.id, piece.id, base_version=after.version)
+
+
+# ── 시사점도 담당자가 확인한다 ────────────────────────────
+async def test_the_findings_need_a_check_or_a_hand():
+    d = T.desk()
+    i = await T.ready(d, "monthly")
+    i = d.confirm(T.OWNER, i.id, "insights", base_version=i.version, checked=False)
+    waiting = [(p.code, p.slot) for p in flow.text_problems(i)]
+    assert waiting == [("unchecked", "insights")]
+    mine = i.content.model_copy(deep=True)
+    mine.flow.lead[0].text = "가상 노선의 이야기가 이어진 달이다."
+    i = d.edit(T.OWNER, i.id, base_version=i.version, content=mine)
+    assert not i.content.insights_checked  # 다른 글을 고친 것은 확인이 아니다
+    mine = i.content.model_copy(deep=True)
+    mine.insights[0].text = "가상 노선의 차례를 살펴볼 만하다."
+    i = d.edit(T.OWNER, i.id, base_version=i.version, content=mine)
+    assert i.content.insights_checked and flow.text_problems(i) == []
+
+
+async def test_a_month_never_compared_says_so():
+    d = T.desk()
+    i = await T.ready(d, "monthly")
+    assert flow.NOT_COMPARED in d.advice(i)
+    assert flow.NOT_COMPARED not in d.advice(await T.ready(d, "weekly"))

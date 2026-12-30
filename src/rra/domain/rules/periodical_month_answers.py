@@ -24,6 +24,11 @@ from rra.domain.rules import periodical_answers as answers
 from rra.domain.rules.periodical_answers import Items
 
 
+def _only(s: Sentence, own: Items) -> Sentence:
+    """그 핵심의 바탕 소식이 아닌 출처를 뺀다 — 하나도 남지 않으면 검사가 그 글을 버린다."""
+    return s.model_copy(update={"sources": [i for i in s.sources if i in own]})
+
+
 def highlights(value: Any, chosen: Sequence[Suggestion], items: Items) -> dict[str, Highlight]:
     """고른 핵심의 id → 한 줄. 그 핵심의 바탕 소식만 가리킬 수 있다."""
     known = {s.id: {i: items[i] for i in s.items if i in items} for s in chosen}
@@ -31,7 +36,9 @@ def highlights(value: Any, chosen: Sequence[Suggestion], items: Items) -> dict[s
     for row in answers.rows(value):
         pick = answers.text(row.get("pick"), 10)
         if pick in known and pick not in out and (got := answers.highlights([row], known[pick])):
-            out[pick] = got[0].model_copy(update={"id": pick})
+            row, own = got[0], known[pick]
+            title, body = _only(row.title, own), [_only(s, own) for s in row.body]
+            out[pick] = row.model_copy(update={"id": pick, "title": title, "body": body})
     return out
 
 

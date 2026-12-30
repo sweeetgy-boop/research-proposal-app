@@ -28,6 +28,12 @@ WAITING = (
 )
 
 
+CHANGED = (
+    "재료로 쓴 주간호 {week}({edition}판)가 그 뒤 바뀌었습니다: {what}. [주간호 모으기]에서 다시 "
+    "모으거나 그대로 두기를 골라 주십시오."
+)
+
+
 def week_ids(period: Period) -> dict[str, Period]:
     """이 달에 드는 주간호의 번호 → 그 주."""
     return {periods.issue_id(w): w for w in periods.weeks_of(period)}
@@ -70,6 +76,41 @@ def waiting(issue: Issue) -> list[Period]:
 def waiting_text(issue: Issue) -> str:
     names = _names(issue, {w.start for w in waiting(issue)})
     return WAITING.format(names=names) if names else ""
+
+
+def state_of(week: Issue | None) -> str:
+    """주간호의 지금 — 그대로 두기로 한 뒤에 또 바뀌었는지 견준다."""
+    return "gone" if week is None else f"{week.published}:{week.status}"
+
+
+def changed(issue: Issue, now: Mapping[str, Issue | None]) -> dict[str, str]:
+    """재료로 모은 뒤에 달라진 주간호 → 무엇이 달라졌는가. 그대로 두기로 한 것은 뺀다. `now` 는
+    지금의 주간호(읽을 수 없거나 없으면 None)."""
+    out = {}
+    for m in issue.made_from:
+        week = now.get(m.issue)
+        if m.kept and m.kept == state_of(week):
+            continue
+        if week is None:
+            out[m.issue] = "지금은 읽을 수 없습니다"
+        elif week.published != m.edition:
+            out[m.issue] = f"새 판({week.published}판)이 나왔습니다"
+        elif week.status != "fixed":
+            out[m.issue] = "다시 고치는 중입니다"
+    return out
+
+
+def changed_text(issue: Issue, found: Mapping[str, str]) -> list[str]:
+    weeks = week_ids(issue.period)
+    return [
+        CHANGED.format(
+            week=periods.label(weeks[m.issue]) if m.issue in weeks else m.issue,
+            edition=m.edition,
+            what=found[m.issue],
+        )
+        for m in issue.made_from
+        if m.issue in found
+    ]
 
 
 def collect(

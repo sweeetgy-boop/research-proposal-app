@@ -20,6 +20,7 @@ from rra.domain.models.periodical_content import (
     NoteBlock,
     Sentence,
     Stage,
+    StageCase,
 )
 from rra.domain.models.periodical_diagram import BeforeAfter
 from rra.domain.rules import periodical_layout as layout
@@ -49,6 +50,16 @@ def _pages(overflows: Iterable[Overflow]) -> set[int]:
     }
 
 
+def _cut(rows: Sequence[Sentence]) -> list[Sentence] | None:
+    """마지막 AI 문장을 뺀 것. 하나뿐이거나 모두 사람이 쓴 글이면 None — 사람 글은 덜지 않는다."""
+    at = next((n for n in reversed(range(len(rows))) if rows[n].by == "ai"), None)
+    return None if at is None or len(rows) < 2 else [s for n, s in enumerate(rows) if n != at]
+
+
+def _by_ai(*rows: Sentence) -> bool:
+    return all(s.by == "ai" for s in rows)
+
+
 def lighter(content: MonthlyContent, overflows: Iterable[Overflow]) -> MonthlyContent | None:
     """넘친 쪽마다 한 걸음 덜어 낸 내용. 덜 것이 없으면 None."""
     overflows = list(overflows)
@@ -62,7 +73,7 @@ def lighter(content: MonthlyContent, overflows: Iterable[Overflow]) -> MonthlyCo
     if 4 in pages:
         deep = _less_front(deep, slots)
     if 5 in pages:
-        deep = _less_back(deep)
+        deep = _less_back(deep, content.hand_edited)
     if deep is not content.deep:
         update["deep"] = deep
     if 6 in pages:
@@ -76,12 +87,13 @@ def lighter(content: MonthlyContent, overflows: Iterable[Overflow]) -> MonthlyCo
 
 def _less_flow(flow: MonthFlow, slots: set[str]) -> MonthFlow | None:
     """줄이 가장 많은 주의 뒤 줄 하나 — 넘쳤다고 한 주가 먼저, 중요한 줄은 나중에."""
-    rows = [w for w in flow.weeks if len(w.lines) > 1]
+    rows = [w for w in flow.weeks if len(w.lines) > 1 and any(_by_ai(x.text) for x in w.lines)]
     if not rows:
-        return flow.model_copy(update={"lead": flow.lead[:-1]}) if len(flow.lead) > 1 else None
+        lead = _cut(flow.lead)
+        return flow.model_copy(update={"lead": lead}) if lead else None
     week = max(rows, key=lambda w: (f"flow.{w.start.isoformat()}" in slots, len(w.lines)))
-    plain = [n for n, x in enumerate(week.lines) if not x.strong]
-    gone = plain[-1] if plain else len(week.lines) - 1
+    mine = [n for n, x in enumerate(week.lines) if _by_ai(x.text)]
+    gone = max(mine, key=lambda n: (not week.lines[n].strong, n))
     lines = [x for n, x in enumerate(week.lines) if n != gone]
     done = week.model_copy(update={"lines": lines})
     return flow.model_copy(update={"weeks": [done if w is week else w for w in flow.weeks]})
@@ -94,37 +106,38 @@ def _shorter(body: Sequence[Sentence]) -> int:
 def _less_front(deep: DeepArticle, slots: set[str]) -> DeepArticle:
     """첫 글이 견본보다 길면 그 뒤 문장, 다음이 사례가 많은 상자, 다시 글. 제목이나 글만 넘쳤으면
     글이 먼저다."""
-    full = [s for s in deep.stages if len(s.cases) > 1]
+    full = [s for s in deep.stages if len(s.cases) > 1 and _cut([c.text for c in s.cases])]
+    shorter = _cut(deep.body)
     boxed = "page.4" in slots or any(s.startswith("deep.stages.") for s in slots)
-    if full and boxed and not (len(deep.body) > 1 and _shorter(deep.body) > LEAD_CHARS):
+    if full and boxed and not (shorter and _shorter(deep.body) > LEAD_CHARS):
 
         def weight(s: Stage) -> tuple[int, int]:
             """넘친 상자가 아니라 사례가 많은 상자 — 아래 상자는 위 상자가 길어서 밀려난다."""
             return len(s.cases), _shorter([c.text for c in s.cases])
 
         most = max(full, key=weight)
-        less = most.model_copy(update={"cases": most.cases[:-1]})
+        last = [c for c in most.cases if _by_ai(c.text)][-1]
+        less = most.model_copy(update={"cases": [c for c in most.cases if c is not last]})
         return deep.model_copy(update={"stages": [less if s is most else s for s in deep.stages]})
-    if len(deep.body) > 1:
-        return deep.model_copy(update={"body": deep.body[:-1]})
-    return deep
+    return deep.model_copy(update={"body": shorter}) if shorter else deep
 
 
-def _less_back(deep: DeepArticle) -> DeepArticle:
-    """짧은 글의 뒤 문장, 다음이 밝은 바탕의 둘째 도해, 마지막이 한계를 말하지 않는 짧은 글."""
-    blocks = [n for n in (deep.dark, *deep.notes) if len(n.body) > 1]
+def _less_back(deep: DeepArticle, by_hand: bool) -> DeepArticle:
+    """짧은 글의 뒤 문장, 다음이 밝은 바탕의 둘째 도해, 마지막이 한계를 말하지 않는 짧은 글.
+    도해에는 누가 고쳤는지가 없어 사람이 손댄 호(`by_hand`)에서는 내리지 않는다."""
+    blocks = [n for n in (deep.dark, *deep.notes) if _cut(n.body)]
     if blocks:
         most = max(blocks, key=lambda n: (not n.limit, _shorter(n.body)))
-        less = most.model_copy(update={"body": most.body[:-1]})
+        less = most.model_copy(update={"body": _cut(most.body)})
         notes = [less if n is most else n for n in deep.notes]
         return deep.model_copy(
             update={"dark": less if deep.dark is most else deep.dark, "notes": notes}
         )
     light = [d for d in deep.diagrams if not isinstance(d, BeforeAfter)]
-    if len(light) > 1:
+    if len(light) > 1 and not by_hand:
         left = [d for d in deep.diagrams if d is not light[-1]]
         return deep.model_copy(update={"diagrams": left})
-    plain: list[NoteBlock] = [n for n in deep.notes if not n.limit]
+    plain: list[NoteBlock] = [n for n in deep.notes if not n.limit and _by_ai(n.title, *n.body)]
     if len(deep.notes) > 1 and plain:
         return deep.model_copy(update={"notes": [n for n in deep.notes if n is not plain[-1]]})
     return deep
@@ -132,17 +145,18 @@ def _less_back(deep: DeepArticle) -> DeepArticle:
 
 def _less_news(content: MonthlyContent) -> dict[str, object]:
     """가장 긴 소식의 뒤 문장 하나 — 모두 한 문장이면 소식 하나를 내린다."""
-    long = [r for r in content.news if len(r.body) > 1]
+    long = [r for r in content.news if _cut(r.body)]
     if not long:
         return _without_one(content, content.news)
     most = max(long, key=lambda r: _shorter(r.body))
-    less = most.model_copy(update={"body": most.body[:-1]})
+    less = most.model_copy(update={"body": _cut(most.body)})
     return {"news": [less if r is most else r for r in content.news]}
 
 
 def _without_one(content: MonthlyContent, rows: Sequence[NewsRow]) -> dict[str, object]:
     """`rows` 가운데 하나를 내린다 — 건수가 많은 분야의 뒤에서부터, 핵심에 오른 소식은 나중에.
     분야의 마지막 하나는 다른 분야도 모두 하나일 때만."""
+    rows = [r for r in rows if _by_ai(r.title, *r.body)]
     if len(content.news) < 2 or not rows:
         return {}
     named = _named(content.model_copy(update={"news": []}))
@@ -168,14 +182,15 @@ def _numbered(rows: Iterable[NewsRow]) -> list[NewsRow]:
 
 def _less_ideas(content: MonthlyContent) -> dict[str, object]:
     """시사점의 셋째 문장, 근거의 뒤 문장, 시사점, 마지막이 제안 하나 — 제안은 되도록 다 남긴다."""
-    long = [p for p in content.proposals if len(p.basis) > 1]
-    if long and len(content.insights) < 3:
+    long = [p for p in content.proposals if _cut(p.basis)]
+    insights = _cut(content.insights)
+    if long and not (insights and len(content.insights) > 2):
         most = max(long, key=lambda p: _shorter(p.basis))
-        less = most.model_copy(update={"basis": most.basis[:-1]})
+        less = most.model_copy(update={"basis": _cut(most.basis)})
         return {"proposals": [less if p is most else p for p in content.proposals]}
-    if len(content.insights) > 1:
-        return {"insights": content.insights[:-1]}
-    if len(content.proposals) > 1:
+    if insights:
+        return {"insights": insights}
+    if len(content.proposals) > 1 and not content.hand_edited:  # 제목·할 일은 누가 썼는지 모른다
         return {"proposals": content.proposals[:-1]}
     return {}
 
@@ -189,7 +204,7 @@ def _less_sources(content: MonthlyContent) -> dict[str, object]:
     for week in sorted(content.flow.weeks, key=lambda w: -len(w.lines)):
         for line in reversed(week.lines):
             alone = any(times[i] == 1 for i in line.text.sources)
-            if len(week.lines) > 1 and alone and not line.strong:
+            if len(week.lines) > 1 and alone and not line.strong and _by_ai(line.text):
                 left = week.model_copy(update={"lines": [x for x in week.lines if x is not line]})
                 weeks = [left if w is week else w for w in content.flow.weeks]
                 return {"flow": content.flow.model_copy(update={"weeks": weeks})}
@@ -274,6 +289,20 @@ def same(a: NewsRow, b: NewsRow) -> bool:
     return a.title == b.title and a.field == b.field
 
 
+def _next[T](before: Sequence[T], after: Sequence[T]) -> list[T]:
+    """`before` 에서 빠진 첫째 것을 제자리에 넣은 `after`."""
+    out, at, added = [], 0, False
+    for x in before:
+        if at < len(after) and after[at] == x:
+            at += 1
+        elif added:
+            continue
+        else:
+            added = True
+        out.append(x)
+    return out
+
+
 def _back[T](before: Sequence[T], after: Sequence[T], one: T) -> list[T]:
     """`one` 을 처음의 자리에."""
     return [x for x in before if x is one or any(x == y for y in after)]
@@ -291,11 +320,11 @@ def offers(before: MonthlyContent, after: MonthlyContent) -> Iterator[Offer]:
         one = p.model_copy(update={"basis": p.basis[:1]})
         yield Offer(7, p.id, lambda c, one=one: _more(c, proposals=[*c.proposals, one]))
     if (n := len(after.insights)) < len(before.insights):
-        most = before.insights[: n + 1]
+        most = _next(before.insights, after.insights)
         yield Offer(7, f"insights{n}", lambda c: _more(c, insights=most))
     for n, p in enumerate(after.proposals):
         if (k := len(p.basis)) < len(whole := before.proposals[n].basis):
-            longer = p.model_copy(update={"basis": whole[: k + 1]})
+            longer = p.model_copy(update={"basis": _next(whole, p.basis)})
             yield Offer(7, f"{p.id}.{k}", lambda c, n=n, x=longer: _with(c, "proposals", n, x))
 
 
@@ -335,15 +364,16 @@ def _deep_offers(before: DeepArticle, after: DeepArticle) -> Iterator[Offer]:
         if len(b.cases) < len(a.cases)
     ]
     for k, n in sorted(short):  # 사례가 적은 상자부터
+        cases = _next(before.stages[n].cases, after.stages[n].cases)
 
-        def put(c: MonthlyContent, n: int = n, k: int = k) -> MonthlyContent:
+        def put(c: MonthlyContent, n: int = n, cases: list[StageCase] = cases) -> MonthlyContent:
             stages = list(c.deep.stages)
-            stages[n] = stages[n].model_copy(update={"cases": before.stages[n].cases[: k + 1]})
+            stages[n] = stages[n].model_copy(update={"cases": cases})
             return deep(c, stages=stages)
 
         yield Offer(4, f"s{n}.{k}", put)
     if (k := len(after.body)) < len(before.body):
-        longer_body = before.body[: k + 1]
+        longer_body = _next(before.body, after.body)
         yield Offer(4, f"body{k}", lambda c: deep(c, body=longer_body))
     for note in before.notes:
         if all(x.id != note.id for x in after.notes):
@@ -359,7 +389,7 @@ def _deep_offers(before: DeepArticle, after: DeepArticle) -> Iterator[Offer]:
     olds = {x.id: x for x in (before.dark, *before.notes)}
     for note in (after.dark, *after.notes):
         if (k := len(note.body)) < len(olds[note.id].body):
-            longer = note.model_copy(update={"body": olds[note.id].body[: k + 1]})
+            longer = note.model_copy(update={"body": _next(olds[note.id].body, note.body)})
 
             def more(c: MonthlyContent, x: NoteBlock = longer) -> MonthlyContent:
                 dark = x if c.deep.dark.id == x.id else c.deep.dark
@@ -386,8 +416,11 @@ def _news_offers(before: Sequence[NewsRow], after: Sequence[NewsRow]) -> Iterato
         if now is None or (k := len(now.body)) >= len(old.body):
             continue
 
-        def longer(c: MonthlyContent, old: NewsRow = old, k: int = k) -> MonthlyContent:
-            body = old.body[: k + 1]
+        body = _next(old.body, now.body)
+
+        def longer(
+            c: MonthlyContent, old: NewsRow = old, body: list[Sentence] = body
+        ) -> MonthlyContent:
             return _more(c, news=[x.model_copy(update={"body": body}) if same(old, x) else x
                                   for x in c.news])  # fmt: skip
 

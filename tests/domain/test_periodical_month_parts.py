@@ -6,12 +6,16 @@ import pytest
 
 from rra.domain.models.periodical import MonthPlan, Overflow, SourceDate, Suggestion
 from rra.domain.models.periodical_content import MonthlyContent, NoteBlock, Sentence
+from rra.domain.models.periodical_diagram import Bar, Bars, Measure
+from rra.domain.rules import periodical_flow as flow
 from rra.domain.rules import periodical_layout as layout
 from rra.domain.rules import periodical_month_answers as answers
 from rra.domain.rules import periodical_month_fit as fit
 from rra.domain.rules import periodical_month_parts as parts
 from rra.domain.rules import periodical_plans, periodical_relations, periodical_spans
-from tests.periodical_ai import MONTH, item
+from rra.domain.rules import periodical_text as texts
+from tests import periodical_full_month as full
+from tests.periodical_ai import CFG, MONTH, item
 from tests.periodical_sample import month
 
 
@@ -102,7 +106,11 @@ def test_the_two_deep_pages_are_never_mixed():
     assert done.deep == old.deep and kept == [parts.STAGES, parts.FIGURES] and not empty
     bare = old.deep.model_copy(update={"diagrams": [], "notes": [], "dark": NoteBlock(id="dark")})
     done, kept, empty = parts.filled(old.model_copy(update={"deep": bare}), old)
-    assert done.deep == bare and (kept, empty) == ([], [parts.FIGURES])
+    assert done.deep == old.deep and kept == [parts.STAGES, parts.FIGURES] and not empty
+    # 주제가 바뀌었으면 옛 뒤쪽을 붙이지 않는다 — 비워 두고 이어 쓴다
+    other = bare.model_copy(update={"about": "다른 주제"})
+    done, kept, empty = parts.filled(old.model_copy(update={"deep": other}), old)
+    assert done.deep == other and (kept, empty) == ([], [parts.FIGURES])
 
 
 # ── 답 읽기 ──────────────────────────────────────────────
@@ -174,6 +182,12 @@ def test_a_limit_is_kept_to_the_end():
     while less := fit.lighter(content, over("page.5")):
         content = less
     assert [n.id for n in content.deep.notes] == ["a1"]
+    # 한계를 말하는 글이 맨 뒤에 있어도 앞의 것이 내려간다
+    notes = [NoteBlock(id="a2", body=long[:1]), NoteBlock(id="a1", body=long[:1], limit=True)]
+    content = whole.model_copy(update={"deep": whole.deep.model_copy(update={"notes": notes})})
+    while less := fit.lighter(content, over("page.5")):
+        content = less
+    assert [n.id for n in content.deep.notes] == ["a1"]
 
 
 # ── 주간과 같은 규칙이 월간의 글도 본다 ───────────────────────
@@ -193,6 +207,33 @@ def test_the_weekly_checks_read_the_monthly_pages_too():
     assert ("한 달의 흐름", line.text.text) in periodical_plans.missing(whole, read)
     assert ("심층 주제", "250건", "2011~2014년") in periodical_spans.missing(whole, read)
     assert [w for w, _ in periodical_relations.unattributed(whole, read)] == ["심층 주제"]
+    # 흐름표의 줄, 시사점, 과제 제안의 근거에서도 집계 기간이 빠지면 안다
+    bare = [Sentence(text="고장은 모두 250건이다.", sources=["n1"])]
+    whole = month(4, insights=bare)
+    whole.flow.weeks[0].lines[0].text = Sentence(text="고장 250건 집계", sources=["n1"])
+    whole.proposals[0].basis = bare
+    where = {at for at, *_ in periodical_spans.missing(whole, read)}
+    assert where == {"한 달의 흐름", "시사점", "과제 제안"}
+
+
+def test_only_what_is_missing_is_written_and_the_rest_stays():
+    plan, old = chosen("d1", "h1"), month(4)
+    old.deep.about = "지어낸 d1"
+    assert parts.to_write(old, plan) == [] and parts.to_write(None, plan) == []
+    bare = old.model_copy(update={"news": [], "deep": old.deep.model_copy(update={
+        "diagrams": [], "notes": [], "dark": NoteBlock(id="dark")})})  # fmt: skip
+    assert parts.to_write(bare, plan) == [parts.FIGURES, parts.NEWS]
+    new = parts.only(month(5), parts.to_write(bare, plan))
+    done = parts.joined(bare, new, parts.to_write(bare, plan))
+    assert done.news == new.news and done.deep.diagrams == new.deep.diagrams
+    assert done.deep.stages == bare.deep.stages and done.deep.about == "지어낸 d1"
+    assert done.flow == bare.flow and done.highlights == bare.highlights
+    # 이번에도 받지 못한 것은 그대로 둔다
+    assert parts.joined(bare, MonthlyContent(), [parts.NEWS, parts.STAGES]) == bare
+    # 주제가 바뀌면 심층 두 쪽을 함께 새로 쓴다. 무엇으로 썼는지 모르는 옛 글은 묻지 않는다
+    assert parts.to_write(old, chosen("d2")) == [parts.STAGES, parts.FIGURES]
+    old.deep.about = ""
+    assert parts.to_write(old, chosen("d2")) == []
 
 
 def test_topics_with_numbers_to_put_side_by_side_come_first():
@@ -200,3 +241,51 @@ def test_topics_with_numbers_to_put_side_by_side_come_first():
     items = {f"n{n}": item(n, text) for n, text in enumerate(said, 1)}
     plan = MonthPlan(topics=[pick("d1", "n1"), pick("d2", "n3"), pick("d3", "n2")])
     assert [t.id for t in parts.numbers_first(plan, items).topics] == ["d3", "d2", "d1"]
+
+
+# ── 확정 전 점검에서 알리는 것 ────────────────────────────
+def told(content, count=18):
+    return " ".join(flow.advice(full.issue(content, count=count), CFG))
+
+
+def test_what_is_wrong_with_a_month_is_told_before_it_is_fixed():
+    whole = full.content()
+    clean = told(whole)
+    assert not any(t in clean for t in ("막대가 그려지지", "과제 제안이", "요약과 거의 같은"))
+    bars = whole.deep.diagrams[0]
+    bars.bars[0].measure = Measure(value="3", unit="곳")
+    assert "막대가 그려지지 않습니다" in told(whole)
+    whole.proposals = [
+        whole.proposals[0].model_copy(update={"id": f"p{n}"}) for n in range(1, 5)
+    ]
+    assert "3건보다 많은 4건" in told(whole)
+    issue = full.issue(whole)
+    issue.items[0].summary = whole.deep.body[0].text
+    said = " ".join(flow.advice(issue, CFG))
+    assert "저장된 요약과 거의 같은 글" in said and "심층 주제" in said
+
+
+def test_a_field_used_only_in_the_deep_pages_is_not_called_empty():
+    whole = full.content()
+    rows = [r for r in whole.news if r.field != whole.deep.field]
+    whole.news = rows
+    issue = full.issue(whole)
+    label = next(f.label for f in CFG.fields if f.id == whole.deep.field)
+    notes = " ".join(layout.sheet(issue, CFG).notes)
+    assert label not in notes
+
+
+def test_bars_that_cannot_be_drawn_are_never_kept_from_an_answer():
+    def kept(text, *rows):
+        base = texts.ground([item(1, text)], CFG, {"n1": text})
+        made = Bars(title="가상 문과 창", sources=["n1"], bars=[
+            Bar(label=n, measure=Measure(value=v, unit=u)) for n, v, u in rows])  # fmt: skip
+        return texts.ai_diagram(made, base, CFG) is not None
+
+    assert kept("가상 문은 20%, 가상 창은 30%이다.", ("문", "20", "%"), ("창", "30", "%"))
+    more = "가상 문은 20명 이상, 가상 창은 30명 이상이다."
+    assert not kept(more, ("문", "20", "명 이상"), ("창", "30", "명 이상"))
+    # 만·억이 다르게 붙어도 바탕 단위가 같으면 견준다
+    large = "가상 부지는 50만㎡, 가상 광장은 5,000㎡이다."
+    assert kept(large, ("부지", "50만", "㎡"), ("광장", "5,000", "㎡"))
+    assert kept(large, ("부지", "50", "만㎡"), ("광장", "5,000", "㎡"))

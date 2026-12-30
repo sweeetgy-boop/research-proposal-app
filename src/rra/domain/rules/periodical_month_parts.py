@@ -7,12 +7,12 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 
 from rra.domain.models.periodical import MonthPlan, NewsItem, Period, Suggestion
 from rra.domain.models.periodical_content import MonthlyContent, NoteBlock
 from rra.domain.rules import periodical_period as periods
-from rra.domain.rules.periodical_values import showable
+from rra.domain.rules.periodical_values import amount, showable
 
 GLANCE, FLOW, STAGES, FIGURES, NEWS, IDEAS = PARTS = (
     "이달의 핵심",
@@ -22,6 +22,15 @@ GLANCE, FLOW, STAGES, FIGURES, NEWS, IDEAS = PARTS = (
     "분야별 소식",
     "시사점과 과제 제안",
 )
+
+
+# 심층 두 쪽이 아닌 묶음의 칸
+_OWN: dict[str, tuple[str, ...]] = {
+    GLANCE: ("highlights", "accent"),
+    FLOW: ("flow",),
+    NEWS: ("news",),
+    IDEAS: ("insights", "insights_checked", "proposals"),
+}
 
 
 # ── 핵심과 심층 주제 ─────────────────────────────────────
@@ -129,10 +138,10 @@ def within_sources(
 
 def _side_by_side(item: NewsItem) -> int:
     """단위가 같은 수가 가장 많이 몇 개인가 — 막대로 견줄 것이 있는지의 어림."""
-    units: dict[str, set[str]] = {}
+    units: dict[str, set[float]] = {}
     for f in item.facts:
-        if f.measure.unit and showable(f.measure):
-            units.setdefault(f.measure.unit, set()).add(f.measure.value)
+        if showable(f.measure) and (got := amount(f.measure)):
+            units.setdefault(got[1], set()).add(got[0])
     return max(map(len, units.values()), default=0)
 
 
@@ -159,6 +168,45 @@ def best_notes(notes: Sequence[NoteBlock], most: int) -> list[NoteBlock]:
 
 
 # ── 비어 버린 묶음 ────────────────────────────────────────
+def other_topic(content: MonthlyContent, plan: MonthPlan | None) -> bool:
+    """심층 글이 지금 고른 주제의 것이 아닌가. 무엇으로 썼는지 적히지 않은 옛 글은 모른다."""
+    topic = chosen_topic(plan) if plan else None
+    return bool(topic and content.deep.about and content.deep.about != topic.title)
+
+
+def to_write(content: object, plan: MonthPlan | None) -> list[str]:
+    """이어 쓸 묶음 — 글이 없는 것과, 주제가 바뀐 심층 두 쪽."""
+    if not isinstance(content, MonthlyContent):
+        return []
+    have, changed = written(content), other_topic(content, plan)
+    again = {p for p in (STAGES, FIGURES) if changed or not have[STAGES]}
+    return [p for p in PARTS if not have[p] or p in again]
+
+
+def only(content: MonthlyContent, names: Collection[str]) -> MonthlyContent:
+    """그 묶음의 글만 남긴다."""
+    return _taken(MonthlyContent(), content, names)
+
+
+def _taken(old: MonthlyContent, new: MonthlyContent, names: Collection[str]) -> MonthlyContent:
+    """`old` 에 `new` 의 묶음을 넣는다. 심층의 앞쪽을 바꾸면 뒤쪽도 함께 바뀐다."""
+    update: dict[str, object] = {
+        n: getattr(new, n) for part, own in _OWN.items() if part in names for n in own
+    }
+    if STAGES in names:
+        update["deep"] = new.deep
+    elif FIGURES in names:
+        back = {n: getattr(new.deep, n) for n in ("diagrams", "dark", "notes")}
+        update["deep"] = old.deep.model_copy(update=back)
+    return old.model_copy(update=update)
+
+
+def joined(old: MonthlyContent, new: MonthlyContent, asked: Collection[str]) -> MonthlyContent:
+    """이미 쓴 글은 그대로 두고, 이어 쓴 묶음 가운데 받은 것만 넣는다."""
+    have = written(new)
+    return _taken(old, new, [p for p in asked if have[p]])
+
+
 def written(content: MonthlyContent) -> dict[str, bool]:
     """묶음마다 글이 있는가."""
     deep = content.deep
@@ -178,7 +226,7 @@ def unwritten(content: object) -> str:
         return ""
     have = written(content)
     empty = ", ".join(p for p in PARTS if not have[p])
-    return f"글이 없는 묶음: {empty}. [글과 도해 다시 쓰기]를 눌러 주십시오." if empty else ""
+    return f"글이 없는 묶음: {empty}. [모자란 묶음만 이어 쓰기]를 눌러 주십시오." if empty else ""
 
 
 def filled(new: MonthlyContent, old: object) -> tuple[MonthlyContent, list[str], list[str]]:
@@ -188,22 +236,12 @@ def filled(new: MonthlyContent, old: object) -> tuple[MonthlyContent, list[str],
     before = written(old) if isinstance(old, MonthlyContent) else {}
     if not (empty and any(before.values())):
         return new, [], empty
-    update: dict[str, object] = {}
-    kept = []
-    if STAGES in empty and before[STAGES]:
-        update["deep"] = old.deep
+    kept = [p for p in _OWN if p in empty and before[p]]
+    whole = before[STAGES] and before[FIGURES] and old.deep.about == new.deep.about
+    if before[STAGES] and (STAGES in empty or (FIGURES in empty and whole)):
         kept += [p for p in (STAGES, FIGURES) if before[p]]
-    for part, names in (
-        (GLANCE, ("highlights", "accent")),
-        (FLOW, ("flow",)),
-        (NEWS, ("news",)),
-        (IDEAS, ("insights", "proposals")),
-    ):
-        if part in empty and before[part]:
-            update |= {n: getattr(old, n) for n in names}
-            kept.append(part)
+    done = _taken(new, old, kept)
     if kept:
-        update["hand_edited"] = old.hand_edited
-    done = new.model_copy(update=update)
+        done = done.model_copy(update={"hand_edited": old.hand_edited})
     now = written(done)
     return done, [p for p in PARTS if p in kept], [p for p in PARTS if not now[p]]

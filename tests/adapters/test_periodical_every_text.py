@@ -24,6 +24,7 @@ from tests.adapters.test_periodical_printer import chromium
 from tests.periodical_sample import FONTS, PAGES, content, month, month_sheet, picture, said, sheet
 
 NOT_PRINTED = {
+    "about": "심층 글을 쓸 때 고른 주제 — 견주기용",
     "id": "칸의 이름", "kind": "종류", "item": "내부 번호", "sources": "내부 번호",
     "by": "사람·AI 표시 — 저장용", "bold": "text 안의 구절", "lane": "설정의 id",
     "field": "설정의 id", "accent": "칸의 이름", "url": "링크 주소", "issue": "재료가 된 호의 id",

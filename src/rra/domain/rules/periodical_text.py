@@ -29,6 +29,7 @@ from rra.domain.models.periodical_content import (
     BigFigure,
     Content,
     DayLine,
+    MonthlyContent,
     NoteBlock,
     ProjectProposal,
     Sentence,
@@ -36,6 +37,7 @@ from rra.domain.models.periodical_content import (
     WeeklyContent,
 )
 from rra.domain.models.periodical_diagram import (
+    Bars,
     BeforeAfter,
     Diagram,
     Flow,
@@ -48,6 +50,7 @@ from rra.domain.rules import invented_claims as claims
 from rra.domain.rules import periodical_layout as layout
 from rra.domain.rules.foreign_script import has_foreign_script
 from rra.domain.rules.llm_output import clean_sentence
+from rra.domain.rules.periodical_drawing import drawable
 from rra.domain.rules.periodical_names import boasts, people
 from rra.domain.rules.periodical_numbers import (
     lost_conditions,
@@ -325,9 +328,11 @@ def _fits(
         )
     if not spec.min_parts <= count <= spec.max_parts or not all(labels):
         return False
-    # 막대는 단위가 같고 수여야 길이를 견줄 수 있다
-    return d.kind != "bars" or (
-        len({v.unit for v in values}) == 1 and all(bar_size(v) is not None for v in values)
+    # 막대는 바탕 단위가 같고 수여야 길이를 견줄 수 있다
+    return (
+        not isinstance(d, Bars)
+        or drawable(d)
+        or (len({v.unit for v in values}) == 1 and all(bar_size(v) is not None for v in values))
     )
 
 
@@ -357,6 +362,8 @@ def ai_diagram(d: Diagram | None, base: Ground, cfg: PeriodicalSettings) -> Diag
             kept = [p.model_copy(update={"note": ""}) if bad(p.note) else p for p in parts]
             d = d.model_copy(update={key: kept})
     if diagram_problem(d, base, cfg, "") is not None:
+        return None
+    if isinstance(d, Bars) and not drawable(d):  # 틀만 남는 도해
         return None
     read = d.model_copy(update={"condition": _named(d.condition, base)})
     return None if any(bad(t) for t in diagram_texts(read)) else d
@@ -599,6 +606,7 @@ def checked(
                 "notes": [n for n in deep.notes if n.title.text or n.body],
             }
         )
+        update["insights_checked"] = False
     return done.model_copy(update={**update, "hand_edited": False}), dropped
 
 
@@ -660,9 +668,27 @@ def edited(
     )
     if problems:
         raise TextRejected(problems)
+    if isinstance(done, MonthlyContent):
+        done = _month_marks(done, current)
     before_it = _bare(current) if current is not None else _bare(type(done)())
     touched = _bare(done) != before_it or bool(current and current.hand_edited)
     return done.model_copy(update={"hand_edited": touched})
+
+
+_MARKS = ("by", "checked", "hand_edited", "insights_checked", "about")
+
+
+def _month_marks(done: MonthlyContent, current: Content | None) -> MonthlyContent:
+    """월간에서 서버가 적는 표시 — 시사점은 사람이 고쳐 쓰면 확인한 것이고, 심층 글을 쓴 주제는
+    고칠 수 없다."""
+    old = current if isinstance(current, MonthlyContent) else MonthlyContent()
+
+    def said(c: MonthlyContent) -> list[tuple[str, tuple[str, ...]]]:
+        return [(s.text, tuple(s.sources)) for s in c.insights]
+
+    checked = bool(done.insights) and (old.insights_checked or said(done) != said(old))
+    deep = done.deep.model_copy(update={"about": old.deep.about})
+    return done.model_copy(update={"insights_checked": checked, "deep": deep})
 
 
 def _bare(content: Content) -> object:
@@ -670,7 +696,7 @@ def _bare(content: Content) -> object:
 
     def strip(x: object) -> object:
         if isinstance(x, dict):
-            return {k: strip(v) for k, v in x.items() if k not in ("by", "checked", "hand_edited")}
+            return {k: strip(v) for k, v in x.items() if k not in _MARKS}
         return [strip(v) for v in x] if isinstance(x, list) else x
 
     return strip(content.model_dump(mode="json"))

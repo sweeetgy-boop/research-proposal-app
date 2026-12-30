@@ -7,7 +7,6 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Literal
@@ -21,6 +20,7 @@ from rra.domain.models.periodical_diagram import (
     PrincipleRow,
     Side,
 )
+from rra.domain.rules.periodical_values import amount
 
 WIDTH = 1040.0
 # 색 묶음의 이름 — 작은 글에는 `_text` 를 쓴다. ground 는 그림이 놓인 바탕
@@ -330,28 +330,32 @@ def _flow(pen: _Pen, d: Flow) -> float:
 
 # ── 막대 ──────────────────────────────────────────────────
 _LABEL_ROOM, _BAR_LEFT, _BAR_ROOM, _BAR = 330.0, 354.0, 600.0, 54.0
-# 쉼표는 세 자리마다일 때만 — "1,5" 를 15 로 읽지 않는다
-_NUMBER = re.compile(r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?")
 
 
-def _amount(value: str) -> float | None:
-    """막대로 그릴 수 있는 수. 범위·음수·글이 섞인 값은 그리지 않는다."""
-    return float(value.replace(",", "")) if _NUMBER.fullmatch(value.strip()) else None
+def _lengths(d: Bars) -> list[float] | None:
+    """막대마다의 크기. 바탕 단위가 다르거나 한 수가 아닌 값이 섞이면 견줄 수 없다 — None."""
+    amounts = [amount(b.measure) for b in d.bars]
+    if None in amounts or len({unit for _, unit in amounts}) != 1:
+        return None
+    return [n for n, _ in amounts]
+
+
+def drawable(d: Bars) -> bool:
+    """막대가 그려지는가 — 아니면 값의 글만 남아 틀이 빈다."""
+    return any(_lengths(d) or ())
 
 
 def _bars(pen: _Pen, d: Bars) -> float:
-    amounts = [_amount(b.measure.value) for b in d.bars]
-    # 단위가 다르거나 수가 아닌 값이 섞이면 길이를 견줄 수 없다 — 값의 글만 적는다
-    fair = len({b.measure.unit for b in d.bars}) == 1 and None not in amounts
-    most = max((a for a in amounts if a), default=0.0)
+    amounts = _lengths(d) or [0.0] * len(d.bars)  # 견줄 수 없으면 값의 글만 적는다
+    most = max(amounts, default=0.0)
     texts = [_value_text(b.measure.value, b.measure.unit) for b in d.bars]
     longest = max((pen.width_of(t, 28, 700, False) for t in texts), default=0.0)
     # 브라우저가 잰 글 폭은 글꼴 표의 것보다 조금 넓다 — 여유가 없으면 1~2px 넘친다
     room = max(min(_BAR_ROOM, WIDTH - _BAR_LEFT - 14 - 1.05 * longest), 200.0)
     y = 0.0
-    for bar, amount, text in zip(d.bars, amounts, texts, strict=True):
+    for bar, size, text in zip(d.bars, amounts, texts, strict=True):
         label = pen.lines(bar.label, _LABEL_ROOM, 25, 700)
-        long = room * (amount or 0) / most if fair and most else 0.0
+        long = room * size / most if most else 0.0
         at = _BAR_LEFT + (long + 14 if long else 0)
         value = pen.lines(text, WIDTH - at, 28, 700)
         note = pen.lines(bar.note, _LABEL_ROOM, 18, 400)

@@ -1,4 +1,4 @@
-/** 만든 파일 — 고치지 않는다. `npm run gen:periodicals` (scripts/periodical_schema.py) · 명세 30a17cff4a6b5846 */
+/** 만든 파일 — 고치지 않는다. `npm run gen:periodicals` (scripts/periodical_schema.py) · 명세 7dd0e01fa89cb41b */
 export type paths = Record<string, never>;
 export type webhooks = Record<string, never>;
 export interface components {
@@ -137,6 +137,8 @@ export interface components {
             text?: components["schemas"]["Sentence"];
         };
         DeepArticle: {
+            /** @default  */
+            about?: string;
             body?: components["schemas"]["Sentence"][];
             dark?: components["schemas"]["NoteBlock"];
             diagrams?: (components["schemas"]["BeforeAfter"] | components["schemas"]["Flow"] | components["schemas"]["Principle"] | components["schemas"]["Bars"])[];
@@ -232,6 +234,8 @@ export interface components {
             hand_edited?: boolean;
             highlights?: components["schemas"]["Highlight"][];
             insights?: components["schemas"]["Sentence"][];
+            /** @default false */
+            insights_checked?: boolean;
             /**
              * @default monthly
              * @constant

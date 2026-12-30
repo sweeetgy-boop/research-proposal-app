@@ -592,6 +592,7 @@ source_modules = ["rra.domain.models.periodical", "rra.domain.models.periodical_
                   "rra.domain.rules.periodical_flow", "rra.domain.rules.periodical_items",
                   "rra.domain.rules.periodical_layout", "rra.domain.rules.periodical_month",
                   "rra.domain.rules.periodical_month_fit",
+                  "rra.domain.rules.periodical_lowered",
                   "rra.domain.rules.periodical_month_parts",
                   "rra.domain.rules.periodical_polish",
                   "rra.domain.rules.periodical_names", "rra.domain.rules.periodical_numbers",

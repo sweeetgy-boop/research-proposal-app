@@ -14,7 +14,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useAiCall } from "@/lib/useAiCall";
 import { Ask } from "@/features/finalReport/Ask";
 import { Act, BUSY } from "./Act";
-import { codeOf, problemText, useDropItem, useEnter, useJobAction, useWeeks, type About, type Entry, type MakeIssue, type Week } from "./api";
+import { codeOf, problemText, useDropItem, useKeepWeeks, useEnter, useJobAction, useWeeks, type About, type Entry, type MakeIssue, type Week } from "./api";
 import { ItemText } from "./Items";
 import type { StepProps } from "./Maker";
 import { keptOf, useKeep } from "./kept";
@@ -192,6 +192,35 @@ function Entered({ issue, about, busy }: { issue: MakeIssue; about: About; busy:
   );
 }
 
+/** 재료로 쓴 뒤에 바뀐 주간호 — 다시 모으거나, 그때의 판 그대로 두기를 고른다 */
+function ChangedWeeks({ issue, busy }: { issue: MakeIssue; busy: boolean }) {
+  const keep = useKeepWeeks(issue.id);
+  const nameOf = (id: string) => issue.weeks.find((w) => w.issue === id)?.label ?? id;
+  const rows = issue.made_from.filter((m) => m.changed || m.kept);
+  if (!rows.length) return null;
+  return (
+    <Card className="space-y-2 p-4">
+      <h3 className="font-bold">모은 뒤에 바뀐 주간호</h3>
+      <p className="text-sm text-muted-foreground">바뀐 내용을 쓰려면 아래 [다시 찾기]로 다시 모으고 글을 새로 쓰십시오. 그대로 두면 모을 때의 판으로 남습니다.</p>
+      <ul className="divide-y" aria-label="바뀐 주간호">
+        {rows.map((m) => (
+          <li key={m.issue} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+            <span>
+              {nameOf(m.issue)} — {m.edition}판으로 모음. {m.changed ? `${m.changed}.` : "그대로 두기로 했습니다."}
+            </span>
+            {m.changed && (
+              <Button size="sm" variant="outline" aria-label={`그대로 두기 — ${nameOf(m.issue)}`} disabled={busy || keep.isPending} onClick={() => keep.mutate({ base_version: issue.version, issues: [m.issue] })}>
+                그대로 두기
+              </Button>
+            )}
+          </li>
+        ))}
+      </ul>
+      <Refused error={keep.error} />
+    </Card>
+  );
+}
+
 export function FindStep(props: StepProps) {
   const { issue, about, busy, goTo } = props;
   const find = useJobAction(issue.id);
@@ -203,6 +232,7 @@ export function FindStep(props: StepProps) {
   return (
     <div className="space-y-4">
       {monthly && <Weeks issue={issue} busy={busy} />}
+      {monthly && <ChangedWeeks issue={issue} busy={busy} />}
       <Card className="space-y-3 p-4">
         <h3 className="font-bold">{monthly ? "소식 모으기" : "이 주의 소식 찾기"}</h3>
         <div className="flex flex-wrap items-center gap-2">

@@ -14,7 +14,7 @@ from datetime import date
 from typing import Protocol, runtime_checkable
 
 from rra.domain.models.periodical import CoverTopic, FoundItem, MonthPlan, NewsItem, Period
-from rra.domain.models.periodical_content import Content
+from rra.domain.models.periodical_content import Content, MonthlyContent
 from rra.domain.models.periodical_settings import Palette
 
 
@@ -64,7 +64,9 @@ class WriteRequest:
     texts: Mapping[str, str] = field(default_factory=dict, repr=False)  # 소식 id → 다시 읽은 글
     lead: str = ""  # 핵심 기사로 고른 소식. 비면 고른다
     plan: MonthPlan | None = None  # 월간 — 고른 핵심과 심층 주제
-    today: date | None = None  # 쓰는 날 — 이 날 뒤의 일은 아직 일어나지 않았다
+    parts: Sequence[str] = ()  # 월간 — 이 묶음(`rules/periodical_month_parts`)만. 비면 모두
+    have: MonthlyContent | None = None  # 월간 — 이어 쓸 때 이미 있는 글. 고치지 않는다
+    written_on: date | None = None  # 쓰는 날 — 이 날 뒤의 일은 아직 일어나지 않았다
     # 일부를 쓰지 못했을 때 화면에 보일 말 — 쓴 데까지는 돌려준다
     tell: Callable[[str], None] = field(default=lambda _said: None, repr=False)
 

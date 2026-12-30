@@ -260,6 +260,7 @@ test("월간 한 벌 — 빠진 주를 정하고 핵심과 심층 주제를 골�
   await cover(page, false);
   await step(page, /고치기/);
   await confirmAll(page, "과제 제안 1");
+  await confirmAll(page, "시사점");
   await clean(page);
   await shot(page, "09-월간-고치기", false);
   await publish(page);

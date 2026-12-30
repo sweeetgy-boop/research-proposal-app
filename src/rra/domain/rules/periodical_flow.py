@@ -9,15 +9,18 @@ from typing import Literal
 
 from rra.domain.models.periodical import DEFAULT_COVER, Cover, Issue, NewsItem, Overflow, Problem
 from rra.domain.models.periodical_content import Content, MonthlyContent, WeeklyContent
+from rra.domain.models.periodical_diagram import Bars
 from rra.domain.models.periodical_settings import PeriodicalSettings
 from rra.domain.models.periodical_sheet import PeriodicalSheet
 from rra.domain.models.principal import Principal
 from rra.domain.rules import periodical_choice as choice
 from rra.domain.rules import periodical_compare as compare
+from rra.domain.rules import periodical_drawing as drawing
 from rra.domain.rules import periodical_items as found_items
 from rra.domain.rules import periodical_layout as layout
 from rra.domain.rules import periodical_month as month
 from rra.domain.rules import periodical_month_parts as month_parts
+from rra.domain.rules import periodical_polish as polish
 from rra.domain.rules import periodical_relations as relations
 from rra.domain.rules import periodical_text as texts
 from rra.domain.rules.periodical_names import people
@@ -35,6 +38,16 @@ NOT_FIXED = "아직 확정하지 않은 호입니다."
 NO_PICKS = "먼저 소식을 골라 주십시오."
 UNKNOWN_PICK = "이 호에 없는 소식입니다. 화면을 새로 고쳐 주십시오."
 NO_TOPIC = "먼저 표지 주제를 골라 주십시오."
+OTHER_TOPIC = (
+    "심층 글이 고른 주제와 다릅니다. [모자란 묶음만 이어 쓰기]로 심층 주제를 새로 쓰거나 전에 쓴 "
+    "주제를 다시 골라 주십시오."
+)
+NOT_COMPARED = "원문과 견주지 않았습니다. 수와 까닭이 자료와 맞는지 직접 확인해 주십시오."
+COPIED = "저장된 요약과 거의 같은 글이 있습니다. 월간의 말로 다시 써 주십시오: {where}"
+NOT_BARS = (
+    "{at}: 단위가 다르거나 한 수로 볼 수 없는 값이 있어 막대가 그려지지 않습니다. 값을 맞추거나 "
+    "다른 꼴의 도해로 바꿔 주십시오."
+)
 NO_PICTURES_LEFT = (
     "이 호에서 그릴 수 있는 {max}장을 모두 그렸습니다. 그린 그림이나 기본 표지를 골라 주십시오."
 )
@@ -173,6 +186,8 @@ def text_problems(issue: Issue) -> list[Problem]:
         for slot, note in layout.notes_of(deep):
             if slot != "deep.dark" or note.title.text or note.body:
                 out.need(slot, note.title.text and note.body)
+        if month_parts.other_topic(content, issue.plan):
+            out.add("other_topic", "deep.title", OTHER_TOPIC)
         for p in content.proposals:
             out.need(f"proposals.{p.id}", p.title and p.basis and p.work and p.use)
     for row in content.news:
@@ -276,6 +291,10 @@ def thin(content: Content, cfg: PeriodicalSettings) -> list[str]:
             out.append("시사점이 없습니다.")
         if not content.proposals:
             out.append("과제 제안이 없습니다.")
+        if (n := len(content.proposals)) > cfg.monthly.proposals:
+            out.append(
+                f"과제 제안이 {cfg.monthly.proposals}건보다 많은 {n}건입니다. 줄여 주십시오."
+            )
         if not content.flow.lead:
             empty.append("한 달의 흐름의 첫 글")
         empty += [f"{s.name}의 설명" for s in deep.stages if s.name and not s.note]
@@ -320,6 +339,14 @@ def advice(issue: Issue, cfg: PeriodicalSettings) -> list[str]:
     if isinstance(content, MonthlyContent) and content.deep.title.text:
         if not any(note.limit for _, note in layout.notes_of(content.deep)):
             out.append(cfg.wording.no_limits)
+        if copied := polish.copied(content, picked(issue), cfg.monthly.copied_ratio):
+            where = ", ".join(dict.fromkeys(names.get(slot, "그 밖의 글") for slot in copied))
+            out.append(COPIED.format(where=where))
+    out += [
+        NOT_BARS.format(at=names[slot])
+        for slot, d in layout.diagrams_of(content)
+        if isinstance(d, Bars) and not drawing.drawable(d)
+    ]
     bare = [i for i in picked(issue) if not i.summary]
     if bare:
         out.append(f"요약하지 못한 소식 {len(bare)}건은 제목만 보고 씁니다.")
@@ -416,5 +443,7 @@ def confirmed(issue: Issue, slot: str, checked: bool) -> Content | None:
     if isinstance(content, WeeklyContent):
         lead = content.lead.model_copy(update={"meaning": done})
         return content.model_copy(update={"lead": lead})
+    if slot == "insights":
+        return content.model_copy(update={"insights_checked": checked})
     rows = [done if p.id == found.id else p for p in content.proposals]
     return content.model_copy(update={"proposals": rows})

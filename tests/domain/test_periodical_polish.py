@@ -107,3 +107,20 @@ def test_the_sources_stay_under_the_limit_with_every_week_and_field():
     assert len(kept) == 20 and {"n1", "n2", "n3"} <= {i.id for i in kept}
     assert {i.field for i in kept} == set(full.FIELDS)
     assert parts.within_sources(rows[:20], full.PERIOD, [], [], 2, 20) == rows[:20]
+
+
+def test_a_summary_pasted_as_it_is_is_told():
+    whole = full.content()
+    items = full.items(18)
+    text = "가상 기관이 지어낸 설비 여덟 대를 새로 달고 석 달 동안 살펴보았다."
+    items[0].summary = f"{text} 짧은 글이다."
+    row = whole.highlights[0]
+
+    def where(body):
+        row.body = [Sentence(text=body, sources=[items[0].id])]
+        return polish.copied(whole, items, 0.9)
+
+    assert where(text) == [f"highlights.{row.id}"]
+    assert where(text.replace("새로 달고", "새로달고").replace("살펴보았다", "살펴봤다"))
+    assert not where("가상 기관은 새 설비가 석 달 동안 잘 도는지 보았다고 밝혔다.")
+    assert not where("짧은 글이다.")  # 짧은 말은 우연히 같을 수 있다

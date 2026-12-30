@@ -523,6 +523,7 @@ def test_every_change_by_a_person_is_remembered(make):
     assert not texts.person_wrote(texts.edited(now, now, BASE, CFG))
     raw = now.model_dump(mode="json")
     fixed = {"kind", "id", "type", "lane", "item", "start", "end", "issue", "by", "value", "unit"}
+    fixed.add("about")  # 서버가 적는다
     free = [p for p, text in places(raw) if p[-1] not in fixed and "sources" not in p]
     assert len(free) > 8
     for path in free:

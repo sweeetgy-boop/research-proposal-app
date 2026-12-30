@@ -42,6 +42,39 @@ def showable(m: Measure) -> bool:
     return not (m.value == "1" and unit in _ONE_OF)  # "1개" 는 알려 주는 것이 없다
 
 
+# ── 막대로 견줄 수 있는 크기 ─────────────────────────────
+# 쉼표는 세 자리마다일 때만 — "1,5" 를 15 로 읽지 않는다
+_NUMBER = r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"
+_TERM = re.compile(rf"({_NUMBER})\s?([십백천]?)([만억조]?)\s*")
+_TIMES = {"": 1, "십": 10, "백": 100, "천": 1000, "만": 10**4, "억": 10**8, "조": 10**12}
+_LOOSE = re.compile(
+    r"이상|이하|미만|초과|최대|최소|안팎|내외|가량|정도|^약|^여(?=\s|[명건개곳]$)|[~∼～±]"
+)
+
+
+def amount(m: Measure) -> tuple[float, str] | None:
+    """(크기, 바탕 단위) — "3.4만"·"2조 5,000억", 단위 칸의 "만㎡"·"억원" 까지 읽는다. 범위·음수·
+    "약"·"이상" 처럼 한 수로 볼 수 없는 값은 None."""
+    value, said = m.value.strip(), f"{m.value.strip()} {m.unit.strip()}"
+    total = part = 0.0  # part: 아직 만·억·조를 만나지 않은 자리("3천5백만" 의 3천5백)
+    at, large, small = 0, float("inf"), float("inf")
+    while term := _TERM.match(said, at):
+        if _TIMES[term[2]] >= small:  # "3 500" 은 한 수가 아니다
+            return None
+        small = _TIMES[term[2]]
+        part += float(term[1].replace(",", "")) * small
+        if term[3]:
+            if _TIMES[term[3]] >= large:  # "5억 3조"
+                return None
+            large, small = _TIMES[term[3]], float("inf")
+            total, part = total + part * large, 0.0
+        at = term.end()
+    unit = said[at:].strip()
+    if not at or at < len(value) or _LOOSE.search(unit):
+        return None
+    return total + part, unit
+
+
 # ── 일본 자료의 수와 보도자료의 줄인 연도를 우리말 꼴로 ──────
 # 영문 날짜·단위는 `periodical_numbers.canonical` 이 읽는다. 뜻이 꼭 같은 것만 바꾼다
 _SHORT_MONTH = re.compile(

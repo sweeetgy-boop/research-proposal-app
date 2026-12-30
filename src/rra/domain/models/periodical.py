@@ -17,7 +17,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from rra.domain.models.periodical_content import Content
+from rra.domain.models.periodical_content import Content, Lowered
 from rra.domain.models.periodical_diagram import ItemId, Measure
 
 IssueKind = Literal["weekly", "monthly"]
@@ -214,6 +214,7 @@ class MadeFrom(_Model):
     issue: IssueId
     number: int | None = None
     edition: int = Field(ge=1)
+    kept: str = Field(default="", max_length=60)  # 바뀐 것을 알고도 그대로 두기로 한 때의 상태
 
 
 class WeekChoice(_Model):
@@ -329,6 +330,7 @@ class Issue(_Model):
     made_from: list[MadeFrom] = Field(default_factory=list, max_length=6)
     weeks: list[WeekChoice] = Field(default_factory=list, max_length=6)  # 빠진 주
     plan: MonthPlan | None = None
+    lowered: list[Lowered] = Field(default_factory=list, max_length=200)
     # 글쓰기에 든 비용의 합. 단가를 모르는 호출은 세기만 한다
     text_cost_usd: float = Field(default=0, ge=0)
     unpriced_calls: int = Field(default=0, ge=0)

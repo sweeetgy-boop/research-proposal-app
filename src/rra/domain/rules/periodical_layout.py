@@ -26,6 +26,7 @@ from rra.domain.rules import periodical_period as periods
 from rra.domain.rules.periodical_colors import palette_of
 
 NO_NUMBER = "호수 미정"
+INSIGHTS = "시사점"
 LEAD_PAGE = {"weekly": 3, "monthly": 4}
 NEWS_PAGE = {"weekly": 4, "monthly": 6}
 _HANGUL = re.compile("[가-힣]")
@@ -99,13 +100,27 @@ def notes_of(deep: DeepArticle) -> list[tuple[str, NoteBlock]]:
     return [("deep.dark", deep.dark), *((f"deep.notes.{n.id}", n) for n in deep.notes)]
 
 
+def diagrams_of(content: Content | None) -> list[tuple[str, Diagram]]:
+    if content is None:
+        return []
+    if isinstance(content, WeeklyContent):
+        return [("lead.diagram", content.lead.diagram)] if content.lead.diagram else []
+    return [(f"deep.diagram{n}", d) for n, d in enumerate(content.deep.diagrams, 1)]
+
+
 def proposals_of(content: Content | None) -> list[tuple[str, AiProposal | ProjectProposal]]:
     """AI 제안 — (자리, 제안)."""
     if content is None:
         return []
     if isinstance(content, WeeklyContent):
         return [("lead.meaning", content.lead.meaning)]
-    return [(f"proposals.{p.id}", p) for p in content.proposals]
+    insights = AiProposal(
+        id="insights",
+        heading=INSIGHTS,
+        sentences=content.insights[:10],
+        checked=content.insights_checked,
+    )
+    return [("insights", insights), *((f"proposals.{p.id}", p) for p in content.proposals)]
 
 
 def proposal_text(p: AiProposal | ProjectProposal) -> str:
@@ -150,7 +165,7 @@ def slots(content: Content) -> dict[str, str]:
             out[f"deep.diagram{n}"] = f"심층 주제 도해 {n}"
         for n, (slot, _) in enumerate(notes_of(deep)):
             out[slot] = f"심층 주제 짧은 글 {n}" if n else "심층 주제 어두운 상자"
-        out["insights"] = "시사점"
+        out["insights"] = INSIGHTS
         for n, p in enumerate(content.proposals, 1):
             out[f"proposals.{p.id}"] = f"과제 제안 {n}"
         pages = 8
@@ -230,7 +245,9 @@ def reading_notes(issue: Issue, numbers: Mapping[str, int], cfg: PeriodicalSetti
         have = {items[i].lane for i in numbers}
         asked = {r.lane for r in issue.lanes if _reached(r)}
         lanes = [x for x in cfg.lanes if x.id not in have]
-        fields = {r.field for r in content.news} if isinstance(content, MonthlyContent) else set()
+        fields = {items[i].field for i in numbers}
+        if isinstance(content, MonthlyContent):
+            fields |= {r.field for r in content.news} | {content.deep.field}
         for text, names in (
             (words.not_searched, [x.label for x in lanes if x.id not in asked]),
             (words.empty_lanes, [x.label for x in lanes if x.id in asked]),

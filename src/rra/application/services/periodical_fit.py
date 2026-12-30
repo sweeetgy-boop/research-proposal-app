@@ -9,6 +9,7 @@ from rra.domain.models.periodical import Issue, Overflow
 from rra.domain.models.periodical_content import MonthlyContent
 from rra.domain.rules import periodical_fit as fit
 from rra.domain.rules import periodical_month_fit as month_fit
+from rra.domain.rules.periodical_lowered import pieces
 
 MAX_ROUNDS = 12
 MONTH_ROUNDS = 40  # 여덟 쪽 — 한 번에 넘친 쪽마다 하나씩 던다
@@ -69,8 +70,10 @@ async def _month(
     except PrintFailed:
         notices.append(NOT_MEASURED)
     if down := month_fit.lowered(before, issue.content):
-        notices.append(f"쪽에 넘쳐 내린 글이 있습니다: {', '.join(down)}. 다시 넣을 수 있습니다.")
-    return issue, notices
+        notices.append(
+            f"쪽에 넘쳐 내린 글이 있습니다: {', '.join(down)}. [고치기]에서 다시 넣을 수 있습니다."
+        )
+    return issue.model_copy(update={"lowered": pieces(before, issue.content)}), notices
 
 
 async def _refilled(

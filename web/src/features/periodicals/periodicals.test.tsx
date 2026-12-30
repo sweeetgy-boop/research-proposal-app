@@ -368,6 +368,8 @@ describe("만드는 화면", () => {
     cost: { pictures_usd: 0, pictures: 0, unpriced_pictures: 0, text_usd: 0, unpriced_calls: 0 },
     content: weekly,
     slots: { "lead.title": "핵심 기사 제목", "lead.body": "핵심 기사 글", "lead.meaning": "우리 연구원에 주는 의미" },
+    to_write: [] as string[],
+    lowered: [] as object[],
     problems: [] as object[],
     compare: { enabled: false, needed: 0, rows: [] as object[] },
     advice: [],
@@ -399,7 +401,7 @@ describe("만드는 화면", () => {
       { ...week, start: "2027-01-11", label: "2027년 1월 2주", state: "draft" },
       { ...week, start: "2027-01-18", label: "2027년 1월 3주", state: "none", choice: "skip" },
     ];
-    const monthly = { ...making, kind: "monthly", content: null, weeks, made_from: [{ issue: "weekly-20270104", number: 3, edition: 1 }], steps: steps.map((s) => (s.key === "find" ? { ...s, state: "now" } : s)) };
+    const monthly = { ...making, kind: "monthly", content: null, weeks, made_from: [{ issue: "weekly-20270104", number: 3, edition: 1, kept: false, changed: "다시 고치는 중입니다" }], steps: steps.map((s) => (s.key === "find" ? { ...s, state: "now" } : s)) };
     await open({ [url]: monthly });
     await go(/자료 찾기/);
     const rows = within(screen.getByRole("list", { name: "이 달의 주" })).getAllByRole("listitem");
@@ -411,6 +413,44 @@ describe("만드는 화면", () => {
     expect(within(rows[2]!).getByRole("radio", { name: "빼고 진행" })).toBeChecked();
     expect(screen.getByRole("button", { name: "다시 찾기" })).toBeDisabled();
     expect(screen.getByText("빠진 주를 먼저 정해 주십시오.")).toBeInTheDocument();
+    // 모은 뒤에 바뀐 주간호 — 어느 판을 썼는지와 함께, 그대로 둘지 묻는다
+    const changed = within(screen.getByRole("list", { name: "바뀐 주간호" })).getByRole("listitem");
+    expect(changed).toHaveTextContent("2027년 1월 1주 — 1판으로 모음. 다시 고치는 중입니다.");
+  });
+
+  const monthly = {
+    ...making,
+    kind: "monthly",
+    content: {
+      kind: "monthly",
+      accent: "",
+      highlights: [],
+      flow: { lead: [], weeks: [] },
+      deep: { field: "", about: "", title: sentence("지어낸 주제"), body: [sentence("지어낸 글이다.")], stages: [], diagrams: [], dark: { id: "dark", title: sentence(""), body: [], limit: false }, notes: [] },
+      news: [],
+      insights: [sentence("지어낸 시사점이다.")],
+      insights_checked: false,
+      proposals: [1, 2, 3].map((n) => ({ id: `p${n}`, title: `과제 ${n}`, basis: [], work: "", use: "", ai_proposal: true, checked: true })),
+    },
+    slots: { "deep.title": "심층 주제 제목", insights: "시사점" },
+  };
+  it("월간 — 모자란 묶음만 이어 쓰는 단추가 먼저이고, 모두 다시 쓰기는 따로다", async () => {
+    const calls = await open({ [url]: { ...monthly, plan: { highlights: [{ id: "h1", title: "지어낸 핵심", reason: "", items: ["n1"] }], topics: [{ id: "d1", title: "지어낸 주제", reason: "", items: ["n1"] }], picks: ["h1"], topic: "d1" }, to_write: ["분야별 소식", "시사점과 과제 제안"] }, [`POST ${url}/ai/write`]: { status: "running" } });
+    await go(/소식 고르기/);
+    expect(screen.getAllByText(/새로 쓸 묶음:/)[0]!).toHaveTextContent("분야별 소식, 시사점과 과제 제안");
+    expect(screen.getAllByRole("button", { name: "모두 다시 쓰기" })[0]!).toBeEnabled();
+    await userEvent.click(screen.getAllByRole("button", { name: "모자란 묶음만 이어 쓰기" })[0]!);
+    await waitFor(() => expect(JSON.parse(String(calls.find((c) => c.url.endsWith("/ai/write"))?.init?.body ?? "{}"))).toMatchObject({ fill: true, replace: false }));
+  });
+  it("월간 — 시사점도 확인하고, 내린 글을 되찾고, 과제 제안은 상한까지만 더한다", async () => {
+    const lowered = [{ id: "l1", label: "시사점", text: "내려간 지어낸 글이다." }];
+    const calls = await open({ [url]: { ...monthly, lowered }, [`PUT ${url}/lowered`]: { ...monthly, version: 4 } }, { month_proposals: 3 });
+    await go(/고치기/);
+    expect(screen.getByRole("button", { name: "과제 제안 더하기", hidden: true })).toBeDisabled();
+    expect(screen.getByText("과제 제안은 3건까지 싣습니다.")).toBeInTheDocument();
+    expect(screen.getAllByRole("checkbox", { name: "읽고 확인했습니다", hidden: true })[0]!).not.toBeChecked();
+    await userEvent.click(screen.getByRole("button", { name: /^다시 넣기 — 시사점/ }));
+    await waitFor(() => expect(JSON.parse(String(calls.find((c) => c.url.endsWith("/lowered"))?.init?.body ?? "{}"))).toEqual({ base_version: 3, piece: "l1" }));
   });
   const compared = (state: string, more: object = {}) => ({
     key: "a".repeat(16),

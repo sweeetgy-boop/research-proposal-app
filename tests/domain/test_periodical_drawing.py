@@ -136,6 +136,26 @@ def test_bars_are_as_long_as_their_values():
 
 
 @pytest.mark.parametrize("pairs", [
+    (("50만", "㎡"), ("20", "만㎡")),
+    (("1조 5,000억", "원"), ("6,000", "억원")),
+    (("2", "조원"), ("8천억", "원")),
+    (("3만 5천", "명"), ("1.4만", "명")),
+    (("5백만", "원"), ("200", "만 원")),
+])  # fmt: skip
+def test_large_korean_numbers_are_as_long_as_their_values(pairs):
+    long, short = _bars(*pairs)
+    assert short / long == pytest.approx(0.4)
+    d = Bars(bars=[Bar(label="이름", measure=measure(v, u)) for v, u in pairs])
+    written = "".join(w.text for w in words(draw(d, width_of)))
+    assert all(v in written for v, _ in pairs)  # 찍는 글은 자료 그대로
+
+
+@pytest.mark.parametrize("pairs", [
+    (("50만", "㎡"), ("20만", "명")),
+    (("약 3만", "명"), ("2만", "명")),
+    (("3만", "명 이상"), ("2만", "명")),
+    (("최대 3만", "명"), ("2만", "명")),
+    (("5억 3조", "원"), ("2억", "원")),
     (("48", "%"), ("24", "km")),  # 단위가 다르다
     (("48", "%"), ("12~36", "%")),  # 범위
     (("48", "%"), ("-5", "%")),

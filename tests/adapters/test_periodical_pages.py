@@ -220,8 +220,10 @@ def test_the_comparison_goes_into_the_dark_box_with_its_condition(monthly):
     assert "최댓값" in monthly.split('<div class="dark box">')[0]
 
 
-def test_only_unchecked_project_ideas_are_marked_as_from_ai(monthly):
-    assert monthly.count("AI 제안") == 1
+def test_only_unchecked_ideas_are_marked_as_from_ai(monthly):
+    assert monthly.count("AI 제안") == 2  # 시사점과 과제 제안 하나
+    done = month_sheet(month(insights_checked=True))
+    assert body_of(PAGES.html(done, picture())).count("AI 제안") == 1
     assert "제안은 지어낸 의견이다." in monthly
 
 

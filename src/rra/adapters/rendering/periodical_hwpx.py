@@ -33,6 +33,7 @@ from rra.domain.models.periodical_content import (
 from rra.domain.models.periodical_diagram import Diagram
 from rra.domain.models.periodical_sheet import PeriodicalSheet
 from rra.domain.rules.periodical_drawing import Words, draw
+from rra.domain.rules.periodical_layout import INSIGHTS
 
 FONT = "함초롬돋움"  # 한/글에 든 글꼴 — 글꼴 파일은 넣지 않는다
 _WIDE, _HIGH = 1240, 1754
@@ -289,6 +290,8 @@ class _Body:
             for name, rows in groups for n, r in enumerate(rows)
         ], (18, 30, 52))  # fmt: skip
         self.put(T.PROPOSALS, self.h1, new_page=True)
+        if content.insights and not content.insights_checked:
+            self.put(f"{INSIGHTS} ({T.AI_TAG})", self.h3)
         self.put(self.said(content.insights), self.body)
         for n, p in enumerate(content.proposals, 1):
             self.put(f"{n}. {p.title}" + ("" if p.checked else f" ({T.AI_TAG})"), self.h3)

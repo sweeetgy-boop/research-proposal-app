@@ -151,6 +151,8 @@ class MonthlySettings(_KindSettings):
     sources: int = Field(default=20, ge=5, le=60)
     # 새로 찾는 주마다 요약하는 건수. 0 이면 find.summarize
     summarize: int = Field(default=0, ge=0, le=300)
+    # 저장된 요약의 문장과 이만큼 같으면 그대로 붙인 것으로 보고 알린다
+    copied_ratio: float = Field(default=0.9, ge=0.5, le=1)
     news_per_field: int = Field(default=2, ge=1, le=10)  # 분야별 소식 — 분야마다
     deep_items: int = Field(default=8, ge=1, le=40)  # 심층 주제를 쓸 때 보이는 소식
     deep_chars: int = Field(default=5000, ge=500, le=40_000)  # 그때 소식 하나의 글

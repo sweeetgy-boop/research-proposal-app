@@ -421,3 +421,30 @@ def test_a_source_number_never_starts_a_line():
         if text.startswith("["):
             near = [m for m, t in enumerate(tops) if m != n and abs(t - tops[n]) < 8]
             assert any(lines[m]["bbox"][0] < lines[n]["bbox"][0] and "가" in said[m] for m in near)
+
+
+@chromium
+def test_a_source_number_stays_with_its_word_in_the_weekly_number_box_and_dark_box():
+    """좁은 상자에서도 — 글의 길이를 한 글자씩 늘려 가며 줄 끝을 지난다."""
+
+    def texts(slot, whole, page):
+        pdf = run(ChromiumPrinter(), PAGES.html(whole, picture())).pdf
+        with pymupdf.open(stream=pdf, filetype="pdf") as doc:
+            blocks = doc[page].get_text("dict")["blocks"]
+        lines = [s for b in blocks for x in b.get("lines", []) for s in x["spans"]]
+        lines = [s for s in lines if s["text"].strip()]
+        marks = [x for x in lines if x["text"].strip().startswith("[")]
+        assert marks, slot
+        for mark in marks:
+            top, left = mark["bbox"][1], mark["bbox"][0]
+            near = [x["bbox"] for x in lines if x is not mark and abs(x["bbox"][1] - top) < 12]
+            assert any(b[0] < left and left - b[2] < 20 for b in near), slot
+
+    for n in range(6):
+        note = "가상 노선의 지어낸 값을 재고 견준 결과이다" + "가" * n + "."
+        weekly = content()
+        weekly.lead.figure_note = [said(note, "n1")]
+        texts("lead.figure", sheet(content=weekly), 2)
+        monthly = month(4)
+        monthly.deep.dark.body = [said(note, "n1")]
+        texts("deep.dark", month_sheet(monthly), 4)

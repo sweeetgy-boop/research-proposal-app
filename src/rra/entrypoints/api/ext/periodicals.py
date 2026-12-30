@@ -59,7 +59,9 @@ from rra.domain.models.periodical_content import Content
 from rra.domain.rules import periodical_flow as flow
 from rra.domain.rules import periodical_items as found_items
 from rra.domain.rules import periodical_layout as layout
+from rra.domain.rules import periodical_lowered as lowered
 from rra.domain.rules import periodical_month as month
+from rra.domain.rules import periodical_month_parts as month_parts
 from rra.domain.rules import periodical_period as periods
 from rra.domain.rules.periodical_schedule import may_watch
 from rra.domain.rules.periodical_text import TextRejected
@@ -72,6 +74,13 @@ PREFIXES = ("/v1/periodicals",)
 HWPX = "application/hwp+zip"
 NOT_FOUND = "없는 호입니다."
 PRINT_FAILED = "파일을 만들지 못했습니다. 잠시 뒤 다시 시도해 주십시오."
+
+LOWERED = {
+    "news": "분야별 소식",
+    "deep.notes": "심층 주제 짧은 글",
+    "deep.diagrams": "심층 주제 도해",
+    "proposals": "과제 제안",
+}
 
 IssueIdIn = Annotated[str, PathParam(pattern=ISSUE_ID)]
 Kind = Literal["weekly", "monthly"]
@@ -96,6 +105,7 @@ class PeriodicalFindIn(_In):
 
 class PeriodicalWriteIn(_In):
     replace: bool = False
+    fill: bool = False  # 월간 — 모자란 묶음만
 
 
 class PeriodicalPicksIn(_Versioned):
@@ -110,6 +120,14 @@ class PeriodicalWeekIn(_In):
 
 class PeriodicalWeeksIn(_Versioned):
     weeks: list[PeriodicalWeekIn] = Field(max_length=6)
+
+
+class PeriodicalKeepIn(_Versioned):
+    issues: list[Annotated[str, Field(pattern=ISSUE_ID)]] = Field(min_length=1, max_length=6)
+
+
+class PeriodicalPutBackIn(_Versioned):
+    piece: str = Field(max_length=10)
 
 
 class PeriodicalPlanIn(_Versioned):
@@ -207,6 +225,8 @@ def _maker(prefix: str, issue: Issue, desk: Any, can_make: bool) -> dict[str, An
     for image in cover["images"]:
         image["url"] = _image_url(prefix, issue, image["sha"])
     job = desk.progress(issue.id)
+    changed = desk.changed_weeks(issue)
+    slots = layout.slots(issue.content) if issue.content else {}
     rows, left = desk.compared(issue)
     return {
         **_head(prefix, issue),
@@ -238,7 +258,14 @@ def _maker(prefix: str, issue: Issue, desk: Any, can_make: bool) -> dict[str, An
             }
             for name, week in names.items()
         ],
-        "made_from": [m.model_dump(mode="json") for m in issue.made_from],
+        "made_from": [
+            {
+                **m.model_dump(mode="json", exclude={"kept"}),
+                "kept": bool(m.kept),
+                "changed": changed.get(m.issue, ""),
+            }
+            for m in issue.made_from
+        ],
         "plan": issue.plan.model_dump(mode="json") if issue.plan else None,
         "cover_work": cover,
         "cover_suggested": flow.title_suggested(issue.cover),
@@ -251,7 +278,13 @@ def _maker(prefix: str, issue: Issue, desk: Any, can_make: bool) -> dict[str, An
             "unpriced_calls": issue.unpriced_calls,
         },
         "content": issue.content.model_dump(mode="json") if issue.content else None,
-        "slots": layout.slots(issue.content) if issue.content else {},
+        "slots": slots,
+        "to_write": month_parts.to_write(issue.content, issue.plan),
+        "lowered": [
+            {"id": x.id, "label": slots.get(x.slot, LOWERED.get(x.slot, "")),
+             "text": lowered.text_of(x)}
+            for x in issue.lowered
+        ],
         "problems": [p.model_dump() for p in flow.fix_problems(issue, cfg)],
         "compare": {
             "enabled": cfg.compare.enabled,
@@ -271,7 +304,7 @@ def _maker(prefix: str, issue: Issue, desk: Any, can_make: bool) -> dict[str, An
                 for r in rows
             ],
         },
-        "advice": flow.advice(issue, cfg),
+        "advice": desk.advice(issue),
         "job": _job(job),
         "trust": "untrusted",
     }
@@ -377,6 +410,7 @@ def register(app, ctx) -> None:
                 "pictures_per_round": cfg.cover.per_round,
                 **({"picture_usd": each} if (each := desk.picture_usd) else {}),
                 "month_highlights": cfg.monthly.highlights,
+                "month_proposals": cfg.monthly.proposals,
             },
         }
 
@@ -514,7 +548,7 @@ def register(app, ctx) -> None:
     async def periodical_write(
         request: Request, issue_id: IssueIdIn, body: PeriodicalWriteIn
     ) -> dict[str, Any]:
-        return begin(request, issue_id, Step("write", replace=body.replace))
+        return begin(request, issue_id, Step("write", replace=body.replace, fill=body.fill))
 
     @app.post(f"{base}/{{issue_id}}/ai/topics", status_code=202)
     async def periodical_topics(request: Request, issue_id: IssueIdIn) -> dict[str, Any]:
@@ -588,6 +622,24 @@ def register(app, ctx) -> None:
         weeks = [WeekChoice(start=w.start, choice=w.choice) for w in body.weeks]
         with told():
             issue = desk.choose_weeks(owner, issue_id, base_version=body.base_version, weeks=weeks)
+        return view(issue)
+
+    @app.put(f"{base}/{{issue_id}}/weeks/kept")
+    async def periodical_keep_weeks(
+        request: Request, issue_id: IssueIdIn, body: PeriodicalKeepIn
+    ) -> dict[str, Any]:
+        owner = maker(request)
+        with told():
+            issue = desk.keep_weeks(owner, issue_id, **body.model_dump())
+        return view(issue)
+
+    @app.put(f"{base}/{{issue_id}}/lowered")
+    async def periodical_put_back(
+        request: Request, issue_id: IssueIdIn, body: PeriodicalPutBackIn
+    ) -> dict[str, Any]:
+        owner = maker(request)
+        with told():
+            issue = desk.put_back(owner, issue_id, body.piece, base_version=body.base_version)
         return view(issue)
 
     @app.put(f"{base}/{{issue_id}}/plan")

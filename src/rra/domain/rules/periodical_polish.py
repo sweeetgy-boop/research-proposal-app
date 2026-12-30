@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
+from difflib import SequenceMatcher
 
 from rra.domain.models.periodical import NewsItem
 from rra.domain.models.periodical_content import MonthlyContent, NoteBlock, Sentence
 from rra.domain.models.periodical_diagram import BeforeAfter
+from rra.domain.rules import periodical_layout as layout
 from rra.domain.rules import periodical_text as texts
 
 _ADDING = re.compile(
@@ -23,15 +25,42 @@ _BACK = re.compile(
     r"|이 때문에|여기에|이렇게|그렇게)(?=[\s,])"
 )
 
+_SHORT = 15  # 이보다 짧은 문장은 우연히 같을 수 있다
+
 Stored = Mapping[str, Sequence[Sentence]]
+
+
+def _split(summary: str) -> list[str]:
+    return [p.strip() for p in summary.replace(". ", ".\n").split("\n") if p.strip()]
+
+
+def copied(content: MonthlyContent, items: Sequence[NewsItem], ratio: float) -> list[str]:
+    """저장된 요약의 문장과 `ratio` 이상 같은 글이 있는 자리 — 띄어쓰기는 보지 않는다."""
+    known = {
+        i.id: [t for p in _split(i.summary) if len(t := "".join(p.split())) >= _SHORT]
+        for i in items
+    }
+    out = []
+    for slot, text, sources in layout.sentences_of(content):
+        mine = "".join(text.split())
+        if len(mine) >= _SHORT and any(
+            _alike(mine, old, ratio) for i in sources for old in known.get(i, ())
+        ):
+            out.append(slot)
+    return out
+
+
+def _alike(a: str, b: str, ratio: float) -> bool:
+    if 2 * min(len(a), len(b)) < ratio * (len(a) + len(b)):
+        return False  # 길이만으로도 닿지 못한다
+    return SequenceMatcher(None, a, b, autojunk=False).ratio() >= ratio
 
 
 def stored(items: Sequence[NewsItem], base: texts.Ground, limit: int) -> Stored:
     """소식 id → 저장된 요약의 문장 가운데 검사를 지나는 것."""
     out = {}
     for i in items:
-        parts = [p.strip() for p in i.summary.replace(". ", ".\n").split("\n") if p.strip()]
-        rows = [Sentence(text=p, sources=[i.id]) for p in parts]
+        rows = [Sentence(text=p, sources=[i.id]) for p in _split(i.summary)]
         out[i.id] = [
             s for s in rows if not texts.ai_reason(s.text, s.sources, base, limit)
             and not _BACK.match(s.text) and not _ADDING.match(s.text)

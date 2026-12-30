@@ -112,6 +112,7 @@ h2{letter-spacing:-3px;font-size:64px}
 .monthly .big .unit{font-size:var(--month-unit)}
 .monthly .row h3{font-size:31px}
 .monthly .row p{font-size:24.5px;line-height:1.62;margin-top:8px}
+.tag.first{margin:0 12px 0 0}
 .lead{font-size:26px;line-height:1.72;color:var(--body);margin:20px 0 34px}
 
 h2+.weeks>.week:first-child{margin-top:40px}

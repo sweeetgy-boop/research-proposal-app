@@ -9,7 +9,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Act, BUSY } from "./Act";
-import { pagesUrl, problemsOf, useProposal, useRetitle, type Content, type Highlight, type Item, type MakeIssue, type Monthly, type NewsRow, type NoteBlock, type Weekly } from "./api";
+import { pagesUrl, problemsOf, useProposal, usePutBack, useRetitle, type Content, type Highlight, type Item, type MakeIssue, type Monthly, type NewsRow, type NoteBlock, type Weekly } from "./api";
 import { Clashes, Refused } from "./Unsaved";
 import { DiagramFields, Figure, One, Rows, Sentences, Text } from "./Fields";
 import type { StepProps } from "./Maker";
@@ -58,7 +58,7 @@ function Group({ title, children }: { title: string; children: React.ReactNode }
 }
 
 /** AI 제안 — 담당자가 읽고 확인해야 확정된다 */
-function Confirm({ slot, checked }: { slot: string; checked: boolean }) {
+function Confirm({ slot, checked, after = "글을 고치면 확인이 풀립니다." }: { slot: string; checked: boolean; /** 고친 뒤에 어떻게 되는가 */ after?: string }) {
   const { issue, busy, dirty } = React.useContext(Here)!;
   const put = useProposal(issue.id);
   const id = React.useId();
@@ -70,7 +70,7 @@ function Confirm({ slot, checked }: { slot: string; checked: boolean }) {
         읽고 확인했습니다
       </label>
       <p id={id} className="text-muted-foreground">
-        {dirty ? "고친 글을 저장하면 누를 수 있습니다." : "글을 고치면 확인이 풀립니다."}
+        {dirty ? "고친 글을 저장하면 누를 수 있습니다." : after}
       </p>
       <Refused error={put.error} />
     </div>
@@ -266,7 +266,32 @@ function Note({ slot, value, onChange }: { slot: string; value: NoteBlock; onCha
   );
 }
 
-function MonthlyFields({ content: c, edit }: { content: Monthly; edit: (change: (c: Monthly) => Monthly) => void }) {
+/** 쪽에 맞추느라 앱이 내린 글 — 하나씩 제자리에 돌려놓는다 */
+function LoweredText() {
+  const { issue, busy, dirty } = React.useContext(Here)!;
+  const back = usePutBack(issue.id);
+  if (!issue.lowered.length) return null;
+  return (
+    <Group title="쪽에 맞추느라 내린 글">
+      <p className="text-sm text-muted-foreground">다시 넣으면 쪽을 넘칠 수 있습니다. 넣은 뒤 [넘친 칸까지 점검하기]를 눌러 주십시오.{dirty && " 고친 글을 저장하면 누를 수 있습니다."}</p>
+      <ul className="divide-y rounded-lg border bg-card px-3" aria-label="쪽에 맞추느라 내린 글">
+        {issue.lowered.map((x) => (
+          <li key={x.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+            <span className="min-w-0 flex-1 basis-52 break-words">
+              <span className="font-medium">{x.label}</span> <UntrustedText text={x.text} />
+            </span>
+            <Button size="sm" variant="outline" aria-label={`다시 넣기 — ${x.label} ${x.text}`} disabled={busy || dirty || back.isPending} onClick={() => back.mutate({ base_version: issue.version, piece: x.id })}>
+              다시 넣기
+            </Button>
+          </li>
+        ))}
+      </ul>
+      <Refused error={back.error} />
+    </Group>
+  );
+}
+
+function MonthlyFields({ content: c, edit, most }: { content: Monthly; /** 과제 제안의 상한 */ most: number; edit: (change: (c: Monthly) => Monthly) => void }) {
   const { issue, busy } = React.useContext(Here)!;
   const stored = issue.content as Monthly;
   const deep = (next: Partial<Monthly["deep"]>) => edit((x) => ({ ...x, deep: { ...x.deep, ...next } }));
@@ -283,7 +308,7 @@ function MonthlyFields({ content: c, edit }: { content: Monthly; edit: (change: 
               label="줄"
               value={w.lines}
               max={10}
-              make={() => ({ day: null, text: newSentence(), strong: false })}
+              make={() => ({ day: null, text: newSentence(), strong: false, happened: false })}
               onChange={(lines) => edit((x) => ({ ...x, flow: { ...x.flow, weeks: x.flow.weeks.map((y) => (y.start === w.start ? { ...y, lines } : y)) } }))}
             >
               {(line, set, name) => (
@@ -336,6 +361,7 @@ function MonthlyFields({ content: c, edit }: { content: Monthly; edit: (change: 
       </Group>
       <Group title="시사점과 과제 제안">
         <Slot slot="insights">
+          {stored.insights.length > 0 && <Confirm slot="insights" checked={stored.insights_checked ?? false} after="글을 고쳐 저장하면 확인한 것으로 봅니다." />}
           <Sentences label="시사점" value={c.insights} onChange={(insights) => edit((x) => ({ ...x, insights }))} />
         </Slot>
         {c.proposals.map((p) => {
@@ -357,18 +383,19 @@ function MonthlyFields({ content: c, edit }: { content: Monthly; edit: (change: 
         <Button
           size="sm"
           variant="ghost"
-          disabled={busy}
+          disabled={busy || c.proposals.length >= most}
           onClick={() => edit((x) => ({ ...x, proposals: [...x.proposals, { id: newProposalId(x.proposals), title: "", basis: [newSentence()], work: "", use: "", ai_proposal: true, checked: false }] }))}
         >
           <Plus aria-hidden="true" />
           과제 제안 더하기
         </Button>
+        {c.proposals.length >= most && <p className="text-sm text-muted-foreground">과제 제안은 {most}건까지 싣습니다.</p>}
       </Group>
     </>
   );
 }
 
-export function EditStep({ issue, busy, goTo, draft, refusal, shown, onDirty }: StepProps & { draft: Draft<Content>; /** 본문 저장이 거절된 까닭 */ refusal: unknown; shown: boolean }) {
+export function EditStep({ issue, about, busy, goTo, draft, refusal, shown, onDirty }: StepProps & { draft: Draft<Content>; /** 본문 저장이 거절된 까닭 */ refusal: unknown; shown: boolean }) {
   const items = React.useMemo(() => pickedItems(issue), [issue]);
   const picked = React.useMemo(() => ({ items, off: busy }), [items, busy]);
   const here = React.useMemo(() => ({ issue, busy, dirty: draft.dirty }), [issue, busy, draft.dirty]);
@@ -396,8 +423,9 @@ export function EditStep({ issue, busy, goTo, draft, refusal, shown, onDirty }: 
           <div className="min-w-0 space-y-5">
             <p className="text-sm text-muted-foreground">칸을 눌러 열고 고칩니다. 문장마다 출처가 있어야 하고, 출처에 없는 수는 저장되지 않습니다.</p>
             <Highlights rows={c.highlights} accent={c.accent} set={(change) => edit((x) => ({ ...x, highlights: change(x.highlights) }))} setAccent={(accent) => edit((x) => ({ ...x, accent }))} />
-            {c.kind === "weekly" ? <WeeklyFields content={c} edit={edit} /> : <MonthlyFields content={c} edit={edit} />}
+            {c.kind === "weekly" ? <WeeklyFields content={c} edit={edit} /> : <MonthlyFields content={c} edit={edit} most={about.limits.month_proposals} />}
             <News rows={c.news} items={spare} set={(change) => edit((x) => ({ ...x, news: change(x.news) }))} />
+            <LoweredText />
             <SourceTitles items={items} onDirty={onDirty} />
             <div className="sticky bottom-0 z-10 space-y-2 border-t bg-background py-3">
               <Clashes draft={draft} place={(path) => placeOf(path, c, issue.slots)} names={titleOf} />

@@ -116,26 +116,30 @@ class WriteMonthly(WritePeriodical):
             return await super().write(request, spending=spending)
         m = self._month(request, spending)
         failed: dict[str, WriterFailed] = {}
+        asked = set(request.parts or parts.PARTS)
 
-        async def part(name: str, ask: Awaitable[dict[str, object]]) -> dict[str, object]:
+        async def part(
+            name: str, ask: Callable[[_Month], Awaitable[dict[str, object]]]
+        ) -> dict[str, object]:
+            if name not in asked:
+                return {}
             try:
-                return await ask
+                return await ask(m)
             except WriterFailed as e:  # 비용 상한도 — 뒤의 묶음은 부르지 않고 멈춘다
                 failed[name] = e
                 logger.warning("periodical.month_part_failed kind=%s", type(e).__name__)
                 return {}
 
         # 중요한 것부터 — 비용 상한에 닿으면 뒤의 것이 빈다
-        done: dict[str, object] = await part(parts.GLANCE, self._glance(m))
-        front = await part(parts.STAGES, self._stages(m))
-        if front:
-            back = await part(parts.FIGURES, self._figures(m))
-            done["deep"] = DeepArticle(**front, **back)
-        else:  # 앞쪽이 없으면 뒤쪽만으로는 읽을 수 없다
+        done: dict[str, object] = await part(parts.GLANCE, self._glance)
+        front = await part(parts.STAGES, self._stages)
+        if parts.STAGES in failed:  # 앞쪽이 없으면 뒤쪽만으로는 읽을 수 없다
             failed[parts.FIGURES] = failed[parts.STAGES]
-        done |= await part(parts.FLOW, self._flow(m))
-        done |= await part(parts.NEWS, self._news(m))
-        done |= await part(parts.IDEAS, self._ideas(m))
+        elif deep := front | await part(parts.FIGURES, self._figures):
+            done["deep"] = DeepArticle(about=m.topic.title, **deep)
+        done |= await part(parts.FLOW, self._flow)
+        done |= await part(parts.NEWS, self._news)
+        done |= await part(parts.IDEAS, self._ideas)
         if not done:
             raise next(iter(failed.values()))
         for why in dict.fromkeys(map(str, failed.values())):
@@ -156,6 +160,7 @@ class WriteMonthly(WritePeriodical):
             request.tell(TOPIC_LEFT_OUT)
         own = self._cfg.monthly
         front = [i for s in glance for i in s.items]
+        front += sorted(texts.cited_items(request.have) & set(items))  # 이미 쓴 글의 출처도 남긴다
         kept = parts.within_sources(
             request.items, request.period, front, topic.items, own.news_per_field, own.sources
         )
@@ -189,7 +194,7 @@ class WriteMonthly(WritePeriodical):
         said = [
             f"[호] {periods.label(m.request.period)}",
             f"[조건 말] {prompts.condition_list(cfg)}",
-            *self._today(m.request),
+            *self._day_of_writing(m.request),
             *head,
         ]
         return await self._ask(
@@ -202,11 +207,12 @@ class WriteMonthly(WritePeriodical):
         )
 
     @staticmethod
-    def _today(request: WriteRequest) -> list[str]:
+    def _day_of_writing(request: WriteRequest) -> list[str]:
         """달이 끝나기 전에 만드는 초안 — 아직 일어나지 않은 일을 끝난 일로 쓰지 않게."""
-        if request.today is None or request.today > request.period.end:
+        day = request.written_on
+        if day is None or day > request.period.end:
             return []
-        return [f"[쓰는 날] {request.today.isoformat()} — 이 날 뒤의 일은 아직 일어나지 않았다"]
+        return [f"[쓰는 날] {day.isoformat()} — 이 날 뒤의 일은 아직 일어나지 않았다"]
 
     @staticmethod
     def _long(name: str, what: str, said: str, most: int) -> list[str]:

@@ -76,6 +76,7 @@ from rra.domain.rules import periodical_fit as fit
 from rra.domain.rules import periodical_flow as flow
 from rra.domain.rules import periodical_items as found_items
 from rra.domain.rules import periodical_layout as layout
+from rra.domain.rules import periodical_lowered as lowered
 from rra.domain.rules import periodical_month as month
 from rra.domain.rules import periodical_month_parts as parts
 from rra.domain.rules import periodical_pairs as pairs
@@ -95,6 +96,8 @@ INTERRUPTED = "작업이 끊겼습니다. 저장된 데까지는 남아 있으�
 STOPPED = "멈췄습니다."
 FAILED = "작업을 끝내지 못했습니다. 잠시 뒤 다시 눌러 주십시오."
 HAND_WRITTEN = "직접 고친 글이 있습니다. 다시 쓰면 고친 글이 사라집니다."
+DEEP_AGAIN = "심층 주제 두 쪽을 새로 씁니다. 그 두 쪽에서 직접 고친 글은 사라집니다."
+ALL_WRITTEN = "글이 없는 묶음이 없습니다."
 PAID_ANYWAY = "쓰지 못한 그림의 비용도 넣었습니다."
 NEARLY_EMPTY = (
     "출처로 확인되는 {}의 글을 받지 못했습니다. 저장된 글은 그대로입니다. 다시 눌러 주십시오."
@@ -145,6 +148,7 @@ class Step:
     more: bool = False  # 월간 — 주간에 없던 자료도 이 달 전체에서 더 찾는다
     leave: bool = False  # 월간 — 담당자가 정하지 않은 주는 비워 두고 모은다(예약 실행)
     replace: bool = False  # 사람이 고친 글이 있어도 다시 쓴다
+    fill: bool = False  # 월간 — 글이 없거나 주제가 바뀐 묶음만 이어 쓴다. 쓴 글은 그대로 둔다
 
 
 @dataclass(frozen=True)
@@ -344,6 +348,46 @@ class PeriodicalDesk:
         chosen = {w.start: w.model_copy(update={"looked": w.start in looked}) for w in weeks}
         return self._save(issue, owner, weeks=list(chosen.values()))
 
+    def _weeks_now(self, issue: Issue) -> dict[str, Issue | None]:
+        """재료로 쓴 주간호의 지금 — 읽을 수 없으면 None."""
+        out: dict[str, Issue | None] = {}
+        for m in issue.made_from:
+            try:
+                out[m.issue] = self.store.get(m.issue)
+            except (PeriodicalNotFound, PeriodicalUnreadable):
+                out[m.issue] = None
+        return out
+
+    def changed_weeks(self, issue: Issue) -> dict[str, str]:
+        """재료로 모은 뒤에 달라진 주간호와 그 까닭. 확정한 호는 그때의 판 그대로다."""
+        return {} if issue.status == "fixed" else month.changed(issue, self._weeks_now(issue))
+
+    def keep_weeks(
+        self, owner: str, issue_id: str, *, base_version: int, issues: Sequence[str]
+    ) -> Issue:
+        """월간 — 주간호가 바뀌었어도 모은 그대로 둔다. 어느 판을 썼는지는 `made_from` 에 남는다."""
+        issue = self._monthly(self._for_person(issue_id, base_version))
+        if not set(issues) <= self.changed_weeks(issue).keys():
+            raise PeriodicalRejected("바뀐 주간호가 아닙니다.", "unknown_item")
+        now = self._weeks_now(issue)
+        made = [
+            m.model_copy(update={"kept": month.state_of(now[m.issue])}) if m.issue in issues else m
+            for m in issue.made_from
+        ]
+        return self._save(issue, owner, made_from=made)
+
+    def put_back(self, owner: str, issue_id: str, piece: str, *, base_version: int) -> Issue:
+        """쪽에 맞추느라 내린 글 하나를 제자리에 다시 넣는다. 넘치면 확정 전 점검이 칸을 알린다."""
+        issue = self._monthly(self._for_person(issue_id, base_version))
+        found = next((x for x in issue.lowered if x.id == piece), None)
+        if found is None or not isinstance(issue.content, MonthlyContent):
+            raise PeriodicalRejected("없는 글입니다. 화면을 새로 고쳐 주십시오.", "unknown_item")
+        done = lowered.put_back(issue.content, found)
+        if done is None:
+            raise PeriodicalRejected("이 글이 있던 칸이 이제 없습니다.", "no_slot")
+        left = [x for x in issue.lowered if x is not found]
+        return self._save(issue, owner, content=self._placed(done, issue), lowered=left)
+
     def choose_plan(
         self, owner: str, issue_id: str, *, base_version: int, picks: Sequence[str], topic: str
     ) -> Issue:
@@ -527,10 +571,17 @@ class PeriodicalDesk:
         return self._save(done, owner)
 
     # ── 확정 ─────────────────────────────────────────────
+    def advice(self, issue: Issue) -> list[str]:
+        """막지 않고 알리는 것 — 글을 보아 아는 것에, 달라진 재료와 견주기가 꺼진 것을 더한다."""
+        out = month.changed_text(issue, self.changed_weeks(issue))
+        if issue.kind == "monthly" and issue.content is not None and self._comparer is None:
+            out.append(flow.NOT_COMPARED)
+        return out + flow.advice(issue, self.settings)
+
     async def check(self, issue_id: str) -> Checked:
         """확정하기 전에 볼 것 모두 — 저장하지 않는다."""
         issue = self.store.get(issue_id)
-        overflows, advice = (), flow.advice(issue, self.settings)
+        overflows, advice = (), self.advice(issue)
         if issue.content is not None:
             sheet, _ = self._sheet(issue)
             overflows = (await self._printed(issue)).overflows
@@ -639,7 +690,9 @@ class PeriodicalDesk:
             plan = issue.plan
             if monthly and not (plan and plan.picks and plan.topic):
                 raise PeriodicalRejected("먼저 이달의 핵심과 심층 주제를 골라 주십시오.", "no_plan")
-            if not step.replace and texts.person_wrote(issue.content):
+            if step.fill:
+                self._can_fill(issue, step)
+            elif not step.replace and texts.person_wrote(issue.content):
                 raise PeriodicalRejected(
                     HAND_WRITTEN if monthly else f"{HAND_WRITTEN} {LINES_STAY}", "hand_written"
                 )
@@ -651,6 +704,14 @@ class PeriodicalDesk:
             if not flow.pictures_left(issue, self.settings):
                 most = self.settings.cover.max_images
                 raise PeriodicalRejected(flow.NO_PICTURES_LEFT.format(max=most), "no_pictures")
+
+    def _can_fill(self, issue: Issue, step: Step) -> None:
+        content = self._monthly(issue).content
+        if not parts.to_write(content, issue.plan):
+            raise PeriodicalRejected(ALL_WRITTEN, "nothing_left")
+        changed = parts.other_topic(content, issue.plan)
+        if changed and texts.person_wrote(content) and not step.replace:
+            raise PeriodicalRejected(DEEP_AGAIN, "hand_written")
 
     def _begin(self, issue_id: str, step: Step) -> tuple[PeriodicalJob, RunClaim]:
         self.progress(issue_id)  # 끊긴 일을 정리한다
@@ -967,7 +1028,7 @@ class PeriodicalDesk:
         self._save(issue, owner, plan=plan.model_copy(update={"picks": picks}))
         return "핵심과 심층 주제의 후보를 만들었습니다."
 
-    async def _write(self, owner: str, issue: Issue, _step: Step, run: _Run) -> str:
+    async def _write(self, owner: str, issue: Issue, step: Step, run: _Run) -> str:
         items = flow.picked(issue)
         run.note(message="고른 소식을 다시 읽고 있습니다.", total=len(items))
         read = dict(
@@ -975,6 +1036,9 @@ class PeriodicalDesk:
         )
         items = await self._summarized(items, read, run)
         before = issue.content
+        have = before if step.fill and isinstance(before, MonthlyContent) else None
+        asked = parts.to_write(have, issue.plan)
+        old_marks = issue.compared
         marks: list[Compared] = []
         if self._comparer:
             items, marks = await self._summaries_checked(issue, items, read, run)
@@ -988,7 +1052,9 @@ class PeriodicalDesk:
                 texts=read,
                 lead=issue.lead,
                 plan=issue.plan,
-                today=self.today(),
+                parts=asked,
+                have=have,
+                written_on=self.today(),
                 tell=run.notices.append,
             ),
             spending=run.spending,
@@ -1011,7 +1077,11 @@ class PeriodicalDesk:
             done, more = polish.standing(done, own)
             if bare + more:
                 run.notices.append(f"본문이 자료로 확인되지 않아 뺀 칸이 {bare + more}곳 있습니다.")
-            done = self._parts_kept(done, issue, before, run)
+            if not any(parts.written(done).values()):
+                raise WriterFailed("출처로 확인되는 글을 받지 못했습니다. 다시 눌러 주십시오.")
+            stayed = [p for p in parts.PARTS if p not in asked]
+            if have is None:
+                done, stayed = self._parts_kept(done, before, run)
         elif not done.highlights and not done.news:
             raise WriterFailed("출처로 확인되는 글을 받지 못했습니다. 다시 눌러 주십시오.")
         content = texts.trimmed(done, self.settings)
@@ -1031,6 +1101,9 @@ class PeriodicalDesk:
         content = relations.word_instead(content, words)
         if isinstance(content, MonthlyContent):
             content = polish.openings(relations.month_settled(content, read))
+            if have is not None:  # 이미 쓴 글은 위의 손질을 지나지 않는다
+                content = parts.joined(have, content, asked)
+                issue = issue.model_copy(update={"compared": [*issue.compared, *old_marks]})
         else:
             big = content.lead.figure.measure.text
             content = relations.settled(content, read)
@@ -1046,7 +1119,8 @@ class PeriodicalDesk:
         run.notices += told
         if isinstance(done_issue.content, MonthlyContent):
             last = polish.openings(done_issue.content)
-            done_issue = done_issue.model_copy(update={"content": last})
+            down = lowered.carried(issue.lowered, done_issue.lowered, stayed)
+            done_issue = done_issue.model_copy(update={"content": last, "lowered": down})
             if self._comparer:  # 견준 뒤에 다듬거나 덜어 낸 글
                 done_issue = await self._compared_again(done_issue, read, run)
         if bare := spans.missing(done_issue.content, read):
@@ -1062,24 +1136,22 @@ class PeriodicalDesk:
                 for where, said in plans.uneven(done_issue.content)
             ]
         run.notices += _doubts(done_issue.content, read)
-        # 비용 상한에 닿았으면 이미 쓴 묶음은 남긴다 — 다시 누르면 못 쓴 것부터 채울 수 있게
+        # 비용 상한에 닿았으면 이미 쓴 묶음은 남긴다 — 못 쓴 것만 이어 쓸 수 있게
         capped = isinstance(done_issue.content, MonthlyContent) and run.spending.reached
-        if flow.nearly_empty(done_issue.content) and not capped:
+        if flow.nearly_empty(done_issue.content) and not capped and have is None:
             raise WriterFailed(NEARLY_EMPTY.format(MAIN_PARTS[issue.kind]))
         saved = self._save(done_issue, owner)
-        run.notices += flow.advice(saved, self.settings)
-        return "글을 썼습니다."
+        run.notices += self.advice(saved)
+        return "모자란 묶음을 썼습니다." if have is not None else "글을 썼습니다."
 
     def _parts_kept(
-        self, done: MonthlyContent, issue: Issue, before: Content | None, run: _Run
-    ) -> MonthlyContent:
+        self, done: MonthlyContent, before: Content | None, run: _Run
+    ) -> tuple[MonthlyContent, list[str]]:
         """받지 못했거나 검사에서 모두 빠진 쪽 묶음은 앞에 쓴 글을 그대로 둔다."""
-        if not any(parts.written(done).values()):
-            raise WriterFailed("출처로 확인되는 글을 받지 못했습니다. 다시 눌러 주십시오.")
         done, kept, _ = parts.filled(done, before)
         if kept:
             run.notices.append(f"새로 쓰지 못해 앞의 글을 그대로 두었습니다: {', '.join(kept)}")
-        return done
+        return done, kept
 
     async def _same_as_body(
         self, item: FoundItem, summary: str, spending: Spending

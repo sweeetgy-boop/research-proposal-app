@@ -160,7 +160,8 @@ def _news(sheet: PeriodicalSheet, c: MonthlyContent) -> str:
 
 def _proposals(sheet: PeriodicalSheet, c: MonthlyContent) -> str:
     lead = said(sheet, c.insights)
-    top = f'<p class="lead" data-slot="insights">{lead}</p>' if lead else ""
+    tag = "" if c.insights_checked else f'<span class="tag first">{T.AI_TAG}</span>'
+    top = f'<p class="lead" data-slot="insights">{tag}{lead}</p>' if lead else ""
     cards = "".join(_proposal(sheet, p, n) for n, p in enumerate(c.proposals, 1))
     note = f'<p class="notes">{esc(sheet.proposal_note)}</p>' if sheet.proposal_note else ""
     return f'<h2 class="se">{T.PROPOSALS}</h2>{top}{cards}{note}'

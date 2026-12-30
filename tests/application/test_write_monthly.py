@@ -247,7 +247,7 @@ async def test_the_lines_of_the_flow_end_in_a_noun_and_may_carry_the_day_it_happ
 
     verb, noun = flow("시험용 차량이 달렸다", ""), flow("시험용 차량 시연", "2027-01-14")
     llm = ScriptedLLM(GLANCE, STAGES, FIGURES, verb, noun, NEWS, IDEAS)
-    request = WriteRequest(MONTH, ITEMS, texts=texts_, plan=PLAN, today=date(2027, 1, 20))
+    request = WriteRequest(MONTH, ITEMS, texts=texts_, plan=PLAN, written_on=date(2027, 1, 20))
     got = await monthly_writer(llm).write(request, spending=Spending())
     assert "“시험용 차량이 달렸다”" in llm.prompts[4]
     assert all("[쓰는 날] 2027-01-20" in p for p in llm.prompts)
@@ -284,3 +284,28 @@ async def test_the_dark_box_needs_two_values_and_bars_take_every_number():
     diagrams = [FIGURES["diagrams"][0], {**FIGURES["diagrams"][1], **empty}]
     got, _, _ = await write(GLANCE, STAGES, {**FIGURES, "diagrams": diagrams}, *ALL[3:])
     assert [d.kind for d in got.deep.diagrams] == ["flow"]
+
+
+# ── 모자란 묶음만 ─────────────────────────────────────────
+async def test_only_the_asked_parts_are_written_beside_what_is_there():
+    have, _, _ = await write(*ALL)
+    llm = ScriptedLLM(FIGURES, NEWS)
+    asked = [parts.FIGURES, parts.NEWS]
+    request = WriteRequest(MONTH, ITEMS, texts=TEXTS, plan=PLAN, parts=asked, have=have)
+    got = await monthly_writer(llm).write(request, spending=Spending())
+    assert len(llm.prompts) == 2
+    assert [p for p, yes in parts.written(got).items() if yes] == asked
+    assert parts.joined(have, got, asked) == have
+
+
+async def test_no_more_ideas_than_the_setting_are_taken():
+    one = IDEAS["proposals"][0]
+    many = [{**one, "title": f"사진으로 재는 방법 {x}"} for x in "가나다라마"]
+    got, _, _ = await write(*ALL[:5], {**IDEAS, "proposals": many})
+    assert len(got.proposals) == CFG.monthly.proposals == 3
+
+
+async def test_a_highlight_names_only_the_items_it_stands_on():
+    more = {**GLANCE["highlights"][0], "body": [said("점검 시간이 줄었다.", "n1", "n2")]}
+    got, _, _ = await write({"highlights": [more, GLANCE["highlights"][1]]}, *ALL[1:])
+    assert got.highlights[0].body[0].sources == ["n1"]
