@@ -1,4 +1,4 @@
-# ADR 0146 — 편집 화면 [AI로 고치기]: 알림을 경고와 옅은 표시로 나누고, 같은 뜻은 띄우지 않는다 (2026-12-30, feat/editor-ai-two-levels)
+# ADR 0148 — 편집 화면 [AI로 고치기]: 알림을 경고와 옅은 표시로 나누고, 같은 뜻은 띄우지 않는다 (2026-12-30, feat/editor-ai-two-levels)
 
 ADR 0145 를 고친다. 스위치는 그대로 꺼 둔다(`config/editor.yaml ai.enabled: false`).
 

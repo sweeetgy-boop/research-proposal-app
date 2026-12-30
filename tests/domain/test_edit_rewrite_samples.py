@@ -296,7 +296,7 @@ def sure(marked):
 
 
 def held(marked):
-    """sure 와, 콕 집어 "같다" 고 해야 지워지는 의심(ADR 0146)."""
+    """sure 와, 콕 집어 "같다" 고 해야 지워지는 의심(ADR 0148)."""
     each = [m for ms in marked.each for m in ms]
     return {m.code for m in [*each, *marked.whole] if m.sure or edit_compare.guarded(m)}
 
