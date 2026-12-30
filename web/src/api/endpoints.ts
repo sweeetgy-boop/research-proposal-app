@@ -1,7 +1,7 @@
 /** 경로별 호출 함수 — docs/openapi.json 28 경로 중 화면이 쓰는 것. */
 import { rawRequest, request } from "./client";
 import { tellLogin } from "@/auth/beforeLogout";
-import { keepSettings, leaveWindow } from "@/auth/leave";
+import { emptyWindow, keepSettings, leaveWindow } from "@/auth/leave";
 import { endLogin, leftBySomeoneElse, setSession } from "@/auth/session";
 import { filenameFromDisposition } from "./endpoints-format";
 import type {
@@ -64,12 +64,26 @@ export async function login(body: SessionIn | string): Promise<SessionOut> {
 export const getSession = () => request<SessionInfo>(`${V}/session`);
 export const getHealth = () => request<HealthOut>("/healthz");
 
+const endOnServer = () => request<void>(`${V}/session`, { method: "DELETE", keepalive: true }).catch(() => undefined);
+
+/** [로그아웃]을 누른 뒤에는 저장을 기다리는 동안 주소를 옮기거나 창을 닫아도 로그아웃된다 → 그만두는 함수(저장하지 못한 글이 있어 물을 때) */
+export function logoutOnExit(): () => void {
+  const go = () => {
+    void endOnServer(); // 머리말의 csrf 를 지우기 전에 보낸다
+    endLogin();
+    emptyWindow();
+  };
+  window.addEventListener("pagehide", go, { once: true });
+  return () => window.removeEventListener("pagehide", go);
+}
+
 /** 로그아웃 — 서버에 닿지 않아도 이 창은 비우고 `to` 를 새로 연다. 저장하지 않은 글은 부르는 쪽이 먼저 묻는다 */
 export async function logout(to = "/"): Promise<void> {
   const putBack = keepSettings(); // 서버의 답이 브라우저 저장소를 지운다(Clear-Site-Data)
   endLogin();
   const tooLong = new Promise((done) => setTimeout(done, LOGOUT_WAIT_MS));
-  await Promise.race([request<void>(`${V}/session`, { method: "DELETE", keepalive: true }).catch(() => undefined), tooLong]);
+  window.addEventListener("pagehide", emptyWindow, { once: true }); // 답을 기다리는 동안 떠나도 남기지 않는다
+  await Promise.race([endOnServer(), tooLong]);
   leaveWindow(to, putBack);
 }
 

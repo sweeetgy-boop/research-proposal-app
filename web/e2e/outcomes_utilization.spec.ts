@@ -235,7 +235,8 @@ test("다른 창에서 저장한 체크를 ⑥ 이 지우지 않고, 공유받�
   const other = await page.context().newPage();
   // 로그인 확인 값은 탭마다 따로다 — 탭을 복제한 것처럼 옮긴다(다시 로그인하면 먼저 연 탭의 값이 바뀐다)
   const csrfOfTab = await page.evaluate(() => sessionStorage.getItem("rra-csrf") ?? "");
-  await other.addInitScript((v) => sessionStorage.setItem("rra-csrf", v), csrfOfTab);
+  const tab = await page.evaluate(() => ({ ...sessionStorage })); // 일부만 옮기면 누구의 탭인지 몰라 비운다 (ADR 0142)
+  await other.addInitScript((all) => Object.entries(all).forEach(([k, v]) => sessionStorage.setItem(k, v)), tab);
   await other.goto(`/projects/${projectId}`);
   const checks = other.locator('[data-panel="outcomes"]').getByTestId("checks-proposal");
   await checks.getByRole("checkbox", { name: /아\. 매뉴얼/ }).check();

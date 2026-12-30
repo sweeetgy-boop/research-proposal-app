@@ -262,3 +262,37 @@ test("서버에 닿지 않은 글이 있으면 로그아웃하기 전에 묻는�
   await expect(page.getByLabel("로그인 전")).toBeVisible();
   expect(native).toBe(0); // 두 번 묻지 않는다
 });
+
+test("로그아웃을 누르고 기다리지 않고 주소를 옮겨도 로그아웃되고, 그 주소에서 바로 로그인할 수 있다", async ({ page }) => {
+  for (const wait of [0, 100, 200, 300, 400]) {
+    await signIn(page);
+    await logout(page);
+    await page.waitForTimeout(wait);
+    // 앱도 첫 화면으로 옮기는 중이면 브라우저가 둘 중 하나를 버린다
+    await page.goto("/new").catch(() => page.goto("/new"));
+    await expect(dialog(page), `${wait}ms`).toBeVisible();
+    expect((await page.request.get("/v1/session")).status(), `${wait}ms`).toBe(401);
+    await fillStaff(dialog(page), "E2E-0001");
+    await expect(page.getByLabel("로그인 종류: 직원")).toBeVisible();
+    await page.waitForTimeout(600); // 늦게 온 답이 새 로그인을 지우지 않는다
+    await page.reload();
+    await expect(page.getByLabel("로그인 종류: 직원")).toBeVisible();
+    await logout(page);
+    await expect(page.getByLabel("로그인 전")).toBeVisible();
+  }
+});
+
+test("로그아웃하자마자 [로그인]을 눌러도 창이 사라지지 않고, 틀린 사번의 안내도 그대로 있다", async ({ page }) => {
+  await signIn(page);
+  await logout(page);
+  await page.getByRole("group", { name: "로그인 전" }).getByRole("button", { name: "로그인" }).click();
+  await expect(dialog(page)).toBeVisible();
+  await fillStaff(dialog(page), "NOPE-0000");
+  const refused = dialog(page).getByRole("alert").filter({ hasText: "확인하세요" });
+  await expect(refused).toBeVisible();
+  await page.waitForTimeout(1_500);
+  await expect(refused).toBeVisible();
+  await fillStaff(dialog(page), "E2E-0001");
+  await expect(page.getByLabel("로그인 종류: 직원")).toBeVisible();
+  await expect(dialog(page)).toBeHidden();
+});

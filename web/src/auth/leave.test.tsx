@@ -58,6 +58,33 @@ describe("로그아웃", () => {
     expect({ ...localStorage }).toEqual({ "rra-theme": "dark", "rra-menu-collapsed": '["info"]' });
   });
 
+  it("저장을 기다리는 동안 주소를 옮기거나 창을 닫아도 로그아웃된다. 멈추고 묻게 되면 그만둔다", async () => {
+    const { calls } = mockFetch({ "/v1/session": () => new Response(null, { status: 204 }) });
+    const { api, session } = await fresh();
+    pagehide(); // 앞 시험이 걸어 둔 것
+    session.setSession("t", "staff", "직원", "aa");
+    api.logoutOnExit()();
+    pagehide();
+    expect(calls).toHaveLength(0);
+    expect(session.getCsrf()).toBe("t");
+    expect(sessionStorage.getItem("rra-csrf")).toBe("t");
+    api.logoutOnExit();
+    pagehide();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ init: { method: "DELETE", keepalive: true, headers: { "x-rra-csrf": "t" } } });
+    expect(sessionStorage.length).toBe(0);
+    expect(localStorage.getItem(session.SHARED_KEY)).toBeNull();
+  });
+
+  it("서버의 답을 기다리는 동안 떠나도 남기지 않는다", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => undefined)));
+    const { api, session } = await fresh();
+    session.setSession("t", "staff", "직원", "aa");
+    void api.logout("/");
+    pagehide();
+    expect(sessionStorage.length).toBe(0);
+  });
+
   it("서버에 닿지 않아도 이 창은 비운다", async () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("offline")));
     const { api, went, session } = await fresh();

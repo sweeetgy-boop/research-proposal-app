@@ -1,7 +1,7 @@
 import * as React from "react";
 import { useLocation, useNavigate } from "react-router";
 import { Dialog } from "@/components/ui/dialog";
-import { logout } from "@/api/endpoints";
+import { logout, logoutOnExit } from "@/api/endpoints";
 import { Button } from "@/components/ui/button";
 import { settled } from "@/auth/beforeLogout";
 import { isLoggedIn, windowOwner } from "@/auth/session";
@@ -50,8 +50,11 @@ export function LoginDialogProvider({ children }: { children: React.ReactNode })
   const loggingOut = React.useRef(false);
   /** 저장하지 못한 글이 있어 로그아웃을 멈추고 묻는 중 — 가려던 주소 */
   const [unsaved, setUnsaved] = React.useState<{ path: string; where: "here" | "elsewhere" } | null>(null);
+  /** 로그아웃하는 중 — 화면을 가려 더 쓰거나 다른 것을 누르지 않게 한다 */
+  const [going, setGoing] = React.useState(false);
   const goOut = React.useCallback(async (path: string) => {
     loggingOut.current = true;
+    setGoing(true);
     nextRef.current = undefined;
     setOpen(false);
     await logout(path); // 창을 비우고 path 를 새로 연다
@@ -59,9 +62,16 @@ export function LoginDialogProvider({ children }: { children: React.ReactNode })
   const logoutTo = React.useCallback(
     async (path = "/") => {
       if (loggingOut.current) return;
+      loggingOut.current = true;
+      setGoing(true);
+      (document.activeElement as HTMLElement | null)?.blur?.();
+      const stopWaiting = logoutOnExit();
       const where = await settled();
-      if (where === "ok") await goOut(path);
-      else setUnsaved({ path, where });
+      stopWaiting();
+      if (where === "ok") return goOut(path);
+      loggingOut.current = false;
+      setGoing(false);
+      setUnsaved({ path, where });
     },
     [goOut],
   );
@@ -90,6 +100,11 @@ export function LoginDialogProvider({ children }: { children: React.ReactNode })
     <LoginDialogContext.Provider value={value}>
       {children}
       <LoginDialog open={isOpen && (!loggedIn || again)} onClose={close} onSuccess={onSuccess} />
+      {going && (
+        <div role="status" className="fixed inset-0 z-[100] grid place-items-center bg-background/80 text-sm">
+          로그아웃하는 중입니다…
+        </div>
+      )}
       {unsaved !== null && (
         <Dialog
           open

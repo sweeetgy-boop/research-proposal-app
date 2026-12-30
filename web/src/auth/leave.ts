@@ -25,15 +25,19 @@ function reopen(to: string): void {
   page.replace(to);
 }
 
+export function emptyWindow(): void {
+  try {
+    sessionStorage.clear();
+  } catch {
+    /* 저장소 없음 */
+  }
+}
+
 /** 창을 비우고 `to` 를 새로 연다. `next` 는 비운 뒤에 남길 것(새 로그인)을 적는다.
  *  떠나는 사이에 앞 화면이 다시 적을 수 있어 페이지가 내려갈 때 한 번 더 비운다. */
 export function leaveWindow(to: string, next?: () => void): void {
   const empty = () => {
-    try {
-      sessionStorage.clear();
-    } catch {
-      /* 저장소 없음 */
-    }
+    emptyWindow();
     next?.();
   };
   left = true;

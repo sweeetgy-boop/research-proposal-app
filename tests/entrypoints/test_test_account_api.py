@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+import re
+
 import httpx
 import pytest
 
@@ -49,7 +51,9 @@ async def _login(c: httpx.AsyncClient, staff_no: str) -> dict[str, str]:
     r = await c.post("/v1/session", json={"kind": "staff", "staff_no": staff_no})
     assert r.status_code == 200, r.text
     body = r.json()
-    assert set(body) == {"csrf", "expires_in", "kind", "label"}  # 시험 표시는 응답에 없다
+    # 시험 표시는 응답에 없다 — 계정 표식(ADR 0142)도 시험 계정과 일반 계정의 꼴이 같다
+    assert set(body) == {"csrf", "expires_in", "kind", "label", "account"}
+    assert re.fullmatch(r"[0-9a-f]{12}", body["account"])
     return {"X-RRA-CSRF": body["csrf"]}
 
 
