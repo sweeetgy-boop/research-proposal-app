@@ -25,6 +25,7 @@ from rra.domain.models.periodical_diagram import Diagram, Measure
 from rra.domain.rules.periodical_values import showable
 
 _FACT = re.compile(r"(n[1-9]\d*)\.f([1-9]\d*)")
+_PARTS = re.compile(r"\s/\s|,\s(?=[^,:/]+:)")  # 조건을 칸마다 적은 줄의 이음
 _ITEM = re.compile(r"n[1-9]\d{0,4}")
 _DIAGRAM: TypeAdapter[Diagram] = TypeAdapter(Diagram)
 Items = Mapping[str, NewsItem]
@@ -36,6 +37,11 @@ def text(value: Any, most: int = 1000) -> str:
 
 def rows(value: Any) -> list[dict[str, Any]]:
     return [x for x in value if isinstance(x, dict)] if isinstance(value, list) else []
+
+
+def lines(value: Any, most: int, chars: int) -> list[str]:
+    said = value if isinstance(value, list) else []
+    return [s for x in said[:most] if (s := text(x, chars))]
 
 
 def ids(value: Any, most: int = 20) -> list[str]:
@@ -182,9 +188,29 @@ def plainness(d: Diagram) -> int:
     return 1
 
 
+def _names(d: Diagram) -> list[str]:
+    if d.kind == "before_after":
+        return [d.before.label, d.after.label]
+    if d.kind == "principle":
+        return [r.name for r in d.rows]
+    return [p.label for p in (d.steps if d.kind == "flow" else d.bars)]
+
+
+def _once(d: Diagram) -> str:
+    """칸마다 같은 조건을 되풀이하지 않는다 — "가: 계획 / 나: 계획" → "모두 계획"."""
+    parts = [p.partition(":") for p in _PARTS.split(d.condition)]
+    said = {c.strip() for _, _, c in parts}
+    if len(parts) < 2 or len(said) != 1 or not all(p[1] for p in parts):
+        return d.condition
+    names, word = [n.strip() for n, _, _ in parts], said.pop()
+    if set(_names(d)) <= set(names):
+        return f"모두 {word}"
+    return f"{'·'.join(names)}: {word}"
+
+
 def _condition(d: Diagram, items: Items) -> str:
     """조건 말만 덜렁 있으면 어느 값의 조건인지 이름을 붙인다 — "보강: 계획"."""
-    said = d.condition
+    said = _once(d)
     if not said or " " in said or ":" in said:
         return said
     if d.kind == "before_after":
@@ -225,6 +251,7 @@ def cover_topics(value: Any) -> list[CoverTopic]:
             subtitle=text(row.get("subtitle"), 120),
             reason=text(row.get("reason"), 400),
             items=ids(row.get("items")),
+            scenes=lines(row.get("scenes"), 3, 300),
             palette=text(row.get("palette"), 40),
         )
         for n, row in enumerate(rows(value)[:20], 1)

@@ -61,7 +61,7 @@ def comparer(parts, cfg):
                 batch_sentences=cfg.compare.batch_sentences,
                 max_calls_per_chapter=cfg.compare.max_calls,
             ),
-            kinds=rules.KINDS,
+            read=rules.read,
             look_for=rules.LOOK_FOR,
         ),
         RewritePeriodicalTexts(

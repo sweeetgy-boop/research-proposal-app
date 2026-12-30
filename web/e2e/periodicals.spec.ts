@@ -218,7 +218,7 @@ test("주간 한 벌 — 자료 찾기부터 확정과 다시 고치기까지", 
   await step(page, /소식 고르기/);
   await page.getByRole("button", { name: "글과 도해 다시 쓰기" }).click();
   const ask = page.getByRole("alertdialog", { name: "다시 쓰기 확인" });
-  await expect(ask).toContainText("직접 고친 글이 있습니다.");
+  await expect(ask).toContainText("고친 줄은 남습니다.");
   await ask.getByRole("button", { name: "그대로 두기" }).click();
   await page.getByRole("link", { name: "발행한 판 보기" }).click();
   await expect(page.getByRole("button", { name: "한글 파일 내려받기" })).toBeVisible();

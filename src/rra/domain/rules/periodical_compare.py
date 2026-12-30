@@ -303,6 +303,11 @@ def summary_questions(items: Iterable[NewsItem]) -> list[Question]:
     ]
 
 
+def read(data: Any, items: Sequence[report_compare.Item]) -> dict[int, list[Doubt]] | None:
+    """AI 의 답 → 물음마다 다르다고 한 것. 갈래는 정기 보고서의 것이다."""
+    return report_compare.read(data, items, KINDS, own=True)
+
+
 def result(key: str, doubts: Sequence[Doubt] | None) -> Compared:
     """답을 받지 못했으면(None) '견주지 못함'."""
     if doubts is None:

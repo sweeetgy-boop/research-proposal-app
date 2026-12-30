@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Collection
+from collections.abc import Awaitable, Callable, Collection, Sequence
 
 from rra.application.ports.periodical_print import Printed, PrintFailed
-from rra.domain.models.periodical import Issue
+from rra.domain.models.periodical import Issue, Overflow
 from rra.domain.rules import periodical_fit as fit
 
 MAX_ROUNDS = 12
@@ -20,9 +20,12 @@ async def fitted(
     if issue.content is None or issue.kind != "weekly":
         return issue, []
     notices, before = [], issue.content
+    over: Sequence[Overflow] = ()
+    at_first: set[str] = set()
     try:
         for _ in range(MAX_ROUNDS):
             over = (await measure(issue)).overflows
+            at_first = at_first or {o.slot for o in over}
             less = fit.lighter(issue.content, over, first) if over else None
             if less is None:
                 break
@@ -30,6 +33,10 @@ async def fitted(
     except PrintFailed:
         notices.append(NOT_MEASURED)
     now = issue.content
+    if {o.slot for o in over if o.slot.startswith("highlights.")} & at_first:
+        # 문장을 덜어도 그대로 넘친 칸은 글이 길어서가 아니다 — 덜어 낸 문장을 돌려놓는다
+        now = now.model_copy(update={"highlights": before.highlights})
+        issue = issue.model_copy(update={"content": now})
     if (now.highlights, now.lead) != (before.highlights, before.lead):
         notices.append("쪽에 넘친 글의 뒤 문장을 덜어 냈습니다.")
     picks = fit.printed_picks(issue, now)

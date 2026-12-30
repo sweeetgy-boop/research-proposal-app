@@ -171,6 +171,8 @@ class CoverTopic(_Model):
     subtitle: str = Field(default="", max_length=120)
     reason: str = Field(default="", max_length=400)
     items: list[ItemId] = Field(default_factory=list, max_length=20)  # 바탕 소식
+    # 그림의 주인공 — 소식이 말하는 변화를 보여 주는 물건 하나씩, 서로 다른 물건과 구도로
+    scenes: list[Annotated[str, Field(max_length=300)]] = Field(default_factory=list, max_length=6)
     palette: str = Field(default="", max_length=40)  # 어울리는 색 묶음 — 고르면 표지로 옮긴다
 
 
