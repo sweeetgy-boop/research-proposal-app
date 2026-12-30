@@ -11,17 +11,146 @@ lanes:                      # 갈래 — 찾는 차례이자, 두 갈래에 걸�
   - {id: overseas, label: 국외 연구, abroad: true}  # 마지막 쪽에 "해외 기관의 수치" 를 밝힌다
   - {id: patent, label: 특허}
 
-fields:                     # 분야 — 분야별 소식의 차례. keywords 는 검색어와 분야 가르기에 쓴다
-  - {id: policy, label: 정책, keywords: [철도 정책, 철도 계획, railway policy]}
-  - {id: vehicle, label: 차량, keywords: [철도차량, 대차, 차륜, rolling stock, bogie]}
-  - {id: track, label: 궤도·토목, keywords: [궤도, 레일, 침목, 철도 교량, railway track]}
-  - {id: signal, label: 전기·신호, keywords: [전차선, 철도 신호, 열차제어, catenary, train control]}
-  - {id: safety, label: 안전, keywords: [철도 안전, 철도 사고, railway safety]}
-  - {id: operation, label: 운영, keywords: [열차 운행, 도시철도 개통, train operation]}
-  - {id: ai_data, label: AI·데이터, keywords: [철도 인공지능, 디지털 트윈, railway machine learning]}
+fields:                     # 분야 — 분야별 소식의 차례. keywords 는 분야 가르기에 쓴다. 찾는 말은 자료원의 options 에 있다
+  - {id: policy, label: 정책, keywords: [철도 정책, 철도 계획, 기본계획, 예비타당성, 개정, 지원사업, railway policy, rail policy, rulemaking]}
+  - {id: vehicle, label: 차량, keywords: [철도차량, 전동차, 고속열차, 대차, 차륜, 제동, rolling stock, bogie, railway vehicle, trainset]}
+  - {id: track, label: 궤도·토목, keywords: [궤도, 레일, 침목, 분기기, 노반, 철도 교량, 철도 터널, 지하화, railway track, turnout, ballast, railway bridge]}
+  - {id: signal, label: 전기·신호, keywords: [전차선, 팬터그래프, 급전, 철도 신호, 열차제어, 철도통신, catenary, pantograph, traction power, train control, railway signalling]}
+  - {id: safety, label: 안전, keywords: [철도 안전, 철도 사고, 탈선, 건널목, 승강장 안전문, railway safety, derailment, level crossing]}
+  - {id: operation, label: 운영, keywords: [열차 운행, 배차, 다이어그램, 개통, 혼잡, 운임, 역사, train timetable, train scheduling, railway operation]}
+  - {id: ai_data, label: AI·데이터, keywords: [인공지능, 디지털 트윈, 빅데이터, 자율주행 열차, railway machine learning, railway digital twin]}
 
-# 자료원 — 줄을 더하거나 enabled 만 바꾸면 된다. adapter 는 조립이 아는 이름, options 는 그 어댑터가 읽는다.
-sources: []
+# 자료원 — 줄을 더하거나 enabled 만 바꾸면 된다. adapter 는 조립이 아는 이름(compose_ext/_periodical_sources),
+# options 는 그 어댑터가 읽는다(모르는 칸이면 시작할 때 오류). 새 주소는 security.yaml allowed_domains 에도 적는다.
+#   interval_sec 요청 사이 간격 · max_items 한 번에 받는 상한 · text_seconds 글 읽기에 쓰는 시간의 몫
+#   skip_words   제목에 있으면 뺀다
+sources:
+  - id: molit
+    label: 국토교통부
+    lanes: [news]
+    adapter: molit
+    note: 보도자료 목록에 "공공누리에 따라 누구나 이용"(2026-12-30 확인). 본문은 첨부에만 있다
+    options:
+      interval_sec: 1.5
+      max_items: 60
+      max_pages: 8
+      section: p_sec_4      # 도로철도
+      rail_words: &rail_words
+        - 철도
+        - 열차
+        - 전동차
+        - 지하철
+        - 전철
+        - 고속철
+        - 트램
+        - 경전철
+        - GTX
+        - KTX
+        - SRT
+        - ITX
+        - 코레일
+        - 선로
+        - 궤도
+        - 호선
+        - 경부선
+        - 호남선
+        - 전라선
+        - 중앙선
+        - 경춘선
+        - 경강선
+        - 장항선
+        - 서해선
+        - 동해선
+        - 분당선
+        - 하이퍼튜브
+      road_words: [도로, 국도, 버스, 택시, 자동차, 화물차, 교차로, 휴게소, 터널 개통, 대교]
+      skip_words: [입찰, 채용]
+  - id: korea_kr
+    label: 정책브리핑
+    lanes: [news]
+    adapter: korea_kr
+    note: 글마다 공공누리 유형을 본다 — 제1유형이 아니면 글을 읽지 않는다
+    options:
+      interval_sec: 1.0
+      max_items: 60
+      max_pages: 5          # 한 쪽에 20건
+      search_words: [철도, 지하철]
+      rail_words: *rail_words
+      skip_words: [입찰, 채용, 구매, 조달]
+      skip_agencies: [조달청]
+      read_last: [국토교통부]   # 국토교통부 자료원에서도 읽는다
+  - id: us_fra
+    label: 미국 연방관보
+    lanes: [news]
+    adapter: federal_register
+    note: 1 CFR 2.6 — 제한 없이 옮겨 실을 수 있다(govinfo.gov 원문 확인 2026-12-30)
+    options:
+      interval_sec: 1.0
+      max_items: 100
+      agencies: [federal-railroad-administration]
+  - id: jp_mlit
+    label: 일본 국토교통성
+    lanes: [news]
+    adapter: mlit
+    note: PDL1.0 — 출처를 적고 가공한 사실도 적는다
+    options: {interval_sec: 1.5, max_items: 60}
+  - id: uk_raib
+    label: 영국 철도사고조사국
+    lanes: [news]
+    adapter: govuk
+    note: OGL v3
+    options: {interval_sec: 1.0, max_items: 40, organisation: rail-accident-investigation-branch}
+  - id: uk_orr
+    label: 영국 철도도로청
+    lanes: [news]
+    adapter: orr
+    note: OGL(로고 제외). 최신 10건만 준다
+    options: {interval_sec: 1.0, max_items: 40, skip_words: [newsletter, National Highways]}
+  - id: openalex
+    label: OpenAlex
+    lanes: [domestic, overseas]
+    adapter: openalex
+    note: CC0. 국내 연구 = 한국 기관의 저자가 있는 논문. 키가 없으면 같은 IP 가 하루 약 100번을 나눠 쓴다
+    options:
+      interval_sec: 0.5
+      max_items: 400
+      words: [railway, railroad, high-speed rail, rail transit, urban rail, light rail, metro system,
+              metro station, metro line, metro train, subway, maglev, hyperloop, rail vehicle,
+              wheel-rail, train control system, pantograph-catenary]
+      rail_words: [rail, tram, metro, subway, underground railway, light rail, high-speed train,
+                   maglev, hyperloop, rolling stock, wheelset, bogie, catenary, pantograph]
+      journals:             # 철도 학술지 — 검색어에 걸리지 않아도 받는다
+        - 2210-9706         # Journal of Rail Transport Planning & Management
+        - 0954-4097         # IMechE Part F: Journal of Rail and Rapid Transit
+        - 2324-8378         # International Journal of Rail Transportation
+        - 2662-4745         # Railway Engineering Science
+        - 1738-6225         # 한국철도학회논문집
+      by_lane:              # 한국 학술지는 핵심 학술지 목록에 없거나 초록이 없는 것이 많다
+        domestic: {inside_country: true, core_only: false, need_abstract: false}
+        overseas: {inside_country: false, core_only: true, need_abstract: true}
+  - id: kipris
+    label: KIPRIS
+    lanes: [patent]
+    adapter: kipris
+    note: RRA_KIPRIS_KEY. 공개일·등록일 기준. 실시간 검색과 하루 호출 수를 함께 쓴다
+    options:
+      interval_sec: 0.5
+      max_items: 300
+      ipc: [B61B, B61C, B61D, B61F, B61G, B61H, B61K, B61L, E01B]
+      words: [철도]
+      # 낱말로만 온 특허는 제목이나 요약에 이 말이 뚜렷할 때만 싣는다("자동차, 철도, 선박 등" 은 치지 않는다)
+      rail_words: [철도, 열차, 전동차, 지하철, 고속철, 트램, 전차선, 침목, 분기기, 팬터그래프, 스크린도어, 승강장]
+      lookalikes: [철도금, 강철도, 열차단, 열차폐, 전동차단, 지하철근]   # 글자만 같은 다른 말
+  - id: korail
+    label: 한국철도공사 보도자료
+    lanes: [news]
+    enabled: false          # 공공누리 제4유형(변경금지) — 요약해도 되는지 소유자의 답을 기다린다
+    note: info.korail.com 보도자료 게시판(bbsNo=199). 어댑터는 아직 없다
+  - id: uic
+    label: 국제철도연맹(UIC)
+    lanes: [news]
+    enabled: false          # 사전 허가 없는 복제 금지 — 제목·날짜·링크만 쓸지 소유자의 답을 기다린다
+    note: uic.org 소식 피드. 어댑터는 아직 없다
 
 find:
   max_items_per_lane: 40
@@ -43,6 +172,7 @@ weekly:
   highlights: 3
   palette: navy
   default_image: periodicals/cover3d.jpg
+  cover_title_chars: 7      # 한 줄에 한글 7자(빈칸 포함)까지 들어간다. 없으면 text 의 값
   strip: {x: 0.5, y: 0.54}  # 머리 띠 — 기본 표지에서 주인공이 보이는 자리
 
 monthly:

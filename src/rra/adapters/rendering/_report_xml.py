@@ -260,6 +260,7 @@ class Cell:
     fill: bool = False
     head: bool = False  # 쪽이 넘어가면 되풀이하는 머리 행
     line: bool = True
+    pieces: tuple[tuple[str, bool], ...] = ()  # (글, 굵게) — 한 단락 칸. 이으면 lines 와 같다
 
 
 @dataclass
@@ -365,7 +366,10 @@ class Writer:
     def _cell(self, cell: Cell, widths: Sequence[int], heights: Sequence[int],
               margin: tuple[int, int]) -> str:  # fmt: skip
         mx, my = margin
-        paragraphs = "".join(self.paragraph(x, cell.look) for x in cell.lines or ("",))
+        if cell.pieces:
+            paragraphs = self.raw(self.runs(cell.pieces, cell.look), cell.look)
+        else:
+            paragraphs = "".join(self.paragraph(x, cell.look) for x in cell.lines or ("",))
         border = self.shapes.border(line=cell.line, fill=self.head_fill if cell.fill else "")
         return (
             f'<hp:tc name="" header="{int(cell.head)}" hasMargin="0" protect="0" editable="0" '

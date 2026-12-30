@@ -18,6 +18,8 @@ sources = ["httpx>=0.27", "defusedxml>=0.7", "pymupdf>=1.24", "cryptography>=42"
 llm = ["httpx>=0.27"]
 mcp = ["mcp>=2.2"]
 render = ["python-hwpx>=6.8", "defusedxml>=0.7", "resvg-py>=0.5", "pillow>=10", "python-pptx>=1.0"]  # HWPX + 그림 밑그림(SVG→PNG, [G]) + 발표자료 PPTX(C3, MIT)
+# 정기 보고서의 PDF·도해(ADR 0147): 크로미움은 따로 받는다(deploy/README.md). 웹 e2e 와 같은 판을 쓴다
+print = ["playwright==1.64.1", "fonttools>=4.50"]
 adapters = ["research-proposal-app[persistence,embedding,sources,llm]"]
 api = ["fastapi>=0.111", "uvicorn>=0.30"]
 vision = ["ocrmac>=1.0", "pillow>=10"]  # P3 이미지 판독: macOS Vision OCR(격리 자식)·이미지 상한 검사. macOS 전용
@@ -27,9 +29,9 @@ photos = ["pillow>=13", "pillow-heif>=1.0"]
 # 운영 서버(Mac mini) 설치 목록 — deploy/README.md §1 이 이 묶음으로 설치하고, tools/deploy.sh 가 재시작 전에
 # tools/check_deps.py 로 빠진 것이 없는지 본다(배포 스크립트는 패키지를 설치하지 않는다). 운영에 새 의존성을
 # 들이는 PR 은 여기(또는 여기에 든 묶음)에 더한다. vision(ocrmac)은 이미지 판독을 손으로 돌릴 때만 — 넣지 않는다
-server = ["research-proposal-app[adapters,api,render,photos,mcp,ui]"]
+server = ["research-proposal-app[adapters,api,render,photos,mcp,ui,print]"]
 history = ["matplotlib>=3.8"]  # tools/history_charts.py (발표용 그래프) — 검사·운영에는 불필요
-dev = ["research-proposal-app[persistence,llm,mcp,sources,ui,render,api,photos]", "pillow>=10", "pytest>=8", "pytest-asyncio>=0.23", "pytest-xdist>=3.5",
+dev = ["research-proposal-app[persistence,llm,mcp,sources,ui,render,api,photos,print]", "pillow>=10", "pytest>=8", "pytest-asyncio>=0.23", "pytest-xdist>=3.5",
        "ruff>=0.5", "import-linter>=2.0", "bandit>=1.7", "pip-audit>=2.7", "pre-commit>=3.7"]
 ui = ["streamlit>=1.40"]
 
@@ -219,6 +221,24 @@ source_modules = ["rra.adapters.parsing.report_hwpx", "rra.adapters.parsing._rep
                   "rra.adapters.parsing.proposal_hwpx", "rra.adapters.parsing._gate"]
 forbidden_modules = ["rra.adapters.llm", "rra.adapters.runs", "rra.adapters.persistence",
                      "rra.adapters.photos", "rra.adapters.auth", "rra.adapters.rendering", "httpx"]
+
+# 정기 보고서의 자료원(ADR 0147): 받은 글이 AI·저장소·다른 기능으로 새지 않는다. 자료원끼리도 모른다.
+[[tool.importlinter.contracts]]
+name = "periodical sources never reach AI, the stores or other features"
+type = "forbidden"
+source_modules = ["rra.adapters.sources.periodical"]
+forbidden_modules = ["rra.adapters.llm", "rra.adapters.persistence", "rra.adapters.runs",
+                     "rra.adapters.photos", "rra.adapters.auth", "rra.adapters.rendering",
+                     "rra.adapters.fake", "rra.application", "sqlite3"]
+
+[[tool.importlinter.contracts]]
+name = "periodical sources are independent of each other"
+type = "independence"
+modules = ["rra.adapters.sources.periodical.federal_register",
+           "rra.adapters.sources.periodical.govuk", "rra.adapters.sources.periodical.kipris",
+           "rra.adapters.sources.periodical.korea_kr", "rra.adapters.sources.periodical.mlit",
+           "rra.adapters.sources.periodical.molit", "rra.adapters.sources.periodical.openalex",
+           "rra.adapters.sources.periodical.orr"]
 
 [[tool.importlinter.contracts]]
 name = "appendix renderer takes bytes and the neutral model only"
@@ -529,6 +549,39 @@ forbidden_modules = ["rra.application.usecases.edit_document",
                      "rra.domain.models.run", "os", "shutil", "tempfile", "yaml", "time", "secrets",
                      "httpx"]
 allow_indirect_imports = true
+
+# 주간·월간 정기 보고서의 쪽·도해·인쇄 (ADR 0147).
+[[tool.importlinter.contracts]]
+name = "periodical diagram layout is pure geometry — no file, no clock, no font library"
+type = "forbidden"
+source_modules = ["rra.domain.rules.periodical_drawing"]
+forbidden_modules = ["os", "shutil", "tempfile", "yaml", "json", "time", "datetime", "logging",
+                     "httpx", "fontTools", "PIL"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "periodical pages and files are drawn from the sheet and bytes only"
+type = "forbidden"
+source_modules = ["rra.adapters.rendering.periodical_pages",
+                  "rra.adapters.rendering.periodical_svg", "rra.adapters.rendering.periodical_hwpx",
+                  "rra.adapters.rendering._periodical_fonts",
+                  "rra.adapters.rendering._periodical_html",
+                  "rra.adapters.rendering._periodical_month",
+                  "rra.adapters.rendering._periodical_look",
+                  "rra.adapters.rendering._periodical_text"]
+forbidden_modules = ["rra.adapters.runs", "rra.adapters.persistence", "rra.adapters.llm",
+                     "rra.adapters.sources", "rra.adapters.photos", "rra.adapters.auth",
+                     "rra.adapters.parsing", "rra.adapters.notify", "rra.adapters.printing",
+                     "rra.config_loader", "rra.settings", "httpx", "yaml", "playwright"]
+
+[[tool.importlinter.contracts]]
+name = "printer knows only HTML — no store, AI, HTTP client or renderer"
+type = "forbidden"
+source_modules = ["rra.adapters.printing"]
+forbidden_modules = ["rra.adapters.runs", "rra.adapters.persistence", "rra.adapters.llm",
+                     "rra.adapters.sources", "rra.adapters.photos", "rra.adapters.auth",
+                     "rra.adapters.notify", "rra.adapters.rendering", "rra.settings",
+                     "rra.config_loader", "httpx"]
 
 [[tool.importlinter.contracts]]
 name = "periodical rules are pure — no I/O, no clock, no AI"
