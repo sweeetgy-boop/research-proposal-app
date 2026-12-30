@@ -1,0 +1,273 @@
+/** 다 쓴 뒤 확인할 것 — 확인할 숫자, 찾은 값, 못 옮긴 것, 출처 없는 문단. 앱이 미리 고르지 않는다. */
+import * as React from "react";
+import { ProblemBanner } from "@/components/ProblemBanner";
+import { UntrustedText } from "@/components/UntrustedText";
+import { Button } from "@/components/ui/button";
+import { checkCitations, type CheckResult, type Conflict, type FoundValue, type Missing, type OwnView, useAcceptFound, useChooseNumber, useJobAction } from "./api";
+import { MISSING_LABEL, type Names, placeName } from "./model";
+import type { Opened } from "./SourcePane";
+
+interface Props {
+  view: OwnView;
+  names: Names;
+  locked: boolean;
+  onSource: (opened: Opened) => void;
+  onPlace: (id: string) => void;
+}
+const LOCKED = "쓰는 동안에는 고를 수 없습니다.";
+
+function Box({ title, note, children, id }: { title: string; note?: string; id: string; children: React.ReactNode }) {
+  return (
+    <section aria-labelledby={`check-${id}`} data-testid={`check-${id}`} className="space-y-2 rounded-lg border p-3">
+      <h3 id={`check-${id}`} tabIndex={-1} className="text-base font-semibold">
+        {title}
+      </h3>
+      {note && <p className="text-sm text-muted-foreground">{note}</p>}
+      {children}
+    </section>
+  );
+}
+
+function ConflictRow({ c, view, locked, onSource }: { c: Conflict } & Props) {
+  const choose = useChooseNumber(view.doc_id);
+  const pick = (value: string | null) => choose.mutate({ number: c.id, base_version: view.version, value });
+  return (
+    <li id={`number-${c.id}`} tabIndex={-1} className="py-3">
+      <fieldset disabled={locked || choose.isPending} className="min-w-0 space-y-2">
+        <legend className="break-words text-sm font-medium">
+          <UntrustedText text={c.item} />
+          {!c.sure && <span className="ml-1 text-xs font-normal text-muted-foreground">같은 항목인지 확인해 주십시오</span>}
+        </legend>
+        <div className="grid gap-2 sm:grid-cols-2">
+          {c.sides.map((s) => (
+            <div key={s.value} className="space-y-1 rounded-md border px-3 py-2">
+              <label className="flex min-h-9 cursor-pointer items-center gap-2 font-semibold">
+                <input type="radio" className="size-4" name={`${view.doc_id}-${c.id}`} checked={c.chosen === s.value} onChange={() => pick(s.value)} />
+                <UntrustedText text={s.value} />
+              </label>
+              <button
+                type="button"
+                className="block break-words text-left text-xs text-primary-soft-foreground underline underline-offset-2"
+                aria-label={`원문 보기 ${s.value} ${s.note}`}
+                onClick={() => onSource({ title: s.note, refs: s.refs })}
+              >
+                {s.note}
+              </button>
+            </div>
+          ))}
+        </div>
+        {c.chosen !== null && (
+          <p className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            {c.applied ? "본문에 들어갔습니다." : "아직 본문에 들어가지 않았습니다."}
+            <Button variant="ghost" size="sm" onClick={() => pick(null)} aria-label={`고르지 않음으로 — ${c.item}`}>
+              고르지 않음으로
+            </Button>
+          </p>
+        )}
+      </fieldset>
+      <ProblemBanner error={choose.error} />
+    </li>
+  );
+}
+
+function Numbers(props: Props) {
+  const { view, locked } = props;
+  const job = useJobAction(view.doc_id);
+  if (view.number_conflicts.length === 0) return <p className="text-sm text-muted-foreground">자료끼리 다른 숫자를 찾지 못했습니다.</p>;
+  return (
+    <>
+      {locked && <p className="text-sm">{LOCKED}</p>}
+      <ul className="divide-y">
+        {view.number_conflicts.map((c) => (
+          <ConflictRow key={c.id} c={c} {...props} />
+        ))}
+      </ul>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button disabled={locked || job.isPending || view.numbers_pending === 0} onClick={() => job.mutate({ do: "numbers" })}>
+          고른 숫자로 다시 쓰기
+        </Button>
+        {view.numbers_pending > 0 && <span className="text-sm">아직 본문에 넣지 않은 숫자 {view.numbers_pending}개</span>}
+      </div>
+      <ProblemBanner error={job.error} />
+    </>
+  );
+}
+
+function Found({ view, locked, onSource }: Props) {
+  const accept = useAcceptFound(view.doc_id);
+  const [chosen, setChosen] = React.useState<string[]>([]);
+  const groups = new Map<string, FoundValue[]>();
+  for (const f of view.found) groups.set(f.label, [...(groups.get(f.label) ?? []), f]);
+  const front = view.report.front as unknown as Record<string, unknown>;
+  // 자료를 빼면 찾은 값도 사라진다 — 없어진 번호를 보내지 않는다
+  const picked = chosen.filter((id) => view.found.some((f) => f.id === id));
+  if (view.found.length === 0) return <p className="text-sm text-muted-foreground">자료에서 찾은 값이 없습니다. 빈칸으로 둡니다.</p>;
+  return (
+    <>
+      {locked && <p className="text-sm">{LOCKED}</p>}
+      {[...groups].map(([label, items]) => {
+        const now = front[items[0]!.key];
+        return (
+          <fieldset key={label} disabled={locked || accept.isPending} className="min-w-0 space-y-1">
+            <legend className="text-sm font-medium">{label}</legend>
+            {typeof now === "string" && <UntrustedText as="p" className="break-words text-xs text-muted-foreground" text={`지금 적힌 값: ${now || "(빈칸)"}`} />}
+            {items.map((f) => (
+              <div key={f.id} className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <label className="flex min-h-9 min-w-0 cursor-pointer items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    className="size-4 shrink-0"
+                    checked={picked.includes(f.id)}
+                    onChange={(e) => setChosen(e.target.checked ? [...picked, f.id] : picked.filter((x) => x !== f.id))}
+                  />
+                  <UntrustedText className="min-w-0 break-words" text={f.role && f.role !== label ? `${f.role} — ${f.value}` : f.value} />
+                </label>
+                <button
+                  type="button"
+                  className="break-words text-left text-xs text-primary-soft-foreground underline underline-offset-2"
+                  aria-label={`원문 보기 ${f.value} ${f.note}`}
+                  onClick={() => onSource({ title: f.note, refs: [f.ref] })}
+                >
+                  {f.note}
+                </button>
+              </div>
+            ))}
+          </fieldset>
+        );
+      })}
+      <Button disabled={locked || accept.isPending || picked.length === 0} onClick={() => accept.mutate({ base_version: view.version, accept: picked }, { onSuccess: () => setChosen([]) })}>
+        고른 값 넣기
+      </Button>
+      <ProblemBanner error={accept.error} />
+    </>
+  );
+}
+
+function MissingList({ view, names, items, onSource, onPlace }: { items: Missing[] } & Omit<Props, "locked">) {
+  return (
+    <ul className="divide-y">
+      {items.map((m, i) => {
+        const place = placeName(m.where, view, names);
+        const { source, block } = m;
+        return (
+          <li key={i} className="space-y-0.5 py-2 text-sm">
+            <p className="break-words">
+              <span className="font-medium">{MISSING_LABEL[m.kind]}</span> <UntrustedText text={m.name} />
+            </p>
+            <UntrustedText as="p" className="break-words text-muted-foreground" text={m.reason} />
+            <p className="flex flex-wrap gap-x-3 text-xs">
+              {place && (
+                <button type="button" className="min-h-7 break-words text-left underline underline-offset-2" onClick={() => onPlace(m.where)}>
+                  {place}
+                </button>
+              )}
+              {source && block && (
+                <button
+                  type="button"
+                  className="min-h-7 underline underline-offset-2"
+                  onClick={() => onSource({ title: m.name, refs: [{ source, block, page: null, heading: null }] })}
+                  aria-label={`원문 보기 ${m.name}`}
+                >
+                  원문 보기
+                </button>
+              )}
+            </p>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function Citations({ view, names, onPlace }: Props) {
+  const [state, setState] = React.useState<{ version: number; result: CheckResult } | null>(null);
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState<unknown>(null);
+  const look = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      setState({ version: view.version, result: await checkCitations(view.doc_id) });
+    } catch (e) {
+      setError(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const fresh = state?.version === view.version ? state.result : null;
+  const list = (items: CheckResult["unsourced"]) => (
+    <ul className="divide-y">
+      {items.map((u, i) => (
+        <li key={i} className="space-y-0.5 py-2 text-sm">
+          <UntrustedText as="p" className="break-words" text={u.text} />
+          <button type="button" className="min-h-7 break-words text-left text-xs underline underline-offset-2" onClick={() => onPlace(u.paragraph)}>
+            {placeName(u.where, view, names) || "본문"} — 자리로 가기
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+  return (
+    <>
+      <Button variant="outline" disabled={busy} onClick={() => void look()}>
+        {busy ? "점검하는 중…" : "출처 점검하기"}
+      </Button>
+      <ProblemBanner error={error} />
+      {state && !fresh && <p className="text-sm">본문이 바뀌었습니다. 다시 점검해 주십시오.</p>}
+      {fresh && (
+        <div role="status" className="space-y-2">
+          <p className="text-sm font-medium">출처 없는 문단 {fresh.unsourced_count}곳</p>
+          {list(fresh.unsourced)}
+          <p className="text-sm font-medium">원문과 같은데 인용 표시가 없는 구절 {fresh.copied_count}곳</p>
+          {list(fresh.copied)}
+        </div>
+      )}
+    </>
+  );
+}
+
+export function Checks(props: Props) {
+  const { view } = props;
+  const objects = view.missing.filter((m) => m.kind === "table" || m.kind === "figure");
+  const others = view.missing.filter((m) => m.kind !== "table" && m.kind !== "figure");
+  return (
+    <div className="space-y-3">
+      <Box id="numbers" title="확인할 숫자" note="자료마다 숫자가 다른 곳입니다. 맞는 것을 고르기 전에는 본문에 쓰지 않습니다.">
+        <Numbers {...props} />
+      </Box>
+      <Box id="found" title="자료에서 찾은 값" note="맞는 것만 골라 넣어 주십시오. 넣지 않은 칸은 빈칸으로 둡니다.">
+        <Found {...props} />
+      </Box>
+      <Box id="missing" title="옮기지 못한 것">
+        {view.missing.length === 0 && view.broken.length === 0 && <p className="text-sm text-muted-foreground">없습니다.</p>}
+        {view.broken.length > 0 && (
+          <ul className="space-y-1 text-sm">
+            {view.broken.map((b, i) => (
+              <li key={i}>
+                본문이 가리키는 {b.word}이(가) 없어졌습니다.{" "}
+                <button type="button" className="underline underline-offset-2" onClick={() => props.onPlace(b.paragraph)}>
+                  자리로 가기
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {objects.length > 0 && (
+          <>
+            <h4 className="text-sm font-semibold">표와 그림</h4>
+            <MissingList {...props} items={objects} />
+          </>
+        )}
+        {others.length > 0 && (
+          <details>
+            <summary className="min-h-9 cursor-pointer py-1.5 text-sm font-semibold">본문에 들어가지 못한 글과 자료 보기</summary>
+            <MissingList {...props} items={others} />
+          </details>
+        )}
+      </Box>
+      <Box id="citations" title="출처 없는 문단" note="수행기준 별지 제38호를 적을 때 볼 곳입니다. 앱은 출처가 있는지만 보고 옳고 그름은 말하지 않습니다.">
+        <Citations {...props} />
+      </Box>
+    </div>
+  );
+}

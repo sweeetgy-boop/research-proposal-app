@@ -1,0 +1,241 @@
+/** 연구보고서(최종보고서) 만들기 (ADR 0140) — 가짜 AI, 스위치를 켠 설정 사본의 서버(`editor-server.mjs`).
+ *  - 과제 폴더 → 올리기(여럿·스캔본 거절) → 목차 고치기 → 쓰기 → 닫았다 다시 열기 → 숫자 고르기 → 원문 → 한글 파일
+ *  - 끊긴 뒤 [이어서 쓰기], 멈추기, 공유받은 사람(출처 글만), 공용 계정
+ *  자료는 그때 만든 지어낸 보고서다. RRA_REPORT_SHOTS=<폴더> 이면 화면을 캡처한다. */
+import { expect, test, type Browser, type Page } from "@playwright/test";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { expectNoRunWord, loginGuest, loginStaff } from "./helpers";
+import { expectBoxNeverCovers } from "./helpers-ratings";
+import { expectNoInternalIds } from "./helpers-text";
+
+const SHOTS = process.env.RRA_REPORT_SHOTS ?? "";
+const ROOT = path.resolve(import.meta.dirname, "../..");
+const files = fs.mkdtempSync(path.join(os.tmpdir(), "rra-report-e2e-"));
+const sample = (name: string) => path.join(files, name);
+const WRITING = { timeout: 90_000 };
+
+test.beforeAll(() => {
+  const python = path.join(path.dirname(path.resolve(ROOT, process.env.RRA_BIN ?? ".venv/bin/rra")), "python");
+  execFileSync(python, [path.join(import.meta.dirname, "final-report-files.py"), files], { cwd: ROOT });
+});
+test.afterAll(() => fs.rmSync(files, { recursive: true, force: true }));
+test.afterEach(async ({ page }) => page.unrouteAll({ behavior: "ignoreErrors" }));
+
+async function shot(page: Page, name: string) {
+  if (!SHOTS) return;
+  fs.mkdirSync(SHOTS, { recursive: true });
+  await page.screenshot({ path: path.join(SHOTS, `${name}.png`), fullPage: true });
+}
+async function clean(page: Page) {
+  await expectNoRunWord(page);
+  await expectNoInternalIds(page);
+  const text = await page.locator("main").innerText();
+  expect(text).not.toMatch(/표절|gemini|carbon|argon|\{\{|\bsrc\d|외부 AI/i);
+}
+async function fits(page: Page, widths = [1280, 390, 360]) {
+  const before = page.viewportSize()!;
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 800 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `${width}px 가로 넘침`).toBeLessThanOrEqual(0);
+  }
+  await page.setViewportSize(before);
+}
+const headers = async (page: Page) => ({ "X-RRA-CSRF": await page.evaluate(() => sessionStorage.getItem("rra-csrf") ?? "") });
+const api = (docId: string) => `/v1/final-reports/${docId}`;
+type View = { version: number; outline_ready: boolean; number_conflicts: { id: string; item: string; chosen: string | null; applied: boolean; sides: { value: string }[] }[]; numbers_pending: number };
+const viewOf = async (page: Page, docId: string) => ((await (await page.request.get(api(docId))).json()) as { final_report: View }).final_report;
+
+/** 과제 폴더에서 화면으로 시작한다 */
+async function begin(page: Page): Promise<string> {
+  const made = await page.request.post("/v1/projects", { headers: await headers(page), data: { title: "지어낸 보고서 시험 과제" } });
+  expect(made.status()).toBe(201);
+  const { project } = (await made.json()) as { project: { id: string } };
+  await page.goto(`/projects/${project.id}`);
+  const panel = page.getByTestId("final-report-panel");
+  await expect(panel).toContainText("별지 제6호");
+  await expect(panel.getByLabel("보고서 제목")).toHaveValue("지어낸 보고서 시험 과제");
+  await panel.getByRole("button", { name: "연구보고서(최종보고서) 만들기" }).click();
+  await expect(page).toHaveURL(/\/final-reports\/d-[a-z0-9]+$/);
+  return page.url().split("/").pop()!;
+}
+async function upload(page: Page, names: string[]) {
+  await page.locator("input[type=file]").setInputFiles(names.map(sample));
+  await expect(page.getByRole("list", { name: "올린 자료" }).locator(":scope > li")).toHaveCount(names.filter((n) => !n.startsWith("scan")).length, { timeout: 60_000 });
+}
+async function propose(page: Page) {
+  await page.getByRole("button", { name: "AI에게 목차 제안받기" }).click();
+  await expect(page.getByRole("list", { name: "목차" })).toBeVisible({ timeout: 60_000 });
+}
+const jobText = (page: Page) => page.getByTestId("job").getByRole("status");
+/** 화면을 거치지 않고 다 쓴 보고서를 만든다 */
+async function written(page: Page): Promise<string> {
+  const docId = await begin(page);
+  await upload(page, ["sample-a.hwpx", "sample-b.docx"]);
+  await propose(page);
+  await page.getByRole("button", { name: "이 목차로 쓰기" }).click();
+  await expect(jobText(page)).toHaveText("끝났습니다", WRITING);
+  return docId;
+}
+
+test("올리기 → 목차 → 쓰기 → 닫았다 다시 열기 → 숫자 고르기 → 원문 → 한글 파일", async ({ page, context }) => {
+  test.setTimeout(240_000);
+  await loginStaff(page, "E2E-0002");
+  const docId = await begin(page);
+
+  // 1. 여러 파일 — 스캔본은 까닭을 말하고 나머지는 그대로 읽는다
+  await upload(page, ["sample-a.hwpx", "scan.docx", "sample-b.docx"]);
+  await expect(page.getByRole("list", { name: "올리는 파일" })).toContainText("스캔본");
+  await expect(page.getByRole("list", { name: "올린 자료" })).toContainText("sample-a.hwpx");
+  await shot(page, "1-sources");
+  await page.getByRole("button", { name: "목록에서 지우기 — scan.docx" }).click();
+
+  // 2. 목차 — 제안받아 고친다. 누르기 전에는 쓰지 않는다
+  await propose(page);
+  const outline = page.getByTestId("step-outline");
+  await expect(outline.getByLabel("장 이름 1")).toHaveAttribute("readonly");
+  await outline.getByLabel("장 이름 2").fill("고친 장 이름");
+  await shot(page, "2-outline");
+  await fits(page);
+  await clean(page);
+  expect((await viewOf(page, docId)).outline_ready).toBe(false);
+  await outline.getByRole("button", { name: "이 목차로 쓰기" }).click();
+
+  // 3. 쓰는 동안 — 창을 닫아도 서버가 이어 쓰고, 다시 열면 이어 보인다
+  await expect(jobText(page)).toContainText("쓰는 중");
+  await expect(page.getByRole("progressbar", { name: "연구보고서 쓰기 진행률" })).toBeVisible();
+  await expect(page.getByText("화면을 닫아도 계속 씁니다")).toBeVisible();
+  await expect(page.locator("input[type=file]")).toBeDisabled();
+  await shot(page, "3-writing");
+  await fits(page);
+  const url = page.url();
+  await page.close();
+  const again = await context.newPage();
+  await again.goto(url);
+  await expect(jobText(again)).toContainText(/쓰는 중|끝났습니다/);
+  await expect(jobText(again)).toHaveText("끝났습니다", WRITING);
+  await expect(again.getByRole("progressbar", { name: "연구보고서 쓰기 진행률" })).toHaveAttribute("aria-valuenow", "100");
+  await expect(again.getByRole("list", { name: "장마다의 상태" })).toContainText("고친 장 이름");
+
+  // 4. 확인할 숫자 — 고르지 않은 채로 있고, 고른 것만 본문에 들어간다
+  const numbers = again.getByTestId("check-numbers");
+  await expect(numbers.getByRole("radio").first()).toBeVisible();
+  expect(await numbers.getByRole("radio", { checked: true }).count()).toBe(0);
+  await expect(numbers.getByRole("button", { name: "고른 숫자로 다시 쓰기" })).toBeDisabled();
+  await expect(numbers).toContainText(/\[1, /);
+  await expect(numbers).toContainText(/\[2, /);
+  await shot(again, "4-checks");
+  const conflict = (await viewOf(again, docId)).number_conflicts[0]!;
+  const pick = conflict.sides[1]!.value;
+  await numbers.locator(`#number-${conflict.id}`).getByRole("radio", { name: pick, exact: true }).check();
+  await expect(numbers).toContainText("아직 본문에 넣지 않은 숫자 1개");
+  await numbers.getByRole("button", { name: "고른 숫자로 다시 쓰기" }).click();
+  await expect.poll(async () => (await viewOf(again, docId)).number_conflicts[0]!.applied, WRITING).toBe(true);
+  await expect(numbers).toContainText("본문에 들어갔습니다.", WRITING);
+
+  // 출처 점검 — 서버가 센 수
+  await expect(again.getByTestId("check-missing")).toContainText("987%");
+  await again.getByRole("button", { name: "출처 점검하기" }).click();
+  await expect(again.getByTestId("check-citations")).toContainText(/출처 없는 문단 \d+곳/);
+
+  // 5. 본문 — 출처를 누르면 옆에 원문
+  await again.getByLabel("볼 곳").selectOption({ index: 3 });
+  const part = again.getByTestId("report-part");
+  await part.getByRole("button", { name: /^원문 보기 \[/ }).first().click();
+  const pane = again.getByTestId("source-pane");
+  await expect(pane.locator("article").first()).toContainText(/\S{4}/);
+  await shot(again, "5-body");
+  await fits(again);
+  await again.setViewportSize({ width: 390, height: 800 });
+  await shot(again, "5-body-390");
+  await expect(pane).toBeInViewport();
+  await again.setViewportSize({ width: 1280, height: 800 });
+  await pane.getByRole("button", { name: "원문 닫기" }).click();
+  await again.getByLabel("볼 곳").selectOption("참고문헌");
+  await expect(part.getByRole("listitem").first()).toContainText(/^1/);
+  await clean(again);
+
+  // 6. 한글 파일
+  const wait = again.waitForEvent("download");
+  await again.getByRole("button", { name: "한글 파일 내려받기" }).click();
+  expect((await wait).suggestedFilename()).toMatch(/\.hwpx$/);
+  await expectBoxNeverCovers(again);
+  await shot(again, "6-file");
+});
+
+test("쓰기 멈추기 → 이어서 쓰기, 끊긴 작업은 누르기 전에는 이어지지 않는다", async ({ page }) => {
+  test.setTimeout(240_000);
+  await loginStaff(page, "E2E-0002");
+  const docId = await begin(page);
+  await upload(page, ["sample-a.hwpx"]);
+  await propose(page);
+  await page.getByRole("button", { name: "이 목차로 쓰기" }).click();
+  await page.getByRole("button", { name: "멈추기" }).click();
+  await expect(jobText(page)).toHaveText("멈췄습니다", WRITING);
+
+  // 가짜 모드는 서버를 다시 띄우면 문서도 없어져, 서버가 끊긴 뒤의 상태는 진행 응답만 바꿔 보인다. [이어서 쓰기]는 실제로 부른다
+  await page.route(`**${api(docId)}/progress`, async (route) => {
+    const res = await route.fetch();
+    const body = (await res.json()) as { job: Record<string, unknown> };
+    await route.fulfill({ response: res, json: { ...body, job: { ...body.job, status: "interrupted" } } });
+  });
+  let writes = 0;
+  page.on("request", (r) => void (r.url().endsWith("/ai/write") && (writes += 1)));
+  await page.reload();
+  await expect(jobText(page)).toHaveText("중단됐습니다");
+  await shot(page, "3-interrupted");
+  await page.waitForTimeout(2_500);
+  expect(writes).toBe(0);
+  await page.unrouteAll({ behavior: "wait" });
+  await page.getByRole("button", { name: "이어서 쓰기" }).click();
+  await expect(jobText(page)).toContainText("쓰는 중");
+  await expect(jobText(page)).toHaveText("끝났습니다", WRITING);
+  expect(writes).toBe(1);
+});
+
+async function staffPage(browser: Browser, number: string) {
+  const context = await browser.newContext({ baseURL: test.info().project.use.baseURL, locale: "ko-KR", viewport: { width: 1280, height: 900 } });
+  const page = await context.newPage();
+  await loginStaff(page, number);
+  return { context, page };
+}
+
+test("공유받은 사람 — 출처는 글로만, 원본·원문 조각은 열리지 않는다", async ({ browser }) => {
+  test.setTimeout(240_000);
+  const owner = await staffPage(browser, "E2E-0002");
+  const docId = await written(owner.page);
+  const share = await owner.page.request.post("/v1/shares", { headers: await headers(owner.page), data: { doc_id: docId, staff_no: "E2E-0001", level: "view" } });
+  expect(share.ok(), await share.text()).toBeTruthy();
+
+  const other = await staffPage(browser, "E2E-0001");
+  // 공유 문서 화면 — 서버가 만든 본문에 출처가 글로 있다
+  await other.page.goto(`/shares/docs/${docId}`);
+  await expect(other.page.locator("main")).toContainText(/\[1, \d+쪽\]/);
+  await expect(other.page.getByRole("button", { name: /원문|원본/ })).toHaveCount(0);
+  await fits(other.page);
+  await clean(other.page);
+  // 연구보고서 화면
+  await other.page.goto(`/final-reports/${docId}`);
+  await expect(other.page.getByText("공유받은 문서입니다. 읽기만 할 수 있습니다.")).toBeVisible();
+  await other.page.getByLabel("볼 곳").selectOption({ index: 3 });
+  await expect(other.page.getByTestId("report-part")).toContainText(/\[\d+, .+\]/);
+  await expect(other.page.getByRole("button", { name: /원문|원본|쓰기|숫자/ })).toHaveCount(0);
+  await expect(other.page.locator("input[type=file]")).toHaveCount(0);
+  await shot(other.page, "7-shared");
+  await fits(other.page);
+  for (const url of ["sources/src1/file", "sources/src1/blocks/b0003", "progress", "outline"]) expect((await other.page.request.get(`${api(docId)}/${url}`)).status(), url).toBe(404);
+  await owner.context.close();
+  await other.context.close();
+});
+
+test("공용 계정 — 단추를 숨기지 않고 까닭을 보인다", async ({ page }) => {
+  await loginGuest(page);
+  const made = await page.request.post("/v1/projects", { headers: await headers(page), data: { title: "지어낸 공용 과제" } });
+  const { project } = (await made.json()) as { project: { id: string } };
+  await page.goto(`/projects/${project.id}`);
+  const panel = page.getByTestId("final-report-panel");
+  await expect(panel).toContainText("사번 계정에서 쓸 수 있습니다.");
+  await expect(panel.getByRole("button", { name: "연구보고서(최종보고서) 만들기" })).toBeDisabled();
+});
