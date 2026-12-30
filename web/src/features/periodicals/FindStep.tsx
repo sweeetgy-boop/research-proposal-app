@@ -14,7 +14,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useAiCall } from "@/lib/useAiCall";
 import { Ask } from "@/features/finalReport/Ask";
 import { Act, BUSY } from "./Act";
-import { codeOf, problemText, useDropItem, useKeepWeeks, useEnter, useJobAction, useWeeks, type About, type Entry, type MakeIssue, type Week } from "./api";
+import { codeOf, problemText, useAsOf, useDropItem, useKeepWeeks, useEnter, useJobAction, useWeeks, type About, type Entry, type MakeIssue, type Week } from "./api";
 import { ItemText } from "./Items";
 import type { StepProps } from "./Maker";
 import { keptOf, useKeep } from "./kept";
@@ -61,6 +61,32 @@ function Weeks({ issue, busy }: { issue: MakeIssue; busy: boolean }) {
           </li>
         ))}
       </ul>
+      <Refused error={save.error} />
+    </Card>
+  );
+}
+
+/** 끝나지 않은 달에 만든 호 — 언제까지의 자료인지 */
+function AsOf({ issue, busy }: { issue: MakeIssue; busy: boolean }) {
+  const save = useAsOf(issue.id);
+  if (!issue.as_of) return null;
+  const locked = busy || save.isPending;
+  return (
+    <Card className="space-y-2 p-4">
+      <h3 className="font-bold">{issue.as_of}</h3>
+      <p className="text-sm">
+        달이 끝나기 전에 만든 호라 표지와 마지막 쪽에 이 때를 적습니다. {issue.over ? "자료를 다시 찾으면 빠진 날이 채워지고 이 표시는 지워집니다." : "자료를 다시 찾으면 그때로 바뀝니다. 달이 끝난 뒤에 지울 수 있습니다."}
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" variant="outline" disabled={locked} onClick={() => save.mutate({ base_version: issue.version, on: true })}>
+          지금 기준으로 바꾸기
+        </Button>
+        {issue.over && (
+          <Button size="sm" variant="outline" disabled={locked} onClick={() => save.mutate({ base_version: issue.version, on: false })}>
+            기준 시각 지우기
+          </Button>
+        )}
+      </div>
       <Refused error={save.error} />
     </Card>
   );
@@ -231,6 +257,7 @@ export function FindStep(props: StepProps) {
   const off = about.sources.filter((s) => !s.enabled);
   return (
     <div className="space-y-4">
+      <AsOf issue={issue} busy={busy} />
       {monthly && <Weeks issue={issue} busy={busy} />}
       {monthly && <ChangedWeeks issue={issue} busy={busy} />}
       <Card className="space-y-3 p-4">

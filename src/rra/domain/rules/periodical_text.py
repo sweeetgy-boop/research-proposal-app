@@ -75,6 +75,8 @@ WHY = {
     "diagram_value": "도해의 값이 출처에 없습니다: {found}",
     "diagram_shape": "도해의 칸 수나 글자 수가 틀에 맞지 않습니다.",
     "condition": "자료의 ‘{label}’ 조건이 빠졌습니다: {found}",
+    "event_day": "적은 날이 이 소식의 자료에서 확인되지 않습니다. 자료에 적힌 날로 고치거나"
+    " 비워 두면 발행일을 적습니다.",
     "week": "흐름표의 이 주에 나온 소식이 아닙니다. 그 소식이 나온 주로 옮겨 주십시오.",
     "item_title": "출처 제목에 사람 이름으로 보이는 말이 있습니다: {found}."
     " 이름이면 제목에서 빼고, 아니면 확인해 주십시오.",
@@ -710,14 +712,14 @@ _MARKS = ("by", "checked", "hand_edited", "insights_checked", "about")
 
 
 def _month_marks(done: MonthlyContent, current: Content | None) -> MonthlyContent:
-    """월간에서 서버가 적는 표시 — 시사점은 사람이 고쳐 쓰면 확인한 것이고, 심층 글을 쓴 주제는
-    고칠 수 없다."""
+    """월간에서 서버가 적는 표시 — 시사점은 글이 바뀌면 확인이 풀리고, 심층 글을 쓴 주제는 고칠 수
+    없다."""
     old = current if isinstance(current, MonthlyContent) else MonthlyContent()
 
     def said(c: MonthlyContent) -> list[tuple[str, tuple[str, ...]]]:
         return [(s.text, tuple(s.sources)) for s in c.insights]
 
-    checked = bool(done.insights) and (old.insights_checked or said(done) != said(old))
+    checked = bool(done.insights) and old.insights_checked and said(done) == said(old)
     deep = done.deep.model_copy(update={"about": old.deep.about})
     return done.model_copy(update={"insights_checked": checked, "deep": deep})
 

@@ -711,11 +711,33 @@ def whole_month():
     return periods.period_of("monthly", date(2027, 1, 5))
 
 
+def test_a_week_over_two_months_gives_each_month_its_own_days():
+    rows = [
+        news(1, published=dated(2026, 12, 31), title="지어낸 연말의 소식", url="https://x.example/1"),
+        news(2, published=dated(2027, 1, 1), title="가상 새해의 다른 일", url="https://x.example/2"),
+        news(3, published=SourceDate(raw="2027-01", value=date(2027, 1, 1), precision="month"),
+             title="달까지만 아는 기사", url="https://x.example/3", origin="entered", outside=True),
+    ]  # fmt: skip
+    lane = LaneResult(lane="news", asked=["a"], found=2)
+    week = issue(
+        day=date(2026, 12, 30), items=rows, picks=["n1", "n2", "n3"], number=5, lanes=[lane]
+    )
+
+    def of(day):
+        got, lanes, made = month.collect([week], periods.period_of("monthly", day), ALIKE)
+        assert len(made) == 1
+        return [(i.title, i.outside) for i in got], lanes[0].found
+
+    assert of(date(2026, 12, 10)) == ([("지어낸 연말의 소식", False)], 1)
+    told, found = of(date(2027, 1, 10))
+    assert told == [("가상 새해의 다른 일", False), ("달까지만 아는 기사", False)] and found == 1
+
+
 def test_a_month_counts_what_is_outside_by_the_month():
     week = issue(
         items=[
             news(1, published=dated(2027, 1, 20), outside=True, origin="entered"),
-            news(2, published=dated(2026, 12, 20), outside=True, origin="entered"),
+            news(2, published=SourceDate(raw="모름"), outside=True, origin="entered"),
         ],
         picks=["n1", "n2"],
     )
@@ -739,6 +761,35 @@ def test_merged_weeks_keep_the_numbers_of_one_source_only():
     assert [i.id for i in twice.items] == [i.id for i in once.items]
 
 
+@pytest.mark.parametrize(
+    ("body", "day", "sure"),
+    [
+        ("가상 역은 지난 4일 문을 열었다.", date(2027, 1, 4), True),
+        ("가상 역은 1월 4일 문을 열었다.", date(2027, 1, 4), True),
+        ("가상 역은 지난 4일 문을 열었다.", date(2027, 1, 3), False),
+        ("가상 역은 지난 4일 문을 열었다.", date(2026, 12, 4), False),  # 이미 이달 4일이 지났다
+        ("가상 지침을 30일 고시한다.", date(2027, 1, 30), True),
+        ("가상 역은 지난 30일 문을 열었다.", date(2026, 12, 30), True),
+        ("가상 역은 지난 30일 문을 열었다.", date(2026, 11, 30), False),
+        ("가상 역은 2026년 1월 4일 문을 열었다.", date(2027, 1, 4), False),
+        ("가상 역을 4일 동안 고쳤다.", date(2027, 1, 4), False),
+        ("가상 역을 14일 이내에 고친다.", date(2027, 1, 14), False),
+        ("가상 역을 고쳤다.", date(2027, 1, 4), False),
+    ],
+)
+def test_a_day_written_by_a_person_must_be_in_the_facts(body, day, sure):
+    item = news(1, body, published=dated(2027, 1, 13))
+    row = periods.period_of("weekly", day)
+    line = DayLine(text=s("소식이다.", "n1"), day=day, happened=True)
+    page = MonthlyContent(
+        flow=MonthFlow(weeks=[WeekRow(start=row.start, end=row.end, lines=[line])])
+    )
+    known, unsure = month.told_days(page, {"n1": item}, set())
+    assert (known, bool(unsure)) == (({(day, "n1")}, False) if sure else (set(), True))
+    # 전에 확인해 둔 날은 다시 묻지 않는다
+    assert month.told_days(page, {"n1": item}, {(day, "n1")}) == (set(), [])
+
+
 def test_a_line_in_the_wrong_week_is_refused_and_left_out():
     known = {"n1": news(1), "n2": news(2, published=dated(2027, 1, 13))}
     whole = issue("monthly", items=list(known.values()), picks=["n1", "n2"])
@@ -750,7 +801,7 @@ def test_a_line_in_the_wrong_week_is_refused_and_left_out():
     first = flow_of(date(2027, 1, 4), date(2027, 1, 10), "n1", "n2")
     assert month.misplaced(first, whole, known) == [("flow.2027-01-04", "소식이다.")]
     done = month.with_weeks(first, whole, known)
-    assert [x.day for x in done.flow.weeks[0].lines] == [date(2027, 1, 5)]
+    assert [x.day for x in done.flow.weeks[1].lines] == [date(2027, 1, 5)]
     told = flow.fix_problems(whole.model_copy(update={"content": first}), CFG)
     assert "week" in {p.code for p in told}
     other = flow_of(date(2026, 11, 2), date(2026, 11, 8), "n1")  # 이 달에 없는 주
@@ -772,14 +823,14 @@ def test_a_month_gathers_its_weeks_and_tells_the_missing_ones():
     assert {m.number for m in made} == {1, 2}
     whole = issue("monthly", weeks=[WeekChoice(start=date(2027, 1, 18), choice="skip")])
     left = month.choices(whole, {first.id, second.id})
-    assert [(w.start.day, w.choice) for w in left] == [(18, "skip"), (25, "")]
+    assert [(w.start.day, w.choice) for w in left] == [(1, ""), (18, "skip"), (25, "")]
 
 
 def test_the_app_writes_the_weeks_of_the_flow_table():
     whole = issue("monthly", day=date(2026, 12, 10))
     done = month.with_weeks(MonthlyContent(), whole, {})
     assert [w.start.isoformat() for w in done.flow.weeks] == [
-        "2026-11-30", "2026-12-07", "2026-12-14", "2026-12-21", "2026-12-28",
+        "2026-12-01", "2026-12-07", "2026-12-14", "2026-12-21", "2026-12-28",
     ]  # fmt: skip
 
 

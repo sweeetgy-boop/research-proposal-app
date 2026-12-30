@@ -58,7 +58,7 @@ function Group({ title, children }: { title: string; children: React.ReactNode }
 }
 
 /** AI 제안 — 담당자가 읽고 확인해야 확정된다 */
-function Confirm({ slot, checked, after = "글을 고치면 확인이 풀립니다." }: { slot: string; checked: boolean; /** 고친 뒤에 어떻게 되는가 */ after?: string }) {
+function Confirm({ slot, checked }: { slot: string; checked: boolean }) {
   const { issue, busy, dirty } = React.useContext(Here)!;
   const put = useProposal(issue.id);
   const id = React.useId();
@@ -70,7 +70,7 @@ function Confirm({ slot, checked, after = "글을 고치면 확인이 풀립니�
         읽고 확인했습니다
       </label>
       <p id={id} className="text-muted-foreground">
-        {dirty ? "고친 글을 저장하면 누를 수 있습니다." : after}
+        {dirty ? "고친 글을 저장하면 누를 수 있습니다." : "글을 고치면 확인이 풀립니다."}
       </p>
       <Refused error={put.error} />
     </div>
@@ -361,7 +361,7 @@ function MonthlyFields({ content: c, edit, most }: { content: Monthly; /** 과�
       </Group>
       <Group title="시사점과 과제 제안">
         <Slot slot="insights">
-          {stored.insights.length > 0 && <Confirm slot="insights" checked={stored.insights_checked ?? false} after="글을 고쳐 저장하면 확인한 것으로 봅니다." />}
+          {stored.insights.length > 0 && <Confirm slot="insights" checked={stored.insights_checked ?? false} />}
           <Sentences label="시사점" value={c.insights} onChange={(insights) => edit((x) => ({ ...x, insights }))} />
         </Slot>
         {c.proposals.map((p) => {

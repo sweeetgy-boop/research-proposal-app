@@ -79,8 +79,8 @@ def test_items_go_to_the_week_they_came_out_in():
         update={"published": SourceDate(raw="2027-01", value=date(2027, 1, 1), precision="month")}
     )
     weeks = parts.by_week(MONTH, [on(1, date(2027, 1, 10)), on(2, date(2027, 1, 11)), unsure])
-    assert list(weeks) == ["w1", "w2", "w3", "w4"]
-    assert [[i.id for i in rows] for _, rows in weeks.values()] == [["n1"], ["n2"], [], []]
+    assert list(weeks) == ["w1", "w2", "w3", "w4", "w5"]
+    assert [[i.id for i in rows] for _, rows in weeks.values()] == [[], ["n1"], ["n2"], [], []]
 
 
 def test_a_note_on_limits_is_never_the_one_left_out():

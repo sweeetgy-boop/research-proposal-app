@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator, Mapping
+from datetime import date
 
-from rra.domain.models.periodical import Issue, LaneResult, NewsItem, Period
+from rra.domain.models.periodical import Issue, LaneResult, NewsItem
 from rra.domain.models.periodical_content import (
     AiProposal,
     Content,
@@ -156,8 +157,8 @@ def slots(content: Content) -> dict[str, str]:
     else:
         out["flow"] = "한 달의 흐름"
         for w in content.flow.weeks:
-            week = periods.period_of("weekly", w.start)
-            out[f"flow.{w.start.isoformat()}"] = f"한 달의 흐름 {periods.label(week)}"
+            name = f"{periods.number_in_month(w.start)}주"
+            out[f"flow.{w.start.isoformat()}"] = f"한 달의 흐름 {name}"
         deep = content.deep
         out |= {"deep.title": "심층 주제 제목", "deep.body": "심층 주제 글"}
         for n, stage in enumerate(deep.stages, 1):
@@ -248,17 +249,19 @@ def reading_notes(issue: Issue, numbers: Mapping[str, int], cfg: PeriodicalSetti
     content = issue.content
     items = {i.id: i for i in issue.items}
     out = [words.period_note.format(range=periods.range_label(issue.period))]
+    if issue.as_of:
+        out.append(words.as_of_note.format(as_of=periods.as_of_label(issue.as_of)))
     if issue.kind == "monthly":  # 주간은 빈 갈래를 소식 자리에 적는다
         if made := "·".join(str(m.number) for m in issue.made_from if m.number):
             out.append(words.made_from.format(numbers=f"제{made}호"))
         if skipped := skipped_weeks(issue):
-            names = "·".join(periods.label(w).split()[-1] for w in skipped)
+            names = "·".join(w.name for w in skipped)
             out.append(words.skipped_weeks.format(names=names))
         if searched := searched_weeks(issue):
-            names = "·".join(periods.label(w).split()[-1] for w in searched)
+            names = "·".join(w.name for w in searched)
             out.append(words.searched_weeks.format(names=names))
         if waiting := month.waiting(issue):
-            names = "·".join(periods.label(w).split()[-1] for w in waiting)
+            names = "·".join(w.name for w in waiting)
             out.append(words.waiting_weeks.format(names=names))
         have = {items[i].lane for i in numbers}
         asked = {r.lane for r in issue.lanes if _reached(r)}
@@ -287,22 +290,35 @@ def reading_notes(issue: Issue, numbers: Mapping[str, int], cfg: PeriodicalSetti
     if any(items[i].lane in abroad or not _HANGUL.search(items[i].title) for i in numbers):
         out.append(words.abroad)
     for _, p in proposals_of(content):
-        if isinstance(p, AiProposal) and p.checked and p.sentences:
-            out.append(words.proposal_checked.format(heading=p.heading or words.meaning))
+        if isinstance(p, AiProposal) and p.sentences:
+            said = words.proposal_checked if p.checked else words.proposal_unchecked
+            out.append(said.format(heading=p.heading or words.meaning))
     return [*out, words.cover_note]
 
 
-def skipped_weeks(issue: Issue) -> list[Period]:
+def _collected(issue: Issue) -> set[date]:
+    """확정한 주간호로 모은 주의 첫날."""
+    made = {m.issue for m in issue.made_from}
+    return {w.start for i, w in month.week_ids(issue.period).items() if i in made}
+
+
+def range_of(issue: Issue) -> str:
+    """기간. 끝나지 않은 달에 만들었으면 언제까지의 자료인지도."""
+    said = periods.range_label(issue.period)
+    return f"{said} ({periods.as_of_label(issue.as_of)})" if issue.as_of else said
+
+
+def skipped_weeks(issue: Issue) -> list[periods.MonthWeek]:
     """확정한 주간호가 없어 빼기로 한 주."""
     gone = {w.start for w in issue.weeks if w.choice == "skip"}
-    gone -= {p.start for m in issue.made_from if (p := periods.period_of_id(m.issue))}
+    gone -= _collected(issue)
     return [w for w in periods.weeks_of(issue.period) if w.start in gone]
 
 
-def searched_weeks(issue: Issue) -> list[Period]:
+def searched_weeks(issue: Issue) -> list[periods.MonthWeek]:
     """주간호가 없어 자료를 새로 찾은 주 — 그 뒤에 주간호로 모았으면 아니다."""
     looked = {w.start for w in issue.weeks if w.choice == "find" and w.looked}
-    looked -= {p.start for m in issue.made_from if (p := periods.period_of_id(m.issue))}
+    looked -= _collected(issue)
     return [w for w in periods.weeks_of(issue.period) if w.start in looked]
 
 
@@ -342,7 +358,7 @@ def sheet(issue: Issue, cfg: PeriodicalSettings) -> PeriodicalSheet:
         kind_label=periods.KIND_LABELS[issue.kind],
         issue_label=f"제{issue.number}호" if issue.number else NO_NUMBER,
         period_label=periods.label(issue.period),
-        range_label=periods.range_label(issue.period),
+        range_label=range_of(issue),
         department=cfg.department,
         cover_title=issue.cover.title,
         cover_subtitle=issue.cover.subtitle,

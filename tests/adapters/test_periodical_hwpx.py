@@ -107,7 +107,8 @@ def test_a_broken_cover_is_told_in_plain_words():
 def test_the_month_has_every_part():
     texts, images = read(HWPX.render(month_sheet(), picture()))
     assert len(images) == 3  # 표지, 막대, 비교
-    for word in ("이달의 핵심 다섯 가지", "한 달의 흐름", "12월 30일", "1. 단계 1", "다시 재 본 값",
+    for word in ("이달의 핵심 다섯 가지", "한 달의 흐름", "1. 1.~1. 5.", "1. 단계 1",
+                 "다시 재 본 값",
                  "분야별 소식", "근거: 근거 글. [1]", "1. 지어낸 과제 1 (AI 제안)"):  # fmt: skip
         assert word in texts[1], word
 

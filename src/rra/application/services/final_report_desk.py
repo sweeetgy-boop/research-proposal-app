@@ -1031,9 +1031,7 @@ class FinalReportDesk:
         return left, got.silent
 
     async def _numbers(self, run: _Run) -> None:
-        docs = await self.docs(
-            run.owner, run.doc_id, self._open(run.owner, run.doc_id).work
-        )
+        docs = await self.docs(run.owner, run.doc_id, self._open(run.owner, run.doc_id).work)
         unsure, unasked = await self._sort(run, docs, chosen_only=True)
         waiting = {pid for pid, _, _ in unsure} if unasked else set()
         now = self._open(run.owner, run.doc_id)

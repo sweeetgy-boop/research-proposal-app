@@ -11,7 +11,7 @@
 | 주소 | 권한 | 보내는 것 | 하는 일 |
 |---|---|---|---|
 | `GET /about` | 모두 | | 종류·갈래·분야·자료원·색·글자 수 상한, `can_make`. `limits.pictures_per_round`(한 번에 그리는 장수)와 `picture_usd`(한 장의 예상 비용, 그릴 수 없으면 없음). `kinds` 에 처음 색 묶음(`palette`)과 머리 띠 자리(`strip`) |
-| `GET /periods?kind=` | 보기 | | 끝난 기간, 가장 새것부터(첫째가 기본값) |
+| `GET /periods?kind=` | 보기 | | 끝난 기간, 가장 새것부터(첫째가 기본값). 오늘이 말일이면 이달이 둘째에 `over: false` 로 있다 |
 | `GET ""` | 모두 | | 지난 호 목록. 보기 권한에는 고치는 중인 호와, 읽지 못한 호(`{id, unreadable: true}`)도 |
 | `POST ""` | 직원 | `{kind, day}` | 새 호 201, 이미 있으면 그 호 200 |
 | `GET /{id}?edition=` | 모두 | | 보기 권한은 고치는 모양, 남과 `edition` 을 준 요청은 읽는 모양 |
@@ -28,10 +28,11 @@
 | `PUT /{id}/picks` | 직원 | `{base_version, picks, lead}` | 소식 고르기 |
 | `PUT /{id}/weeks` | 직원 | `{base_version, weeks: [{start, choice: ""\|find\|skip}]}` | 빠진 주 |
 | `PUT /{id}/weeks/kept` | 직원 | `{base_version, issues}` | 모은 뒤 바뀐 주간호(1~6개)를 그대로 두기 |
+| `PUT /{id}/as-of` | 직원 | `{base_version, on}` | 월간의 기준 시각을 지금으로 하거나(`true`) 지우기(`false` — 끝나지 않은 달이면 422 `period`). 응답의 `as_of` 는 "12월 31일 오전 기준" 이나 빈칸, `over` 는 기간이 끝났는가 |
 | `PUT /{id}/lowered` | 직원 | `{base_version, piece}` | `piece` = `lowered[].id`. 쪽을 맞추느라 내린 글 되찾기 |
 | `PUT /{id}/plan` | 직원 | `{base_version, picks, topic}` | 월간 핵심·심층 |
 | `PUT /{id}/cover` | 직원 | `{base_version, topic?, title?, subtitle?, image?, palette?, strip?}` | 보낸 칸만 바꾼다 |
-| `PUT /{id}/content` | 직원 | `{base_version, content}` | 글 고치기(내용 전체) |
+| `PUT /{id}/content` | 직원 | `{base_version, content}` | 글 고치기(내용 전체). 흐름표 줄의 `day`+`happened: true` 는 그 소식의 자료에 있는 날일 때만 — 아니면 422 `event_day`. 시사점도 저장으로는 확인되지 않는다 |
 | `PUT /{id}/proposals` | 직원 | `{base_version, slot, checked}` | AI 제안 확인 |
 | `PUT /{id}/compared` | 직원 | `{base_version, keys, checked}` | 자료와 다르거나 견주지 못한 글을 "확인함". 보이는 줄(`compare.rows`)의 `key` 만, 500개까지 — 아니면 422 `unknown_item` |
 | `PUT /{id}/names` | 직원 | `{base_version, key, checked}` | 사람 이름으로 보인 말을 "사람 이름이 아님"(또는 되돌리기). `key` = `problems[].names[].key` 나 `not_names[].key`. 지금 글에 없으면 422 `unknown_item` |
@@ -47,10 +48,10 @@
 - 응답의 글은 비신뢰다(`trust: untrusted`).
 
 ## 월간의 흐름
-1. `POST ""` `{kind: "monthly", day}` → `weeks` 에 그 달의 주가 차례대로 있다.
+1. `POST ""` `{kind: "monthly", day}` → `weeks` 에 그 달의 주(월~일로 자르고 양 끝은 그 달의 날만, 4~6개)가 차례대로 있다. `start` 가 그 주의 열쇠다.
 
    ```json
-   {"start": "2027-01-04", "end": "2027-01-10", "label": "2027년 1월 1주", "issue": "확정한 주간호의 id, 없으면 빈칸",
+   {"start": "2027-01-04", "end": "2027-01-10", "label": "2주 (2027. 1. 4. ~ 1. 10.)", "issue": "확정한 주간호의 id, 없으면 빈칸",
     "number": 3, "edition": 1,
     "state": "fixed|draft|none", "choice": "|find|skip"}
    ```
@@ -59,7 +60,7 @@
 2. `POST /{id}/ai/find` → 확정한 주간호가 고른 소식은 모두, 새로 찾은 주에서는 주마다 기본 선택만 `picks` 에 든다. `more: true` 로 더 찾은 것은 후보로만 온다. 담당자가 뺀 소식은 다시 찾아도 고르지 않는다. `items[].weight` 는 그 주에서의 무게다: 2 핵심 기사(새로 찾은 주는 가장 큰 소식 — `ai/plan` 때 정한다), 1 한눈에, 0 그 밖. 모은 뒤 주간호가 바뀌면 `made_from[].changed` 에 까닭이 있다 — 다시 모으거나 `PUT /{id}/weeks/kept` 로 그대로 둔다(`kept: true`).
 3. `POST /{id}/ai/plan` → `plan {highlights, topics, picks, topic}`. `picks` 의 처음 값은 첫 심층 후보를 말하는 핵심이 맨 앞이다. `topic` 은 비어 있다. 담당자가 `PUT /{id}/plan` 으로 고른다.
 4. `POST /{id}/ai/write` → 여섯 묶음을 따로 쓴다: 이달의 핵심, 한 달의 흐름, 심층 주제 앞쪽·뒤쪽, 분야별 소식, 시사점과 과제 제안. 일부가 실패해도 `job.status` 는 `done` 이고, 어느 묶음을 쓰지 못했는지와 앞의 글을 그대로 둔 묶음이 `job.notices` 에 있다. 모자란 묶음은 `to_write` 에 있고, 비어 있지 않으면 `fill: true` 로 그것만 이어 쓴다. 심층 글이 지금 고른 주제의 것이 아니면 `problems` 에 `other_topic` 이 있어 확정되지 않는다. 심층 주제(앞쪽)나 이달의 핵심이 끝내 비면 `failed` 이고 저장하지 않는다(다시 쓸 때 앞의 글이 있으면 그것으로 채운 뒤에 본다). 심층 주제의 소식이 고른 소식에 하나도 없으면 `failed` — 후보를 다시 만든다.
-5. 쪽에 넘쳐 내린 글은 `job.notices` 에 "한 달의 흐름 2027년 1월 1주 1건" 처럼 칸과 건수로 온다. 고른 소식(`picks`)은 그대로다. 내린 글은 `lowered [{id, label, text}]` 에 남고 하나씩 되찾는다. 사람이 고친 글과 주간호의 핵심 기사 줄은 내리지 않는다. 덜어도 넘치면 글을 그대로 두고 `problems` 가 칸을 알린다.
+5. 쪽에 넘쳐 내린 글은 `job.notices` 에 "한 달의 흐름 1주 1건" 처럼 칸과 건수로 온다. 고른 소식(`picks`)은 그대로다. 내린 글은 `lowered [{id, label, text}]` 에 남고 하나씩 되찾는다. 사람이 고친 글과 주간호의 핵심 기사 줄은 내리지 않는다. 덜어도 넘치면 글을 그대로 두고 `problems` 가 칸을 알린다.
 
 흐름표에서 줄이 없는 주는 까닭을 나눠 적는다(`wording.empty_week`·`unlisted_week`·`skipped_week`·`waiting_week` "아직 확정되지 않은 주"). 재료가 된 주간호와 모으지 않은 주는 마지막 쪽 "읽기 전에"에 나온다.
 

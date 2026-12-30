@@ -17,7 +17,6 @@ from rra.domain.models.periodical import (
     LaneResult,
     NewsItem,
     OtherPlace,
-    Period,
     SourceDate,
     SourceFind,
 )
@@ -162,7 +161,7 @@ def _has(text: str, word: str) -> bool:
 
 
 def choose(
-    finds: Mapping[str, Sequence[SourceFind]], period: Period, settings: PeriodicalSettings
+    finds: Mapping[str, Sequence[SourceFind]], period: periods.Span, settings: PeriodicalSettings
 ) -> tuple[list[Chosen], list[LaneResult]]:
     """갈래마다 찾은 것에서 기간 안의 것만, 같은 소식은 하나로. 갈래 사이에 겹치면 설정에서 앞선
     갈래에 남긴다. 상한을 넘으면 분야 검색어에 많이 걸린 것부터, 한 자료원이 자리를 다 차지하지

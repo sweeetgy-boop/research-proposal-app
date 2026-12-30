@@ -79,9 +79,9 @@ FIGURES = {
 FLOW = {
     "lead": [said("점검과 차량의 소식이 있었다.", "n1", "n2")],
     "weeks": [
-        {"week": "w1", "lines": [{"item": "n1", "text": "점검 시간 단축", "strong": True}]},
-        {"week": "w2", "lines": [{"item": "n2", "text": "시험용 차량 시연"}]},
-        {"week": "w3", "lines": [{"item": "n4", "text": "가상 역의 새 승강장 문 설치"},
+        {"week": "w2", "lines": [{"item": "n1", "text": "점검 시간 단축", "strong": True}]},
+        {"week": "w3", "lines": [{"item": "n2", "text": "시험용 차량 시연"}]},
+        {"week": "w4", "lines": [{"item": "n4", "text": "가상 역의 새 승강장 문 설치"},
                                  {"item": "n3", "text": "사진으로 레일 마모 재기"}]},
     ],
 }  # fmt: skip
@@ -122,7 +122,7 @@ async def test_a_month_survives_the_checks_part_by_part():
     assert [d.kind for d in got.deep.diagrams] == ["flow", "before_after"]
     assert got.deep.notes[0].limit and got.deep.field == "track"
     lines = [[x.text.sources[0] for x in w.lines] for w in got.flow.weeks]
-    assert lines == [["n1"], ["n2"], ["n3", "n4"], []]  # 날짜 차례
+    assert lines == [[], ["n1"], ["n2"], ["n3", "n4"], []]  # 날짜 차례
     assert [r.title.sources for r in got.news] == [["n4"], ["n2"]]  # 새 소식이 먼저다
 
 
@@ -154,10 +154,10 @@ async def test_what_the_answer_missed_is_filled_from_what_is_stored():
     flow = {"lead": [], "weeks": FLOW["weeks"][:1]}
     news = {"news": NEWS["news"][:1]}
     got, llm, _ = await write(glance, glance, STAGES, FIGURES, flow, flow, news, IDEAS)
-    assert "빠진 줄이 있다: h1" in llm.prompts[1] and "빠진 줄이 있다: w2, w3" in llm.prompts[5]
+    assert "빠진 줄이 있다: h1" in llm.prompts[1] and "빠진 줄이 있다: w3, w4" in llm.prompts[5]
     assert [h.title.text for h in got.highlights] == ["짧아진 점검", "빨라진 시험 차량"]
     assert "7분" not in got.model_dump_json()
-    assert [len(w.lines) for w in got.flow.weeks] == [1, 1, 2, 0]
+    assert [len(w.lines) for w in got.flow.weeks] == [0, 1, 1, 2, 0]
     assert [r.title.sources for r in got.news] == [["n4"], ["n2"]]
 
 
@@ -240,9 +240,9 @@ async def test_the_lines_of_the_flow_end_in_a_noun_and_may_carry_the_day_it_happ
     texts_ = TEXTS | {"n2": "1월 14일 시험용 차량이 시연에서 달렸다."}
 
     def flow(text, day):
-        week = {"week": "w2", "lines": [{"item": "n2", "text": text, "day": day, "strong": True}]}
-        first = {"week": "w1", "lines": [{**FLOW["weeks"][0]["lines"][0], "day": "2027-01-06"}]}
-        third = {"week": "w3", "lines": [{**FLOW["weeks"][2]["lines"][0], "strong": True}]}
+        week = {"week": "w3", "lines": [{"item": "n2", "text": text, "day": day, "strong": True}]}
+        first = {"week": "w2", "lines": [{**FLOW["weeks"][0]["lines"][0], "day": "2027-01-06"}]}
+        third = {"week": "w4", "lines": [{**FLOW["weeks"][2]["lines"][0], "strong": True}]}
         return {**FLOW, "weeks": [first, week, third]}
 
     verb, noun = flow("시험용 차량이 달렸다", ""), flow("시험용 차량 시연", "2027-01-14")
@@ -251,7 +251,7 @@ async def test_the_lines_of_the_flow_end_in_a_noun_and_may_carry_the_day_it_happ
     got = await monthly_writer(llm).write(request, spending=Spending())
     assert "“시험용 차량이 달렸다”" in llm.prompts[4]
     assert all("[쓰는 날] 2027-01-20" in p for p in llm.prompts)
-    first, second, third, _ = (w.lines[0] for w in [*got.flow.weeks[:3], got.flow.weeks[0]])
+    first, second, third = (w.lines[0] for w in got.flow.weeks[1:4])
     assert (second.day, second.happened) == (date(2027, 1, 14), True)
     assert (first.day, first.happened) == (None, False)  # 자료에 없는 날
     # 굵은 줄은 온 달에 둘 — 심층 주제와 핵심의 소식부터
@@ -313,19 +313,19 @@ async def test_a_highlight_names_only_the_items_it_stands_on():
 
 async def test_the_lead_of_a_week_always_has_a_line_of_its_own():
     items = [i.model_copy(update={"weight": 2}) if i.id == "n4" else i for i in ITEMS]
-    short = {**FLOW, "weeks": [*FLOW["weeks"][:2], {"week": "w3", "lines": [
+    short = {**FLOW, "weeks": [*FLOW["weeks"][:2], {"week": "w4", "lines": [
         {"item": "n3", "text": "사진으로 레일 마모 재기", "strong": True}]}]}  # fmt: skip
     got, llm, _ = await write(GLANCE, STAGES, FIGURES, short, short, NEWS, IDEAS, items=items)
-    assert "w3 에 n4" in llm.prompts[4] and "w3 의 소식이 더 있다" in llm.prompts[4]
+    assert "w4 에 n4" in llm.prompts[4] and "w4 의 소식이 더 있다" in llm.prompts[4]
     assert "무게: 그 주의 핵심 소식" in llm.prompts[3]
-    assert [x.text.sources for x in got.flow.weeks[2].lines] == [["n3"], ["n4"]]
+    assert [x.text.sources for x in got.flow.weeks[3].lines] == [["n3"], ["n4"]]
     # 한 줄만 실을 수 있어도 핵심 기사가 남는다
     own = CFG.monthly.model_copy(update={"week_lines": 1, "week_lines_least": 1})
     cfg = CFG.model_copy(update={"monthly": own})
     got, _, _ = await write(
         GLANCE, STAGES, FIGURES, short, short, NEWS, IDEAS, items=items, cfg=cfg
     )
-    assert [x.text.sources for x in got.flow.weeks[2].lines] == [["n4"]]
+    assert [x.text.sources for x in got.flow.weeks[3].lines] == [["n4"]]
 
 
 async def test_two_values_in_the_dark_box_are_drawn_big():
@@ -361,7 +361,7 @@ async def test_the_plan_sees_the_leads_of_every_week_at_once():
     llm = ScriptedLLM({"highlights": [row], "topics": [row]})
     items = [i.model_copy(update={"weight": 2 * (i.id in ("n1", "n4"))}) for i in ITEMS]
     await monthly_writer(llm).plan(MONTH, items, highlights=5, topics=3, spending=Spending())
-    assert f"[주마다의 핵심 소식]\n- 1주 n1: {items[0].title}\n- 3주 n4:" in llm.prompts[0]
+    assert f"[주마다의 핵심 소식]\n- 2주 n1: {items[0].title}\n- 4주 n4:" in llm.prompts[0]
 
 
 async def test_a_lead_filled_into_the_flow_is_a_short_name():
@@ -374,4 +374,4 @@ async def test_a_lead_filled_into_the_flow_is_a_short_name():
     )
     llm = ScriptedLLM(GLANCE, STAGES, FIGURES, short, short, NEWS, IDEAS)
     got = await monthly_writer(llm).write(request, spending=Spending())
-    assert "제3차 가상망 구축계획 고시 예정" in [x.text.text for x in got.flow.weeks[2].lines]
+    assert "제3차 가상망 구축계획 고시 예정" in [x.text.text for x in got.flow.weeks[3].lines]

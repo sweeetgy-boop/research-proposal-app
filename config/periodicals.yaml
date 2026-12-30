@@ -1,6 +1,6 @@
 # 주간·월간 정기 보고서 (ADR 0147) — 연구동향보고서의 [주간·월간]. 주제별 보고서는 trends.yaml.
 # 끄면(enabled: false) /v1/periodicals 아래는 404, /healthz features.periodicals 는 false.
-# 주간은 2026-12-31 소유자 지시로 켰다. 월간은 따로 켠다(monthly.enabled). 예약(schedule)과 견주기(compare)는 꺼 둔다.
+# 2026-12-31 소유자 지시로 켰다. 월간은 따로 켜고 끈다(monthly.enabled). 예약(schedule)과 견주기(compare)는 꺼 둔다.
 enabled: true
 masthead: 철도 연구동향
 department: 철도연구원 기술연구처
@@ -198,7 +198,7 @@ weekly:
   strip: {x: 0.5, y: 0.54}  # 머리 띠 — 기본 표지에서 주인공이 보이는 자리
 
 monthly:
-  enabled: false
+  enabled: true
   highlights: 5
   topics: 3
   stages: 4

@@ -5,7 +5,6 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import timedelta
 
 from rra.domain.models.periodical_content import (
     AiProposal,
@@ -19,6 +18,7 @@ from rra.domain.models.periodical_content import (
 )
 from rra.domain.models.periodical_diagram import BeforeAfter, Diagram
 from rra.domain.models.periodical_sheet import PeriodicalSheet
+from rra.domain.rules.periodical_period import number_in_month
 
 LEAD = "핵심 기사"
 FLOW = "한 달의 흐름"
@@ -97,8 +97,8 @@ def glance(sheet: PeriodicalSheet) -> str:
 
 
 def week_name(week: WeekRow) -> str:
-    """그 달의 몇째 주인가 — 목요일로 센다."""
-    return f"{((week.start + timedelta(days=3)).day - 1) // 7 + 1}주"
+    """그 달의 몇째 주인가 — 1일이 든 주가 1주."""
+    return f"{number_in_month(week.start)}주"
 
 
 def week_range(week: WeekRow) -> str:
@@ -107,7 +107,7 @@ def week_range(week: WeekRow) -> str:
 
 
 def _own_month(week: WeekRow, line: DayLine) -> bool:
-    return line.day is None or line.day.month == (week.start + timedelta(days=3)).month
+    return line.day is None or line.day.month == week.start.month
 
 
 def other_month(weeks: Sequence[WeekRow]) -> bool:

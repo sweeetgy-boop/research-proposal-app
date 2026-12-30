@@ -98,8 +98,8 @@ def test_overflowing_places_are_named():
 
 
 @chromium
-@pytest.mark.parametrize("weeks", [4, 5])
-def test_a_month_of_four_or_five_weeks_fits_in_eight_pages(weeks):
+@pytest.mark.parametrize("weeks", [4, 5, 6])
+def test_a_month_of_four_to_six_weeks_fits_in_eight_pages(weeks):
     made = run(ChromiumPrinter(), PAGES.html(month_sheet(month(weeks)), picture()))
     assert made.overflows == ()
     with pymupdf.open(stream=io.BytesIO(made.pdf), filetype="pdf") as doc:
@@ -107,7 +107,7 @@ def test_a_month_of_four_or_five_weeks_fits_in_eight_pages(weeks):
 
 
 @chromium
-@pytest.mark.parametrize("weeks", [4, 5])
+@pytest.mark.parametrize("weeks", [4, 5, 6])
 def test_a_day_of_another_month_stays_on_one_line_and_the_line_ends_above_the_foot(weeks):
     made = month(weeks)
     for week in made.flow.weeks:  # 앞뒤 달의 날 — 가장 넓은 이름
