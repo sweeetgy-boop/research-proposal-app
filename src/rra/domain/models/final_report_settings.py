@@ -290,12 +290,12 @@ class WritingSettings(_Config):
 
 
 class CompareSettings(_Config):
-    """쓴 문장을 원문과 한 번 더 견주는 AI — 표시를 더하기만 한다."""
+    """쓴 문장을 원문과 한 번 더 견주는 AI — 규칙이 확실하다고 한 표시는 지우지 못한다."""
 
     enabled: bool = True
     batch_chars: int = Field(default=9000, ge=500)  # 한 번에 보내는 원문과 문장
-    batch_sentences: int = Field(default=40, ge=1, le=200)
-    max_calls_per_chapter: int = Field(default=6, ge=1)  # 넘으면 남은 문장은 규칙만으로 본다
+    batch_sentences: int = Field(default=20, ge=1, le=200)
+    max_calls_per_chapter: int = Field(default=12, ge=1)  # 넘으면 남은 문장은 규칙만으로 본다
 
 
 class FrontLabel(_Config):

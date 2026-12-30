@@ -357,14 +357,17 @@ def _safe(text: str) -> str:
 
 
 def _passage_lines(found: Iterable[Passage]) -> list[str]:
-    lines = []
+    """여러 자료의 조각이 섞였으면 어느 자료의 것인지 적는다 — 두 조사의 내용을 하나로 잇지 않게."""
+    found, lines = list(found), []
+    books = {s: f"자료 {n}" for n, s in enumerate(dict.fromkeys(p.source for p in found), 1)}
     for p in found:
+        of = f' from="{books[p.source]}"' if len(books) > 1 else ""
         text = _safe(p.text)
         if p.pointer:
             title = _safe(p.title)
-            lines.append(f'<p id="{p.code}" point="{p.pointer}">{title}\n{text}</p>')
+            lines.append(f'<p id="{p.code}"{of} point="{p.pointer}">{title}\n{text}</p>')
         else:
-            lines.append(f'<p id="{p.code}">{text}</p>')
+            lines.append(f'<p id="{p.code}"{of}>{text}</p>')
     return lines
 
 
@@ -482,6 +485,9 @@ def check(
             cited.setdefault(found.code, found)
     allowed = [t for p in cited.values() for t in p.allowed if t]
     blocks = [(p.source, p.block) for p in cited.values()]
+    by_source: dict[str, list[str]] = {}
+    for p in cited.values():
+        by_source.setdefault(p.source, []).extend(t for t in p.allowed if t)
     kept: list[str] = []
     dropped: list[tuple[str, str]] = []
     waiting: list[tuple[str, tuple[str, ...]]] = []
@@ -509,7 +515,9 @@ def check(
             if bare != sentence and _POINTING.search(sentence):  # 표를 가리키는 말은 자료에 없다
                 found = [d for d in found if d.code != "far"]
             if before and report_checks.linking(bare):
-                found.insert(0, Doubt("orphan"))
+                found.insert(0, Doubt("orphan", sure=False))
+            if (both := report_checks.mixed(bare, by_source)) is not None:
+                found.append(both)
             found += [Doubt(c) for c in number_conflicts.doubt(bare, blocks, conflicts)]
             if found:
                 checks.append((sentence, tuple(found)))
@@ -526,26 +534,36 @@ def check(
 
 
 def to_compare(checked: Sequence[Checked]) -> list[tuple[int, Item]]:
-    """AI 에 견주게 할 문장 — (문단의 차례, 문장과 근거). 원문 그대로인 문장은 물을 것이 없다.
-    다만 앞 문장을 받는 말("이러한 경향은")은 앞 문장이 무엇인가에 따라 뜻이 달라진다."""
+    """AI 에 견주게 할 문장 — (문단의 차례, 문장과 근거). 앞 문장을 늘 함께 준다: 대상이나 수가 앞
+    문장에 있으면 그 문장만으로는 달라진 것을 알 수 없다. 원문 그대로인 문장은 앞 문장을 받는 말로
+    시작하거나 두 자료를 이은 문단에 있을 때만 묻는다."""
     out = []
+    before = ""
     for n, c in enumerate(checked):
-        before = ""
-        for sentence in map(strip_pointers, c.kept if c.evidence else ()):
-            linked = before if report_checks.linking(sentence) else ""
-            if linked or not _whole_sentence(sentence, [t for _, t in c.evidence]):
-                out.append((n, Item(sentence, c.evidence, linked)))
+        doubted = {strip_pointers(s): d for s, d in c.checks}
+        several = len({split_key(k)[0] for k, _ in c.evidence}) > 1
+        for at, sentence in enumerate(map(strip_pointers, c.kept if c.evidence else ())):
+            linked = report_checks.linking(sentence)
+            last = before if at or linked else ""  # 앞 문단의 문장은 그것을 받을 때만
+            moved = bool(last) and (linked or several)
+            if moved or not _whole_sentence(sentence, [t for _, t in c.evidence]):
+                look = tuple(d.code for d in doubted.get(sentence, ()) if not d.sure)
+                out.append((n, Item(sentence, c.evidence, last, look)))
             before = sentence
     return out
 
 
-def add_doubts(checked: Checked, sentence: str, more: Sequence[Doubt]) -> Checked:
-    """표시를 더한다 — 있던 표시는 그대로 둔다. sentence 는 `to_compare` 가 준 글."""
+def settle(checked: Checked, sentence: str, answer: Sequence[Doubt]) -> Checked:
+    """견주는 AI 의 답을 얹는다 — 같다고 했으면(빈 답) 의심은 지우고 확실한 것만 남긴다. 다르다고
+    했으면 모두 남긴다. sentence 는 `to_compare` 가 준 글."""
     old = dict(checked.checks)
     for kept in checked.kept:
         if strip_pointers(kept) == sentence:
-            old[kept] = (*old.get(kept, ()), *more)
-    return replace(checked, checks=tuple((k, old[k]) for k in checked.kept if k in old))
+            was = old.get(kept, ())
+            sure = tuple(d for d in was if d.sure)
+            rest = tuple(d for d in was if not d.sure) if answer else ()
+            old[kept] = (*sure, *answer, *rest)
+    return replace(checked, checks=tuple((k, old[k]) for k in checked.kept if old.get(k)))
 
 
 def sentence_problem(text: str, allowed: Sequence[str], cfg: WritingSettings) -> str | None:
@@ -616,7 +634,7 @@ def doubts(text: str, allowed: Sequence[str], cfg: WritingSettings) -> list[Doub
         return []
     out = report_checks.doubts(text, allowed)
     if not out and _support(text, allowed) < cfg.mark_shared_words:
-        out.append(Doubt("far", text, " ".join(allowed)))
+        out.append(Doubt("far", text, " ".join(allowed), sure=False))
     return out
 
 

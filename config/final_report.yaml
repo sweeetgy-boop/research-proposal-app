@@ -48,13 +48,14 @@ writing:
   quote_open: "“"
   quote_close: "”"
 
-# 쓴 문장을 원문과 한 번 더 견주는 AI (llm.yaml stages.final_report_compare). "원문과 견주어 보십시오" 표시를
-# 더하기만 한다. 끄거나 실패하면 규칙의 표시만 남는다
+# 쓴 문장을 원문과 한 번 더 견주는 AI (llm.yaml stages.final_report_compare). 규칙이 확실하다고 한 표시
+# (수·단위·조건·부정의 유무)는 지우지 못하고, 의심일 뿐인 것은 이 AI 가 다르다고 할 때만 보인다.
+# 끄거나 실패하면 규칙의 표시가 모두 보인다
 compare:
   enabled: true
   batch_chars: 9000          # 한 번에 보내는 원문과 문장(글자)
-  batch_sentences: 40
-  max_calls_per_chapter: 6   # 넘으면 남은 문장은 규칙만으로 본다
+  batch_sentences: 20        # 문장마다 답을 받는다 — 많이 주면 드문 틀린 문장을 지나친다
+  max_calls_per_chapter: 12  # 넘으면 남은 문장은 규칙만으로 본다
 
 numbers:
   enabled: true

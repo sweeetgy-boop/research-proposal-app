@@ -353,3 +353,12 @@ def test_the_whole_sentence_goes_through():
     found = rw.Bundle(tuple(rw.passages_of(["src1:b0002"], docs, [])))
     got = rw.check(rw.Answer(source, ("p1",)), found, (), CFG)
     assert not got.dropped and got.kept
+
+
+def test_passages_of_two_sources_say_which_is_which():
+    docs = {"src1": doc("1. 가", "막힘은 47곳이다."), "src2": doc("1. 나", "부식은 9곳이다.")}
+    both = rw.Bundle(tuple(rw.passages_of(["src1:b0002", "src2:b0002"], docs, ())))
+    prompt = rw.write_prompt("장", "절", both, (), CFG)
+    assert 'from="자료 1">막힘' in prompt and 'from="자료 2">부식' in prompt
+    one = rw.Bundle(tuple(rw.passages_of(["src1:b0002"], docs, ())))
+    assert "from=" not in rw.write_prompt("장", "절", one, (), CFG)

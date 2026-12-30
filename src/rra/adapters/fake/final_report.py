@@ -15,7 +15,7 @@ import re
 FAIL_MARK = "AI 실패 시험"
 INVENTED = "점검 정확도가 987% 향상되었다."
 _UNIT = re.compile(r"^(u\d+) \| (부록 · )?(.+?) \| \d+자", re.MULTILINE)
-_PASSAGE = re.compile(r'<p id="(p\d+)"(?: point="([^"]+)")?>(.*?)</p>', re.DOTALL)
+_PASSAGE = re.compile(r'<p id="(p\d+)"(?: from="[^"]+")?(?: point="([^"]+)")?>(.*?)</p>', re.DOTALL)
 _SENTENCE = re.compile(r"(?<=[^\d\s][.!?])\s+")
 
 
@@ -31,7 +31,7 @@ class FakeReportLLM:
         if FAIL_MARK in prompt:
             return "응답을 만들지 못했습니다"
         if "[견줄 문장]" in prompt:
-            return json.dumps({"found": self._differences(prompt)}, ensure_ascii=False)
+            return json.dumps({"answers": self._differences(prompt)}, ensure_ascii=False)
         if "[자료 목록]" in prompt:
             return json.dumps(self._outline(prompt), ensure_ascii=False)
         return json.dumps({"paragraphs": self._paragraphs(prompt)}, ensure_ascii=False)
@@ -39,11 +39,15 @@ class FakeReportLLM:
     @staticmethod
     def _differences(prompt: str) -> list[dict]:
         """원문에 "견주기 시험" 이 있으면 그것을 근거로 쓴 첫 문장이 다르다고 답한다."""
-        found = re.search(r'<e id="(e\d+)">[^<]*견주기 시험', prompt)
-        if found is None:
-            return []
-        said = re.search(rf'<s id="(s\d+)" refs="[^"]*\b{found[1]}\b', prompt)
-        return [{"s": said[1], "kind": "new", "quote": "견주기 시험"}] if said else []
+        marked = re.search(r'<e id="(e\d+)"[^>]*>[^<]*견주기 시험', prompt)
+        out = []
+        for sid, refs in re.findall(r'<s id="(s\d+)" refs="([^"]*)"', prompt):
+            hit = marked is not None and marked[1] in refs.split()
+            out.append(
+                {"s": sid, "found": [{"kind": "new", "quote": "견주기 시험"}] if hit else []}
+            )
+            marked = None if hit else marked
+        return out
 
     @staticmethod
     def _outline(prompt: str) -> dict:

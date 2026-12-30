@@ -10,14 +10,16 @@
 - 견줌(보다·비해)의 두 쪽, 범위(모두·에도·만), 정한 것과 실제, 계획과 실적을 본다.
 - 무엇이 다른지 말할 수 없는 것(원문에 없는 풀이말, 두 문장을 합친 것)은 표시하지 않는다 — 옳은
   문장의 절반에 붙어 아무도 보지 않게 된다. 그쪽은 견주는 AI(`report_compare`)가 본다.
+- 까닭은 둘로 나눈다. 수·단위·조건·부정의 유무가 다른 것은 **확실한 것**이라 늘 보인다. 나머지는
+  **의심**이라 견주는 AI 가 다르다고 할 때, 또는 AI 에 묻지 못했을 때만 보인다.
 """
 
 from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from functools import lru_cache
 
 from rra.domain.rules import edit_meaning, edit_measures, edit_tense, edit_words
@@ -36,10 +38,14 @@ DOUBTS: dict[str, str] = {
     "scope": "범위를 말하는 말(모두·에도·만 등)이 원문에 없습니다.",
     "rule": "정한 것과 실제로 한 것이 원문과 다를 수 있습니다.",
     "tense": "이미 한 일인지 앞으로 할 일인지 원문과 다를 수 있습니다.",
+    "mixed": "서로 다른 자료의 내용을 하나로 이었을 수 있습니다.",
+    "advice": "원문에는 없는 제안입니다.",
     "orphan": "바로 앞 문장이 빠져 무엇을 말하는지 달라졌을 수 있습니다.",
     "unsure_number": "자료마다 숫자가 다를 수 있는 항목입니다.",
     "hidden_number": "자료마다 숫자가 다른데 목록에 다 보이지 못한 항목입니다.",
 }
+# 말의 꼴로 짐작하는 갈래 — 옳은 문장에도 붙는다
+UNSURE = frozenset("pair reversed compare result far scope rule tense mixed orphan".split())
 MAX_REASONS = 2
 SHOWN = 70  # 까닭에 보이는 구절의 길이
 
@@ -52,6 +58,9 @@ class Doubt:
     mine: str = ""
     theirs: str = ""
     label: str = ""  # DOUBTS 에 없는 갈래(견주는 AI)의 문구
+    # 글자로 견주어 확실히 다른 것(수·단위·조건·부정의 유무). 아니면 의심일 뿐이라, 견주는 AI 가
+    # 같다고 하면 보이지 않는다(`report_writing.settle`)
+    sure: bool = True
 
 
 def _short(text: str) -> str:
@@ -139,6 +148,7 @@ class _Number:
     base: str  # "상담의 41%" 의 "상담" — 무엇에 대한 비율인가
     whole: bool  # "212km 가운데" — 전체를 말하는 수
     when: str  # "5년 뒤"·"5년마다"
+    edge: str  # "2028년부터"·"2028년까지"
     clause: str
 
 
@@ -154,6 +164,7 @@ _BASE = re.compile(
     r"([A-Za-z가-힣][A-Za-z0-9가-힣]{1,19}?)(?:의|\s*가운데|\s*중)\s*(?:약|평균|모두|전체|각각)?\s*\Z"
 )
 _WHEN = re.compile(r"\s*(마다|뒤|후|전(?![가-힣])|만에|동안|안에)")
+_EDGE = re.compile(r"\s*(부터|까지)")
 _WHOLE = re.compile(
     r"\s*(?:의\s*[가-힣]+\s*)?(?:가운데|중(?![가-힣])|(?:[을를에]|에서)?\s*(?:조사|점검|살[펴핀]))"
 )
@@ -209,6 +220,7 @@ def _numbers(sentence: str) -> tuple[_Number, ...]:
                 _head(found_base[1]) if (found_base := _BASE.search(text, a, m.start)) else "",
                 _WHOLE.match(text, m.end) is not None,
                 when[1].replace("후", "뒤") if (when := _WHEN.match(text, m.end)) else "",
+                edge[1] if (edge := _EDGE.match(text, m.end)) else "",
                 text[a:b],
             )
         )
@@ -288,10 +300,12 @@ def _number_doubt(n: _Number, theirs: Sequence[_Number]) -> list[Doubt]:
         out.append(Doubt("number", n.token, to.token))
     whens = {t.when for t in same}
     bases = {t.base for t in same if t.base}
+    edges = {t.edge for t in same if t.edge}
     claim = not _no_claim(n.clause)
     for code, wrong in (
         ("bound", _bounds(n.token) not in {_bounds(t.token) for t in same}),
-        ("bound", bool(n.when) and n.when not in whens and any(whens)),
+        ("bound", bool(n.edge) and bool(edges) and n.edge not in edges),
+        ("when", bool(n.when) and n.when not in whens and any(whens)),
         ("rule", claim and n.ruled not in {t.ruled for t in same}),
         ("pair", any(x > best + 1e-9 for x in owner) or _elsewhere(n, near, same)),
         ("pair", n.change not in {t.change for t in same}),
@@ -299,7 +313,8 @@ def _number_doubt(n: _Number, theirs: Sequence[_Number]) -> list[Doubt]:
         ("pair", claim and not n.whole and all(t.whole for t in same)),
     ):
         if wrong:
-            out.append(Doubt(code, n.clause, to.clause))
+            real = "bound" if code == "when" else code
+            out.append(Doubt(real, n.clause, to.clause, sure=code == "bound"))
     return out
 
 
@@ -354,29 +369,96 @@ NEAR = 2 / 3  # 절의 말이 이만큼 같으면 원문의 그 절을 옮긴 �
 _REPORTED = re.compile(r"\s*것(?:으로|이라고|이)\s+[가-힣]+\s*[.]?\s*$")
 
 
+# "60%밖에 쓰지 못했다"·"12%에 지나지 않았다" — 부정이 아니라 "~만" 이라는 말이다
+_JUST = re.compile(
+    r"(밖에)\s+(?:[가-힣]+\s+){0,2}[가-힣]*(?:\s*지(?:는|도)?\s*)?(?:않|못|없)[가-힣]*|에\s*지나지\s*않[가-힣]*"
+)
+# 부정하는 말 없이 부정을 뜻하는 말 — "재사용을 멈춘다" 와 "재사용하지 않는다" 는 같은 말일 수 있다
+_IMPLIED = re.compile(
+    r"멈[추춘췄]|중단|중지|사라[지진졌]|끊[기긴겼]|잘못|부족|실패|벗어[나난났]|빠[지진졌뜨]|제외|거부|미달"
+    r"|밑돌|금지|드[물문]|미흡|한계|(?<![가-힣])[미비무불]\s*[가-힣]{2}"
+)
+_LOOSE_END = re.compile(r"[가-힣](?:에|에서|은|는|을|를|의|와|과|로)\s*[.,]?$")
+_TELLS = re.compile(r"[다고며나만]\s*[.,]?$")
+
+
+def _plain_only(text: str) -> str:
+    return _JUST.sub(lambda m: "만 있" if m[1] else "만 되", text)
+
+
 def _negation_doubt(sentence: str, allowed: Sequence[str]) -> Doubt | None:
+    """부정의 유무와 그 대상이 원문과 같은가. 같은 일을 다른 말로 부정한 것("측정하지는 않" ↔
+    "재지는 않")은 다른 것이 아니다. 견준 두 절이 많이 닮지 않았으면 의심(`sure=False`)이다."""
+    sentence, allowed = _plain_only(sentence), [_plain_only(t) for t in allowed]
     source = " ".join(allowed)
-    theirs = _denied(source)
-    for key, text in _denied(sentence).items():
-        if key not in theirs:
-            same = next((t for k, t in theirs.items() if k[0] == key[0]), "")
-            return Doubt("negation", text, same or ", ".join(list(theirs.values())[:3]))
-    if not _LOST_NOT.search(source):
-        return None
     there = [c for t in allowed for c in _clauses(t)]
-    plain = {h[:2] for c in there if not _denials(c) for h in _heads(c)}
+    theirs, mine = _denied(source), _denied(sentence)
+    maybe: Doubt | None = None
     for part in _clauses(sentence):
-        if _no_claim(part):
+        near = _nearest(part, there)
+        if _denials(part):
+            found = _added_denial(part, near, source)
+        else:
+            silent = _no_claim(part) or _LOOSE_END.search(part) and not _TELLS.search(part)
+            found = None if silent else _lost_denial(part, near, sentence, mine)
+        if found is not None and found.sure:
+            return found
+        maybe = maybe or found
+    if maybe is not None:
+        return maybe
+    for (word, kind), text in mine.items():  # 하지 않은 것과 하지 못한 것
+        same = {k: t for (w, k), t in theirs.items() if w == word}
+        if same and kind not in same:
+            return Doubt("negation", text, next(iter(same.values())), sure=False)
+    if not mine:  # 원문이 부정하기만 한 말을 부정 없이 썼다
+        plain = {h[:2] for c in there if not _denials(c) for h in _heads(c)}
+        for part in _clauses(sentence):
+            has = set() if _no_claim(part) else {h[:2] for h in _heads(part)}
+            for (word, _), text in theirs.items():
+                if len(word) > 1 and word in has - plain:
+                    return Doubt("negation", part, text, sure=False)
+    return None
+
+
+def _alike(part: str, near: str) -> bool:
+    has = set(_heads(_REPORTED.sub("", part)))
+    return len(has & set(_heads(near))) >= max(2, len(has) * NEAR)
+
+
+def _says_all(part: str, near: str) -> bool:
+    """원문의 그 절이 말한 것을 (부정만 빼고) 모두 말하는가."""
+    want = set(_heads(_LOST_NOT.sub(" ", near)))
+    return len(want) >= 3 and want <= set(_heads(part))
+
+
+def _added_denial(part: str, near: Sequence[str], source: str) -> Doubt | None:
+    """부정한 절 — 원문의 그 절에도 부정이 있는가."""
+    if any(_denials(c) for c in near):
+        if any(_denials(c) == _denials(part) for c in near):
+            return None
+        ends = _LOST_NOT.findall(part)[-1][:2]
+        same_end = any(ends in _LOST_NOT.findall(c)[-1:] for c in near)
+        sure = not same_end and any(_alike(part, c) for c in near)
+        return Doubt("negation", part, near[0], sure=sure)
+    sure = not _LOST_NOT.search(source) or any(_alike(part, c) for c in near)
+    sure = sure and not any(_IMPLIED.search(c) for c in near)
+    return Doubt("negation", part, near[0] if near else "", sure=sure)
+
+
+def _lost_denial(
+    part: str, near: Sequence[str], sentence: str, mine: dict[tuple[str, str], str]
+) -> Doubt | None:
+    """부정이 없는 절 — 원문의 그 절에 있던 부정이 빠졌는가. "조사한 결과," 처럼 절이 달리 나뉘어
+    부정이 문장의 다른 절에 있으면 빠진 것이 아니다."""
+    for c in near:
+        if not _denials(c) or not (_alike(part, c) or _says_all(part, c)):
             continue
-        has = set(_heads(_REPORTED.sub("", part)))
-        for near in _nearest(part, there):
-            both = has & set(_heads(near))
-            if _denials(near) > _denials(part) and len(both) >= max(2, len(has) * NEAR):
-                return Doubt("negation", part, near)
-        for (word, _), text in theirs.items():  # 원문이 부정한 바로 그 말을 부정 없이 썼다
-            if len(word) > 1 and word not in plain and not _denials(part):
-                if word in {h[:2] for h in has}:
-                    return Doubt("negation", part, text)
+        if not mine and not _denials(sentence):
+            return Doubt("negation", part, c, sure=not _IMPLIED.search(part))
+        if _denials(sentence) < _denials(c) or not {w for w, _ in mine} & {
+            w for w, _ in _denied(c)
+        }:
+            return Doubt("negation", part, c, sure=False)
     return None
 
 
@@ -544,6 +626,10 @@ def _tense_doubt(sentence: str, allowed: Sequence[str], source: str) -> Doubt | 
 
 
 _ADVICE = re.compile(r"야\s*(?:한다|하며|할)|필요(?!\s*없)|바람직|방안을")
+_ADVISED = re.compile(
+    r"야\s*(?:한다|하며|할\s*것)|필요(?:가\s*있|하다|하며|할\s*것)|바람직|하는\s*(?:것|편)이\s*좋"
+)
+_SETTLED = re.compile(r"도록|규정|의무|해야|하여야|(?<![가-힣])정[하한해했](?!지\s*[않못])")
 # "…을 비교하였다" — 자료의 사실이 아니라 이 보고서가 한 일을 말하는 끝
 _ABOUT_WORK = re.compile(
     r"(?:검토|조사|측정|비교|정리|평가|분석|기록)(?:하여\s*[가-힣]+)?(?:하였다|했다|한다)[.]?\s*$"
@@ -588,11 +674,40 @@ def doubts(sentence: str, allowed: Sequence[str]) -> list[Doubt]:
         out.append(Doubt("result", sentence, near))
     if not _no_claim(sentence):
         out.append(_tense_doubt(sentence, allowed, source))
+    if (m := _ADVISED.search(sentence)) and not _ADVISED.search(source):
+        if not _SETTLED.search(source):  # 정해 둔 것을 "해야 한다" 로 옮긴 것은 제안이 아니다
+            out.append(Doubt("advice", _clause_at(sentence, m[0])))
+    return settled(d for d in out if d is not None)
+
+
+def settled(found: Iterable[Doubt]) -> list[Doubt]:
+    """갈래마다 하나 — 확실한 것이 앞에 온다."""
     first: dict[str, Doubt] = {}
-    for d in out:
-        if d is not None:
-            first.setdefault(d.code, d)
+    every = [replace(d, sure=d.sure and d.code not in UNSURE) for d in found]
+    for d in sorted(every, key=lambda d: not d.sure):
+        first.setdefault(d.code, d)
     return list(first.values())
+
+
+def mixed(sentence: str, by_source: Mapping[str, Sequence[str]]) -> Doubt | None:
+    """두 자료를 함께 든 문장에서, 한 자료에만 있는 말과 다른 자료에만 있는 말이 한 절에 모였는가.
+    두 자료를 나란히 옳게 적은 문장에도 걸린다 — 견주는 AI 에 꼭 물을 자리를 고르는 것이다."""
+    if len(by_source) < 2:
+        return None
+    said = {
+        k: {h for t in texts for h in _heads(t)}
+        | {n.key for t in texts for s in _sentences([t]) for n in _numbers(s)}
+        for k, texts in by_source.items()
+    }
+    for part in _clauses(sentence):
+        mine = {*_heads(part), *(n.key for n in _numbers(part))}
+        alone = [
+            k for k, has in said.items()
+            if mine & has - set().union(*(o for j, o in said.items() if j != k))
+        ]  # fmt: skip
+        if len(alone) > 1:
+            return Doubt("mixed", part, sure=False)
+    return None
 
 
 def _odd_numbers(sentence: str, allowed: Sequence[str]) -> list[tuple[str, str]]:

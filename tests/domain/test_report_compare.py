@@ -9,6 +9,7 @@ import pytest
 
 import rra.adapters.llm.prompts as prompts
 from rra.domain.models.final_report_settings import CompareSettings, WritingSettings
+from rra.domain.rules import report_checks
 from rra.domain.rules import report_compare as rc
 from rra.domain.rules import report_writing as rw
 from rra.domain.rules.report_checks import Doubt
@@ -18,7 +19,8 @@ ITEM = rc.Item("60대에서 막힘을 찾았다.", (("src1:b1", SOURCE),))
 
 
 def answer(**row):
-    return {"found": [{"s": "s1", "kind": "part", "quote": "60대 가운데 9대", **row}]}
+    sid = row.pop("s", "s1")
+    return {"answers": [{"s": sid, "found": [{"kind": "part", "quote": "60대 가운데 9대", **row}]}]}
 
 
 def test_a_found_difference_shows_the_source():
@@ -29,8 +31,6 @@ def test_a_found_difference_shows_the_source():
 @pytest.mark.parametrize(
     "row",
     [
-        {"quote": "60대 모두"},  # 원문에 없는 구절
-        {"quote": "9대"},  # 너무 짧다
         {"quote": ""},
         {"quote": None},
         {"s": "s2"},
@@ -38,17 +38,31 @@ def test_a_found_difference_shows_the_source():
     ],
 )
 def test_an_answer_that_cannot_be_checked_is_dropped(row):
-    assert rc.read(answer(**row), [ITEM]) == {}
+    assert not rc.read(answer(**row), [ITEM])
 
 
-@pytest.mark.parametrize("data", [None, [], {}, {"found": "없음"}])
+@pytest.mark.parametrize(
+    "data",
+    [None, [], {}, {"answers": "없음"}, {"answers": []}, {"found": []}, {"answers": [{"s": "s1"}]}],
+)
 def test_not_an_answer(data):
     assert rc.read(data, [ITEM]) is None
 
 
-def test_the_quote_must_be_in_the_evidence_of_that_sentence():
+@pytest.mark.parametrize("quote", ["60대 모두", "9대"])
+def test_words_that_are_not_in_the_source_are_not_shown_as_the_source(quote):
+    assert rc.read(answer(quote=quote), [ITEM]) == {0: [Doubt("ai_part", "", "", rc.KINDS["part"])]}
+
+
+def test_a_sentence_without_an_answer_is_not_settled():
+    other = rc.Item("다른 문장이다.", ITEM.evidence)
+    same = {"answers": [{"s": "s2", "found": []}]}
+    assert rc.read(same, [ITEM, other]) == {1: []}
+
+
+def test_a_quote_from_another_sentence_is_not_shown():
     other = rc.Item("다른 문장이다.", (("src1:b2", "다른 원문이다."),))
-    assert rc.read(answer(s="s2"), [ITEM, other]) == {}
+    assert rc.read(answer(s="s2"), [ITEM, other])[1][0].theirs == ""
 
 
 def test_the_source_is_sent_once_and_cannot_close_its_tag():
@@ -74,25 +88,65 @@ def checked(*kept: str, checks=()):
     return rw.Checked(" ".join(kept), kept, checks=checks, evidence=(("src1:b1", SOURCE),))
 
 
-def test_marks_are_only_added():
-    old = Doubt("number", "60대", "9대")
-    c = checked("60대에서 막힘을 찾았다.", checks=(("60대에서 막힘을 찾았다.", (old,)),))
-    new = Doubt("ai_part", "", "60대 가운데 9대", "까닭")
-    got = rw.add_doubts(c, "60대에서 막힘을 찾았다.", [new])
-    assert got.kept == c.kept and got.checks == ((c.kept[0], (old, new)),)
-    assert rw.add_doubts(c, "없는 문장이다.", [new]).checks == c.checks
+SAID = "60대에서 막힘을 찾았다."
+SURE, MAYBE = Doubt("number", "60대", "9대"), Doubt("pair", SAID, SOURCE, sure=False)
+FOUND = Doubt("ai_part", "", "60대 가운데 9대", "까닭")
 
 
-def test_only_what_was_reworded_is_asked_with_the_sentence_it_leans_on():
-    c = checked(SOURCE, "이러한 경향은 봄에 뚜렷하다.", "막힘은 9대였다.")
+@pytest.mark.parametrize(
+    ("answer", "shown"),
+    [([], (SURE,)), ([FOUND], (SURE, FOUND, MAYBE))],
+)
+def test_the_ai_settles_a_suspicion_but_never_a_sure_mark(answer, shown):
+    c = checked(SAID, checks=((SAID, (SURE, MAYBE)),))
+    got = rw.settle(c, SAID, answer)
+    assert got.kept == c.kept and got.checks == ((SAID, shown),)
+    assert rw.settle(c, "없는 문장이다.", answer).checks == c.checks
+
+
+def test_a_suspicion_alone_disappears():
+    c = checked(SAID, checks=((SAID, (MAYBE,)),))
+    assert rw.settle(c, SAID, []).checks == ()
+
+
+def test_what_was_reworded_is_asked_with_the_sentence_before_it():
+    c = checked(SOURCE, "막힘은 9대였다.", "이러한 경향은 봄에 뚜렷하다.")
     assert [(i.sentence, i.before) for _, i in rw.to_compare([c])] == [
-        ("이러한 경향은 봄에 뚜렷하다.", SOURCE),
-        ("막힘은 9대였다.", ""),
+        ("막힘은 9대였다.", SOURCE),
+        ("이러한 경향은 봄에 뚜렷하다.", "막힘은 9대였다."),
     ]
+
+
+def test_the_sentence_before_the_paragraph_only_when_it_is_meant():
+    first, second = checked(SOURCE), checked("이러한 경향은 봄에 뚜렷하다.")
+    assert [i.before for _, i in rw.to_compare([first, second])] == [SOURCE]
+    assert [i.before for _, i in rw.to_compare([first, checked("막힘은 9대였다.")])] == [""]
+
+
+def test_two_sources_are_named_and_looked_at():
+    other = "겨울에는 40포기를 석 주 동안 재었다."
+    c = rw.Checked(
+        f"{SOURCE} {other}",
+        (SOURCE, other),
+        evidence=(("src1:b1", SOURCE), ("src2:b7", other)),
+    )
+    asked = [i for _, i in rw.to_compare([c])]
+    assert [(i.sentence, i.before) for i in asked] == [(other, SOURCE)]  # 원문 그대로여도 묻는다
+    text = rc.prompt(asked)
+    assert 'id="e1" from="자료 1"' in text and 'id="e2" from="자료 2"' in text
+    assert 'look="mixed"' in text and "src1" not in text and f"<b>{SOURCE}</b>" in text
+
+
+def test_suspicions_of_the_rules_are_sent_as_kinds_the_guide_knows():
+    c = checked(SAID, checks=((SAID, (SURE, MAYBE)),))
+    [(_, item)] = rw.to_compare([c])
+    assert item.look == ("pair",) and 'look="pair"' in rc.prompt([item])
+    assert set(rc.LOOK_FOR.values()) <= set(rc.KINDS)
+    assert rc.LOOK_FOR.keys() >= report_checks.UNSURE
 
 
 def test_the_mark_reaches_the_paragraph():
     c = checked("60대에서 막힘을 찾았다.")
-    c = rw.add_doubts(c, c.kept[0], rc.read(answer(), [ITEM])[0])
+    c = rw.settle(c, c.kept[0], rc.read(answer(), [ITEM])[0])
     [p] = rw.to_paragraphs(c, "p", 1, WritingSettings())
     assert "60대 가운데 9대" in p.checks[0].reason and p.checks[0].text == c.kept[0]
