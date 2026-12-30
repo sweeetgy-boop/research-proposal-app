@@ -1,6 +1,8 @@
 /** 경로별 호출 함수 — docs/openapi.json 28 경로 중 화면이 쓰는 것. */
 import { rawRequest, request } from "./client";
-import { clearSession, setSession } from "@/auth/session";
+import { tellLogin } from "@/auth/beforeLogout";
+import { keepSettings, leaveWindow } from "@/auth/leave";
+import { endLogin, leftBySomeoneElse, setSession } from "@/auth/session";
 import { filenameFromDisposition } from "./endpoints-format";
 import type {
   ClarifyOut,
@@ -36,6 +38,7 @@ import type {
 } from "./types";
 
 const V = "/v1";
+const LOGOUT_WAIT_MS = 5_000;
 const enc = encodeURIComponent;
 
 // ── 세션 ─────────────────────────────────────
@@ -48,19 +51,27 @@ export async function login(body: SessionIn | string): Promise<SessionOut> {
     body: payload,
     keepSessionOn401: true,
   });
-  setSession(out.csrf, out.kind, out.label);
+  if (leftBySomeoneElse(out.account)) {
+    // 이 창에 남은 것은 다른 사람의 것이다 — 그리기 전에 비우고 같은 주소를 새 창처럼 연다
+    leaveWindow(window.location.pathname + window.location.search, () => setSession(out.csrf, out.kind, out.label, out.account));
+    return new Promise<never>(() => undefined);
+  }
+  setSession(out.csrf, out.kind, out.label, out.account);
+  tellLogin();
   return out;
 }
 
 export const getSession = () => request<SessionInfo>(`${V}/session`);
 export const getHealth = () => request<HealthOut>("/healthz");
 
-export async function logout(): Promise<void> {
-  try {
-    await request<void>(`${V}/session`, { method: "DELETE" });
-  } finally {
-    clearSession();
-  }
+/** 로그아웃 — 서버에 닿지 않아도 이 창은 비우고 `to` 를 새로 연다. 저장하지 않은 글은 부르는 쪽이 먼저 묻는다 */
+export async function logout(to = "/"): Promise<void> {
+  const putBack = keepSettings(); // 서버의 답이 브라우저 저장소를 지운다(Clear-Site-Data)
+  endLogin();
+  const tooLong = new Promise((done) => setTimeout(done, LOGOUT_WAIT_MS));
+  await Promise.race([request<void>(`${V}/session`, { method: "DELETE", keepalive: true }).catch(() => undefined), tooLong]);
+  putBack();
+  leaveWindow(to, putBack);
 }
 
 // ── 자료원·검색·사전 점검 ──────────────────────

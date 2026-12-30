@@ -147,7 +147,7 @@ async def test_upload_reencodes_and_strips_exif(client):
     assert photo["url"] == f"/v1/photos/{photo['id']}/image" and photo["expires_at"]
     img = await client.get(photo["url"], headers=AUTH)
     assert img.status_code == 200 and img.headers["content-type"] == "image/jpeg"
-    assert "private" in img.headers["cache-control"]  # 보안 헤더가 no-store 를 더한다 (그림과 같음)
+    assert img.headers["cache-control"] == "no-store"  # 로그아웃 뒤 캐시에서 나오지 않게 (ADR 0142)
     stored = Image.open(io.BytesIO(img.content))
     assert len(stored.getexif()) == 0 and stored.size == (480, 640)
     listed = (await client.get(f"/v1/photos?ids={photo['id']},{'a' * 32}", headers=AUTH)).json()

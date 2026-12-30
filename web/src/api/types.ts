@@ -38,6 +38,8 @@ export interface SessionOut {
   /** 로그인 종류 — 사번·가명 ID 는 화면에 오지 않는다 */
   kind: SessionKind;
   label: string;
+  /** 같은 계정인지 가리는 뜻 없는 표식 (ADR 0142). 공용 계정은 여럿이 쓰므로 null */
+  account?: string | null;
 }
 
 export type SessionIn =

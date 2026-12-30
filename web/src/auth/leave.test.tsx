@@ -1,0 +1,234 @@
+/** 로그아웃하면 앞사람의 내용이 창에 남지 않는다 (ADR 0142) */
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { act, render, screen, waitFor } from "@testing-library/react";
+import { QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { mockFetch, problem } from "@/test/utils";
+
+/** 모듈이 상태를 쥐므로(떠난 창은 되돌아오지 않는다) 시험마다 새로 읽는다 */
+async function fresh() {
+  vi.resetModules();
+  const leave = await import("./leave");
+  const session = await import("./session");
+  const api = await import("@/api/endpoints");
+  const went: string[] = [];
+  leave.page.replace = (to) => void went.push(to);
+  return { leave, session, api, went };
+}
+const pagehide = () => window.dispatchEvent(new Event("pagehide"));
+const revive = (persisted = true) => window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted }));
+const answer = (account: string | null, kind = "staff") => ({ "/v1/session": { csrf: `c-${account}`, expires_in: 1, kind, label: "직원", account } });
+
+beforeEach(() => {
+  sessionStorage.clear();
+  localStorage.clear();
+});
+afterEach(() => {
+  document.documentElement.style.display = "";
+  vi.unstubAllGlobals();
+});
+
+describe("로그아웃", () => {
+  it("이름을 모르는 열쇠까지 모두 비우고 페이지를 새로 연다 — 떠나는 사이에 다시 적힌 것도", async () => {
+    mockFetch({ "/v1/session": () => new Response(null, { status: 204 }) });
+    const { api, went, session } = await fresh();
+    session.setSession("t", "staff", "직원", "aa");
+    sessionStorage.setItem("나중에-생길-열쇠", "앞사람의 글");
+    await api.logout("/");
+    expect(went).toEqual(["/"]);
+    expect(sessionStorage.length).toBe(0);
+    expect(document.documentElement.style.display).toBe("none");
+    sessionStorage.setItem("rra-idea", "늦게 적힌 글");
+    pagehide();
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it("서버에 닿지 않아도 이 창은 비운다", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("offline")));
+    const { api, went, session } = await fresh();
+    session.setSession("t", "staff", "직원", "aa");
+    await api.logout("/");
+    expect(went).toEqual(["/"]);
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it("떠나는 창은 요청을 보내지 않고, 창 닫기도 붙잡지 않는다", async () => {
+    const { calls } = mockFetch({ "/v1/session": () => new Response(null, { status: 204 }), "/healthz": {} });
+    const { api } = await fresh();
+    const hold = (e: Event) => e.preventDefault();
+    window.addEventListener("beforeunload", hold);
+    await api.logout();
+    const before = calls.length;
+    void api.getHealth();
+    await Promise.resolve();
+    expect(calls.length).toBe(before);
+    expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(true);
+    window.removeEventListener("beforeunload", hold);
+  });
+});
+
+describe("풀린 뒤 다시 로그인", () => {
+  const login = { kind: "staff", staff_no: "x" } as const;
+
+  it("같은 계정이면 쓰던 글이 남고 페이지도 그대로다", async () => {
+    mockFetch(answer("aa"));
+    const { api, session, went } = await fresh();
+    session.setSession("t", "staff", "직원", "aa");
+    sessionStorage.setItem("rra-idea", "내 글");
+    session.clearSession();
+    await api.login(login);
+    expect(sessionStorage.getItem("rra-idea")).toBe("내 글");
+    expect(went).toEqual([]);
+    expect(session.getCsrf()).toBe("c-aa");
+  });
+
+  it.each([
+    ["다른 사번", "aa", "bb"],
+    ["공용 계정이 다시", null, null],
+    ["공용 계정 뒤의 사번", null, "aa"],
+    ["사번 뒤의 공용 계정", "aa", null],
+  ])("%s — 비우고 새로 열며, 새 로그인만 남는다. 화면은 이어지지 않는다", async (_n, before, after) => {
+    mockFetch(answer(after));
+    const { api, session, went } = await fresh();
+    session.setSession("t", "staff", "직원", before);
+    sessionStorage.setItem("rra-idea", "앞사람의 글");
+    session.clearSession();
+    let went_on = false;
+    void api.login(login).then(() => (went_on = true));
+    await waitFor(() => expect(went).toEqual([window.location.pathname]));
+    pagehide();
+    expect(sessionStorage.getItem("rra-idea")).toBeNull();
+    expect(sessionStorage.getItem("rra-csrf")).toBe(`c-${after}`);
+    await Promise.resolve();
+    expect(went_on).toBe(false);
+  });
+
+  it("새로 고친 뒤에도 누구의 창이었는지 안다. 표식이 없던 때의 글도 남의 것으로 본다. 빈 창은 비울 것이 없다", async () => {
+    let { session } = await fresh();
+    session.setSession("t", "staff", "직원", "aa");
+    session.clearSession();
+    ({ session } = await fresh());
+    expect([session.windowOwner(), session.leftBySomeoneElse("aa"), session.leftBySomeoneElse("bb")]).toEqual(["account", false, true]);
+    sessionStorage.clear();
+    sessionStorage.setItem("rra-idea", "글");
+    ({ session } = await fresh());
+    expect([session.windowOwner(), session.leftBySomeoneElse("aa")]).toEqual(["always", true]);
+    sessionStorage.clear();
+    ({ session } = await fresh());
+    expect([session.windowOwner(), session.leftBySomeoneElse("aa"), session.leftBySomeoneElse(null)]).toEqual([null, false, false]);
+  });
+});
+
+describe("여러 탭", () => {
+  /** 다른 탭이 한 일 — 저장소를 바꾸면 이 탭에 사건이 온다 */
+  const elsewhere = (value: string | null) => {
+    if (value === null) localStorage.removeItem("rra-login");
+    else localStorage.setItem("rra-login", value);
+    window.dispatchEvent(new StorageEvent("storage", { key: "rra-login", newValue: value }));
+  };
+  const mine = async (account: string | null = "aa") => {
+    const all = await fresh();
+    all.leave.watchWindow();
+    all.session.setSession("t", "staff", "직원", account);
+    sessionStorage.setItem("rra-idea", "이 탭의 글");
+    return all;
+  };
+
+  it("다른 탭에서 로그아웃하면 이 탭도 비우고 홈을 새로 연다", async () => {
+    const { went } = await mine();
+    elsewhere(null);
+    expect(went).toEqual(["/"]);
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it.each([["다른 사번", "aa", "bb/1", true], ["같은 사번", "aa", "aa/1", false], ["공용 계정", null, "?/1", true]])("다른 탭에서 %s이 로그인하면", async (_n, account, now, leaves) => {
+    const { went, session } = await mine(account);
+    elsewhere(now);
+    expect(went).toEqual(leaves ? ["/"] : []);
+    expect(session.getCsrf()).toBe("t");
+    expect(localStorage.getItem("rra-login")).toBe(now); // 지금 로그인한 사람의 것은 지우지 않는다
+  });
+
+  it("알림을 받지 못한 탭도 깨어날 때, 그리고 요청을 보내기 직전에 알아챈다", async () => {
+    const { calls } = mockFetch({ "/healthz": {} });
+    const one = await mine();
+    localStorage.setItem("rra-login", "bb/1"); // 사건이 오지 않았다
+    void one.api.getHealth();
+    await Promise.resolve();
+    expect([calls.length, one.went]).toEqual([0, ["/"]]);
+    const two = await mine();
+    localStorage.removeItem("rra-login");
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(two.went).toEqual(["/"]);
+  });
+
+  it("아무도 로그인하지 않은 탭은 그대로 둔다", async () => {
+    const { leave, went } = await fresh();
+    leave.watchWindow();
+    elsewhere("bb/1");
+    elsewhere(null);
+    expect(went).toEqual([]);
+  });
+
+  it("로그아웃이 브라우저 저장소를 지워도 테마와 메뉴 접힘은 남고, 로그인 번호는 남지 않는다", async () => {
+    mockFetch({
+      "/v1/session": () => {
+        localStorage.clear(); // Clear-Site-Data
+        return new Response(null, { status: 204 });
+      },
+    });
+    const { api, session } = await fresh();
+    session.setSession("t", "staff", "직원", "aa");
+    localStorage.setItem("rra-theme", "dark");
+    await api.logout();
+    expect({ ...localStorage }).toEqual({ "rra-theme": "dark" });
+  });
+});
+
+it("보관된 페이지가 되살아나면 — 로그인이 그대로일 때만 그대로 둔다", async () => {
+  const { leave, session, went } = await fresh();
+  leave.watchWindow();
+  session.setSession("t", "staff", "직원", "aa");
+  revive();
+  expect(went).toEqual([]);
+  sessionStorage.setItem("rra-csrf", "다른 로그인");
+  revive(false); // 처음 열린 것
+  expect(went).toEqual([]);
+  revive();
+  expect(went).toEqual([window.location.pathname]);
+  expect(sessionStorage.getItem("rra-csrf")).toBe("다른 로그인"); // 지금 로그인한 사람의 것은 지우지 않는다
+});
+
+it("새로 열어도 남는 저장소는 sessionStorage 와 정해진 localStorage 뿐이다", () => {
+  const src = path.resolve(import.meta.dirname, "..");
+  const files = readdirSync(src, { recursive: true, encoding: "utf8" }).filter((f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f) && !f.startsWith("test/"));
+  const using = (word: RegExp) => files.filter((f) => word.test(readFileSync(path.join(src, f), "utf8").replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, ""))).sort();
+  expect(using(/\blocalStorage\b/)).toEqual(["app/menuCollapse.ts", "auth/leave.ts", "auth/session.ts", "components/ThemeToggle.tsx"]); // 메뉴 묶음 이름·테마·지금 로그인의 번호만 — 글은 두지 않는다
+  expect(using(/\bindexedDB\b|\bcaches\.|window\.name\b|document\.cookie\b|serviceWorker\b|history\.(push|replace)State/)).toEqual([]);
+});
+
+it("다시 읽었는데 403·404 면 전에 받은 내용을 버린다. 그 밖의 오류면 그대로 둔다", async () => {
+  vi.resetModules();
+  const { makeQueryClient } = await import("@/api/queryClient");
+  const { request } = await import("@/api/client");
+  let next: unknown = { text: "남의 본문" };
+  mockFetch({ "/doc": () => next });
+  const qc = makeQueryClient();
+  const Doc = () => {
+    const q = useQuery({ queryKey: ["doc"], queryFn: () => request<{ text: string }>("/doc") });
+    return <p>{q.data ? q.data.text : q.isError ? "볼 수 없음" : "읽는 중"}</p>;
+  };
+  render(<QueryClientProvider client={qc}><Doc /></QueryClientProvider>);
+  await screen.findByText("남의 본문");
+  next = problem(409, "잠김");
+  await act(() => qc.refetchQueries());
+  expect(screen.getByText("남의 본문")).toBeInTheDocument();
+  for (const status of [403, 404]) {
+    next = problem(status, "없음");
+    await act(() => qc.refetchQueries());
+    await screen.findByText("볼 수 없음");
+    next = { text: "남의 본문" };
+    await act(() => qc.refetchQueries());
+    await screen.findByText("남의 본문");
+  }
+});

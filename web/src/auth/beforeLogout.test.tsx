@@ -1,0 +1,84 @@
+/** 로그아웃하기 전에 이 탭과 다른 탭의 글을 저장한다 (ADR 0142). 다른 탭은 모듈을 따로 읽어 흉내 낸다 */
+import { renderHook } from "@testing-library/react";
+
+/** jsdom 에 없는 탭 사이의 말길 */
+class Channel {
+  static all = new Set<Channel>();
+  onmessage: ((e: { data: unknown }) => void) | null = null;
+  constructor(readonly name: string) {
+    Channel.all.add(this);
+  }
+  postMessage(data: unknown) {
+    for (const c of Channel.all) if (c !== this && c.name === this.name) setTimeout(() => c.onmessage?.({ data }), 0);
+  }
+  close() {
+    Channel.all.delete(this);
+  }
+}
+async function tab(save?: () => Promise<boolean>, loggedIn = true) {
+  vi.resetModules();
+  const before = await import("./beforeLogout");
+  const session = await import("./session");
+  if (loggedIn) session.setSession("t", "staff", "직원", "aa");
+  before.answerOtherTabs();
+  if (save) {
+    const testing = await import("@testing-library/react");
+    testing.renderHook(() => before.useBeforeLogout(save));
+  }
+  return before;
+}
+beforeEach(() => {
+  Channel.all.clear();
+  sessionStorage.clear();
+  localStorage.clear();
+  vi.stubGlobal("BroadcastChannel", Channel);
+});
+afterEach(() => vi.unstubAllGlobals());
+
+it("다른 탭이 없으면 바로 나간다", async () => {
+  expect(await (await tab()).settled()).toBe("ok");
+});
+
+it("다른 탭의 글을 저장하게 하고 답을 기다린다. 저장하지 못한 탭이 있으면 멈춘다", async () => {
+  const saved = vi.fn(() => new Promise<boolean>((done) => setTimeout(() => done(true), 400)));
+  await tab(saved);
+  const me = await tab();
+  expect(await me.settled()).toBe("ok");
+  expect(saved).toHaveBeenCalledTimes(1);
+  await tab(() => Promise.reject(new Error("offline")));
+  expect(await me.settled()).toBe("elsewhere");
+});
+
+it("이 탭의 글이 저장되지 않으면 이 탭이라고 답한다. 창 닫기를 붙잡는 화면도 그렇다", async () => {
+  const me = await tab(() => Promise.resolve(false));
+  expect(await me.settled()).toBe("here");
+  const other = await tab();
+  const hold = (e: Event) => e.preventDefault();
+  window.addEventListener("beforeunload", hold);
+  expect(await other.settled()).toBe("here");
+  window.removeEventListener("beforeunload", hold);
+});
+
+it("화면이 내려가면 맡긴 일도 빠진다", async () => {
+  vi.resetModules();
+  const before = await import("./beforeLogout");
+  const { unmount } = renderHook(() => before.useBeforeLogout(() => Promise.resolve(false)));
+  unmount();
+  expect(await before.settled()).toBe("ok");
+});
+
+it("같은 사번이 다른 탭에서 다시 로그인하면 이 탭도 새 세션으로 잇는다. 다른 계정이면 잇지 않는다", async () => {
+  await tab();
+  const old = await import("./session");
+  const login = async (token: string, account: string) => {
+    vi.resetModules();
+    const [before, session] = [await import("./beforeLogout"), await import("./session")];
+    session.setSession(token, "staff", "직원", account);
+    before.tellLogin();
+    await new Promise((r) => setTimeout(r, 5));
+  };
+  await login("새 세션", "aa");
+  expect([old.getCsrf(), old.takenElsewhere()]).toEqual(["새 세션", false]);
+  await login("남의 세션", "bb");
+  expect([old.getCsrf(), old.takenElsewhere()]).toEqual(["새 세션", true]);
+});

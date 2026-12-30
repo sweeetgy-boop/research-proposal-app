@@ -1,6 +1,7 @@
 /** 연 문서 한 벌 — 칸을 서식 순서대로 그리고, 저장·실행 취소·나가기를 잇는다. 문서를 새로 열면(최신 열기·되돌리기)
  *  `key` 가 바뀌어 통째로 새로 만들어진다. 그 밖에는 편집기의 글을 다시 넣지 않는다. */
 import * as React from "react";
+import { useBeforeLogout } from "@/auth/beforeLogout";
 import { useQuery } from "@tanstack/react-query";
 import { Lock } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -115,6 +116,11 @@ export function EditorDoc({ doc, desk, pictures, touched, actions }: { doc: Edit
       );
     };
   }, [desk, doc.ref, session]);
+
+  useBeforeLogout(async () => {
+    await desk.finishTyping();
+    return session.flush();
+  });
 
   React.useEffect(() => {
     const warn = (e: BeforeUnloadEvent) => {

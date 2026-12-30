@@ -48,6 +48,8 @@ class LoginFailed(ValueError):
 class LoginResult:
     principal: Principal
     delay_sec: float = 0.0  # 전체 실패 과다 때 응답을 늦추는 시간 (성공에도 적용)
+    # 같은 계정인지 가리는 뜻 없는 표식. 공용 계정은 여럿이 쓰므로 없다(늘 다른 사람으로 본다)
+    mark: str | None = None
 
 
 class Login:
@@ -77,7 +79,11 @@ class Login:
         self.guard.success(account)
         # 시험 계정(배포 확인용 임시 사번)이면 주체에 표시 — 선택 기록·측정 줄이 집계에서 빠진다
         test = bool(self.store.is_test_staff(digest))
-        return LoginResult(auth_policy.staff_principal(digest, test=test), delay_sec=delay)
+        return LoginResult(
+            auth_policy.staff_principal(digest, test=test),
+            delay_sec=delay,
+            mark=auth_policy.account_mark(digest),
+        )
 
     def guest(self, guest_id: str, password: str, *, ip: str | None = None) -> LoginResult:
         now = self._clock()
@@ -108,7 +114,9 @@ class Login:
         blocked = self.guard.lock_scope(None, ip, now)
         if blocked is not None or not ok:
             raise self._fail("token", None, ip, now, delay, blocked)
-        return LoginResult(auth_policy.admin_principal(), delay_sec=delay)
+        return LoginResult(
+            auth_policy.admin_principal(), delay_sec=delay, mark=auth_policy.ADMIN_MARK
+        )
 
     def _fail(
         self,

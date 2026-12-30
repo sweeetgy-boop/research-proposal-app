@@ -1,5 +1,6 @@
 /** fetch 래퍼 — 같은 출처, 세션 쿠키(httpOnly)로 인증. 상태 변경 요청에는 X-RRA-CSRF 를 붙인다.
  *  오류는 problem+json 을 ApiError 로 바꾼다. API 토큰은 어디에도 보관하지 않는다 (세션 한 번만). */
+import { leaveIfTaken } from "@/auth/leave";
 import { getCsrf, clearSession } from "@/auth/session";
 import type { Problem } from "./types";
 
@@ -59,6 +60,7 @@ export interface RequestOptions {
 }
 
 export async function rawRequest(path: string, opts: RequestOptions = {}): Promise<Response> {
+  if (leaveIfTaken()) return new Promise<never>(() => undefined); // 비우고 떠나는 창, 다른 탭에서 로그아웃했거나 다른 사람이 로그인한 창 — 앞사람의 요청이 다음 사람의 이름으로 가지 않게
   const method = (opts.method ?? "GET").toUpperCase();
   const headers: Record<string, string> = { accept: "application/json, application/problem+json" };
   if (opts.rawBody !== undefined) headers["content-type"] = "application/octet-stream";

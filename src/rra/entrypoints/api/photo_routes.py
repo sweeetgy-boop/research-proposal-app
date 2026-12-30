@@ -101,7 +101,7 @@ def _image(found: tuple[bytes, str] | None) -> Response:
     return Response(
         content=data,
         media_type=mime,
-        headers={"cache-control": "private, max-age=3600", "x-content-type-options": "nosniff"},
+        headers={"cache-control": "no-store", "x-content-type-options": "nosniff"},
     )
 
 

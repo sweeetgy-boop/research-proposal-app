@@ -1,5 +1,6 @@
 import { LocalSuggestionCard, LocalVerdictBadge } from "@/features/draft/LocalReview";
 import * as React from "react";
+import { useBeforeLogout } from "@/auth/beforeLogout";
 import { useNavigate, useSearchParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { CloudOff, CloudUpload, Landmark, MessageCircleQuestion, Save, Wand2 } from "lucide-react";
@@ -130,6 +131,12 @@ export default function Edit() {
     }, 1500);
     return () => window.clearTimeout(t);
   }, [state, dirty, editable, id, current, sections, revisions]);
+
+  // 1.5초를 기다리지 않고 로그아웃해도 임시 저장이 남게
+  useBeforeLogout(async () => {
+    if (editable && dirty && current !== null && sections.length > 0) await putWorking(id, toWorking(sections, state, current, revisions));
+    return true;
+  });
 
   // 고쳤다가 되돌려 바뀐 것이 없어지면 서버에 남긴 사본도 지운다 — 안 그러면 ⑤ 최종 검토가 "저장하지 않은
   // 임시 편집" 으로 막힌다 (2026-12-14)

@@ -5,6 +5,8 @@ import { Label } from "@/components/ui/label";
 import { TabPanel, Tabs } from "@/components/ui/tabs";
 import { ProblemBanner } from "@/components/ProblemBanner";
 import { login } from "@/api/endpoints";
+import { othersSettled } from "@/auth/beforeLogout";
+import { othersMayBeOpen } from "@/auth/session";
 import type { SessionIn } from "@/api/types";
 
 type Tab = "staff" | "guest";
@@ -31,6 +33,8 @@ export function LoginForm({ onSuccess, autoFocus = true }: { onSuccess?: () => v
   const [admin, setAdmin] = React.useState(false);
   const [error, setError] = React.useState<unknown>(null);
   const [busy, setBusy] = React.useState(false);
+  /** 다른 탭에 저장하지 못한 글이 있다고 알렸다 — 한 번 더 누르면 로그인한다 */
+  const [warned, setWarned] = React.useState(false);
   const errId = `${uid}-error`;
   const hintId = `${uid}-staff-hint`;
   const describedBy = error ? errId : undefined;
@@ -59,6 +63,11 @@ export function LoginForm({ onSuccess, autoFocus = true }: { onSuccess?: () => v
         : { kind: "guest", id: guestId.trim(), password };
     setBusy(true);
     setError(null);
+    if (!warned && othersMayBeOpen() && !(await othersSettled())) {
+      setWarned(true);
+      setBusy(false);
+      return;
+    }
     let ok = false;
     try {
       await login(body);
@@ -154,6 +163,11 @@ export function LoginForm({ onSuccess, autoFocus = true }: { onSuccess?: () => v
               </div>
             </TabPanel>
           </>
+        )}
+        {warned && (
+          <p role="alert" className="text-sm">
+            다른 탭에 저장하지 못한 글이 있습니다. 다른 계정으로 로그인하면 그 글은 지워집니다. 그래도 로그인하려면 한 번 더 누르십시오.
+          </p>
         )}
         <div id={errId} className="min-h-6">
           <ProblemBanner error={error} />
