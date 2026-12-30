@@ -16,6 +16,7 @@ from rra.application.usecases.compare_sentences import CompareSentences
 from rra.application.usecases.write_monthly import WriteMonthly
 from rra.domain.rules import periodical_compare as rules
 from tests.entrypoints.test_projects_api import client_for, make_settings
+from tests.fakes import FakeEmbedding
 
 SWITCHES = ("periodicals", "periodicals.monthly", "periodicals.compare", "editor.ai")
 
@@ -32,7 +33,9 @@ def cut_off(monkeypatch):
     return tried
 
 
-async def test_the_app_starts_with_the_comparing_ai_switched_on(tmp_path, cut_off):
+async def test_the_app_starts_with_the_comparing_ai_switched_on(tmp_path, cut_off, monkeypatch):
+    # 임베딩 모델은 CI 에 없다 — 이 시험이 보려는 것이 아니다
+    monkeypatch.setattr(composition, "build_embedding", lambda *a, **k: FakeEmbedding())
     settings = make_settings(tmp_path, turn_on=SWITCHES).model_copy(
         update={
             "fake_llm": False,
