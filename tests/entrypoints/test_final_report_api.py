@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from rra.adapters.final_report.source_store import InMemorySourceStore
 from rra.adapters.parsing.source_reader import SandboxSourceReader
 from rra.application.usecases.read_sources import ReadSources
 from rra.composition import build_api, load_settings
@@ -465,6 +466,31 @@ async def test_the_counts_come_from_the_server(app):
         found = (await c.post(f"{base}/check", headers=h)).json()
         assert found["unsourced_count"] == len(found["unsourced"])
         assert found["copied_count"] == len(found["copied"])
+
+
+async def test_the_next_job_is_taken_as_soon_as_done_is_seen(app, monkeypatch):
+    """`done` 이 적힌 바로 그 차례에 다음 작업을 넣어도 "쓰고 있습니다"가 아니다."""
+    told, save = asyncio.Event(), InMemorySourceStore.save_job
+
+    def telling(self, user, doc_id, job):
+        save(self, user, doc_id, job)
+        if job.status == "done":
+            told.set()
+
+    monkeypatch.setattr(InMemorySourceStore, "save_job", telling)
+    async with client_for(app) as c:
+        h = await staff(c)
+        doc_id = await ready(c, h)
+        base = f"/v1/final-reports/{doc_id}"
+        assert (await c.post(f"{base}/ai/write", headers=h)).status_code == 202
+        await told.wait()
+        assert (await c.get(f"{base}/progress", headers=h)).json()["job"]["status"] == "done"
+        doc = await view(c, h, doc_id)
+        one = next(n for n in doc["number_conflicts"] if n["sure"])
+        body = {"base_version": doc["version"], "value": one["sides"][0]["value"]}
+        r = await c.put(f"{base}/numbers/{one['id']}", json=body, headers=h)
+        assert r.json()["final_report"]["numbers_pending"] > 0
+        assert (await finish(c, h, doc_id, "numbers"))["status"] == "done"
 
 
 async def test_earlier_versions_over_http(app):
