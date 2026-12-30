@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 
 from rra.domain.models.periodical import (
     Cover,
@@ -129,12 +129,6 @@ def ground(
     return Ground({i.id: i for i in items}, texts or {}, names, cfg.conditions)
 
 
-def with_originals(base: Ground, content: Content) -> Ground:
-    """글 어딘가에 원어와 함께 적은 우리말 이름은 그 뒤로 이름만 써도 안다."""
-    said = originals.known(content.model_dump_json(), base.allowed(list(base.items)))
-    return replace(base, names=(*base.names, *said)) if said else base
-
-
 def problem(code: str, slot: str, quote: str = "", **said: object) -> Problem:
     return Problem(code=code, slot=slot, quote=quote[:200], text=WHY[code].format(**said))
 
@@ -186,6 +180,9 @@ def claim_reason(
         return "person"
     if unknown_numbers(text, allowed, dates):
         return "number"
+    if why := originals.invented(text, allowed):
+        return why
+    text = originals.joined(text)
     text = without_numbers(text)  # 수는 위에서 보았다
     if any(w in t for t in allowed for w in _LIMITS):
         text = _BOUND.sub("", text)
@@ -218,12 +215,13 @@ def summary_or_blank(
     """요약 한 편 — 문장마다 보고 걸린 문장이 있으면 통째로 비운다(앞뒤가 어긋나지 않게). 너무
     길거나 본문을 베낀 것도 비운다."""
     summary = clean_sentence(summary)
-    if len(summary) > MAX_SUMMARY or copied(summary, text, title, chars):
+    if len(summary) > MAX_SUMMARY or copied(
+        originals.BRACKET.sub(r"\1", summary), text, title, chars
+    ):  # 원어로 적은 긴 이름은 베낀 글이 아니다
         return ""
     allowed = [t for t in (title, outlet, text) if t]
-    names = originals.known(summary, allowed)
     for part in (p.strip() for p in summary.replace(". ", ".\n").split("\n")):
-        if part and claim_reason(part, allowed, names, limit) is not None:
+        if part and claim_reason(part, allowed, (), limit) is not None:
             return ""
     return summary
 
@@ -551,7 +549,6 @@ def checked(
 ) -> tuple[Content, list[tuple[str, str]]]:
     """AI 가 쓴 내용에서 남길 수 있는 것만. 둘째 값은 버린 문장의 (자리, 까닭)."""
     dropped: list[tuple[str, str]] = []
-    base = with_originals(base, content)
 
     def lines(slot: str, found: list[Sentence]) -> list[Sentence]:
         out = []
@@ -771,8 +768,6 @@ def unsupported(content: Content | None, cover: Cover, base: Ground) -> list[tup
     """내세우는 말("세계 최초")과 기관 이름 가운데 자료에서 찾지 못한 것 — [(자리, 말)]. AI 문장은
     쓸 때 자료의 글과 견주었으므로 사람이 고친 글만 본다."""
     out: list[tuple[str, str]] = []
-    if content is not None:
-        base = with_originals(base, content)
 
     def look(slot: str, text: str, sources: Iterable[str]) -> None:
         items = [base.items[i] for i in sources if i in base.items]
@@ -789,7 +784,8 @@ def unsupported(content: Content | None, cover: Cover, base: Ground) -> list[tup
                 + [a.outlet for i in items for a in i.also]
             )
         )
-        for word in (*boasts(text), *claims.org_names(text)):
+        alone = originals.BRACKET.sub(r"\1 ", text)  # 괄호가 붙은 이름도 본다
+        for word in (*boasts(text), *claims.org_names(alone)):
             known = claims.squash(word) in hay or claims.stem(word) in hay
             if not known and (slot, word) not in out:
                 out.append((slot, word))
@@ -956,7 +952,10 @@ def trimmed(content: Content, cfg: PeriodicalSettings) -> Content:
         "accent": f"h{ids.index(content.accent) + 1}" if content.accent in ids else "",
         "news": named(content.news, "r"),
     }
-    if not isinstance(content, WeeklyContent):
+    if isinstance(content, WeeklyContent):
+        body = content.lead.body[: cfg.weekly.lead_sentences.max]
+        update["lead"] = content.lead.model_copy(update={"body": body})
+    else:
         deep = content.deep
         stages = [s.model_copy(update={"cases": s.cases[: cfg.monthly.cases]}) for s in deep.stages]
         update["proposals"] = named(content.proposals, "p", cfg.monthly.proposals)

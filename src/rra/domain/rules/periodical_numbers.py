@@ -469,12 +469,16 @@ def _without_dates(text: str, dates: Sequence[SourceDate], hay: str) -> str:
     return _MONTH_AT.sub(published, _DAY_AT.sub(alone, _DAY_OF.sub(whole, text)))
 
 
+# "영국의 한 대학" 은 '한 대' 가 아니다
+_SOME = re.compile(r"(?<![가-힣])한\s(?=대학|대기업|대도시|개발|건설|건물|주택|주민)")
+
+
 def unknown_numbers(
     text: str, allowed: Sequence[str], dates: Sequence[SourceDate] = ()
 ) -> list[str]:
     """글에 있으나 허용 글에 없는 수. `dates` 는 자료의 발행일(날이나 달까지 아는 것)."""
     pool = tuple(canonical(a) for a in allowed if a)
-    text = _without_dates(canonical(text), dates, "\n".join(pool))
+    text = _without_dates(canonical(_SOME.sub("어느 ", text)), dates, "\n".join(pool))
     out = [shown for _, shown in edit_measures.wrong(_plain_units(text), pool)]
     out += [
         n for n, *_ in _numbers(edit_measures.IDIOM.sub(" ", text)) if not _same_number(n, pool)
@@ -523,9 +527,16 @@ _DECIDED = re.compile(
 )
 # 문장을 여는 말 — "In laboratory tests, …", "현장 시험에서는, …"
 _OPENING = re.compile(
-    r"\s*(?:(?:in(?!\s(?:addition|contrast|comparison|response|preparation|spite)\b)"
-    r"|during|under|on|at|based on)\s[^,;:]{1,80}"
+    r"\s*(?:(?:in(?!\s(?:addition|contrast|comparison|response|preparation|spite|light|line"
+    r"|parallel)\b)|during|under|on(?!\scompletion\b)|at|based on|after)\s[^,;:]{1,80}"
     r"|[^,;:]{1,40}(?:에서는?|결과)),\s",
+    re.IGNORECASE,
+)
+# "After laboratory tests, noise fell by 23%" — 여는 말 뒤에 결과가 나올 때만 시험의 결과다
+_AFTER = re.compile(r"\s*after\s", re.IGNORECASE)
+_RESULT = re.compile(
+    r"(?<!\bthe )(?<!\ban )(?<!\ba )\b(?:fell|rose|dropped|declined|decreased|increased|grew"
+    r"|improved|reduced|cut|found|showed|shown|measured|recorded|reached|achieved)\b",
     re.IGNORECASE,
 )
 _SPREADS = re.compile(r"(?:에서는?|결과|상|따르면)[\s,]")
@@ -610,6 +621,8 @@ def _has(c: ConditionSpec, text: str, span: _Span) -> bool:
     if c.opening:
         sentence, at = _sentence(text, start)
         head = _OPENING.match(sentence[:at])
+        if head and _AFTER.match(head[0]) and not _RESULT.search(sentence[head.end() :]):
+            head = None
         if head and any(_found(w, head[0]) for w in c.before):
             return True
     return (

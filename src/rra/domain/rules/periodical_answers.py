@@ -43,6 +43,13 @@ def broken(value: Any) -> bool:
     return isinstance(value, list) and any(map(broken, value))
 
 
+def unbroken(value: Any) -> Any:
+    """깨진 글자가 든 줄을 뺀 답 — 목록의 줄만 뺀다. 다른 곳이 깨졌으면 그대로다."""
+    if isinstance(value, dict):
+        return {k: unbroken(v) for k, v in value.items()}
+    return [x for x in value if not broken(x)] if isinstance(value, list) else value
+
+
 def text(value: Any, most: int = 1000) -> str:
     return " ".join(value.split())[:most] if isinstance(value, str) else ""
 

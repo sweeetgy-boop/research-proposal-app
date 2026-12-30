@@ -996,7 +996,10 @@ class PeriodicalDesk:
         content = self._placed(content, issue)
         run.note(message="쪽에 맞는지 재고 있습니다.")
         done_issue, told = await fitted(
-            issue.model_copy(update={"content": content}), self._printed, self.settings.first_lanes
+            issue.model_copy(update={"content": content}),
+            self._printed,
+            self.settings.first_lanes,
+            self.settings.weekly.lead_lines,
         )
         run.notices += told
         if isinstance(done_issue.content, WeeklyContent) and (

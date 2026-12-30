@@ -179,6 +179,8 @@ entry:                      # 담당자가 직접 넣는 자료 — 앱은 그 �
 weekly:
   highlights: 3
   news: 5                   # 분야별 소식의 건수. 한눈에·핵심 기사에 나온 소식은 다시 싣지 않는다
+  lead_sentences: {min: 4, max: 6}  # 핵심 기사 본문의 문장 수 — AI 에게 이만큼 부탁하고, 더 오면 뒤를 뺀다
+  lead_lines: 0             # 핵심 기사 본문이 쪽에 찍힌 줄 수의 상한. 넘으면 뒤 문장부터 뺀다. 0 이면 쪽을 넘칠 때만
   palette: navy
   default_image: periodicals/cover3d.jpg
   cover_title_chars: 7      # 한 줄에 한글 7자(빈칸 포함)까지 들어간다. 없으면 text 의 값

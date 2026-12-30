@@ -153,6 +153,10 @@ def test_the_bans_stand_in_their_own_paragraph():
         "two trains in a collision", "an injured driver", "승강장 모형과 간판", "탈선한 차량", " ",
         "a girl on a bridge", "two boys", "a headline above a pier", "a QR code on glass",
         "a printed page", "a collapsed wall", "a collapsing bridge", "무너진 벽",
+        "two kids", "a lady by a rail", "a newspaper on a desk", "a barcode on a panel",
+        "a map with place names", "an on-screen message",
+        "어린이 모형", "아이들이 있는 승강장", "아이 하나",
+        "신문 더미", "바코드가 붙은 상자", "지도 위 지명", "화면 속 글",
     ],
 )  # fmt: skip
 def test_scenes_that_must_not_be_drawn(scene):
@@ -165,7 +169,8 @@ def test_scenes_that_must_not_be_drawn(scene):
         "a scale model of one bridge pier with a smooth surface", "an unbranded tunnel cutaway",
         "a signal post under glass", "a fireproof wall panel",
         "a crash-absorbing front end", "a crashworthy frame", "a 3D-printed bracket",
-        "다리 기둥 하나의 단면 모형",
+        "다리 기둥 하나의 단면 모형", "a collapsible barrier",
+        "아이보리색 터널 모형", "브이아이 모형", "아이디어를 담은 전구 모형",
     ],
 )  # fmt: skip
 def test_scenes_that_may_be_drawn(scene):

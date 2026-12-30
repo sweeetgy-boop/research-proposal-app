@@ -129,12 +129,23 @@ def test_where_a_result_was_seen_binds_the_whole_sentence(source, label):
     assert lost(f"{where} 소음이 23% 줄었다.", source) == []
 
 
+def test_after_a_test_a_result_is_the_result_of_the_test():
+    for source in ("After laboratory tests, noise fell by 23%.",
+                   "After field trials, engineers found noise 23% lower."):  # fmt: skip
+        assert lost("소음이 23% 줄었다.", source) == ["시험"]
+
+
 def test_an_opening_about_something_else_binds_nothing():
     for source in (
         "In the city, noise fell by 23%.",
         "The laboratory, opened in 2026, is large. Noise fell by 23%.",
         "In 2026 tests ended. In service, noise fell by 23%.",
-        "After laboratory tests, noise fell by 23%.",
+        "After laboratory tests, the operator ordered pads worth 23%.",
+        "After field trials, the improved pads cover 23%.",
+        "In light of field trials, noise fell by 23%.",
+        "In line with laboratory tests, noise fell by 23%.",
+        "In parallel with field trials, noise fell by 23%.",
+        "On completion of field trials, noise fell by 23%.",
         "In addition to field trials, noise fell by 23%.",
         "In contrast to laboratory tests, noise fell by 23%.",
     ):

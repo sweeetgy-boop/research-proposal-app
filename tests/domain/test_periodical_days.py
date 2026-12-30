@@ -25,6 +25,11 @@ def told(text: str, published=date(2027, 1, 5), period=WEEK) -> list[str]:
         "설명회는 1월 7일 가상 회관에서 개최할 예정이다.",
         "2027년 1월 7일 개통하기로 했다.",
         "가상공사는 7일 설명회를 연다.",
+        "새 기준은 2027. 1. 7. 시행한다.",
+        "새 기준을 7일 시행합니다.",
+        "설명회가 7일 개최됩니다.",
+        "7일 안전 기준을 시행한다.",
+        "7일 후속 대책을 시행한다.",
     ],
 )
 def test_a_coming_day_inside_the_week_is_told(text):
@@ -38,6 +43,16 @@ def test_a_coming_day_inside_the_week_is_told(text):
         "가상부는 7일 이같이 밝혔다.",
         "가상공사는 12일 새 방식을 시행한다.",
         "3일 개통한다.",  # 발표한 날보다 앞이면 다음 달이다
+        "7일 이내에 새 방식을 시행한다.",
+        "7일 안에 새 방식을 시행한다.",
+        "7일 뒤 새 방식을 시행한다.",
+        "7일 후 새 방식을 시행한다.",
+        "7일마다 점검을 실시한다.",
+        "7일 이같이 밝히고 새 방식을 시행한다.",
+        "7일 이같이 발표하고 새 방식을 시행한다.",
+        "7일 가상 회관에서 밝히고 새 방식을 시행한다.",
+        "7일 고시 예정이다.",
+        "새 기준은 2027. 2. 7. 시행한다.",
         "7일간 새 방식을 시행한다.",
         "39일 시행한다. 2월 30일 시행한다.",
         "7일 발표했다. 새 방식을 시행한다.",
@@ -45,6 +60,12 @@ def test_a_coming_day_inside_the_week_is_told(text):
 )
 def test_other_days_are_not(text):
     assert told(text) == []
+
+
+def test_every_sentence_is_told():
+    assert told("7일 새 기준을 고시한다. 새 방식은 8일 시행한다.") == [
+        "7일 새 기준을 고시한다", "8일 시행한다",
+    ]  # fmt: skip
 
 
 def test_a_day_across_the_turn_of_the_year():
