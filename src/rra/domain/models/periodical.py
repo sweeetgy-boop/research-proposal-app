@@ -25,7 +25,7 @@ ISSUE_KINDS: tuple[IssueKind, ...] = ("weekly", "monthly")
 IssueStatus = Literal["draft", "fixed"]
 DatePrecision = Literal["day", "month", "year"]
 ISSUE_ID = r"^(?:weekly-\d{8}|monthly-\d{6})$"
-FORMAT = 1  # 저장 모양의 판. 이보다 큰 것은 읽기만 한다
+FORMAT = 2  # 저장 모양의 판 — 칸이나 고를 값을 더하면 올린다. 이보다 큰 것은 읽기만 한다
 DEFAULT_COVER = "default"  # Cover.image — 기본 표지를 골랐다
 
 IssueId = Annotated[str, Field(pattern=ISSUE_ID)]
@@ -304,6 +304,23 @@ class Compared(_Model):
     confirmed: bool = False  # 담당자가 보고 "확인함" 을 눌렀다
 
 
+class SeenName(_Model):
+    """사람 이름으로 보이는 말 하나 — `key` 는 자리·말·앞뒤 글의 지문이라 글이 바뀌면 달라진다."""
+
+    key: Annotated[str, Field(pattern=r"^[0-9a-f]{16}$")]
+    word: str = Field(min_length=1, max_length=10)
+    near: str = Field(max_length=80)  # 앞뒤 글
+
+
+class NotAName(SeenName):
+    """담당자가 사람 이름이 아니라고 확인한 말 — 되돌려도 지우지 않고 줄을 더한다."""
+
+    slot: str = Field(max_length=60)
+    checked: bool = True
+    by: str = Field(default="", repr=False)
+    at: str = ""
+
+
 # ── 호 ───────────────────────────────────────────────────
 class Issue(_Model):
     id: IssueId
@@ -328,6 +345,7 @@ class Issue(_Model):
     cover: Cover = Field(default_factory=Cover)
     content: Content | None = None
     compared: list[Compared] = Field(default_factory=list, max_length=3000)
+    not_names: list[NotAName] = Field(default_factory=list, max_length=500)
     # 월간에만
     made_from: list[MadeFrom] = Field(default_factory=list, max_length=6)
     weeks: list[WeekChoice] = Field(default_factory=list, max_length=6)  # 빠진 주
@@ -340,6 +358,12 @@ class Issue(_Model):
     @property
     def kind(self) -> IssueKind:
         return self.period.kind
+
+    @property
+    def cleared(self) -> frozenset[str]:
+        """사람 이름이 아니라고 확인한 말의 지문 — 같은 것은 마지막 줄이 이긴다."""
+        last = {n.key: n.checked for n in self.not_names}
+        return frozenset(k for k, checked in last.items() if checked)
 
 
 class Overflow(_Model):
@@ -365,3 +389,4 @@ class Problem(_Model):
     label: str = ""  # 자리의 이름 — 화면에 보이는 말
     quote: str = ""  # 걸린 문장
     key: str = ""  # 자료와 견준 결과의 것이면 그 지문 — "확인함" 에 보낸다
+    names: list[SeenName] = Field(default_factory=list)  # 사람 이름으로 보이는 말

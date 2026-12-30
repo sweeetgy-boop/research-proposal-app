@@ -204,9 +204,9 @@ class _Asker:
             nonlocal gone
             gone |= not self.say(slot, said, d.sources, fixable=False)
 
-        def value(label: str, m: Measure) -> None:
+        def value(label: str, m: Measure, about: str = "") -> None:
             if m.value:
-                whole(" — ".join(t for t in (d.title, label, m.text) if t))
+                whole(" — ".join(t for t in (d.title, label, f"{about} {m.text}".strip()) if t))
 
         def at(label: str) -> str:
             return " — ".join(t for t in (d.title, label) if t)
@@ -216,7 +216,8 @@ class _Asker:
         if isinstance(d, BeforeAfter):
             for name in ("before", "after"):
                 side = getattr(d, name)
-                value(side.label or ("이전" if name == "before" else "이후"), side.measure)
+                label = side.label or ("이전" if name == "before" else "이후")
+                value(label, side.measure, side.about)
                 rows = [text(t, at(side.label)) for t in side.lines]
                 update[name] = side.model_copy(update={"lines": rows})
             labels = [d.before.label, d.after.label]

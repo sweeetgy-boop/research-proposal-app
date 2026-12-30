@@ -160,6 +160,11 @@ class PeriodicalComparedIn(_Versioned):
     checked: bool
 
 
+class PeriodicalNameIn(_Versioned):
+    key: str = Field(pattern=r"^[0-9a-f]{16}$")
+    checked: bool  # 사람 이름이 아니다
+
+
 class PeriodicalEntryIn(_Versioned):
     url: str = Field(max_length=2000)
     title: str = Field(min_length=1, max_length=1000)
@@ -281,8 +286,11 @@ def _maker(prefix: str, issue: Issue, desk: Any, can_make: bool) -> dict[str, An
         "slots": slots,
         "to_write": month_parts.to_write(issue.content, issue.plan),
         "lowered": [
-            {"id": x.id, "label": slots.get(x.slot, LOWERED.get(x.slot, "")),
-             "text": lowered.text_of(x)}
+            {
+                "id": x.id,
+                "label": slots.get(x.slot, LOWERED.get(x.slot, "")),
+                "text": lowered.text_of(x),
+            }
             for x in issue.lowered
         ],
         "problems": [p.model_dump() for p in flow.fix_problems(issue, cfg)],
@@ -304,6 +312,7 @@ def _maker(prefix: str, issue: Issue, desk: Any, can_make: bool) -> dict[str, An
                 for r in rows
             ],
         },
+        "not_names": [{"label": label, **n.model_dump()} for label, n in flow.cleared_names(issue)],
         "advice": desk.advice(issue),
         "job": _job(job),
         "trust": "untrusted",
@@ -701,6 +710,15 @@ def register(app, ctx) -> None:
         owner = maker(request)
         with told():
             issue = desk.confirm_compared(owner, issue_id, **body.model_dump())
+        return view(issue)
+
+    @app.put(f"{base}/{{issue_id}}/names")
+    async def periodical_name(
+        request: Request, issue_id: IssueIdIn, body: PeriodicalNameIn
+    ) -> dict[str, Any]:
+        owner = maker(request)
+        with told():
+            issue = desk.confirm_name(owner, issue_id, **body.model_dump())
         return view(issue)
 
     # ── 확정 ─────────────────────────────────────────────

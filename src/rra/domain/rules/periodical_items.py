@@ -23,7 +23,7 @@ from rra.domain.models.periodical import (
 )
 from rra.domain.models.periodical_settings import PeriodicalSettings
 from rra.domain.rules import periodical_period as periods
-from rra.domain.rules.periodical_names import boasts, hidden, orgs, people, unnamed
+from rra.domain.rules.periodical_names import boasts, hidden, orgs, people, sure, unnamed
 from rra.domain.rules.periodical_numbers import facts_in, lost_conditions
 from rra.domain.rules.periodical_values import in_home_names
 
@@ -232,7 +232,7 @@ def _merge(twin: Chosen, other: FoundItem) -> None:
 
 
 def news_item(c: Chosen, summary: str, field: str, cfg: PeriodicalSettings) -> NewsItem:
-    """저장할 소식 — 번호는 `joined` 가 준다. 제목의 사람 이름은 여기서 뺀다."""
+    """저장할 소식 — 번호는 `joined` 가 준다. 제목의 확실한 사람 이름은 여기서 뺀다."""
     item = c.item
     said = [in_home_names(t, cfg.home_names) for t in (item.title, item.text)]
     done = NewsItem(
@@ -253,7 +253,7 @@ def news_item(c: Chosen, summary: str, field: str, cfg: PeriodicalSettings) -> N
 
 
 def nameless(item: NewsItem) -> NewsItem:
-    """제목에서 사람 이름을 뺀 소식 — 이름이 없으면 그대로."""
+    """제목에서 확실한 사람 이름을 뺀 소식 — 이름이 없으면 그대로."""
     title = unnamed(item.title)
     if title == item.title:
         return item
@@ -442,7 +442,10 @@ def entered(
     )
 
 
-NAMED_TITLE = "제목에 사람 이름이 있습니다. 출처 제목에서 이름을 빼야 확정할 수 있습니다."
+NAMED_TITLE = (
+    "제목에 사람 이름으로 보이는 말이 있습니다. 이름이면 출처 제목에서 빼 주십시오."
+    " 이름이 아니면 ‘확정하기’에서 확인합니다."
+)
 
 
 _APART = re.compile(r"(?:(?<!\d)\.|\.(?!\d)|[\s,·…'\"“”‘’「」『』《》〈〉()\[\]:;])+")
@@ -479,7 +482,7 @@ def retitled(issue: Issue, item_id: str, title: str, cfg: PeriodicalSettings) ->
     title = " ".join(title.split())
     if not _words(title):
         raise EntryRejected("제목을 적어 주십시오.")
-    if names := people(title):
+    if names := sure(title):
         raise EntryRejected(f"사람 이름은 적지 않습니다: {', '.join(names)}")
     original = old.title_before or old.title
     gone = _taken_out(_words(original), _words(title))

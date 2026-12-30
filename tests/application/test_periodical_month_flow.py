@@ -9,7 +9,13 @@ from rra.application.ports.periodical_print import Printed
 from rra.application.services import periodical_fit as service
 from rra.application.services.periodical_desk import PeriodicalRejected, Step, _doubts
 from rra.domain.models.periodical import Overflow
-from rra.domain.models.periodical_content import DeepArticle, MonthlyContent, NewsRow, Sentence
+from rra.domain.models.periodical_content import (
+    DeepArticle,
+    Lowered,
+    MonthlyContent,
+    NewsRow,
+    Sentence,
+)
 from rra.domain.rules import periodical_flow as flow
 from rra.domain.rules import periodical_layout as layout
 from rra.domain.rules import periodical_month as month
@@ -154,6 +160,8 @@ async def test_a_first_month_needs_its_topic_and_glance(blank, status):
 async def test_a_month_too_long_for_its_pages_says_what_came_down():
     d = T.desk()
     whole = await T.ready(d, "monthly")
+    plain = [i.model_copy(update={"weight": 0}) for i in whole.items]
+    whole = whole.model_copy(update={"items": plain})
     lines = [n for n, w in enumerate(whole.content.flow.weeks) if w.lines]
     row = whole.content.flow.weeks[lines[0]]
     row.lines = [row.lines[0].model_copy(update={"strong": n == 2}) for n in range(3)]
@@ -397,3 +405,57 @@ async def test_a_lost_width_or_time_is_told_after_writing():
     )
     told = _doubts(content, {"n1": "가상 구간의 시간이 80분에서 30분으로 줄었다."})
     assert len(told) == 1 and "달라진 폭이 아니라" in told[0] and "30분" in told[0]
+
+
+async def test_every_week_looked_up_has_a_lead_before_the_plan_is_made():
+    seen = {}
+
+    class Watching(FakePeriodicalWriter):
+        async def plan(self, period, items, **more):
+            seen.update({i.id: i.weight for i in items})
+            return await super().plan(period, items, **more)
+
+    d = T.desk(writer=Watching())
+    i = await gathered(d)
+    await d.do(T.OWNER, i.id, Step("plan"))
+    leads = {i for i, weight in seen.items() if weight == 2}
+    assert len(leads) == len(i.weeks) > 1
+    assert {x.id for x in d.get(i.id).items if x.weight == 2} == leads  # 저장된다
+
+
+async def test_a_line_put_back_keeps_the_day_it_happened():
+    d = T.desk()
+    i = await T.ready(d, "monthly")
+    page = i.content.model_copy(deep=True)
+    week = next(w for w in page.flow.weeks if w.lines)
+    line = week.lines[0].model_copy(update={"happened": True, "day": week.end})
+    week.lines = week.lines[1:]
+    down = Lowered(id="l1", slot=f"flow.{week.start.isoformat()}", line=line)
+    i = d._save(i, T.OWNER, content=page, lowered=[down])
+    after = d.put_back(T.OWNER, i.id, "l1", base_version=i.version)
+    back = next(w for w in after.content.flow.weeks if w.start == week.start).lines[0]
+    assert (back.day, back.happened) == (week.end, True)
+
+
+class HalfIdeas(FakePeriodicalWriter):
+    """처음에는 시사점만 쓴다."""
+
+    missing = "proposals"
+
+    async def write(self, request, *, spending):
+        got = await super().write(request, spending=spending)
+        return got.model_copy(update={self.missing: []})
+
+
+async def test_missing_proposals_alone_can_be_written_on():
+    d = T.desk(writer=(writer := HalfIdeas()))
+    i = await T.ready(d, "monthly")
+    assert i.content.insights and not i.content.proposals
+    assert parts.to_write(i.content, i.plan) == [parts.IDEAS]
+    mine = i.content.model_copy(deep=True)
+    mine.insights[0].text = "가상 노선의 차례를 살펴볼 만하다."
+    i = d.edit(T.OWNER, i.id, base_version=i.version, content=mine)
+    writer.missing = "insights"  # 이번에는 모자란 쪽만
+    await d.do(T.OWNER, i.id, Step("write", fill=True, replace=True))
+    after = d.get(i.id).content
+    assert after.proposals and after.insights == i.content.insights

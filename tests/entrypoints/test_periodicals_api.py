@@ -165,6 +165,7 @@ def body_for(tail: str) -> dict:
         "/weeks": {"weeks": []},
         "/weeks/kept": {"issues": ["weekly-20261207"]},
         "/lowered": {"piece": "l1"},
+        "/names": {"key": "a" * 16, "checked": True},
         "/plan": {"picks": []},
         "/content": {"content": {"kind": "weekly"}},
         "/proposals": {"slot": "lead.meaning", "checked": True},
@@ -180,7 +181,7 @@ async def test_every_write_is_refused_to_guests_and_strangers(app):
     async with client_for(app) as c, client_for(app) as anon:
         g = await guest(c)
         found = writes(app)
-        assert len(found) == 24
+        assert len(found) == 25
         for method, path in found:
             tail = path.removeprefix(BASE).removeprefix("/{issue_id}").replace("{item}", "n1")
             url = path.replace("{issue_id}", "weekly-20261207").replace("{item}", "n1")
@@ -369,6 +370,34 @@ async def test_admin_token_only_looks(app):
             r = await admin.request(method, path, headers=AUTH, **more)
             assert r.status_code == 403, (method, path, r.text)
         assert ok(await admin.get(url, headers=AUTH))["version"] == one["version"]
+
+
+async def test_a_doubtful_name_stops_the_fixing_on_the_server(app):
+    async with client_for(app) as c:
+        h = await staff(c)
+        one = await made(c, h)
+        url = f"{BASE}/{one['id']}"
+        page = one["content"]
+        page["highlights"][0]["body"][0]["text"] += " 우정호 대표 이야기다."
+        body = {"base_version": one["version"], "content": page}
+        got = ok(await c.put(f"{url}/content", headers=h, json=body))
+        (told,) = [p for p in got["problems"] if p["code"] == "name"]
+        assert told["label"] == "2쪽 한눈에 1번째 소식"
+        (seen,) = told["names"]
+        assert seen["word"] == "우정호" and seen["near"].endswith("우정호 대표 이야기다.")
+        # 화면을 거치지 않고 확정을 불러도 막힌다
+        at = {"base_version": got["version"]}
+        no = ok(await c.post(f"{url}/fix", headers=h, json=at), 409)
+        assert no["code"] == "cannot_fix" and [p["code"] for p in no["problems"]] == ["name"]
+        body = at | {"key": "0" * 16, "checked": True}
+        bad = ok(await c.put(f"{url}/names", headers=h, json=body), 422)
+        assert bad["code"] == "unknown_item"
+        body = at | {"key": seen["key"], "checked": True}
+        got = ok(await c.put(f"{url}/names", headers=h, json=body))
+        assert got["problems"] == [] and "staff:" not in str(got)
+        assert [(n["word"], n["label"]) for n in got["not_names"]] == [("우정호", told["label"])]
+        at = {"base_version": got["version"]}
+        assert ok(await c.post(f"{url}/fix", headers=h, json=at))["status"] == "fixed"
 
 
 async def test_one_broken_edition_does_not_hide_the_others(app):

@@ -275,7 +275,7 @@ def test_names_in_a_source_title_must_be_taken_out():
     title = "홍길동 가상공사 사장, 새 노선 3곳 발표"
     done, item, told = items.entered(issue(), entry(title=title), "", "", CFG)
     assert items.NAMED_TITLE in told
-    assert [(p.code, p.slot) for p in flow.title_problems(done)] == [("item_title", "items.n1")]
+    assert [(p.code, p.slot) for p in flow.name_problems(done)] == [("item_title", "items.n1")]
     assert "item_title" in {p.code for p in flow.fix_problems(done, CFG)}
     for bad in (
         "홍길동 사장, 새 노선 발표",
@@ -289,7 +289,7 @@ def test_names_in_a_source_title_must_be_taken_out():
         with pytest.raises(items.EntryRejected):
             items.retitled(done, item.id, bad, CFG)
     better = items.retitled(done, item.id, "가상공사, 새 노선 3곳 발표", CFG)
-    assert flow.title_problems(better) == []
+    assert flow.name_problems(better) == []
     assert better.items[0].title_before == "○○○ 가상공사 사장, 새 노선 3곳 발표"
     assert any("출처 제목을 고침" in t for t in flow.advice(better, CFG))
     assert "홍길동" not in better.model_dump_json()

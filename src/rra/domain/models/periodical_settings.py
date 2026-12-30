@@ -164,6 +164,8 @@ class MonthlySettings(_KindSettings):
     basis_chars: int = Field(default=80, ge=30, le=300)  # 과제 제안의 근거 — 두 줄
     # 한 호의 출처 — 넘으면 글을 쓰기 전에 추린다. 마지막 쪽에 "읽기 전에" 와 함께 드는 수
     sources: int = Field(default=20, ge=5, le=60)
+    # 나라의 계획·법 — 이 말이 든 소식을 큰 소식으로 본다
+    big_words: tuple[str, ...] = ()
     # 새로 찾는 주마다 요약하는 건수. 0 이면 find.summarize
     summarize: int = Field(default=0, ge=0, le=300)
     # 저장된 요약의 문장과 이만큼 같으면 그대로 붙인 것으로 보고 알린다

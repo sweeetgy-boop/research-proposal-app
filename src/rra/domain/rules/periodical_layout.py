@@ -176,6 +176,20 @@ def slots(content: Content) -> dict[str, str]:
     return out | {f"page.{n}": f"{n}쪽" for n in range(1, pages + 1)}
 
 
+def place(issue: Issue, slot: str) -> str:
+    """쪽과 칸의 이름 — "3쪽 핵심 기사 제목"."""
+    head, kind = slot.partition(".")[0], issue.kind
+    pages = {"cover": 1, "highlights": 2, "lead": 3, "flow": 3, "insights": 7, "proposals": 7}
+    page = pages.get(head, 4 if kind == "weekly" else 8)
+    if head == "news":
+        page = NEWS_PAGE[kind]
+    elif head == "deep":
+        page = 4 if slot.startswith(("deep.title", "deep.body", "deep.stages")) else 5
+    name = {"cover.title": "표지 제목", "cover.subtitle": "표지 부제", "items": "출처"}
+    named = slots(issue.content) if issue.content else {}
+    return f"{page}쪽 {named.get(slot) or name.get(slot) or name.get(head, '글')}"
+
+
 def source_line(item: NewsItem) -> str:
     parts = (item.outlet, unnamed(item.title), periods.date_label(item.published))
     return ", ".join(p for p in parts if p)

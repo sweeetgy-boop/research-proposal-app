@@ -21,7 +21,7 @@ from rra.domain.models.periodical_content import (
     NewsRow,
     Sentence,
 )
-from rra.domain.models.periodical_diagram import Bars, Diagram, Measure
+from rra.domain.models.periodical_diagram import Bars, BeforeAfter, Diagram, Measure
 from rra.domain.rules.periodical_values import one_sign, showable
 
 _FACT = re.compile(r"(n[1-9]\d*)\.f([1-9]\d*)")
@@ -195,8 +195,10 @@ def diagrams(value: Any, items: Items) -> list[Diagram]:
             continue
         if found.kind == "bars" and sum(bool(b.measure.value) for b in found.bars) < 2:
             continue
+        if isinstance(found, BeforeAfter):
+            found = about_first(_beside(found), items)
         found = found.model_copy(update={"condition": _condition(found, items)})
-        out.append(_one_note(found) if isinstance(found, Bars) else found)
+        out.append(_own_title(_one_note(found)) if isinstance(found, Bars) else found)
     return out
 
 
@@ -208,6 +210,80 @@ def _one_note(d: Bars) -> Bars:
     caption = d.caption if note in d.caption else " · ".join(x for x in (d.caption, note) if x)
     bars = [b.model_copy(update={"note": ""}) for b in d.bars]
     return d.model_copy(update={"bars": bars, "caption": caption})
+
+
+_AND = re.compile(
+    r"([가-힣A-Za-z]+)(?:(?<![효결성경통초])과|와)\s([가-힣A-Za-z]+)"
+    r"|([가-힣A-Za-z]+)(?:\s및\s|·)([가-힣A-Za-z]+)"
+)
+
+
+def _missing(d: Bars) -> list[bool]:
+    """제목이 나란히 말한 둘이 저마다 막대에 없는가. 나란히 말한 것이 없으면 빈 목록."""
+    m = _AND.search(d.title)
+    if m is None:
+        return []
+    shown = " ".join([d.caption, *(f"{b.label} {b.note}" for b in d.bars)])
+    return [w[-3:] not in shown and w[:3] not in shown for w in m.groups() if w]
+
+
+def says_more(d: Bars) -> bool:
+    """제목이 두 가지를 말하는데 막대는 그 하나만 보이는가."""
+    gone = _missing(d)
+    return any(gone) and not all(gone)
+
+
+def _own_title(d: Bars) -> Bars:
+    """막대가 보이지 않는 것까지 말하는 제목은 막대를 말하는 설명 줄로 바꾼다."""
+    if not d.caption or not says_more(d):
+        return d
+    return d.model_copy(update={"title": d.caption, "caption": ""})
+
+
+# ── 전후 비교의 조건 ─────────────────────────────────────
+_ABOUT = ("약", "대략")
+
+
+def _beside(d: BeforeAfter) -> BeforeAfter:
+    """ "이전: 약 / 이후: 약, 예정" 을 그 값 옆으로 — "약" 은 값 앞에, 나머지는 아래에."""
+    sides, left = {"before": d.before, "after": d.after}, []
+    for part in _PARTS.split(_once(d)):
+        name, colon, said = part.partition(":")
+        words = [w for w in map(str.strip, re.split(r"[,·]", said if colon else name)) if w]
+        whole = name.strip().removeprefix("모두 ")
+        if colon:
+            keys = [k for k, s in sides.items() if s.label and s.label in name]
+        else:  # "모두 약"·"약"
+            words, keys = [whole], list(sides) if whole in _ABOUT else []
+        if not keys or any(" " in w for w in words):
+            left += [part] if part else []
+            continue
+        for k in keys:
+            side, lines = sides[k], [*sides[k].lines]
+            for w in words:
+                if w not in _ABOUT and not any(w in x for x in lines):
+                    lines.append(w)
+            about = "약" if side.measure.value and set(words) & set(_ABOUT) else side.about
+            sides[k] = side.model_copy(update={"about": about, "lines": lines})
+    return d.model_copy(update={**sides, "condition": " / ".join(left)})
+
+
+def about_first(d: BeforeAfter, items: Items) -> BeforeAfter:
+    """자료가 "약" 을 붙인 값이면 값 앞에 그 말을."""
+    loose = {
+        f.measure.text
+        for i in d.sources
+        if i in items
+        for f in items[i].facts
+        if "about" in f.conditions
+    }
+    return d.model_copy(
+        update={
+            k: s.model_copy(update={"about": "약"})
+            for k, s in (("before", d.before), ("after", d.after))
+            if s.measure.text in loose
+        }
+    )
 
 
 def plainness(d: Diagram) -> int:
@@ -255,7 +331,9 @@ def _condition(d: Diagram, items: Items) -> str:
     named = [p.label for p in shown if p.measure.text in marked and p.label]
     if not named and len(shown) == 1:
         named = [shown[0].label]
-    return f"{'·'.join(named) or '표시한 내용'}: {said}"
+    if named:
+        return f"{'·'.join(named)}: {said}"
+    return "해당 기관 발표" if said == "발표" else f"{said} 기준"
 
 
 def _filled(value: Any, items: Items, lost: list[Any]) -> Any:

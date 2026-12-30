@@ -45,6 +45,7 @@ from rra.domain.models.periodical_settings import Palette, PeriodicalSettings
 from rra.domain.rules import periodical_answers as answers
 from rra.domain.rules import periodical_choice as choice
 from rra.domain.rules import periodical_fit as fit
+from rra.domain.rules import periodical_month_size as sizes
 from rra.domain.rules import periodical_period as periods
 from rra.domain.rules import periodical_plans as plans
 from rra.domain.rules import periodical_prompts as prompts
@@ -52,6 +53,7 @@ from rra.domain.rules import periodical_relations as relations
 from rra.domain.rules import periodical_spans as spans
 from rra.domain.rules import periodical_text as texts
 from rra.domain.rules.llm_output import parse_object
+from rra.domain.rules.trust import escape_untrusted
 
 logger = logging.getLogger("rra.periodical")
 T = TypeVar("T")
@@ -160,6 +162,9 @@ class WritePeriodical:
     ) -> MonthPlan:
         spare = self._cfg.ai.spares
         head = f"[고를 수] 핵심 {highlights + spare}개, 심층 주제 {topics + spare}개"
+        if leads := sizes.leads_by_week(period, items):  # 달 전체를 한눈에 견주게
+            rows = (f"- {n}주 {i.id}: {escape_untrusted(i.title)}" for n, i in leads)
+            head += "\n[주마다의 핵심 소식]\n" + "\n".join(rows)
 
         def read(said: Mapping[str, Any]) -> MonthPlan | None:
             plan = MonthPlan(

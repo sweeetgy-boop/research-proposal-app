@@ -22,7 +22,10 @@ from rra.application.ports.periodical_store import (
     PeriodicalStorePort,
     PeriodicalUnreadable,
 )
-from rra.domain.models.periodical import PeriodicalJob, ScheduledTry
+from rra.domain.models.periodical import FORMAT, NotAName, PeriodicalJob, ScheduledTry
+from rra.domain.models.periodical_content import Lowered
+from tests import periodical_full_month as full
+from tests import periodical_models_92754e6f as old
 from tests.periodicals import issue, news
 
 W1, W2 = "weekly-20270104", "weekly-20270111"
@@ -205,7 +208,7 @@ def test_a_newer_shape_can_be_read_but_not_saved(files):
     files.create(week(items=[news(1)]))
     path = files.root / W1 / "issue.json"
     data = json.loads(path.read_text())
-    data |= {"format": 2, "later": 1}
+    data |= {"format": FORMAT + 1, "later": 1}
     data["items"][0]["later"] = {"x": 1}
     path.write_text(json.dumps(data), encoding="utf-8")
     seen = files.get(W1)
@@ -213,6 +216,48 @@ def test_a_newer_shape_can_be_read_but_not_saved(files):
     with pytest.raises(PeriodicalReadOnly):
         files.save(seen, base_version=1)
     assert json.loads(path.read_text()) == data
+
+
+def test_every_save_writes_todays_shape(store):
+    """옛 판의 호를 고쳐 저장하면 새 칸이 들어가므로 판 번호도 지금 것이어야 한다."""
+    i, _ = store.create(week().model_copy(update={"format": 1}))
+    assert i.format == FORMAT
+    i = store.save(i.model_copy(update={"format": 1}), base_version=i.version)
+    assert (i.format, store.get(i.id).format) == (FORMAT, FORMAT)
+    assert fixed(store, i.model_copy(update={"format": 1})).format == FORMAT
+
+
+def test_the_version_before_reads_our_issue_but_may_not_save_it(files):
+    full_month = full.issue()
+    page = full_month.content.model_copy(deep=True)
+    page.insights_checked, page.deep.about = True, "가상 주제"
+    page.flow.weeks[0].lines[0].happened = True
+    down = Lowered(id="l1", slot="insights", sentence=page.insights[0])
+    words = [
+        NotAName(
+            key="a" * 16,
+            word="가상말",
+            near="가상말 대표",
+            slot="insights",
+            by="staff:x",
+            at="2031",
+        )
+    ]
+    full_month = full_month.model_copy(
+        update={"content": page, "lowered": [down], "not_names": words}
+    )
+    files.create(full_month)
+    data = json.loads((files.root / full_month.id / "issue.json").read_text())
+    seen, may_save = old.old_read(data)
+    assert not may_save
+    assert (seen.id, len(seen.items)) == (full_month.id, len(full_month.items))
+    assert [h.title.text for h in seen.content.highlights] == [
+        h.title.text for h in full_month.content.highlights
+    ]
+    assert len(seen.content.deep.diagrams) == len(full_month.content.deep.diagrams)
+    # 판 번호가 옛것이면 옛 코드는 통째로 열지 못한다
+    with pytest.raises(ValueError):
+        old.old_read(data | {"format": 1})
 
 
 def test_an_unknown_part_in_todays_shape_is_a_broken_file(files):

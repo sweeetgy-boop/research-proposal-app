@@ -30,6 +30,7 @@ from rra.application.ports.periodical_source import PeriodicalSourcePort
 from rra.application.ports.periodical_store import (
     PeriodicalConflict,
     PeriodicalNotFound,
+    PeriodicalReadOnly,
     PeriodicalStorePort,
     PeriodicalUnreadable,
 )
@@ -47,6 +48,7 @@ from rra.application.services.periodical_fit import fitted
 from rra.domain.models.periodical import (
     ACTIVE_JOB,
     DEFAULT_COVER,
+    FORMAT,
     Compared,
     Cover,
     CoverImage,
@@ -81,6 +83,7 @@ from rra.domain.rules import periodical_layout as layout
 from rra.domain.rules import periodical_lowered as lowered
 from rra.domain.rules import periodical_month as month
 from rra.domain.rules import periodical_month_parts as parts
+from rra.domain.rules import periodical_month_size as sizes
 from rra.domain.rules import periodical_pairs as pairs
 from rra.domain.rules import periodical_period as periods
 from rra.domain.rules import periodical_plans as plans
@@ -309,9 +312,16 @@ class PeriodicalDesk:
             )
         )
 
-    def _editable(self, issue_id: str) -> Issue:
+    def _opened(self, issue_id: str) -> Issue:
+        """고치려고 여는 호. 더 새 버전이 저장한 호는 진행 기록도 호수도 쓰기 전에 거절한다."""
         issue = self.store.get(issue_id)
         self._need_kind(issue.kind)
+        if issue.format > FORMAT:
+            raise PeriodicalReadOnly
+        return issue
+
+    def _editable(self, issue_id: str) -> Issue:
+        issue = self._opened(issue_id)
         if issue.status == "fixed":
             raise PeriodicalRejected(flow.FIXED, "fixed")
         return issue
@@ -389,7 +399,7 @@ class PeriodicalDesk:
         if done is None:
             raise PeriodicalRejected("이 글이 있던 칸이 이제 없습니다.", "no_slot")
         left = [x for x in issue.lowered if x is not found]
-        return self._save(issue, owner, content=self._placed(done, issue), lowered=left)
+        return self._save(issue, owner, content=self._placed(done, issue, done), lowered=left)
 
     def choose_plan(
         self, owner: str, issue_id: str, *, base_version: int, picks: Sequence[str], topic: str
@@ -511,6 +521,16 @@ class PeriodicalDesk:
             raise PeriodicalRejected("없는 글입니다. 화면을 새로 고쳐 주십시오.", "unknown_item")
         return self._save(issue, owner, compared=done)
 
+    def confirm_name(
+        self, owner: str, issue_id: str, *, base_version: int, key: str, checked: bool
+    ) -> Issue:
+        """사람 이름으로 보인 말이 이름이 아니라는 확인 — 누가 언제 했는지 호에 남는다."""
+        issue = self._for_person(issue_id, base_version)
+        done = flow.with_name(issue, key, checked, owner, self.clock())
+        if done is None:
+            raise PeriodicalRejected("없는 말입니다. 화면을 새로 고쳐 주십시오.", "unknown_item")
+        return self._save(done, owner)
+
     # ── 직접 넣는 자료 ────────────────────────────────────
     async def enter(
         self, owner: str, issue_id: str, entry: found_items.Entry, *, base_version: int
@@ -621,8 +641,7 @@ class PeriodicalDesk:
 
     def reopen(self, owner: str, issue_id: str, *, base_version: int) -> Issue:
         """다음 판을 고치기 시작한다. 확정본은 그대로 보인다."""
-        issue = self.store.get(issue_id)
-        self._need_kind(issue.kind)
+        issue = self._opened(issue_id)
         if issue.status != "fixed":
             raise PeriodicalRejected(flow.NOT_FIXED, "not_fixed")
         if issue.version != base_version:
@@ -776,7 +795,8 @@ class PeriodicalDesk:
                 "updated_at": self.clock(),
             }
         )
-        self.store.save_job(issue_id, job)
+        if self.store.get(issue_id).format <= FORMAT:  # 더 새 버전의 호는 보이기만 한다
+            self.store.save_job(issue_id, job)
         return job
 
     def stop(self, issue_id: str) -> PeriodicalJob | None:
@@ -1016,6 +1036,8 @@ class PeriodicalDesk:
     async def _plan(self, owner: str, issue: Issue, _step: Step, run: _Run) -> str:
         cfg = self.settings.monthly
         run.note(message="이달의 핵심과 심층 주제를 고르고 있습니다.")
+        news = {x.id for x in self.settings.lanes if x.reprinted}
+        issue = self._with_leads(issue)
         got = await self._writer.plan(
             issue.period,
             flow.picked(issue),
@@ -1024,16 +1046,26 @@ class PeriodicalDesk:
             spending=run.spending,
         )
         plan = texts.usable_plan(got, self._ground(issue), self.settings)
-        policy = {x.id for x in self.settings.lanes if x.reprinted}
-        plan = parts.topics_in_order(plan, {i.id: i for i in issue.items}, policy)
+        plan = parts.topics_in_order(plan, {i.id: i for i in issue.items}, news)
         if not plan.highlights or not plan.topics:
             raise WriterFailed("쓸 수 있는 후보를 받지 못했습니다. 다시 눌러 주십시오.")
-        plan = parts.with_first_topic(parts.weighed(plan, flow.picked(issue)))
+        plan = parts.with_first_topic(parts.weighed(plan, flow.picked(issue), news, cfg.big_words))
         picks = parts.default_picks(plan, cfg.highlights)
-        self._save(issue, owner, plan=plan.model_copy(update={"picks": picks}))
+        plan = plan.model_copy(update={"picks": picks})
+        self._save(issue, owner, plan=plan)
         return "핵심과 심층 주제의 후보를 만들었습니다."
 
+    def _with_leads(self, issue: Issue) -> Issue:
+        """새로 찾은 주의 가장 큰 소식도 주간호의 핵심 기사처럼 지킨다."""
+        if issue.kind != "monthly":
+            return issue
+        news = {x.id for x in self.settings.lanes if x.reprinted}
+        big = self.settings.monthly.big_words
+        items = sizes.with_leads(issue.items, issue.picks, issue.weeks, news, big)
+        return issue.model_copy(update={"items": items})
+
     async def _write(self, owner: str, issue: Issue, step: Step, run: _Run) -> str:
+        issue = self._with_leads(issue)
         items = flow.picked(issue)
         run.note(message="고른 소식을 다시 읽고 있습니다.", total=len(items))
         read = dict(
@@ -1083,7 +1115,7 @@ class PeriodicalDesk:
             done, more = polish.standing(done, own)
             if bare + more:
                 run.notices.append(f"본문이 자료로 확인되지 않아 뺀 칸이 {bare + more}곳 있습니다.")
-            if not any(parts.written(done).values()):
+            if parts.empty(done):
                 raise WriterFailed("출처로 확인되는 글을 받지 못했습니다. 다시 눌러 주십시오.")
             stayed = [p for p in parts.PARTS if p not in asked]
             if have is None:
@@ -1112,6 +1144,7 @@ class PeriodicalDesk:
             content = polish.openings(relations.month_settled(content, read))
             if have is not None:  # 이미 쓴 글은 위의 손질을 지나지 않는다
                 content = parts.joined(have, content, asked)
+                stayed += parts.halves(have)
                 issue = issue.model_copy(update={"compared": [*issue.compared, *old_marks]})
         else:
             big = content.lead.figure.measure.text

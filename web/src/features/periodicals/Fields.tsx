@@ -140,7 +140,7 @@ function Choice<T extends string>({ label, value, options, onChange }: { label: 
   );
 }
 
-const side = () => ({ label: "", measure: emptyMeasure(), lines: [] as string[] });
+const side = () => ({ label: "", about: "", measure: emptyMeasure(), lines: [] as string[] });
 const shapes: Record<Diagram["kind"], () => object> = {
   before_after: () => ({ before: side(), after: side() }),
   flow: () => ({ steps: [flowStep(), flowStep(), flowStep()] }),
@@ -166,6 +166,7 @@ function Shape({ value: d, onChange }: { value: Diagram; onChange: Set<Diagram> 
               <fieldset key={k} className="space-y-2 rounded-md border p-3">
                 <legend className="px-1 text-sm font-semibold">{name}</legend>
                 <Text label={`${name} 이름`} value={d[k].label} onChange={(label) => set({ label })} />
+                <Text label={`${name} 앞말(“약”)`} value={d[k].about ?? ""} onChange={(about) => set({ about })} />
                 <Value label={name} value={d[k].measure} onChange={(measure) => set({ measure })} />
                 <Rows label={`${name} 설명`} value={d[k].lines} onChange={(lines) => set({ lines })} make={() => ""} max={10}>
                   {(line, put, label) => <Text label={label} value={line} onChange={put} />}

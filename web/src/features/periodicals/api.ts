@@ -130,6 +130,8 @@ export type MakeIssue = Head & {
   problems: Problem[];
   /** `needed` = 아직 견주지 않은 글의 수 */
   compare: { enabled: boolean; needed: number; rows: CompareRow[] };
+  /** 담당자가 사람 이름이 아니라고 확인한 말 */
+  not_names: { key: string; word: string; near: string; label: string }[];
   advice: string[];
   job: Job | null;
 };
@@ -283,6 +285,7 @@ export const useDropItem = (id: string) =>
 export const useRetitle = (id: string) =>
   useChange(id, ({ item, ...body }: { item: string; base_version: number; title: string }, signal) => request<MakeIssue>(`${at(id)}/items/${encodeURIComponent(item)}`, { method: "PUT", body, signal }));
 export const useCompared = (id: string) => useChange(id, (b: { base_version: number; keys: string[]; checked: boolean }, signal) => put(id, "compared", b, signal));
+export const useNotName = (id: string) => useChange(id, (b: { base_version: number; key: string; checked: boolean }, signal) => put(id, "names", b, signal));
 const fixKey = (id: string) => ["periodicals", "fix", id] as const;
 export const useFix = (id: string) => useChange(id, (body: { base_version: number }, signal) => request<MakeIssue>(`${at(id)}/fix`, { method: "POST", body, signal }), { mutationKey: fixKey(id), limit: FIX_MS });
 /** 확정하는 중 — 끝나면 이 화면이 읽기로 바뀐다. 그동안 쓴 글은 갈 곳이 없어 칸을 잠근다 */

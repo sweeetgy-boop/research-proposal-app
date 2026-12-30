@@ -34,6 +34,7 @@
 | `PUT /{id}/content` | 직원 | `{base_version, content}` | 글 고치기(내용 전체) |
 | `PUT /{id}/proposals` | 직원 | `{base_version, slot, checked}` | AI 제안 확인 |
 | `PUT /{id}/compared` | 직원 | `{base_version, keys, checked}` | 자료와 다르거나 견주지 못한 글을 "확인함". 보이는 줄(`compare.rows`)의 `key` 만, 500개까지 — 아니면 422 `unknown_item` |
+| `PUT /{id}/names` | 직원 | `{base_version, key, checked}` | 사람 이름으로 보인 말을 "사람 이름이 아님"(또는 되돌리기). `key` = `problems[].names[].key` 나 `not_names[].key`. 지금 글에 없으면 422 `unknown_item` |
 | `GET /{id}/progress` | 보기 | | `{version, job}` |
 | `POST /{id}/stop` | 직원 | | 도는 일 멈춤 |
 | `POST /{id}/check` | 보기 | | `{problems, advice}`. 저장하지 않는다 |
@@ -55,7 +56,7 @@
    ```
 
    `fixed` 만 재료가 된다. `draft`(만들었지만 확정하지 않음)와 `none`(없음)은 `choice` 를 골라야 한다: `find` = 그 주의 자료를 새로 찾기, `skip` = 빼고 진행. 하나라도 비면 `ai/find` 가 422 `weeks`. 예약이 만든 초안에는 고르지 않은 주가 빈칸으로 남아 있을 수 있고, 그동안 `problems` 에 `weeks` 가 있어 확정되지 않는다. `find` 로 고르기만 하고 아직 찾지 않은 주도 같다.
-2. `POST /{id}/ai/find` → 확정한 주간호가 고른 소식은 모두, 새로 찾은 주에서는 주마다 기본 선택만 `picks` 에 든다. `more: true` 로 더 찾은 것은 후보로만 온다. 담당자가 뺀 소식은 다시 찾아도 고르지 않는다. `items[].weight` 는 주간호에서의 무게다: 2 핵심 기사, 1 한눈에, 0 그 밖. 모은 뒤 주간호가 바뀌면 `made_from[].changed` 에 까닭이 있다 — 다시 모으거나 `PUT /{id}/weeks/kept` 로 그대로 둔다(`kept: true`).
+2. `POST /{id}/ai/find` → 확정한 주간호가 고른 소식은 모두, 새로 찾은 주에서는 주마다 기본 선택만 `picks` 에 든다. `more: true` 로 더 찾은 것은 후보로만 온다. 담당자가 뺀 소식은 다시 찾아도 고르지 않는다. `items[].weight` 는 그 주에서의 무게다: 2 핵심 기사(새로 찾은 주는 가장 큰 소식 — `ai/plan` 때 정한다), 1 한눈에, 0 그 밖. 모은 뒤 주간호가 바뀌면 `made_from[].changed` 에 까닭이 있다 — 다시 모으거나 `PUT /{id}/weeks/kept` 로 그대로 둔다(`kept: true`).
 3. `POST /{id}/ai/plan` → `plan {highlights, topics, picks, topic}`. `picks` 의 처음 값은 첫 심층 후보를 말하는 핵심이 맨 앞이다. `topic` 은 비어 있다. 담당자가 `PUT /{id}/plan` 으로 고른다.
 4. `POST /{id}/ai/write` → 여섯 묶음을 따로 쓴다: 이달의 핵심, 한 달의 흐름, 심층 주제 앞쪽·뒤쪽, 분야별 소식, 시사점과 과제 제안. 일부가 실패해도 `job.status` 는 `done` 이고, 어느 묶음을 쓰지 못했는지와 앞의 글을 그대로 둔 묶음이 `job.notices` 에 있다. 모자란 묶음은 `to_write` 에 있고, 비어 있지 않으면 `fill: true` 로 그것만 이어 쓴다. 심층 글이 지금 고른 주제의 것이 아니면 `problems` 에 `other_topic` 이 있어 확정되지 않는다. 심층 주제(앞쪽)나 이달의 핵심이 끝내 비면 `failed` 이고 저장하지 않는다(다시 쓸 때 앞의 글이 있으면 그것으로 채운 뒤에 본다). 심층 주제의 소식이 고른 소식에 하나도 없으면 `failed` — 후보를 다시 만든다.
 5. 쪽에 넘쳐 내린 글은 `job.notices` 에 "한 달의 흐름 2027년 1월 1주 1건" 처럼 칸과 건수로 온다. 고른 소식(`picks`)은 그대로다. 내린 글은 `lowered [{id, label, text}]` 에 남고 하나씩 되찾는다. 사람이 고친 글과 주간호의 핵심 기사 줄은 내리지 않는다. 덜어도 넘치면 글을 그대로 두고 `problems` 가 칸을 알린다.
@@ -104,7 +105,7 @@
 | 409 | `version_conflict` | 그사이 고쳤다 — 다시 읽는다 |
 | 409 | `busy` | 이 호에서 다른 일이 돈다 |
 | 409 | `cannot_fix`* | 확정할 수 없는 까닭 모두 |
-| 409 | `read_only`·`periodical_unreadable` | 더 새 모양의 파일·깨진 파일 |
+| 409 | `read_only`·`periodical_unreadable` | 더 새 모양의 파일(보기만 되고 어떤 파일도 쓰지 않는다)·깨진 파일 |
 | 422 | `text_rejected`* | 출처에 없는 수, 출처 없음, 사람 이름 |
 | 422 | `entry_rejected` | 직접 넣은 자료나 고친 제목의 잘못 |
 | 422 | `same_entry` | 같은 주소의 기사를 이미 넣었다 — 바꿀지 묻는다 |
@@ -113,9 +114,10 @@
 
 `cover_suggested`: 표지 제목이 AI 의 첫 후보 그대로다. 담당자가 주제를 고르거나 제목을 고쳐 써야 풀린다.
 
-확정을 막는 것(`problems[].code`): `no_picks no_content no_cover no_cover_title cover_suggested unchecked no_source unknown_source dropped_source number condition person figure word diagram_value diagram_shape week item_title overflow compare_needed compare_different compare_unknown`
+확정을 막는 것(`problems[].code`): `no_picks no_content no_cover no_cover_title cover_suggested unchecked no_source unknown_source dropped_source number condition person figure word diagram_value diagram_shape week item_title name overflow compare_needed compare_different compare_unknown`
 - `week`(자리 `flow.<월요일>`): 흐름표에서 그 주의 소식이 아니거나 그 달에 없는 주의 줄. 저장할 때도 422 `text_rejected`.
-- `item_title`(자리 `items.<번호>`): 출처 제목에 사람 이름이 있다. `PUT /{id}/items/{n}` 로 고친다.
+- `name`·`item_title`(자리 `items.<번호>`): 사람 이름으로 보이는데 확인하지 않은 말. `names: [{key, word, near}]`(말과 앞뒤 글), `label` 은 쪽과 칸("3쪽 핵심 기사 글"). 글을 고치거나 `PUT /{id}/names` 로 확인한다. 출처 제목은 `PUT /{id}/items/{n}` 로도 고친다.
+- 확인은 그 칸의 그 말과 앞뒤 글에만 유효하다. 지금 글에 있는 확인은 `not_names: [{key, word, near, label}]` — 누가 했는지는 싣지 않는다.
 
 막지 않고 알리는 것(`advice`): 자료에서 찾지 못한 "세계 최초"·기관 이름(사람이 고친 글과 표지 제목), 모자란 구성(핵심 수·단계 수·시사점·제안·빈 칸), 글꼴에 없는 글자, 요약하지 못한 소식.
 

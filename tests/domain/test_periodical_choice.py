@@ -126,7 +126,8 @@ def test_a_bare_condition_says_which_box_it_is_about():
 
     assert drawn("예정", steps) == "보강: 예정"
     assert drawn("추산", steps[:1]) == "살피기: 추산"
-    assert drawn("추산", [{"label": "살피기"}]) == "표시한 내용: 추산"
+    assert drawn("추산", [{"label": "살피기"}]) == "추산 기준"
+    assert drawn("발표", [{"label": "살피기"}]) == "해당 기관 발표"
     assert drawn("보강: 예정", steps) == "보강: 예정" and drawn("", steps) == ""
 
 

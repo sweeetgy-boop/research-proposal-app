@@ -41,6 +41,7 @@ from rra.domain.rules import periodical_fit as fit
 from rra.domain.rules import periodical_month as month
 from rra.domain.rules import periodical_month_answers as month_answers
 from rra.domain.rules import periodical_month_parts as parts
+from rra.domain.rules import periodical_month_size as sizes
 from rra.domain.rules import periodical_period as periods
 from rra.domain.rules import periodical_plans as plans
 from rra.domain.rules import periodical_prompts as prompts
@@ -76,8 +77,10 @@ NO_SIDES = (
     "before_after 가 없다. 자료가 스스로 견준 앞뒤의 값이 있다: {pairs}."
     " 두 값을 `fact` 로 적어 낸다."
 )
-NO_LEAD = "{week} 에 {item} 이(가) 없다. 그 주의 핵심 기사는 반드시 한 줄로 쓴다."
+NO_LEAD = "{week} 에 {item} 이(가) 없다. 그 주의 핵심 소식은 반드시 한 줄로 쓴다."
 FEW_LINES = "{week} 의 소식이 더 있다. 다른 소식으로 {n}줄은 쓴다."
+HALF = "{name} 이(가) 비었다. 이것도 쓴다."
+TWO_THINGS = "bars 의 제목 “{said}” 이(가) 막대에 없는 것까지 말한다. 막대가 보이는 것만 적는다."
 NO_STAGES = "상자가 없다. 소식이 말한 갈래로 나눈다."
 
 LEAD_CHARS, WORK_CHARS, USE_CHARS = 90, 75, 45  # 견본의 줄 수 — 넘으면 한 번 줄여 달라고 한다
@@ -113,15 +116,21 @@ class _Month:
         return list(dict.fromkeys(i for s in self.glance for i in s.items))
 
 
-def _stored_lines(item: NewsItem) -> list[Sentence]:
-    """흐름표의 줄로 쓸 저장된 글 — 우리말 제목이 먼저, 외국어 제목은 요약 다음."""
+def _stored_lines(
+    item: NewsItem, picks: Iterable[Suggestion], big: Sequence[str]
+) -> list[Sentence]:
+    """흐름표의 줄로 쓸 저장된 글 — 명사로 끝나는 짧은 이름, 그 소식을 앞세운 핵심 후보의 제목,
+    우리말 제목, 요약의 차례."""
     row = _as_summarized(item)
+    named = [*sizes.short_names(item, big), *(p.title for p in picks if p.items[0] == item.id)]
+    named = filter(sizes.is_name, named)
+    short = [Sentence(text=t, sources=[item.id]) for t in named]
     ours = any("가" <= c <= "힣" for c in item.title)
-    return [row.title, *row.body] if ours else [*row.body, row.title]
+    return [*short, *([row.title, *row.body] if ours else [*row.body, row.title])]
 
 
 def _leads(rows: Sequence[NewsItem]) -> list[str]:
-    """그 주의 핵심 기사였던 소식."""
+    """그 주의 핵심 소식."""
     return [i.id for i in rows if i.weight == 2]
 
 
@@ -410,7 +419,7 @@ class WriteMonthly(WritePeriodical):
             enough = len(kept) >= own.week_lines_least and i.id not in leads
             if i.id in have or enough:
                 continue
-            text = self._first(_stored_lines(i), m.base)
+            text = self._first(_stored_lines(i, m.glance, own.big_words), m.base)
             kept += [DayLine(text=text)] if text.text else []
 
         def later(x: DayLine) -> tuple[bool, bool]:
@@ -524,6 +533,11 @@ class WriteMonthly(WritePeriodical):
                 for d in made["diagrams"]
                 if isinstance(d, Bars) and len(d.bars) < 3 <= most
             ]
+            told += [
+                TWO_THINGS.format(said=d.title)
+                for d in made["diagrams"]
+                if isinstance(d, Bars) and answers.says_more(d)
+            ]
             made_only = MonthlyContent(deep=DeepArticle(notes=made["notes"]))
             left, _ = texts.checked(made_only, m.base, cfg)
             told += [
@@ -553,7 +567,7 @@ class WriteMonthly(WritePeriodical):
         # 어두운 상자의 글이 앞뒤의 값을 말하는데 도해가 없으면 그 두 값을 크게 보인다
         dark = made["dark"]
         if own_two := changes.two_values(dark.body, dark.title.text):
-            drew.append(own_two)
+            drew.append(answers.about_first(own_two, m.items))
         return made | {"diagrams": self._drawings(drew, m.base)}
 
     def _drawings(self, found: Sequence[Diagram], base: texts.Ground) -> list[Diagram]:
@@ -610,7 +624,7 @@ class WriteMonthly(WritePeriodical):
             return {"insights": insights, "proposals": found[:most]}
 
         def look(made: dict[str, object]) -> list[str]:
-            told = []
+            told = [HALF.format(name=n) for n in parts.HALVES if not made[n]]
             for p in made["proposals"]:
                 told += self._long(p.id, "근거", " ".join(s.text for s in p.basis), chars)
                 told += self._long(p.id, "할 일", p.work, WORK_CHARS)

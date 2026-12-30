@@ -55,19 +55,23 @@ class MemoryPeriodicalStore:
         with self._lock:
             new = issue.id not in self._issues
             if new:
-                self._issues[issue.id] = issue.model_copy(deep=True)
+                self._put(issue)
             return self.get(issue.id), new
 
-    def _current(self, issue_id: str, base_version: int) -> Issue:
+    def _writable(self, issue_id: str) -> Issue:
         now = self.get(issue_id)
         if now.format > FORMAT:
-            raise PeriodicalReadOnly("더 새 버전의 앱이 저장한 호라 고칠 수 없습니다.")
+            raise PeriodicalReadOnly
+        return now
+
+    def _current(self, issue_id: str, base_version: int) -> Issue:
+        now = self._writable(issue_id)
         if now.version != base_version:
             raise PeriodicalConflict("그사이 다른 곳에서 고쳤습니다. 화면을 새로 고쳐 주십시오.")
         return now
 
     def _put(self, issue: Issue, **update: object) -> Issue:
-        self._issues[issue.id] = issue.model_copy(update=update, deep=True)
+        self._issues[issue.id] = issue.model_copy(update={**update, "format": FORMAT}, deep=True)
         return self.get(issue.id)
 
     def save(self, issue: Issue, *, base_version: int) -> Issue:
@@ -101,7 +105,7 @@ class MemoryPeriodicalStore:
 
     def reserve_number(self, issue_id: str, kind: IssueKind) -> int:
         with self._lock:
-            if self.get(issue_id).kind != kind:
+            if self._writable(issue_id).kind != kind:
                 raise PeriodicalConflict("호의 종류가 다릅니다.")
             taken = self._numbers.setdefault(kind, {})
             number = next_number(taken, issue_id)
@@ -122,7 +126,7 @@ class MemoryPeriodicalStore:
         return self._edition(issue_id, edition)[1]
 
     def put_image(self, issue_id: str, data: bytes) -> str:
-        self.get(issue_id)
+        self._writable(issue_id)
         sha = hashlib.sha256(data).hexdigest()
         self._images[issue_id, sha] = data
         return sha

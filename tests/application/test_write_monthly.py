@@ -317,7 +317,7 @@ async def test_the_lead_of_a_week_always_has_a_line_of_its_own():
         {"item": "n3", "text": "사진으로 레일 마모 재기", "strong": True}]}]}  # fmt: skip
     got, llm, _ = await write(GLANCE, STAGES, FIGURES, short, short, NEWS, IDEAS, items=items)
     assert "w3 에 n4" in llm.prompts[4] and "w3 의 소식이 더 있다" in llm.prompts[4]
-    assert "주간호에서: 그 주의 핵심 기사" in llm.prompts[3]
+    assert "무게: 그 주의 핵심 소식" in llm.prompts[3]
     assert [x.text.sources for x in got.flow.weeks[2].lines] == [["n3"], ["n4"]]
     # 한 줄만 실을 수 있어도 핵심 기사가 남는다
     own = CFG.monthly.model_copy(update={"week_lines": 1, "week_lines_least": 1})
@@ -354,3 +354,24 @@ async def test_a_width_told_wrong_is_asked_again():
     )  # fmt: skip
     await monthly_writer(llm, CFG).write(request, spending=Spending())
     assert "줄거나 늘어난 폭이 아니라" in llm.prompts[1]
+
+
+async def test_the_plan_sees_the_leads_of_every_week_at_once():
+    row = {"title": "점검", "reason": "까닭.", "items": ["n1"]}
+    llm = ScriptedLLM({"highlights": [row], "topics": [row]})
+    items = [i.model_copy(update={"weight": 2 * (i.id in ("n1", "n4"))}) for i in ITEMS]
+    await monthly_writer(llm).plan(MONTH, items, highlights=5, topics=3, spending=Spending())
+    assert f"[주마다의 핵심 소식]\n- 1주 n1: {items[0].title}\n- 3주 n4:" in llm.prompts[0]
+
+
+async def test_a_lead_filled_into_the_flow_is_a_short_name():
+    said = "가상부는 제3차 가상망 구축계획을 마련해 25일 고시할 예정이라고 밝혔다."
+    lead = on(4, 21, said, field="safety")
+    lead = lead.model_copy(update={"title": "길이 도시를 잇는다", "weight": 2})
+    short = {**FLOW, "weeks": FLOW["weeks"][:2]}
+    request = WriteRequest(
+        MONTH, [*ITEMS[:3], lead], texts={**TEXTS, "n4": said}, plan=PLAN, tell=[].append
+    )
+    llm = ScriptedLLM(GLANCE, STAGES, FIGURES, short, short, NEWS, IDEAS)
+    got = await monthly_writer(llm).write(request, spending=Spending())
+    assert "제3차 가상망 구축계획 고시 예정" in [x.text.text for x in got.flow.weeks[2].lines]

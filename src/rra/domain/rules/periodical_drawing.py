@@ -247,6 +247,7 @@ def _before_after(pen: _Pen, d: BeforeAfter, width: float) -> float:
 @dataclass(frozen=True)
 class _SideText:
     values: list[str]
+    about: str  # 첫 값 줄 앞의 "약"
     unit: str  # 마지막 값 줄에 붙는 단위
     units: list[str]  # 옆에 붙지 못한 단위의 줄
     label: list[str]
@@ -261,15 +262,17 @@ def _value_width(pen: _Pen, text: str) -> float:
 
 
 def _side(pen: _Pen, side: Side, room: float) -> tuple[float, _SideText]:
-    values = wrap(side.measure.value, room, lambda s: _value_width(pen, s))
+    about = side.about if side.measure.value else ""
+    first = pen.width_of(about, _UNIT, 900, True) + 8 if about else 0
+    values = wrap(side.measure.value, room - first, lambda s: _value_width(pen, s))
     unit = side.measure.unit if values else ""
     both = _value_width(pen, values[-1]) if values else 0
-    beside = both + 4 + pen.width_of(unit, _UNIT, 900, True) <= room
+    beside = first + both + 4 + pen.width_of(unit, _UNIT, 900, True) <= room
     units = [] if beside else pen.lines(unit, room, _UNIT, 900, True)
     label = pen.lines(side.label, room, 22, 400)
     lines = [x for line in side.lines for x in pen.lines(line, room, 20, 400)]
     height = 114.0 * len(values) + 56.0 * len(units)
-    return height, _SideText(values, unit if beside else "", units, label, lines)
+    return height, _SideText(values, about, unit if beside else "", units, label, lines)
 
 
 def _write_side(pen: _Pen, t: _SideText, centre: float, tall: float, ink: Ink) -> float:
@@ -278,7 +281,10 @@ def _write_side(pen: _Pen, t: _SideText, centre: float, tall: float, ink: Ink) -
         last = n == len(t.values) - 1 and t.unit
         wide = _value_width(pen, line)
         extra = 4 + pen.width_of(t.unit, _UNIT, 900, True) if last else 0
-        left = centre - (wide + extra) / 2
+        ahead = pen.width_of(t.about, _UNIT, 900, True) + 8 if t.about and n == 0 else 0
+        left = centre - (ahead + wide + extra) / 2 + ahead
+        if ahead:
+            pen.write([t.about], left - ahead, y, 0, _UNIT, 900, ink, serif=True)
         pen.shapes.append(Words(left, y, line, _VALUE, 900, ink, serif=True, spacing=_TIGHT))
         if last:
             pen.write([t.unit], left + wide + 4, y, 0, _UNIT, 900, ink, serif=True)

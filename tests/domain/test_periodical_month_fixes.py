@@ -1,5 +1,6 @@
 """만들어 본 월간호에서 보인 것들 (ADR 0147) — 이름, 때, 폭, 무게. 글은 모두 지어낸 것이다."""
 
+import re
 from datetime import date
 
 import pytest
@@ -29,6 +30,7 @@ from rra.domain.rules import periodical_answers as answers
 from rra.domain.rules import periodical_changes as changes
 from rra.domain.rules import periodical_choice as choice
 from rra.domain.rules import periodical_days as days
+from rra.domain.rules import periodical_drawing as drawing
 from rra.domain.rules import periodical_flow as flow
 from rra.domain.rules import periodical_items as items
 from rra.domain.rules import periodical_layout as layout
@@ -36,10 +38,13 @@ from rra.domain.rules import periodical_month as month
 from rra.domain.rules import periodical_month_answers as month_answers
 from rra.domain.rules import periodical_month_fit as month_fit
 from rra.domain.rules import periodical_month_parts as parts
+from rra.domain.rules import periodical_month_size as sizes
 from rra.domain.rules import periodical_period as periods
 from rra.domain.rules import periodical_relations as relations
-from rra.domain.rules.periodical_names import unnamed
+from rra.domain.rules import periodical_text as texts
+from rra.domain.rules.periodical_names import people, unnamed
 from rra.domain.rules.periodical_values import in_home_names, tight_units
+from tests import periodical_full_month as full
 from tests.periodical_sample import month as whole
 from tests.periodicals import dated, issue, news, settings
 
@@ -66,10 +71,17 @@ def found(title, day=5, text="", **update):
     [
         (NAMED, BARE),
         ("홍길동 가상부 제1차관 “안전 먼저”", "가상부 제1차관 “안전 먼저”"),
-        ("장관 홍길동, 가상역 방문", "장관, 가상역 방문"),
-        ("홍길동사장 새 노선 발표", "사장 새 노선 발표"),
-        ("사장 홍길동은 말했다", "사장 ○○○은 말했다"),
-        ("김가상 이사장·박지어 원장 협약", "이사장·원장 협약"),
+        ("홍길동 사장, 새 노선 발표", "사장, 새 노선 발표"),
+        ("[장관 동정] 홍길동 장관 가상역 방문", "[장관 동정] 장관 가상역 방문"),
+        # 확실하지 않으면 두고 확정 전 점검이 묻는다
+        ("사장 홍길동은 말했다", "사장 홍길동은 말했다"),
+        ("김가상 이사장·박지어 원장 협약", "김가상 이사장·박지어 원장 협약"),
+        ("주민 대표 간담회", "주민 대표 간담회"),
+        ("차기 사장 후보 공모", "차기 사장 후보 공모"),
+        ("한일 장관 회담", "한일 장관 회담"),
+        ("[장관 동정] 이란 장관 면담", "[장관 동정] 이란 장관 면담"),
+        ("지능형 기지 본부장 회의", "지능형 기지 본부장 회의"),
+        ("한국교통연구원은 가상 노선을 살폈다", "한국교통연구원은 가상 노선을 살폈다"),
         ("가상역 승강장 확장", "가상역 승강장 확장"),
         ("국토교통부 제2차관 가상역 점검", "국토교통부 제2차관 가상역 점검"),
     ],
@@ -100,7 +112,7 @@ def test_no_name_is_ever_printed_in_the_sources(kind):
     old = issue(kind, items=[news(1, title=NAMED)], picks=["n1"], content=page)
     sheet = layout.sheet(old, CFG)
     assert BARE in sheet.sources[0].text and "홍길동" not in sheet.model_dump_json()
-    assert [p.code for p in flow.title_problems(old)] == ["item_title"]
+    assert [p.code for p in flow.name_problems(old)] == ["item_title"]
 
 
 def test_an_old_weekly_title_comes_to_the_month_without_the_name():
@@ -327,4 +339,273 @@ def test_a_lead_that_is_not_in_the_month_is_told_with_the_reason():
         ("n2", f"흐름표에 없습니다({month.UNPROVEN})"),
         ("n4", "고른 소식에서 빠져 있습니다"),
     ]
-    assert any("주간호의 핵심 기사" in t for t in flow.advice(now, CFG))
+    assert any("그 주의 핵심 소식" in t for t in flow.advice(now, CFG))
+
+
+# ── 달 전체의 크기 ────────────────────────────────────────
+BIG = CFG.monthly.big_words
+PLAN_SAID = "가상부는 제3차 가상망 구축계획을 마련해 12일 확정·고시할 예정이라고 밝혔다."
+
+
+def fresh(n, day, title, summary, **update):
+    return news(n, summary, title=title, published=dated(2027, 1, day), **update)
+
+
+def test_the_biggest_news_of_a_refilled_week_is_kept_like_a_lead():
+    """주간호가 없던 주의 가장 큰 소식이 출처 줄이기에서 빠졌다."""
+    rows = [
+        weighty(1, 2, 5),
+        fresh(2, 12, "작은 노선 개통", "작은 노선이 열렸다."),
+        fresh(3, 13, "모두가 잇는다", PLAN_SAID + " 90조 원이 든다."),
+        fresh(4, 14, "큰 연구 기본계획", "9조 원의 기본계획을 분석했다.", lane="overseas"),
+    ]
+    week = WeekChoice(start=date(2027, 1, 11), choice="find", looked=True)
+    ids = {i.id for i in rows}
+
+    def leads(picks, weeks):
+        done = sizes.with_leads(rows, picks, weeks, {"news"}, BIG)
+        return [i.id for i in done if i.weight == 2]
+
+    assert leads(ids, [week]) == ["n1", "n3"]
+    assert leads(ids - {"n3"}, [week]) == ["n1", "n2"]  # 아직 정하기 전이면 고른 것에서
+    assert leads(ids, [week.model_copy(update={"choice": "skip"})]) == ["n1"]
+    done = sizes.with_leads(rows, ids, [week], {"news"}, BIG)
+    again = sizes.with_leads(done, ids - {"n3"}, [week], {"news"}, BIG)
+    assert [i.id for i in again if i.weight == 2] == ["n1", "n3"]  # 뺀 뒤 다른 것을 올리지 않는다
+    assert [(n, i.id) for n, i in sizes.leads_by_week(MONTH, done)] == [(1, "n1"), (2, "n3")]
+    kept = parts.within_sources(done, MONTH, ["n1", "n2"], [], 1, 2)
+    assert "n3" in {i.id for i in kept}
+
+
+def test_the_highlights_go_by_the_size_of_the_news_not_one_per_week():
+    rows = [
+        weighty(1, 2),
+        fresh(2, 12, "가상 종합대책 발표", "대책을 냈다.", weight=1),
+        fresh(3, 13, "대책 점검", "점검했다."),
+        fresh(4, 14, "모두가 잇는다", PLAN_SAID + " 90조 원이 든다.", weight=2),
+    ]
+    plan = MonthPlan(
+        highlights=[
+            Suggestion(id="h1", title="줄 1", items=["n1"]),
+            Suggestion(id="h2", title="줄 2", items=["n2", "n3"]),
+        ]
+    )
+    got = parts.weighed(plan, rows, {"news"}, BIG)
+    assert [h.items for h in got.highlights] == [["n4"], ["n2", "n3"], ["n1"]]
+    assert got.highlights[0].title == "제3차 가상망 구축계획 확정·고시 예정"
+
+
+@pytest.mark.parametrize(
+    ("title", "summary", "names"),
+    [
+        ('"사람을 잇는 길"「제2차 가상 기본계획」(~\'35) 수립', "", ["제2차 가상 기본계획 수립"]),
+        ('가상 종합대책 발표 "먼저 막는 쪽으로 바꾼다"', "", ["가상 종합대책 발표"]),
+        ("[참고] 가상 노선 착공", "", ["가상 노선 착공"]),
+        ("길이 도시를 잇는다", PLAN_SAID, ["제3차 가상망 구축계획 확정·고시 예정"]),
+        ("길이 도시를 잇는다", "길을 담은 가상 안전 종합대책을 냈다.", ["가상 안전 종합대책"]),
+        ("기다림은 줄이고 더 편리하게", "역을 고쳤다.", []),
+        ("Imagined rails", "가상 레일을 놓았다.", []),
+    ],
+)  # fmt: skip
+def test_a_line_of_the_flow_is_a_short_name(title, summary, names):
+    assert sizes.short_names(news(1, summary, title=title), BIG) == names
+
+
+# ── 도해의 제목과 조건, 큰 숫자, 날짜 ─────────────────────
+def bars_of(title, caption, condition="", text="가는 30%, 나는 20%였다."):
+    raw = {
+        "kind": "bars", "title": title, "caption": caption, "condition": condition,
+        "sources": ["n1"],
+        "bars": [{"label": f"{x} 만족도", "fact": f"n1.f{n}"} for n, x in enumerate("가나", 1)],
+    }  # fmt: skip
+    return answers.diagrams([raw], {"n1": news(1, text)})[0]
+
+
+def test_a_title_only_tells_what_the_bars_show():
+    got = bars_of("달마다의 이용객 증가율과 만족도", "달마다의 만족도")
+    assert (got.title, got.caption) == ("달마다의 만족도", "")
+    got = bars_of("달마다의 이용객 증가율과 만족도", "")
+    assert answers.says_more(got)  # 바꿀 글이 없으면 다시 부탁한다
+    assert bars_of("점검 효과 만족도", "설명").title == "점검 효과 만족도"
+    assert bars_of("가 만족도와 나 만족도", "설명").title == "가 만족도와 나 만족도"
+    assert bars_of("만족도", "설명", "발표").condition == "해당 기관 발표"
+
+
+def test_about_and_planned_go_next_to_their_values():
+    raw = {
+        "kind": "before_after", "title": "시간", "caption": "가상 구간", "sources": ["n1"],
+        "condition": "버스 이용: 약 / 열차 이용: 약, 예정",
+        "before": {"label": "버스 이용", "fact": "n1.f1"},
+        "after": {"label": "열차 이용", "fact": "n1.f2"},
+    }  # fmt: skip
+    items_ = {"n1": news(1, "버스로 50분, 열차로 20분이다.")}
+    (got,) = answers.diagrams([raw], items_)
+    assert (got.before.about, got.after.about, got.condition) == ("약", "약", "")
+    assert got.before.lines == [] and got.after.lines == ["예정"]
+    shapes = drawing.draw(got, lambda t, size, *_: len(t) * size / 2, 460).shapes
+    words = [x for x in shapes if isinstance(x, drawing.Words)]
+    (a, value) = [w for w in words if w.text in ("약", "50")][:2]
+    assert (a.text, value.text) == ("약", "50") and a.x < value.x and a.y == value.y
+    # AI 가 적지 않아도 자료의 "약" 은 붙는다. 이름을 모르는 조건은 그대로 둔다
+    raw["condition"] = "가상 조사 결과"
+    items_ = {"n1": news(1, "버스로 약 50분, 열차로 20분이다.")}
+    (got,) = answers.diagrams([raw], items_)
+    assert (got.before.about, got.after.about) == ("약", "")
+    assert got.condition == "가상 조사 결과"
+
+
+def test_a_count_of_times_is_not_a_big_number():
+    read = {"n1": "가상 점검을 2회로 늘리고 문 40개를 고친다."}
+
+    def made(text, content=MonthlyContent):
+        figure = BigFigure(item="n1", measure=Measure(value="2", unit="회"), word="점검")
+        h = Highlight(id="h1", figure=figure, title=s("점검", "n1"), body=[s(text, "n1")])
+        done = relations.word_instead(content(highlights=[h]), {"n1": "안전"}, read)
+        return done.highlights[0].figure
+
+    assert made("점검을 2회로 늘리고 문 40개를 고친다.").measure.text == "40 개"
+    assert made("점검을 2회로 늘린다.") == BigFigure(item="n1", word="점검")
+    assert made("점검을 2회로 늘린다.", WeeklyContent).measure.text == "2 회"
+
+
+def test_a_date_stays_on_one_line():
+    assert esc("2031. 2. 9. 발표") == "2031.\u00a02.\u00a09. 발표"
+    assert esc("2031년 2월 9일") == "2031년\u00a02월\u00a09일"
+
+
+# ── 이름으로 보이는 말은 확정 전에 묻는다 ─────────────────
+@pytest.mark.parametrize(
+    "text",
+    [
+        "홍길동 가상교통 신임 사장",
+        "가상공사 사장에 홍길동",
+        "홍길동 국토장관",
+        "홍길동 경기지사",
+        "홍길동(가상공사 사장)",
+        "[기고] 홍길동",
+        "사장 홍길동은 말했다",
+        "김가상 이사장·박지어 원장 협약",
+    ],
+)
+def test_the_last_check_asks_about_every_name(text):
+    assert people(text)
+    page = MonthlyContent(news=[NewsRow(id="r1", lane="news", title=s("점검", "n1"))])
+    now = issue("monthly", items=[news(1, title=text)], picks=["n1"], content=page)
+    assert [(p.code, bool(p.names)) for p in flow.name_problems(now)] == [("item_title", True)]
+    page.news[0].body = [s(text, "n1")]
+    assert "name" in {p.code for p in flow.fix_problems(now, CFG)}
+
+
+@pytest.mark.parametrize(
+    "text", ["주민 대표 간담회", "차기 사장 후보", "한일 장관 회담", "이란 장관 면담",
+             "지능형 기지 본부장 회의", "[기고] 고속철 시대", "사장에 선임된", "정거장 안전 본부장"]
+)  # fmt: skip
+def test_plain_words_are_not_asked_about(text):
+    assert people(text) == []
+
+
+def test_a_check_holds_only_for_that_word_in_that_place():
+    page = MonthlyContent(news=[NewsRow(id="r1", lane="news", title=s("우정호 대표", "n1"))])
+    now = issue("monthly", items=[news(1, title="우정호 대표")], picks=["n1"], content=page)
+
+    def asked(i):
+        assert [p for p in flow.fix_problems(i, CFG) if p.names] == flow.name_problems(i)
+        return {p.slot: [n.key for n in p.names] for p in flow.name_problems(i)}
+
+    first = asked(now)
+    assert list(first) == ["news.r1", "items.n1"]
+    assert [p.label for p in flow.name_problems(now)] == ["6쪽 분야별 소식 1번째", "8쪽 출처"]
+    assert flow.with_name(now, "0" * 16, True, "staff:x", "t1") is None
+    done = flow.with_name(now, first["news.r1"][0], True, "staff:x", "t1")
+    assert list(asked(done)) == ["items.n1"]  # 다른 칸의 같은 말은 아직이다
+    assert [(at, n.word) for at, n in flow.cleared_names(done)] == [
+        ("6쪽 분야별 소식 1번째", "우정호")
+    ]
+    # 앞뒤 글이 바뀌면 다시 묻는다
+    other = done.content.model_copy(deep=True)
+    other.news[0].title = s("새 자리에 온 우정호 대표", "n1")
+    moved = done.model_copy(update={"content": other})
+    assert list(asked(moved)) == ["news.r1", "items.n1"]
+    back = flow.with_name(done, first["news.r1"][0], False, "staff:y", "t2")
+    assert asked(back) == first
+    assert [(n.slot, n.checked, n.by, n.at) for n in back.not_names] == [
+        ("news.r1", True, "staff:x", "t1"), ("news.r1", False, "staff:y", "t2"),
+    ]  # fmt: skip
+
+
+def test_a_sure_name_is_asked_once_and_can_be_cleared():
+    """확실한 꼴도 여느 말일 수 있다 — 확인해도 풀리지 않는 다른 까닭이 남으면 안 된다."""
+    text = "우정호 가상공사 사장은 새 노선을 말했다."
+    page = MonthlyContent(insights=[s(text, "n1")])
+    now = issue("monthly", items=[news(1, text, outlet="우정호 대표")], picks=["n1"], content=page)
+
+    def codes(i):
+        return [(p.code, p.slot) for p in flow.fix_problems(i, CFG) if p.code in ("name", "person")
+                or p.names]  # fmt: skip
+
+    assert codes(now) == [("name", "insights"), ("item_title", "items.n1")]
+    for p in flow.name_problems(now):
+        now = flow.with_name(now, p.names[0].key, True, "staff:x", "t1")
+    assert codes(now) == []
+
+
+@pytest.mark.parametrize("kind", ["weekly", "monthly"])
+def test_every_place_on_the_page_is_asked_about(kind):
+    """종이에 찍히는 글이면 어느 칸이든."""
+    from tests.periodical_sample import content as weekly
+
+    page = weekly() if kind == "weekly" else whole()
+    cover = Cover(title="표지", subtitle="부제")
+    slots = [slot for slot, _ in texts.every_text(page, cover)]
+    assert {x for x in layout.slots(page) if "." in x and not x.startswith("page.")} <= set(slots)
+    raw = page.model_dump(mode="json")
+
+    def renamed(x):
+        if isinstance(x, dict):
+            return {k: "우정호 대표" if k in TEXTS and v and isinstance(v, str) else renamed(v)
+                    for k, v in x.items()}  # fmt: skip
+        return [renamed(v) for v in x] if isinstance(x, list) else x
+
+    named = type(page).model_validate(renamed(raw))
+    cover = Cover(title="우정호 대표", subtitle="우정호 대표")
+    rows = [news(1, title="우정호 대표", outlet="우정호 대표"), news(2, title="우정호 대표")]
+    now = issue(kind, items=rows, picks=["n1", "n2"], content=named, cover=cover)
+    told = {p.slot: p.label for p in flow.name_problems(now)}
+    assert set(told) == {*slots, "items.n1", "items.n2"}
+    assert all(re.match(r"[1-8]쪽 (?!글$)", label) for label in told.values()), told
+
+
+TEXTS = {"text", "heading", "title", "caption", "work", "use", "name", "note", "state", "label"}
+
+
+# ── 시사점과 과제 제안은 따로 빈다 ────────────────────────
+def test_half_of_the_ideas_can_be_missing():
+    page = full.content()
+    for key, name in parts.HALVES.items():
+        bare = page.model_copy(update={key: []})
+        assert name in parts.unwritten(bare) and parts.IDEAS not in parts.unwritten(bare)
+        assert parts.to_write(bare, None) == [parts.IDEAS]
+        new = MonthlyContent(insights=[s("새 시사점", "n1")], proposals=page.proposals[:1])
+        done = parts.joined(bare, new, [parts.IDEAS])
+        assert getattr(done, key) == getattr(new, key)  # 빈 것만 채운다
+        other = next(k for k in parts.HALVES if k != key)
+        assert getattr(done, other) == getattr(page, other)
+        again, kept, gone = parts.filled(bare, page)
+        assert (getattr(again, key), kept, gone) == (getattr(page, key), [name], [])
+    assert parts.IDEAS in parts.unwritten(page.model_copy(update={"insights": [], "proposals": []}))
+    assert parts.empty(MonthlyContent()) and not parts.empty(MonthlyContent(insights=page.insights))
+
+
+def test_a_change_told_with_a_verb_is_a_pair():
+    source = "가상역까지 90분 걸리던 것을 35분으로 줄인다."
+    assert changes.wrong_change("이동 시간을 35분 단축", source) == "35분"
+    assert changes.wrong_change("이동 시간을 55분 단축", source) == ""
+
+
+def test_a_full_last_page_keeps_the_line_of_a_lead():
+    page = MonthlyContent()
+    page.flow.weeks = whole().flow.weeks[:1]
+    page.flow.weeks[0].lines = [DayLine(text=s(f"줄 {n}", f"n{n}")) for n in (1, 2, 3)]
+    over = [Overflow(slot="sources", by_px=9), Overflow(slot="page.8", by_px=9)]
+    done = month_fit.lighter(page, over, {"n3"})
+    assert [x.text.text for x in done.flow.weeks[0].lines] == ["줄 1", "줄 3"]

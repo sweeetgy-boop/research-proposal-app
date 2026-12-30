@@ -38,7 +38,7 @@ def html():
 def test_the_port_and_the_four_pages(html):
     assert isinstance(PAGES, PeriodicalPagesPort)
     assert re.findall(r'<section class="p[^"]*" data-page="(\d)"', html) == ["1", "2", "3", "4"]
-    assert ">주간\u00a0 제7호\u00a0 2031년 3월 2주<" in html
+    assert ">주간\u00a0 제7호\u00a0 2031년\xa03월 2주<" in html
 
 
 def test_nothing_outside_the_file_is_called(html):

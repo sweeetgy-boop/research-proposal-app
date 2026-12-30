@@ -3,11 +3,20 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
-from rra.domain.models.periodical import DEFAULT_COVER, Cover, Issue, NewsItem, Overflow, Problem
+from rra.domain.models.periodical import (
+    DEFAULT_COVER,
+    Cover,
+    Issue,
+    NewsItem,
+    NotAName,
+    Overflow,
+    Problem,
+    SeenName,
+)
 from rra.domain.models.periodical_content import Content, MonthlyContent, WeeklyContent
 from rra.domain.models.periodical_diagram import Bars
 from rra.domain.models.periodical_settings import PeriodicalSettings
@@ -23,7 +32,6 @@ from rra.domain.rules import periodical_month_parts as month_parts
 from rra.domain.rules import periodical_polish as polish
 from rra.domain.rules import periodical_relations as relations
 from rra.domain.rules import periodical_text as texts
-from rra.domain.rules.periodical_names import people
 
 Action = Literal["see_fixed", "see_draft", "make"]
 _ALLOWED: dict[Action, tuple[str, ...]] = {
@@ -217,7 +225,7 @@ def fix_problems(
         for slot, text in month.misplaced(issue.content, issue, base.items):
             told = texts.problem("week", slot, text)
             out.append(told.model_copy(update={"label": names.get(slot, "한 달의 흐름")}))
-    out += title_problems(issue) + compare.problems(issue, base, cfg)
+    out += name_problems(issue) + compare.problems(issue, base, cfg)
     if not issue.picks:
         out.insert(0, Problem(code="no_picks", text=NO_PICKS))
     if text := month.waiting_text(issue):
@@ -243,17 +251,52 @@ def title_suggested(cover: Cover) -> bool:
     )
 
 
-def title_problems(issue: Issue) -> list[Problem]:
-    """마지막 쪽에 찍힐 출처 제목의 사람 이름 — 자리는 `items.<번호>`."""
+def _suspects(issue: Issue) -> Iterator[tuple[str, str, list[SeenName]]]:
+    """(자리, 글, 사람 이름으로 보이는 말) — 종이에 찍히는 글과 마지막 쪽의 출처 줄 모두. 직접 넣은
+    기사는 고르기만 했어도 본다. 출처의 자리는 `items.<번호>`."""
     printed = texts.cited_items(issue.content) & set(issue.picks)
-    return [
-        texts.problem("item_title", f"items.{i.id}", i.title, found=", ".join(names)).model_copy(
-            update={"label": "출처 제목"}
-        )
+    rows = texts.every_text(issue.content, issue.cover)
+    rows += [
+        (f"items.{i.id}", text)
         for i in issue.items
-        if (i.id in printed or i.origin == "entered" and i.id in issue.picks)
-        and (names := people(i.title))
+        if i.id in printed or i.origin == "entered" and i.id in issue.picks
+        for text in (i.title, i.outlet)
     ]
+    for slot, text in rows:
+        if seen := texts.seen_names(slot, text):
+            yield slot, text, seen
+
+
+def name_problems(issue: Issue) -> list[Problem]:
+    """사람 이름으로 보이는데 담당자가 확인하지 않은 말 — 하나라도 있으면 확정할 수 없다."""
+    out = []
+    for slot, text, seen in _suspects(issue):
+        if names := [n for n in seen if n.key not in issue.cleared]:
+            found = ", ".join(dict.fromkeys(n.word for n in names))
+            told = texts.problem("item_title" if slot.startswith("items.") else "name", slot, text,
+                                 found=found)  # fmt: skip
+            out.append(told.model_copy(update={"names": names, "label": layout.place(issue, slot)}))
+    return out
+
+
+def cleared_names(issue: Issue) -> list[tuple[str, SeenName]]:
+    """이름이 아니라고 확인한 말 가운데 지금 글에 있는 것 — (자리의 이름, 말)."""
+    return [
+        (layout.place(issue, slot), n)
+        for slot, _, seen in _suspects(issue)
+        for n in seen
+        if n.key in issue.cleared
+    ]
+
+
+def with_name(issue: Issue, key: str, checked: bool, by: str, at: str) -> Issue | None:
+    """이름이 아니라고 확인하거나 그 확인을 되돌린다. 지금 글에 없는 말이면 None."""
+    found = next(((slot, n) for slot, _, s in _suspects(issue) for n in s if n.key == key), None)
+    if found is None or checked == (key in issue.cleared):
+        return None
+    slot, seen = found
+    row = NotAName(**seen.model_dump(), slot=slot, checked=checked, by=by, at=at)
+    return issue.model_copy(update={"not_names": [*issue.not_names, row]})
 
 
 def nearly_empty(content: Content | None) -> bool:
@@ -314,7 +357,7 @@ def advice(issue: Issue, cfg: PeriodicalSettings) -> list[str]:
     content = issue.content
     if gone := month_parts.unwritten(content):
         out.append(gone)
-    out += [f"주간호의 핵심 기사 ‘{i.title[:60]}’: {why}." for i, why in month.unused_leads(issue)]
+    out += [f"그 주의 핵심 소식 ‘{i.title[:60]}’: {why}." for i, why in month.unused_leads(issue)]
     if content is not None:
         out += thin(content, cfg)
     names = layout.slots(content) if content is not None else {}

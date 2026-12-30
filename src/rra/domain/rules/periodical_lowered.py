@@ -10,7 +10,7 @@ from typing import Any
 
 from rra.domain.models.periodical_content import Lowered, MonthlyContent, NoteBlock, Sentence
 from rra.domain.rules.periodical_month_fit import same
-from rra.domain.rules.periodical_month_parts import FLOW, GLANCE, IDEAS, NEWS, STAGES
+from rra.domain.rules.periodical_month_parts import FLOW, GLANCE, HALVES, IDEAS, NEWS, STAGES
 
 ROWS = {"news": "row", "deep.notes": "note", "deep.diagrams": "diagram", "proposals": "proposal"}
 
@@ -65,7 +65,12 @@ def carried(
     old: Sequence[Lowered], new: Sequence[Lowered], stayed: Collection[str]
 ) -> list[Lowered]:
     """다시 쓰지 않은 묶음(`stayed`)에서 전에 내린 글과, 이번에 내린 글."""
-    kept = [x for x in old if _PART.get(x.slot.partition(".")[0], IDEAS) in stayed]
+
+    def stays(x: Lowered) -> bool:
+        head = x.slot.partition(".")[0]
+        return _PART.get(head, IDEAS) in stayed or HALVES.get(head) in stayed
+
+    kept = [x for x in old if stays(x)]
     return [x.model_copy(update={"id": f"l{n}"}) for n, x in enumerate([*kept, *new], 1)][:200]
 
 

@@ -6,17 +6,16 @@
 
 from __future__ import annotations
 
-import re
 from collections import Counter
 from collections.abc import Collection, Iterable, Mapping, Sequence
 
 from rra.domain.models.periodical import MonthPlan, NewsItem, Period, Suggestion
 from rra.domain.models.periodical_content import MonthlyContent, NoteBlock
+from rra.domain.rules import periodical_month_size as sizes
 from rra.domain.rules import periodical_period as periods
 from rra.domain.rules.periodical_values import amount, showable
 
-LEAD_OF_WEEK = "확정한 주간호의 핵심 기사입니다."
-_HANGUL = re.compile("[가-힣]")
+LEAD = "그 주의 핵심 소식입니다."
 GLANCE, FLOW, STAGES, FIGURES, NEWS, IDEAS = PARTS = (
     "이달의 핵심",
     "한 달의 흐름",
@@ -25,6 +24,8 @@ GLANCE, FLOW, STAGES, FIGURES, NEWS, IDEAS = PARTS = (
     "분야별 소식",
     "시사점과 과제 제안",
 )
+# 한 번에 묻지만 하나만 비기도 한다 — 있는 것은 그대로 두고 빈 것만 채운다
+HALVES = {"insights": "시사점", "proposals": "과제 제안"}
 
 
 # 심층 두 쪽이 아닌 묶음의 칸
@@ -168,29 +169,21 @@ def topics_in_order(
     return plan.model_copy(update={"topics": sorted(plan.topics, key=rank)})
 
 
-def weighed(plan: MonthPlan, items: Sequence[NewsItem]) -> MonthPlan:
-    """핵심 후보를 주간의 무게(핵심 기사 > 한눈에 > 나머지)대로, 같으면 받은 차례로. AI 가 빠뜨린
-    주간호의 핵심 기사는 저장된 제목으로 넣는다."""
-    weights = {i.id: i.weight for i in items}
+def weighed(
+    plan: MonthPlan, items: Sequence[NewsItem], news: Collection[str] = (), big: Sequence[str] = ()
+) -> MonthPlan:
+    """핵심 후보를 달 전체에서 큰 차례로(`periodical_month_size.points`), 같으면 받은 차례로 —
+    주마다 하나씩 채우지 않는다. AI 가 빠뜨린 그 주의 핵심 소식은 짧은 이름으로 넣는다."""
+    known = {i.id: i for i in items}
     have = {i for h in plan.highlights for i in h.items}
     last = max((int(h.id[1:]) for h in plan.highlights), default=0)
     missed = [i for i in items if i.weight == 2 and i.id not in have]
     added = [
-        Suggestion(id=f"h{last + n}", title=_headline(i), reason=LEAD_OF_WEEK, items=[i.id])
+        Suggestion(id=f"h{last + n}", title=sizes.headline(i, big), reason=LEAD, items=[i.id])
         for n, i in enumerate(missed, 1)
     ]
-    rows = sorted(
-        [*plan.highlights, *added],
-        key=lambda h: -max((weights.get(i, 0) for i in h.items), default=0),
-    )
+    rows = sorted([*plan.highlights, *added], key=lambda h: -sizes.points(h, known, news, big))
     return plan.model_copy(update={"highlights": rows[:20]})
-
-
-def _headline(item: NewsItem) -> str:
-    """우리말 제목, 없으면 요약의 첫 문장."""
-    first = item.summary.split(". ")[0].rstrip(". ")
-    said = item.title if _HANGUL.search(item.title) or not first else first
-    return said if len(said) <= 100 else f"{said[:99]}…"
 
 
 def with_first_topic(plan: MonthPlan) -> MonthPlan:
@@ -253,7 +246,27 @@ def _taken(old: MonthlyContent, new: MonthlyContent, names: Collection[str]) -> 
 def joined(old: MonthlyContent, new: MonthlyContent, asked: Collection[str]) -> MonthlyContent:
     """이미 쓴 글은 그대로 두고, 이어 쓴 묶음 가운데 받은 것만 넣는다."""
     have = written(new)
-    return _taken(old, new, [p for p in asked if have[p]])
+    done = _taken(old, new, [p for p in asked if have[p] and p != IDEAS])
+    return _with_ideas(done, old, new) if IDEAS in asked else done
+
+
+def halves(content: MonthlyContent) -> list[str]:
+    """시사점과 과제 제안 가운데 글이 있는 것."""
+    return [name for key, name in HALVES.items() if getattr(content, key)]
+
+
+def _with_ideas(
+    done: MonthlyContent, first: MonthlyContent, then: MonthlyContent
+) -> MonthlyContent:
+    """시사점과 과제 제안을 저마다 `first` 에서, 비었으면 `then` 에서."""
+    said = first if first.insights else then
+    update = {"insights": said.insights, "insights_checked": said.insights_checked}
+    return done.model_copy(update={**update, "proposals": first.proposals or then.proposals})
+
+
+def empty(content: MonthlyContent) -> bool:
+    """어느 묶음에도 글이 없는가."""
+    return not (any(written(content).values()) or halves(content))
 
 
 def written(content: MonthlyContent) -> dict[str, bool]:
@@ -265,7 +278,7 @@ def written(content: MonthlyContent) -> dict[str, bool]:
         STAGES: bool(deep.title.text and deep.body),
         FIGURES: bool(deep.diagrams or deep.notes or deep.dark.title.text),
         NEWS: bool(content.news),
-        IDEAS: bool(content.insights or content.proposals),
+        IDEAS: bool(content.insights and content.proposals),
     }
 
 
@@ -274,23 +287,32 @@ def unwritten(content: object) -> str:
     if not isinstance(content, MonthlyContent):
         return ""
     have = written(content)
-    empty = ", ".join(p for p in PARTS if not have[p])
+    half = [n for n in HALVES.values() if n not in halves(content)]
+    names = [*(p for p in PARTS if not have[p] and p != IDEAS), *half]
+    if len(half) == 2:
+        names[-2:] = [IDEAS]
+    empty = ", ".join(names)
     return f"글이 없는 묶음: {empty}. [모자란 묶음만 이어 쓰기]를 눌러 주십시오." if empty else ""
 
 
 def filled(new: MonthlyContent, old: object) -> tuple[MonthlyContent, list[str], list[str]]:
     """(쓸 내용, 앞의 글을 그대로 둔 묶음, 비어 있는 묶음)."""
     have = written(new)
-    empty = [p for p in PARTS if not have[p]]
+    gone = [p for p in PARTS if not have[p]]
     before = written(old) if isinstance(old, MonthlyContent) else {}
-    if not (empty and any(before.values())):
-        return new, [], empty
-    kept = [p for p in _OWN if p in empty and before[p]]
+    if not (gone and isinstance(old, MonthlyContent)):
+        return new, [], gone
+    kept = [p for p in _OWN if p in gone and before[p] and p != IDEAS]
     whole = before[STAGES] and before[FIGURES] and old.deep.about == new.deep.about
-    if before[STAGES] and (STAGES in empty or (FIGURES in empty and whole)):
+    if before[STAGES] and (STAGES in gone or (FIGURES in gone and whole)):
         kept += [p for p in (STAGES, FIGURES) if before[p]]
     done = _taken(new, old, kept)
+    if IDEAS in gone:
+        done = _with_ideas(done, new, old)
+        back = [n for n in halves(old) if n not in halves(new)]
+        kept += [IDEAS] if len(back) == 2 else back
     if kept:
         done = done.model_copy(update={"hand_edited": old.hand_edited})
     now = written(done)
-    return done, [p for p in PARTS if p in kept], [p for p in PARTS if not now[p]]
+    names = [p for p in (*PARTS, *HALVES.values()) if p in kept]
+    return done, names, [p for p in PARTS if not now[p]]

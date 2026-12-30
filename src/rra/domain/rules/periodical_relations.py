@@ -97,19 +97,28 @@ def note_tells(lead: LeadArticle) -> bool:
 _NOT_BIG = re.compile(
     r"(?:년|년도|월|일|시|분기|차|차원|단계|호선|호기|회차|번째|등급|세대|개월|년차|층)$"
 )
+# 규모도 결과도 아닌 수 — 월간의 핵심에는 크게 찍지 않는다
+_WEAK = re.compile(r"(?:년간|일간|주간|개월간|회|차례|번|가지|종)$")
 _AMOUNT = re.compile(r"[\d.,]+\s?[조억만천]*")
 
 
 def _said_amount(
-    rows: Sequence[Sentence], read: Mapping[str, str], out: Measure | None = None
+    rows: Sequence[Sentence],
+    read: Mapping[str, str],
+    out: Measure | None = None,
+    *,
+    big: bool = False,
 ) -> BigFigure | None:
-    """글이 말하고 자료에도 있는, 크게 찍을 수 있는 첫 수. `out` 과 같은 수는 뺀다."""
+    """글이 말하고 자료에도 있는, 크게 찍을 수 있는 첫 수. `out` 과 같은 수는 뺀다. `big` 이면
+    횟수·기간처럼 규모도 결과도 아닌 수를 뺀다."""
     for s in rows:
         for item in s.sources:
             known = facts_in(read.get(item, ""))
             for f in facts_in(s.text):
                 m = f.measure
-                if not m.unit or _NOT_BIG.search(m.unit) or not _AMOUNT.fullmatch(m.value):
+                if not m.unit or _NOT_BIG.search(m.unit) or (big and _WEAK.search(m.unit)):
+                    continue
+                if not _AMOUNT.fullmatch(m.value):
                     continue
                 if out and out.value and same_measure(m, out):
                     continue
@@ -154,13 +163,20 @@ def word_instead[C: (WeeklyContent, MonthlyContent)](
 ) -> C:
     """글이 말하지 않는 큰 숫자는 낱말로 바꾼다. 빈 자리는 그 줄의 글이 말하는 다른 수, 없으면
     낱말로 채운다(`gone` 은 자료와 달라 뺀 수 — 다시 넣지 않는다). `words` 는 낱말이 없을 때 쓸
-    소식의 분야 이름. 사람이 고친 줄은 두고 본다."""
+    소식의 분야 이름. 월간에서는 횟수·기간 같은 약한 수도 빈 자리로 본다. 사람이 고친 줄은 두고
+    본다."""
+    monthly = isinstance(content, MonthlyContent)
     rows = []
     for h in content.highlights:
-        empty = not (h.figure.measure.value or h.figure.word)
+        weak = monthly and h.figure.measure.value and _WEAK.search(h.figure.measure.unit)
+        empty = weak or not (h.figure.measure.value or h.figure.word)
         by_ai = all(s.by == "ai" for s in (h.title, *h.body))
         out = (gone or {}).get(h.id, Measure())
-        if empty and by_ai and (big := _said_amount([*h.body, h.title], read or {}, out)):
+        if (
+            empty
+            and by_ai
+            and (big := _said_amount([*h.body, h.title], read or {}, out, big=monthly))
+        ):
             h = h.model_copy(update={"figure": big})
         elif (empty or not says_figure(h)) and by_ai:
             word = h.figure.word or next((words[i] for i in h.title.sources if i in words), "")

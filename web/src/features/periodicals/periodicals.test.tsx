@@ -372,6 +372,7 @@ describe("만드는 화면", () => {
     lowered: [] as object[],
     problems: [] as object[],
     compare: { enabled: false, needed: 0, rows: [] as object[] },
+    not_names: [],
     advice: [],
     job: null,
   };
@@ -472,6 +473,27 @@ describe("만드는 화면", () => {
       { id: "n2", title: "주소가 이상한 자료", url: "javascript:alert(1)", origin: "entered", published: {}, also: [], facts: [] },
     ],
     compare: { enabled: true, needed, rows },
+  });
+  it("이름으로 보이는 말이 어느 칸의 어떤 말인지 보이고, 확인할 때까지 확정하지 못한다", async () => {
+    const seen = { key: "d".repeat(16), word: "가상말", near: "지역 가상말 대표가 모였다" };
+    const problem = { code: "name", text: "사람 이름으로 보이는 말이 있습니다: 가상말", slot: "lead.body", label: "3쪽 핵심 기사 글", quote: "긴 글", key: "", names: [seen] };
+    const calls = await open({
+      [url]: { ...making, problems: [problem] },
+      [`${url}/names`]: (init?: RequestInit) => {
+        const { checked } = JSON.parse(String(init?.body));
+        return { ...making, problems: checked ? [] : [problem], not_names: checked ? [{ ...seen, label: problem.label }] : [], version: checked ? 4 : 5 };
+      },
+    });
+    await go(/확정하고 발행/);
+    const list = screen.getByRole("list", { name: "확정을 막는 것" });
+    expect(list).toHaveTextContent("3쪽 핵심 기사 글 —");
+    expect(list).toHaveTextContent("지역 가상말 대표가 모였다");
+    expect(fixButton()).toHaveAccessibleDescription("위의 것을 모두 고치면 누를 수 있습니다.");
+    await userEvent.click(within(list).getByRole("button", { name: "‘가상말’ 사람 이름이 아님 — 3쪽 핵심 기사 글" }));
+    await userEvent.click(await screen.findByRole("button", { name: "3쪽 핵심 기사 글 ‘가상말’ 되돌리기" }));
+    await screen.findByRole("button", { name: /사람 이름이 아님/ });
+    const sent = calls.filter((c) => c.url.endsWith("/names")).map((c) => JSON.parse(String(c.init?.body)));
+    expect(sent.map((b) => [b.key, b.checked])).toEqual([[seen.key, true], [seen.key, false]]);
   });
   it("견주기가 꺼져 있으면 아무것도 보이지 않는다", async () => {
     await open();

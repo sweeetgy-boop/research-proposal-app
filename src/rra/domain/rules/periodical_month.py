@@ -158,7 +158,7 @@ def _weights(week: Issue) -> dict[str, int]:
 
 
 def unused_leads(issue: Issue) -> list[tuple[NewsItem, str]]:
-    """이달의 핵심이나 흐름표에 실리지 않은 주간호의 핵심 기사와 그 까닭."""
+    """이달의 핵심이나 흐름표에 실리지 않은 그 주의 핵심 소식과 그 까닭."""
     content, plan = issue.content, issue.plan
     if not isinstance(content, MonthlyContent):
         return []
