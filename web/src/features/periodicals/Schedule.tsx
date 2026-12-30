@@ -48,7 +48,8 @@ export function Schedule({ issues }: { /** 목록에 있는 호 — 없는 호�
       <p className="text-muted-foreground">자료 찾기부터 글과 표지 주제 후보까지만 만듭니다. 그림 고르기, AI 제안 확인, 확정은 담당자가 합니다. 시각은 한국 시간입니다.</p>
       {data.can_watch && (
         <label className="flex min-h-10 items-center gap-2">
-          <Checkbox checked={data.watching} disabled={notify.isPending} onChange={(e) => notify.mutate(e.target.checked)} />
+          {/* 저장하는 동안에도 초점이 남게 disabled 로 막지 않는다 */}
+          <Checkbox checked={data.watching} aria-disabled={notify.isPending || undefined} onChange={(e) => !notify.isPending && notify.mutate(e.target.checked)} />
           초안 알림 받기 — 자동으로 만든 초안이 준비되거나 만들지 못하면 알립니다
         </label>
       )}

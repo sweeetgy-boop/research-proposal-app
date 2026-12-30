@@ -93,6 +93,24 @@ describe("목록", () => {
     expect(within(list).getByText("자동으로 만든 초안")).toBeInTheDocument();
     await expectNoA11yViolations(container);
   });
+  it("비용 상한에 닿아 멈춘 것과 실패는 눈에 띄고, 만든 것은 아니다", async () => {
+    const kind = (result: string, label: string) => ({ ...schedule.kinds[0]!, last: { ...schedule.kinds[0]!.last, result, result_label: label } });
+    show({}, [row], { ...schedule, kinds: [kind("cost_cap", "비용 상한에 닿아 멈췄습니다"), kind("failed", "끝내지 못했습니다"), kind("made", "초안을 만들었습니다")] });
+    const bold = async (label: RegExp) => (await screen.findByText(label)).classList.contains("text-destructive");
+    expect([await bold(/비용 상한에 닿아/), await bold(/끝내지 못했습니다/), await bold(/초안을 만들었습니다/)]).toEqual([true, true, false]);
+  });
+  it("알림을 켜고 끄는 동안에도 초점이 그 칸에 남고, 두 번 보내지 않는다", async () => {
+    show({});
+    const box = await screen.findByRole("checkbox", { name: /초안 알림 받기/ });
+    let sent = 0;
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", (...a: Parameters<typeof fetch>) => (a[1]?.method === "PUT" ? (sent++, new Promise<Response>(() => {})) : real(...a)));
+    await userEvent.click(box);
+    await waitFor(() => expect(box).toHaveAttribute("aria-disabled", "true"));
+    expect(document.activeElement).toBe(box);
+    await userEvent.click(box);
+    expect(sent).toBe(1);
+  });
   it("관리자는 예약의 결과를 보지만 알림을 켤 수 없고, 그 밖의 사람에게는 묻지도 않는다", async () => {
     setSession("t", "admin", "관리자", "aa");
     show({ can_make: false }, [row], { ...schedule, can_watch: false });
@@ -436,6 +454,72 @@ describe("만드는 화면", () => {
     screen.getAllByRole("checkbox", { name: /원문을 보고 맞는 것을/ }).forEach((c) => expect(c).toBeDisabled());
   });
 
+  it("확인하면 남은 첫 줄로, 확인을 취소하면 그 줄로, 다 없어지면 제목으로 초점이 간다", async () => {
+    let rows = [compared("different"), compared("different", { key: "b".repeat(16), label: "핵심 기사 글", text: "둘째 글이다" })];
+    let version = 3;
+    const calls = await open({
+      [url]: comparing(rows),
+      [`${url}/compared`]: (init?: RequestInit) => {
+        const { keys, checked } = JSON.parse(String(init?.body)) as { keys: string[]; checked: boolean };
+        rows = rows.map((r) => (keys.includes(r.key) ? { ...r, confirmed: checked } : r));
+        return { ...comparing(rows), problems: [], version: ++version };
+      },
+    });
+    await go(/확정하고 발행/);
+    const box = screen.getByRole("region", { name: "원문과 견주기" });
+    const confirm = async (name: RegExp) => {
+      await userEvent.click(within(box).getByRole("checkbox", { name }));
+      await userEvent.click(within(box).getByRole("button", { name: "표시한 1곳 확인함" }));
+    };
+    await confirm(/핵심 기사 제목/);
+    await waitFor(() => expect(document.activeElement).toHaveTextContent("둘째 글이다"));
+    await confirm(/핵심 기사 글/);
+    await waitFor(() => expect(document.activeElement).toHaveTextContent(/^원문과 견주기$/));
+    await userEvent.click(within(box).getByText("확인한 글 2곳"));
+    await userEvent.click(within(box).getByRole("button", { name: "확인 취소 — 핵심 기사 글" }));
+    await waitFor(() => expect(document.activeElement).toHaveTextContent("둘째 글이다"));
+    expect(document.activeElement?.tagName).toBe("LI");
+    expect(within(box).getByRole("list", { name: "확인할 글" })).not.toHaveTextContent("지어낸 제목이다");
+    const sent = calls.filter((c) => c.url.endsWith("/compared")).map((c) => JSON.parse(String(c.init?.body)));
+    expect(sent.at(-1)).toEqual({ base_version: 5, keys: ["b".repeat(16)], checked: false });
+  });
+  it("저장하지 않은 글이 있으면 견주지 않는다", async () => {
+    await open({ [url]: comparing([], 1) });
+    await go(/고치기/);
+    fireEvent.change(screen.getAllByDisplayValue("지어낸 글이다.")[0]!, { target: { value: "고친 글이다." } });
+    await go(/확정하고 발행/);
+    const ask = screen.getByRole("button", { name: "AI로 견주기" });
+    expect(ask).toBeDisabled();
+    expect(ask).toHaveAccessibleDescription("저장하지 않은 내용이 있습니다. 먼저 저장해 주십시오.");
+  });
+  it("저장이 늦으면 까닭을 적고, 그동안 다시 눌리지 않으며 초점이 남는다", async () => {
+    vi.useFakeTimers();
+    try {
+      const press = vi.fn();
+      renderWithProviders(<Act pending onClick={press}>저장</Act>);
+      const button = screen.getByRole("button", { name: "저장" });
+      button.focus();
+      fireEvent.click(button);
+      expect(press).not.toHaveBeenCalled();
+      const slow = "저장하고 있습니다. 서버의 답이 늦어 기다리는 중입니다.";
+      expect(screen.queryByText(slow)).toBeNull();
+      act(() => vi.advanceTimersByTime(3_000));
+      expect(screen.getByText(slow)).toBeVisible();
+      expect(document.activeElement).toBe(button);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("그사이 다른 곳에서 고쳤으면 표시를 지우고 다시 표시하라고 한다", async () => {
+    await open({ [url]: comparing([compared("different")]), [`${url}/compared`]: new Response(JSON.stringify({ status: 409, detail: "", code: "version_conflict" }), { status: 409, headers: { "content-type": "application/problem+json" } }) });
+    await go(/확정하고 발행/);
+    const box = screen.getByRole("region", { name: "원문과 견주기" });
+    await userEvent.click(within(box).getByRole("checkbox"));
+    await userEvent.click(within(box).getByRole("button", { name: "표시한 1곳 확인함" }));
+    expect(await within(box).findByRole("alert")).toHaveTextContent("다시 표시하고 눌러 주십시오.");
+    expect(within(box).getByRole("checkbox")).not.toBeChecked();
+  });
+
   it("찾은 소식의 요약은 출처 목록의 그 자리로 간다 — 다시 물을 수는 없다", async () => {
     await open({ [url]: { ...comparing([compared("unread", { slot: "items.n1", label: "소식의 요약", text: "지어낸 요약이다", sources: ["n1"] })]), picks: ["n1"] } });
     await go(/확정하고 발행/);
@@ -444,7 +528,7 @@ describe("만드는 화면", () => {
     expect(within(box).queryByRole("list", { name: "다르다고 본 까닭" })).toBeNull();
     expect(within(box).queryByRole("button", { name: /다시 견주기/ })).toBeNull();
     await userEvent.click(within(box).getByRole("button", { name: "출처 보기 — 소식의 요약" }));
-    await waitFor(() => expect(document.activeElement?.id).toBe("slot-items_n1"));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("textbox", { name: /자료의 제목/ })));
     expect(screen.getByTestId("step-edit")).toBeVisible();
     expect(screen.getByRole("textbox", { name: /자료의 제목/ })).toHaveValue("지어낸 자료");
   });

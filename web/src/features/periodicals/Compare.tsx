@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Act, BUSY } from "./Act";
-import { useCompared, useJobAction, type CompareRow, type Item, type MakeIssue, type Problem } from "./api";
+import { codeOf, useCompared, useJobAction, type CompareRow, type Item, type MakeIssue, type Problem } from "./api";
 import { isEntered, usd, webLink } from "./model";
 import { Refused } from "./Unsaved";
 
@@ -49,11 +49,11 @@ function Origins({ items }: { items: Item[] }) {
   );
 }
 
-function Finding({ row, items, onGo, children }: { row: CompareRow; items: Item[]; onGo: () => void; children: React.ReactNode }) {
+function Finding({ id, row, items, onGo, children }: { id: string; row: CompareRow; items: Item[]; onGo: () => void; children: React.ReactNode }) {
   const summary = row.slot.startsWith("items.");
   const go = !summary ? "고치러 가기" : isEntered(row.slot, "compare_", items) ? "넣은 자료 보기" : "출처 보기";
   return (
-    <li className="space-y-2 py-3 text-sm">
+    <li id={id} tabIndex={-1} className="space-y-2 rounded-md py-3 text-sm outline-ring focus-visible:outline-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="flex flex-wrap items-center gap-2 font-semibold">
           <UntrustedText text={row.label} />
@@ -102,15 +102,38 @@ export function Compare({ issue, busy, unsaved, goToProblem }: { issue: MakeIssu
   // 본문은 저장하지 않아 요약은 다시 물을 수 없다
   const again = open.some((r) => r.state === "unknown" && !r.slot.startsWith("items."));
   const off = busy || confirm.isPending;
-  const save = (keys: string[], checked: boolean) => confirm.mutate({ base_version: issue.version, keys, checked }, { onSuccess: () => setTicked((old) => old.filter((k) => !keys.includes(k))) });
+  const uid = React.useId();
+  const idOf = (r: CompareRow) => `${uid}-${r.key}-${r.slot}`;
+  // 확인한 줄은 접힌 목록으로 옮겨 가 초점이 갈 곳을 잃는다 — 남은 첫 줄(취소했으면 그 줄), 없으면 제목으로
+  const [moved, setMoved] = React.useState<{ from: number; key?: string } | null>(null);
+  React.useEffect(() => {
+    if (!moved || moved.from === issue.version) return; // 새 내용이 그려진 뒤에
+    setMoved(null);
+    const next = open.find((r) => r.key === moved.key) ?? open[0];
+    document.getElementById(next ? idOf(next) : uid)?.focus();
+  });
+  const save = (keys: string[], checked: boolean) =>
+    confirm.mutate(
+      { base_version: issue.version, keys, checked },
+      {
+        onSuccess: () => {
+          setTicked((old) => old.filter((k) => !keys.includes(k)));
+          setMoved({ from: issue.version, key: checked ? undefined : keys[0] });
+        },
+        // 그사이 글이 바뀌었을 수 있다 — 앞의 표시로 다시 누르지 않게 지운다
+        onError: (e) => codeOf(e) === "version_conflict" && setTicked([]),
+      },
+    );
   const row = (r: CompareRow, end: React.ReactNode) => (
-    <Finding key={`${r.key} ${r.slot}`} row={r} items={r.sources.flatMap((id) => by.get(id) ?? [])} onGo={() => goToProblem({ slot: r.slot, code: `compare_${r.state}` })}>
+    <Finding key={`${r.key} ${r.slot}`} id={idOf(r)} row={r} items={r.sources.flatMap((id) => by.get(id) ?? [])} onGo={() => goToProblem({ slot: r.slot, code: `compare_${r.state}` })}>
       {end}
     </Finding>
   );
   return (
     <Card role="region" aria-label="원문과 견주기" className="space-y-3 p-4">
-      <h3 className="font-bold">원문과 견주기</h3>
+      <h3 id={uid} tabIndex={-1} className="font-bold outline-none">
+        원문과 견주기
+      </h3>
       <p className="text-sm text-muted-foreground">
         AI가 글의 뜻을 저장된 자료(제목·요약·수)와 견줍니다. 글은 바꾸지 않습니다. AI도 틀릴 수 있으니 짚은 곳은 원문을 보고 정해 주십시오. 지금까지 글쓰기와 견주기에 든 비용은 {usd(issue.cost.text_usd)}
         입니다.
@@ -142,12 +165,12 @@ export function Compare({ issue, busy, unsaved, goToProblem }: { issue: MakeIssu
               ),
             )}
           </ul>
-          <Act why={busy ? BUSY : !chosen.length && "맞는 글에 하나씩 표시하면 누를 수 있습니다."} disabled={confirm.isPending} onClick={() => save(chosen, true)}>
+          <Act why={busy ? BUSY : !chosen.length && "맞는 글에 하나씩 표시하면 누를 수 있습니다."} pending={confirm.isPending} onClick={() => save(chosen, true)}>
             {chosen.length ? `표시한 ${open.filter((r) => chosen.includes(r.key)).length}곳 확인함` : "확인함"}
           </Act>
         </>
       )}
-      <Refused error={confirm.error} />
+      <Refused error={confirm.error} again="다시 표시하고 눌러 주십시오." />
       {!needed && !open.length && (
         <p role="status" className="text-sm font-semibold text-success">
           모두 견주었습니다. 더 확인할 글이 없습니다.
@@ -160,7 +183,7 @@ export function Compare({ issue, busy, unsaved, goToProblem }: { issue: MakeIssu
             {done.map((r) =>
               row(
                 r,
-                <Button size="sm" variant="ghost" disabled={off} aria-label={`확인 취소 — ${r.label}`} onClick={() => save([r.key], false)}>
+                <Button size="sm" variant="ghost" disabled={busy} aria-disabled={off || undefined} aria-label={`확인 취소 — ${r.label}`} onClick={() => !off && save([r.key], false)}>
                   확인 취소
                 </Button>,
               ),

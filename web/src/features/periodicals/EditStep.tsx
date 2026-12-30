@@ -162,7 +162,7 @@ function SourceTitle({ item, onDirty }: { item: Item; onDirty: StepProps["onDirt
       return { version: out.version, stored: out.items.find((i) => i.id === item.id)?.title ?? null };
     },
   });
-  const uid = React.useId();
+  const uid = slotId(`items.${item.id}`); // [고치러 가기]·[출처 보기]가 여는 칸
   const now = draft.value!;
   const problems = issue.problems.filter((p) => p.code === "item_title" && p.slot === `items.${item.id}`);
   return (
@@ -171,18 +171,20 @@ function SourceTitle({ item, onDirty }: { item: Item; onDirty: StepProps["onDirt
         <UntrustedText text={[item.outlet, item.date_label].filter(Boolean).join(" · ")} />
         <span className="sr-only"> 자료의 제목</span>
       </Label>
-      <span id={slotId(`items.${item.id}`)} tabIndex={-1} className="block outline-none">
-        {problems.map((p, i) => (
-          <UntrustedText key={i} as="p" className="text-sm font-medium text-destructive" text={p.text} />
-        ))}
-      </span>
+      {problems.length > 0 && (
+        <div id={`${uid}-why`}>
+          {problems.map((p, i) => (
+            <UntrustedText key={i} as="p" className="text-sm font-medium text-destructive" text={p.text} />
+          ))}
+        </div>
+      )}
       {item.retitled && item.title_before && (
         <p className="break-words text-sm text-muted-foreground">
           빼기 전: <UntrustedText text={item.title_before} />
         </p>
       )}
       <div className="flex gap-2">
-        <Input id={uid} value={now} maxLength={1000} disabled={busy} onChange={(e) => draft.edit(() => e.target.value)} />
+        <Input id={uid} aria-describedby={problems.length ? `${uid}-why` : undefined} value={now} maxLength={1000} disabled={busy} onChange={(e) => draft.edit(() => e.target.value)} />
         <Button
           variant="outline"
           aria-label={`제목 고치기 — ${item.title}`}
@@ -401,7 +403,7 @@ export function EditStep({ issue, busy, goTo, draft, refusal, shown, onDirty }: 
               <Clashes draft={draft} place={(path) => placeOf(path, c, issue.slots)} names={titleOf} />
               {refused.length ? <ProblemList problems={refused} label="저장하지 못한 까닭" /> : <Refused error={refusal} mine />}
               <div className="flex flex-wrap items-center gap-3">
-                <Act why={busy ? BUSY : draft.clashes.length > 0 && "겹친 칸을 먼저 정해 주십시오."} disabled={!draft.dirty || draft.saving} onClick={() => void draft.save()}>
+                <Act why={busy ? BUSY : draft.clashes.length > 0 && "겹친 칸을 먼저 정해 주십시오."} disabled={!draft.dirty} pending={draft.saving} onClick={() => void draft.save()}>
                   {draft.saving ? "저장하는 중…" : "저장"}
                 </Act>
                 <span role="status" className="text-sm text-muted-foreground">

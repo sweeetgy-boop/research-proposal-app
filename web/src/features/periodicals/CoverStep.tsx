@@ -66,7 +66,7 @@ function Titles({ issue, about, busy, onDirty }: Omit<StepProps, "goTo">) {
       </div>
       <Clashes draft={draft} place={([key]) => NAMES[key as keyof typeof NAMES] ?? "표지 제목"} why="쓰는 동안 저장된 제목이 바뀌었습니다. 주제를 고르면 그 주제의 제목이 들어갑니다. 어느 것으로 할지 정하면 저장할 수 있습니다." />
       {problemsOf(save.error).length ? <ProblemList problems={problemsOf(save.error)} /> : <Refused error={save.error} mine />}
-      <Act variant="outline" why={!busy && draft.clashes.length > 0 && "겹친 칸을 먼저 정해 주십시오."} disabled={!draft.dirty || busy || draft.saving} onClick={() => void draft.save()}>
+      <Act variant="outline" why={!busy && draft.clashes.length > 0 && "겹친 칸을 먼저 정해 주십시오."} disabled={!draft.dirty || busy} pending={draft.saving} onClick={() => void draft.save()}>
         제목 저장
       </Act>
     </Card>

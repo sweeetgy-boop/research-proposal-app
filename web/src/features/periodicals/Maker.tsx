@@ -174,7 +174,8 @@ export function Maker({ issue, about }: { issue: MakeIssue; about: About }) {
           </p>
         )}
       </div>
-      <nav aria-label="만드는 단계" className="overflow-x-auto">
+      {/* relative — 단추 안의 sr-only 글이 이 칸 밖으로 나가 화면을 옆으로 밀지 않게 */}
+      <nav aria-label="만드는 단계" className="relative overflow-x-auto">
         <ol className="flex min-w-max gap-2 pb-1">
           {rows.map((s, i) => (
             <li key={s.key}>
