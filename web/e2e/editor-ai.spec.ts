@@ -194,3 +194,17 @@ test("고칠 수 없는 칸에는 단추가 닿지 않고, 좁은 화면에서 �
   expect(r.ok()).toBeTruthy();
   expect(JSON.stringify(await r.json())).toContain(FIXED[0]!);
 });
+
+test("따르지 않은 요청을 한 줄로 말하고, 알림은 바뀐 자리를 원래 글과 나란히 보인다", async ({ page }) => {
+  await write(page, KEY, "역 두 곳에서 배수 상태를 점검한다. 점검 기록을 정리한다.");
+  await autosaved(page);
+  await aiButton(page).click();
+  const panel = page.getByTestId("rewrite-panel");
+  await panel.getByRole("button", { name: "직접 입력" }).click();
+  await panel.getByLabel("고칠 방법").fill("논문 출처를 넣어 줘");
+  await panel.getByRole("button", { name: "고친 글 받기" }).click();
+  await expect(panel.getByTestId("rewrite-result")).toBeVisible();
+  await expect(panel.getByTestId("rewrite-notes")).toContainText("출처를 새로 넣지 않았습니다.");
+  await expectNoRunWord(page);
+  await expectNoInternalIds(page);
+});

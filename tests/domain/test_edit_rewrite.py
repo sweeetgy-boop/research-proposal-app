@@ -12,6 +12,7 @@ from rra.domain.models.edit_doc import (
     RewriteAction,
 )
 from rra.domain.rules import edit_rewrite as rules
+from tests.edit_verdict import verdict
 
 BUILD = "선로 주변 배수 상태를 살피는 점검 체계를 구축한다."
 ANY = RewriteAction(label="고치기", prompt="고친다", min_ratio=0.0, max_ratio=5.0)
@@ -84,13 +85,13 @@ def test_instruction_gives_numbers_and_names_but_not_boasts_or_results():
     assert rules.judge(ok, src(BUILD), (), ask) is None
     assert "from_instruction" in codes(BUILD, ok, instruction=ask)
     boast = "국내 최초로 점검 체계를 구축한다."
-    assert rules.judge(boast, src(BUILD), (), ask) == "superlative"
-    assert rules.judge("현장 7곳에 점검 체계를 구축했다.", src(BUILD), (), ask) == "achieved"
+    assert verdict(BUILD, boast, (), ask) == "superlative"
+    assert verdict(BUILD, "현장 7곳에 점검 체계를 구축했다.", (), ask) == "achieved"
 
 
 def test_neighbour_paragraph_does_not_allow_a_result():
     neighbour = ["지난해 시험 장치를 구축했다."]
-    assert rules.judge("점검 체계를 구축했다.", src(BUILD), neighbour) == "achieved"
+    assert verdict(BUILD, "점검 체계를 구축했다.", neighbour) == "achieved"
 
 
 def test_every_code_has_words_without_internal_names():
@@ -190,7 +191,7 @@ def test_bad_sentence_is_taken_out_and_the_rest_stays():
 
 
 def test_all_bad_keeps_the_original():
-    out = assess({0: ["점검 체계를 구축했다."]}, src(BUILD))
+    out = assess({0: ["점검 시간이 50% 줄어든다."]}, src(BUILD))
     (c,) = out.changes
     assert c.state == "kept" and c.blocks[0].runs[0].text == BUILD
     assert [p.op for p in c.diff] == ["same"]
@@ -311,8 +312,8 @@ def test_line_breaks_inside_a_text_split_the_paragraph():
 def test_only_a_whole_sentence_of_the_original_passes_as_is():
     s = src("국내 최초로 1,200곳에 도입했다고 보기 어렵다. 점검 체계를 구축할 예정이다.")
     assert rules.judge("국내 최초로 1,200곳에 도입했다고 보기 어렵다.", s) is None
-    assert rules.judge("국내 최초로 1,200곳에 도입했다.", s) in ("cut", "achieved")
-    assert rules.judge("점검 체계를 구축.", s) == "cut"
+    assert verdict(s.text, "국내 최초로 1,200곳에 도입했다.") in ("cut", "achieved")
+    assert verdict(s.text, "점검 체계를 구축.") == "cut"
     # 메모처럼 이어 쓴 글 — 고친 글이라면 버리지만 원문 그대로면 손대지 않는다
     odd = src("작년 조명 200개 교체 완료, 전기 사용량 감소 밝기 기준 재정립 남은 조명 교체 예정")
     assert rules.judge(odd.text, odd) is None

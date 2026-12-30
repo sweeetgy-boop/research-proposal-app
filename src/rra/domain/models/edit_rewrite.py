@@ -22,12 +22,20 @@ class DiffPart(_Model):
     text: str
 
 
+class NoticeSpot(_Model):
+    """견주어 볼 자리 — 원래 글의 구절과 고친 글의 구절. 한쪽에만 있으면 다른 쪽은 빈 글."""
+
+    before: str = ""
+    after: str = ""
+
+
 class RewriteNotice(_Model):
     """고친 글을 적용하기 전에 볼 것 — 막지는 않는다."""
 
     code: str
     message: str
     items: list[str] = Field(default_factory=list)
+    spots: list[NoticeSpot] = Field(default_factory=list)
 
 
 class DroppedSentence(_Model):
@@ -54,4 +62,5 @@ class RewriteResult(_Model):
     # ok 적용할 것이 있다 · none 받아들일 글이 없다 · failed AI 가 답하지 못했다
     status: Literal["ok", "none", "failed"] = "none"
     message: str = ""
+    notes: list[str] = Field(default_factory=list)  # 따르지 않은 요청·다르게 나온 길이
     changes: list[PassageChange] = Field(default_factory=list)

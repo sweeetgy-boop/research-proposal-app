@@ -78,7 +78,8 @@ def _safe(text: str) -> str:
     return trust.escape_untrusted(text).replace("<", "‹")
 
 
-def prompt(items: Sequence[Item]) -> str:
+def prompt(items: Sequence[Item], look_for: Mapping[str, str] = LOOK_FOR) -> str:
+    """look_for 는 규칙의 갈래 → 따져 볼 갈래. 편집 화면은 제 표를 준다(`edit_compare`)."""
     codes: dict[str, str] = {}
     books = book_names(split_key(k)[0] for i in items for k, _ in i.evidence)
     sources, sentences = [], []
@@ -90,16 +91,19 @@ def prompt(items: Sequence[Item]) -> str:
                 sources.append(f'<e id="{codes[key]}" from="{book}">{_safe(text)}</e>')
         refs = " ".join(codes[k] for k, _ in item.evidence)
         several = len({s for k, _ in item.evidence for s in sources_of(split_key(k)[0])}) > 1
-        look = [LOOK_FOR[c] for c in item.look if c in LOOK_FOR] + (["mixed"] if several else [])
+        look = [look_for[c] for c in item.look if c in look_for] + (["mixed"] if several else [])
         hint = f' look="{" ".join(dict.fromkeys(look))}"' if look else ""
         before = f"<b>{_safe(item.before)}</b> " if item.before else ""
         sentences.append(f'<s id="s{n}" refs="{refs}"{hint}>{before}{_safe(item.sentence)}</s>')
     return "[원문]\n" + "\n".join(sources) + "\n\n[견줄 문장]\n" + "\n".join(sentences)
 
 
-def read(data: Any, items: Sequence[Item]) -> dict[int, list[Doubt]] | None:
+def read(
+    data: Any, items: Sequence[Item], kinds: Mapping[str, str] = KINDS, own: bool = False
+) -> dict[int, list[Doubt]] | None:
     """문장의 차례 → 더할 표시(뜻이 같다고 했으면 빈 목록). 답하지 않았거나 알아볼 수 없게 답한
-    문장은 넣지 않는다 — 견주지 못한 것이다. 답의 꼴이 아니면 None."""
+    문장은 넣지 않는다 — 견주지 못한 것이다. 답의 꼴이 아니면 None.
+    own: 답의 `mine`(고친 문장에서 따온 구절)도 읽는다 — 그 문장에 있는 글일 때만."""
     if not isinstance(data, Mapping) or not isinstance(data.get("answers"), list):
         return None
     out: dict[int, list[Doubt]] = {}
@@ -110,21 +114,27 @@ def read(data: Any, items: Sequence[Item]) -> dict[int, list[Doubt]] | None:
         sid = row.get("s")
         if not isinstance(sid, str) or sid not in index:
             continue
-        found = [d for x in row["found"] if (d := _difference(x, items[index[sid]])) is not None]
+        found = [
+            d
+            for x in row["found"]
+            if (d := _difference(x, items[index[sid]], kinds, own)) is not None
+        ]
         if found or not row["found"]:
             have = out.setdefault(index[sid], [])
             have += [d for d in found if d.code not in {h.code for h in have}]
     return out if out or not items else None
 
 
-def _difference(row: Any, item: Item) -> Doubt | None:
+def _difference(row: Any, item: Item, kinds: Mapping[str, str], own: bool) -> Doubt | None:
     if not isinstance(row, Mapping):
         return None
     kind, quote = row.get("kind"), row.get("quote")
-    if not isinstance(kind, str) or not isinstance(quote, str) or kind not in KINDS:
+    if not isinstance(kind, str) or not isinstance(quote, str) or kind not in kinds:
         return None
     want = squash(quote)
     if not want:
         return None
     real = len(want) >= MIN_QUOTE and any(want in squash(_safe(t)) for _, t in item.evidence)
-    return Doubt(f"ai_{kind}", "", quote if real else "", KINDS[kind])
+    mine = row.get("mine") if own else None
+    here = isinstance(mine, str) and mine.strip() and squash(mine) in squash(_safe(item.sentence))
+    return Doubt(f"ai_{kind}", mine if here else "", quote if real else "", kinds[kind])

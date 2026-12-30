@@ -14,7 +14,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useAiCall } from "@/lib/useAiCall";
 import { DiffText } from "./DiffText";
 import type { Replacement } from "./passage";
-import { paragraphText, rewriteOptions, rewriteOptionsKey, rewritePassage, type PassageChange, type RewriteBody, type RewriteParagraph } from "./rewriteApi";
+import { paragraphText, rewriteOptions, rewriteOptionsKey, rewritePassage, type NoticeSpot, type PassageChange, type RewriteBody, type RewriteParagraph } from "./rewriteApi";
 
 export interface RewritePassageIn {
   cell: string;
@@ -182,6 +182,15 @@ export default function RewritePanel({ docRef, version, rev, passage, onApply, s
             )}
           </div>
           {answer.message && <p className="text-sm">{answer.message}</p>}
+          {answer.notes.length > 0 && (
+            <ul aria-label="요청에 대한 안내" className="space-y-1 text-sm" data-testid="rewrite-notes">
+              {answer.notes.map((x) => (
+                <li key={x} className="break-words">
+                  {x}
+                </li>
+              ))}
+            </ul>
+          )}
           <ol className="space-y-3">
             {answer.changes.map((c, i) => (
               <Change key={c.id} change={c} n={i + 1} many={answer.changes.length > 1} sideBySide={sideBySide} on={!off.has(c.id)} onToggle={(on) => toggle(c.id, on)} />
@@ -249,6 +258,9 @@ function Change({ change, n, many, sideBySide, on, onToggle }: { change: Passage
               <span className="font-semibold">확인: </span>
               {x.message}
               {x.items.length > 0 && <span className="font-medium"> {x.items.join(", ")}</span>}
+              {x.spots.map((s, i) => (
+                <Spot key={i} {...s} />
+              ))}
             </li>
           ))}
         </ul>
@@ -266,6 +278,21 @@ function Change({ change, n, many, sideBySide, on, onToggle }: { change: Passage
         </div>
       )}
     </li>
+  );
+}
+
+/** 바뀐 자리를 원래 글과 나란히 */
+function Spot({ before, after }: NoticeSpot) {
+  const row = (name: string, text: string) => (
+    <span className="block">
+      <span className="font-medium">{name}</span> {text ? `“${text}”` : "없음"}
+    </span>
+  );
+  return (
+    <span className="my-1 block space-y-0.5 border-l-2 pl-2 text-muted-foreground" data-testid="rewrite-spot">
+      {row("원래 글", before)}
+      {row("고친 글", after)}
+    </span>
   );
 }
 
