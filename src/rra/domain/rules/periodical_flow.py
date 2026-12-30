@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date
 from typing import Literal
 
 from rra.domain.models.periodical import DEFAULT_COVER, Issue, NewsItem, Overflow, Problem
@@ -12,6 +11,7 @@ from rra.domain.models.periodical_content import Content, MonthlyContent, Weekly
 from rra.domain.models.periodical_settings import PeriodicalSettings
 from rra.domain.models.periodical_sheet import PeriodicalSheet
 from rra.domain.models.principal import Principal
+from rra.domain.rules import periodical_choice as choice
 from rra.domain.rules import periodical_layout as layout
 from rra.domain.rules import periodical_text as texts
 
@@ -100,19 +100,8 @@ def next_number(taken: Mapping[int, str], issue_id: str) -> int:
 
 
 def default_picks(issue: Issue, cfg: PeriodicalSettings) -> list[str]:
-    """사람이 고르기 전의 기본 선택 — 갈래를 돌아가며 요약이 있는 새 소식부터."""
-    lanes = [
-        sorted(
-            (i for i in issue.items if i.lane == lane.id and i.summary),
-            key=lambda i: (bool(i.facts), i.published.value or date.min),
-            reverse=True,
-        )
-        for lane in cfg.lanes
-    ]
-    turn = [
-        row[n].id for n in range(max(map(len, lanes), default=0)) for row in lanes if n < len(row)
-    ]
-    return turn[: cfg.find.default_picks]
+    """사람이 고르기 전의 기본 선택."""
+    return choice.default_picks(issue.items, cfg)
 
 
 # ── 확정할 수 있는가 ─────────────────────────────────────

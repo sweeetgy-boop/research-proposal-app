@@ -80,17 +80,49 @@ async def test_a_weekly_page_survives_the_checks():
     assert spending.spent_usd == pytest.approx(2 * CALL) and len(llm.prompts) == 2
 
 
-async def test_every_other_item_gets_a_row_even_if_the_ai_forgot_it():
-    got, _, _ = await write(PAGE, LEAD)
-    assert [r.title.sources for r in got.news] == [["n2"], ["n3"]]  # 핵심 기사는 빠진다
+MORE = [*ITEMS, *(item(n, f"가상 설비 {n}번째 이야기를 다뤘다.") for n in range(4, 11))]
+
+
+async def test_news_is_what_the_front_pages_did_not_say():
+    """핵심 기사와 한눈에 실린 소식은 다시 싣지 않고, 건수와 글자 수를 지킨다. 답에 없는 소식은
+    저장된 요약으로 채운다."""
+    long = {"item": "n4", "title": "긴 소식", "body": ["가" * 100 + "다.", "나" * 100 + "다."]}
+    got, _, _ = await write({**PAGE, "news": [long]}, LEAD, items=MORE)
+    assert [r.title.sources for r in got.news] == [["n2"], ["n4"], ["n5"], ["n6"], ["n7"]]
+    assert len(got.news) == CFG.weekly.news
     assert got.news[0].body[0].text == ITEMS[1].summary
-    assert got.news[1].title.text == "사진으로 재는 마모"
+    assert [len(s.text) for s in got.news[1].body] == [102]
+
+
+async def test_a_row_that_fails_the_check_is_filled_or_left_out():
+    more = [*ITEMS, item(4, "가상 설비를 다뤘다.", title="架空の設備")]
+    row = {"title": "7배 빨라진 점검", "body": ["설비를 다뤘다."]}
+    bad = [{**row, "item": n} for n in ("n2", "n4")]
+    got, _, _ = await write({**PAGE, "news": bad}, LEAD, items=more)
+    assert [(r.title.sources, r.title.text) for r in got.news] == [(["n2"], ITEMS[1].title)]
+    assert got.news[0].body[0].text == "설비를 다뤘다."
 
 
 async def test_the_chosen_lead_wins():
-    got, llm, _ = await write(PAGE, {**LEAD, "title": said("시연", "n2")}, lead="n2")
+    got, llm, _ = await write(
+        PAGE, {**LEAD, "title": said("달리는 차, 어디서 멈추나", "n2")}, items=MORE, lead="n2"
+    )
     assert "n2 로 정했다" in llm.prompts[0] and "[핵심 기사의 소식] n2" in llm.prompts[1]
-    assert [r.title.sources[0] for r in got.news] == ["n1", "n3"]
+    assert "n2" not in [r.title.sources[0] for r in got.news]
+    assert got.lead.title.text == "달리는 차,\n어디서 멈추나"  # 큰 제목은 두 줄
+
+
+async def test_cover_topics_start_with_the_lead_and_never_share_an_item():
+    def topic(title, *ids):
+        return {"title": title, "subtitle": "", "reason": "", "items": list(ids)}
+
+    llm = ScriptedLLM({"topics": [
+        topic("시험 차량", "n2"), topic("글자 수를 훌쩍 넘기는 제목", "n1"),
+        topic("짧은 점검", "n1"),
+        topic("밤의 점검", "n1"), topic("사진과 레일", "n3"), topic("다시 시험", "n2"),
+    ]})  # fmt: skip
+    got = await writer(llm).topics(WEEK, ITEMS, n=3, palettes=CFG.palettes, spending=Spending())
+    assert [t.title for t in got] == ["짧은 점검", "시험 차량", "사진과 레일"]
 
 
 async def test_asks_again_once_and_checks_the_cap_before_each_ask():
@@ -144,6 +176,25 @@ async def test_summaries_keep_the_order_and_mark_the_missing():
     got = await writer(llm).summarize(found, spending=Spending())
     assert got[1] is None and got[2].summary == "셋." and got[0].related is False
     assert await writer(ScriptedLLM()).summarize([], spending=Spending()) == []
+
+
+async def test_a_blanked_summary_is_asked_once_more_and_a_bad_tail_is_cut():
+    found = [
+        FoundItem(source="a", lane="news", title=f"지어낸 {n}", text="점검이 30분으로 줄었다.")
+        for n in range(2)
+    ]
+    good, bad = "점검 시간이 30분으로 줄었다.", "점검 시간이 7분으로 줄었다."
+
+    def told(*said):
+        return {"items": [{"id": f"s{n}", "summary": x} for n, x in enumerate(said, 1)]}
+
+    llm = ScriptedLLM(told(f"{good} {bad}", bad), told(good))
+    got = await writer(llm).summarize(found, spending=Spending())
+    assert [x.summary for x in got] == [good, good]
+    assert use.SAFER in llm.prompts[1] and "지어낸 0" not in llm.prompts[1]
+    llm = ScriptedLLM(told(good, bad), "엉뚱한 답", "엉뚱한 답")
+    got = await writer(llm).summarize(found, spending=Spending())
+    assert [x.summary for x in got] == [good, ""]  # 다시 묻지 못해도 앞의 것은 남는다
 
 
 async def test_topics_and_plan_survive_the_checks():

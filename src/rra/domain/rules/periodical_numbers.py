@@ -15,6 +15,7 @@ from rra.domain.models.periodical_diagram import Measure
 from rra.domain.models.periodical_settings import ConditionSpec
 from rra.domain.rules import edit_measures
 from rra.domain.rules import invented_claims as claims
+from rra.domain.rules import periodical_values as values
 
 MAX_FACTS = 1000
 _SPLIT = re.compile(r"([-±]?\d.*?[\d십백천만억조]?)\s*([^\d십백천만억조\s,.][^\d]*)?")
@@ -37,8 +38,9 @@ _PER_HOUR = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s?(?:km/h|kph|kmph)\b", re.IGNOREC
 def facts_in(*texts: str, conditions: Sequence[ConditionSpec] = ()) -> list[Fact]:
     """글에 있는 수와 단위, 조건 — 겹치지 않게. 같은 수라도 조건이 다르면 따로 담는다."""
     out: dict[tuple[str, tuple[str, ...]], Fact] = {}
-    for text in texts:
-        for shown, start, end, room in _numbers(text or ""):
+    for text in (values.in_korean(values.plain(t or "")) for t in texts):
+        for shown, start, end, room in _numbers(text):
+            shown = values.counted(text, shown, end)
             found = _conditions(text, start, end, room, conditions)
             if shown and (shown, tuple(found)) not in out:
                 out[shown, tuple(found)] = Fact(text=shown, measure=split(shown), conditions=found)

@@ -41,6 +41,7 @@ from rra.application.ports.periodical_writer import (
 )
 from rra.application.ports.run_store import RunClaim
 from rra.application.ports.task_runner import TaskRunner
+from rra.application.services.periodical_fit import fitted
 from rra.domain.models.periodical import (
     ACTIVE_JOB,
     DEFAULT_COVER,
@@ -65,7 +66,10 @@ from rra.domain.models.periodical import (
 from rra.domain.models.periodical_content import Content, MonthlyContent
 from rra.domain.models.periodical_settings import PeriodicalSettings
 from rra.domain.models.periodical_sheet import PeriodicalSheet
+from rra.domain.rules import periodical_choice as choice
+from rra.domain.rules import periodical_fit as fit
 from rra.domain.rules import periodical_flow as flow
+from rra.domain.rules import periodical_foreign as foreign
 from rra.domain.rules import periodical_items as found_items
 from rra.domain.rules import periodical_layout as layout
 from rra.domain.rules import periodical_month as month
@@ -754,7 +758,12 @@ class PeriodicalDesk:
             for n, c in enumerate(chosen)
             if (twin := next((o for o in old if found_items.same(o, c.item, days)), None))
         }
-        fresh = [n for n in range(len(chosen)) if n not in known]
+        unread = [n for n in range(len(chosen)) if n not in known]
+        fresh = choice.to_summarize(chosen, unread, cfg)
+        if later := sum(bool(chosen[n].item.text.strip()) for n in unread) - len(fresh):
+            run.notices.append(
+                f"{later}건은 요약하지 않고 제목만 보입니다. 고르면 글을 쓸 때 요약합니다."
+            )
         run.note(message="찾은 자료를 요약하고 있습니다.", done=0, total=len(fresh))
         summaries: dict[int, ItemSummary | None] = {}
         size = cfg.find.summary_batch
@@ -776,7 +785,9 @@ class PeriodicalDesk:
             if said is not None and not said.related:
                 unrelated += 1
                 continue
-            field_id = c.item.field or (said.field if said else "")
+            field_id = c.item.field or (
+                said.field if said else choice.guess_field(c.item.title, c.item.text, cfg)
+            )
             out.append(found_items.news_item(c, said.summary if said else "", field_id, cfg))
         if unrelated:
             run.notices.append(f"철도 연구와 관련이 없어 보이는 {unrelated}건은 뺐습니다.")
@@ -810,7 +821,7 @@ class PeriodicalDesk:
             if said is None
             else ItemSummary(
                 summary=texts.summary_or_blank(
-                    said.summary, item.title, item.outlet, item.text, limit
+                    said.summary, item.title, item.outlet, foreign.allowed(item.text), limit
                 ),
                 field=said.field if said.field in fields else "",
                 related=said.related,
@@ -853,6 +864,9 @@ class PeriodicalDesk:
         read = dict(
             zip([i.id for i in items], await asyncio.gather(*map(self._read, items)), strict=True)
         )
+        items = await self._summarized(items, read, run)
+        by_id = {i.id: i for i in items}
+        issue = issue.model_copy(update={"items": [by_id.get(i.id, i) for i in issue.items]})
         run.note(message="글을 쓰고 있습니다.", done=len(items))
         got = await self._writer.write(
             WriteRequest(
@@ -869,9 +883,48 @@ class PeriodicalDesk:
         if not done.highlights and not done.news:
             raise WriterFailed("출처로 확인되는 글을 받지 못했습니다. 다시 눌러 주십시오.")
         content = self._placed(texts.trimmed(done, self.settings), issue)
-        saved = self._save(issue, owner, content=content)
+        run.note(message="쪽에 맞는지 재고 있습니다.")
+        done_issue, told = await fitted(
+            issue.model_copy(update={"content": content}), self._printed, self.settings.first_lanes
+        )
+        run.notices += told
+        saved = self._save(done_issue, owner)
         run.notices += flow.advice(saved, self.settings)
         return "글을 썼습니다."
+
+    async def _summarized(
+        self, items: list[NewsItem], read: Mapping[str, str], run: _Run
+    ) -> list[NewsItem]:
+        """찾을 때 요약하지 않은 소식을 골랐으면 이제 요약한다."""
+        late = [i for i in items if not i.summary and read.get(i.id, "").strip()]
+        if not late:
+            return items
+        found = [
+            FoundItem(
+                source=i.source,
+                lane=i.lane,
+                title=i.title,
+                outlet=i.outlet,
+                published=i.published,
+                url=i.url,
+                text=read[i.id],
+            )
+            for i in late
+        ]
+        try:
+            got = await self._summaries(found, run.spending)
+        except WriterFailed as e:  # 제목과 본문만으로 쓴다
+            run.notices.append(str(e))
+            return items
+        said = {i.id: s for i, s in zip(late, got, strict=True) if s is not None}
+        return [
+            i.model_copy(
+                update={"summary": said[i.id].summary, "field": said[i.id].field or i.field}
+            )
+            if i.id in said
+            else i
+            for i in items
+        ]
 
     async def _read(self, item: NewsItem) -> str:
         source = self.sources.get(item.source)
@@ -890,7 +943,7 @@ class PeriodicalDesk:
         run.note(message="표지 주제를 찾고 있습니다.")
         got = await self._writer.topics(
             issue.period,
-            flow.picked(issue),
+            fit.cover_items(issue),
             n=cfg.cover.topics,
             palettes=cfg.palettes,
             spending=run.spending,

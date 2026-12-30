@@ -53,11 +53,10 @@ OWNER = "trial"
 
 
 class FileSource:
-    """자료 파일 하나 — 갈래마다 그 갈래의 것만 준다."""
+    """자료 파일에서 한 자료원의 것 — 갈래마다 그 갈래의 것만 준다."""
 
-    id = "trial"
-
-    def __init__(self, rows: list[dict]):
+    def __init__(self, source: str, rows: list[dict]):
+        self.id = source
         self._rows = rows
         self.lanes = tuple(dict.fromkeys(r["lane"] for r in rows))
         self._texts = {(r["title"], r.get("url", "")): r.get("text", "") for r in rows}
@@ -78,7 +77,7 @@ def _found(row: dict) -> FoundItem:
     except ValueError:
         when = SourceDate(raw=day[:60])
     return FoundItem(
-        source=FileSource.id,
+        source=row.get("source") or "trial",
         lane=row["lane"],
         title=row["title"][:1000],
         outlet=(row.get("outlet") or "")[:300],
@@ -90,6 +89,9 @@ def _found(row: dict) -> FoundItem:
 
 def desk(args: argparse.Namespace, rows: list[dict]) -> PeriodicalDesk:
     out = Path(args.out)
+    by_source: dict[str, list[dict]] = {}
+    for row in rows:
+        by_source.setdefault(row.get("source") or "trial", []).append(row)
     settings = load_settings()
     cfg = feature_config(settings, "periodicals", PeriodicalSettings)
     cfg = cfg.model_copy(
@@ -123,7 +125,7 @@ def desk(args: argparse.Namespace, rows: list[dict]) -> PeriodicalDesk:
     return PeriodicalDesk(
         settings=cfg,
         store=MemoryPeriodicalStore(),
-        sources={FileSource.id: FileSource(rows)},
+        sources={s: FileSource(s, r) for s, r in by_source.items()},
         writer=writer,
         painter=painter,
         pages=pages,

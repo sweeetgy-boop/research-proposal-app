@@ -17,6 +17,7 @@ from typing import Any, TypeVar
 from rra.application.ports import LLMPort
 from rra.application.ports.llm_cost import LLMCostMeterPort
 from rra.application.ports.periodical_writer import (
+    CostCapReached,
     ItemSummary,
     Spending,
     WriteRequest,
@@ -34,6 +35,9 @@ from rra.domain.models.periodical_content import (
 )
 from rra.domain.models.periodical_settings import Palette, PeriodicalSettings
 from rra.domain.rules import periodical_answers as answers
+from rra.domain.rules import periodical_choice as choice
+from rra.domain.rules import periodical_fit as fit
+from rra.domain.rules import periodical_foreign as foreign
 from rra.domain.rules import periodical_period as periods
 from rra.domain.rules import periodical_prompts as prompts
 from rra.domain.rules import periodical_text as texts
@@ -52,6 +56,12 @@ WHY = {
 }
 NOTHING = "글의 바탕이 될 소식이 없습니다. 소식을 골라 주십시오."
 MONTHLY_LATER = "월간호의 글쓰기는 아직 준비 중입니다."
+SAFER = (
+    "\n\n[다시] 직전 요약은 자료와 견주는 검사에서 버려졌다. "
+    "자료마다 가장 확실한 사실 **한 문장**만 쓴다. "
+    "수는 하나까지, 자료의 글자 그대로. 법·규정·계획·대책의 이름과 회사 이름은 빼고 무엇을 "
+    "하는지만 말한다."
+)
 AGAIN = "[형식 교정] 직전 답은 형식이 틀렸습니다. 설명 없이 지시한 JSON 객체 하나만 내십시오."
 
 
@@ -76,6 +86,25 @@ class WritePeriodical:
     async def summarize(
         self, items: Sequence[FoundItem], *, spending: Spending
     ) -> list[ItemSummary | None]:
+        """검사에 걸려 비게 된 것은 한 번만 더 부탁한다 — 큰 소식이 요약이 없어 빠지지 않게."""
+        out = await self._summaries(items, spending)
+        blank = [n for n, x in enumerate(out) if (x is None or not x.summary) and items[n].text]
+        if not blank or not any(out):
+            return out
+        try:
+            again = await self._summaries([items[n] for n in blank], spending, SAFER)
+        except CostCapReached:
+            raise
+        except WriterFailed:
+            return out
+        return [
+            (dict(zip(blank, again, strict=True)).get(n) or x) if n in blank else x
+            for n, x in enumerate(out)
+        ]
+
+    async def _summaries(
+        self, items: Sequence[FoundItem], spending: Spending, more: str = ""
+    ) -> list[ItemSummary | None]:
         if not items:
             return []
         cfg, v = self._cfg, self._voices
@@ -83,7 +112,7 @@ class WritePeriodical:
             f"[분야] {prompts.field_list(cfg)}\n"
             f"[조건 말] {prompts.condition_list(cfg)}\n"
             f"[요약의 길이] 한 문장 {cfg.text.sentence_chars}자까지, 두 문장까지\n\n"
-            f"[자료 {len(items)}건]\n{prompts.found_list(items, cfg.ai.summary_chars)}"
+            f"[자료 {len(items)}건]\n{prompts.found_list(items, cfg.ai.summary_chars)}{more}"
         )
 
         def read(said: Mapping[str, Any]) -> list[tuple[str, str, bool] | None] | None:
@@ -91,7 +120,21 @@ class WritePeriodical:
             return got if any(got) else None
 
         got = await self._ask(v.summary, v.summary_prompt, prompt, read, spending)
-        return [None if x is None else ItemSummary(*x) for x in got]
+        return [
+            None if x is None else ItemSummary(self._sound(x[0], item), *x[1:])
+            for x, item in zip(got, items, strict=True)
+        ]
+
+    def _sound(self, summary: str, item: FoundItem) -> str:
+        """검사에 남는 앞 문장들 — 뒤 문장 하나 때문에 요약이 통째로 버려지지 않게."""
+        limit, text = 2 * self._cfg.text.sentence_chars, foreign.allowed(item.text)
+        kept = ""
+        for part in summary.replace(". ", ".\n").split("\n"):
+            more = f"{kept} {part.strip()}".strip()
+            if not texts.summary_or_blank(more, item.title, item.outlet, text, limit):
+                break
+            kept = more
+        return kept
 
     async def plan(
         self,
@@ -123,9 +166,12 @@ class WritePeriodical:
         palettes: Sequence[Palette],
         spending: Spending,
     ) -> list[CoverTopic]:
-        text = self._cfg.text
+        cfg, text = self._cfg, self._cfg.text
+        if not items:
+            raise WriterFailed(NOTHING)
+        first = items[0].id
         head = (
-            f"[고를 수] {n + self._cfg.ai.spares}개\n"
+            f"[고를 수] {min(2 * len(items), 2 * n)}개 — 소식마다 둘씩, {first} 의 후보를 먼저\n"
             f"[길이] 제목 {self._cfg.cover_title_chars(period.kind)}자까지(빈칸 포함), "
             f"부제 {text.cover_subtitle_chars}자까지\n"
             f"[색 묶음] {prompts.palette_list(palettes)}"
@@ -134,7 +180,16 @@ class WritePeriodical:
         def read(said: Mapping[str, Any]) -> list[CoverTopic] | None:
             return answers.cover_topics(said.get("topics")) or None
 
-        return await self._choose(self._voices.topics_prompt, head, period, items, read, spending)
+        got = await self._choose(self._voices.topics_prompt, head, period, items, read, spending)
+        # 검사에 남는 것 가운데 소식마다 하나씩, 핵심 기사의 것을 앞으로
+        base = texts.ground(items, cfg)
+        good = [t for t in got if t.items and texts.usable_topics([t], base, cfg, period.kind)]
+        good.sort(key=lambda t: first not in t.items)
+        out: list[CoverTopic] = []
+        for t in good:
+            if not any(set(t.items) & set(o.items) for o in out):
+                out.append(t)
+        return out[:n]
 
     async def write(self, request: WriteRequest, *, spending: Spending) -> Content:
         if request.period.kind == "monthly":
@@ -146,14 +201,39 @@ class WritePeriodical:
         highlights, rows, chosen = await self._page(request, items, base, spending)
         lead = items[chosen]
         article = await self._lead(request, lead, items, base, spending)
+        shown = {s for h in highlights[: self._cfg.weekly.highlights] for s in h.title.sources}
+        rest = [i for i in request.items if i is not lead and i.id not in shown]
+        made = [self._row(rows.get(i.id), i, base) for i in rest]
+        news = fit.fewest([r for r in made if r], self._cfg.weekly.news, self._cfg.first_lanes)
+        limits, room = self._cfg.text, self._cfg.text.news_chars
         return WeeklyContent(
-            highlights=highlights,
+            highlights=[
+                h.model_copy(update={"body": fit.short_body(h.body, limits.highlight_chars)})
+                for h in highlights
+            ],
             lead=article,
             news=[
-                (rows.get(i.id) or _as_summarized(i)).model_copy(update={"id": f"r{n}"})
-                for n, i in enumerate((i for i in request.items if i is not lead), 1)
+                r.model_copy(update={"id": f"r{n}", "body": fit.short_body(r.body, room)})
+                for n, r in enumerate(news, 1)
             ],
         )
+
+    def _row(self, said: NewsRow | None, item: NewsItem, base: texts.Ground) -> NewsRow | None:
+        """검사에 남는 소식 한 칸. 걸린 제목이나 글은 저장된 것으로 채우고,
+        그래도 비면 싣지 않는다."""
+
+        def kept(row: NewsRow) -> NewsRow:
+            done, _ = texts.checked(WeeklyContent(news=[row]), base, self._cfg)
+            empty = row.model_copy(update={"title": Sentence(), "body": []})
+            return next(iter(done.news), empty)
+
+        own = kept(_as_summarized(item))
+        row = kept(said) if said else own
+        title = row.title if row.title.text else own.title
+        body = row.body or own.body
+        if not (title.text and body):
+            return None
+        return row.model_copy(update={"title": title, "body": body})
 
     async def _page(
         self,
@@ -169,7 +249,9 @@ class WritePeriodical:
             f"[호] {periods.label(request.period)}\n"
             f"[조건 말] {prompts.condition_list(cfg)}\n"
             f"[한눈에] {cfg.weekly.highlights + cfg.ai.spares}개\n"
-            f"[길이] 한 문장 {cfg.text.sentence_chars}자까지, 낱말 {cfg.text.word_chars}자까지\n"
+            f"[길이] 한 문장 {cfg.text.sentence_chars}자까지, 낱말 {cfg.text.word_chars}자까지, "
+            f"한눈에의 본문은 합쳐 {cfg.text.highlight_chars}자까지, "
+            f"분야별 소식의 본문은 합쳐 {cfg.text.news_chars}자까지\n"
             f"[핵심 기사] {f'{lead} 로 정했다' if lead else '하나를 고른다'}\n\n"
             f"[소식]\n{prompts.item_list(request.items, cfg, request.texts)}"
         )
@@ -190,7 +272,8 @@ class WritePeriodical:
         # 검사에 그대로 남는 것을 앞으로 — 뒤의 예비 후보가 빈자리를 채운다
         kept, _ = texts.checked(WeeklyContent(highlights=found), base, cfg)
         whole = {h.id for h in kept.highlights if h.title.text and h.body}
-        return sorted(found, key=lambda h: h.id not in whole), rows, chosen
+        good = choice.spread([h for h in found if h.id in whole], items)
+        return [*good, *(h for h in found if h.id not in whole)], rows, chosen
 
     async def _lead(
         self,

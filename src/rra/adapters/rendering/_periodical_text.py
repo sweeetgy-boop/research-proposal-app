@@ -40,10 +40,12 @@ class Marked:
 
 
 def marked(sheet: PeriodicalSheet, sentences: Sequence[Sentence]) -> list[Marked]:
+    """이어지는 문장의 출처가 같으면 견본처럼 마지막 문장에 한 번만 찍는다."""
+    rows = [(s, text, mark(sheet, s.sources)) for s in sentences if (text := s.text.strip())]
+    after = [*(m for _, _, m in rows[1:]), None]
     return [
-        Marked(text, mark(sheet, s.sources), split_bold(text, s.bold))
-        for s in sentences
-        if (text := s.text.strip())
+        Marked(text, "" if m == later else m, split_bold(text, s.bold))
+        for (s, text, m), later in zip(rows, after, strict=False)
     ]
 
 

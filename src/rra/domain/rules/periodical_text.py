@@ -43,6 +43,7 @@ from rra.domain.models.periodical_diagram import (
 from rra.domain.models.periodical_settings import ConditionSpec, DiagramSpec, PeriodicalSettings
 from rra.domain.rules import edit_measures
 from rra.domain.rules import invented_claims as claims
+from rra.domain.rules import periodical_foreign as foreign
 from rra.domain.rules import periodical_layout as layout
 from rra.domain.rules.foreign_script import has_foreign_script
 from rra.domain.rules.llm_output import clean_sentence
@@ -112,7 +113,8 @@ def ground(
     items: Iterable[NewsItem], cfg: PeriodicalSettings, texts: Mapping[str, str] | None = None
 ) -> Ground:
     names = tuple(dict.fromkeys(w for w in (cfg.department, *cfg.department.split()) if w))
-    return Ground({i.id: i for i in items}, texts or {}, names, cfg.conditions)
+    read = {i: foreign.allowed(t) for i, t in (texts or {}).items()}
+    return Ground({i.id: i for i in items}, read, names, cfg.conditions)
 
 
 def _problem(code: str, slot: str, quote: str = "", **said: object) -> Problem:

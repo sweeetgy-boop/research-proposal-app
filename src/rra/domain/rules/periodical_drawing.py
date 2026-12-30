@@ -315,7 +315,8 @@ def _bars(pen: _Pen, d: Bars) -> float:
     most = max((a for a in amounts if a), default=0.0)
     texts = [_value_text(b.measure.value, b.measure.unit) for b in d.bars]
     longest = max((pen.width_of(t, 28, 700, False) for t in texts), default=0.0)
-    room = max(min(_BAR_ROOM, WIDTH - _BAR_LEFT - 14 - longest), 200.0)
+    # 브라우저가 잰 글 폭은 글꼴 표의 것보다 조금 넓다 — 여유가 없으면 1~2px 넘친다
+    room = max(min(_BAR_ROOM, WIDTH - _BAR_LEFT - 14 - 1.05 * longest), 200.0)
     y = 0.0
     for bar, amount, text in zip(d.bars, amounts, texts, strict=True):
         label = pen.lines(bar.label, _LABEL_ROOM, 25, 700)
