@@ -424,6 +424,8 @@ describe("숫자 정하기", () => {
     writing.unmount();
     open({ ...view, editable: false, shared: true } as unknown as ReportView, on);
     await screen.findByTestId("report-part");
+    await userEvent.selectOptions(screen.getByLabelText("볼 곳"), "제1장 서론");
+    expect(document.getElementById("b-t1")).toBeInTheDocument();
     await new Promise((r) => setTimeout(r, 20));
     expect(screen.queryAllByTestId("editor-link")).toHaveLength(0);
     // 서버가 잘못 실어 보내도 공유받은 사람에게는 남은 숫자의 안내를 그리지 않는다
@@ -467,6 +469,16 @@ describe("숫자 정하기", () => {
     await go("표지 제목 — 지어낸 점검 연구");
     await waitFor(() => expect(document.getElementById("b-front")).toHaveFocus());
     expect(left("b-front")).toEqual(["표지 제목에 고르지 않은 숫자가 있습니다. 직접 고쳐 주십시오. 남은 값 52건 · 고른 값 49건"]);
+  });
+  it("본문을 접어 두었어도 자리를 누르면 펴지고 그 자리로 간다", async () => {
+    open({ ...chosen("12건", { left: [] }), ...notices });
+    const list = within(await box()).getByTestId("outside-text");
+    const fold = within(await step("body")).getByRole("button", { name: "5. 본문 읽기" });
+    await userEvent.click(fold);
+    expect(fold).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(within(list).getByRole("button", { name: "1. 목적" }));
+    expect(fold).toHaveAttribute("aria-expanded", "true");
+    await waitFor(() => expect(document.getElementById("b-s1")).toHaveFocus());
   });
   it("표·제목의 안내는 갈린 숫자가 모두 정리돼도 남으면 보이고, 없거나 옛 서버면 없다. [확인했습니다]는 안내를 표의 주석으로 저장하지 않는다", async () => {
     const first = open({ ...OWN, ...notices, number_conflicts: [] });

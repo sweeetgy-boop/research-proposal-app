@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useLocation } from "react-router";
 import { mockFetch, renderWithProviders } from "@/test/utils";
-import type { Block, EditDoc } from "./api";
+import { type Block, type EditDoc, loadPictures } from "./api";
 import { EditorLink } from "./EditorLink";
 import EditorScreen from "./EditorScreen";
 import { mergedIn } from "./model";
@@ -77,6 +77,21 @@ it("단추는 자리와 이름을 싣는다", async () => {
   mockFetch({ "/healthz": { status: "ok", features: { editor: true } } });
   renderWithProviders(<EditorLink docRef="d-1" at="p8" label="고치기 — 찾는 문단">고치기</EditorLink>);
   expect(await screen.findByRole("link", { name: "고치기 — 찾는 문단" })).toHaveAttribute("href", "/editor/d-1?at=p8");
+});
+
+it("그림은 그 종류의 주소에서 받고, 모르는 종류면 설명만 보인다", async () => {
+  const figure: Block = { kind: "figure", id: "g:f1", source: "figure", caption: "추이", figure_id: "a b" };
+  const of = async (kind: string) => [...(await loadPictures(docOf([cellOf("f1", [figure])], { kind, version: 4 }))).values()];
+  expect(await of("final_report")).toEqual([{ urls: ["/v1/final-reports/r1/images/a%20b"], caption: "추이" }]);
+  expect(await of("proposal")).toEqual([{ urls: ["/v1/runs/r1/figures/a%20b/image?version=4"], caption: "추이" }]);
+  expect(await of("other")).toEqual([{ urls: [], caption: "추이" }]);
+});
+
+it("채워야 할 빈 문단은 비어 있어도 까닭을 보인다", async () => {
+  mockFetch({ "/v1/editor/r1": () => docOf([cellOf("a", [{ kind: "paragraph", id: "b0", runs: [], mark: "확인 필요" }, { kind: "paragraph", id: "b1", runs: [{ text: "글", bold: false }], mark: "[1]" }], { title: "글 칸" })]) });
+  renderWithProviders(<EditorScreen />, { route: "/editor/r1", path: "/editor/:docRef" });
+  const box = await screen.findByRole("textbox", { name: "글 칸" });
+  expect([...box.querySelectorAll("p")].map((x) => x.dataset.mark)).toEqual(["확인 필요", "[1]"]);
 });
 
 describe("합쳐진 표 칸", () => {
