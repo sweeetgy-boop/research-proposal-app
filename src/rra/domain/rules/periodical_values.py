@@ -1,6 +1,6 @@
 """자료의 수 가운데 '값'이 되는 것 (ADR 0147) — 큰 숫자와 도해에 크게 찍을 수 있는 수. 순수 함수.
 
-도면 부호("제어부(200)")·식 번호·출원번호는 수가 아니고, 연도·날짜·차례("3단계")와 단위 없는 수는
+도면 부호("제어부(200)")·식 번호·출원번호는 수가 아니고, 연도·날짜·차례("5단계")와 단위 없는 수는
 글에는 쓰되 값으로 크게 찍지 않는다.
 """
 
@@ -23,7 +23,7 @@ _MARKS = re.compile(
 _NOT_AMOUNTS = frozenset(
     "년 년도 월 일 시 분기 차 차년도 년차 호 호선 번 번째 회차 단계 등급 조 항 쪽 층 D d".split()
 )
-_WORD = re.compile(r"[A-Za-z]{4,}")  # "285 cities" — 우리말로 옮겨 글에 쓴다
+_WORD = re.compile(r"[A-Za-z]{4,}")  # "417 villages" — 우리말로 옮겨 글에 쓴다
 _ONE_OF = frozenset("개 건 곳 명 대 가지 종 회 번 사람 인".split())
 
 
@@ -46,7 +46,7 @@ def showable(m: Measure) -> bool:
 # 영문 날짜·단위는 `periodical_numbers.canonical` 이 읽는다. 뜻이 꼭 같은 것만 바꾼다
 _SHORT_MONTH = re.compile(
     r"['’‘`´](\d\d)\s?[.년]\s?(\d{1,2})(?:\s?월|(?![\d가-힣]))"
-)  # ’27.7월, ’26.9
+)  # ’33.10월, ’17.2
 _SHORT_YEAR = re.compile(r"['’‘`´](\d\d)(?:\s?년|(?=\s?[~∼～]))")
 _KANA = re.compile("[ぁ-んァ-ヶ一-龥]")
 _ERA = {"令和": 2018, "平成": 1988, "昭和": 1925}
@@ -59,7 +59,7 @@ _JP_AFTER = re.compile(rf"(?<=[\d억조만천])\s?({'|'.join(k for k, _ in _JP)}
 
 
 def in_korean(text: str) -> str:
-    """ "令和8年12月24日" → "2026년12월24일", "10万人" → "10만명", "’27.7월" → "2027년 7월"."""
+    """ "令和3年2月5日" → "2021년2월5일", "7万人" → "7만명", "’33.10월" → "2033년 10월"."""
     text = _SHORT_MONTH.sub(lambda m: f"20{m[1]}년 {int(m[2])}월", text)
     text = _SHORT_YEAR.sub(r"20\1년", text)
     if not _KANA.search(text):
@@ -67,6 +67,6 @@ def in_korean(text: str) -> str:
     out = unicodedata.normalize("NFKC", text).replace("平均", "평균 ")
     out = _ERA_YEAR.sub(lambda m: f"{_ERA[m[1]] + (1 if m[2] == '元' else int(m[2]))}{m[3]}", out)
     names = dict(_JP)
-    while (done := _JP_AFTER.sub(lambda m: names[m[1]], out)) != out:  # "10万人" 은 두 번
+    while (done := _JP_AFTER.sub(lambda m: names[m[1]], out)) != out:  # "7万人" 은 두 번
         out = done
     return out

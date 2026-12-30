@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from typing import Any
 
 from rra.adapters.llm.cover_image import a4_jpeg
 from rra.adapters.llm.errors import LLMAuthError, LLMError, LLMQuotaExceeded
@@ -54,28 +55,38 @@ class GeminiCoverPainter:
             variant=brief.variant,
             scene=brief.scene,
         )
+        paid = 0.0  # 그림을 받지 못한 요청의 비용
+
+        def lost(usage: Mapping[str, Any]) -> None:
+            nonlocal paid
+            paid += image_cost(self._cfg.price, usage).usd
+
         try:
             got, usage = await self._images.paint(
-                prompt, self._style, aspect=self._cfg.aspect, size=self._cfg.size
+                prompt, self._style, aspect=self._cfg.aspect, size=self._cfg.size, lost=lost
             )
         except ImageBudgetExhausted:
-            raise PainterFailed(NO_BUDGET) from None
+            raise PainterFailed(NO_BUDGET, paid) from None
         except (LLMAuthError, LLMQuotaExceeded):
-            raise PainterFailed(NOT_CONNECTED) from None
+            raise PainterFailed(NOT_CONNECTED, paid) from None
         except LLMError as exc:
             logger.warning("periodical.cover_failed code=%s", exc.code or "-")
-            raise PainterFailed(FAILED) from None
+            raise PainterFailed(FAILED, paid) from None
+        cost = image_cost(self._cfg.price, usage)
         try:
             data, width, height = await asyncio.to_thread(a4_jpeg, got.data)
         except ValueError:
             logger.warning("periodical.cover_unusable")
-            raise PainterFailed(UNUSABLE) from None
-        cost = image_cost(self._cfg.price, usage)
+            raise PainterFailed(UNUSABLE, paid + cost.usd) from None
         notices = [HAS_TEXT] if await self._has_text(data) else []
-        if cost.estimated:
+        if cost.estimated or paid:
             notices.append(ESTIMATED)
         return PaintedCover(
-            data=data, width=width, height=height, cost_usd=cost.usd, notices=tuple(notices)
+            data=data,
+            width=width,
+            height=height,
+            cost_usd=cost.usd + paid,
+            notices=tuple(notices),
         )
 
     async def _has_text(self, data: bytes) -> bool:

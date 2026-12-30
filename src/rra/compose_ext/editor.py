@@ -113,7 +113,6 @@ def _rewriter(parts, cfg, docs, memos):
     from rra.application.usecases.rewrite_passage import RewritePassage
     from rra.config_loader import review_policy
     from rra.domain.models.final_report_settings import CompareSettings
-    from rra.domain.rules import edit_compare
 
     fake_llm = None
     if parts.fake:
@@ -131,8 +130,6 @@ def _rewriter(parts, cfg, docs, memos):
                 batch_sentences=cfg.compare.batch_sentences,
                 max_calls_per_chapter=cfg.compare.max_calls,
             ),
-            kinds=edit_compare.KINDS,
-            look_for=edit_compare.LOOK_FOR,
         )
     return RewritePassage(
         docs,

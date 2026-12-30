@@ -53,9 +53,9 @@ def test_honest_rewrite_has_nothing_that_stays(before, after):
         ("봄과 가을에 각각 한 번씩 조사한다.", "봄과 가을에 각각 한 번씩 총 두 차례 조사한다."),
     ],
 )
-def test_a_count_of_what_is_listed_is_kept_and_always_shown(before, after):
-    """실제로 세어 맞으면 버리지 않는다. 셈은 AI 가 "같다" 고 해도 보인다."""
-    assert verdict(before, after) == "counted"
+def test_a_count_of_what_is_listed_is_kept_and_doubted(before, after):
+    """실제로 세어 맞으면 버리지 않는다. AI 가 같다고 콕 집어 답해야 지워진다."""
+    assert verdict(before, after) is None and "counted" in doubts(before, after)
 
 
 # ── 버리는 것 ─────────────────────────────────────────────

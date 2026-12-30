@@ -365,12 +365,14 @@ conditions:
   - id: trial
     label: 시험
     reach: 40
-    before: [시연, 시범, 시험 결과, 시험에서, 시험 운행, 시험운행, 실험 결과, 실험에서, 실증, 실험실, 시제품, laboratory, lab, prototype, prototypes, 'in trials', 'in tests', 'in testing', tests showed, trials showed, demonstration]
-    after: [시연, 시범, 시험에서, 시험 결과, 실험에서, 실험 결과, 실험실, 시제품, 'in trials', 'in tests', 'in the laboratory', 'in the lab', 'in a laboratory', 'in a lab', demonstration, demonstrated]
+    opening: true
+    before: [시연, 시범, 시험 결과, 시험에서, 시험 운행, 시험운행, 실험 결과, 실험에서, 실증, 실험실, 시제품, laboratory, lab, prototype, prototypes, 'in * trials', 'in * tests', 'in * testing', 'in * experiments', 'during * trials', 'during * tests', 'during * testing', 'field trials', 'field tests', 'track tests', tests showed, trials showed, demonstration]
+    after: [시연, 시범, 시험에서, 시험 결과, 실험에서, 실험 결과, 실험실, 시제품, 'in * trials', 'in * tests', 'in * testing', 'in * experiments', 'during * trials', 'during * tests', 'during * testing', 'in the laboratory', 'in the lab', 'in a laboratory', 'in a lab', demonstration, demonstrated]
     accept: [시험, 실험, 시제품]
   - id: simulated
     label: 모의 계산
     reach: 40
+    opening: true
     before: [시뮬레이션, 모의, 이론, 해석 결과, 해석에서, 계산상, 가상 환경, 수치 해석, numerical, numerically, 'virtual environment', simulation, simulations, simulated, theoretical, theoretically, 'in theory']
     after: [시뮬레이션, 모의실험, 모의시험, 이론값, 이론상, 가상 환경, simulation, simulations, 'in theory', 'in a virtual environment']
     accept: [계산, 추정, 해석]

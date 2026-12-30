@@ -10,6 +10,7 @@ import re
 from collections.abc import Iterator, Mapping, Sequence
 
 from rra.domain.models.periodical_content import (
+    BigFigure,
     Content,
     Highlight,
     LeadArticle,
@@ -86,6 +87,45 @@ def tells(s: Sentence, measure: Measure) -> bool:
     return any(same_measure(f.measure, measure) for f in facts_in(s.text))
 
 
+def note_tells(lead: LeadArticle) -> bool:
+    """핵심 기사의 큰 숫자 아래 설명이 그 수를 말하는가 — 숫자가 없으면 볼 것이 없다."""
+    measure = lead.figure.measure
+    return not measure.value or any(tells(s, measure) for s in lead.figure_note)
+
+
+# 때와 차례는 크게 찍어도 무엇의 양인지 말하지 않는다
+_NOT_BIG = re.compile(
+    r"(?:년|년도|월|일|시|분기|차|차원|단계|호선|호기|회차|번째|등급|세대|개월|년차|층)$"
+)
+_AMOUNT = re.compile(r"[\d.,]+\s?[조억만천]*")
+
+
+def _explained(lead: LeadArticle, read: Mapping[str, str]) -> LeadArticle:
+    """큰 숫자와 그 설명을 맞춘다: 그 수를 말하는 본문의 문장 → 설명이나 본문이 말하는 다른 수 →
+    둘 다 비운다. 사람이 쓴 설명은 두고 본다."""
+    if note_tells(lead) or any(s.by == "person" for s in lead.figure_note):
+        return lead
+
+    def plain(s: Sentence) -> list[Sentence]:
+        return [s.model_copy(update={"bold": []})]
+
+    measure = lead.figure.measure
+    for s in lead.body:
+        if tells(s, measure):
+            return lead.model_copy(update={"figure_note": plain(s)})
+    for s in (*lead.figure_note, *lead.body):
+        for item in s.sources:
+            known = facts_in(read.get(item, ""))
+            for f in facts_in(s.text):
+                m = f.measure
+                if not m.unit or _NOT_BIG.search(m.unit) or not _AMOUNT.fullmatch(m.value):
+                    continue
+                if any(same_measure(k.measure, m) for k in known):
+                    big = BigFigure(item=item, measure=m, word=lead.figure.word)
+                    return lead.model_copy(update={"figure": big, "figure_note": plain(s)})
+    return lead.model_copy(update={"figure": BigFigure(), "figure_note": []})
+
+
 def body_for(article: LeadArticle) -> list[Sentence]:
     """'한눈에' 첫 줄에 옮길 핵심 기사의 문장 — 큰 숫자를 말하는 문장이 먼저."""
     measure = article.figure.measure
@@ -118,17 +158,14 @@ def _loose(s: Sentence, read: Mapping[str, str]) -> Sentence:
 
 
 def settled(content: WeeklyContent, read: Mapping[str, str]) -> WeeklyContent:
-    """AI 가 막 쓴 글에서 규칙만으로 바로잡을 것: 자료에 없는 첫머리 이음말을 떼고, 설명이 빠진
-    핵심 기사의 큰 숫자에는 그 수를 말하는 본문의 문장을 쓴다."""
+    """AI 가 막 쓴 글에서 규칙만으로 바로잡을 것: 자료에 없는 첫머리 이음말을 떼고, 핵심
+    기사의 큰 숫자와 그 설명을 맞춘다. 걸린 문장을 뺀 **다음에** 부른다."""
 
     def loose(rows: Sequence[Sentence]) -> list[Sentence]:
         return [_loose(s, read) for s in rows]
 
     lead = content.lead.model_copy(update={"body": loose(content.lead.body)})
-    measure = lead.figure.measure
-    if measure.value and not lead.figure_note:
-        note = [s.model_copy(update={"bold": []}) for s in lead.body if tells(s, measure)]
-        lead = lead.model_copy(update={"figure_note": note[:1]})
+    lead = _explained(lead, read)
     return content.model_copy(
         update={
             "lead": lead,

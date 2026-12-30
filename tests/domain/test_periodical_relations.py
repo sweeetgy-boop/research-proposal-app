@@ -1,5 +1,6 @@
 """자료의 짜임을 바꾸지 않았는가 — 글은 모두 지어낸 것이다."""
 
+from rra.domain.models.periodical import Overflow
 from rra.domain.models.periodical_content import (
     BigFigure,
     Highlight,
@@ -96,3 +97,39 @@ def test_small_repairs_need_no_second_answer():
     # 자료가 이은 것은 그대로 둔다
     linked = relations.settled(page, {"n1": SOURCE + " 이에 가상공사는 역을 고친다."})
     assert linked.lead.body[0] == body[0]
+
+
+def lead_of(body, note, by="ai"):
+    def said(rows, by="ai"):
+        return [Sentence(text=t, sources=["n1"], by=by) for t in rows]
+
+    return WeeklyContent(
+        lead=LeadArticle(figure=BIG, body=said(body), figure_note=said(note, by=by))
+    )
+
+
+READ = {"n1": "총사업비 2.5조 원으로 역 14곳을 2034년까지 고칠 계획이다."}
+
+
+def test_the_note_under_the_big_number_says_that_number():
+    def shown(*args, **more):
+        lead = relations.settled(lead_of(*args, **more), READ).lead
+        return lead.figure.measure.text.replace(" ", ""), [s.text for s in lead.figure_note]
+
+    cost, sites = "총사업비는 2.5조원이다.", "고칠 역은 14곳이다."
+    assert shown([sites], [cost]) == ("2.5조원", [cost])
+    assert shown([sites, cost], [sites]) == ("2.5조원", [cost])  # 본문에 그 수를 말하는 문장
+    assert shown(["역을 고친다."], [sites]) == ("14곳", [sites])  # 설명이 말하는 다른 수
+    assert shown([sites], []) == ("14곳", [sites])
+    assert shown(["2034년까지 고칠 계획이다."], ["역을 고친다."]) == ("", [])  # 해는 아니다
+    assert shown(["역 15곳을 고친다."], []) == ("", [])  # 자료에 없는 수
+    assert shown([sites, cost], [sites], by="person") == ("2.5조원", [sites])
+
+
+def test_cutting_the_note_keeps_the_sentence_with_the_number():
+    page = lead_of(["하나."], ["총사업비는 2.5조원이다.", "역 14곳을 고친다."])
+    less = fit.lighter(page, [Overflow(slot="lead.figure", by_px=9)])
+    assert [s.text for s in less.lead.figure_note] == ["총사업비는 2.5조원이다."]
+    turned = lead_of(["하나."], ["역 14곳을 고친다.", "총사업비는 2.5조원이다."])
+    less = fit.lighter(turned, [Overflow(slot="lead.figure", by_px=9)])
+    assert [s.text for s in less.lead.figure_note] == ["총사업비는 2.5조원이다."]

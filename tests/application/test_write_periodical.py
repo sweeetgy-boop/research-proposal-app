@@ -14,6 +14,7 @@ from rra.application.ports.periodical_writer import (
 from rra.application.usecases import write_periodical as use
 from rra.domain.models.periodical import FoundItem
 from rra.domain.models.periodical_content import WeeklyContent
+from rra.domain.rules import periodical_answers as answers
 from rra.domain.rules import periodical_text as texts
 from tests.periodical_ai import CALL, CFG, MONTH, WEEK, ScriptedLLM, item, writer
 
@@ -49,7 +50,7 @@ LEAD = {
     "title": said("점검 시간이 줄었다", "n1"),
     "body": [said("점검 시간이 90분에서 30분으로 줄었다.", "n1")],
     "figure": {"fact": "n1.f2", "word": "점검"},
-    "figure_note": [said("점검에 드는 시간이다.", "n1")],
+    "figure_note": [said("30분은 점검에 드는 시간이다.", "n1")],
     "meaning": {"heading": "살펴볼 점", "sentences": [said("같은 방법을 살펴볼 만하다.", "n1")]},
     "diagrams": [
         {"kind": "bars", "title": "막대", "sources": ["n1"], "bars": [{"label": "하나뿐"}]},
@@ -250,15 +251,15 @@ async def test_topics_and_plan_survive_the_checks():
 
 
 async def test_a_total_without_its_period_is_asked_once_more():
-    text = "최근(’21~’26.9) 가상 장애는 총 300건이다. 점검에 약 40분이 들었다."
+    text = "최근(’11~’14.2) 가상 장애는 총 300건이다. 점검에 약 35분이 들었다."
     one = item(1, text, title="가상 장애 집계")
     bare = {**LEAD, "body": [said("최근 가상 장애가 300건 났다.", "n1")], "diagrams": [],
             "figure": {}, "figure_note": []}  # fmt: skip
     steps = [{"label": "살핀다"}, {"label": "고친다"}]
     flow = {"kind": "flow", "title": "점검의 차례", "sources": ["n1"], "steps": steps}
-    whole = "2021년부터 2026년 9월까지 가상 장애가 300건 났다."
+    whole = "2011년부터 2014년 2월까지 가상 장애가 300건 났다."
     full = {**bare, "body": [said(whole, "n1")], "diagrams": [flow]}
-    page = {"highlights": [highlight(1, "가상 장애를 줄인다", "점검에 약 40분이 들었다.")]}
+    page = {"highlights": [highlight(1, "가상 장애를 줄인다", "점검에 약 35분이 들었다.")]}
 
     async def run(*answers):
         llm = ScriptedLLM(*answers)
@@ -267,36 +268,36 @@ async def test_a_total_without_its_period_is_asked_once_more():
 
     got, prompts = await run(page, bare, full)
     assert got.lead.body[0].text == whole and got.lead.diagram.kind == "flow"
-    assert "집계 기간 2021년~2026년 9월" in prompts[1] and use.MISSED in prompts[2]
+    assert "집계 기간 2011년~2014년 2월" in prompts[1] and use.MISSED in prompts[2]
     assert "‘300건’" in prompts[2] and use.NO_DRAWING in prompts[2]
     # 다시 물어도 나아지지 않거나 답이 없으면 앞의 것을 쓴다
     for later in ([bare], ["엉뚱한 답", "엉뚱한 답"]):
         got, _ = await run(page, bare, *later)
         assert got.lead.body[0].text == "최근 가상 장애가 300건 났다."
     # 빠진 조건도 같은 길로 다시 묻는다
-    lost = {"highlights": [highlight(1, "가상 장애를 줄인다", "점검에 40분이 들었다.")]}
+    lost = {"highlights": [highlight(1, "가상 장애를 줄인다", "점검에 35분이 들었다.")]}
     got, prompts = await run(lost, page, full)
     assert "약" in got.highlights[0].body[0].text and "‘약’" in prompts[1]
 
 
 async def test_a_drawing_uses_the_numbers_worth_comparing():
-    text = "최근(’21~’26.9) 가상 장애 300건 중 120건(40%)은 노후화, 60건(20%)은 실수였다."
+    text = "최근(’11~’14.2) 가상 장애 250건 중 110건(44%)은 먼지, 70건(28%)은 오배선이었다."
     one = item(1, text, title="가상 장애의 원인")
     steps = [{"label": "살핀다"}, {"label": "고친다"}]
     flow = {"kind": "flow", "title": "점검의 차례", "sources": ["n1"], "steps": steps}
     rows = [
-        {"label": "노후화", "measure": {"value": "40", "unit": "%"}},
-        {"label": "실수", "measure": {"value": "20", "unit": "%"}},
+        {"label": "먼지", "measure": {"value": "44", "unit": "%"}},
+        {"label": "오배선", "measure": {"value": "28", "unit": "%"}},
     ]
     bars = {"kind": "bars", "title": "원인", "sources": ["n1"], "bars": rows}
-    bars["caption"] = "2021년부터 2026년 9월까지 센 가상 장애의 원인"
+    bars["caption"] = "2011년부터 2014년 2월까지 센 가상 장애의 원인"
     lead = {**LEAD, "body": [said("가상 장애의 원인을 살핀다.", "n1")], "figure": {}}
     lead["figure_note"] = []
     page = {"highlights": [highlight(1, "가상 장애를 줄인다", "가상 장애의 원인을 살핀다.")]}
     llm = ScriptedLLM(page, {**lead, "diagrams": [flow]}, {**lead, "diagrams": [flow, bars]})
     request = WriteRequest(WEEK, [one], texts={"n1": text})
     got = await writer(llm).write(request, spending=Spending())
-    assert "[견줄 수] n1.f6=40%, n1.f8=20%" in llm.prompts[1]
+    assert "[견줄 수] n1.f6=44%, n1.f8=28%" in llm.prompts[1]
     assert "bars 후보가 없다" in llm.prompts[2]
     assert got.lead.diagram.kind == "bars"
 
@@ -365,3 +366,45 @@ async def test_a_big_number_must_be_told_and_a_speaker_kept():
     )
     assert "무엇인지 말하지 않는다" in llm.prompts[1] and "누군가의 설명" in llm.prompts[1]
     assert "30억" in got.highlights[0].body[0].text and got.highlights[0].figure.measure.value
+
+
+async def test_the_note_under_the_big_number_is_asked_again():
+    text = "가상공사는 역 고치기에 30억 원을 쓴다. 고칠 역은 14곳이다."
+    one = item(1, text)
+    won = next(f"n1.f{n}" for n, f in enumerate(one.facts, 1) if "30억" in f.text)
+    cost, sites = "역 고치기에 30억 원을 쓴다.", "고칠 역은 14곳이다."
+    lead = {**LEAD, "title": said("낡은 역을, 고친다", "n1"), "body": [said(sites, "n1")],
+            "figure": {"fact": won}, "figure_note": [said(sites, "n1")], "meaning": {},
+            "diagrams": [{"kind": "flow", "title": "차례", "sources": ["n1"],
+                          "steps": [{"label": "역"}, {"label": "승강장"}]}]}  # fmt: skip
+    llm = ScriptedLLM({"highlights": [highlight(1, "낡은 역", sites)]}, lead,
+                      {**lead, "figure_note": [said(cost, "n1")]})  # fmt: skip
+    got = await writer(llm).write(
+        WriteRequest(WEEK, [one], texts={"n1": text}), spending=Spending()
+    )
+    assert "`figure_note` 가 이 수를 말하지 않는다" in llm.prompts[2]
+    assert [s.text for s in got.lead.figure_note] == [cost]
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "kept"),
+    [(["가"], ["나", "다"], ["가"]), (["가"], ["나"], ["가"]), (["가", "나"], ["다"], ["다"])],
+)
+async def test_the_second_answer_is_used_only_when_it_is_better(first, second, kept):
+    """적힌 것마다 흠 하나로 친다."""
+    llm = ScriptedLLM({"rows": first}, {"rows": second})
+    got = await writer(llm)._ask(llm, "", "", lambda x: x["rows"], Spending(), list)
+    assert got == kept and len(llm.prompts) == 2
+
+
+async def test_a_far_too_deep_answer_is_only_a_bad_answer():
+    deep = '{"items":' + "[" * 100_000 + "]" * 100_000 + "}"
+    nested = '{"diagrams":[' + '{"a":' * 3000 + "1" + "}" * 3000 + "]}"
+    found = [FoundItem(source="fake", lane="news", title="제목", text="점검 시간이 줄었다.")]
+    with pytest.raises(WriterFailed):
+        await writer(ScriptedLLM(deep, deep)).summarize(found, spending=Spending())
+    llm = ScriptedLLM(nested, nested)
+    with pytest.raises(WriterFailed):
+        await writer(llm)._ask(
+            llm, "", "", lambda said: answers.diagrams(said["diagrams"], {}) or None, Spending()
+        )

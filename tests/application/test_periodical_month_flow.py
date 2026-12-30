@@ -115,6 +115,21 @@ async def test_writing_again_keeps_the_part_that_failed():
     assert "쓰지 못한 묶음" in told and "앞의 글을 그대로" in told and parts.NEWS in told
 
 
+async def test_a_first_month_without_its_topic_is_kept_and_told():
+    """주간은 거의 비면 실패지만, 월간은 쓴 묶음을 버리지 않는다."""
+    writer = Partly()
+    writer.wrote = 1
+    d = T.desk(writer=writer)
+    i = await gathered(d)
+    await d.do(T.OWNER, i.id, Step("plan"))
+    i = d.get(i.id)
+    chosen = {"picks": i.plan.picks, "topic": i.plan.topics[0].id}
+    d.choose_plan(T.OWNER, i.id, base_version=i.version, **chosen)
+    job = await d.do(T.OWNER, i.id, Step("write"))
+    assert job.status == "done" and d.get(i.id).content.highlights
+    assert any("글이 없는 칸" in t and parts.STAGES in t for t in job.notices)
+
+
 async def test_a_month_too_long_for_its_pages_says_what_came_down():
     d = T.desk()
     whole = await T.ready(d, "monthly")

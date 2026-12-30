@@ -13,12 +13,12 @@ import pytest
 
 from rra.adapters.fake.periodicals import FakePeriodicalSource
 from rra.application.ports.llm_cost import CostTally
+from rra.application.ports.periodical_compare import PeriodicalComparePort
 from rra.application.ports.periodical_rewrite import PeriodicalRewritePort
 from rra.application.ports.periodical_writer import Spending
-from rra.application.ports.sentence_compare import SentenceComparePort
 from rra.application.services.periodical_compare import PeriodicalComparer
 from rra.application.services.periodical_desk import CannotFix, PeriodicalRejected, Step
-from rra.application.usecases.compare_sentences import CompareSentences
+from rra.application.usecases.compare_periodical_texts import ComparePeriodicalTexts
 from rra.application.usecases.rewrite_periodical_texts import RewritePeriodicalTexts
 from rra.domain.models.final_report_settings import CompareSettings
 from rra.domain.models.periodical_content import NewsRow, Sentence, WeeklyContent
@@ -150,7 +150,7 @@ class Voice:
 
 
 def real_compare(answer, calls=4):
-    return CompareSentences(
+    return ComparePeriodicalTexts(
         Voice(answer),
         "",
         CompareSettings(max_calls_per_chapter=calls),
@@ -418,7 +418,7 @@ async def test_a_summary_not_compared_waits_for_the_person():
 
 
 def test_the_parts_fit_their_ports():
-    assert isinstance(real_compare(dict), SentenceComparePort)
+    assert isinstance(real_compare(dict), PeriodicalComparePort)
     assert isinstance(RewritePeriodicalTexts(Voice(dict), "", 1), PeriodicalRewritePort)
 
 

@@ -221,7 +221,7 @@ class _Body:
             above = [*h.title.sources, h.figure.item]
             more = T.leads_to(self.sheet, h) if self.sheet.kind == "weekly" else ""
             text = self.said(h.body, above, more)
-            rows.append((" ".join(x for x in T.figure(h.figure) if x), h.title.text, text))
+            rows.append(("".join(T.figure(h.figure)), h.title.text, text))
         self.table(("핵심", "소식", "내용"), rows, (20, 28, 52))
 
     def lead(self, lead: LeadArticle) -> None:
@@ -231,7 +231,7 @@ class _Body:
         self.put(self.said(lead.body, lead.title.sources), self.body)
         if lead.diagram is not None:
             self.diagram(lead.diagram)
-        if value := " ".join(x for x in T.figure(lead.figure) if x):
+        if value := "".join(T.figure(lead.figure)):
             self.put(f"{value} {T.mark(self.sheet, [lead.figure.item])}".rstrip(), self.big)
         self.put(self.said(lead.figure_note), self.body)
         if lead.meaning.sentences:

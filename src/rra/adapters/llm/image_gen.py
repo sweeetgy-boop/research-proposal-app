@@ -30,7 +30,7 @@ import hashlib
 import json
 import logging
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -55,6 +55,7 @@ from rra.domain.rules import llm_status
 
 logger = logging.getLogger("rra.llm.image")
 
+Lost = Callable[[Mapping[str, Any]], None]
 ALLOWED_MIME = frozenset({"image/png", "image/jpeg", "image/webp"})
 MAX_REFERENCE_BYTES = 6 * 1024 * 1024
 MAX_PROMPT_CHARS = 6000
@@ -184,15 +185,28 @@ class GeminiImageGenerator:
         return result
 
     async def paint(
-        self, prompt: str, references: Sequence[tuple[bytes, str]], *, aspect: str, size: str
+        self,
+        prompt: str,
+        references: Sequence[tuple[bytes, str]],
+        *,
+        aspect: str,
+        size: str,
+        lost: Lost | None = None,
     ) -> tuple[ImageResult, dict[str, Any]]:
         """참고 그림(내용, 형식)을 함께 보내 한 장. 둘째 값은 응답의 usageMetadata — 비용을 셈한다.
-        같은 프롬프트로도 매번 새로 그린다."""
+        같은 프롬프트로도 매번 새로 그린다. 보냈지만 그림을 받지 못한 요청마다 `lost` 를 그
+        usageMetadata(모르면 빈 것)로 부른다 — 청구되었을 수 있다."""
         self._check(prompt, references)
         self._spend()
-        data = await self._post(self._url(), _body(prompt, references, aspect, size))
+        data = await self._post(self._url(), _body(prompt, references, aspect, size), lost)
         usage = data.get("usageMetadata") if isinstance(data, dict) else None
-        return self._extract(_without_drafts(data)), usage if isinstance(usage, dict) else {}
+        usage = usage if isinstance(usage, dict) else {}
+        try:
+            return self._extract(_without_drafts(data)), usage
+        except LLMError:
+            if lost is not None:
+                lost(usage)
+            raise
 
     def _check(self, prompt: str, images: Sequence[tuple[bytes, str]]) -> None:
         for image, mime in images:
@@ -210,11 +224,13 @@ class GeminiImageGenerator:
     def _url(self) -> str:
         return f"{self.base_url}/models/{self.model}:generateContent"
 
-    async def _post(self, url: str, body: dict[str, Any]) -> dict[str, Any]:
+    async def _post(
+        self, url: str, body: dict[str, Any], lost: Lost | None = None
+    ) -> dict[str, Any]:
         """요청 1건(재시도 포함). 끝나면 연결 상태를 기록하고, 실패면 경고 한 줄을 남긴다
         (텍스트 호출과 같은 분류·같은 줄, ADR 0055 덧붙임)."""
         try:
-            data = await self._post_with_retry(url, body)
+            data = await self._post_with_retry(url, body, lost)
         except LLMError as exc:
             logger.warning(
                 _payload.FAILURE_LOG, *_payload.failure_args(self.provider, self.stage, exc)
@@ -238,7 +254,9 @@ class GeminiImageGenerator:
         except (OSError, ValueError) as exc:
             logger.debug("figure.status_failed err=%s", type(exc).__name__)
 
-    async def _post_with_retry(self, url: str, body: dict[str, Any]) -> dict[str, Any]:
+    async def _post_with_retry(
+        self, url: str, body: dict[str, Any], lost: Lost | None = None
+    ) -> dict[str, Any]:
         last: LLMError | None = None
         for attempt in range(self.attempts):
             await self.limiter.acquire()
@@ -252,6 +270,8 @@ class GeminiImageGenerator:
                         headers={"x-goog-api-key": self._key, "content-type": "application/json"},
                     )
                 except httpx.HTTPError as exc:
+                    if lost is not None and _payload.maybe_billed(exc):
+                        lost({})
                     if isinstance(exc, httpx.TimeoutException):
                         last = LLMTimeout(f"이미지 생성 응답 시간 초과 ({type(exc).__name__})")
                     else:
@@ -262,13 +282,17 @@ class GeminiImageGenerator:
                     status = resp.status_code
                     if status == 200:
                         if len(resp.content) > MAX_RESPONSE_BYTES:
+                            if lost is not None:
+                                lost({})
                             raise LLMResponseInvalid(
                                 "이미지 응답이 상한을 넘습니다.", http_status=status
                             )
                         self.limiter.note_success()  # 429 연속 횟수는 모델마다 — 스스로 되돌린다
                         try:
                             return resp.json()
-                        except ValueError as exc:
+                        except (ValueError, RecursionError) as exc:
+                            if lost is not None:
+                                lost({})
                             raise LLMResponseInvalid(
                                 "이미지 응답이 JSON 이 아닙니다.", http_status=status
                             ) from exc
