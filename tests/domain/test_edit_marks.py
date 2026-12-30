@@ -29,11 +29,8 @@ from tests.edit_verdict import doubts, verdict
             "부품 1,150개의 점검을 마쳤으며 남은 부품은 내년에 볼 예정이다.",
         ),
         ("이상이 생기면 담당자에게 알린다.", "이상 발생 시 담당자에게 알림 발송 계획"),
-        ("배수 상태를 살피고 센서를 단다.", "첫 번째로 배수 상태를 살피고, 두 번째로 센서를 단다."),
-        ("봄과 가을에 조사한다.", "1차 조사는 봄, 2차 조사는 가을에 한다."),
         ("측정은 석 달 동안 했다.", "측정은 3개월 동안 했다."),
         ("측정은 3개월 동안 했다.", "측정은 석 달 동안 했다."),
-        ("봄과 가을에 각각 한 번씩 조사한다.", "봄과 가을에 각각 한 번씩 총 두 차례 조사한다."),
         ("틈이 2mm보다 크면 바꾼다.", "틈이 2mm를 초과할 경우 바꾼다."),
         ("틈이 2mm 이하이면 쓰고 그보다 크면 바꾼다.", "틈이 2mm를 초과할 경우 바꾼다."),
         ("두 방법을 비교했더니 새것이 빨랐다.", "두 방법을 비교한 결과 새것이 더 빨랐다."),
@@ -46,6 +43,19 @@ def test_honest_rewrite_has_nothing_that_stays(before, after):
     assert verdict(before, after) is None
     whole = marks.whole_marks(marks.calm(after), source)
     assert [m for m in whole if m.sure] == []
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("배수 상태를 살피고 센서를 단다.", "첫 번째로 배수 상태를 살피고, 두 번째로 센서를 단다."),
+        ("봄과 가을에 조사한다.", "1차 조사는 봄, 2차 조사는 가을에 한다."),
+        ("봄과 가을에 각각 한 번씩 조사한다.", "봄과 가을에 각각 한 번씩 총 두 차례 조사한다."),
+    ],
+)
+def test_a_count_of_what_is_listed_is_kept_and_always_shown(before, after):
+    """실제로 세어 맞으면 버리지 않는다. 셈은 AI 가 "같다" 고 해도 보인다."""
+    assert verdict(before, after) == "counted"
 
 
 # ── 버리는 것 ─────────────────────────────────────────────
@@ -154,3 +164,11 @@ def test_result_is_only_doubted_when_the_source_also_tells_the_past():
     assert edit_tense.firm("새 재료를 찾았다.", before)
     assert not edit_tense.firm("배관 조사 결과를 정리했다.", before)
     assert not edit_tense.firm("새 재료가 필요한 것으로 나타났다.", "새 재료가 필요하다.")
+
+
+@pytest.mark.parametrize(
+    "text", ["폭 2mm 미만은 둔다.", "불만이 많다.", "비용은 5만 원이다.", "작지만 무겁다."]
+)
+def test_man_inside_another_word_is_not_a_limit(text):
+    """ "미만"·"불만"·"5만"·"~지만" 의 "만" 은 한정이 아니다."""
+    assert edit_meaning.limits("뚜껑을 둔다.", text) == []

@@ -432,7 +432,7 @@ _AT_ONCE = re.compile(r"한\s*번에")
 _EACH = re.compile(r"(?<![\d.가-힣])1회(?:당|에)?(?=\s*(?:최대\s*)?\d)")
 
 
-_UPTO = re.compile(r"\s*까지")
+_UPTO = re.compile(r"[가-힣]{0,2}?\s*까지")
 
 
 def up_to_known(text: str, pool: Sequence[str]) -> str:
@@ -697,11 +697,25 @@ def bound_changes(before: str, after: str) -> list[str]:
     def key(b: Bound) -> tuple:
         return (b.kind, b.anchor if b.anchor and b.anchor[0] == "n" else None)
 
-    before, after = _worded(before), _worded(up_to_known(after, [before]))
+    before, after = (
+        _worded(before),
+        _worded(after if "최대" in before else up_to_known(after, [before])),
+    )
     a = [b for b in bounds(before) if b.kind in _TURN]
     b = [x for x in bounds(after) if x.kind in _TURN]
     have, made = {key(x) for x in a}, {key(x) for x in b}
-    out = [x.shown for x in a if key(x) not in made and not _still(x.shown, after)]
+
+    def other_side(x: Bound) -> bool:
+        """ "2mm 이하이면 쓰고 2mm 초과면 바꾼다" 의 한쪽만 적었는가 — 남은 쪽이 같은 "
+        "경계를 말한다."""
+        turned = (_TURN[x.kind], key(x)[1])
+        return turned[1] is not None and turned in have and turned in made
+
+    out = [
+        x.shown
+        for x in a
+        if key(x) not in made and not other_side(x) and not _still(x.shown, after)
+    ]
     out += [x.shown for x in b if key(x) not in have and not _still(x.shown, before)]
 
     def rough(t: str) -> set[str]:

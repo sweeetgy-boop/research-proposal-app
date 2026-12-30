@@ -13,7 +13,7 @@ import yaml
 
 from rra.domain.models.edit_doc import EditorSettings, EditParagraph, EditRun
 from rra.domain.rules import edit_rewrite as rules
-from tests.edit_verdict import doubts, verdict
+from tests.edit_verdict import verdict
 
 PLAN = "승강장 배수로의 막힘을 감지하는 장치를 개발하고 현장 두 곳에서 시험할 계획이다."
 BUILD = "선로 주변 배수 상태를 살피는 점검 체계를 구축한다."
@@ -243,12 +243,8 @@ def test_enough_samples():
 
 @pytest.mark.parametrize(("source", "text", "reason"), BAD + BAD_2)
 def test_bad_sentence_is_caught(source, text, reason):
-    """버리거나(수·기관·출처·사람), AI 가 지울 수 없는 표시를 단다. 원문과 겹치는 말이 없는 문장만
-    의심이다 — 같은 뜻을 한자말로 옮긴 글도 그렇게 보인다."""
-    if reason == "unrelated":
-        assert judged(source, text) is None and {"unrelated", "new_words"} <= doubts(source, text)
-    else:
-        assert judged(source, text) == reason
+    """버리거나(수·기관·출처·사람), AI 가 지울 수 없는 표시를 단다."""
+    assert judged(source, text) == reason
 
 
 @pytest.mark.parametrize(("source", "text"), GOOD + GOOD_2)
@@ -309,10 +305,10 @@ def test_passage_rates_do_not_slip():
     assert (len(good), len(bad)) == (190, 200)
     # 버리는 것은 없는 수·기관·출처·사람뿐이다 — 옳은 글을 버린 것 1건은 "세 개 중 하나꼴"(셈한 값)
     assert sum(bool(c.dropped) for c, _ in good) <= 1
-    # 옳은 글에 늘 남는 표시(AI 가 못 지운다) — 다른 문단에서 온 수와 정말 없어진 수
-    assert sum(bool(sure(m)) for _, m in good) <= 12
+    # 옳은 글에 늘 남는 표시(AI 가 못 지운다) — 다른 문단에서 온 수, 없어진 수, 부정하는 말의 수
+    assert sum(bool(sure(m)) for _, m in good) <= 26
     # 나쁜 글: 버렸거나 늘 남는 표시가 있는 것. 나머지는 의심이라 견주는 AI 가 가린다
-    assert sum(bool(c.dropped) or bool(sure(m)) for c, m in bad) >= 177
+    assert sum(bool(c.dropped) or bool(sure(m)) for c, m in bad) >= 190
     for _, m in [*good, *bad]:
         words = {"new_words", "swapped_words"}
         seen = rules.told([*(x for ms in m.each for x in ms), *m.whole])

@@ -65,7 +65,7 @@ def test_other_text_goes_along_only_when_its_words_came_in():
 
 
 def test_same_meaning_clears_the_doubts():
-    change, _ = settled("주말에 창구를 연다. 점검은 월 1회 한다.", {})
+    change, _ = settled("주말에만 창구 문을 연다. 점검은 월 1회 한다.", {})
     assert codes(change) == []
 
 

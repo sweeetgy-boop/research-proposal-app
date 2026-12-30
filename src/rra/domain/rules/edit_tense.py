@@ -113,6 +113,11 @@ def _past(text: str) -> list[Past]:
     return out
 
 
+def is_past(word: str) -> bool:
+    """지난 일로 활용한 말인가."""
+    return bool(_past(word))
+
+
 def _done(text: str) -> bool:
     """지난 일을 적은 글인가 (활용한 말로)."""
     return (
@@ -180,6 +185,11 @@ def _nearest(part: str, source: list[Clause]) -> set[str]:
     scores = [(len(mine & c.heads), c.tense) for c in source]
     best = max((n for n, _ in scores), default=0)
     return {t for n, t in scores if n == best} if best else set()
+
+
+def nearest(part: str, source: list[Clause]) -> set[str]:
+    """`_nearest` 를 편집 쪽 규칙(`edit_swaps`)에서 쓴다."""
+    return _nearest(part, source)
 
 
 def _around(sentence: str, at: int) -> str:

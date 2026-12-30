@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from dataclasses import replace
 
 import pytest
 import yaml
@@ -348,3 +349,27 @@ async def test_comparing_ai_is_asked_and_only_its_differences_are_shown(c):
     codes = [n["code"] for n in r.json()["changes"][0]["notices"]]
     assert not {"new_words", "swapped_words", "not_compared"} & set(codes)
     assert r.json()["notes"] == []
+
+
+def test_the_local_model_never_compares(tmp_path, monkeypatch):
+    """고치기는 로컬 모델이 대신하지만 견주기는 아니다 — 틀린 표시가 옳은 문장에 쏟아진다."""
+    from rra.adapters.fake.editor import FakeEditorLLM
+    from rra.application.usecases.compare_sentences import CompareSentences
+    from rra.application.usecases.rewrite_passage import RewritePassage
+    from rra.compose_ext import WorkspaceParts
+
+    real = WorkspaceParts.ask
+    monkeypatch.setattr(  # 가짜 모드에는 로컬 모델이 없다 — 있는 것처럼
+        WorkspaceParts, "ask", lambda *a, **kw: replace(real(*a, **kw), local=FakeEditorLLM())
+    )
+    seen = {}
+    for kind, at in ((CompareSentences, 0), (RewritePassage, None)):
+
+        def spy(self, *args, _real=kind.__init__, _kind=kind, _at=at, **kw):
+            seen[_kind] = args[_at] if _at is not None else kw["ask"]
+            _real(self, *args, **kw)
+
+        monkeypatch.setattr(kind, "__init__", spy)
+    editor_app(tmp_path)
+    assert seen[RewritePassage].local is not None
+    assert seen[CompareSentences].local is None
