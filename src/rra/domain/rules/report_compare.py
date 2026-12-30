@@ -29,6 +29,7 @@ KINDS: dict[str, str] = {
     "bound": "수에 붙은 조건(이상·이하 등)이 원문과 다를 수 있습니다.",
     "negation": "부정하는 말이 원문과 다를 수 있습니다.",
     "unit": "단위가 원문과 다를 수 있습니다.",
+    "cause": "원문은 함께 나타났다고만 했는데 원인이라고 적었을 수 있습니다.",
     "refer": "“이러한”·“이는” 같은 말이 원문과 다른 것을 가리킬 수 있습니다.",
     "force": "해야 하는 것·권하는 것·계획한 것·실제로 한 것이 원문과 다를 수 있습니다.",
     "advice": "원문에는 없는 제안입니다.",
@@ -37,7 +38,7 @@ KINDS: dict[str, str] = {
 LOOK_FOR: dict[str, str] = {
     "pair": "pair", "reversed": "converse", "compare": "converse", "result": "new", "far": "new",
     "scope": "part", "rule": "force", "tense": "force", "mixed": "mixed", "orphan": "refer",
-    "negation": "negation", "bound": "bound",
+    "negation": "negation", "bound": "bound", "cause": "cause",
 }  # fmt: skip
 MIN_QUOTE = 4  # 따온 구절의 글자 수(빈칸 빼고) — "점검" 같은 낱말 하나로는 견줄 수 없다
 

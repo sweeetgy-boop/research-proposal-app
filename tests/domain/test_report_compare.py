@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -166,3 +167,21 @@ def test_pointing_at_a_table_is_not_something_new():
 def test_a_paragraph_of_two_sources_names_both():
     text = rc.prompt([rc.Item("글이다.", (("src1+src2:p1", "가"), ("src2:p2", "나")))])
     assert 'from="자료 1·자료 2"' in text and 'from="자료 2"' in text and 'look="mixed"' in text
+
+
+def test_a_cause_the_source_does_not_name_is_asked_about():
+    said = "비 때문에 막힘이 늘었다."
+    [(_, item)] = rw.to_compare(
+        [replace(checked(said), evidence=(("src1:b1", "비가 왔고 막힘이 늘었다."),))]
+    )
+    assert "cause" in item.look and 'look="cause"' in rc.prompt([item])
+    [(_, item)] = rw.to_compare(
+        [replace(checked(said), evidence=(("src1:b1", "막힘은 비가 원인이다."),))]
+    )
+    assert "cause" not in item.look
+
+
+def test_what_the_ai_cleared_is_remembered():
+    c = checked(SAID, checks=((SAID, (MAYBE,)),))
+    assert rw.settle(c, SAID, []).cleared == ((SAID, (MAYBE,)),)
+    assert not rw.settle(c, SAID, [Doubt("ai_new")]).cleared

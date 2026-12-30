@@ -28,10 +28,10 @@ from rra.application.ports.clock import NewToken, Stamp
 from rra.application.ports.final_report_renderer import FinalReportRendererPort, RenderedReport
 from rra.application.ports.source_store import SourceStoreError, SourceStorePort
 from rra.application.services.project_manager import DocConflict, DocLocked, ProjectManager
-from rra.application.usecases.compose_report import ComposeReport, placeable
+from rra.application.usecases.compose_report import Again, ComposeReport, placeable
 from rra.application.usecases.plan_report import PlanReport
 from rra.application.usecases.read_sources import ReadSources
-from rra.application.usecases.report_calls import Budget, CallLimit
+from rra.application.usecases.report_calls import Budget, CallLimit, together
 from rra.domain.models.final_report import (
     Appendix,
     Chapter,
@@ -976,21 +976,31 @@ class FinalReportDesk:
         open_ids = {c.id for c in conflicts if c.chosen is None}
         left, silent = 0, 0
         lost: list[str] = []
-        for where, paragraph, ids in targets:
+
+        async def ask(where: str, paragraph: Paragraph, ids: Sequence[str]) -> Again | None:
+            if paragraph.origin == "user" or open_ids & set(ids):
+                return None
+            return await self._compose.again(
+                paragraph, where, *titles.get(where, ("", "")), objects, docs, conflicts,
+                ids, run.budget,
+            )  # fmt: skip
+
+        size = self.settings.writing.concurrency
+        answers: list[Again | None] = []
+        for n, (_, paragraph, ids) in enumerate(targets):
             if run.stopping():
                 raise asyncio.CancelledError
-            made, notes = None, ()
+            if n >= len(answers):
+                answers += await together(ask(*t) for t in targets[n : n + size])
+            got, made, notes = answers[n], None, ()
+            rest = False
             unset = [i for i in ids if i in open_ids]
             if unset:  # 고르지 않음으로 되돌린 숫자 — AI 없이 그 문장만 비운다
                 made = report_status.emptied(
                     paragraph, unset, conflicts, report_edit.all_ids(now.report)
                 )
-            elif paragraph.origin != "user":
-                got = await self._compose.again(
-                    paragraph, where, *titles.get(where, ("", "")), objects, docs, conflicts,
-                    ids, run.budget,
-                )  # fmt: skip
-                made, notes = got.paragraph, got.notes
+            elif got is not None:
+                made, notes, rest = got.paragraph, got.notes, got.left
                 silent = silent + 1 if got.why else 0
                 if got.why:  # 답이 없었을 뿐이다 — 그대로 두고 다음에 다시 쓴다
                     lost.append(got.why)
@@ -999,9 +1009,9 @@ class FinalReportDesk:
                     run.step()
                     continue
             run.step()
-            if made is None:  # 되풀이해 부르지 않는다 — 직접 고칠 자리로 남긴다
+            if made is None or rest:  # 되풀이해 부르지 않는다 — 직접 고칠 자리로 남긴다
                 left += 1
-                made = report_status.left_to_hand(paragraph, ids, conflicts)
+                made = report_status.left_to_hand(made or paragraph, ids, conflicts)
 
             def change(
                 latest: Opened,

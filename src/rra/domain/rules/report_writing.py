@@ -165,6 +165,8 @@ class Passage:
     ref: Ref
     pointer: str = ""  # 표·그림이면 본문에서 가리키는 글
     title: str = ""
+    chapter: str = ""  # 요약문의 근거일 때 — 그 문단의 장
+    quoted: tuple[str, ...] = ()  # 그 문단에서 원본 자료를 온 문장 그대로 옮긴 것
     more: tuple[Ref, ...] = ()  # 쓴 본문을 근거로 삼을 때(요약문) — 그 문단의 나머지 출처
 
 
@@ -396,11 +398,17 @@ def write_prompt(
     cfg: WritingSettings,
     only: Sequence[str] | None = None,
     summary: bool = False,
+    instead: str = "",
 ) -> str:
     """only: 숫자를 고른 뒤 그 항목의 문장만 다시 쓸 때. 빈 목록이면 항목 없이 문단 하나만.
-    summary: 한 줄에 한 문장씩 쓰는 요약문."""
+    summary: 한 줄에 한 문장씩 쓰는 요약문. instead: 이 문장 하나만 바꿔 쓴다."""
     parts = [f"[장] {_safe(one_line(chapter))}\n[절] {_safe(one_line(section))}"]
-    if only:
+    if instead:
+        parts.append(
+            "[이 문장 하나만 고른 숫자로 고쳐 쓴다 — □ 가 그 숫자의 자리다. 나머지 내용과 말은 "
+            f"그대로 두고, 문장을 더하지 않는다]\n{_safe(instead)}"
+        )
+    elif only:
         lines = _safe("\n".join(f"- {item}" for item in only))
         parts.append(f"[이 항목을 말하는 문단 하나만 쓴다]\n{lines}")
     elif only is not None:
@@ -480,6 +488,10 @@ class Checked:
     waiting: tuple[tuple[str, tuple[str, ...]], ...] = ()  # (문장, 확인할 숫자 id)
     checks: tuple[tuple[str, tuple[Doubt, ...]], ...] = ()  # (남긴 문장, 견주어 볼 까닭)
     evidence: tuple[tuple[str, str], ...] = ()  # 가리킨 조각의 (key, 글)
+    chapter: str = ""  # 요약문: 근거로 삼은 본문의 장
+    quoted: tuple[str, ...] | None = None  # 요약문: 인용할 온 문장. None 이면 sources 와 견준다
+    # 견주는 AI 가 같다고 한 의심 — 재어 볼 때 본다
+    cleared: tuple[tuple[str, tuple[Doubt, ...]], ...] = ()
 
 
 def _refs_of(cited: Iterable[Passage]) -> tuple[Ref, ...]:
@@ -573,15 +585,37 @@ def check_summary(
     for n, sentence in enumerate(made.kept):
         if report_checks.dangling(sentence) and (not n or made.dropped):
             marks[sentence] = (Doubt("dangling", sentence), *marks.get(sentence, ()))
-    return replace(made, checks=tuple((s, marks[s]) for s in made.kept if marks.get(s)))
+    ground = next((p for p in bundle.passages if p.code in answer.refs), None)
+    return replace(
+        made,
+        checks=tuple((s, marks[s]) for s in made.kept if marks.get(s)),
+        chapter=ground.chapter if ground else "",
+        quoted=ground.quoted if ground else (),
+    )
 
 
-def joined(checked: Sequence[Checked], limit: int) -> list[Checked]:
-    """한 문장씩 검사한 요약문을 문단으로 잇는다."""
-    out: list[Checked] = []
+def without_repeats(checked: Iterable[Checked], said: set[str]) -> list[Checked]:
+    """요약문의 앞 칸이나 앞 문장에 이미 있는 문장을 뺀다. said 에 남긴 문장을 더한다."""
+    out = []
     for c in checked:
+        kept = []
+        for s in c.kept:
+            if (bare := _bare(s)) not in said:
+                said.add(bare)
+                kept.append(s)
+        if kept or not c.kept:
+            marks = tuple((s, d) for s, d in c.checks if s in kept)
+            out.append(replace(c, kept=tuple(kept), checks=marks))
+    return out
+
+
+def joined(checked: Sequence[Checked], limit: int, chapters: Sequence[str] = ()) -> list[Checked]:
+    """한 문장씩 검사한 요약문을 장마다 문단 하나로 잇는다 — 장의 차례대로."""
+    order = {c: n for n, c in enumerate(chapters)}
+    out: list[Checked] = []
+    for c in sorted(checked, key=lambda c: order.get(c.chapter, -1)):
         last = out[-1] if out else None
-        if last is None or len(last.raw) + len(c.raw) > limit:
+        if last is None or last.chapter != c.chapter or len(last.raw) + len(c.raw) > limit:
             out.append(c)
             continue
         refs = {(r.source, r.block): r for r in (*last.refs, *c.refs)} if c.kept else {}
@@ -594,6 +628,9 @@ def joined(checked: Sequence[Checked], limit: int) -> list[Checked]:
             last.waiting + c.waiting,
             last.checks + c.checks,
             tuple(dict((*last.evidence, *c.evidence)).items()),
+            c.chapter,
+            None if c.quoted is None else tuple(dict.fromkeys((last.quoted or ()) + c.quoted)),
+            last.cleared + c.cleared,
         )
     return out
 
@@ -613,6 +650,8 @@ def to_compare(checked: Sequence[Checked]) -> list[tuple[int, Item]]:
             moved = bool(last) and (linked or several)
             if moved or not _whole_sentence(sentence, [t for _, t in c.evidence]):
                 look = tuple(d.code for d in doubted.get(sentence, ()) if not d.sure)
+                if report_checks.blames(sentence, [t for _, t in c.evidence]):
+                    look = (*look, "cause")
                 out.append((n, Item(sentence, c.evidence, last, look)))
             before = sentence
     return out
@@ -629,8 +668,10 @@ def settle(checked: Checked, sentence: str, answer: Sequence[Doubt], keep: bool 
             if POINTER.search(kept):  # 표·그림을 가리키는 말은 원문에 없는 것이 당연하다
                 answer = [d for d in answer if d.code != "ai_new"]
             sure = tuple(d for d in was if d.sure)
-            rest = tuple(d for d in was if not d.sure) if answer or keep else ()
-            old[kept] = (*sure, *answer, *rest)
+            rest = tuple(d for d in was if not d.sure)
+            if rest and not answer:
+                checked = replace(checked, cleared=(*checked.cleared, (kept, rest)))
+            old[kept] = (*sure, *answer, *(rest if answer or keep else ()))
     return replace(checked, checks=tuple((k, old[k]) for k in checked.kept if old.get(k)))
 
 
@@ -785,16 +826,19 @@ def to_paragraphs(
     refs = list(checked.refs)
     if checked.kept:
         marks = (cfg.quote_open, cfg.quote_close)
-        text, quoted = citation_check.mark_quotes(
-            " ".join(checked.kept), checked.sources, cfg.quote_chars, marks
-        )
+        if checked.quoted is None:
+            text, quoted = citation_check.mark_quotes(
+                " ".join(checked.kept), checked.sources, cfg.quote_chars, marks
+            )
+        else:  # 요약문은 우리 글을 줄인 것이다 — 원본 자료를 온 문장 그대로 옮긴 것만 인용이다
+            text, quoted = _whole_quotes(checked.kept, checked.quoted, marks)
         out.append(
             Paragraph(
                 id=block_name(prefix, start),
                 text=text,
                 refs=refs,
                 quote=quoted,
-                checks=_notes(text, checked.checks, marks),
+                checks=notes_of(text, checked.checks, marks),
             )
         )
     needs = list(dict.fromkeys(i for _, ids in checked.waiting for i in ids))
@@ -804,7 +848,19 @@ def to_paragraphs(
     return out
 
 
-def _notes(
+def _whole_quotes(
+    kept: Sequence[str], quoted: Collection[str], marks: tuple[str, str]
+) -> tuple[str, bool]:
+    def shown(sentence: str) -> str:
+        if _bare(sentence) not in quoted:
+            return sentence
+        body = sentence.rstrip(".!?")
+        return f"{marks[0]}{body}{marks[1]}{sentence[len(body) :]}"
+
+    return " ".join(map(shown, kept)), any(_bare(s) in quoted for s in kept)
+
+
+def notes_of(
     text: str, checks: Iterable[tuple[str, tuple[Doubt, ...]]], marks: tuple[str, str]
 ) -> list[CheckNote]:
     """견주어 볼 문장 — 따옴표를 넣은 뒤의 글자 그대로 적는다(화면이 그 문장을 찾는다)."""
@@ -860,21 +916,31 @@ def passages_of(
     return passages(spot, docs, known)
 
 
-def summary_passages(report: FinalReport, chapters: Iterable[str], limit: int) -> list[Passage]:
+def _quoted_whole(text: str) -> tuple[str, ...]:
+    """온 문장이 인용인 것 — "“…하였다”." """
+    found = (re.fullmatch(r"“([^“”]+)”[.!?]?", s) for s in _SENTENCE.split(text))
+    return tuple(_bare(m[1]) for m in found if m)
+
+
+def summary_passages(
+    report: FinalReport, chapters: Iterable[str], limit: int, skip: Collection[str] = ()
+) -> list[Passage]:
     """요약문의 근거 — 다 쓴 본문의 문단. 길면 절마다 앞 문단부터 고르게 담는다. 그 문단이 바탕으로
-    삼은 자료를 이름으로 삼는다 — 요약문에서도 자료의 구별을 잃지 않게."""
+    삼은 자료를 이름으로 삼는다 — 요약문에서도 자료의 구별을 잃지 않게. skip: 넣지 않을 절."""
     want = set(chapters)
     rows = [
-        (n, s, p)
+        (n, c.id, p)
         for c in report.chapters
         if c.id in want
-        for s, section in enumerate(c.sections)
+        for section in c.sections
+        if section.id not in skip
         for n, p in enumerate(b for b in section.blocks if isinstance(b, Paragraph) and b.text)
         if p.refs and p.origin != "source"
     ]
-    rows = [(n, i, p) for i, (n, _, p) in enumerate(rows)]
     size, kept = 0, []
-    for _n, i, p in sorted(rows, key=lambda r: r[:2]):
+    for _n, i, cid, p in sorted(
+        ((n, i, cid, p) for i, (n, cid, p) in enumerate(rows)), key=lambda r: r[:2]
+    ):
         # 표를 가리키는 표시만 지운다. 문장째 빼면 뒤 문장의 "이러한 경향" 이 받을 것이 없어진다
         text = " ".join(
             strip_pointers(t)
@@ -884,12 +950,20 @@ def summary_passages(report: FinalReport, chapters: Iterable[str], limit: int) -
         if not text or size + len(text) > limit:
             continue
         size += len(text)
-        kept.append((i, p, re.sub("[“”]", "", text)))
+        kept.append((i, cid, p, re.sub("[“”]", "", text)))
     return [
         Passage(
-            f"p{k}", join_sources(p.refs), p.id, text, (text,), p.refs[0], more=tuple(p.refs[1:])
-        )
-        for k, (_, p, text) in enumerate(sorted(kept, key=lambda r: r[0]), 1)
+            f"p{k}",
+            join_sources(p.refs),
+            p.id,
+            text,
+            (text,),
+            p.refs[0],
+            more=tuple(p.refs[1:]),
+            chapter=cid,
+            quoted=_quoted_whole(p.text),
+        )  # fmt: skip
+        for k, (_, cid, p, text) in enumerate(sorted(kept, key=lambda r: r[0]), 1)
     ]
 
 

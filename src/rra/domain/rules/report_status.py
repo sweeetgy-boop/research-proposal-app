@@ -75,10 +75,11 @@ def left_to_hand(
     needs = [*(f"number:{i}" for i in ids), HAND]
     blocks = [(r.source, r.block) for r in p.refs]
     marked = {n.text for n in p.checks}
+    mine = [c for c in conflicts if c.id in ids]
     checks = [
         CheckNote(text=s, reason=BY_HAND)
         for s in _SENTENCE.split(p.text)
-        if s not in marked and number_conflicts.involved(s, blocks, conflicts)[1]
+        if s not in marked and any(number_conflicts.involved(s, blocks, mine))
     ]
     return p.model_copy(update={"needs": needs, "checks": [*p.checks, *checks]})
 
@@ -97,9 +98,17 @@ def emptied(
     """그 숫자를 말한 문장만 비운 문단 — 남은 글과, 숫자를 고르면 채울 빈 자리."""
     blocks = [(r.source, r.block) for r in p.refs]
     mine = [c for c in conflicts if c.id in ids]
+
+    def told(before: str, s: str) -> bool:
+        found = number_conflicts.involved(s, blocks, mine)[0]
+        return any(c.id in found and number_conflicts.tells(s, before, c) for c in mine)
+
+    every = _SENTENCE.split(p.text)
     left = " ".join(
-        s for s in _SENTENCE.split(p.text) if not number_conflicts.involved(s, blocks, mine)[0]
+        s for before, s in zip(["", *every], every, strict=False) if not told(before, s)
     )
+    if left == p.text:  # 값은 있는데 그 항목을 말하는지 알 수 없다
+        return [left_to_hand(p, sorted(ids), conflicts)]
     if left.count("“") != left.count("”"):  # 인용의 한쪽만 남았다
         left = re.sub("[“”]", "", left)
     blank = {"text": "", "bold": [], "quote": False, "checks": []}

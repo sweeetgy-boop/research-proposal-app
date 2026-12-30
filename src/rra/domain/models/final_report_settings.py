@@ -278,6 +278,7 @@ class WritingSettings(_Config):
     concurrency: int = Field(default=3, ge=1, le=16)  # 장 안에서 동시에 쓰는 묶음
     max_paragraphs: int = Field(default=12, ge=1)  # 답 하나의 문단 수
     max_summary_sentences: int = Field(default=15, ge=1)  # 요약문 한 칸의 문장 수
+    swap_passages: int = Field(default=4, ge=1)  # 고른 숫자로 문장 하나를 바꿀 때 보는 조각 수
     max_paragraph_chars: int = Field(default=1500, ge=100)
     # 문장의 낱말 가운데 근거 글에 있는 비율 — 앞의 것보다 적으면 버리고(지어낸 문장), 뒤의 것보다
     # 적으면 표시한다. 쉬운 말을 한자어로 옮기면 겹치는 말이 크게 준다
@@ -297,6 +298,8 @@ class CompareSettings(_Config):
     batch_chars: int = Field(default=9000, ge=500)  # 한 번에 보내는 원문과 문장
     batch_sentences: int = Field(default=20, ge=1, le=200)
     max_calls_per_chapter: int = Field(default=12, ge=1)  # 넘으면 남은 문장은 규칙만으로 본다
+    # 요약문에서도 AI 가 같다고 한 의심을 지운다. false 면 모두 보인다(확실한 표시는 늘 남는다)
+    clears_summary_doubts: bool = True
 
 
 class FrontLabel(_Config):

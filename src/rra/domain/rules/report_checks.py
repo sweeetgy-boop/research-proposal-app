@@ -786,6 +786,18 @@ _WHOSE = re.compile(
 )
 
 
+_CAUSE = re.compile(
+    r"때문|영향(?:을|으로|이)|탓|말미암|인하여|인한|인해|덕분|원인|까닭|에\s*따(?:른|라)\s+(?!정한|나눈)"
+    r"|비롯(?:된|되|한)|야기|초래|유발"
+)
+
+
+def blames(sentence: str, allowed: Iterable[str]) -> bool:
+    """원인이라고 했는데 원문에는 원인을 말하는 말이 없다 — 함께 나타난 것일 뿐일 수 있다. 옳은
+    문장에도 흔해 표시하지 않고, 견주는 AI 에 꼭 물을 자리로만 쓴다."""
+    return bool(_CAUSE.search(sentence)) and not any(map(_CAUSE.search, allowed))
+
+
 def dangling(sentence: str) -> bool:
     """받는 말이 그 문장 안에서 풀리지 않는가 — 앞에 받을 만한 말이 두 낱말 이상 없으면."""
     m = _POINTS_BACK.search(sentence)

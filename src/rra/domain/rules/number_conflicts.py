@@ -23,7 +23,7 @@ from __future__ import annotations
 import hashlib
 import re
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
 
@@ -386,6 +386,8 @@ def find(docs: Mapping[str, SourceDoc]) -> list[NumberConflict]:
             for side, more in zip(old.sides, sides, strict=False):
                 side.refs.extend(r for r in more.refs if r not in side.refs)
             continue
+        if not group.sure and any(_covers(c, sides) for c in out):
+            continue  # 같은 값들을 같은 자리에서 다시 말할 뿐이다
         made = NumberConflict(
             id=_id(group.first, {c.id for c in out}),
             item=group.first.item[:120],
@@ -395,6 +397,12 @@ def find(docs: Mapping[str, SourceDoc]) -> list[NumberConflict]:
         seen[key] = made
         out.append(made)
     return out
+
+
+def _covers(conflict: NumberConflict, sides: Sequence[NumberSide]) -> bool:
+    """이미 알린 항목이 이 값들과 자리를 모두 담고 있는가."""
+    have = {s.value: {(r.source, r.block) for r in s.refs} for s in conflict.sides}
+    return all({(r.source, r.block) for r in s.refs} <= have.get(s.value, set()) for s in sides)
 
 
 def _groups(found: Sequence[Stated]) -> Iterable[_Group]:
@@ -556,6 +564,8 @@ def _alike(x: _Said, y: _Said) -> int:
     if a.source == b.source or x.marks != y.marks:
         return 0
     if a.near or b.near:
+        if a.unit in _COUNTS or b.unit in _COUNTS or _far_apart(a, b):
+            return 0  # 무엇을 센 것인지 이름이 없으면 단위만 같은 남이다
         return int(_fits(x, y) if a.near else _fits(y, x))
     if x.kind != y.kind:
         return 0
@@ -563,12 +573,37 @@ def _alike(x: _Said, y: _Said) -> int:
         return 0  # 이름이 같은 것은 앞에서 자리까지 보고 가렸다
     if not (_same_unit(a.unit, b.unit) or {a.unit, b.unit} <= _PLACES):
         return 0
+    if _far_apart(a, b):
+        return 0
     less, more = (x, y) if len(x.core) <= len(y.core) else (y, x)
     if not less.core:  # "높이" 뿐이면 같은 자리에서 말할 때만
         return 2 * (_share(a, b) or bool(more.core) and more.core <= less.extra)
     if less.core <= more.core:
         return 3
-    return 2 * (bool(less.core & more.core) and less.core <= more.core | more.extra)
+    if less.core & more.core and less.core <= more.core | more.extra:
+        return 2 if a.unit not in _COUNTS else 0
+    return int(_same_family(less, more))
+
+
+FAR = 10  # 같은 항목을 이만큼 달리 적는 일은 드물다 — 이름이 같을 때만 견준다
+
+
+def _far_apart(a: Stated, b: Stated) -> bool:
+    low, high = sorted((abs(a.value), abs(b.value)))
+    return high >= low * FAR
+
+
+def _same_family(x: _Said, y: _Said) -> bool:
+    """ "배수펌프" 와 "배수시설" — 앞 두 글자가 같은 합친 말이 하나씩 다르고, 다른 말도 겹칠 때."""
+    if x.at.unit in _COUNTS or not x.kind:
+        return False
+    only_x, only_y = x.core - y.core, y.core - x.core
+    if len(only_x) != 1 or len(only_y) != 1:
+        return False
+    (a,), (b,) = only_x, only_y
+    if min(len(a), len(b)) < 3 or a[:2] != b[:2]:
+        return False
+    return bool((x.core & y.core) | (x.extra & y.extra) - {a, b})
 
 
 def _fits(x: _Said, y: _Said) -> bool:
@@ -659,13 +694,27 @@ def keep_choices(new: list[NumberConflict], old: Sequence[NumberConflict]) -> li
 
 
 # ── 문장과 견주기 ──────────────────────────────────────────
-def _has(text: str, value: str) -> bool:
+def has(text: str, value: str) -> bool:
     """글에 그 값이 있는가 — 표의 "52" 를 "52건" 으로 쓴 것도."""
     want = edit_measures.measures(value)
     have = edit_measures.measures(text)
     return any(
         w.value == h.value if w.unit and h.unit else w.raw == h.raw for w in want for h in have
     )
+
+
+def tells(sentence: str, before: str, conflict: NumberConflict) -> bool:
+    """그 문장이 그 항목을 말하는가 — 값만 같은 다른 것의 수일 수 있다. 앞 문장이 대상을 말했을
+    수도 있다."""
+    words = _about(conflict.item.split(" — ", 1)[-1]) or _words(conflict.item)
+    said = _words(sentence) | _words(before)
+    return any(w in s or s in w for w in words for s in said if len(s) > 1 or w == s)
+
+
+def lost_values(conflicts: Iterable[NumberConflict], ids: Collection[str]) -> list[str]:
+    """고르지 않은 값들."""
+    mine = [c for c in conflicts if c.id in ids and c.chosen is not None]
+    return [s.value for c in mine for s in c.sides if s.value != c.chosen]
 
 
 def _near(
@@ -677,7 +726,7 @@ def _near(
         c
         for c in conflicts
         if any((r.source, r.block) in mine for s in c.sides for r in s.refs)
-        and any(_has(text, s.value) for s in c.sides)
+        and any(has(text, s.value) for s in c.sides)
     ]
 
 
@@ -703,7 +752,7 @@ def without_lost(text: str, block: tuple[str, str], conflicts: Iterable[NumberCo
     ]
     if not lost:
         return text
-    return " ".join(t for t in _SENTENCE.split(text) if not any(_has(t, v) for v in lost))
+    return " ".join(t for t in _SENTENCE.split(text) if not any(has(t, v) for v in lost))
 
 
 def blocks_of(
@@ -730,6 +779,6 @@ def involved(
             continue
         if c.chosen is None:
             waiting.append(c.id)
-        elif not _has(text, c.chosen):
+        elif not has(text, c.chosen):
             wrong.append(c.id)
     return waiting, wrong

@@ -58,6 +58,18 @@ def same_runs(text: str, known: set[str], size: int) -> list[tuple[int, int]]:
     return out
 
 
+_SENTENCE_GAP = re.compile(r"(?<=[^\d\s][.!?])\s+")
+
+
+def _by_sentence(text: str, start: int, end: int) -> Iterable[tuple[int, int]]:
+    """한 인용이 문장을 넘지 않게 나눈 자리들 — 부호가 앞 문장에서 열려 뒤 문장에서 닫히면 문장
+    하나를 고치거나 뺄 때 한쪽만 남는다."""
+    for gap in _SENTENCE_GAP.finditer(text, start, end):
+        yield start, gap.start()
+        start = gap.end()
+    yield start, end
+
+
 def mark_quotes(
     text: str, sources: Iterable[str], size: int, marks: tuple[str, str] = ("“", "”")
 ) -> tuple[str, bool]:
@@ -66,7 +78,8 @@ def mark_quotes(
     known = grams(sources, size)
     pieces: list[str] = []
     last, quoted = 0, False
-    for start, end in same_runs(clean, known, size):
+    runs = same_runs(clean, known, size)
+    for start, end in (part for run in runs for part in _by_sentence(clean, *run)):
         span = clean[start:end]
         if POINTER.search(span) or len(_flat(span)[0]) < max(8, size // 2):
             continue

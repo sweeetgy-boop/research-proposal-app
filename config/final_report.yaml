@@ -38,6 +38,7 @@ writing:
   max_calls: 400
   stop_after_silent: 2       # AI 가 이만큼 잇달아 답하지 않으면 남은 것을 기다리지 않고 멈춘다(장·문단)
   concurrency: 3
+  swap_passages: 4                   # 고른 숫자로 문장 하나를 바꿀 때 함께 보는 조각 수
   max_summary_sentences: 15          # 요약문 한 칸의 문장 수 — 문장마다 본문 문단 하나를 근거로
   max_paragraphs: 12
   max_paragraph_chars: 1500
@@ -56,6 +57,7 @@ compare:
   enabled: true
   batch_chars: 9000          # 한 번에 보내는 원문과 문장(글자)
   batch_sentences: 20        # 문장마다 답을 받는다 — 많이 주면 드문 틀린 문장을 지나친다
+  clears_summary_doubts: true  # 요약문에서도 AI 가 같다고 한 의심은 보이지 않는다
   max_calls_per_chapter: 12  # 넘으면 남은 문장은 규칙만으로 본다
 
 numbers:

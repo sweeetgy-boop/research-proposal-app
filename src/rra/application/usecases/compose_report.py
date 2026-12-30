@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -26,7 +26,7 @@ from rra.domain.models.final_report import (
 from rra.domain.models.final_report_settings import FinalReportSettings, PageSettings
 from rra.domain.models.final_report_work import Missing, NumberConflict, PlanChapter
 from rra.domain.models.source_doc import SourceDoc
-from rra.domain.rules import number_conflicts
+from rra.domain.rules import number_conflicts, report_checks, report_swap
 from rra.domain.rules import report_writing as rules
 from rra.domain.rules.llm_output import parse_object
 from rra.domain.rules.source_outline import Placed
@@ -79,6 +79,7 @@ class Again:
     paragraph: Paragraph | None = None  # 없으면 쓸 글이 없다
     why: str = ""  # AI 의 답을 받지 못한 까닭 — 다시 해 볼 만하다
     notes: tuple[Missing, ...] = ()
+    left: bool = False  # 바꾸지 못한 문장이 남았다 — 사람이 고칠 자리
 
 
 @dataclass
@@ -345,9 +346,11 @@ class ComposeReport:
         cfg, chapters = self._cfg.writing, [c.id for c in report.chapters]
         ranges = {
             "purpose": chapters[:1],
+            # 첫 장의 첫 절은 연구목적이다 — 연구내용에서 되풀이하지 않는다
             "content": chapters[:-1],
             "result": chapters[1:],
         }
+        aim = {c.sections[0].id for c in report.chapters[:1] if len(c.sections) > 1}
         found: dict[str, list[Paragraph]] = {
             key: [
                 Paragraph(
@@ -363,10 +366,13 @@ class ComposeReport:
         }
         missing: list[Missing] = []
         failed: list[str] = []
+        written: dict[str, list[rules.Checked]] = {}
+        keep = not self._cfg.compare.clears_summary_doubts
         gate = asyncio.Semaphore(cfg.concurrency)
 
         async def one(key: str, label: str, guide: str) -> None:
-            passages = rules.summary_passages(report, ranges[key], cfg.chunk_chars)
+            skip = aim if key == "content" else ()
+            passages = rules.summary_passages(report, ranges[key], cfg.chunk_chars, skip)
             where, name = f"summary.{key}", f"요약문 — {label}"
             found[key] = []
             if not passages:
@@ -381,16 +387,23 @@ class ComposeReport:
                 missing.append(Missing(kind="text", reason=reason, name=name, where=where))
                 return
             if self._compare is not None:
-                checked, notes = await self._compare(checked, where, name, budget, gate, True)
+                checked, notes = await self._compare(checked, where, name, budget, gate, keep)
                 missing.extend(notes)
+            written[key] = checked
+
+        await together(one(*part) for part in SUMMARY_PARTS)
+        said: set[str] = set()
+        for key, _, _ in SUMMARY_PARTS:
             count = 1
-            for c in rules.joined(checked, cfg.max_paragraph_chars):
+            every = written.get(key, [])
+            mine = rules.without_repeats(every, said)
+            if not any(c.kept for c in mine):  # 되풀이뿐이어도 칸을 비우지는 않는다
+                mine = every
+            for c in rules.joined(mine, cfg.max_paragraph_chars, chapters):
                 made = rules.to_paragraphs(c, f"p-summary-{key}", count, cfg)
                 count += len(made)
                 found[key] += made
-                missing.extend(rules.dropped_lines(c, where))
-
-        await together(one(*part) for part in SUMMARY_PARTS)
+                missing.extend(rules.dropped_lines(c, f"summary.{key}"))
         return ReportSummary(**found), missing, failed[0] if failed else ""
 
     # ── 숫자를 고른 뒤 ─────────────────────────────────────
@@ -406,31 +419,74 @@ class ComposeReport:
         ids: Sequence[str],
         budget: Budget,
     ) -> Again:
-        """그 문단만 다시 — 고른 값이 적힌 조각을 앞에 더하고, 고르지 않은 값이 적힌 조각은
-        뺀다(거기 딸린 집계 방법이나 견줌이 고른 값에 붙지 않게)."""
-        cfg = self._cfg.writing
-        items = [c.item for i in ids for c in conflicts if c.id == i]
+        """고른 값으로 다시 — 글이 있으면 걸린 문장만 바꾸고, 빈 자리면 문단 하나를 쓴다. 고른 값이
+        적힌 조각을 앞에 더하고, 고르지 않은 값이 적힌 조각은 뺀다(거기 딸린 집계 방법이나 견줌이
+        고른 값에 붙지 않게)."""
         won, lost = number_conflicts.blocks_of(conflicts, ids)
-        blocks = [*won, *((r.source, r.block) for r in paragraph.refs)]
-        keys = [key_of(*b) for b in dict.fromkeys(blocks) if b[0] in docs and b not in lost]
-        found = rules.passages_of(keys, docs, objects)
-        found = rules.split_long(rules.without_lost_numbers(found, conflicts), cfg.chunk_chars)
-        # 문단 하나를 쓰는 데 드는 만큼 — 고른 값이 적힌 조각이 앞에 있다
-        bundle = rules.bundles(found, cfg)[0][0] if found else rules.Bundle(())
-        if not bundle.passages:
-            return Again()
-        prompt = rules.write_prompt(chapter, section, bundle, conflicts, cfg, only=items)
-        checked, why = await self._write(prompt, bundle, conflicts, budget)
-        if checked is None:
-            return Again(why=why or "")
-        notes: list[Missing] = []
-        if checked and self._compare is not None:
+        blocks = [b for r in paragraph.refs if (b := (r.source, r.block)) not in lost]
+
+        async def ask(
+            near: Sequence[tuple[str, str]], items: Sequence[str], old: str = ""
+        ) -> tuple[list[rules.Checked] | None, str | None]:
+            cfg = self._cfg.writing
+            keys = [key_of(*b) for b in dict.fromkeys((*won, *near)) if b[0] in docs]
+            found = rules.passages_of(keys, docs, objects)
+            found = rules.split_long(rules.without_lost_numbers(found, conflicts), cfg.chunk_chars)
+            # 문단 하나를 쓰는 데 드는 만큼 — 고른 값이 적힌 조각이 앞에 있다
+            bundle = rules.bundles(found, cfg)[0][0] if found else rules.Bundle(())
+            if not bundle.passages:
+                return [], None
+            prompt = rules.write_prompt(
+                chapter, section, bundle, conflicts, cfg, only=items, instead=old
+            )
+            return await self._write(prompt, bundle, conflicts, budget)
+
+        async def compared(c: rules.Checked) -> tuple[rules.Checked, list[Missing]]:
+            if self._compare is None:
+                return c, []
             gate = asyncio.Semaphore(1)
-            checked, notes = await self._compare(checked, where, section, budget, gate)
-        for c in checked:
-            if c.kept and (made := rules.fill(paragraph, c, cfg)) is not None:
-                return Again(made, notes=tuple(notes))
-        return Again()
+            [done], notes = await self._compare([c], where, section, budget, gate)
+            return done, notes
+
+        def named(some: Collection[str]) -> list[str]:
+            return [c.item for i in some for c in conflicts if c.id == i]
+
+        if not paragraph.text.strip():
+            made, why = await ask(blocks, named(ids))
+            if made is None:
+                return Again(why=why or "")
+            for c in made:
+                if c.kept:
+                    c, notes = await compared(c)
+                    filled = rules.fill(paragraph, c, self._cfg.writing)
+                    return Again(filled, notes=tuple(notes))
+            return Again()
+
+        spots, left = report_swap.spots(paragraph, ids, conflicts)
+
+        async def one(spot: report_swap.Spot) -> tuple[rules.Checked | None, str, list[Missing]]:
+            old = report_swap.masked(spot, conflicts)
+            near = _closest(old, blocks, docs, self._cfg.writing.swap_passages)
+            made, why = await ask(near, named(spot.ids), old)
+            if made is None:
+                return None, why or "", []
+            mine = [*blocks, *won]
+            for c in made:
+                for sentence in c.kept:
+                    if report_swap.fits(spot, sentence, mine, conflicts):
+                        done, notes = await compared(report_swap.only(c, sentence))
+                        return done, "", notes
+            return None, "", []
+
+        answers = await together(one(s) for s in spots)
+        if why := next((why for _, why, _ in answers if why), ""):
+            return Again(why=why)
+        changes = {s: c for s, (c, _, _) in zip(spots, answers, strict=True) if c is not None}
+        return Again(
+            report_swap.swap(paragraph, changes, self._cfg.writing) if changes else None,
+            notes=tuple(n for _, _, notes in answers for n in notes),
+            left=left or len(changes) < len(spots),
+        )
 
 
 Docs = Mapping[str, SourceDoc]
@@ -444,6 +500,18 @@ def placeable(spots: Mapping[str, Placed], docs: Docs, page: PageSettings) -> li
         for o in p.objects
         if (source := split_key(o)[0]) in docs and rules.object_block(o, docs[source], page)
     ]
+
+
+def _closest(
+    text: str, blocks: Sequence[tuple[str, str]], docs: Docs, limit: int
+) -> list[tuple[str, str]]:
+    """그 문장의 근거에 가까운 조각들 — 요약문 문단은 본문 전체의 출처를 달고 있다."""
+
+    def near(at: tuple[str, str]) -> float:
+        block = docs[at[0]].block(at[1]) if at[0] in docs else None
+        return report_checks.share(text, [block.text]) if block is not None else 0.0
+
+    return sorted(blocks, key=near, reverse=True)[:limit]
 
 
 def _has_children(plan: PlanChapter, n: int) -> bool:
