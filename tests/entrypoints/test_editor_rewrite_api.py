@@ -23,7 +23,7 @@ from tests.entrypoints.editor_helpers import (
     para,
 )
 from tests.entrypoints.test_editor_api import make_plan
-from tests.entrypoints.test_projects_api import AUTH, client_for, guest, make_app, staff
+from tests.entrypoints.test_projects_api import AUTH, client_for, guest, staff
 from tests.entrypoints.test_shared_view_api import people, share  # noqa: F401 — 픽스처
 
 FAKE = "점검 시간이 50% 줄어든다."  # 가짜 AI 가 지어내는 문장
@@ -287,7 +287,7 @@ async def test_control_characters_in_the_request_are_removed(app, c):
 
 
 async def test_switches(tmp_path):
-    async with client_for(make_app(tmp_path / "off")) as c:
+    async with client_for(editor_app(tmp_path / "off", on=False)) as c:
         assert (await c.get("/v1/editor/ai/actions", headers=AUTH)).status_code == 404
         r = await rewrite(c, AUTH, "20260101000000-aaaaaaaa", {})
         assert r.status_code == 404

@@ -7,8 +7,8 @@ import { createRun, loginStaff, waitFiguresDone } from "./helpers";
 export const signIn = (page: Page) => loginStaff(page, "E2E-0002");
 
 /** 제안서 하나 — 시험 파일마다 한 번 만들고 같은 사번으로 이어 쓴다 */
-export async function makeRun(browser: Browser): Promise<string> {
-  const context = await browser.newContext({ locale: "ko-KR" });
+export async function makeRun(browser: Browser, baseURL?: string): Promise<string> {
+  const context = await browser.newContext({ locale: "ko-KR", ...(baseURL ? { baseURL } : {}) });
   const page = await context.newPage();
   await signIn(page);
   const runId = await createRun(page);

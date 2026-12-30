@@ -34,7 +34,7 @@ export default defineConfig({
   },
   projects: [
     ...(ONLY === "editor" ? [] : [{ name: "chromium", use: { ...devices["Desktop Chrome"] }, testIgnore: EDITOR_SPECS }]),
-    // 보면서 고치는 편집 화면(ADR 0133) — 저장소 설정에서는 꺼져 있어, 켠 설정 사본으로 띄운 서버를 따로 쓴다
+    // 보면서 고치는 편집 화면(ADR 0133) — 한글 파일까지 보려면 양식이 있어야 해, 시험용 양식을 넣은 설정 사본으로 띄운 서버를 따로 쓴다
     ...(ONLY === "main" ? [] : [{ name: "editor", use: { ...devices["Desktop Chrome"], baseURL: `http://127.0.0.1:${EDITOR_PORT}` }, testMatch: EDITOR_SPECS }]),
     // 사파리 엔진은 손으로만 돌린다: RRA_E2E_WEBKIT=1 npx playwright test --project=editor-webkit (CI 는 chromium 만 받는다)
     ...(process.env.RRA_E2E_WEBKIT
@@ -53,7 +53,7 @@ export default defineConfig({
       command: `exec node e2e/editor-server.mjs ${EDITOR_PORT}`,
       env: { RRA_FAKE_LLM: "1", RRA_FAKE_FIGURE_DELAY: "0", RRA_API_TOKEN: TOKEN, RRA_STATIC_DIR: "web/dist", RRA_BIN },
       url: `http://127.0.0.1:${EDITOR_PORT}/healthz`,
-      reuseExistingServer: false, // 남의 서버(스위치 꺼짐)를 쓰지 않게
+      reuseExistingServer: false, // 남의 서버(양식 없음)를 쓰지 않게
       gracefulShutdown: { signal: "SIGTERM" as const, timeout: 5_000 },
       timeout: 60_000,
     }]),

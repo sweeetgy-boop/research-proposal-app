@@ -1,4 +1,4 @@
-/** 편집 화면 e2e 의 서버 — 스위치를 켠 **설정 사본**으로 띄운다(저장소의 `config/editor.yaml` 은 꺼진 채다, ADR 0133).
+/** 편집 화면 e2e 의 서버 — **설정 사본**으로 띄운다: `node editor-server.mjs <포트> [off]`. off 면 편집 화면 스위치를 끈다.
  *  양식 원본은 저장소에 없으므로 모양이 비슷한 시험용 양식을 사본에만 넣는다 — 편집→저장→내려받기가 실제 채움 경로를 지난다. */
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -11,7 +11,7 @@ const config = path.join(dir, "config");
 fs.cpSync(path.join(root, "config"), config, { recursive: true });
 const file = path.join(config, "editor.yaml");
 const text = fs.readFileSync(file, "utf8");
-fs.writeFileSync(file, text.replace(/^enabled: *\S+/m, "enabled: true"));
+fs.writeFileSync(file, text.replace(/^enabled: *\S+/m, `enabled: ${process.argv[3] !== "off"}`));
 fs.copyFileSync(path.join(root, "tests/fixtures/hwpx/proposal_form_like.hwpx"), path.join(config, "templates/proposal_korail.hwpx"));
 
 const bin = path.resolve(root, process.env.RRA_BIN ?? ".venv/bin/rra");

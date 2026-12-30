@@ -1,8 +1,9 @@
-"""편집 화면(ADR 0132) 시험 도우미 — 스위치를 켠 가짜 모드 앱과 저장·읽기 손잡이."""
+"""편집 화면(ADR 0132) 시험 도우미 — 가짜 모드 앱과 저장·읽기 손잡이."""
 
 from __future__ import annotations
 
 import asyncio
+import re
 from pathlib import Path
 
 from tests.entrypoints.test_projects_api import TODAY, make_settings, new_run
@@ -21,13 +22,19 @@ PLAN_VALUES = {
 }
 
 
+def switch(path: Path, on: bool) -> None:
+    """맨 위 스위치만 — `ai.enabled` 는 그대로 둔다."""
+    text, count = re.subn(
+        r"(?m)^enabled: \w+$", f"enabled: {str(on).lower()}", path.read_text("utf-8")
+    )
+    assert count == 1
+    path.write_text(text, "utf-8")
+
+
 def editor_settings(tmp_path, *, on: bool = True, form: bool = False):
     settings = make_settings(tmp_path)
     path = settings.config_dir / "editor.yaml"
-    text = path.read_text("utf-8")
-    assert "enabled: false" in text  # 저장소의 기본값은 꺼짐
-    if on:
-        path.write_text(text.replace("enabled: false", "enabled: true"), "utf-8")
+    switch(path, on)
     if form:
         target = settings.config_dir / "templates" / "proposal_korail.hwpx"
         target.write_bytes(FORM_LIKE.read_bytes())

@@ -272,6 +272,9 @@ FREE_BODIES = {
     # {보고서 번호: 단계} — 부르는 사람의 과제에 있는 보고서만 받는다(`save_report_phases`)
     ("POST", "/v1/promo/ai/draft"): ["body.report_phases"],
     ("PUT", "/v1/refine/{doc_id}/decisions"): ["body.decisions"],
+    # 표 칸의 글 — 문서는 경로의 번호로만 찾고 주인만 연다 (ADR 0132)
+    ("PUT", "/v1/editor/{ref}/working"): ["body.cells[].blocks[].rows[].cells"],
+    ("POST", "/v1/editor/{ref}/versions"): ["body.cells[].blocks[].rows[].cells"],
 }
 # 꺼진 채 나가는 기능 — 이 파일의 앱은 켜고 본다 (ADR 0137)
 FREE_BODIES_SWITCHED_ON = {
