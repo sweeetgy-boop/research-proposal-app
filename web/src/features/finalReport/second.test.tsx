@@ -367,6 +367,36 @@ describe("숫자 정하기", () => {
     expect(within(at).getByText("다시 쓸 문단 2곳")).toBeInTheDocument();
     expect(within(at).getByRole("button", { name: "고른 숫자로 다시 쓰기" })).toBeEnabled();
   });
+  it("바뀌지 않고 남은 자리를 장·절과 문장, 고른 값과 남은 값으로 보이고, 누르면 그 문단으로 간다 — 요약문도, 빈 자리도", async () => {
+    const place = (more: object) => ({ chapter: "제 1 장 서론", section: "1.1 배경", paragraph: "p1", sentence: "막힘은 15건이다.", chosen: "12건", value: "15건", ...more });
+    const summary = "sm1";
+    const left = [place({ chapter: "요약문", section: "연구결과", paragraph: summary, sentence: "요약에서도 15건이다." }), place({}), place({ sentence: "", value: "" })];
+    open(chosen("12건", { left }));
+    const list = within(await box()).getByTestId("left-n1");
+    expect(list).toHaveTextContent("고른 숫자로 바뀌지 않은 곳 3곳");
+    expect(list).toHaveTextContent("다시 써도 바뀌지 않은 곳입니다.");
+    const rows = within(list).getAllByRole("listitem");
+    expect(rows[0]).toHaveTextContent("요약문 — 연구결과요약에서도 15건이다.고른 값 12건 · 남은 값 15건");
+    expect(rows[2]).toHaveTextContent("이 자리가 비어 있습니다.고른 값 12건");
+    expect(rows[2]).not.toHaveTextContent("남은 값");
+    await userEvent.click(within(rows[1]!).getByRole("button", { name: "제 1 장 서론 — 1.1 배경" }));
+    await waitFor(() => expect(document.getElementById("b-p1")).toHaveFocus());
+    await userEvent.click(within(rows[0]!).getByRole("button", { name: "요약문 — 연구결과" }));
+    await waitFor(() => expect(document.getElementById(`b-${summary}`)).toHaveFocus());
+  });
+  it("다시 쓰기 전이면 다시 쓰기부터 권하고, 많으면 접으며, 남은 것이 없거나 칸이 없으면 목록도 없다", async () => {
+    const left = Array.from({ length: 7 }, (_, i) => ({ chapter: "제 1 장 서론", section: "", paragraph: "p1", sentence: `문장 ${i}`, chosen: "12건", value: "15건" }));
+    const { unmount } = open({ ...chosen("12건", { left }), numbers_pending: 7 });
+    const list = within(await box()).getByTestId("left-n1");
+    expect(list).toHaveTextContent("먼저 아래 [고른 숫자로 다시 쓰기]를 눌러 주십시오.");
+    expect(within(list).getAllByRole("listitem")).toHaveLength(5);
+    await userEvent.click(within(list).getByRole("button", { name: "나머지 2곳 보기" }));
+    expect(within(list).getAllByRole("listitem")).toHaveLength(7);
+    unmount();
+    open(chosen("12건", { applied: true, left: [] }));
+    expect(await box()).toHaveTextContent("본문에 들어갔습니다.");
+    expect(screen.queryByTestId("left-n1")).toBeNull();
+  });
   it("쓰는 동안에는 고를 수 없지만 원문은 볼 수 있고 Esc 로 닫는다", async () => {
     open(OWN, { ...WRITING, [`${AT}/sources/src1/blocks/b0003`]: PIECE });
     const checks = await step("checks");

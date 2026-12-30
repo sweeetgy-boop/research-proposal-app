@@ -38,7 +38,17 @@ export type SourceEntry = Omit<Seen<"SourceEntry">, "sha"> & { used?: { paragrap
 export type Unit = Omit<Seen<"SourceUnit">, "blocks"> & { objects: string[] };
 export type Missing = Seen<"Missing">;
 export type FoundValue = Seen<"FoundValue"> & { note: string };
-export type Conflict = Omit<Seen<"NumberConflict">, "sides" | "unit"> & { applied: boolean; sides: (Seen<"NumberSide"> & { note: string })[] };
+/** 고른 숫자로 바뀌지 않고 남은 자리. `sentence` 가 비면 채우지 못한 문단이다 */
+export interface LeftPlace {
+  chapter: string;
+  section: string;
+  paragraph: string;
+  sentence: string;
+  chosen: string | null;
+  value: string;
+}
+/** `left` 는 서버가 주지 않을 수 있다(없으면 남은 자리가 없다고 본다) */
+export type Conflict = Omit<Seen<"NumberConflict">, "sides" | "unit"> & { applied: boolean; left?: LeftPlace[]; sides: (Seen<"NumberSide"> & { note: string })[] };
 export type Job = Seen<"ReportJob"> & { progress: { done: number; total: number; percent: number } };
 export type NewReport = Schemas["FinalReportNewIn"];
 

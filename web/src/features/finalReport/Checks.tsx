@@ -33,8 +33,45 @@ function Box({ title, note, children, id }: { title: string; note?: string; id: 
 
 const LINK = "inline-block min-h-8 break-words py-1 text-left text-xs text-primary-soft-foreground underline underline-offset-2";
 
+const FEW = 5;
+/** 고른 숫자로 바뀌지 않고 남은 자리 — 어느 장·절의 어느 문장인지. 자리를 누르면 그 문단으로 간다 */
+function LeftPlaces({ c, view, onPlace }: { c: Conflict } & Pick<Props, "view" | "onPlace">) {
+  const [all, setAll] = React.useState(false);
+  const left = c.left ?? [];
+  if (left.length === 0) return null;
+  const title = `left-${c.id}`;
+  return (
+    <div className="space-y-1 rounded-md border border-warning/60 px-3 py-2 text-sm" data-testid={title}>
+      <p id={title} className="font-medium">
+        {c.chosen === null ? "전에 고른 숫자가 남은 곳" : "고른 숫자로 바뀌지 않은 곳"} {left.length}곳
+      </p>
+      <p className="text-xs text-muted-foreground">
+        {view.numbers_pending > 0 ? "먼저 아래 [고른 숫자로 다시 쓰기]를 눌러 주십시오." : "다시 써도 바뀌지 않은 곳입니다. 그 문단에서 확인해 주십시오."}
+      </p>
+      <ul aria-labelledby={title} className="divide-y">
+        {(all ? left : left.slice(0, FEW)).map((x, i) => (
+          <li key={i} className="space-y-0.5 py-2">
+            <button type="button" className="min-h-8 break-words text-left text-xs underline underline-offset-2" onClick={() => onPlace(x.paragraph)}>
+              <UntrustedText text={[x.chapter, x.section].filter(Boolean).join(" — ") || "그 문단으로"} />
+            </button>
+            {x.sentence.trim() ? <UntrustedText as="p" className="break-words" text={x.sentence} /> : <p className="text-muted-foreground">이 자리가 비어 있습니다.</p>}
+            {(x.chosen || x.value) && (
+              <UntrustedText as="p" className="break-words text-xs text-muted-foreground" text={[x.chosen && `고른 값 ${x.chosen}`, x.value && `남은 값 ${x.value}`].filter(Boolean).join(" · ")} />
+            )}
+          </li>
+        ))}
+      </ul>
+      {!all && left.length > FEW && (
+        <Button variant="ghost" size="sm" onClick={() => setAll(true)}>
+          나머지 {left.length - FEW}곳 보기
+        </Button>
+      )}
+    </div>
+  );
+}
+
 /** 화살표로 옮기는 동안에는 저장하지 않는다 — [이 숫자로]나 Enter 로 정한다 */
-function ConflictRow({ c, view, locked, onSource }: { c: Conflict } & Props) {
+function ConflictRow({ c, view, locked, onSource, onPlace }: { c: Conflict } & Props) {
   const choose = useChooseNumber(view.doc_id);
   const [marked, setMarked] = React.useState<string | null>(null);
   const chosen = marked ?? c.chosen;
@@ -98,6 +135,7 @@ function ConflictRow({ c, view, locked, onSource }: { c: Conflict } & Props) {
           )}
         </div>
       </fieldset>
+      <LeftPlaces c={c} view={view} onPlace={onPlace} />
       <ProblemBanner error={choose.error} />
     </li>
   );
