@@ -252,6 +252,108 @@ async def test_a_number_chosen_after_the_text_was_moved_is_still_told(c, how):
     assert set(left) <= {p["paragraph"] for p in item["left"]} and item["applied"] is False
 
 
+@pytest.mark.parametrize("chosen_first", [True, False])
+@pytest.mark.parametrize("how", ["moved", "merged", "glued", "pasted_later"])
+async def test_a_short_sentence_with_a_number_is_told_wherever_it_goes(c, how, chosen_first):
+    """ "모두 52건이다." — 출처도 항목의 말도 없는 문장을 옮겨도 남은 숫자를 말한다. 원래 문단까지
+    고쳐도 카드·본문 표시·한글 파일 알림이 같은 것을 말하고, 확인하면 함께 사라진다."""
+    h = await staff(c)
+    doc_id = await ready(c, h)
+    base = f"/v1/final-reports/{doc_id}"
+    await finish(c, h, doc_id)
+    one = next(n for n in (await view(c, h, doc_id))["number_conflicts"] if n["sure"])
+    first, other = (s["value"] for s in one["sides"][:2])
+
+    async def choose(value: str) -> dict:
+        body = {"base_version": (await view(c, h, doc_id))["version"], "value": value}
+        r = await c.put(f"{base}/numbers/{one['id']}", json=body, headers=h)
+        assert r.status_code == 200, r.text
+        await finish(c, h, doc_id, "numbers")
+        return await view(c, h, doc_id)
+
+    async def send(cells: dict) -> None:
+        r = await post(c, h, doc_id, body(await opened(c, h, doc_id), cells))
+        assert r.status_code == 200, r.text
+
+    def item(v: dict) -> dict:
+        return next(n for n in v["number_conflicts"] if n["id"] == one["id"])
+
+    now = await choose(first)
+    old = next(b for b in blocks(now) if b["kind"] == "paragraph" and first in b["text"])
+    doc = await opened(c, h, doc_id)
+    here = next(x for x in doc["cells"] if old["id"] in x["places"])
+    there = next(
+        x for x in reversed(doc["cells"])
+        if re.match(r"s\d", x["key"]) and x["places"]
+        and x["key"].split(".")[0] != here["key"].split(".")[0]
+    )  # fmt: skip
+    at, target = here["places"][old["id"]], there["blocks"][0]
+    short = f"모두 {first}이다."
+
+    def original(text: str) -> dict:
+        return {here["key"]: [para(text, at) if b["id"] == at else b for b in here["blocks"]]}
+
+    said = "".join(r["text"] for r in next(b for b in here["blocks"] if b["id"] == at)["runs"])
+    host = "".join(r["text"] for r in target["runs"])
+    await send(original(f"{said} {short}"))
+    if chosen_first:
+        await choose(other)
+    end = {
+        "moved": [*there["blocks"], para(short, "n:1")],
+        "pasted_later": [*there["blocks"], para(short, "n:1")],
+        "merged": [para(f"{host} {short}", target["id"]), *there["blocks"][1:]],
+        "glued": [para(f"{host}{short}", target["id"]), *there["blocks"][1:]],
+    }[how]
+    if how == "pasted_later":
+        await send(original(said))
+        await send({there["key"]: end})
+    else:
+        await send(original(said) | {there["key"]: end})
+    if not chosen_first:
+        await choose(other)
+    await send(original(said.replace(first, other)))  # 원래 문단까지 고친다
+
+    now = await view(c, h, doc_id)
+    marked = [
+        (b["id"], n) for b in blocks(now) if b["kind"] == "paragraph" for n in b["checks"]
+        if "숫자" in n["reason"] and first in n["text"]
+    ]  # fmt: skip
+    [(where, check)] = marked
+    assert short in check["text"]
+    [left] = item(now)["left"]
+    assert (left["paragraph"], left["sentence"], left["value"]) == (where, check["text"], first)
+    assert item(now)["applied"] is False
+    assert any(
+        "고르지 않은 숫자를 쓴 것으로 보이는 문장이 1곳" in m["reason"] for m in now["missing"]
+    )
+    assert short in next(b["text"] for b in blocks(now) if b["id"] == where)  # 글은 그대로다
+
+    for b in blocks(now):  # [확인했습니다]
+        if b["id"] == where:
+            b["checks"] = [n for n in b["checks"] if n != check]
+    r = await c.put(
+        base, json={"base_version": now["version"], "content": now["report"]}, headers=h
+    )
+    assert r.status_code == 200, r.text
+    now = await view(c, h, doc_id)
+    assert item(now)["left"] == [] and item(now)["applied"] is True
+
+    for b in blocks(now):  # 지운 뒤 확인하기 앞의 판으로 되돌리면 다시 말한다
+        if b["id"] == where:
+            b["text"] = "봄에는 나무를 심었다."
+    r = await c.put(
+        base, json={"base_version": now["version"], "content": now["report"]}, headers=h
+    )
+    assert r.status_code == 200, r.text
+    r = await c.post(
+        f"{base}/restore",
+        json={"base_version": now["version"] + 1, "version": now["version"] - 1},
+        headers=h,
+    )
+    assert r.status_code == 200, r.text
+    assert [x["paragraph"] for x in item(await view(c, h, doc_id))["left"]] == [where]
+
+
 async def test_a_deleted_paragraph_put_back_finds_its_source_or_says_so(c):
     """지운 채 저장한 뒤 다시 붙인 글 — 화면이 저장할 때와 같은 앞 판을 본다."""
     h = await staff(c)

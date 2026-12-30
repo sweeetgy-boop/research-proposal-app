@@ -174,6 +174,9 @@ class ReportWork(_Model):
     # 문단 id → 문장의 지문(`rules/number_marks`). 글은 적지 않는다
     dismissed: dict[str, list[str]] = Field(default_factory=dict)  # 사람이 지운 숫자 표시
     others: dict[str, list[str]] = Field(default_factory=dict)  # 다른 대상의 수라고 가린 문장
+    # 옮겨 온 문장이 말하는 숫자 항목 — 출처나 항목의 말이 없어도 있던 자리에서 알던 것이다.
+    # 번호가 빈 줄은 지운 문장이다(나중에 다시 붙일 수 있다)
+    moved: dict[str, list[str]] = Field(default_factory=dict)
 
 
 class ReportJob(_Model):

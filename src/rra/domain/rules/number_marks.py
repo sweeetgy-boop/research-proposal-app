@@ -4,6 +4,8 @@
 표시를 붙이지 않는 까닭은 둘뿐이고, 둘 다 문장의 지문으로 따로 적어 둔다(`ReportWork`):
 - `dismissed` 사람이 편집에서 그 표시를 지웠다. 그 자리를 앱이 다시 쓰거나 앞 판으로 되돌리거나 다른
   숫자를 고르면 잊고 다시 본다.
+- `moved` 는 거꾸로, 글자만 보아서는 모르는 표시를 붙인다. "모두 52건이다." 처럼 짧은 문장을 다른
+  문단으로 옮기면 출처도 항목의 말도 없어진다. 있던 자리에서 그 항목의 수였다는 것을 적어 둔다.
 - `others` 값만 같고 다른 대상의 수라고 AI 가 가렸다. 글이나 앞 문장이 바뀌면 잊는다.
 """
 
@@ -22,11 +24,15 @@ from rra.domain.rules import (
     report_edit,
     report_layout,
 )
-from rra.domain.rules.report_notices import NUMBER_DERIVED, NUMBER_LEFT, NUMBER_OPEN
+from rra.domain.rules.report_notices import NUMBER_DERIVED, NUMBER_LEFT, NUMBER_MOVED, NUMBER_OPEN
+from rra.domain.rules.source_outline import tight
 
+GONE = ""  # `ReportWork.moved` — 지운 문장의 자리
+MAX_GONE = 200
 HAND = "hand"  # `Paragraph.needs` — 고른 숫자로도 채우지 못했다. 다시 부르지 않고 사람에게 맡긴다
 BY_HAND = "고른 숫자로 다시 쓰지 못했습니다. 이 문장을 직접 고쳐 주십시오."
-OURS = (NUMBER_LEFT, NUMBER_OPEN, NUMBER_DERIVED)
+OURS = (NUMBER_LEFT, NUMBER_MOVED, NUMBER_OPEN, NUMBER_DERIVED)
+LEFT = (NUMBER_LEFT, NUMBER_MOVED, NUMBER_DERIVED)  # 고른 뒤에 남은 것
 _KNOWN_DOUBTS = tuple(report_checks.DOUBTS[k] for k in ("unsure_number", "hidden_number"))
 
 
@@ -55,6 +61,11 @@ def other(before: str, sentence: str, number: str) -> str:
     return _sign("other", before, sentence, number)
 
 
+def carried(sentence: str, number: str) -> str:
+    """그 항목의 수를 말하던 문장의 지문 — 띄어쓰기는 보지 않는다."""
+    return _sign("moved", tight(sentence), number)
+
+
 @dataclass(frozen=True)
 class Hit:
     before: str
@@ -69,7 +80,10 @@ def _blocks(p: Paragraph) -> set[tuple[str, str]]:
 
 
 def hits(
-    p: Paragraph, conflicts: Sequence[NumberConflict], others: Collection[str] = ()
+    p: Paragraph,
+    conflicts: Sequence[NumberConflict],
+    others: Collection[str] = (),
+    moved: Collection[str] = (),
 ) -> Iterator[Hit]:
     """고른 항목마다 — 고르지 않은 값이 남은 문장과, 그 값으로 셈한 수가 남은 문장."""
     chosen = [c for c in conflicts if c.chosen is not None]
@@ -77,14 +91,20 @@ def hits(
     if not chosen:
         return
     blocks, rows = _blocks(p), pairs(p.text)
+    kept = {n.text for n in p.checks if n.reason == NUMBER_LEFT}  # 표시가 붙은 채 옮겨 왔다
     about: set[str] = set()  # 이 문단이 말하는 항목
     for before, s in rows:
         for c in number_conflicts.mentioned(s, chosen):
             if other(before, s, c.id) in others:
                 continue
-            for value in number_conflicts.left_values(s, before, blocks, c):
+            here = list(number_conflicts.left_values(s, before, blocks, c))
+            for value in here:
                 about.add(c.id)
                 yield Hit(before, s, c.id, value, NUMBER_LEFT)
+            if not here and carried(s, c.id) in moved:
+                why = NUMBER_LEFT if s in kept else NUMBER_MOVED
+                for value in number_conflicts.left_values(s, before, blocks, c, known=True):
+                    yield Hit(before, s, c.id, value, why)
             if number_conflicts.has(s, c.chosen or "") and number_conflicts.tells(s, before, c):
                 about.add(c.id)
     for c in chosen:
@@ -98,14 +118,14 @@ def hits(
 
 
 def _opened(
-    p: Paragraph, conflicts: Sequence[NumberConflict]
+    p: Paragraph, conflicts: Sequence[NumberConflict], moved: Collection[str]
 ) -> Iterator[tuple[str, NumberConflict]]:
     """아직 고르지 않은 항목의 숫자를 쓴 문장."""
     blocks = _blocks(p)
     here = number_conflicts.mentioned(p.text, conflicts) if conflicts else []
     for before, s in pairs(p.text) if here else ():
         for c in number_conflicts.mentioned(s, here):
-            if number_conflicts.uses(s, before, blocks, c):
+            if carried(s, c.id) in moved or number_conflicts.uses(s, before, blocks, c):
                 yield s, c
 
 
@@ -142,6 +162,58 @@ def _erased(before: FinalReport, report: FinalReport) -> dict[str, set[str]]:
     return out
 
 
+def _moves(
+    before: FinalReport, report: FinalReport, was: ReportWork, conflicts: Sequence[NumberConflict]
+) -> tuple[dict[str, set[str]], dict[str, set[str]], list[str]]:
+    """사람이 옮긴 문장 — (문단 id → 그 문단에 새로 온, 어느 항목의 수를 말하던 문장의 지문, 문단
+    id → 옮기기 전에 사람이 이미 확인한 표시, 아직 다시 나타나지 않은 지운 문장의 지문).
+    문장이 통째로 같을 때만 잇는다. 마침표 뒤를 띄지 않고 붙인 것도 본다."""
+    old = {p.id: p for _, p in report_layout.paragraphs(before)}
+    now = {p.id: p for _, p in report_layout.paragraphs(report)}
+    changed = [i for i in {*old, *now} if (old[i].text if i in old else None)
+               != (now[i].text if i in now else None)]  # fmt: skip
+    gone = list(was.moved.get(GONE, ()))
+    if not changed or not conflicts:
+        return {}, {}, gone
+    said: dict[tuple[str, str], bool] = {}  # (띄어쓰기 없는 문장, 항목) → 사람이 확인했는가
+    left: list[str] = []
+    fresh = "\x1f".join(tight(now[i].text) for i in changed if i in now)
+    for i, p in old.items():
+        still = tight(now[i].text) if i in now else ""
+        rows = [(b, s) for b, s in pairs(p.text) if (t := tight(s)) not in still or t in fresh]
+        here = number_conflicts.mentioned(p.text, conflicts) if rows else []
+        if not here:
+            continue
+        blocks, apart = _blocks(p), was.others.get(i, ())
+        known, seen = was.moved.get(i, ()), was.dismissed.get(i, ())
+        for b, s in rows:
+            for c in number_conflicts.mentioned(s, here):
+                if other(b, s, c.id) in apart:
+                    continue
+                if carried(s, c.id) in known or number_conflicts.says(s, b, blocks, c):
+                    key = tight(s), c.id
+                    said[key] = said.get(key, True) and looked(s, c) in seen
+                    if key[0] not in still:
+                        left.append(carried(s, c.id))
+    came: dict[str, set[str]] = {}
+    checked: dict[str, set[str]] = {}
+    for i in changed:
+        here = number_conflicts.mentioned(now[i].text, conflicts) if i in now else []
+        had = {tight(s) for _, s in pairs(old[i].text)} if i in old and here else set()
+        for _, s in pairs(now[i].text) if here else ():
+            if (flat := tight(s)) in had:
+                continue
+            for c in number_conflicts.mentioned(s, here):
+                found = [k for k in said if k[1] == c.id and k[0] in flat]
+                if found or carried(s, c.id) in gone:
+                    came.setdefault(i, set()).add(carried(s, c.id))
+                    if found and all(said[k] for k in found):
+                        checked.setdefault(i, set()).add(looked(s, c))
+    placed = {x for found in came.values() for x in found}
+    waiting = [x for x in dict.fromkeys([*gone, *left]) if x not in placed]
+    return came, checked, waiting[-MAX_GONE:]
+
+
 def mark(
     before: FinalReport,
     report: FinalReport,
@@ -160,34 +232,45 @@ def mark(
     old = {p.id: p for _, p in report_layout.paragraphs(before)}
     written = _written(report, fresh) if fresh else set()
     erased = _erased(before, report) if edited else {}
+    came, checked, gone_now = _moves(before, report, was, conflicts) if edited else ({}, {}, None)
+    moved = {GONE: gone_now if gone_now is not None else work.moved.get(GONE, [])}
+    moved = {k: v for k, v in moved.items() if v}
     dismissed: dict[str, list[str]] = {}
     others: dict[str, list[str]] = {}
     changed = {}
     for _, p in report_layout.paragraphs(report):
         gone = [] if p.id in written else work.dismissed.get(p.id, [])
         apart = work.others.get(p.id, [])
+        known = {*work.moved.get(p.id, ()), *came.get(p.id, ())} if p.id not in written else set()
+        gone = [*gone, *checked.get(p.id, ())]
         if (
             same
             and p.id not in written
             and old.get(p.id) == p
             and was.dismissed.get(p.id, []) == gone
             and was.others.get(p.id, []) == apart
+            and set(was.moved.get(p.id, ())) == known
         ):  # 지난 저장에서 본 그대로다
             _keep(dismissed, p.id, gone)
             _keep(others, p.id, apart)
+            _keep(moved, p.id, known)
             continue
+        if known:
+            known &= {carried(s, c.id) for _, s in pairs(p.text) for c in conflicts}
         made, kept = _marked(
-            p, conflicts, waiting, () if p.id in written else new, apart, gone, erased.get(p.id, ())
-        )
+            p, conflicts, waiting, () if p.id in written else new, apart, gone,
+            erased.get(p.id, ()), known,
+        )  # fmt: skip
         _keep(dismissed, p.id, kept)
+        _keep(moved, p.id, known)
         alive = {other(b, s, c.id) for b, s in pairs(p.text) for c in conflicts} if apart else set()
         _keep(others, p.id, [k for k in apart if k in alive])
         if made.checks != p.checks:
             changed[p.id] = made
     if changed:
         report = report_edit.replace_paragraphs(report, changed)
-    if dismissed != work.dismissed or others != work.others:
-        work = work.model_copy(update={"dismissed": dismissed, "others": others})
+    if (dismissed, others, moved) != (work.dismissed, work.others, work.moved):
+        work = work.model_copy(update={"dismissed": dismissed, "others": others, "moved": moved})
     return report, work
 
 
@@ -204,6 +287,7 @@ def _marked(
     others: Collection[str],
     dismissed: Collection[str],
     erased: Collection[str],
+    moved: Collection[str] = (),
 ) -> tuple[Paragraph, set[str]]:
     """(표시를 맞춘 문단, 아직 뜻이 있는 지운 기록)."""
     by_id = {c.id: c for c in conflicts}
@@ -221,10 +305,10 @@ def _marked(
         elif sentence not in told:
             found.setdefault((sentence, reason))
 
-    for h in hits(p, conflicts, others):
+    for h in hits(p, conflicts, others, moved):
         see(h.sentence, h.reason, by_id[h.number])
     look = waiting if any(r == NUMBER_OPEN for _, r in noted) or dismissed or erased else new
-    for s, c in _opened(p, look):
+    for s, c in _opened(p, look, moved):
         if s in doubted:
             continue
         if (
@@ -261,11 +345,11 @@ def left_places(report: FinalReport, work: ReportWork) -> dict[str, list[LeftPla
             for i in by_hand:
                 out.setdefault(i, []).append(LeftPlace(where, p.id, "", ""))
             continue
-        noted = {n.text for n in p.checks if n.reason in (NUMBER_LEFT, NUMBER_DERIVED, BY_HAND)}
+        noted = {n.text for n in p.checks if n.reason in (*LEFT, BY_HAND)}
         if not noted:
             continue
         mine: dict[tuple[str, str], list[str]] = {}
-        for h in hits(p, conflicts, work.others.get(p.id, ())):
+        for h in hits(p, conflicts, work.others.get(p.id, ()), work.moved.get(p.id, ())):
             if h.sentence in noted:
                 mine.setdefault((h.sentence, h.number), []).append(h.value)
         for n in p.checks:

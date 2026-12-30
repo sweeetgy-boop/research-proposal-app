@@ -329,6 +329,7 @@ class FinalReportDesk:
                     "wrote": old.work.wrote,
                     "dismissed": {},  # 되돌린 글은 다시 본다
                     "others": old.work.others,
+                    "moved": old.work.moved,
                     "outline_draft": None,  # 되돌린 판의 확정한 목차가 보이게
                     "missing": [m for m in old.work.missing if not m.source or m.source in have],
                 }
