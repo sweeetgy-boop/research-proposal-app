@@ -264,7 +264,7 @@ class _Old:
             was, home = found
             if was.id != new.id:  # 편집 화면은 되돌아온 문단에 새 번호를 준다
                 new = new.model_copy(update={"checks": was.checks})
-            return kept(new, was, Came(), moved=home != here)
+            return kept(new, was, Came(checks=self.moves.to(new.id).checks), moved=home != here)
         _long(new.text)
         return kept(new, None, self.moves.to(new.id))
 

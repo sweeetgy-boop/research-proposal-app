@@ -6,7 +6,7 @@ import pytest
 
 from rra.composition import load_settings
 from rra.config_loader import feature_config
-from rra.domain.models.final_report import CheckNote, FinalReport, Paragraph
+from rra.domain.models.final_report import CheckNote, FinalReport, Paragraph, Ref
 from rra.domain.models.final_report_settings import FinalReportSettings
 from rra.domain.models.final_report_work import PlanChapter, PlanSection, ReportPlan
 from rra.domain.rules import report_edit, report_moves
@@ -272,10 +272,15 @@ def test_a_common_phrase_does_not_bring_a_source(said):
     checks = [{"text": said, "reason": "x"}]
     blocks[0] |= {"text": said, "quote": False, "bold": [], "checks": checks}
     now = FinalReport.model_validate(data)
-    for text in (said, f"새로 쓴 말이다. {said}", f"{said} 두 가지를 새로 썼다."):
+    whole = said.endswith(".")
+    for text, same in (
+        (said, True), (f"새로 쓴 말이다. {said}", True), (f"{said} 두 가지를 새로 썼다.", whole),
+    ):  # fmt: skip
         blocks[0] = {"kind": "paragraph", "id": "n1", "text": text}
         made = first(report_edit.guard(now, data, CFG))[0]
-        assert (made.refs, made.checks) == ([], [])
+        assert made.refs == []
+        # 견주어 볼 표시는 문장이 통째로 같으면 따라간다 — 경고는 없어지는 쪽이 나쁘다
+        assert [c.text for c in made.checks] == ([said] if same else [])
 
 
 def test_a_long_part_of_a_sentence_is_not_the_sentence():
@@ -558,14 +563,78 @@ def test_a_bare_number_is_not_told():
     assert moves.lost([para("n1", "1.")]) == []
 
 
-def test_a_check_follows_only_with_its_own_sentence():
-    """옮긴 문장 뒤에 떨어져 있는 흔한 문장은 옮겨 온 것인지 알 수 없다."""
+def test_a_check_follows_its_sentence_even_when_it_is_short():
+    """옮긴 문장 뒤에 떨어져 있는 짧은 문장이다. 두 곳에 있으면 두 곳에 표시한다."""
     was = para("p1", f"{LONG} 점검하였다.", 1)
     was.checks = [CheckNote(text="점검하였다.", reason="x")]
     new = para("n1", f"{LONG} 사이에 새로 쓴 말이다. 점검하였다.")
     moves = report_moves.Moves([was], [new])
-    assert (moves.to("n1").owners, moves.to("n1").checks) == ([was], [])
-    assert "check" in {x.kind for x in moves.lost([new])}
+    assert (moves.to("n1").owners, moves.to("n1").checks) == ([was], was.checks)
+    assert "check" not in {x.kind for x in moves.lost([new])}
+    more = para("n2", "점검하였다.")
+    moves = report_moves.Moves([was, para("p2", "점검하였다.", 2)], [new, more])
+    assert [len(moves.to(n).checks) for n in ("n1", "n2")] == [1, 1]
+
+
+def test_a_linked_sentence_and_its_check_stay_together():
+    """이은 문장의 표시를 다른 자리의 같은 문장에 또 달지 않고, 남의 표시를 받지도 않는다."""
+    common = "비가 왔다."
+    p1, p2 = para("p1", f"{LONG} {common}", 1), para("p2", common, 2, checked=True)
+    p1.checks = [CheckNote(text=common, reason="y")]
+    made = [para("n1", p1.text), para("n2", common)]
+    moves = report_moves.Moves([p1, p2], made)
+    assert [[c.reason for c in moves.to(n).checks] for n in ("n1", "n2")] == [["y"], ["x"]]
+
+
+def test_a_short_sentence_with_a_past_keeps_the_check_that_moved_now():
+    data = two_sections()
+    blocks = data["chapters"][1]["sections"][0]["blocks"]
+    old = {"kind": "paragraph", "text": "비가 왔다.", "checks": []}
+    blocks[:] = [old | {"id": "p7", "refs": [REF]}]
+    before = FinalReport.model_validate(data)
+    check = {"text": "비가 왔다.", "reason": "x"}
+    blocks[:] = [old | {"id": "p9", "text": f"{LONG} 비가 왔다.", "checks": [check]}]
+    now = FinalReport.model_validate(data)
+    blocks[:] = [old | {"id": "p9", "text": LONG}, old | {"id": "p7"}]
+    made = report_edit.guard(now, data, CFG, earlier(before)).chapters[1].sections[0].blocks[1]
+    assert (made.refs, [c.reason for c in made.checks]) == ([Ref.model_validate(REF)], ["x"])
+
+
+def test_two_equal_checks_are_kept_once():
+    before = [para(n, "점검하였다.", 1, checked=True) for n in ("p1", "p2")]
+    moves = report_moves.Moves(before, [para("n1", "점검하였다.")])
+    assert moves.to("n1").checks == before[0].checks
+
+
+def test_a_split_piece_keeps_its_source_however_common_it_is():
+    common = "비가 왔다."
+    before = [para("p1", f"{LONG} {common}", 1), para("p2", common, 2)]
+    moves = report_moves.Moves(before, [para("p1", LONG, 1), para("p1-1", common), before[1]])
+    assert moves.to("p1-1").owners == [before[0]]
+
+
+def test_sentences_in_another_order_are_the_same_sentences():
+    was = para("p1", f"{LONG} 비가 왔다. 다시 살폈다.", 1)
+    was.checks = [CheckNote(text="비가 왔다.", reason="x")]
+    now = was.model_copy(update={"text": f"다시 살폈다. {LONG} 비가 왔다."})
+    moves = report_moves.Moves([was], [now])
+    assert (moves.left, moves.new, moves.lost([now])) == ({}, {}, [])
+
+
+def test_a_dropped_check_is_told_where_the_sentence_went():
+    said = "점검표 여섯 장을 살핀 사람마다 따로 적어 두었다."
+    was = para("p1", f"{LONG} {said}", 1)
+    was.checks = [CheckNote(text=said, reason="x")]
+    changed = said.replace("여섯", "일곱")
+
+    def told(*made):
+        lost = report_moves.Moves([was], made).lost(made)
+        return [x.at for x in lost if x.kind == "check"]
+
+    stays = para("p1", LONG, 1)
+    assert told(stays, para("n1", changed)) == ["n1"]
+    assert told(para("p1", f"{LONG} {changed}", 1), para("n1", changed)) == ["p1"]
+    assert told(stays) == ["p1"]
 
 
 def test_the_other_half_of_a_split_sentence_is_told():

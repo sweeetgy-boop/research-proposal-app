@@ -212,7 +212,7 @@ class Page:
         out["wrong_source"] += any(r not in true for r in have)
         if not from_old and item.id.startswith("n:"):
             out["only_mine"] += 1
-            out["only_mine_with_source"] += bool(have or p.checks)
+            out["only_mine_with_source"] += bool(have)
         mine = [n for n in notices if n.block == item.id]
         gone = {n.text for n in notices if n.code == edit_map.CHECK_DROPPED}
         if any(r not in own for r in have) and any(

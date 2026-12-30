@@ -5,7 +5,8 @@
 - 견주는 단위는 문장이다. 있던 문단에서 빠진 문장과 다른 문단에 새로 나타난 문장이 처음부터 끝까지
   같아야 하고, 이어진 문장은 한 묶음(`_Run`)으로 본다.
 - 묶음은 한 곳에만 있던 글이 `SURE` 자 이상이어야 옮긴 것이다. 흔한 말·흔한 끝 문장은 사람이 새로 쓴
-  것과 가릴 수 없다. 편집 화면에서 나눈 조각(번호가 원래 문단에서 왔다)은 짧아도 된다.
+  것과 가릴 수 없다. 편집 화면에서 나눈 조각(번호가 원래 문단에서 왔다)은 짧거나 흔해도 된다.
+- 견주어 볼 표시는 너그럽게 잇는다 — 문장이 통째로 같으면 짧아도 된다. 경고는 없어지는 쪽이 나쁘다.
 - 잇지 않았는데 옛 문장이나 그 흔적이 있으면 `lost` 가 자리를 말한다. 흔적 없이 지운 글은 말하지
   않는다.
 """
@@ -170,7 +171,7 @@ class Moves:
     def _link(self) -> None:
         for run in self._runs():
             split = self._parent(run.new) == run.old
-            if run.weight < (1 if split else SURE):
+            if run.weight < SURE and not split:
                 continue
             new = set(range(run.start, run.start + run.size))
             old = set(range(run.first, run.first + run.size))
@@ -192,9 +193,33 @@ class Moves:
                 if tight(c.text) in said and (made := check_in(c, self.after[run.new].text)):
                     came.checks.append(made)
                     self._checked.add((run.old, n))
+        self._carry_checks()
         order = {id_: n for n, id_ in enumerate(self.before)}
         for came in self._came.values():
             came.owners.sort(key=lambda p: order[p.id])
+
+    def _carry_checks(self) -> None:
+        """출처를 잇지 못한 문장의 표시 — 통째로 같은 문장이 새로 나타난 자리마다."""
+        spots: dict[str, dict[str, None]] = defaultdict(dict)
+        for id_, new in self.new.items():
+            for n, text in new.items():
+                if n not in self._taken[id_]:
+                    spots[text][id_] = None
+        for id_, left in self.left.items():
+            for n, c in enumerate(self.before[id_].checks):
+                flat = tight(c.text)
+                homes = [
+                    at
+                    for k, x in left.items()
+                    if k not in self._linked[id_] and flat in x.whole
+                    for at in spots.get(x.whole, ())
+                ]
+                for at in dict.fromkeys(homes):
+                    if made := check_in(c, self.after[at].text):
+                        checks = self._came.setdefault(at, Came()).checks
+                        if made not in checks:
+                            checks.append(made)
+                        self._checked.add((id_, n))
 
     def to(self, id_: str) -> Came:
         return self._came.get(id_) or Came()
@@ -228,15 +253,26 @@ class Moves:
                 flat = tight(c.text)
                 near = [at for x, spots in found.items() if flat in x.whole for at in spots]
                 stays = id_ in now and any(same_check(c) == same_check(k) for k in now[id_].checks)
-                if not near and (stays or (id_, n) in self._checked):
+                if (id_, n) in self._checked or (stays and not near):
                     continue
-                at = [id_] if id_ in now else [*near, *rest]
+                here = [id_] if id_ in now else []  # 고친 문장이 제자리에 있으면 여기, 아니면 간 곳
+                if any(flat in x.whole and self._alike(x, id_) for x in missed):
+                    near = []
+                at = [*near, *here, *rest]
                 if at:
                     out[Lost(at[0], c.text, "check")] = None
         for id_, came in self._came.items():
             if came.owners and any(p.refs for p in came.owners) and self._fresh(id_):
                 out[Lost(id_, came.owners[0].text, "mixed")] = None
         return list(out)
+
+    def _alike(self, x: _Left, id_: str) -> bool:
+        """빠진 문장을 고친 것이 그 문단에 있는가."""
+        old = set(_grams(x.text))
+        return any(
+            len(old & set(_grams(text))) >= ALIKE * len(old)
+            for text in self.new.get(id_, {}).values()
+        )
 
     def _fresh(self, id_: str) -> bool:
         """옮겨 온 문장 옆에 새로 쓴 문장이 있는가 — 옮겨 온 문장을 고친 것은 새 글이 아니다."""
