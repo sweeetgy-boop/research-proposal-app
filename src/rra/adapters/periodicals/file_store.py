@@ -51,8 +51,8 @@ def _disk() -> Iterator[None]:
     """디스크 오류의 글에는 경로가 들어 있다 — 정해진 말로 바꾼다."""
     try:
         yield
-    except OSError as e:
-        raise PeriodicalUnreadable(BROKEN) from e
+    except OSError:
+        raise PeriodicalUnreadable(BROKEN) from None
 
 
 def _loaded[M: BaseModel](model: type[M], data: Any) -> M:

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
@@ -84,6 +85,8 @@ NOTHING_FOUND = "이 기간에 확인된 자료가 없습니다."
 MONTHLY_OFF = "월간 보고서는 아직 쓸 수 없습니다."
 WRONG_KIND = "이 종류의 보고서에는 없는 단계입니다."
 PAINT_FAILED = "표지 그림을 그리지 못했습니다. 기본 표지로 발행할 수 있습니다."
+NOT_SUMMARIZED = "일부 자료를 요약하지 못했습니다."
+NOT_DRAWN = "그림 한 장을 그리지 못했습니다."
 JOB_ID_BYTES = 8
 SOURCE_GRACE = 10  # 초 — 자료원이 스스로 멈추기를 기다리는 여유
 
@@ -384,6 +387,10 @@ class PeriodicalDesk:
         if content.kind != issue.kind:
             raise PeriodicalRejected(WRONG_KIND, "kind")
         done = texts.edited(issue.content, content, self._ground(issue), self.settings)
+        if isinstance(done, MonthlyContent):
+            found = month.misplaced(done, issue, {i.id: i for i in issue.items})
+            if found:
+                raise texts.TextRejected([texts.problem("week", *row) for row in found])
         return self._save(issue, owner, content=self._placed(done, issue))
 
     def _placed(self, content: Content, issue: Issue) -> Content:
@@ -409,6 +416,7 @@ class PeriodicalDesk:
         자료는 담는다."""
         issue = self._for_person(issue_id, base_version)
         published = found_items.entry_checked(entry, self.settings)
+        found_items.entered_before(issue, entry)
         with self._claimed(issue_id):
             spending, notices = Spending(), []
             summary = ItemSummary(summary="")
@@ -430,13 +438,25 @@ class PeriodicalDesk:
                     notices.append("요약하지 못했습니다. 제목과 본문의 수만 담았습니다.")
             else:
                 notices.append("참고 본문이 없어 이 소식을 바탕으로 한 글에는 수를 쓸 수 없습니다.")
-            done, added = found_items.entered(
+            done, added, told = found_items.entered(
                 issue, entry, summary.summary, summary.field, self.settings
             )
+            notices += told
             if added.outside:
                 notices.append("조사 기간 밖의 자료입니다. 마지막 쪽에 밝힙니다.")
             saved = self._save(done, owner, **_cost(done, spending))
         return saved, added, notices
+
+    def retitle(
+        self, owner: str, issue_id: str, item: str, title: str, *, base_version: int
+    ) -> Issue:
+        """출처 제목에서 사람 이름과 직함을 뺀다 — 마지막 쪽에 찍히지 않게."""
+        done = found_items.retitled(
+            self._for_person(issue_id, base_version), item, title, self.settings
+        )
+        if done is None:
+            raise PeriodicalNotFound("없는 자료입니다.")
+        return self._save(done, owner)
 
     def remove_entry(self, owner: str, issue_id: str, item: str, *, base_version: int) -> Issue:
         done = found_items.without_entry(self._for_person(issue_id, base_version), item)
@@ -519,10 +539,15 @@ class PeriodicalDesk:
         return await asyncio.to_thread(self._hwpx.render, *self._sheet(issue))
 
     async def aclose(self) -> None:
-        """자료원의 연결을 닫는다 — 앱 밖에서 한 번 돌고 끝나는 실행이 부른다."""
+        """자료원의 연결을 닫는다 — API 가 꺼질 때와, 한 번 돌고 끝나는 예약 실행이 부른다."""
         for source in self.sources.values():
             if close := getattr(source, "aclose", None):
-                await close()
+                try:
+                    await close()
+                except Exception as e:  # 하나가 닫히지 않아도 나머지는 닫는다
+                    logger.warning(
+                        "periodical.close source=%s kind=%s", source.id, type(e).__name__
+                    )
 
     # ── 뒤에서 도는 일 ────────────────────────────────────
     def _claimed(self, issue_id: str) -> _Held:
@@ -653,7 +678,10 @@ class PeriodicalDesk:
             message = await steps[step.kind](owner, self._editable(issue_id), step, run)
             status = "done"
         except (WriterFailed, PainterFailed, PeriodicalRejected) as e:
-            message = str(e) or FAILED
+            if isinstance(e, PeriodicalRejected):
+                message = str(e)
+            else:
+                message = _shown(e, PAINT_FAILED if isinstance(e, PainterFailed) else FAILED)
             logger.warning("periodical.failed step=%s kind=%s", step.kind, type(e).__name__)
         except asyncio.CancelledError:
             status = "stopped" if run.stopping() else "interrupted"
@@ -689,7 +717,7 @@ class PeriodicalDesk:
         if issue.kind == "monthly":
             weeks = self.fixed_weeks(issue.period)
             items, lanes, made = month.collect(
-                list(weeks.values()), self.settings.find.same_title_days
+                list(weeks.values()), issue.period, found_items.sameness(self.settings)
             )
             choices = month.choices(issue, weeks)
             if any(not w.choice for w in choices):  # 그사이 확정이 풀릴 수는 없지만 늘 수는 있다
@@ -705,7 +733,7 @@ class PeriodicalDesk:
             lanes = month.add_lanes(lanes, found)
         keep = set(issue.picks) if issue.kind == "weekly" else texts.cited_items(issue.content)
         done = found_items.joined(
-            issue, items, lanes, self.clock(), self.settings.find.same_title_days, keep
+            issue, items, lanes, self.clock(), found_items.sameness(self.settings), keep
         )
         have = {i.id for i in done.items}
         picks = [p for p in issue.picks if p in have]
@@ -743,14 +771,15 @@ class PeriodicalDesk:
         for (lane, _), found in zip(asks, answers, strict=True):
             finds.setdefault(lane, []).append(found)
         chosen, lanes = found_items.choose(finds, period, cfg)
-        days = cfg.find.same_title_days
+        alike = found_items.sameness(cfg)
         old = [*have, *(i for i in issue.items if i.summary)]
-        chosen = [c for c in chosen if not any(found_items.same(h, c.item, days) for h in have)]
+        chosen = [c for c in chosen if not any(alike.same(h, c.item) for h in have)]
         known = {
             n: twin
             for n, c in enumerate(chosen)
-            if (twin := next((o for o in old if found_items.same(o, c.item, days)), None))
+            if (twin := next((o for o in old if found_items.same_page(o, c.item)), None))
         }
+        run.notices += found_items.look_alikes([*have, *(c.item for c in chosen)], alike)
         fresh = [n for n in range(len(chosen)) if n not in known]
         run.note(message="찾은 자료를 요약하고 있습니다.", done=0, total=len(fresh))
         summaries: dict[int, ItemSummary | None] = {}
@@ -760,7 +789,7 @@ class PeriodicalDesk:
             try:
                 got = await self._summaries([chosen[n].item for n in batch], run.spending)
             except WriterFailed as e:
-                run.notices.append(str(e))
+                run.notices.append(_shown(e, NOT_SUMMARIZED))
                 got = [None] * len(batch)
             summaries |= dict(zip(batch, got, strict=True))
             run.note(done=at + len(batch))
@@ -807,7 +836,12 @@ class PeriodicalDesk:
             if said is None
             else ItemSummary(
                 summary=texts.summary_or_blank(
-                    said.summary, item.title, item.outlet, item.text, limit
+                    said.summary,
+                    item.title,
+                    item.outlet,
+                    item.text,
+                    limit,
+                    self.settings.text.copied_chars,
                 ),
                 field=said.field if said.field in fields else "",
                 related=said.related,
@@ -861,11 +895,17 @@ class PeriodicalDesk:
             raise WriterFailed(FAILED)
         done, dropped = texts.checked(got, self._ground(issue, read), self.settings)
         if dropped:
-            run.notices.append(f"출처로 확인되지 않은 글 {len(dropped)}곳을 뺐습니다.")
+            where = flow.left_out(done, (slot for slot, _ in dropped))
+            run.notices.append(f"출처로 확인되지 않은 글을 뺐습니다: {where}")
             logger.info("periodical.dropped issue=%s n=%d", issue.id, len(dropped))
         if not done.highlights and not done.news:
             raise WriterFailed("출처로 확인되는 글을 받지 못했습니다. 다시 눌러 주십시오.")
-        content = self._placed(texts.trimmed(done, self.settings), issue)
+        content = texts.trimmed(done, self.settings)
+        if isinstance(content, MonthlyContent):
+            off = month.misplaced(content, issue, {i.id: i for i in issue.items})
+            if off:
+                run.notices.append(f"흐름표에서 날짜와 주가 맞지 않는 글 {len(off)}곳을 뺐습니다.")
+        content = self._placed(content, issue)
         saved = self._save(issue, owner, content=content)
         run.notices += flow.advice(saved, self.settings)
         return "글을 썼습니다."
@@ -914,7 +954,7 @@ class PeriodicalDesk:
             try:
                 got = await self._painter.paint(self._brief(issue, topic))
             except PainterFailed as e:
-                run.notices.append(str(e))
+                run.notices.append(_shown(e, NOT_DRAWN))
                 continue
             sha = self.store.put_image(issue.id, got.data)
             image = CoverImage(
@@ -944,6 +984,15 @@ class PeriodicalDesk:
             palette=palette_of(cfg.palettes, issue.cover.palette, topic.palette, own.palette),
             variant=issue.cover.drawn + 1,
         )
+
+
+def _shown(e: Exception, instead: str) -> str:
+    """화면에 보일 까닭 — 정해진 우리말 문장만. 예외의 글에는 자료나 답의 조각이 섞일 수 있다."""
+    text = str(e)
+    return text if len(text) <= 120 and _PLAIN.fullmatch(text) else instead
+
+
+_PLAIN = re.compile(r"(?:(?:[가-힣 ,·()\[\]]|AI)+(?:니다|십시오)\. ?)+")
 
 
 class _Held:
