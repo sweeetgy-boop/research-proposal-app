@@ -42,6 +42,9 @@ MailError = Literal[
     "connect", "tls", "auth", "rejected", "timeout", "unknown", "cancelled", "other"
 ]
 
+# 정해진 글로 나가는 알림 — 글은 rules/notify.LETTER_TEXT. 메일에는 그 글과 알림의 주소만 간다
+Letter = Literal["", "periodical_ready", "periodical_nothing", "periodical_unfinished"]
+
 ID_PREFIX = "n-"
 ID_BYTES = 8
 MAX_TITLE = 200
@@ -80,6 +83,8 @@ class Notification(BaseModel):
     created_at: str = ""  # 비우면 알림을 받는 쪽(NotifyRouter)이 지금 시각을 적는다
     read_at: str | None = None
     mail: MailNote | None = None  # 관리자 알림 메일에만 쓰인다
+    # 보낼 때만 쓰고 알림함에 적지 않는다 — 옛 코드가 모르는 칸이 든 알림을 읽지 못한다
+    letter: Letter = Field(default="", exclude=True)
 
     @field_validator("title", mode="before")
     @classmethod

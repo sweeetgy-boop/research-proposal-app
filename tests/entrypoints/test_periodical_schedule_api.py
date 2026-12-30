@@ -1,0 +1,140 @@
+"""정기 보고서의 예약 REST 와 `rra periodicals run-due` (ADR 0147) — 가짜 모드."""
+
+from __future__ import annotations
+
+import re
+
+import pytest
+
+from rra.adapters.periodicals.file_store import FilePeriodicalSchedule
+from rra.domain.models.periodical import ScheduledTry
+from rra.entrypoints import cli, cli_periodicals
+from tests.entrypoints.test_api import AUTH
+from tests.entrypoints.test_projects_api import client_for, guest, make_app, make_settings, staff
+
+BASE = "/v1/periodicals"
+
+
+@pytest.fixture
+def app(tmp_path):
+    return make_app(tmp_path, turn_on=("periodicals", "periodicals.monthly"))
+
+
+def ok(r, status=200) -> dict:
+    assert r.status_code == status, r.text
+    return r.json()
+
+
+async def test_staff_turns_only_their_own_notice_on_and_off(app):
+    async with client_for(app) as c:
+        h = await staff(c)
+        assert ok(await c.get(f"{BASE}/about", headers=h))["notify"] is False
+        assert ok(await c.put(f"{BASE}/notify", headers=h, json={"on": True})) == {"on": True}
+        assert ok(await c.get(f"{BASE}/about", headers=h))["notify"] is True
+        shown = ok(await c.get(f"{BASE}/schedule", headers=h))
+        assert shown["watching"] and shown["can_watch"]
+        board = app.state.api_context.services["periodical_schedule"]
+        assert len(board.book.watchers()) == 1
+        for extra in ({"on": True, "owner": "staff-other"}, {}):
+            bad = await c.put(f"{BASE}/notify", headers=h, json=extra)
+            assert bad.status_code == 422
+        # 관리자 토큰에는 받을 사람이 없다. 남이 받는지도 보이지 않는다
+        assert (await c.put(f"{BASE}/notify", headers=AUTH, json={"on": True})).status_code == 403
+        admin = await c.get(f"{BASE}/schedule", headers=AUTH)
+        assert ok(admin)["watching"] is False and "staff-" not in admin.text
+        assert "notify" not in ok(await c.get(f"{BASE}/about", headers=AUTH))
+        assert ok(await c.put(f"{BASE}/notify", headers=h, json={"on": False})) == {"on": False}
+        assert board.book.watchers() == []
+
+
+async def test_guests_see_neither(app):
+    async with client_for(app) as c:
+        assert (await c.get(f"{BASE}/schedule")).status_code == 401
+        h = await guest(c)
+        assert (await c.get(f"{BASE}/schedule", headers=h)).status_code == 403
+        assert (await c.put(f"{BASE}/notify", headers=h, json={"on": True})).status_code == 403
+        assert "notify" not in ok(await c.get(f"{BASE}/about", headers=h))
+
+
+async def test_the_schedule_shows_the_last_result_in_words(app):
+    board = app.state.api_context.services["periodical_schedule"]
+    board.book.begin(ScheduledTry(issue="weekly-20270104", at="2027-01-10T20:30:00+00:00"))
+    board.book.finish(ScheduledTry(issue="weekly-20270104", result="cost_cap", cost_usd=1.0))
+    async with client_for(app) as c:
+        week, month = ok(await c.get(f"{BASE}/schedule", headers=AUTH))["kinds"]
+    assert (week["enabled"], week["next_at"]) == (False, None)  # 설정의 예약은 꺼져 있다
+    assert week["last"]["result"] == "cost_cap" and "비용" in week["last"]["result_label"]
+    assert week["last"]["label"] and month["last"] is None
+
+
+async def test_switched_off_the_addresses_are_gone(tmp_path):
+    app = make_app(tmp_path)
+    async with client_for(app) as c:
+        assert (await c.get(f"{BASE}/schedule", headers=AUTH)).status_code == 404
+        put = await c.put(f"{BASE}/notify", headers=AUTH, json={"on": True})
+        assert put.status_code == 404
+
+
+# ── 명령 ───────────────────────────────────────────────
+def switched_on(tmp_path):
+    made = make_settings(tmp_path, turn_on=("periodicals",))
+    path = tmp_path / "config" / "periodicals.yaml"
+    text = path.read_text(encoding="utf-8")
+    text, n = re.subn(r"(?m)^(  weekly: \{enabled:) false", r"\1 true", text)
+    assert n == 1
+    text = re.sub(r"(?m)^  starts_on: \S+", "  starts_on: 2020-01-01", text)
+    # 가짜 자료원 하나는 늘 연결되지 않는다 — 다시 묻기 전에 기다리지 않게
+    path.write_text(re.sub(r"(?m)^  retry_minutes: \d+", "  retry_minutes: 0", text), "utf-8")
+    return made
+
+
+def test_run_due_does_nothing_while_switched_off(tmp_path, monkeypatch, capsys):
+    made = make_settings(tmp_path).model_copy(update={"fake_llm": False})
+    monkeypatch.setattr("rra.composition.load_settings", lambda: made)
+    assert cli.main(["periodicals", "run-due"]) == cli.EXIT_OK
+    assert "꺼져 있습니다" in capsys.readouterr().out
+    assert not (tmp_path / "data" / "periodicals").exists()
+
+
+def test_run_due_prints_the_issue_and_the_result_only(tmp_path, monkeypatch, capsys):
+    made = switched_on(tmp_path)
+    monkeypatch.setattr("rra.composition.load_settings", lambda: made)
+    assert cli.main(["periodicals", "run-due"]) == cli.EXIT_OK
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert len(lines) == 1
+    assert re.fullmatch(r"\[periodicals run-due\] weekly-\d{8}: 초안을 만들었습니다", lines[0])
+
+
+def test_run_due_starts_over_after_a_deploy(tmp_path, monkeypatch, capsys):
+    """기다리는 사이에 배포가 끝났으면 옛 코드로 만들지 않는다."""
+
+    class Waited:
+        async def wait(self):
+            return True
+
+        async def run(self):
+            raise AssertionError("다시 띄워야 한다")
+
+    class Restarted(Exception):
+        pass
+
+    def restart():
+        raise Restarted
+
+    monkeypatch.setattr("rra.composition.load_settings", lambda: None)
+    monkeypatch.setattr("rra.composition.build_scheduled_drafts", lambda settings: Waited())
+    monkeypatch.setattr(cli_periodicals, "restart", restart)
+    with pytest.raises(Restarted):
+        cli.main(["periodicals", "run-due"])
+
+
+def test_a_turn_already_tried_is_not_repeated_by_the_command(tmp_path, monkeypatch, capsys):
+    made = switched_on(tmp_path)
+    book = FilePeriodicalSchedule(tmp_path / "data" / "periodicals")
+    monkeypatch.setattr("rra.composition.load_settings", lambda: made)
+    monkeypatch.setattr("rra.compose_ext._periodical_schedule.schedule_book", lambda settings: book)
+    cli.main(["periodicals", "run-due"])
+    capsys.readouterr()
+    assert cli.main(["periodicals", "run-due"]) == cli.EXIT_OK
+    assert "차례가 없습니다" in capsys.readouterr().out
+    assert len(book.tries()) == 1

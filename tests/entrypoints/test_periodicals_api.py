@@ -156,12 +156,23 @@ async def test_every_write_is_refused_to_guests_and_strangers(app):
         "/plan": {"picks": []},
         "/content": {"content": {"kind": "weekly"}},
         "/proposals": {"slot": "lead.meaning", "checked": True},
+        "/notify": {"on": True},
     }
-    plain = ("", "/ai/find", "/ai/plan", "/ai/write", "/ai/topics", "/ai/cover", "/stop", "/check")
+    plain = (
+        "",
+        "/notify",
+        "/ai/find",
+        "/ai/plan",
+        "/ai/write",
+        "/ai/topics",
+        "/ai/cover",
+        "/stop",
+        "/check",
+    )
     async with client_for(app) as c, client_for(app) as anon:
         g = await guest(c)
         found = writes(app)
-        assert len(found) == 18
+        assert len(found) == 19
         for method, path in found:
             tail = path.removeprefix(BASE).removeprefix("/{issue_id}")
             url = path.replace("{issue_id}", "weekly-20261207").replace("{item}", "n1")

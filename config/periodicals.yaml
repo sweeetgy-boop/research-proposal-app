@@ -58,6 +58,11 @@ schedule:                   # 예약 실행 — 한국 시간. 기간이 끝난 
   monthly: {enabled: false, weekday: wed, at: '05:30'}
   max_cost_usd: 1.0         # 한 번 실행의 글쓰기 비용 상한 — 닿으면 다음 호출 전에 멈춘다
   catch_up_days: 6          # 맥이 꺼져 있어 놓친 차례를 이만큼 뒤까지 한 번만 한다
+  starts_on: 2027-01-11     # 이 날보다 앞선 차례는 하지 않는다 — 켜자마자 지난 차례를 만들지 않게
+  source_retries: 2         # 연결하지 못한 자료원을 다시 묻는 횟수와 사이 간격
+  retry_minutes: 5
+  limit_minutes: 60         # 한 차례의 시간 상한
+  wait_minutes: 60          # 백업·배포가 돌고 있으면 이만큼까지 기다렸다가 시작한다
 
 text:
   sentence_chars: 120

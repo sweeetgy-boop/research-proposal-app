@@ -1,0 +1,355 @@
+"""예약 실행 — 초안까지만, 한 번만, 있는 것은 덮지 않고. 소식과 글은 지어낸 것."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timedelta
+
+from rra.adapters.periodicals.memory_store import MemoryPeriodicalSchedule
+from rra.application.ports.server_work import ServerWorkPort
+from rra.application.services.periodical_desk import Step
+from rra.application.services.scheduled_drafts import ScheduleBoard, ScheduledDrafts
+from rra.domain.models.notification import Delivery
+from rra.domain.models.periodical import ScheduledTry, SourceFailure, SourceFind
+from rra.domain.models.periodical_settings import ScheduleSettings, ScheduleSlot
+from rra.domain.rules.periodical_schedule import KST, SCHEDULE_OWNER
+from tests.periodicals import (
+    OWNER,
+    FakeDownSource,
+    FakePeriodicalSource,
+    FakePeriodicalWriter,
+    desk,
+    ready,
+    settings,
+)
+
+W, M = "weekly-20270125", "monthly-202701"
+WEDNESDAY = datetime(2027, 2, 3, 5, 30, tzinfo=KST)
+MONDAY = datetime(2027, 2, 1, 5, 30, tzinfo=KST)
+
+
+def cfg(weekly=True, monthly=False, **update):
+    schedule = ScheduleSettings(
+        weekly=ScheduleSlot(enabled=weekly, weekday="mon", at="05:30"),
+        monthly=ScheduleSlot(enabled=monthly, weekday="wed", at="05:30"),
+        **update,
+    )
+    return settings(schedule=schedule)
+
+
+class Notes:
+    def __init__(self, status="sent"):
+        self.sent, self.status, self.drained = [], status, 0
+
+    async def notify(self, notification):
+        self.sent.append(notification)
+        return [Delivery(channel="inapp", status=self.status)]
+
+    async def drain(self):
+        self.drained += 1
+
+
+class Locks:
+    """기다릴 때마다 다음 것으로 넘어간다."""
+
+    def __init__(self, *states):
+        self.states = list(states) or [set()]
+
+    def running(self):
+        return self.states[0]
+
+
+def quiet_sources():
+    return {"fake": FakePeriodicalSource()}
+
+
+def made(conf=None, now=MONDAY, **update):
+    parts = {"book": MemoryPeriodicalSchedule(), "others": Locks(), "notifier": Notes()}
+    slept = []
+
+    async def sleep(seconds):
+        slept.append(seconds)
+        if len(parts["others"].states) > 1:
+            parts["others"].states.pop(0)
+
+    for name in list(parts):
+        parts[name] = update.pop(name, parts[name])
+    d = update.pop("desk", None) or desk(
+        settings=conf or cfg(), **{"sources": quiet_sources(), **update}
+    )
+    drafts = ScheduledDrafts(
+        desk=d,
+        create=d.open,
+        now=lambda: now,
+        clock=lambda: "2027-02-01T00:00:00+00:00",
+        sleep=sleep,
+        drain=parts["notifier"].drain,
+        stop_every=0.01,
+        **parts,
+    )
+    drafts.slept = slept
+    return drafts
+
+
+def results(done):
+    return [(t.issue, t.result) for t in done]
+
+
+async def test_a_weekly_draft_is_made_once_and_left_for_a_person():
+    drafts = made()
+    drafts.book.watch("staff-a", True)
+    done = await drafts.run()
+    assert results(done) == [(W, "made")] and done[0].cost_usd > 0
+    issue = drafts.desk.get(W)
+    assert issue.content and issue.cover.topics and issue.status == "draft"
+    assert not issue.cover.images and not issue.cover.topic  # 그림과 주제는 사람이 고른다
+    assert issue.created_by == issue.updated_by == SCHEDULE_OWNER
+    [note] = drafts.notifier.sent
+    assert (note.audience, note.user, note.letter) == ("user", "staff-a", "periodical_ready")
+    assert note.link == f"/trends/periodicals/{W}"
+    assert W not in note.title and not any(i.title in note.title for i in issue.items)
+    assert await drafts.run() == [] and len(drafts.notifier.sent) == 1
+    assert drafts.notifier.drained == 2
+
+
+async def test_nothing_happens_when_switched_off():
+    drafts = made(cfg(weekly=False), now=WEDNESDAY)
+    assert await drafts.run() == [] and drafts.desk.store.ids() == []
+
+
+async def test_an_issue_that_exists_is_left_alone_without_a_word():
+    drafts = made()
+    drafts.desk.open(OWNER, "weekly", MONDAY.date() - timedelta(days=3))
+    before = drafts.desk.get(W)
+    assert results(await drafts.run()) == [(W, "existed")]
+    assert drafts.desk.get(W) == before and drafts.notifier.sent == []
+
+
+async def test_with_nobody_watching_the_admin_is_told():
+    drafts = made()
+    await drafts.run()
+    assert [(n.audience, n.user) for n in drafts.notifier.sent] == [("admin", None)]
+
+
+class Empty(FakePeriodicalSource):
+    async def find(self, lane, period, fields):
+        return SourceFind(asked=[self.id])
+
+
+async def test_no_news_leaves_no_empty_issue():
+    drafts = made(sources={"fake": Empty()})
+    assert results(await drafts.run()) == [(W, "no_items")]
+    assert drafts.desk.store.ids() == []
+    [note] = drafts.notifier.sent
+    assert (note.letter, note.link) == ("periodical_nothing", "/trends/periodicals")
+
+
+async def test_unreachable_sources_are_asked_again_and_then_it_is_a_failure():
+    drafts = made(sources={"fake_down": FakeDownSource()})
+    assert results(await drafts.run()) == [(W, "failed")]
+    assert drafts.slept == [300, 300] and drafts.desk.store.ids() == []
+    assert drafts.notifier.sent[0].letter == "periodical_unfinished"
+
+
+class SlowNetwork(FakePeriodicalSource):
+    """막 깨어나 통신망이 아직 없다 — 두 번째부터 된다."""
+
+    def __init__(self):
+        self.asked = 0
+
+    async def find(self, lane, period, fields):
+        self.asked += 1
+        if self.asked <= 4:
+            failed = SourceFailure(source=self.id, reason="connection")
+            return SourceFind(asked=[self.id], failed=[failed])
+        return await super().find(lane, period, fields)
+
+
+async def test_the_network_coming_up_late_after_waking():
+    drafts = made(sources={"fake": SlowNetwork()})
+    assert results(await drafts.run()) == [(W, "made")]
+    assert drafts.slept == [300] and drafts.desk.get(W).picks
+
+
+async def test_a_source_that_refuses_is_not_asked_again():
+    class Refusing(FakePeriodicalSource):
+        async def find(self, lane, period, fields):
+            return SourceFind(
+                asked=[self.id], failed=[SourceFailure(source=self.id, reason="no_key")]
+            )
+
+    drafts = made(sources={"fake": FakePeriodicalSource(), "no": Refusing()})
+    assert results(await drafts.run()) == [(W, "made")] and drafts.slept == []
+
+
+async def test_the_cost_cap_stops_before_the_next_call_and_keeps_what_was_made():
+    drafts = made(cfg(max_cost_usd=0.02))
+    done = await drafts.run()
+    assert results(done) == [(W, "cost_cap")] and done[0].cost_usd <= 0.03
+    issue = drafts.desk.get(W)
+    assert issue.items and not issue.cover.topics
+    [note] = drafts.notifier.sent
+    assert note.letter == "periodical_unfinished" and note.link.endswith(W)
+
+
+async def test_a_failed_step_keeps_the_steps_before_it():
+    class Broken(FakePeriodicalWriter):
+        async def write(self, *args, **kwargs):
+            raise RuntimeError("지어낸 소식의 글")
+
+    drafts = made(writer=Broken())
+    assert results(await drafts.run()) == [(W, "failed")]
+    assert drafts.desk.get(W).items and drafts.desk.get(W).content is None
+    assert await drafts.run() == []  # 저절로 다시 하지 않는다
+
+
+async def test_logs_hold_no_text(caplog):
+    caplog.set_level("DEBUG")
+    drafts = made()
+    await drafts.run()
+    issue = drafts.desk.get(W)
+    assert all(i.title not in caplog.text and i.outlet not in caplog.text for i in issue.items)
+
+
+class Meddled(FakePeriodicalWriter):
+    """쓰는 사이에 화면에서 무슨 일이 있었다."""
+
+    def __init__(self, act):
+        self.act, self.desk = act, None
+
+    async def summarize(self, items, *, spending):
+        out = await super().summarize(items, spending=spending)
+        self.act(self.desk)
+        await asyncio.sleep(0.1)
+        return out
+
+
+async def test_a_person_pressing_stop_ends_it_quietly():
+    writer = Meddled(lambda d: d.stop(W))
+    drafts = made(writer=writer)
+    writer.desk = drafts.desk
+    assert results(await drafts.run()) == [(W, "taken")]
+    assert drafts.desk.store.job(W).status == "stopped" and not drafts.desk.store.alive(W)
+    assert drafts.notifier.sent == []
+
+
+async def test_a_person_who_took_over_between_steps_is_not_overwritten():
+    drafts = made()
+    do = drafts.desk.do
+
+    async def then_picked(owner, issue_id, step, **kwargs):
+        job = await do(owner, issue_id, step, **kwargs)
+        if step.kind == "find":
+            i = drafts.desk.get(issue_id)
+            drafts.desk.pick(OWNER, i.id, base_version=i.version, picks=i.picks[:1], lead="")
+        return job
+
+    drafts.desk.do = then_picked
+    assert results(await drafts.run()) == [(W, "taken")]
+    issue = drafts.desk.get(W)
+    assert issue.updated_by == OWNER and len(issue.picks) == 1 and issue.content is None
+
+
+async def test_too_long_is_a_failure():
+    class Stuck(FakePeriodicalWriter):
+        async def write(self, *args, **kwargs):
+            await asyncio.sleep(60)
+
+    drafts = made(cfg(limit_minutes=0.005), writer=Stuck())
+    assert results(await drafts.run()) == [(W, "failed")]
+    assert not drafts.desk.store.alive(W)
+
+
+async def test_only_one_run_at_a_time():
+    drafts = made()
+    claim = drafts.book.hold()
+    assert await drafts.run() == [] and drafts.desk.store.ids() == []
+    claim.release()
+    assert results(await drafts.run()) == [(W, "made")] and not drafts.book.held()
+
+
+async def test_a_run_that_died_is_reported_once_and_not_repeated():
+    drafts = made()
+    drafts.book.begin(ScheduledTry(issue=W, at="1"))
+    drafts.desk.open(SCHEDULE_OWNER, "weekly", MONDAY.date() - timedelta(days=3))
+    assert await drafts.run() == []
+    assert [(t.result, t.told) for t in drafts.book.tries()] == [("failed", True)]
+    assert drafts.desk.store.ids() == []  # 아무것도 담지 못한 호
+    assert [n.letter for n in drafts.notifier.sent] == ["periodical_unfinished"]
+    await drafts.run()
+    assert len(drafts.notifier.sent) == 1
+
+
+async def test_a_notice_that_could_not_be_put_anywhere_is_tried_next_time():
+    drafts = made(notifier=Notes(status="failed"))
+    await drafts.run()
+    assert not drafts.book.tries()[0].told
+    drafts.notifier.status = "sent"
+    await drafts.run()
+    assert drafts.book.tries()[0].told and len(drafts.notifier.sent) == 2
+    assert drafts.notifier.sent[1].letter == "periodical_ready"
+
+
+# ── 백업·배포와 겹칠 때 ──────────────────────────────────
+async def test_waits_for_the_backup_and_the_deploy():
+    drafts = made(others=Locks({"backup"}, {"backup"}, set()))
+    assert isinstance(drafts.others, ServerWorkPort)
+    assert await drafts.wait() is False and drafts.slept == [30, 30]
+    drafts = made(others=Locks({"backup", "deploy"}, set()))
+    assert await drafts.wait() is True  # 코드가 바뀌었다
+
+
+async def test_a_lock_that_never_opens_does_not_hold_the_draft_back():
+    for kind in ("backup", "deploy"):
+        drafts = made(cfg(wait_minutes=2), others=Locks({kind}))
+        assert await drafts.wait() is False and sum(drafts.slept) == 120
+
+
+async def test_does_not_wait_when_there_is_nothing_to_do():
+    drafts = made(cfg(weekly=False), others=Locks({"backup"}))
+    assert await drafts.wait() is False and drafts.slept == []
+
+
+# ── 월간 ───────────────────────────────────────────────
+async def monthly(weeks=(5, 12, 19)):
+    d = desk(settings=cfg(weekly=False, monthly=True), sources=quiet_sources())
+    for day in weeks:
+        i = await ready(d, day=WEDNESDAY.date().replace(month=1, day=day))
+        await d.fix(OWNER, i.id, base_version=i.version)
+    return made(desk=d, now=WEDNESDAY)
+
+
+async def test_a_monthly_uses_fixed_weeklies_and_leaves_the_missing_week_to_a_person():
+    drafts = await monthly()
+    done = await drafts.run()
+    assert results(done) == [(M, "made")]
+    issue = drafts.desk.get(M)
+    assert len(issue.made_from) == 3 and issue.plan.picks and issue.plan.topic
+    [missing] = drafts.desk.week_choices(issue)
+    assert (missing.start.day, missing.choice) == (25, "")
+
+
+async def test_a_month_without_any_fixed_weekly_makes_nothing():
+    drafts = await monthly(weeks=())
+    assert results(await drafts.run()) == [(M, "no_items")]
+    assert drafts.desk.store.ids() == []
+
+
+# ── 화면 ───────────────────────────────────────────────
+def test_the_board_shows_a_dead_run_as_failed():
+    book = MemoryPeriodicalSchedule()
+    book.begin(ScheduledTry(issue=W, at="1"))
+    board = ScheduleBoard(book, cfg(), now=lambda: MONDAY)
+    week, month = board.status()
+    assert week.last.result == "failed" and week.enabled and week.next_at.day == 8
+    assert (month.enabled, month.next_at, month.last) == (False, None, None)
+    claim = book.hold()
+    assert board.status()[0].last.result == "running"
+    claim.release()
+
+
+async def test_the_app_can_still_use_a_desk_step_after_a_scheduled_run():
+    drafts = made()
+    await drafts.run()
+    job = await drafts.desk.do(OWNER, W, Step("topics"))
+    assert job.status == "done"

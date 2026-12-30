@@ -2385,6 +2385,13 @@ def active_periodical_jobs(settings: Settings) -> int:
     return len(active_issues(feature_data_dir(settings, "periodicals")))
 
 
+def build_scheduled_drafts(settings: Settings):
+    """정기 보고서의 예약 실행(ScheduledDrafts, ADR 0147). 예약이 모두 꺼져 있으면 None."""
+    from rra.compose_ext._periodical_schedule import build_scheduled_drafts as build
+
+    return build(settings)
+
+
 def build_run_manager(
     settings: Settings | None = None,
     *,

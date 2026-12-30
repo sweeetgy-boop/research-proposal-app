@@ -46,6 +46,11 @@ class PeriodicalStorePort(Protocol):
         """(저장된 호, 새로 만들었는가). 같은 번호가 있으면 있는 것을 그대로 돌려준다."""
         ...
 
+    def discard(self, issue_id: str, *, base_version: int) -> None:
+        """자료가 없어 만들지 않기로 한 빈 호를 없앤다. 그사이 고쳤거나 확정본·그림이 있으면
+        `PeriodicalConflict`."""
+        ...
+
     def save(self, issue: Issue, *, base_version: int) -> Issue: ...
 
     def fix(self, issue: Issue, pdf: bytes, *, base_version: int) -> Issue:

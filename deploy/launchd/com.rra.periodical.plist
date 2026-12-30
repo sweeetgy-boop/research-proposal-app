@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  정기 보고서 예약 실행 (rra periodicals run-due) — launchd 사용자 에이전트 (ADR 0147).
+  월요일(주간)·수요일(월간) 05:30 과 로그인할 때 부르기만 한다. 할 차례가 있는지는 앱의 규칙이 정하고,
+  config/periodicals.yaml 의 스위치가 꺼져 있으면 바로 끝난다. 시각은 이 컴퓨터의 시간대를 따른다(한국 시간).
+  05:30 에 자고 있었으면 깨어날 때 launchd 가 한 번 부르고, 꺼져 있었으면 RunAtLoad 가 부른다.
+  소유자가 승인한 뒤에만 설치한다 — 순서는 deploy/README.md §2 "정기 보고서 예약".
+  설치: cp deploy/launchd/com.rra.periodical.plist ~/Library/LaunchAgents/ && launchctl load -w ~/Library/LaunchAgents/com.rra.periodical.plist
+  해제: launchctl unload -w ~/Library/LaunchAgents/com.rra.periodical.plist
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.rra.periodical</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/chan/projects/research-proposal-app/.venv/bin/rra</string>
+    <string>periodicals</string>
+    <string>run-due</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>/Users/chan/projects/research-proposal-app</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/Users/chan/projects/research-proposal-app/.venv/bin:/usr/bin:/bin</string>
+    <key>RRA_CONFIG_DIR</key>
+    <string>/Users/chan/projects/research-proposal-app/config</string>
+    <key>RRA_DATA_DIR</key>
+    <string>/Users/chan/projects/research-proposal-app/data</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>StartCalendarInterval</key>
+  <array>
+    <dict>
+      <key>Weekday</key>
+      <integer>1</integer>
+      <key>Hour</key>
+      <integer>5</integer>
+      <key>Minute</key>
+      <integer>30</integer>
+    </dict>
+    <dict>
+      <key>Weekday</key>
+      <integer>3</integer>
+      <key>Hour</key>
+      <integer>5</integer>
+      <key>Minute</key>
+      <integer>30</integer>
+    </dict>
+  </array>
+  <key>StandardOutPath</key>
+  <string>/Users/chan/Library/Logs/rra-periodical.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/chan/Library/Logs/rra-periodical.err.log</string>
+</dict>
+</plist>
