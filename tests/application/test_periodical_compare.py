@@ -15,7 +15,7 @@ from rra.adapters.fake.periodicals import FakePeriodicalSource
 from rra.application.ports.llm_cost import CostTally
 from rra.application.ports.periodical_rewrite import PeriodicalRewritePort
 from rra.application.ports.periodical_writer import Spending
-from rra.application.ports.sentence_compare import SentenceComparePort
+from rra.application.ports.sentence_compare import SourceComparePort
 from rra.application.services.periodical_compare import PeriodicalComparer
 from rra.application.services.periodical_desk import CannotFix, PeriodicalRejected, Step
 from rra.application.usecases.compare_sentences import CompareSentences
@@ -154,7 +154,7 @@ def real_compare(answer, calls=4):
         Voice(answer),
         "",
         CompareSettings(max_calls_per_chapter=calls),
-        kinds=rules.KINDS,
+        read=rules.read,
         look_for=rules.LOOK_FOR,
     )
 
@@ -418,7 +418,7 @@ async def test_a_summary_not_compared_waits_for_the_person():
 
 
 def test_the_parts_fit_their_ports():
-    assert isinstance(real_compare(dict), SentenceComparePort)
+    assert isinstance(real_compare(dict), SourceComparePort)
     assert isinstance(RewritePeriodicalTexts(Voice(dict), "", 1), PeriodicalRewritePort)
 
 

@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from rra.application.ports.llm_cost import LLMCostMeterPort
 from rra.application.ports.periodical_rewrite import PeriodicalRewritePort
 from rra.application.ports.periodical_writer import CostCapReached, Spending
-from rra.application.ports.sentence_compare import SentenceComparePort
+from rra.application.ports.sentence_compare import SourceComparePort
 from rra.domain.models.periodical import Compared, NewsItem
 from rra.domain.models.periodical_content import Content
 from rra.domain.models.periodical_settings import PeriodicalSettings
@@ -53,7 +53,7 @@ class Counts:
 class PeriodicalComparer:
     def __init__(
         self,
-        compare: SentenceComparePort,
+        compare: SourceComparePort,
         rewriter: PeriodicalRewritePort,
         meter: LLMCostMeterPort | None,
         cfg: PeriodicalSettings,

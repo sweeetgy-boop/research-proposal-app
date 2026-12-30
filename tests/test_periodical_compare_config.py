@@ -49,7 +49,7 @@ def test_the_local_model_never_answers_instead():
     cfg = on(feature_config(shipped(), "periodicals", PeriodicalSettings))
     made = outer.comparer(parts(shipped()), cfg)
     assert isinstance(made._compare, CompareSentences)
-    assert made._compare._kinds is rules.KINDS
+    assert made._compare._read is rules.read and made._compare._look_for is rules.LOOK_FOR
     assert made._compare._ask.local is None and made._rewriter._ask.local is None
     assert made._compare._ask.argon is not None
 
