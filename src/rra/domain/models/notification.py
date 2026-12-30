@@ -26,6 +26,7 @@ DeliveryStatus = Literal["sent", "queued", "skipped", "failed"]
 # 건너뛰거나 실패한 사유 — 열거값만(주소·본문·오류 문구 없음). 화면에는 내보내지 않는다.
 DeliveryReason = Literal[
     "",  # 보냄
+    "inbox_only",  # 부른 쪽이 메일은 보내지 말라고 했다
     "invalid",  # 알림의 꼴이 맞지 않음(받는 사람·주소 등)
     "store_failed",  # 알림함에 쓰지 못함
     "mail_not_ready",  # 메일 설정이 없다(또는 꼴이 맞지 않는다)
@@ -40,6 +41,11 @@ DeliveryReason = Literal[
 # cancelled = 보내기 전·다시 보내기를 기다리는 중에 프로세스가 끝났다
 MailError = Literal[
     "connect", "tls", "auth", "rejected", "timeout", "unknown", "cancelled", "other"
+]
+
+# 정해진 글로 나가는 알림 — 글은 rules/notify.LETTER_TEXT. 메일에는 그 글과 알림의 주소만 간다
+Letter = Literal[
+    "", "periodical_ready", "periodical_nothing", "periodical_no_weeklies", "periodical_unfinished"
 ]
 
 ID_PREFIX = "n-"
@@ -80,6 +86,9 @@ class Notification(BaseModel):
     created_at: str = ""  # 비우면 알림을 받는 쪽(NotifyRouter)이 지금 시각을 적는다
     read_at: str | None = None
     mail: MailNote | None = None  # 관리자 알림 메일에만 쓰인다
+    # 보낼 때만 쓰고 알림함에 적지 않는다 — 옛 코드가 모르는 칸이 든 알림을 읽지 못한다
+    letter: Letter = Field(default="", exclude=True)
+    inbox_only: bool = Field(default=False, exclude=True)  # 메일은 이미 나갔다 — 알림함에만 넣는다
 
     @field_validator("title", mode="before")
     @classmethod

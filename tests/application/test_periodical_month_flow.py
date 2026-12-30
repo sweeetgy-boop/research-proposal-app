@@ -147,7 +147,7 @@ async def test_a_first_month_needs_its_topic_and_glance(blank, status):
     if status == "failed":
         assert "심층 주제나 이달의 핵심" in job.message and "저장된 글은 그대로" in job.message
     else:
-        assert any("글이 없는 칸" in t and parts.NEWS in t for t in job.notices)
+        assert any("글이 없는 묶음" in t and parts.NEWS in t for t in job.notices)
 
 
 async def test_a_month_too_long_for_its_pages_says_what_came_down():

@@ -172,6 +172,15 @@ def written(content: MonthlyContent) -> dict[str, bool]:
     }
 
 
+def unwritten(content: object) -> str:
+    """월간에서 글이 없는 묶음을 알리는 글 — 모두 있거나 아직 쓰지 않았으면 빈칸."""
+    if not isinstance(content, MonthlyContent):
+        return ""
+    have = written(content)
+    empty = ", ".join(p for p in PARTS if not have[p])
+    return f"글이 없는 묶음: {empty}. [글과 도해 다시 쓰기]를 눌러 주십시오." if empty else ""
+
+
 def filled(new: MonthlyContent, old: object) -> tuple[MonthlyContent, list[str], list[str]]:
     """(쓸 내용, 앞의 글을 그대로 둔 묶음, 비어 있는 묶음)."""
     have = written(new)

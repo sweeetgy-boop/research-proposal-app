@@ -17,6 +17,7 @@ from rra.domain.rules import periodical_compare as compare
 from rra.domain.rules import periodical_items as found_items
 from rra.domain.rules import periodical_layout as layout
 from rra.domain.rules import periodical_month as month
+from rra.domain.rules import periodical_month_parts as month_parts
 from rra.domain.rules import periodical_relations as relations
 from rra.domain.rules import periodical_text as texts
 from rra.domain.rules.periodical_names import people
@@ -67,7 +68,7 @@ def steps(issue: Issue) -> list[Step]:
     names = [(k, _MONTHLY.get(k, x) if issue.kind == "monthly" else x) for k, x in _STEPS]
     done = {
         "period": True,
-        "find": bool(issue.found_at),
+        "find": bool(issue.found_at) and not month.waiting(issue),
         "pick": bool(plan and plan.picks and plan.topic)
         if issue.kind == "monthly"
         else bool(issue.picks),
@@ -81,6 +82,11 @@ def steps(issue: Issue) -> list[Step]:
     return [
         Step(k, label, "now" if k == now else "done" if done[k] else "todo") for k, label in names
     ]
+
+
+def scheduled(issue: Issue) -> bool:
+    """예약 실행이 만든, 아직 한 번도 확정하지 않은 초안."""
+    return issue.created_by == SCHEDULE_OWNER and not issue.published
 
 
 def pictures_left(issue: Issue, cfg: PeriodicalSettings) -> int:
@@ -199,6 +205,8 @@ def fix_problems(
     out += title_problems(issue) + compare.problems(issue, base, cfg)
     if not issue.picks:
         out.insert(0, Problem(code="no_picks", text=NO_PICKS))
+    if text := month.waiting_text(issue):
+        out.insert(0, Problem(code="weeks", text=text))
     if not issue.cover.image:
         text = "표지 그림을 고르지 않았습니다. 기본 표지를 골라도 됩니다."
         out.append(Problem(code="no_cover", slot="cover.image", label="표지 그림", text=text))
@@ -282,8 +290,11 @@ def thin(content: Content, cfg: PeriodicalSettings) -> list[str]:
 
 def advice(issue: Issue, cfg: PeriodicalSettings) -> list[str]:
     """확정을 막지 않고 담당자에게 알리는 것."""
-    out = []
+    refilled = month.refilled(issue) if issue.kind == "monthly" else ""
+    out = [refilled] if refilled else []
     content = issue.content
+    if gone := month_parts.unwritten(content):
+        out.append(gone)
     if content is not None:
         out += thin(content, cfg)
     names = layout.slots(content) if content is not None else {}

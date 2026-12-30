@@ -166,10 +166,11 @@ def body_for(tail: str) -> dict:
         "/plan": {"picks": []},
         "/content": {"content": {"kind": "weekly"}},
         "/proposals": {"slot": "lead.meaning", "checked": True},
+        "/notify": {"on": True},
         "/compared": {"keys": ["0" * 16], "checked": True},
     }
     plain = ("", "/ai/find", "/ai/plan", "/ai/write", "/ai/topics", "/ai/cover", "/ai/compare")
-    plain = (*plain, "/stop", "/check")
+    plain = (*plain, "/stop", "/check", "/notify")
     return ({} if tail in plain else {"base_version": 1}) | bodies.get(tail, {})
 
 
@@ -177,7 +178,7 @@ async def test_every_write_is_refused_to_guests_and_strangers(app):
     async with client_for(app) as c, client_for(app) as anon:
         g = await guest(c)
         found = writes(app)
-        assert len(found) == 21
+        assert len(found) == 22
         for method, path in found:
             tail = path.removeprefix(BASE).removeprefix("/{issue_id}").replace("{item}", "n1")
             url = path.replace("{issue_id}", "weekly-20261207").replace("{item}", "n1")
@@ -227,6 +228,7 @@ async def test_a_changed_meaning_is_shown_and_confirmed(tmp_path):
         row = rows["lead.title"]
         assert row["by"] == "person" and row["label"] == "핵심 기사 제목" and not row["confirmed"]
         assert set(row["found"][0]) == {"kind", "text", "mine", "theirs"}
+        assert set(row["sources"]) <= {i["id"] for i in now["items"]} and row["sources"]
         problem = next(p for p in now["problems"] if p["code"] == "compare_different")
         assert problem["key"] == row["key"]
         version = {"base_version": now["version"]}
@@ -241,6 +243,15 @@ async def test_a_changed_meaning_is_shown_and_confirmed(tmp_path):
         ok(await c.post(f"{url}/fix", headers=h, json={"base_version": now["version"]}))
         read = ok(await c.get(f"{url}?edition=1", headers=h))
         assert "compare" not in read  # 읽는 사람에게는 견준 기록이 없다
+
+
+async def test_about_tells_how_many_pictures_and_how_much(app):
+    async with client_for(app) as c:
+        limits = ok(await c.get(f"{BASE}/about", headers=AUTH))["limits"]
+        assert (limits["pictures_per_round"], limits["picture_usd"]) == (2, 0.05)
+        app.state.api_context.services["periodicals"]._painter = None
+        limits = ok(await c.get(f"{BASE}/about", headers=AUTH))["limits"]
+        assert "picture_usd" not in limits
 
 
 async def test_comparing_is_refused_while_it_is_off(app):

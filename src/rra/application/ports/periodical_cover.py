@@ -39,4 +39,7 @@ class PaintedCover:
 
 @runtime_checkable
 class CoverPainterPort(Protocol):
+    @property
+    def usd_each(self) -> float | None: ...  # 한 장의 예상 비용. 단가를 모르면 None
+
     async def paint(self, brief: CoverBrief) -> PaintedCover: ...

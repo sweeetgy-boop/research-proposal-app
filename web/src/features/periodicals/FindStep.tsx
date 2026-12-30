@@ -18,7 +18,7 @@ import { codeOf, problemText, useDropItem, useEnter, useJobAction, useWeeks, typ
 import { ItemText } from "./Items";
 import type { StepProps } from "./Maker";
 import { keptOf, useKeep } from "./kept";
-import { failuresOf, laneLine, labelOf } from "./model";
+import { enteredId, failuresOf, laneLine, labelOf, weekLine } from "./model";
 import { Refused } from "./Unsaved";
 
 function Weeks({ issue, busy }: { issue: MakeIssue; busy: boolean }) {
@@ -34,22 +34,26 @@ function Weeks({ issue, busy }: { issue: MakeIssue; busy: boolean }) {
       <h3 className="font-bold">이 달의 주간호</h3>
       {missing.length > 0 && (
         <p className="text-sm">
-          확정한 주간호가 없는 주가 {missing.length}개 있습니다. 주마다 어떻게 할지 골라 주십시오.
+          아직 확정되지 않은 주가 {missing.length}개 있습니다. 주마다 자료를 새로 찾을지, 빼고 진행할지 골라 주십시오. 주간호를 확정하면 그 호를 씁니다.
         </p>
       )}
       <ul className="divide-y rounded-lg border" aria-label="이 달의 주">
         {issue.weeks.map((w) => (
           <li key={w.start} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
-            <span className="font-medium">{w.label}</span>
+            <span className="min-w-0">
+              <span className="font-medium">{w.label}</span>
+              {!w.issue && <span className="block text-muted-foreground">{weekLine(w)}</span>}
+            </span>
             {w.issue ? (
-              <Badge variant="success">주간 제{w.number}호를 씁니다</Badge>
+              <Badge variant="success">{weekLine(w)}</Badge>
             ) : (
               <fieldset className="flex flex-wrap gap-x-4 gap-y-1" disabled={busy}>
                 <legend className="sr-only">{w.label} 정하기</legend>
+                {!shown(w) && <Badge variant="warning">아직 확정되지 않은 주</Badge>}
                 {(["find", "skip"] as const).map((c) => (
                   <label key={c} className="flex min-h-8 items-center gap-1.5">
                     <input type="radio" name={`week-${w.start}`} className="size-4 accent-primary" checked={shown(w) === c} onChange={() => choose(w.start, c)} />
-                    {c === "find" ? "자료를 새로 찾기" : "비워 두기"}
+                    {c === "find" ? "자료를 새로 찾기" : "빼고 진행"}
                   </label>
                 ))}
               </fieldset>
@@ -175,7 +179,7 @@ function Entered({ issue, about, busy }: { issue: MakeIssue; about: About; busy:
       <h3 className="font-bold">직접 넣은 자료 {rows.length}건</h3>
       <ul className="divide-y" aria-label="직접 넣은 자료">
         {rows.map((i) => (
-          <li key={i.id} className="flex items-start justify-between gap-3 py-3">
+          <li key={i.id} id={enteredId(i.id)} tabIndex={-1} className="flex items-start justify-between gap-3 py-3">
             <ItemText item={i} about={about} />
             <Button size="sm" variant="ghost" disabled={busy || drop.isPending} aria-label={`빼기 — ${i.title}`} onClick={() => drop.mutate({ item: i.id, base_version: issue.version })}>
               빼기
@@ -192,7 +196,7 @@ export function FindStep(props: StepProps) {
   const { issue, about, busy, goTo } = props;
   const find = useJobAction(issue.id);
   const monthly = issue.kind === "monthly";
-  const looked = issue.steps.some((s) => s.key === "find" && s.state === "done");
+  const looked = issue.steps.some((s) => s.key === "find" && s.state === "done") || issue.made_from.length > 0;
   const undecided = issue.weeks.some((w) => !w.issue && !w.choice);
   const failed = [...new Set(issue.lanes.flatMap((l) => failuresOf(l, about)))];
   const off = about.sources.filter((s) => !s.enabled);

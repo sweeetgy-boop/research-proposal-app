@@ -152,6 +152,25 @@ def test_watchers_turn_on_and_off(schedule):
     assert schedule.watchers() == ["b"]
 
 
+def test_the_day_the_admin_was_told_is_kept(schedule):
+    assert schedule.warned_on() == ""
+    schedule.warned("2027-02-01")
+    assert schedule.warned_on() == "2027-02-01"
+
+
+@pytest.mark.parametrize("broken", ["{", "null"])
+def test_a_broken_mark_counts_as_not_told(tmp_path, broken):
+    book = FilePeriodicalSchedule(tmp_path)
+    for name in ("schedule_warned.json", "schedule.json", "watchers.json"):
+        (tmp_path / name).write_text(broken, encoding="utf-8")
+    assert book.warned_on() == ""
+    book.warned("2027-02-01")
+    assert book.warned_on() == "2027-02-01"
+    for read in (book.tries, book.watchers):
+        with pytest.raises(PeriodicalUnreadable):
+            read()
+
+
 # ── 파일만의 약속 ────────────────────────────────────────
 @pytest.fixture
 def files(tmp_path):
@@ -270,3 +289,41 @@ def test_running_issues_are_counted_for_the_deploy(files):
     assert active_issues(files.root) == [W1]
     claim.release()
     assert active_issues(files.root) == []
+
+
+def test_only_an_empty_issue_can_be_thrown_away(store):
+    i, _ = store.create(week())
+    store.save_job(W1, PeriodicalJob(id="j", kind="find"))
+    with pytest.raises(PeriodicalConflict):
+        store.discard(W1, base_version=7)
+    store.discard(W1, base_version=1)
+    assert store.ids() == [] and store.job(W1) is None
+    with pytest.raises(PeriodicalNotFound):
+        store.discard(W1, base_version=1)
+    again, new = store.create(week())  # 사람이 다시 만들 수 있다
+    assert new and again.version == 1
+    store.save(i.model_copy(update={"items": [news(1)]}), base_version=1)
+    with pytest.raises(PeriodicalConflict):
+        store.discard(W1, base_version=2)
+    b, _ = store.create(week(12))
+    store.put_image(W2, b"picture")
+    with pytest.raises(PeriodicalConflict):
+        store.discard(W2, base_version=b.version)
+    assert set(store.ids()) == {W1, W2}
+
+
+def test_one_scheduled_run_at_a_time(schedule):
+    assert not schedule.held()
+    claim = schedule.hold()
+    assert claim and schedule.held() and schedule.hold() is None
+    assert schedule.begin(ScheduledTry(issue=W1, at="1"))  # 잠근 채로 적는다
+    claim.release()
+    assert not schedule.held()
+
+
+def test_a_scheduled_run_counts_as_work_between_its_steps(tmp_path):
+    root = tmp_path / "p"
+    claim = FilePeriodicalSchedule(root).hold()
+    assert active_issues(root) == ["schedule"]
+    claim.release()
+    assert active_issues(root) == []

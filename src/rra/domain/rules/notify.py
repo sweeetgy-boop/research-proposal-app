@@ -3,7 +3,8 @@
 지키는 것:
 - 직원에게 가는 메일은 **사내 업무메일(@korail.com)로만**, 제목·본문은 고정 문구("확인할 것이
   있습니다") + 앱 주소뿐이다. 알림의 제목(`Notification.title`)·문서 제목·과제명·사람 이름은 메일에
-  들어갈 길이 없다 — `user_mail` 은 알림을 받지 않는다(앱 주소만 받는다).
+  들어갈 길이 없다 — `user_mail` 은 알림을 받지 않는다(앱 주소만 받는다). 예외는 정해진 글의 이름
+  (`Notification.letter`)을 단 알림뿐이고, 그때도 `LETTER_TEXT` 의 글과 화면 주소만 간다.
 - 받지 않기(`NotifyPrefs.mail_off`)를 켠 사람·주소를 넣지 않은 사람·공용 계정에는 메일을 보내지
   않는다. 앱 안 알림함에는 그대로 남는다.
 - 메일 설정이 빠져 있으면 메일은 건너뛴다. 빠진 항목은 **이름만** 돌려준다(값은 다루지 않는다).
@@ -179,6 +180,23 @@ def user_mail(app_url: str = "") -> tuple[str, str]:
     return USER_MAIL_SUBJECT, "\n".join(lines) + "\n"
 
 
+LETTER_TEXT: dict[str, str] = {
+    "periodical_ready": "정기 보고서 초안이 준비됐습니다.",
+    "periodical_nothing": "정기 보고서 초안을 만들지 않았습니다. 쓸 수 있는 자료가 없습니다.",
+    "periodical_no_weeklies": "확정된 주간호가 없어 월간 보고서의 글을 쓰지 않았습니다.",
+    "periodical_unfinished": "정기 보고서 초안을 끝내지 못했습니다. 화면에서 확인해 주십시오.",
+}
+
+
+def letter_mail(letter: str, app_url: str, link: str) -> tuple[str, str]:
+    """정해진 글로 나가는 알림 메일의 (제목, 본문) — 글과 그 화면의 주소뿐이다. 알림의 제목은 받지
+    않는다."""
+    text = LETTER_TEXT[letter]
+    address, path = clean_app_url(app_url), safe_link(link)
+    lines = [text] + (["", f"{address}{path}"] if address and path else [])
+    return f"{MAIL_TAG} {text}", "\n".join(lines) + "\n"
+
+
 def one_line(text: object, limit: int) -> str:
     """한 줄로 — 줄바꿈·제어 문자를 빈칸으로 바꾸고 빈칸을 하나로 줄인 뒤 자른다."""
     if not isinstance(text, str):
@@ -294,6 +312,8 @@ def mail_route(
     is_throttled: bool = False,
 ) -> MailDecision:
     """이 알림을 메일로도 보낼지. 보내지 않으면 사유(열거값)."""
+    if notification.inbox_only:
+        return MailDecision(False, "inbox_only")
     if notification.audience == "admin":
         if not setup.ready:
             return MailDecision(False, "mail_not_ready")

@@ -303,7 +303,7 @@ def test_only_the_rows_on_the_screen_can_be_confirmed():
 
 def test_old_results_are_dropped_and_summaries_of_entered_articles_kept():
     i = draft()
-    mark = rules.with_summary(i, ITEM, True)
+    mark = rules.with_summary(i, ITEM, "unknown")
     old = Compared(key="0" * 16, state="different")
     i = i.model_copy(update={"compared": [*results(i), old, *mark]})
     kept = rules.kept(i, BASE, {})
@@ -312,7 +312,7 @@ def test_old_results_are_dropped_and_summaries_of_entered_articles_kept():
     (p,) = rules.problems(i, BASE, ON)
     assert (p.code, p.slot) == ("compare_unknown", "items.n1")
     assert rules.to_ask(i, BASE) == []  # 본문이 없어 다시 물을 수 없다
-    assert rules.with_summary(i, ITEM, False) == [c for c in kept if not c.item]
+    assert rules.with_summary(i, ITEM, "") == [c for c in kept if not c.item]
 
 
 # ── 답과 다시 쓰기 ────────────────────────────────────────

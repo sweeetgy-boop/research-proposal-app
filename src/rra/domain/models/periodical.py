@@ -221,6 +221,7 @@ class WeekChoice(_Model):
 
     start: date  # 그 주의 월요일
     choice: Literal["", "find", "skip"] = ""
+    looked: bool = False  # 그 주의 자료를 새로 찾아 담았다
 
 
 class Suggestion(_Model):
@@ -261,12 +262,22 @@ class PeriodicalJob(_Model):
 
 
 # ── 예약 실행 ────────────────────────────────────────────
+NoticeState = Literal["", "mailed", "done"]  # 아직 · 메일만 나갔다 · 알림함에 넣었다
+TryResult = Literal[
+    "running", "made", "existed", "taken", "no_items", "no_weeklies", "cost_cap", "failed"
+]
+
+
 class ScheduledTry(_Model):
     """예약 실행이 해 본 차례 하나 — 실패해도 같은 차례를 저절로 다시 하지 않는다."""
 
     issue: IssueId
-    at: str = ""
-    result: Literal["running", "made", "existed", "no_items", "cost_cap", "failed"] = "running"
+    at: str = ""  # 시작한 때
+    result: TryResult = "running"
+    cost_usd: float = 0
+    told: bool = False  # 알렸거나 알릴 것이 없다. 거짓으로 남으면 다음 실행이 알린다
+    # 받는 사람(소유자 키 또는 "admin")마다 어디까지 갔는가. 못 간 것만 다시 보낸다
+    notices: dict[str, NoticeState] = Field(default_factory=dict)
 
 
 # ── 자료와 견준 결과 ─────────────────────────────────────

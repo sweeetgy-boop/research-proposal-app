@@ -35,8 +35,12 @@ class Spending:
     unpriced: int = 0  # 단가를 몰라 넣지 못한 호출
     estimated: int = 0  # 단가나 사용량을 몰라 넉넉히 어림해 넣은 호출
 
+    @property
+    def reached(self) -> bool:
+        return self.limit_usd is not None and self.spent_usd >= self.limit_usd
+
     def check(self) -> None:
-        if self.limit_usd is not None and self.spent_usd >= self.limit_usd:
+        if self.reached:
             raise CostCapReached("이번 작업의 AI 비용 상한에 닿아 멈췄습니다.")
 
     def add(self, usd: float | None) -> None:

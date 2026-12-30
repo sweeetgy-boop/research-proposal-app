@@ -37,7 +37,7 @@ export default defineConfig({
     ...(ONLY === "editor" ? [] : [{ name: "chromium", use: { ...devices["Desktop Chrome"] }, testIgnore: EDITOR_SPECS }]),
     // 보면서 고치는 편집 화면(ADR 0133) — 한글 파일까지 보려면 양식이 있어야 해, 시험용 양식을 넣은 설정 사본으로 띄운 서버를 따로 쓴다
     ...(ONLY === "main" ? [] : [{ name: "editor", use: { ...devices["Desktop Chrome"], baseURL: `http://127.0.0.1:${EDITOR_PORT}` }, testMatch: EDITOR_SPECS }]),
-    // 사파리 엔진은 손으로만 돌린다: RRA_E2E_WEBKIT=1 npx playwright test --project=editor-webkit (CI 는 chromium 만 받는다)
+    // 사파리 엔진은 손으로만 돌린다: RRA_E2E_WEBKIT=1 npx playwright test --project=editor-webkit (CI 는 chromium 만 받는다). 정기 보고서는 기간마다 호가 하나라 editor 와 같은 서버에서 이어 돌리지 않는다
     ...(process.env.RRA_E2E_WEBKIT
       ? [{ name: "editor-webkit", use: { ...devices["Desktop Safari"], baseURL: `http://127.0.0.1:${EDITOR_PORT}` }, testMatch: EDITOR_SPECS }]
       : []),

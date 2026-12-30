@@ -61,6 +61,7 @@ from rra.domain.rules import periodical_items as found_items
 from rra.domain.rules import periodical_layout as layout
 from rra.domain.rules import periodical_month as month
 from rra.domain.rules import periodical_period as periods
+from rra.domain.rules.periodical_schedule import may_watch
 from rra.domain.rules.periodical_text import TextRejected
 from rra.entrypoints.api.cancellable import cancel_on_disconnect
 from rra.entrypoints.api.context import STAFF_ONLY, ApiProblem
@@ -211,6 +212,7 @@ def _maker(prefix: str, issue: Issue, desk: Any, can_make: bool) -> dict[str, An
         **_head(prefix, issue),
         "editable": can_make and issue.status == "draft",
         "version": issue.version,
+        "scheduled": flow.scheduled(issue),
         "steps": [{"key": s.key, "label": s.label, "state": s.state} for s in flow.steps(issue)],
         "lanes": [r.model_dump(mode="json") for r in issue.lanes],
         "items": [
@@ -264,6 +266,7 @@ def _maker(prefix: str, issue: Issue, desk: Any, can_make: bool) -> dict[str, An
                     "state": r.result.state,
                     "found": [f.model_dump() for f in r.result.found],
                     "confirmed": r.result.confirmed,
+                    "sources": list(r.sources),
                 }
                 for r in rows
             ],
@@ -339,7 +342,12 @@ def register(app, ctx) -> None:
     async def periodical_about(request: Request) -> dict[str, Any]:
         who = ctx.require_login(request)
         cfg = desk.settings
-        return {
+        board = ctx.services.get("periodical_schedule")
+        notify: dict[str, Any] = {}  # 없으면 화면이 [초안 알림 받기]를 보이지 않는다
+        if board is not None and may_watch(who):
+            with contextlib.suppress(PeriodicalUnreadable):
+                notify = {"notify": board.watching(ctx.owner_key(request))}
+        return notify | {
             "can_make": flow.allows(who, "make"),
             "kinds": [
                 {
@@ -366,6 +374,8 @@ def register(app, ctx) -> None:
                 "word": cfg.text.word_chars,
                 "entry_text": cfg.entry.max_text_chars,
                 "pictures": cfg.cover.max_images,
+                "pictures_per_round": cfg.cover.per_round,
+                **({"picture_usd": each} if (each := desk.picture_usd) else {}),
                 "month_highlights": cfg.monthly.highlights,
             },
         }
@@ -413,6 +423,7 @@ def register(app, ctx) -> None:
                 )
                 if making:
                     row["working"] = issue.status == "draft"
+                    row["scheduled"] = flow.scheduled(issue)
                 rows.append(row)
         return {"issues": ctx.clean_data(rows)}
 

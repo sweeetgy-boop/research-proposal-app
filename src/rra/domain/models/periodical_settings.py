@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -222,6 +223,11 @@ class ScheduleSettings(_Config):
     monthly: ScheduleSlot = ScheduleSlot(weekday="wed")
     max_cost_usd: float = Field(default=1.0, gt=0, le=100, allow_inf_nan=False)  # 한 번 실행에
     catch_up_days: int = Field(default=6, ge=0, le=31)  # 놓친 차례를 늦게라도 하는 날수
+    starts_on: date | None = None  # 이 날보다 앞선 차례는 놓친 것으로 치지 않는다
+    source_retries: int = Field(default=2, ge=0, le=5)  # 연결하지 못한 자료원을 다시 묻는 횟수
+    retry_minutes: float = Field(default=5, ge=0, le=30)
+    limit_minutes: float = Field(default=60, gt=0, le=240)  # 한 차례의 시간 상한
+    wait_minutes: float = Field(default=60, ge=0, le=240)  # 백업·배포가 끝나기를 기다리는 상한
 
 
 class Wording(_Config):
@@ -233,8 +239,10 @@ class Wording(_Config):
     empty_week: str = "확인된 소식 없음"  # 월간 흐름표에서 소식이 없는 주
     unlisted_week: str = "고른 소식 없음"  # 〃 소식은 있는데 싣지 않은 주
     skipped_week: str = "이 주의 자료는 모으지 않음"  # 〃 확정한 주간호가 없어 빼기로 한 주
+    waiting_week: str = "아직 확정되지 않은 주"  # 〃 담당자가 아직 정하지 않은 주
     made_from: str = "확정한 주간호({numbers})의 소식을 모아 다시 썼습니다."
     skipped_weeks: str = "자료를 모으지 않은 주: {names}."
+    waiting_weeks: str = "아직 확정되지 않은 주: {names}."
     meaning: str = "우리 연구원에 주는 의미"
     proposal_checked: str = "‘{heading}’은 AI 제안을 담당자가 확인한 것입니다."
     cover_note: str = "표지 그림은 내용을 표현한 삽화로, 실제 장비나 열차가 아닙니다."
