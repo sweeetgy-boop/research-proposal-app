@@ -71,7 +71,8 @@ def table(body: reading.SharedBody) -> list[tuple[str, str, str, str]]:
 # ── 종류를 빠뜨리지 않는다 ───────────────────────────────────
 def test_every_shareable_kind_has_a_reader():
     """새 종류를 공유할 수 있게 하면(`shared_view.RULES`) 본문을 읽는 규칙도 있어야 한다."""
-    needs_settings = {BUDGET}  # 비목 설정이 필요해 조립 확장이 넘긴다
+    # 비목·장 번호 설정이 필요해 조립 확장이 넘긴다
+    needs_settings = {BUDGET, "final_report"}
     kinds = {str(k) for k in sv.RULES if sv.shareable(k)}
     assert set(map(str, reading.READERS)) == kinds - needs_settings
 

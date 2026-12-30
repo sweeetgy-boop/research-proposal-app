@@ -270,6 +270,9 @@ class WritingSettings(_Config):
     concurrency: int = Field(default=3, ge=1, le=16)  # 장 안에서 동시에 쓰는 묶음
     max_paragraphs: int = Field(default=12, ge=1)  # 답 하나의 문단 수
     max_paragraph_chars: int = Field(default=1500, ge=100)
+    # 문장의 낱말 가운데 근거 글에 있는 것이 이보다 적으면 버린다 — 수도 이름도 없이 지어낸 문장
+    min_shared_words: float = Field(default=0.5, ge=0, le=1)
+    max_jobs: int = Field(default=2, ge=1, le=8)  # 동시에 쓰는 보고서 수
     quote_chars: int = Field(default=25, ge=10, le=200)  # 원문과 이만큼 이어서 같으면 인용
     quote_open: str = "“"
     quote_close: str = "”"
@@ -292,6 +295,13 @@ class RoleLabel(_Config):
     to: Literal["researchers", "advisors"] = "researchers"
 
 
+class ReferenceLabels(_Config):
+    """참고문헌 줄에 넣을 값을 자료에서 찾는 이름표."""
+
+    organization: tuple[str, ...] = ()
+    date: tuple[str, ...] = ()
+
+
 class NumberSettings(_Config):
     enabled: bool = True
     max_conflicts: int = Field(default=200, ge=1)
@@ -301,6 +311,8 @@ class FinalReportSettings(_Config):
     enabled: bool = False
     staff_only: bool = True  # 공용 계정은 여러 사람이 함께 써서 원본을 "주인만" 볼 수 없다
     organization: str = ""
+    about: str = ""  # 화면의 안내 문장
+    formats: tuple[Literal["hwpx", "hwp", "pdf", "docx"], ...] = ("hwpx", "hwp", "pdf", "docx")
     max_sources: int = Field(default=10, ge=1, le=50)
     max_file_bytes: int = Field(default=100 * 1024 * 1024, ge=1024)
     max_total_bytes: int = Field(default=400 * 1024 * 1024, ge=1024)
@@ -309,10 +321,14 @@ class FinalReportSettings(_Config):
     numbers: NumberSettings = NumberSettings()
     front_labels: tuple[FrontLabel, ...] = ()
     role_labels: tuple[RoleLabel, ...] = ()
-    layout: ReportLayout
+    reference_labels: ReferenceLabels = ReferenceLabels()
+    # 설정 파일이 없으면 꺼진 채로 앱이 뜬다. 켜려면 꼭 있어야 한다
+    layout: ReportLayout = Field(default=None)  # type: ignore[assignment]
 
     @model_validator(mode="after")
     def _keys(self) -> FinalReportSettings:
+        if self.enabled and self.layout is None:
+            raise ValueError("켜려면 구성(layout)이 있어야 합니다.")
         bad = [f.key for f in self.front_labels if not re.fullmatch(r"[a-z][a-z0-9_]*", f.key)]
         if bad:
             raise ValueError("앞붙이 이름표의 key 모양이 올바르지 않습니다.")
