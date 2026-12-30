@@ -30,10 +30,6 @@ from rra.domain.rules.source_refs import bare_title, key_of, one_line, split_key
 TEXT_KINDS = ("paragraph", "list_item")
 OBJECT_KINDS = ("table", "figure")
 _PART = re.compile(r"([csa])(\d{1,9})")
-_INTRO = ("서론", "머리말", "개요", "연구개요", "과업개요", "연구의개요")
-_END = ("결론", "맺음말", "결론및제언", "결론및향후과제", "요약및결론", "제언")
-# 서론의 절 이름과 자료의 절 이름을 잇는 말 — 설정의 차례(목적·내용·방법)와 같다
-_INTRO_HINTS = (("목적", "배경", "필요성"), ("내용", "범위"), ("방법", "절차", "체계", "추진"))
 
 
 class PlanRejected(ValueError):
@@ -134,9 +130,10 @@ def has_content(unit: SourceUnit, docs: Mapping[str, SourceDoc]) -> bool:
 
 
 # ── 규칙 목차 ──────────────────────────────────────────────
-def _hint(title: str) -> int | None:
+def _hint(title: str, cfg: OutlineSettings) -> int | None:
+    """서론의 몇째 절에 들 제목인가."""
     key = tight(title)
-    for i, words in enumerate(_INTRO_HINTS):
+    for i, words in enumerate(cfg.intro_hints):
         if any(w in key for w in words):
             return i
     return None
@@ -160,11 +157,11 @@ def rule_plan(
         if unit.role != "body" or not has_content(unit, docs):
             continue
         top = unit.path[0] if unit.path else unit.title
-        if _is(top, (*_INTRO, cfg.intro_title)):
-            found = _hint(unit.title)
+        if _is(top, (*cfg.intro_titles, cfg.intro_title)):
+            found = _hint(unit.title, cfg)
             spot = min(found if found is not None else 0, len(intro) - 1)
             intro[spot].units.append(unit.id)
-        elif _is(top, (*_END, cfg.conclusion_title)):
+        elif _is(top, (*cfg.conclusion_titles, cfg.conclusion_title)):
             ending.append(unit.id)
         else:
             chapter = chapters.setdefault(tight(top), PlanChapter(id="", title=top))
@@ -184,7 +181,7 @@ def rule_plan(
                 id="",
                 title=cfg.conclusion_title,
                 role="conclusion",
-                sections=[PlanSection(id="", title="요약 및 결론", units=ending)],
+                sections=[PlanSection(id="", title=cfg.conclusion_section, units=ending)],
             ),
         ],
         appendices=appendices,
@@ -207,7 +204,7 @@ def _insert(
 
 def _appendix_title(unit: SourceUnit, cfg: OutlineSettings) -> str:
     title = one_line(unit.title)
-    return title if not _is(title, cfg.appendix_titles) else "부록"
+    return title if not _is(title, cfg.appendix_titles) else cfg.appendix_title
 
 
 # ── 정리·검사 ──────────────────────────────────────────────
@@ -247,7 +244,7 @@ def arrange(
     ending = ending.model_copy(
         update={
             "title": cfg.conclusion_title,
-            "sections": ending.sections or [PlanSection(id="", title="요약 및 결론")],
+            "sections": ending.sections or [PlanSection(id="", title=cfg.conclusion_section)],
         }
     )
     room = cfg.max_chapters - 2
@@ -257,7 +254,9 @@ def arrange(
         update={
             "chapters": [intro, *body, ending],
             "appendices": [
-                a.model_copy(update={"units": kept, "title": one_line(a.title)[:120] or "부록"})
+                a.model_copy(
+                    update={"units": kept, "title": one_line(a.title)[:120] or cfg.appendix_title}
+                )
                 for a in plan.appendices
                 if (kept := fresh.units(a.units))
             ],
@@ -275,7 +274,7 @@ def _intro(chapter: PlanChapter | None, cfg: OutlineSettings) -> PlanChapter:
             (i for i, s in enumerate(slots) if tight(s.title) == tight(section.title)), None
         )
         if spot is None:
-            found = _hint(section.title)
+            found = _hint(section.title, cfg)
             spot = found if found is not None else n
         slot = slots[min(spot, len(slots) - 1)]
         slot.units.extend(section.units)
@@ -312,6 +311,10 @@ def plan_ids(plan: ReportPlan | None) -> list[str]:
         *(i for c in plan.chapters for i in (c.id, *(s.id for s in c.sections))),
         *(a.id for a in plan.appendices),
     ]
+
+
+def plan_titles(plan: ReportPlan | None) -> dict[str, str]:
+    return {x.id: x.title for c in (plan.chapters if plan else ()) for x in (c, *c.sections)}
 
 
 def last_parts(last: Mapping[str, int], ids: Iterable[str]) -> dict[str, int]:

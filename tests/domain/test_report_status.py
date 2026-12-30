@@ -48,9 +48,9 @@ def conflict(cid: str, chosen: str | None = None) -> NumberConflict:
 
 def test_a_chosen_number_is_applied_only_when_nothing_waits_for_it():
     waiting = report({"needs": ["number:n1", "number:n2"]})
-    both = [conflict("n1", "52건"), conflict("n2")]
+    both = ReportWork(number_conflicts=[conflict("n1", "52건"), conflict("n2")])
     assert rs.number_targets(waiting, both) == [] and rs.applied_numbers(waiting, both) == set()
-    ready = [conflict("n1", "52건"), conflict("n2", "3건")]
+    ready = ReportWork(number_conflicts=[conflict("n1", "52건"), conflict("n2", "3건")])
     assert [i for _, _, i in rs.number_targets(waiting, ready)] == [["n1", "n2"]]
     assert rs.applied_numbers(waiting, ready) == set()
     assert rs.applied_numbers(report({"text": "글"}), ready) == {"n1", "n2"}
@@ -83,6 +83,23 @@ def test_version_names():
         ]
     )  # fmt: skip
     assert got == [
-        "보고서 만들기", "다시 쓰기 전 (목차 확정)", "글 쓰기", "다시 쓰기 전 (글 쓰기)",
+        "보고서 만들기", "쓰기 전 (목차 확정)", "글 쓰기", "다시 쓰기 전 (글 쓰기)",
         "글 쓰기", "고른 숫자로 다시 쓰기 전 (직접 저장)", "고른 숫자로 다시 쓰기",
     ]  # fmt: skip
+
+
+def test_what_rests_on_each_source_is_counted_once_per_block():
+    def ref(source, block):
+        return {"source": source, "block": block}
+
+    both = [ref("src1", "b0001"), ref("src1", "b0002"), ref("src2", "b0001")]
+    blocks = [
+        {"kind": "paragraph", "id": "p1", "text": "글", "refs": both},
+        {"kind": "table", "id": "t1", "rows": [[{"text": "칸"}]], "refs": [ref("src2", "b0003")]},
+    ]
+    section = {"id": "s1", "title": "절", "blocks": blocks}
+    made = FinalReport.model_validate({"chapters": [{"id": "c1", "sections": [section]}]})
+    assert rs.used_counts(made) == {
+        "src1": {"paragraphs": 1, "objects": 0},
+        "src2": {"paragraphs": 1, "objects": 1},
+    }

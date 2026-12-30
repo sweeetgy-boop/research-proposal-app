@@ -349,3 +349,15 @@ def test_backup_archive_carries_projects_and_docs_and_counts_only_runs(tmp_path)
     assert restored.list_doc_files("u1", DID) == store.list_doc_files("u1", DID)  # 빠진 첨부 없음
     assert packed["skipped"] == 0
     assert _mode(restored_root / "u1" / "_projects" / f"{PID}.json") == 0o600
+
+
+def test_a_middle_version_can_be_dropped_but_not_the_current_one(store):
+    first = a_doc()
+    for n in (1, 2, 3):
+        store.save_doc(first.model_copy(update={"version": n}))
+    store.drop_doc_version("u1", DID, 2)
+    store.drop_doc_version("u1", DID, 3)
+    store.drop_doc_version("u1", DID, 9)
+    assert store.doc_versions("u1", DID) == [1, 3] and store.load_doc("u1", DID).version == 3
+    with pytest.raises(DocNotFound):
+        store.drop_doc_version("u2", DID, 1)

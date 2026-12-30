@@ -485,8 +485,10 @@ class ProjectManager:
         base_version: int,
         content: Any = UNSET,
         meta: Any = UNSET,
+        fold: bool = False,
     ) -> SavedDoc:
-        """저장 — 바뀐 것이 있을 때만 버전이 하나 오른다. base_version(읽었을 때의 버전)은 꼭 준다 —
+        """fold: 바로 앞 판을 남기지 않는다 — 앱이 한 작업에서 이어 저장한 중간 판일 때만 준다.
+        저장 — 바뀐 것이 있을 때만 버전이 하나 오른다. base_version(읽었을 때의 버전)은 꼭 준다 —
         지금 버전과 다르면 DocConflict (충돌 검사 없이 덮어쓰는 길은 없다)."""
         doc = self.get_doc(user, doc_id)
         if base_version != doc.version:
@@ -510,6 +512,8 @@ class ProjectManager:
             # 새로 붙여 스스로 잠그는 저장도 받지 않는다
             raise DocRejected(lock_rules.NEEDS_DROPPED)
         self.store.save_doc(revised)
+        if fold:
+            self.store.drop_doc_version(user, doc.id, doc.version)
         self._touch_link(user, revised, now)
         return SavedDoc(revised, True)
 

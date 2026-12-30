@@ -59,9 +59,10 @@ def _sub(inner: str) -> str:
 
 
 def _placed(para: HanP, side: str) -> str:
+    unit = _simple(para.item.unit) if isinstance(para.item, T) and para.item.unit else ""
     return (
         f'<hp:sz width="{_han.BODY_WIDTH}" height="{para.height}"/><hp:pos treatAsChar="1"/>'
-        f'<hp:caption side="{side}">{_sub(_simple(para.item.caption))}</hp:caption>'
+        f'<hp:caption side="{side}">{_sub(_simple(para.item.caption) + unit)}</hp:caption>'
     )
 
 

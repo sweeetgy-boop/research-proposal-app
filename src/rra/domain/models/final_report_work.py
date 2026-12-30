@@ -99,7 +99,9 @@ class NumberConflict(_Model):
     unit: str = ""
     sides: list[NumberSide] = Field(default_factory=list)
     sure: bool = True  # False 면 같은 항목인지 확실하지 않다 — 알리기만 하고 문장을 막지 않는다
+    hidden: bool = False  # 목록에 보이지 못한 것 — 그 숫자를 쓴 문장에 표시만 한다
     chosen: str | None = None  # sides 가운데 사용자가 고른 value
+    cleared: bool = False  # 골랐다가 "고르지 않음"으로 — 본문에 넣은 숫자를 도로 비워야 한다
 
 
 class Missing(_Model):
@@ -146,6 +148,14 @@ class Saved(_Model):
     job: str = ""  # 뒤에서 쓴 것이면 그 작업의 번호
 
 
+class GoneSource(_Model):
+    """뺀 자료 — 같은 파일을 다시 올리면 옛 번호를 이어 남은 출처가 살아난다."""
+
+    id: str
+    sha: str
+    reader: int  # 읽는 규칙의 판. 다르면 조각 번호가 달라 잇지 않는다
+
+
 class ReportWork(_Model):
     sources: list[SourceEntry] = Field(default_factory=list)
     outline_draft: ReportPlan | None = None
@@ -153,11 +163,17 @@ class ReportWork(_Model):
     number_conflicts: list[NumberConflict] = Field(default_factory=list)
     missing: list[Missing] = Field(default_factory=list)
     found: list[FoundValue] = Field(default_factory=list)
+    gone: list[GoneSource] = Field(default_factory=list)
     next_source: int = 1  # 뺀 파일의 번호를 다시 쓰지 않는다
     # 목차 번호의 갈래(c·s·a) → 마지막으로 쓴 수. 없어진 장·절의 번호를 다시 쓰지 않는다
     last_parts: dict[str, int] = Field(default_factory=dict)
     displaced: list[Displaced] = Field(default_factory=list)
+    # 자리 → 앱이 마지막으로 쓴 내용의 지문(`rules/report_marks`). 지금과 다르면 사람이 고친 것이다
+    wrote: dict[str, str] = Field(default_factory=dict)
     saved: Saved | None = None
+    # 문단 id → 문장의 지문(`rules/number_marks`). 글은 적지 않는다
+    dismissed: dict[str, list[str]] = Field(default_factory=dict)  # 사람이 지운 숫자 표시
+    others: dict[str, list[str]] = Field(default_factory=dict)  # 다른 대상의 수라고 가린 문장
 
 
 class ReportJob(_Model):

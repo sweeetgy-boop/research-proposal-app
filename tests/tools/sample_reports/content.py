@@ -29,7 +29,7 @@ class T:
     caption: str
     rows: tuple[tuple[str, ...], ...]  # 모든 칸 — 합쳐져 없는 칸은 None 이 아니라 빈칸
     spans: tuple[tuple[int, int, int, int], ...] = ()  # (행, 열, 행 병합, 열 병합)
-    unit: str = ""
+    unit: str = ""  # 제목 밑의 "(단위: 건)"
 
     def cells(self) -> list[tuple[int, int, int, int, str]]:
         """합쳐진 칸은 왼쪽 위 하나만."""

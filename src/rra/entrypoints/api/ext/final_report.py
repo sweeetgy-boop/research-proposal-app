@@ -51,12 +51,20 @@ from rra.application.services.final_report_desk import (
     ReadBusy,
     ReportBusy,
     ReportRejected,
+    TooMany,
     open_doc,
 )
 from rra.application.services.project_manager import DocConflict, DocRejected
 from rra.domain.models.final_report_work import ReportPlan
 from rra.domain.models.project import kind_label
-from rra.domain.rules import report_edit, report_layout, report_share, report_status
+from rra.domain.rules import (
+    number_marks,
+    number_objects,
+    report_edit,
+    report_layout,
+    report_share,
+    report_status,
+)
 from rra.domain.rules.project_docs import GuardRejected, ProjectRejected
 from rra.domain.rules.run_title import safe_title
 from rra.domain.rules.shared_view import shared_doc, shared_response
@@ -137,6 +145,34 @@ def _numbers(report: Any, layout: Any) -> tuple[list[dict[str, str]], Any]:
     return lines, shown
 
 
+def _left_places(now: Any, shown: Any, labels: Any) -> dict[str, list[dict[str, Any]]]:
+    """숫자 항목마다 바뀌지 않고 남은 자리 — 장·절은 화면과 같은 이름으로."""
+    names = {
+        s.id: (shown.headings.get(c.id, c.title), shown.headings.get(s.id, s.title))
+        for c in now.report.chapters
+        for s in c.sections
+    }
+    names |= {a.id: (shown.headings.get(a.id, a.title), "") for a in now.report.appendices}
+    names |= {f"summary.{k}": (report_share.SUMMARY, name) for k, name in labels["summary"].items()}
+    names["practical"] = (report_share.PRACTICAL, "")
+    chosen = {c.id: c.chosen for c in now.work.number_conflicts}
+    found = number_marks.left_places(now.report, now.work)
+    return {
+        i: [
+            {
+                "chapter": names.get(p.where, ("", ""))[0],
+                "section": names.get(p.where, ("", ""))[1],
+                "paragraph": p.paragraph,
+                "sentence": p.sentence,
+                "chosen": chosen[i],
+                "value": p.value,
+            }
+            for p in places
+        ]
+        for i, places in found.items()
+    }
+
+
 def report_view(
     ctx: Any, desk: Any, doc: Any, *, shared: bool = False, owner: bool = True
 ) -> dict[str, Any]:
@@ -171,13 +207,21 @@ def report_view(
     work = now.work
     titles = {s.id: s.title or s.name for s in work.sources}
     marks = report_share.notes(now.report, work.sources)
-    applied = report_status.applied_numbers(now.report, work.number_conflicts)
+    used = report_status.used_counts(now.report)
+    applied = report_status.applied_numbers(now.report, work)
+    left = _left_places(now, shown, view["labels"])
     missing = [*report_status.notices(now.report, work), *work.missing]
     view |= {
         "project_id": doc.project_id,
         "notes": [{"id": i, "text": t} for i, t in marks.items()],
         "broken": [{"paragraph": b.paragraph, "word": b.word} for b in shown.broken],
-        "sources": [s.model_dump(mode="json", exclude={"sha"}) for s in work.sources],
+        "sources": [
+            {
+                **s.model_dump(mode="json", exclude={"sha"}),
+                "used": used.get(s.id, {"paragraphs": 0, "objects": 0}),
+            }
+            for s in work.sources
+        ],
         "outline_ready": work.outline is not None,
         "number_conflicts": [
             {
@@ -186,6 +230,7 @@ def report_view(
                 "sure": c.sure,
                 "chosen": c.chosen,
                 "applied": c.id in applied,
+                "left": left.get(c.id, []),
                 "sides": [
                     {
                         "value": s.value,
@@ -196,8 +241,18 @@ def report_view(
                 ],
             }
             for c in work.number_conflicts
+            if not c.hidden  # 넘친 수는 missing 의 안내로
         ],
-        "numbers_pending": len(report_status.number_targets(now.report, work.number_conflicts)),
+        "numbers_pending": len(report_status.rewritable(now.report, work)),
+        "object_notices": [
+            {"id": i, "text": t}
+            for i, every in number_objects.lines(now.report, work).items()
+            for t in every
+        ],
+        "title_notices": [
+            {"id": i, "value": lost, "chosen": chosen}
+            for i, lost, chosen in number_objects.titles(now.report, work)
+        ],
         "checks_pending": report_status.checks_pending(now.report),
         "missing": [m.model_dump(mode="json") for m in missing],
         "displaced": [d.model_dump(mode="json") for d in work.displaced],
@@ -237,7 +292,7 @@ def register(app, ctx) -> None:
         if doc is None:
             raise GuardRejected(MAKE_HERE)
         try:
-            fixed = report_edit.guard(report_edit.read(doc.content), content, desk.settings)
+            fixed = desk.guarded(doc, content)
         except report_edit.EditRejected as exc:
             raise GuardRejected(str(exc)) from None
         return fixed.model_dump(mode="json")
@@ -275,7 +330,7 @@ def register(app, ctx) -> None:
         if isinstance(exc, SourceStoreError):
             logger.warning("api.final_report.store_failed")
             return HTTPException(503, STORE_FAILED)
-        if isinstance(exc, ReadBusy):
+        if isinstance(exc, ReadBusy | TooMany):
             return HTTPException(503, str(exc))
         return HTTPException(422, str(exc))
 
@@ -576,8 +631,11 @@ def register(app, ctx) -> None:
                 "paragraphs": found.paragraphs,
                 "unsourced_count": len(found.unsourced),
                 "copied_count": len(found.copied),
+                "mismatched_count": len(found.mismatched),
                 "unsourced": [vars(u) for u in found.unsourced],
                 "copied": [vars(c) for c in found.copied],
+                # 출처와 글이 맞지 않을 수 있는 문단 — 직접 고친 것만
+                "mismatched": [vars(m) for m in found.mismatched],
             }
         )
 
