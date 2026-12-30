@@ -213,3 +213,22 @@ def test_a_very_long_title_takes_time_in_proportion(cfg):
         assert took(40_000) < 30 * took(5_000)  # 8 배 길면 8 배쯤 — 제곱이면 64 배
     finally:
         gc.enable()
+
+
+def test_empty_number_boxes_are_told_and_stay_empty(cfg):
+    front = FRONT.model_copy(update={"registration_no": "", "classification_no": " "})
+    file, told = render(cfg, FinalReport(front=front))
+    names = told["blank_fields"].names
+    assert {cfg.cover.registration_label, cfg.cover.classification_label} <= set(names)
+    boxes = [s for s in shapes(file, file.sections[1]) if s["line"] and s["box"][2:] == (62, 5)]
+    assert [s["text"] for s in boxes] == ["등록번호", "분류번호"]
+
+
+def test_every_note_line_of_the_cover_is_written(cfg):
+    parts = [
+        p.model_copy(update={"notes": ("첫째 줄", "둘째 줄")}) if p.body == "cover" else p
+        for p in cfg.components
+    ]
+    file, _ = render(cfg.model_copy(update={"components": tuple(parts)}), FinalReport(front=FRONT))
+    text = words(file.sections[0])
+    assert "첫째 줄" in text and "둘째 줄" in text
