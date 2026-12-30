@@ -2,7 +2,7 @@
 
 ## 전달한 것
 - 주간·월간 정기 보고서의 서버 뼈대: 모양·규칙·포트·보관함(`data/periodicals/`, 백업 묶음 `periodicals`)·흐름·`/v1/periodicals` 주소·가짜 어댑터. 스위치는 모두 꺼짐(`config/periodicals.yaml`).
-- import-linter 계약 3건 추가(49 → 52). `rra runs active` 가 도는 정기 보고서도 센다.
+- import-linter 계약 3건 추가. `rra runs active` 가 도는 정기 보고서도 센다.
 - 계약 `docs/contracts/periodicals.md`.
 
 ## 남은 것
