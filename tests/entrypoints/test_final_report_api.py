@@ -3,15 +3,21 @@
 from __future__ import annotations
 
 import asyncio
-import io
 import json
-import zipfile
+import re
 from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
 
-from rra.composition import build_api
+from rra.adapters.parsing.source_reader import SandboxSourceReader
+from rra.application.usecases.read_sources import ReadSources
+from rra.composition import build_api, load_settings
+from rra.config_loader import feature_config
+from rra.domain.models.final_report import FinalReport
+from rra.domain.models.source_doc import SourceFile
+from rra.domain.models.source_settings import SourceReaderSettings
+from rra.domain.rules import report_layout
 from tests.entrypoints.test_projects_api import (
     AUTH,
     TODAY,
@@ -100,6 +106,48 @@ def blocks(doc: dict) -> list[dict]:
     return [b for c in doc["report"]["chapters"] for s in c["sections"] for b in s["blocks"]]
 
 
+async def same_as_the_screen(doc: dict, data: bytes) -> None:
+    """내려받은 한글 파일을 보고서 읽기(ADR 0135)로 다시 읽어 화면의 글·표·그림·출처와 견준다."""
+    cfg = feature_config(load_settings(), "source_reader", SourceReaderSettings)
+    [found] = await ReadSources(SandboxSourceReader(cfg))([SourceFile(name="가.hwpx", data=data)])
+    assert found.read is not None, found.message
+    read = found.read.doc
+    numbers = {n["id"]: n for n in doc["numbers"]}
+    notes = {n["id"]: n["text"] for n in doc["notes"]}
+
+    def flat(text: str) -> str:
+        shown = re.sub(r"\{\{(?:표|그림):([^}]+)\}\}", lambda m: numbers[m[1]]["inline"], text)
+        return "".join(shown.split())
+
+    texts = [flat(b.marker + b.text) for b in read.blocks if b.text]
+    whole = "\n".join(texts)
+    assert "{{" not in whole and "src1" not in whole
+    report = doc["report"]
+    at = 0
+    for block in blocks(doc):
+        if block["kind"] == "paragraph" and block["text"]:
+            want = flat(block["text"])
+            if block["quote"]:
+                want += flat(notes[block["id"]])  # 옮긴 글에는 화면과 같은 출처가 붙는다
+            at = whole.index(want, at) + 1  # 차례도 같다
+    for part in report["summary"].values():
+        assert all(flat(p["text"]) in whole for p in part)
+    for r in report["references"]:
+        assert flat(f"{numbers[r['id']]['number']} {numbers[r['id']]['text']}") in whole
+    for chapter in report["chapters"]:
+        assert flat(numbers[chapter["id"]]["heading"]) in texts
+
+    objects = [b for b in blocks(doc) if b["kind"] != "paragraph"]
+    objects += [b for a in report["appendices"] for b in a["blocks"] if b["kind"] != "paragraph"]
+    grids = [[flat(c.text) for c in b.table.cells] for b in read.blocks if b.kind == "table"]
+    for b in objects:
+        assert flat(numbers[b["id"]]["caption"]) in whole
+        if b["kind"] == "table":
+            assert [flat(c["text"]) for row in b["rows"] for c in row] in grids, b["title"]
+    pictures = {b["image"] for b in objects if b["kind"] == "figure"}
+    assert pictures and len(found.read.images) == len(pictures)
+
+
 async def test_from_files_to_hwpx(app):
     async with client_for(app) as c:
         h = await staff(c)
@@ -157,6 +205,8 @@ async def test_from_files_to_hwpx(app):
         filled = [now[b["id"]]["text"] for b in waiting]
         assert not any(other in t for t in filled)
 
+        assert not report_layout.duplicate_ids(FinalReport.model_validate(after["report"]))
+
         # 점검 — 그대로 옮긴 구절이 따옴표 밖에 없다
         found = (await c.post(f"{base}/check", headers=h)).json()
         assert found["paragraphs"] > 50 and not found["unsourced"]
@@ -164,8 +214,9 @@ async def test_from_files_to_hwpx(app):
 
         r = await c.get(f"{base}/hwpx", headers=h)
         assert r.status_code == 200
-        text = zipfile.ZipFile(io.BytesIO(r.content)).read("Preview/PrvText.txt").decode()
-        assert "{{" not in text and "표 2.1" in text
+        await same_as_the_screen(await view(c, h, doc_id), r.content)
+        told = (await c.get(f"{base}/hwpx/notices", headers=h)).json()["notices"]
+        assert int(r.headers["x-rra-notices"]) == len(told) > 0
 
 
 async def test_unreadable_file_is_refused_with_a_reason_and_the_rest_goes_on(app):
@@ -370,7 +421,8 @@ async def test_about_is_for_everyone_who_logged_in(app):
         for client, headers in ((a, await staff(a)), (g, await guest(g))):
             r = await client.get(url, headers=headers)
             assert r.status_code == 200, r.text
-            assert set(r.json()) == {"about", "formats", "limits"} and r.json()["about"]
+            assert set(r.json()) == {"about", "formats", "limits"}
+            assert "별지 제6호" in r.json()["about"]
             assert r.json()["formats"] == ["hwpx", "hwp", "pdf", "docx"]
             assert set(r.json()["limits"]) == {"max_sources", "max_file_bytes", "max_total_bytes"}
 

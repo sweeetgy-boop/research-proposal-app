@@ -4,21 +4,10 @@
   꺼진다.
 - 원본·조각·그림·작업 기록은 그 문서의 폴더(`adapters/final_report/source_store`).
 - AI 는 `parts.ask("final_report")` — 지시문 `final_report_outline.md`·`final_report_write.md`.
-- 한글 파일은 `adapters/rendering/final_report_hwpx`(ADR 0138). 없으면 가짜 모드에서만 가짜를 쓰고,
-  그 밖에서는 "준비되지 않았습니다"로 답한다.
+- 한글 파일은 `adapters/rendering/final_report_hwpx`(ADR 0138) — 가짜 모드에서도 진짜로 만든다.
 """
 
 from __future__ import annotations
-
-
-def _renderer(parts):
-    if parts.fake:
-        from rra.adapters.fake.final_report import FakeReportRenderer
-
-        return FakeReportRenderer()
-    from rra.adapters.final_report.no_renderer import NoReportRenderer
-
-    return NoReportRenderer()
 
 
 def build(parts):
@@ -33,6 +22,7 @@ def build(parts):
     if read is None:
         return None
     from rra.adapters.final_report.source_store import FileSourceStore
+    from rra.adapters.rendering.final_report_hwpx import FinalReportHwpxRenderer
     from rra.application.services.final_report_desk import FinalReportDesk
     from rra.application.usecases.compose_report import ComposeReport
     from rra.application.usecases.plan_report import PlanReport
@@ -50,7 +40,7 @@ def build(parts):
         read=read,
         plan=PlanReport(ask, parts.prompts.named("final_report_outline"), cfg.outline),
         compose=ComposeReport(ask, parts.prompts.named("final_report_write"), cfg),
-        renderer=_renderer(parts),
+        renderer=FinalReportHwpxRenderer(),
         runner=parts.tasks,
         clock=parts.clock,
         new_token=parts.new_token,
