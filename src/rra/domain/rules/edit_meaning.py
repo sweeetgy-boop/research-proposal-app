@@ -437,28 +437,134 @@ _TITLED = re.compile(
 _NOT_NAME = re.compile(r"(?:팀|부|과|소|단|실|반|처|역|장|국|원|의|는|은|가|이|별|용)\Z")
 
 
-def new_claims(sentence: str, pool: Sequence[str]) -> str | None:
-    """허용 글에 없는 출처·자랑·기관·사람 — 공용 검사(`invented_claims`)가 보지 않는 꼴."""
+_PARTNER = re.compile(
+    r"(?:협력사|협력\s*업체|업체|제조사|회사|기업|기관)인\s+([가-힣A-Za-z0-9]{2,}?)"
+    r"(?=[과와의이가은는을를에,]|\s|$)"
+)
+_DENIED = re.compile(r"(\S+)\s+([가-힣]{1,6})지\s*(?:는\s*|도\s*)?(?:않(?!도록|게)|못)")
+
+
+def _stem(word: str) -> str:
+    """끝 글자의 받침을 뗀다 — "들린"·"들리" 를 같은 줄기로."""
+    code = ord(word[-1]) - 0xAC00
+    return word[:-1] + chr(0xAC00 + code - code % 28) if 0 <= code < 11172 else word
+
+
+def denied(sentence: str, source: str) -> bool:
+    """같은 말에 붙은 부정이 떨어지거나 새로 붙었는가 — "다시 쓰지 않고" → "다시 쓴다". 앞말까지
+    같고 한쪽은 부정만, 다른 쪽은 긍정만 할 때다."""
+
+    if re.search(r"대신|밖에", source + sentence):  # "높이는 대신" = "높이지 않고"
+        return False
+
+    def told(text: str) -> tuple[set, set]:
+        no = {(edit_words.head(m[1]), _stem(m[2])) for m in _DENIED.finditer(text)}
+        plain = _DENIED.sub(" ", text)
+        yes = set()
+        words = plain.split()
+        for a, b in zip(words, words[1:], strict=False):
+            b = re.sub(r"[^가-힣]", "", b)
+            yes |= {(edit_words.head(a), _stem(b[:n])) for n in range(1, len(b))}
+        return no, yes
+
+    no_a, yes_a = told(source)
+    no_b, yes_b = told(sentence)
+    lost = {x for x in no_a if x in yes_b and x not in no_b and x not in yes_a}
+    made = {x for x in no_b if x in yes_a and x not in no_a and x not in yes_b}
+    return bool(lost or made)
+
+
+def cited(sentence: str, pool: Sequence[str]) -> list[str]:
+    """허용 글에 없는 인용 꼴 가운데 공용 검사(`invented_claims`)가 보지 않는 것 — 출처가 되는 말만.
+    그 말이 허용 글에 있으면 돌려준다: 버릴지는 부르는 쪽이 정한다."""
+    tight = claims.squash(" ".join(pool))
+    out = []
+    for m in _CITED.finditer(sentence):
+        if claims.squash(m[0]) not in tight:
+            study = re.search(_STUDY, m[0])
+            out.append(study[0] if study else m[0])
+    return out
+
+
+def praises(sentence: str, pool: Sequence[str]) -> list[str]:
+    tight = claims.squash(" ".join(pool))
+    return [m[0] for m in _PRAISE.finditer(sentence) if claims.squash(m[0]) not in tight]
+
+
+def new_names(sentence: str, pool: Sequence[str]) -> str | None:
+    """허용 글에 없는 기관·사람·기준 이름 — 공용 검사가 보지 않는 꼴."""
     text = " ".join(pool)
     tight = claims.squash(text)
-    if any(claims.squash(m[0]) not in tight for m in _CITED.finditer(sentence)):
-        return "source"
-    if any(claims.squash(m[0]) not in tight for m in _PRAISE.finditer(sentence)):
-        return "superlative"
     for m in _BY_RULE.finditer(sentence):
         if m[1] not in tight:
-            return "policy_name"
+            return "law"
     if any(m[0] not in tight for m in _GROUPS.finditer(sentence)):
         return "org"
     for name in _BODIES:
         if _has(name, sentence) and name not in tight and _ALIAS.get(name, name) not in tight:
             return "org"
+    if any(m[1] not in tight for m in _PARTNER.finditer(sentence)):
+        return "org"
     for m in _TITLED.finditer(sentence):
         if m[1] not in tight and not _NOT_NAME.search(m[1]):
             return "person"
     return None
 
 
-def new_praise(sentence: str, pool: Sequence[str]) -> bool:
-    tight = claims.squash(" ".join(pool))
-    return any(claims.squash(m[0]) not in tight for m in _PRAISE.finditer(sentence))
+# ── 5. 뜻의 폭과 이음 — 의심일 뿐이다(견주는 AI 가 가린다) ───────────
+_LIMIT = re.compile(
+    r"(?<=까지)만|(?<=[가-힣])(?<![미지불다그비자오십백천수몇])만(?:으로|(?=[\s을이은의,.]))|(?<=[가-힣])뿐|(?<=[가-힣])밖에|(?<![가-힣])오직"
+    r"|(?<![가-힣])(?:일부|주로|대체로|대부분|모든|모두|전체)(?![가-힣]{2})|에\s*(?:한해|한하|한정)"
+)
+_MUST = re.compile(r"[가-힣]야\s*(?:한다|합니다|함|하[며고는]|할)|의무|필수|반드시")
+_SHOULD = re.compile(
+    r"필요(?=\s*(?:가|성|하|함|[.,]|$))|바람직|권장|권고|좋겠|것이\s*좋|검토(?=\s*(?:한다|할|가|[.,]|$))"
+)
+_BECAUSE = re.compile(
+    r"[가-힣]+(?:므로|기에|느라)(?=[\s,])|때문(?=[에이])|따라서|그래서|그러므로|이로\s*인해|로\s*인[해하한]"
+    r"|덕분|탓(?=[에이])|그\s*결과|이에\s*따라|그에\s*따라|에\s*기인"
+)
+_ASIDE = re.compile(
+    r"[가-힣]+(?:으면서도|면서도|않으면서|않고도)|[가-힣]+\s*없이|[가-힣]+\s*(?:위해|위하여|위한)|[가-힣]{2,}도록"
+)
+
+
+def limits(before: str, after: str) -> list[str]:
+    """한정하는 말이 사라지거나 생겼는가 — 가장 가까운 원문 문장과 견준다."""
+    if not before:
+        return []
+
+    def kinds(text: str) -> dict[str, str]:
+        out = {}
+        for m in _LIMIT.finditer(text):
+            word = m[0]
+            some = word in ("일부", "주로", "대체로", "대부분")
+            whole = word in ("모든", "모두", "전체")
+            out["some" if some else "all" if whole else "only"] = word
+        return out
+
+    a, b = kinds(before), kinds(after)
+    return [w for k, w in {**a, **b}.items() if (k in a) != (k in b) and k != "all"]
+
+
+def force(before: str, after: str) -> list[str]:
+    """권하는 말과 해야 한다는 말이 서로 바뀌었는가."""
+    must, should = _MUST.search(before), _SHOULD.search(before)
+    now_must, now_should = _MUST.search(after), _SHOULD.search(after)
+    if now_must and not must:
+        return [now_must[0]]
+    return [now_should[0]] if must and now_should and not now_must and not should else []
+
+
+def causes(before: str, after: str) -> list[str]:
+    """까닭으로 잇는 말이 새로 생겼는가."""
+    return [] if _BECAUSE.search(before) else [m[0] for m in _BECAUSE.finditer(after)][:2]
+
+
+def asides(before: str, after: str) -> list[str]:
+    """목적·조건을 덧붙이는 말("~을 위해"·"~지 않으면서도")이 새로 생겼는가. 같은 앞말이 원문의
+    목적이면("줄이고자" → "줄이기 위해") 아니다."""
+    aims = _ASIDE.search(before) or re.search(r"고자|려고|려는", before)
+    if aims:
+        return []
+    return [m[0] for m in _ASIDE.finditer(after)][:2]

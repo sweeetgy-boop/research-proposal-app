@@ -150,6 +150,7 @@ _ENDS_N = re.compile(
 )
 
 
+@lru_cache(maxsize=4096)
 def stem(word: str) -> str:
     word = claims.stem(word)
     for tail in _TAILS:
@@ -180,6 +181,7 @@ def pairs(text: str) -> frozenset[tuple[str, str]]:
     return frozenset((a.lower(), loose(b)) for a, b in zip(text, text[1:], strict=False))
 
 
+@lru_cache(maxsize=4096)
 def head(word: str) -> str:
     """견주는 데 쓰는 앞 두 글자 (끝소리 무시)."""
     return word[:1].lower() + "".join(loose(c) for c in word[1:2])

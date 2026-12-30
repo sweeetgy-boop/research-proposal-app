@@ -10,6 +10,7 @@ import json
 import re
 
 _PASSAGE = re.compile(r'<doc id="(p\d+)">\n(.*?)\n</doc>', re.S)
+_ASKED = re.compile(r'<s id="(s\d+)"[^>]*>(.*?)</s>', re.S)
 INVENTED = "점검 시간이 50% 줄어든다."
 
 
@@ -28,7 +29,18 @@ class FakeEditorLLM:
         json_mode: bool = False,  # noqa: ARG002
     ) -> str:
         self.calls += 1
+        if _ASKED.search(prompt):
+            return json.dumps(compared(prompt), ensure_ascii=False)
         return json.dumps(answer(prompt), ensure_ascii=False)
+
+
+def compared(prompt: str) -> dict:
+    """견주기의 답 — 원래 글에 없던 "정리함" 만 다르다고 한다."""
+    rows = []
+    for sid, text in _ASKED.findall(prompt):
+        found = [{"kind": "new", "mine": "정리함", "quote": ""}] if "정리함" in text else []
+        rows.append({"s": sid, "found": found})
+    return {"answers": rows}
 
 
 def answer(prompt: str) -> dict:

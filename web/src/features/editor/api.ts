@@ -55,6 +55,8 @@ export interface EditDoc {
   rev: number;
   saved_at: string;
   editable: boolean;
+  /** [AI로 고치기]가 켜져 있는가 — 꺼져 있으면 그 주소를 부르지 않는다 */
+  ai: boolean;
   reason: string;
   notices: Notice[];
   working: { saved_at: string; cells: string[] } | null;
