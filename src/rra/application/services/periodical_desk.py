@@ -64,7 +64,7 @@ from rra.domain.models.periodical import (
     Strip,
     WeekChoice,
 )
-from rra.domain.models.periodical_content import Content, MonthlyContent
+from rra.domain.models.periodical_content import Content, MonthlyContent, WeeklyContent
 from rra.domain.models.periodical_settings import PeriodicalSettings
 from rra.domain.models.periodical_sheet import PeriodicalSheet
 from rra.domain.rules import periodical_choice as choice
@@ -74,6 +74,7 @@ from rra.domain.rules import periodical_items as found_items
 from rra.domain.rules import periodical_layout as layout
 from rra.domain.rules import periodical_month as month
 from rra.domain.rules import periodical_period as periods
+from rra.domain.rules import periodical_spans as spans
 from rra.domain.rules import periodical_text as texts
 from rra.domain.rules.periodical_colors import palette_of
 
@@ -453,8 +454,10 @@ class PeriodicalDesk:
     def retitle(
         self, owner: str, issue_id: str, item: str, title: str, *, base_version: int
     ) -> Issue:
-        """출처 제목을 고친다 — 마지막 쪽에 사람 이름이 찍히지 않게."""
-        done = found_items.retitled(self._for_person(issue_id, base_version), item, title)
+        """출처 제목에서 사람 이름과 직함을 뺀다 — 마지막 쪽에 찍히지 않게."""
+        done = found_items.retitled(
+            self._for_person(issue_id, base_version), item, title, self.settings
+        )
         if done is None:
             raise PeriodicalNotFound("없는 자료입니다.")
         return self._save(done, owner)
@@ -783,6 +786,7 @@ class PeriodicalDesk:
             for n, c in enumerate(chosen)
             if (twin := next((o for o in old if found_items.same_page(o, c.item)), None))
         }
+        run.notices += found_items.look_alikes([*have, *(c.item for c in chosen)], alike)
         unread = [n for n in range(len(chosen)) if n not in known]
         fresh = choice.to_summarize(chosen, unread, cfg)
         if later := sum(bool(chosen[n].item.text.strip()) for n in unread) - len(fresh):
@@ -908,7 +912,8 @@ class PeriodicalDesk:
             raise WriterFailed(FAILED)
         done, dropped = texts.checked(got, self._ground(issue, read), self.settings)
         if dropped:
-            run.notices.append(f"출처로 확인되지 않은 글 {len(dropped)}곳을 뺐습니다.")
+            where = flow.left_out(done, (slot for slot, _ in dropped))
+            run.notices.append(f"출처로 확인되지 않은 글을 뺐습니다: {where}")
             logger.info("periodical.dropped issue=%s n=%d", issue.id, len(dropped))
         if not done.highlights and not done.news:
             raise WriterFailed("출처로 확인되는 글을 받지 못했습니다. 다시 눌러 주십시오.")
@@ -923,6 +928,11 @@ class PeriodicalDesk:
             issue.model_copy(update={"content": content}), self._printed, self.settings.first_lanes
         )
         run.notices += told
+        if isinstance(done_issue.content, WeeklyContent) and (
+            bare := spans.missing(done_issue.content, read)
+        ):
+            said = ", ".join(dict.fromkeys(f"{where} {n}({p})" for where, n, p in bare))
+            run.notices.append(f"집계 기간 없이 쓴 수가 있습니다. 기간을 적어 주십시오: {said}")
         saved = self._save(done_issue, owner)
         run.notices += flow.advice(saved, self.settings)
         return "글을 썼습니다."
@@ -990,7 +1000,11 @@ class PeriodicalDesk:
         kept = [t for t in old if t.id == issue.cover.topic]
         last = max((int(t.id[1:]) for t in old), default=0)
         new = [t.model_copy(update={"id": f"t{last + n}"}) for n, t in enumerate(new, 1)]
-        self._save(issue, owner, cover=issue.cover.model_copy(update={"topics": [*kept, *new]}))
+        update: dict[str, object] = {"topics": [*kept, *new]}
+        if not issue.cover.title or flow.title_suggested(issue.cover):
+            # 첫 후보로 초안의 제목을 채운다. 담당자가 골라야 확정된다
+            update |= {"title": new[0].title, "subtitle": new[0].subtitle}
+        self._save(issue, owner, cover=issue.cover.model_copy(update=update))
         return f"표지 주제 후보 {len(new)}개를 만들었습니다."
 
     async def _paint(self, owner: str, issue: Issue, _step: Step, run: _Run) -> str:

@@ -247,3 +247,54 @@ async def test_topics_and_plan_survive_the_checks():
     # 표지 제목의 상한은 호의 종류마다 다르다
     assert f"제목 {CFG.cover_title_chars('weekly')}자까지" in llm.prompts[0]
     assert all(c.label in llm.prompts[0] for c in CFG.conditions)
+
+
+async def test_a_total_without_its_period_is_asked_once_more():
+    text = "최근(’21~’26.9) 가상 장애는 총 300건이다. 점검에 약 40분이 들었다."
+    one = item(1, text, title="가상 장애 집계")
+    bare = {**LEAD, "body": [said("최근 가상 장애가 300건 났다.", "n1")], "diagrams": [],
+            "figure": {}, "figure_note": []}  # fmt: skip
+    steps = [{"label": "살핀다"}, {"label": "고친다"}]
+    flow = {"kind": "flow", "title": "점검의 차례", "sources": ["n1"], "steps": steps}
+    whole = "2021년부터 2026년 9월까지 가상 장애가 300건 났다."
+    full = {**bare, "body": [said(whole, "n1")], "diagrams": [flow]}
+    page = {"highlights": [highlight(1, "가상 장애를 줄인다", "점검에 약 40분이 들었다.")]}
+
+    async def run(*answers):
+        llm = ScriptedLLM(*answers)
+        request = WriteRequest(WEEK, [one], texts={"n1": text})
+        return await writer(llm).write(request, spending=Spending()), llm.prompts
+
+    got, prompts = await run(page, bare, full)
+    assert got.lead.body[0].text == whole and got.lead.diagram.kind == "flow"
+    assert "집계 기간 2021년~2026년 9월" in prompts[1] and use.MISSED in prompts[2]
+    assert "‘300건’" in prompts[2] and use.NO_DRAWING in prompts[2]
+    # 다시 물어도 나아지지 않거나 답이 없으면 앞의 것을 쓴다
+    for later in ([bare], ["엉뚱한 답", "엉뚱한 답"]):
+        got, _ = await run(page, bare, *later)
+        assert got.lead.body[0].text == "최근 가상 장애가 300건 났다."
+    # 빠진 조건도 같은 길로 다시 묻는다
+    lost = {"highlights": [highlight(1, "가상 장애를 줄인다", "점검에 40분이 들었다.")]}
+    got, prompts = await run(lost, page, full)
+    assert "약" in got.highlights[0].body[0].text and "‘약’" in prompts[1]
+
+
+async def test_a_drawing_uses_the_numbers_worth_comparing():
+    text = "최근(’21~’26.9) 가상 장애 300건 중 120건(40%)은 노후화, 60건(20%)은 실수였다."
+    one = item(1, text, title="가상 장애의 원인")
+    steps = [{"label": "살핀다"}, {"label": "고친다"}]
+    flow = {"kind": "flow", "title": "점검의 차례", "sources": ["n1"], "steps": steps}
+    rows = [
+        {"label": "노후화", "measure": {"value": "40", "unit": "%"}},
+        {"label": "실수", "measure": {"value": "20", "unit": "%"}},
+    ]
+    bars = {"kind": "bars", "title": "원인", "sources": ["n1"], "bars": rows}
+    bars["caption"] = "2021년부터 2026년 9월까지 센 가상 장애의 원인"
+    lead = {**LEAD, "body": [said("가상 장애의 원인을 살핀다.", "n1")], "figure": {}}
+    lead["figure_note"] = []
+    page = {"highlights": [highlight(1, "가상 장애를 줄인다", "가상 장애의 원인을 살핀다.")]}
+    llm = ScriptedLLM(page, {**lead, "diagrams": [flow]}, {**lead, "diagrams": [flow, bars]})
+    request = WriteRequest(WEEK, [one], texts={"n1": text})
+    got = await writer(llm).write(request, spending=Spending())
+    assert "[견줄 수] 40%, 20%" in llm.prompts[1] and "bars 후보가 없다" in llm.prompts[2]
+    assert got.lead.diagram.kind == "bars"

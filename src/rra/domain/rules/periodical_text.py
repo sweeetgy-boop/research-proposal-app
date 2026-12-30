@@ -13,7 +13,6 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import date
 
 from rra.domain.models.periodical import (
     Cover,
@@ -22,6 +21,7 @@ from rra.domain.models.periodical import (
     MonthPlan,
     NewsItem,
     Problem,
+    SourceDate,
     Suggestion,
 )
 from rra.domain.models.periodical_content import (
@@ -98,23 +98,17 @@ class Ground:
         return [f for i in sources if i in self.items for f in self.items[i].facts]
 
     def numbers(self, sources: Iterable[str]) -> list[str]:
-        """수를 견줄 글 — 소식의 `facts` 와 발행 연·월뿐이다. 요약은 AI 가 쓴 것이라 넣지 않는다.
-        발행일의 날은 `days` 로 따로 준다: "6일 개통했다" 는 되고 "6일 걸렸다" 는 안 된다."""
-        sources = list(sources)
-        dates = [self.items[i].published for i in sources if i in self.items]
-        return [f.text for f in self.facts(sources)] + [
-            f"{d.value.year}년 {d.value.month}월"
-            for d in dates
-            if d.value and d.precision in ("day", "month")
-        ]
+        """수를 견줄 글 — 소식의 `facts` 뿐이다. 요약은 AI 가 쓴 것이라 넣지 않는다. 발행일은
+        `dates` 로 따로 준다: "2027년 발표했다" 는 되고 "2027년부터 운행한다" 는 안 된다."""
+        return [f.text for f in self.facts(sources)]
 
-    def days(self, sources: Iterable[str]) -> list[date]:
-        dates = [self.items[i].published for i in sources if i in self.items]
-        return [d.value for d in dates if d.value and d.precision == "day"]
+    def dates(self, sources: Iterable[str]) -> list[SourceDate]:
+        found = (self.items[i].published for i in sources if i in self.items)
+        return [d for d in found if d.value and d.precision in ("day", "month")]
 
     def unknown(self, text: str, sources: Sequence[str]) -> list[str]:
         """글의 수 가운데 이 소식들에 없는 것."""
-        return unknown_numbers(text, self.numbers(sources), self.days(sources))
+        return unknown_numbers(text, self.numbers(sources), self.dates(sources))
 
     def allowed(self, sources: Sequence[str]) -> list[str]:
         out: list[str] = []
@@ -167,7 +161,7 @@ def ai_reason(text: str, sources: Sequence[str], base: Ground, limit: int) -> st
         return "unknown_source"
     if base.unknown(text, sources):
         return "number"
-    return claim_reason(text, base.allowed(sources), base.names, limit, base.days(sources))
+    return claim_reason(text, base.allowed(sources), base.names, limit, base.dates(sources))
 
 
 def claim_reason(
@@ -175,7 +169,7 @@ def claim_reason(
     allowed: Sequence[str],
     names: Sequence[str],
     limit: int,
-    days: Sequence[date] = (),
+    dates: Sequence[SourceDate] = (),
 ) -> str | None:
     if len(text) > limit:
         return "long"
@@ -183,7 +177,7 @@ def claim_reason(
         return "foreign"
     if people(text):  # 자료에 있는 이름이어도 쓰지 않는다
         return "person"
-    if unknown_numbers(text, allowed, days):
+    if unknown_numbers(text, allowed, dates):
         return "number"
     text = without_numbers(text)  # 수는 위에서 보았다
     if any(w in t for t in allowed for w in _LIMITS):
@@ -194,7 +188,10 @@ def claim_reason(
 
 
 _WILL = re.compile(r"([가-힣])\s계획")
-_LIMITS = ("최대", "최고", "이내", "이하", "까지", "up to", "maximum")
+_LIMITS = (
+    *("최대", "최고", "많게는", "이내", "이하", "까지", "넘지 않"),
+    *("up to", "maximum", "as long as", "as much as", "as many as"),
+)
 _BOUND = re.compile(r"(?:최대|최고)(?=\s{2})")  # 수에 붙은 "최대" — 빠졌는지는 조건 검사가 본다
 
 
@@ -285,6 +282,10 @@ def diagram_texts(d: Diagram) -> list[str]:
     return [d.title, d.caption, d.condition, *labels, *notes]
 
 
+def diagram_values(d: Diagram) -> list[Measure]:
+    return [v for v in _parts(d)[3] if v.value]
+
+
 def diagram_problem(d: Diagram, base: Ground, cfg: PeriodicalSettings, slot: str) -> Problem | None:
     """사람·AI 의 도해에 함께 보는 것 — 출처, 값, 틀의 크기, 글에 든 수."""
     if not d.sources:
@@ -353,7 +354,7 @@ def ai_diagram(d: Diagram | None, base: Ground, cfg: PeriodicalSettings) -> Diag
     limit = cfg.text.sentence_chars
     return (
         None
-        if any(claim_reason(t, allowed, base.names, limit, base.days(d.sources)) for t in texts)
+        if any(claim_reason(t, allowed, base.names, limit, base.dates(d.sources)) for t in texts)
         else d
     )
 
@@ -748,7 +749,14 @@ def unsupported(content: Content | None, cover: Cover, base: Ground) -> list[tup
         items = [base.items[i] for i in sources if i in base.items]
         hay = claims.squash(
             " ".join(
-                [*base.names, *(t for i in items for t in (*i.terms, i.title, i.outlet, i.summary))]
+                [
+                    *base.names,
+                    *(
+                        t
+                        for i in items
+                        for t in (*i.terms, i.title_before or i.title, i.outlet, i.summary)
+                    ),
+                ]
                 + [a.outlet for i in items for a in i.also]
             )
         )

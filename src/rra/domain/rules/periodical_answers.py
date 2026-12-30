@@ -173,6 +173,15 @@ def diagrams(value: Any, items: Items) -> list[Diagram]:
     return out
 
 
+def plainness(d: Diagram) -> int:
+    """눈으로 견줄 것이 많은 도해가 먼저 — 값이 있는 막대·전후, 흐름·원리, 글만 있는 전후."""
+    if d.kind == "bars":
+        return 0
+    if d.kind == "before_after":
+        return 0 if d.before.measure.value and d.after.measure.value else 2
+    return 1
+
+
 def _condition(d: Diagram, items: Items) -> str:
     """조건 말만 덜렁 있으면 어느 값의 조건인지 이름을 붙인다 — "보강: 계획"."""
     said = d.condition

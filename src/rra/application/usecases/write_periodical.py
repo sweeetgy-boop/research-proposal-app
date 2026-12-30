@@ -24,7 +24,14 @@ from rra.application.ports.periodical_writer import (
     WriterFailed,
 )
 from rra.application.usecases.argon_first import call_failure
-from rra.domain.models.periodical import CoverTopic, FoundItem, MonthPlan, NewsItem, Period
+from rra.domain.models.periodical import (
+    Cover,
+    CoverTopic,
+    FoundItem,
+    MonthPlan,
+    NewsItem,
+    Period,
+)
 from rra.domain.models.periodical_content import (
     Content,
     Highlight,
@@ -39,6 +46,7 @@ from rra.domain.rules import periodical_choice as choice
 from rra.domain.rules import periodical_fit as fit
 from rra.domain.rules import periodical_period as periods
 from rra.domain.rules import periodical_prompts as prompts
+from rra.domain.rules import periodical_spans as spans
 from rra.domain.rules import periodical_text as texts
 from rra.domain.rules.llm_output import parse_object
 
@@ -62,6 +70,10 @@ SAFER = (
     "하는지만 말한다."
 )
 SHORTER = "\n[다시] 직전 답의 제목은 길거나 소식에 없는 말이 있어 버려졌다. 더 짧고 쉽게 쓴다."
+MISSED = "[다시] 직전 답에 아래 문제가 있었다. 그 수를 쓰는 글에 빠진 말을 넣어 전체를 다시 쓴다."
+NO_DRAWING = (
+    "쓸 수 있는 도해가 없었다. 자료에 있는 짧은 말로만, 이름을 지어내지 말고 다시 만든다."
+)
 AGAIN = "[형식 교정] 직전 답은 형식이 틀렸습니다. 설명 없이 지시한 JSON 객체 하나만 내십시오."
 
 
@@ -281,7 +293,12 @@ class WritePeriodical:
             return found, rows, chosen if chosen in items else next(iter(items))
 
         v = self._voices
-        found, rows, chosen = await self._ask(v.write, v.weekly_prompt, prompt, read, spending)
+        def look(got: tuple[list[Highlight], dict[str, NewsRow], str]) -> list[str]:
+            page = WeeklyContent(highlights=got[0], news=list(got[1].values()))
+            return self._left_out(page, request, base)
+
+        got = await self._ask(v.write, v.weekly_prompt, prompt, read, spending, look)
+        found, rows, chosen = got
         # 검사에 그대로 남는 것을 앞으로 — 뒤의 예비 후보가 빈자리를 채운다
         kept, _ = texts.checked(WeeklyContent(highlights=found), base, cfg)
         whole = {h.id for h in kept.highlights if h.title.text and h.body}
@@ -298,12 +315,18 @@ class WritePeriodical:
     ) -> LeadArticle:
         cfg = self._cfg
         shown = prompts.item_list(request.items, cfg, request.texts, full=(lead.id,))
+        when, rows = spans.comparable(request.texts.get(lead.id, ""))
+        side_by_side = (
+            f"[견줄 수] {', '.join(rows)} ({when}) — 첫 도해 후보는 이 수를 견주는 bars 다\n"
+            if rows
+            else ""
+        )
         prompt = (
             f"[핵심 기사의 소식] {lead.id}\n"
             f"[조건 말] {prompts.condition_list(cfg)}\n"
             f"[길이] 한 문장 {cfg.text.sentence_chars}자까지, 낱말 {cfg.text.word_chars}자까지\n"
-            f"[도해의 틀]\n{prompts.frames(cfg)}\n\n"
-            f"[소식]\n{shown}"
+            f"[도해의 틀]\n{prompts.frames(cfg)}\n"
+            f"{side_by_side}\n[소식]\n{shown}"
         )
 
         def read(said: Mapping[str, Any]) -> LeadArticle | None:
@@ -316,11 +339,30 @@ class WritePeriodical:
                     found = found.model_copy(update={"title": t.model_copy(update={"text": text})})
                     break
             drawn = answers.diagrams(said.get("diagrams"), items)
-            fits = (d for d in drawn if texts.ai_diagram(d, base, cfg))
-            return found.model_copy(update={"diagram": next(fits, None)})
+            fits = [d for d in drawn if texts.ai_diagram(d, base, cfg)]
+            best = min(fits, key=answers.plainness, default=None)
+            return found.model_copy(update={"diagram": best})
+
+        def look(got: LeadArticle) -> list[str]:
+            told = self._left_out(WeeklyContent(lead=got), request, base)
+            if got.diagram is None:
+                told.append(NO_DRAWING)
+            elif rows and answers.plainness(got.diagram):
+                told.append(f"견줄 수({', '.join(rows)})를 쓴 bars 후보가 없다.")
+            return told
 
         v = self._voices
-        return await self._ask(v.write, v.lead_prompt, prompt, read, spending)
+        return await self._ask(v.write, v.lead_prompt, prompt, read, spending, look)
+
+    def _left_out(
+        self, page: WeeklyContent, request: WriteRequest, base: texts.Ground
+    ) -> list[str]:
+        """수에서 빠뜨린 조건과 집계 기간 — 한 번 더 부탁할 말."""
+        lost = [p for p in texts.recheck(page, Cover(), base, self._cfg) if p.code == "condition"]
+        return [f"{p.text} — “{p.quote}”" for p in lost] + [
+            f"{where}: ‘{number}’ 은(는) {period} 의 집계다. 이 기간을 함께 적는다."
+            for where, number, period in spans.missing(page, request.texts)
+        ]
 
     async def _choose(
         self,
@@ -347,8 +389,10 @@ class WritePeriodical:
         prompt: str,
         read: Callable[[Mapping[str, Any]], T | None],
         spending: Spending,
+        look: Callable[[T], list[str]] | None = None,
     ) -> T:
-        """`read` 가 None 을 내면(형식이 틀렸다) 한 번만 다시 묻는다."""
+        """`read` 가 None 을 내면(형식이 틀렸다) 한 번만 다시 묻는다. `look` 이 빠진 것을 찾으면
+        알려 한 번 더 묻고, 나아졌을 때만 바꾼다. 다시 묻지 못해도 앞의 답은 남는다."""
         if llm is None:
             raise WriterFailed(NOT_CONNECTED)
         for text in (prompt, f"{prompt}\n\n{AGAIN}"):
@@ -356,7 +400,15 @@ class WritePeriodical:
             said = parse_object(await self._send(llm, system, text, spending))
             value = read(said) if said is not None else None
             if value is not None:
-                return value
+                wrong = look(value) if look else []
+                if not wrong:
+                    return value
+                again = f"{prompt}\n\n{MISSED}\n" + "\n".join(f"- {w}" for w in wrong[:12])
+                try:
+                    better = await self._ask(llm, system, again, read, spending)
+                except WriterFailed:
+                    return value
+                return better if len(look(better)) < len(wrong) else value
         logger.warning("periodical.bad_answer")
         raise WriterFailed(BAD_ANSWER)
 

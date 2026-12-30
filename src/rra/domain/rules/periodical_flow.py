@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
-from rra.domain.models.periodical import DEFAULT_COVER, Issue, NewsItem, Overflow, Problem
+from rra.domain.models.periodical import DEFAULT_COVER, Cover, Issue, NewsItem, Overflow, Problem
 from rra.domain.models.periodical_content import Content, MonthlyContent, WeeklyContent
 from rra.domain.models.periodical_settings import PeriodicalSettings
 from rra.domain.models.periodical_sheet import PeriodicalSheet
 from rra.domain.models.principal import Principal
 from rra.domain.rules import periodical_choice as choice
+from rra.domain.rules import periodical_items as found_items
 from rra.domain.rules import periodical_layout as layout
 from rra.domain.rules import periodical_month as month
 from rra.domain.rules import periodical_text as texts
@@ -67,7 +69,7 @@ def steps(issue: Issue) -> list[Step]:
         "pick": bool(plan and plan.picks and plan.topic)
         if issue.kind == "monthly"
         else bool(issue.picks),
-        "cover": bool(issue.cover.image and issue.cover.title),
+        "cover": bool(issue.cover.image and issue.cover.title) and not title_suggested(issue.cover),
         "edit": issue.content is not None and not text_problems(issue),
         "fix": issue.status == "fixed",
     }
@@ -198,10 +200,22 @@ def fix_problems(
     if not issue.cover.image:
         text = "표지 그림을 고르지 않았습니다. 기본 표지를 골라도 됩니다."
         out.append(Problem(code="no_cover", slot="cover.image", label="표지 그림", text=text))
+    if title_suggested(issue.cover):
+        text = "담당자가 고르기 전의 제목입니다. 표지 주제를 골라 주십시오."
+        out.append(
+            Problem(code="cover_suggested", slot="cover.title", label="표지 제목", text=text)
+        )
     if not issue.cover.title:
         text = "표지 제목이 비어 있습니다."
         out.append(Problem(code="no_cover_title", slot="cover.title", label="표지 제목", text=text))
     return out + overflow_problems(issue, overflows)
+
+
+def title_suggested(cover: Cover) -> bool:
+    """AI 의 주제 후보로 미리 채운 제목 — 담당자가 고르거나 고쳐 쓰기 전."""
+    return not cover.topic and any(
+        (t.title, t.subtitle) == (cover.title, cover.subtitle) for t in cover.topics
+    )
 
 
 def title_problems(issue: Issue) -> list[Problem]:
@@ -273,7 +287,31 @@ def advice(issue: Issue, cfg: PeriodicalSettings) -> list[str]:
     bare = [i for i in picked(issue) if not i.summary]
     if bare:
         out.append(f"요약하지 못한 소식 {len(bare)}건은 제목만 보고 씁니다.")
-    return out
+    out += [
+        f"출처 제목을 고침: ‘{i.title_before[:80]}’ → ‘{i.title[:80]}’"
+        for i in picked(issue)
+        if i.retitled
+    ]
+    return out + found_items.look_alikes(picked(issue), found_items.sameness(cfg))
+
+
+def left_out(content: Content, dropped: Iterable[str]) -> str:
+    """뺀 글이 어느 칸의 것인지("핵심 기사 글 2곳") — `content` 는 빼고 남은 내용."""
+    names = layout.slots(content)
+    said = Counter(
+        names.get(slot) or _GONE.get(slot.partition(".")[0], "그 밖의 글") for slot in dropped
+    )
+    return ", ".join(f"{name} {n}곳" for name, n in said.items())
+
+
+# 글이 하나도 남지 않아 칸째 사라진 자리
+_GONE = {
+    "highlights": "한눈에 실리지 않은 소식",
+    "news": "실리지 않은 분야별 소식",
+    "proposals": "실리지 않은 과제 제안",
+    "flow": "한 달의 흐름",
+    "deep": "심층 주제",
+}
 
 
 _COVER = {"cover.title": "표지 제목", "cover.subtitle": "표지 부제"}

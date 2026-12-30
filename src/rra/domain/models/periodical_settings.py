@@ -111,8 +111,9 @@ class FindSettings(_Config):
     summarize: int = Field(default=30, ge=1, le=300)  # 규칙 점수로 추려 요약하는 건수
     ahead: tuple[str, ...] = ()  # 제목에 이 말이 있으면 먼저 본다
     behind: tuple[str, ...] = ()  # 제목에 이 말이 있으면 행정 공고 — 다른 것이 없을 때만 고른다
-    # 제목 하나에만 이런 말이 있으면 뒤에 바뀐 소식이다 — 합치지 않는다
+    # 제목 하나에만 이런 말이 있으면 뒤에 바뀐 다른 소식이다
     turned_words: tuple[str, ...] = ()
+    held_words: tuple[str, ...] = ()
 
 
 class _KindSettings(_Config):

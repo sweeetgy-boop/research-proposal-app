@@ -2,7 +2,8 @@
 
 import pytest
 
-from rra.domain.models.periodical import Overflow
+from rra.domain.models import periodical_diagram as D
+from rra.domain.models.periodical import Cover, CoverTopic, Overflow
 from rra.domain.models.periodical_content import (
     AiProposal,
     Highlight,
@@ -15,11 +16,14 @@ from rra.domain.models.periodical_diagram import Measure
 from rra.domain.rules import periodical_answers as answers
 from rra.domain.rules import periodical_choice as choice
 from rra.domain.rules import periodical_fit as fit
+from rra.domain.rules import periodical_flow as flow
 from rra.domain.rules import periodical_numbers as numbers
+from rra.domain.rules import periodical_spans as spans
 from rra.domain.rules import periodical_text as texts
 from rra.domain.rules import periodical_values as values
+from rra.domain.rules.periodical_drawing import draw
 from rra.domain.rules.periodical_items import Chosen
-from rra.domain.rules.periodical_numbers import facts_in
+from rra.domain.rules.periodical_numbers import facts_in, lost_conditions
 from rra.domain.rules.periodical_prompts import found_list, item_list
 from tests.periodical_ai import CFG, item
 from tests.periodicals import issue
@@ -243,3 +247,71 @@ def test_items_that_are_not_printed_go_back_to_the_candidates():
 
 def test_measure_of_a_plain_word_is_not_big():
     assert not values.showable(Measure(value="절반", unit=""))
+
+
+def test_a_converted_number_keeps_the_condition():
+    found = facts_in("at around 62 mph (100 km/h), nearly 40 trains", conditions=CFG.conditions)
+    assert [(f.text, f.conditions) for f in found[:2]] == [
+        ("62 mph", ["about"]),
+        ("시속 100km", ["about"]),
+    ]
+    assert found[2].conditions == ["about"]
+    # 바꿔 적은 것이 아닌 괄호의 비율에는 옮기지 않는다
+    found = facts_in("약 40건(54%)", conditions=CFG.conditions)
+    assert found[1].conditions == []
+
+
+def test_numbers_know_the_period_they_were_counted_in():
+    text = "* 최근(`21~`26.9) 가상 장애 총 300건 중 120건(40%)은 노후화\n예산은 30억 원이다."
+    assert [(m.text.replace(" ", ""), p) for m, p in spans.periods_of(text)] == [
+        (n, "2021년~2026년 9월") for n in ("300건", "120건", "40%")
+    ]
+    assert spans.periods_of("1월 12일 2곳을 열었다. 2027년에 30곳을 연다") == []
+    assert spans.says_period("5년간 300건") and not spans.says_period("최근 300건")
+
+
+def test_numbers_worth_comparing_are_found():
+    total = "* 최근(`21~`26.9) 가상 장애 총 300건 중 120건(40%)은 노후화, 60건(20%)은 실수"
+    assert spans.comparable(total) == ("2021년~2026년 9월", ["40%", "20%"])
+    yearly = "가상 장애는 2023년 120건, 2024년 90건, 2025년 70건이다."
+    assert spans.comparable(yearly) == ("해마다", ["2023년 120건", "2024년 90건", "2025년 70건"])
+    assert spans.comparable("3개 분야 11개 과제에 2027년 30억 원을 쓴다.") == ("", [])
+
+
+def test_drawings_with_something_to_compare_come_first():
+    def pair(value):
+        side = {"label": "가", "measure": {"value": value, "unit": "분"}, "lines": ["나"]}
+        return D.BeforeAfter(before=side, after=side)
+
+    bars = D.Bars(bars=[{"label": "가", "measure": {"value": "3", "unit": "건"}}] * 2)
+    kinds = [pair(""), D.Flow(steps=[{"label": "가"}] * 2), bars, pair("3")]
+    assert [answers.plainness(d) for d in kinds] == [2, 1, 0, 0]
+
+
+def test_a_comparison_in_words_still_shows_two_boxes_and_an_arrow():
+    side = {"label": "주기 점검", "lines": ["정한 날마다"]}
+    drawn = draw(D.BeforeAfter(before=side, after=side), lambda s, size, *_: len(s) * size)
+    kinds = [type(x).__name__ for x in drawn.shapes]
+    assert kinds.count("Box") == 4 and kinds.count("Head") == 1
+
+
+def test_a_suggested_cover_title_waits_for_a_person():
+    topic = CoverTopic(id="t1", title="밤의 점검", subtitle="부제", items=["n1"])
+    cover = Cover(topics=[topic], title="밤의 점검", subtitle="부제")
+    assert flow.title_suggested(cover)
+    assert not flow.title_suggested(cover.model_copy(update={"topic": "t1"}))
+    assert not flow.title_suggested(cover.model_copy(update={"title": "손으로 쓴 제목"}))
+    assert not flow.title_suggested(Cover())
+    waiting = issue(cover=cover.model_copy(update={"image": "default"}))
+    assert "cover_suggested" in {p.code for p in flow.fix_problems(waiting, CFG)}
+
+
+def test_the_years_of_a_counted_period_do_not_borrow_a_plan():
+    known = "최근(’21~’26.9) 가상 장애 300건. 가상 설비는 2026년 도입할 예정이다."
+    facts = facts_in(known, conditions=CFG.conditions)
+
+    def lost(text):
+        return lost_conditions(text, facts, CFG.conditions)
+
+    assert lost("2021년부터 2026년 9월까지 가상 장애가 300건 났다.") == []
+    assert lost("가상 설비를 2026년 도입했다.")

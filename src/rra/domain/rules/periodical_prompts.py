@@ -10,6 +10,8 @@ from collections.abc import Mapping, Sequence
 
 from rra.domain.models.periodical import FoundItem, NewsItem
 from rra.domain.models.periodical_settings import ConditionSpec, Palette, PeriodicalSettings
+from rra.domain.rules.periodical_numbers import same_measure
+from rra.domain.rules.periodical_spans import periods_of
 from rra.domain.rules.periodical_values import plain, showable
 from rra.domain.rules.trust import escape_untrusted
 
@@ -31,11 +33,12 @@ def fact_code(item: str, n: int) -> str:
     return f"{item}.f{n}"
 
 
-def _facts(item: NewsItem, specs: Mapping[str, ConditionSpec], most: int) -> str:
+def _facts(item: NewsItem, specs: Mapping[str, ConditionSpec], most: int, text: str) -> str:
     """번호는 크게 찍을 수 있는 값에만 붙인다 — 연도와 단위 없는 수는 글에만 쓴다."""
-    out = []
+    out, periods = [], periods_of(text)
     for n, f in enumerate(item.facts[:most], 1):
         marks = [specs[c].label for c in f.conditions if c in specs]
+        marks += [f"집계 기간 {p}" for m, p in periods if same_measure(m, f.measure)][:1]
         code = f"{fact_code(item.id, n)}=" if showable(f.measure) else ""
         out.append(f"{code}{f.text}" + (f"({'·'.join(marks)})" if marks else ""))
     return " / ".join(out)
@@ -67,7 +70,7 @@ def item_list(
         chars = cfg.ai.lead_chars if item.id in full else cfg.ai.brief_chars
         rest = [
             ("요약", item.summary),
-            ("수", _facts(item, specs, cfg.ai.facts)),
+            ("수", _facts(item, specs, cfg.ai.facts, texts.get(item.id, ""))),
             ("글", plain(texts.get(item.id, "")[:chars])),
         ]
         block = _doc(item.id, [*head, *rest])

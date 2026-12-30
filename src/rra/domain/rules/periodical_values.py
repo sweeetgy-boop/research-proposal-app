@@ -45,9 +45,9 @@ def showable(m: Measure) -> bool:
 # ── 일본 자료의 수와 보도자료의 줄인 연도를 우리말 꼴로 ──────
 # 영문 날짜·단위는 `periodical_numbers.canonical` 이 읽는다. 뜻이 꼭 같은 것만 바꾼다
 _SHORT_MONTH = re.compile(
-    r"['’‘](\d\d)\s?[.년]\s?(\d{1,2})(?:\s?월|(?![\d가-힣]))"
+    r"['’‘`´](\d\d)\s?[.년]\s?(\d{1,2})(?:\s?월|(?![\d가-힣]))"
 )  # ’27.7월, ’26.9
-_SHORT_YEAR = re.compile(r"['’‘](\d\d)(?:\s?년|(?=\s?[~∼～]))")
+_SHORT_YEAR = re.compile(r"['’‘`´](\d\d)(?:\s?년|(?=\s?[~∼～]))")
 _KANA = re.compile("[ぁ-んァ-ヶ一-龥]")
 _ERA = {"令和": 2018, "平成": 1988, "昭和": 1925}
 _ERA_YEAR = re.compile(rf"({'|'.join(_ERA)})\s?(\d{{1,2}}|元)\s?(年度?)")

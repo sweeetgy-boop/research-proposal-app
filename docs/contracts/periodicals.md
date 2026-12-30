@@ -22,7 +22,7 @@
 | `POST /{id}/ai/write` | 직원 | `{replace}` | 202. 고친 글이 있으면 `replace` 없이는 422 `hand_written` |
 | `POST /{id}/ai/topics`·`/ai/cover` | 직원 | | 202. 표지 주제 후보 3개·그림 2장 |
 | `POST /{id}/ai/items` | 직원 | `{base_version, url, title, outlet, published, lane, field, why, text, replace?}` | 201. 직접 넣기. 응답에 `entered`(번호)·`notices`. 늘 따로 한 줄이다. 같은 주소(#조각까지)를 이미 넣었으면 422 `same_entry` — `replace: true` 로 다시 보내면 그 번호의 것을 바꾼다 |
-| `PUT /{id}/items/{n}` | 직원 | `{base_version, title}` | 출처 제목 고치기. 사람 이름이 남거나 원래 제목에 없던 수가 들면 422 `entry_rejected`. 고친 제목은 다시 찾아도 남는다(`items[].retitled`) |
+| `PUT /{id}/items/{n}` | 직원 | `{base_version, title}` | 출처 제목에서 사람 이름과 직함 빼기. 새 제목의 낱말은 모두 원래 제목에 있고 차례가 같아야 한다. 이름이 남거나, 없던 말을 넣거나, 수나 뜻을 바꾸는 말("연기"·"검토")을 빼면 422 `entry_rejected`. `items[].retitled`·`title_before`(빼기 전의 제목, 이름은 ○○○). 그쪽이 제목을 바꾸지 않는 한 다시 찾아도 남고, 확정 전 알림에 "출처 제목을 고침"으로 나온다 |
 | `DELETE /{id}/items/{n}?base_version=` | 직원 | | 직접 넣은 자료 빼기 |
 | `PUT /{id}/picks` | 직원 | `{base_version, picks, lead}` | 소식 고르기 |
 | `PUT /{id}/weeks` | 직원 | `{base_version, weeks: [{start, choice: ""\|find\|skip}]}` | 빠진 주 |
@@ -56,7 +56,7 @@
 | 422 | `period kind monthly_off weeks no_picks no_plan no_topic no_pictures no_painter hand_written fixed not_fixed too_many unknown_item` | 지금 할 수 없는 일 |
 | 503 | `print_failed` | 파일을 만들지 못했다 |
 
-확정을 막는 것(`problems[].code`): `no_picks no_content no_cover no_cover_title unchecked no_source unknown_source dropped_source number condition person figure word diagram_value diagram_shape week item_title overflow`
+확정을 막는 것(`problems[].code`): `no_picks no_content no_cover no_cover_title cover_suggested unchecked no_source unknown_source dropped_source number condition person figure word diagram_value diagram_shape week item_title overflow`
 - `week`(자리 `flow.<월요일>`): 흐름표에서 그 주의 소식이 아니거나 그 달에 없는 주의 줄. 저장할 때도 422 `text_rejected`.
 - `item_title`(자리 `items.<번호>`): 출처 제목에 사람 이름이 있다. `PUT /{id}/items/{n}` 로 고친다.
 

@@ -34,6 +34,7 @@ from rra.application.services.periodical_desk import (
 )
 from rra.domain.models.periodical import Overflow, PeriodicalJob, SourceFailure
 from rra.domain.models.periodical_content import Sentence
+from rra.domain.rules import periodical_flow as flow
 from rra.domain.rules.periodical_items import Entry
 from rra.domain.rules.periodical_text import TextRejected
 from tests.periodicals import JPEG, OWNER, desk, ready, settings
@@ -233,6 +234,25 @@ async def with_topic(d):
     return d.set_cover(OWNER, i.id, base_version=i.version, change=change)
 
 
+async def test_the_first_topic_fills_the_title_until_a_person_chooses():
+    d = desk()
+    i = await found(d)
+    await d.do(OWNER, i.id, Step("topics"))
+    i = d.get(i.id)
+    first = i.cover.topics[0]
+    assert (i.cover.title, i.cover.subtitle) == (first.title, first.subtitle) and not i.cover.topic
+    codes = {p.code for p in flow.fix_problems(i, d.settings)}
+    assert "cover_suggested" in codes and "no_cover_title" not in codes
+    done = d.set_cover(OWNER, i.id, base_version=i.version, change=CoverChange(topic=first.id))
+    assert "cover_suggested" not in {p.code for p in flow.fix_problems(done, d.settings)}
+    # 사람이 쓴 제목은 주제를 다시 찾아도 그대로다
+    done = d.set_cover(
+        OWNER, i.id, base_version=done.version, change=CoverChange(topic="", title="가상 점검")
+    )
+    await d.do(OWNER, i.id, Step("topics"))
+    assert d.get(i.id).cover.title == "가상 점검"
+
+
 async def test_two_pictures_at_a_time_and_six_at_most():
     d = desk()
     i = await with_topic(d)
@@ -389,6 +409,39 @@ async def test_only_the_too_long_summary_is_blanked():
 
     i = await found(desk(writer=Long()))
     assert {bool(x.summary) for x in i.items} == {True, False}
+
+
+async def test_the_place_of_what_was_left_out_is_told():
+    class Inventing(FakePeriodicalWriter):
+        async def write(self, request, *, spending):
+            got = (await super().write(request, spending=spending)).model_copy(deep=True)
+            got.lead.title.text = "지어낸 987곳을 고쳤다"
+            return got
+
+    d = desk(writer=Inventing())
+    i = await found(d)
+    job = await d.do(OWNER, i.id, Step("write"))
+    assert "출처로 확인되지 않은 글을 뺐습니다: 핵심 기사 제목 1곳" in job.notices
+
+
+async def test_news_that_may_be_the_same_is_told_when_found():
+    class Twice(FakePeriodicalSource):
+        async def find(self, lane, period, fields):
+            got = await super().find(lane, period, fields)
+            if not (lane == "news" and got.items):
+                return got
+            one = got.items[0]
+            twin = {
+                "title": f"[함께 낸 자료] {one.title}",
+                "outlet": "다른 곳",
+                "url": f"{one.url}/2",
+            }
+            return got.model_copy(update={"items": [one, one.model_copy(update=twin)]})
+
+    d = desk(sources={"fake": Twice()})
+    i, _ = d.open(OWNER, "weekly", date(2027, 1, 5))
+    job = await d.do(OWNER, i.id, Step("find"))
+    assert any("같은 소식일 수 있습니다" in n and "다른 곳" in n for n in job.notices)
 
 
 # ── 직접 넣기 ────────────────────────────────────────────
