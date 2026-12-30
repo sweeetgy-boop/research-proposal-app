@@ -12,6 +12,7 @@ from rra.domain.models.periodical import (
     CoverTopic,
     FoundItem,
     LaneResult,
+    NewsItem,
     Overflow,
     SourceDate,
     SourceFailure,
@@ -798,3 +799,23 @@ def test_a_dropped_trial_from_an_english_source_blocks_fixing():
         made = issue.model_copy(update={"items": items, "content": now})
         told = {(p.code, p.slot) for p in flow.fix_problems(made, CFG)}
         assert (("condition", "lead.body") in told) is blocked
+
+
+def test_a_foreign_name_with_its_original_is_known_from_then_on():
+    source = "Lindau University in Valensk tested a rail pad."
+    foreign = NewsItem(
+        id="n1", lane="overseas", source="fake", title="A rail pad", outlet="Example",
+        published=SourceDate(raw="2027-01-05", value=date(2027, 1, 5), precision="day"),
+    )  # fmt: skip
+    base = texts.ground([foreign], CFG, {"n1": source})
+
+    def kept(*said: str) -> list[str]:
+        body = [s(x, "n1") for x in said]
+        done, _ = texts.checked(WeeklyContent(lead=LeadArticle(body=body)), base, CFG)
+        return [x.text for x in done.lead.body]
+
+    first, then = "린다우대학교(Lindau University)가 시험했다.", "린다우대학교는 발렌스크에 있다."
+    assert kept(first, then) == [first, then]
+    assert kept(then) == [] and kept("가짜대학교(Fake University)가 시험했다.") == []
+    summary = "린다우대학교(Lindau University)가 시험했다. 린다우대학교는 발렌스크(Valensk)에 있다."
+    assert texts.summary_or_blank(summary, "A rail pad", "Example", source, 120) == summary

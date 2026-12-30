@@ -180,6 +180,7 @@ class CoverSettings(_Config):
         "periodicals/cover3d.jpg",
         "periodicals/depot3d.jpg",
     )
+    banned_names: tuple[str, ...] = ()  # 표지 장면에 나오면 안 되는 회사와 상표
 
 
 class DiagramSpec(_Config):

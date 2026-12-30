@@ -408,3 +408,11 @@ async def test_a_far_too_deep_answer_is_only_a_bad_answer():
         await writer(llm)._ask(
             llm, "", "", lambda said: answers.diagrams(said["diagrams"], {}) or None, Spending()
         )
+
+
+async def test_an_answer_with_broken_letters_is_asked_again():
+    found = [FoundItem(source="fake", lane="news", title="제목", text="점검 시간이 줄었다.")]
+    row = '{"items": [{"id": "s1", "summary": "점검이 %s짧아졌다."}]}'
+    llm = ScriptedLLM(row % "\\ud83d", row % "")
+    got = await writer(llm).summarize(found, spending=Spending())
+    assert got[0].summary == "점검이 짧아졌다." and use.AGAIN in llm.prompts[1]

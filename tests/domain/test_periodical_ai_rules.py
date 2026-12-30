@@ -151,6 +151,8 @@ def test_the_bans_stand_in_their_own_paragraph():
         "a worker beside one bridge pier", "a smiling face on a panel", "a model with a big logo",
         "a station sign with text", "a branded locomotive", "a derailed train", "a car on fire",
         "two trains in a collision", "an injured driver", "승강장 모형과 간판", "탈선한 차량", " ",
+        "a girl on a bridge", "two boys", "a headline above a pier", "a QR code on glass",
+        "a printed page", "a collapsed wall", "a collapsing bridge", "무너진 벽",
     ],
 )  # fmt: skip
 def test_scenes_that_must_not_be_drawn(scene):
@@ -161,8 +163,23 @@ def test_scenes_that_must_not_be_drawn(scene):
     "scene",
     [
         "a scale model of one bridge pier with a smooth surface", "an unbranded tunnel cutaway",
-        "a signal post under glass", "a fireproof wall panel", "다리 기둥 하나의 단면 모형",
+        "a signal post under glass", "a fireproof wall panel",
+        "a crash-absorbing front end", "a crashworthy frame", "a 3D-printed bracket",
+        "다리 기둥 하나의 단면 모형",
     ],
 )  # fmt: skip
 def test_scenes_that_may_be_drawn(scene):
     assert drawable(scene)
+
+
+def test_no_company_in_the_picture():
+    names = CFG.cover.banned_names
+    assert "KTX" in names
+    for scene in ("a model of a KTX nose", "an alstom train", "신칸센 앞머리 모형"):
+        assert not drawable(scene, names) and drawable("a model of one train nose", names)
+
+
+def test_broken_letters():
+    for bad in ("가\ud800", "가\ufffd", "가\x00"):
+        assert answers.broken({"a": [{"b": bad}]}) and answers.broken({bad: 1})
+    assert not answers.broken({"a": ["가\n나", 1, None, "😀"]}) and not answers.broken(None)

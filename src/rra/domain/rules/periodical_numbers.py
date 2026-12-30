@@ -523,7 +523,8 @@ _DECIDED = re.compile(
 )
 # 문장을 여는 말 — "In laboratory tests, …", "현장 시험에서는, …"
 _OPENING = re.compile(
-    r"\s*(?:(?:in|during|under|on|at|after|based on)\s[^,;:]{1,80}"
+    r"\s*(?:(?:in(?!\s(?:addition|contrast|comparison|response|preparation|spite)\b)"
+    r"|during|under|on|at|based on)\s[^,;:]{1,80}"
     r"|[^,;:]{1,40}(?:에서는?|결과)),\s",
     re.IGNORECASE,
 )

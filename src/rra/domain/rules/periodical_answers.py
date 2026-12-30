@@ -31,6 +31,18 @@ _DIAGRAM: TypeAdapter[Diagram] = TypeAdapter(Diagram)
 Items = Mapping[str, NewsItem]
 
 
+_BROKEN = re.compile(r"[\ud800-\udfff\ufffd\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+
+def broken(value: Any) -> bool:
+    """깨진 글자(짝 없는 유니코드, 제어 문자)가 든 답인가 — 저장도 인쇄도 할 수 없다."""
+    if isinstance(value, str):
+        return _BROKEN.search(value) is not None
+    if isinstance(value, dict):
+        return any(broken(k) or broken(v) for k, v in value.items())
+    return isinstance(value, list) and any(map(broken, value))
+
+
 def text(value: Any, most: int = 1000) -> str:
     return " ".join(value.split())[:most] if isinstance(value, str) else ""
 

@@ -13,6 +13,7 @@ from typing import Any
 from rra.application.ports.edit_ai import EditAiPort
 from rra.domain.rules import periodical_compare as rules
 from rra.domain.rules.llm_output import parse_object
+from rra.domain.rules.periodical_answers import broken
 
 logger = logging.getLogger("rra.periodical")
 
@@ -28,7 +29,8 @@ class RewritePeriodicalTexts:
             return blank
 
         def check(raw: str) -> tuple[Any, str | None]:
-            found = rules.read_rewrites(parse_object(raw), len(asked))
+            said = parse_object(raw)
+            found = None if broken(said) else rules.read_rewrites(said, len(asked))
             return (found, None) if found is not None else (None, "invalid")
 
         try:

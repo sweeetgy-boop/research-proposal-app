@@ -441,7 +441,7 @@ class WritePeriodical:
             got = await self._send(llm, system, text, spending)
             try:
                 said = parse_object(got)
-                value = read(said) if said is not None else None
+                value = None if said is None or answers.broken(said) else read(said)
             except RecursionError:  # 지나치게 깊은 답 — 형식이 틀린 답일 뿐이다
                 value = None
             if value is not None:

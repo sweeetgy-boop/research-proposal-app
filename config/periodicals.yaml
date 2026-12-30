@@ -238,6 +238,8 @@ cover:
   per_round: 2
   max_images: 6             # 한 호에 — 실패한 것은 세지 않는다
   style_images: [periodicals/cover3d.jpg, periodicals/depot3d.jpg]
+  # 이 이름이 든 장면은 그리지 않는다 — 회사와 상표. 흔한 낱말과 겹치는 이름(ICE)은 넣지 않는다
+  banned_names: [KORAIL, KTX, SRT, 코레일, 한국철도공사, 국가철도공단, 에스알, Hyundai Rotem, 현대로템, SNCF, TGV, Deutsche Bahn, Siemens, Alstom, Bombardier, Hitachi, Stadler, Talgo, CRRC, Shinkansen, 신칸센, JR East, JR Central, JR West, Amtrak, Eurostar, Trenitalia, Renfe, Network Rail]
 
 diagrams:                   # min·max_parts 는 줄·단계·막대의 수
   before_after: {label: 전후 비교, min_parts: 1, max_parts: 3, label_chars: 16, note_chars: 40}
@@ -365,8 +367,8 @@ conditions:
     label: 시험
     reach: 40
     opening: true
-    before: [시연, 시범, 시험 결과, 시험에서, 시험 운행, 시험운행, 실험 결과, 실험에서, 실증, 실험실, 시제품, laboratory, lab, prototype, prototypes, 'in * trials', 'in * tests', 'in * testing', 'in * experiments', 'during * trials', 'during * tests', 'during * testing', 'field trials', 'field tests', 'track tests', tests showed, trials showed, demonstration]
-    after: [시연, 시범, 시험에서, 시험 결과, 실험에서, 실험 결과, 실험실, 시제품, 'in * trials', 'in * tests', 'in * testing', 'in * experiments', 'during * trials', 'during * tests', 'during * testing', 'in the laboratory', 'in the lab', 'in a laboratory', 'in a lab', demonstration, demonstrated]
+    before: [시연, 시범, 시험 결과, 시험에서, 시험 운행, 시험운행, 실험 결과, 실험에서, 실증, 실험실, 시제품, laboratory, lab, prototype, prototypes, 'in * trials', 'in * tests', 'in * testing', 'in * experiments', 'during * trials', 'during * tests', 'during * testing', 'field trials', 'field tests', 'track tests', tests showed, tests show, trials showed, trials show, experiments showed, experiments show, experiment showed, 'in * pilot', 'in * pilots', 'during * pilot', 'during * pilots', demonstration]
+    after: [시연, 시범, 시험에서, 시험 결과, 실험에서, 실험 결과, 실험실, 시제품, 'in * trials', 'in * tests', 'in * testing', 'in * experiments', 'during * trials', 'during * tests', 'during * testing', 'in * pilot', 'in * pilots', 'during * pilot', 'during * pilots', 'in the laboratory', 'in the lab', 'in a laboratory', 'in a lab', demonstration, demonstrated]
     accept: [시험, 실험, 시제품]
   - id: simulated
     label: 모의 계산

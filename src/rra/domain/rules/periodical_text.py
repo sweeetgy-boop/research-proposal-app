@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from rra.domain.models.periodical import (
     Cover,
@@ -46,6 +46,7 @@ from rra.domain.models.periodical_settings import ConditionSpec, DiagramSpec, Pe
 from rra.domain.rules import edit_measures
 from rra.domain.rules import invented_claims as claims
 from rra.domain.rules import periodical_layout as layout
+from rra.domain.rules import periodical_originals as originals
 from rra.domain.rules.foreign_script import has_foreign_script
 from rra.domain.rules.llm_output import clean_sentence
 from rra.domain.rules.periodical_names import boasts, people
@@ -126,6 +127,12 @@ def ground(
 ) -> Ground:
     names = tuple(dict.fromkeys(w for w in (cfg.department, *cfg.department.split()) if w))
     return Ground({i.id: i for i in items}, texts or {}, names, cfg.conditions)
+
+
+def with_originals(base: Ground, content: Content) -> Ground:
+    """글 어딘가에 원어와 함께 적은 우리말 이름은 그 뒤로 이름만 써도 안다."""
+    said = originals.known(content.model_dump_json(), base.allowed(list(base.items)))
+    return replace(base, names=(*base.names, *said)) if said else base
 
 
 def problem(code: str, slot: str, quote: str = "", **said: object) -> Problem:
@@ -214,8 +221,9 @@ def summary_or_blank(
     if len(summary) > MAX_SUMMARY or copied(summary, text, title, chars):
         return ""
     allowed = [t for t in (title, outlet, text) if t]
+    names = originals.known(summary, allowed)
     for part in (p.strip() for p in summary.replace(". ", ".\n").split("\n")):
-        if part and claim_reason(part, allowed, (), limit) is not None:
+        if part and claim_reason(part, allowed, names, limit) is not None:
             return ""
     return summary
 
@@ -543,6 +551,7 @@ def checked(
 ) -> tuple[Content, list[tuple[str, str]]]:
     """AI 가 쓴 내용에서 남길 수 있는 것만. 둘째 값은 버린 문장의 (자리, 까닭)."""
     dropped: list[tuple[str, str]] = []
+    base = with_originals(base, content)
 
     def lines(slot: str, found: list[Sentence]) -> list[Sentence]:
         out = []
@@ -762,6 +771,8 @@ def unsupported(content: Content | None, cover: Cover, base: Ground) -> list[tup
     """내세우는 말("세계 최초")과 기관 이름 가운데 자료에서 찾지 못한 것 — [(자리, 말)]. AI 문장은
     쓸 때 자료의 글과 견주었으므로 사람이 고친 글만 본다."""
     out: list[tuple[str, str]] = []
+    if content is not None:
+        base = with_originals(base, content)
 
     def look(slot: str, text: str, sources: Iterable[str]) -> None:
         items = [base.items[i] for i in sources if i in base.items]

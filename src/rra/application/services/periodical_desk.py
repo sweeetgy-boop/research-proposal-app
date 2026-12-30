@@ -71,6 +71,7 @@ from rra.domain.models.periodical_settings import PeriodicalSettings
 from rra.domain.models.periodical_sheet import PeriodicalSheet
 from rra.domain.rules import periodical_choice as choice
 from rra.domain.rules import periodical_compare as compare
+from rra.domain.rules import periodical_days as days
 from rra.domain.rules import periodical_fit as fit
 from rra.domain.rules import periodical_flow as flow
 from rra.domain.rules import periodical_items as found_items
@@ -1010,6 +1011,11 @@ class PeriodicalDesk:
             run.notices.append(f"계획을 한 일처럼 읽을 수 있는 제목입니다. 확인해 주십시오: {said}")
         if isinstance(done_issue.content, WeeklyContent):
             run.notices += _doubts(done_issue.content, read)
+        run.notices += [
+            f"자료가 앞일로 적은 날이 이 호의 기간 안입니다. 그대로 되었는지 다시 봐 주십시오:"
+            f" ‘{title[:60]}’의 “{said}”"
+            for title, said in days.due(items, read, issue.period)
+        ]
         if flow.nearly_empty(done_issue.content):
             raise WriterFailed(NEARLY_EMPTY)
         saved = self._save(done_issue, owner)
@@ -1194,7 +1200,7 @@ class PeriodicalDesk:
         cfg = self.settings
         own = cfg.weekly if issue.kind == "weekly" else cfg.monthly
         # 전에 저장한 주제에도 못 그릴 장면이 있을 수 있다. 남는 장면이 없으면 주제 이름만으로
-        scenes = [s for s in topic.scenes if drawable(s)]
+        scenes = [s for s in topic.scenes if drawable(s, cfg.cover.banned_names)]
         told = bool(scenes) or not topic.scenes
         return CoverBrief(
             title=issue.cover.title or topic.title,

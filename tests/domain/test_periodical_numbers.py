@@ -117,6 +117,9 @@ def test_an_ending_does_not_make_a_new_number():
         ("In laboratory tests, cost fell by 41%, and noise fell by 23%.", "시험"),
         ("In field trials, noise fell by 23%.", "시험"),
         ("현장 시험에서는, 소음이 23% 줄었다.", "시험"),
+        ("Experiments showed that noise fell by 23%.", "시험"),
+        ("Noise fell by 23% during the pilot.", "시험"),
+        ("During the pilot, cost fell by 41%, and noise fell by 23%.", "시험"),
         ("In simulations, noise fell by 23%.", "모의 계산"),
     ],
 )
@@ -131,5 +134,8 @@ def test_an_opening_about_something_else_binds_nothing():
         "In the city, noise fell by 23%.",
         "The laboratory, opened in 2026, is large. Noise fell by 23%.",
         "In 2026 tests ended. In service, noise fell by 23%.",
+        "After laboratory tests, noise fell by 23%.",
+        "In addition to field trials, noise fell by 23%.",
+        "In contrast to laboratory tests, noise fell by 23%.",
     ):
         assert lost("소음이 23% 줄었다.", source) == []
