@@ -39,5 +39,11 @@ def same_texts(old: Sequence[Section], new: Sequence[Section]) -> bool:
     return _texts(old) == _texts(new)
 
 
+def fits(written_on: Sequence[Section] | None, new: Sequence[Section]) -> bool:
+    """사본을 새 버전 위로 옮겨도 되는가 — 사본을 쓰기 시작한 버전의 글이 새 버전과 같을 때만.
+    그 사이 다른 창이 글을 바꿨으면 옛 번호를 남겨, 저장할 때 409 로 알게 한다."""
+    return written_on is not None and same_texts(written_on, new)
+
+
 def _texts(sections: Sequence[Section]) -> dict[str, list[str]]:
     return {s.key: [x.text for x in s.sentences] for s in sections}

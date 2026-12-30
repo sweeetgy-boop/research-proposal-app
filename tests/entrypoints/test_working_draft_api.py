@@ -166,6 +166,45 @@ async def test_a_new_version_with_the_same_text_carries_the_working_copy_along(c
     assert after["mark"] == before and after["working"]["base_version"] == new.version
 
 
+async def test_a_figure_version_does_not_pass_an_older_copy_off_as_current(client):
+    """가 창이 v 에서 쓰던 글 → 나 창이 v+1 을 저장 → 그림 단추로 글이 같은 v+2. 가의 사본에 새
+    번호를 붙이면 저장이 409 를 지나 나의 글을 말없이 덮는다."""
+    rid, draft = await _drafted(client)
+    manager = client.assistant.manager
+    url, save = f"/v1/runs/{rid}/draft/working", f"/v1/runs/{rid}/versions"
+    started = (await client.get(f"/v1/runs/{rid}/draft", headers=AUTH)).json()["version"]
+
+    async def figure_button() -> int:
+        state = await manager.status("local", rid)
+        now = await manager.get_version("local", rid, state.draft_version)
+        new = now.model_copy(update={"version": now.version + 1})
+        manager._store_version("local", rid, state, new, state.status)
+        return new.version
+
+    # ④ 의 임시 저장은 고치지 않은 칸까지 모든 칸의 글을 싣는다
+    whole = {s["key"]: [x["text"] for x in s["sentences"]] for s in draft["sections"]}
+    ga = {
+        "sections": [
+            {"section": k, "texts": ["가의 글."] if k == "method" else t} for k, t in whole.items()
+        ],
+        "base_version": started,
+    }
+    await client.put(url, json=ga, params={"seen": ""}, headers=AUTH)
+    na = _copy("나의 글", "title", started)
+    assert (await client.post(save, json=na, params={"seen": ""}, headers=AUTH)).status_code == 200
+    for _ in range(2):  # 여러 번 눌러도 같다
+        await figure_button()
+        kept = (await client.get(url, headers=AUTH)).json()["working"]
+        assert kept["base_version"] == started and kept["sections"] == ga["sections"]
+    # ⑤ [저장하고 검토 요청]은 사본의 번호로 저장한다
+    r = await client.post(
+        save, json={k: kept[k] for k in ("sections", "base_version")}, headers=AUTH
+    )
+    assert r.status_code == 409
+    now = (await client.get(f"/v1/runs/{rid}/draft", headers=AUTH)).json()
+    assert _texts(now, "title") == ["나의 글"] and _texts(now, "method") == whole["method"]
+
+
 def test_working_copy_mark():
     copy = {"sections": [{"section": "method", "texts": ["글."]}], "note": "", "base_version": 1}
     assert working_copy.mark(None) == working_copy.mark({}) == ""

@@ -1764,9 +1764,7 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
         if edited:
             self._clear_saved_working(user, run_id, seen)
         elif previous is not None and working_copy.same_texts(previous.sections, version.sections):
-            if working := self.store.load_working(user, run_id):
-                moved = {**working, "base_version": version.version}
-                self.store.save_working(user, run_id, moved)
+            self._carry_working(user, run_id, version)
         else:
             self.store.clear_working(user, run_id)
         self._touch_usage(
@@ -1777,6 +1775,16 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
         )
         self._save(state)
         del previous
+
+    def _carry_working(self, user: str, run_id: str, version: DraftVersion) -> None:
+        """글이 같은 새 버전 — 임시 사본의 기준 번호를 옮긴다. 더 옛 글에서 쓴 것은 그대로."""
+        working = self.store.load_working(user, run_id)
+        number = (working or {}).get("base_version")
+        if not working or not number:
+            return
+        written_on = self.store.load_version(user, run_id, number)
+        if working_copy.fits(written_on and written_on.sections, version.sections):
+            self.store.save_working(user, run_id, {**working, "base_version": version.version})
 
     def _problems_for(
         self,
