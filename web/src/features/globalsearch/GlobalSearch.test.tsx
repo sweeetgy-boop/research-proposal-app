@@ -157,6 +157,19 @@ describe("통합 검색", () => {
     expect(options()).toHaveLength(1); // 전체 결과 보기만
   });
 
+  it.each(["Failed to fetch", "Load failed", "NetworkError when attempting to fetch resource."])("서버에 닿지 못하면 브라우저의 영어 문구를 보이지 않는다 — %s", async (message) => {
+    mockFetch({
+      "/v1/runs": runsFx,
+      "/v1/search/docs": () => {
+        throw new TypeError(message);
+      },
+    });
+    renderSearch();
+    await userEvent.type(input(), "궤도");
+    expect(await screen.findByText("자료를 불러오지 못했습니다: 서버에 연결할 수 없습니다.")).toBeInTheDocument();
+    expect(screen.queryByText(new RegExp(message))).toBeNull();
+  });
+
   it("자료 검색이 실패하면 서버 사유를 보이고 제안서 묶음은 그대로", async () => {
     mockFetch({ "/v1/runs": runsFx, "/v1/search/docs": () => problem(503, "검색 색인을 열 수 없습니다.") });
     renderSearch();

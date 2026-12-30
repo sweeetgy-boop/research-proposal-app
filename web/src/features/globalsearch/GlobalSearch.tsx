@@ -19,6 +19,7 @@ import { useLoggedIn } from "@/auth/useSession";
 import { DocRefPanel } from "@/components/DocRef";
 import { LiveBadge } from "@/features/live/LiveBadge";
 import { refTitle } from "@/lib/docRefs";
+import { errorText } from "@/lib/netError";
 import { statusLabel } from "@/lib/sections";
 import { cn, formatDate } from "@/lib/utils";
 import { type DocHit, useDocSearch } from "./api";
@@ -46,7 +47,7 @@ const isMac = () => typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(
 
 function errorReason(e: unknown): string {
   if (isApiError(e)) return e.problem.detail || e.problem.title;
-  if (e instanceof Error) return e.message === "Failed to fetch" ? "서버에 연결할 수 없습니다." : e.message;
+  if (e instanceof Error) return errorText(e);
   return "요청을 처리하지 못했습니다.";
 }
 

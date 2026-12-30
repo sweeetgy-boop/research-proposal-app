@@ -6,12 +6,17 @@ import { ProblemBanner } from "@/components/ProblemBanner";
 import { UntrustedText } from "@/components/UntrustedText";
 import { Button } from "@/components/ui/button";
 import { ProgressBar } from "@/components/ui/progress-bar";
-import { isActive, type Job, type OwnView, useJobAction } from "./api";
-import { chapterState, JOB_LABEL, type Names, RESUMABLE } from "./model";
+import { Ask } from "./Ask";
+import { isActive, type Job, type OwnView, useJobAction, useOutline } from "./api";
+import { focusSoon } from "./focus";
+import { chapterState, isProposal, JOB_LABEL, type Names, RESUMABLE } from "./model";
+
+const PROPOSAL = "새로 제안받은 목차는 아직 확정하지 않아, 앞서 확정한 목차로 씁니다.";
 
 export function Progress({ view, names, job, error }: { view: OwnView; names: Names; job: Job | null; error: unknown }) {
   const action = useJobAction(view.doc_id);
   const [again, setAgain] = React.useState<string | null>(null);
+  const proposal = isProposal(useOutline(view.doc_id, view.outline_ready && view.sources.length > 0).data);
   const active = isActive(job);
   const { chapters } = view.report;
   const resume = !!job && RESUMABLE.includes(job.status);
@@ -49,6 +54,7 @@ export function Progress({ view, names, job, error }: { view: OwnView; names: Na
         )}
       </div>
       <ProblemBanner error={action.error} />
+      {proposal && !active && <p className="text-sm">{PROPOSAL}</p>}
       <ol className="divide-y rounded-lg border" aria-label="장마다의 상태">
         {chapters.map((c) => (
           <li key={c.id} className="space-y-2 px-3 py-2" data-testid={`chapter-${c.id}`}>
@@ -56,28 +62,28 @@ export function Progress({ view, names, job, error }: { view: OwnView; names: Na
               <span className="min-w-0 flex-1 basis-40 break-words text-sm font-medium">{title(c.id) || c.title}</span>
               <span className="text-xs text-muted-foreground">{chapterState(c.id, c.status, job, active)}</span>
               {!active && (
-                <Button variant="ghost" size="sm" onClick={() => setAgain(c.id)} aria-label={`이 장만 쓰기 — ${title(c.id) || c.title}`}>
+                <Button id={`again-${c.id}`} variant="ghost" size="sm" onClick={() => setAgain(c.id)} aria-label={`이 장만 쓰기 — ${title(c.id) || c.title}`}>
                   <RefreshCw aria-hidden="true" />이 장만 쓰기
                 </Button>
               )}
             </div>
             {again === c.id && !active && (
-              <div role="alertdialog" aria-label="장 쓰기 확인" className="flex flex-wrap items-center gap-2 rounded-md border border-destructive/40 p-2 text-sm">
-                이 장을 새로 씁니다. 직접 고친 글과 표는 지워지지 않고 '자리를 잃은 글'에 남으며, 이전 판으로 되돌릴 수 있습니다.
-                <Button
-                  size="sm"
-                  variant="destructive"
-                  onClick={() => {
-                    setAgain(null);
-                    action.mutate({ do: "write", chapters: [c.id] });
-                  }}
-                >
-                  쓰기
-                </Button>
-                <Button size="sm" variant="outline" onClick={() => setAgain(null)}>
-                  그대로 두기
-                </Button>
-              </div>
+              <Ask
+                label="장 쓰기 확인"
+                yes="쓰기"
+                onYes={() => {
+                  setAgain(null);
+                  action.mutate({ do: "write", chapters: [c.id] });
+                  focusSoon("step-write-body");
+                }}
+                onNo={() => {
+                  setAgain(null);
+                  focusSoon(`again-${c.id}`);
+                }}
+              >
+                이 장을 새로 씁니다. 직접 고친 글과 표는 지워지지 않고 '자리를 잃은 글'에 남으며, 이전 판으로 되돌릴 수 있습니다.{" "}
+                {proposal ? PROPOSAL : "확정한 목차로 씁니다."}
+              </Ask>
             )}
           </li>
         ))}
