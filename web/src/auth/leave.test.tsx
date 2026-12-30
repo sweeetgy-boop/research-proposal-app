@@ -43,6 +43,21 @@ describe("로그아웃", () => {
     expect(sessionStorage.length).toBe(0);
   });
 
+  it("서버의 답이 브라우저 저장소를 지워도 테마와 메뉴 접힘은 돌아오고, 로그인 번호는 서버를 기다리지 않고 지운다", async () => {
+    let answerNow: (r: Response) => void = () => undefined;
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((done) => (answerNow = done))));
+    const { api, session } = await fresh();
+    session.setSession("t", "staff", "직원", "aa");
+    localStorage.setItem("rra-theme", "dark");
+    localStorage.setItem("rra-menu-collapsed", '["info"]');
+    const out = api.logout("/");
+    expect(localStorage.getItem(session.SHARED_KEY)).toBeNull(); // 다른 탭은 이것을 보고 비운다
+    localStorage.clear(); // Clear-Site-Data
+    answerNow(new Response(null, { status: 204 }));
+    await out;
+    expect({ ...localStorage }).toEqual({ "rra-theme": "dark", "rra-menu-collapsed": '["info"]' });
+  });
+
   it("서버에 닿지 않아도 이 창은 비운다", async () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("offline")));
     const { api, went, session } = await fresh();

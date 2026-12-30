@@ -70,7 +70,6 @@ export async function logout(to = "/"): Promise<void> {
   endLogin();
   const tooLong = new Promise((done) => setTimeout(done, LOGOUT_WAIT_MS));
   await Promise.race([request<void>(`${V}/session`, { method: "DELETE", keepalive: true }).catch(() => undefined), tooLong]);
-  putBack();
   leaveWindow(to, putBack);
 }
 

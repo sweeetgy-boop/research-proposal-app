@@ -66,7 +66,7 @@ export function getSessionRole(): string | null {
 
 /** 이 창에 남은 것이 지금 로그인한 계정의 것이 아닐 수 있는가. 아무도 쓰지 않은 창이면 false */
 export function leftBySomeoneElse(account: string | null | undefined): boolean {
-  return who !== null && (!account || who !== account);
+  return who !== null && who !== account;
 }
 
 /** 다시 로그인할 때의 안내 — null 이면 아무도 쓰지 않은 창, "account" 는 같은 계정이면 글이 남는다, "always" 는 늘 비운다 */
