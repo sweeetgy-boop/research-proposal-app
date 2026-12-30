@@ -147,6 +147,14 @@ async def trial(args: argparse.Namespace) -> int:
     spending = Spending(limit_usd=args.limit_usd)
     kinds = ["find", "write", "topics", *(["paint"] if args.images else [])]
     for kind in kinds:
+        if kind == "write" and args.lead:
+            now = made.get(issue.id)
+            lead = next((i.id for i in now.items if args.lead in i.title), "")
+            if not lead:
+                print("그런 제목의 소식이 없습니다.", file=sys.stderr)
+                return 2
+            picks = list(dict.fromkeys([lead, *now.picks]))
+            made.pick(OWNER, issue.id, base_version=now.version, picks=picks, lead=lead)
         if kind == "paint":
             now = made.get(issue.id)
             at = min(max(args.topic, 1), len(now.cover.topics))
@@ -190,6 +198,7 @@ def main(argv: list[str] | None = None) -> int:
     ask.add_argument("--day", required=True, type=date.fromisoformat, help="그 주의 아무 날")
     ask.add_argument("--limit-usd", type=float, default=1.0)
     ask.add_argument("--picks", type=int, default=8)
+    ask.add_argument("--lead", default="", help="핵심 기사로 정할 소식의 제목에 든 말")
     ask.add_argument("--images", type=int, default=0, choices=range(0, 5))
     ask.add_argument("--topic", type=int, default=1, help="그릴 표지 주제의 차례")
     ask.add_argument("--pdf", action="store_true", help="PDF 와 한글 파일도 만든다")

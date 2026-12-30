@@ -20,6 +20,7 @@ class CoverBrief:
     reason: str
     summaries: Sequence[str] = ()  # 바탕 소식의 우리말 요약
     palette: Palette | None = None  # 바탕색 하나와 강조색 하나를 여기서
+    scene: str = ""  # 주인공이 될 물건과 구도. 비면 그림 모델이 소식에서 고른다
     variant: int = 1  # 이 호에서 몇 번째 그림인가 — 같은 주제라도 다른 그림이 나오게
 
 

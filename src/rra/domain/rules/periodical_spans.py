@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 
 from rra.domain.models.periodical_content import WeeklyContent
 from rra.domain.models.periodical_diagram import Measure
@@ -63,6 +63,34 @@ def comparable(text: str) -> tuple[str, list[str]]:
             if len(best) > 1:
                 return "해마다", list(best.values())
     return "", []
+
+
+def ratios(text: str) -> set[str]:
+    """한 문단에 둘 이상 함께 적힌 비율 — 기간이 없어도 서로 견줄 수 있다."""
+    out: set[str] = set()
+    for part in plain(text).split("\n"):
+        rows = {_tight(f.measure) for f in facts_in(part) if f.measure.unit == "%"}
+        out |= rows if len(rows) > 1 else set()
+    return out
+
+
+def _tight(m: Measure) -> str:
+    return m.text.replace(" ", "")
+
+
+def compare_order(text: str) -> Callable[[Measure], int]:
+    """수를 AI 에게 보낼 차례(작은 것부터): 견줄 짝, 같은 문단의 비율, 기간이 있는 수, 나머지."""
+    pairs = {r.split()[-1] for r in comparable(text)[1]}
+    shares, counted = ratios(text), [m for m, _ in periods_of(text)]
+
+    def rank(m: Measure) -> int:
+        if _tight(m) in pairs:
+            return 0
+        if _tight(m) in shares:
+            return 1
+        return 2 if any(same_measure(m, c) for c in counted) else 3
+
+    return rank
 
 
 def says_period(text: str) -> bool:

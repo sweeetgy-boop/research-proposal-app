@@ -11,7 +11,7 @@ from collections.abc import Mapping, Sequence
 from rra.domain.models.periodical import FoundItem, NewsItem
 from rra.domain.models.periodical_settings import ConditionSpec, Palette, PeriodicalSettings
 from rra.domain.rules.periodical_numbers import same_measure
-from rra.domain.rules.periodical_spans import periods_of
+from rra.domain.rules.periodical_spans import compare_order, periods_of
 from rra.domain.rules.periodical_values import plain, showable
 from rra.domain.rules.trust import escape_untrusted
 
@@ -36,12 +36,23 @@ def fact_code(item: str, n: int) -> str:
 def _facts(item: NewsItem, specs: Mapping[str, ConditionSpec], most: int, text: str) -> str:
     """번호는 크게 찍을 수 있는 값에만 붙인다 — 연도와 단위 없는 수는 글에만 쓴다."""
     out, periods = [], periods_of(text)
-    for n, f in enumerate(item.facts[:most], 1):
+    # 긴 자료에서는 견줄 수가 뒤쪽에 있다 — 견줄 짝을 먼저 고르고, 자료의 차례로 싣는다
+    rows, rank = list(enumerate(item.facts, 1)), compare_order(text)
+    kept = sorted(sorted(rows, key=lambda r: rank(r[1].measure))[:most], key=lambda r: r[0])
+    for n, f in kept:
         marks = [specs[c].label for c in f.conditions if c in specs]
         marks += [f"집계 기간 {p}" for m, p in periods if same_measure(m, f.measure)][:1]
         code = f"{fact_code(item.id, n)}=" if showable(f.measure) else ""
         out.append(f"{code}{f.text}" + (f"({'·'.join(marks)})" if marks else ""))
+    if left := len(rows) - len(kept):
+        out.append(f"(이 밖의 수 {left}개는 싣지 않음)")
     return " / ".join(out)
+
+
+def codes_of(item: NewsItem, rows: Sequence[str]) -> list[str]:
+    """견줄 수마다의 번호("n1.f32=40%"). 소식의 수에 없으면 빠진다 — 부르는 쪽이 개수로 안다."""
+    seen = {f.measure.text.replace(" ", ""): n for n, f in reversed([*enumerate(item.facts, 1)])}
+    return [f"{fact_code(item.id, seen[v])}={r}" for r in rows if (v := r.split()[-1]) in seen]
 
 
 def item_list(

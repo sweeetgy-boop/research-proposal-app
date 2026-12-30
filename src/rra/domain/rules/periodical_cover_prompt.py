@@ -8,11 +8,13 @@ from rra.domain.models.periodical_settings import Palette
 from rra.domain.rules.trust import escape_untrusted
 
 STORY_CHARS = 1500  # 그림 하나의 주제를 알기에 넉넉하고, 보내는 상한(6,000자) 안이다
+SCENE_CHARS = 300
+NO_SCENE = "(not given: choose the object yourself)"
 # 같은 주제라도 차례마다 다른 그림이 나오게
 VIEWS = (
     "Three-quarter view from slightly above, the object turned to the left.",
-    "Low angle close to the ground, the object seen from the front and leading into depth.",
-    "Side view with the object cut open or partly shown as a thin wireframe.",
+    "Eye-level view straight from the front, calm and symmetrical.",
+    "Low angle close to the ground, the object leading into depth.",
     "Close-up on the one detail that matters most, the rest falling into shadow.",
     "Wide view from above, the object small enough to be seen whole.",
     "Three-quarter view from the right, strong rim light from behind.",
@@ -60,12 +62,14 @@ def cover_prompt(
     summaries: Sequence[str],
     palette: Palette | None,
     variant: int,
+    scene: str = "",
 ) -> str:
     said = [t.strip() for t in (title, subtitle, reason, *summaries) if t.strip()]
     fill = {
         "{ground}": color_name(palette.dark) if palette else "very dark blue",
         "{accent}": color_name(palette.dark_accent) if palette else "warm orange",
         "{view}": VIEWS[(max(1, variant) - 1) % len(VIEWS)],
+        "{scene}": escape_untrusted(scene.strip()[:SCENE_CHARS]) or NO_SCENE,
         # 자료의 글은 맨 나중에 — 그 안에 "{view}" 가 있어도 바뀌지 않게
         "{story}": escape_untrusted("\n".join(said)[:STORY_CHARS]),
     }
