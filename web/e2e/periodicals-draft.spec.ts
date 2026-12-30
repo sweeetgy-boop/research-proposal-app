@@ -107,6 +107,12 @@ test("저장하는 동안 한글로 이어 쓴 글과, 함께 고친 칸이 저�
   await expect(page.getByText("모두 저장됨")).toBeVisible();
   const mine = await stored(page, id);
   expect(mine.content.lead.body[0]!.text).toBe(`${first} 먼저 쓴 글이다. 이어 친다각`);
+  // 옆의 쪽도 방금 저장한 판이다 — 저장 뒤 뒤로 가기 칸을 정리하면서 옛 쪽으로 돌아가지 않는다
+  await page.waitForTimeout(500);
+  const shown = page.frames().filter((f) => f !== page.mainFrame()).map((f) => new URL(f.url()).search);
+  expect(shown).toEqual([`?v=${mine.version}`]);
+  expect(new URL(page.url()).pathname).toBe(`/trends/periodicals/${id}`);
+  await expect(nav(page)).toBeVisible();
 
   // 동료가 같은 칸을 고치고, 내가 정하기 전에 다른 칸을 또 고친다
   const other = await colleague(browser);

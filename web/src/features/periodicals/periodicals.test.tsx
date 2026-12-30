@@ -8,7 +8,7 @@ import { clearSession, setSession } from "@/auth/session";
 import { TrendTabs } from "@/features/trends/TrendTabs";
 import { expectNoA11yViolations, mockFetch, problem, renderWithProviders } from "@/test/utils";
 import { Act } from "./Act";
-import type { About, Content, LaneResult } from "./api";
+import { SAVE_MS, type About, type Content, type LaneResult } from "./api";
 import IssueList from "./IssueList";
 import IssueScreen from "./IssueScreen";
 import { dropKept } from "./kept";
@@ -387,6 +387,27 @@ describe("만드는 화면", () => {
     expect(await screen.findByText(/그 내용을 이 화면에 합쳐 놓았습니다/)).toBeInTheDocument();
     expect(screen.queryByText(/새로 고쳐/)).toBeNull();
     expect(screen.getByDisplayValue("쓰던 제목")).toBeInTheDocument();
+  });
+  it("저장의 답이 끝내 없으면 알리고 글을 남긴다. 스스로 다시 보내지 않고, 뒤에 선 저장은 이어서 간다", async () => {
+    const calls = await open({ [`${url}/cover`]: () => new Promise(() => {}), [`${url}/content`]: () => ({ ...making, version: 4 }) });
+    await go(/표지 고르기/);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      fireEvent.change(screen.getByLabelText("제목", { selector: "[data-testid=step-cover] input" }), { target: { value: "쓰던 제목" } });
+      fireEvent.click(screen.getByRole("button", { name: "제목 저장" }));
+      fireEvent.change(screen.getAllByDisplayValue("지어낸 글이다.")[0]!, { target: { value: "뒤에 선 글이다." } });
+      fireEvent.click(screen.getByRole("button", { name: "저장", hidden: true }));
+      const sent = (what: string) => calls.filter((c) => c.url.endsWith(what));
+      await act(() => vi.advanceTimersByTimeAsync(SAVE_MS - 1_000));
+      expect([sent("/cover").length, sent("/content").length]).toEqual([1, 0]);
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect([sent("/cover").length, sent("/content").length]).toEqual([1, 1]);
+      expect(String(sent("/content")[0]!.init?.body)).toContain("뒤에 선 글이다.");
+      expect(screen.getByText(/서버가 답하지 않아 저장하지 못했습니다\. 쓰던 것은 그대로 있습니다/)).toBeInTheDocument();
+      expect(screen.getByDisplayValue("쓰던 제목")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
   it("확정하는 동안에는 고치는 칸을 잠근다", async () => {
     await open({ [`${url}/fix`]: () => new Promise(() => {}) });

@@ -203,8 +203,29 @@ function lineOf(qc: QueryClient, id: string): Line {
   return line;
 }
 
+/** 저장의 답을 이만큼만 기다린다 — 끝내 없으면 뒤에 선 저장까지 멈춘다. 확정은 쪽을 두 번 찍느라 더 걸린다 */
+export const SAVE_MS = 30_000;
+const FIX_MS = 180_000;
+/** 답이 없어 그만둔 저장. 스스로 다시 보내지 않는다. 서버에는 닿았을 수 있어 호를 새로 읽는다 */
+export class NoAnswer extends Error {}
+async function answered<T>(send: (signal: AbortSignal) => Promise<T>, limit: number): Promise<T> {
+  const stop = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, no) => {
+    timer = setTimeout(() => {
+      no(new NoAnswer());
+      stop.abort();
+    }, limit);
+  });
+  try {
+    return await Promise.race([send(stop.signal), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** 응답의 호를 화면에 바로 반영한다. 그사이 바뀌었거나 남이 확정해 거절되면 새로 읽는다 */
-function useChange<A extends { base_version: number }>(id: string, send: (args: A) => Promise<MakeIssue>, mutationKey?: readonly string[]) {
+function useChange<A extends { base_version: number }>(id: string, send: (args: A, signal: AbortSignal) => Promise<MakeIssue>, { mutationKey, limit = SAVE_MS }: { mutationKey?: readonly string[]; limit?: number } = {}) {
   const qc = useQueryClient();
   return useMutation({
     ...(mutationKey && { mutationKey }),
@@ -213,7 +234,7 @@ function useChange<A extends { base_version: number }>(id: string, send: (args: 
       const run = async () => {
         let base_version = args.base_version;
         while (line.raised.has(base_version)) base_version = line.raised.get(base_version)!;
-        const out = await send({ ...args, base_version });
+        const out = await answered((signal) => send({ ...args, base_version }, signal), limit);
         if (out.version > base_version) line.raised.set(base_version, out.version);
         return out;
       };
@@ -226,29 +247,29 @@ function useChange<A extends { base_version: number }>(id: string, send: (args: 
       void qc.invalidateQueries({ queryKey: issueKeys.list });
     },
     onError: (e) => {
-      if (isApiError(e) && (e.status === 409 || codeOf(e) === "fixed")) refresh(qc, id);
+      if (e instanceof NoAnswer || (isApiError(e) && (e.status === 409 || codeOf(e) === "fixed"))) refresh(qc, id);
     },
   });
 }
-const put = (id: string, what: string, body: object) => request<MakeIssue>(`${at(id)}/${what}`, { method: "PUT", body });
+const put = (id: string, what: string, body: object, signal: AbortSignal) => request<MakeIssue>(`${at(id)}/${what}`, { method: "PUT", body, signal });
 
-export const usePicks = (id: string) => useChange(id, (b: { base_version: number; picks: string[]; lead: string }) => put(id, "picks", b));
-export const useWeeks = (id: string) => useChange(id, (b: { base_version: number; weeks: Pick<Week, "start" | "choice">[] }) => put(id, "weeks", b));
-export const usePlan = (id: string) => useChange(id, (b: { base_version: number; picks: string[]; topic: string }) => put(id, "plan", b));
-export const useCover = (id: string) => useChange(id, (b: CoverChange & { base_version: number }) => put(id, "cover", b));
-export const useContent = (id: string) => useChange(id, (b: { base_version: number; content: Content }) => put(id, "content", b));
-export const useProposal = (id: string) => useChange(id, (b: { base_version: number; slot: string; checked: boolean }) => put(id, "proposals", b));
+export const usePicks = (id: string) => useChange(id, (b: { base_version: number; picks: string[]; lead: string }, signal) => put(id, "picks", b, signal));
+export const useWeeks = (id: string) => useChange(id, (b: { base_version: number; weeks: Pick<Week, "start" | "choice">[] }, signal) => put(id, "weeks", b, signal));
+export const usePlan = (id: string) => useChange(id, (b: { base_version: number; picks: string[]; topic: string }, signal) => put(id, "plan", b, signal));
+export const useCover = (id: string) => useChange(id, (b: CoverChange & { base_version: number }, signal) => put(id, "cover", b, signal));
+export const useContent = (id: string) => useChange(id, (b: { base_version: number; content: Content }, signal) => put(id, "content", b, signal));
+export const useProposal = (id: string) => useChange(id, (b: { base_version: number; slot: string; checked: boolean }, signal) => put(id, "proposals", b, signal));
 export const useDropItem = (id: string) =>
-  useChange(id, ({ item, base_version }: { item: string; base_version: number }) =>
-    request<MakeIssue>(`${at(id)}/items/${encodeURIComponent(item)}?base_version=${base_version}`, { method: "DELETE" }),
+  useChange(id, ({ item, base_version }: { item: string; base_version: number }, signal) =>
+    request<MakeIssue>(`${at(id)}/items/${encodeURIComponent(item)}?base_version=${base_version}`, { method: "DELETE", signal }),
   );
 export const useRetitle = (id: string) =>
-  useChange(id, ({ item, ...body }: { item: string; base_version: number; title: string }) => request<MakeIssue>(`${at(id)}/items/${encodeURIComponent(item)}`, { method: "PUT", body }));
+  useChange(id, ({ item, ...body }: { item: string; base_version: number; title: string }, signal) => request<MakeIssue>(`${at(id)}/items/${encodeURIComponent(item)}`, { method: "PUT", body, signal }));
 const fixKey = (id: string) => ["periodicals", "fix", id] as const;
-export const useFix = (id: string) => useChange(id, (body: { base_version: number }) => request<MakeIssue>(`${at(id)}/fix`, { method: "POST", body }), fixKey(id));
+export const useFix = (id: string) => useChange(id, (body: { base_version: number }, signal) => request<MakeIssue>(`${at(id)}/fix`, { method: "POST", body, signal }), { mutationKey: fixKey(id), limit: FIX_MS });
 /** 확정하는 중 — 끝나면 이 화면이 읽기로 바뀐다. 그동안 쓴 글은 갈 곳이 없어 칸을 잠근다 */
 export const useFixing = (id: string): boolean => useIsMutating({ mutationKey: fixKey(id) }) > 0;
-export const useReopen = (id: string) => useChange(id, (body: { base_version: number }) => request<MakeIssue>(`${at(id)}/reopen`, { method: "POST", body }));
+export const useReopen = (id: string) => useChange(id, (body: { base_version: number }, signal) => request<MakeIssue>(`${at(id)}/reopen`, { method: "POST", body, signal }));
 
 export function useNotify() {
   const qc = useQueryClient();

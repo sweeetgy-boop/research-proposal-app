@@ -54,7 +54,9 @@ export function Pages({ src, title, className, beside = false }: { src: string; 
         </a>
       </div>
       <div ref={box} className={cn("h-[80dvh] overflow-hidden rounded-lg border bg-white", className)}>
+        {/* 주소가 바뀌면 새 틀로 — 같은 틀의 주소를 바꾸면 방문 기록에 칸이 쌓여, 떠날 때 묻는 장치(useLeaveGuard)의 뒤로 가기가 엉뚱한 칸을 뺀다 */}
         <iframe
+          key={src}
           src={src}
           title={title}
           sandbox="allow-popups allow-popups-to-escape-sandbox"
