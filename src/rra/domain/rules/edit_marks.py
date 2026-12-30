@@ -14,6 +14,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from functools import lru_cache
 
 from rra.domain.rules import (
     edit_meaning,
@@ -128,7 +129,13 @@ def flat(text: str) -> str:
 
 
 def sentences(text: str) -> list[str]:
-    return [s for s in _SENTENCE_END.split(flat(text)) if s]
+    return list(_split(text))
+
+
+@lru_cache(maxsize=64)
+def _split(text: str) -> tuple[str, ...]:
+    """고친 문장마다 원문을 다시 끊지 않게 — 짧은 문장이 많은 글에서 시간이 제곱으로 늘었다."""
+    return tuple(s for s in _SENTENCE_END.split(flat(text)) if s)
 
 
 def calm(text: str) -> str:
@@ -383,7 +390,12 @@ def _names(sentence: str, given: Sequence[str]) -> tuple[str | None, list[Mark]]
 
 # ── 3. 버릴 것 ─────────────────────────────────────────────
 def _is_original(sentence: str, source: str) -> bool:
-    return bare(sentence) in {bare(s) for s in [source, *sentences(source)]}
+    return bare(sentence) in _originals(source)
+
+
+@lru_cache(maxsize=16)
+def _originals(source: str) -> frozenset[str]:
+    return frozenset(bare(s) for s in (source, *_split(source)))
 
 
 def _given(source: Source, cell_texts: Sequence[str], instruction: str) -> list[str]:

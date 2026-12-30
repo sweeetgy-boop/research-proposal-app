@@ -20,7 +20,9 @@ from rra.domain.rules import (
     edit_marks,
     edit_meaning,
     edit_measures,
+    edit_names,
     edit_rewrite,
+    edit_swaps,
     edit_tense,
     edit_words,
 )
@@ -40,7 +42,11 @@ def no_collection():
 
 
 def forget():
-    for module in (edit_marks, edit_meaning, edit_measures, edit_rewrite, edit_tense, edit_words):
+    modules = (
+        edit_marks, edit_meaning, edit_measures, edit_names, edit_rewrite, edit_swaps, edit_tense,
+        edit_words,
+    )  # fmt: skip
+    for module in modules:
         for made in vars(module).values():
             if hasattr(made, "cache_clear"):
                 made.cache_clear()
