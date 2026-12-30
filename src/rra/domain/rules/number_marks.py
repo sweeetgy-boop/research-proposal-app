@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 
@@ -29,6 +30,7 @@ from rra.domain.rules.source_outline import tight
 
 GONE = ""  # `ReportWork.moved` — 지운 문장의 자리
 MAX_GONE = 200
+_AFTER = number_conflicts.SENTENCE_GAP.pattern.replace(r"\s+", "")  # 띄지 않고 붙인 문장 사이
 HAND = "hand"  # `Paragraph.needs` — 고른 숫자로도 채우지 못했다. 다시 부르지 않고 사람에게 맡긴다
 BY_HAND = "고른 숫자로 다시 쓰지 못했습니다. 이 문장을 직접 고쳐 주십시오."
 OURS = (NUMBER_LEFT, NUMBER_MOVED, NUMBER_OPEN, NUMBER_DERIVED)
@@ -162,6 +164,11 @@ def _erased(before: FinalReport, report: FinalReport) -> dict[str, set[str]]:
     return out
 
 
+def _whole(sentence: str, text: str) -> bool:
+    """붙여 쓴 글 속에 그 문장이 처음부터 들어 있는가 — 다른 문장의 끝부분이면 옮긴 것이 아니다."""
+    return re.search(f"(?:^|{_AFTER}){re.escape(sentence)}", text) is not None
+
+
 def _moves(
     before: FinalReport, report: FinalReport, was: ReportWork, conflicts: Sequence[NumberConflict]
 ) -> tuple[dict[str, set[str]], dict[str, set[str]], list[str]]:
@@ -204,7 +211,7 @@ def _moves(
             if (flat := tight(s)) in had:
                 continue
             for c in number_conflicts.mentioned(s, here):
-                found = [k for k in said if k[1] == c.id and k[0] in flat]
+                found = [k for k in said if k[1] == c.id and _whole(k[0], flat)]
                 if found or carried(s, c.id) in gone:
                     came.setdefault(i, set()).add(carried(s, c.id))
                     if found and all(said[k] for k in found):

@@ -384,3 +384,53 @@ def test_the_memory_of_erased_sentences_is_bounded():
     _, w = edit(before, page(("a", SAID, ONE), ("b", HOST, None)), w)
     assert len(w.moved[nm.GONE]) == nm.MAX_GONE
     assert w.moved[nm.GONE][-1] == nm.carried(SHORT, "n1")
+
+
+@pytest.mark.parametrize(
+    ("erased", "text", "told"),
+    [
+        ("11곳이다.", "표지판은 11곳이다.", False),
+        ("11곳이다.", "안내문(표지판)11곳이다.", False),
+        ("11곳이다.", "11곳이다.", True),
+        ("11곳이다.", "“나무를 심었다.”11곳이다.", True),
+        (SHORT, "표지판은 모두 11곳이다.", False),
+        (SHORT, "나무를 심었다.모두 11곳이다.", True),
+        (SHORT, "나무를 심었다.모두 11곳이다.꽃도 심었다.", True),
+    ],
+)
+def test_the_end_of_a_new_sentence_is_not_a_moved_one(erased, text, told):
+    """지운 문장과 끝만 같은 새 문장은 옮긴 것이 아니다."""
+    first = page(("a", f"{SAID} {erased}", ONE), ("b", HOST, None))
+    before, w = nm.mark(first, first, ReportWork(), work("9곳"))
+    after = page(("a", SAID, ONE), ("b", HOST, None), ("c", text, None), checks=STILL)
+    made, w = edit(before, after, w)
+    assert (("c", text) in left(made, w)) is told
+
+
+def test_a_copy_is_told_even_when_the_first_stays():
+    before, w = start(work("9곳"))
+    after = page(
+        ("a", f"{SAID} {SHORT}", ONE), ("b", f"{HOST} {SHORT}", None),
+        checks={"a": [n.model_dump() for n in before.chapters[0].sections[0].blocks[0].checks]},
+    )  # fmt: skip
+    made, w = edit(before, after, w)
+    assert left(made, w) == [("a", SAID), ("a", SHORT), ("b", SHORT)]
+
+
+def test_the_same_sentence_that_was_already_there_is_not_a_moved_one():
+    """옮겨 온 것이 아니라 그 문단에 전부터 있던 같은 글이다."""
+    first = page(("a", f"{SAID} {SHORT}", ONE), ("b", f"{HOST} {SHORT}", None))
+    before, w = nm.mark(first, first, ReportWork(), work("9곳"))
+    after = page(("a", SAID, ONE), ("b", f"여름은 길었다. {SHORT}", None), checks=STILL)
+    made, w = edit(before, after, w)
+    assert left(made, w) == [("a", SAID)] and "b" not in w.moved
+
+
+def test_the_memory_follows_the_sentence_and_no_more():
+    before, w = start(work("9곳"))
+    cut, w = edit(before, page(("a", SAID, ONE), ("b", HOST, None)), w)
+    assert w.moved == {nm.GONE: [nm.carried(SHORT, "n1")]}
+    put, w = edit(cut, page(("a", SAID, ONE), ("b", f"{HOST} {SHORT}", None)), w)
+    assert w.moved == {"b": [nm.carried(SHORT, "n1")]}  # 다시 나타났으니 기다리지 않는다
+    _, w = edit(put, page(("a", SAID, ONE), ("b", HOST, None)), w)
+    assert "b" not in w.moved  # 그 문단에서 사라졌다
