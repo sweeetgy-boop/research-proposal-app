@@ -220,3 +220,28 @@ def test_changing_the_number_must_not_lose_the_rest(old, new, ok):
 def test_a_quoted_sentence_ends_at_its_closing_mark():
     text = "그는 “막힘이 늘었다.” 셋째 해의 막힘 건수는 52건이다."
     assert split(text) == ["그는 “막힘이 늘었다.”", "셋째 해의 막힘 건수는 52건이다."]
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "ok"),
+    [
+        ("비 온 뒤 막힘은 52건이다.", "막힘은 56건이다.", False),
+        ("비 온 뒤 막힘은 52건이다.", "비 온 뒤 막힘은 56건이다.", True),
+        ("큰 막힘은 52건이다.", "막힘은 56건이다.", False),
+        ("막힘은 52건이 더 나왔다.", "막힘은 56건이 나왔다.", False),
+        ("막힘은 52건을 넘었다.", "막힘은 56건을 넘었다.", True),  # 수에 붙은 조사는 낱말이 아니다
+        ("막힘은 52건이다.", "막힘은 56건으로 나타났다.", True),
+    ],
+)
+def test_a_one_letter_word_is_not_lost(old, new, ok):
+    assert (not report_swap.dropped_words(old.replace("52건", report_swap.BLANK), new)) is ok
+
+
+async def test_not_compared_stays_with_the_paragraph():
+    """견주지 못했다는 표시가 달린 문장이 바뀌어도 문단에 남는다."""
+    why = report_swap.report_checks.reason([report_swap.report_checks.Doubt("uncompared")])
+    p = paragraph([LOSERS[0], OTHERS[0]], checks=[CheckNote(text=LOSERS[0], reason=why)])
+    got = await again(p, Answers([GOOD]))
+    assert got.paragraph is not None and OTHERS[0] in got.paragraph.text
+    left = [c for c in got.paragraph.checks if report_swap.report_checks.UNCOMPARED in c.reason]
+    assert [c.text for c in left] == [OTHERS[0]]

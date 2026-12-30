@@ -154,3 +154,41 @@ def test_one_source_is_never_mixed():
 def test_another_number_of_years_is_still_a_doubt():
     for mine, theirs in (("세 해", "5년"), ("3년", "다섯 해")):
         assert found(f"상자는 {mine} 동안 쌓였다.", f"상자는 {theirs} 동안 쌓였다.")["number"]
+
+
+@pytest.mark.parametrize(
+    ("source", "text", "code"),
+    [
+        ("막힘은 30곳에서 나타났다.", "막힘은 30곳도 넘는 배수로에서 나타났다.", "bound"),
+        ("막힘은 30곳에서 나타났다.", "막힘은 30곳이나 넘는 배수로에서 나타났다.", "bound"),
+        ("막힘은 30곳에서 나타났다.", "막힘은 30곳을 훌쩍 넘는 곳에서 나타났다.", "bound"),
+        ("막힘은 30곳에서 나타났다.", "막힘은 30곳이 채 안 되는 곳에서 나타났다.", "bound"),
+        ("막힘은 5년 뒤에 나타났다.", "막힘은 5년 전이었다.", "bound"),
+        ("막힘은 배수로에서 나타났다.", "막힘은 배수로에서만은 나타났다.", "scope"),
+        ("막힘은 배수로에서 나타났다.", "막힘은 배수로에서조차도 나타났다.", "scope"),
+        ("막힘은 가을이 봄보다 많았다.", "막힘은 봄이 가을보다는 많았다.", "compare"),
+        ("막힘은 가을이 봄에 비해 많았다.", "막힘은 봄이 가을에 비해서는 많았다.", "compare"),
+        ("막힘은 30곳 중에서 5곳이다.", "막힘은 30곳이다.", "pair"),
+        ("막힘은 줄었다.", "막힘은 줄지만은 않았다.", "negation"),
+        ("막힘은 줄었다.", "막힘은 줄지조차 않았다.", "negation"),
+    ],
+)
+def test_stacked_particles_do_not_hide_what_changed(source, text, code):
+    assert code in {d.code for d in rc.doubts(text, [source])}
+
+
+@pytest.mark.parametrize(
+    ("source", "text"),
+    [
+        ("막힘은 30곳을 밑돌았다.", "막힘은 30곳이 안 되었다."),
+        ("막힘은 30곳을 넘었다.", "막힘은 30곳도 넘었다."),
+        ("시험은 5년 전에 하였다.", "시험은 5년 전이었다."),
+    ],
+)
+def test_the_same_condition_with_other_particles_is_not_marked(source, text):
+    assert "bound" not in {d.code for d in rc.doubts(text, [source])}
+
+
+@pytest.mark.parametrize("ji", ["지", "지는", "지도", "지만은", "지조차", "지까지", "지마저"])
+def test_what_is_denied_is_found_whatever_follows_ji(ji):
+    assert set(rc._denied(f"막힘은 늘{ji} 않았다.")) == set(rc._denied("막힘은 늘지 않았다."))

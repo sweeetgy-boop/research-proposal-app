@@ -23,6 +23,7 @@ from dataclasses import dataclass, replace
 from functools import lru_cache
 
 from rra.domain.rules import (
+    counted_nouns,
     edit_meaning,
     edit_measures,
     edit_tense,
@@ -32,10 +33,16 @@ from rra.domain.rules import (
 from rra.domain.rules import invented_claims as claims
 
 LOOK = "원문과 견주어 보십시오."
+UNCOMPARED = "이 문단은 AI 가 원문과 견주지 못했습니다."
 DOUBTS: dict[str, str] = {
-    "number": "수나 단위를 원문과 다르게 적었습니다.",
+    "number": "수나 단위가 원문과 다릅니다.",
+    # 값은 같다 — 틀렸다는 말이 되지 않게
+    "written": "숫자나 단위를 원문과 다르게 적었습니다.",
     "pair": "수와 그 대상의 짝이 원문과 다를 수 있습니다.",
     "bound": "수에 붙은 조건(이상·이하 등)이 원문과 다릅니다.",
+    "uncompared": UNCOMPARED,
+    "extreme": "가장 크거나 작다는 말이 원문과 다릅니다.",
+    "cycle": "하루·한 달·한 해 같은 주기가 원문과 다를 수 있습니다.",
     "negation": "부정하는 말(않다·없다·어렵다)이 원문과 다릅니다.",
     "reversed": "원문과 반대로 읽힐 수 있습니다.",
     "compare": "무엇을 무엇과 견주었는지 원문과 다를 수 있습니다.",
@@ -48,6 +55,9 @@ DOUBTS: dict[str, str] = {
     "advice": "원문에는 없는 제안입니다.",
     "plan": "권하거나 제안한 것을 정해진 계획으로 적었을 수 있습니다.",
     "computed": "자료의 숫자로 셈한 값입니다.",
+    "counted": "원문에 늘어놓은 것을 센 수입니다.",
+    "count": "이 수를 원문에서 찾지 못했습니다.",
+    "plan_name": "이 계획·사업의 이름이 원문에 없습니다.",
     "dangling": "무엇을 받는 말인지 이 글에서는 알 수 없습니다.",
     "whose": "어느 자료의 조사인지 알 수 없습니다.",
     "orphan": "바로 앞 문장이 빠져 무엇을 말하는지 달라졌을 수 있습니다.",
@@ -55,9 +65,10 @@ DOUBTS: dict[str, str] = {
     "hidden_number": "자료마다 숫자가 다른데 목록에 다 보이지 못한 항목입니다.",
 }
 # 말의 꼴로 짐작하는 갈래 — 옳은 문장에도 붙는다
-UNSURE = frozenset("pair reversed compare result far scope rule tense mixed orphan".split())
+UNSURE = frozenset(
+    "pair reversed compare result far scope rule tense mixed orphan cycle count".split()
+)
 MAX_REASONS = 2
-CARRY_SHARE = 0.5  # 요약 문장의 낱말 가운데 본문의 그 문장에 있는 것
 SHOWN = 70  # 까닭에 보이는 구절의 길이
 
 
@@ -89,12 +100,29 @@ def _say(d: Doubt) -> str:
     return f"{head} 쓴 글 “{mine}”" if mine else head
 
 
+_FIRST = ("number", "negation")  # 여럿이면 이것부터 보인다
+
+
+def _rank(d: Doubt) -> int:
+    texts = [DOUBTS[c] for c in _FIRST]
+    return 0 if d.code in _FIRST or any(d.label.startswith(t) for t in texts) else 1
+
+
 def reason(found: Sequence[Doubt]) -> str:
-    """화면에 보일 까닭 — "원문과 견주어 보십시오. … 쓴 글 “…” ↔ 원문 “…”"."""
+    """화면에 보일 까닭 — "원문과 견주어 보십시오. … 쓴 글 “…” ↔ 원문 “…”". 수와 부정이 앞이고, 다
+    보이지 못하면 몇 가지가 더 있는지 말한다."""
     first: dict[str, Doubt] = {}
     for d in found:
         first.setdefault(d.code, d)
-    return " ".join([LOOK, *(_say(d) for d in first.values())][: MAX_REASONS + 1])
+    every = sorted(first.values(), key=_rank)
+    said = [_MORE_THAN.sub("", _say(d)).strip() for d in every[:MAX_REASONS]]
+    more = max(len(every) - MAX_REASONS, 0) + sum(
+        int(n) for d in every for n in _MORE_THAN.findall(d.label)
+    )
+    return " ".join([LOOK, *said, *([f"그 밖에 {more}가지가 더 있습니다."] if more else [])])
+
+
+_MORE_THAN = re.compile(r"\s*그 밖에 (\d+)가지가 더 있습니다\.")
 
 
 # ── 1. 글 나누기 ───────────────────────────────────────────
@@ -164,7 +192,10 @@ class _Number:
 
 
 _BOUND = re.compile(
-    r"\s*(?:인\s*)?(이상|이하|미만|이내|안에|까지|내외|안팎|[을를이가]?\s*(?:초과|넘|밑돌|웃돌))"
+    r"\s*(?:인\s*)?(이상|이하|미만|이내|안에|까지|내외|안팎"
+    r"|(?:이나|[을를이가은는도나])?\s*(?:(?:훌쩍|크게|조금|약간|살짝)\s*)?(?:초과|넘|밑돌|웃돌)"
+    r"|[이가도은는]?\s*(?:채\s*)?(?:안\s*[되된됐]|[되돼]지\s*[않못])"
+    r"|[을를이]?\s*지[난났](?!\s*(?:뒤|후|해))|(?:에|에는|에도)?\s*(?:못\s*미|미치지\s*못)|\s*아래)"
 )
 _CHANGE = re.compile(
     r"\s*(?:더\s*)?(?:높|낮|늘[어었리렸]|줄[어었이인였]|많[았은다이]|적[었은다게]|작[았은다]"
@@ -172,12 +203,14 @@ _CHANGE = re.compile(
     r"|떨어|내[려렸]|올[라랐]|오르|올랐|단축)"
 )
 _BASE = re.compile(
-    r"([A-Za-z가-힣][A-Za-z0-9가-힣]{1,19}?)(?:의|\s*가운데|\s*중)\s*(?:약|평균|모두|전체|각각)?\s*\Z"
+    r"([A-Za-z가-힣][A-Za-z0-9가-힣]{1,19}?)(?:의|\s*(?:가운데|중)(?:에서|에|의)?[는도만]?)\s*(?:약|평균|모두|전체|각각)?\s*\Z"
 )
-_WHEN = re.compile(r"\s*(마다|뒤|후|전(?![가-힣])|만에|동안|안에)")
+# "5년 전에"·"5년 전부터" 의 전이 아니라 낱말의 앞머리다
+_WHOLE_WORDS = "[체국문기력동자화선달망류압시략면환송담용반수]|구간|부[는가의를]"
+_WHEN = re.compile(rf"\s*(마다|뒤|후|전(?!{_WHOLE_WORDS})|만에|동안|안에)")
 _EDGE = re.compile(r"\s*(부터|까지)")
 _WHOLE = re.compile(
-    r"\s*(?:의\s*[가-힣]+\s*)?(?:가운데|중(?![가-힣])|(?:[을를에]|에서)?\s*(?:조사|점검|살[펴핀]))"
+    r"\s*(?:의\s*[가-힣]+\s*)?(?:가운데|중(?:에서|에|의)?[는도만]?(?![가-힣])|(?:[을를에]|에서)?\s*(?:조사|점검|살[펴핀]))"
 )
 _LEAD = re.compile(r"(?:약|대략|거의|최대|최소)\s*\Z")
 # "두 번 하도록 정하였다" — 정한 것이지 실제로 한 것이 아니다
@@ -207,7 +240,7 @@ def _next(found: Sequence[edit_measures.Measure], i: int, end: int) -> int:
 @lru_cache(maxsize=1024)
 def _numbers(sentence: str) -> tuple[_Number, ...]:
     text = " ".join(sentence.split())
-    found = [m for m in edit_measures.measures(text) if m.start < m.end]
+    found = [m for m in number_words.measures(text) if m.start < m.end]
     spans = _split(text)
     out = []
     for i, m in enumerate(found):
@@ -252,13 +285,18 @@ def _owner(n: _Number, found: Sequence[_Number]) -> list[float]:
 def _elsewhere(n: _Number, found: Sequence[_Number], same: Sequence[_Number]) -> bool:
     """그 수의 뒤에 이어진 말이 원문에서는 다른 수의 뒤에 있었는가."""
     own = max(len(n.tail & t.tail) for t in same)
-    other = max((len(n.tail & t.tail) for t in found if t.key != n.key), default=0)
+    other = max((len(n.tail & t.tail) for t in found if not _equal(t, n)), default=0)
     return other >= own + 2
+
+
+def _equal(a: _Number, b: _Number) -> bool:
+    """값과 단위가 같은가 — "7도" 와 "7℃", "14곳" 과 "14개 역", "1.2km" 와 "1,200m"."""
+    return a.key[0] == b.key[0] and edit_measures.same_unit(a.key[1], b.key[1])
 
 
 def _could_swap(a: _Number, b: _Number) -> bool:
     """단위가 같은 다른 수 — 단위가 다르면 바뀐 짝은 글자부터 다르다("68명"·"45%")."""
-    return a.key != b.key and edit_measures.same_unit(a.key[1], b.key[1])
+    return not _equal(a, b) and edit_measures.same_unit(a.key[1], b.key[1])
 
 
 _DAYS = re.compile(r"(?<![가-힣])(하루|이틀|사흘|나흘|닷새|엿새|이레|열흘|보름)")
@@ -270,52 +308,54 @@ def _other_days(sentence: str, source: str) -> str | None:
     return next((d for d in _DAYS.findall(sentence) if d not in there), None) if there else None
 
 
-_TAIL = re.compile(r"(이상|이하|미만|초과|이내|안에|넘|밑돌|웃돌)$")
-_SAME_TAIL = {"초과": "넘", "웃돌": "넘", "밑돌": "미만", "이내": "이하", "안에": "이하"}
-_DIGITS = re.compile(r"\d[\d,]*(?:\.\d+)?")
+_TAIL = re.compile(
+    r"(이상|이하|미만|초과|이내|안에|넘|밑돌|웃돌|지난|지났|못미|미치지못|아래|안[되된됐]|[되돼]지[않못])$"
+)
+_SAME_TAIL = {"초과": "넘", "웃돌": "넘", "밑돌": "미만", "이내": "이하", "안에": "이하",
+              "못미": "미만", "미치지못": "미만", "아래": "미만", "지났": "지난"}  # fmt: skip
 
 
 def _bounds(token: str) -> str:
     m = _TAIL.search(token)
-    return "" if m is None else _SAME_TAIL.get(m[1], m[1])
+    if m is None:
+        return ""
+    return "미만" if m[1][-1] in "되된됐않못" else _SAME_TAIL.get(m[1], m[1])
 
 
-def _same_figure(a: str, b: str) -> bool:
-    """같은 값을 같은 숫자로 적었는가 — 한글로 적은 수("두 번")는 "2회" 와 같다."""
-    x, y = _DIGITS.findall(a), _DIGITS.findall(b)
-    return not x or not y or x == y
+def _bound_differs(mine: str, theirs: set[str]) -> bool:
+    """수에 붙은 조건이 원문과 다른가. "30년이 지난" 은 "30년" 이기도 "30년이 넘은" 이기도 하다."""
+    if "지난" in theirs:
+        theirs = {*theirs, "넘", ""}
+    return not ({"넘", ""} & theirs if mine == "지난" else mine in theirs)
 
 
 def _number_doubts(sentence: str, allowed: Sequence[str]) -> list[Doubt]:
     # 표는 줄 이름과 칸 이름이 멀리 있어 짝을 글로 견줄 수 없다 — 글자만 본다
     theirs = [n for s in _sentences(allowed) for n in _numbers(s)]
-    keys = {t.key for t in theirs}
-    plain = {n.key for n in _numbers(plain_counts(" ".join(allowed)))}
+    plain = _numbers(plain_counts(" ".join(allowed)))
     return [
         d
         for n in _numbers(sentence)
-        if n.key in keys or n.key not in plain
+        if any(_equal(t, n) for t in theirs) or not any(_equal(t, n) for t in plain)
         for d in _number_doubt(n, theirs)
     ]
 
 
 def _number_doubt(n: _Number, theirs: Sequence[_Number]) -> list[Doubt]:
-    near = [t for t in theirs if t.key == n.key or _could_swap(t, n)]
-    same = [t for t in near if t.key == n.key]
+    near = [t for t in theirs if _equal(t, n) or _could_swap(t, n)]
+    same = [t for t in near if _equal(t, n)]
     if not same:
         return [Doubt("number", n.token, ", ".join(dict.fromkeys(t.token for t in near)))]
     owner = _owner(n, near)
-    best = max(x for x, t in zip(owner, near, strict=True) if t.key == n.key)
-    to = next(t for x, t in zip(owner, near, strict=True) if t.key == n.key and x == best)
+    best = max(x for x, t in zip(owner, near, strict=True) if _equal(t, n))
+    to = next(t for x, t in zip(owner, near, strict=True) if _equal(t, n) and x == best)
     out = []
-    if not any(_same_figure(n.token, t.token) for t in same):
-        out.append(Doubt("number", n.token, to.token))
     whens = {t.when for t in same}
     bases = {t.base for t in same if t.base}
     edges = {t.edge for t in same if t.edge}
     claim = not _no_claim(n.clause)
     for code, wrong in (
-        ("bound", _bounds(n.token) not in {_bounds(t.token) for t in same}),
+        ("bound", _bound_differs(_bounds(n.token), {_bounds(t.token) for t in same})),
         ("bound", bool(n.edge) and bool(edges) and n.edge not in edges),
         ("when", bool(n.when) and n.when not in whens and any(whens)),
         ("rule", claim and n.ruled not in {t.ruled for t in same}),
@@ -343,29 +383,62 @@ _YEARS = re.compile(
 _PER_ONE = re.compile(r"(?<![가-힣\d])(?:한|1)\s*(시간|분|초)(?:에|마다)\s+(?=(?:약\s*)?\d)")
 
 
+# "한 해 이용객"·"연간 이용객"·"1년 동안" — 자료에도 이런 말이 있을 때만 같은 말로 본다
+_A_YEAR = re.compile(
+    r"(?<![가-힣\d])(?:연간|(?:한|일)\s*(?:해|년)(?:간|\s*동안)?(?=\s|에|의|[,.]|$)"
+    r"|1\s*년(?:간|\s*동안))"
+)
+# "단추를 한 번 누르면" — 횟수가 아니라 "…하기만 하면" 이다
+_WHEN_ONCE = re.compile(r"(?<![가-힣])한\s*번(?=\s+[가-힣]+(?:면|고\s*나면)(?![가-힣]))")
+
+
+# "달마다 30만 원"·"한 해에 360만 원" — 바로 뒤의 수가 그 주기의 것이다
+_CYCLE_NAMES = {"달마다": "매달", "주마다": "매주", "해마다": "매년", "한 해에": "1년에"}
+_EACH_CYCLE = re.compile(r"(?<![가-힣])(달마다|주마다|해마다|한 해에)(?=\s+(?:약\s*|평균\s*)?\d)")
+
+
 def same_counts(text: str) -> str:
     """같은 수를 달리 적은 것을 한 꼴로 — "세 해" 는 "3년", "한 시간에 30mm" 는 "시간당 30mm"."""
-    text = _PER_ONE.sub(lambda m: f"{m[1]}당 ", _YEARS.sub(lambda m: f"{_ONES[m[1]]}년", text))
+    return _plainly(_EACH_CYCLE.sub(lambda m: _CYCLE_NAMES[m[1]], _WHEN_ONCE.sub(" ", text)))
+
+
+def _per_one(text: str) -> str:
+    return _PER_ONE.sub(lambda m: f"{m[1]}당 ", text)
+
+
+def _plainly(text: str) -> str:
+    text = _per_one(_YEARS.sub(lambda m: f"{_ONES[m[1]]}년", text))
     return number_words.plain(text)
+
+
+def aligned(sentence: str, allowed: Sequence[str]) -> tuple[str, list[str]]:
+    """문장과 자료를 같은 수는 같은 꼴로 적은 글로."""
+    same, plain = same_counts(sentence), [same_counts(t) for t in allowed]
+    if any(map(_A_YEAR.search, plain)):
+        same, plain = _A_YEAR.sub("연간", same), [_A_YEAR.sub("연간", t) for t in plain]
+    return same, plain
 
 
 def plain_counts(text: str) -> str:
     """단위 없이 센 수를 단위와 함께 — "두 역" 은 "2개 역", "석 달" 은 "3개월" 이다."""
-    return ". ".join(
+    short = [
         f"{_ONES[m[1]]}개월" if text[m.end()] == "달" else f"{_ONES[m[1]]}개. {_ONES[m[1]]}곳"
         for m in _BARE_COUNT.finditer(text)
-    )
+    ]
+    # "열두 역"·"스무 창가"
+    more = [f"{c.n}개. {c.n}곳" for c in counted_nouns.bare(text) if c.n > 10 and not c.doubtful]
+    return ". ".join([*short, *more])
 
 
 # ── 3. 부정 ───────────────────────────────────────────────
 _NOT = re.compile(
     r"(?P<word>[가-힣A-Za-z0-9%]{1,8}?)(?:"
-    r"(?P<ji>지)(?:는|도|를)?\s*(?P<not>않|못|아니|말)"
+    r"(?P<ji>지)(?:는|도|를|만은|조차|까지|마저)?\s*(?P<not>않|못|아니|말)"
     r"|(?:[이가은는도을를]|[다라]고)?\s+(?:수\s*)?(?P<none>없|아니|아닌|어렵|어려|힘들|곤란|불가|못)"
     r"(?!이\s*[가-힣]))"
 )
 _LOST_NOT = re.compile(
-    r"지(?:는|도|를)?\s*(?:않|못|아니|말)|없[는다었으고음어이]|어렵|어려[운워움웠울]|힘들|아니[다라며었고]|아닌"
+    r"지(?:는|도|를|만은|조차|까지|마저)?\s*(?:않|못|아니|말)|없[는다었으고음어이]|어렵|어려[운워움웠울]|힘들|아니[다라며었고]|아닌"
     r"|곤란|불가"
 )
 
@@ -493,7 +566,9 @@ def _lost_denial(
 
 
 # ── 4. 견줌 ───────────────────────────────────────────────
-_THAN = re.compile(r"([A-Za-z0-9가-힣]{1,20})(?:보다|에\s*비(?:해|하여|하면)|\s*대비)(?![가-힣])")
+_THAN = re.compile(
+    r"([A-Za-z0-9가-힣]{1,20})(?:보다|에\s*비(?:해서?|하여|하면)|\s*대비로?)(?:는|도|야)?(?![가-힣])"
+)
 _MORE = re.compile(r"(?<![가-힣])(?:가장|덜|제일)(?![가-힣])")
 _TOPIC = re.compile(r"([A-Za-z0-9가-힣]{1,20}?)(?:은|는|이|가|의)(?=\s)")
 
@@ -583,18 +658,152 @@ def _turned(sentence: str, allowed: Sequence[str]) -> Doubt | None:
     return None
 
 
+# 셈한 비율이 무엇의 비율인지 말해 주지 않는 풀이말
+_IDLE = frozenset(
+    head(w)
+    for w in "이다 있다 없다 되다 하다 답하였다 답했다 응답하였다 느꼈다 나타났다 말하였다 밝혔다"
+    " 해당한다 해당하였다 차지한다 차지하였다 달한다 달하였다 이른다 이르렀다 전체 정도 수준 비율"
+    " 감소하였다 증가하였다 줄었다 늘었다 낮아졌다 높아졌다 셈이다 뒤".split()
+)
+
+
+def same_target(sentence: str, shown: str, bases: Sequence[str], allowed: Sequence[str]) -> str:
+    """셈한 비율·배수가 바탕의 수와 같은 것을 말하는가 — yes·unsure·no. "35%가 소음을 호소" 로
+    "3분의 1 이상이 다쳤다" 를 셈할 수는 있어도 같은 것의 비율이 아니다. 수 뒤의 말(없으면 앞의
+    말)로 가린다."""
+    part = next((c for c in _clauses(sentence) if shown in c), sentence)
+    before, _, after = part.partition(shown)
+    lines = [ss for t in allowed for ss in [_SENTENCE.split(t)]]
+    source = {
+        h
+        for ss in lines
+        for i, s in enumerate(ss)
+        if any(b in s for b in bases)
+        for h in _heads(" ".join(ss[max(0, i - 1) : i + 1]))  # "이 중"·"이에" 는 앞 문장을 받는다
+    }
+    after = re.sub(r"\A[가-힣]+", " ", after)  # "61%였다"·"절반 미만이었다" 의 끝
+    told = [h for h in _heads(after) if h not in _IDLE]
+    if told:
+        hits = [h in source for h in told]
+        return "no" if not any(hits) else "yes" if hits[-1] else "unsure"
+    topic = [h for h in _heads(before) if h not in _IDLE]
+    if not any(h in source for h in topic):  # "이는 전체의 15%이다" — 대상이 앞 절에 있다
+        rest = [h for h in _heads(sentence.split(part)[0]) if h not in _IDLE]
+        return "unsure" if any(h in source for h in rest) else "no"
+    hits = [h in source for h in topic]
+    return "yes" if sum(hits) * 2 >= len(hits) else "unsure"
+
+
 # ── 5. 범위·정한 것·새 말 ───────────────────────────────────
 _SCOPE = re.compile(
     r"(?<![가-힣])(?:모두|전부|모든|항상|언제나|전체|전적으로|완전히|오직|유일|거의|대부분|대다수|크게|매우"
     r"|뚜렷|현저|대폭|상당히|훨씬|급격|그대로|반드시|전혀|결코|전\s(?=[가-힣]{2}))"
 )
-_EVEN = re.compile(r"([가-힣A-Za-z0-9]{1,12}?)(?:에도|에서도|까지도|조차|마저)(?=\s|[.,])")
-_ONLY = re.compile(r"([가-힣A-Za-z0-9]{2,12}?)(?:에서만|에만|만으로|뿐)(?=\s|[.,이])")
+_EVEN = re.compile(r"([가-힣A-Za-z0-9]{1,12}?)(?:에도|에서도|까지도|조차|마저)(?=[\s.,도는은의가])")
+_ONLY = re.compile(r"([가-힣A-Za-z0-9]{2,12}?)(?:에서만|에만|만으로|뿐)(?=[\s.,이은는도의])")
 _THUS = re.compile(r"때문|(?:으로|로)\s*인해|덕분|탓|영향으로|결과로")
 _LINKING = re.compile(
     r"\A(?:다만|그러나|하지만|반면|이는|이를|이로|이에|이러한|이와|그\s|그런데|따라서|그래서|특히|또한"
     r"|한편|즉|나아가|그\s*결과)"
 )
+
+
+_HIGH = r"최(?:고|대|댓)|가장\s*(?:높|크|큰|많|길|긴|빠|빨)"
+_LOW = r"최(?:저|소|솟)|가장\s*(?:낮|작|적|짧|느)"
+_EXTREME = re.compile(rf"(?P<high>{_HIGH})|(?P<low>{_LOW})")
+# 문장에서는 값을 가리키는 말만 — "가장 많다" 는 `_most_doubt` 가 본다
+_TOLD = re.compile(r"(?P<high>최(?:고|대|댓))|(?P<low>최(?:저|소|솟))")
+_TOLD_WORD = re.compile(r"최[가-힣]{2,}|최[가-힣]\s+[가-힣]+")  # "최댓값과"·"최대 하중"
+_LEAST = re.compile(r"최[소대][화한]")  # "최소화하였다" 는 값을 말하는 것이 아니다
+_LIMIT = {
+    "high": re.compile(r"까지|이하|이내|한도|상한|넘지"),
+    "low": re.compile(r"이상|적어도|하한|부터"),
+}
+_TOP = re.compile(r"최[고대](?!\s*(?:규모|수준|급|의\s))")
+_MEASURED = re.compile(r"최[고대](?=\s*(?:[값치]|(?:약\s*)?\d))")
+
+
+def without_extremes(text: str, allowed: Sequence[str]) -> str:
+    """ "최고값"·"최대 78dB" 의 "최고"·"최대" 를 뺀 글 — 잰 값을 말하는 것이지 자랑이 아니다. 원문의
+    말과 같은지는 `_extreme_doubt` 가 본다."""
+    there = {(key, kind) for t in allowed for key, kind, _ in _extremes(t)}
+    for key, kind, part in _extremes(text, _TOLD):
+        if (key, kind) in there:  # 원문도 그 수를 가장 큰 값이라고 한다
+            text = text.replace(part, _TOP.sub(" ", part))
+    return _MEASURED.sub(" ", text)
+
+
+def _extremes(text: str, pattern: re.Pattern[str] = _EXTREME) -> list[tuple[tuple, str, str]]:
+    """수마다 거기에 붙은 가장 큰·작은 — (값과 단위, high·low, 절)."""
+    out = []
+    for part in _clauses(text):
+        found = [m for m in number_words.measures(part) if m.start < m.end]
+        for hit in pattern.finditer(part):
+            after = next((m for m in found if m.start >= hit.end()), None)
+            if (m := after or (found[-1] if found else None)) is not None:
+                out.append(((m.value, m.unit), str(hit.lastgroup), part))
+    return out
+
+
+def _extreme_doubt(sentence: str, allowed: Sequence[str]) -> Doubt | None:
+    """가장 크거나 작다는 말을 원문도 하는가 — 견줄 값이 없거나 못 찾아도 원문에서 그 말을 찾지
+    못하면 알린다("누수 건수는 최고값을 기록하였다"). 버릴 자랑일 수 있는 문장을 살린 것이다."""
+    theirs = [x for t in allowed for x in _extremes(t)]
+    there = [c for t in allowed for c in _clauses(t)]
+    tight = claims.squash(" ".join(allowed))
+    for part in _clauses(sentence):
+        keys = _extremes(part, _TOLD)
+        for hit in _TOLD.finditer(part):
+            kind = str(hit.lastgroup)
+            key = next((k for k, way, _ in keys if way == kind), None)
+            if len({way for _, way, _ in keys}) > 1:  # "최댓값과 최솟값의 차이는 17dB"
+                key = None
+            word = _TOLD_WORD.match(part, hit.start())
+            valued = key is not None and any(way == kind for _, way, _ in theirs)
+            if word and not valued and claims.squash(claims.stem(word[0])) in tight:
+                continue  # "최대 하중"·"최솟값" — 원문의 말 그대로다
+            if key is None and _LEAST.match(part, hit.start()):
+                continue
+            if any(way == kind and (k == key if key else _about(part, c)) for k, way, c in theirs):
+                continue
+            if key is None and any(_way(c) == kind and _about(part, c) for c in there):
+                continue
+            near = [
+                c for c in there if any((m.value, m.unit) == key for m in number_words.measures(c))
+            ]
+            if not any(_LIMIT[kind].search(c) for c in near):
+                return Doubt("extreme", part, (near or _nearest(part, there) or [""])[0])
+    return None
+
+
+def _way(clause: str) -> str:
+    found = _EXTREME.search(clause)
+    return str(found.lastgroup) if found else ""
+
+
+def _about(part: str, clause: str) -> bool:
+    """두 절이 같은 것을 말하는가."""
+    return bool(set(_heads(part)) & set(_heads(_EXTREME.sub(" ", clause))))
+
+
+_CYCLE = {
+    "day": re.compile(r"(?<![가-힣])(?:하루(?!\s*(?:종일|만|이틀))|일일|매일)"),
+    "week": re.compile(r"(?<![가-힣])(?:일주일|매주|주간\s)"),
+    "month": re.compile(r"(?<![가-힣])(?:한\s*달|매월|매달|월간\s)"),
+    "year": re.compile(r"(?<![가-힣])(?:연간|한\s*해|매년|해마다|1\s*년)"),
+}
+
+
+def _cycle_doubt(sentence: str, allowed: Sequence[str]) -> Doubt | None:
+    """ "연간 이용객" 을 "하루 이용객" 으로 — 수에서 떨어진 주기의 말."""
+    source = " ".join(allowed)
+    there = {k for k, p in _CYCLE.items() if p.search(source)}
+    for name, pattern in _CYCLE.items():
+        if there and name not in there and (m := pattern.search(sentence)):
+            every = (c for t in allowed for c in _clauses(t))
+            near = next((c for c in every if any(_CYCLE[k].search(c) for k in there)), "")
+            return Doubt("cycle", _clause_at(sentence, m[0]), near)
+    return None
 
 
 def _scope_doubt(sentence: str, source: str) -> Doubt | None:
@@ -644,8 +853,13 @@ def _tense_doubt(sentence: str, allowed: Sequence[str], source: str) -> Doubt | 
     for m in _ONGOING.finditer(sentence):
         if head(m[1]) not in now:
             return Doubt("tense", _clause_at(sentence, m[0]), "")
-    if not edit_tense.PLAN.search(source):
+    if not edit_tense.PLAN.search(source) and not _FIRM.search(source):
         return None
+    for part in _clauses(sentence):  # 하기로 한 것을 한 것으로
+        if _DONE.search(part) and not _FIRM.search(part) and not _denials(part):
+            near = _nearest(part, [c for t in allowed for c in _clauses(t)])
+            if near and all(_FIRM.search(c) and _alike(part, c) for c in near):
+                return Doubt("tense", part, near[0])
     if edit_tense.achieved(sentence, source) or edit_tense.unclear(sentence, source):
         there = [c for t in allowed for c in _clauses(t)]
         for part in _clauses(sentence):
@@ -685,7 +899,7 @@ def share(sentence: str, allowed: Sequence[str]) -> float:
 def doubts(sentence: str, allowed: Sequence[str]) -> list[Doubt]:
     """사람이 원문과 견주어 볼 까닭 — 없으면 빈 목록."""
     found = _doubts(sentence, allowed)
-    same, plain = same_counts(sentence), [same_counts(t) for t in allowed]
+    same, plain = aligned(sentence, allowed)
     if same == sentence and plain == list(allowed):
         return found
     # 같은 수를 달리 적었을 뿐이면 표시가 사라진다. 보일 글은 되도록 적힌 그대로 둔다
@@ -733,7 +947,7 @@ def _plan_doubt(sentence: str, allowed: Sequence[str]) -> Doubt | None:
 def against_origin(sentence: str, origin: Sequence[str]) -> list[Doubt]:
     """본문을 줄인 문장을 본문이 바탕으로 삼은 원문과도 — 수의 경계·부정·한정만(원문의 다른
     말까지 견주면 줄인 문장마다 걸린다). 본문이 원문과 달라진 것을 요약문이 이어받을 때 잡는다."""
-    same, plain = same_counts(sentence), [same_counts(t) for t in origin]
+    same, plain = aligned(sentence, origin)
     found = [d for d in _number_doubts(same, plain) if d.code == "bound"]
     if (denied := _negation_doubt(same, plain)) is not None:
         found.append(denied)
@@ -742,23 +956,74 @@ def against_origin(sentence: str, origin: Sequence[str]) -> list[Doubt]:
     return settled(found)
 
 
-# 요약문이 이어받을 본문의 표시 — 문장의 자리(앞 문장·이어 붙인 차례) 때문에 붙은 것은 아니다
-_CARRIED = tuple(
-    "number bound negation advice plan computed unsure_number hidden_number".split()
-)
-
-
 def carried(sentence: str, text: str, marks: Sequence[tuple[str, str]]) -> list[Doubt]:
-    """본문에서 확실한 표시가 붙은 문장을 줄인 것이면 그 표시도 잇는다."""
-    out = []
+    """본문에서 표시가 붙은 문장을 줄인 것이면 그 표시를 **모두** 잇는다 — 갈래를 고르지 않는다.
+    어느 문장을 줄였는지 가릴 수 없으면 잇는다. 견주지 못한 문단의 표시는 어느 문장이든 잇는다."""
+    out: list[Doubt] = []
+    if any(UNCOMPARED in why for _, why in marks):
+        out.append(Doubt("uncompared"))
     for marked, why in marks:
-        if not any(DOUBTS[c] in why for c in _CARRIED):
-            continue
         near = share(sentence, [marked])
-        others = [share(sentence, [s]) for s in _SENTENCE.split(text) if s != marked]
-        if near >= CARRY_SHARE and near >= max(others, default=0):
-            out.append(Doubt("carried", label=why.removeprefix(LOOK).strip()))
-    return out[:1]
+        others = [s for s in _SENTENCE.split(text) if s != marked]
+        closest = near >= max((share(sentence, [s]) for s in others), default=0)
+        # 두 문장을 이어 줄였으면 표시 붙은 문장에서만 온 낱말이 있다
+        if closest or share(sentence, [marked, *others]) > share(sentence, others):
+            label = why.removeprefix(LOOK).replace(UNCOMPARED, "").strip()
+            if label and all(d.label != label for d in out):
+                out.append(Doubt(f"carried{len(out)}", label=label))
+    return out
+
+
+_FIGURE = re.compile(r"\d.*?(?=(?:간|동안)?\Z)", re.S)
+
+
+def _written(m: edit_measures.Measure) -> str:
+    """숫자부터 단위까지 적힌 그대로("1년간"·"1년 동안" 은 "1년"). 쉼표와 빈칸만 다른 것은 같은
+    글자로 본다."""
+    found = _FIGURE.search(claims.squash(m.shown).replace(",", ""))
+    return found[0] if found else ""
+
+
+def rewritten(sentence: str, allowed: Sequence[str]) -> Doubt | None:
+    """값은 같지만 숫자나 단위를 원문과 다른 글자로 적었는가 — "2리터" 를 "2,000mL" 로. 어느 한쪽이
+    말로 적은 수("두 건")면 여기서 보지 않는다."""
+    there = [m for t in allowed for m in number_words.measures(_per_one(t))]
+    for m in number_words.measures(_per_one(sentence)):
+        if not (mine := _written(m)):
+            continue
+        same = [k for k in there if k.value == m.value and edit_measures.same_unit(k.unit, m.unit)]
+        shapes = {_written(k) for k in same}
+        if shapes and "" not in shapes and mine not in shapes:
+            return Doubt("written", m.shown, same[0].shown)
+    return None
+
+
+def reworded(sentence: str, allowed: Sequence[str]) -> Doubt | None:
+    """잦기("매주 두 차례" ↔ "한 주에 두 번")나 세는 말("세 항목" ↔ "세 가지 항목")을 바꾸어
+    적었는가. 말만 숫자로 옮겨도 원문에 있는 수("두 건" ↔ "2건")는 아니다."""
+    said, plain = _plainly(sentence), [_plainly(t) for t in allowed]
+    odd = next((d for d in _doubts(said, plain) if d.code == "number"), None)
+    if odd is not None:
+        return replace(odd, code="written")
+    there = _numbers(" ".join(plain) + ". " + plain_counts(" ".join(plain)))
+    known = {n.key for n in there}
+    for n in _numbers(said):
+        same = [t for t in there if _equal(t, n)]
+        if same and n.key not in known:
+            return Doubt("written", n.token, same[0].token)
+    return None
+
+
+THIN = 3  # 이보다 낱말이 많은 문장은 낱말이 겹치는 비율로 본다
+
+
+def thin(sentence: str, allowed: Sequence[str]) -> bool:
+    """낱말 몇 개뿐인 문장("이용객이 만족하였다.")인데 그 말들이 원문의 한 문장에 함께 있지 않은가 —
+    따로따로는 어디에나 있어서 겹치는 비율로는 알 수 없다."""
+    mine = set(_heads(sentence))
+    if len(mine) > THIN or number_words.measures(sentence):
+        return False
+    return not any(mine <= set(_heads(s)) for s in _sentences(allowed))
 
 
 def _doubts(sentence: str, allowed: Sequence[str]) -> list[Doubt]:
@@ -769,6 +1034,9 @@ def _doubts(sentence: str, allowed: Sequence[str]) -> list[Doubt]:
     codes = {d.code for d in out if d}
     if "number" not in codes:
         out += [Doubt("number", raw, near) for _, raw in _odd_numbers(sentence, allowed)]
+    if all(d is None or d.code != "number" for d in out):
+        if (odd := counted_nouns.odd(sentence, allowed)) is not None:
+            out.append(Doubt(*odd))
     if edit_measures.flipped_bounds(sentence, source):
         out.append(Doubt("bound", sentence, near))
     out.append(_negation_doubt(sentence, allowed))
@@ -777,6 +1045,8 @@ def _doubts(sentence: str, allowed: Sequence[str]) -> list[Doubt]:
         out.append(Doubt("reversed", sentence, near))
     out.append(_compare_doubt(sentence, allowed) or _most_doubt(sentence, allowed))
     out.append(_scope_doubt(sentence, source))
+    out.append(_extreme_doubt(sentence, allowed))
+    out.append(_cycle_doubt(sentence, allowed))
     out.append(_rule_doubt(sentence, allowed))
     out.append(_plan_doubt(sentence, allowed))
     out.append(_clock_doubt(sentence, allowed))

@@ -110,27 +110,27 @@ def fits(
     return not dropped_words(masked(spot, conflicts), sentence)
 
 
-# 한 글자지만 뜻을 바꾸는 말
-_SMALL = frozenset("약 더 덜 못 안 꼭 딱 또 첫 각 매 단 늘".split())
 _WORD = re.compile(r"[A-Za-z0-9가-힣]+")
 
 
-def _content(text: str) -> list[str]:
-    """수를 뺀 뜻 있는 낱말."""
-    for m in reversed(number_words.measures(text)):
-        text = f"{text[: m.start]} {text[m.end :]}"
-    out = []
-    for w in _WORD.findall(text.replace(BLANK, " ")):
-        if w in _SMALL or len(w) > 1 and not w.isdigit() and w not in _JOSA:
-            out.append(w)
-    return out
-
-
 # 수 바로 뒤에 붙어 있던 조사 — 수의 끝소리에 따라 달라진다
-_JOSA = frozenset(
-    "에서 에는 에서는 에서도 으로 으로는 이며 이고 이다 였다 이었다 입니다 까지 부터 마다 보다 에도"
-    " 만이 만을 이나 이라 이라고 라고 였으며 이었으며 이었고 였고".split()
+_JOSA = (
+    "에서는 에서도 에서 에는 에도 으로는 으로 로는 로 이며 며 이고 고 이다 다 였다 이었다 입니다"
+    " 만이 만을 이나 나 이라고 라고 이라 라 였으며 이었으며 이었고 였고 은 는 이 가 을 를 의 에"
+    " 와 과 도"
+).split()
+_AFTER_NUMBER = re.compile(
+    rf"{BLANK}(?:{'|'.join(sorted(_JOSA, key=len, reverse=True))})(?![가-힣])"
 )
+
+
+def _content(text: str) -> list[str]:
+    """수를 뺀 뜻 있는 낱말. 한 글자 낱말도 뜻을 정한다("비 온 뒤"·"큰"·"더") — 수에 붙어 있던
+    조사만 뺀다."""
+    for m in reversed(number_words.measures(text)):
+        text = f"{text[: m.start]}{BLANK}{text[m.end :]}"
+    text = _AFTER_NUMBER.sub(BLANK, text).replace(BLANK, " ")
+    return [w for w in _WORD.findall(text) if not w.isdigit()]
 
 
 def dropped_words(old: str, new: str) -> list[str]:
@@ -184,6 +184,12 @@ def swap(
     for made in changes.values():
         refs |= {(r.source, r.block): r for r in made.refs if (r.source, r.block) not in refs}
     gone = {s.text for s in changes}
+    # 견주지 못했다는 표시는 문단의 것이다 — 달린 문장이 바뀌면 남은 문장으로 옮긴다
+    if any(c.text in gone and report_checks.UNCOMPARED in c.reason for c in p.checks):
+        rest = next((p.text[a:b] for a, b in spans if a not in starts), None)
+        if rest is not None and all(report_checks.UNCOMPARED not in n.reason for n in notes):
+            why = report_checks.reason([report_checks.Doubt("uncompared")])
+            notes.append(CheckNote(text=rest, reason=why))
     return p.model_copy(
         update={
             "text": text,

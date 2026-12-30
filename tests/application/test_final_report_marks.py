@@ -230,8 +230,16 @@ async def test_no_answer_about_the_number_can_be_asked_again(env, monkeypatch): 
     waiting = number_marks.unclear(env.report(did), env.work(did), chosen_only=True)
     assert waiting
     env.desk._sorter = SortNumbers(ArgonFirst(None, Teller("")), "", env.cfg.numbers)
+    before, asked = env.report(did), []
+
+    async def counted(*args, **_kw):
+        asked.append(args)
+
+    monkeypatch.setattr(env.desk._compose, "again", counted)
     env.desk.rewrite_numbers(ME, did)
     job = await env.done(did)
+    # 묻지 못한 문단은 다시 쓰지 않고, 글도 그대로 둔다
+    assert not asked and env.report(did).chapters == before.chapters
     held = {p.id for _, p in report_layout.paragraphs(env.report(did)) if "hand" in p.needs}
     assert job.status == "failed" and not held & {u.paragraph for u in waiting}
 
@@ -296,6 +304,49 @@ async def test_after_silence_the_rest_of_the_job_is_not_compared():
     assert all(c.checks for c in got) and told.reason == STOPPED
     got, [told] = await judge(doubted(), "c2", "다음 장", budget, asyncio.Semaphore(1), False)
     assert llm.calls == asked and all(c.checks for c in got) and told.reason == STOPPED
+
+
+def reasons(c: rw.Checked) -> str:
+    return " ".join(rw.report_checks.reason(d) for _, d in c.checks)
+
+
+def plain_ones(count: int = 2) -> rw.Checked:
+    """규칙이 아무것도 찾지 못한 문장으로만 된 문단."""
+    said = ["창구의 불편은 봄에 많이 늘었다.", "표지의 글씨는 흐려서 읽기 어렵다."][:count]
+    source = "봄에는 창구의 불편이 많이 늘었다. 글씨가 흐려서 표지를 읽기 어렵다."
+    ref = rw.Ref(source="src1", block="b1")
+    bundle = rw.Bundle((rw.Passage("p1", "src1", "b1", source, (source,), ref),))
+    made = rw.check(rw.Answer(" ".join(said), ("p1",)), bundle, (), WritingSettings())
+    assert made.kept == tuple(said) and not made.checks
+    return made
+
+
+@pytest.mark.parametrize("how", ["silent", "over", "partly"])
+async def test_what_was_not_compared_says_so_once_a_paragraph(how):
+    """규칙이 찾은 것이 없어도, 아무도 견주지 않은 문단이 알림 없이 남지 않는다."""
+
+    class Half(Judge):
+        async def complete(self, prompt, **_kw) -> str:
+            return json.dumps({"answers": [{"s": "s1", "found": []}]})
+
+    llm = {"silent": Judge(silent=True), "over": Judge(), "partly": Half()}[how]
+    judge = comparer(llm, **({"max_calls_per_chapter": 0} if how == "over" else {}))
+    [got], _ = await judge([plain_ones()], "c1", "장", Budget(100), asyncio.Semaphore(1), False)
+    assert reasons(got).count(rw.report_checks.UNCOMPARED) == 1
+    assert got.checks[0][0] == got.kept[1 if how == "partly" else 0]
+    # 견준 문단에는 없다
+    judge = comparer(Judge())
+    [got], _ = await judge([plain_ones()], "c1", "장", Budget(100), asyncio.Semaphore(1), False)
+    assert not got.checks
+
+
+async def test_a_summary_paragraph_says_it_once_too():
+    judge = comparer(Judge(silent=True))
+    every = [plain_ones(1), plain_ones(1)]
+    got, _ = await judge(every, "summary.result", "요약문", Budget(9), asyncio.Semaphore(1), True)
+    assert all(rw.report_checks.UNCOMPARED in reasons(c) for c in got)
+    [one] = rw.joined(got, 1000)
+    assert reasons(one).count(rw.report_checks.UNCOMPARED) == 1
 
 
 # ── 무작위 ───────────────────────────────────────────────
