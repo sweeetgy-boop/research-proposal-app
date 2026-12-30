@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from rra.domain.models.edit_rewrite import RewriteNotice
@@ -59,12 +59,22 @@ class Compared:
 
     def clears(self, mark: Mark) -> bool:
         """이 답이 그 의심을 지우는가."""
-        if not self.sound:
-            return False
-        if not guarded(mark):
-            return True  # 달라진 것은 `found` 가 말한다
-        kind = LOOK_FOR.get(mark.code, "")
-        return kind in self.same or any(f.kind == kind for f in self.found)
+        return self.rest(mark) is None
+
+    def rest(self, mark: Mark) -> Mark | None:
+        """답을 듣고도 남는 의심. 달라진 것을 하나라도 짚은 답은 **짚은 자리의 의심만** 지운다 —
+        옅은 답 하나가 같은 문장의 다른 의심까지 지우지 않는다."""
+        if mark.sure or not self.sound:
+            return mark
+        if LOOK_FOR.get(mark.code, "") in self.same:
+            return None
+        if guarded(mark):
+            return mark
+        if not self.found:
+            return None
+        spots = [x for f in self.found for x in (f.mine, f.theirs) if x]
+        left = tuple(w for w in mark.items if not any(edit_levels.touches(w, x) for x in spots))
+        return replace(mark, items=left) if left else None
 
 
 def guarded(mark: Mark) -> bool:
@@ -110,6 +120,12 @@ def _elsewhere(f: Found, item: Item) -> bool:
     return f.kind in _GONE and not any(_in(f.theirs, t) for t in own)
 
 
+def _was_there(quote: str, item: Item) -> bool:
+    """더했다는 말이 고른 문단에 이미 그대로 있는가."""
+    had = {w.strip(".,") for k, t in item.evidence if k.endswith(":text") for w in t.split()}
+    return all(w.strip(".,") in had for w in quote.split())
+
+
 def _strings(value: Any) -> bool:
     return isinstance(value, list) and all(isinstance(x, str) for x in value)
 
@@ -136,6 +152,8 @@ def _found(row: Any, item: Item) -> Found | None:
         return Found(kind, "", theirs.strip()) if there else None
     if not here or (not there and kind not in _ADDED):
         return None
+    if kind == "decor" and _was_there(mine, item):
+        return None  # 원래 있던 말은 더한 꾸밈말이 아니다
     return Found(kind, mine.strip(), theirs.strip() if there else "")
 
 
@@ -225,7 +243,7 @@ def settle(
 
         def left(marks: Sequence[Mark], at: int | None, said=said) -> list[Mark]:
             got = said.get(at)
-            return [m for m in marks if m.sure or got is None or not got.clears(m)]
+            return [x for m in marks if (x := m if got is None else got.rest(m)) is not None]
 
         shown = [m for k, marks in enumerate(marked.each) for m in left(marks, k)]
         shown += left(marked.whole, None)
@@ -234,11 +252,23 @@ def settle(
         pool = [src.text, *cell_texts, *src.grounds]
         after = " ".join(marked.sentences)
         for q, f in [(q, f) for i, q in mine for f in (answers or {}).get(i, Compared()).found]:
-            if f.kind in _GONE and (not q.whole or _kept(f.theirs, after)):
-                continue  # 문장 하나는 원래 글의 일부만 옮긴 것이다 · 빠졌다는 말이 그대로 있다
+            if f.kind in _GONE and not q.whole:
+                continue  # 문장 하나는 원래 글의 일부만 옮긴 것이다
             if f.kind in _ADDED and any(x in f.mine for x in given):
                 continue  # 사용자가 준 말이다 — 따로 알렸다
-            kind = edit_levels.weigh(f.kind, f.mine, f.theirs, q.item.sentence, src.text, pool)
+            doubted = [
+                w
+                for k, marks in enumerate(marked.each)
+                if q.sentence in (k, None)
+                for m in marks
+                if m.code == "swapped_words"
+                for w in m.items
+            ]
+            kind = edit_levels.weigh(
+                f.kind, f.mine, f.theirs, q.item.sentence, src.text, pool, doubted
+            )
+            if f.kind in _GONE and _kept(f.theirs, src.text, after, kind == "lost"):
+                continue  # 빠졌다는 말이 그대로 있다
             spot = (f.theirs or edit_marks.nearest(q.item.sentence, src.text), f.mine)
             if f.kind in _GONE:
                 spot = (f.theirs, edit_marks.nearest(f.theirs, after))
@@ -248,8 +278,12 @@ def settle(
             change.notices.append(rules.notice("not_compared"))
 
 
-def _kept(quote: str, after: str) -> bool:
-    """빠졌다고 한 구절의 내용 낱말이 고친 글에 모두 있는가."""
+def _kept(quote: str, before: str, after: str, heavy: bool) -> bool:
+    """빠졌다고 한 구절이 고친 글에 있는가. 뜻이 달라지는 말(heavy)은 그 말이 있던 문장을 옮긴
+    자리에 **그대로** 있을 때만이다 — 낱말이 글 어딘가에 있다고 조건이 남은 것은 아니다."""
+    if heavy:
+        home = next((s for s in edit_marks.sentences(before) if _in(quote, s)), "")
+        return bool(home) and _in(quote, edit_marks.nearest(home, after))
     heads = edit_words.heads(quote)
     return (
         bool(heads)

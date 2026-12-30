@@ -4,10 +4,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from rra.domain.models.edit_doc import EditAllow, EditParagraph, EditRun, RewriteAction
 from rra.domain.rules import edit_compare, edit_levels, report_compare
 from rra.domain.rules import edit_rewrite as rules
 from rra.domain.rules.edit_compare import KINDS, Compared, Found
+from rra.domain.rules.edit_marks import Mark
 
 SAME = Compared(same=frozenset(KINDS))  # 모두 따져 보고 같다고 한 답
 ANY = RewriteAction(label="고치기", prompt="고친다", min_ratio=0.0, max_ratio=5.0)
@@ -97,6 +100,7 @@ def test_the_ai_cannot_drop_a_sentence():
     (n,) = [n for n in change.notices if n.code == "ai_part"]
     assert (n.code, n.level) == ("ai_part", "warn")
     assert (n.spots[0].before, n.spots[0].after) == ("주말에만", "주말에")
+    assert "limit_changed" in codes(change)  # 규칙의 의심도 남는다
 
 
 def test_guarded_doubt_stays_until_the_ai_says_that_kind_is_the_same():
@@ -106,7 +110,48 @@ def test_guarded_doubt_stays_until_the_ai_says_that_kind_is_the_same():
     change, _ = settled(after, {0: said_of(same=["force"])}, before=before)
     assert codes(change) == []
     change, _ = settled(after, {0: said_of(Found("force", "닫을", "닫는다"))}, before=before)
-    assert codes(change) == ["ai_force"]  # AI 가 짚은 자리로 바뀐다 — 두 번 말하지 않는다
+    assert codes(change) == ["now_to_plan", "ai_force"]  # 다르다는 답은 의심을 지우지 않는다
+
+
+def test_every_number_and_direction_doubt_needs_its_own_word():
+    for code in ("number_order", "direction_changed", "bound_changed", "negation_changed"):
+        doubt = Mark(code, False, (), "원문", "고친 글")
+        kind = edit_compare.LOOK_FOR[code]
+        assert edit_compare.guarded(doubt), code
+        assert not said_of().clears(doubt) and not said_of(Found(kind, "말", "글")).clears(doubt)
+        assert said_of(same=[kind]).clears(doubt)
+    assert {"pair", "unit", "converse"} <= edit_levels.CONFIRMED
+
+
+def test_a_faint_answer_clears_only_the_place_it_points_at():
+    before, after = "창고 벽을 칠한다. 문은 둔다.", "창고 담을 직접 칠한다. 문은 둔다."
+    change, _ = settled(after, {0: said_of(Found("decor", "직접"))}, before=before)
+    assert [(n.code, n.level) for n in change.notices] == [
+        ("swapped_words", "warn"),
+        ("ai_decor", "faint"),
+    ]
+    said = {0: said_of(Found("decor", "직접"), same=["target"])}
+    assert codes(settled(after, said, before=before)[0]) == ["ai_decor"]
+    after = "창고 담을 칠한다. 문은 둔다."  # 규칙이 바뀐 말이라고 의심한 자리의 "결" 은 경고다
+    change, _ = settled(after, {0: said_of(Found("nuance", "담을", "벽을"))}, before=before)
+    assert codes(change) == ["ai_target"]
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "gone"),
+    [
+        ("점검 뒤에 불을 켠다. 점검은 낮에 한다.", "불을 켠다. 점검은 낮에 한다.", "점검 뒤에"),
+        ("눈이 오면 길을 쓴다. 눈이 많이 온다.", "길을 쓴다. 눈이 많이 온다.", "눈이 오면"),
+        ("가람시청이 도면을 본다. 가람시청은 넓다.", "도면을 본다. 가람시청은 넓다.", "가람시청이"),
+    ],
+)  # fmt: skip
+def test_a_lost_condition_is_not_hidden_by_its_words_elsewhere(before, after, gone):
+    whole = len(settled(after, {}, before=before)[1]) - 1
+    for kind in ("lost", "omitted"):
+        change, _ = settled(after, {whole: said_of(Found(kind, "", gone))}, before=before)
+        assert "ai_lost" in codes(change), kind
+    kept = {whole: said_of(Found("lost", "", gone))}
+    assert "ai_lost" not in codes(settled("다시 적는다. " + before, kept, before=before)[0])
 
 
 def test_unusable_answer_keeps_the_doubts_and_says_so():
@@ -202,6 +247,13 @@ def test_place_that_is_not_in_the_text_makes_the_answer_unusable():
     ):
         got = read(row)
         assert got.found == () and not got.sound, row
+
+
+def test_a_word_that_was_there_is_not_a_flourish():
+    assert not read({"kind": "decor", "mine": "창구를 연다", "quote": ""}).sound
+    item = report_compare.Item("주말에 창구를 활짝 연다.", (("p1:text", BEFORE),))
+    data = {"answers": [{"s": "s1", "found": [{"kind": "decor", "mine": "활짝", "quote": ""}]}]}
+    assert edit_compare.read(data, [item])[0].sound
 
 
 def test_words_missing_from_another_text_are_not_missing():

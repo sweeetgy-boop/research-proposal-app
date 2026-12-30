@@ -118,10 +118,101 @@ BEFORE = "화분은 비가 그치면 마당에 내놓는다. 측정은 아침에
         ("nuance", "내놓지 않는다", "내놓는다", "", "negation"),
         ("nuance", "꺼내 둔다", "내놓는다", "", "nuance"),
         ("target", "화분을", "측정은", "", "target"),
+        # 까닭·조건·때·출처·부정을 더한 것은 꾸밈말이 아니다
+        ("decor", "바람 때문에", "", "화분은 바람 때문에 마당에 내놓는다.", "new"),
+        ("decor", "필요하면", "", "화분은 필요하면 마당에 내놓는다.", "new"),
+        ("decor", "밤에", "", "화분은 밤에 마당에 내놓는다.", "new"),
+        ("decor", "젖지 않게", "", "화분은 젖지 않게 마당에 내놓는다.", "new"),
+        ("decor", "조사 결과", "", "조사 결과 화분은 마당에 내놓는다.", "source"),
+        ("decor", "내놓는 데 그치지 않고", "", "화분은 내놓는 데 그치지 않고 살핀다.", "decor"),
+        # 빠진 것 — 때·수·부정·기관·출처·대상·할 일
+        ("omitted", "", "표를 받은 뒤", "", "lost"),
+        ("omitted", "", "우천 시", "", "lost"),
+        ("omitted", "", "밤에", "", "lost"),
+        ("omitted", "", "3대", "", "lost"),
+        ("omitted", "", "쓰지 못한", "", "lost"),
+        ("omitted", "", "가람시청이", "", "lost"),
+        ("omitted", "", "조사 결과", "", "lost"),
+        ("omitted", "", "손님에게", "", "lost"),
+        ("omitted", "", "창을 닦고", "", "lost"),
+        ("omitted", "", "꼼꼼히", "", "omitted"),
+        # 결이 아니라 방향·때·기관·한정·수가 달라진 것
+        ("nuance", "키운다", "줄인다", "", "converse"),
+        ("nuance", "오후에", "오전에", "", "converse"),
+        ("nuance", "비가 온 뒤", "비가 올 때", "", "bound"),
+        ("nuance", "저녁에", "아침에", "", "bound"),
+        ("nuance", "가람시청이", "나래시청이", "", "source"),
+        ("nuance", "주말에", "주말에만", "", "part"),
+        ("nuance", "4대를", "3대를", "", "unit"),
+        ("nuance", "내놓아야 한다", "내놓는 것이 좋다", "", "force"),
     ],
 )
 def test_the_rules_weigh_what_the_ai_called_light(kind, mine, theirs, sentence, want):
     assert edit_levels.weigh(kind, mine, theirs, sentence, BEFORE, [BEFORE]) == want
+
+
+def test_a_nuance_where_the_rules_doubt_is_a_change():
+    args = ("nuance", "담장을", "벽을", "담장을 칠한다.", "벽을 칠한다.", ["벽을 칠한다."])
+    assert edit_levels.weigh(*args) == "nuance"
+    assert edit_levels.weigh(*args, ["담장"]) == "target"
+
+
+KNOWN = [
+    ("잠그지 않은 문을 살핀다.", "잠근 문을 살핀다.", "flipped"),
+    ("점검한 문을 살핀다.", "점검하지 않은 문을 살핀다.", "flipped"),
+    ("뚜껑이 없는 통을 고른다.", "뚜껑이 있는 통을 고른다.", "flipped"),
+    ("문이 잠기지 않았는지 살핀다.", "문이 잠겼는지 살핀다.", "flipped"),
+    ("손님은 34명보다 많았다.", "손님은 34명이었다.", "bound_changed"),
+    ("하루에 최대 세 알 먹는다.", "하루에 세 알 먹는다.", "bound_changed"),
+    ("유리가 깨진 일이 거의 없었다.", "유리가 깨지지 않았다.", "bound_changed"),
+    ("창고 4동과 울타리 9곳을 고친다.", "울타리 4동과 창고 9곳을 고친다.", "number_order"),
+    ("창고 4동과 울타리 9곳을 고친다.", "창고 9동과 울타리 4곳을 고친다.", "number_order"),
+    # 부정이 양쪽에 있어도 경계나 어림이 다르면 안다
+    ("온도가 30도를 넘은 날은 없었다.", "온도가 30도 이상인 날은 없었다.", "bound_changed"),
+    ("짐이 약 20kg을 넘은 날은 없었다.", "짐이 20kg을 넘지 않았다.", "bound_changed"),
+    ("상자가 3kg보다 무겁지 않으면 혼자 든다.", "상자가 3kg 미만이면 혼자 든다.", "bound"),
+]
+
+
+@pytest.mark.parametrize(("before", "after", "code"), KNOWN)
+def test_what_the_rules_know_is_not_left_to_the_ai(before, after, code):
+    assert code in known(before, after)[1]
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("상자가 3kg보다 무겁지 않으면 혼자 든다.", "상자가 3kg 이하이면 혼자 든다."),
+        ("상자가 3kg보다 가볍지 않으면 둘이 든다.", "상자가 3kg 이상이면 둘이 든다."),
+        ("온도가 30도를 넘은 날은 없었다.", "온도는 30도를 넘지 않았다."),
+        ("사과는 8개로 배 15개보다 적었다.", "사과는 8개, 배는 15개였다."),
+        ("규칙을 지키지 못한 가게가 있다.", "규칙을 못 지킨 가게가 있다."),
+        ("깨진 등을 바꾼다. 깨지지 않은 등은 둔다.", "깨지지 않은 등은 두고 깨진 등을 바꾼다."),
+    ],
+)
+def test_turned_words_of_the_same_meaning_are_not_known_changes(before, after):
+    assert known(before, after)[:2] == ([], [])
+
+
+@pytest.mark.parametrize(
+    "after",
+    [
+        "방마다 열쇠를 하나씩 두고 한 달 간격으로 살핀다.",
+        "방마다 열쇠를 하나씩 두고 한 명이 지킨다.",
+        "방마다 열쇠를 하나씩 두고 한 주마다 한 명씩 살핀다.",
+        "방마다 열쇠를 한 명씩 지킨다.",
+        "열쇠 한 개를 둔다.",
+    ],
+)
+def test_one_each_does_not_open_the_door_to_other_ones(after):
+    source = edit_marks.Source(id="s", text="방마다 열쇠를 하나씩 둔다.")
+    assert edit_marks.judge(after, source) == "korean_number"
+    assert edit_marks.judge("방마다 열쇠를 한 개씩 둔다.", source) is None
+
+
+def test_one_each_needs_one_each_in_the_source():
+    source = edit_marks.Source(id="s", text="방마다 열쇠를 둔다.")
+    assert edit_marks.judge("방마다 열쇠를 한 개씩 둔다.", source) == "korean_number"
 
 
 def test_a_word_spelled_out_is_not_a_new_thing():

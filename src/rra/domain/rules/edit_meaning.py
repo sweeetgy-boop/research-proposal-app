@@ -118,6 +118,26 @@ def _directions(text: str) -> list[tuple[str, str, int, bool]]:
     return out
 
 
+def poles(text: str) -> set[tuple[str, int]]:
+    """글에 든 방향 — (갈래, 방향). 대상을 보지 않는다. 짧은 구절끼리 견줄 때 쓴다."""
+    words = text.split()
+    out = set()
+    for i, w in enumerate(words):
+        after = re.sub(r"\A(?:불가|[가-힣]{1,2})", "", " ".join(words[i : i + 3]))
+        for name, up, down in _SCALE_AT:
+            sign = 1 if up.match(w) else -1 if down.match(w) else 0
+            if sign:
+                denied = name not in ("exist", "possible") and _DENY.match(after)
+                out.add((name, -sign if denied else sign))
+    return out
+
+
+def opposed(a: str, b: str) -> bool:
+    """맞짝 말이 서로 바뀌었는가 — "오전" ↔ "오후"."""
+    pairs = [*_OPPOSITES, *((y, x) for x, y in _OPPOSITES)]
+    return any(x in a and y in b and y not in a and x not in b for x, y in pairs)
+
+
 def _same_thing(a: str, b: str) -> bool:
     return a == b or a.endswith(b) or b.endswith(a)
 

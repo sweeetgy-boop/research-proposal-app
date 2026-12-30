@@ -25,7 +25,7 @@ _COUNT = r"(?:한|두|세|네|다섯|여섯|일곱|여덟|아홉|열)"
 _VALUE = rf"(?:{_NUM}\s*[A-Za-z%°℃㎜㎝㎞㎏㎡㎥/가-힣]{{0,4}}?|{_COUNT}\s[가-힣]{{1,2}}?)"
 _LIMIT = r"[가-힣]{0,6}(?:기준|한계|한도|상한|하한|목표|평균)"
 _AT = rf"(?<![가-힣\d.,])({_VALUE}|{_LIMIT})"
-# "8mm보다 얇으면"·"기준보다 많을 때" — 조건으로 쓴 견줌만. "34건보다 적었다" 는 두 수를 견준 말이다
+# "8mm보다 얇으면"·"기준보다 많을 때" — 조건으로 쓴 견줌만. "70모보다 적었다" 는 두 수를 견준 말이다
 _THAN = re.compile(
     rf"{_AT}보다\s*(?:더\s*)?((?:[가-힣]+[이가]\s+)?)(?:(크|큰|클|커|많|길|긴|높|넓|깊|두꺼|두껍|무거|무겁|빠르|빨|늦)"
     r"|(작|적|짧|낮|좁|얕|얇|얄|가벼|가볍|느리|느려|이르))"
@@ -176,7 +176,7 @@ _BESIDE_AT = re.compile(
 
 
 def _sides(sentence: str, source: str) -> bool:
-    """같은 수에 견준 방향이 바뀌었는가 — "34건보다 적었다" → "34건보다 많았다"."""
+    """같은 수에 견준 방향이 바뀌었는가 — "70모보다 적었다" → "70모보다 많았다"."""
     was = {(m[1], bool(m[2])) for m in _BESIDE_AT.finditer(source)}
     now = {(m[1], bool(m[2])) for m in _BESIDE_AT.finditer(sentence)}
     negated = edit_meaning.NEGATION.search(sentence) or edit_meaning.NEGATION.search(source)
@@ -187,6 +187,8 @@ def flip(sentence: str, source: str, rest: Sequence[str], after: str) -> str:
     """반대로 말하는가 — "sure"(안다)·"doubt"(어림)·""(아니다). after = 고친 문단 전체."""
     here, there, whole = told(sentence), told(source), told(after)
     if _sides(sentence, source):
+        return "sure"
+    if not turned_about(sentence, source) and _described(sentence, source, after):
         return "sure"
     why = edit_meaning.flip_reason(here, there, rest)
     denies = edit_meaning.denied(here, there)
@@ -206,6 +208,63 @@ def flip(sentence: str, source: str, rest: Sequence[str], after: str) -> str:
     return "doubt"
 
 
+# 꾸미는 부정 — "잠그지 않은 문"·"뚜껑이 없는 통"·"잠기지 않았는지"
+_NOT_NOUN = re.compile(
+    r"(?<!\S)([가-힣]+?)지\s*(?:않|못)(?:은|는|한|했던|았던|하는)\s+([가-힣]{1,12})"
+)
+_CANNOT = re.compile(r"(?<!\S)(?:못|안)\s+([가-힣]{1,8})\s+([가-힣]{1,12})")  # "못 연 문"
+_WITHOUT = re.compile(r"(?<!\S)([가-힣]+)[이가]\s+(있|없)는\s+([가-힣]{1,12})")
+_IF_NOT = re.compile(r"(?<!\S)([가-힣]+?)지\s*(?:않|못)(?:았|했|하)?(?:는지|은지|을지)")
+_IF = re.compile(r"(?<!\S)([가-힣]+?)(?:는지|은지|을지|[한할된될]지)(?![가-힣]{2})")
+_SUCH = re.compile(r"(?<!\S)([가-힣]{1,8})\s+([가-힣]{1,12})")
+
+
+def _root(verb: str) -> str:
+    """ "잠기"·"잠겼" → 같은 앞머리."""
+    return "".join(edit_words.loose(c) for c in verb[:2])
+
+
+def _described(sentence: str, source: str, whole: str) -> bool:
+    """꾸미는 말의 부정이 뒤집혔는가 — "점검하지 않은 문" → "점검한 문", "뚜껑이 없는 통" →
+    "뚜껑이 있는 통", "잠기지 않았는지" → "잠겼는지". 꾸밈을 받는 말까지 같고, 원래 말이
+    고친 문단(whole) 어디에도 없을 때만 안다."""
+
+    def denied(text: str) -> set[tuple[str, str]]:
+        found = [(m[1], m[2]) for m in _NOT_NOUN.finditer(text)]
+        found += [(_bare_verb(m[1]) or m[1], m[2]) for m in _CANNOT.finditer(text)]
+        return {(_root(v), edit_words.head(claims.stem(n))) for v, n in found}
+
+    def held(text: str) -> set[tuple[str, str, str]]:
+        return {(edit_words.head(m[1]), m[2], edit_words.head(claims.stem(m[3])))
+                for m in _WITHOUT.finditer(text)}  # fmt: skip
+
+    def asked(text: str) -> tuple[set[str], set[str]]:
+        no = {_root(m[1]) for m in _IF_NOT.finditer(text)}
+        return no, {_root(m[1]) for m in _IF.finditer(_IF_NOT.sub(" ", text))}
+
+    def such(text: str) -> set[tuple[str, str]]:
+        return {(_root(verb), edit_words.head(claims.stem(m[2])))
+                for m in _pairs(_CANNOT.sub(" ", text)) if (verb := _bare_verb(m[1]))}  # fmt: skip
+
+    no_s, no_h, no_w = denied(source), denied(sentence), denied(whole)
+    left, still = {v for v, _ in no_w}, {v for v, _ in such(whole)}
+    if any(v not in left for v, _ in no_s & (such(sentence) - such(source))):
+        return True
+    if any(v not in still for v, _ in (no_h - no_s) & such(source)):
+        return True
+    was, now, all_now = held(source), held(sentence), held(whole)
+    if any((t, "없" if o == "있" else "있", n) in was - all_now for t, o, n in now - was):
+        return True
+    (not_s, yes_s), (not_h, yes_h), (not_w, yes_w) = asked(source), asked(sentence), asked(whole)
+    return bool((not_s - not_w - yes_s) & yes_h or (yes_s - yes_w - not_s) & not_h)
+
+
+def _pairs(text: str) -> list[re.Match[str]]:
+    """이웃한 두 낱말 — 겹쳐 가며."""
+    return [m for i in _STARTS.finditer(text) if (m := _SUCH.match(text, i.start()))]
+
+
+_STARTS = re.compile(r"(?<!\S)\S")
 _NONE = re.compile(r"(?<!\S)(\S+)\s+(?:전혀\s+)?없(?=[었다음는고으])")
 
 
@@ -325,6 +384,33 @@ _SHIFT = re.compile(
 )
 
 
+@lru_cache(maxsize=128)
+def _leads(text: str) -> dict:
+    """수 → 바로 앞에 놓인 말. 두 번 나온 수는 뺀다."""
+    out: dict = {}
+    for m in edit_measures.measures(text):
+        words = text[max(0, m.start - 30) : m.start].split()
+        if m.raw > 1 and words and words[-1][-1] not in ".!?,":
+            out[m.raw] = None if m.raw in out else _owner(words[-1])
+    return {k: v for k, v in out.items() if v and len(v) > 1}
+
+
+def _traded(before: str, after: str) -> bool:
+    """세는 단위가 다른 두 수가 앞말을 서로 바꾸었는가 — "창고 4동·울타리 9곳" → "창고 9동·울타리
+    4곳"."""
+    was, now = _leads(before), _leads(after)
+    unit = {m.raw: m.unit for m in edit_measures.measures(before)}
+    there = {v: k for k, v in was.items()}
+    return any(
+        (v := there.get(word)) is not None
+        and v != u
+        and u in was
+        and unit[u] != unit[v]
+        and now.get(v) == was[u] != word
+        for u, word in now.items()
+    )
+
+
 def pairs(before: str, after: str) -> tuple[str, tuple | None]:
     """수와 임자의 짝이 바뀌었는가 — ("sure"·"doubt"·"", 그 수). 두 수의 임자가 서로의 것에 더
     가까우면 바뀐 것이고, 저마다 제 임자에 가장 가까우면 그대로다."""
@@ -332,7 +418,7 @@ def pairs(before: str, after: str) -> tuple[str, tuple | None]:
     both = [k for k in now if k in was]
     moves = {(m[1], m[2]) for m in _SHIFT.finditer(before)}
     turned = any((m[2], m[1]) in moves for m in _SHIFT.finditer(after))
-    if turned:
+    if turned or _traded(before, after):
         return "sure", next(iter(both), None)
     for i, u in enumerate(both):
         for v in (x for x in both[i + 1 :] if x[1] == u[1]):
@@ -425,6 +511,42 @@ def limited(sentence: str, pool: Sequence[str]) -> bool:
     ends = {m.value for t in pool for m in edit_measures.measures(t)
             if re.match(r"[가-힣]{0,2}?\s*(?:까지|이하|이내)", t[m.end : m.end + 8])}  # fmt: skip
     return any(m.value in ends for m in edit_measures.measures(sentence))
+
+
+_HARDLY = re.compile(r"(?<![가-힣])거의(?=\s+(?:[가-힣]+\s+)?(?:없|[가-힣]+지\s*(?:않|못)))")
+_FEW = re.compile(r"거의|드물|드문|좀처럼|대부분|대체로|적었|적다|적은")
+_MOST = re.compile(rf"(?<![가-힣])최대\s*((?:{_NUM}|{_COUNT})\s?[가-힣A-Za-z%℃㎏])")
+_TOPPED = re.compile(
+    r"[가-힣A-Za-z]{0,2}?\s*(?:[을를이가은는]\s*)?(?:까지|이하|이내|한도|넘|초과|안)"
+)
+_BESIDES = re.compile(
+    r"\s*(?:[을를이가은는]\s*)?(?:보다|대비|에\s*비|넘|초과|미만|이상|이하|못|밑|웃|아래|위|안)"
+)
+
+
+def loosened(before: str, after: str) -> list[str]:
+    """견주거나 어림한 말이 사라지고 수만 남았는가 — "34명보다 많았다" → "34명이었다", "최대 세
+    알" → "세 알", "거의 없었다" → "없었다"."""
+    out: list[str] = []
+
+    def plain(value: str, kept: re.Pattern[str]) -> bool:
+        """고친 글에 그 값이 있는데 어디에도 견주는 말이 붙지 않았는가."""
+        hits = list(re.finditer(rf"(?<![가-힣\d.,]){re.escape(value.strip())}(?!\d)", after))
+        return bool(hits) and not any(kept.match(after, m.end()) for m in hits)
+
+    for m in _BESIDE_AT.finditer(before):
+        value = before[m.start() : m.end()].split("보다")[0]
+        # "사과는 8개로 배 15개보다 적었다" 는 두 수를 다 적으면 견줌이 남는다 — 수가 하나일 때만
+        unit = [x.unit for x in edit_measures.measures(value)]
+        home = next((s for s in edit_tense.sentences(before) if value in s), before)
+        lone = sum(x.unit in unit for x in edit_measures.measures(home)) == 1
+        if lone and plain(value, _BESIDES):
+            out.append(f"{value}보다")
+    if "최대" not in after:
+        out += [m[0] for m in _MOST.finditer(before) if plain(m[1], _TOPPED)]
+    if _HARDLY.search(before) and not _FEW.search(after) and edit_meaning.NEGATION.search(after):
+        out.append("거의")
+    return list(dict.fromkeys(out))
 
 
 def bound_firm(sentence: str, source: str, shown: Sequence[str]) -> bool:

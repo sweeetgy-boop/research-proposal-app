@@ -455,15 +455,15 @@ def judge(
 
 
 _ONE_EACH = re.compile(r"(?<![가-힣])하나씩|(?<![가-힣\d])(?:한|1)\s?[가-힣]{1,2}씩")
-_ONE_OF = re.compile(r"(?<![가-힣\d])(?:한|1)\s?(?:개소|[가-힣])(?=씩|[을를이가은는]?\s)")
+# "한 달씩"·"한 명씩" 은 때와 사람을 센 것이다 — 놓아 둔 물건을 달리 센 말이 아니다
+_ONE_OF = re.compile(
+    r"(?<![가-힣\d])(?:한|1)\s?(?:개소|(?![달주해년월일번회차분시초명])[가-힣])(?=씩)"
+)
 
 
 def _one_each(text: str, given: Sequence[str]) -> str:
-    """ "줄마다 하나씩" → "줄마다 한 대씩" — 하나씩 두는 것을 달리 센 말. 나누어 준다는 말("씩·
-    마다·간격")이 고친 문장에도 있을 때만이다."""
-    if not any(_ONE_EACH.search(t) for t in given) or not re.search(r"씩|마다|간격", text):
-        return text
-    return _ONE_OF.sub("  ", text)
+    """ "줄마다 하나씩" → "줄마다 한 대씩" — 달리 센 말. "씩" 이 바로 붙은 것만이다."""
+    return _ONE_OF.sub("  ", text) if any(_ONE_EACH.search(t) for t in given) else text
 
 
 # ── 4. 표시할 것 — 문장마다 ────────────────────────────────
@@ -576,6 +576,9 @@ def whole_marks(
             at,
             "" if at else _with(changed[0], after),
         )
+    if gone := edit_same.loosened(before, after):
+        at = _with(gone[0], before)
+        add("bound_changed", True, gone, at)
     if limit := edit_swaps.unlimited(before, after):
         at = _with(limit[0], before)
         firm = not edit_same.turned_about(after, before)
