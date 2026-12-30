@@ -28,6 +28,7 @@ def build_photo_audit(settings, *, notifier, store):
     from rra.adapters.runs import AsyncioTaskRunner
     from rra.application.services.photo_audit_watch import PhotoAuditWatch
     from rra.application.usecases.generating import SomethingGenerating
+    from rra.application.usecases.photos_in_use import PhotosUsedByProposals
     from rra.composition import active_report_jobs
     from rra.config_loader import data_location, data_path, feature_config
     from rra.domain.rules.backup_schedule import BackupSettings
@@ -41,6 +42,7 @@ def build_photo_audit(settings, *, notifier, store):
         _state(settings),
         notifier,
         cfg,
+        used=PhotosUsedByProposals(store),
         busy=SomethingGenerating(store, reports=lambda: active_report_jobs(settings)),
         tasks=AsyncioTaskRunner(),
         sleep=asyncio.sleep,

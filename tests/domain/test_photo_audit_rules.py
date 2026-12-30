@@ -45,6 +45,51 @@ def test_which_side_is_damaged(case):
     assert rules.judge(source, backup, listed=listed) == verdict
 
 
+@pytest.mark.parametrize(
+    "source, backup, verdict",
+    [
+        (NONE, OK, "lost"),
+        (NONE, NONE, "both"),
+        (NONE, HURT, "both"),
+        (NONE, TORN_CARD, "both"),
+        (OK, OK, "ok"),
+        (LOST, OK, "source"),
+    ],
+)
+def test_source_of_a_living_proposal_must_exist(source, backup, verdict):
+    assert rules.judge(source, backup, listed=False, used=True) == verdict
+
+
+def test_whole_loss():
+    def loss(photos=3, stored=3, has_source=True, broken_lists=0):
+        return rules.whole_loss(
+            PhotoAuditState(),
+            photos=photos,
+            stored=stored,
+            has_source=has_source,
+            broken_lists=broken_lists,
+        )
+
+    nothing_yet = {"photos": 0, "stored": 0, "has_source": False}
+    assert loss() == loss(**nothing_yet) == {}
+    assert loss(stored=0) == {}  # 첫 백업 전
+    assert loss(has_source=False) == {"no_source": 1}
+    assert rules.whole_loss(
+        PhotoAuditState(photos=3, stored=3), photos=3, stored=0, has_source=True, broken_lists=2
+    ) == {"lists": 2, "no_store": 1}
+    assert rules.whole_loss(
+        PhotoAuditState(photos=5, stored=3), photos=0, stored=0, has_source=True, broken_lists=0
+    ) == {"all_gone": 5}
+
+
+def test_late_says_why():
+    def why(failed_on):
+        return rules.late_text(PhotoAuditState(failed_on=failed_on), at(25, 6), CFG)
+
+    assert "읽지 못하고" in why(date(2027, 1, 25)) and "읽지 못하고" in why(date(2027, 1, 24))
+    assert "앱이 꺼져" in why(None) and "앱이 꺼져" in why(date(2027, 1, 10))
+
+
 RUN, PID = "20261230010203-0a1b2c3d", "0" * 32
 
 
@@ -128,16 +173,26 @@ def test_texts_say_counts_and_sides_only():
     found = rules.count(["ok", "source", "source", "backup"])
     assert found == {"source": 2, "backup": 1}
     assert rules.found_text(found) == (
-        "주간 사진 점검에서 확인할 것을 찾았습니다: 원본이 상한 사진 2장, 백업 사본이 상한 사진 "
-        "1장. 고치거나 지운 것은 없습니다."
+        "주간 사진 점검: 원본의 사진이나 기록이 상한 것 2장, 백업의 사진이나 기록이 "
+        "상한 것 1장. 고치지는 않았습니다."
     )
-    everything = rules.found_text(dict.fromkeys(rules.FOUND, 99_999))
-    texts = (everything, rules.FAILED, rules.late_text(CFG), rules.doubtful_text(99_999))
+    everything = [
+        rules.found_text(dict.fromkeys(kinds, 9_999))
+        for kinds in ([k for k in rules.FOUND if k != "all_gone"], ["lists", "all_gone"])
+    ]  # 사진이 하나도 없으면 사진마다의 판정도 없다
+    late = rules.late_text(PhotoAuditState(), at(3, 5), CFG)
+    texts = (*everything, rules.FAILED, late, rules.doubtful_text(99_999))
     assert max(map(len, texts)) <= MAX_TITLE
     state = PhotoAuditState(done_at=at(3, 4, 31), photos=12)
     assert rules.status_text(state) == "2027년 1월 3일 04:31 · 사진 12장 · 이상 없음"
-    assert "원본이 상한 사진 2장" in rules.status_text(state.model_copy(update={"found": found}))
+    assert "원본의 사진이나 기록이 상한 것 2장" in rules.status_text(
+        state.model_copy(update={"found": found})
+    )
     assert rules.status_text(PhotoAuditState()) == "아직 점검하지 않았습니다."
+
+
+def test_folder_problems_are_not_photo_counts():
+    assert rules.is_more(1, PhotoAuditState(found={"lists": 5, "all_gone": 9}))
 
 
 def test_daily_count_is_news_only_when_it_grows_past_what_was_told():

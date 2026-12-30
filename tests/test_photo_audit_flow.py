@@ -3,7 +3,7 @@
 import asyncio
 import json
 import shutil
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -11,13 +11,16 @@ import yaml
 
 from rra.adapters.notify import FileAdminInbox
 from rra.adapters.runs.file_run_store import FileRunStore
-from rra.application.ports.photo_audit import WorkInProgress
+from rra.application.ports.photo_audit import PhotosInUse, WorkInProgress
 from rra.application.ports.photos import StoredPhoto
 from rra.application.usecases.generating import SomethingGenerating
+from rra.application.usecases.photos_in_use import PhotosUsedByProposals
 from rra.compose_ext._photo_audit import build_photo_audit, build_photo_check_line
 from rra.composition import build_api, build_db_maintenance, build_notifier, build_photo_store
 from rra.domain.models import ProposalRequest
 from rra.domain.models.figure_job import FigureJob
+from rra.domain.models.photo import Photo, PhotoGroup
+from rra.domain.models.review import DraftVersion
 from rra.domain.rules.backup_schedule import BackupSettings, clock
 from rra.domain.rules.photo_audit import PhotoAuditSettings
 from rra.settings import Settings
@@ -91,7 +94,11 @@ async def test_damage_is_found_told_and_left_alone(settings, photos, tmp_path):
     before = {p: p.read_bytes() for d in (live, kept) for p in d.iterdir()}
     report = await audit(settings, tmp_path, SUNDAY + timedelta(days=7)).check()
     assert report == "done" and len(titles(tmp_path)) == 1
-    for text in ("원본이 상한 사진 1장", "백업 사본이 상한 사진 1장", "백업에서 없어진 사진 1장"):
+    for text in (
+        "원본의 사진이나 기록이 상한 것 1장",
+        "백업의 사진이나 기록이 상한 것 1장",
+        "백업에서 없어진 것 1장",
+    ):
         assert text in titles(tmp_path)[0]
     assert before == {p: p.read_bytes() for d in (live, kept) for p in d.iterdir()}
     said = titles(tmp_path)[0] + (tmp_path / "data/photo_audit/state.json").read_text()
@@ -178,3 +185,113 @@ async def test_admin_screen_shows_the_last_check(tmp_path, monkeypatch):
     async with client_for(make_app(tmp_path, core_only=True)) as c:
         body = (await c.get("/v1/admin/overview", headers=AUTH)).json()
     assert json.dumps(body["photo_check"], ensure_ascii=False) == '"사진 3장"'
+
+
+@pytest.fixture
+def proposal(settings, tmp_path):
+    """요청에 사진 두 장이 있는 제안서 — (제안서 번호, 사진 번호들)."""
+    photos, runs = build_photo_store(settings), FileRunStore(tmp_path / "runs")
+    ids = [photos.stage(USER, b"photo-%d" % n, StoredPhoto()).id for n in range(2)]
+    group = PhotoGroup(id="pg0001", photos=[Photo(id=i) for i in ids])
+    request = ProposalRequest(
+        current_state="a", root_cause="b", limitation="c", goal="d", photos=[group]
+    )
+    run = runs.create(USER, request, [], "2026-12-30T01:02:03+00:00").run_id
+    assert len(photos.adopt(USER, run, ids)) == 2
+    return run, ids
+
+
+async def test_whole_folders_gone(settings, proposal, tmp_path):
+    await back_up(settings, tmp_path)
+    source, store = tmp_path / "data/photos", tmp_path / "data/backups/photos"
+    weeks = iter(range(1, 9))
+
+    async def said():
+        now = SUNDAY + timedelta(days=7 * next(weeks))
+        before = len(titles(tmp_path))
+        assert await audit(settings, tmp_path, now).check() == "done"
+        new = len(titles(tmp_path)) - before
+        return max(titles(tmp_path), key=len) if new else ""
+
+    def state():
+        return json.loads((tmp_path / "data/photo_audit/state.json").read_text())["found"]
+
+    assert await said() == ""
+    source.rename(tmp_path / "away")
+    assert await said() and state() == {"lost": 2, "no_source": 1}
+    (tmp_path / "away").rename(source)
+    store.rename(tmp_path / "away")
+    assert await said() and state() == {"missing": 2, "no_store": 1}
+    listing = next((tmp_path / "data/backups").glob("*.photos.json"))
+    whole = listing.read_bytes()
+    listing.write_bytes(whole[:20])
+    assert await said() and state() == {"lists": 1, "no_store": 1}
+    (tmp_path / "away").rename(store)
+    assert await said() and state() == {"lists": 1}
+    listing.write_bytes(whole)
+    assert await said() == "" and state() == {}
+
+
+@pytest.mark.parametrize("backed_up", [True, False])
+async def test_deleted_proposals_and_swept_staging_are_quiet(
+    settings, proposal, tmp_path, backed_up
+):
+    run, _ids = proposal
+    photos, runs = build_photo_store(settings), FileRunStore(tmp_path / "runs")
+    photos.stage(USER, b"never used", StoredPhoto(uploaded_at=datetime(2026, 1, 1, tzinfo=UTC)))
+    if backed_up:
+        await back_up(settings, tmp_path)
+    runs.delete_run(USER, run)
+    photos.delete_run(USER, run)
+    assert photos.sweep(datetime(2027, 1, 1, tzinfo=UTC), alive=lambda *_: True).staged_removed
+    assert await audit(settings, tmp_path).check() == "done" and titles(tmp_path) == []
+
+
+def test_photos_in_use(tmp_path, settings, proposal):
+    run, (a, b) = proposal
+    runs = FileRunStore(tmp_path / "runs")
+    used = PhotosUsedByProposals(runs)
+    assert isinstance(used, PhotosInUse)
+    at = f"{USER}/runs/{run}/"
+    assert used() == {at + a, at + b}
+    for number, ids in ((1, [a]), (2, [])):  # 뒤 버전에서 뺀 사진도 앞 버전에 있다
+        groups = [PhotoGroup(id="pg0001", photos=[Photo(id=i) for i in ids])] if ids else []
+        version = DraftVersion(version=number, created_at="", sections=[], photos=groups)
+        runs.save_version(USER, run, version)
+    assert used() == {at + a}
+    (tmp_path / "runs" / USER / run / "versions/draft_v2.json").write_text("{")
+    assert used() == {at + a}  # 깨진 버전 하나 때문에 멈추지 않는다
+
+
+@pytest.mark.parametrize("name", ["is_alive", "load_figure_job", "figures_alive"])
+def test_proposal_deleted_after_the_list_was_read_is_not_generating(
+    tmp_path, proposal, monkeypatch, name
+):
+    run, _ids = proposal
+    store = FileRunStore(tmp_path / "runs")
+    state = store.load_state(USER, run)
+    state.status = "running"
+    store.save_state(state)
+    store.save_figure_job(USER, run, FigureJob(status="drawing"))
+    real = getattr(store, name)
+
+    def deleted_first(user, run_id):
+        store.delete_run(user, run_id)
+        return real(user, run_id)
+
+    monkeypatch.setattr(store, name, deleted_first)
+    assert SomethingGenerating(store, reports=lambda: 0)() is False
+    assert PhotosUsedByProposals(store)() == frozenset()
+
+
+@pytest.mark.parametrize("name", ["list_versions", "load_request"])
+def test_proposal_deleted_while_its_photos_are_collected(tmp_path, proposal, monkeypatch, name):
+    store = FileRunStore(tmp_path / "runs")
+    real = getattr(store, name)
+
+    def deleted_first(user, run_id):
+        store.delete_run(user, run_id)
+        return real(user, run_id)
+
+    monkeypatch.setattr(store, name, deleted_first)
+    assert PhotosUsedByProposals(store)() == frozenset()

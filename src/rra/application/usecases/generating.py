@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from rra.application.ports.run_store import RunStorePort
+from rra.application.ports.run_store import RunNotFound, RunStorePort
 from rra.domain.models.run import ACTIVE
 from rra.domain.rules.figure_job import ACTIVE_JOB
 
@@ -21,17 +21,25 @@ class SomethingGenerating:
     def __call__(self) -> bool:
         for user in self.store.list_users():
             for state in self.store.list_runs(user, RECENT):
-                if state.status in ACTIVE and self.store.is_alive(user, state.run_id):
+                if state.status in ACTIVE and self._alive(user, state.run_id):
                     return True
                 if self._drawing(user, state.run_id):
                     return True
         return self.reports() > 0
 
+    def _alive(self, user: str, run_id: str) -> bool:
+        try:
+            return self.store.is_alive(user, run_id)
+        except (RunNotFound, FileNotFoundError):  # 목록을 읽은 뒤 지워졌다
+            return False
+
     def _drawing(self, user: str, run_id: str) -> bool:
         try:
             job = self.store.load_figure_job(user, run_id)
-        except (OSError, ValueError):  # 깨진 기록 하나 때문에 멈추지 않는다
+            return (
+                job is not None
+                and job.status in ACTIVE_JOB
+                and self.store.figures_alive(user, run_id)
+            )
+        except (RunNotFound, OSError, ValueError):  # 지워졌거나 기록이 깨졌다
             return False
-        return (
-            job is not None and job.status in ACTIVE_JOB and self.store.figures_alive(user, run_id)
-        )

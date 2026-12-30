@@ -7,7 +7,7 @@ import asyncio
 import hashlib
 import json
 import os
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 from rra.application.ports.photo_audit import PhotoPlaces
@@ -38,21 +38,28 @@ class PhotoAuditReader:
         return await asyncio.to_thread(self._doubtful)
 
     def _places(self) -> PhotoPlaces:
-        here = [k for root in (self.photos, self.store) for k in map(photo_key, _names(root)) if k]
-        listed = frozenset(
-            key
-            for rel in self._listed()
-            if not rel.endswith(".json") and (key := photo_key(rel)) is not None
+        live, kept = list(_names(self.photos)), list(_names(self.store))
+        rels, broken = self._listed()
+        listed = _photos(rels)
+        here = {key for rel in (*live, *kept) if (key := photo_key(rel))}  # 기록만 남은 자리도
+        return PhotoPlaces(
+            sorted(here | listed),
+            listed,
+            len(_photos(kept)),
+            self.photos.is_dir(),
+            broken,
         )
-        return PhotoPlaces(sorted({*here, *listed}), listed)
 
-    def _listed(self) -> Iterator[str]:
+    def _listed(self) -> tuple[list[str], int]:
+        rels, broken = [], 0
         for path in self.backups.glob(f"*.{PHOTOS_SUFFIX}"):
             try:
-                rows = json.loads(path.read_bytes())["files"]
-                yield from [str(row["path"]) for row in rows]
-            except (OSError, ValueError, KeyError, TypeError):
+                rels += [str(row["path"]) for row in json.loads(path.read_bytes())["files"]]
+            except FileNotFoundError:  # 그 사이 보관 정리로 지워졌다
                 continue
+            except (OSError, ValueError, KeyError, TypeError):
+                broken += 1
+        return rels, broken
 
     def _doubtful(self) -> int:
         try:
@@ -88,6 +95,11 @@ class PhotoAuditReader:
         except OSError:
             return UNREADABLE
         return PhotoRecord(size, digest.hexdigest())
+
+
+def _photos(rels: Iterable[str]) -> frozenset[str]:
+    """사진 파일의 자리만 (기록 제외)."""
+    return frozenset(k for rel in rels if not rel.endswith(".json") and (k := photo_key(rel)))
 
 
 def _open(path: Path):

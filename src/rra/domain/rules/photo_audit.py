@@ -73,6 +73,11 @@ class Side:
     has_record: bool = False  # 기록 파일이 있다 — 있는데 record 가 None 이면 깨진 것
 
 
+def place_of(owner: str, run_id: str, photo_id: str) -> str:
+    """제안서가 쓰는 사진의 자리 — `photo_key` 와 같은 꼴."""
+    return f"{owner}/runs/{run_id}/{photo_id}"
+
+
 def photo_key(rel: str) -> str | None:
     """`<소유자>/runs/<제안서>/<id>.jpg|png|json` → 확장자를 뗀 자리. 쓰는 중인 조각은 None."""
     path = PurePosixPath(rel)
@@ -84,12 +89,16 @@ def photo_key(rel: str) -> str | None:
     return str(path.with_suffix("")) if known else None
 
 
-def judge(source: Side, backup: Side, *, listed: bool) -> str:
-    """`ok`·`source`(원본이 상함)·`backup`(백업이 상함)·`both`·`missing`(백업에 있어야 하는데
-    없음)·`no_record`(기록이 어느 쪽에도 없어 견줄 수 없음). listed 는 남은 사본의 목록에 있다는 뜻.
+def judge(source: Side, backup: Side, *, listed: bool, used: bool = False) -> str:
+    """`ok`·`source`(원본이 상함)·`backup`(백업이 상함)·`both`(둘 다 상했거나 없음)·`lost`(제안서가
+    쓰는데 원본이 없음 — 백업은 온전)·`missing`(백업에 있어야 하는데 없음)·`no_record`(기록이 어느
+    쪽에도 없어 견줄 수 없음). listed 는 남은 사본의 목록에, used 는 지금 있는 제안서에 있다는 뜻.
 
-    원본이 없는 것은 지운 제안서라 정상이다(기록만 남았으면 사진을 잃은 것). 백업에 없고 목록에도
-    없으면 아직 백업하기 전의 새 사진이다."""
+    쓰는 제안서가 없는데 원본도 없는 것은 지운 제안서라 정상이다(기록만 남았으면 사진을 잃은 것).
+    백업에 없고 목록에도 없으면 아직 백업하기 전의 새 사진이다."""
+    if used and source.photo is None and not source.has_record:
+        whole = backup.photo is not None and backup.photo == backup.record
+        return "lost" if whole else "both"
     if (source.photo or backup.photo) and not (source.record or backup.record):
         return "no_record"
     kept = backup.record if backup.has_record else source.record
@@ -108,6 +117,20 @@ def count(verdicts: Iterable[str]) -> dict[str, int]:
     return dict(Counter(v for v in verdicts if v != "ok"))
 
 
+def whole_loss(
+    state: PhotoAuditState, *, photos: int, stored: int, has_source: bool, broken_lists: int
+) -> dict[str, int]:
+    """한 장씩 봐서는 모르는 것 — 폴더나 목록이 통째로 없어졌는가. photos 는 어디에든 있는 사진,
+    stored 는 창고의 사진, has_source 는 원본 폴더가 있는가(앱은 이 폴더를 지우지 않는다)."""
+    lost = {
+        "lists": broken_lists,
+        "no_source": int(photos > 0 and not has_source),
+        "no_store": int(photos > 0 and state.stored > 0 and not stored),
+        "all_gone": 0 if photos else state.photos,
+    }
+    return {kind: n for kind, n in lost.items() if n}
+
+
 # ── 때 ─────────────────────────────────────────────────────
 class PhotoAuditState(BaseModel):
     """마지막 점검과 아직 넣지 못한 알림 — 건수와 시각만."""
@@ -117,6 +140,7 @@ class PhotoAuditState(BaseModel):
     since: datetime | None = None  # 처음 살펴본 때 — 한 번도 점검하지 못했을 때 날을 센다
     done_at: datetime | None = None
     photos: int = 0
+    stored: int = 0  # 그때 백업 창고에 있던 사진 수
     found: dict[str, int] = Field(default_factory=dict)
     failed_on: date | None = None  # 점검하다 오류가 난 날 — 그날은 다시 하지 않는다
     told_failed: bool = False
@@ -167,35 +191,45 @@ def is_late(state: PhotoAuditState, now: datetime, cfg: PhotoAuditSettings) -> b
 
 def is_more(doubtful: int, state: PhotoAuditState) -> bool:
     """매일 백업이 찾은 것이 이미 알린 것보다 많은가 — 주간 점검이 알린 것도 알린 것이다."""
-    return doubtful > max(state.told_doubtful, sum(state.found.values()))
+    return doubtful > max(
+        state.told_doubtful, sum(state.found.get(kind, 0) for kind in PHOTO_KINDS)
+    )
 
 
 # ── 문구 (건수와 어느 쪽인지만 — 제안서·사진 번호는 넣지 않는다) ────
-FOUND = {
-    "source": "원본이 상한 사진",
-    "backup": "백업 사본이 상한 사진",
-    "both": "원본과 백업이 모두 상한 사진",
-    "missing": "백업에서 없어진 사진",
-    "no_record": "기록이 없어 견주지 못한 사진",
+PHOTO_KINDS = {
+    "source": "원본의 사진이나 기록이 상한 것 {}장",
+    "backup": "백업의 사진이나 기록이 상한 것 {}장",
+    "both": "원본과 백업 모두 상했거나 없는 것 {}장",
+    "lost": "제안서의 원본이 없는 것 {}장",
+    "missing": "백업에서 없어진 것 {}장",
+    "no_record": "기록이 없는 것 {}장",
+}
+FOUND = PHOTO_KINDS | {
+    "no_source": "원본 폴더가 없음",
+    "no_store": "백업 창고가 비어 있음",
+    "lists": "읽히지 않는 백업 목록 {}개",
+    "all_gone": "지난번 {}장이 모두 없음(제안서를 모두 지웠다면 정상)",
 }
 FAILED = "주간 사진 점검을 하지 못했습니다 — 자료 폴더를 읽지 못했습니다. 내일 다시 합니다."
 
 
 def _counts(found: Mapping[str, int]) -> str:
-    return ", ".join(f"{label} {found[kind]}장" for kind, label in FOUND.items() if found.get(kind))
+    return ", ".join(label.format(found[k]) for k, label in FOUND.items() if found.get(k))
 
 
 def found_text(found: Mapping[str, int]) -> str:
-    return (
-        f"주간 사진 점검에서 확인할 것을 찾았습니다: {_counts(found)}. 고치거나 지운 것은 없습니다."
-    )
+    return f"주간 사진 점검: {_counts(found)}. 고치지는 않았습니다."
 
 
-def late_text(cfg: PhotoAuditSettings) -> str:
-    return (
-        f"주간 사진 점검을 {cfg.late_days}일 넘게 하지 못했습니다. 작성 중인 일이 이어졌거나 앱이 "
-        "꺼져 있었습니다."
+def late_text(state: PhotoAuditState, now: datetime, cfg: PhotoAuditSettings) -> str:
+    failing = state.failed_on is not None and state.failed_on >= now.date() - timedelta(days=1)
+    why = (
+        "자료 폴더를 읽지 못하고 있습니다."
+        if failing
+        else "작성 중인 일이 이어졌거나 앱이 꺼져 있었습니다."
     )
+    return f"주간 사진 점검을 {cfg.late_days}일 넘게 하지 못했습니다. {why}"
 
 
 def doubtful_text(doubtful: int) -> str:

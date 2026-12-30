@@ -32,7 +32,7 @@ class World:
         self.photos = FakePhotoAudit(files, files, files)
         self.state, self.now = MemoryPhotoAuditState(), now
         self.sent, self.slept, self.inbox = [], [], "sent"
-        self.busy = lambda: False
+        self.busy, self.used = lambda: False, frozenset
         self.asleep = lambda seconds: None
 
     async def notify(self, note):
@@ -51,6 +51,7 @@ class World:
             self.state,
             self,
             PhotoAuditSettings(enabled=True, **cfg),
+            used=lambda: self.used(),
             busy=lambda: self.busy(),
             tasks=FakeTaskRunner(),
             sleep=self.sleep,
@@ -79,8 +80,8 @@ async def test_damage_is_one_notice_every_week_and_nothing_is_touched():
     before = dict(w.photos.live), dict(w.photos.store)
     assert await w.watch().check() == "done"
     assert w.titles == [
-        "주간 사진 점검에서 확인할 것을 찾았습니다: 원본이 상한 사진 1장, 백업 사본이 상한 사진 "
-        "1장, 원본과 백업이 모두 상한 사진 1장. 고치거나 지운 것은 없습니다."
+        "주간 사진 점검: 원본의 사진이나 기록이 상한 것 1장, 백업의 사진이나 기록이 "
+        "상한 것 1장, 원본과 백업 모두 상했거나 없는 것 1장. 고치지는 않았습니다."
     ]
     note = w.sent[0]
     assert (note.audience, note.user, note.link) == ("admin", None, "/admin")
@@ -220,3 +221,81 @@ async def test_start_and_stop():
     watch.start()
     await watch.stop()
     await watch.stop()
+
+
+async def test_a_long_check_that_finished_is_not_called_late(monkeypatch):
+    """시작할 때 22일째 — 합쳐 세 시간 가까이 멈췄다 끝나도 "하지 못했다"고 하지 않는다."""
+    monkeypatch.setattr(service, "LOOK_AROUND", 1)
+    w = World(1)
+    w.state.saved.since = w.state.saved.done_at = SUNDAY - timedelta(days=22)
+    waits = [False] + [True] * 170 + [False]
+    w.busy = lambda: waits.pop(0)
+    assert await w.watch().check() == "done" and w.sent == []
+    assert w.now - SUNDAY > timedelta(minutes=169) and not w.state.saved.told_late
+
+
+async def test_late_because_the_folder_cannot_be_read():
+    w = World()
+    w.photos.broken = True
+    for _ in range(26):
+        await w.watch().check()
+        w.now += timedelta(days=1)
+    assert len(w.sent) == 2 and w.titles[0] == FAILED
+    assert "21일 넘게" in w.titles[1] and "읽지 못하고" in w.titles[1]
+
+
+async def test_lost_source_is_told_but_deleted_proposals_are_not():
+    w = World(3)
+    for n in (0, 1):
+        w.photos.live = {rel: b for rel, b in w.photos.live.items() if key(n) not in rel}
+    w.used = lambda: frozenset([key(0), key(2)])  # 1번을 쓰던 제안서는 지웠다
+    assert await w.watch().check() == "done" and w.state.saved.found == {"lost": 1}
+    assert "제안서의 원본이 없는 것 1장" in w.titles[0]
+
+
+async def test_proposal_deleted_while_it_reads_is_not_a_lost_photo():
+    w = World(2)
+    answers = [frozenset([key(0), key(1)]), frozenset([key(1)])]
+    w.used = lambda: answers.pop(0)
+    w.photos.live = {rel: b for rel, b in w.photos.live.items() if key(0) not in rel}
+    assert await w.watch().check() == "done" and w.sent == [] and answers == []
+
+
+async def test_photo_gone_from_everywhere_is_told_while_its_proposal_lives():
+    w = World(1)
+    w.used = lambda: frozenset([key(0), key(9)])
+    assert await w.watch().check() == "done" and w.state.saved.found == {"both": 1}
+    assert w.state.saved.photos == 2
+
+
+async def test_empty_store_is_told_every_week_until_it_is_filled():
+    w = World(2)
+    assert await w.watch().check() == "done" and w.state.saved.stored == 2
+    kept, w.photos.store, w.photos.listed = w.photos.store, {}, set()
+    for week in (1, 2):
+        w.now = SUNDAY + timedelta(days=7 * week)
+        assert await w.watch().check() == "done" and len(w.sent) == week
+        assert "백업 창고가 비어 있음" in w.titles[-1]
+    w.photos.store, w.now = kept, SUNDAY + timedelta(days=21)
+    assert await w.watch().check() == "done" and len(w.sent) == 2
+
+
+async def test_no_photos_at_all_is_told_once_when_there_were_some():
+    w = World(2)
+    await w.watch().check()
+    w.photos.live, w.photos.store, w.photos.listed = {}, {}, set()
+    for week in (1, 2):
+        w.now = SUNDAY + timedelta(days=7 * week)
+        assert await w.watch().check() == "done" and len(w.sent) == 1
+    assert "지난번 2장이 모두 없음" in w.titles[0]
+
+
+async def test_a_list_being_written_is_not_broken():
+    w = World(1)
+    w.photos.broken_lists = 1
+
+    def settle(seconds):
+        w.photos.broken_lists = 0 if seconds == 60 else w.photos.broken_lists
+
+    w.asleep = settle
+    assert await w.watch().check() == "done" and w.sent == []

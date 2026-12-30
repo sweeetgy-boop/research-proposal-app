@@ -13,6 +13,7 @@ class FakePhotoAudit:
     def __init__(self, live=None, store=None, listed=(), doubtful=0):
         self.live, self.store, self.listed = dict(live or {}), dict(store or {}), set(listed)
         self.doubtful, self.broken = doubtful, False
+        self.has_source, self.broken_lists = bool(self.live), 0
         self.before = lambda key: None
         self.looked = []
 
@@ -21,7 +22,14 @@ class FakePhotoAudit:
             raise PermissionError
         listed = {k for rel in self.listed if (k := photo_key(rel)) and not rel.endswith(".json")}
         here = {k for rel in (*self.live, *self.store) if (k := photo_key(rel))}
-        return PhotoPlaces(sorted(here | listed), frozenset(listed))
+        stored = {photo_key(rel) for rel in self.store if not rel.endswith(".json")} - {None}
+        return PhotoPlaces(
+            sorted(here | listed),
+            frozenset(listed),
+            len(stored),
+            self.has_source,
+            self.broken_lists,
+        )
 
     async def look(self, key):
         self.before(key)

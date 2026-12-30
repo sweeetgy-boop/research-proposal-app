@@ -15,7 +15,13 @@ from collections.abc import Awaitable, Callable, Collection, Iterable
 
 from rra.application.ports.clock import Clock
 from rra.application.ports.notifier import NotifierPort
-from rra.application.ports.photo_audit import PhotoAuditPort, PhotoAuditStatePort, WorkInProgress
+from rra.application.ports.photo_audit import (
+    PhotoAuditPort,
+    PhotoAuditStatePort,
+    PhotoPlaces,
+    PhotosInUse,
+    WorkInProgress,
+)
 from rra.application.ports.task_runner import TaskRunner
 from rra.domain.models.notification import MailNote, Notification
 from rra.domain.rules import photo_audit as rules
@@ -39,12 +45,14 @@ class PhotoAuditWatch:
         notifier: NotifierPort,
         cfg: PhotoAuditSettings,
         *,
+        used: PhotosInUse,
         busy: WorkInProgress,
         tasks: TaskRunner,
         sleep: Callable[[float], Awaitable[None]],
         now: Clock,  # 서버의 벽시계 (시간대 없음)
     ) -> None:
         self.photos, self.store, self.notifier, self.cfg = photos, state, notifier, cfg
+        self.used = used
         self.busy, self.tasks, self._sleep, self.now = busy, tasks, sleep, now
         self._state: PhotoAuditState | None = None
         self._saved: PhotoAuditState | None = None
@@ -57,8 +65,9 @@ class PhotoAuditWatch:
         self._update(since=self._state.since or now)
         result = await self._audit() if rules.is_due(self._state, now, self.cfg) else "fine"
         await self._daily()
+        now = self.now()  # 점검이 몇 시간 걸렸을 수 있다 — 방금 끝난 것을 늦었다고 하지 않는다
         if rules.is_late(self._state, now, self.cfg):
-            self._update(told_late=True, tell=rules.late_text(self.cfg))
+            self._update(told_late=True, tell=rules.late_text(self._state, now, self.cfg))
         await self._flush()
         return result
 
@@ -66,7 +75,7 @@ class PhotoAuditWatch:
         try:
             if await self._must_wait():
                 return "waiting"
-            photos, found = await self._compare()
+            photos, stored, found = await self._compare()
         except _GaveUp:
             return "waiting"
         except Exception as exc:  # noqa: BLE001 — 폴더를 못 읽는다. 말없이 넘어가지 않는다
@@ -78,6 +87,7 @@ class PhotoAuditWatch:
         self._update(
             done_at=self.now(),
             photos=photos,
+            stored=stored,
             found=found,
             failed_on=None,
             told_failed=False,
@@ -86,24 +96,46 @@ class PhotoAuditWatch:
         )
         return "done"
 
-    async def _compare(self) -> tuple[int, dict[str, int]]:
+    async def _compare(self) -> tuple[int, int, dict[str, int]]:
+        """(사진 수, 창고의 사진 수, 찾은 것)."""
         waited = [0.0]
-        places = await self.photos.places()
-        odd = await self._odd(places.keys, places.listed, waited)
-        if odd:
+        keys, used, places, whole = await self._survey()
+        odd = await self._odd(keys, places.listed, used, waited)
+        if odd or whole:
             await self._sleep(self.cfg.recheck_seconds)
-            odd = await self._odd(odd, (await self.photos.places()).listed, waited)
-        return len(places.keys), rules.count(odd.values())
+            keys, used, places, whole = await self._survey()
+            odd = await self._odd(odd, places.listed, used, waited)
+        # 창고가 비었으면 다시 찰 때까지 매주 알린다
+        stored = self._state.stored if "no_store" in whole else places.stored
+        return len(keys), stored, rules.count(odd.values()) | whole
+
+    async def _survey(self) -> tuple[list[str], frozenset[str], PhotoPlaces, dict[str, int]]:
+        # 제안서부터 읽는다 — 그 뒤에 올라온 사진은 자리에 있고, 지워진 제안서는 다시 볼 때 빠진다
+        used = await asyncio.to_thread(self.used)
+        places = await self.photos.places()
+        keys = sorted(used.union(places.keys))
+        whole = rules.whole_loss(
+            self._state,
+            photos=len(keys),
+            stored=places.stored,
+            has_source=places.has_source,
+            broken_lists=places.broken_lists,
+        )
+        return keys, used, places, whole
 
     async def _odd(
-        self, keys: Iterable[str], listed: Collection[str], waited: list[float]
+        self,
+        keys: Iterable[str],
+        listed: Collection[str],
+        used: Collection[str],
+        waited: list[float],
     ) -> dict[str, str]:
         found: dict[str, str] = {}
         for turn, key in enumerate(keys):
             if turn % LOOK_AROUND == 0:
                 await self._hold(waited)
             source, backup = await self.photos.look(key)
-            verdict = rules.judge(source, backup, listed=key in listed)
+            verdict = rules.judge(source, backup, listed=key in listed, used=key in used)
             if verdict != "ok":
                 found[key] = verdict
             await self._sleep(self.cfg.pause_ms / 1000)

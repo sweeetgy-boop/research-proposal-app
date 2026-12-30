@@ -27,7 +27,7 @@ LIVE = {
     f"staff-a/staging/{'d' * 32}.jpg": BODY,
     f"staff-a/runs/{RUN}/.{'e' * 32}.jpg.abcd1234.copying": b"x",
 }
-STORE = {f"{A}.jpg": BODY, "photos.txt": b""}
+STORE = {f"{A}.jpg": BODY, f"{C}.json": CARD, "photos.txt": b""}  # C 는 기록만
 
 
 def put(root, files):
@@ -59,14 +59,15 @@ def fake(_path, live, store, listed, doubtful):
 @pytest.mark.parametrize("make", [real, fake])
 async def test_photos(tmp_path, make):
     port = make(tmp_path, LIVE, STORE, [f"{A}.jpg", f"{C}.jpg", f"{B}.json"], 2)
+    if make is fake:
+        port.broken_lists = 2
     assert isinstance(port, ports.PhotoAuditPort)
-    assert await port.places() == ([A, B, C], {A, C})
+    assert await port.places() == ([A, B, C], {A, C}, 1, True, 2)
     assert await port.look(A) == (Side(SEEN, SEEN, True), Side(SEEN))
     short = PhotoRecord(SEEN.bytes - 1, sha256(BODY[:-1]).hexdigest())
     assert await port.look(B) == (Side(short, None, True), Side())
-    assert await port.look(C) == (Side(), Side()) and await port.daily_doubtful() == 2
-    empty = make(tmp_path / "none", {}, {}, [], 0)
-    assert await empty.places() == ([], set()) and await empty.daily_doubtful() == 0
+    assert await port.look(C) == (Side(), Side(None, SEEN, True))
+    assert await port.daily_doubtful() == 2
 
 
 def test_ports_have_no_way_to_change_photos():
@@ -87,13 +88,15 @@ async def test_real_reader_changes_nothing_and_follows_no_links(tmp_path):
     before = snapshot(tmp_path)
     keys = (await port.places()).keys
     assert keys == [A, B, C]
-    assert [await port.look(k) for k in keys][2] == (Side(UNREADABLE), Side())
+    assert [await port.look(k) for k in keys][2] == (Side(UNREADABLE), Side(None, SEEN, True))
     assert snapshot(tmp_path) == before
 
 
 async def test_missing_folders_are_empty(tmp_path):
-    port = PhotoAuditReader(tmp_path / "a", tmp_path / "b", chunk=16)
-    assert await port.places() == ([], set()) and await port.daily_doubtful() == 0
+    real_port = PhotoAuditReader(tmp_path / "a", tmp_path / "b", chunk=16)
+    for port in (real_port, FakePhotoAudit()):
+        assert await port.places() == ([], set(), 0, False, 0)
+        assert await port.daily_doubtful() == 0
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root 는 권한을 보지 않는다")
