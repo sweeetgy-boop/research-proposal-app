@@ -76,25 +76,27 @@ def make_settings(
     projects_yaml: str | None = None,
     core_only: bool = False,
     turn_on: tuple[str, ...] = (),
+    turn_off: tuple[str, ...] = (),
 ) -> Settings:
     """가짜 모드 설정 사본.
 
     `core_only=True` 는 틀 시험용 — 과제 폴더·알림·관리자 화면만 켜고 나머지 기능의 `enabled` 를
     끈다(다른 칸은 그대로). 틀 시험이 쓰는 자리 표시 이름(기한·성과·공유 훅)이 실제 기능과 겹치거나
     실제 기능이 기한·칸을 더해도 틀 시험의 기대값이 흔들리지 않게 한다.
-    기능의 시험은 기본값(전부 설정대로)을 쓴다. `turn_on` 은 꺼진 채 배포하는 기능을 켠다."""
+    기능의 시험은 기본값(전부 설정대로)을 쓴다. `turn_on`·`turn_off` 는
+    저장소의 설정이 어떻든 그 기능을 켜거나 끈다."""
     config = tmp_path / "config"
     shutil.copytree(ROOT / "config", config, ignore=shutil.ignore_patterns("proposal_korail.hwpx"))
     pipeline = config / "pipeline.yaml"  # 재순위 모델 폴더가 있는 기계에서도 모델 없이 돈다
     pipeline.write_text(pipeline.read_text().replace("reranker: true", "reranker: false"))
     if projects_yaml is not None:
         (config / "projects.yaml").write_text(projects_yaml, encoding="utf-8")
-    for name in turn_on:
+    for name, state in [(n, "true") for n in turn_on] + [(n, "false") for n in turn_off]:
         name, _, part = name.partition(".")  # "editor.ai" = 그 파일의 ai 구획
         path = config / f"{name}.yaml"
-        at = rf"(?m)^({part}:\n  enabled:) false\b" if part else r"(?m)^(enabled:) false\b"
-        text, count = re.subn(at, r"\1 true", path.read_text("utf-8"))
-        assert count == 1, f"{name}: 켤 스위치가 없습니다"
+        at = rf"(?m)^({part}:\n  enabled:) \w+" if part else r"(?m)^(enabled:) \w+"
+        text, count = re.subn(at, rf"\1 {state}", path.read_text("utf-8"))
+        assert count == 1, f"{name}: 스위치가 없습니다"
         path.write_text(text, encoding="utf-8")
     if core_only:
         import yaml

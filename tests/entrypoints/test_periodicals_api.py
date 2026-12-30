@@ -87,12 +87,14 @@ async def fixed(c, h, kind="weekly") -> dict:
     return ok(await c.post(f"{url}/fix", headers=h, json={"base_version": one["version"]}))
 
 
-async def test_it_is_merged_switched_off(tmp_path):
+async def test_nothing_runs_or_mails_by_itself(tmp_path):
+    """보고서는 켜도 예약 실행은 소유자가 따로 켤 때까지 꺼 둔다."""
     cfg = feature_config(make_settings(tmp_path), "periodicals", PeriodicalSettings)
-    assert not cfg.enabled and not cfg.monthly.enabled
     assert not cfg.schedule.weekly.enabled and not cfg.schedule.monthly.enabled
-    (tmp_path / "off").mkdir()
-    async with client_for(make_app(tmp_path / "off")) as c:
+
+
+async def test_switched_off_the_pages_are_gone(tmp_path):
+    async with client_for(make_app(tmp_path, turn_off=("periodicals",))) as c:
         assert (await c.get("/healthz")).json()["features"]["periodicals"] is False
         assert (await c.get(BASE, headers=await staff(c))).status_code == 404
 
@@ -446,15 +448,16 @@ def test_running_issues_are_counted_before_a_deploy(tmp_path):
     folder = tmp_path / "config"
     folder.mkdir()
     text = (CONFIG / "periodicals.yaml").read_text(encoding="utf-8")
-    on = re.sub(r"(?m)^enabled: false", "enabled: true", text)
-    assert on != text
+    on = re.sub(r"(?m)^enabled: \w+", "enabled: true", text)
+    off = re.sub(r"(?m)^enabled: \w+", "enabled: false", text)
+    assert on != off
     (folder / "periodicals.yaml").write_text(on, encoding="utf-8")
     settings = Settings(_env_file=None, data_dir=tmp_path / "data", config_dir=folder)
     assert active_periodical_jobs(settings) == 0  # 폴더가 아직 없다
     store = FilePeriodicalStore(tmp_path / "data" / "periodicals")
     claim = store.claim(store.create(issue())[0].id)
     assert active_periodical_jobs(settings) == 1
-    (folder / "periodicals.yaml").write_text(text, encoding="utf-8")
+    (folder / "periodicals.yaml").write_text(off, encoding="utf-8")
     assert active_periodical_jobs(settings) == 0  # 기능이 꺼졌다
     (folder / "periodicals.yaml").write_text(on, encoding="utf-8")
     claim.release()
