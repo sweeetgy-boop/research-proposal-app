@@ -217,6 +217,14 @@ text:
   cover_title_chars: 10
   cover_subtitle_chars: 30
 
+# 쓴 글과 고친 글의 뜻을 자료와 견주는 AI — 켜면 견주지 않은 글이 있는 호는 확정하지 못한다
+compare:
+  enabled: false            # 실제 AI 로 재 본 뒤에 켠다
+  batch_chars: 60000        # 한 번에 보내는 자료와 글
+  batch_sentences: 40       # 주간호는 한두 번에 끝난다
+  max_calls: 4              # 넘은 글은 "견주지 못함"
+  source_chars: 8000        # 자료 하나의 글 — 넘치면 글과 겹치는 문단을 고른다
+
 ai:                         # AI 에게 보이는 자료의 양(글자 수). 늘리면 비용도 는다
   summary_chars: 2500       # 요약할 때 소식 하나의 글
   lead_chars: 8000          # 핵심 기사를 쓸 때 소식 하나의 글

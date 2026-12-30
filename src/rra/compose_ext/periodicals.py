@@ -45,6 +45,7 @@ def build(parts):
         clock=parts.clock,
         today=system.korea_today,  # 기간이 끝났는지는 한국 날짜로 본다
         new_token=parts.new_token,
+        comparer=outer.comparer(parts, cfg),
     )
 
 

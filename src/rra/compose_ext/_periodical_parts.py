@@ -7,6 +7,7 @@ None 이고 `compose_ext/periodicals.build` 가 꺼진 것으로 친다(그림�
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 
@@ -30,6 +31,52 @@ def writer(parts, cfg):
     from rra.compose_ext import _periodical_ai
 
     return _periodical_ai.writer(parts, cfg)
+
+
+def comparer(parts, cfg):
+    """PeriodicalComparer — 쓴 글을 자료와 견준다. 꺼져 있으면 None."""
+    if not cfg.compare.enabled:
+        return None
+    from rra.application.services.periodical_compare import PeriodicalComparer
+
+    if parts.fake:
+        from rra.adapters.fake.periodicals import FakePeriodicalCompare, FakePeriodicalRewrite
+
+        return PeriodicalComparer(FakePeriodicalCompare(), FakePeriodicalRewrite(), None, cfg)
+    from rra.application.usecases.compare_sentences import CompareSentences
+    from rra.application.usecases.rewrite_periodical_texts import RewritePeriodicalTexts
+    from rra.domain.models.final_report_settings import CompareSettings
+    from rra.domain.rules import periodical_compare as rules
+
+    def outside(stage):  # 로컬 모델은 대신하지 않는다 — 답이 없으면 사람이 확인한다
+        return replace(parts.ask(stage), local=None)
+
+    named = parts.prompts.named
+    return PeriodicalComparer(
+        CompareSentences(
+            outside("periodical_compare"),
+            named("periodical_compare"),
+            CompareSettings(
+                batch_chars=cfg.compare.batch_chars,
+                batch_sentences=cfg.compare.batch_sentences,
+                max_calls_per_chapter=cfg.compare.max_calls,
+            ),
+            read=rules.read,
+            look_for=rules.LOOK_FOR,
+        ),
+        RewritePeriodicalTexts(
+            outside("periodical_rewrite"), named("periodical_rewrite"), cfg.text.sentence_chars
+        ),
+        cost_meter(parts),
+        cfg,
+    )
+
+
+def cost_meter(parts):
+    """LLMCostMeterPort — 견주기와 다시 쓰기에 든 돈."""
+    from rra.composition import build_llm_cost_meter
+
+    return build_llm_cost_meter(parts.settings)
 
 
 def painter(parts, cfg, covers):

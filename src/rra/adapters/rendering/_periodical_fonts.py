@@ -65,9 +65,7 @@ class PeriodicalFonts:
     def missing(self, text: Iterable[str]) -> list[str]:
         """글꼴에 없는 글자 — 처음 나온 차례. 다섯 벌의 글자 범위는 같다."""
         glyphs = self._face(SANS, 400).glyphs
-        return [
-            c for c in dict.fromkeys("".join(text)) if ord(c) not in glyphs and not c.isspace()
-        ]
+        return [c for c in dict.fromkeys("".join(text)) if ord(c) not in glyphs and not c.isspace()]
 
     def cut(self, family: str, weight: int, chars: str) -> bytes:
         """`chars` 만 남긴 TTF."""

@@ -242,7 +242,7 @@ class MonthPlan(_Model):
 
 
 # ── 뒤에서 도는 일 ───────────────────────────────────────
-JobKind = Literal["find", "plan", "write", "topics", "paint"]
+JobKind = Literal["find", "plan", "write", "topics", "paint", "compare"]
 JobStatus = Literal["running", "stopping", "done", "failed", "stopped", "interrupted"]
 ACTIVE_JOB: tuple[JobStatus, ...] = ("running", "stopping")
 
@@ -277,6 +277,27 @@ class ScheduledTry(_Model):
     notices: dict[str, NoticeState] = Field(default_factory=dict)
 
 
+# ── 자료와 견준 결과 ─────────────────────────────────────
+class CompareFound(_Model):
+    """자료와 다르다고 본 곳 하나."""
+
+    kind: Key  # 갈래(`rules/periodical_compare.KINDS`)
+    text: str = Field(max_length=200)  # 화면에 보이는 까닭
+    mine: str = Field(default="", max_length=300)  # 글에서 따온 구절
+    theirs: str = Field(default="", max_length=300)  # 저장된 제목·요약·수에서 따온 구절
+
+
+class Compared(_Model):
+    """글 하나를 자료와 견준 결과. `key` 는 글과 자료의 지문이라 어느 쪽이든 바뀌면 다시 견준다."""
+
+    key: Annotated[str, Field(pattern=r"^[0-9a-f]{16}$")]
+    # unknown: 답을 받지 못했다 / unread: 본문을 다시 읽지 못해 소식의 요약을 믿고 견주었다
+    state: Literal["same", "different", "unknown", "unread"]
+    found: list[CompareFound] = Field(default_factory=list, max_length=20)
+    item: ItemId | Literal[""] = ""  # 소식의 요약이면 그 소식
+    confirmed: bool = False  # 담당자가 보고 "확인함" 을 눌렀다
+
+
 # ── 호 ───────────────────────────────────────────────────
 class Issue(_Model):
     id: IssueId
@@ -300,6 +321,7 @@ class Issue(_Model):
     lead: ItemId | Literal[""] = ""  # 핵심 기사로 고른 소식. 비우면 AI 가 고른다
     cover: Cover = Field(default_factory=Cover)
     content: Content | None = None
+    compared: list[Compared] = Field(default_factory=list, max_length=3000)
     # 월간에만
     made_from: list[MadeFrom] = Field(default_factory=list, max_length=6)
     weeks: list[WeekChoice] = Field(default_factory=list, max_length=6)  # 빠진 주
@@ -335,3 +357,4 @@ class Problem(_Model):
     slot: str = ""
     label: str = ""  # 자리의 이름 — 화면에 보이는 말
     quote: str = ""  # 걸린 문장
+    key: str = ""  # 자료와 견준 결과의 것이면 그 지문 — "확인함" 에 보낸다

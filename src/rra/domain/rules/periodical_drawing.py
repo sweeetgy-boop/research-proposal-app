@@ -25,7 +25,15 @@ from rra.domain.models.periodical_diagram import (
 WIDTH = 1040.0
 # 색 묶음의 이름 — 작은 글에는 `_text` 를 쓴다. ground 는 그림이 놓인 바탕
 Ink = Literal[
-    "ink", "body", "muted", "accent", "accent_text", "second", "second_text", "line", "soft",
+    "ink",
+    "body",
+    "muted",
+    "accent",
+    "accent_text",
+    "second",
+    "second_text",
+    "line",
+    "soft",
     "ground",
 ]
 Anchor = Literal["start", "middle", "end"]

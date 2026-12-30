@@ -303,7 +303,7 @@ class _Body:
 
     @staticmethod
     def named(name: str, text: Pieces) -> Pieces:
-        """"이름: 글" — 글이 없으면 이름만 남지 않게 비운다."""
+        """ "이름: 글" — 글이 없으면 이름만 남지 않게 비운다."""
         return ((f"{name}: ", False), *text) if name and text else text
 
     def news(self, news: Sequence[NewsRow]) -> None:
@@ -311,8 +311,13 @@ class _Body:
         rows = []
         for row in news:
             names = (T.field(self.sheet, row.field), T.lane(self.sheet, row))
-            rows.append(("\n".join(x for x in names if x), row.title.text,
-                         self.said(row.body, row.title.sources)))
+            rows.append(
+                (
+                    "\n".join(x for x in names if x),
+                    row.title.text,
+                    self.said(row.body, row.title.sources),
+                )
+            )
         rows += [(g.label, g.text, "") for g in self.sheet.gaps]
         self.table(("분야", "소식", "내용"), rows, (18, 30, 52))
 
@@ -341,4 +346,3 @@ class _Body:
         data = package.build(self.shapes.render(len(made)), made, self.images, preview)
         package.verify(data, self.w.texts)
         return data
-

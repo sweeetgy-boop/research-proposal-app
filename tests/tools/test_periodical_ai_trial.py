@@ -31,6 +31,16 @@ def test_goes_to_the_end_and_prints_no_text(tmp_path, capsys):
     assert (tmp_path / "out/cover-2.jpg").read_bytes()[:2] == b"\xff\xd8"
 
 
+def test_compares_and_prints_only_the_numbers(tmp_path, capsys):
+    assert run(tmp_path, "--compare") == 0
+    said = capsys.readouterr().out
+    assert "[compare] done" in said and "지어낸 소식" not in said and "가상 노선" not in said
+    (row,) = [x for x in said.split("\n") if x.startswith("견주기: ")]
+    assert "물은 글 0" not in row and "다름 0 · 모름 0" in row and "놓친 것 0" in row
+    assert run(tmp_path, out="off") == 0
+    assert "견주기" not in capsys.readouterr().out
+
+
 def test_never_writes_into_the_repository_or_over_a_result(tmp_path, capsys):
     assert run(tmp_path, "--out", str(tool.ROOT / "trial-out")) == 2
     assert not (tool.ROOT / "trial-out").exists()
