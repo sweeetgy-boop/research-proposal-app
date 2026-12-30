@@ -82,7 +82,7 @@ export default function FinalReview() {
         base_version: w.base_version ?? run.draft_version,
         done_annotations: [],
       };
-      await saveVersion(id, body);
+      await saveVersion(id, body, working.data?.mark);
       await refreshAfterWorking();
       setCancelled(false);
       start.mutate();
@@ -97,7 +97,7 @@ export default function FinalReview() {
     setWorkingBusy("discard");
     setWorkingError(null);
     try {
-      await deleteWorking(id);
+      await deleteWorking(id, working.data?.mark);
       await refreshAfterWorking();
       setCancelled(false);
       start.mutate();

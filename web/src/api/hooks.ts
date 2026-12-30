@@ -1,7 +1,7 @@
 /** TanStack Query 훅. 키는 ["run", id, …] 로 묶어 저장·복원 뒤 한꺼번에 무효화한다. */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import * as api from "./endpoints";
-import type { EditRequest, EvidenceDecisionRequest, FeedbackIn, FigureActionIn, FigureAddIn, FinalizeIn, ProposalRequest, RewriteApplyIn, RunState } from "./types";
+import type { EvidenceDecisionRequest, FeedbackIn, FigureActionIn, FigureAddIn, FinalizeIn, ProposalRequest, RewriteApplyIn, RunState } from "./types";
 import { isApiError } from "./client";
 
 export const keys = {
@@ -169,14 +169,6 @@ export function useSearch(q: string) {
 export function useInvalidateRun(id: string) {
   const qc = useQueryClient();
   return () => qc.invalidateQueries({ queryKey: keys.run(id) });
-}
-
-export function useSaveVersion(id: string) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (body: EditRequest) => api.saveVersion(id, body),
-    onSuccess: () => qc.invalidateQueries({ queryKey: keys.run(id) }),
-  });
 }
 
 export function useRestore(id: string) {

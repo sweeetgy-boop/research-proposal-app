@@ -143,20 +143,22 @@ export const getDraftReview = (id: string) =>
   request<ReviewOut>(`${V}/runs/${enc(id)}/draft-review`);
 export const getOutline = (id: string) => request<OutlineOut>(`${V}/runs/${enc(id)}/outline`);
 export const getVersions = (id: string) => request<VersionsOut>(`${V}/runs/${enc(id)}/versions`);
-export const saveVersion = (id: string, body: EditRequest) =>
-  request<VersionOut>(`${V}/runs/${enc(id)}/versions`, { method: "POST", body });
+/** `seen` = 이 창이 아는 임시 저장의 표식 — 다르면 서버가 다른 창의 글로 보고 덮지도 지우지도 않는다 (ADR 0143) */
+const seenBy = (seen?: string) => (seen === undefined ? "" : `?seen=${enc(seen)}`);
+export const saveVersion = (id: string, body: EditRequest, seen?: string) =>
+  request<VersionOut>(`${V}/runs/${enc(id)}/versions${seenBy(seen)}`, { method: "POST", body });
 export const getDiff = (id: string, from: number, to: number) =>
   request<DiffOut>(`${V}/runs/${enc(id)}/versions/diff?from=${from}&to=${to}`);
 export const restoreVersion = (id: string, version: number) =>
   request<VersionOut>(`${V}/runs/${enc(id)}/versions/${version}/restore`, { method: "POST" });
 export const getWorking = (id: string) => request<WorkingOut>(`${V}/runs/${enc(id)}/draft/working`);
-export const putWorking = (id: string, body: WorkingIn) =>
-  request<{ run_id: string; saved: boolean }>(`${V}/runs/${enc(id)}/draft/working`, {
+export const putWorking = (id: string, body: WorkingIn, seen?: string) =>
+  request<{ run_id: string; saved: boolean; mark?: string }>(`${V}/runs/${enc(id)}/draft/working${seenBy(seen)}`, {
     method: "PUT",
     body,
   });
-export const deleteWorking = (id: string) =>
-  request<void>(`${V}/runs/${enc(id)}/draft/working`, { method: "DELETE" });
+export const deleteWorking = (id: string, seen?: string) =>
+  request<void>(`${V}/runs/${enc(id)}/draft/working${seenBy(seen)}`, { method: "DELETE" });
 export const startFinalReview = (id: string) =>
   request<RunState>(`${V}/runs/${enc(id)}/final-review`, { method: "POST" });
 export const getFinalReview = (id: string, round?: number) =>

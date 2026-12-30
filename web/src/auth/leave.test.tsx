@@ -224,8 +224,9 @@ describe("여러 탭", () => {
     ["세션이 이 창의 것이면 그대로 두고 번호만 다시 적는다", { current: true }, false],
     ["다른 세션이면 비운다", { current: false }, true],
     ["끊겨 있으면 비운다", null, true],
+    ["답이 없으면 비운다", "offline", true],
   ])("localStorage 만 지워졌으면 서버에 묻는다 — %s. 묻는 동안 요청은 기다린다", async (_n, body, leaves) => {
-    const { calls } = mockFetch({ "/v1/session": () => body ?? problem(401, "인증 필요"), "/healthz": { status: "ok" } });
+    const { calls } = mockFetch({ "/v1/session": () => (body === "offline" ? Promise.reject(new TypeError("끊김")) : (body ?? problem(401, "인증 필요"))), "/healthz": { status: "ok" } });
     const { went, api, session } = await mine();
     const before = localStorage.getItem("rra-login");
     elsewhere(null);

@@ -387,6 +387,8 @@ const rewriteFirst = async (page: Page, text: string) => {
 };
 test("④ 직접 수정 — 고치자마자 로그아웃해도 임시 저장이 남고, 접속이 만료돼도 같은 사번이면 이어 쓴다", async ({ page }) => {
   await signIn(page);
+  // 앞 시험이 편집 화면에 남긴 임시 저장을 치운다 — 있으면 덮지 않고 묻는다 (ADR 0143)
+  await page.evaluate((rid) => fetch(`/v1/runs/${rid}/draft/working`, { method: "DELETE", headers: { "x-rra-csrf": sessionStorage.getItem("rra-csrf") ?? "" } }), id);
   await rewriteFirst(page, "만료되기 전에 고친 글이다.");
   await page.context().clearCookies();
   await expect(dialog(page)).toBeVisible({ timeout: 15_000 }); // 임시 저장이 401 을 받는다

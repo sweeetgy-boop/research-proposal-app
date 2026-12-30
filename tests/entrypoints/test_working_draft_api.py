@@ -11,6 +11,7 @@ import httpx
 import pytest
 
 from rra.domain.models import Section, Sentence
+from rra.domain.rules import working_copy
 from rra.domain.rules.versions import working_changes_nothing
 from tests.entrypoints.test_api import AUTH, SLOTS, build
 
@@ -92,6 +93,89 @@ async def test_run_status_reports_the_unsaved_edit_so_the_screen_can_offer_actio
     assert await _has_working(client, rid) is True
     await client.request("DELETE", f"/v1/runs/{rid}/draft/working", headers=AUTH)
     assert await _has_working(client, rid) is False
+
+
+def _copy(text: str, key: str = "method", base: int = 1) -> dict:
+    return {"sections": [{"section": key, "texts": [text]}], "base_version": base}
+
+
+async def test_two_windows_do_not_overwrite_or_delete_each_others_working_copy(client):
+    """ADR 0143 — 창은 자기가 아는 사본의 표식을 보내고, 다르면 서버가 덮지도 지우지도 않는다."""
+    rid, draft = await _drafted(client)
+    url = f"/v1/runs/{rid}/draft/working"
+
+    async def put(data, **seen):
+        return await client.put(url, json=data, params=seen, headers=AUTH)
+
+    async def stored() -> list[str] | None:
+        w = (await client.get(url, headers=AUTH)).json()["working"]
+        return w and w["sections"][0]["texts"]
+
+    assert (await client.get(url, headers=AUTH)).json()["mark"] == ""
+    first = (await put(_copy("첫 창의 글."), seen="")).json()
+    assert first["saved"] and first["mark"] == (await client.get(url, headers=AUTH)).json()["mark"]
+    r = await put(_copy("둘째 창의 글."), seen="")
+    assert r.status_code == 409 and r.json()["code"] == "working_conflict"
+    assert await stored() == ["첫 창의 글."]
+    # 바뀐 것이 없는 창도, 지우는 창도 남의 사본을 없애지 않는다
+    same = {"sections": [{"section": "method", "texts": _texts(draft, "method")}]}
+    assert (await put(same, seen="")).json() == {"run_id": rid, "saved": False, "mark": ""}
+    r = await client.request("DELETE", url, params={"seen": "0" * 16}, headers=AUTH)
+    assert r.status_code == 409 and await stored() == ["첫 창의 글."]
+    # 제 사본은 이어 쓴다. 표식을 보고 고른 창은 바꿀 수 있다
+    second = (await put(_copy("첫 창이 더 쓴 글."), seen=first["mark"])).json()["mark"]
+    assert (await put(_copy("보고 바꾼 글."), seen=second)).status_code == 200
+    # 표식 없이 보내는 옛 화면은 종전대로
+    assert (await put(_copy("옛 화면의 글."))).status_code == 200
+
+
+async def test_saving_a_version_keeps_the_other_windows_working_copy(client):
+    rid, _ = await _drafted(client)
+    url, save = f"/v1/runs/{rid}/draft/working", f"/v1/runs/{rid}/versions"
+    version = (await client.get(f"/v1/runs/{rid}/draft", headers=AUTH)).json()["version"]
+    await client.put(url, json=_copy("남의 글.", base=version), params={"seen": ""}, headers=AUTH)
+    r = await client.post(
+        save, json=_copy("내가 저장한 글", "title", version), params={"seen": ""}, headers=AUTH
+    )
+    assert r.status_code == 200, r.text
+    kept = (await client.get(url, headers=AUTH)).json()
+    assert kept["working"]["sections"][0]["texts"] == ["남의 글."]
+    assert kept["working"]["base_version"] == version  # 옛 버전을 고친 글이라고 남는다
+    # 그 사본을 그대로 저장하려 하면 새 버전을 덮지 않고 거절한다
+    r = await client.post(save, json=_copy("남의 글.", base=version), headers=AUTH)
+    assert r.status_code == 409
+    # 내 사본이면 저장할 때 지운다
+    r = await client.post(
+        save, json=_copy("남의 글.", base=version + 1), params={"seen": kept["mark"]}, headers=AUTH
+    )
+    assert r.status_code == 200 and not await _has_working(client, rid)
+
+
+async def test_a_new_version_with_the_same_text_carries_the_working_copy_along(client):
+    """그림이 뒤늦게 붙은 새 버전 — 쓰던 글을 지우지 않고 그 위로 옮긴다. 표식은 그대로다."""
+    rid, _ = await _drafted(client)
+    manager = client.assistant.manager
+    url = f"/v1/runs/{rid}/draft/working"
+    state = await manager.status("local", rid)
+    mine = _copy("쓰던 글.", base=state.draft_version)
+    before = (await client.put(url, json=mine, params={"seen": ""}, headers=AUTH)).json()["mark"]
+    current = await manager.get_version("local", rid, state.draft_version)
+    new = current.model_copy(update={"version": current.version + 1})
+    manager._store_version("local", rid, state, new, state.status)
+    after = (await client.get(url, headers=AUTH)).json()
+    assert after["mark"] == before and after["working"]["base_version"] == new.version
+
+
+def test_working_copy_mark():
+    copy = {"sections": [{"section": "method", "texts": ["글."]}], "note": "", "base_version": 1}
+    assert working_copy.mark(None) == working_copy.mark({}) == ""
+    assert working_copy.mark(copy) == working_copy.mark(
+        {**copy, "base_version": 2, "saved_at": "x"}
+    )
+    assert working_copy.mark(copy) != working_copy.mark({**copy, "note": "메모"})
+    assert working_copy.may_replace(None, "모름") and working_copy.may_replace(copy, None)
+    assert working_copy.may_replace(copy, working_copy.mark(copy))
+    assert not working_copy.may_replace(copy, "")
 
 
 async def test_missing_outline_is_not_an_error(client):

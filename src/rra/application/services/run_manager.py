@@ -109,7 +109,7 @@ from rra.domain.models.run import (
     section_step,
 )
 from rra.domain.models.selection import choice_name
-from rra.domain.rules import draft_failures, emphasis, review_flow
+from rra.domain.rules import draft_failures, emphasis, review_flow, working_copy
 from rra.domain.rules import figure_job as figure_job_rules
 from rra.domain.rules import figures as figure_rules
 from rra.domain.rules import photos as photo_rules
@@ -239,6 +239,10 @@ class FinalizeRejected(ValueError):
 
 class VersionConflict(EditRejected):
     """저장 요청의 base_version 과 현재 버전이 다르다 (그 사이 다른 버전이 생김) — 409."""
+
+
+class WorkingConflict(Exception):
+    """저장된 임시 저장이 이 창이 아는 것과 다르다 — 다른 창의 글이라 덮거나 지우지 않는다."""
 
 
 class WorkingRejected(ValueError):
@@ -1563,19 +1567,30 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
         )
 
     async def save_working(
-        self, user: str, run_id: str, data: dict[str, Any], *, marks_changed: bool = False
+        self,
+        user: str,
+        run_id: str,
+        data: dict[str, Any],
+        *,
+        marks_changed: bool = False,
+        seen: str | None = None,
     ) -> bool:
         """④ 임시 저장(autosave) — 서버 작업 사본. 편집 가능한 상태에서만. 저장했으면 True.
 
         지금 버전과 같은 글이면(편집 칸을 열었다 닫음·고쳤다 되돌림) 사본을 두지 않고, 있던 사본도
         지운다 — "저장하지 않은 임시 편집" 으로 ⑤ 최종 검토·⑥ 마무리를 막지 않는다. 글은 같고 굵게만
-        바뀐 편집은 이 파일로는 가릴 수 없어 부르는 쪽(편집 화면)이 `marks_changed` 로 알린다."""
+        바뀐 편집은 이 파일로는 가릴 수 없어 부르는 쪽(편집 화면)이 `marks_changed` 로 알린다.
+        `seen` 과 다른 사본은 다른 창의 글이다 — 덮지 않고 `WorkingConflict` (ADR 0143)."""
         state = await self.status(user, run_id)
         if not review_flow.can_edit(state.status):
             raise WorkingRejected(review_flow.hint(state.status, "edit"))
+        mine = working_copy.may_replace(self.store.load_working(user, run_id), seen)
         if not marks_changed and self._working_is_noop(user, run_id, state, data):
-            self.store.clear_working(user, run_id)
+            if mine:
+                self.store.clear_working(user, run_id)
             return False
+        if not mine:
+            raise WorkingConflict(working_copy.CONFLICT)
         self.store.save_working(user, run_id, {**data, "saved_at": self._clock()})
         return True
 
@@ -1592,15 +1607,25 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
         await self.status(user, run_id)
         return self.store.load_working(user, run_id)
 
-    async def discard_working(self, user: str, run_id: str) -> None:
+    async def discard_working(self, user: str, run_id: str, *, seen: str | None = None) -> None:
         await self.status(user, run_id)
+        if not working_copy.may_replace(self.store.load_working(user, run_id), seen):
+            raise WorkingConflict(working_copy.CONFLICT)
         self.store.clear_working(user, run_id)
 
-    async def apply_edits(self, user: str, run_id: str, edits: EditRequest) -> DraftVersion:
+    def _clear_saved_working(self, user: str, run_id: str, seen: str | None) -> None:
+        """저장한 글의 임시 사본을 지운다 — 다른 창의 사본이면 둔다."""
+        if working_copy.may_replace(self.store.load_working(user, run_id), seen):
+            self.store.clear_working(user, run_id)
+
+    async def apply_edits(
+        self, user: str, run_id: str, edits: EditRequest, *, seen: str | None = None
+    ) -> DraftVersion:
         """④ 저장 — 편집을 반영한 새 버전 vN. 같은 내용이면 새 버전을 만들지 않는다.
 
         수정안 사용은 검증 통과분만, 직접 수정은 proposer_edit(근거 유지), 새 문장은 proposer_input.
-        lint 는 알림만. base_version 이 현재와 다르면 VersionConflict(409). 저장 뒤 임시 사본 삭제.
+        lint 는 알림만. base_version 이 현재와 다르면 VersionConflict(409). 저장 뒤 임시 사본 삭제
+        (`seen` 과 다른 사본은 다른 창의 글이라 둔다).
         최종 검토 이후의 저장은 stale_edits 를 올린다.
         """
         state = await self.status(user, run_id)
@@ -1626,7 +1651,7 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
             for a in current.annotations
         ]
         if same_content(current.sections, sections) and annotations == current.annotations:
-            self.store.clear_working(user, run_id)
+            self._clear_saved_working(user, run_id, seen)
             return current  # 같은 내용 — 새 버전 없음
         origin = (
             "final_review" if (used and latest is not None and latest.kind == "final") else "edit"
@@ -1643,7 +1668,7 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
             evidence_decisions=decisions_for_sections(sections, current.evidence_decisions),
             figures=list(current.figures),
         )
-        self._store_version(user, run_id, state, new_version, nxt)
+        self._store_version(user, run_id, state, new_version, nxt, edited=True, seen=seen)
         if latest is not None and used:
             self.store.save_review(
                 user,
@@ -1688,8 +1713,18 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
         return self.store.load_version(user, run_id, new_version.version) or new_version
 
     def _store_version(
-        self, user: str, run_id: str, state: RunState, version: DraftVersion, status: str
+        self,
+        user: str,
+        run_id: str,
+        state: RunState,
+        version: DraftVersion,
+        status: str,
+        *,
+        edited: bool = False,
+        seen: str | None = None,
     ) -> None:
+        """edited = 사람이 고친 글을 저장한 버전(임시 사본이 그 글이다). 아니면서 글이 그대로인
+        버전(그림·표시)은 쓰던 임시 사본을 지우지 않고 새 버전 위로 옮긴다."""
         previous = (
             self.store.load_version(user, run_id, state.draft_version)
             if state.draft_version
@@ -1726,7 +1761,14 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
                     base.sections, version.sections
                 ) + photo_rules.count_changed(base.photos, version.photos)
         state.status = status
-        self.store.clear_working(user, run_id)
+        if edited:
+            self._clear_saved_working(user, run_id, seen)
+        elif previous is not None and working_copy.same_texts(previous.sections, version.sections):
+            if working := self.store.load_working(user, run_id):
+                moved = {**working, "base_version": version.version}
+                self.store.save_working(user, run_id, moved)
+        else:
+            self.store.clear_working(user, run_id)
         self._touch_usage(
             user,
             run_id,
