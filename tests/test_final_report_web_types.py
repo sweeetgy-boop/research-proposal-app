@@ -16,5 +16,5 @@ def test_generated_types_match_the_server_models():
     head = (WEB / "src/features/finalReport/schema.d.ts").read_text("utf-8").split("\n", 1)[0]
     mark = re.search(r"명세 ([0-9a-f]{16})", head)
     assert mark and mark[1] == hashlib.sha256(made.encode()).hexdigest()[:16], (
-        "서버 모델이 바뀌었습니다. web 폴더에서 `npm run gen:final-report` 로 타입을 다시 만드십시오."
+        "서버 모델이 바뀌었습니다. web 폴더에서 `npm run gen:final-report` 를 돌려 주십시오."
     )

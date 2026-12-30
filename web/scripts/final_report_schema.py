@@ -1,7 +1,8 @@
 """연구보고서 화면의 타입 명세 — 서버 모델에서 그대로 뽑는다 (ADR 0140).
 
-기능이 꺼져 있어 `docs/openapi.json` 에 없고, 켜도 응답의 칸은 명세에 나오지 않는다(응답이 dict 다). 그래서
-요청 모델과 응답이 담는 도메인 모델을 바로 읽어 OpenAPI 꼴로 내보낸다. `npm run gen:final-report` 가 부른다.
+기능이 꺼져 있어 `docs/openapi.json` 에 없고, 켜도 응답의 칸은 명세에 나오지 않는다(응답이 dict 다).
+그래서 요청 모델과 응답이 담는 도메인 모델을 바로 읽어 OpenAPI 꼴로 내보낸다.
+`npm run gen:final-report` 가 부른다.
 """
 
 from __future__ import annotations
