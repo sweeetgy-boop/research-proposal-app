@@ -2,6 +2,10 @@
 
 모두 지어낸 글이다. `first` 는 그 묶음을 처음 쟀을 때의 값(그때의 규칙) — 규칙을 맞추기 전의 값이라
 보지 않은 글에서 얼마나 되는지는 이쪽이 말해 준다. 아래 표는 지금 값이고, 나빠지면 실패한다.
+
+**규칙만의 값이다.** 옳은 문장의 60~75%에 붙던 표시를 30% 아래로 줄이면서, 글자로 견줄 수 없는
+것(일부↔전체, 말의 방향, 원문에 없는 대상)은 견주는 AI(`report_compare`)에 넘겼다. 그래서 틀린
+문장을 놓치는 수가 규칙만으로는 늘었다 — AI 까지 더한 값은 실제 AI 로만 잴 수 있다.
 """
 
 from __future__ import annotations
@@ -20,13 +24,13 @@ FOLDER = Path(__file__).parents[1] / "fixtures" / "final_report"
 CFG = WritingSettings()
 # 묶음 → (살린 옳은 문장의 아래 끝, 표시가 붙은 옳은 문장의 위 끝, 알림 없이 남은 틀린 문장의 위 끝)
 NOW = {
-    "reviewer": (45, 29, 0),
-    "set1": (58, 32, 1),
-    "set2": (30, 18, 0),
-    "set3": (30, 23, 0),
-    "set4": (30, 21, 1),
-    "set5": (30, 22, 1),
-    "set6": (30, 22, 6),
+    "reviewer": (45, 11, 4),
+    "set1": (58, 16, 8),
+    "set2": (30, 7, 12),
+    "set3": (30, 10, 11),
+    "set4": (30, 8, 15),
+    "set5": (30, 7, 12),
+    "set6": (30, 10, 19),
 }
 
 
@@ -59,6 +63,12 @@ def test_conditions_for_switching_on():
     good, kept, _, bad, quiet = measure("reviewer")
     assert (good, bad) == (45, 49)
     assert kept / good >= 0.9 and quiet / bad < 0.1
+
+
+def test_marks_are_not_on_most_sentences():
+    """옳은 문장에 붙은 표시 30% 이하 — 거의 다 붙으면 아무도 보지 않는다."""
+    found = [measure(name) for name in NOW]
+    assert sum(m[2] for m in found) / sum(m[1] for m in found) <= 0.3
 
 
 def test_every_sample_file_is_measured():

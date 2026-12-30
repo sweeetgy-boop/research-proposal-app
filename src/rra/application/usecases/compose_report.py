@@ -1,7 +1,8 @@
 """연구보고서의 글 쓰기 (ADR 0137) — 장 하나, 요약문, 숫자를 고른 뒤 다시 쓸 문단.
 
 저장하지 않는다 — 결과를 돌려주면 `services/final_report_desk` 가 문서에 넣는다. AI 호출은 묶음마다
-한 번이고, 검사에 걸린 문단만 한 번 더 묻는다.
+한 번이고, 검사에 걸린 문단만 한 번 더 묻는다. 다 쓴 문장은 장마다 모아 원문과 한 번 견준다
+(`compare_report` — 표시만 더한다).
 """
 
 from __future__ import annotations
@@ -12,6 +13,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from rra.application.usecases.argon_first import ArgonFirst, reason_label
+from rra.application.usecases.compare_report import CompareReport
+from rra.application.usecases.report_calls import Budget, together
 from rra.domain.models.final_report import (
     Block,
     Chapter,
@@ -23,6 +26,7 @@ from rra.domain.models.final_report import (
 from rra.domain.models.final_report_settings import FinalReportSettings, PageSettings
 from rra.domain.models.final_report_work import Missing, NumberConflict, PlanChapter
 from rra.domain.models.source_doc import SourceDoc
+from rra.domain.rules import number_conflicts
 from rra.domain.rules import report_writing as rules
 from rra.domain.rules.llm_output import parse_object
 from rra.domain.rules.source_outline import Placed
@@ -38,30 +42,13 @@ SUMMARY_PARTS = (
 )
 
 
-class CallLimit(Exception):
-    """작업 하나의 AI 호출 상한에 닿았다."""
-
-
-@dataclass
-class Budget:
-    """작업 하나가 쓰는 AI 호출 — 넘으면 멈춘다."""
-
-    left: int
-    used: int = 0
-
-    def take(self) -> None:
-        if self.left <= 0:
-            raise CallLimit
-        self.left -= 1
-        self.used += 1
-
-
 @dataclass
 class Part:
     blocks: list[Block] = field(default_factory=list)
     missing: list[Missing] = field(default_factory=list)
     asked: int = 0
     failed: int = 0  # AI 의 답을 받지 못한 묶음
+    why: str = ""  # 답을 받지 못한 까닭 (화면 문구)
 
     @property
     def empty(self) -> bool:
@@ -70,25 +57,77 @@ class Part:
 
 
 @dataclass
+class _Draft:
+    """절 하나의 받은 글 — 아직 문서의 블록이 아니다."""
+
+    where: str
+    title: str
+    spot: Placed
+    found: list[rules.Passage]
+    over: list[rules.Passage]
+    asked: int
+    checked: list[rules.Checked] = field(default_factory=list)
+    missing: list[Missing] = field(default_factory=list)
+    failed: int = 0
+    why: str = ""
+
+
+@dataclass(frozen=True)
+class Again:
+    """문단 하나를 다시 쓴 것."""
+
+    paragraph: Paragraph | None = None  # 없으면 쓸 글이 없다
+    why: str = ""  # AI 의 답을 받지 못한 까닭 — 다시 해 볼 만하다
+    notes: tuple[Missing, ...] = ()
+
+
+@dataclass
 class ChapterResult:
     chapter: Chapter
     missing: list[Missing]
-    ok: bool
+    ok: bool  # 쓸 글이 하나라도 남았다
+    why: str = ""  # 묶음 하나라도 답을 받지 못했으면 그 까닭 — 다 쓴 장이 아니다
+    silent: bool = False  # 답을 하나도 받지 못했다
     empty: frozenset[str] = frozenset()  # 자료가 있는데 글이 남지 않은 절
 
 
 class ComposeReport:
-    def __init__(self, ask: ArgonFirst, system: str, cfg: FinalReportSettings):
-        self._ask, self._system, self._cfg = ask, system, cfg
+    def __init__(
+        self,
+        ask: ArgonFirst,
+        system: str,
+        cfg: FinalReportSettings,
+        compare: CompareReport | None = None,
+    ):
+        self._ask, self._system, self._cfg, self._compare = ask, system, cfg, compare
 
     # ── 장 ─────────────────────────────────────────────
     def steps(self, plan: PlanChapter, spots: Mapping[str, Placed], docs: Docs) -> int:
-        """이 장에서 AI 에게 물을 묶음의 수."""
+        """이 장의 진행 단계 — 쓸 묶음의 수와, 다 쓴 글을 견주는 한 단계."""
         objects = placeable(spots, docs, self._cfg.layout.page)
-        return sum(
+        writes = sum(
             len(rules.bundles(rules.passages(spots[s.id], docs, objects), self._cfg.writing)[0])
             for s in plan.sections
         )
+        return writes + (1 if writes and self._compare is not None else 0)
+
+    async def _compared(
+        self,
+        drafts: Sequence[_Draft],
+        where: str,
+        name: str,
+        budget: Budget,
+        gate: asyncio.Semaphore,
+    ) -> list[Missing]:
+        """받은 글을 원문과 견주어 표시를 더한다 — drafts 를 고친다."""
+        if self._compare is None:
+            return []
+        every = [c for d in drafts for c in d.checked]
+        done, missing = await self._compare(every, where, name, budget, gate)
+        left = iter(done)
+        for d in drafts:
+            d.checked = [next(left) for _ in d.checked]
+        return missing
 
     async def chapter(
         self,
@@ -101,27 +140,34 @@ class ComposeReport:
     ) -> ChapterResult:
         objects = placeable(spots, docs, self._cfg.layout.page)
         gate = asyncio.Semaphore(self._cfg.writing.concurrency)
-        parts = await _all(
-            self._section(
+        drafts = await together(
+            self._draft(
                 s.id, plan.title, s.title, spots[s.id], objects, docs, conflicts, budget, gate,
                 on_step, empty_ok=_has_children(plan, n),
             )
             for n, s in enumerate(plan.sections)
         )  # fmt: skip
+        notes = await self._compared(drafts, plan.id, plan.title, budget, gate)
+        if self._compare is not None and any(d.asked for d in drafts):
+            on_step()
+        parts = [self._finish(d, objects, docs) for d in drafts]
         asked = [p for p in parts if p.asked]
         ok = not asked or not all(p.empty for p in asked)
+        why = next((p.why for p in parts if p.failed), "")
         return ChapterResult(
             Chapter(
                 id=plan.id,
                 title=plan.title,
-                status="written" if ok else "failed",
+                status="written" if ok and not why else "failed",
                 sections=[
                     Section(id=s.id, title=s.title, level=s.level, blocks=p.blocks)
                     for s, p in zip(plan.sections, parts, strict=True)
                 ],
             ),
-            [m for p in parts for m in p.missing],
+            [*(m for p in parts for m in p.missing), *notes],
             ok,
+            why,
+            bool(asked) and all(p.failed == p.asked for p in asked),
             frozenset(s.id for s, p in zip(plan.sections, parts, strict=True) if p.empty),
         )
 
@@ -136,13 +182,17 @@ class ComposeReport:
         """실용화 추진제안서 — 글만 쓴다(표·그림은 본문에 있다)."""
         gate = asyncio.Semaphore(self._cfg.writing.concurrency)
         name = "실용화 추진제안서"
-        return await self._section(
-            "practical", name, name, Placed("practical", spot.units, ()),
-            placeable(spots, docs, self._cfg.layout.page), docs, conflicts, budget,
-            gate, lambda: None, empty_ok=True,
+        objects = placeable(spots, docs, self._cfg.layout.page)
+        draft = await self._draft(
+            "practical", name, name, Placed("practical", spot.units, ()), objects, docs,
+            conflicts, budget, gate, lambda: None, empty_ok=True,
         )  # fmt: skip
+        notes = await self._compared([draft], "practical", name, budget, gate)
+        part = self._finish(draft, objects, docs)
+        part.missing += notes
+        return part
 
-    async def _section(
+    async def _draft(
         self,
         sid: str,
         chapter: str,
@@ -156,11 +206,11 @@ class ComposeReport:
         on_step: Callable[[], None],
         *,
         empty_ok: bool,
-    ) -> Part:
+    ) -> _Draft:
         cfg = self._cfg.writing
-        found = rules.passages(spot, docs, objects)
+        found = rules.without_lost_numbers(rules.passages(spot, docs, objects), conflicts)
         bundles, over = rules.bundles(found, cfg)
-        out = Part(asked=len(bundles))
+        out = _Draft(sid, title, spot, found, over, asked=len(bundles))
         if not found and not empty_ok:
             out.missing.append(Missing(kind="text", reason=NO_MATERIAL, name=title, where=sid))
 
@@ -171,11 +221,11 @@ class ComposeReport:
             on_step()
             return answer
 
-        answers = await _all(one(b) for b in bundles)
-        checked: list[rules.Checked] = []
+        answers = await together(one(b) for b in bundles)
         for bundle, (made, why) in zip(bundles, answers, strict=True):
             if made is None:
                 out.failed += 1
+                out.why = why or ""
                 reason = f"AI 의 답을 받지 못했습니다 ({why}). 이 장을 다시 써 주십시오."
                 first = bundle.passages[0]
                 out.missing.append(
@@ -189,8 +239,15 @@ class ComposeReport:
                     )  # fmt: skip
                 )
                 continue
-            checked += made
-        page, here = self._cfg.layout.page, set(objects)
+            out.checked += made
+        return out
+
+    def _finish(self, draft: _Draft, objects: Sequence[str], docs: Docs) -> Part:
+        """받은 글 → 문서의 블록과, 들어가지 못한 것."""
+        cfg, page, here = self._cfg.writing, self._cfg.layout.page, set(objects)
+        sid, title, spot, checked = draft.where, draft.title, draft.spot, draft.checked
+        found, over = draft.found, draft.over
+        out = Part(missing=draft.missing, asked=draft.asked, failed=draft.failed, why=draft.why)
         placed = [
             block
             for key in spot.objects
@@ -241,6 +298,7 @@ class ComposeReport:
 
         budget.take()
         got = await self._ask.ask(prompt, system=self._system, check=check)
+        budget.more(got.calls - 1)
         return got.value, reason_label(got.reason)
 
     async def _write(
@@ -271,8 +329,9 @@ class ComposeReport:
     # ── 요약문 ───────────────────────────────────────────
     async def summary(
         self, report: FinalReport, budget: Budget
-    ) -> tuple[ReportSummary, list[Missing]]:
-        """제목·기간은 확인한 값, 나머지 셋은 다 쓴 본문만 근거로."""
+    ) -> tuple[ReportSummary, list[Missing], str]:
+        """(요약문, 빠진 것, 답을 받지 못한 까닭). 제목·기간은 확인한 값,
+        나머지 셋은 다 쓴 본문만 근거로."""
         cfg, chapters = self._cfg.writing, [c.id for c in report.chapters]
         ranges = {
             "purpose": chapters[:1],
@@ -293,6 +352,8 @@ class ComposeReport:
             for key in ("title", "period")
         }
         missing: list[Missing] = []
+        failed: list[str] = []
+        gate = asyncio.Semaphore(cfg.concurrency)
 
         async def one(key: str, label: str, guide: str) -> None:
             passages = rules.summary_passages(report, ranges[key], cfg.chunk_chars)
@@ -305,8 +366,12 @@ class ComposeReport:
             checked, why = await self._write(prompt, bundle, (), budget)
             if checked is None:
                 reason = f"AI 의 답을 받지 못했습니다 ({why})."
+                failed.append(why or "")
                 missing.append(Missing(kind="text", reason=reason, name=name, where=where))
                 return
+            if self._compare is not None:
+                checked, notes = await self._compare(checked, where, name, budget, gate)
+                missing.extend(notes)
             count = 1
             for c in checked:
                 made = rules.to_paragraphs(c, f"p-summary-{key}", count, cfg)
@@ -314,49 +379,48 @@ class ComposeReport:
                 found[key] += made
                 missing.extend(rules.dropped_lines(c, where))
 
-        await _all(one(*part) for part in SUMMARY_PARTS)
-        return ReportSummary(**found), missing
+        await together(one(*part) for part in SUMMARY_PARTS)
+        return ReportSummary(**found), missing, failed[0] if failed else ""
 
     # ── 숫자를 고른 뒤 ─────────────────────────────────────
     async def again(
         self,
         paragraph: Paragraph,
+        where: str,
         chapter: str,
         section: str,
         objects: Sequence[str],
         docs: Docs,
         conflicts: Sequence[NumberConflict],
-        items: Sequence[str],
+        ids: Sequence[str],
         budget: Budget,
-    ) -> Paragraph | None:
-        """그 문단만 다시 — 같은 자료 조각으로. 쓸 글을 받지 못하면 None."""
+    ) -> Again:
+        """그 문단만 다시 — 고른 값이 적힌 조각을 앞에 더하고, 고르지 않은 값이 적힌 조각은
+        뺀다(거기 딸린 집계 방법이나 견줌이 고른 값에 붙지 않게)."""
         cfg = self._cfg.writing
-        keys = [key_of(r.source, r.block) for r in paragraph.refs if r.source in docs]
-        bundle = rules.Bundle(tuple(rules.passages_of(keys, docs, objects)))
+        items = [c.item for i in ids for c in conflicts if c.id == i]
+        won, lost = number_conflicts.blocks_of(conflicts, ids)
+        blocks = [*won, *((r.source, r.block) for r in paragraph.refs)]
+        keys = [key_of(*b) for b in dict.fromkeys(blocks) if b[0] in docs and b not in lost]
+        found = rules.passages_of(keys, docs, objects)
+        bundle = rules.Bundle(tuple(rules.without_lost_numbers(found, conflicts)))
         if not bundle.passages:
-            return None
+            return Again()
         prompt = rules.write_prompt(chapter, section, bundle, conflicts, cfg, only=items)
-        checked, _ = await self._write(prompt, bundle, conflicts, budget)
-        for c in checked or ():
+        checked, why = await self._write(prompt, bundle, conflicts, budget)
+        if checked is None:
+            return Again(why=why or "")
+        notes: list[Missing] = []
+        if checked and self._compare is not None:
+            gate = asyncio.Semaphore(1)
+            checked, notes = await self._compare(checked, where, section, budget, gate)
+        for c in checked:
             if c.kept and (made := rules.fill(paragraph, c, cfg)) is not None:
-                return made
-        return None
+                return Again(made, notes=tuple(notes))
+        return Again()
 
 
 Docs = Mapping[str, SourceDoc]
-
-
-async def _all(jobs: Any) -> list[Any]:
-    """모두 끝날 때까지 — 하나가 멈추면(취소·호출 상한) 나머지도 멈춘다."""
-    try:
-        async with asyncio.TaskGroup() as group:
-            tasks = [group.create_task(j) for j in jobs]
-    except BaseExceptionGroup as group_error:
-        found: BaseException = group_error
-        while isinstance(found, BaseExceptionGroup):
-            found = found.exceptions[0]
-        raise found from None
-    return [t.result() for t in tasks]
 
 
 def placeable(spots: Mapping[str, Placed], docs: Docs, page: PageSettings) -> list[str]:

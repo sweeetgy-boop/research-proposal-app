@@ -154,7 +154,7 @@ class _Old:
                 "quote": was.quote and (same or "“" in new.text),
                 "origin": was.origin if same else "user",
                 # 숫자를 고르지 않고 직접 적었으면 확인할 것이 없다
-                "needs": [] if new.text.strip() else was.needs,
+                "needs": [] if new.text.strip() and not same else was.needs,
                 # 확인한 줄은 빼고 보낸다. 그 문장을 고쳤으면 견줄 것이 없다
                 "checks": [c for c in was.checks if c in new.checks and c.text in new.text],
             }

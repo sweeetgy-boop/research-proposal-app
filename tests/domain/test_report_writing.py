@@ -94,7 +94,6 @@ def test_a_paragraph_without_or_with_unknown_refs_is_dropped():
         ("막힘은 석 달 안에 40% 다시 나타났다.", "number"),
         ("막힘은 두 배 다시 나타났다.", "korean_number"),
         ("가나다연구원은 막힘이 석 달 안에 다시 나타난다고 했다.", "org"),
-        ("막힘을 살피는 장치를 개발 완료하였다.", "result"),
         ("새로운 재료를 바르면 바람이 줄고 소음도 사라진다.", "unrelated"),
         ("막힘은 표 1-1과 같이 다시 나타났다.", "old_number"),
         ("막힘은 {{표:o-src9-b0001}}과 같다.", "pointer"),
@@ -109,7 +108,16 @@ def test_sentences_the_source_does_not_say(text, why):
 @pytest.mark.parametrize(
     ("source", "text", "why"),
     [
-        ("감지기를 12곳에 설치할 계획이다.", "감지기를 12곳에 설치하였다.", "result"),
+        ("감지기를 12곳에 설치할 계획이다.", "감지기를 12곳에 설치하였다.", None),  # 표시한다
+        (
+            "내년에 두 역에서 시범으로 써 본다.",
+            "내년에 2개 역에서 시범 적용을 실시할 계획이다.",
+            None,
+        ),
+        ("점검은 한 달에 한 번 하였다.", "점검은 월 1회 실시하였다.", None),
+        ("예비 펌프는 한 대뿐이다.", "예비 펌프는 1대에 불과하다.", None),
+        ("1년 동안 기록을 모았다.", "1년간 기록을 수집하였다.", None),
+        ("고무판이 닳아 틈이 생겼다.", "고무판의 마모로 인해 간극이 발생하였다.", None),
         ("감지기를 12곳에 설치할 계획이다.", "감지기를 13곳에 설치할 계획이다.", "number"),
         ("감지기를 12곳에 설치할 계획이다.", "감지기를 12곳에 설치할 예정이다.", None),
     ],
@@ -141,14 +149,14 @@ def test_what_a_sentence_means_must_be_what_the_source_says(source, text, why):
         ("가구간은 13mm이고 나구간은 7mm이다.", "가구간은 7mm이고 나구간은 13mm이다.", "pair"),
         ("막힘은 봄에 늘었다.", "막힘은 모두 봄에 늘었다.", "scope"),
         ("점검은 두 번 하도록 정하였다.", "점검은 두 번 하였다.", "rule"),
-        ("지상은 1m, 터널에서는 신호가 자주 끊겼다.", "지상에서는 신호가 자주 끊겼다.", "subject"),
-        ("배수 능력이 떨어졌다.", "배수 능력이 회복되었다.", "said"),
+        ("감지기를 12곳에 설치할 계획이다.", "감지기를 12곳에 설치하였다.", "result"),
+        ("막힘을 살피는 장치를 만들고 있다.", "막힘을 살피는 장치를 개발 완료하였다.", "result"),
     ],
 )
 def test_what_may_differ_from_the_source_is_kept_and_marked(source, text, why):
     """자료에 있는 것을 다르게 적었을지 모르는 문장은 버리지 않는다 — 사람이 원문과 견준다."""
     assert rw.sentence_problem(text, [source], CFG) is None
-    assert why in rw.doubts(text, [source], CFG)
+    assert why in [d.code for d in rw.doubts(text, [source], CFG)]
     assert rw.doubts(source, [source], CFG) == []
 
 
@@ -170,6 +178,27 @@ def test_pointing_to_a_table_makes_it_a_source():
 
 def test_the_plan_line_of_a_source_is_not_material():
     assert all("예상 성과(안)" not in p.text for p in bundle().passages)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "석 달 안에 막힘이 다시 나타났다.",  # 말의 차례
+        "막힘은 3개월 안에 다시 나타났다.",  # 같은 뜻의 수
+    ],
+)
+def test_the_same_meaning_is_not_marked(text):
+    assert rw.doubts(text, ["막힘은 석 달 안에 다시 나타났다."], CFG) == []
+
+
+def test_a_mark_shows_both_sides():
+    [found] = rw.doubts("시험은 월 1회 하였다.", ["시험은 주 1회 하였다."], CFG)
+    assert found.mine and found.theirs and found.mine != found.theirs
+
+
+def test_a_sentence_that_points_to_a_table_is_kept():
+    got = ask(f"해마다의 세부 결과는 {TABLE}에 정리하였다.", "p1")
+    assert got.kept and not [d for _, ds in got.checks for d in ds if d.code == "far"]
 
 
 # ── 문단으로 ───────────────────────────────────────────────

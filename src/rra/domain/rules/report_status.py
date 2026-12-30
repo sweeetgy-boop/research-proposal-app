@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Collection, Sequence
 
-from rra.domain.models.final_report import FinalReport, Paragraph
+from rra.domain.models.final_report import CheckNote, FinalReport, Paragraph
 from rra.domain.models.final_report_work import (
     Missing,
     NumberConflict,
@@ -13,13 +14,14 @@ from rra.domain.models.final_report_work import (
     Saved,
     SavedBy,
 )
-from rra.domain.rules import number_conflicts, report_layout
+from rra.domain.rules import number_conflicts, report_edit, report_layout
 from rra.domain.rules.report_notices import RenderNotice
 
 NUMBER_GONE = (
     "자료마다 다르던 숫자가 이제 다르지 않습니다. 고른 숫자로 다시 쓰기를 누르면 비워 둔 문단을 "
     "채웁니다."
 )
+_SENTENCE = re.compile(r"(?<=[^\d\s][.!?])\s+")
 DROPPED = "뺀 자료를 근거로 쓴 곳이 {n}곳 있습니다. 다시 쓰거나 그 자료를 다시 올려 주십시오."
 SAVED_BY: dict[SavedBy, str] = {
     "edit": "직접 저장",
@@ -43,8 +45,43 @@ HIDDEN = (
 DISPLACED = "직접 쓴 글이 본문에서 빠졌습니다. 글은 지우지 않고 따로 남겨 두었습니다."
 
 
+HAND = "hand"  # `Paragraph.needs` — 고른 숫자로도 채우지 못했다. 다시 부르지 않고 사람에게 맡긴다
+BY_HAND = "고른 숫자로 다시 쓰지 못했습니다. 이 문장을 직접 고쳐 주십시오."
+
+
 def _ids(p: Paragraph) -> list[str]:
-    return [n.removeprefix("number:") for n in p.needs]
+    return [n.removeprefix("number:") for n in p.needs if n != HAND]
+
+
+def left_to_hand(
+    p: Paragraph, ids: Sequence[str], conflicts: Sequence[NumberConflict]
+) -> Paragraph:
+    """다시 쓰지 못한 문단 — 직접 고칠 자리로 바꾼다. 글이 있으면 고르지 않은 숫자를 쓴 문장에
+    표시한다."""
+    needs = [*(f"number:{i}" for i in ids), HAND]
+    blocks = [(r.source, r.block) for r in p.refs]
+    marked = {n.text for n in p.checks}
+    checks = [
+        CheckNote(text=s, reason=BY_HAND)
+        for s in _SENTENCE.split(p.text)
+        if s not in marked and number_conflicts.involved(s, blocks, conflicts)[1]
+    ]
+    return p.model_copy(update={"needs": needs, "checks": [*p.checks, *checks]})
+
+
+def ask_again(report: FinalReport, number: str) -> FinalReport:
+    """숫자를 새로 고르면 직접 고치게 두었던 문단도 다시 쓸 대상이 된다."""
+    new = {
+        p.id: p.model_copy(
+            update={
+                "needs": [] if p.text.strip() else [n for n in p.needs if n != HAND],
+                "checks": [n for n in p.checks if n.reason != BY_HAND],
+            }
+        )
+        for _, p in report_layout.paragraphs(report)
+        if HAND in p.needs and number in _ids(p)
+    }
+    return report_edit.replace_paragraphs(report, new) if new else report
 
 
 def number_targets(
@@ -56,6 +93,8 @@ def number_targets(
     known = {c.id for c in conflicts}
     out = []
     for where, p in report_layout.paragraphs(report):
+        if HAND in p.needs:
+            continue
         if not p.text.strip():
             left = [i for i in _ids(p) if i in known]
             if p.needs and set(left) <= chosen:
@@ -72,7 +111,7 @@ def applied_numbers(report: FinalReport, conflicts: Sequence[NumberConflict]) ->
     """골랐고, 그 숫자를 기다리거나 다른 쪽 숫자를 쓴 문단이 남지 않은 항목."""
     waiting = {i for _, _, ids in number_targets(report, conflicts) for i in ids}
     for _, p in report_layout.paragraphs(report):
-        if not p.text.strip():
+        if not p.text.strip() and HAND not in p.needs:
             waiting.update(_ids(p))
     return {c.id for c in conflicts if c.chosen is not None} - waiting
 

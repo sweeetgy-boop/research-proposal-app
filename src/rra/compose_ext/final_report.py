@@ -3,11 +3,14 @@
 - 올린 파일은 `_sources.source_reader`(격리 자식, ADR 0135)로 읽는다. 읽기가 꺼져 있으면 이 기능도
   꺼진다.
 - 원본·조각·그림·작업 기록은 그 문서의 폴더(`adapters/final_report/source_store`).
-- AI 는 `parts.ask("final_report")` — 지시문 `final_report_outline.md`·`final_report_write.md`.
+- AI 는 `parts.ask("final_report")` — 지시문 `final_report_outline.md`·`final_report_write.md`,
+  쓴 문장을 원문과 견주는 AI 는 `parts.ask("final_report_compare")`·`final_report_compare.md`.
 - 한글 파일은 `adapters/rendering/final_report_hwpx`(ADR 0138) — 가짜 모드에서도 진짜로 만든다.
 """
 
 from __future__ import annotations
+
+from dataclasses import replace
 
 
 def build(parts):
@@ -24,6 +27,7 @@ def build(parts):
     from rra.adapters.final_report.source_store import FileSourceStore
     from rra.adapters.rendering.final_report_hwpx import FinalReportHwpxRenderer
     from rra.application.services.final_report_desk import FinalReportDesk
+    from rra.application.usecases.compare_report import CompareReport
     from rra.application.usecases.compose_report import ComposeReport
     from rra.application.usecases.plan_report import PlanReport
 
@@ -33,13 +37,18 @@ def build(parts):
 
         fake_llm = FakeReportLLM()
     ask = parts.ask("final_report", fake_llm=fake_llm)
+    compare = None
+    if cfg.compare.enabled:
+        # 로컬 모델은 대신하지 않는다 — 틀린 표시가 옳은 문장에 쏟아진다. 실패하면 규칙만으로 마친다
+        judge = replace(parts.ask("final_report_compare", fake_llm=fake_llm), local=None)
+        compare = CompareReport(judge, parts.prompts.named("final_report_compare"), cfg.compare)
     return FinalReportDesk(
         settings=cfg,
         projects=parts.projects,
         store=FileSourceStore(parts.store.item_dir),
         read=read,
         plan=PlanReport(ask, parts.prompts.named("final_report_outline"), cfg.outline),
-        compose=ComposeReport(ask, parts.prompts.named("final_report_write"), cfg),
+        compose=ComposeReport(ask, parts.prompts.named("final_report_write"), cfg, compare),
         renderer=FinalReportHwpxRenderer(),
         runner=parts.tasks,
         clock=parts.clock,

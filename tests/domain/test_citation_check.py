@@ -46,5 +46,8 @@ def test_the_check_names_unsourced_and_copied_paragraphs_only():
 
 
 def test_confirmed_values_need_no_source():
-    r = FinalReport.model_validate({"summary": {"title": [{"id": "p1", "text": "제목"}]}})
+    said = {"summary": {"title": [{"id": "p1", "text": "제목"}]}}
+    r = FinalReport.model_validate({**said, "front": {"title": "제목"}})
     assert cc.report_check(r, {}, 25).unsourced == ()
+    r = FinalReport.model_validate({**said, "front": {"title": "다른 제목"}})
+    assert [u.paragraph for u in cc.report_check(r, {}, 25).unsourced] == ["p1"]

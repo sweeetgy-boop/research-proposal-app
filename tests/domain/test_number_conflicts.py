@@ -172,3 +172,58 @@ def test_a_number_keeps_its_id_when_sources_come_and_go():
     assert len(many) == 2 and len({c.id for c in many}) == 2
     assert [c.id for c in many if c.item == one.item] == [one.id]
     assert many[0].id != one.id  # 차례가 바뀌어도 같다
+
+
+# ── 항목을 말하는 여러 꼴 ─────────────────────────────────────
+@pytest.mark.parametrize(
+    ("a", "b", "values"),
+    [
+        (
+            "진동 기준은 4.5mm/s이다.",
+            "진동 관리 기준을 5.0mm/s로 정하였다.",
+            ["4.5mm/s", "5.0mm/s"],
+        ),
+        ("필터는 6주마다 교체한다.", "필터의 교체 주기는 8주이다.", ["6주", "8주"]),
+        ("손잡이 높이 90cm를 권한다.", "손잡이 높이를 110cm로 정하였다.", ["90cm", "110cm"]),
+        ("손잡이 높이는 90cm이다.", "손잡이는 바닥에서 높이 110cm에 단다.", ["90cm", "110cm"]),
+    ],
+)
+def test_values_set_or_measured(a, b, values):
+    [c] = find(said(a), said(b))
+    assert [s.value for s in c.sides] == values
+
+
+@pytest.mark.parametrize(
+    ("a", "b"),
+    [
+        ("시험 온도는 20도이다.", "보관 온도는 25도이다."),
+        ("동쪽 문 높이는 200cm이고 서쪽 문 높이는 210cm이다.", "문 높이는 205cm이다."),
+    ],
+)
+def test_two_things_with_a_common_word_are_not_one(a, b):
+    assert find(said(a), said(b)) == []
+
+
+def test_every_source_is_shown():
+    nine, eleven = (said(f"고장 건수는 {n}건이다.") for n in (9, 11))
+    [c] = nc.find({"src1": nine, "src2": eleven, "src3": eleven})
+    assert [(s.value, [r.source for r in s.refs]) for s in c.sides] == [
+        ("9건", ["src1"]),
+        ("11건", ["src2", "src3"]),
+    ]
+
+
+def test_the_side_not_chosen_leaves_with_what_was_said_of_it():
+    a = said("셋째 해의 막힘 건수는 52건이다. 막힘은 비 온 뒤에 늘었다.")
+    b = said("셋째 해의 막힘 건수는 56건이다. 현장에서 센 것이다.")
+    [c] = find(a, b)
+    chosen = [c.model_copy(update={"chosen": "56건"})]
+    [mine], [other] = ([(r.source, r.block) for r in s.refs] for s in c.sides)
+    assert nc.blocks_of(chosen, [c.id]) == ([other], {mine})
+    left = nc.without_lost(
+        "셋째 해의 막힘 건수는 52건이다. 막힘은 비 온 뒤에 늘었다.", mine, chosen
+    )
+    assert left == "막힘은 비 온 뒤에 늘었다."
+    whole = "셋째 해의 막힘 건수는 56건이다. 현장에서 센 것이다."
+    assert nc.without_lost(whole, other, chosen) == whole
+    assert nc.without_lost(whole, other, [c]) == whole  # 고르기 전에는 빼지 않는다

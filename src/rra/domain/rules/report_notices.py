@@ -19,7 +19,11 @@ from rra.domain.rules.report_layout import (
 )
 
 _MESSAGES: dict[str, str] = {
-    "needs_check": "숫자를 고르지 않아 비워 둔 문단이 {n}곳 있습니다. 고르면 채워집니다.",
+    "needs_check": "자료마다 다른 숫자 때문에 비워 둔 문단이 {n}곳 있습니다. "
+    "숫자를 고른 뒤 고른 숫자로 다시 쓰기를 누르면 채웁니다.",
+    "needs_hand": "고른 숫자로 다시 쓰지 못한 문단이 {n}곳 있습니다. 직접 적어 주십시오.",
+    "checks_left": "원문과 견주어 볼 표시가 {n}곳 남아 있습니다.",
+    "untitled": "자료에 제목이 없어 제목을 비워 둔 표·그림이 {n}개 있습니다. 직접 적어 주십시오.",
     "chapter_failed": "다 쓰지 못한 장이 {n}개 있습니다. 지금까지 쓴 것만 넣었습니다: {names}",
     "chapter_empty": "내용이 없는 장·부록이 {n}개 있습니다. 제목만 넣었습니다: {names}",
     "broken_pointer": "본문에서 가리킨 표·그림이 없어진 자리가 {n}곳 있습니다. "
@@ -116,6 +120,10 @@ def citation(refs: Sequence[Ref], numbers: Mapping[str, int]) -> Citation:
     return Citation(f"[{'; '.join(parts)}]" if parts else "", len(missing))
 
 
+def _empty(p: Paragraph) -> bool:
+    return bool(p.needs) and not p.text.strip()
+
+
 def content_notices(
     report: FinalReport, layout: ReportLayout, numbered: Numbered
 ) -> list[RenderNotice]:
@@ -138,7 +146,15 @@ def content_notices(
     people += [(p.name, p.part + p.note) for p in front.participation]
     lost = unknown_bibliographic(report, layout)
     found = [
-        notice("needs_check", sum(bool(p.needs) and not p.text.strip() for p in texts)),
+        notice("needs_check", sum(_empty(p) and "hand" not in p.needs for p in texts)),
+        notice("needs_hand", sum("hand" in p.needs for p in texts)),
+        notice("checks_left", sum(len(p.checks) for p in texts)),
+        notice(
+            "untitled",
+            sum(
+                not b.title.strip() for b in reading_blocks(report) if not isinstance(b, Paragraph)
+            ),
+        ),
         notice("chapter_failed", len(failed), [name(c.id) for c in failed]),
         notice("chapter_empty", len(empty), empty),
         notice("broken_pointer", len(numbered.broken)),

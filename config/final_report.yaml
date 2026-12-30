@@ -29,15 +29,24 @@ writing:
   chunk_chars: 7000          # AI 에 한 번에 보내는 자료 글(글자)
   max_calls_per_section: 12  # 넘으면 거기까지 쓰고 "자료가 길어 뒤를 쓰지 못했습니다" 로 알린다
   max_calls: 400
+  stop_after_silent: 2       # AI 가 이만큼 잇달아 답하지 않으면 남은 것을 기다리지 않고 멈춘다(장·문단)
   concurrency: 3
   max_paragraphs: 12
   max_paragraph_chars: 1500
-  drop_shared_words: 0.3     # 문장의 낱말 가운데 근거 글에 있는 것이 이보다 적으면 버린다
-  min_shared_words: 0.5      # 이보다 적으면 남기되 "원문과 견주어 보십시오" 로 표시한다
+  drop_shared_words: 0.15    # 문장의 낱말 가운데 근거 글에 있는 것이 이보다 적으면 버린다
+  mark_shared_words: 0.3     # 이보다 적으면 남기되 "원문과 견주어 보십시오" 로 표시한다
   max_jobs: 2                # 동시에 쓰는 보고서 수. 나머지는 차례를 기다린다
   quote_chars: 25            # 원문과 빈칸 없이 이만큼 이어서 같으면 앱이 “ ” 로 묶고 인용으로 표시한다
   quote_open: "“"
   quote_close: "”"
+
+# 쓴 문장을 원문과 한 번 더 견주는 AI (llm.yaml stages.final_report_compare). "원문과 견주어 보십시오" 표시를
+# 더하기만 한다. 끄거나 실패하면 규칙의 표시만 남는다
+compare:
+  enabled: true
+  batch_chars: 9000          # 한 번에 보내는 원문과 문장(글자)
+  batch_sentences: 40
+  max_calls_per_chapter: 6   # 넘으면 남은 문장은 규칙만으로 본다
 
 numbers:
   enabled: true

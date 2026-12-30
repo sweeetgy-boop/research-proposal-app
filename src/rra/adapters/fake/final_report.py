@@ -30,9 +30,20 @@ class FakeReportLLM:
         await asyncio.sleep(self.delay)
         if FAIL_MARK in prompt:
             return "응답을 만들지 못했습니다"
+        if "[견줄 문장]" in prompt:
+            return json.dumps({"found": self._differences(prompt)}, ensure_ascii=False)
         if "[자료 목록]" in prompt:
             return json.dumps(self._outline(prompt), ensure_ascii=False)
         return json.dumps({"paragraphs": self._paragraphs(prompt)}, ensure_ascii=False)
+
+    @staticmethod
+    def _differences(prompt: str) -> list[dict]:
+        """원문에 "견주기 시험" 이 있으면 그것을 근거로 쓴 첫 문장이 다르다고 답한다."""
+        found = re.search(r'<e id="(e\d+)">[^<]*견주기 시험', prompt)
+        if found is None:
+            return []
+        said = re.search(rf'<s id="(s\d+)" refs="[^"]*\b{found[1]}\b', prompt)
+        return [{"s": said[1], "kind": "new", "quote": "견주기 시험"}] if said else []
 
     @staticmethod
     def _outline(prompt: str) -> dict:

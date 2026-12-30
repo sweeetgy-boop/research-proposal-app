@@ -26,6 +26,7 @@ from rra.application.services.final_report_desk import (
 from rra.application.services.project_manager import DocConflict, ProjectManager
 from rra.application.services.run_titles import StoredRuns
 from rra.application.usecases.argon_first import ArgonFirst
+from rra.application.usecases.compare_report import CompareReport
 from rra.application.usecases.compose_report import ComposeReport
 from rra.application.usecases.plan_report import PlanReport
 from rra.composition import load_settings, projects_config
@@ -83,7 +84,8 @@ class Reader:
 
 
 class Env:
-    def __init__(self, tmp_path, **writing):
+    def __init__(self, tmp_path, compare: bool = False, **writing):
+        self.compare = compare
         self.root = tmp_path / "runs"
         self.cfg = CFG.model_copy(update={"writing": CFG.writing.model_copy(update=writing)})
         self.llm = FakeReportLLM()
@@ -107,13 +109,14 @@ class Env:
         )
         self.runner = AsyncioTaskRunner()
         ask = ArgonFirst(None, self.llm)
+        compare = CompareReport(ask, "", self.cfg.compare) if self.compare else None
         self.desk = FinalReportDesk(
             settings=self.cfg,
             projects=self.projects,
             store=FileSourceStore(store.item_dir),
             read=Reader(self.docs),
             plan=PlanReport(ask, "", self.cfg.outline),
-            compose=ComposeReport(ask, "", self.cfg),
+            compose=ComposeReport(ask, "", self.cfg, compare),
             renderer=FakeFinalReportRenderer(),
             runner=self.runner,
             clock=lambda: "2026-12-30T00:00:00+00:00",
@@ -965,3 +968,147 @@ async def test_going_back_to_a_dropped_source_says_so(env):
     assert any("뺀 자료" in n.message for n in (await env.desk.render(ME, did)).notices)
     env.desk.write(ME, did, ["c4"])  # 없는 자료를 찾다가 넘어지지 않는다
     assert (await env.done(did)).status == "done"
+
+
+# ── AI 가 답하지 않을 때 ─────────────────────────────────────
+def silence(env) -> None:
+    async def none(*_a, **_k):
+        env.llm.calls += 1
+        return "아니요"
+
+    env.llm.complete = none
+
+
+async def test_no_answer_at_all_is_a_failure_and_goes_on_later(env):
+    did = await env.ready()
+    answer = env.llm.complete
+    silence(env)
+    env.desk.write(ME, did)
+    job = await env.done(did)
+    assert job.status == "failed" and "이어서" in job.message
+    assert job.done == ["c1"]  # 서론은 자료가 없다
+    report = env.report(did)
+    assert not report.references and not any(b.text for b in report.summary.content)
+    env.llm.complete = answer
+    env.desk.write(ME, did)
+    job = await env.done(did)
+    assert job.status == "done" and {c.status for c in env.report(did).chapters} == {"written"}
+
+
+async def test_silence_is_not_waited_out(env):
+    """두 장이 잇달아 답이 없으면 남은 장을 부르지 않는다."""
+    did = await env.ready()
+    silence(env)
+    env.desk.write(ME, did)
+    job = await env.done(did)
+    assert len(job.failed) == env.cfg.writing.stop_after_silent < len(job.chapters)
+
+
+async def test_a_chapter_chosen_again_but_not_written_is_taken_up(env):
+    did = await env.ready()
+    env.desk.write(ME, did)
+    await env.done(did)
+    answer = env.llm.complete
+    silence(env)
+    env.desk.write(ME, did, ["c2"])
+    assert (await env.done(did)).status == "failed"
+    env.llm.complete = answer
+    assert env.desk.write(ME, did).chapters == ["c2"]
+    assert (await env.done(did)).done == ["c2"]
+
+
+async def test_one_failed_chapter_ends_as_not_finished(env):
+    env.docs[b"c"] = doc("1. 가", f"{FAIL_MARK} 글이다.", "2. 나", "둘째 장의 글이 여기에 있다.")
+    did = await env.ready(b"c")
+    env.desk.write(ME, did)
+    job = await env.done(did)
+    assert job.status == "failed" and "이어서" in job.message and job.done
+    assert not any(
+        b.text for b in env.report(did).summary.content
+    )  # 덜 쓴 본문으로 요약하지 않는다
+
+
+# ── 숫자를 고른 뒤 ───────────────────────────────────────────
+async def picked(env) -> str:
+    did = await env.ready()
+    env.desk.write(ME, did)
+    await env.done(did)
+    env.desk.choose_number(ME, did, env.number(did), base_version=env.version(did), value="56건")
+    return did
+
+
+async def test_rewriting_for_a_number_sends_only_the_chosen_side(env):
+    did = await picked(env)
+    asked = []
+    answer = env.llm.complete
+
+    async def listen(prompt, **kw):
+        asked.append(prompt)
+        return await answer(prompt, **kw)
+
+    env.llm.complete = listen
+    env.desk.rewrite_numbers(ME, did)
+    assert (await env.done(did)).status == "done"
+    assert asked and all("56건" in p and "52건" not in p for p in asked)
+    [c] = env.work(did).number_conflicts
+    assert report_status.applied_numbers(env.report(did), [c]) == {c.id}
+
+
+async def test_what_cannot_be_filled_is_left_to_the_user_once(env):
+    did = await picked(env)
+
+    async def other(*_a, **_k):
+        return json.dumps({"paragraphs": [{"text": "점검은 987회 하였다.", "refs": ["p1"]}]})
+
+    env.llm.complete = other
+    env.desk.rewrite_numbers(ME, did)
+    job = await env.done(did)
+    assert job.status == "done" and "직접" in job.message
+    report, conflicts = env.report(did), env.work(did).number_conflicts
+    assert not report_status.number_targets(report, conflicts)
+    assert report_status.applied_numbers(report, conflicts) == {conflicts[0].id}
+    with pytest.raises(ReportRejected):
+        env.desk.rewrite_numbers(ME, did)
+    # 다른 쪽을 고르면 다시 쓸 수 있다
+    env.desk.choose_number(ME, did, conflicts[0].id, base_version=env.version(did), value="52건")
+    assert report_status.number_targets(env.report(did), env.work(did).number_conflicts)
+
+
+async def test_no_answer_does_not_leave_a_number_to_the_user(env):
+    did = await picked(env)
+    before = env.report(did)
+    silence(env)
+    env.desk.rewrite_numbers(ME, did)
+    job = await env.done(did)
+    assert job.status == "failed" and env.report(did) == before
+    assert report_status.number_targets(before, env.work(did).number_conflicts)
+
+
+# ── 견주는 AI ──────────────────────────────────────────────
+async def test_compare_marks_and_counts(tmp_path):
+    env = Env(tmp_path, compare=True)
+    env.docs[b"c"] = doc("1. 가", "견주기 시험 글이다. 막힘은 봄에 늘었다. 여름에 줄었다.")
+    did = await env.ready(b"c")
+    env.desk.write(ME, did)
+    job = await env.done(did)
+    assert job.status == "done" and job.calls == env.llm.calls - 1  # 하나는 목차
+
+
+async def test_no_compare_answer_keeps_the_text_and_says_so(tmp_path):
+    env = Env(tmp_path, compare=True)
+    env.docs[b"c"] = doc("1. 가", "막힘은 봄에 크게 늘었고 여름에는 줄었다.")
+    did = await env.ready(b"c")
+    answer = env.llm.complete
+
+    async def half(prompt, **kw):
+        if "[견줄 문장]" in prompt:
+            return "아니요"
+        if "[자료 목록]" in prompt:
+            return await answer(prompt, **kw)
+        return json.dumps({"paragraphs": [{"text": "봄에는 막힘이 크게 늘었다.", "refs": ["p1"]}]})
+
+    env.llm.complete = half
+    env.desk.write(ME, did)
+    job = await env.done(did)
+    assert job.status == "done" and "봄에는 막힘이 크게 늘었다." in texts(env.report(did))
+    assert any("견주기" in m.reason for m in env.work(did).missing)

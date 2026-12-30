@@ -28,9 +28,10 @@ from rra.application.ports.clock import NewToken, Stamp
 from rra.application.ports.final_report_renderer import FinalReportRendererPort, RenderedReport
 from rra.application.ports.source_store import SourceStoreError, SourceStorePort
 from rra.application.services.project_manager import DocConflict, DocLocked, ProjectManager
-from rra.application.usecases.compose_report import Budget, CallLimit, ComposeReport, placeable
+from rra.application.usecases.compose_report import ComposeReport, placeable
 from rra.application.usecases.plan_report import PlanReport
 from rra.application.usecases.read_sources import ReadSources
+from rra.application.usecases.report_calls import Budget, CallLimit
 from rra.domain.models.final_report import (
     Appendix,
     Chapter,
@@ -83,6 +84,13 @@ KEPT_BY_HAND = "직접 고친 장은 그대로 두었습니다. 다시 쓰려면
 KEPT_OLD = "쓸 수 있는 글을 받지 못해 전의 글을 그대로 두었습니다."
 NO_OUTLINE = "목차를 먼저 확정해 주십시오."
 NO_SOURCES = "자료를 먼저 올려 주십시오."
+NO_ANSWER = "AI 의 답을 받지 못해 멈췄습니다: {why}. 이어서 쓰면 남은 장부터 씁니다."
+NO_TEXT = "자료로 확인되는 글이 남지 않음"
+NOT_ALL = "{n}곳을 다 쓰지 못했습니다: {why}. 이어서 쓰면 그곳부터 다시 씁니다."
+NO_NUMBERS = (
+    "문단 {n}곳은 AI 의 답을 받지 못해 다시 쓰지 못했습니다: {why}. 고른 숫자로 다시 쓰기를 한 번 "
+    "더 눌러 주십시오."
+)
 LIMIT_REACHED = "한 번에 쓸 수 있는 양을 넘어 멈췄습니다. 이어서 쓰면 남은 장부터 씁니다."
 INTERRUPTED = "앱이 다시 켜져 중단됐습니다. 이어서 쓰면 남은 장부터 씁니다."
 UNREADABLE = "보고서 내용을 읽지 못했습니다. 관리자에게 알려 주십시오."
@@ -95,6 +103,17 @@ class ReportRejected(ValueError):
 
 class ReportBusy(ReportRejected):
     """쓰는 중이라 지금은 할 수 없다."""
+
+
+def _unfinished(job: ReportJob | None) -> list[str]:
+    """지난번에 쓰려다 끝내지 못한 장."""
+    if job is None or job.kind != "write" or job.status not in ("failed", "stopped", "interrupted"):
+        return []
+    return [c for c in job.chapters if c not in (*job.done, *job.skipped)]
+
+
+class _Unfinished(Exception):
+    """다 쓰지 못하고 끝났다 — 글은 화면에 그대로 보인다."""
 
 
 class ReadBusy(ReportRejected):
@@ -567,7 +586,8 @@ class FinalReportDesk:
             for c in now.work.number_conflicts
         ]
         work = now.work.model_copy(update={"number_conflicts": conflicts})
-        return self._save(owner, now, now.report, work, base_version, "number")
+        report = report_status.ask_again(now.report, number)
+        return self._save(owner, now, report, work, base_version, "number")
 
     def accept_found(
         self, owner: str, doc_id: str, *, base_version: int, ids: Sequence[str]
@@ -598,6 +618,15 @@ class FinalReportDesk:
             # 목차가 바뀌어 다시 쓸 장이라도 사람이 고친 글이 있으면 고르지 않는 한 덮지 않는다
             mine = [c.id for c in left if report_edit.edited(c)]
             todo = [c.id for c in left if not report_edit.edited(c)]
+            # 골라 다시 쓰다 끝내지 못한 장 — 있던 글을 두었으므로 "다 쓴 장"으로 보인다
+            again = [
+                every[c]
+                for c in _unfinished(self.progress(owner, doc_id))
+                if c in every and every[c].status == "written"
+            ]
+            mine += [c.id for c in again if report_edit.edited(c)]
+            todo += [c.id for c in again if not report_edit.edited(c)]
+            todo = [c for c in every if c in todo]
         else:
             if any(c not in every for c in chapters):
                 raise ReportRejected("목차에 없는 장입니다. 새로 불러와 주십시오.")
@@ -670,6 +699,8 @@ class FinalReportDesk:
             run.end("done")
         except CallLimit:
             run.end("stopped", LIMIT_REACHED)
+        except _Unfinished as exc:
+            run.end("failed", str(exc))
         except asyncio.CancelledError:
             stopped = run.stopping()
             run.end(
@@ -705,6 +736,8 @@ class FinalReportDesk:
         self._apply(owner, doc_id, lambda o: _set_missing(
             o, report_writing.lost_objects(docs, spots.values()), lost=True
         ), "write", run.job.id)  # fmt: skip
+        lost: list[str] = []  # 다 쓰지 못한 장마다 까닭 하나
+        silent = 0  # 답을 하나도 받지 못한 장이 이어진 수
         plans, homes = {c.id: c for c in outline.chapters}, _homes(spots)
         for cid in run.job.chapters:
             if run.stopping():
@@ -756,11 +789,19 @@ class FinalReportDesk:
             self._apply(owner, doc_id, change, "write", run.job.id)
             if kept:
                 run.note(skipped=[*run.job.skipped, cid])
-            elif result.ok:
+            elif result.ok and not result.why:
                 run.note(done=[*run.job.done, cid])
             else:
                 run.note(failed=[*run.job.failed, cid])
-        await self._around(run, docs, spots, units, outline)
+                lost.append(result.why or NO_TEXT)
+            silent = silent + 1 if result.silent else 0
+            if silent >= self.settings.writing.stop_after_silent:
+                # 다음 장도 답이 없을 것이다 — 기다리게 하지 않는다
+                raise _Unfinished(NO_ANSWER.format(why=result.why))
+        if why := await self._around(run, docs, spots, units, outline):
+            lost.append(why)
+        if lost:
+            raise _Unfinished(NOT_ALL.format(n=len(lost), why=lost[0]))
 
     async def _around(
         self,
@@ -769,11 +810,12 @@ class FinalReportDesk:
         spots: Mapping[str, source_outline.Placed],
         units: Sequence[SourceUnit],
         outline: ReportPlan,
-    ) -> None:
-        """본문이 모두 끝난 뒤 — 부록·참고문헌·실용화 추진제안서·요약문. 사람이 고친 것은 둔다."""
+    ) -> str:
+        """본문이 모두 끝난 뒤 — 부록·참고문헌·실용화 추진제안서·요약문. 사람이 고친 것은 둔다.
+        AI 의 답을 받지 못한 것이 있으면 그 까닭을 돌려준다."""
         now = self._open(run.owner, run.doc_id)
         if any(c.status != "written" and not report_edit.edited(c) for c in now.report.chapters):
-            return
+            return ""
         run.note(current="around", step=0, steps=0)
         page = self.settings.layout.page
         appendices = [
@@ -790,7 +832,7 @@ class FinalReportDesk:
         practical = await self._compose.practical(
             source_outline.Placed("practical", chosen, ()), spots, docs, conflicts, run.budget
         )
-        summary, dropped = await self._compose.summary(now.report, run.budget)
+        summary, dropped, unsaid = await self._compose.summary(now.report, run.budget)
         before = now.report
 
         def change(latest: Opened) -> tuple[FinalReport, ReportWork]:
@@ -829,6 +871,7 @@ class FinalReportDesk:
             return report, _merge_missing(work, places, [*practical.missing, *dropped])
 
         self._apply(run.owner, run.doc_id, change, "write", run.job.id)
+        return practical.why or unsaid
 
     async def _numbers(self, run: _Run) -> None:
         now = self._open(run.owner, run.doc_id)
@@ -839,33 +882,50 @@ class FinalReportDesk:
         spots = source_outline.placed(now.work.outline or ReportPlan(), units, docs)
         objects = placeable(spots, docs, self.settings.layout.page)
         titles = {s.id: (c.title, s.title) for c in now.report.chapters for s in c.sections}
-        items = {c.id: c.item for c in conflicts}
         run.note(steps=len(targets))
-        left = 0
+        left, silent = 0, 0
+        lost: list[str] = []
         for where, paragraph, ids in targets:
             if run.stopping():
                 raise asyncio.CancelledError
-            made = None
+            made, notes = None, ()
             if paragraph.origin != "user":
-                made = await self._compose.again(
-                    paragraph, *titles.get(where, ("", "")), objects, docs, conflicts,
-                    [items[i] for i in ids], run.budget,
+                got = await self._compose.again(
+                    paragraph, where, *titles.get(where, ("", "")), objects, docs, conflicts,
+                    ids, run.budget,
                 )  # fmt: skip
+                made, notes = got.paragraph, got.notes
+                silent = silent + 1 if got.why else 0
+                if got.why:  # 답이 없었을 뿐이다 — 그대로 두고 다음에 다시 쓴다
+                    lost.append(got.why)
+                    if silent >= self.settings.writing.stop_after_silent:
+                        raise _Unfinished(NO_NUMBERS.format(n=len(lost), why=got.why))
+                    run.step()
+                    continue
             run.step()
-            if made is None:
+            if made is None:  # 되풀이해 부르지 않는다 — 직접 고칠 자리로 남긴다
                 left += 1
-                continue
+                made = report_status.left_to_hand(paragraph, ids, conflicts)
 
             def change(
-                latest: Opened, old: Paragraph = paragraph, new: Paragraph = made
+                latest: Opened,
+                old: Paragraph = paragraph,
+                new: Paragraph = made,
+                notes: Sequence[Missing] = notes,
             ) -> tuple[FinalReport, ReportWork] | None:
                 if all(p != old for _, p in report_layout.paragraphs(latest.report)):
                     return None
-                return report_edit.replace_paragraphs(latest.report, {old.id: new}), latest.work
+                work = latest.work
+                if notes:
+                    more = [m for m in notes if m not in work.missing]
+                    work = work.model_copy(update={"missing": [*work.missing, *more]})
+                return report_edit.replace_paragraphs(latest.report, {old.id: new}), work
 
             self._apply(run.owner, run.doc_id, change, "numbers", run.job.id)
         if left:
             run.note(message=f"문단 {left}곳은 다시 쓰지 못했습니다. 직접 고쳐 주십시오.")
+        if lost:
+            raise _Unfinished(NO_NUMBERS.format(n=len(lost), why=lost[0]))
 
     # ── 점검·파일 ─────────────────────────────────────────
     async def check(self, owner: str, doc_id: str) -> citation_check.CitationReport:

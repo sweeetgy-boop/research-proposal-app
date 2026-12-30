@@ -267,17 +267,27 @@ class WritingSettings(_Config):
     chunk_chars: int = Field(default=7000, ge=500)  # 호출 하나에 보내는 자료 글
     max_calls_per_section: int = Field(default=12, ge=1)  # 절 하나의 묶음 수. 넘으면 자르고 알린다
     max_calls: int = Field(default=400, ge=1)  # 보고서 한 번 쓰는 데
+    stop_after_silent: int = Field(default=2, ge=1)  # AI 가 잇달아 답하지 않으면 멈출 장·문단의 수
     concurrency: int = Field(default=3, ge=1, le=16)  # 장 안에서 동시에 쓰는 묶음
     max_paragraphs: int = Field(default=12, ge=1)  # 답 하나의 문단 수
     max_paragraph_chars: int = Field(default=1500, ge=100)
     # 문장의 낱말 가운데 근거 글에 있는 비율 — 앞의 것보다 적으면 버리고(지어낸 문장), 뒤의 것보다
-    # 적으면 "원문과 견주어 보십시오" 로 표시한다
-    drop_shared_words: float = Field(default=0.3, ge=0, le=1)
-    min_shared_words: float = Field(default=0.5, ge=0, le=1)
+    # 적으면 표시한다. 쉬운 말을 한자어로 옮기면 겹치는 말이 크게 준다
+    drop_shared_words: float = Field(default=0.15, ge=0, le=1)
+    mark_shared_words: float = Field(default=0.3, ge=0, le=1)
     max_jobs: int = Field(default=2, ge=1, le=8)  # 동시에 쓰는 보고서 수
     quote_chars: int = Field(default=25, ge=10, le=200)  # 원문과 이만큼 이어서 같으면 인용
     quote_open: str = "“"
     quote_close: str = "”"
+
+
+class CompareSettings(_Config):
+    """쓴 문장을 원문과 한 번 더 견주는 AI — 표시를 더하기만 한다."""
+
+    enabled: bool = True
+    batch_chars: int = Field(default=9000, ge=500)  # 한 번에 보내는 원문과 문장
+    batch_sentences: int = Field(default=40, ge=1, le=200)
+    max_calls_per_chapter: int = Field(default=6, ge=1)  # 넘으면 남은 문장은 규칙만으로 본다
 
 
 class FrontLabel(_Config):
@@ -320,6 +330,7 @@ class FinalReportSettings(_Config):
     max_total_bytes: int = Field(default=400 * 1024 * 1024, ge=1024)
     outline: OutlineSettings = OutlineSettings()
     writing: WritingSettings = WritingSettings()
+    compare: CompareSettings = CompareSettings()
     numbers: NumberSettings = NumberSettings()
     front_labels: tuple[FrontLabel, ...] = ()
     role_labels: tuple[RoleLabel, ...] = ()
