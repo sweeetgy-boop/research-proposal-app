@@ -156,3 +156,28 @@ def test_a_turn_already_tried_is_not_repeated_by_the_command(tmp_path, monkeypat
     assert cli.main(["periodicals", "run-due"]) == cli.EXIT_OK
     assert "차례가 없습니다" in capsys.readouterr().out
     assert len(book.tries()) == 1
+
+
+def test_a_second_run_says_one_is_already_going(tmp_path, monkeypatch, capsys):
+    made = switched_on(tmp_path)
+    book = FilePeriodicalSchedule(tmp_path / "data" / "periodicals")
+    monkeypatch.setattr("rra.composition.load_settings", lambda: made)
+    monkeypatch.setattr("rra.compose_ext._periodical_schedule.schedule_book", lambda settings: book)
+    monkeypatch.setattr("rra.application.services.scheduled_drafts.GRABS", 1)
+    claim = book.hold()
+    assert cli.main(["periodicals", "run-due"]) == cli.EXIT_OK
+    claim.release()
+    assert "이미 도는 중" in capsys.readouterr().out and book.tries() == []
+
+
+def test_a_broken_record_fails_the_command_without_a_trace(tmp_path, monkeypatch, capsys):
+    made = switched_on(tmp_path)
+    folder = tmp_path / "data" / "periodicals"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "schedule.json").write_text("{", encoding="utf-8")
+    book = FilePeriodicalSchedule(folder)
+    monkeypatch.setattr("rra.composition.load_settings", lambda: made)
+    monkeypatch.setattr("rra.compose_ext._periodical_schedule.schedule_book", lambda settings: book)
+    assert cli.main(["periodicals", "run-due"]) == 1
+    assert "예약 기록을 읽거나 쓰지 못해" in capsys.readouterr().out
+    assert (folder / "schedule.json").read_text("utf-8") == "{" and book.warned_on()

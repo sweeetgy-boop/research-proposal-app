@@ -152,6 +152,24 @@ def test_watchers_turn_on_and_off(schedule):
     assert schedule.watchers() == ["b"]
 
 
+def test_the_day_the_admin_was_told_is_kept(schedule):
+    assert schedule.warned_on() == ""
+    schedule.warned("2027-02-01")
+    assert schedule.warned_on() == "2027-02-01"
+
+
+def test_a_broken_mark_counts_as_not_told(tmp_path):
+    book = FilePeriodicalSchedule(tmp_path)
+    for name in ("schedule_warned.json", "schedule.json", "watchers.json"):
+        (tmp_path / name).write_text("{", encoding="utf-8")
+    assert book.warned_on() == ""
+    book.warned("2027-02-01")
+    assert book.warned_on() == "2027-02-01"
+    for read in (book.tries, book.watchers):
+        with pytest.raises(PeriodicalUnreadable):
+            read()
+
+
 # ── 파일만의 약속 ────────────────────────────────────────
 @pytest.fixture
 def files(tmp_path):

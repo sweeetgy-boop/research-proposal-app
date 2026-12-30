@@ -26,6 +26,7 @@ WIRED = {
     ("NotificationCenter", "clock", "utc_stamp_exact"),
     ("NotifyRouter", "clock", "utc_now"),
     ("NotifyRouter", "new_token", "new_token"),
+    ("PeriodicalDesk", "today", "korea_today"),
     ("PhotoAuditWatch", "now", "local_now"),
     ("PhotoStaging", "clock", "utc_now"),
     ("ProjectManager", "clock", "utc_stamp"),
@@ -44,6 +45,7 @@ WIRED = {
     ("TermsReview", "today", "today"),
     ("WorkspaceParts", "clock", "utc_stamp"),
     ("WorkspaceParts", "new_token", "new_token"),
+    ("WorkspaceParts", "today", "korea_today"),
     ("WorkspaceParts", "today", "today"),
 }
 

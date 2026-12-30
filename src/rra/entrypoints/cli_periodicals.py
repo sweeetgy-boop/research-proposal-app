@@ -17,6 +17,8 @@ NAME = "[periodicals run-due]"
 
 
 def cmd_run_due(args: argparse.Namespace) -> int:  # noqa: ARG001
+    from rra.application.ports.periodical_store import PeriodicalUnreadable
+    from rra.application.services.scheduled_drafts import ScheduleBusy
     from rra.composition import build_scheduled_drafts, load_settings
     from rra.domain.rules.periodical_schedule import RESULT_LABELS
 
@@ -27,7 +29,14 @@ def cmd_run_due(args: argparse.Namespace) -> int:  # noqa: ARG001
     if asyncio.run(drafts.wait()):
         print(f"{NAME} 배포가 끝나 새 버전으로 다시 시작합니다.", flush=True)
         restart()
-    done = asyncio.run(drafts.run())
+    try:
+        done = asyncio.run(drafts.run())
+    except ScheduleBusy:
+        print(f"{NAME} 예약 실행이 이미 도는 중입니다. 새로 시작하지 않았습니다.")
+        return EXIT_OK
+    except PeriodicalUnreadable:
+        print(f"{NAME} 예약 기록을 읽거나 쓰지 못해 만들지 않았습니다.")
+        return EXIT_FAILED
     if not done:
         print(f"{NAME} 지금 할 차례가 없습니다.")
     for found in done:

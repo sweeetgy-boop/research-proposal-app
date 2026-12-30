@@ -6,6 +6,7 @@
     <root>/<호>/covers/<sha256>.jpg
     <root>/<호>/job.json · .job.lock     뒤에서 도는 일
     <root>/schedule.json · watchers.json 예약 실행의 기록, 알림을 켠 사람
+    <root>/schedule_warned.json          기록을 읽지 못한다고 마지막으로 알린 날
 
 폴더 700·파일 600. 읽고 고쳐 쓰는 일은 `<root>/.lock` 안에서 한다 — 다른 프로세스와도 겹치지 않는다.
 """
@@ -337,6 +338,16 @@ class FilePeriodicalSchedule(_Root):
             return True
 
         self._change("schedule.json", "tries", put)
+
+    def warned_on(self) -> str:
+        try:
+            data = self._json(self.root / "schedule_warned.json")
+        except PeriodicalUnreadable:
+            return ""
+        return str(data.get("day", "")) if isinstance(data, dict) else ""
+
+    def warned(self, day: str) -> None:
+        self._write(self.root / "schedule_warned.json", {"format": 1, "day": day})
 
     def watchers(self) -> list[str]:
         return sorted(self._part("watchers.json", "owners"))

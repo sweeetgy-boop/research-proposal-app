@@ -17,6 +17,7 @@ def build(parts):
     cfg = parts.feature_config("periodicals", PeriodicalSettings)
     if not cfg.enabled:
         return None
+    from rra.adapters import system
     from rra.application.services.periodical_desk import PeriodicalDesk
     from rra.compose_ext import _periodical_parts as outer
 
@@ -42,7 +43,7 @@ def build(parts):
         default_covers=covers,
         runner=parts.tasks,
         clock=parts.clock,
-        today=parts.today,
+        today=system.korea_today,  # 기간이 끝났는지는 한국 날짜로 본다
         new_token=parts.new_token,
         comparer=outer.comparer(parts, cfg),
     )

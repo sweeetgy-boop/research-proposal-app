@@ -53,7 +53,7 @@
 - `result`: `running` · `made` · `existed`(이미 있음) · `taken`(담당자가 이어받음) · `no_items` · `cost_cap` · `failed`. 화면에는 `result_label` 을 쓴다.
 - 예약이 만든 호의 만든 사람 자리는 `schedule` 이다. 그 자리는 응답에 없고, 보기 권한에만 `scheduled`(예약이 만들고 아직 확정한 적 없는 초안)를 준다 — 목록의 줄과 고치는 모양의 한 호.
 - 월간 예약은 확정한 주간호가 없는 주를 새로 찾는다. 어느 주인지는 호의 `advice` 에 있다(단추로 만든 월간도 같다).
-- 명령은 `rra periodicals run-due`. 실패나 비용 상한이면 종료 코드 1.
+- 명령은 `rra periodicals run-due`. 실패나 비용 상한이면 종료 코드 1. 예약 기록을 읽지 못해도 1이고, 다른 실행이 도는 중이면 그렇게 적고 0이다.
 
 ## 자료와 견주기 (`periodicals.yaml compare.enabled`)
 고치는 모양의 한 호에만 `compare` 가 있다(읽는 모양에는 없다).
