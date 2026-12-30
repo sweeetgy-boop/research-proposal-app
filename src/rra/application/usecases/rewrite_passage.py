@@ -192,7 +192,7 @@ class RewritePassage:
         answers = None
         if self.compare is not None and asked:
             answers = await self.compare.compare([q.item for q in asked])
-        edit_compare.settle(found, asked, answers, sources)
+        edit_compare.settle(found, asked, answers, sources, near)
         status, message = rules.summary(found.changes)
         notes = self._notes(instruction, sources, found.changes, cell_texts)
         dropped = [d.reason for c in found.changes for d in c.dropped]

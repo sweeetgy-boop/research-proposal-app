@@ -12,7 +12,6 @@ import pytest
 from rra.application.ports.sentence_compare import SentenceComparePort
 from rra.application.usecases.compare_sentences import CompareSentences
 from rra.domain.models.final_report_settings import CompareSettings
-from rra.domain.rules import edit_compare
 from rra.domain.rules.report_compare import Item
 from tests.application.test_rewrite_passage import Compare
 
@@ -45,9 +44,7 @@ class Ai:
 
 def made(ai, *, sentences=20, calls=4):
     cfg = CompareSettings(batch_chars=9000, batch_sentences=sentences, max_calls_per_chapter=calls)
-    return CompareSentences(
-        ai, "지시문", cfg, kinds=edit_compare.KINDS, look_for=edit_compare.LOOK_FOR
-    )
+    return CompareSentences(ai, "지시문", cfg)
 
 
 @pytest.mark.parametrize("port", [made(Ai()), Compare()], ids=["real", "fake"])
@@ -55,7 +52,7 @@ async def test_contract(port):
     assert isinstance(port, SentenceComparePort)
     found = await port.compare(ITEMS)
     assert set(found) <= set(range(len(ITEMS)))
-    assert found[1] == [] and list(await port.compare([])) == []
+    assert found[1].found == () and list(await port.compare([])) == []
 
 
 @pytest.mark.parametrize(
@@ -67,8 +64,8 @@ async def test_contract_no_answer_is_empty_not_an_error(port, caplog):
 
 
 async def test_difference_has_both_places():
-    (d,) = (await made(Ai()).compare(ITEMS))[0]
-    assert (d.code, d.mine, d.theirs) == ("ai_part", "창구", "주말에만")
+    (d,) = (await made(Ai()).compare(ITEMS))[0].found
+    assert (d.kind, d.mine, d.theirs) == ("part", "창구", "주말에만")
 
 
 async def test_batches_go_together_and_stop_at_the_limit():
