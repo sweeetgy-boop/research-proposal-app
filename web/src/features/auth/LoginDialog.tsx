@@ -2,12 +2,12 @@ import * as React from "react";
 import { useLocation, useNavigate } from "react-router";
 import { Dialog } from "@/components/ui/dialog";
 import { logout, logoutOnExit } from "@/api/endpoints";
-import { Button } from "@/components/ui/button";
-import { settled } from "@/auth/beforeLogout";
+import { leftovers, type Leftovers } from "@/auth/beforeLogout";
 import { firstLoginHere, isLoggedIn, windowOwner } from "@/auth/session";
 import { useLoggedIn } from "@/auth/useSession";
 import { LOGIN_DESCRIPTION } from "./LoginCard";
 import { LoginForm } from "./LoginForm";
+import { LogoutAsk } from "./LogoutAsk";
 import { LoginDialogContext, type LoginNext } from "./loginContext";
 
 const OWNER_NOTE = {
@@ -51,8 +51,8 @@ export function LoginDialogProvider({ children }: { children: React.ReactNode })
   }, []);
 
   const loggingOut = React.useRef(false);
-  /** 저장하지 못한 글이 있어 로그아웃을 멈추고 묻는 중 — 가려던 주소 */
-  const [unsaved, setUnsaved] = React.useState<{ path: string; where: "here" | "elsewhere" } | null>(null);
+  /** 잃을 글이 있어 로그아웃을 멈추고 묻는 중 — 가려던 주소 */
+  const [asking, setAsking] = React.useState<{ path: string; left: Leftovers } | null>(null);
   /** 로그아웃하는 중 — 화면을 가려 더 쓰거나 다른 것을 누르지 않게 한다 */
   const [going, setGoing] = React.useState(false);
   const goOut = React.useCallback(async (path: string) => {
@@ -69,12 +69,12 @@ export function LoginDialogProvider({ children }: { children: React.ReactNode })
       setGoing(true);
       (document.activeElement as HTMLElement | null)?.blur?.();
       const stopWaiting = logoutOnExit();
-      const where = await settled();
+      const left = await leftovers();
       stopWaiting();
-      if (where === "ok") return goOut(path);
+      if (!left.unsaved && !left.idea) return goOut(path);
       loggingOut.current = false;
       setGoing(false);
-      setUnsaved({ path, where });
+      setAsking({ path, left });
     },
     [goOut],
   );
@@ -108,24 +108,7 @@ export function LoginDialogProvider({ children }: { children: React.ReactNode })
           로그아웃하는 중입니다…
         </div>
       )}
-      {unsaved !== null && (
-        <Dialog
-          open
-          onClose={() => setUnsaved(null)}
-          title="저장하지 못한 글이 있습니다"
-          description="로그아웃하면 저장하지 못한 글은 지워지고 되돌릴 수 없습니다."
-          footer={
-            <>
-              <Button variant="outline" onClick={() => void goOut(unsaved.path)}>
-                글을 버리고 로그아웃
-              </Button>
-              <Button onClick={() => setUnsaved(null)}>머물기</Button>
-            </>
-          }
-        >
-          <p className="text-sm">{unsaved.where === "here" ? "" : "다른 탭에 남은 글입니다. "}머물러서 저장하거나 글을 복사해 두십시오.</p>
-        </Dialog>
-      )}
+      {asking && <LogoutAsk left={asking.left} onLeave={() => void goOut(asking.path)} onStay={() => setAsking(null)} />}
     </LoginDialogContext.Provider>
   );
 }

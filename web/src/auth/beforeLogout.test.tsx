@@ -36,17 +36,17 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 it("다른 탭이 없으면 바로 나간다", async () => {
-  expect(await (await tab()).settled()).toBe("ok");
+  expect((await (await tab()).leftovers()).unsaved).toBe(null);
 });
 
 it("다른 탭의 글을 저장하게 하고 답을 기다린다. 저장하지 못한 탭이 있으면 멈춘다", async () => {
   const saved = vi.fn(() => new Promise<boolean>((done) => setTimeout(() => done(true), 400)));
   await tab(saved);
   const me = await tab();
-  expect(await me.settled()).toBe("ok");
+  expect((await me.leftovers()).unsaved).toBe(null);
   expect(saved).toHaveBeenCalledTimes(1);
   await tab(() => Promise.reject(new Error("offline")));
-  expect(await me.settled()).toBe("elsewhere");
+  expect((await me.leftovers()).unsaved).toBe("elsewhere");
 });
 
 it("제 물음에 스스로 답하지 않는다 — 탭이 하나뿐이면 다른 탭에 남았다고 하지 않는다", async () => {
@@ -55,9 +55,9 @@ it("제 물음에 스스로 답하지 않는다 — 탭이 하나뿐이면 다�
   const only = await tab(save);
   expect(await only.othersSettled()).toBe(true);
   expect(save).not.toHaveBeenCalled();
-  expect(await only.settled()).toBe("here");
+  expect((await only.leftovers()).unsaved).toBe("here");
   fine = true;
-  expect(await only.settled()).toBe("ok");
+  expect((await only.leftovers()).unsaved).toBe(null);
 });
 
 it("로그인이 풀린 탭도 저장하지 못한 글이 있으면 답한다", async () => {
@@ -67,11 +67,11 @@ it("로그인이 풀린 탭도 저장하지 못한 글이 있으면 답한다", 
 
 it("이 탭의 글이 저장되지 않으면 이 탭이라고 답한다. 창 닫기를 붙잡는 화면도 그렇다", async () => {
   const me = await tab(() => Promise.resolve(false));
-  expect(await me.settled()).toBe("here");
+  expect((await me.leftovers()).unsaved).toBe("here");
   const other = await tab();
   const hold = (e: Event) => e.preventDefault();
   window.addEventListener("beforeunload", hold);
-  expect(await other.settled()).toBe("here");
+  expect((await other.leftovers()).unsaved).toBe("here");
   window.removeEventListener("beforeunload", hold);
 });
 
@@ -80,7 +80,7 @@ it("화면이 내려가면 맡긴 일도 빠진다", async () => {
   const before = await import("./beforeLogout");
   const { unmount } = renderHook(() => before.useBeforeLogout(() => Promise.resolve(false)));
   unmount();
-  expect(await before.settled()).toBe("ok");
+  expect((await before.leftovers()).unsaved).toBe(null);
 });
 
 it("같은 사번이 다른 탭에서 다시 로그인하면 이 탭도 새 세션으로 잇는다. 다른 계정이면 잇지 않는다", async () => {
@@ -112,4 +112,19 @@ it("공용 계정은 다른 탭의 공용 로그인을 이어받지 않는다", 
   later.tellLogin();
   await new Promise((r) => setTimeout(r, 5));
   expect([old.getCsrf(), old.takenElsewhere()]).toEqual(["앞", true]);
+});
+
+it("새 제안서에 쓰던 글이 이 탭에 있는지, 다른 탭에 있는지 말한다. 빈 칸뿐이면 없다", async () => {
+  const write = async (goal: string) => (await import("@/features/idea/store")).updateRequest({ goal });
+  const other = await tab();
+  await write("쓰던 목표");
+  sessionStorage.clear(); // 저장소는 탭마다 따로다
+  const me = await tab();
+  expect(await me.leftovers()).toEqual({ unsaved: null, idea: "elsewhere" });
+  expect(await me.othersSettled()).toBe(true); // 로그인할 때의 물음은 저장하지 못한 글만 본다
+  await write("  ");
+  expect((await me.leftovers()).idea).toBe("elsewhere");
+  await write("내 목표");
+  expect((await me.leftovers()).idea).toBe("here");
+  expect((await other.leftovers()).idea).toBe("here");
 });

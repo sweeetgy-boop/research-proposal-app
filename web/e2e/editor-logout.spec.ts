@@ -1,5 +1,5 @@
 /** 로그아웃하면 앞사람의 내용이 창에 남지 않는다 (ADR 0142). 가짜 모드, 편집 화면을 켠 서버. */
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 import { fillIdea, loginGuest, mainNav } from "./helpers";
 import { autosaved, linesOf, makeRun, openEditor, serverDoc, signIn, status, textsIn, write } from "./helpers-editor";
 
@@ -55,6 +55,12 @@ const expire = async (page: Page) => {
   await expect(dialog(page)).toBeVisible();
 };
 const logout = (page: Page) => page.getByRole("button", { name: "로그아웃" }).click();
+const ideaAsk = (page: Page) => page.getByRole("dialog", { name: "새 제안서에 쓰던 글이 있습니다" });
+/** ① 에 쓰던 글이 있으면 한 번 묻는다 */
+const logoutLosingIdea = async (page: Page) => {
+  await logout(page);
+  await ideaAsk(page).getByRole("button", { name: "지우고 로그아웃" }).click();
+};
 
 /** ① 에 글을 적고, 과제 → 제안서 → 편집 화면을 앱 안에서 차례로 연다 */
 async function leaveTraces(page: Page) {
@@ -76,7 +82,7 @@ async function leaveTraces(page: Page) {
 
 test("① 로그아웃 뒤 뒤로 가기 — 로그인하지 않은 채 뒤로 가도 앞사람의 글·제목이 없다", async ({ page }) => {
   await leaveTraces(page);
-  await logout(page);
+  await logoutLosingIdea(page);
   await expect(page.getByLabel("로그인 전")).toBeVisible();
   for (let i = 1; i <= 7; i++) {
     await page.goBack().catch(() => null);
@@ -86,7 +92,7 @@ test("① 로그아웃 뒤 뒤로 가기 — 로그인하지 않은 채 뒤로 �
 
 test("② 로그아웃 뒤 다른 사번 — 뒤로·앞으로 가도 앞사람의 글·제목이 없다", async ({ page }) => {
   await leaveTraces(page);
-  await logout(page);
+  await logoutLosingIdea(page);
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByLabel("로그인 전")).toBeVisible();
   await watch(page, "로그아웃 뒤");
@@ -133,7 +139,7 @@ test("④ 여러 탭 중 한 탭만 로그아웃 — 다른 탭의 글은 저장
   const idea = await openTab(page, "/new");
   await fillIdea(idea, IDEA);
   await write(editor, "method", `${TEXT} 다른 탭의 글이다.`);
-  await logout(page); // 자동 저장을 기다리지 않고
+  await logoutLosingIdea(page); // 자동 저장을 기다리지 않고
   for (const tab of [editor, idea]) {
     await expect(tab.getByLabel("로그인 전")).toBeVisible();
     await watch(tab, "다른 탭");
@@ -303,21 +309,54 @@ test("로그아웃하자마자 [로그인]을 눌러도 창이 사라지지 않�
   await expect(dialog(page)).toBeHidden();
 });
 
-test("서버의 로그인을 끊지 못하면 로그아웃된 것처럼 보이지 않는다 — 비우고, 새로 고쳐도 알리며, 다시 시도하면 끝난다", async ({ page }) => {
+for (const [how, answer] of [
+  ["끊김", (r) => r.abort("internetdisconnected")],
+  ["무응답", () => undefined],
+  ["403", (r) => r.fulfill({ status: 403, contentType: "application/problem+json", body: "{}" })],
+  ["500", (r) => r.fulfill({ status: 500, contentType: "application/problem+json", body: "{}" })],
+] as [string, (r: Route) => Promise<void> | undefined][])
+  test(`서버의 로그인을 끊지 못하면(${how}) 로그아웃된 것처럼 보이지 않는다 — 비우고, 새로 고쳐도 알리며, 다시 시도하면 끝난다`, async ({ page }) => {
+    await signIn(page);
+    await fillIdea(page, IDEA);
+    await page.route("**/v1/session", (r) => (r.request().method() === "DELETE" ? answer(r) : r.continue()));
+    await logoutLosingIdea(page);
+    const failed = page.getByRole("heading", { name: "로그아웃을 끝내지 못했습니다" });
+    await expect(failed).toBeVisible({ timeout: 15_000 });
+    await watch(page, "끊지 못한 창");
+    await page.goto("/projects");
+    await expect(failed).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByLabel("로그인 전")).toHaveCount(0);
+    expect((await page.request.get("/v1/session")).status()).toBe(200); // 정말 끊기지 않았다
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await page.getByRole("button", { name: "다시 시도" }).click();
+    await expect(page.getByLabel("로그인 전")).toBeVisible();
+    expect((await page.request.get("/v1/session")).status()).toBe(401);
+  });
+
+test("새 제안서에 쓰던 글이 있으면 로그아웃하기 전에 한 번 묻는다 — 취소하면 그대로, 복사가 거절되면 지우지 않고, 복사하면 나간다", async ({ page }) => {
   await signIn(page);
   await fillIdea(page, IDEA);
-  await page.route("**/v1/session", (r) => (r.request().method() === "DELETE" ? r.abort("internetdisconnected") : r.continue()));
+  await page.evaluate(() => {
+    const seen = window as unknown as { refuse: boolean };
+    seen.refuse = true;
+    navigator.clipboard.writeText = async (text) => {
+      if (seen.refuse) throw new Error("거절");
+      window.name = text; // 창을 비운 뒤에도 시험이 읽을 수 있는 자리
+    };
+  });
   await logout(page);
-  const failed = page.getByRole("heading", { name: "로그아웃을 끝내지 못했습니다" });
-  await expect(failed).toBeVisible();
-  await watch(page, "끊지 못한 창");
-  await page.goto("/projects");
-  await expect(failed).toBeVisible();
-  await expect(page.getByLabel("로그인 전")).toHaveCount(0);
-  await page.unroute("**/v1/session");
-  await page.getByRole("button", { name: "다시 시도" }).click();
+  await expect(ideaAsk(page)).toContainText("로그아웃하면 이 글은 지워집니다");
+  await ideaAsk(page).getByRole("button", { name: "취소" }).click();
+  await expect(page.getByLabel(/현재 상황·문제/)).toHaveValue(new RegExp(IDEA));
+  await logout(page);
+  await ideaAsk(page).getByRole("button", { name: "글 복사하고 로그아웃" }).click();
+  await expect(ideaAsk(page).getByRole("alert")).toContainText("복사하지 못해 로그아웃하지 않았습니다");
+  await expect(page.getByLabel("로그인 종류: 직원")).toBeAttached();
+  await page.evaluate(() => void ((window as unknown as { refuse: boolean }).refuse = false));
+  await ideaAsk(page).getByRole("button", { name: "글 복사하고 로그아웃" }).click();
   await expect(page.getByLabel("로그인 전")).toBeVisible();
-  expect((await page.request.get("/v1/session")).status()).toBe(401);
+  expect(await page.evaluate(() => window.name)).toContain(IDEA);
+  await watch(page, "복사하고 나간 뒤");
 });
 
 test("접속이 만료된 뒤 로그인할 때 다른 탭에 저장하지 못한 글이 있으면 먼저 알린다 — 글 내용은 보이지 않는다", async ({ page }) => {

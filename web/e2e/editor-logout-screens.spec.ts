@@ -181,6 +181,7 @@ const loginAs = async (page: Page, no: string) => {
 };
 const logout = async (page: Page) => {
   await page.getByRole("button", { name: "로그아웃" }).click();
+  await page.getByRole("button", { name: "지우고 로그아웃" }).click(); // ① 에 쓰던 글이 있어 묻는다
   await expect(page.getByLabel("로그인 전")).toBeVisible();
 };
 
