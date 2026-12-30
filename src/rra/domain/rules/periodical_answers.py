@@ -52,6 +52,20 @@ def sentences(value: Any, most: int = 10) -> list[Sentence]:
     return [s for s in map(sentence, rows(value)) if s.text][:most]
 
 
+def with_bold(value: Any, most: int) -> list[Sentence]:
+    """핵심 기사의 글 — 굵은 구절은 글 전체에서 처음 한 곳만. 글에 있는 구절인지는 검사가 본다."""
+    out: list[Sentence] = []
+    marked = False
+    for row in rows(value):
+        said = sentence(row)
+        phrase = text(row.get("bold"), 100)
+        if phrase and phrase in said.text and not marked:
+            said.bold, marked = [phrase], True
+        if said.text:
+            out.append(said)
+    return out[:most]
+
+
 def _fact(code: Any, items: Items) -> tuple[str, Measure]:
     """수의 번호 → (소식, 값). 모르는 번호면 빈 값."""
     m = _FACT.fullmatch(code.strip()) if isinstance(code, str) else None
@@ -111,7 +125,7 @@ def lead(row: Mapping[str, Any], item: NewsItem, items: Items) -> LeadArticle:
     return LeadArticle(
         field=item.field,
         title=sentence(row.get("title")),
-        body=sentences(row.get("body"), 20),
+        body=with_bold(row.get("body"), 20),
         figure=figure(row.get("figure"), items, item.id),
         figure_note=sentences(row.get("figure_note"), 5),
         meaning=AiProposal(

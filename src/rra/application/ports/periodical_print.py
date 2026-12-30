@@ -30,6 +30,10 @@ class PeriodicalPagesPort(Protocol):
         `data-slot="<rules/periodical_layout.slots 의 이름>"` 을 단다."""
         ...
 
+    def missing(self, sheet: PeriodicalSheet) -> list[str]:
+        """글꼴에 없어 찍히지 않는 글자 — 한 글자씩."""
+        ...
+
 
 @runtime_checkable
 class PeriodicalPrinterPort(Protocol):

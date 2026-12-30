@@ -195,7 +195,9 @@ def register(app, ctx) -> None:
         async def work():
             owner, rid = await _own(request, ref)
             doc = await desk.open(owner, rid, version)
-            return ctx.clean_data(doc.model_dump(mode="json", by_alias=True))
+            out = ctx.clean_data(doc.model_dump(mode="json", by_alias=True))
+            # 꺼져 있으면 그 주소가 없다 — 화면이 물어보고 404 를 남기지 않게 여기서 말한다
+            return {**out, "ai": tools.rewriter is not None}
 
         return await _answer(work())
 

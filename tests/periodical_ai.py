@@ -46,9 +46,7 @@ class ScriptedLLM:
         self.prompts.append(prompt)
         got = self.answers.pop(0)
         usage = {"prompt_tokens": 1000, "completion_tokens": 400}
-        note(
-            "gemini", {"model": "m", "max_tokens": 1000}, {"usage": usage}
-        )
+        note("gemini", {"model": "m", "max_tokens": 1000}, {"usage": usage})
         if isinstance(got, Exception):
             raise got
         return got if isinstance(got, str) else json.dumps(got, ensure_ascii=False)

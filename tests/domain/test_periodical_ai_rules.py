@@ -52,6 +52,17 @@ def test_numbers_come_from_the_code_never_from_the_answer():
         assert (fig.item, fig.measure.value, fig.word) == ("n1", "", "점검")
 
 
+def test_one_bold_phrase_in_the_whole_article():
+    body = [
+        {"text": "점검 시간이 줄었다.", "bold": "없는 구절"},
+        {"text": "점검 시간이 줄었다.", "bold": "점검 시간"},
+        {"text": "장비를 바꿨다.", "bold": "장비"},
+        {"text": "글이다.", "bold": ["글"]},
+    ]
+    found = answers.lead({"body": body}, ONE, ITEMS).body
+    assert [s.bold for s in found] == [[], ["점검 시간"], [], []]
+
+
 def bars(*facts):
     rows = [{"label": f"막대{n}", "fact": f} for n, f in enumerate(facts)]
     return {"kind": "bars", "title": "막대", "sources": ["n2"], "bars": rows}

@@ -327,6 +327,11 @@ class FakeCoverPainter:
 
 
 class FakePeriodicalPages:
+    def missing(self, sheet: PeriodicalSheet) -> list[str]:
+        """그림글자는 글꼴에 없는 셈 친다."""
+        said = " ".join([sheet.cover_title, *(text for _, text, _ in sentences_of(sheet.content))])
+        return sorted({c for c in said if ord(c) > 0xFFFF})
+
     def html(self, sheet: PeriodicalSheet, cover: bytes) -> str:
         """자리 이름과 글만 있는 쪽 — 배치는 진짜 어댑터의 일이다."""
         said = [

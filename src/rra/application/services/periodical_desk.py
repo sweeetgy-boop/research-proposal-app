@@ -85,6 +85,7 @@ MONTHLY_OFF = "월간 보고서는 아직 쓸 수 없습니다."
 WRONG_KIND = "이 종류의 보고서에는 없는 단계입니다."
 PAINT_FAILED = "표지 그림을 그리지 못했습니다. 기본 표지로 발행할 수 있습니다."
 JOB_ID_BYTES = 8
+SOURCE_GRACE = 10  # 초 — 자료원이 스스로 멈추기를 기다리는 여유
 
 
 class PeriodicalRejected(ValueError):
@@ -446,12 +447,14 @@ class PeriodicalDesk:
     async def check(self, issue_id: str) -> Checked:
         """확정하기 전에 볼 것 모두 — 저장하지 않는다."""
         issue = self.store.get(issue_id)
-        overflows = ()
+        overflows, advice = (), flow.advice(issue, self.settings)
         if issue.content is not None:
+            sheet, _ = self._sheet(issue)
             overflows = (await self._printed(issue)).overflows
-        return Checked(
-            flow.fix_problems(issue, self.settings, overflows), flow.advice(issue, self.settings)
-        )
+            advice += flow.missing_glyphs(
+                sheet, await asyncio.to_thread(self._pages.missing, sheet)
+            )
+        return Checked(flow.fix_problems(issue, self.settings, overflows), advice)
 
     async def fix(self, owner: str, issue_id: str, *, base_version: int) -> Issue:
         """확정 = 발행. 문제가 하나라도 있으면 `CannotFix` 이고 호수를 쓰지 않는다."""
@@ -513,6 +516,12 @@ class PeriodicalDesk:
 
     async def hwpx(self, issue: Issue) -> bytes:
         return await asyncio.to_thread(self._hwpx.render, *self._sheet(issue))
+
+    async def aclose(self) -> None:
+        """자료원의 연결을 닫는다 — 앱 밖에서 한 번 돌고 끝나는 실행이 부른다."""
+        for source in self.sources.values():
+            if close := getattr(source, "aclose", None):
+                await close()
 
     # ── 뒤에서 도는 일 ────────────────────────────────────
     def _claimed(self, issue_id: str) -> _Held:
@@ -774,7 +783,8 @@ class PeriodicalDesk:
 
     async def _asked(self, lane: str, source: PeriodicalSourcePort, period: Period) -> SourceFind:
         try:
-            async with asyncio.timeout(self.settings.find.seconds_per_source):
+            # 자료원이 제 시간에 받은 데까지 돌려줄 틈을 둔다. 여기서 끊으면 받은 것이 사라진다
+            async with asyncio.timeout(self.settings.find.seconds_per_source + SOURCE_GRACE):
                 return await source.find(lane, period, self.settings.fields)
         except TimeoutError:
             reason = "timeout"
@@ -816,7 +826,7 @@ class PeriodicalDesk:
         if no_date := sum(r.no_date for r in lanes):
             out.append(f"발행일을 다 알 수 없는 {no_date}건은 뺐습니다. 직접 넣을 수 있습니다.")
         if over := sum(r.over for r in lanes):
-            out.append(f"갈래마다 두는 상한을 넘은 {over}건은 뺐습니다.")
+            out.append(f"상한을 넘어 분야 검색어에 적게 걸린 {over}건은 뺐습니다.")
         return out
 
     # ── 쓰기 ─────────────────────────────────────────────

@@ -24,6 +24,7 @@ class LaneSpec(_Config):
     id: Key
     label: str = Field(min_length=1, max_length=30)
     abroad: bool = False  # 해외 자료 — 마지막 쪽에 "해외 기관의 수치" 를 밝힌다
+    reprinted: bool = False  # 같은 글이 제목만 조금 달리 여러 기관에서 나오는 갈래
 
 
 class Palette(_Config):
@@ -88,7 +89,7 @@ class SourceSpec(_Config):
 class FindSettings(_Config):
     default_picks: int = Field(default=8, ge=1, le=100)  # 사람이 고르기 전의 기본 선택
     max_items_per_lane: int = Field(default=40, ge=1, le=300)
-    seconds_per_source: float = Field(default=60, gt=0, le=600)
+    seconds_per_source: float = Field(default=90, gt=0, le=600)
     same_title_days: int = Field(default=3, ge=0, le=31)  # 제목이 같으면 이 안의 것을 한 소식으로
     summary_batch: int = Field(default=8, ge=1, le=50)
 

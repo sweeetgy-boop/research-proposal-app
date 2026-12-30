@@ -12,6 +12,7 @@
 [글]
 - `title`: 무엇이 달라졌는지 말하는 짧은 제목. 마침표 없이.
 - `body`: 네 문장에서 여섯 문장. 무슨 문제인가 → 무엇을 했나 → 무엇이 나왔나 → 한계나 남은 일(소식에 있을 때만).
+- `bold`: 본문 전체에서 가장 중요한 낱말 **한 곳만**, 그 문장에 그대로 있는 짧은 구절(15자까지)로 적는다. 나머지 문장에는 적지 않는다.
 - `figure`: 가장 중요한 수 하나를 `fact` 에 번호로(예: "n3.f2"). 알맞은 수가 없으면 빈 글로 두고 `word` 에 수가 없는 짧은 낱말. `word` 는 늘 적는다.
 - `figure_note`: 그 수나 낱말이 무엇인지 한두 문장.
 - `meaning`: 우리 연구원에 주는 의미 — AI 의 제안으로 따로 표시된다. `heading` 은 짧은 구절, `sentences` 는 두세 문장. 소식의 내용에서 바로 이어지는, 해 볼 만한 일이나 살필 점을 "~할 수 있다"·"~살펴볼 만하다"로 쓴다. 우리 연구원이 이미 무엇을 하고 있다고 쓰지 않는다. 새 수나 기관을 넣지 않는다.
@@ -30,4 +31,4 @@
 
 [출력]
 JSON 객체 하나만 답한다.
-{"title": {"text": "제목", "sources": ["n3"]}, "body": [{"text": "문장.", "sources": ["n3"]}], "figure": {"fact": "n3.f2", "word": "낱말"}, "figure_note": [{"text": "문장.", "sources": ["n3"]}], "meaning": {"heading": "구절", "sentences": [{"text": "문장.", "sources": ["n3"]}]}, "diagrams": [{"kind": "flow", "title": "제목", "caption": "", "condition": "", "sources": ["n3"], "steps": []}]}
+{"title": {"text": "제목", "sources": ["n3"]}, "body": [{"text": "문장.", "sources": ["n3"], "bold": "구절"}], "figure": {"fact": "n3.f2", "word": "낱말"}, "figure_note": [{"text": "문장.", "sources": ["n3"]}], "meaning": {"heading": "구절", "sentences": [{"text": "문장.", "sources": ["n3"]}]}, "diagrams": [{"kind": "flow", "title": "제목", "caption": "", "condition": "", "sources": ["n3"], "steps": []}]}

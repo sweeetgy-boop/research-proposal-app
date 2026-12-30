@@ -10,6 +10,7 @@ from typing import Literal
 from rra.domain.models.periodical import DEFAULT_COVER, Issue, NewsItem, Overflow, Problem
 from rra.domain.models.periodical_content import Content, MonthlyContent, WeeklyContent
 from rra.domain.models.periodical_settings import PeriodicalSettings
+from rra.domain.models.periodical_sheet import PeriodicalSheet
 from rra.domain.models.principal import Principal
 from rra.domain.rules import periodical_layout as layout
 from rra.domain.rules import periodical_text as texts
@@ -217,6 +218,23 @@ def advice(issue: Issue, cfg: PeriodicalSettings) -> list[str]:
     if bare:
         out.append(f"요약하지 못한 소식 {len(bare)}건은 제목만 보고 씁니다.")
     return out
+
+
+def missing_glyphs(sheet: PeriodicalSheet, chars: Iterable[str]) -> list[str]:
+    """글꼴에 없는 글자가 어느 칸에 있는지. 막지 않고 알린다."""
+    names = layout.slots(sheet.content)
+    said = {"표지": f"{sheet.cover_title}\n{sheet.cover_subtitle}"}
+    for slot, text in texts.said_by_slot(sheet.content).items():
+        label = names.get(slot, "그 밖의 글")
+        said[label] = f"{said.get(label, '')}\n{text}"
+    said["출처"] = "\n".join(s.text for s in sheet.sources)
+    wanted = set(chars)
+    found = {label: [c for c in dict.fromkeys(text) if c in wanted] for label, text in said.items()}
+    return [
+        f"{label}: 글꼴에 없는 글자가 있습니다({' '.join(cs)}). 다른 글자로 바꿔 주십시오."
+        for label, cs in found.items()
+        if cs
+    ]
 
 
 def overflow_problems(issue: Issue, overflows: Iterable[Overflow]) -> list[Problem]:

@@ -167,6 +167,9 @@ stages:
   periodical_summary: {provider: gemini, max_tokens: 6000, wait: {seconds: 60, retries: 1}}
   periodical_write: {provider: gemini, max_tokens: 8000, wait: {seconds: 90, retries: 1}}
   periodical_topics: {provider: gemini, max_tokens: 6000, wait: {seconds: 60, retries: 1}}
+  # 고친 문단을 원래 글과 견주기 (editor.yaml ai.compare, ADR 0145) = 이름표 fast. 로컬이 대신하지 않는다.
+  # 사람이 화면에서 기다리므로 짧게 — 넘으면 규칙이 찾은 것을 모두 보인다
+  editor_compare: {provider: gemini, tier: fast, max_tokens: 4000, wait: {seconds: 25, retries: 0}}
   # [G] 그림 명세(JSON) 작성 = 로컬 모델. 교정 재요청 1회 뒤에도 실패하면 compose.fallback 과 같은 provider 가 대신 쓴다
   figures: {max_tokens: 1500}
 
