@@ -237,6 +237,7 @@ class GeminiImageGenerator:
                         raise LLMResponseInvalid(
                             "이미지 응답이 상한을 넘습니다.", http_status=status
                         )
+                    self.limiter.note_success()  # 429 연속 횟수는 모델마다 — 스스로 되돌린다
                     try:
                         return resp.json()
                     except ValueError as exc:
@@ -268,11 +269,12 @@ class GeminiImageGenerator:
                             code="server" if status >= 500 else "http",
                             **where,
                         )
-                    await asyncio.sleep(wait if wait is not None else self._backoff(attempt))
-                    continue
-                raise LLMError(f"이미지 생성 실패 ({status}).", code="http", **where)
+                else:
+                    raise LLMError(f"이미지 생성 실패 ({status}).", code="http", **where)
             finally:
                 self.limiter.release()
+            # 자리를 내놓고 쉰다 — 동시 실행 자리는 글 단계와 함께 쓴다
+            await asyncio.sleep(wait if wait is not None else self._backoff(attempt))
         raise last or LLMError("이미지 생성 실패.")
 
     def _backoff(self, attempt: int) -> float:

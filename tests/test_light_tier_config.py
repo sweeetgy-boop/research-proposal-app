@@ -9,8 +9,9 @@ import pytest
 import yaml
 from pydantic import SecretStr
 
+from rra.adapters.llm.errors import LLMAuthError, LLMError
 from rra.adapters.llm.openai_compat import OpenAICompatLLM
-from rra.composition import build_ask, build_figures
+from rra.composition import build_ask, build_figures, build_llm
 from rra.config_loader import backup_tier, llm_config, read_config
 from rra.settings import Settings
 from tests.test_argon_first_config import with_llm_yaml
@@ -47,6 +48,16 @@ def test_waiting_for_both_models_stays_inside_the_total_limit():
     for stage in LIGHT_STAGES:
         waits = [llm_config(s, stage, backup=b)["wait"] for b in (False, True)]
         assert sum(w["seconds"] * (1 + w["retries"]) for w in waits) <= total
+
+
+def test_the_backup_really_waits_sixty_seconds_and_is_resent_once():
+    s = shipped()
+    ask = build_ask(s, "slides")
+    fig = build_figures(s, images=object())
+    for light, main in ((ask.argon, ask.backup), (fig.argon, fig.backup)):
+        assert (light.stall_seconds, light.stall_retries, light.hand_over_on_429) == (30, 0, True)
+        assert (main.stall_seconds, main.stall_retries, main.hand_over_on_429) == (60, 1, False)
+    assert build_llm(s, stage="review").hand_over_on_429 is False
 
 
 def test_assembly_gives_split_stages_a_backup_and_others_none():
@@ -143,6 +154,60 @@ async def test_a_rejected_cache_switch_never_blocks_the_answer():
         assert await llm.complete("p") == "{}"
         assert await llm.complete("p") == "{}"
     assert ["extra_body" in p for p in sent] == [True, False, False]
+
+
+def refusal(message, status="INVALID_ARGUMENT", reason=None):
+    details = [{"reason": reason}] if reason else []
+    error = {"code": 400, "message": message, "status": status, "details": details}
+    return httpx.Response(400, json={"error": error})
+
+
+async def test_an_unexplained_400_is_resent_once_without_the_cache_switch():
+    sent: list[bool] = []
+
+    def handler(request):
+        sent.append("extra_body" in json.loads(request.content))
+        return refusal("bad argument") if sent[-1] else httpx.Response(200, json=OK)
+
+    async with client(handler, cache_write=False) as llm:
+        assert await llm.complete("p") == "{}"
+        assert await llm.complete("p") == "{}"  # 칸 탓으로 드러났으니 처음부터 뺀다
+    assert sent == [True, False, False]
+
+
+async def test_a_400_that_is_not_about_the_switch_keeps_its_first_error():
+    sent: list[bool] = []
+
+    def handler(request):
+        sent.append("extra_body" in json.loads(request.content))
+        return refusal("first" if sent[-1] else "second")
+
+    async with client(handler, cache_write=False) as llm:
+        with pytest.raises(LLMError, match="first"):
+            await llm.complete("p")
+        assert sent == [True, False] and llm.cache_write is False
+
+
+@pytest.mark.parametrize(
+    ("reply", "error"),
+    [
+        (refusal("API key not valid", reason="API_KEY_INVALID"), LLMAuthError),
+        (refusal("quota exceeded"), LLMError),
+        (refusal("no", status="RESOURCE_EXHAUSTED"), LLMError),
+        (refusal("billing", status="FAILED_PRECONDITION"), LLMError),
+    ],
+)
+async def test_a_400_with_a_known_cause_is_not_resent(reply, error):
+    sent: list[int] = []
+
+    def handler(request):
+        sent.append(1)
+        return reply
+
+    async with client(handler, cache_write=False) as llm:
+        with pytest.raises(error):
+            await llm.complete("p")
+    assert len(sent) == 1
 
 
 def test_cache_writes_are_off_only_where_measured_to_lose():

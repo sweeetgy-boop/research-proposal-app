@@ -598,7 +598,9 @@ def _build_openai_compat(
     key = (
         getattr(settings, cfg["api_key_field"]).get_secret_value() if cfg["api_key_field"] else None
     )
-    limiter = limiter_for(cfg["provider"], **cfg["rate"]) if cfg.get("rate") else None
+    limiter = None
+    if cfg.get("rate"):  # 동시 실행·분당 상한은 provider 가 함께, 429 멈춤은 모델마다 (ADR 0146)
+        limiter = limiter_for(cfg["provider"], **cfg["rate"]).for_model(cfg["model"])
     # Argon 연결 상태(ADR 0055) — gemini 호출 결과만 기록한다 (로컬 mlx 는 기록하지 않는다)
     status = build_llm_status(settings) if cfg["provider"] == "gemini" else None
     timeout = dict(cfg["timeout"])
@@ -633,6 +635,8 @@ def _build_openai_compat(
         stall_retries=int((cfg.get("wait") or {}).get("retries", 1)),
         max_tokens_factor=cfg["max_tokens_factor"],
         cache_write=cfg["cache_write"],
+        # 바로 뒤에 대신할 모델이 있는 자리만 — 429 면 기다리지 않고 넘긴다 (ADR 0146)
+        hand_over_on_429=not backup and backup_tier(settings, stage) is not None,
         **extra,
     )
 
@@ -2247,7 +2251,7 @@ def build_image_generator(settings: Settings | None = None):
             "gemini",
             concurrency=int(rate.get("concurrency", 4)),
             per_minute=int(rate.get("per_minute", 60)),
-        ),
+        ).for_model(image_model),
         budget=budget,
         cache_dir=cfg["cache_dir"],
         # Argon 연결 상태(ADR 0055 덧붙임) — 그림은 gemini_image, 키 무효만 gemini 에도

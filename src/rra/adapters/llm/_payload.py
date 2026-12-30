@@ -128,6 +128,16 @@ def is_cache_control_error(status_code: int, body: str) -> bool:
     return status_code in (400, 422) and ("cache_control" in low or "extra_body" in low)
 
 
+def is_unexplained_400(status_code: int, body: str, codes: ErrorCodes) -> bool:
+    """까닭을 알 수 없는 400(INVALID_ARGUMENT 또는 분류 없음) — 키 무효·할당량은 아니다."""
+    return (
+        status_code == 400
+        and codes.status in (None, "INVALID_ARGUMENT")
+        and not is_key_invalid(status_code, body, codes)
+        and not is_quota_exhausted(body, codes)
+    )
+
+
 def redact(text: str, secrets: Iterable[str] = (), *, limit: int = ERROR_BODY_LIMIT) -> str:
     """오류 메시지용. 비밀 문자열 마스킹 후 절단 (보안 D·I)."""
     out = text
