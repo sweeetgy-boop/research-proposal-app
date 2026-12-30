@@ -2105,6 +2105,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/editor/{ref}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Open Editor */
+        get: operations["open_editor_v1_editor__ref__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/editor/{ref}/working": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Autosave Editor */
+        put: operations["autosave_editor_v1_editor__ref__working_put"];
+        post?: never;
+        /** Discard Editor */
+        delete: operations["discard_editor_v1_editor__ref__working_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/editor/{ref}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Save Editor */
+        post: operations["save_editor_v1_editor__ref__versions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/editor/{ref}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restore Editor */
+        post: operations["restore_editor_v1_editor__ref__restore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/examples": {
         parameters: {
             query?: never;
@@ -3642,6 +3711,16 @@ export interface components {
             needs_check?: boolean;
         };
         /**
+         * CellPatch
+         * @description 화면이 보내는 칸 하나 — 칸을 통째로.
+         */
+        CellPatch: {
+            /** Key */
+            key: string;
+            /** Blocks */
+            blocks?: (components["schemas"]["EditParagraph"] | components["schemas"]["EditHeading"] | components["schemas"]["EditList"] | components["schemas"]["EditTable"] | components["schemas"]["EditChoice"] | components["schemas"]["EditFigure"])[];
+        };
+        /**
          * ClassCode
          * @description 분류 코드 후보 — verified 가 unverified 면 검색에 쓰지 않고 화면에 '확인 못 함' 으로 둔다.
          */
@@ -3837,12 +3916,138 @@ export interface components {
                 [key: string]: unknown;
             } | null;
         };
+        /** EditChoice */
+        EditChoice: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "choice";
+            /** Id */
+            id: string;
+            /** Options */
+            options?: components["schemas"]["EditOption"][];
+            /**
+             * Multiple
+             * @default false
+             */
+            multiple?: boolean;
+            /** Selected */
+            selected?: string[];
+        };
+        /** EditColumn */
+        EditColumn: {
+            /** Key */
+            key: string;
+            /**
+             * Title
+             * @default
+             */
+            title?: string;
+        };
+        /**
+         * EditFigure
+         * @description 그림·사진 — 보기만. 저장할 때 와도 무시한다.
+         */
+        EditFigure: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "figure";
+            /** Id */
+            id: string;
+            /**
+             * Source
+             * @default figure
+             * @enum {string}
+             */
+            source?: "figure" | "photo";
+            /**
+             * Caption
+             * @default
+             */
+            caption?: string;
+            /**
+             * Figure Id
+             * @default
+             */
+            figure_id?: string;
+        };
+        /** EditHeading */
+        EditHeading: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "heading";
+            /** Id */
+            id: string;
+            /**
+             * Level
+             * @default 1
+             */
+            level?: number;
+            /** Runs */
+            runs?: components["schemas"]["EditRun"][];
+        };
         /** EditIn */
         EditIn: {
             /** Base Version */
             base_version: number;
             /** Sections */
             sections: components["schemas"]["SectionIn"][];
+        };
+        /** EditList */
+        EditList: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "list";
+            /** Id */
+            id: string;
+            /**
+             * Ordered
+             * @default false
+             */
+            ordered?: boolean;
+            /** Items */
+            items?: components["schemas"]["EditRun"][][];
+        };
+        /** EditOption */
+        EditOption: {
+            /** Key */
+            key: string;
+            /**
+             * Label
+             * @default
+             */
+            label?: string;
+        };
+        /** EditParagraph */
+        EditParagraph: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "paragraph";
+            /** Id */
+            id: string;
+            /** Runs */
+            runs?: components["schemas"]["EditRun"][];
+            /** From */
+            from?: string | null;
+            /**
+             * Locked
+             * @default false
+             */
+            locked?: boolean;
+            /**
+             * Mark
+             * @default
+             */
+            mark?: string;
         };
         /** EditRequest */
         EditRequest: {
@@ -3859,6 +4064,112 @@ export interface components {
             base_version?: number | null;
             /** Done Annotations */
             done_annotations?: string[];
+        };
+        /** EditRow */
+        EditRow: {
+            /**
+             * Key
+             * @default
+             */
+            key?: string;
+            /**
+             * Title
+             * @default
+             */
+            title?: string;
+            /** Cells */
+            cells?: {
+                [key: string]: string;
+            };
+        };
+        /** EditRun */
+        EditRun: {
+            /**
+             * Text
+             * @default
+             */
+            text?: string;
+            /**
+             * Bold
+             * @default false
+             */
+            bold?: boolean;
+        };
+        /** EditTable */
+        EditTable: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "table";
+            /** Id */
+            id: string;
+            /** Columns */
+            columns?: components["schemas"]["EditColumn"][];
+            /** Rows */
+            rows?: components["schemas"]["EditRow"][];
+            /**
+             * Fixed Rows
+             * @default false
+             */
+            fixed_rows?: boolean;
+            /**
+             * Max Rows
+             * @default 0
+             */
+            max_rows?: number;
+        };
+        /** EditorRestoreIn */
+        EditorRestoreIn: {
+            /** Version */
+            version: number;
+            /** Base Version */
+            base_version: number;
+            /** Base Rev */
+            base_rev: number;
+        };
+        /** EditorVersionIn */
+        EditorVersionIn: {
+            /** Base Version */
+            base_version: number;
+            /** Base Rev */
+            base_rev: number;
+            /**
+             * Screen
+             * @default
+             */
+            screen?: string;
+            /**
+             * Seq
+             * @default 0
+             */
+            seq?: number;
+            /** Cells */
+            cells?: components["schemas"]["CellPatch"][];
+            /**
+             * Note
+             * @default
+             */
+            note?: string;
+        };
+        /** EditorWorkingIn */
+        EditorWorkingIn: {
+            /** Base Version */
+            base_version: number;
+            /** Base Rev */
+            base_rev: number;
+            /**
+             * Screen
+             * @default
+             */
+            screen?: string;
+            /**
+             * Seq
+             * @default 0
+             */
+            seq?: number;
+            /** Cells */
+            cells?: components["schemas"]["CellPatch"][];
         };
         /**
          * EvidenceDecision
@@ -10119,6 +10430,180 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    open_editor_v1_editor__ref__get: {
+        parameters: {
+            query?: {
+                version?: number | null;
+            };
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    autosave_editor_v1_editor__ref__working_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EditorWorkingIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    discard_editor_v1_editor__ref__working_delete: {
+        parameters: {
+            query: {
+                base_version: number;
+                base_rev: number;
+                what?: "all" | "working" | "leftover";
+                id?: string;
+            };
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_editor_v1_editor__ref__versions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EditorVersionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restore_editor_v1_editor__ref__restore_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EditorRestoreIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

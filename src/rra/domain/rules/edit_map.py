@@ -129,7 +129,7 @@ def own_only(cell: EditCell, blocks: Iterable[EditBlock]) -> list[EditBlock]:
 
 
 # ── 글 조각 ───────────────────────────────────────────────
-def _letters(text: str) -> str:
+def letters(text: str) -> str:
     """띄어쓰기를 뺀 글 — 정리로 글자가 없어졌는지 볼 때."""
     return "".join(text.split())
 
@@ -414,7 +414,7 @@ def apply_to_sections(
         for p in own:
             raw = plain(p.runs)
             text = clean_sentence(raw)
-            if _letters(text) != _letters(raw):
+            if letters(text) != letters(raw):
                 found.append(_notice(TEXT_CLEANED, key, p.id, text, CLEANED_MESSAGE))
             if not text:
                 continue

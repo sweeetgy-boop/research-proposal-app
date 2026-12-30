@@ -10,7 +10,7 @@ import pytest
 from rra.composition import build_forms
 from rra.domain.models.project import DOC_KIND_LABEL, DocKind, WorkDoc
 from rra.domain.rules import shared_view as sv
-from tests.shared_samples import SAMPLES, marked
+from tests.shared_samples import SAMPLES, form_template, mark, marked
 from tests.shared_stored import STORED, gaps
 
 FORMS = build_forms()
@@ -141,3 +141,22 @@ def test_unknown_choices_and_a_report_without_a_form_are_filtered():
 @pytest.mark.parametrize("name", sorted(sv.RESPONSES))
 def test_a_new_response_field_does_not_leave(name):
     assert sv.shared_response(name, {"몰래 더한 칸": 1, "title": "제목"}) == {"title": "제목"}
+
+
+def test_fixed_rows_are_masked_the_same_way_in_both_stored_shapes():
+    """자가 점검의 평가 표 — 행 이름마다 적힌 꼴과 줄 목록(운영의 꼴)이 같은 칸만 나간다."""
+    form = FORMS["standard_annex04"]
+    listed = form_template(form, listed=True)
+    named = form_template(form)
+    table = next(s for s in form.sections if s.key == "evaluation")
+    assert isinstance(listed["evaluation"], list) and isinstance(named["evaluation"], dict)
+    _, doc = doc_of("plan_self_eval")
+    seen = []
+    for template in (listed, named):
+        content = {**doc.content, "values": mark(template, "v", {}, extra=True)}
+        out = sv.shared_doc(doc.model_copy(update={"content": content}), FORMS).content["values"]
+        rows = out["evaluation"]
+        rows = rows if isinstance(rows, list) else [rows[r.key] for r in table.rows]
+        seen.append([sorted(row) for row in rows])
+        assert "zz_extra" not in dumped(out)
+    assert seen[0] == seen[1] == [sorted(c.key for c in table.columns)] * len(table.rows)

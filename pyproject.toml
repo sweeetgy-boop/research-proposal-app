@@ -447,8 +447,29 @@ forbidden_modules = ["rra.adapters.runs.file_run_store", "rra.adapters.persisten
 name = "editor rules and model are pure text mapping — no I/O, no clock"
 type = "forbidden"
 source_modules = ["rra.domain.models.edit_doc", "rra.domain.rules.edit_cells",
-                  "rra.domain.rules.edit_map", "rra.domain.rules.edit_conflict"]
+                  "rra.domain.rules.edit_map", "rra.domain.rules.edit_conflict",
+                  "rra.domain.rules.edit_slots", "rra.domain.rules.edit_tables",
+                  "rra.domain.rules.edit_grounds"]
 forbidden_modules = ["os", "shutil", "tempfile", "yaml", "time", "datetime", "logging", "httpx"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "editor work-document adapter reads the cell tables, never a document kind's own rules"
+type = "forbidden"
+source_modules = ["rra.adapters.editing.form_doc", "rra.domain.rules.edit_slots"]
+forbidden_modules = ["rra.domain.rules.edit_tables", "rra.domain.rules.trend_report",
+                     "rra.domain.rules.patents", "rra.domain.rules.promo",
+                     "rra.domain.rules.slides", "rra.domain.rules.refine",
+                     "rra.domain.rules.feasibility", "rra.domain.rules.report_phase",
+                     "rra.domain.rules.plans", "rra.domain.rules.plan_budget"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "shared save path only orders the rules — no use case, adapter or assembly"
+type = "forbidden"
+source_modules = ["rra.entrypoints.api.doc_content"]
+forbidden_modules = ["rra.application.usecases", "rra.application.services", "rra.adapters",
+                     "rra.composition", "rra.compose_ext"]
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]

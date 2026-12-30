@@ -53,6 +53,7 @@ export function sending(ref: string, work: Promise<unknown>): void {
   const mine: Promise<unknown> = work.finally(() => going.get(ref) === mine && going.delete(ref));
   going.set(ref, mine);
 }
+export const pending = (ref: string): Promise<unknown> | undefined => going.get(ref);
 export const sent = (ref: string, ms: number): Promise<unknown> => Promise.race([going.get(ref), new Promise((r) => setTimeout(r, going.has(ref) ? ms : 0))]);
 
 export function useKept(ref: string): readonly Kept[] {

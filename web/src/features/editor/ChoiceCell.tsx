@@ -2,7 +2,7 @@
 import * as React from "react";
 import { Button } from "@/components/ui/button";
 import type { Cell, ChoiceBlock } from "./api";
-import type { Desk } from "./desk";
+import { landIn, spotIn, type Desk } from "./desk";
 import { ValueHistory } from "./undo";
 
 export function ChoiceCell({ cell, block, desk, labelledBy, describedBy }: { cell: Cell; block: ChoiceBlock; desk: Desk; labelledBy: string; describedBy: string }) {
@@ -31,6 +31,8 @@ export function ChoiceCell({ cell, block, desk, labelledBy, describedBy }: { cel
         focus: (where) => {
           if (where !== "keep" || !box.current?.contains(document.activeElement)) box.current?.querySelector("input")?.focus();
         },
+        spot: () => spotIn(box.current, "input"),
+        land: (at) => landIn(box.current, "input", at),
         lock: setLocked,
       }),
     [cell.key, block, desk, put],

@@ -167,6 +167,18 @@ async function fabCheck(page: Page, screen: string, found: string[], covered: st
   await shot(page, `fab_${page.viewportSize()!.width}_${screen.replace(/[^0-9a-z가-힣]+/gi, "_")}`);
 }
 
+/** 그림 카드의 단추 줄이 떠 있는 단추 높이를 지나는 동안 8px 마다 — 세 자리만 보면 20px 짜리 좁은 겹침을 놓친다 */
+async function fabPastFigureButtons(page: Page, covered: string[]) {
+  const last = page.getByRole("button", { name: /그림 빼기$/ }).first();
+  await last.waitFor();
+  const top = await last.evaluate((el) => el.getBoundingClientRect().top + scrollY);
+  for (let at = 640; at >= 440; at -= 8) {
+    await page.evaluate((y) => window.scrollTo(0, y), Math.round(top - at));
+    await fabSettled(page);
+    for (const hit of await fabOverlaps(page)) covered.push(`④ 그림 카드 · ${at}px: ${hit}`);
+  }
+}
+
 /** 조작 요소가 촘촘해 한정 범위(REST_RANGE) 안에 빈자리가 없을 수 있는 화면 — 여기서만 단추가 조작 요소의 오른쪽 끝을
  *  가려도 된다(메뉴의 "오류·건의"로도 같은 일을 한다). 나머지 화면은 가림 0. */
 const MAY_COVER = new Set<string>([
@@ -318,6 +330,7 @@ for (const width of [390, 360]) {
         for (const [sub, screen] of runScreens) {
           await page.goto(`/runs/${runId}${sub ? "/" + sub : ""}`);
           await fabCheck(page, screen, found, covered);
+          if (sub === "edit") await fabPastFigureButtons(page, covered);
         }
         await page.goto("/");
         await fabCheck(page, "홈", found, covered);

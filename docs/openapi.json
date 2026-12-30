@@ -5569,6 +5569,296 @@
         }
       }
     },
+    "/v1/editor/{ref}": {
+      "get": {
+        "summary": "Open Editor",
+        "operationId": "open_editor_v1_editor__ref__get",
+        "parameters": [
+          {
+            "name": "ref",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Ref"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 100000,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Version"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Open Editor V1 Editor  Ref  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/editor/{ref}/working": {
+      "put": {
+        "summary": "Autosave Editor",
+        "operationId": "autosave_editor_v1_editor__ref__working_put",
+        "parameters": [
+          {
+            "name": "ref",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Ref"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditorWorkingIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Autosave Editor V1 Editor  Ref  Working Put"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Discard Editor",
+        "operationId": "discard_editor_v1_editor__ref__working_delete",
+        "parameters": [
+          {
+            "name": "ref",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Ref"
+            }
+          },
+          {
+            "name": "base_version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 100000,
+              "minimum": 0,
+              "title": "Base Version"
+            }
+          },
+          {
+            "name": "base_rev",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "title": "Base Rev"
+            }
+          },
+          {
+            "name": "what",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "all",
+                "working",
+                "leftover"
+              ],
+              "type": "string",
+              "default": "all",
+              "title": "What"
+            }
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 40,
+              "pattern": "^[A-Za-z0-9_-]*$",
+              "default": "",
+              "title": "Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Discard Editor V1 Editor  Ref  Working Delete"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/editor/{ref}/versions": {
+      "post": {
+        "summary": "Save Editor",
+        "operationId": "save_editor_v1_editor__ref__versions_post",
+        "parameters": [
+          {
+            "name": "ref",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Ref"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditorVersionIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Save Editor V1 Editor  Ref  Versions Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/editor/{ref}/restore": {
+      "post": {
+        "summary": "Restore Editor",
+        "operationId": "restore_editor_v1_editor__ref__restore_post",
+        "parameters": [
+          {
+            "name": "ref",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Ref"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditorRestoreIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Restore Editor V1 Editor  Ref  Restore Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/examples": {
       "get": {
         "summary": "List Examples",
@@ -9507,6 +9797,62 @@
         "title": "CardText",
         "description": "카드의 글 한 칸. 비어 있을 수 있다(근거가 없어 비워 둠)."
       },
+      "CellPatch": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "maxLength": 40,
+            "minLength": 1,
+            "pattern": "^[a-z][a-z0-9_]*$",
+            "title": "Key"
+          },
+          "blocks": {
+            "items": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/EditParagraph"
+                },
+                {
+                  "$ref": "#/components/schemas/EditHeading"
+                },
+                {
+                  "$ref": "#/components/schemas/EditList"
+                },
+                {
+                  "$ref": "#/components/schemas/EditTable"
+                },
+                {
+                  "$ref": "#/components/schemas/EditChoice"
+                },
+                {
+                  "$ref": "#/components/schemas/EditFigure"
+                }
+              ],
+              "discriminator": {
+                "propertyName": "kind",
+                "mapping": {
+                  "choice": "#/components/schemas/EditChoice",
+                  "figure": "#/components/schemas/EditFigure",
+                  "heading": "#/components/schemas/EditHeading",
+                  "list": "#/components/schemas/EditList",
+                  "paragraph": "#/components/schemas/EditParagraph",
+                  "table": "#/components/schemas/EditTable"
+                }
+              }
+            },
+            "type": "array",
+            "maxItems": 5000,
+            "title": "Blocks"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "key"
+        ],
+        "title": "CellPatch",
+        "description": "화면이 보내는 칸 하나 — 칸을 통째로."
+      },
       "ClassCode": {
         "properties": {
           "code": {
@@ -9969,6 +10315,155 @@
         "title": "DocSaveIn",
         "description": "작업 문서 저장 — 보낸 칸만 바꾼다. base_version(화면이 보고 있던 버전)은 꼭 보낸다 —\n그 사이 다른 창에서 저장했으면 409 (충돌 검사 없이 덮어쓰는 길은 없다)."
       },
+      "EditChoice": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "choice",
+            "title": "Kind",
+            "default": "choice"
+          },
+          "id": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_:.\\-]+$",
+            "title": "Id"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/EditOption"
+            },
+            "type": "array",
+            "maxItems": 64,
+            "title": "Options"
+          },
+          "multiple": {
+            "type": "boolean",
+            "title": "Multiple",
+            "default": false
+          },
+          "selected": {
+            "items": {
+              "type": "string",
+              "maxLength": 40
+            },
+            "type": "array",
+            "maxItems": 64,
+            "title": "Selected"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "EditChoice"
+      },
+      "EditColumn": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "maxLength": 40,
+            "title": "Key"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 80,
+            "title": "Title",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "key"
+        ],
+        "title": "EditColumn"
+      },
+      "EditFigure": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "figure",
+            "title": "Kind",
+            "default": "figure"
+          },
+          "id": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_:.\\-]+$",
+            "title": "Id"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "figure",
+              "photo"
+            ],
+            "title": "Source",
+            "default": "figure"
+          },
+          "caption": {
+            "type": "string",
+            "maxLength": 1000000,
+            "title": "Caption",
+            "default": ""
+          },
+          "figure_id": {
+            "type": "string",
+            "maxLength": 80,
+            "title": "Figure Id",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "EditFigure",
+        "description": "그림·사진 — 보기만. 저장할 때 와도 무시한다."
+      },
+      "EditHeading": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "heading",
+            "title": "Kind",
+            "default": "heading"
+          },
+          "id": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_:.\\-]+$",
+            "title": "Id"
+          },
+          "level": {
+            "type": "integer",
+            "maximum": 3.0,
+            "minimum": 1.0,
+            "title": "Level",
+            "default": 1
+          },
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/EditRun"
+            },
+            "type": "array",
+            "maxItems": 5000,
+            "title": "Runs"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "EditHeading"
+      },
       "EditIn": {
         "properties": {
           "base_version": {
@@ -9993,6 +10488,123 @@
           "sections"
         ],
         "title": "EditIn"
+      },
+      "EditList": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "list",
+            "title": "Kind",
+            "default": "list"
+          },
+          "id": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_:.\\-]+$",
+            "title": "Id"
+          },
+          "ordered": {
+            "type": "boolean",
+            "title": "Ordered",
+            "default": false
+          },
+          "items": {
+            "items": {
+              "items": {
+                "$ref": "#/components/schemas/EditRun"
+              },
+              "type": "array",
+              "maxItems": 5000
+            },
+            "type": "array",
+            "maxItems": 5000,
+            "title": "Items"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "EditList"
+      },
+      "EditOption": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "maxLength": 40,
+            "title": "Key"
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Label",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "key"
+        ],
+        "title": "EditOption"
+      },
+      "EditParagraph": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "paragraph",
+            "title": "Kind",
+            "default": "paragraph"
+          },
+          "id": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_:.\\-]+$",
+            "title": "Id"
+          },
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/EditRun"
+            },
+            "type": "array",
+            "maxItems": 5000,
+            "title": "Runs"
+          },
+          "from": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_:.\\-]+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From"
+          },
+          "locked": {
+            "type": "boolean",
+            "title": "Locked",
+            "default": false
+          },
+          "mark": {
+            "type": "string",
+            "maxLength": 400,
+            "title": "Mark",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "EditParagraph"
       },
       "EditRequest": {
         "properties": {
@@ -10038,6 +10650,229 @@
         },
         "type": "object",
         "title": "EditRequest"
+      },
+      "EditRow": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "maxLength": 80,
+            "title": "Key",
+            "default": ""
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 80,
+            "title": "Title",
+            "default": ""
+          },
+          "cells": {
+            "additionalProperties": {
+              "type": "string",
+              "maxLength": 1000000
+            },
+            "type": "object",
+            "maxProperties": 64,
+            "title": "Cells"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "EditRow"
+      },
+      "EditRun": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "maxLength": 1000000,
+            "title": "Text",
+            "default": ""
+          },
+          "bold": {
+            "type": "boolean",
+            "title": "Bold",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "EditRun"
+      },
+      "EditTable": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "table",
+            "title": "Kind",
+            "default": "table"
+          },
+          "id": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_:.\\-]+$",
+            "title": "Id"
+          },
+          "columns": {
+            "items": {
+              "$ref": "#/components/schemas/EditColumn"
+            },
+            "type": "array",
+            "maxItems": 64,
+            "title": "Columns"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/EditRow"
+            },
+            "type": "array",
+            "maxItems": 400,
+            "title": "Rows"
+          },
+          "fixed_rows": {
+            "type": "boolean",
+            "title": "Fixed Rows",
+            "default": false
+          },
+          "max_rows": {
+            "type": "integer",
+            "maximum": 400.0,
+            "minimum": 0.0,
+            "title": "Max Rows",
+            "default": 0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "EditTable"
+      },
+      "EditorRestoreIn": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "maximum": 100000.0,
+            "minimum": 1.0,
+            "title": "Version"
+          },
+          "base_version": {
+            "type": "integer",
+            "maximum": 100000.0,
+            "minimum": 0.0,
+            "title": "Base Version"
+          },
+          "base_rev": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Base Rev"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "version",
+          "base_version",
+          "base_rev"
+        ],
+        "title": "EditorRestoreIn"
+      },
+      "EditorVersionIn": {
+        "properties": {
+          "base_version": {
+            "type": "integer",
+            "maximum": 100000.0,
+            "minimum": 0.0,
+            "title": "Base Version"
+          },
+          "base_rev": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Base Rev"
+          },
+          "screen": {
+            "type": "string",
+            "maxLength": 40,
+            "pattern": "^[A-Za-z0-9_-]*$",
+            "title": "Screen",
+            "default": ""
+          },
+          "seq": {
+            "type": "integer",
+            "maximum": 1000000000.0,
+            "minimum": 0.0,
+            "title": "Seq",
+            "default": 0
+          },
+          "cells": {
+            "items": {
+              "$ref": "#/components/schemas/CellPatch"
+            },
+            "type": "array",
+            "maxItems": 64,
+            "title": "Cells"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Note",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "base_version",
+          "base_rev"
+        ],
+        "title": "EditorVersionIn"
+      },
+      "EditorWorkingIn": {
+        "properties": {
+          "base_version": {
+            "type": "integer",
+            "maximum": 100000.0,
+            "minimum": 0.0,
+            "title": "Base Version"
+          },
+          "base_rev": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Base Rev"
+          },
+          "screen": {
+            "type": "string",
+            "maxLength": 40,
+            "pattern": "^[A-Za-z0-9_-]*$",
+            "title": "Screen",
+            "default": ""
+          },
+          "seq": {
+            "type": "integer",
+            "maximum": 1000000000.0,
+            "minimum": 0.0,
+            "title": "Seq",
+            "default": 0
+          },
+          "cells": {
+            "items": {
+              "$ref": "#/components/schemas/CellPatch"
+            },
+            "type": "array",
+            "maxItems": 64,
+            "title": "Cells"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "base_version",
+          "base_rev"
+        ],
+        "title": "EditorWorkingIn"
       },
       "EvidenceDecision": {
         "properties": {

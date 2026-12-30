@@ -145,8 +145,9 @@ test("두 화면 충돌 — 내 글은 남고, 비교해서 고른 칸만 최신
   await expect(dialog).toContainText("다른 화면의 글이다.");
   await shot(page, "editor-compare");
   await dialog.getByRole("button", { name: "고른 1칸을 최신 글에 얹기" }).click();
-  await expect.poll(() => linesOf(page, "utilization")).toEqual(["내 글이다. 더 쓴 글."]);
-  expect(await linesOf(page, "expected_management")).toEqual(["다른 화면이 고친 효과다."]); // 남의 고침은 그대로
+  // 최신 글을 다시 읽고 나서 화면이 바뀐다 — 고르지 않은 칸이 남의 고침으로 바뀐 것을 먼저 기다린다
+  await expect.poll(() => linesOf(page, "expected_management")).toEqual(["다른 화면이 고친 효과다."]);
+  expect(await linesOf(page, "utilization")).toEqual(["내 글이다. 더 쓴 글."]);
   await expect(page.getByTestId("editor-mine")).toBeHidden();
   await save(page);
   const doc = await serverDoc(page, runId);

@@ -1,8 +1,9 @@
-"""`EditableDocPort` 계약 (ADR 0132) — 가짜·제안서·연구계획서가 **같은 시험**을 지난다. KE-D 가 문서
-종류를 더하면 `CASES` 에 한 줄. 자료는 모두 지어낸 것이다."""
+"""`EditableDocPort` 계약 (ADR 0132·0136) — 가짜와 편집 화면이 여는 문서가 **같은 시험**을 지난다.
+작업 문서의 자료는 `editor_doc_cases` 의 것이다(종류를 더하면 거기에 한 줄). 모두 지어낸 것이다."""
 
 from __future__ import annotations
 
+import copy
 import json
 from dataclasses import dataclass
 from typing import Any
@@ -16,11 +17,13 @@ from rra.application.ports.editable_doc import (
     EditMemoPort,
     EditMissing,
     EditRaced,
+    EditRefused,
     EditUnavailable,
 )
 from rra.domain.models.draft import Section, Sentence
 from rra.domain.models.edit_doc import EditLeftover, EditMemo, EditParagraph, EditRun, LeftoverCell
 from rra.domain.rules import edit_map
+from tests.entrypoints.editor_doc_cases import CASES as WORK_DOCS
 from tests.entrypoints.editor_helpers import PLAN_VALUES, drafted, editor_app
 from tests.entrypoints.test_projects_api import client_for, staff
 
@@ -32,6 +35,13 @@ class Case:
     ref: str
     cell: str  # 문단 여럿을 둘 수 있는 고칠 수 있는 칸
     guard: Any = None
+    keeps: bool = False  # 새 문단은 저장 규칙이 받지 않는다(출처) — 있던 문단의 글을 바꾼다
+
+    def write(self, base, text: str) -> list[EditParagraph]:
+        made = new(text)
+        if self.keeps:
+            made[0] = made[0].model_copy(update={"id": base.cells()[self.cell].blocks[0].id})
+        return made
 
 
 async def memory(tmp_path):
@@ -52,28 +62,59 @@ async def proposal(tmp_path):
         yield Case(port, owner, rid, "tech_importance")
 
 
-async def plan(tmp_path):
-    ctx = editor_app(tmp_path).state.api_context
-    owner = "staff:aaaaaaaaaaaa"
-    pid = ctx.projects.create_project(owner, title="지어낸 과제").id
-    doc = ctx.projects.create_doc(
-        owner,
-        kind="research_plan",
-        title="지어낸 계획서",
-        project_id=pid,
-        form_id="bylaw_annex03",
-        content={"values": PLAN_VALUES},
-        meta={},
-    )
-    port = next(d for d in ctx.services["editor"].desk.docs if d.handles(doc.id))
+def work_doc(kind: str, cell: str, content, *, form_id=None, meta=None, keeps=False):
+    async def make(tmp_path):
+        ctx = editor_app(tmp_path).state.api_context
+        owner = "staff:aaaaaaaaaaaa"
+        doc = ctx.projects.create_doc(
+            owner,
+            kind=kind,
+            title="지어낸 문서",
+            project_id=ctx.projects.create_project(owner, title="지어낸 과제").id,
+            form_id=form_id,
+            content=copy.deepcopy(content),
+            meta=copy.deepcopy(meta or {}),
+        )
+        port = next(d for d in ctx.services["editor"].desk.docs if d.handles(doc.id))
 
-    def guard(now, content):
-        return ctx.guard_content(now.kind, now, content, None)
+        def guard(now, content):
+            return ctx.guard_content(now.kind, now, content, None)
 
-    yield Case(port, owner, doc.id, "final_goal", guard)
+        yield Case(port, owner, doc.id, cell, guard, keeps)
+
+    return make
 
 
-CASES = {"memory": memory, "proposal": proposal, "plan": plan}
+# 작업 문서마다 문단 여럿을 둘 수 있는 칸 하나
+CELLS = {
+    "report": "goal",
+    "feasibility_review": "necessity",
+    "trend_report": "domestic",
+    "prior_art": "summary",
+    "invention_disclosure": "solution",
+    "patent_spec": "embodiment",
+    "promo": "news_body",
+    "slides": "period_scope",
+    "refined_proposal": "objective",
+}
+CASES = {
+    "memory": memory,
+    "proposal": proposal,
+    "plan": work_doc(
+        "research_plan", "final_goal", {"values": PLAN_VALUES}, form_id="bylaw_annex03"
+    ),
+    **{
+        kind: work_doc(
+            kind,
+            CELLS[kind],
+            made.content,
+            form_id=made.form_id,
+            meta=made.meta,
+            keeps=CELLS[kind] in made.no_new,
+        )
+        for kind, made in WORK_DOCS.items()
+    },
+}
 
 
 @pytest.fixture(params=sorted(CASES))
@@ -88,7 +129,7 @@ def new(text: str) -> list[EditParagraph]:
 
 async def save(case, text: str, base=None) -> int:
     base = base or await case.port.read(case.owner, case.ref)
-    change = case.port.convert(base, {case.cell: new(text)})
+    change = case.port.convert(base, {case.cell: case.write(base, text)})
     return await case.port.save(case.owner, case.ref, base, change, guard=case.guard)
 
 
@@ -115,7 +156,7 @@ async def test_ids_are_unique_and_carry_the_version(case):
 
 async def test_convert_is_stable(case):
     base = await case.port.read(case.owner, case.ref)
-    once = case.port.convert(base, {case.cell: new("새로 쓴 글이다.")})
+    once = case.port.convert(base, {case.cell: case.write(base, "새로 쓴 글이다.")})
     again = case.port.convert(base, once.cells)
     assert list(once.cells) == [case.cell]
     assert again.cells == once.cells and again.payload == once.payload
@@ -123,7 +164,7 @@ async def test_convert_is_stable(case):
 
 async def test_save_makes_one_new_version_and_shows_what_was_promised(case):
     base = await case.port.read(case.owner, case.ref)
-    change = case.port.convert(base, {case.cell: new("새로 쓴 글이다.")})
+    change = case.port.convert(base, {case.cell: case.write(base, "새로 쓴 글이다.")})
     promised = case.port.show(base, change)
     number = await case.port.save(case.owner, case.ref, base, change, guard=case.guard)
     assert number == base.doc.version + 1
@@ -132,6 +173,16 @@ async def test_save_makes_one_new_version_and_shows_what_was_promised(case):
     assert edit_map.same_text(promised.cells, after.doc.cells)
     old = await case.port.read(case.owner, case.ref, base.doc.version)  # 이전 버전은 그대로
     assert edit_map.same_text(old.doc.cells, base.doc.cells)
+
+
+async def test_a_work_document_is_never_saved_without_its_rules(case):
+    if case.guard is None:  # 제안서는 자기 저장 길(RunManager)이 규칙이다
+        return
+    case.guard = None
+    before = (await case.port.read(case.owner, case.ref)).doc.version
+    with pytest.raises(EditRefused):
+        await save(case, "규칙을 지나지 않은 글이다.")
+    assert (await case.port.read(case.owner, case.ref)).doc.version == before
 
 
 async def test_stale_base_is_a_race_not_an_overwrite(case):
@@ -165,7 +216,7 @@ async def test_missing_things_are_missing(case):
 async def test_mirror_and_outside_agree(case):
     base = await case.port.read(case.owner, case.ref)
     assert await case.port.outside(case.owner, case.ref, base) is None
-    change = case.port.convert(base, {case.cell: new("임시로 쓴 글이다.")})
+    change = case.port.convert(base, {case.cell: case.write(base, "임시로 쓴 글이다.")})
     await case.port.mirror(case.owner, case.ref, base, change)
     seen = await case.port.outside(case.owner, case.ref, base)
     assert (seen is not None) is case.port.shares_working

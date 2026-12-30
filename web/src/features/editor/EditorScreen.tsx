@@ -1,7 +1,8 @@
 /** 보면서 고치는 편집 화면 — `/editor/:docRef` (ADR 0133). 문서를 열고, 비교·이전 버전·나가기 창을 다룬다. */
 import "./editor.css";
 import * as React from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { flushSync } from "react-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCrumbTitle } from "@/app/crumbTitle";
 import { useDocKinds } from "@/app/useFeatures";
@@ -18,18 +19,32 @@ import { autosave, discard, loadPictures, openDoc, restoreVersion, saveVersion, 
 import { Compare } from "./Compare";
 import { Desk } from "./desk";
 import { EditorDoc, type DocActions } from "./EditorDoc";
-import { drop, sent, stow, useKept, type MineCell } from "./kept";
-import { asClipboard, clock, leftoverCells, overlay, textOf } from "./model";
+import { drop, pending, sent, stow, useKept, type MineCell } from "./kept";
+import { asClipboard, clock, leftoverCells, overlay, sameContent, textOf } from "./model";
 import { VersionsDialog } from "./VersionsDialog";
 
 /** 떠나기 전에 마지막 저장을 기다리는 상한 */
 const LEAVE_WAIT_MS = 4_000;
+/** 같은 문서를 다시 열 때, 앞 화면이 떠나며 보낸 저장을 기다리는 상한 */
+const REOPEN_WAIT_MS = 15_000;
+/** 화면을 바꾸는 사이 내 자동 저장이 또 갔으면 다시 읽는 횟수 */
+const SHOW_TRIES = 3;
+/** 뒤늦게 닿은 저장을 이으려다 읽지 못했으면 다시 읽기까지 — 처음은 곧, 그 뒤로는 천천히 */
+const REJOIN_RETRY_MS = [500, 3_000] as const;
 
 interface Opened { doc: EditDoc; desk: Desk; pictures: Pictures; touched: readonly string[] }
 /** 무엇을 최신 글과 견주는가. old = 서버에 글만 남은 이전 글 */
 interface Comparing { latest: EditDoc; mine: readonly MineCell[]; old: boolean }
+/** 최신 글 위에 얹을 칸. seen = 고를 때 본 글 — 그 뒤 그 칸이 또 바뀌었으면 얹지 않고 다시 견준다 */
+interface Lay { mine: readonly MineCell[]; keys: ReadonlySet<string>; seen: EditDoc; old: boolean }
 /** 되돌릴 수 없는 버리기 앞의 물음 */
 interface Asking { title: string; text: string; yes: string; go: () => void }
+
+/** `keys` 가운데 두 글 사이에 바뀐 칸이 있는가 */
+function moved(from: EditDoc, to: EditDoc, keys: ReadonlySet<string>): boolean {
+  const now = new Map(to.cells.map((c) => [c.key, c.blocks]));
+  return from.cells.some((c) => keys.has(c.key) && !sameContent(c.blocks, now.get(c.key) ?? []));
+}
 
 export default function EditorScreen() {
   const { docRef = "" } = useParams();
@@ -42,6 +57,7 @@ function Opening({ docRef }: { docRef: string }) {
   const login = useLoginDialog();
   const { toast } = useToast();
   const { open: addressOf } = useDocKinds();
+  const cameFrom = (useLocation().state as { from?: string } | null)?.from;
   const [opened, setOpened] = React.useState<Opened | null>(null);
   const [error, setError] = React.useState<unknown>(null);
   /** 저장된 글과 갈라진 내 글 — 고르거나 버릴 때까지 */
@@ -54,31 +70,108 @@ function Opening({ docRef }: { docRef: string }) {
   const [busy, setBusy] = React.useState(false);
   const desk = React.useRef<Desk | null>(null);
 
-  /** 화면의 글을 바꾸는 **유일한 길**. `lay` 는 최신 글 위에 얹을 칸. 기다릴 것을 다 기다린 뒤, 바꾸기 직전에 지금 화면의 저장 안
-   *  된 글을 보관함에 넣는다 — 기다리는 동안 이어 쓴 글까지 */
-  const show = React.useCallback(async (latest: EditDoc, lay?: { mine: readonly MineCell[]; keys: ReadonlySet<string> }) => {
-    const pictures = await loadPictures(latest);
-    await desk.current?.finishTyping();
+  /** 화면의 글을 바꾸는 **유일한 길**. `lay` 는 최신 글 위에 얹을 칸. 바꾸기 직전에 지금 화면의 저장 안 된 글을 보관함에 넣는다.
+   *  기다림 없이 한 번에 그린다(flushSync) — 그리는 사이에 친 글쇠가 사라진 칸으로 가지 않게 */
+  const draw = React.useCallback((latest: EditDoc, pictures: Pictures, lay?: Lay) => {
     const old = desk.current;
+    if (lay && moved(lay.seen, latest, lay.keys)) {
+      old?.pause(false);
+      toast("그 사이 고른 칸의 저장된 글이 또 바뀌었습니다. 다시 비교해 주십시오.", "info");
+      setComparing({ latest, mine: lay.mine, old: lay.old });
+      return;
+    }
+    const spot = old?.spot() ?? null;
     if (old && !old.retired) {
       stow(old);
       old.retired = true;
     }
     const { doc, changed } = lay ? overlay(latest, lay.mine, lay.keys) : { doc: latest, changed: [] };
-    desk.current = new Desk(doc, { autosave: (body, opts) => autosave(doc.ref, body, opts), version: (body) => saveVersion(doc.ref, body) });
-    setLeftover(doc.leftover);
-    setOpened({ doc, desk: desk.current, pictures, touched: changed });
-  }, []);
+    const next = new Desk(doc, { autosave: (body, opts) => autosave(doc.ref, body, opts), version: (body) => saveVersion(doc.ref, body) }, undefined, spot);
+    desk.current = next;
+    flushSync(() => {
+      setLeftover(doc.leftover);
+      setOpened({ doc, desk: next, pictures, touched: changed });
+    });
+  }, [toast]);
+  /** 사람이 고른 일(열기·최신 글·얹기·되돌리기) — 기다릴 것을 다 기다린 뒤 그린다. 최신 글은 여기서 읽는다: 읽는 사이 이 화면의
+   *  자동 저장이 또 갔으면 읽은 글이 이미 옛것이라, 그대로 열면 자기 저장과 부딪힌다 */
+  const show = React.useCallback(async (read: () => Promise<EditDoc>, lay?: Lay) => {
+    const now = desk.current;
+    const live = () => now !== null && !now.retired && !now.session.halted;
+    let latest: EditDoc;
+    let pictures: Pictures;
+    try {
+      for (let i = 1; ; i++) {
+        await now?.finishTyping();
+        if (i === SHOW_TRIES) now?.pause(true); // 쉬지 않고 치고 있다 — 마지막 한 번은 글을 멈추고 읽는다
+        if (now && live()) await now.session.flush();
+        latest = await read();
+        pictures = await loadPictures(latest);
+        await now?.finishTyping();
+        if (i >= SHOW_TRIES || !now || !live() || !now.session.ahead(latest)) break;
+      }
+    } catch (e) {
+      now?.pause(false);
+      throw e;
+    }
+    draw(latest, pictures, lay);
+  }, [draw]);
+  const [slow, setSlow] = React.useState(false);
   const load = React.useCallback(async () => {
     setError(null);
     try {
-      await sent(docRef, LEAVE_WAIT_MS);
-      await show(await openDoc(docRef, { first: !desk.current }));
+      setSlow(pending(docRef) !== undefined);
+      await sent(docRef, REOPEN_WAIT_MS);
+      await show(() => openDoc(docRef, { first: !desk.current }));
     } catch (e) {
       setError(e);
     }
   }, [docRef, show]);
-  React.useEffect(() => void load(), [load]);
+  /** 기다리다 먼저 연 뒤에 앞 화면의 저장이 닿았다 — 내 저장이지 남의 것이 아니다. 그 글 위에 여기서 고친 칸을 얹어 잇는다.
+   *  **사람이 시킨 일이 아니므로 하던 입력을 끊지 않는다**: 한글을 조합하는 동안에는 몇 분이 걸려도 그대로 두고, 조합이 저절로 끝난
+   *  뒤에만 그린다. 그동안의 자동 저장은 서버의 새 번호로 이어 간다 */
+  const rejoin = React.useCallback(async (wanted: () => boolean) => {
+    const now = desk.current;
+    if (!now) return;
+    const { session } = now;
+    const gone = () => !wanted() || desk.current !== now || now.retired;
+    let behind = false;
+    for (let failed = 0; ; ) {
+      try {
+        if (!behind) {
+          await session.turn();
+          const server = await openDoc(docRef);
+          if (gone() || (server.version <= session.version && server.rev <= session.rev)) return;
+          now.follow(server);
+          behind = true;
+        }
+        await now.quiet();
+        await session.turn();
+        if (gone()) return;
+        const latest = await openDoc(docRef);
+        const pictures = await loadPictures(latest);
+        await now.quiet();
+        if (gone()) return;
+        if (!session.halted && session.ahead(latest)) continue;
+        const mine = now.moving();
+        if (!session.latest(latest) && moved(now.known(), latest, session.mine)) {
+          session.clash();
+          return setComparing({ latest, mine, old: false });
+        }
+        return draw(latest, pictures, { mine, keys: new Set(session.mine), seen: latest, old: false });
+      } catch (e) {
+        if (gone() || (isApiError(e) && e.status === 404)) return;
+        await new Promise((r) => setTimeout(r, REJOIN_RETRY_MS[failed++ ? 1 : 0]));
+      }
+    }
+  }, [docRef, draw]);
+  React.useEffect(() => {
+    let here = true;
+    void load().then(() => pending(docRef)?.then(() => (here ? rejoin(() => here) : undefined)).catch(() => undefined));
+    return () => {
+      here = false;
+    };
+  }, [docRef, load, rejoin]);
 
   const doc = opened?.doc ?? null;
   useCrumbTitle(doc?.title);
@@ -124,9 +217,18 @@ function Opening({ docRef }: { docRef: string }) {
   };
   const latest = async (): Promise<void> => {
     try {
-      await show(await openDoc(docRef));
+      await show(() => openDoc(docRef));
     } catch (e) {
       failed(e, () => void latest());
+    }
+  };
+  const apply = async (from: Comparing, keys: ReadonlySet<string>): Promise<void> => {
+    setComparing(null);
+    try {
+      await show(() => openDoc(docRef), { mine: from.mine, keys, seen: from.latest, old: from.old });
+    } catch (e) {
+      setComparing(from);
+      failed(e, () => void apply(from, keys));
     }
   };
 
@@ -168,13 +270,19 @@ function Opening({ docRef }: { docRef: string }) {
   };
   const restore = (version: number) =>
     swap(async ({ session }) => {
-      if (session.unversioned && !(await session.save()).ok) throw new Error("지금 고치던 글을 먼저 저장하지 못해 되돌리지 않았습니다.");
+      if (session.unversioned && !(await session.save()).ok) {
+        const { status } = session;
+        const why = "detail" in status && status.detail ? ` ${status.detail}` : "";
+        throw new Error(`지금 고치던 글을 먼저 저장하지 못해 되돌리지 않았습니다.${why}`);
+      }
       await session.exclusive((at) => restoreVersion(docRef, version, at));
     }, `v${version}의 내용으로 새 버전을 만들었습니다.`);
   const discardMine = () =>
-    swap(async ({ session }) => {
-      if (!(await session.flush())) throw new Error("서버에 닿지 않아 버리지 못했습니다. 잠시 뒤 다시 해 보십시오.");
-      await session.exclusive((at) => discard(docRef, at));
+    swap(async (now) => {
+      // 버릴 글을 먼저 보내지 않는다 — 서버가 받지 않은 칸도 버릴 수 있어야 한다
+      await now.session.exclusive((at) => discard(docRef, at));
+      now.session.stop();
+      now.retired = true; // 사람이 버리겠다고 골랐다 — 보관하지 않는다
     }, "저장하지 않은 고침을 버렸습니다.");
   const dropLeftover = async (left: Leftover): Promise<void> => {
     try {
@@ -186,8 +294,15 @@ function Opening({ docRef }: { docRef: string }) {
   };
 
   if (error) return <ProblemBanner error={error} onRetry={() => (isApiError(error) && error.status === 401 && desk.current ? relogin(() => void load()) : void load())} />;
-  if (!opened || !doc) return <SkeletonBlock lines={10} />;
-  const home = doc.kind === "proposal" ? `/runs/${encodeURIComponent(doc.ref)}/edit` : addressOf({ doc_id: doc.ref, kind: doc.kind });
+  if (!opened || !doc) {
+    return (
+      <div className="space-y-3">
+        {slow && <p role="status" className="text-sm text-muted-foreground">앞서 쓰던 글을 저장하고 있습니다. 끝나면 이어서 엽니다.</p>}
+        <SkeletonBlock lines={10} />
+      </div>
+    );
+  }
+  const home = doc.kind === "proposal" ? `/runs/${encodeURIComponent(doc.ref)}/edit` : (addressOf({ doc_id: doc.ref, kind: doc.kind }) ?? cameFrom); // 자기 화면이 없는 문서(보고서)는 온 곳으로
   return (
     <div className="mx-auto max-w-4xl space-y-4">
       <header className="flex flex-wrap items-start justify-between gap-2">
@@ -288,11 +403,7 @@ function Opening({ docRef }: { docRef: string }) {
           old={comparing.old}
           onClose={() => setComparing(null)}
           onCopy={(text) => void copy(text)}
-          onApply={(keys) => {
-            const { latest: server, mine } = comparing;
-            setComparing(null);
-            void show(server, { mine, keys });
-          }}
+          onApply={(keys) => void apply(comparing, keys)}
         />
       )}
       {versions && (

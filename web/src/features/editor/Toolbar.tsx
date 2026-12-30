@@ -1,6 +1,6 @@
 /** 편집 도구 막대 — 위에 붙어 따라온다. 단추를 눌러도 글의 커서와 선택이 그대로 남게 `mousedown` 에서 포커스를 옮기지 않는다. */
 import * as React from "react";
-import { Bold, CloudOff, CloudUpload, Heading, History, List, Redo2, Save, Undo2 } from "lucide-react";
+import { Bold, CloudOff, CloudUpload, Heading, History, List, Redo2, Save, Sparkles, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { Desk } from "./desk";
 import { statusText } from "./model";
@@ -26,7 +26,7 @@ function Tool({ label, hint, pressed, disabled, onClick, children }: { label: st
   );
 }
 
-export function Toolbar({ desk, busy, readOnly, onSave, onVersions }: { desk: Desk; busy: boolean; readOnly: boolean; onSave: () => void; onVersions: () => void }) {
+export function Toolbar({ desk, busy, readOnly, rewriting, onRewrite, onSave, onVersions }: { desk: Desk; busy: boolean; readOnly: boolean; /** AI 고치기를 펼쳤는가 */ rewriting: boolean; /** 없으면 AI 고치기를 쓰지 않는다 */ onRewrite?: () => void; onSave: () => void; onVersions: () => void }) {
   const { session, marks } = desk;
   const { status } = session;
   const locked = readOnly || status.kind === "locked" || status.kind === "gone";
@@ -53,6 +53,12 @@ export function Toolbar({ desk, busy, readOnly, onSave, onVersions }: { desk: De
           <List aria-hidden="true" />
         </Tool>
       )}
+      {onRewrite && desk.rewritable !== false && (
+        <Button variant={rewriting ? "secondary" : "ghost"} size="sm" aria-expanded={rewriting} disabled={locked || status.kind === "conflict" || desk.rewritable === null} title="고른 문단을 AI 로 다시 씁니다" onMouseDown={keep} onClick={onRewrite}>
+          <Sparkles aria-hidden="true" />
+          AI로 고치기
+        </Button>
+      )}
       <p className="order-last flex w-full items-center gap-1.5 px-1 text-xs text-muted-foreground sm:order-none sm:w-auto sm:flex-1" data-testid="editor-status" data-state={status.kind}>
         <Icon className="size-4 shrink-0" aria-hidden="true" />
         {readOnly ? "보기만" : statusText(status, session.working)}
@@ -62,7 +68,7 @@ export function Toolbar({ desk, busy, readOnly, onSave, onVersions }: { desk: De
           <History aria-hidden="true" />
           이전 버전
         </Button>
-        <Button size="sm" onMouseDown={keep} onClick={onSave} disabled={busy || readOnly || session.halted || !session.unversioned} title={combo("S")}>
+        <Button size="sm" onMouseDown={keep} onClick={onSave} disabled={busy || readOnly || desk.shut || session.halted || !session.unversioned} title={combo("S")}>
           <Save aria-hidden="true" />
           {busy ? "저장하는 중" : "저장"}
         </Button>

@@ -2,16 +2,16 @@
  *  화면이 다시 그려져도 편집기의 글과 커서, 조합 중인 한글은 건드리지 않는다. */
 import { Editor } from "@tiptap/core";
 import { baseKeymap, toggleMark } from "@tiptap/pm/commands";
-import { redo, undo, undoDepth } from "@tiptap/pm/history";
+import { closeHistory, redo, undo, undoDepth } from "@tiptap/pm/history";
 import { Fragment, Node as PMNode, Slice } from "@tiptap/pm/model";
 import { liftListItem, splitListItem, wrapInList } from "@tiptap/pm/schema-list";
 import { Plugin, PluginKey, Selection, TextSelection, type EditorState, type Transaction } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
-import { pictureKey, type Block, type Cell, type Pictures } from "./api";
-import type { CellHandle, Desk, Marks } from "./desk";
+import { pictureKey, type Block, type Cell, type Pictures, type TextBlock } from "./api";
+import { GONE, type CellHandle, type Desk, type Marks } from "./desk";
 import { fromTiptap } from "./fromTiptap";
 import { readPasted, removedMessage } from "./paste";
-import type { Passage } from "./passage";
+import type { Passage, Replacement } from "./passage";
 import { extensionsFor } from "./schema";
 import { fitted, toNode, toTiptap } from "./toTiptap";
 
@@ -92,6 +92,32 @@ function besideText(cell: Cell, pictures: Pictures): Plugin | null {
     key,
     state: { init: (_, state) => draw(state.doc), apply: (tr, old) => (tr.docChanged ? draw(tr.doc) : old) },
     props: { decorations: (state) => key.getState(state) },
+  });
+}
+
+/** 문단 뒤의 출처 번호 — 편집기의 글이 아니라 문단에 달아 보이는 표시다(모양은 editor.css). 지울 수도 고칠 수도 없고 저장에도
+ *  들어가지 않는다. 나눈 문단의 표시는 저장한 뒤 서버가 정한 대로 보인다. */
+const markKey = new PluginKey<{ marks: ReadonlyMap<string, string>; deco: DecorationSet }>("source-marks");
+function sourceMarks(first: ReadonlyMap<string, string>, desk: Desk): Plugin {
+  const draw = (doc: PMNode, marks: ReadonlyMap<string, string>): DecorationSet => {
+    const out: Decoration[] = [];
+    doc.forEach((node, pos) => {
+      const id = node.attrs.bid as string | null;
+      const mark = id && node.content.size ? (marks.get(id) ?? marks.get(desk.ids.current(id))) : "";
+      if (mark) out.push(Decoration.node(pos, pos + node.nodeSize, { "data-mark": mark }));
+    });
+    return DecorationSet.create(doc, out);
+  };
+  return new Plugin({
+    key: markKey,
+    state: {
+      init: (_, state) => ({ marks: first, deco: draw(state.doc, first) }),
+      apply: (tr, old) => {
+        const marks = (tr.getMeta(markKey) as ReadonlyMap<string, string> | undefined) ?? old.marks;
+        return tr.docChanged || marks !== old.marks ? { marks, deco: draw(tr.doc, marks) } : old;
+      },
+    },
+    props: { decorations: (state) => markKey.getState(state)?.deco },
   });
 }
 
@@ -269,6 +295,8 @@ export function createTextCell(host: HTMLElement, cell: Cell, desk: Desk, pictur
   const view = editor.view;
   editor.registerPlugin(numbering(desk, () => view.composing));
   if (beside) editor.registerPlugin(beside);
+  const marks = new Map(cell.blocks.flatMap((b) => (b.kind === "paragraph" && b.mark ? [[b.id, b.mark] as const] : [])));
+  if (desk.cited) editor.registerPlugin(sourceMarks(marks, desk));
   onEmpty(isEmpty(editor.state.doc));
 
   // 실행 취소 순서 — 편집기 기록에 새 묶음이 생길 때마다 문서 전체 순서에 한 줄
@@ -303,11 +331,23 @@ export function createTextCell(host: HTMLElement, cell: Cell, desk: Desk, pictur
 
   return {
     key: cell.key,
-    read: () => fromTiptap(editor.getJSON(), desk.ids, desk.newId),
+    read: (blanks) => fromTiptap(editor.getJSON(), desk.ids, desk.newId, blanks),
     undo: () => travel(undo),
     redo: () => travel(redo),
     focus: (where) => {
       view.dispatch(view.state.tr.setSelection(where === "end" ? Selection.atEnd(view.state.doc) : where === "start" ? Selection.atStart(view.state.doc) : view.state.selection).scrollIntoView());
+      view.focus();
+    },
+    spot: () => {
+      const { from, to } = view.state.selection;
+      return view.hasFocus() ? { from, to, bold: boldHere(view.state) } : null;
+    },
+    land: ({ from, to, bold: on }) => {
+      const { doc, tr } = view.state;
+      const at = (pos: number) => doc.resolve(Math.min(pos, doc.content.size));
+      view.dispatch(tr.setSelection(TextSelection.between(at(from), at(to))));
+      // 굵게를 켜 두고 아직 치지 않은 자리 — 이어 친 글도 굵게
+      if (view.state.selection.empty && on !== undefined && on !== boldHere(view.state)) bold(view);
       view.focus();
     },
     lock: (locked) => {
@@ -315,10 +355,8 @@ export function createTextCell(host: HTMLElement, cell: Cell, desk: Desk, pictur
     },
     marks: (): Marks => {
       const type = view.state.schema.marks.bold;
-      const { from, to, empty, $from } = view.state.selection;
       const nodes = view.state.schema.nodes;
-      const on = !!type && (empty ? !!type.isInSet(view.state.storedMarks ?? $from.marks()) : view.state.doc.rangeHasMark(from, to, type));
-      return { canBold: !!type, bold: on, headings: !!nodes.heading, lists: !!nodes.bulletList };
+      return { canBold: !!type, bold: boldHere(view.state), headings: !!nodes.heading, lists: !!nodes.bulletList };
     },
     bold: () => bold(view),
     block: (to) => {
@@ -382,8 +420,47 @@ export function createTextCell(host: HTMLElement, cell: Cell, desk: Desk, pictur
       const blocks = fromTiptap(editor.getJSON(), desk.ids, desk.newId).filter((b) => ids.has(b.id));
       return blocks.length ? { cell: cell.key, title: cell.title, blocks, selected: view.state.doc.textBetween(from, to, "\n") } : null;
     },
+    replace: (changes) => {
+      const now = new Map(fromTiptap(editor.getJSON(), desk.ids, desk.newId).map((b) => [b.id, b]));
+      const at = new Map<string, { node: PMNode; pos: number }>();
+      view.state.doc.forEach((node, pos) => {
+        const id = node.attrs.bid ? desk.ids.current(node.attrs.bid as string) : "";
+        if (id && node.type.name === "paragraph" && !at.has(id)) at.set(id, { node, pos });
+      });
+      const spots: { node: PMNode; pos: number; blocks: Replacement["blocks"] }[] = [];
+      for (const { sent, blocks } of changes) {
+        const id = desk.ids.current(sent.id);
+        const [spot, block] = [at.get(id), now.get(id)];
+        if (!spot || block?.kind !== "paragraph" || JSON.stringify(block.runs) !== JSON.stringify(sent.runs)) return GONE;
+        spots.push({ ...spot, blocks });
+      }
+      if (now.size + spots.reduce((n, s) => n + s.blocks.length - 1, 0) > allow.max_blocks) return `이 칸에는 문단을 ${allow.max_blocks}개까지 둘 수 있어 적용하지 않았습니다.`;
+      const { schema } = view.state;
+      const tr = closeHistory(view.state.tr);
+      // 뒤에서부터 — 앞의 자리가 밀리지 않게. 첫 문단은 원래 번호를, 나머지는 새 번호와 근거를 이어받을 자리(from)를 갖는다
+      for (const { node, pos, blocks } of spots.sort((a, b) => b.pos - a.pos)) {
+        const nodes = fitted(blocks, allow, line, desk.newId).map((b, i) => {
+          const made = PMNode.fromJSON(schema, toNode(b as TextBlock));
+          return made.type.create(i ? { ...made.attrs, bid: desk.newId() } : node.attrs, made.content);
+        });
+        tr.replaceWith(pos, pos + node.nodeSize, nodes);
+        tr.setSelection(Selection.near(tr.doc.resolve(pos + nodes.reduce((n, x) => n + x.nodeSize, 0) - 1), -1));
+      }
+      view.dispatch(tr.scrollIntoView());
+      view.dispatch(closeHistory(view.state.tr)); // 이어서 친 글과 한 묶음이 되지 않게
+      return "";
+    },
+    remark: (next) => {
+      if (desk.cited) view.dispatch(view.state.tr.setMeta(markKey, next).setMeta("addToHistory", false));
+    },
     destroy: () => editor.destroy(),
   };
+}
+
+/** 지금 자리(고른 글)가 굵은가 — 이어 치면 굵게 들어가는가 */
+function boldHere({ schema, selection: { from, to, empty, $from }, storedMarks, doc }: EditorState): boolean {
+  const type = schema.marks.bold;
+  return !!type && (empty ? !!type.isInSet(storedMarks ?? $from.marks()) : doc.rangeHasMark(from, to, type));
 }
 
 /** `text` 에서 지우면 `kept` 가 되는 자리들. 지우기만으로 되지 않으면 null. open = `kept` 는 앞부분뿐 — 그 뒤는 건드리지 않는다 */
@@ -399,7 +476,10 @@ function missing(text: string, kept: string, open: boolean): [number, number][] 
     if (last && last[1] === i) last[1] = i + 1;
     else out.push([i, i + 1]);
   }
-  return k === kept.length ? out : null;
+  if (k !== kept.length) return null;
+  // 서버는 끝과 겹친 빈칸도 다듬는다. 화면에서는 빈칸을 지우지 않는다 — 방금 친 띄어쓰기가 사라져 다음 말이 앞말에 붙는다
+  const end = text.trimEnd().length;
+  return out.map(([from, to]): [number, number] => (to === text.length ? [from, Math.min(to, end)] : [from, to])).filter(([from, to]) => text.slice(from, to).trim() !== "");
 }
 
 const isEmpty = (doc: PMNode): boolean => doc.childCount === 1 && doc.firstChild!.isTextblock && doc.firstChild!.content.size === 0;
