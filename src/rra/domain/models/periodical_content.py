@@ -80,6 +80,7 @@ class NewsRow(_Model):
 
 class WeeklyContent(_Model):
     kind: Literal["weekly"] = "weekly"
+    hand_edited: bool = False  # 사람이 고쳤다 — 저장할 때 서버가 적는다
     highlights: list[Highlight] = Field(default_factory=list, max_length=10)
     accent: str = Field(default="", max_length=40)  # 강조색을 쓸 하나(Highlight.id). 비면 첫 줄
     lead: LeadArticle = Field(default_factory=LeadArticle)
@@ -160,6 +161,7 @@ class ProjectProposal(_Model):
 
 class MonthlyContent(_Model):
     kind: Literal["monthly"] = "monthly"
+    hand_edited: bool = False  # 사람이 고쳤다 — 저장할 때 서버가 적는다
     highlights: list[Highlight] = Field(default_factory=list, max_length=10)
     accent: str = Field(default="", max_length=40)
     flow: MonthFlow = Field(default_factory=MonthFlow)

@@ -1,0 +1,118 @@
+"""사람 이름과 내세우는 말 찾기 (ADR 0147). 순수 함수.
+
+`invented_claims.person_names` 는 연구자의 호칭만 본다. 신문 기사에는 "홍길동 사장"·
+"홍길동 장관" 이 흔하므로 성으로 시작하는 이름 뒤의 직함을 더 본다. "서울 시장"·"국내 시장"
+처럼 이름이 아닌 말은 뺀다.
+"""
+
+from __future__ import annotations
+
+import re
+
+from rra.domain.rules import invented_claims as claims
+
+_FAMILY = (
+    "김이박최정강조윤장임한오서신권황안송류유전홍고문양손배백허남심노하곽성차주우구민진지엄채원천방공현함"
+    "변염여추도소석선설마길연위표명기반왕금옥육인맹제모탁국어은편용"
+)
+_TITLES = (
+    "부사장|사장|장관|차관|청장|원장|부회장|회장|의원|도지사|대표이사|본부장|구청장|이사장|총리|대통령|총장"
+    "|상무|전무"
+)
+# 이름이 아닌 말 뒤에도 흔한 직함 — "국내 시장"·"대표 사례"·"감사 결과". 더 가려서 본다
+_LOOSE = "시장|대표|이사|감사|위원장|위원|국장|실장|단장|센터장|소장|기자|지사|군수"
+_AFTER = r"(?=(?:은|는|이|가|을|를|의|과|와|도|에게|께서|님|측|등|으로|로)?(?![가-힣]))"
+_NAME = (
+    rf"(?<![가-힣A-Za-z])([{_FAMILY}][가-힣]{{2}}|(?:남궁|황보|제갈|선우|독고|사공)[가-힣]{{1,2}})"
+)
+# 직함 앞에 기관이나 지역이 끼기도 한다 — "홍길동 가상공사 사장"·"홍길동 서울시장"
+_PLACE = r"(?:[가-힣]{1,12}(?:부|청|처|공사|공단|그룹|회사|원|협회|학회|은행|건설|철도)\s?)"
+_CALLED = re.compile(rf"{_NAME}(?:\s?|\s{_PLACE})({_TITLES}){_AFTER}")
+_CALLED_LOOSE = re.compile(
+    rf"{_NAME}\s(?:{_PLACE}|[가-힣]{{2,3}}(?=시장|군수))?({_LOOSE})"
+    r"(?=(?:은|는|이|가|을|를|의|과|와|도|에게|께서|님)?(?:[,.()\n]|$)|(?:은|는|이|가|께서|의|과|와|에게)\s)"
+)
+_SHORT = re.compile(
+    rf"(?<![가-힣A-Za-z])([{_FAMILY}][가-힣])\s(부사장|사장|장관|차관|청장|부회장|회장|의원|도지사){_AFTER}"
+)
+_CALLED_FIRST = re.compile(
+    rf"(?:{_TITLES})\s([{_FAMILY}][가-힣]{{2}})(?=(?:은|는|이|가|을|를|의|과|와|도)?(?:[\s,()]|$))"
+)
+# 이름처럼 생긴 세 글자·두 글자의 여느 말
+_NOT_NAME = frozenset(
+    """
+    한국의 한국형 전기차 고속철 신재생 이번주 이날의 유럽의 정부의 지역별 전국의 공공의 연구원
+    연구소 위원회 도시철 국토부 지방청 지방의 전문가 유관부 경기도 전라도 강원도 제주도 한반도
+    서울시 인천시 고양시 수원시 성남시 안양시 용인시 안산시 하남시 구리시 이천시 양주시 여주시
+    원주시 강릉시 전주시 공주시 진주시 김포시 김해시 제주시 오산시 신임인 전임인 현직인 임시의
+    주식의 주요한 신규의 공동의 이사회 노동부 환경부 국방부 교육부 조달청 기상청 특허청 산림청
+    경찰청 소방청 검찰청 국세청 관세청 통계청 차세대 우주선 반도체 원자력 전력망 신호기 선로변
+    차량용 기관차 정거장 승강장 지하철 자동차 조선업 제조업 건설업 부동산 신도시 주택의 노조위
+    서울의 부산의 인천의 이어서 우리의 모든것 소속의 전담할 선임된 임명된 안전의 기술의 지난해
+    올해의 내년의
+    """.split()
+)
+_NOT_SHORT = frozenset(
+    """
+    신임 전임 현직 임시 공동 한국 중국 미국 영국 서울 인천 고양 성남 안양 용인 안산 하남 구리
+    이천 양주 여주 원주 강릉 전주 공주 진주 김포 김해 제주 오산 국회 지방 지역 기술 안전 차량
+    전기 정비 운영 연구 기획 경영 신규 주요 전국 국내 유럽 이번 현재 노조 정부 여당 야당 소속
+    해당 우리 이전 전체 양측 양사 공사 회사 본사 지사 원청 조합 협회
+    """.split()
+)
+_MARKET = re.compile(
+    r"(?:은|는|이|가|을|를|의)?\s*(?:규모|점유|진출|성장|확대|공략|수요|경쟁|전망|가격|개척|선점|커|열)"
+)
+
+
+def people(text: str) -> list[str]:
+    """글에 있는 사람 이름."""
+    out = [
+        n
+        for n in claims.person_names(text)
+        if n not in _NOT_NAME | _NOT_SHORT
+        and n[1:] not in _TAILS
+        and n[-1] not in "시도부청처의체템험객계"
+    ]
+    for m in _CALLED.finditer(text):
+        if m[1] not in _NOT_NAME and m[1][-1] not in "시도군구부청처의" and m[1][1:] not in _TAILS:
+            out.append(m[1])
+    for m in _CALLED_LOOSE.finditer(text):
+        name = m[1]
+        noun = name in _NOT_NAME or name[-1] in "시도군구부청처의체템험지벽객차철업품기비"
+        if not noun and name[1:] not in _TAILS and not _MARKET.match(text, m.end()):
+            out.append(name)
+    out += [m[1] for m in _SHORT.finditer(text) if m[1] not in _NOT_SHORT]
+    out += [m[1] for m in _CALLED_FIRST.finditer(text) if m[1] not in _NOT_NAME]
+    return list(dict.fromkeys(out))
+
+
+_TAILS = (
+    "구원",
+    "술원",
+    "작사",
+    "조사",
+    "영사",
+    "공사",
+    "동차",
+    "차선",
+    "거장",
+    "너지",
+    "전성",
+    "사업",
+)
+
+
+# ── 내세우는 말 ───────────────────────────────────────────
+_BOAST = re.compile(
+    r"(?:세계|국내|아시아|업계|사상|전국)?\s?(?:최초|유일|처음)|유례\s?없|독보적|전례\s?없"
+)
+_EN_BOAST = re.compile(r"world.?s first|first in the world|first[- ]ever|first of its kind", re.I)
+
+
+def boasts(text: str) -> list[str]:
+    """ "세계 최초"·"유일" 처럼 근거가 있어야 하는 말."""
+    out = [" ".join(m[0].split()) for m in _BOAST.finditer(text)]
+    if _EN_BOAST.search(text):
+        out += ["세계 최초", "최초"]
+    return list(dict.fromkeys(out))
