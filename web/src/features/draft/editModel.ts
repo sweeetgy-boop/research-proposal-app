@@ -1,6 +1,6 @@
 /** ④ 직접 수정 편집 모델 — 순수 함수. 문장 단위 선택(keep/use_revision/manual/delete/insert_after)과
  *  섹션 통문 편집을 EditRequest(저장)·WorkingIn(임시 저장)·미리보기 텍스트로 바꾼다. */
-import type { EditRequest, ReviewComment, SentenceEdit, VersionSection, WorkingIn } from "@/api/types";
+import type { EditRequest, ReviewComment, SentenceEdit, VersionSection, WorkingIn, WorkingOut } from "@/api/types";
 
 export type Action = "keep" | "use_revision" | "manual" | "delete" | "insert_after";
 
@@ -62,6 +62,20 @@ export function toEditRequest(state: EditState, baseVersion: number, revisions: 
     note: state.note.slice(0, 200),
     base_version: baseVersion,
     done_annotations: state.doneAnnotations,
+  };
+}
+
+/** 임시 저장을 새 버전으로 저장하는 요청 (⑤). 글을 비운 칸만 빈 통문으로 보낸다 — 빈 목록은 "바꾸지 않음"이다 */
+export function workingToRequest(w: WorkingOut["working"], version: number): EditRequest {
+  return {
+    sentences: [],
+    sections: w.sections.map((x) => {
+      const texts = x.texts ?? [];
+      return { section: x.section, texts, text: texts.length > 0 ? null : (x.text ?? ""), order: null };
+    }),
+    note: w.note || "임시 편집 저장",
+    base_version: w.base_version ?? version,
+    done_annotations: [],
   };
 }
 

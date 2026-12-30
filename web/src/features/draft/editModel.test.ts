@@ -1,5 +1,5 @@
 import type { ReviewComment, VersionSection } from "@/api/types";
-import { countChanges, emptyEditState, fromWorking, isDirty, previewTexts, splitSentences, toEditRequest, toWorking, usableRevisions } from "./editModel";
+import { countChanges, emptyEditState, fromWorking, isDirty, previewTexts, splitSentences, toEditRequest, toWorking, usableRevisions, workingToRequest } from "./editModel";
 
 const sections: VersionSection[] = [
   {
@@ -47,6 +47,18 @@ describe("editModel", () => {
       { sentence_id: "s:objective:0", action: "delete" },
     ]);
     expect(countChanges(state)).toBe(4);
+  });
+
+  it("임시 저장 → 저장 요청 (⑤) — 문장 목록이 있으면 통문을 보내지 않고, 비운 칸만 빈 통문으로 보낸다", () => {
+    const w = { sections: [{ section: "method", texts: ["글임."] }, { section: "objective", texts: [] }, { section: "title", text: "통문" }], note: "", base_version: 3, saved_at: "" };
+    expect(workingToRequest(w, 9)).toMatchObject({
+      base_version: 3,
+      sections: [
+        { section: "method", texts: ["글임."], text: null },
+        { section: "objective", texts: [], text: "" },
+        { section: "title", texts: [], text: "통문" },
+      ],
+    });
   });
 
   it("미리보기 텍스트 = 임시 저장 본문", () => {

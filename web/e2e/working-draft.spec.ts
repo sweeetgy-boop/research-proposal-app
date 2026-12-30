@@ -60,3 +60,32 @@ test("실제 편집이 임시로 남아 있으면 ⑤ 에서 [버리고 검토 �
   expect(await hasWorking(page, id)).toBe(false);
   await expect(page.getByTestId("working-notice")).toHaveCount(0);
 });
+
+test("④ 에서 고친 글이 ⑤ [저장하고 검토 요청] 뒤에도 모든 칸에 그대로 있다", async ({ page }) => {
+  await login(page);
+  const id = await createRun(page);
+  await waitFiguresDone(page, id);
+  const saved = async () => {
+    const draft = await (await page.request.get(`/v1/runs/${id}/draft`)).json();
+    const texts = Object.fromEntries(draft.sections.map((s: { key: string; sentences: { text: string }[] }) => [s.key, s.sentences.map((x) => x.text)]));
+    return { version: draft.version as number, texts: texts as Record<string, string[]> };
+  };
+  const before = await saved();
+  expect(Object.values(before.texts).filter((t) => t.length > 0).length).toBeGreaterThan(2);
+
+  await subnav(page, "직접 수정").click();
+  await page.getByLabel("섹션 전체를 통문으로 편집").first().check();
+  const box = page.locator("textarea").first();
+  const mine = "직접 고친 문장을 검토 앞에 저장한다.";
+  await box.fill(mine);
+  await expect.poll(() => hasWorking(page, id), { timeout: 15_000 }).toBe(true);
+
+  await subnav(page, "최종 검토").click();
+  await page.getByTestId("working-notice").getByRole("button", { name: "저장하고 검토 요청" }).click();
+  await expect(page.getByRole("heading", { name: /AI 최종 검토/ })).toBeVisible({ timeout: 30_000 });
+  const after = await saved();
+  expect(after.version).toBe(before.version + 1);
+  const changed = Object.keys(before.texts).filter((k) => JSON.stringify(after.texts[k]) !== JSON.stringify(before.texts[k]));
+  expect(changed).toHaveLength(1);
+  expect(after.texts[changed[0]!]).toEqual([mine]);
+});
