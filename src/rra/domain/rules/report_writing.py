@@ -47,7 +47,16 @@ from rra.domain.rules.report_checks import Doubt
 from rra.domain.rules.report_compare import Item
 from rra.domain.rules.report_layout import POINTER
 from rra.domain.rules.source_outline import OBJECT_KINDS, TEXT_KINDS, Placed
-from rra.domain.rules.source_refs import key_of, one_line, ref_of, split_key, strip_pointers
+from rra.domain.rules.source_refs import (
+    book_names,
+    join_sources,
+    key_of,
+    one_line,
+    ref_of,
+    sources_of,
+    split_key,
+    strip_pointers,
+)
 
 MAX_SENTENCE = 600
 _SENTENCE = re.compile(r"(?<=[^\d\s][.!?])\s+")
@@ -66,6 +75,7 @@ _WORDY = re.compile(r"[가-힣A-Za-z0-9%℃]")
 
 REASONS: dict[str, str] = {
     "no_refs": "근거로 삼은 자료를 적지 않았습니다.",
+    "several_refs": "한 문장에 본문의 여러 문단을 이었습니다.",
     "unknown_ref": "올린 자료에 없는 근거를 적었습니다.",
     "source": "자료에 없는 출처가 들어 있습니다.",
     "korean_number": "자료에 없는 수가 들어 있습니다.",
@@ -359,7 +369,7 @@ def _safe(text: str) -> str:
 def _passage_lines(found: Iterable[Passage]) -> list[str]:
     """여러 자료의 조각이 섞였으면 어느 자료의 것인지 적는다 — 두 조사의 내용을 하나로 잇지 않게."""
     found, lines = list(found), []
-    books = {s: f"자료 {n}" for n, s in enumerate(dict.fromkeys(p.source for p in found), 1)}
+    books = book_names(p.source for p in found)
     for p in found:
         of = f' from="{books[p.source]}"' if len(books) > 1 else ""
         text = _safe(p.text)
@@ -385,8 +395,10 @@ def write_prompt(
     conflicts: Sequence[NumberConflict],
     cfg: WritingSettings,
     only: Sequence[str] | None = None,
+    summary: bool = False,
 ) -> str:
-    """only: 숫자를 고른 뒤 그 항목의 문장만 다시 쓸 때. 빈 목록이면 항목 없이 문단 하나만."""
+    """only: 숫자를 고른 뒤 그 항목의 문장만 다시 쓸 때. 빈 목록이면 항목 없이 문단 하나만.
+    summary: 한 줄에 한 문장씩 쓰는 요약문."""
     parts = [f"[장] {_safe(one_line(chapter))}\n[절] {_safe(one_line(section))}"]
     if only:
         lines = _safe("\n".join(f"- {item}" for item in only))
@@ -398,14 +410,28 @@ def write_prompt(
         head = "[정한 숫자 — 자료마다 다르지만 이것으로 쓴다]\n"
         parts.append(head + _safe("\n".join(chosen)))
     parts.append("[자료]\n" + "\n".join(_passage_lines(bundle.passages)))
-    parts.append(f"문단은 {cfg.max_paragraphs}개까지, 하나에 {cfg.max_paragraph_chars}자까지 쓴다.")
+    if summary:
+        parts.append(f"문장은 {cfg.max_summary_sentences}개까지, 한 줄에 한 문장씩 쓴다.")
+    else:
+        size = cfg.max_paragraph_chars
+        parts.append(f"문단은 {cfg.max_paragraphs}개까지, 하나에 {size}자까지 쓴다.")
     return "\n\n".join(parts)
+
+
+# 버릴 만큼 틀리지는 않았지만 한 번 다시 쓰게 할 것 — 무엇을 말하는지 그 글로는 알 수 없다
+UNCLEAR = frozenset(("dangling", "whose"))
+
+
+def faults(checked: Checked) -> list[str]:
+    """다시 쓰게 할 까닭."""
+    unclear = [d.code for _, found in checked.checks for d in found if d.code in UNCLEAR]
+    return [reason_text(r) for _, r in checked.dropped] + [report_checks.DOUBTS[c] for c in unclear]
 
 
 def again_prompt(prompt: str, failed: Sequence[Checked]) -> str:
     lines = []
     for n, c in enumerate(failed, 1):
-        why = " ".join(dict.fromkeys(reason_text(r) for _, r in c.dropped))
+        why = " ".join(dict.fromkeys(faults(c)))
         lines.append(f'{n}. "{_safe(c.raw)}" — {why}')
     head = "[다시 쓸 문단 — 까닭을 고쳐 같은 차례로 이것만 다시 쓴다]\n"
     return f"{prompt}\n\n{head}" + "\n".join(lines)
@@ -518,6 +544,8 @@ def check(
                 found.insert(0, Doubt("orphan", sure=False))
             if (both := report_checks.mixed(bare, by_source)) is not None:
                 found.append(both)
+            if (vague := report_checks.whose(bare, allowed)) is not None:
+                found.insert(0, vague)
             found += [Doubt(c) for c in number_conflicts.doubt(bare, blocks, conflicts)]
             if found:
                 checks.append((sentence, tuple(found)))
@@ -533,6 +561,43 @@ def check(
     )
 
 
+def check_summary(
+    answer: Answer, bundle: Bundle, conflicts: Sequence[NumberConflict], cfg: WritingSettings
+) -> Checked:
+    """요약문의 문장 — 본문 문단 하나에서만 나온다. 앞 문장을 받는 말은 그 문장이 같은 문단에서
+    나와 바로 앞에 놓였을 때만 풀린다."""
+    if len(set(answer.refs)) > 1:
+        return Checked(answer.text, dropped=((answer.text, "several_refs"),))
+    made = check(answer, bundle, conflicts, cfg)
+    marks = dict(made.checks)
+    for n, sentence in enumerate(made.kept):
+        if report_checks.dangling(sentence) and (not n or made.dropped):
+            marks[sentence] = (Doubt("dangling", sentence), *marks.get(sentence, ()))
+    return replace(made, checks=tuple((s, marks[s]) for s in made.kept if marks.get(s)))
+
+
+def joined(checked: Sequence[Checked], limit: int) -> list[Checked]:
+    """한 문장씩 검사한 요약문을 문단으로 잇는다."""
+    out: list[Checked] = []
+    for c in checked:
+        last = out[-1] if out else None
+        if last is None or len(last.raw) + len(c.raw) > limit:
+            out.append(c)
+            continue
+        refs = {(r.source, r.block): r for r in (*last.refs, *c.refs)} if c.kept else {}
+        out[-1] = Checked(
+            f"{last.raw} {c.raw}",
+            last.kept + c.kept,
+            tuple(refs.values()) or last.refs,
+            tuple(dict.fromkeys(last.sources + c.sources)),
+            last.dropped + c.dropped,
+            last.waiting + c.waiting,
+            last.checks + c.checks,
+            tuple(dict((*last.evidence, *c.evidence)).items()),
+        )
+    return out
+
+
 def to_compare(checked: Sequence[Checked]) -> list[tuple[int, Item]]:
     """AI 에 견주게 할 문장 — (문단의 차례, 문장과 근거). 앞 문장을 늘 함께 준다: 대상이나 수가 앞
     문장에 있으면 그 문장만으로는 달라진 것을 알 수 없다. 원문 그대로인 문장은 앞 문장을 받는 말로
@@ -541,7 +606,7 @@ def to_compare(checked: Sequence[Checked]) -> list[tuple[int, Item]]:
     before = ""
     for n, c in enumerate(checked):
         doubted = {strip_pointers(s): d for s, d in c.checks}
-        several = len({split_key(k)[0] for k, _ in c.evidence}) > 1
+        several = len({s for k, _ in c.evidence for s in sources_of(split_key(k)[0])}) > 1
         for at, sentence in enumerate(map(strip_pointers, c.kept if c.evidence else ())):
             linked = report_checks.linking(sentence)
             last = before if at or linked else ""  # 앞 문단의 문장은 그것을 받을 때만
@@ -553,15 +618,18 @@ def to_compare(checked: Sequence[Checked]) -> list[tuple[int, Item]]:
     return out
 
 
-def settle(checked: Checked, sentence: str, answer: Sequence[Doubt]) -> Checked:
+def settle(checked: Checked, sentence: str, answer: Sequence[Doubt], keep: bool = False) -> Checked:
     """견주는 AI 의 답을 얹는다 — 같다고 했으면(빈 답) 의심은 지우고 확실한 것만 남긴다. 다르다고
-    했으면 모두 남긴다. sentence 는 `to_compare` 가 준 글."""
+    했으면 모두 남긴다. keep: 같다고 해도 의심을 지우지 않는다(요약문). sentence 는 `to_compare` 가
+    준 글."""
     old = dict(checked.checks)
     for kept in checked.kept:
         if strip_pointers(kept) == sentence:
             was = old.get(kept, ())
+            if POINTER.search(kept):  # 표·그림을 가리키는 말은 원문에 없는 것이 당연하다
+                answer = [d for d in answer if d.code != "ai_new"]
             sure = tuple(d for d in was if d.sure)
-            rest = tuple(d for d in was if not d.sure) if answer else ()
+            rest = tuple(d for d in was if not d.sure) if answer or keep else ()
             old[kept] = (*sure, *answer, *rest)
     return replace(checked, checks=tuple((k, old[k]) for k in checked.kept if old.get(k)))
 
@@ -793,7 +861,8 @@ def passages_of(
 
 
 def summary_passages(report: FinalReport, chapters: Iterable[str], limit: int) -> list[Passage]:
-    """요약문의 근거 — 다 쓴 본문의 문단. 길면 절마다 앞 문단부터 고르게 담는다."""
+    """요약문의 근거 — 다 쓴 본문의 문단. 길면 절마다 앞 문단부터 고르게 담는다. 그 문단이 바탕으로
+    삼은 자료를 이름으로 삼는다 — 요약문에서도 자료의 구별을 잃지 않게."""
     want = set(chapters)
     rows = [
         (n, s, p)
@@ -806,13 +875,20 @@ def summary_passages(report: FinalReport, chapters: Iterable[str], limit: int) -
     rows = [(n, i, p) for i, (n, _, p) in enumerate(rows)]
     size, kept = 0, []
     for _n, i, p in sorted(rows, key=lambda r: r[:2]):
-        text = " ".join(t for t in _SENTENCE.split(p.text) if not POINTER.search(t))
+        # 표를 가리키는 표시만 지운다. 문장째 빼면 뒤 문장의 "이러한 경향" 이 받을 것이 없어진다
+        text = " ".join(
+            strip_pointers(t)
+            for t in _SENTENCE.split(p.text)
+            if not _POINTING.search(t) or re.search(r"\d", strip_pointers(t))
+        )
         if not text or size + len(text) > limit:
             continue
         size += len(text)
         kept.append((i, p, re.sub("[“”]", "", text)))
     return [
-        Passage(f"p{k}", "report", p.id, text, (text,), p.refs[0], more=tuple(p.refs[1:]))
+        Passage(
+            f"p{k}", join_sources(p.refs), p.id, text, (text,), p.refs[0], more=tuple(p.refs[1:])
+        )
         for k, (_, p, text) in enumerate(sorted(kept, key=lambda r: r[0]), 1)
     ]
 

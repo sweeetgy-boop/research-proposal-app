@@ -150,3 +150,19 @@ def test_the_mark_reaches_the_paragraph():
     c = rw.settle(c, c.kept[0], rc.read(answer(), [ITEM])[0])
     [p] = rw.to_paragraphs(c, "p", 1, WritingSettings())
     assert "60대 가운데 9대" in p.checks[0].reason and p.checks[0].text == c.kept[0]
+
+
+def test_the_summary_keeps_its_suspicions():
+    c = checked(SAID, checks=((SAID, (MAYBE,)),))
+    assert rw.settle(c, SAID, [], keep=True).checks == c.checks
+
+
+def test_pointing_at_a_table_is_not_something_new():
+    said = "막힘은 {{표:o-src1-b0014}}와 같다."
+    new = Doubt("ai_new", "", "", "까닭")
+    assert rw.settle(checked(said), rw.strip_pointers(said), [new]).checks == ()
+
+
+def test_a_paragraph_of_two_sources_names_both():
+    text = rc.prompt([rc.Item("글이다.", (("src1+src2:p1", "가"), ("src2:p2", "나")))])
+    assert 'from="자료 1·자료 2"' in text and 'from="자료 2"' in text and 'look="mixed"' in text

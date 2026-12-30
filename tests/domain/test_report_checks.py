@@ -43,6 +43,40 @@ def test_a_denial_added_or_lost_is_sure(sentence, source):
     assert found(sentence, source).get("negation") is True
 
 
+@pytest.mark.parametrize(
+    ("sentence", "source"),
+    [
+        ("30kg을 넘는 상자는 따로 둔다.", "30kg을 초과하는 상자는 따로 둔다."),
+        ("상자는 2주 안에 옮긴다.", "상자는 2주 이내에 옮긴다."),
+        ("상자는 세 해 동안 쌓였다.", "상자는 3년 동안 쌓였다."),
+        ("상자는 3년 동안 쌓였다.", "상자는 세 해 동안 쌓였다."),
+        ("한 시간에 30개를 나른다.", "시간당 30개를 나른다."),
+        ("시간당 30개를 나른다.", "한 시간에 30개를 나른다."),
+    ],
+)
+def test_the_same_number_or_condition_in_other_words(sentence, source):
+    assert not [d for d in rc.doubts(sentence, [source]) if d.sure]
+
+
+@pytest.mark.parametrize("mine", ["30kg을 넘게", "30kg을 초과하여"])
+def test_over_is_not_at_least(mine):
+    assert found(f"상자에 {mine} 실었다.", "상자에 30kg 이상 실었다.").get("bound") is True
+
+
+@pytest.mark.parametrize(
+    ("sentence", "hangs"),
+    [
+        ("이러한 경향은 봄에 뚜렷했다.", True),
+        ("그 결과 상자가 줄었다.", True),
+        ("새 상자는 이보다 무거웠다.", True),
+        ("상자가 젖으면 찢어졌고 이러한 일은 봄에 잦았다.", False),
+        ("이 상자는 무겁다.", False),
+    ],
+)
+def test_a_pointing_word_must_be_answered_in_its_sentence(sentence, hangs):
+    assert rc.dangling(sentence) is hangs
+
+
 def test_words_that_deny_without_saying_so_are_only_suspected():
     assert found("겨울에는 분수를 틀지 않는다.", "겨울에는 분수의 물을 멈춘다.") == {
         "negation": False
@@ -115,3 +149,8 @@ def test_two_sources_side_by_side_are_not_mixed(sentence):
 
 def test_one_source_is_never_mixed():
     assert rc.mixed("온실 토마토 40포기", {"src1": [*TWO["src1"], *TWO["src2"]]}) is None
+
+
+def test_another_number_of_years_is_still_a_doubt():
+    for mine, theirs in (("세 해", "5년"), ("3년", "다섯 해")):
+        assert found(f"상자는 {mine} 동안 쌓였다.", f"상자는 {theirs} 동안 쌓였다.")["number"]

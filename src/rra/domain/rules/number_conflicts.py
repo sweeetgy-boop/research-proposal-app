@@ -10,6 +10,8 @@
   값인지가 맞을 때 확실하지 않은 것으로 알린다. 자료마다 맞는 값이 하나뿐이어야 한다.
 - 표: 제목·줄 이름·칸 이름이 모두 같은 칸. 글과 표는 글이 그 줄과 칸을 함께 말할 때.
 - 한 자료 안: 같은 자리에서 세 낱말 이상인 항목은 "다르다", 자리가 다르면 확실하지 않다.
+- 이름을 말하지 않은 수("4.5mm/s 이상이면 멈춘다", "교체까지 여섯 주")는 같은 문장·앞 문장·제목에서
+  대상을 찾아, 다른 자료의 그 항목과 견준다. 이것도 언제나 확실하지 않다.
 - 단위를 바꾸어 같은 값, "약 1,200" 과 "1,234" 처럼 어림으로 맞는 값은 다른 숫자가 아니다.
 - 수와 단위는 `edit_measures` 로 읽는다(붙여 쓴 영문 단위·"47곳").
   앱은 어느 것이 맞는지 고르지 않는다.
@@ -78,6 +80,11 @@ _SURVEYED = re.compile(
     r"(?P<act>조사|점검|측정|분석|설문|시험|관찰|방문|살)(?=[하한했해을를]|[펴폈핀])"
 )
 _BARE = re.compile(r"(?<![가-힣])(?P<item>[가-힣]{1,8})\s+\Z")
+_OF = re.compile(r"\s*(?:가운데|중(?![가-힣])|에서\s*\d|[~∼–-]\s*\d)")
+# "4.5mm/s 이상이면" — 그 값이 기준이다
+_LIMIT = re.compile(
+    r"\s*(?:[을를이가]\s*)?(?:이상|이하|초과|미만|넘|밑돌|웃돌)[가-힣]*?(?:면|때|경우)(?![가-힣])"
+)
 _TABLE_UNIT = re.compile(
     r"[(（\[<]?\s*단\s*위\s*[:：]\s*([^()（）\[\]<>]{1,20}?)\s*(?:[)）\]>]|\Z)"
 )
@@ -126,6 +133,8 @@ class Stated:
     kind: str = ""  # 항목의 끝말 — 무엇을 재는가("기준")
     cell: tuple[frozenset[str], frozenset[str], bool] | None = None  # 표: 줄·칸의 말, 칸이 하나인가
     titles: tuple[str, ...] = ()  # 장·절 이름 그대로
+    near: str = ""  # 이름을 뽑지 못한 수 — 그 수가 든 문장. 대상은 이 글과 앞 문장·제목에서 찾는다
+    before: str = ""  # 그 앞 문장
 
 
 def _tight(text: str) -> str:
@@ -183,10 +192,16 @@ def _table_unit(near: Iterable[str]) -> str:
 
 def _in_text(source: str, block: SourceBlock) -> Iterable[Stated]:
     place = _place(block)
+    before = ""
     for sentence in _SENTENCE.split(one_line(block.text)):
+        last, before = before, sentence
         for m in edit_measures.measures(sentence):
             item = _item(sentence, m)
-            if not item or m.unit in _UNCOUNTED or m.native:
+            if m.unit in _UNCOUNTED or (m.native and m.raw < 3):
+                continue
+            if not item:
+                if (found := _unnamed(source, block, sentence, last, m)) is not None:
+                    yield found
                 continue
             words = _words(item)
             if not words:
@@ -201,6 +216,28 @@ def _in_text(source: str, block: SourceBlock) -> Iterable[Stated]:
                 _step(m) if about else Fraction(0), ref_of(source, block), _word(item.split()[-1]),
                 titles=tuple(map(bare_title, block.path)),
             )  # fmt: skip
+
+
+def _unnamed(
+    source: str, block: SourceBlock, sentence: str, before: str, m: Measure
+) -> Stated | None:
+    """무엇의 수인지 이름으로 말하지 않은 수 — "4.5mm/s 이상이면 멈춘다", "교체까지 여섯 주". 다른
+    자료가 이름을 붙여 말한 것과 견줄 때만 쓴다."""
+    if not m.unit or _OF.match(sentence, m.end) or _CHANGE.match(sentence, m.end):
+        return None
+    titles = tuple(map(bare_title, block.path))
+    limit = _LIMIT.match(sentence, m.end) is not None
+    words = _about(sentence[: m.start] + " " + sentence[m.end :])
+    if not words:
+        return None
+    from_, to = max(0, m.start - 30), m.end + 20
+    shown = one_line(f"{titles[0]} — …{sentence[from_:to]}…" if titles else sentence[from_:to])
+    return Stated(
+        source, words, frozenset(_YEAR.findall(sentence)), _place(block), shown, m.shown,
+        f"{m.unit}/{m.per}" if m.per else m.unit, m.value, Fraction(0), ref_of(source, block),
+        "기준" if limit else _kind_of(sentence, m.unit), titles=titles, near=sentence,
+        before=before,
+    )  # fmt: skip
 
 
 def _item(sentence: str, m: Measure) -> str:
@@ -332,10 +369,11 @@ def find(docs: Mapping[str, SourceDoc]) -> list[NumberConflict]:
     """올린 자료의 다른 숫자 모두 — 자료 사이와 한 자료 안, 표와 글 사이."""
     every = [s for sid, doc in docs.items() for s in stated(sid, doc)]
     by_words: dict[tuple[bool, frozenset[str]], list[Stated]] = {}
-    for s in every:
+    named = [s for s in every if not s.near]
+    for s in named:
         by_words.setdefault((s.cell is not None, s.words), []).append(s)
     groups = [g for found in by_words.values() for g in _groups(found)]
-    groups += _with_tables(every)
+    groups += _with_tables(named)
     groups += _looser(every, groups)
     groups.sort(key=lambda g: (not g.sure, g.first.ref.source, g.first.ref.block))
     out: list[NumberConflict] = []
@@ -390,6 +428,9 @@ class _Said:
     marks: frozenset[str]
 
 
+_ANY = "?"  # 무엇을 재는지 말하지 않았다
+
+
 def _kind_of(text: str, unit: str) -> str:
     """무엇을 재는 수인가 — "허용값"·"기준치" 는 모두 기준이다."""
     if unit in _COUNTS:
@@ -402,6 +443,8 @@ def _kind_of(text: str, unit: str) -> str:
 
 def _said(s: Stated) -> _Said:
     """줄 이름과 칸 이름("진동", "기준값")은 자료마다 달리 나누어 적는다 — 함께 읽는다."""
+    if s.near:
+        return _Said(s, s.kind or _ANY, s.words, _about(" ".join((s.before, *s.titles))), s.marks)
     parts = s.item.split(" — ", 1)
     if s.cell is None:
         what, title = parts[-1], ""
@@ -429,20 +472,27 @@ def _looser(every: Sequence[Stated], groups: Sequence[_Group]) -> list[_Group]:
     모두 들어 있을 때("진동 기준" ↔ "교량 받침의 진동 관리 기준"). 글과 표를 가리지 않는다. 맞는
     값이 하나뿐일 때만 짝짓는다. 언제나 확실하지 않은 것이다."""
     said = [x for x in map(_said, every) if x.kind]
-    by_word: dict[tuple[str, str], list[int]] = {}
+    named: dict[tuple[str, str], list[int]] = {}
+    unnamed: dict[tuple[str, str], list[int]] = {}
     for n, x in enumerate(said):
         for w in x.core or x.extra:
-            by_word.setdefault((x.kind, w), []).append(n)
+            (unnamed if x.at.near else named).setdefault((w, _family(x.at.unit)), []).append(n)
     paired: dict[int, list[int]] = {}
 
     def pairs(n: int) -> list[int]:
         if n not in paired:
             x = said[n]
-            near = {m for w in x.core | x.extra for m in by_word.get((x.kind, w), ())}
+            keys = [(w, _family(x.at.unit)) for w in x.core | x.extra]
+            near = {m for k in keys for m in named.get(k, ())}
+            for found in (unnamed.get(k, ()) for k in keys):
+                if len(found) <= COMMON or not x.at.near:  # 흔한 말로는 이름 없는 둘을 잇지 않는다
+                    near.update(found)
             fits = {m: way for m in sorted(near) if (way := _alike(x, said[m]))}
-            # 제목의 말까지 빌려야 맞는 것은, 그 자료에 이름만으로 맞는 것이 없을 때만
-            named = {said[m].at.source for m, way in fits.items() if way == 2}
-            paired[n] = [m for m, way in fits.items() if way == 2 or said[m].at.source not in named]
+            # 덜 확실하게 맞는 것은, 그 자료에 더 확실하게 맞는 것이 없을 때만
+            best: dict[str, int] = {}
+            for m, way in fits.items():
+                best[said[m].at.source] = max(way, best.get(said[m].at.source, 0))
+            paired[n] = [m for m, way in fits.items() if way == best[said[m].at.source]]
         return paired[n]
 
     out: list[_Group] = []
@@ -475,7 +525,23 @@ def _looser(every: Sequence[Stated], groups: Sequence[_Group]) -> list[_Group]:
         made = _Group(a, False, sides)
         remember(made)
         out.append(made)
+    for n, x in enumerate(said):  # 이미 찾은 값과 같은 값을 적은 다른 자료도 함께 보인다
+        for g in known.get((x.at.source, x.at.ref.block, x.at.value), ()):
+            have = {s.source for s in g.sides}
+            g.sides.extend(
+                said[m].at
+                for m in pairs(n)
+                if said[m].at.source not in have and said[m].at.value == x.at.value
+            )
     return out
+
+
+COMMON = 50
+
+
+def _family(unit: str) -> str:
+    """서로 견줄 수 있는 단위의 묶음."""
+    return {"곳": "개", "건": "개", "종": "개", "°C": "도", "°": "도"}.get(unit, unit)
 
 
 def _one_value(found: Iterable[Stated]) -> bool:
@@ -484,20 +550,39 @@ def _one_value(found: Iterable[Stated]) -> bool:
 
 
 def _alike(x: _Said, y: _Said) -> int:
-    """0 다른 항목 · 1 제목의 말까지 보면 같다 · 2 이름만으로 같다."""
+    """0 다른 항목 · 1 한쪽이 이름을 말하지 않았다 · 2 제목의 말까지 보면 같다 · 3 이름만으로
+    같다."""
     a, b = x.at, y.at
-    if a.source == b.source or x.kind != y.kind or x.marks != y.marks:
+    if a.source == b.source or x.marks != y.marks:
+        return 0
+    if a.near or b.near:
+        return int(_fits(x, y) if a.near else _fits(y, x))
+    if x.kind != y.kind:
         return 0
     if (a.cell is None) == (b.cell is None) and a.words == b.words:
         return 0  # 이름이 같은 것은 앞에서 자리까지 보고 가렸다
     if not (_same_unit(a.unit, b.unit) or {a.unit, b.unit} <= _PLACES):
         return 0
-    less, more = sorted((x, y), key=lambda s: len(s.core))
+    less, more = (x, y) if len(x.core) <= len(y.core) else (y, x)
     if not less.core:  # "높이" 뿐이면 같은 자리에서 말할 때만
-        return int(_share(a, b) or bool(more.core) and more.core <= less.extra)
+        return 2 * (_share(a, b) or bool(more.core) and more.core <= less.extra)
     if less.core <= more.core:
-        return 2
-    return int(bool(less.core & more.core) and less.core <= more.core | more.extra)
+        return 3
+    return 2 * (bool(less.core & more.core) and less.core <= more.core | more.extra)
+
+
+def _fits(x: _Said, y: _Said) -> bool:
+    """이름을 말하지 않은 수 x 가 y 를 말하는가 — 재는 것과 단위가 어긋나지 않고, 무엇의 값인지
+    말하는 낱말이 그 문장이나 앞 문장·제목에 모두 있다."""
+    a, b = x.at, y.at
+    if not (_same_unit(a.unit, b.unit) or {a.unit, b.unit} <= _PLACES):
+        return False
+    if x.kind != y.kind and _ANY not in (x.kind, y.kind):
+        return False
+    if b.near:  # 둘 다 이름이 없으면 말이 많이 겹쳐야 한다
+        few = min(len(x.core), len(y.core))
+        return a.unit not in _COUNTS and len(x.core & y.core) >= max(2, few * 2 / 3)
+    return bool(y.core & x.core) and y.core <= x.core | x.extra
 
 
 def _with_tables(every: Sequence[Stated]) -> Iterable[_Group]:

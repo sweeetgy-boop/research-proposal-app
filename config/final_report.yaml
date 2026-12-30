@@ -38,6 +38,7 @@ writing:
   max_calls: 400
   stop_after_silent: 2       # AI 가 이만큼 잇달아 답하지 않으면 남은 것을 기다리지 않고 멈춘다(장·문단)
   concurrency: 3
+  max_summary_sentences: 15          # 요약문 한 칸의 문장 수 — 문장마다 본문 문단 하나를 근거로
   max_paragraphs: 12
   max_paragraph_chars: 1500
   drop_shared_words: 0.15    # 문장의 낱말 가운데 근거 글에 있는 것이 이보다 적으면 버린다

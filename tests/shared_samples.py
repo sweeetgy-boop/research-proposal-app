@@ -954,8 +954,12 @@ SAMPLES: dict[str, Sample] = {
                         "sides": [{"value": S, "refs": [_REPORT_FAR]}],
                         "sure": True,
                         "chosen": S,
+                        "cleared": True,
+                        "hidden": True,
                     }
                 ],
+                "gone": [{"id": "src9", "sha": S, "reader": N}],
+                "wrote": {"p1": S},
                 "missing": [
                     {
                         "kind": "sentence",

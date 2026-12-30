@@ -277,6 +277,7 @@ class WritingSettings(_Config):
     stop_after_silent: int = Field(default=2, ge=1)  # AI 가 잇달아 답하지 않으면 멈출 장·문단의 수
     concurrency: int = Field(default=3, ge=1, le=16)  # 장 안에서 동시에 쓰는 묶음
     max_paragraphs: int = Field(default=12, ge=1)  # 답 하나의 문단 수
+    max_summary_sentences: int = Field(default=15, ge=1)  # 요약문 한 칸의 문장 수
     max_paragraph_chars: int = Field(default=1500, ge=100)
     # 문장의 낱말 가운데 근거 글에 있는 비율 — 앞의 것보다 적으면 버리고(지어낸 문장), 뒤의 것보다
     # 적으면 표시한다. 쉬운 말을 한자어로 옮기면 겹치는 말이 크게 준다

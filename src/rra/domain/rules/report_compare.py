@@ -17,7 +17,7 @@ from rra.domain.models.final_report_settings import CompareSettings
 from rra.domain.rules import trust
 from rra.domain.rules.invented_claims import squash
 from rra.domain.rules.report_checks import Doubt
-from rra.domain.rules.source_refs import split_key
+from rra.domain.rules.source_refs import book_names, sources_of, split_key
 
 # 갈래 → 화면 문구. 지시문(`final_report_compare.md`)의 갈래와 같다
 KINDS: dict[str, str] = {
@@ -77,16 +77,16 @@ def _safe(text: str) -> str:
 
 def prompt(items: Sequence[Item]) -> str:
     codes: dict[str, str] = {}
-    books: dict[str, str] = {}
+    books = book_names(split_key(k)[0] for i in items for k, _ in i.evidence)
     sources, sentences = [], []
     for n, item in enumerate(items, 1):
         for key, text in item.evidence:
             if key not in codes:
                 codes[key] = f"e{len(codes) + 1}"
-                book = books.setdefault(split_key(key)[0], f"자료 {len(books) + 1}")
+                book = books[split_key(key)[0]]
                 sources.append(f'<e id="{codes[key]}" from="{book}">{_safe(text)}</e>')
         refs = " ".join(codes[k] for k, _ in item.evidence)
-        several = len({split_key(k)[0] for k, _ in item.evidence}) > 1
+        several = len({s for k, _ in item.evidence for s in sources_of(split_key(k)[0])}) > 1
         look = [LOOK_FOR[c] for c in item.look if c in LOOK_FOR] + (["mixed"] if several else [])
         hint = f' look="{" ".join(dict.fromkeys(look))}"' if look else ""
         before = f"<b>{_safe(item.before)}</b> " if item.before else ""

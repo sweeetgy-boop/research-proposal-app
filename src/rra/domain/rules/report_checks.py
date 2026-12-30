@@ -40,6 +40,8 @@ DOUBTS: dict[str, str] = {
     "tense": "이미 한 일인지 앞으로 할 일인지 원문과 다를 수 있습니다.",
     "mixed": "서로 다른 자료의 내용을 하나로 이었을 수 있습니다.",
     "advice": "원문에는 없는 제안입니다.",
+    "dangling": "무엇을 받는 말인지 이 글에서는 알 수 없습니다.",
+    "whose": "어느 자료의 조사인지 알 수 없습니다.",
     "orphan": "바로 앞 문장이 빠져 무엇을 말하는지 달라졌을 수 있습니다.",
     "unsure_number": "자료마다 숫자가 다를 수 있는 항목입니다.",
     "hidden_number": "자료마다 숫자가 다른데 목록에 다 보이지 못한 항목입니다.",
@@ -153,7 +155,7 @@ class _Number:
 
 
 _BOUND = re.compile(
-    r"\s*(?:인\s*)?(이상|이하|미만|초과|이내|까지|내외|안팎|[을를]?\s*(?:넘|밑돌|웃돌))"
+    r"\s*(?:인\s*)?(이상|이하|미만|이내|안에|까지|내외|안팎|[을를이가]?\s*(?:초과|넘|밑돌|웃돌))"
 )
 _CHANGE = re.compile(
     r"\s*(?:더\s*)?(?:높|낮|늘[어었리렸]|줄[어었이인였]|많[았은다이]|적[었은다게]|작[았은다]"
@@ -259,13 +261,14 @@ def _other_days(sentence: str, source: str) -> str | None:
     return next((d for d in _DAYS.findall(sentence) if d not in there), None) if there else None
 
 
-_TAIL = re.compile(r"(이상|이하|미만|초과|이내|넘|밑돌|웃돌)$")
+_TAIL = re.compile(r"(이상|이하|미만|초과|이내|안에|넘|밑돌|웃돌)$")
+_SAME_TAIL = {"초과": "넘", "웃돌": "넘", "밑돌": "미만", "이내": "이하", "안에": "이하"}
 _DIGITS = re.compile(r"\d[\d,]*(?:\.\d+)?")
 
 
 def _bounds(token: str) -> str:
     m = _TAIL.search(token)
-    return "" if m is None else {"초과": "넘", "이내": "이하"}.get(m[1], m[1])
+    return "" if m is None else _SAME_TAIL.get(m[1], m[1])
 
 
 def _same_figure(a: str, b: str) -> bool:
@@ -321,6 +324,20 @@ def _number_doubt(n: _Number, theirs: Sequence[_Number]) -> list[Doubt]:
 _ONES = {"한": 1, "두": 2, "세": 3, "석": 3, "네": 4, "넉": 4, "다섯": 5, "여섯": 6, "일곱": 7,
          "여덟": 8, "아홉": 9, "열": 10}  # fmt: skip
 _BARE_COUNT = re.compile(rf"(?<![가-힣])({'|'.join(_ONES)})\s+(?=[가-힣]{{1,8}})")
+
+
+# "한 해에" 는 "해마다" 이기도 하다 — 그대로 둔다
+_YEARS = re.compile(
+    rf"(?<![가-힣])({'|'.join(w for w in _ONES if w != '한')})"
+    r"\s+해(?=\s|동안|째|마다|에|를|가|뒤|[.,])"
+)
+_PER_ONE = re.compile(r"(?<![가-힣\d])(?:한|1)\s*(시간|분|초)(?:에|마다)\s+(?=(?:약\s*)?\d)")
+
+
+def same_counts(text: str) -> str:
+    """같은 수를 달리 적은 것을 한 꼴로 — "세 해" 는 "3년", "한 시간에 30mm" 는 "시간당 30mm"."""
+    text = _YEARS.sub(lambda m: f"{_ONES[m[1]]}년", text)
+    return _PER_ONE.sub(lambda m: f"{m[1]}당 ", text)
 
 
 def plain_counts(text: str) -> str:
@@ -393,6 +410,8 @@ def _negation_doubt(sentence: str, allowed: Sequence[str]) -> Doubt | None:
     source = " ".join(allowed)
     there = [c for t in allowed for c in _clauses(t)]
     theirs, mine = _denied(source), _denied(sentence)
+    # 절이 여럿인 문장은 원문의 여러 문장을 묶어 줄인 것일 수 있다 — 부정이 다른 절로 갈 수 있다
+    alone = len(_clauses(sentence)) == 1
     maybe: Doubt | None = None
     for part in _clauses(sentence):
         near = _nearest(part, there)
@@ -401,6 +420,8 @@ def _negation_doubt(sentence: str, allowed: Sequence[str]) -> Doubt | None:
         else:
             silent = _no_claim(part) or _LOOSE_END.search(part) and not _TELLS.search(part)
             found = None if silent else _lost_denial(part, near, sentence, mine)
+        if found is not None and not alone and theirs:
+            found = replace(found, sure=False)
         if found is not None and found.sure:
             return found
         maybe = maybe or found
@@ -654,6 +675,16 @@ def share(sentence: str, allowed: Sequence[str]) -> float:
 
 def doubts(sentence: str, allowed: Sequence[str]) -> list[Doubt]:
     """사람이 원문과 견주어 볼 까닭 — 없으면 빈 목록."""
+    found = _doubts(sentence, allowed)
+    same, plain = same_counts(sentence), [same_counts(t) for t in allowed]
+    if same == sentence and plain == list(allowed):
+        return found
+    # 같은 수를 달리 적었을 뿐이면 표시가 사라진다. 보일 글은 되도록 적힌 그대로 둔다
+    left, known = _doubts(same, plain), {d.code: d for d in found}
+    return [known.get(d.code, d) for d in left]
+
+
+def _doubts(sentence: str, allowed: Sequence[str]) -> list[Doubt]:
     source = " ".join(t for t in allowed if t)
     there = [c for t in allowed for c in _clauses(t)]
     near = (_nearest(sentence, there) or [""])[0]
@@ -742,6 +773,32 @@ def made_up_result(sentence: str, allowed: Sequence[str]) -> bool:
             if done and len(planned) == len(done):
                 return True
     return False
+
+
+_POINTS_BACK = re.compile(
+    r"(?<![가-힣])(?:이러한|이런|그러한|그런|이는|이를|이에|이로|이보다|이와\s*(?:같|함께|달리)"
+    r"|앞선|앞의|위의|전자|후자"
+    r"|(?:이|그)\s+(?:결과|경향|값|차이|방법|방식|조사|까닭|때문|가운데|중))"
+)
+_WHOSE = re.compile(
+    r"(?<![가-힣])(?:한|다른|또\s*다른|어느|어떤)\s+(?:조사|연구|자료|용역|보고서|시험|점검)"
+    r"(?:에서|는|은|의|가|에\s*따르면)"
+)
+
+
+def dangling(sentence: str) -> bool:
+    """받는 말이 그 문장 안에서 풀리지 않는가 — 앞에 받을 만한 말이 두 낱말 이상 없으면."""
+    m = _POINTS_BACK.search(sentence)
+    return m is not None and len(_heads(sentence[: m.start()])) < 2
+
+
+def whose(sentence: str, allowed: Sequence[str]) -> Doubt | None:
+    """ "한 조사에서는 … 다른 조사에서는 …" — 자료가 그렇게 적지 않았으면 어느 것인지 알 수 없다."""
+    source = claims.squash(" ".join(allowed))
+    for m in _WHOSE.finditer(sentence):
+        if claims.squash(m[0]) not in source:
+            return Doubt("whose", _clause_at(sentence, m[0]))
+    return None
 
 
 def linking(sentence: str) -> bool:

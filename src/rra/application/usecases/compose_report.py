@@ -98,8 +98,10 @@ class ComposeReport:
         system: str,
         cfg: FinalReportSettings,
         compare: CompareReport | None = None,
+        summary_system: str = "",
     ):
         self._ask, self._system, self._cfg, self._compare = ask, system, cfg, compare
+        self._summary_system = summary_system or system
 
     # ── 장 ─────────────────────────────────────────────
     def steps(self, plan: PlanChapter, spots: Mapping[str, Placed], docs: Docs) -> int:
@@ -291,7 +293,7 @@ class ComposeReport:
 
     # ── 묻고 검사하기 ─────────────────────────────────────
     async def _answers(
-        self, prompt: str, budget: Budget
+        self, prompt: str, budget: Budget, summary: bool = False
     ) -> tuple[list[rules.Answer] | None, str | None]:
         cfg = self._cfg.writing
 
@@ -300,7 +302,8 @@ class ComposeReport:
             return (answers, None) if answers is not None else (None, "invalid")
 
         budget.take()
-        got = await self._ask.ask(prompt, system=self._system, check=check)
+        system = self._summary_system if summary else self._system
+        got = await self._ask.ask(prompt, system=system, check=check)
         budget.more(got.calls - 1)
         return got.value, reason_label(got.reason)
 
@@ -310,22 +313,26 @@ class ComposeReport:
         bundle: rules.Bundle,
         conflicts: Sequence[NumberConflict],
         budget: Budget,
+        summary: bool = False,
     ) -> tuple[list[rules.Checked] | None, str | None]:
         cfg = self._cfg.writing
-        answers, why = await self._answers(prompt, budget)
+        check = rules.check_summary if summary else rules.check
+        answers, why = await self._answers(prompt, budget, summary)
         if answers is None:
             return None, why
-        checked = [rules.check(a, bundle, conflicts, cfg) for a in answers]
-        bad = [n for n, c in enumerate(checked) if c.dropped]
+        checked = [check(a, bundle, conflicts, cfg) for a in answers]
+        bad = [n for n, c in enumerate(checked) if rules.faults(c)]
         if not bad or budget.left <= 0:
             return checked, None
         again, _ = await self._answers(
-            rules.again_prompt(prompt, [checked[n] for n in bad]), budget
+            rules.again_prompt(prompt, [checked[n] for n in bad]), budget, summary
         )
         for n, answer in zip(bad, again or (), strict=False):
-            new = rules.check(answer, bundle, conflicts, cfg)
+            new = check(answer, bundle, conflicts, cfg)
             # 다시 쓴 것이 나아졌을 때만 바꾼다
-            if (new.kept or new.waiting) and len(new.dropped) <= len(checked[n].dropped):
+            if (new.kept or new.waiting) and len(rules.faults(new)) <= len(
+                rules.faults(checked[n])
+            ):
                 checked[n] = new
         return checked, None
 
@@ -365,18 +372,19 @@ class ComposeReport:
             if not passages:
                 return
             bundle = rules.Bundle(tuple(passages))
-            prompt = rules.write_prompt("요약문", f"{label} ({guide})", bundle, (), cfg)
-            checked, why = await self._write(prompt, bundle, (), budget)
+            part = f"{label} ({guide})"
+            prompt = rules.write_prompt("요약문", part, bundle, (), cfg, summary=True)
+            checked, why = await self._write(prompt, bundle, (), budget, summary=True)
             if checked is None:
                 reason = f"AI 의 답을 받지 못했습니다 ({why})."
                 failed.append(why or "")
                 missing.append(Missing(kind="text", reason=reason, name=name, where=where))
                 return
             if self._compare is not None:
-                checked, notes = await self._compare(checked, where, name, budget, gate)
+                checked, notes = await self._compare(checked, where, name, budget, gate, True)
                 missing.extend(notes)
             count = 1
-            for c in checked:
+            for c in rules.joined(checked, cfg.max_paragraph_chars):
                 made = rules.to_paragraphs(c, f"p-summary-{key}", count, cfg)
                 count += len(made)
                 found[key] += made

@@ -34,7 +34,10 @@ class CompareReport:
         name: str,
         budget: Budget,
         gate: asyncio.Semaphore,
+        keep: bool = False,
     ) -> tuple[list[writing.Checked], list[Missing]]:
+        """keep: 규칙의 의심을 지우지 않는다(요약문의 근거는 이미 한 번 쓴 글이라
+        같아 보이기 쉽다)."""
         out = list(checked)
         spots = writing.to_compare(out)
         if not spots:
@@ -49,7 +52,7 @@ class CompareReport:
                 found = await self._one([items[n] for n in group], budget)
             for k, doubts in (found or {}).items():
                 at, item = spots[group[k]]
-                out[at] = writing.settle(out[at], item.sentence, doubts)
+                out[at] = writing.settle(out[at], item.sentence, doubts, keep)
             return len(group) - len(found) if found is not None else None
 
         left = await together(one(g) for g in asked)
