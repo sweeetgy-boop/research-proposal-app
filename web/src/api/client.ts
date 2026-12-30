@@ -39,6 +39,7 @@ async function toProblem(res: Response): Promise<Problem> {
         detail: typeof body.detail === "string" ? body.detail : fallback.detail,
         ...(typeof body.code === "string" ? { code: body.code } : {}),
         ...(body.conflict && typeof body.conflict === "object" ? { conflict: body.conflict } : {}),
+        ...(Array.isArray(body.problems) ? { problems: body.problems } : {}),
       };
     }
   } catch {

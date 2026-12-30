@@ -7,10 +7,8 @@
 
 from __future__ import annotations
 
-import json
 import sys
-
-from pydantic.json_schema import models_json_schema
+from pathlib import Path
 
 from rra.domain.models.final_report import FinalReport
 from rra.domain.models.final_report_work import (
@@ -25,6 +23,9 @@ from rra.domain.models.final_report_work import (
 from rra.domain.models.source_doc import SourceBlock
 from rra.entrypoints.api.ext import final_report as ext
 
+sys.path.insert(0, str(Path(__file__).parent))
+from model_spec import spec_text  # noqa: E402
+
 SENT = (
     ext.FinalReportNewIn,
     ext.FinalReportOutlineIn,
@@ -38,31 +39,8 @@ SEEN = (
 )  # fmt: skip
 
 
-def _bare(value):
-    """설명·제목 없이 모양만 — 설명 글을 고쳤다고 타입이 바뀌지 않게."""
-    if isinstance(value, dict):
-        # "title"·"description" 이라는 이름의 칸(값이 dict)은 남긴다
-        return {
-            k: _bare(v)
-            for k, v in value.items()
-            if not (k in ("title", "description") and isinstance(v, str))
-        }
-    return [_bare(v) for v in value] if isinstance(value, list) else value
-
-
-def spec() -> dict:
-    pairs = [(m, "validation") for m in SENT] + [(m, "serialization") for m in SEEN]
-    _, schema = models_json_schema(pairs, ref_template="#/components/schemas/{model}")
-    return {
-        "openapi": "3.1.0",
-        "info": {"title": "final-report", "version": "1"},
-        "paths": {},
-        "components": {"schemas": _bare(schema["$defs"])},
-    }
-
-
 def text() -> str:
-    return json.dumps(spec(), ensure_ascii=False, indent=1, sort_keys=True)
+    return spec_text("final-report", SENT, SEEN)
 
 
 if __name__ == "__main__":

@@ -71,11 +71,6 @@ PREFIXES = ("/v1/periodicals",)
 HWPX = "application/hwp+zip"
 NOT_FOUND = "없는 호입니다."
 PRINT_FAILED = "파일을 만들지 못했습니다. 잠시 뒤 다시 시도해 주십시오."
-# 앱이 만든 온전한 HTML 하나 — 스크립트와 바깥 주소를 막는다
-PAGES_CSP = (
-    "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; "
-    "frame-ancestors 'self'"
-)
 
 IssueIdIn = Annotated[str, PathParam(pattern=ISSUE_ID)]
 Kind = Literal["weekly", "monthly"]
@@ -318,7 +313,13 @@ def register(app, ctx) -> None:
         return {
             "can_make": flow.allows(who, "make"),
             "kinds": [
-                {"id": k, "label": label}
+                {
+                    "id": k,
+                    "label": label,
+                    # 담당자가 고르지 않았을 때의 색 묶음과 머리 띠 자리
+                    "palette": getattr(cfg, k).palette,
+                    "strip": getattr(cfg, k).strip.model_dump(),
+                }
                 for k, label in periods.KIND_LABELS.items()
                 if k == "weekly" or cfg.monthly.enabled
             ],
@@ -417,11 +418,8 @@ def register(app, ctx) -> None:
         issue = seen(request, issue_id, edition)
         with told():
             page = await desk.html(issue)
-        return Response(
-            page,
-            media_type="text/html; charset=utf-8",
-            headers={"Content-Security-Policy": PAGES_CSP, "X-Frame-Options": "SAMEORIGIN"},
-        )
+        # 앱이 만든 온전한 HTML 하나 — 스크립트를 막는 헤더는 보안 미들웨어가 붙인다(PAGES_HEADERS)
+        return Response(page, media_type="text/html; charset=utf-8")
 
     def download(issue: Issue, data: bytes, kind: str, suffix: str) -> Response:
         label = f"{periods.KIND_LABELS[issue.kind]} {periods.label(issue.period)}"
