@@ -168,3 +168,23 @@ def test_unchoosing_empties_only_what_said_it():
     kept, blank = report_status.emptied(p, ["n1"], [open_], {"p1"})
     assert kept.text == " ".join([OTHERS[7], OTHERS[2], OTHERS[5]])
     assert not blank.text and blank.needs == ["number:n1"]
+
+
+async def test_a_neighbour_from_the_unchosen_side_is_marked_not_removed():
+    """바꾼 값의 방법·조건을 말하는 이웃 문장은 고른 값의 것이 아닐 수 있다."""
+    how = "막힘 건수는 청소 기록이 없는 날을 빼고 셌다."
+    lost = doc("1. 배수로", f"셋째 해의 막힘 건수는 52건이다. {how}", OTHERS[0])
+    docs = {"src1": lost, "src2": DOCS["src2"]}
+    both = [
+        r for r in (Ref(source="src1", block=b.id) for b in lost.blocks if b.kind == "paragraph")
+    ]
+    conflict = CONFLICT.model_copy(
+        update={"sides": [NumberSide(value="52건", refs=both[:1]), CONFLICT.sides[1]]}
+    )
+    p = Paragraph(id="p1", text=f"{LOSERS[1]} {how} {OTHERS[0]}", refs=both)
+    compose = ComposeReport(ArgonFirst(None, Answers([GOOD])), "쓰기", CFG)
+    got = await compose.again(p, "s1", "장", "절", [], docs, [conflict], ["n1"], Budget(100))
+    assert got.paragraph.text == f"{GOOD} {how} {OTHERS[0]}"
+    assert [(n.text, n.reason) for n in got.paragraph.checks if n.text != GOOD] == [
+        (how, report_swap.BESIDE)
+    ]

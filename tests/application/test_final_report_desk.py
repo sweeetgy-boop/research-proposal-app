@@ -41,7 +41,8 @@ from rra.domain.models.source_doc import (
     SourceRead,
     SourceResult,
 )
-from rra.domain.rules import report_status
+from rra.domain.rules import report_layout, report_status
+from rra.domain.rules.report_notices import NUMBER_LEFT
 from tests.fakes_final_report import FakeFinalReportRenderer
 from tests.tools.report_docs import doc, table
 
@@ -195,6 +196,34 @@ async def test_the_way_through(env):
     # 56건을 말하는 자료의 문단은 채워지고, 52건을 말하는 문단에 56건을 지어 넣지 않는다
     after = texts(env.report(did))
     assert any("56건" in t for t in after) and not any("52건" in t for t in after)
+
+
+async def test_an_unchosen_number_left_anywhere_is_marked_and_told(env):
+    """고른 숫자로 다시 쓰기가 닿지 않는 자리(직접 적은 문단)에도 고르지 않은 값이 말없이 남지
+    않는다."""
+    did = await env.ready()
+    env.desk.write(ME, did)
+    await env.done(did)
+    item = env.work(did).number_conflicts[0].item.split(" — ")[-1]
+    said = f"{item}는 52건이다."
+
+    def add(content):
+        content["chapters"][-1]["sections"][0]["blocks"].append(
+            {"kind": "paragraph", "id": "mine", "text": f"{said} 비가 왔다.", "origin": "user"}
+        )
+
+    env.edit(did, add)
+
+    def noted():
+        [p] = [p for _, p in report_layout.paragraphs(env.report(did)) if p.id == "mine"]
+        return [(n.text, n.reason) for n in p.checks]
+
+    assert noted() == []
+    env.desk.choose_number(ME, did, env.number(did), base_version=env.version(did), value="56건")
+    assert noted() == [(said, NUMBER_LEFT)]
+    env.desk.rewrite_numbers(ME, did)
+    await env.done(did)
+    assert noted() == [(said, NUMBER_LEFT)]
 
 
 async def test_restarting_goes_on_from_the_next_chapter(env):

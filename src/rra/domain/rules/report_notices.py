@@ -22,6 +22,8 @@ _MESSAGES: dict[str, str] = {
     "needs_check": "자료마다 다른 숫자 때문에 비워 둔 문단이 {n}곳 있습니다. "
     "숫자를 고른 뒤 고른 숫자로 다시 쓰기를 누르면 채웁니다.",
     "needs_hand": "고른 숫자로 다시 쓰지 못한 문단이 {n}곳 있습니다. 직접 적어 주십시오.",
+    "number_left": "고르지 않은 숫자를 쓴 문장이 {n}곳 남아 있습니다. 표시한 문장을 고른 숫자와 "
+    "견주어 고쳐 주십시오.",
     "checks_left": "원문과 견주어 볼 표시가 {n}곳 남아 있습니다.",
     "untitled": "자료에 제목이 없어 제목을 비워 둔 표·그림이 {n}개 있습니다. 직접 적어 주십시오.",
     "chapter_failed": "다 쓰지 못한 장이 {n}개 있습니다. 지금까지 쓴 것만 넣었습니다: {names}",
@@ -51,6 +53,7 @@ _MESSAGES: dict[str, str] = {
     "font_name": "글꼴은 이름만 적었습니다({names}). 이 글꼴이 없는 컴퓨터에서는 다른 글꼴로 "
     "보이고 쪽이 달라질 수 있습니다.",
 }
+NUMBER_LEFT = "고르지 않은 숫자가 남아 있습니다. 고른 숫자와 견주어 보십시오."
 CODES = tuple(_MESSAGES)
 MAX_NAMES = 12
 _NAME_CHARS = 60  # 알림에 적는 이름 하나의 길이
@@ -124,6 +127,11 @@ def _empty(p: Paragraph) -> bool:
     return bool(p.needs) and not p.text.strip()
 
 
+def left_notices(report: FinalReport) -> list[RenderNotice]:
+    n = sum(c.reason == NUMBER_LEFT for _, p in paragraphs(report) for c in p.checks)
+    return [notice("number_left", n)] if n else []
+
+
 def content_notices(
     report: FinalReport, layout: ReportLayout, numbered: Numbered
 ) -> list[RenderNotice]:
@@ -148,7 +156,8 @@ def content_notices(
     found = [
         notice("needs_check", sum(_empty(p) and "hand" not in p.needs for p in texts)),
         notice("needs_hand", sum("hand" in p.needs for p in texts)),
-        notice("checks_left", sum(len(p.checks) for p in texts)),
+        *left_notices(report),
+        notice("checks_left", sum(c.reason != NUMBER_LEFT for p in texts for c in p.checks)),
         notice(
             "untitled",
             sum(

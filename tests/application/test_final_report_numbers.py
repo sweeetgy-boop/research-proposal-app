@@ -154,3 +154,17 @@ def test_two_sources_with_the_same_value_are_shown_together(fmt):
 )
 def test_other_items_are_left_alone(chapters):
     assert nc.find(docs("docx", *chapters)) == []
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_a_shorter_telling_of_the_same_number_joins_the_item(fmt):
+    """되풀이한 자리는 지우지 않고 그 항목에 더한다 — 빠지면 그 자리를 옮긴 문장이 말없이 남는다."""
+    first = docs(
+        fmt,
+        (*text("물이 고인 역은 11곳이다."), P("조사한 역 18곳 가운데 11곳에서 물이 고였다.")),
+        text("물이 고인 역은 9곳이다."),
+    )
+    found = nc.find(first)
+    [eleven] = [s for c in found for s in c.sides if s.value == "11곳"]
+    told = {b.id for b in first["src1"].blocks if "11곳" in (b.text or "")}
+    assert {r.block for r in eleven.refs} == told and len(told) == 2

@@ -11,7 +11,7 @@ import re
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 
-from rra.domain.models.final_report import Paragraph
+from rra.domain.models.final_report import CheckNote, Paragraph
 from rra.domain.models.final_report_settings import WritingSettings
 from rra.domain.models.final_report_work import NumberConflict
 from rra.domain.rules import citation_check, edit_measures, number_conflicts, report_checks
@@ -19,6 +19,8 @@ from rra.domain.rules import report_writing as writing
 
 _GAP = re.compile(r"(?<=[^\d\s][.!?])\s+")
 BLANK = "□"  # 고르지 않은 값의 자리 — 그 값은 AI 에 보내지 않는다
+BESIDE = "바꾼 숫자와 같은 자료에서 온 문장입니다. 고른 숫자와 맞는지 보십시오."
+FROM_LOST = 0.6  # 이웃 문장의 낱말이 고르지 않은 쪽 조각에 이만큼 있으면 거기서 온 것이다
 LEAST_KEPT = 0.5  # 새 문장에 남아야 하는 옛 문장의 낱말
 
 
@@ -98,8 +100,15 @@ def only(checked: writing.Checked, sentence: str) -> writing.Checked:
     return replace(checked, raw=sentence, kept=(sentence,), dropped=(), waiting=(), checks=marks)
 
 
-def swap(p: Paragraph, changes: Mapping[Spot, writing.Checked], cfg: WritingSettings) -> Paragraph:
-    """그 자리들만 바꾼 문단. 남은 글의 출처·표시·굵은 글씨는 그대로다."""
+def swap(
+    p: Paragraph,
+    changes: Mapping[Spot, writing.Checked],
+    cfg: WritingSettings,
+    lost: Sequence[str] = (),
+    won: Sequence[str] = (),
+) -> Paragraph:
+    """그 자리들만 바꾼 문단. 남은 글의 출처·표시·굵은 글씨는 그대로다. lost·won: 고르지 않은 값과
+    고른 값이 적힌 조각의 글 — 고르지 않은 쪽에서 온 이웃 문장은 그 값의 방법이나 조건일 수 있다."""
     marks = (cfg.quote_open, cfg.quote_close)
     text, notes = p.text, []
     for spot in sorted(changes, key=lambda s: -s.start):
@@ -107,7 +116,17 @@ def swap(p: Paragraph, changes: Mapping[Spot, writing.Checked], cfg: WritingSett
         new = citation_check.mark_quotes(made.kept[0], made.sources, cfg.quote_chars, marks)[0]
         text = text[: spot.start] + new + text[spot.end :]
         notes = [*writing.notes_of(new, made.checks, marks), *notes]
-    whole = len(changes) == len(sentences(p.text))
+    told = {c.text for c in p.checks}
+    starts = {s.start for s in changes}
+    spans = sentences(p.text)
+    for start, end in spans if lost else ():
+        said = p.text[start:end]
+        if said in told or start in starts:
+            continue
+        near = report_checks.share(said, lost)
+        if near >= FROM_LOST and near > (report_checks.share(said, won) if won else 0.0):
+            notes.append(CheckNote(text=said, reason=BESIDE))
+    whole = len(changes) == len(spans)
     refs = {(r.source, r.block): r for r in ([] if whole else p.refs)}
     for made in changes.values():
         refs |= {(r.source, r.block): r for r in made.refs if (r.source, r.block) not in refs}

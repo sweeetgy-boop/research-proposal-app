@@ -15,7 +15,7 @@ from rra.domain.models.final_report_work import (
     SavedBy,
 )
 from rra.domain.rules import number_conflicts, report_edit, report_layout
-from rra.domain.rules.report_notices import RenderNotice
+from rra.domain.rules.report_notices import NUMBER_LEFT, RenderNotice, left_notices
 
 NUMBER_GONE = (
     "자료마다 다르던 숫자가 이제 다르지 않습니다. 고른 숫자로 다시 쓰기를 누르면 비워 둔 문단을 "
@@ -82,6 +82,41 @@ def left_to_hand(
         if s not in marked and any(number_conflicts.involved(s, blocks, mine))
     ]
     return p.model_copy(update={"needs": needs, "checks": [*p.checks, *checks]})
+
+
+def mark_left_over(
+    before: FinalReport,
+    report: FinalReport,
+    was: Sequence[NumberConflict],
+    conflicts: Sequence[NumberConflict],
+) -> FinalReport:
+    """숫자를 고른 뒤 문서 어디에든 고르지 않은 값이 남았으면 그 문장에 표시한다. 글이 그대로인
+    문단은 이번에 새로 고른 숫자만 본다 — 사용자가 확인하고 지운 표시를 되살리지 않는다."""
+    chosen = [c for c in conflicts if c.chosen is not None]
+    last = {c.id: c.chosen for c in was}
+    fresh = [c for c in chosen if last.get(c.id) != c.chosen]
+    old = {p.id: p.text for _, p in report_layout.paragraphs(before)}
+    new = {}
+    for _, p in report_layout.paragraphs(report):
+        look = fresh if old.get(p.id) == p.text else chosen
+        noted = {n.text for n in p.checks if n.reason == NUMBER_LEFT}
+        if not p.text.strip() or not (look or noted):
+            continue
+        blocks = {(r.source, r.block) for r in p.refs}
+        every = _SENTENCE.split(p.text)
+        told = {n.text for n in p.checks if n.reason == BY_HAND}
+        found = dict.fromkeys(
+            s
+            for ahead, s in zip(["", *every], every, strict=False)
+            if s not in told
+            and (use := chosen if s in noted else look)
+            and number_conflicts.left_over(s, ahead, blocks, use)
+        )
+        checks = [n for n in p.checks if n.reason != NUMBER_LEFT or n.text in found]
+        checks += [CheckNote(text=s, reason=NUMBER_LEFT) for s in found if s not in noted]
+        if checks != p.checks:
+            new[p.id] = p.model_copy(update={"checks": checks})
+    return report_edit.replace_paragraphs(report, new) if new else report
 
 
 def _lingering(p: Paragraph, conflicts: Sequence[NumberConflict]) -> list[str]:
@@ -192,6 +227,7 @@ def notices(report: FinalReport, work: ReportWork) -> list[Missing]:
         n = sum(c.id in _lingering(p, [c]) for _, p in report_layout.paragraphs(report))
         if n:
             out.append(Missing(kind="text", reason=LINGERS.format(n=n), name=c.item))
+    out += [Missing(kind="text", reason=n.message) for n in left_notices(report)]
     if hidden := sum(c.hidden for c in work.number_conflicts):
         out.append(Missing(kind="text", reason=HIDDEN.format(n=hidden)))
     out += [Missing(kind="text", reason=n.message) for n in dropped_notices(report, work)]

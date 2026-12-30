@@ -310,6 +310,21 @@ def test_a_sentence_longer_than_the_limit_is_cut_between_words():
     assert " ".join(parts) == text.strip() and max(map(len, parts)) <= 300
 
 
+def test_summary_does_not_guess_what_an_empty_paragraph_said():
+    """비워 둔 문단을 받는 말은 요약의 근거에서 뺀다 — 그 뒤의 말과 다른 문단은 그대로다."""
+    ref = [Ref(source="src1", block="b0002")]
+    blocks = [
+        Paragraph(id="p1", text="이러한 막힘은 가을에 많았다.", refs=ref),
+        Paragraph(id="p2", refs=ref, needs=["number:n1"]),
+        Paragraph(id="p3", text="이에 따른 비용이 늘었다. 관은 둘로 나뉜다.", refs=ref),
+        Paragraph(id="p4", refs=ref, needs=["number:n1"]),
+        Paragraph(id="p5", text="이는 비용 때문이다.", refs=ref),
+    ]
+    report = FinalReport(chapters=[Chapter(id="c1", sections=[Section(id="s1", blocks=blocks)])])
+    found = rw.summary_passages(report, ["c1"], 1000)
+    assert [p.text for p in found] == ["이러한 막힘은 가을에 많았다.", "관은 둘로 나뉜다."]
+
+
 def test_summary_rests_on_the_written_text_and_keeps_its_sources():
     refs = [Ref(source="src1", block="b0002"), Ref(source="src2", block="b0009")]
     written = [

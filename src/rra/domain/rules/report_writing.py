@@ -922,6 +922,16 @@ def _quoted_whole(text: str) -> tuple[str, ...]:
     return tuple(_bare(m[1]) for m in found if m)
 
 
+_BACK = re.compile(
+    r"(?:이에|이를|이는|이로|이러한|이와|이런|이처럼|그러나|그러므로|따라서|또한|반면|해당|"
+    r"(?:이|그|위|앞)(?:의)? )"
+)
+
+
+def _is_blank(p: Paragraph | None) -> bool:
+    return p is not None and bool(p.needs) and not p.text.strip()
+
+
 def summary_passages(
     report: FinalReport, chapters: Iterable[str], limit: int, skip: Collection[str] = ()
 ) -> list[Passage]:
@@ -929,22 +939,27 @@ def summary_passages(
     삼은 자료를 이름으로 삼는다 — 요약문에서도 자료의 구별을 잃지 않게. skip: 넣지 않을 절."""
     want = set(chapters)
     rows = [
-        (n, c.id, p)
+        (n, c.id, p, _is_blank(before))
         for c in report.chapters
         if c.id in want
         for section in c.sections
         if section.id not in skip
-        for n, p in enumerate(b for b in section.blocks if isinstance(b, Paragraph) and b.text)
-        if p.refs and p.origin != "source"
+        for every in [[b for b in section.blocks if isinstance(b, Paragraph)]]
+        for n, (before, p) in enumerate(zip([None, *every], every, strict=False))
+        if p.text and p.refs and p.origin != "source"
     ]
     size, kept = 0, []
-    for _n, i, cid, p in sorted(
-        ((n, i, cid, p) for i, (n, cid, p) in enumerate(rows)), key=lambda r: r[:2]
+    for _n, i, cid, p, after_blank in sorted(
+        ((n, i, *row) for i, (n, *row) in enumerate(rows)), key=lambda r: r[:2]
     ):
+        every = _SENTENCE.split(p.text)
+        # 비워 둔 문단을 받는 말("이에 따른 …")은 요약에서 엉뚱한 것을 가리키게 된다
+        while after_blank and every and _BACK.match(every[0]):
+            every = every[1:]
         # 표를 가리키는 표시만 지운다. 문장째 빼면 뒤 문장의 "이러한 경향" 이 받을 것이 없어진다
         text = " ".join(
             strip_pointers(t)
-            for t in _SENTENCE.split(p.text)
+            for t in every
             if not _POINTING.search(t) or re.search(r"\d", strip_pointers(t))
         )
         if not text or size + len(text) > limit:

@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -482,8 +482,13 @@ class ComposeReport:
         if why := next((why for _, why, _ in answers if why), ""):
             return Again(why=why)
         changes = {s: c for s, (c, _, _) in zip(spots, answers, strict=True) if c is not None}
+        made = None
+        if changes:
+            made = report_swap.swap(
+                paragraph, changes, self._cfg.writing, _texts(lost, docs), _texts(won, docs)
+            )
         return Again(
-            report_swap.swap(paragraph, changes, self._cfg.writing) if changes else None,
+            made,
             notes=tuple(n for _, _, notes in answers for n in notes),
             left=left or len(changes) < len(spots),
         )
@@ -500,6 +505,11 @@ def placeable(spots: Mapping[str, Placed], docs: Docs, page: PageSettings) -> li
         for o in p.objects
         if (source := split_key(o)[0]) in docs and rules.object_block(o, docs[source], page)
     ]
+
+
+def _texts(blocks: Iterable[tuple[str, str]], docs: Docs) -> list[str]:
+    found = (docs[s].block(b) for s, b in blocks if s in docs)
+    return [b.text for b in found if b is not None and b.text]
 
 
 def _closest(

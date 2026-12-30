@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import random
+
 import pytest
 
+from rra.domain.models.final_report import Chapter, FinalReport, Paragraph, Ref, Section
 from rra.domain.rules import number_conflicts as nc
+from rra.domain.rules import report_status
 from tests.tools.report_docs import doc, table
 
 HEAD = ("1. 배수로 점검", "1.1 해마다의 건수")
@@ -227,3 +231,62 @@ def test_the_side_not_chosen_leaves_with_what_was_said_of_it():
     whole = "셋째 해의 막힘 건수는 56건이다. 현장에서 센 것이다."
     assert nc.without_lost(whole, other, chosen) == whole
     assert nc.without_lost(whole, other, [c]) == whole  # 고르기 전에는 빼지 않는다
+
+
+@pytest.mark.parametrize(
+    ("text", "value", "want"),
+    [
+        ("물이 고인 9곳을 고쳤다.", "9곳", True),
+        ("물이 고인 비율은 9%다.", "9곳", False),
+        ("민원은 9건이었다.", "9곳", False),
+        ("물이 고인 9개소를 고쳤다.", "9곳", True),
+        ("막힘 건수는 52건이다.", "52", True),  # 표의 칸에는 단위가 없다
+        ("거리는 1,200m다.", "1.2km", True),
+    ],
+)
+def test_the_unit_must_be_the_same_too(text, value, want):
+    assert nc.has(text, value) is want
+
+
+# 같은 대상을 여러 자리에서 말하는 글 — 이름을 다 적은 것과 줄여 적은 것
+TOLD = [
+    "배수로가 막힌 역은 {n}곳이다.",
+    "조사한 역 18곳 가운데 배수로가 막힌 역은 {n}곳이었다.",
+    "배수로가 막힌 역 {n}곳에서 물이 고였다.",
+    "배수로가 막힌 역은 모두 {n}곳으로 나타났다.",
+]
+
+
+def test_no_place_of_the_other_number_stays_silent():
+    """같은 대상의 자리가 여럿일 때 — 하나를 고르면 고르지 않은 값을 옮긴 문장은 모두 표시된다."""
+    found = 0
+    for seed in range(300):
+        rng = random.Random(seed)
+        lines = {
+            "src1": [t.format(n=11) for t in rng.sample(TOLD, rng.randint(1, 4))],
+            "src2": [t.format(n=9) for t in rng.sample(TOLD, rng.randint(1, 4))],
+        }
+        docs = {s: said2(*told) for s, told in lines.items()}
+        conflicts = nc.find(docs)
+        if not conflicts:
+            continue
+        found += 1
+        chosen = rng.choice(["9곳", "11곳"])
+        picked = [
+            c.model_copy(update={"chosen": chosen})
+            for c in conflicts
+            if chosen in [s.value for s in c.sides]
+        ]
+        paragraphs = [
+            Paragraph(id=f"{s}-{b.id}", text=b.text, refs=[Ref(source=s, block=b.id)])
+            for s, d in docs.items()
+            for b in d.blocks
+            if b.kind == "paragraph"
+        ]
+        rng.shuffle(paragraphs)
+        section = Section(id="s1", blocks=paragraphs)
+        before = FinalReport(chapters=[Chapter(id="c1", sections=[section])])
+        after = report_status.mark_left_over(before, before, conflicts, picked)
+        for p in after.chapters[0].sections[0].blocks:
+            assert bool(p.checks) is (not nc.has(p.text, chosen)), (seed, p.text)
+    assert found > 250

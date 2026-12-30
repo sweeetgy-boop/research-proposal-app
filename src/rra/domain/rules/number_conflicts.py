@@ -376,33 +376,55 @@ def find(docs: Mapping[str, SourceDoc]) -> list[NumberConflict]:
     groups += _with_tables(named)
     groups += _looser(every, groups)
     groups.sort(key=lambda g: (not g.sure, g.first.ref.source, g.first.ref.block))
+    _attach(every, groups)
     out: list[NumberConflict] = []
-    seen: dict[tuple, NumberConflict] = {}
+    seen: dict[tuple, dict[Fraction, NumberSide]] = {}
+    at: dict[tuple, list[dict[Fraction, NumberSide]]] = {}  # (자료, 조각, 값) → 그 자리를 담은 항목
     for group in groups:
         sides = _sides(group.sides)
         # 표의 칸과 그것을 말하는 문장은 한 번에 고른다
-        key = (group.first.place[:1], tuple(sorted({(s.source, s.value) for s in group.sides})))
-        if (old := seen.get(key)) is not None and old.sure == group.sure:
-            for side, more in zip(old.sides, sides, strict=False):
-                side.refs.extend(r for r in more.refs if r not in side.refs)
-            continue
-        if not group.sure and any(_covers(c, sides) for c in out):
-            continue  # 같은 값들을 같은 자리에서 다시 말할 뿐이다
-        made = NumberConflict(
-            id=_id(group.first, {c.id for c in out}),
-            item=group.first.item[:120],
-            sides=sides,
-            sure=group.sure,
-        )
-        seen[key] = made
-        out.append(made)
+        said = tuple(sorted({(s.source, s.value) for s in group.sides}))
+        key = (group.sure, group.first.place[:1], said)
+        old = seen.get(key)
+        if old is None and not group.sure:  # 같은 값들을 같은 자리에서 다시 말할 뿐이다
+            spots = [(s.source, s.ref.block, s.value) for s in group.sides]
+            near = (have for spot in spots for have in at.get(spot, ()))
+            old = next((have for have in near if sides.keys() <= have.keys()), None)
+        if old is not None:  # 되풀이는 지우지 않고 그 자리를 이미 있는 항목에 더한다
+            for value, more in sides.items():
+                old[value].refs.extend(r for r in more.refs if r not in old[value].refs)
+        else:
+            made = NumberConflict(
+                id=_id(group.first, {c.id for c in out}),
+                item=group.first.item[:120],
+                sides=list(sides.values()),
+                sure=group.sure,
+            )
+            out.append(made)
+            old = {v: made.sides[n] for n, v in enumerate(sides)}
+            seen[key] = old
+        for s in group.sides:
+            have = at.setdefault((s.source, s.ref.block, s.value), [])
+            if all(h is not old for h in have):
+                have.append(old)
     return out
 
 
-def _covers(conflict: NumberConflict, sides: Sequence[NumberSide]) -> bool:
-    """이미 알린 항목이 이 값들과 자리를 모두 담고 있는가."""
-    have = {s.value: {(r.source, r.block) for r in s.refs} for s in conflict.sides}
-    return all({(r.source, r.block) for r in s.refs} <= have.get(s.value, set()) for s in sides)
+def _attach(every: Sequence[Stated], groups: Sequence[_Group]) -> None:
+    """이름 없이 같은 값을 말한 자리("18곳 가운데 11곳에서 …")를 그 항목에 더한다 — 더하지 않으면
+    다른 값을 골라도 그 자리를 옮긴 문장이 말없이 남는다. 새 항목은 만들지 않는다."""
+    by_value: dict[tuple[Fraction, str], list[_Said]] = {}
+    for s in every:
+        if s.near:
+            by_value.setdefault((s.value, _family(s.unit)), []).append(_said(s))
+    for g in groups:
+        have = {(s.source, s.ref.block, s.value) for s in g.sides}
+        for y in [_said(s) for s in g.sides if not s.near]:
+            for x in by_value.get((y.at.value, _family(y.at.unit)), ()):
+                spot = (x.at.source, x.at.ref.block, x.at.value)
+                if spot not in have and x.marks <= y.marks and (_names(x, y) or _inflected(x, y)):
+                    have.add(spot)
+                    g.sides.append(x.at)
 
 
 def _groups(found: Sequence[Stated]) -> Iterable[_Group]:
@@ -621,7 +643,31 @@ def _fits(x: _Said, y: _Said) -> bool:
     if b.near:  # 둘 다 이름이 없으면 말이 많이 겹쳐야 한다
         few = min(len(x.core), len(y.core))
         return a.unit not in _COUNTS and len(x.core & y.core) >= max(2, few * 2 / 3)
-    return bool(y.core & x.core) and y.core <= x.core | x.extra
+    return _names(x, y)
+
+
+# 무엇을 하는 주기·기간인지 말하는 말 — 한쪽이 말하지 않았을 수 있다
+_ACTS = frozenset("교체 점검 청소 세척 보수 정비 시험 측정 조사 도색 순회 교환".split())
+
+
+def _names(x: _Said, y: _Said) -> bool:
+    """y 의 이름이 x 의 문장·앞 문장·제목에 모두 있는가. 하는 일은 x 가 다른 일을 말하지 않았으면
+    빠져도 된다("거름망은 여섯 주가 지나면" ↔ "거름망 교체 주기")."""
+    said = x.core | x.extra
+    if not (y.core - _ACTS) & x.core and not (y.core <= _ACTS and y.core & x.core):
+        return False
+    missing = y.core - said
+    return not missing or (missing <= _ACTS and not x.core & _ACTS)
+
+
+def _inflected(x: _Said, y: _Said) -> bool:
+    """값과 단위가 같을 때만 쓴다 — 이름의 풀이말을 달리 적었는가("물이 고인 역" ↔ "역 11곳에서
+    물이 고였다"). 이름의 낱말 셋 가운데 둘 이상이 그대로 있고, 나머지는 첫 글자가 같다."""
+    said = x.core | x.extra
+    missing = y.core - said
+    heads = {w[0] for w in said}
+    same = len(y.core & x.core)
+    return same >= 2 * len(missing) > 0 and all(w[0] in heads for w in missing)
 
 
 def _with_tables(every: Sequence[Stated]) -> Iterable[_Group]:
@@ -673,13 +719,13 @@ def _id(first: Stated, taken: set[str]) -> str:
     return name
 
 
-def _sides(found: Sequence[Stated]) -> list[NumberSide]:
+def _sides(found: Sequence[Stated]) -> dict[Fraction, NumberSide]:
     sides: dict[Fraction, NumberSide] = {}
     for s in found:
         side = sides.setdefault(s.value, NumberSide(value=s.shown))
         if s.ref not in side.refs:
             side.refs.append(s.ref)
-    return list(sides.values())
+    return sides
 
 
 def keep_choices(new: list[NumberConflict], old: Sequence[NumberConflict]) -> list[NumberConflict]:
@@ -698,12 +744,19 @@ def keep_choices(new: list[NumberConflict], old: Sequence[NumberConflict]) -> li
 
 
 # ── 문장과 견주기 ──────────────────────────────────────────
+def _like_unit(a: str, b: str) -> bool:
+    return _same_unit(a, b) or {a, b} <= _PLACES
+
+
 def has(text: str, value: str) -> bool:
-    """글에 그 값이 있는가 — 표의 "52" 를 "52건" 으로 쓴 것도."""
+    """글에 그 값이 있는가 — 표의 "52" 를 "52건" 으로 쓴 것도. 단위가 양쪽에 있으면 단위도 같아야
+    한다("9곳" 은 "9%" 가 아니다)."""
     want = edit_measures.measures(value)
     have = edit_measures.measures(text)
     return any(
-        w.value == h.value if w.unit and h.unit else w.raw == h.raw for w in want for h in have
+        w.value == h.value and _like_unit(w.unit, h.unit) if w.unit and h.unit else w.raw == h.raw
+        for w in want
+        for h in have
     )
 
 
@@ -719,6 +772,21 @@ def lost_values(conflicts: Iterable[NumberConflict], ids: Collection[str]) -> li
     """고르지 않은 값들."""
     mine = [c for c in conflicts if c.id in ids and c.chosen is not None]
     return [s.value for c in mine for s in c.sides if s.value != c.chosen]
+
+
+def left_over(
+    text: str, before: str, blocks: Collection[tuple[str, str]], conflicts: Iterable[NumberConflict]
+) -> bool:
+    """고르지 않은 값을 같은 대상의 것으로 말하는가 — 그 항목의 말이 있거나, 그 값이 적힌 조각을
+    근거로 삼았다. 자료에서 짝을 찾지 못한 자리도 여기서 잡는다."""
+    for c in conflicts:
+        lost = [s for s in c.sides if c.chosen is not None and s.value != c.chosen]
+        for side in lost:
+            if has(text, side.value) and not has(c.chosen or "", side.value):
+                cited = any((r.source, r.block) in blocks for r in side.refs)
+                if cited or tells(text, before, c):
+                    return True
+    return False
 
 
 def _near(

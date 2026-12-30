@@ -221,6 +221,9 @@ class FinalReportDesk:
         """fresh: 앱이 새로 쓴 자리(`report_marks`)."""
         if report_layout.duplicate_ids(report):  # 번호와 가리키기가 어긋나고 한글 파일도 못 만든다
             raise ReportRejected(report_edit.TWICE)
+        report = report_status.mark_left_over(
+            now.report, report, now.work.number_conflicts, work.number_conflicts
+        )
         title = one_line(report.front.title)[:200] or now.doc.title
         if by not in ("edit", "restore"):
             wrote = report_marks.carried(now.report, report, work.wrote, fresh)
