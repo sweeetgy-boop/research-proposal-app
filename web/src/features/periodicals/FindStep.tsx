@@ -1,0 +1,233 @@
+/** 자료 찾기 — 빠진 주 정하기(월간), 갈래마다의 결과와 연결하지 못한 자료원, 직접 넣기. */
+import * as React from "react";
+import { Search } from "lucide-react";
+import { AiCancelledNote, AiWaiting } from "@/components/AiWaiting";
+import { ProblemBanner } from "@/components/ProblemBanner";
+import { UntrustedText } from "@/components/UntrustedText";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
+import { useAiCall } from "@/lib/useAiCall";
+import { Act, BUSY } from "./Act";
+import { useDropItem, useEnter, useJobAction, useWeeks, type About, type Entry, type MakeIssue, type Week } from "./api";
+import { ItemText } from "./Items";
+import type { StepProps } from "./Maker";
+import { failuresOf, laneLine, labelOf } from "./model";
+
+function Weeks({ issue, busy }: { issue: MakeIssue; busy: boolean }) {
+  const save = useWeeks(issue.id);
+  // 저장하는 동안 고른 것을 먼저 보인다. 칸을 잠그면 키보드로 고르던 자리를 잃는다
+  const sending = save.isPending ? new Map(save.variables.weeks.map((w) => [w.start, w.choice])) : null;
+  const missing = issue.weeks.filter((w) => !w.issue);
+  const choose = (start: string, choice: Week["choice"]) =>
+    !sending &&
+    save.mutate({ base_version: issue.version, weeks: missing.map((w) => ({ start: w.start, choice: w.start === start ? choice : w.choice })) });
+  return (
+    <Card className="space-y-3 p-4">
+      <h3 className="font-bold">이 달의 주간호</h3>
+      {missing.length > 0 && (
+        <p className="text-sm">
+          확정한 주간호가 없는 주가 {missing.length}개 있습니다. 주마다 어떻게 할지 골라 주십시오.
+        </p>
+      )}
+      <ul className="divide-y rounded-lg border" aria-label="이 달의 주">
+        {issue.weeks.map((w) => (
+          <li key={w.start} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
+            <span className="font-medium">{w.label}</span>
+            {w.issue ? (
+              <Badge variant="success">주간 제{w.number}호를 씁니다</Badge>
+            ) : (
+              <fieldset className="flex flex-wrap gap-x-4 gap-y-1" disabled={busy}>
+                <legend className="sr-only">{w.label} 정하기</legend>
+                {(["find", "skip"] as const).map((c) => (
+                  <label key={c} className="flex min-h-8 items-center gap-1.5">
+                    <input type="radio" name={`week-${w.start}`} className="size-4 accent-primary" checked={(sending?.get(w.start) ?? w.choice) === c} onChange={() => choose(w.start, c)} />
+                    {c === "find" ? "자료를 새로 찾기" : "비워 두기"}
+                  </label>
+                ))}
+              </fieldset>
+            )}
+          </li>
+        ))}
+      </ul>
+      <ProblemBanner error={save.error} />
+    </Card>
+  );
+}
+
+const BLANK: Entry = { url: "", title: "", outlet: "", published: "", lane: "", field: "", why: "", text: "" };
+
+function EntryForm({ issue, about, busy, onDirty }: Omit<StepProps, "goTo">) {
+  const first = about.lanes[0]?.id ?? "";
+  const [form, setForm] = React.useState<Entry>(BLANK);
+  const [said, setSaid] = React.useState<string[] | null>(null);
+  const enter = useEnter(issue.id);
+  const call = useAiCall((body: Entry & { base_version: number }, signal) => enter(body, signal));
+  const uid = React.useId();
+  const dirty = Object.values(form).some((v) => v.trim());
+  React.useEffect(() => onDirty("entry", dirty), [dirty, onDirty]);
+  const set = (key: keyof Entry) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => setForm((f) => ({ ...f, [key]: e.target.value }));
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaid(null);
+    const out = await call.run({ ...form, lane: form.lane || first, base_version: issue.version });
+    if (!out) return;
+    setForm({ ...BLANK, lane: form.lane });
+    setSaid(["자료를 넣었습니다.", ...out.notices]);
+  };
+  const line = (key: "url" | "title" | "outlet" | "published" | "why", label: string, extra: React.InputHTMLAttributes<HTMLInputElement> = {}) => (
+    <div className="space-y-1.5">
+      <Label htmlFor={`${uid}-${key}`}>{label}</Label>
+      <Input id={`${uid}-${key}`} value={form[key] ?? ""} disabled={call.pending} autoComplete="off" onChange={set(key)} {...extra} />
+    </div>
+  );
+  return (
+    <Card className="p-4">
+      <form onSubmit={(e) => void submit(e)} className="space-y-3" aria-label="자료 직접 넣기">
+        <div>
+          <h3 className="font-bold">자료 직접 넣기</h3>
+          <p className="text-sm text-muted-foreground">신문 기사처럼 앱이 찾지 못하는 자료를 넣습니다. 붙여 넣은 본문은 요약하고 수를 확인하는 데만 쓰고 저장하지 않습니다.</p>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {line("title", "제목", { required: true })}
+          {line("url", "링크", { type: "url", inputMode: "url", placeholder: "https://" })}
+          {line("outlet", "매체", { required: true })}
+          {line("published", "발행일", { required: true, placeholder: "예: 2026-12-22" })}
+          <div className="space-y-1.5">
+            <Label htmlFor={`${uid}-lane`}>갈래</Label>
+            <Select id={`${uid}-lane`} value={form.lane || first} disabled={call.pending} onChange={set("lane")}>
+              {about.lanes.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.label}
+                </option>
+              ))}
+            </Select>
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor={`${uid}-field`}>분야</Label>
+            <Select id={`${uid}-field`} value={form.field} disabled={call.pending} onChange={set("field")}>
+              <option value="">앱이 정하기</option>
+              {about.fields.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.label}
+                </option>
+              ))}
+            </Select>
+          </div>
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor={`${uid}-text`}>참고할 본문</Label>
+          <Textarea id={`${uid}-text`} rows={5} maxLength={about.limits.entry_text} value={form.text} disabled={call.pending} onChange={set("text")} aria-describedby={`${uid}-help`} />
+          <p id={`${uid}-help`} className="text-xs text-muted-foreground">
+            비워 두면 이 소식의 글에는 수를 쓸 수 없습니다. {about.limits.entry_text.toLocaleString()}자까지.
+          </p>
+        </div>
+        {line("why", "기간 밖의 자료라면 넣는 까닭 (선택)", { maxLength: 100 })}
+        <ProblemBanner error={call.error} />
+        <AiWaiting pending={call.pending} elapsed={call.elapsed} onCancel={call.cancel} what="요약" />
+        <AiCancelledNote show={call.cancelled} />
+        {said && (
+          <div role="status" className="text-sm">
+            {said.map((s, i) => (
+              <p key={i}>{s}</p>
+            ))}
+          </div>
+        )}
+        {!call.pending && (
+          <Act type="submit" variant="outline" why={busy && BUSY}>
+            자료 넣기
+          </Act>
+        )}
+      </form>
+    </Card>
+  );
+}
+
+function Entered({ issue, about, busy }: { issue: MakeIssue; about: About; busy: boolean }) {
+  const drop = useDropItem(issue.id);
+  const rows = issue.items.filter((i) => i.origin === "entered");
+  if (!rows.length) return null;
+  return (
+    <Card className="space-y-2 p-4">
+      <h3 className="font-bold">직접 넣은 자료 {rows.length}건</h3>
+      <ul className="divide-y" aria-label="직접 넣은 자료">
+        {rows.map((i) => (
+          <li key={i.id} className="flex items-start justify-between gap-3 py-3">
+            <ItemText item={i} about={about} />
+            <Button size="sm" variant="ghost" disabled={busy || drop.isPending} aria-label={`빼기 — ${i.title}`} onClick={() => drop.mutate({ item: i.id, base_version: issue.version })}>
+              빼기
+            </Button>
+          </li>
+        ))}
+      </ul>
+      <ProblemBanner error={drop.error} />
+    </Card>
+  );
+}
+
+export function FindStep(props: StepProps) {
+  const { issue, about, busy, goTo } = props;
+  const find = useJobAction(issue.id);
+  const monthly = issue.kind === "monthly";
+  const looked = issue.steps.some((s) => s.key === "find" && s.state === "done");
+  const undecided = issue.weeks.some((w) => !w.issue && !w.choice);
+  const failed = [...new Set(issue.lanes.flatMap((l) => failuresOf(l, about)))];
+  const off = about.sources.filter((s) => !s.enabled);
+  return (
+    <div className="space-y-4">
+      {monthly && <Weeks issue={issue} busy={busy} />}
+      <Card className="space-y-3 p-4">
+        <h3 className="font-bold">{monthly ? "소식 모으기" : "이 주의 소식 찾기"}</h3>
+        <div className="flex flex-wrap items-center gap-2">
+          <Act why={busy ? BUSY : undecided && "빠진 주를 먼저 정해 주십시오."} variant={looked ? "outline" : "default"} disabled={find.isPending} onClick={() => find.mutate({ do: "find" })}>
+            <Search aria-hidden="true" />
+            {looked ? "다시 찾기" : monthly ? "주간호 모으기" : "자료 찾기"}
+          </Act>
+          {monthly && looked && (
+            <Button variant="outline" disabled={busy || find.isPending} onClick={() => find.mutate({ do: "find", more: true })}>
+              달 전체에서 더 찾기
+            </Button>
+          )}
+        </div>
+        <ProblemBanner error={find.error} />
+        {failed.length > 0 && (
+          <Alert variant="warning">
+            <AlertDescription>
+              <p className="font-semibold">연결하지 못한 자료원이 있습니다. 자료가 없는 것이 아닙니다.</p>
+              <ul className="list-disc pl-5">
+                {failed.map((f) => (
+                  <li key={f}>{f}</li>
+                ))}
+              </ul>
+            </AlertDescription>
+          </Alert>
+        )}
+        {issue.lanes.length > 0 && (
+          <dl className="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[auto_1fr]" aria-label="갈래마다의 결과">
+            {issue.lanes.map((l) => (
+              <React.Fragment key={l.lane}>
+                <dt className="font-medium">{labelOf(about.lanes, l.lane)}</dt>
+                <dd className="text-muted-foreground">{laneLine(l)}</dd>
+              </React.Fragment>
+            ))}
+          </dl>
+        )}
+        {off.length > 0 && (
+          <p className="text-sm text-muted-foreground">
+            지금 쓰지 않는 자료원: <UntrustedText text={off.map((s) => s.label).join(", ")} />
+          </p>
+        )}
+      </Card>
+      <EntryForm {...props} />
+      <Entered issue={issue} about={about} busy={busy} />
+      <Act why={issue.items.length === 0 && "먼저 자료를 찾거나 직접 넣어 주십시오."} onClick={() => goTo("pick")}>
+        다음: {issue.steps.find((s) => s.key === "pick")?.label}
+      </Act>
+    </div>
+  );
+}

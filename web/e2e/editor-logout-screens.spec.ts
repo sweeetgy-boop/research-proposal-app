@@ -61,6 +61,8 @@ const NOTHING_OF_MINE: Record<string, string> = {
   "/sources": "자료원 상태 — 모두에게 같은 글",
   "/examples": "지어낸 예시 — 모두에게 같은 글",
   "/examples/:id": "지어낸 예시 — 모두에게 같은 글",
+  "/trends/periodicals": "주간·월간 정기 보고서 — 주인이 없고 직원 모두가 함께 만든다. 쓰다 만 글은 이 창의 메모리에만 있다(periodicals.spec.ts 가 본다)",
+  "/trends/periodicals/:id": "위와 같다",
   ADMIN_PATH: "관리자 토큰으로만 열린다 — 사번 계정에는 내용이 오지 않는다",
 };
 

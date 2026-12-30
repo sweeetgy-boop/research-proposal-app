@@ -10,12 +10,12 @@
 
 | 주소 | 권한 | 보내는 것 | 하는 일 |
 |---|---|---|---|
-| `GET /about` | 모두 | | 종류·갈래·분야·자료원·색·글자 수 상한, `can_make` |
+| `GET /about` | 모두 | | 종류·갈래·분야·자료원·색·글자 수 상한, `can_make`. `kinds` 에 처음 색 묶음(`palette`)과 머리 띠 자리(`strip`) |
 | `GET /periods?kind=` | 직원 | | 끝난 기간, 가장 새것부터(첫째가 기본값) |
 | `GET ""` | 모두 | | 지난 호 목록. 직원에게는 고치는 중인 호도 |
 | `POST ""` | 직원 | `{kind, day}` | 새 호 201, 이미 있으면 그 호 200 |
 | `GET /{id}?edition=` | 모두 | | 직원은 고치는 모양, 남과 `edition` 을 준 요청은 읽는 모양 |
-| `GET /{id}/pages`·`/pdf`·`/hwpx` | 모두 | `edition` 선택 | 화면 미리보기(HTML)·PDF·한글 파일 |
+| `GET /{id}/pages`·`/pdf`·`/hwpx` | 모두 | `edition` 선택 | 화면 미리보기(HTML)·PDF·한글 파일. `/pages` 의 200 응답만 우리 화면의 iframe 에 뜬다 — 스크립트를 막는 헤더(`sandbox` 포함)는 보안 미들웨어의 `PAGES_HEADERS` 가 붙인다 |
 | `GET /{id}/images/{sha\|default}` | 모두 | | 표지 그림(JPEG). 공용 계정은 확정본에 쓴 것만 |
 | `POST /{id}/ai/find` | 직원 | `{more}` | 202. `more` = 월간에서 달 전체를 더 찾기 |
 | `POST /{id}/ai/plan` | 직원 | | 202. 월간의 핵심·심층 후보 |

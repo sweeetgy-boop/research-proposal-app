@@ -1,0 +1,278 @@
+/** 주간·월간 정기 보고서 API — `/v1/periodicals…` (ADR 0147, 계약 docs/contracts/periodicals.md).
+ *  모델의 꼴은 서버에서 만든 `schema.d.ts` 를 쓰고, 여기에는 응답이 그것을 담는 겉모양만 적는다.
+ *  글은 모두 수집 자료·AI·사람에게서 온 비신뢰 텍스트다 — 글자로만 그린다. */
+import * as React from "react";
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { isApiError, rawRequest, request } from "@/api/client";
+import { filenameFromDisposition } from "@/api/endpoints-format";
+import type { components } from "./schema";
+
+type Schemas = components["schemas"];
+/** 응답에는 기본값이 있는 칸도 늘 들어 있다 */
+type Filled<T> = T extends (infer U)[] ? Filled<U>[] : T extends object ? { [K in keyof T]-?: Filled<Exclude<T[K], undefined>> } : T;
+type Seen<K extends keyof Schemas> = Filled<Schemas[K]>;
+
+export type Kind = "weekly" | "monthly";
+export type Weekly = Seen<"WeeklyContent">;
+export type Monthly = Seen<"MonthlyContent">;
+export type Content = Weekly | Monthly;
+export type Sentence = Seen<"Sentence">;
+export type BigFigure = Seen<"BigFigure">;
+export type Measure = Seen<"Measure">;
+export type Diagram = Seen<"BeforeAfter"> | Seen<"Flow"> | Seen<"Principle"> | Seen<"Bars">;
+export type Highlight = Seen<"Highlight">;
+export type NewsRow = Seen<"NewsRow">;
+export type NoteBlock = Seen<"NoteBlock">;
+export type Item = Seen<"NewsItem"> & { date_label: string; source_line: string };
+export type Problem = Seen<"Problem">;
+export type Job = Seen<"PeriodicalJob">;
+export type Palette = Seen<"Palette">;
+export type Strip = Seen<"Strip">;
+export type LaneResult = Seen<"LaneResult">;
+export type CoverImage = Seen<"CoverImage"> & { url: string };
+export type CoverWork = Omit<Seen<"Cover">, "images" | "strip"> & { images: CoverImage[]; strip: Strip | null };
+export type Entry = Omit<Schemas["PeriodicalEntryIn"], "base_version">;
+export type CoverChange = Omit<Schemas["PeriodicalCoverIn"], "base_version">;
+
+interface Named {
+  id: string;
+  label: string;
+}
+export interface About {
+  can_make: boolean;
+  /** 초안이 되면 알림을 받는가 — 예약 실행이 생기기 전의 서버는 보내지 않는다(그러면 단추를 숨긴다) */
+  notify?: boolean;
+  kinds: (Named & { id: Kind; palette: string; strip: Strip })[];
+  lanes: Named[];
+  fields: Named[];
+  sources: (Named & { enabled: boolean })[];
+  palettes: Palette[];
+  conditions: Named[];
+  limits: { cover_title: number; cover_subtitle: number; word: number; entry_text: number; pictures: number; month_highlights: number };
+}
+export interface PeriodRow {
+  id: string;
+  start: string;
+  end: string;
+  label: string;
+  range_label: string;
+  exists: boolean;
+}
+interface Head {
+  id: string;
+  kind: Kind;
+  kind_label: string;
+  period_label: string;
+  range_label: string;
+  number: number | null;
+  edition: number;
+  /** 가장 새 확정본의 판 — 0 이면 아직 없다 */
+  published: number;
+  status: "draft" | "fixed";
+  fixed_at: string;
+  title: string;
+  subtitle: string;
+  cover: string;
+}
+/** `working` 은 직원에게만 — 고치는 중인 판이 있다 */
+export type Row = Head & { edition_url: string; working?: boolean; unreadable?: false };
+/** 읽지 못한 호 — 목록에서 사라지지 않게 */
+export interface BrokenRow {
+  id: string;
+  unreadable: true;
+}
+export type ReadIssue = Head & { editable: false; version?: undefined };
+export interface Week {
+  start: string;
+  end: string;
+  label: string;
+  /** 확정된 주간호 — 없으면 빈칸 */
+  issue: string;
+  number: number | null;
+  choice: "" | "find" | "skip";
+}
+export type StepKey = "period" | "find" | "pick" | "cover" | "edit" | "fix";
+export interface StepRow {
+  key: StepKey;
+  label: string;
+  state: "done" | "now" | "todo";
+}
+export type Plan = Seen<"MonthPlan">;
+export type MakeIssue = Head & {
+  editable: boolean;
+  version: number;
+  steps: StepRow[];
+  lanes: LaneResult[];
+  items: Item[];
+  picks: string[];
+  lead: string;
+  weeks: Week[];
+  made_from: { issue: string; number: number | null; edition: number }[];
+  plan: Plan | null;
+  cover_work: CoverWork;
+  pictures_left: number;
+  cost: { pictures_usd: number; pictures: number; unpriced_pictures: number; text_usd: number; unpriced_calls: number };
+  content: Content | null;
+  slots: Record<string, string>;
+  problems: Problem[];
+  advice: string[];
+  job: Job | null;
+};
+export type Issue = ReadIssue | MakeIssue;
+export const isMaking = (issue: Issue): issue is MakeIssue => issue.version !== undefined;
+
+const V = "/v1/periodicals";
+const at = (id: string) => `${V}/${encodeURIComponent(id)}`;
+const withEdition = (url: string, edition: number | null) => (edition ? `${url}?edition=${edition}` : url);
+
+/** 쪽 보기의 주소. `version` 은 고칠 때마다 새로 그리게 하는 표시일 뿐 서버는 읽지 않는다 */
+export const pagesUrl = (id: string, { edition, version }: { edition: number | null; version?: number }) =>
+  edition ? withEdition(`${at(id)}/pages`, edition) : `${at(id)}/pages${version ? `?v=${version}` : ""}`;
+export const defaultCoverUrl = (id: string) => `${at(id)}/images/default`;
+
+export type FileKind = "pdf" | "hwpx";
+export async function download(id: string, kind: FileKind, edition: number | null) {
+  const res = await rawRequest(withEdition(`${at(id)}/${kind}`, edition));
+  return { blob: await res.blob(), filename: filenameFromDisposition(res.headers.get("content-disposition"), `${id}.${kind}`) };
+}
+
+export const issueKeys = {
+  all: ["periodicals"] as const,
+  about: ["periodicals", "about"] as const,
+  list: ["periodicals", "list"] as const,
+  periods: (kind: Kind) => ["periodicals", "periods", kind] as const,
+  one: (id: string, edition: number | null) => ["periodicals", "one", id, edition ?? 0] as const,
+  progress: (id: string) => ["periodicals", "progress", id] as const,
+};
+
+export const useAbout = () => useQuery({ queryKey: issueKeys.about, queryFn: () => request<About>(`${V}/about`), staleTime: 60_000 });
+export const useIssues = () => useQuery({ queryKey: issueKeys.list, queryFn: () => request<{ issues: (Row | BrokenRow)[] }>(V), staleTime: 0, select: (d) => d.issues });
+export const usePeriods = (kind: Kind, enabled: boolean) =>
+  useQuery({ queryKey: issueKeys.periods(kind), queryFn: () => request<{ periods: PeriodRow[] }>(`${V}/periods?kind=${kind}`), enabled, staleTime: 0, select: (d) => d.periods });
+export const useIssue = (id: string, edition: number | null) =>
+  useQuery({ queryKey: issueKeys.one(id, edition), queryFn: () => request<Issue>(withEdition(at(id), edition)), enabled: id !== "", staleTime: 0 });
+
+const ACTIVE: Job["status"][] = ["running", "stopping"];
+export const isActive = (job: Job | null | undefined): boolean => !!job && ACTIVE.includes(job.status);
+interface Progress {
+  version?: number;
+  job: Job | null;
+}
+export const POLL_MS = 2_000;
+
+/** 일이 도는 동안만 2초마다. 저장 번호가 오르거나 일이 끝나면 호를 새로 읽는다 */
+export function useProgress(issue: MakeIssue): Job | null {
+  const qc = useQueryClient();
+  const { id, version } = issue;
+  const q = useQuery({
+    queryKey: issueKeys.progress(id),
+    queryFn: () => request<Progress>(`${at(id)}/progress`),
+    staleTime: 0,
+    refetchInterval: (query) => (isActive(query.state.data?.job) ? POLL_MS : false),
+  });
+  const newest = q.data?.version ?? 0;
+  const running = isActive(q.data?.job);
+  const was = React.useRef(running);
+  React.useEffect(() => {
+    const ended = was.current && !running;
+    was.current = running;
+    if (newest > version || ended) void qc.invalidateQueries({ queryKey: issueKeys.one(id, null) });
+  }, [qc, id, newest, version, running]);
+  return q.data ? q.data.job : issue.job;
+}
+
+function refresh(qc: QueryClient, id: string) {
+  void qc.invalidateQueries({ queryKey: issueKeys.one(id, null) });
+  void qc.invalidateQueries({ queryKey: issueKeys.progress(id) });
+}
+
+/** 응답의 호를 화면에 바로 반영한다. 거절되면 그사이 바뀐 것이 있을 수 있어 새로 읽는다 */
+function useChange<A>(id: string, send: (args: A) => Promise<MakeIssue>) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: send,
+    onSuccess: (out) => {
+      qc.setQueryData(issueKeys.one(id, null), out);
+      void qc.invalidateQueries({ queryKey: issueKeys.list });
+    },
+    onError: (e) => {
+      if (isApiError(e) && e.status === 409) refresh(qc, id);
+    },
+  });
+}
+const put = (id: string, what: string, body: object) => request<MakeIssue>(`${at(id)}/${what}`, { method: "PUT", body });
+
+export const usePicks = (id: string) => useChange(id, (b: { base_version: number; picks: string[]; lead: string }) => put(id, "picks", b));
+export const useWeeks = (id: string) => useChange(id, (b: { base_version: number; weeks: Pick<Week, "start" | "choice">[] }) => put(id, "weeks", b));
+export const usePlan = (id: string) => useChange(id, (b: { base_version: number; picks: string[]; topic: string }) => put(id, "plan", b));
+export const useCover = (id: string) => useChange(id, (b: CoverChange & { base_version: number }) => put(id, "cover", b));
+export const useContent = (id: string) => useChange(id, (b: { base_version: number; content: Content }) => put(id, "content", b));
+export const useProposal = (id: string) => useChange(id, (b: { base_version: number; slot: string; checked: boolean }) => put(id, "proposals", b));
+export const useDropItem = (id: string) =>
+  useChange(id, ({ item, base_version }: { item: string; base_version: number }) =>
+    request<MakeIssue>(`${at(id)}/items/${encodeURIComponent(item)}?base_version=${base_version}`, { method: "DELETE" }),
+  );
+export const useFix = (id: string) => useChange(id, (base_version: number) => request<MakeIssue>(`${at(id)}/fix`, { method: "POST", body: { base_version } }));
+export const useReopen = (id: string) => useChange(id, (base_version: number) => request<MakeIssue>(`${at(id)}/reopen`, { method: "POST", body: { base_version } }));
+
+export function useNotify() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (on: boolean) => request<unknown>(`${V}/notify`, { method: "PUT", body: { on } }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: issueKeys.about }),
+  });
+}
+
+export interface Checked {
+  problems: Problem[];
+  advice: string[];
+}
+export const useCheck = (id: string) => useMutation({ mutationFn: () => request<Checked>(`${at(id)}/check`, { method: "POST" }) });
+
+export function useOpenIssue() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { kind: Kind; day: string }) => request<MakeIssue>(V, { method: "POST", body }),
+    onSuccess: (out) => {
+      qc.setQueryData(issueKeys.one(out.id, null), out);
+      void qc.invalidateQueries({ queryKey: issueKeys.list });
+      void qc.invalidateQueries({ queryKey: issueKeys.periods(out.kind) });
+    },
+  });
+}
+
+/** 직접 넣기 — 요약을 기다린다(취소할 수 있다). 거절되거나 취소해도 서버가 이미 담았을 수 있어 새로 읽는다 */
+export type Entered = MakeIssue & { entered: string; notices: string[] };
+export function useEnter(id: string) {
+  const qc = useQueryClient();
+  return async (body: Entry & { base_version: number }, signal: AbortSignal) => {
+    try {
+      const { entered, notices, ...issue } = await request<Entered>(`${at(id)}/ai/items`, { method: "POST", body, signal });
+      qc.setQueryData(issueKeys.one(id, null), issue);
+      return { entered, notices };
+    } catch (e) {
+      refresh(qc, id);
+      throw e;
+    }
+  };
+}
+
+/** 뒤에서 도는 일 — 시작하면 바로 돌아오고 진행은 `useProgress` 가 읽는다 */
+export type JobAction = { do: "find"; more?: boolean } | { do: "write"; replace?: boolean } | { do: "plan" | "topics" | "cover" | "stop" };
+export function useJobAction(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ do: what, ...body }: JobAction) => request<Progress>(what === "stop" ? `${at(id)}/stop` : `${at(id)}/ai/${what}`, { method: "POST", body }),
+    onSuccess: (out) => {
+      qc.setQueryData<Progress>(issueKeys.progress(id), (old) => ({ ...old, ...out }));
+      void qc.invalidateQueries({ queryKey: issueKeys.progress(id) });
+    },
+    onError: (e) => {
+      if (isApiError(e) && e.status === 409) refresh(qc, id);
+    },
+  });
+}
+
+/** 거절에 함께 온 까닭들 */
+export const problemsOf = (e: unknown): Problem[] => (isApiError(e) ? ((e.problem.problems ?? []) as Problem[]) : []);
+export const codeOf = (e: unknown): string => (isApiError(e) ? (e.problem.code ?? "") : "");
