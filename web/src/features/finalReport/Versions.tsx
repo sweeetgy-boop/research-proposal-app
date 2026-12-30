@@ -7,7 +7,9 @@ import { Button } from "@/components/ui/button";
 import { SkeletonBlock } from "@/components/ui/skeleton";
 import { useToast } from "@/components/ui/toast";
 import { formatDate } from "@/lib/utils";
+import { Ask } from "./Ask";
 import { type OwnView, useRestore, useVersions, type Version } from "./api";
+import { focusSoon } from "./focus";
 
 export function Versions({ view, locked, open }: { view: OwnView; locked: boolean; open: boolean }) {
   const list = useVersions(view.doc_id, view.version, open);
@@ -17,7 +19,10 @@ export function Versions({ view, locked, open }: { view: OwnView; locked: boolea
   const go = (v: Version) =>
     restore.mutate(
       { base_version: view.version, version: v.version },
-      { onSuccess: () => toast(`${v.version}판의 내용으로 되돌렸습니다.`, "success"), onSettled: () => setAsking(null) },
+      { onSuccess: () => toast(`${v.version}판의 내용으로 되돌렸습니다.`, "success"), onSettled: () => {
+          setAsking(null);
+          focusSoon("versions-list");
+        } },
     );
   return (
     <div className="space-y-3">
@@ -27,7 +32,7 @@ export function Versions({ view, locked, open }: { view: OwnView; locked: boolea
       <ProblemBanner error={restore.error} />
       {list.isLoading && <SkeletonBlock className="h-20" />}
       {list.data && (
-        <ol className="divide-y rounded-lg border" aria-label="이전 판">
+        <ol id="versions-list" tabIndex={-1} className="divide-y rounded-lg border" aria-label="이전 판">
           {list.data.map((v) => (
             <li key={v.version} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm" data-testid={`version-${v.version}`}>
               <span className="min-w-0 flex-1 basis-48 break-words">
@@ -37,17 +42,20 @@ export function Versions({ view, locked, open }: { view: OwnView; locked: boolea
               {v.version === view.version ? (
                 <span className="text-xs text-muted-foreground">지금 판</span>
               ) : asking === v.version ? (
-                <span role="alertdialog" aria-label="되돌리기 확인" className="flex flex-wrap items-center gap-2">
+                <Ask
+                  label="되돌리기 확인"
+                  yes="되돌리기"
+                  disabled={locked || restore.isPending}
+                  onYes={() => go(v)}
+                  onNo={() => {
+                    setAsking(null);
+                    focusSoon(`restore-${v.version}`);
+                  }}
+                >
                   지금 내용이 {v.version}판의 내용으로 바뀝니다.
-                  <Button size="sm" variant="destructive" disabled={locked || restore.isPending} onClick={() => go(v)}>
-                    되돌리기
-                  </Button>
-                  <Button size="sm" variant="outline" onClick={() => setAsking(null)}>
-                    그대로 두기
-                  </Button>
-                </span>
+                </Ask>
               ) : (
-                <Button size="sm" variant="outline" disabled={locked || restore.isPending} onClick={() => setAsking(v.version)} aria-label={`이 판으로 되돌리기 — ${v.version}판`}>
+                <Button id={`restore-${v.version}`} size="sm" variant="outline" disabled={locked || restore.isPending} onClick={() => setAsking(v.version)} aria-label={`이 판으로 되돌리기 — ${v.version}판`}>
                   <History aria-hidden="true" />이 판으로 되돌리기
                 </Button>
               )}

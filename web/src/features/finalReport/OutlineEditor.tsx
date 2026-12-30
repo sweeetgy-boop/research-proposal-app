@@ -11,7 +11,10 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { SkeletonBlock } from "@/components/ui/skeleton";
+import { Ask } from "./Ask";
 import { type Outline, type OwnView, useConfirmOutline, useJobAction, useOutline, useProposeOutline } from "./api";
+import { focusOn, focusSoon } from "./focus";
+import { keptOutlines } from "./keptOutlines";
 import {
   addChapter,
   addSection,
@@ -21,8 +24,11 @@ import {
   draftOf,
   editChapter,
   editSection,
+  follow,
+  isProposal,
   looseObjects,
   moved,
+  onlySourcesChanged,
   placeObject,
   placeUnit,
   planOf,
@@ -209,7 +215,7 @@ function Plan({ outline, draft, onChange }: { outline: Outline; draft: Draft; on
   const list = { outline, draft, onMove: setMoving };
   return (
     <div className="space-y-3">
-      <ol className="space-y-3" aria-label="목차">
+      <ol id="outline-list" tabIndex={-1} className="space-y-3" aria-label="목차">
         {draft.chapters.map((c, i) => {
           const fixed = c.role !== "body";
           const name = c.title || "이름 없는 장";
@@ -287,32 +293,63 @@ function Plan({ outline, draft, onChange }: { outline: Outline; draft: Draft; on
   );
 }
 
-export function OutlineEditor({ view, locked, onStarted }: { view: OwnView; locked: boolean; onStarted: () => void }) {
+export function OutlineEditor({ view, locked, onStarted, onDirty }: { view: OwnView; locked: boolean; onStarted: () => void; onDirty: (dirty: boolean) => void }) {
   const query = useOutline(view.doc_id, view.sources.length > 0);
   const propose = useProposeOutline(view.doc_id);
   const confirm = useConfirmOutline(view.doc_id);
   const job = useJobAction(view.doc_id);
   const latest = query.data;
   // 고치는 동안의 바탕. 다른 칸을 저장해 버전만 오른 것이면 고치던 목차를 그대로 둔다
-  const [base, setBase] = React.useState<Outline | null>(null);
-  const [edited, setEdited] = React.useState<Draft | null>(null);
+  const [mine, setMine] = React.useState(() => keptOutlines.get(view.doc_id) ?? null);
+  const [note, setNote] = React.useState(() => (mine ? "저장하지 않고 떠났던 목차입니다. 이어서 고칠 수 있습니다." : ""));
   const [asking, setAsking] = React.useState(false);
-  const changedElsewhere = !!(edited && base && latest && !sameOutline(base, latest));
-  const outline = edited && base ? base : latest;
+  const [arrived, setArrived] = React.useState(false);
+  const differs = !!(mine && latest && !sameOutline(mine.base, latest));
+  if (mine && latest && differs && onlySourcesChanged(mine.base, latest)) {
+    // 자료를 빼거나 더했을 뿐이면 고치던 목차를 새 자료에 맞춰 잇는다(그리는 가운데 상태를 맞춘다)
+    setMine({ base: latest, edited: follow(mine.edited, latest) });
+    setNote("자료가 바뀌어 고치던 목차를 맞췄습니다. 뺀 자료는 빠졌고, 새 자료는 '어디에도 들어가지 않은 자료'에 있습니다.");
+  }
+  const edited = mine?.edited ?? null;
+  const outline = mine?.base ?? latest;
   const draft = edited ?? (outline ? draftOf(outline) : null);
+  const proposal = isProposal(latest);
+
+  const dirty = mine !== null && view.sources.length > 0;
+  React.useEffect(() => {
+    onDirty(dirty);
+    return () => onDirty(false);
+  }, [dirty, onDirty]);
+  React.useEffect(() => {
+    if (mine) keptOutlines.set(view.doc_id, mine);
+    else keptOutlines.delete(view.doc_id);
+  }, [mine, view.doc_id]);
+  const listed = draft !== null;
+  React.useEffect(() => {
+    if (!arrived || !listed) return;
+    setArrived(false);
+    focusOn("outline-list");
+  }, [arrived, listed]);
 
   const change: Change = (next) => {
-    if (!edited && latest) setBase(latest);
-    setEdited(next);
+    const base = mine?.base ?? latest;
+    if (base) setMine({ base, edited: next });
   };
   const reload = () => {
-    setEdited(null);
-    setBase(null);
+    setMine(null);
+    setNote("");
     confirm.reset();
+  };
+  /** 다른 창에서 목차가 바뀌었어도 여기서 고치던 것을 이어 쓴다 */
+  const keepMine = () => {
+    if (mine && latest) setMine({ base: latest, edited: follow(mine.edited, latest) });
+    focusSoon("outline-list");
   };
   const ask = async () => {
     setAsking(false);
-    if (await propose.run()) reload();
+    if (!(await propose.run())) return;
+    reload();
+    setArrived(true);
   };
   const save = async (write: boolean) => {
     if (!draft || !latest) return;
@@ -334,36 +371,52 @@ export function OutlineEditor({ view, locked, onStarted }: { view: OwnView; lock
       <ProblemBanner error={query.error} onRetry={() => void query.refetch()} />
       {query.isLoading && <SkeletonBlock className="h-32" />}
       <div className="flex flex-wrap items-center gap-2">
-        <Button variant={draft ? "outline" : "default"} disabled={busy} onClick={() => (edited || view.outline_ready ? setAsking(true) : void ask())}>
+        <Button id="outline-propose" variant={draft ? "outline" : "default"} disabled={busy} onClick={() => (edited || view.outline_ready ? setAsking(true) : void ask())}>
           <Sparkles aria-hidden="true" />
           {draft ? "목차 다시 제안받기" : "AI에게 목차 제안받기"}
         </Button>
         {asking && (
-          <span role="alertdialog" aria-label="목차 다시 제안받기 확인" className="flex flex-wrap items-center gap-2 text-sm">
-            지금 목차가 새 제안으로 바뀝니다.
-            <Button size="sm" variant="destructive" onClick={() => void ask()}>
-              바꾸기
-            </Button>
-            <Button size="sm" variant="outline" onClick={() => setAsking(false)}>
-              그대로 두기
-            </Button>
-          </span>
+          <Ask
+            label="목차 다시 제안받기 확인"
+            yes="바꾸기"
+            onYes={() => void ask()}
+            onNo={() => {
+              setAsking(false);
+              focusSoon("outline-propose");
+            }}
+          >
+            {edited ? "여기서 고치던 목차가 새 제안으로 바뀝니다." : "새 제안을 보입니다. 확정하기 전까지 쓰기는 지금 목차로 합니다."}
+          </Ask>
         )}
       </div>
       <AiWaiting pending={propose.pending} elapsed={propose.elapsed} onCancel={propose.cancel} what="목차 제안" />
       <AiCancelledNote show={propose.cancelled} />
       <ProblemBanner error={propose.error} />
       {locked && <p className="text-sm text-muted-foreground">쓰는 동안에는 목차를 바꿀 수 없습니다.</p>}
-      {changedElsewhere && (
+      {differs && (
         <div role="alert" className="flex flex-wrap items-center gap-2 rounded-lg border border-warning/40 bg-apricot/40 px-3 py-2 text-sm">
-          자료나 목차가 바뀌었습니다. 새 목차를 불러오면 여기서 고치던 것은 사라집니다.
+          그 사이 자료나 목차가 바뀌었습니다. 새 목차를 불러오면 여기서 고치던 것은 사라집니다.
           <Button size="sm" variant="outline" onClick={reload}>
             새 목차 불러오기
           </Button>
+          <Button size="sm" variant="outline" onClick={keepMine}>
+            고치던 목차 이어 쓰기
+          </Button>
         </div>
+      )}
+      {note && !differs && (
+        <p role="status" className="text-sm">
+          {note}
+        </p>
       )}
       {draft && outline && (
         <>
+          {(proposal || edited) && (
+            <p data-testid="outline-state" className="rounded-lg border border-primary/40 bg-primary-soft/40 px-3 py-2 text-sm">
+              <strong>{proposal ? "확정 전 제안입니다." : "고친 목차를 아직 저장하지 않았습니다."}</strong>{" "}
+              {view.outline_ready ? "저장하기 전까지 쓰기는 앞서 확정한 목차로 합니다." : "[이 목차로 쓰기]나 [목차만 저장]을 누르면 확정됩니다."}
+            </p>
+          )}
           {outline.plan?.note && <UntrustedText as="p" className="text-sm" text={outline.plan.note} />}
           <p className="text-sm text-muted-foreground">
             서론과 결론의 자리, 서론의 절 이름은 정해져 있습니다. 장·절 번호는 정한 뒤에 자동으로 붙습니다. 표와 그림은 원래 있던 자료를 따라갑니다.
@@ -371,16 +424,16 @@ export function OutlineEditor({ view, locked, onStarted }: { view: OwnView; lock
           {view.outline_ready && (
             <p className="text-sm">목차를 다시 정해도 직접 고친 글은 지워지지 않습니다. 자리가 없어진 글은 '자리를 잃은 글'에 남습니다.</p>
           )}
-          <fieldset disabled={busy || changedElsewhere} className="min-w-0">
+          <fieldset disabled={busy || differs} className="min-w-0">
             <legend className="sr-only">목차 고치기</legend>
             <Plan outline={outline} draft={draft} onChange={change} />
           </fieldset>
           <ProblemBanner error={confirm.error ?? job.error} />
           <div className="flex flex-wrap gap-2">
-            <Button disabled={busy || changedElsewhere} onClick={() => void save(true)}>
+            <Button disabled={busy || differs} onClick={() => void save(true)}>
               이 목차로 쓰기
             </Button>
-            <Button variant="outline" disabled={busy || changedElsewhere || (!edited && view.outline_ready)} onClick={() => void save(false)}>
+            <Button variant="outline" disabled={busy || differs || (!edited && !proposal)} onClick={() => void save(false)}>
               목차만 저장
             </Button>
           </div>
