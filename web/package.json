@@ -12,7 +12,8 @@
     "test": "vitest",
     "e2e": "playwright test",
     "lighthouse": "node scripts/lighthouse.mjs",
-    "gen:api": "openapi-typescript ../docs/openapi.json -o src/api/schema.d.ts --default-non-nullable=false"
+    "gen:api": "openapi-typescript ../docs/openapi.json -o src/api/schema.d.ts --default-non-nullable=false",
+    "gen:final-report": "node scripts/gen-final-report.mjs"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.90.0",

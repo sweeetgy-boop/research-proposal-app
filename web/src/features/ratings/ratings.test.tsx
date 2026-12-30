@@ -41,7 +41,8 @@ describe("내려받는 자리", () => {
     const downloads = Object.entries(files).filter(([path, text]) => !/\.test\./.test(path) && /\bdownloadBlob\((?!blob: Blob)|\.download = /.test(text));
     const silent = downloads.filter(([, text]) => !text.includes("askRating(")).map(([path]) => path);
     // download.ts 는 파일을 넘기는 도우미일 뿐이다(부르는 화면이 신호를 보낸다)
-    expect(silent.filter((p) => !p.startsWith("/src/features/shares/"))).toEqual(["/src/features/plans/download.ts"]);
+    // finalReport/Sources.tsx 는 사용자가 올린 원본을 도로 받는 자리다 — 앱이 만든 문서가 아니라 묻지 않는다
+    expect(silent.filter((p) => !p.startsWith("/src/features/shares/")).sort()).toEqual(["/src/features/finalReport/Sources.tsx", "/src/features/plans/download.ts"]);
     expect(downloads.length).toBeGreaterThanOrEqual(12);
   });
 
@@ -53,7 +54,7 @@ describe("내려받는 자리", () => {
         const lines = text.split("\n").map((l) => l.trim());
         return lines.flatMap((line, i) => (/\baskRating\(/.test(line) ? [{ path, line, before: lines[i - 1]! }] : []));
       });
-    expect(calls).toHaveLength(10);
+    expect(calls).toHaveLength(11);
     for (const c of calls) expect(c.before, c.path).toMatch(/^downloadBlob\(.*\);$|revokeObjectURL\(url\), 10_000\);$/);
     expect(calls.filter((c) => c.line.includes('source: "run"')).map((c) => c.path)).toEqual(["/src/routes/run/Finalize.tsx"]);
     expect(calls.find((c) => c.path.endsWith("useReportDownload.ts"))!.line).toMatch(/^if \(hasAnyValue\(doc\.content\)\) askRating/);
