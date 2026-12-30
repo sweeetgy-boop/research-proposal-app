@@ -93,9 +93,12 @@ class Body:
         if len(text) <= room:
             return text
         chosen: set[int] = set()
-        used = 0
+        gap = len(CUT) + 2
+        used = gap
+        ends = [*(start for start, _ in spans[1:]), len(text)]
         for n in self._order:
-            size = spans[n][1] - spans[n][0] + len(CUT) + 2
+            # 이미 고른 문단과 붙으면 줄임 표시가 그만큼 줄어든다
+            size = ends[n] - spans[n][0] + gap * (1 - (n - 1 in chosen) - (n + 1 in chosen))
             if used + size <= room:
                 chosen.add(n)
                 used += size

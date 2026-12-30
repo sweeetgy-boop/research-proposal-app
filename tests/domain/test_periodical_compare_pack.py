@@ -79,6 +79,14 @@ def test_texts_of_one_source_go_together_and_it_is_sent_once():
     assert sum(map(len, homes)) == 12 and not set.intersection(*homes)
 
 
+def test_a_text_joins_the_pack_that_already_has_its_source():
+    _, base = issue_of(4, 8_000, 4, 0)
+    pairs = [("n1", "n3"), ("n2", "n4"), ("n2",), ("n4",)]
+    found = [rules.Question(f"{n:016x}", "news.r1", "창고다.", p) for n, p in enumerate(pairs)]
+    packs = packing.packs(found, base, COMPARE.model_copy(update={"batch_chars": 26_500}))
+    assert [[q.sources for q in p.questions] for p in packs] == [pairs[:1], pairs[1:]]
+
+
 def test_too_many_texts_are_not_asked_beyond_the_cap():
     found, base = issue_of(12, 300, 90, 0)
     small = COMPARE.model_copy(update={"batch_sentences": 11, "max_calls": 2})
@@ -109,6 +117,12 @@ def test_neighbours_come_along_and_the_order_is_kept():
     assert "시험은 실내에서 했다.\n가상 도료가 녹을 막았다.\n다만 추정이다." in said
     kept = [x for x in said.split("\n") if x != packing.CUT]
     assert kept == [x for x in lines if x in kept]
+
+
+@pytest.mark.parametrize("room", [60, 500, 2_000, 7_900])
+def test_the_room_is_kept_and_almost_filled(room):
+    said = cut(body(1, 8_000), ["창고 700동", "창고 77동"], room)
+    assert room - 120 < len(said) <= room or room == 60 and len(said) <= room
 
 
 def test_every_text_gets_its_paragraph_before_any_gets_two():
@@ -144,6 +158,11 @@ def test_the_planted_text_changes_the_meaning(said, kind, want):
     evidence = f"제목: 지어낸 소식\n낸 곳: 가상 매체 9호\n발표한 날: 2027. 1. 5.\n본문: {said}"
     assert want in plant._changed(evidence)[kind]
     assert all("가상 매체" not in t for ts in plant._changed(evidence).values() for t in ts)
+
+
+def test_what_the_source_also_says_is_not_planted():
+    said = "제목: 새 소식\n본문: 낮에는 손님이 늘었다. 밤에는 손님이 줄었다. 낮에는 손님이 줄었다."
+    assert plant._changed(said)["turn"] == ["밤에는 손님이 늘었다."]
 
 
 def test_no_broken_words_are_planted():
