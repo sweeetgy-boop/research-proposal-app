@@ -1,0 +1,251 @@
+"""PeriodicalHwpxPort 구현 — 고쳐 쓰기용 한글 파일 (ADR 0147).
+
+PDF 와 똑같이 만들지 않는다. 표지는 글까지 그려 넣은 그림 한 장, 안쪽은 제목·글·표·도해 그림뿐이라
+한/글에서 쉽게 고친다. 색은 PDF 와 같은 색 묶음이다. 보안 F: 글은 `Writer.text` 로만 들어가고, 만든
+파일을 다시 읽어 넣은 글과 견준다.
+"""
+
+from __future__ import annotations
+
+import base64
+import io
+from collections.abc import Sequence
+
+from PIL import Image
+
+from rra.adapters.rendering import _periodical_text as T
+from rra.adapters.rendering import _report_package as package
+from rra.adapters.rendering._periodical_fonts import PeriodicalFonts
+from rra.adapters.rendering._periodical_look import inks
+from rra.adapters.rendering._report_xml import Cell, Look, Para, Shapes, Writer, hu, section_setup
+from rra.adapters.rendering.periodical_svg import rasterize, to_png, words
+from rra.application.ports.periodical_print import PrintFailed
+from rra.application.ports.renderer import RenderRejected
+from rra.domain.models.final_report_settings import PageSettings
+from rra.domain.models.periodical_content import LeadArticle, Sentence, WeeklyContent
+from rra.domain.models.periodical_diagram import Diagram
+from rra.domain.models.periodical_sheet import PeriodicalSheet
+from rra.domain.rules.periodical_drawing import Words, draw
+
+FONT = "함초롬돋움"  # 한/글에 든 글꼴 — 글꼴 파일은 넣지 않는다
+_WIDE, _HIGH = 1240, 1754
+MAX_PIXELS = 40_000_000
+_SPACING = 160
+_COVER = PageSettings(top_mm=0, bottom_mm=0, left_mm=0, right_mm=0, header_mm=0, footer_mm=0,
+                      gutter_mm=0)  # fmt: skip
+_INNER = PageSettings(top_mm=20, bottom_mm=15, left_mm=20, right_mm=20, header_mm=10, footer_mm=10,
+                      gutter_mm=0)  # fmt: skip
+
+
+class PeriodicalHwpx:
+    def __init__(self, fonts: PeriodicalFonts, font: str = FONT):
+        self._fonts, self._font = fonts, font
+
+    def render(self, sheet: PeriodicalSheet, cover: bytes) -> bytes:
+        content = sheet.content
+        if not isinstance(content, WeeklyContent):
+            raise PrintFailed("월간 보고서의 한글 파일은 아직 만들 수 없습니다.")
+        page = _Body(sheet, self._fonts, self._font)
+        page.cover(cover)
+        page.glance()
+        page.lead(content.lead)
+        page.news(content)
+        try:
+            return page.file()
+        except RenderRejected as exc:
+            raise PrintFailed(str(exc)) from None
+
+
+def cover_picture(sheet: PeriodicalSheet, cover: bytes, fonts: PeriodicalFonts) -> bytes:
+    """표지 한 장 — 그림 위에 어두운 그러데이션과 글. PDF 표지와 같은 자리."""
+    try:
+        with Image.open(io.BytesIO(cover), formats=("JPEG", "PNG")) as opened:
+            if opened.width * opened.height > MAX_PIXELS:
+                raise ValueError("too large")
+            wide, high = opened.size
+            scale = max(_WIDE / wide, _HIGH / high)
+            size = (round(wide * scale), round(high * scale))
+            art = opened.convert("RGB").resize(size, Image.Resampling.LANCZOS)
+    except Exception:  # noqa: BLE001 — 까닭은 하나로 알린다
+        raise PrintFailed("표지 그림을 읽지 못했습니다. 다른 그림을 골라 주십시오.") from None
+    left, top = (art.width - _WIDE) // 2, (art.height - _HIGH) // 2
+    art = art.crop((left, top, left + _WIDE, top + _HIGH))
+
+    def line(x: float, y: float, text: str, size: float, weight: int, *, end: bool = False,
+             serif: bool = False, tight: float = 0) -> str:  # fmt: skip
+        return words(Words(x, y, text, size, weight, "ground", "end" if end else "start", serif),
+                        "#FFFFFF", tight)  # fmt: skip
+
+    lines = [
+        line(90, 135, sheet.masthead, 46, 700, tight=-1),
+        line(1150, 135, T.cover_right(sheet), 25, 400, end=True),
+        line(84, 341, sheet.cover_title, 148, 900, serif=True, tight=-7),
+        line(92, 412, sheet.cover_subtitle, 31, 500),
+        line(90, 1672, sheet.department, 26, 700),
+        line(1150, 1672, sheet.range_label, 26, 400, end=True),
+    ]
+    stops = ((0, "#040C1C", 0.5), (0.34, "#040C1C", 0), (0.78, "#040C1C", 0), (1, "#040A16", 0.86))
+    shade = "".join(
+        f'<stop offset="{at}" stop-color="{color}" stop-opacity="{alpha}"/>'
+        for at, color, alpha in stops
+    )
+    raw = io.BytesIO()
+    art.save(raw, "PNG")
+    inside = base64.b64encode(raw.getvalue()).decode("ascii")
+    svg = (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {_WIDE} {_HIGH}" width="{_WIDE}" '
+        f'height="{_HIGH}"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1">{shade}'
+        f'</linearGradient></defs><image width="{_WIDE}" height="{_HIGH}" '
+        f'href="data:image/png;base64,{inside}"/><rect width="100%" height="100%" fill="url(#g)"/>'
+        f'<rect x="90" y="158" width="1060" height="1" fill="#FFFFFF" opacity="0.45"/>'
+        f"{''.join(lines)}</svg>"
+    )
+    chars = "".join((sheet.masthead, T.cover_right(sheet), sheet.cover_title, sheet.cover_subtitle,
+                     sheet.department, sheet.range_label))  # fmt: skip
+    made = rasterize(svg, chars, fonts, zoom=4 / 3, max_bytes=20_000_000)
+    out = io.BytesIO()
+    with Image.open(io.BytesIO(made)) as opened:
+        opened.convert("RGB").save(out, "JPEG", quality=88)
+    return out.getvalue()
+
+
+class _Body:
+    def __init__(self, sheet: PeriodicalSheet, fonts: PeriodicalFonts, font: str):
+        self.sheet, self.fonts, self.font = sheet, fonts, font
+        p = sheet.palette
+        self.shapes = Shapes(package.blank_header(), [font])
+        self.w = Writer(self.shapes, head_fill=p.soft)
+        self.images: dict[str, tuple[str, bytes]] = {}
+        self.sections: list[tuple[PageSettings, list[str]]] = []
+        self.width = hu(_INNER.text_width_mm)
+        self.body = self._look(11, p.body, after=300)
+        self.shapes.style("Body", "본문", self.body)
+        heading = self._look(20, p.ink, bold=True, before=400, after=500, keep=True, outline=1)
+        number = self.shapes.style("Outline 1", "개요 1", heading)
+        self.h1 = Look(heading.para, heading.char, number)
+        title = self._look(16, p.ink, bold=True, after=400, keep=True, outline=2)
+        number = self.shapes.style("Outline 2", "개요 2", title)
+        self.h2 = Look(title.para, title.char, number)
+        self.h3 = self._look(13, p.ink, bold=True, before=500, after=200, keep=True)
+        self.kicker = self._look(11, p.accent_text, bold=True, after=100, keep=True)
+        self.small = self._look(9.5, p.muted, after=150)
+        self.big = self._look(24, p.accent, bold=True, after=100, keep=True)
+        self.source = self._look(9.5, p.body, after=100)
+        self.object = self._look(11, p.ink, align="center", after=300)
+        self.cell = self._look(10.5, p.body, spacing=150)
+        self.cell_name = self._look(10.5, p.ink, bold=True, spacing=150)
+        self.cell_mark = self._look(10.5, p.accent_text, bold=True, spacing=150)
+        self.cell_head = self._look(10.5, p.ink, bold=True, align="center", spacing=150)
+
+    def _look(self, size: float, color: str, *, bold: bool = False, align: str = "left",
+              before: int = 0, after: int = 0, keep: bool = False, outline: int = 0,
+              spacing: int = _SPACING) -> Look:  # fmt: skip
+        para = Para(align, spacing, 0, 0, before, after, keep, outline)
+        return Look(
+            self.shapes.para(para), self.shapes.char(size, bold=bold, color=color, font=self.font)
+        )
+
+    # ── 조각 ──────────────────────────────────────────────
+    def put(self, text: str, look: Look, *, new_page: bool = False) -> None:
+        if text.strip():
+            self.sections[-1][1].append(self.w.paragraph(text, look, new_page=new_page))
+
+    def picture(self, ext: str, data: bytes, width: int, height: int, look: Look) -> None:
+        name = f"BIN{len(self.images) + 1:04d}"
+        self.images[name] = (ext, data)
+        self.sections[-1][1].append(self.w.picture(
+            name, width, height, look, caption="", caption_look=look, above=False, room=width
+        ))  # fmt: skip
+
+    def table(self, head: Sequence[str], rows: Sequence[Sequence[str]],
+              shares: Sequence[int]) -> None:  # fmt: skip
+        if not rows:
+            return
+        widths = [self.width * s // sum(shares) for s in shares]
+        looks = (self.cell_mark, self.cell_name, self.cell)
+        cells = [Cell(0, c, 1, 1, (t,), self.cell_head, fill=True, head=True)
+                 for c, t in enumerate(head)]  # fmt: skip
+        for r, row in enumerate(rows, 1):
+            cells += [Cell(r, c, 1, 1, tuple(t.split("\n")), looks[c]) for c, t in enumerate(row)]
+        self.sections[-1][1].append(
+            self.w.table(cells, len(rows) + 1, widths, self.cell, spacing=150)
+        )
+
+    def said(self, sentences: Sequence[Sentence]) -> str:
+        return " ".join(f"{m.text} {m.mark}".strip() for m in T.marked(self.sheet, sentences))
+
+    # ── 쪽 ────────────────────────────────────────────────
+    def cover(self, art: bytes) -> None:
+        self.sections.append((_COVER, []))
+        look = self._look(1, self.sheet.palette.ink, spacing=100)
+        # 종이보다 조금 작게 — 꼭 맞추면 한/글이 다음 쪽으로 넘긴다
+        self.picture("jpg", cover_picture(self.sheet, art, self.fonts), hu(209.6), hu(296), look)
+
+    def glance(self) -> None:
+        self.sections.append((_INNER, []))
+        self.put(T.GLANCE[self.sheet.kind], self.h1)
+        rows = []
+        for h in self.sheet.content.highlights:
+            text = " ".join(x for x in (self.said(h.body), T.leads_to(self.sheet, h)) if x)
+            rows.append((" ".join(x for x in T.figure(h.figure) if x), h.title.text, text))
+        self.table(("핵심", "소식", "내용"), rows, (20, 28, 52))
+
+    def lead(self, lead: LeadArticle) -> None:
+        field = T.field(self.sheet, lead.field)
+        self.put(f"{T.LEAD} · {field}" if field else T.LEAD, self.kicker, new_page=True)
+        self.put(" ".join(lead.title.text.split()), self.h2)
+        self.put(self.said(lead.body), self.body)
+        if lead.diagram is not None:
+            self.diagram(lead.diagram)
+        self.put(" ".join(x for x in T.figure(lead.figure) if x), self.big)
+        self.put(self.said(lead.figure_note), self.body)
+        if lead.meaning.sentences:
+            tag = "" if lead.meaning.checked else f" ({T.AI_TAG})"
+            self.put(T.meaning_heading(self.sheet, lead.meaning) + tag, self.h3)
+            self.put(self.said(lead.meaning.sentences), self.body)
+
+    def diagram(self, d: Diagram) -> None:
+        self.put(f"{d.title} {T.mark(self.sheet, d.sources)}".strip(), self.h3)
+        self.put(" ".join(x for x in (d.caption, d.condition) if x), self.small)
+        drawing = draw(d, self.fonts.width)
+        if not drawing.height:
+            return
+        data = to_png(drawing, inks(self.sheet.palette), self.fonts)
+        width = self.width
+        high = round(width * drawing.height / drawing.width)
+        limit = hu(_INNER.text_height_mm * 0.8)
+        if high > limit:
+            width, high = round(width * limit / high), limit
+        self.picture("png", data, width, high, self.object)
+
+    def news(self, content: WeeklyContent) -> None:
+        self.put(T.NEWS, self.h1, new_page=True)
+        rows = []
+        for row in content.news:
+            names = (T.field(self.sheet, row.field), T.lane(self.sheet, row))
+            rows.append(("\n".join(x for x in names if x), row.title.text, self.said(row.body)))
+        rows += [(g.label, g.text, "") for g in self.sheet.gaps]
+        self.table(("분야", "소식", "내용"), rows, (18, 30, 52))
+        if self.sheet.sources:
+            self.put(T.SOURCES, self.h3)
+        for s in self.sheet.sources:
+            self.put(f"[{s.number}] {s.text}" + (f"\n{s.url}" if s.url else ""), self.source)
+        if self.sheet.notes:
+            self.put(self.sheet.notes_heading, self.h3)
+        for note in self.sheet.notes:
+            self.put(note, self.small)
+
+    # ── 파일 ──────────────────────────────────────────────
+    def file(self) -> bytes:
+        made = []
+        for n, (page, paragraphs) in enumerate(self.sections):
+            numbers = "arabic" if n else "none"
+            setup = section_setup(page, restart=False, numbers=numbers, side="")
+            head, rest = paragraphs[0].split(">", 1)
+            run = f'<hp:run charPrIDRef="{self.body.char}">{setup}</hp:run>'
+            made.append(f"{head}>{run}{rest}" + "".join(paragraphs[1:]))
+        preview = f"{T.running(self.sheet)} {self.sheet.period_label} {self.sheet.cover_title}"
+        data = package.build(self.shapes.render(len(made)), made, self.images, preview)
+        package.verify(data, self.w.texts)
+        return data
+

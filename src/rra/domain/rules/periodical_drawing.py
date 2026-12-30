@@ -1,0 +1,333 @@
+"""도해의 배치 (ADR 0147) — 틀 네 가지의 글과 값을 놓을 자리를 셈한다. 순수 함수.
+
+글의 폭은 부르는 쪽이 글꼴로 재어 준다(`TextWidth`). 칸보다 긴 글은 줄을 나누고 줄이 늘면 그림이
+아래로 길어진다 — 글자를 줄이거나 자르지 않고, 어떤 값을 넣어도 겹치지 않는다. 길어진 그림이
+쪽을 넘는지는 인쇄가 잰다. 폭은 늘 1040 이다.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from typing import Literal
+
+from rra.domain.models.periodical_diagram import (
+    Bars,
+    BeforeAfter,
+    Diagram,
+    Flow,
+    Principle,
+    PrincipleRow,
+    Side,
+)
+
+WIDTH = 1040.0
+# 색 묶음의 이름 — 작은 글에는 `_text` 를 쓴다. ground 는 그림이 놓인 바탕
+Ink = Literal[
+    "ink", "body", "muted", "accent", "accent_text", "second", "second_text", "line", "soft",
+    "ground",
+]
+Anchor = Literal["start", "middle", "end"]
+# (글, 글자 크기, 굵기, 명조인가) → 폭
+TextWidth = Callable[[str, float, int, bool], float]
+
+
+@dataclass(frozen=True)
+class Words:
+    x: float
+    y: float  # 글의 밑줄
+    text: str
+    size: float
+    weight: int
+    ink: Ink
+    anchor: Anchor = "start"
+    serif: bool = False
+
+
+@dataclass(frozen=True)
+class Box:
+    x: float
+    y: float
+    width: float
+    height: float
+    ink: Ink
+    radius: float = 0
+    outline: bool = False  # 속을 비우고 테두리만
+
+
+@dataclass(frozen=True)
+class Stroke:
+    path: str
+    ink: Ink
+    width: float
+    opacity: float = 1
+
+
+@dataclass(frozen=True)
+class Head:
+    """화살촉 — 속을 채운 세모."""
+
+    path: str
+    ink: Ink
+
+
+@dataclass(frozen=True)
+class Drawing:
+    height: float
+    shapes: tuple[Words | Box | Stroke | Head, ...]
+    width: float = WIDTH
+
+
+def draw(diagram: Diagram, width_of: TextWidth) -> Drawing:
+    pen = _Pen(width_of)
+    if isinstance(diagram, Principle):
+        height = _principle(pen, diagram.rows)
+    elif isinstance(diagram, BeforeAfter):
+        height = _before_after(pen, diagram)
+    elif isinstance(diagram, Flow):
+        height = _flow(pen, diagram)
+    else:
+        height = _bars(pen, diagram)
+    return Drawing(height, tuple(pen.shapes))
+
+
+def wrap(text: str, room: float, width: Callable[[str], float]) -> list[str]:
+    """낱말 사이에서 줄을 나눈다. 한 낱말이 칸보다 길면 글자 사이에서 나눈다."""
+    lines: list[str] = []
+    now = ""
+    for word in text.split():
+        joined = f"{now} {word}" if now else word
+        if width(joined) <= room:
+            now = joined
+            continue
+        if now:
+            lines.append(now)
+        while len(word) > 1 and width(word) > room:
+            cut = len(word) - 1
+            while cut > 1 and width(word[:cut]) > room:
+                cut -= 1
+            lines.append(word[:cut])
+            word = word[cut:]
+        now = word
+    return [*lines, now] if now else lines
+
+
+class _Pen:
+    def __init__(self, width_of: TextWidth):
+        self.width_of = width_of
+        self.shapes: list[Words | Box | Stroke | Head] = []
+
+    def lines(self, text: str, room: float, size: float, weight: int, serif: bool = False,
+              ) -> list[str]:  # fmt: skip
+        return wrap(text, room, lambda s: self.width_of(s, size, weight, serif))
+
+    def write(self, lines: Sequence[str], x: float, y: float, step: float, size: float,
+              weight: int, ink: Ink, anchor: Anchor = "start", serif: bool = False,
+              ) -> float:  # fmt: skip
+        """첫 줄의 밑줄이 `y`. 다음 줄이 올 자리를 돌려준다."""
+        for line in lines:
+            self.shapes.append(Words(x, y, line, size, weight, ink, anchor, serif))
+            y += step
+        return y
+
+    def arrow(self, start: float, tip: float, y: float, ink: Ink, width: float = 4) -> None:
+        way = 1 if tip > start else -1
+        base = tip - 17 * way
+        self.shapes.append(Stroke(f"M{start:g} {y:g} H{base:g}", ink, width))
+        self.shapes.append(Head(f"M{base:g} {y - 9:g} L{tip:g} {y:g} L{base:g} {y + 9:g} Z", ink))
+
+
+# ── 원리: 상태마다 한 줄 (견본 3쪽의 레일 그림) ───────────────
+_TONE: dict[str, tuple[Ink, Ink]] = {  # (도형, 글)
+    "neutral": ("ink", "ink"),
+    "warm": ("accent", "accent_text"),
+    "cool": ("second", "second_text"),
+}
+_NAME_ROOM, _MIDDLE = 236.0, 630.0
+_TIE = 34.0  # 침목 길이의 절반
+_HEADED, _PLAIN = 163.0, 170.0  # 줄과 줄 사이 — 위에 글·화살표가 있는 줄과 없는 줄
+_STATE_ROOM = {"in": 404.0, "out": 450.0, "none": 740.0, "left": 404.0, "right": 404.0}
+_ARROWS = {
+    "in": ((270.0, 417.0), (990.0, 843.0)),
+    "out": ((400.0, 273.0), (860.0, 987.0)),
+    "left": ((417.0, 270.0), (990.0, 843.0)),
+    "right": ((270.0, 417.0), (843.0, 990.0)),
+    "none": (),
+}
+
+
+def _rail(shape: str, y: float) -> str:
+    if shape == "bent":
+        up, down = y - 25, y + 25
+        return (
+            f"M250 {y:g} H470 C530 {y:g} 545 {up:g} 590 {up:g} C635 {up:g} 645 {down:g} "
+            f"690 {down:g} C735 {down:g} 745 {y:g} 800 {y:g} H1010"
+        )
+    if shape == "gap":
+        return f"M250 {y:g} H618 M642 {y:g} H1010"
+    return f"M250 {y:g} H1010"
+
+
+def _principle(pen: _Pen, rows: Sequence[PrincipleRow]) -> float:
+    y = bottom = 0.0
+    for n, row in enumerate(rows):
+        ink, letters = _TONE[row.tone]
+        name = pen.lines(row.name, _NAME_ROOM, 31, 800)
+        note = pen.lines(row.note, _NAME_ROOM, 22, 400)
+        state = pen.lines(row.state, _STATE_ROOM[row.arrows], 23, 700)
+        words = 38 * len(name) + 30 * len(note)
+        headed = bool(state) or row.arrows != "none"
+        above = 74 + 30 * max(len(state) - 1, 0) if headed else _TIE
+        above, below = max(above, words / 2), max(_TIE, words / 2 + 4)
+        at = max(above, 92 if headed else 58) if n == 0 else y + (_HEADED if headed else _PLAIN)
+        y = max(at, bottom + 24 + above) if n else at
+        first = y - 4 - (words - 68) / 2
+        after = pen.write(name, 0, first, 38, 31, 800, letters)
+        pen.write(note, 0, after - 4 if name else first, 30, 22, 400, "muted")
+        for i in range(20):
+            pen.shapes.append(Box(256 + 38.6 * i, y - _TIE, 17, 2 * _TIE, "soft", 2))
+        rail = _rail(row.shape, y)
+        pen.shapes += [Stroke(rail, ink, 13), Stroke(rail, "ground", 2.5, 0.75)]
+        for start, tip in _ARROWS[row.arrows]:
+            pen.arrow(start, tip, y - 58, ink)
+        pen.write(state, _MIDDLE, y - 50 - 30 * (len(state) - 1), 30, 23, 700, letters, "middle")
+        bottom = y + below
+    return max(y + 75, bottom + 12) if rows else 0.0
+
+
+# ── 전후 비교 ─────────────────────────────────────────────
+def _before_after(pen: _Pen, d: BeforeAfter) -> float:
+    room, half = 470.0, 235.0
+    made = [_side(pen, side, room) for side in (d.before, d.after)]
+    tall = max(big for big, _ in made)
+    ends = []
+    places: tuple[tuple[float, Ink], ...] = ((half, "ink"), (WIDTH - half, "accent"))
+    for (_, parts), (centre, ink) in zip(made, places, strict=True):
+        ends.append(_write_side(pen, parts, centre, tall, ink))
+    if tall:
+        pen.arrow(490, 550, tall / 2 + 4, "accent", 5)
+    return max(ends) + 12
+
+
+@dataclass(frozen=True)
+class _SideText:
+    values: list[str]
+    unit: str  # 마지막 값 줄에 붙는 단위
+    units: list[str]  # 옆에 붙지 못한 단위의 줄
+    label: list[str]
+    lines: list[str]
+
+
+_VALUE, _UNIT = 104.0, 44.0
+
+
+def _side(pen: _Pen, side: Side, room: float) -> tuple[float, _SideText]:
+    values = pen.lines(side.measure.value, room, _VALUE, 900, True)
+    unit = side.measure.unit if values else ""
+    both = pen.width_of(values[-1], _VALUE, 900, True) if values else 0
+    beside = both + 12 + pen.width_of(unit, _UNIT, 700, False) <= room
+    units = [] if beside else pen.lines(unit, room, _UNIT, 700)
+    label = pen.lines(side.label, room, 27, 800)
+    lines = [x for line in side.lines for x in pen.lines(line, room, 22, 400)]
+    height = 114.0 * len(values) + 56.0 * len(units)
+    return height, _SideText(values, unit if beside else "", units, label, lines)
+
+
+def _write_side(pen: _Pen, t: _SideText, centre: float, tall: float, ink: Ink) -> float:
+    y = 92.0
+    for n, line in enumerate(t.values):
+        last = n == len(t.values) - 1 and t.unit
+        wide = pen.width_of(line, _VALUE, 900, True)
+        extra = 12 + pen.width_of(t.unit, _UNIT, 700, False) if last else 0
+        left = centre - (wide + extra) / 2
+        pen.write([line], left, y, 0, _VALUE, 900, ink, serif=True)
+        if last:
+            pen.write([t.unit], left + wide + 12, y, 0, _UNIT, 700, ink)
+        y += 114
+    pen.write(t.units, centre, y - 48, 56, _UNIT, 700, ink, "middle")
+    y = tall + 34
+    y = pen.write(t.label, centre, y, 36, 27, 800, "ink", "middle")
+    return pen.write(t.lines, centre, y, 32, 22, 400, "body", "middle") - 24
+
+
+# ── 흐름 ──────────────────────────────────────────────────
+_GAP, _PER_ROW = 46.0, 5
+
+
+def _flow(pen: _Pen, d: Flow) -> float:
+    rows = [d.steps[i : i + _PER_ROW] for i in range(0, len(d.steps), _PER_ROW)]
+    # 여러 줄이면 줄마다 같은 폭을 쓴다 — 마지막 줄의 칸이 커지지 않게
+    count = max((len(r) for r in rows), default=1)
+    wide = (WIDTH - _GAP * (count - 1)) / count
+    top, number = 0.0, 0
+    for n, row in enumerate(rows):
+        if n:
+            pen.arrow(0, 40, top + 20, "accent")
+            top += 48
+        made = []
+        for step in row:
+            number += 1
+            room = wide - 40
+            made.append((
+                number,
+                pen.lines(step.label, room, 27, 800),
+                pen.lines(step.measure.text, room, 34, 900, True),
+                pen.lines(step.note, room, 21, 400),
+            ))  # fmt: skip
+        tall = max(76 + 36 * len(a) + 46 * len(b) + 30 * len(c) + 16 for _, a, b, c in made)
+        for i, (order, label, value, note) in enumerate(made):
+            x = i * (wide + _GAP)
+            pen.shapes.append(Box(x, top, wide, tall, "line", 4, True))
+            pen.shapes.append(Box(x, top, wide, 6, "accent"))
+            pen.write([str(order)], x + 20, top + 50, 0, 32, 900, "accent", serif=True)
+            y = pen.write(label, x + 20, top + 92, 36, 27, 800, "ink")
+            if value:
+                y = pen.write(value, x + 20, y + 6, 46, 34, 900, "accent", serif=True) - 14
+            pen.write(note, x + 20, y, 30, 21, 400, "body")
+            if i:
+                pen.arrow(x - _GAP + 7, x - 7, top + tall / 2, "accent")
+        top += tall + 24
+    return max(top - 24 + 3, 0.0)
+
+
+# ── 막대 ──────────────────────────────────────────────────
+_LABEL_ROOM, _BAR_LEFT, _BAR_ROOM, _BAR = 330.0, 354.0, 600.0, 54.0
+_NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
+
+
+def _amount(value: str) -> float | None:
+    """막대로 그릴 수 있는 수. 범위·음수·글이 섞인 값은 그리지 않는다."""
+    return float(value.replace(",", "")) if _NUMBER.fullmatch(value.strip()) else None
+
+
+def _bars(pen: _Pen, d: Bars) -> float:
+    amounts = [_amount(b.measure.value) for b in d.bars]
+    # 단위가 다르거나 수가 아닌 값이 섞이면 길이를 견줄 수 없다 — 값의 글만 적는다
+    fair = len({b.measure.unit for b in d.bars}) == 1 and None not in amounts
+    most = max((a for a in amounts if a), default=0.0)
+    texts = [_value_text(b.measure.value, b.measure.unit) for b in d.bars]
+    longest = max((pen.width_of(t, 28, 700, False) for t in texts), default=0.0)
+    room = max(min(_BAR_ROOM, WIDTH - _BAR_LEFT - 14 - longest), 200.0)
+    y = 0.0
+    for bar, amount, text in zip(d.bars, amounts, texts, strict=True):
+        label = pen.lines(bar.label, _LABEL_ROOM, 25, 700)
+        long = room * (amount or 0) / most if fair and most else 0.0
+        at = _BAR_LEFT + (long + 14 if long else 0)
+        value = pen.lines(text, WIDTH - at, 28, 700)
+        note = pen.lines(bar.note, _LABEL_ROOM, 18, 400)
+        words = 34.0 * len(label) + 24.0 * len(note)
+        tall = max(_BAR, words, 38.0 * len(value))
+        middle = y + tall / 2
+        at_note = pen.write(label, _LABEL_ROOM, middle - words / 2 + 26, 34, 25, 700, "ink", "end")
+        pen.write(note, _LABEL_ROOM, at_note - 8, 24, 18, 400, "muted", "end")
+        if long:
+            ink: Ink = "accent" if bar.strong else "second"
+            pen.shapes.append(Box(_BAR_LEFT, middle - _BAR / 2, long, _BAR, ink))
+        pen.write(value, at, middle + 10 - 19 * (len(value) - 1), 38, 28, 700, "ink")
+        y += tall + 27
+    return max(y - 27, 0.0)
+
+
+def _value_text(value: str, unit: str) -> str:
+    return f"{value}{unit}" if unit in ("%", "℃") else f"{value} {unit}".strip()

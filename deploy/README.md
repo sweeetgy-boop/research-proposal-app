@@ -28,6 +28,10 @@ uv venv --python 3.12 && uv pip install -e ".[server,dev]"
 #             현황 사진 HEIC 디코더 pillow-heif …). dev = 검사 도구(pytest·ruff …). 확인: .venv/bin/python tools/check_deps.py
 #    pillow-heif 휠은 GPLv2 — 서버 안에서만 쓰고 재배포하지 않는다(docs/third-party-licenses.md)
 
+#    정기 보고서 PDF 를 찍는 크로미움(약 200 MB, ADR 0147) — 이 앱 전용 폴더에 둔다. 다른 프로젝트의
+#    `playwright install` 이 옛 판을 지우기 때문이다. playwright 판을 올린 배포에서는 다시 받는다
+PLAYWRIGHT_BROWSERS_PATH=~/Library/Caches/rra-playwright .venv/bin/python -m playwright install --only-shell chromium
+
 # 3) 모델 내려받기 (HF 캐시). 이후 서비스는 HF_HUB_OFFLINE=1 로 돈다
 .venv/bin/python -c "from huggingface_hub import snapshot_download as d; d('mlx-community/Qwen2.5-7B-Instruct-4bit'); d('intfloat/multilingual-e5-base')"
 
@@ -52,6 +56,14 @@ cp .env.example .env && chmod 600 .env
 plist 의 경로는 `/Users/chan/projects/research-proposal-app` 로 채워져 있다. 계정·위치가 다르면 네 파일의
 `ProgramArguments`·`WorkingDirectory`·`EnvironmentVariables`·로그 경로를 함께 바꾼다
 (`sed -i '' 's#/Users/chan#/Users/<계정>#g' deploy/launchd/*.plist`).
+
+### 정기 보고서 PDF (ADR 0147)
+
+- `com.rra.api.plist` 의 `PLAYWRIGHT_BROWSERS_PATH` 가 위에서 받은 폴더를 가리켜야 한다. 이미 등록된 서비스에 이 값을 더할
+  때는 다시 시작만으로 읽히지 않는다 — plist 를 `~/Library/LaunchAgents/` 에 다시 복사하고 내렸다가 다시 등록한다.
+- 크로미움은 PDF 를 찍을 때만 떴다가 내려간다(한 번에 하나). 없거나 뜨지 않으면 앱은 그대로 돌고, PDF 만 "프로그램이
+  없습니다"로 알린다.
+- 순서: 패키지(`uv pip install -e ".[server]"`) → 크로미움 → plist → 배포. 스위치는 `config/periodicals.yaml`.
 
 ### 알림 메일 (ADR 0093)
 

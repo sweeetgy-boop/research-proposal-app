@@ -32,6 +32,9 @@
     <string>/Users/chan/projects/research-proposal-app/runs</string>
     <key>RRA_DB_PATH</key>
     <string>/Users/chan/projects/research-proposal-app/data/rra.sqlite</string>
+    <!-- 정기 보고서 PDF 를 찍는 크로미움 (ADR 0147). 다른 프로젝트의 설치가 지우지 않게 폴더를 따로 쓴다 -->
+    <key>PLAYWRIGHT_BROWSERS_PATH</key>
+    <string>/Users/chan/Library/Caches/rra-playwright</string>
   </dict>
   <key>RunAtLoad</key>
   <true/>
