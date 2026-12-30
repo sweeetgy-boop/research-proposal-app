@@ -336,6 +336,10 @@ class FinalReportDesk:
     def writing(self, owner: str, doc_id: str) -> bool:
         return self._runner.is_running(job_key(doc_id)) or self.store.alive(owner, doc_id)
 
+    def closed(self, owner: str, doc_id: str) -> str:
+        """편집 화면이 지금 고칠 수 없는 까닭 (`OwnSavePort`)."""
+        return BUSY if self.writing(owner, doc_id) else ""
+
     # ── 자료 ─────────────────────────────────────────────
     def _lock(self, doc_id: str) -> asyncio.Lock:
         lock = self._uploads.get(doc_id)

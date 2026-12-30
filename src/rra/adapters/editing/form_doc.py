@@ -2,13 +2,15 @@
 (`rules/edit_tables`: 문서 → `Layout`)대로 읽고 되돌린다.
 
 저장은 공용 `PUT /v1/docs/{id}` 와 같은 길이다: 그 종류의 저장 규칙(guard — REST 가 넘긴다)을 지난
-내용을 `ProjectManager.save_doc` 으로. 규칙 없이 저장하는 길은 없고, 규칙이 글을 바꿔 버리면
+내용을 `ProjectManager.save_doc` 으로. 제 저장 길이 있는 종류(`owned` — 연구보고서)는 규칙을 지난
+내용을 그 길로 넘긴다. 규칙 없이 저장하는 길은 없고, 규칙이 글을 바꿔 버리면
 저장하지 않는다(화면의 글 = 저장된 글).
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from typing import Any
 
 from rra.adapters.editing.proposal import NOT_SAVED, SaveErrors
@@ -16,11 +18,13 @@ from rra.application.ports.editable_doc import (
     ContentGuard,
     EditBase,
     EditChange,
+    EditClosed,
     EditMissing,
     EditRaced,
     EditRefused,
     EditUnsupported,
     Outside,
+    OwnSavePort,
 )
 from rra.application.ports.run_store import DocNotFound
 from rra.domain.models.edit_doc import (
@@ -57,9 +61,11 @@ class FormDocEditor:
         settings: EditorSettings,
         *,
         errors: SaveErrors,
+        owned: Mapping[str, OwnSavePort | None] | None = None,
     ):
         self.projects, self.profiles = projects, dict(profiles)
         self.settings, self.errors = settings, errors
+        self.owned = {} if owned is None else owned  # 나중에 이어지므로 베끼지 않는다
 
     def handles(self, ref: str) -> bool:
         return is_doc_id(ref)
@@ -71,7 +77,11 @@ class FormDocEditor:
             raise EditMissing(ref) from None
         if doc.kind not in self.profiles:
             raise EditUnsupported(doc.kind)
+        own = self._own(doc.kind)
         layout = self.profiles[doc.kind](doc)
+        reason = "" if layout.readable else edit_cells.UNREADABLE_DOC
+        if own is not None and version is None and not reason:
+            reason = own.closed(owner, ref)
         return EditBase(
             doc=EditDoc(
                 ref=ref,
@@ -80,13 +90,22 @@ class FormDocEditor:
                 title=doc.title,
                 version=doc.version,
                 saved_at=doc.updated_at,
-                editable=layout.readable,
-                reason="" if layout.readable else edit_cells.UNREADABLE_DOC,
+                editable=not reason,
+                reason=reason,
                 notices=[EditNotice(code="layout_note", message=m) for m in layout.notices],
                 cells=self._cells(doc, layout),
             ),
             raw=doc,
         )
+
+    def _own(self, kind: str) -> OwnSavePort | None:
+        """그 종류의 저장 길 — 공용 길로 저장하는 종류면 None. 기능이 꺼져 있으면 열지 않는다."""
+        if kind not in self.owned:
+            return None
+        found = self.owned[kind]
+        if found is None:
+            raise EditUnsupported(kind)
+        return found
 
     def _cells(self, doc: WorkDoc, layout: Layout | None = None) -> list[EditCell]:
         return edit_slots.cells(
@@ -133,7 +152,7 @@ class FormDocEditor:
         if altered:
             slots = self.profiles[base.doc.kind](base.raw).slots
             keys = {c.key for c, _ in altered}
-            hints = [s.hint for s in slots if s.hint and s.section.key in keys]
+            hints = [s.hint for s in slots if s.hint and s.key in keys]
             hint = hints[0] if hints else ALTERED_HINT
             raise EditRefused(ALTERED.format(what=edit_slots.altered(altered), hint=hint))
         return self._store(owner, ref, base, checked)
@@ -148,7 +167,11 @@ class FormDocEditor:
         guard: ContentGuard | None = None,
     ) -> int:
         """이전 버전의 글로 새 버전. 저장 규칙이 근거를 그 버전 안에서 찾는 문서(출처 번호·원래 글)
-        는 그 버전의 글을 바탕으로 규칙을 지난다 — 지금 버전의 번호로 읽으면 다른 출처가 붙는다."""
+        는 그 버전의 글을 바탕으로 규칙을 지난다 — 지금 버전의 번호로 읽으면 다른 출처가 붙는다.
+        제 저장 길이 있는 종류는 되돌리기도 그 길이 한다."""
+        own = self._own(base.doc.kind)
+        if own is not None:
+            return await self._restore_own(own, owner, ref, base, version)
         old = await self.read(owner, ref, version)
         layout = self.profiles[base.doc.kind](old.raw)
         was, now = old.raw.content, base.raw.content
@@ -184,12 +207,33 @@ class FormDocEditor:
         return [(c, made.get(c.key) or c.model_copy(update=empty)) for c in wanted if c.key in gone]
 
     def _store(self, owner: str, ref: str, base: EditBase, checked: dict[str, Any]) -> int:
+        own, now = self._own(base.doc.kind), base.doc.version
+        with self._told():
+            if own is None:
+                saved = self.projects.save_doc(owner, ref, base_version=now, content=checked)
+                return saved.doc.version
+            if reason := own.closed(owner, ref):  # 읽은 뒤에 쓰기를 시작했다
+                raise EditClosed(reason)
+            return own.save(owner, ref, base_version=now, content=checked).version
+
+    async def _restore_own(
+        self, own: OwnSavePort, owner: str, ref: str, base: EditBase, version: int
+    ) -> int:
+        await self.read(owner, ref, version)  # 없는 버전이면 EditMissing
+        if reason := own.closed(owner, ref):
+            raise EditClosed(reason)
+        with self._told():
+            saved = await own.restore(owner, ref, base_version=base.doc.version, version=version)
+        return saved.version
+
+    @contextmanager
+    def _told(self) -> Iterator[None]:
+        """저장하는 쪽의 예외 → 편집 화면의 것."""
         try:
-            saved = self.projects.save_doc(
-                owner, ref, base_version=base.doc.version, content=checked
-            )
+            yield
         except self.errors.raced:
             raise EditRaced(NOT_SAVED) from None
+        except self.errors.closed as exc:
+            raise EditClosed(str(exc)) from None
         except self.errors.refused as exc:
             raise EditRefused(str(exc)) from None
-        return saved.doc.version

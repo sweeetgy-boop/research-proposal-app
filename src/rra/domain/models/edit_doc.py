@@ -22,12 +22,13 @@ MAX_TEXT = 1_000_000  # 글 조각 하나
 MAX_SENT_BLOCKS = 5000  # 칸 하나의 블록·문단 하나의 조각
 MAX_BLOCKS = 400  # 설정이 허용할 수 있는 문단 수
 MAX_ROWS = 400
-MAX_CELLS = 64
+MAX_CELLS = 2000  # 한 요청의 칸 수 — 연구보고서는 절·표마다 칸이 있다
 
 Shape = Literal["line", "lines", "table", "choice", "blank"]
 BlockKind = Literal["paragraph", "heading", "list", "table", "choice", "figure"]
 BlockId = Annotated[str, Field(min_length=1, max_length=80, pattern=r"^[A-Za-z0-9_:.\-]+$")]
-CellKey = Annotated[str, Field(min_length=1, max_length=40, pattern=r"^[a-z][a-z0-9_]*$")]
+# 서식 항목의 key, 또는 문서 안 요소의 번호와 그 부분("t-src1-b4.title")
+CellKey = Annotated[str, Field(min_length=1, max_length=60, pattern=r"^[a-z][a-z0-9_.\-]*$")]
 
 
 class CellState(StrEnum):
@@ -138,6 +139,15 @@ class EditAllow(_Model):
     ai: bool = True
 
 
+class EditSpan(_Model):
+    """표의 합쳐진 칸 — 왼쪽 위 자리(줄·열의 순서)와 크기. 나머지 자리는 화면에 없다."""
+
+    row: int = Field(ge=0)
+    col: int = Field(ge=0)
+    rows: int = Field(default=1, ge=1)
+    cols: int = Field(default=1, ge=1)
+
+
 class EditCell(_Model):
     key: str
     title: str = ""
@@ -151,6 +161,9 @@ class EditCell(_Model):
     empty: str = ""  # 칸(표는 줄)이 비면 내려받은 파일에 대신 나가는 글 — 글이 아니라 안내다
     allow: EditAllow = Field(default_factory=EditAllow)
     blocks: list[EditBlock] = Field(default_factory=list)
+    spans: list[EditSpan] = Field(default_factory=list)  # 표 칸에서만 — 보기만
+    # 문서 안 요소의 번호 → 이 칸의 문단 번호 (`?at=` 바로 가기)
+    places: dict[str, str] = Field(default_factory=dict)
 
     @property
     def editable(self) -> bool:

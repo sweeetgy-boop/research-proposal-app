@@ -2,7 +2,8 @@
 
 `guard(지금 내용, 보낸 내용)` 하나를 전용 주소와 공용 문서 주소가 함께 쓴다.
 - 출처는 앱이 단다. 있던 문단·표·그림은 지금의 출처를 그대로 잇고, 새로 만든 것은 출처가 없다 —
-  보낸 글로 출처를 지어 붙일 수 없다.
+  보낸 글로 출처를 지어 붙일 수 없다. 문단을 나누거나 합치면 출처와 견줄 표시가 글을 따라간다
+  (`Moved` — 지금 판의 글이 그대로 옮겨 간 것만).
 - 자료에서 온 표는 칸의 글만, 그림은 제목과 주석만 바꾼다. 지우고 옮기는 것은 된다.
 - 번호는 저장하지 않으므로 볼 것이 없다(`report_layout.number`).
 """
@@ -21,6 +22,7 @@ from rra.domain.models.final_report import (
     FinalReport,
     Origin,
     Paragraph,
+    Ref,
     Reference,
     ReportSummary,
     Section,
@@ -33,6 +35,7 @@ from rra.domain.rules.source_outline import tight
 
 MAX_TEXT = 5000  # 문단·칸 하나
 MAX_BLOCKS = 5000
+MIN_MOVED = 10  # 이보다 짧은 글은 다른 글 속에 우연히 들어 있을 수 있다 (띄어쓰기를 뺀 글자 수)
 
 
 class EditRejected(ValueError):
@@ -60,7 +63,7 @@ def guard(
         raise EditRejected(BAD_SHAPE) from None
     if report_layout.duplicate_ids(new):
         raise EditRejected(TWICE)
-    old = _Old(current, earlier if strangers(current, submitted) else ())
+    old = _Old(current, new, earlier if strangers(current, submitted) else ())
     _shape(current, new, cfg)
     chapters = [
         c.model_copy(
@@ -133,11 +136,77 @@ def strangers(current: FinalReport, submitted: Mapping[str, Any]) -> bool:
     return bool(_known(new).keys() - _known(current).keys())
 
 
+class Moved:
+    """나누거나 합치며 다른 문단으로 옮겨 간 글. 있던 자리에서 없어진 글만 본다 — 같은 말을 새로 쓴
+    문단에 남의 출처가 붙지 않게."""
+
+    def __init__(self, before: Iterable[Block], after: Iterable[Block]):
+        now = {p.id: tight(p.text) for p in after if isinstance(p, Paragraph)}
+        self.cut = [
+            (p, whole, now.get(p.id, ""))
+            for p in before
+            if isinstance(p, Paragraph)
+            and (p.refs or p.checks)
+            and (whole := tight(p.text))
+            and now.get(p.id) != whole
+        ]
+
+    def into(self, new: Paragraph, was: Paragraph | None) -> list[Paragraph]:
+        """`new` 에 글을 준 문단들 — 통째로 들어왔거나(합침), 새 문단이 그 글의 조각이거나(나눔)."""
+        text, had = tight(new.text), tight(was.text) if was else ""
+        if not text or text == had:
+            return []
+        return [
+            p
+            for p, whole, left in self.cut
+            if p.id != new.id
+            and (
+                (was is None and text in whole and text not in left)
+                or (len(whole) >= MIN_MOVED and whole in text and whole not in had + left)
+            )
+        ]
+
+
+def kept(new: Paragraph, was: Paragraph | None, moved: Moved) -> Paragraph:
+    """사람이 고친 문단 — 출처·견줄 표시는 보낸 것이 아니라 지금 판(`was`)과 옮겨 온 글의 것."""
+    bold = [b for b in new.bold if b and b in new.text]
+    came = moved.into(new, was)
+    checks = [c for p in came for c in p.checks if c.text in new.text]
+    if was is None:
+        refs = _joined([], came)
+        quote = any(p.quote for p in came) and "“" in new.text
+        fixed = {"refs": refs, "quote": quote, "origin": "user", "needs": [], "bold": bold}
+        return new.model_copy(update={**fixed, "checks": checks})
+    same = was.text == new.text
+    # 확인한 줄은 빼고 보낸다. 그 문장을 고쳤으면 견줄 것이 없다
+    stay = [c for c in was.checks if c in new.checks and c.text in new.text]
+    return new.model_copy(
+        update={
+            "refs": _joined(was.refs, came),
+            "bold": bold,
+            "quote": (was.quote or any(p.quote for p in came)) and (same or "“" in new.text),
+            "origin": was.origin if same else "user",
+            # 숫자를 고르지 않고 직접 적었으면 확인할 것이 없다
+            "needs": [] if new.text.strip() and not same else was.needs,
+            "checks": [*stay, *(c for c in checks if c not in stay)],
+        }
+    )
+
+
+def _joined(refs: Iterable[Ref], came: Iterable[Paragraph]) -> list[Ref]:
+    out = list(refs)
+    for r in (r for p in came for r in p.refs):
+        if r not in out:
+            out.append(r)
+    return out
+
+
 class _Old:
     """지금 내용의 문단·표·그림을 번호로 찾는다."""
 
-    def __init__(self, report: FinalReport, earlier: Iterable[FinalReport] = ()):
+    def __init__(self, report: FinalReport, new: FinalReport, earlier: Iterable[FinalReport] = ()):
         self.known = _known(report)
+        self.moved = Moved(self.known.values(), _known(new).values())
         self.earlier = [_known(old) for old in earlier]
         self.refs = {r.id: r for r in report.references}
         self.status = {c.id: c.status for c in report.chapters}
@@ -145,15 +214,23 @@ class _Old:
 
     def _was(self, new: Block) -> Block | None:
         """지금 판의 그것, 없으면 앞 판의 것. 문단의 번호는 장을 다시 쓰면 되쓰이므로 앞 판의 문단은
-        글까지 같아야 그것이다(표·그림의 번호는 자료에서 온다)."""
+        글까지 같아야 그것이다(표·그림의 번호는 자료에서 온다). 편집 화면은 되돌아온 문단에 새
+        번호를 주므로 글이 같으면 번호가 달라도 그것이다."""
         if (found := self.known.get(new.id)) is not None:
             return found
         for old in self.earlier:
             found = old.get(new.id)
-            if found is None:
+            if not isinstance(new, Paragraph):
+                if found is not None:
+                    return found
                 continue
-            if not isinstance(new, Paragraph) or _words(found) == _words(new):
+            said = _words(new)
+            if found is not None and _words(found) == said:
                 return found
+            if len(tight(said)) >= MIN_MOVED:
+                for p in old.values():
+                    if isinstance(p, Paragraph) and _words(p) == said:
+                        return p
         return None
 
     def paragraphs(self, items: Iterable[Paragraph]) -> list[Paragraph]:
@@ -174,23 +251,9 @@ class _Old:
         was = self._was(new)
         if not isinstance(was, Paragraph) or was.text != new.text:
             _long(new.text)
-        bold = [b for b in new.bold if b and b in new.text]
-        if not isinstance(was, Paragraph):
-            fixed = {"refs": [], "quote": False, "origin": "user", "needs": [], "bold": bold}
-            return new.model_copy(update={**fixed, "checks": []})
-        same = was.text == new.text
-        return new.model_copy(
-            update={
-                "refs": was.refs,
-                "bold": bold,
-                "quote": was.quote and (same or "“" in new.text),
-                "origin": was.origin if same else "user",
-                # 숫자를 고르지 않고 직접 적었으면 확인할 것이 없다
-                "needs": [] if new.text.strip() and not same else was.needs,
-                # 확인한 줄은 빼고 보낸다. 그 문장을 고쳤으면 견줄 것이 없다
-                "checks": [c for c in was.checks if c in new.checks and c.text in new.text],
-            }
-        )
+        if isinstance(was, Paragraph) and was.id != new.id:  # 글로 찾은 앞 판의 것
+            new = new.model_copy(update={"checks": was.checks})
+        return kept(new, was if isinstance(was, Paragraph) else None, self.moved)
 
     def _table(self, new: TableBlock) -> TableBlock:
         was = self._was(new)

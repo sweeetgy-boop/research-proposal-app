@@ -188,3 +188,72 @@ def test_displaced_names_the_picture_and_its_source():
     empty = NOW.model_copy(update={"chapters": []})
     [(title, text)] = report_edit.displaced(before, empty, ["s1"], {"src1": "첫째 자료"})
     assert title == "서론 — 가" and text == "[그림] 내 그림 — 첫째 자료"
+
+
+# ── 옮겨 간 글 (나누기·합치기) ───────────────────────────────
+LONG = "배수로의 막힘은 비가 온 뒤에 눈에 띄게 늘었다."
+CHECKS = [{"text": LONG, "reason": "원문과 견주어 보십시오."}]
+
+
+def moving(change) -> list:
+    """p1 에 긴 글과 표시가 있는 판에서 고친 결과의 문단들."""
+    base = NOW.model_dump(mode="json")
+    base["chapters"][0]["sections"][0]["blocks"][0] |= {
+        "text": f"{LONG} 뒷말이다.", "quote": False, "bold": [], "checks": CHECKS
+    }  # fmt: skip
+    now = FinalReport.model_validate(base)
+    change(base["chapters"][0]["sections"][0]["blocks"], base)
+    made = report_edit.guard(now, base, CFG)
+    assert report_edit.guard(now, made.model_dump(mode="json"), CFG) == made
+    return first(made)
+
+
+def test_a_moved_sentence_brings_its_source_and_its_check():
+    def split(b, _):
+        b[0]["text"] = "뒷말이다."
+        b.insert(1, {"kind": "paragraph", "id": "n1", "text": LONG})
+
+    old, new = moving(split)[:2]
+    assert new.refs == old.refs and new.refs and new.origin == "user"
+    assert [c.text for c in new.checks] == [LONG] and not old.checks
+
+
+def test_a_copied_sentence_brings_nothing():
+    """있던 자리에 그대로 있는 글은 옮긴 것이 아니다."""
+
+    def copied(b, _):
+        b.insert(1, {"kind": "paragraph", "id": "n1", "text": LONG})
+
+    assert moving(copied)[1].refs == []
+
+
+def test_a_short_or_new_text_brings_nothing():
+    def rewritten(b, _):
+        b[0]["text"] = "짧게."
+        b.insert(1, {"kind": "paragraph", "id": "n1", "text": LONG + " 새로 지은 말이다."})
+
+    assert moving(rewritten)[1].refs == []
+
+
+def test_sent_sources_and_checks_of_a_new_paragraph_are_not_taken():
+    def forged(b, _):
+        b.insert(1, {"kind": "paragraph", "id": "n1", "text": "새로 쓴 긴 글이다. 정말이다.",
+                     "refs": [REF], "checks": [{"text": "새로", "reason": "x"}]})  # fmt: skip
+
+    made = moving(forged)[1]
+    assert made.refs == [] and made.checks == []
+
+
+def test_a_paragraph_that_came_back_with_another_number_is_the_old_one():
+    """지웠다가 실행 취소로 되돌린 문단 — 편집 화면은 새 번호로 보낸다."""
+    whole = NOW.model_dump(mode="json")
+    whole["chapters"][0]["sections"][0]["blocks"][0] |= {"text": LONG, "quote": False, "bold": []}
+    before = FinalReport.model_validate(whole)
+    cut = before.model_dump(mode="json")
+    cut["chapters"][0]["sections"][0]["blocks"].pop(0)
+    now = FinalReport.model_validate(cut)
+    cut["chapters"][0]["sections"][0]["blocks"].insert(
+        0, {"kind": "paragraph", "id": "u1-1", "text": LONG, "origin": "user"}
+    )
+    made = first(report_edit.guard(now, cut, CFG, [before]))[0]
+    assert made.refs == first(before)[0].refs and made.origin == "ai"
