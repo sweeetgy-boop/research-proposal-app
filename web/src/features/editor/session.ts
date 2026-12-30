@@ -107,6 +107,15 @@ export class EditSession {
   ahead(doc: { version: number; rev: number }): boolean {
     return this.inFlight !== null || this.version > doc.version || this.rev > doc.rev;
   }
+  /** 앞 화면에서 보낸 **내** 저장이 뒤늦게 닿아 서버가 앞섰다 — 그 번호를 이어받는다. 화면을 새로 그릴 때까지 기다리는 동안의 자동
+   *  저장이 제 글과 부딪히지 않게. 보내는 중이면 그 답이 정한다 */
+  catchUp(doc: { version: number; rev: number }): boolean {
+    if (this.inFlight || this.halted) return false;
+    this.version = doc.version;
+    this.rev = doc.rev;
+    this.working = true;
+    return true;
+  }
   private get sendable(): string[] {
     return [...this.dirty].filter((k) => !this.refused.has(k));
   }
@@ -147,7 +156,7 @@ export class EditSession {
   }
 
   /** 앞의 요청이 끝날 때까지 — 저장은 한 줄로 서서 하나씩 간다 */
-  private async turn(): Promise<void> {
+  async turn(): Promise<void> {
     while (this.inFlight) await this.inFlight.done;
   }
 

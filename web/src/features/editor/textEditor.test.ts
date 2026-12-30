@@ -54,12 +54,44 @@ describe("새로 그린 화면의 커서", () => {
     one.handle.focus("start");
     one.view().dispatch(one.view().state.tr.setSelection(TextSelection.create(one.view().state.doc, 2, 4)));
     const spot = one.desk.spot();
-    expect(spot).toEqual({ key: "method", at: { from: 2, to: 4 } });
+    expect(spot).toMatchObject({ key: "method", at: { from: 2, to: 4 } });
     for (const [text, from, to] of [["하나둘셋", 2, 4], ["하", 2, 2]] as const) {
       const two = setup([para("s3:method:0", text)], {}, spot);
       expect(document.activeElement).toBe(two.box);
       expect(two.view().state.selection).toMatchObject({ from, to });
     }
+  });
+  it("굵게를 켜 두고 아직 치지 않은 자리도 잇는다", () => {
+    const one = setup([para("s3:method:0", "하나")]);
+    one.handle.focus("end");
+    one.handle.bold!();
+    const two = setup([para("s3:method:0", "하나")], {}, one.desk.spot());
+    expect(two.desk.marks.bold).toBe(true);
+    two.view().dispatch(two.view().state.tr.insertText("둘", 3).ensureMarks(two.view().state.storedMarks ?? []));
+    expect(two.desk.canUndo).toBe(true);
+    // 굵은 글의 끝에서 굵게를 꺼 둔 자리
+    const three = setup([para("s3:method:0", "하나", true)]);
+    three.handle.focus("end");
+    three.handle.bold!();
+    const four = setup([para("s3:method:0", "하나", true)], {}, three.desk.spot());
+    expect(four.desk.marks.bold).toBe(false);
+  });
+  it("빈 줄은 새로 그릴 때만 옮긴다 — 저장·보관에는 없다", () => {
+    const one = setup([para("s3:method:0", "하나"), para("s3:method:1", "둘")]);
+    one.handle.focus("start");
+    one.view().dispatch(one.view().state.tr.setSelection(TextSelection.create(one.view().state.doc, 3)));
+    one.press("Enter");
+    one.press("Enter");
+    expect(one.desk.mine()[0]!.blocks).toHaveLength(2);
+    expect(one.desk.read(["method"])[0]!.blocks).toHaveLength(2);
+    const { blocks } = one.desk.moving()[0]!;
+    expect(blocks).toHaveLength(4);
+    const two = setup(blocks, {}, one.desk.spot());
+    expect(Array.from(two.box.querySelectorAll("p"), (p) => p.textContent)).toEqual(["하나", "", "", "둘"]);
+    two.view().dispatch(two.view().state.tr.insertText("셋"));
+    expect(two.handle.read().map((b) => (b.kind === "paragraph" ? b.runs[0]!.text : ""))).toEqual(["하나", "셋", "둘"]);
+    expect(two.handle.read()[0]!.id).toBe("s3:method:0");
+    expect(two.handle.read()[2]!.id).toBe("s3:method:1");
   });
   it("표의 입력 자리도 — 몇 번째 자리의 어느 글자였는지", () => {
     document.body.innerHTML = "<div><textarea>가나</textarea><textarea>다라마</textarea></div>";
@@ -134,6 +166,123 @@ describe("한글 조합 중", () => {
     desk.setComposing(false);
     await new Promise((r) => setTimeout(r, 80));
     expect([undo.mock.calls.length, done]).toEqual([1, true]);
+  });
+
+  const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+  describe("화면을 새로 그려도 되는 때(quiet)", () => {
+    beforeEach(() => void vi.useFakeTimers());
+    afterEach(() => void vi.useRealTimers());
+    const watch = () => {
+      const made = setup([para("s3:method:0", "글")]);
+      const blur = vi.spyOn(HTMLElement.prototype, "blur");
+      let at: number | null = null;
+      const ask = () => void made.desk.quiet().then(() => (at = Date.now()));
+      return { ...made, blur, ask, came: () => at !== null };
+    };
+    it("조합이 저절로 끝날 때까지 — 초점을 빼서 끊지 않는다", async () => {
+      const { desk, ask, came, blur } = watch();
+      desk.setComposing(true);
+      ask();
+      await pass(10 * 60_000);
+      expect([came(), blur.mock.calls.length]).toEqual([false, 0]);
+      desk.setComposing(false);
+      await pass(30);
+      expect(came()).toBe(false); // 마지막 글자가 아직 담기지 않았을 수 있다
+      await pass(40);
+      expect(came()).toBe(true);
+    });
+    it("조합이 끝나자마자 물어도 마지막 글자가 담길 때까지", async () => {
+      const { desk, ask, came } = watch();
+      desk.setComposing(true);
+      desk.setComposing(false);
+      desk.setComposing(false); // 초점이 나간 알림이 뒤따라 온다
+      ask();
+      await pass(30);
+      expect(came()).toBe(false);
+      await pass(40);
+      expect(came()).toBe(true);
+    });
+    it("글쇠를 오래 눌러 조합이 끝나고 곧 다시 시작하는 동안에는 계속 기다린다", async () => {
+      const { desk, ask, came } = watch();
+      desk.setComposing(true);
+      ask();
+      for (let i = 0; i < 100; i++) {
+        desk.setComposing(false);
+        await pass(20);
+        desk.setComposing(true);
+        await pass(20);
+      }
+      expect(came()).toBe(false);
+      desk.setComposing(false);
+      await pass(70);
+      expect(came()).toBe(true);
+    });
+    it("AI 고치기 패널이 열려 있는 동안에도 — 적던 요청이 사라지지 않게", async () => {
+      const { desk, ask, came } = watch();
+      desk.setAside(true);
+      ask();
+      await pass(60_000);
+      expect(came()).toBe(false);
+      desk.setComposing(true);
+      desk.setAside(false);
+      await pass(1_000);
+      expect(came()).toBe(false);
+      desk.setComposing(false);
+      await pass(70);
+      expect(came()).toBe(true);
+    });
+    it("조합하지 않으면 바로", async () => {
+      const { ask, came, desk } = watch();
+      desk.setComposing(false); // 조합 없이 초점만 나갔다
+      ask();
+      await pass(0);
+      expect(came()).toBe(true);
+    });
+    it("조합하는 동안 잠겨도 끝난 뒤에 잠근다", async () => {
+      const { desk, handle } = watch();
+      const lock = vi.spyOn(handle, "lock");
+      desk.setComposing(true);
+      desk.pause(true);
+      expect(lock).not.toHaveBeenCalled();
+      desk.setComposing(false);
+      await pass(70);
+      expect(lock).toHaveBeenLastCalledWith(true);
+      desk.pause(false);
+      expect(lock).toHaveBeenLastCalledWith(false);
+    });
+  });
+});
+
+describe("앞 화면에서 보낸 내 저장이 뒤늦게 닿았을 때(follow)", () => {
+  const two = (a: string, b: string, rev = 1) => docOf([cellOf("method", [para("s3:method:0", a)]), cellOf("other", [para("s3:other:0", b)])], { rev });
+  const desk = () => {
+    const made = new Desk(two("방법", "옛 글", 0), never, "scr");
+    const locks: Record<string, boolean> = {};
+    const undo = vi.fn();
+    for (const key of ["method", "other"]) made.add({ key, read: () => [para(`s3:${key}:0`, "x")], undo, redo: undo, focus: () => {}, lock: (on) => void (locks[key] = on), spot: () => null, land: () => {} } as CellHandle);
+    return { made, locks, undo };
+  };
+  it("고치던 칸이 아니면 서버의 번호로 이어 가고, 옛 글이 된 칸만 잠근다", () => {
+    const { made, locks, undo } = desk();
+    made.changed("method");
+    made.recorded("method");
+    made.follow(two("방법", "늦게 닿은 글"));
+    expect(made.session.rev).toBe(1);
+    expect(made.session.working).toBe(true);
+    expect(locks).toEqual({ method: false, other: true });
+    made.undo(); // 새로 그리면 실행 취소 기록이 없다 — 그 직전에 되돌려 어긋나지 않게
+    expect(undo).not.toHaveBeenCalled();
+    made.session.stop();
+  });
+  it("고치던 칸이 바뀌었거나 새 버전이 생겼으면 잇지 않는다 — 부딪힌 것으로 알려 견주게 한다", () => {
+    for (const server of [two("남의 방법", "옛 글"), { ...two("방법", "늦게 닿은 글"), version: 4 }]) {
+      const { made, locks } = desk();
+      made.changed("method");
+      made.follow(server);
+      expect([made.session.version, made.session.rev]).toEqual([3, 0]);
+      expect(locks.other).not.toBe(true);
+      made.session.stop();
+    }
   });
 });
 

@@ -54,6 +54,11 @@ export function EditorDoc({ doc, desk, pictures, touched, actions }: { doc: Edit
   const [rewriting, setRewriting] = React.useState(false);
   const ai = useQuery({ queryKey: rewriteOptionsKey, queryFn: rewriteOptions, staleTime: Infinity, retry: false, enabled: doc.editable });
 
+  React.useEffect(() => {
+    desk.setAside(rewriting);
+    return () => desk.setAside(false);
+  }, [desk, rewriting]);
+
   const save = React.useCallback(async () => {
     if (!session.unversioned || session.halted || desk.shut) return;
     setBusy(true);

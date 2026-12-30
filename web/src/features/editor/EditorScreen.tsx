@@ -1,6 +1,7 @@
 /** 보면서 고치는 편집 화면 — `/editor/:docRef` (ADR 0133). 문서를 열고, 비교·이전 버전·나가기 창을 다룬다. */
 import "./editor.css";
 import * as React from "react";
+import { flushSync } from "react-dom";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCrumbTitle } from "@/app/crumbTitle";
@@ -28,6 +29,8 @@ const LEAVE_WAIT_MS = 4_000;
 const REOPEN_WAIT_MS = 15_000;
 /** 화면을 바꾸는 사이 내 자동 저장이 또 갔으면 다시 읽는 횟수 */
 const SHOW_TRIES = 3;
+/** 뒤늦게 닿은 저장을 이으려다 읽지 못했으면 다시 읽기까지 */
+const REJOIN_RETRY_MS = 3_000;
 
 interface Opened { doc: EditDoc; desk: Desk; pictures: Pictures; touched: readonly string[] }
 /** 무엇을 최신 글과 견주는가. old = 서버에 글만 남은 이전 글 */
@@ -61,10 +64,33 @@ function Opening({ docRef }: { docRef: string }) {
   const [busy, setBusy] = React.useState(false);
   const desk = React.useRef<Desk | null>(null);
 
-  /** 화면의 글을 바꾸는 **유일한 길**. `lay` 는 최신 글 위에 얹을 칸. 기다릴 것을 다 기다린 뒤, 바꾸기 직전에 지금 화면의 저장 안
-   *  된 글을 보관함에 넣는다 — 기다리는 동안 이어 쓴 글까지. 최신 글은 여기서 읽는다: 읽는 사이 이 화면의 자동 저장이 또 갔으면
-   *  읽은 글이 이미 옛것이라, 그대로 열면 자기 저장과 부딪힌다 */
-  const show = React.useCallback(async (read: () => Promise<EditDoc>, given?: Lay | ((now: Desk) => Lay)) => {
+  /** 화면의 글을 바꾸는 **유일한 길**. `lay` 는 최신 글 위에 얹을 칸. 바꾸기 직전에 지금 화면의 저장 안 된 글을 보관함에 넣는다.
+   *  기다림 없이 한 번에 그린다(flushSync) — 그리는 사이에 친 글쇠가 사라진 칸으로 가지 않게 */
+  const draw = React.useCallback((latest: EditDoc, pictures: Pictures, lay?: Lay) => {
+    const old = desk.current;
+    const now = new Map(latest.cells.map((c) => [c.key, c.blocks]));
+    if (lay?.seen.cells.some((c) => lay.keys.has(c.key) && !sameContent(c.blocks, now.get(c.key) ?? []))) {
+      old?.pause(false);
+      toast("그 사이 고른 칸의 저장된 글이 또 바뀌었습니다. 다시 비교해 주십시오.", "info");
+      setComparing({ latest, mine: lay.mine, old: lay.old });
+      return;
+    }
+    const spot = old?.spot() ?? null;
+    if (old && !old.retired) {
+      stow(old);
+      old.retired = true;
+    }
+    const { doc, changed } = lay ? overlay(latest, lay.mine, lay.keys) : { doc: latest, changed: [] };
+    const next = new Desk(doc, { autosave: (body, opts) => autosave(doc.ref, body, opts), version: (body) => saveVersion(doc.ref, body) }, undefined, spot);
+    desk.current = next;
+    flushSync(() => {
+      setLeftover(doc.leftover);
+      setOpened({ doc, desk: next, pictures, touched: changed });
+    });
+  }, [toast]);
+  /** 사람이 고른 일(열기·최신 글·얹기·되돌리기) — 기다릴 것을 다 기다린 뒤 그린다. 최신 글은 여기서 읽는다: 읽는 사이 이 화면의
+   *  자동 저장이 또 갔으면 읽은 글이 이미 옛것이라, 그대로 열면 자기 저장과 부딪힌다 */
+  const show = React.useCallback(async (read: () => Promise<EditDoc>, lay?: Lay) => {
     const now = desk.current;
     const live = () => now !== null && !now.retired && !now.session.halted;
     let latest: EditDoc;
@@ -83,26 +109,8 @@ function Opening({ docRef }: { docRef: string }) {
       now?.pause(false);
       throw e;
     }
-    // 얹을 것을 사람이 고른 것이 아니면(잇기) 기다리는 동안 이어 쓴 글까지, 바꾸기 직전의 글로
-    const lay = typeof given === "function" ? now ? given(now) : undefined : given;
-    const before = lay?.seen.cells;
-    if (lay && before?.some((c) => lay.keys.has(c.key) && !sameContent(c.blocks, latest.cells.find((x) => x.key === c.key)?.blocks ?? []))) {
-      now?.pause(false);
-      toast("그 사이 고른 칸의 저장된 글이 또 바뀌었습니다. 다시 비교해 주십시오.", "info");
-      setComparing({ latest, mine: lay.mine, old: lay.old });
-      return;
-    }
-    const old = desk.current;
-    const spot = old?.spot() ?? null;
-    if (old && !old.retired) {
-      stow(old);
-      old.retired = true;
-    }
-    const { doc, changed } = lay ? overlay(latest, lay.mine, lay.keys) : { doc: latest, changed: [] };
-    desk.current = new Desk(doc, { autosave: (body, opts) => autosave(doc.ref, body, opts), version: (body) => saveVersion(doc.ref, body) }, undefined, spot);
-    setLeftover(doc.leftover);
-    setOpened({ doc, desk: desk.current, pictures, touched: changed });
-  }, [toast]);
+    draw(latest, pictures, lay);
+  }, [draw]);
   const [slow, setSlow] = React.useState(false);
   const load = React.useCallback(async () => {
     setError(null);
@@ -114,17 +122,37 @@ function Opening({ docRef }: { docRef: string }) {
       setError(e);
     }
   }, [docRef, show]);
-  /** 기다리다 먼저 연 뒤에 앞 화면의 저장이 닿았다 — 내 저장이지 남의 것이 아니다. 그 글 위에 여기서 고친 칸을 얹어 잇는다 */
-  const rejoin = React.useCallback(async () => {
+  /** 기다리다 먼저 연 뒤에 앞 화면의 저장이 닿았다 — 내 저장이지 남의 것이 아니다. 그 글 위에 여기서 고친 칸을 얹어 잇는다.
+   *  **사람이 시킨 일이 아니므로 하던 입력을 끊지 않는다**: 한글을 조합하는 동안에는 몇 분이 걸려도 그대로 두고, 조합이 저절로 끝난
+   *  뒤에만 그린다. 그동안의 자동 저장은 서버의 새 번호로 이어 간다 */
+  const rejoin = React.useCallback(async (wanted: () => boolean) => {
     const now = desk.current;
-    if (!now || now.retired) return;
+    if (!now) return;
+    const { session } = now;
+    const gone = () => !wanted() || desk.current !== now || now.retired;
+    await session.turn();
     const server = await openDoc(docRef);
-    if (server.version <= now.session.version && server.rev <= now.session.rev) return;
-    await show(() => openDoc(docRef), (at) => ({ mine: at.mine(), keys: new Set(at.session.mine), seen: at.doc, old: false }));
-  }, [docRef, show]);
+    if (gone() || (server.version <= session.version && server.rev <= session.rev)) return;
+    now.follow(server);
+    for (;;) {
+      try {
+        await now.quiet();
+        await session.turn();
+        if (gone()) return;
+        const latest = await openDoc(docRef);
+        const pictures = await loadPictures(latest);
+        await now.quiet();
+        if (gone()) return;
+        if (session.halted || !session.ahead(latest)) return draw(latest, pictures, { mine: now.moving(), keys: new Set(session.mine), seen: now.known(), old: false });
+      } catch {
+        if (gone()) return;
+        await new Promise((r) => setTimeout(r, REJOIN_RETRY_MS));
+      }
+    }
+  }, [docRef, draw]);
   React.useEffect(() => {
     let here = true;
-    void load().then(() => pending(docRef)?.then(() => (here ? rejoin() : undefined)).catch(() => undefined));
+    void load().then(() => pending(docRef)?.then(() => (here ? rejoin(() => here) : undefined)).catch(() => undefined));
     return () => {
       here = false;
     };

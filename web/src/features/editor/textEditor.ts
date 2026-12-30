@@ -331,18 +331,23 @@ export function createTextCell(host: HTMLElement, cell: Cell, desk: Desk, pictur
 
   return {
     key: cell.key,
-    read: () => fromTiptap(editor.getJSON(), desk.ids, desk.newId),
+    read: (blanks) => fromTiptap(editor.getJSON(), desk.ids, desk.newId, blanks),
     undo: () => travel(undo),
     redo: () => travel(redo),
     focus: (where) => {
       view.dispatch(view.state.tr.setSelection(where === "end" ? Selection.atEnd(view.state.doc) : where === "start" ? Selection.atStart(view.state.doc) : view.state.selection).scrollIntoView());
       view.focus();
     },
-    spot: () => (view.hasFocus() ? { from: view.state.selection.from, to: view.state.selection.to } : null),
-    land: ({ from, to }) => {
+    spot: () => {
+      const { from, to } = view.state.selection;
+      return view.hasFocus() ? { from, to, bold: boldHere(view.state) } : null;
+    },
+    land: ({ from, to, bold: on }) => {
       const { doc, tr } = view.state;
       const at = (pos: number) => doc.resolve(Math.min(pos, doc.content.size));
       view.dispatch(tr.setSelection(TextSelection.between(at(from), at(to))));
+      // 굵게를 켜 두고 아직 치지 않은 자리 — 이어 친 글도 굵게
+      if (view.state.selection.empty && on !== undefined && on !== boldHere(view.state)) bold(view);
       view.focus();
     },
     lock: (locked) => {
@@ -350,10 +355,8 @@ export function createTextCell(host: HTMLElement, cell: Cell, desk: Desk, pictur
     },
     marks: (): Marks => {
       const type = view.state.schema.marks.bold;
-      const { from, to, empty, $from } = view.state.selection;
       const nodes = view.state.schema.nodes;
-      const on = !!type && (empty ? !!type.isInSet(view.state.storedMarks ?? $from.marks()) : view.state.doc.rangeHasMark(from, to, type));
-      return { canBold: !!type, bold: on, headings: !!nodes.heading, lists: !!nodes.bulletList };
+      return { canBold: !!type, bold: boldHere(view.state), headings: !!nodes.heading, lists: !!nodes.bulletList };
     },
     bold: () => bold(view),
     block: (to) => {
@@ -452,6 +455,12 @@ export function createTextCell(host: HTMLElement, cell: Cell, desk: Desk, pictur
     },
     destroy: () => editor.destroy(),
   };
+}
+
+/** 지금 자리(고른 글)가 굵은가 — 이어 치면 굵게 들어가는가 */
+function boldHere({ schema, selection: { from, to, empty, $from }, storedMarks, doc }: EditorState): boolean {
+  const type = schema.marks.bold;
+  return !!type && (empty ? !!type.isInSet(storedMarks ?? $from.marks()) : doc.rangeHasMark(from, to, type));
 }
 
 /** `text` 에서 지우면 `kept` 가 되는 자리들. 지우기만으로 되지 않으면 null. open = `kept` 는 앞부분뿐 — 그 뒤는 건드리지 않는다 */

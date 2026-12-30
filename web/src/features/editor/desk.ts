@@ -3,7 +3,7 @@
 import type { Block, CellPatch, EditDoc, Notice, Run, Saved } from "./api";
 import { IdLedger, idMaker, newScreenId } from "./ids";
 import type { MineCell } from "./kept";
-import { plain } from "./model";
+import { plain, sameContent } from "./model";
 import type { Passage, Replacement } from "./passage";
 import { EditSession, type SessionPort } from "./session";
 import { UndoOrder } from "./undo";
@@ -11,7 +11,7 @@ import { UndoOrder } from "./undo";
 export interface Marks { canBold: boolean; bold: boolean; headings: boolean; lists: boolean }
 
 /** 칸 안의 자리. nth = 표·선택 칸의 몇 번째 입력 자리인가 */
-export interface Spot { from: number; to: number; nth?: number }
+export interface Spot { from: number; to: number; nth?: number; bold?: boolean }
 
 /** 입력 자리가 여럿인 칸(표·선택)의 자리 */
 export function spotIn(box: HTMLElement | null, inputs: string): Spot | null {
@@ -29,7 +29,8 @@ export function landIn(box: HTMLElement | null, inputs: string, { nth = 0, from,
 /** 칸 하나 — 글 칸(편집기)·표·선택이 같은 약속을 지킨다 */
 export interface CellHandle {
   key: string;
-  read(): Block[];
+  /** blanks = 빈 줄까지 — 화면을 새로 그릴 때만. 저장·보관에는 넣지 않는다 */
+  read(blanks?: boolean): Block[];
   undo(): void;
   redo(): void;
   focus(where: "start" | "end" | "keep"): void;
@@ -52,6 +53,8 @@ export interface CellHandle {
   remark?(marks: ReadonlyMap<string, string>): void;
 }
 
+/** 조합이 끝난 뒤 편집기가 마지막 글자를 받아들일 틈 (prosemirror 는 20ms 뒤 읽는다) */
+const CALM_MS = 60;
 const NO_MARKS: Marks = { canBold: false, bold: false, headings: false, lists: false };
 const MAX_MESSAGES = 4;
 export const GONE = "고치는 사이 이 문단의 글이 바뀌어 적용하지 않았습니다. 지금 글로 다시 받아 주십시오.";
@@ -74,7 +77,15 @@ export class Desk {
   private readonly undos = new UndoOrder();
   private readonly listeners = new Set<() => void>();
   private composing = false;
+  /** 조합이 막 끝났다 — 마지막 글자가 아직 글에 들어오지 않았을 수 있다 */
+  private calming: ReturnType<typeof setTimeout> | null = null;
   private waiting: (() => void)[] = [];
+  /** AI 고치기 패널을 열어 두었다 — 화면을 새로 그리면 적던 요청과 받은 후보가 사라진다 */
+  private aside = false;
+  /** 서버의 글이 바뀌어 화면의 글이 옛것인 칸 — 새로 그릴 때까지 고치지 않는다 */
+  private outdated: ReadonlySet<string> = new Set();
+  /** 이 화면의 저장이 서버에 넣은 칸의 글 */
+  private readonly landed = new Map<string, readonly Block[]>();
   private tick = 0;
   onSaved: (out: Saved, asVersion: boolean) => void = () => undefined;
 
@@ -98,6 +109,7 @@ export class Desk {
       read: (keys) => this.read(keys),
       onStatus: () => this.statusChanged(),
       onSaved: (out, asVersion, sent) => {
+        for (const c of sent) this.landed.set(c.key, c.blocks);
         this.ids.learn(out.id_map);
         if (asVersion) this.earlier = new Set();
         this.apply(out.notices, out.id_map, sent);
@@ -127,7 +139,12 @@ export class Desk {
     return this.paused || this.session.status.kind === "locked";
   }
   private statusChanged(): void {
-    for (const c of this.cells.values()) c.lock(this.shut);
+    const lock = () => {
+      for (const c of this.cells.values()) c.lock(this.shut || this.outdated.has(c.key));
+    };
+    // 조합 중에 잠그면 치던 글자가 깨진다 — 잠그는 것은 기다린다
+    if (this.shut) this.settled(lock, false);
+    else lock();
     this.emit();
   }
   say(message: string): void {
@@ -147,11 +164,29 @@ export class Desk {
       if (this.cells.get(handle.key) === handle) this.cells.delete(handle.key);
     };
   }
-  read(keys: readonly string[]): CellPatch[] {
+  read(keys: readonly string[], blanks = false): CellPatch[] {
     return keys.flatMap((key) => {
       const cell = this.cells.get(key);
-      return cell ? [{ key, blocks: cell.read() }] : [];
+      return cell ? [{ key, blocks: cell.read(blanks) }] : [];
     });
+  }
+  /** 이 화면에서 고친 칸을 보이는 그대로(빈 줄까지) — 새로 그린 화면에 옮겨 놓을 것 */
+  moving(): MineCell[] {
+    return this.read([...this.session.mine], true).map((c) => ({ ...c, own: true }));
+  }
+  /** 앞 화면에서 보낸 내 저장이 뒤늦게 닿아 서버가 앞섰다. 새로 그릴 때까지, 여기서 고치던 칸의 자동 저장은 서버의 번호로 이어 가고
+   *  화면의 글이 옛것이 된 칸은 잠근다(옛 글로 덮지 않게). 고치던 칸이 바뀌었으면 잇지 않는다 — 견주어 고를 일이다 */
+  follow(server: EditDoc): void {
+    const known = new Map(this.known().cells.map((c) => [c.key, c.blocks]));
+    const moved = server.cells.filter((c) => c.state === "editable" && !sameContent(c.blocks, known.get(c.key) ?? [])).map((c) => c.key);
+    if (server.version !== this.session.version || moved.some((k) => this.session.mine.has(k))) return;
+    if (!this.session.catchUp(server)) return;
+    this.outdated = new Set(moved);
+    this.statusChanged();
+  }
+  /** 이 화면이 마지막으로 안 서버의 글 — 연 글에 이 화면의 저장이 넣은 것까지 */
+  known(): EditDoc {
+    return { ...this.doc, cells: this.doc.cells.map((c) => ({ ...c, blocks: [...(this.landed.get(c.key) ?? c.blocks)] })) };
   }
   /** 버전으로 저장하지 않은 내 글 전부 — 충돌에서 "내 글" */
   mine(): MineCell[] {
@@ -216,7 +251,7 @@ export class Desk {
   /** 고친 글 넣기 — 넣지 못했으면 까닭 */
   async replace(key: string, changes: readonly Replacement[]): Promise<string> {
     await this.finishTyping();
-    if (this.shut || this.session.status.kind === "gone") return "지금은 이 문서를 고칠 수 없어 적용하지 않았습니다.";
+    if (this.shut || this.outdated.has(key) || this.session.status.kind === "gone") return "지금은 이 문서를 고칠 수 없어 적용하지 않았습니다.";
     if (this.session.status.kind === "conflict") return "다른 화면에서 고친 글이 있어 적용하지 않았습니다. 위의 안내에서 어느 글을 쓸지 먼저 골라 주십시오.";
     const cell = this.cells.get(key);
     const why = cell?.replace ? cell.replace(changes) : GONE;
@@ -226,22 +261,42 @@ export class Desk {
 
   // ── 조합 중인 한글 ───────────────────────────────────
   setComposing(on: boolean): void {
+    const was = this.composing;
     this.composing = on;
     this.session.setComposing(on);
-    if (on || !this.waiting.length) return;
-    // 편집기가 마지막 글자를 받아들인 다음에 (prosemirror 는 조합이 끝나고 20ms 뒤 읽는다)
-    setTimeout(() => {
-      if (this.composing) return;
-      const run = this.waiting;
-      this.waiting = [];
-      for (const go of run) go();
-    }, 60);
+    if (on || was) {
+      if (this.calming !== null) clearTimeout(this.calming);
+      this.calming = null;
+    }
+    if (on || !was) return; // 조합하지 않던 칸에서 초점이 나간 것
+    this.calming = setTimeout(() => {
+      this.calming = null;
+      this.release();
+    }, CALM_MS);
+  }
+  /** 조합 중이거나, 막 끝나 마지막 글자가 아직 글에 없을 수 있다 */
+  private get typing(): boolean {
+    return this.composing || this.calming !== null;
+  }
+  private release(): void {
+    const run = this.waiting;
+    this.waiting = [];
+    for (const go of run) go();
+  }
+  setAside(open: boolean): void {
+    this.aside = open;
+    if (!open && !this.typing) this.release();
+  }
+  /** 사람이 하던 것을 **끊지 않고** 화면을 새로 그려도 되는 때까지 — 조합이 저절로 끝나고 마지막 글자가 담길 때까지. 돌아온 직후
+   *  기다림 없이(await 없이) 그려야 한다: 그 사이에는 글쇠가 끼어들 수 없다 */
+  async quiet(): Promise<void> {
+    while (this.typing || this.aside) await new Promise<void>((done) => this.waiting.push(done));
   }
   /** 조합 중이면 끝난 뒤에 한다 — `commit` 이면 조합을 바로 마치게 한다(단추를 눌렀을 때) */
   private settled(go: () => void, commit: boolean): void {
-    if (!this.composing) return go();
+    if (!this.typing) return go();
     this.waiting.push(go);
-    if (!commit) return;
+    if (!commit || !this.composing) return;
     const at = document.activeElement;
     if (at instanceof HTMLElement) {
       at.blur();
@@ -263,7 +318,7 @@ export class Desk {
     this.settled(() => this.travel("redo"), true);
   }
   private travel(way: "undo" | "redo"): void {
-    if (this.shut) return;
+    if (this.shut || this.outdated.size) return;
     const key = way === "undo" ? this.undos.undo() : this.undos.redo();
     const cell = key ? this.cells.get(key) : undefined;
     if (cell) {

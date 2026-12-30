@@ -1,12 +1,12 @@
 /** 편집 화면 — 칸의 모양·남은 글·충돌 비교·낭독기 이름표·들어가는 단추 (ADR 0133). 자료는 모두 지어낸 것이다. */
-import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { EditorView } from "@tiptap/pm/view";
 import userEvent from "@testing-library/user-event";
 import { expectNoA11yViolations, mockFetch, renderWithProviders, type MockRoute } from "@/test/utils";
 import type { Block, SaveBody } from "./api";
 import { EditorLink } from "./EditorLink";
 import EditorScreen from "./EditorScreen";
-import { drop, keptOf } from "./kept";
+import { drop, keptOf, sending } from "./kept";
 import { cellOf, docOf, para, savedAs } from "./testing";
 
 const plan: Block = { kind: "table", id: "t", fixed_rows: false, max_rows: 3, columns: [{ key: "what", title: "내용" }], rows: [{ key: "r0", title: "", cells: { what: "조사" } }] };
@@ -331,6 +331,145 @@ describe("앱이 만드는 칸", () => {
   });
 });
 
+describe("최신 글로 새로 그리기", () => {
+  const box = () => screen.findByRole("textbox", first);
+  const planned = (what: string, over = {}) => docOf(cells().map((c) => (c.key === "plan" ? { ...c, blocks: [{ ...plan, rows: [{ key: "r0", title: "", cells: { what } }] } as Block] } : c)), over);
+  const versions = { "/v1/runs/r1/versions": () => ({ versions: [{ version: 2 }, { version: 3 }] }) };
+
+  it("견주는 사이 그 칸의 저장된 글이 또 바뀌었으면 얹지 않고 다시 견주게 한다", async () => {
+    const user = userEvent.setup();
+    let now = docOf(cells());
+    open(undefined, { "/v1/editor/r1/versions": problem(409, "edit_conflict"), "/v1/editor/r1": () => now });
+    await user.type(await box(), " 내 글");
+    await user.click(screen.getByRole("button", { name: "저장" }));
+    now = planned("남의 글", { version: 4 });
+    await user.click(within(await screen.findByTestId("editor-conflict")).getByRole("button", { name: "비교하고 고르기" }));
+    const dialog = () => screen.findByRole("dialog", { name: "내 글과 저장된 글 비교" });
+    expect(await dialog()).toHaveTextContent("남의 글");
+    now = planned("또 바뀐 글", { version: 5 });
+    await user.click(within(await dialog()).getByRole("button", { name: "고른 1칸을 최신 글에 얹기" }));
+    await waitFor(async () => expect(await dialog()).toHaveTextContent("또 바뀐 글"));
+    expect(document.querySelector('[data-cell="plan"] textarea')).toHaveValue("조사 내 글");
+    await user.click(within(await dialog()).getByRole("button", { name: "고른 1칸을 최신 글에 얹기" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(await box()).toHaveValue("조사 내 글");
+  });
+  it("읽은 글이 거듭 옛것이라 입력을 멈추고 읽다가 실패하면, 까닭을 보이고 다시 칠 수 있다", async () => {
+    const user = userEvent.setup();
+    const old = () => docOf(cells(), { leftover: [left("a", "이전 글")] });
+    const answers: MockRoute[] = [];
+    let locked: boolean | null = null;
+    open(old(), { "/v1/editor/r1": () => ((answers.shift() as (() => unknown) | undefined) ?? old)() });
+    await user.type(await box(), "!");
+    await user.click(screen.getByRole("button", { name: "저장" }));
+    await screen.findByText("모두 저장됨");
+    await user.click(within(screen.getByTestId("editor-leftover")).getByRole("button", { name: "비교하고 가져오기" }));
+    const dialog = await screen.findByRole("dialog");
+    const cell = document.querySelector<HTMLTextAreaElement>('[data-cell="plan"] textarea')!;
+    answers.push(old, old, () => {
+      locked = cell.readOnly;
+      return (problem(503) as () => unknown)();
+    });
+    await user.click(within(dialog).getByRole("button", { name: /최신 글에 얹기/ }));
+    expect((await screen.findAllByText(/까닭 503/))[0]).toBeVisible();
+    expect(locked).toBe(true);
+    await waitFor(() => expect(cell).not.toHaveAttribute("readonly"));
+    expect(cell.isConnected).toBe(true);
+  });
+  it("버리기로 고른 글은 보내지도 보관하지도 않는다", async () => {
+    const user = userEvent.setup();
+    const { sent } = open(undefined, { ...versions, "/v1/editor/r1/working": () => ({ version: 3, rev: 9, saved: true }) });
+    await user.type(await box(), " 버릴 글");
+    await user.click(screen.getByRole("button", { name: "이전 버전" }));
+    await user.click(await screen.findByRole("button", { name: "저장하지 않은 고침 버리기" }));
+    await user.click(within(await screen.findByRole("dialog", { name: "저장하지 않은 고침을 버릴까요?" })).getByRole("button", { name: "버리기" }));
+    await waitFor(async () => expect(await box()).toHaveValue("조사"));
+    expect(keptOf("r1")).toEqual([]);
+    expect(screen.queryByTestId("editor-mine")).toBeNull();
+    expect(sent("PUT")).toEqual([]);
+  });
+
+  describe("앞 화면의 저장이 뒤늦게 닿으면", () => {
+    const real = window.setTimeout;
+    beforeEach(() => void vi.spyOn(window, "setTimeout").mockImplementation(((f: () => void, ms?: number) => real(f, ms === 15_000 ? 0 : ms)) as typeof window.setTimeout));
+    afterEach(() => void vi.restoreAllMocks());
+    const late = () => {
+      let arrive!: () => void;
+      sending("r1", new Promise<void>((done) => (arrive = done)));
+      return arrive;
+    };
+    it("서버의 글이 그대로면 아무것도 다시 그리지 않는다", async () => {
+      const arrive = late();
+      const { calls } = open();
+      const before = await box();
+      const read = () => calls.filter((c) => /\/r1$/.test(String(c.url))).length;
+      const was = read();
+      arrive();
+      await waitFor(() => expect(read()).toBe(was + 1));
+      await act(() => new Promise((r) => setTimeout(r, 30)));
+      expect(read()).toBe(was + 1);
+      expect(await box()).toBe(before);
+    });
+    it("조합하는 동안에는 다시 그리지 않고, 끝나면 고친 칸을 얹어 그린다", async () => {
+      const arrive = late();
+      let now = docOf(cells());
+      open(undefined, { "/v1/editor/r1": () => now });
+      const user = userEvent.setup();
+      const before = await box();
+      await user.type(before, " 내 글");
+      fireEvent.compositionStart(before);
+      now = docOf(cells().map((c) => (c.key === "title" ? { ...c, blocks: [para("t1", "늦게 닿은 과제명")] } : c)), { rev: 1 });
+      arrive();
+      await act(() => new Promise((r) => setTimeout(r, 200)));
+      expect(await box()).toBe(before);
+      expect(before).not.toHaveAttribute("readonly");
+      expect(screen.getByRole("textbox", { name: /^과제명/ })).toHaveTextContent("지어낸 과제");
+      expect(document.querySelector('[data-cell="title"] [contenteditable="true"]')).toBeNull(); // 옛 글은 고칠 수 없다
+      fireEvent.compositionEnd(before);
+      await waitFor(() => expect(screen.getByRole("textbox", { name: /^과제명/ })).toHaveTextContent("늦게 닿은 과제명"));
+      expect(await box()).not.toBe(before);
+      expect(await box()).toHaveValue("조사 내 글");
+      expect(await box()).toHaveFocus();
+      expect(screen.queryByTestId("editor-conflict")).toBeNull();
+      expect(screen.queryByTestId("editor-mine")).toBeNull();
+    });
+    it("새 글을 읽는 사이 조합이 시작돼도 그 조합이 끝날 때까지 그리지 않는다", async () => {
+      const arrive = late();
+      const now = docOf(cells().map((c) => (c.key === "title" ? { ...c, blocks: [para("t1", "늦게 닿은 과제명")] } : c)), { rev: 1 });
+      let reads = 0;
+      let answer!: () => void;
+      const slow = new Promise<void>((done) => (answer = done));
+      const reply = (doc: unknown) => new Response(JSON.stringify(doc), { headers: { "content-type": "application/json" } });
+      open(undefined, { "/v1/editor/r1": () => (++reads === 1 ? docOf(cells()) : reads === 2 ? now : slow.then(() => reply(now))) as unknown });
+      const before = await box();
+      act(() => before.focus());
+      arrive();
+      await waitFor(() => expect(reads).toBe(3));
+      fireEvent.compositionStart(before);
+      answer();
+      await act(() => new Promise((r) => setTimeout(r, 150)));
+      expect(await box()).toBe(before);
+      fireEvent.compositionEnd(before);
+      await waitFor(() => expect(screen.getByRole("textbox", { name: /^과제명/ })).toHaveTextContent("늦게 닿은 과제명"));
+      expect(await box()).toHaveFocus();
+    });
+    it("조합하는 사이 화면을 떠났으면 그리지 않는다", async () => {
+      const arrive = late();
+      let now = docOf(cells());
+      const { calls, unmount } = open(undefined, { "/v1/editor/r1": () => now });
+      fireEvent.compositionStart(await box());
+      now = docOf(cells(), { rev: 1 });
+      arrive();
+      await act(() => new Promise((r) => setTimeout(r, 50)));
+      const was = calls.length;
+      fireEvent.compositionEnd(await box());
+      unmount();
+      await act(() => new Promise((r) => setTimeout(r, 150)));
+      expect(calls.length).toBe(was);
+    });
+  });
+});
+
 describe("AI로 고치기", () => {
   const OPTIONS = { actions: [{ key: "official", label: "공문체", description: "", instruction: false }], max_paragraphs: 5, max_chars: 500, max_instruction_chars: 50 };
   const claims = cellOf("claims", [para("c1", "점검 장치.")], { title: "청구항", allow: { blocks: ["paragraph"], bold: false, max_blocks: 9, max_chars: 100, ai: false } });
@@ -381,6 +520,7 @@ describe("AI로 고치기", () => {
     await user.click(await screen.findByRole("button", { name: "직접 입력" }));
     const own = screen.getByLabelText("고칠 방법");
     own.focus();
+    fireEvent.compositionStart(own); // 패널에서 조합 중인 것은 문서의 조합이 아니다 — 문서의 단추가 기다리지 않는다
     await user.keyboard("{Control>}z{/Control}");
     expect(box).toHaveTextContent("고친 글");
     await user.click(screen.getByRole("button", { name: "실행 취소" }));
