@@ -126,9 +126,23 @@ class _KindSettings(_Config):
     cover_title_chars: int = Field(default=0, ge=0, le=40)
 
 
+class SentenceRange(_Config):
+    min: int = Field(default=4, ge=1, le=20)
+    max: int = Field(default=6, ge=1, le=20)
+
+    @model_validator(mode="after")
+    def _in_order(self) -> SentenceRange:
+        if self.min > self.max:
+            raise ValueError("min 은 max 보다 클 수 없습니다")
+        return self
+
+
 class WeeklySettings(_KindSettings):
     highlights: int = Field(default=3, ge=1, le=10)
     news: int = Field(default=5, ge=1, le=30)  # 분야별 소식의 건수 — 넘치면 더 내린다
+    lead_sentences: SentenceRange = SentenceRange()  # 핵심 기사 본문의 문장 수
+    # 핵심 기사 본문이 쪽에 찍힌 줄 수의 상한. 넘으면 뒤 문장부터 덜어 낸다. 0 이면 쪽을 넘칠 때만
+    lead_lines: int = Field(default=0, ge=0, le=60)
 
 
 class MonthlySettings(_KindSettings):
@@ -197,6 +211,7 @@ class CoverSettings(_Config):
         "periodicals/cover3d.jpg",
         "periodicals/depot3d.jpg",
     )
+    banned_names: tuple[str, ...] = ()  # 표지 장면에 나오면 안 되는 회사와 상표
 
 
 class DiagramSpec(_Config):

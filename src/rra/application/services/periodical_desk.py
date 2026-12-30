@@ -72,6 +72,7 @@ from rra.domain.models.periodical_settings import PeriodicalSettings
 from rra.domain.models.periodical_sheet import PeriodicalSheet
 from rra.domain.rules import periodical_choice as choice
 from rra.domain.rules import periodical_compare as compare
+from rra.domain.rules import periodical_days as days
 from rra.domain.rules import periodical_fit as fit
 from rra.domain.rules import periodical_flow as flow
 from rra.domain.rules import periodical_items as found_items
@@ -1085,6 +1086,9 @@ class PeriodicalDesk:
         elif not done.highlights and not done.news:
             raise WriterFailed("출처로 확인되는 글을 받지 못했습니다. 다시 눌러 주십시오.")
         content = texts.trimmed(done, self.settings)
+        if isinstance(done, WeeklyContent) and isinstance(content, WeeklyContent):
+            if cut := len(done.lead.body) - len(content.lead.body):
+                logger.info("periodical.lead_cut issue=%s n=%d", issue.id, cut)
         if isinstance(content, MonthlyContent):
             off = month.misplaced(content, issue, {i.id: i for i in issue.items})
             if off:
@@ -1114,7 +1118,10 @@ class PeriodicalDesk:
         content = self._placed(content, issue, content)
         run.note(message="쪽에 맞는지 재고 있습니다.")
         done_issue, told = await fitted(
-            issue.model_copy(update={"content": content}), self._printed, self.settings.first_lanes
+            issue.model_copy(update={"content": content}),
+            self._printed,
+            self.settings.first_lanes,
+            self.settings.weekly.lead_lines,
         )
         run.notices += told
         if isinstance(done_issue.content, MonthlyContent):
@@ -1136,6 +1143,11 @@ class PeriodicalDesk:
                 for where, said in plans.uneven(done_issue.content)
             ]
         run.notices += _doubts(done_issue.content, read)
+        run.notices += [
+            f"자료가 앞일로 적은 날이 이 호의 기간 안입니다. 그대로 되었는지 다시 봐 주십시오:"
+            f" ‘{title[:60]}’의 “{said}”"
+            for title, said in days.due(items, read, issue.period)
+        ]
         # 비용 상한에 닿았으면 이미 쓴 묶음은 남긴다 — 못 쓴 것만 이어 쓸 수 있게
         capped = isinstance(done_issue.content, MonthlyContent) and run.spending.reached
         if flow.nearly_empty(done_issue.content) and not capped and have is None:
@@ -1347,7 +1359,7 @@ class PeriodicalDesk:
         cfg = self.settings
         own = cfg.weekly if issue.kind == "weekly" else cfg.monthly
         # 전에 저장한 주제에도 못 그릴 장면이 있을 수 있다. 남는 장면이 없으면 주제 이름만으로
-        scenes = [s for s in topic.scenes if drawable(s)]
+        scenes = [s for s in topic.scenes if drawable(s, cfg.cover.banned_names)]
         told = bool(scenes) or not topic.scenes
         return CoverBrief(
             title=issue.cover.title or topic.title,

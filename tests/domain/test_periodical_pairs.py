@@ -31,6 +31,9 @@ def test_a_value_under_another_name_is_told(source):
     "source",
     [
         "동쪽 구간은 서쪽 구간(8건)보다 많은 12건이었다.",
+        "동쪽 구간은 서쪽 구간의 8건을 넘는 12건이었다.",
+        "동쪽 구간은 서쪽 구간 8건의 1.5배인 12건이었다.",
+        "동쪽 구간은 서쪽 구간의 8건을 웃도는 12건이었다.",
         "Section A had 12 cases and section B had 8.",
         "점검은 모두 20건이었다.",
         "",
@@ -46,3 +49,9 @@ def test_other_drawings():
     drawn = BeforeAfter(sources=["n1"], before=sides[0], after=sides[1])
     assert swapped(drawn, {"n1": "옛 방법은 90분, 새 방법은 30분 걸린다."})
     assert swapped(None, {}) == []
+
+
+def test_more_than_the_other_does_not_make_a_wrong_pair():
+    """앞 줄이 엇갈려 보여도, 견주는 문장만으로는 말하지 않는다."""
+    for line in ("서쪽 구간은 8건을 넘는 12건의 동쪽 구간 옆이다.", "동쪽 구간은 8건의 세 배다."):
+        assert swapped(bars("12", "8"), {"n1": line}) == []

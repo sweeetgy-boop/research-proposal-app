@@ -139,10 +139,11 @@ def _read(raw: bytes) -> Printed:
         overflows = tuple(
             Overflow(slot=slot, by_px=by, longest=most) for slot, by, most in told["overflows"]
         )
+        lines = int(told.get("lead_lines", 0))
     except (ValueError, KeyError, TypeError):
         raise _failed("crashed") from None
     if not pdf.startswith(b"%PDF-"):
         raise _failed("crashed")
     if len(pdf) > MAX_PDF:
         raise _failed("too_large")
-    return Printed(pdf, overflows)
+    return Printed(pdf, overflows, lines)

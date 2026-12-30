@@ -14,7 +14,12 @@ from rra.domain.models.periodical_diagram import Diagram, Measure
 from rra.domain.rules.periodical_numbers import canonical, facts_in, same_measure
 
 _BREAK = re.compile(r"(?<=[.!?])\s+|\n")
-_AGAINST = re.compile(r"보다|대비|비해|비하")  # "가는 나(8건)보다 많은 12건" 은 차례가 엇갈린다
+# 한 문장 안에서 서로 견주면 이름과 수의 차례가 엇갈린다 — "가는 나(8건)보다 많은 12건",
+# "가는 나의 8건을 넘는 12건", "가는 나의 3배인 건수"
+_AGAINST = re.compile(
+    r"보다|대비|비해|비하|비교|견주|넘는|넘어|넘은|넘긴|넘겼|넘었|웃도|웃돌|밑도|밑돌|앞지르|앞질"
+    r"|능가|못 미치|못미치|\d\s?배|두 배|세 배|갑절|곱절|절반|차이|많[은고다아]|적[은고다어]"
+)
 Pair = tuple[str, Measure]
 
 

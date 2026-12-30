@@ -132,7 +132,7 @@ class WritePeriodical:
             got = answers.summaries(said.get("items"), len(items))
             return got if any(got) else None
 
-        got = await self._ask(v.summary, v.summary_prompt, prompt, read, spending)
+        got = await self._ask(v.summary, v.summary_prompt, prompt, read, spending, mend=True)
         return [
             None if x is None else ItemSummary(self._sound(x[0], item), *x[1:])
             for x, item in zip(got, items, strict=True)
@@ -323,6 +323,7 @@ class WritePeriodical:
         spending: Spending,
     ) -> LeadArticle:
         cfg = self._cfg
+        size = cfg.weekly.lead_sentences
         shown = prompts.item_list(request.items, cfg, request.texts, full=(lead.id,))
         when, rows = spans.comparable(request.texts.get(lead.id, ""))
         codes = prompts.codes_of(lead, rows)
@@ -337,7 +338,8 @@ class WritePeriodical:
         prompt = (
             f"[핵심 기사의 소식] {lead.id}\n"
             f"[조건 말] {prompts.condition_list(cfg)}\n"
-            f"[길이] 한 문장 {cfg.text.sentence_chars}자까지, 낱말 {cfg.text.word_chars}자까지\n"
+            f"[길이] 한 문장 {cfg.text.sentence_chars}자까지, 낱말 {cfg.text.word_chars}자까지, "
+            f"본문 {f'{size.min}~{size.max}' if size.min < size.max else size.max}문장\n"
             f"[도해의 틀]\n{prompts.frames(cfg)}\n"
             f"{side_by_side}\n[소식]\n{shown}"
         )
@@ -426,9 +428,11 @@ class WritePeriodical:
         read: Callable[[Mapping[str, Any]], T | None],
         spending: Spending,
         look: Callable[[T], list[str]] | None = None,
+        mend: bool = False,
     ) -> T:
         """`read` 가 None 을 내면(형식이 틀렸다) 한 번만 다시 묻는다. `look` 이 빠진 것을 찾으면
-        알려 한 번 더 묻고, 나아졌을 때만 바꾼다. 다시 묻지 못해도 앞의 답은 남는다."""
+        알려 한 번 더 묻고, 나아졌을 때만 바꾼다. 다시 묻지 못해도 앞의 답은 남는다. `mend` 면
+        두 번째 답은 깨진 줄만 빼고 읽는다."""
         if llm is None:
             raise WriterFailed(NOT_CONNECTED)
         for text in (prompt, f"{prompt}\n\n{AGAIN}"):
@@ -436,7 +440,9 @@ class WritePeriodical:
             got = await self._send(llm, system, text, spending)
             try:
                 said = parse_object(got)
-                value = read(said) if said is not None else None
+                if mend and text != prompt:
+                    said = answers.unbroken(said)
+                value = None if said is None or answers.broken(said) else read(said)
             except RecursionError:  # 지나치게 깊은 답 — 형식이 틀린 답일 뿐이다
                 value = None
             if value is not None:

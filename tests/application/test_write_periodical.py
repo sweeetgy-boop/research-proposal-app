@@ -1,5 +1,7 @@
 """정기 보고서의 글쓰기 — 가짜 AI 로만."""
 
+from pathlib import Path
+
 import pytest
 
 from rra.application.ports.auth import BudgetExhausted
@@ -18,6 +20,7 @@ from rra.domain.rules import periodical_answers as answers
 from rra.domain.rules import periodical_text as texts
 from tests.periodical_ai import CALL, CFG, MONTH, WEEK, ScriptedLLM, item, writer
 
+PROMPTS = Path(__file__).resolve().parents[2] / "src/rra/adapters/llm/prompts"
 ITEMS = [
     item(1, "가상 노선의 점검 시간이 90분에서 30분으로 줄었다."),
     item(2, "시험용 차량이 시연에서 최대 120km로 달렸다."),
@@ -408,3 +411,44 @@ async def test_a_far_too_deep_answer_is_only_a_bad_answer():
         await writer(llm)._ask(
             llm, "", "", lambda said: answers.diagrams(said["diagrams"], {}) or None, Spending()
         )
+
+
+async def test_an_answer_with_broken_letters_is_asked_again():
+    found = [FoundItem(source="fake", lane="news", title="제목", text="점검 시간이 줄었다.")]
+    row = '{"items": [{"id": "s1", "summary": "점검이 %s짧아졌다."}]}'
+    llm = ScriptedLLM(row % "\\ud83d", row % "")
+    got = await writer(llm).summarize(found, spending=Spending())
+    assert got[0].summary == "점검이 짧아졌다." and use.AGAIN in llm.prompts[1]
+
+
+@pytest.mark.parametrize(
+    "low, high, words", [(4, 6, "4~6문장"), (3, 4, "3~4문장"), (4, 4, "본문 4문장")]
+)
+async def test_the_lead_is_asked_for_the_sentences_in_the_settings(low, high, words):
+    size = CFG.weekly.lead_sentences.model_copy(update={"min": low, "max": high})
+    cfg = CFG.model_copy(
+        update={"weekly": CFG.weekly.model_copy(update={"lead_sentences": size})}
+    )
+    llm = ScriptedLLM(PAGE, LEAD)
+    await writer(llm, cfg).write(WriteRequest(WEEK, ITEMS), spending=Spending())
+    assert words in llm.prompts[1] and "문장\n" not in llm.prompts[0].split("[소식]")[0]
+
+
+def test_the_lead_size_is_not_written_into_the_instructions():
+    text = (PROMPTS / "periodical_lead.md").read_text(encoding="utf-8")
+    row = next(x for x in text.splitlines() if x.startswith("- `body`"))
+    assert "[길이]" in row and "네 문장" not in row and "여섯 문장" not in row
+
+
+def test_a_backward_sentence_range_is_refused():
+    with pytest.raises(ValueError):
+        type(CFG.weekly.lead_sentences)(min=5, max=4)
+
+
+async def test_only_the_broken_row_is_lost_when_the_second_answer_is_broken_too():
+    found = [FoundItem(source="fake", lane="news", title=f"제목 {n}", text="점검 시간이 줄었다.")
+             for n in "가나"]  # fmt: skip
+    bad = '{"items": [{"id": "s1", "summary": "점검이 \\ud83d짧아졌다."}, '
+    bad += '{"id": "s2", "summary": "점검이 짧아졌다."}]}'
+    got = await writer(ScriptedLLM(bad, bad, bad, bad)).summarize(found, spending=Spending())
+    assert got[0] is None and got[1].summary == "점검이 짧아졌다."

@@ -531,6 +531,16 @@ async def test_only_scenes_that_may_be_drawn_reach_the_painter(kind):
     assert plain.scene == "" and plain.summaries
 
 
+async def test_a_scene_with_a_company_name_never_reaches_the_painter():
+    d = desk()
+    i = await with_topic(d)
+    name = d.settings.cover.banned_names[0]
+    topic = i.cover.topics[0].model_copy(
+        update={"scenes": [f"a model of a {name} train", "a model of one pier"]}
+    )
+    assert d._brief(i, topic).scene == "a model of one pier"
+
+
 # ── 거의 빈 글 ───────────────────────────────────────────
 @pytest.mark.parametrize("gone", ["lead", "highlights"])
 async def test_a_nearly_empty_page_does_not_replace_the_old_one(gone):
@@ -563,3 +573,15 @@ async def test_more_lines_than_the_page_holds_are_told_and_kept():
     more = i.model_copy(update={"content": i.content.model_copy(update={"highlights": extra})})
     assert any(f"{most + 1}가지입니다" in t for t in flow.advice(more, d.settings))
     assert not any("가지입니다" in t for t in flow.advice(i, d.settings))
+
+
+async def test_a_day_the_source_only_announced_is_told_when_written():
+    d = desk()
+    i = await found(d)
+
+    async def read(item):
+        return f"{item.summary} 가상부는 7일 새 기준을 고시한다고 밝혔다."
+
+    d._read = read
+    job = await d.do(OWNER, i.id, Step("write"))
+    assert job.status == "done" and any("7일 새 기준을 고시한다" in t for t in job.notices)

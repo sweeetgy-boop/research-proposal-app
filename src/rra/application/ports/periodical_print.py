@@ -21,6 +21,7 @@ class PrintFailed(Exception):
 class Printed:
     pdf: bytes = field(repr=False)
     overflows: tuple[Overflow, ...] = ()  # 넘친 칸 — 글자를 줄이지 않고 알린다
+    lead_lines: int = 0  # 주간 핵심 기사 본문이 찍힌 줄 수. 재지 않았으면 0
 
 
 @runtime_checkable

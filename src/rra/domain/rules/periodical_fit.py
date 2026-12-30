@@ -21,6 +21,8 @@ from rra.domain.rules.periodical_flow import picked
 from rra.domain.rules.periodical_relations import says_figure, tells
 from rra.domain.rules.periodical_text import cited_items
 
+LEAD_LEAST = 2  # 핵심 기사 본문은 이보다 적게 덜지 않는다
+
 
 def short_body(body: Sequence[Sentence], most: int) -> list[Sentence]:
     """앞 문장부터 `most` 자까지. 첫 문장은 늘 남긴다."""
@@ -135,7 +137,7 @@ def lighter(
     # 도해 안의 글만 넘친 것은 본문을 덜어도 그대로다
     if "page.3" in slots or any(s.startswith("lead.") and s != "lead.diagram" for s in slots):
         lead = content.lead
-        if len(lead.body) > 2:
+        if len(lead.body) > LEAD_LEAST:
             less: dict[str, object] = {"body": lead.body[:-1]}
         elif len(lead.meaning.sentences) > 1:
             said = lead.meaning.sentences[:-1]

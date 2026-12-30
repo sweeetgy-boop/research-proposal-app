@@ -22,15 +22,20 @@ VIEWS = (
 )
 # 그림에 넣지 않는 것. "surface"·"unbranded" 처럼 낱말 속에 든 것은 아니다
 _BANNED = re.compile(
-    r"\b(?:people|persons?|humans?|men|man(?!-made)|wom[ae]n|child(?:ren)?|crowds?|workers?|engineers?"
+    r"\b(?:people|persons?|humans?|men|man(?!-made)|wom[ae]n|child(?:ren)?|kids?|lad(?:y|ies)|girls?|boys?|crowds?|workers?|engineers?"
     r"|inspectors?|technicians?|operators?|drivers?|passengers?|commuters?|crews?|staff|faces?"
-    r"|hands|portraits?|texts?|letters?|lettering|words?|numbers|numerals|captions?|labels?|signs?"
+    r"|hands|portraits?|texts?|letters?|lettering|words?|numbers|numerals|captions?|headlines?|labels?|signs?"
+    r"|newspapers?|bar ?codes?|place names?|on[- ]screen"
+    r"|QR|(?<!3D[- ])printed(?! circuit)"
     r"|signage|signboards?|billboards?|posters?|banners?|logos?|emblems?|trademarks?|brand(?:s|ed)?(?!-new)"
     r"|liver(?:y|ies)|flags?|accidents?|disasters?|fires?|flames?|flaming|burn(?:s|ing|ed|t)?"
-    r"|smoke|explosions?|explod\w+|crash\w*|collisions?|collid\w+|derail\w*|wreck\w*"
+    r"|smoke|explosions?|explod\w+|crash(?!worth|[- ](?:absorb|energy))\w*"
+    r"|collaps(?!ib)\w*|collisions?|collid\w+|derail\w*|wreck\w*"
     r"|injur\w+|wounded|blood|victims?|casualt\w+|dead|deaths?)\b"
     r"|사람|인물|얼굴|작업자|승객|기관사|글자|글씨|문구|간판|표지판|로고|상표|깃발"
-    r"|사고|화재|불길|불꽃|불타|폭발|충돌|추돌|탈선|부상|피해자",
+    r"|사고|화재|불길|불꽃|불타|폭발|충돌|추돌|탈선|부상|붕괴|무너|피해자|소녀|소년|어린이|신문|바코드"
+    r"|화면\s?(?:속\s?|위\s?)?글|지도(?:의|에|\s?위)?\s?(?:지명|글)"
+    r"|(?<![가-힣])아이(?:들)?(?:이|가|를|을|의|와|과|는|은|도)?(?![가-힣])",
     re.IGNORECASE,
 )
 _HUES = (
@@ -49,9 +54,11 @@ _HUES = (
 )
 
 
-def drawable(scene: str) -> bool:
-    """그려도 되는 장면인가 — 사람·글자·상표·사고가 나오지 않는다."""
-    return bool(scene.strip()) and not _BANNED.search(scene)
+def drawable(scene: str, names: Sequence[str] = ()) -> bool:
+    """그려도 되는 장면인가 — 사람·글자·상표·사고와 회사 이름(`names`)이 나오지 않는다."""
+    if not scene.strip() or _BANNED.search(scene):
+        return False
+    return not any(re.search(rf"(?<!\w){re.escape(n)}(?![A-Za-z])", scene, re.I) for n in names)
 
 
 def color_name(color: str) -> str:
