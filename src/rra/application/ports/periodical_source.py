@@ -20,7 +20,8 @@ class PeriodicalSourcePort(Protocol):
 
     async def find(self, lane: str, period: Period, fields: Sequence[FieldSpec]) -> SourceFind:
         """그 갈래에서 기간에 나온 것. 연결하지 못하면 예외 대신 `failed` 에 까닭을 적는다 —
-        0건과 구분되어야 한다. `items[].lane` 은 물은 갈래다."""
+        0건과 구분되어야 한다. `items[].lane` 은 물은 갈래다. `outlet` 은 매체·기관·학술지이고
+        논문 저자나 담당자의 이름은 어느 칸에도 넣지 않는다."""
         ...
 
     async def read(self, item: NewsItem) -> str:

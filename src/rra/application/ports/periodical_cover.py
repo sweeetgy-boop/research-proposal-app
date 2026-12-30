@@ -6,6 +6,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Protocol, runtime_checkable
 
+from rra.domain.models.periodical_settings import Palette
+
 
 class PainterFailed(Exception):
     """그리지 못했다. 글은 화면에 보여도 되는 말이다."""
@@ -17,6 +19,7 @@ class CoverBrief:
     subtitle: str
     reason: str
     summaries: Sequence[str] = ()  # 바탕 소식의 우리말 요약
+    palette: Palette | None = None  # 바탕색 하나와 강조색 하나를 여기서
     variant: int = 1  # 이 호에서 몇 번째 그림인가 — 같은 주제라도 다른 그림이 나오게
 
 

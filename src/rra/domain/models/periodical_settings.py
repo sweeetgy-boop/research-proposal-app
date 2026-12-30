@@ -6,12 +6,14 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from rra.domain.models.periodical import Key
+from rra.domain.models.periodical import Key, Strip
 from rra.domain.models.periodical_diagram import DiagramKind
+
+Color = Annotated[str, Field(pattern=r"^#[0-9A-Fa-f]{6}$")]
 
 
 class _Config(BaseModel):
@@ -21,6 +23,41 @@ class _Config(BaseModel):
 class LaneSpec(_Config):
     id: Key
     label: str = Field(min_length=1, max_length=30)
+
+
+class Palette(_Config):
+    """색 한 묶음 — 쪽·도해·한글 파일의 표가 함께 쓴다. 대비(작은 글 4.5:1, 큰 글 3:1)는
+    `rules/periodical_colors.weak_pairs` 가 본다. `accent`·`second` 는 큰 숫자와 도형에만 쓰고, 그
+    색으로 작은 글을 쓸 때는 `_text` 를 쓴다."""
+
+    id: Key
+    label: str = Field(min_length=1, max_length=30)
+    paper: Color  # 쪽 바탕
+    box: Color  # 흰 상자
+    dark: Color  # 어두운 상자
+    ink: Color  # 제목
+    body: Color  # 글
+    muted: Color  # 옅은 글(쪽 머리·설명)
+    accent: Color  # 강조 — 큰 숫자·도형
+    accent_text: Color
+    second: Color  # 보조 — 도형·큰 번호
+    second_text: Color  # 출처 번호·작은 제목
+    line: Color  # 가는 선
+    soft: Color  # 도해의 옅은 모양
+    on_dark: Color  # 어두운 상자 위의 글
+    dark_accent: Color  # 어두운 상자 위의 강조
+
+
+class ConditionSpec(_Config):
+    """수에 붙는 조건 말 하나. 자료의 수 앞 `before` 글자·뒤 `after` 글자 안에 `find` 가 있으면 그
+    수의 조건이고, 그 수를 쓴 문장에는 `find` 나 `accept` 가운데 하나가 있어야 한다."""
+
+    id: Key
+    label: str = Field(min_length=1, max_length=20)
+    find: tuple[str, ...] = Field(min_length=1)
+    accept: tuple[str, ...] = ()
+    before: int = Field(default=0, ge=0, le=60)
+    after: int = Field(default=0, ge=0, le=60)
 
 
 class FieldSpec(_Config):
@@ -49,13 +86,33 @@ class FindSettings(_Config):
     summary_batch: int = Field(default=8, ge=1, le=50)
 
 
-class WeeklySettings(_Config):
+class _KindSettings(_Config):
+    palette: str = ""  # 기본 색 묶음. 비면 palettes 의 첫째
+    default_image: str = "periodicals/cover3d.jpg"  # 기본 표지 — 설정 폴더 기준
+    strip: Strip = Strip()  # 머리 띠의 기본 자리
+
+
+class WeeklySettings(_KindSettings):
     highlights: int = Field(default=3, ge=1, le=10)
 
 
-class MonthlySettings(_Config):
+class MonthlySettings(_KindSettings):
     enabled: bool = False
+    default_image: str = "periodicals/depot3d.jpg"
     highlights: int = Field(default=5, ge=1, le=10)
+    topics: int = Field(default=3, ge=1, le=10)  # 심층 주제 후보
+    stages: int = Field(default=4, ge=1, le=8)
+    cases: int = Field(default=3, ge=1, le=6)
+    diagrams: int = Field(default=2, ge=1, le=4)
+    notes: int = Field(default=2, ge=0, le=6)
+    proposals: int = Field(default=3, ge=1, le=10)
+
+
+class EntrySettings(_Config):
+    """담당자가 직접 넣는 자료."""
+
+    max_text_chars: int = Field(default=20_000, ge=100, le=100_000)
+    max_items: int = Field(default=60, ge=1, le=300)  # 한 호에
 
 
 class TextSettings(_Config):
@@ -69,7 +126,11 @@ class CoverSettings(_Config):
     topics: int = Field(default=3, ge=1, le=10)
     per_round: int = Field(default=2, ge=1, le=4)
     max_images: int = Field(default=6, ge=1, le=50)
-    default_image: str = "periodicals/cover3d.jpg"  # 설정 폴더 기준
+    # 화풍 기준으로 함께 보내는 그림
+    style_images: tuple[str, ...] = (
+        "periodicals/cover3d.jpg",
+        "periodicals/depot3d.jpg",
+    )
 
 
 class DiagramSpec(_Config):
@@ -88,7 +149,20 @@ class Wording(_Config):
     not_picked: str = "{period} 고른 소식 없음"
     meaning: str = "우리 연구원에 주는 의미"
     proposal_checked: str = "‘{heading}’은 AI 제안을 담당자가 확인한 것입니다."
-    cover_note: str = "표지 그림은 내용을 표현한 삽화입니다."
+    cover_note: str = "표지 그림은 내용을 표현한 삽화로, 실제 장비나 열차가 아닙니다."
+    notes_heading: str = "읽기 전에"
+    period_note: str = "{range}에 공개된 자료를 모았습니다."
+    not_searched: str = "이번 호에서 찾지 않은 갈래: {names}."
+    empty_lanes: str = "확인된 자료가 없는 갈래: {names}."
+    empty_fields: str = "실은 소식이 없는 분야: {names}."
+    outside: str = "{number}은 조사 기간 밖({date})에 나온 자료입니다."
+    unsure_date: str = "{number}은 발행일을 {date}까지만 확인했습니다."
+    abroad: str = "해외 기관의 수치는 해당 기관이 밝힌 값입니다."
+    proposal_note: str = (
+        "과제 제안은 공개 자료를 바탕으로 한 의견입니다. 추진 전에 담당 부서의 자료 보유 여부와 "
+        "기존 과제와의 중복을 확인해야 합니다."
+    )
+    no_limits: str = "한계나 반대되는 결과를 자료에서 찾지 못했습니다."
 
 
 class PeriodicalSettings(_Config):
@@ -103,18 +177,30 @@ class PeriodicalSettings(_Config):
     monthly: MonthlySettings = MonthlySettings()
     text: TextSettings = TextSettings()
     cover: CoverSettings = CoverSettings()
+    entry: EntrySettings = EntrySettings()
     diagrams: dict[DiagramKind, DiagramSpec] = Field(default_factory=dict)
+    palettes: tuple[Palette, ...] = ()
+    conditions: tuple[ConditionSpec, ...] = ()
     wording: Wording = Wording()
 
     @model_validator(mode="after")
     def _consistent(self) -> PeriodicalSettings:
-        for name, rows in (("갈래", self.lanes), ("분야", self.fields), ("자료원", self.sources)):
+        for name, rows in (
+            ("갈래", self.lanes),
+            ("분야", self.fields),
+            ("자료원", self.sources),
+            ("색 묶음", self.palettes),
+            ("조건", self.conditions),
+        ):
             ids = [r.id for r in rows]
             if len(set(ids)) != len(ids):
                 raise ValueError(f"{name}의 id 가 겹칩니다.")
         lanes = {lane.id for lane in self.lanes}
         if unknown := {x for s in self.sources for x in s.lanes} - lanes:
             raise ValueError(f"자료원에 모르는 갈래가 있습니다: {sorted(unknown)}")
-        if self.enabled and not (self.lanes and self.fields and self.diagrams):
-            raise ValueError("갈래·분야·도해 틀이 하나 이상 있어야 합니다.")
+        palettes = {"", *(p.id for p in self.palettes)}
+        if {self.weekly.palette, self.monthly.palette} - palettes:
+            raise ValueError("기본 색 묶음이 palettes 에 없습니다.")
+        if self.enabled and not (self.lanes and self.fields and self.diagrams and self.palettes):
+            raise ValueError("갈래·분야·도해 틀·색 묶음이 하나 이상 있어야 합니다.")
         return self

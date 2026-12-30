@@ -79,36 +79,92 @@ class NewsRow(_Model):
 class WeeklyContent(_Model):
     kind: Literal["weekly"] = "weekly"
     highlights: list[Highlight] = Field(default_factory=list, max_length=10)
+    accent: str = Field(default="", max_length=40)  # 강조색을 쓸 하나(Highlight.id). 비면 첫 줄
     lead: LeadArticle = Field(default_factory=LeadArticle)
     news: list[NewsRow] = Field(default_factory=list, max_length=60)
 
 
-# ── 월간 (자리만 — 흐름은 주간을 확인받은 뒤에 만든다) ────────────
-class WeekRow(_Model):
-    """주별 흐름표의 한 줄. 빠진 주는 `issue` 가 비어 있다."""
+# ── 월간 ─────────────────────────────────────────────────
+class DayLine(_Model):
+    """흐름표의 한 줄 — 날짜와 소식."""
 
+    day: date | None = None  # 발행일. 달까지만 아는 자료는 비운다
+    text: Sentence = Field(default_factory=Sentence)
+    strong: bool = False  # 중요한 소식 — 굵게
+
+
+class WeekRow(_Model):
     start: date  # 그 주의 월요일
-    issue: str = Field(default="", max_length=40)
-    lines: list[Sentence] = Field(default_factory=list, max_length=10)
+    end: date
+    issue: str = Field(default="", max_length=40)  # 재료가 된 확정 주간호. 빠진 주는 빈칸
+    lines: list[DayLine] = Field(default_factory=list, max_length=10)
+
+
+class MonthFlow(_Model):
+    """3쪽 한 달의 흐름 — 4주인 달과 5주인 달이 있다."""
+
+    lead: list[Sentence] = Field(default_factory=list, max_length=5)
+    weeks: list[WeekRow] = Field(default_factory=list, max_length=6)
+
+
+class StageCase(_Model):
+    name: str = Field(default="", max_length=100)
+    text: Sentence = Field(default_factory=Sentence)
+
+
+class Stage(_Model):
+    """4쪽 단계 상자. 이름과 설명은 사례들의 출처를 바탕으로 한다."""
+
+    id: BlockId
+    name: str = Field(default="", max_length=100)
+    note: str = Field(default="", max_length=200)
+    cases: list[StageCase] = Field(default_factory=list, max_length=6)
+
+
+class NoteBlock(_Model):
+    """5쪽의 짧은 글 상자. `limit` 은 한계나 반대되는 결과를 담았다는 표시 — 하나도 없으면
+    담당자에게 "찾지 못함"이라고 알린다."""
+
+    id: BlockId
+    title: Sentence = Field(default_factory=Sentence)
+    body: list[Sentence] = Field(default_factory=list, max_length=10)
+    limit: bool = False
 
 
 class DeepArticle(_Model):
-    """심층 주제 2쪽."""
+    """심층 주제 두 쪽 — 앞쪽은 글과 단계 상자, 뒤쪽은 도해와 짧은 글."""
 
     field: str = Field(default="", max_length=40)
     title: Sentence = Field(default_factory=Sentence)
-    body: list[Sentence] = Field(default_factory=list, max_length=40)
+    body: list[Sentence] = Field(default_factory=list, max_length=20)
+    stages: list[Stage] = Field(default_factory=list, max_length=8)
     diagrams: list[Diagram] = Field(default_factory=list, max_length=4)
+    dark: NoteBlock = Field(default_factory=lambda: NoteBlock(id="dark"))  # 어두운 상자
+    notes: list[NoteBlock] = Field(default_factory=list, max_length=6)
+
+
+class ProjectProposal(_Model):
+    """과제 제안 — 근거에는 출처가 있어야 한다. 할 일과 쓰임은 제안이라 출처가 없어도 되지만, 그
+    안의 수는 근거가 가리킨 소식의 것이어야 한다."""
+
+    id: BlockId
+    title: str = Field(default="", max_length=200)
+    basis: list[Sentence] = Field(default_factory=list, max_length=5)
+    work: str = Field(default="", max_length=600)
+    use: str = Field(default="", max_length=600)
+    ai_proposal: Literal[True] = True
+    checked: bool = False  # 확인하는 주소로만 바뀐다
 
 
 class MonthlyContent(_Model):
     kind: Literal["monthly"] = "monthly"
     highlights: list[Highlight] = Field(default_factory=list, max_length=10)
-    weeks: list[WeekRow] = Field(default_factory=list, max_length=6)
+    accent: str = Field(default="", max_length=40)
+    flow: MonthFlow = Field(default_factory=MonthFlow)
     deep: DeepArticle = Field(default_factory=DeepArticle)
     news: list[NewsRow] = Field(default_factory=list, max_length=200)
     insights: list[Sentence] = Field(default_factory=list, max_length=20)
-    proposals: list[AiProposal] = Field(default_factory=list, max_length=10)
+    proposals: list[ProjectProposal] = Field(default_factory=list, max_length=10)
 
 
 Content = Annotated[WeeklyContent | MonthlyContent, Field(discriminator="kind")]

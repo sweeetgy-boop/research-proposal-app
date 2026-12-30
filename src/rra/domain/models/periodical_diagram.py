@@ -1,7 +1,8 @@
 """정기 보고서의 도해 (ADR 0147) — 정해진 틀 네 가지에 들어갈 글과 값.
 
 그림은 AI 가 그리지 않는다. 이 자료를 순수 규칙이 배치하고 SVG 로 그린다. 값(`Measure`)은 바탕
-소식의 `facts` 에 있는 것만 쓸 수 있다(`rules/periodical_text`). 화면·PDF·한글 파일이 같은 자료를 쓴다.
+소식의 `facts` 에 있는 것만 쓸 수 있다(`rules/periodical_text`). 화면·PDF·한글 파일이 같은 자료를
+쓴다.
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ class Measure(_Model):
 class _Diagram(_Model):
     title: Line = ""
     caption: Line = ""  # 제목 옆의 작은 설명
+    condition: Line = ""  # 제목 아래의 조건 — "최댓값", "시연 결과", "해당 기관 발표"
     sources: list[ItemId] = Field(default_factory=list, max_length=20)
 
 
@@ -84,6 +86,7 @@ class Principle(_Diagram):
 
 class Bar(_Model):
     label: Line = ""
+    note: Line = ""  # 이름 아래의 작은 글
     measure: Measure = Field(default_factory=Measure)
     strong: bool = False  # 강조색으로
 

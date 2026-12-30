@@ -1,0 +1,151 @@
+# 주간·월간 정기 보고서 (ADR 0147) — 연구동향보고서의 [주간·월간]. 주제별 보고서는 trends.yaml.
+# 끄면(enabled: false) /v1/periodicals 아래는 404, /healthz features.periodicals 는 false.
+# 켜는 것은 견본과 나란히 비교한 그림을 소유자가 확인한 뒤다. 월간은 따로 켠다(monthly.enabled).
+enabled: false
+masthead: 철도 연구동향
+department: 철도연구원 기술연구처
+
+lanes:                      # 갈래 — 찾는 차례이자, 두 갈래에 걸친 자료가 남는 차례
+  - {id: news, label: 뉴스·정책}
+  - {id: domestic, label: 국내 연구}
+  - {id: overseas, label: 국외 연구}
+  - {id: patent, label: 특허}
+
+fields:                     # 분야 — 분야별 소식의 차례. keywords 는 검색어와 분야 가르기에 쓴다
+  - {id: policy, label: 정책, keywords: [철도 정책, 철도 계획, railway policy]}
+  - {id: vehicle, label: 차량, keywords: [철도차량, 대차, 차륜, rolling stock, bogie]}
+  - {id: track, label: 궤도·토목, keywords: [궤도, 레일, 침목, 철도 교량, railway track]}
+  - {id: signal, label: 전기·신호, keywords: [전차선, 철도 신호, 열차제어, catenary, train control]}
+  - {id: safety, label: 안전, keywords: [철도 안전, 철도 사고, railway safety]}
+  - {id: operation, label: 운영, keywords: [열차 운행, 도시철도 개통, train operation]}
+  - {id: ai_data, label: AI·데이터, keywords: [철도 인공지능, 디지털 트윈, railway machine learning]}
+
+# 자료원 — 줄을 더하거나 enabled 만 바꾸면 된다. adapter 는 조립이 아는 이름, options 는 그 어댑터가 읽는다.
+sources: []
+
+find:
+  max_items_per_lane: 40
+  seconds_per_source: 60
+  same_title_days: 3        # 제목이 같으면 발행일이 이만큼 차이 나도 한 소식
+  summary_batch: 8
+
+entry:                      # 담당자가 직접 넣는 자료 — 앱은 그 링크를 열지 않는다. 본문은 저장하지 않는다
+  max_text_chars: 20000
+  max_items: 60
+
+weekly:
+  highlights: 3
+  palette: navy
+  default_image: periodicals/cover3d.jpg
+  strip: {x: 0.5, y: 0.54}  # 머리 띠 — 기본 표지에서 주인공이 보이는 자리
+
+monthly:
+  enabled: false
+  highlights: 5
+  topics: 3
+  stages: 4
+  cases: 3
+  diagrams: 2
+  notes: 2
+  proposals: 3
+  palette: teal
+  default_image: periodicals/depot3d.jpg
+  strip: {x: 0.5, y: 0.82}
+
+text:
+  sentence_chars: 120
+  word_chars: 6             # 큰 숫자 대신 쓰는 낱말
+  cover_title_chars: 10
+  cover_subtitle_chars: 30
+
+cover:
+  topics: 3
+  per_round: 2
+  max_images: 6             # 한 호에 — 실패한 것은 세지 않는다
+  style_images: [periodicals/cover3d.jpg, periodicals/depot3d.jpg]
+
+diagrams:                   # min·max_parts 는 줄·단계·막대의 수
+  before_after: {label: 전후 비교, min_parts: 1, max_parts: 3, label_chars: 16, note_chars: 40}
+  flow: {label: 흐름, min_parts: 2, max_parts: 5, label_chars: 12, note_chars: 30}
+  principle: {label: 원리, min_parts: 1, max_parts: 3, label_chars: 10, note_chars: 30}
+  bars: {label: 막대, min_parts: 2, max_parts: 6, label_chars: 14, note_chars: 20}
+
+# 색 묶음 — navy·teal 은 견본의 색이다. 견본에서 대비가 모자란 색은 조금 짙게 했다
+# (작은 글 4.5:1, 큰 글·도형 3:1 — tests/domain/test_periodical_colors.py 가 지킨다).
+palettes:
+  - id: navy
+    label: 남색·주황
+    paper: '#FAF9F6'
+    box: '#FFFFFF'
+    dark: '#0C1B33'
+    ink: '#1A2333'
+    body: '#3C4657'
+    muted: '#66717F'
+    accent: '#CC7420'
+    accent_text: '#A85B12'
+    second: '#1597B0'
+    second_text: '#0E7489'
+    line: '#C9CDD3'
+    soft: '#D3D6DB'
+    on_dark: '#FFFFFF'
+    dark_accent: '#F2A65A'
+  - id: teal
+    label: 청록·주홍
+    paper: '#FAFAF7'
+    box: '#FFFFFF'
+    dark: '#0A2B2A'
+    ink: '#17252A'
+    body: '#36474C'
+    muted: '#66757A'
+    accent: '#DB6427'
+    accent_text: '#B84C14'
+    second: '#14856F'
+    second_text: '#12806B'
+    line: '#C6D0CE'
+    soft: '#D5DCDA'
+    on_dark: '#FFFFFF'
+    dark_accent: '#FF9A5B'
+  - id: violet
+    label: 보라·황금
+    paper: '#F9F8FB'
+    box: '#FFFFFF'
+    dark: '#241A3D'
+    ink: '#221C33'
+    body: '#443E57'
+    muted: '#6B6580'
+    accent: '#B7791F'
+    accent_text: '#8A5A12'
+    second: '#6B4FB3'
+    second_text: '#5B3FA0'
+    line: '#CFCADB'
+    soft: '#D9D5E3'
+    on_dark: '#FFFFFF'
+    dark_accent: '#F0B95B'
+  - id: brick
+    label: 벽돌·파랑
+    paper: '#FAF8F5'
+    box: '#FFFFFF'
+    dark: '#33181A'
+    ink: '#2B1D1C'
+    body: '#51413F'
+    muted: '#76655F'
+    accent: '#C0392B'
+    accent_text: '#A93226'
+    second: '#2C6E9E'
+    second_text: '#255E88'
+    line: '#D8CDC7'
+    soft: '#DED6D1'
+    on_dark: '#FFFFFF'
+    dark_accent: '#FF9B85'
+
+# 수에 붙는 조건 말 — 자료의 수 가까이(앞 before 글자, 뒤 after 글자, 문장·쉼표를 넘지 않는다)에 find 가 있으면
+# 그 수를 쓰는 문장에도 find 나 accept 가 있어야 한다. 빠지면 확정 전에 알리고 확정을 막는다.
+conditions:
+  - {id: at_most, label: 최대, before: 8, after: 4, find: [최대, 최고, 최댓값, 'up to', maximum], accept: [까지, 이내, 이하]}
+  - {id: about, label: 약, before: 6, after: 6, find: [약, 대략, 가량, 정도, 안팎, 남짓, about, approximately, around], accept: [쯤, 여]}
+  - {id: goal, label: 목표, before: 14, after: 14, find: [목표, target, goal], accept: [계획, 예정, 하기로, 추진]}
+  - {id: or_more, label: 이상, before: 10, after: 5, find: [이상, 넘는, 넘게, 'at least', 'more than', over], accept: [초과, 넘]}
+  - {id: or_less, label: 이하, before: 10, after: 5, find: [이하, 이내, 'less than', 'at most', within], accept: [미만, 까지, 안에]}
+  - {id: planned, label: 예정, before: 6, after: 16, find: [예정, 할 계획, 'will be', planned, expected], accept: [계획, 목표, 하기로, 추진, 앞두]}
+  - {id: trial, label: 시연, before: 14, after: 14, find: [시연, 시범, 'in trials', demonstration, demonstrated], accept: [시험, 실증]}
+  - {id: claimed, label: 발표, before: 20, after: 20, find: [발표에 따르면, 자체 발표, 밝힌 값, 주장, claims, claimed, 'according to'], accept: [발표, 밝혔, 밝힌, 보고, 따르면]}

@@ -38,7 +38,8 @@ class _Model(BaseModel):
 
 
 class Period(_Model):
-    """주는 월요일~일요일, 달은 1일~말일. 양 끝 날짜를 포함한다."""
+    """주는 월요일~일요일. 달은 그 달에 드는 주(목요일로 정한다)를 모두 합친 것 — 2027년 1월은
+    1월 4일~31일이다. 주간과 월간 사이에 빠지거나 겹치는 날이 없다. 양 끝 날짜를 포함한다."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -48,16 +49,19 @@ class Period(_Model):
 
     @model_validator(mode="after")
     def _whole(self) -> Period:
-        if self.kind == "weekly":
-            whole = self.start.weekday() == 0 and self.end - self.start == timedelta(days=6)
-        else:
+        days = (self.end - self.start).days + 1
+        whole = self.start.weekday() == 0 and days == 7
+        if self.kind == "monthly":
+            first, last = self.start + timedelta(days=3), self.end - timedelta(days=3)
             whole = (
-                self.start.day == 1
-                and (self.end + timedelta(days=1)).day == 1
-                and (self.start.year, self.start.month) == (self.end.year, self.end.month)
+                self.start.weekday() == 0
+                and days in (28, 35)
+                and first.day <= 7
+                and (first.year, first.month) == (last.year, last.month)
+                and (last + timedelta(days=7)).month != last.month
             )
         if not whole:
-            raise ValueError("주간은 월요일~일요일, 월간은 1일~말일이어야 합니다.")
+            raise ValueError("주간은 월요일~일요일, 월간은 그 달에 드는 주를 모두 합친 기간입니다.")
         return self
 
 
@@ -102,10 +106,11 @@ class SourceFind(_Model):
 
 
 class Fact(_Model):
-    """그 글에 있는 수와 단위 — 앞뒤 글은 담지 않는다."""
+    """그 글에 있는 수와 단위, 그 수에 붙은 조건. 앞뒤 글은 담지 않는다."""
 
     text: str = Field(max_length=60)  # 글에 적힌 꼴 "600 km"
     measure: Measure
+    conditions: list[Key] = Field(default_factory=list, max_length=20)  # 설정 conditions[].id
 
 
 class OtherPlace(_Model):
@@ -116,10 +121,18 @@ class OtherPlace(_Model):
 
 
 class NewsItem(_Model):
-    """저장하는 소식 한 건 — 제목·매체·날짜·링크·우리말 요약과 `facts` 뿐이다."""
+    """저장하는 소식 한 건 — 제목·매체·날짜·링크·우리말 요약과 `facts` 뿐이다.
+
+    담당자가 직접 넣은 것(`entered`)도 같은 모양이다. 본문 없이 넣으면 `facts` 가 비어 그 소식의
+    문장에는 수를 쓸 수 없다."""
 
     id: ItemId  # 이 호 안에서 바뀌지 않는 번호. 문장이 이것을 가리킨다
-    source: Key
+    origin: Literal["found", "entered"] = "found"
+    outside: bool = (
+        False  # 기간 안에 나왔다고 확인되지 않은 것 — 직접 넣은 것만. 마지막 쪽에 밝힌다
+    )
+    why: str = Field(default="", max_length=100)  # 기간 밖인데 넣은 까닭(담당자가 적는다, 선택)
+    source: Key | Literal[""] = ""  # 직접 넣은 것은 빈칸
     lane: Key
     field: str = Field(default="", max_length=40)
     title: str = Field(min_length=1, max_length=1000)
@@ -127,7 +140,7 @@ class NewsItem(_Model):
     published: SourceDate
     url: str = Field(default="", max_length=2000)
     summary: str = Field(default="", max_length=1000)  # 비어 있으면 요약하지 못한 것
-    facts: list[Fact] = Field(default_factory=list, max_length=200)
+    facts: list[Fact] = Field(default_factory=list, max_length=1000)
     also: list[OtherPlace] = Field(default_factory=list, max_length=20)
 
 
@@ -154,6 +167,15 @@ class CoverTopic(_Model):
     subtitle: str = Field(default="", max_length=120)
     reason: str = Field(default="", max_length=400)
     items: list[ItemId] = Field(default_factory=list, max_length=20)  # 바탕 소식
+    palette: str = Field(default="", max_length=40)  # 어울리는 색 묶음 — 고르면 표지로 옮긴다
+
+
+class Strip(_Model):
+    """2쪽 머리 띠를 표지 그림의 어디에서 자를지 — CSS `background-position` 과 같은 비율
+    (0 은 왼쪽·위, 1 은 오른쪽·아래 끝). 비우면 그 종류의 기본 자리."""
+
+    x: float = Field(default=0.5, ge=0, le=1, allow_inf_nan=False)
+    y: float = Field(default=0.5, ge=0, le=1, allow_inf_nan=False)
 
 
 class CoverImage(_Model):
@@ -174,10 +196,46 @@ class Cover(_Model):
     images: list[CoverImage] = Field(default_factory=list, max_length=60)
     image: str = Field(default="", pattern=r"^(?:|default|[0-9a-f]{64})$")
     drawn: int = 0  # 그려 받은 장수 — 판이 바뀌어도 이어 센다
+    palette: str = Field(default="", max_length=40)  # 색 묶음(설정 palettes[].id). 비면 기본
+    strip: Strip | None = None
+
+
+# ── 월간의 재료 ──────────────────────────────────────────
+class MadeFrom(_Model):
+    """재료가 된 확정 주간호 — 그때의 판."""
+
+    issue: IssueId
+    number: int | None = None
+    edition: int = Field(ge=1)
+
+
+class WeekChoice(_Model):
+    """확정된 주간호가 없는 주를 어떻게 할지 — 담당자가 고른다."""
+
+    start: date  # 그 주의 월요일
+    choice: Literal["", "find", "skip"] = ""
+
+
+class Suggestion(_Model):
+    """AI 가 낸 후보 하나 — 이달의 핵심 또는 심층 주제."""
+
+    id: Annotated[str, Field(pattern=r"^[hd][1-9]\d{0,3}$")]
+    title: str = Field(max_length=100)
+    reason: str = Field(default="", max_length=400)
+    items: list[ItemId] = Field(default_factory=list, max_length=40)
+
+
+class MonthPlan(_Model):
+    """글을 쓰기 전에 고르는 것. `picks` 는 고른 핵심(차례대로), `topic` 은 고른 심층 주제."""
+
+    highlights: list[Suggestion] = Field(default_factory=list, max_length=20)
+    topics: list[Suggestion] = Field(default_factory=list, max_length=20)
+    picks: list[str] = Field(default_factory=list, max_length=20)
+    topic: str = Field(default="", max_length=10)
 
 
 # ── 뒤에서 도는 일 ───────────────────────────────────────
-JobKind = Literal["find", "write", "topics", "paint"]
+JobKind = Literal["find", "plan", "write", "topics", "paint"]
 JobStatus = Literal["running", "stopping", "done", "failed", "stopped", "interrupted"]
 ACTIVE_JOB: tuple[JobStatus, ...] = ("running", "stopping")
 
@@ -217,6 +275,10 @@ class Issue(_Model):
     lead: ItemId | Literal[""] = ""  # 핵심 기사로 고른 소식. 비우면 AI 가 고른다
     cover: Cover = Field(default_factory=Cover)
     content: Content | None = None
+    # 월간에만
+    made_from: list[MadeFrom] = Field(default_factory=list, max_length=6)
+    weeks: list[WeekChoice] = Field(default_factory=list, max_length=6)  # 빠진 주
+    plan: MonthPlan | None = None
 
     @property
     def kind(self) -> IssueKind:
@@ -227,8 +289,10 @@ class Overflow(_Model):
     """칸을 넘친 글 — 글자를 줄이지 않고 알린다.
 
     자리 이름(`rules/periodical_layout.slots`): `cover.title` · `cover.subtitle` ·
-    `highlights.<id>` · `lead.title` · `lead.body` · `lead.diagram` · `lead.figure` ·
-    `lead.meaning` · `news.<id>` · `sources`, 쪽 전체가 넘치면 `page.<쪽>`."""
+    `highlights.<id>` · `news.<id>` · `sources` · `notes`, 쪽 전체가 넘치면 `page.<쪽>`.
+    주간 `lead.title` · `lead.body` · `lead.diagram` · `lead.figure` · `lead.meaning`.
+    월간 `flow` · `flow.<월요일>` · `deep.title` · `deep.body` · `deep.stages.<id>` ·
+    `deep.diagram<1부터>` · `deep.dark` · `deep.notes.<id>` · `insights` · `proposals.<id>`."""
 
     slot: str
     by_px: float = Field(default=0, ge=0)  # 견본의 1240×1754 자로 잰 넘친 길이
@@ -237,6 +301,8 @@ class Overflow(_Model):
 class Problem(_Model):
     """확정할 수 없는 까닭 하나."""
 
-    code: str
+    code: str  # 수가 어긋나면 "number", 조건이 빠지면 "condition"
     text: str
     slot: str = ""
+    label: str = ""  # 자리의 이름 — 화면에 보이는 말
+    quote: str = ""  # 걸린 문장

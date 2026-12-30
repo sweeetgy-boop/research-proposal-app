@@ -5,8 +5,8 @@
   하나 는다.
 - 호수는 보관함이 매긴다 — 두 프로세스가 함께 확정해도 겹치지 않는다. 한 번 매긴 호수는 그 호의
   것이다.
-- 깨진 호는 `PeriodicalUnreadable`, 이 버전이 모르는 모양의 호는 읽을 수 있으면 읽기만 되고 저장하면
-  `PeriodicalReadOnly`. 어느 쪽도 덮어쓰지 않는다.
+- 깨진 호는 `PeriodicalUnreadable`. 더 새 모양의 호(`format` 이 `FORMAT` 보다 큰 것)는 아는 칸만
+  읽고, 저장하면 `PeriodicalReadOnly`. 어느 쪽도 덮어쓰지 않는다.
 - 예외의 글에 이름·경로를 넣지 않는다.
 """
 
@@ -41,10 +41,6 @@ class PeriodicalStorePort(Protocol):
         ...
 
     def get(self, issue_id: str) -> Issue: ...
-
-    def writable(self, issue_id: str) -> bool:
-        """이 버전이 고칠 수 있는 모양인가."""
-        ...
 
     def create(self, issue: Issue) -> tuple[Issue, bool]:
         """(저장된 호, 새로 만들었는가). 같은 번호가 있으면 있는 것을 그대로 돌려준다."""
