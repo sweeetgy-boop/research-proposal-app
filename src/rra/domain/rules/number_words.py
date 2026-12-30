@@ -32,7 +32,7 @@ _ONE = "다섯|여섯|일곱|여덟|아홉|한|두|세|석|네|넉"
 _TEN = "|".join(_TENS)
 _COUNTED = (
     r"(?:개소|개월|개년|개|곳|군데|건|회|번째|번|차례|명|사람|대|가지|종류|종|편성|칸|층|쪽|줄|시간|분기|분|초"
-    r"|주일|주간|주|달|해|년|일|배|팀|가구|살|미터|퍼센트|톤)"
+    r"|주일|주간|주|달|해|년|일|배|팀|가구|살|미터|퍼센트|톤|단계|등급|량|세트|마리|켤레|그루|쌍)"
 )
 # 단위로 시작하는 보통 낱말 — 단위 뒤에 이 글자가 이어지면 수가 아니다("건" 뒤의 "물"은 "건물").
 # 조사·활용으로도 읽히는 꼴("회의"·"배정도"·"번지만")은 넣지 않거나 그 꼴만 뺀다
@@ -60,7 +60,7 @@ _WORDS_AFTER = {
         "|변|답|수[로의]|도시|처(?!럼)|분류|열|용|손|류|각|원|검|추|패|퇴|항|웅"
     ),
     "가지": "런|치[기를는]|각색",
-    "종": "료|합|점|단|사|목|속|전[의에]|결|래|횡|교|량|양|자|잡|착",
+    "종": "료|합|점|단|사|목|속|이[컵접]|이상자|로구|전[의에]|결|래|횡|교|량|양|자|잡|착",
     "편성": "표|안(?![에으팎])|하(?!고)|된|되|한|했|할|함",
     "칸": "막이|칸",
     "층": "위|계|고[를는가]|층|수[를가는]|상|류",
@@ -99,6 +99,8 @@ _WORDS_AFTER = {
     "팀": "장|원|워크",
     "가구": "점|류|업",
     "살": "균|수[차기]|포|펴|핀|피|펼|폈|리[는고]|아|림|짝|얼|충",
+    "등급": "제|표",
+    "쌍": "방|둥|용|안경",
     "미터": "기[를가]|법",
     "톤": "백",
     "프로": "그|젝|세|토",
@@ -118,7 +120,13 @@ _NATIVE = re.compile(
     rf"(?P<gap>\s*)(?=(?P<unit>(?>{_COUNTED})){_END})"
 )
 # 열까지는 `edit_measures` 도 읽는다 — 거기서 읽지 못하는 것만 바꾼다
-_ONLY_HERE = ("해", "칸", "층", "편성", "군데", "종류", "줄", "초", "톤", "미터")
+_ONLY_HERE = tuple(
+    "해 칸 층 편성 군데 종류 줄 초 톤 미터 팀 종 쪽 가구 살 분기 번째 개년 단계 등급 량 세트 마리"
+    " 켤레 그루 쌍".split()
+)
+# "한 해에" 는 "해마다", "한 쪽" 은 어느 편, "한 단계 높다" 는 견준 말이기도 하다
+_NOT_ONE = ("해", "층", "일", "쪽", "분기", "단계", "등급")
+_APART = ("종", "쪽")  # 붙여 쓰면 다른 낱말이다 — "세종"·"한쪽"
 # 열까지는 고유어로 세지 않는 단위 — "두 일" 은 이틀이 아니라 일 둘이고, "세 분" 은 사람이다
 _RARELY_NATIVE = ("일", "분", "년")
 _TROPICS = re.compile(r"열대(?=[야성어]|\s*(?:지방|기후|우림|저기압|식물))")
@@ -130,8 +138,9 @@ _SINO_ONES = dict(zip("일이삼사오육칠팔구", range(1, 10), strict=True))
 _SINO_PLACES = {"십": 10, "백": 100, "천": 1000}
 _SINO = re.compile(
     r"(?<![가-힣\d])(?P<sino>[일이삼사오육칠팔구]?[십백천만][일이삼사오육칠팔구십백천만]{0,7})(?P<gap>\s*)"
-    r"(?=(?>퍼센트|프로|개소|개월|개년|개|곳|건|회|명|대|년|일|시간|분|초"
-    rf"|미터|킬로미터|킬로그램|킬로|센티미터|센티|밀리미터|밀리|리터|톤|원){_END}|%)"
+    r"(?=(?P<unit>(?>퍼센트|프로|개소|개월|개년|개|곳|건|회|명|대|년|일|시간|분기|분|초|번째|번|배|사람|가구|가지"
+    r"|종류|종|편성|칸|층|쪽|줄|주일|주간|주|팀|살|단계|등급|량|세트|마리|켤레|그루|쌍"
+    rf"|미터|킬로미터|킬로그램|킬로|센티미터|센티|밀리미터|밀리|리터|톤|원){_END})|%)"
 )
 # 붙여 쓴 한 글자가 단위와 함께 다른 낱말인 것 — "만회하였다"·"천명을 밝혔다"·"십분 살렸다"
 _JOINED = re.compile(
@@ -139,6 +148,7 @@ _JOINED = re.compile(
     r"|십분(?!간|에|이|\s*(?:동안|만에|이내|안에|마다|뒤|후|걸|간격))|[백천만]분(?=[율위]|\s(?!\s*(?:동안|만에|이내|안에|뒤|후|걸)))|천대(?=[하받시])"
     r"|만대에\s*걸|백일[장해홍몽]|천일염|만원(?=\s*(?:버스|열차|전동차|지하철|사례))"
 )
+_ONE_WORD = ("주", "종", "살", "량", "칸", "층", "쪽", "줄", "쌍")  # "만주"·"백주"·"천층"
 _ONLY_ONES = re.compile(
     r"(?<![가-힣\d])(?P<sino>[일이삼사오육칠팔구])(?P<gap>\s*)(?=퍼센트|프로(?![그젝세토]))"
 )
@@ -166,6 +176,9 @@ _SPAN = re.compile(
     r"(?<![\d.,])(\d[\d,]*)\s*(년|주|일|시간|분)\s*(\d{1,2}(?:\.\d+)?)\s*(개월|일|시간|분|초)"
     r"(?![가-힣]{0,1}[기당째]|의|\s*\d)"
 )
+_KINDS = re.compile(
+    r"(?<=\d)\s*종(?=이(?![컵접]|상자))"
+)  # `edit_measures` 는 "3종이" 를 종이로 본다
 _LITER = re.compile(r"(?<=\d)\s*(밀리|킬로)?리터(?!러시)")
 _HALF_YEAR = re.compile(r"(?<![가-힣])반년(?!도)")
 _DEGREES = re.compile(r"(?<=\d)도로(?=\s+[유맞낮높올내떨설조기데식])")  # 길이 아니라 온도
@@ -189,6 +202,11 @@ _NOON = re.compile(
 )
 
 
+def _several(n: int, unit: str) -> str:
+    """ "두 분기" 는 "2분기"(둘째 분기)가 아니라 "2개 분기" 다."""
+    return f"{n}개" if unit == "분기" else str(n)
+
+
 def _native(m: re.Match[str]) -> str:
     if m["unit"] in _RARELY_NATIVE and m["low"]:
         if m["unit"] != "분" or not _LASTING.match(m.string, m.end() + 1):
@@ -198,22 +216,27 @@ def _native(m: re.Match[str]) -> str:
         return m[0]
     if m["score"]:
         return "20"
+    if not m["gap"] and (m["low"] and m["unit"] in _APART or m[0] + m["unit"] == "열량"):
+        return m[0]
     if m["ten"]:
-        return str(_TENS[m["ten"]] + _ONES.get(m["one"] or "", 0))
+        return _several(_TENS[m["ten"]] + _ONES.get(m["one"] or "", 0), m["unit"])
     if m["low"] in ("석", "넉"):
         return str(_ONES[m["low"]])
     halved = _AND_HALF.match(m.string, m.end() + len(m["unit"])) is not None
     # "세 배로"·"두 대로" 는 `edit_measures` 가 읽지 않는다
     into = _INTO.match(m.string, m.end() + len(m["unit"])) is not None
     if not (halved or into or m["unit"] in _ONLY_HERE) or (
-        m["low"] == "한" and m["unit"] in ("해", "층", "일")
+        m["low"] == "한" and m["unit"] in _NOT_ONE
     ):
-        return m[0]  # "한 해에" 는 "해마다" 이기도 하다
-    return str(_ONES[m["low"]])
+        return m[0]
+    return _several(_ONES[m["low"]], m["unit"])
 
 
 def _sino(m: re.Match[str]) -> str:
-    if _JOINED.match(m.string, m.start()):
+    unit = m["unit"] or ""
+    if _JOINED.match(m.string, m.start()) or (
+        m["sino"] in ("백", "천", "만") and not m["gap"] and unit in _ONE_WORD
+    ):
         return m[0]
     total, block, one = 0, 0, 0
     for ch in m["sino"]:
@@ -225,7 +248,7 @@ def _sino(m: re.Match[str]) -> str:
         else:
             block += (one or 1) * _SINO_PLACES[ch]
             one = 0
-    return str(total + block + one)
+    return _several(total + block + one, unit)
 
 
 def _half(m: re.Match[str]) -> str:
@@ -281,6 +304,7 @@ _STEPS: tuple[tuple[re.Pattern[str], Callable[[re.Match[str]], str]], ...] = (
     (_YEARS, lambda m: f"{m[1]}년"),
     (_HALF, _half),
     (_SPAN, _span),
+    (_KINDS, lambda m: "종류"),
     (_LITER, _liter),
     (_HALF_YEAR, lambda m: "6개월"),
     (_DEGREES, lambda m: "도 로"),
@@ -309,7 +333,7 @@ def _apply(
 
 
 _HINT = re.compile(
-    r"[십백천만]|[한두세석네넉섯곱덟홉열스른흔쉰순든너댓]|속|당|반|시|자정|정오|해|퍼센트|프로|분|개월|리터|도로"
+    r"[십백천만]|[한두세석네넉섯곱덟홉열스른흔쉰순든너댓]|속|당|반|시|자정|정오|해|퍼센트|프로|분|개월|리터|도로|종이"
 )
 
 

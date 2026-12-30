@@ -86,12 +86,16 @@ def test_real_numbers_are_still_read(said, value, unit, tail):
 
 
 # ── 뒤에 무엇이 이어지든 수다 ────────────────────────────────
+_MORE = "팀 종 쪽 가구 살 분기 단계 등급 량 세트 마리 켤레 그루 쌍".split()
 _COUNTS = [
     *(
         "열한 " + u
         for u in "곳 명 시간 건 회 번 차례 대 개 달 해 칸 층 줄 개월 사람 가지 초".split()
     ),
     *("세 " + u for u in "곳 명 시간 건 회 번 차례 대 개 달 해 칸 층 줄 개월 사람 가지 초".split()),
+    *("세 " + u for u in _MORE),
+    *("열두 " + u for u in _MORE),
+    *("삼십 " + u for u in _MORE),
     *("삼십 " + u for u in "곳 명 시간 건 회 대 개 개월 분 초 일 톤 미터 퍼센트 원".split()),
 ]
 _JOSA = (
@@ -109,6 +113,7 @@ _COPULA = (
 _ALSO_A_WORD = {
     ("대", "이기도"): "대기도",
     ("초", "이기도"): "초기도",
+    ("분기", "이기도"): "분기기도",
 }
 
 
@@ -194,3 +199,43 @@ def test_a_wrong_number_in_words_is_marked_whatever_follows_it(count, tail):
     source = f"막힘이 나타난 것은 일곱 {count.split()[-1]}이다."
     found = report_checks.doubts(f"막힘이 나타난 것은 {_joined(count, tail)} 그렇다.", [source])
     assert "number" in {d.code for d in found}
+
+
+@pytest.mark.parametrize("unit", _MORE)
+def test_a_wrong_count_of_these_is_marked_and_the_right_one_is_not(unit):
+    def codes(text: str, source: str) -> set[str]:
+        return {d.code for d in report_checks.doubts(text, [source])}
+
+    text = f"막힘이 나타난 것은 세 {unit}이다."
+    assert "number" in codes(text, f"막힘이 나타난 것은 일곱 {unit}이다.")
+    digits = "3개 분기" if unit == "분기" else f"3{unit}"
+    assert "number" not in codes(text, f"막힘이 나타난 것은 {digits}에서다.")
+
+
+@pytest.mark.parametrize(
+    "words",
+    ["이 종", "그 쪽", "한 쪽", "한쪽", "양 쪽", "여러 종", "세종시", "세종대로", "이 팀",
+     "그 가구", "세 종이컵", "네 종단", "두 종점", "두 팀장", "세 가구점", "열 살균기", "네 살림",
+     "두 분기점", "열량", "만주", "백주", "이천 주민", "한 단계 높은", "한 등급 낮은", "두쌍둥이",
+     "열 등급제"],
+)  # fmt: skip
+def test_words_that_look_like_these_counts_stay(words):
+    assert not nw.measures(f"이번 {words} 나왔다.")
+
+
+def test_two_quarters_are_not_the_second_quarter():
+    text, second = "막힘은 두 분기 동안 나타났다.", "막힘은 2분기 동안 나타났다."
+    assert "number" in {d.code for d in report_checks.doubts(text, [second])}
+
+
+@pytest.mark.parametrize(
+    ("said", "raw"), [("한 종류", 1), ("두 번째", 2), ("세 개년", 3), ("십층", 10), ("열종", 10)]
+)
+def test_other_counts_that_are_read(said, raw):
+    assert [m.raw for m in nw.measures(f"이번 {said} 나왔다.")] == [raw]
+
+
+@pytest.mark.parametrize("unit", ["번째", "개년"])
+def test_these_units_are_the_same_in_words_and_digits(unit):
+    found = report_checks.doubts(f"막힘은 세 {unit}이다.", [f"막힘은 3{unit}에서다."])
+    assert "number" not in {d.code for d in found}
