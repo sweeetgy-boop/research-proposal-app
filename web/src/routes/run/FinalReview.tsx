@@ -5,13 +5,13 @@ import { useRunContext } from "./useRunContext";
 import { isActive, keys, useFinalReview, useStartFinalReview, useWorking } from "@/api/hooks";
 import { deleteWorking, saveVersion } from "@/api/endpoints";
 import { cancelFinalReview } from "@/api/endpoints-versions";
-import type { EditRequest } from "@/api/types";
 import { AiCancelledNote, AiWaiting } from "@/components/AiWaiting";
 import { useElapsed } from "@/lib/useAiCall";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { SkeletonBlock } from "@/components/ui/skeleton";
 import { ProblemBanner } from "@/components/ProblemBanner";
+import { workingToRequest } from "@/features/draft/editModel";
 import { ReviewPanel } from "@/features/draft/ReviewPanel";
 import { EmptyState } from "@/components/EmptyState";
 import { Link } from "react-router";
@@ -72,17 +72,7 @@ export default function FinalReview() {
     setWorkingBusy("save");
     setWorkingError(null);
     try {
-      const body: EditRequest = {
-        sentences: [],
-        sections: w.sections.map((x) => {
-          const sec = x as { section?: string; key?: string; texts?: string[]; text?: string };
-          return { section: sec.section ?? sec.key ?? "", text: sec.text ?? "", texts: sec.texts ?? [], order: null };
-        }),
-        note: w.note || "임시 편집 저장",
-        base_version: w.base_version ?? run.draft_version,
-        done_annotations: [],
-      };
-      await saveVersion(id, body, working.data?.mark);
+      await saveVersion(id, workingToRequest(w, run.draft_version), working.data?.mark);
       await refreshAfterWorking();
       setCancelled(false);
       start.mutate();

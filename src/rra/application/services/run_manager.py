@@ -153,10 +153,11 @@ from rra.domain.rules.versions import (
     changed_sections,
     count_changed_sentences,
     diff_versions,
+    edited_texts,
+    empties_everything,
     reorder,
     same_content,
     section_from_texts,
-    split_sentences,
     working_changes_nothing,
 )
 from rra.domain.rules.writer import (
@@ -231,6 +232,12 @@ class ConfirmRejected(ValueError):
 
 class EditRejected(ValueError):
     """편집·되돌리기 요청이 규칙(상태·문장 id·수정안 검증 통과 여부)에 맞지 않는다."""
+
+
+EMPTIES_EVERYTHING = (
+    "모든 칸의 글이 지워지는 저장이라 막았습니다. 저장된 글은 그대로입니다. "
+    "화면을 새로 고친 뒤 다시 저장해 주십시오."
+)
 
 
 class FinalizeRejected(ValueError):
@@ -1646,6 +1653,8 @@ class RunManager(EditAIMixin, StatusMarksMixin, LocalReviewMixin, FigureJobMixin
         rounds = self.store.list_reviews(user, run_id)
         latest = self.store.load_review(user, run_id, rounds[-1]) if rounds else None
         sections, used = apply_edit_request(current.sections, edits, latest)
+        if empties_everything(current.sections, sections):
+            raise EditRejected(EMPTIES_EVERYTHING)
         annotations = [
             a.model_copy(update={"status": "done"}) if a.id in set(edits.done_annotations) else a
             for a in current.annotations
@@ -3701,10 +3710,8 @@ def apply_edit_request(
                 sec = reorder(sec, edit.order)
             except ValueError as exc:
                 raise EditRejected(str(exc)) from exc
-        texts = list(edit.texts)
-        if edit.text is not None:
-            texts = split_sentences(edit.text)
-        if edit.texts or edit.text is not None:
+        texts = edited_texts(edit.texts, edit.text)
+        if texts is not None:
             sec = section_from_texts(sec, texts)
         by_key[edit.section] = sec
     return [by_key[s.key] for s in sections], used
