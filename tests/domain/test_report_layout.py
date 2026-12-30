@@ -186,6 +186,105 @@ def test_bibliographic_uses_typed_values_first(cfg):
     assert rows["sponsor"] == ""  # 모르는 칸은 빈칸
 
 
+def test_bibliographic_labels_carry_the_number(cfg):
+    labels = [label for _, label, _ in layout.bibliographic(FinalReport(), cfg.layout)]
+    assert labels[0] == "(1) 출판물 고유번호" and labels[-1] == "(18) 가격"
+    assert labels[3:6] == ["(4) 제목/부제(한글)", "(4) 제목/부제(영문)", "(5) 연구기간"]
+    assert labels[12:14] == ["(12) 초록(한글)", "(12) 초록(영문)"]
+
+
+def test_bibliographic_rows_lose_no_field(cfg):
+    every = [f.key for f in cfg.layout.bibliographic]
+    rows = layout.bibliographic_rows(cfg.layout)
+    assert [k for row in rows for k in row] == every
+    assert [len(r) for r in rows] == [3, 1, 1, 1, 2, 2, 2, 1, 1, 1, 1, 4]
+    extra = cfg.layout.bibliographic[0].model_copy(update={"key": "extra"})
+    more = cfg.layout.model_copy(update={"bibliographic": (*cfg.layout.bibliographic, extra)})
+    assert layout.bibliographic_rows(more)[-1] == ("extra",)
+
+
+def test_rows_with_an_unknown_or_repeated_field_are_refused(raw):
+    import copy
+
+    for row in (["nope"], ["price"], []):
+        bad = copy.deepcopy(raw)
+        bad["layout"]["bibliographic_rows"].append(row)
+        with pytest.raises(ValidationError):
+            FinalReportSettings.model_validate(bad)
+
+
+def test_submission_lines(cfg):
+    part = cfg.layout.component("submission")
+    report = FinalReport.model_validate(
+        {
+            "front": {
+                "submit_date": "2030. 1. 2.",
+                "organization": "예시기관",
+                "researchers": [
+                    {"role": "책임자", "affiliation": "가 처", "rank": "연구원", "name": "나다"},
+                    {"affiliation": "라 처", "name": "{label}"},
+                    {},
+                ],
+                "advisors": [{"organization": "예시대학교", "name": "마바"}],
+            }
+        }
+    )
+    lines = layout.field_lines(report, part)
+    assert [(x.text, x.align) for x in lines] == [
+        ("2030. 1. 2.", "center"),
+        ("연구수행기관 : 예시기관", None),
+        ("책임자 : 가 처 연구원 나다", None),
+        ("연구수행자 : 라 처 {label}", None),
+        ("자문 : 예시대학교 마바", None),
+    ]
+    assert not any(x.blank for x in lines)
+    empty = layout.field_lines(FinalReport(), part)
+    assert [x.blank for x in empty] == ["제출일자", "연구수행기관", "연구수행자", "자문"]
+    assert [x.text for x in empty] == ["", "연구수행기관 :", "연구수행자 :", "자문 :"]
+
+
+def test_item_titles_and_the_number_box(cfg):
+    parts = cfg.layout
+    assert layout.item_titles(parts.component("summary"))[:2] == ["1. 연구제목", "2. 연구기간"]
+    assert layout.item_titles(parts.component("colophon"))[0] == "발행인"
+    report = FinalReport.model_validate(
+        {"report_kind": "interim", "front": {"registration_no": "12-3"}}
+    )
+    box = layout.number_box(report, parts.cover)
+    assert [(x.text, x.boxed, x.blank) for x in box] == [
+        ("발간등록번호", False, ""),
+        ("등록번호 12-3", True, ""),
+        ("분류번호", True, "분류번호"),
+        ("Interim Report", False, ""),
+    ]
+
+
+def test_pointers_in_titles_front_and_references_are_seen(cfg):
+    report = FinalReport.model_validate(
+        {
+            "front": {
+                "title": "{{표:z1}}",
+                "researchers": [{"name": "{{표:z2}}"}],
+                "bibliographic": {"price": "{{그림:z3}}"},
+            },
+            "chapters": [
+                {"id": "c1", "title": "{{표:z4}}", "sections": [{"id": "s1", "title": "{{표:z5}}"}]}
+            ],
+            "appendices": [{"id": "a1", "title": "{{표:z6}}"}],
+            "references": [{"id": "r1", "text": "{{표:z7}}"}],
+        }
+    )
+    broken = layout.number(report, cfg.layout).broken
+    assert sorted(b.target for b in broken) == [f"z{i}" for i in range(1, 8)]
+    assert {b.paragraph for b in broken} == {"front", "c1", "s1", "a1", "r1"}
+
+
+def test_depths_follow_the_headings(cfg):
+    n = layout.number(_report(), cfg.layout)
+    assert {x.id: x.depth for x in n.toc if x.id in n.depths} == n.depths
+    assert n.depths["c1"] == n.depths["a1"] == 0
+
+
 def test_duplicate_ids_are_found():
     report = _report()
     assert layout.duplicate_ids(report) == []

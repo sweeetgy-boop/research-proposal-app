@@ -71,6 +71,7 @@ class CaptionSettings(_Config):
     inline: str = "{word} {number}"  # 본문 속
     caption: str = "< {word} {number} >  {title}"  # 표 위·그림 아래
     list_line: str = "{word} {number}  {title}"  # 표목차·그림목차
+    source_line: str = "자료 : {source}"  # 옮긴 표·그림 아래의 출처
     table_word: str = "표"
     figure_word: str = "그림"
     style: TextStyle = TextStyle(align="center")
@@ -85,6 +86,9 @@ class ComponentField(_Config):
     key: str
     label: str
     source: str = ""
+    line: str = "{label} : {value}"  # 한 줄로 적는 구성(제출문·발행인 등)의 꼴
+    align: Position | None = None  # 그 줄의 정렬. 비면 구성의 text_style
+    same_number: bool = False  # 서지자료에서 앞 칸과 같은 번호를 쓴다(한글·영문 짝)
 
 
 class Component(_Config):
@@ -98,7 +102,15 @@ class Component(_Config):
     item_style: TextStyle = TextStyle(size_pt=11, weight="bold")  # 항 제목
     text_style: TextStyle = TextStyle()
     fields: tuple[ComponentField, ...] = ()  # submission·summary·colophon·fields
-    notes: tuple[str, ...] = ()  # 늘 적는 글(발행인 등의 주의사항)
+    item_number: str = "{label}"  # 항 제목의 꼴 — {n} 은 차례
+    columns: tuple[str, ...] = ()  # 표로 적는 구성(연구참여 내역서)의 열 이름
+    notes: tuple[str, ...] = ()  # 늘 적는 글(제출문의 문장, 발행인 등의 주의사항)
+
+    @model_validator(mode="after")
+    def _columns(self) -> Component:
+        if self.body == "participation" and len(self.columns) != 3:
+            raise ValueError("연구참여 내역서의 열 이름은 셋이어야 합니다.")
+        return self
 
 
 class CoverGeometry(_Config):
@@ -130,6 +142,23 @@ class CoverGeometry(_Config):
     logo_bottom_mm: float = Field(ge=0)
 
 
+class SpineSettings(_Config):
+    """책등(겉표지의 옆면) — 발간번호와 과제명을 세로로. 겉표지 다음 쪽에 띠로 그린다."""
+
+    enabled: bool = True
+    font: str = ""  # 비면 표지 글꼴
+    width_mm: float = Field(gt=0)
+    number_top_mm: float = Field(ge=0)
+    number_height_mm: float = Field(gt=0)
+    title_top_mm: float = Field(ge=0)
+    title_height_mm: float = Field(gt=0)
+    logo_top_mm: float = Field(ge=0)
+    logo_width_mm: float = Field(gt=0)
+    logo_height_mm: float = Field(gt=0)
+    number_style: TextStyle = TextStyle(size_pt=10)
+    title_style: TextStyle = TextStyle(size_pt=14)
+
+
 class CoverSettings(_Config):
     font: str = ""  # 비면 본문 글꼴. 글꼴 파일은 넣지 않는다(이름만)
     title_font: str = ""  # 보고서 제목. 비면 표지 글꼴
@@ -149,10 +178,33 @@ class CoverSettings(_Config):
     title_style: TextStyle = TextStyle(size_pt=32, weight="bold", align="right")
     circles: int = Field(default=3, ge=0, le=10)
     circle_mm: float = Field(default=50, gt=0)
+    circle_color: Color = "#FFFFFF"  # 원의 바탕
+    label_padding_mm: float = Field(default=0, ge=0)  # 꼬리표 상자의 왼쪽에서 글까지
+    title_min_pt: float = Field(default=14, gt=0)  # 긴 제목은 여기까지만 줄인다
+    text_room: float = Field(default=1.1, ge=1, le=2)  # 글상자에 두는 높이 여유(배)
+    title_label: str = "제목"  # 빈칸·넘친 글을 알릴 때의 이름
+    year_label: str = "생산년도"
+    department_label: str = "부서명"
+    notes_label: str = "표지에 적은 글"
+    spine_label: str = "책등의 {label}"
     number_title: str = "발간등록번호"
     registration_label: str = "등록번호"
     classification_label: str = "분류번호"
     geometry: CoverGeometry
+    spine: SpineSettings
+
+
+class TableSettings(_Config):
+    max_columns: int = Field(default=60, ge=2, le=1000)  # 넘으면 표 대신 글로 적는다
+    min_column_mm: float = Field(default=2.4, gt=0)
+    head_color: Color = "#F2F2F2"  # 머리 칸의 바탕
+
+
+class SpacingSettings(_Config):
+    heading_before: float = Field(default=0.5, ge=0, le=5)  # 제목 앞뒤 — 글자 크기의 몇 배
+    heading_after: float = Field(default=0.25, ge=0, le=5)
+    toc_indent_mm: float = Field(default=4, ge=0, le=30)  # 목차에서 한 단계마다
+    reference_hang: float = Field(default=2, ge=0, le=10)  # 참고문헌 둘째 줄 — 글자 수
 
 
 class ReportLayout(_Config):
@@ -163,21 +215,31 @@ class ReportLayout(_Config):
     chapter: HeadingStyle
     sections: tuple[HeadingStyle, ...] = Field(min_length=1, max_length=5)  # level 1 부터
     captions: CaptionSettings = CaptionSettings()
+    tables: TableSettings = TableSettings()
+    figure_height_ratio: float = Field(default=0.8, gt=0, le=1)  # 그림 높이의 상한(쪽 본문의 몇 배)
+    spacing: SpacingSettings = SpacingSettings()
     appendix: HeadingStyle  # "부록 1 : "
     reference_number: str = "{n}."
     page_number: str = "- {page} -"
     cover: CoverSettings
     components: tuple[Component, ...] = Field(min_length=1)
     bibliographic: tuple[ComponentField, ...] = ()
+    bibliographic_label: str = "({n}) {label}"
+    # 서지자료 표의 줄마다 칸 key. 여기 없는 칸은 끝에 한 줄씩
+    bibliographic_rows: tuple[tuple[str, ...], ...] = ()
 
     @model_validator(mode="after")
     def _check(self) -> ReportLayout:
         for name, keys in (
             ("구성", [c.key for c in self.components]),
             ("서지자료 칸", [f.key for f in self.bibliographic]),
+            ("서지자료 줄", [k for row in self.bibliographic_rows for k in row]),
         ):
             if len(keys) != len(set(keys)):
                 raise ValueError(f"{name} key 가 겹칩니다.")
+        known = {f.key for f in self.bibliographic}
+        if any(not row or not known.issuperset(row) for row in self.bibliographic_rows):
+            raise ValueError("서지자료 줄에 없는 칸이 있습니다.")
         if sum(c.body == "chapters" for c in self.components) != 1:
             raise ValueError("본문(chapters) 구성은 꼭 하나여야 합니다.")
         return self
