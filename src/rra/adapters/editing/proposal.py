@@ -37,6 +37,7 @@ from rra.domain.models.run import is_valid_run_id
 from rra.domain.models.selection import Confirmation, StrategyCatalog
 from rra.domain.rules import edit_cells, edit_map, emphasis, photos, proposal_values
 from rra.domain.rules.versions import split_sentences
+from rra.domain.rules.working_copy import same_texts
 
 KIND = DocKind.PROPOSAL.value
 AI_ORIGINS = frozenset({"local", "argon", "regenerate", "final_review"})
@@ -248,6 +249,7 @@ class ProposalEditor:
         data = await self.runs.load_working(owner, ref)
         if not data:
             return None
+        now, base = base, await self._written_on(owner, ref, data, base)
         cells = base.cells()
         theirs: dict[str, list[EditBlock]] = {}
         for entry in data.get("sections") or []:
@@ -258,7 +260,24 @@ class ProposalEditor:
                 continue
             texts = entry.get("texts") or split_sentences(str(entry.get("text") or ""))
             theirs[cell.key] = edit_map.blocks_from_texts(cell, texts)
-        return Outside(cells=self.convert(base, theirs).cells, saved_at=data.get("saved_at") or "")
+        return Outside(
+            cells=self.convert(base, theirs).cells,
+            saved_at=data.get("saved_at") or "",
+            late_from=0 if base is now else base.doc.version,
+        )
+
+    async def _written_on(
+        self, owner: str, ref: str, data: Mapping[str, Any], now: EditBase
+    ) -> EditBase:
+        """그 임시 저장을 쓰기 시작한 버전. 적혀 있지 않거나 없거나 글이 지금과 같으면 지금 버전."""
+        number = data.get("base_version")
+        if not number or number == now.doc.version:
+            return now
+        try:
+            old = await self.read(owner, ref, number)
+        except EditMissing:
+            return now
+        return now if same_texts(old.raw.sections, now.raw.sections) else old
 
     async def mirror(self, owner: str, ref: str, base: EditBase, change: EditChange) -> None:
         if not change.cells:

@@ -229,6 +229,21 @@ describe("차례와 떠나기", () => {
     expect(sent.map((x) => x.how)).toEqual(["auto", "version"]);
     expect(sent[1]!.body.base_rev).toBe(6);
   });
+  it("[저장]의 답을 기다리는 동안 쓴 글은 남아 새 버전 위에 이어 저장된다", async () => {
+    const slow = held();
+    const { s, sent, write } = setup([slow.reply]);
+    write("a", "글");
+    const saving = s.save();
+    await pass(10);
+    write("a", "글 더");
+    slow.release(savedAs({ version: 4, rev: 6 }));
+    expect(await saving).toMatchObject({ ok: true });
+    expect(s.unsent).toBe(true);
+    await pass(IDLE_MS);
+    expect(sent.map((x) => x.how)).toEqual(["version", "auto"]);
+    expect(sent[1]!.body).toMatchObject({ base_version: 4, base_rev: 6 });
+    expect(JSON.stringify(sent[1]!.body.cells)).toContain("글 더");
+  });
   it("버리기·되돌리기도 같은 줄에 서고 받은 번호로 이어 간다", async () => {
     const slow = held();
     const { s, write, sent } = setup([slow.reply]);

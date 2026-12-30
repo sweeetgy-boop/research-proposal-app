@@ -581,7 +581,8 @@ export interface paths {
         /**
          * Save Route
          * @description ④ 저장 — 편집을 반영한 새 버전 vN(메모 선택). 같은 내용이면 현재 버전을 그대로 돌려준다.
-         *     base_version 이 현재와 다르면 409. 저장하면 임시 사본(working)을 지운다.
+         *     base_version 이 현재와 다르면 409. 저장하면 임시 사본(working)을 지운다 — `seen` 과
+         *     다른 사본은 다른 창의 글이라 둔다.
          */
         post: operations["save_route_v1_runs__run_id__versions_post"];
         delete?: never;
@@ -657,6 +658,7 @@ export interface paths {
         /**
          * Working Put Route
          * @description ④ 임시 저장(autosave) — 서버 작업 사본. 버전이 아니다. 편집 가능한 상태에서만.
+         *     저장된 사본이 `seen`(이 창이 아는 표식)과 다르면 덮지 않고 409 `code=working_conflict`.
          */
         put: operations["working_put_route_v1_runs__run_id__draft_working_put"];
         post?: never;
@@ -7355,7 +7357,9 @@ export interface operations {
     };
     save_route_v1_runs__run_id__versions_post: {
         parameters: {
-            query?: never;
+            query?: {
+                seen?: string | null;
+            };
             header?: never;
             path: {
                 run_id: string;
@@ -7567,7 +7571,9 @@ export interface operations {
     };
     working_put_route_v1_runs__run_id__draft_working_put: {
         parameters: {
-            query?: never;
+            query?: {
+                seen?: string | null;
+            };
             header?: never;
             path: {
                 run_id: string;
@@ -7604,7 +7610,9 @@ export interface operations {
     };
     working_delete_route_v1_runs__run_id__draft_working_delete: {
         parameters: {
-            query?: never;
+            query?: {
+                seen?: string | null;
+            };
             header?: never;
             path: {
                 run_id: string;

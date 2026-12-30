@@ -297,6 +297,51 @@ async def test_old_screen_and_new_screen_share_one_working_copy(c):
     assert [x["text"] for e in gone["leftover"] for x in e["cells"]] == ["새 화면에서 쓴 글이다."]
 
 
+@pytest.mark.parametrize("figure_button", [False, True])
+async def test_old_screen_text_from_an_older_version_is_left_over_not_laid_on_top(c, figure_button):
+    """④ 창이 옛 버전을 고쳐 둔 임시 저장(통문 전체) — 그 사이 저장된 다른 글을 덮지 않는다
+    (ADR 0143). 그 뒤 그림 단추로 글이 같은 새 버전이 생겨도 같다."""
+    h = await staff(c)
+    rid = await drafted(c, h)
+    doc = await opened(c, h, rid)
+    whole = {
+        s["key"]: [x["text"] for x in s["sentences"]] for s in (await draft(c, h, rid))["sections"]
+    }
+    r = await post(c, h, rid, body(doc, {"objective": [para("먼저 저장한 목적이다.")]}))
+    assert r.status_code == 200, r.text
+    mine = await opened(c, h, rid)
+    await put(c, h, rid, body(mine, {"title": [para("여기서 쓰던 제목")]}))
+    late = {**whole, "method": ["옛 버전에서 고친 방법이다."]}
+    r = await c.put(
+        f"/v1/runs/{rid}/draft/working",
+        headers=h,
+        json={
+            "base_version": doc["version"],
+            "sections": [{"section": k, "texts": v} for k, v in late.items()],
+        },
+    )
+    assert r.status_code == 200, r.text
+    if figure_button:
+        latest = await draft(c, h, rid)
+        r = await c.post(
+            f"/v1/runs/{rid}/figures/{latest['figures'][0]['id']}",
+            headers=h,
+            json={"action": "regenerate", "base_version": latest["version"]},
+        )
+        assert r.status_code == 200, r.text
+        assert (await draft(c, h, rid))["version"] == latest["version"] + 1
+    now = await opened(c, h, rid)
+    assert texts(cell(now, "objective")) == ["먼저 저장한 목적이다."]
+    assert now["working"]["cells"] == ["title"]
+    (entry,) = now["leftover"]
+    assert entry["base_version"] == doc["version"] and entry["saved_at"]
+    assert [x["text"] for x in entry["cells"]] == ["옛 버전에서 고친 방법이다."]
+    again = await opened(c, h, rid)  # 한 번만 옮긴다 — 열 때마다 번호가 바뀌지 않는다
+    assert (again["rev"], again["leftover"]) == (now["rev"], now["leftover"])
+    kept = (await c.get(f"/v1/runs/{rid}/draft/working", headers=h)).json()["working"]
+    assert [x["section"] for x in kept["sections"]] == ["title"]
+
+
 async def test_conflicts_carry_what_the_screen_needs(c):
     h = await staff(c)
     rid = await drafted(c, h)

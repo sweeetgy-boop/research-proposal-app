@@ -1,15 +1,20 @@
-/** 로그인하기 전에 다른 탭의 저장하지 못한 글을 묻는다 (ADR 0142) */
+/** 로그인하기 전에 다른 탭에 남은 글을 알린다 (ADR 0142) */
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { mockFetch } from "@/test/utils";
-import { othersSettled } from "@/auth/beforeLogout";
+import { askOthers } from "@/auth/beforeLogout";
 import { LoginForm } from "./LoginForm";
 
-vi.mock("@/auth/beforeLogout", async (real) => ({ ...(await real<object>()), othersSettled: vi.fn() }));
+vi.mock("@/auth/beforeLogout", async (real) => ({ ...(await real<object>()), askOthers: vi.fn() }));
 afterEach(() => vi.unstubAllGlobals());
 
-it.each([[false], [true]])("다른 탭이 모두 저장했는가: %s", async (saved) => {
-  vi.mocked(othersSettled).mockResolvedValue(saved);
+it.each([
+  [{ ok: false, idea: false }, "다른 탭에 저장하지 못한 글이 있습니다."],
+  [{ ok: true, idea: true }, "다른 탭에 새 제안서에 쓰던 글이 있습니다."],
+  [{ ok: false, idea: true }, "다른 탭에 저장하지 못한 글과 새 제안서에 쓰던 글이 있습니다."],
+  [{ ok: true, idea: false }, null],
+])("다른 탭의 답 %o → %s", async (others, warning) => {
+  vi.mocked(askOthers).mockResolvedValue(others);
   const { calls } = mockFetch({ "/v1/session": { csrf: "c", expires_in: 1, kind: "staff", label: "직원", account: "aa" } });
   const done = vi.fn();
   sessionStorage.clear();
@@ -17,8 +22,8 @@ it.each([[false], [true]])("다른 탭이 모두 저장했는가: %s", async (sa
   await userEvent.type(screen.getByLabelText("사번"), "X-1");
   const go = screen.getByRole("button", { name: "로그인" });
   await userEvent.click(go);
-  if (!saved) {
-    expect(await screen.findByText(/다른 탭에 저장하지 못한 글이 있습니다/)).toBeInTheDocument();
+  if (warning) {
+    expect(await screen.findByText(new RegExp(warning))).toBeInTheDocument();
     expect(calls).toHaveLength(0);
     await userEvent.click(go);
   }
