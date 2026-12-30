@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Collection, Mapping, Sequence
-from datetime import date
+from datetime import date, timedelta
 
 from rra.domain.models.periodical import (
     Issue,
@@ -25,6 +25,7 @@ from rra.domain.models.periodical_settings import PeriodicalSettings
 from rra.domain.rules import periodical_choice as choice
 from rra.domain.rules import periodical_items as found_items
 from rra.domain.rules import periodical_period as periods
+from rra.domain.rules.periodical_period import MonthWeek, Span
 
 UNPROVEN = "쓴 글이 자료로 확인되지 않아 빠졌습니다"
 UNDECIDED = "확정한 주간호가 없는 주가 있습니다. 주마다 새로 찾을지 빼고 진행할지 골라 주십시오."
@@ -40,12 +41,12 @@ CHANGED = (
 )
 
 
-def week_ids(period: Period) -> dict[str, Period]:
-    """이 달에 드는 주간호의 번호 → 그 주."""
-    return {periods.issue_id(w): w for w in periods.weeks_of(period)}
+def week_ids(period: Period) -> dict[str, MonthWeek]:
+    """이 달에 하루라도 드는 주간호의 번호 → 그 달의 도막. 두 달에 걸친 주는 양쪽 달의 재료다."""
+    return {periods.issue_id(w.whole): w for w in periods.weeks_of(period)}
 
 
-def missing(period: Period, fixed: Collection[str]) -> list[Period]:
+def missing(period: Period, fixed: Collection[str]) -> list[MonthWeek]:
     """확정한 주간호가 없는 주."""
     return [w for i, w in week_ids(period).items() if i not in fixed]
 
@@ -63,11 +64,10 @@ def refilled(issue: Issue) -> str:
 
 
 def _names(issue: Issue, starts: Collection[date]) -> str:
-    weeks = enumerate(periods.weeks_of(issue.period), 1)
-    return "·".join(f"{n}주" for n, w in weeks if w.start in starts)
+    return "·".join(w.name for w in periods.weeks_of(issue.period) if w.start in starts)
 
 
-def waiting(issue: Issue) -> list[Period]:
+def waiting(issue: Issue) -> list[MonthWeek]:
     """이 호에 아직 담지 않은 주 — 확정한 주간호로 모으지도, 새로 찾지도, 빼기로 하지도 않았다.
     아직 모으지 않은 호는 무엇이 빠졌는지 모른다."""
     if issue.kind != "monthly" or not issue.found_at:
@@ -110,7 +110,7 @@ def changed_text(issue: Issue, found: Mapping[str, str]) -> list[str]:
     weeks = week_ids(issue.period)
     return [
         CHANGED.format(
-            week=periods.label(weeks[m.issue]) if m.issue in weeks else m.issue,
+            week=periods.label(weeks[m.issue].whole) if m.issue in weeks else m.issue,
             edition=m.edition,
             what=found[m.issue],
         )
@@ -122,14 +122,14 @@ def changed_text(issue: Issue, found: Mapping[str, str]) -> list[str]:
 def collect(
     weeklies: Sequence[Issue], period: Period, alike: found_items.Sameness
 ) -> tuple[list[NewsItem], list[LaneResult], list[MadeFrom]]:
-    """확정한 주간호가 고른 소식 — 두 호에 실린 같은 소식은 하나로. 기간 밖인지는 달로 다시 센다:
-    그 주에는 밖이었어도 이 달 안일 수 있다."""
+    """확정한 주간호가 고른 소식 — 두 호에 실린 같은 소식은 하나로. 두 달에 걸친 주간호에서는
+    발행일이 이 달인 것만 담는다. 달도 모르는 것은 담되 기간 밖으로 적는다."""
     items: list[NewsItem] = []
     lanes: dict[str, LaneResult] = {}
     for week in sorted(weeklies, key=lambda w: w.period.start):
         weights = _weights(week)
         for item in week.items:
-            if item.id not in week.picks:
+            if item.id not in week.picks or not _of_month(item, period):
                 continue
             item = found_items.nameless(item)  # 전에 확정한 호의 제목
             update = {
@@ -143,9 +143,18 @@ def collect(
             else:
                 items[at] = _merged(items[at], item)
         for lane in week.lanes:
+            if not (period.start <= week.period.start and week.period.end <= period.end):
+                own = [i for i in week.items if i.lane == lane.lane and i.origin != "entered"]
+                own = [i for i in own if _of_month(i, period)]
+                lane = lane.model_copy(update={"found": len(own)})
             lanes[lane.lane] = add_lane(lanes.get(lane.lane), lane)
     made = [MadeFrom(issue=w.id, number=w.number, edition=w.edition) for w in weeklies]
     return items, list(lanes.values()), made
+
+
+def _of_month(item: NewsItem, period: Period) -> bool:
+    known = item.published.value is not None and item.published.precision in ("day", "month")
+    return not known or periods.may_be_within(item.published, period)
 
 
 def _weights(week: Issue) -> dict[str, int]:
@@ -193,9 +202,9 @@ def picks(
     뒤로 `found` 건까지)에서는 빠진 주마다의 기본 선택. 담당자가 뺀 것은 다시 넣지 않는다."""
     fresh = done.items[collected:found]
     auto = [i.id for i in done.items[:collected]]
+    spans = {w.start: w for w in periods.weeks_of(done.period)}
     for w in weeks:
-        if w.choice == "find":
-            week = periods.period_of("weekly", w.start)
+        if w.choice == "find" and (week := spans.get(w.start)):
             own = [i for i in fresh if periods.within(i.published, week)]
             auto += choice.default_picks(own, cfg)
     have, seen = {i.id for i in done.items}, {i.id for i in before.items}
@@ -271,7 +280,7 @@ def with_weeks(
                 lines=[
                     x.model_copy(update=_dated(x, week, items, known))
                     for x in (row.lines if row else ())
-                    if not _elsewhere(x, week, items)
+                    if not _elsewhere(x, week, items, known)
                 ],
             )
         )
@@ -286,14 +295,54 @@ def event_days(content: object) -> set[tuple[date, str]]:
     return {(x.day, i) for x in lines for i in x.text.sources}
 
 
+def told_days(
+    content: MonthlyContent, items: Mapping[str, NewsItem], known: Collection[tuple[date, str]]
+) -> tuple[set[tuple[date, str]], list[tuple[str, str]]]:
+    """담당자가 적은 "일어난 날" 가운데 그 소식의 수(`facts`)로 확인되는 것과, 처음 적었는데
+    확인되지 않는 줄 [(자리, 글)]. 이미 확인해 둔 날(`known`)은 출처만 바꾼 것일 수 있어 거절하지
+    않는다."""
+    sure, unsure = set(), []
+    before = {day for day, _ in known}
+    for row in content.flow.weeks:
+        for line in row.lines:
+            if not (line.happened and line.day) or _event_day(line, known):
+                continue
+            told = {i for i in line.text.sources if i in items and _tells(items[i], line.day)}
+            sure |= {(line.day, i) for i in told}
+            if not told and line.day not in before:
+                unsure.append((f"flow.{row.start.isoformat()}", line.text.text))
+    return sure, unsure
+
+
+def _tells(item: NewsItem, day: date) -> bool:
+    """이 소식의 글에 이 날이 있었는가. 달이 없는 "4일" 은 발행일의 달로, 발행일보다 뒤의 날이면
+    바로 앞 달로도 읽는다("지난 30일"). "4일 동안" 은 날이 아니다."""
+    if any(names_day(f.text, day) for f in item.facts):
+        return True
+    out = item.published
+    if out.value is None or out.precision != "day":
+        return False
+    first = out.value.replace(day=1)
+    before = (first - timedelta(days=1)).replace(day=1)
+    if day.replace(day=1) != first and (day.replace(day=1) != before or day.day <= out.value.day):
+        return False
+    span = rf"(?<!\d){day.day}일\s?(?:간|동안|이내|이상|안에|만에|뒤|후)"
+    if re.search(span, f"{item.title}\n{item.summary}"):
+        return False
+    return any(f.text == f"{day.day}일" and not f.conditions for f in item.facts)
+
+
+def _event_day(line: DayLine, known: Collection[tuple[date, str]]) -> bool:
+    return line.happened and any((line.day, i) in known for i in line.text.sources)
+
+
 def _dated(
     line: DayLine,
-    week: Period,
+    week: Span,
     items: Mapping[str, NewsItem],
     known: Collection[tuple[date, str]],
 ) -> dict[str, object]:
-    own = line.happened and any((line.day, i) in known for i in line.text.sources)
-    if own and week.start <= line.day <= week.end:
+    if _event_day(line, known) and week.start <= line.day <= week.end:
         return {}
     return {"day": _day(line, week, items), "happened": False}
 
@@ -320,16 +369,27 @@ def _days(line: DayLine, items: Mapping[str, NewsItem]) -> list[date]:
     return [d.value for d in dates if d.value and d.precision == "day"]
 
 
-def _day(line: DayLine, week: Period, items: Mapping[str, NewsItem]) -> date | None:
+def _day(line: DayLine, week: Span, items: Mapping[str, NewsItem]) -> date | None:
     return next((d for d in _days(line, items) if week.start <= d <= week.end), None)
 
 
-def _elsewhere(line: DayLine, week: Period, items: Mapping[str, NewsItem]) -> bool:
+def _elsewhere(
+    line: DayLine,
+    week: Span,
+    items: Mapping[str, NewsItem],
+    known: Collection[tuple[date, str]] = (),
+) -> bool:
+    """이 주의 줄이 아닌가 — 일어난 날을 확인했으면 그 날로도 본다."""
+    if _event_day(line, known) and week.start <= line.day <= week.end:
+        return False
     return bool(_days(line, items)) and _day(line, week, items) is None
 
 
 def misplaced(
-    content: MonthlyContent, issue: Issue, items: Mapping[str, NewsItem]
+    content: MonthlyContent,
+    issue: Issue,
+    items: Mapping[str, NewsItem],
+    known: Collection[tuple[date, str]] = (),
 ) -> list[tuple[str, str]]:
     """흐름표에서 날짜와 주가 맞지 않는 줄과 이 달에 없는 주의 줄 — [(자리, 글)]."""
     weeks = {w.start: w for w in periods.weeks_of(issue.period)}
@@ -337,5 +397,6 @@ def misplaced(
         (f"flow.{row.start.isoformat()}", line.text.text)
         for row in content.flow.weeks
         for line in row.lines
-        if line.text.text and (row.start not in weeks or _elsewhere(line, weeks[row.start], items))
+        if line.text.text
+        and (row.start not in weeks or _elsewhere(line, weeks[row.start], items, known))
     ]

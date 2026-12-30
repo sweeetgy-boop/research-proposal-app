@@ -59,7 +59,7 @@ async def test_the_app_starts_with_the_comparing_ai_switched_on(tmp_path, cut_of
     desk = services["periodicals"]
     assert isinstance(desk._writer, WriteMonthly) and desk.settings.monthly.enabled
     month, _ = desk.open("staff:0000test0000", "monthly", date(2026, 11, 5))
-    assert month.kind == "monthly" and len(desk.week_choices(month)) == 4
+    assert month.kind == "monthly" and len(desk.week_choices(month)) == 6
     assert services["editor"].rewriter is not None
     async with client_for(app) as c:
         features = (await c.get("/healthz")).json()["features"]

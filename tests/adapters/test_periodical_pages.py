@@ -198,7 +198,7 @@ def test_the_month_has_eight_pages_and_the_named_slots(monthly):
     slots = set(re.findall(r'data-slot="([^"]+)"', monthly))
     assert slots == {
         "cover.title", "cover.subtitle", *(f"highlights.m{n}" for n in range(5)), "flow",
-        *(f"flow.{d}" for d in ("2030-12-30", "2031-01-06", "2031-01-13", "2031-01-20",
+        *(f"flow.{d}" for d in ("2031-01-01", "2031-01-06", "2031-01-13", "2031-01-20",
                                 "2031-01-27")),
         "deep.title", "deep.body", *(f"deep.stages.s{n}" for n in (1, 2, 3, 4)), "deep.diagram1",
         "deep.diagram2", "deep.dark", "deep.notes.a1", "deep.notes.a2", "news.r1", "news.r2",
@@ -206,11 +206,11 @@ def test_the_month_has_eight_pages_and_the_named_slots(monthly):
     }  # fmt: skip
 
 
-def test_the_flow_names_weeks_by_their_thursday_and_other_months_days(monthly):
+def test_the_flow_counts_the_weeks_of_its_month(monthly):
     weeks = re.findall(r'<div class="se">(\d)주</div>', monthly)
     assert weeks == ["1", "2", "3", "4", "5"]
-    assert "<b>12월 30일</b>" in monthly and "<b>1일</b>" in monthly  # 앞 달의 날은 달까지
-    assert "12. 30.~1. 5." in monthly
+    assert "<b>1일</b>" in monthly and "<b>27일</b>" in monthly
+    assert "1. 1.~1. 5." in monthly and "1. 27.~1. 31." in monthly  # 그 달의 날만
 
 
 def test_the_comparison_goes_into_the_dark_box_with_its_condition(monthly):

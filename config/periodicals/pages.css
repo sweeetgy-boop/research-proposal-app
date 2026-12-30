@@ -117,11 +117,14 @@ h2{letter-spacing:-3px;font-size:64px}
 
 h2+.weeks>.week:first-child{margin-top:40px}
 .name{font-size:33px;font-weight:800}
-/* 3쪽 흐름 — 다섯 주까지 한 쪽 */
+/* 3쪽 흐름 — 여섯 주까지 한 쪽 */
 .weeks{display:contents}
 .week{display:grid;grid-template-columns:200px 34px 1fr;gap:22px}
 .monthly .fill .week{flex:0 1 268px}
 .monthly .fill .week:nth-child(5){flex-basis:150px}
+.monthly .fill .week:first-child:nth-last-child(6),.monthly .fill .week:first-child:nth-last-child(6)~.week{flex-basis:204px}
+.monthly .fill .week:first-child:nth-last-child(6) .days,.monthly .fill .week:first-child:nth-last-child(6)~.week .days{padding-bottom:14px}
+.monthly .fill .week:first-child:nth-last-child(6) .day,.monthly .fill .week:first-child:nth-last-child(6)~.week .day{margin-bottom:4px}
 .week>*{min-width:0}
 .when{text-align:right;padding-top:2px}
 .when .se{font-size:40px;letter-spacing:-2px}
@@ -129,7 +132,7 @@ h2+.weeks>.week:first-child{margin-top:40px}
 .dot{position:relative}
 .dot:before{content:"";position:absolute;left:15px;top:18px;bottom:-18px;width:3px;background:var(--line)}
 .dot i{position:absolute;left:5px;top:16px;width:23px;height:23px;border-radius:50%;background:var(--second);border:5px solid var(--paper);box-shadow:0 0 0 2px var(--second)}
-.week:nth-child(5) .dot:before{bottom:26px} /* 바닥글에 닿지 않게 */
+.week:nth-child(5):last-child .dot:before,.week:nth-child(6) .dot:before{bottom:26px} /* 바닥글에 닿지 않게 */
 .days{padding-bottom:26px}
 .day{display:grid;grid-template-columns:88px 1fr;font-size:27px;line-height:1.6;margin-bottom:10px}
 .other .day{grid-template-columns:146px 1fr}

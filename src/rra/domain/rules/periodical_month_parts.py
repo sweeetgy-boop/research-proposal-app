@@ -92,11 +92,13 @@ def deep_items(topic: Suggestion, items: Sequence[NewsItem], most: int) -> list[
     return [*own, *near][: max(most, len(own))]
 
 
-def by_week(period: Period, items: Sequence[NewsItem]) -> dict[str, tuple[Period, list[NewsItem]]]:
+def by_week(
+    period: Period, items: Sequence[NewsItem]
+) -> dict[str, tuple[periods.MonthWeek, list[NewsItem]]]:
     """주의 표식("w1") → (그 주, 그 주에 나온 소식). 날을 모르는 소식은 어느 주에도 넣지 않는다."""
     return {
-        f"w{n}": (week, [i for i in items if periods.within(i.published, week)])
-        for n, week in enumerate(periods.weeks_of(period), 1)
+        f"w{week.number}": (week, [i for i in items if periods.within(i.published, week)])
+        for week in periods.weeks_of(period)
     }
 
 

@@ -57,7 +57,7 @@ function NewIssue({ about }: { about: About }) {
           <Select id={`${uid}-period`} value={period?.id ?? ""} disabled={!rows.length} onChange={(e) => setPicked(e.target.value)}>
             {rows.map((p) => (
               <option key={p.id} value={p.id}>
-                {p.label} ({p.range_label}){p.exists ? " — 이미 있음" : ""}
+                {p.label} ({p.range_label}){p.exists ? " — 이미 있음" : p.over ? "" : " — 오늘 기준"}
               </option>
             ))}
           </Select>
@@ -67,7 +67,10 @@ function NewIssue({ about }: { about: About }) {
           {period?.exists ? "있는 호 열기" : "이 기간으로 시작"}
         </Button>
       </div>
-      <p className="text-sm text-muted-foreground">끝난 기간만 고를 수 있습니다. 시작해도 자료 찾기와 글쓰기는 다음 화면에서 단추를 눌러야 합니다.</p>
+      <p className="text-sm text-muted-foreground">끝난 기간만 고를 수 있습니다. 이달은 마지막 날에만 고를 수 있습니다. 시작해도 자료 찾기와 글쓰기는 다음 화면에서 단추를 눌러야 합니다.</p>
+      {period && !period.over && !period.exists && (
+        <p className="text-sm font-medium">아직 끝나지 않은 달입니다. 표지와 마지막 쪽에 “○월 ○일 오전 기준”처럼 만든 때를 적습니다. 달이 끝난 뒤 자료를 다시 찾아 보충할 수 있습니다.</p>
+      )}
       <ProblemBanner error={periods.error ?? open.error} />
     </Card>
   );

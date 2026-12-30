@@ -112,6 +112,7 @@ MAIN_PARTS = {"weekly": "핵심 기사나 한눈에", "monthly": "심층 주제�
 LINES_STAY = "‘이번 주 한눈에’에서 고친 줄은 남습니다."
 NOTHING_FOUND = "이 기간에 확인된 자료가 없습니다."
 MONTHLY_OFF = "월간 보고서는 아직 쓸 수 없습니다."
+AS_OF_STAYS = "아직 끝나지 않은 달이라 기준 시각을 지울 수 없습니다."
 WRONG_KIND = "이 종류의 보고서에는 없는 단계입니다."
 PAINT_FAILED = "표지 그림을 그리지 못했습니다. 기본 표지로 발행할 수 있습니다."
 NOT_SUMMARIZED = "일부 자료를 요약하지 못했습니다."
@@ -263,10 +264,14 @@ class PeriodicalDesk:
         return out
 
     def periods(self, kind: IssueKind, n: int = 12) -> list[tuple[Period, bool]]:
-        """고를 수 있는 끝난 기간과, 이미 만든 호가 있는지. 첫째가 기본."""
+        """고를 수 있는 기간과, 이미 만든 호가 있는지. 첫째가 기본이고, 오늘이 말일이면 이달이
+        둘째다."""
         self._need_kind(kind)
         have = set(self.store.ids())
-        return [(p, periods.issue_id(p) in have) for p in periods.recent(kind, self.today(), n)]
+        rows = periods.recent(kind, self.today(), n)
+        if now := periods.closing(kind, self.today()):
+            rows.insert(1, now)
+        return [(p, periods.issue_id(p) in have) for p in rows]
 
     def fixed_weeks(self, period: Period) -> dict[str, Issue]:
         """그 달의 확정한 주간호 — 가장 새 확정본."""
@@ -292,19 +297,22 @@ class PeriodicalDesk:
 
     # ── 만들기와 사람의 저장 ───────────────────────────────
     def open(self, owner: str, kind: IssueKind, day: date) -> tuple[Issue, bool]:
-        """그 날이 든 기간의 호. 이미 있으면 있는 것을 준다."""
+        """그 날이 든 기간의 호. 이미 있으면 있는 것을 준다. 끝나지 않은 달은 말일에만, 기준 시각을
+        적고 만든다."""
         self._need_kind(kind)
         try:
             period = periods.period_of(kind, day)
         except periods.PeriodRejected as e:
             raise PeriodicalRejected(str(e), "period") from None
-        if not periods.ended(period, self.today()):
+        early = period == periods.closing(kind, self.today())
+        if not early and not periods.ended(period, self.today()):
             raise PeriodicalRejected(periods.NOT_OVER, "period")
         now = self.clock()
         return self.store.create(
             Issue(
                 id=periods.issue_id(period),
                 period=period,
+                as_of=now if early else "",
                 created_by=owner,
                 updated_by=owner,
                 created_at=now,
@@ -360,6 +368,13 @@ class PeriodicalDesk:
         looked = {w.start for w in issue.weeks if w.looked}
         chosen = {w.start: w.model_copy(update={"looked": w.start in looked}) for w in weeks}
         return self._save(issue, owner, weeks=list(chosen.values()))
+
+    def set_as_of(self, owner: str, issue_id: str, *, base_version: int, on: bool) -> Issue:
+        """표지에 찍는 기준 시각을 지금으로 새로 하거나 지운다. 달이 끝나야 지울 수 있다."""
+        issue = self._monthly(self._for_person(issue_id, base_version))
+        if not on and not periods.ended(issue.period, self.today()):
+            raise PeriodicalRejected(AS_OF_STAYS, "period")
+        return self._save(issue, owner, as_of=self.clock() if on else "")
 
     def _weeks_now(self, issue: Issue) -> dict[str, Issue | None]:
         """재료로 쓴 주간호의 지금 — 읽을 수 없으면 None."""
@@ -477,15 +492,23 @@ class PeriodicalDesk:
             raise PeriodicalRejected(WRONG_KIND, "kind")
         done = texts.edited(issue.content, content, self._ground(issue), self.settings)
         if isinstance(done, MonthlyContent):
-            found = month.misplaced(done, issue, {i.id: i for i in issue.items})
+            items = {i.id: i for i in issue.items}
+            known = month.event_days(issue.content)
+            sure, unsure = month.told_days(done, items, known)
+            known |= sure
+            found = [texts.problem("event_day", *row) for row in unsure]
+            if not found:
+                off = month.misplaced(done, issue, items, known)
+                found = [texts.problem("week", *row) for row in off]
             if found:
-                raise texts.TextRejected([texts.problem("week", *row) for row in found])
-        return self._save(issue, owner, content=self._placed(done, issue))
+                raise texts.TextRejected(found)
+            return self._save(issue, owner, content=month.with_weeks(done, issue, items, known))
+        return self._save(issue, owner, content=done)
 
     def _placed(self, content: Content, issue: Issue, checked: Content | None = None) -> Content:
         """`checked` 는 날짜를 자료에서 확인한 글 — 막 쓴 글이면 그것, 고친 글이면 저장된 글."""
         if isinstance(content, MonthlyContent):
-            known = month.event_days(checked or issue.content)
+            known = month.event_days(issue.content) | month.event_days(checked)
             return month.with_weeks(content, issue, {i.id: i for i in issue.items}, known)
         return content
 
@@ -872,7 +895,10 @@ class PeriodicalDesk:
         lanes: list[LaneResult] = []
         choices: list[WeekChoice] = []
         update: dict[str, Any] = {}
-        wanted = [issue.period]
+        wanted: list[tuple[Period, periods.Span]] = [(issue.period, issue.period)]
+        if issue.as_of:  # 달이 끝난 뒤에 다시 찾으면 기준 시각이 필요 없다
+            over = periods.ended(issue.period, self.today())
+            update["as_of"] = "" if over else self.clock()
         if issue.kind == "monthly":
             weeks = self.fixed_weeks(issue.period)
             items, lanes, made = month.collect(
@@ -883,14 +909,14 @@ class PeriodicalDesk:
             if not step.leave and any(not w.choice for w in choices):
                 raise PeriodicalRejected(month.UNDECIDED, "weeks")
             looked = [w.model_copy(update={"looked": w.choice == "find"}) for w in choices]
-            update = {"made_from": made, "weeks": looked}
+            update |= {"made_from": made, "weeks": looked}
             if not step.more:
-                wanted = [
-                    periods.period_of("weekly", w.start) for w in choices if w.choice == "find"
-                ]
+                find = {w.start for w in choices if w.choice == "find"}
+                spans = periods.weeks_of(issue.period)
+                wanted = [(w.whole, w) for w in spans if w.start in find]
         collected = len(items)
-        for period in wanted:
-            new, found = await self._search(issue, period, items, run)
+        for period, span in wanted:
+            new, found = await self._search(issue, period, span, items, run)
             items += new
             lanes = month.add_lanes(lanes, found)
         keep = set(issue.picks) if issue.kind == "weekly" else texts.cited_items(issue.content)
@@ -910,8 +936,14 @@ class PeriodicalDesk:
         return f"자료 {len(saved.items)}건을 모았습니다." if saved.items else NOTHING_FOUND
 
     async def _search(
-        self, issue: Issue, period: Period, have: Sequence[NewsItem], run: _Run
+        self,
+        issue: Issue,
+        period: Period,
+        span: periods.Span,
+        have: Sequence[NewsItem],
+        run: _Run,
     ) -> tuple[list[NewsItem], list[LaneResult]]:
+        """`period` 를 묻고 `span` 안의 것만 담는다 — 달의 첫 주와 마지막 주는 한 주보다 짧다."""
         cfg = self.settings
         asks = [
             (lane.id, source)
@@ -933,7 +965,7 @@ class PeriodicalDesk:
         finds: dict[str, list[SourceFind]] = {}
         for (lane, _), found in zip(asks, answers, strict=True):
             finds.setdefault(lane, []).append(found)
-        chosen, lanes = found_items.choose(finds, period, cfg)
+        chosen, lanes = found_items.choose(finds, span, cfg)
         alike = found_items.sameness(cfg)
         old = [*have, *(i for i in issue.items if i.summary)]
         chosen = [c for c in chosen if not any(alike.same(h, c.item) for h in have)]
@@ -1061,7 +1093,7 @@ class PeriodicalDesk:
             return issue
         news = {x.id for x in self.settings.lanes if x.reprinted}
         big = self.settings.monthly.big_words
-        items = sizes.with_leads(issue.items, issue.picks, issue.weeks, news, big)
+        items = sizes.with_leads(issue.period, issue.items, issue.picks, issue.weeks, news, big)
         return issue.model_copy(update={"items": items})
 
     async def _write(self, owner: str, issue: Issue, step: Step, run: _Run) -> str:
@@ -1127,7 +1159,8 @@ class PeriodicalDesk:
             if cut := len(done.lead.body) - len(content.lead.body):
                 logger.info("periodical.lead_cut issue=%s n=%d", issue.id, cut)
         if isinstance(content, MonthlyContent):
-            off = month.misplaced(content, issue, {i.id: i for i in issue.items})
+            known = month.event_days(content)
+            off = month.misplaced(content, issue, {i.id: i for i in issue.items}, known)
             if off:
                 run.notices.append(f"흐름표에서 날짜와 주가 맞지 않는 글 {len(off)}곳을 뺐습니다.")
         if isinstance(content, WeeklyContent) and isinstance(issue.content, WeeklyContent):

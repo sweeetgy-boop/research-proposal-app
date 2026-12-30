@@ -66,9 +66,7 @@ def test_every_piece_that_came_down_goes_back_to_its_place():
         now = less
         for x in gone:
             now = lowered.put_back(now, x)
-        assert {s.text for s in sentences(now)} == {
-            s.text for s in sentences(whole)
-        }
+        assert {s.text for s in sentences(now)} == {s.text for s in sentences(whole)}
         same = lambda c: [[s.text for s in p.basis] for p in c.proposals]  # noqa: E731
         assert same(now) == same(whole) and now.flow == whole.flow and now.deep == whole.deep
         assert lowered.pieces(whole, whole) == []

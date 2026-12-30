@@ -315,7 +315,7 @@ async def test_a_big_number_left_without_its_sentence_becomes_a_word():
     class Alone(FakePeriodicalWriter):
         async def write(self, request, *, spending):
             got = await super().write(request, spending=spending)
-            item = next(i for i in request.items if i.facts)
+            item = next(i for i in request.items if i.facts and i.field == "safety")
             figure = BigFigure(item=item.id, measure=item.facts[0].measure, word="점검")
             told = Sentence(text=item.summary, sources=[item.id])
             title = Sentence(text="가상 노선의 소식", sources=[item.id])

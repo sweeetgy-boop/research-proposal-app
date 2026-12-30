@@ -42,6 +42,7 @@ def points(
 
 
 def with_leads(
+    period: Period,
     items: Sequence[NewsItem],
     picks: Collection[str],
     weeks: Sequence[WeekChoice],
@@ -51,9 +52,10 @@ def with_leads(
     """새로 찾은 주마다 가장 큰 소식에 핵심 기사의 무게를 준다. 이미 정한 주는 그대로 — 담당자가
     그 소식을 빼도 다른 것을 대신 올리지 않는다."""
     chosen = set()
+    spans = {w.start: w for w in periods.weeks_of(period)}
     for w in weeks:
-        week = periods.period_of("weekly", w.start)
-        own = [i for i in items if periods.within(i.published, week)]
+        week = spans.get(w.start)
+        own = [i for i in items if week and periods.within(i.published, week)]
         if w.choice != "find" or any(i.weight == 2 for i in own):
             continue
         rows = [i for i in own if i.id in picks and i.summary]
@@ -65,9 +67,11 @@ def with_leads(
 
 def leads_by_week(period: Period, items: Sequence[NewsItem]) -> list[tuple[int, NewsItem]]:
     """(몇째 주, 그 주의 핵심 소식)."""
-    weeks = enumerate(periods.weeks_of(period), 1)
     return [
-        (n, i) for n, w in weeks for i in items if i.weight == 2 and periods.within(i.published, w)
+        (w.number, i)
+        for w in periods.weeks_of(period)
+        for i in items
+        if i.weight == 2 and periods.within(i.published, w)
     ]
 
 

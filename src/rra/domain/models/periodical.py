@@ -12,7 +12,8 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from calendar import monthrange
+from datetime import date
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -38,8 +39,7 @@ class _Model(BaseModel):
 
 
 class Period(_Model):
-    """주는 월요일~일요일. 달은 그 달에 드는 주(목요일로 정한다)를 모두 합친 것 — 2027년 1월은
-    1월 4일~31일이다. 주간과 월간 사이에 빠지거나 겹치는 날이 없다. 양 끝 날짜를 포함한다."""
+    """주는 월요일~일요일, 달은 1일~말일. 양 끝 날짜를 포함한다."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -52,16 +52,12 @@ class Period(_Model):
         days = (self.end - self.start).days + 1
         whole = self.start.weekday() == 0 and days == 7
         if self.kind == "monthly":
-            first, last = self.start + timedelta(days=3), self.end - timedelta(days=3)
             whole = (
-                self.start.weekday() == 0
-                and days in (28, 35)
-                and first.day <= 7
-                and (first.year, first.month) == (last.year, last.month)
-                and (last + timedelta(days=7)).month != last.month
+                self.start.day == 1
+                and self.end.day == monthrange(self.start.year, self.start.month)[1] == days
             )
         if not whole:
-            raise ValueError("주간은 월요일~일요일, 월간은 그 달에 드는 주를 모두 합친 기간입니다.")
+            raise ValueError("주간은 월요일~일요일, 월간은 1일~말일입니다.")
         return self
 
 
@@ -222,7 +218,7 @@ class MadeFrom(_Model):
 class WeekChoice(_Model):
     """확정된 주간호가 없는 주를 어떻게 할지 — 담당자가 고른다."""
 
-    start: date  # 그 주의 월요일
+    start: date  # 그 달에서 그 주의 첫날 — 월요일이거나 1일
     choice: Literal["", "find", "skip"] = ""
     looked: bool = False  # 그 주의 자료를 새로 찾아 담았다
 
@@ -337,6 +333,8 @@ class Issue(_Model):
     updated_at: str = ""
     fixed_at: str = ""
     found_at: str = ""  # 자료를 찾은 때. 비어 있으면 아직 찾지 않았다
+    # 끝나지 않은 달에 만들었으면 어느 때까지의 자료인가 (UTC). 표지와 마지막 쪽에 찍는다
+    as_of: str = Field(default="", max_length=40)
     lanes: list[LaneResult] = Field(default_factory=list, max_length=20)
     items: list[NewsItem] = Field(default_factory=list, max_length=2000)
     next_item: int = Field(default=1, ge=1)
@@ -372,7 +370,7 @@ class Overflow(_Model):
     자리 이름(`rules/periodical_layout.slots`): `cover.title` · `cover.subtitle` ·
     `highlights.<id>` · `news.<id>` · `sources` · `notes`, 쪽 전체가 넘치면 `page.<쪽>`.
     주간 `lead.title` · `lead.body` · `lead.diagram` · `lead.figure` · `lead.meaning`.
-    월간 `flow` · `flow.<월요일>` · `deep.title` · `deep.body` · `deep.stages.<id>` ·
+    월간 `flow` · `flow.<그 주의 첫날>` · `deep.title` · `deep.body` · `deep.stages.<id>` ·
     `deep.diagram<1부터>` · `deep.dark` · `deep.notes.<id>` · `insights` · `proposals.<id>`."""
 
     slot: str

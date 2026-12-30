@@ -222,7 +222,9 @@ def fix_problems(
     ]
     if isinstance(issue.content, MonthlyContent):
         names = layout.slots(issue.content)
-        for slot, text in month.misplaced(issue.content, issue, base.items):
+        for slot, text in month.misplaced(
+            issue.content, issue, base.items, month.event_days(issue.content)
+        ):
             told = texts.problem("week", slot, text)
             out.append(told.model_copy(update={"label": names.get(slot, "한 달의 흐름")}))
     out += name_problems(issue) + compare.problems(issue, base, cfg)

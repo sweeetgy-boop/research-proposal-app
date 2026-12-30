@@ -453,7 +453,7 @@ async def test_does_not_wait_when_there_is_nothing_to_do():
 
 
 # ── 월간 ───────────────────────────────────────────────
-async def monthly(weeks=(5, 12, 19)):
+async def monthly(weeks=(1, 5, 12, 19)):
     d = desk(settings=cfg(weekly=False, monthly=True), sources=quiet_sources())
     for day in weeks:
         i = await ready(d, day=WEDNESDAY.date().replace(month=1, day=day))
@@ -476,16 +476,16 @@ async def test_a_monthly_uses_only_fixed_weeklies_and_leaves_the_open_week_to_a_
     assert results(await drafts.run()) == [(M, "made")]
     assert source.weeks == [] and drafts.slept == []  # 아무 주도 새로 찾지 않는다
     d, issue = drafts.desk, drafts.desk.get(M)
-    assert len(issue.made_from) == 3 and issue.content and issue.plan.topic
+    assert len(issue.made_from) == 4 and issue.content and issue.plan.topic
     assert not any(i.published.value.day >= 26 for i in issue.items)
     assert [(w.start.day, w.choice, w.looked) for w in issue.weeks] == [(25, "", False)]
     # 초안에 보이고, 정하기 전에는 확정되지 않는다
     sheet = layout.sheet(issue, d.settings)
     assert sheet.empty_line(date(2027, 1, 25)) == "아직 확정되지 않은 주"
-    assert "아직 확정되지 않은 주: 4주." in sheet.notes
+    assert "아직 확정되지 않은 주: 5주." in sheet.notes
     assert flow.steps(issue)[1].state == "now"
     [told] = [p for p in flow.fix_problems(issue, d.settings) if p.code == "weeks"]
-    assert "4주" in told.text
+    assert "5주" in told.text
     # 버튼은 고르기 전에 찾지 않는다. 새로 찾기로 한 뒤에는 그 주만 찾는다
     with pytest.raises(PeriodicalRejected):
         await d.do(OWNER, M, Step("find"))
@@ -496,7 +496,7 @@ async def test_a_monthly_uses_only_fixed_weeklies_and_leaves_the_open_week_to_a_
     assert (await d.do(OWNER, M, Step("find"))).status == "done"
     issue = d.get(M)
     assert set(source.weeks) == {25} and not month.waiting(issue) and issue.content == before
-    said = "4주는 확정한 주간호가 없어 자료를 새로 찾았습니다."
+    said = "5주는 확정한 주간호가 없어 자료를 새로 찾았습니다."
     assert said in flow.advice(issue, d.settings)
 
 
@@ -534,7 +534,7 @@ async def test_a_month_without_any_fixed_weekly_is_opened_but_not_written():
 
 
 async def test_a_month_of_fixed_weeklies_only_asks_nothing_and_says_nothing():
-    drafts = await monthly(weeks=(5, 12, 19, 26))
+    drafts = await monthly(weeks=(1, 5, 12, 19, 26))
     drafts.desk.sources = {"fake_down": FakeDownSource()}
     assert results(await drafts.run()) == [(M, "made")] and drafts.slept == []
     issue = drafts.desk.get(M)

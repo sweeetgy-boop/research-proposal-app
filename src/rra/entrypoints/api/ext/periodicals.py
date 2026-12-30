@@ -160,6 +160,10 @@ class PeriodicalComparedIn(_Versioned):
     checked: bool
 
 
+class PeriodicalAsOfIn(_Versioned):
+    on: bool  # 지금으로 새로 하기 / 지우기
+
+
 class PeriodicalNameIn(_Versioned):
     key: str = Field(pattern=r"^[0-9a-f]{16}$")
     checked: bool  # 사람 이름이 아니다
@@ -196,7 +200,7 @@ def _head(prefix: str, issue: Issue) -> dict[str, Any]:
         "kind": issue.kind,
         "kind_label": periods.KIND_LABELS[issue.kind],
         "period_label": periods.label(issue.period),
-        "range_label": periods.range_label(issue.period),
+        "range_label": layout.range_of(issue),
         "number": issue.number,
         "edition": issue.edition,
         "published": issue.published,
@@ -238,6 +242,8 @@ def _maker(prefix: str, issue: Issue, desk: Any, can_make: bool) -> dict[str, An
         "editable": can_make and issue.status == "draft",
         "version": issue.version,
         "scheduled": flow.scheduled(issue),
+        "as_of": periods.as_of_label(issue.as_of) if issue.as_of else "",
+        "over": periods.ended(issue.period, desk.today()),
         "steps": [{"key": s.key, "label": s.label, "state": s.state} for s in flow.steps(issue)],
         "lanes": [r.model_dump(mode="json") for r in issue.lanes],
         "items": [
@@ -254,7 +260,7 @@ def _maker(prefix: str, issue: Issue, desk: Any, can_make: bool) -> dict[str, An
             {
                 "start": week.start.isoformat(),
                 "end": week.end.isoformat(),
-                "label": periods.label(week),
+                "label": f"{week.name} ({periods.range_label(week)})",
                 "issue": name if name in weeks else "",
                 "number": weeks[name].number if name in weeks else None,
                 "edition": weeks[name].edition if name in weeks else None,
@@ -436,6 +442,7 @@ def register(app, ctx) -> None:
                     "end": p.end.isoformat(),
                     "label": periods.label(p),
                     "range_label": periods.range_label(p),
+                    "over": periods.ended(p, desk.today()),
                     "exists": exists,
                 }
                 for p, exists in rows
@@ -640,6 +647,15 @@ def register(app, ctx) -> None:
         owner = maker(request)
         with told():
             issue = desk.keep_weeks(owner, issue_id, **body.model_dump())
+        return view(issue)
+
+    @app.put(f"{base}/{{issue_id}}/as-of")
+    async def periodical_as_of(
+        request: Request, issue_id: IssueIdIn, body: PeriodicalAsOfIn
+    ) -> dict[str, Any]:
+        owner = maker(request)
+        with told():
+            issue = desk.set_as_of(owner, issue_id, **body.model_dump())
         return view(issue)
 
     @app.put(f"{base}/{{issue_id}}/lowered")

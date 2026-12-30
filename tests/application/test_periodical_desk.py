@@ -100,7 +100,7 @@ async def test_a_month_gathers_its_fixed_weeks():
     done = await d.fix(OWNER, month.id, base_version=month.version)
     assert (done.id, done.number) == ("monthly-202701", 1)
     assert [m.issue for m in done.made_from] == [week.id]
-    assert len(done.content.flow.weeks) == 4 and done.content.flow.weeks[0].issue == "제1호"
+    assert [w.issue for w in done.content.flow.weeks] == ["", "제1호", "", "", ""]
 
 
 def test_a_month_waits_until_missing_weeks_are_decided():

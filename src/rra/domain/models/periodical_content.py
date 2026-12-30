@@ -98,14 +98,14 @@ class DayLine(_Model):
 
 
 class WeekRow(_Model):
-    start: date  # 그 주의 월요일
-    end: date
+    start: date  # 그 달에서 그 주의 첫날 — 월요일이거나 1일
+    end: date  # 일요일이거나 말일
     issue: str = Field(default="", max_length=40)  # 재료가 된 확정 주간호. 빠진 주는 빈칸
     lines: list[DayLine] = Field(default_factory=list, max_length=10)
 
 
 class MonthFlow(_Model):
-    """3쪽 한 달의 흐름 — 4주인 달과 5주인 달이 있다."""
+    """3쪽 한 달의 흐름 — 월~일로 자르면 4~6주다."""
 
     lead: list[Sentence] = Field(default_factory=list, max_length=5)
     weeks: list[WeekRow] = Field(default_factory=list, max_length=6)
@@ -171,7 +171,7 @@ class MonthlyContent(_Model):
     deep: DeepArticle = Field(default_factory=DeepArticle)
     news: list[NewsRow] = Field(default_factory=list, max_length=200)
     insights: list[Sentence] = Field(default_factory=list, max_length=20)  # 시사점 — AI 제안
-    insights_checked: bool = False  # 확인하는 주소로 바뀌고, 사람이 고쳐 쓰면 확인한 것이다
+    insights_checked: bool = False  # 확인하는 주소로만 켜지고, 글이 바뀌면 풀린다
     proposals: list[ProjectProposal] = Field(default_factory=list, max_length=10)
 
 

@@ -8,7 +8,7 @@ from rra.adapters.fake.periodicals import FakePeriodicalWriter
 from rra.application.ports.periodical_print import Printed
 from rra.application.services import periodical_fit as service
 from rra.application.services.periodical_desk import PeriodicalRejected, Step, _doubts
-from rra.domain.models.periodical import Overflow
+from rra.domain.models.periodical import Fact, Overflow
 from rra.domain.models.periodical_content import (
     DeepArticle,
     Lowered,
@@ -16,10 +16,12 @@ from rra.domain.models.periodical_content import (
     NewsRow,
     Sentence,
 )
+from rra.domain.models.periodical_diagram import Measure
 from rra.domain.rules import periodical_flow as flow
 from rra.domain.rules import periodical_layout as layout
 from rra.domain.rules import periodical_month as month
 from rra.domain.rules import periodical_month_parts as parts
+from rra.domain.rules import periodical_text as texts
 from tests import periodical_full_month as full
 from tests import periodicals as T
 from tests.periodical_sample import month as month_content
@@ -66,10 +68,10 @@ async def test_the_picks_of_a_fixed_week_all_come_and_an_open_draft_is_only_told
     # 종이: 재료가 된 주간호와 모으지 않은 주를 밝히고 "소식 없음" 이라 하지 않는다
     sheet = layout.sheet(i, d.settings)
     said = " ".join(sheet.notes)
-    assert "제1호" in said and "자료를 모으지 않은 주: 2주·3주·4주" in said
+    assert "제1호" in said and "자료를 모으지 않은 주: 1주·3주·4주·5주" in said
     words = d.settings.wording
     starts = [w.start for w in i.weeks]
-    assert [sheet.empty_line(s) for s in starts] == [words.skipped_week] * 3
+    assert [sheet.empty_line(s) for s in starts] == [words.skipped_week] * 4
     assert sheet.empty_line(week.period.start) == words.unlisted_week
 
 
@@ -177,7 +179,7 @@ async def test_a_month_too_long_for_its_pages_says_what_came_down():
     done, told = await service.fitted(whole, printer(1))
     (left,) = done.content.flow.weeks[lines[0]].lines
     assert left.strong and done.picks == whole.picks
-    assert any("한 달의 흐름 2027년 1월" in t and "2건" in t for t in told)
+    assert any("한 달의 흐름 1주" in t and "2건" in t for t in told)
     # 덜어도 넘치면 온전한 글을 그대로 둔다 — 확정 전 점검이 칸을 알린다
     done, told = await service.fitted(whole, printer(0))
     assert done.content == whole.content and told == []
@@ -332,7 +334,7 @@ async def test_what_came_down_is_kept_and_put_back_by_hand():
 
 
 # ── 시사점도 담당자가 확인한다 ────────────────────────────
-async def test_the_findings_need_a_check_or_a_hand():
+async def test_the_findings_need_a_check_even_after_a_hand():
     d = T.desk()
     i = await T.ready(d, "monthly")
     i = d.confirm(T.OWNER, i.id, "insights", base_version=i.version, checked=False)
@@ -345,7 +347,17 @@ async def test_the_findings_need_a_check_or_a_hand():
     mine = i.content.model_copy(deep=True)
     mine.insights[0].text = "가상 노선의 차례를 살펴볼 만하다."
     i = d.edit(T.OWNER, i.id, base_version=i.version, content=mine)
-    assert i.content.insights_checked and flow.text_problems(i) == []
+    assert not i.content.insights_checked  # 저장은 확인이 아니다
+    assert [(p.code, p.slot) for p in flow.text_problems(i)] == waiting
+    said = " ".join(layout.sheet(i, d.settings).notes)
+    assert "‘시사점’은 AI 제안입니다. 담당자 확인 전입니다." in said and "확인한 것" not in said
+    i = d.confirm(T.OWNER, i.id, "insights", base_version=i.version, checked=True)
+    assert flow.text_problems(i) == []
+    assert "담당자가 확인한 것" in " ".join(layout.sheet(i, d.settings).notes)
+    mine = i.content.model_copy(deep=True)
+    mine.insights[0].text = "가상 노선의 차례를 다시 볼 만하다."
+    i = d.edit(T.OWNER, i.id, base_version=i.version, content=mine)
+    assert not i.content.insights_checked  # 고치면 풀린다
 
 
 async def test_a_month_never_compared_says_so():
@@ -459,3 +471,78 @@ async def test_missing_proposals_alone_can_be_written_on():
     await d.do(T.OWNER, i.id, Step("write", fill=True, replace=True))
     after = d.get(i.id).content
     assert after.proposals and after.insights == i.content.insights
+
+
+# ── 끝나지 않은 달 ────────────────────────────────────────
+async def test_a_month_made_on_its_last_day_says_until_when_it_is():
+    now, today = ["2027-01-31T00:30:00+00:00"], [date(2027, 1, 31)]
+    d = T.desk(clock=lambda: now[0], today=lambda: today[0])
+    rows = d.periods("monthly")
+    assert [p.start for p, _ in rows[:2]] == [date(2026, 12, 1), date(2027, 1, 1)]
+    i = await T.ready(d, "monthly")
+    said = "1월 31일 오전 기준"
+    sheet = layout.sheet(i, d.settings)
+    assert said in sheet.range_label and any(said in n for n in sheet.notes)
+    now[0] = "2027-01-31T06:00:00+00:00"
+    i = d.set_as_of(T.OWNER, i.id, base_version=i.version, on=True)
+    assert "오후 기준" in layout.range_of(i)
+    with pytest.raises(PeriodicalRejected):  # 아직 끝나지 않았다
+        d.set_as_of(T.OWNER, i.id, base_version=i.version, on=False)
+    i = await d.fix(T.OWNER, i.id, base_version=i.version)
+    # 달이 끝난 뒤 다시 열어 자료를 찾으면 2판이 되고 표시가 지워진다
+    now[0], today[0] = "2027-02-03T00:00:00+00:00", date(2027, 2, 3)
+    i = d.reopen(T.OWNER, i.id, base_version=i.version)
+    assert i.as_of
+    assert (await d.do(T.OWNER, i.id, Step("find"))).status == "done"
+    i = d.get(i.id)
+    sheet = layout.sheet(i, d.settings)
+    assert not i.as_of and "기준" not in sheet.range_label
+    assert not any("기준으로 만들" in n for n in sheet.notes)
+
+
+@pytest.mark.parametrize("today", [date(2027, 1, 30), date(2027, 1, 4)])
+def test_a_month_is_not_made_before_its_last_day(today):
+    d = T.desk(today=lambda: today)
+    assert all(p.end < today for p, _ in d.periods("monthly"))
+    with pytest.raises(PeriodicalRejected):
+        d.open(T.OWNER, "monthly", DAY)
+
+
+def test_an_ended_month_has_no_hour_on_it():
+    d = T.desk()
+    i, _ = d.open(T.OWNER, "monthly", DAY)
+    assert not i.as_of
+    i = d.set_as_of(T.OWNER, i.id, base_version=i.version, on=True)
+    assert "2월 1일 오전 기준" in layout.range_of(i)
+    assert not d.set_as_of(T.OWNER, i.id, base_version=i.version, on=False).as_of
+
+
+async def test_a_day_a_person_wrote_stands_when_the_item_tells_it():
+    d = T.desk()
+    i = await T.ready(d, "monthly")
+    body = i.content.model_copy(deep=True)
+    n = next(n for n, w in enumerate(body.flow.weeks) if w.lines)
+    line = body.flow.weeks[n].lines[0]
+    line.day, line.happened = body.flow.weeks[n].end, True
+    with pytest.raises(texts.TextRejected) as e:
+        d.edit(T.OWNER, i.id, base_version=i.version, content=body)
+    assert [p.code for p in e.value.problems] == ["event_day"]
+    # 다른 주에 일어난 일은 그 주에 싣는다
+    item = next(x for x in i.items if x.id == line.text.sources[0])
+    day = date(2027, 1, 30)
+    told = Fact(text="1월 30일", measure=Measure(value="1월 30일"))
+    items = [x.model_copy(update={"facts": [*x.facts, told]}) if x.id == item.id else x
+             for x in i.items]  # fmt: skip
+    i = d.store.save(i.model_copy(update={"items": items}), base_version=i.version)
+    line.day = day
+    body.flow.weeks[n].lines.remove(line)
+    wrong = body.model_copy(deep=True)
+    wrong.flow.weeks[1].lines.insert(0, line)
+    if n != 1:
+        with pytest.raises(texts.TextRejected):
+            d.edit(T.OWNER, i.id, base_version=i.version, content=wrong)
+    body.flow.weeks[-1].lines = [line]
+    i = d.edit(T.OWNER, i.id, base_version=i.version, content=body)
+    kept = i.content.flow.weeks[-1].lines[0]
+    assert (kept.day, kept.happened) == (day, True)
+    assert not any(p.code == "week" for p in flow.fix_problems(i, d.settings))

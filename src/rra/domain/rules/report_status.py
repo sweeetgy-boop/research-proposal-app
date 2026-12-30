@@ -152,9 +152,7 @@ def ask_again(report: FinalReport, number: str) -> FinalReport:
     return report_edit.replace_paragraphs(report, new) if new else report
 
 
-def number_targets(
-    report: FinalReport, work: ReportWork
-) -> list[tuple[str, Paragraph, list[str]]]:
+def number_targets(report: FinalReport, work: ReportWork) -> list[tuple[str, Paragraph, list[str]]]:
     """고른 숫자로 다시 쓸 문단 — (절, 문단, 숫자 id). 아직 고르지 않은 것이 남은 문단은 뺀다.
     자료를 빼거나 더해 다른 숫자가 없어진 빈 문단도 다시 쓴다(그때는 id 가 없다). 같은 항목인지
     확실하지 않던 것도 사용자가 골랐으면 다시 쓴다. 자료를 그대로 옮긴 글(부록)은

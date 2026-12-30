@@ -165,6 +165,7 @@ def body_for(tail: str) -> dict:
         "/items/n1": {"title": "새 제목"},
         "/picks": {"picks": []},
         "/weeks": {"weeks": []},
+        "/as-of": {"on": True},
         "/weeks/kept": {"issues": ["weekly-20261207"]},
         "/lowered": {"piece": "l1"},
         "/names": {"key": "a" * 16, "checked": True},
@@ -183,7 +184,7 @@ async def test_every_write_is_refused_to_guests_and_strangers(app):
     async with client_for(app) as c, client_for(app) as anon:
         g = await guest(c)
         found = writes(app)
-        assert len(found) == 25
+        assert len(found) == 26
         for method, path in found:
             tail = path.removeprefix(BASE).removeprefix("/{issue_id}").replace("{item}", "n1")
             url = path.replace("{issue_id}", "weekly-20261207").replace("{item}", "n1")

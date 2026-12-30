@@ -227,7 +227,7 @@ def test_every_save_writes_todays_shape(store):
     assert fixed(store, i.model_copy(update={"format": 1})).format == FORMAT
 
 
-def test_the_version_before_reads_our_issue_but_may_not_save_it(files):
+def test_the_version_before_cannot_open_our_month(files):
     full_month = full.issue()
     page = full_month.content.model_copy(deep=True)
     page.insights_checked, page.deep.about = True, "가상 주제"
@@ -248,7 +248,10 @@ def test_the_version_before_reads_our_issue_but_may_not_save_it(files):
     )
     files.create(full_month)
     data = json.loads((files.root / full_month.id / "issue.json").read_text())
-    seen, may_save = old.old_read(data)
+    with pytest.raises(ValueError):  # 옛 코드의 달은 목요일로 묶은 주다
+        old.old_read(data)
+    data["period"] = {"kind": "monthly", "start": "2030-12-30", "end": "2031-02-02"}
+    seen, may_save = old.old_read(data)  # 나머지 칸은 아는 것만 읽고 저장은 막는다
     assert not may_save
     assert (seen.id, len(seen.items)) == (full_month.id, len(full_month.items))
     assert [h.title.text for h in seen.content.highlights] == [

@@ -154,7 +154,7 @@ def test_a_lane_that_was_found_but_not_used_is_not_called_empty():
     assert "자료는 찾았으나 싣지 않은 갈래: 특허." in notes
     assert "확인된 자료가 없는 갈래: 국내 연구." in notes
     assert "찾지 않은 갈래: 국외 연구." in notes
-    assert "4주는 주간호가 없어 자료를 새로 찾았습니다." in notes
+    assert "5주는 주간호가 없어 자료를 새로 찾았습니다." in notes
 
 
 # ── 큰 숫자 ───────────────────────────────────────────────
@@ -363,16 +363,16 @@ def test_the_biggest_news_of_a_refilled_week_is_kept_like_a_lead():
     ids = {i.id for i in rows}
 
     def leads(picks, weeks):
-        done = sizes.with_leads(rows, picks, weeks, {"news"}, BIG)
+        done = sizes.with_leads(MONTH, rows, picks, weeks, {"news"}, BIG)
         return [i.id for i in done if i.weight == 2]
 
     assert leads(ids, [week]) == ["n1", "n3"]
     assert leads(ids - {"n3"}, [week]) == ["n1", "n2"]  # 아직 정하기 전이면 고른 것에서
     assert leads(ids, [week.model_copy(update={"choice": "skip"})]) == ["n1"]
-    done = sizes.with_leads(rows, ids, [week], {"news"}, BIG)
-    again = sizes.with_leads(done, ids - {"n3"}, [week], {"news"}, BIG)
+    done = sizes.with_leads(MONTH, rows, ids, [week], {"news"}, BIG)
+    again = sizes.with_leads(MONTH, done, ids - {"n3"}, [week], {"news"}, BIG)
     assert [i.id for i in again if i.weight == 2] == ["n1", "n3"]  # 뺀 뒤 다른 것을 올리지 않는다
-    assert [(n, i.id) for n, i in sizes.leads_by_week(MONTH, done)] == [(1, "n1"), (2, "n3")]
+    assert [(n, i.id) for n, i in sizes.leads_by_week(MONTH, done)] == [(2, "n1"), (3, "n3")]
     kept = parts.within_sources(done, MONTH, ["n1", "n2"], [], 1, 2)
     assert "n3" in {i.id for i in kept}
 

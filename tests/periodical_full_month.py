@@ -21,7 +21,7 @@ from rra.domain.models.periodical_content import (
     WeekRow,
 )
 from rra.domain.models.periodical_diagram import Bar, Bars, BeforeAfter, Measure, Side
-from rra.domain.rules.periodical_period import period_of
+from rra.domain.rules.periodical_period import period_of, weeks_of
 
 PERIOD = period_of("monthly", date(2031, 1, 16))
 FIELDS = ("vehicle", "track", "signal", "safety", "ai_data")
@@ -53,7 +53,7 @@ def items(n: int, foreign: int = 5) -> list[NewsItem]:
 
 
 def content(stages: int = 4, news: int = 10, last: int = 18) -> MonthlyContent:
-    """핵심 다섯, 흐름 네 주, 상자 `stages` 개에 사례 셋씩, 소식 `news` 건, 출처는 n1~n`last`."""
+    """핵심 다섯, 흐름 다섯 주, 상자 `stages` 개에 사례 셋씩, 소식 `news` 건, 출처는 n1~n`last`."""
     highlights = [
         Highlight(
             id=f"h{n}", figure=BigFigure(item=f"n{n}", measure=Measure(value=f"{n}8", unit="건")),
@@ -63,9 +63,8 @@ def content(stages: int = 4, news: int = 10, last: int = 18) -> MonthlyContent:
         ) for n in range(1, 6)
     ]  # fmt: skip
     weeks = []
-    for w in range(4):
-        start = PERIOD.start + timedelta(days=7 * w)
-        weeks.append(WeekRow(start=start, end=start + timedelta(days=6), lines=[
+    for w, (start, end) in enumerate((x.start, x.end) for x in weeks_of(PERIOD)):
+        weeks.append(WeekRow(start=start, end=end, lines=[
             DayLine(day=start + timedelta(days=d), strong=not d,
                     text=said("가상 노선에서 지어낸 설비를 고치고 다시 여는 계획 발표", f"n{w * 3 + d + 1}"))  # noqa: E501
             for d in range(3)
