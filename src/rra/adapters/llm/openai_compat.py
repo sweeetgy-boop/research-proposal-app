@@ -104,6 +104,8 @@ class OpenAICompatLLM:
         first_request_timeout: float | None = None,
         stall_seconds: float | None = None,
         stall_retries: int = 1,
+        max_tokens_factor: float = 1.0,
+        cache_write: bool = True,
     ):
         if json_mode not in ("auto", "native", "prompt"):
             raise ValueError(f"json_mode 는 auto|native|prompt 중 하나입니다: {json_mode}")
@@ -131,6 +133,10 @@ class OpenAICompatLLM:
         self.model = model
         self.max_tokens = max(1, min(max_tokens, max_tokens_cap))
         self.max_tokens_cap = max_tokens_cap
+        # 추론 토큰을 max_tokens 안에 함께 세는 모델의 여유 배수 (llm.yaml models.<칸>, ADR 0146)
+        self.max_tokens_factor = max(1.0, float(max_tokens_factor))
+        # False 면 요청마다 캐시 쓰기를 끈다 (Gemini 전용 칸 — 조립이 gemini 단계에만 준다)
+        self.cache_write = cache_write
         self.prompt_max_chars = prompt_max_chars
         self.temperature = temperature
         self.json_mode: JsonMode = json_mode
@@ -227,7 +233,8 @@ class OpenAICompatLLM:
         json_mode: bool,
     ) -> str:
         """메시지 공장만 다른 공용 경로 — 텍스트(complete)·이미지(vision_reader) 가 같이 쓴다."""
-        limit = max(1, min(max_tokens or self.max_tokens, self.max_tokens_cap))
+        wanted = round((max_tokens or self.max_tokens) * self.max_tokens_factor)
+        limit = max(1, min(wanted, self.max_tokens_cap))
 
         self.calls += 1
         if json_mode and self._try_native():
@@ -239,6 +246,7 @@ class OpenAICompatLLM:
                 native_json=True,
                 reasoning_effort=self.reasoning_effort,
                 stop=self.stop,
+                cache_write=self.cache_write,
             )
             try:
                 data = await self._request(payload)
@@ -247,7 +255,7 @@ class OpenAICompatLLM:
                 self.fallbacks += 1
             else:
                 self._native_json_supported = True
-                self._note_usage(data)
+                self._note_usage(data, limit)
                 return _payload.extract_content(data)
 
         system_text = self._with_fallback(system) if json_mode else system
@@ -259,12 +267,13 @@ class OpenAICompatLLM:
             native_json=False,
             reasoning_effort=self.reasoning_effort,
             stop=self.stop,
+            cache_write=self.cache_write,
         )
         data = await self._request(payload)
-        self._note_usage(data)
+        self._note_usage(data, limit)
         return _payload.extract_content(data)
 
-    def _note_usage(self, data: Any) -> None:
+    def _note_usage(self, data: Any, limit: int) -> None:
         usage = _payload.extract_usage(data)
         self.max_prompt_tokens = max(self.max_prompt_tokens, usage.get("prompt_tokens", 0))
         self.max_completion_tokens = max(
@@ -277,7 +286,7 @@ class OpenAICompatLLM:
                 "llm.truncated provider=%s model=%s max_tokens=%d completion_tokens=%s",
                 self.provider,
                 self.model,
-                self.max_tokens,
+                limit,
                 usage.get("completion_tokens"),
             )
 
@@ -408,6 +417,13 @@ class OpenAICompatLLM:
                         "API 키(.env)를 확인하세요. 재시도하지 않았습니다.",
                         **where,
                     )
+                if "extra_body" in payload and _payload.is_cache_control_error(status, resp.text):
+                    # 비용만 아끼는 칸 때문에 작성이 막히지 않게 — 빼고 다시 보내고, 이후로도 뺀다
+                    logger.warning("llm.cache_control_rejected stage=%s", self.stage or "-")
+                    self.cache_write = True
+                    payload = {k: v for k, v in payload.items() if k != "extra_body"}
+                    attempt -= 1
+                    continue
                 body = self._redact(resp.text)
                 if native and _payload.is_response_format_error(status, resp.text):
                     if self.json_mode == "native":

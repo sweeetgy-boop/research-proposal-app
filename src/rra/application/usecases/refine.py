@@ -30,6 +30,7 @@ from rra.domain.models.refine import DraftOutcome, RefineContent, RefineSettings
 from rra.domain.rules import forms as form_rules
 from rra.domain.rules import proposal_values as pv
 from rra.domain.rules import refine as rules
+from rra.domain.rules.ai_record import with_ai_record
 from rra.domain.rules.llm_output import parse_object
 from rra.domain.rules.trust import untrusted_block
 
@@ -176,7 +177,13 @@ class RefineDesk:
             parsed = rules.parse_draft(
                 parse_object(raw), spec=self.spec, original=content.original, targets=targets
             )
-            return (parsed, None) if parsed is not None else (None, "invalid")
+            if parsed is None:
+                return None, "invalid"
+            items, dropped = parsed
+            if any(d.value for d in items.values()):
+                return parsed, None
+            # 고쳐 쓴 글이 하나도 없다 — 대신할 모델이 있으면 묻고, 없으면 이 결과(사유)를 보인다
+            return parsed, "filtered" if dropped else "empty"
 
         try:
             res = await self.ask.ask(
@@ -205,6 +212,7 @@ class RefineDesk:
             asked=targets,
             dropped=dropped,
             model="local" if res.fallback else "remote",
+            made_by=res.made_by,
         )
 
     async def draft(self, owner: str, doc: WorkDoc) -> WorkDoc:
@@ -227,7 +235,11 @@ class RefineDesk:
             }
         )
         return self.projects.save_doc(
-            owner, doc.id, base_version=doc.version, content=updated.model_dump(mode="json")
+            owner,
+            doc.id,
+            base_version=doc.version,
+            content=updated.model_dump(mode="json"),
+            meta=with_ai_record(doc.meta, outcome.made_by),
         ).doc
 
     # ── 결정 ──────────────────────────────────────────────

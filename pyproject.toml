@@ -526,5 +526,25 @@ forbidden_modules = ["rra.application.usecases.edit_document",
                      "httpx"]
 allow_indirect_imports = true
 
+[[tool.importlinter.contracts]]
+name = "model turns know only the LLM port — no feature, no rule, no storage"
+type = "forbidden"
+source_modules = ["rra.application.usecases.model_turns"]
+forbidden_modules = ["rra.domain", "rra.application.services",
+                     "rra.application.usecases.argon_first", "rra.application.usecases.figures",
+                     "rra.application.usecases.slides", "rra.application.usecases.promo",
+                     "rra.application.usecases.refine", "rra.application.ports.repository",
+                     "rra.application.ports.run_store", "os", "shutil", "tempfile", "yaml", "time",
+                     "datetime", "httpx"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "AI record rule is a pure mapping — no I/O, no clock, no AI"
+type = "forbidden"
+source_modules = ["rra.domain.rules.ai_record"]
+forbidden_modules = ["os", "shutil", "tempfile", "yaml", "json", "random", "secrets", "time",
+                     "datetime", "logging", "httpx"]
+allow_indirect_imports = true
+
 [tool.bandit]
 exclude_dirs = ["tests", ".venv"]

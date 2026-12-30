@@ -62,6 +62,7 @@ def build_payload(
     native_json: bool = False,
     reasoning_effort: str | None = None,
     stop: list[str] | None = None,
+    cache_write: bool = True,
 ) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "model": model,
@@ -76,6 +77,8 @@ def build_payload(
         payload["stop"] = list(stop)[:4]  # OpenAI 호환 상한
     if reasoning_effort:  # gemini 등. thinking_level 은 절대 함께 보내지 않는다 (키 자체가 없다)
         payload["reasoning_effort"] = reasoning_effort
+    if not cache_write:  # Gemini: 이 요청은 캐시에 새로 쓰지 않는다 (읽기는 그대로)
+        payload["extra_body"] = {"google": {"cache_control": {"mode": "off"}}}
     return payload
 
 
@@ -117,6 +120,12 @@ def is_response_format_error(status_code: int, body: str) -> bool:
     return any(h in low for h in _RESPONSE_FORMAT_HINTS) and any(
         h in low for h in _UNSUPPORTED_HINTS
     )
+
+
+def is_cache_control_error(status_code: int, body: str) -> bool:
+    """서버가 캐시 쓰기 끄기 칸을 거절했는지."""
+    low = body.lower()
+    return status_code in (400, 422) and ("cache_control" in low or "extra_body" in low)
 
 
 def redact(text: str, secrets: Iterable[str] = (), *, limit: int = ERROR_BODY_LIMIT) -> str:

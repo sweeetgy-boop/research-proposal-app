@@ -1632,3 +1632,14 @@ def test_api_logging_timestamps_warnings_and_passes_live_info(capsys, api_loggin
     assert "novelty.quiet_info" not in err
     for line in [ln for ln in err.splitlines() if "rra." in ln]:
         assert line[:4].isdigit() and " WARNING " in line or " INFO " in line  # asctime 머리
+
+
+def test_api_logging_keeps_which_model_tier_answered(capsys, api_logging_reset):
+    """이름표를 나눈 단계의 대신하기 기록(ADR 0146)은 INFO 지만 운영 로그에 남는다."""
+    import logging
+
+    cli._api_logging()
+    logging.getLogger("rra.model_turns").info("model_turns.handed_over stage=slides tier=light")
+    logging.getLogger("rra.slides").info("slides.written slides=3")
+    err = capsys.readouterr().err
+    assert "model_turns.handed_over stage=slides" in err and "slides.written" not in err

@@ -109,6 +109,8 @@ class DraftOutcome(_Model):
     dropped: int = 0  # 버린 문장 수 (모든 항목)
     model: str = ""  # 응답한 쪽 (외부·로컬 — 화면에는 "AI" 로만)
     made_at: str = ""
+    # 답을 낸 모델(이름표·대신했는지) — 내용에는 저장하지 않고 meta 로 옮긴다 (rules/ai_record)
+    made_by: dict[str, Any] | None = Field(default=None, exclude=True, repr=False)
 
 
 class Decision(_Model):

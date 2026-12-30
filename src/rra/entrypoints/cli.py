@@ -2825,12 +2825,13 @@ def _api_logging() -> None:
         warn._rra_warn = True  # type: ignore[attr-defined]
         warn.setFormatter(fmt)
         warn.setLevel(logging.INFO)
-        # WARNING 이상은 모두, INFO 는 실시간 검색 로거만(자료원별 상태·KIPRIS 호출 수
+        # WARNING 이상은 모두, INFO 는 이름표 대신하기(`model_turns`, ADR 0146)와
+        # 실시간 검색 로거만(자료원별 상태·KIPRIS 호출 수
         # `live.kipris_calls` 를 파일에서 셀 수 있게, 2026-11-09). 그 밖의 INFO 는 종전처럼 버린다
         warn.addFilter(
             lambda r: (
                 r.levelno >= logging.WARNING
-                or r.name.startswith(("rra.sources.live", "rra.live_search"))
+                or r.name.startswith(("rra.sources.live", "rra.live_search", "rra.model_turns"))
             )
         )
         root.addHandler(warn)

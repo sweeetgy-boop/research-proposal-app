@@ -1898,3 +1898,11 @@ DocumentTables=DB 본문) → `usecases/extract_facts.ExtractTableFacts` → `Ta
   AI 응답은 JSON 만·검색 집합 대조, 올린 HWPX 는 격리 자식 파서(보안 B), 한글 파일은 보안 F 재파싱. 문서 종류마다 저장 규칙(`ctx.add_doc_guard`) —
   공용 경로로 만들기 422, 앱이 정한 칸은 사람이 바꾸지 못한다. AI 글 검사: `invented_claims.invented` — 연구계획서·예상 성과·문서 다듬기·특허·발표자료·홍보문,
   `numbers.unsupported_numbers`(+`grounding`) — 타당성 검토서·연구동향보고서. 확정·서명·등급 칸은 서식의 `blank` 로 늘 빈칸.
+
+### 4.48 작업 수준에 따른 모델 이름표와 대신하기 (2026-12-30, ADR 0146)
+
+- 이름표 `light` 를 쓰는 단계: `figure_spec`·`slides`·`promo`·`refine`(`config/llm.yaml stages.<단계> {tier, backup_tier, wait, backup_wait}`). 그 밖은 main·fast 그대로.
+- 흐름: `composition.build_backup` 이 대신할 모델을 만들고 → `ArgonFirst`·`MakeFigures._ask` 가 자리(`model_turns.Seat`)를 light → main → 로컬로 놓고 → `take_turns` 가 넘길지 정한다.
+  기능의 `check(raw) → (값, 사유)` 가 유일한 입력이다. `(값, 사유)` 는 "보일 결과는 있지만 쓸 것이 없음" — 대신할 자리가 있을 때만 넘긴다.
+- 기록은 `meta.ai_model`(`domain/rules/ai_record`)·`Figure.spec_model`·로그 `rra.model_turns`. 응답·화면·공유에는 없다(그림의 `spec_model` 은 종전처럼 응답에만).
+- 어댑터: `max_tokens_factor`(추론 토큰 여유)·`cache_write`(Gemini 단계만, 거절되면 빼고 다시 보냄).

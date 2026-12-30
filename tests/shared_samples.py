@@ -613,6 +613,7 @@ SAMPLES: dict[str, Sample] = {
             "final": FormValues("bylaw_annex02"),
             "source": {"file": S, "project_title": S},
         },
+        meta={"ai_model": {"tier": S, "model": S, "backup": True}},
         shown=("@form:content.final:bylaw_annex02",),
         # 제안자 표의 개인정보·날짜 칸은 저장돼 있어도 보이지 않는다
         hide=tuple(f"content.final.{k}" for k in sorted(PERSONAL_KEYS)),
@@ -813,6 +814,7 @@ SAMPLES: dict[str, Sample] = {
             "ai": _AI,
             "made_at": S,
         },
+        meta={"ai_model": {"tier": S, "model": S, "backup": True}},
         shown=(
             "content.title",
             "content.slides[].title",
@@ -846,6 +848,7 @@ SAMPLES: dict[str, Sample] = {
                 "method_terms": [S],
             },
             "promo_confirm": {"at": "2026-12-20T01:02:03Z"},
+            "ai_model": {"tier": S, "model": S, "backup": True},
             "needs": ["promo.confirm"],
         },
         shown=(
