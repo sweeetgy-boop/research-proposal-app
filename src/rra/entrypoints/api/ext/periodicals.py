@@ -1,0 +1,629 @@
+"""주간·월간 정기 보고서 REST (ADR 0147, 계약 docs/contracts/periodicals.md) — 서비스는
+`PeriodicalDesk`.
+
+읽기 — 로그인한 모두. 고치는 중인 호는 직원만 본다(남에게는 없는 호와 같은 404)
+- GET  /v1/periodicals/about · /periods?kind=       고를 것들·끝난 기간
+- GET  /v1/periodicals                              지난 호 목록(표지 그림 주소)
+- GET  /v1/periodicals/{id}?edition=                한 호. edition 을 주면 확정본
+- GET  /v1/periodicals/{id}/images/{name} · /pages · /pdf · /hwpx
+
+만들기 — 사번 계정만(관리자 토큰은 보기만). AI·검색·그림을 부르는 것은 `/ai/` 아래이고
+202 로 바로 돌아온다
+- POST /v1/periodicals `{kind, day}`
+- POST /v1/periodicals/{id}/ai/find|plan|write|topics|cover
+- POST /v1/periodicals/{id}/ai/items                직접 넣는 자료 한 건(끝날 때까지 기다린다)
+- PUT · DELETE /v1/periodicals/{id}/items/{item}   출처 제목 고치기 · 직접 넣은 자료 빼기
+- PUT  /v1/periodicals/{id}/picks|weeks|plan|cover|content · /proposals
+- GET  /v1/periodicals/{id}/progress · POST …/stop
+- POST /v1/periodicals/{id}/check|fix|reopen        확정 = 발행
+
+응답에는 만든 사람·고친 사람·자료를 넣은 사람이 없다.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+from collections.abc import Iterator
+from datetime import date
+from typing import Annotated, Any, Literal
+
+from fastapi import HTTPException, Request, Response
+from fastapi import Path as PathParam
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
+
+from rra.application.ports.periodical_print import PrintFailed
+from rra.application.ports.periodical_store import (
+    PeriodicalConflict,
+    PeriodicalNotFound,
+    PeriodicalReadOnly,
+    PeriodicalUnreadable,
+)
+from rra.application.services.periodical_desk import (
+    CannotFix,
+    CoverChange,
+    PeriodicalBusy,
+    PeriodicalRejected,
+    Step,
+)
+from rra.domain.models.periodical import (
+    DEFAULT_COVER,
+    ISSUE_ID,
+    Issue,
+    PeriodicalJob,
+    Strip,
+    WeekChoice,
+)
+from rra.domain.models.periodical_content import Content
+from rra.domain.rules import periodical_flow as flow
+from rra.domain.rules import periodical_items as found_items
+from rra.domain.rules import periodical_layout as layout
+from rra.domain.rules import periodical_month as month
+from rra.domain.rules import periodical_period as periods
+from rra.domain.rules.periodical_text import TextRejected
+from rra.entrypoints.api.cancellable import cancel_on_disconnect
+from rra.entrypoints.api.context import STAFF_ONLY, ApiProblem
+from rra.entrypoints.views import content_disposition
+
+NEEDS_PROJECTS = False
+PREFIXES = ("/v1/periodicals",)
+HWPX = "application/hwp+zip"
+NOT_FOUND = "없는 호입니다."
+PRINT_FAILED = "파일을 만들지 못했습니다. 잠시 뒤 다시 시도해 주십시오."
+# 앱이 만든 온전한 HTML 하나 — 스크립트와 바깥 주소를 막는다
+PAGES_CSP = (
+    "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; "
+    "frame-ancestors 'self'"
+)
+
+IssueIdIn = Annotated[str, PathParam(pattern=ISSUE_ID)]
+Kind = Literal["weekly", "monthly"]
+
+
+class _In(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class _Versioned(_In):
+    base_version: int = Field(ge=1, le=10_000_000)
+
+
+class PeriodicalNewIn(_In):
+    kind: Kind
+    day: date  # 그 기간에 드는 아무 날
+
+
+class PeriodicalFindIn(_In):
+    more: bool = False
+
+
+class PeriodicalWriteIn(_In):
+    replace: bool = False
+
+
+class PeriodicalPicksIn(_Versioned):
+    picks: list[str] = Field(max_length=1000)
+    lead: str = Field(default="", max_length=10)
+
+
+class PeriodicalWeekIn(_In):
+    start: date
+    choice: Literal["", "find", "skip"]
+
+
+class PeriodicalWeeksIn(_Versioned):
+    weeks: list[PeriodicalWeekIn] = Field(max_length=6)
+
+
+class PeriodicalPlanIn(_Versioned):
+    picks: list[str] = Field(max_length=20)
+    topic: str = Field(default="", max_length=10)
+
+
+class PeriodicalCoverIn(_Versioned):
+    topic: str | None = Field(default=None, max_length=10)
+    title: str | None = Field(default=None, max_length=60)
+    subtitle: str | None = Field(default=None, max_length=120)
+    image: str | None = Field(default=None, max_length=64)
+    palette: str | None = Field(default=None, max_length=40)
+    strip: Strip | None = None
+
+
+class PeriodicalContentIn(_Versioned):
+    content: Content
+
+
+class PeriodicalProposalIn(_Versioned):
+    slot: str = Field(max_length=60)
+    checked: bool
+
+
+class PeriodicalEntryIn(_Versioned):
+    url: str = Field(max_length=2000)
+    title: str = Field(min_length=1, max_length=1000)
+    outlet: str = Field(min_length=1, max_length=300)
+    published: str = Field(max_length=60)
+    lane: str = Field(max_length=40)
+    field: str = Field(default="", max_length=40)
+    why: str = Field(default="", max_length=100)
+    text: str = Field(default="", max_length=100_000, repr=False)  # 저장하지 않는다
+    replace: bool = False  # 같은 주소로 이미 넣은 기사를 바꾼다
+
+
+class PeriodicalTitleIn(_Versioned):
+    title: str = Field(min_length=1, max_length=1000)
+
+
+class PeriodicalVersionIn(_Versioned):
+    pass
+
+
+# ── 응답 모양 ───────────────────────────────────────────
+def _image_url(prefix: str, issue: Issue, name: str) -> str:
+    return f"{prefix}/periodicals/{issue.id}/images/{name or DEFAULT_COVER}"
+
+
+def _head(prefix: str, issue: Issue) -> dict[str, Any]:
+    return {
+        "id": issue.id,
+        "kind": issue.kind,
+        "kind_label": periods.KIND_LABELS[issue.kind],
+        "period_label": periods.label(issue.period),
+        "range_label": periods.range_label(issue.period),
+        "number": issue.number,
+        "edition": issue.edition,
+        "published": issue.published,
+        "status": issue.status,
+        "fixed_at": issue.fixed_at,
+        "title": issue.cover.title,
+        "subtitle": issue.cover.subtitle,
+        "cover": _image_url(prefix, issue, issue.cover.image),
+    }
+
+
+def _reader(prefix: str, issue: Issue, desk: Any) -> dict[str, Any]:
+    """확정본 — 종이에 찍힌 글뿐. 후보·고르지 않은 소식·비용은 없다."""
+    sheet = layout.sheet(issue, desk.settings)
+    return {
+        **_head(prefix, issue),
+        "editable": False,
+        "sheet": sheet.model_dump(mode="json"),
+        "trust": "untrusted",
+    }
+
+
+def _maker(prefix: str, issue: Issue, desk: Any, can_make: bool) -> dict[str, Any]:
+    cfg = desk.settings
+    spent, unpriced = flow.cost(issue)
+    weeks = desk.fixed_weeks(issue.period) if issue.kind == "monthly" else {}
+    choices = {w.start: w.choice for w in desk.week_choices(issue)}
+    names = month.week_ids(issue.period) if issue.kind == "monthly" else {}
+    cover = issue.cover.model_dump(mode="json")
+    for image in cover["images"]:
+        image["url"] = _image_url(prefix, issue, image["sha"])
+    job = desk.progress(issue.id)
+    return {
+        **_head(prefix, issue),
+        "editable": can_make and issue.status == "draft",
+        "version": issue.version,
+        "steps": [{"key": s.key, "label": s.label, "state": s.state} for s in flow.steps(issue)],
+        "lanes": [r.model_dump(mode="json") for r in issue.lanes],
+        "items": [
+            {
+                **i.model_dump(mode="json", exclude={"terms"}),
+                "date_label": periods.date_label(i.published),
+                "source_line": layout.source_line(i),
+            }
+            for i in issue.items
+        ],
+        "picks": issue.picks,
+        "lead": issue.lead,
+        "weeks": [
+            {
+                "start": week.start.isoformat(),
+                "end": week.end.isoformat(),
+                "label": periods.label(week),
+                "issue": name if name in weeks else "",
+                "number": weeks[name].number if name in weeks else None,
+                "choice": choices.get(week.start, ""),
+            }
+            for name, week in names.items()
+        ],
+        "made_from": [m.model_dump(mode="json") for m in issue.made_from],
+        "plan": issue.plan.model_dump(mode="json") if issue.plan else None,
+        "cover_work": cover,
+        "pictures_left": flow.pictures_left(issue, cfg),
+        "cost": {
+            "pictures_usd": spent,
+            "pictures": issue.cover.drawn,
+            "unpriced_pictures": unpriced,
+            "text_usd": issue.text_cost_usd,
+            "unpriced_calls": issue.unpriced_calls,
+        },
+        "content": issue.content.model_dump(mode="json") if issue.content else None,
+        "slots": layout.slots(issue.content) if issue.content else {},
+        "problems": [p.model_dump() for p in flow.fix_problems(issue, cfg)],
+        "advice": flow.advice(issue, cfg),
+        "job": _job(job),
+        "trust": "untrusted",
+    }
+
+
+def _job(job: PeriodicalJob | None) -> dict[str, Any] | None:
+    return None if job is None else job.model_dump(mode="json")
+
+
+def register(app, ctx) -> None:
+    desk = ctx.services["periodicals"]
+    base = f"{ctx.prefix}/periodicals"
+
+    def with_problems(status: int, text: str, code: str, problems: list) -> JSONResponse:
+        found = ctx.problem(status, text, code=code)
+        body = json.loads(found.body) | {
+            "problems": ctx.clean_data([p.model_dump() for p in problems])
+        }
+        return JSONResponse(body, status_code=status, media_type=found.media_type)
+
+    @contextlib.contextmanager
+    def told() -> Iterator[None]:
+        """서비스의 거절 → 응답. 글은 화면에 보이는 말이다."""
+        try:
+            yield
+        except PeriodicalNotFound as e:
+            raise ApiProblem(404, str(e) or NOT_FOUND) from None
+        except PeriodicalConflict as e:
+            raise ApiProblem(409, str(e), code="version_conflict") from None
+        except PeriodicalBusy as e:
+            raise ApiProblem(409, str(e), code="busy") from None
+        except PeriodicalReadOnly as e:
+            raise ApiProblem(409, str(e), code="read_only") from None
+        except PeriodicalUnreadable as e:
+            raise ApiProblem(409, str(e), code="periodical_unreadable") from None
+        except PeriodicalRejected as e:
+            raise ApiProblem(422, str(e), code=e.code) from None
+        except found_items.EntryRejected as e:
+            raise ApiProblem(422, str(e), code=e.code) from None
+        except PrintFailed as e:
+            raise ApiProblem(503, str(e) or PRINT_FAILED, code="print_failed") from None
+
+    def maker(request: Request) -> str:
+        """만들기는 사번 계정만 — 관리자 토큰은 보기만."""
+        if not flow.allows(ctx.require_login(request), "make"):
+            raise HTTPException(403, STAFF_ONLY)
+        return ctx.owner_key(request)
+
+    def drafts(request: Request) -> None:
+        """고치는 중인 호를 볼 수 있는 사람만."""
+        if not flow.allows(ctx.require_login(request), "see_draft"):
+            raise HTTPException(403, STAFF_ONLY)
+
+    def seen(request: Request, issue_id: str, edition: int | None) -> Issue:
+        """볼 수 있는 호 — 판을 주지 않으면 직원에게는 지금 것, 남에게는 가장 새 확정본."""
+        who = ctx.require_login(request)
+        with told():
+            if edition is None and flow.allows(who, "see_draft"):
+                return desk.get(issue_id)
+            return desk.published(issue_id, edition)
+
+    def view(issue: Issue, can_make: bool = True) -> dict[str, Any]:
+        with told():
+            return ctx.clean_data(_maker(ctx.prefix, issue, desk, can_make))
+
+    # ── 읽기 ─────────────────────────────────────────────
+    @app.get(f"{base}/about")
+    async def periodical_about(request: Request) -> dict[str, Any]:
+        who = ctx.require_login(request)
+        cfg = desk.settings
+        return {
+            "can_make": flow.allows(who, "make"),
+            "kinds": [
+                {"id": k, "label": label}
+                for k, label in periods.KIND_LABELS.items()
+                if k == "weekly" or cfg.monthly.enabled
+            ],
+            "lanes": [{"id": x.id, "label": x.label} for x in cfg.lanes],
+            "fields": [{"id": x.id, "label": x.label} for x in cfg.fields],
+            "sources": [
+                {"id": s.id, "label": s.label, "enabled": s.id in desk.sources} for s in cfg.sources
+            ],
+            "palettes": [p.model_dump() for p in cfg.palettes],
+            "conditions": [{"id": c.id, "label": c.label} for c in cfg.conditions],
+            "limits": {
+                "cover_title": cfg.text.cover_title_chars,
+                "cover_subtitle": cfg.text.cover_subtitle_chars,
+                "word": cfg.text.word_chars,
+                "entry_text": cfg.entry.max_text_chars,
+                "pictures": cfg.cover.max_images,
+                "month_highlights": cfg.monthly.highlights,
+            },
+        }
+
+    @app.get(f"{base}/periods")
+    async def periodical_periods(request: Request, kind: Kind = "weekly") -> dict[str, Any]:
+        drafts(request)
+        with told():
+            rows = desk.periods(kind)
+        return {
+            "periods": [
+                {
+                    "id": periods.issue_id(p),
+                    "start": p.start.isoformat(),
+                    "end": p.end.isoformat(),
+                    "label": periods.label(p),
+                    "range_label": periods.range_label(p),
+                    "exists": exists,
+                }
+                for p, exists in rows
+            ]
+        }
+
+    @app.get(base)
+    async def periodical_list(request: Request) -> dict[str, Any]:
+        making = flow.allows(ctx.require_login(request), "see_draft")
+        rows: list[dict[str, Any]] = []
+        with told():
+            for issue_id, issue in desk.issues():
+                shown = issue
+                if issue is not None and issue.published and issue.status != "fixed":
+                    try:
+                        shown = desk.published(issue_id)  # 다시 고치는 동안에는 전의 확정본
+                    except (PeriodicalUnreadable, PeriodicalNotFound):
+                        shown = None  # 이 판만 깨졌다 — 나머지는 보인다
+                if issue is None or shown is None:
+                    if making:
+                        rows.append({"id": issue_id, "unreadable": True})
+                    continue
+                if not issue.published and not making:
+                    continue
+                row = _head(ctx.prefix, shown)
+                row["edition_url"] = (
+                    f"{base}/{issue_id}?edition={shown.edition}" if shown.published else ""
+                )
+                if making:
+                    row["working"] = issue.status == "draft"
+                rows.append(row)
+        return {"issues": ctx.clean_data(rows)}
+
+    @app.get(f"{base}/{{issue_id}}")
+    async def periodical_one(
+        request: Request, issue_id: IssueIdIn, edition: int | None = None
+    ) -> dict[str, Any]:
+        issue = seen(request, issue_id, edition)
+        if edition is None and flow.allows(ctx.who(request), "see_draft"):
+            return view(issue, flow.allows(ctx.who(request), "make"))
+        return ctx.clean_data(_reader(ctx.prefix, issue, desk))
+
+    @app.get(f"{base}/{{issue_id}}/images/{{name}}")
+    async def periodical_image(request: Request, issue_id: IssueIdIn, name: str) -> Response:
+        who = ctx.require_login(request)
+        with told():
+            issue = desk.get(issue_id)
+            if not flow.allows(who, "see_draft"):
+                used = set()
+                for n in range(1, issue.published + 1):
+                    with contextlib.suppress(PeriodicalUnreadable):  # 깨진 판의 그림만 빠진다
+                        used.add(desk.published(issue_id, n).cover.image or DEFAULT_COVER)
+                if name not in used:
+                    raise PeriodicalNotFound("없는 그림입니다.")
+            data = desk.cover_image(issue, name)
+        return Response(data, media_type="image/jpeg")
+
+    @app.get(f"{base}/{{issue_id}}/pages")
+    async def periodical_pages(
+        request: Request, issue_id: IssueIdIn, edition: int | None = None
+    ) -> Response:
+        issue = seen(request, issue_id, edition)
+        with told():
+            page = await desk.html(issue)
+        return Response(
+            page,
+            media_type="text/html; charset=utf-8",
+            headers={"Content-Security-Policy": PAGES_CSP, "X-Frame-Options": "SAMEORIGIN"},
+        )
+
+    def download(issue: Issue, data: bytes, kind: str, suffix: str) -> Response:
+        label = f"{periods.KIND_LABELS[issue.kind]} {periods.label(issue.period)}"
+        name = f"{desk.settings.masthead} {label}.{suffix}"
+        headers = {"Content-Disposition": content_disposition(name, f"{issue.id}.{suffix}")}
+        return Response(data, media_type=kind, headers=headers)
+
+    @app.get(f"{base}/{{issue_id}}/pdf")
+    async def periodical_pdf(
+        request: Request, issue_id: IssueIdIn, edition: int | None = None
+    ) -> Response:
+        issue = seen(request, issue_id, edition)
+        with told():
+            return download(issue, await desk.pdf(issue), "application/pdf", "pdf")
+
+    @app.get(f"{base}/{{issue_id}}/hwpx")
+    async def periodical_hwpx(
+        request: Request, issue_id: IssueIdIn, edition: int | None = None
+    ) -> Response:
+        issue = seen(request, issue_id, edition)
+        with told():
+            return download(issue, await desk.hwpx(issue), HWPX, "hwpx")
+
+    # ── 만들기 ───────────────────────────────────────────
+    @app.post(base, status_code=201)
+    async def periodical_open(
+        request: Request, response: Response, body: PeriodicalNewIn
+    ) -> dict[str, Any]:
+        owner = maker(request)
+        with told():
+            issue, new = desk.open(owner, body.kind, body.day)
+        if not new:
+            response.status_code = 200
+        return view(issue)
+
+    def begin(request: Request, issue_id: str, step: Step) -> dict[str, Any]:
+        owner = maker(request)
+        with told():
+            return {"job": _job(desk.start(owner, issue_id, step))}
+
+    @app.post(f"{base}/{{issue_id}}/ai/find", status_code=202)
+    async def periodical_find(
+        request: Request, issue_id: IssueIdIn, body: PeriodicalFindIn
+    ) -> dict[str, Any]:
+        return begin(request, issue_id, Step("find", more=body.more))
+
+    @app.post(f"{base}/{{issue_id}}/ai/plan", status_code=202)
+    async def periodical_plan(request: Request, issue_id: IssueIdIn) -> dict[str, Any]:
+        return begin(request, issue_id, Step("plan"))
+
+    @app.post(f"{base}/{{issue_id}}/ai/write", status_code=202)
+    async def periodical_write(
+        request: Request, issue_id: IssueIdIn, body: PeriodicalWriteIn
+    ) -> dict[str, Any]:
+        return begin(request, issue_id, Step("write", replace=body.replace))
+
+    @app.post(f"{base}/{{issue_id}}/ai/topics", status_code=202)
+    async def periodical_topics(request: Request, issue_id: IssueIdIn) -> dict[str, Any]:
+        return begin(request, issue_id, Step("topics"))
+
+    @app.post(f"{base}/{{issue_id}}/ai/cover", status_code=202)
+    async def periodical_paint(request: Request, issue_id: IssueIdIn) -> dict[str, Any]:
+        return begin(request, issue_id, Step("paint"))
+
+    @app.post(f"{base}/{{issue_id}}/ai/items", status_code=201)
+    async def periodical_enter(
+        request: Request, issue_id: IssueIdIn, body: PeriodicalEntryIn
+    ) -> dict[str, Any]:
+        owner = maker(request)
+        entry = found_items.Entry(**body.model_dump(exclude={"base_version"}))
+        with told():
+            issue, item, notices = await cancel_on_disconnect(
+                request, desk.enter(owner, issue_id, entry, base_version=body.base_version)
+            )
+        return {**view(issue), "entered": item.id, "notices": notices}
+
+    @app.put(f"{base}/{{issue_id}}/items/{{item}}")
+    async def periodical_retitle(
+        request: Request, issue_id: IssueIdIn, item: str, body: PeriodicalTitleIn
+    ) -> dict[str, Any]:
+        owner = maker(request)
+        with told():
+            issue = desk.retitle(owner, issue_id, item, body.title, base_version=body.base_version)
+        return view(issue)
+
+    @app.delete(f"{base}/{{issue_id}}/items/{{item}}")
+    async def periodical_remove(
+        request: Request, issue_id: IssueIdIn, item: str, base_version: int
+    ) -> dict[str, Any]:
+        owner = maker(request)
+        with told():
+            issue = desk.remove_entry(owner, issue_id, item, base_version=base_version)
+        return view(issue)
+
+    @app.get(f"{base}/{{issue_id}}/progress")
+    async def periodical_progress(request: Request, issue_id: IssueIdIn) -> dict[str, Any]:
+        drafts(request)
+        with told():
+            return {"version": desk.get(issue_id).version, "job": _job(desk.progress(issue_id))}
+
+    @app.post(f"{base}/{{issue_id}}/stop")
+    async def periodical_stop(request: Request, issue_id: IssueIdIn) -> dict[str, Any]:
+        maker(request)
+        with told():
+            return {"job": _job(desk.stop(issue_id))}
+
+    # ── 고르기와 고치기 ───────────────────────────────────
+    @app.put(f"{base}/{{issue_id}}/picks")
+    async def periodical_picks(
+        request: Request, issue_id: IssueIdIn, body: PeriodicalPicksIn
+    ) -> dict[str, Any]:
+        owner = maker(request)
+        with told():
+            issue = desk.pick(owner, issue_id, **body.model_dump())
+        return view(issue)
+
+    @app.put(f"{base}/{{issue_id}}/weeks")
+    async def periodical_weeks(
+        request: Request, issue_id: IssueIdIn, body: PeriodicalWeeksIn
+    ) -> dict[str, Any]:
+        owner = maker(request)
+        weeks = [WeekChoice(start=w.start, choice=w.choice) for w in body.weeks]
+        with told():
+            issue = desk.choose_weeks(owner, issue_id, base_version=body.base_version, weeks=weeks)
+        return view(issue)
+
+    @app.put(f"{base}/{{issue_id}}/plan")
+    async def periodical_choose_plan(
+        request: Request, issue_id: IssueIdIn, body: PeriodicalPlanIn
+    ) -> dict[str, Any]:
+        owner = maker(request)
+        with told():
+            issue = desk.choose_plan(owner, issue_id, **body.model_dump())
+        return view(issue)
+
+    @app.put(f"{base}/{{issue_id}}/cover")
+    async def periodical_cover(request: Request, issue_id: IssueIdIn, body: PeriodicalCoverIn):
+        owner = maker(request)
+        change = CoverChange(
+            topic=body.topic,
+            title=body.title,
+            subtitle=body.subtitle,
+            image=body.image,
+            palette=body.palette,
+            strip=body.strip,
+        )
+        try:
+            with told():
+                issue = desk.set_cover(
+                    owner, issue_id, base_version=body.base_version, change=change
+                )
+        except TextRejected as e:
+            return with_problems(422, str(e), "text_rejected", e.problems)
+        return view(issue)
+
+    @app.put(f"{base}/{{issue_id}}/content")
+    async def periodical_content(request: Request, issue_id: IssueIdIn, body: PeriodicalContentIn):
+        owner = maker(request)
+        try:
+            with told():
+                issue = desk.edit(
+                    owner, issue_id, base_version=body.base_version, content=body.content
+                )
+        except TextRejected as e:
+            return with_problems(422, str(e), "text_rejected", e.problems)
+        return view(issue)
+
+    @app.put(f"{base}/{{issue_id}}/proposals")
+    async def periodical_proposal(
+        request: Request, issue_id: IssueIdIn, body: PeriodicalProposalIn
+    ) -> dict[str, Any]:
+        owner = maker(request)
+        with told():
+            issue = desk.confirm(
+                owner, issue_id, body.slot, base_version=body.base_version, checked=body.checked
+            )
+        return view(issue)
+
+    # ── 확정 ─────────────────────────────────────────────
+    @app.post(f"{base}/{{issue_id}}/check")
+    async def periodical_check(request: Request, issue_id: IssueIdIn) -> dict[str, Any]:
+        drafts(request)
+        with told():
+            found = await cancel_on_disconnect(request, desk.check(issue_id))
+        return ctx.clean_data(
+            {"problems": [p.model_dump() for p in found.problems], "advice": found.advice}
+        )
+
+    @app.post(f"{base}/{{issue_id}}/fix")
+    async def periodical_fix(request: Request, issue_id: IssueIdIn, body: PeriodicalVersionIn):
+        owner = maker(request)
+        try:
+            with told():
+                issue = await desk.fix(owner, issue_id, base_version=body.base_version)
+        except CannotFix as e:
+            return with_problems(409, str(e), "cannot_fix", e.problems)
+        return view(issue)
+
+    @app.post(f"{base}/{{issue_id}}/reopen")
+    async def periodical_reopen(
+        request: Request, issue_id: IssueIdIn, body: PeriodicalVersionIn
+    ) -> dict[str, Any]:
+        owner = maker(request)
+        with told():
+            issue = desk.reopen(owner, issue_id, base_version=body.base_version)
+        return view(issue)

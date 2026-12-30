@@ -1907,3 +1907,8 @@ DocumentTables=DB 본문) → `usecases/extract_facts.ExtractTableFacts` → `Ta
 - 기록은 `meta.ai_model`(`domain/rules/ai_record`)·`Figure.spec_model`·로그 `rra.model_turns`. 화면과 공유받은 사람에게는 나가지 않는다. 주인의 응답에는 있다 — `GET /v1/docs/{id}` 의 `meta` 와 그림의 `spec_model`(종전처럼).
 - 어댑터: `max_tokens_factor`(추론 토큰 여유)·`cache_write`(Gemini 단계만, 거절되거나 까닭 모를 400 이면 한 번 빼고 다시 보냄).
 - 429: 동시 실행·분당 상한은 provider 가 함께 쓰고 멈춤은 모델마다(`RateLimiter.for_model`, 그림 모델도). `backup_tier` 가 있는 앞 자리는 429 이거나 멈춰 있으면 기다리지 않고 바로 main 에 넘긴다(`hand_over_on_429`).
+
+### 4.50 주간·월간 정기 보고서 (2026-12-31, ADR 0147)
+- 배치: 모양 `domain/models/periodical*`, 규칙 `domain/rules/periodical_{period,items,numbers,names,colors,layout,month,text,flow}`, 포트 `application/ports/periodical_{store,source,writer,cover,print,schedule}`,
+  흐름 `application/services/periodical_desk.py`, 보관함 `adapters/periodicals/`, 조립 `compose_ext/periodicals.py`·`_periodical_parts.py`, 주소 `entrypoints/api/ext/periodicals.py`.
+- 과제 폴더와 무관하다(`NEEDS_PROJECTS = False`). 버튼(`start`)과 예약(`do`)이 같은 걸음을 밟는다. 계약은 `docs/contracts/periodicals.md`.
