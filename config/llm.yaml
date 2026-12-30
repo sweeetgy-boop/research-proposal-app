@@ -34,6 +34,16 @@ providers:
       light: {model: gemini-helium, label: Gemini Helium, reasoning_effort: low, max_tokens_factor: 4}
     # 그림 생성(Nano Banana Pro, config/figures.yaml) — generateContent 이미지 출력. base_url 의 /openai/ 를 뗀 네이티브 경로를 쓴다
     image_model: gemini-3-pro-image
+    # 정기 보고서(주간·월간)의 표지 그림 (ADR 0147, config/periodicals.yaml) — 위 image_model(제안서 그림)과 따로다.
+    #   공식 가격표(2026-12-31 확인): 유료 등급만. 100만 토큰당 입력 $1.50 · 그림 $30(2K 한 장 1,680 토큰 = $0.0504) ·
+    #   글과 추론 $7.50. 2K 의 2:3 은 1664×2496 이고, 받은 뒤 A4 비율로 자른다(A4 와 꼭 같은 비율은 없다).
+    periodical_image:
+      model: gemini-nano-banana-3
+      size: 2K               # 1K | 2K | 4K | 8K
+      aspect: '2:3'
+      price: {input: 1.50, image: 30, text: 7.50, estimate_usd: 0.07}  # estimate_usd: 사용량을 받지 못한 한 장
+      daily_cap: 30          # 하루에 부르는 횟수 — 제안서 그림(figures.yaml daily_image_cap)과 따로 센다
+      budget_counter: data/cache/periodical_image_budget.json
     # auto: response_format(json_object) 먼저, 거부(오류)하면 프롬프트 폴백. 실응답 확인 전 기본값.
     json_mode: auto
     # 프로세스 내 공유 호출 제한기 (adapters/llm/rate_limiter): 같은 provider 의 모든 단계(검토·차별화·추천·판독)가
@@ -111,6 +121,13 @@ budget:                  # 외부(gemini) LLM 일일 전체 호출 상한 (레�
   gemini_daily_calls: 3000
   counter: data/cache/llm_budget.json   # {"date","count"} — API·CLI·MCP 가 같은 파일을 본다
 
+# 외부 모델의 단가 — 100만 토큰당 달러(출력은 추론 토큰 포함). 정기 보고서가 한 번 실행의 비용 상한을 셀 때 쓴다
+# (ADR 0147). 위 이름표의 모델을 바꾸면 여기에 줄을 더한다 — 없으면 unknown 으로 넉넉히 어림하고 어림이라고 표시한다.
+prices:
+  models:
+    gemini-4-carbon: {input: 4, output: 20}      # 공식 가격표 2026-12-31 확인
+  unknown: {input: 10, output: 50}
+
 # 단계별 설정. provider 를 적지 않으면 기본 provider. model 을 적지 않으면 provider 표의 model.
 # backup_tier: 그 단계의 이름표가 실패했을 때 한 번 대신할 이름표, backup_wait: 그때의 대기 상한(없으면 wait).
 #   가벼운 모델의 wait 는 짧게(측정 최대 16초의 약 2배, 다시 보내지 않음) — 30 + 60×2 = 150초로 대기 상한 안이다(429·교정 재요청 제외).
@@ -159,6 +176,11 @@ stages:
   final_report_compare: {provider: gemini, tier: fast, max_tokens: 4000, wait: {seconds: 60, retries: 1}}
   # 편집 화면의 고른 문단 고치기(ADR 0134, config/editor.yaml ai) = 이름표 main. 실패하면 clarify(로컬)가 대신한다
   editor: {provider: gemini, max_tokens: 8000, wait: {seconds: 60, retries: 1}}
+  # 정기 보고서(ADR 0147) = 이름표 main. 요약(여러 건씩) · 쪽의 글 · 후보 고르기(표지 주제, 월간의 핵심과 심층 주제).
+  # 로컬 모델이 대신하지 않는다 — 실패하면 알리고 담당자가 다시 누른다
+  periodical_summary: {provider: gemini, max_tokens: 6000, wait: {seconds: 60, retries: 1}}
+  periodical_write: {provider: gemini, max_tokens: 8000, wait: {seconds: 90, retries: 1}}
+  periodical_topics: {provider: gemini, max_tokens: 6000, wait: {seconds: 60, retries: 1}}
   # 고친 문단을 원래 글과 견주기 (editor.yaml ai.compare, ADR 0145) = 이름표 fast. 로컬이 대신하지 않는다.
   # 사람이 화면에서 기다리므로 짧게 — 넘으면 규칙이 찾은 것을 모두 보인다
   editor_compare: {provider: gemini, tier: fast, max_tokens: 4000, wait: {seconds: 25, retries: 0}}

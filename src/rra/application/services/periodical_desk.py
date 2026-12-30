@@ -364,12 +364,13 @@ class PeriodicalDesk:
                 update[key] = " ".join(value.split()) if isinstance(value, str) else value
         cover = cover.model_copy(update=update)
         limits = self.settings.text
-        if (cover.title != issue.cover.title and len(cover.title) > limits.cover_title_chars) or (
+        most = self.settings.cover_title_chars(issue.kind)
+        if (cover.title != issue.cover.title and len(cover.title) > most) or (
             cover.subtitle != issue.cover.subtitle
             and len(cover.subtitle) > limits.cover_subtitle_chars
         ):
             raise PeriodicalRejected(
-                f"표지 제목은 {limits.cover_title_chars}자, 부제는 {limits.cover_subtitle_chars}자"
+                f"표지 제목은 {most}자, 부제는 {limits.cover_subtitle_chars}자"
                 "까지 적을 수 있습니다.",
                 "too_long",
             )
@@ -673,6 +674,7 @@ class PeriodicalDesk:
         }
         status: JobStatus = "failed"
         message = FAILED
+        estimated = spending.estimated
         try:
             message = await steps[step.kind](owner, self._editable(issue_id), step, run)
             status = "done"
@@ -693,6 +695,8 @@ class PeriodicalDesk:
         finally:
             try:
                 self._keep_cost(owner, issue_id, spending, before)
+                if n := spending.estimated - estimated:
+                    run.notices.append(f"AI 비용 가운데 {n}번은 어림한 값입니다.")
                 run.note(status=status, message=message)
             except (PeriodicalUnreadable, PeriodicalConflict) as e:
                 logger.error("periodical.unsaved step=%s kind=%s", step.kind, type(e).__name__)
@@ -931,7 +935,7 @@ class PeriodicalDesk:
             palettes=cfg.palettes,
             spending=run.spending,
         )
-        new = texts.usable_topics(got, self._ground(issue), cfg)
+        new = texts.usable_topics(got, self._ground(issue), cfg, issue.kind)
         if not new:
             raise WriterFailed("쓸 수 있는 주제를 받지 못했습니다. 다시 눌러 주십시오.")
         old = issue.cover.topics

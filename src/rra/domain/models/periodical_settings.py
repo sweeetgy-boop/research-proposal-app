@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -115,6 +116,8 @@ class _KindSettings(_Config):
     palette: str = ""  # 기본 색 묶음. 비면 palettes 의 첫째
     default_image: str = "periodicals/cover3d.jpg"  # 기본 표지 — 설정 폴더 기준
     strip: Strip = Strip()  # 머리 띠의 기본 자리
+    # 표지 제목의 글자 수. 0 이면 text.cover_title_chars — 표지의 글자 크기가 호의 종류마다 다르다
+    cover_title_chars: int = Field(default=0, ge=0, le=40)
 
 
 class WeeklySettings(_KindSettings):
@@ -146,6 +149,17 @@ class TextSettings(_Config):
     word_chars: int = Field(default=6, ge=1, le=20)  # 큰 숫자 대신 쓰는 낱말
     cover_title_chars: int = Field(default=10, ge=3, le=40)
     cover_subtitle_chars: int = Field(default=30, ge=5, le=100)
+
+
+class AiSettings(_Config):
+    """AI 에게 보이는 자료의 양."""
+
+    summary_chars: int = Field(default=2500, ge=200, le=20_000)  # 요약할 때 소식 하나의 글
+    lead_chars: int = Field(default=8000, ge=500, le=40_000)  # 핵심 기사를 쓸 때 소식 하나의 글
+    brief_chars: int = Field(default=1200, ge=0, le=20_000)  # 짧은 소식을 쓸 때 소식 하나의 글
+    facts: int = Field(default=30, ge=1, le=200)  # 소식 하나에서 보이는 수
+    prompt_chars: int = Field(default=60_000, ge=5_000, le=110_000)  # 한 번에 보내는 자료 모두
+    spares: int = Field(default=2, ge=0, le=5)  # 검사에서 빠질 것에 대비해 더 받는 후보
 
 
 class CoverSettings(_Config):
@@ -185,6 +199,11 @@ class ScheduleSettings(_Config):
     monthly: ScheduleSlot = ScheduleSlot(weekday="wed")
     max_cost_usd: float = Field(default=1.0, gt=0, le=100, allow_inf_nan=False)  # 한 번 실행에
     catch_up_days: int = Field(default=6, ge=0, le=31)  # 놓친 차례를 늦게라도 하는 날수
+    starts_on: date | None = None  # 이 날보다 앞선 차례는 놓친 것으로 치지 않는다
+    source_retries: int = Field(default=2, ge=0, le=5)  # 연결하지 못한 자료원을 다시 묻는 횟수
+    retry_minutes: float = Field(default=5, ge=0, le=30)
+    limit_minutes: float = Field(default=60, gt=0, le=240)  # 한 차례의 시간 상한
+    wait_minutes: float = Field(default=60, ge=0, le=240)  # 백업·배포가 끝나기를 기다리는 상한
 
 
 class Wording(_Config):
@@ -193,6 +212,7 @@ class Wording(_Config):
     nothing_found: str = "{period} 확인된 자료 없음"
     not_reached: str = "{period} 자료를 확인하지 못함"  # 물은 자료원이 모두 실패했다
     not_picked: str = "{period} 고른 소식 없음"
+    empty_week: str = "확인된 소식 없음"  # 월간 흐름표에서 소식이 없는 주
     meaning: str = "우리 연구원에 주는 의미"
     proposal_checked: str = "‘{heading}’은 AI 제안을 담당자가 확인한 것입니다."
     cover_note: str = "표지 그림은 내용을 표현한 삽화로, 실제 장비나 열차가 아닙니다."
@@ -222,6 +242,7 @@ class PeriodicalSettings(_Config):
     weekly: WeeklySettings = WeeklySettings()
     monthly: MonthlySettings = MonthlySettings()
     text: TextSettings = TextSettings()
+    ai: AiSettings = AiSettings()
     cover: CoverSettings = CoverSettings()
     entry: EntrySettings = EntrySettings()
     schedule: ScheduleSettings = ScheduleSettings()
@@ -229,6 +250,10 @@ class PeriodicalSettings(_Config):
     palettes: tuple[Palette, ...] = ()
     conditions: tuple[ConditionSpec, ...] = ()
     wording: Wording = Wording()
+
+    def cover_title_chars(self, kind: str) -> int:
+        own = self.weekly if kind == "weekly" else self.monthly
+        return own.cover_title_chars or self.text.cover_title_chars
 
     @model_validator(mode="after")
     def _consistent(self) -> PeriodicalSettings:

@@ -61,6 +61,7 @@ from rra.domain.rules import periodical_items as found_items
 from rra.domain.rules import periodical_layout as layout
 from rra.domain.rules import periodical_month as month
 from rra.domain.rules import periodical_period as periods
+from rra.domain.rules.periodical_schedule import may_watch
 from rra.domain.rules.periodical_text import TextRejected
 from rra.entrypoints.api.cancellable import cancel_on_disconnect
 from rra.entrypoints.api.context import STAFF_ONLY, ApiProblem
@@ -310,7 +311,12 @@ def register(app, ctx) -> None:
     async def periodical_about(request: Request) -> dict[str, Any]:
         who = ctx.require_login(request)
         cfg = desk.settings
-        return {
+        board = ctx.services.get("periodical_schedule")
+        notify: dict[str, Any] = {}  # 없으면 화면이 [초안 알림 받기]를 보이지 않는다
+        if board is not None and may_watch(who):
+            with contextlib.suppress(PeriodicalUnreadable):
+                notify = {"notify": board.watching(ctx.owner_key(request))}
+        return notify | {
             "can_make": flow.allows(who, "make"),
             "kinds": [
                 {
@@ -331,7 +337,8 @@ def register(app, ctx) -> None:
             "palettes": [p.model_dump() for p in cfg.palettes],
             "conditions": [{"id": c.id, "label": c.label} for c in cfg.conditions],
             "limits": {
-                "cover_title": cfg.text.cover_title_chars,
+                "cover_title": cfg.cover_title_chars("monthly"),
+                "cover_title_weekly": cfg.cover_title_chars("weekly"),
                 "cover_subtitle": cfg.text.cover_subtitle_chars,
                 "word": cfg.text.word_chars,
                 "entry_text": cfg.entry.max_text_chars,

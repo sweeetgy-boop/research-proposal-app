@@ -27,7 +27,9 @@ def writer(parts, cfg):
         from rra.adapters.fake.periodicals import FakePeriodicalWriter
 
         return FakePeriodicalWriter()
-    return None
+    from rra.compose_ext import _periodical_ai
+
+    return _periodical_ai.writer(parts, cfg)
 
 
 def painter(parts, cfg, covers):
@@ -36,7 +38,9 @@ def painter(parts, cfg, covers):
         from rra.adapters.fake.periodicals import FakeCoverPainter
 
         return FakeCoverPainter(covers["weekly"])
-    return None
+    from rra.compose_ext import _periodical_ai
+
+    return _periodical_ai.painter(parts, cfg)
 
 
 def printing(parts, cfg):

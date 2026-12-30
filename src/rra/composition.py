@@ -37,9 +37,11 @@ from rra.config_loader import (
     llm_config,
     llm_fallback,
     llm_key_present,
+    llm_prices,
     molit_config,
     overlap_candidates,
     own_unit,
+    periodical_image_config,
     photos_config,
     pipeline_config,
     policy_suggest_config,
@@ -2214,16 +2216,10 @@ _FIGURE_BUDGETS: dict[tuple[str, int], Any] = {}
 def build_image_generator(settings: Settings | None = None):
     """[G] Nano Banana Pro(ImageGeneratorPort). gemini 키가 없으면 None → 기본 그림만.
     일일 상한(figures.daily_image_cap)은 FileDailyBudget 하나를 프로세스 안에서 공유한다."""
-    from rra.adapters.llm.daily_budget import FileDailyBudget
-    from rra.adapters.llm.image_gen import GeminiImageGenerator
-    from rra.adapters.llm.rate_limiter import limiter_for
-
     settings = settings or load_settings()
     cfg = figures_config(settings)
-    llm_cfg = llm_config(settings, "review", provider="gemini")
-    if not llm_key_present(settings, llm_cfg):
+    if not llm_key_present(settings, llm_config(settings, "review", provider="gemini")):
         return None
-    key = settings.gemini_api_key.get_secret_value() if settings.gemini_api_key else ""
     providers = read_config("llm.yaml", settings).get("providers") or {}
     gemini = providers.get("gemini") or {}
     image_model = str(gemini.get("image_model") or "").strip()
@@ -2233,17 +2229,68 @@ def build_image_generator(settings: Settings | None = None):
             "그림 생성 모델 없이 기본 그림만 씁니다."
         )
         return None
-    budget = None
-    if cfg["daily_image_cap"] > 0:
-        bkey = (str(cfg["budget_counter"]), cfg["daily_image_cap"])
-        if bkey not in _FIGURE_BUDGETS:
-            _FIGURE_BUDGETS[bkey] = FileDailyBudget(cfg["budget_counter"], cfg["daily_image_cap"])
-        budget = _FIGURE_BUDGETS[bkey]
+    return _gemini_images(
+        settings,
+        model=image_model,
+        budget=_image_budget(cfg["budget_counter"], cfg["daily_image_cap"]),
+        cache_dir=cfg["cache_dir"],
+    )
+
+
+def build_cover_painter(settings: Settings, style: Sequence[bytes]):
+    """정기 보고서의 표지 그림(CoverPainterPort, ADR 0147). `style` 은 화풍 기준으로 함께 보내는
+    JPEG. 모델·단가·하루 횟수는 llm.yaml providers.gemini.periodical_image — 제안서 그림과 따로다.
+    gemini 키나 그 칸이 없으면 None."""
+    from rra.adapters.llm.cover_painter import GeminiCoverPainter
+
+    cfg = periodical_image_config(settings)
+    if cfg is None or not llm_key_present(
+        settings, llm_config(settings, "review", provider="gemini")
+    ):
+        return None
+    counter = data_location(settings, "periodical_image_budget")
+    return GeminiCoverPainter(
+        _gemini_images(
+            settings,
+            model=cfg.model,
+            budget=_image_budget(counter, cfg.daily_cap),
+            stage="periodical_cover",
+        ),
+        template=build_prompt_library(settings).named("periodical_cover"),
+        style=style,
+        cfg=cfg,
+        ocr=_mac_ocr(),
+    )
+
+
+def build_llm_cost_meter(settings: Settings):
+    """외부 AI 호출의 비용을 재는 자(LLMCostMeterPort, ADR 0147) — 단가는 llm.yaml prices."""
+    from rra.adapters.llm.cost_meter import LLMCostMeter
+
+    return LLMCostMeter(llm_prices(settings))
+
+
+def _image_budget(counter: Path, cap: int):
+    from rra.adapters.llm.daily_budget import FileDailyBudget
+
+    if cap <= 0:
+        return None
+    key = (str(counter), cap)
+    if key not in _FIGURE_BUDGETS:
+        _FIGURE_BUDGETS[key] = FileDailyBudget(counter, cap)
+    return _FIGURE_BUDGETS[key]
+
+
+def _gemini_images(settings: Settings, *, model: str, budget, cache_dir=None, **extra):
+    from rra.adapters.llm.image_gen import GeminiImageGenerator
+    from rra.adapters.llm.rate_limiter import limiter_for
+
+    llm_cfg = llm_config(settings, "review", provider="gemini")
     rate = llm_cfg.get("rate") or {}
     return GeminiImageGenerator(
         base_url=llm_cfg["base_url"],
-        api_key=key,
-        model=image_model,
+        api_key=settings.gemini_api_key.get_secret_value() if settings.gemini_api_key else "",
+        model=model,
         allowed_hosts=allowed_domains(settings),
         timeout_sec=float(llm_cfg["timeout"]["read"]),
         attempts=int(llm_cfg["retry"]["attempts"]),
@@ -2253,9 +2300,10 @@ def build_image_generator(settings: Settings | None = None):
             per_minute=int(rate.get("per_minute", 60)),
         ).for_model(image_model),
         budget=budget,
-        cache_dir=cfg["cache_dir"],
+        cache_dir=cache_dir,
         # Argon 연결 상태(ADR 0055 덧붙임) — 그림은 gemini_image, 키 무효만 gemini 에도
         status=build_llm_status(settings),
+        **extra,
     )
 
 
@@ -2358,8 +2406,10 @@ def _figure_remote_stage(settings: Settings) -> str:
 
 def _figure_ocr(cfg):
     """[23] 그림 글자 크기 어림용 OCR — macOS Vision 이 있을 때만 (없으면 밑그림 값)."""
-    if not cfg["fit"]["ocr"]:
-        return None
+    return _mac_ocr() if cfg["fit"]["ocr"] else None
+
+
+def _mac_ocr():
     from rra.adapters.vision.ocr_mac import MacVisionOcr, ocr_available
 
     return MacVisionOcr() if ocr_available() else None
@@ -2386,6 +2436,13 @@ def active_periodical_jobs(settings: Settings) -> int:
     if not feature_config(settings, "periodicals", PeriodicalSettings).enabled:
         return 0
     return len(active_issues(feature_data_dir(settings, "periodicals")))
+
+
+def build_scheduled_drafts(settings: Settings):
+    """정기 보고서의 예약 실행(ScheduledDrafts, ADR 0147). 예약이 모두 꺼져 있으면 None."""
+    from rra.compose_ext._periodical_schedule import build_scheduled_drafts as build
+
+    return build(settings)
 
 
 def build_run_manager(

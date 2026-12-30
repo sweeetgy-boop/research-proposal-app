@@ -544,3 +544,19 @@ async def test_router_gives_a_number_to_notifications_without_one():
         and len({first, second, third}) == 3
     )
     assert given.id in (first, second, third)
+
+
+async def test_a_letter_goes_to_staff_and_admin_with_the_fixed_text_only():
+    """정해진 글로 나가는 알림(ADR 0147) — 알림의 제목·까닭은 메일에 없다."""
+    kit = Kit()
+    kit.inbox.save_prefs(STAFF, NotifyPrefs(email=ADDRESS))
+    link = "/trends/periodicals/weekly-20270104"
+    over = {"title": "지어낸 소식 제목", "link": link, "letter": "periodical_unfinished"}
+    await kit.router.notify(user_note(**over))
+    await kit.router.notify(admin_note(**over, mail=None))
+    await kit.drain()
+    assert [m["to"] for m in kit.mail.sent] == [ADDRESS, ADMIN_TO]
+    for mail in kit.mail.sent:
+        subject, body = mail["subject"], mail["body"]
+        assert (subject, body) == rules.letter_mail("periodical_unfinished", APP, link)
+        assert "지어낸" not in subject + body

@@ -405,3 +405,27 @@ def test_settings_shape():
     assert rules.retry_note(attempt=1, final=True) == "다시 보내지 않았습니다"
     assert cfg.mail_concurrency == 2 and cfg.shutdown_grace_seconds == 5.0
     assert cfg.daily.job_timeout_minutes == 10
+
+
+# ── 정해진 글로 나가는 알림 (ADR 0147) ─────────────────────
+def test_a_letter_is_one_fixed_sentence_and_the_screen_address():
+    from typing import get_args
+
+    from rra.domain.models.notification import Letter
+
+    assert set(rules.LETTER_TEXT) == set(get_args(Letter)) - {""}
+    for letter, text in rules.LETTER_TEXT.items():
+        subject, body = rules.letter_mail(letter, "https://studio.example.com", "/trends/x")
+        assert subject == f"[Research Studio] {text}"
+        assert body == f"{text}\n\nhttps://studio.example.com/trends/x\n"
+        for link in ("//evil.example.com", "https://evil.example.com", ""):
+            assert "http" not in rules.letter_mail(letter, "https://studio.example.com", link)[1]
+
+
+def test_a_letter_is_not_written_into_the_inbox():
+    """옛 코드는 모르는 칸이 든 알림을 읽지 못한다 — 알림함의 꼴을 바꾸지 않는다."""
+    note = Notification(
+        id=new_notification_id(), audience="user", user=STAFF, kind="system", title="글",
+        letter="periodical_ready",
+    )  # fmt: skip
+    assert "letter" not in note.model_dump(mode="json")

@@ -258,12 +258,17 @@ class PeriodicalJob(_Model):
 
 
 # ── 예약 실행 ────────────────────────────────────────────
+TryResult = Literal["running", "made", "existed", "taken", "no_items", "cost_cap", "failed"]
+
+
 class ScheduledTry(_Model):
     """예약 실행이 해 본 차례 하나 — 실패해도 같은 차례를 저절로 다시 하지 않는다."""
 
     issue: IssueId
-    at: str = ""
-    result: Literal["running", "made", "existed", "no_items", "cost_cap", "failed"] = "running"
+    at: str = ""  # 시작한 때
+    result: TryResult = "running"
+    cost_usd: float = 0
+    told: bool = False  # 알렸거나 알릴 것이 없다. 거짓으로 남으면 다음 실행이 알린다
 
 
 # ── 호 ───────────────────────────────────────────────────
@@ -313,6 +318,7 @@ class Overflow(_Model):
 
     slot: str
     by_px: float = Field(default=0, ge=0)  # 견본의 1240×1754 자로 잰 넘친 길이
+    longest: str = ""  # 쪽이 아래로 넘쳤을 때 그 쪽에서 가장 긴 글 칸 — 밀려난 칸과 다를 수 있다
 
 
 class Problem(_Model):

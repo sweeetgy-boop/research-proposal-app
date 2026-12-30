@@ -37,6 +37,13 @@ def choices(issue: Issue, fixed: Collection[str]) -> list[WeekChoice]:
     return [chosen.get(w.start, WeekChoice(start=w.start)) for w in missing(issue.period, fixed)]
 
 
+def refilled(issue: Issue) -> str:
+    """확정한 주간호가 없어 새로 찾은 주를 밝히는 글. 없거나 아직 찾지 않았으면 빈칸."""
+    found = {w.start for w in issue.weeks if w.choice == "find"} if issue.lanes else set()
+    names = [f"{n}주" for n, w in enumerate(periods.weeks_of(issue.period), 1) if w.start in found]
+    return f"{'·'.join(names)}는 확정한 주간호가 없어 자료를 새로 찾았습니다." if names else ""
+
+
 def collect(
     weeklies: Sequence[Issue], period: Period, alike: found_items.Sameness
 ) -> tuple[list[NewsItem], list[LaneResult], list[MadeFrom]]:

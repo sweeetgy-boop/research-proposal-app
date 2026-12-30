@@ -392,6 +392,12 @@ _DATA_LOCATIONS: dict[str, tuple[Callable[[Settings], Mapping[str, Any]], str, s
     # 배포 버전 파일 (tools/deploy.sh 가 쓰고 /healthz·화면 하단이 읽는다)
     "deploy_version": (lambda s: {}, "", "data/deploy/version.json"),
     # [G] 그림: Nano Banana 일일 상한 카운터·같은 명세 캐시
+    # 정기 보고서 표지 그림의 하루 횟수 (ADR 0147) — 제안서 그림과 따로 센다
+    "periodical_image_budget": (
+        lambda s: _periodical_image(s),
+        "budget_counter",
+        "data/cache/periodical_image_budget.json",
+    ),
     "figure_budget": (
         lambda s: read_config("figures.yaml", s),
         "budget_counter",
@@ -839,6 +845,26 @@ def _figure_asset_dir(settings: Settings, value: str) -> Path:
         cands.append(config_dir.joinpath(*path.parts[1:]))
     cands.append(Path(__file__).resolve().parents[2] / path)
     return next((c for c in cands if c.exists()), cands[0])
+
+
+def llm_prices(settings: Settings):
+    """llm.yaml prices → PriceTable (ADR 0147). 없으면 모든 모델을 넉넉히 어림한다."""
+    from rra.domain.models.llm_price import PriceTable
+
+    return PriceTable.model_validate(read_config("llm.yaml", settings).get("prices") or {})
+
+
+def periodical_image_config(settings: Settings):
+    """llm.yaml providers.gemini.periodical_image → PeriodicalImageSettings. 칸이 없으면 None."""
+    from rra.domain.models.llm_price import PeriodicalImageSettings
+
+    raw = _periodical_image(settings)
+    return PeriodicalImageSettings.model_validate(raw) if raw else None
+
+
+def _periodical_image(settings: Settings) -> Mapping[str, Any]:
+    providers = read_config("llm.yaml", settings).get("providers") or {}
+    return (providers.get("gemini") or {}).get("periodical_image") or {}
 
 
 def figures_config(settings: Settings) -> dict[str, Any]:

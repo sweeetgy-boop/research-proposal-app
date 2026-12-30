@@ -1,0 +1,167 @@
+"""정기 보고서의 글쓰기 — 가짜 AI 로만."""
+
+import pytest
+
+from rra.application.ports.auth import BudgetExhausted
+from rra.application.ports.llm import Stalled
+from rra.application.ports.periodical_writer import (
+    CostCapReached,
+    PeriodicalWriterPort,
+    Spending,
+    WriteRequest,
+    WriterFailed,
+)
+from rra.application.usecases import write_periodical as use
+from rra.domain.models.periodical import FoundItem
+from rra.domain.models.periodical_content import WeeklyContent
+from rra.domain.rules import periodical_text as texts
+from tests.periodical_ai import CALL, CFG, MONTH, WEEK, ScriptedLLM, item, writer
+
+ITEMS = [
+    item(1, "가상 노선의 점검 시간이 90분에서 30분으로 줄었다."),
+    item(2, "시험용 차량이 시연에서 최대 120km로 달렸다."),
+    item(3, "레일 마모를 사진으로 재는 방법을 다뤘다."),
+]
+
+
+def said(text, *ids):
+    return {"text": text, "sources": list(ids)}
+
+
+def highlight(n, title, body, **figure):
+    return {"figure": figure, "title": said(title, f"n{n}"), "body": [said(body, f"n{n}")]}
+
+
+PAGE = {
+    "highlights": [
+        highlight(1, "짧아진 점검", "점검 시간이 7분으로 줄었다.", fact="n1.f2"),  # 없는 수
+        highlight(3, "사진으로 재는 마모", "레일 마모를 사진으로 잰다.", word="사진"),
+        highlight(1, "짧아진 점검", "점검 시간이 30분으로 줄었다.", fact="n1.f2", word="점검"),
+    ],
+    "lead": "n1",
+    "news": [{"item": "n3", "title": "사진으로 재는 마모", "body": ["레일 마모를 사진으로 잰다."]}],
+}
+SIDES = {
+    "before": {"label": "이전", "fact": "n1.f1"},
+    "after": {"label": "이후", "fact": "n1.f2"},
+}
+LEAD = {
+    "title": said("점검 시간이 줄었다", "n1"),
+    "body": [said("점검 시간이 90분에서 30분으로 줄었다.", "n1")],
+    "figure": {"fact": "n1.f2", "word": "점검"},
+    "figure_note": [said("점검에 드는 시간이다.", "n1")],
+    "meaning": {"heading": "살펴볼 점", "sentences": [said("같은 방법을 살펴볼 만하다.", "n1")]},
+    "diagrams": [
+        {"kind": "bars", "title": "막대", "sources": ["n1"], "bars": [{"label": "하나뿐"}]},
+        {"kind": "before_after", "title": "달라진 시간", "sources": ["n1"], **SIDES},
+    ],
+}
+
+
+async def write(*answers, items=ITEMS, spending=None, lead=""):
+    llm = ScriptedLLM(*answers)
+    spending = spending or Spending()
+    got = await writer(llm).write(WriteRequest(WEEK, items, lead=lead), spending=spending)
+    return got, llm, spending
+
+
+async def test_a_weekly_page_survives_the_checks():
+    assert isinstance(writer(ScriptedLLM()), PeriodicalWriterPort)
+    got, llm, spending = await write(PAGE, LEAD)
+    assert isinstance(got, WeeklyContent)
+    done, dropped = texts.checked(got, texts.ground(ITEMS, CFG), CFG)
+    # 없는 수를 쓴 후보는 뒤로 밀려 예비가 빈자리를 채운다
+    assert [h.title.text for h in done.highlights[:2]] == ["사진으로 재는 마모", "짧아진 점검"]
+    assert dropped == [("highlights.h1", "number")]
+    assert done.lead.figure.measure.value == "30"
+    # 견줄 값이 없는 막대는 건너뛰고 다음 후보를 그린다
+    assert done.lead.diagram.kind == "before_after"
+    assert done.lead.diagram.after.measure.text.startswith("30")
+    assert spending.spent_usd == pytest.approx(2 * CALL) and len(llm.prompts) == 2
+
+
+async def test_every_other_item_gets_a_row_even_if_the_ai_forgot_it():
+    got, _, _ = await write(PAGE, LEAD)
+    assert [r.title.sources for r in got.news] == [["n2"], ["n3"]]  # 핵심 기사는 빠진다
+    assert got.news[0].body[0].text == ITEMS[1].summary
+    assert got.news[1].title.text == "사진으로 재는 마모"
+
+
+async def test_the_chosen_lead_wins():
+    got, llm, _ = await write(PAGE, {**LEAD, "title": said("시연", "n2")}, lead="n2")
+    assert "n2 로 정했다" in llm.prompts[0] and "[핵심 기사의 소식] n2" in llm.prompts[1]
+    assert [r.title.sources[0] for r in got.news] == ["n1", "n3"]
+
+
+async def test_asks_again_once_and_checks_the_cap_before_each_ask():
+    got, llm, spending = await write("엉뚱한 답", PAGE, LEAD)
+    assert use.AGAIN in llm.prompts[1] and spending.spent_usd == pytest.approx(3 * CALL)
+    llm = ScriptedLLM("엉뚱한 답", PAGE)
+    spending = Spending(limit_usd=CALL / 2)
+    with pytest.raises(CostCapReached):  # 다시 묻기 전에도 본다
+        await writer(llm).write(WriteRequest(WEEK, ITEMS), spending=spending)
+    assert len(llm.prompts) == 1 and spending.spent_usd == pytest.approx(CALL)
+    with pytest.raises(WriterFailed, match="읽지 못했습니다"):
+        await write("엉뚱한 답", "또 엉뚱한 답")
+
+
+@pytest.mark.parametrize(
+    ("error", "text"),
+    [
+        (BudgetExhausted("비밀"), use.WHY["budget"]),
+        (Stalled("비밀"), use.WHY["timeout"]),
+        (RuntimeError("비밀"), use.FAILED),
+    ],
+)
+async def test_failures_say_why_without_the_detail(error, text, caplog):
+    spending = Spending()
+    with pytest.raises(WriterFailed) as e:
+        await write(error, spending=spending)
+    assert str(e.value) == text and "비밀" not in caplog.text
+    assert spending.spent_usd > 0  # 실패한 호출의 비용도 센다
+
+
+async def test_no_ai_and_no_items():
+    with pytest.raises(WriterFailed, match="연결되지"):
+        await writer(None).write(WriteRequest(WEEK, ITEMS), spending=Spending())
+    with pytest.raises(WriterFailed, match="바탕이 될 소식"):
+        await writer(ScriptedLLM()).write(WriteRequest(WEEK, []), spending=Spending())
+
+
+async def test_monthly_writing_is_not_here_yet():
+    llm = ScriptedLLM()
+    with pytest.raises(WriterFailed, match="준비 중"):
+        await writer(llm).write(WriteRequest(MONTH, ITEMS), spending=Spending())
+    assert llm.prompts == []
+
+
+async def test_summaries_keep_the_order_and_mark_the_missing():
+    found = [FoundItem(source="fake", lane="news", title=t, text="글") for t in "가나다"]
+    llm = ScriptedLLM(
+        {"items": [{"id": "s3", "summary": "셋.", "field": "track", "related": True},
+                   {"id": "s1", "summary": "", "related": False}]}
+    )  # fmt: skip
+    got = await writer(llm).summarize(found, spending=Spending())
+    assert got[1] is None and got[2].summary == "셋." and got[0].related is False
+    assert await writer(ScriptedLLM()).summarize([], spending=Spending()) == []
+
+
+async def test_topics_and_plan_survive_the_checks():
+    row = {"title": "밤의 점검", "subtitle": "짧아진 점검", "reason": "이유.", "items": ["n1"]}
+    long = {**row, "title": "글자 수를 훌쩍 넘기는 표지 제목"}
+    llm = ScriptedLLM(
+        {"topics": [long, {**row, "palette": "teal"}]},
+        {"highlights": [row], "topics": [{**row, "items": ["n1", "n3"]}]},
+    )
+    base, spending = texts.ground(ITEMS, CFG), Spending()
+    use_it = writer(llm)
+    topics = await use_it.topics(WEEK, ITEMS, n=3, palettes=CFG.palettes, spending=spending)
+    kept = texts.usable_topics(topics, base, CFG, "weekly")
+    assert [(t.title, t.palette) for t in kept] == [("밤의 점검", "teal")]
+    plan = await use_it.plan(MONTH, ITEMS, highlights=5, topics=3, spending=spending)
+    plan = texts.usable_plan(plan, base, CFG)
+    assert plan.picks == ["h1"] and plan.topics[0].items == ["n1", "n3"]
+    assert "핵심 7개, 심층 주제 5개" in llm.prompts[1]
+    # 표지 제목의 상한은 호의 종류마다 다르다
+    assert f"제목 {CFG.cover_title_chars('weekly')}자까지" in llm.prompts[0]
+    assert all(c.label in llm.prompts[0] for c in CFG.conditions)

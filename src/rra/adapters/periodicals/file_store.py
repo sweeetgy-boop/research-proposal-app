@@ -158,6 +158,19 @@ class FilePeriodicalStore(_Root):
             self._write(self._dir(issue.id) / "issue.json", _dump(saved))
             return saved
 
+    def discard(self, issue_id: str, *, base_version: int) -> None:
+        with self._locked():
+            now, folder = self._current(issue_id, base_version), self._dir(issue_id)
+            with _disk():
+                if (
+                    now.items
+                    or now.published
+                    or any((folder / name).exists() for name in ("versions", "covers"))
+                ):
+                    raise PeriodicalConflict("내용이 있는 호는 없앨 수 없습니다.")
+                (folder / "issue.json").unlink()
+                (folder / "job.json").unlink(missing_ok=True)
+
     def fix(self, issue: Issue, pdf: bytes, *, base_version: int) -> Issue:
         with self._locked():
             now = self._current(issue.id, base_version)
@@ -269,9 +282,11 @@ class FilePeriodicalStore(_Root):
 
 
 def active_issues(root: Path) -> list[str]:
-    """지금 뒤에서 일이 도는 호 — 배포가 재시작하기 전에 본다."""
+    """지금 뒤에서 일이 도는 호 — 배포가 재시작하기 전에 본다. 예약 실행은 걸음 사이에 잡은 호가
+    없을 때도 하나로 센다."""
     store = FilePeriodicalStore(root)
-    return [i for i in store.ids() if store.alive(i)]
+    running = [i for i in store.ids() if store.alive(i)]
+    return running or (["schedule"] if FilePeriodicalSchedule(root).held() else [])
 
 
 class FilePeriodicalSchedule(_Root):
@@ -292,6 +307,16 @@ class FilePeriodicalSchedule(_Root):
         if not isinstance(data, dict) or not isinstance(data.get(key), dict):
             raise PeriodicalUnreadable(BROKEN)
         return data[key]
+
+    def hold(self) -> FileLockClaim | None:
+        with _disk():
+            ensure_dir(self.root)
+            fd = try_lock(self.root / ".schedule.lock")
+        return None if fd is None else FileLockClaim(fd)
+
+    def held(self) -> bool:
+        with _disk():
+            return is_locked(self.root / ".schedule.lock")
 
     def tries(self) -> list[ScheduledTry]:
         rows = self._part("schedule.json", "tries")
