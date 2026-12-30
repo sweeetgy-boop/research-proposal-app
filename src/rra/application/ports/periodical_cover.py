@@ -10,7 +10,11 @@ from rra.domain.models.periodical_settings import Palette
 
 
 class PainterFailed(Exception):
-    """그리지 못했다. 글은 화면에 보여도 되는 말이다."""
+    """그리지 못했다. 글은 화면에 보여도 되는 말이다. `cost_usd` 는 그래도 든(들었을) 비용."""
+
+    def __init__(self, text: str = "", cost_usd: float = 0):
+        super().__init__(text)
+        self.cost_usd = cost_usd
 
 
 @dataclass(frozen=True)

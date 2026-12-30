@@ -1,4 +1,4 @@
-"""통계의 집계 기간 (ADR 0147) — "2021~2026년 장애 300건" 을 "최근 300건" 으로 옮기지 않게.
+"""통계의 집계 기간 (ADR 0147) — "2011~2014년 장애 300건" 을 "최근 300건" 으로 옮기지 않게.
 순수 함수.
 
 막지 않는다: 어느 수까지 그 기간의 것인지는 글의 짜임으로 어림한 것이라, 글을 쓸 때 한 번 더
@@ -45,7 +45,7 @@ def periods_of(text: str) -> list[tuple[Measure, str]]:
 def comparable(text: str) -> tuple[str, list[str]]:
     """막대로 견줄 만한 수 — (기간, 수들). 같은 기간을 센 같은 단위의 수, 없으면 해마다의 수.
 
-    비율이 있으면 비율을 준다: "총 300건 중 120건(40%), 60건(20%)" 의 건수에는 전체가 섞여 있다."""
+    비율이 있으면 비율을 준다: "총 250건 중 110건(44%), 70건(28%)" 의 건수에는 전체가 섞여 있다."""
     groups: dict[tuple[str, str], list[str]] = {}
     for m, period in periods_of(text):
         rows = groups.setdefault((period, m.unit), [])

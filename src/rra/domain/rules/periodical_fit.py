@@ -132,7 +132,8 @@ def lighter(
             said = lead.meaning.sentences[:-1]
             less = {"meaning": lead.meaning.model_copy(update={"sentences": said})}
         elif len(lead.figure_note) > 1:
-            less = {"figure_note": lead.figure_note[:-1]}
+            told = [s for s in lead.figure_note if tells(s, lead.figure.measure)][:1]
+            less = {"figure_note": told or lead.figure_note[:-1]}
         else:
             less = {}
         if less:

@@ -2,10 +2,17 @@
 
 import re
 
+import pytest
+
 from rra.domain.models.periodical import FoundItem
 from rra.domain.rules import periodical_answers as answers
 from rra.domain.rules import periodical_prompts as prompts
-from rra.domain.rules.periodical_cover_prompt import VIEWS, color_name, cover_prompt
+from rra.domain.rules.periodical_cover_prompt import (
+    VIEWS,
+    color_name,
+    cover_prompt,
+    drawable,
+)
 from tests.periodical_ai import CFG, CONFIG, item
 
 COVER = (CONFIG.parent / "src/rra/adapters/llm/prompts/periodical_cover.md").read_text("utf-8")
@@ -122,3 +129,40 @@ def test_color_names():
     assert color_name("#0000FF") == "blue #0000FF"
     assert color_name("#808080").startswith("grey")
     assert "orange" in color_name("#F2A65A")
+
+
+def test_no_bar_from_a_number_nobody_knows():
+    """모르는 번호가 하나라도 있으면, 남은 막대가 둘이어도 쓰지 않는다."""
+    for bad in ("n2.f7", "n9.f1", "f1"):
+        assert answers.diagrams([bars("n2.f1", "n2.f2", bad)], ITEMS) == []
+
+
+def test_the_bans_stand_in_their_own_paragraph():
+    never = cover(scene="a model").partition("[Never include]")[2]
+    for ban in ("Letters", "words", "numbers", "logos", "signs", "watermarks", "People",
+                "faces", "real persons", "accidents", "crashes", "derailments",
+                "fire", "injury"):  # fmt: skip
+        assert ban in never
+
+
+@pytest.mark.parametrize(
+    "scene",
+    [
+        "a worker beside one bridge pier", "a smiling face on a panel", "a model with a big logo",
+        "a station sign with text", "a branded locomotive", "a derailed train", "a car on fire",
+        "two trains in a collision", "an injured driver", "승강장 모형과 간판", "탈선한 차량", " ",
+    ],
+)  # fmt: skip
+def test_scenes_that_must_not_be_drawn(scene):
+    assert not drawable(scene)
+
+
+@pytest.mark.parametrize(
+    "scene",
+    [
+        "a scale model of one bridge pier with a smooth surface", "an unbranded tunnel cutaway",
+        "a signal post under glass", "a fireproof wall panel", "다리 기둥 하나의 단면 모형",
+    ],
+)  # fmt: skip
+def test_scenes_that_may_be_drawn(scene):
+    assert drawable(scene)

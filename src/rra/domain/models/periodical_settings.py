@@ -70,6 +70,7 @@ class ConditionSpec(_Config):
     reach: int = Field(default=10, ge=1, le=60)
     limit: bool = False  # 바로 그 수를 가리켜야 하는 말 — "최대 규모의 시험에서 120km" 는 아니다
     ahead: bool = False  # 앞으로의 일 — 끝난 일로 적으면 빠진 것이다
+    opening: bool = False  # 문장을 여는 말이면 쉼표를 넘어 걸린다 "In field trials, …"
     whole: bool = False  # 문장 끝의 말이 문장 전체에 걸린다 "…했다고 밝혔다"
 
     @property

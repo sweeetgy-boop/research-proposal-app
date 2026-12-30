@@ -50,7 +50,7 @@ def _facts(item: NewsItem, specs: Mapping[str, ConditionSpec], most: int, text: 
 
 
 def codes_of(item: NewsItem, rows: Sequence[str]) -> list[str]:
-    """견줄 수마다의 번호("n1.f32=40%"). 소식의 수에 없으면 빠진다 — 부르는 쪽이 개수로 안다."""
+    """견줄 수마다의 번호("n1.f32=44%"). 소식의 수에 없으면 빠진다 — 부르는 쪽이 개수로 안다."""
     seen = {f.measure.text.replace(" ", ""): n for n, f in reversed([*enumerate(item.facts, 1)])}
     return [f"{fact_code(item.id, seen[v])}={r}" for r in rows if (v := r.split()[-1]) in seen]
 

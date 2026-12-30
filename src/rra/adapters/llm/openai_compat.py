@@ -409,9 +409,12 @@ class OpenAICompatLLM:
                 attempt -= 1  # 대기 상한 재시도는 일반 재시도 횟수를 쓰지 않는다
                 continue
             except httpx.TimeoutException as exc:
-                cost_meter.note(self.provider, payload)
+                if _payload.maybe_billed(exc):
+                    cost_meter.note(self.provider, payload)
                 last = LLMTimeout(f"LLM 응답 시간 초과 ({type(exc).__name__})")
             except httpx.TransportError as exc:
+                if _payload.maybe_billed(exc):
+                    cost_meter.note(self.provider, payload)
                 last = LLMError(
                     f"LLM 서버에 연결하지 못했습니다 ({type(exc).__name__})", code="connection"
                 )
@@ -424,7 +427,8 @@ class OpenAICompatLLM:
                         self._drop_cache_switch()
                     try:
                         return resp.json()
-                    except ValueError as exc:
+                    except (ValueError, RecursionError) as exc:
+                        cost_meter.note(self.provider, payload)
                         raise LLMResponseInvalid(
                             "응답이 JSON 이 아닙니다.", http_status=status
                         ) from exc
