@@ -83,6 +83,7 @@ def test_run_store_implementations_cover_the_project_and_doc_methods():
         "list_docs",
         "doc_versions",
         "load_doc_version",
+        "drop_doc_version",
         "delete_doc",
         "save_doc_file",
         "load_doc_file",

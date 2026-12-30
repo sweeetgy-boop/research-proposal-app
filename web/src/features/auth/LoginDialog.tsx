@@ -1,17 +1,29 @@
 import * as React from "react";
 import { useLocation, useNavigate } from "react-router";
 import { Dialog } from "@/components/ui/dialog";
-import { logout } from "@/api/endpoints";
-import { isLoggedIn } from "@/auth/session";
+import { logout, logoutOnExit } from "@/api/endpoints";
+import { leftovers, type Leftovers } from "@/auth/beforeLogout";
+import { firstLoginHere, isLoggedIn, windowOwner } from "@/auth/session";
 import { useLoggedIn } from "@/auth/useSession";
 import { LOGIN_DESCRIPTION } from "./LoginCard";
 import { LoginForm } from "./LoginForm";
+import { LogoutAsk } from "./LogoutAsk";
 import { LoginDialogContext, type LoginNext } from "./loginContext";
+
+const OWNER_NOTE = {
+  account: "다른 계정으로 로그인하면 이 창에 남은 글은 지워집니다.",
+  always: "다시 로그인하면 이 창에 남은 글은 지워집니다. 필요한 글은 먼저 복사해 두십시오.",
+};
 
 /** 로그인 창 — 지금 화면 위에 띄운다. 닫아도 화면은 그대로. */
 export function LoginDialog({ open, onClose, onSuccess }: { open: boolean; onClose: () => void; onSuccess?: () => void }) {
+  const owner = windowOwner();
   return (
     <Dialog open={open} onClose={onClose} title="로그인" description={LOGIN_DESCRIPTION}>
+      {open && owner && <p className="mb-3 text-sm text-muted-foreground">{OWNER_NOTE[owner]}</p>}
+      {open && firstLoginHere() && (
+        <p className="mb-3 text-sm text-muted-foreground">다른 탭에 쓰던 글이 있으면 먼저 저장하거나 복사해 두십시오. 로그인하면 그 탭의 글은 지워질 수 있습니다.</p>
+      )}
       {open && <LoginForm onSuccess={onSuccess} />}
     </Dialog>
   );
@@ -39,21 +51,32 @@ export function LoginDialogProvider({ children }: { children: React.ReactNode })
   }, []);
 
   const loggingOut = React.useRef(false);
+  /** 잃을 글이 있어 로그아웃을 멈추고 묻는 중 — 가려던 주소 */
+  const [asking, setAsking] = React.useState<{ path: string; left: Leftovers } | null>(null);
+  /** 로그아웃하는 중 — 화면을 가려 더 쓰거나 다른 것을 누르지 않게 한다 */
+  const [going, setGoing] = React.useState(false);
+  const goOut = React.useCallback(async (path: string) => {
+    loggingOut.current = true;
+    setGoing(true);
+    nextRef.current = undefined;
+    setOpen(false);
+    await logout(path); // 창을 비우고 path 를 새로 연다
+  }, []);
   const logoutTo = React.useCallback(
     async (path = "/") => {
+      if (loggingOut.current) return;
       loggingOut.current = true;
-      nextRef.current = undefined;
-      setOpen(false);
-      try {
-        await logout();
-      } finally {
-        navigate(path, { replace: true });
-        setTimeout(() => {
-          loggingOut.current = false;
-        }, 0);
-      }
+      setGoing(true);
+      (document.activeElement as HTMLElement | null)?.blur?.();
+      const stopWaiting = logoutOnExit();
+      const left = await leftovers();
+      stopWaiting();
+      if (!left.unsaved && !left.idea) return goOut(path);
+      loggingOut.current = false;
+      setGoing(false);
+      setAsking({ path, left });
     },
-    [navigate],
+    [goOut],
   );
   const isLoggingOut = React.useCallback(() => loggingOut.current, []);
 
@@ -80,6 +103,12 @@ export function LoginDialogProvider({ children }: { children: React.ReactNode })
     <LoginDialogContext.Provider value={value}>
       {children}
       <LoginDialog open={isOpen && (!loggedIn || again)} onClose={close} onSuccess={onSuccess} />
+      {going && (
+        <div role="status" className="fixed inset-0 z-[100] grid place-items-center bg-background/80 text-sm">
+          로그아웃하는 중입니다…
+        </div>
+      )}
+      {asking && <LogoutAsk left={asking.left} onLeave={() => void goOut(asking.path)} onStay={() => setAsking(null)} />}
     </LoginDialogContext.Provider>
   );
 }

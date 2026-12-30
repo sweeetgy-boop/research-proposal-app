@@ -116,6 +116,8 @@ class _Writer:
         self.room(high * rows + 50)
         self.y += 6
         self.center(item.caption, BODY)
+        if item.unit:
+            self.center(item.unit, BODY)
         self.y += 8
         top = self.y
         for r, c, rs, cs, text in item.cells():

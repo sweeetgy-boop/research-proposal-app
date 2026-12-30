@@ -58,8 +58,9 @@ def _pattern(name: str) -> str:
     return re.escape(name).replace(r"\[\]", r"\[\d+\]").replace(r"\*", r"[^.\[\]]+")
 
 
-def form_template(form: Any) -> dict[str, Any]:
-    """서식 → 모든 칸(서명·확정 같은 빈칸 항목 포함)에 표식을 넣을 값."""
+def form_template(form: Any, *, listed: bool = False) -> dict[str, Any]:
+    """서식 → 모든 칸(서명·확정 같은 빈칸 항목 포함)에 표식을 넣을 값. 행이 정해진 표는 저장 규칙이
+    받는 두 꼴 가운데 하나다 — 행 이름마다(기본) 또는 줄 목록(`listed` — 운영에 저장되는 꼴)."""
     out: dict[str, Any] = {}
     for s in form.sections:
         if s.kind == "paragraphs":
@@ -68,7 +69,10 @@ def form_template(form: Any) -> dict[str, Any]:
             out[s.key] = [s.options[0].key]
         elif s.kind == "table":
             row = {c.key: S for c in s.columns}
-            out[s.key] = {r.key: dict(row) for r in s.rows} if s.rows else [dict(row)]
+            if s.rows and not listed:
+                out[s.key] = {r.key: dict(row) for r in s.rows}
+            else:
+                out[s.key] = [dict(row) for _ in s.rows or (None,)]
         else:
             out[s.key] = S
     return out
@@ -119,11 +123,12 @@ def _expand(name: str, forms: Mapping[str, Any], form_id: str | None) -> tuple[s
 @dataclass(frozen=True)
 class FormValues:
     form_id: str
+    listed: bool = False
 
 
 def _with_forms(value: Any, forms: Mapping[str, Any]) -> Any:
     if isinstance(value, FormValues):
-        return form_template(forms[value.form_id])
+        return form_template(forms[value.form_id], listed=value.listed)
     if isinstance(value, dict):
         return {k: _with_forms(v, forms) for k, v in value.items()}
     if isinstance(value, list):
@@ -138,8 +143,8 @@ def form_shown(form: Any, prefix: str) -> tuple[str, ...]:
         if s.kind == "paragraphs":
             out.append(f"{prefix}.{s.key}[]")
         elif s.kind == "table":
-            row = f"{prefix}.{s.key}.*" if s.rows else f"{prefix}.{s.key}[]"
-            out.extend(f"{row}.{c.key}" for c in s.columns)
+            rows = (f"{prefix}.{s.key}[]", *([f"{prefix}.{s.key}.*"] if s.rows else []))
+            out.extend(f"{row}.{c.key}" for row in rows for c in s.columns)
         elif s.kind == "text":
             out.append(f"{prefix}.{s.key}")
     return tuple(out)
@@ -466,7 +471,7 @@ SAMPLES: dict[str, Sample] = {
     "plan_self_eval": Sample(
         form_id="standard_annex04",
         content={
-            "values": FormValues("standard_annex04"),
+            "values": FormValues("standard_annex04", listed=True),
             "eval": {
                 "plan_title": S,
                 "rows": [
@@ -791,7 +796,17 @@ SAMPLES: dict[str, Sample] = {
                     "placeholder": "",
                     "needs_results": False,
                     "extra": False,
-                }
+                },
+                {  # 글머리가 없는 슬라이드 — 대신 안내 글이 나간다
+                    "key": "cooperation",
+                    "title": S,
+                    "basis": [],
+                    "bullets": [],
+                    "table": None,
+                    "placeholder": S,
+                    "needs_results": False,
+                    "extra": False,
+                },
             ],
             "sources": [{"source": "research_plan", "doc_id": S, "version": N, "title": S}],
             "dropped": {"number": N},
@@ -803,6 +818,7 @@ SAMPLES: dict[str, Sample] = {
             "content.slides[].title",
             "content.slides[].basis[].title",
             "content.slides[].bullets[].text",
+            "content.slides[].placeholder",
             "content.slides[].table.title",
             "content.slides[].table.columns[]",
             "content.slides[].table.rows[][]",
@@ -954,8 +970,14 @@ SAMPLES: dict[str, Sample] = {
                         "sides": [{"value": S, "refs": [_REPORT_FAR]}],
                         "sure": True,
                         "chosen": S,
+                        "cleared": True,
+                        "hidden": True,
                     }
                 ],
+                "gone": [{"id": "src9", "sha": S, "reader": N}],
+                "wrote": {"p1": S},
+                "dismissed": {"p1": [S]},  # 사람이 지운 표시의 지문
+                "others": {"p1": [S]},
                 "missing": [
                     {
                         "kind": "sentence",

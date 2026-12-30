@@ -12,6 +12,7 @@ from rra.adapters.final_report.source_store import (
     InMemorySourceStore,
     active_locks,
 )
+from rra.adapters.runs.archive import TarRunArchive
 from rra.application.ports.source_store import SourceStoreError, SourceStorePort
 from rra.domain.models.final_report_work import ReportJob
 from tests.tools.report_docs import SHA, doc
@@ -174,3 +175,20 @@ def test_a_link_is_not_followed(tmp_path):
     here.unlink()
     here.symlink_to(secret)
     assert store.original(ME, DOC, "src1") is None
+
+
+def test_sources_and_pictures_come_back_with_the_run_archive(tmp_path):
+    """제안서·문서 묶음 백업에 올린 원본과 그림이 들고, 되돌리면 그대로 열린다."""
+    of = folder(tmp_path)  # 폴더 이름에 쌍점을 쓰지 않는다 (문서 저장소의 규칙)
+    store = FileSourceStore(lambda user, doc_id: of(user.replace(":", "_"), doc_id))
+    read = doc("1. 가", "글이다.")
+    store.put_source(ME, DOC, "src1", "가.hwpx", b"PK-1", read)
+    store.put_image(ME, DOC, SHA, b"\x89PNG")
+    archive = tmp_path / "bk" / "rra-x.runs.tar.gz"
+    TarRunArchive(tmp_path / "runs").pack(archive)
+    back = tmp_path / "back" / "runs"
+    TarRunArchive(back).unpack(archive, back)
+    there = folder(tmp_path / "back")
+    again = FileSourceStore(lambda user, doc_id: there(user.replace(":", "_"), doc_id))
+    assert again.original(ME, DOC, "src1") == b"PK-1" and again.source(ME, DOC, "src1") == read
+    assert again.image(ME, DOC, SHA) == b"\x89PNG"

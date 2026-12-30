@@ -7,6 +7,7 @@ import { Link, Navigate, useParams } from "react-router";
 import { ArrowLeft, Copy, Download, Save, Sparkles } from "lucide-react";
 import { useCrumbTitle } from "@/app/crumbTitle";
 import { Button } from "@/components/ui/button";
+import { EditorLink } from "@/features/editor/EditorLink";
 import { Eyebrow } from "@/components/ui/eyebrow";
 import { Label } from "@/components/ui/label";
 import { SkeletonBlock } from "@/components/ui/skeleton";
@@ -247,6 +248,7 @@ function FormEditor({
           <Download aria-hidden="true" />
           {downloading ? "만드는 중…" : "한글 파일 내려받기"}
         </Button>
+        {changed.length === 0 && !save.isPending && <EditorLink docRef={doc.id} />}
         {changed.length > 0 && (
           <span className="text-xs text-muted-foreground">
             고친 칸 {changed.length}개 — 저장하지 않은 고침은 파일에 들어가지

@@ -1,14 +1,14 @@
-"""서식 값을 `content.values` 에 두는 작업 문서 ↔ 편집 화면 (ADR 0132). 지금은 연구계획서.
+"""작업 문서 ↔ 편집 화면 (ADR 0132·0136). 문서 종류마다 어댑터를 두지 않는다 — 조립이 넘긴 **칸 표**
+(`rules/edit_tables`: 문서 → `Layout`)대로 읽고 되돌린다.
 
-저장은 공용 `PUT /v1/docs/{id}` 와 같은 길이다: 그 종류의 저장 규칙(guard — REST 의
-`ApiContext.guard_content`)을 지난 내용을 `ProjectManager.save_doc` 으로. 규칙 없이 저장하는 길은
-없다.
+저장은 공용 `PUT /v1/docs/{id}` 와 같은 길이다: 그 종류의 저장 규칙(guard — REST 가 넘긴다)을 지난
+내용을 `ProjectManager.save_doc` 으로. 규칙 없이 저장하는 길은 없고, 규칙이 글을 바꿔 버리면
+저장하지 않는다(화면의 글 = 저장된 글).
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from rra.adapters.editing.proposal import NOT_SAVED, SaveErrors
@@ -24,28 +24,27 @@ from rra.application.ports.editable_doc import (
 )
 from rra.application.ports.run_store import DocNotFound
 from rra.domain.models.edit_doc import (
-    CellState,
     EditBlock,
     EditCell,
     EditDoc,
+    EditNotice,
     EditorSettings,
 )
-from rra.domain.models.form import FormSpec
 from rra.domain.models.project import WorkDoc, kind_label
-from rra.domain.rules import edit_cells, edit_map
-from rra.domain.rules import forms as form_rules
-from rra.domain.rules.edit_cells import CellRules
+from rra.domain.rules import edit_cells, edit_map, edit_slots
+from rra.domain.rules.edit_slots import Layout
 from rra.domain.rules.project_ids import is_doc_id
 
-VALUES = "values"
-
-
-@dataclass(frozen=True)
-class FormDocProfile:
-    """문서 종류 하나 — 서식과, 그 종류의 저장 규칙이 정한 칸(규칙 모듈의 상수 그대로)."""
-
-    spec: FormSpec
-    rules: CellRules = CellRules()
+ALTERED = "저장하면 글이 달라져 저장하지 않았습니다 — {what} {hint}"
+ALTERED_HINT = "글을 고친 뒤 다시 저장해 주십시오."
+NOT_RESTORED = (
+    "이 버전으로 되돌리면 글이 달라져 되돌리지 않았습니다 — {what} "
+    "이전 버전을 열어 필요한 글을 옮겨 주십시오."
+)
+OTHER_DRAFT = (
+    "그 뒤에 문서를 다시 만들어 이 버전으로 되돌릴 수 없습니다. "
+    "이전 버전을 열어 필요한 글을 옮겨 주십시오."
+)
 
 
 class FormDocEditor:
@@ -54,7 +53,7 @@ class FormDocEditor:
     def __init__(
         self,
         projects: Any,
-        profiles: Mapping[str, FormDocProfile],
+        profiles: Mapping[str, Callable[[WorkDoc], Layout]],
         settings: EditorSettings,
         *,
         errors: SaveErrors,
@@ -70,9 +69,9 @@ class FormDocEditor:
             doc: WorkDoc = self.projects.get_doc(owner, ref, version)
         except DocNotFound:
             raise EditMissing(ref) from None
-        profile = self.profiles.get(doc.kind)
-        if profile is None:
+        if doc.kind not in self.profiles:
             raise EditUnsupported(doc.kind)
+        layout = self.profiles[doc.kind](doc)
         return EditBase(
             doc=EditDoc(
                 ref=ref,
@@ -81,47 +80,25 @@ class FormDocEditor:
                 title=doc.title,
                 version=doc.version,
                 saved_at=doc.updated_at,
-                cells=self._cells(doc, profile),
+                editable=layout.readable,
+                reason="" if layout.readable else edit_cells.UNREADABLE_DOC,
+                notices=[EditNotice(code="layout_note", message=m) for m in layout.notices],
+                cells=self._cells(doc, layout),
             ),
             raw=doc,
         )
 
-    def _cells(self, doc: WorkDoc, profile: FormDocProfile) -> list[EditCell]:
-        values = doc.content.get(VALUES)
-        values = values if isinstance(values, Mapping) else {}
-        out: list[EditCell] = []
-        for item in profile.spec.sections:
-            state, reason = edit_cells.form_cell(item, profile.rules)
-            try:
-                value = form_rules.normalize_value(item, values.get(item.key))
-            except form_rules.FormValueError:  # 서식과 맞지 않는 옛 값 — 덮어쓰지 않게 잠근다
-                value = form_rules.empty_value(item)
-                state, reason = CellState.FIXED, edit_cells.UNREADABLE
-            shape = edit_cells.shape_of(item)
-            out.append(
-                EditCell(
-                    key=item.key,
-                    title=item.title,
-                    group=item.group,
-                    state=state,
-                    reason=reason,
-                    shape=shape,
-                    bullet=item.bullet.strip() if shape == "lines" else "",
-                    required=item.required,
-                    allow=self.settings.allow(doc.kind, shape),
-                    blocks=edit_map.value_blocks(item, value, doc.version),
-                )
-            )
-        return out
+    def _cells(self, doc: WorkDoc, layout: Layout | None = None) -> list[EditCell]:
+        return edit_slots.cells(
+            layout or self.profiles[doc.kind](doc),
+            doc.version,
+            lambda shape: self.settings.allow(doc.kind, shape),
+        )
 
     def convert(self, base: EditBase, cells: Mapping[str, Sequence[EditBlock]]) -> EditChange:
-        now = base.cells()
-        spec = self.profiles[base.doc.kind].spec
-        known = {k: v for k, v in cells.items() if k in now and now[k].editable}
-        done = edit_map.apply_to_values(
-            {s.key: s for s in spec.sections}, base.doc.version, now, known
-        )
-        return EditChange(cells=done.cells, notices=done.notices, payload=done.values)
+        layout = self.profiles[base.doc.kind](base.raw)
+        done = edit_slots.apply(layout, base.doc.version, base.cells(), cells)
+        return EditChange(cells=done.cells, notices=done.notices, payload=done.content)
 
     def show(self, base: EditBase, change: EditChange) -> EditDoc:
         cells = [
@@ -146,9 +123,20 @@ class FormDocEditor:
         note: str = "",  # noqa: ARG002 — 작업 문서의 버전에는 메모 칸이 없다
         guard: ContentGuard | None = None,
     ) -> int:
-        now = base.raw.content
-        values = {**(now.get(VALUES) or {}), **change.payload}
-        return self._store(owner, ref, base, {**now, VALUES: values}, guard)
+        try:
+            checked = self._checked(base.raw, change.payload, guard)
+        except EditRefused as exc:
+            layout = self.profiles[base.doc.kind](base.raw)
+            more = edit_slots.advice(layout, change.cells, str(exc))
+            raise EditRefused(f"{exc} {more}".rstrip()) from None
+        altered = self._differs(self.show(base, change).cells, base.raw, checked)
+        if altered:
+            slots = self.profiles[base.doc.kind](base.raw).slots
+            keys = {c.key for c, _ in altered}
+            hints = [s.hint for s in slots if s.hint and s.section.key in keys]
+            hint = hints[0] if hints else ALTERED_HINT
+            raise EditRefused(ALTERED.format(what=edit_slots.altered(altered), hint=hint))
+        return self._store(owner, ref, base, checked)
 
     async def restore(
         self,
@@ -159,20 +147,43 @@ class FormDocEditor:
         *,
         guard: ContentGuard | None = None,
     ) -> int:
+        """이전 버전의 글로 새 버전. 저장 규칙이 근거를 그 버전 안에서 찾는 문서(출처 번호·원래 글)
+        는 그 버전의 글을 바탕으로 규칙을 지난다 — 지금 버전의 번호로 읽으면 다른 출처가 붙는다."""
         old = await self.read(owner, ref, version)
-        return self._store(owner, ref, base, dict(old.raw.content), guard)
+        layout = self.profiles[base.doc.kind](old.raw)
+        was, now = old.raw.content, base.raw.content
+        if not old.doc.editable or any(was.get(k) != now.get(k) for k in layout.same):
+            raise EditRefused(OTHER_DRAFT)
+        was = edit_slots.filled(layout)
+        content, judged = was, base.raw
+        if layout.carry is not None:
+            content = {**now, **{k: was[k] for k in layout.carry if k in was}}
+        if layout.own_ground:
+            judged = base.raw.model_copy(update={"content": content})
+        checked = self._checked(judged, content, guard)
+        lost = self._differs(old.doc.cells, base.raw, checked)
+        if lost:
+            raise EditRefused(NOT_RESTORED.format(what=edit_slots.altered(lost)))
+        return self._store(owner, ref, base, checked)
 
-    def _store(
-        self,
-        owner: str,
-        ref: str,
-        base: EditBase,
-        content: dict[str, Any],
-        guard: ContentGuard | None,
-    ) -> int:
+    def _checked(
+        self, doc: WorkDoc, content: dict[str, Any], guard: ContentGuard | None
+    ) -> dict[str, Any]:
         if guard is None:
             raise EditRefused(NOT_SAVED)  # 저장 규칙 없이 저장하지 않는다
-        checked = guard(base.raw, content)
+        return guard(doc, content)
+
+    def _differs(
+        self, wanted: Sequence[EditCell], doc: WorkDoc, content: dict[str, Any]
+    ) -> list[tuple[EditCell, EditCell]]:
+        """저장 규칙을 지난 뒤 글이 달라지는 고칠 수 있는 칸 — (쓴 칸, 저장될 칸)."""
+        after = self._cells(doc.model_copy(update={"content": content}))
+        gone = edit_map.changed_cells(after, wanted)
+        made = {c.key: c for c in after}
+        empty: dict[str, Any] = {"blocks": []}
+        return [(c, made.get(c.key) or c.model_copy(update=empty)) for c in wanted if c.key in gone]
+
+    def _store(self, owner: str, ref: str, base: EditBase, checked: dict[str, Any]) -> int:
         try:
             saved = self.projects.save_doc(
                 owner, ref, base_version=base.doc.version, content=checked

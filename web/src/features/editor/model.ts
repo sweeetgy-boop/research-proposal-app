@@ -1,6 +1,7 @@
 /** 편집 화면의 순수 함수 — 칸의 글 읽기·견주기·상태 문구. 칸을 고칠 수 있는지·굵게가 나가는지는 서버가 정한다. */
 import type { Block, Cell, CellPatch, Conflict, EditDoc, Leftover, Run, TableRow } from "./api";
 import type { Status } from "./session";
+import type * as React from "react";
 
 export const plain = (runs: readonly Run[]): string => runs.map((r) => r.text).join("");
 
@@ -95,6 +96,22 @@ const WHO: Record<Conflict["by"], string> = {
   unknown: "그 사이 이 문서가 바뀌었습니다",
 };
 export const conflictTitle = (c: Conflict | null): string => WHO[c?.by ?? "unknown"] ?? WHO.unknown;
+
+/** 저장하면 앱이 다시 만드는 것이 있는 문서인가 — 보기만 하는 칸이나 문단 뒤의 출처 번호 */
+export const madeByApp = (doc: EditDoc): boolean =>
+  doc.cells.some((c) => c.state === "fixed" || c.state === "computed" || c.blocks.some((b) => b.kind === "paragraph" && !!b.mark));
+
+/** 머리표 — 모양은 editor.css. `{n}` 이 들어 있으면 문단 순서를 센다 */
+export function bulletAttrs(bullet: string | undefined): { "data-bullet"?: string; style?: React.CSSProperties } {
+  if (!bullet) return {};
+  const [before = "", after] = bullet.split("{n}");
+  const css = (text: string) => JSON.stringify(text);
+  if (after === undefined) return { "data-bullet": "on", style: { "--ed-bullet": css(before) } as React.CSSProperties };
+  return { "data-bullet": "number", style: { "--ed-bullet": css(before), "--ed-bullet-after": css(after) } as React.CSSProperties };
+}
+
+/** 비워 두면 파일에 대신 나가는 글이 있는 칸의 안내 */
+export const emptyNote = (cell: Cell): string => (cell.empty ? `비워 두면 파일에는 이렇게 나갑니다: ${cell.empty}` : "");
 
 /** 문서의 칸을 묶음(`group`)이 이어지는 동안 한 덩어리로 */
 export function grouped(cells: readonly Cell[]): { group: string; cells: Cell[] }[] {

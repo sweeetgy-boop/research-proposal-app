@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { useCrumbTitle } from "@/app/crumbTitle";
 import { Button } from "@/components/ui/button";
+import { EditorLink } from "@/features/editor/EditorLink";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Eyebrow } from "@/components/ui/eyebrow";
 import { Label } from "@/components/ui/label";
@@ -165,9 +166,19 @@ function Editor({
   );
 }
 
-function ItemCard({ item, view }: { item: RefineItem; view: RefineView }) {
+function ItemCard({
+  item,
+  view,
+  editing,
+  onEditing,
+}: {
+  item: RefineItem;
+  view: RefineView;
+  editing: boolean;
+  onEditing: (key: string, on: boolean) => void;
+}) {
   const decide = useDecide(view.doc.doc_id);
-  const [editing, setEditing] = React.useState(false);
+  const setEditing = (on: boolean) => onEditing(item.key, on);
   const send = (
     choice: "accept" | "keep" | "edit" | null,
     text?: string,
@@ -395,10 +406,31 @@ export default function RefineDoc() {
   const { docId = "" } = useParams();
   const q = useRefined(docId);
   const view = q.data;
+  // 직접 고치는 중인 항목 — 저장하지 않은 글이 있으면 편집 화면으로 가는 단추를 숨긴다
+  const [editing, setEditing] = React.useState<ReadonlySet<string>>(new Set());
+  const onEditing = React.useCallback(
+    (key: string, on: boolean) =>
+      setEditing((now) => {
+        const next = new Set(now);
+        if (on) next.add(key);
+        else next.delete(key);
+        return next;
+      }),
+    [],
+  );
   useCrumbTitle(view?.doc.title ?? "");
   if (q.isLoading) return <SkeletonBlock className="h-64" />;
   if (!view) return <ProblemBanner error={q.error} />;
   const { flagged, clean } = splitItems(view.items);
+  const itemCard = (it: RefineItem) => (
+    <ItemCard
+      key={it.key}
+      item={it}
+      view={view}
+      editing={editing.has(it.key)}
+      onEditing={onEditing}
+    />
+  );
   return (
     <div className="space-y-4">
       <header className={cn(card, "space-y-2")}>
@@ -430,6 +462,7 @@ export default function RefineDoc() {
             글이 길어 뒷부분은 읽지 않았습니다.
           </p>
         )}
+        {editing.size === 0 && <EditorLink docRef={view.doc.doc_id} />}
       </header>
       <section
         className={cn(card, "space-y-2")}
@@ -467,18 +500,14 @@ export default function RefineDoc() {
       <h2 className="text-lg font-semibold">
         문제가 있는 항목 {flagged.length}개
       </h2>
-      {flagged.map((it) => (
-        <ItemCard key={it.key} item={it} view={view} />
-      ))}
+      {flagged.map(itemCard)}
       {clean.length > 0 && (
         <details className={cn(card)}>
           <summary className="cursor-pointer text-sm font-semibold">
             문제를 찾지 못한 항목 {clean.length}개
           </summary>
           <div className="mt-3 space-y-3">
-            {clean.map((it) => (
-              <ItemCard key={it.key} item={it} view={view} />
-            ))}
+            {clean.map(itemCard)}
           </div>
         </details>
       )}

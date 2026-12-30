@@ -20,18 +20,12 @@ def ensure_dir(path: Path) -> Path:
 
 def write_json(path: Path, data: Any) -> None:
     """tmp → fsync → rename. 중간에 죽어도 이전 파일이 온전히 남는다."""
-    body = json.dumps(data, ensure_ascii=False, indent=2, default=_default).encode("utf-8")
-    tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, FILE_MODE)
-    try:
-        with os.fdopen(fd, "wb") as f:
-            f.write(body)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, path)
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
+    write_bytes(path, json.dumps(data, ensure_ascii=False, indent=2, default=_default).encode())
+
+
+def compact(data: Any) -> bytes:
+    """들여쓰지 않은 JSON — 큰 문서는 들여쓰는 데 열 배 넘게 걸리고 파일도 커진다."""
+    return json.dumps(data, ensure_ascii=False, default=_default).encode("utf-8")
 
 
 def create_json(path: Path, data: Any) -> bool:
@@ -55,7 +49,7 @@ def create_json(path: Path, data: Any) -> bool:
 
 
 def write_bytes(path: Path, data: bytes) -> None:
-    """tmp → fsync → rename (write_json 과 같은 원자성·권한 600). 그림 파일용."""
+    """tmp → fsync → rename (권한 600)."""
     tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, FILE_MODE)
     try:

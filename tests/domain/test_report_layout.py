@@ -11,8 +11,10 @@ from rra.domain.models.final_report import (
     Chapter,
     FigureBlock,
     FinalReport,
+    Front,
     Paragraph,
     Reference,
+    Researcher,
     Section,
     TableBlock,
 )
@@ -313,3 +315,13 @@ def test_bad_ids_and_images_are_refused():
             Paragraph(id=bad)
     with pytest.raises(ValidationError):
         FigureBlock(id="f1", image="../../etc")
+
+
+def test_a_line_with_only_a_role_stays_with_its_name_left_blank():
+    people = [Researcher(role="실무책임자"), Researcher(), Researcher(name="가나")]
+    front = Front(researchers=people)
+    assert layout._people(FinalReport(front=front), "front.researchers") == [
+        ("실무책임자", ""),
+        ("", "가나"),
+    ]
+    assert layout._people(FinalReport(), "front.title") is None

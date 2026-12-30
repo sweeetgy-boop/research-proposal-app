@@ -37,7 +37,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from rra.adapters.runs._fs import create_json, ensure_dir, read_json, write_bytes, write_json
+from rra.adapters.runs._fs import (
+    compact,
+    create_json,
+    ensure_dir,
+    read_json,
+    write_bytes,
+    write_json,
+)
 from rra.adapters.runs.locks import FileLockClaim, is_locked, try_lock
 from rra.application.ports import (
     DocFileRejected,
@@ -475,9 +482,9 @@ class FileRunStore:
         ensure_dir(self._user_dir(doc.user))
         ensure_dir(path.parent)
         ensure_dir(path)
-        data = doc.model_dump(mode="json")
-        write_json(ensure_dir(path / "versions") / f"v{n}.json", data)
-        write_json(path / "doc.json", data)
+        body = compact(doc.model_dump(mode="json"))
+        write_bytes(ensure_dir(path / "versions") / f"v{n}.json", body)
+        write_bytes(path / "doc.json", body)
 
     def _read_doc(self, path: Path) -> WorkDoc:
         try:
@@ -517,6 +524,12 @@ class FileRunStore:
         n = self._number(version, "버전")
         path = self._doc_dir(user, doc_id) / "versions" / f"v{n}.json"
         return self._read_doc(path) if path.is_file() else None
+
+    def drop_doc_version(self, user: str, doc_id: str, version: int) -> None:
+        n = self._number(version, "버전")
+        path = self._doc_dir(user, doc_id)
+        if self.load_doc(user, doc_id).version != n:
+            (path / "versions" / f"v{n}.json").unlink(missing_ok=True)
 
     def delete_doc(self, user: str, doc_id: str) -> None:
         path = self._doc_dir(user, doc_id)

@@ -248,6 +248,42 @@ describe("차례와 떠나기", () => {
     await pass(IDLE_MS);
     expect(sent[1]!.body).toMatchObject({ base_version: 7, base_rev: 70 });
   });
+  it("읽은 글보다 이 화면의 저장이 앞섰는가(ahead) — 보내는 중이거나, 버전이나 번호가 더 크면", async () => {
+    const slow = held();
+    const { s, write } = setup([slow.reply]);
+    expect([[3, 5], [3, 4], [2, 9], [3, 6], [4, 6]].map(([version, rev]) => s.ahead({ version: version!, rev: rev! }))).toEqual([false, true, true, false, false]);
+    write("a", "글");
+    await pass(IDLE_MS);
+    expect(s.ahead({ version: 9, rev: 9 })).toBe(true); // 가는 중 — 답이 오면 서버가 또 바뀌어 있다
+    slow.release(savedAs({ rev: 6 }));
+    await pass(0);
+    expect([s.ahead({ version: 3, rev: 6 }), s.ahead({ version: 3, rev: 5 })]).toEqual([false, true]);
+  });
+  it("앞 화면의 저장이 닿은 번호를 이어받는다(catchUp) — 다음 저장이 제 글과 부딪히지 않게", async () => {
+    const { s, write, sent } = setup();
+    write("a", "글");
+    expect(s.catchUp({ version: 3, rev: 9 })).toBe(true);
+    expect(s.unversioned).toBe(true);
+    await pass(IDLE_MS);
+    expect(sent[0]!.body).toMatchObject({ base_version: 3, base_rev: 9 });
+    await s.save();
+    expect(s.catchUp({ version: 4, rev: 20 })).toBe(true);
+    expect(s.unversioned).toBe(true); // 버전으로 저장할 것이 서버에 있다
+  });
+  it("보내는 중이거나 이미 멈췄으면 이어받지 않는다", async () => {
+    const slow = held();
+    const { s, write } = setup([slow.reply, problem(409, "edit_conflict")]);
+    write("a", "글");
+    await pass(IDLE_MS);
+    expect(s.catchUp({ version: 3, rev: 9 })).toBe(false);
+    slow.release(savedAs({ rev: 6 }));
+    await pass(0);
+    write("a", "또");
+    await pass(IDLE_MS);
+    expect(s.status.kind).toBe("conflict");
+    expect(s.catchUp({ version: 3, rev: 9 })).toBe(false);
+    expect(s.rev).toBe(6);
+  });
   it("화면을 떠나면 앞의 요청이 끝난 뒤 남은 글을 보낸다 — 떠나는 때의 글로", async () => {
     const slow = held();
     const { s, write, sent } = setup([slow.reply]);

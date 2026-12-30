@@ -1,13 +1,14 @@
 /** 보기만 하는 글 — 고칠 수 없는 칸·이전 버전. 비신뢰 글이라 글자로만 그린다. */
 import type { Block, Cell, Pictures, Run } from "./api";
 import { pictureKey } from "./api";
+import { bulletAttrs } from "./model";
 
 const Runs = ({ runs }: { runs: readonly Run[] }) => <>{runs.map((r, i) => (r.bold ? <strong key={i}>{r.text}</strong> : <span key={i}>{r.text}</span>))}</>;
 
 const cellBox = "border px-2 py-1.5 text-left align-top text-sm";
 
 function StaticBlock({ block, pictures, label }: { block: Block; pictures?: Pictures; label: string }) {
-  if (block.kind === "paragraph") return <p className="break-words leading-7"><Runs runs={block.runs} /></p>;
+  if (block.kind === "paragraph") return <p className="break-words leading-7" data-mark={block.mark || undefined}><Runs runs={block.runs} /></p>;
   if (block.kind === "heading") return <p className="break-words font-bold leading-7"><Runs runs={block.runs} /></p>;
   if (block.kind === "list") {
     const Tag = block.ordered ? "ol" : "ul";
@@ -71,7 +72,7 @@ function StaticBlock({ block, pictures, label }: { block: Block; pictures?: Pict
 export function StaticBlocks({ cell, pictures }: { cell: Cell; pictures?: Pictures }) {
   if (!cell.blocks.length) return <p className="text-sm text-muted-foreground">(비어 있음)</p>;
   return (
-    <div className="ed-static" data-bullet={cell.bullet ? "on" : undefined}>
+    <div className="ed-static" {...bulletAttrs(cell.bullet)}>
       {cell.blocks.map((b) => <StaticBlock key={b.id} block={b} pictures={pictures} label={cell.title} />)}
     </div>
   );

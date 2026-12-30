@@ -103,6 +103,28 @@ export class EditSession {
   get unsent(): boolean {
     return this.dirty.size > 0 || this.inFlight !== null;
   }
+  /** 이 화면의 저장이 `doc` 을 읽은 뒤에 더 갔거나 가는 중인가 */
+  ahead(doc: { version: number; rev: number }): boolean {
+    return this.inFlight !== null || this.version > doc.version || this.rev > doc.rev;
+  }
+  /** 앞 화면에서 보낸 **내** 저장이 뒤늦게 닿아 서버가 앞섰다 — 그 번호를 이어받는다. 화면을 새로 그릴 때까지 기다리는 동안의 자동
+   *  저장이 제 글과 부딪히지 않게. 보내는 중이면 그 답이 정한다 */
+  catchUp(doc: { version: number; rev: number }): boolean {
+    if (this.inFlight || this.halted) return false;
+    this.version = doc.version;
+    this.rev = doc.rev;
+    this.working = true;
+    return true;
+  }
+  /** 이 화면의 저장 뒤로 아무도 쓰지 않았다 — 서버의 글이 화면과 달라도 서버가 다듬은 내 글이다 */
+  latest(doc: { version: number; rev: number }): boolean {
+    return this.version === doc.version && this.rev === doc.rev;
+  }
+  /** 내가 고치던 칸이 서버에서도 바뀌었다 — 고를 때까지 멈추고 까닭을 보인다 */
+  clash(): void {
+    this.disarm();
+    if (this.status.kind !== "conflict") this.set({ kind: "conflict", conflict: null, detail: "" });
+  }
   private get sendable(): string[] {
     return [...this.dirty].filter((k) => !this.refused.has(k));
   }
@@ -143,7 +165,7 @@ export class EditSession {
   }
 
   /** 앞의 요청이 끝날 때까지 — 저장은 한 줄로 서서 하나씩 간다 */
-  private async turn(): Promise<void> {
+  async turn(): Promise<void> {
     while (this.inFlight) await this.inFlight.done;
   }
 

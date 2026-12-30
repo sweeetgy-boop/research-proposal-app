@@ -17,8 +17,9 @@ function runsOf(node: JSONContent): Run[] {
 
 const hasText = (runs: readonly Run[]) => runs.some((r) => r.text.trim() !== "");
 
-/** newId 는 번호가 없거나 겹친 문단에만 쓴다 — 겹친 것은 나눈 것으로 보고 원래 번호를 `from` 으로 남긴다 */
-export function fromTiptap(doc: JSONContent, ledger: IdLedger, newId: () => string): TextBlock[] {
+/** blanks = 빈 문단도 둔다 — 화면을 새로 그릴 때만. 커서가 있던 빈 줄이 사라지면 이어 친 글이 남의 줄에 붙는다.
+ *  newId 는 번호가 없거나 겹친 문단에만 쓴다 — 겹친 것은 나눈 것으로 보고 원래 번호를 `from` 으로 남긴다 */
+export function fromTiptap(doc: JSONContent, ledger: IdLedger, newId: () => string, blanks = false): TextBlock[] {
   const out: TextBlock[] = [];
   const seen = new Set<string>();
   const take = (bid: unknown): { id: string; from: string | null } => {
@@ -32,12 +33,12 @@ export function fromTiptap(doc: JSONContent, ledger: IdLedger, newId: () => stri
   };
   for (const node of doc.content ?? []) {
     if (node.type === "bulletList" || node.type === "orderedList") {
-      const items = (node.content ?? []).map((item) => runsOf(item.content?.[0] ?? {})).filter(hasText);
+      const items = (node.content ?? []).map((item) => runsOf(item.content?.[0] ?? {})).filter((runs) => blanks || hasText(runs));
       if (items.length) out.push({ kind: "list", id: take(node.attrs?.bid).id, ordered: node.type === "orderedList", items });
       continue;
     }
     const runs = runsOf(node);
-    if (!hasText(runs)) continue;
+    if (!blanks && !hasText(runs)) continue;
     const { id, from } = take(node.attrs?.bid);
     if (node.type === "heading") {
       out.push({ kind: "heading", id, level: Number(node.attrs?.level) || 1, runs });

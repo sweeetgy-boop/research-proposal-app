@@ -6,6 +6,7 @@ import { useParams } from "react-router";
 import { Download, ExternalLink, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useCrumbTitle } from "@/app/crumbTitle";
 import { AiCancelledNote, AiWaiting } from "@/components/AiWaiting";
+import { EditorLink } from "@/features/editor/EditorLink";
 import { ProblemBanner } from "@/components/ProblemBanner";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -277,6 +278,7 @@ function ReportView({ report }: { report: Report }) {
               다시 만들기
             </Button>
           )}
+          {report.editable && !refresh.pending && !editing && <EditorLink docRef={report.doc_id} />}
         </div>
         <AiWaiting pending={refresh.pending} elapsed={refresh.elapsed} onCancel={refresh.cancel} what="다시 찾기와 AI 작성" />
         <AiCancelledNote show={refresh.cancelled} />

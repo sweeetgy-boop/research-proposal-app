@@ -201,6 +201,7 @@ class FormSection(_Model):
     multiple: bool = False  # choice: 여러 개 고를 수 있다
     mark: MarkStyle = "box"  # choice: □ → ■ / 괄호 안 ○ / 선택지 칸에 ○
     bullet: str = ""  # paragraphs: 문장 앞 머리표 (예 "- ")
+    personal: bool = False  # 사람 이름·연락처를 적는 칸 — 편집 화면이 AI 로 보내지 않는다
 
     @field_validator("key")
     @classmethod

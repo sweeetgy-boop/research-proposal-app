@@ -46,6 +46,7 @@ LostReason = Literal[
 # 파일은 읽었지만 알려야 할 것
 IssueCode = Literal[
     "scanned_pages",  # 글자를 읽을 수 없는 쪽이 있다
+    "no_body",  # 본문의 글자를 하나도 찾지 못했다 (그림뿐인 파일)
     "truncated",  # 글이 너무 많아 뒤를 버렸다
     "tables_skipped",  # 시간이 모자라 표를 찾지 않은 쪽이 있다
     "nested_table",  # 칸 안의 표를 글로 폈다

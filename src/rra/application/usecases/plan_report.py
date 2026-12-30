@@ -9,8 +9,8 @@ from rra.application.usecases.argon_first import ArgonFirst
 from rra.domain.models.final_report_settings import OutlineSettings
 from rra.domain.models.final_report_work import ReportPlan, SourceUnit
 from rra.domain.models.source_doc import SourceDoc
+from rra.domain.rules import report_titles, trust
 from rra.domain.rules import source_outline as rules
-from rra.domain.rules import trust
 from rra.domain.rules.llm_output import parse_object
 
 NOTE = "AI 의 답을 받지 못해 자료의 장·절 차례대로 목차를 만들었습니다."
@@ -47,5 +47,6 @@ class PlanReport:
         answer = await self._ask.ask(prompt, system=self._system, check=check)
         if answer.value is None:
             return rules.rule_plan(units, docs, cfg).model_copy(update={"note": NOTE})
-        plan = rules.arrange(answer.value, units, docs, cfg)
+        plan = report_titles.grounded(answer.value, units, docs, cfg)
+        plan = rules.arrange(plan, units, docs, cfg)
         return plan.model_copy(update={"by": "ai", "note": CUT_NOTE if cut else ""})

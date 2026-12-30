@@ -125,7 +125,8 @@ def write(
         elif isinstance(item, L):
             made = _para(f"{item.marker} {item.text}")
         elif isinstance(item, T):
-            made = _para(item.caption) + _table(item)
+            unit = _para(item.unit) if item.unit else ""
+            made = _para(item.caption) + unit + _table(item)
         else:
             rid = f"img{len(images) + 1}"
             images[f"media/{rid}.png"] = picture(item)

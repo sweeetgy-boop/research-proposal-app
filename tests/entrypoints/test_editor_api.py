@@ -24,18 +24,14 @@ from tests.entrypoints.editor_helpers import (
     editor_settings,
     opened,
     para,
+    switch,
     texts,
 )
-from tests.entrypoints.shared_crawl import free_bodies
-from tests.entrypoints.test_projects_api import AUTH, client_for, guest, make_app, new_run, staff
+from tests.entrypoints.test_projects_api import AUTH, client_for, guest, new_run, staff
 from tests.entrypoints.test_shared_view_api import (
-    FREE_BODIES,
     leaks,
     people,  # noqa: F401 — 픽스처
     share,
-)
-from tests.entrypoints.test_shared_view_api import (  # 편집 화면을 켠 앱으로 같은 점검을 한 번 더
-    test_every_v1_route_is_probed_with_the_shared_document as test_probe_with_the_editor_on,  # noqa: F401
 )
 from tests.form_helpers import body_paragraphs, tables
 
@@ -99,8 +95,8 @@ def section(d: dict, key: str) -> list[dict]:
 
 # ── 스위치 ────────────────────────────────────────────────
 async def test_off_is_the_same_as_before(tmp_path):
-    """저장소 기본값(꺼짐) — 주소가 없고, 응답 규격·기능 표의 다른 부분이 켠 것과 같다."""
-    off = make_app(tmp_path / "off")
+    """스위치를 끄면 — 주소가 없고, 응답 규격·기능 표의 다른 부분이 켠 것과 같다."""
+    off = editor_app(tmp_path / "off", on=False)
     on = editor_app(tmp_path / "on")
     async with client_for(off) as c:
         assert (await c.get("/healthz")).json()["features"]["editor"] is False
@@ -547,19 +543,6 @@ async def test_value_the_form_cannot_read_is_shown_locked_not_erased(c):
     assert cell(doc, "effect_technical")["reason"]
 
 
-async def test_other_document_kinds_are_not_supported_yet(app, c):
-    h = await staff(c)
-    ref = await make_plan(c, h)
-    ctx = app.state.api_context
-    owner = ctx.projects.find_doc_owner(ref)
-    pid = ctx.projects.get_doc(owner, ref).project_id
-    other = ctx.projects.create_doc(
-        owner, kind="slides", title="지어낸 발표자료", project_id=pid, content={}, meta={}
-    )
-    r = await c.get(f"/v1/editor/{other.id}", headers=h)
-    assert r.status_code == 422 and r.json()["code"] == "editor_unsupported"
-
-
 # ── 권한 ─────────────────────────────────────────────────
 async def test_only_the_owner(app, c):
     h = await staff(c)
@@ -637,15 +620,6 @@ async def test_shared_proposal_does_not_open_the_editor(tmp_path):
         assert (await opened(a, ha, rid)) == doc
 
 
-def test_free_bodies_with_the_editor_on(app):
-    """스위치를 켤 때(KE-B) `FREE_BODIES` 에 더할 두 줄 — 표 칸의 글이지 문서 번호가 아니다."""
-    rows = "body.cells[].blocks[].rows[].cells"
-    assert free_bodies(app) == FREE_BODIES | {
-        ("PUT", "/v1/editor/{ref}/working"): [rows],
-        ("POST", "/v1/editor/{ref}/versions"): [rows],
-    }
-
-
 async def test_locked_document(tmp_path):
     """모르는 규칙이 걸린 문서(ADR 0108)는 편집 화면으로도 열리지 않는다."""
     app = editor_app(tmp_path)
@@ -692,7 +666,7 @@ async def test_on_disk_only_a_new_file_appears_and_the_old_code_reads_on(tmp_pat
             "saved_at",
         }
     path = settings.config_dir / "editor.yaml"
-    path.write_text(path.read_text("utf-8").replace("enabled: true", "enabled: false"), "utf-8")
+    switch(path, False)
     async with client_for(rollback._build(settings, tmp_path)) as c:
         h = await staff(c)
         working = (await c.get(f"/v1/runs/{rid}/draft/working", headers=h)).json()["working"]
@@ -705,7 +679,7 @@ async def test_on_disk_only_a_new_file_appears_and_the_old_code_reads_on(tmp_pat
         }
         r = await c.post(f"/v1/runs/{rid}/edits", headers=h, json=edit)
         assert r.status_code == 200, r.text  # 옛 화면이 버전을 올려도 — 다시 켜면 이어진다
-    path.write_text(path.read_text("utf-8").replace("enabled: false", "enabled: true"), "utf-8")
+    switch(path, True)
     async with client_for(rollback._build(settings, tmp_path)) as c:
         h = await staff(c)
         again = await opened(c, h, rid)
@@ -890,7 +864,7 @@ async def test_a_cell_as_large_as_allowed_fits_and_more_is_told(c):
 
 @pytest.mark.parametrize("on", [True, False])
 async def test_larger_limit_is_only_for_the_two_save_addresses(tmp_path, on):
-    app = editor_app(tmp_path) if on else make_app(tmp_path)
+    app = editor_app(tmp_path, on=on)
     ref = "20260101000000-aaaaaaaa"
     size = {"content-length": str(1024 * 1024), "content-type": "application/json"}
     ours = {("PUT", f"/v1/editor/{ref}/working"), ("POST", f"/v1/editor/{ref}/versions")}

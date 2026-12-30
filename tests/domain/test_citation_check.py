@@ -28,6 +28,15 @@ def test_short_overlap_is_not_a_quote_and_spacing_does_not_hide_one():
     assert cc.mark_quotes(SOURCE.replace("한 번", "한번"), [SOURCE], 25)[1] is True
 
 
+def test_a_quote_never_runs_over_the_end_of_a_sentence():
+    second = "두 번째로 고친 자리에서는 이듬해 봄까지 막힘이 다시 나타나지 않았다."
+    text, quoted = cc.mark_quotes(f"{SOURCE} {second}", [f"{SOURCE} {second}"], 25)
+    assert quoted and text == f"“{SOURCE[:-1]}”. “{second[:-1]}”."
+    # 뒤 문장이 짧으면 앞 문장만 묶는다
+    text, _ = cc.mark_quotes(f"{SOURCE} 봄이었다.", [f"{SOURCE} 봄이었다."], 25)
+    assert text == f"“{SOURCE[:-1]}”. 봄이었다."
+
+
 def test_the_check_names_unsourced_and_copied_paragraphs_only():
     found = cc.report_check(
         report(
@@ -46,5 +55,8 @@ def test_the_check_names_unsourced_and_copied_paragraphs_only():
 
 
 def test_confirmed_values_need_no_source():
-    r = FinalReport.model_validate({"summary": {"title": [{"id": "p1", "text": "제목"}]}})
+    said = {"summary": {"title": [{"id": "p1", "text": "제목"}]}}
+    r = FinalReport.model_validate({**said, "front": {"title": "제목"}})
     assert cc.report_check(r, {}, 25).unsourced == ()
+    r = FinalReport.model_validate({**said, "front": {"title": "다른 제목"}})
+    assert [u.paragraph for u in cc.report_check(r, {}, 25).unsourced] == ["p1"]

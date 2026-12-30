@@ -33,6 +33,11 @@ SECURITY_HEADERS: dict[str, str] = {
     "x-content-type-options": "nosniff",
     "cache-control": "no-store",
 }
+# 로그아웃이 끝난 응답에만 — 브라우저가 이 주소의 저장소와 캐시를 지운다 (ADR 0142).
+# 쿠키는 응답이 따로 지운다("cookies" 는 이웃 하위 도메인의 쿠키까지 지울 수 있어 넣지 않는다).
+# https·localhost 에서만 듣고 모르는 브라우저는 무시한다 — 화면의 창 비우기를 대신하지 않는다.
+LOGOUT_HEADERS: dict[str, str] = {"clear-site-data": '"cache", "storage"'}
+SESSION_PATH = "/v1/session"
 API_PREFIXES = ("/v1", "/healthz")
 DEFAULT_MAX_BODY = 64 * 1024
 PROBLEM_JSON = "application/problem+json"
@@ -128,6 +133,8 @@ class SecurityHeadersMiddleware:
     """모든 HTTP 응답에 보안 헤더를 붙인다 (오류 응답 포함).
 
     CSP 는 경로별: /v1·/healthz 는 default-src 'none', 그 밖(정적 SPA)은 같은 출처만·인라인 없음.
+    여기 적은 헤더는 라우트가 붙인 같은 이름의 헤더를 **덮는다** — /v1 응답은 라우트가 무엇을 적든
+    no-store 다.
     """
 
     def __init__(self, app: ASGIApp, headers: dict[str, str] | None = None, spa_csp: str = SPA_CSP):
@@ -145,9 +152,14 @@ class SecurityHeadersMiddleware:
             headers["content-security-policy"] = self.spa_csp
             headers["cache-control"] = "no-cache"
 
+        logout = scope.get("method") == "DELETE" and path == SESSION_PATH
+
         async def send_with_headers(message: Message) -> None:
             if message["type"] == "http.response.start":
-                raw = [(k, v) for k, v in message.get("headers", []) if k.lower() not in headers]
+                if logout and message["status"] == 204:
+                    headers.update(LOGOUT_HEADERS)
+                ours = {k.encode("latin-1") for k in headers}  # 응답 헤더의 이름은 bytes 다
+                raw = [(k, v) for k, v in message.get("headers", []) if k.lower() not in ours]
                 raw.extend((k.encode("latin-1"), v.encode("latin-1")) for k, v in headers.items())
                 message = {**message, "headers": raw}
             await send(message)
@@ -175,7 +187,7 @@ class TokenAuthMiddleware:
         token: str,
         exempt_paths: Iterable[str] = ("/healthz",),
         sessions: SessionStore | None = None,
-        session_path: str = "/v1/session",
+        session_path: str = SESSION_PATH,
         protected_prefixes: Iterable[str] = API_PREFIXES,
         public_origin: str = "",
         trust_cf: bool = False,
