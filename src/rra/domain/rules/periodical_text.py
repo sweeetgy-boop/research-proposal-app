@@ -339,24 +339,39 @@ def bar_size(m: Measure) -> float | None:
 
 
 def ai_diagram(d: Diagram | None, base: Ground, cfg: PeriodicalSettings) -> Diagram | None:
-    """AI 의 도해 — 지어낸 말까지 보고 걸리면 None."""
-    if d is None or diagram_problem(d, base, cfg, "") is not None:
+    """AI 의 도해 — 지어낸 말까지 보고 걸리면 None. 없어도 되는 작은 설명은 그것만 비운다."""
+    if d is None:
         return None
-    allowed = base.allowed(d.sources)
-    # "보강 공사: 계획" 의 조건 말은 이름이 아니다 — 빼고 본다
+    allowed, dates = base.allowed(d.sources), base.dates(d.sources)
+
+    def bad(text: str) -> bool:
+        return bool(
+            text and claim_reason(text, allowed, base.names, cfg.text.sentence_chars, dates)
+        )
+
+    if bad(d.caption):
+        d = d.model_copy(update={"caption": ""})
+    for key in ("steps", "bars"):
+        if parts := getattr(d, key, None):
+            kept = [p.model_copy(update={"note": ""}) if bad(p.note) else p for p in parts]
+            d = d.model_copy(update={key: kept})
+    if diagram_problem(d, base, cfg, "") is not None:
+        return None
+    read = d.model_copy(update={"condition": _named(d.condition, base)})
+    return None if any(bad(t) for t in diagram_texts(read)) else d
+
+
+def _named(condition: str, base: Ground) -> str:
+    """ "보강 공사: 계획 / 시험: 예정" 의 조건 말은 이름이 아니다 — 빼고 이름만 남긴다."""
     known = {w for c in base.conditions for w in (c.label, *c.words)}
-    where, colon, condition = d.condition.partition(":")
-    if colon and all(w.strip() in known for w in re.split(r"[,·]", condition)):
-        d_read = d.model_copy(update={"condition": where})
-    else:
-        d_read = d
-    texts = (t for t in diagram_texts(d_read) if t)
-    limit = cfg.text.sentence_chars
-    return (
-        None
-        if any(claim_reason(t, allowed, base.names, limit, base.dates(d.sources)) for t in texts)
-        else d
-    )
+    if condition.removeprefix("모두 ") in known:
+        return ""
+    out = []
+    for part in re.split(r"\s/\s|,\s(?=[^,:/]+:)", condition):
+        where, colon, said = part.partition(":")
+        plain_word = colon and all(w.strip() in known for w in re.split(r"[,·]", said))
+        out.append(where if plain_word else part)
+    return " / ".join(out)
 
 
 # ── 내용 전체를 한 번에 훑기 ──────────────────────────────

@@ -34,7 +34,7 @@ def highlight(n, title, body, **figure):
 
 PAGE = {
     "highlights": [
-        highlight(1, "짧아진 점검", "점검 시간이 7분으로 줄었다.", fact="n1.f2"),  # 없는 수
+        highlight(1, "짧아진 점검", "점검 시간이 7분으로 줄었다.", word="점검"),  # 없는 수
         highlight(3, "사진으로 재는 마모", "레일 마모를 사진으로 잰다.", word="사진"),
         highlight(1, "짧아진 점검", "점검 시간이 30분으로 줄었다.", fact="n1.f2", word="점검"),
     ],
@@ -70,9 +70,9 @@ async def test_a_weekly_page_survives_the_checks():
     got, llm, spending = await write(PAGE, LEAD)
     assert isinstance(got, WeeklyContent)
     done, dropped = texts.checked(got, texts.ground(ITEMS, CFG), CFG)
-    # 없는 수를 쓴 후보는 뒤로 밀려 예비가 빈자리를 채운다
-    assert [h.title.text for h in done.highlights[:2]] == ["사진으로 재는 마모", "짧아진 점검"]
-    assert dropped == [("highlights.h1", "number")]
+    # 없는 수를 쓴 후보는 빠지고, 핵심 기사의 소식이 첫 줄이다
+    assert [h.title.text for h in done.highlights[:2]] == ["짧아진 점검", "사진으로 재는 마모"]
+    assert dropped == []
     assert done.lead.figure.measure.value == "30"
     # 견줄 값이 없는 막대는 건너뛰고 다음 후보를 그린다
     assert done.lead.diagram.kind == "before_after"
@@ -296,5 +296,72 @@ async def test_a_drawing_uses_the_numbers_worth_comparing():
     llm = ScriptedLLM(page, {**lead, "diagrams": [flow]}, {**lead, "diagrams": [flow, bars]})
     request = WriteRequest(WEEK, [one], texts={"n1": text})
     got = await writer(llm).write(request, spending=Spending())
-    assert "[견줄 수] 40%, 20%" in llm.prompts[1] and "bars 후보가 없다" in llm.prompts[2]
+    assert "[견줄 수] n1.f6=40%, n1.f8=20%" in llm.prompts[1]
+    assert "bars 후보가 없다" in llm.prompts[2]
     assert got.lead.diagram.kind == "bars"
+
+
+async def test_the_lead_is_the_first_line_at_a_glance():
+    rows = [highlight(2, "달리는 시험 차", "시험용 차량이 시연에서 최대 120km로 달렸다."),
+            highlight(1, "짧아진 점검", "점검 시간이 30분으로 줄었다.")]  # fmt: skip
+    got, _, _ = await write({**PAGE, "highlights": rows}, LEAD)
+    assert [h.title.sources for h in got.highlights] == [["n1"], ["n2"]]
+    # AI 가 그 줄을 쓰지 않으면 기사의 제목과 첫 문장으로 채운다
+    got, _, _ = await write({**PAGE, "highlights": rows[:1]}, LEAD)
+    title, body = got.highlights[0].title.text, got.highlights[0].body[0].text
+    assert (title, body) == (LEAD["title"]["text"], LEAD["body"][0]["text"])
+
+
+async def test_a_title_that_hides_a_plan_is_asked_once_more():
+    text = "가상공사는 승강장 불편을 덜 과제를 추진한다."
+    one = item(1, text)
+    page = {"highlights": [highlight(1, "승강장 불편을 줄인다", text)]}
+    good = {"highlights": [highlight(1, "승강장 불편을 줄이기로 했다", text)]}
+    lead = {**LEAD, "title": said("승강장 불편을, 줄이기로 했다", "n1"), "figure": {},
+            "body": [said(text, "n1")], "figure_note": []}  # fmt: skip
+    lead["diagrams"] = [{"kind": "flow", "title": "차례", "sources": ["n1"],
+                         "steps": [{"label": "살핀다"}, {"label": "고친다"}]}]  # fmt: skip
+    llm = ScriptedLLM(page, good, lead)
+    request = WriteRequest(WEEK, [one], texts={"n1": text})
+    got = await writer(llm).write(request, spending=Spending())
+    assert "계획·예정인 일이다" in llm.prompts[1] and "추진" in got.highlights[0].body[0].text
+    assert got.highlights[0].title.text == "승강장 불편을 줄이기로 했다"
+
+
+async def test_a_drawing_stays_when_the_second_answer_has_none():
+    text = "가상공사는 점검 시간을 90분에서 30분으로 줄일 계획이다. 가상 설비도 바꿀 예정이다."
+    one = item(1, text)
+    line = "점검 시간을 90분에서 30분으로 줄일 계획이다."
+    lead = {**LEAD, "title": said("점검 시간을 줄인다", "n1"), "body": [said(line, "n1")],
+            "figure": {}, "figure_note": [], "meaning": {}}  # fmt: skip
+    drawn = {"kind": "flow", "title": "차례", "sources": ["n1"],
+             "steps": [{"label": "점검"}, {"label": "설비"}]}  # fmt: skip
+    page = {"highlights": [highlight(1, "점검 시간을 줄일 계획", line)], "lead": "n1"}
+    # 제목 때문에 다시 물었더니 제목은 고치고 도해를 빠뜨렸다
+    bold = {**lead, "body": [said("점검 시간을 30분으로 줄인다.", "n1")], "diagrams": [drawn]}
+    fine = {**lead, "title": said("점검 시간을 줄일 계획", "n1"), "diagrams": []}
+    got = await writer(ScriptedLLM(page, bold, fine)).write(
+        WriteRequest(WEEK, [one], texts={"n1": text}), spending=Spending()
+    )
+    assert got.lead.title.text.replace("\n", " ") == "점검 시간을 줄일 계획"
+    assert got.lead.diagram.kind == "flow"
+
+
+async def test_a_big_number_must_be_told_and_a_speaker_kept():
+    text = ("가상공사는 역 고치기에 30억 원을 쓴다. 담당 국장은 “낡은 승강장이 마을 사이를 갈라놓아"
+            " 주민 이동에 불편을 준다”고 말했다.")  # fmt: skip
+    one = item(1, text)
+    won = next(f"n1.f{n}" for n, f in enumerate(one.facts, 1) if "30억" in f.text)
+    bare = highlight(1, "낡은 역", "낡은 승강장이 마을 사이를 갈라놓아 주민 이동에 불편을 준다.",
+                     fact=won, word="역 보수")  # fmt: skip
+    told = highlight(1, "낡은 역", "가상공사는 역 고치기에 30억 원을 쓴다.", fact=won)
+    lead = {**LEAD, "title": said("낡은 역을, 고친다", "n1"), "body": told["body"],
+            "figure": {}, "figure_note": [], "meaning": {}, "diagrams": [
+                {"kind": "flow", "title": "차례", "sources": ["n1"],
+                 "steps": [{"label": "역"}, {"label": "승강장"}]}]}  # fmt: skip
+    llm = ScriptedLLM({"highlights": [bare]}, {"highlights": [told]}, lead)
+    got = await writer(llm).write(
+        WriteRequest(WEEK, [one], texts={"n1": text}), spending=Spending()
+    )
+    assert "무엇인지 말하지 않는다" in llm.prompts[1] and "누군가의 설명" in llm.prompts[1]
+    assert "30억" in got.highlights[0].body[0].text and got.highlights[0].figure.measure.value

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
@@ -69,14 +70,23 @@ def rest(sheet: PeriodicalSheet, sources: Sequence[str], said: Sequence[Sentence
     return mark(sheet, [i for i in sources if i not in told])
 
 
+_MAGNITUDE = re.compile(r"([\d.,]+)\s?([조억만천]+)")
+
+
 def mark(sheet: PeriodicalSheet, sources: Sequence[str]) -> str:
     numbers = sorted({sheet.numbers[i] for i in sources if i in sheet.numbers})
     return f"[{', '.join(map(str, numbers))}]" if numbers else ""
 
 
 def figure(f: BigFigure) -> tuple[str, str]:
-    """(큰 글, 단위). 값이 없으면 짧은 낱말."""
-    return (f.measure.value, f.measure.unit) if f.measure.value else (f.word, "")
+    """(큰 글, 단위). 값이 없으면 짧은 낱말. "2.5조 원" 의 '조' 는 단위와 함께 작게 — 크게 두면
+    한눈에의 숫자 칸을 넘는다."""
+    value, unit = f.measure.value, f.measure.unit
+    if not value:
+        return f.word, ""
+    if m := _MAGNITUDE.fullmatch(value):
+        return m[1], f"{m[2]}{unit}"
+    return value, unit
 
 
 def glance(sheet: PeriodicalSheet) -> str:

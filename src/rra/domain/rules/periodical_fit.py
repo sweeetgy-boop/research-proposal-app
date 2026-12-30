@@ -18,6 +18,7 @@ from rra.domain.models.periodical_content import (
     WeeklyContent,
 )
 from rra.domain.rules.periodical_flow import picked
+from rra.domain.rules.periodical_relations import says_figure, tells
 from rra.domain.rules.periodical_text import cited_items
 
 
@@ -31,6 +32,52 @@ def short_body(body: Sequence[Sentence], most: int) -> list[Sentence]:
             break
         out.append(s)
     return out
+
+
+def _shorter(h: Highlight) -> Highlight:
+    """뒤 문장부터 덜되, 큰 숫자가 무엇인지 말하는 문장은 남긴다."""
+    at = len(h.body) - 1
+    less = h.model_copy(update={"body": h.body[:at]})
+    if says_figure(h) and not says_figure(less):
+        less = h.model_copy(update={"body": h.body[at:]})
+    return less
+
+
+def short_highlight(h: Highlight, most: int) -> Highlight:
+    """`most` 자까지. 첫 문장만으로는 큰 숫자를 말하지 못하면 그것을 말하는 문장을 쓴다."""
+    short = h.model_copy(update={"body": short_body(h.body, most)})
+    if says_figure(short) or not says_figure(h):
+        return short
+    return h.model_copy(update={"body": [s for s in h.body if tells(s, h.figure.measure)][:1]})
+
+
+def _by_hand(h: Highlight) -> bool:
+    return any(s.by == "person" for s in (h.title, *h.body))
+
+
+def with_own_lines(new: WeeklyContent, old: WeeklyContent) -> tuple[WeeklyContent, int]:
+    """다시 쓴 글에 사람이 고친 '한눈에' 의 줄을 남긴다 — 첫 줄은 새 핵심 기사의 소식. 둘째 값은
+    남긴 줄 수. 자리가 모자라면 AI 가 쓴 줄을 뺀다."""
+    mine = [h for h in old.highlights if _by_hand(h)]
+    if not mine:
+        return new, 0
+    lead = set(new.lead.title.sources)
+    order = [*mine, *new.highlights]
+    first = next((h for h in order if lead & set(h.title.sources)), None)
+    rows = [*([first] if first else []), *(h for h in mine if h is not first)]
+    used = {i for h in rows for i in h.title.sources}
+    for h in new.highlights:
+        if len(rows) < len(new.highlights) and not used & set(h.title.sources):
+            rows.append(h)
+            used |= set(h.title.sources)
+    news = [r for r in new.news if not used & set(r.title.sources)]
+    update = {
+        "highlights": [h.model_copy(update={"id": f"h{n}"}) for n, h in enumerate(rows, 1)],
+        "news": [r.model_copy(update={"id": f"r{n}"}) for n, r in enumerate(news, 1)],
+        "accent": "",
+        "hand_edited": True,
+    }
+    return new.model_copy(update=update), len(mine)
 
 
 def without_last(rows: Sequence[NewsRow], first: Collection[str] = ()) -> list[NewsRow]:
@@ -61,11 +108,11 @@ def fewest(rows: Sequence[NewsRow], most: int, first: Collection[str] = ()) -> l
 
 def shorter_highlights(rows: Sequence[Highlight]) -> list[Highlight] | None:
     """'한눈에' 의 문장 하나를 덜어 낸다 — 어느 칸이 넘쳤든 한 쪽을 나눠 쓰므로 가장 긴 것부터."""
-    long = [h for h in rows if len(h.body) > 1]
+    long = [h for h in rows if len(h.body) > 1 and not _by_hand(h)]
     if not long:
         return None
     most = max(long, key=lambda h: sum(len(s.text) for s in h.body))
-    return [h.model_copy(update={"body": h.body[:-1]}) if h is most else h for h in rows]
+    return [_shorter(h) if h is most else h for h in rows]
 
 
 def lighter(

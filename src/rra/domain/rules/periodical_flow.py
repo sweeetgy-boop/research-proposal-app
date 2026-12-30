@@ -282,6 +282,14 @@ def advice(issue: Issue, cfg: PeriodicalSettings) -> list[str]:
         " 맞는지 확인해 주십시오."
         for slot, word in texts.unsupported(content, issue.cover, base)
     ]
+    if isinstance(content, WeeklyContent) and (written := content.lead.title.sources):
+        if issue.lead and issue.lead not in written:
+            out.append(
+                "핵심 기사로 고른 소식이 바뀌었습니다. 글을 다시 써야 핵심 기사와"
+                " ‘이번 주 한눈에’에 반영됩니다."
+            )
+        elif content.highlights and not set(written) & set(content.highlights[0].title.sources):
+            out.append("핵심 기사의 소식이 ‘이번 주 한눈에’의 첫 줄에 없습니다.")
     if isinstance(content, MonthlyContent) and content.deep.title.text:
         if not any(note.limit for _, note in layout.notes_of(content.deep)):
             out.append(cfg.wording.no_limits)

@@ -52,6 +52,7 @@ class GeminiCoverPainter:
             summaries=brief.summaries,
             palette=brief.palette,
             variant=brief.variant,
+            scene=brief.scene,
         )
         try:
             got, usage = await self._images.paint(

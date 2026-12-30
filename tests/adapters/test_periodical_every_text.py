@@ -50,14 +50,15 @@ def _weekly(heading, diagram):
 
 def _monthly():
     made = month(4)
-    made.flow.weeks[2].lines = []
+    made.flow.weeks[2].lines = made.flow.weeks[3].lines = []
     made.flow.weeks[1].lines = [DayLine(day=date(2031, 2, 11), text=said("글", "n1"))]
     side = {"label": "이름", "measure": _measure(), "lines": ["하나", "둘"]}
     made.deep.diagrams[0].caption = "설명"
     made.deep.diagrams[1] = D.BeforeAfter(
         title="비교", caption="설명", condition="조건", before=D.Side(**side), after=D.Side(**side)
     )
-    return month_sheet(made, field_labels={"vehicle": "다", "track": "라"})
+    notes = {made.flow.weeks[3].start.isoformat(): "모으지 않음"}
+    return month_sheet(made, field_labels={"vehicle": "다", "track": "라"}, week_notes=notes)
 
 
 COMMON = {"title": "도해", "caption": "설명", "condition": "조건", "sources": ["n1"]}

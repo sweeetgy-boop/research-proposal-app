@@ -122,19 +122,23 @@ def default_picks(items: Sequence[NewsItem], cfg: PeriodicalSettings) -> list[st
     return [have[i].id for i in chosen(rows, cfg.find.default_picks, cfg, capped=True)]
 
 
-def spread(found: Sequence[Highlight], items: Mapping[str, NewsItem]) -> list[Highlight]:
-    """'한눈에' 의 후보 — 앞의 것과 갈래·분야가 덜 겹치는 것부터. 같으면 받은 차례."""
+def spread(
+    found: Sequence[Highlight], items: Mapping[str, NewsItem], first: str = ""
+) -> list[Highlight]:
+    """'한눈에' 의 후보 — 앞의 것과 갈래·분야가 덜 겹치는 것부터. 같으면 받은 차례.
+    핵심 기사의 소식(`first`)은 맨 앞에 한 줄만."""
     left, out = list(found), []
+    lead = next((h for h in left if first in h.title.sources), None)
     lanes: Counter[str] = Counter()
     fields: Counter[str] = Counter()
     while left:
 
         def again(h: Highlight) -> int:
             item = items[h.title.sources[0]]
-            return lanes[item.lane] + fields[item.field]
+            return 2 * fields[item.field] + lanes[item.lane]
 
-        best = min(left, key=again)
-        left.remove(best)
+        best = lead if lead and not out else min(left, key=again)
+        left = [h for h in left if h is not best and not (lead and first in h.title.sources)]
         out.append(best)
         item = items[best.title.sources[0]]
         lanes[item.lane] += 1

@@ -229,7 +229,7 @@ class WriteMonthly(WritePeriodical):
         return {"highlights": done, "accent": "h1"} if done else {}
 
     def _highlight(self, said: Highlight | None, pick: Suggestion, m: _Month) -> Highlight | None:
-        """검사에 남는 한 줄 — 걸린 제목은 고른 핵심의 제목으로, 걸린 글은 저장된 요약으로 채운다."""
+        """검사에 남는 한 줄 — 걸린 제목은 고른 핵심의 제목으로, 글은 저장된 요약으로."""
         items = [m.items[i] for i in pick.items]
         row = said or Highlight(id="h1", figure=answers.figure({}, m.items, items[0].id))
         done, _ = texts.checked(MonthlyContent(highlights=[row]), m.base, self._cfg)

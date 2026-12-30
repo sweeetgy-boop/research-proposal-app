@@ -18,6 +18,8 @@ from rra.domain.rules import periodical_choice as choice
 from rra.domain.rules import periodical_fit as fit
 from rra.domain.rules import periodical_flow as flow
 from rra.domain.rules import periodical_numbers as numbers
+from rra.domain.rules import periodical_plans as plans
+from rra.domain.rules import periodical_prompts as prompts
 from rra.domain.rules import periodical_spans as spans
 from rra.domain.rules import periodical_text as texts
 from rra.domain.rules import periodical_values as values
@@ -315,3 +317,101 @@ def test_the_years_of_a_counted_period_do_not_borrow_a_plan():
 
     assert lost("2021년부터 2026년 9월까지 가상 장애가 300건 났다.") == []
     assert lost("가상 설비를 2026년 도입했다.")
+
+
+def test_a_plan_shows_in_the_title():
+    body = ["가상공사는 승강장 불편을 덜기 위해 가상 과제를 추진한다."]
+    assert plans.hides_plan("승강장 불편을 줄인다", body, "")
+    for fine in ("승강장 불편을 줄이기로 했다", "승강장 불편을 줄일 계획", "승강장 불편 개선"):
+        assert not plans.hides_plan(fine, body, "")
+    # 본문이 빠뜨려도 자료의 그 문장에서 안다
+    source = "가상공사는 자료를 냈다.\n가상 터널의 낡은 조명을 내년에 바꿀 예정이다."
+    assert plans.hides_plan("터널의 낡은 조명을 바꾼다", ["조명을 새것으로 바꾼다."], source)
+    # 이미 한 일은 다른 문장에 계획이 있어도 그대로 둔다
+    mixed = ["점검 시간이 30분으로 줄었다.", "내년에 다른 노선으로 넓힐 계획이다."]
+    assert not plans.hides_plan("점검 시간이 줄었다", mixed, "")
+
+
+def line(n, *ids, by="ai"):
+    said = [Sentence(text=f"글{n}", sources=list(ids), by=by)]
+    return Highlight(id=f"h{n}", title=Sentence(text=f"제목{n}", sources=list(ids)), body=said)
+
+
+def test_lines_a_person_wrote_stay_when_the_lead_changes():
+    lead = LeadArticle(title=Sentence(text="새 핵심", sources=["n2"]))
+    old = WeeklyContent(highlights=[line(1, "n1"), line(2, "n3", by="person"), line(3, "n4")])
+    news = [NewsRow(id="r1", lane="news", title=Sentence(text="소식", sources=["n3"]))]
+    new = WeeklyContent(
+        lead=lead, highlights=[line(1, "n2"), line(2, "n5"), line(3, "n6")], news=news
+    )
+    got, kept = fit.with_own_lines(new, old)
+    assert [h.title.sources[0] for h in got.highlights] == ["n2", "n3", "n5"] and kept == 1
+    assert [h.id for h in got.highlights] == ["h1", "h2", "h3"]
+    assert got.news == [] and got.hand_edited
+    plain = old.model_copy(update={"highlights": [line(1, "n1")]})
+    assert fit.with_own_lines(new, plain) == (new, 0)
+
+
+def test_a_changed_lead_is_told_until_it_is_written_again():
+    text = WeeklyContent(
+        lead=LeadArticle(title=Sentence(text="핵심", sources=["n1"])), highlights=[line(1, "n2")]
+    )
+    now = issue(content=text)
+    assert any("첫 줄에 없습니다" in t for t in flow.advice(now, CFG))
+    assert any("바뀌었습니다" in t for t in flow.advice(now.model_copy(update={"lead": "n2"}), CFG))
+
+
+def test_numbers_to_compare_are_shown_even_late_in_a_long_text():
+    early = " ".join(f"가상 역 {n}곳을 고쳤다." for n in range(1, 41))
+    text = early + " 최근(2024~2026) 가상 장애 300건 중 120건(40%)은 노후, 60건(20%)은 조작이다."
+    long = item(1, text)
+    shown = item_list([long], CFG, {"n1": text})
+    line = next(x for x in shown.splitlines() if x.startswith("수:"))
+    assert "=40%" in line and "=20%" in line and f"수 {len(long.facts) - CFG.ai.facts}개는" in line
+    code = next(c for c in line.split(" / ") if "=40%" in c).split("=")[0].split()[-1]
+    assert long.facts[int(code.split(".f")[1]) - 1].text == "40%"  # 번호는 자료의 차례 그대로
+    # 견줄 수로 부탁하는 것은 모두 번호와 함께 실려 있다
+    codes = prompts.codes_of(long, spans.comparable(text)[1])
+    assert len(codes) == 2 and all(c in line for c in codes)
+    assert prompts.codes_of(long, ["99%"]) == []
+
+
+def test_shares_in_one_paragraph_come_before_other_numbers():
+    early = " ".join(f"가상 역 {n}곳을 고쳤다." for n in range(1, 41))
+    text = early + "\n가상 장애의 원인은 노후 45%, 조작 35%다."
+    line = item_list([item(1, text)], CFG, {"n1": text})
+    assert "=45%" in line and "=35%" in line
+
+
+def test_a_small_note_never_costs_the_whole_drawing():
+    text = "가상 역의 보강 공사를 내년에 시작할 계획이다. 시험을 거쳐 문을 열 예정이다."
+    base = texts.ground([item(1, text)], CFG)
+    steps = [D.FlowStep(label="보강 공사"), D.FlowStep(label="시험", note="가상혁신 종합계획 반영")]
+    said = "보강 공사: 계획 / 시험: 예정"
+    flow_ = D.Flow(title="차례", sources=["n1"], steps=steps, condition=said)
+    got = texts.ai_diagram(flow_, base, CFG)
+    assert [s.note for s in got.steps] == ["", ""] and got.condition == flow_.condition
+    got = texts.ai_diagram(flow_.model_copy(update={"caption": "7배 빠른 공사"}), base, CFG)
+    assert got.caption == ""
+    listed = flow_.model_copy(update={"condition": said.replace(" /", ",")})
+    assert texts.ai_diagram(listed, base, CFG) is not None
+    # 이름과 조건은 비울 수 없다 — 지어냈으면 도해를 쓰지 않는다
+    bad = [D.FlowStep(label="보강 공사"), D.FlowStep(label="가상혁신 종합계획")]
+    assert texts.ai_diagram(flow_.model_copy(update={"steps": bad}), base, CFG) is None
+    said = flow_.model_copy(update={"condition": "보강 공사: 계획 / 가상혁신 종합계획 기준"})
+    assert texts.ai_diagram(said, base, CFG) is None
+
+
+def test_the_same_condition_is_said_once():
+    one = item(1, "가 역 5km, 나 역 3km 를 고칠 계획이다.")
+
+    def drawn(condition):
+        rows = [{"label": "가 역", "fact": "n1.f1"}, {"label": "나 역", "fact": "n1.f2"}]
+        row = {"kind": "bars", "title": "길이", "sources": ["n1"], "bars": rows}
+        return answers.diagrams([{**row, "condition": condition}], {"n1": one})[0]
+
+    whole = drawn("가 역: 계획 / 나 역: 계획")
+    assert whole.condition == "모두 계획"
+    assert texts.ai_diagram(whole, texts.ground([one], CFG), CFG) is not None
+    assert drawn("가 역: 계획 / 나 역: 예정").condition == "가 역: 계획 / 나 역: 예정"
+    assert drawn("가 역: 계획").condition == "가 역: 계획"
