@@ -19,7 +19,7 @@ const fail = (code?: string) => new Response(JSON.stringify({ title: "상태 충
 
 /** 버전마다 첫 칸의 글만 다르다 */
 function server(first: (string | null)[] = [null]) {
-  const s = { versions: first, copy: null as Copy | null, lose: false, hold: null as Promise<void> | null, holdDraft: null as Promise<void> | null, posts: [] as { base_version: number }[], puts: 0 };
+  const s = { versions: first, copy: null as Copy | null, lose: false, first: null as Copy | null, hold: null as Promise<void> | null, holdDraft: null as Promise<void> | null, posts: [] as { base_version: number }[], puts: 0 };
   const mark = () => (s.copy ? JSON.stringify([s.copy.sections, s.copy.note]).length.toString() : "");
   const later = <T,>(wait: Promise<void> | null, value: T): T => (wait ? (wait.then(() => new Response(JSON.stringify(value))) as T) : value);
   const versionOf = (n: number) => ({
@@ -32,6 +32,7 @@ function server(first: (string | null)[] = [null]) {
       const seen = new URL(String(real.calls.at(-1)!.url), "http://x").searchParams.get("seen");
       if (init?.method === "PUT") {
         s.puts += 1;
+        s.first ??= JSON.parse(String(init.body)) as Copy;
         if (s.copy && seen !== null && seen !== mark()) return fail("working_conflict");
         s.copy = JSON.parse(String(init.body)) as Copy;
         if (s.lose) throw new TypeError("끊김");
@@ -66,6 +67,7 @@ const open = async () => {
     </Routes>,
     { route: `/runs/${id}/edit`, path: "*" },
   );
+  page.qc.setDefaultOptions({ queries: { retry: false } }); // 방금 저장한 버전을 앱처럼 쥐고 있게(시험 틀은 곧바로 치운다)
   await screen.findAllByRole("radio", { name: "직접 수정" });
   return page;
 };
@@ -189,11 +191,14 @@ it("저장의 답을 기다리는 동안 더 쓴 글은 같은 칸에 남고, �
   await waitFor(() => expect(s.posts).toHaveLength(1));
   const box = screen.getByDisplayValue("저장할 글");
   fireEvent.change(box, { target: { value: "저장할 글 더 " } });
+  await act(async () => void (await new Promise((r) => setTimeout(r, 1700)))); // 임시 저장이 줄을 선다
+  expect(s.puts).toBe(0);
   await act(async () => wait.go());
   await screen.findAllByText(/아직 저장 전입니다/);
   expect(screen.getByDisplayValue("저장할 글 더", { normalizer: (x) => x.trim() })).toBe(box); // 칸이 바뀌면 한글 조합이 끊긴다
   expect([screen.queryByRole("dialog"), screen.queryByTestId("newer-version"), screen.queryByTestId("left-edits")]).toEqual([null, null, null]);
-  await waitFor(() => expect(s.copy).toMatchObject({ base_version: 2, sections: expect.arrayContaining([{ section: KEY, texts: expect.arrayContaining(["저장할 글 더"]) }]) }), { timeout: 4000 });
+  await autosaved(s, 1);
+  expect(s.first).toMatchObject({ base_version: 2, sections: expect.arrayContaining([{ section: KEY, texts: expect.arrayContaining(["저장할 글 더"]) }]) });
   s.hold = null;
   await press("새 버전으로 저장");
   await waitFor(() => expect(s.posts.at(-1)).toMatchObject({ base_version: 2, sentences: [{ action: "manual", text: "저장할 글 더" }] }));
