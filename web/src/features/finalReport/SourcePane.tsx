@@ -60,7 +60,8 @@ export interface Opened {
   refs: Ref[];
 }
 
-export function SourcePane({ docId, opened, onClose }: { docId: string; opened: Opened; onClose: () => void }) {
+/** sources — 지금 있는 자료의 번호. 뺀 자료의 원문은 서버에도 없다 */
+export function SourcePane({ docId, sources, opened, onClose }: { docId: string; sources: ReadonlySet<string>; opened: Opened; onClose: () => void }) {
   const head = React.useRef<HTMLHeadingElement>(null);
   React.useEffect(() => head.current?.focus({ preventScroll: true }), [opened]);
   return (
@@ -81,9 +82,15 @@ export function SourcePane({ docId, opened, onClose }: { docId: string; opened: 
           <X aria-hidden="true" />
         </Button>
       </div>
-      {opened.refs.map((r) => (
-        <Piece key={`${r.source}:${r.block}`} docId={docId} at={r} />
-      ))}
+      {opened.refs.map((r) =>
+        sources.has(r.source) ? (
+          <Piece key={`${r.source}:${r.block}`} docId={docId} at={r} />
+        ) : (
+          <p key={`${r.source}:${r.block}`} className="rounded-lg border p-3 text-sm">
+            뺀 자료라 원문을 볼 수 없습니다. 같은 파일을 다시 올리면 볼 수 있습니다.
+          </p>
+        ),
+      )}
     </aside>
   );
 }

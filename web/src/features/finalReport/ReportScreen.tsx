@@ -6,8 +6,11 @@ import { ArrowLeft, ChevronDown } from "lucide-react";
 import { useCrumbTitle } from "@/app/crumbTitle";
 import { ProblemBanner } from "@/components/ProblemBanner";
 import { UntrustedText } from "@/components/UntrustedText";
+import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
 import { Eyebrow } from "@/components/ui/eyebrow";
 import { SkeletonBlock } from "@/components/ui/skeleton";
+import { useLeaveGuard } from "@/lib/useLeaveGuard";
 import { cn } from "@/lib/utils";
 import { isActive, type OwnView, type ReportView, type ReadView, useAbout, useProgress, useReport } from "./api";
 import { Checks } from "./Checks";
@@ -33,7 +36,7 @@ function Step({ id, title, open, onToggle, children }: { id: StepId; title: stri
           <ChevronDown className={cn("size-5 shrink-0 transition-transform", open && "rotate-180")} aria-hidden="true" />
         </button>
       </h2>
-      <div id={`step-${id}-body`} hidden={!open} className="px-4 pb-4 sm:px-5 sm:pb-5">
+      <div id={`step-${id}-body`} tabIndex={-1} hidden={!open} className="px-4 pb-4 sm:px-5 sm:pb-5">
         {children}
       </div>
     </section>
@@ -64,6 +67,48 @@ function useJump() {
   return (id: string) => setTarget({ id });
 }
 
+/** 끌어 놓기 칸 밖에 떨어뜨린 파일 — 브라우저가 그 파일을 열어 화면을 떠나지 않게 막는다 */
+function useNoStrayDrop() {
+  React.useEffect(() => {
+    const block = (e: DragEvent) => {
+      if (e.defaultPrevented || !e.dataTransfer?.types.includes("Files")) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "none";
+    };
+    window.addEventListener("dragover", block);
+    window.addEventListener("drop", block);
+    return () => {
+      window.removeEventListener("dragover", block);
+      window.removeEventListener("drop", block);
+    };
+  }, []);
+}
+
+/** 저장하지 않은 목차나 올리던 파일을 두고 떠날 때 */
+function Leaving({ outline, uploads }: { outline: boolean; uploads: number }) {
+  const { asking, leave, stay } = useLeaveGuard(outline || uploads > 0);
+  return (
+    <Dialog
+      open={asking}
+      onClose={stay}
+      title="이 화면을 떠나시겠습니까?"
+      footer={
+        <>
+          <Button variant="outline" onClick={leave}>
+            그래도 나가기
+          </Button>
+          <Button onClick={stay}>머물기</Button>
+        </>
+      }
+    >
+      <ul className="list-disc space-y-1 pl-5 text-sm">
+        {uploads > 0 && <li>아직 올리지 못한 파일이 {uploads}개 있습니다. 지금 나가면 올리기를 멈춥니다.</li>}
+        {outline && <li>고친 목차를 저장하지 않았습니다. 이 창을 닫지 않는 동안만 보관합니다.</li>}
+      </ul>
+    </Dialog>
+  );
+}
+
 function Own({ view }: { view: OwnView }) {
   const progress = useProgress(view.doc_id, view.version, true);
   const job = progress.data?.job ?? null;
@@ -74,6 +119,10 @@ function Own({ view }: { view: OwnView }) {
   const [opened, setOpened] = React.useState<Opened | null>(null);
   const from = React.useRef<HTMLElement | null>(null);
   const jump = useJump();
+  const [dirty, setDirty] = React.useState(false);
+  const [uploads, setUploads] = React.useState(0);
+  useNoStrayDrop();
+  const sources = React.useMemo(() => new Set(view.sources.map((s) => s.id)), [view.sources]);
   const written = hasText(view);
   const [touched, setTouched] = React.useState<Partial<Record<StepId, boolean>>>({});
   const usual: Record<StepId, boolean> = {
@@ -106,16 +155,17 @@ function Own({ view }: { view: OwnView }) {
   };
   const onNumber = (id: string) => {
     setTouched({ ...touched, checks: true });
-    jump(`number-${id}`);
+    // 목록에서 빠진 숫자면 묶음의 제목으로
+    jump(view.number_conflicts.some((c) => c.id === id) ? `number-${id}` : "check-numbers");
   };
   return (
     <div className={cn("grid gap-4", opened && "lg:grid-cols-[minmax(0,1fr)_22rem]")}>
       <div className={cn("min-w-0 space-y-4", opened && "max-lg:pb-[60vh]")}>
         <Step {...step("sources", "1. 자료 올리기")}>
-          <Sources view={view} locked={locked} />
+          <Sources view={view} locked={locked} onLeft={setUploads} />
         </Step>
         <Step {...step("outline", "2. 목차 정하기")}>
-          <OutlineEditor view={view} locked={locked} onStarted={() => setTouched({ ...touched, outline: false, write: true })} />
+          <OutlineEditor view={view} locked={locked} onDirty={setDirty} onStarted={() => setTouched({ ...touched, outline: false, write: true })} />
         </Step>
         <Step {...step("write", "3. 쓰기")}>
           <Progress view={view} names={names} job={job} error={progress.error} />
@@ -133,7 +183,8 @@ function Own({ view }: { view: OwnView }) {
           <Versions view={view} locked={locked} open={touched.versions ?? false} />
         </Step>
       </div>
-      {opened && <SourcePane docId={view.doc_id} opened={opened} onClose={close} />}
+      <Leaving outline={dirty} uploads={uploads} />
+      {opened && <SourcePane docId={view.doc_id} sources={sources} opened={opened} onClose={close} />}
     </div>
   );
 }

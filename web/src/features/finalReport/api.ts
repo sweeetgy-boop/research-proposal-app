@@ -33,7 +33,8 @@ export type Plan = Seen<"ReportPlan">;
 export type PlanChapter = Seen<"PlanChapter">;
 export type PlanSection = Seen<"PlanSection">;
 export type SourceBlock = Seen<"SourceBlock">;
-export type SourceEntry = Omit<Seen<"SourceEntry">, "sha">;
+/** used — 이 자료를 근거로 쓴 문단과 표·그림의 수(서버가 센다). 옛 서버에는 없다 */
+export type SourceEntry = Omit<Seen<"SourceEntry">, "sha"> & { used?: { paragraphs: number; objects: number } };
 export type Unit = Omit<Seen<"SourceUnit">, "blocks"> & { objects: string[] };
 export type Missing = Seen<"Missing">;
 export type FoundValue = Seen<"FoundValue"> & { note: string };
@@ -128,6 +129,9 @@ export interface CheckResult {
   copied: CheckItem[];
   unsourced_count: number;
   copied_count: number;
+  /** 직접 고친 문단이 남은 출처와 맞지 않을 수 있는 곳. 옛 서버에는 없다 */
+  mismatched?: CheckItem[];
+  mismatched_count?: number;
 }
 export interface SourcePiece {
   source: { id: string; name: string; title: string };
@@ -200,6 +204,12 @@ export function useProgress(id: string, version: number, enabled: boolean) {
   return q;
 }
 
+/** 거절되면 다른 창에서 쓰기가 시작됐을 수도 있다 — 진행 상태도 함께 새로 읽는다 */
+function refused(qc: QueryClient, id: string) {
+  refresh(qc, id);
+  void qc.invalidateQueries({ queryKey: reportKeys.progress(id) });
+}
+
 function refresh(qc: QueryClient, id: string) {
   void qc.invalidateQueries({ queryKey: reportKeys.one(id) });
   void qc.invalidateQueries({ queryKey: reportKeys.outline(id) });
@@ -217,7 +227,7 @@ function useStored(id: string) {
 
 function useChange<A>(id: string, send: (args: A) => Promise<One>) {
   const qc = useQueryClient();
-  return useMutation({ mutationFn: send, onSuccess: useStored(id), onError: () => refresh(qc, id) });
+  return useMutation({ mutationFn: send, onSuccess: useStored(id), onError: () => refused(qc, id) });
 }
 
 export function useCreateReport(projectId: string) {
@@ -235,7 +245,7 @@ export function useAddSource(id: string) {
     try {
       stored(await request<One>(`${at(id)}/files?name=${enc(f.name)}`, { method: "POST", rawBody: f, signal }));
     } catch (e) {
-      refresh(qc, id); // 취소했어도 서버가 이미 받았을 수 있다
+      refused(qc, id); // 취소했어도 서버가 이미 받았을 수 있다
       throw e;
     }
   };
@@ -254,7 +264,10 @@ export const useDropDisplaced = (id: string) => useChange(id, (text: string) => 
 export function useProposeOutline(id: string) {
   const qc = useQueryClient();
   return useAiCall(async (_: void, signal: AbortSignal) => {
-    const out = await request<{ outline: Outline }>(`${at(id)}/ai/outline`, { method: "POST", signal });
+    const out = await request<{ outline: Outline }>(`${at(id)}/ai/outline`, { method: "POST", signal }).catch((e: unknown) => {
+      refused(qc, id);
+      throw e;
+    });
     qc.setQueryData(reportKeys.outline(id), out);
     void qc.invalidateQueries({ queryKey: reportKeys.one(id) });
     return out;

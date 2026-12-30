@@ -1,6 +1,6 @@
 /** 연구보고서 화면의 순수 함수 — 코드의 화면 이름과 목차를 옮기는 손놀림(보낼 꼴)뿐이다.
  *  번호·진행률·불일치·출처·목차의 규칙은 서버가 정한다(ADR 0137) — 여기서 셈하거나 판정하지 않는다. */
-import type { Block, Check, Job, Missing, NumberRow, Outline, OwnView, Paragraph, Plan, PlanSection, ReferenceRow, Report, ReportView, Unit } from "./api";
+import type { Block, Check, Job, Missing, NumberRow, Outline, OwnView, Paragraph, Plan, PlanSection, ReferenceRow, Report, ReportView, SourceEntry, Unit } from "./api";
 
 export const KIND = "final_report";
 export const STAFF_ONLY = "사번 계정에서 쓸 수 있습니다.";
@@ -27,9 +27,32 @@ export const MISSING_LABEL: Record<Missing["kind"], string> = {
   table: "표",
   figure: "그림",
   sentence: "문장",
-  text: "자료",
+  text: "글·자료",
   chapter: "장",
 };
+
+const MISSING_ORDER: Missing["kind"][] = ["chapter", "text", "sentence", "table", "figure"];
+/** 옮기지 못한 것을 종류마다 — 빈 종류는 뺀다 */
+export const missingGroups = (items: Missing[]): [Missing["kind"], Missing[]][] =>
+  MISSING_ORDER.map((kind): [Missing["kind"], Missing[]] => [kind, items.filter((m) => m.kind === kind)]).filter(([, list]) => list.length > 0);
+
+/** 자료의 화면 이름 — 같은 이름의 파일이 둘이면 몇 번째인지 붙인다 */
+export function sourceNames(sources: Pick<SourceEntry, "id" | "name">[]): Map<string, string> {
+  return new Map(
+    sources.map((s, i) => {
+      const same = sources.filter((x) => x.name === s.name);
+      return [s.id, same.length > 1 ? `${s.name} (${sources.slice(0, i + 1).filter((x) => x.name === s.name).length}번째)` : s.name];
+    }),
+  );
+}
+
+/** 문단이 기다리는 것 — 고를 숫자, 사람의 손, 그 밖(모르는 값) */
+export function needsOf(p: Pick<Paragraph, "needs">): { numbers: string[]; number: boolean; hand: boolean; other: boolean } {
+  const numbers = p.needs.filter((n) => n.startsWith("number:")).map((n) => n.slice(7));
+  // 읽기만 하는 사람에게는 번호 없이 "number" 로만 온다
+  const number = numbers.length > 0 || p.needs.includes("number");
+  return { numbers, number, hand: p.needs.includes("hand"), other: p.needs.some((n) => n !== "hand" && n !== "number" && !n.startsWith("number:")) };
+}
 
 /** 장 하나의 상태 글 — 도는 작업이 말한 것이 먼저, 없으면 문서에 적힌 상태 */
 export function chapterState(id: string, saved: Report["chapters"][number]["status"], job: Job | null, active: boolean): string {
@@ -270,6 +293,27 @@ export function looseObjects(draft: Draft, outline: Outline): string[] {
 
 export const sameOutline = (a: Outline, b: Outline): boolean =>
   JSON.stringify([a.plan, a.units, a.unused_units, a.unused_objects]) === JSON.stringify([b.plan, b.units, b.unused_units, b.unused_objects]);
+
+const skeleton = (plan: Plan) => JSON.stringify([plan.chapters.map((c) => [c.id, c.title, c.role, c.sections.map((s) => [s.id, s.title, s.level])]), plan.appendices.map((a) => [a.id, a.title])]);
+/** 자료만 달라졌는지 — 그러면 고치던 목차를 새 자료에 맞춰 이어 쓴다. 장·절이 달라졌으면 사람에게 묻는다 */
+export const onlySourcesChanged = (base: Outline, latest: Outline): boolean =>
+  !latest.plan || (!!base.plan && skeleton(base.plan) === skeleton(latest.plan) && JSON.stringify(base.units.map((u) => u.id)) !== JSON.stringify(latest.units.map((u) => u.id)));
+
+/** 고치던 목차를 지금 자료에 맞춘다 — 없어진 자료는 빼고, 새 자료는 "어디에도 들어가지 않은 자료"에 둔다 */
+export function follow(draft: Draft, latest: Outline): Draft {
+  const units = new Set(latest.units.map((u) => u.id));
+  const objects = new Set(latest.objects.map((o) => o.id));
+  const known = (list: string[]) => list.filter((u) => units.has(u));
+  return {
+    chapters: draft.chapters.map((c) => ({ ...c, sections: c.sections.map((s) => ({ ...s, units: known(s.units), objects: s.objects.filter((o) => objects.has(o)) })) })),
+    appendices: draft.appendices.map((a) => ({ ...a, units: known(a.units) })),
+    practical: known(draft.practical),
+    unused: [...known(draft.unused), ...latest.units.map((u) => u.id).filter((u) => spotOfUnit(draft, u) === null)],
+  };
+}
+
+/** 확정하지 않은 제안인지 — 확정한 목차에는 서버가 사람이 정했다고 적는다 */
+export const isProposal = (outline: Outline | undefined): boolean => !!outline?.plan && outline.plan.by !== "user";
 
 export const hasText = (view: OwnView): boolean => view.report.chapters.some((c) => c.sections.some((s) => s.blocks.length > 0));
 export const megabytes = (bytes: number): string => `${Math.floor(bytes / 1024 / 1024)}MB`;

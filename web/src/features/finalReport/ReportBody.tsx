@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { type Block, type Check, type FigureBlock, imageUrl, type Paragraph, type ReportView, type TableBlock, useSaveContent } from "./api";
-import { type Names, type Part, piecesOf, referencesOf, withNumbers, withoutCheck } from "./model";
+import { type Names, needsOf, type Part, piecesOf, referencesOf, withNumbers, withoutCheck } from "./model";
 import type { Opened } from "./SourcePane";
 
 interface Shared {
@@ -30,7 +30,7 @@ function Note({ block, onSource }: { block: Block; onSource: Shared["onSource"] 
   return (
     <button
       type="button"
-      className="rounded text-left text-xs text-primary-soft-foreground underline underline-offset-2 hover:bg-accent"
+      className="inline-block min-h-8 break-words rounded py-1 text-left text-xs text-primary-soft-foreground underline underline-offset-2 hover:bg-accent"
       onClick={() => onSource({ title: text, refs: block.refs })}
       aria-label={`원문 보기 ${text}`}
     >
@@ -65,17 +65,42 @@ function CheckNote({ p, check, view, onSource, locked }: { p: Paragraph; check: 
   );
 }
 
-function ParagraphView({ p, ...shared }: { p: Paragraph } & Shared) {
-  const { view, names, onSource, onNumber } = shared;
-  if (!p.text.trim() && p.needs.length > 0)
-    return (
-      <div id={`b-${p.id}`} tabIndex={-1} className="flex flex-wrap items-center gap-2 rounded-md border border-dashed border-warning/60 bg-apricot/30 px-3 py-2 text-sm">
-        <span>확인 필요 — 자료마다 숫자가 달라 비워 둔 자리입니다.</span>
-        {onNumber && (
-          <button type="button" className="min-h-8 underline underline-offset-2" onClick={() => onNumber((p.needs[0] ?? "").replace(/^number:/, ""))}>
+/** 비워 둔 자리와 사람이 볼 것 — 까닭마다 다른 말을 한다 */
+function NeedsNote({ p, view, onNumber }: { p: Paragraph } & Pick<Shared, "view" | "onNumber">) {
+  const { numbers, number, hand, other } = needsOf(p);
+  const empty = !p.text.trim();
+  const item = (id: string) => (view.editable ? view.number_conflicts.find((c) => c.id === id)?.item : undefined) ?? "";
+  // 직접 고칠 자리에는 숫자를 고르라고 하지 않는다 — 이미 고른 숫자로 채우지 못한 곳이다
+  const why = hand
+    ? `고른 숫자로 다시 쓰지 못${empty ? "해 비워 둔 자리입니다" : "했습니다"}. 직접 고쳐 주십시오.`
+    : number
+      ? empty
+        ? "자료마다 숫자가 달라 비워 둔 자리입니다."
+        : "자료마다 다른 숫자가 들어 있습니다."
+      : other
+        ? "확인이 필요합니다."
+        : "";
+  if (!why) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded-md border border-dashed border-warning/60 bg-apricot/30 px-3 py-2 text-sm" data-testid={`needs-${p.id}`}>
+      <span>확인 필요 — {why}</span>
+      {onNumber &&
+        !hand &&
+        numbers.map((id) => (
+          <button key={id} type="button" className="min-h-8 underline underline-offset-2" onClick={() => onNumber(id)} aria-label={`숫자 고르기${item(id) && ` — ${item(id)}`}`}>
             숫자 고르기
           </button>
-        )}
+        ))}
+    </div>
+  );
+}
+
+function ParagraphView({ p, ...shared }: { p: Paragraph } & Shared) {
+  const { view, names, onSource } = shared;
+  if (!p.text.trim() && p.needs.length > 0)
+    return (
+      <div id={`b-${p.id}`} tabIndex={-1}>
+        <NeedsNote p={p} {...shared} />
       </div>
     );
   const text = (
@@ -96,10 +121,19 @@ function ParagraphView({ p, ...shared }: { p: Paragraph } & Shared) {
       <Note block={p} onSource={onSource} />
     </p>
   );
-  if (!view.editable || p.checks.length === 0) return text;
+  if (!view.editable || p.checks.length === 0)
+    return p.needs.length === 0 ? (
+      text
+    ) : (
+      <div className="space-y-1.5">
+        {text}
+        <NeedsNote p={p} {...shared} />
+      </div>
+    );
   return (
     <div className="space-y-1.5" data-testid={`checked-${p.id}`}>
       {text}
+      <NeedsNote p={p} {...shared} />
       <ul aria-label="견주어 볼 까닭" className="space-y-2 rounded-md border border-warning/60 px-3 py-2 text-sm">
         {p.checks.map((c, i) => (
           <CheckNote key={i} p={p} check={c} {...shared} />

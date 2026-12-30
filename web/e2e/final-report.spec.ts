@@ -131,7 +131,17 @@ test("올리기 → 목차 → 쓰기 → 닫았다 다시 열기 → 숫자 고
   const conflict = (await viewOf(again, docId)).number_conflicts[0]!;
   const pick = conflict.sides[1]!.value;
   const radio = numbers.locator(`#number-${conflict.id}`).getByRole("radio", { name: pick, exact: true });
-  await radio.click();
+  // 화살표로 옮기는 동안에는 저장하지 않는다. Enter 로 정한다
+  let puts = 0;
+  again.on("request", (r) => void (r.method() === "PUT" && (puts += 1)));
+  await numbers.locator(`#number-${conflict.id}`).getByRole("radio").first().focus();
+  await again.keyboard.press("Space");
+  await again.keyboard.press("ArrowDown");
+  await expect(radio).toBeChecked();
+  await expect(numbers).toContainText("아직 정하지 않았습니다.");
+  expect(puts).toBe(0);
+  await again.keyboard.press("Enter");
+  await expect(again.locator(`#number-${conflict.id}`)).toBeFocused();
   await expect(radio).toBeChecked();
   await expect(numbers).toContainText(/다시 쓸 문단 \d+곳/);
   await numbers.getByRole("button", { name: "고른 숫자로 다시 쓰기" }).click();
@@ -151,6 +161,8 @@ test("올리기 → 목차 → 쓰기 → 닫았다 다시 열기 → 숫자 고
   await expect(pane.locator("article").first()).toContainText(/\S{4}/);
   await shot(again, "5-body");
   await fits(again);
+  await again.setViewportSize({ width: 360, height: 800 });
+  for (const box of await Promise.all((await part.getByRole("button", { name: /^원문 보기/ }).all()).map((b) => b.boundingBox()))) expect(box!.height).toBeGreaterThanOrEqual(32);
   await again.setViewportSize({ width: 390, height: 800 });
   await shot(again, "5-body-390");
   await expect(pane).toBeInViewport();
@@ -205,6 +217,70 @@ test("쓰기 멈추기 → 이어서 쓰기, 끊긴 작업은 누르기 전에�
   await expect(jobText(page)).toContainText("쓰는 중");
   await expect(jobText(page)).toHaveText("끝났습니다", WRITING);
   expect(writes).toBe(1);
+});
+
+test("고치던 목차와 자료 — 떠날 때와 뺄 때 묻고, 고친 것을 잃지 않는다", async ({ page }) => {
+  test.setTimeout(180_000);
+  await loginStaff(page, "E2E-0002");
+  const docId = await begin(page);
+  const here = new RegExp(`/final-reports/${docId}$`);
+  await upload(page, ["sample-a.hwpx", "sample-b.docx"]);
+  await propose(page);
+  const outline = page.getByTestId("step-outline");
+  await expect(outline.getByTestId("outline-state")).toContainText("확정 전 제안입니다.");
+  await expect(outline.getByRole("list", { name: "목차" })).toBeFocused();
+  const title = outline.getByLabel("장 이름 2", { exact: true });
+  await title.fill("고치던 장 이름");
+  const ask = page.getByRole("dialog", { name: "이 화면을 떠나시겠습니까?" });
+  const stay = async () => {
+    await expect(ask).toContainText("고친 목차를 저장하지 않았습니다.");
+    await ask.getByRole("button", { name: "머물기" }).click();
+    await expect(ask).toBeHidden();
+    await expect(page).toHaveURL(here);
+    await expect(title).toHaveValue("고치던 장 이름");
+  };
+  // 다른 메뉴, 뒤로 가기(두 번), 새로 고침
+  await page.getByRole("link", { name: "과제 폴더", exact: true }).first().click();
+  await stay();
+  await page.evaluate(() => history.back());
+  await stay();
+  await page.evaluate(() => history.back());
+  await stay();
+  await shot(page, "9-kept-outline");
+  let warned = 0;
+  page.once("dialog", (d) => {
+    warned += Number(d.type() === "beforeunload");
+    void d.dismiss();
+  });
+  await page.evaluate(() => location.reload());
+  await expect.poll(() => warned).toBe(1);
+  await expect(title).toHaveValue("고치던 장 이름");
+
+  // 자료 빼기 — 한 번 더 묻고, 고치던 목차는 남는다
+  await page.getByRole("button", { name: "빼기 — sample-b.docx" }).click();
+  const drop = page.getByRole("alertdialog", { name: /^자료 빼기 확인/ });
+  await expect(drop).toContainText("올린 원본이 지워지고");
+  await shot(page, "9-drop");
+  await fits(page);
+  await drop.getByRole("button", { name: "빼기", exact: true }).click();
+  await expect(page.getByRole("list", { name: "올린 자료" }).locator(":scope > li")).toHaveCount(1);
+  await expect(outline.getByText("자료가 바뀌어 고치던 목차를 맞췄습니다.", { exact: false })).toBeVisible();
+  await expect(title).toHaveValue("고치던 장 이름");
+  await clean(page);
+
+  // 뒤로 가서 나갔다가 다시 열면 이어 고친다
+  await page.evaluate(() => history.back());
+  await ask.getByRole("button", { name: "그래도 나가기" }).click();
+  await expect(page).toHaveURL(/\/projects\/p-[a-z0-9]+$/);
+  await page.evaluate(() => history.forward());
+  await expect(title).toHaveValue("고치던 장 이름");
+
+  // 저장하면 더 묻지 않고, 뒤로 가기는 한 번이면 된다
+  await outline.getByRole("button", { name: "목차만 저장" }).click();
+  await expect(outline.getByTestId("outline-state")).toBeHidden();
+  await expect.poll(() => page.evaluate(() => (history.state as Record<string, unknown> | null)?.rraLeaveGuard ?? false)).toBe(false);
+  await page.evaluate(() => history.back());
+  await expect(page).toHaveURL(/\/projects\/p-[a-z0-9]+$/);
 });
 
 async function staffPage(browser: Browser, number: string) {
@@ -276,7 +352,12 @@ test("직접 고친 글 — 장을 새로 쓰면 '자리를 잃은 글'에 남�
 
   // 이전 판 — 한 번 더 묻고 되돌린다
   const versions = page.getByTestId("step-versions");
-  await versions.getByRole("button", { name: "이전 판" }).click();
+  // 막 끝난 때라 본문의 그림이 늦게 떠 단추가 밀리면 누름이 빗나간다 — 펴질 때까지
+  const fold = versions.getByRole("button", { name: "이전 판" });
+  await expect(async () => {
+    if ((await fold.getAttribute("aria-expanded")) !== "true") await fold.click();
+    await expect(fold).toHaveAttribute("aria-expanded", "true", { timeout: 1_000 });
+  }).toPass();
   const before = versions.getByRole("listitem").filter({ hasText: "다시 쓰기 전" }).first();
   await before.getByRole("button", { name: /^이 판으로 되돌리기/ }).click();
   await shot(page, "8-versions");

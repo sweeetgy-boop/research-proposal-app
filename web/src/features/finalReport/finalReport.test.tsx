@@ -6,11 +6,13 @@ import { expectNoA11yViolations, mockFetch, type MockRoute, problem, renderWithP
 import type { OwnView, ReportView } from "./api";
 import { addChapter, draftOf, looseObjects, piecesOf, placeObject, placeUnit, planOf, removeSpot, spotOfUnit, UNUSED, withNumbers } from "./model";
 import ProjectPanel from "./ProjectPanel";
+import { keptOutlines } from "./keptOutlines";
 import ReportScreen from "./ReportScreen";
 import { ABOUT, CHECK, FRESH, ID, job, OUTLINE, OWN, PIECE, PROJECT, SHARED } from "./testData";
 
 const AT = `/v1/final-reports/${ID}`;
 beforeEach(() => {
+  keptOutlines.clear();
   setSession("c1", "staff", "직원");
   HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
     this.open = true;
@@ -236,6 +238,8 @@ describe("확인할 것", () => {
     expect(box).toHaveTextContent("[2, 9쪽]");
     expect(within(box).getByRole("button", { name: "고른 숫자로 다시 쓰기" })).toBeDisabled();
     await userEvent.click(within(box).getByRole("radio", { name: "15건" }));
+    expect(sent(calls, "PUT", AT)).toHaveLength(0);
+    await userEvent.click(within(box).getByRole("button", { name: "이 숫자로 — 막힘 건수" }));
     await waitFor(() => expect(bodyOf(sent(calls, "PUT", `${AT}/numbers/n1`)[0])).toEqual({ base_version: 5, value: "15건" }));
     expect(await within(box).findByText("아직 본문에 들어가지 않았습니다.")).toBeInTheDocument();
     expect(within(box).getByText("다시 쓸 문단 1곳")).toBeInTheDocument();
@@ -246,7 +250,7 @@ describe("확인할 것", () => {
     const { calls } = open({ ...OWN, number_conflicts: [], numbers_pending: 2 }, { [`${AT}/ai/numbers`]: { job: job({ kind: "numbers" }) } });
     const box = await screen.findByTestId("check-numbers");
     expect(box).toHaveTextContent("다시 쓸 문단 2곳");
-    await userEvent.click(within(box).getByRole("button", { name: "비워 둔 자리 다시 쓰기" }));
+    await userEvent.click(within(box).getByRole("button", { name: "고른 숫자로 다시 쓰기" }));
     await waitFor(() => expect(sent(calls, "POST", `${AT}/ai/numbers`)).toHaveLength(1));
   });
   it("찾은 값도 미리 고르지 않는다", async () => {

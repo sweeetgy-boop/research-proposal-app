@@ -7,14 +7,18 @@ import { UntrustedText } from "@/components/UntrustedText";
 import { Button } from "@/components/ui/button";
 import { downloadBlob } from "@/features/plans/download";
 import { cn } from "@/lib/utils";
+import { Ask } from "./Ask";
 import { downloadOriginal, type OwnView, type SourceEntry, useAbout, useAddSource, useDropSource } from "./api";
-import { megabytes } from "./model";
+import { focusSoon, useNextFocus } from "./focus";
+import { megabytes, sourceNames } from "./model";
 
 interface Upload {
   key: number;
   file: File;
   state: "waiting" | "reading" | "refused";
   why?: string;
+  /** 다시 올려 볼 만한지 — 크기를 넘긴 파일은 다시 보내지 않는다 */
+  again?: boolean;
 }
 
 const whyOf = (e: unknown) => (isApiError(e) ? e.problem.detail : "서버에 닿지 못했습니다. 잠시 뒤 다시 올려 주십시오.");
@@ -48,7 +52,7 @@ function useUploads(view: OwnView) {
       } catch (e) {
         if (gone.current) return;
         if (stop.signal.aborted) setItems((all) => all.filter((u) => u.key !== key));
-        else setItems((all) => all.map((u) => (u.key === key ? { ...u, state: "refused", why: whyOf(e) } : u)));
+        else setItems((all) => all.map((u) => (u.key === key ? { ...u, state: "refused", why: whyOf(e), again: true } : u)));
       }
     }
     running.current = null;
@@ -71,12 +75,22 @@ function useUploads(view: OwnView) {
     if (running.current?.key === key) running.current.stop.abort();
     else setItems((all) => all.filter((u) => u.key !== key));
   };
-  return { items, start, cancel };
+  const retry = (key: number) => {
+    const again = items.find((u) => u.key === key && u.state === "refused");
+    if (!again) return;
+    const next: Upload = { key, file: again.file, state: "waiting" };
+    setItems((all) => all.map((u) => (u.key === key ? next : u)));
+    queue.current.push(next);
+    void pump();
+  };
+  return { items, start, cancel, retry };
 }
 
-function SourceRow({ view, source, locked }: { view: OwnView; source: SourceEntry; locked: boolean }) {
+function SourceRow({ view, source, name, locked }: { view: OwnView; source: SourceEntry; name: string; locked: boolean }) {
   const drop = useDropSource(view.doc_id);
   const [error, setError] = React.useState<unknown>(null);
+  const [asking, setAsking] = React.useState(false);
+  const { used } = source;
   const open = async () => {
     setError(null);
     try {
@@ -88,20 +102,20 @@ function SourceRow({ view, source, locked }: { view: OwnView; source: SourceEntr
   };
   const facts = [source.pages ? `${source.pages}쪽` : "쪽을 알 수 없는 파일", `표 ${source.tables}개`, `그림 ${source.figures}개`];
   return (
-    <li className="space-y-1.5 px-3 py-2.5" data-testid={`source-${source.id}`}>
+    <li id={`source-${source.id}`} tabIndex={-1} className="space-y-1.5 px-3 py-2.5" data-testid={`source-${source.id}`}>
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0 flex-1 basis-48">
-          <p className="break-words text-sm font-medium">{source.name}</p>
+          <p className="break-words text-sm font-medium">{name}</p>
           <UntrustedText as="p" className="break-words text-xs text-muted-foreground" text={source.title} />
           <p className="text-xs text-muted-foreground">
             <span className="font-semibold text-foreground">읽음</span> · {facts.join(" · ")}
           </p>
         </div>
         <div className="flex gap-1">
-          <Button variant="outline" size="sm" onClick={() => void open()} aria-label={`원본 내려받기 — ${source.name}`}>
+          <Button variant="outline" size="sm" onClick={() => void open()} aria-label={`원본 내려받기 — ${name}`}>
             원본
           </Button>
-          <Button variant="ghost" size="icon" className="size-9" disabled={locked || drop.isPending} onClick={() => drop.mutate(source.id)} aria-label={`빼기 — ${source.name}`}>
+          <Button variant="ghost" size="icon" id={`drop-${source.id}`} className="size-9" disabled={locked || drop.isPending} onClick={() => setAsking(true)} aria-label={`빼기 — ${name}`}>
             <Trash2 aria-hidden="true" />
           </Button>
         </div>
@@ -116,15 +130,42 @@ function SourceRow({ view, source, locked }: { view: OwnView; source: SourceEntr
           </ul>
         </div>
       )}
+      {asking && !locked && (
+        <Ask
+          label={`자료 빼기 확인 — ${name}`}
+          yes="빼기"
+          disabled={drop.isPending}
+          onYes={() => drop.mutate(source.id, { onError: () => setAsking(false) })}
+          onNo={() => {
+            setAsking(false);
+            focusSoon(`drop-${source.id}`);
+          }}
+        >
+          올린 원본이 지워지고 목차에서도 이 자료가 빠집니다.{" "}
+          {used && used.paragraphs + used.objects > 0
+            ? `이 자료로 쓴 문단 ${used.paragraphs}곳과 표·그림 ${used.objects}개는 본문에 그대로 남지만, 원문을 볼 수 없게 됩니다.`
+            : used
+              ? "이 자료로 쓴 글은 아직 없습니다."
+              : "이미 쓴 글은 본문에 그대로 남지만, 원문을 볼 수 없게 됩니다."}
+        </Ask>
+      )}
       <ProblemBanner error={drop.error ?? error} />
     </li>
   );
 }
 
-export function Sources({ view, locked }: { view: OwnView; locked: boolean }) {
+export function Sources({ view, locked, onLeft }: { view: OwnView; locked: boolean; onLeft: (left: number) => void }) {
   const id = React.useId();
   const about = useAbout();
-  const { items, start, cancel } = useUploads(view);
+  const { items, start, cancel, retry } = useUploads(view);
+  const left = items.filter((u) => u.state !== "refused").length;
+  React.useEffect(() => {
+    onLeft(left);
+    return () => onLeft(0);
+  }, [left, onLeft]);
+  const names = sourceNames(view.sources);
+  useNextFocus(view.sources.map((s) => `source-${s.id}`), id);
+  useNextFocus(items.map((u) => `upload-${u.key}`), id);
   const [over, setOver] = React.useState(false);
   const formats = about.data?.formats ?? [];
   const take = (list: FileList | null) => {
@@ -172,7 +213,7 @@ export function Sources({ view, locked }: { view: OwnView; locked: boolean }) {
       {items.length > 0 && (
         <ul className="divide-y rounded-lg border" aria-label="올리는 파일" aria-live="polite">
           {items.map((u) => (
-            <li key={u.key} className="flex flex-wrap items-start justify-between gap-2 px-3 py-2.5 text-sm">
+            <li key={u.key} id={`upload-${u.key}`} tabIndex={-1} className="flex flex-wrap items-start justify-between gap-2 px-3 py-2.5 text-sm">
               <div className="min-w-0 flex-1 basis-48">
                 <p className="break-words font-medium">{u.file.name}</p>
                 {u.state === "refused" ? (
@@ -181,10 +222,26 @@ export function Sources({ view, locked }: { view: OwnView; locked: boolean }) {
                   <p className="text-muted-foreground">{u.state === "reading" ? "읽는 중…" : "차례를 기다리는 중"}</p>
                 )}
               </div>
-              <Button variant="ghost" size="sm" onClick={() => cancel(u.key)} aria-label={`${u.state === "refused" ? "목록에서 지우기" : "취소"} — ${u.file.name}`}>
-                <X aria-hidden="true" />
-                {u.state === "refused" ? "지우기" : "취소"}
-              </Button>
+              <div className="flex flex-wrap gap-1">
+                {u.state === "refused" && u.again && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={locked}
+                    onClick={() => {
+                      retry(u.key);
+                      focusSoon(`upload-${u.key}`);
+                    }}
+                    aria-label={`다시 올리기 — ${u.file.name}`}
+                  >
+                    다시 올리기
+                  </Button>
+                )}
+                <Button variant="ghost" size="sm" onClick={() => cancel(u.key)} aria-label={`${u.state === "refused" ? "목록에서 지우기" : "취소"} — ${u.file.name}`}>
+                  <X aria-hidden="true" />
+                  {u.state === "refused" ? "지우기" : "취소"}
+                </Button>
+              </div>
             </li>
           ))}
         </ul>
@@ -192,7 +249,7 @@ export function Sources({ view, locked }: { view: OwnView; locked: boolean }) {
       {view.sources.length > 0 && (
         <ul className="divide-y rounded-lg border" aria-label="올린 자료">
           {view.sources.map((s) => (
-            <SourceRow key={s.id} view={view} source={s} locked={locked} />
+            <SourceRow key={s.id} view={view} source={s} name={names.get(s.id) ?? s.name} locked={locked} />
           ))}
         </ul>
       )}
