@@ -405,3 +405,18 @@ def test_a_copy_of_a_paragraph_is_the_users():
     blocks.append({"kind": "paragraph", "id": "u1-1", "text": LONG})
     made = report_edit.guard(now, data, CFG, [now]).chapters[1].sections[0].blocks
     assert [b.origin for b in made] == ["ai", "user"]
+
+
+@pytest.mark.parametrize("new_id", ["p9", "u1-1"])
+def test_a_paragraph_that_came_back_is_not_its_twin_elsewhere(new_id):
+    """같은 글이 다른 절에도 있다 — 되돌아온 것은 없어졌던 그 문단이다."""
+    data = two_sections()
+    twin = {"kind": "paragraph", "id": "p0", "text": LONG, "refs": [REF | {"page": 9}]}
+    data["chapters"][0]["sections"][0]["blocks"].append(twin)
+    before = FinalReport.model_validate(data)
+    blocks = data["chapters"][1]["sections"][0]["blocks"]
+    was = blocks.pop()
+    now = FinalReport.model_validate(data)
+    blocks.append(was | {"id": new_id})
+    [p] = report_edit.guard(now, data, CFG, [now, before]).chapters[1].sections[0].blocks
+    assert (p.origin, p.refs[0].page, len(p.checks)) == ("ai", 3, 1)

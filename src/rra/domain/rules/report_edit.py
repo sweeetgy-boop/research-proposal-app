@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from functools import cached_property
 from typing import Any
 
 from pydantic import ValidationError
@@ -206,18 +207,28 @@ class _Old:
             return found, self.homes.get(new.id)
         for old, homes in self.earlier:
             found = old.get(new.id)
-            if not isinstance(new, Paragraph):
-                if found is not None:
-                    return found, None
+            if found is None:
                 continue
-            said = _words(new)
-            if found is not None and _words(found) == said:
+            if not isinstance(new, Paragraph):
+                return found, None
+            if _words(found) == _words(new):
                 return found, homes.get(new.id)
-            if len(tight(said)) >= MIN_MOVED:
-                for p in old.values():
-                    if isinstance(p, Paragraph) and _words(p) == said:
-                        return p, homes.get(p.id)
+        if isinstance(new, Paragraph) and len(tight(_words(new))) >= MIN_MOVED:
+            return self._said_before.get(_words(new), (None, None))
         return None, None
+
+    @cached_property
+    def _said_before(self) -> dict[str, tuple[Paragraph, str | None]]:
+        """앞 판의 글 → 그 문단과 있던 자리. 같은 글이 여럿이면 지금 문서에서 없어진 것이 먼저다."""
+        out: dict[str, tuple[Paragraph, str | None]] = {}
+        for old, homes in self.earlier:
+            for p in old.values():
+                if not isinstance(p, Paragraph):
+                    continue
+                have = out.get(said := _words(p))
+                if have is None or (have[0].id in self.places and p.id not in self.places):
+                    out[said] = (p, homes.get(p.id))
+        return out
 
     def paragraphs(self, items: Iterable[Paragraph]) -> list[Paragraph]:
         return [self.paragraph(p) for p in items]
