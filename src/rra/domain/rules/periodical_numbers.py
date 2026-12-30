@@ -641,7 +641,7 @@ _YEARS = re.compile(
 
 
 def _counted_years(text: str, facts: Sequence[Fact]) -> list[tuple[int, int]]:
-    """ "2011년부터 2014년 2월까지" — 자료가 두 해를 모두 조건 없이도 적었으면 집계 기간의 연도다.
+    """"2011년부터 2014년 2월까지" — 자료가 두 해를 모두 조건 없이도 적었으면 집계 기간의 연도다.
     같은 해에 하기로 한 다른 일의 "예정" 을 여기에 묻지 않는다."""
     plain = {f.text for f in facts if not f.conditions}
     return [m.span() for m in _YEARS.finditer(text) if m[1] in plain and m[2] in plain]

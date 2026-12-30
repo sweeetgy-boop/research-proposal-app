@@ -43,7 +43,7 @@ def comparer(parts, cfg):
         from rra.adapters.fake.periodicals import FakePeriodicalCompare, FakePeriodicalRewrite
 
         return PeriodicalComparer(FakePeriodicalCompare(), FakePeriodicalRewrite(), None, cfg)
-    from rra.application.usecases.compare_periodical_texts import ComparePeriodicalTexts
+    from rra.application.usecases.compare_sentences import CompareSentences
     from rra.application.usecases.rewrite_periodical_texts import RewritePeriodicalTexts
     from rra.domain.models.final_report_settings import CompareSettings
     from rra.domain.rules import periodical_compare as rules
@@ -53,7 +53,7 @@ def comparer(parts, cfg):
 
     named = parts.prompts.named
     return PeriodicalComparer(
-        ComparePeriodicalTexts(
+        CompareSentences(
             outside("periodical_compare"),
             named("periodical_compare"),
             CompareSettings(
@@ -61,7 +61,7 @@ def comparer(parts, cfg):
                 batch_sentences=cfg.compare.batch_sentences,
                 max_calls_per_chapter=cfg.compare.max_calls,
             ),
-            kinds=rules.KINDS,
+            read=rules.read,
             look_for=rules.LOOK_FOR,
         ),
         RewritePeriodicalTexts(

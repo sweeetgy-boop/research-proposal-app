@@ -2,12 +2,14 @@
 
 from datetime import date
 
+import pytest
+
 from rra.adapters.fake.periodicals import FakePeriodicalWriter
 from rra.application.ports.periodical_print import Printed
 from rra.application.services import periodical_fit as service
 from rra.application.services.periodical_desk import Step, _doubts
 from rra.domain.models.periodical import Overflow
-from rra.domain.models.periodical_content import Sentence
+from rra.domain.models.periodical_content import DeepArticle, Sentence
 from rra.domain.rules import periodical_layout as layout
 from rra.domain.rules import periodical_month as month
 from rra.domain.rules import periodical_month_parts as parts
@@ -116,19 +118,35 @@ async def test_writing_again_keeps_the_part_that_failed():
     assert "쓰지 못한 묶음" in told and "앞의 글을 그대로" in told and parts.NEWS in told
 
 
-async def test_a_first_month_without_its_topic_is_kept_and_told():
-    """주간은 거의 비면 실패지만, 월간은 쓴 묶음을 버리지 않는다."""
-    writer = Partly()
-    writer.wrote = 1
-    d = T.desk(writer=writer)
+class Without(FakePeriodicalWriter):
+    """처음부터 그 칸을 쓰지 못한다."""
+
+    def __init__(self, **blank):
+        self.blank = blank
+
+    async def write(self, request, *, spending):
+        got = await super().write(request, spending=spending)
+        return got.model_copy(update=self.blank)
+
+
+@pytest.mark.parametrize(
+    ("blank", "status"),
+    [({"deep": DeepArticle()}, "failed"), ({"highlights": []}, "failed"), ({"news": []}, "done")],
+)
+async def test_a_first_month_needs_its_topic_and_glance(blank, status):
+    """주간과 같은 함수로 거의 빈 글을 거절한다. 그 밖의 묶음이 비면 남기고 알린다."""
+    d = T.desk(writer=Without(**blank))
     i = await gathered(d)
     await d.do(T.OWNER, i.id, Step("plan"))
     i = d.get(i.id)
     chosen = {"picks": i.plan.picks, "topic": i.plan.topics[0].id}
     d.choose_plan(T.OWNER, i.id, base_version=i.version, **chosen)
     job = await d.do(T.OWNER, i.id, Step("write"))
-    assert job.status == "done" and d.get(i.id).content.highlights
-    assert any("글이 없는 칸" in t and parts.STAGES in t for t in job.notices)
+    assert job.status == status and (d.get(i.id).content is not None) == (status == "done")
+    if status == "failed":
+        assert "심층 주제나 이달의 핵심" in job.message and "저장된 글은 그대로" in job.message
+    else:
+        assert any("글이 없는 칸" in t and parts.NEWS in t for t in job.notices)
 
 
 async def test_a_month_too_long_for_its_pages_says_what_came_down():

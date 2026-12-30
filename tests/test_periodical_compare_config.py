@@ -8,7 +8,7 @@ from pydantic import SecretStr
 
 from rra import composition
 from rra.application.ports.llm_cost import LLMCostMeterPort
-from rra.application.usecases.compare_periodical_texts import ComparePeriodicalTexts
+from rra.application.usecases.compare_sentences import CompareSentences
 from rra.compose_ext import _periodical_parts as outer
 from rra.config_loader import feature_config, llm_config
 from rra.domain.models.periodical_settings import PeriodicalSettings
@@ -48,8 +48,8 @@ def test_both_stages_use_the_main_model():
 def test_the_local_model_never_answers_instead():
     cfg = on(feature_config(shipped(), "periodicals", PeriodicalSettings))
     made = outer.comparer(parts(shipped()), cfg)
-    assert isinstance(made._compare, ComparePeriodicalTexts)
-    assert made._compare._kinds is rules.KINDS
+    assert isinstance(made._compare, CompareSentences)
+    assert made._compare._read is rules.read and made._compare._look_for is rules.LOOK_FOR
     assert made._compare._ask.local is None and made._rewriter._ask.local is None
     assert made._compare._ask.argon is not None
 

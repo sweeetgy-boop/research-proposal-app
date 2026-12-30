@@ -96,9 +96,9 @@ FAILED = "작업을 끝내지 못했습니다. 잠시 뒤 다시 눌러 주십�
 HAND_WRITTEN = "직접 고친 글이 있습니다. 다시 쓰면 고친 글이 사라집니다."
 PAID_ANYWAY = "쓰지 못한 그림의 비용도 넣었습니다."
 NEARLY_EMPTY = (
-    "출처로 확인되는 핵심 기사나 한눈에의 글을 받지 못했습니다. 앞의 글은 그대로 두었습니다."
-    " 다시 눌러 주십시오."
+    "출처로 확인되는 {}의 글을 받지 못했습니다. 저장된 글은 그대로입니다. 다시 눌러 주십시오."
 )
+MAIN_PARTS = {"weekly": "핵심 기사나 한눈에", "monthly": "심층 주제나 이달의 핵심"}
 LINES_STAY = "‘이번 주 한눈에’에서 고친 줄은 남습니다."
 NOTHING_FOUND = "이 기간에 확인된 자료가 없습니다."
 MONTHLY_OFF = "월간 보고서는 아직 쓸 수 없습니다."
@@ -1025,9 +1025,8 @@ class PeriodicalDesk:
             said = ", ".join(f"{where} ‘{title}’" for where, title in bold)
             run.notices.append(f"계획을 한 일처럼 읽을 수 있는 제목입니다. 확인해 주십시오: {said}")
         run.notices += _doubts(done_issue.content, read)
-        # 월간은 쓴 묶음을 남긴다 — 비어 있는 묶음은 `_parts_kept` 가 알렸다
-        if issue.kind == "weekly" and flow.nearly_empty(done_issue.content):
-            raise WriterFailed(NEARLY_EMPTY)
+        if flow.nearly_empty(done_issue.content):
+            raise WriterFailed(NEARLY_EMPTY.format(MAIN_PARTS[issue.kind]))
         saved = self._save(done_issue, owner)
         run.notices += flow.advice(saved, self.settings)
         return "글을 썼습니다."

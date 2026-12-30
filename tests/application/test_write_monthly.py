@@ -12,7 +12,7 @@ from rra.application.ports.periodical_writer import (
     WriterFailed,
 )
 from rra.application.usecases import write_monthly as use
-from rra.domain.models.periodical import MonthPlan, SourceDate, Suggestion
+from rra.domain.models.periodical import Cover, MonthPlan, SourceDate, Suggestion
 from rra.domain.models.periodical_content import MonthlyContent
 from rra.domain.rules import periodical_month_parts as parts
 from rra.domain.rules import periodical_text as texts
@@ -165,6 +165,30 @@ async def test_a_limit_in_the_sources_is_asked_for_once_more():
     bare = {**FIGURES, "notes": [{**FIGURES["notes"][0], "limit": False}]}
     got, llm, _ = await write(GLANCE, STAGES, bare, FIGURES, FLOW, NEWS, IDEAS)
     assert use.NO_LIMIT in llm.prompts[3] and got.deep.notes[0].limit
+
+
+async def test_a_trial_named_at_the_head_of_an_english_sentence_binds_the_month_too():
+    text = "In laboratory tests, the imagined pads lasted 40 days."
+    pads = on(2, 13, text, field="vehicle")
+    items = [ITEMS[0], pads, *ITEMS[2:]]
+
+    def glance(body):
+        first, second = GLANCE["highlights"]
+        return {"highlights": [first, {**second, "body": [said(body, "n2")]}]}
+
+    bare, whole = "가상 패드는 40일을 버텼다.", "가상 패드는 실험실 시험에서 40일을 버텼다."
+    flow = {**FLOW, "weeks": [FLOW["weeks"][0], FLOW["weeks"][2]]}
+    news = {"news": [{"item": "n2", "title": "가상 패드", "body": [whole]}, NEWS["news"][1]]}
+    texts_ = TEXTS | {"n2": text}
+    llm = ScriptedLLM(glance(bare), glance(whole), STAGES, FIGURES, flow, flow, news, news, IDEAS)
+    request = WriteRequest(MONTH, items, texts=texts_, plan=PLAN)
+    got = await monthly_writer(llm).write(request, spending=Spending())
+    assert bare in llm.prompts[1] and "시험" in llm.prompts[1]
+    assert got.highlights[1].body[0].text == whole
+    # 그래도 빠지면 확정 전 점검이 막는다
+    got.highlights[1].body[0].text = bare
+    problems = texts.recheck(got, Cover(), texts.ground(items, CFG, texts_), CFG)
+    assert [p.quote for p in problems if p.code == "condition"] == [bare]
 
 
 async def test_a_better_answer_without_a_drawing_keeps_the_first_drawing():

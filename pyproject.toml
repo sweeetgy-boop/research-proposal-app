@@ -626,9 +626,7 @@ name = "periodical compare knows only its ports — no store, no other use case"
 type = "forbidden"
 source_modules = ["rra.application.services.periodical_compare",
                   "rra.application.usecases.rewrite_periodical_texts",
-                  "rra.application.ports.periodical_rewrite",
-                  "rra.application.usecases.compare_periodical_texts",
-                  "rra.application.ports.periodical_compare"]
+                  "rra.application.ports.periodical_rewrite"]
 forbidden_modules = ["rra.application.usecases.compare_sentences",
                      "rra.application.usecases.rewrite_passage",
                      "rra.application.services.periodical_desk",

@@ -11,17 +11,18 @@ from types import SimpleNamespace
 
 import pytest
 
-from rra.adapters.fake.periodicals import FakePeriodicalSource
+from rra.adapters.fake.periodicals import FakePeriodicalSource, FakePeriodicalWriter
 from rra.application.ports.llm_cost import CostTally
-from rra.application.ports.periodical_compare import PeriodicalComparePort
 from rra.application.ports.periodical_rewrite import PeriodicalRewritePort
 from rra.application.ports.periodical_writer import Spending
+from rra.application.ports.sentence_compare import SourceComparePort
 from rra.application.services.periodical_compare import PeriodicalComparer
 from rra.application.services.periodical_desk import CannotFix, PeriodicalRejected, Step
-from rra.application.usecases.compare_periodical_texts import ComparePeriodicalTexts
+from rra.application.usecases.compare_sentences import CompareSentences
 from rra.application.usecases.rewrite_periodical_texts import RewritePeriodicalTexts
 from rra.domain.models.final_report_settings import CompareSettings
-from rra.domain.models.periodical_content import NewsRow, Sentence, WeeklyContent
+from rra.domain.models.periodical_content import BigFigure, NewsRow, Sentence, WeeklyContent
+from rra.domain.models.periodical_diagram import Measure
 from rra.domain.rules import periodical_compare as rules
 from rra.domain.rules import periodical_flow as flow
 from rra.domain.rules import periodical_text as texts
@@ -150,11 +151,11 @@ class Voice:
 
 
 def real_compare(answer, calls=4):
-    return ComparePeriodicalTexts(
+    return CompareSentences(
         Voice(answer),
         "",
         CompareSettings(max_calls_per_chapter=calls),
-        kinds=rules.KINDS,
+        read=rules.read,
         look_for=rules.LOOK_FOR,
     )
 
@@ -298,6 +299,29 @@ async def test_monthly_goes_the_same_way():
     assert (await d.fix(OWNER, i.id, base_version=i.version)).status == "fixed"
 
 
+async def test_a_big_number_left_without_its_sentence_becomes_a_word():
+    """견주기가 그 수를 말하는 문장을 빼도 큰 숫자만 홀로 남지 않는다."""
+
+    class Alone(FakePeriodicalWriter):
+        async def write(self, request, *, spending):
+            got = await super().write(request, spending=spending)
+            item = next(i for i in request.items if i.facts)
+            figure = BigFigure(item=item.id, measure=item.facts[0].measure, word="점검")
+            told = Sentence(text=item.summary, sources=[item.id])
+            title = Sentence(text="가상 노선의 소식", sources=[item.id])
+            first = got.highlights[0].model_copy(
+                update={"figure": figure, "title": title, "body": [told, title]}
+            )
+            return got.model_copy(update={"highlights": [first, *got.highlights[1:]]})
+
+    whole = (await ready(desk(writer=Alone()), "monthly")).content.highlights[0]
+    assert whole.figure.measure.value and len(whole.body) == 2
+    d = on_desk(Compare([whole.body[0].text]), writer=Alone())
+    left = (await ready(d, "monthly")).content.highlights[0]
+    assert left.body == whole.body[1:]
+    assert not left.figure.measure.value and left.figure.word
+
+
 def edited_title(i, text):
     lead = i.content.lead
     title = lead.title.model_copy(update={"text": text})
@@ -348,6 +372,45 @@ async def test_what_was_left_out_and_not_compared_is_told():
     told = "\n".join(job.notices)
     assert "자료와 뜻이 달라 뺀 글이 있습니다" in told and "견주지 못한 글이" in told
     assert "제동 시연" not in told  # 글은 적지 않는다
+
+
+@pytest.mark.parametrize("said_in_body", [True, False])
+async def test_the_big_number_is_settled_after_its_note_is_left_out(said_in_body):
+    """설명을 빼는 일이 먼저다 — 숫자를 먼저 맞추면 설명 없는 숫자가 남는다."""
+    note = "정확도가 언제나 81%였다."
+    number, plain = "정확도가 95%에서 81%로 떨어진 조건도 밝혔다.", "소리로 베어링 이상을 찾았다."
+
+    class Writer(FakePeriodicalWriter):
+        async def write(self, request, *, spending):
+            page = await super().write(request, spending=spending)
+            item = next(i for i in request.items if "베어링" in i.title)
+
+            def said(text):
+                return [Sentence(text=text, sources=[item.id])]
+
+            figure = BigFigure(item=item.id, measure=Measure(value="81", unit="%"))
+            lead = page.lead.model_copy(
+                update={
+                    "title": said(plain)[0],
+                    "body": said(plain) + (said(number) if said_in_body else []),
+                    "figure": figure,
+                    "figure_note": said(note),
+                }
+            )
+            return page.model_copy(update={"lead": lead})
+
+    class OnlyNote(Compare):  # 숫자 칸은 "설명 — 81 %" 로 이어 묻는다 — 그것은 같다고 한다
+        async def compare(self, items):
+            out = await super().compare(items)
+            joined = f"{note} —"
+            return {n: [] if items[n].sentence.startswith(joined) else a for n, a in out.items()}
+
+    d = on_desk(OnlyNote([note]), writer=Writer())
+    lead = (i := await ready(d)).content.lead
+    job = await d.do(OWNER, i.id, Step("write", replace=True))
+    assert [s.text for s in lead.figure_note] == ([number] if said_in_body else [])
+    assert lead.figure.measure.value == ("81" if said_in_body else "")
+    assert any("그 칸을 비웠습니다" in n for n in job.notices) is not said_in_body
 
 
 async def test_the_cost_of_comparing_is_kept_with_the_issue():
@@ -418,7 +481,7 @@ async def test_a_summary_not_compared_waits_for_the_person():
 
 
 def test_the_parts_fit_their_ports():
-    assert isinstance(real_compare(dict), PeriodicalComparePort)
+    assert isinstance(real_compare(dict), SourceComparePort)
     assert isinstance(RewritePeriodicalTexts(Voice(dict), "", 1), PeriodicalRewritePort)
 
 

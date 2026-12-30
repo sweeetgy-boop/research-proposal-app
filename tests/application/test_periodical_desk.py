@@ -508,7 +508,8 @@ async def test_a_failure_in_between_does_not_make_a_seventh_picture():
     assert flow.cost(now) == (pytest.approx(0.35), 0)
 
 
-async def test_only_scenes_that_may_be_drawn_reach_the_painter():
+@pytest.mark.parametrize("kind", ["weekly", "monthly"])
+async def test_only_scenes_that_may_be_drawn_reach_the_painter(kind):
     class Keeps(FakeCoverPainter):
         briefs = []
 
@@ -517,8 +518,9 @@ async def test_only_scenes_that_may_be_drawn_reach_the_painter():
             return await super().paint(brief)
 
     d = desk(painter=Keeps(JPEG))
+    whole = await ready(d, kind)
     for scenes in (["a worker at a pier", "a model of one pier"], ["a crash", "사람 얼굴"], []):
-        i = await with_topic(d)
+        i = d.get(whole.id)
         topics = [t.model_copy(update={"scenes": scenes}) for t in i.cover.topics]
         cover = i.cover.model_copy(update={"topics": topics, "drawn": 0})
         d._save(i, OWNER, cover=cover)
@@ -548,7 +550,7 @@ async def test_a_nearly_empty_page_does_not_replace_the_old_one(gone):
     before = d.get(i.id).content
     Thin.thin = True
     job = await d.do(OWNER, i.id, Step("write", replace=True))
-    assert job.status == "failed" and "앞의 글은 그대로" in job.message
+    assert job.status == "failed" and "저장된 글은 그대로" in job.message
     assert d.get(i.id).content == before
 
 
