@@ -1,4 +1,4 @@
-/** 연구보고서(최종보고서) 화면 `/final-reports/:docId` — 자료 → 목차 → 쓰기 → 확인 → 본문 → 한글 파일 (ADR 0140).
+/** 연구보고서(최종보고서) 화면 `/final-reports/:docId` — 자료 → 목차 → 쓰기 → 확인 → 본문 → 한글 파일, 이전 판 (ADR 0140).
  *  공유받은 사람과 관리자에게는 본문과 한글 파일만 보인다. */
 import * as React from "react";
 import { Link, useParams } from "react-router";
@@ -18,9 +18,10 @@ import { Progress } from "./Progress";
 import { ReportBody } from "./ReportBody";
 import { type Opened, SourcePane } from "./SourcePane";
 import { Sources } from "./Sources";
+import { Versions } from "./Versions";
 
 const card = "rounded-xl border bg-card shadow-card";
-type StepId = "sources" | "outline" | "write" | "checks" | "body" | "file";
+type StepId = "sources" | "outline" | "write" | "checks" | "body" | "file" | "versions";
 
 /** 접는 묶음 — 접어도 지우지 않는다(고치던 목차가 남게) */
 function Step({ id, title, open, onToggle, children }: { id: StepId; title: string; open: boolean; onToggle: () => void; children: React.ReactNode }) {
@@ -82,6 +83,7 @@ function Own({ view }: { view: OwnView }) {
     checks: view.displaced.length > 0 || (written && !locked),
     body: written,
     file: written && !locked,
+    versions: false,
   };
   const step = (id: StepId, title: string) => {
     const open = touched[id] ?? usual[id];
@@ -126,6 +128,9 @@ function Own({ view }: { view: OwnView }) {
         </Step>
         <Step {...step("file", "6. 한글 파일")}>
           <Download view={view} />
+        </Step>
+        <Step {...step("versions", "이전 판")}>
+          <Versions view={view} locked={locked} open={touched.versions ?? false} />
         </Step>
       </div>
       {opened && <SourcePane docId={view.doc_id} opened={opened} onClose={close} />}

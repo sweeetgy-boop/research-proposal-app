@@ -63,7 +63,7 @@ export function Progress({ view, names, job, error }: { view: OwnView; names: Na
             </div>
             {again === c.id && !active && (
               <div role="alertdialog" aria-label="장 쓰기 확인" className="flex flex-wrap items-center gap-2 rounded-md border border-destructive/40 p-2 text-sm">
-                이 장에 있는 글은 직접 고친 것까지 새로 쓴 글로 바뀝니다.
+                이 장을 새로 씁니다. 직접 고친 글과 표는 지워지지 않고 '자리를 잃은 글'에 남으며, 이전 판으로 되돌릴 수 있습니다.
                 <Button
                   size="sm"
                   variant="destructive"

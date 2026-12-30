@@ -369,7 +369,7 @@ export function OutlineEditor({ view, locked, onStarted }: { view: OwnView; lock
             서론과 결론의 자리, 서론의 절 이름은 정해져 있습니다. 장·절 번호는 정한 뒤에 자동으로 붙습니다. 표와 그림은 원래 있던 자료를 따라갑니다.
           </p>
           {view.outline_ready && (
-            <p className="text-sm">목차를 다시 정해도 직접 고친 글은 지워지지 않습니다. 자리가 없어진 글은 "목차를 바꾸면서 자리를 잃은 글"에 남습니다.</p>
+            <p className="text-sm">목차를 다시 정해도 직접 고친 글은 지워지지 않습니다. 자리가 없어진 글은 '자리를 잃은 글'에 남습니다.</p>
           )}
           <fieldset disabled={busy || changedElsewhere} className="min-w-0">
             <legend className="sr-only">목차 고치기</legend>

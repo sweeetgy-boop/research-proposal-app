@@ -207,6 +207,7 @@ describe("쓰기", () => {
     expect(within(write).getByTestId("chapter-c2")).toHaveTextContent("쓰지 못함");
     await userEvent.click(within(write).getByRole("button", { name: "이 장만 쓰기 — 제1장 서론" }));
     expect(sent(calls, "POST", `${AT}/ai/write`)).toHaveLength(0);
+    expect(within(write).getByRole("alertdialog")).toHaveTextContent("이 장을 새로 씁니다. 직접 고친 글과 표는 지워지지 않고 '자리를 잃은 글'에 남으며, 이전 판으로 되돌릴 수 있습니다.");
     await userEvent.click(within(write).getByRole("button", { name: "쓰기" }));
     await waitFor(() => expect(bodyOf(sent(calls, "POST", `${AT}/ai/write`)[0])).toEqual({ chapters: ["c1"] }));
   });
@@ -388,7 +389,7 @@ describe("자리를 잃은 글", () => {
   it("제목과 글을 남겨 보이고 복사한다. 지우기는 한 번 더 묻는다 (axe 0)", async () => {
     const { calls, container } = open(lost, { [`${AT}/displaced/x-1`]: { final_report: { ...OWN, version: 6 } } });
     const box = await screen.findByTestId("check-displaced");
-    expect(box).toHaveTextContent("목차를 바꾸면서 자리를 잃은 글");
+    expect(box).toHaveTextContent("자리를 잃은 글");
     expect(box).toHaveTextContent("제2장 옛 제목");
     await expectNoA11yViolations(container);
     const user = userEvent.setup();
@@ -424,5 +425,47 @@ describe("관리자", () => {
     const body = await step("body");
     await userEvent.selectOptions(within(body).getByLabelText("볼 곳"), "제1장 서론");
     expect(within(body).getAllByText("직접 고침")).toHaveLength(1);
+  });
+});
+
+describe("이전 판", () => {
+  const versions = [
+    { version: 5, saved_at: "2031-01-02T00:00:00+00:00", label: "다시 쓰기" },
+    { version: 4, saved_at: "2031-01-01T00:00:00+00:00", label: "다시 쓰기 전" },
+  ];
+  const show = async (more: Record<string, MockRoute> = {}) => {
+    const mock = open(OWN, { [`${AT}/versions`]: { versions }, ...more });
+    const box = await step("versions");
+    return { ...mock, box };
+  };
+  const unfold = (box: HTMLElement) => userEvent.click(within(box).getByRole("button", { name: "이전 판" }));
+  it("열 때만 읽고, 서버의 이름표를 보이며, 한 번 더 물은 뒤 그 판으로 되돌린다 (axe 0)", async () => {
+    const { calls, box, container } = await show({ [`${AT}/restore`]: { final_report: { ...OWN, version: 6, title: "되돌린 제목" } } });
+    expect(calls.filter((c) => c.url === `${AT}/versions`)).toHaveLength(0);
+    await unfold(box);
+    const old = await within(box).findByTestId("version-4");
+    expect(old).toHaveTextContent("다시 쓰기 전");
+    expect(box).toHaveTextContent("되돌리기도 다시 되돌릴 수 있습니다");
+    expect(within(box).getByTestId("version-5")).toHaveTextContent("지금 판");
+    expect(within(within(box).getByTestId("version-5")).queryByRole("button")).toBeNull();
+    await userEvent.click(within(old).getByRole("button", { name: "이 판으로 되돌리기 — 4판" }));
+    expect(sent(calls, "POST", `${AT}/restore`)).toHaveLength(0);
+    await expectNoA11yViolations(container);
+    await userEvent.click(within(old).getByRole("button", { name: "되돌리기" }));
+    expect(await screen.findByRole("heading", { name: "되돌린 제목" })).toBeInTheDocument();
+    expect(bodyOf(sent(calls, "POST", `${AT}/restore`)[0])).toEqual({ base_version: 5, version: 4 });
+    // 새 판이 생겼으니 목록도 새로 읽는다
+    await waitFor(() => expect(calls.filter((c) => c.url === `${AT}/versions`)).toHaveLength(2));
+  });
+  it("쓰는 동안에는 되돌릴 수 없고, 거절되면 까닭을 보인다", async () => {
+    const busy = await show({ [`${AT}/progress`]: { job: job(), version: 5 } });
+    await unfold(busy.box);
+    await waitFor(() => expect(within(busy.box).getByRole("button", { name: /^이 판으로/ })).toBeDisabled());
+    busy.unmount();
+    const { box } = await show({ [`${AT}/restore`]: () => problem(409, "다른 창에서 먼저 저장했습니다.") });
+    await unfold(box);
+    await userEvent.click(await within(box).findByRole("button", { name: /^이 판으로/ }));
+    await userEvent.click(within(box).getByRole("button", { name: "되돌리기" }));
+    expect(await within(box).findByText("다른 창에서 먼저 저장했습니다.")).toBeInTheDocument();
   });
 });

@@ -229,7 +229,7 @@ function Citations({ view, names, onPlace }: Props) {
   );
 }
 
-/** 목차를 바꾸면서 자리를 잃은, 직접 고친 글 — 앱이 지우지 않는다. 지우기는 한 번 더 묻는다 */
+/** 목차를 바꾸거나 장을 새로 쓰면서 자리를 잃은, 직접 고친 글 — 앱이 지우지 않는다. 지우기는 한 번 더 묻는다 */
 function DisplacedRow({ d, view, locked }: { d: Displaced } & Pick<Props, "view" | "locked">) {
   const drop = useDropDisplaced(view.doc_id);
   const { toast } = useToast();
@@ -252,7 +252,7 @@ function DisplacedRow({ d, view, locked }: { d: Displaced } & Pick<Props, "view"
         </Button>
         {asking ? (
           <span role="alertdialog" aria-label="남은 글 지우기 확인" className="flex flex-wrap items-center gap-2">
-            지우면 되살릴 수 없습니다.
+            이 목록에서 사라집니다.
             <Button variant="destructive" size="sm" disabled={locked || drop.isPending} onClick={() => drop.mutate(d.id)}>
               정말 지우기
             </Button>
@@ -278,7 +278,7 @@ export function Checks(props: Props) {
   return (
     <div className="space-y-3">
       {view.displaced.length > 0 && (
-        <Box id="displaced" title="목차를 바꾸면서 자리를 잃은 글" note="직접 고친 글이라 지우지 않고 남겨 두었습니다. 쓸 글이면 복사해 새 자리에 넣고, 필요 없으면 지워 주십시오.">
+        <Box id="displaced" title="자리를 잃은 글" note="목차를 바꾸거나 장을 새로 쓰면서 본문에서 빠진, 직접 고친 글과 표입니다. 쓸 글이면 복사해 새 자리에 넣고, 필요 없으면 지워 주십시오.">
           <ul className="divide-y">
             {view.displaced.map((d) => (
               <DisplacedRow key={d.id} d={d} view={view} locked={props.locked} />

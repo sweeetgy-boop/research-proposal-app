@@ -107,6 +107,13 @@ export interface OwnView extends BaseView {
 }
 export type ReportView = OwnView | ReadView;
 
+export interface Version {
+  version: number;
+  saved_at: string;
+  /** 무엇을 하며 저장했는지 — 서버의 글 */
+  label: string;
+}
+
 export interface Outline {
   version: number;
   plan: Plan | null;
@@ -154,6 +161,7 @@ export const reportKeys = {
   about: ["final-report", "about"] as const,
   one: (id: string) => ["final-report", id, "doc"] as const,
   outline: (id: string) => ["final-report", id, "outline"] as const,
+  versions: (id: string, version: number) => ["final-report", id, "versions", version] as const,
   progress: (id: string) => ["final-report", id, "progress"] as const,
   piece: (id: string, ref: Ref) => ["final-report", id, "piece", ref.source, ref.block] as const,
 };
@@ -168,6 +176,11 @@ export function useReport(id: string) {
 
 export function useOutline(id: string, enabled: boolean) {
   return useQuery({ queryKey: reportKeys.outline(id), queryFn: () => request<{ outline: Outline }>(`${at(id)}/outline`), enabled, staleTime: 0, select: (d) => d.outline });
+}
+
+/** 저장할 때마다 목록이 늘어 지금 버전을 열쇠에 둔다 */
+export function useVersions(id: string, version: number, enabled: boolean) {
+  return useQuery({ queryKey: reportKeys.versions(id, version), queryFn: () => request<{ versions: Version[] }>(`${at(id)}/versions`), enabled, staleTime: 0, select: (d) => d.versions });
 }
 
 const ACTIVE: Job["status"][] = ["queued", "running", "stopping"];
@@ -240,6 +253,7 @@ export const useConfirmOutline = (id: string) => useChange(id, (body: { base_ver
 
 /** 내용 저장 — 이 화면에서는 [확인했습니다]로 견주어 볼 문장의 표시를 빼는 데만 쓴다 */
 export const useSaveContent = (id: string) => useChange(id, (body: { base_version: number; content: Report }) => request<One>(at(id), { method: "PUT", body }));
+export const useRestore = (id: string) => useChange(id, (body: { base_version: number; version: number }) => request<One>(`${at(id)}/restore`, { method: "POST", body }));
 export const useDropDisplaced = (id: string) => useChange(id, (text: string) => request<One>(`${at(id)}/displaced/${enc(text)}`, { method: "DELETE" }));
 
 export function useProposeOutline(id: string) {
