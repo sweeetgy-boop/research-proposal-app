@@ -531,6 +531,39 @@ forbidden_modules = ["rra.application.usecases.edit_document",
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
+name = "periodical rules are pure — no I/O, no clock, no AI"
+type = "forbidden"
+source_modules = ["rra.domain.models.periodical", "rra.domain.models.periodical_content",
+                  "rra.domain.models.periodical_diagram", "rra.domain.models.periodical_settings",
+                  "rra.domain.models.periodical_sheet", "rra.domain.rules.periodical_colors",
+                  "rra.domain.rules.periodical_flow", "rra.domain.rules.periodical_items",
+                  "rra.domain.rules.periodical_layout", "rra.domain.rules.periodical_month",
+                  "rra.domain.rules.periodical_names", "rra.domain.rules.periodical_numbers",
+                  "rra.domain.rules.periodical_period",
+                  "rra.domain.rules.periodical_text"]
+forbidden_modules = ["os", "shutil", "tempfile", "yaml", "random", "secrets", "time", "logging",
+                     "httpx"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "periodical desk knows only its own ports — no document, run or live search store"
+type = "forbidden"
+source_modules = ["rra.application.services.periodical_desk"]
+forbidden_modules = ["rra.application.usecases", "rra.application.services.run_manager",
+                     "rra.application.services.project_manager",
+                     "rra.application.ports.llm", "rra.application.ports.repository",
+                     "rra.application.ports.live_search", "rra.domain.models.project",
+                     "rra.domain.models.run"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "periodical store never reaches AI, HTTP or rendering"
+type = "forbidden"
+source_modules = ["rra.adapters.periodicals"]
+forbidden_modules = ["rra.adapters.llm", "rra.adapters.figures", "rra.adapters.rendering",
+                     "rra.adapters.sources", "httpx", "PIL"]
+
+[[tool.importlinter.contracts]]
 name = "model turns know only the LLM port — no feature, no rule, no storage"
 type = "forbidden"
 source_modules = ["rra.application.usecases.model_turns"]

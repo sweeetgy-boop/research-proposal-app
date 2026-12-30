@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -2374,6 +2374,20 @@ def active_report_jobs(settings: Settings) -> int:
     return active_locks(Path(data_path(settings, settings.runs_dir, only_prefixed=True)))
 
 
+def active_periodical_jobs(settings: Settings) -> int:
+    """뒤에서 도는 정기 보고서 작업의 수 (ADR 0147) — `rra runs active` 가 함께 센다.
+    기능이 꺼졌거나 설정 폴더를 모르면 0 — 배포 전 확인이 이 기능 때문에 멈추지 않게."""
+    from rra.adapters.periodicals.file_store import active_issues
+    from rra.config_loader import feature_config, feature_data_dir
+    from rra.domain.models.periodical_settings import PeriodicalSettings
+
+    if getattr(settings, "config_dir", None) is None:
+        return 0
+    if not feature_config(settings, "periodicals", PeriodicalSettings).enabled:
+        return 0
+    return len(active_issues(feature_data_dir(settings, "periodicals")))
+
+
 def build_run_manager(
     settings: Settings | None = None,
     *,
@@ -2992,7 +3006,7 @@ def build_api(
         guest_ai_budget=guest_ai_budget,
         usage=build_usage_reader(settings),
         query_max_chars=int(input_limits(settings).get("query_max_chars", 500)),
-        on_shutdown=manager.generate.llm.aclose,
+        on_shutdown=_closing(manager.generate.llm, *extensions.values()),
         session_auth=SessionAuth(token, sessions),
         public_origin=api_config(settings)["public_origin"],
         static_dir=static,
@@ -4443,6 +4457,21 @@ def extension_names(package: str = COMPOSE_EXT_PACKAGE) -> list[str]:
     return sorted(m.name for m in pkgutil.iter_modules(paths) if not m.name.startswith("_"))
 
 
+def _closing(*things: Any) -> Callable[[], Any]:
+    """앱이 꺼질 때 `aclose` 가 있는 것을 차례로 닫는다 — 하나가 실패해도 나머지는 닫는다."""
+
+    async def close() -> None:
+        for thing in things:
+            if (aclose := getattr(thing, "aclose", None)) is None:
+                continue
+            try:
+                await aclose()
+            except Exception as e:
+                logger.warning("shutdown.close kind=%s", type(e).__name__)
+
+    return close
+
+
 def build_extensions(parts, *, package: str = COMPOSE_EXT_PACKAGE) -> dict[str, Any]:
     """확장 모듈을 이름순으로 불러 서비스를 만든다 — {모듈 이름: 서비스 또는 None}.
 
@@ -4703,6 +4732,7 @@ _FEATURE_BACKUP_DIRS: dict[str, tuple[str, str]] = {
     "promo": ("promo", ""),  # 원문공개 확인 목록 (ADR 0106 덧붙임)
     "outcomes": ("outcomes", "fields"),  # 확인한 과제 분야 (ADR 0122)
     "ratings": ("ratings", ""),  # 한 줄 평가 (ADR 0131) — 지문 비밀 ratings_key/ 는 넣지 않는다
+    "periodicals": ("periodicals", ""),  # 주간·월간 정기 보고서 (ADR 0147)
 }
 
 

@@ -1,0 +1,253 @@
+"""정기 보고서의 설정 — `config/periodicals.yaml` (ADR 0147).
+
+갈래·분야·자료원·도해 틀을 더하거나 끄는 것은 설정의 줄이다. 견본의 크기·색·글꼴은 여기 두지 않는다
+(쪽 틀이 갖는다).
+"""
+
+from __future__ import annotations
+
+from typing import Annotated, Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from rra.domain.models.periodical import Key, Strip
+from rra.domain.models.periodical_diagram import DiagramKind
+
+Color = Annotated[str, Field(pattern=r"^#[0-9A-Fa-f]{6}$")]
+
+
+class _Config(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class LaneSpec(_Config):
+    id: Key
+    label: str = Field(min_length=1, max_length=30)
+    abroad: bool = False  # 해외 자료 — 마지막 쪽에 "해외 기관의 수치" 를 밝힌다
+    reprinted: bool = False  # 같은 글이 제목만 조금 달리 여러 기관에서 나오는 갈래
+
+
+class Palette(_Config):
+    """색 한 묶음 — 쪽·도해·한글 파일의 표가 함께 쓴다. 대비(작은 글 4.5:1, 큰 글 3:1)는
+    `rules/periodical_colors.weak_pairs` 가 본다. `accent`·`second` 는 큰 숫자와 도형에만 쓰고, 그
+    색으로 작은 글을 쓸 때는 `_text` 를 쓴다."""
+
+    id: Key
+    label: str = Field(min_length=1, max_length=30)
+    paper: Color  # 쪽 바탕
+    box: Color  # 흰 상자
+    dark: Color  # 어두운 상자
+    ink: Color  # 제목
+    body: Color  # 글
+    muted: Color  # 옅은 글(쪽 머리·설명)
+    accent: Color  # 강조 — 큰 숫자·도형
+    accent_text: Color
+    second: Color  # 보조 — 도형·큰 번호
+    second_text: Color  # 출처 번호·작은 제목
+    line: Color  # 가는 선
+    soft: Color  # 도해의 옅은 모양
+    on_dark: Color  # 어두운 상자 위의 글
+    dark_accent: Color  # 어두운 상자 위의 강조
+
+
+class ConditionSpec(_Config):
+    """수에 붙는 조건 말 하나. 자료의 수에 `before`·`attached`·`after` 의 말이 붙어 있으면 그 수의
+    조건이고, 그 수를 쓴 문장에도 이 말들이나 `accept*` 가 그 수와 같은 절에 있어야 한다.
+
+    "ㄹ 계획" 처럼 ㄹ 로 시작하는 말은 "줄일 계획"·"할 계획" 을 모두 가리킨다."""
+
+    id: Key
+    label: str = Field(min_length=1, max_length=20)
+    before: tuple[str, ...] = ()  # 수 앞 `reach` 글자 안의 말 "최대"
+    attached: tuple[str, ...] = ()  # 수 바로 뒤의 말 "이상"
+    after: tuple[str, ...] = ()  # 수 뒤 `reach` 글자 안의 말 "개통 예정"
+    accept: tuple[str, ...] = ()  # 글에서는 이 말도 된다 — 같은 절의 어디든
+    accept_before: tuple[str, ...] = ()  # 〃 — 수 앞 `reach` 글자 안
+    accept_attached: tuple[str, ...] = ()  # 〃 — 수 바로 뒤 "120km까지"
+    reach: int = Field(default=10, ge=1, le=60)
+    limit: bool = False  # 바로 그 수를 가리켜야 하는 말 — "최대 규모의 시험에서 120km" 는 아니다
+    ahead: bool = False  # 앞으로의 일 — 끝난 일로 적으면 빠진 것이다
+    whole: bool = False  # 문장 끝의 말이 문장 전체에 걸린다 "…했다고 밝혔다"
+
+    @property
+    def words(self) -> tuple[str, ...]:
+        return (
+            *self.before,
+            *self.attached,
+            *self.after,
+            *self.accept,
+            *self.accept_before,
+            *self.accept_attached,
+        )
+
+
+class FieldSpec(_Config):
+    id: Key
+    label: str = Field(min_length=1, max_length=30)
+    keywords: tuple[str, ...] = ()  # 검색어와 분야 가르기에 쓴다 (우리말·영문)
+
+
+class SourceSpec(_Config):
+    """자료원 하나. `adapter` 는 조립이 아는 이름, `options` 는 그 어댑터만 읽는다(키는 두지
+    않는다)."""
+
+    id: Key
+    label: str = Field(min_length=1, max_length=60)
+    lanes: tuple[Key, ...] = Field(min_length=1)
+    adapter: str = Field(default="", max_length=40)
+    enabled: bool = True
+    note: str = ""  # 이용 조건·끈 까닭 (사람이 읽는 글)
+    options: dict[str, Any] = Field(default_factory=dict)
+
+
+class FindSettings(_Config):
+    default_picks: int = Field(default=8, ge=1, le=100)  # 사람이 고르기 전의 기본 선택
+    max_items_per_lane: int = Field(default=40, ge=1, le=300)
+    seconds_per_source: float = Field(default=90, gt=0, le=600)
+    same_title_days: int = Field(default=3, ge=0, le=31)  # 제목이 같으면 이 안의 것을 한 소식으로
+    summary_batch: int = Field(default=8, ge=1, le=50)
+    # 제목 하나에만 이런 말이 있으면 뒤에 바뀐 다른 소식이다
+    turned_words: tuple[str, ...] = ()
+    held_words: tuple[str, ...] = ()
+
+
+class _KindSettings(_Config):
+    palette: str = ""  # 기본 색 묶음. 비면 palettes 의 첫째
+    default_image: str = "periodicals/cover3d.jpg"  # 기본 표지 — 설정 폴더 기준
+    strip: Strip = Strip()  # 머리 띠의 기본 자리
+
+
+class WeeklySettings(_KindSettings):
+    highlights: int = Field(default=3, ge=1, le=10)
+
+
+class MonthlySettings(_KindSettings):
+    enabled: bool = False
+    default_image: str = "periodicals/depot3d.jpg"
+    highlights: int = Field(default=5, ge=1, le=10)
+    topics: int = Field(default=3, ge=1, le=10)  # 심층 주제 후보
+    stages: int = Field(default=4, ge=1, le=8)
+    cases: int = Field(default=3, ge=1, le=6)
+    diagrams: int = Field(default=2, ge=1, le=4)
+    notes: int = Field(default=2, ge=0, le=6)
+    proposals: int = Field(default=3, ge=1, le=10)
+
+
+class EntrySettings(_Config):
+    """담당자가 직접 넣는 자료."""
+
+    max_text_chars: int = Field(default=20_000, ge=100, le=100_000)
+    max_items: int = Field(default=60, ge=1, le=300)  # 한 호에
+
+
+class TextSettings(_Config):
+    sentence_chars: int = Field(default=120, ge=20, le=400)
+    copied_chars: int = Field(default=30, ge=10, le=200)  # 본문과 이만큼 그대로 겹치면 베낀 것
+    word_chars: int = Field(default=6, ge=1, le=20)  # 큰 숫자 대신 쓰는 낱말
+    cover_title_chars: int = Field(default=10, ge=3, le=40)
+    cover_subtitle_chars: int = Field(default=30, ge=5, le=100)
+
+
+class CoverSettings(_Config):
+    topics: int = Field(default=3, ge=1, le=10)
+    per_round: int = Field(default=2, ge=1, le=4)
+    max_images: int = Field(default=6, ge=1, le=50)
+    # 화풍 기준으로 함께 보내는 그림
+    style_images: tuple[str, ...] = (
+        "periodicals/cover3d.jpg",
+        "periodicals/depot3d.jpg",
+    )
+
+
+class DiagramSpec(_Config):
+    label: str = Field(min_length=1, max_length=30)
+    min_parts: int = Field(default=2, ge=1, le=20)  # 단계·줄·막대의 수
+    max_parts: int = Field(default=5, ge=1, le=20)
+    label_chars: int = Field(default=12, ge=1, le=100)
+    note_chars: int = Field(default=30, ge=1, le=200)
+
+
+Weekday = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+
+
+class ScheduleSlot(_Config):
+    """기간이 끝난 뒤 처음 오는 그 요일·시각(한국 시간)에 초안을 만든다."""
+
+    enabled: bool = False
+    weekday: Weekday = "mon"
+    at: str = Field(default="05:30", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+
+
+class ScheduleSettings(_Config):
+    """예약 실행 — 초안까지만 만든다. 그림·확정은 사람이 한다."""
+
+    weekly: ScheduleSlot = ScheduleSlot()
+    monthly: ScheduleSlot = ScheduleSlot(weekday="wed")
+    max_cost_usd: float = Field(default=1.0, gt=0, le=100, allow_inf_nan=False)  # 한 번 실행에
+    catch_up_days: int = Field(default=6, ge=0, le=31)  # 놓친 차례를 늦게라도 하는 날수
+
+
+class Wording(_Config):
+    """종이와 화면에 찍히는 정해진 말. {period} 는 "이번 주"·"이달"."""
+
+    nothing_found: str = "{period} 확인된 자료 없음"
+    not_reached: str = "{period} 자료를 확인하지 못함"  # 물은 자료원이 모두 실패했다
+    not_picked: str = "{period} 고른 소식 없음"
+    meaning: str = "우리 연구원에 주는 의미"
+    proposal_checked: str = "‘{heading}’은 AI 제안을 담당자가 확인한 것입니다."
+    cover_note: str = "표지 그림은 내용을 표현한 삽화로, 실제 장비나 열차가 아닙니다."
+    notes_heading: str = "읽기 전에"
+    period_note: str = "{range}에 공개된 자료를 모았습니다."
+    not_searched: str = "이번 호에서 찾지 않은 갈래: {names}."
+    empty_lanes: str = "확인된 자료가 없는 갈래: {names}."
+    empty_fields: str = "실은 소식이 없는 분야: {names}."
+    outside: str = "{number}{eun} 조사 기간 밖({date})에 나온 자료입니다."
+    unsure_date: str = "{number}{eun} 발행일을 {date}까지만 확인했습니다."
+    abroad: str = "해외 기관의 수치는 해당 기관이 밝힌 값입니다."
+    proposal_note: str = (
+        "과제 제안은 공개 자료를 바탕으로 한 의견입니다. 추진 전에 담당 부서의 자료 보유 여부와 "
+        "기존 과제와의 중복을 확인해야 합니다."
+    )
+    no_limits: str = "한계나 반대되는 결과를 자료에서 찾지 못했습니다."
+
+
+class PeriodicalSettings(_Config):
+    enabled: bool = False
+    masthead: str = Field(default="철도 연구동향", max_length=40)
+    department: str = Field(default="", max_length=60)
+    lanes: tuple[LaneSpec, ...] = ()
+    fields: tuple[FieldSpec, ...] = ()
+    sources: tuple[SourceSpec, ...] = ()
+    find: FindSettings = FindSettings()
+    weekly: WeeklySettings = WeeklySettings()
+    monthly: MonthlySettings = MonthlySettings()
+    text: TextSettings = TextSettings()
+    cover: CoverSettings = CoverSettings()
+    entry: EntrySettings = EntrySettings()
+    schedule: ScheduleSettings = ScheduleSettings()
+    diagrams: dict[DiagramKind, DiagramSpec] = Field(default_factory=dict)
+    palettes: tuple[Palette, ...] = ()
+    conditions: tuple[ConditionSpec, ...] = ()
+    wording: Wording = Wording()
+
+    @model_validator(mode="after")
+    def _consistent(self) -> PeriodicalSettings:
+        for name, rows in (
+            ("갈래", self.lanes),
+            ("분야", self.fields),
+            ("자료원", self.sources),
+            ("색 묶음", self.palettes),
+            ("조건", self.conditions),
+        ):
+            ids = [r.id for r in rows]
+            if len(set(ids)) != len(ids):
+                raise ValueError(f"{name}의 id 가 겹칩니다.")
+        lanes = {lane.id for lane in self.lanes}
+        if unknown := {x for s in self.sources for x in s.lanes} - lanes:
+            raise ValueError(f"자료원에 모르는 갈래가 있습니다: {sorted(unknown)}")
+        palettes = {"", *(p.id for p in self.palettes)}
+        if {self.weekly.palette, self.monthly.palette} - palettes:
+            raise ValueError("기본 색 묶음이 palettes 에 없습니다.")
+        if self.enabled and not (self.lanes and self.fields and self.diagrams and self.palettes):
+            raise ValueError("갈래·분야·도해 틀·색 묶음이 하나 이상 있어야 합니다.")
+        return self
