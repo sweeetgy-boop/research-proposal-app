@@ -61,7 +61,8 @@ async function begin(page: Page): Promise<string> {
   return page.url().split("/").pop()!;
 }
 async function upload(page: Page, names: string[]) {
-  await page.locator("input[type=file]").setInputFiles(names.map(sample));
+  // 주소가 먼저 바뀌고 화면은 조각 파일을 받은 뒤 바뀐다 — 그 사이 과제 폴더의 파일 칸(보고서 올리기)에 넣지 않게 이 화면의 자리에서 찾는다
+  await page.getByTestId("drop-zone").locator("input[type=file]").setInputFiles(names.map(sample));
   await expect(page.getByRole("list", { name: "올린 자료" }).locator(":scope > li")).toHaveCount(names.filter((n) => !n.startsWith("scan")).length, { timeout: 60_000 });
 }
 async function propose(page: Page) {
