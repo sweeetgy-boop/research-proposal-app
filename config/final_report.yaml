@@ -1,0 +1,257 @@
+# 연구보고서(최종보고서) 만들기 (ADR 0137) — 과제 폴더에 올린 자문·용역보고서로 연구보고서를 쓴다.
+# 끄면(enabled: false) /v1/final-reports 아래는 어떤 메서드로 와도 404, /healthz features.final_report 는 false.
+# 이미 만든 연구보고서는 "기능이 꺼져 있어" 잠긴 문서로 보인다(ADR 0108) — 다시 켜면 그대로 열린다.
+# AI 단계는 llm.yaml stages.final_report. 파일 읽기의 상한은 source_reader.yaml.
+enabled: false
+staff_only: true            # 공용 계정은 여러 사람이 함께 써서 올린 원본을 "주인만" 볼 수 없다
+organization: 한국철도공사 철도연구원
+about: 연구완료보고서(별지 제6호)와 다른 문서입니다. 올린 자문·용역보고서의 내용으로 연구보고서(최종보고서) 초안을 쓰고, 문단마다 어느 자료에서 왔는지 남깁니다.
+formats: [hwpx, hwp, pdf, docx]
+max_sources: 10             # 보고서 하나에 올리는 파일 수
+max_file_bytes: 104857600   # 파일 하나 — 100 MB (source_reader.yaml max_file_mb 와 같게)
+max_total_bytes: 419430400  # 보고서 하나에 올린 파일 전체 — 400 MB
+
+outline:
+  intro_title: 서론          # 제1장
+  intro_sections: [연구목적 및 배경, 연구내용 및 범위, 연구수행 방법]
+  conclusion_title: 결론     # 마지막 장
+  max_chapters: 20
+  max_sections: 60
+  max_title_chars: 120
+  unit_blocks: 40            # 제목 없이 길게 이어진 글을 나누는 크기(조각 수)
+  prompt_chars: 60000
+  # 새 보고서의 본문으로 옮기지 않는 자리 — 앱이 새로 만들거나 비워 두는 구성
+  skip_titles: [제출문, 요약문, 목차, 표목차, 그림목차, 서지자료, 발행인]
+  reference_titles: [참고문헌, 참고자료]
+  appendix_titles: [부록, 별첨, 붙임, 지침서]
+
+writing:
+  chunk_chars: 7000          # AI 에 한 번에 보내는 자료 글(글자)
+  max_calls_per_section: 12  # 넘으면 거기까지 쓰고 "자료가 길어 뒤를 쓰지 못했습니다" 로 알린다
+  max_calls: 400
+  concurrency: 3
+  max_paragraphs: 12
+  max_paragraph_chars: 1500
+  min_shared_words: 0.5      # 문장의 낱말 가운데 근거 글에 있는 것이 이보다 적으면 버린다
+  max_jobs: 2                # 동시에 쓰는 보고서 수. 나머지는 차례를 기다린다
+  quote_chars: 25            # 원문과 빈칸 없이 이만큼 이어서 같으면 앱이 “ ” 로 묶고 인용으로 표시한다
+  quote_open: "“"
+  quote_close: "”"
+
+numbers:
+  enabled: true
+  max_conflicts: 200
+
+# 앞붙이 값을 자료에서 찾는 이름표 — "이름 : 값" 줄이나 표의 이름 칸 옆. 찾은 값은 사용자가 확인해야 들어간다.
+front_labels:
+  - {key: period, label: 연구기간, names: [연구기간, 과업기간, 용역기간, 수행기간]}
+  - {key: registration_no, label: 등록번호, names: [발간등록번호, 간행물등록번호, 등록번호], max_chars: 60}
+  - {key: classification_no, label: 분류번호, names: [분류번호, 관리번호], max_chars: 60}
+  - {key: publisher, label: 발행인, names: [발행인]}
+  - {key: publish_date, label: 발행일, names: [발행일, 발간일], max_chars: 60}
+  - {key: printer, label: 인쇄처, names: [인쇄처, 인쇄소]}
+  - {key: submit_date, label: 제출일자, names: [제출일, 제출일자], max_chars: 60}
+role_labels:
+  - {role: 연구과제책임자, names: [연구과제책임자, 연구책임자, 과제책임자]}
+  - {role: 실무책임자, names: [실무책임자]}
+  - {role: 참여연구원, names: [참여연구원, 연구수행자, 연구원]}
+  - {role: 자문자, names: [자문위원, 자문자, 자문], to: advisors}
+# 참고문헌에 올린 보고서를 적을 때 — 자료에 있는 것만 적는다
+reference_labels:
+  organization: [수행기관, 연구수행기관, 연구기관, 용역기관, 발행처, 자문기관]
+  date: [발행일, 발간일, 제출일, 제출일자, 발행연도]
+
+# 수행기준 제28조·별지 제8호에서 옮긴 값 (값만 — 규정 문장은 옮기지 않는다)
+layout:
+  page:
+    {width_mm: 210, height_mm: 297, top_mm: 25, bottom_mm: 20, left_mm: 25, right_mm: 25,
+     header_mm: 15, footer_mm: 15, gutter_mm: 10}
+  font: 휴먼명조
+  line_spacing_percent: 180
+  body: {size_pt: 11}
+  # 번호 — {chapter} 장 · {n1} {n2} 위 단계의 차례 · {n} 이 단계의 차례
+  chapter: {number: "제 {chapter} 장", size_pt: 20, weight: bold, align: center}
+  sections:
+    - {number: "{chapter}.{n1}", size_pt: 15, weight: bold}
+    - {number: "{chapter}.{n1}.{n2}", size_pt: 13, weight: bold}
+    - {number: "{n}.", sequence: hangul, size_pt: 11, indent_spaces: 1}
+    - {number: "{n})", size_pt: 11, indent_spaces: 2}
+    - {number: "{n}", sequence: circled, size_pt: 11, indent_spaces: 3}
+  # 별지 제8호 안에서 표기가 둘이다(본문 규칙의 예 "3-11", 목차 규칙과 견본 "3.1") — "3.1" 로 통일했다.
+  # 바꾸려면 number 한 칸: "{chapter}-{n}"
+  captions:
+    number: "{chapter}.{n}"
+    appendix_number: "부록 {chapter}.{n}"
+    inline: "{word} {number}"
+    caption: "< {word} {number} >  {title}"
+    list_line: "{word} {number}  {title}"
+    source_line: "자료 : {source}"   # 옮긴 표·그림 아래. {source} 는 "[2, 14쪽]"
+    table_word: 표
+    figure_word: 그림
+    style: {size_pt: 11, align: center}
+    table_position: above
+    figure_position: below
+  # 아래 세 구획은 규정에 없다 — 앱이 정한 값
+  tables: {max_columns: 60, min_column_mm: 2.4, head_color: "#F2F2F2"}
+  figure_height_ratio: 0.8         # 제목과 앞뒤 글이 함께 놓이게 쪽 본문 높이의 0.8 까지
+  spacing: {heading_before: 0.5, heading_after: 0.25, toc_indent_mm: 4, reference_hang: 2}
+  appendix: {number: "부록 {n} :", size_pt: 15, weight: bold}   # "부록"(20pt) 제목 아래 하나씩
+  reference_number: "{n}."
+  page_number: "- {page} -"
+  # 겉표지·속표지 — 별지 제8호 견본. 속표지는 같은 자리에 색 없이 그린다
+  cover:
+    font: 휴먼고딕
+    title_font: 휴먼둥근헤드라인
+    colors: {management: "#2F5DA8", technology: "#E58FB0"}   # 경영 파란색 · 기술 분홍색 (색조는 앱이 정한 값)
+    band_text_color: "#FFFFFF"
+    label_color: "#000000"
+    logo_line_color: "#A6A6A6"
+    line_spacing_percent: 120      # 견본에 없다 — 앱이 정한 값
+    field_labels: {management: 경영연구, technology: 기술연구}
+    kind_labels: {final: Final Report, interim: Interim Report}
+    vertical_text: {management: Management, technology: Technology}
+    label_style: {size_pt: 17, weight: bold, align: left}
+    label_padding_mm: 2            # 견본에 치수가 없다 — 앱이 정한 값
+    number_box_style: {size_pt: 10, align: center}
+    vertical_style: {size_pt: 50, weight: bold}
+    year_style: {size_pt: 24, align: right}
+    department_style: {size_pt: 24, align: right}
+    title_style: {size_pt: 32, weight: bold, align: right}
+    circles: 3
+    circle_mm: 50
+    circle_color: "#FFFFFF"
+    title_min_pt: 14               # 긴 제목을 줄이는 한도 — 앱이 정한 값
+    text_room: 1.1                 # 글상자에 두는 높이 여유 — 앱이 정한 값
+    title_label: 제목
+    year_label: 생산년도
+    department_label: 부서명
+    number_title: 발간등록번호
+    registration_label: 등록번호
+    classification_label: 분류번호
+    geometry:                      # mm
+      band_height_mm: 197          # 용지 297 − 아래 100
+      label_left_mm: 3
+      label_top_mm: 3
+      label_width_mm: 37
+      label_height_mm: 7           # 치수가 없다. 아래로 10 mm 에서 시작하는 번호 상자와 겹치지 않는 높이
+      number_left_mm: 15
+      number_top_mm: 10
+      number_width_mm: 62          # 견본의 글은 30, 그림은 57 — 10pt 등록번호가 한 줄에 들어가지 않아 앱이 넓혔다
+      number_row_mm: 5             # 테두리 있는 두 칸이 세로 10
+      vertical_left_mm: 25
+      vertical_top_mm: 46
+      vertical_width_mm: 24
+      vertical_height_mm: 135
+      circles_left_mm: 70
+      circles_bottom_mm: 40
+      circle_gap_mm: 5
+      right_mm: 5
+      text_width_mm: 190
+      year_bottom_mm: 5
+      department_top_mm: 10
+      logo_width_mm: 70
+      logo_height_mm: 10
+      logo_bottom_mm: 10
+    # 책등 — 발간번호 10pt·과제명 14pt 세로. 자리는 견본 그림을 재어 옮겼다. 폭은 쪽수에 따라 다르다(앱이 정한 값).
+    # A4 한 장에는 옆면이 없어 겉표지 다음 쪽에 띠로 그린다. 쓰지 않으려면 enabled: false
+    spine:
+      enabled: true
+      font: HY헤드라인M
+      width_mm: 15
+      number_top_mm: 5
+      number_height_mm: 45
+      title_top_mm: 55
+      title_height_mm: 180
+      logo_top_mm: 240
+      logo_width_mm: 10
+      logo_height_mm: 50
+      number_style: {size_pt: 10, align: center}
+      title_style: {size_pt: 14, align: left}
+  # 구성의 차례 — 줄을 더하거나 옮기면 그대로 따른다. body 는 채우는 방법, in_toc 는 목차에 적는가
+  components:
+    - {key: cover, title: 겉표지, body: cover}
+    - {key: inner_cover, title: 속표지, body: inner_cover}
+    - key: submission
+      title: 제출문
+      body: submission
+      page_numbers: roman
+      restart_numbers: true
+      in_toc: true
+      item_style: {size_pt: 12}
+      text_style: {size_pt: 12}
+      # 정해진 문장은 옮겨 적지 않는다 — notes 에 적으면 제목 아래에 나온다
+      fields:
+        - {key: submit_date, label: 제출일자, source: front.submit_date, line: "{value}", align: center}
+        - {key: organization, label: 연구수행기관, source: front.organization}
+        - {key: researchers, label: 연구수행자, source: front.researchers}
+        - {key: advisors, label: 자문, source: front.advisors}
+    - key: summary
+      title: 요약문
+      body: summary
+      page_numbers: roman
+      in_toc: true
+      item_style: {size_pt: 15, weight: bold}
+      item_number: "{n}. {label}"
+      fields:
+        - {key: title, label: 연구제목, source: summary.title}
+        - {key: period, label: 연구기간, source: summary.period}
+        - {key: purpose, label: 연구목적, source: summary.purpose}
+        - {key: content, label: 연구내용 및 범위, source: summary.content}
+        - {key: result, label: 연구결과, source: summary.result}
+    - {key: toc, title: 목차, body: toc, page_numbers: roman, in_toc: true}
+    - {key: table_list, title: 표목차, body: table_list, page_numbers: roman, in_toc: true}
+    - {key: figure_list, title: 그림목차, body: figure_list, page_numbers: roman, in_toc: true}
+    - {key: body, title: 본문, body: chapters, page_numbers: arabic, restart_numbers: true, in_toc: true}
+    - {key: references, title: 참고문헌, body: references, page_numbers: arabic, in_toc: true}
+    - {key: practical, title: 실용화 추진제안서, body: practical, page_numbers: arabic}
+    - key: participation
+      title: 연구참여 내역서
+      body: participation
+      page_numbers: arabic
+      columns: [연구원, 참여내역, 비고]
+    - {key: appendices, title: 부록, body: appendices, page_numbers: arabic, in_toc: true}
+    - key: colophon
+      title: 발행인 등
+      body: colophon
+      fields:
+        - {key: publisher, label: 발행인, source: front.publisher}
+        - {key: publish_date, label: 발행일, source: front.publish_date}
+        - {key: organization, label: 발행처, source: front.organization}
+        - {key: printer, label: 인쇄처, source: front.printer}
+    - {key: bibliographic, title: 서지자료, body: bibliographic, in_toc: true}
+  # 서지자료 (1)~(18). source 가 있으면 그 값이 들어가고, 사용자가 칸에 적으면 적은 값이 먼저다
+  bibliographic:
+    - {key: publication_no, label: 출판물 고유번호, source: front.registration_no}
+    - {key: category, label: 사업분류}
+    - {key: publish_date, label: 발행일, source: front.publish_date}
+    - {key: title_ko, label: 제목/부제(한글), source: front.title}
+    - {key: title_en, label: 제목/부제(영문), source: front.title_en, same_number: true}
+    - {key: period, label: 연구기간, source: front.period}
+    - {key: organization, label: 연구수행기관, source: front.organization}
+    - {key: researchers, label: 연구 수행자(소속), source: front.researchers}
+    - {key: address, label: 수행기관 주소}
+    - {key: sponsor, label: 연구의뢰기관 및 주소}
+    - {key: joint, label: 공동 수행기간}
+    - {key: contract_no, label: 계약 또는 인가번호}
+    - {key: abstract_ko, label: 초록(한글), source: summary.result}
+    - {key: abstract_en, label: 초록(영문), same_number: true}
+    - {key: keywords, label: 키워드}
+    - {key: project_no, label: 사업고유번호, source: front.classification_no}
+    - {key: secret_no, label: 비밀번호}
+    - {key: total_pages, label: 총면수}
+    - {key: copies, label: 발행부수}
+    - {key: price, label: 가격}
+  bibliographic_label: "({n}) {label}"
+  bibliographic_rows:              # 견본 표의 줄마다 놓인 칸. 여기 없는 칸은 끝에 한 줄씩
+    - [publication_no, category, publish_date]
+    - [title_ko]
+    - [title_en]
+    - [period]
+    - [organization, researchers]
+    - [address, sponsor]
+    - [joint, contract_no]
+    - [abstract_ko]
+    - [abstract_en]
+    - [keywords]
+    - [project_no]
+    - [secret_no, total_pages, copies, price]

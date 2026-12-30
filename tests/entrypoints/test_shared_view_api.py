@@ -20,6 +20,7 @@ from pydantic import BaseModel
 
 from rra.domain.rules import doc_lock
 from rra.domain.rules import shared_view as sv
+from rra.domain.rules.project_docs import OWNER_ONLY_KINDS
 from tests.entrypoints.shared_crawl import (
     NOT_PROBED,
     crawl,
@@ -35,7 +36,7 @@ from tests.shared_samples import SAMPLES, marked
 OWNER, OTHER = "E2E-0001", "E2E-0002"
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "shares"
 KEYS, BODIES = FIXTURES / "response_keys.json", FIXTURES / "responses.json"
-FEATURES = ("trends", "patents", "slides", "promo", "budget", "outcomes")
+FEATURES = ("trends", "patents", "slides", "promo", "budget", "outcomes", "final-reports")
 SCREENS = {"/v1/docs/{doc_id}", "/v1/shares/docs/{doc_id}"} | {
     f"/v1/{name}/{{doc_id}}" for name in FEATURES
 }
@@ -45,7 +46,7 @@ MEMO, PROJECT = "ZQMEMOK", "ZQPROJECTK"
 
 @pytest.fixture
 def app(tmp_path):
-    return make_app(tmp_path)
+    return make_app(tmp_path, turn_on=("final_report",))
 
 
 @pytest.fixture
@@ -272,10 +273,14 @@ FREE_BODIES = {
     ("POST", "/v1/promo/ai/draft"): ["body.report_phases"],
     ("PUT", "/v1/refine/{doc_id}/decisions"): ["body.decisions"],
 }
+# 꺼진 채 나가는 기능 — 이 파일의 앱은 켜고 본다 (ADR 0137)
+FREE_BODIES_SWITCHED_ON = {
+    ("PUT", "/v1/final-reports/{doc_id}"): ["body.content"],
+}
 
 
 async def test_bodies_without_named_fields_are_listed(people):
-    assert free_bodies(people.app) == FREE_BODIES, (
+    assert free_bodies(people.app) == FREE_BODIES | FREE_BODIES_SWITCHED_ON, (
         "본문에 이름 없는 칸(dict)이 있으면 공유 점검이 문서 번호를 넣어 볼 수 없습니다. "
         "칸을 이름과 형이 있는 모델로 바꾸십시오. 문서를 여는 번호로 쓰지 않는 내용 칸이면 "
         "FREE_BODIES 에 적습니다."
@@ -357,7 +362,11 @@ async def test_the_owner_and_the_admin_still_get_everything(people, kind):
     m, ids, _ = await share(p, kind)
     for client, headers in ((p.a, p.ha), (p.admin, AUTH)):
         doc = (await client.get(f"/v1/docs/{ids['doc_id']}", headers=headers)).json()["doc"]
-        assert doc["content"] == m.content and doc["meta"] == m.meta
+        if kind in OWNER_ONLY_KINDS and client is p.admin:  # 관리자에게도 거른 것만
+            assert doc["meta"] == {} and doc["content"] != m.content
+            assert "src1" not in json.dumps(doc["content"])
+        else:
+            assert doc["content"] == m.content and doc["meta"] == m.meta
         assert doc["shared"] is False and doc["project"]["title"] == PROJECT
         assert set(doc) >= {"status", "files", "latest_version", "created_at"}
 

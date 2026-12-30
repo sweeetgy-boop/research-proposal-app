@@ -578,7 +578,7 @@ def test_generate_interrupted_then_resume(run_env, capsys):
     }
 
 
-def test_runs_active_lists_only_queued_or_running_across_users(monkeypatch, capsys):
+def test_runs_active_lists_only_queued_or_running_across_users(monkeypatch, capsys, tmp_path):
     """배포 전 확인(tools/deploy.sh): 모든 사용자의 대기·실행 중 run 만, 개수와 id·상태·시각."""
     from types import SimpleNamespace
 
@@ -588,7 +588,7 @@ def test_runs_active_lists_only_queued_or_running_across_users(monkeypatch, caps
         SimpleNamespace(run_id="r1", status="queued", created_at="2026-10-28T07:00:00+09:00"),
     ]
     manager = SimpleNamespace(list_all_runs=lambda limit=50: states)
-    monkeypatch.setattr("rra.composition.load_settings", lambda: None)
+    monkeypatch.setattr("rra.composition.load_settings", lambda: SimpleNamespace(runs_dir=tmp_path))
     monkeypatch.setattr("rra.composition.build_run_manager", lambda *a, **k: manager)
     assert cli.main(["runs", "active", "--json"]) == cli.EXIT_OK
     out = json.loads(capsys.readouterr().out)

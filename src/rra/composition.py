@@ -2318,6 +2318,15 @@ def _figure_ocr(cfg):
     return MacVisionOcr() if ocr_available() else None
 
 
+def active_report_jobs(settings: Settings) -> int:
+    """뒤에서 쓰는 중인 연구보고서의 수 — 배포 재시작이 끊지 않게 `rra runs active` 가 함께 센다
+    (ADR 0137)."""
+    from rra.adapters.final_report.source_store import active_locks
+
+    # 제안서와 같은 자리에서 찾는다(`build_run_manager`)
+    return active_locks(Path(data_path(settings, settings.runs_dir, only_prefixed=True)))
+
+
 def build_run_manager(
     settings: Settings | None = None,
     *,
@@ -4225,6 +4234,8 @@ def _workspace_body_limits(settings: Settings) -> list[tuple[str, tuple[str, ...
     """
     from rra.config_loader import feature_config
     from rra.domain.models.edit_doc import EditorSettings
+    from rra.domain.models.final_report_settings import FinalReportSettings
+    from rra.domain.models.project import DocKind
     from rra.domain.rules.guest_cap import FEATURE_PREFIXES
 
     cfg = projects_config(settings)
@@ -4241,8 +4252,27 @@ def _workspace_body_limits(settings: Settings) -> list[tuple[str, tuple[str, ...
         "항목을 나눠 저장해 주십시오.",
         "edit_too_large",
     )
+    report = feature_config(settings, "final_report", FinalReportSettings)
+    report_doc = cfg.doc_bytes(DocKind.FINAL_REPORT)
+    report_rules = [  # 연구보고서 (ADR 0137) — 올리는 보고서와 책 한 권의 내용
+        (
+            r"/v1/final-reports/[^/]+/files",
+            ("POST",),
+            report.max_file_bytes + slack,
+            f"파일이 너무 큽니다 (상한 {report.max_file_bytes // (1024 * 1024)} MB).",
+            "file_too_large",
+        ),
+        (
+            r"/v1/final-reports/[^/]+(?:/outline)?",
+            ("PUT",),
+            report_doc + slack,
+            f"보고서 내용이 너무 큽니다 (상한 {report_doc // (1024 * 1024)} MB).",
+            "doc_too_large",
+        ),
+    ]
     return [
         *([editing] if editor.enabled else []),  # 보면서 고치는 편집 화면 (ADR 0132)
+        *(report_rules if report.enabled else []),
         (r"/v1/docs/[^/]+", ("PUT",), cfg.max_doc_bytes + slack, doc_detail, "doc_too_large"),
         (
             r"/v1/projects/[^/]+/docs",

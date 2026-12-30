@@ -18,6 +18,8 @@ from rra.domain.models.budget import EstimateResult
 from rra.domain.models.budget_reference import BudgetReference
 from rra.domain.models.feasibility import FeasibilityReview, OverlapRow, SelfCheck
 from rra.domain.models.figure_job import FigureJob
+from rra.domain.models.final_report import FinalReport
+from rra.domain.models.final_report_work import ReportWork
 from rra.domain.models.marks import VersionMarks
 from rra.domain.models.outcomes import OutcomesContent
 from rra.domain.models.plans import BudgetInput, BudgetResult, PlanInfo, SelfEval
@@ -75,6 +77,7 @@ STORED: dict[str, dict[str, type[BaseModel] | tuple[str, ...]]] = {
         "content.budget_result": EstimateResult,
         "meta.budget_reference": BudgetReference,
     },
+    "final_report": {"content": FinalReport, "meta.final_report": ReportWork},
 }
 
 # 표식을 넣을 수 없어 정해진 값을 쓰는 글 칸 — 자리에 놓인 값이 규칙을 지나야 읽히는 것들
@@ -95,6 +98,7 @@ FIXED_TEXT = {
     "status": "상태 이름",
     "live_status": "상태 이름",
     "placeholder": "글머리가 있으면 빈칸",
+    "image": "그림 지문(모양이 정해져 있다)",
     "sections": "명세서 항목(값마다 표식)",
     "values": "서식 값",
     "original": "서식 값",
@@ -107,7 +111,7 @@ NUMBER_TEXT |= {"start", "end", "type"}
 # 순번·버전·눈금처럼 뜻 있는 값이라야 하는 정수 칸
 FIXED_NUMBER = frozenset(
     {"n", "sources", "schema_version", "plan_version", "refers", "points", "score", "scored"}
-    | {"max_total", "sentence", "months", "indirect_rate_percent"}
+    | {"level", "max_total", "sentence", "months", "indirect_rate_percent"}
 )
 MARK = re.compile(r"ZQ\d+K|7301\d{5}|0\.7301\d+")
 

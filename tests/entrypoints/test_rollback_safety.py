@@ -57,7 +57,7 @@ _SETTINGS: dict[Path, Settings] = {}
 # ── 도우미: 지금 코드 · 되돌린 코드 ──────────────────────────
 def _settings(tmp_path: Path) -> Settings:
     if tmp_path not in _SETTINGS:
-        _SETTINGS[tmp_path] = make_settings(tmp_path)
+        _SETTINGS[tmp_path] = make_settings(tmp_path, turn_on=("final_report",))
     return _SETTINGS[tmp_path]
 
 
@@ -329,6 +329,47 @@ async def make_budget(c, h, tmp_path: Path) -> Made:
     )
 
 
+# ── 경우: 연구보고서 (ADR 0137) ─────────────────────────────
+async def make_final_report(c, h, tmp_path: Path) -> Made:
+    """문단마다 어느 자료의 어느 조각에서 왔는지가 달린다. 그 규칙을 모르는 코드가 저장하면 출처를
+    지어낼 수 있고, 올린 원본·확인할 숫자를 모른 채 고친다."""
+    from tests.tools.sample_reports import content, write
+
+    pid = await _project(c, h)
+    r = await c.post(
+        f"/v1/final-reports?project_id={pid}", headers=h, json={"title": "지어낸 연구보고서 제목"}
+    )
+    assert r.status_code == 201, r.text
+    did = r.json()["final_report"]["doc_id"]
+    base = f"/v1/final-reports/{did}"
+    data = write("hwpx", content.small())
+    r = await c.post(f"{base}/files?name=지어낸원본.hwpx", headers=h, content=data)
+    assert r.status_code == 201, r.text
+    assert stored(tmp_path, did)["meta"]["needs"] == ["final_report.sources"]
+    version = r.json()["final_report"]["version"]
+    calls = [
+        ("GET", "/v1/final-reports/{id}", None),
+        ("PUT", "/v1/final-reports/{id}", {"base_version": version, "content": {}}),
+        ("POST", "/v1/final-reports/{id}/files?name=a.hwpx", None),
+        ("DELETE", "/v1/final-reports/{id}/sources/src1", None),
+        ("GET", "/v1/final-reports/{id}/sources/src1/file", None),
+        ("GET", "/v1/final-reports/{id}/sources/src1/blocks/b0001", None),
+        ("GET", "/v1/final-reports/{id}/outline", None),
+        ("PUT", "/v1/final-reports/{id}/outline", {"base_version": version, "plan": {}}),
+        ("GET", "/v1/final-reports/{id}/progress", None),
+        ("GET", "/v1/final-reports/{id}/hwpx", None),
+        ("GET", "/v1/final-reports/{id}/hwpx/notices", None),
+        ("GET", "/v1/final-reports/{id}/images/" + "0" * 64, None),
+        ("PUT", "/v1/final-reports/{id}/numbers/n1", {"base_version": version, "value": None}),
+        ("POST", "/v1/final-reports/{id}/found", {"base_version": version, "accept": []}),
+    ]
+    calls += [
+        ("POST", f"/v1/final-reports/{{id}}/{name}", None)
+        for name in ("ai/outline", "ai/write", "ai/numbers", "stop", "check")
+    ]
+    return Made(did, pid, secrets=("지어낸원본",), feature_calls=tuple(calls))
+
+
 # 새 기능이 문서에 새 규칙을 걸었으면 여기에 한 줄 — Case(이름, 만드는 함수, 잊을 규칙, 기능)
 CASES: list[Case] = [
     Case("promo_start", make_promo("start"), forget=("promo.confirm",), feature="promo"),
@@ -337,6 +378,13 @@ CASES: list[Case] = [
         "promo_final_from_project", make_promo("final"), forget=("promo.confirm",), feature="promo"
     ),
     Case("budget_estimate", make_budget, ("budget.estimate",), "budget", "연구개발비 산출내역(안)"),
+    Case(
+        "final_report",
+        make_final_report,
+        ("final_report.sources",),
+        "final_report",
+        "연구보고서(최종보고서)",
+    ),
 ]
 
 

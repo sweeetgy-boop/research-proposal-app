@@ -150,6 +150,58 @@ def form_shown(form: Any, prefix: str) -> tuple[str, ...]:
     return tuple(out)
 
 
+# 연구보고서 — 출처는 참고문헌 번호와 쪽(쪽을 모르면 제목)만 보인다. 올린 파일·조각의 번호는 아니다
+_REPORT_REF = {"source": "src1", "block": S, "page": N, "heading": S}
+_REPORT_FAR = {"source": S, "block": S, "page": N, "heading": S}
+_REPORT_REFS = [_REPORT_REF, {"source": "src1", "block": S, "page": None, "heading": S},
+                {"source": S, "block": S, "page": None, "heading": S}]  # fmt: skip
+_REPORT_SHOWN = (
+    *("text", "title", "notes[]", "rows[][].text"),
+    *("refs[0].page", "refs[1].heading"),
+)
+_REPORT_PLAN = {
+    "chapters": [
+        {
+            "id": "c1",
+            "title": S,
+            "role": "body",
+            "sections": [{"id": "s1", "title": S, "level": 1, "units": [S], "objects": [S]}],
+        }
+    ],
+    "appendices": [{"id": "a1", "title": S, "units": [S]}],
+    "practical": [S],
+    "by": "ai",
+    "note": S,
+}
+
+
+def _report_text(block_id: str) -> dict[str, Any]:
+    return {
+        "kind": "paragraph",
+        "id": block_id,
+        "text": S,
+        "bold": [S],
+        "refs": _REPORT_REFS,
+        "quote": False,
+        "origin": "ai",
+        "needs": [S],
+        "checks": [{"text": S, "reason": S}],
+    }
+
+
+def _report_table(block_id: str) -> dict[str, Any]:
+    cell = {"text": S, "rowspan": 1, "colspan": 1, "header": True, "align": "center"}
+    return {
+        "kind": "table",
+        "id": block_id,
+        "title": S,
+        "rows": [[cell, cell]],
+        "notes": [S],
+        "refs": _REPORT_REFS,
+        "origin": "user",
+    }
+
+
 _AI = {"called": True, "ok": False, "reason": S}
 _COUNT = {"label": S, "count": N, "status": "timeout"}
 _SEARCH = {
@@ -828,6 +880,143 @@ SAMPLES: dict[str, Sample] = {
             }
         },
         shown=("@form:content.values",),
+    ),
+    "final_report": Sample(
+        content={
+            "report_kind": "final",
+            "field": "technology",
+            "front": {
+                **{
+                    key: S
+                    for key in (
+                        *("title", "title_en", "period", "year", "department", "publisher"),
+                        *("publish_date", "printer", "registration_no", "classification_no"),
+                        *("submit_date", "organization"),
+                    )
+                },
+                "researchers": [{"role": S, "rank": S, "affiliation": S, "name": S}],
+                "advisors": [{"organization": S, "name": S}],
+                "participation": [{"name": S, "part": S, "note": S}],
+                "bibliographic": {"abstract": S},
+            },
+            "front_refs": {"title": [_REPORT_FAR]},
+            "summary": {
+                key: [_report_text(f"sum-{key}")]
+                for key in ("title", "period", "purpose", "content", "result")
+            },
+            "chapters": [
+                {
+                    "id": "c1",
+                    "title": S,
+                    "status": "written",
+                    "sections": [
+                        {
+                            "id": "s1",
+                            "title": S,
+                            "level": 1,
+                            "blocks": [
+                                _report_text("p1"),
+                                {**_report_text("p2"), "text": "", "needs": [S]},
+                                _report_table("t1"),
+                                {
+                                    "kind": "figure",
+                                    "id": "f1",
+                                    "title": S,
+                                    "image": "",
+                                    "width_mm": 730.1,
+                                    "height_mm": 730.1,
+                                    "notes": [S],
+                                    "refs": [_REPORT_REF],
+                                    "origin": "user",
+                                },
+                            ],
+                        }
+                    ],
+                }
+            ],
+            "references": [
+                {"id": "r1", "text": S, "source_id": "src1", "lang": "ko"},
+                {"id": "r2", "text": S, "source_id": S, "lang": "en"},
+            ],
+            "practical": [_report_text("pr1")],
+            "appendices": [
+                {"id": "a1", "title": S, "blocks": [_report_text("ap1"), _report_table("t2")]}
+            ],
+        },
+        meta={
+            "final_report": {
+                "sources": [
+                    {
+                        "id": "src1",
+                        "name": S,  # 올린 파일 이름
+                        "title": S,
+                        "format": S,
+                        "pages": N,
+                        "sha": S,
+                        "size": N,
+                        "blocks": N,
+                        "tables": N,
+                        "figures": N,
+                        "issues": [S],
+                    }
+                ],
+                "outline_draft": _REPORT_PLAN,
+                "outline": _REPORT_PLAN,
+                "number_conflicts": [
+                    {
+                        "id": "n1",
+                        "item": S,
+                        "unit": S,
+                        "sides": [{"value": S, "refs": [_REPORT_FAR]}],
+                        "sure": True,
+                        "chosen": S,
+                    }
+                ],
+                "missing": [
+                    {
+                        "kind": "sentence",
+                        "reason": S,
+                        "name": S,
+                        "where": S,
+                        "source": S,
+                        "block": S,
+                    }
+                ],
+                "found": [
+                    {
+                        "id": "v1",
+                        "key": "title",
+                        "label": S,
+                        "value": S,
+                        "role": S,
+                        "ref": _REPORT_FAR,
+                    }
+                ],
+                "next_source": N,
+                "last_parts": {"c": N},
+                "displaced": [{"id": "d1", "title": S, "text": S}],
+                "saved": {"version": N, "by": "edit", "job": S},
+            }
+        },
+        shown=(
+            "content.front.*",
+            "content.front.*.abstract",
+            "content.front.*[].*",
+            *(
+                f"content.{where}.{part}"
+                for where in (
+                    "summary.*[]",
+                    "practical[]",
+                    "chapters[].sections[].blocks[]",
+                    "appendices[].blocks[]",
+                )
+                for part in _REPORT_SHOWN
+            ),
+            "content.chapters[].title",
+            "content.chapters[].sections[].title",
+            "content.appendices[].title",
+            "content.references[].text",
+        ),
     ),
     "budget_estimate": Sample(
         content={

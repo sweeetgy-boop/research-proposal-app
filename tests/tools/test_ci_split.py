@@ -1,4 +1,4 @@
-"""CI API 시험 나누기·세기(ADR 0121) — tools/ci_split.py 와 ci.yml 의 짜임.
+"""CI 시험 나누기·세기(ADR 0121 API · ADR 0141 화면) — tools/ci_split.py 와 ci.yml 의 짜임.
 
 ci.yml 의 run 글은 읽어서 GitHub 와 같은 방식(bash -eo pipefail)으로 실제로 돌린다.
 가상 환경의 파이썬 자리에는 받은 인자를 적거나 정해진 글을 내는 가짜를 둔다.
@@ -25,6 +25,8 @@ TOOL = ROOT / "tools" / "ci_split.py"
 CI = ROOT / ".github" / "workflows" / "ci.yml"
 PART_JOBS = ("backend-api-1", "backend-api-2")
 COUNT_JOB = "backend-api-count"
+WEB_PARTS = ("web-e2e-1", "web-e2e-2", "web-e2e-3")
+WEB_COUNT = "web-e2e-count"
 
 
 def _load():
@@ -47,17 +49,17 @@ def test_split_covers_every_file_exactly_once_and_ignores_input_order():
     rng = random.Random(7)
     files = [f"tests/entrypoints/test_{i}.py" for i in range(101)]
     table = {f: rng.uniform(0, 90) for f in files[:90]} | {"tests/entrypoints/test_gone.py": 500.0}
-    parts = cs.split(files, table)
+    parts = cs.split(files, table, 2)
     assert sorted(parts[0] + parts[1]) == sorted(files)
     shuffled = files[:]
     rng.shuffle(shuffled)
     reordered = dict(sorted(table.items(), reverse=True))
-    assert cs.split(shuffled, reordered) == parts
+    assert cs.split(shuffled, reordered, 2) == parts
 
 
 def test_split_balances_by_time_not_by_file_count():
     table = {"long": 100.0} | {f"s{i:02}": 10.0 for i in range(10)}
-    parts = cs.split(table, table)
+    parts = cs.split(table, table, 2)
     assert sorted(len(p) for p in parts) == [1, 10]
     assert [_load_of(p, table) for p in parts] == [100.0, 100.0]
 
@@ -65,7 +67,7 @@ def test_split_balances_by_time_not_by_file_count():
 def test_split_puts_the_longest_first():
     """짧은 것부터 넣으면 [1·2·9]처럼 기운다 — 긴 것부터 덜 찬 쪽에."""
     table = {"a": 1.0, "b": 2.0, "c": 3.0, "d": 6.0}
-    assert [_load_of(p, table) for p in cs.split(table, table)] == [6.0, 6.0]
+    assert [_load_of(p, table) for p in cs.split(table, table, 2)] == [6.0, 6.0]
 
 
 def test_new_files_weigh_the_average_and_removed_files_do_not_count():
@@ -74,16 +76,19 @@ def test_new_files_weigh_the_average_and_removed_files_do_not_count():
     assert cs.weights(["x", "y"], {}) == {"x": 1.0, "y": 1.0}
 
 
-def test_repository_split_is_complete_and_balanced():
-    files = cs.test_files(ROOT)
-    table = cs.read_table(ROOT)
-    parts = cs.split(files, table)
-    assert sorted(parts[0] + parts[1]) == files
-    assert "tests/entrypoints/ui/test_app.py" in files  # 아래 폴더도
+@pytest.mark.parametrize("name", ["api", "web"])
+def test_repository_split_is_complete_and_balanced(name: str):
+    suite = cs.SUITES[name]
+    files = cs.test_files(ROOT, suite)
+    table = cs.read_table(ROOT, suite)
+    parts = cs.split(files, table, suite.parts)
+    assert len(parts) == suite.parts and sorted(f for p in parts for f in p) == files
+    known = {"api": "tests/entrypoints/ui/test_app.py", "web": "e2e/flow.spec.ts"}
+    assert known[name] in files  # 아래 폴더도
     cost = cs.weights(files, table)
     loads = [_load_of(p, cost) for p in parts]
-    # 한 파일이 절반을 넘지 않는 한 두 조각은 거의 같다 — 넘으면 그 파일을 봐야 한다(ADR 0121).
-    assert abs(loads[0] - loads[1]) <= 0.05 * sum(loads)
+    # 한 파일이 조각 하나 몫을 넘지 않는 한 거의 같다 — 넘으면 그 파일을 봐야 한다(ADR 0121).
+    assert max(loads) - min(loads) <= 0.05 * sum(loads)
 
 
 # ── 명령 (임시 저장소) ───────────────────────────────────────────────────────
@@ -99,7 +104,7 @@ def repo(tmp_path: Path) -> Path:
 
 def _table(base: Path, value) -> None:
     text = value if isinstance(value, str) else json.dumps(value)
-    (base / cs.TABLE).write_text(text, encoding="utf-8")
+    (base / cs.API.table).write_text(text, encoding="utf-8")
 
 
 def test_files_command_lists_each_part(repo: Path, capsys):
@@ -127,7 +132,7 @@ def test_missing_table_and_empty_part_stop(repo: Path, capsys):
         (repo / "tests/entrypoints" / name).unlink()
     assert cs.main(["files", "--part", "1"], root=repo) == 0
     assert cs.main(["files", "--part", "2"], root=repo) == 2
-    (repo / cs.TABLE).unlink()
+    (repo / cs.API.table).unlink()
     assert cs.main(["files", "--part", "1"], root=repo) == 2
 
 
@@ -175,7 +180,7 @@ def test_count_passes_when_the_sum_matches(tmp_path: Path, capsys):
 def test_count_fails_when_one_test_is_missing(tmp_path: Path, capsys):
     assert _count(tmp_path, CASES[1], CASES[2][:1]) == 1
     err = capsys.readouterr().err
-    assert "모은 시험 4건, 두 조각이 돌린 시험 3건" in err
+    assert "모은 시험 4건, 2조각이 돌린 시험 3건" in err
     assert "tests/entrypoints/ui/test_c.py: 모은 1건, 돌린 0건" in err
 
 
@@ -249,13 +254,62 @@ def test_count_agrees_with_real_pytest_output(tmp_path: Path):
     assert cs.main([*args, str(tmp_path / "1.xml"), str(tmp_path / "1.xml")]) == 1
 
 
+# ── 화면 시험(Playwright) ───────────────────────────────────────────────────
+LISTED = """Listing tests:
+  [chromium] › budget.spec.ts:12:1 › 한 시험 › e2e/x.spec.ts:1:1 › 제목 속 글
+  [chromium] › budget.spec.ts:30:3 › 묶음 › 두 시험
+  [editor] › editor.spec.ts:8:1 › 편집
+  [chromium] › sub/flow.spec.ts:8:1 › 흐름
+Total: 4 tests in 3 files
+"""
+BUDGET, EDITOR, FLOW = ("budget.spec.ts", ""), ("editor.spec.ts", ""), ("sub/flow.spec.ts", "")
+
+
+def _web_count(tmp: Path, *ran, listed: str = LISTED) -> int:
+    listing = tmp / "listed.txt"
+    listing.write_text(listed, encoding="utf-8")
+    files = [str(_junit(tmp / f"{n}.xml", cases)) for n, cases in enumerate(ran, 1)]
+    return cs.main(["count", "--suite", "web", "--collected", str(listing), *files])
+
+
+def test_web_count_passes_and_shows_skips(tmp_path: Path, capsys):
+    skipped = (FLOW[0], "<skipped/>")
+    assert _web_count(tmp_path, [BUDGET, BUDGET], [EDITOR], [skipped]) == 0
+    out = capsys.readouterr().out
+    assert "조각 3: 1건 (통과 0, 건너뜀 1, xfail 0, 실패 0)" in out
+    assert "합 4건, 나누지 않고 모은 시험 4건" in out
+
+
+def test_web_count_fails_on_missing_doubled_or_empty(tmp_path: Path, capsys):
+    assert _web_count(tmp_path, [BUDGET], [EDITOR], [FLOW]) == 1
+    assert "e2e/budget.spec.ts: 모은 2건, 돌린 1건" in capsys.readouterr().err
+    assert _web_count(tmp_path, [BUDGET, BUDGET], [EDITOR], [EDITOR]) == 1  # 합은 같다
+    assert _web_count(tmp_path, [BUDGET, BUDGET], [EDITOR, FLOW], []) == 1
+    assert _web_count(tmp_path, [BUDGET, BUDGET], [EDITOR, FLOW]) == 2  # 결과 파일 하나가 없다
+
+
+def test_web_count_refuses_a_broken_listing(tmp_path: Path):
+    ran = ([BUDGET, BUDGET], [EDITOR], [FLOW])
+    for broken in (
+        "",
+        LISTED.replace("4 tests", "5 tests"),
+        LISTED.replace("3 files", "2 files"),
+        "Listing tests:\nTotal: 0 tests in 0 files\n",
+    ):
+        assert _web_count(tmp_path, *ran, listed=broken) == 2
+
+
+def test_part_number_must_exist():
+    assert cs.main(["files", "--part", "3"], root=ROOT) == 2
+
+
 # ── 시간 표 다시 만들기 ─────────────────────────────────────────────────────
 def test_durations_sums_per_file_keeps_unmeasured_and_drops_removed(repo: Path, tmp_path: Path):
     _table(repo, {"tests/entrypoints/test_b.py": 3.5, "tests/entrypoints/test_gone.py": 9})
     one = _junit(tmp_path / "1.xml", CASES[1], sec=1.26)
     two = _junit(tmp_path / "2.xml", [("tests.entrypoints.ui.test_c", "")], sec=0.5)
     assert cs.main(["durations", str(one), str(two)], root=repo) == 0
-    assert json.loads((repo / cs.TABLE).read_text(encoding="utf-8")) == {
+    assert json.loads((repo / cs.API.table).read_text(encoding="utf-8")) == {
         "tests/entrypoints/test_a.py": 2.5,
         "tests/entrypoints/test_b.py": 3.5,
         "tests/entrypoints/ui/test_c.py": 0.5,
@@ -276,10 +330,10 @@ def test_level_removes_the_speed_of_each_runner():
 
 
 def test_durations_refuses_foreign_results(repo: Path, tmp_path: Path):
-    before = (repo / cs.TABLE).read_text(encoding="utf-8")
+    before = (repo / cs.API.table).read_text(encoding="utf-8")
     foreign = _junit(tmp_path / "x.xml", [("tests.domain.test_z", "")])
     assert cs.main(["durations", str(foreign)], root=repo) == 2
-    assert (repo / cs.TABLE).read_text(encoding="utf-8") == before
+    assert (repo / cs.API.table).read_text(encoding="utf-8") == before
 
 
 # ── ci.yml ──────────────────────────────────────────────────────────────────
@@ -303,6 +357,64 @@ def test_gate_needs_both_parts_and_the_count():
     lines = [line.strip() for line in backend["steps"][0]["run"].splitlines()]
     for name in (*PART_JOBS, COUNT_JOB):
         assert lines.count(f'test "${{{{ needs.{name}.result }}}}" = "success"') == 1, name
+
+
+def test_web_gate_needs_every_web_job():
+    """판정이 실제로 막는지는 test_git_identity 의 모음 job web 시험이 돌려 본다."""
+    web = _jobs()["web"]
+    names = {n for n in _jobs() if n.startswith("web-")}
+    assert names == {"web-check", "web-build", *WEB_PARTS, WEB_COUNT}
+    assert set(web["needs"]) == {"detect", *names}
+    lines = [line.strip() for line in web["steps"][0]["run"].splitlines()]
+    for name in names:
+        assert lines.count(f'test "${{{{ needs.{name}.result }}}}" = "success"') == 1, name
+
+
+def test_web_part_jobs_run_side_by_side_and_hide_nothing():
+    jobs = _jobs()
+    only_if_web = "needs.detect.outputs.web == 'true'"
+    for name in WEB_PARTS:
+        assert set(jobs[name]["needs"]) == {"detect", "web-build"}, name
+        assert jobs[name]["if"] == only_if_web, name
+    assert set(jobs[WEB_COUNT]["needs"]) == {"detect", "web-build", *WEB_PARTS}
+    assert jobs[WEB_COUNT]["if"] == f"${{{{ !cancelled() && {only_if_web} }}}}"
+    for name in ("web-build", *WEB_PARTS, WEB_COUNT):
+        assert "continue-on-error" not in jobs[name]
+        loose = [s for s in jobs[name]["steps"] if "continue-on-error" in s or "shell" in s]
+        assert loose == ([s for s in jobs[name]["steps"] if s.get("id") == "results"]), name
+    # 세 조각은 번호만 다르다
+    same = [json.dumps(jobs[n], sort_keys=True) for n in WEB_PARTS]
+    for i, text in enumerate(same, 1):
+        for word in ("part {} of", "--part {} ", "junit-{}", "report-{}"):
+            text = text.replace(word.format(i), word.format("N"))
+        same[i - 1] = text
+    assert len(set(same)) == 1
+
+
+def test_web_results_and_listing_reach_the_count():
+    jobs = _jobs()
+    ups = [
+        s["with"]
+        for n in ("web-build", *WEB_PARTS)
+        for s in jobs[n]["steps"]
+        if "upload-artifact" in s.get("uses", "") and s.get("if") != "failure()"
+    ]
+    assert all(u["overwrite"] is True and u["if-no-files-found"] == "error" for u in ups)
+    downs = [s for s in jobs[WEB_COUNT]["steps"] if "download-artifact" in s.get("uses", "")]
+    first, second = downs
+    assert first["continue-on-error"] is True and "continue-on-error" not in second
+    assert first["with"] == second["with"] and first["with"]["merge-multiple"] is True
+    pattern = first["with"]["pattern"]
+    got = {Path(u["path"]).name for u in ups if fnmatch.fnmatch(u["name"], pattern)}
+    assert got == {"e2e-collected.txt", *(f"e2e-junit-{n}.xml" for n in (1, 2, 3))}
+    assert all(f"hashFiles('{name}') == ''" in second["if"] for name in got)
+    (dist,) = [u for u in ups if u["name"] == "web-dist"]
+    for name in WEB_PARTS:
+        assert _uses(jobs[name], "download-artifact")["with"] == {
+            "name": "web-dist",
+            "path": dist["path"],
+        }
+        assert not [s for s in jobs[name]["steps"] if "npm run build" in str(s.get("run", ""))]
 
 
 def test_part_jobs_always_run_side_by_side_and_hide_nothing():
@@ -450,3 +562,83 @@ def test_count_step_compares_with_the_unsplit_collection(checkout: Path):
     assert _run_ci_step(script, checkout, "cat listing\n").returncode != 0  # 하나 모자람
     (checkout / "api-junit-2.xml").unlink()
     assert _run_ci_step(script, checkout, "cat listing\n").returncode != 0  # 결과 없음
+
+
+# ── 화면 시험 단계를 실제로 돌린다 ───────────────────────────────────────────
+@pytest.fixture
+def web_checkout(checkout: Path) -> Path:
+    base = checkout / "web" / "e2e"
+    base.mkdir(parents=True)
+    for name in ("a", "b", "c", "d-new"):
+        (base / f"{name}.spec.ts").write_text("", encoding="utf-8")
+    (base / "helpers.ts").write_text("", encoding="utf-8")
+    table = {"e2e/a.spec.ts": 9, "e2e/b.spec.ts": 8, "e2e/c.spec.ts": 3}
+    (checkout / cs.SUITES["web"].table).write_text(json.dumps(table), encoding="utf-8")
+    return checkout
+
+
+def _run_web_step(script: str, checkout: Path, monkeypatch, fake: str = "", cwd: str = "web"):
+    """npm·npx 자리에 가짜를 둔다."""
+    bin_dir = checkout / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    for name in ("npm", "npx"):
+        (bin_dir / name).write_text(f"#!/bin/bash\n{fake}", encoding="utf-8")
+        (bin_dir / name).chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    return _run_ci_step(script, checkout / cwd, "exit 9\n")
+
+
+@needs_shell
+def test_web_part_steps_run_every_spec_once_and_name_their_results(web_checkout, monkeypatch):
+    seen: Counter[str] = Counter()
+    for n, name in enumerate(WEB_PARTS, 1):
+        job = _jobs()[name]
+        step = _step(job, "ci_split.py")
+        assert step["working-directory"] == "web"
+        done = _run_web_step(step["run"], web_checkout, monkeypatch, 'printf "%s\\n" "$@"\n')
+        assert done.returncode == 0, done.stderr
+        args = done.stdout.split()
+        assert args[:3] == ["run", "e2e", "--"] and len(args) > 3
+        seen.update(args[3:])
+        assert step["env"]["RRA_E2E_JUNIT"] == f"e2e-junit-{n}.xml"
+        upload = next(s for s in job["steps"] if "junit" in str(s.get("with", {}).get("name")))
+        assert upload["if"] == "always()"  # 실패한 조각의 결과도 센다
+        assert upload["with"]["path"] == f"web/e2e-junit-{n}.xml"
+    # 표에 없는 새 파일(d-new)도 저절로 들어간다
+    assert seen == Counter(f"e2e/{n}.spec.ts" for n in ("a", "b", "c", "d-new"))
+
+
+@needs_shell
+def test_web_part_steps_fail_when_the_split_or_playwright_fails(web_checkout, monkeypatch):
+    scripts = [_step(_jobs()[name], "ci_split.py")["run"] for name in WEB_PARTS]
+    for script in scripts:
+        assert _run_web_step(script, web_checkout, monkeypatch, "exit 1\n").returncode != 0
+    (web_checkout / cs.SUITES["web"].table).unlink()
+    for script in scripts:
+        done = _run_web_step(script, web_checkout, monkeypatch, "echo ran\n")
+        assert done.returncode != 0 and "ran" not in done.stdout
+
+
+@needs_shell
+def test_web_listing_step_fails_when_playwright_cannot_list(web_checkout, monkeypatch):
+    script = _step(_jobs()["web-build"], "--list")["run"]
+    assert _run_web_step(script, web_checkout, monkeypatch, "echo listed\n").returncode == 0
+    assert (web_checkout / "web/e2e-collected.txt").read_text(encoding="utf-8") == "listed\n"
+    assert _run_web_step(script, web_checkout, monkeypatch, "exit 1\n").returncode != 0
+
+
+@needs_shell
+def test_web_count_step_blocks_a_missing_test_or_result(web_checkout, monkeypatch):
+    script = _step(_jobs()[WEB_COUNT], "ci_split.py")["run"]
+
+    def run() -> int:
+        return _run_web_step(script, web_checkout, monkeypatch, cwd=".").returncode
+
+    (web_checkout / "e2e-collected.txt").write_text(LISTED, encoding="utf-8")
+    for n, cases in enumerate(([BUDGET, BUDGET], [EDITOR], [FLOW]), 1):
+        _junit(web_checkout / f"e2e-junit-{n}.xml", cases)
+    assert run() == 0
+    _junit(web_checkout / "e2e-junit-1.xml", [BUDGET])  # 하나 모자람
+    assert run() != 0
+    (web_checkout / "e2e-junit-1.xml").unlink()  # 취소된 조각 — 결과 없음
+    assert run() != 0

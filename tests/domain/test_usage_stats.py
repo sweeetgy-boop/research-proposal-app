@@ -325,6 +325,7 @@ def test_switched_off_or_missing_features_are_blank_not_zero():
         "patents",
         "slides",
         "promo",
+        "final_report",
     }
 
 

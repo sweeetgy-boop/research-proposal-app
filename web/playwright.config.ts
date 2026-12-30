@@ -20,7 +20,12 @@ export default defineConfig({
   fullyParallel: false,
   workers: 1,
   retries: 0,
-  reporter: [["list"], ["html", { open: "never" }]],
+  // CI 는 조각마다 결과를 파일로도 남긴다 — tools/ci_split.py 가 돌린 시험 수를 센다(ADR 0141)
+  reporter: [
+    ["list"],
+    ["html", { open: "never" }],
+    ...(process.env.RRA_E2E_JUNIT ? [["junit", { outputFile: process.env.RRA_E2E_JUNIT }] as const] : []),
+  ],
   use: {
     baseURL: `http://127.0.0.1:${PORT}`,
     trace: "retain-on-failure",

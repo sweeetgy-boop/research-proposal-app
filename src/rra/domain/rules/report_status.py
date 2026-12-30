@@ -1,0 +1,133 @@
+"""연구보고서의 진행과 남은 일을 세는 규칙 (ADR 0137) — 순수 함수. 화면은 여기서 센 값만 보인다."""
+
+from __future__ import annotations
+
+from collections.abc import Collection, Sequence
+
+from rra.domain.models.final_report import FinalReport, Paragraph
+from rra.domain.models.final_report_work import (
+    Missing,
+    NumberConflict,
+    ReportJob,
+    ReportWork,
+    Saved,
+    SavedBy,
+)
+from rra.domain.rules import number_conflicts, report_layout
+from rra.domain.rules.report_notices import RenderNotice
+
+NUMBER_GONE = (
+    "자료마다 다르던 숫자가 이제 다르지 않습니다. 고른 숫자로 다시 쓰기를 누르면 비워 둔 문단을 "
+    "채웁니다."
+)
+DROPPED = "뺀 자료를 근거로 쓴 곳이 {n}곳 있습니다. 다시 쓰거나 그 자료를 다시 올려 주십시오."
+SAVED_BY: dict[SavedBy, str] = {
+    "edit": "직접 저장",
+    "make": "보고서 만들기",
+    "source": "자료 올리기",
+    "drop_source": "자료 빼기",
+    "propose": "목차 제안",
+    "outline": "목차 확정",
+    "number": "숫자 고르기",
+    "front": "찾은 값 넣기",
+    "write": "글 쓰기",
+    "numbers": "고른 숫자로 다시 쓰기",
+    "displaced": "빠진 글 목록 정리",
+    "restore": "이전 판으로 되돌리기",
+}
+BEFORE = {"write": "다시 쓰기 전", "numbers": "고른 숫자로 다시 쓰기 전"}
+DISPLACED = "직접 쓴 글이 본문에서 빠졌습니다. 글은 지우지 않고 따로 남겨 두었습니다."
+
+
+def _ids(p: Paragraph) -> list[str]:
+    return [n.removeprefix("number:") for n in p.needs]
+
+
+def number_targets(
+    report: FinalReport, conflicts: Sequence[NumberConflict]
+) -> list[tuple[str, Paragraph, list[str]]]:
+    """고른 숫자로 다시 쓸 문단 — (절, 문단, 숫자 id). 아직 고르지 않은 것이 남은 문단은 뺀다.
+    자료를 빼거나 더해 다른 숫자가 없어진 빈 문단도 다시 쓴다(그때는 id 가 없다)."""
+    chosen = {c.id for c in conflicts if c.chosen is not None}
+    known = {c.id for c in conflicts}
+    out = []
+    for where, p in report_layout.paragraphs(report):
+        if not p.text.strip():
+            left = [i for i in _ids(p) if i in known]
+            if p.needs and set(left) <= chosen:
+                out.append((where, p, left))
+            continue
+        blocks = [(r.source, r.block) for r in p.refs]
+        _, wrong = number_conflicts.involved(p.text, blocks, conflicts)
+        if wrong:
+            out.append((where, p, wrong))
+    return out
+
+
+def applied_numbers(report: FinalReport, conflicts: Sequence[NumberConflict]) -> set[str]:
+    """골랐고, 그 숫자를 기다리거나 다른 쪽 숫자를 쓴 문단이 남지 않은 항목."""
+    waiting = {i for _, _, ids in number_targets(report, conflicts) for i in ids}
+    for _, p in report_layout.paragraphs(report):
+        if not p.text.strip():
+            waiting.update(_ids(p))
+    return {c.id for c in conflicts if c.chosen is not None} - waiting
+
+
+def checks_pending(report: FinalReport) -> int:
+    return sum(bool(p.checks) for _, p in report_layout.paragraphs(report))
+
+
+def notices(report: FinalReport, work: ReportWork) -> list[Missing]:
+    """저장해 두지 않고 지금 상태에서 정해지는 안내."""
+    known = {c.id for c in work.number_conflicts}
+    out = [
+        Missing(kind="text", reason=NUMBER_GONE, where=where)
+        for where, p, _ in number_targets(report, work.number_conflicts)
+        if not p.text.strip() and not known & set(_ids(p))
+    ]
+    out += [Missing(kind="text", reason=n.message) for n in dropped_notices(report, work)]
+    return out + [Missing(kind="text", reason=DISPLACED, name=d.title) for d in work.displaced]
+
+
+def dropped_notices(report: FinalReport, work: ReportWork) -> tuple[RenderNotice, ...]:
+    n = dropped_refs(report, {s.id for s in work.sources})
+    return (RenderNotice("dropped_source", DROPPED.format(n=n), n),) if n else ()
+
+
+def dropped_refs(report: FinalReport, sources: Collection[str]) -> int:
+    """지금은 없는 자료를 근거로 적은 문단·표·그림의 수 — 이전 판으로 되돌리면 생긴다."""
+    found = {p.id: p.refs for _, p in report_layout.paragraphs(report)}
+    found |= {b.id: b.refs for b in report_layout.reading_blocks(report)}
+    return sum(any(r.source not in sources for r in refs) for refs in found.values())
+
+
+def version_labels(versions: Sequence[tuple[int, Saved | None]]) -> list[str]:
+    """버전마다 어떻게 생긴 것인지 — (번호, 저장된 까닭)을 차례대로. 다시 쓰기 바로 앞의 것을 알아볼
+    수 있게 적는다."""
+    whys = [
+        s if s is not None and s.version == n else Saved(version=n, by="make" if n == 1 else "edit")
+        for n, s in versions
+    ]
+    out = []
+    for n, why in enumerate(whys):
+        after = whys[n + 1] if n + 1 < len(whys) else None
+        label = SAVED_BY[why.by]
+        if after is not None and after.job and after.job != why.job:
+            label = f"{BEFORE[after.by]} ({label})"
+        out.append(label)
+    return out
+
+
+def job_progress(job: ReportJob) -> dict[str, int]:
+    """쓸 장 전체에서 끝낸 장. 지금 장의 묶음은 백분율에만 든다. 도는 동안 줄지 않는다."""
+    if job.kind == "numbers":
+        total, done, part = job.steps, job.step, 0.0
+    else:
+        over = {*job.done, *job.skipped, *job.failed}
+        total, done = len(job.chapters), sum(c in over for c in job.chapters)
+        here = job.current in job.chapters and job.current not in over and job.steps > 0
+        part = min(job.step / job.steps, 1.0) if here else 0.0
+    if job.status == "done":
+        return {"done": done, "total": total, "percent": 100}
+    percent = int(100 * (done + part) / total) if total else 0
+    return {"done": done, "total": total, "percent": min(percent, 99)}

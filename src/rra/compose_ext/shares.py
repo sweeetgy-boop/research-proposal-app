@@ -87,13 +87,23 @@ def _proposals(parts, cfg, desk):
 
 
 def _readers(parts):
-    """읽는 데 설정이 필요한 문서 종류 — 산출내역(ADR 0115, 비목 이름·순서). 나머지는 모두
+    """읽는 데 설정이 필요한 문서 종류 — 산출내역(ADR 0115, 비목 이름·순서)과
+    연구보고서(ADR 0137, 장·절·표 번호). 나머지는 모두
     `domain/rules/share_items.READERS`. 그 기능이 꺼져 있으면 문서가 잠겨(ADR 0108) 읽을 일이
     없다."""
     from functools import partial
 
     from rra.domain.models.budget import DOC_KIND, BudgetSettings
+    from rra.domain.models.final_report_settings import FinalReportSettings
+    from rra.domain.models.project import DocKind
+    from rra.domain.rules import report_share
     from rra.domain.rules.budget_share import share_items
 
+    out = {}
     budget = parts.feature_config("budget", BudgetSettings)
-    return {DOC_KIND: partial(share_items, settings=budget)} if budget.enabled else {}
+    if budget.enabled:
+        out[DOC_KIND] = partial(share_items, settings=budget)
+    report = parts.feature_config("final_report", FinalReportSettings)
+    if report.enabled:
+        out[DocKind.FINAL_REPORT] = partial(report_share.share_items, layout=report.layout)
+    return out

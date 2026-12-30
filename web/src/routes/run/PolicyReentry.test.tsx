@@ -64,18 +64,14 @@ function mount(route: string) {
 const policyDialog = () => screen.findByRole("dialog", { name: /정책 근거 넣기·바꾸기/ });
 
 describe("④ 직접 수정 — 2-가-(1) 정책 근거", () => {
-  it("비어 있으면 머리 버튼이 주 색 + 본문 자리 안내 줄 → 대화상자 직접 입력만 반영 → 새 버전 요청(manual), axe 0", async () => {
+  it("안내 줄의 [정책 근거 넣기] → 대화상자 직접 입력만 반영 → 새 버전 요청(manual)", async () => {
     const { calls } = mockFetch(
       routes({
         [`/v1/runs/${id}/policy-choice`]: { run_id: id, version: 3, status: "editing" },
       }),
     );
-    const { container } = mount(`/runs/${id}/edit`);
-    const head = await screen.findByRole("button", { name: "정책 근거 넣기·바꾸기" });
-    expect(head.className).toMatch(/bg-primary/);
-    const empty = screen.getByTestId("policy-empty");
-    expect(empty).toHaveTextContent("정책 근거가 없습니다");
-    await expectNoA11yViolations(container);
+    mount(`/runs/${id}/edit`);
+    const empty = await screen.findByTestId("policy-empty");
     await userEvent.click(within(empty).getByRole("button", { name: "정책 근거 넣기" }));
     const d = await policyDialog();
     expect(await within(d).findByText(/작성안이 없습니다/)).toBeInTheDocument();
@@ -87,6 +83,19 @@ describe("④ 직접 수정 — 2-가-(1) 정책 근거", () => {
     expect(body.base_version).toBe(2);
     expect(body.choice.mode).toBe("manual");
     expect(body.choice.sentences.map((s: { text: string }) => s.text)).toEqual(["제4차 철도안전 종합계획에 부합함", "노후 궤도 검측 고도화와 이어짐"]);
+  });
+
+  // ④ 화면 전체의 axe 검사가 이 시험 시간의 절반이라 대화상자 흐름과 나누고, 파일의 첫 시험(처음 그리는 값이 든다)이 되지 않게 뒤에 둔다
+  // (합쳐 두었을 때 느린 CI 기계에서 5초를 넘긴 일이 있다)
+  it("비어 있으면 머리 버튼이 주 색 + 본문 자리 안내 줄, axe 0", async () => {
+    mockFetch(routes());
+    const { container } = mount(`/runs/${id}/edit`);
+    const head = await screen.findByRole("button", { name: "정책 근거 넣기·바꾸기" });
+    expect(head.className).toMatch(/bg-primary/);
+    const empty = screen.getByTestId("policy-empty");
+    expect(empty).toHaveTextContent("정책 근거가 없습니다");
+    expect(within(empty).getByRole("button", { name: "정책 근거 넣기" })).toBeEnabled();
+    await expectNoA11yViolations(container);
   });
 
   it("채워져 있으면 머리 버튼은 테두리, 안내 줄 없음", async () => {

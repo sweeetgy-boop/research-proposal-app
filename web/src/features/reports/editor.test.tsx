@@ -311,15 +311,18 @@ describe("내용 화면 — 표", () => {
     open({ ...DOC, content: { report_phase: "final", values: { grid: many } } });
     const ed = await editor();
     const grid = within(ed).getByRole("group", { name: "지어낸 늘어나는 표" });
-    const add = within(grid).getByRole("button", { name: "지어낸 늘어나는 표 줄 더하기" });
+    const add = within(grid).getByText("줄 더하기"); // 200줄에서 역할로 찾기는 느리다 — 글자로 찾고 역할·이름은 따로 본다
+    expect(add).toHaveRole("button");
+    expect(add).toHaveAccessibleName("지어낸 늘어나는 표 줄 더하기");
     expect(add).toBeEnabled();
     expect(within(grid).queryByText(/줄까지입니다/)).toBeNull();
     await userEvent.click(add);
-    expect(within(grid).getAllByRole("group")).toHaveLength(MAX_TABLE_ROWS);
+    const lines = within(grid).getAllByRole("group"); // 한 번 찾은 줄을 다시 쓴다
+    expect(lines).toHaveLength(MAX_TABLE_ROWS);
     expect(add).toBeDisabled();
     expect(within(grid).getByText(`표 하나는 ${MAX_TABLE_ROWS}줄까지입니다.`)).toBeInTheDocument();
-    expect(within(within(grid).getAllByRole("group")[0]!).getByLabelText("지어낸 이름 열")).toHaveAttribute("maxlength", String(MAX_CELL_CHARS));
-    await userEvent.click(within(grid).getByRole("button", { name: "지어낸 늘어나는 표 1번째 줄 지우기" }));
+    expect(within(lines[0]!).getByLabelText("지어낸 이름 열")).toHaveAttribute("maxlength", String(MAX_CELL_CHARS));
+    await userEvent.click(within(lines[0]!).getByRole("button", { name: "지어낸 늘어나는 표 1번째 줄 지우기" }));
     expect(add).toBeEnabled();
   });
 });
