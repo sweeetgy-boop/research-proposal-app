@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 from rra.composition import load_settings
 from rra.config_loader import feature_config
 from rra.domain.models.final_report import Front
@@ -57,3 +59,11 @@ def test_references_name_used_sources_and_their_own_lists():
     # 제목을 모르면 파일 이름을 적지 않는다 — 참고문헌은 문서 밖으로 나간다
     [r] = rf.references(docs, entries, ["src2"], CFG)
     assert "다.pdf" not in r.text and "직접" in r.text
+
+
+def test_a_line_of_spaces_takes_no_time():
+    lines = (" " * 200_000, "가" + " " * 200_000 + "나", "과업명 " + " " * 200_000 + ": 막힘 조사")
+    started = time.perf_counter()
+    got = [list(rf.pairs("src1", doc("1. 가", line))) for line in lines]
+    assert time.perf_counter() - started < 2
+    assert not got[0] and not got[1]

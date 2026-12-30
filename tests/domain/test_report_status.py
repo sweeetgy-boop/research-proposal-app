@@ -86,3 +86,20 @@ def test_version_names():
         "보고서 만들기", "쓰기 전 (목차 확정)", "글 쓰기", "다시 쓰기 전 (글 쓰기)",
         "글 쓰기", "고른 숫자로 다시 쓰기 전 (직접 저장)", "고른 숫자로 다시 쓰기",
     ]  # fmt: skip
+
+
+def test_what_rests_on_each_source_is_counted_once_per_block():
+    def ref(source, block):
+        return {"source": source, "block": block}
+
+    both = [ref("src1", "b0001"), ref("src1", "b0002"), ref("src2", "b0001")]
+    blocks = [
+        {"kind": "paragraph", "id": "p1", "text": "글", "refs": both},
+        {"kind": "table", "id": "t1", "rows": [[{"text": "칸"}]], "refs": [ref("src2", "b0003")]},
+    ]
+    section = {"id": "s1", "title": "절", "blocks": blocks}
+    made = FinalReport.model_validate({"chapters": [{"id": "c1", "sections": [section]}]})
+    assert rs.used_counts(made) == {
+        "src1": {"paragraphs": 1, "objects": 0},
+        "src2": {"paragraphs": 1, "objects": 1},
+    }
