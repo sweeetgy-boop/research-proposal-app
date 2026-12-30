@@ -10,7 +10,7 @@
 
 | 주소 | 권한 | 보내는 것 | 하는 일 |
 |---|---|---|---|
-| `GET /about` | 모두 | | 종류·갈래·분야·자료원·색·글자 수 상한, `can_make`. `kinds` 에 처음 색 묶음(`palette`)과 머리 띠 자리(`strip`) |
+| `GET /about` | 모두 | | 종류·갈래·분야·자료원·색·글자 수 상한, `can_make`. `limits.pictures_per_round`(한 번에 그리는 장수)와 `picture_usd`(한 장의 예상 비용, 그릴 수 없으면 없음). `kinds` 에 처음 색 묶음(`palette`)과 머리 띠 자리(`strip`) |
 | `GET /periods?kind=` | 보기 | | 끝난 기간, 가장 새것부터(첫째가 기본값) |
 | `GET ""` | 모두 | | 지난 호 목록. 보기 권한에는 고치는 중인 호와, 읽지 못한 호(`{id, unreadable: true}`)도 |
 | `POST ""` | 직원 | `{kind, day}` | 새 호 201, 이미 있으면 그 호 200 |
@@ -21,6 +21,7 @@
 | `POST /{id}/ai/plan` | 직원 | | 202. 월간의 핵심·심층 후보 |
 | `POST /{id}/ai/write` | 직원 | `{replace}` | 202. 고친 글이 있으면 `replace` 없이는 422 `hand_written` |
 | `POST /{id}/ai/topics`·`/ai/cover` | 직원 | | 202. 표지 주제 후보 3개·그림 2장 |
+| `POST /{id}/ai/compare` | 직원 | | 202. 아직 견주지 않은 글만 자료와 견준다. 글은 바꾸지 않는다 |
 | `POST /{id}/ai/items` | 직원 | `{base_version, url, title, outlet, published, lane, field, why, text, replace?}` | 201. 직접 넣기. 응답에 `entered`(번호)·`notices`. 늘 따로 한 줄이다. 같은 주소(#조각까지)를 이미 넣었으면 422 `same_entry` — `replace: true` 로 다시 보내면 그 번호의 것을 바꾼다 |
 | `PUT /{id}/items/{n}` | 직원 | `{base_version, title}` | 출처 제목에서 사람 이름과 직함 빼기. 새 제목의 낱말은 모두 원래 제목에 있고 차례가 같아야 한다. 이름이 남거나, 없던 말을 넣거나, 수나 뜻을 바꾸는 말("연기"·"검토")을 빼면 422 `entry_rejected`. `items[].retitled`·`title_before`(빼기 전의 제목, 이름은 ○○○). 그쪽이 제목을 바꾸지 않는 한 다시 찾아도 남고, 확정 전 알림에 "출처 제목을 고침"으로 나온다 |
 | `DELETE /{id}/items/{n}?base_version=` | 직원 | | 직접 넣은 자료 빼기 |
@@ -30,6 +31,7 @@
 | `PUT /{id}/cover` | 직원 | `{base_version, topic?, title?, subtitle?, image?, palette?, strip?}` | 보낸 칸만 바꾼다 |
 | `PUT /{id}/content` | 직원 | `{base_version, content}` | 글 고치기(내용 전체) |
 | `PUT /{id}/proposals` | 직원 | `{base_version, slot, checked}` | AI 제안 확인 |
+| `PUT /{id}/compared` | 직원 | `{base_version, keys, checked}` | 자료와 다르거나 견주지 못한 글을 "확인함". 보이는 줄(`compare.rows`)의 `key` 만, 500개까지 — 아니면 422 `unknown_item` |
 | `GET /{id}/progress` | 보기 | | `{version, job}` |
 | `POST /{id}/stop` | 직원 | | 도는 일 멈춤 |
 | `POST /{id}/check` | 보기 | | `{problems, advice}`. 저장하지 않는다 |
@@ -49,9 +51,28 @@
 
 - `/about` 의 `notify` 는 사번 계정에만 있다. 없으면 화면이 칸을 보이지 않는다.
 - `result`: `running` · `made` · `existed`(이미 있음) · `taken`(담당자가 이어받음) · `no_items` · `cost_cap` · `failed`. 화면에는 `result_label` 을 쓴다.
-- 예약이 만든 호의 만든 사람 자리는 `schedule` 이다.
+- 예약이 만든 호의 만든 사람 자리는 `schedule` 이다. 그 자리는 응답에 없고, 보기 권한에만 `scheduled`(예약이 만들고 아직 확정한 적 없는 초안)를 준다 — 목록의 줄과 고치는 모양의 한 호.
 - 월간 예약은 확정한 주간호가 없는 주를 새로 찾는다. 어느 주인지는 호의 `advice` 에 있다(단추로 만든 월간도 같다).
 - 명령은 `rra periodicals run-due`. 실패나 비용 상한이면 종료 코드 1.
+
+## 자료와 견주기 (`periodicals.yaml compare.enabled`)
+고치는 모양의 한 호에만 `compare` 가 있다(읽는 모양에는 없다).
+
+```json
+{"enabled": true, "needed": 2,
+ "rows": [{"key": "16자리", "slot": "lead.title", "label": "핵심 기사 제목", "text": "글", "by": "ai|person",
+           "state": "different|unknown", "confirmed": false,
+           "found": [{"kind": "part", "text": "까닭(화면에 그대로)", "mine": "글의 구절", "theirs": "자료의 구절"}],
+           "sources": ["견준 소식의 번호"]}]}
+```
+
+- `needed`: 아직 견주지 않은 글의 수. 0 이 아니면 `[자료와 견주기]` = `POST /{id}/ai/compare` 를 부르고 `progress` 를 기다린다. 확정 전 점검을 열 때 화면이 저절로 불러도 된다 — 새로 볼 글이 없으면 AI 를 부르지 않는다.
+- `rows`: 다르거나(`different`) 답을 받지 못한(`unknown`) 글. `mine`·`theirs` 는 빈칸일 수 있다. 답을 받지 못한 줄은 여러 개를 한 번에 확인할 수 있다(`keys`).
+- 큰 숫자는 "제목 — 38 %", 도해는 "도해 제목 — 칸 이름 — 값" 과 "도해 제목: 칸 → 칸" 으로 이어 물으므로 `text` 가 칸의 글과 꼭 같지는 않다.
+- 넣은 기사의 요약을 본문과 견주지 못했으면 자리 `items.<번호>` 의 줄이 된다. 본문을 저장하지 않으므로 다시 물을 수 없다.
+- 글이나 바탕 자료가 바뀌면 `key` 가 달라지고 확인도 풀린다. 자리만 옮기면 그대로다.
+- 확정을 막는 것: `compare_needed`(호에 하나), `compare_different`·`compare_unknown`(글마다, `problems[].key` = 줄의 `key`). 확인하면 사라진다. 수·조건·이름의 문제는 확인으로 풀리지 않는다.
+- 가짜 모드에서는 글에 "거꾸로" 가 있으면 다르다고, "모르는" 이 있으면 답하지 않는다(서버를 띄울 때 `compare.enabled: true`).
 
 ## 거절
 `{status, detail, code}`. `detail` 은 화면에 그대로 보이는 말이다. *는 `problems` 목록이 함께 온다.
@@ -65,10 +86,10 @@
 | 422 | `text_rejected`* | 출처에 없는 수, 출처 없음, 사람 이름 |
 | 422 | `entry_rejected` | 직접 넣은 자료나 고친 제목의 잘못 |
 | 422 | `same_entry` | 같은 주소의 기사를 이미 넣었다 — 바꿀지 묻는다 |
-| 422 | `period kind monthly_off weeks no_picks no_plan no_topic no_pictures no_painter hand_written fixed not_fixed too_many unknown_item` | 지금 할 수 없는 일 |
+| 422 | `period kind monthly_off weeks no_picks no_plan no_topic no_pictures no_painter compare_off no_content hand_written fixed not_fixed too_many unknown_item` | 지금 할 수 없는 일 |
 | 503 | `print_failed` | 파일을 만들지 못했다 |
 
-확정을 막는 것(`problems[].code`): `no_picks no_content no_cover no_cover_title unchecked no_source unknown_source dropped_source number condition person figure word diagram_value diagram_shape week item_title overflow`
+확정을 막는 것(`problems[].code`): `no_picks no_content no_cover no_cover_title unchecked no_source unknown_source dropped_source number condition person figure word diagram_value diagram_shape week item_title overflow compare_needed compare_different compare_unknown`
 - `week`(자리 `flow.<월요일>`): 흐름표에서 그 주의 소식이 아니거나 그 달에 없는 주의 줄. 저장할 때도 422 `text_rejected`.
 - `item_title`(자리 `items.<번호>`): 출처 제목에 사람 이름이 있다. `PUT /{id}/items/{n}` 로 고친다.
 
@@ -79,6 +100,9 @@
 |---|---|---|
 | `PeriodicalSourcePort` | `find(lane, period, fields)`, `read(item)` | 예외 대신 `failed`. `find.seconds_per_source` 안에 스스로 끝내고 받은 데까지 준다. 글을 저장하지 않는다 |
 | `PeriodicalWriterPort` | `summarize`·`plan`·`write`·`topics` | AI 를 부르기 전에 `spending.check()`, 뒤에 `add()` |
+| `SentenceComparePort` (ADR 0145) | `compare(items)` | 편집 화면과 같은 포트·유스케이스에 갈래와 지시문만 다르게 준다 |
+| `PeriodicalRewritePort` | `rewrite(faults)` | 다르다고 한 글을 한 번 다시 쓴다. 못 쓰면 빈칸, 예외 없음 |
+| `LLMCostMeterPort` | `measure()` | 견주기·다시 쓰기의 비용을 `Spending` 에 더한다. 조립의 `_periodical_parts.cost_meter` |
 | `CoverPainterPort` | `paint(brief)` | 한 장씩. 못 그리면 `PainterFailed` |
 | `PeriodicalPagesPort`·`PeriodicalPrinterPort`·`PeriodicalHwpxPort` | `html`·`missing`, `pdf`, `render` | `PeriodicalSheet` 의 글을 옮기기만 한다. 넘친 칸은 `Printed.overflows` |
 | `PeriodicalStorePort` | 호·판·그림·일 | 저장 번호 견주기, 호수는 한 번만 |

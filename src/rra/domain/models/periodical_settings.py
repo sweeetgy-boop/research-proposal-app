@@ -231,6 +231,16 @@ class Wording(_Config):
     no_limits: str = "한계나 반대되는 결과를 자료에서 찾지 못했습니다."
 
 
+class PeriodicalCompareSettings(_Config):
+    """글을 자료와 한 번 더 견주는 AI — 수와 조건 말로는 알 수 없는 뜻을 본다."""
+
+    enabled: bool = False
+    batch_chars: int = Field(default=60_000, ge=500)  # 한 번에 보내는 자료와 글
+    batch_sentences: int = Field(default=40, ge=1, le=200)
+    max_calls: int = Field(default=4, ge=1, le=20)  # 넘은 글은 "견주지 못함" 이다
+    source_chars: int = Field(default=20_000, ge=500)  # 자료 하나의 글
+
+
 class PeriodicalSettings(_Config):
     enabled: bool = False
     masthead: str = Field(default="철도 연구동향", max_length=40)
@@ -243,6 +253,7 @@ class PeriodicalSettings(_Config):
     monthly: MonthlySettings = MonthlySettings()
     text: TextSettings = TextSettings()
     ai: AiSettings = AiSettings()
+    compare: PeriodicalCompareSettings = PeriodicalCompareSettings()
     cover: CoverSettings = CoverSettings()
     entry: EntrySettings = EntrySettings()
     schedule: ScheduleSettings = ScheduleSettings()

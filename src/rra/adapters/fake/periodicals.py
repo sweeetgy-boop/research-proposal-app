@@ -44,8 +44,11 @@ from rra.domain.models.periodical_content import (
 from rra.domain.models.periodical_diagram import BeforeAfter, Diagram, Flow, FlowStep, Side
 from rra.domain.models.periodical_settings import FieldSpec, Palette
 from rra.domain.models.periodical_sheet import PeriodicalSheet
+from rra.domain.rules.periodical_compare import Fault
 from rra.domain.rules.periodical_layout import sentences_of
 from rra.domain.rules.periodical_period import weeks_of
+from rra.domain.rules.report_checks import Doubt
+from rra.domain.rules.report_compare import Item
 
 # (갈래, 분야, 며칠째, 제목, 글)
 _NEWS = (
@@ -297,6 +300,23 @@ class FakePeriodicalWriter:
                 )
             ],
         )
+
+
+class FakePeriodicalCompare:
+    """늘 같다고 한다. 글에 "거꾸로" 가 있으면 다르다고, "모르는" 이 있으면 답하지 않는다 — 화면에서
+    세 갈래를 모두 볼 수 있게."""
+
+    async def compare(self, items: Sequence[Item]) -> dict[int, list[Doubt]]:
+        return {
+            n: [Doubt("ai_converse", "거꾸로", "")] if "거꾸로" in i.sentence else []
+            for n, i in enumerate(items)
+            if "모르는" not in i.sentence
+        }
+
+
+class FakePeriodicalRewrite:
+    async def rewrite(self, faults: Sequence[Fault]) -> list[str]:
+        return [f.text.replace("거꾸로", "").strip() for f in faults]
 
 
 def _highlight(n: int, item: NewsItem) -> Highlight:

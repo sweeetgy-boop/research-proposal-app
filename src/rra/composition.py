@@ -2298,7 +2298,7 @@ def _gemini_images(settings: Settings, *, model: str, budget, cache_dir=None, **
             "gemini",
             concurrency=int(rate.get("concurrency", 4)),
             per_minute=int(rate.get("per_minute", 60)),
-        ).for_model(image_model),
+        ).for_model(model),
         budget=budget,
         cache_dir=cache_dir,
         # Argon 연결 상태(ADR 0055 덧붙임) — 그림은 gemini_image, 키 무효만 gemini 에도

@@ -1,0 +1,410 @@
+"""쓴 글을 자료와 견주고 다시 쓰고 빼는 흐름 — AI 는 모두 대역이고 글은 지어낸 것이다."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+from contextlib import contextmanager
+from datetime import date
+from types import SimpleNamespace
+
+import pytest
+
+from rra.application.ports.llm_cost import CostTally
+from rra.application.ports.periodical_rewrite import PeriodicalRewritePort
+from rra.application.ports.periodical_writer import Spending
+from rra.application.ports.sentence_compare import SentenceComparePort
+from rra.application.services.periodical_compare import PeriodicalComparer
+from rra.application.services.periodical_desk import CannotFix, PeriodicalRejected, Step
+from rra.application.usecases.compare_sentences import CompareSentences
+from rra.application.usecases.rewrite_periodical_texts import RewritePeriodicalTexts
+from rra.domain.models.final_report_settings import CompareSettings
+from rra.domain.models.periodical_content import NewsRow, Sentence, WeeklyContent
+from rra.domain.rules import periodical_compare as rules
+from rra.domain.rules import periodical_flow as flow
+from rra.domain.rules import periodical_text as texts
+from rra.domain.rules.periodical_items import Entry
+from rra.domain.rules.report_checks import Doubt
+from tests.periodicals import OWNER, desk, news, ready, settings
+
+CFG = settings()
+ON = CFG.model_copy(update={"compare": CFG.compare.model_copy(update={"enabled": True})})
+
+
+class Compare:
+    """글에 든 말로 답을 정한다."""
+
+    def __init__(self, wrong=(), silent=()):
+        self.wrong, self.silent, self.calls = tuple(wrong), tuple(silent), []
+
+    async def compare(self, items):
+        self.calls.append(items)
+        out = {}
+        for n, i in enumerate(items):
+            if any(w in i.sentence for w in self.silent):
+                continue
+            bad = any(w in i.sentence for w in self.wrong)
+            out[n] = [Doubt("ai_part", "", i.evidence[0][1][:20])] if bad else []
+        return out
+
+    @property
+    def sentences(self):
+        return [[i.sentence for i in c] for c in self.calls]
+
+
+class Rewrite:
+    def __init__(self, answer=lambda text: ""):
+        self.answer, self.asked = answer, []
+
+    async def rewrite(self, faults):
+        self.asked.append(faults)
+        return [self.answer(f.text) for f in faults]
+
+
+class Meter:
+    def __init__(self, usd=0.02):
+        self.usd = usd
+
+    @contextmanager
+    def measure(self):
+        yield CostTally(usd=self.usd, calls=1, estimated=1)
+
+
+def comparer(compare, rewrite=None, meter=None, cfg=ON):
+    return PeriodicalComparer(compare, rewrite or Rewrite(), meter or Meter(), cfg)
+
+
+SOURCE = "가상 정비소 가운데 몇 곳이 새 공구를 써 보았다."
+
+
+def content(*bodies):
+    rows = [
+        NewsRow(
+            id=f"r{n}",
+            lane="news",
+            title=Sentence(text="가상 정비소의 공구", sources=["n1"]),
+            body=[Sentence(text=t, sources=["n1"])],
+        )
+        for n, t in enumerate(bodies, 1)
+    ]
+    return WeeklyContent(news=rows)
+
+
+BASE = texts.ground([news(1, SOURCE)], CFG)
+
+
+def bodies(c):
+    return [x.text for r in c.news for x in r.body]
+
+
+# (갈래, 자료, 뜻이 바뀐 글) — 규칙으로는 잡지 못하던 갈래마다 새로 지었다
+TURNED = [
+    ("converse", "새 침목이 헌 침목보다 가볍다.", "헌 침목이 새 침목보다 가볍다."),
+    ("converse", "환기 장치를 켜자 먼지가 줄었다.", "환기 장치를 켜자 먼지가 늘었다."),
+    ("converse", "가상시가 가상도에 땅을 넘겼다.", "가상도가 가상시에 땅을 넘겼다."),
+    ("converse", "점검한 뒤에 운행했다.", "운행한 뒤에 점검했다."),
+    ("pair", "차륜은 3일, 차축은 8일 걸렸다.", "차륜은 8일, 차축은 3일 걸렸다."),
+    ("pair", "낮에는 기름을, 밤에는 물을 뿌린다.", "낮에는 물을, 밤에는 기름을 뿌린다."),
+    ("pair", "동쪽 문은 넓히고 서쪽 문은 닫는다.", "동쪽 문은 닫고 서쪽 문은 넓힌다."),
+    ("part", "몇몇 역에서 안내판을 바꿨다.", "모든 역에서 안내판을 바꿨다."),
+    ("part", "비가 온 날에만 느려졌다.", "날씨와 관계없이 느려졌다."),
+    ("part", "전 차량을 살폈다.", "차량 일부를 살폈다."),
+    ("negation", "소음은 달라지지 않았다.", "소음이 달라졌다."),
+    ("negation", "승강기는 새로 놓지 않는다.", "승강기를 새로 놓는다."),
+    ("negation", "이번 시험은 실패했다.", "이번 시험은 성공했다."),
+    ("force", "역 이름을 바꿀지 살피고 있다.", "역 이름을 바꾸기로 했다."),
+    ("force", "예산을 요청했다.", "예산을 받았다."),
+    ("force", "공사를 시작했다.", "공사를 마쳤다."),
+    ("force", "지침을 따르도록 권했다.", "지침을 따르도록 의무로 정했다."),
+    ("known", "바퀴가 닳은 까닭을 알아보고 있다.", "바퀴가 닳은 까닭이 밝혀졌다."),
+    ("known", "모래 때문일 수 있다고 보았다.", "모래 때문이었다."),
+    ("actor", "가상대학이 만들고 가상공사가 시험했다.", "가상공사가 만들고 시험했다."),
+    ("when", "5월에 발표하고 9월에 시행한다.", "5월에 시행한다."),
+    ("bound", "많아야 40명이 탄다.", "늘 40명이 탄다."),
+    ("unit", "한 량에 의자 6개를 더했다.", "한 편성에 의자 6개를 더했다."),
+    ("cause", "비가 왔고 손님이 줄었다.", "비 때문에 손님이 줄었다."),
+    ("mixed", "가상역은 문을 넓혔다.", "가상역은 문을 넓히고 요금을 내렸다."),
+    ("refer", "시험은 실내에서 했다. 결과는 아직 없다.", "이러한 결과를 실내에서 얻었다."),
+    ("new", "새 도장을 칠했다.", "새 도장이 녹을 막아 수명을 늘린다."),
+]
+
+
+class Voice:
+    """AI 대역 — 정한 답을 준다. 받은 물음은 `prompts` 에."""
+
+    def __init__(self, answer):
+        self.answer, self.prompts = answer, []
+
+    async def ask(self, prompt, *, system, check, max_tokens=None):
+        self.prompts.append(prompt)
+        value, _ = check(json.dumps(self.answer(prompt), ensure_ascii=False))
+        return SimpleNamespace(value=value)
+
+
+def real_compare(answer, calls=4):
+    return CompareSentences(
+        Voice(answer),
+        "",
+        CompareSettings(max_calls_per_chapter=calls),
+        kinds=rules.KINDS,
+        look_for=rules.LOOK_FOR,
+    )
+
+
+def test_every_kind_is_sampled():
+    assert {k for k, *_ in TURNED} == set(rules.KINDS) and len(TURNED) == 27
+
+
+@pytest.mark.parametrize(("kind", "source", "turned"), TURNED)
+async def test_a_turned_sentence_is_rewritten_once_and_the_true_one_stays(kind, source, turned):
+    """진짜 견주기·다시 쓰기 유스케이스에 답만 대역으로."""
+
+    def answer(prompt):
+        rows = re.findall(r'<s id="(s\d+)"[^>]*>(?:<b>.*?</b> )?(.*?)</s>', prompt)
+        found = [{"kind": kind, "mine": turned, "quote": source}]
+        return {"answers": [{"s": i, "found": found if t == turned else []} for i, t in rows]}
+
+    fix = Voice(lambda prompt: {"answers": [{"s": "s1", "text": source}]})
+    base = texts.ground([news(1, source), news(2, "다른 소식이다.")], CFG)
+    c = comparer(real_compare(answer), RewritePeriodicalTexts(fix, "", 120))
+    page = WeeklyContent(
+        news=[
+            NewsRow(
+                id="r1",
+                lane="news",
+                title=Sentence(text="가상 소식", sources=["n1"]),
+                body=[Sentence(text=turned, sources=["n1"])],
+            )
+        ]
+    )
+    done = await c.written(page, base, Spending())
+    assert bodies(done.content) == [source] and done.rewritten == 1 and not done.dropped
+    assert rules.KINDS[kind] in fix.prompts[0] and source in fix.prompts[0]
+    assert len(fix.prompts) == 1
+
+
+async def test_a_text_that_stays_different_is_left_out_and_its_place_is_told():
+    c = comparer(compare := Compare(["모든"]), rewrite := Rewrite(lambda t: "모든 곳이 써 보았다."))
+    done = await c.written(content("모든 정비소가 썼다.", "몇 곳이 썼다."), BASE, Spending())
+    assert [bodies(done.content), done.dropped] == [["몇 곳이 썼다."], ["news.r1"]]
+    assert len(rewrite.asked) == 1 and len(compare.calls) == 2
+    assert compare.sentences[1] == ["모든 곳이 써 보았다."]  # 새 글만 다시 묻는다
+
+
+async def test_a_rewrite_with_a_number_nobody_said_is_not_used():
+    c = comparer(Compare(["모든"]), Rewrite(lambda t: "정비소 48곳이 써 보았다."))
+    done = await c.written(content("모든 정비소가 썼다."), BASE, Spending())
+    assert bodies(done.content) == [] and done.dropped == ["news.r1"]
+
+
+async def test_the_body_just_read_is_what_it_is_compared_with():
+    base = texts.ground([news(1, SOURCE)], CFG, {"n1": "지어낸 본문 전체다."})
+    await comparer(compare := Compare()).written(content("몇 곳이 썼다."), base, Spending())
+    assert all("지어낸 본문 전체다." in i.evidence[0][1] for i in compare.calls[0])
+
+
+async def test_no_answer_keeps_the_text_as_not_compared():
+    done = await comparer(Compare(silent=["몇 곳"])).written(
+        content("몇 곳이 썼다."), BASE, Spending()
+    )
+    states = {q.text: done.results[q.key].state for q in rules.questions(done.content, BASE)}
+    assert states == {"몇 곳이 썼다.": "unknown", "가상 정비소의 공구": "same"}
+
+
+async def test_every_call_is_paid_and_the_cap_stops_the_next_one():
+    spent = Spending()
+    c = comparer(Compare(["모든"]), Rewrite(lambda t: "모든 곳이다."), Meter(0.02))
+    await c.written(content("모든 정비소가 썼다."), BASE, spent)
+    assert round(spent.spent_usd, 6) == 0.06 and spent.estimated == 3
+    spent = Spending(limit_usd=0.01)
+    c = comparer(compare := Compare(["모든"]), rewrite := Rewrite(), Meter(0.02))
+    done = await c.written(content("모든 정비소가 썼다."), BASE, spent)
+    assert len(compare.calls) == 1 and not rewrite.asked  # 상한에 닿은 뒤에는 부르지 않는다
+    assert done.dropped == ["news.r1"]  # 다르다고 한 글은 그래도 빠진다
+    done = await c.written(content("몇 곳이 썼다."), BASE, spent)
+    assert {r.state for r in done.results.values()} == {"unknown"} and len(compare.calls) == 1
+
+
+async def test_a_cancelled_call_is_still_paid():
+    class Slow:
+        async def compare(self, items):
+            await asyncio.sleep(60)
+
+    for meter, want in ((Meter(), (0.02, 0)), (None, (0, 1))):
+        spent = Spending()
+        c = PeriodicalComparer(Slow(), Rewrite(), meter, ON)
+        task = asyncio.create_task(c.written(content("몇 곳이 썼다."), BASE, spent))
+        await asyncio.sleep(0.01)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert (spent.spent_usd, spent.unpriced) == want
+
+
+async def test_rewriting_never_raises_and_answers_in_order():
+    class Broken:
+        async def ask(self, *a, **k):
+            raise RuntimeError("비밀 글")
+
+    fault = rules.Fault("글이다.", (("n1", "자료"),), "", ())
+    assert await RewritePeriodicalTexts(Broken(), "", 120).rewrite([fault]) == [""]
+    bad = Voice(lambda p: {"no": 1})
+    assert await RewritePeriodicalTexts(bad, "", 120).rewrite([fault]) == [""]
+    good = Voice(lambda p: {"answers": [{"s": "s2", "text": "둘째다."}]})
+    many = [fault] * (rules.REWRITES + 3)
+    done = await RewritePeriodicalTexts(good, "", 120).rewrite(many)
+    assert done[:3] == ["", "둘째다.", ""] and len(done) == len(many)
+
+
+# ── 호의 흐름 ────────────────────────────────────────────
+def on_desk(compare, rewrite=None, meter=None, **more):
+    return desk(settings=ON, comparer=comparer(compare, rewrite, meter), **more)
+
+
+async def test_a_written_issue_is_compared_and_only_the_cover_is_left():
+    d = on_desk(compare := Compare())
+    i = await ready(d)
+    assert len(compare.calls) == 1 and i.compared and {c.state for c in i.compared} == {"same"}
+    with pytest.raises(CannotFix) as e:
+        await d.fix(OWNER, i.id, base_version=i.version)
+    assert [p.code for p in e.value.problems] == ["compare_needed"]
+    job = await d.do(OWNER, i.id, Step("compare"))
+    assert job.status == "done" and compare.sentences[-1] == [
+        f"{i.cover.title} — {i.cover.subtitle}"
+    ]
+    i = d.get(i.id)
+    assert (await d.fix(OWNER, i.id, base_version=i.version)).status == "fixed"
+
+
+async def test_monthly_goes_the_same_way():
+    d = on_desk(Compare())
+    i = await ready(d, "monthly")
+    await d.do(OWNER, i.id, Step("compare"))
+    i = d.get(i.id)
+    assert d.compared(i) == ([], 0)
+    assert (await d.fix(OWNER, i.id, base_version=i.version)).status == "fixed"
+
+
+def edited_title(i, text):
+    lead = i.content.lead
+    title = lead.title.model_copy(update={"text": text})
+    return i.content.model_copy(update={"lead": lead.model_copy(update={"title": title})})
+
+
+async def test_an_edit_that_changes_the_meaning_waits_for_the_person():
+    d = on_desk(compare := Compare(["모두 마쳤다"]))
+    i = await ready(d)
+    await d.do(OWNER, i.id, Step("compare"))
+    i = d.get(i.id)
+    i = d.edit(OWNER, i.id, base_version=i.version, content=edited_title(i, "점검을 모두 마쳤다"))
+    assert d.compared(i) == ([], 1)
+    job = await d.do(OWNER, i.id, Step("compare"))
+    assert "1곳" in job.message and compare.sentences[-1] == ["점검을 모두 마쳤다"]
+    i = d.get(i.id)
+    assert i.content.lead.title.text == "점검을 모두 마쳤다"  # 사람 글은 바꾸지 않는다
+    (row,), _ = d.compared(i)
+    assert (row.slot, row.by, row.result.state) == ("lead.title", "person", "different")
+    with pytest.raises(CannotFix) as e:
+        await d.fix(OWNER, i.id, base_version=i.version)
+    assert [p.code for p in e.value.problems] == ["compare_different"]
+    n = len(compare.calls)
+    await d.do(OWNER, i.id, Step("compare"))
+    assert len(compare.calls) == n  # 지문이 같으면 다시 묻지 않는다
+    i = d.get(i.id)
+    i = d.confirm_compared(OWNER, i.id, base_version=i.version, keys=[row.key], checked=True)
+    assert (await d.fix(OWNER, i.id, base_version=i.version)).status == "fixed"
+
+
+async def test_a_wrong_number_still_blocks_after_confirming():
+    d = on_desk(Compare(silent=["지어낸 철도"]))
+    i = await ready(d)
+    keys = [r.key for r in d.compared(i)[0]]
+    assert keys
+    i = d.confirm_compared(OWNER, i.id, base_version=i.version, keys=keys, checked=True)
+    items = [x.model_copy(update={"facts": []}) for x in i.items]
+    found = flow.fix_problems(i.model_copy(update={"items": items}), ON)
+    assert "number" in {p.code for p in found}
+
+
+async def test_what_was_left_out_and_not_compared_is_told():
+    d = on_desk(Compare(["제동 시연"], silent=["베어링"]))
+    i = await ready(d)
+    job = d.store.job(i.id)
+    assert job.kind == "topics"
+    job = await d.do(OWNER, i.id, Step("write", replace=True))
+    told = "\n".join(job.notices)
+    assert "자료와 뜻이 달라 뺀 글이 있습니다" in told and "견주지 못한 글이" in told
+    assert "제동 시연" not in told  # 글은 적지 않는다
+
+
+async def test_the_cost_of_comparing_is_kept_with_the_issue():
+    d = on_desk(Compare(), meter=Meter(0.5))
+    i = await ready(d)
+    before = i.text_cost_usd
+    job = await d.do(OWNER, i.id, Step("compare"))
+    assert job.cost_usd == 0.5 and d.get(i.id).text_cost_usd == pytest.approx(before + 0.5)
+
+
+async def test_off_is_as_before():
+    d = desk(comparer=comparer(compare := Compare(["가"]), cfg=CFG))
+    i = await ready(d)
+    assert not compare.calls and not i.compared and d.compared(i) == ([], 0)
+    with pytest.raises(PeriodicalRejected) as e:
+        d.start(OWNER, i.id, Step("compare"))
+    assert e.value.code == "compare_off"
+    assert (await d.fix(OWNER, i.id, base_version=i.version)).status == "fixed"
+
+
+# ── 직접 넣는 기사 ────────────────────────────────────────
+BODY = "가상 공장이 새 도료를 두 달 동안 시험했다. 비밀스러운 뒷이야기가 있다."
+
+
+def entry(**update):
+    said = {
+        "url": "https://example.org/entered",
+        "title": "가상 공장의 도료 시험",
+        "outlet": "가상 신문",
+        "published": "2027-01-06",
+        "lane": "news",
+        "text": BODY,
+    }
+    return Entry(**{**said, **update})
+
+
+async def enter(compare, rewrite=None):
+    d = on_desk(compare, rewrite)
+    i, _ = d.open(OWNER, "weekly", date(2027, 1, 5))
+    return d, *(await d.enter(OWNER, i.id, entry(), base_version=i.version))
+
+
+async def test_the_summary_of_an_entered_article_is_compared_with_its_body():
+    d, i, item, notices = await enter(compare := Compare())
+    assert item.summary and not i.compared
+    assert "뒷이야기" in compare.calls[0][0].evidence[0][1]
+    assert not any("견주" in n for n in notices)
+
+
+async def test_a_summary_that_stays_different_is_emptied_and_no_body_is_kept():
+    d, i, item, notices = await enter(
+        Compare(["도료"]), Rewrite(lambda t: "가상 공장이 도료를 봤다.")
+    )
+    assert item.summary == "" and any("요약하지 못했습니다" in n for n in notices)
+    assert "뒷이야기" not in i.model_dump_json()
+
+
+async def test_a_summary_rewritten_well_is_kept():
+    d, i, item, _ = await enter(Compare(["두 달"]), Rewrite(lambda t: "가상 공장이 시험했다."))
+    assert item.summary == "가상 공장이 시험했다." and not i.compared
+
+
+async def test_a_summary_not_compared_waits_for_the_person():
+    d, i, item, notices = await enter(Compare(silent=["가상"]))
+    assert item.summary and any("견주지 못했습니다" in n for n in notices)
+    (mark,) = i.compared
+    assert (mark.item, mark.state) == (item.id, "unknown")
+
+
+def test_the_parts_fit_their_ports():
+    assert isinstance(real_compare(dict), SentenceComparePort)
+    assert isinstance(RewritePeriodicalTexts(Voice(dict), "", 1), PeriodicalRewritePort)

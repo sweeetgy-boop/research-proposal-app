@@ -85,6 +85,14 @@ ai:                         # AI 에게 보이는 자료의 양(글자 수). 늘
   prompt_chars: 60000       # 한 번에 보내는 자료 모두 — 넘으면 뒤쪽 소식은 제목만 보인다
   spares: 2                 # 검사에서 빠질 것에 대비해 더 받는 후보
 
+# 쓴 글과 고친 글의 뜻을 자료와 견주는 AI — 켜면 견주지 않은 글이 있는 호는 확정하지 못한다
+compare:
+  enabled: false            # 실제 AI 로 재 본 뒤에 켠다
+  batch_chars: 60000        # 한 번에 보내는 자료와 글
+  batch_sentences: 40       # 주간호는 한두 번에 끝난다
+  max_calls: 4              # 넘은 글은 "견주지 못함"
+  source_chars: 20000       # 자료 하나의 글
+
 cover:
   topics: 3
   per_round: 2
