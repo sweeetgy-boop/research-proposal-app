@@ -49,16 +49,18 @@
 ```json
 {"enabled": true, "needed": 2,
  "rows": [{"key": "16자리", "slot": "lead.title", "label": "핵심 기사 제목", "text": "글", "by": "ai|person",
-           "state": "different|unknown", "confirmed": false,
+           "state": "different|unknown|unread", "confirmed": false,
            "found": [{"kind": "part", "text": "까닭(화면에 그대로)", "mine": "글의 구절", "theirs": "자료의 구절"}]}]}
 ```
 
 - `needed`: 아직 견주지 않은 글의 수. 0 이 아니면 `[자료와 견주기]` = `POST /{id}/ai/compare` 를 부르고 `progress` 를 기다린다. 확정 전 점검을 열 때 화면이 저절로 불러도 된다 — 새로 볼 글이 없으면 AI 를 부르지 않는다.
 - `rows`: 다르거나(`different`) 답을 받지 못한(`unknown`) 글. `mine`·`theirs` 는 빈칸일 수 있다. 답을 받지 못한 줄은 여러 개를 한 번에 확인할 수 있다(`keys`).
 - 큰 숫자는 "제목 — 38 %", 도해는 "도해 제목 — 칸 이름 — 값" 과 "도해 제목: 칸 → 칸" 으로 이어 물으므로 `text` 가 칸의 글과 꼭 같지는 않다.
-- 넣은 기사의 요약을 본문과 견주지 못했으면 자리 `items.<번호>` 의 줄이 된다. 본문을 저장하지 않으므로 다시 물을 수 없다.
+- 소식의 요약도 줄이 된다(자리 `items.<번호>`): 본문과 견주지 못한 요약(`unknown`), 글을 쓸 때 본문을 다시 읽지 못해 그 소식을 쓴 글을 요약과만 견준 것(`unread`). 본문을 저장하지 않으므로 다시 물을 수 없고, 자료를 보고 확인한다.
+- 앱은 묶음마다 뜻을 바꾼 글 하나를 끼워 묻는다. AI 가 그것을 놓치면 그 묶음의 글은 모두 `unknown` 이다. 끼운 글은 응답·저장·알림에 나오지 않는다.
+- 같은 문단의 앞 글이 바뀌면 뒤 글도 다시 견준다.
 - 글이나 바탕 자료가 바뀌면 `key` 가 달라지고 확인도 풀린다. 자리만 옮기면 그대로다.
-- 확정을 막는 것: `compare_needed`(호에 하나), `compare_different`·`compare_unknown`(글마다, `problems[].key` = 줄의 `key`). 확인하면 사라진다. 수·조건·이름의 문제는 확인으로 풀리지 않는다.
+- 확정을 막는 것: `compare_needed`(호에 하나), `compare_different`·`compare_unknown`(글마다 — `unread` 는 `compare_unknown` 이고 글이 다르다, `problems[].key` = 줄의 `key`). 확인하면 사라진다. 수·조건·이름의 문제는 확인으로 풀리지 않는다.
 - 가짜 모드에서는 글에 "거꾸로" 가 있으면 다르다고, "모르는" 이 있으면 답하지 않는다(서버를 띄울 때 `compare.enabled: true`).
 
 ## 거절
@@ -76,7 +78,7 @@
 | 422 | `period kind monthly_off weeks no_picks no_plan no_topic no_pictures no_painter compare_off no_content hand_written fixed not_fixed too_many unknown_item` | 지금 할 수 없는 일 |
 | 503 | `print_failed` | 파일을 만들지 못했다 |
 
-확정을 막는 것(`problems[].code`): `no_picks no_content no_cover no_cover_title unchecked no_source unknown_source dropped_source number condition person figure word diagram_value diagram_shape week item_title overflow compare_needed compare_different compare_unknown`
+확정을 막는 것(`problems[].code`): `no_picks no_content no_cover no_cover_title cover_suggested unchecked no_source unknown_source dropped_source number condition person figure word diagram_value diagram_shape week item_title overflow compare_needed compare_different compare_unknown`
 - `week`(자리 `flow.<월요일>`): 흐름표에서 그 주의 소식이 아니거나 그 달에 없는 주의 줄. 저장할 때도 422 `text_rejected`.
 - `item_title`(자리 `items.<번호>`): 출처 제목에 사람 이름이 있다. `PUT /{id}/items/{n}` 로 고친다.
 

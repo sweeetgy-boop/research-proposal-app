@@ -24,6 +24,8 @@ class LaneSpec(_Config):
     id: Key
     label: str = Field(min_length=1, max_length=30)
     abroad: bool = False  # 해외 자료 — 마지막 쪽에 "해외 기관의 수치" 를 밝힌다
+    share: float = Field(default=0, ge=0, le=1)  # 기본 선택에서 먼저 채우는 몫
+    max_picks: int = Field(default=0, ge=0, le=100)  # 기본 선택의 상한. 0 이면 없다
     reprinted: bool = False  # 같은 글이 제목만 조금 달리 여러 기관에서 나오는 갈래
 
 
@@ -106,6 +108,9 @@ class FindSettings(_Config):
     seconds_per_source: float = Field(default=90, gt=0, le=600)
     same_title_days: int = Field(default=3, ge=0, le=31)  # 제목이 같으면 이 안의 것을 한 소식으로
     summary_batch: int = Field(default=8, ge=1, le=50)
+    summarize: int = Field(default=30, ge=1, le=300)  # 규칙 점수로 추려 요약하는 건수
+    ahead: tuple[str, ...] = ()  # 제목에 이 말이 있으면 먼저 본다
+    behind: tuple[str, ...] = ()  # 제목에 이 말이 있으면 행정 공고 — 다른 것이 없을 때만 고른다
     # 제목 하나에만 이런 말이 있으면 뒤에 바뀐 다른 소식이다
     turned_words: tuple[str, ...] = ()
     held_words: tuple[str, ...] = ()
@@ -115,10 +120,13 @@ class _KindSettings(_Config):
     palette: str = ""  # 기본 색 묶음. 비면 palettes 의 첫째
     default_image: str = "periodicals/cover3d.jpg"  # 기본 표지 — 설정 폴더 기준
     strip: Strip = Strip()  # 머리 띠의 기본 자리
+    # 표지 제목의 글자 수. 0 이면 text.cover_title_chars — 표지의 글자 크기가 호의 종류마다 다르다
+    cover_title_chars: int = Field(default=0, ge=0, le=40)
 
 
 class WeeklySettings(_KindSettings):
     highlights: int = Field(default=3, ge=1, le=10)
+    news: int = Field(default=5, ge=1, le=30)  # 분야별 소식의 건수 — 넘치면 더 내린다
 
 
 class MonthlySettings(_KindSettings):
@@ -142,10 +150,23 @@ class EntrySettings(_Config):
 
 class TextSettings(_Config):
     sentence_chars: int = Field(default=120, ge=20, le=400)
+    highlight_chars: int = Field(default=100, ge=40, le=600)  # 한눈에 한 건의 본문
+    news_chars: int = Field(default=130, ge=40, le=600)  # 분야별 소식 한 건의 본문
     copied_chars: int = Field(default=30, ge=10, le=200)  # 본문과 이만큼 그대로 겹치면 베낀 것
     word_chars: int = Field(default=6, ge=1, le=20)  # 큰 숫자 대신 쓰는 낱말
     cover_title_chars: int = Field(default=10, ge=3, le=40)
     cover_subtitle_chars: int = Field(default=30, ge=5, le=100)
+
+
+class AiSettings(_Config):
+    """AI 에게 보이는 자료의 양."""
+
+    summary_chars: int = Field(default=2500, ge=200, le=20_000)  # 요약할 때 소식 하나의 글
+    lead_chars: int = Field(default=8000, ge=500, le=40_000)  # 핵심 기사를 쓸 때 소식 하나의 글
+    brief_chars: int = Field(default=1200, ge=0, le=20_000)  # 짧은 소식을 쓸 때 소식 하나의 글
+    facts: int = Field(default=30, ge=1, le=200)  # 소식 하나에서 보이는 수
+    prompt_chars: int = Field(default=60_000, ge=5_000, le=110_000)  # 한 번에 보내는 자료 모두
+    spares: int = Field(default=2, ge=0, le=5)  # 검사에서 빠질 것에 대비해 더 받는 후보
 
 
 class CoverSettings(_Config):
@@ -193,6 +214,7 @@ class Wording(_Config):
     nothing_found: str = "{period} 확인된 자료 없음"
     not_reached: str = "{period} 자료를 확인하지 못함"  # 물은 자료원이 모두 실패했다
     not_picked: str = "{period} 고른 소식 없음"
+    empty_week: str = "확인된 소식 없음"  # 월간 흐름표에서 소식이 없는 주
     meaning: str = "우리 연구원에 주는 의미"
     proposal_checked: str = "‘{heading}’은 AI 제안을 담당자가 확인한 것입니다."
     cover_note: str = "표지 그림은 내용을 표현한 삽화로, 실제 장비나 열차가 아닙니다."
@@ -215,10 +237,10 @@ class PeriodicalCompareSettings(_Config):
     """글을 자료와 한 번 더 견주는 AI — 수와 조건 말로는 알 수 없는 뜻을 본다."""
 
     enabled: bool = False
-    batch_chars: int = Field(default=60_000, ge=500)  # 한 번에 보내는 자료와 글
-    batch_sentences: int = Field(default=40, ge=1, le=200)
+    batch_chars: int = Field(default=60_000, ge=5_000)  # 한 번에 보내는 자료와 글
+    batch_sentences: int = Field(default=40, ge=2, le=200)
     max_calls: int = Field(default=4, ge=1, le=20)  # 넘은 글은 "견주지 못함" 이다
-    source_chars: int = Field(default=20_000, ge=500)  # 자료 하나의 글
+    source_chars: int = Field(default=8_000, ge=1_000)  # 자료 하나의 글 — 넘치면 문단을 고른다
 
 
 class PeriodicalSettings(_Config):
@@ -233,6 +255,7 @@ class PeriodicalSettings(_Config):
     monthly: MonthlySettings = MonthlySettings()
     text: TextSettings = TextSettings()
     compare: PeriodicalCompareSettings = PeriodicalCompareSettings()
+    ai: AiSettings = AiSettings()
     cover: CoverSettings = CoverSettings()
     entry: EntrySettings = EntrySettings()
     schedule: ScheduleSettings = ScheduleSettings()
@@ -240,6 +263,15 @@ class PeriodicalSettings(_Config):
     palettes: tuple[Palette, ...] = ()
     conditions: tuple[ConditionSpec, ...] = ()
     wording: Wording = Wording()
+
+    @property
+    def first_lanes(self) -> frozenset[str]:
+        """먼저 싣는 갈래 — 몫이 있는 갈래."""
+        return frozenset(x.id for x in self.lanes if x.share)
+
+    def cover_title_chars(self, kind: str) -> int:
+        own = self.weekly if kind == "weekly" else self.monthly
+        return own.cover_title_chars or self.text.cover_title_chars
 
     @model_validator(mode="after")
     def _consistent(self) -> PeriodicalSettings:

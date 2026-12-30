@@ -34,6 +34,7 @@ from rra.application.services.periodical_desk import (
 )
 from rra.domain.models.periodical import Overflow, PeriodicalJob, SourceFailure
 from rra.domain.models.periodical_content import Sentence
+from rra.domain.rules import periodical_flow as flow
 from rra.domain.rules.periodical_items import Entry
 from rra.domain.rules.periodical_text import TextRejected
 from tests.periodicals import JPEG, OWNER, desk, ready, settings
@@ -158,7 +159,7 @@ async def test_a_number_that_is_not_in_the_source_is_not_saved():
     first.body = [Sentence(text="98765건이 늘었다.", sources=first.title.sources)]
     with pytest.raises(TextRejected):
         d.edit(OWNER, i.id, base_version=i.version, content=content)
-    change = CoverChange(title="98765건의 변화")
+    change = CoverChange(title="98765건")
     with pytest.raises(TextRejected):
         d.set_cover(OWNER, i.id, base_version=i.version, change=change)
     assert d.get(i.id) == i
@@ -231,6 +232,25 @@ async def with_topic(d):
     i = d.get(i.id)
     change = CoverChange(topic=i.cover.topics[0].id)
     return d.set_cover(OWNER, i.id, base_version=i.version, change=change)
+
+
+async def test_the_first_topic_fills_the_title_until_a_person_chooses():
+    d = desk()
+    i = await found(d)
+    await d.do(OWNER, i.id, Step("topics"))
+    i = d.get(i.id)
+    first = i.cover.topics[0]
+    assert (i.cover.title, i.cover.subtitle) == (first.title, first.subtitle) and not i.cover.topic
+    codes = {p.code for p in flow.fix_problems(i, d.settings)}
+    assert "cover_suggested" in codes and "no_cover_title" not in codes
+    done = d.set_cover(OWNER, i.id, base_version=i.version, change=CoverChange(topic=first.id))
+    assert "cover_suggested" not in {p.code for p in flow.fix_problems(done, d.settings)}
+    # 사람이 쓴 제목은 주제를 다시 찾아도 그대로다
+    done = d.set_cover(
+        OWNER, i.id, base_version=done.version, change=CoverChange(topic="", title="가상 점검")
+    )
+    await d.do(OWNER, i.id, Step("topics"))
+    assert d.get(i.id).cover.title == "가상 점검"
 
 
 async def test_two_pictures_at_a_time_and_six_at_most():
@@ -451,3 +471,16 @@ async def test_nobody_else_saves_while_an_entry_is_read():
     assert set(done.picks) == {*i.picks, item.id}
     with pytest.raises(PeriodicalConflict):
         await d.enter(OWNER, i.id, ENTRY, base_version=i.version)
+
+
+async def test_the_weekly_cover_title_has_its_own_limit():
+    """주간 표지는 글자가 커서 한글 7자까지 한 줄에 든다."""
+    d = desk()
+    i = await ready(d)
+
+    def title(text):
+        return d.set_cover(OWNER, i.id, base_version=i.version, change=CoverChange(title=text))
+
+    assert refused(lambda: title("가" * 8)) == "too_long"
+    assert title("가" * 7).cover.title == "가" * 7
+    assert d.settings.cover_title_chars("monthly") == 10

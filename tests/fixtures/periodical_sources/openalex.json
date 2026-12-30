@@ -1,0 +1,91 @@
+{
+ "meta": {
+  "count": 3,
+  "page": 1,
+  "per_page": 200
+ },
+ "results": [
+  {
+   "id": "https://openalex.org/W1",
+   "doi": "https://doi.org/10.9999/gaon.1",
+   "display_name": "Imaginary <i>railway</i> track study",
+   "publication_date": "2026-12-26",
+   "publication_date_precision": "day",
+   "abstract_inverted_index": {
+    "Wear": [
+     0
+    ],
+    "fell": [
+     1
+    ],
+    "by": [
+     2
+    ],
+    "about": [
+     3
+    ],
+    "12%": [
+     4
+    ],
+    "in": [
+     5
+    ],
+    "trials.": [
+     6
+    ]
+   },
+   "primary_location": {
+    "landing_page_url": "https://doi.org/10.9999/gaon.1",
+    "source": {
+     "display_name": "Journal of Imaginary Rail",
+     "issn": [
+      "0000-0001"
+     ],
+     "is_core": true
+    }
+   },
+   "type": "article",
+   "language": "en"
+  },
+  {
+   "id": "https://openalex.org/W2",
+   "doi": "https://doi.org/10.9999/gaon.2",
+   "display_name": "Imaginary metro station study",
+   "publication_date": "2026-12-01",
+   "publication_date_precision": "month",
+   "abstract_inverted_index": null,
+   "primary_location": {
+    "landing_page_url": "https://doi.org/10.9999/gaon.2",
+    "source": {
+     "display_name": "Imaginary Transit",
+     "issn": [
+      "0000-0001"
+     ],
+     "is_core": true
+    }
+   },
+   "type": "article",
+   "language": "en"
+  },
+  {
+   "id": "https://openalex.org/W3",
+   "doi": "https://doi.org/10.9999/gaon.3",
+   "display_name": "Imaginary subway study",
+   "publication_date": "2026-01-01",
+   "publication_date_precision": "year",
+   "abstract_inverted_index": null,
+   "primary_location": {
+    "landing_page_url": "https://doi.org/10.9999/gaon.3",
+    "source": {
+     "display_name": null,
+     "issn": [
+      "0000-0001"
+     ],
+     "is_core": true
+    }
+   },
+   "type": "article",
+   "language": "en"
+  }
+ ]
+}

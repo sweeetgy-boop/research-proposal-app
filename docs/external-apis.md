@@ -80,3 +80,23 @@ TermSn·PublicationYear·ResearchPublicNo·PublicationAgency·ResultTitle/Korean
 Contents·PublicationCountry·PublicationLanguage·DocUrl(scienceon originalView, https)·SpecializedAgency·ProjectNumber·ProjectTitle·
 LeadAgency·ManagerName(읽지 않음)·AgencyDetailProjectNumber. 어댑터 `adapters/sources/ntis/reports.py`(`rra ingest --source ntis_reports`,
 doc_type `report`, raw.kind national_rnd_report). `rra sources check --source ntis_reports` ok(철도 궤도 202건).
+
+## 5. 정기 보고서의 자료원 (ADR 0147)
+담당자가 [자료 찾기]를 누르거나 예약된 때만 부른다. 목록·간격·상한·이용 조건은 `config/periodicals.yaml sources`, 어댑터는
+`adapters/sources/periodical/`, 조립은 `compose_ext/_periodical_sources.py`. 받은 글은 저장·캐시·로그에 남기지 않는다.
+
+| id | 부르는 곳 | 키 | 이용 조건(확인 2026-12-30) |
+|---|---|---|---|
+| `molit` | `www.molit.go.kr/USR/NEWS/m_71/lst.jsp` (기간·분야) | 없음 | 목록 아래 "공공누리에 따라 누구나 이용" |
+| `korea_kr` | `www.korea.kr/briefing/pressReleaseList.do` | 없음 | 글마다 공공누리 유형 — 제1유형만 글을 읽는다 |
+| `us_fra` | `www.federalregister.gov/api/v1/documents.json` | 없음 | 1 CFR 2.6(제한 없이 옮겨 실을 수 있음) |
+| `jp_mlit` | `www.mlit.go.jp/report/press/tetsudo_news.html` | 없음 | PDL1.0 — 출처·가공 표시 |
+| `uk_raib` | `www.gov.uk` Atom → `/api/content/…` | 없음 | OGL v3 |
+| `uk_orr` | `www.orr.gov.uk/rss.xml` (최신 10건뿐) | 없음 | OGL(로고 제외) |
+| `openalex` | `api.openalex.org/works` | 선택 `RRA_OPENALEX_API_KEY` | CC0 |
+| `kipris` | `plus.kipris.or.kr` `getAdvancedSearch`(`openDate`·`registerDate` 기간) | `RRA_KIPRIS_KEY` | 활용신청. 기간 질의는 2026-12-21~27 로 실제 확인(60건, 12초). 낱말로만 온 것은 제목·요약이 철도를 말할 때만 싣는다 |
+
+- 국토교통부는 첫 요청에 쿠키를 주고 같은 주소로 넘긴다 — 받은 쿠키를 돌려주면 된다. 첨부 HWPX 는 10 MB 안팎도 있어 느리다.
+- 연방관보의 문서 쪽(HTML)은 자동 접근을 사람 확인으로 넘긴다 — 받지 않고 API 의 요약만 쓴다.
+- OpenAlex 는 모르는 월·일을 1로 채운다 — `publication_date_precision:day` 없이 물으면 안 된다.
+- `korail`·`uic` 는 이용 조건의 답을 기다린다(`enabled: false`, 어댑터 없음).

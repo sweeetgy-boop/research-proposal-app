@@ -241,6 +241,7 @@ def _maker(prefix: str, issue: Issue, desk: Any, can_make: bool) -> dict[str, An
         "made_from": [m.model_dump(mode="json") for m in issue.made_from],
         "plan": issue.plan.model_dump(mode="json") if issue.plan else None,
         "cover_work": cover,
+        "cover_suggested": flow.title_suggested(issue.cover),
         "pictures_left": flow.pictures_left(issue, cfg),
         "cost": {
             "pictures_usd": spent,
@@ -355,7 +356,8 @@ def register(app, ctx) -> None:
             "palettes": [p.model_dump() for p in cfg.palettes],
             "conditions": [{"id": c.id, "label": c.label} for c in cfg.conditions],
             "limits": {
-                "cover_title": cfg.text.cover_title_chars,
+                "cover_title": cfg.cover_title_chars("monthly"),
+                "cover_title_weekly": cfg.cover_title_chars("weekly"),
                 "cover_subtitle": cfg.text.cover_subtitle_chars,
                 "word": cfg.text.word_chars,
                 "entry_text": cfg.entry.max_text_chars,

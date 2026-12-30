@@ -1,0 +1,29 @@
+{
+ "/raib-reports/report-99-imaginary": {
+  "title": "x",
+  "first_published_at": "2026-12-23T09:59:05+00:00",
+  "public_updated_at": "2026-12-23T09:59:05+00:00",
+  "details": {
+   "body": "<h4 id=\"summary\">Summary</h4><p>A train travelling at up to 33 mph (53 km/h) came close to a worker. RAIB made three recommendations.</p>"
+  }
+ },
+ "/government/news/report-992026-imaginary": {
+  "title": "x",
+  "first_published_at": "2026-12-23T09:57:51+00:00",
+  "details": {
+   "body": [
+    {
+     "content_type": "text/html",
+     "content": "<p>RAIB has released its report.</p><h2>Notes to editors</h2><p>Ask Gaon Press on 01332 000000.</p>"
+    }
+   ]
+  }
+ },
+ "/raib-reports/report-10-old": {
+  "title": "x",
+  "first_published_at": "2024-08-01T09:00:00+01:00",
+  "details": {
+   "body": "<p>Old.</p>"
+  }
+ }
+}

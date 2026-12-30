@@ -13,16 +13,14 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from rra.domain.models.periodical import (
     Compared,
     CompareFound,
     Cover,
-    FoundItem,
     Issue,
     NewsItem,
     Problem,
@@ -65,7 +63,6 @@ PROPOSAL = "proposal"
 LOOK_FOR: dict[str, str] = {PROPOSAL: PROPOSAL}
 
 REWRITES = 20  # 한 번에 다시 쓰게 하는 글
-_REFERS = re.compile(r"\s*(?:이는|이를|이로|이에|이런|이러한|이 |그 |그러|그런|해당 |같은 |여기)")
 _QUOTE = 300
 
 
@@ -77,7 +74,7 @@ class Question:
     slot: str
     text: str
     sources: tuple[str, ...]
-    before: str = ""  # 바로 앞의 글이나, 도해에서 그 칸의 이름
+    before: str = ""  # 같은 문단의 앞 글 모두나, 도해에서 그 칸의 이름
     look: tuple[str, ...] = ()
     fixable: bool = True  # False: 여러 칸을 이어 물은 것이라 글을 바꿔 넣을 수 없다
     by: str = "ai"
@@ -113,25 +110,14 @@ def stored_text(item: NewsItem, conditions: Sequence[ConditionSpec]) -> str:
     return "\n".join(rows)
 
 
-def evidence(sources: Iterable[str], base: texts.Ground, limit: int) -> tuple[tuple[str, str], ...]:
-    """막 읽은 글이 있으면 그 글, 없으면 저장된 요약."""
-    out = []
-    for i in sources:
-        if (item := base.items.get(i)) is None:
-            continue
-        if body := base.texts.get(i, "").strip():
-            rows = _about(item.title, [item.outlet, *(a.outlet for a in item.also)], item.published)
-            said = "\n".join([*rows, f"본문: {body}"])
-        else:
-            said = stored_text(item, base.conditions)
-        out.append((i, said[:limit]))
-    return tuple(out)
-
-
-def found_evidence(item: FoundItem, limit: int) -> tuple[tuple[str, str], ...]:
-    """직접 넣는 기사 — 넣는 그때에만 본문이 있다."""
-    rows = [*_about(item.title, [item.outlet], item.published), f"본문: {item.text.strip()}"]
-    return (("entered", "\n".join(rows)[:limit]),)
+def source_text(base: texts.Ground, i: str, cut: Callable[[int], str], limit: int) -> str:
+    """자료의 글 — 막 읽은 글이 있으면 거기서 고른 것(`cut(글자 수)`), 없으면 저장된 요약."""
+    item = base.items[i]
+    if not base.texts.get(i, "").strip():
+        return stored_text(item, base.conditions)[:limit]
+    rows = _about(item.title, [item.outlet, *(a.outlet for a in item.also)], item.published)
+    head = "\n".join([*rows, "본문: "])
+    return head + cut(max(0, limit - len(head)))
 
 
 def _digest(*said: object) -> str:
@@ -166,14 +152,12 @@ class _Asker:
         look: tuple[str, ...] = (),
         fixable: bool = True,
         by: str = "ai",
-        placed: bool = False,
     ) -> Question | None:
-        """placed: 앞의 글이 칸의 이름이라 뜻의 일부다. 아니면 "이는" 처럼 앞을 받을 때만 센다."""
+        """앞 글도 지문에 든다 — "이는"·"두 곳 모두"·"반면" 처럼 뒤 글의 뜻이 앞 글에 달려 있다."""
         sources = tuple(dict.fromkeys(sources))
         if not text or not sources or any(i not in self._base.items for i in sources):
             return None  # 출처가 없는 글은 다른 검사가 막는다
-        near = before if placed or _REFERS.match(text) else ""
-        key = _digest(text, near, look, [(i, self._stored_of(i)) for i in sources])
+        key = _digest(text, before, look, [(i, self._stored_of(i)) for i in sources])
         return Question(key, slot, text, sources, before, look, fixable, by)
 
     def say(self, slot: str, text: str, sources: Sequence[str], **more: Any) -> str:
@@ -186,7 +170,7 @@ class _Asker:
         out, before = [], ""
         for s in found:
             said = self.say(slot, s.text, s.sources, before=before, look=look, by=s.by)
-            before = s.text
+            before = f"{before} {s.text}".strip()
             if said == s.text:
                 out.append(s)
             elif said:
@@ -212,7 +196,7 @@ class _Asker:
 
         def text(said: str, place: str = "") -> str:
             nonlocal gone
-            done = self.say(slot, said, d.sources, before=place, placed=bool(place))
+            done = self.say(slot, said, d.sources, before=place)
             gone |= bool(said) and not done
             return done
 
@@ -310,8 +294,13 @@ def of_issue(issue: Issue, base: texts.Ground) -> list[Question]:
     return [*questions(issue.content, base), *([cover] if cover else [])]
 
 
-def asked_item(q: Question, base: texts.Ground, limit: int) -> report_compare.Item:
-    return report_compare.Item(q.text, evidence(q.sources, base, limit), q.before, q.look)
+def summary_questions(items: Iterable[NewsItem]) -> list[Question]:
+    """소식의 요약 — 막 읽은 본문과 견준다."""
+    return [
+        Question(summary_key(i.summary), f"items.{i.id}", i.summary, (i.id,))
+        for i in items
+        if i.summary
+    ]
 
 
 def result(key: str, doubts: Sequence[Doubt] | None) -> Compared:
@@ -345,6 +334,10 @@ class Row:
 
 NEEDED = "아직 자료와 견주지 않은 글이 {n}곳 있습니다. [자료와 견주기]를 눌러 주십시오."
 UNKNOWN = "자료와 견주지 못했습니다. 자료를 보고 맞으면 [확인함]을 눌러 주십시오."
+UNREAD = (
+    "이 소식은 본문을 다시 읽지 못해 요약과만 견주었습니다. 자료를 보고 맞으면 [확인함]을 눌러 "
+    "주십시오."
+)
 DIFFERENT = "고치거나, 자료를 보고 맞으면 [확인함]을 눌러 주십시오."
 
 
@@ -363,10 +356,19 @@ def review(issue: Issue, base: texts.Ground) -> tuple[list[Row], list[Question]]
             left.append(q)
         elif done.state != "same":
             rows.append(Row(q.key, q.slot, names.get(q.slot, "글"), q.text, q.by, done))
-    for c in issue.compared:  # 직접 넣은 기사의 요약 — 본문이 없어 다시 물을 수 없다
+    cited = (
+        {i for _, _, sources in layout.sentences_of(issue.content) for i in sources}
+        if (issue.content)
+        else set()
+    )
+    for c in issue.compared:  # 소식의 요약 — 저장한 본문이 없어 다시 물을 수 없다
         item = base.items.get(c.item)
-        if item is not None and c.state != "same" and c.key == summary_key(item.summary):
-            rows.append(Row(c.key, f"items.{c.item}", "넣은 기사의 요약", item.summary, "ai", c))
+        if item is None or c.state == "same" or c.key != summary_key(item.summary):
+            continue
+        entered = item.origin == "entered"
+        if entered or c.item in cited:
+            label = "넣은 기사의 요약" if entered else "소식의 요약"
+            rows.append(Row(c.key, f"items.{c.item}", label, item.summary, "ai", c))
     return rows, left
 
 
@@ -382,7 +384,9 @@ def problems(issue: Issue, base: texts.Ground, cfg: PeriodicalSettings) -> list[
         if r.result.confirmed:
             continue
         different = r.result.state == "different"
-        why = " ".join(f.text for f in r.result.found) + f" {DIFFERENT}" if different else UNKNOWN
+        why = " ".join(f.text for f in r.result.found) + f" {DIFFERENT}"
+        if not different:
+            why = UNREAD if r.result.state == "unread" else UNKNOWN
         out.append(
             Problem(
                 code="compare_different" if different else "compare_unknown",
@@ -423,11 +427,15 @@ def confirmed(
     ]
 
 
+def item_mark(item: NewsItem, state: Literal["unknown", "unread"]) -> Compared:
+    return Compared(key=summary_key(item.summary), state=state, item=item.id)
+
+
 def with_summary(issue: Issue, item: NewsItem, unknown: bool) -> list[Compared]:
     """직접 넣은 기사의 요약을 견주지 못했으면 적어 둔다. 같은 기사의 옛 표시는 지운다."""
     rest = [c for c in issue.compared if c.item != item.id]
     if unknown and item.summary:
-        rest.append(Compared(key=summary_key(item.summary), state="unknown", item=item.id))
+        rest.append(item_mark(item, "unknown"))
     return rest
 
 

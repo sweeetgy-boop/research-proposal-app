@@ -1,0 +1,74 @@
+"""표지 그림의 지시문 채우기 (ADR 0147) — 순수 함수. 지시문의 틀은 `prompts/periodical_cover.md`."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+
+from rra.domain.models.periodical_settings import Palette
+from rra.domain.rules.trust import escape_untrusted
+
+STORY_CHARS = 1500  # 그림 하나의 주제를 알기에 넉넉하고, 보내는 상한(6,000자) 안이다
+# 같은 주제라도 차례마다 다른 그림이 나오게
+VIEWS = (
+    "Three-quarter view from slightly above, the object turned to the left.",
+    "Low angle close to the ground, the object seen from the front and leading into depth.",
+    "Side view with the object cut open or partly shown as a thin wireframe.",
+    "Close-up on the one detail that matters most, the rest falling into shadow.",
+    "Wide view from above, the object small enough to be seen whole.",
+    "Three-quarter view from the right, strong rim light from behind.",
+)
+_HUES = (
+    (0.03, "red"),
+    (0.065, "red-orange"),
+    (0.095, "orange"),
+    (0.15, "golden yellow"),
+    (0.19, "yellow"),
+    (0.42, "green"),
+    (0.52, "teal"),
+    (0.55, "cyan"),
+    (0.69, "blue"),
+    (0.8, "violet"),
+    (0.94, "pink"),
+    (1.01, "red"),
+)
+
+
+def color_name(color: str) -> str:
+    """'#F2A65A' → 'orange #F2A65A' — 그림 모델은 코드보다 이름을 잘 따른다."""
+    r, g, b = (int(color[i : i + 2], 16) / 255 for i in (1, 3, 5))
+    high, low = max(r, g, b), min(r, g, b)
+    span, light = high - low, (high + low) / 2
+    hue = 0.0
+    if span:
+        side = (
+            (g - b) / span if high == r else (b - r) / span + 2 if high == g else (r - g) / span + 4
+        )
+        hue = side / 6 % 1
+    # HLS 의 채도 — 아주 어두운 색도 물든 정도로 본다
+    vivid = span / (2 * min(light, 1 - light)) if span else 0.0
+    name = "grey" if vivid < 0.1 else next(n for top, n in _HUES if hue < top)
+    tone = "very dark " if light < 0.2 else "dark " if light < 0.35 else ""
+    return f"{tone}{name} {color}"
+
+
+def cover_prompt(
+    template: str,
+    *,
+    title: str,
+    subtitle: str,
+    reason: str,
+    summaries: Sequence[str],
+    palette: Palette | None,
+    variant: int,
+) -> str:
+    said = [t.strip() for t in (title, subtitle, reason, *summaries) if t.strip()]
+    fill = {
+        "{ground}": color_name(palette.dark) if palette else "very dark blue",
+        "{accent}": color_name(palette.dark_accent) if palette else "warm orange",
+        "{view}": VIEWS[(max(1, variant) - 1) % len(VIEWS)],
+        # 자료의 글은 맨 나중에 — 그 안에 "{view}" 가 있어도 바뀌지 않게
+        "{story}": escape_untrusted("\n".join(said)[:STORY_CHARS]),
+    }
+    for mark, text in fill.items():
+        template = template.replace(mark, text)
+    return template

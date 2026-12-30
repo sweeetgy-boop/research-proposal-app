@@ -317,7 +317,7 @@ async def test_a_new_edition_does_not_hide_the_published_one(app):
         url = f"{BASE}/{done['id']}"
         at = {"base_version": done["version"]}
         again = ok(await c.post(f"{url}/reopen", headers=h, json=at))
-        change = {"base_version": again["version"], "title": "새로 고치는 제목"}
+        change = {"base_version": again["version"], "title": "새 제목"}
         ok(await c.put(f"{url}/cover", headers=h, json=change))
         (row,) = ok(await c.get(BASE, headers=h))["issues"]
         assert row["working"] is True and row["title"] == done["title"]

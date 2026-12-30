@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from pydantic import SecretStr
 
 from rra import composition
+from rra.application.ports.llm_cost import LLMCostMeterPort
 from rra.application.usecases.compare_sentences import CompareSentences
 from rra.compose_ext import _periodical_parts as outer
 from rra.config_loader import feature_config, llm_config
@@ -53,8 +54,5 @@ def test_the_local_model_never_answers_instead():
     assert made._compare._ask.argon is not None
 
 
-def test_the_cost_is_measured_once_a_meter_exists():
-    """비용을 재는 어댑터(`build_llm_cost_meter`)가 합쳐지면 `cost_meter` 를 잇지 않은 채로는 이
-    시험이 실패한다 — 상한이 견주기만 빼고 걸리지 않게."""
-    have = hasattr(composition, "build_llm_cost_meter")
-    assert (outer.cost_meter(parts(shipped())) is not None) == have
+def test_the_cost_of_comparing_is_measured():
+    assert isinstance(outer.cost_meter(parts(shipped())), LLMCostMeterPort)

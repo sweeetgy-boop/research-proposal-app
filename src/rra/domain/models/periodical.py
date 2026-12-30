@@ -280,9 +280,10 @@ class Compared(_Model):
     """글 하나를 자료와 견준 결과. `key` 는 글과 자료의 지문이라 어느 쪽이든 바뀌면 다시 견준다."""
 
     key: Annotated[str, Field(pattern=r"^[0-9a-f]{16}$")]
-    state: Literal["same", "different", "unknown"]  # unknown: 답을 받지 못했다
+    # unknown: 답을 받지 못했다 / unread: 본문을 다시 읽지 못해 소식의 요약을 믿고 견주었다
+    state: Literal["same", "different", "unknown", "unread"]
     found: list[CompareFound] = Field(default_factory=list, max_length=20)
-    item: ItemId | Literal[""] = ""  # 직접 넣은 기사의 요약이면 그 소식
+    item: ItemId | Literal[""] = ""  # 소식의 요약이면 그 소식
     confirmed: bool = False  # 담당자가 보고 "확인함" 을 눌렀다
 
 
@@ -334,6 +335,7 @@ class Overflow(_Model):
 
     slot: str
     by_px: float = Field(default=0, ge=0)  # 견본의 1240×1754 자로 잰 넘친 길이
+    longest: str = ""  # 쪽이 아래로 넘쳤을 때 그 쪽에서 가장 긴 글 칸 — 밀려난 칸과 다를 수 있다
 
 
 class Problem(_Model):

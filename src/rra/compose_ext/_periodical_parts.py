@@ -28,7 +28,9 @@ def writer(parts, cfg):
         from rra.adapters.fake.periodicals import FakePeriodicalWriter
 
         return FakePeriodicalWriter()
-    return None
+    from rra.compose_ext import _periodical_ai
+
+    return _periodical_ai.writer(parts, cfg)
 
 
 def comparer(parts, cfg):
@@ -71,8 +73,10 @@ def comparer(parts, cfg):
 
 
 def cost_meter(parts):
-    """LLMCostMeterPort. 재는 어댑터가 아직 없어 None — 부른 것을 값을 모르는 호출로 센다."""
-    return None
+    """LLMCostMeterPort — 견주기와 다시 쓰기에 든 돈."""
+    from rra.composition import build_llm_cost_meter
+
+    return build_llm_cost_meter(parts.settings)
 
 
 def painter(parts, cfg, covers):
@@ -81,7 +85,9 @@ def painter(parts, cfg, covers):
         from rra.adapters.fake.periodicals import FakeCoverPainter
 
         return FakeCoverPainter(covers["weekly"])
-    return None
+    from rra.compose_ext import _periodical_ai
+
+    return _periodical_ai.painter(parts, cfg)
 
 
 def printing(parts, cfg):
