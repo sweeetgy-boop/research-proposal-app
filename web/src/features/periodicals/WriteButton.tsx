@@ -1,9 +1,9 @@
 /** 글과 도해 초안 쓰기 — 사람이 고친 글이 있으면 서버가 막고, 그때만 한 번 더 묻는다 */
 import { PenLine } from "lucide-react";
-import { ProblemBanner } from "@/components/ProblemBanner";
 import { Ask } from "@/features/finalReport/Ask";
 import { Act, BUSY } from "./Act";
 import { codeOf, useJobAction, type MakeIssue } from "./api";
+import { Refused } from "./Unsaved";
 
 export function WriteButton({ issue, busy, why, before, unsavedText }: { issue: MakeIssue; busy: boolean; why?: string | false; /** 쓰기 전에 저장할 것 */ before?: () => Promise<boolean>; unsavedText: boolean }) {
   const action = useJobAction(issue.id);
@@ -23,7 +23,7 @@ export function WriteButton({ issue, busy, why, before, unsavedText }: { issue: 
           직접 고친 글이 있습니다. 새로 쓰면 고친 글이 사라집니다.
         </Ask>
       ) : (
-        <ProblemBanner error={action.error} />
+        <Refused error={action.error} />
       )}
     </div>
   );

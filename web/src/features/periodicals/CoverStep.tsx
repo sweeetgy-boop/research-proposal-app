@@ -1,9 +1,7 @@
 /** 표지 고르기 — 주제 후보, 제목, 색 묶음, 그림(장수와 비용), 2쪽 머리 띠의 자리. 고르면 바로 저장한다. */
 import * as React from "react";
 import { ImagePlus, Sparkles } from "lucide-react";
-import { ProblemBanner } from "@/components/ProblemBanner";
 import { UntrustedText } from "@/components/UntrustedText";
-import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -12,19 +10,30 @@ import { Act, BUSY } from "./Act";
 import { defaultCoverUrl, problemsOf, useCover, useJobAction, type CoverChange, type Strip } from "./api";
 import { CoverArt } from "./CoverArt";
 import type { StepProps } from "./Maker";
-import { slotId, usd, titleLimit } from "./model";
+import { pictureOffer, slotId, usd, titleLimit } from "./model";
 import { ProblemList } from "./ProblemList";
+import { Clashes, Refused } from "./Unsaved";
+import { useDraft } from "./useDraft";
 
 const CARD = "relative cursor-pointer rounded-lg border p-3 text-sm has-checked:border-primary has-checked:ring-2 has-checked:ring-primary/30 has-focus-visible:outline-2 has-focus-visible:outline-ring";
 
-function Titles({ issue, about, busy, save, onDirty }: Omit<StepProps, "goTo"> & { save: ReturnType<typeof useCover> }) {
-  const { title, subtitle } = issue.cover_work;
-  const stored = `${title}\n${subtitle}`;
-  const [mine, setMine] = React.useState<{ from: string; title: string; subtitle: string } | null>(null);
-  // 주제를 고르면 서버가 제목을 채운다 — 그때는 쓰던 제목을 버린다
-  const now = mine?.from === stored ? mine : { title, subtitle };
-  const dirty = now.title !== title || now.subtitle !== subtitle;
-  React.useEffect(() => onDirty("title", dirty), [dirty, onDirty]);
+const NAMES = { title: "표지 제목", subtitle: "표지 부제" };
+const titles = ({ title, subtitle }: { title: string; subtitle: string }) => ({ title, subtitle });
+
+function Titles({ issue, about, busy, onDirty }: Omit<StepProps, "goTo">) {
+  const save = useCover(issue.id);
+  // 주제를 고르면 서버가 제목을 채운다 — 쓰던 제목이 있으면 겹친 칸으로 보여 고르게 한다
+  const draft = useDraft({
+    issue,
+    name: "cover",
+    stored: titles(issue.cover_work),
+    onDirty,
+    send: async (value, base_version) => {
+      const out = await save.mutateAsync({ base_version, ...value });
+      return { version: out.version, stored: titles(out.cover_work) };
+    },
+  });
+  const now = draft.value!;
   const uid = React.useId();
   const row = (key: "title" | "subtitle", label: string, max: number) => {
     const over = now[key].length > max;
@@ -37,7 +46,7 @@ function Titles({ issue, about, busy, save, onDirty }: Omit<StepProps, "goTo"> &
           disabled={busy}
           aria-invalid={over || undefined}
           aria-describedby={`${uid}-${key}-n`}
-          onChange={(e) => setMine({ from: stored, title: now.title, subtitle: now.subtitle, [key]: e.target.value })}
+          onChange={(e) => draft.edit((x) => ({ ...x, [key]: e.target.value }))}
         />
         <p id={`${uid}-${key}-n`} className={cn("text-xs text-muted-foreground", over && "font-semibold text-destructive")}>
           {now[key].length}/{max}자(빈칸 포함){over && " — 글자를 줄여 주십시오"}
@@ -54,19 +63,38 @@ function Titles({ issue, about, busy, save, onDirty }: Omit<StepProps, "goTo"> &
         {row("title", "제목", titleLimit(about, issue.kind))}
         {row("subtitle", "부제", about.limits.cover_subtitle)}
       </div>
-      <ProblemList problems={problemsOf(save.error)} />
-      <Button variant="outline" disabled={!dirty || busy || save.isPending} onClick={() => save.mutate({ base_version: issue.version, title: now.title, subtitle: now.subtitle })}>
+      <Clashes draft={draft} place={([key]) => NAMES[key as keyof typeof NAMES] ?? "표지 제목"} why="쓰는 동안 저장된 제목이 바뀌었습니다. 주제를 고르면 그 주제의 제목이 들어갑니다. 어느 것으로 할지 정하면 저장할 수 있습니다." />
+      {problemsOf(save.error).length ? <ProblemList problems={problemsOf(save.error)} /> : <Refused error={save.error} mine />}
+      <Act variant="outline" why={!busy && draft.clashes.length > 0 && "겹친 칸을 먼저 정해 주십시오."} disabled={!draft.dirty || busy || draft.saving} onClick={() => void draft.save()}>
         제목 저장
-      </Button>
+      </Act>
     </Card>
   );
 }
 
-function StripPicker({ image, strip, busy, onSave }: { image: string; strip: Strip; busy: boolean; onSave: (s: Strip) => void }) {
-  const [mine, setMine] = React.useState<{ from: Strip; value: Strip } | null>(null);
-  const now = mine && mine.from.x === strip.x && mine.from.y === strip.y ? mine.value : strip;
+function StripPicker({ issue, image, own, busy, onDirty }: Pick<StepProps, "issue" | "busy" | "onDirty"> & { image: string; /** 정하지 않았을 때의 자리 */ own: Strip }) {
+  const put = useCover(issue.id);
+  // 글이 아니라 자리 하나다 — 함께 옮겼으면 묻지 않고 마지막에 움직인 이 화면의 것으로 한다
+  const { value, edit, dirty, saving, save } = useDraft({
+    issue,
+    name: "strip",
+    stored: issue.cover_work.strip ?? own,
+    onDirty,
+    mineWins: true,
+    send: async (strip, base_version) => {
+      const out = await put.mutateAsync({ base_version, strip });
+      return { version: out.version, stored: out.cover_work.strip };
+    },
+  });
+  const now = value!;
   const uid = React.useId();
-  const send = () => (now.x !== strip.x || now.y !== strip.y) && onSave(now);
+  // 손을 떼면 저장한다. 저장하는 동안 더 움직였으면 끝난 뒤에 그 자리를 이어서 저장한다
+  const [held, setHeld] = React.useState(false);
+  const left = dirty && !held && !saving && !busy && !put.isError;
+  React.useEffect(() => {
+    if (left) void save();
+  }, [left, save]);
+  const release = () => setHeld(false);
   return (
     <Card className="space-y-3 p-4">
       <h3 className="font-bold">2쪽 머리 띠</h3>
@@ -90,19 +118,24 @@ function StripPicker({ image, strip, busy, onSave }: { image: string; strip: Str
             value={Math.round(now[axis] * 100)}
             disabled={busy}
             className="h-8 w-full accent-primary"
-            onChange={(e) => setMine({ from: strip, value: { ...now, [axis]: Number(e.target.value) / 100 } })}
-            onPointerUp={send}
-            onKeyUp={send}
-            onBlur={send}
+            onChange={(e) => {
+              setHeld(true);
+              put.reset();
+              edit((x) => ({ ...x, [axis]: Number(e.target.value) / 100 }));
+            }}
+            onPointerUp={release}
+            onKeyUp={release}
+            onBlur={release}
           />
         </div>
       ))}
+      <Refused error={put.error} mine again="자리를 한 번 더 옮기면 저장됩니다." />
     </Card>
   );
 }
 
 export function CoverStep(props: StepProps) {
-  const { issue, about, busy, goTo } = props;
+  const { issue, about, busy, goTo, onDirty } = props;
   const job = useJobAction(issue.id);
   const save = useCover(issue.id);
   const { cost } = issue;
@@ -111,8 +144,9 @@ export function CoverStep(props: StepProps) {
   const cover = { ...issue.cover_work, topic: sending?.topic ?? issue.cover_work.topic, image: sending?.image ?? issue.cover_work.image, palette: sending?.palette ?? issue.cover_work.palette };
   const own = about.kinds.find((k) => k.id === issue.kind);
   const palette = about.palettes.find((p) => p.id === (cover.palette || own?.palette)) ?? about.palettes[0];
-  const put = (change: CoverChange) => !sending && save.mutate({ base_version: issue.version, ...change });
+  const put = (change: CoverChange) => save.mutate({ base_version: issue.version, ...change });
   const picture = cover.image && cover.image !== "default" ? (cover.images.find((i) => i.sha === cover.image)?.url ?? defaultCoverUrl(issue.id)) : defaultCoverUrl(issue.id);
+  const offer = pictureOffer(about, issue.pictures_left);
   const pictures = [
     ...cover.images.map((i, n) => ({ id: i.sha, url: i.url, label: `그림 ${n + 1}`, note: i.cost_usd === null ? "비용 모름" : usd(i.cost_usd), notices: i.notices })),
     { id: "default", url: defaultCoverUrl(issue.id), label: "기본 표지", note: "비용 없음", notices: [] as string[] },
@@ -143,7 +177,7 @@ export function CoverStep(props: StepProps) {
           </fieldset>
         )}
       </Card>
-      <Titles {...props} busy={busy} save={save} />
+      <Titles {...props} />
       <Card className="space-y-3 p-4">
         <h3 className="font-bold">색 묶음</h3>
         <fieldset disabled={busy} className="flex flex-wrap gap-2">
@@ -173,7 +207,12 @@ export function CoverStep(props: StepProps) {
           <ImagePlus aria-hidden="true" />
           AI로 그림 그리기
         </Act>
-        <ProblemBanner error={job.error} />
+        {offer && (
+          <p className="text-sm font-medium" data-testid="picture-offer">
+            {offer}
+          </p>
+        )}
+        <Refused error={job.error} />
         <p className="text-sm text-muted-foreground">마음에 드는 그림이 없거나 그리지 못하면 기본 표지로 발행할 수 있습니다. 그림에 글자나 상표, 실제 사람이 보이면 쓰지 마십시오.</p>
         <fieldset disabled={busy} className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
           <legend className="sr-only">표지 그림 고르기</legend>
@@ -192,8 +231,8 @@ export function CoverStep(props: StepProps) {
           ))}
         </fieldset>
       </Card>
-      {cover.image && own && <StripPicker image={picture} strip={cover.strip ?? own.strip} busy={busy} onSave={(strip) => put({ strip })} />}
-      {problemsOf(save.error).length === 0 && <ProblemBanner error={save.error} />}
+      {cover.image && own && <StripPicker issue={issue} image={picture} own={own.strip} busy={busy} onDirty={onDirty} />}
+      {problemsOf(save.error).length ? <ProblemList problems={problemsOf(save.error)} /> : <Refused error={save.error} />}
       <Act why={!issue.content && "글과 도해 초안을 먼저 써 주십시오(앞 단계의 단추)."} onClick={() => goTo("edit")}>
         다음: 고치기
       </Act>

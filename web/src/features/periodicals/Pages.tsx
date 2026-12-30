@@ -8,11 +8,23 @@ import { cn } from "@/lib/utils";
 
 /** 종이 모양을 그리는 폭(쪽의 원래 크기) */
 const PAPER = 1240;
+/** 종이에서 읽는 글(출처·주) 가운데 작은 것의 크기와, 화면에서 9pt 로 보이는 크기 */
+const SMALL = 20;
+const NINE_PT = 12;
+/** 이보다 좁은 화면(휴대전화, 세워 든 작은 태블릿)은 늘 이어 읽는다 */
+const NARROW = 768;
+const WIDE = 1024;
+const watchWindow = (f: () => void) => {
+  window.addEventListener("resize", f);
+  return () => window.removeEventListener("resize", f);
+};
 
-export function Pages({ src, title, className }: { src: string; title: string; className?: string }) {
+export function Pages({ src, title, className, beside = false }: { src: string; title: string; className?: string; /** 고치는 칸 옆에서 자리와 모양을 본다 — 넓은 화면에서는 작아도 종이 모양 */ beside?: boolean }) {
   const box = React.useRef<HTMLDivElement>(null);
   const [size, setSize] = React.useState({ width: 0, height: 0 });
-  const [paper, setPaper] = React.useState(true);
+  const screen = React.useSyncExternalStore(watchWindow, () => window.innerWidth);
+  /** 사람이 고른 것 — 고르기 전에는 글자가 9pt 보다 작아지지 않을 때만 종이 모양 */
+  const [chosen, setPaper] = React.useState<boolean | null>(null);
   React.useEffect(() => {
     const el = box.current;
     if (!el || typeof ResizeObserver === "undefined") return;
@@ -20,8 +32,8 @@ export function Pages({ src, title, className }: { src: string; title: string; c
     watch.observe(el);
     return () => watch.disconnect();
   }, []);
-  // 휴대전화에서는 종이를 줄이면 읽을 수 없다
-  const narrow = size.width > 0 && size.width < 380;
+  const narrow = screen < NARROW;
+  const paper = chosen ?? ((beside && screen >= WIDE) || (size.width * SMALL) / PAPER >= NINE_PT);
   const scale = paper && !narrow && size.width ? size.width / PAPER : 0;
   return (
     <div className="space-y-2">

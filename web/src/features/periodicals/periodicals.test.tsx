@@ -1,15 +1,18 @@
 /** 주간·월간 정기 보고서 화면(ADR 0147) — 글은 모두 지어낸 것이다. */
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, renderHook, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type * as React from "react";
+import { clearSession, setSession } from "@/auth/session";
 import { TrendTabs } from "@/features/trends/TrendTabs";
 import { expectNoA11yViolations, mockFetch, problem, renderWithProviders } from "@/test/utils";
 import { Act } from "./Act";
-import type { About, Content, LaneResult, MakeIssue } from "./api";
+import type { About, Content, LaneResult } from "./api";
 import IssueList from "./IssueList";
 import IssueScreen from "./IssueScreen";
-import { laneLine, merge, titleLimit, webLink, withText } from "./model";
+import { dropKept } from "./kept";
+import { laneLine, merge, pictureOffer, placeOf, titleLimit, valueOf, webLink, withText } from "./model";
 import { Pages } from "./Pages";
 import { useDraft } from "./useDraft";
 
@@ -165,53 +168,256 @@ describe("쓰던 글과 저장된 글", () => {
     expect(out.clashes).toHaveLength(1);
   });
 
-  const content = (title: string) => ({ kind: "weekly", cover: { title } }) as unknown as Content;
-  const titleOf = (c: Content | null) => (c as unknown as { cover: { title: string } }).cover.title;
-  const issue = (version: number, title: string) => ({ id: "weekly-20310310", version, content: content(title) }) as unknown as MakeIssue;
-  const hook = (first: MakeIssue) => {
-    const client = new QueryClient();
-    const wrapper = ({ children }: { children: React.ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
-    return renderHook(({ at }) => useDraft(at), { wrapper, initialProps: { at: first } });
-  };
-  const type = (title: string) => () => content(title);
+  it("없어진 자리와 틀이 달라진 도해는 섞지 않는다", () => {
+    expect(merge({ a: false, b: false }, { a: true, b: false }, { a: false, b: false }, { b: true }).merged).toEqual({ b: true });
+    const flow = { kind: "flow", title: "가" };
+    const out = merge(flow, { ...flow, title: "나" }, flow, { kind: "bars", title: "가" });
+    expect(out.merged).toEqual({ kind: "flow", title: "나" });
+    expect(out.clashes).toEqual([{ path: [], theirs: { kind: "bars", title: "가" } }]);
+  });
+  it("겹친 자리를 종이의 자리 이름과 값으로 말한다", () => {
+    const c = { kind: "monthly", highlights: [{ id: "h1" }], deep: { diagrams: [{}, {}] }, news: [{ id: "r1" }, { id: "r2" }] } as unknown as Content;
+    const slots = { "highlights.h1": "핵심 1", "news.r2": "소식 2", "deep.diagram2": "심층 도해 2", "lead.figure": "핵심 기사 숫자", "lead.body": "핵심 기사 글", "deep.title": "심층 제목" };
+    const place = (...path: string[]) => placeOf(path, c, slots);
+    expect(place("highlights", "0", "body", "1", "text")).toBe("핵심 1 · 글 2");
+    expect(place("news", "1", "title", "sources")).toBe("소식 2 · 제목 출처");
+    expect(place("deep", "diagrams", "1", "kind")).toBe("심층 도해 2 · 도해의 틀");
+    expect(place("lead", "figure_note")).toBe("핵심 기사 숫자");
+    expect(place("deep", "title", "text")).toBe("심층 제목");
+    expect(place("lead", "body", "0", "text")).toBe("핵심 기사 글 · 글 1");
+    expect(place("news")).toBe("분야별 소식");
+    const title = (id: string) => ({ n1: "지어낸 자료" })[id];
+    expect(valueOf(true, ["deep", "dark", "limit"], title)).toBe("표시함");
+    expect(valueOf(false, ["deep", "dark", "limit"], title)).toBe("표시하지 않음");
+    expect(valueOf(["n1", "n9"], ["lead", "title", "sources"], title)).toBe("지어낸 자료, 없어진 소식");
+    expect(valueOf("bars", ["lead", "diagram", "kind"], title)).toBe("막대");
+    expect(valueOf("", ["lead", "title", "text"], title)).toBe("(비어 있음)");
+  });
+});
 
-  it("저장을 기다리는 동안 쓴 글은 응답이 와도 그대로이고, 아직 저장 전으로 남는다", async () => {
-    let answer: (v: unknown) => void = () => {};
-    const { calls } = mockFetch({ "/v1/periodicals/*": () => new Promise((r) => (answer = r)) });
-    const { result, rerender } = hook(issue(1, "처음"));
-    act(() => result.current.edit(type("보낸 글")));
+/** 저장하기 전의 것 — 본문·제목·고르기가 모두 이 훅을 쓴다. 단추가 아니라 **보낸 글**을 견준다 */
+describe("useDraft", () => {
+  interface Two { a: string; b: string }
+  const both = (a: string, b = "") => ({ a, b });
+  const id = "weekly-20310310";
+  const wrapper = ({ children }: { children: React.ReactNode }) => <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>;
+  type Send = (value: Two, base: number) => Promise<{ version: number; stored: Two | null }>;
+  const hook = (first: Two, send: Send = () => Promise.reject(new Error("보내면 안 된다"))) => {
+    const sent = vi.fn(send);
+    const out = renderHook(({ v, stored }) => useDraft({ issue: { id, version: v }, name: "text", stored, send: sent, onDirty: () => {} }), { wrapper, initialProps: { v: 1, stored: first } });
+    return { ...out, sent, now: () => out.result.current };
+  };
+  beforeEach(() => setSession("t", "staff", "직원", "aa"));
+  afterEach(() => dropKept(id));
+
+  it("저장하는 동안 쓴 것은 응답이 와도 그대로이고, 다음 저장이 보낸다", async () => {
+    let answer: (v: { version: number; stored: Two }) => void = () => {};
+    const { now, sent, rerender } = hook(both("처음"), () => new Promise((r) => (answer = r)));
+    act(() => now().edit((x) => ({ ...x, a: "보낸 글" })));
     let saved: Promise<boolean> = Promise.resolve(true);
-    act(() => void (saved = result.current.save()));
-    await waitFor(() => expect(calls).toHaveLength(1));
-    act(() => result.current.edit(type("보낸 글 뒤에 더 쓴 글")));
-    const stored = issue(2, "서버가 다듬은 글");
+    act(() => void (saved = now().save()));
+    act(() => now().edit((x) => ({ ...x, a: "보낸 글 뒤에 더 쓴 글", b: "부제" })));
+    // 화면이 새 내용을 먼저 들고 와도 내가 보낸 글을 남의 고침으로 여기지 않는다
+    rerender({ v: 2, stored: both("서버가 다듬은 글") });
+    expect(now().clashes).toEqual([]);
     await act(async () => {
-      answer(stored);
+      answer({ version: 2, stored: both("서버가 다듬은 글") });
       expect(await saved).toBe(false);
     });
-    rerender({ at: stored });
-    expect(titleOf(result.current.content)).toBe("보낸 글 뒤에 더 쓴 글");
-    expect(result.current.dirty).toBe(true);
-    expect(result.current.clashes).toEqual([]);
+    expect(now().value).toEqual(both("보낸 글 뒤에 더 쓴 글", "부제"));
+    expect(now().dirty).toBe(true);
+    expect(now().clashes).toEqual([]);
+    act(() => void now().save());
+    expect(sent.mock.calls.at(-1)).toEqual([both("보낸 글 뒤에 더 쓴 글", "부제"), 2]);
   });
   it("저장하지 못하면 글을 잃지 않는다", async () => {
-    mockFetch({ "/v1/periodicals/*": () => problem(422, "출처에 없는 수입니다.") });
-    const { result } = hook(issue(1, "처음"));
-    act(() => result.current.edit(type("고친 글")));
-    await act(async () => expect(await result.current.save()).toBe(false));
-    expect(titleOf(result.current.content)).toBe("고친 글");
-    await waitFor(() => expect(result.current.error).toBeTruthy());
+    const { now } = hook(both("처음"));
+    act(() => now().edit(() => both("고친 글")));
+    await act(async () => expect(await now().save()).toBe(false));
+    expect(now().value).toEqual(both("고친 글"));
+    expect(now().dirty).toBe(true);
   });
-  it("남이 같은 자리를 고쳤으면 정하기 전에는 저장하지 않는다", async () => {
-    const { calls } = mockFetch({});
-    const { result, rerender } = hook(issue(1, "처음"));
-    act(() => result.current.edit(type("내 글")));
-    rerender({ at: issue(2, "남의 글") });
-    expect(titleOf(result.current.content)).toBe("내 글");
-    await act(async () => expect(await result.current.save()).toBe(false));
-    expect(calls).toHaveLength(0);
+  it("정하지 않은 겹침은 새 내용이 또 와도 남고, 정한 뒤에는 남의 다른 고침과 함께 저장된다", async () => {
+    const { now, sent, rerender } = hook(both("처음", "처음 부제"), (stored, v) => Promise.resolve({ version: v + 1, stored }));
+    act(() => now().edit((x) => ({ ...x, a: "내 글" })));
+    rerender({ v: 2, stored: both("남의 글", "처음 부제") });
+    rerender({ v: 3, stored: both("남의 글", "남이 고친 부제") });
+    expect(now().value).toEqual(both("내 글", "남이 고친 부제"));
+    expect(now().clashes).toEqual([{ path: ["a"], theirs: "남의 글" }]);
+    await act(async () => expect(await now().save()).toBe(false));
+    expect(sent).not.toHaveBeenCalled();
+    // 남이 그 칸을 또 고치면 안내도 새 글을 보인다
+    rerender({ v: 4, stored: both("남의 새 글", "남이 고친 부제") });
+    expect(now().clashes).toEqual([{ path: ["a"], theirs: "남의 새 글" }]);
+    act(() => now().settle(now().clashes[0]!, false));
+    await act(async () => expect(await now().save()).toBe(true));
+    expect(sent.mock.calls).toEqual([[both("내 글", "남이 고친 부제"), 4]]);
+    expect(now().dirty).toBe(false);
+  });
+  it("저장된 것으로 바꾸면 남은 것이 없다. 남이 되돌리면 겹침도 없다", () => {
+    const { now, rerender } = hook(both("처음"));
+    act(() => now().edit(() => both("내 글")));
+    rerender({ v: 2, stored: both("남의 글") });
+    act(() => now().settle(now().clashes[0]!, true));
+    expect(now().value).toEqual(both("남의 글"));
+    expect(now().dirty).toBe(false);
+    act(() => now().edit(() => both("내 새 글")));
+    rerender({ v: 3, stored: both("또 다른 글") });
+    rerender({ v: 4, stored: both("남의 글") });
+    expect(now().clashes).toEqual([]);
+    expect(now().value).toEqual(both("내 새 글"));
+  });
+  it("겹친 뒤 내 줄 수가 달라졌어도 글이 깨지지 않는다", () => {
+    const { result, rerender } = renderHook(({ v, stored }) => useDraft({ issue: { id, version: v }, name: "text", stored, send: () => Promise.reject(new Error()), onDirty: () => {} }), { wrapper, initialProps: { v: 1, stored: { rows: ["하나", "둘"] } } });
+    act(() => result.current.edit(() => ({ rows: ["하나", "내 둘"] })));
+    rerender({ v: 2, stored: { rows: ["하나", "남의 둘"] } });
+    act(() => result.current.edit(() => ({ rows: ["하나"] })));
     act(() => result.current.settle(result.current.clashes[0]!, true));
-    expect(titleOf(result.current.content)).toBe("남의 글");
-    expect(result.current.clashes).toEqual([]);
+    expect(result.current.value).toEqual({ rows: ["하나", "남의 둘"] });
+  });
+  it("접속이 만료돼 화면이 내려가면 이 창이 들고 있다가 다시 열 때 잇는다. 로그인한 채 떠나면 두지 않는다", () => {
+    const holds = () => !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+    const first = hook(both("처음", "처음 부제"));
+    act(() => first.now().edit((x) => ({ ...x, a: "만료되기 전 글" })));
+    clearSession();
+    first.unmount();
+    expect(holds()).toBe(true);
+    expect(JSON.stringify([{ ...sessionStorage }, { ...localStorage }])).not.toContain("만료되기 전 글");
+    setSession("u", "staff", "직원", "aa");
+    const again = hook(both("처음", "그사이 고친 부제"));
+    expect(again.now().value).toEqual(both("만료되기 전 글", "그사이 고친 부제"));
+    expect(holds()).toBe(false);
+    again.unmount();
+    expect(hook(both("처음")).now().value).toEqual(both("처음"));
+  });
+});
+
+/** 만드는 화면 — 확정·확인·직접 넣기의 막음과 말 */
+describe("만드는 화면", () => {
+  const sentence = (text: string) => ({ text, sources: ["n1"], by: "ai", bold: [] });
+  const weekly = {
+    kind: "weekly",
+    accent: "",
+    highlights: [],
+    news: [],
+    lead: { title: sentence("지어낸 제목"), body: [sentence("지어낸 글이다.")], diagram: null, figure: { measure: { value: "", unit: "" }, word: "", item: "" }, figure_note: [], meaning: { heading: "", sentences: [sentence("지어낸 제안이다.")], ai_proposal: true, checked: false } },
+  };
+  const steps = ["period", "find", "pick", "cover", "edit", "fix"].map((key) => ({ key, label: { find: "자료 찾기", pick: "소식 고르기", cover: "표지 고르기", edit: "고치기", fix: "확정하고 발행" }[key] ?? key, state: "done" }));
+  const making = {
+    ...row,
+    editable: true,
+    version: 3,
+    steps,
+    lanes: [],
+    items: [],
+    picks: [],
+    lead: "",
+    weeks: [],
+    made_from: [],
+    plan: null,
+    cover_work: { topics: [{ id: "t1", title: "주제", subtitle: "", reason: "", palette: "" }], topic: "t1", title: "옛 제목", subtitle: "", image: "", palette: "", strip: null, images: [], drawn: 0 },
+    pictures_left: 6,
+    cost: { pictures_usd: 0, pictures: 0, unpriced_pictures: 0, text_usd: 0, unpriced_calls: 0 },
+    content: weekly,
+    slots: { "lead.title": "핵심 기사 제목", "lead.body": "핵심 기사 글", "lead.meaning": "우리 연구원에 주는 의미" },
+    problems: [],
+    advice: [],
+    job: null,
+  };
+  const url = `/v1/periodicals/${row.id}`;
+  const open = async (routes: Record<string, unknown> = {}, limits: object = {}) => {
+    const { calls } = mockFetch({
+      "/healthz": { status: "ok", features: { periodicals: true } },
+      "/v1/periodicals/about": about({ lanes: [{ id: "news", label: "언론" }, { id: "paper", label: "국내 연구" }], limits: { cover_title: 10, cover_subtitle: 30, entry_text: 1000, pictures: 6, ...limits } }),
+      [`${url}/progress`]: { version: 3, job: null },
+      [url]: making,
+      ...routes,
+    } as Parameters<typeof mockFetch>[0]);
+    renderWithProviders(<IssueScreen />, { route: `/trends/periodicals/${row.id}`, path: "/trends/periodicals/:id" });
+    await screen.findByRole("navigation", { name: "만드는 단계" });
+    return calls;
+  };
+  const go = (name: RegExp) => userEvent.click(within(screen.getByRole("navigation", { name: "만드는 단계" })).getByRole("button", { name }));
+  const fixButton = () => within(screen.getByTestId("step-fix")).getByRole("button", { name: "확정하고 발행", hidden: true });
+
+  beforeEach(() => setSession("t", "staff", "직원", "aa"));
+  afterEach(() => dropKept(row.id));
+
+  it("저장하지 않은 글이 있으면 확정도 AI 제안 확인도 할 수 없다", async () => {
+    await open();
+    await go(/고치기/);
+    expect(screen.getByText(/^AI가 제안한 글입니다\./)).toBeInTheDocument();
+    const checked = screen.getByRole("checkbox", { name: "읽고 확인했습니다", hidden: true });
+    expect(checked).toBeEnabled();
+    await go(/확정하고 발행/);
+    expect(fixButton()).toBeEnabled();
+    fireEvent.change(screen.getAllByDisplayValue("지어낸 글이다.")[0]!, { target: { value: "고친 글이다." } });
+    expect(fixButton()).toBeDisabled();
+    expect(fixButton()).toHaveAccessibleDescription(/저장하지 않은 내용이 있습니다/);
+    expect(checked).toBeDisabled();
+  });
+  it("직접 넣기 — 갈래만 고른 것은 저장할 글이 아니다. 본문을 저장하지 않는다고 말한다", async () => {
+    await open();
+    await go(/자료 찾기/);
+    const form = screen.getByRole("form", { name: "자료 직접 넣기" });
+    expect(form).toHaveTextContent("요약하고 수를 확인하는 데만 쓰고 저장하지 않습니다");
+    fireEvent.change(within(form).getByLabelText("갈래"), { target: { value: "paper" } });
+    expect(fixButton()).toBeEnabled();
+    fireEvent.change(within(form).getByLabelText("참고할 본문"), { target: { value: "붙여 넣은 본문" } });
+    expect(fixButton()).toBeDisabled();
+    expect(JSON.stringify([{ ...sessionStorage }, { ...localStorage }])).not.toContain("붙여 넣은 본문");
+  });
+  it("그림은 스스로 다시 그리지 않는다. 장수와 비용은 서버가 알려 줄 때만 적는다", async () => {
+    const calls = await open({ [`${url}/ai/cover`]: problem(503, "잠시 안 됩니다.") }, { pictures_per_round: 2, picture_usd: 0.06 });
+    await go(/표지 고르기/);
+    expect(screen.getByTestId("picture-offer")).toHaveTextContent("한 번에 2장, 약 $0.12");
+    await userEvent.click(screen.getByRole("button", { name: "AI로 그림 그리기" }));
+    expect(await screen.findByText("잠시 안 됩니다.")).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 1_500));
+    expect(calls.filter((c) => c.url.endsWith("/ai/cover"))).toHaveLength(1);
+    const of = (limits: object) => ({ limits }) as unknown as About;
+    expect(pictureOffer(of({}), 6)).toBe("");
+    expect(pictureOffer(of({ pictures_per_round: 2 }), 1)).toBe("한 번에 1장");
+  });
+  it("그사이 바뀌어 거절되면, 이미 합쳐 놓았다고 말한다", async () => {
+    await open({ [`${url}/cover`]: new Response(JSON.stringify({ status: 409, detail: "화면을 새로 고쳐 주십시오.", code: "version_conflict" }), { status: 409, headers: { "content-type": "application/problem+json" } }) });
+    await go(/표지 고르기/);
+    fireEvent.change(screen.getByLabelText("제목", { selector: "[data-testid=step-cover] input" }), { target: { value: "쓰던 제목" } });
+    await userEvent.click(screen.getByRole("button", { name: "제목 저장" }));
+    expect(await screen.findByText(/그 내용을 이 화면에 합쳐 놓았습니다/)).toBeInTheDocument();
+    expect(screen.queryByText(/새로 고쳐/)).toBeNull();
+    expect(screen.getByDisplayValue("쓰던 제목")).toBeInTheDocument();
+  });
+  it("확정하는 동안에는 고치는 칸을 잠근다", async () => {
+    await open({ [`${url}/fix`]: () => new Promise(() => {}) });
+    await go(/확정하고 발행/);
+    await userEvent.click(fixButton());
+    await userEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "확정하고 발행" }));
+    await waitFor(() => expect(screen.getAllByDisplayValue("지어낸 글이다.")[0]).toBeDisabled());
+    expect(screen.getByRole("button", { name: "확정하는 중…" })).toBeDisabled();
+  });
+});
+
+describe("쪽을 보는 방법", () => {
+  const at = (screenWidth: number, box: number, beside = false) => {
+    vi.stubGlobal("innerWidth", screenWidth);
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(private readonly f: () => void) {}
+      observe() { this.f(); }
+      disconnect() {}
+    });
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(box);
+    const { unmount } = renderWithProviders(<Pages src="/x" title="쪽" beside={beside} />);
+    const seen = [screen.getByTitle("쪽").style.transform !== "", screen.queryByRole("group", { name: "보는 방법" }) !== null];
+    unmount();
+    vi.restoreAllMocks();
+    return seen;
+  };
+  it("휴대전화는 늘 이어 읽고, 그 위는 글자가 9pt 보다 작아지지 않을 때만 종이 모양으로 시작한다", () => {
+    for (const w of [360, 390, 414, 430, 767]) expect(at(w, w - 32), String(w)).toEqual([false, false]);
+    expect(at(768, 720)).toEqual([false, true]);
+    expect(at(1280, 896)).toEqual([true, true]);
+    expect(at(1280, 416)).toEqual([false, true]);
+    expect(at(1280, 416, true)).toEqual([true, true]);
   });
 });

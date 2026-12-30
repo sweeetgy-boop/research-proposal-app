@@ -1,5 +1,5 @@
 /** 화면의 낱말과 글 합치기. 무엇이 맞고 틀린지는 서버가 정한다 — 여기서 다시 셈하지 않는다. */
-import type { About, Content, Item, Job, Kind, LaneResult, MakeIssue, Measure, NewsRow, Sentence, StepKey } from "./api";
+import type { About, Content, Diagram, Item, Job, Kind, LaneResult, MakeIssue, Measure, NewsRow, Sentence, StepKey } from "./api";
 
 export const JOB_NAME: Record<Job["kind"], string> = {
   find: "자료 찾기",
@@ -51,6 +51,11 @@ export const titleLimit = ({ limits }: About, kind: Kind): number => (kind === "
 
 /** 화면에 거는 주소는 http·https 만 */
 export const webLink = (url: string): string | null => (/^https?:\/\//i.test(url) ? url : null);
+/** [AI로 그림 그리기] 옆 — 한 번에 몇 장, 대략 얼마. 서버가 알려 주는 것만 적는다 */
+export function pictureOffer({ limits }: About, left: number): string {
+  const n = Math.min(limits.pictures_per_round ?? 0, left);
+  return n ? `한 번에 ${n}장${limits.picture_usd ? `, 약 ${usd(n * limits.picture_usd)}` : ""}` : "";
+}
 export const usd = (n: number): string => `$${n.toFixed(2)}`;
 
 /** 그 소식에서 확인된 수 — 조건까지 */
@@ -102,37 +107,91 @@ export interface Clash {
   path: string[];
   theirs: Json;
 }
+/** 자리마다 짝지어 견줄 수 있는 모양인가 — 줄 수나 도해의 틀이 달라졌으면 추측하지 않고 통째로 본다 */
+function alike(all: Json[]): boolean {
+  if (all.every(Array.isArray)) return new Set((all as Json[][]).map((x) => x.length)).size === 1;
+  return all.every((x) => x && typeof x === "object" && !Array.isArray(x)) && new Set((all as Obj[]).map((x) => x.kind)).size === 1;
+}
 /** 내가 쓰던 글(mine)에 그사이 저장된 글(theirs)을 얹는다. `clean` 은 고치기 전의 내 글, `base` 는 그때 저장돼 있던 글.
  *  내가 고치지 않은 자리만 저장된 글로 바꾼다 — 쓰고 있는 칸은 건드리지 않는다. 둘 다 고친 자리는 내 글을 두고 알린다. */
 export function merge<T>(clean: T, mine: T, base: T, theirs: T, path: string[] = [], clashes: Clash[] = []): { merged: T; clashes: Clash[] } {
+  // 저장된 쪽에 없어진 것(뺀 자료)은 고를 수도 없다
+  if (same(mine, clean) || theirs === undefined) return { merged: theirs, clashes };
   if (same(theirs, base) || same(mine, theirs)) return { merged: mine, clashes };
-  if (same(mine, clean)) return { merged: theirs, clashes };
   const all = [clean, mine, base, theirs] as Json[];
-  const lists = all.every(Array.isArray);
-  const deep = lists ? new Set((all as Json[][]).map((x) => x.length)).size === 1 : all.every((x) => x && typeof x === "object" && !Array.isArray(x));
-  if (!deep) {
+  if (!alike(all)) {
     clashes.push({ path, theirs });
     return { merged: mine, clashes };
   }
   const [c, m, b, t] = all as [Obj, Obj, Obj, Obj];
   const keys = [...new Set([...Object.keys(m), ...Object.keys(t)])];
-  const out = keys.map((k) => [k, merge(c[k], m[k], b[k], t[k], [...path, k], clashes).merged] as const);
-  return { merged: (lists ? out.map(([, v]) => v) : Object.fromEntries(out)) as T, clashes };
+  const out = keys.map((k) => [k, merge(c[k], m[k], b[k], t[k], [...path, k], clashes).merged] as const).filter(([, v]) => v !== undefined);
+  return { merged: (Array.isArray(mine) ? out.map(([, v]) => v) : Object.fromEntries(out)) as T, clashes };
 }
+export const getAt = (root: Json, path: string[]): Json => path.reduce<Json>((x, k) => (x as Obj | undefined)?.[k], root);
 export function setAt<T>(root: T, path: string[], value: Json): T {
   const [head, ...rest] = path;
   if (head === undefined) return value as T;
-  const copy = (Array.isArray(root) ? [...root] : { ...root }) as Record<string, Json>;
+  const copy = (Array.isArray(root) ? [...root] : { ...root }) as Obj;
   copy[head] = setAt(copy[head], rest, value);
   return copy as T;
 }
-/** 비신뢰 값에서 글만 — 겹친 자리의 저장된 글을 보일 때 */
+/** 겹친 뒤에 내 글의 줄 수가 달라졌으면, 짝을 지을 수 있는 데까지만 들어간다 */
+export function settledPath(mine: Json, stored: Json, path: string[]): string[] {
+  const end = path.findIndex((_, i) => !alike([getAt(mine, path.slice(0, i)), getAt(stored, path.slice(0, i))]));
+  return end < 0 ? path : path.slice(0, end);
+}
+
+// ── 겹친 자리를 사람의 말로 ────────────────────────────────
+export const DIAGRAMS: Record<Diagram["kind"], string> = { before_after: "전후 비교", flow: "흐름", principle: "원리", bars: "막대" };
+export const SHAPES = { straight: "곧음", bent: "휨", gap: "벌어짐" };
+export const ARROWS = { none: "없음", in: "안으로", out: "밖으로", left: "왼쪽", right: "오른쪽" };
+export const TONES = { neutral: "보통", warm: "따뜻한 색", cool: "차가운 색" };
+const OPTIONS: Record<string, Record<string, string>> = { kind: DIAGRAMS, shape: SHAPES, arrows: ARROWS, tone: TONES };
+/** 자리 이름의 마지막 마디들 — 여기 없는 마디(글 자체)는 적지 않는다 */
+const PARTS: Record<string, string> = {
+  title: "제목", heading: "소제목", body: "글", sentences: "글", lead: "머리글", lines: "줄", sources: "출처", item: "출처", figure: "큰 숫자", figure_note: "숫자의 설명", value: "수", unit: "단위",
+  word: "낱말", kind: "도해의 틀", caption: "제목 옆 설명", condition: "조건", before: "왼쪽", after: "오른쪽", steps: "단계", bars: "막대", rows: "상태", label: "이름", name: "이름", note: "설명", state: "일어나는 일",
+  shape: "모양", arrows: "화살표", tone: "색", strong: "굵게·강조색", limit: "한계를 적은 글 표시", cases: "사례", basis: "근거", work: "할 일", use: "쓰임",
+};
+const WHOLE: Record<string, string> = { highlights: "한눈에", accent: "강조색으로 보일 소식", news: "분야별 소식", insights: "시사점", proposals: "과제 제안", lead: "핵심 기사", flow: "한 달의 흐름", deep: "심층 주제" };
+
+/** 종이의 자리 이름(서버의 `slots`)과 그 안에서 어디인지 */
+export function placeOf(path: string[], content: Content, slots: Record<string, string>): string {
+  const idAt = (n: number) => {
+    const row = getAt(content, path.slice(0, n)) as { id?: string; start?: string } | undefined;
+    return row?.id ?? row?.start ?? "";
+  };
+  const [a = "", b = ""] = path;
+  const tries: [string, number][] = [
+    [a === "deep" && b === "diagrams" ? `deep.diagram${Number(path[2]) + 1}` : `${a}.${b}.${idAt(3)}`, 3],
+    [`${a}.${idAt(3)}`, 3],
+    [`${a}.${idAt(2)}`, 2],
+    [`${a}.${b === "figure_note" ? "figure" : b}`, 2],
+    [a, 1],
+  ];
+  const [slot, used] = tries.find(([key, n]) => path.length >= n && slots[key]) ?? ["", 1];
+  const rest = path.slice(used).flatMap((k) => (/^\d+$/.test(k) ? [String(Number(k) + 1)] : (PARTS[k] ?? [])));
+  if (/^\d/.test(rest[0] ?? "")) rest.unshift("글");
+  return [slots[slot] ?? WHOLE[a] ?? "글", rest.join(" ")].filter(Boolean).join(" · ");
+}
+/** 겹친 자리의 값 — 글, 체크, 고른 것 */
+export function valueOf(value: Json, path: string[], names: (id: string) => string | undefined): string {
+  const key = path.findLast((k) => !/^\d+$/.test(k)) ?? "";
+  if (typeof value === "boolean") return value ? "표시함" : "표시하지 않음";
+  const ids = [value].flat();
+  if (["sources", "item", "accent", "lead", "topic"].includes(key) && ids.every((x) => typeof x === "string")) return ids.filter(Boolean).map((id) => names(String(id)) ?? "없어진 소식").join(", ") || "(없음)";
+  if (typeof value === "string") return OPTIONS[key]?.[value] ?? (value || "(비어 있음)");
+  return textsIn(value) || "(비어 있음)";
+}
+/** 비신뢰 값에서 글만 — 겹친 자리가 여러 칸일 때 */
 export function textsIn(value: Json): string {
   if (typeof value === "string") return value;
   if (!value || typeof value !== "object") return "";
   if (Array.isArray(value)) return value.map(textsIn).filter(Boolean).join(" ");
-  const v = value as Record<string, Json>;
-  return ["title", "label", "name", "text", "value", "unit", "word", "body", "sentences", "basis", "work", "use", "lines"].map((k) => textsIn(v[k])).filter(Boolean).join(" ");
+  const v = value as Obj;
+  const keys = ["title", "heading", "label", "name", "text", "value", "unit", "word", "note", "caption", "condition", "state", "figure", "measure", "body", "sentences", "basis", "work", "use", "lines", "cases", "before", "after", "steps", "bars", "rows"];
+  return keys.map((k) => textsIn(v[k])).filter(Boolean).join(" ");
 }
 
 export const pickedItems = (issue: MakeIssue): Item[] => {

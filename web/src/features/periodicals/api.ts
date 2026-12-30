@@ -2,7 +2,7 @@
  *  모델의 꼴은 서버에서 만든 `schema.d.ts` 를 쓰고, 여기에는 응답이 그것을 담는 겉모양만 적는다.
  *  글은 모두 수집 자료·AI·사람에게서 온 비신뢰 텍스트다 — 글자로만 그린다. */
 import * as React from "react";
-import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { isApiError, rawRequest, request } from "@/api/client";
 import { filenameFromDisposition } from "@/api/endpoints-format";
 import type { components } from "./schema";
@@ -49,7 +49,7 @@ export interface About {
   palettes: Palette[];
   conditions: Named[];
   /** 주간의 표지 글자가 더 커서 제목 상한이 따로 있다(`cover_title_weekly`) */
-  limits: { cover_title: number; cover_title_weekly?: number; cover_subtitle: number; word: number; entry_text: number; pictures: number; month_highlights: number };
+  limits: { cover_title: number; cover_title_weekly?: number; cover_subtitle: number; word: number; entry_text: number; pictures: number; month_highlights: number; /** 한 번에 그리는 장수와 한 장의 예상 비용 — 보내지 않는 서버도 있다 */ pictures_per_round?: number; picture_usd?: number };
 }
 export interface PeriodRow {
   id: string;
@@ -187,17 +187,46 @@ function refresh(qc: QueryClient, id: string) {
   void qc.invalidateQueries({ queryKey: issueKeys.progress(id) });
 }
 
-/** 응답의 호를 화면에 바로 반영한다. 거절되면 그사이 바뀐 것이 있을 수 있어 새로 읽는다 */
-function useChange<A>(id: string, send: (args: A) => Promise<MakeIssue>) {
+/** 이 창의 저장은 호마다 한 줄로 선다. 뒤에 선 것은 앞 저장이 올린 번호로 보낸다 — 제 저장끼리 부딪혀 거절되지 않게.
+ *  남의 저장이 끼면 번호가 이어지지 않아 서버가 거절한다. */
+interface Line {
+  last: Promise<unknown>;
+  /** 내 저장이 올린 번호 — 전 → 뒤 */
+  raised: Map<number, number>;
+}
+const lines = new WeakMap<QueryClient, Map<string, Line>>();
+function lineOf(qc: QueryClient, id: string): Line {
+  const all = lines.get(qc) ?? new Map<string, Line>();
+  lines.set(qc, all);
+  const line = all.get(id) ?? { last: Promise.resolve(), raised: new Map<number, number>() };
+  all.set(id, line);
+  return line;
+}
+
+/** 응답의 호를 화면에 바로 반영한다. 그사이 바뀌었거나 남이 확정해 거절되면 새로 읽는다 */
+function useChange<A extends { base_version: number }>(id: string, send: (args: A) => Promise<MakeIssue>, mutationKey?: readonly string[]) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: send,
+    ...(mutationKey && { mutationKey }),
+    mutationFn: (args: A) => {
+      const line = lineOf(qc, id);
+      const run = async () => {
+        let base_version = args.base_version;
+        while (line.raised.has(base_version)) base_version = line.raised.get(base_version)!;
+        const out = await send({ ...args, base_version });
+        if (out.version > base_version) line.raised.set(base_version, out.version);
+        return out;
+      };
+      const mine = line.last.then(run, run);
+      line.last = mine;
+      return mine;
+    },
     onSuccess: (out) => {
       qc.setQueryData(issueKeys.one(id, null), out);
       void qc.invalidateQueries({ queryKey: issueKeys.list });
     },
     onError: (e) => {
-      if (isApiError(e) && e.status === 409) refresh(qc, id);
+      if (isApiError(e) && (e.status === 409 || codeOf(e) === "fixed")) refresh(qc, id);
     },
   });
 }
@@ -215,8 +244,11 @@ export const useDropItem = (id: string) =>
   );
 export const useRetitle = (id: string) =>
   useChange(id, ({ item, ...body }: { item: string; base_version: number; title: string }) => request<MakeIssue>(`${at(id)}/items/${encodeURIComponent(item)}`, { method: "PUT", body }));
-export const useFix = (id: string) => useChange(id, (base_version: number) => request<MakeIssue>(`${at(id)}/fix`, { method: "POST", body: { base_version } }));
-export const useReopen = (id: string) => useChange(id, (base_version: number) => request<MakeIssue>(`${at(id)}/reopen`, { method: "POST", body: { base_version } }));
+const fixKey = (id: string) => ["periodicals", "fix", id] as const;
+export const useFix = (id: string) => useChange(id, (body: { base_version: number }) => request<MakeIssue>(`${at(id)}/fix`, { method: "POST", body }), fixKey(id));
+/** 확정하는 중 — 끝나면 이 화면이 읽기로 바뀐다. 그동안 쓴 글은 갈 곳이 없어 칸을 잠근다 */
+export const useFixing = (id: string): boolean => useIsMutating({ mutationKey: fixKey(id) }) > 0;
+export const useReopen = (id: string) => useChange(id, (body: { base_version: number }) => request<MakeIssue>(`${at(id)}/reopen`, { method: "POST", body }));
 
 export function useNotify() {
   const qc = useQueryClient();

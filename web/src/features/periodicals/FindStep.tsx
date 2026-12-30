@@ -2,7 +2,6 @@
 import * as React from "react";
 import { Search } from "lucide-react";
 import { AiCancelledNote, AiWaiting } from "@/components/AiWaiting";
-import { ProblemBanner } from "@/components/ProblemBanner";
 import { UntrustedText } from "@/components/UntrustedText";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -18,16 +17,18 @@ import { Act, BUSY } from "./Act";
 import { codeOf, problemText, useDropItem, useEnter, useJobAction, useWeeks, type About, type Entry, type MakeIssue, type Week } from "./api";
 import { ItemText } from "./Items";
 import type { StepProps } from "./Maker";
+import { keptOf, useKeep } from "./kept";
 import { failuresOf, laneLine, labelOf } from "./model";
+import { Refused } from "./Unsaved";
 
 function Weeks({ issue, busy }: { issue: MakeIssue; busy: boolean }) {
   const save = useWeeks(issue.id);
   // 저장하는 동안 고른 것을 먼저 보인다. 칸을 잠그면 키보드로 고르던 자리를 잃는다
   const sending = save.isPending ? new Map(save.variables.weeks.map((w) => [w.start, w.choice])) : null;
   const missing = issue.weeks.filter((w) => !w.issue);
+  const shown = (w: Week) => sending?.get(w.start) ?? w.choice;
   const choose = (start: string, choice: Week["choice"]) =>
-    !sending &&
-    save.mutate({ base_version: issue.version, weeks: missing.map((w) => ({ start: w.start, choice: w.start === start ? choice : w.choice })) });
+    save.mutate({ base_version: issue.version, weeks: missing.map((w) => ({ start: w.start, choice: w.start === start ? choice : shown(w) })) });
   return (
     <Card className="space-y-3 p-4">
       <h3 className="font-bold">이 달의 주간호</h3>
@@ -47,7 +48,7 @@ function Weeks({ issue, busy }: { issue: MakeIssue; busy: boolean }) {
                 <legend className="sr-only">{w.label} 정하기</legend>
                 {(["find", "skip"] as const).map((c) => (
                   <label key={c} className="flex min-h-8 items-center gap-1.5">
-                    <input type="radio" name={`week-${w.start}`} className="size-4 accent-primary" checked={(sending?.get(w.start) ?? w.choice) === c} onChange={() => choose(w.start, c)} />
+                    <input type="radio" name={`week-${w.start}`} className="size-4 accent-primary" checked={shown(w) === c} onChange={() => choose(w.start, c)} />
                     {c === "find" ? "자료를 새로 찾기" : "비워 두기"}
                   </label>
                 ))}
@@ -56,7 +57,7 @@ function Weeks({ issue, busy }: { issue: MakeIssue; busy: boolean }) {
           </li>
         ))}
       </ul>
-      <ProblemBanner error={save.error} />
+      <Refused error={save.error} />
     </Card>
   );
 }
@@ -65,13 +66,15 @@ const BLANK: Entry = { url: "", title: "", outlet: "", published: "", lane: "", 
 
 function EntryForm({ issue, about, busy, onDirty }: Omit<StepProps, "goTo">) {
   const first = about.lanes[0]?.id ?? "";
-  const [form, setForm] = React.useState<Entry>(BLANK);
+  const [form, setForm] = React.useState<Entry>(() => keptOf<Entry>(issue.id, "entry") ?? BLANK);
   const [said, setSaid] = React.useState<string[] | null>(null);
   const enter = useEnter(issue.id);
   const call = useAiCall((body: Entry & { base_version: number; replace: boolean }, signal) => enter(body, signal));
   const uid = React.useId();
-  const dirty = Object.values(form).some((v) => v.trim());
+  // 갈래와 분야는 고르기만 한 것이라 잃어도 되는 글이 아니다
+  const dirty = [form.title, form.url, form.outlet, form.published, form.text, form.why].some((v) => v?.trim());
   React.useEffect(() => onDirty("entry", dirty), [dirty, onDirty]);
+  useKeep(issue.id, "entry", dirty ? form : null);
   const set = (key: keyof Entry) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
     if (key === "url") call.reset(); // 주소를 바꾸면 '이미 넣은 기사' 물음도 옛것이다
     setForm((f) => ({ ...f, [key]: e.target.value }));
@@ -142,7 +145,7 @@ function EntryForm({ issue, about, busy, onDirty }: Omit<StepProps, "goTo">) {
             <UntrustedText text={problemText(call.error)} />
           </Ask>
         ) : (
-          <ProblemBanner error={call.error} />
+          <Refused error={call.error} mine again="한 번 보고 다시 넣어 주십시오." />
         )}
         <AiWaiting pending={call.pending} elapsed={call.elapsed} onCancel={call.cancel} what="요약" />
         <AiCancelledNote show={call.cancelled} />
@@ -180,7 +183,7 @@ function Entered({ issue, about, busy }: { issue: MakeIssue; about: About; busy:
           </li>
         ))}
       </ul>
-      <ProblemBanner error={drop.error} />
+      <Refused error={drop.error} />
     </Card>
   );
 }
@@ -209,7 +212,7 @@ export function FindStep(props: StepProps) {
             </Button>
           )}
         </div>
-        <ProblemBanner error={find.error} />
+        <Refused error={find.error} />
         {failed.length > 0 && (
           <Alert variant="warning">
             <AlertDescription>

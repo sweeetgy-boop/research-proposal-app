@@ -1,9 +1,7 @@
 /** 고치기 — 칸마다 글을 고치고 옆에서 쪽을 본다. 저장은 [저장]을 누를 때만, 쪽은 저장한 글로 다시 그린다. */
 import * as React from "react";
 import { Plus, Trash2 } from "lucide-react";
-import { ProblemBanner } from "@/components/ProblemBanner";
 import { UntrustedText } from "@/components/UntrustedText";
-import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -12,13 +10,14 @@ import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Act, BUSY } from "./Act";
 import { pagesUrl, problemsOf, useProposal, useRetitle, type Content, type Highlight, type Item, type MakeIssue, type Monthly, type NewsRow, type NoteBlock, type Weekly } from "./api";
+import { Clashes, Refused } from "./Unsaved";
 import { DiagramFields, Figure, One, Rows, Sentences, Text } from "./Fields";
 import type { StepProps } from "./Maker";
-import { newNews, newProposalId, newSentence, pickedItems, slotId, textsIn } from "./model";
+import { newNews, newProposalId, newSentence, pickedItems, placeOf, slotId } from "./model";
 import { Pages } from "./Pages";
 import { Picked } from "./picked";
 import { ProblemList } from "./ProblemList";
-import type { Draft } from "./useDraft";
+import { useDraft, type Draft } from "./useDraft";
 
 interface Ctx {
   issue: MakeIssue;
@@ -73,7 +72,7 @@ function Confirm({ slot, checked }: { slot: string; checked: boolean }) {
       <p id={id} className="text-muted-foreground">
         {dirty ? "고친 글을 저장하면 누를 수 있습니다." : "글을 고치면 확인이 풀립니다."}
       </p>
-      <ProblemBanner error={put.error} />
+      <Refused error={put.error} />
     </div>
   );
 }
@@ -153,14 +152,18 @@ function News({ rows, items, set }: { rows: NewsRow[]; items: Item[]; set: SetLi
 function SourceTitle({ item, onDirty }: { item: Item; onDirty: StepProps["onDirty"] }) {
   const { issue, busy } = React.useContext(Here)!;
   const put = useRetitle(issue.id);
-  const [mine, setMine] = React.useState<string | null>(null);
+  const draft = useDraft({
+    issue,
+    name: `title-${item.id}`,
+    stored: item.title,
+    onDirty,
+    send: async (title, base_version) => {
+      const out = await put.mutateAsync({ item: item.id, title, base_version });
+      return { version: out.version, stored: out.items.find((i) => i.id === item.id)?.title ?? null };
+    },
+  });
   const uid = React.useId();
-  const now = mine ?? item.title;
-  const dirty = now !== item.title;
-  React.useEffect(() => {
-    onDirty(`title-${item.id}`, dirty);
-    return () => onDirty(`title-${item.id}`, false);
-  }, [item.id, dirty, onDirty]);
+  const now = draft.value!;
   const problems = issue.problems.filter((p) => p.slot === `items.${item.id}`);
   return (
     <li className="space-y-1.5 py-3">
@@ -174,17 +177,18 @@ function SourceTitle({ item, onDirty }: { item: Item; onDirty: StepProps["onDirt
         ))}
       </span>
       <div className="flex gap-2">
-        <Input id={uid} value={now} maxLength={1000} disabled={busy} onChange={(e) => setMine(e.target.value)} />
+        <Input id={uid} value={now} maxLength={1000} disabled={busy} onChange={(e) => draft.edit(() => e.target.value)} />
         <Button
           variant="outline"
           aria-label={`제목 고치기 — ${item.title}`}
-          disabled={busy || !dirty || !now.trim() || put.isPending}
-          onClick={() => put.mutate({ item: item.id, title: now, base_version: issue.version }, { onSuccess: () => setMine((m) => (m === now ? null : m)) })}
+          disabled={busy || !draft.dirty || draft.clashes.length > 0 || !now.trim() || draft.saving}
+          onClick={() => void draft.save()}
         >
           고치기
         </Button>
       </div>
-      <ProblemBanner error={put.error} />
+      <Clashes draft={draft} place={() => "출처의 제목"} />
+      <Refused error={put.error} mine />
     </li>
   );
 }
@@ -357,39 +361,13 @@ function MonthlyFields({ content: c, edit }: { content: Monthly; edit: (change: 
   );
 }
 
-function Clashes({ draft }: { draft: Draft }) {
-  if (!draft.clashes.length) return null;
-  return (
-    <Alert variant="warning" role="alert">
-      <AlertDescription className="space-y-2">
-        <p className="font-semibold">그사이 다른 화면에서 같은 칸을 고쳤습니다. 하나씩 정하면 저장할 수 있습니다.</p>
-        {draft.clashes.map((c, i) => (
-          <div key={i} className="space-y-1 border-t pt-2">
-            <p>
-              저장된 글: <UntrustedText text={textsIn(c.theirs) || "(비어 있음)"} />
-            </p>
-            <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant="outline" onClick={() => draft.settle(c, false)}>
-                내 글 두기
-              </Button>
-              <Button size="sm" variant="outline" onClick={() => draft.settle(c, true)}>
-                저장된 글로 바꾸기
-              </Button>
-            </div>
-          </div>
-        ))}
-      </AlertDescription>
-    </Alert>
-  );
-}
-
-export function EditStep({ issue, busy, goTo, draft, shown, onDirty }: StepProps & { draft: Draft; shown: boolean }) {
+export function EditStep({ issue, busy, goTo, draft, refusal, shown, onDirty }: StepProps & { draft: Draft<Content>; /** 본문 저장이 거절된 까닭 */ refusal: unknown; shown: boolean }) {
   const items = React.useMemo(() => pickedItems(issue), [issue]);
   const picked = React.useMemo(() => ({ items, off: busy }), [items, busy]);
   const here = React.useMemo(() => ({ issue, busy, dirty: draft.dirty }), [issue, busy, draft.dirty]);
   // 거절된 까닭은 그 뒤에 저장이 되면 지운다. 고치는 동안에는 남겨 둔다
-  const refused = problemsOf(draft.error);
-  const c = draft.content;
+  const refused = problemsOf(refusal);
+  const c = draft.value;
   if (!c) {
     return (
       <div className="space-y-3">
@@ -400,6 +378,7 @@ export function EditStep({ issue, busy, goTo, draft, shown, onDirty }: StepProps
       </div>
     );
   }
+  const titleOf = (id: string) => issue.items.find((i) => i.id === id)?.title ?? c.highlights.find((h) => h.id === id)?.title.text;
   const edit = <T extends Content>(change: (x: T) => T) => draft.edit((x) => change(x as T));
   const used = new Set(c.news.flatMap((r) => [r.title, ...r.body]).flatMap((s) => s.sources));
   const spare = items.filter((i) => !used.has(i.id));
@@ -414,8 +393,8 @@ export function EditStep({ issue, busy, goTo, draft, shown, onDirty }: StepProps
             <News rows={c.news} items={spare} set={(change) => edit((x) => ({ ...x, news: change(x.news) }))} />
             <SourceTitles items={items} onDirty={onDirty} />
             <div className="sticky bottom-0 z-10 space-y-2 border-t bg-background py-3">
-              <Clashes draft={draft} />
-              {refused.length ? <ProblemList problems={refused} label="저장하지 못한 까닭" /> : <ProblemBanner error={draft.error} />}
+              <Clashes draft={draft} place={(path) => placeOf(path, c, issue.slots)} names={titleOf} />
+              {refused.length ? <ProblemList problems={refused} label="저장하지 못한 까닭" /> : <Refused error={refusal} mine />}
               <div className="flex flex-wrap items-center gap-3">
                 <Act why={busy ? BUSY : draft.clashes.length > 0 && "겹친 칸을 먼저 정해 주십시오."} disabled={!draft.dirty || draft.saving} onClick={() => void draft.save()}>
                   {draft.saving ? "저장하는 중…" : "저장"}
@@ -430,7 +409,7 @@ export function EditStep({ issue, busy, goTo, draft, shown, onDirty }: StepProps
             </div>
           </div>
           <aside aria-label="쪽 보기" className="min-w-0 lg:sticky lg:top-20 lg:self-start">
-            {shown && <Pages src={pagesUrl(issue.id, { edition: null, version: issue.version })} title={`${issue.kind_label} ${issue.period_label} 쪽 보기`} />}
+            {shown && <Pages beside src={pagesUrl(issue.id, { edition: null, version: issue.version })} title={`${issue.kind_label} ${issue.period_label} 쪽 보기`} />}
             <p className="mt-1 text-xs text-muted-foreground">저장한 글로 그린 쪽입니다.</p>
           </aside>
         </div>

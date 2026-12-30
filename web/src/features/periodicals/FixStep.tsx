@@ -10,6 +10,7 @@ import { Act, BUSY } from "./Act";
 import { codeOf, problemsOf, useCheck, useFix, type Problem } from "./api";
 import type { StepProps } from "./Maker";
 import { ProblemList } from "./ProblemList";
+import { Refused } from "./Unsaved";
 
 export function FixStep({ issue, busy, unsaved, goToProblem }: StepProps & { unsaved: boolean; goToProblem: (p: Problem) => void }) {
   const check = useCheck(issue.id);
@@ -18,10 +19,10 @@ export function FixStep({ issue, busy, unsaved, goToProblem }: StepProps & { uns
   const [at, setAt] = React.useState(0);
   // 점검한 뒤 고쳤으면 그 결과는 옛것이다
   const checked = check.data && at === issue.version ? check.data : null;
-  const refused = codeOf(fix.error) === "cannot_fix" && fix.variables === issue.version ? problemsOf(fix.error) : [];
+  const refused = codeOf(fix.error) === "cannot_fix" && fix.variables?.base_version === issue.version ? problemsOf(fix.error) : [];
   const problems = checked?.problems ?? (refused.length ? refused : issue.problems);
   const advice = checked?.advice ?? issue.advice;
-  const why = busy ? BUSY : unsaved ? "저장하지 않은 내용이 있습니다. 먼저 저장해 주십시오." : problems.length > 0 && "위의 것을 모두 고치면 누를 수 있습니다.";
+  const why = busy && !fix.isPending ? BUSY : unsaved ? "저장하지 않은 내용이 있습니다. 먼저 저장해 주십시오." : problems.length > 0 && "위의 것을 모두 고치면 누를 수 있습니다.";
   return (
     <div className="space-y-4">
       <p className="text-sm text-muted-foreground">확정할 때 모든 수와 조건을 출처와 다시 견주고, 칸을 넘친 글이 있는지 봅니다. 하나라도 있으면 확정되지 않습니다.</p>
@@ -60,7 +61,7 @@ export function FixStep({ issue, busy, unsaved, goToProblem }: StepProps & { uns
           label="확정 확인"
           yes={fix.isPending ? "확정하는 중…" : "확정하고 발행"}
           disabled={fix.isPending}
-          onYes={() => fix.mutate(issue.version, { onSettled: () => setAsking(false) })}
+          onYes={() => fix.mutate({ base_version: issue.version }, { onSettled: () => setAsking(false) })}
           onNo={() => setAsking(false)}
         >
           확정하면 호수가 붙고 로그인한 모두가 볼 수 있습니다.
@@ -71,7 +72,7 @@ export function FixStep({ issue, busy, unsaved, goToProblem }: StepProps & { uns
           확정하고 발행
         </Act>
       )}
-      {refused.length === 0 && <ProblemBanner error={fix.error} />}
+      {refused.length === 0 && <Refused error={fix.error} />}
     </div>
   );
 }

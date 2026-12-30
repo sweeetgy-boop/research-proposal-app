@@ -10,7 +10,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { ProgressBar } from "@/components/ui/progress-bar";
 import { useLeaveGuard } from "@/lib/useLeaveGuard";
 import { cn } from "@/lib/utils";
-import { isActive, pagesUrl, useJobAction, useProgress, type About, type Job, type MakeIssue, type Problem, type StepKey } from "./api";
+import { isActive, pagesUrl, useContent, useFixing, useJobAction, useProgress, type About, type Job, type MakeIssue, type Problem, type StepKey } from "./api";
 import { CoverStep } from "./CoverStep";
 import { EditStep } from "./EditStep";
 import { Files } from "./Files";
@@ -19,7 +19,7 @@ import { FixStep } from "./FixStep";
 import { JOB_NAME, JOB_STATUS, slotId, stepOfSlot, usd } from "./model";
 import { PickStep } from "./PickStep";
 import { PlanStep } from "./PlanStep";
-import { useDraft } from "./useDraft";
+import { useDraft, type Report } from "./useDraft";
 import { Link } from "react-router";
 
 export interface StepProps {
@@ -28,7 +28,7 @@ export interface StepProps {
   /** 도는 일이 있어 지금은 바꿀 수 없다 */
   busy: boolean;
   /** 저장하지 않은 것이 있다고 알린다 — 떠날 때 묻는다 */
-  onDirty: (key: string, dirty: boolean) => void;
+  onDirty: Report;
   goTo: (step: StepKey) => void;
 }
 
@@ -90,13 +90,42 @@ export function Maker({ issue, about }: { issue: MakeIssue; about: About }) {
     return now === "period" ? "find" : now;
   });
   const job = useProgress(issue);
-  const busy = isActive(job);
-  const draft = useDraft(issue);
+  // 확정하는 동안에도 잠근다 — 끝나면 읽기 화면으로 바뀌어 그사이 쓴 글이 갈 곳이 없다
+  const fixing = useFixing(issue.id);
+  const busy = isActive(job) || fixing;
   const [unsaved, setUnsaved] = React.useState<Record<string, boolean>>({});
-  const onDirty = React.useCallback((key: string, dirty: boolean) => setUnsaved((old) => (!!old[key] === dirty ? old : { ...old, [key]: dirty })), []);
-  const others = Object.values(unsaved).some(Boolean);
-  // 글은 저장해 보고, 나머지(고르기·직접 넣던 자료)는 이 창에만 있어 남았다고 답한다
-  useBeforeLogout(async () => (await draft.save()) && !others);
+  const saves = React.useRef(new Map<string, () => Promise<boolean>>());
+  const onDirty = React.useCallback<Report>((key, dirty, save) => {
+    if (dirty && save) saves.current.set(key, save);
+    else saves.current.delete(key);
+    setUnsaved((old) => (!!old[key] === dirty ? old : { ...old, [key]: dirty }));
+  }, []);
+  const put = useContent(issue.id);
+  const draft = useDraft({
+    issue,
+    name: "text",
+    stored: issue.content,
+    onDirty,
+    send: async (content, base_version) => {
+      const out = await put.mutateAsync({ base_version, content });
+      return { version: out.version, stored: out.content };
+    },
+  });
+  const anyUnsaved = Object.values(unsaved).some(Boolean);
+  // 저장한 것이 화면에 닿아 붙잡기(Leave)가 풀릴 때까지 기다린다 — 안 그러면 다 저장하고도 "지워집니다"라고 묻는다.
+  // 스스로 저장할 수 없는 것(직접 넣던 자료)이 있으면 풀리지 않으니 기다리지 않는다
+  const calm = React.useRef({ now: true, waiting: [] as (() => void)[] });
+  React.useEffect(() => {
+    calm.current.now = !anyUnsaved;
+    if (!anyUnsaved) calm.current.waiting.splice(0).forEach((done) => done());
+  }, [anyUnsaved]);
+  useBeforeLogout(async () => {
+    let done = Object.entries(unsaved).every(([key, on]) => !on || saves.current.has(key));
+    for (const save of [...saves.current.values()]) done = (await save()) && done;
+    if (!done) return false;
+    if (!calm.current.now) await new Promise<void>((go) => calm.current.waiting.push(go));
+    return true;
+  });
 
   const goTo = (next: StepKey) => {
     setStep(next);
@@ -116,8 +145,8 @@ export function Maker({ issue, about }: { issue: MakeIssue; about: About }) {
     ["find", <FindStep key="find" {...props} />],
     ["pick", issue.kind === "monthly" ? <PlanStep key="pick" {...props} unsavedText={draft.dirty} /> : <PickStep key="pick" {...props} unsavedText={draft.dirty} />],
     ["cover", <CoverStep key="cover" {...props} />],
-    ["edit", <EditStep key="edit" {...props} draft={draft} shown={step === "edit"} />],
-    ["fix", <FixStep key="fix" {...props} unsaved={draft.dirty || others} goToProblem={goToProblem} />],
+    ["edit", <EditStep key="edit" {...props} draft={draft} refusal={put.error} shown={step === "edit"} />],
+    ["fix", <FixStep key="fix" {...props} unsaved={anyUnsaved} goToProblem={goToProblem} />],
   ];
   const rows = issue.steps.filter((s) => s.key !== "period");
   const title = rows.find((s) => s.key === step)?.label ?? "";
@@ -125,7 +154,7 @@ export function Maker({ issue, about }: { issue: MakeIssue; about: About }) {
   const unknown = issue.cost.unpriced_calls + issue.cost.unpriced_pictures;
   return (
     <div className="space-y-4">
-      <Leave dirty={draft.dirty || others} />
+      <Leave dirty={anyUnsaved} />
       <div>
         <h1 className="text-2xl font-bold tracking-tight">
           {issue.kind_label} {issue.period_label} 만들기

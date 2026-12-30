@@ -8,7 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import type { BigFigure, Diagram, Measure, Sentence } from "./api";
-import { emptyMeasure, newSentence, withText } from "./model";
+import { ARROWS, DIAGRAMS, emptyMeasure, newSentence, SHAPES, TONES, withText } from "./model";
 import { Picked } from "./picked";
 
 type Set<T> = (value: T) => void;
@@ -140,7 +140,6 @@ function Choice<T extends string>({ label, value, options, onChange }: { label: 
   );
 }
 
-const KINDS: Record<Diagram["kind"], string> = { before_after: "전후 비교", flow: "흐름", principle: "원리", bars: "막대" };
 const side = () => ({ label: "", measure: emptyMeasure(), lines: [] as string[] });
 const shapes: Record<Diagram["kind"], () => object> = {
   before_after: () => ({ before: side(), after: side() }),
@@ -213,9 +212,9 @@ function Shape({ value: d, onChange }: { value: Diagram; onChange: Set<Diagram> 
               <Text label={`${name} 설명`} value={r.note} onChange={(note) => set({ ...r, note })} />
               <Text label={`${name}에서 일어나는 일`} value={r.state} onChange={(state) => set({ ...r, state })} />
               <div className="grid gap-2 sm:grid-cols-3">
-                <Choice label={`${name} 모양`} value={r.shape} options={{ straight: "곧음", bent: "휨", gap: "벌어짐" }} onChange={(shape) => set({ ...r, shape })} />
-                <Choice label={`${name} 화살표`} value={r.arrows} options={{ none: "없음", in: "안으로", out: "밖으로", left: "왼쪽", right: "오른쪽" }} onChange={(arrows) => set({ ...r, arrows })} />
-                <Choice label={`${name} 색`} value={r.tone} options={{ neutral: "보통", warm: "따뜻한 색", cool: "차가운 색" }} onChange={(tone) => set({ ...r, tone })} />
+                <Choice label={`${name} 모양`} value={r.shape} options={SHAPES} onChange={(shape) => set({ ...r, shape })} />
+                <Choice label={`${name} 화살표`} value={r.arrows} options={ARROWS} onChange={(arrows) => set({ ...r, arrows })} />
+                <Choice label={`${name} 색`} value={r.tone} options={TONES} onChange={(tone) => set({ ...r, tone })} />
               </div>
             </>
           )}
@@ -237,7 +236,7 @@ export function DiagramFields({ value, onChange }: { value: Diagram | null; onCh
   const set = (next: Partial<Diagram>) => onChange({ ...value, ...next } as Diagram);
   return (
     <div className="space-y-3">
-      <Choice label="도해의 틀 (바꾸면 틀 안의 글은 비워집니다)" value={value.kind} options={KINDS} onChange={(kind) => onChange(blank(kind, value))} />
+      <Choice label="도해의 틀 (바꾸면 틀 안의 글은 비워집니다)" value={value.kind} options={DIAGRAMS} onChange={(kind) => onChange(blank(kind, value))} />
       <Text label="도해 제목" value={value.title} onChange={(title) => set({ title })} />
       <Text label="제목 옆 설명" value={value.caption} onChange={(caption) => set({ caption })} />
       <Text label="조건 (예: 최댓값, 시연 결과)" value={value.condition} onChange={(condition) => set({ condition })} />
