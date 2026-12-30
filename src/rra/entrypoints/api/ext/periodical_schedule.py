@@ -50,7 +50,7 @@ def register(app, ctx) -> None:
     @app.get(f"{base}/schedule")
     async def periodical_schedule(request: Request) -> dict[str, Any]:
         who = ctx.require_login(request)
-        if not flow.allows(who, "make"):
+        if not flow.allows(who, "see_draft"):
             raise HTTPException(403, STAFF_ONLY)
         try:
             rows = board.status()
