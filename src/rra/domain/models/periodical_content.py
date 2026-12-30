@@ -99,7 +99,7 @@ class PastNews(_Model):
 class AheadLine(_Model):
     """앞으로 볼 일정 — 실린 자료에 적힌 날짜만."""
 
-    when: str = Field(default="", max_length=40)  # 자료에 적힌 만큼만 — "2027. 3. 30."·"2028년 12월"
+    when: str = Field(default="", max_length=40)  # 자료에 적힌 만큼만("2028년 12월")
     text: Sentence = Field(default_factory=Sentence)
 
 
