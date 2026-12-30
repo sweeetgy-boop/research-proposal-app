@@ -167,9 +167,15 @@ def _said(c: ConditionSpec, said: str, text: str, m: tuple) -> bool:
 
 def unknown_numbers(text: str, allowed: Sequence[str]) -> list[str]:
     """글에 있으나 허용 글에 없는 수."""
+
+    def known(n: str) -> bool:
+        """ "두 번" ↔ "2회". 셀 수 없는 어림("수백 명")은 자료에 그대로 있어야 한다."""
+        read = edit_measures.measures(n)
+        return bool(read) and edit_measures.all_known(read, allowed)
+
     hay = claims.squash(" ".join(allowed))
-    korean = [n for n in claims.korean_numbers(text) if claims.squash(n) not in hay]
+    korean = [
+        n for n in claims.korean_numbers(text) if claims.squash(n) not in hay and not known(n)
+    ]
     found = [shown for _, shown in edit_measures.wrong(text, allowed)]
-    if korean and edit_measures.all_known(edit_measures.measures(text), allowed):
-        korean = []  # "두 번" ↔ "2회"
     return list(dict.fromkeys([*found, *korean]))

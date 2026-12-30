@@ -18,7 +18,11 @@ def periodical_sources(settings, cfg: PeriodicalSettings, *, transport=None, res
     from rra.adapters.sources.periodical._attachments import AttachmentReader
     from rra.composition import allowed_domains, build_kipris_daily_counter
 
-    common = {"allowed": allowed_domains(settings), "transport": transport}
+    common = {
+        "allowed": allowed_domains(settings),
+        "seconds": cfg.find.seconds_per_source,
+        "transport": transport,
+    }
     if resolver is not None:
         common["resolver"] = resolver
 

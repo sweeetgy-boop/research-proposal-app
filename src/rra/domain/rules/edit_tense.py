@@ -4,6 +4,10 @@
 일(now)로 가르고, 고친 글의 지난 일은 (1) 같은 말이 원문에 지난 일로 있거나 (2) 원문에서 가장
 가까운 절이 지난 일일 때만 받는다. 원문 어딘가에 지난 일이 있다는 것만으로는 다른 계획 문장을
 실적으로 쓰지 못한다.
+
+`reported` 는 편집 화면만 켠다: "1,150건이었다"·"12% 절감."·"측정하지 않음." 처럼 지난 일을 적은
+원문을 알아보고, 천 단위 쉼표에서 절을 끊지 않으며, 뒤 절의 "예정" 을 끝맺은 앞 절에 옮기지 않는다.
+연구보고서의 문장 검사는 이 모듈을 함께 쓰지만 기본값(False)이라 그 결과는 달라지지 않는다.
 """
 
 from __future__ import annotations
@@ -109,6 +113,11 @@ def _past(text: str) -> list[Past]:
     return out
 
 
+def is_past(word: str) -> bool:
+    """지난 일로 활용한 말인가."""
+    return bool(_past(word))
+
+
 def _done(text: str) -> bool:
     """지난 일을 적은 글인가 (활용한 말로)."""
     return (
@@ -138,15 +147,28 @@ class Clause:
         return claims.squash(self.text)
 
 
+_THOUSANDS = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
+# 재거나 겪은 것을 명사로 끝맺은 절 — "12% 절감."·"균열 3건 확인," · "측정하지 않음."
+_NOTED = re.compile(
+    r"\d\S*\s+(?:[가-힣]+\s+)?(?:절감|감소|증가|향상|단축|개선|상승|하락|축소|확대|확인|발견|발생"
+    r"|접수|적발|검출|기록|완료|달성|설치|실시|수행)\s*[.]?\s*$|지\s*(?:않|못)[았했]?[음함]\s*[.]?\s*$"
+)
+
+
 @lru_cache(maxsize=256)
-def clauses(text: str) -> list[Clause]:
+def clauses(text: str, reported: bool = False) -> list[Clause]:
     """절 — 시제를 적지 않은 앞 절("수집하고")은 뒤 절의 시제를 따른다."""
     out: list[Clause] = []
+    if reported:
+        text = _THOUSANDS.sub("", text)
     for sentence in _SENTENCE.split(text):
         found: list[Clause] = []
         tense = ""
         for part in reversed([p for p in _LINK.split(sentence) if p and p.strip()]):
-            if _done(part) or (tense != "plan" and _done_noun(part)):
+            told = reported and (
+                bool(_past(part)) or (_NOTED.search(part) is not None and not PLAN.search(part))
+            )
+            if _done(part) or told or (tense != "plan" and _done_noun(part)):
                 tense = "done"
             elif PLAN.search(part):
                 tense = "plan"
@@ -163,6 +185,11 @@ def _nearest(part: str, source: list[Clause]) -> set[str]:
     scores = [(len(mine & c.heads), c.tense) for c in source]
     best = max((n for n, _ in scores), default=0)
     return {t for n, t in scores if n == best} if best else set()
+
+
+def nearest(part: str, source: list[Clause]) -> set[str]:
+    """`_nearest` 를 편집 쪽 규칙(`edit_swaps`)에서 쓴다."""
+    return _nearest(part, source)
 
 
 def _around(sentence: str, at: int) -> str:
@@ -195,11 +222,13 @@ def _was_done(key: str, part: str, source: list[Clause], whole: str = "") -> boo
     return "done" in _nearest(part, source)
 
 
-def achieved(sentence: str, source: str) -> bool:
+def achieved(sentence: str, source: str, reported: bool = False) -> bool:
     """앞으로 할 일(원문)을 이미 했거나 하고 있는 일로 썼는가."""
-    src = clauses(source)
+    src = clauses(source, reported)
     tight = claims.squash(source)
     flat = " ".join(sentence.split())
+    if reported:
+        flat = _THOUSANDS.sub("", flat)
 
     def was(key: str, at: int) -> bool:
         return _was_done(key, _around(flat, at), src, flat)
@@ -262,9 +291,22 @@ def _current(stem: str, part: str, src: list[Clause], source: str) -> bool:
     return _CURRENT.search(source) is not None and _nearest(part, src) == {"now"}
 
 
-def unclear(text: str, source: str) -> list[str]:
+_FOUND = re.compile(r"(?:나타났|드러났|밝혀졌|파악[되됐]|집계[되됐]|조사[되됐]|확인[되됐]|알려졌)")
+
+
+def firm(sentence: str, source: str) -> bool:
+    """`achieved` 가 확실한가 — 원문에 지난 일이 하나도 없거나, 견줄 절이 지난 일이 아니다. 지난
+    일도 적힌 원문에서 어느 절을 옮긴 것인지 모르거나 "~로 나타났다" 로 맺었을 뿐이면 의심이다."""
+    src = clauses(source, True)
+    if any(c.tense == "done" for c in src):
+        near = _nearest(sentence, src)
+        return bool(near) and "done" not in near
+    return _FOUND.search(sentence) is None
+
+
+def unclear(text: str, source: str, reported: bool = False) -> list[str]:
     """이미 한 일로 읽힐 수도 있는 말 — 버리지는 않고 알린다."""
-    src, tight = clauses(source), claims.squash(source)
+    src, tight = clauses(source, reported), claims.squash(source)
     flat = " ".join(text.split())
     out: list[str] = []
     for m in _ADNOMINAL.finditer(flat):
@@ -306,10 +348,10 @@ def will_lost(before: str, after: str) -> bool:
 
 def undone(before: str, after: str) -> bool:
     """이미 한 일을 앞으로 할 일처럼 썼는가."""
-    src = clauses(before)
+    src = clauses(before, True)
     return any(
         c.tense == "plan" and _FUTURE.search(c.text) and _nearest(c.text, src) == {"done"}
-        for c in clauses(after)
+        for c in clauses(after, True)
     )
 
 

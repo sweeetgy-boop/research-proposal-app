@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import ast
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
 
+from rra.adapters.sources.periodical._source import PeriodicalSource
+from rra.compose_ext import _periodical_parts, periodicals
 from rra.compose_ext._periodical_sources import periodical_sources
 from rra.domain.models.periodical_settings import PeriodicalSettings
 from rra.settings import Settings
@@ -34,6 +37,26 @@ def test_every_source_that_is_on(cfg, settings):
     assert {lane for s in built for lane in s.lanes} == {lane.id for lane in cfg.lanes}
     for source in built:
         assert source.client.allowed == set(source.hosts), source.id
+        assert source.seconds == cfg.find.seconds_per_source
+
+
+def test_the_desk_gets_the_real_sources(cfg, settings, tmp_path, monkeypatch):
+    """가짜 모드가 아니면 설정에서 켠 자료원이 그대로 이어진다."""
+    monkeypatch.setattr(_periodical_parts, "writer", lambda parts, cfg: object())
+    monkeypatch.setattr(_periodical_parts, "printing", lambda parts, cfg: (None, None, None))
+    parts = SimpleNamespace(
+        fake=False,
+        settings=settings,
+        feature_config=lambda name, model: cfg.model_copy(update={"enabled": True}),
+        data_dir=lambda name: tmp_path / name,
+        tasks=None,
+        clock=None,
+        today=None,
+        new_token=None,
+    )
+    desk = periodicals.build(parts)
+    assert list(desk.sources) == [s.id for s in cfg.sources if s.enabled]
+    assert all(isinstance(s, PeriodicalSource) for s in desk.sources.values())
 
 
 def test_waiting_for_the_owner(cfg):

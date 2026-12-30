@@ -45,8 +45,10 @@ from rra.domain.models.edit_doc import (
 )
 from rra.domain.models.run import RetrievalSnapshot
 from rra.domain.models.table_fact import TableFact
+from rra.domain.rules import edit_asks
 from rra.domain.rules import edit_rewrite as rules
 from rra.domain.rules.edit_map import CellNotEditable, CellRejected
+from rra.domain.rules.report_checks import Doubt
 
 ME, REF = "o", "mem-1"
 BUILD = "선로 주변 배수 상태를 살피는 점검 체계를 구축한다."
@@ -106,7 +108,9 @@ class Grounds:
 
 
 class Desk:
-    def __init__(self, *answers, grounds=None, send_internal=True, texts=(BUILD, OTHER)):
+    def __init__(
+        self, *answers, grounds=None, send_internal=True, texts=(BUILD, OTHER), compare=None
+    ):
         self.docs = InMemoryEditableDoc(fixed=["app"])
         self.docs.add(ME, REF, sections(*texts))
         self.memos, self.ai = InMemoryEditMemo(), Ai(*answers)
@@ -119,6 +123,7 @@ class Desk:
             settings=SETTINGS,
             mark=lambda: "x",
             send_internal=send_internal,
+            compare=compare,
         )
 
     async def ask(self, *blocks, **kw):
@@ -536,3 +541,75 @@ def test_peek_writes_nothing(tmp_path):
     assert memos.peek("o", "r") == EditMemo()
     assert [p.name for p in tmp_path.iterdir()] == [path.name]  # 옮기지도 고치지도 않는다
     assert path.read_text("utf-8") == "{깨진"
+
+
+# ── 원래 글과 견주는 AI (ADR 0145) ─────────────────────────────
+class Compare:
+    """견주는 포트의 가짜 — said: 물음의 차례 → 다르다고 한 것. None 이면 답이 없다."""
+
+    def __init__(self, said=()):
+        self.said, self.asked = said, []
+
+    async def compare(self, items):
+        self.asked.append(list(items))
+        if self.said is None:
+            return {}
+        return {i: list(dict(self.said).get(i, [])) for i in range(len(items))}
+
+
+SWAPPED = "선로 주변 배수 상태를 살피는 관리 체계를 구축한다."
+
+
+def told(out):
+    return [n.code for n in out.changes[0].notices]
+
+
+async def test_doubts_are_shown_only_when_the_ai_sees_a_difference():
+    ask = {"action": "custom", "instruction": "쉽게"}
+    plain = await Desk([[SWAPPED]]).ask(**ask)
+    assert "swapped_words" in told(plain)  # 견주지 않으면 모두 보인다
+    same = Compare()
+    out = await Desk([[SWAPPED]], compare=same).ask(**ask)
+    assert told(out) == []
+    assert len(same.asked) == 1  # 한 번 고칠 때 한 번 묻는다
+    said = [Doubt("ai_target", "", "", "대상이 다릅니다.")]
+    out = await Desk([[SWAPPED]], compare=Compare({0: said})).ask(**ask)
+    assert {"swapped_words", "ai_target"} <= set(told(out))
+
+
+async def test_no_answer_from_the_comparing_ai_still_gives_the_text():
+    d = Desk([[SWAPPED]], compare=Compare(None))
+    out = await d.ask(action="custom", instruction="쉽게")
+    assert out.status == "ok" and {"swapped_words", "not_compared"} <= set(told(out))
+
+
+async def test_comparing_ai_never_sees_what_was_dropped_or_refused():
+    port = Compare()
+    out = await Desk([["점검 시간이 50% 줄어든다."]], compare=port).ask()
+    assert out.status == "none" and port.asked == []
+    assert (await Desk(None, compare=port).ask()).status == "failed" and port.asked == []
+
+
+async def test_only_the_chosen_answer_is_compared():
+    long = "선로 주변 배수 상태 점검 체계를 살펴 구축한다."
+    port = Compare()
+    await Desk([[long]], [["배수 점검 체계를 구축한다."]], compare=port).ask()
+    (items,) = port.asked
+    assert [i.sentence for i in items] == ["배수 점검 체계를 구축한다."]
+
+
+async def test_request_that_was_not_followed_is_said():
+    d = Desk([["배수 상태를 살피는 점검 체계를 구축한다."]])
+    out = await d.ask(action="custom", instruction="이미 구축한 것으로 써 줘")
+    assert out.notes == [edit_asks.NOT_DONE]
+    d = Desk([["배수 상태를 살피는 점검 체계를 구축한다."]])
+    out = await d.ask(action="custom", instruction="10자로 써 줘")
+    (note,) = out.notes
+    assert "요청(10자)" in note
+    assert (await Desk([["배수 점검 체계를 구축한다."]]).ask()).notes == []
+
+
+async def test_length_in_the_request_is_not_a_number_to_use():
+    d = Desk([["배수 상태를 90자 간격으로 살핀다."]])
+    out = await d.ask(action="custom", instruction="90자로 써 줘")
+    assert out.status == "none" and out.changes[0].dropped[0].reason == "number"

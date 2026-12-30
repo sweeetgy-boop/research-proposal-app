@@ -7,7 +7,9 @@ export interface RewriteParagraph { kind: "paragraph"; id: string; runs: { text:
 export interface RewriteAction { key: string; label: string; description: string; instruction: boolean }
 export interface RewriteOptions { actions: RewriteAction[]; max_paragraphs: number; max_chars: number; max_instruction_chars: number }
 export interface DiffPart { op: "same" | "add" | "del"; text: string }
-export interface RewriteNotice { code: string; message: string; items: string[] }
+/** 견주어 볼 자리 — 한쪽에만 있는 말이면 다른 쪽은 빈 글 */
+export interface NoticeSpot { before: string; after: string }
+export interface RewriteNotice { code: string; message: string; items: string[]; spots: NoticeSpot[] }
 export interface DroppedSentence { text: string; reason: string; message: string }
 export interface PassageChange {
   id: string;
@@ -19,7 +21,7 @@ export interface PassageChange {
   notices: RewriteNotice[];
   dropped: DroppedSentence[];
 }
-export interface RewriteResult { cell: string; action: string; status: "ok" | "none" | "failed"; message: string; changes: PassageChange[] }
+export interface RewriteResult { cell: string; action: string; status: "ok" | "none" | "failed"; message: string; /** 따르지 않은 요청·부탁과 다른 길이 */ notes: string[]; changes: PassageChange[] }
 export interface RewriteBody { base_version: number; base_rev: number; cell: string; blocks: RewriteParagraph[]; action: string; instruction: string }
 
 export const rewriteOptionsKey = ["editor", "ai", "actions"] as const;

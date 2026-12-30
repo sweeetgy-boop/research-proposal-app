@@ -117,6 +117,7 @@ class PeriodicalSource(Generic[O]):  # noqa: UP046 — 다른 모듈과 같은 T
         spec: SourceSpec,
         *,
         allowed: Iterable[str],
+        seconds: float = 90,  # 한 번 찾는 데 쓰는 시간 — 설정 `find.seconds_per_source`
         transport: httpx.AsyncBaseTransport | None = None,
         resolver: Resolver = resolves_private,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
@@ -126,6 +127,7 @@ class PeriodicalSource(Generic[O]):  # noqa: UP046 — 다른 모듈과 같은 T
         self.label = spec.label
         self.lanes = tuple(spec.lanes)
         self.options: O = self.Options.model_validate(spec.options)  # type: ignore[assignment]
+        self.seconds = seconds
         self._clock = clock
         # 허용 도메인(config/security.yaml) 가운데 이 자료원의 것만 — 넘겨받는 주소도 여기서 걸린다
         self.client = GuardedClient(
@@ -161,7 +163,9 @@ class PeriodicalSource(Generic[O]):  # noqa: UP046 — 다른 모듈과 같은 T
             return SourceFind()
         got, reason = Got(), None
         try:
-            await self._find(lane, period, fields, got)
+            # 바깥에서 끊으면 받은 목록까지 사라진다 — 여기서 끊고 `got` 에 쌓인 것을 돌려준다
+            async with asyncio.timeout(self.seconds):
+                await self._find(lane, period, fields, got)
         except Exception as exc:  # 까닭을 나눠 알린다. 취소(CancelledError)는 그대로 올라간다
             reason = reason_of(exc)
             logger.warning(

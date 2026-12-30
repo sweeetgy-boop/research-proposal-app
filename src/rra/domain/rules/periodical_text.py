@@ -64,6 +64,9 @@ WHY = {
 }
 
 
+MAX_BOLD = 2  # 한 문장에서 굵게 찍는 곳
+
+
 class TextRejected(ValueError):
     """저장할 수 없는 글 — `problems` 를 자리와 함께 화면에 보인다."""
 
@@ -227,7 +230,7 @@ def _parts(d: Diagram) -> tuple[int, list[str], list[str], list[Measure]]:
     return len(bars), [b.label for b in bars], [b.note for b in bars], [b.measure for b in bars]
 
 
-def _diagram_texts(d: Diagram) -> list[str]:
+def diagram_texts(d: Diagram) -> list[str]:
     _, labels, notes, _ = _parts(d)
     return [d.title, d.caption, d.condition, *labels, *notes]
 
@@ -288,7 +291,7 @@ def _ai_diagram(d: Diagram | None, base: Ground, cfg: PeriodicalSettings) -> Dia
     if d is None or diagram_problem(d, base, cfg, "") is not None:
         return None
     allowed = base.allowed(d.sources)
-    texts = (t for t in _diagram_texts(d) if t)
+    texts = (t for t in diagram_texts(d) if t)
     limit = cfg.text.sentence_chars
     return None if any(claim_reason(t, allowed, base.names, limit) for t in texts) else d
 
@@ -431,9 +434,26 @@ def _project(do: _Pass, p: ProjectProposal) -> ProjectProposal:
     return do.proposal(slot, p.model_copy(update={**texts, "basis": basis}))
 
 
+def bold_in(text: str, phrases: Iterable[str]) -> list[str]:
+    """굵게 찍을 구절 — 글에 그대로 있고 서로 겹치지 않는 앞의 두 곳. 글의 반을 넘는 구절은 굵게
+    하지 않는다."""
+    out: list[str] = []
+    for phrase in (p.strip() for p in phrases):
+        if len(phrase) < 2 or 2 * len(phrase) > len(text) or phrase not in text:
+            continue
+        if not any(phrase in o or o in phrase for o in out):
+            out.append(phrase)
+    return out[:MAX_BOLD]
+
+
 def _clean(s: Sentence) -> Sentence:
+    text = clean_sentence(s.text)
     return s.model_copy(
-        update={"text": clean_sentence(s.text), "sources": list(dict.fromkeys(s.sources))}
+        update={
+            "text": text,
+            "sources": list(dict.fromkeys(s.sources)),
+            "bold": bold_in(text, s.bold),
+        }
     )
 
 
@@ -592,6 +612,34 @@ def _collect(
     return _Pass(lines, figure, diagram, free, lambda _slot, p: p)
 
 
+def said_by_slot(content: Content) -> dict[str, str]:
+    """자리마다 찍히는 글 모두 — 도해의 글과 출처 번호가 없는 글까지."""
+    said: dict[str, list[str]] = {}
+
+    def keep(slot: str, *found: str) -> None:
+        said.setdefault(slot, []).extend(found)
+
+    def lines(slot: str, found: list[Sentence]) -> list[Sentence]:
+        keep(slot, *(s.text for s in found))
+        return found
+
+    def figure(slot: str, fig: BigFigure, _near: str) -> BigFigure:
+        keep(slot, fig.measure.text, fig.word)
+        return fig
+
+    def diagram(slot: str, d: Diagram | None) -> Diagram | None:
+        if d is not None:
+            keep(slot, *diagram_texts(d), *(m.text for m in _parts(d)[3]))
+        return d
+
+    def free(slot: str, text: str, _sources: list[str]) -> str:
+        keep(slot, text)
+        return text
+
+    _walk(content, _Pass(lines, figure, diagram, free, lambda _slot, p: p))
+    return {slot: "\n".join(found) for slot, found in said.items()}
+
+
 def _repeated(content: Content) -> str:
     """같은 id 가 두 번 든 자리 — 넘침과 확인 표시가 어느 것인지 알 수 없게 된다."""
     groups = [("highlights", content.highlights), ("news", content.news)]
@@ -667,7 +715,7 @@ def recheck(
         if d is not None:
             if p := diagram_problem(d, base, cfg, slot):
                 out.append(p)
-            texts = _diagram_texts(d)
+            texts = diagram_texts(d)
             near = "\n".join(texts)
             for text in (*texts, *(v.text for v in _parts(d)[3])):
                 out.extend(condition_problems(text, d.sources, base, slot, near))

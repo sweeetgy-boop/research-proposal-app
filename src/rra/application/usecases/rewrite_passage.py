@@ -1,8 +1,9 @@
 """고른 문단을 AI 로 고치기 (ADR 0134) — 후보와 차이만 돌려준다. **아무것도 저장하지 않는다.**
 
 순서: 문서를 읽고 고칠 수 있는 칸인지 본다 → 화면의 글(아직 저장하지 않은 글)과 그 칸의 글·이어진
-근거 자료를 모은다 → AI → 검사와 차이(`rules/edit_rewrite`). 길이·문단 수가 맞지 않으면 한 번만 다시
-시키고 문단마다 나은 답을 고른다. 권한(자기 문서)은 부르는 쪽(REST)이 먼저 본다.
+근거 자료를 모은다 → AI → 검사와 차이(`rules/edit_rewrite`) → 원래 글과 견주는 AI
+(`SentenceComparePort`, 의심만 지운다). 길이·문단 수가 맞지 않으면 한 번만 다시 시키고 문단마다
+나은 답을 고른다. 권한(자기 문서)은 부르는 쪽(REST)이 먼저 본다.
 
 번호: 고친 글은 화면에만 놓이므로 자동 저장 번호(`base_rev`)가 달라도 거절하지 않는다 — 적용한 글이
 저장될 때 충돌을 본다. 버전이 다르면 그 칸의 글이 같을 때만 받는다(문단 번호로 근거를 찾아야 한다).
@@ -29,6 +30,7 @@ from rra.application.ports.editable_doc import (
     EditConflict,
     EditMissing,
 )
+from rra.application.ports.sentence_compare import SentenceComparePort
 from rra.domain.models.edit_doc import (
     CellState,
     EditBlock,
@@ -37,8 +39,8 @@ from rra.domain.models.edit_doc import (
     RewriteAction,
     RewriteSettings,
 )
-from rra.domain.models.edit_rewrite import RewriteResult
-from rra.domain.rules import edit_conflict, edit_map
+from rra.domain.models.edit_rewrite import PassageChange, RewriteResult
+from rra.domain.rules import edit_asks, edit_compare, edit_conflict, edit_map
 from rra.domain.rules import edit_rewrite as rules
 from rra.domain.rules.edit_map import CellNotEditable, CellRejected
 from rra.domain.rules.llm_output import parse_object
@@ -74,13 +76,15 @@ class RewritePassage:
         settings: RewriteSettings,
         mark: Callable[[], str],
         send_internal: bool = True,
+        compare: SentenceComparePort | None = None,
     ):
         """mark = 새 문단 번호에 넣을 임의의 짧은 글(영문·숫자). send_internal 이 꺼져 있으면 사내
         자료를 인용한 문단은 AI 에게 보내지 않는다. 글의 출처를 알려 줄 `GroundsPort` 가 없는
-        문서(연구계획서)는 어느 글이 사내에서 왔는지 가릴 수 없으므로 통째로 보내지 않는다."""
+        문서(연구계획서)는 어느 글이 사내에서 왔는지 가릴 수 없으므로 통째로 보내지 않는다.
+        compare 가 없으면 규칙이 찾은 것을 모두 보인다."""
         self.docs, self.memos, self.sources = list(docs), memos, list(grounds)
         self.ask, self.system, self.settings = ask, system, settings
-        self.mark, self.send_internal = mark, send_internal
+        self.mark, self.send_internal, self.compare = mark, send_internal, compare
 
     def options(self) -> dict[str, Any]:
         """화면의 단추와 상한."""
@@ -156,6 +160,7 @@ class RewritePassage:
             instruction=instruction,
         )
         mark = self.mark()
+        given = edit_asks.facts(instruction)  # "200자로" 는 글의 모양이지 쓸 수 있는 수가 아니다
 
         def assess(answer: Mapping[int, Sequence[str]]) -> rules.Assessed:
             return rules.assess(
@@ -168,7 +173,7 @@ class RewritePassage:
                 max_pieces=self.settings.max_pieces,
                 mark=mark,
                 cell_texts=cell_texts,
-                instruction=instruction,
+                instruction=given,
             )
 
         answer = await self._answer(prompt, len(sources))
@@ -182,19 +187,51 @@ class RewritePassage:
             if again is not None:
                 second = await asyncio.to_thread(assess, again)
                 found = rules.better(found, second, room)  # 문단마다 나은 쪽
+        near = [rules.calm(t) for t in cell_texts]
+        asked = await asyncio.to_thread(edit_compare.questions, found, sources, near)
+        answers = None
+        if self.compare is not None and asked:
+            answers = await self.compare.compare([q.item for q in asked])
+        edit_compare.settle(found, asked, answers, sources)
         status, message = rules.summary(found.changes)
+        notes = self._notes(instruction, sources, found.changes, cell_texts)
         dropped = [d.reason for c in found.changes for d in c.dropped]
         logger.info(  # 글은 남기지 않는다
-            "editor.rewrite action=%s status=%s paragraphs=%d dropped=%d reasons=%s",
+            "editor.rewrite action=%s status=%s paragraphs=%d dropped=%d reasons=%s"
+            " asked=%d answered=%s",
             req.action,
             status,
             len(sources),
             len(dropped),
             ",".join(sorted(set(dropped))) or "-",
+            len(asked),
+            "-" if answers is None else len(answers),
         )
         return RewriteResult(
-            cell=cell.key, action=req.action, status=status, message=message, changes=found.changes
+            cell=cell.key,
+            action=req.action,
+            status=status,
+            message=message,
+            notes=notes,
+            changes=found.changes,
         )
+
+    @staticmethod
+    def _notes(
+        ask: str,
+        sources: Sequence[rules.Source],
+        changes: Sequence[PassageChange],
+        cell_texts: Sequence[str],
+    ) -> list[str]:
+        """직접 적은 요청 가운데 따르지 않은 것과 부탁한 길이와의 차이."""
+        if not ask:
+            return []
+        before = " ".join(s.text for s in sources)
+        after = " ".join(edit_map.plain(b.runs) for c in changes for b in c.blocks)
+        known = [*cell_texts, *(g for s in sources for g in s.grounds)]
+        out = edit_asks.unfollowed(ask, before, after, known)
+        length = edit_asks.length_note(ask, before, after)
+        return [*out, length] if length else out
 
     # ── 요청 확인 ─────────────────────────────────────────
     def _action(self, req: RewriteRequestIn) -> tuple[RewriteAction, str]:

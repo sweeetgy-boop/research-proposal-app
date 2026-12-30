@@ -4,10 +4,12 @@ import json
 import sqlite3
 from pathlib import Path
 
+from rra.adapters.periodicals.file_store import FilePeriodicalStore
 from rra.adapters.runs.archive import TarRunArchive
 from rra.entrypoints import cli
 from rra.settings import Settings
 from tests.ids import new_notification_id
+from tests.periodicals import issue as weekly
 
 
 class Repo:
@@ -109,6 +111,7 @@ def test_backup_and_restore_carry_feature_data_folders(monkeypatch, capsys, tmp_
     (data / "feedback" / "similar_choices.jsonl").write_text("{}\n")
     (data / "deadlines" / "sent").mkdir(parents=True)
     (data / "deadlines" / "sent" / "2026-12-19.jsonl").write_text("{}\n")
+    issue = FilePeriodicalStore(data / "periodicals").create(weekly())[0]
     settings = Settings(_env_file=None, data_dir=data, runs_dir=runs)
     monkeypatch.setattr("rra.composition.load_settings", lambda: settings)
     real = composition.build_db_maintenance
@@ -116,6 +119,7 @@ def test_backup_and_restore_carry_feature_data_folders(monkeypatch, capsys, tmp_
 
     assert cli.main(["db", "backup", "--out", str(tmp_path / "bk"), "--keep", "7"]) == cli.EXIT_OK
     out = capsys.readouterr().out
+    assert "정기 보고서: 파일 " in out and ".periodicals.tar.gz" in out
     assert "오류·건의 접수: 파일 1개, " in out and "기한 알림 기록: 파일 1개, " in out
     assert ".feedback.tar.gz" in out and ".deadlines.tar.gz" in out
     assert "지어낸 접수" not in out and "reports.jsonl" not in out  # 건수만
@@ -129,6 +133,7 @@ def test_backup_and_restore_carry_feature_data_folders(monkeypatch, capsys, tmp_
     assert (to / "data/feedback/reports/reports.jsonl").read_text() == '{"text": "지어낸 접수"}\n'
     assert (to / "data/deadlines/sent/2026-12-19.jsonl").read_text() == "{}\n"
     assert not (to / "data/feedback/similar_choices.jsonl").exists()
+    assert FilePeriodicalStore(to / "data/periodicals").get(issue.id) == issue
 
 
 def test_feature_archive_locations_follow_the_data_folder(tmp_path):

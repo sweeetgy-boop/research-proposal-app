@@ -31,6 +31,7 @@ SELECT = (
 )
 _DOI = re.compile(r"https://doi\.org/(10\.\d{4,9}/\S{1,300})")
 _WORK = re.compile(r"https://openalex\.org/(W\d{1,15})")
+_NOTICE = re.compile(r"(?:Copyright\s*)?(?:©|\([cC]\)\s*(?=20\d\d)).{0,300}$", re.DOTALL)
 _LATIN = re.compile(r"[A-Za-z][A-Za-z0-9 -]{1,60}")
 
 
@@ -54,6 +55,11 @@ def search_expr(words: tuple[str, ...]) -> str:
     """낱말마다 따옴표로 묶어 OR — 쉼표·막대는 거르기 문법이라 넣지 않는다."""
     clean = dict.fromkeys(" ".join(w.split()) for w in words if _LATIN.fullmatch(w.strip()))
     return "(" + " OR ".join(f'"{w}"' for w in clean) + ")"
+
+
+def without_notice(abstract: str) -> str:
+    """초록 끝의 저작권 줄("© 2026 저자 이름 …")을 뺀다 — 저자 이름이 드는 자리다."""
+    return _NOTICE.sub("", abstract).strip()
 
 
 class OpenAlexPeriodSource(PeriodicalSource[OpenAlexOptions]):
@@ -88,7 +94,7 @@ class OpenAlexPeriodSource(PeriodicalSource[OpenAlexOptions]):
             outlet=str(doc.raw.get("venue") or "")[:300],
             published=day,
             url=url,
-            text=cut(doc.abstract or "", self.options.text_chars),
+            text=cut(without_notice(doc.abstract or ""), self.options.text_chars),
         )
 
     async def _json(self, url: str, params: dict[str, Any]) -> dict[str, Any]:
@@ -124,15 +130,15 @@ class OpenAlexPeriodSource(PeriodicalSource[OpenAlexOptions]):
     ) -> None:
         page, received = 1, 0
         while True:
-            data = await self._json(
-                API,
-                {
-                    "filter": filters,
-                    "select": SELECT,
-                    "per-page": self.options.per_page,
-                    "page": page,
-                },
-            )
+            params = {
+                "filter": filters,
+                "select": SELECT,
+                "per-page": self.options.per_page,
+                "page": page,
+            }
+            if by_word:  # 상한에 닿아도 관련 낮은 것부터 빠지게. 검색어가 있을 때만 되는 정렬이다
+                params["sort"] = "relevance_score:desc"
+            data = await self._json(API, params)
             rows, meta = data.get("results"), data.get("meta")
             count = meta.get("count") if isinstance(meta, dict) else None
             if not isinstance(rows, list) or not isinstance(count, int) or (count and not rows):

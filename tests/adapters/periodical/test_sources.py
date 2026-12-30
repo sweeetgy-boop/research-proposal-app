@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 import logging
 from datetime import date
 
@@ -389,3 +391,55 @@ async def test_openalex_word_answers_must_be_about_rail():
     assert titles(got) == ["Imaginary metro station study"]
     got = await find("openalex", options={"rail_words": ["metro"], "journals": ["0000-0001"]})
     assert len(got.items) == 3  # 철도 학술지의 것은 거르지 않는다
+
+
+def slow_texts(seconds):
+    """목록은 받고 글을 읽다가 멈춘 자료원."""
+    source = make("molit", Site(), seconds=seconds)
+    begun = asyncio.Event()
+
+    async def never(url):
+        begun.set()
+        await asyncio.Event().wait()
+
+    source._read = never
+    return source, begun
+
+
+async def test_time_is_up_but_what_came_remains():
+    source, _ = slow_texts(0.05)
+    got = await source.find("news", WEEK, ())
+    assert len(got.items) == 4 and [f.reason for f in got.failed] == ["timeout"]
+
+
+async def test_stopped_by_the_user_goes_through():
+    source, begun = slow_texts(60)
+    task = asyncio.create_task(source.find("news", WEEK, ()))
+    await begun.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+async def test_openalex_most_relevant_first():
+    """상한에 닿으면 뒤가 빠진다. 학술지 질의에는 검색어가 없어 관련도 정렬을 쓸 수 없다."""
+    site = Site()
+    await find("openalex", site, options={"journals": ["0000-0001"]})
+    journals, words = (u.params for u in site.urls)
+    assert "sort" not in journals and words["sort"] == "relevance_score:desc"
+
+
+async def test_openalex_never_gives_author_names():
+    """묻지 않은 저자 칸이 와도, 초록 끝의 저작권 줄에 이름이 있어도 나가지 않는다."""
+
+    def answer(request):
+        data = json.loads(text("openalex.json"))
+        work = data["results"][0]
+        work["authorships"] = [{"author": {"display_name": "Gaon Hong"}}]
+        words = "Wear fell by 12%. © 2026 Gaon Hong. All rights reserved.".split()
+        work["abstract_inverted_index"] = {w: [i] for i, w in enumerate(words)}
+        return httpx.Response(200, json=data)
+
+    got = await find("openalex", Site(change=answer))
+    assert got.items[0].text == "Wear fell by 12%."
+    assert "Gaon" not in "".join(i.model_dump_json() + i.text for i in got.items)

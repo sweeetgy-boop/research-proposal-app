@@ -276,6 +276,15 @@ class RewriteAction(_Model):
         return self
 
 
+class EditCompareSettings(_Model):
+    """고친 글을 원래 글과 견주는 AI — `config/editor.yaml ai.compare` (ADR 0145)."""
+
+    enabled: bool = True  # 끄면 규칙이 찾은 것을 모두 보인다
+    batch_chars: int = Field(default=9000, ge=500)  # 한 번에 보내는 글
+    batch_sentences: int = Field(default=20, ge=1, le=200)
+    max_calls: int = Field(default=4, ge=1, le=20)  # 넘으면 남은 문장은 규칙만으로 본다
+
+
 class RewriteSettings(_Model):
     """고른 문단을 AI 로 고치기 — `config/editor.yaml ai`. 구획이 없으면 꺼짐."""
 
@@ -287,6 +296,7 @@ class RewriteSettings(_Model):
     context_chars: int = Field(default=3000, ge=0, le=20_000)  # 함께 보이는 다른 칸의 글
     ground_chars: int = Field(default=1500, ge=0, le=10_000)  # 근거 자료 하나에서 보이는 글
     max_tokens: int = Field(default=8000, ge=500, le=8192)
+    compare: EditCompareSettings = Field(default_factory=EditCompareSettings)
     actions: dict[Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,29}$")], RewriteAction] = Field(
         default_factory=dict
     )
