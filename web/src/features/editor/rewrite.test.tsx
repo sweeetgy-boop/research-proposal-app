@@ -28,10 +28,10 @@ const CHANGED: PassageChange = {
     { op: "del", text: "체계를 자세히 구축한다." },
     { op: "add", text: "체계 구축 예정" },
   ],
-  notices: [{ code: "number_lost", message: "원래 글에 있던 수가 없어졌습니다.", items: ["3곳"], spots: [{ before: "현장 3곳에서", after: "" }] }],
+  notices: [{ code: "number_lost", level: "warn", message: "원래 글에 있던 수가 없어졌습니다.", items: ["3곳"], spots: [{ before: "현장 3곳에서", after: "" }] }],
   dropped: [{ text: "시간이 50% 줄어든다.", reason: "number", message: "원래 글에 없는 수이거나 단위가 바뀌었습니다." }],
 };
-const KEPT: PassageChange = { id: TWO.id, state: "kept", before: "현장 두 곳에서 시험한다.", blocks: [TWO], diff: [], notices: [{ code: "not_answered", message: "이 문단은 고친 글을 받지 못했습니다.", items: [], spots: [] }], dropped: [] };
+const KEPT: PassageChange = { id: TWO.id, state: "kept", before: "현장 두 곳에서 시험한다.", blocks: [TWO], diff: [], notices: [{ code: "not_answered", level: "warn", message: "이 문단은 고친 글을 받지 못했습니다.", items: [], spots: [] }], dropped: [] };
 const SECOND: PassageChange = { ...KEPT, state: "changed", blocks: [para(TWO.id, "현장 2곳 시험")], diff: [{ op: "add", text: "현장 2곳 시험" }], notices: [] };
 const result = (...changes: PassageChange[]): RewriteResult => ({ cell: "need", action: "shorten", status: "ok", message: "", notes: [], changes });
 const URL_ = "/v1/editor/run-1/ai/rewrite";
@@ -78,6 +78,20 @@ it("알림은 바뀐 자리를 원래 글과 나란히 보이고, 따르지 않�
   expect(spot).toHaveTextContent("원래 글 “현장 3곳에서”");
   expect(spot).toHaveTextContent("고친 글 없음"); // 빠진 말
   expect(screen.getByRole("list", { name: "요청에 대한 안내" })).toHaveTextContent(notes[0]!);
+  await expectNoA11yViolations(container);
+});
+
+it("뜻이 바뀐 것과 말만 달라진 것을 나누어 보이고, 옅은 표시도 두 구절을 나란히 보인다", async () => {
+  const faint = { code: "ai_decor", level: "faint" as const, message: "원래 글에 없던 꾸밈말이 더해졌습니다.", items: [], spots: [{ before: "점검 체계를", after: "꼼꼼한" }] };
+  const { container } = show(result({ ...CHANGED, notices: [...CHANGED.notices, faint] }));
+  await receive();
+  const warn = screen.getByRole("list", { name: "확인할 것" });
+  const light = screen.getByRole("list", { name: "말만 달라진 곳" });
+  expect(warn).toHaveTextContent("확인: 원래 글에 있던 수가 없어졌습니다.");
+  expect(warn).not.toHaveTextContent("꾸밈말");
+  expect(light).toHaveTextContent("원래 글 “점검 체계를”고친 글 “꼼꼼한”");
+  expect(light).not.toHaveTextContent("확인:");
+  expect(container.textContent).not.toMatch(/faint|warn|decor/);
   await expectNoA11yViolations(container);
 });
 

@@ -532,7 +532,8 @@ source_modules = ["rra.domain.models.edit_rewrite", "rra.domain.rules.edit_rewri
                   "rra.domain.rules.edit_tense", "rra.domain.rules.edit_meaning",
                   "rra.domain.rules.edit_marks", "rra.domain.rules.edit_compare",
                   "rra.domain.rules.edit_asks", "rra.domain.rules.edit_names",
-                  "rra.domain.rules.edit_swaps"]
+                  "rra.domain.rules.edit_swaps", "rra.domain.rules.edit_same",
+                  "rra.domain.rules.edit_levels"]
 forbidden_modules = ["os", "shutil", "tempfile", "yaml", "json", "random", "secrets", "time",
                      "datetime", "logging", "httpx"]
 allow_indirect_imports = true
