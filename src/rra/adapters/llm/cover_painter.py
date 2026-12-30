@@ -42,6 +42,7 @@ class GeminiCoverPainter:
     ):
         self._images, self._template, self._cfg, self._ocr = images, template, cfg, ocr
         self._style = [(data, "image/jpeg") for data in style]
+        self.usd_each = cfg.price.estimate_usd
 
     async def paint(self, brief: CoverBrief) -> PaintedCover:
         prompt = cover_prompt(

@@ -341,6 +341,7 @@ class Row:
     text: str
     by: str
     result: Compared
+    sources: tuple[str, ...] = ()  # 견준 자료 — 화면의 원문 링크
 
 
 NEEDED = "아직 자료와 견주지 않은 글이 {n}곳 있습니다. [자료와 견주기]를 눌러 주십시오."
@@ -362,11 +363,12 @@ def review(issue: Issue, base: texts.Ground) -> tuple[list[Row], list[Question]]
         if (done := have.get(q.key)) is None:
             left.append(q)
         elif done.state != "same":
-            rows.append(Row(q.key, q.slot, names.get(q.slot, "글"), q.text, q.by, done))
+            rows.append(Row(q.key, q.slot, names.get(q.slot, "글"), q.text, q.by, done, q.sources))
     for c in issue.compared:  # 직접 넣은 기사의 요약 — 본문이 없어 다시 물을 수 없다
         item = base.items.get(c.item)
         if item is not None and c.state != "same" and c.key == summary_key(item.summary):
-            rows.append(Row(c.key, f"items.{c.item}", "넣은 기사의 요약", item.summary, "ai", c))
+            slot, label = f"items.{c.item}", "넣은 기사의 요약"
+            rows.append(Row(c.key, slot, label, item.summary, "ai", c, (c.item,)))
     return rows, left
 
 

@@ -16,7 +16,7 @@ import { EditStep } from "./EditStep";
 import { Files } from "./Files";
 import { FindStep } from "./FindStep";
 import { FixStep } from "./FixStep";
-import { JOB_NAME, JOB_STATUS, slotId, stepOfSlot, usd } from "./model";
+import { JOB_NAME, JOB_STATUS, anchorOf, stepOfSlot, usd } from "./model";
 import { PickStep } from "./PickStep";
 import { PlanStep } from "./PlanStep";
 import { useDraft, type Report } from "./useDraft";
@@ -50,6 +50,7 @@ function JobBar({ issue, job }: { issue: MakeIssue; job: Job }) {
       </div>
       {active && job.total > 0 && <ProgressBar value={(100 * job.done) / job.total} label={`${JOB_NAME[job.kind]} 진행률`} />}
       {job.message && <UntrustedText as="p" text={job.message} />}
+      {job.cost_usd > 0 && <p className="text-muted-foreground">이 일에 든 AI 비용 {usd(job.cost_usd)}</p>}
       {active && <p className="text-muted-foreground">화면을 닫아도 계속됩니다. 끝날 때까지 이 호의 다른 내용은 바꿀 수 없습니다.</p>}
       {!active && job.notices.length > 0 && (
         <ul className="list-disc space-y-1 pl-5" aria-label="알림">
@@ -131,10 +132,10 @@ export function Maker({ issue, about }: { issue: MakeIssue; about: About }) {
     setStep(next);
     requestAnimationFrame(() => document.getElementById("step-title")?.focus());
   };
-  const goToProblem = (p: Problem) => {
+  const goToProblem = (p: Pick<Problem, "slot" | "code">) => {
     setStep(stepOfSlot(p.slot, p.code));
     requestAnimationFrame(() => {
-      const el = document.getElementById(slotId(p.slot)) ?? document.getElementById("step-title");
+      const el = document.getElementById(anchorOf(p.slot, p.code)) ?? document.getElementById("step-title");
       el?.closest("details")?.setAttribute("open", "");
       el?.scrollIntoView?.({ block: "center" });
       el?.focus({ preventScroll: true });
@@ -160,6 +161,7 @@ export function Maker({ issue, about }: { issue: MakeIssue; about: About }) {
           {issue.kind_label} {issue.period_label} 만들기
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">
+          {issue.scheduled && "자동으로 만든 초안 · "}
           {issue.range_label} · 지금까지 든 AI 비용 {usd(spent)}
           {unknown > 0 && ` (값을 모르는 ${unknown}건은 뺌)`}
         </p>

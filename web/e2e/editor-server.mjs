@@ -20,6 +20,8 @@ rewrite("editor.yaml", /^(ai:\n {2}enabled:) *\S+/m, "$1 true");
 rewrite("final_report.yaml", /^enabled: *\S+/m, "enabled: true");
 rewrite("periodicals.yaml", /^enabled: *\S+/m, "enabled: true");
 rewrite("periodicals.yaml", /^(monthly:\n {2}enabled:) *\S+/m, "$1 true");
+rewrite("periodicals.yaml", /^(compare:\n {2}enabled:) *\S+/m, "$1 true");
+rewrite("periodicals.yaml", /^( {2}weekly: \{enabled:) *\w+/m, "$1 true"); // 다음 예정 시각만 보인다. 예약을 돌리는 것은 launchd 다
 fs.copyFileSync(path.join(root, "tests/fixtures/hwpx/proposal_form_like.hwpx"), path.join(config, "templates/proposal_korail.hwpx"));
 
 const bin = path.resolve(root, process.env.RRA_BIN ?? ".venv/bin/rra");

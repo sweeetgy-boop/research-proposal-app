@@ -164,7 +164,7 @@ function SourceTitle({ item, onDirty }: { item: Item; onDirty: StepProps["onDirt
   });
   const uid = React.useId();
   const now = draft.value!;
-  const problems = issue.problems.filter((p) => p.slot === `items.${item.id}`);
+  const problems = issue.problems.filter((p) => p.code === "item_title" && p.slot === `items.${item.id}`);
   return (
     <li className="space-y-1.5 py-3">
       <Label htmlFor={uid}>
@@ -195,7 +195,7 @@ function SourceTitle({ item, onDirty }: { item: Item; onDirty: StepProps["onDirt
 
 function SourceTitles({ items, onDirty }: { items: Item[]; onDirty: StepProps["onDirty"] }) {
   const { issue } = React.useContext(Here)!;
-  const bad = issue.problems.filter((p) => p.slot.startsWith("items.")).length;
+  const bad = issue.problems.filter((p) => p.code === "item_title").length;
   if (!items.length) return null;
   return (
     <Group title="출처">

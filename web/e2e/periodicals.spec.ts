@@ -67,6 +67,7 @@ async function cover(page: Page, draw: boolean) {
   await expect(page.getByTestId("step-cover").getByLabel("제목", { exact: true })).not.toHaveValue("");
   const pictures = page.getByRole("group", { name: "표지 그림 고르기" });
   if (draw) {
+    await expect(page.getByTestId("step-cover")).toContainText("한 번에 2장, 약 $0.10");
     await page.getByRole("button", { name: "AI로 그림 그리기" }).click();
     await finished(page, "표지 그림 그리기");
     await expect(page.getByTestId("picture-cost")).toContainText("지금까지 2장 그림 · 최대 6장 · 남은 4장 · 그림 비용 $0.10");
@@ -85,6 +86,9 @@ async function confirmAll(page: Page, name: string) {
 
 async function publish(page: Page) {
   await step(page, /확정하고 발행/);
+  await page.getByRole("button", { name: "AI로 견주기" }).click();
+  await finished(page, "원문과 견주기");
+  await expect(page.getByText("모두 견주었습니다. 더 확인할 글이 없습니다.")).toBeVisible();
   await page.getByRole("button", { name: "넘친 칸까지 점검하기" }).click();
   await expect(page.getByText("점검했습니다. 막는 것이 없습니다.")).toBeVisible(DONE);
   await page.getByTestId("step-fix").getByRole("button", { name: "확정하고 발행" }).click();

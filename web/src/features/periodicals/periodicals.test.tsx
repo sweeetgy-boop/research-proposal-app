@@ -46,11 +46,20 @@ const row = {
   edition_url: "",
   working: true,
 };
-const show = (more: object, issues: object[] = [row]) => {
+const schedule = {
+  kinds: [
+    { kind: "weekly", label: "주간", enabled: true, next_at: "2031-03-17T05:30:00+09:00", last: { issue: row.id, label: "2031년 3월 2주", at: "2031-03-09T20:30:00Z", result: "made", result_label: "초안을 만들었습니다", cost_usd: 0.314 } },
+    { kind: "monthly", label: "월간", enabled: false, next_at: null, last: { issue: "monthly-203102", label: "2031년 2월", at: "", result: "failed", result_label: "끝내지 못했습니다", cost_usd: 0 } },
+  ],
+  can_watch: true,
+  watching: false,
+};
+const show = (more: object, issues: object[] = [row], plan: object = schedule) => {
   mockFetch({
     "/healthz": { status: "ok", features: { periodicals: true } },
     "/v1/periodicals/about": about(more),
     "/v1/periodicals/periods": { periods: [] },
+    "/v1/periodicals/schedule": plan,
     "/v1/periodicals": { issues },
   });
   return renderWithProviders(<IssueList />, { route: "/trends/periodicals" });
@@ -63,20 +72,33 @@ describe("목록", () => {
     const list = await screen.findByRole("list", { name: "지난 호 목록" });
     expect(within(list).getByRole("link", { name: /주간 2031년 3월 2주 제7호/ })).toHaveAttribute("href", "/trends/periodicals/weekly-20310310");
     expect(within(list).getByText("다시 고치는 중")).toBeInTheDocument();
-    // 알림을 받는 길이 없는 서버에서는 단추도 없다
-    expect(screen.queryByText(/초안 알림 받기/)).toBeNull();
     await expectNoA11yViolations(container);
   });
   it("그 밖의 사람은 읽기만 한다", async () => {
-    show({ can_make: false, notify: true }, [{ ...row, working: undefined }]);
+    show({ can_make: false }, [{ ...row, working: undefined }]);
     await screen.findByRole("list", { name: "지난 호 목록" });
     expect(screen.queryByRole("heading", { name: "새 호 만들기" })).toBeNull();
     expect(screen.queryByText("다시 고치는 중")).toBeNull();
     expect(screen.queryByText(/초안 알림 받기/)).toBeNull();
   });
-  it("알림을 받는 길이 생기면 단추가 보인다", async () => {
-    show({ notify: false });
-    expect(await screen.findByRole("checkbox", { name: /초안 알림 받기/ })).not.toBeChecked();
+  it("예약의 다음 시각(한국 시간)과 지난 결과를 보이고, 있는 호로만 잇는다", async () => {
+    const { container } = show({}, [{ ...row, published: 0, scheduled: true }]);
+    const box = await screen.findByRole("region", { name: "자동으로 만드는 초안" });
+    expect(box).toHaveTextContent(/다음: 2031\. 3\. 17\. \(월\) 05:30/);
+    expect(box).toHaveTextContent(/초안을 만들었습니다 \(2031\. 3\. 10\. \(월\) 05:30, AI 비용 \$0\.31\)/);
+    expect(box).toHaveTextContent(/꺼져 있습니다.*2031년 2월 — 끝내지 못했습니다/);
+    await waitFor(() => expect(within(box).getAllByRole("link")).toHaveLength(1));
+    expect(within(box).getByRole("checkbox", { name: /초안 알림 받기/ })).not.toBeChecked();
+    const list = await screen.findByRole("list", { name: "지난 호 목록" });
+    expect(within(list).getByText("자동으로 만든 초안")).toBeInTheDocument();
+    await expectNoA11yViolations(container);
+  });
+  it("관리자는 예약의 결과를 보지만 알림을 켤 수 없고, 그 밖의 사람에게는 묻지도 않는다", async () => {
+    setSession("t", "admin", "관리자", "aa");
+    show({ can_make: false }, [row], { ...schedule, can_watch: false });
+    await screen.findByRole("region", { name: "자동으로 만드는 초안" });
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    clearSession();
   });
   it("읽지 못한 호는 사라지지 않고 개수로 알린다", async () => {
     show({}, [{ id: "weekly-20310303", unreadable: true }]);
@@ -320,7 +342,8 @@ describe("만드는 화면", () => {
     cost: { pictures_usd: 0, pictures: 0, unpriced_pictures: 0, text_usd: 0, unpriced_calls: 0 },
     content: weekly,
     slots: { "lead.title": "핵심 기사 제목", "lead.body": "핵심 기사 글", "lead.meaning": "우리 연구원에 주는 의미" },
-    problems: [],
+    problems: [] as object[],
+    compare: { enabled: false, needed: 0, rows: [] as object[] },
     advice: [],
     job: null,
   };
@@ -342,6 +365,75 @@ describe("만드는 화면", () => {
 
   beforeEach(() => setSession("t", "staff", "직원", "aa"));
   afterEach(() => dropKept(row.id));
+
+  const compared = (state: string, more: object = {}) => ({
+    key: "a".repeat(16),
+    slot: "lead.title",
+    label: "핵심 기사 제목",
+    text: "지어낸 제목이다",
+    by: "ai",
+    state,
+    confirmed: false,
+    found: state === "different" ? [{ kind: "part", text: "일부의 일일 수 있습니다.", mine: "모두", theirs: "" }] : [],
+    sources: ["n1", "n2"],
+    ...more,
+  });
+  const comparing = (rows: object[], needed = 0) => ({
+    ...making,
+    problems: [{ code: "compare_different", text: "여기에는 보이지 않는 까닭", slot: "lead.title", label: "핵심 기사 제목", quote: "", key: "a".repeat(16) }],
+    items: [
+      { id: "n1", title: "지어낸 자료", url: "https://example.com/a", origin: "found", published: {}, also: [], facts: [] },
+      { id: "n2", title: "주소가 이상한 자료", url: "javascript:alert(1)", origin: "entered", published: {}, also: [], facts: [] },
+    ],
+    compare: { enabled: true, needed, rows },
+  });
+  it("견주기가 꺼져 있으면 아무것도 보이지 않는다", async () => {
+    await open();
+    await go(/확정하고 발행/);
+    expect(screen.queryByText(/견주기/)).toBeNull();
+  });
+  it("다른 글과 견주지 못한 글을 까닭·자료와 함께 보이고, 표시한 줄만 확인한다", async () => {
+    const rows = [compared("different"), compared("unknown", { key: "b".repeat(16), slot: "items.n2", label: "넣은 기사의 요약", text: "지어낸 요약이다", sources: ["n2"] }), compared("different", { key: "c".repeat(16), confirmed: true, text: "이미 본 글이다" })];
+    const calls = await open({ [url]: comparing(rows), [`${url}/compared`]: () => ({ ...comparing([]), problems: [], version: 4 }) });
+    await go(/확정하고 발행/);
+    const box = screen.getByRole("region", { name: "원문과 견주기" });
+    const list = within(box).getByRole("list", { name: "확인할 글" });
+    expect(list).toHaveTextContent("일부의 일일 수 있습니다.");
+    expect(list).toHaveTextContent("짚은 구절 없음. 원문을 확인해 주십시오.");
+    expect(list).toHaveTextContent("견주지 못했습니다. 원문을 직접 확인해 주십시오.");
+    expect(within(list).getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["https://example.com/a"]);
+    // 같은 까닭을 두 번 적지 않지만, 확정은 막힌다
+    expect(within(screen.getByTestId("step-fix")).queryByText("여기에는 보이지 않는 까닭")).toBeNull();
+    expect(fixButton()).toHaveAccessibleDescription("원문과 견주기를 마치면 누를 수 있습니다.");
+    // 넣은 기사의 본문은 저장하지 않아 다시 물을 수 없다. 한꺼번에 고르는 단추도 없다
+    expect(within(box).queryByRole("button", { name: /다시 견주기|AI로 견주기|모두/ })).toBeNull();
+    await expectNoA11yViolations(box);
+    await userEvent.click(within(list).getByRole("checkbox", { name: /넣은 기사의 요약/ }));
+    await userEvent.click(within(box).getByRole("button", { name: "표시한 1곳 확인함" }));
+    await within(box).findByText("모두 견주었습니다. 더 확인할 글이 없습니다.");
+    const sent = calls.filter((c) => c.url.endsWith("/compared")).map((c) => JSON.parse(String(c.init?.body)));
+    expect(sent).toEqual([{ base_version: 3, keys: ["b".repeat(16)], checked: true }]);
+    expect(fixButton()).toBeEnabled();
+  });
+  it("넣은 기사는 자료 단계의 그 자리로, 답을 받지 못한 글은 다시 견준다", async () => {
+    const rows = [compared("unknown"), compared("unknown", { key: "b".repeat(16), slot: "items.n2", label: "넣은 기사의 요약" })];
+    let job: object | null = null;
+    const calls = await open({
+      [url]: comparing(rows),
+      [`${url}/progress`]: () => ({ version: 3, job }),
+      [`${url}/ai/compare`]: () => ({ job: (job = { id: "j", kind: "compare", status: "running", done: 0, total: 2, message: "", notices: [], cost_usd: 0.04 }) }),
+    });
+    await go(/확정하고 발행/);
+    await userEvent.click(screen.getByRole("button", { name: "넣은 자료 보기 — 넣은 기사의 요약" }));
+    await waitFor(() => expect(document.activeElement).toHaveTextContent("주소가 이상한 자료"));
+    expect(screen.getByTestId("step-find")).toBeVisible();
+    await go(/확정하고 발행/);
+    await userEvent.click(screen.getByRole("button", { name: "견주지 못한 글 다시 견주기" }));
+    expect(await screen.findByText("이 일에 든 AI 비용 $0.04")).toBeInTheDocument();
+    expect(calls.filter((c) => c.url.endsWith("/ai/compare"))).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "멈추기" })).toBeEnabled();
+    screen.getAllByRole("checkbox", { name: /원문을 보고 맞는 것을/ }).forEach((c) => expect(c).toBeDisabled());
+  });
 
   it("저장하지 않은 글이 있으면 확정도 AI 제안 확인도 할 수 없다", async () => {
     await open();
