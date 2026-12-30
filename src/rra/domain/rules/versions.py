@@ -39,6 +39,26 @@ def split_sentences(text: str) -> list[str]:
     return parts
 
 
+def edited_texts(texts: Iterable[str] | None, text: str | None) -> list[str] | None:
+    """섹션 편집이 뜻하는 문장 목록 — 통문(text)이 먼저이고, 글을 바꾸지 않는 편집이면 None.
+
+    빈 통문이 함께 온 문장 목록을 이기지 않는다: 그러면 보낸 글이 사라진다. 둘 다 비었고 통문이
+    빈 글로 왔을 때만 그 칸을 비우는 편집이다."""
+    listed = list(texts or [])
+    if text is not None and (text.strip() or not listed):
+        return split_sentences(text)
+    return listed or None
+
+
+def empties_everything(old: Iterable[Section], new: Iterable[Section]) -> bool:
+    """글이 있던 칸이 둘 이상인데 하나도 남지 않는가 — 잘못된 요청으로 본다"""
+
+    def filled(sections: Iterable[Section]) -> int:
+        return sum(1 for s in sections if any(x.text.strip() for x in s.sentences))
+
+    return filled(old) > 1 and filled(new) == 0
+
+
 def _match_key(text: str) -> str:
     return re.sub(r"\s+", " ", clean_sentence(text)).strip().rstrip(".")
 

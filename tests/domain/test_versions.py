@@ -76,3 +76,21 @@ def test_count_changed_sentences_for_stale_marker():
     assert rule.count_changed_sentences(old, [sec("a.", "B.")]) == 2  # 삭제 1 + 추가 1
     assert rule.count_changed_sentences(old, [sec("a.", "b.", "c.")]) == 1
     assert rule.count_changed_sentences(old, [sec("a.")]) == 1
+
+
+def test_blank_whole_text_never_beats_the_sentences_sent_with_it():
+    assert rule.edited_texts(["하나.", "둘."], "") == ["하나.", "둘."]
+    assert rule.edited_texts(["하나."], " \n") == ["하나."]
+    assert rule.edited_texts(["하나."], None) == ["하나."]
+    assert rule.edited_texts(["하나."], "통문이 먼저임.") == ["통문이 먼저임."]
+    assert rule.edited_texts([], "") == []  # 이 칸을 비운다
+    assert rule.edited_texts([], None) is None  # 글을 바꾸지 않는다(순서만)
+
+
+def test_only_wiping_several_sections_at_once_counts_as_emptying_everything():
+    a, b, none = sec("글."), sec("글.", key="objective"), sec(key="title")
+    gone_a, gone_b = sec(), sec(key="objective")
+    assert rule.empties_everything([a, b, none], [gone_a, gone_b, none])
+    assert not rule.empties_everything([a, b], [gone_a, b])
+    assert not rule.empties_everything([a, none], [gone_a, none])  # 하나뿐인 칸은 비울 수 있다
+    assert not rule.empties_everything([none], [none])
