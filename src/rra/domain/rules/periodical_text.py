@@ -46,6 +46,7 @@ from rra.domain.models.periodical_settings import ConditionSpec, DiagramSpec, Pe
 from rra.domain.rules import edit_measures
 from rra.domain.rules import invented_claims as claims
 from rra.domain.rules import periodical_layout as layout
+from rra.domain.rules import periodical_originals as originals
 from rra.domain.rules.foreign_script import has_foreign_script
 from rra.domain.rules.llm_output import clean_sentence
 from rra.domain.rules.periodical_names import boasts, people
@@ -179,6 +180,9 @@ def claim_reason(
         return "person"
     if unknown_numbers(text, allowed, dates):
         return "number"
+    if why := originals.invented(text, allowed):
+        return why
+    text = originals.joined(text)
     text = without_numbers(text)  # 수는 위에서 보았다
     if any(w in t for t in allowed for w in _LIMITS):
         text = _BOUND.sub("", text)
@@ -211,7 +215,9 @@ def summary_or_blank(
     """요약 한 편 — 문장마다 보고 걸린 문장이 있으면 통째로 비운다(앞뒤가 어긋나지 않게). 너무
     길거나 본문을 베낀 것도 비운다."""
     summary = clean_sentence(summary)
-    if len(summary) > MAX_SUMMARY or copied(summary, text, title, chars):
+    if len(summary) > MAX_SUMMARY or copied(
+        originals.BRACKET.sub(r"\1", summary), text, title, chars
+    ):  # 원어로 적은 긴 이름은 베낀 글이 아니다
         return ""
     allowed = [t for t in (title, outlet, text) if t]
     for part in (p.strip() for p in summary.replace(". ", ".\n").split("\n")):
@@ -778,7 +784,8 @@ def unsupported(content: Content | None, cover: Cover, base: Ground) -> list[tup
                 + [a.outlet for i in items for a in i.also]
             )
         )
-        for word in (*boasts(text), *claims.org_names(text)):
+        alone = originals.BRACKET.sub(r"\1 ", text)  # 괄호가 붙은 이름도 본다
+        for word in (*boasts(text), *claims.org_names(alone)):
             known = claims.squash(word) in hay or claims.stem(word) in hay
             if not known and (slot, word) not in out:
                 out.append((slot, word))
@@ -945,7 +952,10 @@ def trimmed(content: Content, cfg: PeriodicalSettings) -> Content:
         "accent": f"h{ids.index(content.accent) + 1}" if content.accent in ids else "",
         "news": named(content.news, "r"),
     }
-    if not isinstance(content, WeeklyContent):
+    if isinstance(content, WeeklyContent):
+        body = content.lead.body[: cfg.weekly.lead_sentences.max]
+        update["lead"] = content.lead.model_copy(update={"body": body})
+    else:
         deep = content.deep
         stages = [s.model_copy(update={"cases": s.cases[: cfg.monthly.cases]}) for s in deep.stages]
         update["proposals"] = named(content.proposals, "p", cfg.monthly.proposals)

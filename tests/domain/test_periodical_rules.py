@@ -12,6 +12,7 @@ from rra.domain.models.periodical import (
     CoverTopic,
     FoundItem,
     LaneResult,
+    NewsItem,
     Overflow,
     SourceDate,
     SourceFailure,
@@ -798,3 +799,82 @@ def test_a_dropped_trial_from_an_english_source_blocks_fixing():
         made = issue.model_copy(update={"items": items, "content": now})
         told = {(p.code, p.slot) for p in flow.fix_problems(made, CFG)}
         assert (("condition", "lead.body") in told) is blocked
+
+
+ABROAD = (
+    "Lindau University and the Valensk Institute of Track Research tested a first rail pad. "
+    "The National Railway Act and AI were discussed by the railway institute, and the Ministry of "
+    "Transport agreed."
+)
+
+
+def _abroad():
+    foreign = [
+        NewsItem(
+            id=f"n{n}", lane="overseas", source="fake", title="A rail pad", outlet="Example",
+            published=SourceDate(raw="2027-01-05", value=date(2027, 1, 5), precision="day"),
+        )
+        for n in (1, 2)
+    ]  # fmt: skip
+    return texts.ground(foreign, CFG, {"n1": ABROAD, "n2": "A rail pad was tested."})
+
+
+def _kept(said: str, source: str = "n1") -> bool:
+    body = [s(said, source)]
+    done, _ = texts.checked(WeeklyContent(lead=LeadArticle(body=body)), _abroad(), CFG)
+    return bool(done.lead.body)
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "린다우대학교(Lindau University)가 시험했다.",
+        "린다우대학교 (Lindau University)가 시험했다.",
+        "발렌스크(Valensk)의 한 대학이 시험했다.",
+        "발렌스크 선로연구소(Valensk Institute of Track Research)가 시험했다.",
+        "교통부(Ministry of Transport)가 받아들였다.",
+        "레일 접합부(joint)를 시험했다.",
+    ],
+)
+def test_a_translated_name_with_its_original_stays(said):
+    assert _kept(said)
+    assert texts.summary_or_blank(said, "A rail pad", "Example", ABROAD, 120) == said
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "가짜대학교(Fake University)가 시험했다.",  # 자료에 없는 원어
+        "가짜연구원(Institute)이 시험했다.",  # 갈래 말 하나
+        "가짜연구원(railway institute)이 시험했다.",  # 이름이 아니라 흔한 말
+        "가짜연구원(Railway Institute)이 시험했다.",  # 대소문자가 다르다
+        "가짜대학교(Lindau Univers)가 시험했다.",  # 낱말의 앞부분
+        "가짜공사(Lindau University)가 시험했다.",  # 갈래가 다르다
+        "가짜대학교(AI)가 시험했다.",
+        "가짜대학교(영국)가 시험했다.",
+        "가짜진흥원(Lindau University)이 시험했다.",  # 짝을 모르는 끝말
+        "세계 최초(first)로 시험했다.",
+        "세계최초(first) 시험이다.",
+        "국가철도법(National Railway Act)을 다뤘다.",
+        "선로혁신계획(National Railway Act)을 다뤘다.",
+        "린다우대학교는 발렌스크에 있다.",  # 원어가 없으면 전처럼 버린다
+        "린다우대학교(Lindau University)에 따르면 가짜연구원은 시험했다.",
+    ],
+)
+def test_an_original_in_brackets_lets_nothing_invented_through(said):
+    assert not _kept(said)
+    assert texts.summary_or_blank(said, "A rail pad", "Example", ABROAD, 120) == ""
+
+
+def test_the_original_must_be_in_the_cited_item_and_frees_no_other_line():
+    first, then = "린다우대학교(Lindau University)가 시험했다.", "린다우대학교는 넓다."
+    assert _kept(first) and not _kept(first, "n2")
+    body = [s(first, "n1"), s(then, "n1")]
+    done, _ = texts.checked(WeeklyContent(lead=LeadArticle(body=body)), _abroad(), CFG)
+    assert [x.text for x in done.lead.body] == [first]
+
+
+def test_a_person_writing_a_name_with_brackets_is_told():
+    mine = s("가짜대학교(가상)가 시험했다.", "n1").model_copy(update={"by": "person"})
+    now = WeeklyContent(lead=LeadArticle(body=[mine]), hand_edited=True)
+    assert ("lead.body", "가짜대학교") in texts.unsupported(now, Cover(), _abroad())

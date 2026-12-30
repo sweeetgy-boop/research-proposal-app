@@ -1,6 +1,7 @@
 """인쇄 자식 프로세스 (ADR 0147) — 표준 입력의 HTML 을 크로미움으로 찍어 표준 출력에 낸다.
 
-    출력 = JSON 한 줄 {"ok": true, "overflows": [[칸, 넘친 길이, 가장 긴 칸], …]} + PDF 바이트
+    출력 = JSON 한 줄 {"ok": true, "overflows": [[칸, 넘친 길이, 가장 긴 칸], …],
+            "lead_lines": 본문의 줄 수} + PDF 바이트
            또는 {"ok": false, "error": "<까닭>"}
 
 부모(`chromium.py`)가 최소 환경 변수만 주고 띄운다. 문서 하나 말고는 어떤 요청도 보내지 않으며,
@@ -85,13 +86,25 @@ MEASURE = """() => {
   return [...over].map(([slot, by]) => [slot, Math.round(by * 10) / 10,
     longest.get(slot) || '']);
 }"""
+# 핵심 기사 본문의 줄 수 — 작은 출처 번호는 조금 올라가 있어 반 줄까지는 같은 줄로 본다
+LINES = """() => {
+  const el = document.querySelector('[data-slot="lead.body"]');
+  if (!el) return 0;
+  const r = document.createRange(); r.selectNodeContents(el);
+  const half = parseFloat(getComputedStyle(el).lineHeight) / 2;
+  let lines = 0, last = -Infinity;
+  for (const y of [...r.getClientRects()].map((b) => b.bottom).sort((a, b) => a - b)) {
+    if (y - last > half) { lines += 1; last = y; }
+  }
+  return lines;
+}"""
 
 
 class Refused(Exception):
     """찍지 않는다. 글은 까닭의 이름."""
 
 
-def run(html: str, *, sandbox: bool = True) -> tuple[list[Any], bytes]:
+def run(html: str, *, sandbox: bool = True) -> tuple[list[Any], int, bytes]:
     from playwright.sync_api import Error, Route, sync_playwright
 
     blocked = 0
@@ -123,7 +136,7 @@ def run(html: str, *, sandbox: bool = True) -> tuple[list[Any], bytes]:
         try:
             page.goto(URL)
             page.evaluate("() => document.fonts.ready.then(() => 1)")
-            overflows = page.evaluate(MEASURE)
+            overflows, lines = page.evaluate(MEASURE), page.evaluate(LINES)
             # A4: 쪽 크기는 CSS(mm), 1240 자는 배율로 — format="A4" 는 가장자리에 흰 줄이 생긴다
             pdf = page.pdf(prefer_css_page_size=True, print_background=True, scale=SCALE)
         except Error:  # 재는 동안 다른 주소로 옮겨 가면 재던 쪽이 사라진다
@@ -134,7 +147,7 @@ def run(html: str, *, sandbox: bool = True) -> tuple[list[Any], bytes]:
         browser.close()
     if blocked or moved:
         raise Refused("request_blocked")
-    return overflows, pdf
+    return overflows, lines, pdf
 
 
 def main() -> int:
@@ -146,14 +159,15 @@ def main() -> int:
     out = sys.stdout.buffer
     try:
         html = sys.stdin.buffer.read().decode("utf-8")
-        overflows, pdf = run(html, sandbox=bool(options.get("sandbox", True)))
+        overflows, lines, pdf = run(html, sandbox=bool(options.get("sandbox", True)))
     except Refused as exc:
         out.write(json.dumps({"ok": False, "error": str(exc)}).encode() + b"\n")
         return 0
     except ModuleNotFoundError:
         out.write(json.dumps({"ok": False, "error": "no_browser"}).encode() + b"\n")
         return 0
-    out.write(json.dumps({"ok": True, "overflows": overflows}).encode() + b"\n" + pdf)
+    told = {"ok": True, "overflows": overflows, "lead_lines": lines}
+    out.write(json.dumps(told).encode() + b"\n" + pdf)
     return 0
 
 

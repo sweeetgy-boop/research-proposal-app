@@ -276,7 +276,7 @@ def test_a_child_that_cannot_yield_still_works(monkeypatch, capsysbinary):
         raise PermissionError
 
     monkeypatch.setattr(_print_worker.os, "nice", refuse)
-    monkeypatch.setattr(_print_worker, "run", lambda html, sandbox: ([], b"%PDF-"))
+    monkeypatch.setattr(_print_worker, "run", lambda html, sandbox: ([], 0, b"%PDF-"))
     monkeypatch.setattr(sys, "argv", ["worker"])
     monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(b"<p>")))
     assert _print_worker.main() == 0
@@ -366,3 +366,22 @@ def test_the_weekly_limit_is_what_fits_the_cover():
     most = settings().cover_title_chars("weekly")
     assert "cover.title" not in _slots(sheet(cover_title="뷁" * most))
     assert "cover.title" in _slots(sheet(cover_title="뷁" * (most + 1)))
+
+
+@chromium
+def test_the_printed_lines_of_the_lead_are_counted(printed):
+    """세는 줄 수가 PDF 에 찍힌 줄 수와 같다 — 굵은 글과 올려 쓴 출처 번호가 있어도."""
+    one = said("지어낸 문장이 쪽의 폭을 넘어 다음 줄로 이어질 만큼 길게 적혀 있다.", "n1")
+    one.bold = ["다음 줄로"]
+    for n in (1, 3, 5):
+        lead = content().lead.model_copy(update={"body": [one] * n, "diagram": None})
+        made = run(ChromiumPrinter(), PAGES.html(sheet(content=content(lead=lead)), picture()))
+        with pymupdf.open(stream=made.pdf) as doc:
+            spans = [s for b in doc[2].get_text("dict")["blocks"] for x in b.get("lines", [])
+                     for s in x["spans"]]  # fmt: skip
+        size = 26 * 595.3 / 1240
+        rows = {round(s["origin"][1]) for s in spans if abs(s["size"] - size) < 0.1}
+        assert made.lead_lines == len(rows)
+    assert made.lead_lines > 2 and printed.lead_lines > 0
+    month_made = run(ChromiumPrinter(), PAGES.html(month_sheet(month(4)), picture()))
+    assert month_made.lead_lines == 0
