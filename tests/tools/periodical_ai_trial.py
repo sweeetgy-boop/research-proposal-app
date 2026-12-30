@@ -1,13 +1,15 @@
 """정기 보고서의 AI 글과 표지를 실제로 한 번 돌려 본다 (ADR 0147) — 사람이 손으로 부르는 도구.
 
     .venv/bin/python tests/tools/periodical_ai_trial.py --items <자료.json> --out <새 폴더> \
-        --day 2026-12-21 [--limit-usd 1.0] [--picks 8] [--images 0] [--topic 1] [--fake]
+        --day 2026-12-21 [--limit-usd 1.0] [--picks 8] [--images 0] [--topic 1] [--pdf] [--fake]
 
 진짜 흐름(`PeriodicalDesk`)으로 찾기 → 글 → 표지 주제 → (`--images 1` 이상이면) 그림까지 간다.
 규칙이 버린 문장의 수, 단계마다의 시간과 비용을 찍는다. 글 내용은 찍지 않고 결과 폴더에만 둔다.
 
 - `--fake` 가 없으면 **실제 AI 를 부르고 돈이 든다**. 글쓰기는 `--limit-usd` 에서 멈춘다. 그림은
   장마다 약 0.06달러가 따로 든다.
+- `--pdf` 는 PDF 와 한글 파일까지 만든다(Chromium 이 있어야 한다). 넘치는 칸도 그때만
+  안다.
 - 자료는 목록이고 한 건은 {source, lane, title, outlet, date(YYYY-MM-DD), url, text} 이다. `text`
   (초록·본문)가 없는 건은 요약과 수가 비어 글감이 되지 못한다.
 - 자료와 결과는 저장소 밖에 둔다 — 결과 폴더가 저장소 안이면 멈춘다. 운영 자료는 읽지도 쓰지도
@@ -113,15 +115,20 @@ def desk(args: argparse.Namespace, rows: list[dict]) -> PeriodicalDesk:
         )
         writer = _periodical_ai.writer(parts, cfg)
         painter = _periodical_ai.painter(parts, cfg) if args.images else None
+    pages, printer, hwpx = FakePeriodicalPages(), FakePeriodicalPrinter(), FakePeriodicalHwpx()
+    if args.pdf:
+        from rra.compose_ext._periodical_parts import printing
+
+        pages, printer, hwpx = printing(SimpleNamespace(settings=settings, fake=False), cfg)
     return PeriodicalDesk(
         settings=cfg,
         store=MemoryPeriodicalStore(),
         sources={FileSource.id: FileSource(rows)},
         writer=writer,
         painter=painter,
-        pages=FakePeriodicalPages(),
-        printer=FakePeriodicalPrinter(),
-        hwpx=FakePeriodicalHwpx(),
+        pages=pages,
+        printer=printer,
+        hwpx=hwpx,
         default_covers=covers,
         runner=AsyncioTaskRunner(),
         clock=utc_stamp,
@@ -160,6 +167,9 @@ async def trial(args: argparse.Namespace) -> int:
         f"모두 글 ${spending.spent_usd:.4f} + 그림 ${pictures:.4f}"
         f" (어림한 호출 {spending.estimated}번) — 결과 {out}"
     )
+    if args.pdf:
+        (out / "issue.pdf").write_bytes(await made.pdf(done))
+        (out / "issue.hwpx").write_bytes(await made.hwpx(done))
     for problem in (await made.check(done.id)).problems:
         print(f"    확정 전에 볼 것: [{problem.code}] {problem.label}")
     return 0
@@ -180,6 +190,7 @@ def main(argv: list[str] | None = None) -> int:
     ask.add_argument("--picks", type=int, default=8)
     ask.add_argument("--images", type=int, default=0, choices=range(0, 5))
     ask.add_argument("--topic", type=int, default=1, help="그릴 표지 주제의 차례")
+    ask.add_argument("--pdf", action="store_true", help="PDF 와 한글 파일도 만든다")
     ask.add_argument("--fake", action="store_true", help="AI 를 부르지 않는다")
     args = ask.parse_args(argv)
     out = Path(args.out).resolve()

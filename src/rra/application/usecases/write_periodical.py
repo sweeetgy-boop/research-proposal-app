@@ -81,6 +81,7 @@ class WritePeriodical:
         cfg, v = self._cfg, self._voices
         prompt = (
             f"[분야] {prompts.field_list(cfg)}\n"
+            f"[조건 말] {prompts.condition_list(cfg)}\n"
             f"[요약의 길이] 한 문장 {cfg.text.sentence_chars}자까지, 두 문장까지\n\n"
             f"[자료 {len(items)}건]\n{prompts.found_list(items, cfg.ai.summary_chars)}"
         )
@@ -125,7 +126,7 @@ class WritePeriodical:
         text = self._cfg.text
         head = (
             f"[고를 수] {n + self._cfg.ai.spares}개\n"
-            f"[길이] 제목 {text.cover_title_chars}자까지(빈칸 포함), "
+            f"[길이] 제목 {self._cfg.cover_title_chars(period.kind)}자까지(빈칸 포함), "
             f"부제 {text.cover_subtitle_chars}자까지\n"
             f"[색 묶음] {prompts.palette_list(palettes)}"
         )
@@ -166,6 +167,7 @@ class WritePeriodical:
         lead = request.lead if request.lead in items else ""
         prompt = (
             f"[호] {periods.label(request.period)}\n"
+            f"[조건 말] {prompts.condition_list(cfg)}\n"
             f"[한눈에] {cfg.weekly.highlights + cfg.ai.spares}개\n"
             f"[길이] 한 문장 {cfg.text.sentence_chars}자까지, 낱말 {cfg.text.word_chars}자까지\n"
             f"[핵심 기사] {f'{lead} 로 정했다' if lead else '하나를 고른다'}\n\n"
@@ -202,6 +204,7 @@ class WritePeriodical:
         shown = prompts.item_list(request.items, cfg, request.texts, full=(lead.id,))
         prompt = (
             f"[핵심 기사의 소식] {lead.id}\n"
+            f"[조건 말] {prompts.condition_list(cfg)}\n"
             f"[길이] 한 문장 {cfg.text.sentence_chars}자까지, 낱말 {cfg.text.word_chars}자까지\n"
             f"[도해의 틀]\n{prompts.frames(cfg)}\n\n"
             f"[소식]\n{shown}"
@@ -230,7 +233,10 @@ class WritePeriodical:
         if not items:
             raise WriterFailed(NOTHING)
         shown = prompts.item_list(items, self._cfg)
-        prompt = f"[호] {periods.label(period)}\n{head}\n\n[소식]\n{shown}"
+        prompt = (
+            f"[호] {periods.label(period)}\n{head}\n"
+            f"[조건 말] {prompts.condition_list(self._cfg)}\n\n[소식]\n{shown}"
+        )
         return await self._ask(self._voices.choose, system, prompt, read, spending)
 
     async def _ask(

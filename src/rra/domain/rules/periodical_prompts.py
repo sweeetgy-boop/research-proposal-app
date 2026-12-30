@@ -90,5 +90,10 @@ def field_list(cfg: PeriodicalSettings) -> str:
     return " / ".join(f"{f.id}={f.label}" for f in cfg.fields)
 
 
+def condition_list(cfg: PeriodicalSettings) -> str:
+    """수에 붙는 조건의 이름 — 빠지면 확정이 막힌다."""
+    return " / ".join(c.label for c in cfg.conditions)
+
+
 def palette_list(palettes: Sequence[Palette]) -> str:
     return " / ".join(f"{p.id}={p.label}" for p in palettes)

@@ -156,9 +156,12 @@ async def test_topics_and_plan_survive_the_checks():
     base, spending = texts.ground(ITEMS, CFG), Spending()
     use_it = writer(llm)
     topics = await use_it.topics(WEEK, ITEMS, n=3, palettes=CFG.palettes, spending=spending)
-    kept = texts.usable_topics(topics, base, CFG)
+    kept = texts.usable_topics(topics, base, CFG, "weekly")
     assert [(t.title, t.palette) for t in kept] == [("밤의 점검", "teal")]
     plan = await use_it.plan(MONTH, ITEMS, highlights=5, topics=3, spending=spending)
     plan = texts.usable_plan(plan, base, CFG)
     assert plan.picks == ["h1"] and plan.topics[0].items == ["n1", "n3"]
     assert "핵심 7개, 심층 주제 5개" in llm.prompts[1]
+    # 표지 제목의 상한은 호의 종류마다 다르다
+    assert f"제목 {CFG.cover_title_chars('weekly')}자까지" in llm.prompts[0]
+    assert all(c.label in llm.prompts[0] for c in CFG.conditions)
