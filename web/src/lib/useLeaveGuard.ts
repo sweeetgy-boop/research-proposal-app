@@ -68,8 +68,10 @@ export function useLeaveGuard(active: boolean): LeaveGuard {
       document.removeEventListener("click", click, true);
       // 물을 것이 없어졌으면 쌓아 둔 칸을 뺀다 — 뒤로 가기를 두 번 누르게 하지 않는다. 이미 다른 곳으로 갔으면 표시가 없다
       on.current = false;
+      setTo(null); // 물을 것이 없어졌으면 열려 있던 창도 닫는다
       setTimeout(() => {
-        if (on.current || !marked()) return;
+        if (on.current) return;
+        if (!marked()) return scroll("auto"); // 이미 떠났다 — 다음 화면에는 브라우저의 스크롤 되돌리기를 돌려준다
         undoing.current = true;
         window.addEventListener("popstate", () => setTimeout(() => !marked() && scroll("auto")), { once: true });
         history.back();
