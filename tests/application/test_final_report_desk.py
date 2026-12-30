@@ -34,6 +34,7 @@ from rra.config_loader import feature_config
 from rra.domain.models.final_report_settings import FinalReportSettings
 from rra.domain.models.final_report_work import Missing
 from rra.domain.models.source_doc import (
+    Aside,
     SourceBlock,
     SourceDoc,
     SourceImage,
@@ -1112,3 +1113,138 @@ async def test_no_compare_answer_keeps_the_text_and_says_so(tmp_path):
     job = await env.done(did)
     assert job.status == "done" and "봄에는 막힘이 크게 늘었다." in texts(env.report(did))
     assert any("견주기" in m.reason for m in env.work(did).missing)
+
+
+async def test_going_back_shows_the_outline_of_that_version(env):
+    did = await written(env)
+    old = env.version(did)
+    await env.desk.propose(ME, did)
+    assert env.work(did).outline_draft is not None
+    await env.desk.restore(ME, did, base_version=env.version(did), version=old)
+    assert env.work(did).outline_draft is None
+    view = await env.desk.outline(ME, did)
+    assert view.plan == env.work(did).outline
+
+
+# ── 사람이 고친 자리 ─────────────────────────────────────────
+async def test_what_the_user_removed_does_not_come_back(env):
+    env.docs[b"c"] = doc(
+        "1. 배수로", "막힘은 비 온 뒤에 늘었다.", "부록", "점검표의 글이다.", title="셋째 자료"
+    )
+    did = await written(env, b"c")
+    before = env.report(did)
+    assert before.appendices and before.references
+
+    def change(content):
+        content["appendices"] = []
+        content["references"] = []
+        content["summary"]["content"] = []
+
+    env.edit(did, change)
+    env.desk.write(ME, did)
+    job = await env.done(did)
+    after = env.report(did)
+    assert job.status == "done" and "직접 고친" in job.message
+    assert not after.appendices and not after.references and not after.summary.content
+
+
+async def test_a_changed_title_keeps_the_chapter(env):
+    did = await written(env)
+
+    def rename(content):
+        content["chapters"][1]["sections"][0]["title"] = "내가 지은 제목"
+        content["chapters"][1]["sections"][0]["blocks"].pop(0)
+
+    env.edit(did, rename)
+    kept = env.report(did).chapters[1]
+    plan = env.work(did).outline.model_copy(deep=True)
+    plan.chapters[1].sections[0].units, moved = [], plan.chapters[1].sections[0].units
+    plan.chapters[2].sections[0].units += moved
+    await env.desk.confirm(ME, did, base_version=env.version(did), plan=plan)
+    job = env.desk.write(ME, did)
+    assert kept.id in job.skipped and kept.id not in job.chapters
+    await env.done(did)
+    after = next(c for c in env.report(did).chapters if c.id == kept.id)
+    assert after.sections[0].title == "내가 지은 제목"
+    assert [b.id for b in after.sections[0].blocks if b.kind == "paragraph"] == [
+        b.id for b in kept.sections[0].blocks if b.kind == "paragraph"
+    ]
+
+
+async def test_what_the_app_wrote_is_written_again(env):
+    """고치지 않은 것은 고친 것으로 보지 않는다 — 숫자를 다시 쓴 뒤에도."""
+    did = await picked(env)
+    env.desk.rewrite_numbers(ME, did)
+    await env.done(did)
+    env.desk.write(ME, did)
+    job = await env.done(did)
+    assert job.status == "done" and not job.message and not job.skipped
+
+
+async def test_undo_brings_the_sources_back(env):
+    did = await written(env)
+    full = env.doc(did).content
+    env.edit(did, lambda c: c["chapters"][1]["sections"][0].update(blocks=[]))
+    env.edit(did, lambda c: c.update(json.loads(json.dumps(full))))
+    assert env.report(did) == open_doc(env.doc(did)).report
+    back = env.report(did).chapters[1].sections[0].blocks
+    assert back and all(b.refs for b in back) and all(b.origin != "user" for b in back)
+
+    # 번호가 같아도 글이 다르면 그 출처가 아니다
+    env.edit(did, lambda c: c["chapters"][1]["sections"][0].update(blocks=[]))
+    pid = next(b.id for b in back if b.kind == "paragraph")
+    env.edit(
+        did,
+        lambda c: c["chapters"][1]["sections"][0].update(blocks=[paragraph(pid, "다른 글이다.")]),
+    )
+    [mine] = env.report(did).chapters[1].sections[0].blocks
+    assert not mine.refs and mine.origin == "user"
+
+
+# ── 고르지 않음으로 ──────────────────────────────────────────
+async def test_unchoosing_empties_the_text_when_asked(env):
+    did = await picked(env)
+    env.desk.rewrite_numbers(ME, did)
+    await env.done(did)
+    number = env.number(did)
+    env.desk.choose_number(ME, did, number, base_version=env.version(did), value=None)
+    report, work = env.report(did), env.work(did)
+    assert any("56건" in t for t in texts(report))
+    assert any("남아" in m.reason for m in report_status.notices(report, work))
+    assert report_status.number_targets(report, work.number_conflicts)
+    calls = env.llm.calls
+    env.desk.rewrite_numbers(ME, did)
+    assert (await env.done(did)).status == "done" and env.llm.calls == calls
+    report, work = env.report(did), env.work(did)
+    assert not any("56건" in t for t in texts(report))
+    assert not report_status.number_targets(report, work.number_conflicts)
+    env.desk.choose_number(ME, did, number, base_version=env.version(did), value="56건")
+    env.desk.rewrite_numbers(ME, did)
+    await env.done(did)
+    assert any("56건" in t for t in texts(env.report(did)))
+
+
+async def test_numbers_are_not_chosen_while_writing(env):
+    did = await env.ready()
+    env.llm.delay = 0.05
+    env.desk.write(ME, did)
+    with pytest.raises(ReportBusy):
+        env.desk.choose_number(
+            ME, did, env.number(did), base_version=env.version(did), value="56건"
+        )
+    env.desk.stop(ME, did)
+    await env.done(did)
+
+
+async def test_text_that_stays_behind_is_named(env):
+    env.docs[b"c"] = doc(
+        "가나다 보고서 표지 글",
+        "요약문",
+        "1. 배수로",
+        "막힘은 비 온 뒤에 늘었다.",
+        title="셋째 자료",
+    )
+    env.docs[b"c"].asides.append(Aside(kind="footnote", text="각주의 글이다.", near="b0004"))
+    did = await written(env, b"c")
+    said = {m.name: m.reason for m in env.work(did).missing}
+    assert "표지" in said["가나다 보고서 표지 글"] and "각주" in said["각주의 글이다."]

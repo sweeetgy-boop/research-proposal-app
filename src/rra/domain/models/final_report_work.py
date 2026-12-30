@@ -101,6 +101,7 @@ class NumberConflict(_Model):
     sure: bool = True  # False 면 같은 항목인지 확실하지 않다 — 알리기만 하고 문장을 막지 않는다
     hidden: bool = False  # 목록에 보이지 못한 것 — 그 숫자를 쓴 문장에 표시만 한다
     chosen: str | None = None  # sides 가운데 사용자가 고른 value
+    cleared: bool = False  # 골랐다가 "고르지 않음"으로 — 본문에 넣은 숫자를 도로 비워야 한다
 
 
 class Missing(_Model):
@@ -158,6 +159,8 @@ class ReportWork(_Model):
     # 목차 번호의 갈래(c·s·a) → 마지막으로 쓴 수. 없어진 장·절의 번호를 다시 쓰지 않는다
     last_parts: dict[str, int] = Field(default_factory=dict)
     displaced: list[Displaced] = Field(default_factory=list)
+    # 자리 → 앱이 마지막으로 쓴 내용의 지문(`rules/report_marks`). 지금과 다르면 사람이 고친 것이다
+    wrote: dict[str, str] = Field(default_factory=dict)
     saved: Saved | None = None
 
 

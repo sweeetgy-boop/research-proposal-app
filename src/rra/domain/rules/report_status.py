@@ -21,6 +21,10 @@ NUMBER_GONE = (
     "자료마다 다르던 숫자가 이제 다르지 않습니다. 고른 숫자로 다시 쓰기를 누르면 비워 둔 문단을 "
     "채웁니다."
 )
+LINGERS = (
+    "고르지 않음으로 바꾼 숫자가 본문 {n}곳에 아직 남아 있습니다. 고른 숫자로 다시 쓰기를 누르면 "
+    "비웁니다."
+)
 _SENTENCE = re.compile(r"(?<=[^\d\s][.!?])\s+")
 DROPPED = "뺀 자료를 근거로 쓴 곳이 {n}곳 있습니다. 다시 쓰거나 그 자료를 다시 올려 주십시오."
 SAVED_BY: dict[SavedBy, str] = {
@@ -69,6 +73,43 @@ def left_to_hand(
     return p.model_copy(update={"needs": needs, "checks": [*p.checks, *checks]})
 
 
+def _lingering(p: Paragraph, conflicts: Sequence[NumberConflict]) -> list[str]:
+    """고르지 않음으로 되돌렸는데 그 숫자가 글에 남은 항목. 사람이 적은 글은 그 사람의 뜻이다."""
+    cleared = [c for c in conflicts if c.cleared and c.chosen is None]
+    if not cleared or p.origin == "user" or not p.text.strip():
+        return []
+    return number_conflicts.involved(p.text, [(r.source, r.block) for r in p.refs], cleared)[0]
+
+
+def emptied(
+    p: Paragraph, ids: Collection[str], conflicts: Sequence[NumberConflict], taken: Collection[str]
+) -> list[Paragraph]:
+    """그 숫자를 말한 문장만 비운 문단 — 남은 글과, 숫자를 고르면 채울 빈 자리."""
+    blocks = [(r.source, r.block) for r in p.refs]
+    mine = [c for c in conflicts if c.id in ids]
+    left = " ".join(
+        s for s in _SENTENCE.split(p.text) if not number_conflicts.involved(s, blocks, mine)[0]
+    )
+    if left.count("“") != left.count("”"):  # 인용의 한쪽만 남았다
+        left = re.sub("[“”]", "", left)
+    blank = {"text": "", "bold": [], "quote": False, "checks": []}
+    needs = [f"number:{i}" for i in sorted(ids)]
+    if not left.strip():
+        return [p.model_copy(update={**blank, "needs": needs})]
+    n = 1
+    while (name := f"{p.id}-{n}") in taken:
+        n += 1
+    kept = p.model_copy(
+        update={
+            "text": left,
+            "quote": "“" in left,
+            "bold": [b for b in p.bold if b in left],
+            "checks": [c for c in p.checks if c.text in left],
+        }
+    )
+    return [kept, p.model_copy(update={**blank, "id": name, "needs": needs})]
+
+
 def ask_again(report: FinalReport, number: str) -> FinalReport:
     """숫자를 새로 고르면 직접 고치게 두었던 문단도 다시 쓸 대상이 된다."""
     new = {
@@ -102,7 +143,7 @@ def number_targets(
             continue
         blocks = [(r.source, r.block) for r in p.refs]
         _, wrong = number_conflicts.involved(p.text, blocks, conflicts)
-        if wrong:
+        if wrong := [*wrong, *_lingering(p, conflicts)]:
             out.append((where, p, wrong))
     return out
 
@@ -128,10 +169,26 @@ def notices(report: FinalReport, work: ReportWork) -> list[Missing]:
         for where, p, _ in number_targets(report, work.number_conflicts)
         if not p.text.strip() and not known & set(_ids(p))
     ]
+    for c in work.number_conflicts:
+        n = sum(c.id in _lingering(p, [c]) for _, p in report_layout.paragraphs(report))
+        if n:
+            out.append(Missing(kind="text", reason=LINGERS.format(n=n), name=c.item))
     if hidden := sum(c.hidden for c in work.number_conflicts):
         out.append(Missing(kind="text", reason=HIDDEN.format(n=hidden)))
     out += [Missing(kind="text", reason=n.message) for n in dropped_notices(report, work)]
     return out + [Missing(kind="text", reason=DISPLACED, name=d.title) for d in work.displaced]
+
+
+def used_counts(report: FinalReport) -> dict[str, dict[str, int]]:
+    """자료 id → 그것을 근거로 쓴 문단과 표·그림의 수 — 자료를 빼기 전에 보인다."""
+    out: dict[str, dict[str, int]] = {}
+    found = [("paragraphs", p) for _, p in report_layout.paragraphs(report)]
+    found += [("objects", b) for b in report_layout.reading_blocks(report)
+              if not isinstance(b, Paragraph)]  # fmt: skip
+    for key, block in found:
+        for source in {r.source for r in block.refs}:
+            out.setdefault(source, {"paragraphs": 0, "objects": 0})[key] += 1
+    return out
 
 
 def dropped_notices(report: FinalReport, work: ReportWork) -> tuple[RenderNotice, ...]:

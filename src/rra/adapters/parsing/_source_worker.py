@@ -146,12 +146,15 @@ def _extract(data: bytes, limits: dict[str, Any]) -> dict[str, Any]:
     if raw.pages:
         verdict, pages = scan_check.judge(raw.pages, cfg)
     doc: SourceDoc = source_structure.assemble(raw, actual, cfg)  # type: ignore[arg-type]
+    text, pictures = source_structure.bulk(doc)
     if not raw.pages:
-        verdict = scan_check.judge_whole(*source_structure.bulk(doc), cfg)
+        verdict = scan_check.judge_whole(text, pictures, cfg)
     if verdict == "whole":
         raise Rejected("scanned")
     if verdict == "blank":
         raise Rejected("no_text")
+    if not scan_check.count_text(text)[0]:  # 쪽번호나 머리말만 읽혔다 — 그림뿐인 파일
+        doc.issues.insert(0, ReadIssue(code="no_body", message=source_messages.issue("no_body")))
     if pages:
         text = source_messages.issue("scanned_pages", pages=pages)
         issue = ReadIssue(code="scanned_pages", message=text, pages=pages, count=len(pages))

@@ -282,7 +282,32 @@ def test_broken_answers():
     odd = {"paragraphs": [1, {"text": 3}, {"text": " "}, {"text": "글", "refs": "p1"}]}
     assert rw.read_answers(odd, CFG) == [rw.Answer("글", ())]
     many = {"paragraphs": [{"text": "글이다", "refs": ["p1"]}] * 99}
-    assert len(rw.read_answers(many, CFG)) == CFG.max_paragraphs
+    assert len(rw.read_answers(many, CFG)) == 99  # 뒤를 말없이 버리지 않는다
+    long = {"paragraphs": [{"text": "막힘이 늘었다. " * 500, "refs": ["p1"]}]}
+    got = rw.read_answers(long, CFG)
+    assert len(got) > 1 and all(a.refs == ("p1",) and a.text.endswith("다.") for a in got)
+    assert sum(a.text.count("막힘") for a in got) == 500
+
+
+def test_a_long_passage_is_sent_in_pieces_and_nothing_is_cut():
+    text = " ".join(f"{n}번째 점검에서 막힘을 보았다." for n in range(300))
+    grid = table("점검", [["곳", "막힘(건)"], *[[f"{n}번 배수로", str(n)] for n in range(400)]])
+    docs = {"src1": doc("1. 배수로", text, grid)}
+    keys = ["src1:b0002", "src1:b0004"]
+    found = rw.split_long(rw.passages_of(keys, docs, [keys[1]]), 1000)
+    assert len({p.code for p in found}) == len(found) and {p.block for p in found} == {
+        "b0002", "b0004"
+    }  # fmt: skip
+    words = [p for p in found if not p.pointer]
+    assert " ".join(p.text for p in words) == text and all(p.text.endswith("다.") for p in words)
+    rows = [p.text.split("\n") for p in found if p.pointer]
+    assert all(r[0] == "곳 | 막힘(건)" for r in rows) and sum(len(r) - 1 for r in rows) == 400
+
+
+def test_a_sentence_longer_than_the_limit_is_cut_between_words():
+    text = "가나다라 " * 400
+    parts = rw.pieces(text.strip(), 300)
+    assert " ".join(parts) == text.strip() and max(map(len, parts)) <= 300
 
 
 def test_summary_rests_on_the_written_text_and_keeps_its_sources():

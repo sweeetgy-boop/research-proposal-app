@@ -409,9 +409,11 @@ def keep_choices(new: list[NumberConflict], old: Sequence[NumberConflict]) -> li
     def key(c: NumberConflict) -> tuple:
         return c.item, tuple(sorted(s.value for s in c.sides))
 
-    chosen = {key(c): c for c in old if c.chosen is not None}
+    chosen = {key(c): c for c in old if c.chosen is not None or c.cleared}
     return [
-        c.model_copy(update={"chosen": chosen[key(c)].chosen}) if key(c) in chosen else c
+        c.model_copy(update={k: getattr(chosen[key(c)], k) for k in ("chosen", "cleared")})
+        if key(c) in chosen
+        else c
         for c in new
     ]
 

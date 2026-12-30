@@ -16,7 +16,7 @@ import contextlib
 import hashlib
 import json
 import logging
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 from weakref import WeakValueDictionary
@@ -66,6 +66,7 @@ from rra.domain.rules import (
     report_edit,
     report_front,
     report_layout,
+    report_marks,
     report_status,
     report_writing,
     source_outline,
@@ -81,6 +82,7 @@ SAVE_TRIES = 5
 
 BUSY = "지금 이 보고서를 쓰고 있습니다. 끝나거나 멈춘 뒤에 다시 해 주십시오."
 KEPT_BY_HAND = "직접 고친 장은 그대로 두었습니다. 다시 쓰려면 그 장을 골라 주십시오."
+KEPT_AROUND = "직접 고친 부록·실용화 추진제안서·요약문은 그대로 두었습니다."
 KEPT_OLD = "쓸 수 있는 글을 받지 못해 전의 글을 그대로 두었습니다."
 NO_OUTLINE = "목차를 먼저 확정해 주십시오."
 NO_SOURCES = "자료를 먼저 올려 주십시오."
@@ -207,10 +209,15 @@ class FinalReportDesk:
         base: int,
         by: SavedBy,
         job: str = "",
+        fresh: Collection[str] = (),
     ) -> WorkDoc:
+        """fresh: 앱이 새로 쓴 자리(`report_marks`)."""
         if report_layout.duplicate_ids(report):  # 번호와 가리키기가 어긋나고 한글 파일도 못 만든다
             raise ReportRejected(report_edit.TWICE)
         title = one_line(report.front.title)[:200] or now.doc.title
+        if by not in ("edit", "restore"):
+            wrote = report_marks.carried(now.report, report, work.wrote, fresh)
+            work = work.model_copy(update={"wrote": wrote})
         if report != now.report or work != now.work:
             work = work.model_copy(
                 update={"saved": Saved(version=now.doc.version + 1, by=by, job=job)}
@@ -225,7 +232,13 @@ class FinalReportDesk:
         ).doc
 
     def _apply(
-        self, owner: str, doc_id: str, change: Change, by: SavedBy, job: str = ""
+        self,
+        owner: str,
+        doc_id: str,
+        change: Change,
+        by: SavedBy,
+        job: str = "",
+        fresh: Collection[str] = (),
     ) -> WorkDoc:
         """최신 문서에 바꿀 것만 얹어 저장한다. 다른 프로세스가 끼어들면 다시 읽는다."""
         for left in range(SAVE_TRIES, 0, -1):
@@ -234,7 +247,7 @@ class FinalReportDesk:
             if made is None:
                 return now.doc
             try:
-                return self._save(owner, now, *made, now.doc.version, by, job)
+                return self._save(owner, now, *made, now.doc.version, by, job, fresh)
             except DocConflict:
                 if left == 1:
                     raise
@@ -245,8 +258,18 @@ class FinalReportDesk:
     ) -> WorkDoc:
         """사람이 고친 내용."""
         now = self._open(owner, doc_id)
-        report = report_edit.guard(now.report, content, self.settings)
+        report = self.guarded(now.doc, content)
         return self._save(owner, now, report, now.work, base_version, "edit")
+
+    def guarded(self, doc: WorkDoc, content: Mapping[str, Any]) -> FinalReport:
+        """받을 수 있게 고친 내용 — 출처는 지금 판에서, 실행 취소로 되돌아온 것은 저장된 앞 판에서
+        잇는다."""
+        current = report_edit.read(doc.content)
+        earlier: Iterable[FinalReport] = ()
+        if report_edit.strangers(current, content):
+            versions = self.projects.doc_versions(doc.user, doc.id)
+            earlier = (report_edit.read(d.content) for d in reversed(versions))
+        return report_edit.guard(current, content, self.settings, earlier)
 
     def versions(self, owner: str, doc_id: str) -> list[tuple[WorkDoc, str]]:
         """저장된 판과 그 이름 — 새것부터. 지금 판도 넣는다."""
@@ -268,6 +291,8 @@ class FinalReportDesk:
                 update={
                     "outline": source_outline.without_sources(outline, have) if outline else None,
                     "last_parts": _last_parts(now),
+                    "wrote": old.work.wrote,
+                    "outline_draft": None,  # 되돌린 판의 확정한 목차가 보이게
                     "missing": [m for m in old.work.missing if not m.source or m.source in have],
                 }
             )
@@ -576,13 +601,21 @@ class FinalReportDesk:
         self, owner: str, doc_id: str, number: str, *, base_version: int, value: str | None
     ) -> WorkDoc:
         now = self._open(owner, doc_id)
+        self._idle(owner, doc_id)  # 쓰는 가운데 바꾸면 앞뒤 장이 다른 숫자를 쓴다
         found = next((c for c in now.work.number_conflicts if c.id == number), None)
         if found is None:
             raise DocNotFound(doc_id)
         if value is not None and value not in [s.value for s in found.sides]:
             raise ReportRejected("자료에 적힌 숫자 가운데에서 골라 주십시오.")
         conflicts = [
-            c.model_copy(update={"chosen": value}) if c.id == number else c
+            c.model_copy(
+                update={
+                    "chosen": value,
+                    "cleared": value is None and (c.cleared or c.chosen is not None),
+                }
+            )
+            if c.id == number
+            else c
             for c in now.work.number_conflicts
         ]
         work = now.work.model_copy(update={"number_conflicts": conflicts})
@@ -616,16 +649,17 @@ class FinalReportDesk:
         if chapters is None:
             left = [c for c in now.report.chapters if c.status != "written"]
             # 목차가 바뀌어 다시 쓸 장이라도 사람이 고친 글이 있으면 고르지 않는 한 덮지 않는다
-            mine = [c.id for c in left if report_edit.edited(c)]
-            todo = [c.id for c in left if not report_edit.edited(c)]
+            touched = _touched(now)
+            mine = [c.id for c in left if c.id in touched]
+            todo = [c.id for c in left if c.id not in touched]
             # 골라 다시 쓰다 끝내지 못한 장 — 있던 글을 두었으므로 "다 쓴 장"으로 보인다
             again = [
                 every[c]
                 for c in _unfinished(self.progress(owner, doc_id))
                 if c in every and every[c].status == "written"
             ]
-            mine += [c.id for c in again if report_edit.edited(c)]
-            todo += [c.id for c in again if not report_edit.edited(c)]
+            mine += [c.id for c in again if c.id in touched]
+            todo += [c.id for c in again if c.id not in touched]
             todo = [c for c in every if c in todo]
         else:
             if any(c not in every for c in chapters):
@@ -738,6 +772,10 @@ class FinalReportDesk:
         ), "write", run.job.id)  # fmt: skip
         lost: list[str] = []  # 다 쓰지 못한 장마다 까닭 하나
         silent = 0  # 답을 하나도 받지 못한 장이 이어진 수
+        used = {u.id for p in spots.values() for u in p.units} | set(outline.practical)
+        left = report_writing.not_moved(docs, units, used)
+        self._apply(owner, doc_id, lambda o: _changed(o, _merge_missing(o.work, {""}, left)),
+                    "write", run.job.id)  # fmt: skip
         plans, homes = {c.id: c for c in outline.chapters}, _homes(spots)
         for cid in run.job.chapters:
             if run.stopping():
@@ -786,7 +824,7 @@ class FinalReportDesk:
                 lost = _displaced(work, latest.report, report)
                 return report, work.model_copy(update={"displaced": lost})
 
-            self._apply(owner, doc_id, change, "write", run.job.id)
+            self._apply(owner, doc_id, change, "write", run.job.id, fresh={cid})
             if kept:
                 run.note(skipped=[*run.job.skipped, cid])
             elif result.ok and not result.why:
@@ -814,7 +852,8 @@ class FinalReportDesk:
         """본문이 모두 끝난 뒤 — 부록·참고문헌·실용화 추진제안서·요약문. 사람이 고친 것은 둔다.
         AI 의 답을 받지 못한 것이 있으면 그 까닭을 돌려준다."""
         now = self._open(run.owner, run.doc_id)
-        if any(c.status != "written" and not report_edit.edited(c) for c in now.report.chapters):
+        touched = _touched(now)
+        if any(c.status != "written" and c.id not in touched for c in now.report.chapters):
             return ""
         run.note(current="around", step=0, steps=0)
         page = self.settings.layout.page
@@ -833,44 +872,54 @@ class FinalReportDesk:
             source_outline.Placed("practical", chosen, ()), spots, docs, conflicts, run.budget
         )
         summary, dropped, unsaid = await self._compose.summary(now.report, run.budget)
-        before = now.report
+        before = report_marks.places(now.report)
+        wrote: set[str] = set()
+        kept_by_hand: list[str] = []
 
         def change(latest: Opened) -> tuple[FinalReport, ReportWork]:
             report, work = latest.report, latest.work
+            here = report_marks.places(report)
+            # 앞서 고쳤거나, 쓰는 사이 고친 자리
+            mine = _touched(latest) | {k for k in {*before, *here} if before.get(k) != here.get(k)}
+            wrote.clear()
             used = report_front.used_sources(report)
             auto = report_front.references(docs, work.sources, used, self.settings)
-            new: dict[str, Any] = {"references": _merged(report.references, auto)}
+            new: dict[str, Any] = {"references": _merged(report.references, auto, mine)}
             fresh: dict[str, list[Any]] = {}  # 새로 넣는 것
-            if report.appendices == before.appendices and not report_edit.by_hand(
-                b for a in report.appendices for b in a.blocks
-            ):
-                new["appendices"] = appendices
-                fresh |= {a.id: a.blocks for a in appendices}
+            have = {a.id: a for a in report.appendices}
+            made_now = [a for a in appendices if a.id not in mine]
+            fresh |= {a.id: a.blocks for a in made_now}
+            planned = {a.id for a in appendices}
+            new["appendices"] = [
+                *(have.get(a.id, a) if a.id in mine else a for a in appendices
+                  if a.id not in mine or a.id in have),
+                *(a for a in report.appendices if a.id in mine and a.id not in planned),
+            ]  # fmt: skip
             kept = practical.empty and bool(report.practical)
-            if (
-                report.practical == before.practical
-                and not report_edit.by_hand(report.practical)
-                and not kept
-            ):
+            if "practical" not in mine and not kept:
                 new["practical"] = [b for b in practical.blocks if isinstance(b, Paragraph)]
                 fresh["practical"] = new["practical"]
             parts = {}
             for key in ReportSummary.model_fields:
-                mine = getattr(report.summary, key)
-                changed = mine != getattr(before.summary, key) or report_edit.by_hand(mine)
-                made = getattr(summary, key)
-                parts[key] = mine if changed or not made else made
-                if parts[key] is not mine:
+                there, made = getattr(report.summary, key), getattr(summary, key)
+                keep = f"summary.{key}" in mine or not made
+                parts[key] = there if keep else made
+                if not keep:
                     fresh[f"summary.{key}"] = made
             new["summary"] = ReportSummary(**parts)
             new = _fitted(report, new, fresh)
+            wrote.update(fresh)
+            if mine & {*planned, "practical", *(f"summary.{k}" for k in parts)}:
+                kept_by_hand.append(KEPT_AROUND)
             places = {"practical", *(f"summary.{k}" for k in ReportSummary.model_fields)}
             report = report.model_copy(update=new)
             ranked = self._ranked(report, work.number_conflicts)
             work = work.model_copy(update={"number_conflicts": ranked})
             return report, _merge_missing(work, places, [*practical.missing, *dropped])
 
-        self._apply(run.owner, run.doc_id, change, "write", run.job.id)
+        self._apply(run.owner, run.doc_id, change, "write", run.job.id, fresh=wrote)
+        if kept_by_hand:
+            run.note(message=f"{run.job.message} {KEPT_AROUND}".strip())
         return practical.why or unsaid
 
     async def _numbers(self, run: _Run) -> None:
@@ -883,13 +932,19 @@ class FinalReportDesk:
         objects = placeable(spots, docs, self.settings.layout.page)
         titles = {s.id: (c.title, s.title) for c in now.report.chapters for s in c.sections}
         run.note(steps=len(targets))
+        open_ids = {c.id for c in conflicts if c.chosen is None}
         left, silent = 0, 0
         lost: list[str] = []
         for where, paragraph, ids in targets:
             if run.stopping():
                 raise asyncio.CancelledError
             made, notes = None, ()
-            if paragraph.origin != "user":
+            unset = [i for i in ids if i in open_ids]
+            if unset:  # 고르지 않음으로 되돌린 숫자 — AI 없이 그 문장만 비운다
+                made = report_status.emptied(
+                    paragraph, unset, conflicts, report_edit.all_ids(now.report)
+                )
+            elif paragraph.origin != "user":
                 got = await self._compose.again(
                     paragraph, where, *titles.get(where, ("", "")), objects, docs, conflicts,
                     ids, run.budget,
@@ -910,7 +965,7 @@ class FinalReportDesk:
             def change(
                 latest: Opened,
                 old: Paragraph = paragraph,
-                new: Paragraph = made,
+                new: Paragraph | list[Paragraph] = made,
                 notes: Sequence[Missing] = notes,
             ) -> tuple[FinalReport, ReportWork] | None:
                 if all(p != old for _, p in report_layout.paragraphs(latest.report)):
@@ -1077,14 +1132,16 @@ def _fitted(
     """새로 넣는 부록·실용화·요약문의 번호가 그대로 두는 자리와도, 서로도 겹치지 않게."""
     summary = new["summary"]
     empty = {k: [] for k in ReportSummary.model_fields if f"summary.{k}" in fresh}
-    stays = {k: [] for k in ("appendices", "practical") if k in new}
+    stays: dict[str, Any] = {"practical": []} if "practical" in new else {}
+    stays["appendices"] = [a for a in new["appendices"] if a.id not in fresh]
     stays["summary"] = summary.model_copy(update=empty)
     taken = report_edit.all_ids(report.model_copy(update=stays))
     taken |= {a.id for a in new.get("appendices", ())}
     done = {k: report_edit.fit(v, taken) for k, v in fresh.items()}
     out = {**new, "summary": summary.model_copy(update={k: done[f"summary.{k}"] for k in empty})}
-    if "appendices" in new:
-        out["appendices"] = [a.model_copy(update={"blocks": done[a.id]}) for a in new["appendices"]]
+    out["appendices"] = [
+        a.model_copy(update={"blocks": done.get(a.id, a.blocks)}) for a in new["appendices"]
+    ]
     if "practical" in new:
         out["practical"] = done["practical"]
     return out
@@ -1129,6 +1186,10 @@ def _merge_missing(work: ReportWork, places: set[str], new: Sequence[Missing]) -
     return work.model_copy(update={"missing": [*kept, *new]})
 
 
+def _changed(now: Opened, work: ReportWork) -> tuple[FinalReport, ReportWork] | None:
+    return (now.report, work) if work != now.work else None
+
+
 def _set_missing(
     now: Opened, found: list[Missing], *, lost: bool
 ) -> tuple[FinalReport, ReportWork] | None:
@@ -1139,14 +1200,28 @@ def _set_missing(
     return now.report, now.work.model_copy(update={"missing": made})
 
 
-def _merged(mine: Sequence[Reference], auto: Sequence[Reference]) -> list[Reference]:
-    """있던 줄(사람이 고쳤을 수 있다)은 두고 없는 것만 더한다."""
+def _touched(now: Opened) -> set[str]:
+    """사람이 고친 자리 — 글에 붙은 표시(origin)와 앱이 쓴 내용의 지문으로 안다."""
+    report = now.report
+    out = report_marks.touched(report, now.work.wrote)
+    out |= {c.id for c in report.chapters if report_edit.edited(c)}
+    out |= {a.id for a in report.appendices if report_edit.by_hand(a.blocks)}
+    parts = {"practical": report.practical}
+    parts |= {f"summary.{k}": getattr(report.summary, k) for k in ReportSummary.model_fields}
+    return out | {k for k, blocks in parts.items() if report_edit.by_hand(blocks)}
+
+
+def _merged(
+    mine: Sequence[Reference], auto: Sequence[Reference], touched: Collection[str]
+) -> list[Reference]:
+    """있던 줄(사람이 고쳤을 수 있다)은 두고 없는 것만 더한다. 사람이 지운 줄은 다시 넣지 않는다."""
     out, used = list(mine), {r.id for r in mine}
     texts = {source_outline.tight(r.text) for r in mine}
     sources = {r.source_id for r in mine if r.source_id}
     n = 0
     for ref in auto:
-        if source_outline.tight(ref.text) in texts or ref.source_id in sources:
+        gone = report_marks.ref_key(ref) in touched
+        if source_outline.tight(ref.text) in texts or ref.source_id in sources or gone:
             continue
         while f"r{(n := n + 1)}" in used:
             pass

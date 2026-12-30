@@ -48,15 +48,19 @@ def read(content: Mapping[str, Any]) -> FinalReport:
 
 
 def guard(
-    current: FinalReport, submitted: Mapping[str, Any], cfg: FinalReportSettings
+    current: FinalReport,
+    submitted: Mapping[str, Any],
+    cfg: FinalReportSettings,
+    earlier: Iterable[FinalReport] = (),
 ) -> FinalReport:
+    """earlier: 저장된 앞 판(새것부터) — 지웠다가 실행 취소로 되돌린 것의 출처를 찾는다."""
     try:
         new = FinalReport.model_validate(submitted)
     except ValidationError:
         raise EditRejected(BAD_SHAPE) from None
     if report_layout.duplicate_ids(new):
         raise EditRejected(TWICE)
-    old = _Old(current)
+    old = _Old(current, earlier if strangers(current, submitted) else ())
     _shape(current, new, cfg)
     chapters = [
         c.model_copy(
@@ -115,15 +119,42 @@ def _front_refs(current: FinalReport, new: FinalReport) -> dict[str, list]:
     }
 
 
+def _known(report: FinalReport) -> dict[str, Block]:
+    out: dict[str, Block] = {b.id: b for b in report_layout.reading_blocks(report)}
+    return out | {p.id: p for _, p in report_layout.paragraphs(report)}
+
+
+def strangers(current: FinalReport, submitted: Mapping[str, Any]) -> bool:
+    """지금 판에 없는 번호의 문단·표·그림이 있는가 — 새로 만들었거나 실행 취소로 되돌아온 것."""
+    try:
+        new = FinalReport.model_validate(submitted)
+    except ValidationError:
+        return False  # 까닭은 `guard` 가 말한다
+    return bool(_known(new).keys() - _known(current).keys())
+
+
 class _Old:
     """지금 내용의 문단·표·그림을 번호로 찾는다."""
 
-    def __init__(self, report: FinalReport):
-        self.known: dict[str, Block] = {b.id: b for b in report_layout.reading_blocks(report)}
-        self.known.update((p.id, p) for _, p in report_layout.paragraphs(report))
+    def __init__(self, report: FinalReport, earlier: Iterable[FinalReport] = ()):
+        self.known = _known(report)
+        self.earlier = [_known(old) for old in earlier]
         self.refs = {r.id: r for r in report.references}
         self.status = {c.id: c.status for c in report.chapters}
         self.images = {b.image: b for b in self.known.values() if isinstance(b, FigureBlock)}
+
+    def _was(self, new: Block) -> Block | None:
+        """지금 판의 그것, 없으면 앞 판의 것. 문단의 번호는 장을 다시 쓰면 되쓰이므로 앞 판의 문단은
+        글까지 같아야 그것이다(표·그림의 번호는 자료에서 온다)."""
+        if (found := self.known.get(new.id)) is not None:
+            return found
+        for old in self.earlier:
+            found = old.get(new.id)
+            if found is None:
+                continue
+            if not isinstance(new, Paragraph) or _words(found) == _words(new):
+                return found
+        return None
 
     def paragraphs(self, items: Iterable[Paragraph]) -> list[Paragraph]:
         return [self._paragraph(p) for p in items]
@@ -140,8 +171,9 @@ class _Old:
         return out
 
     def _paragraph(self, new: Paragraph) -> Paragraph:
-        _long(new.text)
-        was = self.known.get(new.id)
+        was = self._was(new)
+        if not isinstance(was, Paragraph) or was.text != new.text:
+            _long(new.text)
         bold = [b for b in new.bold if b and b in new.text]
         if not isinstance(was, Paragraph):
             fixed = {"refs": [], "quote": False, "origin": "user", "needs": [], "bold": bold}
@@ -161,8 +193,8 @@ class _Old:
         )
 
     def _table(self, new: TableBlock) -> TableBlock:
-        _long(new.title, *new.notes, *(c.text for row in new.rows for c in row))
-        was = self.known.get(new.id)
+        was = self._was(new)
+        _long(*(_said(new) - (_said(was) if isinstance(was, TableBlock) else set())))
         if not isinstance(was, TableBlock):
             return new.model_copy(update={"refs": [], "origin": "user"})
         if _form(new) != _form(was):
@@ -172,17 +204,22 @@ class _Old:
         return new.model_copy(update={"refs": was.refs, "origin": _origin(was, new)})
 
     def _figure(self, new: FigureBlock) -> FigureBlock:
-        _long(new.title, *new.notes)
-        was = self.known.get(new.id)
+        was = self._was(new)
         if not isinstance(was, FigureBlock):
             raise EditRejected("그림은 올린 자료에서만 가져옵니다.")
+        _long(*({new.title, *new.notes} - {was.title, *was.notes}))
         keep = {k: getattr(was, k) for k in ("image", "width_mm", "height_mm", "refs")}
         return new.model_copy(update={**keep, "origin": _origin(was, new)})
 
     def reference(self, new: Reference) -> Reference:
-        _long(new.text)
         was = self.refs.get(new.id)
+        if was is None or was.text != new.text:
+            _long(new.text)
         return new.model_copy(update={"source_id": was.source_id if was else None})
+
+
+def _said(table: TableBlock) -> set[str]:
+    return {table.title, *table.notes, *(c.text for row in table.rows for c in row)}
 
 
 def _origin(was: TableBlock | FigureBlock, new: TableBlock | FigureBlock) -> Origin:
@@ -334,11 +371,17 @@ def sent_home(before: FinalReport, new: FinalReport, homes: Mapping[str, str]) -
     )
 
 
-def replace_paragraphs(report: FinalReport, new: Mapping[str, Paragraph]) -> FinalReport:
-    """번호가 같은 본문 문단을 바꾼다."""
+def replace_paragraphs(
+    report: FinalReport, new: Mapping[str, Paragraph | list[Paragraph]]
+) -> FinalReport:
+    """번호가 같은 본문 문단을 바꾼다. 하나를 여럿으로 나눌 수도 있다."""
 
     def swap(items: Iterable[Any]) -> list[Any]:
-        return [new.get(b.id, b) for b in items]
+        out: list[Any] = []
+        for b in items:
+            made = new.get(b.id, b)
+            out += made if isinstance(made, list) else [made]
+        return out
 
     return report.model_copy(
         update={

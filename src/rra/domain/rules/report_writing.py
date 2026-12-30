@@ -13,7 +13,7 @@ AI 에는 절 하나에 배정한 자료 조각만 보낸다. 답의 문단은 *
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -286,8 +286,53 @@ def without_lost_numbers(
     return out
 
 
+def pieces(text: str, limit: int) -> list[str]:
+    """문장 끝에서 나눈 글 — 한 문장이 상한보다 길 때만 낱말 사이에서 나눈다."""
+    if len(text) <= limit:
+        return [text]
+    out: list[str] = []
+    for part in _SENTENCE.split(text):
+        while len(part) > limit:
+            at = part.rfind(" ", limit // 2, limit)
+            at = at if at > 0 else limit
+            out.append(part[:at].strip())
+            part = part[at:].strip()
+        if out and len(out[-1]) + len(part) < limit:
+            out[-1] = f"{out[-1]} {part}".strip()
+        else:
+            out.append(part)
+    return [t for t in out if t]
+
+
+def _table_pieces(text: str, limit: int) -> list[str]:
+    """줄 사이에서 나눈 표 — 나뉜 곳마다 머리 줄을 되풀이한다."""
+    head, *rows = text.split("\n")
+    out, size = [[head]], len(head)
+    for row in rows:
+        if size + len(row) > limit and len(out[-1]) > 1:
+            out.append([head])
+            size = len(head)
+        out[-1].append(row)
+        size += len(row)
+    return ["\n".join(lines) for lines in out]
+
+
+def split_long(found: Sequence[Passage], limit: int) -> list[Passage]:
+    """묶음 하나보다 긴 조각을 여럿으로 — 뒤를 자르지 않고 나눠 보낸다. 출처(조각 번호)는 같다."""
+    out: list[Passage] = []
+    for p in found:
+        if len(p.text) <= limit:
+            out.append(p)
+        elif p.pointer:
+            out += [replace(p, text=t) for t in _table_pieces(p.text, limit)]
+        else:
+            parts = pieces(p.text, limit)
+            out += [replace(p, text=t, allowed=(strip_pointers(t),)) for t in parts]
+    return [replace(p, code=f"p{n}") for n, p in enumerate(out, 1)]
+
+
 def bundles(found: Sequence[Passage], cfg: WritingSettings) -> tuple[list[Bundle], list[Passage]]:
-    """(보낼 묶음들, 상한을 넘어 보내지 못한 것). 조각 하나가 묶음보다 길면 그것만으로 한 묶음."""
+    """(보낼 묶음들, 상한을 넘어 보내지 못한 것). found 는 `split_long` 을 지난 것."""
     out: list[list[Passage]] = []
     size = 0
     for n, p in enumerate(found):
@@ -310,10 +355,10 @@ def _safe(text: str) -> str:
     return _TAG.sub("‹", trust.escape_untrusted(text))
 
 
-def _passage_lines(found: Iterable[Passage], cap: int) -> list[str]:
+def _passage_lines(found: Iterable[Passage]) -> list[str]:
     lines = []
     for p in found:
-        text = _safe(p.text[:cap])
+        text = _safe(p.text)
         if p.pointer:
             title = _safe(p.title)
             lines.append(f'<p id="{p.code}" point="{p.pointer}">{title}\n{text}</p>')
@@ -348,7 +393,7 @@ def write_prompt(
     if chosen:
         head = "[정한 숫자 — 자료마다 다르지만 이것으로 쓴다]\n"
         parts.append(head + _safe("\n".join(chosen)))
-    parts.append("[자료]\n" + "\n".join(_passage_lines(bundle.passages, cfg.chunk_chars)))
+    parts.append("[자료]\n" + "\n".join(_passage_lines(bundle.passages)))
     parts.append(f"문단은 {cfg.max_paragraphs}개까지, 하나에 {cfg.max_paragraph_chars}자까지 쓴다.")
     return "\n\n".join(parts)
 
@@ -357,7 +402,7 @@ def again_prompt(prompt: str, failed: Sequence[Checked]) -> str:
     lines = []
     for n, c in enumerate(failed, 1):
         why = " ".join(dict.fromkeys(reason_text(r) for _, r in c.dropped))
-        lines.append(f'{n}. "{_safe(c.raw[:800])}" — {why}')
+        lines.append(f'{n}. "{_safe(c.raw)}" — {why}')
     head = "[다시 쓸 문단 — 까닭을 고쳐 같은 차례로 이것만 다시 쓴다]\n"
     return f"{prompt}\n\n{head}" + "\n".join(lines)
 
@@ -373,13 +418,13 @@ def read_answers(data: Any, cfg: WritingSettings) -> list[Answer] | None:
     if not isinstance(data, Mapping) or not isinstance(data.get("paragraphs"), list):
         return None
     out = []
-    for item in data["paragraphs"][: cfg.max_paragraphs]:
+    for item in data["paragraphs"]:  # 부탁한 수보다 많아도 받는다 — 뒤를 말없이 버리지 않는다
         if not isinstance(item, Mapping) or not isinstance(item.get("text"), str):
             continue
         refs = item.get("refs")
         codes = tuple(r for r in refs if isinstance(r, str)) if isinstance(refs, list) else ()
         if text := _clean(item["text"]):
-            out.append(Answer(text[: cfg.max_paragraph_chars * 2], codes))
+            out += [Answer(t, codes) for t in pieces(text, cfg.max_paragraph_chars * 2)]
     return out
 
 
@@ -545,8 +590,9 @@ def _invented(text: str, allowed: Sequence[str]) -> str | None:
     for m in edit_measures.measures(said):
         if m.raw in known or (m.value, m.unit) in known:  # "1.5km" → "1,500m"
             out[m.start : m.end] = " " * (m.end - m.start)
+
     def plain(m: re.Match[str]) -> str:
-        """"실시할 계획"은 이름이 아니라 말이고, 앞말이 자료에 있으면 지어낸 이름이 아니다."""
+        """ "실시할 계획"은 이름이 아니라 말이고, 앞말이 자료에 있으면 지어낸 이름이 아니다."""
         known = _VERBAL.search(m[1]) or m[1][:2] in hay or claims.stem(m[1])[-2:] in hay
         return f"{m[1]} 일" if known else m[0]
 
@@ -769,6 +815,54 @@ _LOST: dict[str, str] = {
     "not_found": "제목은 있지만 표나 그림을 찾지 못했습니다.",
 }
 _LOST_TAIL = " 원본을 보고 직접 넣어 주십시오."
+
+
+_NOTE = {"footnote": "각주", "endnote": "미주"}
+_PUT = "필요하면 목차에 넣거나 직접 적어 주십시오."
+
+
+def not_moved(
+    docs: Mapping[str, SourceDoc], units: Sequence[SourceUnit], used: Collection[str]
+) -> list[Missing]:
+    """새 보고서로 옮기지 않은 자료의 글 — 첫 제목 앞, 요약문처럼 앱이 새로 쓰는 자리, 목차에 넣지
+    않은 것, 각주. used: 목차에 쓴 단위."""
+    out: list[Missing] = []
+    last: tuple[str, str] | None = None  # 바로 앞 단위의 (파일, 까닭) — 이어지면 한 줄로
+    for unit in units:
+        blocks = [b for i in unit.blocks if (b := docs[unit.source].block(i)) is not None]
+        texts = [b for b in blocks if b.kind in TEXT_KINDS and b.text.strip()]
+        if unit.id in used or unit.role == "reference" or not texts:
+            last = None if unit.id in used else last
+            continue
+        if unit.role != "skip":
+            reason, name = f"목차에 넣지 않은 글입니다. {_PUT}", unit.title
+        elif blocks[0].kind != "heading" and not unit.path:
+            reason, name = f"첫 제목 앞의 글이라 표지로 보고 옮기지 않았습니다. {_PUT}", ""
+        else:
+            top = unit.path[0] if unit.path else unit.title
+            reason = f"“{top}” 아래의 글이라 옮기지 않았습니다. {_PUT}"
+            name = top
+        if last == (unit.source, reason) and unit.role == "skip":
+            continue
+        last = (unit.source, reason)
+        out.append(
+            Missing(
+                kind="text",
+                reason=reason,
+                name=(name or one_line(texts[0].text))[:80],
+                source=unit.source,
+                block=texts[0].id,
+            )
+        )
+    for sid, doc in docs.items():
+        for note in doc.asides:
+            if (word := _NOTE.get(note.kind)) and note.text.strip():
+                reason = f"{word}라 본문에 옮기지 않았습니다. 필요하면 직접 적어 주십시오."
+                name = one_line(note.text)[:80]
+                out.append(
+                    Missing(kind="text", reason=reason, name=name, source=sid, block=note.near)
+                )
+    return out
 
 
 def lost_objects(docs: Mapping[str, SourceDoc], spots: Iterable[Placed]) -> list[Missing]:

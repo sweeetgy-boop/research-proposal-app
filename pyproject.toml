@@ -409,6 +409,7 @@ source_modules = ["rra.domain.models.final_report", "rra.domain.models.final_rep
                   "rra.domain.rules.citation_check", "rra.domain.rules.report_front",
                   "rra.domain.rules.report_writing", "rra.domain.rules.report_checks",
                   "rra.domain.rules.report_edit", "rra.domain.rules.report_compare",
+                  "rra.domain.rules.report_marks",
                   "rra.domain.rules.report_share", "rra.domain.rules.report_status"]
 forbidden_modules = ["os", "shutil", "tempfile", "yaml", "time", "datetime", "random", "secrets",
                      "logging", "zipfile", "httpx", "rra.domain.models.run",

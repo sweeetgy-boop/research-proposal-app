@@ -454,6 +454,19 @@ def test_backdrop_is_not_a_figure():
     assert kinds(found) == ["paragraph"] * len(kinds(found)) and not found.images
 
 
+def test_a_file_of_pictures_only_is_told():
+    """그림이 쪽을 다 덮지 않고 쪽번호만 읽힌다."""
+    paper = Paper((595, 842), (595, 842), (595, 842))
+    for n, page in enumerate(paper.doc, 1):
+        paper.page = page
+        paper.image((150, 300, 350, 400), picture())
+        page.insert_font(fontname="body", fontfile=str(FONT_FILE))
+        paper.text(290, 810, f"- {n} -", 9)
+    found = paper.read()
+    assert "no_body" in told(found.doc) and "글자를 찾지 못했습니다" in found.doc.issues[0].message
+    assert set(kinds(found)) == {"figure"}
+
+
 def test_figure_over_a_backdrop_is_kept():
     paper = Paper()
     paper.image((0, 0, 595, 842), picture(300, 420))

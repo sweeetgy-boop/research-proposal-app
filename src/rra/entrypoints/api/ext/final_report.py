@@ -171,13 +171,20 @@ def report_view(
     work = now.work
     titles = {s.id: s.title or s.name for s in work.sources}
     marks = report_share.notes(now.report, work.sources)
+    used = report_status.used_counts(now.report)
     applied = report_status.applied_numbers(now.report, work.number_conflicts)
     missing = [*report_status.notices(now.report, work), *work.missing]
     view |= {
         "project_id": doc.project_id,
         "notes": [{"id": i, "text": t} for i, t in marks.items()],
         "broken": [{"paragraph": b.paragraph, "word": b.word} for b in shown.broken],
-        "sources": [s.model_dump(mode="json", exclude={"sha"}) for s in work.sources],
+        "sources": [
+            {
+                **s.model_dump(mode="json", exclude={"sha"}),
+                "used": used.get(s.id, {"paragraphs": 0, "objects": 0}),
+            }
+            for s in work.sources
+        ],
         "outline_ready": work.outline is not None,
         "number_conflicts": [
             {
@@ -238,7 +245,7 @@ def register(app, ctx) -> None:
         if doc is None:
             raise GuardRejected(MAKE_HERE)
         try:
-            fixed = report_edit.guard(report_edit.read(doc.content), content, desk.settings)
+            fixed = desk.guarded(doc, content)
         except report_edit.EditRejected as exc:
             raise GuardRejected(str(exc)) from None
         return fixed.model_dump(mode="json")

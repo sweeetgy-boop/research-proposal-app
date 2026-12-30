@@ -104,10 +104,12 @@ class ComposeReport:
     # ── 장 ─────────────────────────────────────────────
     def steps(self, plan: PlanChapter, spots: Mapping[str, Placed], docs: Docs) -> int:
         """이 장의 진행 단계 — 쓸 묶음의 수와, 다 쓴 글을 견주는 한 단계."""
+        cfg = self._cfg.writing
         objects = placeable(spots, docs, self._cfg.layout.page)
         writes = sum(
-            len(rules.bundles(rules.passages(spots[s.id], docs, objects), self._cfg.writing)[0])
+            len(rules.bundles(rules.split_long(found, cfg.chunk_chars), cfg)[0])
             for s in plan.sections
+            if (found := rules.passages(spots[s.id], docs, objects))
         )
         return writes + (1 if writes and self._compare is not None else 0)
 
@@ -209,6 +211,7 @@ class ComposeReport:
     ) -> _Draft:
         cfg = self._cfg.writing
         found = rules.without_lost_numbers(rules.passages(spot, docs, objects), conflicts)
+        found = rules.split_long(found, cfg.chunk_chars)
         bundles, over = rules.bundles(found, cfg)
         out = _Draft(sid, title, spot, found, over, asked=len(bundles))
         if not found and not empty_ok:
@@ -403,7 +406,9 @@ class ComposeReport:
         blocks = [*won, *((r.source, r.block) for r in paragraph.refs)]
         keys = [key_of(*b) for b in dict.fromkeys(blocks) if b[0] in docs and b not in lost]
         found = rules.passages_of(keys, docs, objects)
-        bundle = rules.Bundle(tuple(rules.without_lost_numbers(found, conflicts)))
+        found = rules.split_long(rules.without_lost_numbers(found, conflicts), cfg.chunk_chars)
+        # 문단 하나를 쓰는 데 드는 만큼 — 고른 값이 적힌 조각이 앞에 있다
+        bundle = rules.bundles(found, cfg)[0][0] if found else rules.Bundle(())
         if not bundle.passages:
             return Again()
         prompt = rules.write_prompt(chapter, section, bundle, conflicts, cfg, only=items)
