@@ -1,6 +1,6 @@
 /** 연구보고서 화면의 순수 함수 — 코드의 화면 이름과 목차를 옮기는 손놀림(보낼 꼴)뿐이다.
  *  번호·진행률·불일치·출처·목차의 규칙은 서버가 정한다(ADR 0137) — 여기서 셈하거나 판정하지 않는다. */
-import type { Block, Job, Missing, NumberRow, Outline, OwnView, Plan, PlanSection, ReferenceRow, Report, ReportView, Unit } from "./api";
+import type { Block, Check, Job, Missing, NumberRow, Outline, OwnView, Paragraph, Plan, PlanSection, ReferenceRow, Report, ReportView, Unit } from "./api";
 
 export const KIND = "final_report";
 export const STAFF_ONLY = "사번 계정에서 쓸 수 있습니다.";
@@ -88,6 +88,59 @@ export function partWith(report: Report, id: string): PartId | null {
   if (id === "practical" || has(report.practical)) return "practical";
   const chapter = report.chapters.find((c) => c.id === id || c.sections.some((s) => s.id === id || has(s.blocks)));
   return (chapter ?? report.appendices.find((a) => a.id === id || has(a.blocks)))?.id ?? null;
+}
+
+// ── 원문과 견주어 볼 문장 ───────────────────────────────────
+export interface Piece {
+  text: string;
+  bold: string[];
+  check: Check | null;
+}
+/** 문단을 견주어 볼 문장과 나머지로 나눈다. 이어 붙이면 원래 글과 같다. 굵은 구절은 처음 나온 자리의 조각에만 준다 */
+export function piecesOf(p: Pick<Paragraph, "text" | "bold" | "checks">): Piece[] {
+  const spans = p.checks
+    .map((check) => ({ check, from: check.text ? p.text.indexOf(check.text) : -1 }))
+    .filter((s) => s.from >= 0)
+    .sort((a, b) => a.from - b.from);
+  const out: Piece[] = [];
+  let pos = 0;
+  const push = (to: number, check: Check | null) => {
+    if (to <= pos) return;
+    const from = pos;
+    out.push({ text: p.text.slice(from, to), bold: p.bold.filter((b) => p.text.indexOf(b) >= from && p.text.indexOf(b) < to), check });
+    pos = to;
+  };
+  for (const { check, from } of spans) {
+    if (from < pos) continue;
+    push(from, null);
+    push(from + check.text.length, check);
+  }
+  push(p.text.length, null);
+  return out;
+}
+
+type Json = unknown;
+/** [확인했습니다] — 그 문단의 표시 하나만 뺀 내용. 나머지는 받은 그대로 돌려보낸다 */
+export function withoutCheck(report: Report, paragraph: string, check: Check): Report {
+  const walk = (node: Json): Json => {
+    if (Array.isArray(node)) return node.map(walk);
+    if (!node || typeof node !== "object") return node;
+    const row = node as Record<string, Json>;
+    if (row.kind === "paragraph" && row.id === paragraph) return { ...row, checks: (row.checks as Check[]).filter((c) => c.text !== check.text || c.reason !== check.reason) };
+    return Object.fromEntries(Object.entries(row).map(([k, v]) => [k, walk(v)]));
+  };
+  return walk(report) as Report;
+}
+
+/** 읽는 차례로 처음 나오는 견주어 볼 문단 — [그 문장으로 가기]에 쓴다 */
+export function firstChecked(report: Report): string | null {
+  const blocks: Block[] = [
+    ...Object.values(report.summary).flat(),
+    ...report.chapters.flatMap((c) => c.sections.flatMap((s) => s.blocks)),
+    ...report.practical,
+    ...report.appendices.flatMap((a) => a.blocks),
+  ];
+  return blocks.find((b) => b.kind === "paragraph" && b.checks.length > 0)?.id ?? null;
 }
 
 // ── 목차 고치기 ─────────────────────────────────────────────

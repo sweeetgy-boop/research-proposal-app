@@ -1,11 +1,14 @@
 /** 본문 읽기 — 한 번에 한 부분(장)만 그린다(본문이 수백 쪽일 수 있다). 번호와 출처 글은 서버의 값이다.
  *  고치기는 여기서 하지 않는다. 공유받은 사람에게는 출처가 글로만 보인다(원문 단추가 없다). */
 import * as React from "react";
+import { TriangleAlert } from "lucide-react";
+import { ProblemBanner } from "@/components/ProblemBanner";
 import { UntrustedText } from "@/components/UntrustedText";
+import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
-import { type Block, type FigureBlock, imageUrl, type Paragraph, type ReportView, type TableBlock } from "./api";
-import { type Names, type Part, referencesOf, withNumbers } from "./model";
+import { type Block, type Check, type FigureBlock, imageUrl, type Paragraph, type ReportView, type TableBlock, useSaveContent } from "./api";
+import { type Names, type Part, piecesOf, referencesOf, withNumbers, withoutCheck } from "./model";
 import type { Opened } from "./SourcePane";
 
 interface Shared {
@@ -14,6 +17,8 @@ interface Shared {
   /** 없으면(공유받은 사람) 원문을 열 수 없다 */
   onSource?: (opened: Opened) => void;
   onNumber?: (id: string) => void;
+  /** 쓰는 동안 — 저장할 수 없다 */
+  locked?: boolean;
 }
 const NoteContext = React.createContext<ReadonlyMap<string, string>>(new Map());
 const ALIGN = { left: "text-left", center: "text-center", right: "text-right", justify: "text-justify" } as const;
@@ -34,7 +39,34 @@ function Note({ block, onSource }: { block: Block; onSource: Shared["onSource"] 
   );
 }
 
-function ParagraphView({ p, names, onSource, onNumber }: { p: Paragraph } & Shared) {
+const Mine = () => <span className="mr-1 rounded border px-1.5 py-0.5 text-xs text-muted-foreground">직접 고침</span>;
+
+/** 원문과 견주어 볼 문장 — 까닭은 서버의 글. 버리지도 고치지도 않고 사람이 보고 정한다 */
+function CheckNote({ p, check, view, onSource, locked }: { p: Paragraph; check: Check } & Omit<Shared, "names">) {
+  const save = useSaveContent(view.doc_id);
+  const note = React.useContext(NoteContext).get(p.id) ?? "";
+  const confirm = () =>
+    save.mutate({ base_version: view.version, content: withoutCheck(view.report, p.id, check) }, { onSuccess: () => document.getElementById(`b-${p.id}`)?.focus({ preventScroll: true }) });
+  return (
+    <li className="space-y-1.5">
+      <UntrustedText as="p" className="break-words" text={check.reason} />
+      <div className="flex flex-wrap gap-2">
+        {onSource && p.refs.length > 0 && (
+          <Button variant="outline" size="sm" onClick={() => onSource({ title: note, refs: p.refs })} aria-label={`견주어 볼 원문 보기 ${note}`}>
+            원문 보기
+          </Button>
+        )}
+        <Button variant="outline" size="sm" disabled={locked || save.isPending} onClick={confirm} aria-label={`확인했습니다 — ${check.text.slice(0, 40)}`}>
+          확인했습니다
+        </Button>
+      </div>
+      <ProblemBanner error={save.error} />
+    </li>
+  );
+}
+
+function ParagraphView({ p, ...shared }: { p: Paragraph } & Shared) {
+  const { view, names, onSource, onNumber } = shared;
   if (!p.text.trim() && p.needs.length > 0)
     return (
       <div id={`b-${p.id}`} tabIndex={-1} className="flex flex-wrap items-center gap-2 rounded-md border border-dashed border-warning/60 bg-apricot/30 px-3 py-2 text-sm">
@@ -46,12 +78,34 @@ function ParagraphView({ p, names, onSource, onNumber }: { p: Paragraph } & Shar
         )}
       </div>
     );
-  return (
+  const text = (
     <p id={`b-${p.id}`} tabIndex={-1} className="break-words text-sm leading-7">
-      <UntrustedText text={withNumbers(p.text, names)} bold={p.bold} />{" "}
+      {piecesOf(p).map((x, i) =>
+        x.check ? (
+          <mark key={i} className="bg-apricot/60 text-foreground underline decoration-warning decoration-wavy underline-offset-4">
+            <TriangleAlert className="mr-0.5 inline size-3.5" aria-hidden="true" />
+            <span className="sr-only">견주어 볼 문장: </span>
+            <UntrustedText text={withNumbers(x.text, names)} bold={x.bold} />
+          </mark>
+        ) : (
+          <UntrustedText key={i} text={withNumbers(x.text, names)} bold={x.bold} />
+        ),
+      )}{" "}
+      {onSource && p.origin === "user" && <Mine />}
       {p.quote && <span className="mr-1 rounded bg-mint px-1.5 py-0.5 text-xs text-mint-foreground">인용</span>}
       <Note block={p} onSource={onSource} />
     </p>
+  );
+  if (!view.editable || p.checks.length === 0) return text;
+  return (
+    <div className="space-y-1.5" data-testid={`checked-${p.id}`}>
+      {text}
+      <ul aria-label="견주어 볼 까닭" className="space-y-2 rounded-md border border-warning/60 px-3 py-2 text-sm">
+        {p.checks.map((c, i) => (
+          <CheckNote key={i} p={p} check={c} {...shared} />
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -85,6 +139,7 @@ function TableView({ t, names, onSource }: { t: TableBlock } & Shared) {
       </div>
       <Notes block={t} names={names} />
       <div className="text-center">
+        {onSource && t.origin === "user" && <Mine />}
         <Note block={t} onSource={onSource} />
       </div>
     </figure>
@@ -104,6 +159,7 @@ function FigureView({ f, view, names, onSource }: { f: FigureBlock } & Shared) {
         <UntrustedText text={caption} />
       </figcaption>
       <Notes block={f} names={names} />
+      {onSource && f.origin === "user" && <Mine />}
       <Note block={f} onSource={onSource} />
     </figure>
   );
@@ -184,13 +240,22 @@ function PartView({ part, ...shared }: { part: Part } & Shared) {
   return <Front view={view} />;
 }
 
-export function ReportBody({ parts, part, onPart, ...shared }: { parts: Part[]; part: string; onPart: (id: string) => void } & Shared) {
+export function ReportBody({ parts, part, onPart, onCheck, ...shared }: { parts: Part[]; part: string; onPart: (id: string) => void; onCheck?: () => void } & Shared) {
   const id = React.useId();
   const notes = React.useMemo(() => new Map(shared.view.notes.map((n) => [n.id, n.text])), [shared.view.notes]);
   const now = parts.find((p) => p.id === part) ?? parts[0]!;
   return (
     <NoteContext.Provider value={notes}>
       <div className="space-y-3">
+        {shared.view.editable && shared.view.checks_pending > 0 && (
+          <div data-testid="checks-pending" className="flex flex-wrap items-center gap-2 rounded-lg border border-warning/60 px-3 py-2 text-sm">
+            <TriangleAlert className="size-4 shrink-0" aria-hidden="true" />
+            <span className="min-w-0">원문과 견주어 볼 문장이 {shared.view.checks_pending}개 남았습니다.</span>
+            <Button variant="outline" size="sm" onClick={onCheck}>
+              그 문장으로 가기
+            </Button>
+          </div>
+        )}
         <div className="space-y-1">
           <Label htmlFor={id}>볼 곳</Label>
           <Select id={id} value={now.id} onChange={(e) => onPart(e.target.value)}>

@@ -1,12 +1,12 @@
 /** 시험 자료 — 모두 지어낸 것이다. 꼴은 계약(K2_CONTRACT 1~9)과 같고 타입이 어긋나면 typecheck 가 막는다. */
-import type { About, Block, CheckResult, Job, Outline, OwnView, Paragraph, SharedView, SourcePiece } from "./api";
+import type { About, Block, CheckResult, Job, Outline, OwnView, Paragraph, ReadView, SourcePiece } from "./api";
 
 export const ID = "d-aaaaaaaaaaaa";
 export const PROJECT = "p-aaaaaaaaaaaa";
 const limits = { max_sources: 12, max_file_bytes: 50 * 1024 * 1024, max_total_bytes: 200 * 1024 * 1024 };
 export const ABOUT: About = { about: "별지 제6호 연구완료보고서와 다른 문서라는 서버의 설명", formats: ["hwpx", "docx"], limits };
 const ref = (source: string, block: string, page: number | null, heading: string | null = null) => ({ source, block, page, heading });
-const para = (id: string, text: string, more: Partial<Paragraph> = {}): Paragraph => ({ kind: "paragraph", id, text, bold: [], refs: [], quote: false, origin: "ai", needs: [], ...more });
+const para = (id: string, text: string, more: Partial<Paragraph> = {}): Paragraph => ({ kind: "paragraph", id, text, bold: [], refs: [], quote: false, origin: "ai", needs: [], checks: [], ...more });
 
 const blocks: Block[] = [
   para("p1", "막힘은 {{표:t1}} 와 {{그림:gone}} 에 보인다.", { refs: [ref("src1", "b0003", 4)], bold: ["막힘"] }),
@@ -14,6 +14,7 @@ const blocks: Block[] = [
   para("p3", "", { needs: ["number:n1"] }),
   {
     kind: "table",
+    origin: "user",
     id: "t1",
     title: "막힘 건수",
     notes: ["지어낸 값"],
@@ -26,7 +27,7 @@ const blocks: Block[] = [
       ],
     ],
   },
-  { kind: "figure", id: "f1", title: "추이", notes: [], refs: [], image: "abc", width_mm: 10, height_mm: 10 },
+  { kind: "figure", origin: "source", id: "f1", title: "추이", notes: [], refs: [], image: "abc", width_mm: 10, height_mm: 10 },
 ];
 
 const front = {
@@ -35,13 +36,12 @@ const front = {
   researchers: [{ role: "연구책임자", rank: "", name: "가나다", affiliation: "지어낸 부서" }], advisors: [], participation: [],
 };
 
-const base: Omit<SharedView, "shared"> = {
+const base: Omit<ReadView, "shared" | "editable"> = {
   doc_id: ID,
   version: 5,
   title: "지어낸 점검 연구",
   kind_label: "연구보고서(최종보고서)",
   updated_at: "2031-01-01T00:00:00+00:00",
-  editable: true,
   report: {
     report_kind: "final",
     field: "technology",
@@ -77,10 +77,11 @@ const base: Omit<SharedView, "shared"> = {
   labels: { front: { title: "과제명", period: "연구기간", researchers: "연구진" }, summary: { purpose: "연구목적", result: "연구결과" }, bibliographic: { pages: "4. 면수" } },
 };
 
-export const SHARED: SharedView = { ...base, shared: true, editable: false };
+export const SHARED: ReadView = { ...base, shared: true, editable: false };
 export const OWN: OwnView = {
   ...base,
   shared: false,
+  editable: true,
   project_id: PROJECT,
   broken: [{ paragraph: "p1", word: "그림" }],
   sources: [
@@ -98,6 +99,8 @@ export const OWN: OwnView = {
     },
   ],
   numbers_pending: 0,
+  checks_pending: 0,
+  displaced: [],
   missing: [
     { kind: "figure", name: "흐린 그림", reason: "그림 파일이 없습니다.", where: "s1", source: "src1", block: "b0007" },
     { kind: "chapter", name: "결론", reason: "AI 응답을 받지 못했습니다.", where: "s2", source: null, block: null },

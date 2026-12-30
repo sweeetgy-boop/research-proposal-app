@@ -11,9 +11,22 @@ import type { components } from "./schema";
 
 type Schemas = components["schemas"];
 /** 응답에는 기본값이 있는 칸도 늘 들어 있다 */
-type Filled<T> = T extends (infer U)[] ? Filled<U>[] : T extends object ? { [K in keyof T]-?: Filled<Exclude<T[K], undefined>> } : T;
+type Filled<T> = T extends (infer U)[] ? Filled<U>[] : T extends object ? { [K in keyof T]-?: Filled<Exclude<T[K], undefined>> } & Coming<T> : T;
+/** 계약 12번에서 더한 칸 — 서버가 올라와 `schema.d.ts` 를 다시 만들면 이 타입은 지운다 */
+type Coming<T> = T extends { kind: "paragraph" } ? { checks: Check[] } : T extends { kind: "table" } | { kind: "figure" } ? { origin: "source" | "user" } : unknown;
 type Seen<K extends keyof Schemas> = Filled<Schemas[K]>;
 
+/** 원문과 견주어 볼 문장과 까닭(서버의 글) */
+export interface Check {
+  text: string;
+  reason: string;
+}
+/** 목차를 바꾸면서 자리를 잃은, 사람이 고친 글 */
+export interface Displaced {
+  id: string;
+  title: string;
+  text: string;
+}
 export type Report = Seen<"FinalReport">;
 export type Chapter = Seen<"Chapter">;
 export type Paragraph = Seen<"Paragraph">;
@@ -67,29 +80,32 @@ interface BaseView {
   title: string;
   kind_label: string;
   updated_at: string;
-  editable: boolean;
   report: Report;
   numbers: (NumberRow | ReferenceRow)[];
   notes: { id: string; text: string }[];
   labels: Labels;
 }
-/** 공유받은 사람 — 자료·확인할 것이 없다 */
-export interface SharedView extends BaseView {
-  shared: true;
+/** 읽기만 하는 사람 — 공유받은 사람(shared)과 관리자. 자료·확인할 것이 없다 */
+export interface ReadView extends BaseView {
+  shared: boolean;
+  editable: false;
 }
 export interface OwnView extends BaseView {
   shared: false;
+  editable: true;
   project_id: string | null;
   broken: { paragraph: string; word: string }[];
   sources: SourceEntry[];
   outline_ready: boolean;
   number_conflicts: Conflict[];
   numbers_pending: number;
+  checks_pending: number;
+  displaced: Displaced[];
   missing: Missing[];
   found: FoundValue[];
   limits: Limits;
 }
-export type ReportView = OwnView | SharedView;
+export type ReportView = OwnView | ReadView;
 
 export interface Outline {
   version: number;
@@ -187,7 +203,7 @@ function useStored(id: string) {
   return (out: One) => {
     qc.setQueryData(reportKeys.one(id), out);
     void qc.invalidateQueries({ queryKey: reportKeys.outline(id) });
-    if (!out.final_report.shared && out.final_report.project_id) void qc.invalidateQueries({ queryKey: projectKeys.one(out.final_report.project_id) });
+    if (out.final_report.editable && out.final_report.project_id) void qc.invalidateQueries({ queryKey: projectKeys.one(out.final_report.project_id) });
   };
 }
 
@@ -221,6 +237,10 @@ export const useChooseNumber = (id: string) =>
   useChange(id, ({ number, ...body }: { number: string; base_version: number; value: string | null }) => request<One>(`${at(id)}/numbers/${enc(number)}`, { method: "PUT", body }));
 export const useAcceptFound = (id: string) => useChange(id, (body: Schemas["FinalReportFoundIn"]) => request<One>(`${at(id)}/found`, { method: "POST", body }));
 export const useConfirmOutline = (id: string) => useChange(id, (body: { base_version: number; plan: Plan }) => request<One>(`${at(id)}/outline`, { method: "PUT", body }));
+
+/** 내용 저장 — 이 화면에서는 [확인했습니다]로 견주어 볼 문장의 표시를 빼는 데만 쓴다 */
+export const useSaveContent = (id: string) => useChange(id, (body: { base_version: number; content: Report }) => request<One>(at(id), { method: "PUT", body }));
+export const useDropDisplaced = (id: string) => useChange(id, (text: string) => request<One>(`${at(id)}/displaced/${enc(text)}`, { method: "DELETE" }));
 
 export function useProposeOutline(id: string) {
   const qc = useQueryClient();

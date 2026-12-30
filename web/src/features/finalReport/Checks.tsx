@@ -3,7 +3,8 @@ import * as React from "react";
 import { ProblemBanner } from "@/components/ProblemBanner";
 import { UntrustedText } from "@/components/UntrustedText";
 import { Button } from "@/components/ui/button";
-import { checkCitations, type CheckResult, type Conflict, type FoundValue, type Missing, type OwnView, useAcceptFound, useChooseNumber, useJobAction } from "./api";
+import { useToast } from "@/components/ui/toast";
+import { checkCitations, type CheckResult, type Conflict, type Displaced, type FoundValue, type Missing, type OwnView, useAcceptFound, useChooseNumber, useDropDisplaced, useJobAction } from "./api";
 import { MISSING_LABEL, type Names, placeName } from "./model";
 import type { Opened } from "./SourcePane";
 
@@ -228,12 +229,63 @@ function Citations({ view, names, onPlace }: Props) {
   );
 }
 
+/** 목차를 바꾸면서 자리를 잃은, 직접 고친 글 — 앱이 지우지 않는다. 지우기는 한 번 더 묻는다 */
+function DisplacedRow({ d, view, locked }: { d: Displaced } & Pick<Props, "view" | "locked">) {
+  const drop = useDropDisplaced(view.doc_id);
+  const { toast } = useToast();
+  const [asking, setAsking] = React.useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(d.text);
+      toast("글을 복사했습니다.", "success");
+    } catch {
+      toast("복사하지 못했습니다. 글을 직접 골라 복사하십시오.", "error");
+    }
+  };
+  return (
+    <li className="space-y-1.5 py-3 text-sm">
+      <UntrustedText as="p" className="break-words font-medium" text={d.title} />
+      <UntrustedText as="div" className="max-h-60 overflow-auto break-words rounded-md bg-muted/50 px-3 py-2" text={d.text} />
+      <div className="flex flex-wrap items-center gap-2">
+        <Button variant="outline" size="sm" onClick={() => void copy()} aria-label={`복사 — ${d.title}`}>
+          복사
+        </Button>
+        {asking ? (
+          <span role="alertdialog" aria-label="남은 글 지우기 확인" className="flex flex-wrap items-center gap-2">
+            지우면 되살릴 수 없습니다.
+            <Button variant="destructive" size="sm" disabled={locked || drop.isPending} onClick={() => drop.mutate(d.id)}>
+              정말 지우기
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => setAsking(false)}>
+              그대로 두기
+            </Button>
+          </span>
+        ) : (
+          <Button variant="ghost" size="sm" disabled={locked} onClick={() => setAsking(true)} aria-label={`지우기 — ${d.title}`}>
+            지우기
+          </Button>
+        )}
+      </div>
+      <ProblemBanner error={drop.error} />
+    </li>
+  );
+}
+
 export function Checks(props: Props) {
   const { view } = props;
   const objects = view.missing.filter((m) => m.kind === "table" || m.kind === "figure");
   const others = view.missing.filter((m) => m.kind !== "table" && m.kind !== "figure");
   return (
     <div className="space-y-3">
+      {view.displaced.length > 0 && (
+        <Box id="displaced" title="목차를 바꾸면서 자리를 잃은 글" note="직접 고친 글이라 지우지 않고 남겨 두었습니다. 쓸 글이면 복사해 새 자리에 넣고, 필요 없으면 지워 주십시오.">
+          <ul className="divide-y">
+            {view.displaced.map((d) => (
+              <DisplacedRow key={d.id} d={d} view={view} locked={props.locked} />
+            ))}
+          </ul>
+        </Box>
+      )}
       <Box id="numbers" title="확인할 숫자" note="자료마다 숫자가 다른 곳입니다. 맞는 것을 고르기 전에는 본문에 쓰지 않습니다.">
         <Numbers {...props} />
       </Box>

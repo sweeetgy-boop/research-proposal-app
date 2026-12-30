@@ -1,5 +1,5 @@
 /** 연구보고서(최종보고서) 화면 `/final-reports/:docId` — 자료 → 목차 → 쓰기 → 확인 → 본문 → 한글 파일 (ADR 0140).
- *  공유받은 사람에게는 본문과 한글 파일만 보인다. */
+ *  공유받은 사람과 관리자에게는 본문과 한글 파일만 보인다. */
 import * as React from "react";
 import { Link, useParams } from "react-router";
 import { ArrowLeft, ChevronDown } from "lucide-react";
@@ -9,10 +9,10 @@ import { UntrustedText } from "@/components/UntrustedText";
 import { Eyebrow } from "@/components/ui/eyebrow";
 import { SkeletonBlock } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
-import { isActive, type OwnView, type ReportView, type SharedView, useAbout, useProgress, useReport } from "./api";
+import { isActive, type OwnView, type ReportView, type ReadView, useAbout, useProgress, useReport } from "./api";
 import { Checks } from "./Checks";
 import { Download } from "./Download";
-import { hasText, namesOf, partsOf, partWith } from "./model";
+import { firstChecked, hasText, namesOf, partsOf, partWith } from "./model";
 import { OutlineEditor } from "./OutlineEditor";
 import { Progress } from "./Progress";
 import { ReportBody } from "./ReportBody";
@@ -79,7 +79,7 @@ function Own({ view }: { view: OwnView }) {
     sources: view.sources.length === 0 || !view.outline_ready,
     outline: view.sources.length > 0 && !view.outline_ready,
     write: view.outline_ready,
-    checks: written && !locked,
+    checks: view.displaced.length > 0 || (written && !locked),
     body: written,
     file: written && !locked,
   };
@@ -122,7 +122,7 @@ function Own({ view }: { view: OwnView }) {
           <Checks view={view} names={names} locked={locked} onSource={onSource} onPlace={onPlace} />
         </Step>
         <Step {...step("body", "5. 본문 읽기")}>
-          <ReportBody view={view} names={names} parts={parts} part={part} onPart={setPart} onSource={onSource} onNumber={onNumber} />
+          <ReportBody view={view} names={names} parts={parts} part={part} onPart={setPart} locked={locked} onSource={onSource} onNumber={onNumber} onCheck={() => onPlace(firstChecked(view.report) ?? "")} />
         </Step>
         <Step {...step("file", "6. 한글 파일")}>
           <Download view={view} />
@@ -133,13 +133,13 @@ function Own({ view }: { view: OwnView }) {
   );
 }
 
-function SharedReport({ view }: { view: SharedView }) {
+function ReadReport({ view }: { view: ReadView }) {
   const names = React.useMemo(() => namesOf(view), [view]);
   const parts = React.useMemo(() => partsOf(view, names), [view, names]);
   const [part, setPart] = React.useState("");
   return (
     <div className={cn(card, "space-y-4 p-4 sm:p-5")}>
-      <p className="text-sm text-muted-foreground">공유받은 문서입니다. 읽기만 할 수 있습니다.</p>
+      <p className="text-sm text-muted-foreground">{view.shared ? "공유받은 문서입니다." : "다른 사람의 문서입니다."} 읽기만 할 수 있습니다.</p>
       <Download view={view} />
       <h2 className="text-lg font-bold tracking-tight">본문</h2>
       <ReportBody view={view} names={names} parts={parts} part={part} onPart={setPart} />
@@ -154,7 +154,7 @@ export default function ReportScreen() {
   useCrumbTitle(view?.title ?? "");
   if (q.isPending) return <SkeletonBlock className="h-64" />;
   if (!view) return <ProblemBanner error={q.error} onRetry={() => void q.refetch()} />;
-  const back = view.shared ? { to: "/shares/received", label: "공유받은 문서" } : view.project_id ? { to: `/projects/${view.project_id}`, label: "과제 폴더" } : { to: "/projects", label: "내 과제" };
+  const back = view.shared ? { to: "/shares/received", label: "공유받은 문서" } : view.editable && view.project_id ? { to: `/projects/${view.project_id}`, label: "과제 폴더" } : { to: "/projects", label: "내 과제" };
   return (
     <div className="space-y-4">
       <Link to={back.to} className="inline-flex min-h-10 items-center gap-1 text-sm text-muted-foreground hover:text-foreground hover:underline">
@@ -164,7 +164,7 @@ export default function ReportScreen() {
       <Header view={view} />
       {/* 다시 읽다 실패해도 보던 것을 지우지 않는다 */}
       <ProblemBanner error={q.error} onRetry={() => void q.refetch()} />
-      {view.shared ? <SharedReport view={view} /> : <Own key={view.doc_id} view={view} />}
+      {view.editable ? <Own key={view.doc_id} view={view} /> : <ReadReport view={view} />}
     </div>
   );
 }

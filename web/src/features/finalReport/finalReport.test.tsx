@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { clearSession, setSession } from "@/auth/session";
 import { expectNoA11yViolations, mockFetch, type MockRoute, problem, renderWithProviders } from "@/test/utils";
 import type { OwnView, ReportView } from "./api";
-import { addChapter, draftOf, looseObjects, placeObject, placeUnit, planOf, removeSpot, spotOfUnit, UNUSED, withNumbers } from "./model";
+import { addChapter, draftOf, looseObjects, piecesOf, placeObject, placeUnit, planOf, removeSpot, spotOfUnit, UNUSED, withNumbers } from "./model";
 import ProjectPanel from "./ProjectPanel";
 import ReportScreen from "./ReportScreen";
 import { ABOUT, CHECK, FRESH, ID, job, OUTLINE, OWN, PIECE, PROJECT, SHARED } from "./testData";
@@ -329,5 +329,100 @@ describe("공유받은 사람", () => {
     for (const id of ["sources", "outline", "write", "checks"]) expect(screen.queryByTestId(`step-${id}`)).toBeNull();
     expect(calls.map((c) => c.url).filter((u) => u.startsWith(AT) && u !== AT)).toEqual([]);
     await expectNoA11yViolations(container);
+  });
+});
+
+describe("원문과 견주어 볼 문장", () => {
+  const TEXT = "앞 문장이다. 막힘은 {{표:t1}} 에서 줄지 않았다. 뒤 문장이다.";
+  const check = { text: "막힘은 {{표:t1}} 에서 줄지 않았다.", reason: "원문과 견주어 보십시오 — 부정 표현이 다릅니다." };
+  const other = { text: "뒤 문장이다.", reason: "숫자가 다릅니다." };
+  const viewWith = (checks: { text: string; reason: string }[]): OwnView => {
+    const [c1, c2] = OWN.report.chapters;
+    const [s1] = c1!.sections;
+    const blocks = s1!.blocks.map((b) => (b.id === "p1" && b.kind === "paragraph" ? { ...b, text: TEXT, bold: ["막힘", "문장"], checks } : b));
+    return { ...OWN, checks_pending: 41, report: { ...OWN.report, chapters: [{ ...c1!, sections: [{ ...s1!, blocks }] }, c2!] } };
+  };
+  it("나눠도 글은 그대로이고 굵은 구절은 한 번만. 글에 없는 문장은 표시하지 않는다", () => {
+    const pieces = piecesOf({ text: TEXT, bold: ["막힘", "문장"], checks: [other, check, { text: "없는 글", reason: "" }] });
+    expect(pieces.map((p) => p.text).join("")).toBe(TEXT);
+    expect(pieces.map((p) => [p.check?.text ?? null, p.bold])).toEqual([[null, ["문장"]], [check.text, ["막힘"]], [null, []], [other.text, []]]);
+  });
+  it("서버가 센 남은 수에서 그 문장으로 가고, 까닭·원문을 보고 [확인했습니다]를 누르면 그 표시만 빼서 저장한다 (axe 0)", async () => {
+    const view = viewWith([check, other]);
+    const { calls, container } = open(view, {
+      [`${AT}/sources/src1/blocks/b0003`]: PIECE,
+      [AT]: (init?: RequestInit) => ({ final_report: init?.method === "PUT" ? { ...viewWith([other]), version: 6, checks_pending: 40 } : view }),
+    });
+    const pending = await screen.findByTestId("checks-pending");
+    expect(pending).toHaveTextContent("41개 남았습니다");
+    await userEvent.click(within(pending).getByRole("button", { name: "그 문장으로 가기" }));
+    const box = await screen.findByTestId("checked-p1");
+    const marks = box.querySelectorAll("mark");
+    expect([...marks].map((m) => m.textContent)).toEqual(["견주어 볼 문장: 막힘은 <표 1-1> 에서 줄지 않았다.", "견주어 볼 문장: 뒤 문장이다."]);
+    expect(marks[0]!.querySelector("svg")).not.toBeNull();
+    expect(box).toHaveTextContent(check.reason);
+    await expectNoA11yViolations(container);
+    await userEvent.click(within(box).getAllByRole("button", { name: /^견주어 볼 원문 보기/ })[0]!);
+    expect(await within(await screen.findByTestId("source-pane")).findByText("원문의 구절")).toBeInTheDocument();
+    await userEvent.click(within(box).getAllByRole("button", { name: /^확인했습니다/ })[0]!);
+    await waitFor(() => expect(screen.getByTestId("checks-pending")).toHaveTextContent("40개"));
+    const puts = sent(calls, "PUT", AT);
+    expect(puts).toHaveLength(1);
+    // 표시 하나 말고는 받은 내용 그대로
+    expect(bodyOf(puts[0])).toEqual({ base_version: 5, content: JSON.parse(JSON.stringify(viewWith([other]).report)) });
+    expect(screen.queryByText(check.reason)).toBeNull();
+  });
+  it("표시가 없으면 안내도 없고, 쓰는 동안에는 누를 수 없다", async () => {
+    const { unmount } = open(OWN);
+    await step("body");
+    expect(screen.queryByTestId("checks-pending")).toBeNull();
+    unmount();
+    open(viewWith([check]), { [`${AT}/progress`]: { job: job(), version: 5 } });
+    await userEvent.click(await screen.findByRole("button", { name: "그 문장으로 가기" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /^확인했습니다/ })).toBeDisabled());
+  });
+});
+
+describe("자리를 잃은 글", () => {
+  const lost: OwnView = { ...OWN, displaced: [{ id: "x-1", title: "제2장 옛 제목", text: "직접 고친 글\n가 | 나" }] };
+  it("제목과 글을 남겨 보이고 복사한다. 지우기는 한 번 더 묻는다 (axe 0)", async () => {
+    const { calls, container } = open(lost, { [`${AT}/displaced/x-1`]: { final_report: { ...OWN, version: 6 } } });
+    const box = await screen.findByTestId("check-displaced");
+    expect(box).toHaveTextContent("목차를 바꾸면서 자리를 잃은 글");
+    expect(box).toHaveTextContent("제2장 옛 제목");
+    await expectNoA11yViolations(container);
+    const user = userEvent.setup();
+    const write = vi.spyOn(navigator.clipboard, "writeText");
+    await user.click(within(box).getByRole("button", { name: "복사 — 제2장 옛 제목" }));
+    expect(write).toHaveBeenCalledWith("직접 고친 글\n가 | 나");
+    await user.click(within(box).getByRole("button", { name: "지우기 — 제2장 옛 제목" }));
+    expect(sent(calls, "DELETE", AT)).toHaveLength(0);
+    await user.click(within(box).getByRole("button", { name: "정말 지우기" }));
+    await waitFor(() => expect(screen.queryByTestId("check-displaced")).toBeNull());
+    expect(sent(calls, "DELETE", `${AT}/displaced/x-1`)).toHaveLength(1);
+  });
+  it("쓴 글이 아직 없어도 열려 보이고, 목차를 다시 정하기 전에 남는다고 알린다", async () => {
+    open({ ...FRESH, sources: OWN.sources, outline_ready: true, displaced: lost.displaced });
+    expect(await screen.findByTestId("check-displaced")).toBeVisible();
+    expect(await within(await step("outline")).findByText(/직접 고친 글은 지워지지 않습니다/)).toBeInTheDocument();
+  });
+});
+
+describe("관리자", () => {
+  it("다른 사람의 문서는 읽기만 — 쓰기·원문이 없고 그 주소를 부르지 않는다. 직접 고침 표시도 주인에게만", async () => {
+    setSession("c1", "admin", "관리자");
+    const { calls } = open({ ...SHARED, shared: false });
+    expect(await screen.findByText("다른 사람의 문서입니다. 읽기만 할 수 있습니다.")).toBeInTheDocument();
+    await userEvent.selectOptions(screen.getByLabelText("볼 곳"), "제1장 서론");
+    expect(screen.queryByText("직접 고침")).toBeNull();
+    expect(screen.queryByRole("button", { name: /원문|쓰기|숫자|확인했습니다|알림 먼저/ })).toBeNull();
+    expect(screen.queryByTestId("step-write")).toBeNull();
+    expect(calls.map((c) => c.url).filter((u) => u.startsWith(AT) && u !== AT)).toEqual([]);
+  });
+  it("주인에게는 직접 고친 표를 알린다", async () => {
+    open(OWN);
+    const body = await step("body");
+    await userEvent.selectOptions(within(body).getByLabelText("볼 곳"), "제1장 서론");
+    expect(within(body).getAllByText("직접 고침")).toHaveLength(1);
   });
 });

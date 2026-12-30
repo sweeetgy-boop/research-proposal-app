@@ -30,7 +30,7 @@ export function Download({ view }: { view: ReportView }) {
     const out = await downloadHwpx(view.doc_id);
     downloadBlob(out.blob, out.filename);
     askRating({ source: "doc", id: view.doc_id });
-    if (!view.shared && out.notices > 0) await look();
+    if (view.editable && out.notices > 0) await look();
   };
   const shown = notices?.version === view.version ? notices.items : null;
   return (
@@ -40,7 +40,7 @@ export function Download({ view }: { view: ReportView }) {
           <Icon aria-hidden="true" />
           {busy ? "만드는 중…" : "한글 파일 내려받기"}
         </Button>
-        {!view.shared && (
+        {view.editable && (
           <Button variant="outline" disabled={busy} onClick={() => void work(look)}>
             알림 먼저 보기
           </Button>
