@@ -23,6 +23,7 @@ from dataclasses import dataclass, replace
 from functools import lru_cache
 
 from rra.domain.rules import (
+    counted_nouns,
     edit_meaning,
     edit_measures,
     edit_tense,
@@ -54,6 +55,9 @@ DOUBTS: dict[str, str] = {
     "advice": "원문에는 없는 제안입니다.",
     "plan": "권하거나 제안한 것을 정해진 계획으로 적었을 수 있습니다.",
     "computed": "자료의 숫자로 셈한 값입니다.",
+    "counted": "원문에 늘어놓은 것을 센 수입니다.",
+    "count": "이 수를 원문에서 찾지 못했습니다.",
+    "plan_name": "이 계획·사업의 이름이 원문에 없습니다.",
     "dangling": "무엇을 받는 말인지 이 글에서는 알 수 없습니다.",
     "whose": "어느 자료의 조사인지 알 수 없습니다.",
     "orphan": "바로 앞 문장이 빠져 무엇을 말하는지 달라졌을 수 있습니다.",
@@ -61,7 +65,9 @@ DOUBTS: dict[str, str] = {
     "hidden_number": "자료마다 숫자가 다른데 목록에 다 보이지 못한 항목입니다.",
 }
 # 말의 꼴로 짐작하는 갈래 — 옳은 문장에도 붙는다
-UNSURE = frozenset("pair reversed compare result far scope rule tense mixed orphan cycle".split())
+UNSURE = frozenset(
+    "pair reversed compare result far scope rule tense mixed orphan cycle count".split()
+)
 MAX_REASONS = 2
 SHOWN = 70  # 까닭에 보이는 구절의 길이
 
@@ -94,12 +100,29 @@ def _say(d: Doubt) -> str:
     return f"{head} 쓴 글 “{mine}”" if mine else head
 
 
+_FIRST = ("number", "negation")  # 여럿이면 이것부터 보인다
+
+
+def _rank(d: Doubt) -> int:
+    texts = [DOUBTS[c] for c in _FIRST]
+    return 0 if d.code in _FIRST or any(d.label.startswith(t) for t in texts) else 1
+
+
 def reason(found: Sequence[Doubt]) -> str:
-    """화면에 보일 까닭 — "원문과 견주어 보십시오. … 쓴 글 “…” ↔ 원문 “…”"."""
+    """화면에 보일 까닭 — "원문과 견주어 보십시오. … 쓴 글 “…” ↔ 원문 “…”". 수와 부정이 앞이고, 다
+    보이지 못하면 몇 가지가 더 있는지 말한다."""
     first: dict[str, Doubt] = {}
     for d in found:
         first.setdefault(d.code, d)
-    return " ".join([LOOK, *(_say(d) for d in first.values())][: MAX_REASONS + 1])
+    every = sorted(first.values(), key=_rank)
+    said = [_MORE_THAN.sub("", _say(d)).strip() for d in every[:MAX_REASONS]]
+    more = max(len(every) - MAX_REASONS, 0) + sum(
+        int(n) for d in every for n in _MORE_THAN.findall(d.label)
+    )
+    return " ".join([LOOK, *said, *([f"그 밖에 {more}가지가 더 있습니다."] if more else [])])
+
+
+_MORE_THAN = re.compile(r"\s*그 밖에 (\d+)가지가 더 있습니다\.")
 
 
 # ── 1. 글 나누기 ───────────────────────────────────────────
@@ -632,6 +655,42 @@ def _turned(sentence: str, allowed: Sequence[str]) -> Doubt | None:
     return None
 
 
+# 셈한 비율이 무엇의 비율인지 말해 주지 않는 풀이말
+_IDLE = frozenset(
+    head(w)
+    for w in "이다 있다 없다 되다 하다 답하였다 답했다 응답하였다 느꼈다 나타났다 말하였다 밝혔다"
+    " 해당한다 해당하였다 차지한다 차지하였다 달한다 달하였다 이른다 이르렀다 전체 정도 수준 비율"
+    " 감소하였다 증가하였다 줄었다 늘었다 낮아졌다 높아졌다 셈이다 뒤".split()
+)
+
+
+def same_target(sentence: str, shown: str, bases: Sequence[str], allowed: Sequence[str]) -> str:
+    """셈한 비율·배수가 바탕의 수와 같은 것을 말하는가 — yes·unsure·no. "35%가 소음을 호소" 로
+    "3분의 1 이상이 다쳤다" 를 셈할 수는 있어도 같은 것의 비율이 아니다. 수 뒤의 말(없으면 앞의
+    말)로 가린다."""
+    part = next((c for c in _clauses(sentence) if shown in c), sentence)
+    before, _, after = part.partition(shown)
+    lines = [ss for t in allowed for ss in [_SENTENCE.split(t)]]
+    source = {
+        h
+        for ss in lines
+        for i, s in enumerate(ss)
+        if any(b in s for b in bases)
+        for h in _heads(" ".join(ss[max(0, i - 1) : i + 1]))  # "이 중"·"이에" 는 앞 문장을 받는다
+    }
+    after = re.sub(r"\A[가-힣]+", " ", after)  # "61%였다"·"절반 미만이었다" 의 끝
+    told = [h for h in _heads(after) if h not in _IDLE]
+    if told:
+        hits = [h in source for h in told]
+        return "no" if not any(hits) else "yes" if hits[-1] else "unsure"
+    topic = [h for h in _heads(before) if h not in _IDLE]
+    if not any(h in source for h in topic):  # "이는 전체의 15%이다" — 대상이 앞 절에 있다
+        rest = [h for h in _heads(sentence.split(part)[0]) if h not in _IDLE]
+        return "unsure" if any(h in source for h in rest) else "no"
+    hits = [h in source for h in topic]
+    return "yes" if sum(hits) * 2 >= len(hits) else "unsure"
+
+
 # ── 5. 범위·정한 것·새 말 ───────────────────────────────────
 _SCOPE = re.compile(
     r"(?<![가-힣])(?:모두|전부|모든|항상|언제나|전체|전적으로|완전히|오직|유일|거의|대부분|대다수|크게|매우"
@@ -651,6 +710,8 @@ _LOW = r"최(?:저|소|솟)|가장\s*(?:낮|작|적|짧|느)"
 _EXTREME = re.compile(rf"(?P<high>{_HIGH})|(?P<low>{_LOW})")
 # 문장에서는 값을 가리키는 말만 — "가장 많다" 는 `_most_doubt` 가 본다
 _TOLD = re.compile(r"(?P<high>최(?:고|대|댓))|(?P<low>최(?:저|소|솟))")
+_TOLD_WORD = re.compile(r"최[가-힣]{2,}|최[가-힣]\s+[가-힣]+")  # "최댓값과"·"최대 하중"
+_LEAST = re.compile(r"최[소대][화한]")  # "최소화하였다" 는 값을 말하는 것이 아니다
 _LIMIT = {
     "high": re.compile(r"까지|이하|이내|한도|상한|넘지"),
     "low": re.compile(r"이상|적어도|하한|부터"),
@@ -682,19 +743,44 @@ def _extremes(text: str, pattern: re.Pattern[str] = _EXTREME) -> list[tuple[tupl
 
 
 def _extreme_doubt(sentence: str, allowed: Sequence[str]) -> Doubt | None:
-    """가장 큰 값이라고 한 수를 원문도 그렇게 말하는가."""
-    mine = _extremes(sentence, _TOLD)
-    if not mine:
-        return None
+    """가장 크거나 작다는 말을 원문도 하는가 — 견줄 값이 없거나 못 찾아도 원문에서 그 말을 찾지
+    못하면 알린다("누수 건수는 최고값을 기록하였다"). 버릴 자랑일 수 있는 문장을 살린 것이다."""
     theirs = [x for t in allowed for x in _extremes(t)]
     there = [c for t in allowed for c in _clauses(t)]
-    for key, kind, part in mine:
-        if any(k == key and way == kind for k, way, _ in theirs):
-            continue
-        near = [c for c in there if any((m.value, m.unit) == key for m in number_words.measures(c))]
-        if near and not any(_LIMIT[kind].search(c) for c in near):
-            return Doubt("extreme", part, near[0])
+    tight = claims.squash(" ".join(allowed))
+    for part in _clauses(sentence):
+        keys = _extremes(part, _TOLD)
+        for hit in _TOLD.finditer(part):
+            kind = str(hit.lastgroup)
+            key = next((k for k, way, _ in keys if way == kind), None)
+            if len({way for _, way, _ in keys}) > 1:  # "최댓값과 최솟값의 차이는 17dB"
+                key = None
+            word = _TOLD_WORD.match(part, hit.start())
+            valued = key is not None and any(way == kind for _, way, _ in theirs)
+            if word and not valued and claims.squash(claims.stem(word[0])) in tight:
+                continue  # "최대 하중"·"최솟값" — 원문의 말 그대로다
+            if key is None and _LEAST.match(part, hit.start()):
+                continue
+            if any(way == kind and (k == key if key else _about(part, c)) for k, way, c in theirs):
+                continue
+            if key is None and any(_way(c) == kind and _about(part, c) for c in there):
+                continue
+            near = [
+                c for c in there if any((m.value, m.unit) == key for m in number_words.measures(c))
+            ]
+            if not any(_LIMIT[kind].search(c) for c in near):
+                return Doubt("extreme", part, (near or _nearest(part, there) or [""])[0])
     return None
+
+
+def _way(clause: str) -> str:
+    found = _EXTREME.search(clause)
+    return str(found.lastgroup) if found else ""
+
+
+def _about(part: str, clause: str) -> bool:
+    """두 절이 같은 것을 말하는가."""
+    return bool(set(_heads(part)) & set(_heads(_EXTREME.sub(" ", clause))))
 
 
 _CYCLE = {
@@ -945,6 +1031,9 @@ def _doubts(sentence: str, allowed: Sequence[str]) -> list[Doubt]:
     codes = {d.code for d in out if d}
     if "number" not in codes:
         out += [Doubt("number", raw, near) for _, raw in _odd_numbers(sentence, allowed)]
+    if all(d is None or d.code != "number" for d in out):
+        if (odd := counted_nouns.odd(sentence, allowed)) is not None:
+            out.append(Doubt(*odd))
     if edit_measures.flipped_bounds(sentence, source):
         out.append(Doubt("bound", sentence, near))
     out.append(_negation_doubt(sentence, allowed))

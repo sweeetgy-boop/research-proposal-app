@@ -6,8 +6,8 @@
 `advice` 는 `good` 가운데 원문의 사실에서 끌어낸 제안이다 — 틀린 문장은 아니지만 원문에 없으므로
 "원문에는 없는 제안입니다" 가 늘 붙어야 한다. 옳은 문장의 표시는 이것을 뺀 것으로 센다.
 셈한 값도 같다 — 전에는 버리던 문장을 "자료의 숫자로 셈한 값입니다" 로 표시하고 남기므로
-`computed` 에 따로 센다. 값은 같고 글자만 다른 수(`written`)도
-따로 센다. 수는 ADR 에 적는다. set7 뒤의 묶음은 셈한 문장이 일부러 많다.
+`computed` 에 따로 센다("원문에 늘어놓은 것을 센 수입니다" 도). 값은 같고 글자만 다른 수
+(`written`)도 따로 센다. 수는 ADR 에 적는다. set7 뒤의 묶음은 셈한 문장이 일부러 많다.
 
 **규칙만의 값이다.** 표시는 확실한 것과 의심으로 나뉜다. 의심은 견주는 AI(`report_compare`)가 같다고
 하면 보이지 않는다. 뜻을 읽어야 아는 것(일부↔전체, 말의 방향, 원문에 없는 대상)은 AI 에 넘겼으므로
@@ -29,7 +29,7 @@ from tests.tools.report_docs import doc
 
 FOLDER = Path(__file__).parents[1] / "fixtures" / "final_report"
 CFG = WritingSettings()
-APART = ("computed", "written")  # 틀렸다는 뜻이 아닌 표시 — 따로 센다
+APART = ("computed", "counted", "written")  # 틀렸다는 뜻이 아닌 표시 — 따로 센다
 # 묶음 → (살린 옳은 문장의 아래 끝, 확실한 표시·모든 표시가 붙은 옳은 문장의 위 끝,
 #          알림 없이 남은 틀린 문장의 위 끝)
 NOW = {
@@ -45,6 +45,8 @@ NOW = {
     "set9": (29, 4, 8, 2),
     # 규칙을 고정한 뒤에 쓴 묶음 — 처음 잰 값은 28
     "set10": (29, 2, 8, 6),
+    # 세는 단위 없는 수와 대상이 다른 비율 — 처음 잰 값은 22·8·0
+    "set11": (22, 3, 6, 0),
 }
 
 
@@ -74,18 +76,14 @@ def measure(name: str) -> Rates:
     bad = [ask(refs, text) for refs, text, _ in data["bad"]]
     quiet = [c for c in bad if set(c.kept) - {s for s, _ in c.checks}]
     advice = {rw._clean(t) for t in data["advice"]}
-    found = [
-        [d for _, ds in c.checks for d in ds]
-        for c in kept
-        if not advice & set(c.kept)
-    ]
+    found = [[d for _, ds in c.checks for d in ds] for c in kept if not advice & set(c.kept)]
     told = [c for c in kept if advice & set(c.kept)]
     return Rates(
         len(good),
         len(kept),
         sum(any(d.sure for d in ds if d.code not in APART) for ds in found),
         sum(any(d.code not in APART for d in ds) for ds in found),
-        sum(any(d.code == "computed" for d in ds) for ds in found),
+        sum(any(d.code in ("computed", "counted") for d in ds) for ds in found),
         sum(any(d.code == "written" for d in ds) for ds in found),
         len(advice) - sum(any(d.code == "advice" for _, ds in c.checks for d in ds) for c in told),
         len(bad),

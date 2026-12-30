@@ -40,7 +40,7 @@ LOOK_FOR: dict[str, str] = {
     "scope": "part", "rule": "force", "tense": "force", "plan": "force",
     "mixed": "mixed", "orphan": "refer",
     "negation": "negation", "bound": "bound", "cause": "cause",
-    "cycle": "unit",
+    "cycle": "unit", "count": "new",
 }  # fmt: skip
 MIN_QUOTE = 4  # 따온 구절의 글자 수(빈칸 빼고) — "점검" 같은 낱말 하나로는 견줄 수 없다
 

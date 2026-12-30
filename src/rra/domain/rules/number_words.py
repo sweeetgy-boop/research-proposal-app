@@ -293,7 +293,16 @@ def _liter(m: re.Match[str]) -> str:
     return "mL" if m[1] == "밀리" else "kL" if m[1] else "L"
 
 
+# "1천2백 원"·"3만5천 명" 가운데 `edit_measures` 가 잇지 못하는 것
+_PLACES = re.compile(r"(?<![\d.,가-힣])(\d)\s*천\s*(\d)\s*백(?:\s*(\d)\s*십)?(?!\d|[가-힣]*분의)")
+
+
+def _places(m: re.Match[str]) -> str:
+    return str(int(m[1]) * 1000 + int(m[2]) * 100 + int(m[3] or 0) * 10)
+
+
 _STEPS: tuple[tuple[re.Pattern[str], Callable[[re.Match[str]], str]], ...] = (
+    (_PLACES, _places),
     (_CLOCK, _clock),
     (_CLOCK_WORD, _clock),
     (_NOON, lambda m: "0시" if m[1] == "자정" else "12시"),

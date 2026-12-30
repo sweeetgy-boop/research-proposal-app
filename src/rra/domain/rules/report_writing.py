@@ -752,6 +752,27 @@ def _invented(text: str, allowed: Sequence[str]) -> str | None:
     return _judged(text, allowed)[0]
 
 
+UNSURE_TARGET = f"{report_checks.DOUBTS['computed']} 무엇의 값인지 확인하십시오."
+
+
+def _target(found: computed_numbers.Found, text: str, allowed: Sequence[str]) -> str:
+    """셈한 비율·배수가 바탕의 수와 같은 것을 말하는가. 다른 셈과 같은 값을 달리 적은 것은 본다고
+    알 수 있는 것이 없다."""
+    m, a, b = found
+    if m.unit not in _RATES and "pct" not in (a.unit, b.unit) or (a is b and a.value == m.value):
+        return "yes"
+    return report_checks.same_target(text, m.shown, (a.shown, b.shown), allowed)
+
+
+_RATES = ("pct", "배", "분수")
+
+
+def _computed(text: str, allowed: Sequence[str]) -> list[computed_numbers.Found]:
+    """셈한 수 — 다른 것의 비율을 가져다 셈한 것은 빼므로 자료에 없는 수로 남는다."""
+    found = computed_numbers.found(text, allowed)
+    return [f for f in found if _target(f, text, allowed) != "no"]
+
+
 def _judged(
     text: str, allowed: Sequence[str]
 ) -> tuple[str | None, list[computed_numbers.Found], str, list[str]]:
@@ -764,7 +785,7 @@ def _judged(
     if why in _BY_NUMBER:
         said, given = report_checks.aligned(said, given)
         why = _made_up(said, given)
-    if why in _BY_NUMBER and (found := computed_numbers.found(said, given)):
+    if why in _BY_NUMBER and (found := _computed(said, given)):
         why = _made_up(computed_numbers.without(said, found), given)
     rest = computed_numbers.without(said, found)
     if why == "superlative":  # "최댓값은 78dB" — 자랑이 아니라 잰 값이다
@@ -818,15 +839,25 @@ def doubts(text: str, allowed: Sequence[str], cfg: WritingSettings) -> list[Doub
     _, found, said, given = _judged(text, allowed)
     if not found and any(d.code == "number" for d in out):  # 숫자만 우연히 같고 단위가 다르다
         said, given = report_checks.aligned(text, allowed)
-        found = computed_numbers.found(said, given)
+        found = _computed(said, given)
     if found:
         rest = {d.code for d in report_checks.doubts(computed_numbers.without(said, found), given)}
         out = [d for d in out if d.code not in ("number", "bound") or d.code in rest]
     if found := [f for f in found if not computed_numbers.rewritten(f)]:
-        m, a, b = found[0]
-        base = [computed_numbers.as_written(x, allowed) for x in (a, b)]
-        mine = computed_numbers.as_written(m, [text])
-        out.insert(0, Doubt("computed", mine, ", ".join(dict.fromkeys(base))))
+        mine = [computed_numbers.as_written(m, [text]) for m, _, _ in found]
+        base = [computed_numbers.as_written(x, allowed) for _, a, b in found for x in (a, b)]
+        sure = all(_target(f, said, given) == "yes" for f in found)
+        out.insert(
+            0,
+            Doubt(
+                "computed",
+                ", ".join(dict.fromkeys(mine)),
+                ", ".join(dict.fromkeys(base)),
+                label="" if sure else UNSURE_TARGET,
+            ),
+        )
+    if (name := _plan_names(text, allowed)) is not None:
+        out.append(Doubt("plan_name", name))
     if not out and (
         _support(text, allowed) < cfg.mark_shared_words or report_checks.thin(text, allowed)
     ):
@@ -834,6 +865,17 @@ def doubts(text: str, allowed: Sequence[str], cfg: WritingSettings) -> list[Doub
     if cfg.same_value_mark and (written := _written_otherwise(text, allowed, out)) is not None:
         out.append(written)
     return out
+
+
+def _plan_names(text: str, allowed: Sequence[str]) -> str | None:
+    """자료에 없는 계획·사업의 이름. 앞이나 뒤 두 글자만 자료에 있는 이름은 버리지 않는 대신
+    꼭 알린다."""
+    hay = claims.squash(" ".join(allowed))
+    for m in _PLAN_NAME.finditer(text):
+        name = claims.stem(m[1])
+        if len(name) > 2 and name not in hay and not _VERBAL.search(m[1]):
+            return m[0]
+    return None
 
 
 def _written_otherwise(text: str, allowed: Sequence[str], out: Sequence[Doubt]) -> Doubt | None:
