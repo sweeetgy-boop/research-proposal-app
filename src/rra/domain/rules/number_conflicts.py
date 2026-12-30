@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
@@ -211,11 +212,33 @@ def find(docs: Mapping[str, SourceDoc], limit: int = 200) -> list[NumberConflict
         if len(out) >= limit:
             break
         made = NumberConflict(
-            id=f"n{len(out) + 1}", item=group.first.item[:120], sides=sides, sure=group.sure
+            id=_id(group.first, {c.id for c in out}),
+            item=group.first.item[:120],
+            sides=sides,
+            sure=group.sure,
         )
         seen[key] = made
         out.append(made)
     return out
+
+
+def _id(first: Stated, taken: set[str]) -> str:
+    """항목에서 정해지는 번호 — 자료를 더하거나 빼도 같은 항목이면 같다. 차례로 매기면 문단에
+    적어 둔 번호가 다른 항목을 가리키게 된다."""
+    parts = (
+        "표" if first.table else "글",
+        *sorted(first.words),
+        first.kind,
+        *sorted(first.marks),
+        *first.place[:1],
+        *first.place[-1:],
+    )
+    base = "n" + hashlib.sha256("\x1f".join(parts).encode()).hexdigest()[:10]
+    name, n = base, 1
+    while name in taken:
+        n += 1
+        name = f"{base}-{n}"
+    return name
 
 
 def _sides(found: Sequence[Stated]) -> list[NumberSide]:

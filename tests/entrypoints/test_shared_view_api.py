@@ -20,6 +20,7 @@ from pydantic import BaseModel
 
 from rra.domain.rules import doc_lock
 from rra.domain.rules import shared_view as sv
+from rra.domain.rules.project_docs import OWNER_ONLY_KINDS
 from tests.entrypoints.shared_crawl import (
     NOT_PROBED,
     crawl,
@@ -361,7 +362,11 @@ async def test_the_owner_and_the_admin_still_get_everything(people, kind):
     m, ids, _ = await share(p, kind)
     for client, headers in ((p.a, p.ha), (p.admin, AUTH)):
         doc = (await client.get(f"/v1/docs/{ids['doc_id']}", headers=headers)).json()["doc"]
-        assert doc["content"] == m.content and doc["meta"] == m.meta
+        if kind in OWNER_ONLY_KINDS and client is p.admin:  # 관리자에게도 거른 것만
+            assert doc["meta"] == {} and doc["content"] != m.content
+            assert "src1" not in json.dumps(doc["content"])
+        else:
+            assert doc["content"] == m.content and doc["meta"] == m.meta
         assert doc["shared"] is False and doc["project"]["title"] == PROJECT
         assert set(doc) >= {"status", "files", "latest_version", "created_at"}
 

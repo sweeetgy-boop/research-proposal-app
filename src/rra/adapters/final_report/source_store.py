@@ -40,6 +40,11 @@ def _ext(name: str) -> str:
     return ext if ext in _EXTENSIONS else "bin"
 
 
+def _remove(folder: Path) -> None:
+    if folder.is_dir() and not folder.is_symlink():
+        shutil.rmtree(folder)
+
+
 @contextmanager
 def _io(what: str) -> Iterator[None]:
     try:
@@ -63,17 +68,26 @@ class FileSourceStore:
         root = self._folder(user, doc_id)
         if root is None:
             return self._memory.put_source(user, doc_id, source, name, data, doc)
+        here = self._source_dir(root, source)
+        making = here.with_name(f".{source}.making")
         with _io("put"):
+            if not root.is_dir():  # 올리는 사이 문서를 지웠다 — 폴더를 되살리지 않는다
+                raise SourceStoreError("gone")
             ensure_dir(root / SOURCES)
-            here = self._source_dir(root, source)
-            if here.is_dir() and not here.is_symlink():  # 끊긴 올리기가 남긴 것
-                shutil.rmtree(here)
-            ensure_dir(here)
-            write_bytes(here / f"original.{_ext(name)}", data)
-            body = json.dumps(
-                doc.model_dump(mode="json", exclude_defaults=True), ensure_ascii=False
-            )
-            write_bytes(here / "read.json", body.encode())
+            for old in (root / SOURCES).glob(".*.making"):  # 앱이 죽어 남은 것
+                _remove(old)
+            ensure_dir(making)
+            try:
+                write_bytes(making / f"original.{_ext(name)}", data)
+                body = json.dumps(
+                    doc.model_dump(mode="json", exclude_defaults=True), ensure_ascii=False
+                )
+                write_bytes(making / "read.json", body.encode())
+                _remove(here)
+                making.rename(here)
+            except BaseException:
+                _remove(making)
+                raise
         return None
 
     def drop_source(self, user: str, doc_id: str, source: str) -> None:
@@ -82,8 +96,7 @@ class FileSourceStore:
             return self._memory.drop_source(user, doc_id, source)
         here = self._source_dir(root, source)
         with _io("drop"):
-            if here.is_dir() and not here.is_symlink():
-                shutil.rmtree(here)
+            _remove(here)
         return None
 
     def source(self, user: str, doc_id: str, source: str) -> SourceDoc | None:
@@ -114,15 +127,26 @@ class FileSourceStore:
                     return path.read_bytes()
         return None
 
-    def put_image(self, user: str, doc_id: str, sha: str, data: bytes) -> None:
+    def put_image(self, user: str, doc_id: str, sha: str, data: bytes) -> bool:
         root = self._folder(user, doc_id)
         if root is None:
             return self._memory.put_image(user, doc_id, sha, data)
         path = self._image_path(root, sha)
         with _io("image"):
+            if not root.is_dir():
+                raise SourceStoreError("gone")
             ensure_dir(path.parent)
-            if not path.exists():
-                write_bytes(path, data)
+            if path.exists():
+                return False
+            write_bytes(path, data)
+        return True
+
+    def drop_image(self, user: str, doc_id: str, sha: str) -> None:
+        root = self._folder(user, doc_id)
+        if root is None:
+            return self._memory.drop_image(user, doc_id, sha)
+        with _io("drop"):
+            self._image_path(root, sha).unlink(missing_ok=True)
         return None
 
     def image(self, user: str, doc_id: str, sha: str) -> bytes | None:
@@ -218,10 +242,15 @@ class InMemorySourceStore:
         found = self._sources.get((user, doc_id, source))
         return found[0] if found else None
 
-    def put_image(self, user: str, doc_id: str, sha: str, data: bytes) -> None:
+    def put_image(self, user: str, doc_id: str, sha: str, data: bytes) -> bool:
         if not _SHA.fullmatch(sha):
             raise SourceStoreError("image id")
+        new = (user, doc_id, sha) not in self._images
         self._images[(user, doc_id, sha)] = data
+        return new
+
+    def drop_image(self, user: str, doc_id: str, sha: str) -> None:
+        self._images.pop((user, doc_id, sha), None)
 
     def image(self, user: str, doc_id: str, sha: str) -> bytes | None:
         return self._images.get((user, doc_id, sha))

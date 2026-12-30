@@ -119,7 +119,7 @@ async def test_from_files_to_hwpx(app):
         assert "987" not in json.dumps(made, ensure_ascii=False)  # 지어낸 수는 들어가지 않는다
         assert any(m["kind"] == "sentence" and "987" in m["name"] for m in doc["missing"])
         # 표·그림은 원본 그대로, 한 번씩, 번호는 새로
-        captions = {n["id"]: n["caption"] for n in doc["numbers"] if n["caption"]}
+        captions = {n["id"]: n["caption"] for n in doc["numbers"] if n.get("caption")}
         objects = [b["id"] for b in made if b["kind"] != "paragraph"]
         assert len(objects) == len(set(objects)) and set(objects) <= set(captions)
         assert not doc["broken"]
@@ -222,7 +222,9 @@ async def test_shared_people_see_the_text_but_not_the_sources(app):
         assert seen["shared"] and not {"sources", "missing", "found", "number_conflicts"} & set(
             seen
         )
-        assert "가.hwpx" not in r.text and '"block": "b' not in r.text and "src1:b" not in r.text
+        assert "가.hwpx" not in r.text and "src1" not in r.text
+        ids = [n["id"] for n in seen["numbers"]]
+        assert {"table-1", "figure-1", "r1"} <= set(ids)
         assert all(ref["source"] == "" for x in blocks(seen) for ref in x["refs"])
         assert seen["notes"]
         base = f"/v1/final-reports/{doc_id}"
@@ -359,3 +361,126 @@ def test_a_runs_folder_inside_the_data_folder_is_found(tmp_path):
     claim = FileSourceStore(lambda user, doc_id: root).claim("staff-1", "d-000000000001")
     assert active_report_jobs(settings) == 1
     claim.release()
+
+
+async def test_about_is_for_everyone_who_logged_in(app):
+    async with client_for(app) as a, client_for(app) as g:
+        url = "/v1/final-reports/about"
+        assert (await a.get(url)).status_code == 401
+        for client, headers in ((a, await staff(a)), (g, await guest(g))):
+            r = await client.get(url, headers=headers)
+            assert r.status_code == 200, r.text
+            assert set(r.json()) == {"about", "formats", "limits"} and r.json()["about"]
+            assert r.json()["formats"] == ["hwpx", "hwp", "pdf", "docx"]
+            assert set(r.json()["limits"]) == {"max_sources", "max_file_bytes", "max_total_bytes"}
+
+
+async def test_the_counts_come_from_the_server(app):
+    async with client_for(app) as c:
+        h = await staff(c)
+        doc_id = await ready(c, h)
+        base = f"/v1/final-reports/{doc_id}"
+        units = (await c.get(f"{base}/outline", headers=h)).json()["outline"]["units"]
+        carried = [o for u in units for o in u["objects"]]
+        assert carried and len(carried) == len(set(carried))
+        started = (await c.post(f"{base}/ai/write", headers=h)).json()["job"]
+        assert started["progress"]["total"] == len(started["chapters"])
+        seen, job = [], started
+        while job["status"] in ("queued", "running"):
+            seen.append(job["progress"]["percent"])
+            await asyncio.sleep(0.005)
+            job = (await c.get(f"{base}/progress", headers=h)).json()["job"]
+        assert seen == sorted(seen) and max(seen) < 100 and job["progress"]["percent"] == 100
+
+        doc = await view(c, h, doc_id)
+        assert set(doc["labels"]) == {"front", "summary", "bibliographic"}
+        assert {"researchers", "advisors", "participation"} <= set(doc["labels"]["front"])
+        numbers = {n["id"]: n for n in doc["numbers"]}
+        lines = [numbers[r["id"]] for r in doc["report"]["references"]]
+        assert lines and all(n["number"] and n["text"] for n in lines)
+        assert doc["checks_pending"] == 0 and doc["displaced"] == []
+
+        # 고른 숫자는 다시 쓴 뒤에 들어간 것으로 센다
+        assert doc["numbers_pending"] == 0
+        assert not any(n["applied"] for n in doc["number_conflicts"])
+        for n in [n for n in doc["number_conflicts"] if n["sure"]]:
+            body = {"base_version": doc["version"], "value": n["sides"][0]["value"]}
+            r = await c.put(f"{base}/numbers/{n['id']}", json=body, headers=h)
+            doc = r.json()["final_report"]
+        assert doc["numbers_pending"] > 0
+        await finish(c, h, doc_id, "numbers")
+        doc = await view(c, h, doc_id)
+        found = (await c.post(f"{base}/check", headers=h)).json()
+        assert found["unsourced_count"] == len(found["unsourced"])
+        assert found["copied_count"] == len(found["copied"])
+
+
+async def test_earlier_versions_over_http(app):
+    async with client_for(app) as a, client_for(app) as b:
+        h, hb = await staff(a), await staff(b, OTHER)
+        doc_id = await ready(a, h)
+        base = f"/v1/final-reports/{doc_id}"
+        before = await view(a, h, doc_id)
+        await finish(a, h, doc_id)
+        found = (await a.get(f"{base}/versions", headers=h)).json()["versions"]
+        now = await view(a, h, doc_id)
+        assert [v["version"] for v in found] == list(range(now["version"], 0, -1))
+        assert all(v["saved_at"] and v["label"] for v in found)
+        body = {"base_version": now["version"], "version": before["version"]}
+        r = await a.post(f"{base}/restore", json=body, headers=h)
+        assert r.status_code == 200, r.text
+        assert r.json()["final_report"]["report"] == before["report"]
+        assert (await a.post(f"{base}/restore", json=body, headers=h)).status_code == 409
+        assert (await b.get(f"{base}/versions", headers=hb)).status_code == 404
+        assert (await b.post(f"{base}/restore", json=body, headers=hb)).status_code == 404
+
+
+async def test_the_admin_sees_what_a_receiver_sees_and_changes_nothing(app):
+    async with client_for(app) as a, client_for(app) as adm:
+        h = await staff(a)
+        doc_id = await ready(a, h)
+        await finish(a, h, doc_id)
+        base = f"/v1/final-reports/{doc_id}"
+        mine = await view(a, h, doc_id)
+        r = await adm.get(base, headers=AUTH)
+        seen = r.json()["final_report"]
+        assert (seen["shared"], seen["editable"]) == (False, False)
+        assert not {"sources", "missing", "found", "number_conflicts", "displaced"} & set(seen)
+        old = await adm.get(f"/v1/docs/{doc_id}", params={"version": 1}, headers=AUTH)
+        common = await adm.get(f"/v1/docs/{doc_id}", headers=AUTH)
+        for text in (r.text, old.text, common.text):
+            assert "가.hwpx" not in text and "src1" not in text
+        body = {"base_version": mine["version"], "content": mine["report"]}
+        for method, path, data in (
+            ("PUT", base, body),
+            ("PUT", f"/v1/docs/{doc_id}", body),
+            ("GET", f"{base}/outline", None),
+            ("GET", f"{base}/progress", None),
+            ("GET", f"{base}/versions", None),
+            ("GET", f"{base}/hwpx/notices", None),
+            ("POST", f"{base}/check", None),
+            ("POST", f"{base}/ai/write", {}),
+            ("POST", f"{base}/restore", {"base_version": 1, "version": 1}),
+            ("DELETE", f"{base}/displaced/d1", None),
+        ):
+            r = await adm.request(method, path, json=data, headers=AUTH)
+            assert r.status_code == 404, (method, path, r.status_code)
+        assert (await view(a, h, doc_id))["version"] == mine["version"]
+
+
+async def test_a_picture_opens_only_while_it_is_in_the_report(app):
+    async with client_for(app) as c:
+        h = await staff(c)
+        doc_id = await ready(c, h)
+        await finish(c, h, doc_id)
+        doc = await view(c, h, doc_id)
+        [sha, *_] = [b["image"] for b in blocks(doc) if b["kind"] == "figure"]
+        url = f"/v1/final-reports/{doc_id}/images/{sha}"
+        assert (await c.get(url, headers=h)).status_code == 200
+        for chapter in doc["report"]["chapters"]:
+            for s in chapter["sections"]:
+                s["blocks"] = [b for b in s["blocks"] if b.get("image") != sha]
+        body = {"base_version": doc["version"], "content": doc["report"]}
+        r = await c.put(f"/v1/final-reports/{doc_id}", json=body, headers=h)
+        assert r.status_code == 200, r.text
+        assert (await c.get(url, headers=h)).status_code == 404

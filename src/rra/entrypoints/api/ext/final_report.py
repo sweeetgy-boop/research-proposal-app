@@ -1,5 +1,6 @@
 """연구보고서(최종보고서) 만들기 REST (ADR 0137) — 서비스는 `FinalReportDesk`.
 
+- GET    /v1/final-reports/about                   안내 문장·올릴 수 있는 형식과 크기
 - POST   /v1/final-reports?project_id=…            새 보고서 `{title, report_kind, field}`
 - GET    /v1/final-reports/{id}                    한 건 — 내용·번호·출처, 주인에게는 자료 상태
 - PUT    /v1/final-reports/{id}                    고친 내용 `{base_version, content}`
@@ -8,6 +9,9 @@
 - GET    /v1/final-reports/{id}/sources/{source}/blocks/{block}   자료의 그 조각 — **주인만**
 - GET    /v1/final-reports/{id}/sources/{source}/file             올린 원본 — **주인만**
 - GET    /v1/final-reports/{id}/images/{sha}       내용에 놓인 그림
+- GET    /v1/final-reports/{id}/versions   이전 판
+- POST   /v1/final-reports/{id}/restore    이전 판의 내용을 새 버전으로
+- DELETE /v1/final-reports/{id}/displaced/{item}   본문에서 빠진 글을 옮겨 적은 뒤 지우기
 - GET    /v1/final-reports/{id}/outline            목차와 자료 단위, 쓰이지 않은 자료
 - POST   /v1/final-reports/{id}/ai/outline         목차 제안
 - PUT    /v1/final-reports/{id}/outline            목차 확정 `{base_version, plan}`
@@ -20,11 +24,12 @@
 - GET    /v1/final-reports/{id}/hwpx               한글 파일
 
 사번 계정(과 관리자)만 만든다 — 공용 계정은 여러 사람이 함께 써서 원본을 "주인만" 볼 수 없다.
-공유받은 사람은 GET 한 건·그림·한글 파일만. 로직은 두지 않는다 — 서비스 호출과 응답 모양만.
+공유받은 사람과 관리자는 GET 한 건·그림·한글 파일만. 로직은 두지 않는다 — 서비스 호출과 응답 모양만.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any, Literal
 
@@ -51,11 +56,12 @@ from rra.application.services.final_report_desk import (
 from rra.application.services.project_manager import DocConflict, DocRejected
 from rra.domain.models.final_report_work import ReportPlan
 from rra.domain.models.project import kind_label
-from rra.domain.rules import report_edit, report_layout, report_share
+from rra.domain.rules import report_edit, report_layout, report_share, report_status
 from rra.domain.rules.project_docs import GuardRejected, ProjectRejected
 from rra.domain.rules.run_title import safe_title
-from rra.domain.rules.shared_view import shared_response
+from rra.domain.rules.shared_view import shared_doc, shared_response
 from rra.domain.rules.source_outline import PlanRejected
+from rra.domain.rules.source_refs import key_of
 from rra.entrypoints.api.cancellable import cancel_on_disconnect
 from rra.entrypoints.api.context import DOC_NOT_FOUND, PROJECT_NOT_FOUND
 from rra.entrypoints.views import content_disposition
@@ -90,6 +96,11 @@ class FinalReportOutlineIn(_In):
     plan: ReportPlan
 
 
+class FinalReportRestoreIn(_In):
+    base_version: int = Field(ge=1, le=10_000_000)
+    version: int = Field(ge=1, le=10_000_000)
+
+
 class FinalReportWriteIn(_In):
     chapters: list[str] | None = Field(default=None, max_length=100)
 
@@ -108,7 +119,7 @@ class FinalReportFoundIn(_In):
 def _numbers(report: Any, layout: Any) -> tuple[list[dict[str, str]], Any]:
     shown = report_layout.number(report, layout)
     ids = [*shown.headings, *shown.captions]
-    return [
+    lines = [
         {
             "id": i,
             "number": shown.numbers.get(i, ""),
@@ -117,10 +128,19 @@ def _numbers(report: Any, layout: Any) -> tuple[list[dict[str, str]], Any]:
             "inline": shown.inline.get(i, ""),
         }
         for i in ids
-    ], shown
+    ]
+    pattern = layout.reference_number
+    refs = report_layout.ordered_references(report.references)
+    lines += [
+        {"id": r.id, "number": pattern.format(n=n), "text": r.text} for n, r in enumerate(refs, 1)
+    ]
+    return lines, shown
 
 
-def report_view(ctx: Any, desk: Any, doc: Any, *, shared: bool = False) -> dict[str, Any]:
+def report_view(
+    ctx: Any, desk: Any, doc: Any, *, shared: bool = False, owner: bool = True
+) -> dict[str, Any]:
+    """owner 가 아니면(공유받은 사람·관리자) 이미 거른 문서를 받아 공유의 칸만 보낸다."""
     now = open_doc(doc)
     numbers, shown = _numbers(now.report, desk.settings.layout)
     view = {
@@ -130,12 +150,13 @@ def report_view(ctx: Any, desk: Any, doc: Any, *, shared: bool = False) -> dict[
         "kind_label": kind_label(KIND),
         "updated_at": doc.updated_at,
         "shared": shared,
-        "editable": not shared,
+        "editable": owner,
         "report": doc.content,
         "numbers": numbers,
+        "labels": report_share.labels(desk.settings.layout),
         "trust": "untrusted",
     }
-    if shared:
+    if not owner:
         # 거른 내용에는 출처가 이미 글로 풀려 있다
         marks = {
             b.id: b.refs[0].heading
@@ -147,9 +168,11 @@ def report_view(ctx: Any, desk: Any, doc: Any, *, shared: bool = False) -> dict[
         }
         view["notes"] = [{"id": i, "text": t} for i, t in marks.items()]
         return shared_response("final_report", ctx.clean_data(view))
-    work, cfg = now.work, desk.settings
+    work = now.work
     titles = {s.id: s.title or s.name for s in work.sources}
     marks = report_share.notes(now.report, work.sources)
+    applied = report_status.applied_numbers(now.report, work.number_conflicts)
+    missing = [*report_status.notices(now.report, work), *work.missing]
     view |= {
         "project_id": doc.project_id,
         "notes": [{"id": i, "text": t} for i, t in marks.items()],
@@ -162,6 +185,7 @@ def report_view(ctx: Any, desk: Any, doc: Any, *, shared: bool = False) -> dict[
                 "item": c.item,
                 "sure": c.sure,
                 "chosen": c.chosen,
+                "applied": c.id in applied,
                 "sides": [
                     {
                         "value": s.value,
@@ -173,21 +197,24 @@ def report_view(ctx: Any, desk: Any, doc: Any, *, shared: bool = False) -> dict[
             }
             for c in work.number_conflicts
         ],
-        "missing": [m.model_dump(mode="json") for m in work.missing],
+        "numbers_pending": len(report_status.number_targets(now.report, work.number_conflicts)),
+        "checks_pending": report_status.checks_pending(now.report),
+        "missing": [m.model_dump(mode="json") for m in missing],
+        "displaced": [d.model_dump(mode="json") for d in work.displaced],
         "found": [
             {**f.model_dump(mode="json"), "note": report_share.note([f.ref], {}, titles)}
             for f in work.found
         ],
-        "limits": {
-            "max_sources": cfg.max_sources,
-            "max_file_bytes": cfg.max_file_bytes,
-            "max_total_bytes": cfg.max_total_bytes,
-        },
+        "limits": _limits(desk.settings),
     }
     return ctx.clean_data(view)
 
 
-def _unit(u: Any) -> dict[str, Any]:
+def _limits(cfg: Any) -> dict[str, int]:
+    return {k: getattr(cfg, k) for k in ("max_sources", "max_file_bytes", "max_total_bytes")}
+
+
+def _unit(u: Any, objects: Any) -> dict[str, Any]:
     return {
         "id": u.id,
         "source": u.source,
@@ -197,6 +224,8 @@ def _unit(u: Any) -> dict[str, Any]:
         "chars": u.chars,
         "role": u.role,
         "page": u.page,
+        # 이 단위를 따라가는 표·그림
+        "objects": [key for b in u.blocks if (key := key_of(u.source, b)) in objects],
     }
 
 
@@ -219,16 +248,10 @@ def register(app, ctx) -> None:
         ctx.require_staff(request) if desk.settings.staff_only else ctx.require_login(request)
 
     def _own(request: Request, doc_id: str) -> tuple[str, Any]:
+        """주인만 — 원본·파일 이름·목차·빠진 것이 보이는 자리라 관리자에게도 열지 않는다."""
         _maker(request)
         owner, doc = ctx.own_doc(request, doc_id)
-        if doc.kind != KIND:
-            raise HTTPException(404, DOC_NOT_FOUND)
-        return owner, doc
-
-    def _mine(request: Request, doc_id: str) -> tuple[str, Any]:
-        """원본과 자료의 글 — 관리자에게도 열지 않는다."""
-        owner, doc = _own(request, doc_id)
-        if owner != ctx.owner_key(request):
+        if doc.kind != KIND or owner != ctx.owner_key(request):
             raise HTTPException(404, DOC_NOT_FOUND)
         return owner, doc
 
@@ -274,7 +297,10 @@ def register(app, ctx) -> None:
         return {"final_report": report_view(ctx, desk, doc)}
 
     def _job(job: Any) -> dict[str, Any]:
-        return {"job": ctx.clean_data(job.model_dump(mode="json")) if job is not None else None}
+        if job is None:
+            return {"job": None}
+        progress = report_status.job_progress(job)
+        return {"job": ctx.clean_data({**job.model_dump(mode="json"), "progress": progress})}
 
     @app.post(base, status_code=201)
     async def create_route(
@@ -291,11 +317,20 @@ def register(app, ctx) -> None:
             raise _error(exc) from exc
         return _out(doc)
 
+    @app.get(f"{base}/about")
+    async def about_route(request: Request) -> dict[str, Any]:
+        ctx.require_login(request)
+        cfg = desk.settings
+        return {"about": cfg.about, "formats": list(cfg.formats), "limits": _limits(cfg)}
+
     @app.get(f"{base}/{{doc_id}}")
     async def get_route(request: Request, doc_id: str) -> dict[str, Any]:
         view = _read(request, doc_id)
+        mine = not view.shared and view.owner == ctx.owner_key(request)
+        # 관리자에게는 공유받은 사람과 같은 칸만
+        doc = view.doc if mine or view.shared else shared_doc(view.doc, ctx.forms)
         try:
-            return {"final_report": report_view(ctx, desk, view.doc, shared=view.shared)}
+            return {"final_report": report_view(ctx, desk, doc, shared=view.shared, owner=mine)}
         except handled as exc:
             raise _error(exc) from exc
 
@@ -335,7 +370,7 @@ def register(app, ctx) -> None:
 
     @app.get(f"{base}/{{doc_id}}/sources/{{source}}/blocks/{{block}}")
     async def block_route(request: Request, doc_id: str, source: str, block: str) -> dict[str, Any]:
-        owner, doc = _mine(request, doc_id)
+        owner, doc = _own(request, doc_id)
         try:
             entry, found = desk.block(owner, doc, source, block)
         except handled as exc:
@@ -350,7 +385,7 @@ def register(app, ctx) -> None:
 
     @app.get(f"{base}/{{doc_id}}/sources/{{source}}/file")
     async def original_route(request: Request, doc_id: str, source: str) -> Response:
-        owner, doc = _mine(request, doc_id)
+        owner, doc = _own(request, doc_id)
         try:
             entry, data = desk.original(owner, doc, source)
         except handled as exc:
@@ -392,7 +427,7 @@ def register(app, ctx) -> None:
             {
                 "version": version,
                 "plan": found.plan.model_dump(mode="json") if found.plan else None,
-                "units": [_unit(u) for u in found.units],
+                "units": [_unit(u, {k for k, _, _ in found.objects}) for u in found.units],
                 "objects": [thing(o) for o in found.objects],
                 "unused_units": [u.id for u in found.left],
                 "unused_objects": [key for key, _, _ in found.left_objects],
@@ -464,6 +499,46 @@ def register(app, ctx) -> None:
         except handled as exc:
             raise _error(exc) from exc
 
+    # ── 이전 판 ──
+    @app.get(f"{base}/{{doc_id}}/versions")
+    async def versions_route(request: Request, doc_id: str) -> dict[str, Any]:
+        """저장된 판 — 새것부터. 지금 판도 넣는다."""
+        owner, _ = _own(request, doc_id)
+        try:
+            found = await asyncio.to_thread(desk.versions, owner, doc_id)
+        except handled as exc:
+            raise _error(exc) from exc
+        return {
+            "versions": [
+                {"version": d.version, "saved_at": d.updated_at, "label": label}
+                for d, label in found
+            ]
+        }
+
+    @app.post(f"{base}/{{doc_id}}/restore")
+    async def restore_route(
+        request: Request, doc_id: str, body: FinalReportRestoreIn
+    ) -> dict[str, Any]:
+        """그 판의 내용을 새 버전으로 저장한다."""
+        owner, _ = _own(request, doc_id)
+        try:
+            return _out(
+                await desk.restore(
+                    owner, doc_id, base_version=body.base_version, version=body.version
+                )
+            )
+        except handled as exc:
+            raise _error(exc) from exc
+
+    @app.delete(f"{base}/{{doc_id}}/displaced/{{item}}")
+    async def displaced_route(request: Request, doc_id: str, item: str) -> dict[str, Any]:
+        """본문에서 빠진 글을 옮겨 적은 뒤 목록에서 지운다."""
+        owner, _ = _own(request, doc_id)
+        try:
+            return _out(desk.drop_displaced(owner, doc_id, item))
+        except handled as exc:
+            raise _error(exc) from exc
+
     # ── 숫자·앞붙이·점검 ─────────────────────────────────────
     @app.put(f"{base}/{{doc_id}}/numbers/{{number}}")
     async def number_route(
@@ -499,6 +574,8 @@ def register(app, ctx) -> None:
         return ctx.clean_data(
             {
                 "paragraphs": found.paragraphs,
+                "unsourced_count": len(found.unsourced),
+                "copied_count": len(found.copied),
                 "unsourced": [vars(u) for u in found.unsourced],
                 "copied": [vars(c) for c in found.copied],
             }

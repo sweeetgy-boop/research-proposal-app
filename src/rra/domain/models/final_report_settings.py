@@ -249,6 +249,8 @@ class FinalReportSettings(_Config):
     enabled: bool = False
     staff_only: bool = True  # 공용 계정은 여러 사람이 함께 써서 원본을 "주인만" 볼 수 없다
     organization: str = ""
+    about: str = ""  # 화면의 안내 문장
+    formats: tuple[Literal["hwpx", "hwp", "pdf", "docx"], ...] = ("hwpx", "hwp", "pdf", "docx")
     max_sources: int = Field(default=10, ge=1, le=50)
     max_file_bytes: int = Field(default=100 * 1024 * 1024, ge=1024)
     max_total_bytes: int = Field(default=400 * 1024 * 1024, ge=1024)

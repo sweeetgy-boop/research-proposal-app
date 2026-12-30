@@ -94,3 +94,16 @@ def test_limit():
     a = doc(*HEAD, *[f"{x} 자리의 막힘 건수는 5{i}건이다." for i, x in enumerate("가나다")])
     b = doc(*HEAD, *[f"{x} 자리의 막힘 건수는 9{i}건이다." for i, x in enumerate("가나다")])
     assert len(find(a, b, limit=2)) == 2
+
+
+def test_a_number_keeps_its_id_when_sources_come_and_go():
+    a = doc("1. 배수로", "셋째 해의 막힘 건수는 52건이다.")
+    b = doc("1. 배수로", "셋째 해의 막힘 건수는 56건이다.")
+    more = (
+        doc("1. 난간", "첫해의 난간 교체 건수는 7건이다."),
+        doc("1. 난간", "첫해의 난간 교체 건수는 9건이다."),
+    )
+    [one] = nc.find({"src1": a, "src2": b})
+    many = nc.find({"src3": more[0], "src4": more[1], "src5": b, "src6": a})
+    assert len(many) == 2 and len({c.id for c in many}) == 2
+    assert one.id in {c.id for c in many}

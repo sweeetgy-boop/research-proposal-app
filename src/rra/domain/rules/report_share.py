@@ -14,10 +14,13 @@ from rra.domain.models.final_report import FigureBlock, FinalReport, Paragraph, 
 from rra.domain.models.final_report_settings import ReportLayout
 from rra.domain.models.final_report_work import META_KEY, ReportWork, SourceEntry
 from rra.domain.models.shares import ShareItem
-from rra.domain.rules import report_layout
+from rra.domain.rules import report_edit, report_layout
+from rra.domain.rules.report_layout import POINTER
 from rra.domain.rules.report_notices import citation, reference_numbers
 
 UNKNOWN_SOURCE = "올린 자료"
+DROPPED_SOURCE = "뺀 자료"
+GONE = "gone"  # 없어진 표·그림을 가리키는 자리
 NOTHING_YET = "아직 적은 내용이 없습니다"
 NEEDS_NUMBER = "(자료마다 숫자가 달라 확인하고 있는 문단입니다)"
 
@@ -33,7 +36,8 @@ def note(refs: Sequence[Ref], numbers: Mapping[str, int], titles: Mapping[str, s
     out: list[str] = []
     for r in refs:
         where = f"{r.page}쪽" if r.page else (f"「{r.heading}」" if r.heading else "")
-        text = f"{titles.get(r.source) or UNKNOWN_SOURCE} {where}".strip()
+        name = titles.get(r.source, DROPPED_SOURCE) or UNKNOWN_SOURCE
+        text = f"{name} {where}".strip()
         if text not in out:
             out.append(text)
     return "; ".join(out)
@@ -48,17 +52,39 @@ def notes(report: FinalReport, sources: Iterable[SourceEntry]) -> dict[str, str]
     return {i: text for i, b in items.items() if (text := note(b.refs, numbers, titles))}
 
 
+def _object_names(report: FinalReport) -> dict[str, str]:
+    """표·그림의 저장된 번호(자료의 조각 번호가 들어 있다) → 차례 번호."""
+    taken = report_edit.all_ids(report)
+    out: dict[str, str] = {}
+    counts = {"table": 0, "figure": 0}
+    for b in report_layout.reading_blocks(report):
+        if isinstance(b, Paragraph):
+            continue
+        while True:
+            counts[b.kind] += 1
+            name = f"{b.kind}-{counts[b.kind]}"
+            if name == b.id or name not in taken:
+                break
+        out[b.id] = name
+    return out
+
+
 def shared(content: Mapping[str, Any], meta: Mapping[str, Any]) -> dict[str, Any]:
     report = FinalReport.model_validate(content)
     work = ReportWork.model_validate(meta.get(META_KEY) or {})
     known = notes(report, work.sources)
+    names = _object_names(report)
+
+    def said(text: str) -> str:
+        return POINTER.sub(lambda m: f"{{{{{m[1]}:{names.get(m[2], GONE)}}}}}", text)
 
     def refs(block_id: str) -> list[Ref]:
         return [Ref(source="", block="", heading=known[block_id])] if block_id in known else []
 
     def paragraph(p: Paragraph) -> Paragraph:
         return Paragraph(
-            id=p.id, text=p.text, bold=[b for b in p.bold if b in p.text], refs=refs(p.id),
+            id=p.id, text=said(p.text), refs=refs(p.id),
+            bold=[said(b) for b in p.bold if b in p.text],
             quote=p.quote, origin=p.origin,
             needs=["number"] if p.needs else [],
         )  # fmt: skip
@@ -67,10 +93,14 @@ def shared(content: Mapping[str, Any], meta: Mapping[str, Any]) -> dict[str, Any
         if isinstance(b, Paragraph):
             return paragraph(b)
         if isinstance(b, TableBlock):
-            return TableBlock(id=b.id, title=b.title, rows=b.rows, notes=b.notes, refs=refs(b.id))
+            rows = [[c.model_copy(update={"text": said(c.text)}) for c in row] for row in b.rows]
+            return TableBlock(
+                id=names[b.id], title=said(b.title), rows=rows, notes=[said(n) for n in b.notes],
+                refs=refs(b.id),
+            )  # fmt: skip
         return FigureBlock(
-            id=b.id, title=b.title, image=b.image, width_mm=b.width_mm, height_mm=b.height_mm,
-            notes=b.notes, refs=refs(b.id),
+            id=names[b.id], title=said(b.title), image=b.image, width_mm=b.width_mm,
+            height_mm=b.height_mm, notes=[said(n) for n in b.notes], refs=refs(b.id),
         )  # fmt: skip
 
     out = FinalReport.model_validate(
@@ -99,7 +129,10 @@ def shared(content: Mapping[str, Any], meta: Mapping[str, Any]) -> dict[str, Any
                 }
                 for c in report.chapters
             ],
-            "references": [{"id": r.id, "text": r.text, "lang": r.lang} for r in report.references],
+            "references": [
+                {"id": f"r{n}", "text": r.text, "lang": r.lang}
+                for n, r in enumerate(report_layout.ordered_references(report.references), 1)
+            ],
             "practical": [paragraph(p) for p in report.practical],
             "appendices": [
                 {"id": a.id, "title": a.title, "blocks": [block(b) for b in a.blocks]}
@@ -132,6 +165,22 @@ _FRONT = {
     "submit_date": "제출일자",
     "organization": "연구기관",
 }
+
+
+_PEOPLE = {
+    "researchers": "연구진",
+    "advisors": "자문",
+    "participation": "연구참여 내역",
+}
+
+
+def labels(layout: ReportLayout) -> dict[str, dict[str, str]]:
+    """칸의 이름 {key: 이름} — 보일 차례대로. 주인의 화면과 공유 화면이 같은 이름을 쓴다."""
+    return {
+        "front": {**_FRONT, **_PEOPLE},
+        "summary": dict(_SUMMARY),
+        "bibliographic": {f.key: f.label for f in layout.bibliographic},
+    }
 
 
 def share_items(content: Mapping[str, Any] | None, layout: ReportLayout) -> list[ShareItem]:

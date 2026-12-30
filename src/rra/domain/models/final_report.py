@@ -46,6 +46,13 @@ class Ref(_Model):
     heading: str | None = None
 
 
+class CheckNote(_Model):
+    """사람이 원문과 견주어 볼 문장."""
+
+    text: str
+    reason: str  # 화면 문구
+
+
 class Paragraph(_Model):
     kind: Literal["paragraph"] = "paragraph"
     id: str
@@ -55,6 +62,7 @@ class Paragraph(_Model):
     quote: bool = False  # 원문을 그대로 옮긴 구절이 있다 — 그 구절은 글 안에서 “ ” 로 묶여 있다
     origin: Origin = "ai"
     needs: list[str] = Field(default_factory=list)  # "number:<확인할 숫자 id>"
+    checks: list[CheckNote] = Field(default_factory=list)  # 고치거나 확인하면 없어진다
 
     _id = field_validator("id")(_checked_id)
 
@@ -75,6 +83,7 @@ class TableBlock(_Model):
     rows: list[list[ReportCell]] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
     refs: list[Ref] = Field(default_factory=list)
+    origin: Origin = "source"  # 사람이 고치거나 만들었으면 "user"(원본으로 되돌리지 않는다)
 
     _id = field_validator("id")(_checked_id)
 
@@ -88,6 +97,7 @@ class FigureBlock(_Model):
     height_mm: float = Field(default=0, ge=0, le=1000)
     notes: list[str] = Field(default_factory=list)
     refs: list[Ref] = Field(default_factory=list)
+    origin: Origin = "source"
 
     _id = field_validator("id")(_checked_id)
 

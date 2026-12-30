@@ -55,6 +55,7 @@ _OLD_NUMBER = re.compile(
     r"\s*[>\])]?"
 )
 _WORDS = re.compile(r"[가-힣]{2,}")
+_WORDY = re.compile(r"[가-힣A-Za-z0-9%℃]")
 
 REASONS: dict[str, str] = {
     "no_refs": "근거로 삼은 자료를 적지 않았습니다.",
@@ -70,6 +71,7 @@ REASONS: dict[str, str] = {
     "superlative": "자료에 없는 내세우는 말이 들어 있습니다.",
     "result": "자료에 없는 결과를 이미 이룬 것처럼 썼습니다.",
     "reversed": "자료와 반대되는 말입니다.",
+    "cut": "자료의 문장을 가운데에서 잘라 뜻이 달라졌습니다.",
     "unrelated": "자료에 없는 내용입니다.",
     "old_number": "자료의 옛 표·그림 번호가 남았습니다.",
     "pointer": "없는 표·그림을 가리킵니다.",
@@ -312,13 +314,15 @@ def write_prompt(
     bundle: Bundle,
     conflicts: Sequence[NumberConflict],
     cfg: WritingSettings,
-    only: Sequence[str] = (),
+    only: Sequence[str] | None = None,
 ) -> str:
-    """only: 숫자를 고른 뒤 그 항목의 문장만 다시 쓸 때."""
+    """only: 숫자를 고른 뒤 그 항목의 문장만 다시 쓸 때. 빈 목록이면 항목 없이 문단 하나만."""
     parts = [f"[장] {chapter}\n[절] {section}"]
     if only:
         lines = _safe("\n".join(f"- {item}" for item in only))
         parts.append(f"[이 항목을 말하는 문단 하나만 쓴다]\n{lines}")
+    elif only is not None:
+        parts.append("[문단 하나만 쓴다]")
     chosen = [f"- {c.item}: {c.chosen}" for c in _near(conflicts, bundle) if c.chosen is not None]
     if chosen:
         head = "[정한 숫자 — 자료마다 다르지만 이것으로 쓴다]\n"
@@ -447,8 +451,10 @@ def sentence_problem(text: str, allowed: Sequence[str], cfg: WritingSettings) ->
         return "format"
     if _OLD_NUMBER.search(text):
         return "old_number"
-    if len(tight := claims.squash(text)) >= 8 and tight in claims.squash(whole):
-        return None  # 원문 그대로 — 인용 표시가 따로 붙는다
+    if _whole_sentence(text, allowed):
+        return None  # 원문의 온 문장 그대로 — 인용 표시가 따로 붙는다
+    if _cut(text, allowed):
+        return "cut"
     if (why := claims.invented(text, allowed)) is not None:
         return why
     # 편집 화면의 AI 고치기와 같은 검사(ADR 0134) — 계획을 실적으로, 뜻·조건을 거꾸로, 단위를 다르게
@@ -461,6 +467,37 @@ def sentence_problem(text: str, allowed: Sequence[str], cfg: WritingSettings) ->
     if shared_words(text, allowed) < cfg.min_shared_words:
         return "unrelated"
     return None
+
+
+def _bare(text: str) -> str:
+    return claims.squash(text).rstrip(".!?")
+
+
+def _whole_sentence(text: str, allowed: Sequence[str]) -> bool:
+    """근거 글 **하나** 안의 온 문장과 같은가. 앞이나 뒤가 잘린 것은 온 문장이 아니다."""
+    want = _bare(text)
+    return bool(want) and any(want == _bare(s) for t in allowed for s in _SENTENCE.split(t))
+
+
+def _cut(text: str, allowed: Sequence[str]) -> bool:
+    """원문의 낱말이나 수 가운데에서 잘라 낸 글인가 — "…않았다고 보기는 어렵다" → "…않았다",
+    "312곳" → "12곳". 어절 사이에서 끊은 것은 아니다."""
+    want = _bare(text)
+    if len(want) < 5:
+        return False
+    found = [
+        m
+        for t in allowed
+        for m in re.finditer(r"\s*".join(map(re.escape, want)), one_line(t))
+    ]  # fmt: skip
+    return bool(found) and all(_WORDY.match(m.string, m.end()) or _tail(m) for m in found)
+
+
+def _tail(m: re.Match[str]) -> bool:
+    before = m.string[: m.start()]
+    return bool(before) and (
+        _WORDY.match(before[-1]) is not None or re.search(r"\d[.,]$", before) is not None
+    )
 
 
 def shared_words(text: str, allowed: Sequence[str]) -> float:

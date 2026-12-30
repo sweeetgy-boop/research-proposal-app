@@ -48,7 +48,7 @@ TOUCHES = {
     "iterdir", "glob", "rglob", "walk", "exists", "is_file", "is_dir", "is_symlink", "is_mount",
     "is_socket", "is_fifo", "is_block_device", "is_char_device", "is_junction", "stat", "lstat",
     "chmod", "lchmod", "symlink_to", "hardlink_to", "readlink", "samefile", "expanduser", "cwd",
-    "home",
+    "home", "rename",
 }  # fmt: skip
 PATH_METHODS = {"open", "rename", "replace", "resolve", "absolute", "owner", "group"}
 ASYNC_IO = (
@@ -148,14 +148,17 @@ def _bad_call(node: ast.Call, names: dict[str, str]) -> bool:
     args = len(node.args) + len(node.keywords)
     if dotted == "random.Random":
         first = [*node.args, *(k.value for k in node.keywords)][:1]
-        return not first or (isinstance(first[0], ast.Constant) and first[0].value is None)
+        starred = any(isinstance(a, ast.Starred) for a in first)  # Random(*[])
+        return (
+            not first or starred or (isinstance(first[0], ast.Constant) and first[0].value is None)
+        )
     if isinstance(node.func, ast.Name) and node.func.id == "getattr" and len(node.args) > 1:
         name = node.args[1]
         return isinstance(name, ast.Constant) and name.value in TOUCHES | {"open", "now", "today"}
     if not isinstance(node.func, ast.Attribute):
         return False
     match node.func.attr:
-        case "open" | "rename":
+        case "open":
             return True
         case "resolve" | "absolute" | "owner":  # 인자 없는 것은 Path 의 것
             return args == 0
@@ -166,21 +169,49 @@ def _bad_call(node: ast.Call, names: dict[str, str]) -> bool:
             given = [*node.args, *(k.value for k in node.keywords)]
             return all(isinstance(a, ast.Constant) and a.value is None for a in given)
         case "timestamp":  # 시간대 없는 시각을 초로 바꾸면 서버의 시간대를 읽는다
-            return isinstance(node.func.value, ast.Call) and _naive(node.func.value, names)
+            return not _aware(node.func.value, names)
     return False
 
 
-def _naive(node: ast.Call, names: dict[str, str]) -> bool:
-    if _dotted(node.func, names) != "datetime.datetime":
+def _aware(node: ast.expr, names: dict[str, str]) -> bool:
+    """시간대를 그 자리에서 붙인 시각인가 — `datetime(…, tzinfo=UTC)`·`.replace(tzinfo=UTC)`·
+    `.astimezone(UTC)`. 변수나 `strptime` 은 글만 보고 알 수 없으니 붙인 뒤에 쓰게 한다."""
+    if not isinstance(node, ast.Call):
         return False
-    zone = [*node.args[7:8], *(k.value for k in node.keywords if k.arg == "tzinfo")]
-    return all(isinstance(z, ast.Constant) and z.value is None for z in zone)
+    zone = [k.value for k in node.keywords if k.arg in ("tzinfo", "tz")]
+    if _dotted(node.func, names) == "datetime.datetime":
+        zone += node.args[7:8]
+    elif not isinstance(node.func, ast.Attribute) or node.func.attr not in (
+        "replace",
+        "astimezone",
+    ):
+        return False
+    elif node.func.attr == "astimezone":
+        zone += node.args
+    return any(not (isinstance(z, ast.Constant) and z.value is None) for z in zone)
+
+
+def _conditions(tree: ast.AST) -> set[int]:
+    """참·거짓으로만 쓰는 자리 — 여기의 `state.open` 은 파일을 여는 것이 아니라 값이다."""
+    found: list[ast.expr] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.If | ast.IfExp | ast.While | ast.Assert):
+            found.append(node.test)
+        elif isinstance(node, ast.comprehension):
+            found += node.ifs
+        elif isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+            found.append(node.operand)
+    for node in found:  # 늘어나는 목록을 그대로 돈다
+        if isinstance(node, ast.BoolOp):
+            found += node.values
+    return {id(node) for node in found}
 
 
 def touches(source: str, layer: str) -> list[str]:
     """그 층에서 하면 안 되는 일 — `줄: 글`."""
     tree = ast.parse(source)
     names = _names(tree)
+    conditions = _conditions(tree)
     found: list[tuple[int, str]] = []
     for node in ast.walk(tree):
         bad = False
@@ -200,6 +231,7 @@ def touches(source: str, layer: str) -> list[str]:
             bad = node.id in BUILTINS and node.id not in names or _bad_name(names.get(node.id, ""))
         elif isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load):
             bad = node.attr in TOUCHES | {"run_in_executor"} or _bad_name(_dotted(node, names))
+            bad = bad or (node.attr == "open" and id(node) not in conditions)
             if node.attr in ("now", "utcnow", "today"):  # 넣어 받은 시계(self.now)만 된다
                 bad = not (isinstance(node.value, ast.Name) and node.value.id == "self")
         elif isinstance(node, ast.Call):
@@ -310,6 +342,14 @@ from asyncio import subprocess
 def f(row): return row.now()
 def f(self): return self.clock.today()
 f = lambda when: when.now
+from datetime import datetime; x = datetime.strptime("2026", "%Y").timestamp()
+from datetime import datetime; x = datetime.fromisoformat("2026-12-30").timestamp()
+from datetime import datetime; d = datetime(2026, 1, 1); x = d.timestamp()
+def f(at): return at.replace(tzinfo=None).timestamp()
+f = lambda p: p.rename
+f = lambda p: p.open
+def f(p): return p.open if p else None
+import random; x = random.Random(*[])
 """.strip().splitlines()
 
 FINE = """
@@ -325,7 +365,10 @@ x = "a-b".replace(*("-", ""))
 import re; x = re.match("a", "a").group()
 f = lambda self: self.now()
 f = lambda job, rows: job.resolve(rows)
-f = lambda state: state.open
+f = lambda state: 1 if state.open else 2
+def f(a, b): return [c for c in a if b and not c.open]
+from datetime import UTC; f = lambda at: at.astimezone(UTC).timestamp()
+from datetime import UTC; f = lambda at: at.replace(tzinfo=UTC).timestamp()
 from datetime import UTC, datetime; x = datetime(2026, 1, 1, tzinfo=UTC).timestamp()
 import collections; x = collections.abc.Sequence
 from dataclasses import replace; f = lambda row: replace(row, target=1)
