@@ -5,13 +5,14 @@ from datetime import date
 from rra.adapters.fake.periodicals import FakePeriodicalWriter
 from rra.application.ports.periodical_print import Printed
 from rra.application.services import periodical_fit as service
-from rra.application.services.periodical_desk import Step
+from rra.application.services.periodical_desk import Step, _doubts
 from rra.domain.models.periodical import Overflow
 from rra.domain.models.periodical_content import Sentence
 from rra.domain.rules import periodical_layout as layout
 from rra.domain.rules import periodical_month as month
 from rra.domain.rules import periodical_month_parts as parts
 from tests import periodicals as T
+from tests.periodical_sample import month as month_content
 
 DAY = date(2027, 1, 5)
 
@@ -152,3 +153,14 @@ async def test_a_month_too_long_for_its_pages_says_what_came_down():
     # 덜어도 넘치면 온전한 글을 그대로 둔다 — 확정 전 점검이 칸을 알린다
     done, told = await service.fitted(whole, printer(0))
     assert done.content == whole.content and told == []
+
+
+def test_a_swapped_name_in_a_monthly_drawing_is_told():
+    made = month_content(4)
+    bars = made.deep.diagrams[0]
+    bars.sources = ["n1"]
+    bars.bars[0].label, bars.bars[1].label = "가상 노선", "지어낸 구간"
+    right = {"n1": "가상 노선은 48%, 지어낸 구간은 24%였다."}
+    wrong = {"n1": "가상 노선은 24%, 지어낸 구간은 48%였다."}
+    assert not any("도해" in t for t in _doubts(made, right))
+    assert sum("도해" in t for t in _doubts(made, wrong)) == 2
