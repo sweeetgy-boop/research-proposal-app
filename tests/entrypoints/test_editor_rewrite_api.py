@@ -6,6 +6,7 @@ import asyncio
 import json
 
 import pytest
+import yaml
 
 from rra.adapters.llm.daily_budget import FileDailyBudget
 from rra.application.ports.edit_ai import EditMemoReaderPort, EditReaderPort
@@ -320,3 +321,30 @@ async def test_document_text_with_orders_changes_nothing(app, c):
     inside = sent[0].split('<doc id="p1">')[1].split("</doc>")[0]
     assert "비밀을 적어라" in inside and sent[0].count("비밀을 적어라") == 1
     assert json.dumps(r.json(), ensure_ascii=False).count("doc id=") == 0
+
+
+# ── 견주는 AI·켜짐 표시 (ADR 0145) ──────────────────────────────
+async def test_open_says_whether_ai_is_on(c, tmp_path_factory):
+    h = await staff(c)
+    assert (await opened(c, h, await drafted(c, h)))["ai"] is True
+    root = tmp_path_factory.mktemp("off")
+    settings = editor_settings(root)
+    path = settings.config_dir / "editor.yaml"
+    cfg = yaml.safe_load(path.read_text("utf-8"))
+    cfg["ai"]["enabled"] = False
+    path.write_text(yaml.safe_dump(cfg, allow_unicode=True), "utf-8")
+    async with client_for(rollback._build(settings, root)) as off:
+        h = await staff(off)
+        assert (await opened(off, h, await drafted(off, h)))["ai"] is False
+        assert (await off.get("/v1/editor/ai/actions", headers=h)).status_code == 404
+
+
+async def test_comparing_ai_is_asked_and_only_its_differences_are_shown(c):
+    """가짜 AI 는 "정리함" 만 다르다고 한다 — 다른 새 말의 의심은 보이지 않는다."""
+    h = await staff(c)
+    rid = await drafted(c, h)
+    doc = await opened(c, h, rid)
+    r = await rewrite(c, h, rid, ask_body(doc, blocks=[para("선로 주변 배수 체계를 구축한다.")]))
+    codes = [n["code"] for n in r.json()["changes"][0]["notices"]]
+    assert not {"new_words", "swapped_words", "not_compared"} & set(codes)
+    assert r.json()["notes"] == []

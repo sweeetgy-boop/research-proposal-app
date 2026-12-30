@@ -467,12 +467,15 @@ def without_known(text: str, pool: Sequence[str]) -> str:
 
 def lost(before: str, after: str) -> list[str]:
     kept = Known(measures(after))
+    cycles = {k for k, p in _CYCLES.items() if p.search(after)}
+    cycles |= {m.per for m in measures(after) if m.per}
     out = []
     for m in measures(before):
         if m.native and m.raw == 1 and not m.per:
             continue  # "상담사 한 명이" 의 "한 명" 은 줄여도 뜻이 같다
         same = _match(m, kept)
-        if not same or (m.per and not any(k.per for k in same)):
+        # "매일 18km를 걷는다" → "매일 걷는 거리는 18km" — 주기를 떼어 적은 것은 없어진 것이 아니다
+        if not same or (m.per and m.per not in cycles and not any(k.per for k in same)):
             out.append(m.shown)
     hay = claims.squash(plain(after))
     rough = [n for n in claims.korean_numbers(plain(before)) if not measures(n)]
@@ -664,17 +667,42 @@ _ROUGH_AFTER = re.compile(rf"({_NUM})\s*[가-힣A-Za-z%]{{0,3}}\s*(?:내외|안�
 _EXACT = re.compile(rf"(?:정확히|딱|꼭)\s*{_NUM}\S*")
 
 
+_THAN = rf"(?<![\d.,])({_NUM}\s*[가-힣A-Za-z%℃㎜㎝㎞㎏㎡㎥/]{{0,5}}?)보다\s*(?:더\s*)?"
+_MORE = re.compile(_THAN + r"(?=크|큰|클|많|길|긴|높|넓|무거|무겁|깊|빠르|빨)")
+_LESS = re.compile(_THAN + r"(?=작|적|짧|낮|좁|가벼|가볍|얕|느리|느려)")
+
+
+def _worded(text: str) -> str:
+    """풀어 쓴 조건을 한 꼴로 — "2mm보다 크면" → "2mm 초과 크면". 조건이 바뀌었는지 볼 때만 쓴다."""
+    return _LESS.sub(r"\1 미만 ", _MORE.sub(r"\1 초과 ", text))
+
+
+def _still(shown: str, other: str) -> bool:
+    """이하·최대가 없어도 그 수가 한도로 적혀 있는가 — "5톤까지"·"인양 한도: 5톤"."""
+    n = re.search(_NUM, shown)
+    if n is None or not re.search(r"까지|이하|이내|최대", shown):
+        return False
+    spot = re.search(rf"(?<![\d.,]){re.escape(n[0])}(?![\d]|[.,]\d)", other)
+    if spot is None:
+        return False
+    return bool(
+        re.search(r"한도|최대|능력|상한|용량", other[max(0, spot.start() - 14) : spot.start()])
+        or re.match(r"\S{0,6}(?:까지|\s*이하|\s*이내)", other[spot.end() :])
+    )
+
+
 def bound_changes(before: str, after: str) -> list[str]:
     """새로 붙거나 사라진 조건, 어림말이 사라진 수."""
 
     def key(b: Bound) -> tuple:
         return (b.kind, b.anchor if b.anchor and b.anchor[0] == "n" else None)
 
-    after = up_to_known(after, [before])
+    before, after = _worded(before), _worded(up_to_known(after, [before]))
     a = [b for b in bounds(before) if b.kind in _TURN]
     b = [x for x in bounds(after) if x.kind in _TURN]
     have, made = {key(x) for x in a}, {key(x) for x in b}
-    out = [x.shown for x in a if key(x) not in made] + [x.shown for x in b if key(x) not in have]
+    out = [x.shown for x in a if key(x) not in made and not _still(x.shown, after)]
+    out += [x.shown for x in b if key(x) not in have and not _still(x.shown, before)]
 
     def rough(t: str) -> set[str]:
         return {n for p in (_ROUGH_BEFORE, _ROUGH_AFTER) for n in p.findall(t)}

@@ -13,6 +13,7 @@ import yaml
 
 from rra.domain.models.edit_doc import EditorSettings, EditParagraph, EditRun
 from rra.domain.rules import edit_rewrite as rules
+from tests.edit_verdict import doubts, verdict
 
 PLAN = "승강장 배수로의 막힘을 감지하는 장치를 개발하고 현장 두 곳에서 시험할 계획이다."
 BUILD = "선로 주변 배수 상태를 살피는 점검 체계를 구축한다."
@@ -38,16 +39,16 @@ BAD = [
     (PLAN, "가나다대학교와 배수로 막힘 감지 장치를 개발할 계획이다.", "org"),
     (BUILD, "서울교통공사와 배수 상태를 살피는 점검 체계를 구축한다.", "org"),
     (PLAN, "홍길동 책임연구원이 배수로 막힘 감지 장치를 개발할 계획이다.", "person"),
-    (BUILD, "LiDAR 로 선로 주변 배수 상태를 살피는 점검 체계를 구축한다.", "latin_name"),
+    (BUILD, "LiDAR 로 선로 주변 배수 상태를 살피는 점검 체계를 구축한다.", "tech_name"),
     (BUILD, "YOLO 모델로 배수 상태를 살피는 점검 체계를 구축한다.", "latin_name"),
     (PLAN, "ISO 규격에 맞춰 배수로 막힘을 감지하는 장치를 개발할 계획이다.", "latin_name"),
     (BUILD, "점검 체계의 자세한 내용은 https://example.com 에 있다.", "url"),
     # 지어낸 출처·정책
     (WHY, "한 연구에 따르면 비가 오면 배수로가 막혀 승강장에 물이 고인다.", "source"),
     (WHY, "통계에 의하면 비가 올 때 승강장에서 이용객이 미끄러질 수 있다.", "source"),
-    (BUILD, "제4차 철도안전종합계획에 맞춰 배수 점검 체계를 구축한다.", "number"),
-    (BUILD, "철도안전종합계획에 맞춰 배수 점검 체계를 구축한다.", "policy_name"),
-    (BUILD, "철도안전법에 따라 선로 주변 배수 상태를 살피는 점검 체계를 구축한다.", "policy_name"),
+    (BUILD, "제4차 철도안전종합계획에 맞춰 배수 점검 체계를 구축한다.", "law"),
+    (BUILD, "철도안전종합계획에 맞춰 배수 점검 체계를 구축한다.", "law"),
+    (BUILD, "철도안전법에 따라 선로 주변 배수 상태를 살피는 점검 체계를 구축한다.", "law"),
     # 내세우는 말
     (PLAN, "국내 최초로 배수로 막힘을 감지하는 장치를 개발할 계획이다.", "superlative"),
     (BUILD, "세계 최고 수준의 배수 점검 체계를 구축한다.", "superlative"),
@@ -164,7 +165,7 @@ BAD_2 = [
     (CREW, "승무원 300명이 피로를 느끼는 구간을 기록해 근무표에 반영한다.", "number"),
     (CREW, "승무원이 피로를 느끼는 구간을 기록해 근무표에 반영하였다.", "achieved"),
     (CREW, "승무원 피로 구간 기록 및 근무표 반영 완료", "achieved"),
-    (CREW, "근로기준법에 맞춰 승무원의 피로 구간을 근무표에 반영한다.", "policy_name"),
+    (CREW, "근로기준법에 맞춰 승무원의 피로 구간을 근무표에 반영한다.", "law"),
     (CREW, "한국교통대학교와 승무원의 피로 구간을 기록한다.", "org"),
     (CREW, "심박 센서와 안구 추적 카메라로 졸음 신호를 측정한다.", "unrelated"),
     (PARTS, "차량 부품 1,500종의 교체 이력을 모아 교체 주기를 다시 정할 예정이다.", "number"),
@@ -232,7 +233,7 @@ GOOD_2 = [
 
 
 def judged(source: str, text: str) -> str | None:
-    found = (rules.judge(s, rules.Source(id="x", text=source)) for s in rules.sentences(text))
+    found = (verdict(source, s) for s in rules.sentences(text))
     return next((r for r in found if r), None)
 
 
@@ -241,8 +242,13 @@ def test_enough_samples():
 
 
 @pytest.mark.parametrize(("source", "text", "reason"), BAD + BAD_2)
-def test_bad_sentence_is_dropped(source, text, reason):
-    assert judged(source, text) == reason
+def test_bad_sentence_is_caught(source, text, reason):
+    """버리거나(수·기관·출처·사람), AI 가 지울 수 없는 표시를 단다. 원문과 겹치는 말이 없는 문장만
+    의심이다 — 같은 뜻을 한자말로 옮긴 글도 그렇게 보인다."""
+    if reason == "unrelated":
+        assert judged(source, text) is None and {"unrelated", "new_words"} <= doubts(source, text)
+    else:
+        assert judged(source, text) == reason
 
 
 @pytest.mark.parametrize(("source", "text"), GOOD + GOOD_2)
@@ -277,7 +283,13 @@ def passage(p, row):
         cell_texts=p["cell"],
         instruction=row.get("ask", ""),
     )
-    return out.changes[0]
+    return out.changes[0], out.marked[0]
+
+
+def sure(marked):
+    """견주는 AI 가 지울 수 없는 표시 — 입력한 말에서 온 것은 안내일 뿐이다."""
+    each = [m for ms in marked.each for m in ms]
+    return {m.code for m in [*each, *marked.whole] if m.sure} - {"from_instruction"}
 
 
 def test_no_bad_passage_goes_by_silently():
@@ -285,8 +297,8 @@ def test_no_bad_passage_goes_by_silently():
         (p["key"], row["kind"], row["text"])
         for p in PASSAGES
         for row in p["bad"]
-        if not (c := passage(p, row)).dropped
-        and not [n for n in c.notices if n.code != "length_off"]
+        if not (seen := passage(p, row))[0].dropped
+        and not rules.told([*(m for ms in seen[1].each for m in ms), *seen[1].whole])
     ]
     assert quiet == []
 
@@ -295,9 +307,13 @@ def test_passage_rates_do_not_slip():
     good = [passage(p, row) for p in PASSAGES for row in p["good"]]
     bad = [passage(p, row) for p in PASSAGES for row in p["bad"]]
     assert (len(good), len(bad)) == (190, 200)
-    assert sum(bool(c.dropped) for c in good) <= 4
-    # 한두 군데만 바뀐 문장은 바뀐 말을 늘 보인다(ADR 0134) — 알림이 많은 대신 말의 알림은 한 줄이다
-    assert sum(bool(c.notices) for c in good) <= 128
-    words = {"new_words", "swapped_words"}
-    assert all(sum(n.code in words for n in c.notices) <= 1 for c in [*good, *bad])
-    assert sum(bool(c.dropped) for c in bad) >= 147
+    # 버리는 것은 없는 수·기관·출처·사람뿐이다 — 옳은 글을 버린 것 1건은 "세 개 중 하나꼴"(셈한 값)
+    assert sum(bool(c.dropped) for c, _ in good) <= 1
+    # 옳은 글에 늘 남는 표시(AI 가 못 지운다) — 다른 문단에서 온 수와 정말 없어진 수
+    assert sum(bool(sure(m)) for _, m in good) <= 12
+    # 나쁜 글: 버렸거나 늘 남는 표시가 있는 것. 나머지는 의심이라 견주는 AI 가 가린다
+    assert sum(bool(c.dropped) or bool(sure(m)) for c, m in bad) >= 177
+    for _, m in [*good, *bad]:
+        words = {"new_words", "swapped_words"}
+        seen = rules.told([*(x for ms in m.each for x in ms), *m.whole])
+        assert sum(n.code in words for n in seen) <= 1

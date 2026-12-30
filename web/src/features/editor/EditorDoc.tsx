@@ -53,7 +53,7 @@ export function EditorDoc({ doc, desk, pictures, touched, actions }: { doc: Edit
   const { session } = desk;
   const { status } = session;
   const [rewriting, setRewriting] = React.useState(false);
-  const ai = useQuery({ queryKey: rewriteOptionsKey, queryFn: rewriteOptions, staleTime: Infinity, retry: false, enabled: doc.editable });
+  const ai = useQuery({ queryKey: rewriteOptionsKey, queryFn: rewriteOptions, staleTime: Infinity, retry: false, enabled: doc.editable && doc.ai });
 
   React.useEffect(() => {
     desk.setAside(rewriting);

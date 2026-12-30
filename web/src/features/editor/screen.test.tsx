@@ -520,6 +520,17 @@ describe("최신 글로 새로 그리기", () => {
       arrive();
       await waitFor(() => expect(title()).toHaveTextContent("늦게 닿은 과제명"), { timeout: 4_000 });
     }, 10_000);
+    it.each([2, 3])("이으려는 %i번째 읽기에서 문서가 없어졌으면(404) 그만 읽고 화면의 글을 둔다", async (gone) => {
+      const arrive = late();
+      let reads = 0;
+      open(undefined, { "/v1/editor/r1": () => (++reads >= gone ? (problem(404) as () => unknown)() : reads === 1 ? docOf(cells()) : arrived("조사", 1)) });
+      const before = await box();
+      arrive();
+      await waitFor(() => expect(reads).toBe(gone));
+      await act(() => new Promise((r) => setTimeout(r, 900))); // 다시 읽는 틈(0.5초)보다 길게
+      expect(reads).toBe(gone);
+      expect(await box()).toBe(before);
+    }, 10_000);
     it("조합하는 사이 화면을 떠났으면 그리지 않는다", async () => {
       const arrive = late();
       let now = docOf(cells());
@@ -540,7 +551,7 @@ describe("최신 글로 새로 그리기", () => {
 describe("AI로 고치기", () => {
   const OPTIONS = { actions: [{ key: "official", label: "공문체", description: "", instruction: false }], max_paragraphs: 5, max_chars: 500, max_instruction_chars: 50 };
   const claims = cellOf("claims", [para("c1", "점검 장치.")], { title: "청구항", allow: { blocks: ["paragraph"], bold: false, max_blocks: 9, max_chars: 100, ai: false } });
-  const answer = { cell: "method", action: "official", status: "ok", message: "", changes: [{ id: "m1", state: "changed", before: "처음 글", blocks: [para("m1", "고친 글")], diff: [{ op: "del", text: "처음" }, { op: "add", text: "고친" }, { op: "same", text: " 글" }], notices: [], dropped: [] }] };
+  const answer = { cell: "method", action: "official", status: "ok", message: "", notes: [], changes: [{ id: "m1", state: "changed", before: "처음 글", blocks: [para("m1", "고친 글")], diff: [{ op: "del", text: "처음" }, { op: "add", text: "고친" }, { op: "same", text: " 글" }], notices: [], dropped: [] }] };
   const button = () => screen.queryByRole("button", { name: "AI로 고치기" });
   const enter = (name: string) => act(() => screen.getByRole("textbox", { name: new RegExp(`^${name}`) }).focus());
 
@@ -557,11 +568,12 @@ describe("AI로 고치기", () => {
     expect(button()).toBeNull();
   });
   it("꺼져 있거나 고칠 수 없는 문서에는 단추가 없다", async () => {
-    open();
+    const off = open(docOf(cells(), { ai: false }), { "/v1/editor/ai/actions": problem(404) });
     await screen.findByTestId("editor-doc");
     enter("방법");
     await new Promise((r) => setTimeout(r, 20));
     expect(button()).toBeNull();
+    expect(off.calls.some((c) => String(c.url).includes("/ai/"))).toBe(false); // 없는 주소를 부르지 않는다 — 콘솔에 404 가 남지 않게
     cleanup();
     const { calls } = open(docOf(cells(), { editable: false, reason: "검토 중입니다." }), { "/v1/editor/ai/actions": OPTIONS });
     await screen.findByTestId("editor-doc");
