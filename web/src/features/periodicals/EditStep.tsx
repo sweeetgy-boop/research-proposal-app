@@ -176,6 +176,11 @@ function SourceTitle({ item, onDirty }: { item: Item; onDirty: StepProps["onDirt
           <UntrustedText key={i} as="p" className="text-sm font-medium text-destructive" text={p.text} />
         ))}
       </span>
+      {item.retitled && item.title_before && (
+        <p className="break-words text-sm text-muted-foreground">
+          빼기 전: <UntrustedText text={item.title_before} />
+        </p>
+      )}
       <div className="flex gap-2">
         <Input id={uid} value={now} maxLength={1000} disabled={busy} onChange={(e) => draft.edit(() => e.target.value)} />
         <Button
@@ -205,7 +210,7 @@ function SourceTitles({ items, onDirty }: { items: Item[]; onDirty: StepProps["o
           {bad > 0 && <Badge variant="destructive">고칠 것 {bad}</Badge>}
         </summary>
         <div className="border-t p-3">
-          <p className="text-sm text-muted-foreground">마지막 쪽에 찍힙니다. 사람 이름이 들어 있으면 빼 주십시오. 원래 제목에 없던 수는 넣을 수 없습니다.</p>
+          <p className="text-sm text-muted-foreground">마지막 쪽에 찍힙니다. 사람 이름과 직함이 들어 있으면 빼 주십시오. 말을 빼는 것만 할 수 있습니다. 새 말을 넣거나 차례를 바꿀 수 없고, 수나 뜻이 달라지는 말은 뺄 수 없습니다.</p>
           <ul className="divide-y" aria-label="출처의 제목">
             {items.map((i) => (
               <SourceTitle key={i.id} item={i} onDirty={onDirty} />
