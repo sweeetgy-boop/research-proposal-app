@@ -138,6 +138,34 @@ def _numbers(report: Any, layout: Any) -> tuple[list[dict[str, str]], Any]:
     return lines, shown
 
 
+def _left_places(now: Any, shown: Any, labels: Any) -> dict[str, list[dict[str, Any]]]:
+    """숫자 항목마다 바뀌지 않고 남은 자리 — 장·절은 화면과 같은 이름으로."""
+    names = {
+        s.id: (shown.headings.get(c.id, c.title), shown.headings.get(s.id, s.title))
+        for c in now.report.chapters
+        for s in c.sections
+    }
+    names |= {a.id: (shown.headings.get(a.id, a.title), "") for a in now.report.appendices}
+    names |= {f"summary.{k}": (report_share.SUMMARY, name) for k, name in labels["summary"].items()}
+    names["practical"] = (report_share.PRACTICAL, "")
+    chosen = {c.id: c.chosen for c in now.work.number_conflicts}
+    found = report_status.left_places(now.report, now.work.number_conflicts)
+    return {
+        i: [
+            {
+                "chapter": names.get(p.where, ("", ""))[0],
+                "section": names.get(p.where, ("", ""))[1],
+                "paragraph": p.paragraph,
+                "sentence": p.sentence,
+                "chosen": chosen[i],
+                "value": p.value,
+            }
+            for p in places
+        ]
+        for i, places in found.items()
+    }
+
+
 def report_view(
     ctx: Any, desk: Any, doc: Any, *, shared: bool = False, owner: bool = True
 ) -> dict[str, Any]:
@@ -174,6 +202,7 @@ def report_view(
     marks = report_share.notes(now.report, work.sources)
     used = report_status.used_counts(now.report)
     applied = report_status.applied_numbers(now.report, work.number_conflicts)
+    left = _left_places(now, shown, view["labels"])
     missing = [*report_status.notices(now.report, work), *work.missing]
     view |= {
         "project_id": doc.project_id,
@@ -194,6 +223,7 @@ def report_view(
                 "sure": c.sure,
                 "chosen": c.chosen,
                 "applied": c.id in applied,
+                "left": left.get(c.id, []),
                 "sides": [
                     {
                         "value": s.value,

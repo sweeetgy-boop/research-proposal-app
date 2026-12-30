@@ -1096,7 +1096,10 @@ async def test_what_cannot_be_filled_is_left_to_the_user_once(env):
     assert job.status == "done" and "직접" in job.message
     report, conflicts = env.report(did), env.work(did).number_conflicts
     assert not report_status.number_targets(report, conflicts)
-    assert report_status.applied_numbers(report, conflicts) == {conflicts[0].id}
+    # 채우지 못한 자리가 있으면 끝난 것으로 세지 않고, 그 자리를 알려 준다
+    assert report_status.applied_numbers(report, conflicts) == set()
+    [(number, places)] = report_status.left_places(report, conflicts).items()
+    assert number == conflicts[0].id and places and all(p.sentence == "" for p in places)
     with pytest.raises(ReportRejected):
         env.desk.rewrite_numbers(ME, did)
     # 다른 쪽을 고르면 다시 쓸 수 있다

@@ -23,7 +23,7 @@ from __future__ import annotations
 import hashlib
 import re
 from collections import Counter
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
 
@@ -777,16 +777,21 @@ def lost_values(conflicts: Iterable[NumberConflict], ids: Collection[str]) -> li
 def left_over(
     text: str, before: str, blocks: Collection[tuple[str, str]], conflicts: Iterable[NumberConflict]
 ) -> bool:
-    """고르지 않은 값을 같은 대상의 것으로 말하는가 — 그 항목의 말이 있거나, 그 값이 적힌 조각을
-    근거로 삼았다. 자료에서 짝을 찾지 못한 자리도 여기서 잡는다."""
+    return any(True for _ in left_values(text, before, blocks, conflicts))
+
+
+def left_values(
+    text: str, before: str, blocks: Collection[tuple[str, str]], conflicts: Iterable[NumberConflict]
+) -> Iterator[tuple[str, str]]:
+    """같은 대상의 것으로 말한 고르지 않은 값 — (항목 id, 값). 그 항목의 말이 있거나, 그 값이 적힌
+    조각을 근거로 삼았다. 자료에서 짝을 찾지 못한 자리도 여기서 잡는다."""
     for c in conflicts:
         lost = [s for s in c.sides if c.chosen is not None and s.value != c.chosen]
         for side in lost:
             if has(text, side.value) and not has(c.chosen or "", side.value):
                 cited = any((r.source, r.block) in blocks for r in side.refs)
                 if cited or tells(text, before, c):
-                    return True
-    return False
+                    yield c.id, side.value
 
 
 def _near(

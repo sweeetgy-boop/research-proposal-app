@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Collection, Sequence
+from dataclasses import dataclass
 
 from rra.domain.models.final_report import CheckNote, FinalReport, Paragraph
 from rra.domain.models.final_report_work import (
@@ -202,9 +203,49 @@ def number_targets(
     return out
 
 
+@dataclass(frozen=True)
+class LeftPlace:
+    """숫자를 골랐는데 바뀌지 않고 남은 자리."""
+
+    where: str  # 절·부록의 id 나 "summary.<key>"
+    paragraph: str
+    sentence: str  # 채우지 못해 빈 문단이면 빈 글
+    value: str  # 그 문장에 남은 값
+
+
+def left_places(
+    report: FinalReport, conflicts: Sequence[NumberConflict]
+) -> dict[str, list[LeftPlace]]:
+    """항목 id → 남은 자리, 문서의 차례대로. 저장할 때 붙인 표시를 읽을 뿐이라 사용자가 확인하고
+    표시를 지운 문장은 들지 않는다."""
+    chosen = [c for c in conflicts if c.chosen is not None]
+    out: dict[str, list[LeftPlace]] = {}
+    for where, p in report_layout.paragraphs(report):
+        by_hand = [c.id for c in chosen if c.id in _ids(p)] if HAND in p.needs else []
+        if not p.text.strip():
+            for i in by_hand:
+                out.setdefault(i, []).append(LeftPlace(where, p.id, "", ""))
+            continue
+        noted = {n.text: n.reason for n in p.checks if n.reason in (NUMBER_LEFT, BY_HAND)}
+        if not noted:
+            continue
+        blocks = {(r.source, r.block) for r in p.refs}
+        every = _SENTENCE.split(p.text)
+        for ahead, s in zip(["", *every], every, strict=False):
+            if (why := noted.pop(s, None)) is None:
+                continue
+            found = list(number_conflicts.left_values(s, ahead, blocks, chosen))
+            if not found and why == BY_HAND:
+                found = [(i, "") for i in by_hand]
+            for i, value in found:
+                out.setdefault(i, []).append(LeftPlace(where, p.id, s, value))
+    return out
+
+
 def applied_numbers(report: FinalReport, conflicts: Sequence[NumberConflict]) -> set[str]:
-    """골랐고, 그 숫자를 기다리거나 다른 쪽 숫자를 쓴 문단이 남지 않은 항목."""
+    """골랐고, 그 숫자를 기다리거나 다른 쪽 숫자를 쓴 자리가 남지 않은 항목."""
     waiting = {i for _, _, ids in number_targets(report, conflicts) for i in ids}
+    waiting.update(left_places(report, conflicts))
     for _, p in report_layout.paragraphs(report):
         if not p.text.strip() and HAND not in p.needs:
             waiting.update(_ids(p))

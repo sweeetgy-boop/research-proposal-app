@@ -144,6 +144,7 @@ def shared(content: Mapping[str, Any], meta: Mapping[str, Any]) -> dict[str, Any
 
 
 # ── 공유 화면의 본문 ────────────────────────────────────────
+SUMMARY, PRACTICAL = "요약문", "실용화 추진제안서"  # 자리의 이름 — 주인의 화면도 쓴다
 _SUMMARY = {
     "title": "제목",
     "period": "연구기간",
@@ -219,7 +220,7 @@ def share_items(content: Mapping[str, Any] | None, layout: ReportLayout) -> list
     items = [ShareItem(key="front", title="표지와 제출문", text="\n".join(front))]
     items += [
         ShareItem(
-            key=f"summary_{k}", title=label, text=text(getattr(report.summary, k)), group="요약문"
+            key=f"summary_{k}", title=label, text=text(getattr(report.summary, k)), group=SUMMARY
         )
         for k, label in _SUMMARY.items()
         if getattr(report.summary, k)
@@ -235,9 +236,7 @@ def share_items(content: Mapping[str, Any] | None, layout: ReportLayout) -> list
             for s in c.sections
         ]
     if report.practical:
-        items.append(
-            ShareItem(key="practical", title="실용화 추진제안서", text=text(report.practical))
-        )
+        items.append(ShareItem(key="practical", title=PRACTICAL, text=text(report.practical)))
     if report.references:
         lines = [r.text for r in report_layout.ordered_references(report.references)]
         items.append(

@@ -493,6 +493,67 @@ async def test_the_next_job_is_taken_as_soon_as_done_is_seen(app, monkeypatch):
         assert (await finish(c, h, doc_id, "numbers"))["status"] == "done"
 
 
+async def test_places_the_chosen_number_did_not_reach_are_listed(app):
+    """고른 숫자로 바뀌지 않은 문장은 그 숫자의 항목에 자리로 남는다 — 요약문도. 확인하면 빠진다."""
+    async with client_for(app) as c:
+        h = await staff(c)
+        doc_id = await ready(c, h)
+        base = f"/v1/final-reports/{doc_id}"
+        await finish(c, h, doc_id)
+        doc = await view(c, h, doc_id)
+        assert all(n["left"] == [] for n in doc["number_conflicts"])
+        one = next(n for n in doc["number_conflicts"] if n["sure"])
+        lost, won = (s["value"] for s in one["sides"][:2])
+        said = f"{one['item'].split(' — ')[-1]}는 {lost}이다."
+        report = doc["report"]
+        chapter = report["chapters"][1]
+        section = chapter["sections"][0]
+
+        def mine(name: str) -> dict:
+            text = f"{said} 비가 왔다."
+            return {"kind": "paragraph", "id": name, "text": text, "origin": "user"}
+
+        section["blocks"].append(mine("mine1"))
+        report["summary"]["result"].append(mine("mine2"))
+
+        async def put(path: str, **body) -> dict:
+            body["base_version"] = doc["version"]
+            r = await c.put(f"{base}{path}", json=body, headers=h)
+            assert r.status_code == 200, r.text
+            return r.json()["final_report"]
+
+        def item() -> dict:
+            return next(n for n in doc["number_conflicts"] if n["id"] == one["id"])
+
+        doc = await put("", content=report)
+        doc = await put(f"/numbers/{one['id']}", value=won)
+        await finish(c, h, doc_id, "numbers")
+        doc = await view(c, h, doc_id)
+        heads = {n["id"]: n["heading"] for n in doc["numbers"] if n.get("heading")}
+        places = {p["paragraph"]: p for p in item()["left"]}
+        same = {"sentence": said, "chosen": won, "value": lost}
+        assert places["mine1"] == {
+            "chapter": heads[chapter["id"]], "section": heads[section["id"]],
+            "paragraph": "mine1", **same,
+        }  # fmt: skip
+        assert places["mine2"] == {
+            "chapter": "요약문", "section": doc["labels"]["summary"]["result"],
+            "paragraph": "mine2", **same,
+        }  # fmt: skip
+        assert item()["applied"] is False
+
+        # 확인하고 표시를 지운 문장은 빠지고, 다른 저장에도 되살아나지 않는다
+        for _ in range(2):
+            report = doc["report"]
+            for p in [*blocks(doc), *report["summary"]["result"]]:
+                if p["id"] in ("mine1", "mine2"):
+                    p["checks"] = []
+            report["front"]["title"] += "."
+            doc = await put("", content=report)
+            assert not {"mine1", "mine2"} & {p["paragraph"] for p in item()["left"]}
+        assert item()["applied"] is (item()["left"] == [] and doc["numbers_pending"] == 0)
+
+
 async def test_earlier_versions_over_http(app):
     async with client_for(app) as a, client_for(app) as b:
         h, hb = await staff(a), await staff(b, OTHER)
