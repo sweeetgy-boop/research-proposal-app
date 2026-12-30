@@ -150,6 +150,65 @@ async def test_a_removed_staff_number_is_not_the_only_receiver():
     assert [n.user for n in drafts.notifier.sent] == ["staff-a"]
 
 
+class Boxes(Notes):
+    """알림함에 넣지 못하는 사람이 있다. 메일은 달리 하지 말라고 하지 않으면 나간다."""
+
+    def __init__(self, *failing):
+        super().__init__()
+        self.failing, self.mails = set(failing), []
+
+    async def notify(self, notification):
+        self.sent.append(notification)
+        who = notification.user or "admin"
+        if not notification.inbox_only:
+            self.mails.append(who)
+        return [
+            Delivery(channel="inapp", status="failed" if who in self.failing else "sent"),
+            Delivery(channel="mail", status="skipped" if notification.inbox_only else "queued"),
+        ]
+
+
+@pytest.mark.parametrize("watching", [(), ("staff-a", "staff-b")])
+async def test_only_the_one_who_was_missed_is_told_again_and_not_by_mail(watching):
+    missed = "staff-b" if watching else "admin"
+    drafts = made(notifier=Boxes(missed))
+    for owner in watching:
+        drafts.book.watch(owner, True)
+    [found] = await drafts.run()
+    assert not found.told and drafts.notifier.mails == list(watching or ["admin"])
+    drafts.notifier.sent.clear()
+    drafts.book.watch("staff-new", True)  # 나중에 켠 사람에게 지난 알림을 보내지 않는다
+    await drafts.run()  # 아직도 넣지 못한다
+    drafts.notifier.failing.clear()
+    await drafts.run()
+    assert [n.user or "admin" for n in drafts.notifier.sent] == [missed, missed]
+    assert drafts.notifier.mails == list(watching or ["admin"])
+    assert drafts.book.tries()[0].told
+    await drafts.run()
+    assert len(drafts.notifier.sent) == 2
+
+
+async def test_a_finished_draft_whose_result_was_not_written_is_not_called_unfinished():
+    drafts = made()
+    finish, drafts.book.finish = drafts.book.finish, BrokenBook()._fail
+    assert results(await drafts.run()) == [(W, "made")]
+    assert drafts.book.tries()[0].result == "running"
+    drafts.book.finish = finish
+    assert await drafts.run() == []
+    assert [(t.result, t.told) for t in drafts.book.tries()] == [("made", True)]
+    assert [n.letter for n in drafts.notifier.sent] == ["periodical_ready"]
+
+
+async def test_a_draft_cut_off_before_the_words_is_still_called_unfinished():
+    drafts = made()
+    drafts.book.begin(ScheduledTry(issue=W, at="1"))
+    drafts.desk.open(SCHEDULE_OWNER, "weekly", MONDAY.date() - timedelta(days=3))
+    await drafts.desk.do(SCHEDULE_OWNER, W, Step("find"))
+    await drafts.run()
+    assert drafts.book.tries()[0].result == "failed" and drafts.desk.get(W).items
+    assert [n.letter for n in drafts.notifier.sent] == ["periodical_unfinished"]
+
+
 class BrokenBook(MemoryPeriodicalSchedule):
     def __init__(self, *broken):
         super().__init__()

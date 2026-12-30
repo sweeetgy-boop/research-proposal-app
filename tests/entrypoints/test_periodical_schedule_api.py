@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 
 import pytest
 
 from rra.adapters.periodicals.file_store import FilePeriodicalSchedule
+from rra.composition import build_auth_store, build_scheduled_drafts
 from rra.domain.models.periodical import ScheduledTry
+from rra.domain.rules.auth_policy import run_user, staff_principal
 from rra.entrypoints import cli, cli_periodicals
 from tests.entrypoints.test_api import AUTH
 from tests.entrypoints.test_projects_api import client_for, guest, make_app, make_settings, staff
+from tests.periodicals import desk
 
 BASE = "/v1/periodicals"
 
@@ -163,3 +167,27 @@ def test_a_broken_record_fails_the_command_without_a_trace(tmp_path, monkeypatch
     assert cli.main(["periodicals", "run-due"]) == 1
     assert "예약 기록을 읽거나 쓰지 못해" in capsys.readouterr().out
     assert (folder / "schedule.json").read_text("utf-8") == "{" and book.warned_on()
+
+
+@pytest.mark.parametrize("removed", [True, False])
+def test_the_command_checks_receivers_against_the_real_staff_list(tmp_path, monkeypatch, removed):
+    """진짜 조립 — 등록 확인이 사번 목록에 이어져 있는가."""
+    made = switched_on(tmp_path).model_copy(update={"fake_llm": False})
+    auth = build_auth_store(made)
+    auth.add_staff("T-9999-0001")
+    owner = run_user(staff_principal(auth.verify_staff("T-9999-0001")))
+    if removed:
+        auth.remove_staff("T-9999-0001")
+    sent = []
+
+    class Notes:
+        async def notify(self, note):
+            sent.append(note.user)
+            return []
+
+    monkeypatch.setattr("rra.composition.build_notifier", lambda settings: Notes())
+    monkeypatch.setattr("rra.compose_ext.periodicals.build", lambda parts: desk())
+    drafts = build_scheduled_drafts(made)
+    drafts.book.watch(owner, True)
+    asyncio.run(drafts._tell(ScheduledTry(issue="weekly-20270125", result="made")))
+    assert sent == ([None] if removed else [owner])

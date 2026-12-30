@@ -88,13 +88,13 @@ class _Root:
         finally:
             os.close(fd)
 
-    def _json(self, path: Path) -> Any:
-        """없으면 None."""
+    def _json(self, path: Path, missing: Any = None) -> Any:
+        """없으면 `missing`."""
         with _disk():
             try:
                 return read_json(path)
             except FileNotFoundError:
-                return None
+                return missing
             except ValueError:
                 raise PeriodicalUnreadable(BROKEN) from None
 
@@ -302,9 +302,7 @@ class FilePeriodicalSchedule(_Root):
             return done
 
     def _part(self, name: str, key: str) -> dict:
-        data = self._json(self.root / name)
-        if data is None:
-            return {}
+        data = self._json(self.root / name, {key: {}})  # 파일은 있는데 null 이면 깨진 것이다
         if not isinstance(data, dict) or not isinstance(data.get(key), dict):
             raise PeriodicalUnreadable(BROKEN)
         return data[key]

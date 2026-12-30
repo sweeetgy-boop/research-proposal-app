@@ -41,6 +41,7 @@ from rra.domain.models.periodical import (
     ISSUE_KINDS,
     Issue,
     IssueKind,
+    NoticeState,
     ScheduledTry,
     TryResult,
     WeekChoice,
@@ -55,6 +56,7 @@ Create = Callable[[str, IssueKind, date], tuple[Issue, bool]]
 
 LOOK_EVERY = 30  # 초 — 백업·배포가 끝났는지
 STOP_EVERY = 2  # 초 — 담당자가 [멈춤]을 눌렀는지. 화면은 다른 프로세스라 기록으로만 안다
+ADMIN = "admin"  # 받는 사람 자리 — 직원의 소유자 키와 겹치지 않는다
 GRABS = 5  # 화면이 잠금을 들여다보는 순간과 겹치면 못 잡는다 — 1초 간격으로 다시
 AGAIN = {"connection", "timeout"}  # 잠시 뒤 다시 물어볼 만한 까닭
 
@@ -294,30 +296,48 @@ class ScheduledDrafts:
         for found in self.book.tries():
             if found.told:
                 continue
+            if found.result == "running" and (over := self._left(found.issue)) is not None:
+                self._write_down(over.model_copy(update={"at": found.at}))
+                continue
             if found.result == "running":
                 self._drop_empty(found.issue)
                 found = found.model_copy(update={"result": "failed"})
                 self._write_down(found)
             await self._tell(found)
 
+    def _left(self, issue_id: str) -> ScheduledTry | None:
+        """기록은 도는 중인데 할 일은 끝나 있다 — 결과를 적지 못했을 뿐이다."""
+        try:
+            issue = self.desk.get(issue_id)
+        except Exception:  # noqa: BLE001 — 호가 없거나 읽지 못하면 끝내지 못한 것이다
+            return None
+        if issue.created_by != flow.SCHEDULE_OWNER:
+            result: TryResult = "existed"
+        elif issue.content is not None and issue.cover.topics:
+            result = "made"
+        else:
+            return None
+        return ScheduledTry(issue=issue_id, result=result, told=True)
+
     async def _tell(self, found: ScheduledTry) -> ScheduledTry:
         """실패해도 다음 차례를 막지 않는다 — 알리지 못한 것은 다음 실행이 다시 알린다."""
         try:
-            if not await self._send(found):
-                return found
+            notices = await self._send(found)
         except Exception as e:  # noqa: BLE001
             logger.error("periodical.schedule.not_told kind=%s", type(e).__name__)
             return found
-        found = found.model_copy(update={"told": True})
+        told = all(state == "done" for state in notices.values())
+        found = found.model_copy(update={"told": told, "notices": notices})
         self._write_down(found)
         return found
 
-    async def _send(self, found: ScheduledTry) -> bool:
-        """알림함 하나에라도 넣었으면 True."""
+    async def _send(self, found: ScheduledTry) -> dict[str, NoticeState]:
+        """받는 사람마다 어디까지 갔는가. 앞 실행에서 알림함에 넣은 사람에게는 다시 보내지 않고,
+        메일만 나갔던 사람에게는 알림함에만 넣는다."""
         letter = rules.letter(found.result)
         if letter is None:
-            return True
-        to, unread = self._receivers()
+            return {}
+        notices, unread = self._receivers(found.notices)
         note = Notification(
             audience="admin",
             kind="system",
@@ -325,22 +345,39 @@ class ScheduledDrafts:
             link=rules.link(found.issue, found.issue in self.desk.store.ids()),
             letter=letter,
         )
-        notes = [note.model_copy(update={"audience": "user", "user": u}) for u in to]
-        put = [await self._put(n) for n in notes or [note]]
-        return any(put)
+        for who, state in notices.items():
+            if state == "done":
+                continue
+            to = {} if who == ADMIN else {"audience": "user", "user": who}
+            notices[who] = await self._put(
+                note.model_copy(update={**to, "inbox_only": state == "mailed"}), state
+            )
+        return notices
 
-    def _receivers(self) -> tuple[list[str], bool]:
-        """초안 알림을 켰고 지금도 등록된 직원, 그리고 읽지 못했는가. 비면 관리자에게 간다."""
+    def _receivers(self, before: dict[str, NoticeState]) -> tuple[dict[str, NoticeState], bool]:
+        """초안 알림을 켰고 지금도 등록된 직원, 그리고 읽지 못했는가. 비면 관리자에게 간다.
+        앞 실행이 정한 사람이 있으면 그 사람들이다."""
+        if ADMIN in before:
+            return dict(before), False
         try:
-            return [u for u in self.book.watchers() if self._registered(u)], False
+            people = before or dict.fromkeys(self.book.watchers(), "")
+            kept = {u: s for u, s in people.items() if s == "done" or self._registered(u)}
         except Exception as e:  # noqa: BLE001
             logger.error("periodical.schedule.no_watchers kind=%s", type(e).__name__)
-            return [], True
+            return {ADMIN: ""}, True
+        return kept or {ADMIN: ""}, False
 
-    async def _put(self, note: Notification) -> bool:
-        sent = await self.notifier.notify(note)
+    async def _put(self, note: Notification, before: NoticeState = "") -> NoticeState:
+        try:
+            sent = await self.notifier.notify(note)
+        except Exception as e:  # noqa: BLE001 — 한 사람의 실패가 다른 사람의 알림을 막지 않는다
+            logger.error("periodical.schedule.not_put kind=%s", type(e).__name__)
+            return before
         boxes = [d.status for d in sent if d.channel != "mail"]
-        return not boxes or set(boxes) != {"failed"}
+        if not boxes or set(boxes) != {"failed"}:
+            return "done"
+        mailed = any(d.channel == "mail" and d.status in ("sent", "queued") for d in sent)
+        return "mailed" if mailed else before
 
     def _write_down(self, found: ScheduledTry) -> None:
         """결과를 적지 못해도 이어 간다. 다음 실행이 끝맺지 못한 것으로 보고 다시 알린다."""
@@ -362,7 +399,7 @@ class ScheduledDrafts:
                 link=rules.LIST_LINK,
                 letter="periodical_unfinished",
             )
-            if await self._put(note):
+            if await self._put(note):  # 메일만 나갔어도 그날은 다시 보내지 않는다
                 self.book.warned(day)
         except Exception as e:  # noqa: BLE001
             logger.error("periodical.schedule.not_warned kind=%s", type(e).__name__)
