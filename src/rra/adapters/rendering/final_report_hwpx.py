@@ -12,14 +12,14 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from rra.adapters.rendering import _report_package as package
-from rra.adapters.rendering._report_parts import Findings, Parts
+from rra.adapters.rendering._report_parts import Findings, Parts, Pictures
 from rra.adapters.rendering._report_xml import section_setup
 from rra.application.ports.final_report_renderer import RenderedReport
 from rra.application.ports.renderer import RenderRejected
 from rra.domain.models.final_report import FinalReport
 from rra.domain.models.final_report_settings import ReportLayout
-from rra.domain.rules.report_layout import Numbered, roman
-from rra.domain.rules.report_notices import RenderNotice, notice
+from rra.domain.rules.report_layout import Numbered, duplicate_ids, roman
+from rra.domain.rules.report_notices import RenderNotice, content_notices, notice
 
 _COVERS = ("cover", "inner_cover")
 
@@ -43,7 +43,7 @@ class _Made:
 
     def file(self, *, covers: bool) -> bytes:
         areas = [a for a in self.areas if covers or not a.cover]
-        images = {p.name: (p.ext, p.data) for p in self.parts.pictures.values()}
+        images = {p.name: (p.ext, p.data) for p in self.parts.pictures.used}
         header = self.header.replace(
             f'secCnt="{len(self.areas)}"', f'secCnt="{len(areas)}"', 1
         )  # fmt: skip
@@ -60,9 +60,9 @@ def _side_char(layout: ReportLayout) -> str:
 
 
 def _assemble(report: FinalReport, layout: ReportLayout, numbered: Numbered,
-              images: Mapping[str, bytes], labels: Mapping[object, str]) -> _Made:  # fmt: skip
+              pictures: Pictures, labels: Mapping[object, str] | None) -> _Made:  # fmt: skip
     side = _side_char(layout)
-    parts = Parts(report, layout, numbered, images, labels)
+    parts = Parts(report, layout, numbered, pictures, labels)
     areas: list[_Area] = []
     for part in layout.components:
         made = parts.build(part)
@@ -120,27 +120,32 @@ class FinalReportHwpxRenderer:
         numbered: Numbered,
         images: Mapping[str, bytes],
     ) -> RenderedReport:
-        labels = _page_labels(_assemble(report, layout, numbered, images, {}))
-        made = _assemble(report, layout, numbered, images, labels or {})
+        if duplicate_ids(report):
+            raise RenderRejected("보고서 안에 번호(id)가 같은 자리가 둘 이상 있습니다.")
+        pictures = Pictures(images)
+        labels = _page_labels(_assemble(report, layout, numbered, pictures, None))
+        made = _assemble(report, layout, numbered, pictures, labels or {})
         data = made.file(covers=True)
         package.verify(data, made.parts.w.texts)
-        return RenderedReport(data, _notices(made.parts.found, numbered, labels is not None))
+        content = content_notices(report, layout, numbered)
+        return RenderedReport(data, (*content, *_notices(made.parts.found, labels is not None)))
 
 
-def _notices(found: Findings, numbered: Numbered, paged: bool) -> tuple[RenderNotice, ...]:
+def _notices(found: Findings, paged: bool) -> tuple[RenderNotice, ...]:
+    """파일로 만들며 생긴 알림. 내용의 알림은 규칙(`content_notices`)이 낸다."""
     out = [
-        notice("needs_check", found.needs),
-        notice("broken_pointer", len(numbered.broken)),
         notice("figure_missing", len(found.missing), found.missing),
         notice("table_shape", len(found.fixed_tables), found.fixed_tables),
         notice("table_too_wide", len(found.wide_tables), found.wide_tables),
-        notice("quote_without_source", found.unsourced),
         notice("blank_fields", 0, found.blanks),
         notice("fixed_text", 0, found.fixed_text),
         notice("figure_shrunk", found.shrunk),
+        notice("cover_overflow", len(set(found.tight)), found.tight),
     ]
     out = [n for n in out if n.count]
     if found.small_title:
         out.append(notice("cover_title_small"))
+    if found.spine:
+        out.append(notice("spine"))
     return (*out, notice("logo"), notice("pages_estimated" if paged else "pages_unknown"),
             notice("font_name", 0, found.fonts))  # fmt: skip

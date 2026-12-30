@@ -7,11 +7,11 @@
 from __future__ import annotations
 
 import io
-import re
+import math
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 
-from PIL import Image
+from PIL import Image, ImageChops
 
 from rra.adapters.rendering import _report_cover, _report_table
 from rra.adapters.rendering._report_package import blank_header
@@ -45,21 +45,9 @@ from rra.domain.rules import report_layout, report_notices
 from rra.domain.rules.emphasis import segments
 from rra.domain.rules.report_layout import Numbered, ObjectLine, TocLine
 
-MAX_COLUMNS = 60  # 이보다 많으면 칸이 글자보다 좁다 — 표 대신 글로 적는다
-MIN_COLUMN_MM = 2.4
-FIGURE_ROOM = 0.8  # 그림 높이의 상한(쪽 본문의 몇 배) — 제목과 앞뒤 글이 함께 놓이게
-MAX_PIXELS = 60_000_000
+MAX_PIXELS = 60_000_000  # 그림 하나의 화소 — 이보다 크면 풀다가 메모리가 모자랄 수 있다
 FIRST_HEADING_ID = 100  # 목차에 드는 제목 단락의 번호 — 차례의 링크가 가리킨다
-_PAIR = re.compile(r"\((?:한글|영문)\)$")
-# 서지자료 표의 줄 짜임(별지 제8호 견본). 설정에 더한 칸은 끝에 한 줄씩
-_BIB_ROWS = (
-    ("publication_no", "category", "publish_date"),
-    ("title_ko",), ("title_en",), ("period",),
-    ("organization", "researchers"), ("address", "sponsor"), ("joint", "contract_no"),
-    ("abstract_ko",), ("abstract_en",), ("keywords",), ("project_no",),
-    ("secret_no", "total_pages", "copies", "price"),
-)  # fmt: skip
-_BIB_COLUMNS = 12
+ESTIMATE_LINE = 2000  # 쪽을 어림할 때 한 줄로 두는 글자 수
 
 
 @dataclass
@@ -81,44 +69,98 @@ class Findings:
     shrunk: int = 0
     fixed_tables: list[str] = field(default_factory=list)
     wide_tables: list[str] = field(default_factory=list)
-    unsourced: int = 0
-    needs: int = 0
+    tight: list[str] = field(default_factory=list)  # 표지의 자리보다 긴 글
+    spine: bool = False
     small_title: bool = False
     fonts: list[str] = field(default_factory=list)
+
+
+class Pictures:
+    """받은 그림 바이트 → 파일에 넣을 그림. 한 번 열어 본 결과를 두 번의 조립이 함께 쓴다."""
+
+    def __init__(self, images: Mapping[str, bytes]):
+        self._images = images
+        self._opened: dict[str, Picture | None] = {}
+
+    def get(self, sha: str) -> Picture | None:
+        """넣을 수 없는 그림(없음·깨짐·너무 큼)이면 None."""
+        if sha not in self._opened:
+            name = f"BIN{len(self.used) + 1:04d}"
+            self._opened[sha] = _open(self._images[sha], name) if sha in self._images else None
+        return self._opened[sha]
+
+    @property
+    def used(self) -> list[Picture]:
+        return [p for p in self._opened.values() if p is not None]
+
+
+def _open(raw: bytes, name: str) -> Picture | None:
+    try:
+        data = strip_metadata(raw)
+        with Image.open(io.BytesIO(data), formats=("PNG", "JPEG")) as opened:
+            ext = "png" if opened.format == "PNG" else "jpg"
+            width, height = opened.size
+            if width * height > MAX_PIXELS:
+                return None
+            opened.verify()
+        with Image.open(io.BytesIO(data), formats=("PNG", "JPEG")) as opened:
+            opened.load()  # 화소까지 읽어야 잘린 파일이 드러난다
+            if ext == "jpg" and _cut_short(data, opened):
+                return None
+    except Exception:  # noqa: BLE001 — 못 여는 그림은 제목만 넣고 알린다
+        return None
+    return Picture(name, ext, data, width, height)
+
+
+def _cut_short(data: bytes, whole: Image.Image) -> bool:
+    """끝 표식은 있으나 화소가 모자란 JPEG — 읽는 쪽이 말없이 회색으로 채운다. 끝 표식 앞에
+    군더더기를 넣어 보면, 온전한 그림은 그대로이고 모자란 그림은 달라진다."""
+    at = data.rfind(b"\xff\xd9")
+    more = data[:at] + b"\x5a\xa5\x3c\xc3" * 64 + data[at:]
+    with Image.open(io.BytesIO(more), formats=("JPEG",)) as opened:
+        return ImageChops.difference(whole, opened).getbbox() is not None
 
 
 class Parts:
     """구성 하나씩 만든다. 목차에 쪽을 적으려고 제목·표·그림의 자리를 `marks` 에 둔다."""
 
     def __init__(self, report: FinalReport, layout: ReportLayout, numbered: Numbered,
-                 images: Mapping[str, bytes], labels: Mapping[object, str]):  # fmt: skip
+                 pictures: Pictures, labels: Mapping[object, str] | None):  # fmt: skip
+        """`labels` 는 목차의 줄 → 쪽 번호. None 이면 쪽을 어림하려고 만드는 파일이다."""
         self.report, self.layout, self.numbered = report, layout, numbered
-        self.images, self.labels = images, labels
+        self.pictures, self.labels = pictures, labels or {}
         self.found = Findings()
-        self.pictures: dict[str, Picture] = {}
-        self._broken_images: set[str] = set()
         self.marks: list[tuple[object, int]] = []  # (줄, 이 구성에서 몇 번째 단락)
         self.made: list[str] = []
         self._headings: Iterator[tuple[int, TocLine]] = iter(enumerate(numbered.toc))
         self._refs = report_notices.reference_numbers(report.references)
         cover = layout.cover
-        self.shapes = Shapes(blank_header(), (layout.font, cover.font, cover.title_font))
+        self.shapes = Shapes(
+            blank_header(),
+            (
+                layout.font,
+                cover.font,
+                cover.title_font,
+                *([cover.spine.font] if cover.spine.enabled else []),
+            ),
+        )
         self.found.fonts = list(self.shapes.fonts)
-        self.w = Writer(self.shapes)
+        self.w = Writer(self.shapes, head_fill=layout.tables.head_color,
+                        line_limit=ESTIMATE_LINE if labels is None else 0)  # fmt: skip
         self.width = hu(layout.page.text_width_mm)
         self.height = hu(layout.page.text_height_mm)
         self.body = self.look(layout.body)
-        self.line = round(layout.body.size_pt * layout.line_spacing_percent)
         self._define_styles()
 
     # ── 모양 ──────────────────────────────────────────────
     def look(self, style: TextStyle, *, align: str = "", outline: int = 0, keep: bool = False,
              left: int = 0, intent: int = 0, right_tab: bool = False, number: str = "1",
              gap: bool = False) -> Look:  # fmt: skip
-        size = round(style.size_pt * 100)
+        size, gaps = round(style.size_pt * 100), self.layout.spacing
         para = Para(
             align or style.align, self.layout.line_spacing_percent, left, intent,
-            size // 2 if gap else 0, size // 4 if gap else 0, keep, outline, right_tab,
+            round(size * gaps.heading_before) if gap else 0,
+            round(size * gaps.heading_after) if gap else 0, keep, outline, right_tab,
         )  # fmt: skip
         bold = style.weight == "bold"
         char = self.shapes.char(style.size_pt, bold=bold, font=self.layout.font)
@@ -129,14 +171,17 @@ class Parts:
         layout, style = self.layout, self.shapes.style
         style("Body", "본문", self.body)
         self.outlines: list[Look] = []  # 깊이 0(장) ~ : 개요 1 ~
+        self.unlisted: list[Look] = []  # 목차에 들지 않는 구성의 같은 제목 — 개요가 아니다
         for depth, wanted in enumerate((layout.chapter, *layout.sections)):
             indent = getattr(wanted, "indent_spaces", 0) * round(wanted.size_pt * 50)
             made = self.look(wanted, outline=depth + 1, keep=True, left=indent, gap=True)
             number = style(f"Outline {depth + 1}", f"개요 {depth + 1}", made)
             self.outlines.append(Look(made.para, made.char, number, made.bold))
+            self.unlisted.append(self.look(wanted, keep=True, left=indent, gap=True))
         self.toc_looks: list[Look] = []
+        self.indent = hu(layout.spacing.toc_indent_mm)
         for depth in range(len(self.outlines)):
-            made = self.look(layout.body, left=depth * hu(4), right_tab=True)
+            made = self.look(layout.body, left=depth * self.indent, right_tab=True)
             number = style(f"TOC {depth + 1}", f"차례 {depth + 1}", made)
             self.toc_looks.append(Look(made.para, made.char, number))
         caption = self.look(layout.captions.style)
@@ -168,20 +213,38 @@ class Parts:
         self.put(self.text(line.text), base, pid=FIRST_HEADING_ID + index)
 
     def title(self, part: Component) -> None:
+        """구성의 제목과 늘 적는 글(`notes`)."""
         if part.in_toc and part.body not in ("chapters", "appendices"):
             self.heading(part.key, part.title_style)
         else:
             self.put(part.title, self.look(part.title_style, keep=True, gap=True))
+        if part.body != "colophon":  # 발행인 등의 글은 상자 안에 적는다
+            self.fixed(part)
+
+    def fixed(self, part: Component) -> None:
+        for line in part.notes:
+            self.put(self.text(line), self.look(part.text_style))
+
+    def inner(self, part: Component, wanted: str, style: TextStyle) -> None:
+        """장·절·부록의 제목."""
+        if part.in_toc:
+            self.heading(wanted, style)
+            return
+        if wanted not in self.numbered.headings:
+            raise RenderRejected("번호 결과가 이 보고서의 것이 아닙니다.")
+        depth = self.numbered.depths.get(wanted, 0)
+        look = self.unlisted[min(depth, len(self.unlisted) - 1)]
+        if depth == 0:
+            look = self.look(style, keep=True, gap=True)
+        self.put(self.text(self.numbered.headings[wanted]), look)
 
     def paragraph(self, p: Paragraph, look: Look) -> None:
         text = self.text(p.text)
         if not text.strip():
-            self.found.needs += bool(p.needs)
             return
         pieces = segments(text, [self.text(b) for b in p.bold])
         if p.quote:
-            source = report_notices.citation(p.refs, self._refs)
-            self.found.unsourced += not source
+            source = report_notices.citation(p.refs, self._refs).text
             pieces.append((f" {source}" if source else "", False))
         self.add(self.w.raw(self.w.runs(pieces, look), look))
 
@@ -202,55 +265,44 @@ class Parts:
         return next(self._headings, None) is None
 
     def _cover(self, part: Component) -> None:
-        self._draw(colored=True)
+        self._drawn(_report_cover.draw(self.w, self.report, self.layout, colored=True,
+                                       text=self.text, notes=part.notes))  # fmt: skip
+        if self.layout.cover.spine.enabled:
+            self._drawn(_report_cover.spine(self.w, self.report, self.layout, self.text), True)
+            self.found.spine = True
 
     def _inner_cover(self, part: Component) -> None:
-        self._draw(colored=False)
+        self._drawn(_report_cover.draw(self.w, self.report, self.layout, colored=False,
+                                       text=self.text, notes=part.notes))  # fmt: skip
 
-    def _draw(self, *, colored: bool) -> None:
-        cover = _report_cover.draw(self.w, self.report, self.layout, colored=colored,
-                                   text=self.text)  # fmt: skip
+    def _drawn(self, cover: _report_cover.Cover, new_page: bool = False) -> None:
         self.found.blanks += cover.blanks
+        self.found.tight += cover.tight
         self.found.small_title |= cover.small_title
         run = f'<hp:run charPrIDRef="{self.body.char}">{cover.shapes}</hp:run>'
-        self.add(self.w.raw(run, self.body))
+        self.add(self.w.raw(run, self.body, new_page=new_page))
 
-    def _fixed(self, part: Component, look: Look) -> bool:
-        for line in part.notes:
-            self.put(self.text(line), look)
-        if not part.notes:
-            self.found.fixed_text.append(part.title)
-        return bool(part.notes)
+    def _lines(self, part: Component) -> None:
+        """칸을 한 줄씩 — 줄의 글과 차례는 규칙이 정한다."""
+        for line in report_layout.field_lines(self.report, part):
+            if line.blank:
+                self.found.blanks.append(line.blank)
+            align = line.align or part.text_style.align
+            look = self.look(part.text_style, align=align, gap=bool(line.align))
+            self.put(self.text(line.text), look)
 
     def _submission(self, part: Component) -> None:
         self.title(part)
-        front, look = self.report.front, self.look(part.text_style)
-        self._fixed(part, look)
-        center = self.look(part.text_style, align="center", gap=True)
-        if front.submit_date.strip():
-            self.put(self.text(front.submit_date), center)
-        else:
-            self.blank("제출일자", center)
-        people = [
-            (r.role, " ".join(x.strip() for x in (r.affiliation, r.rank, r.name) if x.strip()))
-            for r in front.researchers
-        ]
-        people += [
-            ("자문", " ".join(x.strip() for x in (a.organization, a.name) if x.strip()))
-            for a in front.advisors
-        ]
-        lines = [f"{role} : {who}" if role else who for role, who in people if who]
-        for line in lines:
-            self.put(self.text(line), look)
-        if not lines:
-            self.blank("연구진", look)
+        if not part.notes:
+            self.found.fixed_text.append(part.title)
+        self._lines(part)
 
-    def _fields(self, part: Component, *, numbered: bool = False) -> None:
+    def _fields(self, part: Component) -> None:
         self.title(part)
         item = self.look(part.item_style, keep=True, gap=True)
         look = self.look(part.text_style)
-        for n, f in enumerate(part.fields, 1):
-            self.put(f"{n}. {f.label}" if numbered else f.label, item)
+        for title, f in zip(report_layout.item_titles(part), part.fields, strict=True):
+            self.put(title, item)
             where, _, key = f.source.partition(".")
             before = len(self.made)
             if where == "summary":
@@ -265,7 +317,7 @@ class Parts:
                 self.blank(f.label, look)
 
     def _summary(self, part: Component) -> None:
-        self._fields(part, numbered=True)
+        self._fields(part)
 
     # ── 차례 ──────────────────────────────────────────────
     def _entries(self, lines: Sequence[tuple[object, str, int, int]]) -> list[TocEntry]:
@@ -275,7 +327,8 @@ class Parts:
             page = self.labels.get(mark, "")
             em = self.shapes.sizes[look.char]
             used = sum(char_width(c) for c in text + page) * em
-            out.append(TocEntry(text, page, look, round(self.width - depth * hu(4) - used), target))
+            tab = round(self.width - depth * self.indent - used)
+            out.append(TocEntry(text, page, look, tab, target))
         return out
 
     def _toc(self, part: Component) -> None:
@@ -309,13 +362,15 @@ class Parts:
         if not self.report.chapters:
             self.title(part)
             self.blank(part.title, self.body)
-        for chapter in self.report.chapters:
+        else:
+            self.fixed(part)
+        for i, chapter in enumerate(self.report.chapters):
             start = len(self.made)
-            self.heading(chapter.id, self.layout.chapter)
+            self.inner(part, chapter.id, self.layout.chapter)
             for section in chapter.sections:
-                self.heading(section.id, self.layout.chapter)
+                self.inner(part, section.id, self.layout.chapter)
                 self._blocks(section.blocks)
-            self._new_page(start)
+            self._new_page(start if i else 0)
 
     def _new_page(self, start: int) -> None:
         if start:
@@ -339,10 +394,9 @@ class Parts:
         for note in notes:
             if note.strip():
                 self.put(self.text(note), self.note)
-        source = report_notices.citation(refs, self._refs)
+        source = report_notices.citation(refs, self._refs).text
         if source:
-            self.put(f"자료 : {source}", self.note)
-        self.found.unsourced += bool(refs) and not source
+            self.put(self.layout.captions.source_line.format(source=source), self.note)
 
     def _table(self, block: TableBlock) -> None:
         caption = self.text(self.numbered.captions[block.id])
@@ -357,13 +411,13 @@ class Parts:
         narrow = self.width // grid.cols
         if narrow < 3 * margin[0]:  # 칸이 좁으면 여백을 줄여 글자가 들어갈 자리를 남긴다
             margin = (max(narrow // 8, 28), margin[1])
-        if grid.cols > MAX_COLUMNS:
+        if grid.cols > self.layout.tables.max_columns:
             self._table_as_text(block, caption, above)
             self.found.wide_tables.append(name)
             return
         if grid.fixed:
             self.found.fixed_tables.append(name)
-        least = min(hu(MIN_COLUMN_MM), narrow)
+        least = min(hu(self.layout.tables.min_column_mm), narrow)
         widths = _report_table.widths(grid, self.width, least)
         looks = {a: self.look(self.layout.body, align=a) for a in ("left", "center", "right")}
         looks["justify"] = looks["left"]
@@ -376,8 +430,8 @@ class Parts:
             for p in grid.cells
         ]  # fmt: skip
         self.add(self.w.table(cells, grid.rows, widths, self.object, caption=caption,
-                              caption_look=self.caption, above=above, line_height=self.line,
-                              margin=margin))  # fmt: skip
+                              caption_look=self.caption, above=above,
+                              spacing=self.layout.line_spacing_percent, margin=margin))  # fmt: skip
 
     def _table_as_text(self, block: TableBlock, caption: str, above: bool) -> None:
         if above:
@@ -389,30 +443,10 @@ class Parts:
         if not above:
             self.put(caption, self.caption)
 
-    def _picture(self, sha: str) -> Picture | None:
-        if sha in self.pictures:
-            return self.pictures[sha]
-        if sha in self._broken_images or sha not in self.images:
-            return None
-        try:
-            data = strip_metadata(self.images[sha])
-            with Image.open(io.BytesIO(data), formats=("PNG", "JPEG")) as opened:
-                ext = "png" if opened.format == "PNG" else "jpg"
-                width, height = opened.size
-                if width * height > MAX_PIXELS:
-                    raise ValueError("그림이 너무 큽니다.")
-                opened.verify()
-        except Exception:  # noqa: BLE001 — 못 여는 그림은 제목만 넣고 알린다
-            self._broken_images.add(sha)
-            return None
-        made = Picture(f"BIN{len(self.pictures) + 1:04d}", ext, data, width, height)
-        self.pictures[sha] = made
-        return made
-
     def _figure(self, block: FigureBlock) -> None:
         caption = self.text(self.numbered.captions[block.id])
         above = self.layout.captions.figure_position == "above"
-        picture = self._picture(block.image) if block.image else None
+        picture = self.pictures.get(block.image) if block.image else None
         if picture is None:
             self.found.missing.append(self.numbered.inline[block.id])
             self.put(caption, self.caption)
@@ -421,7 +455,8 @@ class Parts:
         # 파일에 적힌 크기를 모르면 본문 폭, 작은 그림은 화면 해상도(96dpi) 크기까지만
         width = hu(block.width_mm) if block.width_mm else picture.width_px * 75
         height = hu(block.height_mm) if block.width_mm and block.height_mm else round(width * ratio)
-        room = min(self.width / max(width, 1), self.height * FIGURE_ROOM / max(height, 1), 1)
+        highest = self.height * self.layout.figure_height_ratio
+        room = min(self.width / max(width, 1), highest / max(height, 1), 1)
         if room < 1:
             self.found.shrunk += bool(block.width_mm)
             width, height = round(width * room), round(height * room)
@@ -432,7 +467,7 @@ class Parts:
     # ── 뒤붙이 ────────────────────────────────────────────
     def _references(self, part: Component) -> None:
         self.title(part)
-        hang = round(self.layout.body.size_pt * 200)
+        hang = round(self.layout.body.size_pt * 100 * self.layout.spacing.reference_hang)
         look = self.look(self.layout.body, left=hang, intent=-hang)
         lines = report_layout.ordered_references(self.report.references)
         for n, ref in enumerate(lines, 1):
@@ -452,7 +487,7 @@ class Parts:
     def _participation(self, part: Component) -> None:
         self.title(part)
         people = self.report.front.participation
-        rows = [("연구원", "참여내역", "비고"), *((p.name, p.part, p.note) for p in people)]
+        rows = [part.columns, *((p.name, p.part, p.note) for p in people)]
         if not people:
             self.found.blanks.append(part.title)
             rows.append(("", "", ""))
@@ -465,69 +500,58 @@ class Parts:
         ]  # fmt: skip
         quarter = self.width // 4
         self.add(self.w.table(cells, len(rows), [quarter, self.width - 2 * quarter, quarter],
-                              self.object, line_height=self.line))  # fmt: skip
+                              self.object, spacing=self.layout.line_spacing_percent))  # fmt: skip
 
     def _appendices(self, part: Component) -> None:
+        self.title(part)
         if not self.report.appendices:
-            self.title(part)
             self.put("", self.body)
-        for appendix in self.report.appendices:
+        for i, appendix in enumerate(self.report.appendices):
             start = len(self.made)
-            self.heading(appendix.id, self.layout.appendix)
+            self.inner(part, appendix.id, self.layout.appendix)
             self._blocks(appendix.blocks)
-            self._new_page(start)
+            self._new_page(start if i else 0)  # 첫 부록은 "부록" 제목 바로 아래
 
     def _colophon(self, part: Component) -> None:
         self.title(part)
-        front, look = self.report.front, self.look(part.text_style)
+        look, center = self.look(part.text_style), self.look(part.text_style, align="center")
         if part.notes:
-            lines = tuple(self.text(x) for x in part.notes)
-            self._grid([[(lines, 1)]], look, 1)
+            self._grid([[(tuple(self.text(x) for x in part.notes), 1)]], look, 1)
         else:
-            self.found.fixed_text.append("발행인 등의 주의사항")
-        cover = self.layout.cover
-        self._grid(
-            [[((self.text(f"{label} {value}".strip()),), 1)] for label, value in (
-                (cover.registration_label, front.registration_no),
-                (cover.classification_label, front.classification_no),
-            )],
-            self.look(part.text_style, align="center"), 1,
-        )  # fmt: skip
-        self.put(self.text(front.title), self.look(part.item_style, align="center", gap=True))
-        for f in part.fields:
-            value = report_layout.field_value(self.report, f.source)
-            if not value.strip():
-                self.found.blanks.append(f.label)
-            self.put(f"{f.label} : {self.text(value)}".rstrip(), look)
+            self.found.fixed_text.append(part.title)
+        lines = report_layout.number_box(self.report, self.layout.cover)
+        self._grid([[((self.text(x.text),), 1)] for x in lines], center, 1,
+                   boxed=[x.boxed for x in lines])  # fmt: skip
+        self.put(self.text(self.report.front.title),
+                 self.look(part.item_style, align="center", gap=True))  # fmt: skip
+        self._lines(part)
 
-    def _grid(self, rows: Sequence[Sequence[tuple[tuple[str, ...], int]]], look: Look,
-              cols: int) -> None:  # fmt: skip
+    def _grid(self, rows: Sequence[Sequence[tuple[tuple[str, ...], int]]], look: Look, cols: int,
+              boxed: Sequence[bool] = ()) -> None:  # fmt: skip
+        """(칸의 글, 차지하는 열 수)의 표. `boxed` 가 있으면 참인 줄에만 테두리를 긋는다."""
         cells = []
         for r, row in enumerate(rows):
             c = 0
             for lines, span in row:
-                cells.append(Cell(r, c, 1, span, lines, look))
+                cells.append(Cell(r, c, 1, span, lines, look, line=not boxed or boxed[r]))
                 c += span
         each = [self.width // cols] * cols
         each[-1] += self.width - sum(each)
-        self.add(self.w.table(cells, len(rows), each, self.object, line_height=self.line))
+        self.add(self.w.table(cells, len(rows), each, self.object,
+                              spacing=self.layout.line_spacing_percent))  # fmt: skip
 
     def _bibliographic(self, part: Component) -> None:
         self.title(part)
         cells: dict[str, tuple[str, ...]] = {}
-        n, before = 0, ""
         for key, label, value in report_layout.bibliographic(self.report, self.layout):
-            base = _PAIR.sub("", label)
-            n += base != before or base == label
-            before = base
             if not value.strip():
                 self.found.blanks.append(label)
             lines = [self.text(x) for x in clean(value).split("\n") if x.strip()]
-            cells[key] = (f"({n}) {label}", *lines)
-        rows = [[key for key in row if key in cells] for row in _BIB_ROWS]
-        placed = {key for row in rows for key in row}
-        rows += [[key] for key in cells if key not in placed]
-        self._grid(
-            [[(cells[key], _BIB_COLUMNS // len(row)) for key in row] for row in rows if row],
-            self.look(part.text_style), _BIB_COLUMNS,
-        )  # fmt: skip
+            cells[key] = (label, *lines)
+        rows = report_layout.bibliographic_rows(self.layout)
+        if not rows:
+            self.put("", self.body)
+            return
+        cols = math.lcm(*(len(row) for row in rows))
+        self._grid([[(cells[key], cols // len(row)) for key in row] for row in rows],
+                   self.look(part.text_style), cols)  # fmt: skip

@@ -13,7 +13,7 @@ from rra.domain.models.final_report import FigureBlock, FinalReport
 from rra.domain.models.final_report_settings import ReportLayout
 from rra.domain.rules import report_layout
 from rra.domain.rules.report_layout import Numbered
-from rra.domain.rules.report_notices import notice
+from rra.domain.rules.report_notices import content_notices, notice
 
 
 class FakeFinalReportRenderer:
@@ -28,20 +28,18 @@ class FakeFinalReportRenderer:
             raise RenderRejected(self.fail)
         if numbered != report_layout.number(report, layout):
             raise RenderRejected("번호 결과가 이 보고서의 것이 아닙니다.")
+        if report_layout.duplicate_ids(report):
+            raise RenderRejected("보고서 안에 번호(id)가 같은 자리가 둘 이상 있습니다.")
         texts = [p for _, p in report_layout.paragraphs(report)]
         lines = [line.text for line in numbered.toc]
+        lines += [numbered.text(h) for h in numbered.headings.values()]
         lines += [numbered.text(p.text) for p in texts if p.text.strip()]
         lines += [numbered.text(c) for c in numbered.captions.values()]
-        needs = sum(1 for p in texts if p.needs and not p.text.strip())
         lost = [
             numbered.inline[b.id]
             for b in report_layout.reading_blocks(report)
             if isinstance(b, FigureBlock) and b.image not in images
         ]
-        found = [
-            notice("needs_check", needs),
-            notice("broken_pointer", len(numbered.broken)),
-            notice("figure_missing", len(lost), lost),
-        ]
-        notices = (*(n for n in found if n.count), notice("logo"))
+        missing = [notice("figure_missing", len(lost), lost)] if lost else []
+        notices = (*content_notices(report, layout, numbered), *missing, notice("logo"))
         return RenderedReport("\n".join(lines).encode(), notices)

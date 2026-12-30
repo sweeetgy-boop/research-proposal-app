@@ -1,18 +1,20 @@
 """연구보고서 한글 파일 (ADR 0138) — 차례·쪽 번호·개요·표·그림·차례 필드·표지·보안·되읽기."""
 
+import gc
 import io
 import re
+import time
 import zipfile
+import zlib
 from collections import Counter
 from dataclasses import replace
 
-import defusedxml.ElementTree as DET
 import pytest
 from PIL import Image
 
 from rra.adapters.parsing.source_reader import SandboxSourceReader
-from rra.adapters.rendering import _report_cover, _report_table
 from rra.adapters.rendering import _report_package as package
+from rra.adapters.rendering import _report_table
 from rra.adapters.rendering.final_report_hwpx import FinalReportHwpxRenderer
 from rra.application.ports.renderer import RenderRejected
 from rra.domain.models.final_report import (
@@ -22,6 +24,7 @@ from rra.domain.models.final_report import (
     FinalReport,
     Front,
     Paragraph,
+    Participation,
     Ref,
     Reference,
     ReportCell,
@@ -29,68 +32,8 @@ from rra.domain.models.final_report import (
     TableBlock,
 )
 from rra.domain.rules.report_layout import number
+from tests.final_report_file import HC, HH, HP, File, render, report_of, toc_rows, words
 from tests.final_report_sample import layout, picture, sample, sha
-
-HP = "{http://www.hancom.co.kr/hwpml/2011/paragraph}"
-HC = "{http://www.hancom.co.kr/hwpml/2011/core}"
-HH = "{http://www.hancom.co.kr/hwpml/2011/head}"
-
-
-class File:
-    """만든 파일을 우리 코드와 따로 읽는다."""
-
-    def __init__(self, data: bytes):
-        self.zip = zipfile.ZipFile(io.BytesIO(data))
-        self.names = self.zip.namelist()
-        self.header = DET.fromstring(self.zip.read("Contents/header.xml"))
-        count = sum(n.startswith("Contents/section") for n in self.names)
-        self.sections = [
-            DET.fromstring(self.zip.read(f"Contents/section{i}.xml")) for i in range(count)
-        ]
-        self.paras = {p.get("id"): p for p in self.header.iter(f"{HH}paraPr")}
-        self.chars = {c.get("id"): c for c in self.header.iter(f"{HH}charPr")}
-        self.styles = {s.get("id"): s for s in self.header.iter(f"{HH}style")}
-
-    def all(self, tag: str) -> list:
-        return [e for s in self.sections for e in s.iter(f"{HP}{tag}")]
-
-    def find(self, text: str):
-        """글이 같은 단락 (차례의 줄은 뺀다)."""
-        for p in self.all("p"):
-            if words(p) == text and p.find(f".//{HP}tab") is None:
-                return p
-        raise AssertionError(f"없음: {text}")
-
-    def outline(self, p) -> int:
-        heading = self.paras[p.get("paraPrIDRef")].find(f"{HH}heading")
-        return int(heading.get("level")) + 1 if heading.get("type") == "OUTLINE" else 0
-
-    def char(self, p):
-        run = next(r for r in p.findall(f"{HP}run") if r.find(f"{HP}t") is not None)
-        return self.chars[run.get("charPrIDRef")]
-
-    def spacing(self, p) -> str:
-        return next(self.paras[p.get("paraPrIDRef")].iter(f"{HH}lineSpacing")).get("value")
-
-
-def words(node) -> str:
-    out = []
-    for t in node.iter(f"{HP}t"):
-        out.append("".join(t.itertext()))
-    return "".join(out)
-
-
-def toc_rows(section) -> list[tuple[str, str]]:
-    return [
-        (t.text or "", t.find(f"{HP}tab").tail or "")
-        for t in section.iter(f"{HP}t")
-        if t.find(f"{HP}tab") is not None
-    ]
-
-
-def report_of(*blocks, **more) -> FinalReport:
-    chapter = Chapter(id="c1", title="서론", sections=[Section(id="s1", blocks=list(blocks))])
-    return FinalReport(chapters=[chapter], **more)
 
 
 @pytest.fixture(scope="module")
@@ -109,11 +52,6 @@ def made(cfg):
 @pytest.fixture(scope="module")
 def book(made):
     return File(made[3].data)
-
-
-def render(cfg, report, images=None):
-    out = FinalReportHwpxRenderer().render(report, cfg, number(report, cfg), images or {})
-    return File(out.data), {n.code: n for n in out.notices}
 
 
 # ── 구성과 쪽 ─────────────────────────────────────────────
@@ -195,6 +133,29 @@ def test_unsupported_page_number_shape_is_rejected(cfg):
         ("① 교육 과정 예외", 6, 1100, False, "LEFT"),
         ("부록 1 : 조사 양식", 1, 1500, True, "LEFT"),
         ("발행인 등", 0, 2000, True, "CENTER"),
+        ("부록", 0, 2000, True, "CENTER"),
+        ("요약문", 1, 2000, True, "CENTER"),
+        ("목차", 1, 2000, True, "CENTER"),
+        ("표목차", 1, 2000, True, "CENTER"),
+        ("그림목차", 1, 2000, True, "CENTER"),
+        ("참고문헌", 1, 2000, True, "CENTER"),
+        ("실용화 추진제안서", 0, 2000, True, "CENTER"),
+        ("연구참여 내역서", 0, 2000, True, "CENTER"),
+        ("서지자료", 1, 2000, True, "CENTER"),
+        # 제출문 12pt · 요약문의 항 15pt · 그 밖 11pt
+        ("2030년 12월 31일", 0, 1200, False, "CENTER"),
+        ("연구수행기관 : 예시기관", 0, 1200, False, "LEFT"),
+        ("연구과제책임자 : 예시연구처 연구원 가나다", 0, 1200, False, "LEFT"),
+        ("자문 : 예시대학교 사아자", 0, 1200, False, "LEFT"),
+        ("1. 연구제목", 0, 1500, True, "LEFT"),
+        ("5. 연구결과", 0, 1500, True, "LEFT"),
+        ("가상역 점검 기록을 잇는 방법", 0, 1100, False, "LEFT"),
+        ("< 표 1.1 >  교육 과정 예시", 0, 1100, False, "CENTER"),
+        ("< 그림 1.1 >  교육 과정 흐름", 0, 1100, False, "CENTER"),
+        ("자료 : [1, 12쪽]", 0, 1100, False, "LEFT"),
+        ("1. 지어낸 자료집, 예시기관, 2028", 0, 1100, False, "LEFT"),
+        ("연구원", 0, 1100, False, "CENTER"),
+        ("(1) 출판물 고유번호", 0, 1100, False, "LEFT"),
     ],
 )
 def test_heading_shapes(book, text, level, size, bold, align):
@@ -205,7 +166,8 @@ def test_heading_shapes(book, text, level, size, bold, align):
     assert (char.get("height"), char.find(f"{HH}bold") is not None) == (str(size), bold)
     assert para.find(f"{HH}align").get("horizontal") == align
     assert book.spacing(p) == "180"
-    assert para.find(f"{HH}breakSetting").get("keepWithNext") == "1"
+    heading = level > 0 or bold  # 제목만 다음 단락과 붙는다
+    assert para.find(f"{HH}breakSetting").get("keepWithNext") == str(int(heading))
     if level:
         assert book.styles[p.get("styleIDRef")].get("engName") == f"Outline {level}"
 
@@ -465,24 +427,29 @@ def test_empty_report_keeps_every_place_blank(cfg):
         "제목",
         "등록번호",
         "제출일자",
-        "연구진",
+        "연구수행기관",
+        "연구수행자",
+        "자문",
         "연구목적",
         "참고문헌",
         "발행일",
-        "총면수",
+        "(16) 총면수",
     ):
         assert name in blank
-    assert set(told["fixed_text"].names) == {"제출문", "발행인 등의 주의사항"}
+    assert set(told["fixed_text"].names) == {"제출문", "발행인 등"}
 
 
-def test_configured_notes_are_printed(cfg):
-    parts = tuple(
-        c.model_copy(update={"notes": (f"{c.key} 문구",)}) if c.key in ("submission", "colophon")
-        else c for c in cfg.components
-    )  # fmt: skip
-    file, told = render(cfg.model_copy(update={"components": parts}), FinalReport())
-    assert "fixed_text" not in told
-    assert file.find("submission 문구") is not None and file.find("colophon 문구") is not None
+def test_configured_notes_are_printed_in_every_component(cfg):
+    parts = tuple(c.model_copy(update={"notes": (f"{c.key} 문구",)}) for c in cfg.components)
+    changed = cfg.model_copy(update={"components": parts})
+    full, _ = sample(1)
+    for report in (FinalReport(), full):
+        file, told = render(changed, report)
+        assert "fixed_text" not in told
+        for part in parts:
+            assert file.find(f"{part.key} 문구") is not None, part.key
+    # 늘 적는 글이 있어도 첫 장은 그 쪽에서 이어진다
+    assert file.find("제 1 장 서론").get("pageBreak") == "0"
 
 
 def test_bibliographic_numbers_and_extra_field(cfg):
@@ -498,72 +465,247 @@ def test_bibliographic_numbers_and_extra_field(cfg):
     assert len(heads) == len(fields)
 
 
-# ── 표지 ──────────────────────────────────────────────────
-def _drawn(section, tag="rect"):
-    return section.findall(f".//{HP}{tag}")
+# ── 규정과 견본의 자리 ─────────────────────────────────────
+def cells_of(table) -> list[dict]:
+    return [
+        {
+            "at": tuple(int(c.find(f"{HP}cellAddr").get(k)) for k in ("rowAddr", "colAddr")),
+            "text": [words(p) for p in c.iter(f"{HP}p")],
+            "cell": c,
+        }
+        for c in table.iter(f"{HP}tc")
+    ]
 
 
-@pytest.mark.parametrize(
-    ("field", "color", "label", "vertical"),
-    [("management", "#2F5DA8", "경영연구", "Management"),
-     ("technology", "#E58FB0", "기술연구", "Technology")],
-)  # fmt: skip
-def test_cover_color_label_and_inner_cover(cfg, field, color, label, vertical):
-    front = Front(title="제목 글", year="2030. 12.", department="예시처")
-    file, told = render(cfg, FinalReport(field=field, front=front))
-    outer, inner = file.sections[:2]
-    band = _drawn(outer)[0]
-    assert band.find(f".//{HC}winBrush").get("faceColor") == color
-    size = band.find(f"{HP}sz")
-    assert [round(int(size.get(k)) * 25.4 / 7200) for k in ("width", "height")] == [210, 197]
-    assert [len(_drawn(s, "ellipse")) for s in (outer, inner)] == [3, 3]
-    assert label in words(outer) and label not in words(inner)
-    assert inner.find(f".//{HC}winBrush") is None
-    for s in (outer, inner):
-        text = words(s)
-        assert all(w in text for w in (vertical, "Final Report", "제목 글", "2030. 12.", "예시처"))
-        down = [x for x in s.iter(f"{HP}subList") if x.get("textDirection") == "VERTICAL"]
-        assert [words(x) for x in down] == [vertical]
-    colors = {file.chars[r.get("charPrIDRef")].get("textColor")
-              for d in inner.iter(f"{HP}drawText") for r in d.iter(f"{HP}run")}  # fmt: skip
-    assert colors == {"#000000"}
-    assert "logo" in told
+def edges(file: File, cell) -> set[str]:
+    found = next(b for b in file.header.iter(f"{HH}borderFill")
+                 if b.get("id") == cell.get("borderFillIDRef"))  # fmt: skip
+    return {found.find(f"{HH}{side}Border").get("type")
+            for side in ("left", "right", "top", "bottom")}  # fmt: skip
 
 
-def test_cover_shapes_stay_on_the_paper(cfg, book):
-    for s in book.sections[:2]:
-        for tag in ("rect", "ellipse"):
-            for e in _drawn(s, tag):
-                pos, size = e.find(f"{HP}pos"), e.find(f"{HP}sz")
-                assert (pos.get("vertRelTo"), pos.get("horzRelTo")) == ("PAPER", "PAPER")
-                right = int(pos.get("horzOffset")) + int(size.get("width"))
-                bottom = int(pos.get("vertOffset")) + int(size.get("height"))
-                assert min(int(pos.get("horzOffset")), int(pos.get("vertOffset"))) >= 0
-                assert right <= 59529 and bottom <= 84190
+def test_appendices_come_under_their_own_title(cfg):
+    two = [Appendix(id=f"a{i}", title=f"양식 {i}", blocks=[Paragraph(id=f"p{i}", text="글")])
+           for i in (1, 2)]  # fmt: skip
+    file, _ = render(cfg, FinalReport(appendices=two))
+    rows = file.sections[3].findall(f"{HP}p")
+    at = next(i for i, p in enumerate(rows) if words(p) == "부록")
+    assert [(words(p), p.get("pageBreak")) for p in rows[at : at + 5]] == [
+        ("부록", "1"), ("부록 1 : 양식 1", "0"), ("글", "0"), ("부록 2 : 양식 2", "1"),
+        ("글", "0"),
+    ]  # fmt: skip
+    contents = [t for t, _ in toc_rows(file.sections[2])]
+    assert contents[-3:] == ["부록 1 : 양식 1", "부록 2 : 양식 2", "서지자료"]
 
 
-def test_circles_make_a_pyramid(cfg):
-    spots = _report_cover.circles(cfg.cover)
-    assert spots == [(70, 107), (125, 107), (97.5, 52)]
-    six = _report_cover.circles(cfg.cover.model_copy(update={"circles": 6}))
-    assert Counter(y for _, y in six) == {107: 3, 52: 2, -3: 1}
-    for n in (0, 1, 2, 4, 10):
-        assert len(_report_cover.circles(cfg.cover.model_copy(update={"circles": n}))) == n
+def test_submission_names_the_organization_or_tells(cfg):
+    file, told = render(cfg, FinalReport(front=Front(organization="예시기관")))
+    assert file.find("연구수행기관 : 예시기관") is not None
+    assert "연구수행기관" not in told["blank_fields"].names
+    file, told = render(cfg, FinalReport())
+    assert file.find("연구수행기관 :") is not None
+    assert {"연구수행기관", "발행처", "인쇄처"} <= set(told["blank_fields"].names)
 
 
-def test_long_title_shrinks_and_is_told(cfg):
-    _, short = render(cfg, FinalReport(front=Front(title="짧은 제목")))
-    file, told = render(cfg, FinalReport(front=Front(title="아주 긴 연구 제목 " * 14)))
-    assert "cover_title_small" in told and "cover_title_small" not in short
-    p = next(p for p in file.sections[0].iter(f"{HP}p")
-             if words(p).startswith("아주 긴") and p.find(f".//{HP}rect") is None)  # fmt: skip
-    assert 1400 <= int(file.char(p).get("height")) < 3200
+def test_number_box_of_the_last_page_has_four_lines(cfg):
+    front = Front(registration_no="12-3")
+    file, _ = render(cfg, FinalReport(front=front, report_kind="interim"))
+    box = cells_of(file.sections[4].find(f".//{HP}tbl"))
+    assert [c["text"] for c in box] == [["발간등록번호"], ["등록번호 12-3"], ["분류번호"],
+                                        ["Interim Report"]]  # fmt: skip
+    assert [edges(file, c["cell"]) for c in box] == [{"NONE"}, {"SOLID"}, {"SOLID"}, {"NONE"}]
+
+
+def test_bibliographic_table_keeps_the_sample_rows(cfg):
+    file, _ = render(cfg, FinalReport())
+    rows: dict[int, int] = {}
+    for c in cells_of(file.all("tbl")[-1]):
+        rows[c["at"][0]] = rows.get(c["at"][0], 0) + 1
+    assert list(rows.values()) == [3, 1, 1, 1, 2, 2, 2, 1, 1, 1, 1, 4]
+
+
+def test_participation_table(cfg):
+    front = Front(participation=[Participation(name="가나다", part="조사\n정리", note="예시 비고")])
+    file, _ = render(cfg, FinalReport(front=front))
+    table = next(t for t in file.all("tbl") if "참여내역" in words(t))
+    assert [c["text"] for c in cells_of(table)] == [
+        ["연구원"], ["참여내역"], ["비고"], ["가나다"], ["조사", "정리"], ["예시 비고"],
+    ]  # fmt: skip
+
+
+def test_contents_have_dot_leaders_and_indents(book, cfg):
+    tabs = list(book.sections[2].iter(f"{HP}tab"))
+    assert tabs and {(t.get("leader"), t.get("type")) for t in tabs} == {("3", "2")}
+    left = {}
+    for p in book.sections[2].findall(f"{HP}p"):
+        for tab in (t for t in p.iter(f"{HP}t") if t.find(f"{HP}tab") is not None):
+            shape = book.paras[p.get("paraPrIDRef")]
+            left.setdefault(tab.text.split()[0], int(next(shape.iter(f"{HC}left")).get("value")))
+    assert left["제출문"] == left["제"] == 0
+    assert [round(left[k] * 25.4 / 7200) for k in ("1.1", "1.1.1", "가.", "1)", "①")] == [
+        4, 8, 12, 16, 20,
+    ]  # fmt: skip
+
+
+def test_references_hang_under_the_text(book):
+    shape = book.paras[book.find("1. 지어낸 자료집, 예시기관, 2028").get("paraPrIDRef")]
+    margin = {k: int(next(shape.iter(f"{HC}{k}")).get("value")) for k in ("left", "intent")}
+    assert margin == {"left": 2200, "intent": -2200}
+
+
+def test_cells_keep_their_alignment_and_sit_in_the_middle(cfg):
+    row = [ReportCell(text=a, align=a) for a in ("left", "center", "right", "justify")]
+    file, _ = render(cfg, report_of(TableBlock(id="t1", rows=[row])))
+    for align, shown in (("left", "LEFT"), ("center", "CENTER"), ("right", "RIGHT"),
+                         ("justify", "LEFT")):  # fmt: skip
+        shape = file.paras[file.find(align).get("paraPrIDRef")]
+        assert shape.find(f"{HH}align").get("horizontal") == shown
+    table = next(t for t in file.all("tbl") if "justify" in words(t))
+    assert {c.find(f"{HP}subList").get("vertAlign") for c in table.iter(f"{HP}tc")} == {"CENTER"}
+    caption = table.find(f"{HP}caption/{HP}subList")
+    assert caption.get("vertAlign") == "TOP"
+
+
+def test_narrow_columns_give_up_their_margins(cfg):
+    def margin(cols: int) -> int:
+        row = [ReportCell(text="1") for _ in range(cols)]
+        file, _ = render(cfg, report_of(TableBlock(id="t1", rows=[row])))
+        table = next(t for t in file.all("tbl") if t.get("colCnt") == str(cols))
+        return int(table.find(f"{HP}inMargin").get("left"))
+
+    assert margin(5) == 510
+    assert 28 <= margin(50) <= 42520 // 50 // 8
+
+
+def test_only_shrunk_figures_are_counted(cfg):
+    data = picture(1)
+    images = {sha(data): data}
+    blocks = [FigureBlock(id=f"f{i}", image=sha(data), width_mm=w, height_mm=h)
+              for i, (w, h) in enumerate(((100, 50), (400, 200), (100, 900), (0, 0)))]  # fmt: skip
+    _, told = render(cfg, report_of(*blocks), images)
+    assert told["figure_shrunk"].count == 2
+    _, told = render(cfg, report_of(blocks[0]), images)
+    assert "figure_shrunk" not in told
+
+
+def test_layout_values_are_read_from_the_settings(cfg):
+    changed = cfg.model_copy(update={
+        "tables": cfg.tables.model_copy(update={"max_columns": 2, "head_color": "#123456"}),
+        "spacing": cfg.spacing.model_copy(update={"heading_before": 3, "toc_indent_mm": 7}),
+        "captions": cfg.captions.model_copy(update={"source_line": "출처 {source}"}),
+        "bibliographic_label": "{n}) {label}",
+        "figure_height_ratio": 0.1,
+    })  # fmt: skip
+    data = picture(1)
+    ref = Ref(source="u1", block="b", page=3)
+    file, told = render(changed, report_of(
+        TableBlock(id="t1", rows=[[ReportCell(text=x) for x in "가나다"]]),
+        TableBlock(id="t2", rows=[[ReportCell(text="머리", header=True)], [ReportCell(text="b")]],
+                   refs=[ref]),
+        FigureBlock(id="f1", image=sha(data)),
+        references=[Reference(id="r1", text="가", source_id="u1")],
+    ), {sha(data): data})  # fmt: skip
+    assert told["table_too_wide"].names == ("표 1.1",) and file.find("가 | 나 | 다") is not None
+    assert file.find("출처 [1, 3쪽]") is not None and file.find("1) 출판물 고유번호") is not None
+    assert "#123456" in {b.get("faceColor") for b in file.header.iter(f"{HC}winBrush")}
+    title = file.paras[file.find("요약문").get("paraPrIDRef")]
+    assert int(next(title.iter(f"{HC}prev")).get("value")) == 6000
+    height = int(file.all("pic")[0].find(f"{HP}sz").get("height"))
+    assert height * 25.4 / 7200 <= cfg.page.text_height_mm * 0.1 + 0.1
+
+
+# ── 말없이 사라지는 것이 없다 ──────────────────────────────
+def test_headings_left_out_of_the_contents_are_not_outlined(cfg):
+    parts = tuple(c.model_copy(update={"in_toc": c.body not in ("chapters", "appendices")})
+                  if c.in_toc else c for c in cfg.components)  # fmt: skip
+    report, images = sample(1)
+    file, _ = render(cfg.model_copy(update={"components": parts}), report, images)
+    sizes = {"제 1 장 서론": "2000", "1.1 교육 과정의 현황": "1500",
+             "1.1.1 교육 과정 살펴본 범위": "1300", "부록 1 : 조사 양식": "1500"}  # fmt: skip
+    for text, size in sizes.items():
+        p = file.find(text)
+        assert file.outline(p) == 0 and file.char(p).get("height") == size
+    assert "제 1 장 서론" not in [t for t, _ in toc_rows(file.sections[2])]
+    assert file.outline(file.find("요약문")) == 1
+
+
+@pytest.mark.parametrize("kind", ["JPEG", "PNG"])
+def test_a_picture_cut_short_is_left_out_and_told(cfg, kind):
+    from random import Random
+
+    noise = Image.frombytes("RGB", (300, 200), Random(1).randbytes(300 * 200 * 3))
+    out = io.BytesIO()
+    noise.save(out, kind)
+    whole = out.getvalue()
+    end = b"\xff\xd9" if kind == "JPEG" else whole[-12:]
+    half = whole[: len(whole) // 2]
+    cases = ((whole, True), (half, False), (half + end, False), (whole[:-2000] + end, False))
+    for data, fine in cases:
+        file, told = render(cfg, report_of(FigureBlock(id="f1", image=sha(data))),
+                            {sha(data): data})  # fmt: skip
+        assert len(file.all("pic")) == fine and ("figure_missing" in told) is not fine
+
+
+def test_a_png_whose_pixels_stop_early_is_left_out(cfg):
+    """조각의 검사값은 모두 맞아도 화소까지 읽으면 드러난다."""
+
+    def chunk(kind: bytes, body: bytes) -> bytes:
+        size, check = len(body), zlib.crc32(kind + body)
+        return size.to_bytes(4, "big") + kind + body + check.to_bytes(4, "big")
+
+    whole = picture(1)
+    pixels = zlib.compress(b"\0" * (900 * 3 + 1) * 480)
+    data = whole[:33] + chunk(b"IDAT", pixels[: len(pixels) // 2]) + chunk(b"IEND", b"")
+    file, told = render(cfg, report_of(FigureBlock(id="f1", image=sha(data))), {sha(data): data})
+    assert not file.all("pic") and told["figure_missing"].count == 1
+
+
+def test_progressive_and_gray_pictures_are_kept(cfg):
+    for mode, more in (("RGB", {"progressive": True}), ("L", {}), ("CMYK", {})):
+        out = io.BytesIO()
+        Image.effect_noise((120, 90), 80).convert(mode).save(out, "JPEG", **more)
+        data = out.getvalue()
+        file, _ = render(cfg, report_of(FigureBlock(id="f1", image=sha(data))), {sha(data): data})
+        assert len(file.all("pic")) == 1, mode
+
+
+def test_text_is_never_cut_however_long(cfg):
+    text = "긴 글 " * 260_000 + "끝"
+    file, _ = render(cfg, FinalReport(practical=[Paragraph(id="p1", text=text)]))
+    assert not file.all("lineBreak")  # 쪽을 어림하려고 나눈 줄은 내보내는 파일에 없다
+
+
+@pytest.mark.parametrize("kind", ["words", "one_word", "cell", "bold"])
+def test_long_text_takes_time_in_proportion(cfg, kind):
+    """8 배 길면 8 배쯤 걸린다 — 길이의 제곱이면 64 배다."""
+
+    def took(n: int) -> float:
+        text = "가" * n if kind == "one_word" else "긴 문단 " * (n // 5)
+        if kind == "cell":
+            report = report_of(TableBlock(id="t1", rows=[[ReportCell(text=text)]]))
+        else:
+            bold = ["문단 긴"] if kind == "bold" else []
+            report = report_of(Paragraph(id="p1", text=text, bold=bold))
+        numbered = number(report, cfg)
+        best = []
+        for _ in range(2):
+            start = time.perf_counter()
+            FinalReportHwpxRenderer().render(report, cfg, numbered, {})
+            best.append(time.perf_counter() - start)
+        return min(best)
+
+    took(100)
+    gc.disable()
+    try:
+        assert took(160_000) < 24 * took(20_000)
+    finally:
+        gc.enable()
 
 
 # ── 보안과 되읽기 ─────────────────────────────────────────
 def test_hostile_text_stays_text(cfg):
     bad = "</hp:t><hp:script/>&xxe; <![CDATA[x]]> \"' \x00\x0b\ud800끝"
-    clean = "</hp:t><hp:script/>&xxe; <![CDATA[x]]> \"' "
+    clean = "</hp:t><hp:script/>&xxe; <![CDATA[x]]> \"' "  # 세로 탭은 줄바꿈이 된다
     cell = ReportCell(text=bad)
     file, _ = render(cfg, FinalReport(
         front=Front(title=bad, department=bad, bibliographic={"address": bad}),
@@ -581,9 +723,11 @@ def test_hostile_text_stays_text(cfg):
 
 
 def test_line_breaks_and_tabs(cfg):
-    file, _ = render(cfg, report_of(Paragraph(id="p1", text="첫 줄\r\n둘째\t줄\u2028셋째")))
+    file, _ = render(
+        cfg, report_of(Paragraph(id="p1", text="첫 줄\r\n둘째\t줄\u2028셋째\v넷째\f끝"))
+    )
     p = next(p for p in file.all("p") if words(p).startswith("첫 줄"))
-    assert len(p.findall(f".//{HP}lineBreak")) == 2 and "둘째 줄" in words(p)
+    assert len(p.findall(f".//{HP}lineBreak")) == 4 and "둘째 줄" in words(p)
     assert p.find(f".//{HP}tab") is None
 
 

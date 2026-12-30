@@ -9,7 +9,7 @@ import pytest
 from rra.adapters.rendering.final_report_hwpx import FinalReportHwpxRenderer
 from rra.application.ports.final_report_renderer import FinalReportRendererPort
 from rra.application.ports.renderer import RenderRejected
-from rra.domain.models.final_report import FinalReport, Paragraph
+from rra.domain.models.final_report import FinalReport, Paragraph, TableBlock
 from rra.domain.rules.report_layout import number
 from tests.fakes_final_report import FakeFinalReportRenderer
 from tests.final_report_sample import layout, sample
@@ -90,3 +90,33 @@ def test_numbers_of_another_report_are_rejected_without_its_text(case, cfg):
         with pytest.raises(RenderRejected) as failed:
             renderer.render(given, cfg, number(wrong, cfg), images)
         assert "가상역" not in str(failed.value)
+
+
+def test_repeated_ids_are_rejected(case, cfg):
+    renderer, _ = case
+    report, images = sample(1)
+    report.chapters[0].sections[1].blocks.append(TableBlock(id="c1s1t", title="둘째"))
+    with pytest.raises(RenderRejected):
+        renderer.render(report, cfg, number(report, cfg), images)
+
+
+def test_parts_left_out_of_the_contents_are_still_written(case, cfg):
+    renderer, read = case
+    report, images = sample(1)
+    parts = tuple(c.model_copy(update={"in_toc": False}) for c in cfg.components)
+    changed = cfg.model_copy(update={"components": parts})
+    numbered = number(report, changed)
+    assert numbered.toc == ()
+    text = read(renderer.render(report, changed, numbered, images).data)
+    for heading in numbered.headings.values():
+        assert heading in text
+
+
+def test_content_notices_come_from_the_rules(case, cfg):
+    renderer, _ = case
+    report, images = sample(1)
+    report.chapters[0].status = "failed"
+    report.front.bibliographic["old"] = "남은 값"
+    report.front.researchers[0].name = ""
+    codes = {n.code for n in renderer.render(report, cfg, number(report, cfg), images).notices}
+    assert {"chapter_failed", "unknown_fields", "people_nameless"} <= codes

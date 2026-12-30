@@ -17,13 +17,11 @@ from rra.adapters.rendering.hwpx import sanitize
 from rra.domain.models.final_report_settings import PageSettings
 from rra.domain.rules.appendix import text_units
 
-MAX_TEXT = 1_000_000  # 글을 자르지 않으려는 상한 — 문서 크기는 부르는 쪽이 막는다
 _BREAKS = re.compile("\r\n?|[\u0085\u2028\u2029\v\f]")
 CELL_MARGIN = (510, 141)  # 한/글의 기본 칸 여백 (좌우, 위아래)
 CAPTION_GAP = 850  # 한/글의 기본 캡션 간격 (3 mm)
 LINE = 'type="SOLID" width="0.12 mm" color="#000000"'
 NO_LINE = 'type="NONE" width="0.1 mm" color="#000000"'
-HEAD_FILL = "#F2F2F2"  # 머리 칸 음영 (제안서 별첨과 같다)
 ALIGN = {"left": "LEFT", "center": "CENTER", "right": "RIGHT", "justify": "JUSTIFY"}
 _LANGS = ("HANGUL", "LATIN", "HANJA", "JAPANESE", "OTHER", "SYMBOL", "USER")
 _UNIT_CASE = "http://www.hancom.co.kr/hwpml/2016/HwpUnitChar"
@@ -36,8 +34,23 @@ def hu(mm: float) -> int:
 
 
 def clean(value: object) -> str:
-    """XML 금지 문자를 지우고 줄바꿈을 하나로. 탭은 차례의 점끌기와 섞이지 않게 빈칸으로."""
-    return _BREAKS.sub("\n", sanitize(value, limit=MAX_TEXT)).replace("\t", " ")
+    """줄바꿈을 하나로 맞추고 XML 금지 문자를 지운다. 탭은 차례의 점끌기와 섞이지 않게 빈칸으로.
+    세로 탭·쪽 나눔은 XML 에 쓸 수 없는 글자라 지우기 전에 줄바꿈으로 바꾼다. 글은 자르지 않는다."""
+    text = _BREAKS.sub("\n", str(value)).replace("\t", " ")
+    return sanitize(text, limit=len(text))
+
+
+def broken_up(text: str, every: int) -> str:
+    """아주 긴 줄을 `every` 글자쯤마다 나눈다 — 쪽을 어림하는 파일에만 쓴다. 어림하는 도구가 한 줄의
+    길이의 제곱으로 느려진다."""
+    out: list[str] = []
+    for line in text.split("\n"):
+        while len(line) > 2 * every:
+            at = line.rfind(" ", 1, every) + 1 or every
+            out.append(line[:at])
+            line = line[at:]
+        out.append(line)
+    return "\n".join(out)
 
 
 # ── 모양 ──────────────────────────────────────────────────
@@ -255,6 +268,8 @@ class Writer:
 
     shapes: Shapes
     texts: list[str] = field(default_factory=list)
+    head_fill: str = ""  # 머리 칸의 바탕
+    line_limit: int = 0  # 쪽을 어림하는 파일이면 긴 줄을 나누는 길이
     _id: int = 1000
     _z: int = 0
 
@@ -265,6 +280,8 @@ class Writer:
     def text(self, value: str) -> str:
         """글 하나 → `<hp:t>` 안의 XML. 줄바꿈은 강제 줄바꿈으로."""
         value = clean(value)
+        if self.line_limit:
+            value = broken_up(value, self.line_limit)
         self.texts.append(value)
         return escape(value).replace("\n", "<hp:lineBreak/>")
 
@@ -310,17 +327,17 @@ class Writer:
     # ── 표 ────────────────────────────────────────────────
     def table(self, cells: Sequence[Cell], rows: int, widths: Sequence[int], holder: Look, *,
               caption: str = "", caption_look: Look | None = None, above: bool = True,
-              line_height: int, margin: tuple[int, int] = CELL_MARGIN, center: bool = False,
-              min_lines: int = 1) -> str:  # fmt: skip
-        """흐르는 표(글자처럼 취급하지 않는다) — 쪽을 넘으면 나뉘고 머리 행이 되풀이된다."""
+              spacing: int, margin: tuple[int, int] = CELL_MARGIN) -> str:  # fmt: skip
+        """흐르는 표(글자처럼 취급하지 않는다) — 쪽을 넘으면 나뉘고 머리 행이 되풀이된다.
+        `spacing` 은 줄 간격 % — 칸의 처음 높이를 어림한다."""
         mx, my = margin
-        heights = [line_height * min_lines + 2 * my] * rows
+        heights = [2 * my] * rows
         for cell in cells:
             if cell.row_span == 1:
                 inner = max(sum(widths[cell.col : cell.col + cell.col_span]) - 2 * mx, 1)
-                heights[cell.row] = max(
-                    heights[cell.row], line_count(cell.lines, inner, line_height) + 2 * my
-                )
+                em = self.shapes.sizes[cell.look.char]
+                high = line_count(cell.lines, inner, em) * round(em * spacing / 100)
+                heights[cell.row] = max(heights[cell.row], high + 2 * my)
         made: list[list[str]] = [[] for _ in range(rows)]
         cap = self.caption(
             caption, caption_look or holder, above=above, width=sum(widths), full=False
@@ -339,7 +356,7 @@ class Writer:
             f'height="{sum(heights)}" heightRelTo="ABSOLUTE" protect="0"/>'
             '<hp:pos treatAsChar="0" affectLSpacing="0" flowWithText="1" allowOverlap="0" '
             'holdAnchorAndSO="0" vertRelTo="PARA" horzRelTo="COLUMN" vertAlign="TOP" '
-            f'horzAlign="{"CENTER" if center else "LEFT"}" vertOffset="0" horzOffset="0"/>'
+            'horzAlign="LEFT" vertOffset="0" horzOffset="0"/>'
             f'<hp:outMargin left="0" right="0" top="0" bottom="0"/>{cap}'
             f'<hp:inMargin left="{mx}" right="{mx}" top="{my}" bottom="{my}"/>{body}</hp:tbl>'
         )
@@ -349,7 +366,7 @@ class Writer:
               margin: tuple[int, int]) -> str:  # fmt: skip
         mx, my = margin
         paragraphs = "".join(self.paragraph(x, cell.look) for x in cell.lines or ("",))
-        border = self.shapes.border(line=cell.line, fill=HEAD_FILL if cell.fill else "")
+        border = self.shapes.border(line=cell.line, fill=self.head_fill if cell.fill else "")
         return (
             f'<hp:tc name="" header="{int(cell.head)}" hasMargin="0" protect="0" editable="0" '
             f'dirty="0" borderFillIDRef="{border}">{self._sub_list(paragraphs)}'
@@ -393,8 +410,9 @@ class Writer:
 
     def shape(self, kind: str, box: tuple[int, int, int, int], *, fill: str = "", line: str = "",
               dotted: bool = False, lines: Sequence[str] = (), look: Look | None = None,
-              down: bool = False, align: str = "CENTER", behind: bool = False) -> str:  # fmt: skip
-        """종이의 (왼쪽, 위) 에 놓는 도형 — kind 는 rect | ellipse. `lines` 가 있으면 글상자."""
+              down: bool = False, behind: bool = False, pad: int = 0) -> str:  # fmt: skip
+        """종이의 (왼쪽, 위) 에 놓는 도형 — kind 는 rect | ellipse. `lines` 가 있으면 글상자이고
+        `pad` 는 상자의 왼쪽에서 글까지."""
         x, y, width, height = box
         self._z += 1
         number = self.new_id()
@@ -407,12 +425,10 @@ class Writer:
         )
         words = ""
         if look is not None and lines:
-            inner = self._sub_list(
-                "".join(self.paragraph(v, look) for v in lines), align=align, down=down
-            )
+            inner = self._sub_list("".join(self.paragraph(v, look) for v in lines), down=down)
             words = (
                 f'<hp:drawText lastWidth="{width}" name="" editable="0">{inner}'
-                '<hp:textMargin left="0" right="0" top="0" bottom="0"/></hp:drawText>'
+                f'<hp:textMargin left="{pad}" right="0" top="0" bottom="0"/></hp:drawText>'
             )
         if kind == "ellipse":
             own = ' intervalDirty="0" hasArcPr="0" arcType="NORMAL"'
@@ -541,11 +557,10 @@ def _size(width: int, height: int) -> str:
     )
 
 
-def line_count(lines: Sequence[str], width: int, line_height: int) -> int:
-    """칸 글의 높이 어림 — 처음 높이만 정한다. 한/글이 열 때 다시 배치한다."""
-    glyph = line_height / 1.8
-    per_line = max(int(width / (glyph / 2)), 1)
-    return sum(max(1, math.ceil(text_units(x) / per_line)) for x in lines or ("",)) * line_height
+def line_count(lines: Sequence[str], width: int, em: int) -> int:
+    """칸 글의 줄 수 어림 — 처음 높이만 정한다. 한/글이 열 때 다시 배치한다."""
+    per_line = max(int(width / (em / 2)), 1)
+    return sum(max(1, math.ceil(text_units(x) / per_line)) for x in lines or ("",))
 
 
 # ── 구역 ──────────────────────────────────────────────────

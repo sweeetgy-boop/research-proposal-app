@@ -28,7 +28,10 @@ from rra.domain.models.final_report import (
 )
 from rra.domain.models.final_report_settings import (
     CaptionSettings,
+    Component,
+    CoverSettings,
     HeadingStyle,
+    Position,
     ReportLayout,
 )
 
@@ -54,7 +57,7 @@ class ObjectLine:
 
 @dataclass(frozen=True)
 class BrokenPointer:
-    paragraph: str  # 글이 든 문단(표·그림의 주석이면 그 블록) id
+    paragraph: str  # 글이 든 자리의 id — 문단·블록·장·절·부록·참고문헌, 앞붙이는 "front"
     target: str
     word: str  # 표 · 그림
 
@@ -70,6 +73,7 @@ class Numbered:
     figures: tuple[ObjectLine, ...] = ()
     broken: tuple[BrokenPointer, ...] = ()
     kinds: dict[str, str] = field(default_factory=dict)  # 표·그림 id → 표 | 그림
+    depths: dict[str, int] = field(default_factory=dict)  # 장·절·부록 id → 단계(장 0)
 
     def text(self, value: str) -> str:
         """글 속의 `{{표:t4}}` 를 "표 3.1" 로. 없어진 것은 "(없어진 표)"."""
@@ -151,6 +155,20 @@ def _notes(report: FinalReport) -> Iterator[tuple[str, str]]:
             yield from ((b.id, c.text) for row in b.rows for c in row)
         elif isinstance(b, FigureBlock):
             yield from ((b.id, t) for t in [b.title, *b.notes])
+    for chapter in report.chapters:
+        yield chapter.id, chapter.title
+        yield from ((s.id, s.title) for s in chapter.sections)
+    yield from ((a.id, a.title) for a in report.appendices)
+    yield from ((r.id, r.text) for r in report.references)
+    yield from (("front", t) for t in _strings(report.front.model_dump()))
+
+
+def _strings(value: object) -> Iterator[str]:
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict | list):
+        for item in value.values() if isinstance(value, dict) else value:
+            yield from _strings(item)
 
 
 class _Objects:
@@ -176,6 +194,7 @@ def number(report: FinalReport, layout: ReportLayout) -> Numbered:
     headings: dict[str, str] = {}
     captions: dict[str, str] = {}
     inline: dict[str, str] = {}
+    depths: dict[str, int] = {}
     lists: dict[str, list[ObjectLine]] = {"table": [], "figure": []}
     body: list[TocLine] = []
     back: list[TocLine] = []
@@ -191,6 +210,7 @@ def number(report: FinalReport, layout: ReportLayout) -> Numbered:
     for c, chapter in enumerate(report.chapters, 1):
         no, shown = _heading(layout.chapter, chapter.title, chapter=c, n=c)
         numbers[chapter.id], headings[chapter.id] = no, shown
+        depths[chapter.id] = 0
         body.append(TocLine(chapter.id, shown, 0))
         counter = _Objects(layout.captions, c, layout.captions.number)
         counts = [0] * len(layout.sections)
@@ -207,11 +227,13 @@ def number(report: FinalReport, layout: ReportLayout) -> Numbered:
             style = layout.sections[depth - 1]
             no, shown = _heading(style, section.title, chapter=c, n=counts[depth - 1], **above)
             numbers[section.id], headings[section.id] = no, shown
+            depths[section.id] = depth
             body.append(TocLine(section.id, shown, depth))
             objects(section.blocks, counter)
     for a, appendix in enumerate(report.appendices, 1):
         no, shown = _heading(layout.appendix, appendix.title, chapter=a, n=a)
         numbers[appendix.id], headings[appendix.id] = no, shown
+        depths[appendix.id] = 0
         back.append(TocLine(appendix.id, shown, 0))
         objects(appendix.blocks, _Objects(layout.captions, a, layout.captions.appendix_number))
 
@@ -242,6 +264,7 @@ def number(report: FinalReport, layout: ReportLayout) -> Numbered:
         figures=tuple(lists["figure"]),
         broken=tuple(broken),
         kinds=kinds,
+        depths=depths,
     )
 
 
@@ -268,13 +291,87 @@ def field_value(report: FinalReport, source: str) -> str:
     return found if isinstance(found, str) else ""
 
 
-def bibliographic(report: FinalReport, layout: ReportLayout) -> list[tuple[str, str, str]]:
-    """서지자료 (key, 이름, 값) — 적은 값이 먼저, 없으면 `source` 의 값, 그것도 없으면 빈칸."""
-    typed = report.front.bibliographic
-    return [
-        (f.key, f.label, typed.get(f.key) or field_value(report, f.source))
-        for f in layout.bibliographic
+@dataclass(frozen=True)
+class Line:
+    """한 줄의 글. 값이 없어 비워 두었으면 `blank` 가 그 이름이다."""
+
+    text: str
+    blank: str = ""
+    align: Position | None = None
+    boxed: bool = False  # 테두리 있는 칸
+
+
+def _words(*parts: str) -> str:
+    return " ".join(p.strip() for p in parts if p.strip())
+
+
+def _people(report: FinalReport, source: str) -> list[tuple[str, str]] | None:
+    """(역할, "소속 직급 이름") — 사람 목록이 아닌 자리면 None."""
+    front = report.front
+    if source == "front.researchers":
+        found = [(r.role.strip(), _words(r.affiliation, r.rank, r.name)) for r in front.researchers]
+    elif source == "front.advisors":
+        found = [("", _words(a.organization, a.name)) for a in front.advisors]
+    else:
+        return None
+    return [(role, who) for role, who in found if role or who]
+
+
+def field_lines(report: FinalReport, part: Component) -> list[Line]:
+    """제출문·발행인 등처럼 칸을 한 줄씩 적는 구성의 줄들. 사람은 한 명에 한 줄, 역할이 이름이다."""
+    out: list[Line] = []
+    for f in part.fields:
+        people = _people(report, f.source)
+        rows = [(f.label, field_value(report, f.source))] if people is None else people
+        for label, value in rows or [("", "")]:
+            text = f.line.format(label=label or f.label, value=value).strip()
+            out.append(Line(text, "" if value.strip() else f.label, f.align))
+    return out
+
+
+def item_titles(part: Component) -> list[str]:
+    """항 제목 — "1. 연구제목"."""
+    return [part.item_number.format(n=n, label=f.label) for n, f in enumerate(part.fields, 1)]
+
+
+def number_box(report: FinalReport, cover: CoverSettings) -> list[Line]:
+    """발간등록번호 상자의 줄 — 이름, 테두리 있는 두 칸, 보고서 종류."""
+    front = report.front
+    cells = [
+        Line(_words(label, value), "" if value.strip() else label, boxed=True)
+        for label, value in (
+            (cover.registration_label, front.registration_no),
+            (cover.classification_label, front.classification_no),
+        )
     ]
+    return [Line(cover.number_title), *cells, Line(cover.kind_labels.get(report.report_kind, ""))]
+
+
+def bibliographic(report: FinalReport, layout: ReportLayout) -> list[tuple[str, str, str]]:
+    """서지자료 (key, "(1) 이름", 값) — 적은 값이 먼저, 없으면 `source` 의 값, 그것도 없으면 빈칸.
+    번호는 여기서 센다. 한글·영문 짝(`same_number`)은 앞 칸과 같은 번호다."""
+    typed = report.front.bibliographic
+    out: list[tuple[str, str, str]] = []
+    n = 0
+    for f in layout.bibliographic:
+        n += not (f.same_number and n)
+        label = layout.bibliographic_label.format(n=n, label=f.label)
+        out.append((f.key, label, typed.get(f.key) or field_value(report, f.source)))
+    return out
+
+
+def bibliographic_rows(layout: ReportLayout) -> list[tuple[str, ...]]:
+    """서지자료 표의 줄마다 칸 key — 줄 짜임에 없는 칸은 끝에 한 줄씩. 빠지는 칸은 없다."""
+    placed = {key for row in layout.bibliographic_rows for key in row}
+    return [*layout.bibliographic_rows,
+            *((f.key,) for f in layout.bibliographic if f.key not in placed)]  # fmt: skip
+
+
+def unknown_bibliographic(report: FinalReport, layout: ReportLayout) -> list[str]:
+    """설정에 없는 서지자료 칸에 적힌 값 — 파일에 놓을 자리가 없다."""
+    known = {f.key for f in layout.bibliographic}
+    typed = report.front.bibliographic
+    return [v.strip() for k, v in typed.items() if k not in known and v.strip()]
 
 
 def duplicate_ids(report: FinalReport) -> list[str]:
