@@ -169,7 +169,9 @@ class _Number:
 
 
 _BOUND = re.compile(
-    r"\s*(?:인\s*)?(이상|이하|미만|이내|안에|까지|내외|안팎|[을를이가]?\s*(?:초과|넘|밑돌|웃돌)"
+    r"\s*(?:인\s*)?(이상|이하|미만|이내|안에|까지|내외|안팎"
+    r"|(?:이나|[을를이가은는도나])?\s*(?:(?:훌쩍|크게|조금|약간|살짝)\s*)?(?:초과|넘|밑돌|웃돌)"
+    r"|[이가도은는]?\s*(?:채\s*)?(?:안\s*[되된됐]|[되돼]지\s*[않못])"
     r"|[을를이]?\s*지[난났](?!\s*(?:뒤|후|해))|(?:에|에는|에도)?\s*(?:못\s*미|미치지\s*못)|\s*아래)"
 )
 _CHANGE = re.compile(
@@ -178,12 +180,14 @@ _CHANGE = re.compile(
     r"|떨어|내[려렸]|올[라랐]|오르|올랐|단축)"
 )
 _BASE = re.compile(
-    r"([A-Za-z가-힣][A-Za-z0-9가-힣]{1,19}?)(?:의|\s*가운데|\s*중)\s*(?:약|평균|모두|전체|각각)?\s*\Z"
+    r"([A-Za-z가-힣][A-Za-z0-9가-힣]{1,19}?)(?:의|\s*(?:가운데|중)(?:에서|에|의)?[는도만]?)\s*(?:약|평균|모두|전체|각각)?\s*\Z"
 )
-_WHEN = re.compile(r"\s*(마다|뒤|후|전(?![가-힣])|만에|동안|안에)")
+# "5년 전에"·"5년 전부터" 의 전이 아니라 낱말의 앞머리다
+_WHOLE_WORDS = "[체국문기력동자화선달망류압시략면환송담용반수]|구간|부[는가의를]"
+_WHEN = re.compile(rf"\s*(마다|뒤|후|전(?!{_WHOLE_WORDS})|만에|동안|안에)")
 _EDGE = re.compile(r"\s*(부터|까지)")
 _WHOLE = re.compile(
-    r"\s*(?:의\s*[가-힣]+\s*)?(?:가운데|중(?![가-힣])|(?:[을를에]|에서)?\s*(?:조사|점검|살[펴핀]))"
+    r"\s*(?:의\s*[가-힣]+\s*)?(?:가운데|중(?:에서|에|의)?[는도만]?(?![가-힣])|(?:[을를에]|에서)?\s*(?:조사|점검|살[펴핀]))"
 )
 _LEAD = re.compile(r"(?:약|대략|거의|최대|최소)\s*\Z")
 # "두 번 하도록 정하였다" — 정한 것이지 실제로 한 것이 아니다
@@ -281,14 +285,18 @@ def _other_days(sentence: str, source: str) -> str | None:
     return next((d for d in _DAYS.findall(sentence) if d not in there), None) if there else None
 
 
-_TAIL = re.compile(r"(이상|이하|미만|초과|이내|안에|넘|밑돌|웃돌|지난|지났|못미|미치지못|아래)$")
+_TAIL = re.compile(
+    r"(이상|이하|미만|초과|이내|안에|넘|밑돌|웃돌|지난|지났|못미|미치지못|아래|안[되된됐]|[되돼]지[않못])$"
+)
 _SAME_TAIL = {"초과": "넘", "웃돌": "넘", "밑돌": "미만", "이내": "이하", "안에": "이하",
               "못미": "미만", "미치지못": "미만", "아래": "미만", "지났": "지난"}  # fmt: skip
 
 
 def _bounds(token: str) -> str:
     m = _TAIL.search(token)
-    return "" if m is None else _SAME_TAIL.get(m[1], m[1])
+    if m is None:
+        return ""
+    return "미만" if m[1][-1] in "되된됐않못" else _SAME_TAIL.get(m[1], m[1])
 
 
 def _bound_differs(mine: str, theirs: set[str]) -> bool:
@@ -399,12 +407,12 @@ def plain_counts(text: str) -> str:
 # ── 3. 부정 ───────────────────────────────────────────────
 _NOT = re.compile(
     r"(?P<word>[가-힣A-Za-z0-9%]{1,8}?)(?:"
-    r"(?P<ji>지)(?:는|도|를)?\s*(?P<not>않|못|아니|말)"
+    r"(?P<ji>지)(?:는|도|를|만은|조차|까지|마저)?\s*(?P<not>않|못|아니|말)"
     r"|(?:[이가은는도을를]|[다라]고)?\s+(?:수\s*)?(?P<none>없|아니|아닌|어렵|어려|힘들|곤란|불가|못)"
     r"(?!이\s*[가-힣]))"
 )
 _LOST_NOT = re.compile(
-    r"지(?:는|도|를)?\s*(?:않|못|아니|말)|없[는다었으고음어이]|어렵|어려[운워움웠울]|힘들|아니[다라며었고]|아닌"
+    r"지(?:는|도|를|만은|조차|까지|마저)?\s*(?:않|못|아니|말)|없[는다었으고음어이]|어렵|어려[운워움웠울]|힘들|아니[다라며었고]|아닌"
     r"|곤란|불가"
 )
 
@@ -532,7 +540,9 @@ def _lost_denial(
 
 
 # ── 4. 견줌 ───────────────────────────────────────────────
-_THAN = re.compile(r"([A-Za-z0-9가-힣]{1,20})(?:보다|에\s*비(?:해|하여|하면)|\s*대비)(?![가-힣])")
+_THAN = re.compile(
+    r"([A-Za-z0-9가-힣]{1,20})(?:보다|에\s*비(?:해서?|하여|하면)|\s*대비로?)(?:는|도|야)?(?![가-힣])"
+)
 _MORE = re.compile(r"(?<![가-힣])(?:가장|덜|제일)(?![가-힣])")
 _TOPIC = re.compile(r"([A-Za-z0-9가-힣]{1,20}?)(?:은|는|이|가|의)(?=\s)")
 
@@ -627,8 +637,8 @@ _SCOPE = re.compile(
     r"(?<![가-힣])(?:모두|전부|모든|항상|언제나|전체|전적으로|완전히|오직|유일|거의|대부분|대다수|크게|매우"
     r"|뚜렷|현저|대폭|상당히|훨씬|급격|그대로|반드시|전혀|결코|전\s(?=[가-힣]{2}))"
 )
-_EVEN = re.compile(r"([가-힣A-Za-z0-9]{1,12}?)(?:에도|에서도|까지도|조차|마저)(?=\s|[.,])")
-_ONLY = re.compile(r"([가-힣A-Za-z0-9]{2,12}?)(?:에서만|에만|만으로|뿐)(?=\s|[.,이])")
+_EVEN = re.compile(r"([가-힣A-Za-z0-9]{1,12}?)(?:에도|에서도|까지도|조차|마저)(?=[\s.,도는은의가])")
+_ONLY = re.compile(r"([가-힣A-Za-z0-9]{2,12}?)(?:에서만|에만|만으로|뿐)(?=[\s.,이은는도의])")
 _THUS = re.compile(r"때문|(?:으로|로)\s*인해|덕분|탓|영향으로|결과로")
 _LINKING = re.compile(
     r"\A(?:다만|그러나|하지만|반면|이는|이를|이로|이에|이러한|이와|그\s|그런데|따라서|그래서|특히|또한"
@@ -892,9 +902,7 @@ def rewritten(sentence: str, allowed: Sequence[str]) -> Doubt | None:
     for m in number_words.measures(_per_one(sentence)):
         if not (mine := _written(m)):
             continue
-        same = [
-            k for k in there if k.value == m.value and edit_measures.same_unit(k.unit, m.unit)
-        ]
+        same = [k for k in there if k.value == m.value and edit_measures.same_unit(k.unit, m.unit)]
         shapes = {_written(k) for k in same}
         if shapes and "" not in shapes and mine not in shapes:
             return Doubt("written", m.shown, same[0].shown)
