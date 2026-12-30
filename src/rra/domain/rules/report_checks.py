@@ -34,7 +34,9 @@ from rra.domain.rules import invented_claims as claims
 LOOK = "원문과 견주어 보십시오."
 UNCOMPARED = "이 문단은 AI 가 원문과 견주지 못했습니다."
 DOUBTS: dict[str, str] = {
-    "number": "수나 단위를 원문과 다르게 적었습니다.",
+    "number": "수나 단위가 원문과 다릅니다.",
+    # 값은 같다 — 틀렸다는 말이 되지 않게
+    "written": "숫자나 단위를 원문과 다르게 적었습니다.",
     "pair": "수와 그 대상의 짝이 원문과 다를 수 있습니다.",
     "bound": "수에 붙은 조건(이상·이하 등)이 원문과 다릅니다.",
     "uncompared": UNCOMPARED,
@@ -366,8 +368,15 @@ _EACH_CYCLE = re.compile(r"(?<![가-힣])(달마다|주마다|해마다|한 해�
 
 def same_counts(text: str) -> str:
     """같은 수를 달리 적은 것을 한 꼴로 — "세 해" 는 "3년", "한 시간에 30mm" 는 "시간당 30mm"."""
-    text = _EACH_CYCLE.sub(lambda m: _CYCLE_NAMES[m[1]], _WHEN_ONCE.sub(" ", text))
-    text = _PER_ONE.sub(lambda m: f"{m[1]}당 ", _YEARS.sub(lambda m: f"{_ONES[m[1]]}년", text))
+    return _plainly(_EACH_CYCLE.sub(lambda m: _CYCLE_NAMES[m[1]], _WHEN_ONCE.sub(" ", text)))
+
+
+def _per_one(text: str) -> str:
+    return _PER_ONE.sub(lambda m: f"{m[1]}당 ", text)
+
+
+def _plainly(text: str) -> str:
+    text = _per_one(_YEARS.sub(lambda m: f"{_ONES[m[1]]}년", text))
     return number_words.plain(text)
 
 
@@ -864,6 +873,48 @@ def carried(sentence: str, text: str, marks: Sequence[tuple[str, str]]) -> list[
             if label and all(d.label != label for d in out):
                 out.append(Doubt(f"carried{len(out)}", label=label))
     return out
+
+
+_FIGURE = re.compile(r"\d.*?(?=(?:간|동안)?\Z)", re.S)
+
+
+def _written(m: edit_measures.Measure) -> str:
+    """숫자부터 단위까지 적힌 그대로("1년간"·"1년 동안" 은 "1년"). 쉼표와 빈칸만 다른 것은 같은
+    글자로 본다."""
+    found = _FIGURE.search(claims.squash(m.shown).replace(",", ""))
+    return found[0] if found else ""
+
+
+def rewritten(sentence: str, allowed: Sequence[str]) -> Doubt | None:
+    """값은 같지만 숫자나 단위를 원문과 다른 글자로 적었는가 — "2리터" 를 "2,000mL" 로. 어느 한쪽이
+    말로 적은 수("두 건")면 여기서 보지 않는다."""
+    there = [m for t in allowed for m in number_words.measures(_per_one(t))]
+    for m in number_words.measures(_per_one(sentence)):
+        if not (mine := _written(m)):
+            continue
+        same = [
+            k for k in there if k.value == m.value and edit_measures.same_unit(k.unit, m.unit)
+        ]
+        shapes = {_written(k) for k in same}
+        if shapes and "" not in shapes and mine not in shapes:
+            return Doubt("written", m.shown, same[0].shown)
+    return None
+
+
+def reworded(sentence: str, allowed: Sequence[str]) -> Doubt | None:
+    """잦기("매주 두 차례" ↔ "한 주에 두 번")나 세는 말("세 항목" ↔ "세 가지 항목")을 바꾸어
+    적었는가. 말만 숫자로 옮겨도 원문에 있는 수("두 건" ↔ "2건")는 아니다."""
+    said, plain = _plainly(sentence), [_plainly(t) for t in allowed]
+    odd = next((d for d in _doubts(said, plain) if d.code == "number"), None)
+    if odd is not None:
+        return replace(odd, code="written")
+    there = _numbers(" ".join(plain) + ". " + plain_counts(" ".join(plain)))
+    known = {n.key for n in there}
+    for n in _numbers(said):
+        same = [t for t in there if _equal(t, n)]
+        if same and n.key not in known:
+            return Doubt("written", n.token, same[0].token)
+    return None
 
 
 THIN = 3  # 이보다 낱말이 많은 문장은 낱말이 겹치는 비율로 본다

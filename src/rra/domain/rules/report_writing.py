@@ -831,7 +831,23 @@ def doubts(text: str, allowed: Sequence[str], cfg: WritingSettings) -> list[Doub
         _support(text, allowed) < cfg.mark_shared_words or report_checks.thin(text, allowed)
     ):
         out.append(Doubt("far", text, " ".join(allowed), sure=False))
+    if cfg.same_value_mark and (written := _written_otherwise(text, allowed, out)) is not None:
+        out.append(written)
     return out
+
+
+def _written_otherwise(text: str, allowed: Sequence[str], out: Sequence[Doubt]) -> Doubt | None:
+    """값은 같은데 원문과 다른 글자로 적은 수. 글자로만 보면 자료에 없는 수라서 버릴 것을 같은
+    값이라 남겼으면, 말로 적은 수라도 꼭 알린다. 셈한 값은 그 표시가 이미 말한다."""
+    codes = {d.code for d in out}
+    if "number" in codes:
+        return None
+    found = report_checks.rewritten(text, allowed)
+    if found is None and "computed" not in codes:
+        found = report_checks.reworded(text, allowed)
+        if found is None and _made_up(text, allowed) in _BY_NUMBER:
+            found = Doubt("written", text)
+    return found
 
 
 def _bare(text: str) -> str:

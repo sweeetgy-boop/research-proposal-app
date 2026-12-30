@@ -628,6 +628,9 @@ def test_what_does_not_follow_is_still_dropped(source, text):
     assert rw.sentence_problem(text, [source]) is not None
 
 
+LOOSE = CFG.model_copy(update={"same_value_mark": False})
+
+
 @pytest.mark.parametrize(
     ("source", "text"),
     [
@@ -638,21 +641,53 @@ def test_what_does_not_follow_is_still_dropped(source, text):
         ("이용객은 3만 4천 명이다.", "이용객은 34,000명이다."),
         ("물의 온도는 5도로 유지한다.", "물의 온도는 5℃로 유지한다."),
         ("시험은 1년 6개월 동안 하였다.", "시험은 1.5년 동안 하였다."),
-        ("연간 이용객은 500명이다.", "한 해 이용객은 500명이다."),
-        ("1년 동안 막힘이 30건 있었다.", "한 해 동안 막힘이 30건 있었다."),
-        ("소음이 60dB 미만이면 쓴다.", "소음이 60dB 아래로 내려가면 쓴다."),
-        ("점검표는 세 항목이다.", "점검표는 세 가지 항목이다."),
+        ("비율은 30%이다.", "비율은 30퍼센트이다."),
         ("조사한 역 12곳에 물이 새었다.", "조사한 12개 역에 물이 새었다."),
+        ("점검은 주 2회 한다.", "점검은 1주일에 2회 한다."),
+        ("승강기는 1분에 60m를 오른다.", "승강기는 초당 1m를 오른다."),
+        # 말로 적은 수라도 앞 버전이 표시하거나 버리던 것
+        ("상자는 매주 두 차례 비운다.", "상자는 한 주에 두 번 비운다."),
+        ("상자는 매주 두 차례 비운다.", "상자는 1주일에 2회 비운다."),
+        ("점검표는 세 항목이다.", "점검표는 세 가지 항목이다."),
+        ("거르개를 반년 넘게 쓴 곳이 있다.", "거르개를 6개월 넘게 쓴 곳이 있다."),
+        ("연간 이용객은 500명이다.", "이용객은 1년에 500명이다."),
+    ],
+)
+def test_the_same_value_in_other_letters_is_kept_and_told_softly(source, text):
+    """소유자의 조건: 숫자·단위는 글자 단위로 견주고, 다르면 버리지 말고 표시한다. 값이 같으므로
+    틀렸다고 하지 않는다."""
+    assert rw.sentence_problem(text, [source]) is None
+    found = [d for d in rw.doubts(text, [source], CFG) if d.sure]
+    assert [d.code for d in found] == ["written"]
+    said = rw.report_checks.reason(found)
+    assert "숫자나 단위를 원문과 다르게 적었습니다." in said and "다릅니다" not in said
+    # 설정 한 칸으로 푼다 — 버리게 되지는 않는다
+    assert not [d for d in rw.doubts(text, [source], LOOSE) if d.sure]
+
+
+@pytest.mark.parametrize(
+    ("source", "text"),
+    [
+        ("이용객은 1200명이다.", "이용객은 1,200 명이다."),
+        ("소음은 78dB이다.", "소음은 78 dB이다."),
+        ("막힘은 두 건이다.", "막힘은 2건이다."),
+        ("시험은 석 달 하였다.", "시험은 3개월 하였다."),
+        ("장치를 1년 동안 살폈다.", "장치를 1년간 살폈다."),
+        ("비가 시간당 30mm 왔다.", "비가 한 시간에 30mm 왔다."),
+        ("소음이 60dB 미만이면 쓴다.", "소음이 60dB 아래로 내려가면 쓴다."),
         ("단추를 누르면 점검이 시작된다.", "단추를 한 번 누르면 점검이 시작된다."),
         ("소음의 최댓값은 78dB이었다.", "소음의 최고값은 78dB이었다."),
-        ("거르개를 반년 넘게 쓴 곳이 있다.", "거르개를 6개월 넘게 쓴 곳이 있다."),
-        ("상자는 매주 두 차례 비운다.", "상자는 한 주에 두 번 비운다."),
         ("의자 30개를 새로 두기로 하였다.", "의자 30개를 새로 둘 계획이다."),
     ],
 )
-def test_the_same_number_written_otherwise_is_not_marked(source, text):
+def test_the_same_letters_and_plain_words_are_not_marked(source, text):
     assert rw.sentence_problem(text, [source]) is None
     assert not [d for d in rw.doubts(text, [source], CFG) if d.sure]
+
+
+def test_a_wrong_number_is_not_told_softly():
+    codes = [d.code for d in rw.doubts("거리는 90m이다.", ["거리는 0.9km, 폭은 90cm이다."], CFG)]
+    assert "number" in codes and "written" not in codes
 
 
 @pytest.mark.parametrize(
