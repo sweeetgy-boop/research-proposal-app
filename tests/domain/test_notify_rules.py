@@ -426,6 +426,6 @@ def test_a_letter_is_not_written_into_the_inbox():
     """옛 코드는 모르는 칸이 든 알림을 읽지 못한다 — 알림함의 꼴을 바꾸지 않는다."""
     note = Notification(
         id=new_notification_id(), audience="user", user=STAFF, kind="system", title="글",
-        letter="periodical_ready",
+        letter="periodical_ready", inbox_only=True,
     )  # fmt: skip
-    assert "letter" not in note.model_dump(mode="json")
+    assert not {"letter", "inbox_only"} & set(note.model_dump(mode="json"))

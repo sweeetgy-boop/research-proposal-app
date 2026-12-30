@@ -560,3 +560,13 @@ async def test_a_letter_goes_to_staff_and_admin_with_the_fixed_text_only():
         subject, body = mail["subject"], mail["body"]
         assert (subject, body) == rules.letter_mail("periodical_unfinished", APP, link)
         assert "지어낸" not in subject + body
+
+
+async def test_an_inbox_only_notice_sends_no_mail():
+    kit = Kit()
+    kit.inbox.save_prefs(STAFF, NotifyPrefs(email=ADDRESS))
+    for note in (user_note(inbox_only=True), admin_note(inbox_only=True)):
+        box, mail = await kit.router.notify(note)
+        assert (box.status, mail.status, mail.reason) == ("sent", "skipped", "inbox_only")
+    await kit.drain()
+    assert kit.mail.sent == []

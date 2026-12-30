@@ -311,6 +311,8 @@ def mail_route(
     is_throttled: bool = False,
 ) -> MailDecision:
     """이 알림을 메일로도 보낼지. 보내지 않으면 사유(열거값)."""
+    if notification.inbox_only:
+        return MailDecision(False, "inbox_only")
     if notification.audience == "admin":
         if not setup.ready:
             return MailDecision(False, "mail_not_ready")
