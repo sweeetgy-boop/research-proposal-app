@@ -7,6 +7,8 @@ import { SEEN_KEY, SHARED_KEY, getCsrf, rejoin, sessionMoved, setPendingLogout, 
 
 /** 페이지를 옮기는 자리 — 시험이 바꿔 끼운다 */
 export const page = { replace: (to: string) => window.location.replace(to) };
+/** 브라우저가 낸 사건인가 — 시험은 흉내 낼 수 없어 바꿔 끼운다 */
+export const exit = { real: (e: Event) => e.isTrusted };
 
 /** 사람이 아니라 브라우저의 설정 — 로그아웃이 localStorage 까지 지워도(Clear-Site-Data) 다시 적어 둔다 */
 export const SETTINGS = ["rra-theme", "rra-menu-collapsed", SEEN_KEY];
@@ -15,9 +17,25 @@ let left = false;
 /** 비우고 떠나는 중 — 이 화면은 더 이상 요청을 보내지 않는다 */
 export const hasLeft = (): boolean => left;
 
+/** 이 창에서 로그아웃하는 중 — 서버의 답(Clear-Site-Data)이 저장소를 지우는 것을 다른 탭의 일로 읽지 않는다. 그동안 요청도 보내지 않는다 */
+let ending = false;
+export const startEnding = (): void => void (ending = true);
+/** [로그아웃]을 누른 뒤 사람이 다른 주소로 떠나고 있다 */
+let elsewhere = false;
+export const watchExit = (): void => void (elsewhere = false);
+/** 떠나던 곳이 이 시간 안에 열리지 않으면(멈춤, 내려받기 주소) 가려던 것을 잊고 창을 비운 주소를 연다 */
+const EXIT_MS = 10_000;
+
 // 떠나기로 했으면 창 닫기를 붙잡지 않는다: 이미 물었거나, 남의 글이라 물을 수 없다. 이 사건은 등록한 차례로 불려서
-// 화면들보다 먼저(이 모듈을 읽을 때) 걸어 둔다
-window.addEventListener("beforeunload", (e) => left && e.stopImmediatePropagation(), true);
+// 화면들보다 먼저(이 모듈을 읽을 때) 걸어 둔다. 앱이 붙잡는 화면이 있는지 물으려고 스스로 낸 사건은 떠나는 것이 아니다
+window.addEventListener(
+  "beforeunload",
+  (e) => {
+    if (exit.real(e)) elsewhere = true;
+    if (left) e.stopImmediatePropagation();
+  },
+  true,
+);
 
 function reopen(to: string): void {
   left = true;
@@ -66,6 +84,14 @@ export function emptyWindow(): void {
   }
 }
 
+/** 로그아웃을 마치고 `to` 로 간다 — 사람이 이미 다른 주소로 떠나고 있으면 그 길을 막지 않는다 */
+export function leaveAfterLogout(to: string, next: () => void): void {
+  leaveWindow(to, next, (home) => {
+    if (!elsewhere) return reopen(home);
+    document.documentElement.style.display = "none";
+    setTimeout(() => page.replace(home), EXIT_MS);
+  });
+}
 /** 창을 비우고 `to` 를 새로 연다. `next` 는 비운 뒤에 남길 것(새 로그인)을 적는다.
  *  떠나는 사이에 앞 화면이 다시 적을 수 있어 페이지가 내려갈 때 한 번 더 비운다. */
 export function leaveWindow(to: string, next?: () => void, go = reopen): void {
@@ -82,10 +108,12 @@ export function leaveWindow(to: string, next?: () => void, go = reopen): void {
 /** 다른 탭에서 로그아웃했거나 다른 계정이 로그인했으면 이 탭도 비운다 → 비웠으면 true. 요청을 보내기 직전에도 본다 —
  *  쿠키는 탭이 함께 쓰므로, 앞사람의 탭이 뒷사람의 이름으로 요청을 보낼 수 있다 */
 export function leaveIfTaken(): boolean | Promise<boolean> {
+  if (ending && !left) return true; // 이 창의 로그아웃이 스스로 비우고 떠난다
   const taken = left || takenElsewhere();
   if (taken !== "unsure") return taken && leaveNow();
   asking ??= stillMine().then((mine) => {
     asking = null;
+    if (ending && !left) return true;
     if (!mine || left || takenElsewhere() === true) return leaveNow();
     rejoin();
     return false;
@@ -133,7 +161,8 @@ export function watchWindow(): void {
   window.addEventListener("storage", (e) => (e.key === null || e.key === SHARED_KEY) && void leaveIfTaken());
   document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && void leaveIfTaken());
   window.addEventListener("pageshow", (e) => {
-    if (e.persisted && (left || sessionMoved())) reopenByItself(window.location.pathname + window.location.search);
+    if (e.persisted && ending) reopen(window.location.pathname + window.location.search); // 이 창에서 로그아웃한 옛 화면
+    else if (e.persisted && (left || sessionMoved())) reopenByItself(window.location.pathname + window.location.search);
     else void leaveIfTaken();
   });
 }

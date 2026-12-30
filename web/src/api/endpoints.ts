@@ -1,7 +1,7 @@
 /** 경로별 호출 함수 — docs/openapi.json 28 경로 중 화면이 쓰는 것. */
 import { rawRequest, request } from "./client";
 import { tellLogin } from "@/auth/beforeLogout";
-import { emptyPending, keepSettings, leaveWindow } from "@/auth/leave";
+import { emptyPending, keepSettings, leaveAfterLogout, leaveWindow, startEnding, watchExit } from "@/auth/leave";
 import { endLogin, getCsrf, leftBySomeoneElse, setPendingLogout, setSession } from "@/auth/session";
 import { filenameFromDisposition } from "./endpoints-format";
 import type {
@@ -82,7 +82,9 @@ export async function endOnServer(csrf: string | null): Promise<boolean> {
 
 /** [로그아웃]을 누른 뒤에는 저장을 기다리는 동안 주소를 옮기거나 창을 닫아도 로그아웃된다 → 그만두는 함수(저장하지 못한 글이 있어 물을 때) */
 export function logoutOnExit(): () => void {
+  watchExit();
   const go = () => {
+    startEnding();
     const csrf = getCsrf();
     void endOnServer(csrf);
     endLogin();
@@ -96,13 +98,14 @@ export function logoutOnExit(): () => void {
  *  저장하지 않은 글은 부르는 쪽이 먼저 묻는다 */
 export async function logout(to = "/"): Promise<void> {
   const csrf = getCsrf();
+  startEnding();
   const putBack = keepSettings(); // 서버의 답이 브라우저 저장소를 지운다(Clear-Site-Data)
   endLogin();
   const early = () => emptyPending(csrf); // 답을 기다리는 동안 떠나면 다음 페이지가 이어서 끊는다
   window.addEventListener("pagehide", early, { once: true });
   const done = await endOnServer(csrf);
   window.removeEventListener("pagehide", early);
-  leaveWindow(to, () => {
+  leaveAfterLogout(to, () => {
     putBack();
     if (!done) setPendingLogout(csrf);
   });

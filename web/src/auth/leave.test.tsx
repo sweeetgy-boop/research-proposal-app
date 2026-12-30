@@ -131,6 +131,78 @@ describe("로그아웃", () => {
     expect({ ...sessionStorage }).toEqual(pending ? { "rra-logout-pending": pending } : {});
   });
 
+  it("서버의 답이 저장소를 지운 것을 다른 탭의 로그아웃으로 읽지 않는다 — 묻지도, 까닭을 적지도 않고 이 창의 로그아웃을 마친다", async () => {
+    let answerNow: (r: Response) => void = () => undefined;
+    const fetch = vi.fn((url: string) => (url === "/v1/session" ? new Promise<Response>((done) => (answerNow = done)) : Promise.resolve(new Response("{}"))));
+    vi.stubGlobal("fetch", fetch);
+    const { api, leave, went, session } = await fresh();
+    leave.watchWindow();
+    session.setSession("t", "staff", "직원", "aa");
+    const out = api.logout("/");
+    localStorage.clear(); // Clear-Site-Data — 답보다 이 사건이 먼저 올 수 있다
+    window.dispatchEvent(new StorageEvent("storage", { key: null }));
+    void api.getHealth(); // 그동안 앞사람의 요청은 나가지 않는다
+    await new Promise((r) => setTimeout(r, 5));
+    expect([fetch.mock.calls.length, went]).toEqual([1, []]);
+    answerNow(new Response(null, { status: 204 }));
+    await out;
+    revive(); // 뒤로 가기로 되살아나도 다른 탭의 일이라고 하지 않는다
+    expect([went, window.name]).toEqual([["/", window.location.pathname], ""]);
+  });
+
+  it("이 창의 로그인이 맞는지 서버에 묻는 사이에 로그아웃해도 다른 탭의 일로 읽지 않는다", async () => {
+    const answers: Record<string, (r: Response) => void> = {};
+    vi.stubGlobal("fetch", vi.fn((_url: string, init?: RequestInit) => new Promise<Response>((done) => (answers[init?.method ?? "GET"] = done))));
+    const { api, leave, went, session } = await fresh();
+    leave.watchWindow();
+    session.setSession("t", "staff", "직원", "aa");
+    localStorage.removeItem(session.SHARED_KEY);
+    window.dispatchEvent(new StorageEvent("storage", { key: null }));
+    await waitFor(() => expect(answers.GET).toBeDefined());
+    const out = api.logout("/");
+    answers.GET!(new Response(null, { status: 401 })); // 로그아웃이 먼저 닿아 세션이 없다
+    await new Promise((r) => setTimeout(r, 5));
+    expect([went, window.name]).toEqual([[], ""]);
+    answers.DELETE!(new Response(null, { status: 204 }));
+    await out;
+    expect([went, window.name]).toEqual([["/"], ""]);
+  });
+
+  it("로그아웃을 누르기 전에 떠나려다 만 것과 앱이 스스로 낸 사건은 떠나는 것으로 세지 않는다", async () => {
+    mockFetch({ "/v1/session": () => new Response(null, { status: 204 }) });
+    const { api, leave, went, session } = await fresh();
+    const leaving = (real: boolean) => {
+      leave.exit.real = () => real;
+      window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+    };
+    session.setSession("t", "staff", "직원", "aa");
+    leaving(true); // 로그아웃을 누르기 전에 떠나려다 만 것은 세지 않는다
+    api.logoutOnExit()();
+    leaving(false); // 앱이 스스로 낸 사건
+    await api.logout("/");
+    expect(went).toEqual(["/"]);
+  });
+
+  it("로그아웃하는 동안 사람이 다른 주소로 떠나면 그 길을 막지 않는다. 끝내 열리지 않으면 홈을 연다", async () => {
+    mockFetch({ "/v1/session": () => new Response(null, { status: 204 }) });
+    const { api, leave, went, session } = await fresh();
+    session.setSession("t", "staff", "직원", "aa");
+    api.logoutOnExit()();
+    leave.exit.real = () => true;
+    window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+    vi.useFakeTimers();
+    try {
+      sessionStorage.setItem("rra-idea", "글");
+      void api.logout("/");
+      await vi.advanceTimersByTimeAsync(1);
+      expect([went, sessionStorage.length, document.documentElement.style.display]).toEqual([[], 0, "none"]);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(went).toEqual(["/"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("떠나는 창은 요청을 보내지 않고, 창 닫기도 붙잡지 않는다", async () => {
     const { calls } = mockFetch({ "/v1/session": () => new Response(null, { status: 204 }), "/healthz": {} });
     const { api } = await fresh();
