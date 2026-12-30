@@ -14,7 +14,7 @@ from dataclasses import dataclass
 
 from rra.domain.models.final_report import FinalReport, Paragraph
 from rra.domain.models.source_doc import SourceDoc
-from rra.domain.rules import report_layout
+from rra.domain.rules import report_checks, report_layout
 from rra.domain.rules.report_layout import POINTER
 
 _MARKS = "“”"
@@ -93,10 +93,20 @@ class Copied:
 
 
 @dataclass(frozen=True)
+class Mismatched:
+    """직접 고쳐 쓴 글이 그 문단에 남은 출처와 이어지지 않는다."""
+
+    paragraph: str
+    where: str
+    text: str
+
+
+@dataclass(frozen=True)
 class CitationReport:
     paragraphs: int
     unsourced: tuple[Unsourced, ...]
     copied: tuple[Copied, ...]
+    mismatched: tuple[Mismatched, ...] = ()
 
 
 def _outside_quotes(text: str) -> str:
@@ -109,9 +119,13 @@ def _filled(report: FinalReport, where: str, text: str) -> bool:
     return key in ("title", "period") and text.strip() == getattr(report.front, key).strip()
 
 
-def report_check(report: FinalReport, docs: Mapping[str, SourceDoc], size: int) -> CitationReport:
+def report_check(
+    report: FinalReport, docs: Mapping[str, SourceDoc], size: int, least_shared: float = 0.0
+) -> CitationReport:
+    """least_shared: 직접 고친 문단의 낱말 가운데 출처의 글에 있는 비율이 이보다 적으면 알린다."""
     unsourced: list[Unsourced] = []
     copied: list[Copied] = []
+    strayed: list[Mismatched] = []
     bodies: list[tuple[str, Paragraph, str]] = []
     total = 0
     for where, p in report_layout.paragraphs(report):
@@ -120,6 +134,9 @@ def report_check(report: FinalReport, docs: Mapping[str, SourceDoc], size: int) 
         total += 1
         if not p.refs and not _filled(report, where, p.text):
             unsourced.append(Unsourced(p.id, where, p.text[:300]))
+        if p.origin == "user" and (found := texts_of(p.refs, docs)):
+            if report_checks.share(p.text, found) < least_shared:
+                strayed.append(Mismatched(p.id, where, p.text[:300]))
         if p.origin != "source":  # 부록에 원문을 그대로 실은 것은 옮긴 것임이 분명하다
             bodies.append((where, p, _outside_quotes(p.text)))
     mine = grams((t for _, _, t in bodies), size)
@@ -132,7 +149,7 @@ def report_check(report: FinalReport, docs: Mapping[str, SourceDoc], size: int) 
             )
     for where, p, text in bodies:
         copied += [Copied(p.id, where, text[a:b]) for a, b in same_runs(text, shared, size)]
-    return CitationReport(total, tuple(unsourced), tuple(copied))
+    return CitationReport(total, tuple(unsourced), tuple(copied), tuple(strayed))
 
 
 def texts_of(refs: Sequence, docs: Mapping[str, SourceDoc]) -> list[str]:
@@ -141,4 +158,6 @@ def texts_of(refs: Sequence, docs: Mapping[str, SourceDoc]) -> list[str]:
         block = docs[r.source].block(r.block) if r.source in docs else None
         if block is not None:
             out.append(block.text)
+            if block.table is not None:
+                out.append(" ".join(c.text for c in block.table.cells))
     return out

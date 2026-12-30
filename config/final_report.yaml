@@ -8,13 +8,20 @@ organization: 한국철도공사 철도연구원
 about: 연구완료보고서(별지 제6호)와 다른 문서입니다. 올린 자문·용역보고서의 내용으로 연구보고서(최종보고서) 초안을 쓰고, 문단마다 어느 자료에서 왔는지 남깁니다.
 formats: [hwpx, hwp, pdf, docx]
 max_sources: 10             # 보고서 하나에 올리는 파일 수
-max_file_bytes: 104857600   # 파일 하나 — 100 MB (source_reader.yaml max_file_mb 와 같게)
-max_total_bytes: 419430400  # 보고서 하나에 올린 파일 전체 — 400 MB
+max_file_bytes: 62914560    # 파일 하나 — 60 MB (source_reader.yaml max_file_mb 를 넘지 않게)
+max_total_bytes: 157286400  # 보고서 하나에 올린 파일 전체 — 150 MB
 
 outline:
   intro_title: 서론          # 제1장
   intro_sections: [연구목적 및 배경, 연구내용 및 범위, 연구수행 방법]
   conclusion_title: 결론     # 마지막 장
+  conclusion_section: 요약 및 결론   # 결론에 쓸 자료가 없을 때 두는 절
+  appendix_title: 부록       # 자료의 부록에 이름이 없을 때
+  # 자료의 장 이름이 이것이면 서론·결론으로 모은다 (빈칸은 보지 않는다)
+  intro_titles: [서론, 머리말, 개요, 연구개요, 과업개요, 연구의개요]
+  conclusion_titles: [결론, 맺음말, 결론및제언, 결론및향후과제, 요약및결론, 제언]
+  # 자료의 절 제목에 이 말이 있으면 서론의 그 절로 (intro_sections 와 같은 차례)
+  intro_hints: [[목적, 배경, 필요성], [내용, 범위], [방법, 절차, 체계, 추진]]
   max_chapters: 20
   max_sections: 60
   max_title_chars: 120
@@ -36,6 +43,7 @@ writing:
   drop_shared_words: 0.15    # 문장의 낱말 가운데 근거 글에 있는 것이 이보다 적으면 버린다
   mark_shared_words: 0.3     # 이보다 적으면 남기되 "원문과 견주어 보십시오" 로 표시한다
   max_jobs: 2                # 동시에 쓰는 보고서 수. 나머지는 차례를 기다린다
+  max_waiting: 10            # 기다리는 보고서 수. 넘으면 "잠시 뒤 다시" 로 받지 않는다
   quote_chars: 25            # 원문과 빈칸 없이 이만큼 이어서 같으면 앱이 “ ” 로 묶고 인용으로 표시한다
   quote_open: "“"
   quote_close: "”"

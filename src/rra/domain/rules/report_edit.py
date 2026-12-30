@@ -444,15 +444,26 @@ def displaced(
     new: FinalReport,
     planned: Iterable[str],
     sources: Mapping[str, str] | None = None,
+    titles: Mapping[str, str] | None = None,
 ) -> list[tuple[str, str]]:
     """바꾸면서 본문에서 빠진 사람 글 — (있던 자리의 제목, 글). planned: 옛 목차에 있던 절.
     편집에서 더한 절이 통째로 빠지면 그 절의 글 모두. sources: 자료 id → 이름(그림이 어느 자료의
-    것인지 적는다)."""
+    것인지 적는다). titles: 장·절 id → 옛 목차의 제목 — 이와 다르면 사람이 고친 제목이다."""
+    kept = {x.id: x.title for c in new.chapters for x in (c, *c.sections)}
+
+    def renamed(x: Chapter | Section) -> bool:
+        listed = (titles or {}).get(x.id)
+        return listed is not None and x.title not in (listed, kept.get(x.id))
+
     now = {b.id: b for b in report_layout.reading_blocks(new)}
     stays = {s.id for c in new.chapters for s in c.sections} | set(planned)
     out = []
     for c in before.chapters:
+        if renamed(c):
+            out.append((f"고친 장 제목 — {(titles or {})[c.id]}", c.title))
         for s in c.sections:
+            if renamed(s):
+                out.append((f"고친 절 제목 — {c.title}", s.title))
             gone = [
                 b
                 for b in s.blocks

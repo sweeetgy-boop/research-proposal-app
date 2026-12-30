@@ -238,6 +238,11 @@ class RunStorePort(Protocol):
 
     def load_doc_version(self, user: str, doc_id: str, version: int) -> WorkDoc | None: ...
 
+    def drop_doc_version(self, user: str, doc_id: str, version: int) -> None:
+        """지난 버전 파일 하나를 지운다 — 앱이 작업 하나를 하며 거친 중간 판에만 쓴다. 지금 버전은
+        지우지 않는다. 없으면 아무 일도 없다."""
+        ...
+
     def delete_doc(self, user: str, doc_id: str) -> None:
         """작업 문서 폴더(버전·첨부 포함)를 지운다. 없으면 DocNotFound."""
         ...

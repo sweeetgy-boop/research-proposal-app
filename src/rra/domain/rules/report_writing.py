@@ -12,6 +12,7 @@ AI 에는 절 하나에 배정한 자료 조각만 보낸다. 답의 문단은 *
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -383,7 +384,7 @@ def write_prompt(
     only: Sequence[str] | None = None,
 ) -> str:
     """only: 숫자를 고른 뒤 그 항목의 문장만 다시 쓸 때. 빈 목록이면 항목 없이 문단 하나만."""
-    parts = [f"[장] {chapter}\n[절] {section}"]
+    parts = [f"[장] {_safe(one_line(chapter))}\n[절] {_safe(one_line(section))}"]
     if only:
         lines = _safe("\n".join(f"- {item}" for item in only))
         parts.append(f"[이 항목을 말하는 문단 하나만 쓴다]\n{lines}")
@@ -574,6 +575,15 @@ _VERBAL = re.compile(r"(?:할|될|하는|되는|려는|하기로\s*한)$")
 _PLAN_NAME = re.compile(r"([가-힣]+)\s*(계획|방안|대책|사업|전략)")
 
 
+def unfounded(text: str, allowed: Sequence[str]) -> str | None:
+    """제목처럼 짧은 글에 자료에 없는 것이 있는가 — 낱말이 얼마나 겹치는지는 보지 않는다."""
+    if foreign_script_chars(text) and not foreign_script_chars(" ".join(allowed)):
+        return "foreign"
+    if has_internal_id(text) or re.search(r"</?[a-z]", text):
+        return "format"
+    return _invented(text, allowed)
+
+
 def _invented(text: str, allowed: Sequence[str]) -> str | None:
     """자료 어디에도 없는 수·이름·출처. 자료에 있는 수를 다른 꼴로 적은 것("두 번" → "2회")은
     아니다 — 그런 것은 `report_checks` 가 표시한다."""
@@ -674,6 +684,14 @@ def dropped_lines(checked: Checked, where: str) -> list[Missing]:
     ]
 
 
+def block_name(prefix: str, n: int) -> str:
+    """문단의 번호 — 편집에서 긴 번호로 더한 절이면 짧은 지문으로 줄인다(번호는 40자까지)."""
+    name = f"{prefix}-{n}"
+    if len(name) <= 36:  # 겹치는 번호를 푸는 꼬리가 붙을 자리
+        return name
+    return f"p-{hashlib.sha256(prefix.encode()).hexdigest()[:16]}-{n}"
+
+
 def to_paragraphs(
     checked: Checked, prefix: str, start: int, cfg: WritingSettings
 ) -> list[Paragraph]:
@@ -686,7 +704,7 @@ def to_paragraphs(
         )
         out.append(
             Paragraph(
-                id=f"{prefix}-{start}",
+                id=block_name(prefix, start),
                 text=text,
                 refs=refs,
                 quote=quoted,
@@ -695,7 +713,7 @@ def to_paragraphs(
         )
     needs = list(dict.fromkeys(i for _, ids in checked.waiting for i in ids))
     if needs:
-        pid = f"{prefix}-{start + len(out)}"
+        pid = block_name(prefix, start + len(out))
         out.append(Paragraph(id=pid, refs=refs, needs=[f"number:{i}" for i in needs]))
     return out
 
@@ -795,7 +813,7 @@ def source_blocks(
             if block.kind in TEXT_KINDS and block.text.strip():
                 text = " ".join(t for t in (block.marker, one_line(block.text)) if t)
                 refs = [ref_of(unit.source, block)]
-                pid = f"p-{prefix}-{len(out) + 1}"
+                pid = block_name(f"p-{prefix}", len(out) + 1)
                 out.append(Paragraph(id=pid, text=text, refs=refs, origin="source"))
             elif block.kind in OBJECT_KINDS and key in spot.objects:
                 if (made := object_block(key, doc, page)) is not None:

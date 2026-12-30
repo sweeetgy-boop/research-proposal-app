@@ -46,6 +46,7 @@ from rra.domain.models.final_report_work import (
     ACTIVE_JOB,
     META_KEY,
     Displaced,
+    GoneSource,
     JobKind,
     Missing,
     NumberConflict,
@@ -84,6 +85,7 @@ BUSY = "지금 이 보고서를 쓰고 있습니다. 끝나거나 멈춘 뒤에 
 KEPT_BY_HAND = "직접 고친 장은 그대로 두었습니다. 다시 쓰려면 그 장을 골라 주십시오."
 KEPT_AROUND = "직접 고친 부록·실용화 추진제안서·요약문은 그대로 두었습니다."
 KEPT_OLD = "쓸 수 있는 글을 받지 못해 전의 글을 그대로 두었습니다."
+TOO_MANY = "지금 쓰는 보고서가 많습니다. 잠시 뒤 다시 해 주십시오."
 NO_OUTLINE = "목차를 먼저 확정해 주십시오."
 NO_SOURCES = "자료를 먼저 올려 주십시오."
 NO_ANSWER = "AI 의 답을 받지 못해 멈췄습니다: {why}. 이어서 쓰면 남은 장부터 씁니다."
@@ -116,6 +118,10 @@ def _unfinished(job: ReportJob | None) -> list[str]:
 
 class _Unfinished(Exception):
     """다 쓰지 못하고 끝났다 — 글은 화면에 그대로 보인다."""
+
+
+class TooMany(ReportRejected):
+    """기다리는 보고서가 많다 — 잠시 뒤 다시 하면 된다."""
 
 
 class ReadBusy(ReportRejected):
@@ -178,6 +184,7 @@ class FinalReportDesk:
         self._slots = asyncio.Semaphore(settings.writing.max_jobs)
         self._uploads: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
         self._last_source: dict[str, int] = {}
+        self._started: set[str] = set()  # 뒤에서 돌거나 차례를 기다리는 문서
 
     # ── 문서 ─────────────────────────────────────────────
     def create(self, owner: str, project_id: str, *, title: str, kind: str, field: str) -> WorkDoc:
@@ -229,6 +236,9 @@ class FinalReportDesk:
             title=title,
             content=report.model_dump(mode="json"),
             meta={**now.doc.meta, META_KEY: _dump(work)},
+            # 한 작업이 장마다 저장한 중간 판은 쌓지 않는다. 쓰기 바로 앞의 판과 사람이 저장한 판은
+            # 까닭(`saved`)이 달라 남는다
+            fold=bool(job) and now.work.saved == Saved(version=now.doc.version, by=by, job=job),
         ).doc
 
     def _apply(
@@ -323,7 +333,9 @@ class FinalReportDesk:
         async with self._lock(doc_id):  # 같은 문서에 한꺼번에 올려도 목록이 어긋나지 않게
             now = self._open(owner, doc_id)
             self._room(now.work, data)
-            sid, images = self._new_source(doc_id, now.work), []
+            sha = hashlib.sha256(data).hexdigest()
+            sid, images = self._same_source(now.work, sha, result.read.doc), []
+            sid = sid or self._new_source(doc_id, now.work)
             keeping = asyncio.ensure_future(
                 asyncio.to_thread(
                     self._keep, owner, doc_id, sid, name, data, result.read, images
@@ -340,7 +352,8 @@ class FinalReportDesk:
                     return latest.report, work.model_copy(
                         update={
                             "sources": [*work.sources, entry],
-                            "next_source": int(sid.removeprefix("src")) + 1,
+                            "next_source": max(work.next_source, int(sid.removeprefix("src")) + 1),
+                            "gone": [g for g in work.gone if g.id != sid],
                             "outline_draft": None,
                             **self._looked(latest, found),
                         }
@@ -350,6 +363,12 @@ class FinalReportDesk:
             except BaseException:  # 끊었거나 적지 못했다 — 흔적을 남기지 않는다
                 await self._undo(owner, doc_id, sid, keeping, images)
                 raise
+
+    @staticmethod
+    def _same_source(work: ReportWork, sha: str, doc: SourceDoc) -> str:
+        """뺐던 같은 파일이면 그 번호 — 본문에 남은 출처가 다시 원문을 가리킨다."""
+        found = (g.id for g in work.gone if g.sha == sha and g.reader == doc.reader_version)
+        return next(found, "")
 
     def _new_source(self, doc_id: str, work: ReportWork) -> str:
         """올리기마다 새 번호. 끊긴 올리기의 번호도 이 앱이 도는 동안 다시 쓰지 않는다."""
@@ -469,10 +488,16 @@ class FinalReportDesk:
                     )
                 work = latest.work
                 keep = [s for s in work.sources if s.id != source]
+                was = next(s for s in work.sources if s.id == source)
+                reader = gone.reader_version if gone is not None else 0
                 outline = work.outline and _without(work.outline, {u.id for u in units}, docs)
                 return latest.report, work.model_copy(
                     update={
                         "sources": keep,
+                        "gone": [
+                            *work.gone[-self.settings.max_sources * 2 :],
+                            GoneSource(id=source, sha=was.sha, reader=reader),
+                        ],
                         "outline_draft": None,
                         "outline": outline,
                         "missing": [m for m in work.missing if m.source != source],
@@ -679,6 +704,10 @@ class FinalReportDesk:
     ) -> ReportJob:
         if self._runner.is_running(job_key(doc_id)):
             raise ReportBusy(BUSY)
+        cfg = self.settings.writing
+        self._started = {d for d in self._started if self._runner.is_running(job_key(d))}
+        if len(self._started) >= cfg.max_jobs + cfg.max_waiting:
+            raise TooMany(TOO_MANY)
         claim = self.store.claim(owner, doc_id)
         if claim is None:
             raise ReportBusy(BUSY)
@@ -695,6 +724,7 @@ class FinalReportDesk:
         try:
             self.store.save_job(owner, doc_id, job)
             self._runner.submit(job_key(doc_id), self._execute(owner, doc_id, job, claim))
+            self._started.add(doc_id)
         except BaseException:
             claim.release()
             raise
@@ -776,8 +806,10 @@ class FinalReportDesk:
         left = report_writing.not_moved(docs, units, used)
         self._apply(owner, doc_id, lambda o: _changed(o, _merge_missing(o.work, {""}, left)),
                     "write", run.job.id)  # fmt: skip
+        await asyncio.sleep(0)  # 큰 문서의 저장은 0.1초쯤 — 다른 요청에 차례를 준다
         plans, homes = {c.id: c for c in outline.chapters}, _homes(spots)
         for cid in run.job.chapters:
+            await asyncio.sleep(0)
             if run.stopping():
                 raise asyncio.CancelledError
             now = self._open(owner, doc_id)
@@ -913,11 +945,20 @@ class FinalReportDesk:
                 kept_by_hand.append(KEPT_AROUND)
             places = {"practical", *(f"summary.{k}" for k in ReportSummary.model_fields)}
             report = report.model_copy(update=new)
-            ranked = self._ranked(report, work.number_conflicts)
-            work = work.model_copy(update={"number_conflicts": ranked})
             return report, _merge_missing(work, places, [*practical.missing, *dropped])
 
         self._apply(run.owner, run.doc_id, change, "write", run.job.id, fresh=wrote)
+        await asyncio.sleep(0)
+        # 숫자 목록의 차례(본문이 쓴 것부터)는 글이 다 정해진 뒤에 — 오래 걸려 스레드에서 센다
+        now = self._open(run.owner, run.doc_id)
+        ranked = await asyncio.to_thread(self._ranked, now.report, now.work.number_conflicts)
+
+        def order(latest: Opened) -> tuple[FinalReport, ReportWork] | None:
+            if latest.work.number_conflicts != now.work.number_conflicts:
+                return None
+            return _changed(latest, latest.work.model_copy(update={"number_conflicts": ranked}))
+
+        self._apply(run.owner, run.doc_id, order, "write", run.job.id)
         if kept_by_hand:
             run.note(message=f"{run.job.message} {KEPT_AROUND}".strip())
         return practical.why or unsaid
@@ -986,14 +1027,16 @@ class FinalReportDesk:
     async def check(self, owner: str, doc_id: str) -> citation_check.CitationReport:
         now = self._open(owner, doc_id)
         docs = await self.docs(owner, doc_id, now.work)
-        size = self.settings.writing.quote_chars
-        return await asyncio.to_thread(citation_check.report_check, now.report, docs, size)
+        cfg = self.settings.writing
+        return await asyncio.to_thread(
+            citation_check.report_check, now.report, docs, cfg.quote_chars, cfg.mark_shared_words
+        )
 
     async def render(self, owner: str, doc_id: str) -> RenderedReport:
         """한글 파일 — 저장된 지금 버전 그대로. 출처는 참고문헌 번호와 쪽으로만 나온다."""
         now, layout = self._open(owner, doc_id), self.settings.layout
         report = now.report
-        dropped = report_status.dropped_notices(report, now.work)
+        more = report_status.file_notices(report, now.work)
 
         def make() -> RenderedReport:
             images = {}
@@ -1004,7 +1047,7 @@ class FinalReportDesk:
                         images[block.image] = data
             numbered = report_layout.number(report, layout)
             made = self._renderer.render(report, layout, numbered, images)
-            return replace(made, notices=(*made.notices, *dropped))
+            return replace(made, notices=(*made.notices, *more))
 
         return await asyncio.to_thread(make)
 
@@ -1121,7 +1164,8 @@ def _displaced(work: ReportWork, before: FinalReport, new: FinalReport) -> list[
     n = max((int(d.id.removeprefix("d")) for d in out), default=0)
     names = {s.id: s.title or s.name for s in work.sources}
     planned = source_outline.plan_ids(work.outline)
-    for title, text in report_edit.displaced(before, new, planned, names):
+    titles = source_outline.plan_titles(work.outline)
+    for title, text in report_edit.displaced(before, new, planned, names, titles):
         out.append(Displaced(id=f"d{(n := n + 1)}", title=title, text=text))
     return out
 

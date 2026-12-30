@@ -1248,3 +1248,105 @@ async def test_text_that_stays_behind_is_named(env):
     did = await written(env, b"c")
     said = {m.name: m.reason for m in env.work(did).missing}
     assert "표지" in said["가나다 보고서 표지 글"] and "각주" in said["각주의 글이다."]
+
+
+# ── 판·자료 번호·차례 ─────────────────────────────────────────
+async def test_only_the_last_version_of_a_job_is_kept(env):
+    did = await env.ready()
+    before = env.version(did)
+    env.desk.write(ME, did)
+    await env.done(did)
+    kept = [d.version for d, _ in env.desk.versions(ME, did)]
+    assert kept == [env.version(did), *range(before, 0, -1)] and env.version(did) > before + 2
+
+
+async def test_the_version_a_person_saves_while_writing_is_kept(env):
+    env.llm.delay = 0.02
+    did = await env.ready()
+    env.desk.write(ME, did)
+    await env.until(did, lambda j: len(j.done) == 1)
+    env.edit(did, lambda c: c["front"].update(title="쓰는 사이 고친 제목"))
+    mine = env.version(did)
+    await env.done(did)
+    assert mine in [d.version for d, _ in env.desk.versions(ME, did)]
+    assert env.version(did) > mine
+
+
+async def test_the_same_file_takes_its_old_number_back(env):
+    did = await written(env)
+    old = env.version(did)
+    [first, _] = env.work(did).sources
+
+    def clear(content):
+        for c in content["chapters"]:
+            for s in c["sections"]:
+                s["blocks"] = [paragraph(f"x-{s['id']}", "직접 쓴 글")]
+        content.update(practical=[], summary={}, references=[], appendices=[])
+
+    env.edit(did, clear)
+    await env.desk.drop_source(ME, did, first.id)
+    await env.desk.restore(ME, did, base_version=env.version(did), version=old)
+    assert report_status.dropped_refs(env.report(did), {s.id for s in env.work(did).sources})
+    env.docs[b"d"] = B
+    await env.desk.add_source(ME, did, "다른 파일.hwpx", b"d")
+    assert env.work(did).sources[-1].id not in (first.id, "src2")
+    await env.desk.add_source(ME, did, "같은 파일.hwpx", b"a")
+    work = env.work(did)
+    assert work.sources[-1].id == first.id and not work.gone
+    assert not report_status.dropped_refs(env.report(did), {s.id for s in work.sources})
+    env.docs[b"e"] = B
+    await env.desk.add_source(ME, did, "또 다른 파일.hwpx", b"e")
+    assert len({s.id for s in env.work(did).sources}) == 4
+
+
+async def test_pictures_an_earlier_version_uses_are_kept(env):
+    image = b"\x89PNG one"
+    read = doc("1. 배수로", "막힘은 늘었다.", ("figure", "막힌 곳", "k", "1"), title="그림 자료")
+
+    async def reader(files):
+        found = SourceImage(data=image, media_type="image/png", width=600, height=300)
+        return [SourceResult(name=files[0].name, read=SourceRead(doc=read, images={"k": found}))]
+
+    env.desk._read = reader
+    did = await written(env, b"p")
+    sha = hashlib.sha256(image).hexdigest()
+
+    def clear(content):
+        for c in content["chapters"]:
+            for s in c["sections"]:
+                s["blocks"] = []
+        content.update(practical=[], summary={}, references=[], appendices=[])
+
+    env.edit(did, clear)
+    [source] = env.work(did).sources
+    await env.desk.drop_source(ME, did, source.id)
+    assert env.desk.store.image(ME, did, sha) == image  # 앞 판으로 되돌리면 다시 쓴다
+
+
+async def test_a_title_the_user_changed_is_kept_aside(env):
+    did = await written(env)
+    env.edit(did, lambda c: c["chapters"][1]["sections"][0].update(title="내가 지은 제목"))
+    plan = env.work(did).outline.model_copy(deep=True)
+    plan.chapters.pop(1)
+    await env.desk.confirm(ME, did, base_version=env.version(did), plan=plan)
+    left = env.work(did).displaced
+    assert "내가 지은 제목" in [d.text for d in left]
+    made = await env.desk.render(ME, did)
+    assert [n.count for n in made.notices if n.code == "displaced"] == [len(left)]
+
+
+async def test_too_many_waiting_reports_are_refused(tmp_path):
+    env = Env(tmp_path, max_jobs=1, max_waiting=1)
+    env.llm.delay = 0.05
+    ids = [await env.ready() for _ in range(3)]
+    env.desk.write(ME, ids[0])
+    env.desk.write(ME, ids[1])
+    with pytest.raises(desk_module.TooMany):
+        env.desk.write(ME, ids[2])
+    for did in ids[:2]:
+        await asyncio.sleep(0)
+        env.desk.stop(ME, did)
+        await env.done(did)
+    env.desk.write(ME, ids[2])
+    env.desk.stop(ME, ids[2])
+    await env.done(ids[2])

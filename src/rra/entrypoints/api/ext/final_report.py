@@ -51,6 +51,7 @@ from rra.application.services.final_report_desk import (
     ReadBusy,
     ReportBusy,
     ReportRejected,
+    TooMany,
     open_doc,
 )
 from rra.application.services.project_manager import DocConflict, DocRejected
@@ -283,7 +284,7 @@ def register(app, ctx) -> None:
         if isinstance(exc, SourceStoreError):
             logger.warning("api.final_report.store_failed")
             return HTTPException(503, STORE_FAILED)
-        if isinstance(exc, ReadBusy):
+        if isinstance(exc, ReadBusy | TooMany):
             return HTTPException(503, str(exc))
         return HTTPException(422, str(exc))
 
@@ -584,8 +585,11 @@ def register(app, ctx) -> None:
                 "paragraphs": found.paragraphs,
                 "unsourced_count": len(found.unsourced),
                 "copied_count": len(found.copied),
+                "mismatched_count": len(found.mismatched),
                 "unsourced": [vars(u) for u in found.unsourced],
                 "copied": [vars(c) for c in found.copied],
+                # 출처와 글이 맞지 않을 수 있는 문단 — 직접 고친 것만
+                "mismatched": [vars(m) for m in found.mismatched],
             }
         )
 

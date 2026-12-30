@@ -26,7 +26,10 @@ LINGERS = (
     "비웁니다."
 )
 _SENTENCE = re.compile(r"(?<=[^\d\s][.!?])\s+")
-DROPPED = "뺀 자료를 근거로 쓴 곳이 {n}곳 있습니다. 다시 쓰거나 그 자료를 다시 올려 주십시오."
+DROPPED = (
+    "뺀 자료를 근거로 쓴 곳이 {n}곳 있습니다. 같은 파일을 다시 올리면 출처가 이어집니다. 다른 "
+    "파일이면 다시 올린 뒤 목차에 넣고 그 장을 다시 써 주십시오."
+)
 SAVED_BY: dict[SavedBy, str] = {
     "edit": "직접 저장",
     "make": "보고서 만들기",
@@ -41,12 +44,19 @@ SAVED_BY: dict[SavedBy, str] = {
     "displaced": "빠진 글 목록 정리",
     "restore": "이전 판으로 되돌리기",
 }
+FIRST = "쓰기 전"
 BEFORE = {"write": "다시 쓰기 전", "numbers": "고른 숫자로 다시 쓰기 전"}
 HIDDEN = (
     "자료마다 다른 숫자가 {n}건 더 있어 목록에 다 보이지 못했습니다. 본문이 쓴 숫자부터 보였고, "
     "나머지 숫자를 쓴 문장에는 표시를 붙입니다."
 )
 DISPLACED = "직접 쓴 글이 본문에서 빠졌습니다. 글은 지우지 않고 따로 남겨 두었습니다."
+
+
+DISPLACED_LEFT = (
+    "본문에서 빠진 직접 쓴 글이 {n}건 남아 있습니다. 이 파일에는 들어 있지 않습니다. 필요하면 "
+    "옮겨 적어 주십시오."
+)
 
 
 HAND = "hand"  # `Paragraph.needs` — 고른 숫자로도 채우지 못했다. 다시 부르지 않고 사람에게 맡긴다
@@ -191,6 +201,13 @@ def used_counts(report: FinalReport) -> dict[str, dict[str, int]]:
     return out
 
 
+def file_notices(report: FinalReport, work: ReportWork) -> tuple[RenderNotice, ...]:
+    """한글 파일을 받을 때 알릴 것 가운데 내용이 아니라 작업 상태에서 정해지는 것."""
+    n = len(work.displaced)
+    lost = (RenderNotice("displaced", DISPLACED_LEFT.format(n=n), n),) if n else ()
+    return (*dropped_notices(report, work), *lost)
+
+
 def dropped_notices(report: FinalReport, work: ReportWork) -> tuple[RenderNotice, ...]:
     n = dropped_refs(report, {s.id for s in work.sources})
     return (RenderNotice("dropped_source", DROPPED.format(n=n), n),) if n else ()
@@ -215,7 +232,8 @@ def version_labels(versions: Sequence[tuple[int, Saved | None]]) -> list[str]:
         after = whys[n + 1] if n + 1 < len(whys) else None
         label = SAVED_BY[why.by]
         if after is not None and after.job and after.job != why.job:
-            label = f"{BEFORE[after.by]} ({label})"
+            first = after.by == "write" and all(w.by != "write" for w in whys[: n + 1])
+            label = f"{FIRST if first else BEFORE[after.by]} ({label})"
         out.append(label)
     return out
 

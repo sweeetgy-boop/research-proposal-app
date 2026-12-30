@@ -16,7 +16,11 @@ from rra.domain.models.source_doc import SourceBlock, SourceDoc
 from rra.domain.rules import report_layout, source_outline
 from rra.domain.rules.source_refs import one_line, ref_of
 
-_PAIR = re.compile(r"^[\s○●▪■□·*\-]*(?P<name>[가-힣A-Za-z ]{2,20}?)\s*[:：]\s*(?P<value>\S.*)$")
+# 앞의 빈칸·글머리와 이름 뒤의 빈칸은 되돌아가 세지 않는다 — 빈칸만 긴 줄에서 시간이 줄 길이의
+# 제곱으로 늘지 않게
+_PAIR = re.compile(
+    r"^[\s○●▪■□·*\-]*+(?P<name>[가-힣A-Za-z][가-힣A-Za-z ]{1,19}?)\s*+[:：]\s*+(?P<value>\S.*)$"
+)
 _PERSON = re.compile(r"^(?P<name>[가-힣]{2,4}|[가-힣] [가-힣]{1,2}|[A-Z][A-Za-z.\- ]{2,40}?)"
                      r"\s*(?:[(（](?P<where>[^()（）]{2,60})[)）])?$")  # fmt: skip
 _YEAR = re.compile(r"(?:19|20)\d{2}")
@@ -68,7 +72,7 @@ def find(docs: Mapping[str, SourceDoc], cfg: FinalReportSettings) -> list[FoundV
     for sid, doc in docs.items():
         if doc.title and doc.blocks:
             first = next((b for b in doc.blocks if one_line(b.text) == one_line(doc.title)), None)
-            add("title", "연구과제명", one_line(doc.title), ref_of(sid, first or doc.blocks[0]))
+            add("title", cfg.title_label, one_line(doc.title), ref_of(sid, first or doc.blocks[0]))
         for name, value, ref in pairs(sid, doc):
             if (label := fields.get(name)) is not None and len(value) <= label.max_chars:
                 add(label.key, label.label, value, ref)

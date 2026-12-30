@@ -459,7 +459,7 @@ def test_a_file_of_pictures_only_is_told():
     paper = Paper((595, 842), (595, 842), (595, 842))
     for n, page in enumerate(paper.doc, 1):
         paper.page = page
-        paper.image((150, 300, 350, 400), picture())
+        paper.image((150, 300, 350, 400), picture(200, 100, (0, 0, 30 * n, 30)))
         page.insert_font(fontname="body", fontfile=str(FONT_FILE))
         paper.text(290, 810, f"- {n} -", 9)
     found = paper.read()

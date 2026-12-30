@@ -359,7 +359,7 @@ async def test_values_found_in_the_files_go_in_only_when_chosen(app):
 
 
 async def test_a_file_over_the_limit_is_refused_before_it_is_read(tmp_path):
-    app = make_app(tmp_path, {"max_file_bytes: 104857600": "max_file_bytes: 2097152"})
+    app = make_app(tmp_path, {"max_file_bytes: 62914560": "max_file_bytes: 2097152"})
     async with client_for(app) as c:
         h = await staff(c)
         _, doc = await new_report(c, h)
@@ -476,7 +476,8 @@ async def test_earlier_versions_over_http(app):
         await finish(a, h, doc_id)
         found = (await a.get(f"{base}/versions", headers=h)).json()["versions"]
         now = await view(a, h, doc_id)
-        assert [v["version"] for v in found] == list(range(now["version"], 0, -1))
+        listed = [v["version"] for v in found]  # 쓰는 동안의 중간 판은 남기지 않는다
+        assert listed == [now["version"], *range(before["version"], 0, -1)]
         assert all(v["saved_at"] and v["label"] for v in found)
         body = {"base_version": now["version"], "version": before["version"]}
         r = await a.post(f"{base}/restore", json=body, headers=h)

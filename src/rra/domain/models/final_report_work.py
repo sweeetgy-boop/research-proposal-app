@@ -148,6 +148,14 @@ class Saved(_Model):
     job: str = ""  # 뒤에서 쓴 것이면 그 작업의 번호
 
 
+class GoneSource(_Model):
+    """뺀 자료 — 같은 파일을 다시 올리면 옛 번호를 이어 남은 출처가 살아난다."""
+
+    id: str
+    sha: str
+    reader: int  # 읽는 규칙의 판. 다르면 조각 번호가 달라 잇지 않는다
+
+
 class ReportWork(_Model):
     sources: list[SourceEntry] = Field(default_factory=list)
     outline_draft: ReportPlan | None = None
@@ -155,6 +163,7 @@ class ReportWork(_Model):
     number_conflicts: list[NumberConflict] = Field(default_factory=list)
     missing: list[Missing] = Field(default_factory=list)
     found: list[FoundValue] = Field(default_factory=list)
+    gone: list[GoneSource] = Field(default_factory=list)
     next_source: int = 1  # 뺀 파일의 번호를 다시 쓰지 않는다
     # 목차 번호의 갈래(c·s·a) → 마지막으로 쓴 수. 없어진 장·절의 번호를 다시 쓰지 않는다
     last_parts: dict[str, int] = Field(default_factory=dict)
