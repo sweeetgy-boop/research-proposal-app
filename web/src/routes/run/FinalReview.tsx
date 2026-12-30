@@ -78,6 +78,7 @@ export default function FinalReview() {
       start.mutate();
     } catch (e) {
       setWorkingError(e);
+      void refreshAfterWorking(); // 다른 창이 바꿨으면 지금 남아 있는 것을 다시 읽는다
     } finally {
       setWorkingBusy(null);
     }
@@ -93,6 +94,7 @@ export default function FinalReview() {
       start.mutate();
     } catch (e) {
       setWorkingError(e);
+      void refreshAfterWorking(); // 다른 창이 바꿨으면 지금 남아 있는 것을 다시 읽는다
     } finally {
       setWorkingBusy(null);
     }

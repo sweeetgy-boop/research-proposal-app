@@ -1,8 +1,9 @@
 /** ④ 직접 수정 — 다른 창이 끼어드는 차례마다 고치던 글과 남의 글이 남는가 (ADR 0143). 서버는 규칙만 흉내 낸다 */
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Route, Routes } from "react-router";
-import { setSession } from "@/auth/session";
+import { leftovers } from "@/auth/beforeLogout";
+import { clearSession, setSession } from "@/auth/session";
 import { takeEdit } from "@/features/draft/keptEdit";
 import { expectNoA11yViolations, mockFetch, renderWithProviders } from "@/test/utils";
 import RunLayout from "./RunLayout";
@@ -18,8 +19,9 @@ const fail = (code?: string) => new Response(JSON.stringify({ title: "상태 충
 
 /** 버전마다 첫 칸의 글만 다르다 */
 function server(first: (string | null)[] = [null]) {
-  const s = { versions: first, copy: null as Copy | null, lose: false, posts: [] as { base_version: number }[], puts: 0 };
+  const s = { versions: first, copy: null as Copy | null, lose: false, hold: null as Promise<void> | null, holdDraft: null as Promise<void> | null, posts: [] as { base_version: number }[], puts: 0 };
   const mark = () => (s.copy ? JSON.stringify([s.copy.sections, s.copy.note]).length.toString() : "");
+  const later = <T,>(wait: Promise<void> | null, value: T): T => (wait ? (wait.then(() => new Response(JSON.stringify(value))) as T) : value);
   const versionOf = (n: number) => ({
     ...version1,
     version: n,
@@ -40,7 +42,7 @@ function server(first: (string | null)[] = [null]) {
     },
     [`/v1/runs/${id}/draft`]: () => {
       const asked = new URL(String(real.calls.at(-1)!.url), "http://x").searchParams.get("version");
-      return asked ? versionOf(Number(asked)) : { ...draftFx, version: s.versions.length };
+      return asked ? versionOf(Number(asked)) : later(s.holdDraft, { ...draftFx, version: s.versions.length });
     },
     [`/v1/runs/${id}/versions`]: (init?: RequestInit) => {
       const body = JSON.parse(String(init!.body)) as { base_version: number };
@@ -48,7 +50,7 @@ function server(first: (string | null)[] = [null]) {
       if (body.base_version !== s.versions.length) return fail();
       s.versions.push("저장한 글");
       s.copy = null;
-      return versionOf(s.versions.length);
+      return later(s.hold, versionOf(s.versions.length));
     },
     [`/v1/runs/${id}/changes`]: { total: 0, items: [] },
     [`/v1/runs/${id}`]: runFx,
@@ -78,6 +80,7 @@ const holds = () => !window.dispatchEvent(new Event("beforeunload", { cancelable
 
 beforeEach(() => setSession("t", "staff", "직원", "aa"));
 afterEach(() => {
+  cleanup(); // 화면이 내려가며 둔 글까지 치운다
   takeEdit(id);
   vi.unstubAllGlobals();
 });
@@ -170,3 +173,96 @@ it("서버의 임시 저장은 그것을 쓰기 시작한 버전 위에 되살�
   await waitFor(() => expect(s.posts).toHaveLength(1));
   expect(s.posts[0]).toMatchObject({ base_version: 2, sections: [{ section: version1.sections[1]!.key, text: "쓰던 둘째 칸" }] });
 });
+
+const waiting = () => {
+  let go = () => undefined as void;
+  return { until: new Promise<void>((done) => (go = done)), go: () => go() };
+};
+
+it("저장의 답을 기다리는 동안 더 쓴 글은 같은 칸에 남고, 새 버전 위에 이어 저장된다", async () => {
+  const s = server();
+  await open();
+  await write("저장할 글");
+  const wait = waiting();
+  s.hold = wait.until;
+  await press("새 버전으로 저장");
+  await waitFor(() => expect(s.posts).toHaveLength(1));
+  const box = screen.getByDisplayValue("저장할 글");
+  fireEvent.change(box, { target: { value: "저장할 글 더 " } });
+  await act(async () => wait.go());
+  await screen.findAllByText(/아직 저장 전입니다/);
+  expect(screen.getByDisplayValue("저장할 글 더", { normalizer: (x) => x.trim() })).toBe(box); // 칸이 바뀌면 한글 조합이 끊긴다
+  expect([screen.queryByRole("dialog"), screen.queryByTestId("newer-version"), screen.queryByTestId("left-edits")]).toEqual([null, null, null]);
+  await waitFor(() => expect(s.copy).toMatchObject({ base_version: 2, sections: expect.arrayContaining([{ section: KEY, texts: expect.arrayContaining(["저장할 글 더"]) }]) }), { timeout: 4000 });
+  s.hold = null;
+  await press("새 버전으로 저장");
+  await waitFor(() => expect(s.posts.at(-1)).toMatchObject({ base_version: 2, sentences: [{ action: "manual", text: "저장할 글 더" }] }));
+}, 12_000);
+
+it("저장 직후 다시 읽는 답이 늦어도 제가 저장한 버전 위에서 쓰고, 다른 창의 저장으로 알리지 않는다", async () => {
+  const s = server();
+  await open();
+  await write("첫 글");
+  const wait = waiting();
+  s.holdDraft = wait.until;
+  await press("새 버전으로 저장");
+  await userEvent.click(within(await screen.findByRole("dialog", { name: /저장했습니다/ })).getAllByRole("button")[0]!);
+  await write("이어 쓴 글", 1);
+  await act(async () => wait.go());
+  await autosaved(s, 1);
+  expect(screen.queryByTestId("newer-version")).toBeNull();
+  expect(s.copy!.base_version).toBe(2);
+}, 10_000);
+
+it("새 버전 알림이 뜬 뒤 계속 쳐도 기준은 고치기 시작한 버전이다", async () => {
+  const s = server();
+  await open();
+  await write("내 글");
+  s.versions.push("남의 글");
+  await autosaved(s, 1);
+  await screen.findByTestId("newer-version");
+  fireEvent.change(screen.getByDisplayValue("내 글"), { target: { value: "내 글 더" } });
+  await press("새 버전으로 저장");
+  await screen.findByRole("dialog", { name: "다른 곳에서 먼저 저장되었습니다" });
+  expect([s.posts.map((x) => x.base_version), s.versions]).toEqual([[1], [null, "남의 글"]]);
+}, 10_000);
+
+it("고르지 않은 글이 있으면 로그아웃하기 전에 묻게 하고, 서버의 앞선 임시 저장을 줄이지 않는다", async () => {
+  const s = server();
+  await open();
+  await write("내 글");
+  s.versions.push("남의 글");
+  await press("새 버전으로 저장");
+  await userEvent.click(within(await screen.findByRole("dialog", { name: /먼저 저장/ })).getByRole("button", { name: "최신 버전으로 옮기기" }));
+  await screen.findByTestId("left-edits");
+  await write("다른 칸의 글", 1);
+  const before = JSON.stringify(s.copy);
+  expect(before).toContain("내 글");
+  expect((await leftovers()).unsaved).toBeTruthy();
+  expect(JSON.stringify(s.copy)).toBe(before);
+});
+
+it("불러온 임시 저장은 이 창의 것이다 — 이어 쓰면 알림 없이 바꾼다", async () => {
+  const s = server();
+  s.copy = { sections: version1.sections.map((x, i) => ({ section: x.key, texts: i === 0 ? ["쓰던 글"] : x.sentences.map((y) => y.text) })), note: "", base_version: 1 };
+  await open();
+  await userEvent.click(await screen.findByRole("button", { name: "불러오기" }));
+  fireEvent.change(await screen.findByDisplayValue("쓰던 글"), { target: { value: "쓰던 글 더" } });
+  await waitFor(() => expect(JSON.stringify(s.copy)).toContain("쓰던 글 더"), { timeout: 4000 });
+  expect(screen.queryByTestId("other-working")).toBeNull();
+}, 10_000);
+
+it("접속이 만료됐다가 이어 쓸 때 서버의 임시 저장을 지우지 않는다", async () => {
+  const s = server();
+  const page = await open();
+  await write("내 글");
+  await autosaved(s, 1);
+  await screen.findByText(/임시 저장됨/);
+  clearSession();
+  page.unmount();
+  setSession("t2", "staff", "직원", "aa");
+  await open();
+  expect(screen.getByDisplayValue("내 글")).toBeInTheDocument();
+  await act(async () => void (await new Promise((r) => setTimeout(r, 50))));
+  expect(JSON.stringify(s.copy)).toContain("내 글");
+}, 10_000);

@@ -8,12 +8,12 @@ import { useQueryClient } from "@tanstack/react-query";
 import { isApiError } from "@/api/client";
 import { deleteWorking, getDraft, getVersion, getWorking, putWorking, saveVersion } from "@/api/endpoints";
 import { keys, useDraft, useVersion, useWorking } from "@/api/hooks";
-import type { ReviewComment, VersionOut, WorkingIn, WorkingOut, WorkingSection } from "@/api/types";
+import type { DraftOut, ReviewComment, VersionOut, WorkingIn, WorkingOut, WorkingSection } from "@/api/types";
 import { useBeforeLogout } from "@/auth/beforeLogout";
 import { isLoggedIn } from "@/auth/session";
 import { emptyEditState, fromWorking, isDirty, toEditRequest, toWorking, type EditState } from "./editModel";
 import { keepEdit, takeEdit } from "./keptEdit";
-import { moveEdits, sameTexts, settle, type Mine } from "./moveEdits";
+import { editsSince, moveEdits, sameTexts, settle, type Mine } from "./moveEdits";
 
 export type SaveState = { kind: "idle" } | { kind: "saving" } | { kind: "saved"; at: string } | { kind: "error"; error: unknown };
 const nothing = (): Mine => ({ state: emptyEditState(), base: null, left: [] });
@@ -39,7 +39,6 @@ export function useRunEdit(id: string, editable: boolean, revisions: Map<string,
   const own = React.useRef<string | undefined>(""); // 이 창이 아는 임시 저장의 표식
   const unsure = React.useRef(""); // 보냈으나 답을 받지 못한 글
   const flight = React.useRef<Promise<unknown>>(Promise.resolve());
-  const saving = React.useRef(false);
 
   const now = React.useRef({ mine, sections, editable, revisions, unsafe: false });
   const unsafe = mine.left.length > 0 || (dirty && (other !== null || autosave.kind === "error"));
@@ -54,7 +53,7 @@ export function useRunEdit(id: string, editable: boolean, revisions: Map<string,
   /** 지금 글을 서버에 임시 저장한다. 다른 창의 것이 있으면 덮지 않고 false */
   const send = React.useCallback(async (): Promise<boolean> => {
     const { mine: m, sections: from, editable: can, revisions: rev } = now.current;
-    if (!can || saving.current || !isDirty(m.state) || m.base === null || from.length === 0) return m.left.length === 0;
+    if (!can || !isDirty(m.state) || m.base === null || from.length === 0) return m.left.length === 0;
     if (m.left.length) return false; // 고르지 않은 글이 있으면 서버의 앞선 임시 저장(전체 글)을 그대로 둔다
     const body = toWorking(from, m.state, m.base, rev);
     const before = unsure.current;
@@ -105,7 +104,7 @@ export function useRunEdit(id: string, editable: boolean, revisions: Map<string,
   // 고쳤다가 되돌려 바뀐 것이 없어지면 서버에 남긴 사본도 지운다 — 안 그러면 ⑤ 최종 검토가 막힌다 (2026-12-14)
   const clean = !dirty && mine.left.length === 0;
   React.useEffect(() => {
-    if (!clean || saving.current) return;
+    if (!clean) return;
     setAutosave({ kind: "idle" });
     setOther(null);
     flight.current = flight.current.catch(quiet).then(async () => {
@@ -165,29 +164,39 @@ export function useRunEdit(id: string, editable: boolean, revisions: Map<string,
       return settle({ ...m, state, left: m.left.filter((x) => x.key !== key) });
     });
 
-  /** 새 버전으로 저장한다. 다른 창이 먼저 저장했으면 409 를 던진다 — 고친 글은 그대로다 */
-  const save = async (): Promise<VersionOut> => {
-    await flight.current.catch(quiet);
-    saving.current = true;
+  const commit = async (): Promise<{ version: number; more: boolean }> => {
     const { mine: m, sections: from, revisions: rev } = now.current;
     const post = (base: number) => saveVersion(id, toEditRequest(m.state, base, rev), own.current);
     try {
-      const out = await post(m.base ?? 0).catch(async (e: unknown) => {
+      const out: VersionOut = await post(m.base ?? 0).catch(async (e: unknown) => {
         if (!isApiError(e) || e.status !== 409) throw e;
         const to = await newest();
         if (to.version === m.base || !sameTexts(from, to.sections)) throw e;
         return post(to.version); // 그 사이 그림만 붙었다
       });
       own.current = "";
+      // 다시 읽는 답이 늦어도 방금 저장한 버전 위에서 이어 쓴다 — 제 저장을 다른 창의 것으로 알리지 않는다
+      qc.setQueryData(keys.version(id, out.version), out);
+      qc.setQueryData<DraftOut>(keys.draft(id), (d) => d && { ...d, version: out.version });
       qc.setQueryData(keys.working(id), null); // 다른 창의 것이 남아 있으면 다시 읽을 때 보인다
       setOther(null);
       setAnswered(false);
-      setMine(nothing());
-      return out;
+      // 답을 기다리는 동안 더 쓴 글은 남긴다
+      const typed = now.current.mine.state;
+      const rest = typed === m.state ? nothing() : settle({ state: editsSince(m.state, typed, from, out.sections, rev), base: out.version, left: [] });
+      Object.assign(now.current, { mine: rest, sections: out.sections }); // 줄 서 있는 임시 저장은 다시 그려지기 전에 돈다
+      setMine(rest);
+      return { version: out.version, more: rest.base !== null };
     } finally {
-      saving.current = false;
       void reread();
     }
+  };
+  /** 새 버전으로 저장한다(임시 저장과 한 줄로). 다른 창이 먼저 저장했으면 409 를 던진다 — 고친 글은 그대로다.
+   *  more = 답을 기다리는 동안 더 쓴 글이 아직 저장 전이다 */
+  const save = () => {
+    const next = flight.current.catch(quiet).then(commit);
+    flight.current = next;
+    return next;
   };
 
   /** 서버에 남은 임시 저장을 그것을 쓰기 시작한 버전 위에 되살린다 */

@@ -36,7 +36,13 @@ import { EditorLink } from "@/features/editor/EditorLink";
 
 const EDITABLE = new Set(["drafted", "editing", "final_reviewed"]);
 
+/** 다른 제안서로 이어지면 새 화면이다 — 앞 제안서에서 쓰던 글이 뒤 제안서에 저장되지 않게 */
 export default function Edit() {
+  const { run } = useRunContext();
+  return <EditRun key={run.run_id} />;
+}
+
+function EditRun() {
   const { run, refetch } = useRunContext();
   const id = run.run_id;
   const navigate = useNavigate();
@@ -140,7 +146,8 @@ export default function Edit() {
       const out = await edit.save();
       refetch();
       qc.invalidateQueries({ queryKey: editAiKeys.changes(id) });
-      if (out.version === shown) setSaveAsk(serverTotal > 0 ? { kind: "already", version: current } : { kind: "none", version: null });
+      if (out.more) toast(`v${out.version} 으로 저장했습니다. 그 뒤에 쓴 글은 아직 저장 전입니다.`, "success"); // 쓰는 중이라 창으로 막지 않는다
+      else if (out.version === shown) setSaveAsk(serverTotal > 0 ? { kind: "already", version: current } : { kind: "none", version: null });
       else {
         toast(`v${out.version} 으로 저장했습니다.`, "success");
         setSaveAsk({ kind: "saved", version: out.version });

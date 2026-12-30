@@ -151,6 +151,16 @@ async def test_saving_a_version_keeps_the_other_windows_working_copy(client):
     assert r.status_code == 200 and not await _has_working(client, rid)
 
 
+async def test_saving_nothing_new_leaves_the_other_windows_copy_alone(client):
+    rid, draft = await _drafted(client)
+    url = f"/v1/runs/{rid}/draft/working"
+    await client.put(url, json=_copy("남의 글.", base=1), params={"seen": ""}, headers=AUTH)
+    same = {"sections": [{"section": "method", "texts": _texts(draft, "method")}]}
+    r = await client.post(f"/v1/runs/{rid}/versions", json=same, params={"seen": ""}, headers=AUTH)
+    assert r.status_code == 200 and r.json()["version"] == draft["version"]
+    assert await _has_working(client, rid)
+
+
 async def test_a_new_version_with_the_same_text_carries_the_working_copy_along(client):
     """그림이 뒤늦게 붙은 새 버전 — 쓰던 글을 지우지 않고 그 위로 옮긴다. 표식은 그대로다."""
     rid, _ = await _drafted(client)

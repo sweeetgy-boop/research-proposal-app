@@ -140,3 +140,59 @@ test("다른 창의 임시 저장은 내가 저장해도 지워지지 않고, �
   await other.context().close();
   await again.context().close();
 });
+
+test("저장의 답을 기다리는 동안 쓴 글 — 같은 칸에서 이어 쓰고, 새 버전 위에 저장된다", async ({ browser }) => {
+  const page = await open(browser);
+  const id = await newRun(page);
+  await page.goto(`/runs/${id}/edit`);
+  await rewrite(page, "2-나 연구목적", MINE);
+  await page.route(/\/versions(\?|$)/, async (route) => {
+    await new Promise((done) => setTimeout(done, 2_000));
+    await route.continue();
+  });
+  const done = page.waitForResponse((r) => r.request().method() === "POST" && r.url().includes("/versions"));
+  await save(page);
+  await box(page, "2-나 연구목적").evaluate((el) => ((el as HTMLElement).dataset.same = "yes"));
+  await box(page, "2-나 연구목적").press("End");
+  await box(page, "2-나 연구목적").pressSequentially(" 더 쓴 글이다.", { delay: 250 }); // 답이 오는 순간에도 치고 있다
+  await done;
+  await expect(page.getByText(/아직 저장 전입니다/).first()).toBeVisible();
+  await expect(box(page, "2-나 연구목적")).toHaveValue(`${MINE} 더 쓴 글이다.`);
+  await expect(box(page, "2-나 연구목적")).toBeFocused();
+  expect(await box(page, "2-나 연구목적").evaluate((el) => (el as HTMLElement).dataset.same)).toBe("yes"); // 칸이 바뀌면 한글 조합이 끊긴다
+  await expect(page.getByTestId("newer-version")).toHaveCount(0);
+  await expect.poll(() => textOf(page, `${id}/draft/working`)).toContain("더 쓴 글이다.");
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  const again = page.waitForResponse((r) => r.request().method() === "POST" && r.url().includes("/versions"));
+  await save(page);
+  expect((await again).status()).toBe(200);
+  const draft = await json(page, `${id}/draft`);
+  expect(draft.version).toBeGreaterThan(2);
+  expect(JSON.stringify(draft)).toContain(`${MINE} 더 쓴 글이다.`);
+  await page.context().close();
+});
+
+test("한 제안서의 ④ 에서 다른 제안서의 ④ 로 가도 앞 글이 뒤 제안서에 들어가지 않는다", async ({ browser }) => {
+  const page = await open(browser);
+  const first = await newRun(page);
+  const maker = await open(browser); // 새 창에서 만든다 — 같은 탭은 ① 에 앞 글이 남아 있다
+  const second = await newRun(maker);
+  await maker.context().close();
+  await page.goto(`/runs/${second}/edit`);
+  await expect(page.getByRole("heading", { name: /④ 직접 수정/ })).toBeVisible();
+  // 앱 안에서 주소만 바뀐다(뒤로 가기, 통합 검색)
+  await page.evaluate((to) => {
+    history.pushState({}, "", to);
+    dispatchEvent(new PopStateEvent("popstate"));
+  }, `/runs/${first}/edit`);
+  await expect(page).toHaveURL(new RegExp(first));
+  const stored = autosaved(page);
+  await rewrite(page, "2-나 연구목적", MINE);
+  await stored;
+  await page.goBack();
+  await expect(page).toHaveURL(new RegExp(second));
+  await page.waitForTimeout(2_500); // 자동 저장이 돌 시간
+  expect((await json(page, `${second}/draft/working`)).working).toBeNull();
+  expect(await textOf(page, `${first}/draft/working`)).toContain(MINE);
+  await page.context().close();
+});

@@ -1,7 +1,7 @@
 /** 고치던 글을 새 버전 위로 옮긴다 (ADR 0143) */
 import type { VersionSection } from "@/api/types";
-import { emptyEditState, type EditState } from "./editModel";
-import { moveEdits, sameTexts, settle } from "./moveEdits";
+import { emptyEditState, previewTexts, type EditState, type SentenceState } from "./editModel";
+import { editsSince, moveEdits, sameTexts, settle } from "./moveEdits";
 
 const doc = (texts: Record<string, string[]>) =>
   Object.entries(texts).map(([key, list]) => ({ key, sentences: list.map((text, i) => ({ sentence_id: `s:${key}:${i}`, text })) })) as unknown as VersionSection[];
@@ -36,4 +36,35 @@ it("글이 같은 버전인지 가린다", () => {
   expect(sameTexts(from, doc({ title: ["제목"], objective: ["목적 하나.", "목적 둘."], method: ["방법."] }))).toBe(true);
   expect(sameTexts(from, doc({ title: ["제목"], objective: ["목적 하나."], method: ["방법."] }))).toBe(false);
   expect(sameTexts(from, from.slice(1))).toBe(false);
+});
+
+describe("저장의 답을 기다리는 동안 더 고친 것", () => {
+  const since = (sent: EditState, now: EditState) => {
+    const to = doc(previewTexts(from, sent, new Map()));
+    return { to, rest: editsSince(sent, now, from, to, new Map()) };
+  };
+
+  it("쓰던 칸은 같은 자리에 남는다. 저장된 것은 빠진다", () => {
+    const sent = edits({ sentences: { "s:objective:0": { ...manual("하나 저장."), inserted: "뒤에 붙임" }, "s:method:0": manual("방법 저장.") }, sectionText: { title: "제목 저장" }, note: "메모", doneAnnotations: ["a"] });
+    const now = edits({ ...sent, sentences: { ...sent.sentences, "s:objective:0": { ...manual("하나 저장."), inserted: "뒤에 붙임 더" } }, sectionText: { title: "제목 저장 더 " }, doneAnnotations: ["a", "b"] });
+    expect(since(sent, now).rest).toEqual(
+      edits({
+        sentences: { "s:objective:0": { ...manual("하나 저장."), inserted: "뒤에 붙임 더" }, "s:objective:1": { action: "delete" } },
+        sectionText: { title: "제목 저장 더 " },
+        doneAnnotations: ["b"],
+      }),
+    );
+    expect(since(sent, sent).rest).toEqual(emptyEditState());
+  });
+
+  it("어떻게 고치던 중이어도 저장된 글 위에 얹으면 화면의 글과 같다", () => {
+    const one: (SentenceState | undefined)[] = [undefined, manual("가."), manual("나."), { action: "delete" }, { action: "keep", inserted: "다." }, { ...manual("가."), inserted: "라." }, { action: "delete", inserted: "마." }];
+    const all = one.flatMap((a) => one.map((b) => ({ ...(a && { "s:objective:0": a }), ...(b && { "s:objective:1": b }) }) as Record<string, SentenceState>));
+    const states = [...all.map((sentences) => edits({ sentences })), edits({ sectionText: { objective: "통문 하나.\n통문 둘." } }), edits({ sectionText: { objective: "" } })];
+    for (const sent of states)
+      for (const now of states) {
+        const { to, rest } = since(sent, now);
+        expect(previewTexts(to, rest, new Map()), JSON.stringify([sent, now])).toEqual(previewTexts(from, now, new Map()));
+      }
+  });
 });
