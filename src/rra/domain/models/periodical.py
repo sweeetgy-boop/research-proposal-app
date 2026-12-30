@@ -308,6 +308,7 @@ class Overflow(_Model):
 
     slot: str
     by_px: float = Field(default=0, ge=0)  # 견본의 1240×1754 자로 잰 넘친 길이
+    longest: str = ""  # 쪽이 아래로 넘쳤을 때 그 쪽에서 가장 긴 글 칸 — 밀려난 칸과 다를 수 있다
 
 
 class Problem(_Model):

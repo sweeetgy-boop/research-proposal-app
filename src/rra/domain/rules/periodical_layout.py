@@ -284,6 +284,7 @@ def sheet(issue: Issue, cfg: PeriodicalSettings) -> PeriodicalSheet:
             for i, n in numbers.items()
         ],
         meaning_heading=cfg.wording.meaning,
+        empty_week=cfg.wording.empty_week if monthly else "",
         proposal_note=cfg.wording.proposal_note if monthly and content.proposals else "",
         notes_heading=cfg.wording.notes_heading,
         notes=reading_notes(issue, numbers, cfg),

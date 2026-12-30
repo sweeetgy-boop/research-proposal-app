@@ -91,6 +91,9 @@ if ! "$PY" "$ROOT/tools/check_deps.py" server; then
   fail "운영 가상환경에 빠진 패키지가 있습니다. 위 설치 명령(uv pip install -e \".[server]\")을 실행한 뒤 다시."
 fi
 
+# ── 1c. 정기 보고서 PDF 의 크로미움 (ADR 0147) — 켜져 있는데 없으면 알리기만 한다. 배포는 막지 않는다
+"$PY" "$ROOT/tools/check_browser.py" || true
+
 # ── 2. web 빌드 ───────────────────────────────────────────
 NEED_BUILD=0
 if [ "$BUILD" = 1 ]; then

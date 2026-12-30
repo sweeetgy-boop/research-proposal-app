@@ -363,6 +363,10 @@ def test_what_keeps_an_issue_from_being_fixed():
     assert codes(full(picks=[])) == {"no_picks", "dropped_source"}
     assert codes(full(content=None)) == {"no_content"}
     assert codes(full(), [Overflow(slot="lead.body", by_px=3)]) == {"overflow"}
+    pushed = Overflow(slot="lead.meaning", by_px=3, longest="lead.body")
+    alone = Overflow(slot="lead.body", by_px=3, longest="lead.body")
+    told = [p.text for p in flow.overflow_problems(full(), [pushed, alone])]
+    assert "가장 긴 칸은 ‘핵심 기사 글’" in told[0] and "가장 긴" not in told[1]
     now = weekly()
     now.lead.meaning.checked = False
     assert codes(full(content=now)) == {"unchecked"}
@@ -432,3 +436,9 @@ def test_the_app_writes_the_weeks_of_the_flow_table():
     assert [w.start.isoformat() for w in done.flow.weeks] == [
         "2026-11-30", "2026-12-07", "2026-12-14", "2026-12-21", "2026-12-28",
     ]  # fmt: skip
+
+
+def test_only_the_month_has_words_for_a_week_without_news():
+    assert CFG.wording.empty_week == "확인된 소식 없음"
+    assert layout.sheet(issue("monthly"), CFG).empty_week == CFG.wording.empty_week
+    assert layout.sheet(full(), CFG).empty_week == ""

@@ -37,6 +37,7 @@ weekly:
   highlights: 3
   palette: navy
   default_image: periodicals/cover3d.jpg
+  cover_title_chars: 7      # 한 줄에 한글 7자(빈칸 포함)까지 들어간다. 없으면 text 의 값
   strip: {x: 0.5, y: 0.54}  # 머리 띠 — 기본 표지에서 주인공이 보이는 자리
 
 monthly:
