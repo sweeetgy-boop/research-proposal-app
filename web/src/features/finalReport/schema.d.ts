@@ -1,4 +1,4 @@
-/** 만든 파일 — 고치지 않는다. `npm run gen:final-report` (scripts/final_report_schema.py) */
+/** 만든 파일 — 고치지 않는다. `npm run gen:final-report` (scripts/final_report_schema.py) · 명세 5fc9ff6918a50b69 */
 export type paths = Record<string, never>;
 export type webhooks = Record<string, never>;
 export interface components {

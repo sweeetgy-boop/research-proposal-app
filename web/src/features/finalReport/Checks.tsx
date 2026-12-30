@@ -31,6 +31,8 @@ function Box({ title, note, children, id }: { title: string; note?: string; id: 
 function ConflictRow({ c, view, locked, onSource }: { c: Conflict } & Props) {
   const choose = useChooseNumber(view.doc_id);
   const pick = (value: string | null) => choose.mutate({ number: c.id, base_version: view.version, value });
+  // 보내는 동안에는 누른 값을 보인다. 저장하지 못하면 서버의 값으로 돌아간다
+  const chosen = choose.isPending ? choose.variables.value : c.chosen;
   return (
     <li id={`number-${c.id}`} tabIndex={-1} className="py-3">
       <fieldset disabled={locked || choose.isPending} className="min-w-0 space-y-2">
@@ -42,7 +44,7 @@ function ConflictRow({ c, view, locked, onSource }: { c: Conflict } & Props) {
           {c.sides.map((s) => (
             <div key={s.value} className="space-y-1 rounded-md border px-3 py-2">
               <label className="flex min-h-9 cursor-pointer items-center gap-2 font-semibold">
-                <input type="radio" className="size-4" name={`${view.doc_id}-${c.id}`} checked={c.chosen === s.value} onChange={() => pick(s.value)} />
+                <input type="radio" className="size-4" name={`${view.doc_id}-${c.id}`} checked={chosen === s.value} onChange={() => pick(s.value)} />
                 <UntrustedText text={s.value} />
               </label>
               <button

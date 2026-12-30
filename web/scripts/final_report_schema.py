@@ -60,5 +60,9 @@ def spec() -> dict:
     }
 
 
+def text() -> str:
+    return json.dumps(spec(), ensure_ascii=False, indent=1, sort_keys=True)
+
+
 if __name__ == "__main__":
-    json.dump(spec(), sys.stdout, ensure_ascii=False, indent=1, sort_keys=True)
+    sys.stdout.write(text())

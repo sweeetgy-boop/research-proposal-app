@@ -22,7 +22,6 @@ test.beforeAll(() => {
   execFileSync(python, [path.join(import.meta.dirname, "final-report-files.py"), files], { cwd: ROOT });
 });
 test.afterAll(() => fs.rmSync(files, { recursive: true, force: true }));
-test.afterEach(async ({ page }) => page.unrouteAll({ behavior: "ignoreErrors" }));
 
 async function shot(page: Page, name: string) {
   if (!SHOTS) return;
@@ -113,6 +112,7 @@ test("올리기 → 목차 → 쓰기 → 닫았다 다시 열기 → 숫자 고
   const url = page.url();
   await page.close();
   const again = await context.newPage();
+  await loginStaff(again, "E2E-0002"); // 새 창은 다시 로그인한다(앱의 기존 동작)
   await again.goto(url);
   await expect(jobText(again)).toContainText(/쓰는 중|끝났습니다/);
   await expect(jobText(again)).toHaveText("끝났습니다", WRITING);
@@ -124,12 +124,14 @@ test("올리기 → 목차 → 쓰기 → 닫았다 다시 열기 → 숫자 고
   await expect(numbers.getByRole("radio").first()).toBeVisible();
   expect(await numbers.getByRole("radio", { checked: true }).count()).toBe(0);
   await expect(numbers.getByRole("button", { name: "고른 숫자로 다시 쓰기" })).toBeDisabled();
-  await expect(numbers).toContainText(/\[1, /);
-  await expect(numbers).toContainText(/\[2, /);
+  await expect(numbers).toContainText(/첫째 자료\) \d+쪽/);
+  await expect(numbers).toContainText(/둘째 자료\) \d+쪽/);
   await shot(again, "4-checks");
   const conflict = (await viewOf(again, docId)).number_conflicts[0]!;
   const pick = conflict.sides[1]!.value;
-  await numbers.locator(`#number-${conflict.id}`).getByRole("radio", { name: pick, exact: true }).check();
+  const radio = numbers.locator(`#number-${conflict.id}`).getByRole("radio", { name: pick, exact: true });
+  await radio.click();
+  await expect(radio).toBeChecked();
   await expect(numbers).toContainText("아직 본문에 넣지 않은 숫자 1개");
   await numbers.getByRole("button", { name: "고른 숫자로 다시 쓰기" }).click();
   await expect.poll(async () => (await viewOf(again, docId)).number_conflicts[0]!.applied, WRITING).toBe(true);
