@@ -18,6 +18,7 @@ from rra.application.ports.periodical_writer import Spending
 from rra.application.ports.sentence_compare import SourceComparePort
 from rra.application.services.periodical_compare import PeriodicalComparer
 from rra.application.services.periodical_desk import CannotFix, PeriodicalRejected, Step
+from rra.application.usecases.argon_first import ArgonFirst
 from rra.application.usecases.compare_sentences import CompareSentences
 from rra.application.usecases.rewrite_periodical_texts import RewritePeriodicalTexts
 from rra.domain.models.final_report_settings import CompareSettings
@@ -29,6 +30,7 @@ from rra.domain.rules import periodical_text as texts
 from rra.domain.rules.periodical_compare_plant import is_planted
 from rra.domain.rules.periodical_items import Entry
 from rra.domain.rules.report_checks import Doubt
+from tests.periodical_ai import ScriptedLLM
 from tests.periodicals import OWNER, desk, news, ready, settings
 
 CFG = settings()
@@ -267,6 +269,14 @@ async def test_rewriting_never_raises_and_answers_in_order():
     many = [fault] * (rules.REWRITES + 3)
     done = await RewritePeriodicalTexts(good, "", 120).rewrite(many)
     assert done[:3] == ["", "둘째다.", ""] and len(done) == len(many)
+
+
+async def test_a_rewrite_with_broken_letters_is_asked_again():
+    row = '{"answers": [{"s": "s1", "text": "고친 %s글이다."}]}'
+    llm = ScriptedLLM(row % "\\ud83d", row % "")
+    fault = rules.Fault("글이다.", (("n1", "자료"),), "", ())
+    done = await RewritePeriodicalTexts(ArgonFirst(None, llm), "", 120).rewrite([fault])
+    assert done == ["고친 글이다."] and len(llm.prompts) == 2
 
 
 # ── 호의 흐름 ────────────────────────────────────────────

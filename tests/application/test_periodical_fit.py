@@ -114,7 +114,7 @@ async def test_a_lead_over_its_printed_lines_loses_only_its_last_sentences(limit
     assert words in " ".join(told) and bool(told) == bool(words)
 
 
-async def test_the_draft_follows_the_sentence_and_line_settings():
+async def test_the_draft_follows_the_sentence_and_line_settings(caplog):
     """설정의 문장 수보다 더 오면 뒤를 빼고, 줄 수 상한은 덜어 내기로 간다."""
     _, whole, _ = await _written()
     long = _long_lead(whole, 7).content
@@ -136,6 +136,9 @@ async def test_the_draft_follows_the_sentence_and_line_settings():
         return len(issue.content.lead.body)
 
     few = {"min": 3, "max": 4}
+    caplog.set_level("INFO", logger="rra.periodical")
     assert await left() == 6
+    cut = [r.getMessage() for r in caplog.records if "lead_cut" in r.getMessage()]
+    assert len(cut) == 1 and cut[0].endswith("n=1") and "문장이다" not in caplog.text
     assert await left(lead_sentences=few) == 4
     assert await left(lead_sentences=few, lead_lines=9) == 3

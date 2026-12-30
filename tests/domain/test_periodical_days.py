@@ -68,6 +68,11 @@ def test_every_sentence_is_told():
     ]  # fmt: skip
 
 
+def test_a_day_before_the_item_was_published_is_not_coming():
+    assert not told("새 기준은 1월 5일 시행한다.", date(2027, 1, 8))
+    assert told("새 기준은 1월 8일 시행한다.", date(2027, 1, 8))
+
+
 def test_a_day_across_the_turn_of_the_year():
     assert told("다음 달 준비를 마치고 1월 7일 개통한다.", date(2026, 12, 29))
     assert told("7일 개통한다.", date(2026, 12, 29))

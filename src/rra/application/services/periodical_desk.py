@@ -973,6 +973,9 @@ class PeriodicalDesk:
         if not done.highlights and not done.news:
             raise WriterFailed("출처로 확인되는 글을 받지 못했습니다. 다시 눌러 주십시오.")
         content = texts.trimmed(done, self.settings)
+        if isinstance(done, WeeklyContent) and isinstance(content, WeeklyContent):
+            if cut := len(done.lead.body) - len(content.lead.body):
+                logger.info("periodical.lead_cut issue=%s n=%d", issue.id, cut)
         if isinstance(content, MonthlyContent):
             off = month.misplaced(content, issue, {i.id: i for i in issue.items})
             if off:
