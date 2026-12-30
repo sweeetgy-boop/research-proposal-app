@@ -29,9 +29,9 @@ sections:
       - {key: commissioned, label: 수탁}
   - {key: project_title, title: 연구과제명, kind: text, required: true, group: Ⅰ. 과제 일반정보,
      anchor: {label: 연구과제명, fill: right}}
-  - {key: lead, title: 연구과제책임자, kind: text, group: Ⅰ. 과제 일반정보,
+  - {key: lead, title: 연구과제책임자, kind: text, personal: true, group: Ⅰ. 과제 일반정보,
      anchor: {label: 연구과제책임자, fill: right}}
-  - {key: members, title: 참여연구원, kind: text, group: Ⅰ. 과제 일반정보,
+  - {key: members, title: 참여연구원, kind: text, personal: true, group: Ⅰ. 과제 일반정보,
      anchor: {label: 참여연구원, fill: right}}
   - {key: period, title: 연구기간, kind: text, required: true, group: Ⅰ. 과제 일반정보,
      anchor: {label: 연구기간, fill: right}}

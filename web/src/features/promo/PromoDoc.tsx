@@ -8,6 +8,7 @@ import { useParams } from "react-router";
 import { Download, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useCrumbTitle } from "@/app/crumbTitle";
 import { AiCancelledNote, AiWaiting } from "@/components/AiWaiting";
+import { EditorLink } from "@/features/editor/EditorLink";
 import { ProblemBanner } from "@/components/ProblemBanner";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -407,6 +408,7 @@ function PromoView({ promo }: { promo: Promo }) {
               다시 만들기
             </Button>
           )}
+          {promo.editable && !again.pending && !editing && <EditorLink docRef={promo.doc_id} />}
         </div>
         <Dialog
           open={confirming}

@@ -2,6 +2,7 @@
  *  §4 오류·개선점 기록, §5.5 그림 안내, §5.6 현황 사진, 2026-10-29 기준 · 사진 2026-12-15 · 메뉴·새 기능 2026-12-21)을 화면 글로 옮긴
  *  정적 내용. 운영자용(§5 로그, §6 계정·배포)은 넣지 않는다. 안내서가 바뀌면 이 파일도 함께 고친다. 화면 글이라 모델 이름·내부 코드 대신 "AI". */
 import type { ReactNode } from "react";
+import { EditorNote } from "./EditorNote";
 import { ProposalShareNote } from "./ProposalShareNote";
 
 export interface GuideSection {
@@ -384,6 +385,7 @@ export const GUIDE_SECTIONS: GuideSection[] = [
           </>,
         ],
       },
+      { title: "문서 모양으로 고치기", body: <EditorNote /> },
       {
         title: "연구과제 홍보문",
         body: (

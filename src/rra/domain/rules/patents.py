@@ -1027,9 +1027,28 @@ def run_check(
     )
 
 
-def claim_line(claim: Claim) -> str:
+def claim_body(claim: Claim) -> str:
+    """번호를 뺀 청구항 한 줄 — 종속항은 인용이 글 앞에 있다."""
     lead = f"제{claim.refers}항에 있어서, " if claim.kind == "dependent" and claim.refers else ""
-    return f"【청구항 {claim.n}】 {lead}{claim.text}"
+    return f"{lead}{claim.text}"
+
+
+def claim_line(claim: Claim) -> str:
+    return f"【청구항 {claim.n}】 {claim_body(claim)}"
+
+
+_CLAIM_NUMBER = re.compile(r"^(?:【\s*청구항\s*\d{1,3}\s*】|청구항\s*\d{1,3}\s*[.:])\s*")
+_CLAIM_REFERS = re.compile(r"^제\s*(\d{1,3})\s*항에\s*있어서\s*,?\s*")
+
+
+def read_claim(line: str) -> tuple[str, int | None, str]:
+    """`claim_body` 의 반대 — (독립·종속, 인용한 항, 글). 앞의 인용이 이 꼴이 아니면 글에 그대로
+    둔다(뜻을 짐작해 바꾸지 않는다)."""
+    text = _CLAIM_NUMBER.sub("", tr.clean_text(line))
+    found = _CLAIM_REFERS.match(text)
+    if found is None:
+        return "independent", None, text
+    return "dependent", int(found[1]), text[found.end() :]
 
 
 # ── 7. 읽기 ──────────────────────────────────────────────

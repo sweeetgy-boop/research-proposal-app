@@ -19,11 +19,12 @@ export class UndoOrder {
     if (key !== null) this.past.push(key);
     return key;
   }
-  get canUndo(): boolean {
-    return this.past.length > 0;
+  /** 다음에 되돌릴 칸·다시 실행할 칸 */
+  get last(): string | null {
+    return this.past[this.past.length - 1] ?? null;
   }
-  get canRedo(): boolean {
-    return this.future.length > 0;
+  get next(): string | null {
+    return this.future[this.future.length - 1] ?? null;
   }
 }
 

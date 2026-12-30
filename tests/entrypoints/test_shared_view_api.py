@@ -46,7 +46,7 @@ MEMO, PROJECT = "ZQMEMOK", "ZQPROJECTK"
 
 @pytest.fixture
 def app(tmp_path):
-    return make_app(tmp_path, turn_on=("final_report",))
+    return make_app(tmp_path, turn_on=("final_report", "editor.ai"))
 
 
 @pytest.fixture
@@ -235,7 +235,8 @@ async def test_every_v1_route_is_probed_with_the_shared_document(people, monkeyp
     table = {
         (method, r.path): r.endpoint
         for r in p.app.routes
-        if r.path.startswith("/v1") and hasattr(r, "endpoint")
+        if r.path.startswith("/v1")
+        and hasattr(r, "endpoint")
         # 스위치가 꺼진 기능의 주소는 틀이 늘 404 로 답한다(`ext.block_prefixes`) — 볼 것이 없다
         and r.endpoint.__qualname__ != "block_prefixes.<locals>.gone"
         for method in (r.methods or ()) - {"HEAD"}
@@ -272,6 +273,9 @@ FREE_BODIES = {
     # {보고서 번호: 단계} — 부르는 사람의 과제에 있는 보고서만 받는다(`save_report_phases`)
     ("POST", "/v1/promo/ai/draft"): ["body.report_phases"],
     ("PUT", "/v1/refine/{doc_id}/decisions"): ["body.decisions"],
+    # 표 칸의 글 — 문서는 경로의 번호로만 찾고 주인만 연다 (ADR 0132)
+    ("PUT", "/v1/editor/{ref}/working"): ["body.cells[].blocks[].rows[].cells"],
+    ("POST", "/v1/editor/{ref}/versions"): ["body.cells[].blocks[].rows[].cells"],
 }
 # 꺼진 채 나가는 기능 — 이 파일의 앱은 켜고 본다 (ADR 0137)
 FREE_BODIES_SWITCHED_ON = {

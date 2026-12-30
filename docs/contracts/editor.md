@@ -2,12 +2,13 @@
 
 서버(KE-A)·웹(KE-B)·AI 고치기(KE-C)·나머지 문서(KE-D)가 서로 기다리지 않게 먼저 정한 것. 모델은 `src/rra/domain/models/edit_doc.py`,
 주소는 `src/rra/entrypoints/api/ext/editor.py`, 설정은 `config/editor.yaml`. 스위치가 꺼져 있으면 아래 주소는 모두 404 이고 `/healthz features.editor`
-가 `false` 다. 지금 되는 문서는 **제안서**와 **연구계획서** 둘이다.
+가 `false` 다. 되는 문서는 제안서·연구계획서와 작업 문서 아홉 종류(10절)다.
 
 **2026-12-30 바뀐 곳(독립 검토 반영)**: `leftover` 가 목록이 됐다(1·6절) · 저장 응답에 `late`(4절) · 새 알림 `text_cleaned`·`memo_unreadable`·
 `leftover_many`(3·7절) · 413 `edit_too_large`·503 `edit_unavailable`(5절) · 한 요청에 같은 칸 두 번은 422(4절) · `DELETE …/working` 의 `what`·`id`(4절) ·
 `rev` 는 큰 수일 수 있다(4절) · 되돌린 뒤에는 다시 연다(4절).
 **재확인 반영**: 새 알림 `evidence_dropped`(3절) · `DELETE …/working` 의 `id` 는 `what=leftover` 와 함께만, 아니면 422(4절) · ④ 가 불러와 함께 돌려보낸 글은 ④ 의 글로 치지 않는다(6절).
+**나머지 문서(ADR 0136)**: 문단에 `mark`, 칸에 `empty`(1절) · 새 알림 `claim_shifted`(3절) · 10절.
 
 원칙 하나: **저장의 진실은 지금 있는 것뿐이다**(제안서 문장, 작업 문서 `content`). 중립 문서는 주고받는 꼴이고, 편집기(Tiptap)의 JSON·HTML 은 서버로
 오지 않는다.
@@ -47,7 +48,7 @@
 
 | 블록 `kind` | 칸 | 뜻 |
 |---|---|---|
-| `paragraph` | `id`·`runs`·`from?`·`locked?` | 한글 파일의 단락 하나(제안서는 문장 한 개 = "○ " 단락 하나). **"○ " 는 글에 넣지 않는다** — 화면이 칸의 `bullet`(서식·`slots.yaml` 이 정한 머리표, 없으면 빈 글)을 붙여 보인다. `locked: true` 는 앱이 뒤에 붙이는 글(제안자 특이사항) — 보기만. 서버는 자기가 준 잠긴 문단의 번호만 잠긴 것으로 본다 — 다른 문단에 `locked: true` 를 붙여 보내면 보통 글로 저장한다 |
+| `paragraph` | `id`·`runs`·`from?`·`locked?`·`mark?` | 한글 파일의 단락 하나(제안서는 문장 한 개 = "○ " 단락 하나). **"○ " 는 글에 넣지 않는다** — 화면이 칸의 `bullet`(서식·`slots.yaml` 이 정한 머리표, 없으면 빈 글)을 붙여 보인다. `locked: true` 는 앱이 뒤에 붙이는 글(제안자 특이사항) — 보기만. 서버는 자기가 준 잠긴 문단의 번호만 잠긴 것으로 본다 — 다른 문단에 `locked: true` 를 붙여 보내면 보통 글로 저장한다. `mark` 는 파일에서 문단 뒤에 붙는 출처 번호("[1][3]") — 보기만, 보내도 서버가 무시한다 |
 | `heading` | `id`·`level`(1~3)·`runs` | 지금 두 문서에는 허용한 칸이 없다(보내면 문단으로 바뀐다). K2 가 쓴다 |
 | `list` | `id`·`ordered`·`items`(runs 목록) | 위와 같다 |
 | `table` | `id`·`columns[{key,title}]`·`rows[{key,title,cells{열 key: 글}}]`·`fixed_rows`·`max_rows` | `fixed_rows` 면 행이 정해진 표 — 더하거나 지울 수 없고 `key` 로 맞춘다. 아니면 순서대로 `max_rows` 까지. 칸의 글은 문자열(줄바꿈 가능, 꾸밈 없음) |
@@ -55,6 +56,7 @@
 | `figure` | `id`·`source`(`figure`·`photo`)·`caption`·`figure_id` | 보기만. 저장할 때 보내도 안 보내도 된다(서버가 무시한다) — 그림·사진은 기존 화면·주소로 바꾼다 |
 
 `shape`: `line`(한 줄 칸 — 문단 하나)·`lines`(문단 여럿)·`table`·`choice`·`blank`. 빈 칸은 `blocks: []`(표·선택 칸은 빈 표·빈 선택).
+칸의 `empty` 는 비워 두면 파일에 대신 나가는 글이다(없으면 빈 글). `bullet` 에 `{n}` 이 있으면 순서 번호가 들어간다("【청구항 {n}】").
 
 ### 문단 번호(`id`)와 근거
 
@@ -99,7 +101,7 @@
 `bold_cell_limit`(칸 전체 문단 수)·`bold_repeated`(문서에서 이미 굵은 구절)·`bold_app_text`(앱이 쓴 문장)·`bold_not_allowed`(그 칸은 굵게 없음)·
 `block_changed`(제목·목록·표를 문단으로 바꿈)·`text_cleaned`(글 안의 `**` 나 자료 출처 표시를 지우고 저장함 — `text` 에 저장된 글의 앞 200자. 화면은 그 문단의
 글을 저장된 글로 바꿔 보이거나 알리기만 한다. 띄어쓰기만 정리한 것은 알리지 않는다)·`evidence_dropped`(짧은 문단을 합치면서 그 근거 연결이 빠짐 — `block` 은 합친 문단, `text` 는 합쳐진 짧은 글.
-자동 저장에서는 처음 한 번, [저장]에서는 늘 알린다). 연구계획서는 한글 파일에 굵게가 나가지 않아 굵게를 받지 않는다.
+자동 저장에서는 처음 한 번, [저장]에서는 늘 알린다)·`claim_shifted`(앞에 항이 끼거나 빠져 청구항이 인용한 번호가 다른 항을 가리킴 — 글은 바꾸지 않는다). 연구계획서는 한글 파일에 굵게가 나가지 않아 굵게를 받지 않는다.
 
 ## 4. 주소
 
@@ -167,6 +169,7 @@
 |---|---|---|
 | 그림이 뒤늦게 붙음·그림/사진/근거 표시를 바꿈(고칠 수 있는 칸의 글은 같음) | 충돌이 아니다. 자동 저장해 둔 글을 새 버전 위로 옮기고 `rebased: true` + `id_map` | 번호·버전만 바꾼다. 새 그림은 다음에 열 때 |
 | 그림 그리는 중 | 고칠 수 있다. `notices` 에 `figures_drawing` | 안내만 |
+| 사람이 비운 동향 구획이 있음 | 고칠 수 있다. `notices` 에 `layout_note`. 출처 없는 새 글이 있으면 [저장] 전체가 422 — `detail` 이 그 구획과 고칠 곳을 말한다 | 안내만 |
 | 1차·최종 검토 중, 처음 작성 중 | 열면 `editable: false`, 저장은 409 `edit_locked`. 자동 저장해 둔 글은 남는다 | 끝나면 다시 연다 |
 | 자동 저장해 둔 글이 있을 때 최종 검토·마무리 | 기존 규칙대로 시작이 거절된다(먼저 저장하거나 버린다) — 굵게만 바꾼 것도 같다 | |
 | 다시 쓰기(`POST /v1/runs/{id}/regenerate`) | **자동 저장해 둔 글이 있으면 다시 쓰기 요청 쪽이 409 로 거절된다**("저장하지 않은 임시 편집이 있습니다 …" — 이 주소의 응답이라 `edit_conflict` 가 아니다). 시작된 뒤 도는 동안의 저장은 409 `edit_locked`(열면 `editable: false`), 끝나 글이 바뀐 뒤의 저장은 409 `edit_conflict`(`by: "ai"`) | 다시 쓰기 전에 [저장] 또는 버리기를 고르게 한다. 그 밖은 위 5절 |
@@ -197,11 +200,10 @@
 - 그 파일이 깨졌으면 `editor_working.json.corrupt-<시각>` 으로 남기고 읽을 수 있는 데까지 살려 새로 시작한다 — `notices` 에 `memo_unreadable` 이 다음 [저장]·버리기까지 온다.
   저장된 버전에는 영향이 없다. 잠깐 읽지 못한 것(디스크 오류)은 깨진 것이 아니다 — 503.
 
-## 8. KE-C·KE-D 가 쓰는 자리
+## 8. AI 고치기·다른 문서가 쓰는 자리
 
-- KE-C(AI 고치기): 9절. 저장하지 않는다 — 화면에 적용한 글은 위 자동 저장으로 온다.
-- KE-D(다른 문서): `EditableDocPort` 구현을 하나 더하고 `config/editor.yaml documents` 에 그 종류의 허용 꾸밈을 적는다. 서식이 있는 작업 문서는
-  `FormDocEditor` 에 저장 규칙 상수(앱 칸·계산 칸·비워 두는 칸)를 주면 된다(`compose_ext/editor.py` 의 `profiles` 한 줄). 포트 시험(`tests/application/test_editable_doc_port.py`)에 한 줄을 더한다.
+- AI 고치기: 9절. 저장하지 않는다 — 화면에 적용한 글은 위 자동 저장으로 온다.
+- 다른 문서: 10절. 작업 문서가 아닌 것(새 저장 방식)만 `EditableDocPort` 구현을 더하고 포트 시험(`tests/application/test_editable_doc_port.py`)에 한 줄을 넣는다.
 
 ## 9. 고른 문단을 AI 로 고치기 (ADR 0134)
 
@@ -248,6 +250,34 @@
 
 오류는 5절과 같다: 404 · 409 `edit_locked`·`edit_conflict`·`doc_locked` · 422 `cell_not_editable`·`edit_rejected`. AI 의 실패는 오류가 아니라 `status: failed` 다.
 
-[적용]하는 쪽: 편집기의 지금 글이 `before` 와 다르면(그 사이 고쳤으면) 바꾸지 않고 알린다. 바꾼 뒤의 저장은 여느 편집과 같다.
+[적용]하는 쪽: 편집기의 지금 글이 보낸 글과 굵게까지 같을 때만 바꾸고, 아니면 바꾸지 않고 알린다. 여러 문단을 한 동작으로 바꾼다(실행 취소 한 번). 바꾼 뒤의 저장은 여느 편집과 같다.
 
-사내 자료를 외부로 보내지 않는 설정(`external_llm.include_internal: false`)이면 사내 자료를 인용한 문단과, 글의 출처를 알 수 없는 문서(연구계획서)는 AI 를 부르지 않고 `status: none` 과 안내를 준다.
+칸의 `allow.ai` 가 `false` 면(청구항, 이름·연락처 칸) 단추를 보이지 않는다. 그래도 보내면 422 `edit_rejected`. 이름·연락처 칸은 서식 등록에 `personal: true` 로 적는다.
+
+근거: 제안서는 인용한 자료의 글, 작업 문서는 문서에 적혀 있는 것만(`rules/edit_grounds` — ADR 0136 의 표). 근거를 적어 두지 않는 종류는 고른 글과 같은 칸의 글만으로 고친다.
+
+사내 자료를 외부로 보내지 않는 설정(`external_llm.include_internal: false`)이면 사내 자료를 인용한 문단과, 글의 출처를 알 수 없는 문서(연구계획서와, 연구동향보고서가 아닌 작업 문서)는 AI 를 부르지 않고 `status: none` 과 안내를 준다.
+
+## 10. 작업 문서의 칸 (ADR 0136)
+
+칸 표는 `src/rra/domain/rules/edit_tables.py`, 여는 종류와 허용 꾸밈은 `config/editor.yaml documents`. 저장은 공용 `PUT /v1/docs/{id}` 와 같은 길
+(`entrypoints/api/doc_content.checked_content` — 글자 정리 → 서식 값 → 그 기능의 저장 규칙 → 보고서 규칙)을 지난다. 거절 문구는 422 `edit_rejected` 의 `detail` 이다.
+자동 저장은 저장 규칙을 지나지 않는다(쓰던 글을 막지 않는다) — 거절은 [저장]·되돌리기에서만 온다.
+
+| 종류 | 고치는 칸 | 보기만 |
+|---|---|---|
+| `report` | 별지 제6호의 글·선택·표 | 서명 |
+| `feasibility_review` | 글 칸 | 확정 등급·사유 등 비워 두는 칸 |
+| `refined_proposal` | 최종 글(고치면 "직접 고침") | 제안자 정보 |
+| `trend_report` | 문장이 있는 구획(출처 번호는 `mark`) | 주제·찾은 자료원·출처 목록, 만들 때부터 문장이 없는 구획(사람이 비운 구획은 고칠 수 있다) |
+| `prior_art` | 요약, 대비 표 | 검색 결과 표 등 앱이 가져온 칸 |
+| `invention_disclosure` | 글 칸 | 앱 칸, 발명자·기여도 등 사람이 적는 칸 |
+| `patent_spec` | 명세서 글, 부호 표, 청구항 | 부호·청구항 점검 |
+| `promo` | 만든 갈래의 제목·본문·장면 | 문의처 |
+| `slides` | 슬라이드마다 글머리 | 표, 발표자·부서 |
+
+- 청구항 문단은 인용을 글 앞에 적는다: "제2항에 있어서, …". 앞의 번호("【청구항 3】")는 화면이 붙이고, 글에 적으면 지운다(`text_cleaned`).
+- [저장]이 새 버전을 만들면 `state` 가 `editable` 이 아닌 칸과 `mark` 가 바뀔 수 있다 — `GET ?version=<새 버전>` 으로 그것만 다시 읽는다.
+- 열지 않는 종류: `budget_estimate`·`expected_outcomes`·`self_check`·`plan_self_eval`·`final_report` — 422 `editor_unsupported`.
+- 문서를 더하려면: `edit_tables` 에 표 하나, `compose_ext/editor.py profiles` 한 줄, `config/editor.yaml documents` 한 구획, 그 화면에 `EditorLink` 한 줄,
+  `tests/entrypoints/editor_doc_cases.CASES` 한 줄(빠지면 시험이 실패한다).

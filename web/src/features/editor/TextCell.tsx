@@ -2,6 +2,7 @@
 import * as React from "react";
 import type { Cell, Pictures } from "./api";
 import type { Desk } from "./desk";
+import { bulletAttrs, emptyNote } from "./model";
 import { createTextCell } from "./textEditor";
 
 export function TextCell({ cell, desk, pictures, labelledBy, describedBy }: { cell: Cell; desk: Desk; pictures: Pictures; labelledBy: string; describedBy: string }) {
@@ -17,11 +18,11 @@ export function TextCell({ cell, desk, pictures, labelledBy, describedBy }: { ce
     // 문서를 새로 열면 desk 가 바뀌고 이 칸도 새로 만들어진다 (EditorDoc key)
   }, [cell, desk, pictures, labelledBy, describedBy]);
   return (
-    <div className="ed-cell relative rounded-md px-2 py-1 ring-1 ring-transparent not-focus-within:hover:ring-border focus-within:ring-2 focus-within:ring-ring" data-bullet={cell.bullet ? "on" : undefined}>
+    <div className="ed-cell relative rounded-md px-2 py-1 ring-1 ring-transparent not-focus-within:hover:ring-border focus-within:ring-2 focus-within:ring-ring" {...bulletAttrs(cell.bullet)}>
       <div ref={host} />
       {empty && (
         <p aria-hidden="true" className={`pointer-events-none absolute top-1 leading-7 text-muted-foreground ${cell.bullet ? "left-7" : "left-2"}`}>
-          여기에 쓰십시오
+          {emptyNote(cell) || "여기에 쓰십시오"}
         </p>
       )}
     </div>

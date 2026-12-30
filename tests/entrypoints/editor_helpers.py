@@ -1,8 +1,9 @@
-"""편집 화면(ADR 0132) 시험 도우미 — 스위치를 켠 가짜 모드 앱과 저장·읽기 손잡이."""
+"""편집 화면(ADR 0132) 시험 도우미 — 가짜 모드 앱과 저장·읽기 손잡이."""
 
 from __future__ import annotations
 
 import asyncio
+import re
 from pathlib import Path
 
 from tests.entrypoints.test_projects_api import TODAY, make_settings, new_run
@@ -21,13 +22,19 @@ PLAN_VALUES = {
 }
 
 
-def editor_settings(tmp_path, *, on: bool = True, form: bool = False):
+def switch(path: Path, on: bool, ai: bool = True) -> None:
+    """편집 화면과 AI 고치기의 스위치 — 저장소의 값과 관계없이 정한다."""
+    text = path.read_text("utf-8")
+    for pattern, value in ((r"(?m)^(enabled:) \w+", on), (r"(?m)^(ai:\n  enabled:) \w+", ai)):
+        text, count = re.subn(pattern, rf"\1 {str(value).lower()}", text)
+        assert count == 1
+    path.write_text(text, "utf-8")
+
+
+def editor_settings(tmp_path, *, on: bool = True, ai: bool = True, form: bool = False):
     settings = make_settings(tmp_path)
     path = settings.config_dir / "editor.yaml"
-    text = path.read_text("utf-8")
-    assert "enabled: false" in text  # 저장소의 기본값은 꺼짐
-    if on:
-        path.write_text(text.replace("enabled: false", "enabled: true"), "utf-8")
+    switch(path, on, ai)
     if form:
         target = settings.config_dir / "templates" / "proposal_korail.hwpx"
         target.write_bytes(FORM_LIKE.read_bytes())

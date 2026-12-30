@@ -4,7 +4,8 @@ import * as React from "react";
 import { Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { Cell, TableBlock, TableRow } from "./api";
-import type { Desk } from "./desk";
+import { landIn, spotIn, type Desk } from "./desk";
+import { emptyNote } from "./model";
 import { readPasted, removedMessage } from "./paste";
 import { ValueHistory } from "./undo";
 
@@ -75,6 +76,8 @@ export function TableCell({ cell, block, desk, describedBy }: { cell: Cell; bloc
           const all = box.current?.querySelectorAll<HTMLElement>("textarea, button") ?? [];
           if (where !== "keep" || !box.current?.contains(document.activeElement)) all[where === "end" ? all.length - 1 : 0]?.focus();
         },
+        spot: () => spotIn(box.current, "textarea"),
+        land: (at) => landIn(box.current, "textarea", at),
         lock: setLocked,
       }),
     [cell.key, block, desk, put, pour],
@@ -166,6 +169,7 @@ export function TableCell({ cell, block, desk, describedBy }: { cell: Cell; bloc
           줄 더하기
         </Button>
       )}
+      {emptyNote(cell) && <p className="text-xs text-muted-foreground">줄을 {emptyNote(cell)}</p>}
       {full && <p className="text-xs text-muted-foreground">더 넣을 수 없습니다 — {shape.length}줄까지입니다.</p>}
     </div>
   );

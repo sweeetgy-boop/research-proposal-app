@@ -46,8 +46,9 @@ class EditMemoReaderPort(Protocol):
 class GroundsPort(Protocol):
     def handles(self, ref: str) -> bool: ...
 
-    async def grounds(self, owner: str, ref: str, base: EditBase) -> dict[str, list[Ground]]:
-        """{문단 번호: 그 문단이 인용한 자료의 글}. 이 문서를 보는 사람이 볼 수 없는 자료는 뺀다."""
+    async def grounds(self, owner: str, ref: str, base: EditBase) -> dict[str, list[Ground]] | None:
+        """{문단 번호: 그 문단이 인용한 자료의 글}. 이 문서를 보는 사람이 볼 수 없는 자료는 뺀다.
+        None = 문단의 근거를 적어 두지 않는 문서(어느 글이 사내에서 왔는지 알 수 없다)."""
         ...
 
 

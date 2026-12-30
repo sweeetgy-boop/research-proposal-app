@@ -5,6 +5,7 @@ import * as React from "react";
 import { useParams } from "react-router";
 import { Download, Plus, Save, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { EditorLink } from "@/features/editor/EditorLink";
 import { Eyebrow } from "@/components/ui/eyebrow";
 import { Textarea } from "@/components/ui/textarea";
 import { ProblemBanner } from "@/components/ProblemBanner";
@@ -242,6 +243,7 @@ export default function SlidesDoc() {
             <Download aria-hidden="true" />
             {downloading ? "만드는 중…" : "PPTX 내려받기"}
           </Button>
+          {view.editable && !dirty && !save.isPending && <EditorLink docRef={view.doc_id} />}
         </div>
         {dirty && <p className="text-xs text-muted-foreground">저장하지 않은 고침이 있습니다 — 저장한 뒤 내려받을 수 있습니다.</p>}
         {savedNote && (

@@ -1,9 +1,13 @@
-"""제안서 문단의 근거 자료 (ADR 0134) — 문장이 인용한 자료의 글을 초안 때의 검색 기록에서 읽는다.
+"""문단의 근거 자료 (ADR 0134·0136).
+
+제안서(`ProposalGrounds`) — 문장이 인용한 자료의 글을 초안 때의 검색 기록에서 읽는다.
 
 공용 계정의 제안서에서는 사내(internal) 자료를 뺀다 — 초안을 쓸 때와 같은 범위다. 옛 기록이라 공개
 범위를 모르는 자료는 공개로 본다(기존 규칙과 같다). 인용은 했는데
 검색 기록에서 찾을 수 없는 자료는 글 없이 사내로 표시한다 — 사내 자료를 보내지 않는
 설정이면 그 문단을 보내지 않게.
+
+작업 문서(`WorkDocGrounds`) — 그 문서에 적혀 있는 근거만(`rules/edit_grounds`).
 """
 
 from __future__ import annotations
@@ -15,7 +19,9 @@ from rra.application.ports.edit_ai import Ground
 from rra.application.ports.editable_doc import EditBase
 from rra.domain.models.draft import Section
 from rra.domain.models.run import RetrievalSnapshot, is_valid_run_id
+from rra.domain.rules import edit_grounds
 from rra.domain.rules.edit_map import block_id
+from rra.domain.rules.project_ids import is_doc_id
 from rra.domain.rules.trust import normalize_evidence_id
 
 
@@ -42,6 +48,24 @@ class ProposalGrounds:
                 if texts:
                     out[block_id(version, section.key, i)] = texts
         return out
+
+
+class WorkDocGrounds:
+    """base 는 `FormDocEditor.read` 가 준 것이어야 한다."""
+
+    def handles(self, ref: str) -> bool:
+        return is_doc_id(ref)
+
+    async def grounds(
+        self,
+        owner: str,  # noqa: ARG002 — 이미 읽은 문서 안에서만 찾는다
+        ref: str,  # noqa: ARG002
+        base: EditBase,
+    ) -> dict[str, list[Ground]] | None:
+        found = edit_grounds.grounds_of(base.raw, base.doc.cells)
+        if found is None:
+            return None
+        return {k: [Ground(text=t, internal=own) for t, own in v] for k, v in found.items() if v}
 
 
 def _cited(section: Section, *, joined: bool) -> list[list[str]]:

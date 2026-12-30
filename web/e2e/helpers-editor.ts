@@ -7,8 +7,8 @@ import { createRun, loginStaff, waitFiguresDone } from "./helpers";
 export const signIn = (page: Page) => loginStaff(page, "E2E-0002");
 
 /** 제안서 하나 — 시험 파일마다 한 번 만들고 같은 사번으로 이어 쓴다 */
-export async function makeRun(browser: Browser): Promise<string> {
-  const context = await browser.newContext({ locale: "ko-KR" });
+export async function makeRun(browser: Browser, baseURL?: string): Promise<string> {
+  const context = await browser.newContext({ locale: "ko-KR", ...(baseURL ? { baseURL } : {}) });
   const page = await context.newPage();
   await signIn(page);
   const runId = await createRun(page);
@@ -57,6 +57,31 @@ export async function oldEdit(page: Page, runId: string, section: string, text: 
   const headers = { "X-RRA-CSRF": await page.evaluate(() => sessionStorage.getItem("rra-csrf") ?? "") };
   const r = await page.request.post(`/v1/runs/${runId}/edits`, { headers, data: { base_version: version, sections: [{ section, texts: [text] }] } });
   expect(r.ok(), await r.text()).toBeTruthy();
+}
+
+/** 커서가 있는 문단을 AI 로 고쳐 받는다 (가짜 AI 는 끝맺음만 바꾸고 지어낸 문장을 하나 붙인다) */
+export const aiButton = (page: Page) => page.getByRole("button", { name: "AI로 고치기" });
+export async function askAi(page: Page, action = "공문체") {
+  if ((await aiButton(page).getAttribute("aria-expanded")) !== "true") await aiButton(page).click();
+  const panel = page.getByTestId("rewrite-panel");
+  await panel.getByRole("button", { name: action }).click();
+  await panel.getByRole("button", { name: "고친 글 받기" }).click();
+  await expect(panel.getByTestId("rewrite-result")).toBeVisible({ timeout: 15_000 });
+  return panel;
+}
+/** 칸의 마지막 문단을 AI 로 고쳐 적용한다 — 적용하기 전에는 글이 그대로다. 적용한 뒤의 글을 돌려준다 */
+export async function fixByAi(page: Page, key: string): Promise<string[]> {
+  await boxOf(page, key).locator(":scope > p").last().click();
+  const before = await linesOf(page, key);
+  const panel = await askAi(page);
+  await expect(panel.getByTestId("rewrite-dropped")).toContainText("점검 시간이 50% 줄어든다.");
+  expect(await linesOf(page, key)).toEqual(before);
+  await panel.getByRole("button", { name: "적용", exact: true }).click();
+  await expect(panel).toBeHidden();
+  const after = await linesOf(page, key);
+  expect(after.slice(0, -1)).toEqual(before.slice(0, -1));
+  expect(after.at(-1)).not.toBe(before.at(-1));
+  return after;
 }
 
 export const status = (page: Page) => page.getByTestId("editor-status");
@@ -114,27 +139,29 @@ export class Ime {
 }
 
 // ── 한글 파일 ──────────────────────────────────────────────
-/** HWPX(zip) 안의 본문에서 단락마다 글을 읽는다 */
-export function hwpxLines(file: Buffer): string[] {
+/** zip 안에서 이름이 맞는 파일들의 글 */
+function unzip(file: Buffer, wanted: RegExp): string[] {
   const end = file.lastIndexOf(Buffer.from([0x50, 0x4b, 5, 6]));
   let at = file.readUInt32LE(end + 16);
-  const lines: string[] = [];
+  const out: string[] = [];
   for (let n = file.readUInt16LE(end + 10); n > 0; n--) {
     const [size, nameLen, extra, note, start] = [file.readUInt32LE(at + 20), file.readUInt16LE(at + 28), file.readUInt16LE(at + 30), file.readUInt16LE(at + 32), file.readUInt32LE(at + 42)];
-    const name = file.toString("utf8", at + 46, at + 46 + nameLen);
-    if (/^Contents\/section\d+\.xml$/.test(name)) {
+    if (wanted.test(file.toString("utf8", at + 46, at + 46 + nameLen))) {
       const from = start + 30 + file.readUInt16LE(start + 26) + file.readUInt16LE(start + 28);
       const raw = file.subarray(from, from + size);
-      const xml = (file.readUInt16LE(at + 10) === 8 ? zlib.inflateRawSync(raw) : raw).toString("utf8");
-      for (const p of xml.split(/<hp:p[ >]/)) {
-        const text = Array.from(p.matchAll(/<hp:t(?: [^>]*)?>(.*?)<\/hp:t>/gs), (m) => m[1]!.replace(/<[^>]+>/g, "")).join("");
-        lines.push(text.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&amp;/g, "&").trim());
-      }
+      out.push((file.readUInt16LE(at + 10) === 8 ? zlib.inflateRawSync(raw) : raw).toString("utf8"));
     }
     at += 46 + nameLen + extra + note;
   }
-  return lines.filter(Boolean);
+  return out;
 }
+const plainText = (xml: string) => xml.replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&amp;/g, "&");
+const paragraphs = (xml: string, p: string, t: string) =>
+  xml.split(new RegExp(`<${p}[ >]`)).map((one) => Array.from(one.matchAll(new RegExp(`<${t}(?: [^>]*)?>(.*?)</${t}>`, "gs")), (m) => plainText(m[1]!)).join("").trim()).filter(Boolean);
+/** HWPX(zip) 안의 본문에서 단락마다 글을 읽는다 */
+export const hwpxLines = (file: Buffer): string[] => unzip(file, /^Contents\/section\d+\.xml$/).flatMap((xml) => paragraphs(xml, "hp:p", "hp:t"));
+/** PPTX(zip) 안의 슬라이드에서 단락마다 */
+export const pptxLines = (file: Buffer): string[] => unzip(file, /^ppt\/slides\/slide\d+\.xml$/).flatMap((xml) => paragraphs(xml, "a:p", "a:t"));
 
 /** 앱의 단축키 — 화면은 브라우저가 알리는 기기(UA)를 본다. 글 고르기 같은 브라우저 자신의 단축키는 `ControlOrMeta` 를 쓴다 */
 export async function hotkey(page: Page, key: string) {

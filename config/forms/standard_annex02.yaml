@@ -14,11 +14,11 @@ doc_kind: feasibility_review
 sections:
   - {key: project_title, title: 과제명, kind: text, required: true,
      anchor: {label: "과제명:", fill: same, sample: true}}
-  - {key: reviewer, title: 검토자, kind: text,
+  - {key: reviewer, title: 검토자, kind: text, personal: true,
      anchor: {label: "검토자:", fill: same, sample: true}}
   - {key: reviewed_on, title: 검토일, kind: text,
      anchor: {label: "검토일:", fill: same, sample: true}}
-  - {key: contact, title: 연락처, kind: text,
+  - {key: contact, title: 연락처, kind: text, personal: true,
      anchor: {label: "연락처:", fill: same, sample: true}}
   - {key: review_background, title: 검토배경, kind: paragraphs, required: true, bullet: "  - ", group: 과제개요,
      anchor: {label: ○ 검토배경, fill: after, take: 1, sample: true}}

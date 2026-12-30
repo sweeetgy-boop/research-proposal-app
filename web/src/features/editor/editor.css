@@ -16,11 +16,25 @@
 .ed-text h4, .ed-text h5, .ed-text h6 { font-weight: 700; }
 .ed-text strong { font-weight: 700; }
 
-/* 머리표 — 글이 아니라 한글 파일이 붙이는 것. 글 흐름 밖에 두어 커서·한글 조합과 섞이지 않게 한다 */
+/* 머리표 — 글이 아니라 파일이 붙이는 것. 글 흐름 밖에 두어 커서·한글 조합과 섞이지 않게 한다 */
+.ed-cell[data-bullet] .ed-text, .ed-static[data-bullet] { counter-reset: ed-n; }
+.ed-cell[data-bullet] .ed-text > p:not(.ed-appended),
+.ed-static[data-bullet] > p { position: relative; counter-increment: ed-n; }
+.ed-cell[data-bullet] .ed-text > p:not(.ed-appended)::before,
+.ed-static[data-bullet] > p::before { position: absolute; left: 0; top: 0; color: hsl(var(--muted-foreground)); }
 .ed-cell[data-bullet="on"] .ed-text > p:not(.ed-appended),
-.ed-static[data-bullet="on"] > p { position: relative; padding-left: 1.25rem; }
+.ed-static[data-bullet="on"] > p { padding-left: 1.25rem; }
 .ed-cell[data-bullet="on"] .ed-text > p:not(.ed-appended)::before,
-.ed-static[data-bullet="on"] > p::before { content: "○"; position: absolute; left: 0; color: hsl(var(--muted-foreground)); }
+.ed-static[data-bullet="on"] > p::before { content: var(--ed-bullet); }
+/* 번호가 있는 머리표(청구항)는 길어서 글 위에 한 줄로 */
+.ed-cell[data-bullet="number"] .ed-text > p:not(.ed-appended),
+.ed-static[data-bullet="number"] > p { padding-top: 1.75rem; }
+.ed-cell[data-bullet="number"] .ed-text > p:not(.ed-appended)::before,
+.ed-static[data-bullet="number"] > p::before { content: var(--ed-bullet) counter(ed-n) var(--ed-bullet-after); font-size: 0.875rem; }
+
+/* 문단 뒤의 출처 번호 — 보기만 */
+.ed-text > p[data-mark]::after,
+.ed-static > p[data-mark]::after { content: " " attr(data-mark); color: hsl(var(--muted-foreground)); font-size: 0.875rem; }
 
 .ed-picture { margin: 0.75rem 0; user-select: none; }
 .ed-picture-row { display: flex; gap: 0.5rem; justify-content: center; }
