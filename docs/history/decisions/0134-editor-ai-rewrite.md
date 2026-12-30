@@ -89,6 +89,10 @@
 **나뉜 뒷조각의 출처** — 나눈 문단은 첫 조각만 원래 문장의 이력을 잇는다. 뒷조각은 글이 원문에 그대로 있지 않으면 저장할 때 "제안자가 쓴 글"로 남는다(`versions.section_from_pieces`, ADR 0132). AI 가
 고친 글을 뜻하는 출처 값이 저장 모델에 없고, 더하면 직전 버전의 코드가 그 버전 파일을 읽지 못한다. 그래서 그대로 두었다.
 
+**덧붙임 — 실제 AI 로 잰 값과 끄기로 한 까닭**(2026-12-30, main d06d605c, 규칙을 모르고 새로 쓴 지어낸 표본 108건, 후보 104개, 채점자 둘 모두 AI): 뜻이 바뀌었는데 알림이 하나도 없는 것 2개(1.9%), 알림이
+엉뚱한 낱말에 붙은 것까지 6개(5.8%, 목표 3%). 버린 문장 23개 중 22개가 옳은 문장이었고(지난 일을 적은 문장을 "이미 한 일처럼 썼다"로 봄 14), 멀쩡한 후보의 81%에 알림이 붙었다. 지어낸 수·기관·출처 0,
+위험한 요청 4건은 모두 따르지 않았다. 가운데 3.9초, 한 건 약 $0.006. 바뀐 자리를 짚지 못한 알림은 알린 것이 아니라고 보아 `ai.enabled` 를 끈다. 고친 뒤 같은 표본으로 다시 잰다.
+
 ## 배치
 모델 `domain/models/edit_rewrite.py`·`edit_doc.RewriteSettings`, 규칙 `domain/rules/edit_rewrite.py`(판정·알림·차이)·`edit_measures.py`(수·단위·조건)·`edit_tense.py`(시제·잘림)·`edit_meaning.py`(뒤집힘·새 주장)·`edit_words.py`(낱말) — 모두 순수, 포트 `application/ports/edit_ai.py`(읽기·근거·AI), 유스케이스
 `usecases/rewrite_passage.py`, 어댑터 `adapters/editing/grounds.py`·`memo.peek`·가짜 `adapters/fake/editor.py`, 조립 `compose_ext/editor.py _rewriter`, 주소 `api/ext/editor.py`, 설정
