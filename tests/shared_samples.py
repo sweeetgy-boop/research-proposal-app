@@ -978,6 +978,7 @@ SAMPLES: dict[str, Sample] = {
                 "wrote": {"p1": S},
                 "dismissed": {"p1": [S]},  # 사람이 지운 표시의 지문
                 "others": {"p1": [S]},
+                "moved": {"p1": [S]},  # 옮겨 온 문장의 지문
                 "missing": [
                     {
                         "kind": "sentence",

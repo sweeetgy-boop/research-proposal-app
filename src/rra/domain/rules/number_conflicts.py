@@ -832,17 +832,33 @@ def _cited(side: NumberSide, blocks: Collection[tuple[str, str]]) -> bool:
 
 
 def left_values(
-    text: str, before: str, blocks: Collection[tuple[str, str]], c: NumberConflict
+    text: str,
+    before: str,
+    blocks: Collection[tuple[str, str]],
+    c: NumberConflict,
+    known: bool = False,
 ) -> Iterator[str]:
     """고른 항목의 것으로 말한 고르지 않은 값. 그 항목의 말이 있거나, 그 값이 적힌 조각을 근거로
-    삼았다. 자료에서 짝을 찾지 못한 자리도 여기서 잡는다. 근거가 다르고 재는 것도 다르면 아니다."""
+    삼았다. 자료에서 짝을 찾지 못한 자리도 여기서 잡는다. 근거가 다르고 재는 것도 다르면 아니다.
+    known: 그 항목을 말하는 문장임을 이미 안다(옮겨 온 문장)."""
     for side in c.sides if c.chosen is not None else ():
         if side.value == c.chosen or not has(text, side.value) or has(c.chosen or "", side.value):
             continue
-        if _cited(side, blocks):
+        if known or _belongs(text, before, blocks, c, side):
             yield side.value
-        elif tells(text, before, c) and concerns(text, before, c) is not False:
-            yield side.value
+
+
+def _belongs(
+    text: str, before: str, blocks: Collection[tuple[str, str]], c: NumberConflict, side: NumberSide
+) -> bool:
+    return _cited(side, blocks) or (
+        tells(text, before, c) and concerns(text, before, c) is not False
+    )
+
+
+def says(text: str, before: str, blocks: Collection[tuple[str, str]], c: NumberConflict) -> bool:
+    """그 항목의 어느 쪽 값이든 말하는 문장인가 — 고르기 앞에도 본다. 단위까지 같아야 한다."""
+    return any(has(text, s.value) and _belongs(text, before, blocks, c, s) for s in c.sides)
 
 
 def uses(text: str, before: str, blocks: Collection[tuple[str, str]], c: NumberConflict) -> bool:
