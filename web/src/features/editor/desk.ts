@@ -5,6 +5,7 @@ import { IdLedger, idMaker, newScreenId } from "./ids";
 import type { MineCell } from "./kept";
 import { plain, sameContent } from "./model";
 import type { Passage, Replacement } from "./passage";
+import type { Place } from "./places";
 import { EditSession, type SessionPort } from "./session";
 import { UndoOrder } from "./undo";
 
@@ -39,6 +40,8 @@ export interface CellHandle {
   spot(): Spot | null;
   /** 화면을 새로 그린 뒤 같은 자리로 — 이어 치던 글쇠가 갈 곳을 잃지 않게 */
   land(at: Spot): void;
+  /** 그 문단의 끝에 커서를 둔다. 없어진 문단이면 false */
+  goTo?(block: string): boolean;
   marks?(): Marks;
   bold?(): void;
   block?(to: "list" | "heading"): void;
@@ -224,6 +227,13 @@ export class Desk {
       }
     }
     return false;
+  }
+  /** 그 자리에 커서를 둔다 — 고칠 수 없는 칸이면 false */
+  goTo({ key, block }: Place): boolean {
+    const cell = this.cells.get(key);
+    if (!cell) return false;
+    if (block === undefined || !cell.goTo?.(block)) cell.focus("start");
+    return true;
   }
   /** 지금 커서가 있는 칸과 자리 */
   spot(): { key: string; at: Spot } | null {

@@ -299,7 +299,7 @@ const CellBox = React.memo(function CellBox({ cell, open, desk, pictures }: { ce
       <TextCell cell={cell} desk={desk} pictures={pictures} labelledBy={labelledBy} describedBy={describedBy} />
     );
   return (
-    <div data-cell={cell.key} data-state={cell.state} className={own ? "space-y-1" : "space-y-1 rounded-md bg-muted p-3"}>
+    <div data-cell={cell.key} data-state={cell.state} tabIndex={-1} className={own ? "space-y-1" : "space-y-1 rounded-md bg-muted p-3"}>
       <h3 id={labelledBy} className="flex flex-wrap items-center gap-2 font-semibold">
         {cell.title}
         {cell.required && own && <span className="text-xs font-normal text-muted-foreground">(필수)</span>}

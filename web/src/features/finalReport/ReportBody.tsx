@@ -8,7 +8,8 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { type Block, type Check, type FigureBlock, imageUrl, type Paragraph, type ReportView, type TableBlock, useSaveContent } from "./api";
-import { type Names, needsOf, type Part, piecesOf, referencesOf, titleNote, withNumbers, withoutCheck } from "./model";
+import { EditHere } from "./EditHere";
+import { type Names, needsOf, objectName, type Part, partPlace, piecesOf, referencesOf, titleName, titleNote, titlePlace, withNumbers, withoutCheck } from "./model";
 import type { Opened } from "./SourcePane";
 
 interface Shared {
@@ -59,6 +60,7 @@ function CheckNote({ p, check, view, onSource, locked }: { p: Paragraph; check: 
         <Button variant="outline" size="sm" disabled={locked || save.isPending} onClick={confirm} aria-label={`확인했습니다 — ${check.text.slice(0, 40)}`}>
           확인했습니다
         </Button>
+        <EditHere view={view} at={p.id} name={check.text.slice(0, 40)} locked={locked} />
       </div>
       <ProblemBanner error={save.error} />
     </li>
@@ -66,7 +68,7 @@ function CheckNote({ p, check, view, onSource, locked }: { p: Paragraph; check: 
 }
 
 /** 비워 둔 자리와 사람이 볼 것 — 까닭마다 다른 말을 한다 */
-function NeedsNote({ p, view, onNumber }: { p: Paragraph } & Pick<Shared, "view" | "onNumber">) {
+function NeedsNote({ p, view, onNumber, locked }: { p: Paragraph } & Pick<Shared, "view" | "onNumber" | "locked">) {
   const { numbers, number, hand, other } = needsOf(p);
   const empty = !p.text.trim();
   const item = (id: string) => (view.editable ? view.number_conflicts.find((c) => c.id === id)?.item : undefined) ?? "";
@@ -91,6 +93,7 @@ function NeedsNote({ p, view, onNumber }: { p: Paragraph } & Pick<Shared, "view"
             숫자 고르기
           </button>
         ))}
+      {(hand || other) && <EditHere view={view} at={p.id} name={p.text.slice(0, 40) || "비어 있는 자리"} locked={locked} />}
     </div>
   );
 }
@@ -148,14 +151,28 @@ function Notes({ block, names }: { block: TableBlock | FigureBlock; names: Names
 }
 
 /** 고르지 않은 숫자가 든 표·그림의 안내 — 주인에게만 온다. 표의 주석(`notes`)이 아니라 저장하지 않는 글이다 */
-function ObjectNotices({ id, view }: { id: string; view: ReportView }) {
+function ObjectNotices({ id, at, name, view, locked }: { id: string; at: string; name: string } & Pick<Shared, "view" | "locked">) {
   const mine = view.editable ? (view.object_notices ?? []).filter((n) => n.id === id) : [];
-  return mine.map((n, i) => <Warning key={i} text={n.text} />);
+  return (
+    mine.length > 0 && (
+      <div className="space-y-1">
+        {mine.map((n, i) => <Warning key={i} text={n.text} />)}
+        <EditHere view={view} at={at} name={name} locked={locked} />
+      </div>
+    )
+  );
 }
 /** 고르지 않은 숫자가 든 제목의 안내 */
-function TitleNotices({ id, view }: { id: string; view: ReportView }) {
+function TitleNotices({ id, view, names, locked }: { id: string } & Pick<Shared, "view" | "names" | "locked">) {
   const mine = view.editable ? (view.title_notices ?? []).filter((n) => n.id === id) : [];
-  return mine.map((n, i) => <Warning key={i} text={`${id === "front" ? "표지 제목" : "제목"}에 고르지 않은 숫자가 있습니다. 직접 고쳐 주십시오. ${titleNote(n)}`} />);
+  return (
+    mine.length > 0 && (
+      <div className="space-y-1">
+        {mine.map((n, i) => <Warning key={i} text={`${id === "front" ? "표지 제목" : "제목"}에 고르지 않은 숫자가 있습니다. 직접 고쳐 주십시오. ${titleNote(n)}`} />)}
+        <EditHere view={view} at={titlePlace(id)} name={titleName(id, view, names)} locked={locked} />
+      </div>
+    )
+  );
 }
 const Warning = ({ text }: { text: string }) => (
   <p className="break-words text-left text-xs font-normal" data-testid="number-left">
@@ -164,7 +181,7 @@ const Warning = ({ text }: { text: string }) => (
   </p>
 );
 
-function TableView({ t, view, names, onSource }: { t: TableBlock } & Shared) {
+function TableView({ t, view, names, onSource, locked }: { t: TableBlock } & Shared) {
   return (
     <figure id={`b-${t.id}`} tabIndex={-1} className="space-y-1">
       <figcaption className="text-center text-sm font-medium">
@@ -189,7 +206,7 @@ function TableView({ t, view, names, onSource }: { t: TableBlock } & Shared) {
         </table>
       </div>
       <Notes block={t} names={names} />
-      <ObjectNotices id={t.id} view={view} />
+      <ObjectNotices id={t.id} at={t.id} name={objectName(t.id, names)} view={view} locked={locked} />
       <div className="text-center">
         {onSource && t.origin === "user" && <Mine />}
         <Note block={t} onSource={onSource} />
@@ -198,7 +215,7 @@ function TableView({ t, view, names, onSource }: { t: TableBlock } & Shared) {
   );
 }
 
-function FigureView({ f, view, names, onSource }: { f: FigureBlock } & Shared) {
+function FigureView({ f, view, names, onSource, locked }: { f: FigureBlock } & Shared) {
   const caption = names.get(f.id)?.caption || f.title;
   return (
     <figure id={`b-${f.id}`} tabIndex={-1} className="space-y-1 text-center">
@@ -211,7 +228,7 @@ function FigureView({ f, view, names, onSource }: { f: FigureBlock } & Shared) {
         <UntrustedText text={caption} />
       </figcaption>
       <Notes block={f} names={names} />
-      <ObjectNotices id={f.id} view={view} />
+      <ObjectNotices id={f.id} at={`${f.id}.title`} name={objectName(f.id, names)} view={view} locked={locked} />
       {onSource && f.origin === "user" && <Mine />}
       <Note block={f} onSource={onSource} />
     </figure>
@@ -262,7 +279,7 @@ function PartView({ part, ...shared }: { part: Part } & Shared) {
         <h4 id={`b-${s.id}`} tabIndex={-1} className="break-words pt-2 text-base font-semibold">
           {names.get(s.id)?.heading || s.title}
         </h4>
-        <TitleNotices id={s.id} view={view} />
+        <TitleNotices id={s.id} view={view} names={names} locked={shared.locked} />
         {s.blocks.length === 0 ? <p className="text-sm text-muted-foreground">아직 쓴 글이 없습니다.</p> : <Blocks blocks={s.blocks} {...shared} />}
       </section>
     ));
@@ -320,11 +337,14 @@ export function ReportBody({ parts, part, onPart, onCheck, ...shared }: { parts:
             ))}
           </Select>
         </div>
+        <EditHere view={shared.view} at={partPlace(now.id, shared.view)} name={now.title} locked={shared.locked}>
+          이 부분을 편집 화면에서 고치기
+        </EditHere>
         <article className="space-y-3" data-testid="report-part" aria-labelledby={`b-${now.id}`}>
           <h3 id={`b-${now.id}`} tabIndex={-1} className="break-words text-lg font-bold">
             {now.title}
           </h3>
-          <TitleNotices id={now.id} view={shared.view} />
+          <TitleNotices id={now.id} view={shared.view} names={shared.names} locked={shared.locked} />
           <PartView part={now} {...shared} />
         </article>
       </div>

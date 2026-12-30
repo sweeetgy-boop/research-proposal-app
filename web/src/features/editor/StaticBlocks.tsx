@@ -1,13 +1,13 @@
 /** 보기만 하는 글 — 고칠 수 없는 칸·이전 버전. 비신뢰 글이라 글자로만 그린다. */
-import type { Block, Cell, Pictures, Run } from "./api";
+import type { Block, Cell, Pictures, Run, Span } from "./api";
 import { pictureKey } from "./api";
-import { bulletAttrs } from "./model";
+import { bulletAttrs, mergedIn } from "./model";
 
 const Runs = ({ runs }: { runs: readonly Run[] }) => <>{runs.map((r, i) => (r.bold ? <strong key={i}>{r.text}</strong> : <span key={i}>{r.text}</span>))}</>;
 
 const cellBox = "border px-2 py-1.5 text-left align-top text-sm";
 
-function StaticBlock({ block, pictures, label }: { block: Block; pictures?: Pictures; label: string }) {
+function StaticBlock({ block, pictures, label, spans }: { block: Block; pictures?: Pictures; label: string; spans?: readonly Span[] }) {
   if (block.kind === "paragraph") return <p className="break-words leading-7" data-mark={block.mark || undefined}><Runs runs={block.runs} /></p>;
   if (block.kind === "heading") return <p className="break-words font-bold leading-7"><Runs runs={block.runs} /></p>;
   if (block.kind === "list") {
@@ -45,6 +45,7 @@ function StaticBlock({ block, pictures, label }: { block: Block; pictures?: Pict
       </figure>
     );
   }
+  const merged = mergedIn(spans);
   const named = block.rows.some((r) => r.title);
   if (!block.rows.length) return <p className="text-sm text-muted-foreground">(비어 있음)</p>;
   return (
@@ -57,10 +58,13 @@ function StaticBlock({ block, pictures, label }: { block: Block; pictures?: Pict
           </tr>
         </thead>
         <tbody>
-          {block.rows.map((r) => (
+          {block.rows.map((r, i) => (
             <tr key={r.key}>
               {named && <th scope="row" className={`${cellBox} bg-muted font-semibold`}>{r.title}</th>}
-              {block.columns.map((c) => <td key={c.key} className={`${cellBox} max-w-80 whitespace-pre-wrap break-words`}>{r.cells[c.key] ?? ""}</td>)}
+              {block.columns.map((c, j) => {
+                const size = merged.get(`${i},${j}`);
+                return size === null ? null : <td key={c.key} {...size} className={`${cellBox} max-w-80 whitespace-pre-wrap break-words`}>{r.cells[c.key] ?? ""}</td>;
+              })}
             </tr>
           ))}
         </tbody>
@@ -73,7 +77,7 @@ export function StaticBlocks({ cell, pictures }: { cell: Cell; pictures?: Pictur
   if (!cell.blocks.length) return <p className="text-sm text-muted-foreground">(비어 있음)</p>;
   return (
     <div className="ed-static" {...bulletAttrs(cell.bullet)}>
-      {cell.blocks.map((b) => <StaticBlock key={b.id} block={b} pictures={pictures} label={cell.title} />)}
+      {cell.blocks.map((b) => <StaticBlock key={b.id} block={b} pictures={pictures} label={cell.title} spans={cell.spans} />)}
     </div>
   );
 }

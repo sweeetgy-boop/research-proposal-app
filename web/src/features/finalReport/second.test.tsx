@@ -232,6 +232,22 @@ describe("떠날 때", () => {
     await waitFor(() => expect(reload()).toBe(false));
     expect(keptOutlines.size).toBe(0);
   });
+  it("떠난 뒤에도 저장하지 않은 목차가 남아 있으면 새로 고침·로그아웃을 붙잡고, 지우면 놓아준다", async () => {
+    const first = open(READY);
+    await edit();
+    await userEvent.click(screen.getByRole("link", { name: "다른 메뉴" }));
+    const writeText = vi.fn(() => Promise.resolve());
+    vi.stubGlobal("navigator", Object.assign(Object.create(navigator) as Navigator, { clipboard: { writeText } }));
+    fireEvent.click(screen.getByRole("button", { name: "목차 복사" }));
+    expect(writeText).toHaveBeenCalledWith("서론\n  목적\n원인x\n  분석\n  대책\n결론\n  요약\n부록: 점검표");
+    fireEvent.click(screen.getByRole("button", { name: "그래도 나가기" }));
+    await waitFor(() => expect(screen.queryByTestId("step-outline")).toBeNull());
+    first.unmount();
+    expect(keptOutlines.size).toBe(1);
+    expect(reload()).toBe(true);
+    keptOutlines.delete(ID);
+    expect(reload()).toBe(false);
+  });
   it("올리는 중이면 남은 파일 수를 말하고, 나가면 올리기를 끊는다", async () => {
     let stop: AbortSignal | null | undefined;
     const { unmount } = open(FRESH, {
@@ -383,6 +399,35 @@ describe("숫자 정하기", () => {
     await waitFor(() => expect(document.getElementById("b-p1")).toHaveFocus());
     await userEvent.click(within(rows[0]!).getByRole("button", { name: "요약문 — 연구결과" }));
     await waitFor(() => expect(document.getElementById(`b-${summary}`)).toHaveFocus());
+  });
+  it("고칠 자리마다 편집 화면의 그 자리로 이어 준다 — 표지·장·절 제목, 표, 그림 이름, 직접 고칠 문단, 남은 자리", async () => {
+    const on = { "/healthz": { status: "ok", features: { editor: true } } };
+    const left = [{ chapter: "제 1 장 서론", section: "", paragraph: "p1", sentence: "문장", chosen: "12건", value: "15건" }];
+    const view: OwnView = structuredClone({ ...chosen("12건", { left }), ...notices });
+    const s1 = view.report.chapters[0]!.sections[0]!;
+    s1.blocks = [...s1.blocks, { ...para("p9", "", ["hand"]) }];
+    const first = open(view, on);
+    const at = (x: HTMLElement) => within(x).getAllByTestId("editor-link").map((a) => new URL((a as HTMLAnchorElement).href).searchParams.get("at"));
+    expect(within(await box()).queryByRole("button", { name: /편집 화면/ })).toBeNull();
+    await within(await box()).findAllByTestId("editor-link");
+    expect(at(within(await box()).getByTestId("left-n1"))).toEqual(["p1"]);
+    expect(at(within(await box()).getByTestId("outside-text"))).toEqual(["front.title", "c2", "s1"]);
+    const part = await showPart("제1장 서론");
+    expect(at(part)).toEqual(["s1", "t1", "f1.title", "p9"]);
+    expect(at(await step("body"))[0]).toBe("s1"); // 이 부분을 — 첫 절부터
+    await expectNoA11yViolations(first.container);
+    first.unmount();
+    const writing = open(view, { ...on, ...WRITING });
+    await showPart("제1장 서론");
+    await within(await box()).findByText("쓰는 동안에는 고를 수 없습니다.");
+    expect(screen.queryAllByTestId("editor-link")).toHaveLength(0);
+    writing.unmount();
+    open({ ...view, editable: false, shared: true } as unknown as ReportView, on);
+    await screen.findByTestId("report-part");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryAllByTestId("editor-link")).toHaveLength(0);
+    // 서버가 잘못 실어 보내도 공유받은 사람에게는 남은 숫자의 안내를 그리지 않는다
+    expect(screen.queryAllByTestId("number-left")).toHaveLength(0);
   });
   it("다시 쓰기 전이면 다시 쓰기부터 권하고, 많으면 접으며, 남은 것이 없거나 칸이 없으면 목록도 없다", async () => {
     const left = Array.from({ length: 7 }, (_, i) => ({ chapter: "제 1 장 서론", section: "", paragraph: "p1", sentence: `문장 ${i}`, chosen: "12건", value: "15건" }));
