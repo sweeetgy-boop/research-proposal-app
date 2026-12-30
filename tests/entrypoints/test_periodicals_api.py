@@ -166,11 +166,11 @@ def body_for(tail: str) -> dict:
         "/plan": {"picks": []},
         "/content": {"content": {"kind": "weekly"}},
         "/proposals": {"slot": "lead.meaning", "checked": True},
-        "/compared": {"keys": ["0" * 16], "checked": True},
         "/notify": {"on": True},
+        "/compared": {"keys": ["0" * 16], "checked": True},
     }
-    plain = ("", "/notify", "/ai/find", "/ai/plan", "/ai/write", "/ai/topics", "/ai/cover")
-    plain = (*plain, "/ai/compare", "/stop", "/check")
+    plain = ("", "/ai/find", "/ai/plan", "/ai/write", "/ai/topics", "/ai/cover", "/ai/compare")
+    plain = (*plain, "/stop", "/check", "/notify")
     return ({} if tail in plain else {"base_version": 1}) | bodies.get(tail, {})
 
 
