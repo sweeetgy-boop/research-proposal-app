@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -21,6 +21,7 @@ from rra.config_loader import (
     allowed_domains,
     api_config,
     auth_config,
+    backup_tier,
     compose_policy,
     credential_status,
     data_location,
@@ -315,9 +316,15 @@ def llm_available(settings: Settings, *, stage: str = DEFAULT_STAGE) -> bool:
 
 
 def build_llm(
-    settings: Settings | None = None, *, stage: str = DEFAULT_STAGE, provider: str | None = None
+    settings: Settings | None = None,
+    *,
+    stage: str = DEFAULT_STAGE,
+    provider: str | None = None,
+    backup: bool = False,
 ):
     """LLMPort 구현체. 단계별 model·max_tokens 에 바인딩된 인스턴스를 돌려준다.
+
+    backup: 그 단계를 대신할 모델(stages.<단계>.backup_tier, ADR 0146).
 
     보안 H: provider 가 로컬인데 base_url 이 루프백이 아니면 여기서 예외가 나며 기동하지 않는다.
     보안 C: 원격 provider(gemini·openai)는 base_url 호스트가 allowed_domains 에 있어야 한다.
@@ -326,7 +333,9 @@ def build_llm(
     from rra.adapters.llm import OpenAICompatLLM
 
     settings = settings or load_settings()
-    llm = _build_openai_compat(OpenAICompatLLM, settings, stage=stage, provider=provider)
+    llm = _build_openai_compat(
+        OpenAICompatLLM, settings, stage=stage, provider=provider, backup=backup
+    )
     if llm.provider == "gemini":  # 일일 전체 호출 상한 (레인 A) — 모든 gemini 단계가 같은 카운터
         budget = build_review_budget(settings)
         if budget is not None:
@@ -355,6 +364,21 @@ def build_review_budget(settings: Settings | None = None):
 
 
 _LLM_STATUS: dict[str, Any] = {}
+
+
+def build_backup(settings: Settings, stage: str) -> dict[str, Any]:
+    """이름표를 나눈 단계의 자리 이름과 대신할 모델(ADR 0146) — `ArgonFirst`·`MakeFigures` 의
+    tier·backup·backup_model·backup_tier 인자. backup_tier 가 없으면 이름표 칸만."""
+    out: dict[str, Any] = {"tier": llm_config(settings, stage)["tier"]}
+    if out["tier"] is None or backup_tier(settings, stage) is None:
+        return out
+    cfg = llm_config(settings, stage, backup=True)
+    return {
+        **out,
+        "backup": build_llm(settings, stage=stage, backup=True),
+        "backup_model": str(cfg["served_model"] or cfg["model"]),
+        "backup_tier": cfg["tier"],
+    }
 
 
 def build_llm_status(settings: Settings | None = None):
@@ -557,6 +581,7 @@ def _build_openai_compat(
     provider: str | None,
     read_timeout: float | None = None,
     attempts: int | None = None,
+    backup: bool = False,
     **extra,
 ):
     """OpenAI 호환 어댑터 공용 조립 — 텍스트(build_llm)·이미지(build_vision_reader). 원격 provider
@@ -568,14 +593,16 @@ def _build_openai_compat(
     from rra.adapters.llm.rate_limiter import limiter_for
 
     settings = settings or load_settings()
-    cfg = llm_config(settings, stage, provider=provider)
+    cfg = llm_config(settings, stage, provider=provider, backup=backup)
     if not llm_key_present(settings, cfg):
         env = f"RRA_{cfg['api_key_field'].upper()}"
         raise LLMUnavailable(f"provider={cfg['provider']} 의 키가 .env 에 없습니다: {env}")
     key = (
         getattr(settings, cfg["api_key_field"]).get_secret_value() if cfg["api_key_field"] else None
     )
-    limiter = limiter_for(cfg["provider"], **cfg["rate"]) if cfg.get("rate") else None
+    limiter = None
+    if cfg.get("rate"):  # 동시 실행·분당 상한은 provider 가 함께, 429 멈춤은 모델마다 (ADR 0146)
+        limiter = limiter_for(cfg["provider"], **cfg["rate"]).for_model(cfg["model"])
     # Argon 연결 상태(ADR 0055) — gemini 호출 결과만 기록한다 (로컬 mlx 는 기록하지 않는다)
     status = build_llm_status(settings) if cfg["provider"] == "gemini" else None
     timeout = dict(cfg["timeout"])
@@ -608,6 +635,10 @@ def _build_openai_compat(
         # 단계별 대기 상한 — 원격 provider 만 (어댑터가 로컬이면 무시한다, ADR 0089)
         stall_seconds=(cfg.get("wait") or {}).get("seconds"),
         stall_retries=int((cfg.get("wait") or {}).get("retries", 1)),
+        max_tokens_factor=cfg["max_tokens_factor"],
+        cache_write=cfg["cache_write"],
+        # 바로 뒤에 대신할 모델이 있는 자리만 — 429 면 기다리지 않고 넘긴다 (ADR 0146)
+        hand_over_on_429=not backup and backup_tier(settings, stage) is not None,
         **extra,
     )
 
@@ -2267,7 +2298,7 @@ def _gemini_images(settings: Settings, *, model: str, budget, cache_dir=None, **
             "gemini",
             concurrency=int(rate.get("concurrency", 4)),
             per_minute=int(rate.get("per_minute", 60)),
-        ),
+        ).for_model(model),
         budget=budget,
         cache_dir=cache_dir,
         # Argon 연결 상태(ADR 0055 덧붙임) — 그림은 gemini_image, 키 무효만 gemini 에도
@@ -2286,8 +2317,9 @@ def build_figures(
     argon=None,
 ):
     """[G] 그림 유스케이스(MakeFigures). figures.yaml enabled=false 면 None.
-    명세·[말로 고치기] 명세 변경은 Argon(review 단계 provider, 예산 래퍼) 먼저, 실패면 로컬 모델
-    (stage figures). review 키가 없으면 로컬 → compose.fallback(예전 순서). 그림은 Nano Banana."""
+    명세·[말로 고치기] 명세 변경은 외부 모델(figure_spec 단계, 예산 래퍼) 먼저 — 가벼운 이름표면
+    실패 때 backup_tier 가 한 번 대신한다(ADR 0146) — 그래도 실패면 로컬 모델(stage figures). 키가
+    없으면 로컬 → compose.fallback(예전 순서). 그림은 Nano Banana."""
     import json
 
     from rra.adapters.figures import fit_aspect, image_size, shrink_image
@@ -2302,12 +2334,15 @@ def build_figures(
         llm = build_llm(settings, stage=cfg["spec_stage"])
     if images is None and not settings.fake_llm:
         images = build_image_generator(settings)
-    if argon is None and not settings.fake_llm and llm_available(settings, stage="review"):
-        argon = build_llm(settings, stage="review")  # gemini 면 BudgetedLLM (일일 상한 공유)
+    remote_stage = _figure_remote_stage(settings)
+    split: dict[str, Any] = {}  # 이름표 칸과 대신할 모델 (backup_tier)
+    if argon is None and not settings.fake_llm and llm_available(settings, stage=remote_stage):
+        argon = build_llm(settings, stage=remote_stage)  # gemini 면 BudgetedLLM (일일 상한 공유)
+        split = build_backup(settings, remote_stage)
     if fallback_llm is None and argon is None and not settings.fake_llm:
         fb = build_compose_fallback(settings)
         fallback_llm = fb["llm"] if fb else None
-    review_cfg = llm_config(settings, "review")
+    remote_cfg = llm_config(settings, remote_stage)
     local_cfg = llm_config(settings, cfg["spec_stage"])
     schemas = {}
     for kind in cfg["kinds"]:
@@ -2352,9 +2387,21 @@ def build_figures(
         ocr=_figure_ocr(cfg) if images is not None and not settings.fake_llm else None,
         clock=system.utc_stamp,
         argon=argon,
-        argon_model=str(review_cfg["served_model"] or review_cfg["model"]),
+        argon_model=str(remote_cfg["served_model"] or remote_cfg["model"]),
         local_model=str(local_cfg["served_model"] or local_cfg["model"]),
+        **split,
     )
+
+
+def _figure_remote_stage(settings: Settings) -> str:
+    """그림 명세를 맡는 외부 단계 — figure_spec. 그 단계가 없는 설정이면 종전처럼 review."""
+    try:
+        llm_config(settings, FIGURE_SPEC_STAGE)
+    except KeyError as exc:
+        if FIGURE_SPEC_STAGE in (read_config("llm.yaml", settings).get("stages") or {}):
+            raise exc  # 단계는 있는데 이름표가 틀렸다 — 말없이 review 로 내려가지 않는다
+        return "review"
+    return FIGURE_SPEC_STAGE
 
 
 def _figure_ocr(cfg):
@@ -2378,10 +2425,16 @@ def active_report_jobs(settings: Settings) -> int:
 
 
 def active_periodical_jobs(settings: Settings) -> int:
-    """뒤에서 도는 정기 보고서 작업의 수 (ADR 0147) — `rra runs active` 가 함께 센다."""
+    """뒤에서 도는 정기 보고서 작업의 수 (ADR 0147) — `rra runs active` 가 함께 센다.
+    기능이 꺼졌거나 설정 폴더를 모르면 0 — 배포 전 확인이 이 기능 때문에 멈추지 않게."""
     from rra.adapters.periodicals.file_store import active_issues
-    from rra.config_loader import feature_data_dir
+    from rra.config_loader import feature_config, feature_data_dir
+    from rra.domain.models.periodical_settings import PeriodicalSettings
 
+    if getattr(settings, "config_dir", None) is None:
+        return 0
+    if not feature_config(settings, "periodicals", PeriodicalSettings).enabled:
+        return 0
     return len(active_issues(feature_data_dir(settings, "periodicals")))
 
 
@@ -3010,7 +3063,7 @@ def build_api(
         guest_ai_budget=guest_ai_budget,
         usage=build_usage_reader(settings),
         query_max_chars=int(input_limits(settings).get("query_max_chars", 500)),
-        on_shutdown=manager.generate.llm.aclose,
+        on_shutdown=_closing(manager.generate.llm, *extensions.values()),
         session_auth=SessionAuth(token, sessions),
         public_origin=api_config(settings)["public_origin"],
         static_dir=static,
@@ -4248,6 +4301,7 @@ def build_list_forms(settings: Settings | None = None, *, forms=None, renderer=N
 # ── 과제 폴더·작업 문서·확장 지점 (ADR 0092) ─────────────────
 COMPOSE_EXT_PACKAGE = "rra.compose_ext"
 # 기능이 자기 단계(llm.yaml stages.<기능>)를 두지 않았을 때의 기본 단계
+FIGURE_SPEC_STAGE = "figure_spec"  # 그림 명세의 외부 모델 단계 (ADR 0146)
 WORKSPACE_STAGE = "workspace"
 WORKSPACE_LOCAL_STAGE = "compose"  # 외부 모델이 오류일 때 대신 쓰는 로컬 단계
 # /healthz features 에서 앱이 이미 쓰는 이름 — 확장 모듈 이름으로 쓸 수 없다
@@ -4378,11 +4432,14 @@ def build_ask(
     if llm is not None and settings.fake_llm:
         return ArgonFirst(None, llm)
     argon = local = None
+    split: dict[str, Any] = {}  # 이름표 칸과 대신할 모델 (backup_tier)
     if llm_available(settings, stage=stage):
         try:
             argon = build_llm(settings, stage=stage)
         except (LLMUnavailable, KeyError, ValueError):
             argon = None
+    if argon is not None:  # backup_tier 가 틀리면 기동을 멈춘다
+        split = build_backup(settings, stage)
     try:
         local = llm if llm is not None else build_llm(settings, stage=WORKSPACE_LOCAL_STAGE)
         local_cfg = llm_config(settings, WORKSPACE_LOCAL_STAGE)
@@ -4394,6 +4451,8 @@ def build_ask(
         local_gate=local_slot.acquire if local_slot is not None else None,
         argon_model=str(stage_cfg.get("served_model") or stage_cfg.get("model") or "argon"),
         local_model=str(local_cfg.get("served_model") or local_cfg.get("model") or "local"),
+        stage=stage,
+        **split,
     )
 
 
@@ -4453,6 +4512,21 @@ def extension_names(package: str = COMPOSE_EXT_PACKAGE) -> list[str]:
     if paths is None:
         return []
     return sorted(m.name for m in pkgutil.iter_modules(paths) if not m.name.startswith("_"))
+
+
+def _closing(*things: Any) -> Callable[[], Any]:
+    """앱이 꺼질 때 `aclose` 가 있는 것을 차례로 닫는다 — 하나가 실패해도 나머지는 닫는다."""
+
+    async def close() -> None:
+        for thing in things:
+            if (aclose := getattr(thing, "aclose", None)) is None:
+                continue
+            try:
+                await aclose()
+            except Exception as e:
+                logger.warning("shutdown.close kind=%s", type(e).__name__)
+
+    return close
 
 
 def build_extensions(parts, *, package: str = COMPOSE_EXT_PACKAGE) -> dict[str, Any]:

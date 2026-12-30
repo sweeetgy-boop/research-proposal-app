@@ -147,10 +147,12 @@ def writes(app) -> list[tuple[str, str]]:
     ]
 
 
-async def test_every_write_is_refused_to_guests_and_strangers(app):
+def body_for(tail: str) -> dict:
+    """받는 꼴에 맞는 본문 — 꼴이 틀려 거절된 것을 권한 거절로 잘못 보지 않게."""
     bodies = {
         "": {"kind": "weekly", "day": "2026-12-07"},
         "/ai/items": ENTRY,
+        "/items/n1": {"title": "새 제목"},
         "/picks": {"picks": []},
         "/weeks": {"weeks": []},
         "/plan": {"picks": []},
@@ -169,15 +171,18 @@ async def test_every_write_is_refused_to_guests_and_strangers(app):
         "/stop",
         "/check",
     )
+    return ({} if tail in plain else {"base_version": 1}) | bodies.get(tail, {})
+
+
+async def test_every_write_is_refused_to_guests_and_strangers(app):
     async with client_for(app) as c, client_for(app) as anon:
         g = await guest(c)
         found = writes(app)
-        assert len(found) == 19
+        assert len(found) == 20
         for method, path in found:
-            tail = path.removeprefix(BASE).removeprefix("/{issue_id}")
+            tail = path.removeprefix(BASE).removeprefix("/{issue_id}").replace("{item}", "n1")
             url = path.replace("{issue_id}", "weekly-20261207").replace("{item}", "n1")
-            body = ({} if tail in plain else {"base_version": 1}) | bodies.get(tail, {})
-            more = {"json": body, "params": {"base_version": 1}}
+            more = {"json": body_for(tail), "params": {"base_version": 1}}
             r = await c.request(method, url, headers=g, **more)
             assert r.status_code == 403, (method, path, r.text)
             assert (await anon.request(method, url, **more)).status_code in (401, 403), path
@@ -239,6 +244,18 @@ async def test_an_article_pasted_by_hand(app):
         (item,) = got["items"]
         assert item["origin"] == "entered" and got["entered"] == item["id"]
         assert text not in (await c.get(url, headers=h)).text
+        assert "terms" not in item
+        entry["base_version"] = got["version"]
+        twice = ok(await c.post(f"{url}/ai/items", headers=h, json=entry), 422)
+        assert twice["code"] == "same_entry"
+        entry |= {"replace": True, "title": "홍길동 가상공사 사장, 새 노선 발표"}
+        got = ok(await c.post(f"{url}/ai/items", headers=h, json=entry), 201)
+        assert [i["id"] for i in got["items"]] == [item["id"]]
+        assert "item_title" in {p["code"] for p in got["problems"]}
+        better = {"base_version": got["version"], "title": "가상공사, 새 노선 발표"}
+        got = ok(await c.put(f"{url}/items/{item['id']}", headers=h, json=better))
+        assert got["items"][0]["title"] == better["title"]
+        assert "item_title" not in {p["code"] for p in got["problems"]}
         entry |= {"url": "javascript:x", "base_version": got["version"]}
         bad = ok(await c.post(f"{url}/ai/items", headers=h, json=entry), 422)
         assert bad["code"] == "entry_rejected"
@@ -265,21 +282,84 @@ async def test_a_new_edition_does_not_hide_the_published_one(app):
         assert (await reader.get(f"{url}?edition=1", headers=g)).status_code == 200
 
 
-async def test_admin_token_can_make(app):
-    async with client_for(app) as c:
-        assert ok(await c.get(f"{BASE}/about", headers=AUTH))["can_make"] is True
+async def test_admin_token_only_looks(app):
+    async with client_for(app) as c, client_for(app) as admin:
+        one = await made(c, await staff(c))
+        assert ok(await admin.get(f"{BASE}/about", headers=AUTH))["can_make"] is False
+        url = f"{BASE}/{one['id']}"
+        seen = ok(await admin.get(url, headers=AUTH))
+        assert seen["editable"] is False and seen["content"]
+        for path in (f"{url}/progress", f"{url}/pages", f"{BASE}/periods"):
+            assert (await admin.get(path, headers=AUTH)).status_code == 200, path
+        assert ok(await admin.post(f"{url}/check", headers=AUTH))["problems"] == []
+        at = {"base_version": one["version"]}
+        for method, path in writes(app):
+            if path.endswith("/check"):
+                continue
+            path = path.replace("{issue_id}", one["id"]).replace("{item}", "n1")
+            tail = path.removeprefix(url).removeprefix(BASE)
+            more = {"json": body_for(tail), "params": at}
+            r = await admin.request(method, path, headers=AUTH, **more)
+            assert r.status_code == 403, (method, path, r.text)
+        assert ok(await admin.get(url, headers=AUTH))["version"] == one["version"]
+
+
+async def test_one_broken_edition_does_not_hide_the_others(app):
+    from rra.application.ports.periodical_store import PeriodicalUnreadable
+
+    async with client_for(app) as c, client_for(app) as reader:
+        h = await staff(c)
+        done = await fixed(c, h)
+        at = {"base_version": done["version"]}
+        ok(await c.post(f"{BASE}/{done['id']}/reopen", headers=h, json=at))
+        other = ok(await c.post(BASE, headers=h, json={"kind": "weekly", "day": "2026-11-03"}), 201)
+        desk = app.state.api_context.services["periodicals"]
+        real = desk.store.edition
+
+        def broken(issue_id, edition):
+            if issue_id == done["id"]:
+                raise PeriodicalUnreadable("보고서 파일을 읽지 못했습니다.")
+            return real(issue_id, edition)
+
+        desk.store.edition = broken
+        rows = ok(await c.get(BASE, headers=h))["issues"]
+        assert {r["id"]: r.get("unreadable", False) for r in rows} == {
+            done["id"]: True, other["id"]: False,
+        }  # fmt: skip
+        assert ok(await reader.get(BASE, headers=await guest(reader)))["issues"] == []
+
+
+async def test_the_desk_is_closed_with_the_app(app):
+    closed = []
+
+    async def aclose():
+        closed.append(1)
+
+    app.state.api_context.services["periodicals"].aclose = aclose
+    async with app.router.lifespan_context(app):
+        assert closed == []
+    assert closed == [1]
 
 
 def test_running_issues_are_counted_before_a_deploy(tmp_path):
     from rra.adapters.periodicals.file_store import FilePeriodicalStore
     from rra.composition import active_periodical_jobs
     from rra.settings import Settings
-    from tests.periodicals import issue
+    from tests.periodicals import CONFIG, issue
 
-    settings = Settings(_env_file=None, data_dir=tmp_path / "data")
-    assert active_periodical_jobs(settings) == 0
+    folder = tmp_path / "config"
+    folder.mkdir()
+    text = (CONFIG / "periodicals.yaml").read_text(encoding="utf-8")
+    on = re.sub(r"(?m)^enabled: false", "enabled: true", text)
+    assert on != text
+    (folder / "periodicals.yaml").write_text(on, encoding="utf-8")
+    settings = Settings(_env_file=None, data_dir=tmp_path / "data", config_dir=folder)
+    assert active_periodical_jobs(settings) == 0  # 폴더가 아직 없다
     store = FilePeriodicalStore(tmp_path / "data" / "periodicals")
     claim = store.claim(store.create(issue())[0].id)
     assert active_periodical_jobs(settings) == 1
+    (folder / "periodicals.yaml").write_text(text, encoding="utf-8")
+    assert active_periodical_jobs(settings) == 0  # 기능이 꺼졌다
+    (folder / "periodicals.yaml").write_text(on, encoding="utf-8")
     claim.release()
     assert active_periodical_jobs(settings) == 0

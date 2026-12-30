@@ -521,7 +521,7 @@ def test_healthz_llm_carries_the_model_names_from_the_table(tmp_path):
     shipped = Settings(_env_file=None, data_dir=tmp_path / "d")
     view = build_llm_health(shipped)()
     assert set(view) == {"gemini", "since", "models"}
-    assert set(view["models"]) == {"main", "fast"} and all(view["models"].values())
+    assert set(view["models"]) == {"main", "fast", "light"} and all(view["models"].values())
 
 
 def test_image_generator_is_off_when_the_config_names_no_image_model(gemini_dir, tmp_path, caplog):

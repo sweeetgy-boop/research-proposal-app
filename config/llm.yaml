@@ -26,6 +26,12 @@ providers:
     models:
       main: {model: gemini-4-carbon, label: Gemini 4 Carbon, reasoning_effort: low}
       fast: {model: gemini-4-carbon, label: Gemini 4 Carbon, reasoning_effort: low}
+      # light (ADR 0146): 그림 명세·발표자료·홍보문·문서 다듬기. 쓰는 단계는 backup_tier: main 을 함께 적는다 —
+      #   오류·한도·무응답·빈 답·규칙에 모두 걸린 답이면 main 이 한 번 대신한다. 유사과제 판정·초안·최종 검토·
+      #   타당성 검토서는 main 그대로(판정 기준 불변). 되돌리기: 단계의 tier 줄을 지우고 API 를 다시 시작한다.
+      #   max_tokens_factor: 이 모델은 추론 토큰을 max_tokens 안에 함께 센다(측정: 답 987 + 추론 1,513). 단계·기능의
+      #   max_tokens 에 이 배수를 곱해 보내고 limits.max_tokens_cap 에서 멈춘다. 쓴 만큼만 청구된다.
+      light: {model: gemini-helium, label: Gemini Helium, reasoning_effort: low, max_tokens_factor: 4}
     # 그림 생성(Nano Banana Pro, config/figures.yaml) — generateContent 이미지 출력. base_url 의 /openai/ 를 뗀 네이티브 경로를 쓴다
     image_model: gemini-3-pro-image
     # 정기 보고서(주간·월간)의 표지 그림 (ADR 0147, config/periodicals.yaml) — 위 image_model(제안서 그림)과 따로다.
@@ -123,6 +129,10 @@ prices:
   unknown: {input: 10, output: 50}
 
 # 단계별 설정. provider 를 적지 않으면 기본 provider. model 을 적지 않으면 provider 표의 model.
+# backup_tier: 그 단계의 이름표가 실패했을 때 한 번 대신할 이름표, backup_wait: 그때의 대기 상한(없으면 wait).
+#   가벼운 모델의 wait 는 짧게(측정 최대 16초의 약 2배, 다시 보내지 않음) — 30 + 60×2 = 150초로 대기 상한 안이다(429·교정 재요청 제외).
+# cache_write: false — 이 단계의 요청은 캐시에 새로 쓰지 않는다. 2027-01-12 부터 Gemini 4 의 캐시 쓰기가 입력 단가의
+#   1.25배다(4,096 토큰이 넘는 요청). 측정에서 4,096 토큰을 넘으면서 캐시를 한 번도 읽지 못한 단계만 끈다(ADR 0146).
 stages:
   expand:    {max_tokens: 512}
   summarize: {max_tokens: 400}
@@ -135,9 +145,9 @@ stages:
   # 화면에 "응답 지연" 을 보인다. 로컬(mlx) 호출에는 쓰지 않는다. 값은 2026-12-15 carbon 측정 최대의 약 2배
   # (docs/model-refresh-2026-12-15.md — 섹션 최대 20.8초·판정 28.4초·최종 검토 24.9초, 드문 긴 지연 200~270초).
   # 사용자가 기다리는 최대 = seconds × (1 + retries) + 대체 경로 시간 (3분 안 — ADR 0089 표).
-  compose:   {max_tokens: 2000, fallback: gemini, wait: {seconds: 45, retries: 1}}
+  compose:   {max_tokens: 2000, fallback: gemini, cache_write: false, wait: {seconds: 45, retries: 1}}
   critique:  {max_tokens: 800}
-  review:    {provider: gemini, max_tokens: 6000, wait: {seconds: 60, retries: 1}}     # 검토 = 이름표 main (키 없으면 review_skipped)
+  review:    {provider: gemini, max_tokens: 6000, cache_write: false, wait: {seconds: 60, retries: 1}}     # 검토 = 이름표 main (키 없으면 review_skipped)
   # 짧은 작업 — 이름표 fast. 검색어 만들기(live_search.yaml keywords.stage)·유사과제 같음 판정(overlap.yaml judgment.stage)
   keywords:  {provider: gemini, tier: fast, max_tokens: 400}
   judge:     {provider: gemini, tier: fast, max_tokens: 1500, wait: {seconds: 40, retries: 1}}
@@ -155,9 +165,13 @@ stages:
   diagnose: {provider: gemini, tier: fast, max_tokens: 1500}
   # 과제 폴더의 문서 기능(타당성 검토서·연구계획서·동향 보고서 …, ADR 0092)의 기본 단계 = 검토와 같은 Gemini(main).
   # 기능이 자기 단계 이름(stages.<기능>)을 두지 않으면 이 설정을 쓴다. 실패하면 clarify(로컬)가 대신한다
-  workspace: {provider: gemini, max_tokens: 4000, wait: {seconds: 60, retries: 1}}
+  workspace: {provider: gemini, max_tokens: 4000, cache_write: false, wait: {seconds: 60, retries: 1}}
+  # 가벼운 이름표를 쓰는 문서 기능 (ADR 0146) — 발표자료·홍보문·문서 다듬기. 4,096 토큰을 넘지 않아 캐시 칸은 두지 않는다
+  slides: {provider: gemini, tier: light, backup_tier: main, max_tokens: 4000, wait: {seconds: 30, retries: 0}, backup_wait: {seconds: 60, retries: 1}}
+  promo: {provider: gemini, tier: light, backup_tier: main, max_tokens: 4000, wait: {seconds: 30, retries: 0}, backup_wait: {seconds: 60, retries: 1}}
+  refine: {provider: gemini, tier: light, backup_tier: main, max_tokens: 4000, wait: {seconds: 30, retries: 0}, backup_wait: {seconds: 60, retries: 1}}
   # 연구보고서 본문 (ADR 0137) — 절마다 자료 묶음 하나를 보내고 문단 여러 개를 받는다
-  final_report: {provider: gemini, max_tokens: 8000, wait: {seconds: 90, retries: 1}}
+  final_report: {provider: gemini, max_tokens: 8000, cache_write: false, wait: {seconds: 90, retries: 1}}
   # 연구보고서의 문장을 원문과 견주기 (final_report.yaml compare) = 이름표 fast. 로컬이 대신하지 않는다
   final_report_compare: {provider: gemini, tier: fast, max_tokens: 4000, wait: {seconds: 60, retries: 1}}
   # 편집 화면의 고른 문단 고치기(ADR 0134, config/editor.yaml ai) = 이름표 main. 실패하면 clarify(로컬)가 대신한다
@@ -170,7 +184,16 @@ stages:
   # 고친 문단을 원래 글과 견주기 (editor.yaml ai.compare, ADR 0145) = 이름표 fast. 로컬이 대신하지 않는다.
   # 사람이 화면에서 기다리므로 짧게 — 넘으면 규칙이 찾은 것을 모두 보인다
   editor_compare: {provider: gemini, tier: fast, max_tokens: 4000, wait: {seconds: 25, retries: 0}}
-  # [G] 그림 명세(JSON) 작성 = 로컬 모델. 교정 재요청 1회 뒤에도 실패하면 compose.fallback 과 같은 provider 가 대신 쓴다
+  # [G] 그림 명세·기법 고르기·[말로 고치기] = 가벼운 이름표, 실패하면 main, 그래도 실패하면 아래 figures(로컬)
+  figure_spec:
+    provider: gemini
+    tier: light
+    backup_tier: main
+    max_tokens: 6000
+    cache_write: false
+    wait: {seconds: 30, retries: 0}
+    backup_wait: {seconds: 60, retries: 1}
+  # 그림 명세의 로컬 모델 (figures.yaml spec_stage). 외부 키가 없으면 이것이 먼저 쓰고 compose.fallback 이 대신한다
   figures: {max_tokens: 1500}
 
 # [3] 초안 작성 순서 (ADR 0032, 2026-10-28 소유자 승인). 키가 없으면 local(예전 흐름)

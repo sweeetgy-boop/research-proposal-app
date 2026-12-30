@@ -5,15 +5,19 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timedelta
 
+import pytest
+
 from rra.adapters.periodicals.memory_store import MemoryPeriodicalSchedule
+from rra.application.ports.periodical_store import PeriodicalUnreadable
 from rra.application.ports.server_work import ServerWorkPort
 from rra.application.services.periodical_desk import Step
-from rra.application.services.scheduled_drafts import ScheduleBoard, ScheduledDrafts
+from rra.application.services.scheduled_drafts import ScheduleBoard, ScheduleBusy, ScheduledDrafts
 from rra.domain.models.notification import Delivery
 from rra.domain.models.periodical import ScheduledTry, SourceFailure, SourceFind
 from rra.domain.models.periodical_settings import ScheduleSettings, ScheduleSlot
 from rra.domain.rules import periodical_flow as flow
-from rra.domain.rules.periodical_schedule import KST, SCHEDULE_OWNER
+from rra.domain.rules.periodical_flow import SCHEDULE_OWNER
+from rra.domain.rules.periodical_schedule import KST
 from tests.periodicals import (
     OWNER,
     FakeDownSource,
@@ -75,12 +79,14 @@ def made(conf=None, now=MONDAY, **update):
 
     for name in list(parts):
         parts[name] = update.pop(name, parts[name])
+    registered = update.pop("registered", lambda owner: True)
     d = update.pop("desk", None) or desk(
         settings=conf or cfg(), **{"sources": quiet_sources(), **update}
     )
     drafts = ScheduledDrafts(
         desk=d,
         create=d.open,
+        registered=registered,
         now=lambda: now,
         clock=lambda: "2027-02-01T00:00:00+00:00",
         sleep=sleep,
@@ -130,6 +136,75 @@ async def test_with_nobody_watching_the_admin_is_told():
     drafts = made()
     await drafts.run()
     assert [(n.audience, n.user) for n in drafts.notifier.sent] == [("admin", None)]
+
+
+async def test_a_removed_staff_number_is_not_the_only_receiver():
+    drafts = made(registered=lambda owner: owner == "staff-a")
+    drafts.book.watch("staff-gone", True)
+    await drafts.run()
+    assert [n.audience for n in drafts.notifier.sent] == ["admin"]
+    drafts = made(registered=lambda owner: owner == "staff-a")
+    for owner in ("staff-gone", "staff-a"):
+        drafts.book.watch(owner, True)
+    await drafts.run()
+    assert [n.user for n in drafts.notifier.sent] == ["staff-a"]
+
+
+class BrokenBook(MemoryPeriodicalSchedule):
+    def __init__(self, *broken):
+        super().__init__()
+        for name in broken:
+            setattr(self, name, self._fail)
+
+    def _fail(self, *args):
+        raise PeriodicalUnreadable("지어낸 까닭")
+
+
+@pytest.mark.parametrize("why", ["watchers", "registered"])
+async def test_receivers_that_cannot_be_read_stop_neither_turn(why):
+    def broken(owner):
+        raise ValueError(owner)
+
+    more = {"book": BrokenBook("watchers")} if why == "watchers" else {"registered": broken}
+    drafts = made(cfg(monthly=True), now=WEDNESDAY, **more)
+    if why == "registered":
+        drafts.book.watch("staff-a", True)
+    assert results(await drafts.run()) == [(W, "made"), (M, "made")]
+    assert [n.audience for n in drafts.notifier.sent] == ["admin", "admin"]
+    assert all("읽지 못해 관리자에게" in n.title for n in drafts.notifier.sent)
+    assert all(t.told for t in drafts.book.tries())
+
+
+async def test_a_notice_that_breaks_does_not_stop_the_next_turn():
+    class Broken(Notes):
+        async def notify(self, notification):
+            raise RuntimeError
+
+    drafts = made(cfg(monthly=True), now=WEDNESDAY, notifier=Broken())
+    assert results(await drafts.run()) == [(W, "made"), (M, "made")]
+    assert not any(t.told for t in drafts.book.tries())
+
+
+async def test_a_result_that_cannot_be_written_does_not_stop_the_next_turn():
+    drafts = made(cfg(monthly=True), now=WEDNESDAY, book=BrokenBook("finish"))
+    assert results(await drafts.run()) == [(W, "made"), (M, "made")]
+
+
+@pytest.mark.parametrize("part", ["tries", "hold", "begin"])
+async def test_a_broken_record_makes_nothing_and_tells_the_admin_once_a_day(part):
+    drafts = made(book=BrokenBook(part))
+    assert await drafts.wait() is False
+    for _ in range(2):
+        with pytest.raises(PeriodicalUnreadable):
+            await drafts.run()
+    assert drafts.desk.store.ids() == []
+    [note] = drafts.notifier.sent
+    assert (note.audience, note.letter) == ("admin", "periodical_unfinished")
+    assert "예약 기록" in note.title
+    drafts._now = lambda: MONDAY + timedelta(days=1)
+    with pytest.raises(PeriodicalUnreadable):
+        await drafts.run()
+    assert len(drafts.notifier.sent) == 2 and not drafts.book.held()
 
 
 class Empty(FakePeriodicalSource):
@@ -265,7 +340,9 @@ async def test_too_long_is_a_failure():
 async def test_only_one_run_at_a_time():
     drafts = made()
     claim = drafts.book.hold()
-    assert await drafts.run() == [] and drafts.desk.store.ids() == []
+    with pytest.raises(ScheduleBusy):
+        await drafts.run()
+    assert drafts.desk.store.ids() == [] and drafts.notifier.sent == []
     claim.release()
     assert results(await drafts.run()) == [(W, "made")] and not drafts.book.held()
 

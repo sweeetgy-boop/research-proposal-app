@@ -464,7 +464,11 @@ REASONING_EFFORTS = ("low", "medium", "high")
 
 
 def llm_config(
-    settings: Settings, stage: str = DEFAULT_STAGE, *, provider: str | None = None
+    settings: Settings,
+    stage: str = DEFAULT_STAGE,
+    *,
+    provider: str | None = None,
+    backup: bool = False,
 ) -> dict[str, Any]:
     """llm.yaml + 환경변수를 합쳐 단계별 LLM 설정을 만든다. 순수 딕셔너리 계산.
 
@@ -472,6 +476,8 @@ def llm_config(
     yaml provider. 접속 정보(base_url·model·served_model·json_mode·reasoning_effort)는
     providers[provider] 에서, 없으면 예전 방식의 최상위 키에서. RRA_LLM_BASE_URL 은 기본 provider 를
     쓸 때만 base_url 을 덮는다.
+    backup=True 면 그 단계를 **대신할** 모델의 설정(`backup_tier`·`backup_wait`, ADR 0146) — 단계에
+    backup_tier 가 없으면 KeyError (있는지는 `backup_tier(settings, stage)` 로 먼저 본다).
     키 값은 돌려주지 않는다 — 어떤 settings 필드를 쓸지(api_key_field)만.
     """
     cfg = read_config("llm.yaml", settings)
@@ -479,6 +485,8 @@ def llm_config(
     if stage not in stages:
         raise KeyError(f"config/llm.yaml 의 stages 에 {stage!r} 가 없습니다: {sorted(stages)}")
     stage_cfg = stages[stage] or {}
+    if backup:
+        stage_cfg = _backup_stage(stage, stage_cfg)
     limits = cfg.get("limits") or {}
     timeout = cfg.get("timeout") or {}
     retries = cfg.get("retries") or {}
@@ -534,6 +542,10 @@ def llm_config(
         "api_key_field": LLM_KEY_FIELDS.get(chosen),
         "reasoning_effort": str(effort) if effort is not None else None,
         "max_tokens": int(stage_cfg.get("max_tokens", 1024)),
+        # 추론 토큰이 max_tokens 안에 세어지는 모델의 여유 배수 (이름표마다, 상한은 max_tokens_cap)
+        "max_tokens_factor": _token_factor(chosen, tier_name, tier.get("max_tokens_factor")),
+        # 캐시 쓰기 — Gemini 만 끌 수 있다. 그 밖의 provider 는 모르는 칸이라 늘 True
+        "cache_write": chosen != "gemini" or _flag(stage, "cache_write", stage_cfg),
         "max_tokens_cap": int(limits.get("max_tokens_cap", 4096)),
         "prompt_max_chars": int(limits.get("prompt_max_chars", 60_000)),
         "temperature": float(stage_cfg.get("temperature", cfg.get("temperature", 0.2))),
@@ -587,6 +599,40 @@ def _stage_wait(stage: str, raw: Any) -> dict[str, Any]:
 
 
 DEFAULT_TIER = "main"
+
+
+def backup_tier(settings: Settings, stage: str) -> str | None:
+    """stages.<단계>.backup_tier — 그 단계의 모델이 실패했을 때 한 번 대신할 이름표 칸(ADR 0146).
+    없거나 단계의 tier 와 같으면 None(대신하지 않는다)."""
+    stage_cfg = (read_config("llm.yaml", settings).get("stages") or {}).get(stage) or {}
+    name = str(stage_cfg.get("backup_tier") or "").strip()
+    return name if name and name != str(stage_cfg.get("tier") or DEFAULT_TIER) else None
+
+
+def _backup_stage(stage: str, stage_cfg: dict[str, Any]) -> dict[str, Any]:
+    """대신할 모델의 단계 설정 — 이름표만 backup_tier 로, 대기 상한은 backup_wait(없으면 wait)."""
+    name = str(stage_cfg.get("backup_tier") or "").strip()
+    if not name:
+        raise KeyError(f"llm.yaml stages.{stage} 에 backup_tier 가 없습니다.")
+    dropped = ("model", "reasoning_effort")  # 단계에 못 박은 값은 앞 모델의 것
+    kept = {k: v for k, v in stage_cfg.items() if k not in dropped}
+    return {**kept, "tier": name, "wait": stage_cfg.get("backup_wait", stage_cfg.get("wait"))}
+
+
+def _token_factor(provider: str, tier: str | None, raw: Any) -> float:
+    value = 1.0 if raw is None else float(raw)
+    if value < 1:
+        raise ValueError(
+            f"providers.{provider}.models.{tier}.max_tokens_factor 는 1 이상이어야 합니다: {raw!r}"
+        )
+    return value
+
+
+def _flag(stage: str, name: str, stage_cfg: dict[str, Any]) -> bool:
+    value = stage_cfg.get(name, True)
+    if not isinstance(value, bool):
+        raise ValueError(f"llm.yaml stages.{stage}.{name} 는 true|false 입니다: {value!r}")
+    return value
 
 
 def _model_tier(

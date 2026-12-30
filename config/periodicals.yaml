@@ -6,28 +6,171 @@ masthead: 철도 연구동향
 department: 철도연구원 기술연구처
 
 lanes:                      # 갈래 — 찾는 차례이자, 두 갈래에 걸친 자료가 남는 차례
-  - {id: news, label: 뉴스·정책, reprinted: true}  # 여러 부처가 함께 낸 보도자료를 하나로
-  - {id: domestic, label: 국내 연구}
-  - {id: overseas, label: 국외 연구, abroad: true}  # 마지막 쪽에 "해외 기관의 수치" 를 밝힌다
-  - {id: patent, label: 특허}
+  # share: 기본 선택에서 먼저 채우는 몫(있을 때). max_picks: 기본 선택의 상한 — 사람은 더 고를 수 있다
+  - {id: news, label: 뉴스·정책, share: 0.6, reprinted: true}  # 여러 부처가 함께 낸 보도자료를 하나로
+  - {id: domestic, label: 국내 연구, max_picks: 2}
+  - {id: overseas, label: 국외 연구, max_picks: 2, abroad: true}  # 마지막 쪽에 "해외 기관의 수치" 를 밝힌다
+  - {id: patent, label: 특허, max_picks: 1}
 
-fields:                     # 분야 — 분야별 소식의 차례. keywords 는 검색어와 분야 가르기에 쓴다
-  - {id: policy, label: 정책, keywords: [철도 정책, 철도 계획, railway policy]}
-  - {id: vehicle, label: 차량, keywords: [철도차량, 대차, 차륜, rolling stock, bogie]}
-  - {id: track, label: 궤도·토목, keywords: [궤도, 레일, 침목, 철도 교량, railway track]}
-  - {id: signal, label: 전기·신호, keywords: [전차선, 철도 신호, 열차제어, catenary, train control]}
-  - {id: safety, label: 안전, keywords: [철도 안전, 철도 사고, railway safety]}
-  - {id: operation, label: 운영, keywords: [열차 운행, 도시철도 개통, train operation]}
-  - {id: ai_data, label: AI·데이터, keywords: [철도 인공지능, 디지털 트윈, railway machine learning]}
+fields:                     # 분야 — 분야별 소식의 차례. keywords 는 분야 가르기에 쓴다. 찾는 말은 자료원의 options 에 있다
+  - {id: policy, label: 정책, keywords: [철도 정책, 철도 계획, 기본계획, 예비타당성, 개정, 지원사업, railway policy, rail policy, rulemaking]}
+  - {id: vehicle, label: 차량, keywords: [철도차량, 전동차, 고속열차, 대차, 차륜, 제동, rolling stock, bogie, railway vehicle, trainset]}
+  - {id: track, label: 궤도·토목, keywords: [궤도, 레일, 침목, 분기기, 노반, 철도 교량, 철도 터널, 지하화, railway track, turnout, ballast, railway bridge]}
+  - {id: signal, label: 전기·신호, keywords: [전차선, 팬터그래프, 급전, 철도 신호, 열차제어, 철도통신, catenary, pantograph, traction power, train control, railway signalling]}
+  - {id: safety, label: 안전, keywords: [철도 안전, 철도 사고, 탈선, 건널목, 승강장 안전문, railway safety, derailment, level crossing]}
+  - {id: operation, label: 운영, keywords: [열차 운행, 배차, 다이어그램, 개통, 혼잡, 운임, 역사, train timetable, train scheduling, railway operation]}
+  - {id: ai_data, label: AI·데이터, keywords: [인공지능, 디지털 트윈, 빅데이터, 자율주행 열차, railway machine learning, railway digital twin]}
 
-# 자료원 — 줄을 더하거나 enabled 만 바꾸면 된다. adapter 는 조립이 아는 이름, options 는 그 어댑터가 읽는다.
-sources: []
+# 자료원 — 줄을 더하거나 enabled 만 바꾸면 된다. adapter 는 조립이 아는 이름(compose_ext/_periodical_sources),
+# options 는 그 어댑터가 읽는다(모르는 칸이면 시작할 때 오류). 새 주소는 security.yaml allowed_domains 에도 적는다.
+#   interval_sec 요청 사이 간격 · max_items 한 번에 받는 상한 · text_seconds 글 읽기에 쓰는 시간의 몫
+#   skip_words   제목에 있으면 뺀다
+sources:
+  - id: molit
+    label: 국토교통부
+    lanes: [news]
+    adapter: molit
+    note: 보도자료 목록에 "공공누리에 따라 누구나 이용"(2026-12-30 확인). 본문은 첨부에만 있다
+    options:
+      interval_sec: 1.5
+      max_items: 60
+      max_pages: 8
+      section: p_sec_4      # 도로철도
+      rail_words: &rail_words
+        - 철도
+        - 열차
+        - 전동차
+        - 지하철
+        - 전철
+        - 고속철
+        - 트램
+        - 경전철
+        - GTX
+        - KTX
+        - SRT
+        - ITX
+        - 코레일
+        - 선로
+        - 궤도
+        - 호선
+        - 경부선
+        - 호남선
+        - 전라선
+        - 중앙선
+        - 경춘선
+        - 경강선
+        - 장항선
+        - 서해선
+        - 동해선
+        - 분당선
+        - 하이퍼튜브
+      road_words: [도로, 국도, 버스, 택시, 자동차, 화물차, 교차로, 휴게소, 터널 개통, 대교]
+      skip_words: [입찰, 채용]
+  - id: korea_kr
+    label: 정책브리핑
+    lanes: [news]
+    adapter: korea_kr
+    note: 글마다 공공누리 유형을 본다 — 제1유형이 아니면 글을 읽지 않는다
+    options:
+      interval_sec: 1.0
+      max_items: 60
+      max_pages: 5          # 한 쪽에 20건
+      search_words: [철도, 지하철]
+      rail_words: *rail_words
+      skip_words: [입찰, 채용, 구매, 조달]
+      skip_agencies: [조달청]
+      read_last: [국토교통부]   # 국토교통부 자료원에서도 읽는다
+  - id: us_fra
+    label: 미국 연방관보
+    lanes: [news]
+    adapter: federal_register
+    note: 1 CFR 2.6 — 제한 없이 옮겨 실을 수 있다(govinfo.gov 원문 확인 2026-12-30)
+    options:
+      interval_sec: 1.0
+      max_items: 100
+      agencies: [federal-railroad-administration]
+  - id: jp_mlit
+    label: 일본 국토교통성
+    lanes: [news]
+    adapter: mlit
+    note: PDL1.0 — 출처를 적고 가공한 사실도 적는다
+    options: {interval_sec: 1.5, max_items: 60}
+  - id: uk_raib
+    label: 영국 철도사고조사국
+    lanes: [news]
+    adapter: govuk
+    note: OGL v3
+    options: {interval_sec: 1.0, max_items: 40, organisation: rail-accident-investigation-branch}
+  - id: uk_orr
+    label: 영국 철도도로청
+    lanes: [news]
+    adapter: orr
+    note: OGL(로고 제외). 최신 10건만 준다
+    options: {interval_sec: 1.0, max_items: 40, skip_words: [newsletter, National Highways]}
+  - id: openalex
+    label: OpenAlex
+    lanes: [domestic, overseas]
+    adapter: openalex
+    note: CC0. 국내 연구 = 한국 기관의 저자가 있는 논문. 키가 없으면 같은 IP 가 하루 약 100번을 나눠 쓴다
+    options:
+      interval_sec: 0.5
+      max_items: 400
+      words: [railway, railroad, high-speed rail, rail transit, urban rail, light rail, metro system,
+              metro station, metro line, metro train, subway, maglev, hyperloop, rail vehicle,
+              wheel-rail, train control system, pantograph-catenary]
+      rail_words: [rail, tram, metro, subway, underground railway, light rail, high-speed train,
+                   maglev, hyperloop, rolling stock, wheelset, bogie, catenary, pantograph]
+      journals:             # 철도 학술지 — 검색어에 걸리지 않아도 받는다
+        - 2210-9706         # Journal of Rail Transport Planning & Management
+        - 0954-4097         # IMechE Part F: Journal of Rail and Rapid Transit
+        - 2324-8378         # International Journal of Rail Transportation
+        - 2662-4745         # Railway Engineering Science
+        - 1738-6225         # 한국철도학회논문집
+      by_lane:              # 한국 학술지는 핵심 학술지 목록에 없거나 초록이 없는 것이 많다
+        domestic: {inside_country: true, core_only: false, need_abstract: false}
+        overseas: {inside_country: false, core_only: true, need_abstract: true}
+  - id: kipris
+    label: KIPRIS
+    lanes: [patent]
+    adapter: kipris
+    note: RRA_KIPRIS_KEY. 공개일·등록일 기준. 실시간 검색과 하루 호출 수를 함께 쓴다
+    options:
+      interval_sec: 0.5
+      max_items: 300
+      ipc: [B61B, B61C, B61D, B61F, B61G, B61H, B61K, B61L, E01B]
+      words: [철도]
+      # 낱말로만 온 특허는 제목이나 요약에 이 말이 뚜렷할 때만 싣는다("자동차, 철도, 선박 등" 은 치지 않는다)
+      rail_words: [철도, 열차, 전동차, 지하철, 고속철, 트램, 전차선, 침목, 분기기, 팬터그래프, 스크린도어, 승강장]
+      lookalikes: [철도금, 강철도, 열차단, 열차폐, 전동차단, 지하철근]   # 글자만 같은 다른 말
+  - id: korail
+    label: 한국철도공사 보도자료
+    lanes: [news]
+    enabled: false          # 공공누리 제4유형(변경금지) — 요약해도 되는지 소유자의 답을 기다린다
+    note: info.korail.com 보도자료 게시판(bbsNo=199). 어댑터는 아직 없다
+  - id: uic
+    label: 국제철도연맹(UIC)
+    lanes: [news]
+    enabled: false          # 사전 허가 없는 복제 금지 — 제목·날짜·링크만 쓸지 소유자의 답을 기다린다
+    note: uic.org 소식 피드. 어댑터는 아직 없다
 
 find:
   max_items_per_lane: 40
   seconds_per_source: 90    # 자료원은 이 안에 받은 데까지 돌려준다
   same_title_days: 3        # 제목이 같으면 발행일이 이만큼 차이 나도 한 소식
   summary_batch: 8
+  summarize: 30             # 규칙 점수로 추린 이만큼만 요약한다. 나머지는 제목·링크 — 고르면 글을 쓸 때 요약한다
+  # 제목에 이 말이 있으면 먼저 본다
+  ahead: [사고조사, 종합대책, 종합계획, 기본계획, near miss, accident, investigation, derailment]
+  # 제목에 이 말이 있으면 행정 공고로 보아 뒤로 돌린다
+  behind: [docket, miscellaneous, qualification, certification, hours of service, petition,
+           request to amend, amendments to, information collection, comment period, 설명회, 채용, 입찰, 인사발령,
+           공청회, 説明会, パブリックコメント]
+  # 소식의 뜻을 바꾸는 말 — 두 제목 가운데 하나에만 있으면 "같은 소식일 수 있음" 을 알리지 않고, 출처
+  # 제목을 고칠 때 뺄 수 없다
+  turned_words: [연기, 중단, 취소, 철회, 재개, 무산, 재추진, 보류, 유보, 백지화, 번복, 정정, 해명, 반박, 지연, 폐지, 변경, 재검토]
+  # 그 밖에 출처 제목에서 뺄 수 없는 말
+  held_words: [부결, 미정, 검토, 계획, 예정, 추진, 요청, 건의, 제안, 목표, 전망, 예상, 기대, 가능, 우려, 의혹, 논란, 실패, 거부, 반대, 불가, 제외,
+    일부, 최대, 최소, 시험, 시범, 시연, 실증, 모의, 조사, 주장, 앞두, 앞둔]
 
 entry:                      # 담당자가 직접 넣는 자료 — 앱은 그 링크를 열지 않는다. 본문은 저장하지 않는다
   max_text_chars: 20000
@@ -35,6 +178,7 @@ entry:                      # 담당자가 직접 넣는 자료 — 앱은 그 �
 
 weekly:
   highlights: 3
+  news: 5                   # 분야별 소식의 건수. 한눈에·핵심 기사에 나온 소식은 다시 싣지 않는다
   palette: navy
   default_image: periodicals/cover3d.jpg
   cover_title_chars: 7      # 한 줄에 한글 7자(빈칸 포함)까지 들어간다. 없으면 text 의 값
@@ -66,6 +210,9 @@ schedule:                   # 예약 실행 — 한국 시간. 기간이 끝난 
 
 text:
   sentence_chars: 120
+  highlight_chars: 100      # 한눈에 한 건의 본문 — 세 건이 한 쪽에 들어가는 길이
+  news_chars: 130           # 분야별 소식 한 건의 본문
+  copied_chars: 30          # 요약이 본문과 이만큼 그대로 겹치면 버린다 (띄어쓰기 빼고)
   word_chars: 6             # 큰 숫자 대신 쓰는 낱말
   cover_title_chars: 10
   cover_subtitle_chars: 30
@@ -158,15 +305,70 @@ palettes:
     on_dark: '#FFFFFF'
     dark_accent: '#FF9B85'
 
-# 수에 붙는 조건 말. 자료의 수에 이런 말이 붙어 있으면(before·after 는 reach 글자 안, attached 는 바로 뒤 —
-# 쉼표·마침표와 다른 수를 넘지 않는다) 그 수를 쓰는 문장에도 이 말이나 accept 가 있어야 한다. 빠지면
-# 확정 전에 알리고 확정을 막는다.
+# 수에 붙는 조건 말. 자료의 수에 before(수 앞 reach 글자 안)·attached(바로 뒤)·after(수 뒤 reach 글자 안)의
+# 말이 붙어 있으면 그 수의 조건이고, 그 수를 쓰는 문장에도 이 말이나 accept* 가 **그 수와 같은 절에** 있어야
+# 한다. 빠지면 확정을 막는다. limit = 바로 그 수를 가리켜야 하는 말, ahead = 앞으로의 일(끝난 일로 적으면 빠진
+# 것), whole = 문장 전체에 걸리는 말. "ㄹ 계획" 은 "줄일 계획"·"할 계획" 을 모두 가리킨다.
 conditions:
-  - {id: at_most, label: 최대, reach: 8, before: [최대, 최고, 최댓값, 'up to', maximum], after: [최댓값], accept: [까지, 이내, 이하]}
-  - {id: about, label: 약, reach: 6, before: [약, 대략, about, approximately, around], attached: [가량, 정도, 안팎, 남짓, 쯤], accept: [여]}
-  - {id: goal, label: 목표, reach: 14, before: [목표, target, goal], after: [목표, target, goal], accept: [계획, 예정, 하기로, 추진]}
-  - {id: or_more, label: 이상, reach: 10, before: ['at least', 'more than', over], attached: [이상, 넘는, 넘게, 초과, 'or more'], accept: [넘]}
-  - {id: or_less, label: 이하, reach: 10, before: ['less than', 'at most', within], attached: [이하, 이내, 미만, 'or less'], accept: [까지, 안에, 못 미치]}
-  - {id: planned, label: 예정, reach: 16, before: ['will be', planned, expected], after: [예정, 할 계획, planned, expected], accept: [계획, 목표, 하기로, 추진, 앞두]}
-  - {id: trial, label: 시연, reach: 14, before: [시연, 시범, 'in trials', demonstration], after: [시연, 시범, 'in trials', demonstration, demonstrated], accept: [시험, 실증]}
-  - {id: claimed, label: 발표, reach: 20, before: [발표에 따르면, 자체 발표, claims, claimed, 'according to'], after: [주장, claims, claimed], accept: [발표, 밝혔, 밝힌, 보고, 따르면]}
+  - id: at_most
+    label: 최대
+    reach: 16
+    limit: true
+    before: [최대, 최고, 최댓값, 많게는, 'up to', 'as long as', 'as much as', 'as many as', maximum]
+    after: [최댓값]
+    accept_attached: [까지, 이내, 이하, 넘지 않]
+  - id: about
+    label: 약
+    reach: 16
+    limit: true
+    before: [약, 대략, about, approximately, around, nearly, almost, roughly]
+    attached: [가량, 정도, 안팎, 남짓, 쯤, 내외]
+    accept_attached: [여]
+  - id: goal
+    label: 목표
+    reach: 16
+    ahead: true
+    before: [목표, target, goal]
+    after: [목표, target, goal]
+    accept: [ㄹ 계획, 계획, 예정, 기로 했, 기로 하, 기로 한, 추진, 겠다]
+  - id: or_more
+    label: 이상
+    reach: 10
+    limit: true
+    before: [최소, 적어도, 'at least', 'more than', over]
+    attached: [이상, 넘는, 넘게, 넘을, 넘어, 초과, 웃도, 'or more']
+    accept_attached: [넘었, 넘은, 넘고, 넘긴, 넘겼, 넘기]
+  - id: or_less
+    label: 이하
+    reach: 10
+    limit: true
+    before: ['less than', 'at most', within]
+    attached: [이하, 이내, 미만, 못 미치, 밑도, 넘지 않, 넘지 못, 'or less']
+    accept_before: [최대, 최고, 많게는]
+    accept_attached: [까지, 안에]
+  - id: planned
+    label: 예정
+    reach: 24
+    ahead: true
+    before: ['will', planned, expected, 'plans to', 'plan to', 'aims to', 'hopes to', 'hope to', proposes, proposed, 'due to open', 'set to']
+    after: [예정, ㄹ 계획, ㄹ 방침, ㄹ 전망, ㄹ 것으로, 계획이다, 계획을 밝, 계획을 세, 기로 했, 기로 한, 기로 하, 기로 합의, 기로 결정, 겠다고, 겠다는, 검토 중, 검토하고 있, 검토한다, 검토하기로, 요청했, 요청한, 요청할, 요청하기로, 건의했, 제안했, 추진한다, 추진 중, 추진하고 있, 추진하기로, 앞두, 앞둔, will, planned, expected, proposed]
+    accept: [계획, 목표, 추진, 앞두, 앞둔, 방침, 전망, 예상, 기대, 겠다, 검토, 요청, 건의, 제안]
+  - id: trial
+    label: 시험
+    reach: 40
+    before: [시연, 시범, 시험 결과, 시험에서, 시험 운행, 시험운행, 실험 결과, 실험에서, 실증, 실험실, 시제품, laboratory, lab, prototype, prototypes, 'in trials', 'in tests', 'in testing', tests showed, trials showed, demonstration]
+    after: [시연, 시범, 시험에서, 시험 결과, 실험에서, 실험 결과, 실험실, 시제품, 'in trials', 'in tests', 'in the laboratory', 'in the lab', 'in a laboratory', 'in a lab', demonstration, demonstrated]
+    accept: [시험, 실험, 시제품]
+  - id: simulated
+    label: 모의 계산
+    reach: 40
+    before: [시뮬레이션, 모의, 이론, 해석 결과, 해석에서, 계산상, 가상 환경, 수치 해석, numerical, numerically, 'virtual environment', simulation, simulations, simulated, theoretical, theoretically, 'in theory']
+    after: [시뮬레이션, 모의실험, 모의시험, 이론값, 이론상, 가상 환경, simulation, simulations, 'in theory', 'in a virtual environment']
+    accept: [계산, 추정, 해석]
+  - id: claimed
+    label: 발표
+    reach: 20
+    whole: true
+    before: [발표에 따르면, 자체 발표, claims, claimed, 'according to']
+    after: [주장, 설명했, 'claims', claimed, 'in a statement']
+    accept: [발표, 밝혔, 밝힌, 보고, 따르면, 설명, 전했, 말했]

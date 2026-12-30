@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
+from datetime import date
 
 from rra.domain.models.periodical import (
     Issue,
@@ -44,16 +45,18 @@ def refilled(issue: Issue) -> str:
 
 
 def collect(
-    weeklies: Sequence[Issue], days: int
+    weeklies: Sequence[Issue], period: Period, alike: found_items.Sameness
 ) -> tuple[list[NewsItem], list[LaneResult], list[MadeFrom]]:
-    """확정한 주간호가 고른 소식 — 두 호에 실린 같은 소식은 하나로."""
+    """확정한 주간호가 고른 소식 — 두 호에 실린 같은 소식은 하나로. 기간 밖인지는 달로 다시 센다:
+    그 주에는 밖이었어도 이 달 안일 수 있다."""
     items: list[NewsItem] = []
     lanes: dict[str, LaneResult] = {}
     for week in sorted(weeklies, key=lambda w: w.period.start):
         for item in week.items:
             if item.id not in week.picks:
                 continue
-            at = next((n for n, i in enumerate(items) if found_items.same(i, item, days)), None)
+            item = item.model_copy(update={"outside": not periods.within(item.published, period)})
+            at = next((n for n, i in enumerate(items) if _again(i, item, alike)), None)
             if at is None:
                 items.append(item)
             else:
@@ -64,20 +67,21 @@ def collect(
     return items, list(lanes.values()), made
 
 
+def _again(a: NewsItem, b: NewsItem, alike: found_items.Sameness) -> bool:
+    if found_items.entered_by_hand(a) and found_items.entered_by_hand(b):  # 두 주에 넣은 같은 기사
+        return found_items.page_key(a.url) == found_items.page_key(b.url)
+    return alike.same(a, b)
+
+
 def _merged(a: NewsItem, b: NewsItem) -> NewsItem:
+    """한 줄로 — 수와 요약은 대표 자료의 것만 둔다. 다른 매체의 수에 대표의 출처가 붙지 않게."""
+    if b.summary and not a.summary:
+        a, b = b, a
     also = [*a.also, *b.also]
     if found_items.link_key(a.url) != found_items.link_key(b.url):
         also.append(OtherPlace(outlet=b.outlet, url=b.url))
     also = [x for n, x in enumerate(also) if x not in also[:n]]
-    more = [f for f in b.facts if f not in a.facts]
-    return a.model_copy(
-        update={
-            "also": also[: found_items.MAX_ALSO],
-            "facts": [*a.facts, *more][: found_items.MAX_FACTS],
-            "summary": a.summary or b.summary,
-            "field": a.field or b.field,
-        }
-    )
+    return a.model_copy(update={"also": also[: found_items.MAX_ALSO], "field": a.field or b.field})
 
 
 def add_lane(a: LaneResult | None, b: LaneResult) -> LaneResult:
@@ -106,7 +110,8 @@ def add_lanes(a: Sequence[LaneResult], b: Sequence[LaneResult]) -> list[LaneResu
 def with_weeks(
     content: MonthlyContent, issue: Issue, items: Mapping[str, NewsItem]
 ) -> MonthlyContent:
-    """흐름표의 주·주간호 번호·날짜는 앱이 적는다 — 글을 쓴 쪽이 적어 온 것은 쓰지 않는다."""
+    """흐름표의 주·주간호 번호·날짜는 앱이 적는다 — 글을 쓴 쪽이 적어 온 것은 쓰지 않는다. 그 주의
+    소식이 아닌 줄은 뺀다(사람이 고친 글은 그 전에 `misplaced` 로 거절한다)."""
     numbers = {m.issue: m.number for m in issue.made_from}
     rows = {w.start: w for w in content.flow.weeks}
     weeks = []
@@ -118,13 +123,37 @@ def with_weeks(
                 start=week.start,
                 end=week.end,
                 issue=f"제{number}호" if number else "",
-                lines=[_dated(x, items) for x in row.lines] if row else [],
+                lines=[
+                    x.model_copy(update={"day": _day(x, week, items)})
+                    for x in (row.lines if row else ())
+                    if not _elsewhere(x, week, items)
+                ],
             )
         )
     return content.model_copy(update={"flow": content.flow.model_copy(update={"weeks": weeks})})
 
 
-def _dated(line: DayLine, items: Mapping[str, NewsItem]) -> DayLine:
-    first = next((items[i] for i in line.text.sources if i in items), None)
-    known = first is not None and first.published.precision == "day"
-    return line.model_copy(update={"day": first.published.value if known else None})
+def _days(line: DayLine, items: Mapping[str, NewsItem]) -> list[date]:
+    dates = [items[i].published for i in line.text.sources if i in items]
+    return [d.value for d in dates if d.value and d.precision == "day"]
+
+
+def _day(line: DayLine, week: Period, items: Mapping[str, NewsItem]) -> date | None:
+    return next((d for d in _days(line, items) if week.start <= d <= week.end), None)
+
+
+def _elsewhere(line: DayLine, week: Period, items: Mapping[str, NewsItem]) -> bool:
+    return bool(_days(line, items)) and _day(line, week, items) is None
+
+
+def misplaced(
+    content: MonthlyContent, issue: Issue, items: Mapping[str, NewsItem]
+) -> list[tuple[str, str]]:
+    """흐름표에서 날짜와 주가 맞지 않는 줄과 이 달에 없는 주의 줄 — [(자리, 글)]."""
+    weeks = {w.start: w for w in periods.weeks_of(issue.period)}
+    return [
+        (f"flow.{row.start.isoformat()}", line.text.text)
+        for row in content.flow.weeks
+        for line in row.lines
+        if line.text.text and (row.start not in weeks or _elsewhere(line, weeks[row.start], items))
+    ]

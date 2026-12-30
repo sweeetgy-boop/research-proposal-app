@@ -22,6 +22,7 @@ from rra.domain.models.periodical_content import (
     Sentence,
 )
 from rra.domain.models.periodical_diagram import Diagram, Measure
+from rra.domain.rules.periodical_values import showable
 
 _FACT = re.compile(r"(n[1-9]\d*)\.f([1-9]\d*)")
 _ITEM = re.compile(r"n[1-9]\d{0,4}")
@@ -67,12 +68,14 @@ def with_bold(value: Any, most: int) -> list[Sentence]:
 
 
 def _fact(code: Any, items: Items) -> tuple[str, Measure]:
-    """수의 번호 → (소식, 값). 모르는 번호면 빈 값."""
+    """수의 번호 → (소식, 값). 모르는 번호면 둘 다 비고, 연도처럼 값이 될 수 없는 수면 값만
+    빈다."""
     m = _FACT.fullmatch(code.strip()) if isinstance(code, str) else None
     item = items.get(m[1]) if m else None
     if m is None or item is None or int(m[2]) > len(item.facts):
         return "", Measure()
-    return item.id, item.facts[int(m[2]) - 1].measure
+    value = item.facts[int(m[2]) - 1].measure
+    return item.id, value if showable(value) else Measure()
 
 
 def figure(value: Any, items: Items, item: str) -> BigFigure:
@@ -120,11 +123,26 @@ def _texts(value: Any) -> list[str]:
             if isinstance(x, (str, dict))]  # fmt: skip
 
 
+def two_lines(title: str) -> str:
+    """큰 제목은 견본처럼 첫 쉼표에서 두 줄로 나눈다."""
+    a, comma, b = title.partition(", ")
+    return f"{a},\n{b}" if comma and len(a) >= 4 and len(b) >= 4 else title
+
+
+def lead_titles(row: Mapping[str, Any], part: int = 15) -> list[Sentence]:
+    """제목 후보 — 두 줄에 들어가는 것(토막마다 `part` 자까지)을 앞으로."""
+    given = row.get("titles")
+    found = [sentence(t) for t in (given if isinstance(given, list) else [])[:5]]
+    found = [t for t in (*found, sentence(row.get("title"))) if t.text]
+    return sorted(found, key=lambda t: max(map(len, two_lines(t.text).split("\n"))) > part)
+
+
 def lead(row: Mapping[str, Any], item: NewsItem, items: Items) -> LeadArticle:
+    title = next(iter(lead_titles(row)), Sentence())
     meaning = row.get("meaning") if isinstance(row.get("meaning"), dict) else {}
     return LeadArticle(
         field=item.field,
-        title=sentence(row.get("title")),
+        title=title.model_copy(update={"text": two_lines(title.text)}),
         body=with_bold(row.get("body"), 20),
         figure=figure(row.get("figure"), items, item.id),
         figure_note=sentences(row.get("figure_note"), 5),
@@ -151,8 +169,36 @@ def diagrams(value: Any, items: Items) -> list[Diagram]:
             continue
         if found.kind == "bars" and sum(bool(b.measure.value) for b in found.bars) < 2:
             continue
-        out.append(found)
+        out.append(found.model_copy(update={"condition": _condition(found, items)}))
     return out
+
+
+def plainness(d: Diagram) -> int:
+    """눈으로 견줄 것이 많은 도해가 먼저 — 값이 있는 막대·전후, 흐름·원리, 글만 있는 전후."""
+    if d.kind == "bars":
+        return 0
+    if d.kind == "before_after":
+        return 0 if d.before.measure.value and d.after.measure.value else 2
+    return 1
+
+
+def _condition(d: Diagram, items: Items) -> str:
+    """조건 말만 덜렁 있으면 어느 값의 조건인지 이름을 붙인다 — "보강: 계획"."""
+    said = d.condition
+    if not said or " " in said or ":" in said:
+        return said
+    if d.kind == "before_after":
+        parts = [d.before, d.after]
+    else:
+        parts = d.steps if d.kind == "flow" else d.bars if d.kind == "bars" else []
+    shown = [p for p in parts if p.measure.value]
+    marked = {
+        f.measure.text for i in d.sources if i in items for f in items[i].facts if f.conditions
+    }
+    named = [p.label for p in shown if p.measure.text in marked and p.label]
+    if not named and len(shown) == 1:
+        named = [shown[0].label]
+    return f"{'·'.join(named) or '표시한 내용'}: {said}"
 
 
 def _filled(value: Any, items: Items, lost: list[Any]) -> Any:

@@ -50,7 +50,7 @@ def build_scheduled_drafts(settings):
             version={},
             tasks=AsyncioTaskRunner(),
             clock=system.utc_stamp,
-            today=system.today,
+            today=system.korea_today,
             new_token=system.new_token,
         )
     )
@@ -65,11 +65,21 @@ def build_scheduled_drafts(settings):
             deploy_lock=resolve_data_dir(settings) / "deploy" / ".lock",
         ),
         notifier=notifier,
+        registered=_registered(settings),
         now=system.utc_now,
         clock=system.utc_stamp,
         sleep=asyncio.sleep,
         drain=getattr(notifier, "drain", _nothing),
     )
+
+
+def _registered(settings):
+    """소유자 키가 지금 등록된 사번의 것인가. 가짜 모드의 직원은 정해져 있어 지울 수 없다."""
+    if settings.fake_llm:
+        return lambda owner: True
+    from rra.composition import build_auth_store
+
+    return build_auth_store(settings).is_staff_owner
 
 
 async def _nothing() -> None:

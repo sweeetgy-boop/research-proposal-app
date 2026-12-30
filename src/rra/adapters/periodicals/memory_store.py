@@ -154,6 +154,7 @@ class MemoryPeriodicalSchedule:
     def __init__(self) -> None:
         self._tries: dict[str, ScheduledTry] = {}
         self._watchers: set[str] = set()
+        self._warned = ""
         self._held: set[str] = set()
 
     def hold(self) -> _Claim | None:
@@ -173,6 +174,12 @@ class MemoryPeriodicalSchedule:
 
     def finish(self, found: ScheduledTry) -> None:
         self._tries[found.issue] = found
+
+    def warned_on(self) -> str:
+        return self._warned
+
+    def warned(self, day: str) -> None:
+        self._warned = day
 
     def watchers(self) -> list[str]:
         return sorted(self._watchers)

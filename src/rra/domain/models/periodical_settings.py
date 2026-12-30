@@ -25,6 +25,8 @@ class LaneSpec(_Config):
     id: Key
     label: str = Field(min_length=1, max_length=30)
     abroad: bool = False  # 해외 자료 — 마지막 쪽에 "해외 기관의 수치" 를 밝힌다
+    share: float = Field(default=0, ge=0, le=1)  # 기본 선택에서 먼저 채우는 몫
+    max_picks: int = Field(default=0, ge=0, le=100)  # 기본 선택의 상한. 0 이면 없다
     reprinted: bool = False  # 같은 글이 제목만 조금 달리 여러 기관에서 나오는 갈래
 
 
@@ -52,20 +54,34 @@ class Palette(_Config):
 
 
 class ConditionSpec(_Config):
-    """수에 붙는 조건 말 하나. 자료의 수에 이런 말이 붙어 있으면 그 수의 조건이고, 그 수를 쓴
-    문장에도 그 말들이나 `accept` 가운데 하나가 있어야 한다."""
+    """수에 붙는 조건 말 하나. 자료의 수에 `before`·`attached`·`after` 의 말이 붙어 있으면 그 수의
+    조건이고, 그 수를 쓴 문장에도 이 말들이나 `accept*` 가 그 수와 같은 절에 있어야 한다.
+
+    "ㄹ 계획" 처럼 ㄹ 로 시작하는 말은 "줄일 계획"·"할 계획" 을 모두 가리킨다."""
 
     id: Key
     label: str = Field(min_length=1, max_length=20)
     before: tuple[str, ...] = ()  # 수 앞 `reach` 글자 안의 말 "최대"
     attached: tuple[str, ...] = ()  # 수 바로 뒤의 말 "이상"
     after: tuple[str, ...] = ()  # 수 뒤 `reach` 글자 안의 말 "개통 예정"
-    accept: tuple[str, ...] = ()
+    accept: tuple[str, ...] = ()  # 글에서는 이 말도 된다 — 같은 절의 어디든
+    accept_before: tuple[str, ...] = ()  # 〃 — 수 앞 `reach` 글자 안
+    accept_attached: tuple[str, ...] = ()  # 〃 — 수 바로 뒤 "120km까지"
     reach: int = Field(default=10, ge=1, le=60)
+    limit: bool = False  # 바로 그 수를 가리켜야 하는 말 — "최대 규모의 시험에서 120km" 는 아니다
+    ahead: bool = False  # 앞으로의 일 — 끝난 일로 적으면 빠진 것이다
+    whole: bool = False  # 문장 끝의 말이 문장 전체에 걸린다 "…했다고 밝혔다"
 
     @property
     def words(self) -> tuple[str, ...]:
-        return (*self.before, *self.attached, *self.after, *self.accept)
+        return (
+            *self.before,
+            *self.attached,
+            *self.after,
+            *self.accept,
+            *self.accept_before,
+            *self.accept_attached,
+        )
 
 
 class FieldSpec(_Config):
@@ -93,6 +109,12 @@ class FindSettings(_Config):
     seconds_per_source: float = Field(default=90, gt=0, le=600)
     same_title_days: int = Field(default=3, ge=0, le=31)  # 제목이 같으면 이 안의 것을 한 소식으로
     summary_batch: int = Field(default=8, ge=1, le=50)
+    summarize: int = Field(default=30, ge=1, le=300)  # 규칙 점수로 추려 요약하는 건수
+    ahead: tuple[str, ...] = ()  # 제목에 이 말이 있으면 먼저 본다
+    behind: tuple[str, ...] = ()  # 제목에 이 말이 있으면 행정 공고 — 다른 것이 없을 때만 고른다
+    # 제목 하나에만 이런 말이 있으면 뒤에 바뀐 다른 소식이다
+    turned_words: tuple[str, ...] = ()
+    held_words: tuple[str, ...] = ()
 
 
 class _KindSettings(_Config):
@@ -105,6 +127,7 @@ class _KindSettings(_Config):
 
 class WeeklySettings(_KindSettings):
     highlights: int = Field(default=3, ge=1, le=10)
+    news: int = Field(default=5, ge=1, le=30)  # 분야별 소식의 건수 — 넘치면 더 내린다
 
 
 class MonthlySettings(_KindSettings):
@@ -128,6 +151,9 @@ class EntrySettings(_Config):
 
 class TextSettings(_Config):
     sentence_chars: int = Field(default=120, ge=20, le=400)
+    highlight_chars: int = Field(default=100, ge=40, le=600)  # 한눈에 한 건의 본문
+    news_chars: int = Field(default=130, ge=40, le=600)  # 분야별 소식 한 건의 본문
+    copied_chars: int = Field(default=30, ge=10, le=200)  # 본문과 이만큼 그대로 겹치면 베낀 것
     word_chars: int = Field(default=6, ge=1, le=20)  # 큰 숫자 대신 쓰는 낱말
     cover_title_chars: int = Field(default=10, ge=3, le=40)
     cover_subtitle_chars: int = Field(default=30, ge=5, le=100)
@@ -232,6 +258,11 @@ class PeriodicalSettings(_Config):
     palettes: tuple[Palette, ...] = ()
     conditions: tuple[ConditionSpec, ...] = ()
     wording: Wording = Wording()
+
+    @property
+    def first_lanes(self) -> frozenset[str]:
+        """먼저 싣는 갈래 — 몫이 있는 갈래."""
+        return frozenset(x.id for x in self.lanes if x.share)
 
     def cover_title_chars(self, kind: str) -> int:
         own = self.weekly if kind == "weekly" else self.monthly

@@ -14,6 +14,12 @@ allowed_domains:
   - www.bai.go.kr     # 감사원 감사결과 전문 — rra crawl bai (P2-4, Playwright 화면 조작만)
   - mofe.go.kr        # 기획재정부 보도자료(공공기관 경영평가 결과) — rra ingest --source mofe (P2-5)
   - api.ipify.org     # 현재 공인 IP 조회(IP 문자열만 받음) — rra sources check 가 자료원 등록 IP 와 대조 (레인 I, sources.yaml public_ip)
+  # 정기 보고서의 자료원 (ADR 0147, config/periodicals.yaml) — 사람이 누를 때만 부른다
+  - www.korea.kr            # 정책브리핑 보도자료
+  - www.federalregister.gov # 미국 연방관보 API (연방철도청)
+  - www.mlit.go.jp          # 일본 국토교통성 철도 보도발표
+  - www.gov.uk              # 영국 철도사고조사국(RAIB) 새 글 목록·콘텐츠 API
+  - www.orr.gov.uk          # 영국 철도도로청(ORR) RSS
   # www.data.go.kr(파일데이터, 키 없음 — rra ingest --source datago, P2-2·3)·apis.data.go.kr(나라장터 g2b)은 위에 있음
 
 # B. 파일 상한

@@ -42,6 +42,7 @@ from rra.domain.models.slides import (
     SourceDoc,
 )
 from rra.domain.rules import slides as rules
+from rra.domain.rules.ai_record import with_ai_record
 from rra.domain.rules.llm_output import parse_object
 
 logger = logging.getLogger("rra.slides")
@@ -170,7 +171,7 @@ class SlidesDesk:
             return (
                 rules.finish(slides, {}, cfg),
                 drops,
-                AiOutcome(ok=not failed, reason=result.reason),
+                AiOutcome(ok=not failed, reason=result.reason, made_by=result.made_by),
             )
         picked, drops = result.value
         logger.info(
@@ -179,7 +180,8 @@ class SlidesDesk:
             sum(len(v) for v in picked.values()),
             rules.dropped_total(drops),
         )
-        return rules.finish(slides, picked, cfg), drops, AiOutcome(ok=True, reason=result.reason)
+        ai = AiOutcome(ok=True, reason=result.reason, made_by=result.made_by)
+        return rules.finish(slides, picked, cfg), drops, ai
 
     # ── 4. 저장 ───────────────────────────────────────────
     async def draft(self, owner: str, project_id: str, meeting: str) -> Any:
@@ -214,6 +216,7 @@ class SlidesDesk:
             title=rules.doc_title(meeting, title),
             project_id=project.id,
             content=content.model_dump(mode="json"),
+            meta=with_ai_record(None, ai.made_by),
         )
 
     def save(

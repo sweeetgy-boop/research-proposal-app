@@ -222,6 +222,24 @@ source_modules = ["rra.adapters.parsing.report_hwpx", "rra.adapters.parsing._rep
 forbidden_modules = ["rra.adapters.llm", "rra.adapters.runs", "rra.adapters.persistence",
                      "rra.adapters.photos", "rra.adapters.auth", "rra.adapters.rendering", "httpx"]
 
+# 정기 보고서의 자료원(ADR 0147): 받은 글이 AI·저장소·다른 기능으로 새지 않는다. 자료원끼리도 모른다.
+[[tool.importlinter.contracts]]
+name = "periodical sources never reach AI, the stores or other features"
+type = "forbidden"
+source_modules = ["rra.adapters.sources.periodical"]
+forbidden_modules = ["rra.adapters.llm", "rra.adapters.persistence", "rra.adapters.runs",
+                     "rra.adapters.photos", "rra.adapters.auth", "rra.adapters.rendering",
+                     "rra.adapters.fake", "rra.application", "sqlite3"]
+
+[[tool.importlinter.contracts]]
+name = "periodical sources are independent of each other"
+type = "independence"
+modules = ["rra.adapters.sources.periodical.federal_register",
+           "rra.adapters.sources.periodical.govuk", "rra.adapters.sources.periodical.kipris",
+           "rra.adapters.sources.periodical.korea_kr", "rra.adapters.sources.periodical.mlit",
+           "rra.adapters.sources.periodical.molit", "rra.adapters.sources.periodical.openalex",
+           "rra.adapters.sources.periodical.orr"]
+
 [[tool.importlinter.contracts]]
 name = "appendix renderer takes bytes and the neutral model only"
 type = "forbidden"
@@ -572,8 +590,9 @@ source_modules = ["rra.domain.models.periodical", "rra.domain.models.periodical_
                   "rra.domain.models.periodical_sheet", "rra.domain.rules.periodical_colors",
                   "rra.domain.rules.periodical_flow", "rra.domain.rules.periodical_items",
                   "rra.domain.rules.periodical_layout", "rra.domain.rules.periodical_month",
-                  "rra.domain.rules.periodical_numbers", "rra.domain.rules.periodical_period",
-                  "rra.domain.rules.periodical_schedule", "rra.domain.rules.periodical_text"]
+                  "rra.domain.rules.periodical_names", "rra.domain.rules.periodical_numbers",
+                  "rra.domain.rules.periodical_period", "rra.domain.rules.periodical_schedule",
+                  "rra.domain.rules.periodical_text"]
 forbidden_modules = ["os", "shutil", "tempfile", "yaml", "random", "secrets", "time", "logging",
                      "httpx"]
 allow_indirect_imports = true
@@ -610,6 +629,26 @@ source_modules = ["rra.adapters.periodicals"]
 forbidden_modules = ["rra.adapters.llm", "rra.adapters.figures", "rra.adapters.rendering",
                      "rra.adapters.sources", "httpx", "PIL"]
 
+[[tool.importlinter.contracts]]
+name = "model turns know only the LLM port — no feature, no rule, no storage"
+type = "forbidden"
+source_modules = ["rra.application.usecases.model_turns"]
+forbidden_modules = ["rra.domain", "rra.application.services",
+                     "rra.application.usecases.argon_first", "rra.application.usecases.figures",
+                     "rra.application.usecases.slides", "rra.application.usecases.promo",
+                     "rra.application.usecases.refine", "rra.application.ports.repository",
+                     "rra.application.ports.run_store", "os", "shutil", "tempfile", "yaml", "time",
+                     "datetime", "httpx"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "AI record rule is a pure mapping — no I/O, no clock, no AI"
+type = "forbidden"
+source_modules = ["rra.domain.rules.ai_record"]
+forbidden_modules = ["os", "shutil", "tempfile", "yaml", "json", "random", "secrets", "time",
+                     "datetime", "logging", "httpx"]
+allow_indirect_imports = true
+
 # 견주는 AI(ADR 0145): 고치는 유스케이스는 포트만 알고, 견주는 유스케이스는 문서를 모른다.
 [[tool.importlinter.contracts]]
 name = "rewrite and compare use cases meet only at the port"
@@ -640,7 +679,9 @@ name = "periodical AI rules are pure — prompts, answers and prices touch no I/
 type = "forbidden"
 source_modules = ["rra.domain.models.llm_price", "rra.domain.rules.llm_price",
                   "rra.domain.rules.periodical_answers", "rra.domain.rules.periodical_prompts",
-                  "rra.domain.rules.periodical_cover_prompt"]
+                  "rra.domain.rules.periodical_cover_prompt",
+                  "rra.domain.rules.periodical_choice", "rra.domain.rules.periodical_fit",
+                  "rra.domain.rules.periodical_values", "rra.domain.rules.periodical_spans"]
 forbidden_modules = ["os", "shutil", "tempfile", "yaml", "random", "secrets", "time", "logging",
                      "httpx"]
 allow_indirect_imports = true

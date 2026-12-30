@@ -80,17 +80,80 @@ async def test_a_weekly_page_survives_the_checks():
     assert spending.spent_usd == pytest.approx(2 * CALL) and len(llm.prompts) == 2
 
 
-async def test_every_other_item_gets_a_row_even_if_the_ai_forgot_it():
-    got, _, _ = await write(PAGE, LEAD)
-    assert [r.title.sources for r in got.news] == [["n2"], ["n3"]]  # 핵심 기사는 빠진다
+MORE = [*ITEMS, *(item(n, f"가상 설비 {n}번째 이야기를 다뤘다.") for n in range(4, 11))]
+
+
+async def test_news_is_what_the_front_pages_did_not_say():
+    """핵심 기사와 한눈에 실린 소식은 다시 싣지 않고, 건수와 글자 수를 지킨다. 답에 없는 소식은
+    저장된 요약으로 채운다."""
+    long = {"item": "n4", "title": "긴 소식", "body": ["가" * 100 + "다.", "나" * 100 + "다."]}
+    got, _, _ = await write({**PAGE, "news": [long]}, LEAD, items=MORE)
+    assert [r.title.sources for r in got.news] == [["n2"], ["n4"], ["n5"], ["n6"], ["n7"]]
+    assert len(got.news) == CFG.weekly.news
     assert got.news[0].body[0].text == ITEMS[1].summary
-    assert got.news[1].title.text == "사진으로 재는 마모"
+    assert [len(s.text) for s in got.news[1].body] == [102]
+
+
+async def test_a_drawing_with_an_invented_claim_gives_way_to_the_next():
+    bad = {**LEAD["diagrams"][1], "title": "세계 최초로 줄인 시간"}
+    flow = {"kind": "flow", "title": "점검의 차례", "sources": ["n1"],
+            "steps": [{"label": "이전", "fact": "n1.f1"}, {"label": "이후"}]}  # fmt: skip
+    flow["condition"] = "가상 방향: 계획"  # 조건 말을 계획의 이름으로 읽지 않는다
+    got, _, _ = await write(PAGE, {**LEAD, "diagrams": [bad, flow]})
+    assert got.lead.diagram.kind == "flow"
+
+
+async def test_the_first_title_that_fits_two_lines_and_the_checks_is_used():
+    names = ("점검 시간이 길던 가상의 선로를, 아주 짧게 살피는 새 방법으로 모두 바꾼다",
+             "길던 점검, 7분에 끝낸다", "길던 점검, 짧게 끝낸다")  # fmt: skip
+    got, _, _ = await write(PAGE, {**LEAD, "titles": [said(t, "n1") for t in names]})
+    assert got.lead.title.text == "길던 점검,\n짧게 끝낸다"
+
+
+async def test_topics_are_asked_once_more_when_the_lead_has_none():
+    def told(*rows):
+        keys = ("title", "items")
+        return {"topics": [dict(zip(keys, (t, [i]), strict=True)) for t, i in rows]}
+
+    ask = dict(n=3, palettes=CFG.palettes)
+    long, short = ("글자 수를 훌쩍 넘기는 제목", "n1"), ("짧은 점검", "n1")
+    llm = ScriptedLLM(told(long, ("시험 차량", "n2")), told(short))
+    got = await writer(llm).topics(WEEK, ITEMS, spending=Spending(), **ask)
+    assert [t.title for t in got] == ["짧은 점검", "시험 차량"] and use.SHORTER in llm.prompts[1]
+    llm = ScriptedLLM(told(long, ("시험 차량", "n2")), "엉뚱한 답", "엉뚱한 답")
+    got = await writer(llm).topics(WEEK, ITEMS, spending=Spending(), **ask)
+    assert [t.title for t in got] == ["시험 차량"]
+
+
+async def test_a_row_that_fails_the_check_is_filled_or_left_out():
+    more = [*ITEMS, item(4, "가상 설비를 다뤘다.", title="架空の設備")]
+    row = {"title": "7배 빨라진 점검", "body": ["설비를 다뤘다."]}
+    bad = [{**row, "item": n} for n in ("n2", "n4")]
+    got, _, _ = await write({**PAGE, "news": bad}, LEAD, items=more)
+    assert [(r.title.sources, r.title.text) for r in got.news] == [(["n2"], ITEMS[1].title)]
+    assert got.news[0].body[0].text == "설비를 다뤘다."
 
 
 async def test_the_chosen_lead_wins():
-    got, llm, _ = await write(PAGE, {**LEAD, "title": said("시연", "n2")}, lead="n2")
+    got, llm, _ = await write(
+        PAGE, {**LEAD, "title": said("달리는 차, 어디서 멈추나", "n2")}, items=MORE, lead="n2"
+    )
     assert "n2 로 정했다" in llm.prompts[0] and "[핵심 기사의 소식] n2" in llm.prompts[1]
-    assert [r.title.sources[0] for r in got.news] == ["n1", "n3"]
+    assert "n2" not in [r.title.sources[0] for r in got.news]
+    assert got.lead.title.text == "달리는 차,\n어디서 멈추나"  # 큰 제목은 두 줄
+
+
+async def test_cover_topics_start_with_the_lead_and_never_share_an_item():
+    def topic(title, *ids):
+        return {"title": title, "subtitle": "", "reason": "", "items": list(ids)}
+
+    llm = ScriptedLLM({"topics": [
+        topic("시험 차량", "n2"), topic("글자 수를 훌쩍 넘기는 제목", "n1"),
+        topic("짧은 점검", "n1"),
+        topic("밤의 점검", "n1"), topic("사진과 레일", "n3"), topic("다시 시험", "n2"),
+    ]})  # fmt: skip
+    got = await writer(llm).topics(WEEK, ITEMS, n=3, palettes=CFG.palettes, spending=Spending())
+    assert [t.title for t in got] == ["짧은 점검", "시험 차량", "사진과 레일"]
 
 
 async def test_asks_again_once_and_checks_the_cap_before_each_ask():
@@ -146,6 +209,25 @@ async def test_summaries_keep_the_order_and_mark_the_missing():
     assert await writer(ScriptedLLM()).summarize([], spending=Spending()) == []
 
 
+async def test_a_blanked_summary_is_asked_once_more_and_a_bad_tail_is_cut():
+    found = [
+        FoundItem(source="a", lane="news", title=f"지어낸 {n}", text="점검이 30분으로 줄었다.")
+        for n in range(2)
+    ]
+    good, bad = "점검 시간이 30분으로 줄었다.", "점검 시간이 7분으로 줄었다."
+
+    def told(*said):
+        return {"items": [{"id": f"s{n}", "summary": x} for n, x in enumerate(said, 1)]}
+
+    llm = ScriptedLLM(told(f"{good} {bad}", bad), told(good))
+    got = await writer(llm).summarize(found, spending=Spending())
+    assert [x.summary for x in got] == [good, good]
+    assert use.SAFER in llm.prompts[1] and "지어낸 0" not in llm.prompts[1]
+    llm = ScriptedLLM(told(good, bad), "엉뚱한 답", "엉뚱한 답")
+    got = await writer(llm).summarize(found, spending=Spending())
+    assert [x.summary for x in got] == [good, ""]  # 다시 묻지 못해도 앞의 것은 남는다
+
+
 async def test_topics_and_plan_survive_the_checks():
     row = {"title": "밤의 점검", "subtitle": "짧아진 점검", "reason": "이유.", "items": ["n1"]}
     long = {**row, "title": "글자 수를 훌쩍 넘기는 표지 제목"}
@@ -165,3 +247,54 @@ async def test_topics_and_plan_survive_the_checks():
     # 표지 제목의 상한은 호의 종류마다 다르다
     assert f"제목 {CFG.cover_title_chars('weekly')}자까지" in llm.prompts[0]
     assert all(c.label in llm.prompts[0] for c in CFG.conditions)
+
+
+async def test_a_total_without_its_period_is_asked_once_more():
+    text = "최근(’21~’26.9) 가상 장애는 총 300건이다. 점검에 약 40분이 들었다."
+    one = item(1, text, title="가상 장애 집계")
+    bare = {**LEAD, "body": [said("최근 가상 장애가 300건 났다.", "n1")], "diagrams": [],
+            "figure": {}, "figure_note": []}  # fmt: skip
+    steps = [{"label": "살핀다"}, {"label": "고친다"}]
+    flow = {"kind": "flow", "title": "점검의 차례", "sources": ["n1"], "steps": steps}
+    whole = "2021년부터 2026년 9월까지 가상 장애가 300건 났다."
+    full = {**bare, "body": [said(whole, "n1")], "diagrams": [flow]}
+    page = {"highlights": [highlight(1, "가상 장애를 줄인다", "점검에 약 40분이 들었다.")]}
+
+    async def run(*answers):
+        llm = ScriptedLLM(*answers)
+        request = WriteRequest(WEEK, [one], texts={"n1": text})
+        return await writer(llm).write(request, spending=Spending()), llm.prompts
+
+    got, prompts = await run(page, bare, full)
+    assert got.lead.body[0].text == whole and got.lead.diagram.kind == "flow"
+    assert "집계 기간 2021년~2026년 9월" in prompts[1] and use.MISSED in prompts[2]
+    assert "‘300건’" in prompts[2] and use.NO_DRAWING in prompts[2]
+    # 다시 물어도 나아지지 않거나 답이 없으면 앞의 것을 쓴다
+    for later in ([bare], ["엉뚱한 답", "엉뚱한 답"]):
+        got, _ = await run(page, bare, *later)
+        assert got.lead.body[0].text == "최근 가상 장애가 300건 났다."
+    # 빠진 조건도 같은 길로 다시 묻는다
+    lost = {"highlights": [highlight(1, "가상 장애를 줄인다", "점검에 40분이 들었다.")]}
+    got, prompts = await run(lost, page, full)
+    assert "약" in got.highlights[0].body[0].text and "‘약’" in prompts[1]
+
+
+async def test_a_drawing_uses_the_numbers_worth_comparing():
+    text = "최근(’21~’26.9) 가상 장애 300건 중 120건(40%)은 노후화, 60건(20%)은 실수였다."
+    one = item(1, text, title="가상 장애의 원인")
+    steps = [{"label": "살핀다"}, {"label": "고친다"}]
+    flow = {"kind": "flow", "title": "점검의 차례", "sources": ["n1"], "steps": steps}
+    rows = [
+        {"label": "노후화", "measure": {"value": "40", "unit": "%"}},
+        {"label": "실수", "measure": {"value": "20", "unit": "%"}},
+    ]
+    bars = {"kind": "bars", "title": "원인", "sources": ["n1"], "bars": rows}
+    bars["caption"] = "2021년부터 2026년 9월까지 센 가상 장애의 원인"
+    lead = {**LEAD, "body": [said("가상 장애의 원인을 살핀다.", "n1")], "figure": {}}
+    lead["figure_note"] = []
+    page = {"highlights": [highlight(1, "가상 장애를 줄인다", "가상 장애의 원인을 살핀다.")]}
+    llm = ScriptedLLM(page, {**lead, "diagrams": [flow]}, {**lead, "diagrams": [flow, bars]})
+    request = WriteRequest(WEEK, [one], texts={"n1": text})
+    got = await writer(llm).write(request, spending=Spending())
+    assert "[견줄 수] 40%, 20%" in llm.prompts[1] and "bars 후보가 없다" in llm.prompts[2]
+    assert got.lead.diagram.kind == "bars"

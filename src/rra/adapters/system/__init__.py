@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import secrets
 import time
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta, timezone
 
 __all__ = [
+    "korea_today",
     "local_now",
     "local_now_with_zone",
     "new_token",
@@ -33,6 +34,11 @@ def local_now_with_zone() -> datetime:
 
 def today() -> date:
     return datetime.now().date()
+
+
+def korea_today() -> date:
+    """한국의 오늘 — 서버의 시간대와 관계없다(정기 보고서의 기간)."""
+    return utc_now().astimezone(timezone(timedelta(hours=9))).date()
 
 
 def utc_stamp() -> str:

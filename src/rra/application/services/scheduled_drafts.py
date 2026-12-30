@@ -6,6 +6,8 @@
 - 한 번에 하나만 돈다. 차례는 시작하기 **전에** 적는다 — 중간에 꺼져도 다시 만들지 않고, 다음 실행이
   끝내지 못했다고 알린다.
 - 이미 있는 호는 건드리지 않는다. 도는 중에 담당자가 고치거나 멈추면 그 자리에서 손을 뗀다.
+- 알림이 실패해도 다음 차례는 한다. 받을 직원을 읽지 못하거나 모두 지운 사번이면 관리자에게 알린다.
+- 예약 기록을 읽지 못하면 만들지 않는다(같은 호를 거듭 만들 수 있다). 관리자에게 하루 한 번 알린다.
 - 걸음마다 저장된다. 비용이 상한에 닿으면 다음 AI 호출 전에 멈춘다.
 - 로그에는 호 번호와 결과의 이름만 적는다.
 """
@@ -21,7 +23,11 @@ from datetime import date
 from rra.application.ports.clock import Clock, Stamp
 from rra.application.ports.notifier import NotifierPort
 from rra.application.ports.periodical_schedule import PeriodicalSchedulePort
-from rra.application.ports.periodical_store import PeriodicalConflict, PeriodicalNotFound
+from rra.application.ports.periodical_store import (
+    PeriodicalConflict,
+    PeriodicalNotFound,
+    PeriodicalUnreadable,
+)
 from rra.application.ports.periodical_writer import Spending
 from rra.application.ports.server_work import ServerWorkPort
 from rra.application.services.periodical_desk import (
@@ -57,6 +63,10 @@ class _Taken(Exception):
     """담당자가 이 호를 이어받았다."""
 
 
+class ScheduleBusy(Exception):
+    """다른 예약 실행이 도는 중이다."""
+
+
 class ScheduledDrafts:
     def __init__(
         self,
@@ -66,6 +76,7 @@ class ScheduledDrafts:
         book: PeriodicalSchedulePort,
         others: ServerWorkPort,
         notifier: NotifierPort,
+        registered: Callable[[str], bool],  # 소유자 키가 지금 등록된 사번의 것인가
         now: Clock,  # 시간대가 있는 시각
         clock: Stamp,
         sleep: Sleep,
@@ -73,7 +84,7 @@ class ScheduledDrafts:
         stop_every: float = STOP_EVERY,
     ):
         self.desk, self.book, self.others, self.notifier = desk, book, others, notifier
-        self._create = create
+        self._create, self._registered = create, registered
         self._now, self._clock, self._sleep, self._drain = now, clock, sleep, drain
         self._stop_every = stop_every
 
@@ -83,7 +94,10 @@ class ScheduledDrafts:
     async def wait(self) -> bool:
         """할 차례가 있으면 백업·배포가 끝나기를 기다린다(상한이 지나면 그냥 시작한다). 기다리는
         사이에 배포가 끝났으면 True — 코드가 바뀌었으니 부른 쪽이 프로그램을 다시 띄운다."""
-        left = self.desk.settings.schedule.wait_minutes * 60 if self.due() else 0
+        try:
+            left = self.desk.settings.schedule.wait_minutes * 60 if self.due() else 0
+        except PeriodicalUnreadable:
+            return False  # `run` 이 알린다
         deployed = False
         while left > 0 and (busy := self.others.running()):
             deployed = deployed or "deploy" in busy
@@ -92,12 +106,13 @@ class ScheduledDrafts:
         return deployed and "deploy" not in self.others.running()
 
     async def run(self) -> list[ScheduledTry]:
-        """지금 할 차례를 모두 한다. 이미 다른 실행이 돌고 있으면 아무것도 하지 않는다."""
+        """지금 할 차례를 모두 한다. 다른 실행이 돌고 있으면 `ScheduleBusy`, 예약 기록을 읽지
+        못하면 관리자에게 알리고 `PeriodicalUnreadable`."""
         done = []
         try:
             claim = await self._grab(self.book.hold)
             if claim is None:
-                return []
+                raise ScheduleBusy
             try:
                 await self._tell_left()
                 for turn in self.due():
@@ -105,6 +120,9 @@ class ScheduledDrafts:
                         done.append(found)
             finally:
                 claim.release()
+        except PeriodicalUnreadable:
+            await self._warn()
+            raise
         finally:
             try:
                 await self.desk.aclose()
@@ -143,13 +161,13 @@ class ScheduledDrafts:
                 "told": rules.letter(result) is None,
             }
         )
-        self.book.finish(found)
+        self._write_down(found)
         logger.info("periodical.schedule issue=%s result=%s", found.issue, result)
         return found if found.told else await self._tell(found)
 
     async def _draft(self, turn: rules.Turn, spending: Spending) -> TryResult:
         desk, name = self.desk, turn.issue
-        issue, new = self._create(rules.SCHEDULE_OWNER, turn.period.kind, turn.period.start)
+        issue, new = self._create(flow.SCHEDULE_OWNER, turn.period.kind, turn.period.start)
         if not new:
             return "existed"
         monthly = issue.kind == "monthly"
@@ -169,7 +187,7 @@ class ScheduledDrafts:
                 return stopped
             issue = self._mine(name)
             desk.choose_plan(
-                rules.SCHEDULE_OWNER,
+                flow.SCHEDULE_OWNER,
                 name,
                 base_version=issue.version,
                 picks=issue.plan.picks,  # 후보가 하나도 없으면 plan 걸음이 이미 실패했다
@@ -194,7 +212,7 @@ class ScheduledDrafts:
             issue = self._mine(issue_id)
             if issue.kind == "weekly" and issue.items:  # 새로 온 것까지 놓고 기본 선택을 다시 한다
                 self.desk.pick(
-                    rules.SCHEDULE_OWNER,
+                    flow.SCHEDULE_OWNER,
                     issue_id,
                     base_version=issue.version,
                     picks=flow.default_picks(issue, cfg),
@@ -206,12 +224,12 @@ class ScheduledDrafts:
         """확정한 주간호가 없는 주는 그 주의 자료를 새로 찾게 한다. 하나도 없으면 모든 주다."""
         weeks = [WeekChoice(start=w.start, choice="find") for w in self.desk.week_choices(issue)]
         self.desk.choose_weeks(
-            rules.SCHEDULE_OWNER, issue.id, base_version=issue.version, weeks=weeks
+            flow.SCHEDULE_OWNER, issue.id, base_version=issue.version, weeks=weeks
         )
 
     def _mine(self, issue_id: str) -> Issue:
         issue = self.desk.get(issue_id)
-        if issue.updated_by != rules.SCHEDULE_OWNER:
+        if issue.updated_by != flow.SCHEDULE_OWNER:
             raise _Taken
         return issue
 
@@ -241,7 +259,7 @@ class ScheduledDrafts:
     async def _stoppable(self, issue_id: str, step: Step, spending: Spending):
         """끝날 때까지 기다리되, 담당자가 화면에서 멈추면 멈춘다."""
         task = asyncio.ensure_future(
-            self.desk.do(rules.SCHEDULE_OWNER, issue_id, step, spending=spending)
+            self.desk.do(flow.SCHEDULE_OWNER, issue_id, step, spending=spending)
         )
         try:
             while not (await asyncio.wait({task}, timeout=self._stop_every))[0]:
@@ -279,29 +297,75 @@ class ScheduledDrafts:
             if found.result == "running":
                 self._drop_empty(found.issue)
                 found = found.model_copy(update={"result": "failed"})
-                self.book.finish(found)
+                self._write_down(found)
             await self._tell(found)
 
     async def _tell(self, found: ScheduledTry) -> ScheduledTry:
+        """실패해도 다음 차례를 막지 않는다 — 알리지 못한 것은 다음 실행이 다시 알린다."""
+        try:
+            if not await self._send(found):
+                return found
+        except Exception as e:  # noqa: BLE001
+            logger.error("periodical.schedule.not_told kind=%s", type(e).__name__)
+            return found
+        found = found.model_copy(update={"told": True})
+        self._write_down(found)
+        return found
+
+    async def _send(self, found: ScheduledTry) -> bool:
+        """알림함 하나에라도 넣었으면 True."""
         letter = rules.letter(found.result)
-        sent = []
-        if letter is not None:
+        if letter is None:
+            return True
+        to, unread = self._receivers()
+        note = Notification(
+            audience="admin",
+            kind="system",
+            title=rules.inbox_title(found.result) + (rules.NO_WATCHERS_READ if unread else ""),
+            link=rules.link(found.issue, found.issue in self.desk.store.ids()),
+            letter=letter,
+        )
+        notes = [note.model_copy(update={"audience": "user", "user": u}) for u in to]
+        put = [await self._put(n) for n in notes or [note]]
+        return any(put)
+
+    def _receivers(self) -> tuple[list[str], bool]:
+        """초안 알림을 켰고 지금도 등록된 직원, 그리고 읽지 못했는가. 비면 관리자에게 간다."""
+        try:
+            return [u for u in self.book.watchers() if self._registered(u)], False
+        except Exception as e:  # noqa: BLE001
+            logger.error("periodical.schedule.no_watchers kind=%s", type(e).__name__)
+            return [], True
+
+    async def _put(self, note: Notification) -> bool:
+        sent = await self.notifier.notify(note)
+        boxes = [d.status for d in sent if d.channel != "mail"]
+        return not boxes or set(boxes) != {"failed"}
+
+    def _write_down(self, found: ScheduledTry) -> None:
+        """결과를 적지 못해도 이어 간다. 다음 실행이 끝맺지 못한 것으로 보고 다시 알린다."""
+        try:
+            self.book.finish(found)
+        except Exception as e:  # noqa: BLE001
+            logger.error("periodical.schedule.not_written kind=%s", type(e).__name__)
+
+    async def _warn(self) -> None:
+        """예약 기록이 깨졌다 — 관리자에게 하루 한 번."""
+        day = self._now().astimezone(rules.KST).date().isoformat()
+        try:
+            if self.book.warned_on() == day:
+                return
             note = Notification(
                 audience="admin",
                 kind="system",
-                title=rules.inbox_title(found.result),
-                link=rules.link(found.issue, found.issue in self.desk.store.ids()),
-                letter=letter,
+                title=rules.BOOK_BROKEN,
+                link=rules.LIST_LINK,
+                letter="periodical_unfinished",
             )
-            to = [{"audience": "user", "user": u} for u in self.book.watchers()]
-            for who in to or [{}]:  # 받을 사람이 없으면 관리자에게
-                sent += await self.notifier.notify(note.model_copy(update=who))
-        boxes = [d.status for d in sent if d.channel != "mail"]
-        if boxes and set(boxes) == {"failed"}:
-            return found  # 하나도 넣지 못했다 — 다음 실행이 다시 알린다
-        found = found.model_copy(update={"told": True})
-        self.book.finish(found)
-        return found
+            if await self._put(note):
+                self.book.warned(day)
+        except Exception as e:  # noqa: BLE001
+            logger.error("periodical.schedule.not_warned kind=%s", type(e).__name__)
 
 
 class ScheduleBoard:

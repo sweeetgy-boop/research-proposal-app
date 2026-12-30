@@ -34,7 +34,7 @@ from rra.adapters.llm.errors import (
     LLMStalled,
     LLMTimeout,
 )
-from rra.adapters.llm.rate_limiter import RateLimiter, parse_retry_after
+from rra.adapters.llm.rate_limiter import ModelPaused, RateLimiter, parse_retry_after
 from rra.application.ports.llm_status import LLMStatusPort
 from rra.domain.rules import llm_status
 
@@ -104,6 +104,9 @@ class OpenAICompatLLM:
         first_request_timeout: float | None = None,
         stall_seconds: float | None = None,
         stall_retries: int = 1,
+        max_tokens_factor: float = 1.0,
+        cache_write: bool = True,
+        hand_over_on_429: bool = False,
     ):
         if json_mode not in ("auto", "native", "prompt"):
             raise ValueError(f"json_mode 는 auto|native|prompt 중 하나입니다: {json_mode}")
@@ -117,7 +120,7 @@ class OpenAICompatLLM:
         self.reasoning_effort = reasoning_effort
         self.system_role = system_role  # model_profiles: False 면 system 을 user 앞에 붙인다
         self.stop = [s for s in (stop or []) if s]
-        # provider 별 공유 제한기(동시성·분당 상한·429 백오프). None 이면 제한 없음 (로컬 mlx)
+        # 공유 제한기(동시성·분당 상한은 provider, 429 멈춤은 모델). None 이면 제한 없음 (로컬 mlx)
         self.limiter = limiter
         # 실패 경고 줄의 단계 이름·연결 상태 기록(ADR 0055, 원격 provider 만 조립이 넘긴다)
         self.stage = stage
@@ -131,6 +134,12 @@ class OpenAICompatLLM:
         self.model = model
         self.max_tokens = max(1, min(max_tokens, max_tokens_cap))
         self.max_tokens_cap = max_tokens_cap
+        # 추론 토큰을 max_tokens 안에 함께 세는 모델의 여유 배수 (llm.yaml models.<칸>, ADR 0146)
+        self.max_tokens_factor = max(1.0, float(max_tokens_factor))
+        # False 면 요청마다 캐시 쓰기를 끈다 (Gemini 전용 칸 — 조립이 gemini 단계에만 준다)
+        self.cache_write = cache_write
+        # 바로 뒤에 대신할 모델이 있는 단계(backup_tier): 429 면 기다려 다시 보내지 않고 넘긴다
+        self.hand_over_on_429 = hand_over_on_429
         self.prompt_max_chars = prompt_max_chars
         self.temperature = temperature
         self.json_mode: JsonMode = json_mode
@@ -227,7 +236,8 @@ class OpenAICompatLLM:
         json_mode: bool,
     ) -> str:
         """메시지 공장만 다른 공용 경로 — 텍스트(complete)·이미지(vision_reader) 가 같이 쓴다."""
-        limit = max(1, min(max_tokens or self.max_tokens, self.max_tokens_cap))
+        wanted = round((max_tokens or self.max_tokens) * self.max_tokens_factor)
+        limit = max(1, min(wanted, self.max_tokens_cap))
 
         self.calls += 1
         if json_mode and self._try_native():
@@ -239,6 +249,7 @@ class OpenAICompatLLM:
                 native_json=True,
                 reasoning_effort=self.reasoning_effort,
                 stop=self.stop,
+                cache_write=self.cache_write,
             )
             try:
                 data = await self._request(payload)
@@ -247,7 +258,7 @@ class OpenAICompatLLM:
                 self.fallbacks += 1
             else:
                 self._native_json_supported = True
-                self._note_usage(data)
+                self._note_usage(data, limit)
                 return _payload.extract_content(data)
 
         system_text = self._with_fallback(system) if json_mode else system
@@ -259,12 +270,13 @@ class OpenAICompatLLM:
             native_json=False,
             reasoning_effort=self.reasoning_effort,
             stop=self.stop,
+            cache_write=self.cache_write,
         )
         data = await self._request(payload)
-        self._note_usage(data)
+        self._note_usage(data, limit)
         return _payload.extract_content(data)
 
-    def _note_usage(self, data: Any) -> None:
+    def _note_usage(self, data: Any, limit: int) -> None:
         usage = _payload.extract_usage(data)
         self.max_prompt_tokens = max(self.max_prompt_tokens, usage.get("prompt_tokens", 0))
         self.max_completion_tokens = max(
@@ -277,7 +289,7 @@ class OpenAICompatLLM:
                 "llm.truncated provider=%s model=%s max_tokens=%d completion_tokens=%s",
                 self.provider,
                 self.model,
-                self.max_tokens,
+                limit,
                 usage.get("completion_tokens"),
             )
 
@@ -316,11 +328,19 @@ class OpenAICompatLLM:
             return await self._timed(
                 self._client.post(self._url, json=payload, headers=self._headers, **extra)
             )
-        async with self.limiter:  # 동시성·분당 상한·429 대기 (provider 공유)
+        try:  # 동시성·분당 상한(provider 공유)·429 대기(모델)
+            await self.limiter.acquire(wait_pause=not self.hand_over_on_429)
+        except ModelPaused:
+            raise LLMRateLimited(
+                f"LLM 호출 한도로 멈춰 있어 보내지 않았습니다 (provider={self.provider})"
+            ) from None
+        try:
             # 대기 상한은 제한기 줄을 선 뒤 실제 전송부터 센다
             return await self._timed(
                 self._client.post(self._url, json=payload, headers=self._headers, **extra)
             )
+        finally:
+            self.limiter.release()
 
     async def _timed(self, call: Awaitable[httpx.Response]) -> httpx.Response:
         if self.stall_seconds is None:
@@ -359,12 +379,17 @@ class OpenAICompatLLM:
         logger.warning(_payload.FAILURE_LOG, *_payload.failure_args(self.provider, self.stage, exc))
         self._note_status(llm_status.status_for_code(exc.code))
 
+    def _drop_cache_switch(self) -> None:
+        logger.warning("llm.cache_control_rejected stage=%s", self.stage or "-")
+        self.cache_write = True
+
     async def _request_with_retry(self, payload: dict[str, Any]) -> Any:
         native = "response_format" in payload
         last: LLMError | None = None
         extra_delay = 0.0
         stalls = 0
         attempt = 0
+        refused: LLMError | None = None  # 캐시 칸을 실은 요청이 받은 까닭 모를 400
         while attempt < self.retry.attempts:
             attempt += 1
             extra_delay = 0.0
@@ -395,6 +420,8 @@ class OpenAICompatLLM:
                 if status < 400:
                     if self.limiter is not None:
                         self.limiter.note_success()
+                    if refused is not None:  # 캐시 칸을 빼니 됐다 — 이후로도 뺀다
+                        self._drop_cache_switch()
                     try:
                         return resp.json()
                     except ValueError as exc:
@@ -414,6 +441,12 @@ class OpenAICompatLLM:
                         "API 키(.env)를 확인하세요. 재시도하지 않았습니다.",
                         **where,
                     )
+                if "extra_body" in payload and _payload.is_cache_control_error(status, resp.text):
+                    # 비용만 아끼는 칸 때문에 작성이 막히지 않게 — 빼고 다시 보내고, 이후로도 뺀다
+                    self._drop_cache_switch()
+                    payload = {k: v for k, v in payload.items() if k != "extra_body"}
+                    attempt -= 1
+                    continue
                 body = self._redact(resp.text)
                 if native and _payload.is_response_format_error(status, resp.text):
                     if self.json_mode == "native":
@@ -424,6 +457,16 @@ class OpenAICompatLLM:
                         )
                     raise _ResponseFormatUnsupported(body)
                 message = f"LLM 오류 {status}: {body}"
+                if "extra_body" in payload and _payload.is_unexplained_400(
+                    status, resp.text, codes
+                ):
+                    # 캐시 칸 때문인지 본문이 말하지 않는다 — 한 번만 빼고 다시 보내 본다
+                    refused = LLMError(message, code="http", **where)
+                    payload = {k: v for k, v in payload.items() if k != "extra_body"}
+                    attempt -= 1
+                    continue
+                if status == 400 and refused is not None:
+                    raise refused  # 칸 탓이 아니었다 — 원래 오류로
                 if status not in RETRYABLE_STATUS:
                     raise LLMError(message, code="http", **where)  # 4xx 는 재시도하지 않는다
                 if status == 429:  # Retry-After 존중 + 공유 백오프
@@ -441,6 +484,8 @@ class OpenAICompatLLM:
                         last = LLMRateLimited(
                             f"LLM 호출 한도 초과 (HTTP 429, provider={self.provider})", **where
                         )
+                    if self.hand_over_on_429:
+                        raise last
                 else:
                     last = LLMError(message, code="server" if status >= 500 else "http", **where)
             if attempt < self.retry.attempts:

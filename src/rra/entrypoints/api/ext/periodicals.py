@@ -7,11 +7,12 @@
 - GET  /v1/periodicals/{id}?edition=                한 호. edition 을 주면 확정본
 - GET  /v1/periodicals/{id}/images/{name} · /pages · /pdf · /hwpx
 
-만들기 — 직원만. AI·검색·그림을 부르는 것은 `/ai/` 아래이고 202 로 바로 돌아온다
+만들기 — 사번 계정만(관리자 토큰은 보기만). AI·검색·그림을 부르는 것은 `/ai/` 아래이고
+202 로 바로 돌아온다
 - POST /v1/periodicals `{kind, day}`
 - POST /v1/periodicals/{id}/ai/find|plan|write|topics|cover
 - POST /v1/periodicals/{id}/ai/items                직접 넣는 자료 한 건(끝날 때까지 기다린다)
-- DELETE /v1/periodicals/{id}/items/{item}
+- PUT · DELETE /v1/periodicals/{id}/items/{item}   출처 제목 고치기 · 직접 넣은 자료 빼기
 - PUT  /v1/periodicals/{id}/picks|weeks|plan|cover|content · /proposals
 - GET  /v1/periodicals/{id}/progress · POST …/stop
 - POST /v1/periodicals/{id}/check|fix|reopen        확정 = 발행
@@ -148,6 +149,11 @@ class PeriodicalEntryIn(_Versioned):
     field: str = Field(default="", max_length=40)
     why: str = Field(default="", max_length=100)
     text: str = Field(default="", max_length=100_000, repr=False)  # 저장하지 않는다
+    replace: bool = False  # 같은 주소로 이미 넣은 기사를 바꾼다
+
+
+class PeriodicalTitleIn(_Versioned):
+    title: str = Field(min_length=1, max_length=1000)
 
 
 class PeriodicalVersionIn(_Versioned):
@@ -188,7 +194,7 @@ def _reader(prefix: str, issue: Issue, desk: Any) -> dict[str, Any]:
     }
 
 
-def _maker(prefix: str, issue: Issue, desk: Any) -> dict[str, Any]:
+def _maker(prefix: str, issue: Issue, desk: Any, can_make: bool) -> dict[str, Any]:
     cfg = desk.settings
     spent, unpriced = flow.cost(issue)
     weeks = desk.fixed_weeks(issue.period) if issue.kind == "monthly" else {}
@@ -200,13 +206,13 @@ def _maker(prefix: str, issue: Issue, desk: Any) -> dict[str, Any]:
     job = desk.progress(issue.id)
     return {
         **_head(prefix, issue),
-        "editable": issue.status == "draft",
+        "editable": can_make and issue.status == "draft",
         "version": issue.version,
         "steps": [{"key": s.key, "label": s.label, "state": s.state} for s in flow.steps(issue)],
         "lanes": [r.model_dump(mode="json") for r in issue.lanes],
         "items": [
             {
-                **i.model_dump(mode="json"),
+                **i.model_dump(mode="json", exclude={"terms"}),
                 "date_label": periods.date_label(i.published),
                 "source_line": layout.source_line(i),
             }
@@ -228,6 +234,7 @@ def _maker(prefix: str, issue: Issue, desk: Any) -> dict[str, Any]:
         "made_from": [m.model_dump(mode="json") for m in issue.made_from],
         "plan": issue.plan.model_dump(mode="json") if issue.plan else None,
         "cover_work": cover,
+        "cover_suggested": flow.title_suggested(issue.cover),
         "pictures_left": flow.pictures_left(issue, cfg),
         "cost": {
             "pictures_usd": spent,
@@ -278,15 +285,20 @@ def register(app, ctx) -> None:
         except PeriodicalRejected as e:
             raise ApiProblem(422, str(e), code=e.code) from None
         except found_items.EntryRejected as e:
-            raise ApiProblem(422, str(e), code="entry_rejected") from None
+            raise ApiProblem(422, str(e), code=e.code) from None
         except PrintFailed as e:
             raise ApiProblem(503, str(e) or PRINT_FAILED, code="print_failed") from None
 
     def maker(request: Request) -> str:
-        """만들기는 직원과 관리자만."""
+        """만들기는 사번 계정만 — 관리자 토큰은 보기만."""
         if not flow.allows(ctx.require_login(request), "make"):
             raise HTTPException(403, STAFF_ONLY)
         return ctx.owner_key(request)
+
+    def drafts(request: Request) -> None:
+        """고치는 중인 호를 볼 수 있는 사람만."""
+        if not flow.allows(ctx.require_login(request), "see_draft"):
+            raise HTTPException(403, STAFF_ONLY)
 
     def seen(request: Request, issue_id: str, edition: int | None) -> Issue:
         """볼 수 있는 호 — 판을 주지 않으면 직원에게는 지금 것, 남에게는 가장 새 확정본."""
@@ -296,9 +308,9 @@ def register(app, ctx) -> None:
                 return desk.get(issue_id)
             return desk.published(issue_id, edition)
 
-    def view(issue: Issue) -> dict[str, Any]:
+    def view(issue: Issue, can_make: bool = True) -> dict[str, Any]:
         with told():
-            return ctx.clean_data(_maker(ctx.prefix, issue, desk))
+            return ctx.clean_data(_maker(ctx.prefix, issue, desk, can_make))
 
     # ── 읽기 ─────────────────────────────────────────────
     @app.get(f"{base}/about")
@@ -337,7 +349,7 @@ def register(app, ctx) -> None:
 
     @app.get(f"{base}/periods")
     async def periodical_periods(request: Request, kind: Kind = "weekly") -> dict[str, Any]:
-        maker(request)
+        drafts(request)
         with told():
             rows = desk.periods(kind)
         return {
@@ -360,14 +372,17 @@ def register(app, ctx) -> None:
         rows: list[dict[str, Any]] = []
         with told():
             for issue_id, issue in desk.issues():
-                if issue is None:
+                shown = issue
+                if issue is not None and issue.published and issue.status != "fixed":
+                    try:
+                        shown = desk.published(issue_id)  # 다시 고치는 동안에는 전의 확정본
+                    except (PeriodicalUnreadable, PeriodicalNotFound):
+                        shown = None  # 이 판만 깨졌다 — 나머지는 보인다
+                if issue is None or shown is None:
                     if making:
                         rows.append({"id": issue_id, "unreadable": True})
                     continue
-                shown = issue
-                if issue.published and issue.status != "fixed":
-                    shown = desk.published(issue_id)  # 다시 고치는 동안에는 전의 확정본
-                elif not issue.published and not making:
+                if not issue.published and not making:
                     continue
                 row = _head(ctx.prefix, shown)
                 row["edition_url"] = (
@@ -384,7 +399,7 @@ def register(app, ctx) -> None:
     ) -> dict[str, Any]:
         issue = seen(request, issue_id, edition)
         if edition is None and flow.allows(ctx.who(request), "see_draft"):
-            return view(issue)
+            return view(issue, flow.allows(ctx.who(request), "make"))
         return ctx.clean_data(_reader(ctx.prefix, issue, desk))
 
     @app.get(f"{base}/{{issue_id}}/images/{{name}}")
@@ -393,10 +408,10 @@ def register(app, ctx) -> None:
         with told():
             issue = desk.get(issue_id)
             if not flow.allows(who, "see_draft"):
-                used = {
-                    desk.published(issue_id, n).cover.image or DEFAULT_COVER
-                    for n in range(1, issue.published + 1)
-                }
+                used = set()
+                for n in range(1, issue.published + 1):
+                    with contextlib.suppress(PeriodicalUnreadable):  # 깨진 판의 그림만 빠진다
+                        used.add(desk.published(issue_id, n).cover.image or DEFAULT_COVER)
                 if name not in used:
                     raise PeriodicalNotFound("없는 그림입니다.")
             data = desk.cover_image(issue, name)
@@ -490,6 +505,15 @@ def register(app, ctx) -> None:
             )
         return {**view(issue), "entered": item.id, "notices": notices}
 
+    @app.put(f"{base}/{{issue_id}}/items/{{item}}")
+    async def periodical_retitle(
+        request: Request, issue_id: IssueIdIn, item: str, body: PeriodicalTitleIn
+    ) -> dict[str, Any]:
+        owner = maker(request)
+        with told():
+            issue = desk.retitle(owner, issue_id, item, body.title, base_version=body.base_version)
+        return view(issue)
+
     @app.delete(f"{base}/{{issue_id}}/items/{{item}}")
     async def periodical_remove(
         request: Request, issue_id: IssueIdIn, item: str, base_version: int
@@ -501,7 +525,7 @@ def register(app, ctx) -> None:
 
     @app.get(f"{base}/{{issue_id}}/progress")
     async def periodical_progress(request: Request, issue_id: IssueIdIn) -> dict[str, Any]:
-        maker(request)
+        drafts(request)
         with told():
             return {"version": desk.get(issue_id).version, "job": _job(desk.progress(issue_id))}
 
@@ -586,7 +610,7 @@ def register(app, ctx) -> None:
     # ── 확정 ─────────────────────────────────────────────
     @app.post(f"{base}/{{issue_id}}/check")
     async def periodical_check(request: Request, issue_id: IssueIdIn) -> dict[str, Any]:
-        maker(request)
+        drafts(request)
         with told():
             found = await cancel_on_disconnect(request, desk.check(issue_id))
         return ctx.clean_data(

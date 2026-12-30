@@ -31,10 +31,14 @@ from rra.domain.rules.notify import LETTER_TEXT
 
 KST = timezone(timedelta(hours=9))
 EARLY = timedelta(seconds=30)  # launchd 가 시계를 맞추다 조금 일찍 불러도 그 차례로 본다
-# 예약이 만든 호의 만든 사람 자리. #331 이 합쳐지면 이 줄을 지우고 periodical_flow 의 것을 쓴다
-SCHEDULE_OWNER = "schedule"
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 LIST_LINK = "/trends/periodicals"
+# 관리자 알림함에만 적는 글. 메일은 정해진 셋 가운데 하나로 나간다
+NO_WATCHERS_READ = " 초안 알림을 받을 직원을 읽지 못해 관리자에게만 알립니다."
+BOOK_BROKEN = (
+    "정기 보고서의 예약 기록을 읽거나 쓰지 못해 초안을 만들지 못했습니다. "
+    "고칠 때까지 예약은 만들지 않습니다. 화면의 단추로는 만들 수 있습니다."
+)
 
 RESULT_LABELS: dict[TryResult, str] = {
     "running": "만들고 있습니다",
