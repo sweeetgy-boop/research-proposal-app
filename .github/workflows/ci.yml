@@ -2,8 +2,8 @@
 # skipif 로 건너뛴다(.env 없음, data/ 없음). web/ 가 없으면 web 계열 job 은 건너뛴다.
 #
 # 병렬 구조(2026-10-27): backend 는 단위·계약(backend-unit) / API·통합(backend-api-1·2) 세 job, web 은 lint·typecheck·단위
-# (web-check) / e2e(web-e2e) 두 job 으로 나눠 동시에 돈다. backend-api-count 는 API 두 조각이 돌린 시험 수의 합이
-# 나누기 전과 같은지 센다(ADR 0121). main 보호 규칙의 필수 검사 이름 backend·detect·web 은
+# (web-check) / 화면 만들기(web-build) → e2e(web-e2e-1·2·3) 로 나눠 동시에 돈다. backend-api-count·web-e2e-count 는 조각들이
+# 돌린 시험 수의 합이 나누기 전과 같은지 센다(ADR 0121·0141). main 보호 규칙의 필수 검사 이름 backend·detect·web 은
 # 바꾸지 않는다 — 그 이름의 job 은 나눈 job 이 모두 성공해야 성공하는 "모음 job" 이다(needs + 결과 검사).
 #
 # 커밋 신원(2026-12-22, ADR 0109): job commit-identity 가 PR 이 새로 더하는 커밋의 작성자·커미터 메일을 본다(규칙은
@@ -247,9 +247,46 @@ jobs:
       - run: npm run typecheck --if-present
       - run: npm test --if-present -- --run
 
-  web-e2e:
-    # Playwright e2e — 백엔드 가짜 모드(RRA_FAKE_LLM=1)가 web/dist 를 서빙. 모델·키·DB 없음.
+  web-build:
+    # 화면(web/dist)은 한 번만 만들어 e2e 세 조각이 같은 것을 받아 쓴다. 나누지 않고 모은 시험 목록도 여기서 만든다
+    # (web-e2e-count 가 견준다). 실패하면 조각들이 건너뛰어지고 모음 job web 이 막는다.
     needs: detect
+    if: needs.detect.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+        working-directory: web
+      - run: npm run build
+        working-directory: web
+      - name: list every e2e test without splitting
+        working-directory: web
+        run: npx playwright test --list > e2e-collected.txt || (cat e2e-collected.txt; exit 1)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14       # 실패한 조각만 나중에 다시 돌릴 때도 있어야 한다
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-e2e-collected
+          path: web/e2e-collected.txt
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
+
+  web-e2e-1:
+    # Playwright e2e — 백엔드 가짜 모드(RRA_FAKE_LLM=1)가 web/dist 를 서빙. 모델·키·DB 없음. 실행 시간 표
+    # (tests/ci_durations_web.json)로 셋으로 나눈다(ADR 0141, tools/ci_split.py). 조각마다 러너와 서버 두 개(본 서버·편집
+    # 화면용)를 따로 띄운다 — 가짜 서버의 상태는 조각 사이에 섞이지 않는다. job 이름이 고정이라 모음 job web 의 needs 에 적는다.
+    needs: [detect, web-build]
     if: needs.detect.outputs.web == 'true'
     runs-on: ubuntu-latest
     steps:
@@ -271,28 +308,183 @@ jobs:
         working-directory: web
       - run: npx playwright install --with-deps chromium
         working-directory: web
-      - run: npm run build
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+      - name: playwright (part 1 of 3)
+        # 목록을 먼저 파일로 받는다 — 도구가 실패하면 여기서 멈춘다(빈 목록이면 playwright 가 전체를 돌린다).
         working-directory: web
-      - run: npm run e2e
-        working-directory: web
+        run: |
+          python3 -I ../tools/ci_split.py files --suite web --part 1 > e2e-files.txt
+          npm run e2e -- $(cat e2e-files.txt)
         env:
           CI: "1"
           RRA_BIN: .venv/bin/rra
+          RRA_E2E_JUNIT: e2e-junit-1.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: web-e2e-junit-1
+          path: web/e2e-junit-1.xml
+          if-no-files-found: error
+          overwrite: true          # 실패한 job 만 다시 돌릴 때 같은 이름으로 올린다
+          retention-days: 14
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: playwright-report
+          name: playwright-report-1
           path: web/playwright-report
+          overwrite: true
           retention-days: 7
+
+  web-e2e-2:
+    # e2e 의 다른 조각 — web-e2e-1 과 조각 번호만 다르다.
+    needs: [detect, web-build]
+    if: needs.detect.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Python venv (api·render·llm·persistence 만 — 가짜 모드)
+        run: |
+          uv venv --python 3.12 .venv
+          uv pip install --python .venv/bin/python -e ".[api,render,llm,persistence,mcp]"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+        working-directory: web
+      - run: npx playwright install --with-deps chromium
+        working-directory: web
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+      - name: playwright (part 2 of 3)
+        # 목록을 먼저 파일로 받는다 — 도구가 실패하면 여기서 멈춘다(빈 목록이면 playwright 가 전체를 돌린다).
+        working-directory: web
+        run: |
+          python3 -I ../tools/ci_split.py files --suite web --part 2 > e2e-files.txt
+          npm run e2e -- $(cat e2e-files.txt)
+        env:
+          CI: "1"
+          RRA_BIN: .venv/bin/rra
+          RRA_E2E_JUNIT: e2e-junit-2.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: web-e2e-junit-2
+          path: web/e2e-junit-2.xml
+          if-no-files-found: error
+          overwrite: true          # 실패한 job 만 다시 돌릴 때 같은 이름으로 올린다
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report-2
+          path: web/playwright-report
+          overwrite: true
+          retention-days: 7
+
+  web-e2e-3:
+    # e2e 의 다른 조각 — web-e2e-1 과 조각 번호만 다르다.
+    needs: [detect, web-build]
+    if: needs.detect.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Python venv (api·render·llm·persistence 만 — 가짜 모드)
+        run: |
+          uv venv --python 3.12 .venv
+          uv pip install --python .venv/bin/python -e ".[api,render,llm,persistence,mcp]"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+        working-directory: web
+      - run: npx playwright install --with-deps chromium
+        working-directory: web
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+      - name: playwright (part 3 of 3)
+        # 목록을 먼저 파일로 받는다 — 도구가 실패하면 여기서 멈춘다(빈 목록이면 playwright 가 전체를 돌린다).
+        working-directory: web
+        run: |
+          python3 -I ../tools/ci_split.py files --suite web --part 3 > e2e-files.txt
+          npm run e2e -- $(cat e2e-files.txt)
+        env:
+          CI: "1"
+          RRA_BIN: .venv/bin/rra
+          RRA_E2E_JUNIT: e2e-junit-3.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: web-e2e-junit-3
+          path: web/e2e-junit-3.xml
+          if-no-files-found: error
+          overwrite: true          # 실패한 job 만 다시 돌릴 때 같은 이름으로 올린다
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report-3
+          path: web/playwright-report
+          overwrite: true
+          retention-days: 7
+
+  web-e2e-count:
+    # 세 조각이 실제로 돌린 시험 수의 합 = 나누지 않고 모은 수. 파일마다 견준다(빠짐·겹침). 조각이 실패해도 세어 본다.
+    needs: [detect, web-build, web-e2e-1, web-e2e-2, web-e2e-3]
+    if: ${{ !cancelled() && needs.detect.outputs.web == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        id: results
+        continue-on-error: true    # 방금 올린 결과가 잠깐 안 보일 때가 있다 — 아래에서 한 번 더 받는다
+        with:
+          pattern: web-e2e-*
+          merge-multiple: true
+      - name: wait before the second download
+        if: steps.results.outcome == 'failure' || hashFiles('e2e-junit-1.xml') == '' || hashFiles('e2e-junit-2.xml') == '' || hashFiles('e2e-junit-3.xml') == '' || hashFiles('e2e-collected.txt') == ''
+        run: sleep 20
+      - uses: actions/download-artifact@v4
+        if: steps.results.outcome == 'failure' || hashFiles('e2e-junit-1.xml') == '' || hashFiles('e2e-junit-2.xml') == '' || hashFiles('e2e-junit-3.xml') == '' || hashFiles('e2e-collected.txt') == ''
+        with:
+          pattern: web-e2e-*
+          merge-multiple: true
+      - name: ran in all parts == listed without splitting?
+        run: python3 -I tools/ci_split.py count --suite web --collected e2e-collected.txt e2e-junit-1.xml e2e-junit-2.xml e2e-junit-3.xml
 
   web:
     # 모음 job — 보호 규칙의 필수 검사 이름. web/ 가 없으면(skipped) 성공으로 본다.
-    needs: [detect, web-check, web-e2e]
+    needs: [detect, web-check, web-build, web-e2e-1, web-e2e-2, web-e2e-3, web-e2e-count]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: all web jobs passed (or no web/)?
         run: |
-          echo "detect.web=${{ needs.detect.outputs.web }} web-check=${{ needs.web-check.result }} web-e2e=${{ needs.web-e2e.result }}"
+          echo "detect.web=${{ needs.detect.outputs.web }} web-check=${{ needs.web-check.result }} web-build=${{ needs.web-build.result }}"
+          echo "web-e2e-1=${{ needs.web-e2e-1.result }} web-e2e-2=${{ needs.web-e2e-2.result }} web-e2e-3=${{ needs.web-e2e-3.result }} web-e2e-count=${{ needs.web-e2e-count.result }}"
           if [ "${{ needs.detect.outputs.web }}" != "true" ]; then echo "no web/ — skip"; exit 0; fi
-          test "${{ needs.web-check.result }}" = "success" && test "${{ needs.web-e2e.result }}" = "success"
+          # 판정은 한 줄에 하나 — `A && B` 뒤에 줄이 더 있으면 A 가 실패해도 bash -e 가 멈추지 않는다.
+          test "${{ needs.web-check.result }}" = "success"
+          test "${{ needs.web-build.result }}" = "success"
+          test "${{ needs.web-e2e-1.result }}" = "success"
+          test "${{ needs.web-e2e-2.result }}" = "success"
+          test "${{ needs.web-e2e-3.result }}" = "success"
+          test "${{ needs.web-e2e-count.result }}" = "success"

@@ -36,8 +36,14 @@ function renderIdea() {
 }
 const dialog = () => screen.getByRole("dialog", { name: "정책 근거 추천" });
 
+/** 첫 글자는 쳐 보고 나머지는 붙여 넣는다 — 글자마다 화면 전체를 다시 그려 긴 글을 치면 시험이 느리다 */
+async function enterText(box: HTMLElement, text: string) {
+  await userEvent.type(box, text.slice(0, 1));
+  await userEvent.paste(text.slice(1));
+}
+
 async function fillByQuick() {
-  await userEvent.type(screen.getByLabelText(/아이디어를 한두 문장으로/), "궤도 틀림이 반복됨. 검측 이력으로 보수 우선순위를 정하고 싶음.");
+  await enterText(screen.getByLabelText(/아이디어를 한두 문장으로/), "궤도 틀림이 반복됨. 검측 이력으로 보수 우선순위를 정하고 싶음.");
   await userEvent.click(screen.getByRole("button", { name: "네 칸으로 나누기" }));
   await userEvent.click(await screen.findByRole("button", { name: /상세 입력에 채우기/ }));
 }
@@ -69,7 +75,10 @@ describe("① 정책 근거 추천 팝업", () => {
 
     await userEvent.click(boxes[2]!);
     // 직접 입력: 1순위와 같은 문장 한 줄(중복) + 새 줄
-    await userEvent.type(within(d).getByLabelText("직접 입력 (선택)"), `${formatPolicyQuote({ quote: "노후 궤도 검측을 고도화함.", document: "철도 안전 강화 계획", year: 2025, page: null })}{enter}제5차 국가철도망 구축계획 — 유지보수 첨단화`);
+    const typed = within(d).getByLabelText("직접 입력 (선택)");
+    await enterText(typed, formatPolicyQuote({ quote: "노후 궤도 검측을 고도화함.", document: "철도 안전 강화 계획", year: 2025, page: null }));
+    await userEvent.type(typed, "{enter}");
+    await enterText(typed, "제5차 국가철도망 구축계획 — 유지보수 첨단화");
     await userEvent.click(within(d).getByRole("button", { name: /^적용/ }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "정책 근거 추천" })).toBeNull());
     expect(getIdea().request.policy_basis).toBe(
