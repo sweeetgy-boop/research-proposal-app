@@ -231,7 +231,7 @@ test("월간 한 벌 — 빠진 주를 정하고 핵심과 심층 주제를 골�
   const n = await weeks.count();
   expect(n).toBeGreaterThanOrEqual(4);
   for (let i = 0; i < n; i++) {
-    const radio = weeks.nth(i).getByRole("radio", { name: i === 0 ? "비워 두기" : "자료를 새로 찾기" });
+    const radio = weeks.nth(i).getByRole("radio", { name: i === 0 ? "빼고 진행" : "자료를 새로 찾기" });
     if (!(await radio.count())) continue; // 다른 시험이 확정한 주
     await choose(radio);
     await page.waitForLoadState("networkidle");

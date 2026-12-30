@@ -221,6 +221,7 @@ class WeekChoice(_Model):
 
     start: date  # 그 주의 월요일
     choice: Literal["", "find", "skip"] = ""
+    looked: bool = False  # 그 주의 자료를 새로 찾아 담았다
 
 
 class Suggestion(_Model):
@@ -262,7 +263,9 @@ class PeriodicalJob(_Model):
 
 # ── 예약 실행 ────────────────────────────────────────────
 NoticeState = Literal["", "mailed", "done"]  # 아직 · 메일만 나갔다 · 알림함에 넣었다
-TryResult = Literal["running", "made", "existed", "taken", "no_items", "cost_cap", "failed"]
+TryResult = Literal[
+    "running", "made", "existed", "taken", "no_items", "no_weeklies", "cost_cap", "failed"
+]
 
 
 class ScheduledTry(_Model):

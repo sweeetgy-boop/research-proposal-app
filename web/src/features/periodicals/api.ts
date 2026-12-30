@@ -90,6 +90,10 @@ export interface Week {
   /** 확정된 주간호 — 없으면 빈칸 */
   issue: string;
   number: number | null;
+  /** 몇 번째 판 — 확정한 것이 없으면 null */
+  edition: number | null;
+  /** fixed: 확정한 주간호 / draft: 만들었지만 확정 전 / none: 없음 */
+  state: "fixed" | "draft" | "none";
   choice: "" | "find" | "skip";
 }
 export type StepKey = "period" | "find" | "pick" | "cover" | "edit" | "fix";

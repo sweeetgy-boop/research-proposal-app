@@ -142,6 +142,7 @@ class Step:
 
     kind: JobKind
     more: bool = False  # 월간 — 주간에 없던 자료도 이 달 전체에서 더 찾는다
+    leave: bool = False  # 월간 — 담당자가 정하지 않은 주는 비워 두고 모은다(예약 실행)
     replace: bool = False  # 사람이 고친 글이 있어도 다시 쓴다
 
 
@@ -338,7 +339,9 @@ class PeriodicalDesk:
         known = {w.start for w in periods.weeks_of(issue.period)}
         if any(w.start not in known for w in weeks):
             raise PeriodicalRejected("이 달에 없는 주입니다.", "period")
-        return self._save(issue, owner, weeks=list({w.start: w for w in weeks}.values()))
+        looked = {w.start for w in issue.weeks if w.looked}
+        chosen = {w.start: w.model_copy(update={"looked": w.start in looked}) for w in weeks}
+        return self._save(issue, owner, weeks=list(chosen.values()))
 
     def choose_plan(
         self, owner: str, issue_id: str, *, base_version: int, picks: Sequence[str], topic: str
@@ -463,7 +466,7 @@ class PeriodicalDesk:
         published = found_items.entry_checked(entry, self.settings)
         found_items.entered_before(issue, entry)
         with self._claimed(issue_id):
-            spending, notices, unknown = Spending(), [], False
+            spending, notices, state = Spending(), [], ""
             summary = ItemSummary(summary="")
             if entry.text.strip():
                 item = FoundItem(
@@ -481,8 +484,8 @@ class PeriodicalDesk:
                     pass
                 if summary.summary and self._comparer:
                     said, state = await self._same_as_body(item, summary.summary, spending)
-                    summary, unknown = replace(summary, summary=said), state == "unknown"
-                    if unknown:
+                    summary = replace(summary, summary=said)
+                    if state == "unknown":
                         notices.append("요약을 본문과 견주지 못했습니다. 확인해 주십시오.")
                 if not summary.summary:
                     notices.append("요약하지 못했습니다. 제목과 본문의 수만 담았습니다.")
@@ -494,7 +497,7 @@ class PeriodicalDesk:
             notices += told
             if added.outside:
                 notices.append("조사 기간 밖의 자료입니다. 마지막 쪽에 밝힙니다.")
-            marks = compare.with_summary(done, added, unknown)
+            marks = compare.with_summary(done, added, state)
             saved = self._save(done, owner, compared=marks, **_cost(done, spending))
         return saved, added, notices
 
@@ -613,7 +616,8 @@ class PeriodicalDesk:
         if step.kind == "plan" and not monthly:
             raise PeriodicalRejected(WRONG_KIND, "kind")
         if step.kind == "find":
-            if monthly and any(not w.choice for w in self.week_choices(issue)):
+            left = monthly and not step.leave
+            if left and any(not w.choice for w in self.week_choices(issue)):
                 raise PeriodicalRejected(month.UNDECIDED, "weeks")
             return
         if not issue.picks:
@@ -783,9 +787,11 @@ class PeriodicalDesk:
                 list(weeks.values()), issue.period, found_items.sameness(self.settings)
             )
             choices = month.choices(issue, weeks)
-            if any(not w.choice for w in choices):  # 그사이 확정이 풀릴 수는 없지만 늘 수는 있다
+            # 그사이 확정이 풀릴 수는 없지만 늘 수는 있다
+            if not step.leave and any(not w.choice for w in choices):
                 raise PeriodicalRejected(month.UNDECIDED, "weeks")
-            update = {"made_from": made, "weeks": choices}
+            looked = [w.model_copy(update={"looked": w.choice == "find"}) for w in choices]
+            update = {"made_from": made, "weeks": looked}
             if not step.more:
                 wanted = [
                     periods.period_of("weekly", w.start) for w in choices if w.choice == "find"
@@ -803,6 +809,7 @@ class PeriodicalDesk:
         picks = [p for p in issue.picks if p in have]
         if issue.kind == "monthly":
             picks = month.picks(done, issue, collected, len(items), choices, self.settings)
+            update["compared"] = compare.carried(done, weeks.values())
         update["picks"] = picks or flow.default_picks(done, self.settings)
         if issue.lead not in have:
             update["lead"] = ""
@@ -960,7 +967,7 @@ class PeriodicalDesk:
         before = issue.content
         marks: list[Compared] = []
         if self._comparer:
-            items, marks = await self._summaries_checked(items, read, run)
+            items, marks = await self._summaries_checked(issue, items, read, run)
         by_id = {i.id: i for i in items}
         issue = issue.model_copy(update={"items": [by_id.get(i.id, i) for i in issue.items]})
         run.note(message="글을 쓰고 있습니다.", done=len(items))
@@ -1025,7 +1032,9 @@ class PeriodicalDesk:
             said = ", ".join(f"{where} ‘{title}’" for where, title in bold)
             run.notices.append(f"계획을 한 일처럼 읽을 수 있는 제목입니다. 확인해 주십시오: {said}")
         run.notices += _doubts(done_issue.content, read)
-        if flow.nearly_empty(done_issue.content):
+        # 비용 상한에 닿았으면 이미 쓴 묶음은 남긴다 — 다시 누르면 못 쓴 것부터 채울 수 있게
+        capped = isinstance(done_issue.content, MonthlyContent) and run.spending.reached
+        if flow.nearly_empty(done_issue.content) and not capped:
             raise WriterFailed(NEARLY_EMPTY.format(MAIN_PARTS[issue.kind]))
         saved = self._save(done_issue, owner)
         run.notices += flow.advice(saved, self.settings)
@@ -1037,11 +1046,9 @@ class PeriodicalDesk:
         """받지 못했거나 검사에서 모두 빠진 쪽 묶음은 앞에 쓴 글을 그대로 둔다."""
         if not any(parts.written(done).values()):
             raise WriterFailed("출처로 확인되는 글을 받지 못했습니다. 다시 눌러 주십시오.")
-        done, kept, empty = parts.filled(done, before)
+        done, kept, _ = parts.filled(done, before)
         if kept:
             run.notices.append(f"새로 쓰지 못해 앞의 글을 그대로 두었습니다: {', '.join(kept)}")
-        if empty:
-            run.notices.append(f"글이 없는 칸이 있습니다: {', '.join(empty)}. 다시 눌러 주십시오.")
         return done
 
     async def _same_as_body(
@@ -1053,21 +1060,30 @@ class PeriodicalDesk:
         return (await self._comparer.summaries([entered], {"n1": item.text}, spending))["n1"]
 
     async def _summaries_checked(
-        self, items: list[NewsItem], read: Mapping[str, str], run: _Run
+        self, issue: Issue, items: list[NewsItem], read: Mapping[str, str], run: _Run
     ) -> tuple[list[NewsItem], list[Compared]]:
-        """고른 소식의 요약을 글을 쓰기 전에 본문과 견준다 — (소식들, 담당자가 볼 표시). 나중에 고친
-        글은 이 요약과 견준다."""
+        """고른 소식의 요약을 글을 쓰기 전에 본문과 견준다 — (소식들, 견준 표시). 나중에 고친 글은
+        이 요약과 견준다. 월간은 주간호에서 이미 견준 요약을 다시 묻지 않는다."""
+        monthly = issue.kind == "monthly"
+        good = compare.trusted(issue) if monthly else set()
+        done = {i.id for i in items if (i.url, compare.summary_key(i.summary)) in good}
+        left = [i for i in items if i.id not in done]
+        marked = {c.item for c in issue.compared}
         run.note(message="소식의 요약을 본문과 견주고 있습니다.")
-        got = await self._comparer.summaries(items, read, run.spending)
+        got = await self._comparer.summaries(left, read, run.spending)
+        got |= {i.id: (i.summary, "same") for i in items if i.id in done}
         out, marks, emptied = [], [], 0
         for i in items:
             said, state = got.get(i.id, (i.summary, ""))
             emptied += state == "different"
             now = i.model_copy(update={"summary": said})
             out.append(now)
-            if state == "unknown":
-                marks.append(compare.item_mark(now, "unknown"))
-            elif i.summary and not state and i.origin != "entered":  # 넣은 기사는 넣을 때 견주었다
+            entered = i.origin == "entered"  # 넣을 때 견주었고 그 표시는 `_matched` 가 잇는다
+            if entered and (i.id in marked or not monthly):
+                continue
+            if state in ("same", "unknown"):
+                marks.append(compare.item_mark(now, state))
+            elif i.summary and not state:
                 marks.append(compare.item_mark(now, "unread"))
         if emptied:
             run.notices.append(f"요약이 본문과 달라 비운 소식이 {emptied}건 있습니다.")

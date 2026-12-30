@@ -29,7 +29,7 @@ from rra.domain.rules import periodical_text as texts
 from rra.domain.rules.periodical_compare_plant import is_planted
 from rra.domain.rules.periodical_items import Entry
 from rra.domain.rules.report_checks import Doubt
-from tests.periodicals import OWNER, desk, news, ready, settings
+from tests.periodicals import OWNER, desk, issue, news, ready, settings
 
 CFG = settings()
 ON = CFG.model_copy(update={"compare": CFG.compare.model_copy(update={"enabled": True})})
@@ -455,7 +455,7 @@ async def enter(compare, rewrite=None):
 
 async def test_the_summary_of_an_entered_article_is_compared_with_its_body():
     d, i, item, notices = await enter(compare := Compare())
-    assert item.summary and not i.compared
+    assert item.summary and [(c.item, c.state) for c in i.compared] == [(item.id, "same")]
     assert "뒷이야기" in compare.calls[0][0].evidence[0][1]
     assert not any("견주" in n for n in notices)
 
@@ -470,7 +470,8 @@ async def test_a_summary_that_stays_different_is_emptied_and_no_body_is_kept():
 
 async def test_a_summary_rewritten_well_is_kept():
     d, i, item, _ = await enter(Compare(["두 달"]), Rewrite(lambda t: "가상 공장이 시험했다."))
-    assert item.summary == "가상 공장이 시험했다." and not i.compared
+    assert item.summary == "가상 공장이 시험했다."
+    assert [c.state for c in i.compared] == ["same"]
 
 
 async def test_a_summary_not_compared_waits_for_the_person():
@@ -570,3 +571,60 @@ async def test_the_counts_for_measuring():
     n = c.counts
     assert (n.asked, n.different, n.rewritten, n.dropped, n.unknown) == (3, 2, 1, 1, 0)
     assert (n.packs, n.distrusted) == (2, 0) and n.usd == pytest.approx(0.06)
+
+
+# ── 월간 — 주간호에서 이미 견준 요약 ─────────────────────────
+async def month_from(weekly_cfg, compare):
+    """1주의 주간호를 그 설정으로 확정하고, 견주기를 켠 채 나머지 주를 빼고 월간을 쓴다."""
+    d = on_desk(compare)
+    comparing, d._comparer = d._comparer, d._comparer if weekly_cfg is ON else None
+    on, d.settings = d.settings, weekly_cfg
+    week = await ready(d)
+    if d._comparer:
+        await d.do(OWNER, week.id, Step("compare"))
+        week = d.get(week.id)
+    await d.fix(OWNER, week.id, base_version=week.version)
+    d._comparer, d.settings = comparing, on
+    compare.calls.clear()
+    i, _ = d.open(OWNER, "monthly", date(2027, 1, 5))
+    weeks = [w.model_copy(update={"choice": "skip"}) for w in d.week_choices(i)]
+    i = d.choose_weeks(OWNER, i.id, base_version=i.version, weeks=weeks)
+    for step in ("find", "plan"):
+        await d.do(OWNER, i.id, Step(step))
+    i = d.get(i.id)
+    plan = {"picks": i.plan.picks, "topic": i.plan.topics[0].id}
+    i = d.choose_plan(OWNER, i.id, base_version=i.version, **plan)
+    job = await d.do(OWNER, i.id, Step("write"))
+    assert job.status == "done", job.message
+    return d, d.get(i.id)
+
+
+async def test_a_summary_compared_in_its_weekly_is_not_asked_again_in_the_month():
+    d, i = await month_from(ON, compare := Compare())
+    said = {x.summary for x in i.items if x.id in i.picks}
+    assert said and all(set(call) != said for call in compare.sentences)
+    assert len(compare.calls) == 1  # 월간에서 새로 쓴 글만 묻는다
+    assert d.compared(i) == ([], 0)
+    marks = {c.item: c.state for c in i.compared if c.item}
+    assert marks == dict.fromkeys(i.picks, "same")
+    await d.do(OWNER, i.id, Step("write", replace=True))
+    assert len(compare.calls) == 2
+
+
+async def test_a_summary_from_a_weekly_fixed_without_comparing_is_asked():
+    d, i = await month_from(CFG, compare := Compare())
+    said = {x.summary for x in i.items if x.id in i.picks}
+    assert set(compare.sentences[0]) == said and len(compare.calls) == 2
+
+
+def test_an_entered_summary_never_compared_waits_for_the_person_in_the_month():
+    entered = news(1, "가상 공장이 시험했다.", origin="entered")
+    week = issue(items=[entered], picks=["n1"])
+    now = issue("monthly", items=[entered], picks=["n1"])
+    assert rules.carried(now, [week]) == []
+    marked = week.model_copy(update={"compared": rules.with_summary(week, entered, "same")})
+    assert [c.state for c in rules.carried(now, [marked])] == ["same"]
+    other = marked.model_copy(update={"items": [entered.model_copy(update={"summary": "딴 글."})]})
+    assert rules.carried(now, [other]) == []
+    doubted = now.model_copy(update={"compared": [rules.item_mark(entered, "unknown")]})
+    assert [c.state for c in rules.carried(doubted, [marked])] == ["same"]  # 하나만 남는다

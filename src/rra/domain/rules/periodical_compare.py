@@ -432,15 +432,35 @@ def confirmed(
     ]
 
 
-def item_mark(item: NewsItem, state: Literal["unknown", "unread"]) -> Compared:
+def item_mark(item: NewsItem, state: Literal["same", "unknown", "unread"]) -> Compared:
     return Compared(key=summary_key(item.summary), state=state, item=item.id)
 
 
-def with_summary(issue: Issue, item: NewsItem, unknown: bool) -> list[Compared]:
-    """직접 넣은 기사의 요약을 견주지 못했으면 적어 둔다. 같은 기사의 옛 표시는 지운다."""
+def trusted(issue: Issue) -> set[tuple[str, str]]:
+    """본문과 견주어 맞았거나 담당자가 보고 확인한 요약 — (소식의 주소, 요약의 지문)."""
+    done = {(c.item, c.key) for c in issue.compared if c.state == "same" or c.confirmed}
+    keys = ((i, summary_key(i.summary)) for i in issue.items if i.summary)
+    return {(i.url, key) for i, key in keys if (i.id, key) in done}
+
+
+def carried(issue: Issue, weeklies: Iterable[Issue]) -> list[Compared]:
+    """월간의 표시 — 주간호에서 견주어 맞은 요약은 월간에서도 맞은 것으로 적는다."""
+    good = {pair for week in weeklies for pair in trusted(week)}
+    new = [
+        item_mark(i, "same")
+        for i in issue.items
+        if i.summary and (i.url, summary_key(i.summary)) in good
+    ]
+    again = {(m.item, m.key) for m in new}
+    return [*(c for c in issue.compared if (c.item, c.key) not in again), *new]
+
+
+def with_summary(issue: Issue, item: NewsItem, state: str) -> list[Compared]:
+    """직접 넣은 기사의 요약을 본문과 견준 결과를 적어 둔다 — 견주지 않았으면(빈칸) 적지 않는다.
+    같은 기사의 옛 표시는 지운다."""
     rest = [c for c in issue.compared if c.item != item.id]
-    if unknown and item.summary:
-        rest.append(item_mark(item, "unknown"))
+    if state in ("same", "unknown") and item.summary:
+        rest.append(item_mark(item, state))
     return rest
 
 

@@ -21,6 +21,10 @@ from rra.domain.rules import periodical_items as found_items
 from rra.domain.rules import periodical_period as periods
 
 UNDECIDED = "확정한 주간호가 없는 주가 있습니다. 주마다 새로 찾을지 빼고 진행할지 골라 주십시오."
+WAITING = (
+    "아직 확정되지 않은 주가 있습니다: {names}. 새로 찾을지 빼고 진행할지 고르거나 그 주의 "
+    "주간호를 확정한 뒤, [다시 찾기]를 눌러 주십시오."
+)
 
 
 def week_ids(period: Period) -> dict[str, Period]:
@@ -41,9 +45,30 @@ def choices(issue: Issue, fixed: Collection[str]) -> list[WeekChoice]:
 
 def refilled(issue: Issue) -> str:
     """확정한 주간호가 없어 새로 찾은 주를 밝히는 글. 없거나 아직 찾지 않았으면 빈칸."""
-    found = {w.start for w in issue.weeks if w.choice == "find"} if issue.lanes else set()
-    names = [f"{n}주" for n, w in enumerate(periods.weeks_of(issue.period), 1) if w.start in found]
-    return f"{'·'.join(names)}는 확정한 주간호가 없어 자료를 새로 찾았습니다." if names else ""
+    names = _names(issue, {w.start for w in issue.weeks if w.choice == "find" and w.looked})
+    return f"{names}는 확정한 주간호가 없어 자료를 새로 찾았습니다." if names else ""
+
+
+def _names(issue: Issue, starts: Collection[date]) -> str:
+    weeks = enumerate(periods.weeks_of(issue.period), 1)
+    return "·".join(f"{n}주" for n, w in weeks if w.start in starts)
+
+
+def waiting(issue: Issue) -> list[Period]:
+    """이 호에 아직 담지 않은 주 — 확정한 주간호로 모으지도, 새로 찾지도, 빼기로 하지도 않았다.
+    아직 모으지 않은 호는 무엇이 빠졌는지 모른다."""
+    if issue.kind != "monthly" or not issue.found_at:
+        return []
+    done = {m.issue for m in issue.made_from}
+    settled = {w.start for w in issue.weeks if w.choice == "skip" or (w.choice and w.looked)}
+    return [
+        w for i, w in week_ids(issue.period).items() if i not in done and w.start not in settled
+    ]
+
+
+def waiting_text(issue: Issue) -> str:
+    names = _names(issue, {w.start for w in waiting(issue)})
+    return WAITING.format(names=names) if names else ""
 
 
 def collect(

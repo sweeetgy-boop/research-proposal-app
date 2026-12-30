@@ -33,7 +33,7 @@ KST = timezone(timedelta(hours=9))
 EARLY = timedelta(seconds=30)  # launchd 가 시계를 맞추다 조금 일찍 불러도 그 차례로 본다
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 LIST_LINK = "/trends/periodicals"
-# 관리자 알림함에만 적는 글. 메일은 정해진 셋 가운데 하나로 나간다
+# 관리자 알림함에만 적는 글. 메일은 정해진 넷 가운데 하나로 나간다
 NO_WATCHERS_READ = " 초안 알림을 받을 직원을 읽지 못해 관리자에게만 알립니다."
 BOOK_BROKEN = (
     "정기 보고서의 예약 기록을 읽거나 쓰지 못해 초안을 만들지 못했습니다. "
@@ -46,13 +46,15 @@ RESULT_LABELS: dict[TryResult, str] = {
     "existed": "이미 호가 있어 만들지 않았습니다",
     "taken": "담당자가 이어받아 멈췄습니다",
     "no_items": "쓸 수 있는 자료가 없어 만들지 않았습니다",
+    "no_weeklies": "확정된 주간호가 없어 글을 쓰지 않았습니다",
     "cost_cap": "AI 비용 상한에 닿아 멈췄습니다",
     "failed": "끝내지 못했습니다",
 }
-# 메일의 글은 셋뿐이고 까닭이 없다. 여기 없는 결과는 알리지 않는다
+# 메일의 글은 넷뿐이고 까닭이 없다. 여기 없는 결과는 알리지 않는다
 _LETTERS: dict[TryResult, Letter] = {
     "made": "periodical_ready",
     "no_items": "periodical_nothing",
+    "no_weeklies": "periodical_no_weeklies",
     "cost_cap": "periodical_unfinished",
     "failed": "periodical_unfinished",
 }
@@ -149,10 +151,12 @@ def letter(result: TryResult) -> Letter | None:
     return _LETTERS.get(result)
 
 
-def inbox_title(result: TryResult) -> str:
-    """앱 안 알림함의 글 — 비용 상한이면 까닭도 적는다. 메일은 `letter` 의 글로 나간다."""
+def inbox_title(result: TryResult, unwritten: str = "") -> str:
+    """앱 안 알림함의 글 — 비용 상한이면 까닭과 글이 없는 묶음도 적는다. 메일은 `letter` 의 글로
+    나간다."""
     if result == "cost_cap":
-        return "정기 보고서 초안이 AI 비용 상한에 닿아 멈췄습니다. 화면에서 이어 만들 수 있습니다."
+        said = "정기 보고서 초안이 AI 비용 상한에 닿아 멈췄습니다."
+        return f"{said} {unwritten or '화면에서 이어 만들 수 있습니다.'}"
     return LETTER_TEXT[_LETTERS[result]]
 
 

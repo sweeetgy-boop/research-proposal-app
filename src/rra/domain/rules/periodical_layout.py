@@ -21,6 +21,7 @@ from rra.domain.models.periodical_content import (
 from rra.domain.models.periodical_diagram import Diagram
 from rra.domain.models.periodical_settings import PeriodicalSettings
 from rra.domain.models.periodical_sheet import PeriodicalSheet, SheetGap, SheetSource
+from rra.domain.rules import periodical_month as month
 from rra.domain.rules import periodical_period as periods
 from rra.domain.rules.periodical_colors import palette_of
 
@@ -223,6 +224,9 @@ def reading_notes(issue: Issue, numbers: Mapping[str, int], cfg: PeriodicalSetti
         if skipped := skipped_weeks(issue):
             names = "·".join(periods.label(w).split()[-1] for w in skipped)
             out.append(words.skipped_weeks.format(names=names))
+        if waiting := month.waiting(issue):
+            names = "·".join(periods.label(w).split()[-1] for w in waiting)
+            out.append(words.waiting_weeks.format(names=names))
         have = {items[i].lane for i in numbers}
         asked = {r.lane for r in issue.lanes if _reached(r)}
         lanes = [x for x in cfg.lanes if x.id not in have]
@@ -262,9 +266,12 @@ def week_notes(issue: Issue, cfg: PeriodicalSettings) -> dict[str, str]:
     """흐름표에서 줄이 없는 까닭 — 모으지 않은 주와 싣지 않은 주를 "확인된 소식 없음" 이라 하지
     않는다. 뺀 주라도 달 전체에서 더 찾은 소식이 있으면 모으지 않은 것이 아니다."""
     skipped = {w.start for w in skipped_weeks(issue)}
+    waiting = {w.start for w in month.waiting(issue)}
     out = {}
     for w in periods.weeks_of(issue.period):
-        if any(periods.within(i.published, w) for i in issue.items):
+        if w.start in waiting:
+            out[w.start.isoformat()] = cfg.wording.waiting_week
+        elif any(periods.within(i.published, w) for i in issue.items):
             out[w.start.isoformat()] = cfg.wording.unlisted_week
         elif w.start in skipped:
             out[w.start.isoformat()] = cfg.wording.skipped_week

@@ -8,11 +8,11 @@ import { clearSession, setSession } from "@/auth/session";
 import { TrendTabs } from "@/features/trends/TrendTabs";
 import { expectNoA11yViolations, mockFetch, problem, renderWithProviders } from "@/test/utils";
 import { Act } from "./Act";
-import { SAVE_MS, type About, type Content, type LaneResult } from "./api";
+import { SAVE_MS, type About, type Content, type LaneResult, type Week } from "./api";
 import IssueList from "./IssueList";
 import IssueScreen from "./IssueScreen";
 import { dropKept } from "./kept";
-import { laneLine, merge, pictureOffer, placeOf, titleLimit, valueOf, webLink, withText } from "./model";
+import { laneLine, merge, pictureOffer, placeOf, titleLimit, valueOf, webLink, weekLine, withText } from "./model";
 import { Pages } from "./Pages";
 import { useDraft } from "./useDraft";
 
@@ -141,6 +141,13 @@ describe("낱말", () => {
     expect(laneLine(lane({}))).toBe("0건");
     expect(laneLine(lane({ failed }))).toBe("확인하지 못함");
     expect(laneLine(lane({ asked: ["a", "b"], failed }))).toBe("0건 — 확인하지 못한 자료원이 있음");
+  });
+  it("주마다 주간호가 지금 어떤지 말한다", () => {
+    const of = (more: object) => weekLine({ start: "2027-01-04", end: "2027-01-10", label: "", issue: "", number: null, edition: null, choice: "", ...more } as Week);
+    expect(of({ state: "fixed", number: 3, edition: 1 })).toBe("주간 제3호를 씁니다");
+    expect(of({ state: "fixed", number: 3, edition: 2 })).toBe("주간 제3호(2판)를 씁니다");
+    expect(of({ state: "draft" })).toBe("주간호를 아직 확정하지 않았습니다");
+    expect(of({ state: "none" })).toBe("주간호가 없습니다");
   });
   it("표지 제목의 상한은 종류에 맞는 것을 쓰고, 따로 없으면 함께 쓴다", () => {
     const of = (limits: object) => ({ limits }) as unknown as About;
@@ -342,6 +349,27 @@ describe("만드는 화면", () => {
 
   beforeEach(() => setSession("t", "staff", "직원", "aa"));
   afterEach(() => dropKept(row.id));
+
+  it("월간 — 아직 확정되지 않은 주를 보이고, 고르기 전에는 다시 찾지 않는다", async () => {
+    const week = { end: "2027-01-10", issue: "", number: null, edition: null, choice: "" };
+    const weeks = [
+      { ...week, start: "2027-01-04", label: "2027년 1월 1주", issue: "weekly-20270104", number: 3, edition: 1, state: "fixed" },
+      { ...week, start: "2027-01-11", label: "2027년 1월 2주", state: "draft" },
+      { ...week, start: "2027-01-18", label: "2027년 1월 3주", state: "none", choice: "skip" },
+    ];
+    const monthly = { ...making, kind: "monthly", content: null, weeks, made_from: [{ issue: "weekly-20270104", number: 3, edition: 1 }], steps: steps.map((s) => (s.key === "find" ? { ...s, state: "now" } : s)) };
+    await open({ [url]: monthly });
+    await go(/자료 찾기/);
+    const rows = within(screen.getByRole("list", { name: "이 달의 주" })).getAllByRole("listitem");
+    expect(rows[0]!).toHaveTextContent("주간 제3호를 씁니다");
+    expect(rows[1]!).toHaveTextContent("주간호를 아직 확정하지 않았습니다");
+    expect(rows[1]!).toHaveTextContent("아직 확정되지 않은 주");
+    expect(rows[2]!).toHaveTextContent("주간호가 없습니다");
+    expect(rows[2]!).not.toHaveTextContent("아직 확정되지 않은 주");
+    expect(within(rows[2]!).getByRole("radio", { name: "빼고 진행" })).toBeChecked();
+    expect(screen.getByRole("button", { name: "다시 찾기" })).toBeDisabled();
+    expect(screen.getByText("빠진 주를 먼저 정해 주십시오.")).toBeInTheDocument();
+  });
 
   it("저장하지 않은 글이 있으면 확정도 AI 제안 확인도 할 수 없다", async () => {
     await open();

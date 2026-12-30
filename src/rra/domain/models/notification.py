@@ -44,7 +44,9 @@ MailError = Literal[
 ]
 
 # 정해진 글로 나가는 알림 — 글은 rules/notify.LETTER_TEXT. 메일에는 그 글과 알림의 주소만 간다
-Letter = Literal["", "periodical_ready", "periodical_nothing", "periodical_unfinished"]
+Letter = Literal[
+    "", "periodical_ready", "periodical_nothing", "periodical_no_weeklies", "periodical_unfinished"
+]
 
 ID_PREFIX = "n-"
 ID_BYTES = 8
