@@ -118,10 +118,10 @@ REST 스키마는 `docs/openapi.json` (`rra api schema` 로 생성), 세션 쿠�
 - **무거운 작업은 한 번에 하나**(mlx 서버 사용·임베딩·재색인·대량 파싱·OCR·적재·측정): `tools/with_heavy_lock.py -- <명령>` 으로
   `runs/.heavy.lock` 을 잡고 돌린다. mlx 서버는 한 번에 하나만 띄운다.
 - **테스트는 병렬**: `pytest -q -n auto`(pytest-xdist). 병렬에서 깨지는 테스트는 임시 디렉터리·포트·전역 상태를 분리해 고친다.
-  CI 는 backend-unit / backend-api-1 / backend-api-2, web-check / web-e2e 로 나눠 돌고, 보호 규칙의 필수 검사 이름 `backend`·`detect`·`web` 은
+  CI 는 backend-unit / backend-api-1 / backend-api-2, web-check / web-build → web-e2e-1·2·3 으로 나눠 돌고, 보호 규칙의 필수 검사 이름 `backend`·`detect`·`web` 은
   나눈 job 이 모두 통과해야 성공하는 모음 job 이다. **main 보호 규칙은 켜져 있다**(2026-12-25): PR 로만 병합, 필수 검사 셋 통과,
   main 최신 포함, 강제 푸시·브랜치 삭제 금지, 관리자에게도 적용, 승인 0명. 이 세 job 의 이름을 바꾸거나 `name:` 을 붙이면 모든 PR 이 막힌다.
-  `backend-api-count` 만 빨갛고 로그가 결과 파일 내려받기 오류면 실패한 job 만 다시 돌리고, 그래도 안 되면 모두 다시 돌린다.
+  `backend-api-count`·`web-e2e-count` 만 빨갛고 로그가 결과 파일 내려받기 오류면 실패한 job 만 다시 돌리고, 그래도 안 되면 모두 다시 돌린다.
 - **CI 의 API 시험 나누기**(ADR 0121): `tests/entrypoints` 는 파일 단위로, 저장소에 둔 시간 표 `tests/ci_durations.json`
   (파일 → CI 에서 잰 초)에 따라 둘로 나눈다(`tools/ci_split.py`). 시험 파일을 더하거나 지울 때 표를 고칠 필요는 없다 — 새 파일은
   평균으로 배분하고 지운 파일은 무시한다. job `backend-api-count` 가 매번 두 조각이 돌린 수의 합 = 나누지 않고 모은 수인지 본다.
@@ -131,4 +131,14 @@ REST 스키마는 `docs/openapi.json` (`rra api schema` 로 생성), 세션 쿠�
   ```bash
   gh run download <CI run 번호> -p 'backend-api-junit-*' -D <임시 폴더>/<번호>     # 실행마다 한 번씩
   python3 tools/ci_split.py durations <임시 폴더>/*/*/api-junit-*.xml && python3 tools/ci_split.py plan
+  ```
+- **CI 의 화면 시험(e2e) 나누기**(ADR 0141): `web/e2e` 의 spec 파일을 같은 도구로 셋으로 나눈다(`--suite web`, 시간 표
+  `tests/ci_durations_web.json`). 새 spec 은 표를 고치지 않아도 평균으로 배분된다. 화면은 `web-build` 가 한 번 만들고, 조각마다 새 서버를
+  띄운다. `web-e2e-count` 가 파일마다 돌린 수 = `playwright test --list` 의 수인지 본다.
+  **spec 은 다른 spec 이 남긴 자료에 기대지 않는다** — 어느 조각에서 어떤 spec 뒤에 돌지 정해져 있지 않다. 필요한 제안서·문서는 그 시험이
+  만들고, 차례가 필요한 시험은 한 파일 안에 둔다(파일은 나뉘지 않는다). "앞 시험의 자료가 없으면 건너뜀"은 쓰지 않는다.
+  표를 다시 만드는 때는 위와 같다(가장 긴 조각과 짧은 조각이 3분 넘게 벌어진 일이 이어지거나 새 파일이 10개를 넘을 때):
+  ```bash
+  gh run download <CI run 번호> -p 'web-e2e-junit-*' -D <임시 폴더>/<번호>         # 실행마다 한 번씩
+  python3 tools/ci_split.py durations --suite web <임시 폴더>/*/*/e2e-junit-*.xml && python3 tools/ci_split.py plan --suite web
   ```
