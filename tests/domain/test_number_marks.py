@@ -160,8 +160,14 @@ def test_a_different_kind_of_measure_is_not_the_same_number():
     c = NumberConflict(id="n1", item="난간 높이", sides=sides)
     now = ReportWork(number_conflicts=[c.model_copy(update={"chosen": "110cm"})])
     before = report("통로의 폭은 90cm이다.", "난간의 높이는 90cm이다.")
-    made, _ = nm.mark(before, before, ReportWork(number_conflicts=[c]), now)
+    elsewhere = {"source": "src1", "block": "b9"}
+    far = report("통로의 폭은 90cm이다.", "난간의 높이는 90cm이다.", ref=elsewhere)
+    was = ReportWork(number_conflicts=[c])
+    made, _ = nm.mark(far, far, was, now)
     assert notes(made, 0) == [] and notes(made, 1)
+    # 그 값이 적힌 조각을 근거로 삼았으면 잘못 옮긴 것일 수 있다 — 표시하고 AI 에 묻는다
+    made, _ = nm.mark(before, before, was, now)
+    assert notes(made, 0) and [u.paragraph for u in nm.unclear(made, now)] == ["p1"]
 
 
 # ── AI 에 묻는 글 ─────────────────────────────────────────

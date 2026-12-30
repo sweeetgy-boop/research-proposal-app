@@ -809,8 +809,10 @@ def concerns(sentence: str, before: str, c: NumberConflict) -> bool | None:
     None 글자로는 알 수 없다."""
     name = c.item.split(" — ", 1)[-1]
     want = {k for k, names in _KINDS.items() if k in _PLAIN_KINDS and any(n in name for n in names)}
+    measured = 0  # 재는 것도 항목의 말 하나다("난간" + "높이")
     if want:
         said = {k for k in _PLAIN_KINDS if any(n in sentence for n in _KINDS[k])}
+        measured = len(said & want)
         if said and not said & want:
             return False
     words = _about(name) or _words(name)
@@ -820,7 +822,7 @@ def concerns(sentence: str, before: str, c: NumberConflict) -> bool | None:
         return any(w == s or len(s) > 1 and (w in s or s in w) for s in said)
 
     mine = [w for w in words if told(w, here)]
-    if len(words) > 1 and mine and all(w in mine or told(w, near) for w in words):
+    if len(words) + measured > 1 and mine and all(w in mine or told(w, near) for w in words):
         return True
     return None
 
@@ -833,13 +835,14 @@ def left_values(
     text: str, before: str, blocks: Collection[tuple[str, str]], c: NumberConflict
 ) -> Iterator[str]:
     """고른 항목의 것으로 말한 고르지 않은 값. 그 항목의 말이 있거나, 그 값이 적힌 조각을 근거로
-    삼았다. 자료에서 짝을 찾지 못한 자리도 여기서 잡는다. 재는 것이 다르면 아니다."""
+    삼았다. 자료에서 짝을 찾지 못한 자리도 여기서 잡는다. 근거가 다르고 재는 것도 다르면 아니다."""
     for side in c.sides if c.chosen is not None else ():
         if side.value == c.chosen or not has(text, side.value) or has(c.chosen or "", side.value):
             continue
-        if _cited(side, blocks) or tells(text, before, c):
-            if concerns(text, before, c) is not False:
-                yield side.value
+        if _cited(side, blocks):
+            yield side.value
+        elif tells(text, before, c) and concerns(text, before, c) is not False:
+            yield side.value
 
 
 def uses(text: str, before: str, blocks: Collection[tuple[str, str]], c: NumberConflict) -> bool:
@@ -854,14 +857,10 @@ def uses(text: str, before: str, blocks: Collection[tuple[str, str]], c: NumberC
 
 def maybe(text: str, before: str, blocks: Collection[tuple[str, str]], c: NumberConflict) -> bool:
     """표시가 붙을 문장인데(고르기 앞이면 붙을 수 있는데) 그 항목의 수인지 글자로는 모르는가."""
-    return (
-        any(
-            s.value != c.chosen
-            and has(text, s.value)
-            and (_cited(s, blocks) or tells(text, before, c))
-            for s in c.sides
-        )
-        and concerns(text, before, c) is None
+    here = [s for s in c.sides if s.value != c.chosen and has(text, s.value)]
+    same = concerns(text, before, c) if here else True
+    return same is not True and any(
+        _cited(s, blocks) or (same is None and tells(text, before, c)) for s in here
     )
 
 

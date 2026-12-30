@@ -221,6 +221,54 @@ def test_advice_written_as_a_plan_is_marked(source, text, marked):
     assert ("plan" in [d.code for d in rw.doubts(text, [source], CFG)]) is marked
 
 
+def summary_check(text: str, body: str, origin: str, marked: tuple = ()) -> rw.Checked:
+    ref = rw.Ref(source="src1", block="b1")
+    ground = rw.Passage(
+        "p1", "src1", "p-1", body, (body,), ref, chapter="c1", quoted=(), origin=(origin,),
+        marked=marked,
+    )  # fmt: skip
+    return rw.check_summary(rw.Answer(text, ("p1",)), rw.Bundle((ground,)), (), CFG)
+
+
+@pytest.mark.parametrize(
+    ("body", "origin", "text", "code", "sure"),
+    [
+        (
+            "온도가 30도 이상이면 문이 멈춘다.",
+            "온도가 30도를 넘으면 문이 멈춘다.",
+            "온도가 30도 이상이면 문이 멈추는 것으로 나타났다.",
+            "bound",
+            True,
+        ),
+        (
+            "흠은 모두 겨울에 생겼다.",
+            "흠은 겨울에 생겼다.",
+            "흠은 모두 겨울에 생긴 것으로 나타났다.",
+            "scope",
+            False,
+        ),
+    ],
+)
+def test_a_summary_sentence_is_compared_with_the_source_too(body, origin, text, code, sure):
+    """본문이 원문과 달라진 것을 요약문이 그대로 이어받아도 잡는다."""
+    got = summary_check(text, body, origin)
+    assert (code, sure) in [(d.code, d.sure) for _, ds in got.checks for d in ds]
+    # 의심이면 견주는 AI 도 원문을 본다
+    assert any(t == origin for _, t in got.evidence) is not sure
+    clean = summary_check(text, body, body)
+    assert code not in [d.code for _, ds in clean.checks for d in ds]
+
+
+def test_a_sure_mark_of_the_text_goes_on_to_the_summary():
+    first, second = "막힌 곳은 18곳의 61%였다.", "비가 온 뒤에 막힘이 늘었다."
+    why = f"{rw.report_checks.LOOK} {rw.report_checks.DOUBTS['computed']}"
+    body = f"{first} {second}"
+    got = summary_check("막힌 곳은 18곳의 61%로 나타났다.", body, body, ((first, why),))
+    [(_, [doubt])] = got.checks
+    assert doubt.sure and rw.report_checks.DOUBTS["computed"] in rw.report_checks.reason([doubt])
+    assert not summary_check("비가 온 뒤 막힘이 늘었다.", body, body, ((first, why),)).checks
+
+
 def test_morning_is_not_evening():
     found = rw.doubts("점검은 오후 5시에 시작한다.", ["점검은 오전 5시에 시작한다."], CFG)
     assert [d.sure for d in found if d.code == "number"] == [True]

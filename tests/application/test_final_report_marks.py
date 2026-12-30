@@ -218,6 +218,24 @@ async def test_only_a_clear_no_takes_the_mark_off(env, same, marks):  # noqa: F8
     assert mine.text == text
 
 
+async def test_no_answer_about_the_number_can_be_asked_again(env, monkeypatch):  # noqa: F811
+    """어느 항목의 수인지 묻지 못했으면 직접 고칠 자리로 굳히지 않는다."""
+    env.docs[b"a"] = doc("1. 점검", "교량 받침의 진동 기준은 4.5mm/s이다.", title="첫째 자료")
+    env.docs[b"b"] = doc("1. 점검", "진동 관리 기준은 5.0mm/s로 정하였다.", title="둘째 자료")
+    env.did = did = await written(env)
+    [c] = env.work(did).number_conflicts
+    assert not c.sure
+    monkeypatch.setattr(number_marks.number_conflicts, "concerns", lambda *_a: None)  # 모르겠다
+    env.desk.choose_number(ME, did, c.id, base_version=env.version(did), value="5.0mm/s")
+    waiting = number_marks.unclear(env.report(did), env.work(did), chosen_only=True)
+    assert waiting
+    env.desk._sorter = SortNumbers(ArgonFirst(None, Teller("")), "", env.cfg.numbers)
+    env.desk.rewrite_numbers(ME, did)
+    job = await env.done(did)
+    held = {p.id for _, p in report_layout.paragraphs(env.report(did)) if "hand" in p.needs}
+    assert job.status == "failed" and not held & {u.paragraph for u in waiting}
+
+
 async def test_silence_is_counted_and_the_rest_is_not_asked():
     llm = Teller("")
     cfg = CFG.numbers
