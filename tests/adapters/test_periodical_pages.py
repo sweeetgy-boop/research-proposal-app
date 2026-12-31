@@ -24,6 +24,7 @@ from tests.periodical_sample import (
     said,
     settings,
     sheet,
+    study_sheet,
 )
 
 
@@ -288,3 +289,45 @@ def test_many_sources_are_set_tighter_and_then_go_to_a_second_page(count, made):
     assert [x for x in _numbers(html) if x.startswith("list")] == made
     assert html.count("지어낸 기사") == count
     assert "읽기 전에" in html.rsplit("<section", 1)[1]
+
+
+# ── 연구 칸과 쪽 아래 출처 (ADR 0150) ─────────────────────
+def test_studies_stand_abroad_on_the_left_and_home_on_the_right():
+    html = PAGES.html(study_sheet("monthly"), picture())
+    box = html.split('<div class="studies', 1)[1].split('class="feet"', 1)[0]
+    assert box.index("해외 최신 논문") < box.index("국내 연구")
+    alone = study_sheet("monthly")
+    home = {k: v.model_copy(update={"side": "home"}) for k, v in alone.studies.items()}
+    html = PAGES.html(alone.model_copy(update={"studies": home}), picture())
+    assert "studies box alone" in html and "해외 최신 논문" not in html
+
+
+def test_only_the_new_shape_has_a_foot_and_its_own_name():
+    for made in (field_sheet("weekly"), field_sheet("monthly"), sheet(), month_sheet()):
+        body = PAGES.html(made, picture()).split("<body", 1)[1]
+        assert not re.search(r"feet|studied|studies|class=\"frame", body)
+    body = PAGES.html(study_sheet(), picture()).split("<body", 1)[1]
+    assert " studied" in body and body.count('class="feet"') == len(study_sheet().feet)
+
+
+def test_a_long_source_list_uses_the_closest_lines_on_both_pages():
+    """촘촘한 모양으로도 두 쪽에 안 들면 줄 사이를 더 좁힌다. 한 건도 빠지지 않는다."""
+    from rra.adapters.rendering._periodical_sources import SourceLines
+
+    css = (CONFIG / "periodicals/pages.css").read_text(encoding="utf-8")
+    lines = SourceLines(PAGES._fonts, css)
+    short = [f"가상일보, 지어낸 제목 {n}, 2026. 12. 1." for n in range(90)]
+    seen = {form: sizes for form, sizes in (lines.split(short[:n], "안내") for n in range(2, 90))}
+    assert "tight close" in seen
+    assert all(sum(lines.split(short[:n], "안내")[1]) == n for n in range(2, 90))
+
+
+def test_the_foot_of_a_page_reads_down_and_a_full_page_is_closer():
+    from rra.adapters.rendering import _periodical_html as html
+    from rra.domain.models.periodical_sheet import SheetFoot
+
+    def page(n):
+        rows = [SheetFoot(number=i, text="가상일보") for i in range(1, n + 1)]
+        return html.page(field_sheet().model_copy(update={"feet": {4: rows}}), 4, "글")
+
+    assert " full" not in page(html.FULL - 1) and " full" in page(html.FULL)

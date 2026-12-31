@@ -220,7 +220,8 @@ HOW_TO = (
 
 async def test_every_v1_route_is_probed_with_the_shared_document(people, monkeypatch):
     """칸이 있는 모든 `/v1` 경로가 공유 문서 번호로 **처리 함수까지** 불린다. 새 경로가 형식
-    검사에서 되돌아가면(= 새는지 볼 수 없으면) 실패한다."""
+    검사에서 되돌아가면(= 새는지 볼 수 없으면) 실패한다. 본문을 읽기 전에 막는 경로
+    (`api/gated.py`)는 처리 함수에 닿지 않고 403 으로 끝나는지를 본다."""
     p = people
     entered = set()
     real = fastapi.routing.run_endpoint_function
@@ -249,7 +250,11 @@ async def test_every_v1_route_is_probed_with_the_shared_document(people, monkeyp
     )
     wanted = {(m, path) for m, path, _ in probe_routes(p.app)}
     assert {(r.method, r.path) for r in replies} == wanted
-    missed = {k for k in wanted if table[k] not in entered}
+    gated = {r.endpoint for r in p.app.routes if getattr(r, "gated", False)}
+    barred = {k for k in wanted if table[k] in gated}
+    assert {r.status for r in replies if (r.method, r.path) in barred} <= {403}
+    assert not gated & entered
+    missed = {k for k in wanted - barred if table[k] not in entered}
     assert missed == set(NOT_ENTERED), HOW_TO
     assert set(NOT_PROBED) <= set(table)
 

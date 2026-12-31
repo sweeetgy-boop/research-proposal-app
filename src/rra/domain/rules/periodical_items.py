@@ -23,6 +23,7 @@ from rra.domain.models.periodical import (
 from rra.domain.models.periodical_settings import PeriodicalSettings
 from rra.domain.rules import periodical_fields as fields
 from rra.domain.rules import periodical_period as periods
+from rra.domain.rules.periodical_ahead import ahead_in, done_in
 from rra.domain.rules.periodical_names import boasts, hidden, orgs, people, sure, unnamed
 from rra.domain.rules.periodical_numbers import facts_in, lost_conditions
 from rra.domain.rules.periodical_values import in_home_names
@@ -248,6 +249,8 @@ def news_item(c: Chosen, summary: str, field: str, cfg: PeriodicalSettings) -> N
         facts=facts_in(*said, conditions=cfg.conditions),
         also=c.also,
         terms=terms_in(*said),
+        ahead=ahead_in("\n".join(said)),
+        done=done_in("\n".join(said)),
     )
     return nameless(done)
 
@@ -432,6 +435,8 @@ def entered(
         url=entry.url.strip(),
         summary=summary,
         facts=facts_in(entry.title, text, conditions=cfg.conditions) if text else [],
+        ahead=ahead_in(text),
+        done=done_in(text),
     )
     told = []
     twin = next(

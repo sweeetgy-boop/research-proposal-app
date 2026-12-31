@@ -6,42 +6,46 @@
 기간 고르기 → 자료 찾기 → 소식 고르기 → (월간: 핵심·심층 고르기) → 글쓰기 → 표지 주제·그림 고르기 → 고치기 → 확정(= 발행)
 
 ## 주소 (`/v1/periodicals` 아래)
-권한: **모두** = 로그인한 누구나, **직원** = 사번 계정만, **보기** = 사번 계정과 관리자 토큰. 아니면 403. 관리자 토큰은 고치는 중인 호를 보기만 한다(`can_make`·`editable` 이 false).
+권한: **모두** = 로그인한 누구나, **관리자** = 관리자 토큰만. 아니면 403 이고, 관리자 전용 주소는 본문과 주소를 읽기 전에 거절한다(`api/gated.py` — 값이 틀려도 422 가 아니라 403). 누가 만든 호든 관리자가 이어서 고친다.
+
+직원과 공용 계정은 **확정본만** 읽고 내려받는다. 확정한 적 없는 호는 목록에 없고 번호를 넣어도 404 다(쪽·PDF·한글·그림도). 한 번 확정한 호를 다시 고치는 동안에는 전의 확정본이 그대로 보인다. 응답은 읽는 모양뿐이라 재료·까닭·고치는 상태가 없다. `periodicals.yaml staff_sees_draft: true` 면 직원(공용 계정 아님)이 한 번도 확정하지 않은 초안도 읽는 모양으로 본다 — 기본은 false(2026-12-31 소유자 결정).
+
+소식의 `facts`(대조용 수)는 누구의 응답에도 없다. 저장 파일과 서버의 숫자 대조는 그대로이고, 걸리면 까닭에 "원문에서 확인되지 않는 숫자: ○○" 처럼 걸린 수만 적는다.
 
 | 주소 | 권한 | 보내는 것 | 하는 일 |
 |---|---|---|---|
-| `GET /about` | 모두 | | 종류·갈래·분야·자료원·색·글자 수 상한, `can_make`. `limits.pictures_per_round`(한 번에 그리는 장수)와 `picture_usd`(한 장의 예상 비용, 그릴 수 없으면 없음). `kinds` 에 처음 색 묶음(`palette`)과 머리 띠 자리(`strip`) |
-| `GET /periods?kind=` | 보기 | | 끝난 기간, 가장 새것부터(첫째가 기본값). 오늘이 말일이면 이달이 둘째에 `over: false` 로 있다 |
-| `GET ""` | 모두 | | 지난 호 목록. 보기 권한에는 고치는 중인 호와, 읽지 못한 호(`{id, unreadable: true}`)도 |
-| `POST ""` | 직원 | `{kind, day}` | 새 호 201, 이미 있으면 그 호 200 |
-| `GET /{id}?edition=` | 모두 | | 보기 권한은 고치는 모양, 남과 `edition` 을 준 요청은 읽는 모양 |
+| `GET /about` | 모두 | | 종류·갈래·분야·자료원·색·글자 수 상한, `can_make`. 관리자가 아니면 `{can_make: false}` 뿐이다(`notify` 는 아래 예약). `limits.pictures_per_round`(한 번에 그리는 장수)와 `picture_usd`(한 장의 예상 비용, 그릴 수 없으면 없음). `kinds` 에 처음 색 묶음(`palette`)과 머리 띠 자리(`strip`) |
+| `GET /periods?kind=` | 관리자 | | 끝난 기간, 가장 새것부터(첫째가 기본값). 오늘이 말일이면 이달이 둘째에 `over: false` 로 있다 |
+| `GET ""` | 모두 | | 지난 호 목록. 관리자에게는 고치는 중인 호(`working`)와, 읽지 못한 호(`{id, unreadable: true}`)도 |
+| `POST ""` | 관리자 | `{kind, day}` | 새 호 201, 이미 있으면 그 호 200 |
+| `GET /{id}?edition=` | 모두 | | 관리자는 고치는 모양, 남과 `edition` 을 준 요청은 읽는 모양 |
 | `GET /{id}/pages`·`/pdf`·`/hwpx` | 모두 | `edition` 선택 | 화면 미리보기(HTML)·PDF·한글 파일. `/pages` 의 200 응답만 우리 화면의 iframe 에 뜬다 — 스크립트를 막는 헤더(`sandbox` 포함)는 보안 미들웨어의 `PAGES_HEADERS` 가 붙인다 |
-| `GET /{id}/images/{sha\|default}` | 모두 | | 표지 그림(JPEG). 공용 계정은 확정본에 쓴 것만 |
-| `POST /{id}/ai/find` | 직원 | `{more}` | 202. `more` = 월간에서 달 전체를 더 찾기 |
-| `POST /{id}/ai/plan` | 직원 | | 202. 월간의 핵심·심층 후보 |
-| `POST /{id}/ai/write` | 직원 | `{replace, fill}` | 202. 고친 글이 있으면 `replace` 없이는 422 `hand_written`. `fill: true` 는 월간에서 비어 있는 묶음(응답의 `to_write`)만 이어 쓴다 |
-| `POST /{id}/ai/topics`·`/ai/cover` | 직원 | | 202. 표지 주제 후보 3개·그림 2장 |
-| `POST /{id}/ai/compare` | 직원 | | 202. 아직 견주지 않은 글만 자료와 견준다. 글은 바꾸지 않는다 |
-| `POST /{id}/ai/items` | 직원 | `{base_version, url, title, outlet, published, lane, field, why, text, replace?}` | 201. 직접 넣기. 응답에 `entered`(번호)·`notices`. 늘 따로 한 줄이다. 같은 주소(#조각까지)를 이미 넣었으면 422 `same_entry` — `replace: true` 로 다시 보내면 그 번호의 것을 바꾼다 |
-| `PUT /{id}/items/{n}` | 직원 | `{base_version, title}` | 출처 제목에서 사람 이름과 직함 빼기. 새 제목의 낱말은 모두 원래 제목에 있고 차례가 같아야 한다. 이름이 남거나, 없던 말을 넣거나, 수나 뜻을 바꾸는 말("연기"·"검토")을 빼면 422 `entry_rejected`. `items[].retitled`·`title_before`(빼기 전의 제목, 이름은 ○○○). 그쪽이 제목을 바꾸지 않는 한 다시 찾아도 남고, 확정 전 알림에 "출처 제목을 고침"으로 나온다 |
-| `DELETE /{id}/items/{n}?base_version=` | 직원 | | 직접 넣은 자료 빼기 |
-| `PUT /{id}/picks` | 직원 | `{base_version, picks, lead}` | 소식 고르기 |
-| `PUT /{id}/layout` | 직원 | `{base_version, layout: "fields6"\|""}` | 초안의 모양 바꾸기(아래 "분야 쪽"). 앞 모양의 글은 호에 남고 되돌리면 그대로 나온다. 응답에 `notices`. 꺼져 있으면 422 `layout_off`, `""` 로 되돌리기는 꺼져 있어도 된다 |
-| `PUT /{id}/items/{n}/field` | 직원 | `{base_version, field, tags, related}` | 소식의 분야를 옮기고 꼬리표를 단다. 이미 쓴 글의 자리는 옮기지 않는다 |
-| `PUT /{id}/weeks` | 직원 | `{base_version, weeks: [{start, choice: ""\|find\|skip}]}` | 빠진 주 |
-| `PUT /{id}/weeks/kept` | 직원 | `{base_version, issues}` | 모은 뒤 바뀐 주간호(1~6개)를 그대로 두기 |
-| `PUT /{id}/as-of` | 직원 | `{base_version, on}` | 월간의 기준 시각을 지금으로 하거나(`true`) 지우기(`false` — 끝나지 않은 달이면 422 `period`). 응답의 `as_of` 는 "12월 31일 오전 기준" 이나 빈칸, `over` 는 기간이 끝났는가 |
-| `PUT /{id}/lowered` | 직원 | `{base_version, piece}` | `piece` = `lowered[].id`. 쪽을 맞추느라 내린 글 되찾기 |
-| `PUT /{id}/plan` | 직원 | `{base_version, picks, topic}` | 월간 핵심·심층 |
-| `PUT /{id}/cover` | 직원 | `{base_version, topic?, title?, subtitle?, image?, palette?, strip?}` | 보낸 칸만 바꾼다 |
-| `PUT /{id}/content` | 직원 | `{base_version, content}` | 글 고치기(내용 전체). 흐름표 줄의 `day`+`happened: true` 는 그 소식의 자료에 있는 날일 때만 — 아니면 422 `event_day`. 시사점도 저장으로는 확인되지 않는다 |
-| `PUT /{id}/proposals` | 직원 | `{base_version, slot, checked}` | AI 제안 확인 |
-| `PUT /{id}/compared` | 직원 | `{base_version, keys, checked}` | 자료와 다르거나 견주지 못한 글을 "확인함". 보이는 줄(`compare.rows`)의 `key` 만, 500개까지 — 아니면 422 `unknown_item` |
-| `PUT /{id}/names` | 직원 | `{base_version, key, checked}` | 사람 이름으로 보인 말을 "사람 이름이 아님"(또는 되돌리기). `key` = `problems[].names[].key` 나 `not_names[].key`. 지금 글에 없으면 422 `unknown_item` |
-| `GET /{id}/progress` | 보기 | | `{version, job}` |
-| `POST /{id}/stop` | 직원 | | 도는 일 멈춤 |
-| `POST /{id}/check` | 보기 | | `{problems, advice}`. 저장하지 않는다 |
-| `POST /{id}/fix`·`/reopen` | 직원 | `{base_version}` | 확정·다음 판 열기 |
+| `GET /{id}/images/{sha\|default}` | 모두 | | 표지 그림(JPEG). 관리자가 아니면 확정본에 쓴 것만 |
+| `POST /{id}/ai/find` | 관리자 | `{more}` | 202. `more` = 월간에서 달 전체를 더 찾기 |
+| `POST /{id}/ai/plan` | 관리자 | | 202. 월간의 핵심·심층 후보 |
+| `POST /{id}/ai/write` | 관리자 | `{replace, fill}` | 202. 고친 글이 있으면 `replace` 없이는 422 `hand_written`. `fill: true` 는 월간에서 비어 있는 묶음(응답의 `to_write`)만 이어 쓴다 |
+| `POST /{id}/ai/topics`·`/ai/cover` | 관리자 | | 202. 표지 주제 후보 3개·그림 2장 |
+| `POST /{id}/ai/compare` | 관리자 | | 202. 아직 견주지 않은 글만 자료와 견준다. 글은 바꾸지 않는다 |
+| `POST /{id}/ai/items` | 관리자 | `{base_version, url, title, outlet, published, lane, field, why, text, replace?}` | 201. 직접 넣기. 응답에 `entered`(번호)·`notices`. 늘 따로 한 줄이다. 같은 주소(#조각까지)를 이미 넣었으면 422 `same_entry` — `replace: true` 로 다시 보내면 그 번호의 것을 바꾼다 |
+| `PUT /{id}/items/{n}` | 관리자 | `{base_version, title}` | 출처 제목에서 사람 이름과 직함 빼기. 새 제목의 낱말은 모두 원래 제목에 있고 차례가 같아야 한다. 이름이 남거나, 없던 말을 넣거나, 수나 뜻을 바꾸는 말("연기"·"검토")을 빼면 422 `entry_rejected`. `items[].retitled`·`title_before`(빼기 전의 제목, 이름은 ○○○). 그쪽이 제목을 바꾸지 않는 한 다시 찾아도 남고, 확정 전 알림에 "출처 제목을 고침"으로 나온다 |
+| `DELETE /{id}/items/{n}?base_version=` | 관리자 | | 직접 넣은 자료 빼기 |
+| `PUT /{id}/picks` | 관리자 | `{base_version, picks, lead}` | 소식 고르기 |
+| `PUT /{id}/layout` | 관리자 | `{base_version, layout: "fields6"\|""}` | 초안의 모양 바꾸기(아래 "분야 쪽"). 앞 모양의 글은 호에 남고 되돌리면 그대로 나온다. 응답에 `notices`. 꺼져 있으면 422 `layout_off`, `""` 로 되돌리기는 꺼져 있어도 된다 |
+| `PUT /{id}/items/{n}/field` | 관리자 | `{base_version, field, tags, related}` | 소식의 분야를 옮기고 꼬리표를 단다. 이미 쓴 글의 자리는 옮기지 않는다 |
+| `PUT /{id}/weeks` | 관리자 | `{base_version, weeks: [{start, choice: ""\|find\|skip}]}` | 빠진 주 |
+| `PUT /{id}/weeks/kept` | 관리자 | `{base_version, issues}` | 모은 뒤 바뀐 주간호(1~6개)를 그대로 두기 |
+| `PUT /{id}/as-of` | 관리자 | `{base_version, on}` | 월간의 기준 시각을 지금으로 하거나(`true`) 지우기(`false` — 끝나지 않은 달이면 422 `period`). 응답의 `as_of` 는 "12월 31일 오전 기준" 이나 빈칸, `over` 는 기간이 끝났는가 |
+| `PUT /{id}/lowered` | 관리자 | `{base_version, piece}` | `piece` = `lowered[].id`. 쪽을 맞추느라 내린 글 되찾기 |
+| `PUT /{id}/plan` | 관리자 | `{base_version, picks, topic}` | 월간 핵심·심층 |
+| `PUT /{id}/cover` | 관리자 | `{base_version, topic?, title?, subtitle?, image?, palette?, strip?}` | 보낸 칸만 바꾼다 |
+| `PUT /{id}/content` | 관리자 | `{base_version, content}` | 글 고치기(내용 전체). 흐름표 줄의 `day`+`happened: true` 는 그 소식의 자료에 있는 날일 때만 — 아니면 422 `event_day`. 시사점도 저장으로는 확인되지 않는다 |
+| `PUT /{id}/proposals` | 관리자 | `{base_version, slot, checked}` | AI 제안 확인 |
+| `PUT /{id}/compared` | 관리자 | `{base_version, keys, checked}` | 자료와 다르거나 견주지 못한 글을 "확인함". 보이는 줄(`compare.rows`)의 `key` 만, 500개까지 — 아니면 422 `unknown_item` |
+| `PUT /{id}/names` | 관리자 | `{base_version, key, checked}` | 사람 이름으로 보인 말을 "사람 이름이 아님"(또는 되돌리기). `key` = `problems[].names[].key` 나 `not_names[].key`. 지금 글에 없으면 422 `unknown_item` |
+| `GET /{id}/progress` | 관리자 | | `{version, job}` |
+| `POST /{id}/stop` | 관리자 | | 도는 일 멈춤 |
+| `POST /{id}/check` | 관리자 | | `{problems, advice}`. 저장하지 않는다 |
+| `POST /{id}/fix`·`/reopen` | 관리자 | `{base_version}` | 확정·다음 판 열기 |
 
 - 일의 상태 `job.status`: `queued running stopping` 은 도는 중, `done failed stopped interrupted` 는 끝.
 - 바꾸는 요청은 새 한 호를 돌려준다. 다음 요청의 `base_version` 은 그 `version` 이다. 뒤에서 도는 일도 `version` 을 올리므로 끝나면 다시 읽는다.
@@ -57,7 +61,16 @@
 - 한 쪽의 칸(`content.field_pages[]`): `summary`·`figure`·`figure_note`·`title`·`body`·`diagram`·`others`(4건까지)·`elsewhere`·`meaning`. 빈 칸은 찍지 않고, 소식이 없으면 "확인된 자료 없음"과 찾아본 자료원을 찍는다. `past`·`ahead` 는 자리만 있고 보내면 거절한다.
 - 자리 이름은 `fields.<분야>.<칸>`(`others` 는 `.<번호>` 까지). 모든 칸이 다른 글과 같은 길로 출처·수·조건을 대조받고, 분야마다의 `meaning` 은 담당자가 확인해야 확정된다. "n쪽에서 다뤘다"의 쪽 번호도 견준다.
 - `enabled` = 담당자가 초안을 바꿀 수 있다. `for_new` = 새 호도 이 모양(분야 쪽을 AI 가 쓰게 되면 켠다). 분야 쪽인 호에서 `POST /{id}/ai/write` 는 422 다.
-- 저장 판 번호는 3. 앞 버전의 앱은 새로 저장한 호를 읽기만 한다.
+- 저장 판 번호는 4. 앞 버전의 앱은 새로 저장한 호를 읽기만 하고, `research6` 인 호는 열지 못한다.
+
+### 연구 칸과 쪽 아래 출처 (`research6`, `field_pages.research`, ADR 0150)
+- `field_pages[].research`·주간 `lead.research` = `{topic, entries [{id, item, title, body}]}`. `meaning` 과 과제 제안은 이 모양에 없다. 두 건보다 적으면 찍지 않는다.
+- `item` 은 `issue.studies` 의 자료다. 그 칸의 문장은 모두 `item` 을 출처로 달고, 함께 다는 것도 `studies` 의 자료여야 한다.
+- 월간 `implications` = `{lead, point, rows [{id, title, facts, reading, checked}]}`. 해석의 수는 위의 사실에 있는 것만. 담당자가 확인해야 확정된다.
+- 쪽 아래 출처는 그 쪽의 문장에서 센다 — 보내는 칸이 없다.
+- `problems` 의 코드 `ahead`: 자료는 예정인데 끝난 일로 쓴 글. 확정을 막는다. 소식의 `ahead`·`done` 은 자료를 읽을 때 서버가 적는다.
+- `studies[].study.fit`(같은 기술·까닭·핵심 장치와 근거·장단점)과 `results`(요약에 결과가 있는가)는 고를 때 쓰는 기록이고 인쇄하지 않는다.
+- `field_pages[].infographic` = `{title, subtitle, cards [{id, tag, title, steps, figures, bars, body}], sides [{id, better, title, body}], caution}`. `research` 와 함께 둘 수 없다. 출처는 `studies` 의 자료만. `bars[].against` 는 `""`(값) 또는 `base`(값 없음)·`more`·`less`(기준보다 몇 %). `caution` 이 비면 확정하지 못한다.
 
 ## 월간의 흐름
 1. `POST ""` `{kind: "monthly", day}` → `weeks` 에 그 달의 주(월~일로 자르고 양 끝은 그 달의 날만, 4~6개)가 차례대로 있다. `start` 가 그 주의 열쇠다.
@@ -79,15 +92,26 @@
 ## 예약 (`compose_ext/periodical_schedule`)
 | 주소 | 누가 | 무엇 |
 |---|---|---|
-| `GET /v1/periodicals/schedule` | 직원·관리자 | `{kinds: [{kind, label, enabled, next_at, last}], can_watch, watching}`. `last` 는 `{issue, label, at, result, result_label, cost_usd}` 또는 null, `next_at` 은 한국 시간 ISO(꺼져 있으면 null) |
-| `PUT /v1/periodicals/notify` `{on}` | 사번 계정 | 초안 알림 받기 — 자기 것만. 응답 `{on}` |
+| `GET /v1/periodicals/schedule` | 관리자 | `{kinds: [{kind, label, enabled, next_at, last}]}`. `last` 는 `{issue, label, at, result, result_label, cost_usd}` 또는 null, `next_at` 은 한국 시간 ISO(꺼져 있으면 null) |
+| `PUT /v1/periodicals/notify` `{on}` | `schedule.staff_notices` 가 켜졌을 때의 사번 계정 | 초안 알림 받기 — 자기 것만. 응답 `{on}`. 꺼져 있으면(기본) 모두 403 |
 
-- `/about` 의 `notify` 는 사번 계정에만 있다. 없으면 화면이 칸을 보이지 않는다.
+- 초안 알림은 관리자에게만 간다. 전에 받기로 한 직원의 기록은 지우지 않고 보내지만 않는다. `schedule.staff_notices: true` 면 그 직원들에게 가고, `/about` 의 `notify` 가 사번 계정에 생겨 화면이 칸을 보인다.
 - `result`: `running` · `made` · `existed`(이미 있음) · `taken`(담당자가 이어받음) · `no_items` · `no_weeklies`(확정된 주간호가 없어 월간호만 만들어 둠) · `cost_cap` · `failed`. 화면에는 `result_label` 을 쓴다.
-- 예약이 만든 호의 만든 사람 자리는 `schedule` 이다. 그 자리는 응답에 없고, 보기 권한에만 `scheduled`(예약이 만들고 아직 확정한 적 없는 초안)를 준다 — 목록의 줄과 고치는 모양의 한 호.
+- 예약이 만든 호의 만든 사람 자리는 `schedule` 이다. 그 자리는 응답에 없고, 관리자에게만 `scheduled`(예약이 만들고 아직 확정한 적 없는 초안)를 준다 — 목록의 줄과 고치는 모양의 한 호.
 - 월간 예약은 확정된 주간호만 쓰고 자료원에 묻지 않는다. 확정되지 않은 주의 `choice` 는 빈칸으로 남는다. 담당자가 `PUT /{id}/weeks` 로 고른 뒤 `ai/find` → `ai/write` 로 잇는다. 고친 글이 있으면 `ai/write` 가 422 `hand_written` 이고 `replace: true` 일 때만 새로 쓴다. 담당자가 새로 찾은 주는 `advice` 에 있다.
 - 비용 상한에 닿은 월간은 이미 쓴 묶음을 저장한다. 비어 있는 묶음은 `advice` 와 알림함의 글에 "글이 없는 묶음: …" 으로 있다.
 - 명령은 `rra periodicals run-due`. 실패나 비용 상한이면 종료 코드 1. 예약 기록을 읽지 못해도 1이고, 다른 실행이 도는 중이면 그렇게 적고 0이다.
+
+## 준비한 호 넣기 (`rra periodicals put`, ADR 0151)
+`rra periodicals put <파일> --base <버전> [--dry-run]` — 서버 컴퓨터의 터미널에서만. REST 에는 없다.
+
+- 파일은 `Issue` 의 JSON(20 MB 까지). 그 호가 이미 있어야 하고, 넣은 것은 다음 버전의 **초안**이다. 확정하지 않는다.
+- 받는 것: 글(`content`)·모양(`layout`)·고른 소식(`picks`·`lead`)·연구 자료(`studies`)·새 소식·표지의 제목과 부제와 색·월간의 기준 시각(`as_of`), 이미 있는 소식의 `short_title`·`field`·`tags`·`ahead`·`done`. 나머지(판·호수·상태·비용·그림·담당자의 확인·이미 있는 소식의 제목과 수)는 저장된 것을 쓴다.
+- 소식은 주소로 맞추고 번호는 저장된 호의 것으로 바꾼다. 파일에 없는 소식은 고르지 않은 채 남는다.
+- 고칠 때와 확정할 때의 검사(출처·수·조건·예정·빈칸·주)와 넘침까지 지나야 저장한다. 담당자의 일(AI 제안과 이름 확인, 표지 그림, 주 고르기, 견주기 확인)은 막지 않고 남긴다.
+- 거절: 버전이 다름, 확정한 호, 만드는 중(예약 실행 포함), 꺼진 모양(`field_pages.research`), 다른 호의 파일, 검사에 걸림. 종료 코드 1.
+- 앞의 초안은 `<호>/drafts/v<버전>.json` 에 남는다. 화면에는 보이지 않는다.
+- 출력은 건수와 문제의 코드와 자리뿐이다. `--dry-run` 은 아무것도 쓰지 않는다.
 
 ## 자료와 견주기 (`periodicals.yaml compare.enabled`)
 고치는 모양의 한 호에만 `compare` 가 있다(읽는 모양에는 없다).
@@ -144,7 +168,7 @@
 | `LLMCostMeterPort` | `measure()` | 견주기·다시 쓰기의 비용을 `Spending` 에 더한다. 조립의 `_periodical_parts.cost_meter` |
 | `CoverPainterPort` | `paint(brief)` | 한 장씩. 못 그리면 `PainterFailed` |
 | `PeriodicalPagesPort`·`PeriodicalPrinterPort`·`PeriodicalHwpxPort` | `html`·`missing`, `pdf`, `render` | `PeriodicalSheet` 의 글을 옮기기만 한다. 넘친 칸은 `Printed.overflows` |
-| `PeriodicalStorePort` | 호·판·그림·일 | 저장 번호 견주기, 호수는 한 번만 |
+| `PeriodicalStorePort` | 호·판·그림·일, 통째로 바꾸기 전의 초안(`keep_draft`·`draft`) | 저장 번호 견주기, 호수는 한 번만 |
 | `PeriodicalSchedulePort` | 예약 차례 기록·알림 받을 사람 | `begin` 은 차례마다 한 번만 참. `hold` 는 한 실행만 |
 | `ServerWorkPort` | 백업·배포가 도는지 | 보기만 한다. 알 수 없으면 없는 것으로 |
 

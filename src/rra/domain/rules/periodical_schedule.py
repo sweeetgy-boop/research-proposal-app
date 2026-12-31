@@ -164,6 +164,10 @@ def link(issue: str, exists: bool) -> str:
     return f"{LIST_LINK}/{issue}" if exists else LIST_LINK
 
 
-def may_watch(who: Principal) -> bool:
-    """초안 알림은 직원 계정만 받는다 — 관리자 토큰과 공용 계정에는 받을 사람이 없다."""
-    return who.kind == "staff"
+NOTICES_OFF = "초안 알림은 관리자에게만 갑니다."
+
+
+def may_watch(who: Principal, cfg: PeriodicalSettings) -> bool:
+    """직원이 자기 초안 알림을 켜고 끌 수 있는가. 관리자 토큰과 공용 계정에는 받을 사람이 없다 —
+    관리자에게는 켜지 않아도 간다."""
+    return cfg.schedule.staff_notices and who.kind == "staff"

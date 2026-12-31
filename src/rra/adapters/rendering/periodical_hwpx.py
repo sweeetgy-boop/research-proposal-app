@@ -13,6 +13,7 @@ from collections.abc import Sequence
 
 from PIL import Image
 
+from rra.adapters.rendering import _periodical_info as info
 from rra.adapters.rendering import _periodical_text as T
 from rra.adapters.rendering import _report_package as package
 from rra.adapters.rendering._periodical_fonts import PeriodicalFonts
@@ -24,16 +25,21 @@ from rra.application.ports.renderer import RenderRejected
 from rra.domain.models.final_report_settings import PageSettings
 from rra.domain.models.periodical_content import (
     FieldPage,
+    Implications,
+    Infographic,
     LeadArticle,
     MonthlyContent,
     NewsRow,
     NoteBlock,
+    Research,
     Sentence,
     WeeklyContent,
 )
 from rra.domain.models.periodical_diagram import Diagram
 from rra.domain.models.periodical_sheet import PeriodicalSheet, SheetField
+from rra.domain.rules import periodical_research as research
 from rra.domain.rules.periodical_drawing import Words, draw
+from rra.domain.rules.periodical_fields import ideas_page
 from rra.domain.rules.periodical_layout import INSIGHTS
 
 FONT = "함초롬돋움"  # 한/글에 든 글꼴 — 글꼴 파일은 넣지 않는다
@@ -56,8 +62,10 @@ class PeriodicalHwpx:
         page = _Body(sheet, self._fonts, self._font)
         page.cover(cover)
         page.glance()
+        page.feet(2)
         if isinstance(content, WeeklyContent):
             page.lead(content.lead)
+            page.feet(3)
             page.fields() if sheet.fields else page.news(content.news)
         else:
             page.month(content)
@@ -208,6 +216,41 @@ class _Body:
             out[-1] = (out[-1][0].rstrip(), False)
         return tuple(p for p in [*out, (tail, False)] if p[0])
 
+    def feet(self, *pages: int) -> None:
+        """그 쪽에서 쓴 출처 — PDF 의 쪽 아래와 같은 줄."""
+        rows = {f.number: f.text for n in pages for f in self.sheet.feet.get(n, ())}
+        for n in sorted(rows):
+            self.put(f"[{n}] {rows[n]}", self.small)
+
+    def studies(self, box: Research | None) -> None:
+        rows = research.shown(box)
+        if box is None or not rows:
+            return
+        self.put(research.heading(self.sheet.kind, box), self.h3)
+        for side, name in research.SIDES.items():
+            found = [e for e in rows if self.sheet.studies[e.item].side == side]
+            self.put(name if found else "", self.kicker)
+            for e in found:
+                told = self.sheet.studies[e.item]
+                self.put(self.named(told.label, ((e.title.text, True),)), self.body)
+                self.put(self.said(e.body, e.title.sources), self.body)
+                self.put(told.line, self.small)
+
+    def infographic(self, box: Infographic | None) -> None:
+        """카드마다 한 줄 — 막대는 이름과 값으로 적는다."""
+        if box is None:
+            return
+        self.put(box.title, self.h3)
+        self.put(box.subtitle, self.small)
+        rows = [(tag, info.titled(self.sheet, c.title), "\n".join(info.lines(self.sheet, c)))
+                for tag, c in zip(info.rules.tags(box.cards), box.cards, strict=True)]  # fmt: skip
+        self.table(("갈래", "제목", "내용"), rows, (14, 32, 54))
+        self.table(("견줌", "내용"), [
+            (info.titled(self.sheet, x.title), info.body(self.sheet, x.title, x.body))
+            for x in box.sides
+        ], (40, 60), (self.cell_name, self.cell))  # fmt: skip
+        self.put(box.caution, self.small)
+
     # ── 쪽 ────────────────────────────────────────────────
     def cover(self, art: bytes) -> None:
         self.sections.append((_COVER, []))
@@ -236,6 +279,7 @@ class _Body:
         if value := "".join(T.figure(lead.figure)):
             self.put(f"{value} {T.mark(self.sheet, [lead.figure.item])}".rstrip(), self.big)
         self.put(self.said(lead.figure_note), self.body)
+        self.studies(lead.research)
         if lead.meaning.sentences:
             tag = "" if lead.meaning.checked else f" ({T.AI_TAG})"
             self.put(T.meaning_heading(self.sheet, lead.meaning) + tag, self.h3)
@@ -267,6 +311,7 @@ class _Body:
                 or [("", self.sheet.empty_line(w.start))]
             )
         ], (22, 12, 66))  # fmt: skip
+        self.feet(3)
         field = T.field(self.sheet, deep.field)
         self.put(f"{T.DEEP} · {field}" if field else T.DEEP, self.kicker, new_page=True)
         self.put(" ".join(deep.title.text.split()), self.h2)
@@ -284,7 +329,11 @@ class _Body:
             self.diagram(dark[1])
         for note in deep.notes:
             self.aside(note)
+        self.feet(4, 5)
         self.fields() if self.sheet.fields else self.month_news(content)
+        if content.implications:
+            self.implications(content.implications)
+            return
         self.put(T.PROPOSALS, self.h1, new_page=True)
         if content.insights and not content.insights_checked:
             self.put(f"{INSIGHTS} ({T.AI_TAG})", self.h3)
@@ -295,6 +344,18 @@ class _Body:
             for name, text in ((T.WORK, p.work), (T.USE, p.use)):
                 self.put(self.named(name, ((text, False),) if text else ()), self.body)
         self.put(self.sheet.proposal_note, self.small)
+
+    def implications(self, own: Implications) -> None:
+        self.put(research.IMPLICATIONS, self.h1, new_page=True)
+        point = ((f" {own.point}", True),) if own.point else ()
+        self.put(((own.lead, False), *point), self.body)
+        for n, r in enumerate(own.rows, 1):
+            self.put(f"{n}. {r.title}" + ("" if r.checked else f" ({T.AI_TAG})"), self.h3)
+            for f in r.facts:
+                self.put(self.named(f.label, self.said([f.text])), self.body)
+            self.put(r.reading, self.body)
+        self.put(self.sheet.proposal_note, self.small)
+        self.feet(ideas_page(self.sheet.content))
 
     def month_news(self, content: MonthlyContent) -> None:
         groups = T.by_field(self.sheet, content.news)
@@ -350,6 +411,9 @@ class _Body:
             tag = "" if p.meaning.checked else f" ({T.AI_TAG})"
             self.put(T.meaning_heading(self.sheet, p.meaning) + tag, self.h3)
             self.put(self.said(p.meaning.sentences), self.body)
+        self.studies(p.research)
+        self.infographic(p.infographic)
+        self.feet(head.page)
 
     def pairs(self, name: str, rows: Sequence[Sequence[str | Pieces]]) -> None:
         """이름과 내용, 두 칸짜리 표."""

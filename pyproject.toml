@@ -568,6 +568,7 @@ source_modules = ["rra.adapters.rendering.periodical_pages",
                   "rra.adapters.rendering._periodical_html",
                   "rra.adapters.rendering._periodical_month",
                   "rra.adapters.rendering._periodical_look",
+                  "rra.adapters.rendering._periodical_info",
                   "rra.adapters.rendering._periodical_text"]
 forbidden_modules = ["rra.adapters.runs", "rra.adapters.persistence", "rra.adapters.llm",
                      "rra.adapters.sources", "rra.adapters.photos", "rra.adapters.auth",
@@ -597,6 +598,9 @@ source_modules = ["rra.domain.models.periodical", "rra.domain.models.periodical_
                   "rra.domain.rules.periodical_polish",
                   "rra.domain.rules.periodical_names", "rra.domain.rules.periodical_numbers",
                   "rra.domain.rules.periodical_period", "rra.domain.rules.periodical_schedule",
+                  "rra.domain.rules.periodical_ahead", "rra.domain.rules.periodical_choosing",
+                  "rra.domain.rules.periodical_infographic", "rra.domain.rules.periodical_proper",
+                  "rra.domain.rules.periodical_put", "rra.domain.rules.periodical_research",
                   "rra.domain.rules.periodical_text"]
 forbidden_modules = ["os", "shutil", "tempfile", "yaml", "random", "secrets", "time", "logging",
                      "httpx"]

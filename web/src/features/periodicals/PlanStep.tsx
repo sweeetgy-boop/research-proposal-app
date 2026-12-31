@@ -49,7 +49,7 @@ export function PlanStep({ issue, about, busy, onDirty, goTo, unsavedText }: Ste
           {issue.items.map((i) => (
             <li key={i.id} className="flex gap-3 py-3">
               <Checkbox className="mt-0.5" checked={issue.picks.includes(i.id)} disabled={busy || items.isPending} aria-label={`싣기 — ${i.title}`} onChange={(e) => toggle(i.id, e.target.checked)} />
-              <ItemText item={i} about={about} />
+              <ItemText item={i} />
             </li>
           ))}
         </ul>

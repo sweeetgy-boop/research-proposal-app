@@ -39,6 +39,19 @@ _SIZE = {"": 1, "k": 10**3, "thousand": 10**3, "m": 10**6, "million": 10**6, "bn
          "billion": 10**9, "tn": 10**12, "trillion": 10**12}  # fmt: skip
 _MONEY = {"$": "달러", "€": "유로", "£": "파운드", "¥": "엔", "dollars": "달러", "euros": "유로",
           "pounds": "파운드", "won": "원", "yen": "엔"}  # fmt: skip
+# 뒤에 붙은 돈의 기호 — "7.25 M€"·"3.2 €/km". "$" 는 수식의 끝("$x = 5$")과 헷갈려 읽지 않는다
+_MONEY_AFTER = re.compile(
+    rf"(?<![\w.,$€£¥])({_NUM})\s?(?:(k|M|bn)\s?)?([€£])(?!\s?\d)(?=$|[^A-Za-z가-힣])"
+)
+# "%/MWh"·"유로/km" 의 나누는 단위와, 글에서 앞에 적는 "MWh당"
+_RATE = re.compile(r"(?<=[%로드])/([A-Za-z][A-Za-z\d²³]*)")
+_RATE_BEFORE = re.compile(r"(?<![A-Za-z\d])([A-Za-z][A-Za-z²³]*)\s?당\s*(?:약|평균|최대|최소)?\s*$")
+# 초록의 수식에서 한 자씩 띄어진 수 — "$\text{1 4 0}$ km/h"
+_SPACED = re.compile(
+    r"\\(?:text|mathrm|mathbf|rm)\s?\{\s*(\d(?:\s\d)*(?:\s?\.\s?\d(?:\s\d)*)?)\s*\}"
+    r"|(?<=\$)(\d(?:\s\d)+(?:\s?\.\s?\d(?:\s\d)*)?)(?=\$)"
+)
+_ALONE = re.compile(r"\$(\d+(?:\.\d+)?)\$")
 _SPEED = re.compile(rf"({_NUM})\s?(?:km/h|㎞/h|kph|kmph|km/hr|km per hour)(?![A-Za-z])", re.I)
 
 _COUNTED = r"(?=[\s-](?!of\b|or\b|and\b|to\b|in\b|by\b|more\b|other\b)[a-z]{3,})"
@@ -139,6 +152,15 @@ def _ko_big(m: re.Match[str]) -> str:
     return f"{' '.join(parts) or '0'} {money}".strip()
 
 
+def _ko_money_after(m: re.Match[str]) -> str:
+    """ "7.25 M€" → "725만 유로", "3.2 €/km" → "3.2 유로/km"."""
+    if not m[2]:
+        return f"{m[1]} {_MONEY[m[3]]}"
+    before = _BIG.fullmatch(f"{m[3]}{m[1]} {m[2]}")
+    done = _ko_big(before) if before else m[0]
+    return m[0] if before and done == before[0] else done
+
+
 _FRACTION = re.compile(r"\b(one|two|three|a)[\s-](third|quarter|fifth)s?\b", re.IGNORECASE)
 _PARTS = {"a": 1, "one": 1, "two": 2, "three": 3, "third": 3, "quarter": 4, "fifth": 5}
 
@@ -164,6 +186,8 @@ def _en_date(m: re.Match[str]) -> str:
 def canonical(text: str) -> str:
     """수의 적는 법만 한 꼴로 맞춘 글. 다른 글은 그대로다."""
     text = re.sub(r"\d[\d,]{40,}", lambda m: m[0][:40], text)  # 수로 읽을 수 없는 숫자 더미
+    text = _SPACED.sub(lambda m: re.sub(r"\s", "", m[1] or m[2]), text)
+    text = _ALONE.sub(r"\1", text)
     text = values.in_korean(text.translate(_SAME_SIZE))
     for wide, digits in _WIDE.items():
         text = text.replace(wide, digits)
@@ -188,6 +212,7 @@ def canonical(text: str) -> str:
     text = _OUT_OF.sub(lambda m: f"{_WORDS[m[1].lower()]} of {_WORDS[m[2].lower()]}", text)
     text = _WORD_AT.sub(lambda m: str(_WORDS[m[1].lower()]), text)
     text = _BIG.sub(_ko_big, text)
+    text = _MONEY_AFTER.sub(_ko_money_after, text)
     text = _SPEED.sub(
         lambda m: m[0] if text[: m.start()].endswith("시속 ") else f"시속 {m[1]}km", text
     )
@@ -225,6 +250,7 @@ def _unit_word(word: str, attached: bool) -> str:
     return claims.stem(word)
 
 
+_COIN_UNITS = frozenset({"유로", "달러"})
 _COINS = ("파운드", "엔", "위안", "루블", "루피", "프랑")
 
 
@@ -236,8 +262,11 @@ _LONGER = {"차": "원", "인": "치"}  # "3차원"·"4인치" 는 순서도 사
 
 
 def _measures(text: str) -> tuple[edit_measures.Measure, ...]:
+    """`edit_measures` 의 수. "7%/MWh" 는 비율로 읽고 나누는 단위는 `_alike` 가 본다."""
     return tuple(
-        replace(m, unit="", per="", value=m.raw, shown=m.shown[:-1].strip(), end=m.end - 1)
+        replace(m, unit="pct", value=m.raw)
+        if m.unit.startswith("pct/")
+        else replace(m, unit="", per="", value=m.raw, shown=m.shown[:-1].strip(), end=m.end - 1)
         if (more := _LONGER.get(m.shown[-1:])) and text.startswith(more, m.end)
         else m
         for m in edit_measures.measures(text)
@@ -293,6 +322,8 @@ def _numbers(text: str) -> tuple[_Span, ...]:
             shown += unit
         elif not m.unit and (about := _ABOUT.match(text, m.end)):  # "30여 명" — "여" 는 조건이다
             shown += about[1]
+        elif m.unit in _COIN_UNITS and (rate := _RATE.match(text, m.end)):
+            shown, end = shown + rate[0], rate.end()
         elif said := _tail(text, m)[1]:
             shown += said
             end += len(said)
@@ -381,6 +412,9 @@ _COUNTS = frozenset(
 
 
 def _alike(text: str, m: edit_measures.Measure, hay: str, k: edit_measures.Measure) -> bool:
+    ours, theirs = _RATE.search(text), _RATE.search(hay)
+    if ours and (not theirs or theirs[1] != ours[1]):  # "7%/km" 는 "7%"·"7%/MWh" 가 아니다
+        return False
     if m.unit and k.unit:
         return m.value == k.value and edit_measures.same_unit(m.unit, k.unit)
     if m.raw != k.raw:
@@ -421,6 +455,16 @@ def _same_number(shown: str, allowed: tuple[str, ...]) -> bool:
         any(_alike(shown, m, hay, k) for n in {m.raw, m.value} for hay, k in pool.get(n, ()))
         for m in read
     )
+
+
+def _other_rate(text: str, start: int, shown: str, pool: tuple[str, ...]) -> bool:
+    """ "km당 7%" 인데 자료에는 "7%/MWh" 뿐인가. 자료가 무엇으로 나눴는지 적지 않았으면 모른다."""
+    ours = _RATE_BEFORE.search(text[max(0, start - 30) : start])
+    if not ours:
+        return False
+    same = [n for a in pool for n, *_ in _numbers(a) if _same_number(shown, (n,))]
+    rates = [m and m[1] for m in map(_RATE.search, same)]
+    return bool(rates) and all(r and r != ours[1] for r in rates)
 
 
 # 발행일의 날은 날짜로 쓴 때만 안다 — "6일 개통했다" 는 되고 "6일 걸렸다" 는 안 된다
@@ -500,9 +544,13 @@ def unknown_numbers(
     if any(m.unit == "pct" and 50 <= m.value < 67 for a in pool for m in _measures(a)):
         text = _OVER_HALF.sub("", text)
     text = _without_dates(canonical(_SOME.sub("어느 ", text)), dates, "\n".join(pool))
-    out = [shown for _, shown in edit_measures.wrong(_plain_units(text), pool)]
+    rated = tuple(_RATE.sub("", a) for a in pool if _RATE.search(a))  # "7%/MWh" 는 "7%" 다
+    out = [shown for _, shown in edit_measures.wrong(_plain_units(text), pool + rated)]
+    said = edit_measures.IDIOM.sub(" ", text)
     out += [
-        n for n, *_ in _numbers(edit_measures.IDIOM.sub(" ", text)) if not _same_number(n, pool)
+        n
+        for n, start, *_ in _numbers(said)
+        if not _same_number(n, pool) or _other_rate(said, start, n, pool)
     ]
     seen: list[str] = []
     for n in out:  # 같은 수를 두 꼴로 말하지 않는다 ("90"·"90마리")

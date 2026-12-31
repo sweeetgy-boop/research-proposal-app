@@ -103,6 +103,9 @@ class FieldPagesSettings(_Config):
     fields: tuple[Key, ...] = Field(default=(), max_length=9)  # `fields` 의 id. 차례가 쪽의 차례
     tags: tuple[Key, ...] = ()  # `fields` 의 id 가운데 쪽 대신 꼬리표로 다는 것
     others: int = Field(default=4, ge=0, le=10)  # 그 밖의 소식
+    # 연구 칸·쪽 아래 출처·시사점이 있는 모양으로 바꿀 수 있다 (ADR 0150)
+    research: bool = False
+    feet_named: int = Field(default=12, ge=0, le=60)  # 쪽 아래 출처가 이보다 많으면 매체와 날짜만
 
 
 class SourceSpec(_Config):
@@ -262,6 +265,8 @@ class ScheduleSettings(_Config):
     retry_minutes: float = Field(default=5, ge=0, le=30)
     limit_minutes: float = Field(default=60, gt=0, le=240)  # 한 차례의 시간 상한
     wait_minutes: float = Field(default=60, ge=0, le=240)  # 백업·배포가 끝나기를 기다리는 상한
+    # 초안 알림을 직원도 켜고 받는가. 끄면 관리자에게만 가고, 전에 켠 기록은 지우지 않는다
+    staff_notices: bool = False
 
 
 class Wording(_Config):
@@ -286,6 +291,7 @@ class Wording(_Config):
     period_note: str = "{range}에 공개된 자료를 모았습니다."
     as_of_note: str = "{as_of}으로 만들었습니다. 그 뒤에 나온 자료는 들어 있지 않습니다."
     not_searched: str = "이번 호에서 찾지 않은 갈래: {names}."
+    older_studies: str = "연구를 소개한 칸에는 그 앞에 나온 논문·특허·국가 과제도 있습니다."
     empty_lanes: str = "확인된 자료가 없는 갈래: {names}."
     unused_lanes: str = "자료는 찾았으나 싣지 않은 갈래: {names}."
     empty_fields: str = "실은 소식이 없는 분야: {names}."
@@ -316,11 +322,14 @@ class PeriodicalCompareSettings(_Config):
 
 class PeriodicalSettings(_Config):
     enabled: bool = False
+    staff_sees_draft: bool = False  # 직원이 확정 전 초안의 쪽을 읽는가
     masthead: str = Field(default="철도 연구동향", max_length=40)
     department: str = Field(default="", max_length=60)
     lanes: tuple[LaneSpec, ...] = ()
     fields: tuple[FieldSpec, ...] = ()
     field_pages: FieldPagesSettings = FieldPagesSettings()
+    # 정식 이름 → 쓰지 않는 줄임말
+    proper_names: dict[str, tuple[str, ...]] = Field(default_factory=dict)
     home_names: dict[str, str] = Field(default_factory=dict)  # 영어 자료의 국내 도시 → 우리말 이름
     sources: tuple[SourceSpec, ...] = ()
     find: FindSettings = FindSettings()

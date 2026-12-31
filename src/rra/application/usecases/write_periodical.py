@@ -53,6 +53,7 @@ from rra.domain.rules import periodical_relations as relations
 from rra.domain.rules import periodical_spans as spans
 from rra.domain.rules import periodical_text as texts
 from rra.domain.rules.llm_output import parse_object
+from rra.domain.rules.periodical_proper import in_full
 from rra.domain.rules.trust import escape_untrusted
 
 logger = logging.getLogger("rra.periodical")
@@ -196,7 +197,9 @@ class WritePeriodical:
         )
 
         def read(said: Mapping[str, Any]) -> list[CoverTopic] | None:
-            return answers.cover_topics(said.get("topics")) or None
+            return [
+                in_full(t, self._cfg.proper_names) for t in answers.cover_topics(said.get("topics"))
+            ] or None
 
         voice, base = self._voices.topics_prompt, texts.ground(items, cfg)
 

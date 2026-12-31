@@ -31,6 +31,7 @@ from rra.domain.models.periodical_content import (
     BigFigure,
     Content,
     DayLine,
+    Implication,
     MonthlyContent,
     NoteBlock,
     ProjectProposal,
@@ -55,8 +56,10 @@ from rra.domain.rules import periodical_field_text as field_text
 from rra.domain.rules import periodical_fields as fields
 from rra.domain.rules import periodical_layout as layout
 from rra.domain.rules import periodical_originals as originals
+from rra.domain.rules import periodical_research as research
 from rra.domain.rules.foreign_script import has_foreign_script
 from rra.domain.rules.llm_output import clean_sentence
+from rra.domain.rules.periodical_ahead import slips
 from rra.domain.rules.periodical_drawing import drawable
 from rra.domain.rules.periodical_names import boasts, people, sure
 from rra.domain.rules.periodical_numbers import (
@@ -65,19 +68,22 @@ from rra.domain.rules.periodical_numbers import (
     unknown_numbers,
     without_numbers,
 )
+from rra.domain.rules.periodical_proper import in_full, proper
 from rra.domain.rules.periodical_values import tight_units
 
 # 화면에 보이는 까닭. 여기 없는 갈래는 invented_claims 의 것 — 모두 "자료에 없는 말"
 WHY = {
     "no_source": "출처가 없습니다. 바탕이 된 소식을 골라 주십시오.",
     "unknown_source": "고른 소식에 없는 출처입니다.",
-    "number": "출처에 없는 수가 있습니다: {found}",
+    "number": "원문에서 확인되지 않는 숫자: {found}",
     "person": "사람 이름은 쓰지 않습니다: {found}",
     "name": "사람 이름으로 보이는 말이 있습니다: {found}. 이름이면 빼고, 아니면 확인해 주십시오.",
-    "figure": "큰 숫자가 출처에 없는 값입니다: {found}",
+    "figure": "원문에서 확인되지 않는 숫자: {found}",
     "word": "큰 숫자 자리의 낱말은 {limit}자까지, 수 없이 적습니다.",
-    "diagram_value": "도해의 값이 출처에 없습니다: {found}",
+    "diagram_value": "원문에서 확인되지 않는 숫자(도해): {found}",
     "diagram_shape": "도해의 칸 수나 글자 수가 틀에 맞지 않습니다.",
+    "ahead": "자료에는 앞으로의 일로 적혀 있는데 끝난 일처럼 썼습니다: {found}."
+    " ‘예정’·‘계획’처럼 고치거나, 이미 했다고 적은 자료를 출처로 골라 주십시오.",
     "condition": "자료의 ‘{label}’ 조건이 빠졌습니다: {found}",
     "event_day": "적은 날이 이 소식의 자료에서 확인되지 않습니다. 자료에 적힌 날로 고치거나"
     " 비워 두면 발행일을 적습니다.",
@@ -109,6 +115,7 @@ class Ground:
     names: tuple[str, ...] = ()  # 늘 써도 되는 이름 (우리 부서)
     conditions: tuple[ConditionSpec, ...] = ()
     pages: Mapping[str, Collection[int]] = field(default_factory=dict)  # 소식 → 핵심 글의 쪽
+    proper: Mapping[str, Sequence[str]] = field(default_factory=dict)  # 정식 이름 → 줄임말
     apart: bool = False  # 이름은 따로 본다 — 확정 전에는 `seen_names` 가 묻는다
 
     def people(self, text: str) -> list[str]:
@@ -121,7 +128,10 @@ class Ground:
     def numbers(self, sources: Iterable[str]) -> list[str]:
         """수를 견줄 글 — 소식의 `facts` 뿐이다. 요약은 AI 가 쓴 것이라 넣지 않는다. 발행일은
         `dates` 로 따로 준다: "2027년 발표했다" 는 되고 "2027년부터 운행한다" 는 안 된다."""
-        return [f.text for f in self.facts(sources)]
+        studies = (self.items[i].study for i in sources if i in self.items)
+        ends = (d for s in studies if s for d in (s.started, s.ended) if d)
+        spans = [f"{d.year}년 {d.month}월" for d in ends]  # 과제의 연구기간은 서지의 사실이다
+        return [*(f.text for f in self.facts(sources)), *spans]
 
     def dates(self, sources: Iterable[str]) -> list[SourceDate]:
         found = (self.items[i].published for i in sources if i in self.items)
@@ -141,7 +151,7 @@ class Ground:
             out += [item.title, item.outlet, item.summary, *(f.text for f in item.facts)]
             out += [a.outlet for a in item.also]
             out.append(self.texts.get(i, ""))
-        return [t for t in [*out, *self.numbers(sources)] if t]
+        return [proper(t, self.proper) for t in [*out, *self.numbers(sources)] if t]
 
 
 _ON_PAGE = re.compile(r"(?<!\d)(\d{1,2})쪽(?=에서|에)")  # "3쪽에서 다뤘다"
@@ -155,7 +165,11 @@ def ground(
 ) -> Ground:
     pages = fields.main_pages(content) if content and content.field_pages else {}
     names = tuple(dict.fromkeys(w for w in (cfg.department, *cfg.department.split()) if w))
-    return Ground({i.id: i for i in items}, texts or {}, names, cfg.conditions, pages)
+    # AI 글은 정식 이름으로 바꾸어 견주므로 바탕의 줄임말도 같이 바꾼다
+    read = {k: proper(t, cfg.proper_names) for k, t in (texts or {}).items()}
+    return Ground(
+        {i.id: i for i in items}, read, names, cfg.conditions, pages, proper=cfg.proper_names
+    )
 
 
 def problem(code: str, slot: str, quote: str = "", **said: object) -> Problem:
@@ -459,7 +473,7 @@ class _Pass:
     figure: Callable[[str, BigFigure, str], BigFigure]  # 셋째는 그 숫자 곁의 글
     diagram: Callable[[str, Diagram | None], Diagram | None]
     free: Callable[[str, str, list[str]], str]  # 출처 번호를 찍지 않는 글과 그 바탕
-    proposal: Callable[[str, AiProposal | ProjectProposal], AiProposal | ProjectProposal]
+    proposal: Callable[[str, layout.Proposal], layout.Proposal]
 
     def one(self, slot: str, s: Sentence) -> Sentence:
         return next(iter(self.lines(slot, [s])), Sentence())
@@ -518,6 +532,7 @@ def _walk(content: Content, do: _Pass) -> Content:
                         "figure": do.figure("lead.figure", lead.figure, _texts(lead.figure_note)),
                         "figure_note": do.lines("lead.figure", lead.figure_note),
                         "meaning": do.proposal(slot, meaning),
+                        "research": field_text.through_studies(do, "lead.research", lead.research),
                     }
                 ),
             }
@@ -550,6 +565,8 @@ def _walk(content: Content, do: _Pass) -> Content:
             ),
             "insights": do.lines("insights", content.insights),
             "proposals": [_project(do, p) for p in content.proposals],
+            "implications": content.implications
+            and field_text.through_implications(do, content.implications),
         }
     )
 
@@ -619,6 +636,7 @@ def checked(
     content: Content, base: Ground, cfg: PeriodicalSettings
 ) -> tuple[Content, list[tuple[str, str]]]:
     """AI 가 쓴 내용에서 남길 수 있는 것만. 둘째 값은 버린 문장의 (자리, 까닭)."""
+    content = in_full(content, cfg.proper_names)
     dropped: list[tuple[str, str]] = []
 
     def lines(slot: str, found: list[Sentence]) -> list[Sentence]:
@@ -689,6 +707,11 @@ def checked(
     return done.model_copy(update={**update, "hand_edited": False}), dropped
 
 
+def _told(slot: str, text: str) -> str:
+    """시사점의 앞글이 아래 사실을 묶어 부르는 말("한곳")은 수가 아니다."""
+    return research.without_grouping(text) if slot.startswith("implications") else text
+
+
 def edited(
     current: Content | None, submitted: Content, base: Ground, cfg: PeriodicalSettings
 ) -> Content:
@@ -721,7 +744,7 @@ def edited(
     def free(slot: str, text: str, sources: list[str]) -> str:
         text = clean_sentence(text)
         if text and (text, tuple(sources)) not in free_before:
-            if p := person_problem(text, sources, base, slot):
+            if p := person_problem(_told(slot, text), sources, base, slot):
                 problems.append(p)
         return text
 
@@ -736,7 +759,7 @@ def edited(
             problems.append(p)
         return d
 
-    def proposal(slot: str, p: AiProposal | ProjectProposal) -> AiProposal | ProjectProposal:
+    def proposal(slot: str, p: layout.Proposal) -> layout.Proposal:
         old = proposals.get(slot)
         same = old is not None and _signature(old) == _signature(p)
         return p.model_copy(update={"checked": bool(same and old.checked)})
@@ -781,7 +804,9 @@ def _bare(content: Content) -> object:
     return strip(content.model_dump(mode="json"))
 
 
-def _signature(p: AiProposal | ProjectProposal) -> tuple:
+def _signature(p: layout.Proposal) -> tuple:
+    if isinstance(p, Implication):
+        return layout.proposal_text(p), tuple(tuple(f.text.sources) for f in p.facts)
     said = p.sentences if isinstance(p, AiProposal) else p.basis
     return layout.proposal_text(p), tuple(tuple(s.sources) for s in said)
 
@@ -876,16 +901,19 @@ def unsupported(content: Content | None, cover: Cover, base: Ground) -> list[tup
     def look(slot: str, text: str, sources: Iterable[str]) -> None:
         items = [base.items[i] for i in sources if i in base.items]
         hay = claims.squash(
-            " ".join(
-                [
-                    *base.names,
-                    *(
-                        t
-                        for i in items
-                        for t in (*i.terms, i.title_before or i.title, i.outlet, i.summary)
-                    ),
-                ]
-                + [a.outlet for i in items for a in i.also]
+            proper(
+                " ".join(
+                    [
+                        *base.names,
+                        *(
+                            t
+                            for i in items
+                            for t in (*i.terms, i.title_before or i.title, i.outlet, i.summary)
+                        ),
+                    ]
+                    + [a.outlet for i in items for a in i.also]
+                ),
+                base.proper,
             )
         )
         alone = originals.BRACKET.sub(r"\1 ", text)  # 괄호가 붙은 이름도 본다
@@ -923,6 +951,34 @@ def unsupported(content: Content | None, cover: Cover, base: Ground) -> list[tup
 
 
 # ── 모든 글 ──────────────────────────────────────────────
+def maybe_ahead(content: Content | None, base: Ground) -> list[tuple[str, str]]:
+    """옛 소식의 요약으로 보면 앞으로의 일인 것 — [(자리, 낱말)]. `recheck` 가 막는 것은 뺀다."""
+    out: list[tuple[str, str]] = []
+
+    def look(slot: str, text: str, sources: Iterable[str]) -> None:
+        items = [base.items[i] for i in sources if i in base.items]
+        if not slips(text, items):
+            out.extend((slot, word) for word in slips(text, items, maybe=True))
+
+    def lines(slot: str, found: list[Sentence]) -> list[Sentence]:
+        for s in found:
+            look(slot, s.text, s.sources)
+        return found
+
+    def free(slot: str, text: str, sources: list[str]) -> str:
+        look(slot, text, sources)
+        return text
+
+    def diagram(slot: str, d: Diagram | None) -> Diagram | None:
+        for text in diagram_texts(d) if d else ():
+            look(slot, text, d.sources)
+        return d
+
+    if content is not None:
+        _walk(content, _Pass(lines, lambda _s, f, _n: f, diagram, free, lambda _slot, p: p))
+    return list(dict.fromkeys(out))
+
+
 def every_text(content: Content | None, cover: Cover) -> list[tuple[str, str]]:
     """종이에 찍히는 글 모두 — (자리, 글). 출처의 줄은 `periodical_flow` 가 더한다."""
     out = [("cover.title", cover.title), ("cover.subtitle", cover.subtitle)]
@@ -968,6 +1024,8 @@ def cover_problems(cover: Cover, base: Ground, *, conditions: bool = False) -> l
             out.append(problem("person", slot, text, found=", ".join(names)))
         if conditions:
             out += condition_problems(text, sources, base, slot, both)
+            if topic and (found := slips(text, [base.items[i] for i in sources])):
+                out.append(problem("ahead", slot, text, found=", ".join(found)))
     return out
 
 
@@ -985,6 +1043,11 @@ def recheck(
             if p := person_problem(text, sources, base, slot):
                 out.append(p)
             out.extend(condition_problems(text, sources, base, slot))
+            tense(slot, text, sources)
+
+    def tense(slot: str, text: str, sources: Iterable[str]) -> None:
+        if found := slips(text, [base.items[i] for i in sources if i in base.items]):
+            out.append(problem("ahead", slot, text, found=", ".join(found)))
 
     def lines(slot: str, found: list[Sentence]) -> list[Sentence]:
         for s in found:
@@ -1006,10 +1069,12 @@ def recheck(
             near = "\n".join(texts)
             for text in (*texts, *(v.text for v in _parts(d)[3])):
                 out.extend(condition_problems(text, d.sources, base, slot, near))
+            for text in texts:
+                tense(slot, text, d.sources)
         return d
 
     def free(slot: str, text: str, sources: list[str]) -> str:
-        said(slot, text, sources)
+        said(slot, _told(slot, text), sources)
         return text
 
     if content is not None:

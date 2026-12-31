@@ -2,13 +2,13 @@
  *  - 주간 한 벌: 기간 → 자료(직접 넣기·연결 안 된 자료원) → 고르기 → 글 → 표지 → 고치기 → 확정 → 다시 고치기
  *  - 월간 한 벌: 빠진 주 → 핵심·심층 → 글 → 확정
  *  - 분야마다 한 쪽: 옛 모양 초안을 바꾸고 고치고 의미를 하나씩 확인하고 되돌리기(휴대전화 폭)
- *  - 휴대전화: 공용 계정이 표지 목록에서 읽고 내려받기
+ *  - 만들고 고치고 확정하는 것은 모두 관리자 토큰으로 한다. 직원과 공용 계정은 확정본만 읽고 내려받는다(휴대전화)
  *  호는 기간마다 하나라 시험마다 다른 기간을 쓴다. RRA_PERIODICAL_SHOTS=<폴더> 이면 화면을 캡처한다. */
 import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { expectNoRunWord, loginGuest } from "./helpers";
-import { signIn } from "./helpers-editor";
+import { expectNoRunWord, login as signIn, loginGuest, loginStaff } from "./helpers";
+import { api, stored } from "./helpers-periodicals";
 import { expectNoInternalIds } from "./helpers-text";
 
 const SHOTS = process.env.RRA_PERIODICAL_SHOTS ?? "";
@@ -136,7 +136,12 @@ test("주간 한 벌 — 자료 찾기부터 확정과 다시 고치기까지", 
   await entry.getByRole("button", { name: "자료 넣기" }).click();
   await expect(entry.getByText("자료를 넣었습니다.")).toBeVisible(DONE);
   await expect(entry.getByText("조사 기간 밖의 자료입니다. 마지막 쪽에 밝힙니다.")).toBeVisible();
-  await expect(page.getByRole("list", { name: "직접 넣은 자료" })).toContainText("지어낸 신문 기사 하나");
+  // 자료는 닫힌 칸 하나에 — 제목·매체·날짜·원문·요약과 [빼기]만
+  const used = page.locator("details", { has: page.locator("summary", { hasText: /^만드는 데 쓴 자료 \d+건$/ }) });
+  const entered = used.getByRole("listitem").filter({ hasText: "지어낸 신문 기사" });
+  await expect(used).not.toHaveAttribute("open");
+  await used.locator("summary").click();
+  await expect(entered).toContainText("지어낸 신문 기사 하나");
   // 같은 주소를 다시 넣으면 바꿀지 묻는다
   await entry.getByLabel("제목").fill("지어낸 신문 기사 고침");
   await entry.getByLabel("링크").fill("https://example.org/paper/1");
@@ -146,8 +151,8 @@ test("주간 한 벌 — 자료 찾기부터 확정과 다시 고치기까지", 
   await entry.getByRole("button", { name: "자료 넣기" }).click();
   await entry.getByRole("alertdialog", { name: "같은 기사 확인" }).getByRole("button", { name: "새로 넣은 것으로 바꾸기" }).click();
   await expect(entry.getByText("새로 넣은 것으로 바꿨습니다.")).toBeVisible(DONE);
-  await expect(page.getByRole("list", { name: "직접 넣은 자료" }).getByRole("listitem")).toHaveCount(1);
-  await expect(page.getByRole("list", { name: "직접 넣은 자료" })).toContainText("지어낸 신문 기사 고침");
+  await expect(entered).toHaveCount(1);
+  await expect(entered).toContainText("지어낸 신문 기사 고침");
   await clean(page);
   await shot(page, "02-자료-찾기");
 
@@ -346,21 +351,46 @@ test("분야마다 한 쪽 — 초안을 바꾸고, 고치고, 의미를 하나�
   await clean(page);
 });
 
-test("휴대전화 — 공용 계정이 표지 목록에서 읽고 내려받는다. 만들기는 없다", async ({ browser, page }) => {
-  test.setTimeout(180_000);
+test("휴대전화 — 직원과 공용 계정은 확정본만 읽고 내려받는다. 초안도 만드는 단추도 없다", async ({ browser, page }) => {
+  test.setTimeout(240_000);
   const id = await published(browser, 9);
-  await page.setViewportSize({ width: 390, height: 844 });
-  await loginGuest(page);
-  await page.goto("/trends/periodicals");
-  await expect(page.getByRole("list", { name: "지난 호 목록" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "새 호 만들기" })).toHaveCount(0);
-  await clean(page);
-  await shot(page, "06-휴대전화-목록");
-  await page.locator(`a[href="/trends/periodicals/${id}"]`).click();
+  const maker = await (await browser.newContext({ locale: "ko-KR" })).newPage();
+  await signIn(maker);
+  const draft = await begin(maker, "주간", 11);
+  const url = `/trends/periodicals/${id}`;
+  for (const [who, login] of [["직원", loginStaff], ["공용", loginGuest]] as const) {
+    const reader = who === "직원" ? page : await (await browser.newContext({ locale: "ko-KR" })).newPage();
+    await reader.setViewportSize({ width: 390, height: 844 });
+    await login(reader);
+    await reader.goto("/trends/periodicals");
+    await expect(reader.locator(`a[href="${url}"]`)).toBeVisible();
+    await expect(reader.locator(`a[href="/trends/periodicals/${draft}"]`)).toHaveCount(0);
+    await expect(reader.getByRole("heading", { name: "새 호 만들기" })).toHaveCount(0);
+    await expect(reader.getByRole("region", { name: "자동으로 만드는 초안" })).toHaveCount(0);
+    await clean(reader);
+    await shot(reader, `06-휴대전화-목록-${who}`);
+    await reader.locator(`a[href="${url}"]`).click();
+    await expect(reader.frameLocator("iframe").locator("body")).toContainText("가상 노선");
+    await expect(reader.locator("main").getByRole("button", { name: /고치기|빼기|넣기|쓰기|확정/ })).toHaveCount(0);
+    await expect(reader.locator("main")).not.toContainText(/만드는 데 쓴 자료|쓸 수 있는 수/);
+    await clean(reader);
+    await shot(reader, `06-휴대전화-읽기-${who}`, false);
+    for (const [button, ending] of [["PDF 내려받기", /\.pdf$/], ["한글 파일 내려받기", /\.hwpx$/]] as const) {
+      const [file] = await Promise.all([reader.waitForEvent("download"), reader.getByRole("button", { name: button }).click()]);
+      expect(file.suggestedFilename()).toMatch(ending);
+    }
+    // 주소를 직접 넣어도 초안은 없다
+    await reader.goto(`/trends/periodicals/${draft}`);
+    await expect(reader.locator("main").getByRole("alert")).toBeVisible();
+    await expect(reader.locator("iframe")).toHaveCount(0);
+  }
+
+  // 관리자가 다시 고치는 동안에도 직원에게는 전의 확정본이 그대로 보인다
+  const before = await stored(page, id);
+  const { version } = await stored(maker, id);
+  await api(maker, "POST", `/${id}/reopen`, { base_version: version });
+  expect(await stored(page, id)).toEqual(before);
+  await page.goto(url);
   await expect(page.frameLocator("iframe").locator("body")).toContainText("가상 노선");
-  await expect(page.getByRole("button", { name: "다시 고치기" })).toHaveCount(0);
-  await clean(page);
-  await shot(page, "06-휴대전화-읽기", false);
-  const [file] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "한글 파일 내려받기" }).click()]);
-  expect(file.suggestedFilename()).toMatch(/\.hwpx$/);
+  await maker.context().close();
 });

@@ -575,7 +575,8 @@ def test_every_place_on_the_page_is_asked_about(kind):
     assert all(re.match(r"[1-8]쪽 (?!글$)", label) for label in told.values()), told
 
 
-TEXTS = {"text", "heading", "title", "caption", "work", "use", "name", "note", "state", "label"}
+TEXTS = {"text", "heading", "title", "caption", "work", "use", "name", "note", "state", "label",
+         "topic", "lead", "point", "reading"}  # fmt: skip
 
 
 # ── 시사점과 과제 제안은 따로 빈다 ────────────────────────

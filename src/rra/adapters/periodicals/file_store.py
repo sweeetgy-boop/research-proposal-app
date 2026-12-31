@@ -3,6 +3,7 @@
     <root>/numbers.json                 {"weekly": {"1": "weekly-20270104"}, "monthly": {}}
     <root>/<호>/issue.json              지금 고치는 것
     <root>/<호>/versions/v<판>.json·pdf  확정본 — issue.published 를 넘는 판은 끝나지 못한 것이다
+    <root>/<호>/drafts/v<버전>.json      통째로 바꾸기 전의 초안 (`rra periodicals put`)
     <root>/<호>/covers/<sha256>.jpg
     <root>/<호>/job.json · .job.lock     뒤에서 도는 일
     <root>/schedule.json · watchers.json 예약 실행의 기록, 알림을 켠 사람
@@ -176,6 +177,21 @@ class FilePeriodicalStore(_Root):
                     raise PeriodicalConflict("내용이 있는 호는 없앨 수 없습니다.")
                 (folder / "issue.json").unlink()
                 (folder / "job.json").unlink(missing_ok=True)
+
+    def _draft_file(self, issue_id: str, version: int) -> Path:
+        return self._dir(issue_id) / "drafts" / f"v{version}.json"
+
+    def keep_draft(self, issue_id: str, *, base_version: int) -> None:
+        with self._locked():
+            now, path = (
+                self._current(issue_id, base_version),
+                self._draft_file(issue_id, base_version),
+            )
+            if self._json(path) is None:
+                self._write(path, _dump(now))
+
+    def draft(self, issue_id: str, version: int) -> Issue:
+        return self._issue(issue_id, self._draft_file(issue_id, version))
 
     def fix(self, issue: Issue, pdf: bytes, *, base_version: int) -> Issue:
         with self._locked():

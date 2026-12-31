@@ -35,6 +35,7 @@ from tests.periodical_sample import (
     said,
     settings,
     sheet,
+    study_sheet,
 )
 
 HAS = any(default_browsers().glob("chromium_headless_shell-*"))
@@ -467,3 +468,13 @@ def test_the_printed_lines_of_the_lead_are_counted(printed):
     assert made.lead_lines > 2 and printed.lead_lines > 0
     month_made = run(ChromiumPrinter(), PAGES.html(month_sheet(month(4)), picture()))
     assert month_made.lead_lines == 0
+
+
+@chromium
+def test_text_that_reaches_the_sources_at_the_foot_is_named():
+    long = study_sheet("monthly")
+    assert _slots(long) == {}
+    page = long.content.field_pages[0]
+    page.research.entries[0].body[0].text = "길게 이어 적은 지어낸 문장이다. " * 60
+    slots = _slots(long)
+    assert {"fields.track.research.e1", f"page.{long.fields[0].page}"} <= set(slots)

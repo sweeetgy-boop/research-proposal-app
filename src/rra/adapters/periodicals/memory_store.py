@@ -36,6 +36,7 @@ class MemoryPeriodicalStore:
     def __init__(self) -> None:
         self._issues: dict[str, Issue] = {}
         self._editions: dict[tuple[str, int], tuple[Issue, bytes]] = {}
+        self._drafts: dict[tuple[str, int], Issue] = {}
         self._images: dict[tuple[str, str], bytes] = {}
         self._jobs: dict[str, PeriodicalJob] = {}
         self._numbers: dict[str, dict[int, str]] = {}
@@ -86,6 +87,16 @@ class MemoryPeriodicalStore:
                 raise PeriodicalConflict("내용이 있는 호는 없앨 수 없습니다.")
             del self._issues[issue_id]
             self._jobs.pop(issue_id, None)
+
+    def keep_draft(self, issue_id: str, *, base_version: int) -> None:
+        with self._lock:
+            self._drafts.setdefault((issue_id, base_version), self._current(issue_id, base_version))
+
+    def draft(self, issue_id: str, version: int) -> Issue:
+        try:
+            return self._drafts[issue_id, version].model_copy(deep=True)
+        except KeyError:
+            raise PeriodicalNotFound("없는 초안입니다.") from None
 
     def fix(self, issue: Issue, pdf: bytes, *, base_version: int) -> Issue:
         with self._lock:

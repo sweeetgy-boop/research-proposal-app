@@ -37,8 +37,9 @@ WEDNESDAY = datetime(2027, 2, 3, 5, 30, tzinfo=KST)
 MONDAY = datetime(2027, 2, 1, 5, 30, tzinfo=KST)
 
 
-def cfg(weekly=True, monthly=False, **update):
+def cfg(weekly=True, monthly=False, *, staff_notices=True, **update):
     schedule = ScheduleSettings(
+        staff_notices=staff_notices,
         weekly=ScheduleSlot(enabled=weekly, weekday="mon", at="05:30"),
         monthly=ScheduleSlot(enabled=monthly, weekday="wed", at="05:30"),
         **update,
@@ -140,6 +141,23 @@ async def test_with_nobody_watching_the_admin_is_told():
     drafts = made()
     await drafts.run()
     assert [(n.audience, n.user) for n in drafts.notifier.sent] == [("admin", None)]
+
+
+async def test_staff_who_asked_before_are_not_told_while_it_is_off():
+    drafts = made(cfg(staff_notices=False))
+    drafts.book.watch("staff-a", True)
+    await drafts.run()
+    assert [(n.audience, n.user) for n in drafts.notifier.sent] == [("admin", None)]
+    assert drafts.book.watchers() == ["staff-a"]  # 켠 기록은 남는다
+
+
+async def test_a_notice_left_for_staff_goes_to_the_admin_once_it_is_off():
+    drafts = made(cfg(staff_notices=False))
+    left = {"staff-a": "", "staff-b": "mailed"}
+    drafts.book.begin(ScheduledTry(issue=W, at="1"))
+    drafts.book.finish(ScheduledTry(issue=W, at="1", result="made", notices=left))
+    await drafts.run()
+    assert [n.audience for n in drafts.notifier.sent] == ["admin"]
 
 
 async def test_a_removed_staff_number_is_not_the_only_receiver():

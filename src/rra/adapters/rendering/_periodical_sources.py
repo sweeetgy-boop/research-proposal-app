@@ -71,13 +71,13 @@ class SourceLines:
         for form, name in _FORMS.items():
             if self._high(form, texts, notes) <= room:
                 return name, [len(texts)]
-        for form in ("roomy", "tight"):
+        for form in _FORMS:
             first = len(texts) - 1
             while first > 1 and self._high(form, texts[:first], "") > room:
                 first -= 1
             if self._high(form, texts[first:], notes) <= room:
                 break
-        return form, [first, len(texts) - first]
+        return _FORMS[form], [first, len(texts) - first]
 
     def fitted(self, texts: Sequence[str], notes: str) -> list[str]:
         px = self._px

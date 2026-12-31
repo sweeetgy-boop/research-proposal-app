@@ -13,6 +13,7 @@ from rra.domain.models.periodical_content import (
     DeepArticle,
     FieldPage,
     Highlight,
+    Implication,
     MonthlyContent,
     NewsRow,
     NoteBlock,
@@ -26,8 +27,8 @@ from rra.domain.models.periodical_sheet import PeriodicalSheet, SheetField, Shee
 from rra.domain.rules import periodical_fields as fields
 from rra.domain.rules import periodical_month as month
 from rra.domain.rules import periodical_period as periods
+from rra.domain.rules import periodical_research as research
 from rra.domain.rules.periodical_colors import palette_of
-from rra.domain.rules.periodical_names import unnamed
 
 NO_NUMBER = "호수 미정"
 INSIGHTS = "시사점"
@@ -51,6 +52,7 @@ def sentences_of(content: Content) -> Iterator[Piece]:
         yield "lead.figure", lead.figure.measure.text or lead.figure.word, _one(lead.figure.item)
         yield from (_said("lead.figure", s) for s in lead.figure_note)
         yield from (_said("lead.meaning", s) for s in lead.meaning.sentences)
+        yield from (_said(*x) for x in fields.studies_in("lead.research", lead.research))
         yield from _news(content)
         return
     yield from (_said("flow", s) for s in content.flow.lead)
@@ -70,6 +72,8 @@ def sentences_of(content: Content) -> Iterator[Piece]:
     yield from (_said("insights", s) for s in content.insights)
     for p in content.proposals:
         yield from (_said(f"proposals.{p.id}", s) for s in p.basis)
+    for r in content.implications.rows if content.implications else []:
+        yield from (_said(f"implications.{r.id}", f.text) for f in r.facts)
 
 
 def _said(slot: str, s: Sentence) -> Piece:
@@ -131,13 +135,18 @@ def diagrams_of(content: Content | None) -> list[tuple[str, Diagram]]:
     return [*((f"deep.diagram{n}", d) for n, d in enumerate(content.deep.diagrams, 1)), *own]
 
 
-def proposals_of(content: Content | None) -> list[tuple[str, AiProposal | ProjectProposal]]:
+Proposal = AiProposal | ProjectProposal | Implication
+
+
+def proposals_of(content: Content | None) -> list[tuple[str, Proposal]]:
     """AI 제안 — (자리, 제안)."""
     if content is None:
         return []
     own = [(fields.slot(p, "meaning"), p.meaning) for p in content.field_pages if p.meaning]
     if isinstance(content, WeeklyContent):
         return [("lead.meaning", content.lead.meaning), *own]
+    if content.implications:
+        return [*own, *((f"implications.{r.id}", r) for r in content.implications.rows)]
     insights = AiProposal(
         id="insights",
         heading=INSIGHTS,
@@ -148,10 +157,12 @@ def proposals_of(content: Content | None) -> list[tuple[str, AiProposal | Projec
     return [*own, ("insights", insights), *ideas]
 
 
-def proposal_text(p: AiProposal | ProjectProposal) -> str:
+def proposal_text(p: Proposal) -> str:
     """제안에 적힌 글 모두 — 비었는지와 바뀌었는지를 본다."""
     if isinstance(p, AiProposal):
         parts = [p.heading, *(s.text for s in p.sentences)] if p.sentences else []
+    elif isinstance(p, Implication):
+        parts = [p.title, *(t for f in p.facts for t in (f.label, f.text.text)), p.reading]
     else:
         parts = [p.title, *(s.text for s in p.basis), p.work, p.use]
     return "\n".join(t for t in parts if t)
@@ -176,6 +187,7 @@ def slots(content: Content) -> dict[str, str]:
             "lead.figure": "핵심 기사 큰 숫자",
             "lead.meaning": "우리 연구원에 주는 의미",
         }
+        out |= fields.study_names("lead.research", "핵심 기사 연구", content.lead.research)
     else:
         out["flow"] = "한 달의 흐름"
         for w in content.flow.weeks:
@@ -192,6 +204,9 @@ def slots(content: Content) -> dict[str, str]:
         out["insights"] = INSIGHTS
         for n, p in enumerate(content.proposals, 1):
             out[f"proposals.{p.id}"] = f"과제 제안 {n}"
+        out["implications"] = INSIGHTS
+        for n, r in enumerate(content.implications.rows if content.implications else [], 1):
+            out[f"implications.{r.id}"] = f"{INSIGHTS} {n}"
     for n, row in enumerate(content.news, 1):
         out[f"news.{row.id}"] = f"분야별 소식 {n}번째"
     out |= fields.names(content)
@@ -200,30 +215,47 @@ def slots(content: Content) -> dict[str, str]:
     return out | {f"page.{n}": f"{n}쪽" for n in range(1, pages + 1)}
 
 
-def place(issue: Issue, slot: str) -> str:
-    """쪽과 칸의 이름 — "3쪽 핵심 기사 제목"."""
-    head, kind = slot.partition(".")[0], issue.kind
-    pages = {"cover": 1, "highlights": 2, "lead": 3, "flow": 3, "insights": 7, "proposals": 7}
+_IDEAS = ("insights", "proposals", "implications")
+
+
+def page_of(kind: str, content: Content | None, slot: str) -> int:
+    """그 자리가 있는 쪽. 모르는 자리는 출처의 쪽."""
+    head = slot.partition(".")[0]
+    pages = {"cover": 1, "highlights": 2, "lead": 3, "flow": 3, **dict.fromkeys(_IDEAS, 7)}
     page = pages.get(head, 4 if kind == "weekly" else 8)
-    if issue.content is not None and issue.content.field_pages:
-        if head in ("insights", "proposals"):
-            page = fields.ideas_page(issue.content)
+    if content is not None and content.field_pages:
+        if head in _IDEAS:
+            page = fields.ideas_page(content)
         elif head == "fields":
-            page = fields.pages(issue.content).get(slot.split(".")[1], page)
+            page = fields.pages(content).get(slot.split(".")[1], page)
         elif head not in pages:
-            page = fields.last_page(issue.content)
+            page = fields.last_page(content)
     if head == "news":
         page = NEWS_PAGE[kind]
     elif head == "deep":
         page = 4 if slot.startswith(("deep.title", "deep.body", "deep.stages")) else 5
+    return page
+
+
+def place(issue: Issue, slot: str) -> str:
+    """쪽과 칸의 이름 — "3쪽 핵심 기사 제목"."""
+    head, page = slot.partition(".")[0], page_of(issue.kind, issue.content, slot)
     name = {"cover.title": "표지 제목", "cover.subtitle": "표지 부제", "items": "출처"}
     named = slots(issue.content) if issue.content else {}
     return f"{page}쪽 {named.get(slot) or name.get(slot) or name.get(head, '글')}"
 
 
-def source_line(item: NewsItem) -> str:
-    parts = (item.outlet, unnamed(item.title), periods.date_label(item.published))
-    return ", ".join(p for p in parts if p)
+source_line = research.source_line
+
+
+def cited_on(content: Content) -> dict[int, list[str]]:
+    """쪽 → 그 쪽의 글이 단 자료."""
+    out: dict[int, dict[str, None]] = {}
+    for slot, text, sources in sentences_of(content):
+        if text:
+            page = page_of(content.kind, content, slot)
+            out.setdefault(page, {}).update(dict.fromkeys(sources))
+    return {page: list(ids) for page, ids in out.items()}
 
 
 def _pages(content: Content, items: Mapping[str, NewsItem]) -> dict[str, int]:
@@ -285,7 +317,7 @@ def _closed(word: str) -> bool:
 
 def _outside(issue: Issue, numbers: Mapping[str, int], cfg: PeriodicalSettings) -> list[str]:
     """조사 기간 밖의 자료 — 날짜와 까닭이 같으면 한 줄에."""
-    items = {i.id: i for i in issue.items}
+    items = issue.known
     groups: dict[tuple[bool, str, str], list[int]] = {}
     for i, n in numbers.items():
         if items[i].outside:
@@ -307,7 +339,7 @@ def reading_notes(issue: Issue, numbers: Mapping[str, int], cfg: PeriodicalSetti
     """마지막 쪽의 "읽기 전에" — 언제의 자료인지, 찾지 않은 것, 기간 밖의 자료, 표지는 삽화."""
     words = cfg.wording
     content = issue.content
-    items = {i.id: i for i in issue.items}
+    items = issue.known
     out = [words.period_note.format(range=periods.range_label(issue.period))]
     if issue.as_of:
         out.append(words.as_of_note.format(as_of=periods.as_of_label(issue.as_of)))
@@ -330,7 +362,7 @@ def reading_notes(issue: Issue, numbers: Mapping[str, int], cfg: PeriodicalSetti
         if isinstance(content, MonthlyContent):
             said |= {r.field for r in content.news} | {content.deep.field}
         # 분야마다 한 쪽이면 제 쪽에 적는다
-        by_field = issue.layout == fields.BY_FIELD
+        by_field = fields.by_field(issue.layout)
         unsaid = [] if by_field else [x.label for x in cfg.fields if x.id not in said]
         found = {r.lane for r in issue.lanes if r.found} | {i.lane for i in issue.items}
         for text, names in (
@@ -342,6 +374,9 @@ def reading_notes(issue: Issue, numbers: Mapping[str, int], cfg: PeriodicalSetti
             if names:
                 out.append(text.format(names="·".join(names)))
     out += _outside(issue, numbers, cfg)
+    studied = [i for i in issue.studies if i.id in numbers and i.study]
+    if any(not periods.within(research.dated(i.study, i.published), issue.period) for i in studied):
+        out.append(words.older_studies)
     abroad = {x.id for x in cfg.lanes if x.abroad}
     if any(items[i].lane in abroad or not _HANGUL.search(items[i].title) for i in numbers):
         out.append(words.abroad)
@@ -444,6 +479,15 @@ def _reached(result: LaneResult) -> bool:
     return bool(set(result.asked) - {f.source for f in result.failed}) or result.found > 0
 
 
+def _ideas_note(content: Content, cfg: PeriodicalSettings) -> str:
+    """시사점 쪽의 맨 아래 문구."""
+    if not isinstance(content, MonthlyContent):
+        return ""
+    if content.implications:
+        return research.IMPLIED_NOTE
+    return cfg.wording.proposal_note if content.proposals else ""
+
+
 def sheet(issue: Issue, cfg: PeriodicalSettings) -> PeriodicalSheet:
     """찍을 한 부. 글을 아직 쓰지 않았으면 빈 쪽이다."""
     content = issue.content
@@ -451,9 +495,10 @@ def sheet(issue: Issue, cfg: PeriodicalSettings) -> PeriodicalSheet:
         content = WeeklyContent() if issue.kind == "weekly" else MonthlyContent()
     if issue.status != "fixed":  # 확정한 호는 그때의 차례와 이름 그대로
         content = fields.arranged(content, issue, cfg)
-    items = {i.id: i for i in issue.items}
+    items = issue.known
     numbers = numbering(content, items)
-    by_field = issue.layout == fields.BY_FIELD
+    by_field, studied = fields.by_field(issue.layout), issue.layout == fields.STUDIED
+    most_named = cfg.field_pages.feet_named
     own = cfg.weekly if issue.kind == "weekly" else cfg.monthly
     ids = [h.id for h in content.highlights]
     monthly = isinstance(content, MonthlyContent)
@@ -478,6 +523,8 @@ def sheet(issue: Issue, cfg: PeriodicalSettings) -> PeriodicalSheet:
         layout=issue.layout,
         fields=field_heads(issue, content, cfg) if by_field else [],
         see={"deep" if monthly else "lead": LEAD_PAGE[issue.kind]} if by_field else {},
+        feet=research.feet(cited_on(content), items, numbers, most_named) if studied else {},
+        studies={i.id: research.said_study(i) for i in issue.studies if i.id in numbers},
         related=fields.related(issue.items, cfg) if by_field else {},
         gaps=[] if monthly or by_field else gaps(issue, cfg),
         sources=[
@@ -487,7 +534,7 @@ def sheet(issue: Issue, cfg: PeriodicalSettings) -> PeriodicalSheet:
         meaning_heading=cfg.wording.meaning,
         empty_week=cfg.wording.empty_week if monthly else "",
         week_notes=week_notes(issue, cfg) if monthly else {},
-        proposal_note=cfg.wording.proposal_note if monthly and content.proposals else "",
+        proposal_note=_ideas_note(content, cfg),
         notes_heading=cfg.wording.notes_heading,
         notes=reading_notes(issue, numbers, cfg),
     )

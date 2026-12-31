@@ -260,6 +260,91 @@ h2+.weeks>.week:first-child{margin-top:40px}
 .fields .our .tag{border:0;padding:0;font-weight:400;color:inherit;opacity:.7;margin-left:12px;vertical-align:baseline}
 .fields .our p{font-size:23px;line-height:1.65;margin-top:8px;opacity:.95}
 .fields .our sup{color:inherit;opacity:.8}
+/* 연구 칸과 쪽 아래 출처가 있는 모양(ADR 0150) — 견본 "세계와 국내의 연구"·"시사점" 의 값 */
+.frame{position:absolute;left:90px;right:90px;top:138px;bottom:100px;display:flex;flex-direction:column}
+.frame.under-strip{top:566px}
+.monthly .frame.under-strip{top:500px}
+.studied .frame .b{position:static;flex:1 1 0;min-height:0}
+.feet{flex:none;margin-top:14px;border-top:1px solid var(--line);padding-top:9px;font-size:15.5px;line-height:1.55;color:var(--muted);column-count:2;column-gap:30px}
+.feet span{display:block;break-inside:avoid;overflow-wrap:anywhere}
+.studied .fields .summary{margin:4px 0 16px}
+.studied .fields .main{padding:20px 0}
+.studied .fields>.gap{flex:0 1 14px;min-height:6px}
+.studied .fields>.main+.gap{flex-basis:0;min-height:0}
+.studied .fields>.gap:has(+.studies){flex-basis:18px;min-height:8px}
+.studied .fields .card{padding:20px 34px 24px}
+.studied .fields .card-title{margin-bottom:0}
+.studied .fields .card .condition{margin-top:4px}
+.studied .fields .card svg{margin-top:12px}
+.studied .fields .line{padding:12px 0 11px}
+.studies{background:var(--dark);color:var(--on-dark);padding:24px 32px 20px}
+/* 쪽 아래 출처가 많은 쪽은 글자가 아니라 사이를 줄인다 */
+.full .fields .line{padding:9px 0 8px}
+.full .fields .card{padding:16px 34px 19px}
+.full .studies{padding:19px 32px 15px}
+.full .sides{margin-top:10px}
+.full .side-name{margin-bottom:9px}
+.full .study{padding:10px 0 9px}
+.studied .fill .row+.air{min-height:26px}
+.studied .deep-title+.lead{margin:16px 0 22px}
+.studied .stages{gap:20px}
+.studied .stage{padding:20px 26px 17px}
+.studies h3{font-size:26px;font-weight:700}
+.sides{display:grid;grid-template-columns:1fr 1fr;gap:44px;margin-top:16px}
+.side{min-width:0}
+.side-name{font-size:19px;font-weight:700;opacity:.85;margin-bottom:12px}
+.studies.alone .sides{display:block}
+.studies.alone .side{display:grid;grid-template-columns:1fr 1fr;column-gap:44px}
+.studies.alone .side-name{grid-column:1/-1}
+.study{border-top:1px solid color-mix(in srgb,var(--on-dark) 28%,transparent);padding:13px 0 12px;min-width:0}
+.study b{font-size:21px;line-height:1.4}
+.study i{font-style:normal;color:var(--dark-accent)}
+.study p{font-size:18.5px;line-height:1.55;margin-top:4px;opacity:.93}
+.study .by{font-size:16px;opacity:.65;margin-top:3px}
+/* 연구를 견주어 보이는 인포그래픽 — 연구 칸 대신 */
+.info{background:var(--dark);color:var(--on-dark);padding:16px 28px 13px;--info-good:color-mix(in srgb,var(--second) 45%,var(--on-dark))}
+.info h3{font-size:27px;font-weight:700;letter-spacing:-.5px;line-height:1.35}
+.info .head{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:16px}
+.info .under,.info .caution{font-size:18.5px;line-height:1.5;opacity:.75}
+.info .cards,.info .versus{display:grid;grid-template-columns:1fr 1fr;gap:10px 14px;margin-top:10px}
+.info .caution{margin-top:8px}
+.info-card{background:var(--box);color:var(--ink);padding:11px 20px 12px;min-width:0}
+.info-card .kind{font-size:18px;font-weight:700;color:var(--second-text);line-height:1.4}
+.info-card b{display:block;font-size:21.5px;line-height:1.4;letter-spacing:-.5px}
+.info-card p{font-size:18.5px;line-height:1.5;color:var(--body);margin-top:5px}
+.info sup{font-size:15px;font-weight:400;letter-spacing:0}
+.info .versus sup{color:inherit;opacity:.8}
+.info-steps{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:9px;text-align:center}
+.info-steps>span{flex:1 1 0;min-width:0;background:var(--soft);border-radius:10px;padding:6px 4px;font-size:18.5px;font-weight:700;line-height:1.4}
+.info-steps small{display:block;font-size:17px;font-weight:400;color:var(--muted)}
+.info-steps i{flex:none;font-style:normal;font-size:20px}
+.info-figures{display:flex;gap:26px;margin-top:6px}
+.info-figures>div{min-width:0}
+.info-figures strong{display:block;font-size:42px;font-weight:900;line-height:1.15;letter-spacing:-1px;color:var(--accent);white-space:nowrap}
+.info-figures strong span{font-size:22px;letter-spacing:-.5px;margin-left:3px}
+.info-figures span.told{display:block;font-size:18.5px;line-height:1.5;color:var(--body)}
+.info-bar{display:grid;grid-template-columns:112px 1fr 104px;gap:12px;align-items:center;font-size:19px;line-height:1.4;margin-top:5px}
+.info-bar i{display:block;height:22px;border-radius:4px;background:var(--calm)}
+.info-bar.strong i{background:var(--accent)}
+.info-bar em{font-style:normal;font-weight:700;text-align:right;white-space:nowrap}
+.info .versus>div{background:color-mix(in srgb,var(--on-dark) 9%,transparent);padding:9px 20px 10px;min-width:0}
+.info .versus b{display:block;font-size:20px;line-height:1.4;color:var(--dark-accent)}
+.info .versus .good b{color:var(--info-good)}
+.info .versus p{font-size:18.5px;line-height:1.5;margin-top:3px}
+.pair>.studies{align-self:start}
+.pair>.studies .sides,.pair>.studies .side{display:block}
+.pair>.studies .side+.side{margin-top:18px}
+.studied .lead.implied{margin:16px 0 26px}
+.implication{display:grid;grid-template-columns:62px 1fr;border-top:1px solid var(--line);padding:34px 0}
+.implication>*{min-width:0}
+.implication .number{font-size:46px;font-weight:700;line-height:1;color:var(--accent)}
+.implication h3{font-size:32px;line-height:1.35}
+.fact-line{display:grid;grid-template-columns:88px 1fr;font-size:23px;line-height:1.65;margin-top:9px;color:var(--body)}
+.implication h3+.fact-line{margin-top:19px}
+.fact-line b{color:var(--second-text)}
+.fact-line sup{font-size:15px}
+.reading-of{font-size:23.5px;line-height:1.7;margin-top:18px;padding:18px 22px;background:color-mix(in srgb,var(--soft) 50%,var(--paper))}
+.implied-note{font-size:17px;color:var(--muted);border-top:1px solid var(--line);padding-top:14px}
 /* 그 호의 출처 쪽 */
 .list h2{line-height:1.22;margin-bottom:var(--roomy-head)}
 .list .rows{border-top:1px solid var(--line)}
@@ -368,6 +453,35 @@ sup,.lane,.caption,.tag{font-size:12px}
 .fields .line>*+*,.fields .when-row>*+*{margin-top:6px}
 .fields .when-row .se{font-size:22px}
 .fields .our{padding:20px 18px}
+.frame,.studied .frame .b{position:static;display:block}
+.feet{column-count:1;margin-top:24px;font-size:13px;line-height:1.6}
+.feet span{display:block}
+.studied .fields>.gap{height:18px}
+.studies{padding:20px 18px}
+.studies h3{font-size:18px}
+.sides,.studies.alone .side{display:block}
+.side+.side{margin-top:22px}
+.side-name{font-size:15px}
+.study b{font-size:17px}
+.study p{font-size:16px;line-height:1.7}
+.study .by{font-size:13px}
+.info{padding:20px 16px}
+.info h3{font-size:18px}
+.info .cards,.info .versus{grid-template-columns:1fr}
+.info .under,.info .caution,.info-steps small{font-size:14px}
+.info-card{padding:16px 14px}
+.info-card .kind,.info-steps>span{font-size:15px}
+.info-card b,.info .versus b{font-size:17px}
+.info-card p,.info .versus p,.info-figures span.told{font-size:16px;line-height:1.7}
+.info-figures strong{font-size:36px}
+.info-figures strong span{font-size:18px}
+.info-bar{grid-template-columns:76px 1fr 72px;font-size:15px;gap:8px}
+.implication{grid-template-columns:32px 1fr;padding:22px 0}
+.implication .number{font-size:24px}
+.implication h3{font-size:19px}
+.fact-line{grid-template-columns:56px 1fr;font-size:16px;line-height:1.7}
+.reading-of{font-size:16px;padding:14px 16px}
+.implied-note{font-size:13px}
 }
 /* 휴대전화: 도해의 작은 글이 13px 아래로 줄지 않게 하고 옆으로 밀어 본다 */
 @media screen and (max-width:700px){

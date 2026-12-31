@@ -91,6 +91,7 @@ from rra.domain.rules import periodical_pairs as pairs
 from rra.domain.rules import periodical_period as periods
 from rra.domain.rules import periodical_plans as plans
 from rra.domain.rules import periodical_polish as polish
+from rra.domain.rules import periodical_put as putting
 from rra.domain.rules import periodical_relations as relations
 from rra.domain.rules import periodical_spans as spans
 from rra.domain.rules import periodical_text as texts
@@ -490,10 +491,14 @@ class PeriodicalDesk:
         return self._save(issue, owner, cover=cover)
 
     def _ground(self, issue: Issue, read: Mapping[str, str] | None = None) -> texts.Ground:
-        return texts.ground(flow.picked(issue), self.settings, read, issue.content)
+        return texts.ground(flow.basis(issue), self.settings, read, issue.content)
 
     def edit(self, owner: str, issue_id: str, *, base_version: int, content: Content) -> Issue:
         issue = self._for_person(issue_id, base_version)
+        return self._save(issue, owner, content=self._checked(issue, content))
+
+    def _checked(self, issue: Issue, content: Content) -> Content:
+        """사람이 넣은 글을 자료와 견준다 — 걸리면 `TextRejected`."""
         if content.kind != issue.kind:
             raise PeriodicalRejected(WRONG_KIND, "kind")
         if found := list(field_text.misfits(content, issue, self.settings)):
@@ -503,7 +508,7 @@ class PeriodicalDesk:
         base = self._ground(issue.model_copy(update={"content": content}))
         done = texts.edited(now, content, base, self.settings)
         if isinstance(done, MonthlyContent):
-            items = {i.id: i for i in issue.items}
+            items = issue.known
             known = month.event_days(issue.content)
             sure, unsure = month.told_days(done, items, known)
             known |= sure
@@ -513,23 +518,63 @@ class PeriodicalDesk:
                 found = [texts.problem("week", *row) for row in off]
             if found:
                 raise texts.TextRejected(found)
-            return self._save(issue, owner, content=month.with_weeks(done, issue, items, known))
-        return self._save(issue, owner, content=done)
+            return month.with_weeks(done, issue, items, known)
+        return done
 
     def _placed(self, content: Content, issue: Issue, checked: Content | None = None) -> Content:
         """`checked` 는 날짜를 자료에서 확인한 글 — 막 쓴 글이면 그것, 고친 글이면 저장된 글."""
         if isinstance(content, MonthlyContent):
             known = month.event_days(issue.content) | month.event_days(checked)
-            content = month.with_weeks(content, issue, {i.id: i for i in issue.items}, known)
+            content = month.with_weeks(content, issue, issue.known, known)
         return fields.arranged(content, issue, self.settings)
+
+    def _need_layout(self, layout: IssueLayout) -> None:
+        own = self.settings.field_pages
+        if (layout and not own.enabled) or (layout == fields.STUDIED and not own.research):
+            raise PeriodicalRejected(LAYOUT_OFF, "layout_off")
+
+    async def put(
+        self, owner: str, file: Issue, *, base_version: int, dry_run: bool = False
+    ) -> tuple[Issue, putting.Changes]:
+        """준비한 호를 새 버전의 초안으로 (ADR 0151) — 사람이 고칠 때와 같은 검사에, 확정할 때의
+        검사와 넘침까지 지나야 저장한다. 확정하지 않는다. 앞의 초안은 따로 남긴다."""
+        issue = self._for_person(file.id, base_version)
+        if file.format > FORMAT:
+            raise PeriodicalReadOnly
+        self._need_layout(file.layout)
+        if dry_run:
+            made = await self._prepared(issue, file)
+            return made, putting.changes(issue, made)
+        with self._claimed(file.id):
+            made = await self._prepared(issue, file)
+            self.store.keep_draft(file.id, base_version=base_version)
+            saved = self._save(made, owner)
+        logger.info("periodical.put issue=%s version=%d", saved.id, saved.version)
+        return saved, putting.changes(issue, made)
+
+    async def _prepared(self, issue: Issue, file: Issue) -> Issue:
+        turned, _ = fields.turned(issue, file.layout, self.settings)
+        try:
+            made, content = putting.merged(turned, file)
+        except putting.PutRejected as e:
+            raise PeriodicalRejected(str(e), "file") from None
+        if made.cover.palette and made.cover.palette not in {p.id for p in self.settings.palettes}:
+            raise PeriodicalRejected("없는 색 묶음입니다.", "unknown_item")
+        made = made.model_copy(update={"content": self._checked(made, content)})
+        found = texts.cover_problems(made.cover, self._ground(made))
+        found += putting.blocking(flow.fix_problems(made, self.settings))
+        if not found:
+            found = flow.overflow_problems(made, (await self._printed(made)).overflows)
+        if found:
+            raise texts.TextRejected(found)
+        return made
 
     def turn(
         self, owner: str, issue_id: str, *, base_version: int, layout: IssueLayout
     ) -> tuple[Issue, list[str]]:
         """초안을 다른 모양으로 바꾼다. 앞의 글은 호에 남아 있어 되돌리면 그대로 돌아온다."""
         issue = self._for_person(issue_id, base_version)
-        if layout and not self.settings.field_pages.enabled:
-            raise PeriodicalRejected(LAYOUT_OFF, "layout_off")
+        self._need_layout(layout)
         done, told = fields.turned(issue, layout, self.settings)
         return (issue if done is issue else self._save(done, owner)), told
 
@@ -771,7 +816,7 @@ class PeriodicalDesk:
             if issue.content is None:
                 raise PeriodicalRejected("아직 글을 쓰지 않았습니다.", "no_content")
         if step.kind == "write":
-            if issue.layout == fields.BY_FIELD:
+            if fields.by_field(issue.layout):
                 raise PeriodicalRejected(NOT_BY_AI, "layout")
             plan = issue.plan
             if monthly and not (plan and plan.picks and plan.topic):
@@ -1213,7 +1258,7 @@ class PeriodicalDesk:
                 logger.info("periodical.lead_cut issue=%s n=%d", issue.id, cut)
         if isinstance(content, MonthlyContent):
             known = month.event_days(content)
-            off = month.misplaced(content, issue, {i.id: i for i in issue.items}, known)
+            off = month.misplaced(content, issue, issue.known, known)
             if off:
                 run.notices.append(f"흐름표에서 날짜와 주가 맞지 않는 글 {len(off)}곳을 뺐습니다.")
         if isinstance(content, WeeklyContent) and isinstance(issue.content, WeeklyContent):

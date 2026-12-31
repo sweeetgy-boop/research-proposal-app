@@ -167,3 +167,11 @@ async def test_probe_reports_total_and_record_tag_candidates():
     src, _ = source_for([page(3, 40)])
     src.record_tag = "item"
     assert (await src.probe())["record_tag_matches"] is False
+
+
+def test_opened_registered_and_announced_days_stay_apart():
+    days = {"RegistrationDate": "20310203", "PublicDate": "20310210", "OpeningDate": ""}
+    doc = normalize_patent(raw_patent(**days), INSTITUTIONS)
+    assert doc.raw["registration_date"] == "2031-02-03" and doc.raw["public_date"] == "2031-02-10"
+    assert doc.raw["opening_date"] is None
+    assert doc.pub_date.isoformat() == "2031-02-10"  # 검색 결과의 날짜는 종전과 같다

@@ -16,7 +16,7 @@ from pathlib import Path
 
 from rra.adapters.rendering import _periodical_text as T
 from rra.adapters.rendering._periodical_big import BigNumbers
-from rra.adapters.rendering._periodical_fields import field_pages
+from rra.adapters.rendering._periodical_fields import field_pages, studies
 from rra.adapters.rendering._periodical_fonts import FILES, PeriodicalFonts
 from rra.adapters.rendering._periodical_html import (
     cover,
@@ -43,6 +43,7 @@ from rra.domain.models.periodical_content import (
 from rra.domain.models.periodical_diagram import Diagram
 from rra.domain.models.periodical_sheet import PeriodicalSheet
 from rra.domain.rules.periodical_drawing import draw, draw_field
+from rra.domain.rules.periodical_fields import STUDIED
 
 CSP = (
     "default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'; "
@@ -66,7 +67,7 @@ class PeriodicalPages:
             f"<style>{self._faces(sheet, body)}{css(sheet.palette, sheet.strip)}"
             f".art{{background-image:url({picture(cover)})}}"
             f"{self._css.read_text('utf-8')}</style></head>"
-            f'<body class="{sheet.kind}{" each" if sheet.fields else ""}">{body}</body></html>'
+            f'<body class="{sheet.kind}{_look(sheet)}">{body}</body></html>'
         )
 
     def missing(self, sheet: PeriodicalSheet) -> list[str]:
@@ -130,6 +131,8 @@ class PeriodicalPages:
                 f"{esc(T.meaning_heading(sheet, lead.meaning))}{tag}</div>"
                 f"<p>{said(sheet, lead.meaning.sentences)}</p></div>"
             )
+        if box := studies(sheet, lead.research, "lead.research"):
+            right = right or box
         if left or right:
             shape = "pair" if left and right else "pair one"
             out.append(f'<div class="{shape}">{left}{right}</div>')
@@ -139,7 +142,7 @@ class PeriodicalPages:
              field: bool = False) -> str:  # fmt: skip
         """`dark` 는 월간의 어두운 상자 안 — 상자의 안쪽 폭에 맞춰 그린다. `field` 는 분야 쪽."""
         if field:
-            made = draw_field(d, self._fonts.width)
+            made = draw_field(d, self._fonts.width, low=sheet.layout == STUDIED)
         else:
             made = draw(d, self._fonts.width, 956.0 if dark else 1040.0)
         return to_svg(made, inks(sheet.palette, dark=dark), d.title)
@@ -152,6 +155,11 @@ class PeriodicalPages:
             '<div class="card" data-slot="lead.diagram"><div class="card-title">'
             f"{esc(d.title)}{caption}{sup(T.mark(sheet, d.sources))}</div>{under}{svg}</div>"
         )
+
+
+def _look(sheet: PeriodicalSheet) -> str:
+    """분야마다 한 쪽인 모양의 이름 — `pages.css` 가 읽는다."""
+    return (" each" if sheet.fields else "") + (" studied" if sheet.layout == STUDIED else "")
 
 
 def _news(sheet: PeriodicalSheet, rows: Sequence[NewsRow]) -> str:

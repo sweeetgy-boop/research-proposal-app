@@ -46,6 +46,75 @@ class Highlight(_Model):
     body: list[Sentence] = Field(default_factory=list, max_length=10)
 
 
+class StudyEntry(_Model):
+    """연구 칸의 한 건. 종류·나라 안팎·기관·날짜·연구 방법은 자료(`NewsItem.study`)에 있어 여기에
+    적지 않는다. 문장의 출처는 이 자료이고, 한 사실이 다른 자료에서 나왔으면 그것도 함께 단다."""
+
+    id: BlockId
+    item: ItemId
+    title: Sentence = Field(default_factory=Sentence)  # 알기 쉬운 우리말 한 줄
+    body: list[Sentence] = Field(default_factory=list, max_length=4)
+
+
+class Research(_Model):
+    """그 쪽 대표 소식과 같은 기술의 논문·국가 과제·특허. 두 건보다 적으면 찍지 않는다."""
+
+    topic: str = Field(default="", max_length=30)  # 주제어 "열차제어"
+    entries: list[StudyEntry] = Field(default_factory=list, max_length=4)
+
+
+class InfoStep(_Model):
+    label: str = Field(default="", max_length=20)  # "물탱크"
+    note: str = Field(default="", max_length=30)
+
+
+class InfoFigure(_Model):
+    """카드의 큰 수 — "7 % 넘게 줄어" 와 그 아래의 설명."""
+
+    figure: BigFigure = Field(default_factory=BigFigure)
+    after: str = Field(default="", max_length=20)  # 단위 뒤에 붙는 말
+    label: Sentence = Field(default_factory=Sentence)
+
+
+class InfoBar(_Model):
+    """막대 하나. `against` 가 있으면 기준과 견준 비율이다: 기준에는 값을 적지 않고, 나머지는
+    기준보다 몇 % 많은지(more)·적은지(less)를 적는다."""
+
+    label: str = Field(default="", max_length=30)
+    figure: BigFigure = Field(default_factory=BigFigure)
+    against: Literal["", "base", "more", "less"] = ""
+    strong: bool = False  # 강조색으로
+
+
+class InfoCard(_Model):
+    id: BlockId
+    tag: str = Field(default="", max_length=20)
+    title: Sentence = Field(default_factory=Sentence)
+    steps: list[InfoStep] = Field(default_factory=list, max_length=4)
+    figures: list[InfoFigure] = Field(default_factory=list, max_length=3)
+    bars: list[InfoBar] = Field(default_factory=list, max_length=5)
+    body: list[Sentence] = Field(default_factory=list, max_length=4)
+
+
+class InfoSide(_Model):
+    """아래의 견줌 칸 — 나은 점과 못한 점."""
+
+    id: BlockId
+    better: bool = True
+    title: Sentence = Field(default_factory=Sentence)
+    body: list[Sentence] = Field(default_factory=list, max_length=3)
+
+
+class Infographic(_Model):
+    """연구 여러 건을 견주어 보이는 칸 — 분야 쪽에서 연구 칸 대신 쓴다."""
+
+    title: str = Field(default="", max_length=60)
+    subtitle: str = Field(default="", max_length=100)
+    cards: list[InfoCard] = Field(default_factory=list, max_length=6)
+    sides: list[InfoSide] = Field(default_factory=list, max_length=2)
+    caution: str = Field(default="", max_length=200)  # 어떤 조건의 결과인가 — 늘 있어야 한다
+
+
 class AiProposal(_Model):
     """AI 가 낸 제안 — 담당자가 확인(`checked`)해야 확정할 수 있다. 글을 고치면 확인이 풀린다."""
 
@@ -66,6 +135,7 @@ class LeadArticle(_Model):
     figure: BigFigure = Field(default_factory=BigFigure)
     figure_note: list[Sentence] = Field(default_factory=list, max_length=5)
     meaning: AiProposal = Field(default_factory=lambda: AiProposal(id="meaning"))
+    research: Research | None = None  # 모양 research6 에만 — meaning 대신
 
 
 class NewsRow(_Model):
@@ -120,6 +190,8 @@ class FieldPage(_Model):
     past: list[PastNews] = Field(default_factory=list, max_length=5)
     ahead: list[AheadLine] = Field(default_factory=list, max_length=5)
     meaning: AiProposal | None = None  # 자료가 없는 분야에는 쓰지 않는다
+    research: Research | None = None  # 모양 research6 에만 — meaning 대신
+    infographic: Infographic | None = None  # 모양 research6 에만 — research 대신
 
 
 class WeeklyContent(_Model):
@@ -207,6 +279,31 @@ class ProjectProposal(_Model):
     checked: bool = False  # 확인하는 주소로만 바뀐다
 
 
+class ImpliedFact(_Model):
+    label: str = Field(default="", max_length=10)  # "국내"
+    text: Sentence = Field(default_factory=Sentence)
+
+
+class Implication(_Model):
+    """시사점 하나 — 이 호의 사실과 편집자의 해석. 해석에는 출처를 달지 않지만, 그 안의 수는 위
+    사실에 적힌 것이어야 한다. 담당자가 확인해야 확정할 수 있고 글을 고치면 풀린다."""
+
+    id: BlockId
+    title: str = Field(default="", max_length=100)
+    facts: list[ImpliedFact] = Field(default_factory=list, max_length=3)
+    reading: str = Field(default="", max_length=400)
+    ai_proposal: Literal[True] = True
+    checked: bool = False  # 확인하는 주소로만 바뀐다
+
+
+class Implications(_Model):
+    """월간의 시사점 쪽 — 모양 research6 에만. insights·proposals 를 대신한다."""
+
+    lead: str = Field(default="", max_length=300)
+    point: str = Field(default="", max_length=300)  # lead 뒤에 굵게 찍는 문장
+    rows: list[Implication] = Field(default_factory=list, max_length=5)
+
+
 class MonthlyContent(_Model):
     kind: Literal["monthly"] = "monthly"
     hand_edited: bool = False  # 사람이 고쳤다 — 저장할 때 서버가 적는다
@@ -219,6 +316,7 @@ class MonthlyContent(_Model):
     insights: list[Sentence] = Field(default_factory=list, max_length=20)  # 시사점 — AI 제안
     insights_checked: bool = False  # 확인하는 주소로만 켜지고, 글이 바뀌면 풀린다
     proposals: list[ProjectProposal] = Field(default_factory=list, max_length=10)
+    implications: Implications | None = None
 
 
 Content = Annotated[WeeklyContent | MonthlyContent, Field(discriminator="kind")]

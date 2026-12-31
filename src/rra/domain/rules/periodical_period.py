@@ -197,6 +197,18 @@ def _known(found: SourceDate) -> tuple[date, date]:
     return found.value.replace(day=1), found.value.replace(day=last)
 
 
+def latest(found: SourceDate) -> date:
+    """그 날짜일 수 있는 가장 늦은 날 — 값이 있는 것만 묻는다."""
+    if found.precision == "year":
+        return date(found.value.year, 12, 31)
+    return _known(found)[1]
+
+
+def day_in_month(year: int, month: int, day: int) -> date:
+    """그 달의 그 날. 없는 날이면 그 달의 끝."""
+    return date(year, month, min(day, monthrange(year, month)[1]))
+
+
 def may_be_within(found: SourceDate, period: Span) -> bool:
     """날짜를 다 알지는 못해도 이 기간의 것일 수 있는가 — 직접 넣은 자료를 밝히는 말을 고른다."""
     if found.value is None or found.precision != "month":

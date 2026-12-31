@@ -6,14 +6,22 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 from rra.adapters.rendering import _periodical_text as T
 from rra.adapters.rendering._periodical_big import BigNumbers
 from rra.adapters.rendering._periodical_html import esc, link, page, said
-from rra.domain.models.periodical_content import FieldPage, NewsRow, SeenElsewhere
+from rra.adapters.rendering._periodical_info import infographic
+from rra.domain.models.periodical_content import (
+    FieldPage,
+    NewsRow,
+    Research,
+    SeenElsewhere,
+    StudyEntry,
+)
 from rra.domain.models.periodical_diagram import Diagram
 from rra.domain.models.periodical_sheet import PeriodicalSheet, SheetField
+from rra.domain.rules import periodical_research as research
 
 GAP = '<i class="gap"></i>'
 DrawSvg = Callable[..., str]
@@ -47,6 +55,8 @@ def _body(sheet: PeriodicalSheet, head: SheetField, p: FieldPage | None, svg: Dr
         f'<div class="lines">{lines}</div>' if lines else "",
         _past(p, at),
         _meaning(sheet, p, at),
+        studies(sheet, p.research, f"{at}.research"),
+        infographic(sheet, p.infographic, f"{at}.infographic"),
     )
     return top + GAP.join(x for x in parts if x)
 
@@ -147,6 +157,36 @@ def _past(p: FieldPage, at: str) -> str:
         return ""
     tag = f'<span class="tag">{T.PAST_TAG}</span>'
     return f'<div data-slot="{at}.past"><div class="past-title">{T.PAST}{tag}</div>{rows}</div>'
+
+
+def studies(sheet: PeriodicalSheet, box: Research | None, at: str) -> str:
+    """세계와 국내의 연구 — 왼쪽 해외, 오른쪽 국내. 한쪽뿐이면 그 제목 아래 두 단으로."""
+    rows = research.shown(box)
+    if box is None or not rows:
+        return ""
+    sides = [
+        (name, [e for e in rows if sheet.studies[e.item].side == side])
+        for side, name in research.SIDES.items()
+    ]
+    columns = [_side(sheet, name, found, at) for name, found in sides if found]
+    alone = " alone" if len(columns) == 1 else ""
+    return (
+        f'<div class="studies box{alone}" data-slot="{at}">'
+        f"<h3>{esc(research.heading(sheet.kind, box))}</h3>"
+        f'<div class="sides">{"".join(columns)}</div></div>'
+    )
+
+
+def _side(sheet: PeriodicalSheet, name: str, rows: Sequence[StudyEntry], at: str) -> str:
+    out = []
+    for e in rows:
+        told = sheet.studies[e.item]
+        label = f"<i>{esc(told.label)}</i> &nbsp;" if told.label else ""
+        out.append(
+            f'<div class="study" data-slot="{at}.{e.id}"><b>{label}{esc(e.title.text)}</b>'
+            f'<p>{esc(T.grouped(sheet, e.body))}</p><div class="by">{esc(told.line)}</div></div>'
+        )
+    return f'<div class="side"><div class="side-name">{esc(name)}</div>{"".join(out)}</div>'
 
 
 def _meaning(sheet: PeriodicalSheet, p: FieldPage, at: str) -> str:

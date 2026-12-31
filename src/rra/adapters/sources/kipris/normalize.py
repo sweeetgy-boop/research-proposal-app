@@ -26,6 +26,7 @@ FIELDS: dict[str, tuple[str, ...]] = {
     "application_date": ("ApplicationDate", "applicationDate", "출원일자"),
     "opening_date": ("OpeningDate", "openDate", "공개일자"),
     "public_date": ("PublicDate", "publicationDate", "공고일자"),
+    "registration_date": ("RegistrationDate", "registerDate", "등록일자"),
     "registration_no": ("RegistrationNumber", "registerNumber", "등록번호"),
     "status": ("RegistrationStatus", "registerStatus", "등록상태"),
     "ipc": ("InternationalpatentclassificationNumber", "ipcNumber", "IPC"),
@@ -71,7 +72,10 @@ def normalize_patent(raw: Mapping[str, Any], institutions: Sequence[Mapping[str,
     applicants = split_names(_pick(raw, "applicant"))
     orgs_named = [a for a in applicants if is_organization(a)][:MAX_APPLICANTS]
     applied = _date(_pick(raw, "application_date"))
-    opened = _date(_pick(raw, "opening_date")) or _date(_pick(raw, "public_date"))
+    # 셋은 서로 다른 날이다 — 공고일을 공개일이나 등록일로 쓰지 않는다
+    opened = _date(_pick(raw, "opening_date"))
+    announced = _date(_pick(raw, "public_date"))
+    registered = _date(_pick(raw, "registration_date"))
     codes = [c for c in re.split(r"\s*[|,;]\s*", _pick(raw, "ipc")) if c][:20]
     return Document(
         doc_id=f"kipris_kr:{native}",
@@ -79,7 +83,7 @@ def normalize_patent(raw: Mapping[str, Any], institutions: Sequence[Mapping[str,
         doc_type="patent",
         title=title,
         abstract=_pick(raw, "abstract")[:MAX_ABSTRACT_CHARS] or None,
-        pub_date=opened or applied,
+        pub_date=opened or announced or applied,
         orgs=org_tags(orgs_named, institutions),
         codes=codes,
         lang="ko",
@@ -89,6 +93,8 @@ def normalize_patent(raw: Mapping[str, Any], institutions: Sequence[Mapping[str,
             "application_no": native,
             "application_date": applied.isoformat() if applied else None,
             "opening_date": opened.isoformat() if opened else None,
+            "public_date": announced.isoformat() if announced else None,
+            "registration_date": registered.isoformat() if registered else None,
             "registration_no": re.sub(r"[^0-9]", "", _pick(raw, "registration_no")) or None,
             "status": _pick(raw, "status")[:40] or None,
             "applicants": orgs_named,  # 기관만. 개인 출원인·발명자 이름은 저장하지 않는다

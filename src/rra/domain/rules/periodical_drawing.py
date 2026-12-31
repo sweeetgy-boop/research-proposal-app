@@ -105,13 +105,15 @@ def draw(diagram: Diagram, width_of: TextWidth, width: float = WIDTH) -> Drawing
     return Drawing(height, tuple(pen.shapes))
 
 
-def draw_field(diagram: Diagram, width_of: TextWidth) -> Drawing:
-    """분야 쪽의 상자 안 — 막대는 견본의 분야 쪽 배치로, 나머지는 같은 틀로."""
+def draw_field(diagram: Diagram, width_of: TextWidth, *, low: bool = False) -> Drawing:
+    """분야 쪽의 상자 안 — 막대는 견본의 분야 쪽 배치로, 나머지는 같은 틀로.
+    `low` 는 연구 칸이 있는 쪽의 낮은 막대."""
     if not isinstance(diagram, Bars):
         wide = _FIELD_WIDTH if isinstance(diagram, BeforeAfter) else WIDTH
         return draw(diagram, width_of, wide)
     pen = _Pen(width_of)
-    return Drawing(_bars(pen, diagram, _FIELD_BARS), tuple(pen.shapes), _FIELD_WIDTH)
+    place = _LOW_BARS if low else _FIELD_BARS
+    return Drawing(_bars(pen, diagram, place), tuple(pen.shapes), place.width)
 
 
 def wrap(text: str, room: float, width: Callable[[str], float]) -> list[str]:
@@ -365,6 +367,7 @@ class _BarPlace:
 _BARS = _BarPlace(WIDTH, 330.0, 354.0, 600.0, 54.0, 27.0, 25, 28, "second")
 _FIELD_WIDTH = 982.0
 _FIELD_BARS = _BarPlace(_FIELD_WIDTH, 210.0, 232.0, 530.0, 58.0, 26.0, 24, 27, "calm", True)
+_LOW_BARS = _BarPlace(990.0, 210.0, 232.0, 530.0, 38.0, 12.0, 23, 27, "calm", True)
 _KOREAN = re.compile("[가-힣]")
 
 

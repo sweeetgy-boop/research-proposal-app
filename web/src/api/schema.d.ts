@@ -5078,6 +5078,8 @@ export interface components {
             /** Ahead */
             ahead?: components["schemas"]["AheadLine"][];
             meaning?: components["schemas"]["AiProposal"] | null;
+            research?: components["schemas"]["Research"] | null;
+            infographic?: components["schemas"]["Infographic"] | null;
         };
         /**
          * FigureActionIn
@@ -5301,6 +5303,175 @@ export interface components {
             at?: string;
         };
         /**
+         * Implication
+         * @description 시사점 하나 — 이 호의 사실과 편집자의 해석. 해석에는 출처를 달지 않지만, 그 안의 수는 위
+         *     사실에 적힌 것이어야 한다. 담당자가 확인해야 확정할 수 있고 글을 고치면 풀린다.
+         */
+        Implication: {
+            /** Id */
+            id: string;
+            /**
+             * Title
+             * @default
+             */
+            title?: string;
+            /** Facts */
+            facts?: components["schemas"]["ImpliedFact"][];
+            /**
+             * Reading
+             * @default
+             */
+            reading?: string;
+            /**
+             * Ai Proposal
+             * @default true
+             * @constant
+             */
+            ai_proposal?: true;
+            /**
+             * Checked
+             * @default false
+             */
+            checked?: boolean;
+        };
+        /**
+         * Implications
+         * @description 월간의 시사점 쪽 — 모양 research6 에만. insights·proposals 를 대신한다.
+         */
+        Implications: {
+            /**
+             * Lead
+             * @default
+             */
+            lead?: string;
+            /**
+             * Point
+             * @default
+             */
+            point?: string;
+            /** Rows */
+            rows?: components["schemas"]["Implication"][];
+        };
+        /** ImpliedFact */
+        ImpliedFact: {
+            /**
+             * Label
+             * @default
+             */
+            label?: string;
+            text?: components["schemas"]["Sentence"];
+        };
+        /**
+         * InfoBar
+         * @description 막대 하나. `against` 가 있으면 기준과 견준 비율이다: 기준에는 값을 적지 않고, 나머지는
+         *     기준보다 몇 % 많은지(more)·적은지(less)를 적는다.
+         */
+        InfoBar: {
+            /**
+             * Label
+             * @default
+             */
+            label?: string;
+            figure?: components["schemas"]["BigFigure"];
+            /**
+             * Against
+             * @default
+             * @enum {string}
+             */
+            against?: "" | "base" | "more" | "less";
+            /**
+             * Strong
+             * @default false
+             */
+            strong?: boolean;
+        };
+        /** InfoCard */
+        InfoCard: {
+            /** Id */
+            id: string;
+            /**
+             * Tag
+             * @default
+             */
+            tag?: string;
+            title?: components["schemas"]["Sentence"];
+            /** Steps */
+            steps?: components["schemas"]["InfoStep"][];
+            /** Figures */
+            figures?: components["schemas"]["InfoFigure"][];
+            /** Bars */
+            bars?: components["schemas"]["InfoBar"][];
+            /** Body */
+            body?: components["schemas"]["Sentence"][];
+        };
+        /**
+         * InfoFigure
+         * @description 카드의 큰 수 — "7 % 넘게 줄어" 와 그 아래의 설명.
+         */
+        InfoFigure: {
+            figure?: components["schemas"]["BigFigure"];
+            /**
+             * After
+             * @default
+             */
+            after?: string;
+            label?: components["schemas"]["Sentence"];
+        };
+        /**
+         * InfoSide
+         * @description 아래의 견줌 칸 — 나은 점과 못한 점.
+         */
+        InfoSide: {
+            /** Id */
+            id: string;
+            /**
+             * Better
+             * @default true
+             */
+            better?: boolean;
+            title?: components["schemas"]["Sentence"];
+            /** Body */
+            body?: components["schemas"]["Sentence"][];
+        };
+        /** InfoStep */
+        InfoStep: {
+            /**
+             * Label
+             * @default
+             */
+            label?: string;
+            /**
+             * Note
+             * @default
+             */
+            note?: string;
+        };
+        /**
+         * Infographic
+         * @description 연구 여러 건을 견주어 보이는 칸 — 분야 쪽에서 연구 칸 대신 쓴다.
+         */
+        Infographic: {
+            /**
+             * Title
+             * @default
+             */
+            title?: string;
+            /**
+             * Subtitle
+             * @default
+             */
+            subtitle?: string;
+            /** Cards */
+            cards?: components["schemas"]["InfoCard"][];
+            /** Sides */
+            sides?: components["schemas"]["InfoSide"][];
+            /**
+             * Caution
+             * @default
+             */
+            caution?: string;
+        };
+        /**
          * LadderStep
          * @description 추상화 사다리 한 단 — 유추 검색의 단별 질의가 된다.
          */
@@ -5335,6 +5506,7 @@ export interface components {
             /** Figure Note */
             figure_note?: components["schemas"]["Sentence"][];
             meaning?: components["schemas"]["AiProposal"];
+            research?: components["schemas"]["Research"] | null;
         };
         /** LocalApplyIn */
         LocalApplyIn: {
@@ -5401,6 +5573,7 @@ export interface components {
             insights_checked?: boolean;
             /** Proposals */
             proposals?: components["schemas"]["ProjectProposal"][];
+            implications?: components["schemas"]["Implications"] | null;
         };
         /** Nature */
         Nature: {
@@ -5710,7 +5883,7 @@ export interface components {
              * Layout
              * @enum {string}
              */
-            layout: "" | "fields6";
+            layout: "" | "fields6" | "research6";
         };
         /** PeriodicalNameIn */
         PeriodicalNameIn: {
@@ -7186,6 +7359,19 @@ export interface components {
             /** Priority Evidence */
             priority_evidence?: string[] | null;
         };
+        /**
+         * Research
+         * @description 그 쪽 대표 소식과 같은 기술의 논문·국가 과제·특허. 두 건보다 적으면 찍지 않는다.
+         */
+        Research: {
+            /**
+             * Topic
+             * @default
+             */
+            topic?: string;
+            /** Entries */
+            entries?: components["schemas"]["StudyEntry"][];
+        };
         /** RevertIn */
         RevertIn: {
             /** To */
@@ -7701,6 +7887,20 @@ export interface components {
             answers?: {
                 [key: string]: string;
             };
+        };
+        /**
+         * StudyEntry
+         * @description 연구 칸의 한 건. 종류·나라 안팎·기관·날짜·연구 방법은 자료(`NewsItem.study`)에 있어 여기에
+         *     적지 않는다. 문장의 출처는 이 자료이고, 한 사실이 다른 자료에서 나왔으면 그것도 함께 단다.
+         */
+        StudyEntry: {
+            /** Id */
+            id: string;
+            /** Item */
+            item: string;
+            title?: components["schemas"]["Sentence"];
+            /** Body */
+            body?: components["schemas"]["Sentence"][];
         };
         /**
          * TrizPrinciple

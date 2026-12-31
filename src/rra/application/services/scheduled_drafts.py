@@ -362,9 +362,12 @@ class ScheduledDrafts:
 
     def _receivers(self, before: dict[str, NoticeState]) -> tuple[dict[str, NoticeState], bool]:
         """초안 알림을 켰고 지금도 등록된 직원, 그리고 읽지 못했는가. 비면 관리자에게 간다.
-        앞 실행이 정한 사람이 있으면 그 사람들이다."""
+        앞 실행이 정한 사람이 있으면 그 사람들이다. 직원 알림이 꺼져 있으면(`staff_notices`) 켜 둔
+        기록이 있어도 관리자에게만 간다."""
         if ADMIN in before:
             return dict(before), False
+        if not self.desk.settings.schedule.staff_notices:
+            return {u: s for u, s in before.items() if s == "done"} or {ADMIN: ""}, False
         try:
             people = before or dict.fromkeys(self.book.watchers(), "")
             kept = {u: s for u, s in people.items() if s == "done" or self._registered(u)}

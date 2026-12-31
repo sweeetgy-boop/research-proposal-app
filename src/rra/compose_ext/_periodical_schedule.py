@@ -16,25 +16,14 @@ def schedule_book(settings):
     return FilePeriodicalSchedule(feature_data_dir(settings, "periodicals"))
 
 
-def build_scheduled_drafts(settings):
-    """ScheduledDrafts 또는 None(기능이나 두 예약이 모두 꺼져 있다 — 아무 폴더도 만들지 않는다)."""
+def build_desk(settings, notifier=None):
+    """앱 밖(명령)에서 쓰는 PeriodicalDesk 또는 None(기능이 꺼져 있다)."""
     from rra.adapters import system
-    from rra.adapters.periodicals.server_work import ServerLocks
     from rra.adapters.runs import AsyncioTaskRunner
-    from rra.application.services.scheduled_drafts import ScheduledDrafts
     from rra.compose_ext import WorkspaceParts, periodicals
-    from rra.composition import build_notifier, build_prompt_library
-    from rra.config_loader import data_path, feature_config, resolve_data_dir
-    from rra.domain.models.periodical import ISSUE_KINDS
-    from rra.domain.models.periodical_settings import PeriodicalSettings
-    from rra.domain.rules.backup_schedule import BackupSettings
-    from rra.domain.rules.periodical_schedule import switched_on
+    from rra.composition import build_prompt_library
 
-    cfg = feature_config(settings, "periodicals", PeriodicalSettings)
-    if not any(switched_on(kind, cfg) for kind in ISSUE_KINDS):
-        return None
-    notifier = build_notifier(settings)
-    desk = periodicals.build(
+    return periodicals.build(
         WorkspaceParts(  # 정기 보고서가 쓰는 것만 — 제안서·과제·자료 저장소는 주지 않는다
             settings=settings,
             fake=bool(settings.fake_llm),
@@ -54,6 +43,25 @@ def build_scheduled_drafts(settings):
             new_token=system.new_token,
         )
     )
+
+
+def build_scheduled_drafts(settings):
+    """ScheduledDrafts 또는 None(기능이나 두 예약이 모두 꺼져 있다 — 아무 폴더도 만들지 않는다)."""
+    from rra.adapters import system
+    from rra.adapters.periodicals.server_work import ServerLocks
+    from rra.application.services.scheduled_drafts import ScheduledDrafts
+    from rra.composition import build_notifier
+    from rra.config_loader import data_path, feature_config, resolve_data_dir
+    from rra.domain.models.periodical import ISSUE_KINDS
+    from rra.domain.models.periodical_settings import PeriodicalSettings
+    from rra.domain.rules.backup_schedule import BackupSettings
+    from rra.domain.rules.periodical_schedule import switched_on
+
+    cfg = feature_config(settings, "periodicals", PeriodicalSettings)
+    if not any(switched_on(kind, cfg) for kind in ISSUE_KINDS):
+        return None
+    notifier = build_notifier(settings)
+    desk = build_desk(settings, notifier)
     if desk is None:
         return None
     return ScheduledDrafts(

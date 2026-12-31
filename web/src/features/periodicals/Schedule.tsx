@@ -1,4 +1,5 @@
-/** 자동으로 만드는 초안 — 종류마다 다음 시각과 지난 결과(직원·관리자), [초안 알림 받기](직원). 켜고 끄는 것은 서버 설정이다. */
+/** 자동으로 만드는 초안 — 종류마다 다음 시각과 지난 결과(관리자). 켜고 끄는 것은 서버 설정이다.
+ *  [초안 알림 받기]는 서버가 직원에게 허락할 때만 보인다. 관리자에게는 켜지 않아도 간다. */
 import { Link } from "react-router";
 import { ProblemBanner } from "@/components/ProblemBanner";
 import { Card } from "@/components/ui/card";
@@ -28,7 +29,6 @@ function Last({ last, exists }: { last: NonNullable<Scheduled["last"]>; exists: 
 
 export function Schedule({ issues }: { /** 목록에 있는 호 — 없는 호로 가는 링크를 만들지 않게 */ issues: string[] }) {
   const { data, error, refetch } = useSchedule();
-  const notify = useNotify();
   if (error) return <ProblemBanner error={error} onRetry={() => void refetch()} />;
   if (!data) return null;
   return (
@@ -46,14 +46,20 @@ export function Schedule({ issues }: { /** 목록에 있는 호 — 없는 호�
         ))}
       </dl>
       <p className="text-muted-foreground">자료 찾기부터 글과 표지 주제 후보까지만 만듭니다. 그림 고르기, AI 제안 확인, 확정은 담당자가 합니다. 시각은 한국 시간입니다.</p>
-      {data.can_watch && (
-        <label className="flex min-h-10 items-center gap-2">
-          {/* 저장하는 동안에도 초점이 남게 disabled 로 막지 않는다 */}
-          <Checkbox checked={data.watching} aria-disabled={notify.isPending || undefined} onChange={(e) => !notify.isPending && notify.mutate(e.target.checked)} />
-          초안 알림 받기 — 자동으로 만든 초안이 준비되거나 만들지 못하면 알립니다
-        </label>
-      )}
-      <ProblemBanner error={notify.error} />
     </Card>
+  );
+}
+
+export function NotifyMe({ on }: { on: boolean }) {
+  const notify = useNotify();
+  return (
+    <div className="text-sm">
+      <label className="flex min-h-10 items-center gap-2">
+        {/* 저장하는 동안에도 초점이 남게 disabled 로 막지 않는다 */}
+        <Checkbox checked={on} aria-disabled={notify.isPending || undefined} onChange={(e) => !notify.isPending && notify.mutate(e.target.checked)} />
+        초안 알림 받기 — 자동으로 만든 초안이 준비되거나 만들지 못하면 알립니다
+      </label>
+      <ProblemBanner error={notify.error} />
+    </div>
   );
 }

@@ -71,15 +71,6 @@ export function kstTime(at: string | null): string {
 }
 export const usd = (n: number): string => `$${n.toFixed(2)}`;
 
-/** 그 소식에서 확인된 수 — 조건까지 */
-export const factsLine = (item: Item, about: About): string =>
-  item.facts
-    .map((f) => {
-      const said = f.conditions.map((c) => labelOf(about.conditions, c)).filter(Boolean);
-      return said.length ? `${f.text}(${said.join("·")})` : f.text;
-    })
-    .join(", ");
-
 /** 직접 넣은 기사의 요약 — 고치지 못하고 빼거나 다시 넣는다. 찾은 소식의 요약은 출처 목록에서 원문을 본다 */
 export const isEntered = (slot: string, code: string, items: Pick<Item, "id" | "origin">[]) =>
   code.startsWith("compare_") && items.some((i) => i.origin === "entered" && slot === `items.${i.id}`);

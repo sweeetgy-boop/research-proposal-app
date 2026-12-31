@@ -15,8 +15,9 @@ from rra.domain.rules import periodical_flow as flow
 from rra.domain.rules.auth_policy import run_user, staff_principal
 from rra.entrypoints import cli, cli_periodicals
 from tests.entrypoints.test_api import AUTH
+from tests.entrypoints.test_periodicals_api import app_with
 from tests.entrypoints.test_projects_api import client_for, guest, make_app, make_settings, staff
-from tests.periodicals import desk
+from tests.periodicals import desk, settings
 
 BASE = "/v1/periodicals"
 
@@ -31,14 +32,22 @@ def ok(r, status=200) -> dict:
     return r.json()
 
 
-async def test_staff_turns_only_their_own_notice_on_and_off(app):
+async def test_staff_cannot_ask_for_notices_while_it_is_off(app):
+    async with client_for(app) as c:
+        h = await staff(c)
+        assert ok(await c.get(f"{BASE}/about")) == {"can_make": False}
+        refused = await c.put(f"{BASE}/notify", headers=h, json={"on": True})
+        assert refused.status_code == 403 and "관리자에게만" in refused.text
+
+
+async def test_staff_turns_only_their_own_notice_on_and_off(tmp_path):
+    app = app_with(tmp_path, "staff_notices: false", "staff_notices: true")
     async with client_for(app) as c:
         h = await staff(c)
         assert ok(await c.get(f"{BASE}/about", headers=h))["notify"] is False
         assert ok(await c.put(f"{BASE}/notify", headers=h, json={"on": True})) == {"on": True}
         assert ok(await c.get(f"{BASE}/about", headers=h))["notify"] is True
-        shown = ok(await c.get(f"{BASE}/schedule", headers=h))
-        assert shown["watching"] and shown["can_watch"]
+        assert (await c.get(f"{BASE}/schedule", headers=h)).status_code == 403
         board = app.state.api_context.services["periodical_schedule"]
         assert len(board.book.watchers()) == 1
         for extra in ({"on": True, "owner": "staff-other"}, {}):
@@ -47,7 +56,7 @@ async def test_staff_turns_only_their_own_notice_on_and_off(app):
         # 관리자 토큰에는 받을 사람이 없다. 남이 받는지도 보이지 않는다
         assert (await c.put(f"{BASE}/notify", headers=AUTH, json={"on": True})).status_code == 403
         admin = await c.get(f"{BASE}/schedule", headers=AUTH)
-        assert ok(admin)["watching"] is False and "staff-" not in admin.text
+        assert set(ok(admin)) == {"kinds"} and "staff-" not in admin.text
         assert "notify" not in ok(await c.get(f"{BASE}/about", headers=AUTH))
         assert ok(await c.put(f"{BASE}/notify", headers=h, json={"on": False})) == {"on": False}
         assert board.book.watchers() == []
@@ -77,7 +86,7 @@ async def test_a_draft_made_by_the_schedule_is_marked_until_it_is_published(app)
     desk = app.state.api_context.services["periodicals"]
     issue, _ = desk.open(flow.SCHEDULE_OWNER, "weekly", date(2026, 11, 30))
     async with client_for(app) as c:
-        h = await staff(c)
+        h = AUTH
         mine = ok(await c.post(BASE, headers=h, json={"kind": "weekly", "day": "2026-12-07"}), 201)
         assert mine["scheduled"] is False
         assert ok(await c.get(f"{BASE}/{issue.id}", headers=h))["scheduled"] is True
@@ -204,7 +213,10 @@ def test_the_command_checks_receivers_against_the_real_staff_list(tmp_path, monk
             return []
 
     monkeypatch.setattr("rra.composition.build_notifier", lambda settings: Notes())
-    monkeypatch.setattr("rra.compose_ext.periodicals.build", lambda parts: desk())
+    cfg = settings()
+    cfg = settings(schedule=cfg.schedule.model_copy(update={"staff_notices": True}))
+    watched = desk(settings=cfg)
+    monkeypatch.setattr("rra.compose_ext.periodicals.build", lambda parts: watched)
     drafts = build_scheduled_drafts(made)
     drafts.book.watch(owner, True)
     asyncio.run(drafts._tell(ScheduledTry(issue="weekly-20270125", result="made")))

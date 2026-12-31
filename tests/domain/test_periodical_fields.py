@@ -112,7 +112,7 @@ def test_turning_keeps_the_writing_and_turning_back_returns_it():
     new, _ = fields.turned(old, "fields6", CFG)
     own = next(p for p in new.content.field_pages if p.field == "track")
     assert (own.title.text, [r.title.text for r in own.others]) == ("제목 1", ["제목 2"])
-    assert new.content.news == [] and new.shelved == old.content
+    assert new.content.news == [] and new.shelves == {"": old.content}
     back, told = fields.turned(new, "", CFG)
     assert back.content == old.content and back.layout == "" and told
     again, _ = fields.turned(back, "fields6", CFG)
@@ -121,7 +121,7 @@ def test_turning_keeps_the_writing_and_turning_back_returns_it():
 
 def test_an_issue_stored_before_field_pages_opens_as_it_was():
     raw = issue(content=WeeklyContent(news=[NewsRow(id="r1", field="track")])).model_dump()
-    for key in ("layout", "shelved"):
+    for key in ("layout", "shelves", "studies"):
         raw.pop(key)
     raw["content"].pop("field_pages")
     read = Issue.model_validate(raw)

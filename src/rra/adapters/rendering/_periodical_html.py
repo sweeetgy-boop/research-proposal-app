@@ -46,6 +46,9 @@ def picture(data: bytes) -> str:
         raise PrintFailed("표지 그림을 읽지 못했습니다. 다른 그림을 골라 주십시오.") from None
 
 
+FULL = 8  # 쪽 아래 출처가 이만큼이면 본문의 사이를 줄인다
+
+
 def text_of(body: str) -> str:
     """HTML 에 찍히는 글자들 (이스케이프를 푼 것)."""
     return unescape(_TAG.sub(" ", body))
@@ -53,11 +56,16 @@ def text_of(body: str) -> str:
 
 def page(sheet: PeriodicalSheet, number: int, body: str, *, top: str = "",
          strip: bool = False) -> str:  # fmt: skip
+    inner = f'<div class="b {top}" data-end>{body}</div>'
+    if rows := sheet.feet.get(number):  # 쪽 아래 출처 — 본문은 그 위에서 끝난다
+        lines = "".join(f"<span>[{f.number}] {esc(f.text)}</span>" for f in rows)
+        top = f"{top} full" if len(rows) >= FULL else top
+        inner = f'<div class="frame {top}">{inner}<div class="feet">{lines}</div></div>'
     band = '<div class="strip art"></div>' if strip else ""
     return (
         f'<section class="p" data-page="{number}"><div class="rh"><span>{esc(T.running(sheet))}'
         f"</span><span>{esc(sheet.period_label)}</span></div>{band}"
-        f'<div class="b {top}" data-end>{body}</div>'
+        f"{inner}"
         f'<div class="pf">{esc(sheet.department)}</div><div class="pn">{number}</div></section>'
     )
 

@@ -52,7 +52,7 @@ export function PickStep({ issue, about, busy, onDirty, goTo, unsavedText }: Ste
                     <div className="flex gap-3">
                       <Checkbox className="mt-0.5" checked={on} disabled={busy} aria-label={`싣기 — ${i.title}`} onChange={(e) => toggle(i.id, e.target.checked)} />
                       <div className="min-w-0 flex-1 space-y-2">
-                        <ItemText item={i} about={about} />
+                        <ItemText item={i} />
                         {on && (
                           <label className="flex min-h-8 w-fit items-center gap-1.5 text-sm font-medium">
                             <input type="radio" name="lead" className="size-4 accent-primary" checked={now.lead === i.id} disabled={busy} onChange={() => draft.edit((x) => ({ ...x, lead: i.id }))} />

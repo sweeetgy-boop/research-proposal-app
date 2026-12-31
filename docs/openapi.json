@@ -13323,6 +13323,26 @@
                 "type": "null"
               }
             ]
+          },
+          "research": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Research"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "infographic": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Infographic"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -13848,6 +13868,299 @@
         ],
         "title": "IdeaVersion"
       },
+      "Implication": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,39}$",
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 100,
+            "title": "Title",
+            "default": ""
+          },
+          "facts": {
+            "items": {
+              "$ref": "#/components/schemas/ImpliedFact"
+            },
+            "type": "array",
+            "maxItems": 3,
+            "title": "Facts"
+          },
+          "reading": {
+            "type": "string",
+            "maxLength": 400,
+            "title": "Reading",
+            "default": ""
+          },
+          "ai_proposal": {
+            "type": "boolean",
+            "const": true,
+            "title": "Ai Proposal",
+            "default": true
+          },
+          "checked": {
+            "type": "boolean",
+            "title": "Checked",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "Implication",
+        "description": "시사점 하나 — 이 호의 사실과 편집자의 해석. 해석에는 출처를 달지 않지만, 그 안의 수는 위\n사실에 적힌 것이어야 한다. 담당자가 확인해야 확정할 수 있고 글을 고치면 풀린다."
+      },
+      "Implications": {
+        "properties": {
+          "lead": {
+            "type": "string",
+            "maxLength": 300,
+            "title": "Lead",
+            "default": ""
+          },
+          "point": {
+            "type": "string",
+            "maxLength": 300,
+            "title": "Point",
+            "default": ""
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/Implication"
+            },
+            "type": "array",
+            "maxItems": 5,
+            "title": "Rows"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "Implications",
+        "description": "월간의 시사점 쪽 — 모양 research6 에만. insights·proposals 를 대신한다."
+      },
+      "ImpliedFact": {
+        "properties": {
+          "label": {
+            "type": "string",
+            "maxLength": 10,
+            "title": "Label",
+            "default": ""
+          },
+          "text": {
+            "$ref": "#/components/schemas/Sentence"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ImpliedFact"
+      },
+      "InfoBar": {
+        "properties": {
+          "label": {
+            "type": "string",
+            "maxLength": 30,
+            "title": "Label",
+            "default": ""
+          },
+          "figure": {
+            "$ref": "#/components/schemas/BigFigure"
+          },
+          "against": {
+            "type": "string",
+            "enum": [
+              "",
+              "base",
+              "more",
+              "less"
+            ],
+            "title": "Against",
+            "default": ""
+          },
+          "strong": {
+            "type": "boolean",
+            "title": "Strong",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "InfoBar",
+        "description": "막대 하나. `against` 가 있으면 기준과 견준 비율이다: 기준에는 값을 적지 않고, 나머지는\n기준보다 몇 % 많은지(more)·적은지(less)를 적는다."
+      },
+      "InfoCard": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,39}$",
+            "title": "Id"
+          },
+          "tag": {
+            "type": "string",
+            "maxLength": 20,
+            "title": "Tag",
+            "default": ""
+          },
+          "title": {
+            "$ref": "#/components/schemas/Sentence"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/InfoStep"
+            },
+            "type": "array",
+            "maxItems": 4,
+            "title": "Steps"
+          },
+          "figures": {
+            "items": {
+              "$ref": "#/components/schemas/InfoFigure"
+            },
+            "type": "array",
+            "maxItems": 3,
+            "title": "Figures"
+          },
+          "bars": {
+            "items": {
+              "$ref": "#/components/schemas/InfoBar"
+            },
+            "type": "array",
+            "maxItems": 5,
+            "title": "Bars"
+          },
+          "body": {
+            "items": {
+              "$ref": "#/components/schemas/Sentence"
+            },
+            "type": "array",
+            "maxItems": 4,
+            "title": "Body"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "InfoCard"
+      },
+      "InfoFigure": {
+        "properties": {
+          "figure": {
+            "$ref": "#/components/schemas/BigFigure"
+          },
+          "after": {
+            "type": "string",
+            "maxLength": 20,
+            "title": "After",
+            "default": ""
+          },
+          "label": {
+            "$ref": "#/components/schemas/Sentence"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "InfoFigure",
+        "description": "카드의 큰 수 — \"7 % 넘게 줄어\" 와 그 아래의 설명."
+      },
+      "InfoSide": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,39}$",
+            "title": "Id"
+          },
+          "better": {
+            "type": "boolean",
+            "title": "Better",
+            "default": true
+          },
+          "title": {
+            "$ref": "#/components/schemas/Sentence"
+          },
+          "body": {
+            "items": {
+              "$ref": "#/components/schemas/Sentence"
+            },
+            "type": "array",
+            "maxItems": 3,
+            "title": "Body"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "InfoSide",
+        "description": "아래의 견줌 칸 — 나은 점과 못한 점."
+      },
+      "InfoStep": {
+        "properties": {
+          "label": {
+            "type": "string",
+            "maxLength": 20,
+            "title": "Label",
+            "default": ""
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 30,
+            "title": "Note",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "InfoStep"
+      },
+      "Infographic": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 60,
+            "title": "Title",
+            "default": ""
+          },
+          "subtitle": {
+            "type": "string",
+            "maxLength": 100,
+            "title": "Subtitle",
+            "default": ""
+          },
+          "cards": {
+            "items": {
+              "$ref": "#/components/schemas/InfoCard"
+            },
+            "type": "array",
+            "maxItems": 6,
+            "title": "Cards"
+          },
+          "sides": {
+            "items": {
+              "$ref": "#/components/schemas/InfoSide"
+            },
+            "type": "array",
+            "maxItems": 2,
+            "title": "Sides"
+          },
+          "caution": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Caution",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "Infographic",
+        "description": "연구 여러 건을 견주어 보이는 칸 — 분야 쪽에서 연구 칸 대신 쓴다."
+      },
       "LadderStep": {
         "properties": {
           "level": {
@@ -13939,6 +14252,16 @@
           },
           "meaning": {
             "$ref": "#/components/schemas/AiProposal"
+          },
+          "research": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Research"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -14077,6 +14400,16 @@
             "type": "array",
             "maxItems": 10,
             "title": "Proposals"
+          },
+          "implications": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Implications"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -14970,7 +15303,8 @@
             "type": "string",
             "enum": [
               "",
-              "fields6"
+              "fields6",
+              "research6"
             ],
             "title": "Layout"
           }
@@ -18026,6 +18360,28 @@
         "title": "RequestChangeIn",
         "description": "POST /v1/runs/{id}/request/preview — 바뀐 입력(①)과 ② 우선 근거. 저장하지 않는다."
       },
+      "Research": {
+        "properties": {
+          "topic": {
+            "type": "string",
+            "maxLength": 30,
+            "title": "Topic",
+            "default": ""
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/StudyEntry"
+            },
+            "type": "array",
+            "maxItems": 4,
+            "title": "Entries"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "Research",
+        "description": "그 쪽 대표 소식과 같은 기술의 논문·국가 과제·특허. 두 건보다 적으면 찍지 않는다."
+      },
       "RevertIn": {
         "properties": {
           "to": {
@@ -19193,6 +19549,39 @@
         "type": "object",
         "title": "StructureMergeIn",
         "description": "POST /v1/ideas/structure/merge — 구조화 결과(fields) + 보완 답(answers) → 합친 4칸 미리보기.\nLLM 호출 없음."
+      },
+      "StudyEntry": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,39}$",
+            "title": "Id"
+          },
+          "item": {
+            "type": "string",
+            "pattern": "^n[1-9]\\d{0,4}$",
+            "title": "Item"
+          },
+          "title": {
+            "$ref": "#/components/schemas/Sentence"
+          },
+          "body": {
+            "items": {
+              "$ref": "#/components/schemas/Sentence"
+            },
+            "type": "array",
+            "maxItems": 4,
+            "title": "Body"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "item"
+        ],
+        "title": "StudyEntry",
+        "description": "연구 칸의 한 건. 종류·나라 안팎·기관·날짜·연구 방법은 자료(`NewsItem.study`)에 있어 여기에\n적지 않는다. 문장의 출처는 이 자료이고, 한 사실이 다른 자료에서 나왔으면 그것도 함께 단다."
       },
       "TrizPrinciple": {
         "properties": {

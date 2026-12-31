@@ -1,8 +1,9 @@
 """정기 보고서의 예약 REST (ADR 0147, 계약 docs/contracts/periodicals.md) — 서비스는
-`ScheduleBoard`. 직원과 관리자만 본다.
+`ScheduleBoard`.
 
-- GET /v1/periodicals/schedule          다음 시각과 지난 결과, 내가 초안 알림을 받는가
-- PUT /v1/periodicals/notify `{on}`     초안 알림 받기 — 사번 계정이 자기 것만 켜고 끈다
+- GET /v1/periodicals/schedule          다음 시각과 지난 결과 — 관리자만
+- PUT /v1/periodicals/notify `{on}`     초안 알림 받기 — 설정 `schedule.staff_notices` 가 켜져
+  있을 때 사번 계정이 자기 것만 켜고 끈다. 꺼져 있으면 모두 403 이고 알림은 관리자에게만 간다
 
 알림을 받는 다른 사람은 수도 보이지 않는다. 예약을 켜고 끄는 것은 설정 파일이다.
 """
@@ -18,7 +19,8 @@ from rra.application.ports.periodical_store import PeriodicalUnreadable
 from rra.domain.rules import periodical_flow as flow
 from rra.domain.rules import periodical_period as periods
 from rra.domain.rules import periodical_schedule as rules
-from rra.entrypoints.api.context import STAFF_ONLY, ApiProblem
+from rra.entrypoints.api.context import ADMIN_ONLY, ApiProblem
+from rra.entrypoints.api.gated import gated
 
 NEEDS_PROJECTS = False
 PREFIXES = ("/v1/periodicals/schedule", "/v1/periodicals/notify")
@@ -47,15 +49,18 @@ def register(app, ctx) -> None:
     board = ctx.services["periodical_schedule"]
     base = f"{ctx.prefix}/periodicals"
 
-    @app.get(f"{base}/schedule")
-    async def periodical_schedule(request: Request) -> dict[str, Any]:
-        who = ctx.require_login(request)
-        if not flow.allows(who, "see_draft"):
-            raise HTTPException(403, STAFF_ONLY)
+    def maker(request: Request) -> None:
+        if not flow.allows(ctx.require_login(request), "make"):
+            raise HTTPException(403, ADMIN_ONLY)
+
+    def watcher(request: Request) -> None:
+        if not rules.may_watch(ctx.require_login(request), board.settings):
+            raise HTTPException(403, rules.NOTICES_OFF)
+
+    @gated(app, maker)("GET", f"{base}/schedule")
+    async def periodical_schedule() -> dict[str, Any]:
         try:
             rows = board.status()
-            can_watch = rules.may_watch(who)
-            watching = can_watch and board.watching(ctx.owner_key(request))
         except PeriodicalUnreadable as e:
             raise ApiProblem(409, str(e), code="periodical_unreadable") from None
         return {
@@ -68,15 +73,11 @@ def register(app, ctx) -> None:
                     "last": _last(row.last),
                 }
                 for row in rows
-            ],
-            "can_watch": can_watch,
-            "watching": watching,
+            ]
         }
 
-    @app.put(f"{base}/notify")
+    @gated(app, watcher)("PUT", f"{base}/notify")
     async def periodical_notify(request: Request, body: PeriodicalNotifyIn) -> dict[str, bool]:
-        if not rules.may_watch(ctx.require_login(request)):
-            raise HTTPException(403, STAFF_ONLY)
         try:
             return {"on": board.watch(ctx.owner_key(request), body.on)}
         except PeriodicalUnreadable as e:

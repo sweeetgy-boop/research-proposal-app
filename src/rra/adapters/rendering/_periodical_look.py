@@ -12,6 +12,7 @@ _COLORS = ("paper", "box", "dark", "ink", "body", "muted", "accent", "accent_tex
 
 def css(palette: Palette, strip: Strip) -> str:
     colors = "".join(f"--{k.replace('_', '-')}:{getattr(palette, k)};" for k in _COLORS)
+    colors += f"--calm:{palette.calm or palette.soft};"
     colors += f"--shade:{','.join(map(str, shade(palette)))};"
     return f":root{{{colors}--strip:{strip.x:.1%} {strip.y:.1%}}}"
 
