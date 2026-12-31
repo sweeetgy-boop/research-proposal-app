@@ -8,7 +8,11 @@ from rra.application.ports.periodical_print import Printed, PrintFailed
 from rra.application.services import periodical_fit as service
 from rra.application.services.periodical_desk import Step
 from rra.domain.models.periodical import Overflow
+from rra.domain.rules import periodical_fields as fields
 from tests import periodicals as T
+from tests.periodicals import shape  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("shape")
 
 
 async def _written(**update):
@@ -19,6 +23,7 @@ async def _written(**update):
     return d, d.get(i.id), job
 
 
+@T.plain  # 새 모양은 아래의 분야 쪽 시험이 본다
 async def test_the_first_draft_never_overflows():
     _, whole, _ = await _written()
     assert len(whole.content.news) > 1
@@ -34,6 +39,31 @@ async def test_the_first_draft_never_overflows():
     lowered = set(whole.picks) - set(done.picks)
     assert lowered and any(f"{len(lowered)}건은 후보로" in t for t in told)
     assert {i.id for i in done.items} == {i.id for i in whole.items}  # 후보로는 남는다
+
+
+async def test_the_first_draft_by_field_never_overflows():
+    """분야마다 한 쪽인 호 — 넘친 쪽의 글만 덜고 다른 분야는 그대로다."""
+    cfg = T.settings()
+    own = cfg.field_pages.model_copy(update={"research": True})
+    d, whole, _ = await _written(settings=cfg.model_copy(update={"field_pages": own}))
+    at, page = next((n, p) for n, p in enumerate(whole.content.field_pages) if p.title.text)
+    more = whole.content.model_copy(deep=True)
+    more.field_pages[at].body *= 3
+    whole = whole.model_copy(update={"content": more})
+    slot = f"page.{fields.pages(whole.content)[page.field]}"
+
+    def size(issue):
+        now = issue.content.field_pages[at]
+        return len(now.body) + sum(1 + len(r.body) for r in now.others)
+
+    async def measure(issue):
+        return Printed(b"", (Overflow(slot=slot),) if size(issue) >= size(whole) else ())
+
+    done, told = await service.fitted(whole, measure, d.settings.first_lanes)
+    assert size(done) == size(whole) - 1 and any("덜어 냈습니다" in t for t in told)
+    rest = [p for n, p in enumerate(done.content.field_pages) if n != at]
+    assert rest == [p for n, p in enumerate(whole.content.field_pages) if n != at]
+    assert {i.id for i in done.items} == {i.id for i in whole.items}
 
 
 async def test_sentences_come_back_when_cutting_them_did_not_help():

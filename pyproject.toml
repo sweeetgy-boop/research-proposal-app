@@ -49,6 +49,9 @@ packages = ["src/rra"]
 pythonpath = ["src"]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+# 오지 않는 신호를 기다리는 시험이 끝없이 매달리지 않게 — 10분이면 어디서 멈췄는지 찍고 끝낸다
+faulthandler_timeout = 600
+faulthandler_exit_on_timeout = true
 
 [tool.ruff]
 line-length = 100

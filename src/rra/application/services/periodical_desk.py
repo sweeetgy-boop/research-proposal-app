@@ -1043,8 +1043,8 @@ class PeriodicalDesk:
         estimated = spending.estimated
         try:
             issue = self._editable(issue_id)
-            limit = self.settings.schedule.limit_minutes * 60 if fields.by_ai(issue) else None
-            async with asyncio.timeout(limit):
+            # 어느 모양의 호든 — 오지 않는 답을 끝없이 기다리면 그 호를 아무도 고치지 못한다
+            async with asyncio.timeout(self.settings.schedule.limit_minutes * 60):
                 message = await steps[step.kind](owner, issue, step, run)
             status = "done"
         except (WriterFailed, PainterFailed, PeriodicalRejected) as e:
@@ -1323,6 +1323,9 @@ class PeriodicalDesk:
         )
         items = await self._summarized(items, read, run)
         before = issue.content
+        if texts.person_wrote(before) and not step.fill:
+            # 담당자가 [새로 쓰기]를 골랐다 — 고친 글이 든 초안은 따로 남긴다
+            self.store.keep_draft(issue.id, base_version=self.store.get(issue.id).version)
         have = before if step.fill and isinstance(before, MonthlyContent) else None
         own_fields = fields.written_fields(self.settings, issue)
         asked = flow.to_write(issue, self.settings) if have is not None else []
@@ -1372,7 +1375,7 @@ class PeriodicalDesk:
             stayed = [p for p in parts.names_of(done) if p not in asked]
             if have is None:
                 done, stayed = self._parts_kept(done, before, run)
-        elif not done.highlights and not done.news:
+        elif not (done.highlights or done.news or done.field_pages):
             raise WriterFailed("출처로 확인되는 글을 받지 못했습니다. 다시 눌러 주십시오.")
         content = texts.trimmed(done, self.settings)
         if isinstance(done, WeeklyContent) and isinstance(content, WeeklyContent):

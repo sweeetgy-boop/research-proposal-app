@@ -11,6 +11,7 @@ from rra.application.services.periodical_desk import PeriodicalRejected, Step, _
 from rra.domain.models.periodical import Fact, Overflow, SourceFailure, SourceFind
 from rra.domain.models.periodical_content import (
     DeepArticle,
+    FieldPage,
     Lowered,
     MonthlyContent,
     NewsRow,
@@ -25,6 +26,9 @@ from rra.domain.rules import periodical_text as texts
 from tests import periodical_full_month as full
 from tests import periodicals as T
 from tests.periodical_sample import month as month_content
+from tests.periodicals import shape  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("shape")
 
 DAY = date(2027, 1, 5)
 
@@ -48,7 +52,9 @@ async def test_refilled_weeks_bring_only_their_default_picks():
     cfg = cfg.model_copy(update={"find": cfg.find.model_copy(update={"default_picks": 1})})
     d = T.desk(settings=cfg)
     i = await gathered(d)
-    assert len(i.items) > len(i.weeks) >= len(i.picks) > 0  # 주마다 많아야 하나
+    # 종전 모양은 주마다 많아야 하나, 새 모양은 그 주의 분야마다 많아야 하나
+    each = len(cfg.field_pages.fields) if T.new_shape() else 1
+    assert len(i.items) > len(i.picks) > 0 and len(i.picks) <= len(i.weeks) * each
     # 담당자가 뺀 소식은 다시 찾아도 돌아오지 않는다
     out = i.picks[0]
     other = [x.id for x in i.items if x.id not in i.picks][:1]
@@ -103,8 +109,24 @@ async def test_the_default_plan_opens_with_the_first_topic():
     assert set(first.items) & set(plan.topics[0].items)
 
 
+def implied(page):
+    """시사점의 글 — 다시 쓴 뒤에는 확인을 다시 받으므로 확인 표시는 보지 않는다."""
+    if not page.implications:
+        return []
+    return [r.model_dump(exclude={"checked"}) for r in page.implications.rows]
+
+
+def no_news(page):
+    """분야의 소식이 빈 글 — 종전 모양은 한 묶음이, 새 모양은 글이 있는 첫 분야의 쪽이 빈다."""
+    first = next((p for p in page.field_pages if p.title.text), None)
+    if first is None:
+        return {"news": []}
+    bare = FieldPage(field=first.field, label=first.label)
+    return {"field_pages": [bare if p is first else p for p in page.field_pages]}
+
+
 class Partly(FakePeriodicalWriter):
-    """둘째부터는 분야별 소식과 심층 주제를 쓰지 못한다."""
+    """둘째부터는 분야별 소식(새 모양은 첫 분야의 쪽)과 심층 주제를 쓰지 못한다."""
 
     wrote = 0
 
@@ -115,7 +137,7 @@ class Partly(FakePeriodicalWriter):
             return got
         request.tell("쓰지 못한 묶음이 있습니다.")
         deep = got.deep.model_copy(update={"title": Sentence(), "body": []})
-        return got.model_copy(update={"news": [], "deep": deep})
+        return got.model_copy(update={**no_news(got), "deep": deep})
 
 
 async def test_writing_again_keeps_the_part_that_failed():
@@ -124,8 +146,11 @@ async def test_writing_again_keeps_the_part_that_failed():
     job = await d.do(T.OWNER, i.id, Step("write"))
     after = d.get(i.id).content
     assert after.news == i.content.news and after.deep == i.content.deep
+    pages = [p for p in i.content.field_pages if p.title.text]
+    assert [p for p in after.field_pages if p.title.text] == pages
+    name = parts.field_part(pages[0].label) if pages else parts.NEWS
     told = " ".join(job.notices)
-    assert "쓰지 못한 묶음" in told and "앞의 글을 그대로" in told and parts.NEWS in told
+    assert "쓰지 못한 묶음" in told and "앞의 글을 그대로" in told and name in told
 
 
 class Without(FakePeriodicalWriter):
@@ -136,7 +161,7 @@ class Without(FakePeriodicalWriter):
 
     async def write(self, request, *, spending):
         got = await super().write(request, spending=spending)
-        return got.model_copy(update=self.blank)
+        return got.model_copy(update=no_news(got) if "news" in self.blank else self.blank)
 
 
 @pytest.mark.parametrize(
@@ -156,7 +181,7 @@ async def test_a_first_month_needs_its_topic_and_glance(blank, status):
     if status == "failed":
         assert "심층 주제나 이달의 핵심" in job.message and "저장된 글은 그대로" in job.message
     else:
-        assert any("글이 없는 묶음" in t and parts.NEWS in t for t in job.notices)
+        assert any("글이 없는 묶음" in t and ("분야" in t) for t in job.notices)
 
 
 async def test_a_month_too_long_for_its_pages_says_what_came_down():
@@ -222,11 +247,13 @@ class Counting(FakePeriodicalWriter):
         self.asked.append(list(request.parts))
         spending.add(0.3)
         got = await super().write(request, spending=spending)
-        have = [p for p in request.parts or parts.PARTS if p not in self.missing]
+        every = parts.names_of(got) if got.kind == "monthly" else parts.PARTS
+        have = [p for p in request.parts or every if p not in self.missing]
         self.missing = ()
         return parts.only(got, have) if got.kind == "monthly" else got
 
 
+@T.plain  # 새 모양은 아래의 분야 묶음 시험이 본다
 async def test_writing_on_fills_only_what_is_missing_and_counts_its_cost():
     writer = Counting(parts.NEWS, parts.IDEAS)
     d = T.desk(writer=writer)
@@ -256,7 +283,8 @@ async def test_writing_on_fills_only_what_is_missing_and_counts_its_cost():
 
 
 async def test_nothing_new_leaves_the_month_as_it_was():
-    writer = Counting(parts.NEWS)
+    missing = FIRST_FIELD if T.new_shape() else parts.NEWS
+    writer = Counting(missing)
     d = T.desk(writer=writer)
     i = await gathered(d)
     await d.do(T.OWNER, i.id, Step("plan"))
@@ -265,7 +293,7 @@ async def test_nothing_new_leaves_the_month_as_it_was():
         T.OWNER, i.id, base_version=i.version, picks=i.plan.picks, topic=i.plan.topics[0].id
     )
     await d.do(T.OWNER, i.id, Step("write"))
-    before, writer.missing = d.get(i.id), (parts.NEWS,)
+    before, writer.missing = d.get(i.id), (missing,)
     job = await d.do(T.OWNER, i.id, Step("write", fill=True))
     assert job.status == "failed" and d.get(i.id).content == before.content
 
@@ -277,7 +305,7 @@ async def test_the_deep_pages_of_another_topic_stop_the_fixing_until_they_are_wr
     i = d.choose_plan(T.OWNER, i.id, base_version=i.version, picks=i.plan.picks, topic=other.id)
     assert ("other_topic", "deep.title") in {(p.code, p.slot) for p in flow.text_problems(i)}
     mine = i.content.model_copy(deep=True)
-    mine.insights[0].text = "가상 노선의 차례를 살펴볼 만하다."
+    mine.flow.lead[0].text = "가상 노선의 이야기가 이어진 달이다."
     i = d.edit(T.OWNER, i.id, base_version=i.version, content=mine)
     with pytest.raises(PeriodicalRejected) as no:
         d.start(T.OWNER, i.id, Step("write", fill=True))
@@ -286,7 +314,9 @@ async def test_the_deep_pages_of_another_topic_stop_the_fixing_until_they_are_wr
     after = d.get(i.id)
     assert writer.asked[-1] == [parts.STAGES, parts.FIGURES]
     assert after.content.deep.about == other.title
-    assert after.content.insights == i.content.insights  # 다른 쪽에서 고친 글은 남는다
+    # 다른 쪽에서 고친 글과 시사점은 남는다
+    assert after.content.flow == i.content.flow and after.content.insights == i.content.insights
+    assert implied(after.content) == implied(i.content)
     assert "other_topic" not in {p.code for p in flow.text_problems(after)}
 
 
@@ -312,6 +342,7 @@ async def test_a_week_that_changed_after_it_was_gathered_is_told_until_it_is_set
 
 
 # ── 쪽에 맞추느라 내린 글 ─────────────────────────────────
+@T.plain  # 시사점 목록은 종전 모양의 칸이다
 async def test_what_came_down_is_kept_and_put_back_by_hand():
     d = T.desk()
     i = await T.ready(d, "monthly")
@@ -334,6 +365,7 @@ async def test_what_came_down_is_kept_and_put_back_by_hand():
 
 
 # ── 시사점도 담당자가 확인한다 ────────────────────────────
+@T.plain  # 새 모양의 시사점 확인은 test_periodical_implied 가 본다
 async def test_the_findings_need_a_check_even_after_a_hand():
     d = T.desk()
     i = await T.ready(d, "monthly")
@@ -449,6 +481,31 @@ async def test_a_line_put_back_keeps_the_day_it_happened():
     assert (back.day, back.happened) == (week.end, True)
 
 
+FIRST_FIELD = parts.field_part("정책")
+
+
+@pytest.mark.parametrize("shape", ["새 모양"], indirect=True)
+async def test_writing_on_fills_only_the_missing_field_and_counts_its_cost():
+    """분야마다 한 쪽인 호 — 빠진 분야만 묻고, 사람이 고친 글과 연구·시사점은 그대로다."""
+    d = T.desk(writer=(writer := Counting(FIRST_FIELD)))
+    first = await T.ready(d, "monthly")
+    assert parts.to_write(first.content, first.plan, {"policy"}) == [FIRST_FIELD]
+    mine = first.content.model_copy(deep=True)
+    mine.flow.lead[0].text = "가상 노선의 이야기가 이어진 달이다."
+    now = d.edit(T.OWNER, first.id, base_version=first.version, content=mine)
+    job = await d.do(T.OWNER, first.id, Step("write", fill=True))
+    assert job.status == "done", job.message
+    after = d.get(first.id)
+    assert writer.asked == [[], [FIRST_FIELD]] and after.content.hand_edited
+    was, got = now.content, after.content
+    assert (got.flow, got.deep, implied(got)) == (was.flow, was.deep, implied(was))
+    assert [p for p in got.field_pages if p.field != "policy"] == [
+        p for p in was.field_pages if p.field != "policy"
+    ]
+    assert next(p for p in got.field_pages if p.field == "policy").title.text
+    assert after.text_cost_usd >= first.text_cost_usd + 0.3
+
+
 class HalfIdeas(FakePeriodicalWriter):
     """처음에는 시사점만 쓴다."""
 
@@ -459,6 +516,7 @@ class HalfIdeas(FakePeriodicalWriter):
         return got.model_copy(update={self.missing: []})
 
 
+@T.plain  # 과제 제안은 종전 모양에만 있다
 async def test_missing_proposals_alone_can_be_written_on():
     d = T.desk(writer=(writer := HalfIdeas()))
     i = await T.ready(d, "monthly")

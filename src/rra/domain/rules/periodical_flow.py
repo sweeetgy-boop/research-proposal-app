@@ -146,11 +146,13 @@ def basis(issue: Issue) -> list[NewsItem]:
 
 
 def _written_by_ai(issue: Issue, cfg: PeriodicalSettings) -> set[str] | None:
-    """AI 가 쪽을 쓰는 분야 가운데 고른 소식이 있는 것. 그런 모양이 아니면 None."""
+    """AI 가 쪽을 쓰는 분야 가운데 그 쪽에 쓸 소식이 있는 것. 그런 모양이 아니면 None. 고른 소식이
+    모두 심층 주제에 실린 분야는 쓸 것이 없다."""
     if not fields.by_ai(issue):
         return None
     ids = {f.id for f in fields.written_fields(cfg, issue)}
-    return {i.field for i in picked(issue) if i.field in ids}
+    used = fields.main_items(issue.content) if issue.content else {}
+    return {i.field for i in picked(issue) if i.field in ids and i.id not in used}
 
 
 def to_write(issue: Issue, cfg: PeriodicalSettings) -> list[str]:

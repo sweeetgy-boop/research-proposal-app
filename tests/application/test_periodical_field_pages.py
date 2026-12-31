@@ -70,8 +70,7 @@ async def test_a_new_issue_starts_and_is_written_field_by_field(kind):
 
 
 async def test_the_switch_off_keeps_the_old_shape():
-    cfg = T.settings()
-    assert not cfg.field_pages.research  # 저장소의 기본은 꺼짐
+    cfg = studied(research=False)
     d = T.desk(settings=cfg)
     i = await written(d, "weekly")
     assert i.layout == "" and i.content.news and i.content.field_pages == []

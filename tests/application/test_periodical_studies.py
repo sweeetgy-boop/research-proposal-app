@@ -154,7 +154,7 @@ async def test_what_may_not_be_picked():
 
 
 async def test_only_the_new_shape_has_studies():
-    d = T.desk()
+    d = desk(studied(research=False))
     i = await T.ready(d)
     for call in (lambda: d.seats(i), lambda: d.pick_studies(i.id, "lead.research", [])):
         with pytest.raises(PeriodicalRejected):

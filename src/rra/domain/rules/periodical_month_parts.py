@@ -308,7 +308,8 @@ def written(content: MonthlyContent) -> dict[str, bool]:
     if content.field_pages:
         names = fields_of(content)
         return front | {
-            names[p.field]: bool((p.title.text and p.body) or p.elsewhere)
+            # "다른 쪽에 실은 소식" 한 줄은 앱이 적는다 — 그 쪽의 글을 썼다는 뜻이 아니다
+            names[p.field]: bool(p.title.text and p.body)
             for p in content.field_pages
         }
     return front | {

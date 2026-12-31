@@ -40,14 +40,24 @@ def app(tmp_path):
     return make_app(tmp_path, turn_on=("periodicals", "periodicals.monthly"))
 
 
-def app_with(tmp_path, old: str, new: str):
-    """설정 한 줄을 바꾼 앱."""
-    made = make_settings(tmp_path, turn_on=("periodicals",))
+def app_with(tmp_path, *changes: tuple[str, str], turn_on=("periodicals", "periodicals.monthly")):
+    """설정의 줄을 바꾼 앱 — (정규식, 바꿀 글)."""
+    made = make_settings(tmp_path, turn_on=turn_on)
     path = tmp_path / "config" / "periodicals.yaml"
     text = path.read_text("utf-8")
-    assert text.count(old) == 1
-    path.write_text(text.replace(old, new), "utf-8")
+    for old, new in changes:
+        text, count = re.subn(old, new, text)
+        assert count == 1, old
+    path.write_text(text, "utf-8")
     return build_api(made, sse_poll_sec=0.01, today=lambda: TODAY)
+
+
+def in_shape(new: bool) -> tuple[str, str]:
+    """새 호의 모양 — 저장소의 스위치와 관계없이 시험이 정한다."""
+    return r"(?m)^  research: \w+", f"  research: {str(new).lower()}"
+
+
+SHAPES = pytest.mark.parametrize("new", [False, True], ids=["종전 모양", "새 모양"])
 
 
 async def admin(c) -> dict:
@@ -77,8 +87,9 @@ async def opened(c, h, kind="weekly") -> dict:
     return ok(await c.post(BASE, headers=h, json={"kind": kind, "day": period["start"]}), 201)
 
 
-async def made(c, h, kind="weekly") -> dict:
-    """그 종류의 가장 새 기간을 확정하기 직전까지."""
+async def made(c, h, kind="weekly", *, studies=True) -> dict:
+    """그 종류의 가장 새 기간을 확정하기 직전까지. 새 모양이면 연구 칸과 시사점도 — `studies` 가
+    거짓이면 그 단계는 시험이 스스로 밟는다."""
     one = await opened(c, h, kind)
     url = f"{BASE}/{one['id']}"
 
@@ -100,6 +111,16 @@ async def made(c, h, kind="weekly") -> dict:
         one = await put("plan", one, picks=plan["picks"], topic=plan["topics"][0]["id"])
     await ran("write")
     one = await ran("topics")
+    if studies and one["layout"] == "research6":
+        await ran("studies")
+        for s in ok(await c.get(f"{url}/studies", headers=h))["seats"]:
+            two = [x["id"] for x in s["candidates"] if x["usable"]][:2]
+            ok(await c.put(f"{url}/studies", headers=h, json={"slot": s["slot"], "picks": two}))
+        one = await ran("study-text")
+        if kind == "monthly":
+            one = await ran("implied")
+            rows = ok(await c.get(f"{url}/studies", headers=h))["implied"]["rows"]
+            one = await put("implied", one, picks=[r["id"] for r in rows if r["usable"]][:3])
     one = await put("cover", one, topic=one["cover_work"]["topics"][0]["id"])
     one = await ran("cover")
     assert one["pictures_left"] == 4 and one["cost"]["pictures"] == 2
@@ -128,13 +149,24 @@ async def test_switched_off_the_pages_are_gone(tmp_path):
         assert (await c.get(BASE, headers=await admin(c))).status_code == 404
 
 
+async def test_the_shape_of_a_new_issue_is_the_one_in_the_settings(app):
+    """저장소의 설정 그대로 만든 호는 새 모양이다 — 아래의 시험들이 밟는 길이 운영의 길이다."""
+    async with client_for(app) as c:
+        h = await admin(c)
+        for kind in ("weekly", "monthly"):
+            assert (await opened(c, h, kind))["layout"] == "research6"
+
+
+@SHAPES
 @pytest.mark.parametrize("kind", ["weekly", "monthly"])
-async def test_an_issue_from_finding_to_publishing(app, kind):
+async def test_an_issue_from_finding_to_publishing(tmp_path, kind, new):
+    app = app_with(tmp_path, in_shape(new))
     async with client_for(app) as c, client_for(app) as reader:
         h = await admin(c)
         assert (await c.get("/healthz")).json()["features"]["periodicals"] is True
         done = await fixed(c, h, kind)
         assert (done["status"], done["number"], done["editable"]) == ("fixed", 1, False)
+        assert done["layout"] == ("research6" if new else "")
         # 공용 계정 — 확정본만, 종이에 찍힌 글만
         g = await guest(reader)
         (row,) = ok(await reader.get(BASE, headers=g))["issues"]
@@ -169,7 +201,7 @@ WORKING = {
 
 
 async def test_a_switch_lets_staff_read_a_draft_without_the_working_material(tmp_path):
-    app = app_with(tmp_path, "staff_sees_draft: false", "staff_sees_draft: true")
+    app = app_with(tmp_path, ("staff_sees_draft: false", "staff_sees_draft: true"))
     async with client_for(app) as c, client_for(app) as reader, client_for(app) as guests:
         empty = await opened(c, h := await admin(c), "monthly")
         one = await made(c, h)
@@ -271,7 +303,8 @@ async def test_the_numbers_of_the_source_never_leave_the_server(app):
             assert '"facts"' not in text and "쓸 수 있는 수" not in text
 
 
-async def test_a_draft_turns_to_field_pages_and_back(app):
+async def test_a_draft_turns_to_field_pages_and_back(tmp_path):
+    app = app_with(tmp_path, in_shape(False))
     async with client_for(app) as c:
         h = await admin(c)
         one = await made(c, h)
@@ -375,8 +408,9 @@ def test_calls_that_ask_ai_are_under_ai(app):
     }
 
 
-async def test_a_changed_meaning_is_shown_and_confirmed(tmp_path):
-    app = make_app(tmp_path, turn_on=("periodicals", "periodicals.compare"))
+@SHAPES
+async def test_a_changed_meaning_is_shown_and_confirmed(tmp_path, new):
+    app = app_with(tmp_path, in_shape(new), turn_on=("periodicals", "periodicals.compare"))
     async with client_for(app) as c:
         h = await admin(c)
         one = await made(c, h)
@@ -391,7 +425,9 @@ async def test_a_changed_meaning_is_shown_and_confirmed(tmp_path):
         assert now["compare"] == {"enabled": True, "needed": 0, "rows": []}
         content = now["content"]
         content["lead"]["title"]["text"] = "점검 방식이 거꾸로 되었다"
-        content["news"][0]["title"]["text"] = "모르는 지침"
+        page = next(p for p in content["field_pages"] if p["title"]["text"]) if new else None
+        (page or content["news"][0])["title"]["text"] = "모르는 지침"
+        slot = f"fields.{page['field']}.main" if page else "news.r1"
         body = {"base_version": now["version"], "content": content}
         now = ok(await c.put(f"{url}/content", headers=h, json=body))
         assert now["compare"]["needed"] == 2
@@ -400,7 +436,7 @@ async def test_a_changed_meaning_is_shown_and_confirmed(tmp_path):
         rows = {r["slot"]: r for r in now["compare"]["rows"]}
         assert {k: r["state"] for k, r in rows.items()} == {
             "lead.title": "different",
-            "news.r1": "unknown",
+            slot: "unknown",
         }
         row = rows["lead.title"]
         assert row["by"] == "person" and row["label"] == "핵심 기사 제목" and not row["confirmed"]
@@ -650,7 +686,7 @@ async def test_a_month_tells_fixed_weeks_from_open_drafts(app):
 async def test_studies_and_implications_follow_the_same_rule(tmp_path):
     """연구 칸·시사점도 직원은 확정본만 — 고를 때 적은 것과 자료의 수는
     아무에게도 가지 않는다 (ADR 0150)."""
-    app = app_with(tmp_path, "  for_new: false\n", "  for_new: false\n  research: true\n")
+    app = app_with(tmp_path, in_shape(True))
     desk = app.state.api_context.services["periodicals"]
     file = ready_file()
     fit = Fit(same=True, why="고른 까닭", pro="장점", con="단점")
@@ -691,11 +727,11 @@ async def test_studies_and_implications_follow_the_same_rule(tmp_path):
 
 
 async def test_studies_are_found_picked_and_written(tmp_path):
-    app = app_with(tmp_path, "  # research: true", "  research: true")
+    app = app_with(tmp_path, in_shape(True))
     async with client_for(app) as c, client_for(app) as reader:
         h = await admin(c)
         hs = await staff(reader)
-        one = await made(c, h)
+        one = await made(c, h, studies=False)
         assert one["layout"] == "research6" and one["has_studies"]
         url = f"{BASE}/{one['id']}"
         seats = ok(await c.get(f"{url}/studies", headers=h))["seats"]
@@ -732,12 +768,9 @@ async def test_studies_are_found_picked_and_written(tmp_path):
 
 
 async def test_implications_are_found_and_picked_but_not_confirmed(tmp_path):
-    own = make_settings(tmp_path, turn_on=("periodicals", "periodicals.monthly"))
-    path = tmp_path / "config" / "periodicals.yaml"
-    path.write_text(path.read_text("utf-8").replace("  # research: true", "  research: true"))
-    app = build_api(own, sse_poll_sec=0.01, today=lambda: TODAY)
+    app = app_with(tmp_path, in_shape(True))
     async with client_for(app) as c:
-        one = await made(c, AUTH, "monthly")
+        one = await made(c, AUTH, "monthly", studies=False)
         url = f"{BASE}/{one['id']}"
         assert ok(await c.get(f"{url}/studies", headers=AUTH))["implied"] is None
         ok(await c.post(f"{url}/ai/implied", headers=AUTH), 202)

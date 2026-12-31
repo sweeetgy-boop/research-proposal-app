@@ -41,7 +41,7 @@ async def test_staff_cannot_ask_for_notices_while_it_is_off(app):
 
 
 async def test_staff_turns_only_their_own_notice_on_and_off(tmp_path):
-    app = app_with(tmp_path, "staff_notices: false", "staff_notices: true")
+    app = app_with(tmp_path, ("staff_notices: false", "staff_notices: true"))
     async with client_for(app) as c:
         h = await staff(c)
         assert ok(await c.get(f"{BASE}/about", headers=h))["notify"] is False

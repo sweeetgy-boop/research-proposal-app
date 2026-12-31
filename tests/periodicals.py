@@ -5,8 +5,10 @@ from __future__ import annotations
 from datetime import date
 from pathlib import Path
 
+import pytest
 import yaml
 
+from rra.adapters.fake.periodical_studies import FakeImplier, FakeStudyEditor
 from rra.adapters.fake.periodicals import (
     FakeCoverPainter,
     FakeDownSource,
@@ -20,8 +22,11 @@ from rra.adapters.periodicals.memory_store import MemoryPeriodicalStore
 from rra.adapters.runs.asyncio_runner import AsyncioTaskRunner
 from rra.adapters.system import new_token
 from rra.application.services.periodical_desk import CoverChange, PeriodicalDesk, Step
+from rra.application.services.periodical_implied import ImpliedBoard
+from rra.application.services.periodical_studies import StudyBoard
 from rra.domain.models.periodical import Issue, NewsItem, SourceDate
 from rra.domain.models.periodical_settings import PeriodicalSettings
+from rra.domain.rules import periodical_fields as fields
 from rra.domain.rules import periodical_layout as layout
 from rra.domain.rules import periodical_period as periods
 from rra.domain.rules.periodical_numbers import facts_in
@@ -29,11 +34,32 @@ from rra.domain.rules.periodical_numbers import facts_in
 CONFIG = Path(__file__).resolve().parents[1] / "config"
 JPEG = b"\xff\xd8\xff\xd9"
 OWNER = "staff_0123456789ab"
+NOW = "2027-02-01T00:00:00+00:00"
+SHAPES = {"종전 모양": False, "새 모양": True}
+_research: bool | None = None  # None 이면 저장소의 설정 그대로
+
+
+@pytest.fixture(params=SHAPES)
+def shape(request, monkeypatch):
+    """이 시험이 만드는 호의 모양 — 저장소의 스위치와 관계없이 시험이 스스로 정한다. 파일에
+    `pytestmark = pytest.mark.usefixtures("shape")` 를 두면 모든 시험이 두 모양에서 돈다."""
+    monkeypatch.setitem(globals(), "_research", SHAPES[request.param])
+    return request.param
+
+
+def new_shape() -> bool:
+    return settings().field_pages.research
+
+
+# 한 모양에만 있는 칸을 보는 시험 — 분야별 소식·과제 제안은 종전 모양에만 있다
+plain = pytest.mark.parametrize("shape", ["종전 모양"], indirect=True)
 
 
 def settings(**update) -> PeriodicalSettings:
     raw = yaml.safe_load((CONFIG / "periodicals.yaml").read_text(encoding="utf-8"))
     raw["enabled"] = raw["monthly"]["enabled"] = True
+    if _research is not None:
+        raw["field_pages"]["research"] = _research
     return PeriodicalSettings.model_validate(raw).model_copy(update=update)
 
 
@@ -75,11 +101,17 @@ def desk(**update) -> PeriodicalDesk:
         "hwpx": FakePeriodicalHwpx(),
         "default_covers": {"weekly": JPEG, "monthly": JPEG},
         "runner": AsyncioTaskRunner(),
-        "clock": lambda: "2027-02-01T00:00:00+00:00",
+        "clock": lambda: NOW,
         "today": lambda: date(2027, 2, 1),
         "new_token": new_token,
     }
-    return PeriodicalDesk(**{**parts, **update})
+    parts |= update
+    cfg, store = parts["settings"], parts["store"]
+    if cfg.field_pages.research:  # 조립과 같다 — 새 모양이면 연구와 시사점의 후보가 있다
+        own = {"store": store, "clock": parts["clock"]}
+        parts.setdefault("studies", StudyBoard(editor=FakeStudyEditor(cfg), settings=cfg, **own))
+        parts.setdefault("implied", ImpliedBoard(implier=FakeImplier(cfg), **own))
+    return PeriodicalDesk(**parts)
 
 
 async def ready(d: PeriodicalDesk, kind="weekly", day=date(2027, 1, 5)) -> Issue:
@@ -97,9 +129,19 @@ async def ready(d: PeriodicalDesk, kind="weekly", day=date(2027, 1, 5)) -> Issue
     for step in ("write", "topics"):
         job = await d.do(OWNER, i.id, Step(step))
         assert job.status == "done", job.message
+    if fields.by_ai(d.get(i.id)):
+        for step in ("studies", "study_text", *(["implied"] if kind == "monthly" else [])):
+            job = await d.do(OWNER, i.id, Step(step))
+            assert job.status == "done", job.message
+            if step == "studies":
+                assert any(d.pick_first_studies(i.id).values())
+        if kind == "monthly":
+            assert d.pick_first_implied(OWNER, i.id)
     i = d.get(i.id)
     change = CoverChange(topic=i.cover.topics[0].id, image="default")
     i = d.set_cover(OWNER, i.id, base_version=i.version, change=change)
-    for slot, _ in layout.proposals_of(i.content):
+    for slot, p in layout.proposals_of(i.content):
+        if fields.by_ai(i) and not layout.proposal_text(p):
+            continue  # 새 모양의 주간에는 핵심 기사의 의미 칸이 없다
         i = d.confirm(OWNER, i.id, slot, base_version=i.version, checked=True)
     return i
