@@ -113,8 +113,10 @@ export type MakeIssue = Head & {
   scheduled: boolean;
   /** 쪽의 모양 — 빈칸은 옛 모양, fields6 은 분야마다 한 쪽 */
   layout: "" | "fields6";
-  /** 이 초안의 모양을 바꿀 수 있다 */
+  /** 분야마다 한 쪽인 모양으로 바꿀 수 있는 초안이다 */
   can_convert: boolean;
+  /** 이 호의 분야 — 쪽의 차례 */
+  field_specs: (Named & { about: string })[];
   /** 모양을 바꾼 응답에만 — 옮기지 못한 소식 따위 */
   notices?: string[];
   steps: StepRow[];
@@ -300,6 +302,9 @@ export const useRetitle = (id: string) =>
 export const useCompared = (id: string) => useChange(id, (b: { base_version: number; keys: string[]; checked: boolean }, signal) => put(id, "compared", b, signal));
 export const useNotName = (id: string) => useChange(id, (b: { base_version: number; key: string; checked: boolean }, signal) => put(id, "names", b, signal));
 export const useLayout = (id: string) => useChange(id, (b: { base_version: number; layout: MakeIssue["layout"] }, signal) => put(id, "layout", b, signal));
+/** 소식의 분야를 옮긴다 — 꼬리표와 관련 분야는 그대로 보내야 남는다 */
+export const useItemField = (id: string) =>
+  useChange(id, ({ item, ...body }: { item: string; base_version: number; field: string; tags: string[]; related: string[] }, signal) => put(id, `items/${encodeURIComponent(item)}/field`, body, signal));
 export const useAsOf = (id: string) => useChange(id, (b: { base_version: number; on: boolean }, signal) => put(id, "as-of", b, signal));
 const fixKey = (id: string) => ["periodicals", "fix", id] as const;
 export const useFix = (id: string) => useChange(id, (body: { base_version: number }, signal) => request<MakeIssue>(`${at(id)}/fix`, { method: "POST", body, signal }), { mutationKey: fixKey(id), limit: FIX_MS });

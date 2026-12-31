@@ -2,13 +2,17 @@
  *  맞는 수나 도해가 없으면 비워 둔다. 빈 칸은 종이에 찍히지 않는다. */
 import * as React from "react";
 import { Plus, Trash2 } from "lucide-react";
+import { UntrustedText } from "@/components/UntrustedText";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import type { About, Content, FieldPage, Item, Kind } from "./api";
+import { Label } from "@/components/ui/label";
+import { Select } from "@/components/ui/select";
+import { useItemField, type About, type Content, type FieldPage, type Item, type Kind } from "./api";
 import { DiagramFields, Figure, One, Rows, Sentences, Text } from "./Fields";
-import { labelOf, newSentence, pageSentences } from "./model";
+import { labelOf, newSentence, pageSentences, pickedItems } from "./model";
 import { Here } from "./here";
 import { Confirm, Group, NewsSlots, Slot } from "./slots";
+import { Refused } from "./Unsaved";
 
 type SetPages = (change: (pages: FieldPage[]) => FieldPage[]) => void;
 
@@ -91,11 +95,58 @@ function Page({ page: p, stored, others, kind, name, items, most, set }: { page:
   );
 }
 
+/** 소식의 분야 — 앱이 잘못 나눈 것을 옮긴다. 바로 저장한다. 이미 쓴 글의 자리는 옮기지 않는다 */
+function ItemFields() {
+  const { issue, busy, dirty } = React.useContext(Here)!;
+  const put = useItemField(issue.id);
+  const id = React.useId();
+  const items = pickedItems(issue);
+  const known = new Set(issue.field_specs.map((f) => f.id));
+  const lost = items.filter((i) => !known.has(i.field)).length;
+  if (!items.length) return null;
+  return (
+    <details className="rounded-lg border bg-card">
+      <summary className="flex min-h-11 cursor-pointer flex-wrap items-center gap-2 px-3 py-2 font-semibold">
+        고른 소식의 분야
+        {lost > 0 && <Badge variant="warning">정하지 않은 것 {lost}</Badge>}
+      </summary>
+      <div className="space-y-2 border-t p-3">
+        <p className="text-sm text-muted-foreground">분야를 바꾸면 바로 저장됩니다. 이미 쓴 글은 옮겨지지 않습니다.{dirty && " 고친 글을 저장하면 바꿀 수 있습니다."}</p>
+        <ul className="divide-y" aria-label="고른 소식의 분야">
+          {items.map((i, n) => (
+            <li key={i.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+              <Label htmlFor={`${id}-${n}`} className="min-w-0 flex-1 basis-52 break-words font-normal">
+                <UntrustedText text={i.title} />
+              </Label>
+              <Select
+                id={`${id}-${n}`}
+                className="w-full sm:w-40"
+                value={known.has(i.field) ? i.field : ""}
+                disabled={busy || dirty || put.isPending}
+                onChange={(e) => put.mutate({ base_version: issue.version, item: i.id, field: e.target.value, tags: i.tags, related: i.related.filter((x) => known.has(x)) })}
+              >
+                {!known.has(i.field) && <option value="">정하지 않음</option>}
+                {issue.field_specs.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.label}
+                  </option>
+                ))}
+              </Select>
+            </li>
+          ))}
+        </ul>
+        <Refused error={put.error} />
+      </div>
+    </details>
+  );
+}
+
 export function FieldPages({ pages, kind, about, items, set }: { pages: FieldPage[]; kind: Content["kind"]; about: About; /** 아직 쓰지 않은 소식 */ items: Item[]; set: SetPages }) {
   const stored = React.useContext(Here)!.issue.content?.field_pages ?? [];
   const others = pages.flatMap((p) => p.others);
   return (
     <Group title="분야별 쪽">
+      <ItemFields />
       {pages.map((p) => (
         <Page
           key={p.field}

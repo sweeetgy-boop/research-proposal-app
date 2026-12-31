@@ -469,10 +469,11 @@ describe("만드는 화면", () => {
   const paged = {
     ...making,
     layout: "fields6",
-    can_convert: true,
+    can_convert: false,
+    field_specs: [["vehicle", "차량"], ["safety", "안전"], ["track", "궤도·토목"]].map(([id, label]) => ({ id, label, about: "" })),
     items: [
-      { id: "n1", title: "지어낸 차량 소식", field: "vehicle", lane: "news", summary: "지어낸 요약이다.", url: "https://example.com/a", origin: "found", published: {}, also: [], facts: [] },
-      { id: "n2", title: "지어낸 안전 소식", field: "safety", lane: "news", summary: "지어낸 안전 요약이다.", url: "", origin: "found", published: {}, also: [], facts: [] },
+      { id: "n1", title: "지어낸 차량 소식", field: "vehicle", tags: ["ai_data"], related: ["track"], lane: "news", summary: "지어낸 요약이다.", url: "https://example.com/a", origin: "found", published: {}, also: [], facts: [] },
+      { id: "n2", title: "지어낸 안전 소식", field: "safety", tags: [], related: [], lane: "news", summary: "지어낸 안전 요약이다.", url: "", origin: "found", published: {}, also: [], facts: [] },
     ],
     picks: ["n1", "n2"],
     content: {
@@ -491,7 +492,7 @@ describe("만드는 화면", () => {
     const calls = await open({ [url]: { ...paged, problems: [{ code: "over", text: "지어낸 까닭", slot: "fields.vehicle.main", label: "4쪽 차량 대표 소식", quote: "", key: "", names: [] }] }, [`${url}/content`]: { ...paged, version: 4 } });
     await go(/고치기/);
     const all = screen.getByRole("region", { name: "분야별 쪽" });
-    expect([...all.querySelectorAll(":scope > details > summary")].map((x) => x.textContent)).toEqual(["차량고칠 것 1의미 확인 전", "안전실린 소식 없음", "궤도·토목실린 소식 없음"]);
+    expect([...all.querySelectorAll(":scope > details[data-testid] > summary")].map((x) => x.textContent)).toEqual(["차량고칠 것 1의미 확인 전", "안전실린 소식 없음", "궤도·토목실린 소식 없음"]);
     expect(screen.queryByRole("region", { name: "분야별 소식" })).toBeNull();
     expect(screen.getByTestId("field-safety")).toHaveTextContent("고른 소식이 있지만 아직 글이 없습니다.");
     expect(screen.getByTestId("field-track")).toHaveTextContent("자료가 없는 까닭과 찾아본 자료원이 찍힙니다.");
@@ -552,6 +553,21 @@ describe("만드는 화면", () => {
     expect(await within(card).findByText("분야 쪽에 옮기지 못한 소식이 1건 있습니다.")).toBeInTheDocument();
     expect(sentBody(calls, "/layout")).toEqual({ base_version: 3, layout: "fields6" });
     expect(within(card).getByRole("button", { name: "예전 모양으로 되돌리기" })).toBeEnabled();
+  });
+  it("소식의 분야를 옮길 때 꼬리표와 관련 분야를 함께 보낸다", async () => {
+    const calls = await open({ [url]: paged, [`${url}/items/n1/field`]: { ...paged, version: 4 } });
+    await go(/고치기/);
+    fireEvent.change(screen.getByLabelText("지어낸 차량 소식"), { target: { value: "track" } });
+    await waitFor(() => expect(sentBody(calls, "/field")).toEqual({ base_version: 3, field: "track", tags: ["ai_data"], related: ["track"] }));
+  });
+  it("분야마다 한 쪽인 호에는 AI 로 글을 쓰는 단추가 막혀 있고 까닭이 보인다", async () => {
+    await open({ [url]: paged });
+    await go(/소식 고르기/);
+    expect(screen.getByRole("button", { name: "글과 도해 다시 쓰기" })).toHaveAccessibleDescription(/아직 AI가 쓰지 않습니다/);
+  });
+  it("글이 없는 초안은 모양을 바꾸기 전에 글을 쓰게 한다", async () => {
+    await open({ [url]: { ...making, content: null, layout: "", can_convert: true } });
+    expect(screen.getByRole("button", { name: "분야별 쪽으로 바꾸기" })).toHaveAccessibleDescription("글과 도해 초안을 쓴 뒤에 누를 수 있습니다.");
   });
   it("저장하지 않은 글이 있으면 모양을 바꾸지 못한다", async () => {
     await open({ [url]: { ...making, layout: "", can_convert: true } });
