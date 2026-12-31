@@ -25,6 +25,8 @@ from rra.domain.models.principal import Principal
 from rra.domain.rules import periodical_choice as choice
 from rra.domain.rules import periodical_compare as compare
 from rra.domain.rules import periodical_drawing as drawing
+from rra.domain.rules import periodical_field_text as field_text
+from rra.domain.rules import periodical_fields as fields
 from rra.domain.rules import periodical_items as found_items
 from rra.domain.rules import periodical_layout as layout
 from rra.domain.rules import periodical_month as month
@@ -200,6 +202,8 @@ def text_problems(issue: Issue) -> list[Problem]:
             out.need(f"proposals.{p.id}", p.title and p.basis and p.work and p.use)
     for row in content.news:
         out.need(f"news.{row.id}", row.title.text and row.body)
+    for slot, why in field_text.problems(issue):
+        out.add("field", slot, f"{{at}}: {why}")
     for slot, p in layout.proposals_of(content):
         if layout.proposal_text(p) and not p.checked:
             out.add("unchecked", slot, "AI 제안을 아직 확인하지 않았습니다: {at}")
@@ -211,7 +215,7 @@ def fix_problems(
 ) -> list[Problem]:
     """확정할 수 없는 까닭 모두. 비면 확정할 수 있다."""
     out = text_problems(issue)
-    base = texts.ground(picked(issue), cfg)
+    base = texts.ground(picked(issue), cfg, content=issue.content)
     skip = {(p.code, p.slot) for p in out} | {
         ("unknown_source", p.slot) for p in out if p.code == "dropped_source"
     }
@@ -345,7 +349,7 @@ def thin(content: Content, cfg: PeriodicalSettings) -> list[str]:
         empty += [f"{s.name}의 설명" for s in deep.stages if s.name and not s.note]
         if not (deep.dark.title.text or deep.dark.body):
             empty.append("심층 주제의 어두운 상자")
-    if not content.news:
+    if not (content.news or content.field_pages):
         empty.append("분야별 소식")
     if empty:
         out.append(f"비어 있는 칸: {', '.join(empty)}")
@@ -361,9 +365,9 @@ def advice(issue: Issue, cfg: PeriodicalSettings) -> list[str]:
         out.append(gone)
     out += [f"그 주의 핵심 소식 ‘{i.title[:60]}’: {why}." for i, why in month.unused_leads(issue)]
     if content is not None:
-        out += thin(content, cfg)
+        out += thin(content, cfg) + field_text.advice(issue, cfg)
     names = layout.slots(content) if content is not None else {}
-    base = texts.ground(picked(issue), cfg)
+    base = texts.ground(picked(issue), cfg, content=issue.content)
     out += [
         f"{names.get(slot) or _COVER.get(slot, '글')}: 자료에서 찾지 못한 말입니다(‘{word}’)."
         " 맞는지 확인해 주십시오."
@@ -417,6 +421,7 @@ def left_out(content: Content, dropped: Iterable[str]) -> str:
 _GONE = {
     "highlights": "한눈에 실리지 않은 소식",
     "news": "실리지 않은 분야별 소식",
+    "fields": "실리지 않은 분야별 소식",
     "proposals": "실리지 않은 과제 제안",
     "flow": "한 달의 흐름",
     "deep": "심층 주제",
@@ -486,6 +491,12 @@ def confirmed(issue: Issue, slot: str, checked: bool) -> Content | None:
     if content is None or found is None or not layout.proposal_text(found):
         return None
     done = found.model_copy(update={"checked": checked})
+    if slot.startswith("fields."):
+        pages = [
+            p.model_copy(update={"meaning": done}) if slot == fields.slot(p, "meaning") else p
+            for p in content.field_pages
+        ]
+        return content.model_copy(update={"field_pages": pages})
     if isinstance(content, WeeklyContent):
         lead = content.lead.model_copy(update={"meaning": done})
         return content.model_copy(update={"lead": lead})

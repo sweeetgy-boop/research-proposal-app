@@ -6,6 +6,7 @@ from typing import Protocol
 
 from rra.adapters.rendering import _periodical_text as T
 from rra.adapters.rendering._periodical_big import BigNumbers
+from rra.adapters.rendering._periodical_fields import field_pages
 from rra.adapters.rendering._periodical_html import (
     AIR,
     cover,
@@ -32,22 +33,52 @@ from rra.domain.models.periodical_sheet import PeriodicalSheet
 
 
 class DrawSvg(Protocol):
-    def __call__(self, sheet: PeriodicalSheet, d: Diagram, *, dark: bool = False) -> str: ...
+    def __call__(self, sheet: PeriodicalSheet, d: Diagram, *, dark: bool = False,
+                 field: bool = False) -> str: ...  # fmt: skip
 
 
 def month_pages(
     sheet: PeriodicalSheet, c: MonthlyContent, svg: DrawSvg, big: BigNumbers, lines: SourceLines
 ) -> list[str]:
-    return [
+    front = [
         cover(sheet),
         page(sheet, 2, glance(sheet, c.highlights, big), top="under-strip fill", strip=True),
         page(sheet, 3, _flow(sheet, c.flow), top="fill"),
         page(sheet, 4, _stages(sheet, c.deep), top="fill"),
         page(sheet, 5, _figures(sheet, c.deep, svg)),
-        page(sheet, 6, _news(sheet, c), top="fill"),
-        page(sheet, 7, _proposals(sheet, c)),
-        page(sheet, 8, _sources(sheet, lines), top="fill"),
     ]
+    if not sheet.fields:
+        return [
+            *front,
+            page(sheet, 6, _news(sheet, c), top="fill"),
+            page(sheet, 7, _proposals(sheet, c)),
+            page(sheet, 8, _sources(sheet, lines), top="fill"),
+        ]
+    made = [*front, *field_pages(sheet, svg, big)]
+    made.append(page(sheet, len(made) + 1, _proposals(sheet, c)))
+    return [*made, *source_pages(sheet, lines, len(made) + 1)]
+
+
+def source_pages(sheet: PeriodicalSheet, lines: SourceLines, first: int) -> list[str]:
+    """분야마다 한 쪽인 호의 끝 — 출처가 한 쪽을 넘을 때만 두 쪽이다. 안내는 맨 끝에."""
+    notes = [*(f"{g.label}: {g.text}" for g in sheet.gaps), *sheet.notes]
+    form, counts = lines.split([s.text for s in sheet.sources], " ".join(notes))
+    out, at = [], 0
+    for n, count in enumerate(counts):
+        rows = "".join(
+            f"<div><b>[{s.number}]</b><span>{link(s.text, s.url)}</span></div>"
+            for s in sheet.sources[at : at + count]
+        )
+        at += count
+        body = f'<h2 class="se">{T.SOURCES}</h2>'
+        body += f'<div class="rows" data-slot="sources">{rows}</div>' if rows else ""
+        if notes and n == len(counts) - 1:
+            body += (
+                f'<div class="before box" data-slot="notes"><b>{esc(sheet.notes_heading)}</b>'
+                f"<br>{' '.join(map(esc, notes))}</div>"
+            )
+        out.append(page(sheet, first + n, body, top=f"list {form}"))
+    return out
 
 
 def _flow(sheet: PeriodicalSheet, flow: MonthFlow) -> str:

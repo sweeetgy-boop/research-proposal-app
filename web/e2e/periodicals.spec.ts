@@ -1,6 +1,7 @@
 /** 주간·월간 정기 보고서 (ADR 0147) — 가짜 자료·가짜 AI, 스위치를 켠 설정 사본의 서버(`editor-server.mjs`).
  *  - 주간 한 벌: 기간 → 자료(직접 넣기·연결 안 된 자료원) → 고르기 → 글 → 표지 → 고치기 → 확정 → 다시 고치기
  *  - 월간 한 벌: 빠진 주 → 핵심·심층 → 글 → 확정
+ *  - 분야마다 한 쪽: 옛 모양 초안을 바꾸고 고치고 의미를 하나씩 확인하고 되돌리기(휴대전화 폭)
  *  - 휴대전화: 공용 계정이 표지 목록에서 읽고 내려받기
  *  호는 기간마다 하나라 시험마다 다른 기간을 쓴다. RRA_PERIODICAL_SHOTS=<폴더> 이면 화면을 캡처한다. */
 import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
@@ -249,6 +250,7 @@ test("월간 한 벌 — 빠진 주를 정하고 핵심과 심층 주제를 골�
   await page.getByRole("button", { name: "AI에게 후보 받기" }).click();
   await finished(page, "핵심과 심층 주제 고르기");
   const picks = page.getByRole("group", { name: /이달의 핵심/ }).getByRole("checkbox");
+  await expect(picks).not.toHaveCount(0); // 일이 끝난 뒤 호를 새로 읽는다
   // 앱이 크기 순으로 다섯을 미리 고른다. 하나를 빼야 다른 것을 고를 수 있다
   const on = await Promise.all((await picks.all()).map((x) => x.isChecked()));
   expect(on.filter(Boolean)).toHaveLength(5);
@@ -275,6 +277,73 @@ test("월간 한 벌 — 빠진 주를 정하고 핵심과 심층 주제를 골�
   await expect(page.getByRole("list", { name: "지난 호 목록" })).toContainText("월간");
   await clean(page);
   await shot(page, "01-목록");
+});
+
+test("분야마다 한 쪽 — 초안을 바꾸고, 고치고, 의미를 하나씩 확인하고, 되돌린다", async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page);
+  await begin(page, "주간", 10);
+  await page.getByTestId("step-find").getByRole("button", { name: "자료 찾기", exact: true }).click();
+  await finished(page, "자료 찾기");
+  const card = page.getByRole("region", { name: "쪽의 모양" });
+  await expect(card.getByRole("button", { name: "분야별 쪽으로 바꾸기" })).toBeDisabled();
+  await step(page, /소식 고르기/);
+  await page.getByRole("button", { name: "글과 도해 초안 쓰기" }).click();
+  await finished(page, "글과 도해 초안 쓰기");
+
+  // 저절로 바뀌지 않는다. 묻고 바꾼다
+  await step(page, /고치기/);
+  await expect(page.getByRole("region", { name: "분야별 소식" })).toBeVisible();
+  await card.getByRole("button", { name: "분야별 쪽으로 바꾸기" }).click();
+  await card.getByRole("alertdialog").getByRole("button", { name: "분야별 쪽으로 바꾸기" }).click();
+  const fields = page.getByRole("region", { name: "분야별 쪽" });
+  await expect(fields.locator("details[data-testid^=field-]")).toHaveCount(6);
+  await expect(page.getByRole("region", { name: "분야별 소식" })).toHaveCount(0);
+
+  // 소식이 있는 분야 하나를 고친다
+  const field = fields.locator("details[data-testid^=field-]").filter({ hasNotText: "실린 소식 없음" }).first();
+  await field.locator("> summary").click();
+  const inside = async (name: string) => {
+    const box = field.locator("details", { has: page.locator("summary", { hasText: name }) });
+    await box.locator("summary").click();
+    return box;
+  };
+  await clean(page);
+  await shot(page, "10-분야-쪽");
+  const summary = await inside("한 문장 요약");
+  await summary.getByLabel("요약", { exact: true }).fill("이 분야의 소식을 담당자가 한 문장으로 적었다.");
+  await summary.getByLabel("요약 출처 더하기").selectOption({ index: 1 });
+  const meaning = await inside("우리 연구원에 주는 의미");
+  await meaning.getByRole("button", { name: "의미 적기" }).click();
+  await meaning.getByLabel("글", { exact: true }).fill("우리 시험선에서 견주어 볼 만하다.");
+  await meaning.getByLabel("글 출처 더하기").selectOption({ index: 1 });
+  await page.getByRole("button", { name: "저장", exact: true }).click();
+  await expect(page.getByText("모두 저장됨")).toBeVisible();
+
+  // 핵심 기사의 의미와 분야의 의미를 차례로
+  await step(page, /확정하고 발행/);
+  const check = page.getByRole("region", { name: "의미와 제안 확인" });
+  await expect(check).toContainText("2개 가운데 0개를 확인했습니다.");
+  await choose(check.getByLabel("읽고 확인했습니다"));
+  await expect(check).toContainText("2개 가운데 1개를 확인했습니다.");
+  await check.getByRole("button", { name: "다음" }).click();
+  await expect(check).toContainText("우리 시험선에서 견주어 볼 만하다.");
+  await clean(page);
+  await shot(page, "11-의미-차례로-확인");
+  await choose(check.getByLabel("읽고 확인했습니다"));
+  await expect(check).toContainText("2개 가운데 2개를 확인했습니다.");
+
+  // 되돌리면 옛 글이, 다시 바꾸면 고친 글이 나온다
+  await card.getByRole("button", { name: "예전 모양으로 되돌리기" }).click();
+  await card.getByRole("alertdialog").getByRole("button", { name: "예전 모양으로 되돌리기" }).click();
+  await step(page, /고치기/);
+  await expect(page.getByRole("region", { name: "분야별 소식" })).toBeVisible();
+  await card.getByRole("button", { name: "분야별 쪽으로 바꾸기" }).click();
+  await card.getByRole("alertdialog").getByRole("button", { name: "분야별 쪽으로 바꾸기" }).click();
+  await field.locator("> summary").click();
+  await expect((await inside("한 문장 요약")).getByLabel("요약", { exact: true })).toHaveValue("이 분야의 소식을 담당자가 한 문장으로 적었다.");
+  await clean(page);
 });
 
 test("휴대전화 — 공용 계정이 표지 목록에서 읽고 내려받는다. 만들기는 없다", async ({ browser, page }) => {

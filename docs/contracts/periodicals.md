@@ -26,6 +26,8 @@
 | `PUT /{id}/items/{n}` | 직원 | `{base_version, title}` | 출처 제목에서 사람 이름과 직함 빼기. 새 제목의 낱말은 모두 원래 제목에 있고 차례가 같아야 한다. 이름이 남거나, 없던 말을 넣거나, 수나 뜻을 바꾸는 말("연기"·"검토")을 빼면 422 `entry_rejected`. `items[].retitled`·`title_before`(빼기 전의 제목, 이름은 ○○○). 그쪽이 제목을 바꾸지 않는 한 다시 찾아도 남고, 확정 전 알림에 "출처 제목을 고침"으로 나온다 |
 | `DELETE /{id}/items/{n}?base_version=` | 직원 | | 직접 넣은 자료 빼기 |
 | `PUT /{id}/picks` | 직원 | `{base_version, picks, lead}` | 소식 고르기 |
+| `PUT /{id}/layout` | 직원 | `{base_version, layout: "fields6"\|""}` | 초안의 모양 바꾸기(아래 "분야 쪽"). 앞 모양의 글은 호에 남고 되돌리면 그대로 나온다. 응답에 `notices`. 꺼져 있으면 422 `layout_off`, `""` 로 되돌리기는 꺼져 있어도 된다 |
+| `PUT /{id}/items/{n}/field` | 직원 | `{base_version, field, tags, related}` | 소식의 분야를 옮기고 꼬리표를 단다. 이미 쓴 글의 자리는 옮기지 않는다 |
 | `PUT /{id}/weeks` | 직원 | `{base_version, weeks: [{start, choice: ""\|find\|skip}]}` | 빠진 주 |
 | `PUT /{id}/weeks/kept` | 직원 | `{base_version, issues}` | 모은 뒤 바뀐 주간호(1~6개)를 그대로 두기 |
 | `PUT /{id}/as-of` | 직원 | `{base_version, on}` | 월간의 기준 시각을 지금으로 하거나(`true`) 지우기(`false` — 끝나지 않은 달이면 422 `period`). 응답의 `as_of` 는 "12월 31일 오전 기준" 이나 빈칸, `over` 는 기간이 끝났는가 |
@@ -46,6 +48,16 @@
 - `content` 의 모양은 `domain/models/periodical_content`(`kind` 로 갈린다). `hand_edited`(사람이 무엇이든 고쳤다), `Sentence.by`, 제안의 `checked` 는 보내도 듣지 않는다. `Sentence.bold` 는 글에 그대로 있는 구절 두 곳까지.
 - `slots`: 자리 이름 → 화면 이름. `problems[].slot` 과 PDF 의 `data-slot` 이 같은 이름이다.
 - 응답의 글은 비신뢰다(`trust: untrusted`).
+
+## 분야 쪽 (`periodicals.yaml field_pages`, ADR 0149)
+`Issue.layout` 이 `""` 이면 종전 모양(주간 4쪽·월간 8쪽)이고 `fields6` 이면 분야마다 한 쪽이다.
+
+- 주간 10쪽: 표지 / 한눈에 / 핵심 기사 / 4~9 분야 / 10 출처. 월간 13쪽: 표지 / 핵심 5 / 흐름 / 4~5 심층 / 6~11 분야 / 12 시사점 / 13 출처.
+- 분야와 차례는 설정 `fields` — 정책·차량·궤도·토목·전기·신호·안전·운영. AI·데이터는 꼬리표(`tags`)다.
+- 한 쪽의 칸(`content.field_pages[]`): `summary`·`figure`·`figure_note`·`title`·`body`·`diagram`·`others`(4건까지)·`elsewhere`·`meaning`. 빈 칸은 찍지 않고, 소식이 없으면 "확인된 자료 없음"과 찾아본 자료원을 찍는다. `past`·`ahead` 는 자리만 있고 보내면 거절한다.
+- 자리 이름은 `fields.<분야>.<칸>`(`others` 는 `.<번호>` 까지). 모든 칸이 다른 글과 같은 길로 출처·수·조건을 대조받고, 분야마다의 `meaning` 은 담당자가 확인해야 확정된다. "n쪽에서 다뤘다"의 쪽 번호도 견준다.
+- `enabled` = 담당자가 초안을 바꿀 수 있다. `for_new` = 새 호도 이 모양(분야 쪽을 AI 가 쓰게 되면 켠다). 분야 쪽인 호에서 `POST /{id}/ai/write` 는 422 다.
+- 저장 판 번호는 3. 앞 버전의 앱은 새로 저장한 호를 읽기만 한다.
 
 ## 월간의 흐름
 1. `POST ""` `{kind: "monthly", day}` → `weeks` 에 그 달의 주(월~일로 자르고 양 끝은 그 달의 날만, 4~6개)가 차례대로 있다. `start` 가 그 주의 열쇠다.

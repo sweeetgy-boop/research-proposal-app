@@ -22,6 +22,8 @@ export type Measure = Seen<"Measure">;
 export type Diagram = Seen<"BeforeAfter"> | Seen<"Flow"> | Seen<"Principle"> | Seen<"Bars">;
 export type Highlight = Seen<"Highlight">;
 export type NewsRow = Seen<"NewsRow">;
+export type FieldPage = Seen<"FieldPage">;
+export type AiProposal = Seen<"AiProposal">;
 export type NoteBlock = Seen<"NoteBlock">;
 export type Item = Omit<Seen<"NewsItem">, "terms"> & { date_label: string; source_line: string };
 export type Problem = Seen<"Problem">;
@@ -49,7 +51,7 @@ export interface About {
   palettes: Palette[];
   conditions: Named[];
   /** 주간의 표지 글자가 더 커서 제목 상한이 따로 있다(`cover_title_weekly`) */
-  limits: { cover_title: number; cover_title_weekly?: number; cover_subtitle: number; word: number; entry_text: number; pictures: number; month_highlights: number; month_proposals: number; /** 한 번에 그리는 장수와 한 장의 예상 비용 — 보내지 않는 서버도 있다 */ pictures_per_round?: number; picture_usd?: number };
+  limits: { cover_title: number; cover_title_weekly?: number; cover_subtitle: number; word: number; entry_text: number; pictures: number; month_highlights: number; month_proposals: number; /** 분야 쪽에 싣는 그 밖의 소식의 상한 */ field_others?: number; /** 한 번에 그리는 장수와 한 장의 예상 비용 — 보내지 않는 서버도 있다 */ pictures_per_round?: number; picture_usd?: number };
 }
 export interface PeriodRow {
   id: string;
@@ -109,6 +111,14 @@ export type MakeIssue = Head & {
   editable: boolean;
   version: number;
   scheduled: boolean;
+  /** 쪽의 모양 — 빈칸은 옛 모양, fields6 은 분야마다 한 쪽 */
+  layout: "" | "fields6";
+  /** 분야마다 한 쪽인 모양으로 바꿀 수 있는 초안이다 */
+  can_convert: boolean;
+  /** 이 호의 분야 — 쪽의 차례 */
+  field_specs: (Named & { about: string })[];
+  /** 모양을 바꾼 응답에만 — 옮기지 못한 소식 따위 */
+  notices?: string[];
   steps: StepRow[];
   lanes: LaneResult[];
   items: Item[];
@@ -291,6 +301,10 @@ export const useRetitle = (id: string) =>
   useChange(id, ({ item, ...body }: { item: string; base_version: number; title: string }, signal) => request<MakeIssue>(`${at(id)}/items/${encodeURIComponent(item)}`, { method: "PUT", body, signal }));
 export const useCompared = (id: string) => useChange(id, (b: { base_version: number; keys: string[]; checked: boolean }, signal) => put(id, "compared", b, signal));
 export const useNotName = (id: string) => useChange(id, (b: { base_version: number; key: string; checked: boolean }, signal) => put(id, "names", b, signal));
+export const useLayout = (id: string) => useChange(id, (b: { base_version: number; layout: MakeIssue["layout"] }, signal) => put(id, "layout", b, signal));
+/** 소식의 분야를 옮긴다 — 꼬리표와 관련 분야는 그대로 보내야 남는다 */
+export const useItemField = (id: string) =>
+  useChange(id, ({ item, ...body }: { item: string; base_version: number; field: string; tags: string[]; related: string[] }, signal) => put(id, `items/${encodeURIComponent(item)}/field`, body, signal));
 export const useAsOf = (id: string) => useChange(id, (b: { base_version: number; on: boolean }, signal) => put(id, "as-of", b, signal));
 const fixKey = (id: string) => ["periodicals", "fix", id] as const;
 export const useFix = (id: string) => useChange(id, (body: { base_version: number }, signal) => request<MakeIssue>(`${at(id)}/fix`, { method: "POST", body, signal }), { mutationKey: fixKey(id), limit: FIX_MS });

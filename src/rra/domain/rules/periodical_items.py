@@ -21,6 +21,7 @@ from rra.domain.models.periodical import (
     SourceFind,
 )
 from rra.domain.models.periodical_settings import PeriodicalSettings
+from rra.domain.rules import periodical_fields as fields
 from rra.domain.rules import periodical_period as periods
 from rra.domain.rules.periodical_names import boasts, hidden, orgs, people, sure, unnamed
 from rra.domain.rules.periodical_numbers import facts_in, lost_conditions
@@ -354,7 +355,27 @@ def entry_date(raw: str) -> SourceDate:
     return SourceDate(raw=raw.strip(), value=value, precision="day" if m[3] else "month")
 
 
-def entry_checked(entry: Entry, cfg: PeriodicalSettings) -> SourceDate:
+def placed(
+    issue: Issue,
+    item: str,
+    field: str,
+    tags: Sequence[str],
+    related: Sequence[str],
+    cfg: PeriodicalSettings,
+) -> Issue | None:
+    """소식의 분야·꼬리표·관련 분야를 바꾼 호. 없는 소식이면 None."""
+    known = {f.id for f in fields.specs(cfg, issue)}
+    if field not in known or not set(related) <= known or not set(tags) <= {*cfg.field_pages.tags}:
+        raise EntryRejected("분야를 다시 골라 주십시오.")
+    if all(i.id != item for i in issue.items):
+        return None
+    also = [x for x in dict.fromkeys(related) if x != field]
+    update = {"field": field, "tags": list(dict.fromkeys(tags)), "related": also}
+    rows = [i.model_copy(update=update) if i.id == item else i for i in issue.items]
+    return issue.model_copy(update={"items": rows})
+
+
+def entry_checked(entry: Entry, cfg: PeriodicalSettings, issue: Issue | None = None) -> SourceDate:
     """넣기 전에 보는 것. 문제가 없으면 발행일을 준다."""
     if not link_key(entry.url):
         raise EntryRejected("링크는 http:// 나 https:// 로 시작해야 합니다.")
@@ -362,7 +383,9 @@ def entry_checked(entry: Entry, cfg: PeriodicalSettings) -> SourceDate:
         raise EntryRejected("제목과 매체를 적어 주십시오.")
     if entry.lane not in {x.id for x in cfg.lanes}:
         raise EntryRejected("갈래를 골라 주십시오.")
-    if entry.field and entry.field not in {x.id for x in cfg.fields}:
+    if entry.field and entry.field not in {
+        x.id for x in (fields.specs(cfg, issue) if issue else cfg.fields)
+    }:
         raise EntryRejected("분야를 다시 골라 주십시오.")
     if len(entry.text) > cfg.entry.max_text_chars:
         raise EntryRejected(f"참고 본문은 {cfg.entry.max_text_chars:,}자까지 넣을 수 있습니다.")
@@ -391,7 +414,7 @@ def entered(
 ) -> tuple[Issue, NewsItem, list[str]]:
     """직접 넣은 자료를 호에 담고 고른 것으로 한다. 늘 따로 한 줄이다 — 찾은 자료와 같은 소식으로
     보여도 합치지 않고 알리기만 한다. 본문이 없으면 `facts` 도 없다. 셋째 값은 알릴 말."""
-    published = entry_checked(entry, cfg)
+    published = entry_checked(entry, cfg, issue)
     old = entered_before(issue, entry)
     if old is None and sum(map(entered_by_hand, issue.items)) >= cfg.entry.max_items:
         raise EntryRejected(f"직접 넣는 자료는 한 호에 {cfg.entry.max_items}건까지입니다.")

@@ -220,8 +220,8 @@ def other_topic(content: MonthlyContent, plan: MonthPlan | None) -> bool:
 
 def to_write(content: object, plan: MonthPlan | None) -> list[str]:
     """이어 쓸 묶음 — 글이 없는 것과, 주제가 바뀐 심층 두 쪽."""
-    if not isinstance(content, MonthlyContent):
-        return []
+    if not isinstance(content, MonthlyContent) or content.field_pages:
+        return []  # 분야마다 한 쪽인 호는 아직 묶음으로 이어 쓰지 않는다
     have, changed = written(content), other_topic(content, plan)
     again = {p for p in (STAGES, FIGURES) if changed or not have[STAGES]}
     return [p for p in PARTS if not have[p] or p in again]
@@ -286,7 +286,7 @@ def written(content: MonthlyContent) -> dict[str, bool]:
 
 def unwritten(content: object) -> str:
     """월간에서 글이 없는 묶음을 알리는 글 — 모두 있거나 아직 쓰지 않았으면 빈칸."""
-    if not isinstance(content, MonthlyContent):
+    if not isinstance(content, MonthlyContent) or content.field_pages:
         return ""
     have = written(content)
     half = [n for n in HALVES.values() if n not in halves(content)]

@@ -21,6 +21,15 @@ fields:                     # 분야 — 분야별 소식의 차례. keywords �
   - {id: operation, label: 운영, keywords: [열차 운행, 배차, 다이어그램, 개통, 혼잡, 운임, 역사, train timetable, train scheduling, railway operation]}
   - {id: ai_data, label: AI·데이터, keywords: [인공지능, 디지털 트윈, 빅데이터, 자율주행 열차, railway machine learning, railway digital twin]}
 
+# 분야마다 한 쪽씩(주간 10쪽·월간 13쪽, ADR 0149). 켜면(enabled) 담당자가 초안을 이 모양으로 바꿀 수
+# 있다. 저절로 바뀌는 호는 없다. for_new 는 새로 만드는 호의 모양 — 분야 쪽을 AI 가 쓰게 되면 켠다. 위 fields 의 id 를 적는다. 여기 적은 차례가 쪽의 차례
+field_pages:
+  enabled: true
+  for_new: false
+  fields: [policy, vehicle, track, signal, safety, operation]
+  tags: [ai_data]
+  others: 4     # 그 밖의 소식은 한 분야에 이만큼까지
+
 # 영어 자료에 나온 국내 도시철도의 이름 — 노선 번호와 함께 나올 때 우리말로 바꾼다("○호선")
 home_names:
   Seoul: 서울 지하철
@@ -296,6 +305,7 @@ palettes:
     soft: '#D3D6DB'
     on_dark: '#FFFFFF'
     dark_accent: '#F2A65A'
+    calm: '#A9B6C6'
   - id: teal
     label: 청록·주홍
     paper: '#FAFAF7'
@@ -312,6 +322,7 @@ palettes:
     soft: '#D5DCDA'
     on_dark: '#FFFFFF'
     dark_accent: '#FF9A5B'
+    calm: '#9DB3AE'
   - id: violet
     label: 보라·황금
     paper: '#F9F8FB'

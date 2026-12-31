@@ -7,81 +7,19 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
-import { Select } from "@/components/ui/select";
 import { Act, BUSY } from "./Act";
-import { pagesUrl, problemsOf, useProposal, usePutBack, useRetitle, type Content, type Highlight, type Item, type MakeIssue, type Monthly, type NewsRow, type NoteBlock, type Weekly } from "./api";
+import { pagesUrl, problemsOf, usePutBack, useRetitle, type Content, type Highlight, type Item, type Monthly, type NewsRow, type NoteBlock, type Weekly } from "./api";
 import { Clashes, Refused } from "./Unsaved";
 import { DiagramFields, Figure, One, Rows, Sentences, Text } from "./Fields";
+import { FieldPages } from "./FieldPages";
+import { Here, swap, type SetList } from "./here";
 import type { StepProps } from "./Maker";
-import { newNews, newProposalId, newSentence, pickedItems, placeOf, slotId } from "./model";
+import { newProposalId, newSentence, pageSentences, pickedItems, placeOf, slotId } from "./model";
 import { Pages } from "./Pages";
 import { Picked } from "./picked";
 import { ProblemList } from "./ProblemList";
+import { Confirm, Group, NewsSlots, Slot } from "./slots";
 import { useDraft, type Draft } from "./useDraft";
-
-interface Ctx {
-  issue: MakeIssue;
-  busy: boolean;
-  dirty: boolean;
-}
-const Here = React.createContext<Ctx | null>(null);
-
-/** 접는 칸 하나 = 종이의 자리 하나. 이름과 문제는 서버의 것 */
-function Slot({ slot, name, also = [], children }: { slot: string; name?: string; /** 이 칸에서 함께 고치는 자리 */ also?: string[]; children: React.ReactNode }) {
-  const issue = React.useContext(Here)!.issue;
-  const problems = issue.problems.filter((p) => p.slot === slot || also.includes(p.slot));
-  return (
-    <details className="rounded-lg border bg-card">
-      <summary id={slotId(slot)} className="flex min-h-11 cursor-pointer flex-wrap items-center gap-2 px-3 py-2 font-semibold">
-        {also.map((s) => (
-          <span key={s} id={slotId(s)} />
-        ))}
-        {name ?? issue.slots[slot] ?? "새로 더한 칸"}
-        {problems.length > 0 && <Badge variant="destructive">고칠 것 {problems.length}</Badge>}
-      </summary>
-      <div className="space-y-4 border-t p-3">
-        {problems.map((p, i) => (
-          <UntrustedText key={i} as="p" className="text-sm font-medium text-destructive" text={p.text} />
-        ))}
-        {children}
-      </div>
-    </details>
-  );
-}
-function Group({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <section aria-label={title} className="space-y-2">
-      <h3 className="font-bold">{title}</h3>
-      {children}
-    </section>
-  );
-}
-
-/** AI 제안 — 담당자가 읽고 확인해야 확정된다 */
-function Confirm({ slot, checked }: { slot: string; checked: boolean }) {
-  const { issue, busy, dirty } = React.useContext(Here)!;
-  const put = useProposal(issue.id);
-  const id = React.useId();
-  return (
-    <div className="space-y-1 rounded-md bg-apricot/40 p-3 text-sm">
-      <p className="font-semibold">AI가 제안한 글입니다. 사실과 맞는지, 우리 일에 맞는지 읽고 확인해 주십시오.</p>
-      <label className="flex min-h-9 items-center gap-2 font-medium">
-        <Checkbox checked={checked} disabled={busy || dirty || put.isPending} aria-describedby={dirty ? id : undefined} onChange={(e) => put.mutate({ base_version: issue.version, slot, checked: e.target.checked })} />
-        읽고 확인했습니다
-      </label>
-      <p id={id} className="text-muted-foreground">
-        {dirty ? "고친 글을 저장하면 누를 수 있습니다." : "글을 고치면 확인이 풀립니다."}
-      </p>
-      <Refused error={put.error} />
-    </div>
-  );
-}
-
-type SetList<T> = (change: (rows: T[]) => T[]) => void;
-const swap =
-  <T extends { id: string }>(id: string, next: T) =>
-  (rows: T[]) =>
-    rows.map((r) => (r.id === id ? next : r));
 
 function Highlights({ rows, accent, set, setAccent }: { rows: Highlight[]; accent: string; set: SetList<Highlight>; setAccent: (id: string) => void }) {
   const { busy } = React.useContext(Here)!;
@@ -106,44 +44,9 @@ function Highlights({ rows, accent, set, setAccent }: { rows: Highlight[]; accen
 }
 
 function News({ rows, items, set }: { rows: NewsRow[]; items: Item[]; set: SetList<NewsRow> }) {
-  const { busy } = React.useContext(Here)!;
-  const id = React.useId();
   return (
     <Group title="분야별 소식">
-      {rows.map((r) => {
-        const put = (next: Partial<NewsRow>) => set(swap(r.id, { ...r, ...next }));
-        return (
-          <Slot key={r.id} slot={`news.${r.id}`}>
-            <One label="제목" value={r.title} onChange={(title) => put({ title })} />
-            <Sentences label="글" value={r.body} onChange={(body) => put({ body })} />
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => set((all) => all.filter((x) => x.id !== r.id))}>
-              <Trash2 aria-hidden="true" />이 소식 빼기
-            </Button>
-          </Slot>
-        );
-      })}
-      {items.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2">
-          <Label htmlFor={id}>소식 더하기</Label>
-          <Select
-            id={id}
-            className="w-full sm:w-80"
-            value=""
-            disabled={busy}
-            onChange={(e) => {
-              const item = items.find((i) => i.id === e.target.value);
-              if (item) set((all) => [...all, newNews(all, item)]);
-            }}
-          >
-            <option value="">고른 소식에서 고르기</option>
-            {items.map((i) => (
-              <option key={i.id} value={i.id}>
-                {i.title}
-              </option>
-            ))}
-          </Select>
-        </div>
-      )}
+      <NewsSlots rows={rows} items={items} set={set} slotOf={(id) => `news.${id}`} />
     </Group>
   );
 }
@@ -291,7 +194,7 @@ function LoweredText() {
   );
 }
 
-function MonthlyFields({ content: c, edit, most }: { content: Monthly; /** 과제 제안의 상한 */ most: number; edit: (change: (c: Monthly) => Monthly) => void }) {
+function MonthlyFields({ content: c, edit, most, children }: { content: Monthly; /** 종이에서 시사점 앞에 오는 분야 쪽 */ children: React.ReactNode; /** 과제 제안의 상한 */ most: number; edit: (change: (c: Monthly) => Monthly) => void }) {
   const { issue, busy } = React.useContext(Here)!;
   const stored = issue.content as Monthly;
   const deep = (next: Partial<Monthly["deep"]>) => edit((x) => ({ ...x, deep: { ...x.deep, ...next } }));
@@ -359,6 +262,7 @@ function MonthlyFields({ content: c, edit, most }: { content: Monthly; /** 과�
           <Note key={n.id} slot={`deep.notes.${n.id}`} value={n} onChange={(next) => deep({ notes: swap(n.id, next)(c.deep.notes) })} />
         ))}
       </Group>
+      {children}
       <Group title="시사점과 과제 제안">
         <Slot slot="insights">
           {stored.insights.length > 0 && <Confirm slot="insights" checked={stored.insights_checked ?? false} />}
@@ -414,8 +318,11 @@ export function EditStep({ issue, about, busy, goTo, draft, refusal, shown, onDi
   }
   const titleOf = (id: string) => issue.items.find((i) => i.id === id)?.title ?? c.highlights.find((h) => h.id === id)?.title.text;
   const edit = <T extends Content>(change: (x: T) => T) => draft.edit((x) => change(x as T));
-  const used = new Set(c.news.flatMap((r) => [r.title, ...r.body]).flatMap((s) => s.sources));
+  // 분야마다 한 쪽인 호는 '분야별 소식' 대신 분야 쪽이 있다
+  const paged = issue.layout === "fields6";
+  const used = new Set((paged ? c.field_pages.flatMap(pageSentences) : c.news.flatMap((r) => [r.title, ...r.body])).flatMap((s) => s.sources));
   const spare = items.filter((i) => !used.has(i.id));
+  const pages = paged && <FieldPages pages={c.field_pages} kind={c.kind} about={about} items={spare} set={(change) => edit((x) => ({ ...x, field_pages: change(x.field_pages) }))} />;
   return (
     <Here.Provider value={here}>
       <Picked.Provider value={picked}>
@@ -423,8 +330,17 @@ export function EditStep({ issue, about, busy, goTo, draft, refusal, shown, onDi
           <div className="min-w-0 space-y-5">
             <p className="text-sm text-muted-foreground">칸을 눌러 열고 고칩니다. 문장마다 출처가 있어야 하고, 출처에 없는 수는 저장되지 않습니다.</p>
             <Highlights rows={c.highlights} accent={c.accent} set={(change) => edit((x) => ({ ...x, highlights: change(x.highlights) }))} setAccent={(accent) => edit((x) => ({ ...x, accent }))} />
-            {c.kind === "weekly" ? <WeeklyFields content={c} edit={edit} /> : <MonthlyFields content={c} edit={edit} most={about.limits.month_proposals} />}
-            <News rows={c.news} items={spare} set={(change) => edit((x) => ({ ...x, news: change(x.news) }))} />
+            {c.kind === "weekly" ? (
+              <>
+                <WeeklyFields content={c} edit={edit} />
+                {pages}
+              </>
+            ) : (
+              <MonthlyFields content={c} edit={edit} most={about.limits.month_proposals}>
+                {pages}
+              </MonthlyFields>
+            )}
+            {!paged && <News rows={c.news} items={spare} set={(change) => edit((x) => ({ ...x, news: change(x.news) }))} />}
             <LoweredText />
             <SourceTitles items={items} onDirty={onDirty} />
             <div className="sticky bottom-0 z-10 space-y-2 border-t bg-background py-3">

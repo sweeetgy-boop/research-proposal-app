@@ -16,7 +16,7 @@ export function WriteButton({ issue, busy, why, before, unsavedText }: { issue: 
     if (before && !(await before())) return;
     action.mutate({ do: "write", replace, fill });
   };
-  const blocked = busy ? BUSY : unsavedText ? "[고치기]에 저장하지 않은 글이 있습니다. 먼저 저장해 주십시오." : why;
+  const blocked = busy ? BUSY : issue.layout === "fields6" ? "분야마다 한 쪽인 호의 글은 아직 AI가 쓰지 않습니다. [고치기]에서 직접 고쳐 주십시오." : unsavedText ? "[고치기]에 저장하지 않은 글이 있습니다. 먼저 저장해 주십시오." : why;
   const some = issue.to_write.length > 0;
   return (
     <div className="space-y-2">

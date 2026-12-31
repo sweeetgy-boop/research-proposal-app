@@ -23,7 +23,7 @@ function Said({ name, text, none }: { name: string; text: string; none: string }
   );
 }
 
-function Origins({ items }: { items: Item[] }) {
+export function Origins({ items }: { items: Item[] }) {
   const links = items.flatMap((i) => (webLink(i.url) ? [{ ...i, url: webLink(i.url)! }] : []));
   if (!links.length) return null;
   const list = (
