@@ -106,7 +106,7 @@
 ## 예약 (`compose_ext/periodical_schedule`)
 | 주소 | 누가 | 무엇 |
 |---|---|---|
-| `GET /v1/periodicals/schedule` | 관리자 | `{kinds: [{kind, label, enabled, next_at, last}]}`. `last` 는 `{issue, label, at, result, result_label, cost_usd}` 또는 null, `next_at` 은 한국 시간 ISO(꺼져 있으면 null) |
+| `GET /v1/periodicals/schedule` | 관리자 | `{kinds: [{kind, label, enabled, next_at, last, missed}]}`. `last` 는 `{issue, label, at, result, result_label, why, cost_usd}` 또는 null. `why` 는 끝내지 못한 까닭의 우리말(없으면 빈칸). `missed` 는 끝내 시작하지 못한 차례 `{label, text}` 또는 null. `next_at` 은 한국 시간 ISO(꺼져 있으면 null) — 미룬 차례가 있으면 다음에 시작할 수 있는 때 |
 | `PUT /v1/periodicals/notify` `{on}` | `schedule.staff_notices` 가 켜졌을 때의 사번 계정 | 초안 알림 받기 — 자기 것만. 응답 `{on}`. 꺼져 있으면(기본) 모두 403 |
 
 - 초안 알림은 관리자에게만 간다. 전에 받기로 한 직원의 기록은 지우지 않고 보내지만 않는다. `schedule.staff_notices: true` 면 그 직원들에게 가고, `/about` 의 `notify` 가 사번 계정에 생겨 화면이 칸을 보인다.
@@ -114,7 +114,19 @@
 - 예약이 만든 호의 만든 사람 자리는 `schedule` 이다. 그 자리는 응답에 없고, 관리자에게만 `scheduled`(예약이 만들고 아직 확정한 적 없는 초안)를 준다 — 목록의 줄과 고치는 모양의 한 호.
 - 월간 예약은 확정된 주간호만 쓰고 자료원에 묻지 않는다. 확정되지 않은 주의 `choice` 는 빈칸으로 남는다. 담당자가 `PUT /{id}/weeks` 로 고른 뒤 `ai/find` → `ai/write` 로 잇는다. 고친 글이 있으면 `ai/write` 가 422 `hand_written` 이고 `replace: true` 일 때만 새로 쓴다. 담당자가 새로 찾은 주는 `advice` 에 있다.
 - 비용 상한에 닿은 월간은 이미 쓴 묶음을 저장한다. 비어 있는 묶음은 `advice` 와 알림함의 글에 "글이 없는 묶음: …" 으로 있다.
-- 명령은 `rra periodicals run-due`. 실패나 비용 상한이면 종료 코드 1. 예약 기록을 읽지 못해도 1이고, 다른 실행이 도는 중이면 그렇게 적고 0이다.
+- 시작은 `schedule.window`(01:00~03:30) 안에서, 백업·배포·제안서·연구보고서·사람이 만드는 정기 보고서가 돌지 않을 때만 한다. 밖에서 불렸거나 기다리다 시간이 지나면 차례를 적지 않는다 — 다음 날 01:00 에 한다. `catch_up_days` 를 넘기면 `missed` 다. 화면의 단추는 시각과 관계없다.
+- 끝내지 못한 까닭의 갈래(`time`·`sources`·`ai`·`ai_limit`·`cut_off`·`not_saved`·`other`)는 `schedule_whys.json` 에 따로 적는다. `schedule.json` 의 꼴은 그대로다. 비용 상한은 `result: cost_cap` 이다.
+- 연결하지 못한 자료원에 다시 물을 때, 앞에서 본 소식은 AI 에 다시 보내지 않는다.
+- 명령은 `rra periodicals run-due`. 미뤘으면 그렇게 적고 0이다. 실패나 비용 상한이면 종료 코드 1. 예약 기록을 읽지 못해도 1이고, 다른 실행이 도는 중이면 그렇게 적고 0이다.
+
+## 비용 (ADR 0153)
+- 호의 응답(관리자): `cost.total_usd`(이 호에 든 모두 — 멈추거나 버려진 일도)와 `cost.notice`(`schedule.notice_cost_usd` 를 넘었을 때의 한 줄, 아니면 빈칸). 도는 일의 응답에는 `cost_notice`.
+- 상한 `schedule.max_cost_usd` 는 모든 모양의 모든 단계(그림·직접 넣기·예약 포함)에 건다. 닿았으면 새 일이 422 `cost_cap`.
+- `GET /v1/periodicals/costs`(관리자만, 직원 403): 호마다 든 비용과 이번 달(한국 시간) 합계. 기록을 시작하기 전에 쓴 돈은 따로 있고 이번 달 합계에 넣지 않는다.
+- 기록은 `payments.jsonl` 에 돈을 낼 때마다 한 줄 — 날짜·호·종류·금액만. 값을 모르는 호출은 건수로 보인다.
+
+## 다 만든 호의 점검 (`rra periodicals review`, ADR 0153)
+`rra periodicals review <호> [--against <견줄 호>] --out <폴더>` — 서버 컴퓨터에서만. 저장된 호를 읽기만 하고 AI 를 부르지 않는다. 화면에는 건수만, 글이 든 표와 PDF 는 `--out` 폴더에만 쓴다(앱의 자료 폴더 안은 거절). 사람이 고친 칸은 `<호>/trail.json` 과 견준다 — 그 기록 앞에 만든 호는 "기록 없음"이다.
 
 ## 준비한 호 넣기 (`rra periodicals put`, ADR 0151)
 `rra periodicals put <파일> --base <버전> [--dry-run]` — 서버 컴퓨터의 터미널에서만. REST 에는 없다.

@@ -6,6 +6,7 @@ from typing import Protocol, runtime_checkable
 
 from rra.application.ports.run_store import RunClaim
 from rra.domain.models.periodical import ScheduledTry
+from rra.domain.models.periodical_records import FailWhy
 
 
 @runtime_checkable
@@ -27,6 +28,14 @@ class PeriodicalSchedulePort(Protocol):
 
     def finish(self, found: ScheduledTry) -> None:
         """그 차례의 결과를 고쳐 적는다."""
+        ...
+
+    def explain(self, issue: str, why: FailWhy) -> None:
+        """끝내지 못한 까닭을 차례의 기록과 **다른 자리에** 적는다 — 앞 버전도 기록을 읽게."""
+        ...
+
+    def whys(self) -> dict[str, str]:
+        """호마다 까닭. 없거나 읽지 못하면 빈 것 — 까닭을 몰라도 결과는 보인다."""
         ...
 
     def warned_on(self) -> str:

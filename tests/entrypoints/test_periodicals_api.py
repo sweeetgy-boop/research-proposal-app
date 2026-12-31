@@ -7,6 +7,7 @@ import io
 import json
 import re
 import zipfile
+from datetime import datetime
 
 import pytest
 
@@ -14,6 +15,7 @@ from rra.composition import build_api
 from rra.config_loader import feature_config
 from rra.domain.models.periodical import Fit
 from rra.domain.models.periodical_settings import PeriodicalSettings
+from rra.domain.rules.periodical_schedule import KST, due
 from tests.application.test_periodical_put import ready_file, stored
 from tests.entrypoints.test_api import AUTH, TOKEN
 from tests.entrypoints.test_projects_api import (
@@ -137,10 +139,21 @@ async def fixed(c, h, kind="weekly") -> dict:
     return ok(await c.post(f"{url}/fix", headers=h, json={"base_version": one["version"]}))
 
 
-async def test_nothing_runs_or_mails_by_itself(tmp_path):
-    """보고서는 켜도 예약 실행은 소유자가 따로 켤 때까지 꺼 둔다."""
-    cfg = feature_config(make_settings(tmp_path), "periodicals", PeriodicalSettings)
-    assert not cfg.schedule.weekly.enabled and not cfg.schedule.monthly.enabled
+async def test_the_app_runs_and_mails_nothing_by_itself(tmp_path, monkeypatch):
+    """예약은 켜져 있어도(소유자 결정 2026-12-31) 앱은 만들지 않는다 — 만드는 것은 launchd 가 부르는
+    명령뿐이다. 앱을 차례의 시각에 띄워도 그대로다. 직원에게 가는 알림은 꺼져 있다."""
+    night = datetime(2027, 1, 11, 1, 0, 5, tzinfo=KST)
+    monkeypatch.setattr("rra.adapters.system.utc_now", lambda: night)
+    made = make_settings(tmp_path)
+    cfg = feature_config(made, "periodicals", PeriodicalSettings)
+    assert cfg.schedule.weekly.enabled and cfg.schedule.monthly.enabled
+    assert not cfg.schedule.staff_notices and due(cfg, night, [])
+    app = build_api(made, sse_poll_sec=0.01, today=lambda: night.date())
+    async with app.router.lifespan_context(app), client_for(app) as c:
+        await asyncio.sleep(0.2)
+        assert ok(await c.get(BASE, headers=await admin(c)))["issues"] == []
+        services = app.state.api_context.services
+        assert services["periodical_schedule"].book.tries() == []
 
 
 async def test_switched_off_the_pages_are_gone(tmp_path):

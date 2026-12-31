@@ -179,6 +179,7 @@ class MemoryPeriodicalStore:
 class MemoryPeriodicalSchedule:
     def __init__(self) -> None:
         self._tries: dict[str, ScheduledTry] = {}
+        self._whys: dict[str, str] = {}
         self._watchers: set[str] = set()
         self._warned = ""
         self._held: set[str] = set()
@@ -200,6 +201,12 @@ class MemoryPeriodicalSchedule:
 
     def finish(self, found: ScheduledTry) -> None:
         self._tries[found.issue] = found
+
+    def explain(self, issue: str, why: str) -> None:
+        self._whys[issue] = why
+
+    def whys(self) -> dict[str, str]:
+        return dict(self._whys)
 
     def warned_on(self) -> str:
         return self._warned

@@ -90,8 +90,8 @@ test("자동으로 만드는 초안 — 다음 시각은 관리자에게만 보�
   await signIn(page);
   await page.goto("/trends/periodicals");
   const box = page.getByRole("region", { name: "자동으로 만드는 초안" });
-  await expect(box).toContainText(/주간\s*다음: \d{4}\. \d+\. \d+\. \(월\) 05:30/);
-  await expect(box).toContainText(/월간\s*꺼져 있습니다/);
+  await expect(box).toContainText(/주간\s*다음: \d{4}\. \d+\. \d+\. \(.\) 01:00/);
+  await expect(box).toContainText(/월간\s*다음: \d{4}\. \d+\. \d+\. \(.\) 01:00/);
   await clean(page);
   await shot(page, "12-자동으로-만드는-초안");
   const reader = await (await browser.newContext({ locale: "ko-KR" })).newPage();

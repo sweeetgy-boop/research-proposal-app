@@ -52,6 +52,15 @@ class PeriodicalRecords:
             rows = []  # 호의 누계로만 센다
         return costs.of_issue(issue.id, issue, rows)
 
+    def spent_since(self, issue_id: str, at: str) -> float:
+        """그 때부터 이 호에 낸 돈 — 도중에 꺼져 결과를 적지 못한 일의 비용을 안다."""
+        try:
+            rows = self._book.payments()[0]
+        except PeriodicalUnreadable:
+            logger.error("periodical.payments_unreadable")
+            return 0
+        return round(sum(p.usd for p in rows if p.issue == issue_id and p.at >= at), 6)
+
     # ── AI 가 쓴 글과 걸린 시간 ───────────────────────────
     def trail(self, issue_id: str) -> Trail:
         return self._book.trail(issue_id)

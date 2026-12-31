@@ -79,7 +79,7 @@ class HandEdit:
     slot: str
     how: Literal["changed", "added", "removed"]
     ai: tuple[str, ...]
-    now: tuple[str, ...]
+    written: tuple[str, ...]  # 지금 글
 
 
 def hand_edits(trail: Trail, now: Lines, chosen: Sequence[str] = ()) -> list[HandEdit]:

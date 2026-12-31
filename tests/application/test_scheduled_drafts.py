@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 
 import pytest
 
 from rra.adapters.periodicals.memory_store import MemoryPeriodicalSchedule
 from rra.application.ports.periodical_store import PeriodicalUnreadable
+from rra.application.ports.periodical_writer import AiLimitReached, WriterFailed
 from rra.application.ports.server_work import ServerWorkPort
-from rra.application.services.periodical_desk import PeriodicalRejected, Step
+from rra.application.services.periodical_desk import CannotFix, PeriodicalRejected, Step
 from rra.application.services.scheduled_drafts import ScheduleBoard, ScheduleBusy, ScheduledDrafts
 from rra.domain.models.notification import Delivery
 from rra.domain.models.periodical import ScheduledTry, SourceFailure, SourceFind, WeekChoice
@@ -22,7 +24,7 @@ from rra.domain.rules import periodical_layout as layout
 from rra.domain.rules import periodical_month as month
 from rra.domain.rules import periodical_month_parts as parts
 from rra.domain.rules.periodical_flow import SCHEDULE_OWNER
-from rra.domain.rules.periodical_schedule import KST
+from rra.domain.rules.periodical_schedule import FAIL_LABELS, KST
 from tests.periodicals import (
     OWNER,
     FakeDownSource,
@@ -35,16 +37,18 @@ from tests.periodicals import (
 )
 
 pytestmark = pytest.mark.usefixtures("shape")  # 종전 모양과 새 모양에서 모두
+LANES = settings().lanes
+OLD_TRY = {"issue", "at", "result", "cost_usd", "told", "notices"}  # 앞 버전은 모르는 칸을 거절한다
 W, M = "weekly-20270125", "monthly-202701"
-WEDNESDAY = datetime(2027, 2, 3, 5, 30, tzinfo=KST)
-MONDAY = datetime(2027, 2, 1, 5, 30, tzinfo=KST)
+WEDNESDAY = datetime(2027, 2, 3, 1, 0, tzinfo=KST)
+MONDAY = datetime(2027, 2, 1, 1, 0, tzinfo=KST)
 
 
 def cfg(weekly=True, monthly=False, *, staff_notices=True, **update):
     schedule = ScheduleSettings(
         staff_notices=staff_notices,
-        weekly=ScheduleSlot(enabled=weekly, weekday="mon", at="05:30"),
-        monthly=ScheduleSlot(enabled=monthly, weekday="wed", at="05:30"),
+        weekly=ScheduleSlot(enabled=weekly, weekday="mon", at="01:00"),
+        monthly=ScheduleSlot(enabled=monthly, weekday="wed", at="01:00"),
         **update,
     )
     return settings(schedule=schedule)
@@ -79,9 +83,11 @@ def quiet_sources():
 def made(conf=None, now=MONDAY, **update):
     parts = {"book": MemoryPeriodicalSchedule(), "others": Locks(), "notifier": Notes()}
     slept = []
+    clock = [now]
 
     async def sleep(seconds):
         slept.append(seconds)
+        clock[0] += timedelta(seconds=seconds)
         if len(parts["others"].states) > 1:
             parts["others"].states.pop(0)
 
@@ -95,14 +101,14 @@ def made(conf=None, now=MONDAY, **update):
         desk=d,
         create=d.open,
         registered=registered,
-        now=lambda: now,
+        now=lambda: clock[0],
         clock=lambda: "2027-02-01T00:00:00+00:00",
         sleep=sleep,
         drain=parts["notifier"].drain,
         stop_every=0.01,
         **parts,
     )
-    drafts.slept = slept
+    drafts.slept, drafts.at = slept, clock
     return drafts
 
 
@@ -138,6 +144,15 @@ async def test_an_issue_that_exists_is_left_alone_without_a_word():
     before = drafts.desk.get(W)
     assert results(await drafts.run()) == [(W, "existed")]
     assert drafts.desk.get(W) == before and drafts.notifier.sent == []
+
+
+async def test_a_published_issue_is_left_as_it_was():
+    drafts = made()
+    issue = await ready(drafts.desk, day=MONDAY.date() - timedelta(days=3))
+    await drafts.desk.fix(OWNER, W, base_version=issue.version)
+    before = drafts.desk.get(W).model_dump_json()
+    assert results(await drafts.run()) == [(W, "existed")]
+    assert drafts.desk.get(W).model_dump_json() == before and drafts.notifier.sent == []
 
 
 async def test_with_nobody_watching_the_admin_is_told():
@@ -230,7 +245,9 @@ async def test_a_draft_cut_off_before_the_words_is_still_called_unfinished():
     drafts.desk.open(SCHEDULE_OWNER, "weekly", MONDAY.date() - timedelta(days=3))
     await drafts.desk.do(SCHEDULE_OWNER, W, Step("find"))
     await drafts.run()
-    assert drafts.book.tries()[0].result == "failed" and drafts.desk.get(W).items
+    [found] = drafts.book.tries()
+    assert found.result == "failed" and drafts.desk.get(W).items
+    assert drafts.book.whys() == {W: "cut_off"} and found.cost_usd > 0  # 꺼지기 전에 든 돈
     assert [n.letter for n in drafts.notifier.sent] == ["periodical_unfinished"]
 
 
@@ -285,7 +302,7 @@ async def test_a_broken_record_makes_nothing_and_tells_the_admin_once_a_day(part
     [note] = drafts.notifier.sent
     assert (note.audience, note.letter) == ("admin", "periodical_unfinished")
     assert "예약 기록" in note.title
-    drafts._now = lambda: MONDAY + timedelta(days=1)
+    drafts.at[0] = MONDAY + timedelta(days=1)
     with pytest.raises(PeriodicalUnreadable):
         await drafts.run()
     assert len(drafts.notifier.sent) == 2 and not drafts.book.held()
@@ -309,6 +326,60 @@ async def test_unreachable_sources_are_asked_again_and_then_it_is_a_failure():
     assert results(await drafts.run()) == [(W, "failed")]
     assert drafts.slept == [300, 300] and drafts.desk.store.ids() == []
     assert drafts.notifier.sent[0].letter == "periodical_unfinished"
+    assert drafts.book.whys() == {W: "sources"} and drafts.book.tries()[0].cost_usd == 0
+    assert "연결하지 못했습니다" in drafts.notifier.sent[0].title
+
+
+class HalfDown(FakePeriodicalSource):
+    """하나는 처음부터 되고, 하나는 두 번째부터 된다. 관련 없는 소식과 요약하지 못한 소식도 있다."""
+
+    def __init__(self, id, down=0):
+        self.id, self.down, self.asked = id, down, 0
+
+    async def find(self, lane, period, fields):
+        self.asked += 1
+        if self.asked <= self.down:
+            failed = SourceFailure(source=self.id, reason="connection")
+            return SourceFind(asked=[self.id], failed=[failed])
+        got = await super().find(lane, period, fields)
+        items = [
+            i.model_copy(
+                update={
+                    "source": self.id,
+                    "title": f"{self.id} {lane} {n}번째 {i.title}",
+                    "url": f"https://news.example/{self.id}/{lane}/{n}",
+                }
+            )
+            for n, i in enumerate(got.items)
+        ]
+        return got.model_copy(update={"asked": [self.id], "items": items})
+
+
+class Counted(FakePeriodicalWriter):
+    def __init__(self):
+        self.given = []
+
+    async def summarize(self, items, *, spending, fields=()):
+        self.given += [i.url for i in items]
+        got = await super().summarize(items, spending=spending, fields=fields)
+        got = list(got)
+        for n, i in enumerate(items):
+            if i.url.endswith("/0"):
+                got[n] = replace(got[n], related=False)
+            elif i.url.endswith("/1"):
+                got[n] = None  # 검사에 걸려 요약을 받지 못했다
+        return got
+
+
+async def test_asking_a_source_again_never_sends_the_same_news_to_the_ai():
+    writer = Counted()
+    sources = {"up": HalfDown("up"), "late": HalfDown("late", down=len(LANES))}
+    drafts = made(sources=sources, writer=writer)
+    assert results(await drafts.run()) == [(W, "made")] and drafts.slept == [300]
+    assert len(writer.given) == len(set(writer.given))
+    assert {u.split("/")[3] for u in writer.given} == {"up", "late"}  # 새로 온 것은 요약한다
+    urls = {i.url for i in drafts.desk.get(W).items}
+    assert not any(u.endswith("/0") for u in urls)  # 관련 없다고 본 것은 되살아나지 않는다
 
 
 class SlowNetwork(FakePeriodicalSource):
@@ -361,7 +432,49 @@ async def test_a_failed_step_keeps_the_steps_before_it():
     drafts = made(writer=Broken())
     assert results(await drafts.run()) == [(W, "failed")]
     assert drafts.desk.get(W).items and drafts.desk.get(W).content is None
-    assert await drafts.run() == []  # 저절로 다시 하지 않는다
+    assert drafts.book.whys() == {W: "other"}
+    spent = drafts.desk.records.cost(drafts.desk.get(W))
+    for later in range(1, 7):  # 날마다 불려도 저절로 다시 하지 않는다 — 돈도 더 들지 않는다
+        drafts.at[0] = MONDAY + timedelta(days=later)
+        assert await drafts.run() == [] and not drafts.put_off()
+    assert drafts.desk.records.cost(drafts.desk.get(W)) == spent
+
+
+@pytest.mark.parametrize(
+    ("error", "why"),
+    [
+        (WriterFailed("지어낸 까닭"), "ai"),
+        (AiLimitReached("지어낸 까닭"), "ai_limit"),
+        (PeriodicalUnreadable("지어낸 까닭"), "not_saved"),
+        (OSError(28, "/지어낸/경로"), "not_saved"),
+        (KeyError("model-name"), "other"),
+    ],
+)
+async def test_why_it_failed_is_kept_apart_from_the_old_record(error, why):
+    class Broken(FakePeriodicalWriter):
+        async def write(self, *args, **kwargs):
+            raise error
+
+    drafts = made(writer=Broken())
+    [found] = await drafts.run()
+    assert found.result == "failed" and drafts.book.whys() == {W: why}
+    assert set(found.model_dump()) == OLD_TRY  # 앞 버전이 읽는 기록의 꼴은 그대로다
+    [note] = drafts.notifier.sent
+    assert note.title.endswith(FAIL_LABELS[why]) and "지어낸" not in note.title
+
+
+async def test_a_disk_that_stops_saving_is_said_so():
+    drafts = made()
+    save = drafts.desk.store.save
+
+    def full(issue, **kwargs):
+        if issue.content is not None:
+            raise PeriodicalUnreadable("지어낸 까닭")
+        return save(issue, **kwargs)
+
+    drafts.desk.store.save = full
+    assert results(await drafts.run()) == [(W, "failed")]
+    assert drafts.book.whys() == {W: "not_saved"}
 
 
 async def test_logs_hold_no_text(caplog):
@@ -417,7 +530,9 @@ async def test_too_long_is_a_failure():
             await asyncio.sleep(60)
 
     drafts = made(cfg(limit_minutes=0.005), writer=Stuck())
-    assert results(await drafts.run()) == [(W, "failed")]
+    [found] = await drafts.run()
+    assert found.result == "failed" and drafts.book.whys() == {W: "time"}
+    assert found.cost_usd > 0  # 멈추기 전에 든 돈
     assert not drafts.desk.store.alive(W)
 
 
@@ -462,10 +577,54 @@ async def test_waits_for_the_backup_and_the_deploy():
     assert await drafts.wait() is True  # 코드가 바뀌었다
 
 
-async def test_a_lock_that_never_opens_does_not_hold_the_draft_back():
-    for kind in ("backup", "deploy"):
-        drafts = made(cfg(wait_minutes=2), others=Locks({kind}))
-        assert await drafts.wait() is False and sum(drafts.slept) == 120
+@pytest.mark.parametrize("kind", ["backup", "deploy", "generate", "periodical"])
+async def test_a_work_that_goes_on_past_the_window_leaves_the_turn_for_the_next_night(kind):
+    drafts = made(others=Locks({kind}))
+    assert await drafts.wait() is False
+    assert sum(drafts.slept) == 150 * 60  # 01:00 부터 03:30 까지
+    assert await drafts.run() == [] and drafts.put_off()
+    assert drafts.book.tries() == [] and drafts.desk.store.ids() == []  # 차례를 쓰지 않았다
+    assert drafts.notifier.sent == []
+    drafts.others.states = [set()]
+    drafts.at[0] = MONDAY + timedelta(days=1)
+    assert await drafts.wait() is False
+    assert results(await drafts.run()) == [(W, "made")] and not drafts.put_off()
+    drafts.at[0] = MONDAY + timedelta(days=2)
+    assert await drafts.run() == []
+
+
+@pytest.mark.parametrize("hour", [0, 4, 9, 23])
+async def test_called_outside_the_window_it_starts_nothing_and_keeps_the_turn(hour):
+    """컴퓨터를 켜거나 깨웠을 때 — 차례는 다음 01:00 에 한다."""
+    drafts = made(now=(MONDAY + timedelta(days=1)).replace(hour=hour))
+    assert await drafts.wait() is False and drafts.slept == []
+    assert await drafts.run() == [] and drafts.put_off() and drafts.book.tries() == []
+
+
+async def test_a_work_that_begins_during_the_first_turn_holds_the_second_one_back():
+    """배포는 도는 예약을 기다린다 — 우리도 기다리면 서로 기다리게 된다."""
+    drafts = made(cfg(monthly=True), now=WEDNESDAY)
+    draft = drafts._draft
+
+    async def then_a_deploy(turn, going):
+        drafts.others.states = [{"deploy"}]
+        return await draft(turn, going)
+
+    drafts._draft = then_a_deploy
+    assert results(await drafts.run()) == [(W, "made")] and drafts.slept == []
+    assert drafts.put_off() and [t.issue for t in drafts.book.tries()] == [W]
+
+
+async def test_the_second_turn_does_not_start_after_the_window():
+    drafts = made(cfg(monthly=True), now=WEDNESDAY.replace(hour=3, minute=20))
+    draft = drafts._draft
+
+    async def slow(turn, going):
+        drafts.at[0] += timedelta(minutes=40)
+        return await draft(turn, going)
+
+    drafts._draft = slow
+    assert results(await drafts.run()) == [(W, "made")] and drafts.put_off()
 
 
 async def test_does_not_wait_when_there_is_nothing_to_do():
@@ -615,13 +774,39 @@ async def test_nothing_written_before_the_cost_cap_is_a_plain_stop():
 def test_the_board_shows_a_dead_run_as_failed():
     book = MemoryPeriodicalSchedule()
     book.begin(ScheduledTry(issue=W, at="1"))
-    board = ScheduleBoard(book, cfg(), now=lambda: MONDAY)
+    board = ScheduleBoard(book, cfg(), now=lambda: MONDAY, issues=list, spent=lambda i, at: 0.7)
     week, month = board.status()
     assert week.last.result == "failed" and week.enabled and week.next_at.day == 8
+    assert (week.why, week.last.cost_usd) == (FAIL_LABELS["cut_off"], 0.7)
     assert (month.enabled, month.next_at, month.last) == (False, None, None)
     claim = book.hold()
-    assert board.status()[0].last.result == "running"
+    assert board.status()[0].last.result == "running" and board.status()[0].why == ""
     claim.release()
+
+
+def test_the_board_shows_a_turn_that_never_ran_unless_a_person_made_it():
+    book, have = MemoryPeriodicalSchedule(), []
+    late = MONDAY + timedelta(days=7, hours=8)
+    board = ScheduleBoard(
+        book,
+        cfg(monthly=True, starts_on=MONDAY.date()),
+        now=lambda: late,
+        issues=lambda: have,
+        spent=lambda i, at: 0,
+    )
+    assert [row.missed for row in board.status()] == [W, ""]
+    have.append(W)
+    assert board.status()[0].missed == ""
+
+
+async def test_the_schedule_never_picks_checks_or_publishes():
+    drafts = made()
+    await drafts.run()
+    issue = drafts.desk.get(W)
+    assert issue.published == 0 and issue.number is None and issue.fixed_at == ""
+    assert not issue.cover.topic and not issue.studies
+    with pytest.raises(CannotFix):  # 담당자가 고르고 확인하기 전에는 확정되지 않는다
+        await drafts.desk.fix(OWNER, W, base_version=issue.version)
 
 
 async def test_the_app_can_still_use_a_desk_step_after_a_scheduled_run():

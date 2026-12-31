@@ -16,6 +16,20 @@ def schedule_book(settings):
     return FilePeriodicalSchedule(feature_data_dir(settings, "periodicals"))
 
 
+def board_reads(settings, clock):
+    """화면의 예약 칸이 읽는 것 — 있는 호의 번호와, 그 때부터 호에 낸 돈."""
+    from rra.adapters.periodicals.file_store import FilePeriodicalStore
+    from rra.adapters.periodicals.records import FilePeriodicalRecords
+    from rra.application.services.periodical_records import PeriodicalRecords
+    from rra.config_loader import feature_data_dir
+
+    if settings.fake_llm:  # 가짜 모드에서는 예약을 부르는 것이 없다
+        return tuple, lambda issue, at: 0.0
+    root = feature_data_dir(settings, "periodicals")
+    records = PeriodicalRecords(FilePeriodicalRecords(root), clock)
+    return FilePeriodicalStore(root).ids, records.spent_since
+
+
 def build_desk(settings, notifier=None):
     """앱 밖(명령)에서 쓰는 PeriodicalDesk 또는 None(기능이 꺼져 있다)."""
     from rra.adapters import system
@@ -71,6 +85,7 @@ def build_scheduled_drafts(settings):
         others=ServerLocks(
             backups=data_path(settings, feature_config(settings, "backup", BackupSettings).folder),
             deploy_lock=resolve_data_dir(settings) / "deploy" / ".lock",
+            others=_makers(settings),
         ),
         notifier=notifier,
         registered=_registered(settings),
@@ -79,6 +94,23 @@ def build_scheduled_drafts(settings):
         sleep=asyncio.sleep,
         drain=getattr(notifier, "drain", _nothing),
     )
+
+
+def _makers(settings):
+    """사람이 시킨 생성 — 다른 프로세스(앱)의 것이라 잠금 파일로 본다. 읽기만 한다. 예약 자신이 잡은
+    잠금은 세지 않는다(`working_issues`)."""
+    from rra.adapters.periodicals.file_store import working_issues
+    from rra.adapters.runs import FileRunStore
+    from rra.application.usecases.generating import SomethingGenerating
+    from rra.composition import active_report_jobs
+    from rra.config_loader import data_path, feature_data_dir
+
+    runs = FileRunStore(data_path(settings, settings.runs_dir, only_prefixed=True))
+    issues = feature_data_dir(settings, "periodicals")
+    return {
+        "generate": SomethingGenerating(runs, reports=lambda: active_report_jobs(settings)),
+        "periodical": lambda: bool(working_issues(issues)),
+    }
 
 
 def _registered(settings):

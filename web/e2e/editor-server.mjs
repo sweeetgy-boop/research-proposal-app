@@ -24,7 +24,7 @@ rewrite("periodicals.yaml", /^(monthly:\n {2}enabled:) *\S+/m, "$1 true");
 rewrite("periodicals.yaml", /^(compare:\n {2}enabled:) *\S+/m, "$1 true");
 rewrite("periodicals.yaml", /^(field_pages:\n {2}enabled:) *\S+/m, "$1 true");
 if (process.argv[3] !== "new-shape") rewrite("periodicals.yaml", /^( {2}research:) *\w+/m, "$1 false"); // 새 호는 종전 모양, 초안을 바꿀 수만 있다
-rewrite("periodicals.yaml", /^( {2}weekly: \{enabled:) *\w+/m, "$1 true"); // 다음 예정 시각만 보인다. 예약을 돌리는 것은 launchd 다
+for (const kind of ["weekly", "monthly"]) rewrite("periodicals.yaml", new RegExp(`^( {2}${kind}: \\{enabled:) *\\w+`, "m"), "$1 true"); // 다음 예정 시각만 보인다. 예약을 돌리는 것은 launchd 다
 fs.copyFileSync(path.join(root, "tests/fixtures/hwpx/proposal_form_like.hwpx"), path.join(config, "templates/proposal_korail.hwpx"));
 
 const bin = path.resolve(root, process.env.RRA_BIN ?? ".venv/bin/rra");

@@ -404,7 +404,9 @@ export interface Scheduled {
   label: string;
   enabled: boolean;
   next_at: string | null;
-  last: { issue: string; label: string; at: string; result: string; result_label: string; cost_usd: number } | null;
+  last: { issue: string; label: string; at: string; result: string; result_label: string; /** 끝내지 못한 까닭 — 없으면 빈칸 */ why: string; cost_usd: number } | null;
+  /** 끝내 시작하지 못한 차례 */
+  missed: { label: string; text: string } | null;
 }
 export const useSchedule = () => useQuery({ queryKey: issueKeys.schedule, queryFn: () => request<{ kinds: Scheduled[] }>(`${V}/schedule`), staleTime: 0 });
 export function useNotify() {

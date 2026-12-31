@@ -14,6 +14,9 @@ def build(parts):
         return None
     from rra.adapters import system
     from rra.application.services.scheduled_drafts import ScheduleBoard
-    from rra.compose_ext._periodical_schedule import schedule_book
+    from rra.compose_ext._periodical_schedule import board_reads, schedule_book
 
-    return ScheduleBoard(schedule_book(parts.settings), cfg, now=system.utc_now)
+    issues, spent = board_reads(parts.settings, parts.clock)
+    return ScheduleBoard(
+        schedule_book(parts.settings), cfg, now=system.utc_now, issues=issues, spent=spent
+    )

@@ -48,8 +48,8 @@ const row = {
 };
 const schedule = {
   kinds: [
-    { kind: "weekly", label: "주간", enabled: true, next_at: "2031-03-17T05:30:00+09:00", last: { issue: row.id, label: "2031년 3월 2주", at: "2031-03-09T20:30:00Z", result: "made", result_label: "초안을 만들었습니다", cost_usd: 0.314 } },
-    { kind: "monthly", label: "월간", enabled: false, next_at: null, last: { issue: "monthly-203102", label: "2031년 2월", at: "", result: "failed", result_label: "끝내지 못했습니다", cost_usd: 0 } },
+    { kind: "weekly", label: "주간", enabled: true, next_at: "2031-03-17T01:00:00+09:00", last: { issue: row.id, label: "2031년 3월 2주", at: "2031-03-09T16:00:00Z", result: "made", result_label: "초안을 만들었습니다", why: "", cost_usd: 0.314 }, missed: null },
+    { kind: "monthly", label: "월간", enabled: false, next_at: null, last: { issue: "monthly-203102", label: "2031년 2월", at: "", result: "failed", result_label: "끝내지 못했습니다", why: "", cost_usd: 0 }, missed: null },
   ],
 };
 const reader = { can_make: false };
@@ -89,14 +89,23 @@ describe("목록", () => {
   it("예약의 다음 시각(한국 시간)과 지난 결과를 보이고, 있는 호로만 잇는다", async () => {
     const { container } = show({}, [{ ...row, published: 0, scheduled: true }]);
     const box = await screen.findByRole("region", { name: "자동으로 만드는 초안" });
-    expect(box).toHaveTextContent(/다음: 2031\. 3\. 17\. \(월\) 05:30/);
-    expect(box).toHaveTextContent(/초안을 만들었습니다 \(2031\. 3\. 10\. \(월\) 05:30, AI 비용 \$0\.31\)/);
+    expect(box).toHaveTextContent(/다음: 2031\. 3\. 17\. \(월\) 01:00/);
+    expect(box).toHaveTextContent(/초안을 만들었습니다 \(2031\. 3\. 10\. \(월\) 01:00, AI 비용 \$0\.31\)/);
     expect(box).toHaveTextContent(/꺼져 있습니다.*2031년 2월 — 끝내지 못했습니다/);
     await waitFor(() => expect(within(box).getAllByRole("link")).toHaveLength(1));
     expect(screen.queryByRole("checkbox")).toBeNull(); // 관리자에게는 켜지 않아도 간다
     const list = await screen.findByRole("list", { name: "지난 호 목록" });
     expect(within(list).getByText("자동으로 만든 초안")).toBeInTheDocument();
     await expectNoA11yViolations(container);
+  });
+  it("끝내지 못한 까닭과 든 비용, 끝내 만들지 못한 차례를 우리말로 보인다", async () => {
+    const [weekly, monthly] = schedule.kinds as [(typeof schedule.kinds)[0], (typeof schedule.kinds)[0]];
+    const failed = { ...weekly, last: { ...weekly.last, result: "failed", result_label: "끝내지 못했습니다", why: "정해 둔 시간을 넘겨 멈췄습니다.", cost_usd: 1.5 } };
+    const missed = { ...monthly, missed: { label: "2031년 1월", text: "컴퓨터가 꺼져 있었거나 다른 작업이 길어 만들지 못했습니다." } };
+    show({}, [row], { kinds: [failed, missed] });
+    const box = await screen.findByRole("region", { name: "자동으로 만드는 초안" });
+    expect(box).toHaveTextContent(/끝내지 못했습니다\. 정해 둔 시간을 넘겨 멈췄습니다\. \(.*AI 비용 \$1\.50\)/);
+    expect(box).toHaveTextContent("2031년 1월 — 컴퓨터가 꺼져 있었거나 다른 작업이 길어 만들지 못했습니다.");
   });
   it("비용 상한에 닿아 멈춘 것과 실패는 눈에 띄고, 만든 것은 아니다", async () => {
     const kind = (result: string, label: string) => ({ ...schedule.kinds[0]!, last: { ...schedule.kinds[0]!.last, result, result_label: label } });

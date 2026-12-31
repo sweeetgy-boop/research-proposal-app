@@ -66,7 +66,7 @@ export function pictureOffer({ limits }: About, left: number): string {
   const n = Math.min(limits.pictures_per_round ?? 0, left);
   return n ? `한 번에 ${n}장${limits.picture_usd ? `, 약 ${usd(n * limits.picture_usd)}` : ""}` : "";
 }
-/** 한국 시간으로 — "2031. 3. 17. (월) 05:30". 읽을 수 없으면 빈칸 */
+/** 한국 시간으로 — "2031. 3. 17. (월) 01:00". 읽을 수 없으면 빈칸 */
 export function kstTime(at: string | null): string {
   const day = new Date(at ?? "");
   if (Number.isNaN(day.getTime())) return "";

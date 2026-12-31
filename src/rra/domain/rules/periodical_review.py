@@ -269,7 +269,7 @@ def _edits(x: Looked) -> Section:
                 named.get(e.slot) or layout.place(x.issue, e.slot),
                 HOW[e.how],
                 " / ".join(e.ai),
-                " / ".join(e.now),
+                " / ".join(e.written),
             )
             for e in x.edits
         )

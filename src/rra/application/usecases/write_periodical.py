@@ -17,6 +17,7 @@ from typing import Any, TypeVar
 from rra.application.ports import LLMPort
 from rra.application.ports.llm_cost import LLMCostMeterPort
 from rra.application.ports.periodical_writer import (
+    AiLimitReached,
     CostCapReached,
     ItemSummary,
     Spending,
@@ -503,7 +504,8 @@ class WritePeriodical:
             except Exception as exc:  # 까닭의 갈래만 남긴다 — 예외의 글에 자료가 섞일 수 있다
                 reason = call_failure(exc)
                 logger.warning("periodical.ai reason=%s kind=%s", reason, type(exc).__name__)
-                raise WriterFailed(WHY.get(reason, FAILED)) from None
+                kind = AiLimitReached if reason in ("budget", "rate_limit") else WriterFailed
+                raise kind(WHY.get(reason, FAILED)) from None
             finally:
                 spending.add(tally.usd)
                 spending.estimated += tally.estimated

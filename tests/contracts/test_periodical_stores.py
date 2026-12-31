@@ -145,6 +145,28 @@ def test_a_turn_is_tried_once(schedule):
     assert [(t.issue, t.result) for t in schedule.tries()] == [(W1, "failed")]
 
 
+def test_why_a_turn_failed_is_kept_beside_the_record(schedule):
+    assert schedule.whys() == {}
+    schedule.explain(W1, "time")
+    schedule.explain(W1, "ai")
+    assert schedule.whys() == {W1: "ai"} and schedule.tries() == []
+
+
+def test_the_reasons_live_in_their_own_file(tmp_path):
+    """앞 버전은 차례의 기록에서 모르는 칸을 거절한다 — 기록 파일의 꼴을 바꾸지 않는다."""
+    book = FilePeriodicalSchedule(tmp_path)
+    book.begin(ScheduledTry(issue=W1, at="1"))
+    book.finish(ScheduledTry(issue=W1, at="1", result="failed"))
+    before = (tmp_path / "schedule.json").read_bytes()
+    book.explain(W1, "time")
+    assert (tmp_path / "schedule.json").read_bytes() == before
+    row = json.loads(before)["tries"][W1]
+    assert set(row) == {"issue", "at", "result", "cost_usd", "told", "notices"}
+    for broken in ("{", "null", '{"whys": 3}'):
+        (tmp_path / "schedule_whys.json").write_text(broken, encoding="utf-8")
+        assert book.whys() == {} and len(book.tries()) == 1
+
+
 def test_watchers_turn_on_and_off(schedule):
     schedule.watch("b", True)
     schedule.watch("a", True)

@@ -25,6 +25,15 @@ def test_a_backup_holds_its_lock(tmp_path):
     assert locks(tmp_path).running() == set()
 
 
+def test_what_people_make_is_asked_and_a_broken_answer_counts_as_nothing(tmp_path):
+    def broken():
+        raise ValueError("지어낸 까닭")
+
+    others = {"generate": broken, "periodical": lambda: True}
+    found = ServerLocks(backups=tmp_path, deploy_lock=tmp_path / "x", others=others)
+    assert found.running() == {"periodical"}
+
+
 def test_a_deploy_is_alive_while_its_process_is(tmp_path):
     folder = tmp_path / "deploy" / ".lock"
     folder.mkdir(parents=True)

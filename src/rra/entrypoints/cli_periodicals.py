@@ -3,8 +3,9 @@
 `rra periodicals put <파일> --base <버전> [--dry-run]` (ADR 0151) — 준비한 호를 새 버전의 초안으로
 저장한다. 확정하지 않는다. 출력은 건수와 칸의 이름뿐이다 — 보고서의 글은 적지 않는다.
 
-`rra periodicals run-due` (ADR 0147) — 예약된 정기 보고서 초안. launchd 가 월·수 05:30 과
-컴퓨터가 켜질 때 부른다. 지금 할 차례가 있는지는 규칙이 정하므로 아무 때나 불러도 된다.
+`rra periodicals run-due` (ADR 0147) — 예약된 정기 보고서 초안. launchd 가 매일 01:00 과
+컴퓨터가 켜질 때 부른다. 지금 할 차례가 있는지, 시작해도 되는 시간인지는 규칙이 정하므로 아무
+때나 불러도 된다.
 
 `rra periodicals review <호> [--against <견줄 호>] --out <폴더>` (ADR 0153) — 다 만든 호를 표로
 살핀다. 저장된 것은 읽기만 하고 AI 를 부르지 않는다. 화면에는 건수만, 글이 든 표와 PDF 는 그 폴더에.
@@ -45,13 +46,16 @@ def cmd_run_due(args: argparse.Namespace) -> int:  # noqa: ARG001
         restart()
     try:
         done = asyncio.run(drafts.run())
+        put_off = drafts.put_off()
     except ScheduleBusy:
         print(f"{NAME} 예약 실행이 이미 도는 중입니다. 새로 시작하지 않았습니다.")
         return EXIT_OK
     except PeriodicalUnreadable:
         print(f"{NAME} 예약 기록을 읽거나 쓰지 못해 만들지 않았습니다.")
         return EXIT_FAILED
-    if not done:
+    if put_off:
+        print(f"{NAME} 할 차례가 남았습니다. 시작할 시간이 아니거나 다른 작업이 있어 미뤘습니다.")
+    elif not done:
         print(f"{NAME} 지금 할 차례가 없습니다.")
     for found in done:
         print(f"{NAME} {found.issue}: {RESULT_LABELS[found.result]}")

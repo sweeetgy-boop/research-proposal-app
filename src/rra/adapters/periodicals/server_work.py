@@ -1,35 +1,50 @@
-"""백업과 배포가 도는지 — 각자의 잠금을 보기만 한다 (ADR 0147).
+"""서버에서 큰 작업이 도는지 보기만 한다 (ADR 0147·0153).
 
 백업은 `<백업 폴더>/.backup.lock` 의 flock(ADR 0129), 배포·되돌리기는 `<데이터 폴더>/deploy/.lock`
-폴더와 그 안의 pid(ADR 0126)다.
+폴더와 그 안의 pid(ADR 0126)다. 제안서·연구보고서·정기 보고서는 조립이 준 함수로 묻는다.
 """
 
 from __future__ import annotations
 
+import logging
 import os
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from rra.adapters.backup.files import LOCK_NAME
 from rra.adapters.runs.locks import is_locked
 from rra.application.ports.server_work import ServerWork
 
+logger = logging.getLogger("rra.periodical")
+
 
 class ServerLocks:
     """ServerWorkPort 구현."""
 
-    def __init__(self, *, backups: Path, deploy_lock: Path):
-        self._backup, self._deploy = Path(backups) / LOCK_NAME, Path(deploy_lock)
+    def __init__(
+        self,
+        *,
+        backups: Path,
+        deploy_lock: Path,
+        others: Mapping[ServerWork, Callable[[], bool]] | None = None,
+    ):
+        self._deploy = Path(deploy_lock)
+        lock = Path(backups) / LOCK_NAME
+        self._asks: dict[ServerWork, Callable[[], bool]] = {
+            "backup": lambda: is_locked(lock),
+            "deploy": self._deploying,
+            **(others or {}),
+        }
 
     def running(self) -> set[ServerWork]:
-        out: set[ServerWork] = set()
+        return {name for name, ask in self._asks.items() if self._ask(name, ask)}
+
+    def _ask(self, name: ServerWork, ask: Callable[[], bool]) -> bool:
         try:
-            if is_locked(self._backup):
-                out.add("backup")
-        except OSError:
-            pass
-        if self._deploying():
-            out.add("deploy")
-        return out
+            return ask()
+        except Exception as e:  # 한 기록이 깨져 있다고 예약이 멈추지 않게
+            logger.warning("periodical.schedule.unknown work=%s kind=%s", name, type(e).__name__)
+            return False
 
     def _deploying(self) -> bool:
         if not self._deploy.is_dir():

@@ -7,9 +7,14 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field
 
 from rra.domain.models.periodical import IssueId
+
+# 일을 끝내지 못한 까닭. 비용 상한은 결과(`TryResult`)로 따로 있다
+FailWhy = Literal["time", "sources", "ai", "ai_limit", "cut_off", "not_saved", "other"]
 
 
 class _Model(BaseModel):

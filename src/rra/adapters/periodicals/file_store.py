@@ -324,11 +324,16 @@ class FilePeriodicalStore(_Root):
             return is_locked(self._dir(issue_id) / ".job.lock")
 
 
+def working_issues(root: Path) -> list[str]:
+    """지금 뒤에서 일이 도는 호."""
+    store = FilePeriodicalStore(root)
+    return [i for i in store.ids() if store.alive(i)]
+
+
 def active_issues(root: Path) -> list[str]:
     """지금 뒤에서 일이 도는 호 — 배포가 재시작하기 전에 본다. 예약 실행은 걸음 사이에 잡은 호가
     없을 때도 하나로 센다."""
-    store = FilePeriodicalStore(root)
-    running = [i for i in store.ids() if store.alive(i)]
+    running = working_issues(root)
     return running or (["schedule"] if FilePeriodicalSchedule(root).held() else [])
 
 
@@ -378,6 +383,20 @@ class FilePeriodicalSchedule(_Root):
             return True
 
         self._change("schedule.json", "tries", put)
+
+    def explain(self, issue: str, why: str) -> None:
+        def put(rows: dict) -> bool:
+            rows[issue] = why
+            return True
+
+        self._change("schedule_whys.json", "whys", put)
+
+    def whys(self) -> dict[str, str]:
+        try:
+            rows = self._part("schedule_whys.json", "whys")
+        except PeriodicalUnreadable:
+            return {}
+        return {str(k): v for k, v in rows.items() if isinstance(v, str)}
 
     def warned_on(self) -> str:
         try:

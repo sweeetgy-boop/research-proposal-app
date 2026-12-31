@@ -253,12 +253,22 @@ class DiagramSpec(_Config):
 Weekday = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 
 
+HOUR = r"^([01]\d|2[0-3]):[0-5]\d$"
+
+
 class ScheduleSlot(_Config):
     """기간이 끝난 뒤 처음 오는 그 요일·시각(한국 시간)에 초안을 만든다."""
 
     enabled: bool = False
     weekday: Weekday = "mon"
-    at: str = Field(default="05:30", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    at: str = Field(default="01:00", pattern=HOUR)
+
+
+class ScheduleWindow(_Config):
+    """이 사이에만 시작한다(한국 시간). 밖에서 불리면 차례를 쓰지 않고 다음에 열릴 때 한다."""
+
+    opens: str = Field(default="01:00", pattern=HOUR)
+    closes: str = Field(default="03:30", pattern=HOUR)
 
 
 class ScheduleSettings(_Config):
@@ -266,6 +276,7 @@ class ScheduleSettings(_Config):
 
     weekly: ScheduleSlot = ScheduleSlot()
     monthly: ScheduleSlot = ScheduleSlot(weekday="wed")
+    window: ScheduleWindow = ScheduleWindow()
     max_cost_usd: float = Field(default=1.0, gt=0, le=100, allow_inf_nan=False)  # 한 호에 모두
     # 한 호가 이만큼을 넘으면 만드는 화면이 알린다. 막지 않는다
     notice_cost_usd: float = Field(default=1.0, gt=0, le=100, allow_inf_nan=False)
@@ -274,9 +285,15 @@ class ScheduleSettings(_Config):
     source_retries: int = Field(default=2, ge=0, le=5)  # 연결하지 못한 자료원을 다시 묻는 횟수
     retry_minutes: float = Field(default=5, ge=0, le=30)
     limit_minutes: float = Field(default=60, gt=0, le=240)  # 한 차례의 시간 상한
-    wait_minutes: float = Field(default=60, ge=0, le=240)  # 백업·배포가 끝나기를 기다리는 상한
     # 초안 알림을 직원도 켜고 받는가. 끄면 관리자에게만 가고, 전에 켠 기록은 지우지 않는다
     staff_notices: bool = False
+
+    @model_validator(mode="after")
+    def _starts_in_the_window(self) -> ScheduleSettings:
+        opens, closes = self.window.opens, self.window.closes
+        if not all(opens <= slot.at < closes for slot in (self.weekly, self.monthly)):
+            raise ValueError("schedule: at 은 window 의 opens 와 closes 사이여야 합니다")
+        return self
 
 
 class Wording(_Config):

@@ -120,7 +120,7 @@ async def test_what_a_person_changed_is_seen_even_after_ai_wrote_another_part():
     await d.do(OWNER, i.id, Step("topics"))  # AI 가 다른 일을 했다
     [edit] = d.records.hand_edits(d.get(i.id))
     assert (edit.slot, edit.how, edit.ai) == ("lead.title", "changed", (was,))
-    assert edit.now == ("담당자가 고친 가상의 제목",)
+    assert edit.written == ("담당자가 고친 가상의 제목",)
 
 
 async def test_removing_a_sentence_is_a_hand_edit_too():

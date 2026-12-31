@@ -26,6 +26,10 @@ class CostCapReached(WriterFailed):
     """이번 일의 비용 상한에 닿아 더 묻지 않았다."""
 
 
+class AiLimitReached(WriterFailed):
+    """AI 의 하루 상한이나 호출 한도에 닿았다."""
+
+
 @dataclass
 class Spending:
     """일 하나에 든 AI 비용. 구현은 AI 를 부르기 **전에** `check`, 답을 받으면 `add`."""

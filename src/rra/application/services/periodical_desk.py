@@ -35,6 +35,7 @@ from rra.application.ports.periodical_store import (
     PeriodicalUnreadable,
 )
 from rra.application.ports.periodical_writer import (
+    AiLimitReached,
     ItemSummary,
     PeriodicalWriterPort,
     Spending,
@@ -74,6 +75,7 @@ from rra.domain.models.periodical import (
 )
 from rra.domain.models.periodical_content import Content, MonthlyContent, WeeklyContent
 from rra.domain.models.periodical_diagram import Diagram
+from rra.domain.models.periodical_records import FailWhy
 from rra.domain.models.periodical_settings import FieldSpec, PeriodicalSettings
 from rra.domain.models.periodical_sheet import PeriodicalSheet
 from rra.domain.models.periodical_studies import StudyQuery
@@ -155,6 +157,19 @@ class PeriodicalBusy(Exception):
         super().__init__(BUSY)
 
 
+def why_failed(e: BaseException) -> FailWhy:
+    """끝내지 못한 까닭의 갈래. 예외의 글은 보지 않는다."""
+    if isinstance(e, TimeoutError):
+        return "time"
+    if isinstance(e, AiLimitReached):
+        return "ai_limit"
+    if isinstance(e, WriterFailed):
+        return "ai"
+    if isinstance(e, (PeriodicalUnreadable, OSError)):
+        return "not_saved"
+    return "other"
+
+
 class CannotFix(Exception):
     """확정할 수 없다 — `problems` 에 까닭 모두."""
 
@@ -174,6 +189,8 @@ class Step:
     fill: bool = False  # 월간 — 글이 없거나 주제가 바뀐 묶음만 이어 쓴다. 쓴 글은 그대로 둔다
     slot: str = ""  # 연구 — 이 자리만
     query: StudyQuery | None = None  # 연구 — 담당자가 고친 검색어
+    # 찾기를 되풀이할 때 — 앞에서 본 소식과 관련이 있었는가. 여기 있는 것은 AI 에 다시 묻지 않는다
+    seen: list[tuple[FoundItem, bool]] | None = None
 
 
 @dataclass(frozen=True)
@@ -988,12 +1005,19 @@ class PeriodicalDesk:
         return job
 
     async def do(
-        self, owner: str, issue_id: str, step: Step, *, spending: Spending | None = None
+        self,
+        owner: str,
+        issue_id: str,
+        step: Step,
+        *,
+        spending: Spending | None = None,
+        failed: Callable[[FailWhy], None] = lambda _why: None,
     ) -> PeriodicalJob:
-        """끝날 때까지 기다린다 — 예약 실행이 같은 걸음을 차례로 밟는다."""
+        """끝날 때까지 기다린다 — 예약 실행이 같은 걸음을 차례로 밟는다. 끝내지 못하면 까닭의
+        갈래를 `failed` 로 알린다."""
         job, claim = self._begin(issue_id, step)
         spending = spending or self._allowed(self.store.get(issue_id))
-        return await self._execute(owner, issue_id, step, job, claim, spending)
+        return await self._execute(owner, issue_id, step, job, claim, spending, failed)
 
     def progress(self, issue_id: str) -> PeriodicalJob | None:
         job = self.store.job(issue_id)
@@ -1037,6 +1061,7 @@ class PeriodicalDesk:
         job: PeriodicalJob,
         claim: RunClaim,
         spending: Spending,
+        failed: Callable[[FailWhy], None] = lambda _why: None,
     ) -> PeriodicalJob:
         run = _Run(self, issue_id, job, spending)
         before = Spending(None, spending.spent_usd, spending.unpriced)
@@ -1067,17 +1092,20 @@ class PeriodicalDesk:
                 message = str(e)
             else:
                 message = _shown(e, PAINT_FAILED if isinstance(e, PainterFailed) else FAILED)
+            failed(why_failed(e))
             logger.warning("periodical.failed step=%s kind=%s", step.kind, type(e).__name__)
         except asyncio.CancelledError:
             status = "stopped" if run.stopping() else "interrupted"
             message = STOPPED if status == "stopped" else INTERRUPTED
             raise
-        except TimeoutError:
+        except TimeoutError as e:
+            failed(why_failed(e))
             message = TOO_LONG.format(n=round(self.settings.schedule.limit_minutes))
             logger.warning("periodical.too_long step=%s", step.kind)
         except (
             Exception
         ) as e:  # 뒤에서 도는 일이 까닭 없이 사라지지 않게. 글에는 내용이 있을 수 있다
+            failed(why_failed(e))
             logger.error("periodical.crashed step=%s kind=%s", step.kind, type(e).__name__)
         finally:
             try:
@@ -1089,6 +1117,7 @@ class PeriodicalDesk:
                     first, self.store.get(issue_id), run.job, spending.spent_usd - before.spent_usd
                 )
             except (PeriodicalUnreadable, PeriodicalConflict, PeriodicalNotFound) as e:
+                failed(why_failed(e))
                 logger.error("periodical.unsaved step=%s kind=%s", step.kind, type(e).__name__)
             finally:
                 self._claims.pop(issue_id, None)
@@ -1126,7 +1155,7 @@ class PeriodicalDesk:
         collected = len(items)
         answered: set[date] = set()  # 자료원이 하나라도 답한 날들의 끝
         for period, span in wanted:
-            new, found = await self._search(issue, period, span, items, run)
+            new, found = await self._search(issue, period, span, items, run, step.seen)
             if any(set(x.asked) - {f.source for f in x.failed} for x in found):
                 answered.add(span.end)
             items += new
@@ -1172,6 +1201,7 @@ class PeriodicalDesk:
         span: periods.Span,
         have: Sequence[NewsItem],
         run: _Run,
+        seen: list[tuple[FoundItem, bool]] | None = None,
     ) -> tuple[list[NewsItem], list[LaneResult]]:
         """`period` 를 묻고 `span` 안의 것만 담는다 — 달의 첫 주와 마지막 주는 한 주보다 짧다."""
         cfg = self.settings
@@ -1206,7 +1236,13 @@ class PeriodicalDesk:
             if (twin := next((o for o in old if found_items.same_page(o, c.item)), None))
         }
         run.notices += found_items.look_alikes([*have, *(c.item for c in chosen)], alike)
-        unread = [n for n in range(len(chosen)) if n not in known]
+        told = {
+            n: related
+            for n, c in enumerate(chosen)
+            for item, related in seen or ()
+            if n not in known and found_items.same_page(item, c.item)
+        }
+        unread = [n for n in range(len(chosen)) if n not in known and n not in told]
         most = cfg.monthly.summarize if issue.kind == "monthly" else 0
         fresh = choice.to_summarize(chosen, unread, cfg, most, [f.id for f in own])
         if later := sum(bool(chosen[n].item.text.strip()) for n in unread) - len(fresh):
@@ -1231,7 +1267,10 @@ class PeriodicalDesk:
                 out.append(found_items.news_item(c, twin.summary, twin.field, cfg))
                 continue
             said = summaries.get(n)
-            if said is not None and not said.related:
+            related = told.get(n, said is None or said.related)
+            if seen is not None and n not in told:
+                seen.append((c.item, related))
+            if not related:
                 unrelated += 1
                 continue
             given = c.item.field if not own or c.item.field in {f.id for f in own} else ""
